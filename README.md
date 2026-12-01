@@ -93,8 +93,8 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 11.0.63 | 開発の工程の Skill、専門のサブエージェントと実行主体（supervisor・worker）、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
-| **playwright-kit** | 4.0.5 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
+| **ndf** | 11.2.0 | 開発の工程の Skill、専門のサブエージェントと実行主体（supervisor・worker）、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
 
@@ -121,11 +121,11 @@ ndf に入るもの:
 | [mcp-devin](./plugins/mcp/mcp-devin/) | DeepWiki のリポジトリ解説 |
 | [mcp-markitdown](./plugins/mcp/mcp-markitdown/) | PDF・Office 文書の Markdown への変換 |
 
-版ごとの変更点は [CHANGELOG.md](./CHANGELOG.md) にあります。
+バージョンごとの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) にあります。
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v11.0.63** に入る Skill の数は、AI ツールごとに違います。
+**NDFプラグイン v11.2.0** に入る Skill の数は、AI ツールごとに違います。
 Claude Code向け core 50個、Codex向け core 46個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
 元Skills（50個）の内訳は次のとおりです。
   - Pull Request とレビュー (7): pr, pr-tests, fix, pr-review, cherry-pick-pr, deploy, merged
@@ -143,7 +143,7 @@ Claude Code向け core 50個、Codex向け core 46個です（配る先は [mani
 | --- | --- |
 | NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
 | 並行開発の役割と用語 | [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md) |
-| 版ごとの変更点 | [CHANGELOG.md](./CHANGELOG.md) |
+| バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |
 | 質問・不具合の報告・要望 | [SUPPORT.md](./SUPPORT.md) |
 | 脆弱性の報告 | [SECURITY.md](./SECURITY.md)。**公開の issue には書かないでください** |

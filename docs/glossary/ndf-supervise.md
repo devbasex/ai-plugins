@@ -22,7 +22,7 @@ supervise.py がプランをキューで流し、ステップを進めて結果�
 | done | — | キューが終わったときに書く結果の JSON。wait は done か attention の行まで待つ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 資源のタグ | `resource_tag` | ステップが使う、共有する外部のスロットの名前（今は graphql だけ） | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
 | 資源のクォータ | `resource_limit` | 資源のタグごとの、同時に流せるステップの本数の上限（.ndf/supervise.json の queue.resources） | — | — | `docs/specifications/ndf-rebuild.md` |
-| 重なりの組 | `overlap_pair` | 同じステージの 2 本のプランで、触るファイルに等しいファイルの設定を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない | — | — | `docs/specifications/ndf-supervise-queue-overlap-by-file.md` |
+| 重なりの組 | `overlap_pair` | 同じステージの 2 本のプランで、触るファイルに重なる値（同じファイルで、名前が無いか交わる）を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない | — | — | `docs/specifications/ndf-supervise-queue-overlap-by-file.md` |
 | 偽の重なり | — | 重なりの組と判定された 2 本のプランのうち、両方の実装の PR が実際に変えたファイルに共通するものが 1 つも無い組 | — | — | `docs/specifications/ndf-supervise-queue-overlap-by-file.md` |
 | ディレクトリの設定 | — | 触るファイルの 1 行で、末尾が / のもの。設計の結果のステージは作業場所の既存のディレクトリをこの形に揃える。重なりの組の判定と除外の行に使わない | — | — | `docs/specifications/ndf-supervise-queue-overlap-by-file.md` |
 | 共有の一覧 | `shared_list` | 複数のプランが同じ行の並びへ書き足すファイル（索引など）。.ndf/supervise.json の queue.shared に書く | — | — | `docs/specifications/ndf-supervise-queue-overlap-by-file.md` |

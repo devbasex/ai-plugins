@@ -12,6 +12,7 @@ import pytest
 from lock_probe import taken_by_another
 
 from ndf.core import durable
+from ndf.progress import command
 
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
@@ -229,7 +230,25 @@ def test_store_root_is_shared_by_worktrees(tmp_path):
     subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", str(tmp_path / "wt")], check=True)
     (repo / "sub").mkdir()
 
-    expected = (repo / ".git").resolve() / "ndf" / "state"
-    assert durable.store_root("ndf", repo) == expected
-    assert durable.store_root("ndf", repo / "sub") == expected
-    assert durable.store_root("ndf", tmp_path / "wt") == expected
+    expected = repo.resolve() / ".ndf" / "var" / "state"
+    assert command.store_root_of(repo) == expected
+    assert command.store_root_of(repo / "sub") == expected
+    assert command.store_root_of(tmp_path / "wt") == expected
+
+
+def test_a_record_read_inside_a_session_has_the_new_paths(tmp_path):
+    """前のバージョンが耐久の記録に書いた旧位置の絶対パスは、読み出しで新しい位置になる（#4244）。"""
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    main = repo.resolve()
+    root = main / ".ndf" / "var" / "state"
+    old = str(main / ".git" / "ndf" / "state")
+    written = {"url": f"sqlite:///{old}/dbos/x.sqlite", "values": [old + "/progress-work", old + ".lock"], "n": 1}
+    with durable.session(root, "relocate"):
+        serializer = durable._serializer()
+        text = serializer.serialize(written)
+        got = serializer.deserialize(text)
+    new = str(root)
+    assert got == {"url": f"sqlite:///{new}/dbos/x.sqlite", "values": [new + "/progress-work", old + ".lock"], "n": 1}
+    assert durable._serializer().deserialize(text) == written
+    durable.release_store(root)

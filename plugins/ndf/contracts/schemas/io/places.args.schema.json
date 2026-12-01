@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/places.args.schema.json",
+  "title": "ndf places の引数",
+  "description": "ndf places が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "path",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "保存先の名前（保存先の表 locations の id）",
+          "x-ndf-positional": true
+        },
+        "--prepare": {
+          "type": "boolean",
+          "description": "フォルダを作り、追跡しないものは無視させてから返す"
+        },
+        "--cwd": {
+          "type": "string",
+          "default": ".",
+          "description": "保存先を数え始める作業ディレクトリ"
+        }
+      },
+      "required": [
+        "subcommand",
+        "name"
+      ]
+    }
+  ]
+}

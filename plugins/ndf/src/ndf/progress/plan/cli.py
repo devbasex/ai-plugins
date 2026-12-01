@@ -63,7 +63,7 @@ from ndf.cli import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
-from ndf.core import actors, durable, merge_approval
+from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
     BY_HUMAN,
@@ -147,7 +147,7 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
         raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
     try:
         with store.open_existing(url, root) as st, store.transaction(st) as conn:
-            repo = command.repo_id(cwd, st.root)
+            repo = command.repo_id(cwd)
             if store.read_machine(conn, plan_id(repo, a.resume)) is None:
                 raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
     except store.StoreNotReady:
@@ -767,8 +767,8 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
     root, url = command.prepare_checkout_store(cwd)
     if repo is not None:
         return run.Where(root=root, url=url, repo=repo, cwd=cwd)
-    with store.open_store(url, root) as st:
-        return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
+    with store.open_store(url, root):
+        return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 
 class KeepStartError(Exception):
@@ -911,6 +911,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     durable.StoreStopped: lambda exc: exc.stopped(TOOL),
     sa.exc.SQLAlchemyError: functools.partial(command.stopped_db, TOOL),
     identity.IdentityError: lambda exc: result.stopped(TOOL, "config_broken", str(exc)),
+    places.PlaceError: lambda exc: result.stopped(TOOL, exc.kind, exc.detail),
     github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
     KeepStartError: lambda exc: result.stopped(TOOL, "precondition", str(exc)),
     subprocess.CalledProcessError: lambda exc: result.stopped(
@@ -933,6 +934,7 @@ STOPPABLE = (
     contracts.ContractError,
     GitError,
     identity.IdentityError,
+    places.PlaceError,
     github.GitHubError,
     subprocess.CalledProcessError,
 )

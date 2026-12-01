@@ -40,7 +40,7 @@ from typing import Any, Mapping, Optional
 
 from filelock import FileLock, Timeout
 
-from ndf import contracts, identity
+from ndf import contracts, identity, place_paths
 from ndf.adapters import launch_approval, launch_records, launch_settings
 from ndf.adapters.experiment_rows import TABLE as TABLE
 from ndf.adapters.experiment_rows import Where as Where
@@ -478,7 +478,7 @@ def records_dir(env: Optional[Mapping[str, str]] = None) -> Path:
     var = facts.value("locations", location, "env")
     if var in env and env[var]:
         return Path(env[var])
-    return identity.load().state_dir / facts.value("locations", location, "path")
+    return identity.load().state_dir / place_paths.rel(location)
 
 
 def _store_file(root: Path, file_id: str) -> Path:

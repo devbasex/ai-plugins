@@ -1,0 +1,7 @@
+{
+  "meaning": "GitHub の API の誤り（読めない・書けない。404 とレート制限を含む）で、版上げの PR の組み立てなどが何も書かずに止まった。誤りが収まってから打ち直す",
+  "std_type": "communication",
+  "exit": "failed",
+  "route": "conductor",
+  "retry": null
+}

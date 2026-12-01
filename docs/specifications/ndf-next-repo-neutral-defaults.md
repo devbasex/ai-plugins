@@ -260,7 +260,7 @@ ndf-next の形のプラグインは、Skill の一覧を `manifests/skills.json
 | --- | --- |
 | `form` | リリースの形（利用者へ届く仕組みの種類）。リリースの形の表 `contracts/domains/release-forms.json` の行を指し、表が届き方と扱い（`supported`）を持つ。扱わない形（`desktop`）では `materials`・`assemble`・`publish` が何もせずに `precondition` で止まり、表の理由を出す |
 | `version_store` | バージョンの保存先（`plugin`・`json`・`pubspec`・`tag`・`none`）。種類ごとの保存先のアダプター（`domains/release/version_store.py`）が、バージョンの単位の一覧・バージョンの読み書き・書き換えてよいパスを同じインタフェースで持つ。バージョンの単位は、保存先 `plugin` ではマーケットプレイスに登録したプラグイン 1 つ、ほかではリポジトリ全体の 1 つ |
-| `tag`・`branch`・`changelog_heading` | 名前の書式。タグ・リリースブランチ・CHANGELOG の見出しを作り、同じ書式で読み戻す。`tag` は既定を持たない（`null` はタグを作らない）。`branch` の既定は `release/v{version}`、見出しの既定は `## [{plugin} {version}] - {date}` |
+| `tag`・`branch` | 名前の書式。タグ・リリースブランチの名前を作り、同じ書式で読み戻す。`tag` は既定を持たない（`null` はタグを作らない）。`branch` の既定は `release/v{version}`。変更点は版上げの PR の本文に載り、リポジトリのファイルには書かない（[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md) の「版上げの PR の変更点」） |
 
 - 材料の収集・組み立て・タグは保存先の種類の名前で分岐せず、アダプターのインタフェースだけを呼ぶ。種類を足すときは、アダプター 1 つと `version_store.KINDS` とスキーマの行を足す
 - 範囲の起点（承認資料とリリースブランチに集める差分の古い側の端）は、リリース方式ごとに次の表のとおり決まる（`domains/release/since_decide.py` の区分）。`trunk` の `release_pr` と `release_branch` は別の方式で、どちらもバージョンの単位ごとの前のリリースを起点にする。前のリリースの起点は、前のバージョンのタグ、無ければ今のバージョンが保存先に入ったコミット、それも無ければ本番ブランチの最初のコミットである。`trunk` で本番ブランチの HEAD を起点にしないのは、ベースブランチと本番ブランチが同じなので範囲が空になるためである

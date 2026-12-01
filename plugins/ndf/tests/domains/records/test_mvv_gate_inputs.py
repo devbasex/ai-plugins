@@ -16,7 +16,7 @@ import pytest
 import sqlalchemy as sa
 
 from ndf import contracts
-from ndf.core import merge_approval
+from ndf.core import merge_approval, places
 from ndf.domains.records import cli, mvv_gate
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.progress import command, definition, invoke, model, stage_inputs, store
@@ -245,10 +245,10 @@ class _BranchOnlyGit:
 
 def test_a_worktree_at_the_same_path_is_not_checked_with_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 作業場所とリポジトリの根（root）が同じパスなら、共通ディレクトリを Git に問わない
-    def no_git(where: Path) -> str:
+    def no_git(where: Path) -> Path:
         raise AssertionError("同じパスで共通ディレクトリを問うた")
 
-    monkeypatch.setattr(mvv_gate, "_common_dir", no_git)
+    monkeypatch.setattr(places, "common_dir", no_git)
     monkeypatch.setattr(mvv_gate, "Git", _BranchOnlyGit)
     assert mvv_gate.pr_number(tmp_path, "design", _plan_inputs(tmp_path, worktree=str(tmp_path)), Hub(5, {})) == 5
 

@@ -3,7 +3,9 @@
 計測のスクリプト（`scripts/token-usage.py` の軸 `release` と `scripts/measure/claude-p-usage.py`）が呼ぶ
 唯一の寄せ方。寄せる順は次のとおり:
 
-1. CHANGELOG の版の節（`## [<plugin> <版>]`）に PR の番号が載っていれば、その版（`changelog`）
+1. 本番ブランチのコミットの行 `Ndf-Unit-Pulls: <plugin> <版> ...`（件名を問わない）か、その単位の行が無ければ
+   件名 `Release: <plugin> v<版>` のコミットの `Ndf-Included-Pulls` に PR の番号が載っていれば、その版
+   （`release_commit`。#4882 の決定 6）
 2. PR がマージ済みなら、マージの時刻の後に最初に打たれた正式版のタグ（`merged_at`）
 3. どの PR も寄せられなければ、行の時刻の後に最初に打たれた正式版のタグ（`time_only`）
 
@@ -23,8 +25,13 @@ from pathlib import Path
 
 DEFAULT_PLUGIN = "ndf"
 PR_LIST_LIMIT = 2000
-# 正式版の版数の形（タグと CHANGELOG の見出しで同じ定義を使う）
+# 正式版の版数の形（タグとリリースのコミットの件名で同じ定義を使う）
 RELEASE_VERSION = r"\d+(?:\.\d+)*"
+# リリースのコミットを探す本番ブランチ
+RELEASE_BRANCH = "main"
+# リリースのコミットの行（NDF の `record_decide` の INCLUDED_TRAILER・UNIT_TRAILER と同じ形。スクリプトは NDF のパッケージを読まない）
+_INCLUDED_LINE = re.compile(r"^Ndf-Included-Pulls: (?P<value>.*)$", re.MULTILINE)
+_UNIT_LINE = re.compile(r"^Ndf-Unit-Pulls: (?P<unit>\S+) (?P<version>\S+) (?P<value>none|#\d+(?: #\d+)*)$", re.MULTILINE)
 
 
 def ts(s: str) -> float:
@@ -41,7 +48,7 @@ class Release:
 class Placement:
     pr: int | None
     version: str | None
-    by: str  # changelog / merged_at / time_only
+    by: str  # release_commit / merged_at / time_only
     reason: str = ""  # time_only のとき、PR に寄せられなかった理由（PR 無し / pr_unmerged / 版が無い）
 
 
@@ -66,20 +73,41 @@ def load_releases(repo: Path, plugin: str = DEFAULT_PLUGIN) -> list[Release]:
     return sorted(rel, key=lambda r: r.tagged_at)
 
 
-def changelog_prs(text: str, plugin: str = DEFAULT_PLUGIN) -> dict[int, str]:
-    """CHANGELOG の `## [<plugin> <正式版>]` の節に現れる `#<番号>` → 版。先に現れた（新しい）版を採る。"""
-    head = re.compile(r"## \[" + re.escape(plugin) + " (" + RELEASE_VERSION + r")\]")
-    sec, m = None, {}
-    for line in text.split("\n"):
-        h = head.match(line)
-        if h:
-            sec = h.group(1)
-            continue
-        if line.startswith("## ["):
-            sec = None
-        if sec:
-            for n in re.findall(r"#(\d+)", line):
-                m.setdefault(int(n), sec)
+def release_commit_prs(repo: Path, plugin: str = DEFAULT_PLUGIN) -> dict[int, str]:
+    """本番ブランチのリリースのコミットの行の `#<番号>` → 版。先に現れた（新しい）版を採る。
+
+    その単位の `Ndf-Unit-Pulls` の行があれば件名にかかわらずその行の版を使う（複数のプラグインを同じリリースで出すと、
+    件名に入るのはリリースブランチの名前を決める 1 つだけ）。行が無ければ、件名が `Release: <plugin> v<版>` に
+    全体一致するコミットの `Ndf-Included-Pulls` を件名の版で読む。
+
+    版上げの PR は merge commit で入るため、リリースのコミットはマージの第 2 親の側にある。first-parent に限らない。
+    本文は複数行なので、git がコミットの間に置く NUL（`-z`）で割る。git の履歴を読めなければ空を返す。
+    """
+    proc = subprocess.run(
+        ["git", "log", "-z", "--format=%H%n%s%n%b", RELEASE_BRANCH],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return {}
+    subject = re.compile("Release: " + re.escape(plugin) + " v(" + RELEASE_VERSION + ")")
+    m: dict[int, str] = {}
+    for entry in proc.stdout.split("\0"):
+        _, _, rest = entry.partition("\n")
+        subj, _, body = rest.partition("\n")
+        # 件名に入るのはリリースブランチの名前を決める 1 つのプラグインだけなので、単位の行は件名にかかわらず読む
+        units = [u for u in _UNIT_LINE.finditer(body) if u.group("unit") == plugin and re.fullmatch(RELEASE_VERSION, u.group("version"))]
+        if units:
+            pairs = [(u.group("value"), u.group("version")) for u in units]
+        else:
+            hit = subject.fullmatch(subj)
+            if not hit:
+                continue
+            pairs = [(i.group("value"), hit.group(1)) for i in _INCLUDED_LINE.finditer(body)]
+        for value, version in pairs:
+            for n in re.findall(r"#(\d+)", value):
+                m.setdefault(int(n), version)
     return m
 
 
@@ -101,9 +129,9 @@ def load_prs(repo: Path, cache: Path | None = None, limit: int = PR_LIST_LIMIT) 
 
 
 class ReleaseMap:
-    def __init__(self, releases: list[Release], changelog: dict[int, str], prs: list[dict]):
+    def __init__(self, releases: list[Release], commits: dict[int, str], prs: list[dict]):
         self.versions = sorted(releases, key=lambda r: r.tagged_at)
-        self.changelog = changelog
+        self.commits = commits
         self.prs = {p["number"]: p for p in prs}
         self.by_branch: dict[str, list[dict]] = {}
         self.by_issue: dict[int, list[dict]] = {}
@@ -115,9 +143,7 @@ class ReleaseMap:
 
     @classmethod
     def from_repo(cls, repo: Path, prs: list[dict], plugin: str = DEFAULT_PLUGIN) -> "ReleaseMap":
-        cl = repo / "CHANGELOG.md"
-        text = cl.read_text(encoding="utf-8") if cl.exists() else ""
-        return cls(load_releases(repo, plugin), changelog_prs(text, plugin), prs)
+        return cls(load_releases(repo, plugin), release_commit_prs(repo, plugin), prs)
 
     def version_at(self, t: float | None) -> str | None:
         """時刻 t の後に最初に打たれた正式版（その作業が載る版）。"""
@@ -129,8 +155,8 @@ class ReleaseMap:
         return None
 
     def version_of_pr(self, n: int) -> tuple[str | None, str]:
-        if n in self.changelog:
-            return self.changelog[n], "changelog"
+        if n in self.commits:
+            return self.commits[n], "release_commit"
         p = self.prs.get(n)
         if p and p.get("mergedAt"):
             v = self.version_at(ts(p["mergedAt"]))

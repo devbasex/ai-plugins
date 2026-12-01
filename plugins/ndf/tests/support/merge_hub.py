@@ -111,8 +111,14 @@ class MergeHub:
     api: Any = field(default_factory=lambda: SimpleNamespace(config=SimpleNamespace(base_url="https://api.github.com/")))
     # 本文にこの文字列を含む投稿の前に打つ関数（並ぶ 2 つのコマンドの順を作る）
     before_post: Optional[Callable[["MergeHub", str], None]] = None
+    # compare で読むコミット（HEAD の SHA ごと。版上げのコミットの `Ndf-Notes` の行。#4882）
+    commits_of: dict[str, list[dict]] = field(default_factory=dict)
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
+
+    def compare_commits(self, base: str, head: str) -> list[dict]:
+        self.calls.append("compare_commits")
+        return list(self.commits_of.get(head, []))
 
     def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         self.calls.append("commit_workflow_runs")

@@ -31,6 +31,7 @@ import httpx
 
 from ndf.adapters import claude_usage
 from ndf.contracts import facts, limits
+from ndf.core import places
 from ndf.domains.relay import account_decide, account_dir, account_registry, signals
 
 NAME_RE = signals.NAME_RE
@@ -45,7 +46,7 @@ class AccountError(ValueError):
 
 
 def accounts_dir(state_dir: Path) -> Path:
-    return state_dir / facts.value("locations", "relay-accounts", "path")
+    return state_dir / places.relpath("relay-accounts")
 
 
 def pin_path(state_dir: Path) -> Path:

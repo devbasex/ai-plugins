@@ -71,7 +71,7 @@
 | 6 | ラベル `rebuild-1142` の Issue のうち今の機能の不具合を直すものが、子の PR で再現の手順を通して閉じる | 11.x へ移した | 閉じる証拠（「閉じる操作と証拠」） |
 | 7 | リリースを GitHub Actions の workflow が行い、会話のセッションは承認資料の提示と答えだけを持つ | 判定した | `release-cd.yml` が 11.0.0 のタグと GitHub Release を作った（S2-13） |
 
-**対応表の形。** 入れ替えの確かめが読むのは `feature`（今の機能）・`to`（行き先の子）・`not_built`（作らない理由）・`trial`（試走の結果）の 4 つのキーだけである。`trial` は `null` か `{"result": "passed"}`、または `failed`・`not_run` に `reason` を添えた値である。テストは `scripts/ndf-next-parity/tests/` にあり、根の pytest は収集から外す（根の `conftest.py` の `collect_ignore_glob`）。
+**対応表の形。** 入れ替えの確かめが読むのは `feature`（今の機能）・`to`（行き先の子）・`not_built`（作らない理由）・`trial`（試走の結果）の 4 つのキーだけである。`trial` は `null` か `{"result": "passed"}`、または `failed`・`not_run` に `reason` を添えた値である。テストは `scripts/ndf-next-parity/tests/` にあり、対応表と実地の記録の形のテスト（`test_table.py`・`test_field.py`）は根の pytest が収集し、CI で走る（#3692）。根の `conftest.py` の `collect_ignore_glob` が外すのは、根の環境に無い `ndf` を読む `test_skill_table.py` と、削除済みの `plugins/ndf-next` を指す `test_trial_probe.py` の 2 ファイルだけである。
 
 ### 11.x へ回したものの置き場
 

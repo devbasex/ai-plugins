@@ -1,6 +1,6 @@
 {
   "name": "mcp-chrome-devtools",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Chrome DevTools MCP server for browser automation and testing",
   "author": {
     "name": "takemi-ohama",

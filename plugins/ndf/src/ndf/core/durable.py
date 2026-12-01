@@ -8,7 +8,7 @@ DBOS は起動するか記録を読むときに初めて import する（`_load`
 
 記録の保存先（docs/specifications/ndf-rebuild.md の決定 81・82・83・84・85・86）:
 
-- チェックアウトの保存先 `<git の共通ディレクトリ>/<プラグイン名>/state/` は、先頭に形の番号 `format.json` を持つ。
+- チェックアウトの保存先（保存先の表の `ndf-state`。メインディレクトリの下）は、先頭に形の番号 `format.json` を持つ。
   使うプロセスは隣の `state.lock` を共有で持ち、番号が古い保存先は排他の下で名前を変えて退避する（`prepare_store`）
 - SQLite では、DBOS の記録を実行のキーごとのファイル `state/dbos/<キーの名前>.sqlite` に置き、`run_lock` で開くプロセスを
   1 つに限る。URL（PostgreSQL）では 1 つの DB に置き、`application_name` でキーごとに分け、起動したキーを実行の一覧 `ndf_runs` に書く
@@ -50,7 +50,6 @@ import json
 import logging
 import os
 import sqlite3
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -63,6 +62,7 @@ from typing import IO, TYPE_CHECKING, Any, TypeVar
 from ndf.adapters import run_log
 from ndf.contracts import limits
 from ndf.core import durable_locks as locks
+from ndf.core import legacy_store, places
 from ndf.core import durable_sweep as sweeping
 from ndf.core.durable_runs import (
     RUNS_TABLE as RUNS_TABLE,
@@ -126,7 +126,7 @@ LOG_LEVEL = "WARNING"
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
 # 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "9d7d2ba378f136906c2d23267c89c84307af4251cf66e37436c1b824364fddbc"
+FORMAT_SOURCE_HASH = "ee0151f8946843782431f1332cebaf946d97d8e3b6e3ac4d6ea2be170232bc3f"
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）
@@ -213,6 +213,18 @@ _REDACTORS: tuple[tuple[type, Callable[[Any, list[str]], Any]], ...] = (
 )
 
 
+# 耐久の記録の読み出しで使う、旧位置のパスの読み替えの組（`session` の間だけ持つ。#4244）
+_relocation: legacy_store.Pair | None = None
+
+
+def _relocation_of(root: Path) -> legacy_store.Pair | None:
+    """保存先 `root` のリポジトリの読み替えの組。git の外の保存先には前のバージョンの記録が無いので None。"""
+    try:
+        return places.legacy_pair(root)
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外の保存先は読み替える旧位置を持たない
+        return None
+
+
 def _serializer_class(base: type) -> type:
     class _RedactingSerializer(base):  # type: ignore[valid-type,misc]
         """耐久の記録（ワークフローの入力・ステップの出力・メッセージ・例外）へ書く値の秘密を伏せてから pickle にする（B8）。
@@ -224,6 +236,11 @@ def _serializer_class(base: type) -> type:
 
         def serialize(self, data: Any) -> str:
             return str(super().serialize(_redact(data, run_log.secret_values())))
+
+        def deserialize(self, serialized_data: str) -> Any:
+            """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""
+            value = super().deserialize(serialized_data)
+            return value if _relocation is None else legacy_store.relocate(value, _relocation)
 
         def name(self) -> str:
             return SERIALIZER_NAME
@@ -408,18 +425,6 @@ def run_url(root: Path, run_key: str) -> str:
 # --- ロック -----------------------------------------------------------------------------
 
 
-def store_root(name: str, cwd: Path) -> Path:
-    """チェックアウトの保存先 `<git の共通ディレクトリ>/<name>/state`。どの worktree から打っても同じパス。"""
-    out = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return Path(out).resolve() / name / "state"
-
-
 @contextmanager
 def run_lock(root: Path, run_key: str, database_url: str | None = None, wait: bool = True) -> Iterator[Any]:
     """実行のキーの排他。SQLite は `dbos/<キーの名前>.lock` の flock、PostgreSQL は DB 側の advisory lock。
@@ -505,11 +510,13 @@ def _retire_store(root: Path, found: int, now: datetime) -> Path:
     return target
 
 
-def _hold_shared(root: Path) -> IO[str]:
+def _hold_shared(root: Path, wait: bool = True) -> IO[str]:
+    """保存先のロックを共有で取る。`wait` が偽なら待たずに試し、取れなければ `StoreInUse`。"""
     path = locks.store_lock_path(root)
     handle = locks.open_lock_file(path)
     try:
-        locks.lock(handle, fcntl.LOCK_SH, True, path)
+        if not locks.lock(handle, fcntl.LOCK_SH, wait, path):
+            raise StoreInUse(f"保存先をほかのプロセスが使っている: {path}", (path,))
     except StoreInUse:
         handle.close()
         raise
@@ -565,11 +572,13 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
             pending_count = _report_retired(root, moved)
 
 
-def hold_existing_store(root: Path) -> bool:
+def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:
     """保存先が既に今の形なら、何も書かずに共有のロックを持って（プロセスが終わるまで）真を返す（読むだけの経路。#3959）。
 
     無い・空・形が古い保存先は、作成も退避もせずに偽。新しすぎれば `StoreFormatNewer`。`prepare_store` と違い、
-    `format.json` の DBOS の記録もそろえない。
+    `format.json` の DBOS の記録もそろえない。`keep` が偽で、このプロセスがまだロックを持っていなければ、取ったロックを
+    持ち続けずに返し、呼び手が閉じて放す（ほかの計画を一度読むだけの経路。#4295）。`wait` が偽ならロックを待たずに取り、
+    取れなければ `StoreInUse`。
     """
     if root in _held_stores:
         return True
@@ -577,9 +586,11 @@ def hold_existing_store(root: Path) -> bool:
     _refuse_newer(root, found)
     if found != STORE_FORMAT:
         return False
-    shared = _hold_shared(root)
+    shared = _hold_shared(root, wait)
     found = _read_format(root)  # 共有を取る間に退避されていないか読み直す
     if found == STORE_FORMAT:
+        if not keep:
+            return shared
         _held_stores[root] = shared
         return True
     shared.close()
@@ -862,6 +873,7 @@ def session(
     ロックを放して例外を呼び手へ渡す。抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて
     終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。`revision` はアプリのバージョンに入る（`app_version`）。
     """
+    global _relocation
     prepare_store(root)
     url = database_url or run_url(root, run_key)
     sqlite = locks.is_sqlite(url)
@@ -869,11 +881,15 @@ def session(
         if before is not None:
             before()
         swept = sweep(root) if sqlite else sweep_url(root, url)
-        launch(url, run_key, revision)
+        _relocation = _relocation_of(root)
         try:
-            yield swept
+            launch(url, run_key, revision)
+            try:
+                yield swept
+            finally:
+                shutdown()
         finally:
-            shutdown()
+            _relocation = None
         if sqlite:
             retire(root, run_key)
 

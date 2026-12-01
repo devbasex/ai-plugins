@@ -73,7 +73,7 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | --- | --- |
 | `assemble` | `contents: write`（リリースブランチを送る）・`pull-requests: write`（リリースの PR）・`checks: read`・`statuses: read` |
 | `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く）・`actions: read`（前の実行の記録を読む） |
-| `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（保存先 `tag` で公開するバージョンをリリースの PR から読む） |
+| `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
 
 `release_token` を渡さず `github.token` で `assemble` を流すときは、リポジトリの Settings → Actions → General の
 Workflow permissions で **Allow GitHub Actions to create and approve pull requests** を有効にする。既定（個人のリポジトリ。
@@ -122,7 +122,7 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 
 | 場 | 持つサブコマンド |
 | --- | --- |
-| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`dispatch-merge`（`merge_on: dispatch` の設定） |
+| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す）・`dispatch-merge`（`merge_on: dispatch` の設定） |
 | workflow | `assemble`・`merge`（と `record`）・`publish` |
 
 ## ほかの CI から呼ぶ

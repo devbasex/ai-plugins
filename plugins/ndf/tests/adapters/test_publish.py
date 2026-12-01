@@ -373,3 +373,136 @@ def test_qualified_ref_hides_a_private_source_on_a_public_target(origin: str, ex
 def test_is_public_ignores_case_and_treats_unknown_as_not_public() -> None:
     got = {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": "UNKNOWN"}
     assert not publish.is_public(got, "c/gone") and publish.is_public(got, "A/Pub")
+
+
+# ブロックの伏せ字（#4882 の Task 3）。マーカーは本文の組を表す試験用の形で、組の判定は notes_decide が持つ
+START, END = "<!-- notes:start -->", "<!-- notes:end -->"
+
+
+def _pairs(text: str) -> list[tuple[int, int]]:
+    """開始と終わりのマーカーがそろった組の範囲（試験用の `steady`）。"""
+    return [(m.start(), m.end()) for m in re.finditer(re.escape(START) + r".*?" + re.escape(END), text, re.S)]
+
+
+def _steady_body(name: str) -> str:
+    return f"外側の {name}\n{START}\n- {name} が打った /home/{name}/x と {TOKEN}\n{END}\n"
+
+
+def test_steady_inside_is_the_same_on_two_accounts_and_outside_is_scrubbed() -> None:
+    got = []
+    for name in ("runner", "node-user"):
+        fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+        (text,), dropped = publish.Publisher(fake.hub, frozenset({name})).guarded(_steady_body("runner"), steady=_pairs)
+        got.append((text, dropped))
+    runner, node = got
+    inner = runner[0][runner[0].index(START) :]
+    assert inner == node[0][node[0].index(START) :]
+    assert "runner が打った" in inner and "/home/runner" not in inner and TOKEN not in inner
+    # 外側の同じ語は打った環境のアカウント名なら置き換わる
+    assert runner[0].startswith(f"外側の {publish.ACCOUNT_TEXT}") and node[0].startswith("外側の runner")
+
+
+def test_steady_on_a_lone_start_marker_has_no_inside() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    body = f"{START}\n- runner が打った\n"
+    (text,), _ = publish.Publisher(fake.hub, frozenset({"runner"})).guarded(body, steady=_pairs)
+    assert "runner" not in text
+
+
+def test_steady_inside_holding_a_secret_env_value_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "s3cr3t-value-for-test"
+    monkeypatch.setenv("NDF_TEST_TOKEN", secret)
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    with pytest.raises(publish.SteadySecret) as caught:
+        publish.Publisher(fake.hub, ACCOUNTS).edit_body(4, f"{START}\n{secret}\n{END}\n", steady=_pairs)
+    assert secret not in str(caught.value) and fake.writes == []
+    # 外側の値は今の検査のまま伏せる
+    (text,), _ = publish.Publisher(fake.hub, ACCOUNTS).guarded(f"{secret}\n{START}\n{END}\n", steady=_pairs)
+    assert secret not in text
+
+
+def test_without_steady_the_inside_accounts_are_scrubbed() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    (text,), dropped = publish.Publisher(fake.hub, frozenset({"runner"})).guarded(_steady_body("runner"))
+    assert "runner が打った" not in text and dropped["account"] == 2
+
+
+def test_comment_unchanged_passes_steady() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    body = f"{START}\n- runner が打った\n{END}\n"
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).comment_unchanged(4, body, steady=_pairs) is not None
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).comment_unchanged(4, body) is None
+
+
+def test_whole_is_one_span_over_the_text() -> None:
+    assert publish.whole("abc\n") == [(0, 4)]
+
+
+def test_locate_returns_lines_and_kinds_without_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "s3cr3t-value-for-test"
+    monkeypatch.setenv("NDF_TEST_TOKEN", secret)
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC", PRIVATE_REPO: "PRIVATE"})
+    text = f"runner の行\n{TOKEN}\n{PRIVATE_REPO}#3\n/home/x/y\nalice@example.co.jp\n値 {secret}\n"
+    hits = publish.Publisher(fake.hub, frozenset({"runner"})).locate(text)
+    assert hits == [(2, "secret_shape"), (3, "private_ref"), (4, "home"), (5, "email"), (6, "secret_value")]
+    assert all(secret not in str(h) and TOKEN not in str(h) for h in hits) and fake.writes == []
+
+
+def test_locate_without_hits_is_empty() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).locate("runner の行\n") == []
+
+
+def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans() -> None:
+    # 範囲は順不同・重なり・空を含んでよい。外側と内側の件数は足し合わせ、秘密は何か所でも 1 件
+    outer = f"alice-local a@example.co.jp {TOKEN}\n"
+    inner = f"[alice-local /home/bob/x {TOKEN}]\n"
+    text = outer + inner + outer + inner + outer
+    first = len(outer)
+    second = len(outer + inner + outer)
+    spans = [(second, second + len(inner)), (first + 5, first + len(inner)), (3, 3), (first, first + 8), (9, 2)]
+    got = publish._steady_scrub(text, spans, True, set(), ACCOUNTS, None)
+    safe_outer = f"{publish.ACCOUNT_TEXT} {publish.EMAIL_TEXT} {publish.run_log.MASK}\n"
+    safe_inner = f"[alice-local {publish.HOME_TEXT}/x {publish.run_log.MASK}]\n"
+    assert got.text == safe_outer + safe_inner + safe_outer + safe_inner + safe_outer
+    assert got.dropped == {"account": 3, "email": 3, "home": 2, "secret": 1}
+
+
+@pytest.mark.parametrize(
+    ("spans", "expected", "count"),
+    [
+        ([], "{a} {a}", 2),
+        ([(0, 11)], "alice-local {a}", 1),
+        ([(12, 23)], "{a} alice-local", 1),
+        ([(0, 23)], "alice-local alice-local", 0),
+    ],
+)
+def test_steady_scrub_with_spans_at_the_edges(spans: list[tuple[int, int]], expected: str, count: int) -> None:
+    got = publish._steady_scrub("alice-local alice-local", spans, True, set(), ACCOUNTS, None)
+    assert got.text == expected.format(a=publish.ACCOUNT_TEXT)
+    assert got.dropped == ({"account": count} if count else {})
+
+
+def test_steady_scrub_scrubs_each_piece_on_its_own() -> None:
+    # 境をまたぐ値は一致せず、隣り合う範囲は 1 つにまとまらない（切れ目の後ろは本文の先頭と同じに見る）
+    assert publish._steady_scrub("a@example.co.jp", [(0, 5)], True, set(), (), None) == publish.Scrubbed("a@example.co.jp", {})
+    got = publish._steady_scrub("xalice-local", [(0, 1)], True, set(), ACCOUNTS, None)
+    assert got.text == f"x{publish.ACCOUNT_TEXT}" and got.dropped == {"account": 1}
+    assert publish._steady_scrub("", [(0, 0)], True, set(), ACCOUNTS, None) == publish.Scrubbed("", {})
+
+
+def test_steady_scrub_passes_private_and_bare_to_both_sides_and_env_secrets_only_outside(monkeypatch: pytest.MonkeyPatch) -> None:
+    value = "plain-secret-value-123"
+    monkeypatch.setenv("MY_API_TOKEN", value)
+    part = f"{PRIVATE_REPO}#3 と {PRIVATE_REPO} と {value}\n"
+    got = publish._steady_scrub(part + part, [(0, len(part))], True, {PRIVATE_REPO}, (), PRIVATE_REPO)
+    ref = publish.PRIVATE_REF_TEXT
+    assert got.text == f"{ref} と {ref} と {value}\n{ref} と {ref} と {publish.run_log.MASK}\n"
+    assert got.dropped == {"private_ref": 4, "secret": 1}
+
+
+def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> None:
+    part = f"alice-local /home/bob {PRIVATE_REPO}#3 {TOKEN}\n"
+    got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, None)
+    safe = f"alice-local /home/bob {PRIVATE_REPO}#3 {publish.run_log.MASK}\n"
+    assert got.text == safe + safe and got.dropped == {"secret": 1}

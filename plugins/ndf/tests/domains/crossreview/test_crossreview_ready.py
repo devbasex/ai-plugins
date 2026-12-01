@@ -10,7 +10,7 @@ import pytest
 
 from ndf.adapters import git, training
 from ndf.contracts import result
-from ndf.core.converge import location
+from ndf.core import places
 from ndf.domains.crossreview import changes, cli, drive, report_decide, scope_decide, store
 from ndf.domains.records import mvv
 
@@ -108,10 +108,10 @@ def test_unusable_settings_stop_run_and_scope_in_the_same_way(
 def test_unknown_main_directory_stops_run_and_scope_as_a_precondition(
     command: str, wt: Path, tmp_path: Path, capsys, monkeypatch, no_launch
 ) -> None:
-    def broken(g: git.Git) -> Path:
-        raise git.GitError("common dir を読めない")
+    def broken(cwd: Path) -> Path:
+        raise places.PlaceError("precondition", "common dir を読めない")
 
-    monkeypatch.setattr(location, "main_worktree", broken)
+    monkeypatch.setattr(places, "main_dir", broken)
     _, got = run_cli(capsys, *_argv(command, wt, tmp_path / "st"))
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
     assert got["cause"]["detail"].startswith(f"{wt} のメインディレクトリを決められず")

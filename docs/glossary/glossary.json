@@ -1413,7 +1413,7 @@
     {
       "term": "リリース済みバージョン",
       "context": "ndf-instructions",
-      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（変更履歴の文書・タグ）は設定が決める",
+      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（タグの形）は設定が決める",
       "source": "docs/specifications/ndf-instruction-files-check.md",
       "deprecated": [
         "出た版"
@@ -1586,8 +1586,7 @@
       "context": "ndf-worktree",
       "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json）",
       "code": "registry",
-      "source": "docs/specifications/ndf-testenv-lock-and-registry.md",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "ポーリング",
@@ -3135,7 +3134,7 @@
     {
       "term": "重なりの組",
       "context": "ndf-supervise",
-      "meaning": "同じステージの 2 本のプランで、触るファイルに等しいファイルの設定を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
+      "meaning": "同じステージの 2 本のプランで、触るファイルに重なる値（同じファイルで、名前が無いか交わる）を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
       "code": "overlap_pair",
       "source": "docs/specifications/ndf-supervise-queue-overlap-by-file.md"
     },
@@ -3640,36 +3639,30 @@
       "context": "ndf-release",
       "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない",
       "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "更新情報の節"
-      ]
-    },
-    {
-      "term": "バージョンのセクション",
-      "context": "ndf-release",
-      "meaning": "CHANGELOG.md の `## [<plugin> <基底のバージョン>]` の見出しから次の `## ` までのセクション。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT",
-      "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "deprecated": [
-        "版の節"
       ]
     },
     {
       "term": "変更点",
       "context": "ndf-release",
       "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
-      "pending_source": "issues/issue-4882-design.md"
+      "deprecated": [
+        "バージョンのセクション",
+        "版の節"
+      ],
+      "source": "docs/specifications/ndf-release-notes-github-release.md"
     },
     {
       "term": "範囲の終点",
       "context": "ndf-release",
-      "meaning": "バージョンのセクションと承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
+      "meaning": "変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
       "source": ""
     },
     {
       "term": "リリースタグ",
       "context": "ndf-release",
-      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンのセクションは工程から書き換えない",
+      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンの GitHub Release は工程から書き換えない",
       "source": ""
     },
     {
@@ -3896,7 +3889,7 @@
     {
       "term": "設計との突き合わせ",
       "context": "ndf-workflow",
-      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様と変更履歴・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
+      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
       "source": "docs/specifications/quality-gates-design-match.md"
     },
     {
@@ -4049,8 +4042,7 @@
       "term": "置き換える箇条",
       "context": "ndf-release",
       "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く",
-      "source": "plugins/ndf/skills/release/references/release-steps.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "plugins/ndf/skills/release/references/release-steps.md"
     },
     {
       "term": "状態の保存先",
@@ -5704,7 +5696,6 @@
       "context": "ndf-release",
       "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "配布物の変化なし"
       ]
@@ -6176,20 +6167,6 @@
       "source": "docs/specifications/cross-refactoring-implementation-budget.md"
     },
     {
-      "term": "古い起点",
-      "context": "ndf-cross-refactoring",
-      "meaning": "中断した cross-refactoring を続けるとき、Pull Request の今の head が、作業場所の work の HEAD と同じでもその祖先でもないこと。続けずに退避して今の head から始め直す",
-      "source": "",
-      "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避した作業場所",
-      "context": "ndf-cross-refactoring",
-      "meaning": "古い起点のために、消さずに rf<PR>.retired-<時刻> へ移した cross-refactoring の作業場所（work・read/<ランタイム>・logs）と状態ファイル。同じ Pull Request の作業場所の片付けが、作業の残りで外すかを決める",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
-    },
-    {
       "term": "作業場所",
       "context": "ndf-cross-refactoring",
       "meaning": "ndf-next の cross-refactoring が Pull Request ごとに作る保存先 <保存先>/rf<PR>。書き込み用の work・担当ごとの読み取り用 read/<ランタイム>・logs・状態ファイルを持つ",
@@ -6202,13 +6179,6 @@
       "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを打ち直すと記録のある手順を流し直さずに続ける",
       "source": "",
       "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避の途中のマーカー",
-      "context": "ndf-cross-refactoring",
-      "meaning": "作業場所の退避を始める前に退避した先へ置き、移し終えたら消すファイル。残っていれば、次の打ち直しは検証をせずに退避を続ける",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
     },
     {
       "term": "文書のファイル",
@@ -7323,6 +7293,16 @@
       "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
+      "term": "実地の結果",
+      "context": "ndf-rebuild",
+      "meaning": "NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・未実行（実行して確かめていない）のどれだったか。CI のテストと入れ替えの前の試走の結果は含まない"
+    },
+    {
+      "term": "実地の記録",
+      "context": "ndf-rebuild",
+      "meaning": "実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/`"
+    },
+    {
       "term": "子の表",
       "context": "ndf-rebuild",
       "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
@@ -7355,7 +7335,7 @@
     {
       "term": "旧い保存先",
       "context": "ndf-rebuild",
-      "meaning": "10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先（`.git/ndf/state`）の 2 つだけである。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う",
+      "meaning": "10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先の 2 つだけである。チェックアウトの保存先は、この退避の時点では `.git/ndf/state` で、後に `.ndf/var/state` へ移した。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う",
       "source": "docs/specifications/ndf-next-closed-children-subcommands.md"
     },
     {
@@ -7398,8 +7378,7 @@
       "term": "チェックアウトの保存先",
       "context": "ndf-code-structure",
       "meaning": "<メインディレクトリ>/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
-      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "形の番号",
@@ -8016,8 +7995,7 @@
       "term": "機械の状態のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "メインディレクトリの `.ndf/var/`。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ `*` だけの `.gitignore` を置く",
-      "source": "",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "定義",
@@ -8454,8 +8432,7 @@
       "term": "名前の書式",
       "context": "ndf-release",
       "meaning": "リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
-      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
       "term": "リリース対象外のファイル",
@@ -8611,21 +8588,21 @@
       "context": "ndf-design",
       "meaning": "設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる",
       "code": "touch_symbol",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-touch-symbols-and-unit-conflict.md"
     },
     {
       "term": "変えたファイル",
       "context": "ndf-parallel",
       "meaning": "単位の PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない",
       "code": "changed_files",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "重なりの知らせ",
       "context": "ndf-parallel",
       "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む",
       "code": "touches_overlap",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "リリース後レビュー",
@@ -8824,6 +8801,46 @@
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "実行の終わり方",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "ending"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が、実行の前からのものか開始の後のマージで入ったものだけのとき、改善項目を残して終える",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "実行の見送り",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。直しの上限でも残る失敗の原因として項目を戻した結果、採った改善項目が 1 つも Pull Request に残らずに終える。理由と戻した項目を残す。1 件の提案を採らない「見送った提案」とは別",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "withdrawn"
+    },
+    {
+      "term": "開始時の先頭",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗は、ここと開始の後にマージした側のコミットで比べる",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "start_head"
+    },
+    {
+      "term": "効き目の基準",
+      "context": "ndf-cross-refactoring",
+      "meaning": "改善項目を採る前に当てる条件。複雑度・行数・重複のどれを減らすかの申告と、対象の関数の測定値で決める",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "effect_floor"
     }
   ]
 }

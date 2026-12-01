@@ -30,7 +30,7 @@ import os
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -41,10 +41,10 @@ from ndf import contracts, identity
 from ndf.adapters.git import GitError
 from ndf.contracts import limits
 from ndf.contracts import named_cap
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.core import durable_locks as locks
 from ndf.progress import command, model, store
-from ndf.progress.lane import PlanView, launch, liveness, read_view
+from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
 from ndf.progress.lane.types import LaneRow, RUNNING
 
 # マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定
@@ -65,9 +65,11 @@ _UNREADABLE = (
     sa.exc.SQLAlchemyError,
     contracts.ContractError,
     GitError,
+    places.PlaceError,
     subprocess.CalledProcessError,
     OSError,
 )
+UNREADABLE = _UNREADABLE
 
 
 @dataclass(frozen=True)
@@ -188,7 +190,7 @@ def read_lanes(cwd: Path, plan: str, skip: Collection[str] = ()) -> Optional[Pla
             # ステートマシンの DB が無いチェックアウトの計画は読めない（DB を作らない）
             return PlanLanes(key, readable=False)
         with store.open_store(url, root) as st:
-            pid = model.machine_id("plan", command.repo_id(cwd, st.root), plan)
+            pid = model.machine_id("plan", command.repo_id(cwd), plan)
             if pid in skip:
                 return None
             with store.transaction(st) as conn:
@@ -196,6 +198,44 @@ def read_lanes(cwd: Path, plan: str, skip: Collection[str] = ()) -> Optional[Pla
     except _UNREADABLE:
         # 読めない計画は、動いているラッパーを 1 本ずつ数えて unreadable に載せる
         return PlanLanes(key, readable=False)
+
+
+class PeerSource(NamedTuple):
+    """ほかの計画 1 件を開く所在と、その DB の接続先と保存先。"""
+
+    place: PlanPlace
+    url: str
+    root: Path
+
+
+def peer_sources(own_id: str, places: Iterable[tuple[str, str]]) -> list[PeerSource]:
+    """（作業ディレクトリ, 計画の名前）の並びから、自分を除くほかの計画の開き先を作る（同じ計画は 1 つ）。DB は開かない。
+
+    保存先やリポジトリの識別を求められない所在は、計画の ID が分からないので飛ばす。
+    """
+    found: dict[str, PeerSource] = {}
+    for cwd, plan in places:
+        try:
+            root = command.store_root_of(Path(cwd))
+            url = store.default_url(root)
+            pid = model.machine_id("plan", command.repo_id(Path(cwd)), plan)
+        except _UNREADABLE:  # noqa: S112 ファイル: 無くなったチェックアウトの所在は、読む相手が無いので飛ばす
+            continue
+        if pid != own_id and pid not in found:
+            found[pid] = PeerSource(PlanPlace(pid, str(cwd), plan), url, root)
+    return list(found.values())
+
+
+def read_peer(source: PeerSource, deadline: float) -> PlanSide:
+    """ほかの計画の畳み込みを締め切りの中で読む。DB を作らず、保存先のロックは読み終えたら放す（#4295）。"""
+
+    def body(conn: Any) -> PlanSide:
+        view, rows = read_view(conn, source.place.plan_id)
+        ids = (view.machine_id, *(spec.machine_id for spec in view.lanes.values()))
+        return PlanSide(view, rows, seqs={mid: store.last_seq(conn, mid) for mid in ids})
+
+    with store.open_existing(source.url, source.root, deadline=deadline, keep=False) as st:
+        return store.run_within(st, body, deadline)
 
 
 def _index_dir() -> Path:

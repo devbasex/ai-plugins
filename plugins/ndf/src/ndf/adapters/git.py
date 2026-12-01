@@ -18,12 +18,14 @@ import select
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.adapters.git_isolated import isolated_env
 
 # 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
 from ndf.adapters.git_parse import _COMMIT_MARK, SURROGATE
@@ -37,6 +39,7 @@ from ndf.adapters.git_parse import decode_output as decode_output
 from ndf.adapters.git_parse import first_parent_lines as first_parent_lines
 from ndf.adapters.git_parse import github_target as github_target
 from ndf.adapters.git_parse import mask_urls as mask_urls
+from ndf.adapters.git_parse import nul_paths as nul_paths
 from ndf.adapters.git_parse import parse_name_status_log as parse_name_status_log
 from ndf.adapters.git_parse import parse_shortstat as parse_shortstat
 from ndf.adapters.git_parse import parse_status_z as parse_status_z
@@ -70,6 +73,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 END_OF_OPTIONS = "--end-of-options"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
+# 進行中のマージの相手を指す参照
+MERGE_HEAD = "MERGE_HEAD"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
 FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
@@ -155,10 +160,27 @@ Runner = Callable[[list[str], Optional[Path]], Completed]
 
 
 def _start(
-    args: list[str], cwd: Optional[Path], text: bool, stdin: Optional[bytes] = None, env: Optional[Mapping[str, str]] = None
+    args: list[str],
+    cwd: Optional[Path],
+    text: bool,
+    stdin: Optional[bytes] = None,
+    env: Optional[Mapping[str, str]] = None,
+    deadline: Optional[float] = None,
 ) -> subprocess.CompletedProcess[Any]:
-    """git を 1 回起動する。認証の入力を端末へ求めない（`NO_PROMPT`）。`stdin` があれば標準入力へ渡し、`env` があれば環境変数に足す。"""
-    return _launch(subprocess.run, args, cwd, env, capture_output=True, text=text, check=False, input=stdin)
+    """git を 1 回起動する。認証の入力を端末へ求めない（`NO_PROMPT`）。`stdin` があれば標準入力へ渡し、`env` があれば環境変数に足す。
+
+    `deadline`（`time.monotonic()` の値）があれば残りの秒を時間の上限にする。残りが無ければ起動せず、時間切れとともに `GitError`。
+    """
+    limit: dict[str, Any] = {}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise GitError(f"git {args[0]} を起動する時間が残っていない")
+        limit["timeout"] = left
+    try:
+        return _launch(subprocess.run, args, cwd, env, capture_output=True, text=text, check=False, input=stdin, **limit)
+    except subprocess.TimeoutExpired:
+        raise GitError(f"git {args[0]} が締め切りまでに終わらない") from None
 
 
 def _launch(spawn: Callable[..., Any], args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]], **io_options: Any) -> Any:
@@ -413,35 +435,79 @@ class _Batch:
             raise _failed(self.args, returncode, self._stderr())
 
 
-def _isolated_env(root: Path, objects: Path, id_length: int) -> dict[str, str]:
-    """利用者とリポジトリの設定・属性を読まない git ディレクトリを `root` に作り、そこで git を動かす環境変数を返す。
+class Roots(NamedTuple):
+    """作業ディレクトリから見たリポジトリの起点（どれも実体のパス）。`main` は主 worktree を求めた後だけ持つ。"""
 
-    `objects` のオブジェクトは alternates で読むだけで、再マージが作るオブジェクトは `root` の下に書く。マージドライバーの
-    定義が無いので外部のコマンドは起動せず、同じコミットは手元の設定によらず同じ結果になる。部分クローンの取得先の設定も無い。
+    top: Path
+    git_dir: Path
+    common: Path
+    main: Optional[Path] = None
+
+
+# 作業ディレクトリの実体のパス → 起点。CLI の 1 回の起動が 1 プロセスで、同じ作業ディレクトリに git を打ち直さない
+_ROOTS: dict[str, Roots] = {}
+
+
+def _roots_key(cwd: Path) -> str:
+    """覚えた起点のキー（作業ディレクトリの実体のパス）。"""
+    return os.path.realpath(cwd)
+
+
+def repo_roots(cwd: Path) -> Roots:
+    """`cwd` の最上位・git ディレクトリ・共通ディレクトリを、git の 1 回の起動で求めて覚える。
+
+    git の外・bare のリポジトリ・git ディレクトリの中は `GitError`（失敗は覚えない）。
     """
-    for name in ("objects/info", "refs", "tree"):
-        (root / name).mkdir(parents=True)
-    (root / "HEAD").write_text("ref: refs/heads/none\n", encoding="utf-8")
-    sha256 = "[extensions]\n\tobjectformat = sha256\n" if id_length == 64 else ""
-    config = f"[core]\n\trepositoryformatversion = {1 if sha256 else 0}\n\tbare = false\n{sha256}"
-    (root / "config").write_text(config, encoding="utf-8")
-    (root / "objects" / "info" / "alternates").write_bytes(os.fsencode(objects) + b"\n")
-    return {
-        **NO_LAZY_FETCH,
-        "GIT_NO_REPLACE_OBJECTS": "1",
-        "GIT_DIR": str(root),
-        "GIT_COMMON_DIR": str(root),
-        "GIT_WORK_TREE": str(root / "tree"),
-        "GIT_INDEX_FILE": str(root / "index"),
-        "GIT_OBJECT_DIRECTORY": str(root / "objects"),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_COUNT": "0",
-        "GIT_CONFIG_PARAMETERS": "",
-        "GIT_ATTR_NOSYSTEM": "1",
-        # 警告と誤りの行を決まった文で読む
-        "LC_ALL": "C",
-    }
+    key = _roots_key(cwd)
+    if key not in _ROOTS:
+        out = Git(Path(key)).run("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
+        lines = out.splitlines()
+        if len(lines) != 3:
+            raise GitError(f"{key} の git rev-parse の出力が 3 行でない: {out!r}")
+        git_dir, common, top = (Path(os.path.realpath(line)) for line in lines)
+        _ROOTS[key] = Roots(top, git_dir, common)
+    return _ROOTS[key]
+
+
+def forget_roots() -> None:
+    """覚えた起点を消す。"""
+    _ROOTS.clear()
+
+
+def _found_main(here: Roots) -> Path:
+    """`here` のリポジトリの主 worktree の最上位。git ディレクトリと共通ディレクトリが同じ worktree が主 worktree である。
+
+    linked worktree では候補を 1 つ作り（共通ディレクトリの名前が `.git` ならその親、違えば共通ディレクトリで git が返す
+    worktree）、そこで求めた起点が主 worktree の形と合うときだけ返す。
+    """
+    if here.git_dir == here.common:
+        return here.top
+    if here.common.name == ".git":
+        candidate = here.common.parent
+    else:
+        candidate = Path(os.path.realpath(Git(here.common).toplevel()))
+    there = repo_roots(candidate)
+    if (there.top, there.git_dir, there.common) != (candidate, here.common, here.common):
+        raise GitError(f"{candidate} が主 worktree の最上位でない（共通ディレクトリは {here.common}）")
+    return candidate
+
+
+def main_worktree_of(cwd: Path) -> Path:
+    """`cwd` のリポジトリの主 worktree の最上位。`git worktree list` は使わない（`--separate-git-dir` のリポジトリと
+    サブモジュールで管理ディレクトリを返す）。求められなければ `GitError` で、推測のパスを返さない。
+    """
+    here = repo_roots(cwd)
+    if here.main is None:
+        try:
+            main = _found_main(here)
+        except GitError as exc:
+            raise GitError(
+                f"{here.top} の主 worktree を求められない: {exc}。"
+                "bare でないリポジトリなら `git config core.worktree <メインディレクトリ>` を設定すると求められる"
+            ) from None
+        here = here._replace(main=main)
+        _ROOTS[_roots_key(cwd)] = here
+    return here.main
 
 
 @dataclass(frozen=True)
@@ -452,6 +518,8 @@ class Git:
     runner: Runner = run_git
     # git の環境変数に足す値（`run_bytes` の起動。`attempt` の起動は `runner` が足す）
     env: Optional[Mapping[str, str]] = None
+    # `attempt`・`run`・`run_bytes` の起動の締め切り（`time.monotonic()` の値）。あれば `attempt` も `runner` を通さず起動する
+    deadline: Optional[float] = None
 
     @classmethod
     def offline(cls, cwd: Optional[Path]) -> Git:
@@ -460,7 +528,10 @@ class Git:
 
     def attempt(self, *args: str) -> Completed:
         """git を起動して結果をそのまま返す（失敗でも例外にしない。成否を読むのは呼び手）。"""
-        return self.runner(list(args), self.cwd)
+        if self.deadline is None:
+            return self.runner(list(args), self.cwd)
+        proc = _start(list(args), self.cwd, text=True, env=self.env, deadline=self.deadline)
+        return Completed(proc.returncode, proc.stdout, proc.stderr)
 
     def run(self, *args: str) -> str:
         """git を起動して標準出力を返す。終了コードが 0 でなければ `GitError`。"""
@@ -471,10 +542,14 @@ class Git:
 
     def run_bytes(self, *args: str, stdin: Optional[bytes] = None, codes: Sequence[int] = (0,)) -> bytes:
         """git を起動して標準出力を元のバイト列のまま返す（改行を変えない）。終了コードが `codes` に無ければ `GitError`。"""
-        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env)
+        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env, deadline=self.deadline)
         if done.returncode not in codes:
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
         return done.stdout
+
+    def workdir(self) -> Path:
+        """git を起動する作業ディレクトリ（`cwd` が None なら今の `Path.cwd()`）。"""
+        return self.cwd if self.cwd is not None else Path.cwd()
 
     def toplevel(self) -> Path:
         """作業場所の worktree の根（`git rev-parse --show-toplevel`。サブモジュールならそのworktree）。失敗は `GitError`。
@@ -613,7 +688,7 @@ class Git:
         """
         try:
             tmp = tempfile.TemporaryDirectory(prefix="ndf-history-")
-            env = _isolated_env(Path(tmp.name), objects, id_length)
+            env = isolated_env(Path(tmp.name), objects, id_length, NO_LAZY_FETCH)
         except OSError as exc:
             raise GitError(f"履歴を読む一時ディレクトリを作れない: {exc}") from None
         with tmp:
@@ -750,7 +825,7 @@ class Git:
         `-z` で NUL 区切りに読む。改行区切りでは、既定の `core.quotePath` が日本語・タブ・引用符を含むパスを
         引用・エスケープした文字列のまま返し、呼び手が実際のファイルを開けない。
         """
-        return _nul_paths(self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}"))
+        return nul_paths(self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}"))
 
     def changed_lines(self, base: str, head: str, exclude: Iterable[str] = ()) -> int:
         """`base..head` の first-parent の各コミットの変更行数の和。`exclude` のコミットの分は数えない（#3087）。
@@ -778,18 +853,18 @@ class Git:
         return Path(os.path.realpath(common))
 
     def remote(self) -> str:
-        """この作業場所のリモート名（メインディレクトリの設定の `remote`、無ければ既定）。"""
+        """この作業場所のリモート名（メインディレクトリの設定の `remote`、無ければ既定）。
+
+        メインディレクトリを求められなければ `GitError`（既定のリモートへ代えない）。
+        """
         return self.main_and_remote()[1]
 
     def main_and_remote(self) -> tuple[Path, str]:
-        """メインディレクトリ（worktree の一覧の先頭）と、その設定のリモート名。一覧が空なら `GitError`。
+        """メインディレクトリと、その設定のリモート名。メインディレクトリを求められなければ `GitError`。
 
-        メインディレクトリのパスも要る呼び手が、一覧を取り直さずに済むよう、1 回の `git worktree list` から両方を返す。
+        メインディレクトリのパスも要る呼び手が、求め直さずに済むよう両方を返す。
         """
-        entries = self.worktrees()
-        if not entries:
-            raise GitError("メインディレクトリを求められない（git worktree list が空）")
-        main = Path(entries[0].path)
+        main = main_worktree_of(self.workdir())
         return main, remote_of(main)
 
     def remote_url(self, remote: Optional[str] = None) -> str:
@@ -863,7 +938,7 @@ class Git:
     def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
         """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
         found: dict[tuple[str, str], tuple[str, str]] = {}
-        for line in _nul_paths(self.run("ls-files", "-u", "-z")):
+        for line in nul_paths(self.run("ls-files", "-u", "-z")):
             meta, _, name = line.partition("\t")
             if name:
                 mode, oid, stage = meta.split()
@@ -912,42 +987,3 @@ class Git:
         done = self.fetch_branch(remote, name)
         if done.returncode != 0:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
-
-
-def _nul_paths(text: str) -> list[str]:
-    """`-z` の出力（NUL 区切りのパス一覧）を空の項目を除いて読む。"""
-    return [p for p in text.split("\0") if p]
-
-
-def tracked_files(g: Git, commit: str) -> list[str]:
-    """コミットのツリーの追跡ファイル。"""
-    return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
-
-
-def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
-    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
-
-    `since` を渡すと、`since` との分岐点から `commit` までに足すか変えるパス（改名は新しいパス）だけと照らす。
-
-    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
-    マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
-    作り直し（#4520）が前に確かめる。
-    """
-    untracked = _nul_paths(g.run("ls-files", "--others", "-z"))
-    if not untracked:
-        return []
-    changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
-    files = set(changed)
-    dirs = {d for f in files for d in _parents(f)}
-    return [p for p in untracked if _clashes(p, files, dirs)]
-
-
-def _parents(path: str) -> list[str]:
-    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(1, len(parts))]
-
-
-def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
-    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
-    return path in files or path in dirs or any(p in files for p in _parents(path))

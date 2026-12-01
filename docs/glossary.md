@@ -16,13 +16,13 @@
 | NDF のブランチ戦略（`ndf-branch-strategy`） | ブランチ戦略の設定がベースブランチ・スプリントブランチ・リリース方式・レビューの単位・承認の受け方を決めるときの語 | 39 | `docs/glossary/ndf-branch-strategy.md` |
 | NDF のコードの構造（`ndf-code-structure`） | NDF のスクリプトの構造・エントリポイントとコントラクト・公開する面・依存のバージョン・AI の兆候の検査の語 | 50 | `docs/glossary/ndf-code-structure.md` |
 | NDF のプロジェクトの設定（`ndf-project-settings`） | プロジェクトの設定（.ndf/）を解析で作り、選べる値と旧いキーの改名を扱うときの語 | 16 | `docs/glossary/ndf-project-settings.md` |
-| NDF の作り直し（`ndf-rebuild`） | #1142 の作り直し（ndf-next）と、旧いプラグインからの入れ替えの語。子の表・振り分け表・11.x の子 | 29 | `docs/glossary/ndf-rebuild.md` |
+| NDF の作り直し（`ndf-rebuild`） | #1142 の作り直し（ndf-next）と、旧いプラグインからの入れ替えの語。子の表・振り分け表・11.x の子 | 31 | `docs/glossary/ndf-rebuild.md` |
 | NDF の Slack 通知（`ndf-notification`） | 利用者の手を待つ時点・その種類・通知の本文と復帰先 | 3 | `docs/glossary/ndf-notification.md` |
 | NDF の外部 CLI 委譲（`ndf-agent-cli`） | cross-review / cross-refactoring が参加者の CLI を選び、起動し、監視し、結果を読むときの語。ランタイム・ホスト・参加者プール・起動結果 | 42 | `docs/glossary/ndf-agent-cli.md` |
 | NDF の cross-review（`ndf-cross-review`） | Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を定めた回数と終了条件で行う機能の用語。指摘・反証・総評・修正担当・責了 | 52 | `docs/glossary/ndf-cross-review.md` |
-| NDF の cross-refactoring（`ndf-cross-refactoring`） | 想定最大時間に収まるリファクタリング計画を立てて通す語。改善候補・改善項目・配分テーブル・最終ゲート | 73 | `docs/glossary/ndf-cross-refactoring.md` |
+| NDF の cross-refactoring（`ndf-cross-refactoring`） | 想定最大時間に収まるリファクタリング計画を立てて通す語。改善候補・改善項目・配分テーブル・最終ゲート | 75 | `docs/glossary/ndf-cross-refactoring.md` |
 | NDF のラッパー（`ndf-relay`） | ラッパーがセッションを切り替え、シェルの設定へ組み込まれるときの語 | 94 | `docs/glossary/ndf-relay.md` |
-| NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 122 | `docs/glossary/ndf-release.md` |
+| NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 121 | `docs/glossary/ndf-release.md` |
 | NDF の指示書チェック（`ndf-instructions`） | instructions-check.py が見る指示書・スコープ・読み込み量・リリース済みバージョンの語 | 7 | `docs/glossary/ndf-instructions.md` |
 | NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が課題を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 74 | `docs/glossary/ndf-issue-upkeep.md` |
 | NDF の worktree（`ndf-worktree`） | worktree の設定・セッション開始 hook・テスト環境の割り当ての語 | 33 | `docs/glossary/ndf-worktree.md` |

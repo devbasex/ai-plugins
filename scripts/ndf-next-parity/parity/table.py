@@ -18,6 +18,9 @@ import jsonschema
 HERE = Path(__file__).resolve().parent
 # ファイルの名前 → スキーマ（schema.json）の $defs の名前
 SHAPES = {"features": "features_file", "fixes": "fixes_file"}
+# 実地の記録（field/records/*.json）と確かめる対象（field/targets.json）の形の名前 → $defs の名前（#3692）。
+# `load` は SHAPES の名前を同じディレクトリの表として読むため、SHAPES とは分けて持つ
+FIELD_SHAPES = {"observations": "observations_file", "targets": "targets_file"}
 # fixes.json の部のうち、id を持つ部と、移行先（to）を持ちうる部
 ID_PARTS = ("fixes", "regressions")
 DESTINATION_PARTS = (*ID_PARTS, "intake")
@@ -42,7 +45,8 @@ def _schema() -> dict[str, Any]:
 
 
 def _schema_errors(name: str, doc: Any) -> list[str]:
-    schema = {**_schema(), "$ref": f"#/$defs/{SHAPES[name]}"}
+    """`doc` の形の誤りを、`name` で始まる行で並べる。形は `name` を SHAPES・FIELD_SHAPES から引く。"""
+    schema = {**_schema(), "$ref": f"#/$defs/{SHAPES.get(name) or FIELD_SHAPES[name]}"}
     validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
     found = sorted(("/".join(str(p) for p in e.absolute_path) or "(最上位)", e.message) for e in validator.iter_errors(doc))
     return [f"{name}: {where}: {message}" for where, message in found]
@@ -85,6 +89,33 @@ def _reference_errors(features: Mapping[str, Any], fixes: Mapping[str, Any]) -> 
 
 def _missing_rows(intake: list[dict[str, Any]], known: set[str]) -> list[str]:
     return [f"intake: #{i['issue']} の行 {i['row']} が対応表に無い" for i in intake if i["row"] is not None and i["row"] not in known]
+
+
+def field_errors(records: Mapping[str, Any], targets: Any, features: Mapping[str, Any]) -> list[str]:
+    """実地の記録のファイル（ファイル名 → 中身）と確かめる対象の誤りを並べる。空なら合う（#3692 の I1〜I4）。
+
+    形の誤りがあれば、参照は確かめずに返す（`shape_errors` と同じ順）。誤りの行はファイル名で始まる。
+    """
+    errs = _schema_errors("targets", targets)
+    for name, doc in records.items():
+        errs += [f"{name}: {e}" for e in _schema_errors("observations", doc)]
+    return errs or _field_reference_errors(records, targets, features)
+
+
+def _field_reference_errors(records: Mapping[str, Any], targets: Mapping[str, Any], features: Mapping[str, Any]) -> list[str]:
+    """対応表に無い行と、`targets.json` に無い不具合・機能を指す記録を並べる。"""
+    known = {
+        "row": ({r["id"] for r in features["rows"]}, "対応表"),
+        "defect": ({d["issue"] for d in targets["defects"]}, "targets.json"),
+        "feature": (set(targets["features"]), "targets.json"),
+    }
+    return [
+        f"{name}: observations/{i}: {key} {o[key]} が {where} に無い"
+        for name, doc in records.items()
+        for i, o in enumerate(doc["observations"])
+        for key, (values, where) in known.items()
+        if key in o and o[key] not in values
+    ]
 
 
 class Entrypoint(NamedTuple):

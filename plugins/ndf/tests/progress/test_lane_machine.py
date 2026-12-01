@@ -83,7 +83,7 @@ def other_repo(tmp_path):
     root.mkdir(parents=True, exist_ok=True)
     durable.prepare_store(root)
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        repo = command.repo_id(path, st.root)
+        repo = command.repo_id(path)
         pid = plan.create_plan(conn, repo, {**doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), "name": "q1"}, True)
         view, _ = lane.read_plan(conn, pid)
         sid = store.create_machine(conn, ("sprint", repo, "a-r1"), view.lanes["a"].machine_id, None, [])

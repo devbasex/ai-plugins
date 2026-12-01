@@ -70,6 +70,8 @@ class Unit(NamedTuple):
     task_ids: tuple[tuple[str, int], ...] = ()
     # 単位の条件が指す Issue ごとの条件一覧のハッシュ値（#4735 の決定 10。`legacy-refactor` の並びと補った単位は空）
     digests: tuple[tuple[int, str], ...] = ()
+    # 単位の触る範囲（担当タスクの `files` の和）。実装のプランの `touches` になる（#2037）。表の並びと補った単位は空
+    touches: tuple[str, ...] = ()
 
 
 def unit_key(issue: int, name: str) -> str:

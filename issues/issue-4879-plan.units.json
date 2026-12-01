@@ -1,0 +1,951 @@
+{
+  "version": 1,
+  "issues": [
+    4879
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "駆動から終了処理と PR の取得を別のモジュールへ移す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/target.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_local.py"
+      ],
+      "lines": 520,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "衝突も失敗も無い実行が完了で終わることを固定する",
+      "files": [
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "4879:27"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "終わり方の語と確かめの行を共通の部品にする",
+      "files": [
+        "plugins/ndf/src/ndf/core/converge/ending.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_ending.py"
+      ],
+      "lines": 80,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "作業場所の同期の部品を足す",
+      "files": [
+        "plugins/ndf/src/ndf/core/converge/worktree.py",
+        "plugins/ndf/tests/core/converge/test_worktree_merge.py"
+      ],
+      "lines": 240,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "push の前の取り込みをマージにする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_local_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+      ],
+      "lines": 250,
+      "criteria": [],
+      "after": [
+        "T1",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "最終ゲートの 1 周の部品を足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4879:19"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "打ち直しの比較と作業場所の合わせ方を決める関数を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/resume_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_resume.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T8",
+      "title": "自分のコミットの打ち消しを作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_withdraw.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "対象の PR と作業場所を決める部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/target.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_resume.py"
+      ],
+      "lines": 480,
+      "criteria": [],
+      "after": [
+        "T4",
+        "T7",
+        "T8",
+        "T1"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "駆動を新しい対象の準備と再開の判定へ切り替える",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_local.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/store.py",
+        "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/crossrefactor/_drive_world.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_steps.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_ready.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 620,
+      "criteria": [
+        "4879:2",
+        "4879:3",
+        "4879:4",
+        "4879:5",
+        "4879:15",
+        "4879:17",
+        "4879:18"
+      ],
+      "after": [
+        "T5",
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "履歴に取り消しの行と終わり方の行を足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/allocation.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/allocation_history_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_allocation.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_allocation_decide.py"
+      ],
+      "lines": 280,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T12",
+      "title": "効き目の測定と基準を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/effect.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/effect_decide.py",
+        "plugins/ndf/contracts/limits/cross-refactoring.effect-floor.json",
+        "plugins/ndf/contracts/schemas/limits.schema.json",
+        "plugins/ndf/pyproject.toml",
+        "plugins/ndf/uv.lock",
+        "plugins/ndf/tests/domains/crossrefactor/test_effect.py"
+      ],
+      "lines": 450,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T13",
+      "title": "静的解析の失敗の分類と原因の特定を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/lint_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py"
+      ],
+      "lines": 230,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T14",
+      "title": "静的解析を実行して直すか取り消す部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/lint_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4879:10",
+        "4879:11",
+        "4879:14"
+      ],
+      "after": [
+        "T8",
+        "T11",
+        "T13",
+        "T26"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "終わり方を決める関数を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/ending_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_ending.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4879:8"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "終了処理を終わり方の判定へ切り替える",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate_decide.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/_drive_world.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 900,
+      "criteria": [
+        "4879:1",
+        "4879:6",
+        "4879:7",
+        "4879:8",
+        "4879:9",
+        "4879:10",
+        "4879:11",
+        "4879:13",
+        "4879:16",
+        "4879:19",
+        "4879:27",
+        "4879:30"
+      ],
+      "after": [
+        "T6",
+        "T10",
+        "T14",
+        "T15",
+        "T18",
+        "T19",
+        "T26"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "開始時のテストの失敗を担当の起動と push の前に確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/adapters/github_actions.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/adapters/test_github_actions.py"
+      ],
+      "lines": 290,
+      "criteria": [
+        "4879:8",
+        "4879:29"
+      ],
+      "after": [
+        "T16"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "計画のコメントと完了報告の本文を作り直す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py",
+        "plugins/ndf/src/ndf/adapters/publish.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_report.py",
+        "plugins/ndf/tests/adapters/test_publish.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "4879:23"
+      ],
+      "after": [
+        "T3",
+        "T12"
+      ]
+    },
+    {
+      "id": "T19",
+      "title": "計画のコメントを 1 件に保って計画の時点から書く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/tests/domains/crossrefactor/_drive_world.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+      ],
+      "lines": 270,
+      "criteria": [
+        "4879:24"
+      ],
+      "after": [
+        "T10",
+        "T11",
+        "T18"
+      ]
+    },
+    {
+      "id": "T20",
+      "title": "手元の経路を終わり方の判定へ切り替える",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_local_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_local_gate_timeout.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_local.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "4879:6",
+        "4879:8",
+        "4879:9",
+        "4879:30"
+      ],
+      "after": [
+        "T17",
+        "T26"
+      ]
+    },
+    {
+      "id": "T21",
+      "title": "効き目の基準と前の取り消しの理由を計画と検証へつなぐ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/items_decide.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py",
+        "plugins/ndf/skills/cross-refactoring/prompts/add-tests.md",
+        "plugins/ndf/skills/cross-refactoring/prompts/implement.md",
+        "plugins/ndf/skills/cross-refactoring/prompts/fix.md",
+        "plugins/ndf/skills/cross-refactoring/prompts/final-fix.md",
+        "plugins/ndf/tests/domains/crossrefactor/test_effect.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4879:20",
+        "4879:21",
+        "4879:22",
+        "4879:25"
+      ],
+      "after": [
+        "T11",
+        "T12",
+        "T17"
+      ]
+    },
+    {
+      "id": "T22",
+      "title": "担当のログと退避の参照を片付け、履歴の集計を読めるようにする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/launch.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/contracts/limits/cross-refactoring.saved-ref.keep.json",
+        "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/refactor.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4879:22",
+        "4879:26"
+      ],
+      "after": [
+        "T11",
+        "T21",
+        "T23"
+      ]
+    },
+    {
+      "id": "T23",
+      "title": "終わり方の出力の語彙と承認資料の欄を足す",
+      "files": [
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/schemas/io/refactor.result.schema.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/contracts/workflow/stages/refactor.json",
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/skills/development-workflow/references/approval-request.md",
+        "plugins/ndf/tests/progress/gate/test_gate_sections.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4879:7"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T24",
+      "title": "既定の起動をブランチとマージ先を渡す形にする",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/launch_scripts.py",
+        "plugins/ndf/src/ndf/progress/refactor_values.py",
+        "plugins/ndf/tests/route/test_templates.py",
+        "plugins/ndf/tests/progress/test_invoke_refactor.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "4879:17",
+        "4879:18"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T25",
+      "title": "手順書とこのリポジトリの設定を合わせる",
+      "files": [
+        "plugins/ndf/skills/cross-refactoring/SKILL.md",
+        "plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md",
+        "plugins/ndf/skills/cross-refactoring/docs/02-plan-and-implement.md",
+        "plugins/ndf/skills/cross-refactoring/docs/04-verify-and-report.md",
+        ".ndf/project.json"
+      ],
+      "lines": 330,
+      "criteria": [
+        "4879:7",
+        "4879:12",
+        "4879:25"
+      ],
+      "after": [
+        "T20",
+        "T22",
+        "T24",
+        "T27"
+      ]
+    },
+    {
+      "id": "T26",
+      "title": "原因の項目を探して戻す部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/culprit_decide.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/culprit_gate.py",
+        "plugins/ndf/contracts/limits/cross-refactoring.blame-rounds.json",
+        "plugins/ndf/tests/domains/crossrefactor/test_culprit.py"
+      ],
+      "lines": 390,
+      "criteria": [],
+      "after": [
+        "T8",
+        "T11",
+        "T13"
+      ]
+    },
+    {
+      "id": "T27",
+      "title": "PR の落ちを直す担当へ渡す枝をプランに足す",
+      "files": [
+        "plugins/ndf/contracts/templates/cross-refactoring.json",
+        "plugins/ndf/contracts/templates/check.json",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/refactor.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/route/test_templates.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "4879:29",
+        "4879:30",
+        "4879:31"
+      ],
+      "after": [
+        "T17",
+        "T20",
+        "T22",
+        "T24"
+      ]
+    },
+    {
+      "id": "T28",
+      "title": "直す担当 ci-fix・fix に、保存先の結果のファイルと前からの落ちの手順を渡す",
+      "files": [
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/worker/test-weakening.json",
+        "plugins/ndf/src/ndf/core/worker.py",
+        "plugins/ndf/src/ndf/core/worker_fix.py",
+        "plugins/ndf/tests/worker/test_worker_fix.py",
+        "plugins/ndf/tests/worker/test_rules.py",
+        "plugins/ndf/tests/worker/test_delegate.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4879:31",
+        "4879:32"
+      ],
+      "after": []
+    }
+  ],
+  "units": [
+    {
+      "name": "駆動の分割",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "共通の部品",
+      "tasks": [
+        "T3",
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "取り込みのマージ",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "駆動の分割",
+          "reason": "分割した closing.py の取り込みを書き換える"
+        },
+        {
+          "unit": "共通の部品",
+          "reason": "merge_in を使う"
+        }
+      ]
+    },
+    {
+      "name": "最終ゲートの周の部品",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "取り込みのマージ",
+          "reason": "send の新しい形で 1 周を組み、同じ final_gate.py を変える"
+        }
+      ]
+    },
+    {
+      "name": "再開の判定",
+      "tasks": [
+        "T7"
+      ],
+      "after": []
+    },
+    {
+      "name": "打ち消し",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "共通の部品",
+          "reason": "save_ref と途中の操作の判定を使う"
+        }
+      ]
+    },
+    {
+      "name": "対象の準備",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "駆動の分割",
+          "reason": "target.py へ移した取得の関数をまとめる"
+        },
+        {
+          "unit": "共通の部品",
+          "reason": "merge_in を使う"
+        },
+        {
+          "unit": "再開の判定",
+          "reason": "decide_workspace を使い、同じテストのファイルに足す"
+        },
+        {
+          "unit": "打ち消し",
+          "reason": "resume_undo を使う"
+        }
+      ]
+    },
+    {
+      "name": "再開への切り替え",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "対象の準備",
+          "reason": "駆動が対象の準備の関数を呼ぶ"
+        },
+        {
+          "unit": "取り込みのマージ",
+          "reason": "作業場所にマージのコミットができるので、載せ直しをやめた後でないと push できない"
+        }
+      ]
+    },
+    {
+      "name": "履歴の行",
+      "tasks": [
+        "T11"
+      ],
+      "after": []
+    },
+    {
+      "name": "効き目の測定",
+      "tasks": [
+        "T12"
+      ],
+      "after": []
+    },
+    {
+      "name": "静的解析の分類",
+      "tasks": [
+        "T13"
+      ],
+      "after": []
+    },
+    {
+      "name": "原因の探索",
+      "tasks": [
+        "T26"
+      ],
+      "after": [
+        {
+          "unit": "打ち消し",
+          "reason": "undo と try_undo を使う"
+        },
+        {
+          "unit": "静的解析の分類",
+          "reason": "culprit と undo_candidates を使う"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "rejected の行を書く"
+        }
+      ]
+    },
+    {
+      "name": "静的解析の確かめ",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "静的解析の分類",
+          "reason": "分類と原因の特定の関数を使い、同じテストのファイルに足す"
+        },
+        {
+          "unit": "打ち消し",
+          "reason": "原因の項目の取り消しに使う"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "rejected の行を書く"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "原因の組が無い違反を新しい順に戻すのに使う"
+        }
+      ]
+    },
+    {
+      "name": "終わり方の判定",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "共通の部品",
+          "reason": "終わり方の語を使い、同じテストのファイルに足す"
+        }
+      ]
+    },
+    {
+      "name": "出力の語彙と承認資料",
+      "tasks": [
+        "T23"
+      ],
+      "after": [
+        {
+          "unit": "共通の部品",
+          "reason": "終わり方の表示の名前を使う"
+        }
+      ]
+    },
+    {
+      "name": "コメントの本文",
+      "tasks": [
+        "T18"
+      ],
+      "after": [
+        {
+          "unit": "効き目の測定",
+          "reason": "完了報告が効き目の合計を使う"
+        },
+        {
+          "unit": "共通の部品",
+          "reason": "終わり方の語を使う"
+        }
+      ]
+    },
+    {
+      "name": "コメントを書く出口",
+      "tasks": [
+        "T19"
+      ],
+      "after": [
+        {
+          "unit": "コメントの本文",
+          "reason": "新しい本文と edit_comment を使う"
+        },
+        {
+          "unit": "再開への切り替え",
+          "reason": "同じ drive.py と closing.py を変える"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "outcome の行を足す"
+        }
+      ]
+    },
+    {
+      "name": "終了処理の切り替え",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "再開への切り替え",
+          "reason": "記録の組と merge_recorded を使う"
+        },
+        {
+          "unit": "最終ゲートの周の部品",
+          "reason": "gate_once を回す"
+        },
+        {
+          "unit": "静的解析の確かめ",
+          "reason": "enforce を push の前に呼び、同じ prompt_decide.py を変える"
+        },
+        {
+          "unit": "終わり方の判定",
+          "reason": "decide で次の手を決める"
+        },
+        {
+          "unit": "コメントを書く出口",
+          "reason": "出口の publish を使い、同じ closing.py を変える"
+        },
+        {
+          "unit": "出力の語彙と承認資料",
+          "reason": "結果の outputs.refactor_ending の形を先に持つ"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "直しの上限で原因の項目を戻すのに使う"
+        }
+      ]
+    },
+    {
+      "name": "開始時の確かめ",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "終了処理の切り替え",
+          "reason": "hand_off を使い、同じ closing.py を変える"
+        }
+      ]
+    },
+    {
+      "name": "手元の経路",
+      "tasks": [
+        "T20"
+      ],
+      "after": [
+        {
+          "unit": "開始時の確かめ",
+          "reason": "同じ closing.py を変える"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "手元の経路で原因の項目を戻すのに使う"
+        }
+      ]
+    },
+    {
+      "name": "効き目と学びの接続",
+      "tasks": [
+        "T21"
+      ],
+      "after": [
+        {
+          "unit": "開始時の確かめ",
+          "reason": "同じ drive.py と prompt_decide.py を変える"
+        },
+        {
+          "unit": "効き目の測定",
+          "reason": "screen_items と record_after を使う"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "rejected の行を読み書きする"
+        }
+      ]
+    },
+    {
+      "name": "片付けと集計",
+      "tasks": [
+        "T22"
+      ],
+      "after": [
+        {
+          "unit": "効き目と学びの接続",
+          "reason": "同じ drive.py を変える"
+        },
+        {
+          "unit": "出力の語彙と承認資料",
+          "reason": "同じ refactor.result.schema.json を変える"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "summarize を使う"
+        }
+      ]
+    },
+    {
+      "name": "起動の組み立て",
+      "tasks": [
+        "T24"
+      ],
+      "after": [
+        {
+          "unit": "再開への切り替え",
+          "reason": "--pr と --scope を省ける run が要る"
+        }
+      ]
+    },
+    {
+      "name": "直す担当の手順",
+      "tasks": [
+        "T28"
+      ],
+      "after": []
+    },
+    {
+      "name": "PR の落ちの枝",
+      "tasks": [
+        "T27"
+      ],
+      "after": [
+        {
+          "unit": "開始時の確かめ",
+          "reason": "run が pr_ci_failed で止まる"
+        },
+        {
+          "unit": "手元の経路",
+          "reason": "run が pr_local_failed で止まる"
+        },
+        {
+          "unit": "片付けと集計",
+          "reason": "同じ cli.py・refactor.args.schema.json・commands.md を変える"
+        },
+        {
+          "unit": "起動の組み立て",
+          "reason": "同じ test_templates.py を変える"
+        },
+        {
+          "unit": "直す担当の手順",
+          "reason": "ci-fix・fix が読む結果のファイルの名前と handoff の読み方を先に持つ"
+        }
+      ]
+    },
+    {
+      "name": "手順書と設定",
+      "tasks": [
+        "T25"
+      ],
+      "after": [
+        {
+          "unit": "手元の経路",
+          "reason": "手元の経路の終わり方を書く"
+        },
+        {
+          "unit": "片付けと集計",
+          "reason": "片付けと history を書く"
+        },
+        {
+          "unit": "起動の組み立て",
+          "reason": "起動の引数を書く"
+        },
+        {
+          "unit": "PR の落ちの枝",
+          "reason": "直す担当へ渡す手順を書く"
+        },
+        {
+          "unit": "直す担当の手順",
+          "reason": "直す担当の前からの落ちの手順を書く"
+        }
+      ]
+    }
+  ]
+}

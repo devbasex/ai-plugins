@@ -42,8 +42,8 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
 from ndf.contracts import result, writing
-from ndf.core import route
-from ndf.core.converge import location, participants, worktree
+from ndf.core import places, route
+from ndf.core.converge import participants, worktree
 from ndf.domains.crossreview import (
     cli_args,
     cli_report,
@@ -329,13 +329,13 @@ def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional
         return store.layout_for(Path(args.state_dir).absolute(), "", Path())
     where = cwd if cwd is not None else Path.cwd()
     slug = repo.resolve_target_repo(args.repo, None, where).slug
-    if main is None:
-        try:
-            main = location.main_worktree(git.Git(where))
-        except (git.GitError, OSError) as exc:
-            raise LayoutUnresolved(
-                f"{where} のメインディレクトリを決められず、状態の保存先を決められない: {exc}。--state-dir を渡す"
-            ) from exc
+    try:
+        if main is None:
+            main = places.main_dir(where)
+        # 追跡しない保存先なので、作るときに中へ `.gitignore` を置く（#4244）
+        places.prepare("cross-review-state", main)
+    except (places.PlaceError, OSError) as exc:
+        raise LayoutUnresolved(f"{where} のメインディレクトリを決められず、状態の保存先を決められない: {exc}。--state-dir を渡す") from exc
     return store.layout_for(None, slug, main)
 
 
@@ -495,10 +495,10 @@ def _policy(wt: Path) -> Policy:
     そのものでも `PolicyUnresolved`（同期が設定を書き換える。PR 3944 の r5-1）。"""
     worktree.registration(wt)
     try:
-        # Git が報告する主 worktree から決める（共通ディレクトリの親とみなさない。PR 3944 の r6-2）
-        main = location.main_worktree(git.Git(wt))
+        # 主 worktree は共通ディレクトリの親とみなさずに求める（PR 3944 の r6-2）
+        main = places.main_dir(wt)
         same = main.resolve() == wt.resolve()
-    except (git.GitError, OSError) as exc:
+    except (places.PlaceError, OSError) as exc:
         raise PolicyUnresolved(f"{wt} のメインディレクトリを決められず、ランタイムの設定（allowed）を読めない: {exc}") from exc
     if same:
         # 同期が PR のコミットの `.ndf/review.json`・`.ndf/runtimes.json` をメインディレクトリへ写すため、打ち直すと PR の

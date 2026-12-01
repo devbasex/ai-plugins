@@ -220,7 +220,6 @@
           ".github/pull_request_template.md",
           ".ndf/mvv.md",
           "AGENTS.md",
-          "CHANGELOG.md",
           "CLAUDE.md",
           "CODE_OF_CONDUCT.md",
           "CONTRIBUTING.md",
@@ -305,6 +304,7 @@
           "docs/versioning-and-distribution.md"
         ],
         "tests": [
+          "scripts/tests/test_sync_version_mentions.py",
           "scripts/tests/test_validate_manifests_version.py"
         ]
       },

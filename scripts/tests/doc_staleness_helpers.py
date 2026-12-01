@@ -134,7 +134,7 @@ plugins/ndf/
 
 ## 更新情報
 
-版ごとの変更と移行の手順は CHANGELOG.md の `[ndf <版>]` の節にあります。
+版ごとの変更と移行の手順は GitHub Releases（ https://github.com/devbasex/ai-plugins/releases ）にあります。
 
 ## Codex で確かめる
 

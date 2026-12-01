@@ -242,12 +242,12 @@ def read_report(stdout: str) -> Optional[dict[str, Any]]:
     return result.last_line(stdout)
 
 
-def previous(work_dir: Path) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+def previous(work_dir: Path, pair: Optional[Any] = None) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
     """保存先の前の回の記録（`run.json`）と、その回の結果のバックアップ（終わっていなければ None。新しいバージョンなら `InternalError`）。"""
     record = plan_files.read_json(work_dir / plan_runner.RUN_FILE)
     if record is None:
         return None, None
-    return record, plan_runner.stored_result(work_dir, durable.run_name(record["key"]))
+    return record, plan_runner.stored_result(work_dir, durable.run_name(record["key"]), pair)
 
 
 def from_of(command: Any) -> Optional[str]:

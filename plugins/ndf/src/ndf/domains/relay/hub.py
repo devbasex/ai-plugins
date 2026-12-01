@@ -43,7 +43,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
-from ndf.contracts import facts, limits, named_cap
+from ndf.contracts import limits, named_cap
+from ndf.core import places
 from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
@@ -112,7 +113,7 @@ class Context:
 
 
 def hub_dir(state_dir: Path) -> Path:
-    return state_dir / facts.value("locations", "relay-hub", "path")
+    return state_dir / places.relpath("relay-hub")
 
 
 def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:

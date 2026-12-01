@@ -30,6 +30,7 @@ from typing import Any, Callable, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import agents, claude, launch_settings, training, transcript
 from ndf.contracts import facts, limits
+from ndf.core import places
 
 RUNTIMES = launch_settings.RUNTIMES
 REVIEW_ARGS = "review_args"
@@ -181,8 +182,7 @@ def setting_present(path: Path) -> bool:
 def declared_allowed(main: Path) -> Optional[frozenset[str]]:
     """メインディレクトリ `main` の `.ndf/runtimes.json` の `allowed`。設定が無ければ None。パスがあるのに読めない
     （`setting_present`）・形が違えば `UnknownParticipant`（認可の設定を黙って無視しない）。"""
-    location = facts.value("ndf-files", POLICY_FILE, "location")
-    path = main / facts.value("locations", location, "path") / facts.value("ndf-files", POLICY_FILE, "path")
+    path = main / places.file_relpath(POLICY_FILE)
     try:
         present = setting_present(path)
     except SettingUnreadable as exc:

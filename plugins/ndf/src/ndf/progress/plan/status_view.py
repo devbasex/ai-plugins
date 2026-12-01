@@ -169,6 +169,7 @@ def _plan_metrics(
         "complete": lane.plan_complete(view, rows),
         "stalled": len(stalls),
         "releases": release_counts(view),
+        **({lane.UNVERIFIED: list(view.unverified)} if view.unverified else {}),
     }
     if machine_sum is not None:
         body["machine"] = machine_sum

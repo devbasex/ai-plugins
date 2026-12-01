@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import git_sandbox
 import pytest
 
 from ndf.contracts import facts
@@ -104,6 +105,49 @@ def test_a_one_line_distribution_id_and_a_rejection_are_taken(tmp_path, body):
     (tmp_path / "answers").mkdir()
     (tmp_path / "answers" / f"{ident}.json").write_text(json.dumps(body), encoding="utf-8")
     assert external.read_answer(tmp_path, ident) == body
+
+
+def test_the_detached_keeper_writes_its_output_under_the_plan_record_dir(tmp_path, monkeypatch):
+    """linked worktree から起動しても、記録はメインディレクトリに書き、その worktree を片付けた後も読める（#4243-9）。"""
+    from ndf.progress.plan import keep, run
+
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git_sandbox.sh(main, "init", "-q", "-b", "main")
+    git_sandbox.sh(main, "commit", "-q", "--allow-empty", "-m", "init")
+    git_sandbox.sh(main, "worktree", "add", "-q", "-b", "side", str(linked))
+    seen = {}
+
+    class _Proc:
+        pid = 4242
+
+    real = keep.subprocess.Popen
+
+    def popen(argv, **kw):
+        if not hasattr(kw.get("stdout"), "name"):
+            return real(argv, **kw)
+        seen["argv"], seen["log"] = argv, kw["stdout"].name
+        return _Proc()
+
+    monkeypatch.setattr(keep.subprocess, "Popen", popen)
+    assert keep.detach("p6", linked, {}) == 4242
+    where = main.resolve() / ".ndf" / "parallel" / "p6"
+    assert seen["argv"][-3:] == ["lanes", "keep", "p6"]
+    assert seen["log"] == str(where / run.RUN_LOG)
+    assert run.record_dir(linked, "p6") == where
+    git_sandbox.sh(main, "worktree", "remove", "--force", str(linked))
+    assert run.record_dir(main, "p6") == where and (where / run.RUN_LOG).is_file()
+
+
+def test_a_recovery_line_is_a_warning_when_the_record_dir_cannot_be_found(tmp_path, monkeypatch, capsys):
+    """起動し直しの行は、保存先を求められなければ（作業ディレクトリが消えたなど）警告にして続ける。"""
+    from ndf.progress.plan import run
+
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    spec = {"cwd": str(tmp_path / "gone"), "plan": "p6"}
+    run._log_recovery(spec, "a", "w", "r1", "s1", "理由")
+    assert run.RUN_LOG in capsys.readouterr().err
 
 
 # --- 知らせとレーンの今の値（#4304 の受け入れ条件 7） -----------------------------------------------------------------

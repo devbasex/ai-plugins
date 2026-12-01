@@ -208,7 +208,7 @@ I7 を成り立たせるためにある。** 規則の点検を測り直しの�
 
 - 人が見る観点: 共通ルール・文書系 Skill の表・形式別ガイドが指す節が実在し、`layout-slide.md` と `format-slide.md` が `form-slide.md` の「ページの文言を書く」を指していること（I1）
 - `document-drafting`・`document-sources`・`document-systems`・`document-style` の frontmatter に `user-invocable: false` があり、`python3 scripts/check-skill-frontmatter.py` が 0 で終わること。`SKILL.md` が 500 行・本文の上限・`description` の上限に収まること
-- 古い名前（`document-restructuring`・`markdown-writing`）を指す参照が、確定仕様・過去の記録・`CHANGELOG.md` の外に無いこと。`claude plugin validate .` と全体テストが通ること
+- 古い名前（`document-restructuring`・`markdown-writing`）を指す参照が、確定仕様・過去の記録の外に無いこと。`claude plugin validate .` と全体テストが通ること
 - `plugins/ndf/manifests/*-skills.txt` の差分が、改名した Skill の行の他に無いこと
 - 設計文書の題の決まりに「今の問題 → 直した後」の形が残らないこと（`design-template.md`・`approval-request.md`）
 - 人が見る観点: 形式と目的の違う文書（議論用の文書・スライド・確定事項を伝える文書）で、前後の値の表・固定の章と出典の節が残ったか・キーワードの表・読み手役の結果が報告に出ること（I5・I9・I10）

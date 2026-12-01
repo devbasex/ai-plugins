@@ -70,3 +70,69 @@ def test_picked_in_reports_an_undecodable_test(tmp_path):
 def test_picked_in_reads_only_the_tracked_test_files(tmp_path):
     work = _work(tmp_path, {**FILES, "tests/test_untracked.py": "from lib import foo\n"})
     assert _picked(work, ["lib/foo.py"]).files == ("tests/test_foo.py",)
+
+
+SUPPORT = {
+    "conftest.py": "collect_ignore_glob = ['plugins/*']\n",
+    "pkg/field/__init__.py": "X = 1\n",
+    "tests/conftest.py": "import postgres_server\n",
+    "tests/__init__.py": "",
+    "tests/sub/conftest.py": "import os\n",
+    "tests/sub/__init__.py": "",
+    "tests/foo.py": "import os\n",
+    "lib/foo.py": "X = 1\n",
+}
+
+
+def test_picked_in_does_not_pick_support_files_by_the_same_stem(tmp_path):
+    # #5044: 根の conftest.py や任意の __init__.py を変えても、tests の下の準備ファイルを語幹の一致で選ばない
+    work = _work(tmp_path, SUPPORT)
+    got = related.picked_in(work, ["conftest.py", "pkg/field/__init__.py"], sorted(SUPPORT))
+    assert got.files == ()
+    assert got.unmapped == ("conftest.py", "pkg/field/__init__.py")
+
+
+def test_picked_in_still_matches_a_test_in_a_test_dir_by_the_same_stem(tmp_path):
+    work = _work(tmp_path, SUPPORT)
+    assert related.picked_in(work, ["lib/foo.py"], sorted(SUPPORT)).files == ("tests/foo.py",)
+
+
+RELATIVE = {
+    "conftest.py": "collect_ignore_glob = ['plugins/*']\n",
+    "util.py": "X = 1\n",
+    "plugins/ndf/tests/domains/conftest.py": "class FakePort: ...\n",
+    "plugins/ndf/tests/domains/test_report.py": "from .conftest import FakePort\n",
+    "lib/pkg/util.py": "X = 1\n",
+    "lib/pkg/sub/test_deep.py": "from ..util import X\n",
+}
+
+
+def test_picked_in_resolves_relative_imports_against_the_test_package(tmp_path):
+    # #5044: `from .conftest import X` は同じパッケージの conftest.py を指し、根の conftest.py の変更では選ばない
+    work = _work(tmp_path, RELATIVE)
+    tracked = sorted(RELATIVE)
+    assert related.picked_in(work, ["conftest.py"], tracked).files == ()
+    assert related.picked_in(work, ["util.py"], tracked).files == ()
+    assert related.picked_in(work, ["lib/pkg/util.py"], tracked).files == ("lib/pkg/sub/test_deep.py",)
+
+
+def test_imports_of_resolves_relative_imports_with_a_path():
+    got = related.imports_of("from .conftest import F\nfrom .. import up\nimport os\n", path="a/tests/x/test_y.py")
+    assert got == frozenset({"a.tests.x.conftest", "a.tests.x.conftest.F", "a.tests.up", "os"})
+
+
+DOCS = {
+    "scripts/parity/README.md": "# parity\n",
+    "pkg/tests/samples/README.md": "# samples\n",
+    "tests/smoke/README.md": "# smoke\n",
+    "tests/fixtures/foo.json": "{}\n",
+    "lib/foo.json": "{}\n",
+}
+
+
+def test_picked_in_does_not_pick_non_code_files_in_a_test_dir_by_the_same_stem(tmp_path):
+    # #5044（PR 5051）: README.md を変えても、テストの置く場所の README.md や同じ語幹のデータを選ばない
+    work = _work(tmp_path, DOCS)
+    got = related.picked_in(work, ["scripts/parity/README.md", "lib/foo.json"], sorted(DOCS))
+    assert got.files == ()
+    assert got.unmapped == ("lib/foo.json", "scripts/parity/README.md")
