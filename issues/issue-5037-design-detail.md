@@ -7,7 +7,10 @@
 | 語 | 意味 |
 | --- | --- |
 | C1〜C4 | 共通原則の「必ず人の承認が要る操作」のうち、秘密・認可・利用者のデータ・戻せない操作の 4 項目 |
+| 未公開環境 | 一般公開していなくて検証データだけを持ち、`.ndf/environments.json` に定めた環境 |
 | 定義 | 未公開環境の定義（`.ndf/environments.json`） |
+| 開発の起点・起点 | ブランチ戦略のベースブランチ（設定が無ければリモートの既定ブランチ） |
+| MVV 判定 | 承認ゲートを省けるかの AI の判定 |
 | 当たらない判定 | C1〜C4 の当たる範囲の外だと AI が決めること。結果の欄は `exempted` |
 | 省く・省かない | 承認ゲート（人の承認）を MVV 判定で省くかどうか |
 
@@ -53,7 +56,7 @@ plugins/ndf/
         └── crossrefactor/{prompt_decide,drive}.py
 ```
 
-依存の向き: `core` は標準ライブラリと `adapters` だけに依り、`progress` は `core` に依り、`domains` は `progress` と `core` に依ります。逆向きの import は足しません。このため、MVV 判定と cross-review が共有する「当たらない判定の突き合わせ」は `progress/gate/checks.py` に置きます。`domains` の両方がそこを呼びます。当たる範囲と定義の文を組む関数は `domains/records/environments_decide.py` に置きます。`progress` からは呼びません。`core/production_merge.py` は hook がシステムの python3 で読むため、これまでどおり標準ライブラリと `ndf.identity` だけに依ります。
+依存の向き: `core` は標準ライブラリと `adapters` だけに依り、`progress` は `core` に依り、`domains` は `progress` と `core` に依ります。逆向きの import は足しません。このため、MVV 判定と cross-review が共有する「当たらない判定の突き合わせ」は `progress/gate/checks.py` に置きます。`domains` の MVV 判定と cross-review の両方がそこを呼びます。当たる範囲と定義の文を組む関数は `domains/records/environments_decide.py` に置きます。`progress` からは呼びません。`core/production_merge.py` は hook がシステムの python3 で読むため、これまでどおり標準ライブラリと `ndf.identity` だけに依ります。
 
 ### ファイルごとの役割
 
@@ -254,7 +257,7 @@ plugins/ndf/
 | `_judge_inputs` | `mvv_gate.py` | 変更 | `(gate_name: str, number: int, project: str, body: Optional[str], rows: list[dict[str, Any]], scope: str) -> dict[str, str]` | 材料に `scope` を渡す |
 | `_judge_pull` | `mvv_gate.py` | 変更 | 変えない | ベースの MVV を読んだ後に `environments.current(root, remote)` を打ち、ブロックを材料へ、有効な名前を `MvvFacts.exempt_names` へ、定義を読んだコミットを出力へ渡す |
 | `_target` | `mvv_gate.py` | 変更 | `(hub: GitHub, pull: Pull, paths: Sequence[str]) -> tuple[dict[str, Any], dict[str, Optional[tuple[str, ...]]], list[Unread], DefinitionMerge]` | 今の照会に `release_config.definition_selections` を載せ、`definition_merge` の値を返す |
-| `_bound` | `mvv_gate.py` | 変更 | 変えない | `_target` の 4 つ目の `touches` が真なら `checks.definition_refusal` の理由で省かない |
+| `_bound` | `mvv_gate.py` | 変更 | 変えない | `_target` の 4 つ目の戻り値の `touches` が真なら `checks.definition_refusal` の理由で省かない |
 | `VERDICT_DETAILS` | `mvv_decide.py` | 変更 | 定数 | `exempted` を足し、記録の行と再利用の行へコピーする |
 
 - `_judge_pull`
@@ -575,7 +578,7 @@ plugins/ndf/
 | `ask` | `verify.py` | 変更 | 変えない | 判定役の指示にブロックを足す |
 | `_SeatResult`・`_parsed_answer` | `seats.py` | 変更 | `_SeatResult` に `exempted: tuple[dict, ...] = ()` を足す | 相手役の回答の最上位の `exempted` を `participants.listed_of(text, "exempted")` で読む |
 | `_fix_record` | `fixer.py` | 変更 | 変えない | 修正の結果の最上位の `exempted` をジャーナルへ渡し、行ごとの `exempted` は `apply_fix` へ渡す |
-| `FindingJournal.apply_fix` | `journal.py` | 変更 | `(items, handed, round_no, *, mvv=None, names: frozenset[str] = frozenset()) -> list[dict[str, Any]]` | 行の `exempted` が `checks.unmatched_exemptions` に外れたら、担当が返した `outcome`・`defer` によらずその指摘を `needs_user` の見送りにする |
+| `FindingJournal.apply_fix` | `journal.py` | 変更 | `(items, handed, round_no, *, mvv=None, names: frozenset[str] = frozenset()) -> list[dict[str, Any]]` | 行の `exempted` が `checks.unmatched_exemptions` で定義に合わないと出たら、担当が返した `outcome`・`defer` によらずその指摘を `needs_user` の見送りにする |
 | `FindingJournal.ingest_exemptions` | `journal.py` | 新設 | `(self, exempted: Sequence[Mapping[str, Any]], names: frozenset[str], round_no: int) -> list[dict[str, Any]]` | 指摘に紐づかない `exempted` を突き合わせ、外れた組ごとに、`by` が NDF の `needs_user` の見送りの指摘を 1 件作る。同じ組では増やさない。全件に `matched` を付けて返す |
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | NDF が根拠の記述の誤りとして作った指摘だけを対象にする。当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）は外し、根拠の確かめで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Sequence[Mapping[str, Any]] = ()` を足す | 記録のコメントと要約に「当たらない判定」の一覧を全文で載せる（定義に合わないものは、それと分かるように示す）。結果 JSON の `outputs.exempted` に置く |
