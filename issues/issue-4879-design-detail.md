@@ -977,9 +977,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 ## 既存の部品の再利用
 
-検索は `plugins/ndf/src/ndf/` に対して行った。
-
-| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段（`plugins/ndf/src/ndf/` を検索した） | 結果 |
 | --- | --- | --- | --- |
 | `merge_in`・`in_progress`・`save_ref`・`refs_under`・`delete_ref` | `sync_fetched`・`release/units.py` のマージ | `git grep` で `merge`・`update-ref`・`REVERT_HEAD` | `sync_fetched` は載せ直しで使えない。`units.py` は別の `domains` で import できない。`Git.attempt`・`conflicted_files`・`untracked_in_the_way`（`adapters/git_untracked.py`）を使う |
 | `select_pull`・`locate`・`scope_of` | `GitHub.open_pulls_of_head`・`pull`・`fetch_base`・`Git.changed_files`・`drive._fetch_both` | `adapters/github.py`・`worktree.py` の定義 | 使う（`_fetch_both` は移す） |
