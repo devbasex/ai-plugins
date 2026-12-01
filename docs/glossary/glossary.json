@@ -8815,7 +8815,7 @@
     {
       "term": "責了",
       "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が実行の前からのものだけのとき、改善項目を残して終える",
+      "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が、実行の前からのものか開始の後のマージで入ったものだけのとき、改善項目を残して終える",
       "source": "",
       "pending_source": "issues/issue-4879-design.md",
       "code": "signed_off"
@@ -8831,7 +8831,7 @@
     {
       "term": "開始時の先頭",
       "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗をここで比べる",
+      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗は、ここと開始の後にマージした側のコミットで比べる",
       "source": "",
       "pending_source": "issues/issue-4879-design.md",
       "code": "start_head"
