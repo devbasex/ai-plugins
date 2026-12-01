@@ -1,0 +1,18 @@
+"""GitHub の closing keywords の形（課題を閉じるキーワードと指し先）。
+
+adapters（本文の課題の読み取り）と判断のモジュール（版上げの PR の変更点から閉じる行を外す。#4882）の両方が読むので、
+最下層の contracts に置く。
+"""
+
+from __future__ import annotations
+
+import re
+
+# GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
+# 形は旧実装 plugins/ndf/scripts/lib/closing.py の CLOSING と同じ。語の後ろの `:` と空白は省いてよく（`Fix:#12`）、
+# 指し先は `#番号`・`<所有者>/<リポジトリ>#番号`・課題の URL（`https://github.com/<所有者>/<リポジトリ>/issues/<番号>`）
+CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)",
+    re.IGNORECASE,
+)

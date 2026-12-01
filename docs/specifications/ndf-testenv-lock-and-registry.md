@@ -23,7 +23,7 @@ worktree ごとのテスト環境で、**ロックを握られているかの判
 
 | 用語 | 意味 |
 | --- | --- |
-| worktree レジストリ | 割り当て・ポート・基準のタグ・公開の記録を持つ JSON。共通の git ディレクトリの下（`.git/ndf/worktree-registry.json`） |
+| worktree レジストリ | 割り当て・ポート・基準のタグ・公開の記録を持つ JSON。メインディレクトリの `.ndf/var/worktree-registry.json`（保存先は [ndf-file-locations.md](ndf-file-locations.md)） |
 | 実行中のロック | `test` と、テスト環境の回収が握るロック。`<共通 git ディレクトリ>/ndf/<環境名>.inuse.d` |
 | 空のロック | ディレクトリはあるが `pid` を持たないロック（`held` の有無は問わない） |
 | 古い | ロックのディレクトリの更新時刻が `NDF_LOCK_STALE_MINUTES`（5 分）分より前である |

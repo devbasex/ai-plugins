@@ -4,7 +4,8 @@ worktree の運用の仕組みは、リポジトリに設定（`.ndf/worktree.js
 
 - `init`: 最小の設定（`{"version": 1}`）を書く。既にある設定は上書きしない（`force` を除く）。読めない設定があれば
   書かずに止める（直すか消すかは利用者が決める）。設定と保存先が symlink なら、たどらずに断る（外のファイルを書き換えない）
-- 個人設定（`.ndf/worktree.local.json`）を追跡から外す `.ndf/.gitignore` を、無いときだけ作る（書き加えた内容を消さない）
+- 個人設定（`.ndf/worktree.local.json`）を追跡から外す行を `.ndf/.gitignore` に用意する（設定を作ったときも既にあったときも。
+  行が無ければ足し、書き加えた内容を消さない）。足せなければ警告にする
 - 書くときは同じディレクトリの一時ファイルへ書いてから付け替える（書いている途中で落ちても半端な設定を残さない）
 """
 
@@ -15,14 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from ndf.core import places
 from ndf.domains.worktree import atomic, ndf_settings
 
 # 設定の状態
 PRESENT = "present"
 ABSENT = "absent"
 UNREADABLE = "not_readable"
-# 個人設定を追跡から外す登録の名前（設定と同じディレクトリに置き、根の .gitignore に触れない）
-IGNORE_FILE = ndf_settings.GITIGNORE
 
 
 class SetupError(Exception):
@@ -51,13 +51,22 @@ class Initialized:
     warnings: tuple[str, ...] = ()
 
 
+def ignore_local(cwd: Path) -> tuple[str, ...]:
+    """個人設定の無視の行を用意する。足せなければ警告の文を返す（呼び手は止めない）。"""
+    try:
+        places.prepare_file("worktree-local", cwd)
+    except places.PlaceError as exc:
+        return (f"個人設定を git から外せない（使うなら手で登録する）: {exc}",)
+    return ()
+
+
 def init(main_dir: Path, force: bool = False) -> Initialized:
     """設定を作る。既にあれば書かずに `written=False`。"""
     shared = ndf_settings.shared_file(main_dir)
     if not force:
         got = state(main_dir)
         if got.state == PRESENT:
-            return Initialized(shared, False)
+            return Initialized(shared, False, ignore_local(main_dir))
         if got.state == UNREADABLE:
             raise SetupError(f"{got.detail}。中身を直すか、要らなければ消してから init を打ち直す")
     for p in (shared.parent, shared):
@@ -66,11 +75,4 @@ def init(main_dir: Path, force: bool = False) -> Initialized:
     shared.parent.mkdir(parents=True, exist_ok=True)
     atomic.write_text(shared, json.dumps({"version": ndf_settings.VERSION}, indent=2) + "\n")
     ndf_settings.load(main_dir)
-    ignore = shared.parent / IGNORE_FILE
-    if ignore.exists() or ignore.is_symlink():
-        return Initialized(shared, True)
-    try:
-        atomic.write_text(ignore, f"# 個人設定。各自の機械の値を書き、コミットしない\n{ndf_settings.local_file(main_dir).name}\n")
-    except OSError as exc:  # 設定は作れている。気づけるよう警告だけを返す
-        return Initialized(shared, True, (f"{ignore} を書けない（個人設定を使うなら手で登録する）: {exc}",))
-    return Initialized(shared, True)
+    return Initialized(shared, True, ignore_local(main_dir))

@@ -44,7 +44,7 @@ ndf worktree init
 | `.claude/` `.codex/` `.kiro/` `.agents/` | 各ランタイムの設定 |
 | `.serena/` | コードインテリジェンスの設定と索引 |
 | `.ndf/` | この設定ファイル |
-| `.gitignore` | worktree の登録そのものに必要 |
+| `.gitignore` | git の無視の設定 |
 
 差し替えるときは `guard.allow_paths` を書く。**空の配列は「何も許可しない」という
 指定になる**（既定へは戻らない）。

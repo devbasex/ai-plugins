@@ -16,6 +16,8 @@
 - 書く前に、書く token の書き手を読む側が信用するかを確かめ、信用されなければ 1 件も書かずに `RecordError` で止まる。
   信用されない書き手（Actions の `github.token` の github-actions[bot] など）の記録は読まれず、打ち直しで重なるため
 - 閉じる手順の読み取り（`read_release`。#4580）は `record_read` にある
+- 版上げの PR の探し方（`bump_pull`。#4882）は、公開と組み立て（単位の外の PR を集める範囲）が共有する。公開するコミットの
+  `commits/<SHA>/pulls` から選び、無ければリリースブランチの名前で閉じた PR を引き、PR のコミットの `Ndf-Notes` の行で選ぶ
 - 記録の PR（含めた PR のうち番号が最も小さい PR）の記録には、リリースの対応の記録（`acceptance`）を入れる（#4735。
   `acceptance_record`）。同じ値と単位の有効な対応の記録が既にあれば作り直さない
 """
@@ -30,7 +32,7 @@ from ndf.adapters.github import GitHub, Pull, text_of
 from ndf.adapters.github_pulls import PER_PAGE
 from ndf.adapters.publish import Publisher
 from ndf.contracts import worker_kinds
-from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, record_decide
+from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, notes_decide, record_decide
 from ndf.domains.release.record_read import Selection, candidates
 
 # リリース後テストの記録のスキーマ
@@ -99,6 +101,14 @@ class RetestWithoutReason(RecordError):
         self.items = [{"kind": worker_kinds.DELIVERY, "name": name, "number": issue, "result": "failed"} for name, issue in pairs]
 
 
+class ManyBumpPulls(Exception):
+    """公開するコミットに当たる版上げの PR が 2 つ以上ある（同じリリースブランチの名前の PR が同じコミットで本番へ入ったと読める）。"""
+
+    def __init__(self, revision: str, numbers: Sequence[int]) -> None:
+        self.numbers = tuple(sorted(numbers))
+        super().__init__(f"コミット {revision} で本番へ入った版上げの PR が 2 つ以上ある: {_listed(self.numbers)}。PR を確かめる")
+
+
 class Written(NamedTuple):
     """PR 1 本の結果（`WRITTEN` か `KEPT`）。"""
 
@@ -160,7 +170,7 @@ def pinned_included(hub: GitHub, number: int, production: str, formats: names_de
         found = ", ".join([*(f"#{n}" for n in added), *merged])
         steps = (
             "組み立ての対象のブランチに入れる変更（機能の修正など）だけを、ファイル名でなく変更の目的で選んで退避し"
-            "（版上げのコミット・CHANGELOG の本文・guide に従った追記など、このバージョンのために作った内容は退避せず、組み立て直した後に作り直す）、"
+            "（版上げのコミット・guide に従った追記など、このバージョンのために作った内容は退避せず、組み立て直した後に作り直す）、"
             "版上げの PR を閉じてそのブランチを消し（削除は戻せないので、方法にかかわらず実行の前に人の承認を得る）、"
             "退避した変更を組み立ての対象のブランチ宛ての PR にしてプロジェクトの手順でレビュー・マージし（直接コミットや直接の push はしない）、"
             "マージを確かめてから assemble で組み立て直す"
@@ -201,6 +211,105 @@ def landed_squash(hub: GitHub, production: str, sha: str) -> Optional[Pull]:
     if not tree or tree != _tree(hub.rest("GET", f"/repos/{hub.repo}/git/commits/{head}")) or not _on_production(hub, production, sha):
         return None
     return pull._replace(merge_sha=sha)
+
+
+def commit_pull_rows(hub: GitHub, revision: str) -> list[Any]:
+    """コミット `revision` を含む PR の一覧の行（`commits/<SHA>/pulls`。REST の形のまま。読めた形が配列でなければ空）。"""
+    rows = hub.rest("GET", f"/repos/{hub.repo}/commits/{revision}/pulls")
+    return rows if isinstance(rows, list) else []
+
+
+def merged_into(row: Any, production: str) -> bool:
+    """PR の一覧の行（REST の形）が、本番ブランチ `production` 宛てのマージ済みの PR か。"""
+    if not isinstance(row, dict) or row.get("merged_at") is None:
+        return False
+    return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
+
+
+def merged_at_commit(row: Any, production: str, revision: str) -> bool:
+    """PR の一覧の行が、本番ブランチ `production` 宛てのマージ済みの PR で、マージのコミットが `revision` か。"""
+    return merged_into(row, production) and text_of(row.get("merge_commit_sha")) == revision
+
+
+def _landed_with(row: Any, production: str, revision: str, merge: Mapping[str, Any]) -> bool:
+    """PR の一覧の行が、コミット `revision` で本番ブランチへ入ったマージ済みの PR か。`merge.commit` が `rebase` ならマージの
+    コミットの一致を求めない（積み直すと、版数を変えたコミットの後に別のコミットが並ぶ）。"""
+    if merge["commit"] == "rebase":
+        return merged_into(row, production)
+    return merged_at_commit(row, production, revision)
+
+
+def _strict_landed(hub: GitHub, production: str, revision: str, merge: Mapping[str, Any]) -> Optional[Pull]:
+    """`strict` の squash で、NDF がマージ済みにせずに閉じて入れた PR（`landed_squash`）。ほかの方式では読まずに None。"""
+    if merge["commit"] == "rebase" or merge["method"] != "strict":
+        return None
+    return landed_squash(hub, production, revision)
+
+
+class BumpPull(NamedTuple):
+    """版上げの PR と、探す途中で読んだその PR のコミット（`release_commits`。名前で引いたときだけ読む。読んでいなければ None）。"""
+
+    pull: Pull
+    commits: Optional[list[dict]]
+
+    def release_commits(self, hub: GitHub) -> list[dict]:
+        """PR のコミット。探す途中で読んでいればそれを使い、読み直さない。"""
+        return self.commits if self.commits is not None else release_commits(hub, self.pull)
+
+
+def bump_pull(
+    hub: GitHub,
+    formats: names_decide.NameFormats,
+    revision: str,
+    production: str,
+    released: Sequence[tuple[str, str]],
+    merge: Mapping[str, Any],
+) -> Optional[BumpPull]:
+    """コミット `revision` で本番ブランチ `production` へ入った版上げの PR。無ければ None。
+
+    `commits/<SHA>/pulls` の行から `_landed_with` で選び、無ければ `strict` の squash の PR（`_strict_landed`）、それも無ければ
+    リリースブランチの名前で引く（`_by_branch_name`。1 つの API の応答だけに預けない）。`released` は出した (単位, バージョン)、
+    `merge` は設定の `branch_strategy.merge`。閉じただけの PR は返さない。`released` が空なら名前では引かない
+    （版上げに見えないコミット）。"""
+    hit = next((r for r in commit_pull_rows(hub, revision) if _landed_with(r, production, revision, merge)), None)
+    if hit is not None:
+        return BumpPull(hub.pull(int(hit["number"])), None)
+    landed = _strict_landed(hub, production, revision, merge)
+    if landed is not None:
+        return BumpPull(landed, None)
+    return _by_branch_name(hub, formats, revision, production, released, merge)
+
+
+def _has_notes(commits: Sequence[dict], released: Sequence[tuple[str, str]]) -> bool:
+    """PR のコミット（`release_commits`）のどれかに、出した単位とバージョンの `Ndf-Notes` の行があるか。"""
+    wanted = set(released)
+    return any(wanted & set(notes_decide.notes_of_message(text_of(c["commit"]["message"]))) for c in commits)
+
+
+def _by_branch_name(
+    hub: GitHub,
+    formats: names_decide.NameFormats,
+    revision: str,
+    production: str,
+    released: Sequence[tuple[str, str]],
+    merge: Mapping[str, Any],
+) -> Optional[BumpPull]:
+    """出したバージョンのリリースブランチの名前の閉じた PR のうち、コミット `revision` で本番へ入った PR（`_landed_with`）で、
+    PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるもの。2 つ以上なら `ManyBumpPulls`。
+
+    `strict` の squash で閉じた PR は呼び手が `_strict_landed` で先に選ぶので、ここでは見ない。読んだ PR のコミットは結果と一緒に返す。"""
+    owner = hub.repo.partition("/")[0]
+    found: list[Pull] = []
+    for branch in sorted({formats.branch_of(version) for _unit, version in released}):
+        query = {"state": "closed", "base": production, "head": f"{owner}:{branch}"}
+        for row in hub.pages(f"/repos/{hub.repo}/pulls", query):
+            if _landed_with(row, production, revision, merge):
+                found.append(hub.pull(int(row["number"])))
+    read = (BumpPull(p, release_commits(hub, p)) for p in found)
+    picked = [b for b in read if _has_notes(b.release_commits(hub), released)]
+    if len(picked) > 1:
+        raise ManyBumpPulls(revision, [b.pull.number for b in picked])
+    return picked[0] if picked else None
 
 
 def closed_squash(hub: GitHub, production: str, pull: Pull) -> Optional[Pull]:

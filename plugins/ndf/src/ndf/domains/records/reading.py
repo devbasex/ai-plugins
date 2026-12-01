@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -19,7 +20,7 @@ from ndf.contracts import facts, internal, writing
 from ndf.core import branch_strategy, production_merge, release_config
 from ndf.domains.records import jsonl, mvv, pull_view
 from ndf.domains.records import reading_decide as rd
-from ndf.domains.release import forms_decide
+from ndf.domains.release import forms_decide, notes_decide
 
 # 読み手の説明の 3 点（入力のキーと、指示に書く見出し）
 READER = {
@@ -36,6 +37,11 @@ PROMPT_KEYS = {"files", "reader", "questions_kind"}
 # 任意のキー（真偽。省けば真）。偽なら現状と改善の案の書き分けの小見出しを渡さない（#4543 の決定 6）
 DISTINCTION_KEY = "distinction"
 ADD_KEYS = {"questions", "prs", "reads"}
+
+
+# 承認資料で変更点のブロックの代わりに読み手役へ見せる 1 行（#4882 の決定 3。ブロックは版上げの PR で直せない）
+NOTES_MARK = "（{unit} {version} の変更点は NDF が入れる。読む対象外）"
+_ANY_NOTES_MARK = re.compile(r"^（\S+ \S+ の変更点は NDF が入れる。読む対象外）$", re.MULTILINE)
 
 
 class ReadingInvalid(ValueError):
@@ -254,15 +260,50 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def material_hashes(text: str, expected: str) -> tuple[str, str]:
-    """承認資料の（読ませた本文のハッシュ, ファイル全体のハッシュ）。読ませた本文は `split_section` の規則でセクションを除く。"""
+def notes_mark(unit: str, version: str) -> str:
+    """単位とバージョンの変更点のブロックの代わりに置く目印の行。"""
+    return NOTES_MARK.format(unit=unit, version=version)
+
+
+def mask_notes(text: str) -> tuple[str, tuple[str, ...]]:
+    """変更点のブロックを単位ごとの目印の行に置き換えた本文と、元のブロックの並び（ブロックが無ければ本文のまま）。"""
+    found = notes_decide.blocks(text)
+    out, pos = [], 0
+    for b in found:
+        out += [text[pos : b.start], notes_mark(b.unit, b.version)]
+        pos = b.end
+    return "".join([*out, text[pos:]]), tuple(b.text for b in found)
+
+
+def restore_notes(masked: str, kept: Sequence[str]) -> Optional[str]:
+    """目印の行を元のブロック `kept` に戻す。目印の行が消えた・変わった・増えたら None。"""
+    marks = list(_ANY_NOTES_MARK.finditer(masked))
+    wanted = [notes_mark(b.unit, b.version) for k in kept for b in notes_decide.blocks(k)]
+    if len(wanted) != len(kept) or [m.group(0) for m in marks] != wanted:
+        return None
+    out, pos = [], 0
+    for m, block in zip(marks, kept, strict=True):
+        out += [masked[pos : m.start()], block]
+        pos = m.end()
+    return "".join([*out, masked[pos:]])
+
+
+def read_form(body: str, masked: bool) -> str:
+    """読ませる形の本文。`masked` が真なら変更点のブロックを目印にし、偽なら本文のまま（#4882）。"""
+    return mask_notes(body)[0] if masked else body
+
+
+def material_hashes(text: str, expected: str, masked: bool = False) -> tuple[str, str]:
+    """承認資料の（読ませた本文のハッシュ, ファイル全体のハッシュ）。読ませた本文は `split_section` の規則でセクションを除く。
+
+    `text` はブロックを含む形で受ける。`masked` が真なら、読ませた本文のハッシュはブロックを目印にした形から求める（#4882）。"""
     body, _ = split_section(text, expected)
-    return sha256(body), sha256(text)
+    return sha256(read_form(body, masked)), sha256(text)
 
 
-def material_matches(text: str, expected: str, done: Mapping[str, Any]) -> bool:
+def material_matches(text: str, expected: str, done: Mapping[str, Any], masked: bool = False) -> bool:
     """承認資料の 2 つのハッシュ（`material_hashes`）が、完了の行 `done` とどちらも同じか。"""
-    return material_hashes(text, expected) == (done[MATERIAL_SHA], done[MATERIAL_FILE_SHA])
+    return material_hashes(text, expected, masked) == (done[MATERIAL_SHA], done[MATERIAL_FILE_SHA])
 
 
 def row_fingerprint(row: Mapping[str, Any]) -> str:
@@ -449,16 +490,17 @@ def check(
     done = next((r for r in completed(docs).values() if r[FINGERPRINT] == row_fingerprint(row)), None)
     if done is None:
         return Checked([rd.NO_RECORD], questions, target, [])
-    return Checked(["material_changed"] if _material_changed(done, docs, view, material) else [], questions, target, [])
+    changed = _material_changed(done, docs, view, material, gate == "release")
+    return Checked(["material_changed"] if changed else [], questions, target, [])
 
 
 def _material_changed(
-    done: Mapping[str, Any], docs: Sequence[Mapping[str, Any]], view: pull_view.PullView, material: Optional[Path]
+    done: Mapping[str, Any], docs: Sequence[Mapping[str, Any]], view: pull_view.PullView, material: Optional[Path], masked: bool
 ) -> bool:
     if material is None:
         return not comment_has(view.comments, done[MATERIAL_FILE_SHA]) or sha256(view.body) != done[BODY_SHA]
     expected = remained_section(remained_in(docs, done["check"]))
-    return not material_matches(material.read_text(encoding="utf-8"), expected, done)
+    return not material_matches(material.read_text(encoding="utf-8"), expected, done, masked)
 
 
 def _require_prompt(entry: Any) -> None:

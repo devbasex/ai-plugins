@@ -42,6 +42,7 @@ from typing import Any, Optional
 from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import causes, limits, result
+from ndf.core import places
 from ndf.core.converge import participants, worktree
 from ndf.domains.crossrefactor import collect, drive, final_gate, items_decide, local_gate, scope, store, workspace
 from ndf.testing import declared, means
@@ -270,6 +271,7 @@ STOP_KINDS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((scope.ScopeError,), "invalid"),
     ((store.StateBroken,), "store_broken"),
     ((collect.CollectError, worktree.WorktreeUnregistered, worktree.LockFailed, worktree.SyncRefused, git.GitError), "precondition"),
+    ((places.PlaceError,), "precondition"),
     ((github.GitHubError,), "transient"),
     ((ValueError,), "invalid"),
 )

@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from ndf import cli, contracts, identity
 from ndf.adapters.git import GitError
 from ndf.contracts import causes, internal
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
 from ndf.progress.lane import launch
@@ -344,7 +344,7 @@ def repo(tmp_path, monkeypatch, detached):
     subprocess.run(["git", "init", "-q", str(path)], check=True)
     monkeypatch.chdir(path)
     yield path
-    durable.release_store(durable.store_root(identity.load().name, path))
+    durable.release_store(command.store_root_of(path))
 
 
 def test_subcommand_is_in_the_table():
@@ -873,7 +873,7 @@ def advanced(monkeypatch):
 def test_cli_run_hands_the_checkout_store_and_the_repo_path(repo, capsys, advanced):
     code, out = _cli(capsys, "run", "p6")
     assert out["cause"]["kind"] == "refused" and code == causes.exit_code("refused")
-    root = durable.store_root(identity.load().name, repo)
+    root = command.store_root_of(repo)
     assert root.is_dir() and root.parents[2] == repo
     assert advanced == [plan_run.Where(root=root, url=f"{durable.SQLITE_PREFIX}{root / store.DB_NAME}", repo=str(repo), cwd=repo)]
 
@@ -888,7 +888,7 @@ def test_cli_run_uses_the_given_progress_db(repo, capsys, advanced, monkeypatch,
     url = f"{durable.SQLITE_PREFIX}{tmp_path / 'other.sqlite'}"
     monkeypatch.setenv("NDF_PROGRESS_DB", url)
     _cli(capsys, "run", "p6")
-    assert [(w.url, w.root) for w in advanced] == [(url, durable.store_root(identity.load().name, repo))]
+    assert [(w.url, w.root) for w in advanced] == [(url, command.store_root_of(repo))]
 
 
 @pytest.mark.parametrize(
@@ -906,7 +906,8 @@ def test_cli_refuses_an_unsupported_db_url_before_preparing_the_store(repo, caps
     monkeypatch.setenv("NDF_PROGRESS_DB", url)
     code, out = _cli(capsys, *argv)
     assert code == causes.exit_code("invalid") and out["cause"] == {"kind": "invalid", "detail": detail}
-    assert not durable.store_root(identity.load().name, repo).exists() and advanced == []
+    # フォルダは求めた時点で作る。保存先の用意（形の番号を書く）はしない
+    assert not (places.resolve("ndf-state", repo) / "format.json").exists() and advanced == []
 
 
 # --- 現状固定（I-012: `_cmd_row` の振り分けを一つの表にする前） -----------------------------------------------

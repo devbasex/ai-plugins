@@ -106,6 +106,8 @@ class FakeHub:
     linked: dict[str, Any] = field(default_factory=dict)
     linked_asked: list[str] = field(default_factory=list)
     linked_batches: int = 0
+    # 配列を返す一覧の応答（パスと絞り込みの head の組ごと。`pages`）
+    lists: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     # 設定の照会（`branch_file_with`）と比較（`compare_contains`）が読む bare のリポジトリ（GitHub の代わり）と、照会したマージ先・
     # 比べた (マージ先, HEAD)・照会の応答の PR の状態に重ねる値（照会の間に PR が更新された状態を作る）
     origin: Path | None = None
@@ -116,6 +118,11 @@ class FakeHub:
     files: dict[str, tuple[str, str]] = field(default_factory=dict)
     # キューへの追加だけを求めた PR（`enqueue`）
     enqueued_prs: list[int] = field(default_factory=list)
+
+    def pages(self, path: str, query: dict | None = None) -> list[dict]:
+        head = (query or {}).get("head", "")
+        self.requests.append(("PAGES", path, query))
+        return list(self.lists.get((path, head), []))
 
     def pull(self, number: int) -> Pull:
         return self.pulls[number]

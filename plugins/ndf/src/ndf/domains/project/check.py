@@ -24,6 +24,7 @@ from ndf import contracts
 from ndf.contracts import facts
 from ndf.adapters import git
 from ndf.core import branch_strategy as bs
+from ndf.core import places
 from ndf.domains.project import analysis_record
 from ndf.domains.project.secret import redact
 from ndf.domains.records import files, jsonfile
@@ -138,17 +139,16 @@ class RepoDirs(NamedTuple):
 
 
 def repo_dirs(root: Path) -> RepoDirs:
-    """作業場所の git・メインディレクトリ・git の共通ディレクトリ。git の外なら `CheckError`。"""
+    """作業場所の git・メインディレクトリ・git の共通ディレクトリ。git の外か、メインディレクトリを求められなければ `CheckError`。"""
     repo = git.Git(root)
     done = repo.attempt("rev-parse", "--show-toplevel")
     if done.returncode != 0:
         raise CheckError(f"{root} は git の worktree ではない: {done.stderr.strip()}")
     top = git.Git(Path(done.stdout.strip()))
     try:
-        common = top.common_dir()
-    except git.GitError as exc:
+        return RepoDirs(top, places.main_dir(root), places.common_dir(root))
+    except places.PlaceError as exc:
         raise CheckError(str(exc)) from exc
-    return RepoDirs(top, common.parent, common)
 
 
 def load(main: Path) -> Optional[dict[str, Any]]:

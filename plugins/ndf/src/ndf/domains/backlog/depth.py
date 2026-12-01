@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ndf.adapters.git import Git, GitError
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.backlog import state
 from ndf.domains.backlog.model import OVERHAUL, RAN, REVIEW, TIMED_OUT, is_positive_int
 
@@ -33,11 +33,9 @@ class DepthError(Exception):
 def ndf_settings_path(cwd: Path) -> Path:
     """今の worktree の `.ndf/backlog.json`。"""
     try:
-        top = Git(cwd).toplevel()
-    except (GitError, OSError) as exc:
+        return places.file_path("backlog", cwd)
+    except places.PlaceError as exc:
         raise DepthError(f"リポジトリの根を解けない: {exc}") from exc
-    location = facts.value(state.FILES, "backlog", "location")
-    return Path(top) / facts.value("locations", location, "path") / facts.value(state.FILES, "backlog", "path")
 
 
 def ndf_settings(path: Path) -> dict[str, Any]:

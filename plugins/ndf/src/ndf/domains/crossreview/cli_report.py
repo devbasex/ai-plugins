@@ -10,8 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
-from ndf.core.converge import location
+from ndf.core import places
 from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
 
 
@@ -166,6 +165,6 @@ def _publish(
 def _main_of_cwd() -> Optional[Path]:
     """打った場所のメインディレクトリ。決められなければ None（起票先の設定を読めないので起票しない）。"""
     try:
-        return location.main_worktree(git.Git(Path.cwd()))
-    except (git.GitError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
+        return places.main_dir(Path.cwd())
+    except (places.PlaceError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
         return None

@@ -242,14 +242,15 @@ EOF
 ```bash
 # メインディレクトリ (default branch のまま) で
 main_dir=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")
+ndf places path worktrees --prepare --cwd "$main_dir"   # .worktrees/ を用意して git に無視させる
 git worktree add "$main_dir/.worktrees/feature/<PLAN-ID>-schema" feature/<PLAN-ID>-schema
 git worktree add "$main_dir/.worktrees/feature/<PLAN-ID>-ui"     feature/<PLAN-ID>-ui
 
 # それぞれの worktree で別ターミナル / 別エージェントを起動
 ```
 
-`.worktrees/` が `.gitignore` に登録されていないと、worktree の中身が追跡対象に入る。
-**作成より先に登録する** (手順は `/ndf:worktree`)。
+`git worktree add` を直接打つ前に、上の `ndf places path worktrees --prepare` で `.worktrees/` を用意する
+(中の `*` の `.gitignore` が無視させる。根の `.gitignore` の登録は要らない。手順は `/ndf:worktree`)。
 
 ガイドライン:
 

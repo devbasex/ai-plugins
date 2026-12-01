@@ -11,7 +11,7 @@ import pytest
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import result
-from ndf.core import issue_body
+from ndf.core import places
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Doc, parse_doc
 from ndf.domains.loop import acceptance_decide as acc
@@ -233,7 +233,8 @@ class _FakeGit:
 @pytest.fixture
 def prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
     monkeypatch.setattr(acceptance_release.git, "Git", _FakeGit)
-    monkeypatch.setattr(issue_body, "Git", _FakeGit)
+    # 本文のロックの保存先は `places` が git で求める。git を起動しない代わりを使うので、保存先も差し替える
+    monkeypatch.setattr(places, "prepare_locks", lambda cwd: Path(cwd) / "locks")
     hub = _PruneHub(_map())
     monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo: hub)
 

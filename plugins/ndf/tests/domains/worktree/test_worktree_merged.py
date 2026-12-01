@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
@@ -12,8 +14,9 @@ import strategy_fixture
 from ndf.adapters.git import Completed, Git
 from ndf.adapters.github import Pull
 from ndf.core import branch_strategy as bs
+from ndf.core import places
 from ndf.domains.records import reading
-from ndf.domains.worktree import create, ndf_settings, follow, merged, removal, setup, trash
+from ndf.domains.worktree import allocations, create, ndf_settings, follow, merged, removal, setup, trash
 
 
 def _pull(number: int, branch: str, merged_: bool) -> Pull:
@@ -284,3 +287,25 @@ def test_evacuate_moves_back_when_a_later_move_fails(main_repo: Path, monkeypatc
         trash.evacuate(Git(main_repo), wt, "feat/half", "0" * 40)
     assert (wt / "a.txt").read_text(encoding="utf-8") == "a" and (wt / "b.txt").exists()
     assert trash.candidates(Git(main_repo), "develop") == []
+
+
+def test_evacuated_files_go_to_a_private_directory_and_keep_their_permissions(main_repo: Path) -> None:
+    """退避先の親は所有者だけが開け、移したファイルの権限は変えない（#4244）。"""
+    worktree = create.create(main_repo, "feat/x").path
+    (worktree / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    os.chmod(worktree / "run.sh", 0o755)
+    got = trash.evacuate(Git(main_repo), worktree, "feat/x", "0" * 40)
+    assert got.dest is not None and got.dest.parent == Path(os.path.realpath(main_repo)) / ".ndf" / "var" / "worktree-trash"
+    assert stat.S_IMODE(got.dest.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE((got.dest / "run.sh").stat().st_mode) == 0o755
+
+
+def test_assignments_of_the_previous_version_are_read_without_a_state_directory(main_repo: Path) -> None:
+    """旧位置に `state/` が無くても、割り当て表だけが移って読める（#4244）。"""
+    legacy = main_repo / ".git" / "ndf"
+    legacy.mkdir(parents=True)
+    rows = [{"worktree": "/w", "slot": 0, "released_at": None}]
+    (legacy / "worktree-registry.json").write_text(json.dumps({"assignments": rows}), encoding="utf-8")
+    places.forget()
+    assert allocations.Allocations.of(Git(main_repo)).rows() == rows
+    assert not (legacy / "worktree-registry.json").exists()

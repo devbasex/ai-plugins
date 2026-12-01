@@ -188,6 +188,14 @@ def judge(found: Sequence[Trail], presented: Sequence[Presentation], now: Now) -
     return Judgment(MISSING, f"{head[:12]} への承認の証跡が無い")
 
 
+def notes_stale(units: Sequence[str], head: str) -> Judgment:
+    """本文の変更点のブロックが版上げのコミットの値と違うときの判定（証跡によらず `stale`。承認していない変更点を数えない。#4882）。"""
+    return Judgment(
+        STALE,
+        f"本文の変更点のブロック {'、'.join(units)} が {head[:12]} のコミットの値と違う（ブロックを組み直すか戻してから承認し直す）",
+    )
+
+
 def pin_approval(judgment: Judgment, approval: Optional[int]) -> Judgment:
     """`--approval` を受けた判定。数えた SSOT が `approval` のコメントでなければ、承認と数えない（指定のほうを優先する）。"""
     if approval is None or not judgment.approved or (judgment.trail is not None and judgment.trail.comment_id == approval):
