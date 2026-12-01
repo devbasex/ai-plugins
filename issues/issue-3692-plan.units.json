@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "issues": [
+    3692
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "記録と対象の形を確かめる",
+      "files": [
+        "scripts/ndf-next-parity/parity/schema.json",
+        "scripts/ndf-next-parity/parity/table.py",
+        "scripts/ndf-next-parity/parity/field/__init__.py",
+        "scripts/ndf-next-parity/tests/test_field.py"
+      ],
+      "lines": 240,
+      "criteria": [
+        "3692:4"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "記録から行ごとの一覧を出す",
+      "files": [
+        "scripts/ndf-next-parity/parity/field/report.py",
+        "scripts/ndf-next-parity/parity/field/targets.json",
+        "scripts/ndf-next-parity/tests/test_field.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "3692:1"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "欠けを判定し、記録の形とコマンドを説明する",
+      "files": [
+        "scripts/ndf-next-parity/parity/field/report.py",
+        "scripts/ndf-next-parity/tests/test_field.py",
+        "scripts/ndf-next-parity/README.md"
+      ],
+      "lines": 180,
+      "criteria": [
+        "3692:1"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "対応表と記録のテストを CI に戻す",
+      "files": [
+        "conftest.py",
+        "scripts/ndf-next-parity/tests/conftest.py",
+        "docs/specifications/ndf-rebuild-review-scope.md"
+      ],
+      "lines": 30,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "過去の記録から実地の記録を書き起こす",
+      "files": [
+        "scripts/ndf-next-parity/parity/field/records/p9-backfill.json",
+        "scripts/ndf-next-parity/parity/field/local-logs.md"
+      ],
+      "lines": 250,
+      "criteria": [
+        "3692:1",
+        "3692:4"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "根拠の無い行を手順で実行して記録する",
+      "files": [
+        "scripts/ndf-next-parity/parity/field/records/p9-run.json",
+        "scripts/ndf-next-parity/parity/field/runs.md"
+      ],
+      "lines": 250,
+      "criteria": [
+        "3692:1",
+        "3692:4"
+      ],
+      "after": [
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "記録の形と CI での確認",
+      "tasks": [
+        "T1",
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "一覧と判定のコマンド",
+      "tasks": [
+        "T2",
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "記録の形と CI での確認",
+          "reason": "コマンドが記録と対象の形の確認を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "実地の記録",
+      "tasks": [
+        "T5",
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "一覧と判定のコマンド",
+          "reason": "記録の無い行をコマンドの一覧で探し、書いた記録をコマンドで確かめる"
+        }
+      ]
+    }
+  ]
+}
