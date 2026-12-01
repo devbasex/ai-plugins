@@ -647,6 +647,7 @@ def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[st
     record = {
         "round": slot.round,
         **slot.record(),
+        **({rd.POOL: _pool(run)} if _pool(run) else {}),
         "head": prep.head,
         scope_decide.PR_NUMBER: run.ref.current_pr,
         scope_decide.BASE: prep.base,
@@ -761,7 +762,7 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
     needs_fix = verdict == CHANGES_REQUIRED or bool(round_ci.ci_input(record.get(CI_KEY)).failed)
     if run.plan is None:
         raise RuntimeError("ラウンドの計画を作る前にラウンドを回した")
-    pre = rd.pre_fix(slot, rd.reserve_left(run.plan, store.list_of(run.data, store.ROUNDS)[:-1], slot), critical, needs_fix)
+    pre = rd.pre_fix(slot, rd.reserve_left(run.plan, rd.in_pool(store.list_of(run.data, store.ROUNDS)[:-1], _pool(run)), slot), critical, needs_fix)
     if slot.last and critical:
         record[rd.CRITICAL_KEY] = True
     if pre is rd.PreFix.STOP:
@@ -933,13 +934,19 @@ def _plan(run: _Run) -> rd.RoundPlan:
     reserve = int(limits.value(EXTENSION_ROUNDS, "count"))
     counts = rd.Counts(run.cfg.max_rounds, reserve, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
-        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run))
+        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _pool(run))
     except ValueError as exc:
         raise DriveStopped("precondition", str(exc)) from exc
     if plan.rejections and plan.rejections != recorded:
         run.data[rd.GATE_REJECTIONS] = plan.rejections
         _save(run)
     return plan
+
+
+def _pool(run: _Run) -> str:
+    """ラウンドを数える枠の区分。判定待ちのラウンドは、記録された区分で再開する（起動に渡された区分が違っても）。"""
+    pending = _pending_record(run)
+    return rd.pool_of(pending) if pending is not None else run.cfg.round_pool
 
 
 def _pending_record(run: _Run) -> Optional[dict[str, Any]]:
@@ -952,7 +959,7 @@ def _pending_record(run: _Run) -> Optional[dict[str, Any]]:
 def _next_slot(run: _Run, plan: rd.RoundPlan, extend: Optional[str]) -> Optional[rd.Slot]:
     rounds = store.list_of(run.data, store.ROUNDS)
     try:
-        return rd.next_slot(plan, rounds, len(rounds) + 1, extend)
+        return rd.next_slot(plan, rd.in_pool(rounds, _pool(run)), len(rounds) + 1, extend)
     except ValueError as exc:  # 予備延長枠の残らない critical の修正（実装の誤り）
         raise DriveStopped("precondition", str(exc)) from exc
 
@@ -974,7 +981,8 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     elif plan.start is rd.Start.PENDING:
         slot, extend = rd.resumed_slot(run.data[store.PENDING_REVIEW]["record"]), None
     else:
-        extend = rd.first_extend(plan, store.last_round(run.data))
+        pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _pool(run))
+        extend = rd.first_extend(plan, pooled[-1] if pooled else {})
     ran = False
     while (slot := slot or _next_slot(run, plan, extend)) is not None:
         ended, ran = _round(run, slot, launch), True

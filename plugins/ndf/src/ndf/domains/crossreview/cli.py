@@ -13,7 +13,7 @@
     ndf cross-review review-scope <worktree> [--state-dir D] --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
     ndf cross-review run --pr N [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
-        [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--findings F] [--reviewed-out F3]
+        [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--round-pool NAME] [--findings F] [--reviewed-out F3]
         [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
@@ -32,6 +32,7 @@ import argparse
 import contextlib
 import importlib
 import os
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import replace
@@ -569,12 +570,25 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         check_pr=args.reviewed_pr_out is not None or args.follow_base,
         follow_base=args.follow_base,
         gate_rejections=_gate_rejections(args.gate_rejections),
+        round_pool=_round_pool(args.round_pool),
     )
 
 
 def _gate_rejections(value: int) -> int:
     if value < 0:
         raise ValueError(f"--gate-rejections は 0 以上の整数（{value} を渡された）")
+    return value
+
+
+_POOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _round_pool(value: Optional[str]) -> str:
+    """`--round-pool` の名前（省略は既定の区分 `""`）。"""
+    if value is None:
+        return ""
+    if not _POOL_NAME.fullmatch(value):
+        raise ValueError(f"--round-pool は半角英数字・`.`・`-`・`_` の 1〜64 文字（{value!r} を渡された）")
     return value
 
 

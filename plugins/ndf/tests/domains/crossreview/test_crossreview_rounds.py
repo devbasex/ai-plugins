@@ -287,3 +287,65 @@ def test_tests_resume_needs_the_same_head_and_conditions() -> None:
     assert not rd.tests_resume(last, "h", False)
     assert not rd.tests_resume(last, "other", True)
     assert not rd.tests_resume(_r(2, fin.ERROR, tests={"status": fin.TEST_PASSED, "head": "h"}), "h", True)
+
+
+# --- 枠の区分（#5042） ---------------------------------------------------------------------
+
+
+def _exhausted() -> list[dict]:
+    """区分を持たない記録で、通常ラウンド 4 と延長ラウンド 2 を使い切った PR。"""
+    return [*_normal(4, fin.MAX_ROUNDS), _r(5, fin.CONVERGED, rd.EXTENSION, rd.RERUN, True), _r(6, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True)]
+
+
+def _pooled(rounds: list[dict], pool: str, **kw: Any) -> rd.RoundPlan:
+    return rd.plan(rounds, kw.pop("pending", None), rd.Counts(4, 2, 0, 0), kw.pop("reusable", False), pool=pool)
+
+
+def test_pool_of_puts_a_record_without_pool_into_the_default_pool() -> None:
+    assert rd.pool_of({"round": 1}) == ""
+    assert rd.pool_of({"round": 1, "pool": "review.g0.r0"}) == "review.g0.r0"
+
+
+def test_in_pool_keeps_only_the_rounds_of_the_pool_in_order() -> None:
+    rows = [_r(1, CR), _r(2, CR, pool="a"), _r(3, CR, pool="b"), _r(4, CR, pool="a")]
+    assert [r["round"] for r in rd.in_pool(rows, "a")] == [2, 4]
+    assert [r["round"] for r in rd.in_pool(rows, "")] == [1]
+
+
+def test_another_pool_starts_from_the_first_normal_round_after_the_default_pool_is_exhausted() -> None:
+    rounds = _exhausted()
+    assert _plan(rounds).start is rd.Start.RERUN  # 区分を渡さなければ今までどおり
+    got = _pooled(rounds, "review.g0.r0")
+    assert (got.start, got.normal_used, got.extension_used) == (rd.Start.FIRST, 0, 0)
+    slot = rd.next_slot(got, rd.in_pool(rounds, "review.g0.r0"), len(rounds) + 1, rd.first_extend(got, rounds[-1]))
+    assert slot == rd.Slot(7, rd.NORMAL, None, False)
+
+
+def test_an_exhausted_pool_returns_none_while_another_pool_still_runs() -> None:
+    rounds = [*_exhausted(), *[_r(6 + i, CR, pool="p", fix=FIX) for i in range(1, 5)]]
+    got = _pooled(rounds, "p")
+    assert (got.normal_used, got.extension_used) == (4, 0)
+    done = rd.in_pool(rounds, "p")
+    assert rd.next_slot(got, done, 11, rd.RERUN) == rd.Slot(11, rd.EXTENSION, rd.RERUN, True)
+    full = [*rounds, _r(11, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p"), _r(12, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p")]
+    assert rd.next_slot(_pooled(full, "p"), rd.in_pool(full, "p"), 13, rd.RERUN) is None
+
+
+def test_a_new_pool_reuses_the_last_result_only_when_the_pr_is_unchanged_and_ended_reviewed() -> None:
+    rounds = _normal(2, fin.CONVERGED)
+    assert _pooled(rounds, "p", reusable=True).start is rd.Start.REUSE
+    assert _pooled(rounds, "p", reusable=False).start is rd.Start.FIRST
+    assert _pooled(_normal(2, fin.MAX_ROUNDS), "p", reusable=True).start is rd.Start.FIRST
+
+
+def test_a_new_pool_with_no_rounds_at_all_is_a_first_start() -> None:
+    assert _pooled([], "p").start is rd.Start.FIRST
+
+
+def test_pending_wins_over_the_pool() -> None:
+    assert _pooled(_exhausted(), "p", pending=_r(7, CR)).start is rd.Start.PENDING
+
+
+def test_a_pool_with_rounds_decides_the_start_by_its_own_last_round() -> None:
+    rounds = [*_exhausted(), _r(7, fin.ERROR, pool="p")]
+    assert _pooled(rounds, "p").start is rd.Start.RESUME

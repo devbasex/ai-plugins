@@ -25,6 +25,8 @@ from ndf.domains.crossreview import finish_decide as fin
 
 # ラウンドの記録のキー（`rounds[].kind`・`extended`・`last`）と状態の変更要求の回数のキー
 KIND, EXTENDED, LAST, GATE_REJECTIONS = "kind", "extended", "last", "gate_rejections"
+# ラウンドの記録の枠の区分のキー（`--round-pool` の値。無い記録は既定の区分 `""`）
+POOL = "pool"
 # 修正の前の判定で critical と同じに扱う項目があった最後のラウンドが持つキー（再開でテストから続けたときに延長ラウンドを足すかを決める）
 CRITICAL_KEY = "critical_like"
 # `rounds[].kind` の値
@@ -101,6 +103,17 @@ def kind_of(row: Mapping[str, Any]) -> str:
     return EXTENSION if row.get(KIND) == EXTENSION else NORMAL
 
 
+def pool_of(row: Mapping[str, Any]) -> str:
+    """ラウンドの枠の区分。`pool` を持たない記録は既定の区分 `""` に数える。"""
+    pool = row.get(POOL)
+    return pool if isinstance(pool, str) else ""
+
+
+def in_pool(rounds: Sequence[Mapping[str, Any]], pool: str) -> list[Mapping[str, Any]]:
+    """同じ区分のラウンドだけを、並びを保って返す。"""
+    return [r for r in rounds if isinstance(r, Mapping) and pool_of(r) == pool]
+
+
 def _count(rounds: Sequence[Mapping[str, Any]], kind: str) -> int:
     return sum(1 for r in rounds if isinstance(r, Mapping) and kind_of(r) == kind)
 
@@ -127,20 +140,27 @@ def _start(last: Mapping[str, Any], rejected: bool, reusable: bool) -> Start:
     return Start.RERUN
 
 
-def plan(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool) -> RoundPlan:
-    """起動の扱いと PR を通した数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
-    判定待ちの記録が `kind` を持たなければ `ValueError`。"""
+def plan(
+    rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool, pool: str = ""
+) -> RoundPlan:
+    """起動の扱いと、`pool` の区分で数えた数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
+    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
     counted = max(counts.rejections, counts.recorded_rejections)
-    used = (_count(rounds, NORMAL), _count(rounds, EXTENSION))
+    mine = in_pool(rounds, pool)
+    used = (_count(mine, NORMAL), _count(mine, EXTENSION))
     base = RoundPlan(Start.FIRST, counts.max_rounds, counts.reserve + counted, counted, *used)
     if pending is not None:
         return base._replace(start=Start.PENDING)
     if not rounds:
         return base
-    last = rounds[-1]
-    start = _start(last, counts.rejections > counts.recorded_rejections, reusable)
+    whole_last = rounds[-1]
+    if not mine:
+        # 新しい区分は通常ラウンドから始める。変わっていない PR の前回の結果だけは返す
+        return base._replace(start=Start.REUSE if reusable and whole_last.get("verdict") in _REUSABLE else Start.FIRST)
+    last = mine[-1]
+    start = _start(last, counts.rejections > counts.recorded_rejections, reusable and whole_last.get("verdict") in _REUSABLE)
     if start is not Start.RESUME:
         return base._replace(start=start)
     extended = last.get(EXTENDED)
