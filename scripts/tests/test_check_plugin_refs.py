@@ -163,6 +163,19 @@ def test_current_tree(repo, capsys):
     assert code == 1 and rules(out) == [("missing", None)]
 
 
+def test_current_tree_does_not_judge_refs_in_markdown(repo, capsys):
+    """#4883 の決定 4: `.md` の中の参照は判定しない。同じ無いパスを workflow も指せば、指摘は workflow の 1 件。"""
+    write(repo, "AGENTS.md", "`plugins/ndf/nowhere.py`\n")
+    git(repo, "add", "-A")
+    code, out = run(repo, "check", "--tree", "current", capsys=capsys)
+    assert code == 0
+    judged = out["metrics"]["refs"]
+    write(repo, ".github/workflows/ci.yml", WORKFLOW + "      - run: python3 plugins/ndf/nowhere.py\n")
+    code, out = run(repo, "check", "--tree", "current", capsys=capsys)
+    assert code == 1 and [(i["file"], i["ref"]) for i in out["items"]] == [(".github/workflows/ci.yml", "plugins/ndf/nowhere.py")]
+    assert out["metrics"]["refs"] == judged + 1
+
+
 def test_swapped_counts_unbuilt_as_known_and_strict_fails(repo, capsys):
     code, out = run(repo, "check", "--tree", "swapped", capsys=capsys)
     # 行き先の副命令（R9・R10）は 1 回の起動でまとめて確かめる

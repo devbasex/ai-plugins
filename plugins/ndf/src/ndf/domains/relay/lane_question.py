@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
+from ndf.core import actors
 from ndf.domains.relay import subcommand
 
 # 質問のファイル → 載せられなかった理由（載せたら空）
@@ -22,7 +23,7 @@ def plan_asker(
     environ: Mapping[str, str], name: str, cwd: Path, plugin_root: Path, timeout: float, runner: Any = subprocess.run
 ) -> Optional[AskPlan]:
     """計画のレーンの中継なら、質問を計画のリクエストとして載せる手。計画のレーンでなければ None。"""
-    plan = environ.get("NDF_RELAY_PLAN")
+    plan = actors.relay_plan(environ)
     if not plan:
         return None
 

@@ -3,6 +3,7 @@ worktree.local.json
 
 # 工程が書く実行の記録。コミットしない（課題 #2600 が置き場と消す時点を決める）
 backlog/
+cross-review/
 handoff/
 loop/
 parallel/

@@ -357,7 +357,7 @@ def _last_line(stdout: str, empty: Any) -> Any:
     return json.loads(lines[-1]) if lines else empty
 
 
-def _last_json(stdout: str) -> Optional[dict[str, Any]]:
+def last_json(stdout: str) -> Optional[dict[str, Any]]:
     try:
         out = _last_line(stdout, None)
     except ValueError:  # noqa: NDF401 外部コマンド: 結果 JSON の無い出力は読めないとして呼び手が unknown にする
@@ -377,7 +377,7 @@ def _probe(argv: list[str], run: Optional[Any]) -> Optional[dict[str, Any]]:
         done = _run(argv, run)
     except OSError:  # noqa: NDF401 外部コマンド: 打てなければ呼び手が「読めない」として生死を unknown にする
         return None
-    return _last_json(done.stdout)
+    return last_json(done.stdout)
 
 
 def wrappers(run: Optional[Any] = None, activity: bool = False) -> Optional[dict[str, dict[str, Any]]]:

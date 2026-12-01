@@ -96,7 +96,6 @@
 | 「入れ替え」の意味（条件 4） | `grep -n "入れ替え" docs/specifications/ndf-development-loop-limits.md docs/specifications/ndf-relay-*.md` の当たりが、`ndf-relay-plugin-update.md` のほかはプラグインの入れ替えの意味だけ | ラッパーの入れ替えを今の振る舞いとして書く |
 | 更新と起動の失敗（条件 5） | レビューで、`ndf-relay-segment-restart.md` を `relay.md` の「プラグインの更新とラッパーのバージョン」と #3842 の振る舞いと照らす | 終了コード 2・`start-failed`・`update-failed` を書く |
 | 用語集（条件 6） | `ndf records glossary render --check` と `ndf records glossary meanings` が `ok` | 生成物を作り直さない・消した語を意味の説明が参照する |
-| リンク | `python3 scripts/check-markdown-links.py` が通る（見出しまで照らす） | `relay.md` の節の名前が変わり、指す先が切れる |
 
 ## 関連リンク
 

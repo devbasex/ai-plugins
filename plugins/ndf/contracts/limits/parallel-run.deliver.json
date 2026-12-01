@@ -1,0 +1,8 @@
+{
+  "summary": "耐久ワークフローが回答を返送する回数（失敗がこの回数に達したら delivery_failed で知らせる。#4304）と、渡してからレーンが受け取った記録（row_resumed）を待つ猶予の秒（猶予の間は打ち直しも起動し直しもしない）",
+  "attempts": 3,
+  "seconds": 600,
+  "read_by": [
+    "ndf.progress.plan.run"
+  ]
+}

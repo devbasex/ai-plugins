@@ -164,6 +164,45 @@ def _reach(edges: Mapping[tuple[str, str], set[tuple[str, str]]], start: tuple[s
     return seen
 
 
+# 触る場所の重なりの知らせ（計画のリクエストの中身の kind。開く実装は #4295）と、既定の順序の結果の語（#4304 の決定 10）
+TOUCHES_OVERLAP = "touches_overlap"
+ORDERED, BASE_SYNC, CYCLE = "ordered", "base_sync", "cycle"
+
+
+def _in_implementation(lanes: Lanes, name: str, row: str) -> bool:
+    return any(r.key == row and r.implementing for r in _rows_of(lanes, name))
+
+
+def _makes_cycle(view: PlanView, lanes: Lanes, later: str, first: tuple[str, str]) -> bool:
+    """レーン `later` の `after` に行 `first` を足すと、行の順序のグラフ（`_order_graph`）が輪になるか。"""
+    spec = view.lanes[later]
+    added = dataclasses.replace(view, lanes={**view.lanes, later: dataclasses.replace(spec, after=(*spec.after, "/".join(first)))})
+    return first in _reach(_order_graph(added, lanes), first)
+
+
+def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tuple[str, Optional[str], Optional[str]]:
+    """重なりの知らせの中身から（結果の語, 後にするレーン, 足す `after`）を返す（#4304 の決定 10）。
+
+    読むのは `lanes`（重なった 2 つのレーン）・`rows`（それぞれの行）・`reorderable`（`after` が効くレーン）だけである。
+    片方だけが実装のフェーズに入っていれば入っていない側を、そうでなければレーンの名前の辞書順で後の側を後にする。
+    後にする側が `reorderable` に無ければ先と後を入れ替える。足せなければ `base_sync`、足すと輪になれば `cycle`。
+    """
+    reorderable = set(notice["reorderable"]) if "reorderable" in notice else set()
+    pair = sorted(zip(notice["lanes"], notice["rows"]))
+    if not reorderable or len(pair) != 2:
+        return BASE_SYNC, None, None
+    first, later = pair
+    if _in_implementation(lanes, *later) and not _in_implementation(lanes, *first):
+        first, later = later, first
+    for head, tail in ((first, later), (later, first)):
+        if tail[0] not in reorderable:
+            continue
+        if _makes_cycle(view, lanes, tail[0], head):
+            return CYCLE, None, None
+        return ORDERED, tail[0], "/".join(head)
+    return BASE_SYNC, None, None
+
+
 def _concurrent(edges: Mapping[tuple[str, str], set[tuple[str, str]]], x: tuple[str, str], y: tuple[str, str]) -> bool:
     """2 つの行の間に前後の鎖が無いか（同時に動き得るか）。"""
     return y not in _reach(edges, x) and x not in _reach(edges, y)
@@ -186,14 +225,17 @@ def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
     return row.touches if row.work is not None and row.touches is not None else spec.touches
 
 
-def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
+def _origins(
+    name: str, spec: LaneSpec, rows: list[LaneRow], released: frozenset[tuple[str, str]] = frozenset()
+) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
     """レーンの終わっていない行を、触る場所の出どころのキーでまとめる（キー → 触る場所と行の並び）。
 
     作業から作った行のキーは（レーン, 作業の名前）、それ以外の行はレーンの `touches` を共有するので（レーン,）。
+    触る場所を外した行（`released` の（レーン, 行）。PR をマージした作業。#4304 の I6）は比較に入れない。
     """
     found: dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]] = {}
     for row in rows:
-        if row.live:
+        if row.live and (name, row.key) not in released:
             key = (name, row.work) if row.work is not None else (name,)
             found.setdefault(key, (row_touches(spec, row), []))[1].append(row)
     return found
@@ -220,7 +262,7 @@ class _TouchIndex:
 def _by_touches(view: PlanView, lanes: Lanes, name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
     """レーンの出どころを触る場所の並びでまとめる（並び → 出どころの行の並び）。"""
     by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
-    for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+    for touches, rows in _origins(name, view.lanes[name], lanes[name], view.released).values():
         by_touches.setdefault(touches, []).append(rows)
     return by_touches
 

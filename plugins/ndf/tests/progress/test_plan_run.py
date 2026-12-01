@@ -10,8 +10,9 @@ import json
 import pytest
 
 from ndf.core import loop
-from ndf.progress import lane, plan, store
+from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
 from plan_decls import NO_SEAT, REPO
@@ -479,6 +480,10 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "free": None,
         "assigned": [],
         "works": [],
+        "deliveries": [],
+        "merged": [],
+        "overlaps": [],
+        "release": None,
     }
     assert list(snap) == [
         "state",
@@ -500,6 +505,10 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "free",
         "assigned",
         "works",
+        "deliveries",
+        "merged",
+        "overlaps",
+        "release",
     ]
 
 
@@ -589,6 +598,20 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
         lane.record_resumed(conn, sid, "conductor")
     assert '"resumed"' in text and '"next"' in text and sid in text
     assert _snapshot(opened, pid)["answered"] == []
+
+
+def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st, repo, capsys):
+    """`ndf lanes answered` だけで回答した行には、回答の後の起動の手が出る（#4304 の退行テスト）。"""
+    rid = command.repo_id(repo, command.store_root_of(repo))
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, rid, _doc(_decl("a", [[1]])), True)
+        sid = _start(conn, pid, "a", "r1")
+    assert plan_cli.main(["answered", sid, "--answer", "はい"]) == 0
+    capsys.readouterr()
+    snap = _snapshot(st, pid)
+    ((_, _, _, seq),) = snap["answered"]
+    act, _, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("a", "r1", resume=sid, seq=seq)
 
 
 def test_snapshot_lists_a_held_row_once_its_wait_clears_until_it_enters_the_phase(opened):
@@ -923,3 +946,23 @@ def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap,
         got, state, _ = _step(state, Done(act, capped))
         assert got == Sleep(30.0)
     assert state.failed == () and state.count(act.key) == 0 and state.unreported == ()
+
+
+def test_4304_deliver_release_and_assemble_come_out_from_the_reads_alone():
+    """受け入れ条件 8: 回答の記録のほかにオーガナイザーのコマンドが無くても、返送・触る場所を外す・組み立ての手が出る。"""
+    snap = run_decide.snapshot("running", False, [], [["a", "r1", "s1"]])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    snap = run_decide.with_progress(snap, [["request-1", "a", "r1", False, False, False]], [])
+    snap = run_decide.with_merged(snap, [["b", "r1", "s2", False]])
+    snap = run_decide.with_release(snap, {"phase": "none", "batch": ["request-3"], "ready": None})
+    state, done, acts = RunState(), Done(Observe(), snap), []
+    for result in ({"ok": True}, True, {"ok": True, "step": "start"}, None):
+        act, state, _ = _step(state, done)
+        acts.append(act)
+        done = Done(act, result)
+    assert acts == [
+        run_decide.Deliver("request-1", "a", "r1"),
+        run_decide.Release("b", "r1", "s2"),
+        run_decide.Assemble(("request-3",)),
+        Sleep(30.0),
+    ]

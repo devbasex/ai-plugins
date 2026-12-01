@@ -1,0 +1,115 @@
+"""まとめたリリースの組み立てが外を呼ぶ口（`release_ports`。#4304）の、外を呼ばない部分: 組み立てのプラン・手引き・
+版上げの PR の見分け・止まったプランの打ち直し。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ndf.contracts import worker_kinds
+from ndf.progress.plan import release_ports
+
+VALUES = {"pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0"}
+
+
+def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
+    def row(number, repo):
+        head = {"ref": "release/v9.9.9", "sha": f"c{number}", "repo": None if repo is None else {"full_name": repo}}
+        return {"number": number, "head": head, "created_at": "2000-01-01T00:00:00Z"}
+
+    class _Pulls:
+        repo = "example/app"
+
+        def pages(self, path, query):
+            return [row(1, "someone/app"), row(2, None), row(3, "Example/app")]
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.release, real.strategy = _Pulls(), {}, type("S", (), {"production": "main"})()
+    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3", "created_at": "2000-01-01T00:00:00Z"}
+
+
+def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_passes_the_guide_paths(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], tmp_path, "origin")
+    ids = [s["id"] for s in plan["steps"]]
+    assert ids == ["guide-worktree", "guide", "guide-head", "guide-clean", "material", "gate", "reading", "present"]
+    assert all("on_answer" not in s for s in plan["steps"])
+    assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
+    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
+    # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
+    assert plan["steps"][0]["run"][-1] == "c0"
+    assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
+
+
+def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    plan = release_ports.assembly_plan(launch, [], tmp_path, "origin")
+    assert [s["id"] for s in plan["steps"]] == ["material", "gate", "reading", "present"]
+    assert "release-guide" not in json.dumps(plan, ensure_ascii=False)
+
+
+def test_4304_reading_and_present_take_the_material_the_gate_wrote(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    steps = {s["id"]: s["run"] for s in release_ports.assembly_plan(launch, [], tmp_path, "origin")["steps"]}
+
+    def given(step, flag):
+        return steps[step][steps[step].index(flag) + 1]
+
+    final = given("gate", "--state-dir") + "/material.md"
+    assert final == "{state_dir}/gate/material.md"
+    assert given("reading", "--material") == given("present", "--material") == final
+
+
+def test_4304_a_dead_assembly_plan_is_launched_again_up_to_the_limit_then_fails(monkeypatch, tmp_path):
+    spawned = []
+
+    class _Proc:
+        pid = 4242
+
+    monkeypatch.setattr(release_ports.subprocess, "Popen", lambda argv, **kwargs: spawned.append(argv) or _Proc())
+    monkeypatch.setattr(release_ports, "_alive", lambda pid: False)
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = tmp_path, tmp_path
+    where = real.generation_dir(1)
+    where.mkdir()
+    real._spawn(where, VALUES, 1)
+    assert real.plan_result(1) == {"status": None, "values": VALUES}
+    assert real.plan_result(1) == {"status": None, "values": VALUES}
+    got = real.plan_result(1)
+    assert (got["status"], got["step"], got["values"]) == ("failed", "plan", VALUES)
+    assert len(spawned) == 3 and len({tuple(argv) for argv in spawned}) == 1
+
+
+def _release_settings(root, steps):
+    target = root / ".ndf" / "release.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"version": 1, "steps": steps}), encoding="utf-8")
+
+
+def test_4304_guides_are_read_from_the_production_steps_of_the_release_settings(tmp_path):
+    assert release_ports.guides_of(tmp_path) == []
+    step = {"name": "記録", "command": ["true"]}
+    _release_settings(
+        tmp_path,
+        [
+            {**step, "stage": "production", "guide": "docs/a.md"},
+            {**step, "stage": "dev", "guide": "docs/dev.md"},
+            {**step, "stage": "production"},
+        ],
+    )
+    assert release_ports.guides_of(tmp_path) == ["docs/a.md"]
+
+
+@pytest.mark.parametrize(
+    ("release", "ref", "expected"),
+    [
+        ({}, "release/v1.0.1", True),
+        ({}, "sprint/4304-x", False),
+        ({}, "release/vnext", False),
+        ({"branch": "rel-{version}"}, "rel-2.0.0", True),
+        ({"branch": "rel-{version}"}, "release/v2.0.0", False),
+    ],
+)
+def test_4304_a_bump_pr_is_told_by_the_release_branch_name(release, ref, expected):
+    assert release_ports.is_bump_branch(release, ref) is expected

@@ -37,13 +37,25 @@ def test_relay_hub_exchange_files_are_declared():
 
 def test_env_names_and_secrets():
     names = facts.ids("env")
-    assert all(re.fullmatch(r"[A-Z][A-Z0-9_]*", n) for n in names)
+    # 名前の型（pattern の行。LC_* など）は 1 つの変数でなく前方一致の型で、名前と分けて形を見る。コードが名前として引かない
+    patterns = set(facts.ids("env", pattern=True))
+    assert all(re.fullmatch(r"[A-Z][A-Z0-9_]*", n) for n in names if n not in patterns)
+    assert all(re.fullmatch(r"[A-Z][A-Z0-9_]*\*", p) for p in patterns)
+    assert not patterns & set(facts.column("env", "key"))
     assert {"NDF_RELAY_HUB_WAIT", "NDF_RELAY_STOP_WAIT", "NDF_RELAY_SPIN"} <= set(names)
     # 決定 13: 1 日の起動の上限は持たない
     assert "NDF_RELAY_MAX_STARTS" not in names
     assert set(facts.ids("env", secret=True)) == {
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_AWS_API_KEY",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_FOUNDRY_API_KEY",
+        "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "GH_TOKEN",
         "GOOGLE_WORKSPACE_CLI_TOKEN",

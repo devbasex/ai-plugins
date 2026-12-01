@@ -62,7 +62,8 @@ def test_valid_results(obj, code):
         # 空文字・空白だけの product_version は受け付けない（#4513 の受け入れ条件 5）
         (result.result("t", "ok", "済んだ", outputs={"product_version": ""}), 0),
         (result.result("t", "ok", "済んだ", outputs={"product_version": " \t"}), 0),
-        (result.result("t", "ok", "済んだ", outputs={"version": "11.0.0"}), 0),
+        # version は records --landed の版上げのバージョン（#4304）。空文字は受け付けない
+        (result.result("t", "ok", "済んだ", outputs={"version": ""}), 0),
         (_stopped(gaps=[GAP]), 1),
         (_stopped("incomplete"), 6),
         (_stopped("no_such_kind"), 1),

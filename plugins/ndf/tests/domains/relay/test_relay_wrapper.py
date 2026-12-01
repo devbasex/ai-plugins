@@ -370,6 +370,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "cwd": str(tmp_path),
         "state": "stopped",
         "reason": ended.reason,
+        "stall": None,
         "section": 1,
         "session_id": argv[2],
         "account": None,
@@ -914,3 +915,56 @@ def test_a_missing_work_dir_starts_no_first_section(tmp_path, capsys):
     ended, spawn, w, _ = _run_hands(tmp_path, hands, [FakeChild([], 0)], cwd=gone)
     _assert_stopped_with(w, ended, wrapper.LAUNCH_FAILED.format(why=wrapper.NO_CWD.format(cwd=gone)), capsys)
     assert hands.order == [] and spawn.calls == []
+
+
+# --- 外のオーガナイザーへの停止の知らせ（#4304 の受け入れ条件 7） -------------------------------------------------------
+
+
+def _organizer_wrapper(tmp_path, organizer, lane="loop-a"):
+    env = {"NDF_STATE_HOME": str(tmp_path / "old"), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
+    if organizer is not None:
+        env.update({"NDF_ORGANIZER_DIR": str(organizer), "NDF_ORGANIZER_LANE": lane})
+    w = wrapper.Wrapper(make_settings(tmp_path, environ=env), spawn=Spawner([]), clock=clock_ticks())
+    w.dir.mkdir(parents=True)
+    return w
+
+
+def _notices(organizer):
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((organizer / "notices").iterdir())]
+
+
+def test_a_stalled_lane_under_an_external_organizer_writes_a_stall_notice(tmp_path):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("stalled", "子の出力が止まった")
+    [notice] = _notices(organizer)
+    assert (notice["kind"], notice["lane"], notice["with"], notice["files"], notice["detail"]) == (
+        "lane_stalled",
+        "loop-a",
+        [],
+        [],
+        "子の出力が止まった",
+    )
+    assert notice["ndf_version"] == VERSION
+
+
+def test_the_same_stalled_state_is_written_once_and_a_second_stall_is_a_second_notice(tmp_path, monkeypatch):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("stalled", "子の出力が止まった")
+    w._write_state("stalled", "子の出力が止まった")
+    assert len(_notices(organizer)) == 1
+    w._write_state("running", "再開した")
+    monkeypatch.setattr(signals, "now_iso", lambda: "2099-01-01T00:00:00+00:00")
+    w._write_state("stalled", "また止まった")
+    assert len(_notices(organizer)) == 2
+
+
+def test_waiting_and_a_lane_without_an_organizer_write_no_notice(tmp_path):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("waiting", "質問を待っている")
+    assert not (organizer / "notices").exists()
+    plain = _organizer_wrapper(tmp_path / "plain", None)
+    plain._write_state("stalled", "止まった")
+    assert not (tmp_path / "plain" / "notices").exists()
