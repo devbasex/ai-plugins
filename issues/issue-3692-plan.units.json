@@ -28,9 +28,7 @@
         "scripts/ndf-next-parity/tests/test_field.py"
       ],
       "lines": 380,
-      "criteria": [
-        "3692:1"
-      ],
+      "criteria": [],
       "after": [
         "T1"
       ]
@@ -44,9 +42,7 @@
         "scripts/ndf-next-parity/README.md"
       ],
       "lines": 180,
-      "criteria": [
-        "3692:1"
-      ],
+      "criteria": [],
       "after": [
         "T2"
       ]
