@@ -14,7 +14,7 @@ import pytest
 from ndf import cli as top
 from ndf import identity
 from ndf.contracts import causes, limits
-from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, switch_decide, wrapper
+from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, signals, switch_decide, wrapper
 
 
 def test_relay_is_a_subcommand_of_ndf():
@@ -891,3 +891,88 @@ def test_i10_add_and_remove_stop_while_the_account_is_in_use(tmp_path, monkeypat
     path.write_text(json.dumps(row))  # どちらも終わった残骸
     assert cli.main(["account", "add", "work1", "--code", "c"]) == 0
     assert account_registry.generation(store, "work1") != gen and not path.exists()
+
+
+# --- ndf relay answer: 開いている質問へ回答の 1 行を渡し、入力の結果を待つ（#4304 の Task 4） ---
+
+
+@pytest.fixture
+def answering(monkeypatch, hold_lock):
+    """動いているラッパー（錠を持つ）と、そこで開いている質問 Q。レーンの環境変数は外す（中継の中で走らせても断られない）。"""
+    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
+    d = registry.wrapper_dir(identity.load().state_dir, "lane-1")
+    fd = hold_lock(d / registry.LOCK_FILE)
+    payload = {"tool_use_id": "Q", "tool_input": {"questions": [{"question": "Q"}]}}
+    assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
+    yield d
+    os.close(fd)
+
+
+ANSWER = ["answer", "lane-1", "--tool-use-id", "Q", "--line", "回答: 青"]
+
+
+def _no_wait(monkeypatch) -> None:
+    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
+
+
+@pytest.mark.parametrize("env", ["NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"])
+def test_answer_from_a_lane_is_refused_without_writing(answering, monkeypatch, capsys, last_result, env):
+    monkeypatch.setenv(env, "p")
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "refused"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_line_starting_with_a_dash_is_refused_without_writing(answering, capsys, last_result):
+    # 1 行は claude の起動の引数の最後に付くので、- で始まる行はオプションとして読まれる
+    assert cli.main([*ANSWER[:4], "--line=--dangerously-skip-permissions"]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_succeeds_once_the_wrapper_has_entered_the_line(answering, monkeypatch, capsys, last_result):
+    def wrapper_enters(seconds):
+        got = signals.read_answer_signal(answering)
+        assert (got["tool_use_id"], got["line"]) == ("Q", "回答: 青")
+        assert signals.write_answer_result(answering, "Q", "entered")
+
+    monkeypatch.setattr(cli.time, "sleep", wrapper_enters)
+    assert cli.main(ANSWER) == 0
+    assert last_result(capsys.readouterr().out)["status"] == "ok"
+
+
+def test_answer_rerun_after_entered_succeeds_without_writing(answering, capsys, last_result):
+    assert signals.write_answer_result(answering, "Q", "entered")
+    assert cli.main(ANSWER) == 0
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+@pytest.mark.parametrize("result", ["failed", None], ids=["failed", "timeout"])
+def test_answer_that_the_wrapper_could_not_enter_is_not_entered(answering, monkeypatch, capsys, last_result, result):
+    # failed と、上限（0 秒）までに結果の無い時間切れは not_entered で断る
+    _no_wait(monkeypatch)
+    real = signals.write_answer
+
+    def write_then_fail(*args):
+        got = real(*args)
+        if result is not None:
+            assert signals.write_answer_result(answering, "Q", result)
+        return got
+
+    monkeypatch.setattr(cli.signals, "write_answer", write_then_fail)
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "not_entered"
+
+
+def test_answer_without_the_same_open_question_is_no_question(answering, capsys, last_result):
+    assert cli.main([*ANSWER[:3], "R", *ANSWER[4:]]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_question"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_to_a_wrapper_that_is_not_running_is_no_question(monkeypatch, capsys, last_result):
+    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_question"

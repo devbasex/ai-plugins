@@ -130,16 +130,6 @@
         ]
       },
       {
-        "name": "markdown-link-check",
-        "runner": "check-markdown-links",
-        "kind": "lint",
-        "command": "python3 scripts/check-markdown-links.py --root .",
-        "needs": [],
-        "ci_jobs": [
-          ".github/workflows/runtime-plugin-validate.yml#markdown-link-check"
-        ]
-      },
-      {
         "name": "doc-line-limit-check",
         "runner": "check-doc-line-limit",
         "kind": "lint",
@@ -199,7 +189,6 @@
       "glossary-check",
       "guard",
       "lint",
-      "markdown-link-check",
       "pytest",
       "required-checks-check",
       "runtime-plugin-build-check",
@@ -231,7 +220,6 @@
           ".github/pull_request_template.md",
           ".ndf/mvv.md",
           "AGENTS.md",
-          "CHANGELOG.md",
           "CLAUDE.md",
           "CODE_OF_CONDUCT.md",
           "CONTRIBUTING.md",
@@ -313,17 +301,10 @@
       },
       {
         "paths": [
-          "docs/specifications/doc-consistency-checks.md"
-        ],
-        "tests": [
-          "scripts/tests/test_check_markdown_links.py"
-        ]
-      },
-      {
-        "paths": [
           "docs/versioning-and-distribution.md"
         ],
         "tests": [
+          "scripts/tests/test_sync_version_mentions.py",
           "scripts/tests/test_validate_manifests_version.py"
         ]
       },

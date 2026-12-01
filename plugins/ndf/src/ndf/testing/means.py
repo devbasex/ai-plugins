@@ -74,7 +74,8 @@ def _test_suites(test: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [s for s in raw if isinstance(s, Mapping) and weight.is_test_suite(s) and isinstance(s.get("command"), str) and s["command"]]
 
 
-def _digest(suites: list[Mapping[str, Any]]) -> str:
+def suites_digest(suites: list[Mapping[str, Any]]) -> str:
+    """suite の設定の内容（名前・コマンド・範囲のコマンド・パス）のハッシュ。cross-review のラウンドテストも使う（#4850）。"""
     rows = [{k: s.get(k) for k in ("name", "command", "scope_command", "paths")} for s in suites]
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -97,7 +98,7 @@ def decide(project: Mapping[str, Any]) -> Means:
         suites=tuple((str(s["name"]) if "name" in s else "", str(s["command"])) for s in suites),
         declarations=tuple(dict(s) for s in suites),
         commands=commands,
-        digest=_digest(suites),
+        digest=suites_digest(suites),
         protected=_strings(test.get("protected_files")),
     )
 

@@ -5,12 +5,13 @@ DB を使うテストは `opened`（SQLite と PostgreSQL の両方）で流す�
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from ndf.progress import lane, model, plan, store
-from ndf.progress.lane import rules
+from ndf.progress.lane import fold, rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -131,7 +132,7 @@ def test_a_sprint_row_whose_after_is_running_and_touches_overlap_starts_in_the_d
     _start(opened, pid, "b", "r1", "sb")
     view, rows = _rows(opened, pid)
     assert rows["b"][0].state == "running" and rows["b"][0].gated and rows["b"][0].design_phase
-    assert lane.implementation_wait(view, rows, "b") == ["a"]
+    assert lane.implementation_wait(view, rows, "b", rows["b"][0].key) == ["a"]
 
 
 def test_a_loop_row_does_not_start_until_its_after_is_met(opened, refused):
@@ -220,6 +221,18 @@ def test_adding_an_issue_that_another_lane_has_is_refused(opened, refused):
         ("lane", "row_started", "organizer"),
         ("lane", "row_answered", "conductor"),
         ("lane", "row_ended", "organizer"),
+        # 進行管理の事象（#4304）。定義に無い書き込み元は断る
+        ("plan", "request_answered", "workflow"),
+        ("plan", "answer_delivered", "organizer"),
+        ("plan", "release_recorded", "organizer"),
+        ("plan", "touches_released", "conductor"),
+        ("plan", "touches_restored", "organizer"),
+        ("plan", "lane_decided", "organizer"),
+        ("plan", "release_assembly_started", "keeper"),
+        ("plan", "release_dispatched", "organizer"),
+        ("plan", "lane_changed", "keeper"),
+        ("plan", "request_closed", "keeper"),
+        ("lane", "row_answered", "keeper"),
     ],
 )
 def test_each_table_is_written_only_by_its_actors(level, kind, actor):
@@ -379,6 +392,23 @@ def _lane_rows(*states):
 )
 def test_touch_overlap_errors_as_they_are_now(view, rows, errors):
     assert lane.plan_errors(view, rows) == errors
+
+
+@pytest.mark.parametrize(
+    ("released", "errors"),
+    [
+        # 外していなければ今のとおり比べる（外した記録が無い・戻した記録がある）
+        (frozenset(), ["同時に動き得る行 a/r1・b/r1, a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+        # PR をマージした a/r1 だけを比較から外す。同じレーンの残りの a/r2 は今のとおり比べる（I6）
+        ({("a", "r1")}, ["同時に動き得る行 a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+        ({("a", "r1"), ("a", "r2")}, []),
+        # 別のレーンの同じ名前の作業は外さない
+        ({("c", "r1")}, ["同時に動き得る行 a/r1・b/r1, a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+    ],
+)
+def test_4304_rows_whose_touches_were_released_are_left_out_of_the_comparison(released, errors):
+    view = dataclasses.replace(_view(_spec("a"), _spec("b")), released=frozenset(released))
+    assert lane.plan_errors(view, {"a": _lane_rows("running", "pending"), "b": _lane_rows("pending")}) == errors
 
 
 # --- 行の前後の鎖（レーンの中の並びと after）の現状固定 ------------------------------------------------
@@ -684,7 +714,7 @@ def test_implementation_wait_returns_the_unmet_after_of_a_row_a_lane_and_an_empt
     view = _view(_spec("a"), _spec("b"), _spec("c"), _spec("d", ("src/d",), after=("a/r1", "b", "c")))
     rows = {"a": _lane_rows("completed", "pending"), "b": _lane_rows("completed", "running"), "c": [], "d": _lane_rows("running")}
     # 行を指す after は満たし、全行の終わっていないレーンと行の無いレーンは満たさない
-    assert lane.implementation_wait(view, rows, "d") == ["b", "c"]
+    assert lane.implementation_wait(view, rows, "d", rows["d"][0].key) == ["b", "c"]
 
 
 def test_a_sprint_row_has_no_waiting_after_and_a_loop_row_keeps_it():
@@ -847,3 +877,111 @@ def test_works_with_the_same_touches_share_one_error_with_the_paths_once():
     assert lane.plan_errors(view, rows) == [
         "同時に動き得る行 a/r1・b/r1 / a/r1・b/r2 / a/r2・b/r1 / a/r2・b/r2 の触る場所が重なる（I13）: src/・src/"
     ]
+
+
+def test_a_closed_request_that_has_only_the_release_is_read_as_it_is():
+    """`request_closed` の payload が `release` だけの過去の記録を、閉じた理由と回答として読む（#4304 の退行テスト）。"""
+    release = {"result": "released", "version": "10.28.0", "release": "https://github.com/o/r/pull/900", "batch": ["request-1"]}
+    drafts = [
+        model.EventDraft("created", "organizer", fold.PLAN_ROW, state="running", payload={"name": "p6", "rules": [], "formats": {}}),
+        model.EventDraft(
+            "request_opened", "workflow", "request-1", reason="リリースしたい", payload={"lane": "a", "body": {"kind": "release"}}
+        ),
+        model.EventDraft("request_closed", "organizer", "request-1", reason="出した", payload={"release": release}),
+    ]
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    view = fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate(drafts, 1)])
+    request = view.requests["request-1"]
+    assert (request.lane, request.body, request.closed, request.release) == ("a", {"kind": "release"}, "出した", release)
+
+
+def _fold_plan(*drafts):
+    """計画の行とレーン a の後ろに `drafts` を書いた事象の並びを畳み込む。"""
+    head = [
+        model.EventDraft("created", "organizer", fold.PLAN_ROW, payload={"name": "p6", "rules": [], "formats": {}}),
+        model.EventDraft("lane_added", "organizer", "a", payload={"machine_id": "m-a", "kind": "sprint", "touches": [], "after": []}),
+    ]
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    return fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate([*head, *drafts], 1)])
+
+
+def _opened(key, **body):
+    return model.EventDraft("request_opened", "workflow", key, reason="知らせ", payload={"lane": "a", "body": body})
+
+
+def _closed(key, **payload):
+    return model.EventDraft("request_closed", "organizer", key, reason="閉じる", payload=payload or None)
+
+
+def test_the_answer_and_the_delivery_of_a_request_are_folded():
+    answer = {"result": "approved", "reason": "進める", "by": "human", "row": "r1", "sprint_id": "s1"}
+    before = _fold_plan(_opened("request-1")).requests["request-1"]
+    assert (before.answer, before.delivered, before.level, before.dispatched) == (None,) * 4
+    request = _fold_plan(
+        _opened("request-1"),
+        model.EventDraft("request_answered", "organizer", "request-1", payload=answer),
+        model.EventDraft("answer_delivered", "workflow", "request-1", payload={"via": "screen"}),
+    ).requests["request-1"]
+    assert (request.answer, request.delivered, request.closed) == (answer, "screen", None)
+
+
+@pytest.mark.parametrize("payload", [{}, {"level": "minor"}])
+def test_a_recorded_release_stays_after_a_close_without_a_release(payload):
+    release = {"result": "released", "version": "10.28.0", "release": "https://github.com/o/r/pull/900", "batch": ["request-1"]}
+    request = _fold_plan(
+        _opened("request-1", kind="release"),
+        model.EventDraft("release_recorded", "workflow", "request-1", payload=release),
+        _closed("request-1", **payload),
+    ).requests["request-1"]
+    assert (request.release, request.closed, request.level) == (release, "閉じる", payload.get("level"))
+
+
+def test_released_touches_are_restored_and_released_again():
+    body = {"row": "r1", "sprint_id": "s1"}
+    out = model.EventDraft("touches_released", "workflow", "a", payload=body)
+    back = model.EventDraft("touches_restored", "workflow", "a", payload=body)
+    assert _fold_plan().released == frozenset()
+    assert _fold_plan(out).released == {("a", "r1")}
+    assert _fold_plan(out, back).released == frozenset()
+    assert _fold_plan(out, back, out).released == {("a", "r1")}
+
+
+def test_decisions_of_lanes_and_assemblies_are_kept_in_order():
+    decided = {"row": "r1", "questions": [{"question": "名前をどうするか"}], "choice": "A", "reason": "推奨"}
+    first = {"generation": 1, "batch": ["request-1"], "level": ""}
+    second = {"generation": 2, "batch": ["request-1"], "level": "minor"}
+    view = _fold_plan(
+        model.EventDraft("lane_decided", "conductor", "a", payload=decided),
+        model.EventDraft("release_assembly_started", "workflow", "1", payload=first),
+        model.EventDraft("release_assembly_started", "workflow", "2", payload=second),
+    )
+    assert view.decided == ({"lane": "a", **decided},)
+    assert view.assemblies == (first, second)
+
+
+def test_closing_a_stuck_release_forgets_the_dispatch_of_its_ready_request():
+    dispatch = {"pr": 900, "head": "abc", "at": "2026-11-01T00:00:00+00:00"}
+    drafts = [
+        _opened("request-1", kind="release_ready"),
+        model.EventDraft("release_dispatched", "workflow", "request-1", payload=dispatch),
+        _opened("request-2", kind="release_stuck", ready="request-1"),
+    ]
+    assert _fold_plan(*drafts).requests["request-1"].dispatched == dispatch
+    assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched is None
+
+
+@pytest.mark.parametrize("stuck", [{"kind": "release_stuck"}, {"kind": "release_leftover", "ready": "request-1"}])
+def test_closing_another_request_keeps_the_dispatch(stuck):
+    dispatch = {"pr": 900, "head": "abc", "at": "2026-11-01T00:00:00+00:00"}
+    view = _fold_plan(
+        _opened("request-1", kind="release_ready"),
+        model.EventDraft("release_dispatched", "workflow", "request-1", payload=dispatch),
+        _opened("request-2", **stuck),
+        _closed("request-2"),
+    )
+    assert view.requests["request-1"].dispatched == dispatch
+
+
+def test_a_lane_change_added_by_a_rule_changes_the_lane():
+    change = model.EventDraft("lane_changed", "workflow", "a", reason="重なり", payload={"after": ["b/r1"], "rule": "default_order"})
+    assert _fold_plan(change).lanes["a"].after == ("b/r1",)

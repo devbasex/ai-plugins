@@ -20,6 +20,7 @@ from ndf import identity
 from ndf.adapters import experiment_rows, model_choice
 from ndf.contracts import facts
 from ndf.contracts.internal import InternalError
+from ndf.core import places
 from ndf.domains.records import experiments, jsonl
 from ndf.domains.records import usage_decide as ud
 
@@ -47,7 +48,7 @@ def usage_log_path(env: Optional[Mapping[str, str]] = None) -> Path:
         os.environ if env is None else env,
         facts.value("locations", location, "env"),
         state_dir,
-        facts.value("locations", location, "path"),
+        places.relpath(location),
     )
     return where / facts.value("ndf-files", "usage-log-file", "path")
 

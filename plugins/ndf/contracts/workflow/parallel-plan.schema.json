@@ -28,6 +28,7 @@
       "properties": {
         "name": {"$ref": "#/$defs/name"},
         "touches": {"$ref": "#/$defs/touches", "description": "レーンの触る場所（sprint_plan のレーンは書かない。作業の触る場所を使う）"},
+        "touches_from_design": {"type": "boolean", "description": "設計で触る場所を決めるレーン。真なら、設計の記録が無く実装前のスプリントの行を、触る場所の重なり（I13）の比較から外す"},
         "after": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},

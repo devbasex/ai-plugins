@@ -131,7 +131,7 @@ def decide(
     seats, focus, rewound = resolved.seats.names, resolved.settings.focus, scope_decide.is_rewound(data)
     # `run` と同じく比較元のブランチも照らす（`--base` を替えた打ち直しは全差分。PR 4638 の r1-1）
     basis = scope_decide.Basis(merge_base, seats, focus, now, unit=unit, number=number, rewound=rewound, base_branch=based.branch)
-    prev, reviewed = scope_decide.read_by_all_head(data, basis), round_scope.reviewed(g, data, basis, True)
+    prev, reviewed = round_scope.latest_start(g, data, basis, "HEAD"), round_scope.reviewed(g, data, basis, True)
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
     return got, unsure if rounds else []

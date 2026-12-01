@@ -447,6 +447,59 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "notes",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--pr": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "notes-check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--file": {
+          "type": "string",
+          "description": "調べる文のファイル"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--file"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "present",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -701,6 +754,10 @@
         "--pr-body-only": {
           "type": "boolean",
           "description": "リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
+        },
+        "--landed": {
+          "type": "boolean",
+          "description": "--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す"
         }
       },
       "required": [

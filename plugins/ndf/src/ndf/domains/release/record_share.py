@@ -1,4 +1,4 @@
-"""`record --version` の共通の前処理の保存先（共通の git ディレクトリの下の `ndf/release-record/<本番の PR>.json`）の
+"""`record --version` の共通の前処理の保存先（保存先の表の `release-record` の下の `<本番の PR>.json`）の
 ファイル管理（#4580）。保存先の解決・読み書き・消去と、残った保存先と書きかけの一時ファイルの掃除を受け持つ。
 
 届け先ごとに並べて打った呼び出しが前処理を 1 回だけ作って共有する手順は `record_unversioned` のモジュールの説明のとおり。
@@ -15,33 +15,17 @@ import string
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional
 
 from filelock import FileLock, Timeout
 
-from ndf import identity
 from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.release import record_decide
 from ndf.domains.release.delivery_confirm import DeliveriesAt
 
-if TYPE_CHECKING:
-    from ndf.adapters.git import Git
-
-
-class _CommonDir(Protocol):
-    """`share_dir` が読む手段（`record_unversioned.Hands` がこの形を持つ）。"""
-
-    @property
-    def repo_git(self) -> Git: ...
-
-    @property
-    def common(self) -> Optional[Path]: ...
-
-
 # 共通の前処理の保存先のロックを待つ上限
 SHARE_LOCK = "release-record.share-lock"
-# 保存先のディレクトリ（共通の git ディレクトリの下の `<NDF の名前>/release-record`）
-_SHARE_DIR = "release-record"
 # 保存先の JSON の `kind`。NDF が書いた保存先だけを読み、掃除する
 _SHARE_KIND = "ndf-release-record.prefix/v1"
 # 書きかけの一時ファイルの接尾辞。書き終えてから保存先へ差し替えるので、中断で残るのはこの名前のファイルだけである
@@ -97,10 +81,9 @@ class Prefix(NamedTuple):
         )
 
 
-def share_dir(hands: _CommonDir) -> Path:
-    """共有の保存先のディレクトリ（共通の git ディレクトリの下）。呼び手が解決済みなら git を起動せず、無ければ 1 回起動する。"""
-    common = hands.common if hands.common is not None else hands.repo_git.common_dir()
-    return common / identity.load().name / _SHARE_DIR
+def share_dir(cwd: Path) -> Path:
+    """共有の保存先のディレクトリ（保存先の表の行 `release-record`）。求められなければ `places.PlaceError`。"""
+    return places.prepare("release-record", cwd)
 
 
 def _share_path(share: Path, number: int) -> Path:

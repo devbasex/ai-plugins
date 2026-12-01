@@ -39,6 +39,7 @@ from pathlib import Path
 from filelock import Timeout
 
 from ndf import identity, process_group, slot_pool
+from ndf.contracts import facts
 from ndf.contracts import limits as policies
 from ndf.testing import declared
 from ndf.testing import limits as limits_mod
@@ -512,6 +513,19 @@ def _settle(ctx: SlotContext, held: Held, kind: str, taken: slot_pool.Taken, res
     return result
 
 
+def _name_allowed(name: str, allow: Sequence[str]) -> bool:
+    return any(name.startswith(a[:-1]) if a.endswith("*") else name == a for a in allow)
+
+
+def allowed_env(environ: Mapping[str, str], allow: Sequence[str] = ()) -> dict[str, str]:
+    """`environ` のうち、環境変数の表の `test_command` が真の名前か `allow`（プロジェクトが設定に書いた名前）に当たる変数だけの新しい辞書。
+
+    名前の末尾の `*` は前方一致（`LC_*`）。秘密（`GH_TOKEN`・`AWS_*` など）は表で真にしないので、`allow` に無ければ渡らない（#4850 の決定 5）。
+    """
+    names = (*facts.ids("env", test_command=True), *allow)
+    return {k: v for k, v in environ.items() if _name_allowed(k, names)}
+
+
 def _close_streams(proc: subprocess.Popen[str]) -> None:
     """止めた子の出力の管を閉じる。"""
     for stream in (proc.stdout, proc.stderr):
@@ -520,17 +534,23 @@ def _close_streams(proc: subprocess.Popen[str]) -> None:
 
 
 def run_command(
-    command: str, cwd: Path, timeout: float, *, suites: Sequence[Mapping[str, object]] | None = None
+    command: str,
+    cwd: Path,
+    timeout: float,
+    *,
+    suites: Sequence[Mapping[str, object]] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """シェルのコマンド 1 つを、重ければスロットの下で、自分のプロセスの組で起動して終わりを待つ（出力は捕まえる）。
 
     上限 `timeout` を超えたとき・中断（Ctrl+C など）で抜けるときは、組ごと（子孫まで）止めて回収してからスロットを返し、
     例外をそのまま送る（時間切れは `subprocess.TimeoutExpired`）。待ちの諦めと
     メモリの停止は `Stopped` を送る（落ちたコマンドとして数えない）。`suites` は重さの判定に使う設定（省けば `cwd` から読む）。
+    `env` は子へ渡す環境（スロットの変数を足して渡す。省けば親の環境 `os.environ`。絞るときは `allowed_env` で作る）。
     """
     with gate(command, cwd, options=GateOptions(suites=suites)) as held:
         proc = subprocess.Popen(
-            command, shell=True, cwd=cwd, env={**os.environ, **held.env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            command, shell=True, cwd=cwd, env={**(os.environ if env is None else env), **held.env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, start_new_session=True, preexec_fn=held.preexec,
         )  # fmt: skip
         held.watch(proc)

@@ -19,7 +19,8 @@
         テンプレートの一覧（名前・リクエストの種類・使う差し込み）
     ndf route render <リクエストの種類> --out <plan.json> [--set <名前>=<値>]... [--add <名前>=<値>]...
         テンプレートを選んで埋め、プランのファイルを書く。`--add` は並びの名前へ値を 1 つ足す。`repo` を省けば打った場所の
-        git の根、`worktree` を省けば根の `.worktrees/<branch>` にする（サブモジュールでもそのworktreeの根。#2054）。
+        git の根、`worktree` を省けばメインディレクトリの `.worktrees/<branch>` にする（サブモジュールではその
+        メインディレクトリの下。#2054）。
         省いた作業場所が使えなければ書かずに止まる。`base` を省けば根のブランチ戦略の設定（`.ndf/project.json` の
         `branch_strategy`）のスプリントの PR のマージ先（`Strategy.pr_target`）にし、設定が無い・旧いキーが残る・スキーマに
         落ちるときは既定ブランチへ倒さずに止まる。`merge_method` を省けば `base` のブランチで許された方式
@@ -63,11 +64,12 @@ from ndf.adapters import git, github, github_merge
 from ndf.contracts import causes, exit_codes, limits, result, worker_kinds
 from ndf.contracts.exit_codes import OK
 from ndf.contracts.routing import END
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, places
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, local_tests
+from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared, scoped
 
 TOOL = cli.tool_of(__name__)
@@ -83,14 +85,14 @@ PR_SOURCE = "pr_source"
 # PR を作るステップの run の前に置くコマンド（要求仕様書から PR の本文を作り直す。`_by_body_from` が付け外す。#4735 の決定 9）
 BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
-LOCAL_TEST_STEPS = ("test", "test-all", "ci-local")
+LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
+# CI を待つステップ（レビューの前と後。#4850 の決定 14）
+CI_WAIT_STEPS = ("ci-before-review", "ci")
 TARGET_KEYS = ("next", "on_fail")
 TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
-# 作業場所を省いたときの保存先（リポジトリの根の下）
-WORKTREES = ".worktrees"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
 # 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗（`acceptance_args` が持つ。行数の上限のため移した）
 ACCEPTANCE_ISSUE = acceptance_args.ISSUE
@@ -280,12 +282,12 @@ def may_read_pr_number(plan: Mapping[str, Any], start: str, writer: str) -> bool
 
 
 def unit_template(t: Template, repo: str, drop: Collection[str]) -> Template:
-    """単位の経路のテンプレート（#4369）: `use` を開いて `drop` のステップを外し、残る `ci` の引数の末尾に `--repo` を足す。
+    """単位の経路のテンプレート（#4369）: `use` を開いて `drop` のステップを外し、残る CI の待ちの引数の末尾に `--repo` を足す。
 
     外した後のプランが使わない差し込みと作業は、`needed`・`kinds_of` がこのテンプレートから求めるので要らなくなる。
     """
     plan = without_steps(expanded(t), drop)
-    found = [{**s, "run": [*s["run"], "--repo", repo]} if s["id"] == "ci" else s for s in plan["steps"]]
+    found = [{**s, "run": [*s["run"], "--repo", repo]} if s["id"] in CI_WAIT_STEPS else s for s in plan["steps"]]
     return replace(t, plan={**plan, "steps": found})
 
 
@@ -385,7 +387,8 @@ def resolve(t: Template, given: Mapping[str, Value], *, local_tests: bool = True
 
 # `ndf refactor run` の手元の経路の引数と、手元の経路のプランが `refactor` の後に足す引数（#4566）
 LOCAL_TEST_FLAG = "--local-test"
-REFACTOR_TEMPLATE = "cross-refactoring"
+# テンプレートの名前はファイル名の本体（同じ綴りの保存先の表の行とは別のもの）
+REFACTOR_TEMPLATE = Path("cross-refactoring.json").stem
 PUSHED_OUT = ["--pushed-out", "{state_dir}/pushed-sha"]
 
 
@@ -451,11 +454,26 @@ def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = Tru
     values = resolve(t, given, local_tests=local_tests)
     shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values), values)
     plan = _fill(shape, values)
+    _drop_empty_touches(plan)
     try:
         model.parse(plan)
     except model.PlanError as exc:
         raise RouteError(f"テンプレート {t.name} から組んだプランが誤り: {exc}") from None
     return plan, list(dict.fromkeys(work_names(shape)))
+
+
+def _drop_empty_touches(plan: dict[str, Any]) -> None:
+    """プランの `touches` から空の文字列を除き、残りが無ければキーを外す。
+
+    キューはキーの無いプランをすべてと重なるとみなし、空の並びはどれとも重ならないとみなすので、空の並びは残さない（#2037）。
+    """
+    if "touches" not in plan:
+        return
+    left = [t for t in plan["touches"] if t]
+    if left:
+        plan["touches"] = left
+    else:
+        del plan["touches"]
 
 
 # テンプレートの中で、作業の名前を後ろに置く worker の起動の差し込み
@@ -587,32 +605,6 @@ def template_errors(found: Iterable[Template]) -> list[str]:
     for t in found:
         errs += _one_template_errors(t, defs)
     return errs
-
-
-# --- 同じ原因の続き ---------------------------------------------------------------------
-
-
-def cause_key(found: Mapping[str, Any]) -> Optional[str]:
-    """止まった結果の同じ原因のキー（種類と落ちたテストの集まり）。止まっていなければ None。文（summary）を読まない。"""
-    kind = causes.kind_of(found.get("cause"))
-    if found.get("status") != exit_codes.STOPPED or kind is None:
-        return None
-    return json.dumps([kind, sorted(local_tests.failed_tests_in(found))], ensure_ascii=False)
-
-
-def streak(history: Sequence[str], key: str) -> int:
-    """記録の末尾から `key` が続いた回数。"""
-    count = 0
-    for past in reversed(history):
-        if past != key:
-            break
-        count += 1
-    return count
-
-
-def repeated(history: Sequence[str], key: str, same_cause: int) -> bool:
-    """`key` を足すと続いた回数が `same_cause` を超えるか。"""
-    return streak(history, key) + 1 > same_cause
 
 
 # --- サブコマンド ---------------------------------------------------------------------------
@@ -802,10 +794,18 @@ def derived_locally(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[
     if _omitted(t, out, "remote") and "repo" in out:
         out["remote"] = _remote_of_repo(Path(str(out["repo"])))
     if _omitted(t, out, "worktree") and isinstance(out.get("branch"), str):
-        out["worktree"] = str(Path(str(out["repo"])) / WORKTREES / out["branch"])
+        out["worktree"] = str(_worktrees_dir(Path(str(out["repo"]))) / out["branch"])
     if _omitted(t, out, "base") and "repo" in out and t.name not in REVIEW_SOURCES:
         out["base"] = default_base(Path(str(out["repo"])))
     return out
+
+
+def _worktrees_dir(repo: Path) -> Path:
+    """開発の worktree の親（保存先の表の行 `worktrees`。linked worktree の `repo` でもメインディレクトリの下）。"""
+    try:
+        return places.resolve("worktrees", repo)
+    except places.PlaceError as exc:
+        raise RouteError(f"作業場所の保存先を求められない: {exc}") from None
 
 
 def merge_base(values: Mapping[str, Value]) -> Optional[str]:
@@ -901,14 +901,6 @@ def _cmd_templates(_: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, OK, f"テンプレートが {len(items)} 本ある", items, {"templates": len(items)}))
 
 
-def _read_lines(path: Path) -> list[str]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    return [json.loads(line)["key"] for line in text.splitlines() if line.strip()]
-
-
 def _invalid(detail: str) -> int:
     return result.emit(result.stopped(TOOL, "invalid", detail))
 
@@ -922,22 +914,16 @@ def _stopped_key(a: argparse.Namespace) -> str:
     return key
 
 
-def _append_key(log: Path, key: str) -> None:
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"key": key}, ensure_ascii=False) + "\n")
-
-
 def _cmd_repeat(a: argparse.Namespace) -> int:
     try:
         key = _stopped_key(a)
     except RouteError as exc:
         return _invalid(str(exc))
     log = Path(a.log)
-    history = _read_lines(log)
+    history = read_keys(log)
     same_cause = int(limits.value(REPEAT_LIMIT, "same_cause"))
     count = streak(history, key) + 1
-    _append_key(log, key)
+    append_key(log, key)
     metrics = {"streak": count, "same_cause": same_cause}
     if repeated(history, key, same_cause):
         detail = f"同じ原因が {count} 回続いた（上限 {same_cause}）: {key}"

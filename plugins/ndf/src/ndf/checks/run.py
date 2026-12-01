@@ -33,6 +33,7 @@ from ndf.checks import (
     invariants,
     limits_readers,
     lint,
+    places,
     ratchet,
     suppressions,
     smells,
@@ -64,6 +65,7 @@ SELECTED_RULES: dict[str, Rule] = {
     experimental.RULE: experimental.check,
     limits_readers.RULE: limits_readers.check,
     internal_names.RULE: internal_names.check,
+    places.RULE: places.check,
 }
 # 規則の一部だけを当てる名前。全体の規則が同じ違反を出すので、`--only` に名前があるときだけ当てる
 PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}

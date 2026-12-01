@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
@@ -45,7 +46,8 @@ class RunConfig:
     """1 回の起動の引数。`purpose` は PR の目的（設計のプランのテンプレートの purpose ならセクションを必ず詳細レビューへ通す）。
     `base_commit` は起動の始めに `base` が指していたコミット（#4090。MVV を読むコミットとは違うことがある）。差分と
     前回の結果を再利用できるかはこれで決め、
-    名前の `base` は取得と表示にだけ使う。`reviewers` は起動の前に決めた席（`participants.review_seats`。書き換えない）、
+    名前の `base` は取得と表示にだけ使う。
+    `target_commit` は起動の始めに取得したマージ先の先頭（`--base` がコミットなら PR のマージ先。差分から差し引く。#4850）、`reviewers` は起動の前に決めた席（`participants.review_seats`。書き換えない）、
     `may_fill` は席を埋めてよいか（名指しが 1 者なら偽）、`prefilled` は `allowed` のために起動の前に埋めた席（#3955）。
     `unit` はレビューの単位の指示の中身（単位の経路でなければ空。#4369）。`check_pr` は読んだ PR の確認を呼び手が求めるか
     （`--reviewed-pr-out` か `--follow-base`。真なら同じ PR を読んだラウンドだけを差分の起点と収束の再利用に使う。#4369・PR 4638 の r1-7）。`follow_base` は
@@ -66,17 +68,19 @@ class RunConfig:
     main: Optional[Path] = None
     settings: ReviewSettings = field(default_factory=lambda: ReviewSettings())
     base_commit: Optional[str] = None
+    target_commit: Optional[str] = None
     may_fill: bool = True
     prefilled: tuple[scope_decide.Filled, ...] = ()
     unit: str = ""
     check_pr: bool = False
     follow_base: bool = False
+    # その PR の承認ゲートの変更要求の回数（`--gate-rejections`。予備延長枠の大きさに足す。#4850 の決定 4）
+    gate_rejections: int = 0
 
 
 def settings_path(root: Path, file_id: str) -> Path:
     """設定のファイル（表 ndf-files の行）のパス（`root` の下）。"""
-    where = facts.value("ndf-files", file_id, "location")
-    return root / facts.value("locations", where, "path") / facts.value("ndf-files", file_id, "path")
+    return root / places.file_relpath(file_id)
 
 
 class ReviewSettings(NamedTuple):

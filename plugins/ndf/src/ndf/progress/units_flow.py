@@ -582,7 +582,7 @@ def write_round_record(round_dir: Path, name: str, text: str) -> None:
         worker_paths.write_file(wd, name, text, private=True)
 
 
-def round_state(unit_dir: Path) -> RoundState:
+def round_state(unit_dir: Path, pair: Optional[Any] = None) -> RoundState:
     """`run.json` を持つ最新の回の、結果・マージの結果・`reviewed-head`・`stopped-head`。記録の無い空の回は数えない。"""
     latest = max(
         (
@@ -595,7 +595,7 @@ def round_state(unit_dir: Path) -> RoundState:
     if latest is None:
         return RoundState(round_dir=unit_dir / "1", ran=False, done=None, merge=None, reviewed=None, stopped_head=None)
     path = latest[1]
-    _, done = plan_runs.previous(path)
+    _, done = plan_runs.previous(path, pair)
     kind, stopped = _own_records(path)
     return RoundState(path, True, done, kind, saved_head(path / REVIEWED_HEAD_FILE), stopped)
 

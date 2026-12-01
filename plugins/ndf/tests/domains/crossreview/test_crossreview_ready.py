@@ -9,12 +9,14 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git, training
-from ndf.core.converge import location
-from ndf.domains.crossreview import changes, cli, scope_decide, store
+from ndf.contracts import result
+from ndf.core import places
+from ndf.domains.crossreview import changes, cli, drive, report_decide, scope_decide, store
 from ndf.domains.records import mvv
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
 from .test_crossreview_run import PR, Fake, _run
+from .test_crossreview_run import _state as _saved
 
 
 @pytest.fixture
@@ -106,10 +108,10 @@ def test_unusable_settings_stop_run_and_scope_in_the_same_way(
 def test_unknown_main_directory_stops_run_and_scope_as_a_precondition(
     command: str, wt: Path, tmp_path: Path, capsys, monkeypatch, no_launch
 ) -> None:
-    def broken(g: git.Git) -> Path:
-        raise git.GitError("common dir を読めない")
+    def broken(cwd: Path) -> Path:
+        raise places.PlaceError("precondition", "common dir を読めない")
 
-    monkeypatch.setattr(location, "main_worktree", broken)
+    monkeypatch.setattr(places, "main_dir", broken)
     _, got = run_cli(capsys, *_argv(command, wt, tmp_path / "st"))
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
     assert got["cause"]["detail"].startswith(f"{wt} のメインディレクトリを決められず")
@@ -191,3 +193,49 @@ def test_scope_warns_of_unread_sections_from_the_first_round(rounds: int, wt: Pa
     code, got = run_cli(capsys, *_argv("review-scope", wt, tmp_path / "st", "--purpose", "design"))
     assert (code, len(got["warnings"])) == (0, 1)
     assert got["items"] == [{"kind": "scope", "scope": scope_decide.FULL, "base": None, "unreviewed": []}]
+
+
+# --- #4850: PR ごとの保存先と、進みを読めない状態の退避（受け入れ条件 10） ---
+
+
+def test_issue_4850_10_run_sets_aside_an_unrecoverable_state_and_starts_from_round_1(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """ラウンドの番号が飛んだ状態ファイルは退避し、1 ラウンド目（全差分）から始め、理由が結果 JSON の `warnings` に載る。"""
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    broken = {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 1, "verdict": "changes_required"}, {"round": 3, "verdict": "converged"}]}
+    store.write_object(store.state_pr(fake.state_dir, PR).path, broken)
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    assert (code, got["status"]) == (0, "ok")
+    assert [r["scope"] for r in _saved(fake.state_dir)["rounds"]] == ["full"]
+    assert any("退避" in w and "1 ラウンド目" in w for w in got["warnings"])
+    [moved] = fake.state_dir.glob(f"*{store.BROKEN_MARK}*")
+    assert store.read_object(moved) == broken
+
+
+def test_issue_4850_10_run_without_state_but_with_its_record_comment_warns(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """状態が無いのに PR に自分の記録のコメントがあるときも、1 ラウンド目から始め、理由が `warnings` に載る。"""
+    from ndf.domains.crossreview import prior_decide
+
+    record = prior_decide.Remark("comment", "ndf", report_decide.MARKER + "\n## cross-review の記録", trusted=True)
+    hub.port.existing = [record]
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    assert (code, got["status"]) == (0, "ok") and drive.NO_STATE_WITH_RECORD in got["warnings"]
+    assert [r["round"] for r in _saved(fake.state_dir)["rounds"]] == [1]
+    # 状態があれば注意しない
+    hub.port.existing = [record]
+    _, again = _run(capsys, monkeypatch, fake, wt)
+    assert drive.NO_STATE_WITH_RECORD not in again.get("warnings", [])
+
+
+def test_issue_4850_run_without_state_dir_keeps_the_state_per_pr_in_the_main_directory(repos: Repos, wt: Path, capsys, monkeypatch) -> None:
+    """`--state-dir` を省くと、メインディレクトリの `.ndf/cross-review/<所有者>/<リポジトリ>/pr-<番号>/` に状態を置き、ロックを外して終える。"""
+    layout = store.layout_for(None, "Octo/Repo", repos.main)
+    fake = Fake(layout.pr_dir(PR), {"codex": [["直す"], []], "kiro": [[], []]})
+    monkeypatch.setattr(cli, "LAUNCH", fake)
+    argv = ["run", "--pr", str(PR), "--repo", "Octo/Repo", "--base", "origin/main", "--worktree", str(wt), "--branch", BRANCH]
+    code, got = run_cli(capsys, *argv, "--reviewer", "codex", "--reviewer", "kiro")
+    assert result.errors(got, code) == [] and (code, got["status"]) == (0, "ok")
+    assert [r["round"] for r in _saved(layout.pr_dir(PR))["rounds"]] == [1, 2]
+    assert layout.lock_path(PR).is_file() and not list(wt.glob(".ndf/cross-review"))
+    with store.state_lock(layout, PR, "test") as held:
+        assert held.origin_pr == PR

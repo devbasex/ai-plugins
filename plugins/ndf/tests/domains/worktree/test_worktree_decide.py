@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+import git_sandbox
 import pytest
 import strategy_fixture
 
@@ -88,20 +90,23 @@ def test_cleanup_decide(facts: cd.Facts, verdict: str) -> None:
     assert verdict in cd.REASONS
 
 
-def test_parse_porcelain() -> None:
+def test_parse_porcelain(tmp_path: Path) -> None:
+    git_sandbox.sh(tmp_path, "init", "-q")
+    main = Path(os.path.realpath(tmp_path))
     text = (
-        "worktree /r/main\0HEAD aaa\0branch refs/heads/develop\0\0"
-        "worktree /r/main/.worktrees/x\0HEAD bbb\0detached\0locked\0\0"
-        "worktree /r/main/.worktrees/y\0HEAD ccc\0branch refs/heads/feat/y\0prunable gone\0\0"
+        f"worktree {main}\0HEAD aaa\0branch refs/heads/develop\0\0"
+        f"worktree {main}/.worktrees/x\0HEAD bbb\0detached\0locked\0\0"
+        f"worktree {main}/.worktrees/y\0HEAD ccc\0branch refs/heads/feat/y\0prunable gone\0\0"
     )
     got = parse_worktree_list(text)
     assert [(w.path, w.branch, w.locked, w.prunable) for w in got] == [
-        (Path("/r/main"), "develop", False, False),
-        (Path("/r/main/.worktrees/x"), None, True, False),
-        (Path("/r/main/.worktrees/y"), "feat/y", False, True),
+        (main, "develop", False, False),
+        (main / ".worktrees" / "x", None, True, False),
+        (main / ".worktrees" / "y", "feat/y", False, True),
     ]
-    dev = repo.dev_worktrees(Path("/r/main"), [*got, repo.Worktree(Path("/r/main/.worktrees/.ndf/s"), "c", "s")])
+    dev = repo.dev_worktrees(main, [*got, repo.Worktree(main / ".worktrees" / ".ndf" / "s", "c", "s")])
     assert [w.path.name for w in dev] == ["x", "y"]
+    assert not (main / ".worktrees").exists()  # 一覧を絞るだけでは保存先を作らない
 
 
 def _write(main: Path, name: str, data: object) -> None:
@@ -110,6 +115,7 @@ def _write(main: Path, name: str, data: object) -> None:
 
 
 def test_ndf_settings_absent_broken_and_local_overrides(tmp_path: Path) -> None:
+    git_sandbox.sh(tmp_path, "init", "-q")
     assert ndf_settings.load(tmp_path) is None
     _write(tmp_path, "worktree.json", {"version": 2})
     with pytest.raises(ndf_settings.NdfSettingsError):
@@ -136,6 +142,7 @@ def test_ndf_settings_reads_start_and_target_from_the_section(tmp_path: Path, ki
 
 
 def test_ndf_settings_strategy_stops_without_section_or_with_legacy_keys(tmp_path: Path) -> None:
+    git_sandbox.sh(tmp_path, "init", "-q")
     with pytest.raises(ndf_settings.NdfSettingsError, match="ndf project branch-strategy init"):
         ndf_settings.strategy(tmp_path)
     strategy_fixture.write(tmp_path, "docs")

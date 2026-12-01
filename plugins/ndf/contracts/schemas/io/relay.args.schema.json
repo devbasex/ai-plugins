@@ -337,6 +337,35 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "answer",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "回答を渡す名前つきのラッパー",
+          "x-ndf-positional": true
+        },
+        "--tool-use-id": {
+          "type": "string",
+          "description": "開いている質問の ID（AskUserQuestion の tool_use_id）"
+        },
+        "--line": {
+          "type": "string",
+          "description": "会話へ入力する回答の 1 行（- で始まる行は断る）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "name",
+        "--tool-use-id",
+        "--line"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "cache report",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -491,6 +520,25 @@
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "denials-reset",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "拒否の通算を戻す名前つきのラッパー（レーンでは \"$NDF_RELAY_NAME\"）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "name"
       ]
     },
     {

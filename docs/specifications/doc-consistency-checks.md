@@ -1,9 +1,9 @@
-# 説明文書のチェック — リンクの照合と版数の例
+# 説明文書のチェック — 版数の例と、配る Skill の外向きリンク
 
-説明文書の食い違いを継続的統合で落とす 2 本のチェックのうち、見出しへの参照の照合・`issues/` の
-走査・インラインコードの扱い（`scripts/check-markdown-links.py`）と、版とリリースの正本の
-「版の付け方と開発版のデプロイ」章のチェック J（`scripts/check-doc-staleness.py`）について、確定した
-振る舞いと決定の理由を残す。
+説明文書を継続的統合で調べる 2 本のチェックである、版とリリースの正本の「版の付け方と開発版のデプロイ」章の
+チェック J（`scripts/check-doc-staleness.py`）と、配る Skill がプラグインの外を指す相対リンクのチェック
+（`scripts/check-plugin-links.py`）について、確定した振る舞いと決定の理由を残す。文書のリンクの追跡をやめた
+こと（#4883）とその理由もここに置く。
 
 **チェック J が見る記載の書き方は
 [版とリリースの正本](../versioning-and-distribution.md)の「版数を持つ箇所」が正である。**
@@ -11,13 +11,12 @@
 
 ## 概要
 
-- **リンクのチェックは、ファイルの存在に加えて見出しへの参照を照合する。** `#見出し` と
-  `相手.md#見出し` の 2 形が、存在しない見出しを指していれば `missing heading anchor` で落ちる
-- **`issues/`（`issues/old/` を含む）はリンクのチェックの走査に入る。** 設計文書と計画は分割や
-  移設のたびに参照が壊れうるため、`docs/` へ移る前の期間もチェックする
-- **インラインコードの中の記法はリンクとして読まない。** 記法を説明する例で誤って落ちない
-- **文書が指す参照の実在は、このチェックが失敗として出す（pytest では見ない）。** `.md` を読む pytest は
-  文言の照合と区別が付かないため置かない（[#885 の分類の規則](cross-refactoring-round-tests-and-assess.md#リポジトリに文言固定テストを置かない885)）
+- **文書のリンクが切れていることを理由に、CI は落ちない。** リンク先のファイルと見出しの実在は調べず、
+  文書を移す・消すときの付け替えも求めない（#4883）
+- **配る Skill の文書がプラグインの外を指す相対リンクを持てば、CI は落ちる。** 利用者の環境で開けない
+  リンクを配らないためである
+- **`plugins/ndf/` の中のパスの実在は、`.md` でないファイルが名指すものだけを調べる。** 指示書と
+  README のリンク先が消えても CI は落ちない
 - **チェック J は正本（`docs/versioning-and-distribution.md`）の章を読む。** 章に並ぶ版数の基底を
   現行版と比べる規則に加え、版の形の表と「次を開発するなら」の例を**例どうしで**比べる
 
@@ -25,108 +24,74 @@
 
 | 用語 | 意味 |
 | --- | --- |
-| 走査の対象 | `check-markdown-links.py` がリンクを取り出す文書の集合。`DEFAULT_SCAN_TARGETS` が決める |
-| 参照先 | リンクの `](` と `)` の間に書かれた値 |
-| インラインコード | 1 行の中で、同じ本数のバッククォートの列に挟まれた範囲 |
+| 配る Skill の文書 | `plugins/` の下の `.claude-plugin/plugin.json` を持つディレクトリの、`skills/<名前>/` の下の `.md` |
 | 正本 | `docs/versioning-and-distribution.md`。版数の扱いを持つ唯一の文書 |
 | 章 2 | 正本の `## 版の付け方と開発版のデプロイ` から、次の同位以上の見出しの直前まで |
 | 基底 | 版数から接尾辞を除いた数字 3 つ |
+| 文書のリンク | Markdown のリンクの記法と `<a href>` の宛先。コマンドの引数・設定の値・コードが読むパス・指示書の `@` の読み込みは含めない |
 
-## 仕様: リンクのチェック
+「必須のチェック」「確定仕様化」の定義は [用語集](../glossary.md) が正である。
 
-### 走査の対象
+## 常に成り立つ条件
 
-`DEFAULT_SCAN_TARGETS` は `README.md` / `AGENTS.md` / `CLAUDE.md` / `KIRO.md` / `docs` /
-`plugins` / `issues` である。母集合はファイルシステムから集める（git の追跡からは集めない）。
-継続的統合の `runtime-plugin-validate.yml` は `push` の `paths` に `issues/**` を持ち、走査の
-対象と起動条件が揃う。
+- 切れたリンクと、消した文書を指すリンクを理由に落ちる CI のチェックは無い
+- 配る Skill の文書がプラグインの外を指す相対リンクは、必須のチェック `runtime-plugin-validate` が落とす
+- 無くなった旧いスクリプトの呼び出しが `plugins/ndf/` の Skill とエージェントに残れば、同じ必須のチェックが落とす
+- `plugins/ndf/` の外の workflow・設定・検査のコードが名指す `plugins/ndf/` の中のパスが無くなれば、CI が落ちる
 
-### 見出しから参照の名前を作る規則
+## 文書のリンクの追跡をやめた
 
-GitHub の生成規則に合わせる（`slugify`）。このリポジトリの文書は日本語の見出しをそのまま
-参照に書くためである。
+リンク先のファイルと見出しの実在、消すファイルを指すリンクの一覧を調べる検査は置かない。このリポジトリの
+`.ndf/project.json`（検査の一覧と必須のチェック）にも、main の ruleset にも、リンクの検査は無い。
 
-| 手順 | 何をするか | 例 |
-| --- | --- | --- |
-| 1 | 小文字にする | `Design Notes` → `design notes` |
-| 2 | 文字・数字・結合文字（Unicode 一般カテゴリ L / M / N）・空白・`-`・`_` 以外を落とす | `` `$SCRIPTS` を決める `` → `scripts を決める` |
-| 3 | 空白を `-` にする | `design notes` → `design-notes` |
-| 4 | 同じ名前が既にあれば `-1`、`-2` を付ける | 2 つ目の `## 手順` → `手順-1` |
+製品 NDF の Skill（`plan-to-spec`・`quality-gates`・`tdd-cycle`・`ml-model-structure`・`development-workflow`）も、
+利用者のリポジトリでリンクの追跡と修正を求めない。手順の中身は各 Skill の文書が正で、ここに書き写さない。
+利用者が自分で置いたリンクの検査には触れない。
 
-**入力は見出しの Markdown そのままで、囲みの記号を先に落とす手順は置かない。** インライン
-コードの `` ` `` も山括弧も手順 2 で落ちるため、`` `<worktree-base>` の解決順 `` は GitHub と同じ
-`worktree-base-の解決順` になる。山括弧を含む部分を先に取り除くと、中の文字ごと落ちる。
+次は、リンクを書くときの決まりか、リンクの実在とは別のものを守る確認なので、そのまま持つ。パスと URL を
+クリックで開ける形で書く決まり、承認資料の相対リンクを絶対 URL にする手順、Skill をまたぐコードの参照の検査
+（`check-cross-skill-refs.py`）、引継ぎ文書のパスの検査、指示書の `@` の読み込み先の確認、`ndf check` の各規則。
 
-照合するときは、書かれた側の名前を百分率符号化から戻し、小文字にしてから比べる。日本語の
-見出しはそのままの形でも符号化された形でも書かれる。
-
-### 見出しとして読む範囲
-
-**ATX の見出し（`^#{1,6}\s+`）だけを読む。** 下線の形（`===` / `---`）、`<a name>` / `<h2 id>`
-による指定は読まない。行頭が `#` でも直後が空白でない行（`#183 の指摘は…` のような課題番号で
-始まる文）は見出しにしない。`---` を下線として読むと、frontmatter の終わりが直前の行を見出しに
-変えてしまう。
-
-**フェンスの中と `>` で始まる引用の行は、リンクの取り出しと見出しの抽出の両方から除く**
-（`visible_lines`）。引用の中には他の文書から引いた見出しの形があり、数えると GitHub が作らない
-名前が集合へ入り、重複の連番もずれる。
-
-### 照合の経路
-
-```mermaid
-graph TD
-    A[本文から<br/>リンクを取り出す] --> B{# を含むか}
-    B -->|含まない| Z[ファイルの存在の照合だけ]
-    B -->|含む| C{# の左は空か}
-    C -->|空| D[自分の文書の<br/>見出しと照合]
-    C -->|空でない| S{should_skip に当たるか<br/>外部の URL・絶対パスなど}
-    S -->|当たる| Z
-    S -->|当たらない| E{相手の文書は<br/>走査の対象か}
-    E -->|対象| F[相手の文書の<br/>見出しと照合]
-    E -->|対象外・存在しない| Z
-    D --> G[一致しなければ<br/>missing heading anchor]
-    F --> G
-```
-
-**ファイルの存在の照合と、見出しの照合は別の経路にする。** 同じ関数へ両方を入れると、ファイルが
-無いときと見出しが無いときで戻り値の意味が 2 つになる。
-
-**相手の文書が無いときに積むのは `missing link target` の 1 行だけである。** 1 つの誤りに 2 行を
-出すと、直す箇所が 2 つあるように読める。
-
-**走査の対象外の文書は見出しを読まない。** 照合するために対象外の文書を読むと、チェックの母集合が
-実質的に広がる。見出しの名前のキャッシュは実行 1 回のあいだだけ辞書で持ち、同じ文書を 2 度読まない。
-
-### インラインコード
-
-リンクを取り出す前に、1 行ずつインラインコードの範囲を空白 1 つへ置き換える（`strip_inline_code`）。
-
-| 規則 | 内容 |
+| 決めたこと | 理由 |
 | --- | --- |
-| 範囲 | N 本のバッククォートの列から、次に現れる同じ N 本の列まで |
-| 閉じない列 | 同じ本数の列が行の中に無ければインラインコードにせず、後ろの本文はリンクとして読む |
-| 行をまたぐもの | 読まない |
-| 置き換え | 空白 1 つ。前後の文字がつながって別のリンクの形にならないようにする |
+| 追跡と修正をやめ、リンクが切れることを受け入れる（利用者の判断、2026-11-30） | AI エージェントが開発を進める速さでは保守が難しい。確定仕様化や文書の削除のたびに付け替えのコミットと CI の失敗が出て、リンク 1 本の切れが内容に関係の無いマージまで止めていた |
+| 文書を消すときに、固定のコミットの URL へ付け替える運用も持たない | 付け替えそのものである。消した文書は git の履歴から探す。すでに固定した URL は残す |
+| リンクに頼らない書き方の決まりは足さない | 書き手とレビューの確認が 1 つ増え、リンクの追跡をレビューへ移すことになる。代わりに、リンクだけで中身を指す文は、リンク先が消えると読み手が内容を失う |
+| 残す 2 つの検査（外向きリンク・旧いスクリプトの呼び出し）は `scripts/validate-runtime-plugins.sh` が打ち、リンクの検査のための CI のジョブは置かない | 手元でも同じ 1 コマンドで確かめられる。ジョブ名を残すと、名前がやめた検査を指す |
 
-**除くのはリンクを取り出す経路だけで、見出しの経路では除かない。** 見出しの経路で除くと
-`` ### `<worktree-base>` の解決順 `` の名前が `の解決順` に変わり、GitHub と食い違う。
+## 仕様: `plugins/ndf/` を名指すパスの検査
 
-### `issues/` の走査と記録の扱い
+`python3 scripts/check-plugin-refs.py check --tree current`（ワークフロー Script structure が打つ）は、
+`.md` でないファイルにある参照だけを、今の `plugins/ndf/` に実在するか判定する。結果の `metrics.refs` は
+判定した参照の件数である。
 
-**`issues/old/` も含めて走査し、除外の一覧を置かない。** 走査へ入れたときに見つかった壊れた
-参照の大半は、文書を `issues/old/` へ移して相対パスの深さが変わったものだった。`old/` を除くと
-この壊れ方が見えないまま積もる。`check-doc-line-limit.py` が `issues/` を除くのは記録を分割
-しないためで、参照が壊れたままでよい理由にはならない。
+`.md` を読まないのは、README のリンク先が消えたことで CI が落ちないようにするためである。リンクの宛先
+だけを Markdown を解析して除くと、文書の参照の追跡が残る。代わりに、指示書や README のコマンドが指す
+スクリプトが消えても CI は知らせないので、レビューで見る。
 
-**記録の参照を直すときは `](` と `)` の間だけを変える。** 記録を書き換えない扱いが守るのは当時の
-判断と記述であり、参照先の相対パスは読み手を運ぶ道筋にすぎない。直し方は
-[issues/README.md](../../issues/README.md) の「old/ へ移すときの参照」にある。移すときに参照を
-自動で書き換える Tool は作らない。
+## 仕様: 配る Skill の外向きリンク
 
-**母集合はファイルシステムから集める形のまま変えない。** メインディレクトリの `issues/` には未追跡の
-下書きが置かれ、手元の実行ではその壊れた参照でも落ちるが、下書きはいずれ Pull Request に載る
-ため早く気づく方に働く。git の追跡から集める形へ変えると `docs/` と `plugins/` の母集合の
-決め方まで変わる。
+`python3 scripts/check-plugin-links.py [--root <リポジトリのルート>]`（`--root` の既定はカレント）。
+`scripts/validate-runtime-plugins.sh` が打つ。利用者の環境へコピーされるのはプラグインのディレクトリだけで
+ある（[Claude Code のプラグインの読み込み](https://code.claude.com/docs/en/plugins/loading)）。
+
+| 項目 | 内容 |
+| --- | --- |
+| 対象 | 配る Skill の文書。`skills/` の直下の文書（`AUTHORING.md`）は含めない |
+| 読むリンク | Markdown のリンクと `<a href>`。画像・コード・引用の中は読まない |
+| 読み飛ばす宛先 | 外部の URL・`//` や `/` で始まるもの・`{}` を含むもの・見出しだけのもの |
+| 落とす条件 | 解決した先がプラグインのルートの外。先の実在と見出しは見ない |
+| 出力 | 落ちた 1 件ごとに `- <文書>: link escapes plugin: <宛先>`（標準エラー） |
+| 読む文書の一覧 | `--root` が git の作業ツリーの最上位なら、`plugins/` の下の追跡中と未追跡（無視を除く）のファイル。ほかはディレクトリを辿る |
+| 終了コード | 0 = 指摘なし（`plugins/` が無い場合を含む） / 1 = 指摘あり・文書を UTF-8 で読めない / 69 = 依存を用意できない |
+
+対象を `plugin.json` を持つディレクトリで決めるのは、Skill の一覧の書式に依らず、配るプラグインを漏れなく
+見るためである。リンクの読み取りは markdown-it-py を使い（`scripts/lib/md.py`）、宛先がプラグインの中か外かの
+判定だけを自前で持つ。lychee と remark-validate-links はリンク先の実在を調べる Tool で、「この文書のリンクは
+このディレクトリの中」と制限する指定が、2026-11-30 に確かめた範囲に無かった。
+
+`skills/` の直下の `AUTHORING.md` は対象外である。利用者の環境へコピーされ、`docs/` を指すリンクは開けないが、
+指す先はこのリポジトリで Skill を編集する人向けの資料で、利用者の作業には要らない。
 
 ## 仕様: チェック J（版の付け方の章）
 
@@ -184,11 +149,11 @@ graph TD
 
 | 観点 | 確かめ方 |
 | --- | --- |
-| 同じ文書・別の文書の無い見出しで落ち、重複の `-1`・百分率符号化・山括弧を含む見出しが解決する | `scripts/tests/test_check_markdown_links.py` |
-| コードブロックとインラインコードの中の参照で落ちず、同じ行のコードの外では落ちる | 同上 |
-| 相手の文書が無いときは `missing link target` の 1 行だけが出る | 同上 |
-| `issues/` 直下と `issues/old/` の下の壊れた参照で落ち、`issues/` の無い見出しを指す参照でも落ちる | 同上 |
-| リポジトリ全体が通る | `python3 scripts/check-markdown-links.py --root .` |
+| プラグインの外を指す相対リンクで落ち、プラグインの中を指すリンクでは落ちない（先が無くても落ちない）。画像・コード・引用の中は読まない。`plugin.json` を持つすべてのプラグインが対象 | `scripts/tests/test_check_plugin_links.py` |
+| `validate-runtime-plugins.sh` が残す 2 つの検査をリポジトリのルートを渡して呼ぶ | `scripts/tests/test_validate_wiring.py` |
+| `.md` だけが指す無いパスでは落ちず、workflow・設定・コードが指す無いパスでは落ちる | `scripts/tests/test_check_plugin_refs.py` |
+| 必須のチェックと workflow のジョブに食い違いが無い | `scripts/tests/test_check_required_checks.py` / `python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch main` |
+| 配る Skill の文書がリポジトリ全体で通る | `python3 scripts/check-plugin-links.py --root .` |
 | チェック J が正本を読み、報告先が正本のパスで、章の小見出しで節が途切れない | `scripts/tests/test_doc_staleness.py` |
 | 版の形の表と次の開発の例の R1〜R5、囲みの中の同じ表の行が数えられないこと | 同上 |
 | 現行版が `-dev.N` / `-rc.N` の木で、例どうしが規則を満たせば通る | 同上 |
@@ -196,10 +161,11 @@ graph TD
 
 ## 関連リンク
 
-- [issue #445](https://github.com/devbasex/ai-plugins/issues/445) / [PR #501](https://github.com/devbasex/ai-plugins/pull/501)（設計） / [PR #588](https://github.com/devbasex/ai-plugins/pull/588)（実装） — 見出しへの参照の照合
-- [issue #543](https://github.com/devbasex/ai-plugins/issues/543) / [PR #596](https://github.com/devbasex/ai-plugins/pull/596)（設計） / [PR #600](https://github.com/devbasex/ai-plugins/pull/600)（実装） — `issues/` の走査とインラインコード
+- [issue #4883](https://github.com/devbasex/ai-plugins/issues/4883) — 文書のリンクの追跡と修正をやめる
+- [issue #3910](https://github.com/devbasex/ai-plugins/issues/3910) — 配る Skill の外向きリンク
+- [issue #445](https://github.com/devbasex/ai-plugins/issues/445) / [PR #501](https://github.com/devbasex/ai-plugins/pull/501)（設計） / [PR #588](https://github.com/devbasex/ai-plugins/pull/588)（実装） — 見出しへの参照の照合（#4883 でやめた）
+- [issue #543](https://github.com/devbasex/ai-plugins/issues/543) / [PR #596](https://github.com/devbasex/ai-plugins/pull/596)（設計） / [PR #600](https://github.com/devbasex/ai-plugins/pull/600)（実装） — `issues/` の走査とインラインコード（#4883 でやめた）
 - [issue #499](https://github.com/devbasex/ai-plugins/issues/499) / [PR #594](https://github.com/devbasex/ai-plugins/pull/594)（実装） — チェック J の読む先を正本へ移す
 - [issue #566](https://github.com/devbasex/ai-plugins/issues/566) / [PR #604](https://github.com/devbasex/ai-plugins/pull/604)（設計） / [PR #609](https://github.com/devbasex/ai-plugins/pull/609)（実装） — 版の形の表と次の開発の例
-- [issue #885](https://github.com/devbasex/ai-plugins/issues/885) / [PR #918](https://github.com/devbasex/ai-plugins/pull/918)（実装） — 参照の実在を見ていた pytest をこのチェックへ寄せる
 - [版とリリースの正本](../versioning-and-distribution.md)
 - [NDF 知識構造・Kiro CLI 仕様](ndf-knowledge-and-kiro.md) — `AGENTS.md` と正本の役割の分け方

@@ -14,7 +14,7 @@ import pytest
 from ndf.adapters import git, publish
 from ndf.adapters.github import GitHubError, Viewer
 from ndf.contracts import result
-from ndf.core.converge import location
+from ndf.core import places
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import journal, leftover, leftover_decide, report_decide, store, threads, verify_decide
 from ndf.domains.records.mvv import Snapshot
@@ -34,7 +34,8 @@ def _left_state() -> dict:
     return {
         "pr": 7,
         "target_repo": "o/r",
-        "rounds": [{"round": 2, "head": HEAD2, "verdict": fin.CONVERGED}],
+        # ラウンドの番号は 1 から並べる（飛んだ番号の状態ファイルは、入り口が退避する。#4850 の決定 12）
+        "rounds": [{"round": 1, "head": HEAD1, "verdict": "changes_required"}, {"round": 2, "head": HEAD2, "verdict": fin.CONVERGED}],
         "findings": [
             {**row, "id": "r2-1", "text": "古い行で値を落とす", "check": {"tracks": ["delivered"]}, "mvv": "Value 6"},
             {**row, "id": "r2-2", "text": "古い行の書き方"},
@@ -93,7 +94,7 @@ def test_comment_carries_rounds_fix_commits_and_every_finding() -> None:
     assert body.startswith(report_decide.MARKER)
     assert "ラウンドの上限で止まった。ラウンド 2・指摘 3（直した 1・見送った 1・未解決 1）" in body
     # 修正の記録: コミット・送ったか・直した指摘
-    assert f"| 1 | — | `{HEAD1[:9]}` | full | changes_required | `{FIX1[:9]}` | 送った | r1-1 |" in body
+    assert f"| 1 | — | — | `{HEAD1[:9]}` | full | changes_required | — | `{FIX1[:9]}` | 送った | r1-1 |" in body
     # 表のセルは改行と縦棒で崩れない。見送った理由が載る
     assert "| r1-2 | kiro | — | src/b.py#g | 命名が \\| 揃わない 2 行目 | 見送った | 設計で決めた範囲の外 |" in body
     assert "| r2-1 | codex | — | doc.md#セクション | 根拠が無い | 未解決 | — |" in body
@@ -212,6 +213,21 @@ def test_run_keeps_its_outcome_when_the_record_cannot_be_written(wt: Path, tmp_p
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
     assert any("記録を書けなかった" in w and "ndf cross-review report" in w for w in got["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("state_dir", "repo_arg", "state_repo", "expected"),
+    [
+        pytest.param("st", None, "o/r", "ndf cross-review report --state-dir st --pr 7", id="given-state-dir"),
+        pytest.param(None, None, "o/r", "ndf cross-review report --repo o/r --pr 7", id="default-layout"),
+        pytest.param(None, "O/R", "o/r", "ndf cross-review report --repo O/R --pr 7", id="repo-arg-first"),
+    ],
+)
+def test_retry_points_report_at_the_same_layout_as_run(state_dir, repo_arg, state_repo, expected) -> None:
+    """PR 4918 の r1-1: 省いた起動の案内は PR の保存先を --state-dir にせず、run と同じロックを取る既定の配置を指す。"""
+    from ndf.domains.crossreview import cli
+
+    assert cli._retry_report(state_dir, repo_arg, state_repo, 7) == expected
 
 
 @pytest.mark.parametrize(
@@ -346,7 +362,7 @@ def test_issue_3780_2_run_resumes_with_the_same_command_after_the_pr_was_not_rea
 
 def test_report_writes_the_record_from_a_left_state_file(tmp_path: Path, capsys, monkeypatch, hub) -> None:
     # 起票の候補が無ければ、主 worktree を調べない
-    monkeypatch.setattr(location, "main_worktree", lambda g: pytest.fail("主 worktree を調べた"))
+    monkeypatch.setattr(places, "main_dir", lambda cwd: pytest.fail("主 worktree を調べた"))
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_state(), "target_repo": "acme/repo"})
     from ndf.domains.crossreview import cli
@@ -366,7 +382,7 @@ def test_report_writes_the_record_from_a_left_state_file(tmp_path: Path, capsys,
 @pytest.mark.parametrize("recovered", [False, True])
 def test_report_tells_the_mvv_record_error_of_the_state_read_in_the_lock(tmp_path: Path, monkeypatch, hub, recovered: bool) -> None:
     """MVV の記録の失敗の注意は、公開のロックの中で読み直した状態から載せる。ロックを待つ間に書けていれば載せない。"""
-    from ndf.domains.crossreview import cli, drive
+    from ndf.domains.crossreview import cli, drive_mvv
 
     path, state = tmp_path / store.STATE_NAME.format(pr=7), {**_state(), "target_repo": "acme/repo"}
     store.write_object(path, {**state, store.MVV_RECORD_ERROR: "OSError: 書けない"})
@@ -379,8 +395,8 @@ def test_report_tells_the_mvv_record_error_of_the_state_read_in_the_lock(tmp_pat
 
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
     assert cli.main(["report", "--state-dir", str(tmp_path), "--pr", "7"]) == 0
-    assert (drive.RECORDS_UNWRITTEN in hub.comments[-1][2]) is not recovered
-    notices = [] if recovered else [drive.RECORDS_UNWRITTEN]
+    assert (drive_mvv.RECORDS_UNWRITTEN in hub.comments[-1][2]) is not recovered
+    notices = [] if recovered else [drive_mvv.RECORDS_UNWRITTEN]
     data = store.read_object(path)
     assert data[report_decide.PUBLISHED_KEY] == report_decide.published_state(7, data, report_decide.final_of(data), notices)
 
@@ -668,7 +684,7 @@ def test_issue_3955_round_table_names_the_seats_and_whose_seat_was_filled() -> N
     assert report_decide._seats_cell(before) == "codex・claude"
     assert report_decide._seats_cell({}) == "—"
     rows = report_decide._round_rows([{"round": 1, **filled}, {"round": 2}])
-    assert rows[0].startswith("| ラウンド | 相手役 |")
+    assert rows[0].startswith("| ラウンド | 種類 | 相手役 |")
     assert "| codex・claude（kiro の席） |" in rows[2]
     assert len({r.count(" | ") for r in rows}) == 1
 
@@ -715,6 +731,12 @@ def _filing(monkeypatch, hub, repos: Repos, primary: Optional[str] = "github") -
         (repos.main / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
     monkeypatch.chdir(repos.main)
     return github
+
+
+def _rewound(state_dir: Path) -> None:
+    """PR 7 を 9 へ巻き直した状態（番号の対応のファイルを書く。#4850）。"""
+    store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9, store.CURRENT_SEQ: 1})
+    store.write_object(store.layout_for(state_dir, "", Path()).alias_path(9), {"pr": 7, "seq": 1})
 
 
 def _report_of(state_dir: Path, capsys, pr: int = 7) -> dict:
@@ -766,10 +788,10 @@ def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), _left_state())
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
-    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
+    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED, tests=None), warnings=[], reused=True)
 
     def rerun() -> list[str]:
-        return cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
+        return cli._report(store.Held(7, -1, Path()), cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
 
     rerun()
     warnings = rerun()
@@ -798,13 +820,13 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "target_repo": "o/r"})
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
-    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
+    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED, tests=None), warnings=[], reused=True)
     (tmp_path / ".ndf").mkdir()
     settings_file = tmp_path / ".ndf" / "project.json"
     settings_file.write_text(json.dumps({"issues": {"primary": "markdown" if before == "markdown" else "github"}}), encoding="utf-8")
 
     def rerun() -> None:
-        cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))
+        cli._report(store.Held(7, -1, Path()), cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))
 
     rerun()
     rerun()
@@ -816,7 +838,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
 
 
 def test_filing_skipped_after_a_rewind_takes_no_lock_of_the_origin_pr(tmp_path: Path, monkeypatch, hub) -> None:
-    from ndf.domains.crossreview import cli
+    from ndf.domains.crossreview import cli, cli_report
 
     hub.leftovers, hub.clean = lambda pr: pytest.fail("起票の口を作った"), list
     locked: list[int] = []
@@ -826,9 +848,9 @@ def test_filing_skipped_after_a_rewind_takes_no_lock_of_the_origin_pr(tmp_path: 
         locked.append(pr)
         yield
 
-    store.write_object(tmp_path / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9})
+    _rewound(tmp_path)
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
-    monkeypatch.setattr(cli, "_main_of_cwd", lambda: tmp_path)
+    monkeypatch.setattr(cli_report, "_main_of_cwd", lambda: tmp_path)
     assert cli.main(["report", "--state-dir", str(tmp_path), "--pr", "9"]) == 0
     assert locked == [9] and len(hub.comments) == 1
 
@@ -846,7 +868,7 @@ def test_filing_after_a_rewind_also_takes_the_lock_of_the_origin_pr(repos: Repos
 
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
     state_dir = tmp_path / "st"
-    store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9})
+    _rewound(state_dir)
     _report_of(state_dir, capsys, 9)
     assert locked == [9, 7] and len(github.issues) == 1
 

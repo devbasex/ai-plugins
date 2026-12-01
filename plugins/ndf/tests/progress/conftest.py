@@ -26,6 +26,7 @@ from ndf.core import durable
 from ndf import contracts
 from ndf.progress import command, definition, model, store
 from ndf.progress.lane import launch, liveness
+from ndf.progress.plan import keep
 from ndf.progress.plan import run as plan_run
 
 # モードの定義はテストの間に変わらない。読むたびに流す公式のスキーマでの検査（1 回 0.3〜1.7 秒）をモードごとに 1 回で済ませる
@@ -123,9 +124,13 @@ def no_wait_no_child(monkeypatch):
 
 @pytest.fixture
 def detached(monkeypatch):
-    """`start` が切り離して起動する `lanes run` の呼び出し（起動せずに記録する）。"""
+    """`start` が切り離して起動する `lanes keep` の呼び出し（起動せずに記録する）。"""
     calls = []
-    monkeypatch.setattr(plan_run, "detach", lambda name, cwd, extra=(): calls.append((name, cwd, tuple(extra))) or 4242)
+    monkeypatch.setattr(plan_run, "record_dir", lambda cwd, plan: cwd / ".record" / plan)
+    monkeypatch.setattr(keep, "save_start", lambda record, cwd, environ: None)
+    monkeypatch.setattr(keep, "alive", lambda record: False)
+    monkeypatch.setattr(keep, "ensure", lambda where, plan, view, environ: ("idle", None))
+    monkeypatch.setattr(keep, "detach", lambda name, cwd, env: calls.append((name, cwd)) or 4242)
     return calls
 
 
@@ -138,7 +143,7 @@ def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
     monkeypatch.chdir(work)
     root = tmp_path / "store"
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
-    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/work")
+    monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/work")
 
     def probes(repo, name):
         return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)

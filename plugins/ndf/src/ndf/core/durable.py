@@ -8,14 +8,15 @@ DBOS は起動するか記録を読むときに初めて import する（`_load`
 
 記録の保存先（docs/specifications/ndf-rebuild.md の決定 81・82・83・84・85・86）:
 
-- チェックアウトの保存先 `<git の共通ディレクトリ>/<プラグイン名>/state/` は、先頭に形の番号 `format.json` を持つ。
+- チェックアウトの保存先（保存先の表の `ndf-state`。メインディレクトリの下）は、先頭に形の番号 `format.json` を持つ。
   使うプロセスは隣の `state.lock` を共有で持ち、番号が古い保存先は排他の下で名前を変えて退避する（`prepare_store`）
 - SQLite では、DBOS の記録を実行のキーごとのファイル `state/dbos/<キーの名前>.sqlite` に置き、`run_lock` で開くプロセスを
   1 つに限る。URL（PostgreSQL）では 1 つの DB に置き、`application_name` でキーごとに分け、起動したキーを実行の一覧 `ndf_runs` に書く
 - `executor_id` と `application_name` はどちらもキーの名前（`run_name`）にする。DBOS のキューの取り出しは
   `application_name` で絞られるため、別のキーのプロセスがよそのキューを流さない
 - アプリのバージョンは形の番号とキーの名前 `format-<FORMAT>-<キーの名前>` に固定し、NDF のバージョンが上がっても途中の実行を回復する。
-  DBOS の版名は DB 全体で一意のため、1 つの DB をキーごとに分ける URL でも衝突しないようキーの名前を入れる
+  DBOS の版名は DB 全体で一意のため、1 つの DB をキーごとに分ける URL でも衝突しないようキーの名前を入れる。
+  自分の番号（`revision`）を持つ呼び手は `format-<FORMAT>-r<番号>-<キーの名前>` にし、番号が違う実行は回復しない
 - 終わったキーのファイルは `dbos/retired/` へ、壊れたファイルは `dbos/broken/` へ移し、移してから `KEEP` の日数で消す。
   URL では、実行の一覧のキーの実行がすべて終わって `KEEP` の日数を過ぎたときだけ消す（`sweep`・`sweep_url`）
 
@@ -49,7 +50,6 @@ import json
 import logging
 import os
 import sqlite3
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -62,6 +62,7 @@ from typing import IO, TYPE_CHECKING, Any, TypeVar
 from ndf.adapters import run_log
 from ndf.contracts import limits
 from ndf.core import durable_locks as locks
+from ndf.core import legacy_store, places
 from ndf.core import durable_sweep as sweeping
 from ndf.core.durable_runs import (
     RUNS_TABLE as RUNS_TABLE,
@@ -125,7 +126,7 @@ LOG_LEVEL = "WARNING"
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
 # 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "15db4cc3f838e5731ec1ac208ee114cb0666311953793bb6f45a88f92ca71034"
+FORMAT_SOURCE_HASH = "ee0151f8946843782431f1332cebaf946d97d8e3b6e3ac4d6ea2be170232bc3f"
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）
@@ -212,6 +213,18 @@ _REDACTORS: tuple[tuple[type, Callable[[Any, list[str]], Any]], ...] = (
 )
 
 
+# 耐久の記録の読み出しで使う、旧位置のパスの読み替えの組（`session` の間だけ持つ。#4244）
+_relocation: legacy_store.Pair | None = None
+
+
+def _relocation_of(root: Path) -> legacy_store.Pair | None:
+    """保存先 `root` のリポジトリの読み替えの組。git の外の保存先には前のバージョンの記録が無いので None。"""
+    try:
+        return places.legacy_pair(root)
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外の保存先は読み替える旧位置を持たない
+        return None
+
+
 def _serializer_class(base: type) -> type:
     class _RedactingSerializer(base):  # type: ignore[valid-type,misc]
         """耐久の記録（ワークフローの入力・ステップの出力・メッセージ・例外）へ書く値の秘密を伏せてから pickle にする（B8）。
@@ -223,6 +236,11 @@ def _serializer_class(base: type) -> type:
 
         def serialize(self, data: Any) -> str:
             return str(super().serialize(_redact(data, run_log.secret_values())))
+
+        def deserialize(self, serialized_data: str) -> Any:
+            """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""
+            value = super().deserialize(serialized_data)
+            return value if _relocation is None else legacy_store.relocate(value, _relocation)
 
         def name(self) -> str:
             return SERIALIZER_NAME
@@ -385,14 +403,18 @@ def run_name(run_key: str) -> str:
     return RUN_PREFIX + hashlib.sha256(run_key.encode()).hexdigest()[:32]
 
 
-def app_version(run_key: str) -> str:
+def app_version(run_key: str, revision: int = 0) -> str:
     """実行のキーのアプリのバージョン。
 
     キーごとに 1 つで、NDF のバージョンを上げても変わらない（docs/specifications/ndf-rebuild.md の決定 84）。
 
     DBOS の `application_versions.version_name` は DB 全体で一意なので、キーの名前を入れて 1 つの DB のキーどうしで分ける。
+
+    `revision` は、1 つの種類の耐久ワークフローだけが手の並びを変えたときに上げる番号で、`FORMAT` を上げずに前の実行の回復を止める。
+    0 は番号を持たない名前になる。
     """
-    return f"format-{FORMAT}-{run_name(run_key)}"
+    own = f"r{revision}-" if revision else ""
+    return f"format-{FORMAT}-{own}{run_name(run_key)}"
 
 
 def run_url(root: Path, run_key: str) -> str:
@@ -401,18 +423,6 @@ def run_url(root: Path, run_key: str) -> str:
 
 
 # --- ロック -----------------------------------------------------------------------------
-
-
-def store_root(name: str, cwd: Path) -> Path:
-    """チェックアウトの保存先 `<git の共通ディレクトリ>/<name>/state`。どの worktree から打っても同じパス。"""
-    out = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return Path(out).resolve() / name / "state"
 
 
 @contextmanager
@@ -500,11 +510,13 @@ def _retire_store(root: Path, found: int, now: datetime) -> Path:
     return target
 
 
-def _hold_shared(root: Path) -> IO[str]:
+def _hold_shared(root: Path, wait: bool = True) -> IO[str]:
+    """保存先のロックを共有で取る。`wait` が偽なら待たずに試し、取れなければ `StoreInUse`。"""
     path = locks.store_lock_path(root)
     handle = locks.open_lock_file(path)
     try:
-        locks.lock(handle, fcntl.LOCK_SH, True, path)
+        if not locks.lock(handle, fcntl.LOCK_SH, wait, path):
+            raise StoreInUse(f"保存先をほかのプロセスが使っている: {path}", (path,))
     except StoreInUse:
         handle.close()
         raise
@@ -560,11 +572,13 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
             pending_count = _report_retired(root, moved)
 
 
-def hold_existing_store(root: Path) -> bool:
+def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:
     """保存先が既に今の形なら、何も書かずに共有のロックを持って（プロセスが終わるまで）真を返す（読むだけの経路。#3959）。
 
     無い・空・形が古い保存先は、作成も退避もせずに偽。新しすぎれば `StoreFormatNewer`。`prepare_store` と違い、
-    `format.json` の DBOS の記録もそろえない。
+    `format.json` の DBOS の記録もそろえない。`keep` が偽で、このプロセスがまだロックを持っていなければ、取ったロックを
+    持ち続けずに返し、呼び手が閉じて放す（ほかの計画を一度読むだけの経路。#4295）。`wait` が偽ならロックを待たずに取り、
+    取れなければ `StoreInUse`。
     """
     if root in _held_stores:
         return True
@@ -572,9 +586,11 @@ def hold_existing_store(root: Path) -> bool:
     _refuse_newer(root, found)
     if found != STORE_FORMAT:
         return False
-    shared = _hold_shared(root)
+    shared = _hold_shared(root, wait)
     found = _read_format(root)  # 共有を取る間に退避されていないか読み直す
     if found == STORE_FORMAT:
+        if not keep:
+            return shared
         _held_stores[root] = shared
         return True
     shared.close()
@@ -785,7 +801,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 # --- 起動と停止 -------------------------------------------------------------------------
 
 
-def launch(database_url: str, run_key: str) -> None:
+def launch(database_url: str, run_key: str, revision: int = 0) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
     同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
 
@@ -804,7 +820,7 @@ def launch(database_url: str, run_key: str) -> None:
         "name": name,
         "system_database_url": database_url,
         "executor_id": name,
-        "application_version": app_version(run_key),
+        "application_version": app_version(run_key, revision),
         "log_level": LOG_LEVEL,
         "serializer": _serializer(),
         "notification_listener_polling_interval_sec": limits.value(POLL, "interval"),
@@ -848,13 +864,16 @@ def shutdown() -> None:
 
 
 @contextmanager
-def session(root: Path, run_key: str, database_url: str | None = None, before: Callable[[], None] | None = None) -> Iterator[SweepResult]:
+def session(
+    root: Path, run_key: str, database_url: str | None = None, before: Callable[[], None] | None = None, revision: int = 0
+) -> Iterator[SweepResult]:
     """1 つの実行のキーで DBOS を使うセグメント。保存先を用意し、キーのロックを取り、片付けてから起動する。
 
     `before` はロックを取った後、片付けと DBOS の起動の前に打つ（#4575 の決定 2）。失敗すれば DBOS を起動せず、
     ロックを放して例外を呼び手へ渡す。抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて
-    終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。
+    終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。`revision` はアプリのバージョンに入る（`app_version`）。
     """
+    global _relocation
     prepare_store(root)
     url = database_url or run_url(root, run_key)
     sqlite = locks.is_sqlite(url)
@@ -862,11 +881,15 @@ def session(root: Path, run_key: str, database_url: str | None = None, before: C
         if before is not None:
             before()
         swept = sweep(root) if sqlite else sweep_url(root, url)
-        launch(url, run_key)
+        _relocation = _relocation_of(root)
         try:
-            yield swept
+            launch(url, run_key, revision)
+            try:
+                yield swept
+            finally:
+                shutdown()
         finally:
-            shutdown()
+            _relocation = None
         if sqlite:
             retire(root, run_key)
 

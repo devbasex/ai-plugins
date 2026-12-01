@@ -88,21 +88,21 @@ def test_an_unattended_run_passes(root: Path, monkeypatch) -> None:
 
 
 def test_a_record_that_cannot_be_opened_passes(root: Path) -> None:
-    """順 3: 記録のファイルを開けない（同じ名前のディレクトリがある）。"""
+    """順 4: 記録のファイルを開けない（同じ名前のディレクトリがある）。"""
     reading.checks_path().mkdir(parents=True)
     assert _call(root, GATE) is None
     assert records()[-1]["notes"]["reading"] == "unreadable"
 
 
 def test_a_row_of_a_newer_version_passes(root: Path) -> None:
-    """順 3: 今の NDF より新しいバージョンの行がある。"""
+    """順 4: 今の NDF より新しいバージョンの行がある。"""
     _record(version=99)
     assert _call(root, GATE) is None
     assert records()[-1]["notes"]["reading"] == "unreadable"
 
 
 def test_outside_a_repository_passes(tmp_path: Path, monkeypatch) -> None:
-    """順 3: リポジトリの名前が決まらない。"""
+    """順 4: リポジトリの名前が決まらない。"""
     monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "state"))
     (tmp_path / "plain").mkdir()
     assert _call(tmp_path / "plain", GATE) is None
@@ -110,8 +110,22 @@ def test_outside_a_repository_passes(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("source", [GATE, ASK])
+def test_a_worktree_without_a_main_directory_is_denied(tmp_path: Path, source: str, monkeypatch) -> None:
+    """順 3: `core.worktree` の無い `--separate-git-dir` の linked worktree では、検査を外さずに止める。"""
+    _no_git(monkeypatch)
+    admin = tmp_path / "store.git" / "worktrees" / "wt"
+    admin.mkdir(parents=True)
+    (admin / "commondir").write_text("../..\n", encoding="utf-8")
+    linked = tmp_path / "wt"
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
+    kind = rc.GATE if source == GATE else rc.ASK
+    assert deny_reason(_call(linked, source)) == rc.NO_MAIN_REASON.format(kind=dict(rc._KINDS)[kind])
+
+
+@pytest.mark.parametrize("source", [GATE, ASK])
 def test_a_question_without_a_record_is_denied(root: Path, source: str, monkeypatch) -> None:
-    """順 4: 記録が無い。理由は区分と語だけで決まる。"""
+    """順 5: 記録が無い。理由は区分と語だけで決まる。"""
     _no_git(monkeypatch)
     kind = rc.GATE if source == GATE else rc.ASK
     assert deny_reason(_call(root, source)) == rc.denial(kind, ["no_record"])
@@ -123,7 +137,7 @@ def test_a_question_without_a_record_is_denied(root: Path, source: str, monkeypa
     ids=["another-repo", "another-question", "broken-prs", "broken-row"],
 )
 def test_a_record_of_something_else_is_not_counted(root: Path, change: dict) -> None:
-    """順 4: 別のリポジトリ・別の質問の行と、壊れた行だけの記録は無いものとして止める。"""
+    """順 5: 別のリポジトリ・別の質問の行と、壊れた行だけの記録は無いものとして止める。"""
     _record(**change)
     assert deny_reason(_call(root, ASK)) == rc.denial(rc.ASK, ["no_record"])
 
@@ -135,7 +149,7 @@ def test_a_question_of_another_text_is_denied(root: Path) -> None:
 
 
 def test_a_moved_head_is_denied(root: Path, monkeypatch) -> None:
-    """順 4: 承認する PR の head が記録と違う。"""
+    """順 5: 承認する PR の head が記録と違う。"""
     _record((PR,))
     asked = _refs(monkeypatch, MOVED)
     assert deny_reason(_call(root, GATE)) == rc.denial(rc.GATE, ["head_moved"])
@@ -143,7 +157,7 @@ def test_a_moved_head_is_denied(root: Path, monkeypatch) -> None:
 
 
 def test_a_matching_record_passes(root: Path, monkeypatch) -> None:
-    """順 5: 2 回目にも残った記録でも、質問と head が合えば通る。"""
+    """順 6: 2 回目にも残った記録でも、質問と head が合えば通る。"""
     _record((PR,))
     _refs(monkeypatch, HEAD)
     assert _call(root, GATE) is None
@@ -159,7 +173,7 @@ def test_a_gate_without_a_pull_request_and_an_ask_do_not_start_git(root: Path, m
 
 
 def test_a_missing_tracking_branch_passes(root: Path, monkeypatch) -> None:
-    """順 5: PR のリモート追跡ブランチが手元に無い。"""
+    """順 6: PR のリモート追跡ブランチが手元に無い。"""
     _record((PR,))
     _refs(monkeypatch, None)
     assert _call(root, GATE) is None
@@ -168,7 +182,7 @@ def test_a_missing_tracking_branch_passes(root: Path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("error", [OSError("git が無い"), subprocess.TimeoutExpired("git", 0.4), subprocess.CalledProcessError(128, "git")])
 def test_a_failing_git_passes(root: Path, monkeypatch, error: Exception) -> None:
-    """順 5: git が失敗した。"""
+    """順 6: git が失敗した。"""
 
     def refs(root: Path, names: list[str], seconds: float) -> dict[str, str]:
         raise error
@@ -246,3 +260,35 @@ def test_the_tracking_branches_are_read_by_exact_name(tmp_path: Path, monkeypatc
         git_sandbox.sh(repo, "update-ref", f"refs/remotes/origin/{name}", sha)
     assert rc._refs(repo, ["refs/remotes/origin/design/x", "refs/remotes/origin/none"], 10) == {"refs/remotes/origin/design/x": sha}
     assert rc._refs(repo, ["refs/remotes/origin/sprint"], 10) == {"refs/remotes/origin/sprint/a": sha}
+
+
+def _check(cwd: Path, source: Optional[str]) -> tuple[Any, Any]:
+    """guard を直に呼び、（判定, 入力のオブジェクト）を返す。"""
+    tool_input = {"questions": QUESTIONS} | ({"metadata": {"source": source}} if source is not None else {})
+    payload = sample("claude", "PreToolUse", cwd, tool_name="AskUserQuestion", tool_input=tool_input)
+    ctx = context.HookContext("claude", "PreToolUse", payload)
+    deadline = tables.policy_value("hook.budget.pre-tool-use", "margin") + 5.0
+    return rc.check(ctx, dispatch.GuardServices(reading.checks_path().parent, Counter.unusable(), deadline)), ctx.payload
+
+
+@pytest.mark.parametrize(
+    ("setup", "word"),
+    [("none", "no_record"), ("moved", "head_moved"), ("match", "ok"), ("no_head", "no_head"), ("dir", "unreadable")],
+)
+def test_the_outcome_of_the_same_input_is_kept(root: Path, monkeypatch, setup: str, word: str) -> None:
+    """#4304 の I5: 同じ実行の入力のオブジェクトで、check が決めた結果の語を返す（ask-forward がレーンで拒否に使う）。"""
+    if setup == "dir":
+        reading.checks_path().mkdir(parents=True)
+    elif setup != "none":
+        _record((PR,))
+        _refs(monkeypatch, {"moved": MOVED, "match": HEAD, "no_head": None}[setup])
+    _, payload = _check(root, GATE)
+    assert rc.outcome_of(payload) == word
+
+
+def test_the_outcome_of_a_question_without_the_category_or_of_another_input_is_none(root: Path, monkeypatch) -> None:
+    _no_git(monkeypatch)
+    _, payload = _check(root, None)
+    assert rc.outcome_of(payload) is None
+    _, payload = _check(root, GATE)
+    assert rc.outcome_of(dict(payload)) is None

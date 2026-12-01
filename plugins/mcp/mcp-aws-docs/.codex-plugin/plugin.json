@@ -1,6 +1,6 @@
 {
   "name": "mcp-aws-docs",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "AWS Documentation MCP server for accessing official AWS documentation",
   "author": {
     "name": "takemi-ohama",

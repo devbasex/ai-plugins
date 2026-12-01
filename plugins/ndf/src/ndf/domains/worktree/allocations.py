@@ -17,13 +17,12 @@ from typing import Any, Callable, Iterator, Optional
 
 from filelock import FileLock
 
-from ndf import identity
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.worktree import atomic, testenv_decide
 
-# 割り当て表のファイル名（git の共通ディレクトリの下の、プラグイン名の保存先に置く）と、排他を待つ上限の方針（contracts/limits/）
-ALLOCATIONS_FILE = "worktree-registry.json"
+# 割り当て表の排他を待つ上限の方針（contracts/limits/）
 LOCK_POLICY = "worktree.allocations-lock"
 Row = dict[str, Any]
 # 割り当て表の時刻の書式（書く側の `now` と、読む側の `testenv_sweep` が同じ書式を使う）
@@ -47,7 +46,11 @@ def now() -> str:
 
 
 def allocations_path(git: Git) -> Path:
-    return git.common_dir() / identity.load().name / ALLOCATIONS_FILE
+    """割り当て表の保存先（保存先の表の行 `worktree-registry`）。求められなければ `GitError`。"""
+    try:
+        return places.prepare_file("worktree-registry", git.workdir())
+    except places.PlaceError as exc:
+        raise GitError(str(exc)) from exc
 
 
 class Allocations:

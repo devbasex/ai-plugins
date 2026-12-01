@@ -254,6 +254,7 @@ jobs:
           last=$(printf '%s\n' "$out" | tail -n 1)
           printf 'production_sha=%s\n' "$(jq -r '.outputs.production_sha // empty' <<< "$last" 2> /dev/null || true)" >> "$GITHUB_OUTPUT"
           printf 'records=%s\n' "$(jq -r '.outputs.records // false' <<< "$last" 2> /dev/null || echo false)" >> "$GITHUB_OUTPUT"
+          printf 'done_comment=%s\n' "$(jq -r '.outputs.done_comment // empty' <<< "$last" 2> /dev/null || true)" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$last" > "$RUNNER_TEMP/ndf-release-merge-done.json"
           exit "$code"
       - name: Record the release

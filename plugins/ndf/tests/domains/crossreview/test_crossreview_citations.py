@@ -13,7 +13,7 @@ import pytest
 
 from ndf.adapters import git, markdown
 from ndf.contracts import result
-from ndf.domains.crossreview import changes, drive, fixer, reviewing, store
+from ndf.domains.crossreview import changes, drive, drive_mvv, fixer, reviewing, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.changes import DiffFile, Target
 from ndf.domains.records import mvv
@@ -370,7 +370,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
 @pytest.mark.parametrize("said", [fin.FIXED, fin.SKIPPED])
 def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, said: str) -> None:
     """修正担当が「直した」「見送った」と回答しても、根拠の記述が直っていなければ毎ラウンド同じ指摘として残り（相手役へ渡す差分が
-    狭まったラウンドでも PR 全体を確かめる）、上限で止まる。"""
+    狭まったラウンドでも PR 全体を確かめる）、最後のラウンドで終わって欠けに残る。"""
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     fake = Fixer(tmp_path / "st", wt)
@@ -381,7 +381,8 @@ def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Pa
     assert [(g["kind"], g["name"]) for g in got["outputs"]["gaps"]] == [(fin.GAP_MVV, "r1-n1")]
     assert "r1-n1" in got["summary"]
     rounds = [(r["scope"], r["verdict"]) for r in _state(fake.state_dir)["rounds"]]
-    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", drive.CHANGES_REQUIRED)]
+    # 最後のラウンドの修正は責了で終わるが、残った誤りは欠けにして止める（#4850 の決定 3）
+    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", fin.SIGNED_OFF)]
     [row] = _by_ndf(fake.state_dir)
     assert (row["outcome"], row["fixer_reason"]) == (fin.UNRESOLVED, "反しない")
     assert [len(prompt.split("- r1-n1: ")) for agent, _, prompt in fake.prompts if agent == "claude"] == [2, 2]
@@ -633,7 +634,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     order: list[Any] = []
-    save, check = drive._save, drive._check_final_head
+    save, check = drive._save, drive_mvv._check_final_head
 
     def checked(*args: Any) -> Any:
         calls = count_git(monkeypatch)
@@ -643,7 +644,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
         return got
 
     monkeypatch.setattr(drive, "_save", lambda run: order.append("save") or save(run))
-    monkeypatch.setattr(drive, "_check_final_head", checked)
+    monkeypatch.setattr(drive_mvv, "_check_final_head", checked)
     _base(capsys, monkeypatch, Fixer(tmp_path / "st", wt, ("doc.md", f"# 設計\n{RIGHT}\n")), wt)
     last = len(order) - 1 - order[::-1].index("check")
     assert order[last - 1 : last + 2] == ["save", "check", []]

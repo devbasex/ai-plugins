@@ -120,6 +120,16 @@ class Reader(Protocol):
 
     def open_threads(self) -> list[prior_decide.Thread]: ...
 
+    def author_access(self) -> tuple[bool, Optional[str]]: ...
+
+
+def _side_repo(pull: Mapping[str, Any], side: str) -> Optional[str]:
+    """PR の応答の `head`・`base` のリポジトリの `<所有者>/<名前>`（無ければ None）。"""
+    ref = pull.get(side)
+    repo = ref.get("repo") if isinstance(ref, dict) else None
+    name = repo.get("full_name") if isinstance(repo, dict) else None
+    return name if isinstance(name, str) else None
+
 
 def _round_head(rounds: Sequence[Mapping[str, Any]], round_no: Any) -> Optional[str]:
     for r in rounds:
@@ -218,6 +228,11 @@ def restored(finding: Mapping[str, Any], thread: prior_decide.Thread) -> Optiona
     if mark is None or mark.fid != finding.get("id") or mark.occurrence != occurrence:
         return None
     return {"comment": thread.comment, "replied": mark.closed or _replied(thread, occurrence), "resolved": thread.resolved}
+
+
+def mark_settled(mark: dict[str, Any]) -> None:
+    """指摘の記録を、返信も resolve も済んだ（し直さない）にする。"""
+    mark |= {"replied": True, "resolved": True}
 
 
 def refreshed(finding: Mapping[str, Any], mark: Mapping[str, Any], thread: prior_decide.Thread) -> dict[str, Any]:
@@ -531,6 +546,16 @@ class GitHubPort:
     def fetched(self) -> Optional[str]:
         """対象のリポジトリを作業場所のリモートの URL から決めたときのその値（それ以外は None）。"""
         return self.fetched_repo
+
+    def author_access(self) -> tuple[bool, Optional[str]]:
+        """PR がフォークからのものか（head と base のリポジトリが違う）と、PR の作者の対象リポジトリでの権限（`GitHub.permission`）。
+        ラウンドテストが PR のコードを手元で実行してよいかを決める（`round_tests.may_run_locally`。#4850 の決定 5）。読めなければ例外。"""
+        raw = self.hub.rest("GET", f"/repos/{self.hub.repo}/pulls/{self.pr}")
+        # 消したフォークの PR は head の repo が null になる。名前を読めなければフォークとみなす（実行しない側）
+        head, base = _side_repo(raw, "head"), _side_repo(raw, "base")
+        user = raw.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
+        return head is None or head != base, self.hub.permission(login) if isinstance(login, str) and login else None
 
     def read_pr(self) -> Optional[ReadPr]:
         """スレッドの一覧と同じ応答から読んだ PR（読んでいないか、応答に head が無ければ None。要求を足さない）。"""

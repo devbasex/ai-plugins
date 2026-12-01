@@ -203,7 +203,7 @@
 | リファクタリング計画の結果が無くても止まらないこと | 同 `tests/test_merge_plan.py` |
 | 提案の結果が壊れていてもその者を 0 件として続けること | 同 `tests/test_merge_proposals.py` |
 | 帰属トレーラーが後ろに付いたコミットから必須トレーラーを読み、散文の中のトレーラーの形の行と題名を読まないこと | 同 `tests/test_commit_trailers_git.py`（一時リポジトリで git を実行する） |
-| 文書の分量が分割の基準を超えないこと・参照のリンクが解決できること | `python3 scripts/check-doc-line-limit.py` / `python3 scripts/check-markdown-links.py` |
+| 文書の分量が分割の基準を超えないこと | `python3 scripts/check-doc-line-limit.py` |
 
 ## 関連リンク
 

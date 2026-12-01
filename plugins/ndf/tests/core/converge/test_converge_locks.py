@@ -13,7 +13,6 @@ import git_sandbox
 import pytest
 from git_sandbox import sh as _sh
 
-from ndf import identity
 from ndf.adapters import git
 from ndf.core.converge import location, worktree
 
@@ -77,8 +76,8 @@ def test_resume_recreates_a_missing_directory_and_stops_on_a_lost_registration(r
 
 
 def test_default_location_is_inside_the_repository_not_tmp(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(location.BASE_ENV, raising=False)
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
     got = location.work_root(git.Git(repo), "rf5")
-    assert got == repo.resolve() / ".worktrees" / identity.FIXED_WORDS["ndf_settings_dir"] / "rf5"
-    monkeypatch.setenv(location.BASE_ENV, str(tmp_path / "shared"))
+    assert got == repo.resolve() / ".ndf" / "var" / "work" / "rf5"
+    monkeypatch.setenv("NDF_WORKTREE_BASE", str(tmp_path / "shared"))
     assert location.work_root(git.Git(repo), "rf5") == tmp_path / "shared" / "rf5"

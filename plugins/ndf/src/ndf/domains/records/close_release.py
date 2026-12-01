@@ -32,8 +32,8 @@ from ndf import cli, contracts
 from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub, GitHubError, unreadable
 from ndf.adapters.publish import Publisher
-from ndf.contracts import facts, result
-from ndf.core import issue_body
+from ndf.contracts import result
+from ndf.core import issue_body, places
 from ndf.domains.records import close_decide as cd
 from ndf.domains.records import requirements_cmd
 from ndf.domains.release import acceptance_prune, record_read
@@ -41,8 +41,8 @@ from ndf.domains.release.acceptance_record_decide import AcceptanceError, Accept
 from ndf.progress import flow
 
 TOOL = cli.tool_of(f"{__package__}.cli")
-# 状態ファイルの保存先（保存先の表 `locations`）と、ファイルの表（`ndf-files`）の行
-LOCATION, STATE_FILE = "ndf-closing", "close-release-state"
+# 状態ファイルの行（ファイルの表 `ndf-files`。保存先は表 `locations` の `ndf-closing`）
+STATE_FILE = "close-release-state"
 # Issue の状態と本文の照会で読む欄
 ISSUE_FIELDS = "state closedAt body"
 # Issue ごとの結果（`items` の `result`）
@@ -51,11 +51,15 @@ CLOSED, ALREADY, NOT_CLOSED, GATE, REOPENED, FAILED = "closed", "already_closed"
 RETRO_LINE = re.compile(r"^振り返り: https://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/\d+#issuecomment-(\d+)[^\S\n]*$", re.MULTILINE)
 
 
-def state_path(main_root: Path, record_pr: int, version: str, unit: Optional[str]) -> Path:
-    """`.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json`（メインディレクトリの下。担当はパスを指定しない）。"""
+def state_path(cwd: Path, record_pr: int, version: str, unit: Optional[str]) -> Path:
+    """`.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json`（メインディレクトリの下。担当はパスを指定しない）。
+
+    保存先（表 `ndf-files` の行 `close-release-state`）は `places` が求めて用意し、git に追跡させない `.gitignore`（`*`）も置く。
+    求められない・用意できなければ `places.PlaceError`。
+    """
     key = hashlib.sha256(json.dumps([version, unit], ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
-    name = facts.value("ndf-files", STATE_FILE, "path").replace("<pr>", str(int(record_pr))).replace("<key>", key)
-    return main_root / facts.value("locations", LOCATION, "path") / name
+    template = places.prepare_file(STATE_FILE, cwd)
+    return template.with_name(template.name.replace("<pr>", str(int(record_pr))).replace("<key>", key))
 
 
 def read_closed(path: Path) -> list[cd.ClosedEntry]:
@@ -70,11 +74,7 @@ def read_closed(path: Path) -> list[cd.ClosedEntry]:
 
 
 def write_closed(path: Path, entries: Sequence[cd.ClosedEntry]) -> None:
-    """状態ファイルを置き換えて書く。保存先のディレクトリには、git に追跡させない `.gitignore`（`*`）を置く。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ignore = path.parent / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
+    """状態ファイルを置き換えて書く。保存先のディレクトリは `state_path` が用意している。"""
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(json.dumps({"closed": [e._asdict() for e in entries]}, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -274,8 +274,7 @@ def close_release(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     except contracts.ContractError as exc:
         return result.stopped(TOOL, "precondition", f"流れの設定を読めない: {exc}")
     g = Git(root)
-    main, remote = g.main_and_remote()
-    hub = requirements_cmd.hub_of(g.remote_repo(remote))
+    hub = requirements_cmd.hub_of(g.remote_repo())
     select = record_read.Selection(args.version, args.release, args.unit)
     try:
         view, m = record_read.read_with_map(hub, args.pr, select, True, None)  # 順 1
@@ -287,9 +286,11 @@ def close_release(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             "records close-check --records と gh issue close の手順で閉じる"
         )
         return result.stopped(TOOL, "not_applicable", detail, outputs=view)
-    path = state_path(main, args.pr, args.version, args.unit)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = state_path(root, args.pr, args.version, args.unit)
+    except places.PlaceError as exc:
+        return result.stopped(TOOL, exc.kind, f"状態ファイルの保存先を用意できない: {exc.detail}")
+    try:
         with FileLock(str(path) + ".lock", timeout=0):
             try:
                 held = {e.issue: e for e in read_closed(path)}

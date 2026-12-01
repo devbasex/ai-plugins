@@ -114,7 +114,7 @@ def test_a_large_claude_seat_answer_is_parsed_once_for_the_cost_and_the_denials(
         raise AssertionError(f"claude の出力を読み直した: {out}")
 
     monkeypatch.setattr(participants, "claude_answer", read_again)
-    _, unread = seats.launch_reviewers(_held(tmp_path), 1, {"claude": "読む"}, [diff], large)
+    _, unread, _ = seats.launch_reviewers(_held(tmp_path), 1, {"claude": "読む"}, [diff], large)
     (row,) = _rows(name="review")
     assert row["session_cost_usd"] == 0.5 and list(unread) == ["claude"]
 
@@ -169,7 +169,7 @@ def test_the_relaunch_gets_the_remaining_time_and_its_result_is_the_seats_result
     """起動し直しは 1 回だけで、監視の上限は残りの秒。席の結果と行の結果は最後の起動のもの。"""
     monkeypatch.setattr(model_choice, "_random_value", lambda: 0.99)
     fake, run = Slow(monkeypatch, 100.0, lambda n: n <= refusals), _held(tmp_path)
-    raised, unread = seats.launch_reviewers(run, 1, {"codex": "読む"}, [], fake)
+    raised, unread, _ = seats.launch_reviewers(run, 1, {"codex": "読む"}, [], fake)
     first, second = fake.launches
     assert second.timeout == first.timeout - 100.0
     assert (raised, list(unread)) == ([], unread_seats)
@@ -179,7 +179,7 @@ def test_the_relaunch_gets_the_remaining_time_and_its_result_is_the_seats_result
 def test_a_refused_seat_is_not_relaunched_after_the_deadline(tmp_path: Path, monkeypatch, outcomes) -> None:
     monkeypatch.setattr(model_choice, "_random_value", lambda: 0.99)
     fake = Slow(monkeypatch, 10**9, lambda n: True)
-    _, unread = seats.launch_reviewers(_held(tmp_path), 1, {"codex": "読む"}, [], fake)
+    _, unread, _ = seats.launch_reviewers(_held(tmp_path), 1, {"codex": "読む"}, [], fake)
     assert len(fake.launches) == 1 and list(unread) == ["codex"]
     (row,) = _rows(name="review")
     assert (row["model_refused"], row["outcome"]) == (True, "failed")
@@ -188,7 +188,7 @@ def test_a_refused_seat_is_not_relaunched_after_the_deadline(tmp_path: Path, mon
 def test_a_seat_without_chosen_values_is_launched_once_and_writes_no_row(tmp_path: Path, monkeypatch, outcomes) -> None:
     monkeypatch.setattr(claude_choice, "launch_chooser", None)
     fake = Slow(monkeypatch, 1.0, lambda n: True)
-    _, unread = seats.launch_reviewers(_held(tmp_path), 1, {"codex": "読む"}, [], fake)
+    _, unread, _ = seats.launch_reviewers(_held(tmp_path), 1, {"codex": "読む"}, [], fake)
     assert len(fake.launches) == 1 and list(unread) == ["codex"] and _rows(name="review") == []
 
 
@@ -418,3 +418,13 @@ def test_the_journal_keeps_every_seat_that_raised_a_finding() -> None:
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"]
     journal.enter(2, [{"text": "同じ指摘", "by": "codex"}, {"text": "別の指摘", "by": "kiro"}])
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"] and len(journal.rows) == 2
+
+
+def test_issue_4850_a_signed_off_review_is_recorded_like_a_converged_one(monkeypatch, outcomes) -> None:
+    """責了はレビュー済みと同じに扱うので、効果指標も収束と同じに書く（#4850 の決定 3）。"""
+    monkeypatch.setenv("NDF_CHARGE_TO", "design-unit")
+    data, journal = _data(), FindingJournal()
+    _entered(data, journal, 1, _major("一つ目", "codex"))
+    _decide(journal, fin.FIXED)
+    _record(data, journal, fin.SIGNED_OFF)
+    assert outcomes["design-unit"] == (0.5, {"major": 1})
