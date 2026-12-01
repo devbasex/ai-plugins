@@ -26,9 +26,9 @@
 会話側で計上した分を引いた残り。母数のすべての起動に行があるときだけ `complete: true`）を返す。両方を測るときは `measure`（引数は `plan-cost` と同じ）を打つ: 母数の収集と使用量ログの
 照合を 1 回だけ行い、`u2` と `plan_cost` を 1 つの JSON で返す（値は 2 つの副命令と同じ）。
 
-`--repo` はタグ・CHANGELOG・`gh` を読むリポジトリと、帳簿のファイル（`<repo_key>.jsonl`）と、
+`--repo` はタグ・リリースのコミット・`gh` を読むリポジトリと、帳簿のファイル（`<repo_key>.jsonl`）と、
 会話の置き場の名前（`<repo のパスの / と . を - にしたもの>--worktrees-`）を決める。`--plugin` はタグの接頭辞
-`<plugin>--v` と CHANGELOG の見出し `## [<plugin> <版>]` を決める。`--since` の既定は帳簿の最も古い行の時刻。
+`<plugin>--v` とリリースのコミットの件名 `Release: <plugin> v<版>` を決める。`--since` の既定は帳簿の最も古い行の時刻。
 
 集める 3 つの出所:
   A. 記録の残る claude -p: <projects>/<repo>--worktrees-*/<会話>.jsonl（supervise.py の full のステップ）。
@@ -1321,11 +1321,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--since", help="範囲の始まり（ISO 8601。既定は帳簿の最も古い行の時刻）")
     ap.add_argument("--until")
-    ap.add_argument("--repo", type=Path, default=REPO, help="タグ・CHANGELOG・gh・帳簿のファイル名を決めるリポジトリ（既定 %(default)s）")
+    ap.add_argument(
+        "--repo", type=Path, default=REPO, help="タグ・リリースのコミット・gh・帳簿のファイル名を決めるリポジトリ（既定 %(default)s）"
+    )
     ap.add_argument(
         "--plugin",
         default=release_map.DEFAULT_PLUGIN,
-        help="タグの接頭辞 <plugin>--v と CHANGELOG の見出しのプラグイン（既定 %(default)s）",
+        help="タグの接頭辞 <plugin>--v とリリースのコミットの件名のプラグイン（既定 %(default)s）",
     )
     ap.add_argument("--usage-root", type=Path, default=usage_ledger.ledger_dir(), help="使用量の帳簿のディレクトリ（既定 %(default)s）")
     ap.add_argument("--sv-root", type=Path, default=SV_ROOT, help="計画の置き場。帳簿の無い期間の報告だけを読む（既定 %(default)s）")

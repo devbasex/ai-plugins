@@ -501,3 +501,17 @@ def test_review_scope_of_a_commit_base_reads_the_branch_run_recorded(
     _push_base(repos, 12, text=BODY + "3. **三つ目**\n")
     sh(wt, "fetch", "-q", "origin")
     assert _scope_of(capsys, fake, wt, "--base", base, "--purpose", "design")["items"][0]["scope"] == "full"
+
+
+def test_issue_4850_a_signed_off_commit_is_checked_for_citations_before_it_is_reused(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """承認済みの MVV があるとき、責了としたコミットで根拠の記述を確かめ終えて記録に残し、打ち直しは相手役を起動しない（#4850）。"""
+    _push_base(repos)
+    first = Recording(tmp_path / "st", {"codex": [[MAJOR]], "kiro": [[]]})
+    _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
+    record = _state(first.state_dir)["rounds"][-1]
+    assert (record["verdict"], record["signed_off"][fin.MVV_CHECKED]) == (fin.SIGNED_OFF, True)
+    again = _clean(tmp_path)
+    code, got = _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
+    assert (again.calls, got["status"]) == ([], "ok")

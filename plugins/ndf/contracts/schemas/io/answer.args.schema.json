@@ -63,6 +63,10 @@
           },
           "description": "設計承認ゲートで外す課題の番号"
         },
+        "--require-presented": {
+          "type": "boolean",
+          "description": "提示した質問の routes が持つ値がそろっていなければ断る"
+        },
         "--cwd": {
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"

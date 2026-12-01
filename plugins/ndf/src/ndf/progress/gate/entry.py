@@ -5,6 +5,7 @@ ndf answer <ステートマシン> --gate <質問の id> --result <回答> --rea
            [--body-sha256 <見た PR の本文の sha256>] [--title-sha256 <見た PR の題の sha256>]
            [--presentation <見た資料の提示の識別子>]
            [--drop <課題の番号>...]
+           [--require-presented]   # 提示した質問の routes が持つ値がそろっていなければ断る（ndf lanes answer が付ける）
 ndf answer ask [--gate design|release]   # プランの中の承認ゲート（テンプレートの {{gate}}）。回答を待つ結果 JSON を返す
 ndf answer list <ステートマシン>                 # 書いた回答（選択肢・指摘・理由・回答した者・時刻）を古い順に返す
 ndf answer head <ステートマシン> [--gate release] # 承認で見た PR の head（マージの側が --expect-head へ渡して照らす。#2147）
@@ -43,7 +44,7 @@ from ndf.contracts.worker_kinds import (
     work_dir_of,
     work_kinds,
 )
-from ndf.core import branch_strategy, places, route
+from ndf.core import branch_strategy, merge_approval, places, route
 from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
 from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
@@ -67,9 +68,11 @@ from ndf.progress.gate.asking import (
     busy_result,
     gate_result,
     judged_elsewhere,
+    material_path,
     present_material,
     question,
     gate_summary,
+    read_presented,
     showing,
     waiting,
     with_presented_pr,
@@ -672,7 +675,24 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
     return 0
 
 
+def _missing_presented(a: argparse.Namespace, root: Path) -> list[str]:
+    """提示した質問の routes が固定する値のうち、渡されていない引数。routes の値は提示の記録から決める。
+
+    省いた値は照らさずに通るので、`--require-presented` ではそろっていなければ断る（#4304）。
+    """
+    asked = Question(a.gate, a.machine_id, "", "", None, ())
+    shown = read_presented(root, asked)
+    material = material_path(root, replace(asked, target=shown)).exists()
+    # `merge_approval.SEEN_FLAGS` の順
+    held = (shown.head, material, shown.body, shown.title, shown.presentation)
+    return [flag for (flag, got), kept in zip(merge_approval.seen_pairs(a), held, strict=True) if kept and not got]
+
+
 def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    missing = _missing_presented(a, st.root) if a.require_presented else []
+    if missing:
+        detail = f"承認ゲートの引数が足りない: {' '.join(missing)}（提示した質問の routes の値をそのまま渡す。今の値では埋めない）"
+        return result.stopped(TOOL, "invalid", detail)
     seen = Target(a.head, a.material_sha256, presentation=a.presentation, body=a.body_sha256, title=a.title_sha256)
     given = Answer(a.gate, a.result, a.reason, a.by, a.key, Path(a.notes) if a.notes else None, seen, tuple(a.drop))
     hub = shared_hub(cwd)
@@ -698,15 +718,9 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--by", required=True, help="回答した者（human・conductor・organizer か service:<主体>）")
     ap.add_argument("--key", required=True, help="冪等のキー（同じキーの回答し直しは書かない）")
     ap.add_argument("--notes", help="変更要求（request_changes）の指摘ファイル")
-    ap.add_argument("--head", help="見た PR の head の SHA")
-    ap.add_argument("--material-sha256", help="見た承認資料の sha256")
-    ap.add_argument("--body-sha256", help="見た PR の本文の sha256（#4446）")
-    ap.add_argument("--title-sha256", help="見た PR の題の sha256（承認の質問の文は題から作る。#4446）")
-    ap.add_argument(
-        "--presentation",
-        help="利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）",
-    )
+    merge_approval.add_seen_arguments(ap)
     ap.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+    ap.add_argument("--require-presented", action="store_true", help="提示した質問の routes が持つ値がそろっていなければ断る")
     command.add_cwd([ap])
     return ap
 

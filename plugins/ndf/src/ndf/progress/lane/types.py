@@ -16,12 +16,26 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
+# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録が空に戻る
+RELEASE_STUCK = "release_stuck"
+# 起動の記録（`release_dispatched`）の `step` のうち、組み立ての起動の語。この記録は組み立ての開始の記録へ畳み、リクエストへは畳まない
+DISPATCH_ASSEMBLE = "assemble"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
 ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 # 行の終わりの知らせ（計画。`row_ended` と同じトランザクションで書く。#4050）
 LANE_ROW_ENDED = "lane_row_ended"
 # 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
 ROW_DRIFT_REVIEWED = "row_drift_reviewed"
+# 行の触る場所の観測の事象（計画。#4295）。設計で確定した触るファイルと、単位の PR が変えたファイル
+TOUCHES_FOUND = "touches_found"
+# 観測の取得の失敗の回数（計画）と、重なりを比べ終えた記録（計画）
+TOUCHES_RETRY, TOUCHES_COMPARED = "touches_retry", "touches_compared"
+# 重なりの知らせ（計画のリクエストの中身の kind）。開いていても計画は完了する
+TOUCHES_OVERLAP = "touches_overlap"
+# 取得の失敗の回数のキー（`touches_retry` と読み損ねた計画）と、比べられないまま完了した相手のキー（`plan_completed`）
+FAILURES, UNVERIFIED = "failures", "unverified"
+# 行の入力の args に --mode が無いときのモード
+DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
 IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
 
@@ -62,19 +76,61 @@ class LaneSpec:
     idle: Optional[int] = None
     sprint_plan: Optional[str] = None
     goal: Optional[str] = None
+    # 設計で触る場所を決めるレーン。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
+    touches_from_design: bool = False
+
+
+@dataclass(frozen=True)
+class RowTouches:
+    """行の `touches_found` の畳み込み（#4295）。
+
+    `design_seq`（0 は記録なし）・`design_pr` は直近の設計の記録の事象の番号と読んだ設計 PR、`design` はその一覧
+    （読めなかった記録は None）。`changed` は変えたファイルの和、`read` は読んだ（リポジトリ, PR, マージ先, head）、
+    `pulls` は行へ振り分けた（リポジトリ, PR）、`final_seq` は最後の観測の事象の番号。
+    """
+
+    design_seq: int = 0
+    design_pr: Optional[int] = None
+    design: Optional[tuple[str, ...]] = None
+    changed: frozenset[str] = frozenset()
+    read: frozenset[tuple[str, int, str, str]] = frozenset()
+    pulls: frozenset[tuple[str, int]] = frozenset()
+    final_seq: Optional[int] = None
+    # 行の最後の `touches_found` の事象の番号
+    seq: int = 0
+
+
+@dataclass(frozen=True)
+class ScopeChange:
+    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。"""
+
+    seq: int
+    lane: str
+    row: Optional[str] = None
+    files: Optional[tuple[str, ...]] = None
+    after: Optional[tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
 class Request:
-    """レーンの側からオーガナイザーへのリクエスト（`request_opened`）。閉じたら `closed` に理由を持つ。"""
+    """レーンの側からオーガナイザーへのリクエスト（`request_opened`）。閉じたら `closed` に理由を持つ。
+
+    `answer` は回答の記録（`request_answered`。`result`・`reason`・`by`・`row`・`sprint_id`）、`delivered` は回答を渡した記録の
+    `via`（`answer_delivered`）、`level` は閉じるときに指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
+    """
 
     key: str
     lane: Optional[str]
     body: dict[str, Any]
     reason: Optional[str]
     closed: Optional[str] = None
-    # まとめたリリースの回答で閉じたリクエストの回答（result・version・release・batch）。採らずに閉じたリクエストは None
+    # まとめたリリースの結果（result・version・release・batch。released では store・delivery も）。`release_recorded` か、
+    # 回答で閉じた `request_closed` が置く。結果の無いリクエストは None
     release: Optional[dict[str, Any]] = None
+    answer: Optional[dict[str, Any]] = None
+    delivered: Optional[str] = None
+    level: Optional[str] = None
+    dispatched: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +149,34 @@ class PlanView:
     idle: IdleFold = field(default_factory=IdleFold)
     # 作成に渡した計画のファイルの種類と要約（created の source。#4550 の前に作った計画は None）
     source: Optional[dict[str, Any]] = None
+    # （レーン, 行）→ 行の観測の記録と、触る場所か after を変えた事象の並び（事象の順。#4295）
+    touches: dict[tuple[str, str], RowTouches] = field(default_factory=dict)
+    scope_log: tuple[ScopeChange, ...] = ()
+    # 工程 document-review を持つモードの名前（`read_plan` が埋める。#4295）
+    design_modes: frozenset[str] = frozenset()
+    # （レーン, 行, 取得の種類）→（失敗の回数, 数えている設計 PR の番号）
+    retries: dict[tuple[str, str, str], tuple[int, Optional[int]]] = field(default_factory=dict)
+    # 最後の比較の seen と、最後の fresh な比較の seen（ステートマシンの ID → 比べ終えた事象の番号）
+    seen: dict[str, int] = field(default_factory=dict)
+    fresh_seen: dict[str, int] = field(default_factory=dict)
+    # 最後の比較の、触る場所どうしの重なり・ほかの計画の所在・読めなかったほかの計画（計画の ID → 境界など）
+    design_overlaps: tuple[dict[str, Any], ...] = ()
+    places: tuple[dict[str, str], ...] = ()
+    owed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。実装前の記録を持つ行だけ）
+    current_design_prs: dict[tuple[str, str], Optional[int]] = field(default_factory=dict)
+    # 比べられないまま完了した相手（`plan_completed` の unverified）
+    unverified: tuple[dict[str, Any], ...] = ()
+    # 完了に最後の観測を求めるか（触る場所を観測する耐久ワークフローが読み直すときに立てる。I6）
+    require_final: bool = False
+    # 触る場所を外したレーンの作業（レーン, 行のキー）
+    released: frozenset[tuple[str, str]] = frozenset()
+    # （レーン, 行）→ 直近に比較から外すか戻した事象の番号。観測がその行を比べ直すのに読む（#4295）
+    release_seqs: dict[tuple[str, str], int] = field(default_factory=dict)
+    # レーンが自分で決めた質問の記録（`lane_decided` の中身にレーンの名前を足した値）。書いた順
+    decided: tuple[dict[str, Any], ...] = ()
+    # まとめたリリースの組み立ての開始の記録（`release_assembly_started` の中身）。書いた順
+    assemblies: tuple[dict[str, Any], ...] = ()
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -147,6 +231,11 @@ class LaneRow:
     recovery_seq: int = 0
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+    # row_added と row_started の事象の番号、開始と終わりの時刻（#4295。重なりを比べる期間）
+    added_seq: int = 0
+    started_seq: int = 0
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
 
     @property
     def implementing(self) -> bool:
@@ -211,6 +300,17 @@ class RowSeed:
     input: dict[str, Any]
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+
+
+def row_mode(row: LaneRow) -> str:
+    """行の入力の args の `--mode`（`--mode=` の形を含む）。無ければ `DEFAULT_MODE`。"""
+    args = [str(a) for a in row.args]
+    for at, arg in enumerate(args):
+        if arg == "--mode" and at + 1 < len(args):
+            return args[at + 1]
+        if arg.startswith("--mode="):
+            return arg.removeprefix("--mode=")
+    return DEFAULT_MODE
 
 
 Lanes = Mapping[str, list[LaneRow]]

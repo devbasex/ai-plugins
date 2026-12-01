@@ -302,7 +302,7 @@ def template_values(
     """テンプレートの差し込みの値。工程の入力と出所の表（`FILL_SOURCES`）から埋め（`_fill_from_sources`）→ 打った場所
     （`route.derived_locally`）→ 課題の題と本文（`_fill_from_issue`）→ マージの方式（`route.derived_merge_method`）→
     起動の補いと受け入れ条件の検査（`route.launched`。単発の経路と共有）の順に決め、最後に工程から組むときだけの補い
-    （`_fill_review`）を通す。リファクタリングの起動（`_fill_refactor`）は、設定が無いときの既定を課題を読む前の欠けの検査
+    （`_fill_review`・`plan_runs.rejection_values`）を通す。リファクタリングの起動（`_fill_refactor`）は、設定が無いときの既定を課題を読む前の欠けの検査
     （`_require_before_issue`）に見せるため、打った場所の値のすぐ後に決める（#3908 の決定 7）。
     組み直しの起動（`rebuild_values.fill`）は、決めた `base`・`remote` を打った場所の値にも使うため、その前に決める（#4337 の決定 7）。
 
@@ -335,6 +335,7 @@ def template_values(
     values = merge_pending.ask(t, {**values, **issued}, pending)
     values, launched = route.launched(t, values, issues=issue_values.issue_numbers(run.inputs))
     values = {**values, **_fill_review(t, values, run, cwd, by_default="review" in launched)}
+    values = {**values, **plan_runs.rejection_values(run, values)}
     missing = _missing(names, values, {**FILL_SOURCES, **untrusted})
     if "merge_method" in missing:
         merge_pending.mark(pending)

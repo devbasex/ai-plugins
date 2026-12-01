@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ndf.domains.crossrefactor.diff_decide import FileChange
+from ndf.testing.related import PYTHON_SUFFIX  # noqa: F401  scope が読む
 from ndf.testing.scoped import in_scope
 
 # 見送りの理由（提案が課題の触る関数の外を指す）
 OUT_OF_SCOPE = "out_of_scope"
-PYTHON_SUFFIX = ".py"
 
 
 class SymbolsError(ValueError):

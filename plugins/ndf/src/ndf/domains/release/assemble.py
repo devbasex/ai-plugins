@@ -7,12 +7,14 @@
    スプリント（`--units`）を集めた先頭、`trunk` は本番ブランチの HEAD、`merge_base_branch` はベースブランチの HEAD
 3. 範囲の起点を決め（`trunk`・`release_branch` はバージョンの単位ごとの前のリリースの起点）、変わったファイルからバージョンを上げる
    単位と次のバージョンを決める。上げるものが無ければ何もせずに `not_applicable`
-4. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）を作り、そこで書式の名前のリリースブランチを
-   作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、本番のバージョン
-   なら CHANGELOG に見出しの書式でセクションを足し、設定の手順（トークン消費の記録など）を流す。手順はリリースブランチの
-   上で動くので、今のブランチ名を読める
-5. 1 つのコミットにし、そのコミットから資料を組めると確かめてからリモートへ送り、リリースの PR（本番は本番ブランチ宛て、
-   開発版はベースブランチ宛て）を作り、承認資料を PR の本文に書く
+4. 含む PR の本文・コミット・変えたファイルを読み、PR を単位ごとに振り分けて変更点のブロックを組み（`notes_decide`）、伏せ字の
+   検査に通す。本文を読めなければ `GitHubError`、提示のコメントの形が上限を超えれば `TooLong` で、何も書かずに止まる（I2）
+5. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）を作り、そこで書式の名前のリリースブランチを
+   作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、設定の手順
+   （トークン消費の記録など）を流す。手順はリリースブランチの上で動くので、今のブランチ名を読める。CHANGELOG は書かない（I6）
+6. 1 つのコミット（含む PR・単位ごとの PR・全単位の変更点の SHA-256 の行）にし、そのコミットから資料を組めると確かめてから
+   リモートへ送り、リリースの PR（本番は本番ブランチ宛て、開発版はベースブランチ宛て）を作り、変更点のブロックを載せた承認資料を
+   PR の本文に書く
 
 送る前に止まっても送った後でも、一時の作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す。打った作業場所
 （`--root`）はリモートに触れる操作（取得・照会・送信）と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての
@@ -34,7 +36,6 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
@@ -45,13 +46,13 @@ from ndf.core import branch_strategy, branch_strategy_legacy, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import TrailError
 from ndf.domains.release import (
-    changelog_decide,
     changes_decide,
     forms_decide,
     gather,
     included_decide,
     materials_decide,
     names_decide,
+    notes_decide,
     record_decide,
     route_decide,
     since_decide,
@@ -59,6 +60,7 @@ from ndf.domains.release import (
     version_decide,
 )
 from ndf.domains.release import ndf_settings as decl_mod
+from ndf.domains.release import placement as placement_mod
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.since_decide import SpanKind
 
@@ -79,6 +81,19 @@ class AssembleError(Exception):
     """組み立ての前提が無い（ブランチが既にある・名前の単位が上げる対象に無い・引数が足りない）。"""
 
 
+class TooLong(AssembleError):
+    """変更点を載せた承認資料を提示のコメントの形にすると、長さの上限を超える。`excess` は超えた文字数、`items` は PR ごとに
+    変更点へ入る文字数（`{"kind": "pull", "number", "chars"}`。大きい順）で、直す先を示す。"""
+
+    def __init__(self, excess: int, items: list[dict]) -> None:
+        super().__init__(
+            f"変更点を載せた承認資料が提示のコメントの上限を {excess} 文字超える"
+            "（items の chars の大きい PR から、本文の利用者向けの変化と移行の手順を縮めて打ち直す）"
+        )
+        self.excess = excess
+        self.items = items
+
+
 class BodyUnwritten(Exception):
     """版上げの PR を作った後に、PR の本文の資料を組めなかった（本文は書かない。#4795）。
 
@@ -86,7 +101,10 @@ class BodyUnwritten(Exception):
     `assemble` は打ち直さず（リモートにリリースブランチが既にあるとして止まる）、`materials --pr <番号>` で資料を作り直す。"""
 
     def __init__(self, reason: str, pr: int, refused: bool) -> None:
-        super().__init__(f"{reason}。#{pr} の本文は書かなかった。`release-steps materials --pr {pr}` で資料を作り直し、その資料で提示する")
+        super().__init__(
+            f"{reason}。#{pr} の本文は書かなかった。`release-steps materials --pr {pr}` で資料を作り直し、その資料を PR の本文へ書いてから"
+            "提示する（提示は本文の変更点のブロックをコミットの値と照らす）"
+        )
         self.pr = pr
         self.refused = refused
 
@@ -274,31 +292,14 @@ def open_releases(hub: GitHub, target: Target, formats: names_decide.NameFormats
     return sorted(n for n, ref in heads if formats.is_release_branch(ref) or (ref == target.base and target.base != target.production))
 
 
-def _write(
-    root: Path,
-    decl: decl_mod.NdfSettings,
-    read: _Read,
-    formats: names_decide.NameFormats,
-    today: Callable[[], date],
-) -> list[str]:
-    """保存先でバージョンを書き、見出しの書式で CHANGELOG を書き（日付は `today` で 1 度だけ読む）、設定の手順を流す。
-    書き換えてよいパスの前置き（保存先の `paths()`・書いたファイル・CHANGELOG・流した手順の `writes`）を返す。
-
-    単位のセクションには、その単位の範囲（前のリリースの起点から）に入った PR だけを書く（起点の違う単位の和を書かない）。"""
-    facts, store, numbers_by_unit = read
+def _write(root: Path, decl: decl_mod.NdfSettings, read: _Read) -> list[str]:
+    """保存先でバージョンを書き、設定の手順を流す。書き換えてよいパスの前置き（保存先の `paths()`・書いたファイル・流した手順の
+    `writes`）を返す。CHANGELOG は書かず、書いてよいパスにも足さない（変更点は PR の本文が持つ。I6）。"""
+    facts, store = read.facts, read.store
     by_name = {u.name: u for u in store.units()}
-    log_path = decl.changelog_path(root)
-    allowed = {*store.paths(), Path(log_path).relative_to(Path(root).resolve()).as_posix()}
-    stamp = today().isoformat()
+    allowed = set(store.paths())
     for p in facts.planned:
         allowed.update(store.write(by_name[p.plugin], p.next))
-        if facts.channel == version_decide.PRODUCTION and log_path.is_file():
-            mine = numbers_by_unit[p.plugin]
-            entries = [changelog_decide.Entry(f.number, f.title) for f in facts.pulls if f.number in mine]
-            new = changelog_decide.block(formats.heading_of(p.plugin, p.next, stamp), entries)
-            found = formats.heading_pattern(p.plugin, p.next)
-            text = changelog_decide.insert(log_path.read_text(encoding="utf-8"), found, new, formats.versions_pattern())
-            log_path.write_text(text, encoding="utf-8")
     for step in decl.for_stage(facts.channel):
         decl_mod.run_step(root, step, facts.planned[0].next)
         allowed.update(step.writes)
@@ -311,14 +312,14 @@ def _outside(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
 
 
 def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
-    """1 つのコミットにする（送らない）。書き換えたファイルが無ければ空のコミットにする（保存先 `tag` で CHANGELOG の無いとき）。
+    """1 つのコミットにする（送らない）。書き換えたファイルが無ければ空のコミットにする（保存先 `tag` で手順が何も書かないとき）。
 
     書き換えてよいパスの外が変わっていれば、コミットせずに `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。
     送るのは、そのコミットから資料を組めると確かめた後（`assemble`。検査に落ちてリモートにブランチだけを残さない）。"""
     stray = _outside(repo_git.status_paths(), allowed)
     if stray:
         raise AssembleError(
-            f"書き換えてよいパス（保存先・CHANGELOG・手順の writes）の外が変わった: {', '.join(stray)}"
+            f"書き換えてよいパス（保存先・手順の writes）の外が変わった: {', '.join(stray)}"
             "（リリースの設定の手順の writes に申告するか、手順が書かないようにする）"
         )
     repo_git.run("add", "--all")
@@ -446,21 +447,34 @@ def _tag_nexts(
 
 
 class _Read(NamedTuple):
-    """`_facts` が読んだもの: 承認資料の材料・保存先・単位ごとの含む PR の番号（CHANGELOG のセクションへ単位ごとに書く）。"""
+    """`_facts` が読んだもの: 承認資料の材料・保存先・単位ごとの範囲の含む PR の番号（`Ndf-Unit-Pulls`）と、単位ごとに変更点へ
+    載せる PR の番号（番号の順。代表の単位は単位の外の PR を含む。変更点を組まない材料では空）。代表の単位・単位の外の PR・
+    載らない PR は材料（`facts`）が持つ。"""
 
     facts: materials_decide.Facts
     store: store_mod.VersionStore
     numbers_by_unit: Mapping[str, frozenset[int]]
+    placed: Mapping[str, tuple[int, ...]]
 
 
 def _unit_trailers(read: _Read) -> str:
     """単位が 2 つ以上のとき、リリースのコミットへ書く単位ごとの行（単位・バージョン・その単位の範囲の PR）。1 つなら空。
+    代表の単位の行には、代表へ載せた単位の外の PR を足す。
 
     リリース記録はこの行から、PR へその単位のバージョンの記録を書く（ブランチ名の単位のバージョンを別の単位の PR へ書かない）。"""
-    planned = read.facts.planned
-    if len(planned) < 2:
+    facts = read.facts
+    if len(facts.planned) < 2:
         return ""
-    return "".join(f"{record_decide.unit_trailer(p.plugin, p.next, read.numbers_by_unit[p.plugin])}\n" for p in planned)
+    lines = []
+    for p in facts.planned:
+        numbers = read.numbers_by_unit[p.plugin] | (frozenset(facts.outside) if p.plugin == facts.representative else frozenset())
+        lines.append(f"{record_decide.unit_trailer(p.plugin, p.next, numbers)}\n")
+    return "".join(lines)
+
+
+def notes_trailers(notes: Sequence[notes_decide.UnitNotes]) -> str:
+    """リリースのコミットへ書く、全単位の変更点の SHA-256 の行（`Ndf-Notes`。組み直しのコミットも同じ行を書く）。"""
+    return "".join(f"{notes_decide.notes_trailer(n.unit, n.version, n.sha256)}\n" for n in notes)
 
 
 def _deliveries(section: Mapping) -> list:
@@ -539,6 +553,12 @@ def _project_section(text: Optional[str], where: str) -> Mapping:
 def _reached(head_section: Mapping, merge: _Merge, head: str, target: Target) -> _Reached:
     """届き方と届け先は HEAD の設定から、マージ先と設定のバージョンはマージ先の設定（照会の応答）から組む（#4795 の「設定の取得元」）。
 
+    届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
+    （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
+    組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、届け先を変える PR では資料に変更前の届け先が、
+    質問に変更後の届け先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
+    変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。
+
     2 つのリリースの設定が違えば、マージ先の設定での操作を変更前として持つ。違ううえに HEAD がマージ先の HEAD を含まなければ、
     マージした後の設定が決まらないので `TrailError`。マージ先の設定が無い・壊れていれば `branch_strategy.StrategyError`。"""
     approval, deliveries = _reach(head_section, target)
@@ -554,6 +574,21 @@ def _reached(head_section: Mapping, merge: _Merge, head: str, target: Target) ->
     return _Reached(approval, deliveries, merge.base_ref, oid, before)
 
 
+def _eligible_outside(
+    scope: gather.Scope, run: _Run, published: gather.RemoteTags, commits_by_since: Mapping[str, dict[int, str]], representative: str
+) -> dict[int, str]:
+    """単位の外の PR を集める範囲（`gather.outside_span`）の PR の番号からコミットの SHA への対応（除く番号を外したもの）。
+
+    範囲の起点が `commits_by_since` にあれば、読んだコミットをそのまま使う。"""
+    hub, target, setting = run.hub, run.target, run.setting
+    lookup = gather.BumpLookup(setting.formats, target.remote, target.production, setting.strategy.section["merge"], published)
+    span = gather.outside_span(scope, hub, setting.kind, lookup, scope.since_by_unit[representative])
+    reached = commits_by_since.get(span.start)
+    if reached is None:
+        reached = gather.included_commits(scope.repo_git, span.start, scope.until, target.production, setting.formats)
+    return {n: sha for n, sha in reached.items() if n not in span.excluded}
+
+
 def _facts(
     root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git] = None, pull: Optional[release_config.PullState] = None
 ) -> _Read:
@@ -565,11 +600,8 @@ def _facts(
     変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
     `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
 
-    届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
-    （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
-    組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、届け先を変える PR では資料に変更前の届け先が、
-    質問に変更後の届け先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
-    変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。
+    版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
+    合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`placement.place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。
 
     `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
     渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
@@ -593,15 +625,13 @@ def _facts(
     scope = gather.Scope(repo_git, store, found, since_by_unit, until)
     planned = _bumps_of(scope, run, (change_list, decl, published), shown or until, pull)
     used = sorted({since_by_unit[p.plugin] for p in planned} or set(since_by_unit.values()))
-    numbers_by_since = {s: frozenset(gather.included(repo_git, s, until, target.production, setting.formats)) for s in used}
-    numbers = set().union(*numbers_by_since.values())
-    if setting.kind == SpanKind.PR and target.pr is not None:
-        numbers.add(target.pr)
+    included = _included(run, scope._replace(repo_git=net_git), published, planned, used)
+    numbers, placement = included.numbers, included.placement
     paths = sorted({p for s in used for p in paths_by_since[s]})
     facts = materials_decide.Facts(
         target.channel,
         tuple(planned),
-        tuple(gather.pull_facts(hub, sorted(numbers))),
+        tuple(included.fetched[n] for n in sorted(included.fetched) if n in numbers or n in placement.outside),
         tuple(change_list),
         tuple(changes_decide.instruction_changes(paths)),
         until,
@@ -610,10 +640,84 @@ def _facts(
         reached.base,
         reached.config_oid,
         reached.deliveries,
-        reached.before,
+        before=reached.before,
+        representative=included.representative,
+        outside=placement.outside,
+        unplaced=placement.unplaced,
     )
-    by_unit = {p.plugin: numbers_by_since[since_by_unit[p.plugin]] for p in planned}
-    return _Read(facts, store, by_unit)
+    return _Read(facts, store, included.by_unit, placement.placed)
+
+
+class _Included(NamedTuple):
+    """範囲の含む PR: 番号・単位ごとの番号・本文を読めた PR・代表の単位（変更点を組まなければ空）・単位への振り分け。"""
+
+    numbers: set[int]
+    by_unit: Mapping[str, frozenset[int]]
+    fetched: Mapping[int, materials_decide.PullFact]
+    representative: str
+    placement: placement_mod.Placement
+
+
+def _included(
+    run: _Run, scope: gather.Scope, published: gather.RemoteTags, planned: Sequence[version_decide.Planned], used: Sequence[str]
+) -> _Included:
+    """範囲の起点 `used` から含む PR を集め、版上げの PR を組む設定では単位の外の PR を足して単位へ振り分ける。
+
+    `scope.repo_git` はリモートに触れられる打った作業場所である（直前の終点の取得が相対パスのリモートを解決する）。"""
+    target, setting = run.target, run.setting
+    commits_by_since = {s: gather.included_commits(scope.repo_git, s, scope.until, target.production, setting.formats) for s in used}
+    numbers = {n for got in commits_by_since.values() for n in got}
+    if setting.kind == SpanKind.PR and target.pr is not None:
+        numbers.add(target.pr)
+    by_unit = {p.plugin: frozenset(commits_by_since[scope.since_by_unit[p.plugin]]) for p in planned}
+    composing = setting.versioned and setting.kind != SpanKind.PR  # 版上げの PR を組む設定だけ変更点を組む
+    representative = _select_branch_unit(planned, target.plugin).plugin if composing else ""
+    eligible = _eligible_outside(scope, run, published, commits_by_since, representative) if composing else {}
+    fetched = {f.number: f for f in gather.pull_facts(run.hub, sorted(numbers | set(eligible)))}
+    placement = placement_mod.Placement({}, (), ())
+    if composing:
+        placement = placement_mod.place_pulls(scope, by_unit, (commits_by_since, eligible), fetched, representative)
+    return _Included(numbers, by_unit, fetched, representative, placement)
+
+
+def _unit_inputs(read: _Read) -> list[notes_decide.UnitInput]:
+    """単位ごとの変更点の入力（上げる単位の順。PR は番号の順）。"""
+    by_number = {p.number: p for p in read.facts.pulls}
+    return [
+        notes_decide.UnitInput(
+            p.plugin, p.next, tuple(notes_decide.PullBody(n, by_number[n].title, by_number[n].body) for n in read.placed[p.plugin])
+        )
+        for p in read.facts.planned
+    ]
+
+
+def _with_notes(read: _Read, publisher: Publisher) -> _Read:
+    """単位ごとの変更点を組んで材料に入れる。載せる単位が無い材料（版上げの PR を組まない設定）はそのまま返す。
+
+    各ブロックは伏せ字の検査（ブロックの内側は打つ環境に依らない規則）に通した文字列で組み直し、SHA-256 も通した後の文字列から
+    求める。ブロックに秘密の環境変数の値があれば `SteadySecret`。"""
+    if not read.placed:
+        return read
+    got = compose_notes(_unit_inputs(read), publisher)
+    return read._replace(facts=read.facts._replace(notes=got.notes, unmatched=got.unmatched))
+
+
+def compose_notes(units: Sequence[notes_decide.UnitInput], publisher: Publisher) -> notes_decide.Composed:
+    """単位ごとの変更点を組み、各ブロックを伏せ字の検査に通した文字列と、その文字列の SHA-256 にする（組み直しも同じ手順）。
+
+    本文の書き込み（`edit_body(steady=inner_spans)`）は同じ規則で検査するので、書いた本文のブロックはこの値と一致する。"""
+    got = notes_decide.build(units)
+    safe, _dropped = publisher.guarded(*(n.block for n in got.notes), steady=notes_decide.inner_spans)
+    notes = tuple(n._replace(block=b, sha256=notes_decide.digest(b)) for n, b in zip(got.notes, safe, strict=True))
+    return got._replace(notes=notes)
+
+
+def check_length(material: str, units: Sequence[notes_decide.UnitInput]) -> None:
+    """承認資料 `material` を提示のコメントの形にした長さが上限を超えれば `TooLong`（書く前に確かめ、何も書かない）。"""
+    over = notes_decide.excess(material)
+    if over > 0:
+        items = [{"kind": "pull", "number": n, "chars": c} for n, c in notes_decide.pull_chars(units)]
+        raise TooLong(over, items)
 
 
 def read_config(hub: GitHub, target: Target) -> Config:
@@ -626,7 +730,7 @@ def read_config(hub: GitHub, target: Target) -> Config:
 
 
 def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: Optional[Config] = None) -> materials_decide.Facts:
-    """承認資料の材料（版上げの計画を含む。ブランチを残さない）。上げるものが無ければ `NothingToRelease`。
+    """承認資料の材料（版上げの計画と、組み立てと同じ変更点を含む。ブランチを残さない）。上げるものが無ければ `NothingToRelease`。
 
     `config` は `read_config` の照会の応答で、資料の「マージ先:」「設定のバージョン:」をここから組む（#4795）。省けば `read_config` で読む。
 
@@ -653,11 +757,11 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
             _units_errors(),
             units.scratch(repo_git, target.remote, target.production, selected, _provisional(setting.formats)) as made,
         ):
-            return _facts(made.path, run, _Span(None, made.head, None), remote_git=repo_git).facts
+            return _with_notes(_facts(made.path, run, _Span(None, made.head, None), remote_git=repo_git), Publisher(hub)).facts
     shown, until, fork = _span(repo_git, target, setting.kind)
     if repo_git.rev_parse("HEAD") != until:
         raise AssembleError(f"worktreeの HEAD が {shown} の HEAD でない（範囲の終点で打つ）")
-    return _facts(root, run, _Span(shown, until, fork)).facts
+    return _with_notes(_facts(root, run, _Span(shown, until, fork)), Publisher(hub)).facts
 
 
 def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
@@ -786,8 +890,8 @@ def _create_branch(work: _Work, branch: str) -> None:
     )
 
 
-def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, today: Callable[[], date] = date.today) -> Built:
-    """リリースブランチを組み立てて PR を作る。材料は範囲の終点を取り出してから読む。`today` は CHANGELOG の見出しの日付。
+def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Built:
+    """リリースブランチを組み立てて PR を作る。材料は範囲の終点を取り出してから読み、変更点を組んで長さを確かめてから書く。
 
     組み立ては範囲の終点から作る一時の作業場所で行い、送る前に止まっても送った後でも、その作業場所と作ったブランチを消す
     （`_workspace`）。`root` の作業場所はリモートに触れる操作と参照の解決にだけ使い、ブランチもファイルも変えない。
@@ -816,10 +920,12 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     with _workspace(repo_git, span[1]) as work:
         if pins is not None:
             span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
-        branch, version, title, facts = _build(_Run(hub, target, setting, merge), work, today, span, pins, repo_git)
+        publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
+        branch, version, title, facts = _build(_Run(hub, target, setting, merge), work, publisher, span, pins, repo_git)
     number, url = _open_pr(hub, branch, target.pr_base, title)
     facts = _published_facts(hub, target, facts, number, repo_git)
-    Publisher(hub).edit_body(number, materials_decide.render(facts))
+    # 変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）
+    publisher.edit_body(number, materials_decide.render(facts), steady=notes_decide.inner_spans)
     return Built(branch, version, number, url, facts)
 
 
@@ -845,7 +951,7 @@ def _published_facts(
 def _build(
     run: _Run,
     work: _Work,
-    today: Callable[[], date],
+    publisher: Publisher,
     span: _Span,
     pins: Optional[units.Pins],
     repo_git: git_mod.Git,
@@ -857,7 +963,8 @@ def _build(
     リモートの URL は打った場所を基準に解決されるためである（PR 4854 の r5-6）。作業場所は同じオブジェクトを共有するので、
     送るのは一時の作業場所で作ったコミットの SHA である。"""
     hub, target, setting = run.hub, run.target, run.setting
-    read = _facts(work.path, run, span, remote_git=repo_git)
+    read = _with_notes(_facts(work.path, run, span, remote_git=repo_git), publisher)
+    check_length(materials_decide.render(read.facts), _unit_inputs(read))
     facts = read.facts
     if target.is_production:
         opened = open_releases(hub, target, setting.formats)
@@ -874,9 +981,10 @@ def _build(
     # 手順と commit の hook が今のブランチ名を読めるよう、リリースブランチは手順を流す前に作る。手元に同名のブランチが残って
     # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）
     _create_branch(work, branch)
-    allowed = _write(work.path, decl_mod.load(work.path), read, setting.formats, today)
+    allowed = _write(work.path, decl_mod.load(work.path), read)
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
-    message = f"{title}\n\n{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}"
+    trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(facts.notes)}"
+    message = f"{title}\n\n{trailers}"
     head = _commit(work.git, message, allowed)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）。
     # 改名を移動先だけにまとめると、設定のファイルを別名へ移したことを見逃すので、移動元も数える（PR 4854 の r2-1）

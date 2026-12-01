@@ -786,14 +786,14 @@ def _plan_comment(run: _Run, outcome: str) -> str:
         return "skipped"
     body = report_decide.plan_comment(run.cfg.pr, run.state, outcome)
     sent = run.state_get("plan_comment", None)
-    if sent is not None and sent["digest"] == report_decide.digest(body):
+    if sent is not None and sent["digest"] == report_decide.plan_comment_digest(body):
         return "unchanged"
     try:
         url = run.ports.post(run.work, run.cfg.pr, body)
     except github.GitHubError as exc:
         print(f"⚠ リファクタリング計画のコメントを書けなかった（結果は変えない）: {exc}", file=sys.stderr)
         return "failed"
-    run.state["plan_comment"] = {"digest": report_decide.digest(body), "url": url}
+    run.state["plan_comment"] = {"digest": report_decide.plan_comment_digest(body), "url": url}
     run.save()
     return "written"
 

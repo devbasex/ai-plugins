@@ -4,6 +4,7 @@
 作る・更新する・移す・消す。工程の部品（worktree の用意・スプリント・リリース・マージ）はこの部品だけを読む。
 
 - 旧い 4 か所にキーが残れば止まり、キーの位置と移行のコマンドを理由に出す（I4。`branch_strategy_legacy`）
+- `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
 - 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 だけは JSON Schema で書けないので
   `validate` が同じ番号で確かめる
@@ -26,6 +27,7 @@ from jsonschema import Draft202012Validator
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
+from ndf.contracts import settings_renames
 from ndf.core import branch_strategy_legacy as legacy
 from ndf.core import json_pointer
 
@@ -35,6 +37,11 @@ PROJECT = f"{DECL_DIR}/project.json"
 SCHEMA = contracts.schema_path("ndf-settings/project")
 DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
+# リリースブランチの名前の書式の既定（設定 `release.branch` が無いとき。`{version}` を置き換える）。`domains/release` の名前の
+# 書式と、並列開発の耐久ワークフローが版上げの PR を見つける口（`progress/plan/release_ports.py`）が読む
+RELEASE_BRANCH_DEFAULT = "release/v{version}"
+# 名前の書式の置き換えの語（`{plugin}` は単位の名前）
+VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 # 停止理由の区分（`contracts/facts/exit-codes.json` の id）
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
 # 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定。10 系の `release_lib/land_read.py` と同じ名前）
@@ -197,7 +204,8 @@ def _read_files(read: Callable[[str], Optional[str]]) -> dict[str, dict]:
     return files
 
 
-def _check_files(files: dict[str, dict]) -> Strategy:
+def _check_files(files: dict[str, dict], root: Path) -> Strategy:
+    """読んだ設定の中身を検査して型にする。`root` は移行のコマンドの文に載せるリポジトリの根。"""
     found = legacy.find_legacy(files, legacy.load_moves())
     if found:
         raise StrategyError(legacy.legacy_reason(found, "11"))
@@ -208,6 +216,9 @@ def _check_files(files: dict[str, dict]) -> Strategy:
             f"`{PROJECT}` にセクション `{SECTION}` がありません。`{command} init --kind <種類>`"
             f"（既存のリポジトリは `{command} measure`）で作ってください"
         )
+    removed = settings_renames.legacy_detail("project", project, root)
+    if removed:  # スキーマの検証の前に見る（何を打てばよいかを理由にする）
+        raise StrategyError(removed)
     failed = validate(project[SECTION])
     if failed:
         where = "、".join(f"{f['rule']} `{f['pointer'] or '/'}`" for f in failed)
@@ -217,7 +228,7 @@ def _check_files(files: dict[str, dict]) -> Strategy:
 
 def of_project(project: Mapping[str, Any]) -> Strategy:
     """読み込み済みの `.ndf/project.json` の中身のセクションを、`load` と同じ検査で型にする（ファイルを読まない。#3908）。"""
-    return _check_files({"project": dict(project)})
+    return _check_files({"project": dict(project)}, Path("."))
 
 
 def load(root: Path) -> Strategy:
@@ -231,7 +242,7 @@ def load(root: Path) -> Strategy:
         except (OSError, UnicodeDecodeError) as exc:
             raise StrategyError(f"`{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read))
+    return _check_files(_read_files(read), Path(root))
 
 
 def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
@@ -245,7 +256,7 @@ def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
             done = g.attempt("show", f"{ref}:{DECL_DIR}/{name}")
             return done.stdout if done.returncode == 0 else None
 
-        return _check_files(_read_files(read))
+        return _check_files(_read_files(read), Path(root))
     except GitError as exc:
         raise StrategyError(f"ref `{ref}` の設定を読めない（{exc}）", UNREADABLE) from None
 
@@ -269,7 +280,7 @@ def load_at_commit(git: Git, commit: str) -> Strategy:
         except UnicodeDecodeError as exc:
             raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read))
+    return _check_files(_read_files(read), git.cwd if git.cwd is not None else Path("."))
 
 
 def get(strategy: Strategy, pointer: str) -> Any:

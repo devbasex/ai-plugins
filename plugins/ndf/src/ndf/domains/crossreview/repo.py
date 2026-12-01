@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -31,9 +32,24 @@ class RepoTarget(NamedTuple):
     source: str
 
 
+# 所有者とリポジトリの名前に使える字。状態の保存先のパスの部品になるので、`.`・`..` とパスの区切りは通さない
+_PART = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _part_ok(part: str) -> bool:
+    return part not in (".", "..") and _PART.fullmatch(part) is not None
+
+
 def _valid(slug: str) -> bool:
     owner, _, name = slug.partition("/")
-    return bool(owner) and bool(name) and "/" not in name
+    return _part_ok(owner) and _part_ok(name)
+
+
+def require_valid(slug: str, source: str) -> str:
+    """`slug` が `<所有者>/<リポジトリ>` の形で、どちらの部品も保存先の外を指さなければそのまま返す。違えば `RepoUnresolved`。"""
+    if not _valid(slug):
+        raise RepoUnresolved(f"{source} のリポジトリの形が <所有者>/<リポジトリ> でない: {slug!r}")
+    return slug
 
 
 def _from_remote(cwd: Path, make: Callable[[Path], git.Git]) -> RepoTarget:
@@ -45,9 +61,10 @@ def _from_remote(cwd: Path, make: Callable[[Path], git.Git]) -> RepoTarget:
     if not inside:
         raise RepoUnresolved(f"cwd（{cwd}）が worktree の中でない。対象のリポジトリで打つか --repo を渡す")
     try:
-        return RepoTarget(g.remote_repo(), REMOTE)
+        slug = g.remote_repo()
     except git.GitError as exc:
         raise RepoUnresolved(f"cwd（{cwd}）のリモートから GitHub のリポジトリを決められない。--repo を渡す: {exc}") from None
+    return RepoTarget(require_valid(slug, REMOTE), REMOTE)
 
 
 def resolve_target_repo(
@@ -57,7 +74,5 @@ def resolve_target_repo(
     for value, source in ((repo_arg, ARG), (state_repo, STATE)):
         if not value:
             continue
-        if not _valid(value):
-            raise RepoUnresolved(f"{source} のリポジトリの形が <所有者>/<リポジトリ> でない: {value!r}")
-        return RepoTarget(value, source)
+        return RepoTarget(require_valid(value, source), source)
     return _from_remote(cwd, make)

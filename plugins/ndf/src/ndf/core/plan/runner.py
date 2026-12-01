@@ -43,9 +43,11 @@ from ndf.core.plan.records import (
     _add_outputs,
     _keep_step_missing,
     _add_prs,
+    _keep_merge,
     _keep_step_gaps,
     read_result,
     read_assigns,
+    recorded_merge,
     recorded_models,
     recorded_outputs,
     recorded_step_missing,
@@ -327,6 +329,8 @@ def run_step(spec: dict[str, Any], step_id: str, attempt: int, nth: int = 1, ret
         write_json(step_presented_path(ctx.state_dir, step_id), {"step": step_id, "run": spec.get("run_id"), **shown})
     if out["prs"]:
         _add_prs(ctx.state_dir, out["prs"])
+    if out["merge"]:
+        _keep_merge(ctx.state_dir, spec.get("run_id"), out["merge"])
     # 判断を求めたステップは値が無くても打つ（前の回の同じステップの値を外す。#4513）
     if out["outputs"] or out["status"] == GATE:
         _add_outputs(ctx.state_dir, step_id, out["status"], out["outputs"])
@@ -848,6 +852,10 @@ def final_result(inv: Invocation, final: Optional[dict[str, Any]], status: Optio
     models = recorded_models(inv.state_dir, inv.run_id)
     if models:
         metrics["models"] = models
+    merge = recorded_merge(inv.state_dir, inv.run_id)
+    if merge is not None:
+        # 工程の進行が PR のマージの記録として読む（並列開発の触る場所を外す。#4304 の Task 7）
+        metrics["merge"] = merge
     outputs, warnings = recorded_outputs(inv.state_dir)
     missing = recorded_step_missing(inv.state_dir).get(final["last"]) if final and final["status"] == GATE else None
     if missing:

@@ -644,7 +644,8 @@ def test_issue_4363_lowered_finding_is_not_counted_as_a_return(wt: Path, tmp_pat
     fake.verdict = lambda row: _broken(row) if row["text"] == HEAVY["text"] else holding(row)
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "3")
     rounds = _state(fake.state_dir)["rounds"]
-    assert [r["verdict"] for r in rounds] == ["changes_required"] * 3
+    # 最後のラウンドの修正は責了で終わる（#4850 の決定 3）
+    assert [r["verdict"] for r in rounds] == ["changes_required"] * 2 + [fin.SIGNED_OFF]
 
 
 def test_issue_4363_run_resumes_from_the_judge_without_launching_the_reviewers_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

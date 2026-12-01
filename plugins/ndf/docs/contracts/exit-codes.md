@@ -36,17 +36,21 @@
 | `fix_limit` | 改修・収束の回数の上限 | runtime | 1（failed） | human | — | — |
 | `format_mismatch` | 計画が記録した形の番号（保存先・耐久の記録・ステートマシンの表のバージョン）が自分のものと違い、レーンを起動しなかった。計画と同じ形の NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
 | `format_newer` | 保存先・ステートマシンの表・耐久の記録の形のバージョンが自分より新しい。何も書いていない。新しい NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
+| `github` | GitHub の API の誤り（読めない・書けない。404 とレート制限を含む）で、版上げの PR の組み立てなどが何も書かずに止まった。誤りが収まってから打ち直す | communication | 1（failed） | conductor | — | — |
 | `incomplete` | 手順は終わったが欠けが残る（結果は gaps を持つ） | runtime | 6（incomplete） | conductor | — | — |
 | `infra_wait` | 基盤の待ち（Runner が付かない・GitHub の API の上限・GitHub が PR をマージできるかの計算を終えない・作業マシンのメモリが足りずテストを止めた） | communication | 75（infra_wait） | retry | cause.infra-wait | step |
 | `input_missing` | 工程の入力のキーがスプリントの文脈に無く、工程を始めなかった | configuration | 3（precondition） | conductor | — | — |
 | `interrupted` | 期限・シグナル・遅れの見張りで打ち切った | timeout | 1（failed） | conductor | — | — |
 | `invalid` | 読めない・呼び出しの誤り・結果の形の誤り | validation | 2（unreadable） | conductor | — | — |
+| `limit` | 組んだ本文が GitHub の本文の長さの上限を超え、何も書かずに止まった。outputs.excess の文字数が収まるまで、items の chars の大きい PR の本文を縮めて打ち直す | validation | 1（failed） | human | — | — |
 | `merge_method` | マージの方式がマージ先のブランチで許されていない | configuration | 1（failed） | human | — | — |
 | `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（redline・deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
 | `mvv_unresolved` | プロジェクト MVV に反する指摘か、PR が足した MVV の根拠の記述の誤りが残った。または、根拠の記述を確かめられなかった（欠けは結果の outputs.gaps にある） | runtime | 1（failed） | conductor | — | — |
 | `needs_human` | 判断の呼び出しの回答が 2 回とも形に合わなかった | runtime | 1（failed） | human | — | — |
+| `no_question` | 回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す | validation | 3（precondition） | step | — | — |
 | `not_applicable` | 正常な否定の結果（立たない・変更なし・飛ばしてよい）。ルートはプランの on_cause が書く | validation | 3（precondition） | conductor | — | — |
 | `not_ci` | マージが CI 以外の理由（保護の規則・権限）で断られた | authorization | 1（failed） | human | — | — |
+| `not_entered` | ラッパーが回答の 1 行を会話へ入力できなかったか、上限までに入力の結果が無い。返送は起動し直しで渡す | runtime | 1（failed） | step | — | — |
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |

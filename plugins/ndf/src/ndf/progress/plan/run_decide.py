@@ -1,7 +1,7 @@
 """計画を進める耐久ワークフローの判断（#3097）。DB も DBOS も読まない純粋な関数である。
 
 耐久ワークフロー（`ndf.progress.plan.run`）は、計画とレーンのステートマシンを読んだ写し（`Observe` の結果）を
-この判断へ渡し、次の手を 1 つ受ける。手は 5 つある。
+この判断へ渡し、次の手を 1 つ受ける。手は次のとおりである。
 
 - `Observe`: 計画とレーンのステートマシンを読み直す
 - `Launch`: 止まっているレーンの conductor を起動する。`cancel` があれば、止めた計画で実行中のスプリントを
@@ -15,6 +15,19 @@
 - `Report`: 起動できなかったレーンと、止まったレーン（生死の判定が `stalled`・`ended`・`idle_conductor`。`ndf.progress.lane.liveness`）を、
   計画のステートマシンのリクエスト（`request_opened`）としてオーガナイザーへ知らせる
 - `Withdraw`: 止まりを知らせたリクエストのうち、レーンが動き出した（判定が止まりでなくなった）ものを閉じる（#2585）
+- `Deliver`: 回答か結果を記録した開いたリクエストをレーンへ返送し、レーンが受け取った記録の後に閉じる（#4304）。渡してからの
+  猶予（`Policy.deliver_grace`）の間は打ち直さず、失敗が `Policy.deliver_attempts` 回に達したら `delivery_failed` で知らせる。
+  知らせが閉じたら回数を戻して返送し直す。返送の対象を持つ作業は、回答の後の起動（`Launch.resume`）の候補にならない
+- `Release`: PR のマージの記録があるスプリントの作業の触る場所を、計画の検査の I13 の比較から外す。外した後に工程を開き直した
+  作業は比較へ戻す（#4304 の I6）。動いている計画（区切りで止めた計画を含む）で、返送の後・起動の前に 1 件ずつ出す
+- `Order`: 開いている触る場所の重なりの知らせ（`touches_overlap`）に既定の順序を付ける（#4304 の決定 10）。動いている計画で、
+  触る場所の手の後・起動の前に 1 件ずつ出す。輪になって開いたまま残った知らせ（`{"left": True}`）には出し直さない（`noticed`）
+- `Assemble`: まとめたリリースの組み立てを 1 つ進める（#4304 の決定 11）。動いている計画で、写しの `release` の進みが組み立ての前
+  （対象がある）か組み立て中のときに、順序の手の後・起動の前に 1 回の観測で 1 回だけ出す。承認待ち・止まり・残ったブランチの
+  知らせの間は出さない（I10）
+- `Settle`: 回答を記録したまとめたリリースの、マージの起動・結果の記録・片付けを 1 つ進める（#4304 の決定 11）。動いている計画
+  （区切りで止めた計画を含む）で、順序の手の後・組み立ての手の前に 1 回の観測で 1 回だけ出す。回答の記録が無い間は出さない（I10）
+- `Touches`: レーンの触る場所の観測を 1 周打つ（#4295）。起動などの手が無い読み直しで、`Sleep` の代わりに出す
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -69,9 +82,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any, NamedTuple, Optional, Union
+from typing import Any, NamedTuple, Optional
 
 from ndf.core import loop
 from ndf.progress.lane import liveness
@@ -79,166 +92,63 @@ from ndf.progress.lane import liveness
 # 計画の状態（コントラクト progress.json の table_states.plan）は、レーンの行の状態と同じ語の定数を使う
 from ndf.progress.lane.types import CANCELLED, COMPLETED, PAUSED, RUNNING
 
-# 耐久ワークフローの終わりの語
-OUTCOME_COMPLETED, OUTCOME_STOPPED, OUTCOME_CANCEL_FAILED = "completed", "stopped", "cancel_failed"
-# 区切りで止めた計画の終わりは、計画の状態と同じ語にする
-OUTCOME_PAUSED = PAUSED
-# 終えた後に同じ計画で打ち直したら、次の番号の ID で新しく始める終わり（中止を試し直す・再開した計画を続ける）
-OUTCOMES_RESTARTABLE = (OUTCOME_CANCEL_FAILED, OUTCOME_PAUSED)
+# 手と知らせの種類・起動のキーは `run_acts` にあり、ここからも読める
+from ndf.progress.plan.run_acts import (
+    Act as Act,
+    Assemble as Assemble,
+    ASSEMBLE_PHASES as ASSEMBLE_PHASES,
+    SETTLE_PHASES as SETTLE_PHASES,
+    Settle as Settle,
+    Assign as Assign,
+    ASSIGN_PREFIX as ASSIGN_PREFIX,
+    _cancel_key as _cancel_key,
+    CANCEL_PREFIX as CANCEL_PREFIX,
+    Complete as Complete,
+    _continue_key as _continue_key,
+    Deliver as Deliver,
+    DELIVERY_FAILED as DELIVERY_FAILED,
+    _goal_key as _goal_key,
+    GOAL_PREFIX as GOAL_PREFIX,
+    _goal_sprint as _goal_sprint,
+    HALT_FAILED as HALT_FAILED,
+    LANE_STALLED as LANE_STALLED,
+    Launch as Launch,
+    LAUNCH_FAILED as LAUNCH_FAILED,
+    _next_key as _next_key,
+    NEXT_PREFIX as NEXT_PREFIX,
+    _next_stem as _next_stem,
+    Observe as Observe,
+    OUTCOME_CANCEL_FAILED as OUTCOME_CANCEL_FAILED,
+    OUTCOME_COMPLETED as OUTCOME_COMPLETED,
+    OUTCOME_PAUSED as OUTCOME_PAUSED,
+    OUTCOME_STOPPED as OUTCOME_STOPPED,
+    OUTCOMES_RESTARTABLE as OUTCOMES_RESTARTABLE,
+    RECOVER_PREFIX as RECOVER_PREFIX,
+    RELEASE_READY as RELEASE_READY,
+    RELIST_PENDING as RELIST_PENDING,
+    RELIST_PREFIX as RELIST_PREFIX,
+    Order as Order,
+    Release as Release,
+    Report as Report,
+    Sleep as Sleep,
+    Touches as Touches,
+    Withdraw as Withdraw,
+)
 
-
-@dataclass(frozen=True)
-class Observe:
-    """計画とレーンのステートマシンを読み直す手。`spent` は `/goal` の再起動を使い切ったスプリントの ID で、読み直しは
-    そのレーンのためにアカウントを確かめない（尽きた後も毎周 `ndf relay account show` を打たない）。`settled` は済んだ
-    再開の指示の `<子の ID>:<番号>` で、読み直しはそれらを分類しない（#4575）。"""
-
-    spent: tuple[str, ...] = ()
-    settled: tuple[str, ...] = ()
-
-
-# `/goal` を入れ直す再起動のキーの接頭辞（キーは `goal:<スプリントの ID>`）
-GOAL_PREFIX = "goal:"
-NEXT_PREFIX = "next:"
-CANCEL_PREFIX = "cancel:"
-# 再開の指示による起動し直しのうち、`/goal` の行と続きの入力で起動するもののキーの接頭辞（キーは `recover:<スプリントの ID>`。#4575）
-RECOVER_PREFIX = "recover:"
-
-
-def _next_stem(sid: str) -> str:
-    """スプリント `sid` の回答の後の next の起動のキーの、番号より前の部分（`next:<ID>:`）。"""
-    return f"{NEXT_PREFIX}{sid}:"
-
-
-def _next_key(sid: str, seq: int) -> str:
-    """スプリント `sid` へ回答（事象の番号 `seq`）の後の next を打つ起動のキー。"""
-    return f"{_next_stem(sid)}{seq}"
-
-
-def _cancel_key(sid: str) -> str:
-    """スプリント `sid` を中止する起動のキー。"""
-    return f"{CANCEL_PREFIX}{sid}"
-
-
-def _goal_key(sid: str, recovery: bool = False) -> str:
-    """スプリント `sid` へ `/goal` を入れ直す起動のキー。再開の指示による起動し直しなら `recover:<ID>`。"""
-    return f"{RECOVER_PREFIX if recovery else GOAL_PREFIX}{sid}"
-
-
-def _goal_sprint(key: str) -> Optional[str]:
-    """`/goal` を入れ直す起動のキー（`goal:<ID>`）ならそのスプリントの ID、ほかのキーなら None。"""
-    return key.removeprefix(GOAL_PREFIX) if key.startswith(GOAL_PREFIX) else None
-
-
-def _continue_key(
-    *, goal: Optional[str] = None, recovery: bool = False, cancel: Optional[str] = None, resume: Optional[str] = None, seq: int = 0
-) -> Optional[str]:
-    """続きの起動（目標の再設定・起動し直し・中止・回答の後の next）のキー。どれにも当たらなければ None。
-    `Launch.key` と `_of_work` の両方がここからキーを作る。"""
-    if goal:
-        return _goal_key(goal, recovery)
-    if cancel:
-        return _cancel_key(cancel)
-    if resume:
-        return _next_key(resume, seq)
-    return None
-
-
-@dataclass(frozen=True)
-class Launch:
-    """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
-    `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。`recovery` は再開の
-    指示による起動し直し（#4575）で、`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは指示の無い起動と同じ。"""
-
-    lane: str
-    row: str
-    cancel: Optional[str] = None
-    resume: Optional[str] = None
-    seq: int = 0
-    halt: bool = False
-    goal: Optional[str] = None
-    recovery: bool = False
-
-    @property
-    def key(self) -> str:
-        if self.halt:
-            return f"halt:{self.lane}/{self.row}"
-        continued = _continue_key(goal=self.goal, recovery=self.recovery, cancel=self.cancel, resume=self.resume, seq=self.seq)
-        return continued if continued is not None else f"{self.lane}/{self.row}"
-
-    @property
-    def continues(self) -> bool:
-        """動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）か。行を始める起動ではない。"""
-        return bool(self.sprint)
-
-    @property
-    def sprint(self) -> Optional[str]:
-        """続きの起動が対象にするスプリントの ID（行を始める起動と止める手は None）。"""
-        return self.goal or self.resume or self.cancel
-
-
-@dataclass(frozen=True)
-class Complete:
-    """計画を完了にする手。`skipped` は割り当てを断られた（課題, 失敗を記録した項目の世代）（`RunState.assign_failed` のコピー）で、
-    耐久の記録に引数として残るので、再開しても同じ値で完了を確かめる。"""
-
-    skipped: tuple[tuple[int, int], ...] = ()
-
-
-@dataclass(frozen=True)
-class Assign:
-    """空いた時間にやることの一覧の課題 `issue` を新しいレーンとして足す手（#4050 の受け入れ条件 12）。`listed_seq` は写しの一覧の世代
-    （最後の `idle_listed`・`idle_adjusted` の番号）、`item_seq` は選んだ項目の世代、`skipped` は飛ばした（課題, 失敗の世代）。"""
-
-    issue: int
-    listed_seq: int
-    item_seq: int
-    skipped: tuple[tuple[int, int], ...] = ()
-
-    @property
-    def key(self) -> str:
-        return f"{ASSIGN_PREFIX}{self.issue}:{self.item_seq}"
-
-
-ASSIGN_PREFIX = "assign:"
-
-
-# 計画のステートマシンのリクエストの中身の kind: 起動できなかったレーン・止まったレーン・終わったのにラッパーを止められないレーン
-LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = "launch_failed", "lane_stalled", "halt_failed"
-# 最後の行の終わりの後の一覧の作り直しが済んでいないことの知らせ（中身は launch_failed と同じ形で、知らせのキーは `relist:<番号>`）
-RELIST_PENDING = "relist_pending"
-RELIST_PREFIX = "relist:"
-
-
-@dataclass(frozen=True)
-class Report:
-    """レーン `lane` の知らせ `key` を、詳細 `detail` を添えてオーガナイザーへ知らせる手。`kind` はリクエストの中身の種類。"""
-
-    lane: str
-    key: str
-    detail: str
-    kind: str = LAUNCH_FAILED
-    # リクエストの中身へ足す項目（止まりの知らせの最後に動いた時刻・起動の試みの回数と最後の結果。#2585）
-    facts: tuple[tuple[str, Any], ...] = ()
-
-
-@dataclass(frozen=True)
-class Withdraw:
-    """止まりを知らせたリクエスト `request`（知らせのキー `key`）を、レーン `lane` が動き出したので閉じる手（#2585）。"""
-
-    lane: str
-    request: str
-    key: str
-
-
-@dataclass(frozen=True)
-class Sleep:
-    """`seconds` 秒待つ手。"""
-
-    seconds: float
-
-
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Sleep]
+# 写しの形と、写しへ観測を載せる関数は `run_snapshot` にあり、ここからも読める
+from ndf.progress.plan.run_snapshot import (
+    Snapshot as Snapshot,
+    snapshot as snapshot,
+    with_stalls as with_stalls,
+    with_stall_requests as with_stall_requests,
+    with_halts as with_halts,
+    with_progress as with_progress,
+    with_release as with_release,
+    with_merged as with_merged,
+    with_released as with_released,
+    with_urgent as with_urgent,
+    with_idle as with_idle,
+)
 
 
 @dataclass(frozen=True)
@@ -260,46 +170,11 @@ class Policy:
     attempts: int
     # 起動してから行が実行中になるまでを待つ秒。越えたら起動の失敗の 1 回として数える
     up: float = float("inf")
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    """`Observe` の結果の写し（判断の内側で読む形）。耐久の記録との境界では `as_dict` の辞書（`snapshot` の形）にする。
-    項目の並びは辞書のキーの並びと同じで、値は JSON にできるリストのまま持つ。"""
-
-    state: str
-    complete: bool
-    wakeable: list[Any]
-    running: list[Any]
-    reported: list[Any]
-    # 回答の後の再起動（3346-5）より前のバージョンが記録した写しには無いので、空で補って読む
-    answered: list[Any] = field(default_factory=list)
-    stalls: list[Any] = field(default_factory=list)
-    unknown: list[Any] = field(default_factory=list)
-    judged: bool = False
-    relaunch: list[Any] = field(default_factory=list)
-    stall_requests: list[Any] = field(default_factory=list)
-    halts: list[Any] = field(default_factory=list)
-    # フェーズの待ちが解けた行（#4050）。待ちを持つ前のバージョンが記録した写しには無いので、空で補って読む
-    released: list[Any] = field(default_factory=list)
-    # 空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・作り直しの待ち（`pending`・`ended`・`overdue`・`detail`）・
-    # マシンの空き（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空・0・None・None で補う
-    idle: list[Any] = field(default_factory=list)
-    listed_seq: int = 0
-    relist: Optional[dict[str, Any]] = None
-    free: Optional[int] = None
-    # 一覧から割り当てて、まだ行を始めていないレーン（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空で補う
-    assigned: list[Any] = field(default_factory=list)
-    # 再開の指示のある実行中の作業（#4575）。1 件は {lane, row, sid, seq, awaiting, answered_seq, kind}。前のバージョンの写しには無い
-    works: list[Any] = field(default_factory=list)
-
-    @classmethod
-    def of(cls, doc: dict[str, Any]) -> Snapshot:
-        """耐久の記録の辞書から写しを作る（知らないキーは読まない）。"""
-        return cls(**{f.name: doc[f.name] for f in fields(cls) if f.name in doc})
-
-    def as_dict(self) -> dict[str, Any]:
-        return {f.name: getattr(self, f.name) for f in fields(self)}
+    # 読み直しの何回に 1 回、触る場所を観測するか。0 は観測しない（#4295）
+    touches_every: int = 0
+    # 返送を打つ回数（失敗がこの回数に達したら `delivery_failed` で知らせる）と、渡してから受け取った記録を待つ秒（#4304）
+    deliver_attempts: int = 3
+    deliver_grace: float = float("inf")
 
 
 class LaunchTry(NamedTuple):
@@ -352,78 +227,23 @@ class RunState:
     errors: tuple[str, ...] = field(default=())
     handled: tuple[str, ...] = ()
     forgotten: tuple[str, ...] = ()
+    # 読み直しの回数と、最後に観測を打った読み直しの回数（#4295）
+    observed: int = 0
+    touched: int = -1
+    # 返送の（リクエスト, 失敗の回数, 渡してからの観測の回数）（#4304）
+    delivered: tuple[tuple[str, int, int], ...] = ()
+    # まとめたリリースの手（組み立て・承認の後）が続けて失敗した回数。2 つの手は同じ観測で出ないので 1 つで数える
+    assemble_fails: int = 0
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
 
+    def delivery(self, request: str) -> tuple[int, int]:
+        """返送の（失敗の回数, 渡してからの観測の回数）。数えていなければ (0, 0)。"""
+        return next(((f, w) for r, f, w in self.delivered if r == request), (0, 0))
+
     def as_result(self) -> dict[str, Any]:
         return {"outcome": self.outcome, "launched": list(self.started), "failed": list(self.failed), "errors": list(self.errors)}
-
-
-def snapshot(
-    state: str,
-    complete: bool,
-    wakeable: list[tuple[str, str]],
-    running: list[tuple[str, str, str]],
-    reported: Sequence[str] = (),
-    answered: Sequence[tuple[str, str, str, int]] = (),
-) -> dict[str, Any]:
-    """`Observe` の結果の形（耐久の記録へ書くので JSON にできる値だけにする）。`running` は（レーン, 行, スプリントの ID）、
-    `reported` は計画のステートマシンに開いている、起動できなかった知らせのリクエストの起動のキー、`answered` は回答が載った後に next が
-    打たれていない実行中の行の（レーン, 行, スプリントの ID, 回答の事象の番号）。止まったレーンは空で、`with_stalls` が、
-    開いている止まりの知らせのリクエストは `with_stall_requests` が載せる。"""
-    return Snapshot(
-        state=state,
-        complete=complete,
-        wakeable=[list(w) for w in wakeable],
-        running=[list(r) for r in running],
-        reported=list(reported),
-        answered=[list(a) for a in answered],
-    ).as_dict()
-
-
-def with_stalls(
-    snap: dict[str, Any],
-    stalls: Sequence[Sequence[Any]],
-    unknown: Sequence[str] = (),
-    judged: bool = True,
-    relaunch: Sequence[tuple[str, str, str]] = (),
-) -> dict[str, Any]:
-    """コピーへ生死の判定を載せる。`stalls` は止まったレーンの（レーン, 知らせのキー, 理由, 最後に動いた時刻, 行, バックグラウンドの作業の数）、
-    `unknown` は判定が unknown のレーン、`judged` はこの読み直しで判定したか（判定しなければリクエストを閉じない）、
-    `relaunch` は `/goal` を入れ直して再起動できる（アカウントが使える）止まったレーンの（レーン, 行, スプリントの ID）。"""
-    judged_part = {"unknown": list(unknown), "judged": judged, "relaunch": [list(r) for r in relaunch]}
-    return replace(Snapshot.of(snap), stalls=[list(t) for t in stalls], **judged_part).as_dict()
-
-
-def with_stall_requests(snap: dict[str, Any], requests: Sequence[tuple[str, str, str]]) -> dict[str, Any]:
-    """写しへ、開いている止まりの知らせのリクエストの（リクエストのキー, レーン, 知らせのキー）を載せる（#2585）。"""
-    return replace(Snapshot.of(snap), stall_requests=[list(r) for r in requests]).as_dict()
-
-
-def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[str, Any]:
-    """写しへ、最後の行が終わったのにラッパーが動いているレーンの（レーン, 最後の行）を載せる（#3173）。"""
-    return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
-
-
-def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
-    """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
-    return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
-
-
-def with_idle(
-    snap: dict[str, Any],
-    items: Sequence[tuple[int, int]],
-    listed_seq: int,
-    free: Optional[int],
-    relist: Optional[dict[str, Any]] = None,
-    assigned: Sequence[str] = (),
-) -> dict[str, Any]:
-    """写しへ、空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・マシンの空き・作り直しの待ち・一覧から割り当てて
-    まだ行を始めていないレーンを載せる（#4050 の Task 12）。"""
-    snapshot = Snapshot.of(snap)
-    got = replace(snapshot, idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist, assigned=list(assigned))
-    return got.as_dict()
 
 
 def still_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]]) -> set[int]:
@@ -671,6 +491,10 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
+    # 返送・触る場所・既定の順序・まとめたリリースの手（#4304）を、起動の前にこの順で 1 件ずつ出す
+    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_release_act(snap)]
+    if pending:
+        return loop.Next.step(pending[0], state)
     if found:
         return loop.Next.step(found[0], state)
     assign = _assignable(snap, found, state.assign_failed)
@@ -678,7 +502,27 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return loop.Next.step(assign, state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
         return _finish(state, OUTCOME_CANCEL_FAILED)
+    if _touches_due(state, snap, policy):
+        return loop.Next.step(Touches(), state)
     return loop.Next.step(Sleep(policy.poll), state)
+
+
+def _touches_due(state: RunState, snap: Snapshot, policy: Policy) -> bool:
+    """この読み直しで観測を打つか（最初の読み直しを含み `touches_every` 回に 1 回。写しの `urgent` が真なら毎回。同じ
+    読み直しでは 1 回だけ）。"""
+    every = policy.touches_every
+    if not every or snap.state not in WATCHED_STATES or state.touched == state.observed:
+        return False
+    return snap.urgent or (state.observed - 1) % every == 0
+
+
+def _after_touches(state: RunState, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """観測の後は読み直しの間隔の残りを待つ。その周で計画を完了できると分かれば、待たずに読み直す。"""
+    state = replace(state, touched=state.observed)
+    if value.get("completable"):
+        return loop.Next.step(_observe(state, policy), state)
+    elapsed = float(value["elapsed"]) if "elapsed" in value else 0.0
+    return loop.Next.step(Sleep(max(0.0, policy.poll - elapsed)), state)
 
 
 def _after_all_ended(state: RunState, snap: Snapshot, policy: Policy) -> loop.Next[Act, RunState]:
@@ -751,8 +595,82 @@ def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     if snap.state == PAUSED:
         sids = {instruction_sprint(t) for t in state.forgotten}
         instructed = [u for u in state.unreported if u.kind == LAUNCH_FAILED and any(_of_work(u.key, s) for s in sids)]
-        return [u for u in state.unreported if u.kind == LANE_STALLED or u in instructed]
+        return [u for u in state.unreported if u.kind in (LANE_STALLED, DELIVERY_FAILED) or u in instructed]
     return []
+
+
+def _deliveries(state: RunState, snap: Snapshot, policy: Policy) -> list[Deliver]:
+    """返送する・閉じるリクエストの手（#4304）。閉じる手を先に、それぞれ計画の並びの順に返す。
+
+    受け取った記録のあるリクエストと、レーンの作業が空で渡した記録のあるリクエストは閉じる。ほかは、`delivery_failed` が
+    開いておらず、失敗が上限に達しておらず、渡した記録が無いか渡してからの猶予（`Policy.deliver_grace`）を過ぎたものを返送する。"""
+    if snap.state not in WATCHED_STATES:
+        return []
+    closing: list[Deliver] = []
+    sending: list[Deliver] = []
+    for request, lane, row, delivered, resumed, failed_open in snap.deliveries:
+        if resumed or (not row and delivered):
+            closing.append(Deliver(request, lane, row, close=True))
+            continue
+        fails, waits = state.delivery(request)
+        if failed_open or fails >= policy.deliver_attempts:
+            continue
+        if delivered and waits * policy.poll < policy.deliver_grace:
+            continue
+        sending.append(Deliver(request, lane, row))
+    return closing + sending
+
+
+def _counted(state: RunState, request: str, fails: int, waits: int) -> RunState:
+    rest = tuple(d for d in state.delivered if d[0] != request)
+    return replace(state, delivered=(*rest, (request, fails, waits)))
+
+
+def _delivery_failure(state: RunState, request: str, lane: str, detail: str, policy: Policy) -> RunState:
+    """返送の失敗を 1 回数える。上限に達したら `delivery_failed` の知らせを `unreported` に置く。"""
+    fails, waits = state.delivery(request)
+    fails += 1
+    error = f"{request}: {detail}"
+    state = replace(_counted(state, request, fails, waits), errors=(*state.errors, error))
+    if fails < policy.deliver_attempts:
+        return state
+    notice = Report(lane, request, f"リクエスト {request} の回答をレーン {lane} へ返送できない: {detail}", DELIVERY_FAILED)
+    return replace(state, unreported=(*state.unreported, notice))
+
+
+def _tick_deliveries(state: RunState, policy: Policy) -> RunState:
+    """読み直しの直後に、返送の回数と猶予を数え直す。写しに無い（閉じた）リクエストの回数は捨てる。
+
+    渡した記録があって受け取った記録が無いリクエストは、渡してからの観測の回数を 1 つ進め、猶予を過ぎた観測で失敗を 1 回数える。
+    上限に達して知らせた `delivery_failed` が閉じたら（開いておらず、書く前の知らせにも無ければ）、回数を 0 に戻す。"""
+    before = state
+    state = replace(state, delivered=())
+    queued = {u.key for u in before.unreported if u.kind == DELIVERY_FAILED}
+    for request, lane, row, delivered, resumed, failed_open in _snap(before).deliveries:
+        fails, waits = before.delivery(request)
+        expired = False
+        if not failed_open and fails >= policy.deliver_attempts and request not in queued:
+            fails, waits = 0, 0
+        elif not failed_open and delivered and row and not resumed:
+            waits += 1
+            expired = (waits - 1) * policy.poll < policy.deliver_grace <= waits * policy.poll
+        state = _counted(state, request, fails, waits)
+        if expired:
+            state = _delivery_failure(state, request, lane, "渡してからの猶予の内にレーンが受け取らない", policy)
+    return state
+
+
+def _after_deliver(state: RunState, act: Deliver, value: dict[str, Any], policy: Policy) -> RunState:
+    """返送の結果を数え、写しからそのリクエストを外す（1 回の読み直しで同じ手を 2 回出さない）。渡せたら猶予を数え直し、
+    渡せなければ失敗を 1 回数える。マシンの上限で待たされた・写しが古かった返送は数えない。"""
+    snap = _snap(state)
+    state = replace(state, snapshot=replace(snap, deliveries=[d for d in snap.deliveries if d[0] != act.request]))
+    if act.close or value.get("waiting") or value.get("stale"):
+        return state
+    if value["ok"]:
+        fails, _ = state.delivery(act.request)
+        return _counted(state, act.request, fails, 0)
+    return _delivery_failure(state, act.request, act.lane, str(value["detail"]), policy)
 
 
 def _withdrawable(snap: Snapshot) -> list[Withdraw]:
@@ -927,6 +845,113 @@ def _observe(state: RunState, policy: Policy) -> Observe:
     return Observe(tuple(sid for sid in goals if not _relaunchable(state, Launch("", "", goal=sid), policy)), state.handled)
 
 
+def _after_delivered(state: RunState, act: Deliver, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """返送の手の結果を受けて次の手を返す。"""
+    after = _after_deliver(state, act, value, policy)
+    if value.get("stale"):
+        # 計画が動いていないか、リクエストが既に閉じていた（写しが古い）。読み直して従う
+        return loop.Next.step(_observe(after, policy), after)
+    return _after_observe(after, policy)
+
+
+def _touch_moves(snap: Snapshot) -> list[Release]:
+    """触る場所を外す・比較へ戻す手（写しの並びの順）。動いている計画（区切りで止めた計画を含む）だけで出す。"""
+    if snap.state not in WATCHED_STATES:
+        return []
+    return [Release(lane, row, sid, bool(restore)) for lane, row, sid, restore in snap.merged]
+
+
+def _after_release(state: RunState, act: Release, value: Optional[bool], policy: Policy) -> loop.Next[Act, RunState]:
+    """触る場所の手の結果を受けて次の手を返す。同じ観測で同じ手を 2 回出さないよう、写しから当の作業を外す。"""
+    snap = _snap(state)
+    rest = [m for m in snap.merged if (m[0], m[1]) != (act.lane, act.row)]
+    after = replace(state, snapshot=replace(snap, merged=rest))
+    # None は計画が動いていなかった（写しが古い）
+    return _reobserve_or_continue(after, value is None, policy)
+
+
+def _reobserve_or_continue(after: RunState, stale: bool, policy: Policy) -> loop.Next[Act, RunState]:
+    """写しが古ければ読み直して従い、そうでなければ今の写しで次の手を決める。"""
+    if stale:
+        return loop.Next.step(_observe(after, policy), after)
+    return _after_observe(after, policy)
+
+
+def _orders(state: RunState, snap: Snapshot) -> list[Order]:
+    """既定の順序を付ける手（写しの並びの順）。動いている計画だけで、開いたまま残すと決めた知らせには出さない。"""
+    if snap.state != RUNNING:
+        return []
+    return [Order(request) for request in snap.overlaps if request not in state.noticed]
+
+
+def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], policy: Policy) -> loop.Next[Act, RunState]:
+    """順序の手の結果を受けて次の手を返す。写しから当の知らせを外し、開いたまま残した知らせは `noticed` に入れて出し直さない。"""
+    after = replace(state, snapshot=replace(_snap(state), overlaps=[r for r in _snap(state).overlaps if r != act.request]))
+    if value is None:
+        # 計画が動いていないか、知らせが既に閉じていた（写しが古い）。読み直して従う
+        return loop.Next.step(_observe(after, policy), after)
+    if value.get("left"):
+        after = replace(after, noticed=(*after.noticed, act.request))
+    return _after_observe(after, policy)
+
+
+def _release_act(snap: Snapshot) -> list[Assemble | Settle]:
+    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。回答の記録の後（`answered`・`settling`）は、区切りで
+    止めた計画を含む動いている計画で `Settle`。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
+    承認待ち（`ready`）・止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
+    got = snap.release
+    if got is None:
+        return []
+    if got["phase"] in SETTLE_PHASES:
+        return [Settle(got["ready"])] if snap.state in WATCHED_STATES else []
+    if snap.state != RUNNING or got["phase"] not in ASSEMBLE_PHASES or not got["batch"]:
+        return []
+    return [Assemble(tuple(got["batch"]))]
+
+
+def _after_release_step(state: RunState, act: Assemble | Settle, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """まとめたリリースの手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった手は
+    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切るか知らせる手（`failure` 付き。
+    `release_assemble.give_up`・`give_up_settle`）を出す。写しが古ければ読み直す。"""
+    after = replace(state, snapshot=replace(_snap(state), release=None))
+    if value.get("stale"):
+        return loop.Next.step(_observe(after, policy), after)
+    if value.get("ok"):
+        return _after_observe(replace(after, assemble_fails=0), policy)
+    fails = after.assemble_fails + 1
+    label = "assemble" if isinstance(act, Assemble) else "release"
+    error = f"{label}: {value.get('detail')}"
+    # 打ち切らずに打ち直し続ける失敗があるので、直前と同じ文は積まない
+    errors = after.errors if after.errors[-1:] == (error,) else (*after.errors, error)
+    after = replace(after, assemble_fails=fails, errors=errors)
+    if fails >= policy.attempts:
+        return loop.Next.step(replace(act, failure=value), after)
+    return _after_observe(after, policy)
+
+
+def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
+    """知らせの手の結果を受けて次の手を返す。"""
+    rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != act.key))
+    if value is None:
+        # 計画が終わっていてリクエストを書けなかった（写しが古い）。読み直して計画の状態に従う
+        return loop.Next.step(_observe(rest, policy), rest)
+    return _after_observe(replace(rest, reported=(*rest.reported, act.key)), policy)
+
+
+# 結果を受けて次の手を返す関数（手の型 → 関数）
+_AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunState]]] = {
+    Deliver: _after_delivered,
+    Release: _after_release,
+    Order: _after_order,
+    Assemble: _after_release_step,
+    Settle: _after_release_step,
+    Report: _after_report,
+    Withdraw: _after_withdraw,
+    Assign: _after_assign,
+    Touches: lambda state, _act, value, policy: _after_touches(state, value, policy),
+}
+
+
 def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[Act, RunState]:
     """前の手の結果を受けて次の手を返す。"""
     if done is None or isinstance(done.act, Sleep):
@@ -934,20 +959,13 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        fresh = _expire_launched(_settle(replace(_reopen_closed(state, snap), snapshot=snap, tried=())), policy)
-        return _after_observe(_notice_stalls(fresh, policy, continued), policy)
+        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1)
+        fresh = _expire_launched(_settle(reread), policy)
+        return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)
-    if isinstance(done.act, Report):
-        rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != done.act.key))
-        if done.value is None:
-            # 計画が終わっていてリクエストを書けなかった（写しが古い）。読み直して計画の状態に従う
-            return loop.Next.step(_observe(rest, policy), rest)
-        return _after_observe(replace(rest, reported=(*rest.reported, done.act.key)), policy)
-    if isinstance(done.act, Withdraw):
-        return _after_withdraw(state, done.act, done.value, policy)
-    if isinstance(done.act, Assign):
-        return _after_assign(state, done.act, done.value, policy)
+    if type(done.act) in _AFTER:
+        return _AFTER[type(done.act)](state, done.act, done.value, policy)
     if isinstance(done.act, Complete):
         # 完了を書けなかった（排他の中の読み直しで、一覧か作り直しの待ちが残った）ら、次の観測までの間を置く
         return _finish(state, OUTCOME_COMPLETED) if done.value else loop.Next.step(Sleep(policy.poll), state)

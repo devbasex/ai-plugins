@@ -12,7 +12,7 @@ import pytest
 
 from ndf.adapters import agents
 from ndf.contracts import result
-from ndf.domains.crossreview import cli, drive, seats
+from ndf.domains.crossreview import cli, cli_args, drive, seats
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import BRANCH, run_cli
@@ -407,7 +407,7 @@ def test_issue_3955_claude_only_scope_and_training_check(wt: Path, tmp_path: Pat
     code, got = run_cli(capsys, *argv)
     assert (code, got["status"]) == (0, "ok")
     run_argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", str(wt)]
-    assert cli._run_config(cli._parser().parse_args(run_argv)).reviewers == ("claude", "claude-2")
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(run_argv)).reviewers == ("claude", "claude-2")
     code, got = run_cli(capsys, *argv, "--reviewer", "claude")
     assert got["cause"]["kind"] == "invalid"
     asked: list[str] = []
@@ -532,7 +532,7 @@ def test_i004_launch_reviewers_kind_and_cause_per_branch(tmp_path: Path, suffix:
     }
     run = _LaunchRun(tmp_path)
     prompts = dict.fromkeys(outcomes, "見て")
-    raised, unread = seats.launch_reviewers(run, 1, prompts, [diff, other], _seat_launcher(outcomes), suffix)
+    raised, unread, _ = seats.launch_reviewers(run, 1, prompts, [diff, other], _seat_launcher(outcomes), suffix)
     again = "（起動し直した）" if suffix else ""
     want = {
         "codex": ("sandbox", sandbox_line),
@@ -572,8 +572,31 @@ def test_i004_launch_reviewers_kind_and_cause_per_branch(tmp_path: Path, suffix:
     stalled = str(agents.AgentState.STALLED)
     outcomes = {"claude": (done, "", json.dumps(body), ""), "codex": (stalled, "止まった", "", "")}
     run = _LaunchRun(tmp_path)
-    raised, unread = seats.launch_reviewers(run, 2, dict.fromkeys(outcomes, "見て"), [first, second], _seat_launcher(outcomes), suffix)
+    raised, unread, _ = seats.launch_reviewers(run, 2, dict.fromkeys(outcomes, "見て"), [first, second], _seat_launcher(outcomes), suffix)
     assert raised == []
     assert [n[2] for n in run.notes] == [f"回答無し{again}（{seats.DENIED_READ}: {first} / {second}）", f"回答無し{again}（stalled）"]
     assert unread["claude"].cause == f"{seats.DENIED_READ}: a.diff / b.diff"
     assert unread["codex"].cause == "stalled: 止まった"
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ({"findings": [], "resolved": [{"id": "r1-1"}, {"id": "r2-3"}]}, {"r1-1", "r2-3"}),
+        ({"findings": [], "resolved": []}, set()),
+        ({"findings": []}, set()),
+        ({"findings": [], "resolved": "r1-1"}, set()),
+        ({"findings": [], "resolved": ["r1-1", {"name": "r1-2"}, {"id": 3}]}, set()),
+    ],
+    ids=["読む", "空の並び", "無い", "並びでない", "要素の形が違う"],
+)
+def test_issue_4850_19_launch_reviewers_returns_what_each_seat_listed_as_resolved(tmp_path: Path, body: dict, want: set) -> None:
+    done = str(agents.AgentState.DONE)
+    outcomes = {
+        "codex": (done, "", json.dumps(body), ""),
+        "claude": (done, "", json.dumps({"result": json.dumps(body)}), ""),
+        "kiro": (str(agents.AgentState.FAILED), "落ちた", "", ""),
+    }
+    _, unread, resolved = seats.launch_reviewers(_LaunchRun(tmp_path), 1, dict.fromkeys(outcomes, "見て"), [], _seat_launcher(outcomes))
+    assert list(unread) == ["kiro"]
+    assert resolved == {"codex": frozenset(want), "claude": frozenset(want)}

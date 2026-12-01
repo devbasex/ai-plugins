@@ -1325,6 +1325,27 @@
       "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
     {
+      "term": "見守りプロセス",
+      "context": "ndf-parallel",
+      "meaning": "計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
+      "code": "keep",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "回答の返送",
+      "context": "ndf-parallel",
+      "meaning": "オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "code": "deliver",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "リリースの提示のリクエスト",
+      "context": "ndf-parallel",
+      "meaning": "耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready）",
+      "code": "release_ready",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
       "term": "バンドル",
       "context": "ndf-parallel",
       "meaning": "1 本の設計 Pull Request で決める課題の集合",
@@ -1392,7 +1413,7 @@
     {
       "term": "リリース済みバージョン",
       "context": "ndf-instructions",
-      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（変更履歴の文書・タグ）は設定が決める",
+      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（タグの形）は設定が決める",
       "source": "docs/specifications/ndf-instruction-files-check.md",
       "deprecated": [
         "出た版"
@@ -2607,7 +2628,8 @@
       "meaning": "1 回のリリースとして出す課題と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
       "code": "sprint",
       "deprecated": [
-        "ミッション"
+        "ミッション",
+        "ライン"
       ],
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
@@ -3112,7 +3134,7 @@
     {
       "term": "重なりの組",
       "context": "ndf-supervise",
-      "meaning": "同じステージの 2 本のプランで、触るファイルに等しいファイルの設定を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
+      "meaning": "同じステージの 2 本のプランで、触るファイルに重なる値（同じファイルで、名前が無いか交わる）を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
       "code": "overlap_pair",
       "source": "docs/specifications/ndf-supervise-queue-overlap-by-file.md"
     },
@@ -3306,8 +3328,7 @@
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
       "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "hook の締め切り",
@@ -3618,36 +3639,30 @@
       "context": "ndf-release",
       "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない",
       "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "更新情報の節"
-      ]
-    },
-    {
-      "term": "バージョンのセクション",
-      "context": "ndf-release",
-      "meaning": "CHANGELOG.md の `## [<plugin> <基底のバージョン>]` の見出しから次の `## ` までのセクション。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT",
-      "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "deprecated": [
-        "版の節"
       ]
     },
     {
       "term": "変更点",
       "context": "ndf-release",
       "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
-      "pending_source": "issues/issue-4882-design.md"
+      "deprecated": [
+        "バージョンのセクション",
+        "版の節"
+      ],
+      "source": "docs/specifications/ndf-release-notes-github-release.md"
     },
     {
       "term": "範囲の終点",
       "context": "ndf-release",
-      "meaning": "バージョンのセクションと承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
+      "meaning": "変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
       "source": ""
     },
     {
       "term": "リリースタグ",
       "context": "ndf-release",
-      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンのセクションは工程から書き換えない",
+      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンの GitHub Release は工程から書き換えない",
       "source": ""
     },
     {
@@ -3874,7 +3889,7 @@
     {
       "term": "設計との突き合わせ",
       "context": "ndf-workflow",
-      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様と変更履歴・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
+      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
       "source": "docs/specifications/quality-gates-design-match.md"
     },
     {
@@ -4027,8 +4042,7 @@
       "term": "置き換える箇条",
       "context": "ndf-release",
       "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く",
-      "source": "plugins/ndf/skills/release/references/release-steps.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "plugins/ndf/skills/release/references/release-steps.md"
     },
     {
       "term": "状態の保存先",
@@ -4081,40 +4095,35 @@
     {
       "term": "責了",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストの失敗も中断も無ければ終える（手元で実行しなかったテストは CI で確かめる）。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "signed_off"
     },
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
     {
       "term": "関連するテスト",
       "context": "ndf-cross-review",
       "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
       "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
     },
     {
@@ -5054,10 +5063,32 @@
       "term": "レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-      "deprecated": [
-        "ライン"
-      ]
+      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
+    },
+    {
+      "term": "同時実行数の 1 つ分",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "数え方の状態",
+      "context": "ndf-parallel",
+      "meaning": "実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・一時停止の処理中（vacating）・一時停止中（vacated）・再開の処理中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは一時停止中だけ",
+      "code": "seat",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "待機中のレーンの一時停止",
+      "context": "ndf-parallel",
+      "meaning": "実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "一時停止中のレーンの再開",
+      "context": "ndf-parallel",
+      "meaning": "一時停止中のスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）再開すること。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "オーガナイザー",
@@ -5665,7 +5696,6 @@
       "context": "ndf-release",
       "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "配布物の変化なし"
       ]
@@ -6137,20 +6167,6 @@
       "source": "docs/specifications/cross-refactoring-implementation-budget.md"
     },
     {
-      "term": "古い起点",
-      "context": "ndf-cross-refactoring",
-      "meaning": "中断した cross-refactoring を続けるとき、Pull Request の今の head が、作業場所の work の HEAD と同じでもその祖先でもないこと。続けずに退避して今の head から始め直す",
-      "source": "",
-      "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避した作業場所",
-      "context": "ndf-cross-refactoring",
-      "meaning": "古い起点のために、消さずに rf<PR>.retired-<時刻> へ移した cross-refactoring の作業場所（work・read/<ランタイム>・logs）と状態ファイル。同じ Pull Request の作業場所の片付けが、作業の残りで外すかを決める",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
-    },
-    {
       "term": "作業場所",
       "context": "ndf-cross-refactoring",
       "meaning": "ndf-next の cross-refactoring が Pull Request ごとに作る保存先 <保存先>/rf<PR>。書き込み用の work・担当ごとの読み取り用 read/<ランタイム>・logs・状態ファイルを持つ",
@@ -6163,13 +6179,6 @@
       "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを打ち直すと記録のある手順を流し直さずに続ける",
       "source": "",
       "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避の途中のマーカー",
-      "context": "ndf-cross-refactoring",
-      "meaning": "作業場所の退避を始める前に退避した先へ置き、移し終えたら消すファイル。残っていれば、次の打ち直しは検証をせずに退避を続ける",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
     },
     {
       "term": "文書のファイル",
@@ -7282,6 +7291,16 @@
       "context": "ndf-rebuild",
       "meaning": "旧いプラグインの機能 1 つを 1 行に持ち、ルートの子・作らない理由・試走の結果を持つ表。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/features.json` で、ndf-next のリリース対象に置かない",
       "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
+    },
+    {
+      "term": "実地の結果",
+      "context": "ndf-rebuild",
+      "meaning": "NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・未実行（実行して確かめていない）のどれだったか。CI のテストと入れ替えの前の試走の結果は含まない"
+    },
+    {
+      "term": "実地の記録",
+      "context": "ndf-rebuild",
+      "meaning": "実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/`"
     },
     {
       "term": "子の表",
@@ -8413,8 +8432,7 @@
       "term": "名前の書式",
       "context": "ndf-release",
       "meaning": "リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
-      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
       "term": "リリース対象外のファイル",
@@ -8570,21 +8588,21 @@
       "context": "ndf-design",
       "meaning": "設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる",
       "code": "touch_symbol",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-touch-symbols-and-unit-conflict.md"
     },
     {
       "term": "変えたファイル",
       "context": "ndf-parallel",
       "meaning": "単位の PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない",
       "code": "changed_files",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "重なりの知らせ",
       "context": "ndf-parallel",
       "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む",
       "code": "touches_overlap",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "リリース後レビュー",
@@ -8769,20 +8787,60 @@
       "context": "ndf-parallel",
       "meaning": "並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
       "code": "keep",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
       "term": "リリースの提示のリクエスト",
       "context": "ndf-parallel",
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "実行の終わり方",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "ending"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が、実行の前からのものか開始の後のマージで入ったものだけのとき、改善項目を残して終える",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "実行の見送り",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。自分の失敗が直しの上限でも残るとき、この実行の変更を打ち消し、理由を残して終える。保護するファイルを変えた場合と、開始時の先頭のテストのチェックが失敗している場合（push も直しもしない）も同じ終わり方にする。1 件の提案を採らない「見送った提案」とは別",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "withdrawn"
+    },
+    {
+      "term": "開始時の先頭",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗は、ここと開始の後にマージした側のコミットで比べる",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "start_head"
+    },
+    {
+      "term": "効き目の基準",
+      "context": "ndf-cross-refactoring",
+      "meaning": "改善項目を採る前に当てる条件。複雑度・行数・重複のどれを減らすかの申告と、対象の関数の測定値で決める",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "effect_floor"
     }
   ]
 }

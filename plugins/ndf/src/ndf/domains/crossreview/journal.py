@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.core.converge import oscillation
@@ -62,6 +62,8 @@ FIXER_REASON = "fixer_reason"
 CITATION_KEY = "citation_key"
 # 指摘を挙げた相手役の席の並び（#2944 の効果指標。`by` は最初に挙げた席だけを持つ）
 RAISERS = "raisers"
+# 相手役の確かめ直しで直したにした指摘の理由（#4850 の決定 9）
+RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 
 
 def new_occurrence() -> str:
@@ -283,6 +285,16 @@ def experiment_values(
     return count, {s: sum(s in by for by in adopted) / len(adopted) if valued else None for s in seats}
 
 
+def _merged_parking(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]:
+    """出し直しの位置の帰属 `found` から、指摘を直さずに残す理由を返す（残さなければ None。#4850 の決定 8）。"""
+    if leftover_decide.FROM_PR in found:
+        return None
+    if leftover_decide.FROM_UNKNOWN not in found:
+        return leftover_decide.PARKED_BASE
+    protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
+    return None if row.get(fin.REDLINE) or protected else leftover_decide.PARKED_UNKNOWN
+
+
 class FindingJournal:
     """指摘のジャーナル（id から行の辞書。状態ファイルの findings に並べる形のまま持つ）と、その規則。
 
@@ -447,10 +459,31 @@ class FindingJournal:
         self.revived.append(str(known["id"]))
         # 位置は再発したラウンドの差分のものにする（行が動いた後の新しいスレッドを古い行に付けない。PR 3944 の r7-3）
         # セクションも今回の値で置き換え、省かれていれば消す（古いセクションから場所を復元しない。PR 3944 の r8-5）
-        for stale in ("path", "line", PLACED_ROUND, leftover_decide.OFF_DIFF, SKIPPED_MVV, REVIEW_DEFER, CHECK, PARKED):
+        for stale in (
+            "path",
+            "line",
+            PLACED_ROUND,
+            leftover_decide.OFF_DIFF,
+            SKIPPED_MVV,
+            REVIEW_DEFER,
+            CHECK,
+            PARKED,
+            leftover_decide.PARKED_MERGED,
+            fin.ORIGIN,
+        ):
             known.pop(stale, None)
         known |= {k: v for k, v in new.items() if k in ("path", "line")}
         known["section"] = section
+
+    @property
+    def arrived(self) -> frozenset[str]:
+        """最後の `enter` で新しく出たか戻った指摘の id。"""
+        return self._arrived
+
+    def mark_origins(self, origins: Mapping[str, str]) -> None:
+        """新しい指摘の行に出所（`finish_decide.ORIGIN_KINDS`）を書く（#4850 の決定 10）。"""
+        for fid, kind in origins.items():
+            self.rows[fid][fin.ORIGIN] = kind
 
     def apply_checks(self, asked: Sequence[str], verdicts: Mapping[str, verify_decide.Verdict]) -> Checked:
         """判定役へ渡した指摘 `asked` に回答 `verdicts` を当てる。有効な回答は行の `check` に残し、下げてよい指摘
@@ -496,12 +529,7 @@ class FindingJournal:
                 continue
             passed = self.passed(fid, touched, unconfirmed=fid in unconfirmed)
             if not passed:
-                row[PARKED] = True
-                row[leftover_decide.PARKED_ON_LINE] = any("line" in _place(r) for r in self._reports[fid])
-                url = filed.get(leftover_decide.normalized(row["text"]))
-                if url and not row.get(leftover_decide.Filed.URL):
-                    # Issue が消されていることがあるので、起票の公開で確かめてから `issue` にする
-                    row[leftover_decide.Filed.PRIOR] = url
+                self._park(fid, row, filed)
                 parked.add(row["key"])
             else:
                 row.pop(PARKED, None)
@@ -509,6 +537,16 @@ class FindingJournal:
         for fid in self.raised_ids:
             self._check_post_line(self.rows[fid], touched)
         return frozenset(parked)
+
+    def _park(self, fid: str, row: dict[str, Any], filed: Mapping[str, str]) -> None:
+        """指摘 `fid` の行を直さずに残す形にする。`filed` は正規化した本文から起票済みの Issue の URL を引く表。"""
+        row[PARKED] = True
+        row.pop(leftover_decide.PARKED_MERGED, None)
+        row[leftover_decide.PARKED_ON_LINE] = any("line" in _place(r) for r in self._reports[fid])
+        url = filed.get(leftover_decide.normalized(row["text"]))
+        if url and not row.get(leftover_decide.Filed.URL):
+            # Issue が消されていることがあるので、起票の公開で確かめてから `issue` にする
+            row[leftover_decide.Filed.PRIOR] = url
 
     def passed(self, fid: str, touched: leftover_decide.Touched, *, unconfirmed: bool = False) -> list[dict[str, Any]]:
         """直前の `enter` で出た指摘 `fid` の出し直しの位置のうち、修正へ進むもの（空なら直さずに残す）。"""
@@ -519,6 +557,29 @@ class FindingJournal:
             for p in map(_place, self._reports[fid])
             if leftover_decide.proceeds(base | p, touched, returned=returned, unconfirmed=unconfirmed)
         ]
+
+    def park_merged(self, fids: Sequence[str], where: Callable[[Mapping[str, Any]], str]) -> list[str]:
+        """直前の `enter` で出た指摘 `fids` のうち、出し直しのどの位置も PR の変更を指さない未解決の指摘に `parked` を付け、
+        その id を返す（#4850 の決定 8）。`where` は指摘の位置の帰属（`leftover_decide` の FROM_*）。帰属を判定できない指摘のうち
+        人の承認が要るもの（`redline`）と保護の種類を持つもの（`criteria_decide.protect_kinds`）は残さない（残すと次の工程への
+        進行を止められない）。"""
+        parked: list[str] = []
+        for fid in fids:
+            row = self.rows[fid]
+            if row.get("outcome") != fin.UNRESOLVED:
+                continue
+            # 行がマージ先の変更を差し引いた差分に載らない記録（`OFF_DIFF`）があっても、帰属は指した行で確かめる
+            base = {k: v for k, v in row.items() if k not in ("path", "line", leftover_decide.OFF_DIFF)}
+            found = {where(base | _place(r)) for r in self._reports[fid]}
+            reason = _merged_parking(row, found)
+            if reason is None:
+                if leftover_decide.FROM_PR in found:
+                    row.pop(leftover_decide.PARKED_MERGED, None)
+                continue
+            row[PARKED] = True
+            row[leftover_decide.PARKED_MERGED] = reason
+            parked.append(fid)
+        return parked
 
     def unpark(self, touched: leftover_decide.Touched) -> None:
         """線引きをしないラウンドで、直前の `enter` で出し直された指摘の `parked` を外し、位置を出し直しのものにする
@@ -683,6 +744,27 @@ class FindingJournal:
     def handable(self) -> list[dict[str, Any]]:
         """修正担当へ渡す未解決の指摘（直さずに残す指摘は渡さない）。"""
         return [f for f in self.rows.values() if f.get("outcome") == fin.UNRESOLVED and _blocking(f) and not f.get(PARKED)]
+
+    def recheck_rows(self) -> list[dict[str, Any]]:
+        """相手役に確かめ直させる指摘。修正担当へ渡す指摘のうち、NDF が機械の確かめで作ったものを除く（必ず人の承認が要る操作に
+        当たる指摘と直さずに残す指摘は `handable` が除く。#4850 の不変条件 I7）。"""
+        return [f for f in self.handable() if not _made_by_ndf(f)]
+
+    def apply_resolved(
+        self, resolved: Mapping[str, frozenset[str]], seats: Sequence[str], head_ok: bool, raised_keys: frozenset[str]
+    ) -> list[str]:
+        """確かめ直しの対象のうち、必要な全席 `seats` が `resolved` に挙げた指摘を直したにし、その id を返す（#4850 の決定 9）。
+        `head_ok` は回答が今の HEAD を対象にしたか。同じラウンドで出し直された指摘（キーが `raised_keys` にある）は残す。"""
+        if not head_ok or not seats:
+            return []
+        # 回答の無い席があれば、どの指摘も全席が挙げたことにならない
+        if any(s not in resolved for s in seats):
+            return []
+        listed = frozenset.intersection(*(resolved[s] for s in seats))
+        closed = [f for f in self.recheck_rows() if f["id"] in listed and f.get("key") not in raised_keys]
+        for row in closed:
+            row |= {"outcome": fin.FIXED, "reason": RECHECKED, REVIEW_FIXED_AT: jsonl.now_exact()}
+        return [str(f["id"]) for f in closed]
 
     def pending(self, handed: Sequence[fin.Handed]) -> tuple[list[dict[str, Any]], list[fin.Handed]]:
         """修正担当へ渡す未解決の指摘と、まだ決めていない足すべき内容。"""

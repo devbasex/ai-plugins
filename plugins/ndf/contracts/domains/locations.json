@@ -29,6 +29,7 @@
     {"id": "cross-work", "root": "main", "path": ".ndf/var/work", "tracked": false, "env": "NDF_WORKTREE_BASE", "class": "machine", "ignored_by": "ndf-var"},
     {"id": "cross-refactoring", "root": "repo", "path": ".cross_refactoring", "tracked": false, "class": "scratch"},
     {"id": "testenv-evidence", "root": "repo", "path": ".ndf-evidence", "tracked": false, "class": "scratch"},
+    {"id": "cross-review-state", "root": "main", "path": ".ndf/cross-review", "tracked": false, "class": "machine"},
     {"id": "worktrees", "root": "main", "path": ".worktrees", "tracked": false, "class": "shared"},
     {"id": "experimental", "root": "repo", "path": "experimental/ndf", "tracked": true},
     {"id": "issues", "root": "repo", "path": "issues", "tracked": true},

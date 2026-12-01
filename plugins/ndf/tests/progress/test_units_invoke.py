@@ -690,13 +690,43 @@ def test_the_unit_instruction_holds_the_approved_task_bodies_in_dependency_order
     monkeypatch.setattr(units_files, "task_texts", lambda *a: pytest.fail("本文を読み直した"))
     ctx = units_invoke._unit_context(_run(sprint, run="r1"), work, sprint, found)
 
-    run = units_invoke.unit_run(ctx, found.units[0], sprint, tmp_path / "round", None)
+    run = units_invoke.unit_run(ctx._replace(run=replace(ctx.run, generation=1)), found.units[0], sprint, tmp_path / "round", None)
 
+    # 単位のレビューも状態の保存先を渡さず、工程の世代は単位の呼び出しへ引き継ぐ（#4850 の決定 4・11）
+    assert run.generation == 1 and "--state-dir" not in run.overrides["review"]
     text = Path(run.env_extra[units_invoke.UNIT_FILE_ENV]).read_text(encoding="utf-8")
     assert "Task 3（課題 #3）、Task 1（課題 #3）" in text
     assert text.index("下ごしらえの本文") < text.index("読み手の本文")
     assert "承認していない本文" not in text and "書き手の本文" not in text
     assert run.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1", "--run", "r1", "--mode", "legacy-refactor"]
+
+
+def test_the_unit_plan_touches_are_the_files_of_the_unit(sprint, tmp_path, monkeypatch):
+    doc = _unit_doc()
+    for task in doc["tasks"]:
+        task["files"] = [f"src/m.py::f{task['id']}", "docs/a.md"]
+    _commit_files(sprint, doc)
+    work = tmp_path / "w"
+    found = units_invoke.prepare(_run(sprint), work, sprint)
+    monkeypatch.setattr(issue_values, "issue_values", lambda *a, **k: {})
+    # units.json から読み直しても同じ値を持つ
+    assert units_invoke._held_lineup(_units_file(work)) == found._replace(bodies=None)
+    ctx = units_invoke._unit_context(_run(sprint, run="r1"), work, sprint, found)
+
+    reader, omitted = found.units[0], found.units[1]
+    got = units_invoke.unit_run(ctx, reader, sprint, tmp_path / "round", None)
+    none = units_invoke.unit_run(ctx, omitted, sprint, tmp_path / "round2", None)
+
+    assert got.overrides["touches"] == ["docs/a.md", "src/m.py::fT1", "src/m.py::fT3"]
+    assert none.overrides["touches"] == []
+
+
+def test_a_lineup_written_by_an_older_version_has_no_touches():
+    unit = {"name": "A", "issue": 3, "plan": "p", "tasks": [1], "criteria": [], "supplemented": False}
+
+    got = units_invoke._held_lineup({"route": "units", "units": [unit], "unit_ci": {}})
+
+    assert got is not None and got.units[0].touches == ()
 
 
 def test_the_task_bodies_are_cut_at_the_next_task():

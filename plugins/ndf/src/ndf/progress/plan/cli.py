@@ -19,13 +19,19 @@ ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファ�
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
 ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
-ndf lanes request close <計画> <リクエスト> --reason <理由>
+ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major]
+                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
 ndf lanes release <計画> <リクエスト>... --result released|rejected --reason <理由> [--version <バージョン>] [--release <PR>]
                                                  まとめたリリースの回答を記録し、まとめたリクエストを閉じる。released なら、打った
                                                  作業ディレクトリ（リリースしたリポジトリ）の設定から届け先と保存先の種類も記録する
+ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human|organizer
+                                                 開いたリクエストへの回答を 1 回で記録する。承認ゲートの質問では、利用者に示した
+                                                 routes の値（--gate・--head など）を続けて渡す。レーンの環境からは打てない
 ndf lanes answered <スプリントのステートマシンの ID> --answer <回答>
+ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>
+                                                 レーンの conductor が、区分の無い質問を推奨で自分で決めた記録を書く（オーガナイザーへのリクエストは作らない）
 ndf lanes idle refresh <計画> [--milestone <番号>]...   空いた時間にやることの一覧を作り直す（計画に変化が無ければ前の一覧を使う）
 ndf lanes idle set <計画> (--pin|--exclude|--clear) <課題> --reason <理由>   一覧の課題を先頭へ出す・外す・調整を消す
 ndf lanes idle show <計画>                       今の一覧とマシン全体の空きを出す（GitHub を読まない）
@@ -39,6 +45,7 @@ ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの cond
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import functools
 import json
 import logging
@@ -52,25 +59,35 @@ from typing import Any
 import sqlalchemy as sa
 
 from ndf import contracts, identity
+from ndf.cli import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
-from ndf.core import durable, places
+from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
+    BY_HUMAN,
+    BY_ORGANIZER,
     LANE_SCHEMA,
+    RELEASE_LEVELS,
     RELEASE_RESULTS,
     RELEASED,
+    RETURNED,
     SPRINT_PLAN,
     TOOL,
     PlanInputError,
     PlanInputs,
     ReleaseAnswer,
+    RequestAnswer,
     add_lane,
+    answer_request,
+    answerable_request,
+    answered_row,
     ask_request,
     change_lane,
     close_request,
     create_plan,
+    gate_question,
     move_row,
     pause_plan,
     plan_doc_of,
@@ -78,6 +95,7 @@ from ndf.progress.plan import (
     read_doc,
     read_inputs,
     read_plan_file,
+    record_decided,
     record_release,
     released_where,
     resume_plan,
@@ -87,7 +105,8 @@ from ndf.progress.plan import (
     stop_plan,
 )
 from ndf.progress.command import FactUnknown
-from ndf.progress.plan import idle, run, wait
+from ndf.progress.lane import launch
+from ndf.progress.plan import external, idle, keep, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -169,13 +188,16 @@ def _init(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
-    閉じてから読む（耐久ワークフローの `observe` と同じ順）。"""
+    閉じてから読む（耐久ワークフローの `observe` と同じ順）。
+
+    `metrics.formats` は自分の形の番号。見守りプロセスが、導入済みのバージョンのこの値を読む（#4304 の決定 13）。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
+    out["metrics"]["formats"] = lane.current_formats()
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out
@@ -224,8 +246,9 @@ def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> 
 
 
 def _cmd_request_close(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason)
-    return _ok(f"計画 {a.plan} のリクエスト {a.request} を閉じた", request=a.request)
+    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level)
+    level = "" if a.level is None else f"（組み直す桁 {a.level}）"
+    return _ok(f"計画 {a.plan} のリクエスト {a.request} を閉じた{level}", request=a.request)
 
 
 def _cmd_question(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
@@ -272,11 +295,138 @@ def _cmd_release(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[
     )
 
 
+def _refuse_from_lane(_a: argparse.Namespace, _cwd: Path) -> None:
+    """レーンの会話からの回答を断る。レーンの AI が、自分の送ったリクエストに回答できないようにする（I11）。"""
+    if actors.relay_plan(os.environ) or external.organizer_dir(os.environ) is not None:
+        raise model.Refused("レーンからは回答できない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）。回答はオーガナイザーが打つ")
+
+
+def _cmd_request_answer(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """回答の記録。承認ゲートの回答か承認の証跡を書けた後に、計画とレーンの作業へ記録する。
+
+    途中で落ちても同じ引数で打ち直せる（承認ゲートの回答は冪等のキーがリクエストのキーで、証跡は同じ行を重ねない）。
+    記録済みの同じ回答は、承認ゲートの回答も証跡も打たずに成功で返す。
+
+    回答の有無を読むところから記録するまでを、リクエストごとの排他（`store.run_lock`）で囲む。並行する違う回答が
+    どちらも証跡を書くと、計画の記録と PR の最新の証跡が食い違うため。排他を取れない呼び出しは何も書かずに断る。
+    """
+    answer = RequestAnswer(a.result, a.reason, a.by)
+    with store.open_store(where.url, where.root) as st:
+        with store.transaction(st) as conn:
+            pid = _pid(conn, where.repo, a.plan)
+        with store.run_lock(st, f"{pid}/request/{a.request}"):
+            got = _record_request_answer(a, st, pid, answer)
+        if isinstance(got, dict):
+            return got
+        request, new, in_lane, written = got
+        warnings = [*st.warnings, *written]
+    said = "記録した" if new else "記録してある"
+    out = _ok(f"計画 {a.plan} のリクエスト {a.request} の回答（{a.result}）を{said}", request=a.request, result=a.result)
+    if not in_lane and request.body.get("kind") != run_decide.RELEASE_READY:
+        warnings.append(f"回答を載せるレーンの作業を特定できないので、レーン {request.lane} の画面へだけ返す")
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+def _record_request_answer(
+    a: argparse.Namespace, st: store.Store, pid: str, answer: RequestAnswer
+) -> dict[str, Any] | tuple[lane.Request, bool, bool, list[str]]:
+    """リクエストごとの排他の中で打つ部分。承認ゲートの回答か証跡を書けなければ、その結果を返して何も記録しない。
+
+    書けたら、リクエスト・新しく記録したか・レーンの作業へ載せたか・証跡のコマンドの警告を返す。"""
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        request = answerable_request(view, a.request, answer)
+        found = answered_row(conn, pid, rows, request)
+    written: list[str] = []
+    argv = _evidence_argv(a, request, found) if request.answer is None else None
+    if argv is not None:
+        got = _sub_result(argv)
+        if got["status"] != result.OK:
+            return got
+        written = got["warnings"] if "warnings" in got else []
+    with store.transaction(st) as conn:
+        new, in_lane = answer_request(conn, pid, a.request, answer)
+    return request, new, in_lane, written
+
+
+def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str] | None) -> list[str] | None:
+    """記録の前に打つコマンドの引数。無ければ None（区分が承認ゲートでない質問と、`returned`）。
+
+    - `release_ready`: `ndf release-steps answer --by user`。提示した HEAD・資料・提示の ID・前の回答はリクエストの中身から読む
+    - 承認ゲートの質問: `ndf answer`。冪等のキーはリクエストのキー。承認ゲートの値は利用者に示した routes の値をそのまま渡し、
+      足りない値は `--require-presented` を受けた `ndf answer` が断る
+    """
+    body = request.body
+    if body.get("kind") == run_decide.RELEASE_READY:
+        shown = merge_approval.ReleaseShown(**{name: body[name] for name in merge_approval.ReleaseShown._fields})
+        argv = ["release-steps", "answer", "--repo", shown.repo, "--pr", str(body["pr"]), "--answer", a.result]
+        flags = merge_approval.release_flags(shown.head, str(body[model.MATERIAL_KEY]), shown.presentation, shown.after)
+        return [*argv, "--by", merge_approval.USER_BY, *flags]
+    if a.result == RETURNED:
+        return None
+    if not gate_question(request):
+        # 渡された承認ゲートの値を捨てて記録しない（区分を運ぶ前の hook が書いた質問は、承認ゲートの質問と確かめられない）
+        if a.gate or merge_approval.seen_argv(a):
+            raise model.Refused(
+                f"リクエスト {a.request} は承認ゲートの質問と確かめられず、承認ゲートの回答を記録できない。"
+                f"ndf lanes answer を --result {RETURNED} で打って、レーンに区分を付けて質問し直させる"
+            )
+        return None
+    if found is None:
+        raise model.Refused(f"レーン {request.lane} の実行中の作業が無く、承認ゲートの回答を書くステートマシンを特定できない")
+    if not a.gate:
+        raise PlanInputError("承認ゲートの引数が足りない: --gate（利用者に示した質問の routes の値をそのまま渡す）")
+    argv = ["answer", found[1], "--gate", a.gate, "--result", a.result, "--reason", a.reason, "--by", BY_HUMAN]
+    argv += ["--key", f"lanes:{a.request}", "--require-presented"]
+    argv += merge_approval.seen_argv(a) + (["--notes", a.notes] if a.notes else [])
+    return [*argv, "--drop", *(str(n) for n in a.drop)] if a.drop else argv
+
+
+def _sub_result(argv: list[str]) -> dict[str, Any]:
+    """承認の記録を書く自分のサブコマンドを打つ。書けなければ元の停止の理由を持つ結果を返す。"""
+    got = launch._probe(launch._entry(*argv), None)
+    if got is None:
+        return result.stopped(TOOL, "unknown", f"ndf {argv[0]} の結果を読めない（同じコマンドを打ち直す）")
+    if got["status"] == result.OK:
+        return got
+    cause = got["cause"] if "cause" in got else {"kind": "unknown", "detail": got["summary"]}
+    return result.stopped(TOOL, cause["kind"], cause["detail"], retry_after=cause.get("retry_after"))
+
+
 def _cmd_answered(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dict[str, Any]:
     seq = lane.record_answer(conn, a.sprint_id, {"answer": a.answer})
     if seq is None:
         raise model.Refused(f"スプリント {a.sprint_id} を持つレーンの行が無い")
     return _ok(f"スプリント {a.sprint_id} の回答をレーンの行へ載せた（次はそのレーンの conductor が next を打つ）", seq=seq)
+
+
+def _reset_lane_denials() -> None:
+    """記録できたら、区分の無い質問の拒否の通算を `ndf relay denials-reset` で 0 に戻す。ラッパーの外（名前が無い）なら何もしない。
+
+    戻せなくても記録は残すので、失敗は断らず警告に残す（層の規則で `progress` は `domains` を読めないので子として打つ）。
+    """
+    name = os.environ.get(identity.env_name("relay-name"))
+    if not name:
+        return
+    done = subprocess.run(ndf_command("relay", "denials-reset", name), capture_output=True, check=False)
+    if done.returncode != 0:
+        log.warning("拒否の通算を戻せなかった", extra={"wrapper": name, "code": done.returncode})
+
+
+def _cmd_decided(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dict[str, Any]:
+    questions = _read_json_value(Path(a.questions))
+    seq = record_decided(conn, a.sprint_id, questions, a.choice, a.reason)
+    _reset_lane_denials()
+    return _ok(f"スプリント {a.sprint_id} のレーンが自分で決めた質問を記録した", seq=seq)
+
+
+def _read_json_value(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PlanInputError(f"質問 {path} を JSON として読めない: {exc}") from exc
 
 
 def _row_change(a: argparse.Namespace) -> lane.RowChange:
@@ -399,6 +549,7 @@ COMMANDS: dict[str, Command] = {
     "question": _cmd_question,
     "release": _cmd_release,
     "answered": _cmd_answered,
+    "decided": _cmd_decided,
     "row": _cmd_row,
 }
 
@@ -507,6 +658,28 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
     resume.ndf_one_of = either
 
 
+def _answer_parsers(sub: Any) -> None:
+    """answer と answered の引数。answer の承認ゲートの引数は `ndf answer` と同じ名前で受ける。"""
+    answered = sub.add_parser("answered")
+    answered.add_argument("sprint_id")
+    answered.add_argument("--answer", required=True)
+    decided = sub.add_parser("decided")
+    decided.add_argument("sprint_id")
+    decided.add_argument("--questions", required=True, help="AskUserQuestion の questions を書いた JSON のファイル")
+    decided.add_argument("--choice", required=True, help="選んだ選択肢（推奨の選択肢）")
+    decided.add_argument("--reason", required=True)
+    ans = sub.add_parser("answer")
+    ans.add_argument("plan")
+    ans.add_argument("request", help="開いているリクエストのキー")
+    ans.add_argument("--result", required=True, help="回答の語（利用者に問わずに戻すときは returned）")
+    ans.add_argument("--reason", required=True)
+    ans.add_argument("--by", required=True, choices=(BY_HUMAN, BY_ORGANIZER), help="回答した者。承認は human だけが記録できる")
+    ans.add_argument("--gate", help="承認ゲートの質問の id（routes の値）")
+    merge_approval.add_seen_arguments(ans)
+    ans.add_argument("--notes", help="変更要求（request_changes）の指摘ファイル")
+    ans.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+
+
 def _lane_add_parser(sub: Any) -> None:
     """`lane add` の引数。"""
     add = sub.add_parser("lane").add_subparsers(dest="lane_action", required=True).add_parser("add")
@@ -538,10 +711,16 @@ def parser() -> argparse.ArgumentParser:
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
     _lanes_run_args(sub.add_parser("run"))
+    kp = sub.add_parser("keep")
+    kp.add_argument("plan")
+    kp.add_argument("--lock-fd", type=int, default=None, help="移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）")
     wt = sub.add_parser("wait")
     wt.add_argument("plan")
     wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
     wt.add_argument("--known-stalls", nargs="*", default=[], help="知らせ済みの止まり（<レーン>/<行>）")
+    wt.add_argument(
+        "--keeper-down-known", action="store_true", help="見守りプロセスが居ないことを通知済みとする（前の wait の next が渡す）"
+    )
     _lane_add_parser(sub)
     st = sub.add_parser("set")
     st.add_argument("plan")
@@ -562,6 +741,7 @@ def parser() -> argparse.ArgumentParser:
     for arg in ("plan", "request"):
         req.add_argument(arg)
     req.add_argument("--reason", required=True)
+    req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）")
     qn = sub.add_parser("question")
     qn.add_argument("plan")
     qn.add_argument("--wrapper", required=True, help="質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）")
@@ -574,9 +754,7 @@ def parser() -> argparse.ArgumentParser:
     rel.add_argument("--version")
     rel.add_argument("--release")
     _idle_parser(sub)
-    ans = sub.add_parser("answered")
-    ans.add_argument("sprint_id")
-    ans.add_argument("--answer", required=True)
+    _answer_parsers(sub)
     _row_parser(sub)
     return ap
 
@@ -593,41 +771,44 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 
-def _detach_run(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
-    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。
+class KeepStartError(Exception):
+    """見守りプロセスの起動の値を書けない・起動できない（`start` が `precondition` で止まる）。"""
 
-    前の状態が実行中なら、実行のキーのロックを待たずに 1 回だけ試す。取れれば（`run` が動いていない）放してから
-    `--instructed` で起動し、取れなければ起動せずに pid を null にする（同じ計画の `run` を 2 本にしない）。区切りで
-    止めた計画は試さずに `--instructed` で起動する。指示は `start` が書いてある。作った・未着手の計画は今と同じ。
+
+def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
+    """計画を始めた後に、計画を進める耐久ワークフローを見守る見守りプロセスを切り離して起動し、pid を結果へ載せる。
+
+    起動し直しに使う値（作業場所と残す変数。`start.json`）を先に書く。見守りプロセスが既に動いていれば起動せず pid を null にする
+    （2 本にしない）。書けない・起動できなければ `OSError` で止める（計画は始まっている。直して打ち直す）。
     """
     plan = out["metrics"]["plan"]
-    if a.prior == lane.RUNNING:
-        durable.prepare_store(where.root)
-        with durable.run_lock(where.root, run.run_key(plan), wait=False) as held:
-            idle = held is not None
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED]) if idle else None
-    elif a.prior == lane.PAUSED:
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED])
-    else:
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd)
+    record = run.record_dir(where.cwd, plan)
+    try:
+        keep.save_start(record, where.cwd, os.environ)
+        out["metrics"]["keep_pid"] = None if keep.alive(record) else keep.detach(plan, where.cwd, dict(os.environ))
+    except OSError as exc:
+        raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 
 
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
-_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_run}
+_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_keep}
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
 
 # 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）
-_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start}
+_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start, "answer": _refuse_from_lane}
 
 
 def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     check = _BEFORE_STORE.get(a.action)
     if check is not None:
         check(a, cwd)
+    if a.action == "keep":
+        return _cmd_keep(a, _where(cwd))
     if a.action in SESSIONS:
-        return SESSIONS[a.action](a, _where(cwd))
+        where = _where(cwd)
+        return _ensure_keeper(a, SESSIONS[a.action](a, where), where)
     where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
@@ -639,7 +820,25 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
             out.setdefault("warnings", []).extend(st.warnings)
     after = _AFTER.get(a.action)
     if after is not None:
+        # 後処理が見守りプロセスを起動した（または既に居ると確かめた）ので、`ensure` で重ねて起動しない
         after(a, out, where)
+        return out
+    return _ensure_keeper(a, out, where)
+
+
+def _ensure_keeper(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> dict[str, Any]:
+    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。"""
+    plan = getattr(a, "plan", None)
+    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) is _cmd_run or not isinstance(plan, str):
+        return out
+    pid = plan_id(where.repo, plan)
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        if store.read_machine(conn, pid) is None:
+            return out
+        view, _ = lane.read_plan(conn, pid)
+    _, warning = keep.ensure(where, plan, view, os.environ)
+    if warning is not None:
+        out.setdefault("warnings", []).append(warning)
     return out
 
 
@@ -659,23 +858,48 @@ def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
 
 
+def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """見守りプロセス。耐久ワークフローを起動し、異常に終わったら起動し直し、計画が終わるまで見守る（#4304）。
+
+    `--lock-fd` は移行で置き換わるときだけ付く（引き継いだ排他のディスクリプタ）。
+    """
+    # 耐久ワークフローの目印（#4050 の決定 23）。起動する子が受け継ぐ
+    os.environ[identity.env_name("lanes-run")] = a.plan
+    final = keep.run(where, a.plan, lock_fd=a.lock_fd)
+    outcome = final["outcome"]
+    if outcome == keep.GAVE_UP:
+        return result.stopped(TOOL, "work_stopped", f"計画 {a.plan} の耐久ワークフローの起動し直しをやめた: {final['reason']}")
+    summary = f"計画 {a.plan} が終わった（{outcome}）"
+    if outcome == keep.ALREADY:
+        summary = f"計画 {a.plan} の見守りプロセスは既に動いている"
+    if outcome == keep.MIGRATED:
+        summary = f"計画 {a.plan} の見守りを導入済みのバージョンへ移した"
+    return result.result(TOOL, result.OK, summary, metrics={"outcome": outcome})
+
+
 def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     with store.open_store(where.url, where.root) as st:
         pid = plan_id(where.repo, a.plan)
 
         def read() -> wait.Seen:
             with store.transaction(st) as conn:
-                return wait.read_seen(conn, pid, a.after, wait.now())
+                seen = wait.read_seen(conn, pid, a.after, wait.now())
+                view, _ = lane.read_plan(conn, pid)
+            state, _ = keep.ensure(where, a.plan, view, os.environ)
+            return replace(seen, keeper="down" if state == "down" else "up")
 
-        seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL))
-    got = wait.report(a.plan, seen, a.known_stalls)
-    return result.result(TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"])
+        seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL), keeper_known=a.keeper_down_known)
+    got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
+    return result.result(
+        TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"], warnings=got["warnings"]
+    )
 
 
 SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
     "run": _cmd_run,
     "wait": _cmd_wait,
     "status": _cmd_status,
+    "answer": _cmd_request_answer,
     "idle": _cmd_idle,
 }
 
@@ -689,6 +913,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     identity.IdentityError: lambda exc: result.stopped(TOOL, "config_broken", str(exc)),
     places.PlaceError: lambda exc: result.stopped(TOOL, exc.kind, exc.detail),
     github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
+    KeepStartError: lambda exc: result.stopped(TOOL, "precondition", str(exc)),
     subprocess.CalledProcessError: lambda exc: result.stopped(
         TOOL, "precondition", f"git の中で打つ（チェックアウトの保存先を求められない）: {exc}"
     ),
@@ -702,6 +927,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
 
 STOPPABLE = (
     model.Refused,
+    KeepStartError,
     lane.FormatMismatch,
     durable.StoreStopped,
     sa.exc.SQLAlchemyError,

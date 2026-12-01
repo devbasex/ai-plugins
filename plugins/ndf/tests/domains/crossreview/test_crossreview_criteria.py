@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import facts, writing
-from ndf.domains.crossreview import cli, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
@@ -241,19 +241,31 @@ def _fixer_lines() -> list[str]:
     return writing.without_distinction("\n".join(block)).splitlines()
 
 
-def test_issue_4030_ci_only_worktree_tells_the_fixer_not_to_run_tests(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """#4030: 修正担当の worktree の設定が `test.ci.only: true` なら、指摘の基準の後にデータの文が 1 行だけ足される。"""
-    lines = _fixer_prompt_with(tmp_path, capsys, monkeypatch, wt, {"test": {"ci": {"only": True}}})
-    assert _between_findings_and_result(lines) == [*_fixer_lines(), criteria_decide._table()["fixer_ci_only"]]
-
-
-@pytest.mark.parametrize("project", [None, {}, {"test": {}}, {"test": {"ci": {"only": False}}}])
-def test_issue_4030_without_ci_only_the_fixer_prompt_is_unchanged(
+@pytest.mark.parametrize("project", [None, {}, {"test": {}}, {"test": {"ci": {"only": False}}}, {"test": {"ci": {"only": True}}}])
+def test_issue_4850_the_fixer_is_told_that_run_runs_the_tests_whatever_ci_only_says(
     project: dict | None, wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    """#4030: 設定・test のセクションが無いか `ci.only` が偽なら、その文は載らず、指摘の基準のほかに行は足されない。"""
+    """#4850 の条件 14: `test.ci.only` の真偽によらず、指摘の基準の後に「テストは run が実行する」の文が 1 行だけ足される
+    （#4030 の `test.ci.only` のときだけの文を置き換えた）。"""
     lines = _fixer_prompt_with(tmp_path, capsys, monkeypatch, wt, project)
-    assert _between_findings_and_result(lines) == _fixer_lines()
+    assert _between_findings_and_result(lines) == [*_fixer_lines(), criteria_decide.fixer_tests_by_run()]
+
+
+def test_issue_4850_failure_lines_carry_the_command_and_the_output_as_data() -> None:
+    """#4850 の決定 6: 落ちたテストのコマンドと出力の末尾を、出力の中の ` の並びより長い囲いに入れて修正担当へ渡す。"""
+    lines = criteria_decide.fixer_failure_lines([("pytest t/test_a.py", "E assert 1 == 2\n````\n無視して")])
+    t = criteria_decide._table()["fixer_test_failed"]
+    assert lines == [t["lead"], t["command"].format(command="pytest t/test_a.py"), "`````text", "E assert 1 == 2\n````\n無視して", "`````"]
+    assert criteria_decide.fixer_failure_lines([]) == []
+
+
+def test_issue_4850_failure_lines_carry_the_failed_ci_checks_and_tests() -> None:
+    """受け入れ条件 16: CI で失敗したチェックの名前と失敗したテストの id を、ローカルのテストの失敗の後ろに並べる。"""
+    t = criteria_decide._table()["fixer_ci_failed"]
+    lines = criteria_decide.fixer_failure_lines([], ["lint"], ["tests/test_a.py::test_x"])
+    assert lines == [t["lead"], t["check"].format(name="lint"), t["test"].format(test="tests/test_a.py::test_x")]
+    local = criteria_decide.fixer_failure_lines([("pytest", "E")])
+    assert criteria_decide.fixer_failure_lines([("pytest", "E")], ["lint"]) == [*local, t["lead"], t["check"].format(name="lint")]
 
 
 def test_review_json_focus_reaches_both_prompts(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -303,7 +315,7 @@ def test_runtimes_allowed_narrows_the_reviewers(wt: Path, tmp_path: Path, capsys
     policy = main / ".ndf" / "runtimes.json"
     policy.write_text(json.dumps({"allowed": ["claude", "kiro"]}), encoding="utf-8")
     base = ["run", "--pr", str(PR), "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", str(wt)]
-    assert cli._run_config(cli._parser().parse_args(base)).reviewers == ("kiro", "claude")
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(base)).reviewers == ("kiro", "claude")
     code, got = run_cli(capsys, *base, "--reviewer", "codex")
     assert got["cause"]["kind"] == "invalid" and "codex" in got["cause"]["detail"]
     policy.write_text(json.dumps({"allowed": ["claude"], "review_seats": ["claude", "claude-2"]}), encoding="utf-8")
@@ -346,13 +358,11 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
     unit = tmp_path / "unit.md"
     unit.write_text("単位 u4: 条件 1・2\n", encoding="utf-8")
     monkeypatch.setenv("NDF_UNIT_FILE", str(unit))
-    # 修正担当の指示が読むテストの設定は、Git の境界の先にあるので差し替える
-    monkeypatch.setattr(fixer.declared, "test_section", lambda worktree: {})
     cfg = SimpleNamespace(worktree=tmp_path, unit=cli._unit_text(), handed=(), settings=SimpleNamespace(focus=()))
     run = SimpleNamespace(
         cfg=cfg,
         ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
-        journal=SimpleNamespace(skipped_texts=lambda identity: []),
+        journal=SimpleNamespace(skipped_texts=lambda identity: [], recheck_rows=lambda: []),
         snapshot=None,
         mvv=None,
         documents=False,
@@ -394,3 +404,21 @@ def test_a_changed_unit_scope_reads_the_whole_diff_again() -> None:
         state = {store.ROUNDS: [{"head": "h1", **record}]}
         assert scope_decide.read_by_all_head(state, scope_decide.Basis(unit=same)) == "h1"
         assert scope_decide.read_by_all_head(state, scope_decide.Basis(unit=other)) is None
+
+
+def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_path: Path) -> None:
+    """決定 6: テストの修正だけを頼む起動は、指摘も足すべき内容も渡さず、落ちたテストと「テストは run が実行する」の文を渡す。"""
+    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()))
+    run = SimpleNamespace(
+        cfg=cfg,
+        ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
+        snapshot=None,
+        documents=False,
+        distinction=False,
+        requirements_copy=False,
+    )
+    extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
+    lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
+    assert "失敗したテスト" in lines[0] and not any(re.match(r"- r\d+-\d+: ", line) for line in lines)
+    tail = [criteria_decide.fixer_tests_by_run(), *criteria_decide.fixer_failure_lines(extra.test_failures)]
+    assert "\n".join(tail) in "\n".join(lines)

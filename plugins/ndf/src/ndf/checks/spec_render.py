@@ -338,6 +338,12 @@ def page_ndf_settings(model: SpecModel) -> str:
     intro = (
         f"リポジトリの `{DECL_DIR}/` に置く設定（人が決める設定のファイル）である。SSOT は保存先の表（`contracts/domains/ndf-files.json` の種類 "
         "`ndf_settings` の行）と設定のスキーマで、読み手は表の `keys` に無いキーを読まない。範囲のチームは git が追跡するファイル、個人は追跡しないファイルである"
+        "\n\n旧い設定の項目と移し先は、改名表（`contracts/data/ndf-settings-renames.json`）が持つ。旧い項目が残る設定は、読む側があれば項目の名前を示して止まる"
+        "（指示書の設定は読むコマンドが無く止まらない）。移すコマンドは、改名表の行によって次の 2 つに分かれる\n\n"
+        "- 同じファイルの中で名前を改める項目と、その場で消す項目（`new` が null で、キー `new_file` を持たない行）: "
+        "`ndf settings migrate --root <リポジトリ>` で差分を示し、承認してから `--apply <差分のハッシュ>` を付けて書く\n"
+        f"- `{DECL_DIR}/project.json` の `branch_strategy` へ移す項目と、移した後に消す項目: "
+        "`ndf project branch-strategy migrate --root <リポジトリ>` で差分を示し、承認してから `--digest <差分のハッシュ>` を付けて書く"
     )
     body: list[str] = []
     for decl in model.ndf_settings:

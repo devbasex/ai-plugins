@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "issues": [
+    4044
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "通常の起動と再起動も、ハブが要求の held を数える",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/tests/domains/relay/test_relay_hub.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "4044:1",
+        "4044:2",
+        "4044:3",
+        "4044:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "索引に書く接続先を作り、読み取り専用で開く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/store.py",
+        "plugins/ndf/tests/progress/test_store_sqlite.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "4044:1",
+        "4044:3"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "索引をバージョン 2 にし、索引の計画からレーンの名前を作る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/machine.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "4044:1",
+        "4044:3",
+        "4044:5"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ndf lanes seats を足す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/lane/launch.py",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_lane_launch.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4044:1",
+        "4044:3"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "頼む側がレーンの名前を読み、要求の held に載せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/seats.py",
+        "plugins/ndf/src/ndf/domains/relay/subcommand.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/contracts/limits/relay.seats.json",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "4044:1",
+        "4044:2",
+        "4044:4",
+        "4044:5"
+      ],
+      "after": [
+        "T1",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "確定仕様と手順書を直した後の振る舞いに合わせる",
+      "files": [
+        "docs/specifications/ndf-parallel-machine-plan-limit.md",
+        "plugins/ndf/skills/development-workflow/references/relay.md"
+      ],
+      "lines": 100,
+      "criteria": [
+        "4044:6"
+      ],
+      "after": [
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "ハブの本数の判定",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "読み取り専用の接続",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "索引と計画の読み",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "読み取り専用の接続",
+          "reason": "索引の接続先を作る関数と、読み取り専用の開き方を使う"
+        }
+      ]
+    },
+    {
+      "name": "lanes seats",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "索引と計画の読み",
+          "reason": "レーンの名前を作る machine_seats を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "頼む側と仕様",
+      "tasks": [
+        "T5",
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "ハブの本数の判定",
+          "reason": "再起動の要求の held をハブが読んでから、頼む側が載せる"
+        },
+        {
+          "unit": "lanes seats",
+          "reason": "ndf lanes seats を打って結果を読む"
+        }
+      ]
+    }
+  ]
+}

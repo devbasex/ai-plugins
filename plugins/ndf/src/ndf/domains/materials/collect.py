@@ -22,7 +22,9 @@ from markdown_it.token import Token
 from ndf import contracts
 from ndf.contracts import worker_paths
 from ndf.core import places
+from ndf.core.issue_docs import design_issues
 from ndf.core.plan.inputs_decide import files_cell
+from ndf.core.plan.queue_decide import split_symbol
 from ndf.core.requirements_decide import Doc
 from ndf.domains.relay import signals
 
@@ -325,13 +327,16 @@ def issue_materials(
 
 
 def design_rows(text: str, number: int) -> list[str]:
-    """設計文書の「設計の結果」の表から、課題 `number` の行の触るファイル（バッククォートで囲んだパス）を読む。"""
+    """設計文書の「設計の結果」の表から、課題 `number` の行の触るファイルを読む。
+
+    値はバッククォートで囲んだパスか `<パス>::<名前>` で、`::` より前だけを返す。
+    """
     found: list[str] = []
     for table in _section_tables(parse(text), RESULTS_HEADING):
         for row in table.rows[1:]:
             hit = ISSUE_CELL.match(row[0].strip()) if row else None
             if hit is not None and int(hit.group(1)) == number and len(row) >= 4:
-                found += files_cell(row[3])[0]
+                found += (split_symbol(value)[0] for value in files_cell(row[3])[0])
     return list(dict.fromkeys(found))
 
 
@@ -355,7 +360,7 @@ def design_folder() -> str:
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
-    """課題ごとの、設計文書（`issues/issue-<番号>-design*.md`）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
+    """課題ごとの、設計文書（`issues/issue-<番号の並び>-design*.md`。名前の番号のどれかが当たれば読む）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
 
     要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、worktree の根を祖先のリンクを検査しながら開き
     （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
@@ -365,8 +370,8 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
-    pattern = re.compile(rf"^{re.escape(folder)}/issue-(\d+)-design[^/]*\.md$")
-    wanted = {n: sorted(f for f in files if (m := pattern.match(f)) is not None and int(m.group(1)) == n) for n in numbers}
+    names = sorted(f for f in files if f.startswith(f"{folder}/"))
+    wanted = {n: [f for f in names if n in design_issues(f)] for n in numbers}
     out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
     if not any(wanted.values()):
         return out

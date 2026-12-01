@@ -4,6 +4,7 @@
   "factor": 3,
   "read_by": [
     "ndf.domains.crossrefactor.verify",
-    "ndf.domains.crossrefactor.local_gate"
+    "ndf.domains.crossrefactor.local_gate",
+    "ndf.domains.crossreview.round_tests"
   ]
 }

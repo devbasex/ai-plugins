@@ -56,6 +56,16 @@ BACKGROUND_UNKNOWN = (
 )
 # 質問を転送する理由。質問の ID を入れて、直前と同じ理由を省く記録でも別の質問の行を残す（#3814）
 FORWARD = "AskUserQuestion の質問 {id} を人かオーガナイザーへ転送する（hook は待たない）"
+# 開いている質問へ回答の 1 行を渡す理由（#4304。子を止め、同じ会話をその 1 行で続ける）
+ANSWER = "質問 {id} への回答を受けた。子を止め、回答の 1 行で同じ会話を続ける"
+# 載せられない質問と、拒否が上限を越えた質問で子を止める理由（#4304 の I4。保存した質問のパスはラッパーが足す）
+ASK_UNSENT = "計画のリクエストへ載せられない質問が打ち直しの上限に達した。子を止め、質問の止まりにする"
+ASK_DENIED = "質問の拒否が上限を越えた（{reason}）。子を止め、質問の止まりにする"
+# 質問の止まりを保持する間の理由（子を起動し直さない）
+ASK_HELD = "質問の止まりを保持している。子を起動し直さない"
+REPOST = "質問の止まりの間に、保存した質問を計画のリクエストへ載せ直す"
+# 載せられなかった質問の、次の打ち直しの時刻を待つ理由
+ASK_RETRY_WAIT = "計画のリクエストへ載せられなかった質問の、次の打ち直しの時刻を待つ"
 # 質問の ID が分からないときの理由（今の入力の JSON の文）
 FORWARD_UNKNOWN = "AskUserQuestion の質問を人かオーガナイザーへ回す（hook は待たない）"
 # 転送した質問の回答を待つ理由（#3814。子を止めず、子の端末へ書かない）
@@ -90,6 +100,11 @@ class SectionState:
       止めた後に取り直した替え先の判断（`end_ready` が偽の間は None。#3864 の決定 12）
     - `metered`: 今の起動先が従量の接続か（見回りで戻るときの 1 行を選ぶ。#3864 の決定 8）
     - `background`: 今の起動のバックグラウンドの作業の記録。None は不明か、読んでいない（`needs_background`。#4049）
+    - `answer_line`: 開いている質問と同じ ID の回答の 1 行（`answer.json`。無ければ None。#4304）
+    - `ask_failures`・`ask_limit`・`ask_retry_due`: 今の質問を計画のリクエストへ載せられなかった回数・止まりにする回数
+      （0 は数えない）・次の打ち直しの時刻が来たか（#4304 の I4）
+    - `ask_held`: 質問の止まりの保持（`unsent` は質問を載せ直す、`done` は載ったか拒否で止めた。保持していなければ None）
+    - `denied`: 拒否が上限を越えた質問の理由（`denied.json`。無ければ None）
     """
 
     question: bool
@@ -117,11 +132,17 @@ class SectionState:
     drift_pick: Optional[Pick] = None
     metered: bool = False
     background: Optional[Background] = None
+    answer_line: Optional[str] = None
+    ask_failures: int = 0
+    ask_limit: int = 0
+    ask_retry_due: bool = True
+    ask_held: Optional[str] = None
+    denied: Optional[str] = None
 
 
 class Step(NamedTuple):
     """次の手。`kind` は `wait`・`active`・`forward`・`switch`・`account`・`wait_reset`・`wait_background`・`stalled`・`handover`・
-    `restart`・`finish`・`spin`・`revoked`。
+    `restart`・`finish`・`spin`・`revoked`・`answer`・`ask_stalled`・`repost`。
 
     `prompt` は子へ送る 1 行、`account` は次に使うアカウント（替えないときは None）。`busy` は子を止める直前に記録を読み直す条件
     （`zero` は作業 0 件、`none_running` は作業も監視も 0 件か不明のときだけ止める。None は読み直さない。#4049）。
@@ -194,14 +215,12 @@ def needs_background(state: SectionState) -> bool:
 
 
 def decide(state: SectionState) -> Step:
-    """次の手を決める。上から順に最初に当たった条件で決まる。API キーの子の停止（`_revoked`）がどれより先。"""
-    revoked = _revoked(state)
-    if revoked is not None:
-        return revoked
+    """次の手を決める。上から順に最初に当たった条件で決まる。質問の止まりの保持・API キーの子の停止・拒否の上限（`_overriding`）がどれより先。"""
+    overriding = _overriding(state)
+    if overriding is not None:
+        return overriding
     if state.question:
-        if state.question_forwarded:
-            return Step("wait", QUESTION_PENDING)
-        return Step("forward", FORWARD_UNKNOWN if state.question_id is None else FORWARD.format(id=state.question_id))
+        return _question(state)
     if state.spin_held and not state.child_alive:
         # 保持の間に子が終われば、上限の表示が残っていても待たずに spin で終わる（替え先の現れで再起動しない）
         return _ended(state)
@@ -223,6 +242,33 @@ def decide(state: SectionState) -> Step:
     step = _alive(state, quiet)
     # 止めてよい時点を待つ間も、文脈の上限の引継ぎと出力の止まりの再起動は先に打つ（tool_use のままハングした子を残さない）
     return guarded if guarded is not None and step.kind == "active" else step
+
+
+def _overriding(state: SectionState) -> Optional[Step]:
+    """ほかのどの判断よりも先に打つ手。質問の止まりの保持（子が終わっていても起動し直さない。#4304 の I4）→ API キーの子の停止
+    （`_revoked`）→ 拒否が上限を越えた質問（開いている質問が無くても子を止める）の順。どれも当たらなければ None。"""
+    if state.ask_held is not None:
+        return Step("repost", REPOST) if state.ask_held == "unsent" and state.ask_retry_due else Step("wait", ASK_HELD)
+    revoked = _revoked(state)
+    if revoked is not None:
+        return revoked
+    if state.denied is not None:
+        return Step("ask_stalled", ASK_DENIED.format(reason=state.denied))
+    return None
+
+
+def _question(state: SectionState) -> Step:
+    """開いている質問の手。同じ ID の回答があれば `answer`、載せられない回数が上限なら `ask_stalled`、
+    転送していれば待ち、打ち直しの時刻の前なら待ち、ほかは `forward`。"""
+    if state.answer_line is not None:
+        return Step("answer", ANSWER.format(id=state.question_id), prompt=state.answer_line)
+    if state.ask_limit and state.ask_failures >= state.ask_limit:
+        return Step("ask_stalled", ASK_UNSENT)
+    if state.question_forwarded:
+        return Step("wait", QUESTION_PENDING)
+    if not state.ask_retry_due:
+        return Step("wait", ASK_RETRY_WAIT)
+    return Step("forward", FORWARD_UNKNOWN if state.question_id is None else FORWARD.format(id=state.question_id))
 
 
 def _revoked(state: SectionState) -> Optional[Step]:

@@ -72,8 +72,8 @@ agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 で�
 
 ## 更新情報
 
-バージョンごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[ndf <バージョン>]` のセクションにあります。
-10 系から 11.0.0 へ上げるときは、11.0.0 のセクションの手順（動いている計画とラッパーを止めてから更新する）に従ってください。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
+10 系から 11.0.0 へ上げるときは、[ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) の移行の手順（動いている計画とラッパーを止めてから更新する）に従ってください。
 
 ## Playwright テストについて
 
@@ -184,8 +184,8 @@ NDF の記録のうち機械だけが読むものは、メインディレクト�
   デプロイのアーカイブ）を使うプロジェクトは、`.ndf/` をそのツールの除外（`.dockerignore` など）に入れてください。
   `.ndf/var/worktree-trash/` には、外した worktree の追跡していないファイル（`.env` など）が入ります
 - 手順書を読んで動く AI は、保存先のパスを自分で組まずに `ndf places path <名前> [--prepare]` で受け取ります
-- 前のバージョンが `.git/ndf/` に書いた記録は、初めて開くときに `.ndf/var/` へ移します。手順は CHANGELOG の
-  移行の手順にあります
+- 前のバージョンが `.git/ndf/` に書いた記録は、初めて開くときに `.ndf/var/` へ移します。手順は、この変更を出したバージョンの
+  GitHub Release の移行の手順にあります（「更新情報」）
 
 ### 学習の設定を確かめる
 
@@ -265,14 +265,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/11.0.61/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/11.1.1/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  11.0.61  <path>
+# => ndf@ai-plugins  installed, enabled  11.1.1  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

@@ -21,6 +21,9 @@ from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
+from plan_cli_calls import run_cli as _cli
+from plan_cli_calls import sprint_of_lane as _sprint_of_lane
+from plan_cli_calls import write_plan_file as _plan_file
 from result_json import last_result
 
 
@@ -148,6 +151,8 @@ def test_cli_has_no_limits_subcommand_and_no_plans_option(no_git, capsys, tmp_pa
     assert plan_cli.main(argv) == causes.exit_code("invalid")
     _, out = _cli(capsys, "status", "p6")
     assert "max_lanes" not in out["metrics"] and "max_plans" not in out["metrics"]
+    # 見守りプロセスが、導入済みのバージョンの形の番号をここから読む（#4304 の決定 13）
+    assert out["metrics"]["formats"] == lane.current_formats()
     assert "plans" not in out["items"][0]
 
 
@@ -342,16 +347,6 @@ def repo(tmp_path, monkeypatch, detached):
     durable.release_store(command.store_root_of(path))
 
 
-def _cli(capsys, *argv: str) -> tuple[int, dict]:
-    code = plan_cli.main(list(argv))
-    return code, last_result(capsys.readouterr().out)
-
-
-def _plan_file(path: Path, doc: dict) -> str:
-    path.write_text(json.dumps(doc), encoding="utf-8")
-    return str(path)
-
-
 def test_subcommand_is_in_the_table():
     assert cli.COMMANDS[plan.TOOL] == plan_cli.__name__
 
@@ -511,7 +506,7 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
     _run_sprint(opened, pid, "lroot", "r1", "s-root")
     view, rows = _view(opened, pid)
-    free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n)]
+    free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n, k)]
     assert free == [("lfac", "r1")]
 
 
@@ -923,15 +918,6 @@ def _ok_row(out: dict) -> tuple[str, dict]:
     return out["summary"], out["metrics"]
 
 
-def _sprint_of_lane(repo: Path, lane_name: str, name: str) -> str:
-    """CLI と同じ保存先に、レーンのステートマシンを親に持つスプリントのステートマシンを作る。"""
-    root = command.store_root_of(repo)
-    rid = command.repo_id(repo)
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, plan.plan_id(rid, "p6"))
-        return store.create_machine(conn, ("sprint", rid, name), view.lanes[lane_name].machine_id, None, [])
-
-
 def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1], [2]]))))
     sid = _sprint_of_lane(repo, "a", "s1")
@@ -973,3 +959,12 @@ def test_cli_row_by_plan_refuses_an_unknown_plan(repo, capsys, argv):
     code, out = _cli(capsys, "row", *argv)
     assert code == causes.exit_code("refused") and out["cause"]["kind"] == "refused"
     assert out["cause"]["detail"].startswith("計画のステートマシン ") and out["cause"]["detail"].endswith(":nothing は無い")
+
+
+def test_lane_question_copies_the_reading_into_the_request(opened):
+    pid = _two(opened)
+    wrapper = launch.wrapper_name(REPO, "p6", "b")
+    with store.transaction(opened) as conn:
+        key, _ = plan.ask_request(conn, pid, wrapper, {**QUESTION, "source": "gate:design", "reading": "ok"})
+    view, _ = _view(opened, pid)
+    assert (view.requests[key].body["source"], view.requests[key].body["reading"]) == ("gate:design", "ok")

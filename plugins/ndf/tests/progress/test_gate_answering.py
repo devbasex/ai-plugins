@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 from dataclasses import replace
@@ -13,6 +14,7 @@ from ndf.adapters.github import GitHubError, Viewer
 from ndf.core import merge_approval
 from ndf.progress import carry, command, gate, model, run, store
 from ndf.progress.gate import asking, carrying
+from ndf.progress.gate import entry as gate_entry
 from ndf.progress.run_view import APPROVAL_POSTING
 
 import scenes
@@ -282,6 +284,23 @@ def _stale_routes_carry_the_retry_and_the_next(repo, st, env, capsys):
     assert nxt["argv"][-2:] == ["next", "m1"]
 
 
+def _require_presented_asks_for_every_value_of_the_routes(repo, st, env, capsys):
+    """#4304: `--require-presented` が求める引数は、提示した質問の routes が固定する値と同じである。"""
+    q = _asked(st, repo, env, capsys)
+    shown, _path = asking.show_question(st.root, run.read(st, q.machine_id), q, lambda _q: _target())
+    argv = asking.routes(shown)["approved"]["argv"]
+    assert argv[1] == "answer"
+    parsed = gate_entry.parser().parse_args(argv[2:] + ["--reason", "r", "--by", "human", "--key", "k"])
+    empty = argparse.Namespace(gate=shown.id, machine_id=shown.machine_id, **{name: None for name in _SEEN_NAMES})
+    wanted = [flag for flag, _ in merge_approval.SEEN_FLAGS if flag in argv]
+    assert "--head" in wanted and "--material-sha256" in wanted
+    assert gate_entry._missing_presented(empty, st.root) == wanted
+    assert gate_entry._missing_presented(parsed, st.root) == []
+
+
+_SEEN_NAMES = ("head", "material_sha256", "body_sha256", "title_sha256", "presentation")
+
+
 @pytest.mark.parametrize(
     scenes.ARGS,
     [
@@ -335,6 +354,7 @@ def _stale_routes_carry_the_retry_and_the_next(repo, st, env, capsys):
         scenes.scene(_a_material_without_its_presented_target_is_rewritten, id="a_material_without_its_presented_target_is_rewritten"),
         scenes.scene(_an_old_seen_reads_as_a_target_without_binding, id="an_old_seen_reads_as_a_target_without_binding"),
         scenes.scene(_stale_routes_carry_the_retry_and_the_next, id="stale_routes_carry_the_retry_and_the_next"),
+        scenes.scene(_require_presented_asks_for_every_value_of_the_routes, id="require_presented_asks_for_every_value_of_the_routes"),
     ],
 )
 def test_gate_answering_scenes(request, scene, values):

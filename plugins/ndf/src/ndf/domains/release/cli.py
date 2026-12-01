@@ -8,14 +8,16 @@
 | `answer` | 会話のセッション | `trail.answer`（回答を証跡に書き、届いたかを確かめる） |
 | `approval-check` | workflow | `trail.check`（証跡の判定を commit status へ） |
 | `approval-state` | 会話のセッション | `land.approval_state`（`merge` と同じ承認の条件の判定を読むだけ） |
+| `notes` | 会話のセッション | `notes.rebuild`（版上げの PR を閉じずに、本文の変更点を含む PR の本文から組み直す。#4882） |
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `dispatch-merge` | 会話のセッション | `dispatch.run`（`merge_on: dispatch` で、承認の後に CD の workflow を 1 回だけ起動し、実行とキューを待つ。#4795） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
-| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
-| `publish` | workflow | `tagging`（タグと GitHub Release） |
+| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only`、`--landed` は `record.release_holders` |
+| `publish` | workflow | `tagging`（タグと GitHub Release。本文は版上げの PR の変更点） |
+| `notes-check` | 会話のセッション | `Publisher.locate`（Release の本文へ入れる文を、公開と同じ伏せ字の規則で確かめる。何も書かない。#4882） |
 
 `assemble`・`materials`・`publish` は、メインディレクトリのブランチ戦略の設定（リリースの形・バージョンの保存先・名前の書式・
 リリース方式）と、メインディレクトリの `.ndf/worktree.json` の `remote`（リモート名。1 回の実行で 1 度だけ求める）で動く。
@@ -39,6 +41,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import ci_queue, cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
+from ndf.adapters import publish as publish_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
@@ -56,6 +59,9 @@ from ndf.domains.release import (
     land,
     materials_decide,
     names_decide,
+    notes,
+    notes_decide,
+    notes_report,
     record,
     record_decide,
     record_read,
@@ -135,12 +141,14 @@ def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
+    # 設定の誤りは、GitHub の認証より先に返す
+    strategy = _committed_strategy(args)
     remote = _committed_remote(args)
     hub = _hub(args, remote)
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
     target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
     try:
-        return assembled(assemble.assemble(Path(args.root), hub, target, _committed_strategy(args)))
+        return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
         return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
 
@@ -181,6 +189,8 @@ def cmd_present(args: argparse.Namespace) -> dict:
     shown = trail.present(hub, args.pr, material, strategy, reask=args.reask)
     head, sha = shown.head, trail.material_digest(material)
     outputs = {"head": head, "writer": writer, "merger": str(shown.merger), "repo": hub.repo}
+    # `ndf lanes answer` が回答のコマンドを組み直すので、routes に固定する値は出力にも置く（#4304）
+    outputs.update(presentation=shown.presentation, after=shown.after)
     if not shown.asked:
         detail = f"#{args.pr}（{head[:12]}）には今の HEAD への回答が既にあり、質問を送らない: {shown.judgment.detail}"
         outputs["state"] = shown.judgment.state
@@ -206,10 +216,7 @@ def present_routes(repo: str, pr: int, shown: trail.Shown) -> dict:
     """回答ごとに打つ `answer`。担い手（`by`）は打つ側が埋める（`ask` はキーの名前で、打つ側が `--by <値>` を足す）。
     提示した HEAD・資料の SHA-256・提示のコメントの ID・問うた時点の有効な最新の回答（`--after`。無ければ `none`）と、提示した
     ベースリポジトリ（`--repo`）を固定する（#4446・#4795）。"""
-    fixed = (
-        "--presented", shown.head, "--material-sha256", str(shown.material_sha256), "--presentation", str(shown.presentation),
-        "--after", str(shown.after) if shown.after else "none",
-    )  # fmt: skip
+    fixed = merge_approval.release_flags(shown.head, str(shown.material_sha256), shown.presentation, shown.after)
     return {
         answer: result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
         for answer in approval_decide.ANSWERS
@@ -270,7 +277,9 @@ def merge_next(
     if merger == route_decide.Merger.NDF_CI_MERGE:
         return merge_command(repo, pr, Approved(*target))
     cd = strategy.section["release"].get("cd")
-    dispatching = merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == "dispatch"
+    dispatching = (
+        merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
+    )
     if not dispatching or trail_ is None or trail_.comment_id <= 0:
         return None
     return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
@@ -381,6 +390,16 @@ def _run_of_env() -> Optional[tuple[int, str]]:
     return int(run), url
 
 
+def cmd_notes(args: argparse.Namespace) -> dict:
+    """変更点を組み直す。コミットを足した後に本文を書けなければ `github` で止まり、`outputs` は成功したときと同じ値を持つ。"""
+    hub = _hub(args)
+    try:
+        got = notes.rebuild(hub, _strategy(args), args.pr, publish_mod.Publisher(hub))
+    except notes.BodyUnwritten as exc:
+        return notes_report.body_unwritten(TOOL, exc)
+    return notes_report.rebuilt(TOOL, args.pr, got)
+
+
 def cmd_pull_checks(args: argparse.Namespace) -> dict:
     hub, strategy = _hub(args), _strategy(args)
     formats = names_decide.formats_of(strategy.section["release"])
@@ -406,7 +425,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     human_merged = strategy.merge_actor == "human" and pull.merged
     # `approval.via: review` は承認の回答のコメントが無く `dispatch-merge` も使えないので、ID なしで通す（`Lander` がレビューの承認で判定する）
     needs_id = not human_merged and strategy.approval_via != "review"
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and needs_id:
+    if isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH and approval is None and needs_id:
         return result.stopped(
             TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
         )
@@ -609,9 +628,23 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
     return strategy.production, names_decide.formats_of(strategy.section["release"])
 
 
+def _records_landed(args: argparse.Namespace) -> dict:
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    strategy = _strategy(args)
+    formats = names_decide.formats_of(strategy.section["release"])
+    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
+    outputs = {"version": version, "included": list(included), "holders": list(holders)}
+    detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
+    return result.result(TOOL, result.OK, detail, outputs=outputs)
+
+
 def cmd_records(args: argparse.Namespace) -> dict:
     select = record_read.Selection(args.version, args.release, args.unit)
     reads_release = select != record_read.Selection(None, None, None) or args.bodies or args.issues is not None
+    if args.landed:
+        if reads_release or args.pr_body_only:
+            raise record.RecordError("--landed は --version・--release・--unit・--bodies・--issues・--pr-body-only と一緒に渡さない")
+        return _records_landed(args)
     if args.pr_body_only:
         if reads_release:
             raise record.RecordError("--pr-body-only は --version・--release・--unit・--bodies・--issues と一緒に渡さない")
@@ -635,9 +668,15 @@ def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     if not tagging.makes_tags(strategy):
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
-    made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
-    created = sum(1 for m in made if m.result == tagging.CREATED)
-    return result.result(TOOL, result.OK, f"タグと GitHub Release を {created} 件作った", [m.item() for m in made])
+    try:
+        made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
+    except tagging.PublishStopped as exc:
+        return notes_report.publish_stopped(TOOL, exc)
+    return result.result(TOOL, result.OK, f"タグと GitHub Release を {notes_report.created_count(made)} 件作った", [m.item() for m in made])
+
+
+def cmd_notes_check(args: argparse.Namespace) -> dict:
+    return notes_report.redaction_checked(TOOL, publish_mod.Publisher(_hub(args)).locate(Path(args.file).read_text(encoding="utf-8")))
 
 
 def cmd_sync_base(args: argparse.Namespace) -> dict:
@@ -725,14 +764,15 @@ def _reask(p: argparse.ArgumentParser) -> None:
 
 def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
-    p.add_argument("--presented", help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
+    p.add_argument(merge_approval.PRESENTED_FLAG, help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
     p.add_argument(
         "--resume",
         type=int,
         help="写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）",
     )
     p.add_argument(
-        "--material-sha256", help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
+        merge_approval.MATERIAL_FLAG,
+        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
     )
     p.add_argument("--presentation", type=int, help="回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）")
     p.add_argument(
@@ -822,6 +862,11 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
     )
+    p.add_argument(
+        "--landed",
+        action="store_true",
+        help="--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す",
+    )
 
 
 def _main_dir_arg(p: argparse.ArgumentParser) -> None:
@@ -830,6 +875,10 @@ def _main_dir_arg(p: argparse.ArgumentParser) -> None:
 
 def _base_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", required=True)
+
+
+def _notes_file(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--file", required=True, help="調べる文のファイル")
 
 
 def _snapshot_out(p: argparse.ArgumentParser) -> None:
@@ -852,6 +901,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),
     cmd_approval_state: (_pr,),
+    cmd_notes: (_pr,),
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget, _approval_id_arg),
     cmd_dispatch_merge: (_pr, _dispatch_args),
@@ -860,6 +910,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
+    cmd_notes_check: (_notes_file,),
     cmd_sync_base: (_main_dir_arg, _base_arg),
     cmd_config_snapshot: (_snapshot_out,),
     cmd_config_check: (_before,),
@@ -889,6 +940,9 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (store_mod.StoreError, "precondition"),
     (units.UnitsError, "precondition"),
     (tagging.TagMoved, "refused"),
+    (assemble.TooLong, "limit"),
+    (notes_decide.NotesError, "precondition"),
+    (publish_mod.SteadySecret, "precondition"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
     (merge_approval.JudgmentStale, merge_approval.STALE_KIND),
@@ -907,12 +961,18 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
 )
 
 
-def _stopped_of(exc: Exception) -> dict:
+def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
+    """例外を停止の結果にする。`command` はサブコマンドの名前（GitHub の誤りの種類を決める）。"""
     if isinstance(exc, release_config.PairMoved):  # 照会の間に PR が更新された。打ち直すと新しい ref と SHA で読む（#4795）
         return result.stopped(TOOL, "refused", str(exc))
     if isinstance(exc, github_mod.GitHubError):
+        # GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
+        if command in ("assemble", "notes"):
+            return result.stopped(TOOL, "github", str(exc), retry_after=exc.retry_after)
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+    if isinstance(exc, assemble.TooLong):
+        return result.stopped(TOOL, "limit", str(exc), items=exc.items, outputs={"excess": exc.excess})
     kind = next(k for t, k in _ERRORS if isinstance(exc, t))
     return result.stopped(TOOL, kind, str(exc))
 
@@ -922,5 +982,5 @@ def main(argv: list[str]) -> int:
     try:
         out = HANDLERS[args.command](args)
     except (github_mod.GitHubError, *(t for t, _k in _ERRORS)) as exc:
-        out = _stopped_of(exc)
+        out = _stopped_of(exc, args.command)
     return result.emit(out)

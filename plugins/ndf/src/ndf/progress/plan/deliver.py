@@ -1,0 +1,198 @@
+"""回答の返送の部品（#4304）: 返送の対象の選び方・会話へ入力する回答の 1 行・ラッパーへの受け渡し・渡した記録と閉じ方。
+
+- 返送の対象は、回答（`request_answered`）かリリースの結果（`release_recorded`）があり、開いているレーンのリクエスト
+- レーンが受け取ったかは、レーンの作業の `resumed_seq` が回答の `row_answered` の番号以上か（`LaneRow.awaiting_next` と同じ比べ方）
+- リクエストは受け取った記録の後に閉じる（I1）。レーンの作業を特定できなかった回答は、渡した記録で閉じる
+
+耐久ワークフロー（`run.deliver`）が使い、ここでは手を選ばない。
+"""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Mapping
+from typing import Any, NamedTuple, Optional
+
+from ndf.contracts import limits, result
+from ndf.progress import lane, model
+from ndf.progress import plan as table
+from ndf.progress.lane import launch
+from ndf.progress.plan.run_decide import DELIVERY_FAILED, WATCHED_STATES
+
+# 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した
+VIA_SCREEN, VIA_LAUNCH = "screen", "launch"
+# 返送できないことを知らせるリクエスト（種類は `run_decide.DELIVERY_FAILED`）の中身で、返送の対象のリクエストのキーを持つ項目
+DELIVERY_FIELD = "deliver"
+# `ndf relay answer` を待つ時間のうち、ラッパーの入力を待つ上限（`answer_seconds`）の外の、サブコマンドの起動と結果の出力の秒
+STARTUP_SECONDS = 30.0
+
+
+class Delivery(NamedTuple):
+    """スナップショットの `deliveries` の 1 件。`row` はレーンの作業のキーで、特定できなければ空の文字列。"""
+
+    request: str
+    lane: str
+    row: str
+    delivered: bool
+    resumed: bool
+    failed_open: bool
+
+
+def _row_of(request: lane.Request, rows: list[lane.LaneRow]) -> Optional[lane.LaneRow]:
+    """回答を載せたレーンの作業。回答の記録の `row`、無ければリクエストの中身の `sprint_state`（`plan.SPRINT_STATE`）で引く。"""
+    key = request.answer.get("row") if request.answer is not None else None
+    if key:
+        return next((r for r in rows if r.key == key), None)
+    sprint_id = request.body.get(table.SPRINT_STATE)
+    return next((r for r in rows if r.sprint_id == sprint_id), None) if sprint_id else None
+
+
+def _received(row: Optional[lane.LaneRow]) -> bool:
+    return row is not None and 0 < row.answered_seq <= row.resumed_seq
+
+
+def pending(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[Delivery]:
+    """返送の対象のリクエストを、計画のレーンの並びの順（同じレーンの中は開いた順）で返す純粋な関数。"""
+    failing = {r.body.get(DELIVERY_FIELD) for r in view.open_requests() if r.body.get("kind") == DELIVERY_FAILED}
+    order = {name: i for i, name in enumerate(view.lanes)}
+    targets = [r for r in view.open_requests() if r.lane in order and (r.answer is not None or r.release is not None)]
+    out = []
+    for r in sorted(targets, key=lambda r: order[str(r.lane)]):
+        row = _row_of(r, rows[str(r.lane)])
+        key = row.key if row is not None else ""
+        out.append(Delivery(r.key, str(r.lane), key, r.delivered is not None, _received(row), r.key in failing))
+    return out
+
+
+def _single_line(text: Any) -> str:
+    return " ".join(str(text).split())
+
+
+def _what(request: lane.Request) -> str:
+    """回答の部分（リリースの結果ではバージョンとリリース記録の PR、`returned` では理由）。"""
+    done = request.release
+    if done is not None:
+        got = [
+            f"バージョン {done['version']}" if done.get("version") else "",
+            f"リリース記録の PR {done['release']}" if done.get("release") else "",
+        ]
+        extra = "・".join(g for g in got if g)
+        return f"リクエスト {request.key} のまとめたリリースの結果: {done['result']}" + (f"（{extra}）" if extra else "")
+    answer = request.answer
+    if answer is None:
+        raise ValueError(f"リクエスト {request.key} には回答もリリースの結果も無い")
+    reason = _single_line(answer["reason"])
+    if answer["result"] == table.RETURNED:
+        return f"リクエスト {request.key} の回答: {table.RETURNED}（理由: {reason}）"
+    return f"リクエスト {request.key} の回答: {_single_line(answer['result'])}（{reason}）"
+
+
+def _argv_text(command: Mapping[str, Any]) -> str:
+    """打てるコマンドの文。`ask` のキーは `--<キー> <<キー>>` として後ろに足し、打つ側が埋める。"""
+    asks = [f"--{k} <{k}>" for k in command["ask"]] if "ask" in command else []
+    return " ".join([*(str(a) for a in command["argv"]), *asks])
+
+
+def answer_line(plan: str, request: lane.Request, row: Optional[lane.LaneRow], loop: Optional[str], takeover: bool = False) -> str:
+    """会話へ入力する 1 行（改行を含まない）。回答・最初に打つ `ndf lanes row resumed`・続け方をこの順に持つ。
+
+    `loop` は開発ループの行のループの名前（`launch.loop_of`）。レーンの作業が無い（`row` が None かスプリントの ID が無い）
+    回答では、回答の部分だけを持つ。`plan` は呼び手の文脈で、1 行には入れない（ラッパーは計画のレーンのもの）。
+    `takeover` なら、開発ループの行は消えた会話のキーの引き継ぎを `row resumed` より前に置く（#4575 の決定 8。
+    回答の後の起動の `run.first_input` と同じ）。
+    """
+    del plan
+    what = _what(request)
+    if row is None or not row.sprint_id:
+        return f"{what}。"
+    *before, going_on = launch.resume_commands(row.sprint_id, loop, takeover)
+    steps = "、次に ".join(f"`{_argv_text(c)}`" for c in before)
+    session = "（<session> は今の会話のセッションの ID）" if any(c.get("ask") for c in before) else ""
+    return f"{what}。最初に {steps} を打ち{session}、続けて `{_argv_text(going_on)}` で工程を続ける。"
+
+
+def answer_seconds() -> float:
+    """`ndf relay answer` がラッパーの入力の結果を待つ上限の秒（`relay.lanes-ask` の `answer_seconds`）。"""
+    return float(limits.value("relay.lanes-ask", "answer_seconds"))
+
+
+def to_wrapper(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str, run: Optional[Any] = None) -> dict[str, Any]:
+    """`ndf relay answer` を打ち、`{"ok": 真偽, "detail": 文}` を返す。`ok` はラッパーが回答の 1 行を会話へ入力したときだけ真。
+
+    コマンドを待つ時間は `answer_seconds` に起動の秒を足した長さにする。`run` は `subprocess.run` の代わり（テスト用）。
+    """
+    argv = [
+        str(launch.entry()),
+        "relay",
+        "answer",
+        launch.wrapper_name(repo, plan, lane_name),
+        "--tool-use-id",
+        tool_use_id,
+        "--line",
+        line,
+    ]
+    runner = run if run is not None else subprocess.run
+    wait_seconds = answer_seconds() + STARTUP_SECONDS
+    try:
+        done = runner(argv, capture_output=True, text=True, check=False, timeout=wait_seconds)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "detail": f"ndf relay answer が {wait_seconds:g} 秒で終わらない"}
+    except OSError as exc:
+        return {"ok": False, "detail": f"ndf relay answer を打てない: {exc}"}
+    out = launch.last_json(done.stdout)
+    if out is None or "status" not in out or "summary" not in out:
+        tail = done.stderr.strip()[-300:]
+        return {"ok": False, "detail": f"ndf relay answer の結果を読めない: {tail if tail else f'終了コード {done.returncode}'}"}
+    if out["status"] == result.OK:
+        return {"ok": True, "detail": str(out["summary"])}
+    cause = out.get("cause")
+    kind = cause["kind"] if isinstance(cause, dict) and "kind" in cause else out["status"]
+    return {"ok": False, "detail": f"{kind}: {out['summary']}"}
+
+
+def watched_open(view: lane.PlanView, request: str) -> Optional[lane.Request]:
+    """計画が動いていて（区切りで止めた計画を含む）リクエストが開いていれば、そのリクエスト。ほかは None の純粋な関数。"""
+    found = view.requests.get(request)
+    if view.state not in WATCHED_STATES or found is None or found.closed is not None:
+        return None
+    return found
+
+
+def _watched_request(conn: Any, plan_id: str, request: str) -> Optional[tuple[lane.PlanView, dict[str, list[lane.LaneRow]]]]:
+    """計画の錠を取り、計画が動いていて（区切りで止めた計画を含む）リクエストが開いていれば、読み直した計画と順番表。ほかは None。"""
+    lane.lock_plan(conn, plan_id)
+    view, rows = lane.read_view(conn, plan_id)
+    if watched_open(view, request) is None:
+        return None
+    return view, rows
+
+
+def record_delivered(conn: Any, plan_id: str, request: str, via: str) -> bool | None:
+    """回答を渡した記録（`answer_delivered`）を書く。同じ経路の記録が既にあれば書かずに偽。
+
+    計画が動いていない・リクエストが閉じていれば書かずに None（判断が読み直す）。
+    """
+    got = _watched_request(conn, plan_id, request)
+    if got is None:
+        return None
+    if got[0].requests[request].delivered == via:
+        return False
+    table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": via})])
+    return True
+
+
+def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
+    """レーンが受け取った記録（`resumed_seq` ≥ 回答の番号）を確かめ、リクエストを閉じる（`request_closed`。書き込み元は耐久ワークフロー）。
+
+    レーンの作業を特定できなかった回答は、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
+    リクエストが閉じていれば書かずに None。
+    """
+    got = _watched_request(conn, plan_id, request)
+    if got is None:
+        return None
+    view, rows = got
+    found = next((d for d in pending(view, rows) if d.request == request), None)
+    if found is None or not (found.resumed if found.row else found.delivered):
+        return False
+    table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)
+    return True

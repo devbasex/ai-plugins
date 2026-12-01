@@ -7,7 +7,6 @@ import dataclasses
 import json
 import shutil
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 
 import git_sandbox
@@ -15,7 +14,16 @@ import pytest
 
 from ndf.adapters import git as git_mod
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, changes_decide, checks_decide, forms_decide, gather, materials_decide, version_decide
+from ndf.domains.release import (
+    assemble,
+    changes_decide,
+    checks_decide,
+    forms_decide,
+    gather,
+    materials_decide,
+    notes_decide,
+    version_decide,
+)
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import version_store as store_mod
@@ -38,23 +46,25 @@ def _target(channel: str = "production", level: str = "patch") -> assemble.Targe
     return assemble.Target(channel, level, "develop", "main", "origin")
 
 
-def _node(number: int, title: str, conclusion: str) -> dict:
+def _node(number: int, title: str, conclusion: str, body: str = "") -> dict:
     run = {"__typename": "CheckRun", "name": "pytest", "status": "COMPLETED", "conclusion": conclusion}
     skipped = {"__typename": "CheckRun", "name": "smoke", "status": "COMPLETED", "conclusion": "SKIPPED"}
     status = {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
     rollup = {"contexts": {"nodes": [run, skipped, status]}}
-    return {"number": number, "title": title, "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}
+    return {"number": number, "title": title, "body": body, "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}
 
 
-def _origin_with_change(tmp_path: Path, test_only: bool, extra: tuple[str, ...] = ()) -> Path:
-    """本番（main）の後に、ベースブランチ（develop）へ PR #5 をマージした origin と、その clone。`extra` は同じ PR で足すファイル。"""
+def _origin_with_change(tmp_path: Path, test_only: bool, extra: tuple[str, ...] = (), changelog: bool = True) -> Path:
+    """本番（main）の後に、ベースブランチ（develop）へ PR #5 をマージした origin と、その clone。`extra` は同じ PR で足すファイル。
+    `changelog` が偽なら `CHANGELOG.md` を置かない。"""
     seed = init_repo(tmp_path / "seed")
     write_json(
         seed / ".claude-plugin" / "marketplace.json", {"plugins": [{"name": "kit", "source": "./tools/kit", "description": "Kit (v1.2.3)"}]}
     )
     write_json(seed / "tools" / "kit" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": "1.2.3"})
     write_json(seed / ".ndf" / "project.json", {"version": 1, "branch_strategy": _plugin_on_develop()})
-    (seed / "CHANGELOG.md").write_text("# 変更履歴\n\n## [kit 1.2.3] - 2026-01-01\n\n- 前\n", encoding="utf-8")
+    if changelog:
+        (seed / "CHANGELOG.md").write_text("# 変更履歴\n\n## [kit 1.2.3] - 2026-01-01\n\n- 前\n", encoding="utf-8")
     git_sandbox.sh(seed, "add", "-A")
     git_sandbox.sh(seed, "commit", "-q", "-m", "init")
     git_sandbox.sh(seed, "branch", "main")
@@ -74,9 +84,9 @@ def _origin_with_change(tmp_path: Path, test_only: bool, extra: tuple[str, ...] 
     return clone(tmp_path, origin, "work")
 
 
-def _hub(tmp_path: Path) -> FakeHub:
+def _hub(tmp_path: Path, body: str = "") -> FakeHub:
     """`tmp_path/origin.git` を GitHub の代わりに読む偽物（資料のマージ先の設定を照会で読む。#4795）。"""
-    hub = FakeHub(node_data={5: _node(5, "直した", "SUCCESS")}, origin=tmp_path / "origin.git")
+    hub = FakeHub(node_data={5: _node(5, "直した", "SUCCESS", body)}, origin=tmp_path / "origin.git")
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 9, "html_url": "https://example.invalid/pull/9"}
     hub.responses[("PATCH", "/repos/o/r/issues/9")] = {"html_url": "https://example.invalid/pull/9"}
     return hub
@@ -85,17 +95,17 @@ def _hub(tmp_path: Path) -> FakeHub:
 def test_assemble_builds_branch_and_pull_with_materials(tmp_path: Path) -> None:
     work = _origin_with_change(tmp_path, test_only=False)
     hub = _hub(tmp_path)
-    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY, today=lambda: date(2026, 11, 17))
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert (built.branch, built.version, built.pr) == ("release/v1.2.4", "1.2.4", 9)
     shown = git_sandbox.sh(work, "show", "origin/release/v1.2.4:tools/kit/.claude-plugin/plugin.json")
     assert json.loads(shown)["version"] == "1.2.4"
-    log = git_sandbox.sh(work, "show", "origin/release/v1.2.4:CHANGELOG.md")
-    assert log.index("## [kit 1.2.4]") < log.index("## [kit 1.2.3]") and "- 直した（#5）" in log
-    assert "## [kit 1.2.4] - 2026-11-17\n" in log
     create = next(p for m, path, p in hub.requests if (m, path) == ("POST", "/repos/o/r/pulls"))
     assert (create["head"], create["base"]) == ("release/v1.2.4", "main")
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
     assert "- #5 直した（CI 2/2（スキップ 1））" in body and f"`{built.facts.head}`" in body
+    (block,) = notes_decide.blocks(body)
+    assert "- 直した（#5）" in block.text  # 利用者向けの変化が無い PR は題名と番号の 1 行（受け入れ条件 4）
+    assert "#### 移行の手順" not in block.text  # 移行の手順が 0 件の単位には見出しが無い（受け入れ条件 3）
     assert built.facts.head == git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip()
 
 
@@ -112,7 +122,7 @@ def test_issue_3615_materials_show_instructions_written_by_the_release_commit(tm
 
 
 def test_assemble_refuses_files_outside_the_declared_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """保存先のパス・CHANGELOG・手順の writes の外が変わっていれば、コミットも送信も PR もせずに止まる。"""
+    """保存先のパス・手順の writes の外が変わっていれば、コミットも送信も PR もせずに止まる。"""
     work = _origin_with_change(tmp_path, test_only=False)
     step = decl_mod.Step("stray", "production", ("unused",), ())
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
@@ -124,13 +134,6 @@ def test_assemble_refuses_files_outside_the_declared_paths(tmp_path: Path, monke
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
     assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
-
-
-@pytest.mark.parametrize("changelog", ["../CHANGELOG.md", "/etc/passwd"])
-def test_changelog_outside_the_repository_stops(tmp_path: Path, changelog: str) -> None:
-    """設定の CHANGELOG がリポジトリの外を指せば、読み書きの前に止まる。"""
-    with pytest.raises(decl_mod.NdfSettingsError, match="changelog"):
-        decl_mod.NdfSettings(changelog=changelog).changelog_path(tmp_path)
 
 
 def test_issue_2217_tests_only_change_is_not_released(tmp_path: Path) -> None:
@@ -150,6 +153,7 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
     since = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
     expected = [version_decide.Planned("kit", "1.2.3", "1.2.4", since)]
     assert list(facts.planned) == expected
+    notes = notes_decide.build([notes_decide.UnitInput("kit", "1.2.4", (notes_decide.PullBody(5, "直した", ""),))]).notes
     assert facts == materials_decide.Facts(
         "production",
         tuple(expected),
@@ -161,6 +165,8 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
         True,
         "main",
         git_sandbox.sh(work, "rev-parse", "origin/main:.ndf/project.json").strip(),
+        notes=notes,
+        representative="kit",
     )
     assert hub.requests == [] and hub.file_reads == ["main"]
     assert git_sandbox.sh(work, "branch", "--list").strip() == "* develop"

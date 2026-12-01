@@ -25,6 +25,7 @@ merge queue があればその方式でキューへの追加だけを送り、�
 
 `approval.via: review` の設定では、承認は GitHub のレビュー（ruleset の承認の規則）が持ち、NDF は証跡の代わりに write 以上の人の
 最新の承認のレビューのコミットを今の head と比べる（書き手は `github`。`trail.trail_writer`）。迂回でマージするときの証跡の検証は、担い手が MVV 判定の証跡を数えない（#3506 の I9）。
+どちらの方式でも、本文の変更点のブロックが版上げのコミットの値と違えば承認と数えない（`trail.notes_gap`。#4882 の不変条件 I3）。
 """
 
 from __future__ import annotations
@@ -43,11 +44,11 @@ from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
-from ndf.contracts import facts
 from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
+from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
@@ -65,14 +66,10 @@ BYPASS_OK = BYPASS_ORDER[BYPASS_ORDER.index("pull_requests_only") :]
 REAPPROVE = "承認を取り直してください"
 # 人のマージを待つときの停止理由の種類（NDF はマージしない。正常な否定の結果）
 HUMAN_KIND = "not_applicable"
-# 結論の出ていない状態（事実の表 ci-outcomes の pending。commit status の `pending` を含む）
-PENDING_STATES = frozenset(facts.ids("ci-outcomes", outcome="pending"))
 # マージキューへ入れた PR がマージされたかを読み直す間隔（秒）
 QUEUE_POLL_SECONDS = 30.0
 # merge queue を読むページの上限（オーナーは merge_queue。本番の PR の確かめが読み切れる範囲として land の名前でも引ける）
 QUEUE_PAGES = merge_queue.QUEUE_PAGES
-# 従来の保護の `app_id` で「どの発行元でもよい」を表す値
-ANY_APP = -1
 
 
 class Required(NamedTuple):
@@ -99,65 +96,6 @@ class Landed(NamedTuple):
     # CD の判定で古いと決めた回答の担い手（`approval_decide.STALE_USER`・`STALE_MVV`）と、書いた後処理の完了の記録のコメントの ID
     stale: str | None = None
     done_comment: int | None = None
-
-
-def _status_run(status: dict, app: int | None = None) -> dict:
-    """commit status 1 件を check run の形にする（`ci.read` に渡す）。`app` は書き手の GitHub App（分かれば `app.id` に入れる）。"""
-    state = text_of(status["state"]).lower()
-    conclusion = "" if state in PENDING_STATES else state
-    run = {
-        "name": text_of(status["context"]),
-        "status": "completed" if conclusion else "in_progress",
-        "conclusion": conclusion,
-        "completed_at": text_of(status["updated_at"]) if conclusion else "",
-        "started_at": text_of(status["created_at"]),
-        "id": int(status["id"]),
-    }
-    if app is not None:
-        run["app"] = {"id": app}
-    return run
-
-
-def _list(raw: dict, key: str) -> list:
-    """`raw[key]` が配列ならそれ、ほかは空の配列。"""
-    got = raw.get(key)
-    return got if isinstance(got, list) else []
-
-
-def _app(value: object) -> int | None:
-    """発行元のアプリの ID（指定が無い・どれでもよい（-1）なら None）。"""
-    return value if isinstance(value, int) and not isinstance(value, bool) and value != ANY_APP and value > 0 else None
-
-
-def _protection_checks(branch: dict) -> list[tuple[str, int | None]]:
-    """`GET /branches/<名前>` の従来の保護の必須のチェック（名前, 発行元）。`contexts` は発行元を持たない。"""
-    protection = branch.get("protection")
-    checks = protection.get(REQUIRED_RULE) if isinstance(protection, dict) else None
-    if not isinstance(checks, dict):
-        return []
-    contexts: list[tuple[str, int | None]] = [(text_of(c), None) for c in _list(checks, "contexts")]
-    return contexts + [(text_of(c["context"]), _app(c.get("app_id"))) for c in _list(checks, "checks") if isinstance(c, dict)]
-
-
-def _restricted(name: str, apps: dict[str, frozenset[int]]) -> list[frozenset[int]]:
-    """チェックの名前 `name` が `ci.read` の検証で当たる、発行元を指定された必須のチェックのアプリの集合の並び。"""
-    return [want for required, want in apps.items() if ci.fulfils(name, required)]  # noqa: NDF201 上限: 発行元を指定した必須のチェックの数（ci.fulfils は名前の検証だけで外へ出ない）
-
-
-def _from_sources(runs: list[dict], apps: dict[str, frozenset[int]]) -> list[dict]:
-    """発行元を指定された必須のチェックに当たる実行は、指定のアプリのもの（check run と、そのアプリの bot が書いた commit status）
-    だけを残す（同じ名前の別の発行元を数えない。#3506）。
-
-    当たるかは `ci.read` と同じ検証（`ci.fulfils`）で決める。生の名前で絞ると、前置きや分割ジョブの末尾の付いた別の発行元の
-    実行（`other / pytest`）が絞り込みを抜け、`ci.read` が必須のチェックとして数える。同じ名前に別々のアプリが指定されていれば、
-    1 つの実行では満たせないため残さない（待ちが止める）。"""
-    return [r for r in runs if all(want == {_app_of(r)} for want in _restricted(text_of(r.get("name")), apps))]
-
-
-def _app_of(run: dict) -> object:
-    """実行の発行元のアプリの ID（`app` が無い commit status は None）。"""
-    app = run.get("app")
-    return app.get("id") if isinstance(app, dict) else None
 
 
 def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
@@ -373,31 +311,45 @@ def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strat
     return pair, branch_strategy.of_project(project)
 
 
-def gauge(hub: GitHub, pull: Pull, config: tuple[release_config.ConfigPair, Strategy], approval: Optional[int] = None,
-          human_only: Optional[bool] = None) -> Gauged:  # fmt: skip
+def gauge(
+    hub: GitHub,
+    pull: Pull,
+    config: tuple[release_config.ConfigPair, Strategy],
+    approval: Optional[int] = None,
+    human_only: Optional[bool] = None,
+    notes_checked: bool = True,
+) -> Gauged:
     """読んだ設定 `config` で CD の判定をする（何も書かない）。`human_only` を省けば、迂回の設定だけ ruleset を読んで決める
-    （読めなければ利用者の証跡だけを数える厳しい側）。`approval` を受けたら、数えた SSOT がその ID のときだけ承認とする。"""
+    （読めなければ利用者の証跡だけを数える厳しい側）。`approval` を受けたら、数えた SSOT がその ID のときだけ承認とする。
+    `notes_checked` が偽なら本文の変更点のブロックの不一致を見ない（`approval_state`）。"""
     pair, strategy = config
     if strategy.approval_via == "review":
-        return Gauged(_review_state(hub, pull.number), strategy, pair)
+        return Gauged(_review_state(hub, pull.number, notes_checked), strategy, pair)
     if human_only is None:
         landing = route_decide.landing_of(strategy)
         rules = hub.rule_facts(strategy.production) if landing.admin else None
         human_only = landing.admin and (rules is None or _bypasses(landing, rules.approvals))
-    got = trail.cd_judged(hub, pull, trail.now_of(hub, pull, pair, strategy), human_only)
+    got = trail.cd_judged(hub, pull, trail.now_of(hub, pull, pair, strategy), human_only, notes_checked=notes_checked)
     return Gauged(got._replace(judgment=approval_decide.pin_approval(got.judgment, approval)), strategy, pair)
 
 
-def approval_state(hub: GitHub, number: int, approval: Optional[int] = None, human_only: Optional[bool] = None) -> Gauged:
+def approval_state(
+    hub: GitHub, number: int, approval: Optional[int] = None, human_only: Optional[bool] = None, notes_checked: bool = True
+) -> Gauged:
     """`merge` と同じ承認の条件で、マージ先の設定を読んで判定する（何も書かない。承認を得たリリースの再開の判断にも使う）。
-    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。"""
+    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。
+    `notes_checked` が偽なら本文の変更点のブロックの不一致を見ず、承認が今の HEAD を指すかだけを返す（組み直しの知らせの要否。
+    マージの判断には使わない）。"""
     pull = hub.pull(number)
-    return gauge(hub, pull, config_of(hub, pull), approval, human_only)
+    return gauge(hub, pull, config_of(hub, pull), approval, human_only, notes_checked)
 
 
-def _review_state(hub: GitHub, number: int) -> trail.Read:
+def _review_state(hub: GitHub, number: int, notes_checked: bool = True) -> trail.Read:
     """`approval.via: review` の判定。承認のレビューのコミットが今の HEAD と同じなら承認。"""
     pull = hub.pull(number)
+    gap = trail.notes_gap(hub, pull) if notes_checked else []
+    if gap:
+        return trail.Read(pull, approval_decide.notes_stale(gap, pull.head_sha))
     commit, head = trail.review_commit(hub, number), pull.head_sha
     if commit == head.lower():
         judgment = approval_decide.Judgment(approval_decide.APPROVED, f"GitHub のレビューが {head[:12]} を承認した")
@@ -449,7 +401,7 @@ class Lander:
     def required(self, branch: str) -> Required:
         """マージ先のブランチの規則（ruleset。全ページ）と従来の保護の必須のチェック（承認の commit status を除く）。"""
         pairs: list[tuple[str, int | None]] = [
-            (text_of(check["context"]), _app(check.get("integration_id")))
+            (text_of(check["context"]), required_checks.app_of_id(check.get("integration_id")))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
             for check in rule["parameters"][REQUIRED_RULE]
@@ -460,7 +412,7 @@ class Lander:
             if exc.status != NOT_FOUND:
                 raise
             got = {}
-        pairs += _protection_checks(got if isinstance(got, dict) else {})
+        pairs += required_checks.protection_checks(got if isinstance(got, dict) else {})
         pairs = [(n, app) for n, app in pairs if n != approval_decide.STATUS_CONTEXT]
         apps: dict[str, set[int]] = {}
         for name, app in pairs:
@@ -475,13 +427,13 @@ class Lander:
         書き手の bot のアプリを付ける（指定のアプリが付けた status を満たしたと数える。#3506）。`bots` は bot ごとのアプリのバックアップ。"""
         if not apps:
             combined = self.hub.rest("GET", f"/repos/{self.hub.repo}/commits/{sha}/status", params={"per_page": 100})
-            statuses = _list(combined, "statuses") if isinstance(combined, dict) else []
-            return self.hub.check_runs(sha) + [_status_run(s) for s in statuses if isinstance(s, dict)]
-        return self.hub.check_runs(sha) + [_status_run(s, self._status_app(s, apps, bots)) for s in self.hub.statuses(sha)]
+            statuses = required_checks.array_of(combined, "statuses") if isinstance(combined, dict) else []
+            return self.hub.check_runs(sha) + [required_checks.status_run(s) for s in statuses if isinstance(s, dict)]
+        return self.hub.check_runs(sha) + [required_checks.status_run(s, self._status_app(s, apps, bots)) for s in self.hub.statuses(sha)]
 
     def _status_app(self, status: dict, apps: dict[str, frozenset[int]], bots: dict[str, int | None]) -> int | None:
         """発行元を指定された必須のチェックに当たる commit status の書き手のアプリ（当たらない・bot でなければ None）。"""
-        if not _restricted(text_of(status.get("context")), apps):
+        if not required_checks.restricted(text_of(status.get("context")), apps):
             return None
         creator = status.get("creator")
         login = text_of(creator.get("login")) if isinstance(creator, dict) else ""
@@ -495,7 +447,7 @@ class Lander:
         bots: dict[str, int | None] = {}
 
         def reader() -> ci.Reading:
-            return ci.read(_from_sources(self._runs(pull.head_sha, required.apps, bots), required.apps), required.names, [])
+            return ci.read(required_checks.from_sources(self._runs(pull.head_sha, required.apps, bots), required.apps), required.names, [])
 
         left = max(0.0, deadline - self.clock())
         watched = self.wait(reader, left) if self.wait is not None else ci.Watch(reader, left).run()
@@ -560,6 +512,11 @@ class Lander:
             return Landed(
                 False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {now.head_sha[:12]} へ動いた。{REAPPROVE}"
             )
+        gap = trail.notes_gap(self.hub, now)
+        if gap:
+            return Landed(
+                False, "refused", f"#{pull.number} は承認されていない: {approval_decide.notes_stale(gap, now.head_sha).detail}。{REAPPROVE}"
+            )
         if trail.review_commit(self.hub, pull.number) != pull.head_sha.lower():
             return Landed(
                 False,
@@ -571,7 +528,8 @@ class Lander:
     def _approved_at(self, number: int, head: str) -> bool:
         """PR `number` の今の HEAD `head` が、設定の承認の受け方（`approval.via`）で承認されているか。"""
         if self._by_review():
-            return trail.review_commit(self.hub, number) == head.lower()
+            now = self.hub.pull(number)
+            return now.head_sha == head and not trail.notes_gap(self.hub, now) and trail.review_commit(self.hub, number) == head.lower()
         got = trail.read(self.hub, number)
         return got.pull.head_sha == head and got.judgment.approved
 

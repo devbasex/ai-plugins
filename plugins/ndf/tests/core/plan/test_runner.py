@@ -599,3 +599,13 @@ def test_a_run_waiting_for_approval_in_the_old_place_recovers_the_same_round_aft
     assert sorted(p.name for p in old.iterdir()) == ["format.json"]
     after = json.loads((moved_dir / runner.RUN_FILE).read_text(encoding="utf-8"))
     assert (after["key"], after["digest"], after["paths"]) == (key, digest, "legacy")
+
+
+def test_final_result_carries_the_merge_of_this_run_only(two_steps):
+    """プランの結果の `metrics.merge` は、この回のステップが残したマージの結果である（#4304 の Task 7）。別の回の記録は載せない。"""
+    records._keep_merge(two_steps.state_dir, "run-other", "merged")
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert "merge" not in out["metrics"]
+    records._keep_merge(two_steps.state_dir, two_steps.run_id, "deferred")
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert out["metrics"]["merge"] == "deferred"

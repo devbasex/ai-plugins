@@ -1,6 +1,6 @@
 """保存先の表（`locations`・`ndf-files`）から、起点からの相対パスを引く。
 
-表の列 `path` を読むのはこのモジュールだけで、`ndf.core.places` もここを呼ぶ。起点（列 `root`・`env`）は扱わない。
+表の列 `path` を読むのはこのモジュールだけで、`ndf.core.places` もここを呼ぶ。起点（列 `root`）は扱わず、列 `env` は名前を返すだけで値を読まない。
 標準ライブラリと `ndf.identity` だけを読むので、`ndf.core.places` を読めない所（層の下の `ndf.contracts`・`ndf.adapters` と、
 `jsonschema` を読めない hook のエントリポイント）からも呼べる。表の形は `ndf check` の規則 `facts` が確かめるので、ここでは確かめない。
 """
@@ -44,3 +44,8 @@ def file_rel(row: str) -> str:
     """表 `ndf-files` の行 `row` の、保存先の起点からの相対パス（`<locations の path>/<ndf-files の path>`）。"""
     found = _row("ndf-files", row)
     return f"{rel(found['location'])}/{found['path']}"
+
+
+def env_of(name: str) -> str | None:
+    """表 `locations` の行 `name` を差し替える環境変数の名前。列 `env` が無ければ None。"""
+    return _row("locations", name).get("env")

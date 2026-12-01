@@ -1,0 +1,7 @@
+{
+  "meaning": "ラッパーが回答の 1 行を会話へ入力できなかったか、上限までに入力の結果が無い。返送は起動し直しで渡す",
+  "std_type": "runtime",
+  "exit": "failed",
+  "route": "step",
+  "retry": null
+}

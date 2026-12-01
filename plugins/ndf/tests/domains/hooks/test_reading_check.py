@@ -260,3 +260,35 @@ def test_the_tracking_branches_are_read_by_exact_name(tmp_path: Path, monkeypatc
         git_sandbox.sh(repo, "update-ref", f"refs/remotes/origin/{name}", sha)
     assert rc._refs(repo, ["refs/remotes/origin/design/x", "refs/remotes/origin/none"], 10) == {"refs/remotes/origin/design/x": sha}
     assert rc._refs(repo, ["refs/remotes/origin/sprint"], 10) == {"refs/remotes/origin/sprint/a": sha}
+
+
+def _check(cwd: Path, source: Optional[str]) -> tuple[Any, Any]:
+    """guard を直に呼び、（判定, 入力のオブジェクト）を返す。"""
+    tool_input = {"questions": QUESTIONS} | ({"metadata": {"source": source}} if source is not None else {})
+    payload = sample("claude", "PreToolUse", cwd, tool_name="AskUserQuestion", tool_input=tool_input)
+    ctx = context.HookContext("claude", "PreToolUse", payload)
+    deadline = tables.policy_value("hook.budget.pre-tool-use", "margin") + 5.0
+    return rc.check(ctx, dispatch.GuardServices(reading.checks_path().parent, Counter.unusable(), deadline)), ctx.payload
+
+
+@pytest.mark.parametrize(
+    ("setup", "word"),
+    [("none", "no_record"), ("moved", "head_moved"), ("match", "ok"), ("no_head", "no_head"), ("dir", "unreadable")],
+)
+def test_the_outcome_of_the_same_input_is_kept(root: Path, monkeypatch, setup: str, word: str) -> None:
+    """#4304 の I5: 同じ実行の入力のオブジェクトで、check が決めた結果の語を返す（ask-forward がレーンで拒否に使う）。"""
+    if setup == "dir":
+        reading.checks_path().mkdir(parents=True)
+    elif setup != "none":
+        _record((PR,))
+        _refs(monkeypatch, {"moved": MOVED, "match": HEAD, "no_head": None}[setup])
+    _, payload = _check(root, GATE)
+    assert rc.outcome_of(payload) == word
+
+
+def test_the_outcome_of_a_question_without_the_category_or_of_another_input_is_none(root: Path, monkeypatch) -> None:
+    _no_git(monkeypatch)
+    _, payload = _check(root, None)
+    assert rc.outcome_of(payload) is None
+    _, payload = _check(root, GATE)
+    assert rc.outcome_of(dict(payload)) is None

@@ -8,9 +8,36 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | --- | --- | --- | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | ndf | string | 秘密 | 子の claude へ渡した API キー。親の環境の値は、登録済みアカウントと従量の接続の子へ渡さない（認証の変数） | 内部（予告なく変えてよい） |
 | `ANTHROPIC_AUTH_TOKEN` | user | string | 秘密 | Claude Code が Authorization に載せるトークン（ログインより上の認証の源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_AWS_API_KEY` | user | string | 秘密 | AWS の上の Claude Platform の API キー（Claude Code が読む）。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_AWS_BASE_URL` | user | string | — | AWS の上の Claude Platform の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_AWS_WORKSPACE_ID` | user | string | — | AWS の上の Claude Platform のワークスペース（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_BASE_URL` | user | string | — | Claude の API の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_BEDROCK_BASE_URL` | user | string | — | Bedrock の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` | user | string | — | Bedrock の Mantle の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_CUSTOM_HEADERS` | user | string | 秘密 | Claude Code が要求に足すヘッダー（Authorization などの資格情報を含みうる）。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_FEDERATION_RULE_ID` | user | string | — | 認証のプロファイルのフェデレーションの規則（認証の優先順位でログインより上に来る源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_FOUNDRY_API_KEY` | user | string | 秘密 | Foundry の API キー（Claude Code が読む）。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_FOUNDRY_AUTH_TOKEN` | user | string | 秘密 | Foundry の認証のトークン（Claude Code が読む）。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_FOUNDRY_BASE_URL` | user | string | — | Foundry の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_FOUNDRY_RESOURCE` | user | string | — | Foundry のリソースの名前（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_GOOGLE_CLOUD_BASE_URL` | user | string | — | Google Cloud の上の Claude Platform の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_GOOGLE_CLOUD_LOCATION` | user | string | — | Google Cloud の上の Claude Platform の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_GOOGLE_CLOUD_PROJECT` | user | string | — | Google Cloud の上の Claude Platform のプロジェクト（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID` | user | string | — | Google Cloud の上の Claude Platform のワークスペース（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_MODEL` | user | string | — | Claude Code が使うモデル。Bedrock の接続確認と、従量の接続の子の起動の --model が読む。見守りプロセス（ndf lanes keep）は、呼び出し元の値を取り除いて計画を始めたときの値を入れる。AWS のアカウント ID を含む ARN を指定できるので tmux の引数に載せない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_ORGANIZATION_ID` | user | string | — | 認証のプロファイルの組織（認証の優先順位でログインより上に来る源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_PROFILE` | user | string | — | 認証のプロファイルの名前（認証の優先順位でログインより上に来る源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
+| `ANTHROPIC_VERTEX_BASE_URL` | user | string | — | Vertex AI の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_VERTEX_PROJECT_ID` | user | string | — | Vertex AI のプロジェクト（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `AWS_ACCESS_KEY_ID` | user | string | 秘密 | AWS のアクセスキーの ID。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない。保存した設定の確かめで AWS の CLI を打つときも渡さない | 内部（予告なく変えてよい） |
+| `AWS_BEARER_TOKEN_BEDROCK` | user | string | 秘密 | Bedrock の API キー（Claude Code と AWS の CLI が読む）。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない | 内部（予告なく変えてよい） |
+| `AWS_CONFIG_FILE` | user | path | — | AWS の設定ファイルのパス。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `AWS_DEFAULT_REGION` | user | string | — | AWS の既定の地域。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `AWS_PROFILE` | user | string | — | AWS の資格情報のプロファイルの名前。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `AWS_REGION` | user | string | — | AWS の地域。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
+| `AWS_SECRET_ACCESS_KEY` | user | string | 秘密 | AWS のシークレットアクセスキー。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない。保存した設定の確かめで AWS の CLI を打つときも渡さない | 内部（予告なく変えてよい） |
+| `AWS_SESSION_TOKEN` | user | string | 秘密 | AWS の一時的な資格情報のセッショントークン。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない。保存した設定の確かめで AWS の CLI を打つときも渡さない | 内部（予告なく変えてよい） |
+| `AWS_SHARED_CREDENTIALS_FILE` | user | path | — | AWS の資格情報のファイルのパス。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `CLAUDECODE` | runtime | flag | — | Claude Code の中で動いているマーカー（ホストの推定）。中継が起動するセッションへ渡さない（残ると claude が入れ子の起動を断る） | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_EFFORT_LEVEL` | user | string | — | Claude Code が読む effort の指定で、子の中で --effort より優先する。NDF は値を検証しない（#2944）。あれば NDF の起動は選択肢の effort を足さずに子へ引き継ぎ、実験に数えない。NDF_LAUNCH_EFFORT か起動の引数で effort を指定した起動では子の環境から外す | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` | ndf | string | — | 中継が起動する claude へ false を渡し、入力欄のサジェストを止める（人の入力と取り違えない） | 内部（予告なく変えてよい） |
@@ -18,6 +45,12 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLAUDE_CODE_OAUTH_TOKEN` | user | string | 秘密 | Claude Code の OAuth のトークン（ログインより上の認証の源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_PLUGIN_CACHE_DIR` | ndf | path | — | Claude Code のプラグインのキャッシュの保存先。登録済みアカウントの子には、親にあればその値、無ければ <共有の設定ディレクトリ>/plugins を入れる（アカウントを替えてもプラグインを入れ直さない） | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_SESSION_ID` | runtime | string | — | Claude Code の今のセッションの ID。判定の記録と再起動の行をセッションに結ぶ。中継が起動するセッションへ親の ID を渡さない | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` | user | flag | — | AWS の上の Claude Platform の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH` | user | flag | — | Google Cloud の上の Claude Platform の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_BEDROCK_AUTH` | user | flag | — | Bedrock の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | user | flag | — | Foundry の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_MANTLE_AUTH` | user | flag | — | Bedrock の Mantle の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_SKIP_VERTEX_AUTH` | user | flag | — | Vertex AI の認証を省く指定（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_USE_ANTHROPIC_AWS` | user | flag | — | AWS 上の Claude Platformを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD` | user | flag | — | Google Cloud 上の Claude Platformを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_USE_BEDROCK` | user | flag | — | Amazon Bedrockを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
@@ -26,8 +59,10 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLAUDE_CODE_USE_VERTEX` | user | flag | — | Google Vertex AIを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CONFIG_DIR` | user | path | — | Claude Code の設定の保存先。中継の複製（ndf/relay.py）をこの下へ置く。無ければ ~/.claude。登録済みアカウントの子にはアカウントの設定ディレクトリの絶対パスを入れ、従量の接続と API キーの子には共有の設定ディレクトリを入れ直す | 内部（予告なく変えてよい） |
 | `CLAUDE_PLUGIN_ROOT` | runtime | path | — | プラグインの根。無ければ読み手の位置から求める。ホストの推定では Claude Code のマーカー。bin/ndf が自分の根を入れるため、中継が起動するセッションへ渡さない（セッションの hook には Claude Code が入れる） | 内部（予告なく変えてよい） |
+| `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
+| `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
 | `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |
@@ -36,12 +71,16 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `GITHUB_RUN_ID` | ci | string | — | GitHub Actions の実行の ID。release-steps merge --approval が後処理の完了の記録に書く。無ければ 0 を書く（#4795） | 内部（予告なく変えてよい） |
 | `GITHUB_SERVER_URL` | ci | string | — | GitHub の URL。release-steps merge --approval が後処理の完了の記録に書く実行の URL を組む。無ければ https://github.com | 内部（予告なく変えてよい） |
 | `GIT_ASKPASS` | user | path | — | git の認証の問い合わせ先。VS Code の窓の中の値は窓を閉じると固まるため、中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
+| `GOOGLE_APPLICATION_CREDENTIALS` | user | path | — | Google Cloud の資格情報のファイルのパス。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `GOOGLE_WORKSPACE_CLI_TOKEN` | user | string | 秘密 | gws（Google Workspace の CLI）へ渡すトークン。あれば gws の認証の確かめは、gws auth status が auth_method: none を返しても認証済みとする。無ければ gws auth status で決め、credential_source が none のときと、client_secret.json で auth_method が none のときだけ未認証とする | 内部（予告なく変えてよい） |
 | `HOME` | user | path | — | 利用者のホームディレクトリ。worktree の書き込み先の判定が ~ で始まるパスを解くときと、学習の結果のキャッシュの保存先を求めるときに読む。無ければ ~ を空として解く | 内部（予告なく変えてよい） |
 | `KIRO_AGENT` | runtime | string | — | Kiro のエージェントの名前（ホストの推定） | 内部（予告なく変えてよい） |
 | `KIRO_PLUGIN_ROOT` | runtime | path | — | Kiro のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
 | `LANG` | user | string | — | 利用者のロケール。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LANGUAGE` | user | string | — | メッセージの言語の優先順。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LC_*` | user | string | — | ロケールの分類ごとの上書き（LC_ALL・LC_CTYPE など。末尾の * は前方一致）。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `LC_ALL` | user | string | — | 利用者のロケールの上書き。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LOGNAME` | user | string | — | ログインの名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `NDF_ACCOUNTS_DIR` | user | path | — | アカウントの登録の保存先（ndf relay account の登録のサブコマンド）。無ければ <共有の設定ディレクトリ>/ndf/accounts（旧いプラグインと同じ保存先） | 内部（予告なく変えてよい） |
 | `NDF_ACCOUNT_GENERATION` | ndf | string | — | 登録済みアカウントの子で、起動を確かめた登録の世代（空文字は世代の無い登録）。子の ndf plan がリースと上限の後の替え先の判断に使う。従量の接続と API キーの子には渡さない | 内部（予告なく変えてよい） |
 | `NDF_AI_CHILD` | ndf | flag | — | NDF が非対話で起動した AI の子（worker・Skill を回す起動・判定・相手役・修正担当・委譲）のマーカー。起動の承認と取り消しはこの値があれば拒む（#1959）。無ければ NDF が起動した AI の中ではない。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
@@ -104,10 +143,13 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログと実験の記録の行の mode にする。割り付ける組と確率は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_WORKTREE_BASE` | user | path | — | cross 系の作業場所の保存先。無ければメインディレクトリの下 | 内部（予告なく変えてよい） |
 | `PATH` | user | string | — | 外部 CLI（gh・claude・codex）の実行ファイルを探す道。下限の比べ（cli_floor）が、起動へ渡す環境に無ければこのプロセスの値で、起動と同じ実行ファイルを解く。どちらにも無ければ既定の道（os.defpath） | 内部（予告なく変えてよい） |
+| `SHELL` | user | path | — | 利用者のシェル。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `SLACK_BOT_TOKEN` | user | string | 秘密 | Slack の通知のトークン。無ければ通知しない | 内部（予告なく変えてよい） |
 | `SLACK_CHANNEL_ID` | user | string | — | Slack の通知先のチャンネル | 内部（予告なく変えてよい） |
+| `TERM` | user | string | — | 端末の種類。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TMPDIR` | user | path | — | 一時ファイルの置き先。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TZ` | user | string | — | 利用者のタイムゾーン。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `USER` | user | string | — | 利用者の名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が NDF の依存の環境（<キャッシュ>/ndf/venv/<バージョン>）を指して uv へ渡す。中継が起動するセッションへ渡すと、セッションの中の uv run が NDF の環境を書き換えるため渡さない | 内部（予告なく変えてよい） |
 | `UV_RUN_RECURSION_DEPTH` | runtime | integer | — | uv run が入れ子の深さとして入れる。中継が起動するセッションへ渡すと、セッションの中の uv run の深さを誤って数えるため渡さない | 内部（予告なく変えてよい） |
 | `VIRTUAL_ENV` | runtime | path | — | uv run が NDF の依存の環境を指して入れる。中継が起動するセッションへ渡すと、セッションの中の uv と python が NDF の環境を使うため渡さない | 内部（予告なく変えてよい） |
@@ -116,4 +158,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `VSCODE_GIT_ASKPASS_NODE` | user | path | — | VS Code の git 認証の部品。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `VSCODE_GIT_IPC_HANDLE` | user | path | — | VS Code の git 認証の通り道。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `XDG_BIN_HOME` | user | path | — | PATH のエントリポイント（ndf-relay）を置く保存先。無ければ ~/.local/bin | 内部（予告なく変えてよい） |
+| `XDG_CACHE_HOME` | user | path | — | キャッシュの置き先。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `XDG_CONFIG_HOME` | user | path | — | XDG の設定の保存先。無ければ ~/.config。GitHub CLI などの子のコマンドが設定を読む場所を決める | 内部（予告なく変えてよい） |
+| `XDG_DATA_HOME` | user | path | — | データの置き先。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `XDG_STATE_HOME` | user | path | — | XDG の状態の保存先。無ければ ~/.local/state | 内部（予告なく変えてよい） |
