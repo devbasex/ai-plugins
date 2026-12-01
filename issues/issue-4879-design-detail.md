@@ -67,7 +67,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/domains/crossrefactor/withdraw.py` | 新設 | 自分のコミットの組を打ち消す | `worktree`・`final_gate` | `withdraw` | `squash_revert`・`try_undo`・`undo`・`resume_undo` |
 | `s/domains/crossrefactor/effect_decide.py` | 新設 | 効き目の基準と集計 | `contracts/limits` | `effect_decide` | `screen`・`after_of`・`totals` |
 | `s/domains/crossrefactor/effect.py` | 新設 | `lizard` で関数を測る | `effect_decide`・`symbols_decide`・`lizard` | `effect` | `functions`・`measure`・`exists`・`screen_items`・`record_after` |
-| `s/domains/crossrefactor/drive.py` | 変更 | 工程の順序 | 上の依存の向き | `RunConfig`・`Ports`・`Finish`・`_Run` | `drive`・`_open`・`_init`・`_plan`・`_record_phase`・`_launch_status`・`_reset`・`_verify`・`_steps`・`_resume_protection`（変更）。`_summary`・`_done`（変更）。`_fetch_both`・`_base_of_pr`・`_final*`・`_record_final`・`_plan_comment`・`_publish`・`_gate_text`（削除か移動） |
+| `s/domains/crossrefactor/drive.py` | 変更 | 工程の順序 | 上の依存の向き | `RunConfig`・`Ports`・`Finish`・`_Run` | `drive`・`_open`・`_init`・`_plan`・`_record_phase`・`_launch_status`・`_reset`・`_verify`・`_undo_item`・`_steps`・`_resume_protection`（変更）。`_summary`・`_done`（変更）。`_fetch_both`・`_base_of_pr`・`_final*`・`_record_final`・`_plan_comment`・`_publish`・`_gate_text`（削除か移動） |
 | `s/domains/crossrefactor/cli.py` | 変更 | 引数と結果 | `drive`・`allocation`・`target` | `cli` | `_history`（新設）・`run_config`・`_run`・`_drive_parsers`・`_release_held`（変更） |
 | `s/domains/crossrefactor/final_gate.py` | 変更 | push と必須のチェックの読み取り | `ci`・`worktree` | `CiPort`・`GatePorts`・`Observed` | `send`・`conflicting`・`wait_ci`・`conclusions`・`gate_once`・`check_fix`（新設 / 変更）。`run_gate`・`ensure_mergeable`（削除） |
 | `s/domains/crossrefactor/final_gate_decide.py` | 変更 | 直しの範囲の判定 | `scoped` | `FinalFixVerdict` | `cause`（削除） |
@@ -593,7 +593,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | テストの確かめの基準（`merges` の `source: pr_head` で自分のコミットを含まない一番新しい行の `commit`、無ければ `start_head`）の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。`wait` が真なら終わりを待ち、`baseline.checks` に記録する。待ちの上限で実行中か割り当て待ちのチェックが残れば止める |
 | `conclude` | 同上 | 新設 | `(c: Closing) -> str` | 静的解析・push・判定・直し・原因の項目の戻しを回し、終わり方を返す |
 | `hand_off` | 同上 | 新設 | `(c: Closing, cause: str, failed: Sequence[str], *, push: bool) -> NoReturn` | PR の落ちとして直す担当へ渡す。`blame` があれば `finish_blame(cleared=False)` で終える。`push` なら今の HEAD を送り、`--pushed-out` に PR の先頭を書き、`final` を `stopped`（`kind` は `cause`）にして、結果 JSON の `metrics.failed_tests` に落ちたものの名前を載せて `GateStopped` を出す |
-| `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る。`reverted` は「戻した」の項目ごとに `{item, reason, culprit}` を作り、`culprit` には項目の `reverted_as` をそのまま写す。値は `"culprit"`・`"suspected"`・`"involved"` の列挙で、`undo_items` のキー `culprit`・`suspected`・`involved` と同じ名前である |
+| `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る。`reverted` は「戻した」の項目ごとに `{item, reason, culprit}` を作り、`culprit` には項目の `reverted_as` をそのまま写す。値は `"culprit"`・`"suspected"`・`"involved"` の列挙で、`undo_items` のキー `culprit`・`suspected`・`involved` と同じ名前である。`reverted_as` の無い「戻した」項目は `"culprit"` にする。この設計では項目を戻すすべての経路（`settle`・`_undo_item`）が書くので、無いのはこの変更より前の版が書いた状態ファイルだけである。前の版で項目を戻したのは項目自身の確かめで落ちた場合だけだったので、原因に当たる |
 | `post_plan_comment` | 同上 | 新設 | `(port: CommentPort, work: git.Git, pr: int, state: dict, save: Save, outcome: str) -> str` | PR の計画のコメントを 1 件に保って書く |
 | `publish` | 同上 | 新設 | `(c: Closing, kind: str, detail: str) -> dict[str, str]` | 出口の処理。コメント・完了報告・`outcome` の行 |
 
@@ -676,7 +676,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- |
 | `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None。直した PR の先頭をマージした後は、そのコミットのチェックを読む | 失敗なら担当を起動しない。待ちの上限で実行中なら停止 |
 | `conclude`・`hand_off` | 衝突も失敗も無ければ完了 | 前からの失敗だけで責了。`ok` で返る。項目がすべて戻れば見送り。新しい順の戻しが `rounds` 周に達すると、残る組を戻さずに `pr_ci_failed` | 上限で原因の項目だけが戻る。組をすべて戻しても落ちれば push して `pr_ci_failed`。渡した後は `blame` が無く、`metrics.failed_tests` に落ちたものの名前がある。停止の後の打ち直しは提案・実装を起動しない |
-| `ending_output` | 責了と完了が違う値。戻した項目の `culprit` が `culprit`・`suspected`・`involved` のどれかになる | マージが無ければ `base_merged` が偽 | — |
+| `ending_output` | 責了と完了が違う値。戻した項目の `culprit` が `culprit`・`suspected`・`involved` のどれかになる。項目の検証で戻した項目は `culprit` | マージが無ければ `base_merged` が偽。`reverted_as` の無い戻した項目は `culprit` | — |
 | `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない。他人のコメントは目印があっても編集せず、新しく作る |
 
 ## 効き目の測定（`effect.py`・`effect_decide.py`・`items_decide.py`・`prompt_decide.py`）
@@ -898,7 +898,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start, at}` も書く。`at` は書いた時刻（エポック秒） |
 | `_launch_status` | 同上 | 変更 | シグネチャは変えない | 結果を回収したら `running` を消し、`owned_files` を所有の記録に載せる |
 | `_reset` | 同上 | 変更 | シグネチャは変えない | 戻した後、`segments` を `kept_segments` で絞る |
-| `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行 |
+| `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行と `reverted_as: "culprit"` |
+| `_undo_item` | 同上 | 変更 | シグネチャは変えない | 状態を「戻した」にするときは、項目に `reverted_as: "culprit"` を書く。呼び手（`_verify` と、足したテストが収集されない・直す前のコードで通らないときの戻し）は、どれも項目自身の確かめで落ちた場合で、決定 13 の「原因と特定できた」に当たるためである。`undo_items` を通る戻し（`culprit_gate.settle`）は、この関数を使わず自分で `reverted_as` を書く |
 | `_steps` | 同上 | 変更 | シグネチャは変えない | 提案の前と最初の実装の前に `start_failed(wait=False)`、名前が返れば `hand_off("pr_ci_failed", push=False)`。項目の後に `conclude`。状態に `blame` か `undo_items` があれば、担当を起動せずに `conclude` へ進む |
 | `_resume_protection` | 同上 | 変更 | シグネチャは変えない | 手元の経路の再開で、`local_gate.own_changed` が返すファイルだけを保護の指定と比べる。当たれば `precondition` で停止し、コミットを残す。載せ直しの記録 `rebasing` の扱いは削る |
 | `_summary` | 同上 | 変更 | シグネチャは変えない | 要約の先頭に終わり方を書き、`outputs.refactor_ending` と `metrics.ending` を持たせる。`_gate_text` の文はここに統合する |

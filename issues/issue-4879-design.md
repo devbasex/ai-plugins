@@ -200,7 +200,7 @@ graph TD
 | `plan_comment` | コメントの番号・URL・本文のハッシュ値 |
 | `items[].effect` | 申告した効き目の種類、対象の測定値の前後 |
 | `items[].answers_rejection` | 前の取り消しの理由への対処 |
-| `items[].reverted_as` | 戻した項目の分類。`culprit`・`suspected`・`involved` のどれか。戻すときに `undo_items` のどのキーに載っていたかで決め、`undo_items` を消した後も残す |
+| `items[].reverted_as` | 戻した項目の分類。`culprit`・`suspected`・`involved` のどれか。`undo_items` を通して戻した項目は、どのキーに載っていたかで決め、`undo_items` を消した後も残す。項目の検証（足したテストの確かめを含む）で落ちて戻した項目は `culprit` にする（決定 13 の「原因と特定できた」に当たる）。結果 JSON へ写すとき、この値の無い戻した項目は `culprit` として扱う |
 
 履歴のファイル（今の `cross-refactoring-allocation.jsonl`）に、行の種類を 2 つ足す。配分の表は今も `kind: run` の行だけを読むので、変わらない。
 
