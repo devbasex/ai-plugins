@@ -793,10 +793,10 @@ def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
 
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
-    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（相手役を起動せずにテストから
-    続ける。#4850 の決定 6）。別の区分のラウンドが後にあっても続ける。未解決の指摘（別の区分の回答で加わったものを含む）・未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
+    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（テストから続ける。#4850 の決定 6）。
+    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
     record = ({}, *rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run)))[-1]
-    if plan.start is rd.Start.REJECTED or any(run.journal.pending(run.cfg.handed)):
+    if plan.start is rd.Start.REJECTED or run.journal.pending(run.cfg.handed)[1]:
         return None
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
@@ -976,7 +976,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     if (stopped := _tests_resume(run, plan)) is not None:
         ended, resumed = drive_tests.resume_tests(run, launch, stopped), 1
         _save(run)
-        if ended is not None:
+        if ended is not None and (ended != fin.CONVERGED or not run.journal.pending(run.cfg.handed)[0]):
             return _summary(run, ended, resumed)
         # 止まったラウンドが最後のラウンドなら、critical を直した（critical の無い修正は責了で終わる）
         extend = rd.CRITICAL_FIXED if stopped.get(rd.LAST) else None
