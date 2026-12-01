@@ -308,7 +308,11 @@ def _failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> li
     if causes.kind_of(cause) != "incomplete":
         return []
     keys = ("kind", "name", "reason")
-    ok = [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)] if isinstance(gaps, list) else []
+    ok = (
+        [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)]
+        if isinstance(gaps, list)
+        else []
+    )
     if ok:
         return ok
     detail = cause.get("detail")
@@ -329,7 +333,9 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
         summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
-    return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name), **extra)
+    return result.stopped(
+        TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name), **extra
+    )
 
 
 def report(v: View, m: Move) -> dict[str, Any]:
@@ -764,7 +770,9 @@ def answer(st: store.Store, machine_id: str, stage: str, value: str, reason: str
 # --- work（next が起動する作業） ----------------------------------------------------------------
 
 
-def _failed_with(s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any], gaps: Sequence[Mapping[str, Any]] = ()) -> model.EventDraft:
+def _failed_with(
+    s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any], gaps: Sequence[Mapping[str, Any]] = ()
+) -> model.EventDraft:
     """行を失敗にする事象の下書き（停止理由と、止まったステップ。欠けがあれば `gaps` へ載せる）。"""
     payload: dict[str, Any] = {"cause": cause, "step": step}
     if gaps:
