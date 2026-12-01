@@ -61,7 +61,7 @@
 | `src/ndf/core/route/__init__.py` | `immediate_fix` の説明を消す |
 | `tests/progress/` の `test_judgment.py`（新設）・`test_command.py`・`test_run.py`・`test_definition.py`・`test_lane_launch.py`・`test_plan.py`・`test_lane_machine.py`、`tests/domains/crossreview/test_crossreview_post_release.py`（新設） | 詳細設計書の「単体テストの観点」 |
 
-地図に無いファイルを足すタスクは、その「変更内容」に理由を書く（Task 8 の `lane/types.py`、Task 7・8・9・12 の `test_lane.py`・`test_lane_order.py`、Task 14 の `run_approval.py`・`model.py`・`gate/answering.py`、Task 19 の `tests/route/`）。
+地図に無いファイルを足すタスクは、その「変更内容」に理由を書く（Task 8 の `lane/types.py`、Task 7・8・9・12 の `test_lane.py`・`test_lane_order.py`、Task 14 の `run_approval.py`・`model.py`・`approval_decide.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py`、Task 19 の `tests/route/`）。
 
 見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -101,9 +101,9 @@
 
 ### Task 6: 判定のモードが違えば工程表を改訂 2 として作り直す
 - **対象ファイル:** `src/ndf/progress/judgment.py`・`src/ndf/progress/store.py`・`src/ndf/progress/command.py`・`src/ndf/progress/run.py`・`tests/progress/test_judgment.py`・`tests/progress/test_command.py`・`tests/progress/test_run.py`
-- **変更内容:** `redefine` と「改訂で引き継ぐもの」「改訂の工程の有効状態」、`store.append_definition`、結果 JSON の `items` の `mode_changed`、改訂 2 で `pending` に戻した要求の工程から `mode` のステップを外す流し直し、`--requirements` の判定の出所（`source`）の照合
+- **変更内容:** `redefine` と「改訂で引き継ぐもの」「改訂の工程の有効状態」、`store.append_definition`、結果 JSON の `items` の `mode_changed`、改訂 2 で `pending` に戻した要求の工程から `mode` のステップを外す流し直し、`--requirements` の判定の出所（`source`）の照合。判定の無い `--requirements` では、改訂 1 の要求の工程の `steps` から要求仕様を書く `requirements` を外し、`mode` だけにする（`mode` を外すのと同じ関数）
 - **満たす受け入れ条件:** 4517:6
-- **進め方:** 失敗するテスト（`--mode light` で判定が `standard` なら改訂 2 が足され、終えた要求の工程は終えたまま・`hotfix` から `standard` なら要求の工程は未着手に戻る・新しく現れる承認ゲートの工程を無効にしてあれば断る・出所の無い判定の `--requirements` を断る）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（`--mode light` で判定が `standard` なら改訂 2 が足され、終えた要求の工程は終えたまま・`hotfix` から `standard` なら要求の工程は未着手に戻る・新しく現れる承認ゲートの工程を無効にしてあれば断る・出所の無い判定の `--requirements` を断る・判定の無い `--requirements` だけで作ったスプリントの要求の工程は `mode` だけが流れ、要求仕様のプランを起動しない）→ 通す最小実装 → 整理
 
 ### Task 7: スプリントの始めにモードの混ざった課題を分ける
 - **対象ファイル:** `src/ndf/progress/command.py`・`src/ndf/progress/run.py`・`src/ndf/progress/lane/__init__.py`・`contracts/workflow/progress.json`・`contracts/workflow/context.schema.json`・`tests/progress/test_command.py`・`tests/progress/test_run.py`・`tests/progress/test_lane.py`
@@ -148,10 +148,10 @@
 - **進め方:** 失敗するテスト（`--from-branch` のスプリントの作業場所の用意がそのブランチで作業場所を作る・ブランチがリモートに無ければ `precondition`）→ 通す最小実装 → 整理
 
 ### Task 14: `operation` の外部への適用の前に判定し、必ず人の承認が要る単位は承認を待つ
-- **対象ファイル:** `contracts/workflow/stages/operation-implement.json`・`contracts/workflow/modes/operation.json`・`skills/development-workflow/references/operation-run.md`・`src/ndf/progress/run_approval.py`・`src/ndf/progress/model.py`・`src/ndf/progress/gate/answering.py`・`tests/progress/test_definition.py`・`tests/progress/test_run.py`
-- **変更内容:** `prepare`・`apply-gate`（`gate: release`）・`apply` の 3 ステップ、`operation.json` の「実装」をこの定義へ。`apply-gate` を人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、`service:operation` の承認を書いて通す。MVV 判定による省略（`model.mvv_skip`・`_confirm_mvv`）と、同じ対象への先の承認の使い回し（`standing_approval`・`prior_approval`）では、`apply-gate` を通さない。`gate: release` なので、使い回すと工程「デプロイ」など先のリリース承認でゲートが済んでしまうためである。3 のステップで、承認の見た対象が `apply_request.id` と同じで、実行計画かリクエストの sha256 が 1 の出力と同じ単位だけを適用する照合。dry-run の結果の判定と `mode_check` の `evidence`（実値を持たない）、記録に実値を書かない手順。`run_approval.py`・`model.py`・`gate/answering.py` は地図に無いが、人に問わずに通す分岐と回答した者 `service:operation` の扱いは今の承認ゲートの実装の中にしか置けないので足す（詳細設計書の「人に問わずに通す経路」）
+- **対象ファイル:** `contracts/workflow/stages/operation-implement.json`・`contracts/workflow/modes/operation.json`・`skills/development-workflow/references/operation-run.md`・`src/ndf/progress/run_approval.py`・`src/ndf/progress/model.py`・`src/ndf/progress/approval_decide.py`・`src/ndf/progress/gate/answering.py`・`src/ndf/progress/gate/asking.py`・`src/ndf/progress/gate/entry.py`・`tests/progress/test_definition.py`・`tests/progress/test_run.py`
+- **変更内容:** `prepare`・`apply-gate`（`gate: release`）・`apply` の 3 ステップ、`operation.json` の「実装」をこの定義へ。`apply-gate` を人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、`service:operation` の承認を書いて通す。MVV 判定による省略（`model.mvv_skip`・`_confirm_mvv`）と、同じ対象への先の承認の使い回し（`standing_approval`・`prior_approval`）では、`apply-gate` を通さない。使い回すと、`retry` で計画を作り直した後も、同じ工程「実装」の前の `apply_request.id` への承認でゲートが済んでしまうためである。承認は承認要求の全体に 1 つで取る。`apply-gate` への回答は `human` と中継と確かめられた `organizer` だけを受け、`conductor`・`service:*` は `production` によらず断る。`Target` に欄 `request` を足し、`ndf answer --seen-request` で渡した承認要求の ID を、1 の出力の `apply_request.id` と照らす。3 のステップで、承認の `seen.request` が `apply_request.id` と同じで、どの単位の sha256 も 1 の出力と同じときだけ、すべての単位を適用する照合。dry-run の結果の判定と `mode_check` の `evidence`（実値を持たない）、記録に実値を書かない手順。`run_approval.py`・`model.py`・`approval_decide.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py` は地図に無いが、人に問わずに通す分岐と、回答した者と見た対象の照合は今の承認ゲートの実装の中にしか置けないので足す（詳細設計書の「`operation` の承認の置き場所」）
 - **満たす受け入れ条件:** 4517:13
-- **進め方:** 失敗するテスト（認証・認可の変更を含む単位は承認の記録が無ければ適用しない・`needs_approval` が真の単位が無ければ `service:operation` の承認で人に問わずに通る・同じ行に先のリリース承認があっても `needs_approval` が真ならゲートが人の回答を待つ・直前の MVV 判定が省けると決めていても `needs_approval` が真ならゲートが人の回答を待つ・承認の後に sha256 か `apply_request.id` が変われば適用しない・承認しない回答で工程が失敗する）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（認証・認可の変更を含む単位は承認の記録が無ければ適用しない・`needs_approval` が真の単位が無ければ `service:operation` の承認で人に問わずに通る・工程「実装」に前の `apply_request.id` への承認がある状態で `retry` し、新しい計画で `needs_approval` が真ならゲートが人の回答を待つ・`--by conductor` の承認で `apply` へ進まない・`--seen-request` が今の `apply_request.id` と違う回答を断る・直前の MVV 判定が省けると決めていても `needs_approval` が真ならゲートが人の回答を待つ・承認の後に sha256 か `apply_request.id` が変われば適用しない・承認しない回答で工程が失敗する）→ 通す最小実装 → 整理
 
 ### Task 15: タイプ「リポジトリの知識」で社外の文書の工程を外し、文書ごとのタイプを渡す
 - **対象ファイル:** `src/ndf/progress/run.py`・`src/ndf/progress/command.py`・`contracts/workflow/stages/document-sources.json`・`layout-review.json`・`plan-to-spec.json`・`release-verification.json`・`design.json`・`deploy.json`・`implement.json`・`document-rebuild.json`・`contracts/workflow/stage-io.schema.json`・`tests/progress/test_run.py`・`tests/progress/test_definition.py`
@@ -167,7 +167,7 @@
 
 ### Task 17: マージ済みの PR を直さずに読むリリース後レビュー
 - **対象ファイル:** `src/ndf/domains/crossreview/cli.py`・`tests/domains/crossreview/test_crossreview_post_release.py`
-- **変更内容:** `run --post-release`（マージの方式ごとの比較先・1 ラウンド・`outcome` の 4 つの値・`hold`・結果のファイルを正本にした再開・印と一覧の API での照合）
+- **変更内容:** `run --post-release`（マージの方式ごとの比較先・1 ラウンド・`outcome` の 4 つの値・`hold`・コメントと起票の直前に `ndf.adapters.secret_lines` の規則で書く文字列を確かめ、当たれば `hold` へ倒す検査・結果のファイルを正本にした再開・印と一覧の API での照合）
 - **満たす受け入れ条件:** 4517:2・4517:13
 - **進め方:** 失敗するテスト（詳細設計書の「工程『リリース後レビュー』」と「この節の確かめ」の単体テストの観点）→ 通す最小実装 → 整理
 
