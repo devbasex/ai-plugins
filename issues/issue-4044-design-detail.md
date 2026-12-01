@@ -31,10 +31,10 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 依存の向きは一方向で、循環は無い。
 
-- リレーの側の import の向きは `domains/relay/cli.py` → `seats.py` → `subcommand.py` である。計画の側とはプロセス（`ndf lanes seats`）でだけつながる
-- 計画の側は `plan/cli.py`・`plan/run.py` → `lane/machine.py` → `store.py` の向きで、今と同じである
+- この設計では、リレーの側の import の向きを `domains/relay/cli.py` → `seats.py` → `subcommand.py` にする。計画の側とはプロセス（`ndf lanes seats`）でだけつなぐ
+- 計画の側の向き（`plan/cli.py`・`plan/run.py` → `lane/machine.py` → `store.py`）は、これまでと変えない
 
-`domains/relay` は `ndf.progress` を読み込まず、逆も読み込まない（子の依存の表 `src/ndf/checks/children.json` の M3b と P3）。そのため登録簿は、頼む側（`ndf relay`）が自分のプロセスで読み、`ndf lanes seats` の標準入力へ渡す。
+`domains/relay` は `ndf.progress` を読み込まず、逆も読み込まない。パッケージごとに依存してよい先を定めた表（`src/ndf/checks/children.json`）の検査が、この読み込みを禁じる。そのためこの設計では、登録簿を頼む側（`ndf relay`）が自分のプロセスで読み、`ndf lanes seats` の標準入力へ渡す。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | 関数（新設 / 変更） |
 | --- | --- | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_spawn_admitted` | `domains/relay/hub.py` | 変更 | 変えない | `held` にある名前の通常の起動を断り、上限を確かめるどの起動の本数の判定にも要求の `held` を渡す |
+| `_spawn_admitted` | `domains/relay/hub.py` | 変更 | 変えない | `held` にある名前の通常の起動を断る。本数の上限を確かめるときは、起動の種類によらず要求の `held` を渡す |
 | `restart` | 同上 | 変更 | `restart(ctx: Context, req: Mapping[str, Any]) -> Outcome`（今は `name: str`） | 要求の `held` を数えて上限を判定してから、止めて起動する |
 | `handle` | 同上 | 変更 | 変えない | `restart` へ要求をそのまま渡す |
 
@@ -77,13 +77,13 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
   - `name` は `str(req["name"])` で取り、本数の判定を `_over_cap(ctx, running, name, _held(req))` にする
   - 判定の順（登録簿の有無、バージョンの混在、本数）と、止める条件の `target` は変えない
 
-`_over_cap` と `hub_decide` は変えない。対象を除く場所は分かれている。`held` の側からは `_over_cap` が除き、動いている対象は `hub_decide.others_running` が引く。そのため対象を引くのは合計で 1 回である。
+`_over_cap` と `hub_decide` は変えない。対象（置き換えか再起動で、止めてから起動し直すラッパー）は、次の仕組みで本数から 1 回だけ引かれる。`_over_cap` は `held` の側からだけ対象を除き、動いているラッパーとの和集合を数える。対象が動いていれば和集合に残るので、`hub_decide.others_running` が 1 本引く。対象が止まっていれば和集合に入らないので、何も引かない。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_spawn_admitted` | 通常の起動の名前がレーンの名前 | 実行中の行を持つレーンを通常の起動で起動しようとした | `name in _held(req)` | 呼び出し元へ返す | `cause: refused`、「<名前> は実行中の行を持つレーンのラッパー。`ndf relay restart <名前>` で起動し直す」。結果に `items` は無い | 何も変えていない。登録簿に項目がある名前は `restart` で起動する。登録簿に項目が無い名前は `restart` も `invalid` になり、そのレーンの次の続きの起動が起動の許可を通して起動し直す（`run._retry_without_seat`） |
+| `_spawn_admitted` | 通常の起動の名前がレーンの名前 | 実行中の行を持つレーンを通常の起動で起動しようとした | `name in _held(req)` | 呼び出し元へ返す | `cause: refused`、「<名前> は実行中の行を持つレーンのラッパー。`ndf relay restart <名前>` で起動し直す」。結果に `items` は無い | 何も変えていない。登録簿に項目がある名前は `restart` で起動する。登録簿に項目が無い名前は `restart` も `invalid` になる。この場合は手で操作せず、そのレーンで次に続きを起動するときに、起動の許可を通して起動される（`run._retry_without_seat`） |
 | `_spawn_admitted`・`restart` | 数が上限に収まらない | 動いているラッパーと `held` の和集合が上限に達した | `_over_cap` | 呼び出し元へ返す | `cause: refused`、`items` に `{"refusal": "max-named", "running", "cap"}` | 対象を止めない。上限を上げるか落ちたレーンを中止して打ち直す |
 | `restart` | 要求に `name` が無い | 壊れた要求 | `KeyError` | 今のとおり `_handle_file` が結果にする | `cause: invalid` | 後ろの要求は処理する |
 
@@ -93,7 +93,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_spawn_admitted` | `held` に無い名前の通常の起動は、空きがあれば通る | 上限 N で、動いている N−1 本と `held` の止まった 1 本の通常の起動は `running: N` で断る。続けて止まったレーンの `--seated` が通り、動くのは N 本 | 空きがあっても `held` の名前は断り、登録簿の `seat` が変わらない。その後の同じシートの `--seated` が通る |
+| `_spawn_admitted` | `held` に無い名前の通常の起動は、空きがあれば通る | 上限 N で、N−1 本が動き、`held` に止まったレーンが 1 本ある。このとき別の名前の通常の起動は `running: N` で断る。続けて止まったレーンの `--seated` が通り、動くのは N 本 | 空きがあっても `held` の名前は断り、登録簿の `seat` が変わらない。その後の同じシートの `--seated` が通る |
 | `restart` | 対象が `held` にあれば除いて数えて通る | 上限 N で、対象を含めて N 本が動き `held` にも対象があれば通る。止まった別のレーンが `held` に 1 本あれば断る | 止まっている別の名前の `restart` は、上限に達していれば断る |
 
 振る舞いが変わるので、現状固定テスト `test_a_restart_ignores_held_names_in_the_request`（`tests/domains/relay/test_relay_hub.py`）は書き替える。置き換えの起動と続きの起動の既存のテストは変えない。
@@ -117,7 +117,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
   - `_lane_seats` を呼ぶのは、次のどちらかのときだけである（`--seated` は `--replace` を要する）
     - `args.action == "restart"`
     - `args.action == "spawn"` で `--replace` が無い
-  - 置き換えの起動は今のとおり引数の `--held` を載せ、続きの起動・`stop`・`ls` は何も足さない。続きの起動に載せないのは、ハブが起動するレーン自身の名前を `held` から除かないためである
+  - 置き換えの起動は今のとおり引数の `--held` を載せ、続きの起動・`stop`・`ls` は何も足さない。続きの起動に載せないのは、ハブが続きの起動では本数を判定せず（`_spawn_admitted` は `_seated_ok` だけを通す）、`held` を使わないためである
 - `_outcome`: 成功と停止の両方の結果へ渡す。空の `warnings` は `result.result` が置かない
 
 `--held` が `--replace` を要する規則（`_spawn_flags_error`）は変えない。通常の起動の `held` は、このコマンドの中だけで作る。
@@ -128,9 +128,9 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_lane_seats` | 登録簿を読めない | 状態の保存先の誤り | `hub.listing` の `RegistryError` | 既定値で続ける（`held` を載せない。`seats.read` を呼ばない） | `warnings` に理由 1 行 | 原因を直した次の起動から数える |
-| `_lane_seats` | レーンの名前を読めない | 下の「名前の読み」の失敗 | `Seats.names` が None | 既定値で続ける（`held` を載せない） | `warnings` に `Seats.note` | 同上 |
-| `_lane_seats` | バージョン 1 の索引がある | プラグインの更新の直後 | `Seats.legacy` が 1 以上 | 読めた名前を載せて続ける | `warnings` に「バージョン 1 の索引の計画 <数> 件を数えていない（その計画の次の起動の許可で書き直される）」 | この警告の原因は、その計画の次の起動の許可で無くなる |
+| `_lane_seats` | 登録簿を読めない | 状態の保存先の誤り | `hub.listing` の `RegistryError` | `held` を載せずに続ける（`seats.read` は呼ばない） | `warnings` に理由 1 行 | 原因を直した次の起動から数える |
+| `_lane_seats` | レーンの名前を読めない | 下の「名前の読み」の失敗 | `Seats.names` が None | `held` を載せずに続ける | `warnings` に `Seats.note` | 同上 |
+| `_lane_seats` | バージョン 1 の索引がある | プラグインの更新の直後 | `Seats.legacy` が 1 以上 | 読めた名前を載せて続ける | `warnings` に「バージョン 1 の索引の計画 <数> 件を数えていない（その計画の次の起動の許可で書き直される）」 | その計画の次の起動の許可で索引が書き直され、この警告は出なくなる |
 | `_lane_seats` | バージョン 1 の件数を読めない | 結果の形の食い違い | `Seats.legacy` が None | 読めた名前を載せて続ける | `warnings` に「サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）」 | 導入を直す |
 
 ### 内部のデータと定数
@@ -226,11 +226,11 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
   - 事前条件: 標準入力に JSON の配列がある。`stdin` が None なら呼んだ時点の `sys.stdin` を読む
   - 事後条件
     - `items` は `Seated.names` の名前の昇順の `{"name": <名前>}`
-    - `metrics.unreadable` は読めない計画の鍵
+    - `metrics.unreadable` は読めない計画を識別する文字列（`<作業ディレクトリ>:<計画の名前>`）の配列
     - `metrics.legacy` は 0 でも必ず置く
   - 副作用: 子プロセスを 1 本も起動しない（`launch.wrappers` と Git を呼ばない）
   - 要素を文字列にしないのは、共通の結果の規約が `items` の要素をオブジェクトに限るためである。文字列にすると `result.emit` は `stopped` に置き換える
-- `_dispatch`: `_BEFORE_STORE` の確認の次に `if a.action == "seats": return _cmd_seats()` を置く。`_where` と見守りプロセスの確認を通らないので、Git の外の作業ディレクトリから打てる
+- `_dispatch`: `_BEFORE_STORE` の確認の次に `if a.action == "seats": return _cmd_seats()` を置く。作業ディレクトリから保存先を求める処理（`_where`）と、計画を監視する見守りプロセスの確認を通らないので、Git の外の作業ディレクトリから打てる
 
 結果の形は次のとおりである。
 
@@ -253,7 +253,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_cmd_seats` | `launch.wrappers`、`status_view` の数え方 | `grep -rn "machine_plans\|launch.wrappers" src` | 使えない（`wrappers` は `ndf relay ls` のプロセスを起動し、どちらも自分の計画を要する） |
+| `_cmd_seats` | `launch.wrappers`、`status_view` の数え方 | `grep -rn "machine_plans\|launch.wrappers" src` | 使えない（`launch.wrappers` と `status_view` はどちらも自分の計画が要る。`wrappers` は `ndf relay ls` のプロセスも起動する） |
 | `by_name` | `launch.wrappers` の組み替え | `progress/lane/launch.py` の `wrappers` を読んだ | その中身を切り出して両方で使う |
 
 ### 単体テストの観点
@@ -288,7 +288,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 - `machine_seats`
   - `indexed()` を 1 回だけ呼び、`plan_id` ごとに 1 回 `read_indexed` で読む
   - 名前は `held_seats(plans, "")` で作る。自分の計画が無いので、除く名前は無い
-  - `discover(listed)` の組のうち、`(cwd, plan)` が索引に無いものは、読まずに `unreadable` に載せる（ID を解くには Git が要る）
+  - `discover(listed)` は、登録簿で役が conductor の項目から、計画の所在 `(cwd, plan)` を集める。索引に無い所在は読まずに `unreadable` に載せる。読むには計画の ID が要り、ID を求めるには Git の起動が要るためである
   - `legacy` は、上で 1 回呼んだ `indexed()` の結果のうち `store_root` か `db` が None の件数である
 - `index_plan`: 本文に `store_root` と `db` を足し、`INDEX_VERSION` を 2 にする。本文が違えば書き直すので、バージョン 1 の索引は次の起動の許可でバージョン 2 になる
 - `indexed`: `store_root` が文字列でないとき、`db` が `url`（文字列）と `exact`（真偽値）を持たないときは、その項目を None にする。`_read_index` の検査は `plan_id`・`cwd`・`plan` のままで、バージョン 1 も読む
@@ -306,7 +306,7 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 | --- | --- | --- | --- | --- | --- | --- |
 | `read_indexed` | バージョン 1 の索引 | 更新の後、その計画の起動の許可がまだ | `store_root` か `db` が None | 呼び出し元へ返す（読めない計画） | `unreadable` と `legacy`。頼む側の `warnings` に 1 行 | 次の起動の許可が書き直す |
 | `read_indexed` | 接続先を解けない | 頼む側に同じ `NDF_PROGRESS_DB` が無い、相対パスの SQLite | `indexed_url` が None | 同上 | `unreadable` | 計画と同じ `NDF_PROGRESS_DB` を渡す |
-| `read_indexed` | DB を読めない | チェックアウトか DB が無い、表のバージョンが違う、戻しの最中、接続の失敗 | 今の `_UNREADABLE` の例外 | 同上（`indexed_url` の呼び出しも同じ `try` に入れる） | `unreadable` | DB もファイルも作らない。次の呼び出しで読み直す |
+| `read_indexed` | DB を読めない | チェックアウトか DB が無い、表のバージョンが違う、バックアップからの復元（`ndf progress restore`）の実行中、接続の失敗 | 今の `_UNREADABLE` の例外 | 同上（`indexed_url` の呼び出しも同じ `try` に入れる） | `unreadable` | DB もファイルも作らない。次の呼び出しで読み直す |
 | `read_indexed` | PostgreSQL の接続が返らない | 届かないホスト | `seats.read` の時間切れ | 全体を読めなかった扱いにする | 頼む側の `warnings` に「打てない」の行 | その回はどの計画も数えない |
 | `index_plan` | 索引を書けない | ファイルシステムの誤り | `OSError`（今のとおり `admitted`） | 呼び出し元へ返す（起動しない） | 起動のステップの失敗 | 次の周回で打ち直す |
 
@@ -327,7 +327,7 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 | --- | --- | --- | --- |
 | `index_plan`（起動の許可）と `machine_seats`（頼む側） | 索引のファイル | 取らない。書き込み側は一時ファイルからの改名で置き換えるので、読み込み側は書く前か後の中身を読む | 読むだけ |
 | `unindex_plan`（耐久ワークフローの終わり）と `machine_seats` | 索引のファイル | 取らない。消えたファイルは `_read_index` が飛ばす | 同上 |
-| 行を始める起動と `machine_seats` | 計画の実行中の行 | 取らない。読んだ後に始まった行は数え落としうる（設計文書の決定 7 の (b)） | この設計では扱わない。起動の判定の順番待ちは別の課題（https://github.com/devbasex/ai-plugins/issues/4103 ）が扱う |
+| 行を始める起動と `machine_seats` | 計画の実行中の行 | 取らない。読んだ後に始まった行は数え落としうる（設計文書の決定 7 の (b)） | この設計では扱わない。手動の起動の判定中に別の起動が割り込まないように順番にすることは、別の課題（https://github.com/devbasex/ai-plugins/issues/4103 ）が扱う |
 
 ### 既存の部品の再利用
 
@@ -337,7 +337,7 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 | `machine_seats` | `machine_plans`、`held_seats`、`discover` | 同上 | `held_seats`・`discover` を使う。`machine_plans` は `read_lanes` を呼ぶので使えない |
 | `_place` | `PlanPlace` を作る 2 か所 | `grep -n "PlanPlace" src/ndf/progress/plan/run.py` | 2 か所で同じ引数になるので 1 つにする |
 
-PR https://github.com/devbasex/ai-plugins/pull/4997 （触る場所をファイル単位にする実装）は、ほかの計画の読み方も変える。この PR が先にマージされたら、`read_indexed` はその `open_existing`・`read_peer` の形に乗せる（設計文書の「影響と危険」）。
+PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判定する「触る場所」をファイル単位にする実装）は、ほかの計画の読み方も変える。`store.open_existing` に締め切りの引数を足し、`machine.py` にほかの計画を読む関数 `read_peer` を足す。この PR が先にマージされたら、`read_indexed` は別の読み方を作らず、その `open_existing` と `read_peer` を土台にする（設計文書の「影響と危険」）。
 
 ### 単体テストの観点
 
@@ -426,7 +426,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | --- | --- | --- | --- |
 | `index_url` | SQLite は絶対パス、認証情報の無い PostgreSQL は `exact` が真 | 相対パス・シンボリックリンクは実ファイルになる。同じキーのクエリが 2 つでも落ちない。`sslpassword` を除く | 読めない URL は `UnsupportedUrl` |
 | `indexed_url` | `exact` が真なら `db["url"]`。パスワードだけが違う同じ接続先は変数の値 | クエリの `host` だけが違う DB は None | 変数が無い・相対パスの SQLite は None |
-| `open_existing`（`read_only=True`） | 書き込みを開いたままの接続があっても、確定済みの行を読む | 検査のマーカーが古い DB を開いても、マーカー・バックアップ・表が変わらない | 表か実ファイルが無ければ `StoreNotReady` でファイルを作らない。戻しのロックがあれば待たずに `StoreInUse` |
+| `open_existing`（`read_only=True`） | 書き込みを開いたままの接続があっても、確定済みの行を読む | 検査をした日時の目印が古い DB を読み取り専用で開いても、目印・バックアップ・表が変わらない | 表か実ファイルが無ければ `StoreNotReady` でファイルを作らない。戻しのロックがあれば待たずに `StoreInUse` |
 
 接続先と開き方のテストは `tests/progress/test_store_sqlite.py`、索引を通した確認は `tests/progress/test_lane_machine.py` に置く。
 
@@ -439,8 +439,8 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | セクション | 書き直す中身 |
 | --- | --- |
 | 構成要素と責務 | `machine.py` に `read_indexed`・`machine_seats`、`progress/plan/cli.py` の `ndf lanes seats`、`domains/relay/seats.py` の行、ハブが通常の起動と再起動も `held` を数えること、`relay.seats` を足す |
-| 常に成り立つ条件 | 「起動の許可が数える数は、リレーハブが数える数以上」の行を、名前と登録簿を読めたときは同じ規則で作る、という行に直す。上限内を保つ保証を、決定 7 の条件と「超えた後の数」「超えた状態の終わり」を添えて足す |
-| リレーハブの起動の判定 | `spawn`（`--replace` なし）と `restart` の本数の判定を、動いているラッパーと `held` の和集合に直す。通常の起動がレーンの名前なら断る手順と行を足す。最後の段落を、上限を超えうるのは上限を下げた直後と、決定 7 の (a) か (b) を欠く場面だけ、に直す |
+| 常に成り立つ条件 | 「起動の許可が数える数は、リレーハブが数える数以上」の行を、名前と登録簿を読めたときは同じ規則で作る、という行に直す。上限内を保つ保証を足す。成り立つ条件は決定 7 の (a)（実行中の行を持つ計画をすべて読めている）と (b)（読んでから判定するまでに、新しく行を持ったレーンが無い）である。超えた場合に数がどう変わるかと、超えた状態がいつ終わるかも書く |
+| リレーハブの起動の判定 | `spawn`（`--replace` なし）と `restart` の本数の判定を、動いているラッパーと `held` の和集合に直す。通常の起動がレーンの名前なら断る手順と行を足す。最後の段落を、上限を超えうるのは、上限を下げた直後と、上の条件 (a)（計画を読めている）か (b)（読んだ後に新しい行が無い）を欠く場面だけ、に直す |
 | マシンの計画の索引 | 下の形に直す |
 | 外部連携 | `ndf lanes seats` の小見出しと結果の形を足す |
 | エラー処理 | 名前を読めないとき（`held` を載せずに判定し、`warnings` に理由）と、`held` にある名前の通常の起動の行を足す |
