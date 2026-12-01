@@ -57,6 +57,30 @@ def is_support_file(path: str) -> bool:
     )
 
 
+def _python_language() -> str:
+    """拡張子 `.py` を持つ言語の名前（表 `languages` の `id`）。表 `test-files` の行の `language` と突き合わせる。"""
+    return next(r["id"] for r in facts.rows("languages") if PYTHON_SUFFIX in r["extensions"])
+
+
+def is_collected(path: str) -> bool:
+    """範囲テストへ引数として渡すテストのファイルか（#5081）。
+
+    テストのファイルのうち、テストを支えるファイル（`conftest.py`・`__init__.py`）を外す。Python のファイルは、
+    表 `test-files` の Python の名前の行（テストの実行器が集める名前 `test_*.py`・`*_test.py`）に当たるものだけにする。
+    テストの置く場所の補助のファイル（`_durable_run.py` など）をテストの実行器の引数に入れると、import の時点で止まるためである。
+    """
+    if not is_test_file(path) or is_support_file(path):
+        return False
+    if not path.endswith(PYTHON_SUFFIX):
+        return True
+    name, language = PurePosixPath(path).name, _python_language()
+    return any(
+        row.get("language") == language and row["where"] == "name" and fnmatch.fnmatchcase(name, row["pattern"])
+        for row in facts.rows(TABLE)
+        if row.get("role") != SUPPORT_ROLE
+    )
+
+
 def module_names(path: str) -> frozenset[str]:
     """Python のファイルが import されうる名前（パスの末尾から数えた各段の点区切り）。`pkg/__init__.py` は `pkg`。"""
     parts = list(PurePosixPath(path).with_suffix("").parts)
@@ -165,14 +189,15 @@ def _import_index(tests: Mapping[str, str | None]) -> tuple[dict[str, frozenset[
 def tests_for_change(changed: Iterable[str], tests: Mapping[str, str | None]) -> PickedTests:
     """触るファイルから範囲テストのファイルを選ぶ。
 
-    `tests` はテストのファイル → 中身（読めなければ None）。触ったテストのファイルはそれ自身を選ぶ。
+    `tests` はテストのファイル → 中身（読めなければ None）。触ったテストのファイルはそれ自身を選ぶ。範囲テストが
+    収集しないファイル（`is_collected` が偽）は選ばず、触ったときはそれを import するテストを選ぶ。
     Python のソースはそれを import するテスト、どの言語でも名前の対応するテストを選ぶ。返す並びにディレクトリは入らない。
     """
-    imports, unreadable = _import_index(tests)
+    imports, unreadable = _import_index({p: t for p, t in tests.items() if is_collected(p)})
     files: set[str] = set()
     unmapped: list[str] = []
     for path in sorted(set(changed)):
-        picked = {path} if is_test_file(path) else _tests_of(path, imports)
+        picked = {path} if is_collected(path) else _tests_of(path, imports)
         files |= picked
         if not picked:
             unmapped.append(path)
@@ -191,5 +216,5 @@ def picked_in(work: Path, changed: Sequence[str], tracked: Iterable[str]) -> Pic
 
     `tracked` は呼び出し元が git で一覧にする（`ndf.testing` は `ndf.adapters.git` を読まない。規則 child-deps）。
     """
-    tests = {p: _read(work / p) for p in tracked if is_test_file(p)}
+    tests = {p: _read(work / p) for p in tracked if is_collected(p)}
     return tests_for_change(changed, tests)
