@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "issues": [
+    5008
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の worktree の作成とレーンの起動を退行テストで縛る",
+      "files": [
+        "plugins/ndf/tests/domains/worktree/test_worktree_git.py",
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5008:14"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "空きの確認の部品と下限の設定を置く",
+      "files": [
+        "plugins/ndf/src/ndf/core/disk_space.py",
+        "plugins/ndf/tests/core/test_disk_space.py",
+        "plugins/ndf/src/ndf/contracts/limits.py",
+        "plugins/ndf/contracts/schemas/limits.schema.json",
+        "plugins/ndf/contracts/limits/worktree.disk-floor.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/src/ndf/checks/children.json",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5008:16",
+        "5008:17"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "依存物の共有の部品を置く",
+      "files": [
+        "plugins/ndf/src/ndf/core/uv_share.py",
+        "plugins/ndf/tests/core/test_uv_share.py",
+        "plugins/ndf/contracts/limits/worktree.uv-share.json",
+        "plugins/ndf/contracts/domains/locations.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
+        "plugins/ndf/src/ndf/checks/children.json",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        "plugins/ndf/docs/contracts/files.md",
+        ".ndf/worktree.json"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5008:1",
+        "5008:2",
+        "5008:3",
+        "5008:4"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "worktree の作成で空きを確かめ、依存物を共有する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/create.py",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py",
+        "plugins/ndf/contracts/schemas/io/worktree.result.schema.json",
+        "plugins/ndf/contracts/causes/infra_wait.json",
+        "plugins/ndf/tests/domains/worktree/test_worktree_git.py",
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/worktree/references/ndf-settings.md",
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5008:1",
+        "5008:10",
+        "5008:12",
+        "5008:13",
+        "5008:14",
+        "5008:17"
+      ],
+      "after": [
+        "T1",
+        "T2",
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "cross-refactoring の作業場所を新しく作るときに空きを確かめ、依存物を共有する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_local_gate.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5008:1",
+        "5008:10",
+        "5008:12"
+      ],
+      "after": [
+        "T1",
+        "T2",
+        "T3"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "マージ済みの作業場所を --force を使わずに外す部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "5008:6",
+        "5008:7",
+        "5008:9"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "ndf refactor release --merged を足し、工程「クリーンアップ」から打つ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/refactor.result.schema.json",
+        "plugins/ndf/contracts/templates/merged.json",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/skills/cross-refactoring/SKILL.md",
+        "plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md",
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5008:5",
+        "5008:6",
+        "5008:7",
+        "5008:8",
+        "5008:9"
+      ],
+      "after": [
+        "T6",
+        "T4"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "行を始めるレーンの起動を、空きが下限を下回れば待たせる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/machine.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5008:11",
+        "5008:12",
+        "5008:14",
+        "5008:15",
+        "5008:17"
+      ],
+      "after": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "空きの待ちを disk_low で知らせ、空きが戻れば閉じる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/progress/test_plan_run_stall.py",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5008:11",
+        "5008:13"
+      ],
+      "after": [
+        "T8"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "退行テスト",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "空きの確認",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "依存物の共有",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "空きの確認",
+          "reason": "共有の部品が設定の読み取り worktree_setting を使い、設定のスキーマ・子の表・設定の仕様書も同じファイルを触る"
+        }
+      ]
+    },
+    {
+      "name": "worktree の作成",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "空きの確認",
+          "reason": "作る前に disk_space.check を打つ"
+        },
+        {
+          "unit": "依存物の共有",
+          "reason": "作った後に uv_share.share を打つ"
+        },
+        {
+          "unit": "退行テスト",
+          "reason": "同じ test_worktree_git.py に足し、退行テストを先に通しておく"
+        }
+      ]
+    },
+    {
+      "name": "作業場所の作成",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "空きの確認",
+          "reason": "新しい作業場所を作る前に disk_space.check を打つ"
+        },
+        {
+          "unit": "依存物の共有",
+          "reason": "work と検証用の作業場所に uv_share.share を打つ"
+        },
+        {
+          "unit": "退行テスト",
+          "reason": "同じ test_refactor_cli.py に足し、退行テストを先に通しておく"
+        }
+      ]
+    },
+    {
+      "name": "作業場所の片付けの部品",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "作業場所の作成",
+          "reason": "同じ workspace.py と test_refactor_cli.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "release --merged",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "作業場所の片付けの部品",
+          "reason": "release_merged・merged_roots を呼ぶ"
+        },
+        {
+          "unit": "worktree の作成",
+          "reason": "同じ docs/contracts/commands.md を触る"
+        }
+      ]
+    },
+    {
+      "name": "レーンの起動",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "空きの確認",
+          "reason": "行を始める起動の前に disk_space.check を打つ"
+        },
+        {
+          "unit": "退行テスト",
+          "reason": "同じ test_plan_run.py に足し、退行テストを先に通しておく"
+        }
+      ]
+    },
+    {
+      "name": "disk_low",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "レーンの起動",
+          "reason": "disk_waiting の待ちの結果を読み、同じ run.py と test_plan_run.py を触る"
+        },
+        {
+          "unit": "空きの確認",
+          "reason": "同じ用語集のファイルを触る"
+        }
+      ]
+    }
+  ]
+}

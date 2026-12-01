@@ -8854,6 +8854,20 @@
       "source": "",
       "pending_source": "issues/issue-4879-design.md",
       "code": "effect_floor"
+    },
+    {
+      "term": "依存物の共有",
+      "context": "ndf-worktree",
+      "meaning": "worktree ごとの依存物を、同じファイルシステムにあるパッケージのキャッシュからのリンクで作り、ファイルの実体を worktree の数だけ複写しないこと。依存物のディレクトリは worktree ごとに別である",
+      "source": "",
+      "pending_source": "issues/issue-5008-design.md"
+    },
+    {
+      "term": "空きの下限",
+      "context": "ndf-worktree",
+      "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値",
+      "source": "",
+      "pending_source": "issues/issue-5008-design.md"
     }
   ]
 }
