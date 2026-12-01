@@ -1,6 +1,6 @@
 # #5008 の詳細設計: worktree の依存物の共有とディスクの空きの下限
 
-設計書 [issue-5008-design.md](./issue-5008-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした。決定・不変条件・受け入れ条件の番号は、設計書と要求仕様書（[issue-5008-requirements.md](./issue-5008-requirements.md)）の番号を指す。
+設計書 [issue-5008-design.md](./issue-5008-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした。決定・不変条件・受け入れ条件の番号は、設計書と要求仕様書（[issue-5008-requirements.md](./issue-5008-requirements.md)）の番号を指す。子の表とその記号（PL1・M8 など）、行（計画に並んだスプリントや開発ループの 1 件）、読み直しの説明は、設計書の「今の姿」と「文脈と制約」にある。
 
 ## 地図
 
@@ -42,7 +42,7 @@ plugins/ndf/
     └── templates/merged.json
 ```
 
-依存の向き: 新設する `ndf.core.disk_space` と `ndf.core.uv_share` は、子の表の PL1（順番 3）に置く。読む先は `ndf.core.places`（同じ PL1）・`ndf.contracts`（D1。上限の設定とスキーマの検証器）・`ndf.core.durable_locks`（C1。PL1 の先に要る LS1 の閉包に入る）だけである。`uv_share` は `disk_space` の設定の読み取り（`worktree_setting`）を読み、逆の向きは無い。worktree（M8）・cross-refactoring（M4）・計画（P3）の 3 つの領域は、PL1 を先に要る子に挙げているので、この 2 つを読める。PL1 から上の層を読まないので、輪はできない。型の関係は設計書の「構成要素」の図にあり、ここでは描き直さない。
+依存の向き: 子の表（`src/ndf/checks/children.json`）は、パッケージを「子」に分け、どの子がどの子を import できるかを決める。新設する `ndf.core.disk_space` と `ndf.core.uv_share` は、子の表の PL1（保存先の層。順番 3）に置く。読む先は次の 3 つだけである。`ndf.core.places`（同じ PL1）、`ndf.contracts`（D1。上限の設定とスキーマの検証器）、`ndf.core.durable_locks`（C1。PL1 の先に要る LS1 の閉包に入る）である。`uv_share` は `disk_space` の設定の読み取り（`worktree_setting`）を読み、逆の向きは無い。worktree（M8）・cross-refactoring（M4）・計画（P3）の 3 つの領域は、PL1 を先に要る子に挙げているので、この 2 つを読める。PL1 から上の層を読まないので、輪はできない。型の関係は設計書の「構成要素」の図にあり、ここでは描き直さない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ plugins/ndf/
   - 事後条件: `configured_floor` が 0 なら、何も読まずに空の `Checked` を返す。ほかは、在る最も近い親へ置き換えたディレクトリを `os.stat(...).st_dev` でまとめ、ファイルシステムごとに `shutil.disk_usage` を 1 回だけ呼ぶ。`Reading.path` は、そのファイルシステムで最初に渡されたディレクトリである。読めなかったディレクトリは `unreadable` に理由と並べる
   - 副作用: `os.stat`・`shutil.disk_usage`（読むだけ）
 - `store_dir`
-  - 事後条件: 環境変数 `NDF_PROGRESS_DB` が無ければ `places.resolve(places.STATE, cwd)`。あれば `durable_locks.sqlite_path(値)` の親で、SQLite でなければ None。`progress.store.default_url` と同じ規則で、PL1 から `progress.store`（P1a。順番 4）を読めないため、C1 の `sqlite_path` で解く
+  - 事後条件: 環境変数 `NDF_PROGRESS_DB` が無ければ `places.resolve(places.STATE, cwd)`。あれば `durable_locks.sqlite_path(値)` の親で、SQLite でなければ None。規則は `progress.store.default_url` と同じである。ただし PL1 からは `progress.store`（P1a。順番 4）を import できないので、C1（`durable_locks`）の `sqlite_path` で解く
 
 ### 異常系の処理
 
@@ -151,13 +151,13 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `Reading`・`Checked` | テストのスロットのメモリの読み取りの型（`ndf.testing`） | `git grep -n "free_gib\|floor_gib" -- plugins/ndf/src` → 0 件 | 無いので新設する（T1 は閉じた子で、PL1 から読めない） |
+| `Reading`・`Checked` | テストのスロットのメモリの読み取りの型（`ndf.testing`） | `git grep -n "free_gib\|floor_gib" -- plugins/ndf/src` → 0 件 | 無いので新設する（テストの子 T1 は閉じた子（作り直しを終えた子）で、PL1 から読めない） |
 | `FloorInvalid` | `limits.LimitsError`・`contracts.ContractError` | `src/ndf/contracts/limits.py`・`__init__.py` を読んだ | 使えない。配る規約の誤りの例外で、利用者の設定の誤り（`invalid`）と見分けられない |
 | `configured_floor` | `worktree_setting` | この表の下の行 | 使う |
 | `summary`・`items` | `machine.waiting` の文の作り方 | `progress/lane/machine.py` を読んだ | 使えない。レーンの本数の文で、P3 の部品を PL1 から読めない |
 | `check` | `shutil.disk_usage`・`psutil.disk_usage` | 設計書の LIB2・LIB3 | `shutil.disk_usage` を使う |
 | `check` | 空きを読む既存の処理 | `git grep -n -i -E 'disk_usage\|statvfs\|shutil\.disk' -- plugins/ndf/src` → 0 件 | 無いので新設する |
-| `floor_gib` | テストのスロットの下限（`testing/limits.py` の `default_limits`） | 設計書の PRD2、`plugins/ndf/src/ndf/testing/limits.py` を読んだ | 使えない。メモリの値で、T1 は閉じた子 |
+| `floor_gib` | テストのスロットの下限（`testing/limits.py` の `default_limits`） | 設計書の PRD2、`plugins/ndf/src/ndf/testing/limits.py` を読んだ | 使えない。メモリの値で、テストの子 T1 は閉じた子 |
 | `worktree_setting` | `domains/worktree/ndf_settings.load` | `children.json` の M8 の順番 6 | 使えない。PL1 から M8 を読めない |
 | `worktree_setting` | `contracts.schema_errors`（`#/$defs/<名前>` の形） | `src/ndf/contracts/__init__.py` の `_shipped_validator` を読んだ | 使う |
 | `store_dir` | `progress.store.default_url`・`sqlite_path` | `children.json` の P1a の順番 4 | 使えない。代わりに `durable_locks.sqlite_path` を使う |
@@ -322,7 +322,7 @@ plugins/ndf/
   - 事後条件: `work` が無かったときは、`disk_space.check([root_of(...).parent, disk_space.store_dir(...)], ...)` に下回るものが無い。作った `work` には `uv_share.share` を 1 回打ってある。`read/<ランタイム>` には打っていない
   - 副作用: 既存に加えて `uv sync` の子のプロセス。共有の警告は標準エラーへ 1 行（`⚠ 依存物を共有しなかった: …`）
 - `merged_roots`
-  - 事後条件: 今の保存先（`_dir_of(repo)` の直下）の `rf<数字>/` と、前のバージョンの保存先（`NDF_WORKTREE_BASE` が無ければ `_previous_dir(common)` の直下、あれば `_legacy_roots`）のうちこのリポジトリのものを、PR 番号ごとに並べる。名前が `rf<数字>` でないディレクトリとシンボリックリンクは入れない
+  - 事後条件: 今の保存先の `rf<数字>/` と、前のバージョンの保存先のうちこのリポジトリのものを、PR 番号ごとに並べる。今の保存先は `_dir_of(repo)` の直下である。前のバージョンの保存先は、`NDF_WORKTREE_BASE` が無ければ `_previous_dir(common)` の直下、あれば `_legacy_roots` である。名前が `rf<数字>` でないディレクトリとシンボリックリンクは入れない
   - 副作用: 保存先を用意する（`_dir_of` が `places.prepare` を呼ぶ）
 - `removable_lock`
   - 事後条件: 次の表の「外してよい」の行だけが真である
@@ -358,7 +358,7 @@ plugins/ndf/
 | `release_merged` | `git status` が空でない | 何もせず `Kept` |
 | `release_merged` | ディレクトリが無く、登録だけが残る | `git status` を打たない。`removable_lock` が真なら unlock → `git worktree remove`、偽なら `Kept`。`git worktree prune` は、ほかの worktree の登録にも及ぶので打たない |
 
-`git worktree remove`（`--force` なし）は、ディレクトリが無い worktree の登録を消し、無視されたファイル（`.venv`）だけを持つ worktree を外し、無視されない未追跡のファイルを持つ worktree を拒む（2026-12-01 に git の一時のリポジトリで確かめた）。
+`git worktree remove`（`--force` なし）の振る舞いは、2026-12-01 に git の一時のリポジトリで確かめた。ディレクトリが無い worktree の登録を消し、無視されたファイル（`.venv`）だけを持つ worktree を外す。無視されない未追跡のファイルを持つ worktree は拒む。
 
 - 繰り返しの終わる条件: `root` の下の登録のある worktree を 1 回ずつ見て終える
 - 計算量の注意: worktree 1 つにつき git の起動が 3〜4 回である。2026-12-01 に残っていた 81 個でも、1 回のクリーンアップで数百回の起動に収まる
@@ -490,7 +490,7 @@ plugins/ndf/
 
 満たす決定: 決定 4、受け入れ条件 5・7
 
-`contracts/templates/merged.json` に、`ndf worktree merged` のステップの後へ、`ndf refactor release --merged --work <メインディレクトリ>` を打つステップを 1 つ足す。結果の `status: stopped`（`transient`）は、マージの後のクリーンアップ全体を止めずに、そのステップの失敗として記録する（`ndf worktree merged` が済んだ後に打つので、PR の worktree の片付けは戻らない）。関数を持たないので、関数の仕様は無い。
+`contracts/templates/merged.json` の `ndf worktree merged` のステップの後へ、ステップを 1 つ足す。打つのは `ndf refactor release --merged --work <メインディレクトリ>` である。結果の `status: stopped`（`transient`）は、そのステップの失敗として記録し、マージの後のクリーンアップ全体は止めない。`ndf worktree merged` が済んだ後に打つので、このステップが失敗しても、PR の worktree の片付けは取り消されない。関数を持たないので、関数の仕様は無い。
 
 ## レーンの起動
 
@@ -551,6 +551,8 @@ plugins/ndf/
 
 満たす決定: 決定 10、受け入れ条件 11・13、不変条件 I2・I3
 
+この章の「手」は、計画の判断が返す次の操作（`Act`）である。読み直しとは、耐久ワークフローが計画の DB とレーンの状態を一定の間隔で読み、起動・知らせ・完了を決め直す 1 回のことである。「写し」は、読み直しで作る計画の状態の写し（`run_snapshot.py`）である。オーガナイザーは、並列開発の計画をまとめる conductor である。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -563,7 +565,7 @@ plugins/ndf/
 | `_after_close_disk` | `progress/plan/run_decide.py` | 新設 | `(state: RunState, act: CloseDisk, value: Optional[bool], policy: Policy) -> loop.Next[Act, RunState]` | 写しの `reported` と `state.reported` から `disk_low` を外して次の手へ |
 | `_after_launch` | `progress/plan/run_decide.py` | 変更 | シグネチャは変えない | 待ちの理由が `disk` なら `_disk_notice` を通す（失敗に数えないのは今と同じ） |
 | `_after_observe` | `progress/plan/run_decide.py` | 変更 | シグネチャは変えない | 知らせ（`_reportable`）の後・起動の候補の前に `_disk_clear` を見る |
-| `_before_end` | `progress/plan/run_decide.py` | 変更 | シグネチャは変えない | 計画を完了にする前に `_disk_clear` を見る（I16 で完了できなくならないため） |
+| `_before_end` | `progress/plan/run_decide.py` | 変更 | シグネチャは変えない | 計画を完了にする前に `_disk_clear` を見る。開いたリクエストが残る計画は完了しない（`run_decide` の既存の条件 I16）ため |
 | `decide` | `progress/plan/run_decide.py` | 変更 | シグネチャは変えない | 読み直しで `disk_waits` を空にする。`_AFTER` に `CloseDisk: _after_close_disk` を足す |
 | `NOTICE_FIELDS`・`NOTICE_REASONS` | `progress/plan/run.py` | 変更 | `DISK_LOW: "disk"`・`DISK_LOW: "ディスクの空きが下限を下回り、レーンの起動を待たせている"` | `disk_low` のリクエストの中身と理由 |
 | `write_close_disk` | `progress/plan/run.py` | 新設 | `(conn: Any, plan_id: str) -> bool | None` | 開いている `disk_low` のリクエストを閉じる。計画が動いていない・開いていなければ None |
@@ -658,4 +660,4 @@ plugins/ndf/
 
 満たす決定: 決定 4・10・11、受け入れ条件 5・11・13
 
-関数を持たない。書く場所と中身は設計書の構成要素の表（手順書の行）にあり、`parallel.md` には `disk_low` への対処（空きを戻す → 計画は次の読み直しで起動してリクエストを閉じる）と、`infra_wait` を使い切ったスプリントの工程の打ち直し（決定 11）を書く。`merged` の手順書には `ndf refactor release --merged` の 1 行を足す。
+関数を持たない。書く場所と中身は、設計書の構成要素の表（手順書の行）にある。`parallel.md` には次の 2 つを書く。`disk_low` への対処（空きを戻す → 計画は次の読み直しで起動してリクエストを閉じる）と、`infra_wait` を使い切ったスプリントの工程の打ち直し（決定 11）である。`merged` の手順書には `ndf refactor release --merged` の 1 行を足す。

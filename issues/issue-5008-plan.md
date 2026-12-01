@@ -4,7 +4,9 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5008-requirements.md](./issue-5008-requirements.md)（元の Issue https://github.com/devbasex/ai-plugins/issues/5008 ）。受け入れ条件は `5008:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-5008-requirements.md](./issue-5008-requirements.md)
+  - 元の Issue: https://github.com/devbasex/ai-plugins/issues/5008
+  - 受け入れ条件は `5008:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-5008-design.md](./issue-5008-design.md)
 - 詳細設計書: [issue-5008-design-detail.md](./issue-5008-design-detail.md)。関数の仕様・異常系・単体テストの観点はここにある
 - モード: `standard`（worktree の作成とレーンの起動の結果に止まり方が増え、設定のキーも増えるので公開インタフェースが変わり、触るファイルも多いため）
@@ -41,7 +43,7 @@
 ### Task 1: 今の worktree の作成とレーンの起動を退行テストで縛る
 
 - **対象ファイル:** `tests/domains/worktree/test_worktree_git.py`、`tests/progress/test_plan_run.py`、`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** worktree の作成の結果（`status`・`items`・`warnings` の今のキー）と、行を始める起動が `machine.admitted` を通ること、`ndf refactor release --pr` の今の結果を、足りない分だけテストに足す。既にテストがあれば足さない
+- **変更内容:** 次の 3 つを、足りない分だけテストに足す。worktree の作成の結果（`status`・`items`・`warnings` の今のキー）、行を始める起動が `machine.admitted` を通ること、`ndf refactor release --pr` の今の結果である。既にテストがあれば足さない
 - **満たす受け入れ条件:** 5008:14
 - **進め方:** 今の振る舞いを縛るテストなので、書いた時点で通る。後のタスクで空きの確認を足しても通り続けることを確かめる
 
