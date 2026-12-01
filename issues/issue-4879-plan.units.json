@@ -135,6 +135,8 @@
       "files": [
         "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive_local.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/store.py",
         "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",

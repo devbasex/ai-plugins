@@ -93,13 +93,13 @@
 
 ### Task 9: 対象の PR と作業場所を決める部品を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/target.py`・`tests/domains/crossrefactor/test_resume.py`
-- **変更内容:** `select_pull`・`locate`・`scope_of`・`merge_recorded`・`sync_base`・`prepare` を作る。Task 1 で移した取得の関数は `locate` にまとめる
+- **変更内容:** `select_pull`・`locate`・`scope_of`・`merge_recorded`・`sync_base`・`prepare`・`save_unsent` を作る。Task 1 で移した取得の関数は `locate` にまとめる
 - **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 10: 駆動を新しい対象の準備と再開の判定へ切り替える
-- **対象ファイル:** `src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/cli.py`・`src/ndf/domains/crossrefactor/store.py`・`contracts/schemas/io/refactor.args.schema.json`・`docs/contracts/commands.md`・`tests/domains/crossrefactor/_drive_world.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_drive_steps.py`・`tests/domains/crossrefactor/test_drive_ready.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** `--pr`・`--scope` を任意にし、`drive`・`_open`・`_init` を `locate`・`prepare`・`identity_of` で開く形にする。`running` と記録の組（`segments`）を書き、`_reset` は `kept_segments` で絞る。push の前の `sync` は `merge_recorded` を渡す。`RunConfig.args` と `_resume_mismatch` は削除する。`store.py` は状態のキーの説明を足す。コマンドの仕様書は `ndf check --write-spec` で作り直す
+- **対象ファイル:** `src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/local_gate.py`・`tests/domains/crossrefactor/test_drive_local.py`・`src/ndf/domains/crossrefactor/cli.py`・`src/ndf/domains/crossrefactor/store.py`・`contracts/schemas/io/refactor.args.schema.json`・`docs/contracts/commands.md`・`tests/domains/crossrefactor/_drive_world.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_drive_steps.py`・`tests/domains/crossrefactor/test_drive_ready.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
+- **変更内容:** `--pr`・`--scope` を任意にし、`drive`・`_open`・`_init` を `locate`・`prepare`・`identity_of` で開く形にする。`running` と記録の組（`segments`）を書き、`_reset` は `kept_segments` で絞る。push の前の `sync` は `merge_recorded` を渡す。`RunConfig.args` と `_resume_mismatch` は削除する。`local_gate.own_changed` を足し、`_resume_protection` は記録の組が変えたファイルだけで判定して `precondition` で停止する形にし、`rebasing` の扱いを削る。`store.py` は状態のキーの説明を足す。コマンドの仕様書は `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 4879:2・4879:3・4879:4・4879:5・4879:15・4879:17・4879:18
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -123,7 +123,7 @@
 
 ### Task 14: 静的解析を実行して直すか取り消す部品を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/lint_gate.py`・`src/ndf/domains/crossrefactor/prompt_decide.py`・`tests/domains/crossrefactor/test_lint_gate.py`・`tests/domains/crossrefactor/test_prompt_decide.py`
-- **変更内容:** `check`・`find_culprit`・`enforce` と、違反を直す指示文 `prompt_decide.lint_fix` を作る。取り消しは Task 8、`rejected` の行は Task 11 の部品を使う
+- **変更内容:** `check`・`find_culprit`・`enforce`・`settle_undo` と、違反を直す指示文 `prompt_decide.lint_fix` を作る。`enforce` は修正担当の直しに対象範囲と保護するファイルの検査を当てる。取り消しは Task 8、`rejected` の行は Task 11 の部品を使う
 - **満たす受け入れ条件:** 4879:10・4879:11・4879:14
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -135,7 +135,7 @@
 
 ### Task 16: 終了処理を終わり方の判定へ切り替える
 - **対象ファイル:** `src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/cli.py`・`src/ndf/domains/crossrefactor/final_gate.py`・`src/ndf/domains/crossrefactor/final_gate_decide.py`・`src/ndf/domains/crossrefactor/local_gate.py`・`src/ndf/domains/crossrefactor/prompt_decide.py`・`tests/domains/crossrefactor/_drive_world.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_gate_and_probe.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** `conclude`・`finish_withdrawn`・`ending_output` を作り、`_steps`・`_summary`・`_done` と `cli._run` を 3 つの終わり方に合わせる。push の前に `lint_gate.enforce` を呼ぶ。`run_gate`・`ensure_mergeable`・`final_gate_decide.cause` を削除し、`check_fix` は記録を返す。停止の記録は必ず `status` を持つ。`final_fix` の指示文を「テストと検査」にする。手元の経路は Task 20 まで今の `run_local_gate` を呼び、`check_fix` の戻り値を今と同じ停止にする
+- **変更内容:** `conclude`・`finish_withdrawn`・`ending_output` を作り（`finish_withdrawn` は打ち消しの前に `withdrawing` を保存し、打ち直しはそこから続ける）、`_steps`・`_summary`・`_done` と `cli._run` を 3 つの終わり方に合わせる。push の前に `lint_gate.enforce` を呼ぶ。`run_gate`・`ensure_mergeable`・`final_gate_decide.cause` を削除し、`check_fix` は記録を返す。停止の記録は必ず `status` を持つ。`final_fix` の指示文を「テストと検査」にする。手元の経路は Task 20 まで今の `run_local_gate` を呼び、`check_fix` の戻り値を今と同じ停止にする
 - **満たす受け入れ条件:** 4879:1・4879:6・4879:7・4879:8・4879:9・4879:10・4879:11・4879:13・4879:16・4879:19・4879:27
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -159,7 +159,7 @@
 
 ### Task 20: 手元の経路を終わり方の判定へ切り替える
 - **対象ファイル:** `src/ndf/domains/crossrefactor/local_gate.py`・`src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/final_gate.py`・`tests/domains/crossrefactor/test_local_gate.py`・`tests/domains/crossrefactor/test_local_gate_timeout.py`・`tests/domains/crossrefactor/test_drive_local.py`
-- **変更内容:** `run_local_gate`・`_resend_sent`・`_compare` を `decide_local` で進め、完了か見送りの記録を返す。`own_changed` を足し、保護するファイルの確かめは記録の組だけを見る。見送りでも `--pushed-out` に PR の先頭を書く
+- **変更内容:** `run_local_gate`・`_resend_sent`・`_compare` を `decide_local` で進め、完了か見送りの記録を返す。保護するファイルの確かめは、Task 10 で足した `own_changed` で記録の組だけを見る。見送りでも `--pushed-out` に PR の先頭を書く
 - **満たす受け入れ条件:** 4879:6・4879:8・4879:9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -171,7 +171,7 @@
 
 ### Task 22: 担当のログと退避の参照を片付け、履歴の集計を読めるようにする
 - **対象ファイル:** `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch.py`・`src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/cli.py`・`contracts/limits/cross-refactoring.saved-ref.keep.json`・`contracts/schemas/io/refactor.args.schema.json`・`contracts/schemas/io/refactor.result.schema.json`・`docs/contracts/commands.md`・`tests/domains/crossrefactor/test_workspace_gate.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** `owned_files`・`record_owned`・`release_logs`・`sweep_refs` を作り、`release` と期限の掃除につなぐ。`ndf refactor history` を足す。コマンドの仕様書は `ndf check --write-spec` で作り直す
+- **変更内容:** `owned_files`・`record_owned`・`release_logs`・`sweep_refs` を作り、`release` と期限の掃除につなぐ。`release` は作業場所を外す前に `save_unsent` を呼び、保存できなければ外さない。`ndf refactor history` を足す。コマンドの仕様書は `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 4879:22・4879:26
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
