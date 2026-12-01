@@ -7,7 +7,9 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件（例 a〜p の表を含む）は要求仕様書（[issue-5037-requirements.md](./issue-5037-requirements.md)。要求の正）にあります。この文書は「どう解くか」と「なぜその解き方か」だけを書きます。
+何が起きたか・目的・受け入れ条件（例 a〜p の表を含む）は要求仕様書（[issue-5037-requirements.md](./issue-5037-requirements.md)。要求の正）にあります。この文書は「どう解くか」と「なぜその解き方か」だけを書きます。要求仕様の「検証用の環境」は、この文書では「未公開環境」と呼びます（決定 2）。
+
+この文書でいう MVV は、Mission・Vision・Value で書いた判断基準です。
 
 ```mermaid
 graph TD
@@ -23,9 +25,9 @@ graph TD
 
 | 場面 | これまでの読み方 |
 | --- | --- |
-| MVV 判定の材料 | 共通原則の本文の全体と、表の番号と「操作」の列だけを抜いたレッドラインの一覧（`mvv_material_decide.redlines`）を渡していた。判定役は一覧を 1 行ずつ突き合わせる |
-| 承認ゲートを省く機械の検査 | 判定の `boundary` が空でなければ省かない。MVV の 2 ファイルと、進め方の設定の `boundary_paths` を変える PR を止める（`ndf.progress.gate.checks`） |
-| cross-review の指示 | 承認済みの MVV があるときだけ、基準 5 が MVV と共通原則のファイルのパスを渡す（`criteria_decide`） |
+| MVV 判定（承認ゲートを省けるかの AI の判定）の材料 | 共通原則の本文の全体と、表の番号と「操作」の列だけを抜いたレッドラインの一覧（`mvv_material_decide.redlines`）を渡していた。判定役は一覧を 1 行ずつ突き合わせる |
+| 承認ゲートを省く機械の検査 | 判定の `boundary`（当たるレッドラインの番号と中身を書く欄）が空でなければ省かない。MVV の 2 ファイル（`.ndf/mvv.md`・`.ndf/mvv.json`）か、進め方の設定の `boundary_paths` を変える PR も省かない（`ndf.progress.gate.checks`） |
+| cross-review の指示 | 承認済みの MVV があるときだけ、MVV と突き合わせるレビューの基準 5 の指示で、MVV と共通原則のファイルのパスを渡す（`criteria_decide`） |
 | cross-refactoring の指示 | 承認済みの MVV があるときだけ、提案と計画の指示に同じ 2 ファイルを渡す（`prompt_decide.mvv_text`） |
 | `.ndf/` の設定 | 開発環境や公開前の本番環境を定める欄は無い。`branch_strategy` のリリースの届け先は、本番へ届くかだけを持つ |
 
@@ -33,7 +35,10 @@ graph TD
 
 - 共通原則はプロジェクトが上書きできない。範囲を限る改訂は NDF のバージョンとして出し、設計の承認とリリースの承認を通る
 - 判定役はレッドラインの一覧を突き合わせる。表の外の段落だけで範囲を限っても、一覧には届かない
-- 承認ゲート（設計・リリース）の数と位置、C5〜C8、プロジェクトの `P<番号>`、スプリントの `R<番号>`、`boundary_paths`、レビューの保護の種類（`protect`）は変えない
+- 次のものは変えない
+  - 承認ゲート（設計・リリース）の数と位置
+  - C5〜C8、プロジェクトの `P<番号>`、スプリントの `R<番号>`
+  - `boundary_paths`、レビューの保護の種類（`protect`）
 - 定義が無いプロジェクトでは、人へ問う操作がこれまでと変わらないようにする
 - `適用範囲`（設計した変更が働く範囲）と `検証環境`（マージの前に変更を試す場所）は用語集で別の意味を持つため、この変更の語に使わない
 
@@ -53,7 +58,7 @@ graph TD
 - この設計では、C1〜C4 の当たる範囲を共通原則の中の 1 つのセクションに置き、手順書と指示はそこを指す
 - プロジェクトは、開発環境と公開前の本番環境を未公開環境として `.ndf/environments.json` に定める。NDF は開発の起点のブランチにある定義だけを読む
 - 定義が無い・読めない・対象の環境を判定できないときは、C1〜C4 は当たる扱いになる
-- AI が「当たらない」と決めたときは、番号・環境の名前・理由を記録する。有効な定義に無い名前を挙げた判定では、承認ゲートを省かない
+- AI が「当たらない」と決めたとき（以下「当たらない判定」）は、番号・環境の名前・理由を記録する。有効な定義に無い名前を挙げた判定では、承認ゲートを省かない
 
 ## ドメインモデル
 
@@ -67,15 +72,15 @@ graph TD
 
 | 集約 | オーナー（書き換えてよいもの） | 根 | エンティティ | 値オブジェクト |
 | --- | --- | --- | --- | --- |
-| 未公開環境の定義 | 人（承認した PR）。NDF のコマンドと解析は書かない | 定義のファイル | 環境（名前で見分ける） | 対象の記述・一般公開などで外れた記録 |
+| 未公開環境の定義 | 人（承認した PR）。NDF のコマンドと解析（リポジトリを調べて `.ndf/` の設定の値を書く機能）は書かない | 定義のファイル | 環境（名前で見分ける） | 対象の記述・一般公開などで未公開環境でなくなった記録 |
 | MVV 判定の結果 | MVV 判定（`mvv_gate`） | 判定の行 | — | 当たらない判定（番号・環境の名前・理由） |
 
 ### 不変条件
 
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
-| I1 | 未公開環境の定義 | 定義が無い・読めない・形に合わないときは、有効な環境が 0 件になる | 読み手は状態を「無い」「読めない」で返し、既定の中身を作らない |
-| I2 | 未公開環境の定義 | 外れた記録（`ended`）を持つ環境は有効でない | 有効な名前の一覧に入れない |
+| I1 | 未公開環境の定義 | 定義が無い・読めない・形に合わないときは、有効な環境が 0 件になる | 定義を読み取る処理は状態を「無い」「読めない」で返し、既定の中身を作らない |
+| I2 | 未公開環境の定義 | 未公開環境でなくなった記録（`ended`）を持つ環境は有効でない | 有効な名前の一覧に入れない |
 | I3 | 未公開環境の定義 | 判定に使うのは開発の起点のブランチにある定義だけである | 作業場所の定義は読まない |
 | I4 | 未公開環境の定義 | 定義のファイルを変える PR の承認ゲートは、MVV 判定で省かない | 機械の検査が理由を返す |
 | I5 | MVV 判定の結果 | 当たらない判定の番号は C1〜C4 のどれかで、環境の名前は有効な定義にある | 承認ゲートを省かない |
@@ -88,15 +93,17 @@ graph TD
 | E2 | 操作か差分が C1〜C4 に当たるかを判定した | 判定役・レビューの担当・conductor と worker | 判定の記録、承認ゲートの検査 |
 | E3 | 当たる操作を人へ戻した | 同上 | 利用者 |
 | E4 | 当たらない操作を問わずに進め、根拠を記録した | 同上 | PR のコメント、レビューの記録、作業の報告 |
-| E5 | 本番環境を一般公開した、または実在の利用者のデータが入った | 利用者 | 利用者（定義へ外れた記録を書く）。判定の材料から分かれば判定役も当たる扱いにする |
+| E5 | 本番環境を一般公開した、または実在の利用者のデータが入った | 利用者 | 利用者（定義へ外れた記録を書く）。公開や実在のデータが判定の材料から読み取れれば、判定役も当たる扱いにする |
 | E6 | 定義を直した | 利用者の PR | 定義の読み取り（判定の入力が変わり、前の判定を再利用しない） |
 
 ## 構成要素
 
+次の表は、この設計を実装した後の各要素の責務です。
+
 | 要素 | 責務 |
 | --- | --- |
 | 共通原則（`contracts/data/ndf-common-principles.md`） | 当たる範囲の定義の SSOT。表の C1〜C4 の「操作」の列は、当たる範囲を指す語を持つ |
-| 定義のスキーマ（`ndf-settings/environments.schema.json`、新設）と保存先の表の行 | 定義の形のコントラクト。書き手は人だけ |
+| 定義のスキーマ（`ndf-settings/environments.schema.json`、新設）と保存先の表の行 | 定義の形のコントラクト。書き込むのは人だけ |
 | 定義の読み取りの判断（`records/environments_decide.py`、新設） | バイト列から状態（`defined`・`absent`・`unreadable`）と有効な環境を決め、当たる範囲と定義のブロックを組む純粋な関数 |
 | 定義の取得（`records/environments.py`、新設） | 開発の起点のブランチを取得して定義を読む |
 | 参照コマンド（`ndf records environments`、新設） | AI と人が定義を引く・手元の定義の形を確かめる |
@@ -185,7 +192,9 @@ C1〜C4 に当たるかは、作業している場所ではなく、操作が影
 ### MVV 判定の回答と指示
 
 - `mvv-verdict.schema.json` に `exempted`（配列。各要素は `item`・`environment`・`reason` の空でない文字列）を必須で足す。当たらない判定が無ければ空の配列
-- 判定役の指示（`mvv_material_decide.SYSTEM`）に、C1〜C4 は当たる範囲を当ててから `boundary` へ書き、当たらないと決めたものは `exempted` へ書くことを足す
+- 判定役の指示（`mvv_material_decide.SYSTEM`）に、次の 2 つを足す
+  - C1〜C4 は、当たる範囲を当ててから `boundary` へ書く
+  - 当たらないと決めたものは `exempted` へ書く
 - 材料のレッドラインの一覧の後ろに、当たる範囲と定義のブロックを置く。定義が無い・読めないときは、そのことを書く
 - PR のコメントの判定の記録に、「当たらない判定」の見出しで番号・環境の名前・理由と、定義を読んだコミットを載せる
 
@@ -193,11 +202,15 @@ C1〜C4 に当たるかは、作業している場所ではなく、操作が影
 
 - 相手役・修正担当・判定役の指示に、承認済みの MVV の有無によらずブロックを足す
 - 相手役と修正担当の結果の JSON に、任意の `exempted`（上と同じ形）を足す。要約の出力と記録のコメントに「当たらない判定」の一覧を載せる
-- cross-refactoring は提案と計画の指示にブロックを足し、当たらないとした環境の名前と理由を項目の `reason` に書かせる。結果の形は変えない
+- cross-refactoring は提案と計画の指示にブロックを足す。当たらないとした環境の名前と理由は、項目の `reason` に書かせる。結果の形は変えない
 
 ### AI が操作の直前に決めるとき
 
-conductor・supervisor・worker は参照コマンドで定義を引き、当たらないと決めたら工程の報告に `当たらない判定: C4・開発環境・テスト DB を作り直すため` の形で 1 行残します（`asking.md` の「決めたことの記録」の形）。
+conductor・supervisor・worker は参照コマンドで定義を引きます。当たらないと決めたら、工程の報告に次の形で 1 行残します（`asking.md` の「決めたことの記録」の形）。
+
+```text
+当たらない判定: C4・開発環境・テスト DB を作り直すため
+```
 
 ## 処理の流れ
 
@@ -216,7 +229,13 @@ graph TD
     M -->|合う| G[問わずに進む]
 ```
 
-最後の突き合わせは MVV 判定の承認ゲートで機械が行います。MVV 判定では、定義の読み取り → 材料の組み立て → 判定役 → 機械の検査（定義のファイルの変更・`exempted` の突き合わせ・今ある検査）→ 記録の順に進みます。
+図の「名前と番号が有効な定義に合う」の突き合わせは、MVV 判定の承認ゲートで機械が行うものです。MVV 判定は次の順に進みます。
+
+1. 定義の読み取り
+2. 材料の組み立て
+3. 判定役
+4. 機械の検査（定義のファイルの変更・`exempted` の突き合わせ・今ある検査）
+5. 記録
 
 ## 非機能の実現方式
 
@@ -249,7 +268,7 @@ graph TD
 ### 決定 3: 定義の変更を機械で確実に見分けるため、専用の設定ファイル `.ndf/environments.json` にする
 
 - **質問**: 定義をどこに置くか
-- **選んだ案**: 専用のファイルを新設し、書き手は人だけにする。形は JSON Schema で定め、解析は作らない
+- **選んだ案**: 専用のファイルを新設し、書き込むのは人だけにする。形は JSON Schema で定め、解析は作らない
 - 採らなかった案: `.ndf/project.json` に欄を足す（ほかの欄の変更と区別するのに中身の差分を読む必要があり、解析が書くファイルでもある）
 - 採らなかった案: ブランチ戦略のリリースの届け先の「本番へ届くか」を流用する（届け先の区分で、開発環境の資源も一般公開したかも表せない）
 - 採らなかった案: 環境の名前だけを並べる（名前から接続先を推測することになる）
@@ -273,7 +292,7 @@ graph TD
 
 - **質問**: 一般公開や実在のデータの投入を、だれがどこに記録するか。直し忘れにどう備えるか
 - **選んだ案**: 利用者が項目に `ended`（日付と理由）を書く PR を出す。直し忘れには、当たる範囲の「公開・実在のデータが分かれば定義が残っていても当たる」と「変える・消す前に確かめる」で備える
-- 採らなかった案: 項目を消すだけにする（いつ・なぜ未公開でなくなったかが定義から読めない。消す操作も同じ効き目で使える）
+- 採らなかった案: 項目を消すだけにする（いつ・なぜ未公開でなくなったかが定義から読めない。項目を消すだけでも、その環境は有効でなくなる）
 - 採らなかった案: NDF が接続先を調べて公開を検知する（一般公開は外から一意に分からず、本番への接続そのものが危険な操作になる）
 - **代償**: 利用者が直し忘れ、材料にも現れなければ、定義だけからは気づけない
 - 根拠: Value 1「任せた範囲は、利用者がいつでも人の承認へ戻せる」・Value 8（MVV バージョン 11）
@@ -312,10 +331,13 @@ graph TD
 - **代償**: 定義の無いプロジェクトでも、指示が当たる範囲の分だけ長くなる
 - 根拠: Value 11（MVV バージョン 11）
 
-### 決定 10: 取り返しのつかないものに承認を残すため、限定は C1〜C4 の中で閉じる操作だけにする
+### 決定 10: 取り返しのつかないものに承認を残すため、C1〜C4 のうち未公開環境の中で閉じる操作だけを承認の対象から外す
 
-- **質問**: 要求の未決（外でも使える秘密・外に残る操作・C5〜C8・リリース承認ゲート・公開するコード・手元の成果の削除）を限定するか
-- **選んだ案**: どれも限定しない。未公開環境へのリリースにもリリース承認ゲートは今と同じく掛かる
+- **質問**: 要求で未決の次の項目も、承認の対象から外すか
+  - 未公開環境の外でも使える秘密と、外に残る操作
+  - C5〜C8 と、リリース承認ゲート
+  - 一般公開するコードの認可と移行の変更、手元の成果の削除
+- **選んだ案**: どれも外さず、承認を残す。未公開環境へのリリースにもリリース承認ゲートは今と同じく掛かる
 - 採らなかった案: 公開前の本番へのリリース承認を省く（承認ゲートの位置と数を変えることになる）
 - 採らなかった案: 公開前のコードの認可と移行の変更を外す（環境を作り直しても変更はコードに残り、公開後の本番へ届く）
 - 採らなかった案: 手元の未保存の成果の削除を外す（手順で作り直せない）
@@ -336,10 +358,10 @@ graph TD
 - **働く範囲**: NDF を使うすべてのリポジトリ。定義を置かないリポジトリは、人へ問う操作が変わらない。MVV 判定の材料とレビューの指示には、定義が無いことと当たる範囲が増える
 - **プロジェクトごとに違うもの**: 未公開環境は `.ndf/environments.json`（設定）、開発の起点は既存のブランチ戦略の設定で受ける
 - **当たるモード**: MVV 判定・cross-review・cross-refactoring を通るすべてのモード
-- **壊れうる箇所**: 判定役が当たる操作を当たらないとする危険がある。名前と番号の突き合わせ、定義の無いときの停止、定義の変更の承認で狭め、残りは記録から人が確かめる
-- **判定の再利用**: 材料が変わるため、導入の後の最初の判定は前の「従う」を再利用せずに打ち直す。共通原則の中身が変わるので、MVV の識別子も変わり、レビューの見送り済みの指摘は判定し直しになる
+- **壊れうる箇所**: 判定役が当たる操作を当たらないとする危険がある。この危険は、名前と番号の突き合わせ、定義が無いときに当たる扱いにすること、定義の変更の承認で小さくする。残る危険は、人が記録から確かめる
+- **判定の再利用**: 材料が変わるため、導入の後の最初の MVV 判定は、前の「従う」という結果を再利用せずに判定し直す。共通原則の中身が変わると MVV の識別子も変わるので、レビューで見送った指摘も判定し直しになる
 - **利用者の MVV**: ai-plugins の `.ndf/mvv.md` は 8 項目を箇条で言い直している。この変更では改訂しない（決定 11）
-- **ほかの変更との重なり**: MVV 判定が当たる操作を見落とす直し（#3017）と、`.ndf/` のほかの設定を変える PR を止める直し（#4471）は含めない。#4471 とは `progress/gate/checks.py` が重なりうる
+- **ほかの変更との重なり**: 次の 2 つの直しは含めない。MVV 判定が当たる操作を見落とす直し（#3017）と、`.ndf/` のほかの設定を変える PR を止める直し（#4471）である。#4471 とは `progress/gate/checks.py` が重なりうる
 
 ### 代表のリポジトリでの振る舞い
 
@@ -371,7 +393,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | 条件 1 | 手動: 経緯を知らない読み手役の AI に共通原則だけを渡し、例 a〜p の回答が全件一致する | 当たる範囲から条件か例を落とすと一致しない |
 | 条件 2・11 | 設計の承認とコードレビューで本文を読む | — |
 | 条件 3 | 開発環境と公開前の本番の両方を持つ定義が形に合う。欄の欠け・知らない欄・名前の重なりは `check` が `stopped` | スキーマか重なりの確かめを緩めると落ちる |
-| 条件 4・I1 | 無い・壊れた JSON・形に合わない・取得の失敗で、有効な環境が 0 件になり、ブロックがそのことを書く | 失敗を空の定義や手元の定義へ倒すと落ちる |
+| 条件 4・I1 | 無い・壊れた JSON・形に合わない・取得の失敗で、有効な環境が 0 件になり、ブロックがそのことを書く | 失敗を空の定義や手元の定義で代えると落ちる |
 | 条件 5・I2 | `ended` を持つ項目は有効な名前に入らず、ブロックが外れたことを書く | `ended` を無視すると落ちる |
 | 条件 6 | 定義を消したコミットを読むと有効な環境が 0 件で、判定の入力の識別子が変わる | 定義を前の読み取りから再利用すると落ちる |
 | 条件 7・I3 | 作業場所とスプリントブランチの定義は効かず、開発の起点の定義だけが効く | 作業場所か PR のマージ先を読むと落ちる |
@@ -380,7 +402,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | 条件 10 | 相手役・修正担当・判定役と、提案・計画の指示に同じブロックが載る。MVV が無いレビューの指示にも載る | MVV があるときだけに戻すと落ちる |
 | 条件 12 | 手動: 範囲外の差分の見本で、レッドラインにも別の区分にも当たる質問が出ない | — |
 | 条件 13 | `boundary` に C 番号がある判定は省かない。範囲内の見本（例 i・l・m）の手動確認で番号が挙がる | `exempted` があるとき `boundary` を無視すると落ちる |
-| 条件 14 | `exempted` が記録の行・PR のコメント・レビューの要約に載り、開示できないときは理由が伏せられる | 記録の欄の写しを落とすと落ちる |
+| 条件 14 | `exempted` が記録の行・PR のコメント・レビューの要約に載り、開示できないときは理由が伏せられる | 記録の欄のコピーを落とすと落ちる |
 | 条件 15 | 定義の無いプロジェクトで、今ある MVV 判定のテストが通る | 定義の無いときの機械の条件を増やすと落ちる |
 | 条件 16 | 設計の承認とリリースの承認の記録がある | — |
 | I5 | 有効でない名前、C1〜C4 以外の番号、定義の無いプロジェクトの `exempted` は省かない | 突き合わせを外すと落ちる |
@@ -391,7 +413,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | --- | --- | --- | --- |
 | #5037 | 実装する | — | `plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/ndf-settings/environments.schema.json`（新設）、`plugins/ndf/contracts/schemas/mvv-verdict.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/src/ndf/domains/records/environments_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/environments.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/mvv_material_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/agents/data-analyst.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/pace.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/decision-request/SKILL.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/design/references/decisions.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/fix/SKILL.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/research.md`、`plugins/ndf/tests/domains/records/test_environments.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_material.py`、`plugins/ndf/tests/domains/records/test_mvv_gate.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_skip.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py`、`plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-loop.md` |
 
-手順書のうち、手元のブランチや退避先の削除（`merged`・`release`）の C4 は、手順で作り直せないものの削除なので変えません。
+手順書の `merged` と `release` は、手元のブランチや退避先の削除に C4 の承認を求めます。これは手順で作り直せないものの削除なので、変えません。
 
 ## 人へ残す判断
 
