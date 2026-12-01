@@ -529,7 +529,7 @@ def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: 
         if path is None:
             store = Store(url, root, _pg_engine(url, deadline, read_only), None, stack=stack)
         else:
-            store = _sqlite_existing(url, root, path, stack, deadline, keep, read_only)
+            store = _sqlite_existing(url, root, stack, deadline, keep, read_only)
         if deadline is None:
             with _translated(store):
                 found = _read_version(store.engine)
@@ -571,13 +571,13 @@ def _hold_writes(root: Path, keep: bool, wait: bool) -> Any:
         raise StoreBusy(str(exc)) from exc
 
 
-def _sqlite_existing(
-    url: str, root: Path, path: Path, stack: ExitStack, deadline: Optional[float], keep: bool, read_only: bool = False
-) -> Store:
+def _sqlite_existing(url: str, root: Path, stack: ExitStack, deadline: Optional[float], keep: bool, read_only: bool = False) -> Store:
     """既にある SQLite の保存先と実ファイルを確かめ、ロックを `stack` に持たせて `Store` を返す。無ければ `StoreNotReady`。
 
     読み取り専用は、実ファイルを先に確かめ（無ければロックのファイルも作らない）、`state.lock` → `<実ファイル>.lock` を
     共有で待たずに取る。排他で持たれていれば（戻しの最中）`StoreInUse`。"""
+    path = sqlite_path(url)
+    assert path is not None
     if read_only and not path.is_file():
         raise StoreNotReady(NOT_READY)
     held = durable.hold_existing_store(root, keep=keep, wait=False) if read_only else _hold_writes(root, keep, deadline is None)
