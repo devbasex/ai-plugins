@@ -155,6 +155,13 @@ def notes_gap(hub: GitHub, pull: Pull, body: Optional[str] = None) -> list[str]:
     return notes_decide.mismatched(pull.body if body is None else body, got) if got else []
 
 
+def _refuse_notes_gap(hub: GitHub, number: int, pull: Pull, what: str) -> None:
+    """本文の変更点がコミットの値と違えば、`what`（回答・写し）を書かずに `TrailError`。"""
+    gap = notes_gap(hub, pull)
+    if gap:
+        raise TrailError(f"#{number} の{what}を書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
+
+
 def read(hub: GitHub, number: int, human_only: bool = False, notes_checked: bool = True) -> Read:
     """PR と、信用する書き手の証跡からの判定。`human_only` なら利用者の証跡だけを数える（迂回の前提。#3506 の I9）。"""
     return judged(hub, hub.pull(number), human_only, notes_checked=notes_checked)
@@ -650,9 +657,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
     pull = got.pull
     if pull.head_sha != presented.head:
         raise TrailError(f"#{number} の HEAD が提示した {presented.head[:12]} から {pull.head_sha[:12]} へ動いた（提示し直す）")
-    gap = notes_gap(hub, pull)
-    if gap:
-        raise TrailError(f"#{number} の回答を書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
+    _refuse_notes_gap(hub, number, pull, "回答")
     shown = _current_presentation(number, got, presented)
     now = _fixed_now(hub, pull, strategy)
     _refuse_moved(number, shown.fixed, now)
@@ -691,6 +696,17 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
     return Answered(_judgment_of(effective), copied, origin, now.merger, pull.base_ref, dequeue, terms)
 
 
+def _held_mvv(
+    judgment: approval_decide.Judgment, value: str, head: str, judged: Optional[release_approval.Fixed]
+) -> Optional[approval_decide.Trail]:
+    """判定に使っている証跡が、書こうとしている MVV 判定の回答と同じならその証跡。違えば None。"""
+    held = judgment.trail
+    if held is None or judgment.state != value or (held.answer, held.sha, held.by) != (value, head, MVV_BY):
+        return None
+    kept, now = ((f.base, f.config, f.merger) if f is not None else None for f in (held.judged, judged))
+    return held if kept == now else None
+
+
 def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy: Strategy) -> Answered:
     """MVV 判定の回答を書く。資料の SHA-256 も提示も受けず、提示が無くても今の HEAD でSSOTだけを書く（#4446）。
 
@@ -721,18 +737,22 @@ def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy
         judged = fixed
     elif pull.head_sha != presented.head:
         raise TrailError(f"#{number} の {moved}（提示し直す）")
-    gap = notes_gap(hub, pull)
-    if gap:
-        raise TrailError(f"#{number} の回答を書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
+    _refuse_notes_gap(hub, number, pull, "回答")
     merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref)
-    posted = Publisher(hub).comment(number, approval_decide.render_trail(value, pull.head_sha, MVV_BY, judged=judged))
+    # 判定に使っている証跡が同じ回答・HEAD・担い手・判定した値なら投稿しない（打ち直しで同じ証跡を重ねない）
+    held = _held_mvv(got.judgment, value, pull.head_sha, judged)
+    if held is not None:
+        origin = held.comment_id
+    else:
+        body = approval_decide.render_trail(value, pull.head_sha, MVV_BY, judged=judged)
+        origin = Publisher(hub).comment(number, body).comment_id
     after = read(hub, number)
     if after.judgment.state != value or after.pull.head_sha != pull.head_sha:
         raise TrailError(f"#{number} へ書いた回答 {value} が判定に届いていない（判定: {after.judgment.detail}）")
     if project is None and value == approval_decide.APPROVED and merger == Merger.NDF_CI_MERGE:
         project = hub.branch_file(pull.base_ref, PROJECT_FILE).text  # 返すマージのコマンドの方式と必須のチェックの取得元
     terms = MergeTerms(project)
-    return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref, terms=terms)
+    return Answered(after.judgment, merge_approval.NOT_REQUIRED, origin, merger, pull.base_ref, terms=terms)
 
 
 def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -> Answered:
@@ -768,9 +788,8 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
     current = _origin_fixed(hub, got, trail, strategy, viewer)
-    gap = notes_gap(hub, pull) if trail.answer == approval_decide.APPROVED else []
-    if gap:  # 回答の後に本文の変更点が直された承認は、写しを作らない（#4882 の I3）
-        raise TrailError(f"#{number} の写しを書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
+    if trail.answer == approval_decide.APPROVED:  # 回答の後に本文の変更点が直された承認は、写しを作らない（#4882 の I3）
+        _refuse_notes_gap(hub, number, pull, "写し")
     copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, current.fixed, found, dequeue), True)
     _held(number, origin, dequeue, copied, merger, resumed=True)
     # 「回答した提示:」の無い古い形の回答は、今の HEAD への最新の提示への回答と確かめてある（`_origin_fixed`）

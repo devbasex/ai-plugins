@@ -20,12 +20,13 @@ from typing import Any, Optional
 
 import semver
 
+from ndf.core import branch_strategy
 from ndf.domains.release import version_decide
 
-# リリースブランチの名前の既定（設定のスキーマの `branch` の `default` と同じ値。読むのはこの定数）
-DEFAULT_BRANCH = "release/v{version}"
+# リリースブランチの名前の既定（値はブランチ戦略の設定の読み口が持つ。並列開発の耐久ワークフローも同じ値を読む）
+DEFAULT_BRANCH = branch_strategy.RELEASE_BRANCH_DEFAULT
 # 置き換えの語
-VERSION, PLUGIN = "{version}", "{plugin}"
+VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 _PLACEHOLDER = re.compile(r"\{(?:version|plugin)\}")

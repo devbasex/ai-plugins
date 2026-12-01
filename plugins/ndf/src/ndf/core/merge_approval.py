@@ -17,6 +17,7 @@ SSOT のコメントの ID を持ち、`ndf ci merge` は元の回答が今の H
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 from collections import defaultdict
@@ -54,6 +55,55 @@ _TARGET = re.compile(r"^`(?P<repo>[^`]+)` (?P<number>\d+) `(?P<base>[^`]+)` `(?P
 PRODUCTION_MATERIAL_LINE = "この承認で PR がマージされ、本番へ反映され得る"
 # 担い手 `mvv` の証跡を数えるのは、MVV 判定の記録（`progress.gate.checks.note` の見出し）と同じコメントだけ
 MVV_NOTE_HEADING = "## MVV 判定（"
+
+
+# リリースの回答（`ndf release-steps answer`）の、提示した HEAD と承認資料の SHA-256 の引数
+PRESENTED_FLAG, MATERIAL_FLAG = "--presented", "--material-sha256"
+# 工程の承認ゲートの回答の routes が固定する、見た対象の引数と説明（`ndf answer` と `ndf lanes answer` が同じ名前で受ける）
+SEEN_FLAGS = (
+    ("--head", "見た PR の head の SHA"),
+    (MATERIAL_FLAG, "見た承認資料の sha256"),
+    ("--body-sha256", "見た PR の本文の sha256（#4446）"),
+    ("--title-sha256", "見た PR の題の sha256（承認の質問の文は題から作る。#4446）"),
+    (
+        "--presentation",
+        "利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。"
+        "提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）",
+    ),
+)
+
+
+class ReleaseShown(NamedTuple):
+    """提示の出力のうち、回答のコマンドを後で組み直すために持つ値（項目の名前は出力の名前）。"""
+
+    repo: str
+    head: str
+    presentation: int
+    after: int
+
+
+def release_flags(head: str, material_sha256: str, presentation: int, after: int) -> list[str]:
+    """リリースの回答に固定する引数: 提示した HEAD・承認資料の SHA-256・提示のコメントの ID・問うた時点の有効な最新の回答
+    （`after` が 0 なら `none`）。"""
+    seen = [PRESENTED_FLAG, head, MATERIAL_FLAG, material_sha256]
+    return [*seen, "--presentation", str(presentation), "--after", str(after) if after else "none"]
+
+
+def add_seen_arguments(ap: argparse.ArgumentParser) -> None:
+    """見た対象の引数を解析器へ足す。"""
+    for flag, text in SEEN_FLAGS:
+        ap.add_argument(flag, help=text)
+
+
+def seen_pairs(a: argparse.Namespace) -> list[tuple[str, Optional[str]]]:
+    """`add_seen_arguments` で受けた値を、`SEEN_FLAGS` の順の（フラグ, 値）の組にする。"""
+    held = vars(a)
+    return [(flag, held[flag.removeprefix("--").replace("-", "_")]) for flag, _ in SEEN_FLAGS]
+
+
+def seen_argv(a: argparse.Namespace) -> list[str]:
+    """`add_seen_arguments` で受けた値を、渡されたものだけ引数の並びへ戻す。"""
+    return [word for flag, value in seen_pairs(a) if value for word in (flag, value)]
 
 
 class MergeTarget(NamedTuple):

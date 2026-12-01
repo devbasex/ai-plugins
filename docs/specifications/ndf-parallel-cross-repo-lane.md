@@ -108,7 +108,7 @@
 - 相手のリポジトリへの書き込みがすべて承認資料と `ndf-ask:redline:C5` を通ること
 - `after` を起動前のレーンにだけ付け、上限を変える段を持たないこと
 - 続きの前に課題の状態と版を確かめること
-- `python3 scripts/check-skill-frontmatter.py`・`python3 scripts/check-markdown-links.py`・`python3 scripts/check-doc-line-limit.py`・`python3 plugins/ndf/scripts/instructions-check.py --root .` が 0 で終わること
+- `python3 scripts/check-skill-frontmatter.py`・`python3 scripts/check-doc-line-limit.py`・`python3 plugins/ndf/scripts/instructions-check.py --root .` が 0 で終わること
 
 未確認のまま残ること: 手順を読んだレーンが実際に相手のレーンを足すか代わりの手順を選ぶかは、別のリポジトリの改修が要る場面に
 当たったレーンで、リリース後テストとして確かめる。

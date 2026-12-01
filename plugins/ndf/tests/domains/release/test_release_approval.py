@@ -109,6 +109,18 @@ def test_answer_is_refused_when_it_does_not_reach_the_record() -> None:
         trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK)
 
 
+def test_the_same_answer_given_twice_posts_one_trail() -> None:
+    """同じ回答の打ち直し（`ndf lanes answer` の再試行と MVV 判定の打ち直し）は証跡を重ねない。"""
+    hub = merge_hub.ReleaseHub()
+    shown = _answer_routes(hub, _material())
+    first, again = (trail.answer(hub, 7, "approved", trail.USER_BY, shown, TRUNK) for _ in range(2))
+    assert first.origin == again.origin
+
+    mvv = merge_hub.ReleaseHub()
+    first, again = (trail.answer(mvv, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK) for _ in range(2))
+    assert first.origin == again.origin and len(mvv.comments(7)) == 1
+
+
 def test_answer_is_refused_when_head_moved_or_the_material_is_not_the_latest_presented() -> None:
     hub = merge_hub.ReleaseHub()
     with pytest.raises(trail.TrailError, match="動いた"):

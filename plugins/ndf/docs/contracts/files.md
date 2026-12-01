@@ -52,6 +52,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `mvv-validation` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-validation.jsonl` | record | — | MVV 判定（M7） | kept | 内部（予告なく変えてよい） |
 | `organizer-answer` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `answers/<id>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-batch` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `batch.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
+| `organizer-lane` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `lanes/<レーン>.json` | exchange | — | 計画とレーンのステートマシン（P3） | replaced | 公開 |
+| `organizer-notice` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `notices/<id>.json` | exchange | — | 計画とレーンのステートマシン（P3）と中継のラッパー | kept | 公開 |
 | `organizer-presented` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `presented/<n>-<k>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `organizer-progress` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `progress/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `organizer-range` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `ranges/<n>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
@@ -59,6 +61,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `organizer-result` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `results/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `parallel` | `ndf-parallel` repo:.ndf/parallel | `<id>/` | record | — | 計画のステートマシン（P3） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-keep-lock` | `ndf-parallel` repo:.ndf/parallel | `<id>/keep.lock` | exchange | — | 見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-start` | `ndf-parallel` repo:.ndf/parallel | `<id>/start.json` | record | — | ndf lanes start（見守りプロセスが起動し直す作業場所と残す変数。権限 0600。#4304） | cleanup | 内部（予告なく変えてよい） |
 | `plan-progress` | `ndf-tmp` repo:.ndf/tmp | `<sprint>/<n>-<plan>-state/progress.jsonl` | record | — | プランの実行（C2） | cleanup | 公開 |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
@@ -116,6 +120,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `loop-record` | service | — |
 | `organizer-answer` | — | `result` |
 | `organizer-batch` | — | `step`・`lanes` |
+| `organizer-lane` | service | `lane`・`sprint_state`・`touches`・`after_proposed`・`at`・`ndf_version` |
+| `organizer-notice` | service | `kind`・`id`・`lane`・`with`・`files`・`detail`・`at`・`ndf_version` |
 | `organizer-presented` | service | `k`・`auto` |
 | `organizer-progress` | service | `stages` |
 | `organizer-range` | — | `sha`・`version`・`prs`・`lanes` |

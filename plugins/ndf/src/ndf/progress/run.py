@@ -396,6 +396,8 @@ class Env:
     pull_of: Optional[redo.PullOf] = None
     # 作り直し用のブランチからマージした PR を読む口。無ければマージ済みを記録しない
     pulls_of_head: Optional[redo.PullsOfHead] = None
+    # 外のオーガナイザーの下のレーンで、スプリントの PR の作成・マージのステップが終わった時点の今の値と知らせを書く口。警告を返す
+    lane_published: Callable[[View, stages.StageDef, stages.StepDef, Mapping[str, Any]], list[str]] = lambda _v, _s, _step, _report: []
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -538,6 +540,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: 
         approved=approved_seen(answers, d.st.root),
         released=_released_reader(answers),
         sprint=units_guard.sprint_plan(v, s, d.st.root),
+        generation=prog.generation,
     )
     if invoke.template(run.name) is None:
         return None  # テンプレートの無いプランは、流すときの _call_plan が precondition で止める
@@ -853,7 +856,8 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)
     approved = approved_seen(answers, d.st.root)
-    run = replace(invoke.stage_run(s, step, inputs), notes=prog.notes, retries=prog.retries, approved=approved)
+    run = invoke.stage_run(s, step, inputs)
+    run = replace(run, notes=prog.notes, retries=prog.retries, approved=approved, generation=prog.generation)
     run = judging_run(s, step, prog, run)
     run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
     if run.kind == invoke.SCRIPT:
@@ -871,6 +875,8 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     d.env.forget()  # 流したステップは PR へ push しうるので、次は対象を読み直してから比べる
     if step.kind == "merge" and res.status == result.OK:
         d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
+    if res.status == result.OK:
+        d.warnings.extend(d.env.lane_published(v, s, step, res.report))
     return _step_draft(v, s, step, prog, res)
 
 

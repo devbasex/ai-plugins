@@ -1,0 +1,7 @@
+{
+  "meaning": "回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す",
+  "std_type": "validation",
+  "exit": "precondition",
+  "route": "step",
+  "retry": null
+}

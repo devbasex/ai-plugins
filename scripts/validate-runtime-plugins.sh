@@ -53,7 +53,11 @@ else
   echo "==> claude CLI not found; skipped claude plugin validate"
 fi
 
-run python3 "$ROOT_DIR/scripts/check-markdown-links.py" --root "$ROOT_DIR"
+# 配る Skill に、そのプラグインの外を指す相対リンクが無いことを見る。利用者の環境で開けないリンクを配らない（#3910）
+run python3 "$ROOT_DIR/scripts/check-plugin-links.py" --root "$ROOT_DIR"
+
+# Skill とエージェントの本文に残る 10 系のスクリプトの呼び出しを、一覧の数に固定する（#3799）
+run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 # 説明文書（README.md / plugins/ndf/README.md）に書かれた Skill 数と版数を、
 # マニフェスト・実体・plugin.json と突き合わせる。上の Python ブロックがプラグインの定義

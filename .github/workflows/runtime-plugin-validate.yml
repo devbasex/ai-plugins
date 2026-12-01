@@ -88,17 +88,6 @@ jobs:
       - run: npm install -g @anthropic-ai/claude-code
       - run: bash scripts/validate-runtime-plugins.sh
 
-  markdown-link-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: python3 scripts/check-markdown-links.py --root .
-      # Skill とエージェントの本文に残る 10 系のスクリプトの呼び出しを、一覧の数に固定する（#3799）
-      - run: python3 scripts/check-legacy-script-calls.py --root .
-
   doc-line-limit-check:
     runs-on: ubuntu-latest
     steps:

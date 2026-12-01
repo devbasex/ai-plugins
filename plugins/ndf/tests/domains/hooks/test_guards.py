@@ -711,7 +711,9 @@ def test_ask_writes_signals_without_waiting(tmp_path, monkeypatch):
     monkeypatch.setenv("NDF_ORGANIZER_DIR", str(organizer))
     monkeypatch.setenv("NDF_ORGANIZER_LANE", "lflow")
     questions = [{"question": "設計を承認するか", "header": "設計", "options": [], "multiSelect": False}]
-    payload = sample("claude", "PreToolUse", tmp_path, tool_name="AskUserQuestion", tool_input={"questions": questions})
+    # オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので区分を付ける。リポジトリの外なので reading-check は通す
+    tool_input = {"questions": questions, "metadata": {"source": LANE_SOURCE}}
+    payload = sample("claude", "PreToolUse", tmp_path, tool_name="AskUserQuestion", tool_input=tool_input)
     assert call_entry("claude", "PreToolUse", payload) is None
     for path in (relay / signals.QUESTION_FILE, organizer / "questions" / "lflow.json"):
         assert json.loads(path.read_text(encoding="utf-8"))["questions"] == questions
@@ -720,10 +722,12 @@ def test_ask_writes_signals_without_waiting(tmp_path, monkeypatch):
 
 
 QUESTIONS = [{"question": "設計を承認するか", "header": "設計", "options": [], "multiSelect": False}]
+LANE_SOURCE = "ndf-ask:x"
 
 
-def _ask_payload(cwd, tool_use_id="toolu_A"):
-    return sample("claude", "PreToolUse", cwd, tool_name="AskUserQuestion", tool_input={"questions": QUESTIONS}, tool_use_id=tool_use_id)
+def _ask_payload(cwd, tool_use_id="toolu_A", source=None):
+    tool_input = {"questions": QUESTIONS} | ({"metadata": {"source": source}} if source is not None else {})
+    return sample("claude", "PreToolUse", cwd, tool_name="AskUserQuestion", tool_input=tool_input, tool_use_id=tool_use_id)
 
 
 @pytest.fixture
@@ -817,7 +821,8 @@ def test_ask_passes_when_the_organizer_and_the_notice_fail(tmp_path, monkeypatch
     monkeypatch.setattr(signals, "write_question", organizer_broken)
     monkeypatch.setattr(ask.outbox, "notify_configured", lambda env: True)
     monkeypatch.setattr(ask.outbox, "enqueue", enqueue_broken)
-    assert call_entry("claude", "PreToolUse", _ask_payload(tmp_path)) is None
+    # オーガナイザーのレーンなので区分つきの質問にする（#4304 の I3）
+    assert call_entry("claude", "PreToolUse", _ask_payload(tmp_path, source=LANE_SOURCE)) is None
     notes = records()[-1]["notes"]
     assert notes["forwarded"] == (["relay"] if under_relay else [])
     assert notes["forward_errors"] == {"organizer": "OSError", "notify": "OSError"}

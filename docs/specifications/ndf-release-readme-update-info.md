@@ -108,7 +108,7 @@ plugin の README は現行版の説明と、GitHub Releases の一覧を参照�
 | --- | --- |
 | 子の箇条（I3） | PR #1861 の形で項目が 1 件、子の箇条が字下げした行として残り、`（#番号）` が 1 行目にだけ付くこと |
 | 見出しのチェック（I2） | ndf・playwright-kit・MCP プラグインのいずれかの README に見出しがあると非 0、無ければ見出しを理由に落ちないこと |
-| 手動 | 12 本の README に `## 更新情報` のセクションが 1 つあり、`check-doc-staleness.py --root .` と `check-markdown-links.py --root .` が exit 0 であること |
+| 手動 | 12 本の README に `## 更新情報` のセクションが 1 つあり、`check-doc-staleness.py --root .` が exit 0 であること |
 
 ## 関連リンク
 

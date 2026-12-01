@@ -754,6 +754,10 @@
         "--pr-body-only": {
           "type": "boolean",
           "description": "リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
+        },
+        "--landed": {
+          "type": "boolean",
+          "description": "--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す"
         }
       },
       "required": [

@@ -29,6 +29,7 @@ from typing import Any, NamedTuple, NoReturn, Optional
 
 from ndf import contracts
 from ndf.adapters.github import GitHub, Pull, text_of
+from ndf.adapters.github_pulls import PER_PAGE
 from ndf.adapters.publish import Publisher
 from ndf.contracts import worker_kinds
 from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, notes_decide, record_decide
@@ -362,6 +363,46 @@ def released(
     made = record_decide.Record(version, number, tuple(included_pulls(commits, landed, production, formats)))
     by_unit = tuple(record_decide.Record(v, number, nums, unit) for unit, v, nums in record_decide.approved_units(commits, landed.head_sha))
     return landed, made, by_unit
+
+
+def _squashed_commit(hub: GitHub, production: str, number: int) -> Optional[str]:
+    """本番ブランチ `production` の直近のコミット（1 ページ）のうち、trailer が PR `number` を指すもの。無ければ None。
+    正規の squash かは呼び手が確かめる（`released` の中の `landed_squash`）。"""
+    rows = hub.rest("GET", f"/repos/{hub.repo}/commits", params={"sha": production, "per_page": PER_PAGE})
+    for row in rows if isinstance(rows, list) else []:
+        pointed = record_decide.landed_trailers(text_of(row["commit"]["message"]))
+        if pointed is not None and pointed[0] == number:
+            return str(row["sha"])
+    return None
+
+
+def release_holders(
+    hub: GitHub, number: int, production: str, formats: names_decide.NameFormats
+) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+    """本番ブランチへマージした版上げの PR `number` の（バージョン, 含めた PR, そのバージョンのリリース記録を持つ PR）。番号は小さい順。
+
+    そうでなければ `NotReleased`。単位ごとのリリースの行があれば、PR はその単位のバージョンの記録を持つかで確かめる（`write` と
+    同じ対象）。`records --landed` が読み、耐久ワークフローがまとめたリリースの結果を確かめる（#4304）。
+
+    `strict` の squash は PR を閉じる（マージ済みにならない）ので、マージ済みと読めないときだけ、本番へ入れたコミットを
+    本番ブランチから探して読み直す。"""
+    try:
+        _pull, made, by_unit = released(hub, number, production, formats)
+    except NotReleased:
+        sha = _squashed_commit(hub, production, number)
+        if sha is None:
+            raise
+        _pull, made, by_unit = released(hub, number, production, formats, sha)
+    wanted: dict[int, set[str]] = {}
+    for rec in by_unit or (made,):
+        for n in rec.included:
+            wanted.setdefault(n, set()).add(rec.version)
+    holders = []
+    for n, versions in sorted(wanted.items()):
+        found = record_decide.records(_trusted_bodies(hub, n))
+        if all(record_decide.has_record_of(found, v) for v in versions):
+            holders.append(n)
+    return made.version, tuple(sorted(wanted)), tuple(holders)
 
 
 def _trusted_bodies(hub: GitHub, number: int, comments: Optional[Sequence[Any]] = None) -> list[str]:

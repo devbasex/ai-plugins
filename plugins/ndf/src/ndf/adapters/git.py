@@ -18,6 +18,7 @@ import select
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,6 +71,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 END_OF_OPTIONS = "--end-of-options"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
+# 進行中のマージの相手を指す参照
+MERGE_HEAD = "MERGE_HEAD"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
 FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
@@ -155,10 +158,27 @@ Runner = Callable[[list[str], Optional[Path]], Completed]
 
 
 def _start(
-    args: list[str], cwd: Optional[Path], text: bool, stdin: Optional[bytes] = None, env: Optional[Mapping[str, str]] = None
+    args: list[str],
+    cwd: Optional[Path],
+    text: bool,
+    stdin: Optional[bytes] = None,
+    env: Optional[Mapping[str, str]] = None,
+    deadline: Optional[float] = None,
 ) -> subprocess.CompletedProcess[Any]:
-    """git を 1 回起動する。認証の入力を端末へ求めない（`NO_PROMPT`）。`stdin` があれば標準入力へ渡し、`env` があれば環境変数に足す。"""
-    return _launch(subprocess.run, args, cwd, env, capture_output=True, text=text, check=False, input=stdin)
+    """git を 1 回起動する。認証の入力を端末へ求めない（`NO_PROMPT`）。`stdin` があれば標準入力へ渡し、`env` があれば環境変数に足す。
+
+    `deadline`（`time.monotonic()` の値）があれば残りの秒を時間の上限にする。残りが無ければ起動せず、時間切れとともに `GitError`。
+    """
+    limit: dict[str, Any] = {}
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise GitError(f"git {args[0]} を起動する時間が残っていない")
+        limit["timeout"] = left
+    try:
+        return _launch(subprocess.run, args, cwd, env, capture_output=True, text=text, check=False, input=stdin, **limit)
+    except subprocess.TimeoutExpired:
+        raise GitError(f"git {args[0]} が締め切りまでに終わらない") from None
 
 
 def _launch(spawn: Callable[..., Any], args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]], **io_options: Any) -> Any:
@@ -452,6 +472,8 @@ class Git:
     runner: Runner = run_git
     # git の環境変数に足す値（`run_bytes` の起動。`attempt` の起動は `runner` が足す）
     env: Optional[Mapping[str, str]] = None
+    # `attempt`・`run`・`run_bytes` の起動の締め切り（`time.monotonic()` の値）。あれば `attempt` も `runner` を通さず起動する
+    deadline: Optional[float] = None
 
     @classmethod
     def offline(cls, cwd: Optional[Path]) -> Git:
@@ -460,7 +482,10 @@ class Git:
 
     def attempt(self, *args: str) -> Completed:
         """git を起動して結果をそのまま返す（失敗でも例外にしない。成否を読むのは呼び手）。"""
-        return self.runner(list(args), self.cwd)
+        if self.deadline is None:
+            return self.runner(list(args), self.cwd)
+        proc = _start(list(args), self.cwd, text=True, env=self.env, deadline=self.deadline)
+        return Completed(proc.returncode, proc.stdout, proc.stderr)
 
     def run(self, *args: str) -> str:
         """git を起動して標準出力を返す。終了コードが 0 でなければ `GitError`。"""
@@ -471,7 +496,7 @@ class Git:
 
     def run_bytes(self, *args: str, stdin: Optional[bytes] = None, codes: Sequence[int] = (0,)) -> bytes:
         """git を起動して標準出力を元のバイト列のまま返す（改行を変えない）。終了コードが `codes` に無ければ `GitError`。"""
-        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env)
+        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env, deadline=self.deadline)
         if done.returncode not in codes:
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
         return done.stdout

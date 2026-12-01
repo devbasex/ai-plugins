@@ -14,8 +14,7 @@
 
 **完了した課題の文書は、確定仕様（[docs/specifications/](../docs/specifications/)）へ移した後に
 `ndf records spec finalize` で消す。** 文書を消すと、それを `pending_source` に持っていた用語集の語の
-出所が確定仕様へ移る。消す前の版は git の履歴に残るので、残る文書から指すときは消す前の
-コミットの 40 桁の SHA に固定したリンク（`https://github.com/devbasex/ai-plugins/blob/<SHA>/issues/<ファイル>`）にする。
+出所が確定仕様へ移る。消す前の版は git の履歴に残る。
 
 ```bash
 ndf records spec finalize --spec docs/specifications/<確定仕様>.md --remove issues/<消す文書>.md

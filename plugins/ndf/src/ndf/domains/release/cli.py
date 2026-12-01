@@ -15,7 +15,7 @@
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
-| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
+| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only`、`--landed` は `record.release_holders` |
 | `publish` | workflow | `tagging`（タグと GitHub Release。本文は版上げの PR の変更点） |
 | `notes-check` | 会話のセッション | `Publisher.locate`（Release の本文へ入れる文を、公開と同じ伏せ字の規則で確かめる。何も書かない。#4882） |
 
@@ -203,6 +203,8 @@ def cmd_present(args: argparse.Namespace) -> dict:
     shown = trail.present(hub, args.pr, material, strategy, reask=args.reask)
     head, sha = shown.head, trail.material_digest(material)
     outputs = {"head": head, "writer": writer, "merger": str(shown.merger), "repo": hub.repo}
+    # `ndf lanes answer` が回答のコマンドを組み直すので、routes に固定する値は出力にも置く（#4304）
+    outputs.update(presentation=shown.presentation, after=shown.after)
     if not shown.asked:
         detail = f"#{args.pr}（{head[:12]}）には今の HEAD への回答が既にあり、質問を送らない: {shown.judgment.detail}"
         outputs["state"] = shown.judgment.state
@@ -228,10 +230,7 @@ def present_routes(repo: str, pr: int, shown: trail.Shown) -> dict:
     """回答ごとに打つ `answer`。担い手（`by`）は打つ側が埋める（`ask` はキーの名前で、打つ側が `--by <値>` を足す）。
     提示した HEAD・資料の SHA-256・提示のコメントの ID・問うた時点の有効な最新の回答（`--after`。無ければ `none`）と、提示した
     ベースリポジトリ（`--repo`）を固定する（#4446・#4795）。"""
-    fixed = (
-        "--presented", shown.head, "--material-sha256", str(shown.material_sha256), "--presentation", str(shown.presentation),
-        "--after", str(shown.after) if shown.after else "none",
-    )  # fmt: skip
+    fixed = merge_approval.release_flags(shown.head, str(shown.material_sha256), shown.presentation, shown.after)
     return {
         answer: result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
         for answer in approval_decide.ANSWERS
@@ -292,7 +291,9 @@ def merge_next(
     if merger == route_decide.Merger.NDF_CI_MERGE:
         return merge_command(repo, pr, Approved(*target))
     cd = strategy.section["release"].get("cd")
-    dispatching = merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == "dispatch"
+    dispatching = (
+        merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
+    )
     if not dispatching or trail_ is None or trail_.comment_id <= 0:
         return None
     return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
@@ -409,8 +410,7 @@ def cmd_notes(args: argparse.Namespace) -> dict:
     try:
         got = notes.rebuild(hub, _strategy(args), args.pr, publish_mod.Publisher(hub))
     except notes.BodyUnwritten as exc:
-        detail = f"{exc}。{notes_decide.reset_notice(exc.approved)}" if exc.approved else str(exc)
-        return result.stopped(TOOL, "github", detail, outputs={"changed": True, "head": exc.head, "approval_reset": exc.approval_reset})
+        return notes_report.body_unwritten(TOOL, exc)
     return notes_report.rebuilt(TOOL, args.pr, got)
 
 
@@ -439,7 +439,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     human_merged = strategy.merge_actor == "human" and pull.merged
     # `approval.via: review` は承認の回答のコメントが無く `dispatch-merge` も使えないので、ID なしで通す（`Lander` がレビューの承認で判定する）
     needs_id = not human_merged and strategy.approval_via != "review"
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and needs_id:
+    if isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH and approval is None and needs_id:
         return result.stopped(
             TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
         )
@@ -643,9 +643,23 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
     return strategy.production, names_decide.formats_of(strategy.section["release"])
 
 
+def _records_landed(args: argparse.Namespace) -> dict:
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    strategy = _strategy(args)
+    formats = names_decide.formats_of(strategy.section["release"])
+    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
+    outputs = {"version": version, "included": list(included), "holders": list(holders)}
+    detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
+    return result.result(TOOL, result.OK, detail, outputs=outputs)
+
+
 def cmd_records(args: argparse.Namespace) -> dict:
     select = record_read.Selection(args.version, args.release, args.unit)
     reads_release = select != record_read.Selection(None, None, None) or args.bodies or args.issues is not None
+    if args.landed:
+        if reads_release or args.pr_body_only:
+            raise record.RecordError("--landed は --version・--release・--unit・--bodies・--issues・--pr-body-only と一緒に渡さない")
+        return _records_landed(args)
     if args.pr_body_only:
         if reads_release:
             raise record.RecordError("--pr-body-only は --version・--release・--unit・--bodies・--issues と一緒に渡さない")
@@ -677,11 +691,7 @@ def cmd_publish(args: argparse.Namespace) -> dict:
 
 
 def cmd_notes_check(args: argparse.Namespace) -> dict:
-    hits = publish_mod.Publisher(_hub(args)).locate(Path(args.file).read_text(encoding="utf-8"))
-    if not hits:
-        return result.result(TOOL, result.OK, "伏せ字の規則に当たる所は無い（秘密の環境変数の値は、打つ環境にあるものだけを調べた）")
-    items = [{"kind": "redacted", "line": line, "rule": rule} for line, rule in hits]
-    return result.stopped(TOOL, "precondition", f"伏せ字の規則に当たる所が {len(items)} 件ある。値を除いて打ち直す", items=items)
+    return notes_report.redaction_checked(TOOL, publish_mod.Publisher(_hub(args)).locate(Path(args.file).read_text(encoding="utf-8")))
 
 
 def cmd_sync_base(args: argparse.Namespace) -> dict:
@@ -769,14 +779,15 @@ def _reask(p: argparse.ArgumentParser) -> None:
 
 def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
-    p.add_argument("--presented", help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
+    p.add_argument(merge_approval.PRESENTED_FLAG, help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
     p.add_argument(
         "--resume",
         type=int,
         help="写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）",
     )
     p.add_argument(
-        "--material-sha256", help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
+        merge_approval.MATERIAL_FLAG,
+        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
     )
     p.add_argument("--presentation", type=int, help="回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）")
     p.add_argument(
@@ -865,6 +876,11 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     p.add_argument("--issues", type=int, nargs="+", help="テストする組（to_test）を作る課題の番号。渡すと含めた PR の本文を読まない")
     p.add_argument(
         "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
+    )
+    p.add_argument(
+        "--landed",
+        action="store_true",
+        help="--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す",
     )
 
 
@@ -959,16 +975,13 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
 )
 
 
-# GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
-_GITHUB_STOPS = frozenset({"assemble", "notes"})
-
-
 def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
     """例外を停止の結果にする。`command` はサブコマンドの名前（GitHub の誤りの種類を決める）。"""
     if isinstance(exc, release_config.PairMoved):  # 照会の間に PR が更新された。打ち直すと新しい ref と SHA で読む（#4795）
         return result.stopped(TOOL, "refused", str(exc))
     if isinstance(exc, github_mod.GitHubError):
-        if command in _GITHUB_STOPS:
+        # GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
+        if command in ("assemble", "notes"):
             return result.stopped(TOOL, "github", str(exc), retry_after=exc.retry_after)
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)

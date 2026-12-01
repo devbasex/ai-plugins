@@ -1,4 +1,4 @@
-"""`release-steps` の `notes`・`publish` の結果の組み立て（#4882）。"""
+"""`release-steps` の `notes`・`notes-check`・`publish` の結果の組み立て（#4882）。"""
 
 from __future__ import annotations
 
@@ -37,3 +37,17 @@ def rebuilt(tool: str, number: int, got: notes.Rebuilt) -> dict:
     if got.approved:
         detail = f"{detail}。{notes_decide.reset_notice(got.approved)}"
     return result.result(tool, result.OK, detail, items, outputs=outputs)
+
+
+def body_unwritten(tool: str, exc: notes.BodyUnwritten) -> dict:
+    """組み直しでコミットを足した後に本文を書けなかった停止（`outputs` は成功したときと同じ値を持つ）。"""
+    detail = f"{exc}。{notes_decide.reset_notice(exc.approved)}" if exc.approved else str(exc)
+    return result.stopped(tool, "github", detail, outputs={"changed": True, "head": exc.head, "approval_reset": exc.approval_reset})
+
+
+def redaction_checked(tool: str, hits: list[tuple[int, str]]) -> dict:
+    """`notes-check` の結果（伏せ字の規則に当たった行と規則。値は出さない）。"""
+    if not hits:
+        return result.result(tool, result.OK, "伏せ字の規則に当たる所は無い（秘密の環境変数の値は、打つ環境にあるものだけを調べた）")
+    items = [{"kind": "redacted", "line": line, "rule": rule} for line, rule in hits]
+    return result.stopped(tool, "precondition", f"伏せ字の規則に当たる所が {len(items)} 件ある。値を除いて打ち直す", items=items)

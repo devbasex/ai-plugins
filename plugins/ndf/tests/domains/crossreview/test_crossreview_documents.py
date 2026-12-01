@@ -50,7 +50,7 @@ def test_issue_4285_prompts_of_a_pr_without_documents_are_unchanged(code_wt: Pat
     reviewer = [*criteria_decide.reviewer_block(()), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
     for n in (1, 2):
         assert _prompt(fake, f"round{n}-codex.out").splitlines()[2:] == reviewer
-    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == criteria_decide.fixer_block(())
+    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [*criteria_decide.fixer_block(()), criteria_decide.fixer_tests_by_run()]
 
 
 def test_issue_4285_document_pr_gives_the_criteria_to_both_prompts(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
@@ -91,8 +91,9 @@ def _resume(capsys, monkeypatch, state_dir: Path, wt: Path, *extra: str) -> Reco
 
 
 def _first_round(capsys, monkeypatch, state_dir: Path, wt: Path) -> dict:
-    """major を 1 件直して 1 ラウンドで止めた後の状態。"""
+    """major を 1 件直して 1 ラウンドで止めた後の状態。自己レビューを書かせず責了にしない（次の起動は再開して次のラウンドを回す）。"""
     fake = Recording(state_dir, {"codex": [[MAJOR]], "kiro": [[]]})
+    fake.self_review = None
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     return _state(state_dir)
 

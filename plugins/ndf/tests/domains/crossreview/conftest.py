@@ -74,6 +74,8 @@ class FakePort:
         # 対象を作業場所のリモートから決めたときのその値（None なら取得元を読み直す）
         self.fetched_from: str | None = None
         self.base_reads = 0
+        # PR がフォークからのものかと、作者の権限（ラウンドテストを手元で実行してよいか。#4850）
+        self.access: tuple[bool, str | None] = (False, "write")
 
     def at(self, pr: int) -> "FakePort":
         """PR を切り替える（作ったスレッドは PR ごとに読む）。"""
@@ -106,6 +108,10 @@ class FakePort:
 
     def read_pr(self):
         return None
+
+    def author_access(self):
+        """フォークでない PR と、その作者の権限（`access` を差し替えると、ラウンドテストを手元で実行しない PR になる。#4850）。"""
+        return self.access
 
     def open_threads(self):
         self.thread_reads += 1

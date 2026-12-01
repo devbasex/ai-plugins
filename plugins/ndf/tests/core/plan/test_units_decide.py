@@ -223,6 +223,21 @@ def test_u4_reports_a_pair_once_with_all_shared_files():
     assert "x.py・y.py" in j.violations[0].reason
 
 
+@pytest.mark.parametrize(
+    "left,right,hit",
+    [
+        ("x.py::f", "x.py::g", False),
+        ("x.py::C", "x.py::C.m", True),
+        ("x.py", "x.py::f", True),
+        ("./x.py", "x.py", True),
+    ],
+)
+def test_u4_judges_values_with_names_like_the_plan_queue(left, right, hit):
+    tasks = [_task("T1", files=(left,)), _task("T2", files=(right,))]
+    j = _judge(_file(tasks, [_unit("A", "T1"), _unit("B", "T2")]))
+    assert _rules(j.violations) == (["U4"] if hit else [])
+
+
 def test_units_after_a_cycle_get_order_zero_and_keep_their_closure():
     tasks = [_task(t, files=("x.py",) if t in ("T3", "T4") else ()) for t in ("T1", "T2", "T3", "T4")]
     units = [_unit("A", "T1", after=["B"]), _unit("B", "T2", after=["A"]), _unit("C", "T3", after=["A"]), _unit("D", "T4", after=["C"])]

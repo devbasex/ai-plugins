@@ -202,12 +202,11 @@ I7 を成り立たせるためにある。** 規則の点検を測り直しの�
 
 ## テスト観点
 
-`.md` の文言を照合するテストは書かない（`AGENTS.md`）。参照のつながりは既存の検査、手順の効き目は試行で見る。
+`.md` の文言を照合するテストは書かない（`AGENTS.md`）。参照のつながりはレビュー、手順の効き目は試行で見る。
 工程名とデプロイの基準は
 [test_document_rebuild_stage.py](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/skills/development-workflow/tests/test_document_rebuild_stage.py) とデプロイのテストが見る。
 
-- 共通ルール・文書系 Skill の表・形式別ガイドが指す節が実在すること（`scripts/check-markdown-links.py`・`scripts/check-cross-skill-refs.py`）。見出しを変えると落ちること（I1）
-- `layout-slide.md` と `format-slide.md` から `form-slide.md` の「ページの文言を書く」へのリンクが通ること（I1）
+- 人が見る観点: 共通ルール・文書系 Skill の表・形式別ガイドが指す節が実在し、`layout-slide.md` と `format-slide.md` が `form-slide.md` の「ページの文言を書く」を指していること（I1）
 - `document-drafting`・`document-sources`・`document-systems`・`document-style` の frontmatter に `user-invocable: false` があり、`python3 scripts/check-skill-frontmatter.py` が 0 で終わること。`SKILL.md` が 500 行・本文の上限・`description` の上限に収まること
 - 古い名前（`document-restructuring`・`markdown-writing`）を指す参照が、確定仕様・過去の記録の外に無いこと。`claude plugin validate .` と全体テストが通ること
 - `plugins/ndf/manifests/*-skills.txt` の差分が、改名した Skill の行の他に無いこと

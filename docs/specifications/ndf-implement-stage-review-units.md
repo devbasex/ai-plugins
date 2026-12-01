@@ -101,7 +101,10 @@ flowchart TB
   S --> H{"次の単位の PR が<br/>マージ済み"}
   H -->|はい| N{"残りの単位"}
   H -->|いいえ| W["作業場所を用意し<br/>スプリントブランチの先端を含める"]
-  W -->|衝突・分岐| X
+  W -->|分岐| X
+  W -->|衝突| C["衝突を解く手順<br/>（unit-base-sync）"]
+  C -->|解けた| W
+  C -->|解けない| X
   W --> P["impl を流す"]
   P -->|失敗か指摘が残る| X["止まる（単位の名前と理由）"]
   P -->|最後まで通った| M["ndf ci merge<br/>--pr --base --reviewed"]
@@ -198,7 +201,7 @@ flowchart TB
 | 両方で分かれている | `impl` を呼ばずに止まる |
 
 - 既にある作業場所に未コミットの変更（追跡していないファイルを含む）か進行中のマージ（`MERGE_HEAD`）があれば、取り込みも `impl` もせずに止まる。利用者の編集を単位の PR に混ぜないためである
-- 既にある単位のブランチがスプリントブランチの先端を含まなければ、`impl` の前に `git merge --no-edit` で取り込む（I3）。衝突すれば、この処理が始めたマージだけを取り消して `base_conflict` で止まる
+- 既にある単位のブランチがスプリントブランチの先端を含まなければ、`impl` の前に `git merge --no-edit` で取り込む（I3）。衝突すれば、この処理が始めたマージだけを取り消し、衝突を解く手順へ回す（[ndf-touch-symbols-and-unit-conflict.md](ndf-touch-symbols-and-unit-conflict.md)）
 
 | 保存先のファイル（`<工程の保存先>/units/<単位のブランチ>/<回>/`） | 書く側 |
 | --- | --- |
@@ -380,7 +383,7 @@ cross-review は resolve されていないスレッドと、スレッドを作�
 | 取得の失敗（不存在でない）・未コミットの実装計画・`branch` の欠けか不一致か配布先・ff できない・push の拒否 | `precondition`（開始前。作業場所は変えず、強制しない） |
 | 表が読めない | `invalid`（理由の並び） |
 | 単位のブランチの分岐・`ndf worktree create` の失敗・単位の作業場所の未コミットの変更か進行中のマージ・代表の課題の作成者に権限が無い・`pr-number` か `reviewed-head` の欠け | `precondition` |
-| スプリントブランチの取り込みの衝突 | `base_conflict` |
+| スプリントブランチの取り込みの衝突を、解く手順で解けない | `base_conflict` か、解く手順の停止の種類 |
 | `impl` が `ok` でない | `impl` の種類のまま（`retry_after` も引き継ぐ） |
 | `ndf ci merge` が `ok` でない・結果 JSON が読めない | コマンドの種類（読めなければ `bad_report`）。`merge.json` に種類を残す |
 | スプリントの PR の前の先端の違い・テンプレート `pr` の失敗 | `precondition`・返った種類と `gaps` |

@@ -24,6 +24,12 @@ PARKED = "parked"
 # 残すと決めたときに照らした出し直しに、行があったかの記録（結果の `decisions` の理由に使う）。行の `line` は初出時の位置が残る
 # ことがあるので、理由の元にしない
 PARKED_ON_LINE = "parked_on_line"
+# 指摘の場所の帰属（`changes.attribution`。#4850 の決定 8）
+FROM_PR, FROM_BASE, FROM_UNKNOWN = "pr", "base", "unknown"
+# 帰属で残した指摘の行の欄と、残した理由の文
+PARKED_MERGED = "parked_merged"
+PARKED_BASE = "マージ先の変更への指摘"
+PARKED_UNKNOWN = "マージ先の変更か判定できない"
 # 状態ファイルのキー。前の実行の記録のコメントから引き継いだ、直さずに残した指摘の起票の URL の並び。記録の本文は伏せてあり、
 # 伏せる値は実行する環境で変わるので、本文でなく Issue の目印で指摘と照らす
 CARRIED_URLS = "issue_carried_urls"
@@ -341,7 +347,9 @@ def summary_line(rows: Sequence[Mapping[str, Any]]) -> Optional[str]:
 
 
 def _parked_reason(row: Mapping[str, Any]) -> str:
-    """残した理由の文。照らした位置の記録（`PARKED_ON_LINE`）で選ぶ。"""
+    """残した理由の文。帰属で残した指摘はその理由（`PARKED_MERGED`）、ほかは照らした位置の記録（`PARKED_ON_LINE`）で選ぶ。"""
+    if merged := row.get(PARKED_MERGED):
+        return str(merged)
     on_line = row.get(PARKED_ON_LINE)
     if on_line is None:
         # 照らした位置の記録が無い行は、行とファイルのどちらで確かめたかを言わない

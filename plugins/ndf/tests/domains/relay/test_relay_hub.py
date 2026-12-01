@@ -273,6 +273,13 @@ def test_secret_values_never_reach_the_tmux_arguments():
     assert passed == env
 
 
+def test_tmux_args_omit_values_that_may_hold_credentials():
+    env = {"ANTHROPIC_BASE_URL": "https://user:token@proxy", "AWS_PROFILE": "prod", "ANTHROPIC_MODEL": "arn:m", "NDF_RELAY_NAME": "t1"}
+    joined = " ".join(new_session_args("t1", Path("/w"), ["ndf"], env))
+    assert "NDF_RELAY_NAME=t1" in joined and "token@proxy" not in joined and "AWS_PROFILE" not in joined
+    assert "ANTHROPIC_MODEL" not in joined
+
+
 def test_tmux_runner_failures_are_reported():
     def boom(*a, **k):
         raise OSError("no tmux")
@@ -543,6 +550,16 @@ def test_listing_shows_a_wrapper_outside_the_registry(ctx, hold_lock):
         os.close(fd)
     assert rows["bare"]["running"] and rows["bare"]["registered"] is False
     assert rows["t1"]["registered"] is True and rows["t1"]["version"] == VERSION
+
+
+def test_listing_carries_the_stall_of_a_running_wrapper(ctx):
+    # 質問の止まり（stall: "ask"）を一覧の行に載せる（#4304）。止まっているラッパーの行には載せない
+    _spawned(ctx, "t1")
+    d = registry.wrapper_dir(ctx.state_dir, "t1")
+    registry.write_state(d, {**registry.read_state(d), "state": "stalled", "stall": "ask"})
+    assert [(r["state"], r["stall"]) for r in hub.listing(ctx)] == [("stalled", "ask")]
+    registry.write_state(d, {**registry.read_state(d), "state": "waiting", "stall": None})
+    assert [r["stall"] for r in hub.listing(ctx)] == [None]
 
 
 # 現状固定（I-002）: 上限の断りの項目の running は対象を除いた本数。対象が止まっていれば除かない

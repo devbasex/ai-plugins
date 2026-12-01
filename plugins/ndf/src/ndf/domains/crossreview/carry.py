@@ -97,7 +97,7 @@ def _settle_resolved(run: CarryRun, left: Sequence[prior_decide.Thread], done: d
         if row.get("by") == BY_NDF:
             continue
         row |= {"outcome": fin.FIXED, "reason": RESOLVED_ELSEWHERE}
-        mark |= {"replied": True, "resolved": True}
+        threads.mark_settled(mark)
         settled += 1
     return settled
 

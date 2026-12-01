@@ -791,6 +791,7 @@ def test_release_steps_parser_current_behavior() -> None:
             ("--bodies", False, False, None, None, "_StoreTrueAction"),
             ("--issues", False, None, None, int, "_StoreAction"),
             ("--pr-body-only", False, False, None, None, "_StoreTrueAction"),
+            ("--landed", False, False, None, None, "_StoreTrueAction"),
         ],
         "publish": common + [req("--revision"), opt("--since")],
         "notes-check": common + [req("--file")],

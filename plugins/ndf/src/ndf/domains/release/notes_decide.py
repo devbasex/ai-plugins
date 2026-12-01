@@ -241,7 +241,8 @@ def _change_items(pull: PullBody, got: Sections) -> list[str]:
     return _with_refs(got.changes, pull) if got.changes_present else [_title_line(pull)]
 
 
-def _comparable(text: str) -> str:
+def _item_key(text: str) -> str:
+    """置き換える箇条と項目を比べるキー（closing keywords の語・行末の PR の参照・先頭の `- `・空白の違いを数えない）。"""
     return " ".join(_TAIL_REFS.sub("", _defuse(text).removeprefix(_ITEM)).split())
 
 
@@ -250,8 +251,8 @@ def _apply_replaces(changes: dict[int, list[str]], replaces: Iterable[Replace]) 
     unmatched = []
     for r in replaces:
         items = changes[r.target] if r.target in changes else []
-        want = _comparable(r.text)
-        hit = [i for i in items if _comparable(i.partition("\n")[0]) == want]
+        want = _item_key(r.text)
+        hit = [i for i in items if _item_key(i.partition("\n")[0]) == want]
         if not hit:
             unmatched.append(r)
         for i in hit:

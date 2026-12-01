@@ -74,6 +74,10 @@ def landing_of(strategy: Strategy) -> Landing:
     )
 
 
+# `release.cd.merge_on` の値のうち、承認の後に CD の workflow を `dispatch-merge` で起動するもの
+MERGE_ON_DISPATCH = "dispatch"
+
+
 class Merger(StrEnum):
     """マージする主体（モジュールの説明の表の値。`present` の `outputs.merger` と提示のコメントが使う）。"""
 
@@ -119,6 +123,6 @@ def merger_of(strategy: Strategy, base_ref: str, head_ref: str) -> Merger:
 def dispatch_workflow_of(strategy: Strategy) -> Optional[str]:
     """`release.cd` が `merge_on: dispatch` で `workflow` を文字列で持つときの workflow。ほかは None。"""
     cd = strategy.section["release"].get("cd")
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and isinstance(cd.get("workflow"), str):
+    if isinstance(cd, dict) and cd.get("merge_on") == MERGE_ON_DISPATCH and isinstance(cd.get("workflow"), str):
         return str(cd["workflow"])
     return None

@@ -10,6 +10,8 @@
   （`scripts/lib/validate_manifests.py` が確かめる規則）
 - `scripts/check-doc-staleness.py` が「記載: <古い版>（L<行>） / <正本>: <新しい版>」と報告した行の版数だけを置き換える。
   どこに版数を書くかの知識は検査の側にだけ置く（ここで行の形を二重に持たない）
+- 版の付け方の節の次の版の例（開発版・公開前の確認版）は、MINOR・MAJOR の上げで正式版が追いついたら次の MINOR へ送る
+  （検査の報告は新しい版数を持たないので、置き換えの前に節を検査の読み方で読んで決める）
 
 最後に 2 つの検査を打ち直し、残りがあれば 1 で終わる（版上げの PR を壊れたまま作らない）。
 """
@@ -17,12 +19,19 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import posixpath
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from ndf_wrappers import require  # noqa: E402
+
+# 検査を同じプロセスへ読むので、検査の依存をここでそろえる（読む途中の起動し直しは、書き換えの途中でやり直しになる）
+require("md", "versions")
 
 DESCRIPTION_VERSION = re.compile(r"\(v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\)")
 STALE_LINE = re.compile(
@@ -155,8 +164,41 @@ def doc_check(root: Path) -> subprocess.CompletedProcess:
     return run(root, sys.executable, str(root / "scripts" / "check-doc-staleness.py"), "--root", str(root))
 
 
+def load_checker(root: Path):
+    """`root` の検査をモジュールとして読む（節の位置と行の形を検査と同じ読み方にする）。"""
+    spec = importlib.util.spec_from_file_location("check_doc_staleness", root / "scripts" / "check-doc-staleness.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclass の定義が自分のモジュールを引く
+    spec.loader.exec_module(module)
+    return module
+
+
+def advance_next_version(root: Path) -> list[str]:
+    """版の付け方の節の次の版（開発版の行の基底）が現行版に追いつかれていたら、節の中のその版を次の MINOR にする。
+
+    PATCH の上げでは次の版が現行版より新しいままなので、何も書かない。"""
+    checker = load_checker(root)
+    path = root / checker.VERSIONING_MD
+    report = checker.Report()
+    layout = checker.read_layout(root, report)
+    version = checker.plugin_version(root, layout, report) if layout else None
+    if version is None or not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    rows = checker.parse_version_form_rows_and_examples(text)[0]["開発版"]
+    if not rows or checker.base_of(rows[0][0]) > checker.base_of(version):
+        return []
+    major, minor = version.split(".")[:2]
+    planned = re.compile(rf"(?<=`){re.escape(rows[0][0].split('-')[0])}(?=[`-])")
+    lines = text.splitlines(keepends=True)
+    for number, _, _ in checker.section_lines(text.splitlines()) or []:
+        lines[number - 1] = planned.sub(f"{major}.{int(minor) + 1}.0", lines[number - 1])
+    path.write_text("".join(lines), encoding="utf-8")
+    return [checker.VERSIONING_MD]
+
+
 def sync_documents(root: Path) -> list[str]:
-    changed: list[str] = []
+    changed = advance_next_version(root)
     for _ in range(MAX_ROUNDS):
         checked = doc_check(root)
         found = stale_lines(checked.stdout + checked.stderr)

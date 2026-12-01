@@ -56,7 +56,7 @@ def test_issue_3780_changed_base_reads_from_the_previous_head_and_the_new_pr_fil
     state_dir, head = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
     rewind_target(repos)
     record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt, "--base", "origin/target")
-    assert record["scope"] == "since" and "warnings" not in got
+    assert record["scope"] == "since" and round_scope.UNCOMPARABLE not in got.get("warnings", [])
     assert "+fix.txt の中身" in diff and "+unread.txt の中身" in diff and "+足した" in diff
     assert "read.txt の中身" not in diff.replace("unread.txt の中身", "")
 
@@ -90,7 +90,7 @@ def test_issue_3780_merged_base_changes_outside_the_pr_are_not_read(repos: Repos
     commit(repos.other, "doc.md", "# 設計\n\n## セクション A\n\n本文\n\n## セクション B\n\n直した\n", "直し")
     _push_commits(repos, "fix.txt")
     record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt)
-    assert record["scope"] == "since" and "warnings" not in got
+    assert record["scope"] == "since" and round_scope.UNCOMPARABLE not in got.get("warnings", [])
     assert "+直した" in diff and "+fix.txt の中身" in diff and "outside.txt" not in diff
 
 
@@ -99,12 +99,10 @@ def test_issue_3780_comments_are_chosen_by_the_files_of_the_handed_diff() -> Non
     ラウンドのベース側だけの変更を除く）に付いたものを相手役へ渡す。"""
     names = ("fix.txt", "added.txt", "read.txt", "outside.txt")
     comments = [prior_decide.Remark("review_comment", "u", f"{p} の指摘", p, 1) for p in names]
-    run = SimpleNamespace(remarks=comments, g=SimpleNamespace(changed_files=lambda *a: ["fix.txt", "outside.txt"]))
+    run = SimpleNamespace(remarks=comments, g=SimpleNamespace(diff_between=lambda *a: "fix.txt\0"))
     scope = scope_decide.Scope(scope_decide.SINCE, "abc", ())
-    entry = changes._Entry("M", "fix.txt", "fix.txt", ("100644", "100644"), ("1", "2"))
-    listed: changes.Listings = {"old...abc": ({}, frozenset()), "ghi...def": ({"fix.txt": entry}, frozenset())}
-    since = round_scope.Since(changes.Range("old", "abc"), ("added.txt",), listed)
-    prep = reviewing.Prepared(scope, [], set(), "def", Path("d"), (), "ghi", None, since)
+    merged = changes.MergedDiff("abc", "def", tree="tree", added=("added.txt",))
+    prep = reviewing.Prepared(scope, [], set(), "def", Path("d"), (), "ghi", None, merged=merged)
     handed = "\n".join(reviewing.remarks(run, prep))
     assert "fix.txt の指摘" in handed and "added.txt の指摘" in handed
     assert "read.txt の指摘" not in handed and "outside.txt の指摘" not in handed
@@ -113,12 +111,13 @@ def test_issue_3780_comments_are_chosen_by_the_files_of_the_handed_diff() -> Non
 def test_issue_3780_comments_on_the_old_path_of_an_added_rename_are_handed_over() -> None:
     """#3780: head が同じまま比較先を変えて改名が差分に足されたら、改名前のパスに付いたコメントも相手役へ渡す。"""
     comments = [prior_decide.Remark("review_comment", "u", f"{p} の指摘", p, 1) for p in ("old.txt", "new.txt")]
-    run = SimpleNamespace(remarks=comments, g=SimpleNamespace(changed_files=lambda *a: []))
+    run = SimpleNamespace(remarks=comments, g=SimpleNamespace())
     scope = scope_decide.Scope(scope_decide.SINCE, "def", ())
     entry = changes._Entry("R", "old.txt", "new.txt", ("100644", "100644"), ("1", "1"))
-    listed: changes.Listings = {"old...def": ({}, frozenset()), "ghi...def": ({"new.txt": entry}, frozenset())}
-    since = round_scope.Since(changes.Range("old", "def"), ("new.txt",), listed)
-    prep = reviewing.Prepared(scope, [], set(), "def", Path("d"), (), "ghi", None, since)
+    listed: changes.Listings = {"ghi...def": ({"new.txt": entry}, frozenset())}
+    g = SimpleNamespace(run_bytes=lambda *a: b"")
+    merged = changes.with_new_in_pr(g, changes.MergedDiff("def", "def"), changes.Range("ghi", "def"), ("new.txt",), listed)
+    prep = reviewing.Prepared(scope, [], set(), "def", Path("d"), (), "ghi", None, merged=merged)
     handed = "\n".join(reviewing.remarks(run, prep))
     assert "old.txt の指摘" in handed and "new.txt の指摘" in handed
 

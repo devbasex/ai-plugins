@@ -19,7 +19,7 @@
 | 占有 | 行があるフェーズにいること。最後の `row_entered` がそのフェーズで、その後に `row_held` を持たない実行中の行がそのフェーズを占める |
 | 待ちの行 | 最後の `row_held` の後に、待ったどのフェーズにも入っていない実行中の行（`LaneRow.holding`） |
 | 登録 | 確定仕様化に入る前に行が書く、書く確定仕様のパスか glob（`--spec-paths`） |
-| 変わったファイル（`drift`） | 実装の待ちの間に基のブランチで変わったファイルのうち、レーンの `touches` に当たるもの |
+| 変わったファイル（`drift`） | 実装の待ちの間に基のブランチで変わったファイルのうち、行の触る場所（設計の記録、無ければレーンの `touches`）に当たるもの |
 | 作り直し | `ndf lanes idle refresh` が GitHub と基のブランチを読んで一覧を書き直すこと。読まずに前の一覧を返すことを使い回しと呼ぶ |
 | I13 | 触る場所の検査。前後の鎖（行の並びと `after`）の無い同じリポジトリの別のレーンの行どうしで、`touches` が重なる書き込みを断る |
 | I19 | 同じ課題を 2 つの終わっていないレーンに置く書き込みを断る規則 |
@@ -204,7 +204,7 @@ flowchart TD
 
 `begin_implementation` は、Git を読むのを要る場合だけに絞り、Git の読み取りを計画の排他の外に置く。
 
-1. 排他の外で行とレーンを DB から読み、`implementation_wait`（レーンの `after` のうち満たしていない値）を求める
+1. 排他の外で行とレーンを DB から読み、`implementation_wait`（レーンの `after` のうち満たしていない値と、触る場所の待ち）を求める
 2. 待ちの行で待つ先が残るなら、Git を読まずに今の待ちを返す。待ったことが無く待つ先も無いなら、Git を読まずに 3 へ進む（`after` が空の行も、すべて満たした行も、`Git.remote()` を含めて Git を 1 回も打たない）
 3. 新しく待つ行と、待ちが解けた行だけが、排他の外で `Git.fetch_branch`（宛先を明示した refspec `+refs/heads/<基>:refs/remotes/<リモート>/<基>`）と `rev-parse` を打つ。解けた行は、最初の実装の待ちの `base_sha` から今のコミットまでの差分（`changed_since`）も読む
 4. 計画の排他（`lock_plan`）を取って最新の計画とレーンを読み直し、行が実行中かを確かめて、`implementation_wait` を求め直す。排他の中では Git を読まない
@@ -306,13 +306,13 @@ flowchart TD
 | --- | --- |
 | 名前 | `i<課題の番号>`（同じ名前があれば `i<番号>-<n>`） |
 | 入力 | その課題のスプリントの行 1 つ |
-| `touches` | 空 |
+| `touches` | 空（`touches_from_design: true` を付ける） |
 | `after` | 同じリポジトリの終わっていないレーンのすべて |
 | `lane_added` の書き手と中身 | `workflow`。中身の `idle` に課題の番号 |
 
 `assign_idle` は 1 つのトランザクションで、計画の排他を取り、最新の計画を読み直す。計画が `running` でない・一覧の先頭が観測した課題でない・一覧の事象が観測より新しいときは、書かずに `stale` を返し、失敗に数えずに読み直しへ戻る（観測の後の `idle set --pin`・`plan pause` を拾う）。計画の決まりで断られた課題は、（課題, 項目の世代）で覚えて同じ課題を打ち直さず、1 回だけ知らせる。一覧を作り直すかその課題の調整を書いて項目の世代が進むと、候補へ戻す（`still_skipped`・`not_skipped`）。割り当てそのものはスロットを使わず、足したレーンの行の開始が上限の判定を通る。
 
-足したレーンの設計はすぐ流れ、実装のフェーズは同じリポジトリの先のレーンがすべて終わるまで待つ。オーガナイザーは設計承認の回答を届ける前に、`ndf lanes set <計画> <レーン> --touches <設計の結果の触るファイル>... --after <重なるレーン>... --reason <理由>` で `touches` と `after` を合わせる（重なるレーンが無ければ `--after` を値無しで渡す）。
+足したレーンの設計はすぐ流れ、実装のフェーズは同じリポジトリの先のレーンがすべて終わるまで待つ。足すレーンには `touches_from_design` を付け、触る場所は設計の記録が決める。オーガナイザーは設計承認の回答を届ける前に `after` を空にする（[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「質問に回答する」、[ndf-parallel-touches-observation.md](ndf-parallel-touches-observation.md)）。
 
 ### 全行が終わった後の手
 
@@ -420,7 +420,7 @@ GitHub の読み取りは作り直しのときだけで、使い回しの間は 
 
 | 項目 | 内容 |
 | --- | --- |
-| `touches` が未確定のレーンの待ち | 設計は、一覧から割り当てたレーンの `touches` が空のあいだ、`after` を満たしても実装を待たせるとしていた（設計の `TOUCHES_UNSET`）。今のコード（`rules.implementation_wait`）は `after` だけを見るので、先のレーンがすべて終わった後は `touches` が空のまま実装に入れる。`parallel.md` の「7 つのフェーズ」は待つと書いている |
+| `touches` が未確定のレーンの待ち | 一覧から割り当てたレーンは、設計の記録が書かれ、重なりを比べ終えるまで実装を待つ（`touches_design`・`touches_compare`）。設計を読めなかったレーンは `touches` が空のまま、重なりを比べずに実装へ進む（[ndf-parallel-touches-observation.md](ndf-parallel-touches-observation.md)） |
 | `operation`・`documentation` の工程「計画」 | 実装のフェーズに残り、#4050 の本文の表（計画は設計のフェーズ）と食い違う（決定 22） |
 | 未測定の値 | 待つ行がスロットを埋める頻度・待った時間の短縮の量（#4050 の受け入れ条件 15）・確定仕様化の登録の外の書き込みの頻度・使い回しの秒（1800 秒）の妥当さは、入れた後の計画の記録（`run.log`・`ndf lanes status`・`gh api rate_limit`）で確かめる |
 
