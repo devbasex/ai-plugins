@@ -6176,20 +6176,6 @@
       "source": "docs/specifications/cross-refactoring-implementation-budget.md"
     },
     {
-      "term": "古い起点",
-      "context": "ndf-cross-refactoring",
-      "meaning": "中断した cross-refactoring を続けるとき、Pull Request の今の head が、作業場所の work の HEAD と同じでもその祖先でもないこと。続けずに退避して今の head から始め直す",
-      "source": "",
-      "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避した作業場所",
-      "context": "ndf-cross-refactoring",
-      "meaning": "古い起点のために、消さずに rf<PR>.retired-<時刻> へ移した cross-refactoring の作業場所（work・read/<ランタイム>・logs）と状態ファイル。同じ Pull Request の作業場所の片付けが、作業の残りで外すかを決める",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
-    },
-    {
       "term": "作業場所",
       "context": "ndf-cross-refactoring",
       "meaning": "ndf-next の cross-refactoring が Pull Request ごとに作る保存先 <保存先>/rf<PR>。書き込み用の work・担当ごとの読み取り用 read/<ランタイム>・logs・状態ファイルを持つ",
@@ -6202,13 +6188,6 @@
       "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを打ち直すと記録のある手順を流し直さずに続ける",
       "source": "",
       "pending_source": "issues/issue-3483-requirements.md"
-    },
-    {
-      "term": "退避の途中のマーカー",
-      "context": "ndf-cross-refactoring",
-      "meaning": "作業場所の退避を始める前に退避した先へ置き、移し終えたら消すファイル。残っていれば、次の打ち直しは検証をせずに退避を続ける",
-      "source": "",
-      "pending_source": "issues/issue-3483-design.md"
     },
     {
       "term": "文書のファイル",
@@ -8824,6 +8803,46 @@
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "実行の終わり方",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "ending"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。テストのチェックの失敗と自分の違反が無く、残る必須のチェックの失敗が実行の前からのものだけのとき、改善項目を残して終える",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "実行の見送り",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring の終わり方の 1 つ。自分の失敗が直しの上限でも残るとき、この実行の変更を打ち消し、理由を残して終える。1 件の提案を採らない「見送った提案」とは別",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "withdrawn"
+    },
+    {
+      "term": "開始時の先頭",
+      "context": "ndf-cross-refactoring",
+      "meaning": "cross-refactoring が担当を起動する前の、ベースブランチをマージした後の Pull Request の先頭のコミット。実行の前から在った失敗をここで比べる",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "start_head"
+    },
+    {
+      "term": "効き目の基準",
+      "context": "ndf-cross-refactoring",
+      "meaning": "改善項目を採る前に当てる条件。複雑度・行数・重複のどれを減らすかの申告と、対象の関数の測定値で決める",
+      "source": "",
+      "pending_source": "issues/issue-4879-design.md",
+      "code": "effect_floor"
     }
   ]
 }
