@@ -118,6 +118,16 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 - merge queue のグループの方式を `ALLGREEN` にする
 - テンプレートの `NDF_TAG` を、動かす NDF のタグに書き換える
 
+**置く順番は、ファイルを置く PR のマージが先で、ルールセットの変更が後である。** 必須のチェック `ndf-release-config` を先に足すと、
+まだ無いチェックをすべての PR が待って止まる。次の順に進める。
+
+1. テンプレートを `.github/workflows/` へ置く PR を出す。**同じ PR で、ワークフローのジョブとルールセットの必須のチェックの
+   差を見張る仕組み（リポジトリの CI に置いたもの）にも、`ndf-release-config` を設定する。** 設定が無いと、新しいジョブを
+   「必須に載っていない」と判定して、この PR の CI が落ちる（ai-plugins では `scripts/required-checks-allow.json` の `awaiting`。
+   ルールセットへ足すまでの設定で、足した後は成功のまま残る）。見張る仕組みを持たないリポジトリは、この手順を飛ばす
+2. この PR をマージする。`ndf ci merge` はまだ `refused` で止まるので、承認済みの PR と同じに GitHub 上で人がマージする
+3. ルールセットへ `workflows` の規則と必須のチェックを足す（ルールセットの変更は利用者が行う。変更前の設定はバックアップする）
+
 ## 会話のセッションとの分け方
 
 | 場 | 持つサブコマンド |
