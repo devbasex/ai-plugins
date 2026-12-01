@@ -126,6 +126,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `add_segment` | 同上 | 新設 | `(segments: Sequence, kind: str, item: Optional[str], start: str, end: str) -> list` | 記録の組を足した並びを返す。`start == end` なら足さない |
 | `kept_segments` | 同上 | 新設 | `(segments: Sequence, reachable: Collection[str]) -> list` | 終点が `reachable` にある組だけを残す |
 | `own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く |
+| `interrupted_commits` | 同上 | 新設 | `(commits: Sequence[tuple[str, float]], started: float, ended: Optional[float]) -> frozenset[str]` | 打ち切られた担当の区間に作られたコミット。コミットの時刻（committer date）が `started` 以上 `ended` 以下のものを返す。`ended` が None なら空 |
 | `ref_name` | 同上 | 新設 | `(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str` | 参照の名前。PR に届いていないコミット（`unreached`）がすべて `own` なら `own/`、1 つでも違えば `other/` |
 | `ref_action` | 同上 | 新設 | `(name: str, contained: bool, now: float, keep: float) -> str` | `delete` か `keep`。参照のコミットがすべて PR の先頭かリモートの追跡参照に含まれていれば消す。`own/` は名前の時刻から `keep` 秒を過ぎれば消す。`other/` は残す |
 
@@ -163,6 +164,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `identity_of`・`mismatched`・`done_args` | 同じ引数は違い 0 件 | 差分から作った範囲は比べない。`--required` は未完了で比べず、完了で比べる | 予算・参加者・候補の中身が違えばキー名が返る |
 | `decide_workspace` | `CONTINUE`。開始のマージの push が断られた後も `CONTINUE` | 表の各行を 1 件ずつ。`running` ありの未コミットは `STOP` にならない | `running` の無い未コミットと `MERGE_HEAD` は `STOP` |
 | `add_segment`・`kept_segments`・`own_commits` | 組が増える | 空の組は足さない | 人のコミットは `own` に入らない |
+| `interrupted_commits` | 区間の中のコミットを返す | 時刻が `started`・`ended` ちょうどは含む | 区間の後のコミットと、`ended` が None のときは含めない |
 | `ref_name`・`ref_action` | `own/` と `other/` | 期限ちょうどは残す | `other/` は期限を過ぎても残す |
 
 ## 作業場所の同期（`core/converge/worktree.py`）
@@ -234,7 +236,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `save_unsent`
   - 事後条件: 戻り値の参照から、渡した `head` を辿れる。保存できなければ `SyncRefused`
   - 副作用: `git rev-list`、`save_ref`
-  - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す。打ち切られた担当のコミットも、人が停止の後に足したコミットも記録の組に無いので、`other/` になる
+  - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す。打ち切られた担当のコミットは記録の組に無いので、`interrupted_commits` で分ける。区間の始まりは `running.at`（担当を起動する前に書いた時刻）、終わりは担当のログ（`owned_files` のファイル）の最終更新の時刻のうち一番新しいものである。この区間のコミットは担当のものとして `own_commits` に加え、それ以外（人が停止の後に足したコミット）は加えない。担当のコミットだけなら `own/` になって期限で消え、人のコミットを 1 つでも含めば `other/` になって残る。打ち切りはプランのステップの時間の上限でよく起きるので、担当のコミットだけの参照が残り続けて利用者が手で消すことのないようにするためである（Value 6）。ログが無く終わりが決まらなければ、すべてを人のものとして `other/` にする。担当の動いている間に人が同じ作業場所でコミットした場合は担当のものに数えるが、NDF が作る作業場所で人が担当と同時にコミットすることは想定しない
 
 ### 異常系の処理
 
@@ -346,7 +348,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 - `check`
   - 事後条件: 状態の `lint` に suite・コマンド・合否・原因の組が、`baseline.lint` に前からの失敗がある
   - 副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え、状態の `running` の読み書き
-  - 作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が未コミットの変更を NDF のものと分かり、`STOP` にせず `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
+  - 作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD, at: 今の時刻}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が未コミットの変更を NDF のものと分かり、`STOP` にせず `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
 - `find_culprit`
   - 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
 - `enforce`
@@ -837,7 +839,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く。`retry` を持つ完了の記録は再利用せず、片付けの記録と `plan_comment` を残して状態を捨てる |
 | `_init` | 同上 | 変更 | シグネチャは変えない | `identity`・`start_head`・対象範囲（省かれたら `scope_of`）を記録する |
 | `_plan` | 同上 | 変更 | シグネチャは変えない | `screen_items` を予算の選び方の前に当て、計画のコメントを書く |
-| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start}` も書く |
+| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start, at}` も書く。`at` は書いた時刻（エポック秒） |
 | `_launch_status` | 同上 | 変更 | シグネチャは変えない | 結果を回収したら `running` を消し、`owned_files` を所有の記録に載せる |
 | `_reset` | 同上 | 変更 | シグネチャは変えない | 戻した後、`segments` を `kept_segments` で絞る |
 | `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行 |
