@@ -491,6 +491,46 @@ def test_the_default_order_reads_the_notice_the_observer_opens(running, github):
     assert lane.implementation_wait(view, rows, "b", "r1") == ["a/r1"]
 
 
+def test_the_default_order_does_not_make_a_lane_wait_for_a_change_outside_the_design(running, github):
+    """単位の PR が設計の外のファイルを変えただけの重なりは、知らせを閉じるだけでどのレーンも待たせない（#4295 の受け入れ条件 5）。"""
+    github.designs = {"a": ["src/x.py"], "b": ["src/y.py"]}
+    github.pulls = {5: ("sprint/a", "unit", ["src/x.py", "src/y.py"])}
+    _observe(running)
+    [request] = _view(running)[0].open_requests()
+    assert _order(running, request.key) == {"closed": True, "rule": "base_sync"}
+    view, rows = _view(running)
+    assert [view.lanes[n].after for n in ("a", "b")] == [(), ()]
+    assert [lane.implementation_wait(view, rows, n, "r1") for n in ("a", "b")] == [[], []]
+
+
+def _mark_released(running, kind):
+    with store.open_store(running.url, running.root) as st, store.transaction(st) as conn:
+        _, rows = lane.read_view(conn, running.pid)
+        payload = {"row": "r1", "sprint_id": rows["a"][0].sprint_id}
+        store.append_latest(conn, running.pid, [model.EventDraft(kind, "workflow", "a", payload=payload)])
+
+
+def test_a_released_row_is_not_compared_until_it_is_restored(running, github):
+    """PR をマージした作業は重なりの比較に入れず、比較へ戻せば比べ直して知らせる（#4304 の I6）。"""
+    github.designs = {"a": ["src/same.py"], "b": ["src/same.py"]}
+    _mark_released(running, "touches_released")
+    _observe(running)
+    view, rows = _view(running)
+    assert _notices(view) == [] and lane.implementation_wait(view, rows, "b", "r1") == []
+    _mark_released(running, "touches_restored")
+    _observe(running)
+    [body] = _notices(_view(running)[0])
+    assert body["design_files"] == ["src/same.py"]
+
+
+def test_an_open_notice_stops_holding_the_rows_when_one_side_is_released(running, github):
+    github.designs = {"a": ["src/same.py"], "b": ["src/same.py"]}
+    _observe(running)
+    _mark_released(running, "touches_released")
+    view, rows = _view(running)
+    assert lane.implementation_wait(view, rows, "b", "r1") == []
+
+
 def test_an_unreadable_design_leaves_the_row_on_its_setting(running, github):
     github.designs = {"a": None, "b": ["src/y.py"]}
     _observe(running)
