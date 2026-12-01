@@ -307,7 +307,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
   - 副作用: `squash_revert`、状態の保存
 - `withdraw`
   - 事後条件: 送っていなければ作業場所の HEAD は `pr_head`。送っていれば、組が触ったファイルが `start_head` と同じ内容（後のマージが変えたファイルを除く）。戻り値は `{pushed, ref, head, unrestored}`
-  - 打ち直し: 打ち消し済み（`reverted`）の組は打ち消さない。打ち消しのコミットが PR に届いていなければ push する
+  - 打ち消す組: `reverted` が偽で、`kind` が `revert` でない組だけを打ち消す。打ち消し済み（`reverted`）の組と、打ち消しのコミットの組（`kind: revert`）は打ち消さない。`kind: revert` の組を打ち消すと、静的解析で取り消した項目（`lint_undo`）が PR に戻るためである
+  - 打ち直し: 上と同じ規則で、前の実行で打ち消した組を飛ばす。打ち消しのコミットが PR に届いていなければ push する
   - 副作用: 参照の作成、`undo`、`git push`
 
 `git revert <start>..<end>` を使わないのは、途中のコミットで衝突すると、人がコミットした後も残りのコミットが打ち消されないためである。組を 1 コミットにまとめた打ち消しは、衝突しても 1 回のコミットで終わる（手元の git 2.53.0 で確かめた）。
@@ -332,7 +333,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- |
 | `squash_revert`・`try_undo` | 組の変更だけが消える | 打ち消し済みの組は真 | 衝突で `try_undo` が HEAD を変えない |
 | `undo`・`resume_undo` | 新しい組から順に打ち消す | 1 組目の後で止まった記録から続く | 衝突を解いてコミットすると残りだけを打ち消し、`human_commits` に載る |
-| `withdraw` | 送った後は打ち消して 1 回 push | 送っていなければ push せず参照が残る | ほかの人のコミットとベースのマージを打ち消さない |
+| `withdraw` | 送った後は打ち消して 1 回 push | 送っていなければ push せず参照が残る。静的解析で取り消した項目は、元の組も `kind: revert` の組も打ち消さず、PR に戻らない | ほかの人のコミットとベースのマージを打ち消さない |
 
 ## 静的解析の確かめ（`lint_decide.py`・`lint_gate.py`）
 
@@ -485,7 +486,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_take_in` | 同上 | 変更 | シグネチャは変えない | `HEAD` が先頭を含まなければ `sync` でマージする |
 | `_resend_sent` | 同上 | 変更 | シグネチャは変えない | 送った後に落ちる suite は、止めずに見送りの記録を返す |
 | `_compare` | 同上 | 変更 | `(…, round_no: int) -> Decision` | 基準側の結果を `LocalFacts` にして `decide_local` を返す |
-| `own_changed` | 同上 | 新設 | `(g: git.Git, segments: Sequence) -> list[str]` | 打ち消していない記録の組が変えたファイル |
+| `own_changed` | 同上 | 新設 | `(g: git.Git, segments: Sequence) -> list[str]` | 記録の組のうち、`reverted` が偽で `kind` が `revert` でない組が変えたファイル。打ち消した組と打ち消しのコミットの組は、変更が相殺されているので数えない |
 
 - `gate_once`
   - 事後条件: 待つ前に `status: waiting`・PR・コミット・チェックを `ports.on_wait` で保存し、同じ内容を標準エラーに 1 行出す（受け入れ条件 19）。`Observed` は `head`・`failed_tests`・`failed_other`・`unfinished`・`conflict`・`conclusions` を持つ。`conflicting` が衝突を返した場合は、CI を待たず、`conflict` に理由を入れた `Observed` をすぐに返す
@@ -519,7 +520,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `wait_ci`・`conclusions`・`gate_once` | すべての結果がそろう | 先にテスト以外が落ちても、テストの終わりを待つ | 待つ前の記録が打ち切りの後も残る |
 | `check_fix` | 範囲の中は残る | 範囲の外は戻して記録 | — |
 | `run_local_gate`・`_take_in`・`_resend_sent`・`_compare` | 完了 | 基準側でも落ちる suite は見送り | 送った後の失敗は見送り |
-| `own_changed` | 組の変更だけ | 打ち消した組は含めない | マージで入ったファイルは含めない |
+| `own_changed` | 組の変更だけ | 打ち消した組と `kind: revert` の組は含めない | マージで入ったファイルは含めない |
 
 ## 終了処理（`closing.py`）
 
