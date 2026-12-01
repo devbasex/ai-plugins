@@ -28,7 +28,7 @@ scripts/ndf-next-parity/
     └── test_field.py *
 ```
 
-依存の向きは `report.py` → `table.py` → `schema.json` の一方向で、`table.py` は `report.py` を読まない。`report.py` はほかに、ルートの `scripts/lib/` のバージョンの比較（`versions.py`）と、外部パッケージを用意する `ndf_wrappers.py` を読む。バージョンの比較を `report.py` に置くので、`table.py` を読む既存のコード（`parity/trial/probe.py` とテスト）の依存は増えない。
+依存の向きは `report.py` → `table.py` → `schema.json` の一方向で、`table.py` は `report.py` を読まない。`report.py` はほかに、ルートの `scripts/lib/` のバージョンの比較（`versions.py`）と、外部パッケージを用意する `ndf_wrappers.py` を読む。`versions.py` を使うバージョンの比較は `report.py` に置くので、`table.py` を読む既存のコード（`parity/trial/probe.py` とテスト）の依存は増えない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -115,7 +115,7 @@ scripts/ndf-next-parity/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `field_errors` | リポジトリに入れる記録と対象が空の一覧になる | `pr: null`、`evidence` が 3 種類のそれぞれ | `row`・`defect`・`feature` が 2 つある記録と 1 つも無い記録、無い行の id、`targets.json` に無い不具合と機能、`passed` で `lane`・`ndf`・`evidence` の欠け、`issue` も `fix_pr` も無い `failed`、手元のパスとほかのリポジトリの URL の `evidence`、`at` の形の違い |
+| `field_errors` | リポジトリに入れる記録と対象を渡すと、返る一覧が空になる | `pr: null`、`evidence` が 3 種類のそれぞれ | `row`・`defect`・`feature` が 2 つある記録と 1 つも無い記録、無い行の id、`targets.json` に無い不具合と機能、`passed` で `lane`・`ndf`・`evidence` の欠け、`issue` も `fix_pr` も無い `failed`、手元のパスとほかのリポジトリの URL の `evidence`、`at` の形の違い |
 
 ## `parity/field/report.py`
 
@@ -145,7 +145,7 @@ scripts/ndf-next-parity/
 - `render`
   - 列は 対象・今の結果・バージョン・ランタイム・レーン・Pull Request・根拠・落ちた記録（Issue と直し）・理由。無い値は `—`
   - 対象の列は、行は id と `feature` の文、不具合は Issue の番号と `viewpoint`、表に無い機能は `targets.json` の `features` に書いた文字列にする
-  - 今の結果の表示は、`passed`・`failed`・`not_run`・記録なしの順に、行と機能が「通った・落ちた・通らない・記録なし」、不具合が「再び起きない・まだ起きる・通らない・記録なし」
+  - 今の結果の表示は、`passed`・`failed`・`not_run`・記録なしの順に、行と機能が「通った・落ちた・通らない・記録なし」、不具合が「再び起きない・まだ起きる・通らない・記録なし」。「通らない」は失敗ではなく、実行して確かめていないことを指す
   - 落ちた記録の列は、今の結果に関わらず、`failed` の記録の `issue` と `fix_pr` をすべて並べる
   - セルの `|` は `\|` に、改行は空白に直す（対応表の `feature` に `|` を含む行がある）
   - 件数は、対応表の行・表に無い機能・不具合で分けて数える
@@ -195,7 +195,7 @@ scripts/ndf-next-parity/
 | `kind` が `non-regression` の行 | `latest(記録, final_version)` が `None` か、`passed` でない | 条件 2 |
 | 不具合 | `latest(記録, final_version)` が `None` | 条件 3 |
 
-`not_built` の行は、記録が無ければ今の結果を「通らない」、理由を対応表の `not_built` にする。記録があれば記録を使う。
+対応表に作らない理由（`not_built`）がある行は、記録が無ければ今の結果を「通らない」、理由を対応表の `not_built` にする。記録があれば記録を使う。
 
 ### 内部のデータと定数
 
@@ -235,7 +235,7 @@ scripts/ndf-next-parity/
 
 満たす決定: 決定 8、受け入れ条件 5
 
-ルートの `conftest.py` の `collect_ignore_glob` を次の値にする。
+これまで、ルートの `conftest.py` は `scripts/ndf-next-parity` をディレクトリごと収集から外していた。この設計では、`collect_ignore_glob` を次の値にする。
 
 ```python
 collect_ignore_glob = [
