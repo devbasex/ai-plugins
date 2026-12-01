@@ -248,11 +248,13 @@ GitHub の読み取りは、テストダブル（番号の並びを受けて決�
 | 10 | 既存の `pytest plugins/ndf/tests/progress -k "stall or launch"` の 318 件がそのまま通る | 既存の知らせの開閉を変えると落ちる |
 | 非機能 | 同じリポジトリの 3 本のレーンで GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡る。計画と別のリポジトリのレーンを 1 本足すと呼び出しが 2 回になり、そのレーンの衝突も知らせる。アダプタはクエリのエイリアスを番号ごとに組み、1 回の GraphQL を送る | レーンごとに呼ぶか、別のリポジトリのレーンを計画のリポジトリで読むと落ちる |
 
+詳細設計は [issue-5006-design-detail.md](./issue-5006-design-detail.md) にある（新設する関数 13・シグネチャを変える関数 0）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5006 | 実装する | — | `plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/progress/plan/base_watch.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/contracts/limits/parallel-run.base-behind.json`（新設）、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_plan_run_base.py`（新設）、`plugins/ndf/tests/adapters/test_github_base_status.py`（新設） |
+| #5006 | 実装する | — | `plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/progress/plan/base_watch.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/contracts/limits/parallel-run.base-behind.json`（新設）、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_plan_run_base.py`（新設）、`plugins/ndf/tests/adapters/test_github_base_status.py`（新設） |
 
 ## 外部の調査
 

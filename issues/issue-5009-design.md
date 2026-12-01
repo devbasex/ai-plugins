@@ -118,6 +118,18 @@ graph TD
 | 6 | 既存の `pytest plugins/ndf/tests/progress -k show` の 40 件がそのまま通り、今のキーと値が変わらない | 既存のキーを消すか値を変えると落ちる |
 | 7 | `ndf check --write-spec` の後に `commands.md` の `ndf progress show` の `items` の要素に `cause` が載り、規約の生成の検査が通る | スキーマに足さずに出力だけ変えると、結果の検査で落ちる |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳む。新設する関数が 1 つ（`_cause`）で、シグネチャを変える関数が 0 のためである。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/progress/command.py` | 関数 `_cause(stage_progress: model.RowState \| None) -> dict[str, str] \| None` を新設する。工程の今の状態から、一覧の項目に載せる原因を作る。**入力**: 畳み込んだ工程の今の状態（まだ事象が無ければ `None`）。**返り**: 状態が `failed` で、中身（`payload`）の `cause` がオブジェクトであり、その `kind` と `detail` がどちらも文字列なら `{"kind": …, "detail": …}`。原因の説明は切らずにそのまま返す。それ以外は `None`。**異常系**: 例外を上げない。中身が `None`・`cause` が無い・`cause` がオブジェクトでない・`kind` か `detail` が文字列でないときは、`isinstance` で確かめて `None` を返す（添字で読まない） | 決定 1、決定 2 |
+| `plugins/ndf/src/ndf/progress/command.py` | `_row` の責務を変える（シグネチャは変えない）。**変える前**: 工程の定義と今の状態から、`stage`・`phase`・`state`・`label`・`at`・`reason`・`gates`・`outputs` の 8 つのキーを持つ 1 行を返す。**変えた後**: 同じ 8 つのキーと値に、`cause`（`_cause(stage_progress)` の返り）を足した 1 行を返す。`ndf progress new` と `ndf progress show` は同じ `_rows` を通るので、どちらにも載る | 決定 1、決定 2 |
+| `plugins/ndf/contracts/schemas/io/progress.result.schema.json` | `items` の要素の `properties` に `cause` を足す。型は `object` か `null` で、`object` は `kind`（string）と `detail`（string）を必須とし、`additionalProperties: false` にする | 決定 2 |
+| `plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直す。手で書かない | 決定 2 |
+| `plugins/ndf/tests/progress/test_progress_show_cause.py`（新設） | テスト設計の受け入れ条件 1〜5 を縛る。スプリントのステートマシンに失敗の事象（中身の `cause` を変えたもの）・打ち直しの事象を書いてから `ndf progress show` の結果の `items` を読む。受け入れ条件 6 は既存の `-k show` のテスト、7 は CI の規約の検査で確かめる | 決定 1、決定 2 |
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

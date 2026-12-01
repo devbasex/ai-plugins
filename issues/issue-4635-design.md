@@ -132,6 +132,17 @@ graph TD
 | 4 | 起動の記録が壊れた JSON・JSON の配列のとき、走っているとみなす。会話の記録と起動の記録がどちらも無いときは、既存の `test_4036_a_subagent_that_cannot_be_read_or_runs_is_counted` がこれまでどおり通る | 読めない起動の記録を「無い」と同じに扱い、会話の記録の判定へ落とすと落ちる |
 | 5 | 条件 1 のテストが、直す前のコード（`ndf--v11.0.61` の `observe.py`）で落ちる | 直す前に通るテストなら、条件 1 を再現していない |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳む。新設する関数が 1 つ（`_meta_finished`）で、シグネチャを変える関数が 0 のためである。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/relay/observe.py` | 関数 `_meta_finished(transcript: Path, agent_id: str) -> Optional[tuple[bool, Optional[float]]]` を新設する。サブエージェントの起動の記録を読み、終わったかを返す。**入力**: セッションの会話の記録のパスとサブエージェントの ID。起動の記録のパスは `subagent_transcript_path(transcript, agent_id)` の拡張子を `.meta.json` に替えて作る（`agent-<ID>.jsonl` → `agent-<ID>.meta.json`）。**返り**: 起動の記録のファイルが無ければ `None`（呼び手はこれまでの会話の記録の判定へ落ちる）。JSON のオブジェクトで `finished` か `stoppedByUser` が `true` なら `(True, ファイルの更新時刻)`。それ以外は `(False, None)`。**異常系**: ID がファイル名に使えない（`subagent_transcript_path` が `None`）ときは `(False, None)`。読めない（`OSError`）・JSON でない（`json.JSONDecodeError`、`UnicodeDecodeError`）・オブジェクトでないときも `(False, None)` で、例外を上げない（決定 2。確かめられない作業は走っているとみなす）。`except` の行には、ファイルを読めないときに走っているとみなす理由を、`noqa: NDF401` の注記として添える | 決定 1、決定 2 |
+| `plugins/ndf/src/ndf/domains/relay/observe.py` | `_ended_subagent` の責務を変える（シグネチャは変えない）。**変える前**: 会話の記録の最後が終わった応答なら、その時刻を返す。読めない・途中なら `None` を返す。**変えた後**: 先に `_meta_finished` を呼ぶ。`None` なら、変える前と同じ判定を行う。`(False, None)` なら `None` を返し、会話の記録の最後が `end_turn` でも走っているとみなす。`(True, 更新時刻)` なら、終わった時刻を返す。終わった時刻は、`turn_done` が `(True, 時刻)` を返して時刻が読めればその時刻とし、それ以外（会話の記録が無い・途中・時刻が読めない）は起動の記録の更新時刻とする。呼び手の `_others` は変えない | 決定 1、決定 2 |
+| `plugins/ndf/tests/domains/relay/test_relay_observe.py` | `conductor_activity` の振る舞いのテストを足す。(1) 会話の記録の最後が `end_turn` で、起動の記録が `finished` を持たないときは `background` 1（受け入れ条件 1・5）。(2) `finished: true`・`stoppedByUser: true` のときは数から外れ、`moved` が最後の応答の時刻になる（受け入れ条件 3）。(3) 会話の記録が無く `finished: true` のときは、起動の記録の更新時刻が `moved` になる。(4) 起動の記録が壊れた JSON・JSON の配列のときは `background` 1（受け入れ条件 4）。起動の記録の更新時刻は `os.utime` で決め、実時間を待たない | 決定 1、決定 2 |
+| `plugins/ndf/tests/progress/test_plan_run_stall.py` | 受け入れ条件 1 の活動（`background` 1）を持つスナップショットから、`idle_conductor` にならず、`run_decide` が `lane_stalled` の知らせを開かないことを縛るテストを足す（受け入れ条件 1・2）。`finished: true` の活動で閾値を過ぎたときは `idle_conductor` になることも縛る（受け入れ条件 3） | 決定 1 |
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
