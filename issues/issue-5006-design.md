@@ -28,9 +28,9 @@ graph TD
 | 知らせの種類 | 起動できなかった（`launch_failed`）・止まった（`lane_stalled`）・止められなかった（`halt_failed`）・一覧の作り直しが済んでいない（`relist_pending`）の 4 つ | [plugins/ndf/src/ndf/progress/plan/run_decide.py](../plugins/ndf/src/ndf/progress/plan/run_decide.py) の 207〜209 行目、`run.py` の `NOTICE_FIELDS` |
 | 知らせの開閉の型 | 止まりの知らせは、知らせのキーごとに 1 回だけ開き（`noticed`）、判定を読めた読み直しでそのキーが消えたら閉じる（`Withdraw`） | `run_decide.py` の `_notice_stalls`・`_withdrawable` |
 | レーンの Pull Request の番号 | スプリントのステートマシンの文脈の `pr`（工程「Pull Request」が出力に書く） | [plugins/ndf/src/ndf/progress/run_view.py](../plugins/ndf/src/ndf/progress/run_view.py) の `last_pr` |
-| GitHub の読み取り | GraphQL の別名で複数の Pull Request を 1 回のクエリにまとめて読む部品がある | [plugins/ndf/src/ndf/adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) の `GitHub.aliased`・`GitHub.pulls` |
+| GitHub の読み取り | GraphQL のエイリアスで複数の Pull Request を 1 回のクエリにまとめて読む部品がある | [plugins/ndf/src/ndf/adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) の `GitHub.aliased`・`GitHub.pulls` |
 
-要求仕様書が設計の工程で打つよう求めた既存のテストは、2026-12-01 に `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k "stall or launch"` で 318 件が通った（受け入れ条件 10 の前提の確認）。
+受け入れ条件 10 の前提として、要求仕様書が設計の工程で打つよう求めた既存のテストを確かめた。2026-12-01 に `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k "stall or launch"` で 318 件が通った。
 
 ## 文脈と制約
 
@@ -53,7 +53,9 @@ graph TD
     C --> E["ndf lanes status の<br/>レーンの項目の base"]
 ```
 
-- この設計では、Pull Request が開いていて GitHub の判定が `CONFLICTING` なら「衝突」、衝突でなく遅れが閾値（`contracts/limits/parallel-run.base-behind.json` の 200 コミット）以上なら「遅れ」とする
+この設計では、次のように判定して知らせる。
+
+- この設計では、Pull Request が開いていて GitHub の判定が `CONFLICTING` なら「衝突」とする。衝突でなく、遅れが閾値（`contracts/limits/parallel-run.base-behind.json` の 200 コミット）以上なら「遅れ」とする
 - 衝突か遅れのレーンには、知らせのキー `base:<レーン>/<Pull Request の番号>/<衝突か遅れ>` でリクエストを 1 回だけ開く。キーが消えた読み直しで閉じる
 - 問い合わせが失敗した回と、判定が `UNKNOWN` のレーンでは、開きも閉じもしない
 - `ndf lanes status` は、衝突か遅れのレーンの項目にだけ `base`（番号・状態・遅れのコミット数）を載せる
@@ -96,7 +98,7 @@ GitHub の Pull Request の状態は、外部の系の値を `adapters/github.py
 
 | 要素 | 責務 |
 | --- | --- |
-| GitHub のアダプタ（`adapters/github.py`） | Pull Request の番号の並びを受け、状態・衝突の状態（`mergeable`）・ベースブランチからの遅れのコミット数を、別名をまとめた 1 回の GraphQL（100 件ごと）で読む。失敗は `GitHubError` |
+| GitHub のアダプタ（`adapters/github.py`） | Pull Request の番号の並びを受け、状態・衝突の状態（`mergeable`）・ベースブランチからの遅れのコミット数を、エイリアスをまとめた 1 回の GraphQL（100 件ごと）で読む。失敗は `GitHubError` |
 | ベースブランチの遅れの判定（`progress/plan/base_watch.py`。新設） | (1) 実行中のレーンから Pull Request の番号を集める（スプリントの文脈の `pr`。計画と別のリポジトリのレーンと番号の無いレーンは除く） (2) 読んだ値と閾値から、レーンごとに衝突・遅れ・該当なし・読めないを決める（純粋な関数） (3) 知らせのキーを作る |
 | 読み直し（`progress/plan/run.py`） | 計画の DB を読む間に番号を集め、接続を閉じてから GitHub を読み、スナップショットへ載せる。開いているベースブランチの遅れの知らせもスナップショットへ載せる |
 | 判断（`progress/plan/run_decide.py`） | 新しい種類 `base_behind` の知らせを 1 回だけ開き、読めた読み直しでキーが消えたら閉じる |
@@ -113,7 +115,7 @@ GitHub の Pull Request の状態は、外部の系の値を `adapters/github.py
 | 互換性 | 足すだけで、今の読み手（オーガナイザー・スクリプト）は読み方を変えなくてよい |
 | 置く場所と検査 | `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` の `items` の要素に `base` を足し、`ndf check --write-spec` で `plugins/ndf/docs/contracts/commands.md` を作り直す。CI の規約の検査が生成の食い違いを落とす |
 
-オーガナイザーが読む手順（[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) の `ndf lanes wait` の知らせの表）に `base_behind` の行を足し、レーンの conductor へベースブランチのマージを促すことと、マージの後に耐久ワークフローが閉じることを書く。
+オーガナイザーが読む手順（[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) の `ndf lanes wait` の知らせの表）に `base_behind` の行を足す。その行には、レーンの conductor へベースブランチのマージを促すことと、マージの後に耐久ワークフローが閉じることを書く。
 
 ## 処理の流れ
 
@@ -131,7 +133,7 @@ sequenceDiagram
     D->>DB: 新しいキーを開く・消えたキーを閉じる
 ```
 
-図の「GitHub」は GitHub のアダプタを通した読み取りで、ベースブランチの遅れの判定（番号を集める・衝突か遅れかを決める）は耐久ワークフローの中に含めた。閾値（判定が読む値）と `ndf lanes status`（同じ判定を読み直しの外で呼ぶ。「解き方の全体像」の図）は、この図に含めない。
+図の「GitHub」は、GitHub のアダプタを通した読み取りである。ベースブランチの遅れの判定（番号を集める・衝突か遅れかを決める）は、耐久ワークフローの中に含めた。閾値（判定が読む値）と `ndf lanes status`（同じ判定を読み直しの外で呼ぶ。「解き方の全体像」の図）は、この図に含めない。
 
 - 番号が 1 つも無い読み直しでは GitHub を読まない
 - GitHub の読み取りは止まりの判定（生死の材料の読み取り）の後に置き、失敗しても止まりの判定の結果をスナップショットに残す
@@ -140,14 +142,14 @@ sequenceDiagram
 
 | 大項目 | 要求の条件 | 実現方式 | 確かめ方 |
 | --- | --- | --- | --- |
-| 性能・拡張性 | 1 回の読み直しで GitHub へ問い合わせるのは、Pull Request を開いている実行中のレーン 1 本につき 1 回以内にする。計画の読み直しの間隔（60 秒）を延ばさない | すべてのレーンの番号を GraphQL の別名で 1 回のクエリ（100 件ごと。`github.graphql-batch`）にまとめる。遅れはベースブランチの `compare(headRef: "refs/pull/<番号>/head")` で同じクエリの中で読む。番号が無ければ読まない。待ちを足さない | 3 本のレーンの写しを作るテストで、GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡ることを見る |
+| 性能・拡張性 | 1 回の読み直しで GitHub へ問い合わせるのは、Pull Request を開いている実行中のレーン 1 本につき 1 回以内にする。計画の読み直しの間隔（60 秒）を延ばさない | すべてのレーンの番号を GraphQL のエイリアスで 1 回のクエリ（100 件ごと。`github.graphql-batch`）にまとめる。遅れはベースブランチの `compare(headRef: "refs/pull/<番号>/head")` で同じクエリの中で読む。番号が無ければ読まない。待ちを足さない | 3 本のレーンの写しを作るテストで、GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡ることを見る |
 
 ## 決定の記録
 
 ### 決定 1: 問い合わせを 1 回に収めるため、衝突の状態と遅れを 1 つの GraphQL のクエリで読む
 
 - **質問**: Pull Request の衝突の状態と、ベースブランチからの遅れのコミット数を、どの API でどうまとめて読むか
-- **選んだ案**: GraphQL で `pullRequest(number: N) { state mergeable baseRefName baseRef { compare(headRef: "refs/pull/N/head") { behindBy } } }` を番号ごとの別名で 1 回のクエリにまとめる。`refs/pull/N/head` を使うので、head のブランチ名を先に知らなくてよい
+- **選んだ案**: GraphQL で `pullRequest(number: N) { state mergeable baseRefName baseRef { compare(headRef: "refs/pull/N/head") { behindBy } } }` を番号ごとのエイリアスで 1 回のクエリにまとめる。`refs/pull/N/head` を使うので、head のブランチ名を先に知らなくてよい
 - 採らなかった案: REST の `GET /pulls/{番号}` と `GET /compare/{base}...{head}` をレーンごとに打つ（1 本につき 2 回になり、非機能の条件を超える）
 - 採らなかった案: 遅れを `mergeStateStatus` の `BEHIND` だけで見る（コミット数が分からず、閾値を当てられない。ブランチの保護で「最新であること」を求めないリポジトリでは `BEHIND` にならない）
 - 採らなかった案: 手元の git でベースブランチとの差を数える（耐久ワークフローはレーンの worktree の外で動き、fetch が要る。衝突の有無は GitHub の判定を使うと要求仕様書の前提 2 が決めている）
@@ -230,7 +232,7 @@ GitHub の読み取りは、テストダブル（番号の並びを受けて決�
 | 8 | GitHub のテストダブルに渡るのは読み取りだけで、アダプタの書き込みの関数を呼ばない | 読み直しの中で書き込みの関数を呼ぶと落ちる |
 | 9 | スプリントの文脈に `pr` が無いレーンは番号の並びに入らず、知らせも `base` も出ず、例外にならない | `pr` の無いレーンで番号を引こうとすると落ちる |
 | 10 | 既存の `pytest plugins/ndf/tests/progress -k "stall or launch"` の 318 件がそのまま通る | 既存の知らせの開閉を変えると落ちる |
-| 非機能 | 3 本のレーンで GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡る。アダプタはクエリの別名を番号ごとに組み、1 回の GraphQL を送る | レーンごとに呼ぶと落ちる |
+| 非機能 | 3 本のレーンで GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡る。アダプタはクエリのエイリアスを番号ごとに組み、1 回の GraphQL を送る | レーンごとに呼ぶと落ちる |
 
 ## 設計の結果
 
@@ -244,7 +246,7 @@ GitHub の読み取りは、テストダブル（番号の並びを受けて決�
 | --- | --- | --- |
 | 標準・仕様 | 調べる | Pull Request の衝突の状態とブランチの比較は GitHub の API の仕様が決める |
 | 主要な製品 | 調べる | Pull Request の遅れと衝突を扱う製品が、閾値と知らせをどう決めているかを比べる |
-| ライブラリとサービス | 調べない | GitHub の読み取りは既存のアダプタ（`adapters/github.py`。別名をまとめる GraphQL の部品を持つ）で足り、新しい依存を足さない |
+| ライブラリとサービス | 調べない | GitHub の読み取りは既存のアダプタ（`adapters/github.py`。エイリアスをまとめる GraphQL の部品を持つ）で足り、新しい依存を足さない |
 
 ### 標準・仕様
 

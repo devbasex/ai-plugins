@@ -27,13 +27,13 @@ graph TD
 | 一覧の 1 行 | 理由（`reason`）はコピーするが、中身はコピーしない。同じ関数を `ndf progress new` も使う | [plugins/ndf/src/ndf/progress/command.py](../plugins/ndf/src/ndf/progress/command.py) の `_row` |
 | 出力の規約 | `items` の要素に `cause` は無い。規約の文書は結果のスキーマから生成する | [plugins/ndf/contracts/schemas/io/progress.result.schema.json](../plugins/ndf/contracts/schemas/io/progress.result.schema.json)、[plugins/ndf/docs/contracts/commands.md](../plugins/ndf/docs/contracts/commands.md)（`ndf check --write-spec` が作る） |
 
-要求仕様書の前提の確認は、2026-12-01 に `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k show` で 40 件が通った。
+受け入れ条件 6 の前提（既存のテストが通ること）を、2026-12-01 に確かめた。`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k show` で 40 件が通った。
 
 ## 文脈と制約
 
 - 失敗の事象の書き方と履歴（`metrics.history`）の形は変えない（要求仕様書の「含まない」）
-- 失敗の事象の理由（`reason`）の欄は埋めない（同じ）
-- `ndf lanes status` などほかのコマンドの出力は変えない（同じ）
+- 失敗の事象の理由（`reason`）の欄は埋めない（要求仕様書の「含まない」）
+- `ndf lanes status` などほかのコマンドの出力は変えない（要求仕様書の「含まない」）
 - 原因の説明は記録された文をそのまま出し、切らない（前提 1）
 - 今のキーと値は変えない。足すのは `cause` の 1 つだけである（受け入れ条件 6）
 
@@ -48,6 +48,8 @@ graph TD
     B -->|いいえ| N
     B -->|はい| C["cause は<br/>kind と detail"]
 ```
+
+この設計では、次のようになる。
 
 - この設計では、状態が失敗の工程の項目にだけ、最後の失敗の原因（種類と説明）が載る。2 回失敗した工程は 2 回目の原因になる
 - 打ち直して状態が失敗でなくなった工程と、1 度も失敗していない工程の `cause` は `null` になる
