@@ -73,7 +73,7 @@ graph LR
 - この設計では、実装のプランの 3 つの push の直前に、静的解析のステップを 1 つずつ置く。`push` の前に `lint`、`push-reviewed` の前に `lint-reviewed`、`push-fixed` の前に `lint-fixed` である
 - 静的解析のステップは新しいサブコマンド `ndf route lint` を打つ。打つ時点の作業場所の設定から `kind` が `lint` で `command` を持つ suite を読み、`command` を 1 本ずつ手元で走らせる
 - この設計では、どれかが落ちると、プランは push せずに `lint-repeat` で同じ原因の続きを数え、`lint-fix` の worker に直させてから `lint` へ戻る。上限を超えると、落ちた suite の名前を停止理由に載せて止まる。静的解析がすべて通ると原因の記録を消すので、別の push の前に 1 回ずつ落ちても続きとは数えない
-- この設計では、suite が時間の上限を超えたときは直す worker へ回さず、その回で止めて人へ戻す（決定 4）
+- この設計では、suite が時間の上限を超えたときは、その suite だけを自動で 1 回打ち直す。打ち直しでも超えたときは、直す worker へ回さずにその回で止めて人へ戻す（決定 4）
 - この設計では、直した後に push へ向かうルートも `lint` へ向かう（`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review`・`ci-local-before-review`）
 - この設計では、設定に静的解析の suite が無いリポジトリでは、プランを組む時点で静的解析のステップを外し、ルートを push へ付け替える。組んだプランは今と同じになる
 
@@ -91,7 +91,7 @@ graph LR
 | 設定の形（`contracts/schemas/ndf-settings/project.schema.json`） | 変更 | `test` のセクションに `lint_suite_seconds`（正の整数、省略可）を足す。`test.suites` の形は変えない |
 | プランを組む処理（`ndf.core.route` の `expanded` と、2 つの入口 `ndf route render`・`ndf.progress.invoke`） | 変更 | 設定に静的解析の suite が無ければ、静的解析のステップを外して組む。CI テストの設定と同じ場所で読む |
 | 同じ原因の続きの数え方（`ndf.core.route.repeat` の `cause_key`） | 変更 | 落ちた suite の名前の集まりを原因のキーに含める。上限で止まるときの停止理由に suite の名前が載る |
-| 停止理由の種類 `check_timeout`（`contracts/causes/check_timeout.json`） | 新設 | 「静的解析の suite が時間の上限を超えた」を表す。行き先は人（`route: human`）で、プランのステップはこの種類へのルートを持たない。そのため最初の回で止まる |
+| 停止理由の種類 `check_timeout`（`contracts/causes/check_timeout.json`） | 新設 | 「静的解析の suite が、自動の打ち直しでも時間の上限を超えた」を表す。行き先は人（`route: human`）で、プランのステップはこの種類へのルートを持たない。そのため最初の回で止まる |
 | 直す worker の作業（`contracts/worker/kinds.json` の `lint-fix`） | 新設 | 結果 JSON と suite ごとの出力を読んで直し、作業場所でコミットする |
 | 単位の経路の外すステップ（`ndf.progress.units_invoke` の `CI_STEPS`） | 変更 | 単位の PR に待つチェックが無いとき、CI の失敗からしか行かない `lint-fixed` も外す |
 | 手順書（`development-workflow` の「テストを CI に寄せる」と `agents/worker.md`） | 変更 | push の前に静的解析をプランが走らせると書き、静的解析のコマンドを起動指示に自分で書く手順を消す |
@@ -106,7 +106,8 @@ graph LR
 | 入力 | 打った場所（作業場所）から親のディレクトリへたどって見つけた設定 `.ndf/project.json` の `test.suites`。`kind` が `lint` で `command` が文字列の suite だけを、設定の順に使う。`scope_command` は使わない（決定 2） |
 | 出力（通った） | `--causes-log` のファイルを消す（無ければ何もしない）。`ndf route repeat` は記録の末尾から同じキーが続いた数を数えるので、通った時点で続きを切る。`status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "reason"}`。`metrics` に `runs`・`failed_suites`（空）・`skipped_suites`・`seconds`（合計） |
 | 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び。`--result` のファイルにも同じ結果 JSON を書く |
-| 出力（上限を超えた） | 1 本でも時間の上限を超えた suite があれば、`status: stopped`、`cause.kind` が `check_timeout`。ほかに落ちた suite があっても `check_failed` より先に選ぶ（直す worker が直しても、上限を超えた suite は通らないため）。`summary` に上限を超えた suite の名前・使った上限の秒数・上げ方（設定の `test.lint_suite_seconds`）を書き、落ちた suite があれば並べる。`metrics.timed_out_suites` に上限を超えた suite の名前を入れる |
+| 上限を超えた suite の打ち直し | すべての suite を 1 回ずつ打った後、上限を超えた suite だけを設定の順にもう 1 回打つ。上限は 1 回目と同じ秒数で、打ち直しは 1 回だけにする。打ち直しの結果（通った・落ちた・超えた）をその suite の結果とし、`items` のその suite に `retried: true` と 1 回目の `seconds` を残す。マシンが一時的に混んだだけなら、ここで通って先へ進む |
+| 出力（上限を超えた） | 打ち直しでも時間の上限を超えた suite が 1 本でもあれば、`status: stopped`、`cause.kind` が `check_timeout`。ほかに落ちた suite があっても `check_failed` より先に選ぶ（直す worker が直しても、上限を超えた suite は通らないため）。`summary` に上限を超えた suite の名前・使った上限の秒数・上げ方（設定の `test.lint_suite_seconds`）を書き、落ちた suite があれば並べる。`metrics.timed_out_suites` に上限を超えた suite の名前を入れる |
 | 失敗の形 | 設定を読めない: `invalid`（終了コードは `contracts/exit_codes` の `invalid`）。suite が 1 本も無い: `ok`（「静的解析の suite が無い」。プランを組む側が外すので通常は打たれない） |
 | 走らせ方 | `command` を作業場所でシェルのコマンドとして打つ。テストのスロットの下で、新しいプロセスグループとして起動する（cross-refactoring の検証と同じ `ndf.testing.slots.run_command`）。上限は suite 1 本ごとに、設定の `test.lint_suite_seconds` があればその秒数、無ければ `contracts/limits/route.lint.json` の秒数（決定 4）。超えたらプロセスグループごと止め、その suite を上限超過として記録して次の suite へ進む |
 | テストのための差し替え | コマンドを起動する関数（既定は `ndf.testing.slots.run_command`）と、上限の秒数を引数で受ける。テストは起動する関数を、決めた終了コードを返すか `subprocess.TimeoutExpired` を送る関数に差し替える。子のプロセスを起動せず、実際の時間も待たない |
@@ -157,7 +158,7 @@ sequenceDiagram
   alt すべて通った（127 は skipped）
     L-->>P: ok
     P->>P: push
-  else 1 本でも時間の上限を超えた
+  else 打ち直しでも時間の上限を超えた suite がある（超えた suite は 1 回だけ打ち直す）
     L-->>P: check_timeout（timed_out_suites）
     P->>P: 直さずに止まり、人へ戻る
   else 1 本でも落ちた
@@ -177,7 +178,7 @@ sequenceDiagram
 
 | 大項目 | 要求の条件 | 実現方式 | 確かめ方 |
 | --- | --- | --- | --- |
-| 性能・拡張性 | push の前に足す静的解析の待ちは、このリポジトリで設定の静的解析の suite をすべて走らせた実測の時間を超えない。上限の値は設計で実測して決める | 静的解析のステップは設定の suite の `command` を 1 回ずつ順に打つだけで、ほかの処理を足さない。2026-12-01 にこのリポジトリの 10 本をすべて打った実測は合計 18.1 秒（最長は `runtime-plugin-validate` の 7.2 秒）。通常の待ちはこの合計に収まる。suite 1 本ごとの上限 120 秒（最長の実測の約 16 倍）は、止まった検査を打ち切るための安全弁で、待ちの目標ではない。10 本がすべて上限まで止まったときの最大 1200 秒は、検査が止まった異常のときだけ起きる | このリポジトリで単位の PR のプランを流し、`lint.json` で次の 2 つを見る。両方を満たせば合格とする。(1) `metrics.seconds` から `items` の `seconds` の合計を引いた差が 1 秒以内（ステップが suite の実行のほかに待ちを足さない）。(2) `metrics.seconds` が 36.2 秒（実測の合計 18.1 秒の 2 倍。マシンの混み具合の揺れの分）以内。上限で止まることは、テスト設計の「決定 4」の行の範囲テストで見る |
+| 性能・拡張性 | push の前に足す静的解析の待ちは、このリポジトリで設定の静的解析の suite をすべて走らせた実測の時間を超えない。上限の値は設計で実測して決める | 静的解析のステップは設定の suite の `command` を 1 回ずつ順に打つだけで、ほかの処理を足さない。2026-12-01 にこのリポジトリの 10 本をすべて打った実測は合計 18.1 秒（最長は `runtime-plugin-validate` の 7.2 秒）。通常の待ちはこの合計に収まる。suite 1 本ごとの上限 120 秒（最長の実測の約 16 倍）は、止まった検査を打ち切るための安全弁で、待ちの目標ではない。上限を超えた suite は 1 回だけ打ち直すので、10 本がすべて上限まで止まったときの最大は 2400 秒（120 秒 × 10 本 × 2 回）になる。これは検査が止まった異常のときだけ起きる | このリポジトリで単位の PR のプランを流し、`lint.json` で次の 2 つを見る。両方を満たせば合格とする。(1) `metrics.seconds` から `items` の `seconds` の合計を引いた差が 1 秒以内（ステップが suite の実行のほかに待ちを足さない）。(2) `metrics.seconds` が 36.2 秒（実測の合計 18.1 秒の 2 倍。マシンの混み具合の揺れの分）以内。上限で止まることは、テスト設計の「決定 4」の行の範囲テストで見る |
 | 運用・保守性 | 静的解析が落ちたとき、プランの進行の記録とステップの結果に、落ちた suite の名前と出力の場所が残る | 結果 JSON（`{state_dir}/lint.json`）の `items` に suite ごとの名前・コマンド・終了コード・出力のファイル（`{state_dir}/lint-logs/<suite の名前>.log`）を、`summary` と `metrics.failed_suites` に落ちた suite の名前を載せる。プランの実行はステップの結果 JSON を進行の記録へそのまま残す | 落ちる suite を持つ設定で `ndf route lint` を打ち、結果 JSON の `summary`・`items` と出力のファイルを見る |
 
 ## 決定の記録
@@ -217,15 +218,17 @@ sequenceDiagram
 ### 決定 4: 止まった検査で待ち続けないため、suite 1 本ごとに 120 秒の上限を置く
 
 - **質問**: 静的解析の待ちの上限を、どの単位で、どの値にするか（要求の未決 2）
-- **選んだ案**: 上限は suite 1 本ごとに置き、既定の値は新しい上限の設定 `contracts/limits/route.lint.json` の 120 秒にする。利用先は設定の `test.lint_suite_seconds`（秒）でこの値を上書きできる。超えた suite はプロセスグループごと止める。ステップは停止理由 `check_timeout` で止まり、直す worker へ回さずにその回で人へ戻る。`summary` には上限を超えた suite の名前と、`test.lint_suite_seconds` で上限を上げられることを書く
+- **選んだ案**: 上限は suite 1 本ごとに置き、既定の値は新しい上限の設定 `contracts/limits/route.lint.json` の 120 秒にする。利用先は設定の `test.lint_suite_seconds`（秒）でこの値を上書きできる。超えた suite はプロセスグループごと止める。超えた suite は、ほかの suite をすべて打った後に 1 回だけ自動で打ち直す。打ち直しでも超えたら、ステップは停止理由 `check_timeout` で止まり、直す worker へ回さずにその回で人へ戻る。`summary` には上限を超えた suite の名前と、`test.lint_suite_seconds` で上限を上げられることを書く
 - 採らなかった案: ステップ全体の合計に上限を置く（どの suite が待たせたかを結果に残しにくく、上限に当たると残りの suite の合否が分からない）
 - 採らなかった案: テストの上限 `test-run.test`（900 秒・実測の 3 倍）を使う。静的解析の実測は最長 7.2 秒で、900 秒は止まった検査を見つけるには長すぎる
 - 採らなかった案: 上限を超えた suite を `check_failed` として直す worker（`lint-fix`）へ回す。worker は検査の速さを変えられないので、起動は役に立たない。同じ原因の上限（2 回）で止まるまでに、worker の起動が最大 2 回、上限までの待ち（既定 120 秒）が 3 回増える
 - 採らなかった案: 上限を NDF の上限の設定だけに持たせる。実測で 120 秒を超える静的解析（型検査など）を持つ利用先では、その suite が毎回上限を超えて止まる。NDF の上限の設定を書き換えるまで、単位の PR を push できなくなる
+- 採らなかった案: 上限を超えた回にすぐ止めて、打ち直しを人に任せる。マシンが一時的に混んだだけでも単位の PR のプランが止まり、利用者が打ち直しを指示するまで push へ進まない。Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」に反する
+- 採らなかった案: プランの打ち直し（ステップの `retry`）で `ndf route lint` 全体を打ち直す。上限を超えていない suite も打ち直すので、待ちが長くなる
 - 採らなかった案: 上限を超えた suite を `skipped` として記録する。止まった検査と遅いだけの検査を見分けられず、本当に止まった検査の落ちを手元で見逃す
 - 採らなかった案: suite ごとに上限のキーを足す。設定の `test.suites` の形を変えない要求の制約に反する。上書きのキーは、suite の中でなく `test` のセクションに 1 つ置く。前例は、cross-refactoring の手元の検証の上限を上書きする `test.local_total_minutes` である
-- **代償**: 上書きの値は suite ごとに分けず、すべての静的解析の suite に同じ 1 つの値を当てる。そのため、遅い suite が 1 本あるリポジトリで値を上げると、ほかの suite の上限も同じだけ延びる。また、利用先が初めて 120 秒を超えたときは、プランが 1 回止まり、人が停止理由を読んで上書きのキーを書くまで進まない。一時的なマシンの混みで上限を超えたときも、打ち直しは人が決める
-- 根拠: Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」・Value 4「テストのコマンド・起点のブランチ・配布の手段・言語・ランタイム・課題の置き場が違っても、設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
+- **代償**: 上書きの値は suite ごとに分けず、すべての静的解析の suite に同じ 1 つの値を当てる。そのため、遅い suite が 1 本あるリポジトリで値を上げると、ほかの suite の上限も同じだけ延びる。また、上限を超えた suite は打ち直しの分だけ待ちが延びる（1 本あたり既定で最大 120 秒）。実測で常に 120 秒を超える suite を持つ利用先では、打ち直しでも超えてプランが止まり、人が停止理由を読んで上書きのキーを書くまで進まない
+- 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」・Value 4「テストのコマンド・起点のブランチ・配布の手段・言語・ランタイム・課題の置き場が違っても、設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
 
 ### 決定 5: プランを組む時点と走らせる時点で役割を分けるため、suite の有無は組む時点、suite の中身は走らせる時点の設定から読む
 
@@ -285,7 +288,7 @@ sequenceDiagram
 | 8. CI テストの設定があれば手元でテストの suite を走らせない | CI テストの設定と静的解析の suite がある設定で組むと、`test`・`test-all`・`ci-local` のステップが無く、`ndf route lint` は `kind: test` の suite を打たない | 静的解析のステップの追加と一緒に手元のテストのステップを戻す |
 | 9. 手順書が push の前の静的解析を書き、コマンドを自分で書く手順を求めない | 文言のテストは書かない（リポジトリの決まり）。`development-workflow` と `agents/worker.md` の差分をレビューで見る | — |
 | 決定 3: 127 の suite は飛ばす | コマンドを起動する関数を、ある suite で終了コード 127 を返す関数に差し替えて打つと、その suite が `skipped` として残り、ほかの suite が通れば `ok` になる（子のプロセスを起動しない） | 127 を落ちとして数える |
-| 決定 4: suite ごとの上限 | コマンドを起動する関数を、ある suite で `subprocess.TimeoutExpired` を送る関数に差し替えて打つと、次の suite へ進んだ後、結果が `check_timeout` で止まり、`metrics.timed_out_suites` にその suite が入る。別の suite が落ちていても `check_timeout` が選ばれる。組んだプランで、静的解析のステップが `check_timeout` へのルートを持たない。差し替えた関数が受けた上限の秒数が、`test.lint_suite_seconds` を書いた設定ではその値、書かない設定では `route.lint.json` の値である（実際の時間を待たない。プロセスグループごと止める処理は既にある `run_command` の責務で、この設計では変えないので、ここでは確かめない） | 上限を渡さずに打つ、設定の上書きを読まない、上限超過を `check_failed` にする、`check_timeout` を `lint-repeat` へ回す |
+| 決定 4: suite ごとの上限 | コマンドを起動する関数を、ある suite で `subprocess.TimeoutExpired` を送る関数に差し替えて打つと、次の suite へ進み、すべての suite の後にその suite だけがもう 1 回打たれる。2 回目も送れば結果が `check_timeout` で止まり、`metrics.timed_out_suites` にその suite が入る。2 回目に 0 を返せば `ok` になり、`items` のその suite に `retried: true` が残る。打ち直しは 1 回だけで、3 回目は打たれない。別の suite が落ちていても `check_timeout` が選ばれる。組んだプランで、静的解析のステップが `check_timeout` へのルートを持たない。差し替えた関数が受けた上限の秒数が、`test.lint_suite_seconds` を書いた設定ではその値、書かない設定では `route.lint.json` の値である（実際の時間を待たない。プロセスグループごと止める処理は既にある `run_command` の責務で、この設計では変えないので、ここでは確かめない） | 上限を渡さずに打つ、設定の上書きを読まない、上限超過を `check_failed` にする、`check_timeout` を `lint-repeat` へ回す、打ち直さずに止める、超えていない suite も打ち直す、2 回より多く打つ |
 | 非機能・運用: 出力の場所が残る | 落ちた suite の出力が `--log-dir` の下の suite の名前のファイルに残り、`items` の `log` がそのパスを指す | 出力を捨てる |
 
 ## 設計の結果
