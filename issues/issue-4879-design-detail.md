@@ -344,7 +344,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 - `check`
   - 事後条件: 状態の `lint` に suite・コマンド・合否・原因の組が、`baseline.lint` に前からの失敗がある
-  - 副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え
+  - 副作用: 作業場所と読み取り用ディレクトリでの suite の実行（テストのスロットの下）、読み取り用ディレクトリの切り替え、状態の `running` の読み書き
+  - 作業場所の `work` で suite を実行する前に、状態へ `running = {phase: "lint-check", start: HEAD}` を書いて保存し、実行の後に HEAD へ戻してから消す。整形を行う suite の実行中に外から打ち切られても、打ち直しの `decide_workspace` が未コミットの変更を NDF のものと分かり、`STOP` にせず `running.start` へ戻すためである（受け入れ条件 5）。`phase` が `lint-check` の `running` で戻した打ち直しは、担当を起動し直さず、`check` からやり直す
 - `find_culprit`
   - 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
 - `enforce`
@@ -363,6 +364,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- | --- | --- | --- |
 | `check` | suite が上限を超える・起動できない | 環境 | `slots.run_command` | 落ちたとして数える（比べる側でも同じなら前からの失敗） | 状態の `lint` に載る | 打ち直せる |
 | `check` | suite が追跡ファイルを書き換える | 整形を行うコマンド | 実行の後の `dirty_tracked` | 既定値で続ける（HEAD へ戻す） | 標準エラーに suite の名前 | 変更は送らない |
+| `check` | suite の実行中に外から打ち切られる | プランのステップの時間の上限・外からの停止 | 打ち直しの `decide_workspace`（`running` の `phase` が `lint-check`） | 呼び出し元へ返す（戻すのは打ち直し） | 停止理由 | 打ち直すと `running.start` へ戻し、`check` からやり直す |
 | `check` | メモリ不足・スロットの待ちの上限 | 環境 | `slots.Stopped` | 呼び出し元へ返す | 停止理由 | 打ち直せる |
 | `find_culprit` | 比べる点で実行できない | コミットの欠け | git の失敗 | 呼び出し元へ返す | `precondition` | 打ち直せる |
 | `enforce` | 修正担当が対象範囲の外か保護するファイルを変えた | 担当 | `verify_final_fix` | 既定値で続ける（起点へ戻して 1 回に数える） | 状態の `lint` に戻したファイル | 上限で取り消しへ進む |
@@ -405,7 +407,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- |
 | `lint_suites`・`classify` | lint の suite だけを読む | suite が無ければ空（停止しない） | `command` の無い suite は読まない |
 | `culprit`・`undo_candidates` | 最初に落ちる組を返す | 点が 1 つ。マージの点は None | どの点でも現れなければ None |
-| `check`・`find_culprit` | `scope_command` の無い suite も全体で実行する | マージで入った違反は `prior` | 前から落ちる suite の新しいファイルの違反は `own` |
+| `check`・`find_culprit` | `scope_command` の無い suite も全体で実行する | マージで入った違反は `prior`。実行の後に `running` が消える | 前から落ちる suite の新しいファイルの違反は `own`。`phase` が `lint-check` の `running` と未コミットの変更が残る打ち直しは `STOP` にならない |
 | `enforce`・`settle_undo` | 直れば None | 衝突しない取り消しは原因の項目だけ | 衝突する取り消しは後の項目も戻し、`rejected` は原因だけ。衝突の停止から打ち直すと項目が「戻した」になる。範囲の外を変えた直しは戻る |
 
 テストは `test_lint_gate.py` に置く。
