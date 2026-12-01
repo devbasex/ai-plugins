@@ -112,10 +112,10 @@ CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR�
 マージするのが NDF（`merge.actor: ndf`）・リリース方式が `release_branch` でない・バージョン番号を持つ（`version_store.kind` が `none` でない）。
 **どれかに当たらない設定では、耐久ワークフローは組み立てず、下の「組み立ての対象でない設定」の今の手順のままオーガナイザーが進める。**
 
-組み立ての対象では、耐久ワークフローが、届いたリクエストを 1 本のリリースにまとめ、版上げの PR の組み立て・CHANGELOG の組み直し・
+組み立ての対象では、耐久ワークフローが、届いたリクエストを 1 本のリリースにまとめ、版上げの PR の組み立て・
 承認資料の用意・`ndf document-rebuild gate --gate release`・`ndf records reading check`・`ndf release-steps present` を進める。
 承認の後は `cd.workflow` の `step=merge` の起動・結果の確かめ・`ndf lanes release` 相当の記録・レーンへの返送・リクエストのクローズも進める。
-オーガナイザーはこれらを打たず、CHANGELOG を組み直さない。受けるのは次の 3 つの知らせである。
+オーガナイザーはこれらを打たない。受けるのは次の 3 つの知らせである。
 
 1. **`release_ready`（承認の質問の用意ができた）。** 中身の `pr`・`head`・`material_file`・`questions_file` を使う
    1. `ndf release-steps present --pr <番号> --material <material_file>` で routes を得て、`questions_file` の質問を 1 字も変えずに

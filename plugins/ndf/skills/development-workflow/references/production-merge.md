@@ -122,7 +122,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 ### ベースブランチへ戻す
 
 **`release_strategy` が `merge_base_branch` か `release_branch` の設定（`approval.target` が `production_pr` の設定を除く）では、
-版上げと CHANGELOG をベースブランチへ戻すまでがリリースである。** `ndf ci merge` と人のマージは、戻す PR を作らない。
+版上げをベースブランチへ戻すまでがリリースである。** `ndf ci merge` と人のマージは、戻す PR を作らない。
 次の表の場合は、会話のセッションが `ndf release-steps merge --root . --pr <番号> --budget 3600` を背景で打つ。
 
 | 場合 | 打つ時点 |
@@ -225,7 +225,7 @@ GitHub の規則が無い `merge.method: strict` で `merge.commit: squash` の�
    PR の上の承認（証跡かレビュー）が完全に一致するときだけマージする。承認の後のコミットの追加や組み直しで HEAD が動けば止まる。
    組み直すには承認資料を作り直して承認を取り直す
 4. 本番チャネルへ入れ、`release.tag`・`release.github_release` が決めるタグと GitHub Release を作った後、`release/v<バージョン>-sync` に `origin/<ベースブランチ>` をマージ（版数の衝突は
-   本番のバージョンを、CHANGELOG.md の同じバージョンのセクションの衝突はリリースブランチのセクションを取る）、`release/v<バージョン>-sync` → ベースブランチの Pull Request で
+   本番のバージョンを取る）、`release/v<バージョン>-sync` → ベースブランチの Pull Request で
    戻す。戻すマージで止まっても本番は出ており、結果は `stopped` で戻すマージの項目だけを失敗として出す。打ち直すと本番のマージと
    公開は済みとして飛ばし、戻すマージからやり直す
 

@@ -98,6 +98,11 @@ def _relative_base(node: ast.ImportFrom, package: tuple[str, ...] | None) -> str
     return ".".join(parts)
 
 
+def _is_code(path: str) -> bool:
+    """拡張子が表 `languages` の `code` の言語のものか。テストの置く場所の文書やデータ（README.md など）を語幹の一致で選ばない（#5044）。"""
+    return PurePosixPath(path).name.endswith(tuple(e for r in facts.rows("languages", code=True) for e in r["extensions"]))
+
+
 def _stem(path: str) -> str:
     return PurePosixPath(path).name.split(".", 1)[0]
 
@@ -105,12 +110,13 @@ def _stem(path: str) -> str:
 def names_match(source: str, test: str) -> bool:
     """テストのファイルの名前が、ソースの語幹の名前の形（`test_<語幹>`・`<語幹>.test.ts` など）に当たるか。
 
-    語幹が同じだけの一致は、テストの置く場所の中のテストのファイルに限り、準備ファイル（`conftest.py`・`__init__.py`）は選ばない（#5044）。
+    語幹が同じだけの一致は、テストの置く場所の中のコードのテストのファイルに限り、準備ファイル（`conftest.py`・`__init__.py`）と
+    文書・データ（`README.md` など）は選ばない（#5044）。
     """
     s, t = _stem(source), _stem(test)
     if t in {form.format(s=s) for form in NAME_FORMS}:
         return True
-    return t == s and test != source and is_test_file(test) and not is_support_file(test)
+    return t == s and test != source and is_test_file(test) and not is_support_file(test) and _is_code(test)
 
 
 @dataclass(frozen=True)

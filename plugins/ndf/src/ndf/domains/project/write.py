@@ -296,13 +296,10 @@ class Inputs(NamedTuple):
 
 
 def _record_files(inp: Inputs, record: dict[str, Any], project: Optional[File]) -> list[File]:
-    """解析の記録の側のファイルを書く順に並べる: `.gitignore`（無いときだけ）→ 途中のマーカーを付けた前の記録 → 設定 → マーカーの無い記録。
+    """解析の記録の側のファイルを書く順に並べる: 途中のマーカーを付けた前の記録 → 設定 → マーカーの無い記録。
     記録は、設定を書くとき・中身が前と違うとき・前の記録に途中のマーカーが残るとき（後の 2 つは `inp.record != record`）だけ書く。
     途中のマーカーは前の記録があり記録を書くときだけ入れ、入れた計画には必ずマーカーの無い記録が続く。"""
     out: list[File] = []
-    ignore = files.path(inp.main, "project-analysis-ignore")
-    if not ignore.exists():
-        out.append(File(ignore, files.relpath("project-analysis-ignore"), None, analysis_record.IGNORE_TEXT, "git から外す設定"))
     path, name = files.path(inp.main, "project-analysis"), files.relpath("project-analysis")
     old = dumps(inp.record) if inp.record is not None else None
     changed = project is not None or inp.record != record

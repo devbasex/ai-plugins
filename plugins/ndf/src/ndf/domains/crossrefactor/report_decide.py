@@ -66,7 +66,7 @@ def plan_comment(pr: int, state: Mapping[str, Any], outcome: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def digest(body: str) -> str:
+def plan_comment_digest(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 

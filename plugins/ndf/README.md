@@ -72,8 +72,8 @@ agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 で�
 
 ## 更新情報
 
-バージョンごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[ndf <バージョン>]` のセクションにあります。
-10 系から 11.0.0 へ上げるときは、11.0.0 のセクションの手順（動いている計画とラッパーを止めてから更新する）に従ってください。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
+10 系から 11.0.0 へ上げるときは、[ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) の移行の手順（動いている計画とラッパーを止めてから更新する）に従ってください。
 
 ## Playwright テストについて
 
@@ -167,6 +167,26 @@ Codex の hook は Codex 側で明示的に有効化するまで実行されま�
 `guard.allow_paths` は、メインディレクトリで編集しても案内を出さないパスです。書き込み先の判断は `ndf worktree guard`、
 メインディレクトリに残った未コミットの変更の案内は `ndf worktree session` が出します。手順は `/ndf:worktree` にあります。
 
+### NDF が作る記録の保存先
+
+NDF の記録のうち機械だけが読むものは、メインディレクトリの `.ndf/var/` に置きます。ステートマシンの DB と耐久の記録・
+ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross-review と cross-refactoring の作業場所です。
+どの linked worktree から打っても同じ位置になり、`.git/` の下には何も作りません（前のバージョンから移した後に残る
+目印を除きます）。
+
+- 追跡しないフォルダは、NDF が用意するときに `*` だけの `.gitignore` を中に置いて無視させます。根の `.gitignore` と
+  `info/exclude` への登録は要りません
+- **`.ndf/` の下の追跡しないディレクトリ（`.ndf/var/`・`.ndf/notes/` など）は、`git clean -fdx` で消えます。**
+  消えるのは NDF の進行中のスプリントの記録だけではありません。`.ndf/var/worktree-trash/` に退避した利用者のファイル
+  （`.env` や未追跡のメモ。Git に無いので戻せません）と、`.ndf/var/testenv-env/` に置いた資格情報も消えます。
+  打つ前に、必要なものを別の場所へ写してください
+- `.gitignore` の `*` は git にしか効きません。リポジトリのディレクトリを丸ごと読むツール（`docker build .`・
+  デプロイのアーカイブ）を使うプロジェクトは、`.ndf/` をそのツールの除外（`.dockerignore` など）に入れてください。
+  `.ndf/var/worktree-trash/` には、外した worktree の追跡していないファイル（`.env` など）が入ります
+- 手順書を読んで動く AI は、保存先のパスを自分で組まずに `ndf places path <名前> [--prepare]` で受け取ります
+- 前のバージョンが `.git/ndf/` に書いた記録は、初めて開くときに `.ndf/var/` へ移します。手順は、この変更を出したバージョンの
+  GitHub Release の移行の手順にあります（「更新情報」）
+
 ### 学習の設定を確かめる
 
 `ndf training check` は、アカウントの「入力を学習に使う」設定を確かめます。学習に使う設定（On）なら、その設定を Off へ書き換え、
@@ -245,14 +265,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/11.1.1/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/11.2.0/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  11.1.1  <path>
+# => ndf@ai-plugins  installed, enabled  11.2.0  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

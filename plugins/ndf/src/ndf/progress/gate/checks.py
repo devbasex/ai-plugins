@@ -18,6 +18,7 @@ import pathspec
 
 from ndf import contracts
 from ndf.contracts import facts
+from ndf.core import places
 from ndf.progress import model
 from ndf.progress.gate.asking import bullets
 
@@ -94,7 +95,7 @@ def _matches(c: Changed, patterns: Sequence[str]) -> bool:
 def mvv_decls() -> tuple[str, ...]:
     """利用者の MVV の設定のパス（根からの相対。表 ndf-files と locations から引く）。"""
     decls = [r for r in facts.rows("ndf-files", kind="ndf_settings") if Path(r["path"]).stem == MVV_STEM]
-    return tuple(f"{facts.value('locations', r['location'], 'path')}/{r['path']}" for r in decls)
+    return tuple(places.file_relpath(r["id"]) for r in decls)
 
 
 def _hits(changed: Iterable[Changed], patterns: Sequence[str]) -> list[str]:

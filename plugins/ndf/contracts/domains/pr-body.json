@@ -8,8 +8,9 @@
     "reader": {"type": "string", "summary": "部品を読む工程"}
   },
   "rows": [
-    {"id": "changes", "kind": "section", "text": "## 利用者向けの変化", "order": 10, "reader": "デプロイの説明文と CHANGELOG のバージョンのセクション（M2）"},
-    {"id": "migration", "kind": "section", "text": "## 移行の手順", "order": 20, "reader": "CHANGELOG のバージョンのセクションの「移行の手順」と承認資料（M2）"},
+    {"id": "changes", "kind": "section", "text": "## 利用者向けの変化", "order": 10, "reader": "版上げの PR の変更点と GitHub Release（M2）"},
+    {"id": "migration", "kind": "section", "text": "## 移行の手順", "order": 20, "reader": "版上げの PR の変更点と GitHub Release（M2）"},
+    {"id": "replaces", "kind": "section", "text": "## 置き換える箇条", "order": 25, "reader": "版上げの PR の変更点（M2）。同じバージョンの前の PR の「利用者向けの変化」の項目を取り下げる"},
     {"id": "consent", "kind": "section", "text": "## 同意を求めること", "order": 30, "reader": "リリースの承認資料（M2）"},
     {"id": "others", "kind": "section", "text": "## バージョンを上げる他のプラグイン", "order": 40, "reader": "リリースのバージョンの上げ（M2）"},
     {"id": "mode", "kind": "line", "text": "モード: ", "order": 50, "reader": "工程の記録（P1）"},

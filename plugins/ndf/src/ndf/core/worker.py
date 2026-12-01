@@ -111,7 +111,7 @@ TMP_SUFFIX = ".tmp"
 # 進捗ログで、conductor の注意が要る state
 ATTENTION_STATES = ("failing", "stopped", "gate")
 
-# GitHub の closing keywords（SSOT は `github_pulls.CLOSING`。リリース記録の読み取りも同じ形で課題を集める）
+# GitHub の closing keywords（SSOT は `ndf.contracts.closing.CLOSING`。リリース記録の読み取りも同じ形で課題を集める）
 CLOSING = github_pulls.CLOSING
 # `git log` の 1 件の区切り（件名と本文に出ない文字）
 _RECORD_SEP, _FIELD_SEP = "\x1e", "\x1f"

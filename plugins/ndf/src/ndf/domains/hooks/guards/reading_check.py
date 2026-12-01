@@ -5,9 +5,10 @@
 
 1. 区分が無い質問は通す
 2. 人のいない実行（`NDF_FACTORY_RUN`）は通す
-3. 記録を開けない・新しいバージョンの行がある・リポジトリの名前が決まらないときは通し、計測に `reading: unreadable` を残す
-4. 同じ質問の記録が無い、または承認する PR の head が記録と違えば止める
-5. ほかは通す。head を読めない PR があれば計測に `reading: no_head` を残す
+3. リポジトリの中でメインディレクトリを求められなければ止める（リモート名が分からず、記録と head を調べられない）
+4. 記録を開けない・新しいバージョンの行がある・リポジトリの名前が決まらないときは通し、計測に `reading: unreadable` を残す
+5. 同じ質問の記録が無い、または承認する PR の head が記録と違えば止める
+6. ほかは通す。head を読めない PR があれば計測に `reading: no_head` を残す
 
 PR の head は、手元のリモート追跡ブランチから git を 1 回だけ起動して読む。後の guard が質問を転送する時間を残すため、git に使うのは
 hook の締め切りから余白を引いた残りまでとし、残りが無ければ起動しない（head を読めない PR として扱う）。
@@ -22,9 +23,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import place_paths
 from ndf.adapters import git as git_mod
 from ndf.domains.hooks import budget, tables
-from ndf.domains.hooks.strict import _git_dir, _remote_slug, _repo_root
+from ndf.domains.hooks.strict import _remote_slug, _repo_root, main_dir_of
 from ndf.domains.hooks.verdict import Verdict, deny, passing
 from ndf.domains.records import reading_decide as rd
 from ndf.domains.relay.signals import question_source
@@ -52,6 +54,11 @@ GATE_REASON = (
     "--questions-out <ファイル>` で確かめ、合わなければ、工程の承認ゲートでは `ndf progress reread <ステートマシンの ID>`、"
     "会話のセッションのリリースでは `ndf document-rebuild gate --gate release --pr <番号> --material <ファイル>` を打ち直してから、"
     "記録した質問を 1 字も変えずに出す。手順は Skill development-workflow の references/approval-request.md にある。"
+)
+NO_MAIN_REASON = (
+    "{kind}を止めた。メインディレクトリを求められず、読み手役の確認の記録と Pull Request の head を調べられない。"
+    "bare でないリポジトリなら `git config core.worktree <メインディレクトリ>` を設定してから、同じ質問を出し直す。"
+    "bare のリポジトリの worktree からは出せないので、通常の clone の会話で出す。"
 )
 
 
@@ -81,6 +88,9 @@ def outcome_of(payload: Mapping[str, Any]) -> Optional[str]:
 
 def _outcome_and_verdict(ctx, svc, kind: str) -> tuple[str, Verdict]:
     root = _repo_root(Path(ctx.cwd))
+    if root is not None and main_dir_of(root) is None:
+        # 記録と head を調べられないので、結果の語は読めないとき（`unreadable`）と同じにして止める
+        return "unreadable", deny(NO_MAIN_REASON.format(kind=dict(_KINDS)[kind]))
     repo = _remote_slug(root) if root is not None else None
     rows = _recorded(_checks_path(ctx.env, svc.state_dir)) if repo is not None else None
     if root is None or repo is None or rows is None:
@@ -111,7 +121,7 @@ def kind_of(source: Optional[str]) -> Optional[str]:
 def _checks_path(env: Mapping[str, str], state_dir: Path) -> Path:
     """記録のファイル（`ndf.domains.records.reading.checks_path` と同じ保存先）。"""
     where = _fact("locations", "mvv-state")
-    base = Path(env[where["env"]]) if env.get(where["env"]) else state_dir / where["path"]
+    base = Path(env[where["env"]]) if env.get(where["env"]) else state_dir / place_paths.rel("mvv-state")
     return base / _fact("ndf-files", "reading-checks")["path"]
 
 
@@ -145,11 +155,11 @@ def _git_seconds(ctx, svc) -> float:
 
 def _tracked(root: Path, prs: Sequence[Mapping[str, Any]], seconds: float) -> dict[int, str]:
     """PR の番号から、手元のリモート追跡ブランチの head。読めなかった PR は持たない（使える秒が無ければ空）。"""
-    if seconds <= 0:
+    main = main_dir_of(root) if seconds > 0 else None
+    if main is None:
         return {}
-    git_dir = _git_dir(root)
     try:
-        remote = git_mod.remote_of(git_dir.parent if git_dir is not None else root)
+        remote = git_mod.remote_of(main)
         refs = {pr["number"]: f"refs/remotes/{remote}/{pr['branch']}" for pr in prs}
         found = _refs(root, sorted(set(refs.values())), seconds)
     except (OSError, subprocess.SubprocessError, git_mod.RemoteError):  # git の失敗では質問を止めない（決定 11）

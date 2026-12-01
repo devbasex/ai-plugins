@@ -3,7 +3,7 @@
 担当は自分の作業ディレクトリの外を書かない。読み取りの担当（提案・リファクタリング計画・判定）は読み取り用ディレクトリで動くため、
 結果ファイルの提出先を書き込み用の作業ディレクトリに置くと、担当が書けずに結果が無いまま終わる。
 提出先はどの工程でも担当が動くディレクトリの `.cross_refactoring/` に置き、起動の側が終わった後に一時ディレクトリへ回収する。
-`.cross_refactoring/` は差分から外す（`IGNORE_ENTRY`）。
+`.cross_refactoring/` は差分から外す（`IGNORE_ENTRY`）。担当の起動の前に作り直し、追跡されていれば外す（`workspace.reset_results`）。
 """
 
 from __future__ import annotations
@@ -12,13 +12,15 @@ from dataclasses import dataclass
 from pathlib import PurePath
 
 from ndf.contracts import facts
-from ndf.core import route
+from ndf.core import places, route
 
 PHASES = "loop-phases"
 # Skill の名前（工程のプランのテンプレートの名前と同じ）
 SKILL = route.REFACTOR_TEMPLATE
-RESULT_DIR = ".cross_refactoring"
+RESULT_DIR = places.relpath("cross-refactoring")
 IGNORE_ENTRY = f"{RESULT_DIR}/"
+# 追跡された作業ファイルを外すコミットの件名（`workspace.reset_results`）
+RESET_SUBJECT = f"Refactor: 作業ファイル（{IGNORE_ENTRY}）を追跡から外す"
 
 
 def read_only_phases() -> frozenset[str]:

@@ -4,7 +4,8 @@
 
 1. PR のブランチのリモートの先頭を取得する。先頭が `HEAD` の祖先なら載せ直さない。そうでなければ `sync_fetched` で載せ直す
 2. 取得した先頭の設定（`.ndf/project.json`。コミットに無ければ `--work` の設定）の手段が手元のテストでなければ `precondition`
-3. 送るコミットが無ければ、取得した先頭がこの実行が送った SHA のときだけ確かめ直す。ほかはテストを打たずに完了（`skipped`）
+3. 送るコミットが無ければ、取得した先頭がこの実行が送った SHA のときだけ確かめ直す。ほかはテストを打たずに完了（`skipped`）。
+   送るコミットがあれば、追跡された `.cross_refactoring/` を外すコミットを足す（`workspace.reset_results`）
 4. この実行のコミットがテストの定義のファイルを変えていれば `refused`
 5. 検証用の作業場所でテスト全体を打つ（合格の記録にある組は打たない）
 6. 合格なら、送る SHA を記録してから `<SHA>:refs/heads/<ブランチ>` を push する。拒まれたら、ブランチが進んでいれば次の周
@@ -487,6 +488,7 @@ def _take_in(gate: _Gate, tip: str) -> str:
         return head
     state["rebasing"] = {"head": head, "tip": tip}
     gate.save()
+    workspace.drop_untracked_results(g)
     synced = worktree.sync_fetched(g, tip)
     state.pop("rebasing", None)
     if synced.conflicts:
@@ -577,6 +579,9 @@ def run_local_gate(
         found, protected = _means_at(gate, tip)
         if head == tip:
             return _resend_sent(gate, tip, found, round_no)
+        # 直しの起点（`fixing` の `before`）を、削除のコミットより後にする
+        if workspace.reset_results(g, coding=True):
+            head = g.rev_parse("HEAD")
         _refuse_protected_change(gate, tip, head, protected, round_no)
         known = gate.passed(head, found.digest)
         failed = () if known else gate.test(head, found, f"{round_no}-head")

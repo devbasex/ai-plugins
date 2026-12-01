@@ -12,13 +12,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import ci, git, github
 from ndf.contracts import limits
 from ndf.core.converge import worktree
-from ndf.domains.crossrefactor import final_gate_decide
+from ndf.domains.crossrefactor import final_gate_decide, workspace
 from ndf.testing import means
 
 CI_WAIT_POLICY = "test-run.ci-wait"
@@ -54,6 +53,7 @@ FixLauncher = Callable[[Sequence[str], int], bool]
 def send(g: git.Git, branch: str) -> str:
     """リモート名のリモートの先頭へ合わせて送り、送った head を返す。"""
     remote = g.remote()  # 同期と送信で 1 回だけ求める
+    workspace.drop_untracked_results(g)
     synced = worktree.sync_worktree(g, branch, remote)
     if synced.conflicts:
         raise GateStopped("base_conflict", worktree.conflict_detail(synced))
@@ -178,9 +178,10 @@ def run_gate(
             return {**_record("passed", round_no, sha), "means": MEANS, "checks": list(cfg.required)}
         if kind != "test_failed" or round_no == cfg.max_fix:
             raise GateStopped(kind, f"最終ゲートの CI が通らない（{watched.reading.verdict}）", _record(kind, round_no, sha))
-        source = ci.FailedTestSource.from_work(g.cwd if g.cwd is not None else Path.cwd())
+        source = ci.FailedTestSource.from_work(g.workdir())
         nodes = port.failed_tests(hub, watched, source)
         failed = nodes if nodes else _names(watched.reading.failed_tests)
+        workspace.reset_results(g, coding=True)
         before = g.rev_parse("HEAD")
         fix_or_undo(g, before, lambda: fix(failed, round_no + 1), _record("work_stopped", round_no, sha))
         check_fix(g, before, failed, cfg.target_scope)

@@ -2,6 +2,6 @@
   "path": "plugins/ndf/contracts/domains/locations.json",
   "name": "quoted-main",
   "kind": "not-a-violation",
-  "reason": "置き場の根の種類の名前（main はメインディレクトリ。ndf-loop・ndf-closing・backlog-state・cross-review-state の 4 行）。ブランチ名でない",
-  "count": 4
+  "reason": "置き場の根の種類の名前（main はメインディレクトリ）。ブランチ名でない",
+  "count": 14
 }

@@ -129,7 +129,7 @@ ai-plugins がテストの量を見る仕組み（テスト 1 件ごとの秒を
 
 実験版は `experimental/ndf/`（リポジトリの根。`contracts/domains/locations.json` の項目 `experimental`）に置き、
 `python3 experimental/ndf/<名前>.py` で呼ぶ。Claude Code も Codex も `plugins/ndf/` を丸ごと配るため、その外に置けば配る仕組みに除外を足さずに済む。
-プラグインの根の下で検査が集めたファイルの本文に保存先のパスが現れれば違反にする。`README.md`・`CHANGELOG.md`・`docs/` と、
+プラグインの根の下で検査が集めたファイルの本文に保存先のパスが現れれば違反にする。`README.md`・`docs/` と、
 保存先の表の該当の値、規則の実装とそのテストは数えない。
 
 ### 規則の当て方

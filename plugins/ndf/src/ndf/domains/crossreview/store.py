@@ -26,7 +26,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -34,8 +33,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import identity
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.crossreview import repo
 
 STATE_NAME = "cross-review-pr{pr}-state.json"
@@ -204,7 +203,7 @@ def layout_for(state_dir: Optional[Path], repo_slug: str, main: Path) -> Layout:
         return Layout(state_dir, True)
     slug = repo.require_valid(repo_slug, "対象").lower()
     owner, _, name = slug.partition("/")
-    return Layout(main / facts.value("locations", "cross-review-state", "path") / owner / name, False, main, slug)
+    return Layout(main / places.relpath("cross-review-state") / owner / name, False, main, slug)
 
 
 def _contents(path: Path, what: str) -> Optional[bytes]:
@@ -256,12 +255,11 @@ def plan_work_dirs(layout: Layout) -> Optional[Path]:
     if layout.explicit or layout.main is None:
         return None
     # 進行の読み込みは重いので、移す元を探すときだけ読む
-    from ndf.core import durable
     from ndf.progress import run_view
 
     try:
-        root = durable.store_root(identity.load().name, layout.main)
-    except (OSError, subprocess.CalledProcessError):  # noqa: NDF401 外部コマンド: git の外には移す元が無い
+        root = places.resolve(places.STATE, layout.main)
+    except (OSError, places.PlaceError):  # noqa: NDF401 外部コマンド: git の外には移す元が無い
         return None
     found = run_view.work_root(root, "").parent
     return found if found.is_dir() else None

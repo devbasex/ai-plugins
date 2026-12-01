@@ -30,8 +30,8 @@ from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github
 from ndf.adapters.github_pulls import head_in_repo
-from ndf.contracts import causes, facts, limits, result, worker_kinds
-from ndf.core import branch_strategy, durable, route
+from ndf.contracts import causes, limits, result, worker_kinds
+from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
 from ndf.progress import command
@@ -75,8 +75,10 @@ def guides_of(root: Path) -> list[str]:
 
     設定が無ければ空。読めなければ `PortError`（手引きを読まないまま組み立てない）。
     """
-    location = facts.value("ndf-files", "release", "location")
-    path = root / facts.value("locations", location, "path") / facts.value("ndf-files", "release", "path")
+    try:
+        path = places.file_path("release", root)
+    except places.PlaceError as exc:
+        raise ra.PortError(f"リリースの手順の設定の位置を求められない: {exc}") from None
     if not path.is_file():
         return []
     try:

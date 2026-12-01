@@ -337,7 +337,7 @@ def test_the_dedicated_mvv_verdict_that_keeps_the_gate_wins_over_an_earlier_skip
 
 
 def test_new_writes_the_approved_mvv_reference_into_the_context(repo, st, capsys):
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     sha = "a" * 64
     (repo / ".ndf" / "mvv.json").write_text(json.dumps({"versions": [{"version": 1, "sha256": "b" * 64}, {"version": 2, "sha256": sha}]}))
     tid = _new(capsys)
@@ -509,7 +509,7 @@ def test_false_condition_disables_the_row_with_the_word(repo, st, env, capsys):
 
 def test_stage_enabled_by_the_project_runs_even_when_the_condition_is_false(repo, st, env, capsys):
     # 設定 > 定義の条件: workflow.stages の enabled=true は code_in_diff が偽でも行を飛ばさない
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text(json.dumps({"workflow": {"stages": {"リファクタリング": {"enabled": True}}}}))
     tid = _new(capsys, "standard")
     env.env = run.Env(**{**vars(env.env), "facts": lambda words, ctx, cwd: {w: w != "code_in_diff" for w in words}})
@@ -558,7 +558,7 @@ def test_prod_branch_cannot_be_decided_without_the_strategy(repo):
 
 def test_facts_of_reads_a_ndf_settings_that_is_not_an_object_as_empty_and_refuses_broken_json(repo):
     # 現状固定（I-018）: 設定の読み方は command._declared と同じ（オブジェクトでなければ空、読めなければ ContractError）
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text("[1]")
     assert command.facts_of(("ci_declared",), {}, repo) == {"ci_declared": False}
     (repo / ".ndf" / "project.json").write_text("{")

@@ -400,3 +400,54 @@ def test_issue_4543_unpaired_markers_stop_the_prompt(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(writing, "criteria", lambda: broken)
     with pytest.raises(writing.CriteriaBroken):
         reading.prompt({**_PROMPT, "distinction": False})
+
+
+# --- 承認資料の変更点のブロック（#4882 の受け入れ条件 2。読み手役に読ませず、戻すと 1 字も変わらない） -----------------
+
+_BLOCK_A = (
+    "<!-- ndf:release-notes ndf 11.0.60 #12 #13 -->\n### ndf 11.0.60\n\n#### 利用者向けの変化\n\n- 速くなった（#12）\n"
+    "<!-- ndf:release-notes-end -->"
+)
+_BLOCK_B = "<!-- ndf:release-notes kit 2.1.0 none -->\n### kit 2.1.0\n\n#### 利用者向けの変化\n\n- 無し\n<!-- ndf:release-notes-end -->"
+_NOTES = f"# リリース\n\n前の文。\n\n{_BLOCK_A}\n\n間の文。\n\n{_BLOCK_B}\n\n後の文。\n"
+
+
+def test_issue_4882_masked_notes_hide_the_blocks_and_restore_to_the_same_text() -> None:
+    masked, kept = reading.mask_notes(_NOTES)
+    assert kept == (_BLOCK_A, _BLOCK_B)
+    assert "速くなった" not in masked and "release-notes" not in masked
+    assert reading.notes_mark("ndf", "11.0.60") in masked.splitlines() and reading.notes_mark("kit", "2.1.0") in masked.splitlines()
+    assert reading.restore_notes(masked, kept) == _NOTES
+    # 目印の外を直しても戻せる
+    assert reading.restore_notes(masked.replace("間の文。", "直した文。"), kept) == _NOTES.replace("間の文。", "直した文。")
+
+
+def test_issue_4882_text_without_blocks_is_kept_as_is() -> None:
+    assert reading.mask_notes("# 本文\n\n- 中身\n") == ("# 本文\n\n- 中身\n", ())
+    assert reading.restore_notes("# 本文\n\n- 中身\n", ()) == "# 本文\n\n- 中身\n"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda m: m.replace(reading.notes_mark("kit", "2.1.0") + "\n", ""),
+        lambda m: m.replace(reading.notes_mark("kit", "2.1.0"), reading.notes_mark("kit", "2.2.0")),
+        lambda m: m.replace("読む対象外）", "読む対象外。）", 1),
+        lambda m: m + reading.notes_mark("kit", "2.1.0") + "\n",
+    ],
+    ids=["removed", "changed-version", "changed-words", "added"],
+)
+def test_issue_4882_a_changed_mark_is_not_restored(edit: Any) -> None:
+    masked, kept = reading.mask_notes(_NOTES)
+    assert reading.restore_notes(edit(masked), kept) is None
+
+
+def test_issue_4882_the_read_hash_is_taken_from_the_masked_text() -> None:
+    section = f"\n\n{reading.BEGIN}\n- 残った\n{reading.END}\n"
+    text = _NOTES + section
+    read, whole = reading.material_hashes(text, section, masked=True)
+    assert read == reading.sha256(reading.mask_notes(_NOTES)[0]) and whole == reading.sha256(text)
+    assert reading.material_hashes(text, section) == (reading.sha256(_NOTES), reading.sha256(text))
+    done = {reading.MATERIAL_SHA: read, reading.MATERIAL_FILE_SHA: whole}
+    assert reading.material_matches(text, section, done, masked=True)
+    assert not reading.material_matches(text.replace("速くなった", "速くなった。"), section, done, masked=True)

@@ -36,7 +36,7 @@ def outdated(v: run.View, q: Question, now: Target) -> Optional[str]:
         return exc.reason
     if now.binding() is None:
         raise model.Refused("PR の head とマージ先を読めないので、承認の記録と照らせない")
-    return design_record.moved(record, now.repo, now.pr, now.head, now.base)
+    return design_record.moved_reason(record, now.repo, now.pr, now.head, now.base)
 
 
 def reset(v: run.View, q: Question, why: str) -> list[model.EventDraft]:
@@ -58,7 +58,7 @@ def moved_after_answer(v: run.View, q: Question, payload: Mapping[str, Any], now
     record = payload.get(design_record.TARGET_KEY)
     if _stage_of(v, q) is None or not isinstance(record, Mapping) or now.pr is None or now.head is None:
         return None
-    return design_record.moved(record, now.repo, now.pr, now.head, now.base)
+    return design_record.moved_reason(record, now.repo, now.pr, now.head, now.base)
 
 
 def answer_extra(v: run.View, q: Question, value: str, drop: Sequence[int]) -> dict[str, Any]:

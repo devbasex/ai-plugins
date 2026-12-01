@@ -10,7 +10,6 @@ from typing import Callable, Mapping, Optional
 
 import pytest
 
-from ndf import identity
 from ndf.adapters.git import Completed, Git
 from ndf.domains.worktree import (
     cli_env,
@@ -20,6 +19,8 @@ from ndf.domains.worktree import (
     allocations,
     localenv,
     localenv_decide,
+    ndf_settings,
+    repo,
     testenv,
     testenv_decide,
     testenv_sweep,
@@ -68,6 +69,73 @@ def test_deps_prepares_copies_and_runs_then_marks(main_repo: Path, run_git: Call
     assert (wt / "cfg.local").stat().st_ino != (main_repo / "cfg.local").stat().st_ino  # 実体
     assert (wt / "built").read_text(encoding="utf-8") == "ok\n"
     assert deps.prepare(wt, if_unprepared=True).skipped
+
+
+# 前の位置のマーカーだけがある worktree は、書き換えた複製先を残して用意をやり直せる。
+def test_deps_redoes_over_a_worktree_marked_at_the_old_place(main_repo: Path, run_git: Callable) -> None:
+    (main_repo / ".gitignore").write_text(".worktrees/\ncfg.local\n", encoding="utf-8")
+    _declare(main_repo, run_git, {"deps": {"copy_as_real": ["cfg.local"]}})
+    (main_repo / "cfg.local").write_text("c", encoding="utf-8")
+    wt = create.create(main_repo, "feat/old").path
+    assert not deps.prepare(wt).failed
+    deps.mark_file(Git(wt)).unlink()
+    old = Path(Git(wt).run("rev-parse", "--absolute-git-dir").strip()) / deps.MARK
+    old.write_text("head=x decl=y\n", encoding="utf-8")
+    (wt / "cfg.local").write_text("edited", encoding="utf-8")
+
+    got = deps.prepare(wt, if_unprepared=True)
+    assert (got.failed, got.skipped) == ("", False)
+    assert (wt / "cfg.local").read_text(encoding="utf-8") == "edited"
+    assert old.read_text(encoding="utf-8") == "head=x decl=y\n"
+    assert deps.prepare(wt, if_unprepared=True).skipped
+
+
+def test_linked_worktree_settings_values_are_ignored(main_repo: Path, run_git: Callable) -> None:
+    """linked worktree で `.ndf/worktree.json` のどのキーを変えても、そこで打つコマンドはメインディレクトリの値を使う。"""
+    shared = {
+        "remote": "origin",
+        "guard": {"allow_paths": ["main/"]},
+        "follow_branch": False,
+        "deps": {"run": ["echo main"]},
+        "localenv": {"compose_project": "main"},
+        "testenv": {"slots": 1},
+    }
+    _declare(main_repo, run_git, shared)
+    wt = create.create(main_repo, "feat/s").path
+    changed = {
+        "version": 1,
+        "remote": "other",
+        "guard": {"allow_paths": ["wt/"]},
+        "follow_branch": True,
+        "deps": {"run": ["echo worktree"]},
+        "localenv": {"compose_project": "wt"},
+        "testenv": {"slots": 9},
+    }
+    (wt / ".ndf" / "worktree.json").write_text(json.dumps(changed), encoding="utf-8")
+    (wt / ".ndf" / "worktree.local.json").write_text(json.dumps({"follow_branch": True}), encoding="utf-8")
+
+    loaded = ndf_settings.load(repo.locate(Git(wt)).main_dir)
+    assert {key: loaded.raw[key] for key in shared} == shared
+    assert Git(wt).remote() == "origin"
+    fake = FakeShell()
+    deps.prepare(wt, shell=fake.shell())
+    ran = [" ".join(argv) for argv, _, _ in fake.calls]
+    assert any("echo main" in line for line in ran) and not any("echo worktree" in line for line in ran)
+
+
+def test_settings_are_loaded_from_the_main_directory_even_when_asked_from_a_linked_worktree(
+    main_repo: Path, run_git: Callable, tmp_path: Path
+) -> None:
+    _declare(main_repo, run_git, {"deps": {"run": ["echo main"]}})
+    wt = create.create(main_repo, "feat/l").path
+    (wt / ".ndf" / "worktree.json").write_text(json.dumps({"version": 99}), encoding="utf-8")
+    assert ndf_settings.load(wt).raw["deps"] == {"run": ["echo main"]}
+    (main_repo / ".ndf" / "worktree.json").unlink()
+    assert ndf_settings.load(wt) is None  # linked worktree にだけあるファイルは読まない
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ndf_settings.NdfSettingsError):
+        ndf_settings.load(outside)
 
 
 def test_deps_fails_when_git_state_changes_or_path_escapes(main_repo: Path, run_git: Callable) -> None:
@@ -295,16 +363,29 @@ def test_test_values_without_evidence(main_repo: Path, kinds: dict, want: dict) 
     assert not (t.path / testenv.EVIDENCE).exists()
 
 
-def test_test_values_evidence_default_location_and_exclude(main_repo: Path) -> None:
+def test_test_values_evidence_default_location_is_ignored_by_its_own_gitignore(main_repo: Path, run_git: Callable) -> None:
+    """証跡の保存先は中の `.gitignore` で無視させ、`info/exclude` には書かない（#4243 の 8）。"""
     t = _values_target(main_repo, {"e2e": {"out_env": "OUT", "skip_reset": {"S": "1"}}})
+    exclude = t.path / ".git" / "info" / "exclude"
+    before = exclude.read_bytes() if exclude.is_file() else None
     got = testenv.test_values(t, "e2e", ROW, None)
     out = Path(got.pop("OUT"))
     assert got == {"S": "1"}
     assert out.parent == t.path / testenv.EVIDENCE and out.name.startswith("env-a-") and out.is_dir()
-    exclude = t.path / ".git" / "info" / "exclude"
-    assert exclude.read_text(encoding="utf-8").splitlines().count(f"{testenv.EVIDENCE}/") == 1
-    testenv.test_values(t, "e2e", ROW, None)
-    assert exclude.read_text(encoding="utf-8").splitlines().count(f"{testenv.EVIDENCE}/") == 1  # 2 度目は足さない
+    (out / "shot.txt").write_text("x", encoding="utf-8")
+    assert testenv.EVIDENCE not in run_git(t.path, "status", "--porcelain", "--untracked-files=all")
+    assert (exclude.read_bytes() if exclude.is_file() else None) == before
+
+
+def test_test_values_refuses_an_evidence_folder_linked_outside_the_worktree(main_repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside-evidence"
+    outside.mkdir()
+    t = _values_target(main_repo, {"e2e": {"out_env": "OUT"}})
+    (t.path / testenv.EVIDENCE).symlink_to(outside)
+    for out in (None, t.path / "ev"):
+        with pytest.raises(testenv.TestenvError):
+            testenv.test_values(t, "e2e", ROW, out)
+    assert list(outside.iterdir()) == []
 
 
 def test_test_values_evidence_given_relative_and_absolute(main_repo: Path) -> None:
@@ -466,7 +547,7 @@ def test_allocations_latest_and_path_of_git(main_repo: Path) -> None:
     assert allocations.latest(rows, "/w", lambda r: True) == {"worktree": "/w", "n": 3}
     assert allocations.latest(rows, "/w", lambda r: r["n"] == 1) == {"worktree": "/w", "n": 1}
     assert allocations.latest(rows, "/z", lambda r: True) is None
-    want = Path(os.path.realpath(main_repo)) / ".git" / identity.load().name / "worktree-registry.json"
+    want = Path(os.path.realpath(main_repo)) / ".ndf" / "var" / "worktree-registry.json"
     assert allocations.allocations_path(Git(main_repo)) == want and allocations.Allocations.of(Git(main_repo)).path == want
 
 

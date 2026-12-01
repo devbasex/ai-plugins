@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "places.result.schema.json",
+  "title": "ndf places の結果 JSON",
+  "description": "ndf places が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics・items・outputs の形だけを足す",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "places"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf places は計測値を持たない",
+      "additionalProperties": false
+    },
+    "items": {
+      "type": "array",
+      "description": "ndf places は項目を持たない",
+      "maxItems": 0
+    },
+    "outputs": {
+      "type": "object",
+      "description": "返した保存先（ok のときだけ）",
+      "additionalProperties": false,
+      "required": ["id", "path"],
+      "properties": {
+        "id": {"type": "string", "description": "保存先の名前（保存先の表 locations の id）"},
+        "path": {"type": "string", "description": "保存先の絶対パス"}
+      }
+    }
+  }
+}

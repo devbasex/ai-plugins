@@ -16,10 +16,9 @@ from typing import NamedTuple, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
-from ndf import identity
-from ndf.adapters.git import Git
 from ndf.adapters.github import BODY_FIELDS, GitHub
 from ndf.contracts import limits
+from ndf.core import places
 
 
 class BodyStore(Protocol):
@@ -72,16 +71,20 @@ class LockError(OSError):
 
 @dataclass
 class BodyLocks:
-    """番号ごとの本文のロックの保存先。Git の共通ディレクトリの下に置き、同じリポジトリの worktree のすべてが共有する。
+    """番号ごとの本文のロックの保存先。保存先の表の行 `ndf-locks` に置き、同じリポジトリの worktree のすべてが共有する。
 
-    まとめて書く側は 1 つを作って全部の番号に使い回す。共通ディレクトリを求める git の起動は、最初に使うときの 1 回で済む。
+    まとめて書く側は 1 つを作って全部の番号に使い回す。保存先を求めて用意するのは、最初に使うときの 1 回で済む。
+    保存先を求められない・用意できなければ `LockError`。
     """
 
     cwd: Path
 
     @cached_property
     def directory(self) -> Path:
-        return Git(self.cwd).common_dir() / identity.load().name
+        try:
+            return places.prepare_locks(self.cwd)
+        except (places.PlaceError, OSError) as exc:
+            raise LockError(f"本文のロックの保存先を用意できない: {exc}") from exc
 
     def path(self, issue: int) -> Path:
         return self.directory / f"acceptance-{int(issue)}.lock"

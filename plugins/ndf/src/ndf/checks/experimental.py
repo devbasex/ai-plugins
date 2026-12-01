@@ -3,7 +3,7 @@
 実験版はプラグインの根（取得元が配るディレクトリ）の外の保存先（保存先の表 `locations` の項目 `experimental`）に置き、`ndf` のパッケージに
 入らない。そのため import の形は見ず、プラグインの根の下の見るファイル（検査が集めた文字のファイル）の本文に保存先のパスが
 現れることを参照とみなす。
-利用者向けの説明（`README.md`・`CHANGELOG.md`・`docs/`）は実験版を紹介してよく、保存先のパスを持つのが役目のもの
+利用者向けの説明（`README.md`・`docs/`）は実験版を紹介してよく、保存先のパスを持つのが役目のもの
 （`EXEMPT_FILES` と `EXEMPT_VALUES`）は数えない。
 """
 
@@ -23,7 +23,7 @@ RULE = ROW_ID = __name__.rsplit(".", 1)[-1]
 # 保存先の表の名前
 TABLE = "locations"
 # 利用者向けの説明（プラグインの根からの相対）。実験版を紹介してよい
-DOC_FILES = frozenset({"README.md", "CHANGELOG.md"})
+DOC_FILES = frozenset({"README.md"})
 DOC_DIR = "docs/"
 # 規則の実装とそのテスト（プラグインの根からの相対）。保存先のパスを持つのが役目
 EXEMPT_FILES = ("src/ndf/checks/experimental.py", "tests/checks/test_experimental.py")
