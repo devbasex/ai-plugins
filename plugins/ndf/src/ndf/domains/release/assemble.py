@@ -661,17 +661,18 @@ class _Included(NamedTuple):
 def _included(
     run: _Run, scope: gather.Scope, published: gather.RemoteTags, planned: Sequence[version_decide.Planned], used: Sequence[str]
 ) -> _Included:
-    """範囲の起点 `used` から含む PR を集め、版上げの PR を組む設定では単位の外の PR を足して単位へ振り分ける。
+    """範囲の起点 `used` から含む PR を集め、版上げの PR を組む設定では単位の PR を絞り（`own_pulls`）、単位の外の PR を足して振り分ける。
 
     `scope.repo_git` はリモートに触れられる打った作業場所である（直前の終点の取得が相対パスのリモートを解決する）。"""
     target, setting = run.target, run.setting
     commits_by_since = {s: gather.included_commits(scope.repo_git, s, scope.until, target.production, setting.formats) for s in used}
-    numbers = {n for got in commits_by_since.values() for n in got}
-    if setting.kind == SpanKind.PR and target.pr is not None:
-        numbers.add(target.pr)
     by_unit = {p.plugin: frozenset(commits_by_since[scope.since_by_unit[p.plugin]]) for p in planned}
     composing = setting.versioned and setting.kind != SpanKind.PR  # 版上げの PR を組む設定だけ変更点を組む
     representative = _select_branch_unit(planned, target.plugin).plugin if composing else ""
+    by_unit = placement_mod.own_pulls(scope, by_unit, commits_by_since, representative) if composing else by_unit
+    numbers = {n for got in (by_unit if composing else commits_by_since).values() for n in got}
+    if setting.kind == SpanKind.PR and target.pr is not None:
+        numbers.add(target.pr)
     eligible = _eligible_outside(scope, run, published, commits_by_since, representative) if composing else {}
     fetched = {f.number: f for f in gather.pull_facts(run.hub, sorted(numbers | set(eligible)))}
     placement = placement_mod.Placement({}, (), ())
