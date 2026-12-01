@@ -16,13 +16,20 @@
 | --- | --- | --- | --- | --- |
 | `fix_rules` | `s/core/worker_fix.py` | 新設 | `(kind: str, state_dir: Path) -> tuple[str, ...]` | `ci-fix`・`fix` の手順の文。`ci-fix` は今の期待値の直書きの手順に、下の「前からの落ちの手順」を続ける。`fix` は前からの落ちの手順だけ。ほかの種類は空 |
 | `state_reads` | 同上 | 新設 | `(kind: str, state_dir: Path) -> list[Path]` | `kinds.json` の `reads` が挙げる保存先のファイルのうち、在って読めるもの。`refactor.json` は、`status` が `stopped` で停止の種類（`cause.kind`）が `pr_ci_failed`・`pr_local_failed` のときだけ返す |
-| `weakened` | 同上 | 新設 | `(cwd: Path, before: str) -> Weakening` | `before..HEAD` の差分から、消したテストのファイルと、skip の印を足したテストのファイルを返す。テストのファイルの形と印は `c/worker/test-weakening.json` から読む |
+| `weakened` | 同上 | 新設 | `(cwd: Path, before: str) -> Weakening` | `before..HEAD` の差分から、消したテストのファイルと、skip の印を足したテストのファイルを返す。名前の変更と移動は消したとみなさない（下の「`weakened` の判定」）。テストのファイルの形と印は `c/worker/test-weakening.json` から読む |
 | `origin_missing` | 同上 | 新設 | `(report: Any) -> bool` | 済んだ（`status: ok`）結果に、形の合う `metrics.failure_origin` が無ければ真 |
 | `system_prompt` | `s/core/worker.py` | 変更 | シグネチャは変えない | 規則文に `fix_rules` を足し、`state_reads` が返すファイルを「## 読む結果のファイル」の見出しで絶対パスの並びにして足す。`KIND_RULES` の `ci-fix` の行は `worker_fix` へ移す |
 | `run`（`ndf worker run`） | 同上 | 変更 | 引数は変えない | `ci-fix`・`fix` では、起動の前に作業場所の HEAD を読む。済んだ結果を返す前に `weakened` を確かめ、当たれば `gate` に変える |
 | `_missing_record` | 同上 | 変更 | シグネチャは変えない | `ci-fix` は今の `expectation_search` に加えて `origin_missing`、`fix` は `origin_missing` で再起動を決める（`RECORD_KINDS` に `fix` を足す） |
 
 `Weakening` は、消したテストのファイルの並び `deleted` と、skip の印を足したファイルと印の組の並び `skipped` を持つ。どちらも空なら当たらない。
+
+#### `weakened` の判定
+
+`weakened` は、テストの名前の変更や、`exit(` を含む行の追加のような普通の直しを、弱めた直しと取り違えないように判定する。
+
+- 消したファイル: `git diff -M --name-status --diff-filter=D <before>..HEAD` が返すファイルのうち、`test_paths` の形に合うものだけを数える。`-M` で名前の変更と移動を検出するので、それらは `R` になり、消したファイルに数えない
+- 足した skip の印: `git diff -M -U0 <before>..HEAD` で足した行（`+` の行）を、`test_paths` の形に合うファイルについてだけ読む。`skip_markers` は正規表現で、足した行ごとに `re.search` で照合する。文字列の部分一致では判定しない。名前を変えただけのファイルは、`-M` により足した行が出ないので当たらない
 
 `failure_origin` の形は `{preexisting: bool, checks: [str], introduced_by: [str], fixed_by: [str]}` である。`checks` は直した落ちの名前、`introduced_by` は落ちを持ち込んだコミット、`fixed_by` は足したコミットである。`preexisting` が偽（この PR の変更による落ち）なら `introduced_by` は空でよい。
 
@@ -52,11 +59,11 @@
 | --- | --- | --- |
 | `reads` | `c/worker/kinds.json` の `ci-fix`・`fix` | `ci-fix` は `["ci.json", "refactor.json"]`、`fix` は `["test.json", "refactor.json"]`。保存先からの相対の名前。`summary` に、保存先の結果のファイルを読むことと、前からの落ちも直すことを足す |
 | `test_paths` | `c/worker/test-weakening.json` | テストのファイルの形。`test_*.py`・`*_test.py`・`tests/` の下・`*_test.go`・`*.test.*`・`*.spec.*`・`*Test.java`・`*Test.kt`・`*Tests.swift`・`*_test.dart` |
-| `skip_markers` | 同上 | 足した行に含まれれば skip とみなす文字列。`pytest.mark.skip`・`pytest.mark.xfail`・`pytest.skip(`・`unittest.skip`・`it.skip(`・`describe.skip(`・`test.skip(`・`xit(`・`t.Skip(`・`@Disabled`・`@Ignore`・`XCTSkip` |
+| `skip_markers` | 同上 | 足した行に当たれば skip とみなす正規表現。呼び出しの名前の直前が英数字・`_`・`.` でないこと（行頭を含む）を求め、`sys.exit(`・`process.exit(`・`latest.skip(`・`result.Skip(` のように名前の一部が同じ行には当たらないようにする。`\bpytest\.mark\.(skip\|skipif\|xfail)\b`・`\bpytest\.skip\(`・`\bunittest\.(skip\|skipIf\|skipUnless)\b`・`(?<![\w.])(it\|describe\|test)\.skip\(`・`(?<![\w.])xit\(`・`(?<![\w.])t\.Skip\(`・`@Disabled\b`・`@Ignore\b`・`\bXCTSkip` |
 | `FIX_KINDS` | `s/core/worker_fix.py` | `("ci-fix", "fix")` |
 | `ORIGIN_RECORD` | 同上 | `"failure_origin"` |
 
-テストのファイルの形と skip の印は、言語ごとの一般的な形だけを持ち、このリポジトリに固有の名前を持たない（要求仕様書の非機能の条件「システム環境」）。
+テストのファイルの形と skip の印は、言語ごとの一般的な形だけを持ち、このリポジトリに固有の名前を持たない（要求仕様書の非機能の条件「システム環境」）。`tests/` の下は、テストのコードの置き場の慣習（Rust の結合テストなど）を拾うために残す。そのため、`tests/` の下のフィクスチャのデータや補助のファイルを消しても当たる。この取り違えと、機能を消したのに合わせてテストを消す直し・特定のプラットフォームだけで `pytest.skip(` を足す直しも `gate` になることは、決定 21 の代償に書いた。
 
 ### 単体テストの観点
 
@@ -66,6 +73,6 @@
 | --- | --- | --- | --- |
 | `fix_rules`・`system_prompt` | `ci-fix` の規則文に期待値の直書きの手順と前からの落ちの手順があり、`fix` には前からの落ちの手順だけがある。`impl` などほかの種類には無い | 保存先のパスに空白があっても 1 つのパスとして載る | — |
 | `state_reads` | 在る `ci.json` と、停止 `pr_ci_failed` の `refactor.json` が並ぶ | 状態が `ok` か、停止の種類が別の `refactor.json` は並ばない。ファイルが無ければ空 | 壊れた JSON は外れ、起動は止まらない |
-| `weakened` | 実際の Git のリポジトリで、テストのファイルを消すと `deleted`、`@pytest.mark.skip` を足すと `skipped` に載る | 期待値の値を書き換えただけ・テストでないファイルを消しただけなら当たらない。印を消した行は当たらない | `before` が履歴に無ければ当たったとみなす |
+| `weakened` | 実際の Git のリポジトリで、テストのファイルを消すと `deleted`、`@pytest.mark.skip` を足すと `skipped` に載る | 期待値の値を書き換えただけ・テストでないファイルを消しただけなら当たらない。印を消した行は当たらない。テストのファイルの名前を変えただけ・別のディレクトリへ移しただけなら当たらない。`sys.exit(1)`・`process.exit(1)`・`latest.skip(`・`result.Skip(` を含む行を足しても当たらない | `before` が履歴に無ければ当たったとみなす |
 | `run` | `ci-fix` が弱めた直しで `ok` を書くと、結果は `gate` で `gaps` にファイルがある | 弱めていなければ `ok` のまま | HEAD を読めなければ起動しない |
 | `_missing_record`・`origin_missing` | `failure_origin` の無い `ok` の結果で 1 回再起動し、書けば終わる | `gate`・`stopped` の結果は再起動しない。`preexisting` が偽なら `introduced_by` が空でよい | 形の違う `failure_origin` は無いとみなす |
