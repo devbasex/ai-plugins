@@ -429,7 +429,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `revert_culprit` | 同上 | 新設 | `(deps: UndoDeps, end: str, source: str, reason: str) -> None` | `undo_candidates` の 1 つ目の並びを `try_undo`、衝突すれば 2 つ目の並びを `undo`。前に `undo_items` を保存し、後に `settle` |
 | `step_newest` | 同上 | 新設 | `(deps: UndoDeps, source: str, failures: Sequence[str]) -> bool` | `blame` が無ければ書き、`next_newest` の組を `undo` して `blame.tried` に足す。戻す組が無いか、CI の経路（`source: ci`）で `blame.tried` が上限の方針 `cross-refactoring.blame-rounds` の `rounds` に達していれば、戻さずに偽 |
 | `finish_blame` | 同上 | 新設 | `(deps: UndoDeps, cleared: bool) -> None` | `blame` を終える。`cleared` が真（落ちが消えた周）なら `settle_blame(blame, 最後に戻した組)`、偽（直す担当へ渡す）なら `settle_blame(blame, None)` の結果を `undo_items` に書いて `settle` し、`blame` を消す。`blame` が無ければ何もしない |
-| `settle` | 同上 | 新設 | `(deps: UndoDeps) -> None` | `undo_items` の項目を「戻した」にし、`culprit` の項目にだけ `rejected` の行を書き、`undo_items` を消す。`suspected` と巻き込みの項目には書かない |
+| `settle` | 同上 | 新設 | `(deps: UndoDeps) -> None` | `undo_items` の項目を「戻した」にし、項目の `reverted_as` に、載っていたキーの名前（`culprit`・`suspected`・`involved`）を書く。`culprit` の項目にだけ `rejected` の行を書き、`undo_items` を消す。`suspected` と巻き込みの項目には書かない |
 
 - `bisect` — 副作用: 読み取り用ディレクトリの切り替えと確かめの実行（テストのスロットの下）。作業場所の `work` は変えない。CI のテストを手元で打つのは落ちたテストのファイルだけで、組み方は `core/route/local_tests.py` の `--failed-from` と同じ部品を使う
 - `step_newest` — 事後条件: 真なら、戻した組に `reverted` が付き、打ち消しのコミットが `kind: revert` の組として載り、`blame.tried` に足されている。副作用: `withdraw.undo`、状態の保存
@@ -593,7 +593,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | テストの確かめの基準（`merges` の `source: pr_head` で自分のコミットを含まない一番新しい行の `commit`、無ければ `start_head`）の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。`wait` が真なら終わりを待ち、`baseline.checks` に記録する。待ちの上限で実行中か割り当て待ちのチェックが残れば止める |
 | `conclude` | 同上 | 新設 | `(c: Closing) -> str` | 静的解析・push・判定・直し・原因の項目の戻しを回し、終わり方を返す |
 | `hand_off` | 同上 | 新設 | `(c: Closing, cause: str, failed: Sequence[str], *, push: bool) -> NoReturn` | PR の落ちとして直す担当へ渡す。`blame` があれば `finish_blame(cleared=False)` で終える。`push` なら今の HEAD を送り、`--pushed-out` に PR の先頭を書き、`final` を `stopped`（`kind` は `cause`）にして、結果 JSON の `metrics.failed_tests` に落ちたものの名前を載せて `GateStopped` を出す |
-| `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る |
+| `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る。`reverted` は「戻した」の項目ごとに `{item, reason, culprit}` を作り、`culprit` には項目の `reverted_as` をそのまま写す。値は `"culprit"`・`"suspected"`・`"involved"` の列挙で、`undo_items` のキー `culprit`・`suspected`・`involved` と同じ名前である |
 | `post_plan_comment` | 同上 | 新設 | `(port: CommentPort, work: git.Git, pr: int, state: dict, save: Save, outcome: str) -> str` | PR の計画のコメントを 1 件に保って書く |
 | `publish` | 同上 | 新設 | `(c: Closing, kind: str, detail: str) -> dict[str, str]` | 出口の処理。コメント・完了報告・`outcome` の行 |
 
@@ -676,7 +676,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- |
 | `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None。直した PR の先頭をマージした後は、そのコミットのチェックを読む | 失敗なら担当を起動しない。待ちの上限で実行中なら停止 |
 | `conclude`・`hand_off` | 衝突も失敗も無ければ完了 | 前からの失敗だけで責了。`ok` で返る。項目がすべて戻れば見送り。新しい順の戻しが `rounds` 周に達すると、残る組を戻さずに `pr_ci_failed` | 上限で原因の項目だけが戻る。組をすべて戻しても落ちれば push して `pr_ci_failed`。渡した後は `blame` が無く、`metrics.failed_tests` に落ちたものの名前がある。停止の後の打ち直しは提案・実装を起動しない |
-| `ending_output` | 責了と完了が違う値 | マージが無ければ `base_merged` が偽 | — |
+| `ending_output` | 責了と完了が違う値。戻した項目の `culprit` が `culprit`・`suspected`・`involved` のどれかになる | マージが無ければ `base_merged` が偽 | — |
 | `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない。他人のコメントは目印があっても編集せず、新しく作る |
 
 ## 効き目の測定（`effect.py`・`effect_decide.py`・`items_decide.py`・`prompt_decide.py`）
@@ -956,7 +956,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `outputs.refactor_ending` | 型 | `c/schemas/result.schema.json` の `$defs/outputs`（`ending` は 3 値、`checks` は `{suite, command, passed}` の並び、`base_merged` は真偽） | — |
+| `outputs.refactor_ending` | 型 | `c/schemas/result.schema.json` の `$defs/outputs`（`ending` は 3 値、`checks` は `{suite, command, passed}` の並び、`base_merged` は真偽、`reverted` は `{item, reason, culprit}` の並びで `culprit` は `culprit`・`suspected`・`involved` の列挙） | — |
 | `refactor_ending` | 型 | `c/workflow/context.schema.json`（`x-source` は工程「リファクタリング」の結果の outputs） | — |
 | 工程の出力 | 設定値 | `c/workflow/stages/refactor.json` の `metadata.ndf.outputs` と `optional_outputs` | `refactor_ending` |
 | 結果の計測値と項目 | 型 | `c/schemas/io/refactor.result.schema.json` | `metrics.ending`、`kind: final` の欄（`means`・`checks`・`failed_checks`・`pr`・`kind`・`detail`）、`kind: history` |

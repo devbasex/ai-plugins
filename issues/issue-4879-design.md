@@ -200,6 +200,7 @@ graph TD
 | `plan_comment` | コメントの番号・URL・本文のハッシュ値 |
 | `items[].effect` | 申告した効き目の種類、対象の測定値の前後 |
 | `items[].answers_rejection` | 前の取り消しの理由への対処 |
+| `items[].reverted_as` | 戻した項目の分類。`culprit`・`suspected`・`involved` のどれか。戻すときに `undo_items` のどのキーに載っていたかで決め、`undo_items` を消した後も残す |
 
 履歴のファイル（今の `cross-refactoring-allocation.jsonl`）に、行の種類を 2 つ足す。配分の表は今も `kind: run` の行だけを読むので、変わらない。
 
@@ -258,7 +259,7 @@ graph TD
 | 場所 | 値 |
 | --- | --- |
 | `metrics.ending` | `completed`・`signed_off`・`withdrawn` |
-| `outputs.refactor_ending` | `{ending, commit, reason, failed_checks, checks: [{suite, command, passed}], base_merged, reverted: [{item, reason, culprit}]}`。`reverted` は戻した項目と理由で、`culprit` は原因・原因と確かめていない（新しい順の戻しで落ちが消えた直前の項目）・巻き込みのどれかを表す |
+| `outputs.refactor_ending` | `{ending, commit, reason, failed_checks, checks: [{suite, command, passed}], base_merged, reverted: [{item, reason, culprit}]}`。`reverted` は戻した項目と理由である。`culprit` は文字列の列挙で、`"culprit"`（原因）・`"suspected"`（原因と確かめていない。新しい順の戻しで落ちが消えた直前の項目）・`"involved"`（巻き込み）のどれかを取る。値は状態の `items[].reverted_as` から写す |
 | `items[]` の `kind: final` | 最終ゲートの記録（落ちたチェックの名前を含む） |
 | `metrics.failed_tests` | 停止 `pr_ci_failed`・`pr_local_failed` のときだけ。落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名。プランの枝の `ndf route repeat` が、停止の種類とこの並びで同じ原因を見分ける |
 | `summary` | 先頭に「完了」「責了」「見送り」を書く |
