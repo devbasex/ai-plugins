@@ -3135,7 +3135,7 @@
     {
       "term": "重なりの組",
       "context": "ndf-supervise",
-      "meaning": "同じステージの 2 本のプランで、触るファイルに等しいファイルの設定を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
+      "meaning": "同じステージの 2 本のプランで、触るファイルに重なる値（同じファイルで、名前が無いか交わる）を持つか、同じ共有の一覧に当たるもの。ディレクトリの設定は判定に使わない。同時には流さない",
       "code": "overlap_pair",
       "source": "docs/specifications/ndf-supervise-queue-overlap-by-file.md"
     },
@@ -8600,21 +8600,21 @@
       "context": "ndf-design",
       "meaning": "設計の結果の触るファイルのセルに `<パス>::<名前>` で書く、ファイルの中の関数・クラス・メソッドの名前。同じファイルでも触るシンボルが交わらない実装のプランは同時に流れる",
       "code": "touch_symbol",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-touch-symbols-and-unit-conflict.md"
     },
     {
       "term": "変えたファイル",
       "context": "ndf-parallel",
       "meaning": "単位の PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない",
       "code": "changed_files",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "重なりの知らせ",
       "context": "ndf-parallel",
       "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む",
       "code": "touches_overlap",
-      "pending_source": "issues/issue-4295-2037-design.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
       "term": "リリース後レビュー",

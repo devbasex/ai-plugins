@@ -146,6 +146,11 @@ def _from_fork(head: dict, base: dict) -> bool:
     return isinstance(ours, dict) and text_of(head["repo"].get("full_name")).lower() != text_of(ours.get("full_name")).lower()
 
 
+def head_repo_name(head: Mapping[str, Any]) -> str:
+    """REST の PR の head のリポジトリの `<所有者>/<名前>`。head のリポジトリが null（消されたフォーク）なら空の文字列。"""
+    return str(head["repo"]["full_name"]) if head["repo"] else ""
+
+
 def head_in_repo(head: Mapping[str, Any], repo: str) -> bool:
     """REST の PR の head のブランチがリポジトリ `repo` にあるか。head のリポジトリが null（消されたフォーク）なら偽。"""
     return head["repo"] is not None and same_repo(str(head["repo"]["full_name"]), repo)

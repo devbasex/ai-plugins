@@ -120,6 +120,10 @@ _SCHEMA_VALUE_KEYS = (
     "ratio",
     "calls",
     "start",
+    "fetches",
+    "pages",
+    "skew",
+    "peer_wait",
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない

@@ -126,7 +126,7 @@ LOG_LEVEL = "WARNING"
 FORMAT = 1
 # 耐久ワークフローの関数（`@durable.workflow` を付けた src の関数）のソースの sha256。
 # 関数を変えたら、FORMAT を上げるか、呼び出しの順が変わらないと判断してこの値だけを書き直す
-FORMAT_SOURCE_HASH = "9d7d2ba378f136906c2d23267c89c84307af4251cf66e37436c1b824364fddbc"
+FORMAT_SOURCE_HASH = "ee0151f8946843782431f1332cebaf946d97d8e3b6e3ac4d6ea2be170232bc3f"
 # チェックアウトの保存先の `format.json` の番号（docs/specifications/ndf-rebuild.md の決定 85）
 STORE_FORMAT = 2
 # キーの名前の接頭辞。名前の形を決めるだけで、URL の片付けの絞り込みには使わない（絞るのは実行の一覧）
@@ -505,11 +505,13 @@ def _retire_store(root: Path, found: int, now: datetime) -> Path:
     return target
 
 
-def _hold_shared(root: Path) -> IO[str]:
+def _hold_shared(root: Path, wait: bool = True) -> IO[str]:
+    """保存先のロックを共有で取る。`wait` が偽なら待たずに試し、取れなければ `StoreInUse`。"""
     path = locks.store_lock_path(root)
     handle = locks.open_lock_file(path)
     try:
-        locks.lock(handle, fcntl.LOCK_SH, True, path)
+        if not locks.lock(handle, fcntl.LOCK_SH, wait, path):
+            raise StoreInUse(f"保存先をほかのプロセスが使っている: {path}", (path,))
     except StoreInUse:
         handle.close()
         raise
@@ -565,11 +567,13 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
             pending_count = _report_retired(root, moved)
 
 
-def hold_existing_store(root: Path) -> bool:
+def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:
     """保存先が既に今の形なら、何も書かずに共有のロックを持って（プロセスが終わるまで）真を返す（読むだけの経路。#3959）。
 
     無い・空・形が古い保存先は、作成も退避もせずに偽。新しすぎれば `StoreFormatNewer`。`prepare_store` と違い、
-    `format.json` の DBOS の記録もそろえない。
+    `format.json` の DBOS の記録もそろえない。`keep` が偽で、このプロセスがまだロックを持っていなければ、取ったロックを
+    持ち続けずに返し、呼び手が閉じて放す（ほかの計画を一度読むだけの経路。#4295）。`wait` が偽ならロックを待たずに取り、
+    取れなければ `StoreInUse`。
     """
     if root in _held_stores:
         return True
@@ -577,9 +581,11 @@ def hold_existing_store(root: Path) -> bool:
     _refuse_newer(root, found)
     if found != STORE_FORMAT:
         return False
-    shared = _hold_shared(root)
+    shared = _hold_shared(root, wait)
     found = _read_format(root)  # 共有を取る間に退避されていないか読み直す
     if found == STORE_FORMAT:
+        if not keep:
+            return shared
         _held_stores[root] = shared
         return True
     shared.close()

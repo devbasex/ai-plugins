@@ -390,3 +390,15 @@ def _impact(*rows: str, after: str = "") -> str:
 def test_public_interface_reads_the_impact_table(body, expected):
     """現状固定（I-026）: 「影響」のセクションの表の `公開インタフェース` の行の読み方。"""
     assert collect.public_interface(collect.parse(body)) == expected
+
+
+def test_design_files_drop_the_names_and_read_multi_issue_documents(tmp_path):
+    """触るファイルの値は `::` より前だけをパスにし、番号を複数持つ名前の設計書も読む（#2037）。"""
+    (tmp_path / "issues").mkdir()
+    text = DESIGN.replace("`lib/extra.py`、`src/app.py`", "`src/app.py::run`、`src/app.py::C.m`、`lib/extra.py`")
+    (tmp_path / "issues" / "issue-7-8-design.md").write_text(text, encoding="utf-8")
+    names = ["issues/issue-7-8-design.md"]
+    assert collect.design_files(tmp_path, [7, 8], names) == {
+        7: [("issues/issue-7-8-design.md", ["src/app.py", "lib/extra.py"])],
+        8: [("issues/issue-7-8-design.md", ["other.py"])],
+    }

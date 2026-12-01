@@ -27,18 +27,33 @@ import sqlalchemy as sa
 from ndf import identity
 from ndf.adapters.git import Git, GitError
 from ndf.core import durable
-from ndf.progress import command, definition, model, store
+from ndf.progress import command, definition, model, stages, store
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
+from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
+    DESIGN_STAGE as DESIGN_STAGE,
     after_met as after_met,
     row_touches as row_touches,
+    row_scope as row_scope,
+    touches_meet as touches_meet,
+    Touch as Touch,
     change_errors as change_errors,
     held_waits as held_waits,
     implementation_wait as implementation_wait,
     lane_state as lane_state,
     next_row as next_row,
+    observation_urgent as observation_urgent,
     occupants as occupants,
+    Overlap as Overlap,
+    PlanSide as PlanSide,
+    RowRef as RowRef,
+    final_seq as final_seq,
+    seq_of as seq_of,
+    ordered_since as ordered_since,
+    overlap_pairs as overlap_pairs,
+    touches_unsettled as touches_unsettled,
+    touches_wait as touches_wait,
     phase_of as phase_of,
     phase_wait as phase_wait,
     plan_complete as plan_complete,
@@ -71,6 +86,15 @@ from ndf.progress.lane.types import (
     PlanView as PlanView,
     Request as Request,
     RowSeed as RowSeed,
+    RowTouches as RowTouches,
+    ScopeChange as ScopeChange,
+    TOUCHES_FOUND as TOUCHES_FOUND,
+    FAILURES as FAILURES,
+    UNVERIFIED as UNVERIFIED,
+    TOUCHES_COMPARED as TOUCHES_COMPARED,
+    TOUCHES_OVERLAP as TOUCHES_OVERLAP,
+    TOUCHES_RETRY as TOUCHES_RETRY,
+    row_mode as row_mode,
 )
 
 # 行のキーの接頭辞（r1・r2…）
@@ -125,7 +149,8 @@ def read_plan(conn: sa.Connection, plan_id: str) -> tuple[PlanView, list[model.E
     if meta is None or meta["level"] != "plan":
         raise model.Refused(f"計画のステートマシン {plan_id} は無い")
     events = store.read_events(conn, plan_id)
-    return fold_plan(plan_id, events, meta["repo"]), events
+    view = fold_plan(plan_id, events, meta["repo"])
+    return replace(view, design_modes=definition.modes_with_stage(DESIGN_STAGE)), events
 
 
 def read_lanes(conn: sa.Connection, view: PlanView) -> dict[str, list[model.Event]]:
@@ -138,9 +163,38 @@ def folded(events: Mapping[str, list[model.Event]]) -> dict[str, list[LaneRow]]:
 
 
 def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, list[LaneRow]]]:
-    """計画のステートマシンの畳み込みと、レーンごとの順番表の行。"""
+    """計画のステートマシンの畳み込みと、レーンごとの順番表の行。
+
+    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。"""
     view, _ = read_plan(conn, plan_id)
-    return view, folded(read_lanes(conn, view))
+    rows = folded(read_lanes(conn, view))
+    return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
+
+
+def sprint_context(conn: sa.Connection, sprint_id: str) -> dict[str, Any]:
+    """スプリントの文脈（作成の時点の値に工程の出力を重ねたもの）。"""
+    current = command.read_current(conn, sprint_id)
+    return stages.compose_context(current.raw["context"], stages.recorded_outputs(current.events, current.rev))
+
+
+def context_design_pr(context: Mapping[str, Any]) -> Optional[int]:
+    """文脈の `design_pr`（無いか番号でなければ None）。"""
+    got = str(context[stages.DESIGN_PR]) if stages.DESIGN_PR in context else ""
+    return int(got) if got.isdigit() else None
+
+
+def _current_design_prs(conn: sa.Connection, view: PlanView, rows: Mapping[str, list[LaneRow]]) -> dict[tuple[str, str], Optional[int]]:
+    found: dict[tuple[str, str], Optional[int]] = {}
+    for name in view.lanes:
+        for row in rows[name]:
+            got = view.touches.get((name, row.key))
+            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.design_phase or not row.sprint_id:
+                continue
+            try:
+                found[(name, row.key)] = context_design_pr(sprint_context(conn, row.sprint_id))
+            except command.STOPPABLE:  # noqa: S112 ファイル: 文脈を読めないスプリントの行は、今の番号が分からないので待たせない
+                continue
+    return found
 
 
 def _new_key(events: list[model.Event]) -> str:
@@ -458,11 +512,11 @@ def changed_since(git: Git, base_sha: str, head_sha: str) -> Optional[list[str]]
         return None
 
 
-def touched_changes(paths: Optional[Sequence[str]], touches: Sequence[str]) -> Optional[list[str]]:
-    """変わったパスのうち、レーンの `touches` のどれかに当たるもの（昇順）。`paths` が None なら None。Git を読まない。"""
+def touched_changes(paths: Optional[Sequence[str]], touches: Sequence[Touch]) -> Optional[list[str]]:
+    """変わったパス（リテラル）のうち、行の触る場所のどれかに当たるもの（昇順）。`paths` が None なら None。Git を読まない。"""
     if paths is None:
         return None
-    return sorted({p for p in paths if any(touch_hit(p, t) for t in touches)})
+    return sorted({p for p in paths if any(touches_meet(t, Touch(p, True)) for t in touches)})
 
 
 @dataclass(frozen=True)
@@ -493,7 +547,7 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
 
     Git（取得・参照・差分）は計画の排他の外で読み、排他の中で最新の計画を読み直して開始を書く。待つときは書かずに
     `HoldItem`（基のブランチのコミット付き）を返し、待ちは `hold_phases` が書く。待ちが解けた行は、待ち始めてから基の
-    ブランチで変わったファイルのうち `touches` に当たるものを `drift` に載せ、空でないか読めなければ確認待ちにする。
+    ブランチで変わったファイルのうち行の触る場所（`row_scope`）に当たるものを `drift` に載せ、空でないか読めなければ確認待ちにする。
     """
     for _ in range(2):
         found = sprint_row(conn, sprint_id)
@@ -505,7 +559,7 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
         if row.implementing:
             return _implementation_record(row)
         view, rows = read_view(conn, plan_id)
-        waiting = implementation_wait(view, rows, name)
+        waiting = implementation_wait(view, rows, name, row.key)
         try:
             got = _read_base(row, waiting, reader)
         except GitError as exc:
@@ -525,7 +579,7 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
         return HoldResult(ended=row.state)
     if row.implementing:
         return _implementation_record(row)
-    waiting = implementation_wait(view, rows, name)
+    waiting = implementation_wait(view, rows, name, row.key)
     holding = _impl_holding(row)
     phase = definition.implementation_phase()
     if waiting:
@@ -537,7 +591,7 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
     if holding:
         if got.sha is None:
             return None
-        found_drift = touched_changes(got.paths, row_touches(view.lanes[name], row))
+        found_drift = touched_changes(got.paths, row_scope(view, name, row))
         base_sha = row.hold_base[1] if row.hold_base is not None else None
         payload.update(drift=found_drift, base_sha=base_sha, review=found_drift is None or bool(found_drift))
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])

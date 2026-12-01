@@ -58,6 +58,7 @@ import functools
 import math
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -89,6 +90,7 @@ from ndf.progress.plan.run_decide import (
     Report,
     RunState,
     Sleep,
+    Touches,
     Withdraw,
 )
 
@@ -159,6 +161,7 @@ def policy() -> Policy:
     given = os.environ.get(POLL_ENV, "")
     poll = float(given) if given else limits.value("parallel-run.poll", "interval")
     return Policy(
+        touches_every=max(1, math.ceil(limits.value(touches.TOUCHES, "interval") / poll)) if poll > 0 else 1,
         poll=poll,
         attempts=int(limits.value("parallel-run.launch", "attempts")),
         up=limits.seconds("parallel-run.launch"),
@@ -320,6 +323,11 @@ def _halts(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: live
     return [(name, row) for name, row in ended if liveness.wrapper_running(table.get(found.wrapper_name(name)))]
 
 
+def _require_final(spec: dict[str, Any]) -> bool:
+    """触る場所を観測する耐久ワークフローだけが、完了に最後の観測を求める（前のバージョンが始めた入力は持たない。#4295）。"""
+    return bool(spec.get("touches_every"))
+
+
 def read_snapshot(conn: Any, plan_id: str, found: liveness.Probes | None = None, spent: Sequence[str] = ()) -> dict[str, Any]:
     """計画とレーンのステートマシンから、判断へ渡す写しを作る。`found` があればレーンの生死を判定して止まりを載せる。"""
     view, rows = lane.read_view(conn, plan_id)
@@ -375,8 +383,9 @@ def snapshot_of(
     free = _free(view, rows, found)
     wakeable = lane.wakeable_lanes(view, rows, free)
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
-    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
+    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows, view.require_final), wakeable, running, reported, answered)
     snap = run_decide.with_released(snap, released)
+    snap = run_decide.with_urgent(snap, lane.observation_urgent(view, rows))
     items = [(i.issue, i.item_seq) for i in idle.current(view, rows)]
     assigned = [n for n in view.lanes if view.lanes[n].idle is not None and any(r.state == lane.PENDING for r in rows[n])]
     snap = run_decide.with_idle(snap, items, view.idle.idle_seq, free, _relist(view, now or datetime.now(UTC)), assigned)
@@ -424,6 +433,7 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
     たびに DB の読み取りを増やさない。#4575）。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
+        view = dataclasses.replace(view, require_final=_require_final(spec))
         moved = last_moved(conn, view, rows)
         merged = merged_rows(conn, view, rows)
         targets = _targets(view, rows, settled)
@@ -433,7 +443,8 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
         return run_decide.with_release(run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged), release)
     # 生死の判定が受けた `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う）
     record: dict[str, Mapping[str, Any] | None] = {}
-    snap = snapshot_of(view, rows, dataclasses.replace(found, sprint=_recording(found.sprint, record)), moved, spent)
+    watching = dataclasses.replace(found, sprint=_recording(found.sprint, record))
+    snap = snapshot_of(view, rows, watching, moved, spent)
     snap = run_decide.with_release(run_decide.with_merged(snap, merged), release)
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
@@ -806,7 +817,7 @@ def _delivered(spec: dict[str, Any], request: str, via: str, got: dict[str, Any]
 def complete(spec: dict[str, Any], skipped: Sequence[Sequence[int]] = ()) -> bool:
     """計画を完了にする耐久ステップ（書けたら真）。`skipped` は割り当てを断られた（課題, 失敗の世代）（`Complete.skipped`）。"""
     with _conn(spec) as conn:
-        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped])
+        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped], _require_final(spec))
 
 
 def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
@@ -818,12 +829,14 @@ def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
     return name
 
 
-def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
+def write_assign(conn: Any, plan_id: str, act: Assign, observed: bool) -> dict[str, Any]:
     """一覧の課題を新しいレーンとして足す（`assign_idle` の本体。1 つのトランザクション）。
 
     排他の中で計画と一覧を読み直し、計画が動いていない・飛ばす課題を除いた一覧の先頭が `act.issue` でない・一覧の世代が
     写しより新しいときは書かずに `stale` を返す（観測の後の `idle set`・`plan pause` を拾う）。レーンは課題のスプリントの行
-    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。"""
+    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。
+    触る場所は設計で決まるので `touches_from_design` を付け、実装の前に設計の記録と重なりの比較を待たせる。`observed`
+    （耐久ワークフローが触る場所を観測する）が偽なら、待ちが解けないので付けない（#4295）。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
@@ -834,7 +847,8 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
         return {"ok": False, "stale": True}
     after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]
     name = _idle_lane_name(view, act.issue)
-    decl = {"name": name, "touches": [], "after": after, "rows": [{"kind": "sprint", "issues": [act.issue]}]}
+    rows_decl = [{"kind": "sprint", "issues": [act.issue]}]
+    decl = {"name": name, "touches": [], "touches_from_design": observed, "after": after, "rows": rows_decl}
     # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
     table.assign_lane(conn, plan_id, decl, act.issue)
     return {"ok": True, "lane": name}
@@ -846,9 +860,21 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
     act = Assign(issue, listed_seq, item_seq, tuple((int(i), int(s)) for i, s in skipped))
     try:
         with _conn(spec) as conn:
-            return write_assign(conn, spec["plan_id"], act)
+            return write_assign(conn, spec["plan_id"], act, _require_final(spec))
     except model.Refused as exc:
         return {"ok": False, "detail": str(exc)}
+
+
+@durable.step
+def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
+    """レーンの触る場所の観測を 1 周打つ耐久ステップ（`touches.observe_cycle`）。かかった秒数 `elapsed` を足して返す。"""
+    started = time.monotonic()
+    try:
+        out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 観測の失敗でレーンの起動と生死の判定を止めない
+        print(f"ndf lanes: 触る場所の観測を打ち切った: {type(exc).__name__}: {exc}", file=sys.stderr)
+        out = {"completable": False}
+    return {**out, "elapsed": time.monotonic() - started}
 
 
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
@@ -857,6 +883,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Touches: lambda spec, act: observe_touches(spec),
     Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
     run_decide.Settle: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
 }
@@ -890,6 +917,7 @@ def lanes_workflow(spec: dict[str, Any]) -> dict[str, Any]:
         poll=float(spec["poll"]),
         attempts=int(spec["attempts"]),
         up=float(spec.get("up") or math.inf),
+        touches_every=int(spec["touches_every"]) if "touches_every" in spec else 0,
         # 返送の上限を持たない前のバージョンの起動の値は、判断の既定値で読む
         deliver_attempts=int(spec.get("deliver_attempts") or Policy.deliver_attempts),
         deliver_grace=float(spec.get("deliver_grace") or math.inf),
@@ -913,6 +941,7 @@ def spec_of(where: Where, plan_id: str, plan: str, pol: Policy) -> dict[str, Any
         "attempts": pol.attempts,
         # 耐久の記録へ書くので、期限の無い（無限の）秒は None にする
         "up": pol.up if math.isfinite(pol.up) else None,
+        "touches_every": pol.touches_every,
         "deliver_attempts": pol.deliver_attempts,
         "deliver_grace": pol.deliver_grace if math.isfinite(pol.deliver_grace) else None,
     }

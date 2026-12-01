@@ -563,6 +563,13 @@ def _stage_docs() -> dict[str, Any]:
     return {p.stem: contracts.load_json(f"{STAGES_DIR}/{p.name}") for p in sorted((contracts.contracts_dir() / STAGES_DIR).glob("*.json"))}
 
 
+@contracts.cached_reader
+def modes_with_stage(stage: str) -> frozenset[str]:
+    """工程の文書 `stage`（`stages/<stage>.json`）を呼ぶモードの名前の集まり。"""
+    name = stage_io(stage).name
+    return frozenset(m for m in modes() if any(s.name == name for s in load_definition(m).stages))
+
+
 def load_definition(mode: str) -> stages.Snapshot:
     """モードの文書と、それが呼ぶ工程の文書を読み、検査を通したスナップショットを返す。"""
     if mode not in modes():

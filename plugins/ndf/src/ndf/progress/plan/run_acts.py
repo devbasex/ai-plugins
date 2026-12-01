@@ -233,4 +233,9 @@ class Settle:
     failure: Optional[dict[str, Any]] = None
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Sleep]
+@dataclass(frozen=True)
+class Touches:
+    """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]
