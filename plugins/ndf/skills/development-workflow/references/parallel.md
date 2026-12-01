@@ -77,7 +77,7 @@ hook の guard `ask-forward` から中継のシグナルファイルへ写り、
 （[asking.md](asking.md) の「並列開発計画のレーン」）。区分の無い質問はレーンが決めて記録する（`ndf lanes decided`）ので、オーガナイザーへ上がらない。
 同じ質問は 1 つのリクエストにまとまる。
 
-1. リクエストの中身（レーン・`questions`）を読み、区分ごとに `AskUserQuestion` で利用者へ問う（`metadata.source` は中身の質問の区分）。
+1. リクエストの中身（レーン・`questions`）を読み、質問の区分を添えて利用者へ問う。質問の手段は [ランタイムごとの扱い](asking.md#ランタイムごとの扱い) に従う。
    各問いにはレーン名・課題・設計 PR の URL か作業の場所を添える
    - **レーンから中継された承認ゲートの質問は、オーガナイザーが書かない。** 中継された質問では、[approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問) の
      `check --gate` で質問を作り直して記録と突き合わせ、記録した `questions` を変えずに、ゲートごとに 1 回ずつ出す。添えるのは、PR と承認資料から
@@ -119,7 +119,7 @@ CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR�
 
 1. **`release_ready`（承認の質問の用意ができた）。** 中身の `pr`・`head`・`material_file`・`questions_file` を使う
    1. `ndf release-steps present --pr <番号> --material <material_file>` で routes を得て、`questions_file` の質問を 1 字も変えずに
-      `AskUserQuestion`（`ndf-gate:2`）で利用者へ問う（詳しくは [approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)。
+      `ndf-gate:2` を添えて利用者へ問う（詳しくは [approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)。
       判断の材料と質問の文は自分で書かず、読み手役も自分で起動しない）
    2. 回答を `ndf lanes answer p1 <リクエスト> --result <approved か rejected> --reason <理由> --by human` で記録する。このコマンドが
       リリースの承認の証跡を書く（今の `ndf release-steps answer --by user`。見た HEAD と資料の SHA-256 はリクエストの中身から読む）。
@@ -151,7 +151,7 @@ CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR�
       この中で読み手役が起動され、質問と資料が記録される。`<保存先>` と `<結果>` はリポジトリの外に置く
    3. `ndf records reading check --gate release --pr <番号> --material <outputs.material.path> --questions-out <ファイル>` で突き合わせる（`<ファイル>` は新しく作った一時ディレクトリの中の、まだ無いファイル）
    4. `ndf release-steps present --pr <番号> --material <outputs.material.path>` で提示し、3 が書き出した質問を 1 字も変えずに
-      `AskUserQuestion`（`ndf-gate:2`）で問う
+      `ndf-gate:2` を添えて利用者へ問う
    5. `present` の routes の `ndf release-steps answer`（引数を削らない）に `--by user` を足して打ち、
       [承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 3 で `outputs.merger` に従って進める
 3. 結果を `ndf lanes release p1 <リクエスト>... --result released --version <バージョン> --release <リリース記録の PR> --reason <理由>` で記録する。
