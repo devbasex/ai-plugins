@@ -171,6 +171,8 @@ class PlanView:
     require_final: bool = False
     # 触る場所を外したレーンの作業（レーン, 行のキー）
     released: frozenset[tuple[str, str]] = frozenset()
+    # （レーン, 行）→ 直近に比較から外すか戻した事象の番号。観測がその行を比べ直すのに読む（#4295）
+    release_seqs: dict[tuple[str, str], int] = field(default_factory=dict)
     # レーンが自分で決めた質問の記録（`lane_decided` の中身にレーンの名前を足した値）。書いた順
     decided: tuple[dict[str, Any], ...] = ()
     # まとめたリリースの組み立ての開始の記録（`release_assembly_started` の中身）。書いた順

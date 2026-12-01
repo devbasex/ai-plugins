@@ -732,6 +732,8 @@ def _dirty(side: lane.PlanSide, seen: Mapping[str, int]) -> set[lane.RowRef]:
         for row in side.lanes[name]:
             got = view.touches.get((name, row.key))
             found = got is not None and got.seq > plan_base
+            # 比較から外した・戻した行は比べ直す（外した行の前の重なりを消し、戻した行を知らせ直せるようにする）
+            found = found or ((name, row.key) in view.release_seqs and view.release_seqs[(name, row.key)] > plan_base)
             if name in changed or found or row.added_seq > base or row.started_seq > base:
                 out.add(lane.RowRef(view.machine_id, name, row.key))
     return out

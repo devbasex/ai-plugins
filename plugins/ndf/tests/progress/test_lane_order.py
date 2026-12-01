@@ -46,7 +46,7 @@ def _overlap(reorderable, lanes=("a", "b"), rows=("r1", "r1"), design=("src/a/x.
 
 
 def test_4295_default_order_does_not_order_an_overlap_of_changed_files_only():
-    """宣言の外の変更だけの重なり（`design_files` が空）は、知らせるだけで `after` を足さない（#4295 の受け入れ条件 5）。"""
+    """設定の外の変更だけの重なり（`design_files` が空）は、知らせるだけで `after` を足さない（#4295 の受け入れ条件 5）。"""
     rows = {"a": _lane_rows("pending"), "b": _lane_rows("pending")}
     assert rules.default_order(_view(_spec("a"), _spec("b")), rows, _overlap(["a", "b"], design=())) == ("base_sync", None, None)
 

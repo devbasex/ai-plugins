@@ -13,7 +13,7 @@ from ndf.progress.lane import rules
 ORDER_RULE = "default_order"
 ORDER_REASONS = {
     rules.ORDERED: "既定の順序で、レーン {lane} を {after} の後にした",
-    rules.BASE_SYNC: "after で順序を付け直せるレーンが無い。後にマージする側がベースブランチをマージして直す",
+    rules.BASE_SYNC: "after は足さない（変えたファイルだけの重なり・マージ済みの作業・順序を付け直せるレーンが無い、のどれか）。後にマージする側がベースブランチをマージして直す",
 }
 
 

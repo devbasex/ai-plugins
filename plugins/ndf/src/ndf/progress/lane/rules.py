@@ -202,12 +202,16 @@ def _makes_cycle(view: PlanView, lanes: Lanes, later: str, first: tuple[str, str
 def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tuple[str, Optional[str], Optional[str]]:
     """重なりの知らせの中身から（結果の語, 後にするレーン, 足す `after`）を返す（#4304 の決定 10）。
 
-    読むのは `lanes`（重なった 2 つのレーン）・`rows`（それぞれの行）・`reorderable`（`after` が効くレーン）だけである。
+    読むのは `lanes`（重なった 2 つのレーン）・`rows`（それぞれの行）・`design_files`（設計で確定した値どうしの重なり）・
+    `reorderable`（`after` が効くレーン）だけである。`design_files` が空（変えたファイルだけの重なり。#4295 の受け入れ条件 5）か、
+    どちらかの行が比較から外した作業（`view.released`。#4304 の I6）なら、`after` を足さず `base_sync` にする。
     片方だけが実装のフェーズに入っていれば入っていない側を、そうでなければレーンの名前の辞書順で後の側を後にする。
     後にする側が `reorderable` に無ければ先と後を入れ替える。足せなければ `base_sync`、足すと輪になれば `cycle`。
     """
     reorderable = set(notice["reorderable"]) if "reorderable" in notice else set()
     pair = sorted(zip(notice["lanes"], notice["rows"]))
+    if not notice.get("design_files") or view.released.intersection(pair):
+        return BASE_SYNC, None, None
     if not reorderable or len(pair) != 2:
         return BASE_SYNC, None, None
     first, later = pair
@@ -652,6 +656,32 @@ def implementation_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> li
     return [a for a in view.lanes[lane].after if not after_met(a, lanes)] + touches_wait(view, lanes, lane, key)
 
 
+def _has_released_end(view: PlanView, notice: Mapping[str, Any]) -> bool:
+    """重なりの知らせの端（自分の計画の行）に、比較から外した作業があるか（#4304 の I6）。"""
+    other = notice["with"]
+    ends = {(notice["lane"], notice["row"])}
+    if other["plan"] == view.name:
+        ends.add((other["lane"], other["row"]))
+    return bool(view.released & ends)
+
+
+def _notice_waits(view: PlanView, lane: str, key: str) -> list[str]:
+    """行 `key` を待たせる、設計で確定した値どうしの重なりの開いた知らせ（`touches_overlap:<リクエストのキー>`）。"""
+    waits: list[str] = []
+    for request in view.open_requests():
+        body = request.body
+        if body.get("kind") != TOUCHES_OVERLAP or not body.get("design_files"):
+            continue
+        other = body["with"]
+        if _has_released_end(view, body):
+            continue
+        mine = (body["lane"], body["row"]) == (lane, key)
+        theirs = (other["plan"], other["lane"], other["row"]) == (view.name, lane, key)
+        if mine or theirs:
+            waits.append(f"{TOUCHES_OVERLAP}:{request.key}")
+    return waits
+
+
 def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]:
     """行 `key` が実装のフェーズに入る前に触る場所のために待つ先（#4295 の I8・決定 3）。空なら待たない。
 
@@ -672,16 +702,7 @@ def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]
                 waits.append("touches_design")
             if seq_of(view.seen, view.machine_id) < got.design_seq:
                 waits.append("touches_compare")
-    for request in view.open_requests():
-        body = request.body
-        if body.get("kind") != TOUCHES_OVERLAP or not body.get("design_files"):
-            continue
-        other = body["with"]
-        mine = (body["lane"], body["row"]) == (lane, key)
-        theirs = (other["plan"], other["lane"], other["row"]) == (view.name, lane, key)
-        if mine or theirs:
-            waits.append(f"{TOUCHES_OVERLAP}:{request.key}")
-    return waits
+    return waits + _notice_waits(view, lane, key)
 
 
 PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
@@ -775,6 +796,9 @@ def _sides(side: PlanSide) -> list[_Side]:
     out = []
     for name in side.view.lanes:
         for row in _rows_of(side.lanes, name):
+            # PR をマージした作業は、終わっていてもいなくても比べない（#4304 の I6）
+            if (name, row.key) in side.view.released:
+                continue
             got = side.view.touches.get((name, row.key))
             changed = () if got is None else tuple(Touch(f, True) for f in sorted(got.changed))
             ref = RowRef(side.view.machine_id, name, row.key)
