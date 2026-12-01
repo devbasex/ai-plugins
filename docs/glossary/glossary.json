@@ -8786,6 +8786,19 @@
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
       "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "ベースブランチの遅れの知らせ",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の実行中のレーンの Pull Request が、ベースブランチと衝突しているか、閾値以上のコミット数遅れていることを、計画の耐久ワークフローがオーガナイザーへ伝えるリクエスト。解けたら同じ耐久ワークフローが閉じる",
+      "code": "base_behind",
+      "pending_source": "issues/issue-5006-design.md"
+    },
+    {
+      "term": "遅れ（ベースブランチからの）",
+      "context": "ndf-parallel",
+      "meaning": "ベースブランチにあって Pull Request の head に無いコミットの数（GitHub の比較の behindBy）",
+      "pending_source": "issues/issue-5006-design.md"
     }
   ]
 }
