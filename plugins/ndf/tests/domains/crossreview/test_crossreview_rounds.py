@@ -366,8 +366,8 @@ def test_reuse_is_decided_by_the_last_round_of_the_whole_pr_not_by_the_pool_hist
     assert _pooled(rounds, "a", reusable=True).start is rd.Start.REUSE
 
 
-def test_a_new_gate_rejection_in_the_default_pool_stops_reuse_even_without_its_own_history() -> None:
-    rounds = [_r(1, fin.CONVERGED, pool="p")]
+def test_a_new_gate_rejection_in_the_default_pool_stops_reuse() -> None:
+    rounds = [_r(1, fin.CONVERGED)]
     got = rd.plan(rounds, None, rd.Counts(4, 2, 1, 0), True, pool="")
     assert got.start is rd.Start.REJECTED
 
@@ -383,3 +383,14 @@ def test_no_reserve_detail_names_the_pool_actually_used() -> None:
     got = _pooled(_exhausted(), "p")
     assert "区分 p" in rd.no_reserve_detail(got, "p")
     assert "--gate-rejections" in rd.no_reserve_detail(got, "")
+
+
+def test_a_new_gate_rejection_with_no_default_history_starts_normal_without_reusing() -> None:
+    rounds = [_r(1, fin.CONVERGED, pool="p")]
+    got = rd.plan(rounds, None, rd.Counts(4, 2, 1, 0), True, pool="")
+    assert got.start is rd.Start.FIRST
+
+
+def test_no_reserve_detail_for_a_named_pool_does_not_suggest_switching_pools() -> None:
+    text = rd.no_reserve_detail(_pooled(_exhausted(), "p"), "p")
+    assert "区分 p" in text and "省いて" not in text

@@ -158,13 +158,14 @@ def plan(
     if not rounds:
         return base
     whole_last = rounds[-1]
-    if not named and counts.rejections > counts.recorded_rejections:
+    rejected = not named and counts.rejections > counts.recorded_rejections
+    if rejected and mine:
         return base._replace(start=Start.REJECTED)
-    if reusable and whole_last.get("verdict") in _REUSABLE:
+    if not rejected and reusable and whole_last.get("verdict") in _REUSABLE:
         # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
         return base._replace(start=Start.REUSE)
     if not mine:
-        return base  # 新しい区分は通常ラウンドから始める
+        return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
     last = mine[-1]
     start = _start(last, False, False)
     if start is not Start.RESUME:
@@ -177,7 +178,7 @@ def plan(
 def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
     """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。"""
     advice = (
-        "名前付きの区分には承認ゲートの変更要求の回数を足せない。区分を省いて（既定の区分で）打ち直す"
+        "この区分の上限に達したので止めた。承認ゲートの変更要求の回数は、名前付きの区分の予備延長枠には足さない"
         if pool
         else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
     )

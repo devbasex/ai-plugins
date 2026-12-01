@@ -792,16 +792,16 @@ def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def _tests_resume(run: _Run, plan: rd.RoundPlan) -> bool:
-    """最後のラウンドがテストを実行できずに止まり（`not_run`）、今の HEAD がそのテストの HEAD で、レビューの条件も同じか
-    （真なら、相手役を起動せずにそのラウンドテストから続ける。#4850 の決定 6 の「`not_run` の再開」）。"""
-    record = store.last_round(run.data)
-    if rd.pool_of(record) != _run_pool(run) or plan.start is rd.Start.REJECTED:
-        return False  # 別の区分のテストと、変更要求を読んでいないテストからは続けない
+def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
+    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（相手役を起動せずにテストから
+    続ける。#4850 の決定 6）。別の区分のラウンドが後にあっても続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
+    record = ([*rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run)), {}])[-1]
+    if plan.start is rd.Start.REJECTED or run.journal.pending(run.cfg.handed)[1]:
+        return None
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
-        return False
-    return rd.tests_resume(record, head, scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill)))
+        return None
+    return record if rd.tests_resume(record, head, scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill))) else None
 
 
 def _fix_required(
@@ -973,13 +973,13 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
-    if _tests_resume(run, plan):
-        ended, resumed = drive_tests.resume_tests(run, launch), 1
+    if (stopped := _tests_resume(run, plan)) is not None:
+        ended, resumed = drive_tests.resume_tests(run, launch, stopped), 1
         _save(run)
         if ended is not None:
             return _summary(run, ended, resumed)
         # 止まったラウンドが最後のラウンドなら、critical を直した（critical の無い修正は責了で終わる）
-        extend = rd.CRITICAL_FIXED if store.last_round(run.data).get(rd.LAST) else None
+        extend = rd.CRITICAL_FIXED if stopped.get(rd.LAST) else None
     elif plan.start is rd.Start.PENDING:
         slot, extend = rd.resumed_slot(run.data[store.PENDING_REVIEW]["record"]), None
     else:
