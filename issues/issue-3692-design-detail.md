@@ -1,6 +1,6 @@
 # #3692 の詳細設計: 実地の結果の記録と、一覧と判定のコマンド
 
-設計文書 [issue-3692-design.md](./issue-3692-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。記録の項目・不変条件（I1〜I6）・欠けの数え方は設計文書が持ち、ここには写さない。
+設計文書 [issue-3692-design.md](./issue-3692-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。記録の項目・不変条件（I1〜I6）・欠けの数え方は設計文書が持ち、ここにはコピーしない。
 
 ## 地図
 
@@ -69,7 +69,7 @@ scripts/ndf-next-parity/
 | `ndf`・`from_version` | `^[0-9]+\.[0-9]+\.[0-9]+$` |
 | `evidence` | `^(https://github\.com/devbasex/ai-plugins/\S+\|field/local-logs\.md(#\S+)?\|field/runs\.md#run-[1-9][0-9]*)$` |
 
-この設計では `at` に `format: "date-time"` を使わない。2026-12-01 に `FormatChecker().checkers` の一覧を確かめたところ、ルートの環境の `jsonschema` には `date-time` の検査が入っていなかった。指定しても、形の違う文字列がそのまま通る。`at` は固定の幅なので、文字列の大小がそのまま日時の前後になる。
+この設計では `at` に `format: "date-time"` を使わない。2026-12-01 に `FormatChecker().checkers` の一覧を確かめた。ルートの環境の `jsonschema` には `date-time` の検査が入っていなかった。指定しても、形の違う文字列がそのまま通る。`at` は固定の幅なので、文字列の大小がそのまま日時の前後になる。
 
 `runtime` は `claude`・`codex` の列挙、`pr` は 1 以上の整数か `null`、`issue`・`fix_pr`・`defect` は 1 以上の整数にする。
 
@@ -157,7 +157,7 @@ scripts/ndf-next-parity/
   - 副作用: 標準出力と標準エラー
   - `field` は、テストが作り物の記録のディレクトリを渡すための引数で、コマンドの引数にはしない
 - モジュールの先頭
-  - `scripts/lib` と `scripts/ndf-next-parity` を `sys.path` へ足し、`require("jsonschema", "versions")` を呼んでから外部パッケージに届く import をする。ルートの `scripts/check-script-structure.py` が、`scripts/` の下のエントリポイントに `require` を求めるためである
+  - `scripts/lib` と `scripts/ndf-next-parity` を `sys.path` へ足す。続けて `require("jsonschema", "versions")` を呼び、その後で外部パッケージに届く import をする。ルートの `scripts/check-script-structure.py` が、`scripts/` の下のエントリポイントに `require` を求めるためである
 
 ### 異常系の処理
 
@@ -205,7 +205,7 @@ scripts/ndf-next-parity/
 | `FIELD` | 定数 | `parity/field/report.py` | `report.py` のあるディレクトリ |
 | 結果の日本語の表示 | 定数 | `parity/field/report.py` | `render` の箇条のとおり |
 
-`Entry` は今の結果を持たない。`latest` で毎回導くので、記録と食い違う値ができない。開始バージョン・不具合・機能の一覧は `targets.json` だけが持ち、コードに写さない。
+`Entry` は今の結果を持たない。`latest` で毎回導くので、記録と食い違う値ができない。開始バージョン・不具合・機能の一覧は `targets.json` だけが持ち、コードにコピーしない。
 
 ### 既存の部品の再利用
 
@@ -246,7 +246,7 @@ collect_ignore_glob = [
 ]
 ```
 
-2026-12-01 に除外をこの 2 ファイルに一時的に変え、`scripts/ndf-next-parity` と `scripts/tests/test_root_conftest.py` を流して 42 件が通ることを確かめた。リポジトリ全体の収集でほかのテストと名前が重ならないかは、全体テストで確かめる。
+2026-12-01 に、除外を一時的にこの 2 ファイルに変えて確かめた。`scripts/ndf-next-parity` と `scripts/tests/test_root_conftest.py` を流すと、42 件が通った。リポジトリ全体の収集でほかのテストと名前が重ならないかは、全体テストで確かめる。
 
 | ファイル | 直すこと |
 | --- | --- |

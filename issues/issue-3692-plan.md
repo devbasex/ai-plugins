@@ -6,6 +6,7 @@
 
 - 要求仕様: [issue-3692-requirements.md](./issue-3692-requirements.md)。受け入れ条件は番号で指す
 - 設計書: [issue-3692-design.md](./issue-3692-design.md)、詳細設計書: [issue-3692-design-detail.md](./issue-3692-design-detail.md)
+- 退行させないものの 5 行を確かめる手順: [issue-3692-design-non-regression.md](./issue-3692-design-non-regression.md)
 - モード: `standard`（対応表のテストを CI に戻し、触るファイルは 14 個）
 
 ## 修正対象
