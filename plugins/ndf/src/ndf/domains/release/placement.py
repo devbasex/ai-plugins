@@ -16,7 +16,7 @@ class Placement(NamedTuple):
     unplaced: tuple[int, ...]
 
 
-def _changes_unit(files: frozenset[str], unit_dir: str) -> bool:
+def changes_unit(files: frozenset[str], unit_dir: str) -> bool:
     """変えたファイルに単位のディレクトリ（根なら空文字で、すべてが当たる）の下のものがあるか。"""
     return unit_dir == "" or any(changes_decide.under(f, unit_dir) is not None for f in files)
 
@@ -37,9 +37,9 @@ def place(
     3. どの単位のディレクトリも変えず、本文に変更点（`has_notes`）があり、集める範囲にあれば、代表の単位に載せる
     4. どの単位のディレクトリも変えず、3 に当たらない範囲の含む PR は、どの単位の変更点にも載らない
     """
-    placed = {u: [n for n in sorted(ns) if n in pulls and _changes_unit(pulls[n][0], dirs[u])] for u, ns in by_unit.items()}
+    placed = {u: [n for n in sorted(ns) if n in pulls and changes_unit(pulls[n][0], dirs[u])] for u, ns in by_unit.items()}
     ranged = frozenset().union(*by_unit.values())
-    stray = sorted(n for n in pulls if (n in ranged or n in eligible) and not any(_changes_unit(pulls[n][0], d) for d in dirs.values()))
+    stray = sorted(n for n in pulls if (n in ranged or n in eligible) and not any(changes_unit(pulls[n][0], d) for d in dirs.values()))
     outside = tuple(n for n in stray if n in eligible and notes_decide.has_notes(pulls[n][1]))
     unplaced = tuple(n for n in stray if n in ranged and n not in outside)
     placed[representative] = sorted({*placed[representative], *outside})

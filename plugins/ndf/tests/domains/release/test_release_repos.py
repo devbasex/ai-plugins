@@ -369,8 +369,8 @@ def test_trunk_other_unit_lists_only_the_pulls_that_changed_it(tmp_path: Path) -
     built = assemble.assemble(work, hub, target, Strategy(section("plugin")))
     message = git_sandbox.sh(work, "log", "-1", "--format=%B", f"origin/{built.branch}")
     assert "Ndf-Included-Pulls: #6 #12 #13\n" in message
-    assert f'{record_decide.unit_trailer("a", "1.0.2", [12, 13])}\n' in message
-    assert f'{record_decide.unit_trailer("b", "2.0.1", [6, 12])}\n' in message
+    assert f"{record_decide.unit_trailer('a', '1.0.2', [12, 13])}\n" in message
+    assert f"{record_decide.unit_trailer('b', '2.0.1', [6, 12])}\n" in message
 
 
 def test_unsupported_form_stops_every_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

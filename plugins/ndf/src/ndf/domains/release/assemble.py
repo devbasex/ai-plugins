@@ -658,20 +658,44 @@ class _Included(NamedTuple):
     placement: placement_mod.Placement
 
 
+def _own_pulls(
+    scope: gather.Scope, by_unit: Mapping[str, frozenset[int]], commits_by_since: Mapping[str, dict[int, str]], representative: str
+) -> dict[str, frozenset[int]]:
+    """代表でなくディレクトリが根でない単位の含む PR を、その単位のディレクトリの下を変えた PR に絞る。代表の単位はそのまま。
+
+    単位の範囲の起点はその単位の前のリリース（タグが無ければバージョンが入ったコミット）なので、代表より古い起点の単位の範囲には、
+    代表の前のリリースで出した PR が入る。絞らないと、それらが含む PR・`Ndf-Unit-Pulls`・リリース記録に載る（11.2.0 の組み立てで、
+    README だけを変えたタグの無い単位の範囲の 260 件が載った。#4882）。"""
+    dirs = {u.name: u.dir for u in scope.units}
+    out = dict(by_unit)
+    for unit, numbers in by_unit.items():
+        if unit == representative or dirs[unit] == "":
+            continue
+        commits = commits_by_since[scope.since_by_unit[unit]]
+        files = gather.changed_by_pull(scope.repo_git, {n: commits[n] for n in numbers})
+        out[unit] = frozenset(n for n in numbers if placement_mod.changes_unit(files[n], dirs[unit]))
+    return out
+
+
 def _included(
     run: _Run, scope: gather.Scope, published: gather.RemoteTags, planned: Sequence[version_decide.Planned], used: Sequence[str]
 ) -> _Included:
-    """範囲の起点 `used` から含む PR を集め、版上げの PR を組む設定では単位の外の PR を足して単位へ振り分ける。
+    """範囲の起点 `used` から含む PR を集め、版上げの PR を組む設定では代表でない単位の PR をその単位を変えた PR に絞り
+    （`_own_pulls`）、単位の外の PR を足して単位へ振り分ける。
 
     `scope.repo_git` はリモートに触れられる打った作業場所である（直前の終点の取得が相対パスのリモートを解決する）。"""
     target, setting = run.target, run.setting
     commits_by_since = {s: gather.included_commits(scope.repo_git, s, scope.until, target.production, setting.formats) for s in used}
-    numbers = {n for got in commits_by_since.values() for n in got}
-    if setting.kind == SpanKind.PR and target.pr is not None:
-        numbers.add(target.pr)
     by_unit = {p.plugin: frozenset(commits_by_since[scope.since_by_unit[p.plugin]]) for p in planned}
     composing = setting.versioned and setting.kind != SpanKind.PR  # 版上げの PR を組む設定だけ変更点を組む
     representative = _select_branch_unit(planned, target.plugin).plugin if composing else ""
+    if composing:
+        by_unit = _own_pulls(scope, by_unit, commits_by_since, representative)
+        numbers = {n for got in by_unit.values() for n in got}
+    else:
+        numbers = {n for got in commits_by_since.values() for n in got}
+    if setting.kind == SpanKind.PR and target.pr is not None:
+        numbers.add(target.pr)
     eligible = _eligible_outside(scope, run, published, commits_by_since, representative) if composing else {}
     fetched = {f.number: f for f in gather.pull_facts(run.hub, sorted(numbers | set(eligible)))}
     placement = placement_mod.Placement({}, (), ())
