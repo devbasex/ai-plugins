@@ -118,7 +118,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
     - `args.action == "restart"`
     - `args.action == "spawn"` で `--replace` が無い
   - 置き換えの起動は今のとおり引数の `--held` を載せ、続きの起動・`stop`・`ls` は何も足さない。続きの起動に載せないのは、ハブが続きの起動では本数を判定せず（`_spawn_admitted` は `_seated_ok` だけを通す）、`held` を使わないためである
-- `_outcome`: 成功と停止の両方の結果へ渡す。空の `warnings` は `result.result` が置かない
+- `_outcome`: `_lane_seats` が返した `warnings` を、成功の結果と停止の結果の両方に載せる。`warnings` が空なら、`result.result` が結果に `warnings` の欄を作らない
 
 `--held` が `--replace` を要する規則（`_spawn_flags_error`）は変えない。通常の起動の `held` は、このコマンドの中だけで作る。
 
@@ -403,7 +403,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | `index_url`・`indexed_url` | URL を読めない | 壊れた `NDF_PROGRESS_DB` か索引 | `sqlite_path` の `UnsupportedUrl`（`make_url` より先に呼ぶ） | 呼び出し元へ返す | 本文に URL を出さない | `read_indexed` は読めない計画にする |
 | `open_existing` | 保存先か DB が無い、表のバージョンが違う | 消えたチェックアウト、移行の前 | 今の確認 | 呼び出し元へ返す | `StoreNotReady`・`StoreFormatNewer` | 何も作らず、ロックを放す |
 | `_try_shared` | 戻しがロックを排他で持つ | `ndf progress restore` の最中 | `try_flock` が偽 | 呼び出し元へ返す | `StoreInUse` | 待たない。次の呼び出しで読む |
-| `_readonly_engine` | 読み取り専用で開けない | ディレクトリに書けず `-shm` が無い、権限が無い | `sqlite3.OperationalError` を `_translated` が包む | 呼び出し元へ返す | `StoreUnreachable`（取り合いの文言なら `StoreBusy`） | 書き込み側の接続が開き直した後に読める |
+| `_readonly_engine` | 読み取り専用で開けない | ディレクトリに書けず `-shm` が無い、権限が無い | `sqlite3.OperationalError` を `_translated` が包む | 呼び出し元へ返す | `StoreUnreachable`。ただし SQLite の例外の文言がロックの取り合い（`database is locked` など、`_translated` が今 `StoreBusy` に分ける文言）なら `StoreBusy` | 書き込み側の接続が開き直した後に読める |
 
 ### 内部のデータと定数
 
@@ -439,8 +439,8 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | セクション | 書き直す中身 |
 | --- | --- |
 | 構成要素と責務 | `machine.py` に `read_indexed`・`machine_seats`、`progress/plan/cli.py` の `ndf lanes seats`、`domains/relay/seats.py` の行、ハブが通常の起動と再起動も `held` を数えること、`relay.seats` を足す |
-| 常に成り立つ条件 | 「起動の許可が数える数は、リレーハブが数える数以上」の行を、名前と登録簿を読めたときは同じ規則で作る、という行に直す。上限内を保つ保証を足す。成り立つ条件は決定 7 の (a)（実行中の行を持つ計画をすべて読めている）と (b)（読んでから判定するまでに、新しく行を持ったレーンが無い）である。超えた場合に数がどう変わるかと、超えた状態がいつ終わるかも書く |
-| リレーハブの起動の判定 | `spawn`（`--replace` なし）と `restart` の本数の判定を、動いているラッパーと `held` の和集合に直す。通常の起動がレーンの名前なら断る手順と行を足す。最後の段落を、上限を超えうるのは、上限を下げた直後と、上の条件 (a)（計画を読めている）か (b)（読んだ後に新しい行が無い）を欠く場面だけ、に直す |
+| 常に成り立つ条件 | 「起動の許可が数える数は、リレーハブが数える数以上」の行を、次の行に直す。レーンの名前と登録簿を読めたときは、起動の許可とリレーハブは同じ規則でレーンの集まりを作って数える。上限内を保つ保証を足す。成り立つ条件は決定 7 の (a)（実行中の行を持つ計画をすべて読めている）と (b)（読んでから判定するまでに、新しく行を持ったレーンが無い）である。超えた場合に数がどう変わるかと、超えた状態がいつ終わるかも書く |
+| リレーハブの起動の判定 | `spawn`（`--replace` なし）と `restart` の本数の判定を、動いているラッパーと `held` の和集合に直す。通常の起動に指定した名前が、実行中の行を持つレーンの名前（`held`）に含まれるときは起動を断る、という手順を本文に足し、判定の表にも 1 行足す。最後の段落を、上限を超えうるのは、上限を下げた直後と、上の条件 (a)（計画を読めている）か (b)（読んだ後に新しい行が無い）を欠く場面だけ、に直す |
 | マシンの計画の索引 | 下の形に直す |
 | 外部連携 | `ndf lanes seats` の小見出しと結果の形を足す |
 | エラー処理 | 名前を読めないとき（`held` を載せずに判定し、`warnings` に理由）と、`held` にある名前の通常の起動の行を足す |
@@ -453,7 +453,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 - 起動の許可はバージョンによらず数える。`ndf lanes seats` はバージョン 1 を開かず、次の起動の許可がバージョン 2 に書き直す
 - 確定仕様の今の記述 `{"version": 1, "cwd", "plan"}` は `plan_id` を欠いている。この記述も、この形へ直す
 
-索引を消す条件を直す課題（https://github.com/devbasex/ai-plugins/issues/4051 。詳細設計は [issue-4051-design-detail.md](./issue-4051-design-detail.md)）も同じセクションを書き直す。その実装が先なら、その文をバージョン 2 へ直す。後なら、そちらは消す時点と条件だけを足す。
+索引を消す条件を直す課題（https://github.com/devbasex/ai-plugins/issues/4051 。詳細設計は [issue-4051-design-detail.md](./issue-4051-design-detail.md)）も同じセクションを書き直す。#4051 の実装が先にマージされていれば、この課題の実装が、#4051 の足した索引の形の記述をバージョン 2 に直す。この課題の実装が先なら、#4051 の実装は索引を消す時点と条件の記述だけを足す。
 
 `skills/development-workflow/references/relay.md` は、同時に動かす数の上限の段落に追記する。足すのは、`ndf relay spawn`・`restart` が実行中の行を持つレーンも数えることである。
 
