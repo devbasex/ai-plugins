@@ -4,7 +4,9 @@
 
 ## 何が起きたか
 
-2026-11-29 22:41 JST、計画 p9 のレーン lrounds（#4850）で、工程「設計」が cross-review のステップ `review-fixed` の理由 `incomplete` で止まった。conductor が `ndf progress wait sprint:2cea9b46d998:p9-lrounds-r4-bc023389529f` を打つと、工程の失敗と次の 1 手は返らず、結果の形の誤りで終了コード 2 になった。
+2026-11-29 22:41 JST、1 本の PR のレビュー回数に上限を設ける機能（[#4850 cross-review: 1 本の PR のレビューが決まった回数で終わるようにする](https://github.com/devbasex/ai-plugins/issues/4850)）の開発を、AI が自動で進めていた。その途中で、工程「設計」が止まった。AI によるレビューと修正（cross-review）の最後のステップ（`review-fixed`）が、「欠けが残った」という理由（`incomplete`）で終わったためである。
+
+進行を担当する AI（conductor）が、工程の終わりを待つコマンド（`ndf progress wait sprint:2cea9b46d998:p9-lrounds-r4-bc023389529f`）を打った。すると、工程の失敗と次に打てる手は返らず、結果の形の誤りとして終了コード 2 で終わった。
 
 ```
 結果の形の誤り: allOf/2/then/required（required）: 'gaps' is a required property
@@ -13,7 +15,7 @@
 
 `ndf progress show` は、同じ工程「設計」を `failed`（`cause.kind: incomplete`、`gaps` なし）として正しく返した。conductor は show を読んで retry へ進めた。
 
-11.0.61 でも再発した（2026-11-30、PR #5013）。工程「実装」の単位のレビューに未解決の指摘（`held_finding`）が残り、conductor へ戻る所で、同じ誤りで終了コード 2 になった。#5042 でも、止まった結果の `wait` が同じ形の誤りで終わるため、`retry` を打っても承認ゲートへ着かなかった。
+11.0.61 でも再発した（2026-11-30、PR [#5013 CHANGELOG をファイルとして持つことをやめ、変更点を GitHub Release で届ける](https://github.com/devbasex/ai-plugins/pull/5013)）。工程「実装」の単位のレビューに未解決の指摘（`held_finding`）が残り、conductor へ戻る所で、同じ誤りで終了コード 2 になった。[#5042 工程「ドキュメントレビュー」のレビューが設計承認ゲートへ着けない](https://github.com/devbasex/ai-plugins/issues/5042) でも、止まった結果の `wait` が同じ形の誤りで終わるため、`retry`（止まった工程をやり直す操作）を打っても承認ゲートへ着かなかった。
 
 ## 種類
 
@@ -59,7 +61,7 @@ conductor が `wait` の結果から工程の失敗と routes を受け取れな
 - 結果へ載せる欠け（`gaps`）の出所
 
 含まない:
-- 工程が `incomplete` で止まる原因そのもの（cross-review のラウンドの枠は #5042、手で終える道は #5039）
+- 工程が `incomplete` で止まる原因そのもの（cross-review のラウンドの枠は [#5042](https://github.com/devbasex/ai-plugins/issues/5042)、手で終える道は [#5039](https://github.com/devbasex/ai-plugins/issues/5039)）
 - 結果の形（`result.schema.json`）の緩和。`incomplete` に `gaps` が必須という約束は変えない
 
 ## 前提

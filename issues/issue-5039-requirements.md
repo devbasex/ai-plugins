@@ -4,17 +4,19 @@
 
 ## 何が起きたか
 
-2026-12-01、計画 p9 のレーン lcrefac（#4879、モード `standard`）で、工程「ドキュメントレビュー」の設計のレビュー（cross-review）が予備延長枠を使い切って止まった（`no_extension_round`）。工程は「ステップが残した欠け 1 件」で失敗した。
+2026-12-01、ある機能（[#4879 cross-refactoring: 開いている課題をまとめて解き、1 回の実行が止まらずに終わるようにする](https://github.com/devbasex/ai-plugins/issues/4879)）の開発を、標準の流れ（`standard`）で AI が自動で進めていた。工程「ドキュメントレビュー」で、AI によるレビューと修正（cross-review）が回数の上限に達して止まった。上限とは、通常のラウンド、延長ラウンド、予備の延長枠（追加で回せるラウンド）を合わせた回数である。理由は `no_extension_round` で、工程は「ステップが残した欠け 1 件」で失敗した。
 
-conductor は残った指摘を直し、CI と単位の確かめ（`ndf plan units check --design-gate`）を通した。そのうえで、出力（`reviewed`・`design_units`・`mvv_gate`）を書き、`ndf progress finish` で工程を手で終えた。`finish` は「承認の記録が無いので回答を待つ」を返した。
+進行を担当する AI（conductor）は、残った指摘を直し、CI と単位の確かめ（`ndf plan units check --design-gate`）を通した。そのうえで、人が手で工程を終える操作（`ndf progress finish`）をした。このとき、レビュー済みの文書の一覧（`reviewed`）、設計の単位の一覧（`design_units`）、判断基準の確認結果（`mvv_gate`）を出力として渡した。`finish` は「承認の記録が無いので回答を待つ」を返した。
 
-続く `ndf progress next` は、承認資料を出さなかった。代わりに次を返した。
+続けて、次へ進める操作（`ndf progress next`）を打ったが、承認資料は出なかった。代わりに次が返った。
 
 ```
 承認の記録を組む値が無い: reviewed, design_units。承認資料は出さず、工程を初めから流し直すので、ndf progress next を打つ
 ```
 
-打ち直しても同じ結果が返り、そのたびにステップを未了へ戻す事象（`step_recorded` の `reset`）が増えるだけで、回答待ちから抜けなかった（事象 seq 57〜74）。抜けるには `ndf progress retry ... --later keep` で工程を開き直すしかなかった。
+打ち直しても同じ結果が返り、回答待ちから抜けなかった。抜けるには、工程を開き直す操作（`ndf progress retry ... --later keep`）しかなかった。
+
+エンジニア向けの補足: 打ち直すたびに、ステップを未了へ戻す事象（`step_recorded` の `reset`）が増えた（事象 seq 57〜74）。手で終えた回答待ちは `held_finish` が保持していた。
 
 ## 種類
 
@@ -64,8 +66,8 @@ NDF 11.0.63。ステートマシン `sprint:2cea9b46d998:p9-lcrefac-r1-306a555f5
 - `finish` が承認の記録を組めないときの断り方
 
 含まない:
-- 工程「ドキュメントレビュー」が `no_extension_round` で止まる原因（#5042）
-- `wait` の結果の形の誤り（#4857）
+- 工程「ドキュメントレビュー」が `no_extension_round` で止まる原因（[#5042](https://github.com/devbasex/ai-plugins/issues/5042)）
+- `wait` の結果の形の誤り（[#4857](https://github.com/devbasex/ai-plugins/issues/4857)）
 - 工程「ドキュメントレビュー」以外の工程を手で終える流れの変更
 
 ## 前提
@@ -107,7 +109,7 @@ NDF 11.0.63。ステートマシン `sprint:2cea9b46d998:p9-lcrefac-r1-306a555f5
 
 - 止まる原因: https://github.com/devbasex/ai-plugins/issues/5042
 - 同じ手で終える道で止まる結果の形: https://github.com/devbasex/ai-plugins/issues/4857
-- 見つけた場所: https://github.com/devbasex/ai-plugins/issues/4879（レーン lcrefac）
+- 見つけた場所: https://github.com/devbasex/ai-plugins/issues/4879（cross-refactoring の開発）
 
 ## リクエスト（原文）
 
