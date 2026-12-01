@@ -1,6 +1,6 @@
 # #5007 の詳細設計: 単位の PR を push する前に設定の静的解析を手元で通す
 
-設計書 [issue-5007-design.md](./issue-5007-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、設計書に畳まずに別ファイルにした。言葉の意味は設計書の「今の姿」の表にある。
+設計書 [issue-5007-design.md](./issue-5007-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、設計書に畳まずに別ファイルにした。言葉の意味は設計書の「今の姿」の表にある。そのうち題にも使う「単位の PR」は、スプリントの作業をレビューの単位に分けたうちの 1 つを載せ、スプリントブランチへ出す PR で、実装のプランが作る。
 
 ## 地図
 
@@ -345,8 +345,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_declared_test` | 設定を読めない | 壊れた `.ndf/project.json` | `declared.test_section` | 既定値で続ける（空のセクション。今の `_declared_ci_only` と同じ） | 出さない。静的解析のステップを外して組む | 設定を直して組み直せる |
 | `has_lint_suites` | 形の違う設定 | `test` が辞書でない | 関数の中の型の確かめ | 既定値で続ける（偽） | 出さない | 副作用が無い |
-| `_prepared` | 前のバージョンの `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。普及の前なので前の形を読まない |
-| `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す（今の `local_tests` と同じ扱い） | 今の `test` の始まりと同じ停止 | 設定をそろえて打ち直す |
+| `_prepared` | 前のバージョンの `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。NDF は利用者に広く使われる前の段階で、前のバージョンとの互換を持たない方針なので、前の形は読まない |
+| `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す。これまで、手元のテストの有無が 2 つの作業場所で食い違い、始まりの `test` がプランに無いときと同じ扱いにする | プランの実行が、渡された始まりのステップ `lint` をプランの中に見つけられずに止まる。止まり方は、始まりの `test` が無いときのこれまでの止まり方と同じで、この設計では変えない | 設定をそろえて打ち直す |
 
 ### 処理の手順
 
@@ -479,7 +479,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `lint-fix` | 作業の種類 | `contracts/worker/kinds.json` | `work`: `修正`、`summary`: 「プランの保存先（起動指示の state_dir）の lint.json の items と、log が指す suite ごとの出力を読んで静的解析の落ちを直し、作業場所でコミットする。検査は打ち直さない。入力 unit_file があれば、そのファイルを読んで単位の範囲に従う」、`skills`: `[]`、`excerpt`: null、`inputs`: `["branch"]`、`optional_inputs`: `["unit_file"]`、`cwd`: `worktree`、`outputs`: `[]` |
-| `CHECK_FIXES` | 定数 | `src/ndf/core/plan/model.py` | `frozenset({"fix", "ci-fix", "lint-fix"})`。入った元の停止理由 `check_failed` を引き上げの理由にし、費用を実装の割り付けに手戻りとして負わせる |
+| `CHECK_FIXES` | 定数 | `src/ndf/core/plan/model.py` | `frozenset({"fix", "ci-fix", "lint-fix"})`。この一覧の作業は、2 回目以降に起動するとき、その直前に止まった停止理由（`lint-fix` では `check_failed`）を worker へ渡す打ち直しの理由（`transition_decide.retry_reason` が返す値）にする。かかった費用は、実装の工程に割り当てた予算の手戻りとして数える（#2944）。`lint-fix` を足すのは、`fix`・`ci-fix` と同じ扱いにするためである |
 | 工程 `fix` の作業の並び | 設定値 | `contracts/domains/launch-experiments.json` の `id: fix` の行の `launches.worker` | `["fix", "ci-fix", "lint-fix", "fix-push", "fix-base"]`。`retries` は既に `check_failed` を持つ |
 
 この構成要素のための単体テストは足さない。この設計では定数と表へ値を足すだけで、引き上げの理由を決める関数（`transition_decide.retry_reason`）と割り付けを渡す関数は変えないためである。

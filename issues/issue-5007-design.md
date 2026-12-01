@@ -34,7 +34,7 @@ graph LR
   push -.->|拒まれた| fixp[fix-push] --> push
 ```
 
-外すステップの一覧（`LOCAL_TEST_STEPS`）は `test`・`test-all`・`ci-local`・`ci-local-before-review` の 4 つである。このうち `test-all` は `impl.json` に無いので、実装のプランから実際に外れるのは残りの 3 つだった。要求仕様書の受け入れ条件 8 とテスト設計の 8 は、一覧のとおり `test-all` も含めて「無い」ことを確かめる。
+外すステップの一覧（`LOCAL_TEST_STEPS`）は `test`・`test-all`・`ci-local`・`ci-local-before-review` の 4 つである。このうち `test-all` は `impl.json` に無いので、実装のプランから実際に外れるのは残りの 3 つだった。要求仕様書の受け入れ条件 8 とテスト設計の 8 が「無い」ことを確かめるのは、受け入れ条件 8 が挙げる `test`・`test-all`・`ci-local` の 3 つである（`test-all` は `impl.json` に無いが、受け入れ条件 8 が挙げるので含める）。`ci-local-before-review` も外れるが、受け入れ条件 8 の確かめには含めない。
 
 - 設計に要る今の構造は次の 4 つである
   - これまで、プランを組む処理（`ndf.core.route` の `expanded`）は、手元のテストのステップ（`LOCAL_TEST_STEPS`）を外していた。外すのは CI テストの設定があるときで、`without_steps` を使う。そこへ向かうルートは後ろのステップへ付け替えていた
@@ -84,7 +84,7 @@ graph LR
 | 要素 | 新設・変更 | この設計で足す責務 |
 | --- | --- | --- |
 | 実装のプランのテンプレート（`impl.json`） | 変更 | 3 つの push の前に静的解析のステップを置き、落ちたときの `lint-repeat` → `lint-fix` → `lint` の輪を持つ。既にあるステップの行き先を `lint` へ向ける上書きも、このファイルの各ステップの `next` に書く |
-| 共有のステップ（`parts/steps.json`） | 変更 | 静的解析のステップ（`lint`・`lint-repeat`・`lint-fix`）の定義を足す。既にある共有のステップ（`base-sync`・`fix-base`・`fix-push`・`ci-local`）の `next: push` は変えない。設計・マージ・確定仕様化などほかのプランも同じ定義を使っており、それらのプランには `lint` が無いからである |
+| 共有のステップ（`parts/steps.json`） | 変更 | 静的解析のステップ（`lint`・`lint-repeat`・`lint-fix`）の定義を足す。既にある共有のステップ（`base-sync`・`fix-base`・`fix-push`・`ci-local`）の定義の `next: push` は変えない。設計・マージ・確定仕様化などほかのプランも同じ定義を使っており、それらのプランには `lint` が無いからである。`ci-local` の行き先は `impl.json` が既に `push-fixed` へ上書きしており、この設計ではその上書きを `lint-fixed` に変える（下の「実装のプランのステップ」の表） |
 | 静的解析の実行（`ndf route lint`。モジュール `ndf.core.route.lint`） | 新設 | 打つ時点の作業場所の設定から静的解析の suite を選び、`command` を 1 本ずつ上限つきで走らせる。suite ごとの出力をファイルへ残し、合否を結果 JSON にする。すべて通れば原因の記録を消す |
 | 静的解析の suite の選び方（`ndf.testing.scoped`） | 変更 | 設定の `test` のセクションから、`kind` が `lint` で `command` を持つ suite を設定の順で返す関数を足す。プランを組む側と実行する側が同じ関数を使う |
 | suite 1 本ごとの上限の読み方（`ndf.testing.means`） | 変更 | 設定の `test.lint_suite_seconds` を読む関数を足す。無ければ `contracts/limits/route.lint.json` の値を使う（決定 4） |
@@ -105,7 +105,8 @@ graph LR
 | 名前 | `ndf route lint --result <結果 JSON のファイル> --log-dir <出力を置くディレクトリ> --causes-log <原因の記録のファイル>` |
 | 入力 | 打った場所（作業場所）から親のディレクトリへたどって見つけた設定 `.ndf/project.json` の `test.suites`。`kind` が `lint` で `command` が文字列の suite だけを、設定の順に使う。`scope_command` は使わない（決定 2） |
 | 出力（通った） | `--causes-log` のファイルを消す（無ければ何もしない）。`ndf route repeat` は記録の末尾から同じキーが続いた数を数えるので、通った時点で続きを切る。`status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "reason"}`。`metrics` に `runs`・`failed_suites`（空）・`skipped_suites`・`seconds`（合計） |
-| 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び。`--result` のファイルにも同じ結果 JSON を書く |
+| 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び |
+| 結果 JSON の書き先 | 通った・落ちた・上限を超えたのどれでも、同じ結果 JSON を標準出力と `--result` のファイルの両方へ書く |
 | 上限を超えた suite の打ち直し | すべての suite を 1 回ずつ打った後、上限を超えた suite だけを設定の順にもう 1 回打つ。上限は 1 回目と同じ秒数で、打ち直しは 1 回だけにする。打ち直しの結果（通った・落ちた・超えた）をその suite の結果とし、`items` のその suite に `retried: true` と 1 回目の `seconds` を残す。マシンが一時的に混んだだけなら、ここで通って先へ進む |
 | 出力（上限を超えた） | 打ち直しでも時間の上限を超えた suite が 1 本でもあれば、`status: stopped`、`cause.kind` が `check_timeout`。ほかに落ちた suite があっても、`check_timeout` を `check_failed` より優先する（直す worker が直しても、上限を超えた suite は通らないため）。`summary` に上限を超えた suite の名前・使った上限の秒数・上げ方（設定の `test.lint_suite_seconds`）を書き、落ちた suite があれば並べる。`metrics.timed_out_suites` に上限を超えた suite の名前を入れる |
 | 失敗の形 | 設定を読めない: `invalid`（終了コードは `contracts/exit_codes` の `invalid`）。suite が 1 本も無い: `ok`（「静的解析の suite が無い」。プランを組む側が外すので通常は打たれない） |
@@ -178,7 +179,7 @@ sequenceDiagram
 
 | 大項目 | 要求の条件 | 実現方式 | 確かめ方 |
 | --- | --- | --- | --- |
-| 性能・拡張性 | push の前に足す静的解析の待ちは、このリポジトリで設定の静的解析の suite をすべて走らせた実測の時間を超えない。上限の値は設計で実測して決める | 静的解析のステップは設定の suite の `command` を 1 回ずつ順に打つだけで、ほかの処理を足さない。2026-12-01 にこのリポジトリの 10 本をすべて打った実測は合計 18.1 秒（最長は `runtime-plugin-validate` の 7.2 秒）。通常の待ちはこの合計に収まる。suite 1 本ごとの上限 120 秒（最長の実測の約 16 倍）は、止まった検査を打ち切るための安全弁で、待ちの目標ではない。上限を超えた suite は 1 回だけ打ち直すので、10 本がすべて上限まで止まったときの最大は 2400 秒（120 秒 × 10 本 × 2 回）になる。これは検査が止まった異常のときだけ起きる | このリポジトリで単位の PR のプランを流し、`lint.json` で次の 2 つを見る。両方を満たせば合格とする。(1) `metrics.seconds` から `items` の `seconds` の合計を引いた差が 1 秒以内（ステップが suite の実行のほかに待ちを足さない）。(2) `metrics.seconds` が 36.2 秒（実測の合計 18.1 秒の 2 倍。マシンの混み具合の揺れの分）以内。上限で止まることは、テスト設計の「決定 4」の行の範囲テストで見る |
+| 性能・拡張性 | push の前に足す待ちは、設定の静的解析の suite を走らせる時間だけにし、ほかの待ちを足さない。待ちの上限の値は、このリポジトリで suite をすべて走らせて測った時間をもとに設計で決める | 静的解析のステップは設定の suite の `command` を 1 回ずつ順に打つだけで、ほかの処理を足さない。2026-12-01 にこのリポジトリの 10 本をすべて打った実測は合計 18.1 秒（最長は `runtime-plugin-validate` の 7.2 秒）。通常の待ちはこの合計に収まる。suite 1 本ごとの上限 120 秒（最長の実測の約 16 倍）は、止まった検査を打ち切るための安全弁で、待ちの目標ではない。上限を超えた suite は 1 回だけ打ち直すので、10 本がすべて上限まで止まったときの最大は 2400 秒（120 秒 × 10 本 × 2 回）になる。これは検査が止まった異常のときだけ起きる | このリポジトリで単位の PR のプランを流し、`lint.json` で次の 2 つを見る。両方を満たせば合格とする。(1) `metrics.seconds` から `items` の `seconds` の合計を引いた差が 1 秒以内（ステップが suite の実行のほかに待ちを足さない）。(2) `metrics.seconds` が 36.2 秒（実測の合計 18.1 秒の 2 倍。マシンの混み具合の揺れの分）以内。上限で止まることは、テスト設計の「決定 4」の行の範囲テストで見る |
 | 運用・保守性 | 静的解析が落ちたとき、プランの進行の記録とステップの結果に、落ちた suite の名前と出力の場所が残る | 結果 JSON（`{state_dir}/lint.json`）の `items` に suite ごとの名前・コマンド・終了コード・出力のファイル（`{state_dir}/lint-logs/<suite の名前>.log`）を、`summary` と `metrics.failed_suites` に落ちた suite の名前を載せる。プランの実行はステップの結果 JSON を進行の記録へそのまま残す | 落ちる suite を持つ設定で `ndf route lint` を打ち、結果 JSON の `summary`・`items` と出力のファイルを見る |
 
 ## 決定の記録
@@ -243,7 +244,7 @@ sequenceDiagram
 - **質問**: 静的解析の落ちの「同じ原因」を何で見分け、上限で止まったときの停止理由に suite の名前をどう載せるか
 - **選んだ案**: `cause_key` が結果の `metrics.failed_suites` を読み、空でなければ 3 つ目の要素としてキーへ足す。空のときはこれまでと同じキーにし、手元のテストと CI の落ちの数え方を変えない
 - 採らなかった案: 落ちた suite の名前を `metrics.failed_tests` に入れる。テストの id として読む処理が、suite の名前をファイルとして扱う（`ndf route test --failed-from`・CI の落ちの範囲の組み立て）
-- 採らなかった案: 停止理由の種類を `check_failed` でなく新しい種類にする。`check_failed` の意味は「テスト以外のチェックが落ちた」で、そのまま当たる（静的解析・文書の検査・PR の本文の検査）
+- 採らなかった案: 停止理由の種類を `check_failed` でなく新しい種類にする。停止理由の種類の定義（`contracts/causes/check_failed.json`）では、`check_failed` の意味は「テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた」で、静的解析の落ちにそのまま当たる。要求仕様書の失敗の集計の表は、CI の結果を読むステップが返した `check_failed` を「push の後の CI が落ちた」とまとめて数えたもので、この定義とは別の見出しである
 - **代償**: 原因のキーの形が 2 通りになる
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」（MVV バージョン 11）
 
