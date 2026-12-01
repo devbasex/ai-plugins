@@ -118,6 +118,9 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 - merge queue のグループの方式を `ALLGREEN` にする
 - テンプレートの `NDF_TAG` を、動かす NDF のタグに書き換える
 
+**次の順番は、`merge.method` が `merge-queue` で、承認した PR を `ndf ci merge --approved-config` でキューへ入れる設定のリポジトリに当たる。**
+CD の workflow がマージする設定や、人がマージする設定（`merge.actor: human`）は、このセクションの対象外である。
+
 **置く順番は、ファイルを置く PR のマージが先で、ルールセットの変更が後である。** 必須のチェック `ndf-release-config` を先に足すと、
 まだ無いチェックをすべての PR が待って止まる。次の順に進める。
 
