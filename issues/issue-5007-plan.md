@@ -1,0 +1,128 @@
+# #5007: 単位の PR を push する前に設定の静的解析を手元で通す
+
+受け入れ条件のハッシュ値: #5007=adb106862829
+
+## 関連リンク
+
+- 要求仕様: [issue-5007-requirements.md](./issue-5007-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5007 ）。受け入れ条件は `5007:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5007-design.md](./issue-5007-design.md)。詳細設計書は [issue-5007-design-detail.md](./issue-5007-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- モード: `standard`（実装のプランのステップの並びと手順書が変わり、公開インタフェースに触れるため。実装計画を省く条件を満たさない）
+
+## 修正対象
+
+詳細設計書の「地図」から引き写す。パスは `plugins/ndf/` からの相対で書く。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `src/ndf/testing/scoped.py` | 新設: 型 `LintSuite`・`lint_suites` |
+| `src/ndf/testing/means.py` | 新設: `lint_suite_seconds` |
+| `contracts/limits/route.lint.json` | 新設（suite 1 本の上限の既定値 120 秒） |
+| `contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | `test.lint_suite_seconds` を足す（2 つは同じ内容の写し） |
+| `src/ndf/core/route/lint.py` | 新設: `ndf route lint` の本体（`cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes`、型 `Ran`） |
+| `src/ndf/core/route/__init__.py` | `_parser` にサブコマンド `lint`。定数 `LINT_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）。`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` に `lint` |
+| `contracts/causes/check_timeout.json` | 新設（停止理由の種類 `check_timeout`） |
+| `contracts/version.json` | コントラクトのバージョンを 1 つ上げ、指紋の行を足す |
+| `src/ndf/core/route/repeat.py` | 新設: `_failed_suites`。変更: `cause_key` |
+| `contracts/templates/parts/steps.json` | 共有のステップ `lint`・`lint-repeat`・`lint-fix` を足す |
+| `contracts/templates/impl.json` | 3 つの push の前に静的解析のステップを置き、既にあるステップの行き先を付け替える |
+| `contracts/worker/kinds.json` | 作業の種類 `lint-fix` |
+| `contracts/domains/launch-experiments.json` | 工程 `fix` の作業の並びに `lint-fix` |
+| `src/ndf/core/plan/model.py` | 定数 `CHECK_FIXES` に `lint-fix` |
+| `src/ndf/contracts/worker_kinds.py` | `VALUES_SHAPE`・`write_values`・`plan_values`・`hand_plan_values` に `lint` |
+| `src/ndf/progress/invoke.py` | 新設: `has_lint_suites`。変更: `PreparedPlan`・`prepare_plan`・`_prepared`・`plan_path` |
+| `src/ndf/progress/units_invoke.py` | 定数 `CI_STEPS` に `lint-fixed`。`Context`・`_unit_context`・`_start_unit` に `lint` |
+| `src/ndf/progress/units_flow.py` | `resume_of` に `lint` |
+| `skills/development-workflow/SKILL.md`・`agents/worker.md` | 手順書（詳細設計書の「手順書」） |
+| `tests/route/test_lint.py` | 新設: `ndf route lint` と原因のキーの範囲テスト |
+| `tests/route/test_flows.py`・`tests/progress/test_invoke.py`・`tests/progress/test_invoke_per_unit.py`・`tests/progress/test_units_invoke.py`・`tests/testing/test_scoped.py`・`tests/testing/test_means.py`・`tests/contracts/test_worker_kinds_shape.py` | 詳細設計書の「単体テストの観点」 |
+
+見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+
+## タスク分解
+
+### Task 1: 今のプランの組み方を固定する退行テスト
+- **対象ファイル:** `tests/route/test_flows.py`・`tests/progress/test_invoke.py`
+- **変更内容:** 静的解析の suite を持たない設定で、単発の入口（`ndf route render implement`）と工程からの入口の両方で組んだ実装のプランのステップとルートを、今の形のまま固定する。CI テストの設定があるときに `test`・`test-all`・`ci-local` のステップが無いことも固定する
+- **満たす受け入れ条件:** 5007:7・5007:8
+- **進め方:** 今の振る舞いで通るテストを書いてコミットする（後のタスクで、静的解析の suite の無いリポジトリのプランが変わらないことを確かめるためのもの）
+
+### Task 2: 設定から静的解析の suite と 1 本ごとの上限を読む
+- **対象ファイル:** `src/ndf/testing/scoped.py`・`src/ndf/testing/means.py`・`contracts/limits/route.lint.json`・`contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json`・`tests/testing/test_scoped.py`・`tests/testing/test_means.py`
+- **変更内容:** `LintSuite`・`lint_suites`（`kind: lint` で `name` と `command` を持つ suite を設定の順に返す。`scope_command` は読まない。決定 2）・`lint_suite_seconds`（正の数だけを返す）・上限の既定値 120 秒（決定 4）・設定の形に `test.lint_suite_seconds`
+- **満たす受け入れ条件:** 5007:2
+- **進め方:** 失敗するテスト（`kind` を省いた suite と `kind: test` の suite を返さない・形の違う要素を読まない・0・負・真偽値の上限は None）→ 通す最小実装 → 整理
+
+### Task 3: `ndf route lint` で設定の静的解析の suite を打ち、結果 JSON にする
+- **対象ファイル:** `src/ndf/core/route/lint.py`・`src/ndf/core/route/__init__.py`・`contracts/causes/check_timeout.json`・`contracts/version.json`・`tests/route/test_lint.py`
+- **変更内容:** `cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes` と、`_parser` のサブコマンド `lint`。終了コード 127 の suite は `skipped` にする（決定 3）。上限を超えた suite は全体の後に 1 回だけ打ち直し、2 回目も超えれば `check_timeout` にする（決定 4）。すべて通れば原因の記録を消す。停止理由の種類 `check_timeout` を足し、`scripts/check-ndf-contracts.py` が示す指紋でコントラクトのバージョンを上げる
+- **満たす受け入れ条件:** 5007:2・5007:8
+- **進め方:** 失敗するテスト（コマンドを起動する関数を差し替え、子のプロセスを起動しない。設定の順に打つ・`kind: test` を打たない・127 は飛ばす・上限超過の打ち直しは 1 回だけ・設定の上書きの秒数を渡す・落ちた suite の出力がファイルに残る）→ 通す最小実装 → 整理
+
+### Task 4: 同じ原因のキーに落ちた suite の名前を含める
+- **対象ファイル:** `src/ndf/core/route/repeat.py`・`tests/route/test_lint.py`
+- **変更内容:** `_failed_suites` を足し、`cause_key` が `metrics.failed_suites` を整列してキーに含める。空なら今と同じキー（決定 6）
+- **満たす受け入れ条件:** 5007:4
+- **進め方:** 失敗するテスト（同じ suite が上限まで続くと `fix_limit` で `summary` に suite の名前が入る・集まりが変われば数え直す・`ndf route lint` が通った後は 1 回目から数える・`failed_suites` の無い結果のキーは今と同じ）→ 通す最小実装 → 整理
+
+### Task 5: 実装のプランの 3 つの push の前に静的解析のステップを置く
+- **対象ファイル:** `contracts/templates/parts/steps.json`・`contracts/templates/impl.json`・`contracts/worker/kinds.json`・`contracts/domains/launch-experiments.json`・`src/ndf/core/plan/model.py`・`src/ndf/core/route/__init__.py`・`src/ndf/contracts/worker_kinds.py`・`tests/route/test_flows.py`・`tests/contracts/test_worker_kinds_shape.py`
+- **変更内容:** 共有のステップ `lint`・`lint-repeat`・`lint-fix` と、`impl.json` の `lint`・`lint-reviewed`・`lint-fixed` と行き先の上書き（決定 1）。作業の種類 `lint-fix`・`CHECK_FIXES`・工程 `fix` の作業の並び。`LINT_STEPS`・`_declared_test` と、`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` が設定に静的解析の suite が無いとき静的解析のステップを外す（決定 5）。`worker_kinds.py` の値に `lint` を足す
+- **満たす受け入れ条件:** 5007:1・5007:3・5007:5・5007:6・5007:7・5007:8
+- **進め方:** 失敗するテスト（落ちる suite の結果で `lint` → `lint-repeat` → `lint-fix` → `lint` と進み通るまで `push` を打たない・修正の後の push へ向かうルートが CI テストの設定がある・無いの両方で静的解析を通る・`check_timeout` へのルートが無い・ほかのテンプレートの `base-sync`・`fix-base`・`fix-push` の行き先は `push` のまま・suite の無い設定では Task 1 のプランと一致）→ 通す最小実装 → 整理
+
+### Task 6: 工程からの起動と単位の再開でも、静的解析の有無でプランを組む
+- **対象ファイル:** `src/ndf/progress/invoke.py`・`src/ndf/progress/units_invoke.py`・`src/ndf/progress/units_flow.py`・`tests/progress/test_invoke.py`・`tests/progress/test_invoke_per_unit.py`・`tests/progress/test_units_invoke.py`
+- **変更内容:** `has_lint_suites`・`PreparedPlan` の `lint`・`prepare_plan`・`_prepared`（保存した値の `lint` で組み、再開で設定を読み直さない）・`plan_path`。`CI_STEPS` に `lint-fixed`。`Context`・`_unit_context`・`_start_unit`・`resume_of`（手元のテストが無く静的解析があれば始まりを `lint` にする）
+- **満たす受け入れ条件:** 5007:1・5007:7
+- **進め方:** 失敗するテスト（工程からの入口でも suite の無い設定は Task 1 のプランと一致・`lint` の無い前の版の `values.json` は組み直す・待つチェックが無い単位に `lint-fixed` が無く `lint` と `lint-reviewed` は残る・再開の始まり）→ 通す最小実装 → 整理
+
+### Task 7: 手順書に push の前の静的解析を書く
+- **対象ファイル:** `skills/development-workflow/SKILL.md`・`agents/worker.md`
+- **変更内容:** 「テストを CI に寄せる」から、静的解析のコマンドを `ndf route test` に自分で渡す手順を消し、プランが 3 つの push の前に設定の `kind: lint` の suite を走らせること、上限は `test.lint_suite_seconds` で上げられることを書く。worker の定義は、静的解析は push の前にプランが走らせ、`lint-fix` は結果（`lint.json`）と suite ごとの出力を読むと書き直す
+- **満たす受け入れ条件:** 5007:9
+- **進め方:** テスト駆動を適用しない。文書だけの変更で、文言のテストは書かない（リポジトリの決まり）。差分をレビューで見る
+
+## レビューの単位
+（`ndf plan units render` が単位のファイルから表を作る。手で書かない）
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 退行テストと設定の読み方 | Task 1・2 | 5007:2・5007:7・5007:8 | 230 | 1 | 無し | 1 |  |
+| 静的解析のコマンド | Task 3・4 | 5007:2・5007:4・5007:8 | 500 | 2 | 退行テストと設定の読み方（ndf route lint が scoped.lint_suites と means.lint_suite_seconds と上限の設定 route.lint.json を読む） | 2 |  |
+| 実装のプランの静的解析のステップ | Task 5・6・7 | 5007:1・5007:3・5007:5・5007:6・5007:7・5007:8・5007:9 | 580 | 3 | 静的解析のコマンド（テンプレートのステップが ndf route lint を打ち、同じ core/route/__init__.py を触る）、退行テストと設定の読み方（静的解析の suite の無い設定のプランが今と同じことを、先に固定した退行テストで確かめ、同じ test_flows.py・test_invoke.py を触る） | 3 |  |
+
+## 並列と直列
+（同じく `render` が作る）
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 退行テストと設定の読み方 | 退行テストと設定の読み方: 無し | 無し |
+| 2 | 静的解析のコマンド | 静的解析のコマンド: 無し | 退行テストと設定の読み方 → 静的解析のコマンド: ndf route lint が scoped.lint_suites と means.lint_suite_seconds と上限の設定 route.lint.json を読む |
+| 3 | 実装のプランの静的解析のステップ | 実装のプランの静的解析のステップ: 無し | 静的解析のコマンド → 実装のプランの静的解析のステップ: テンプレートのステップが ndf route lint を打ち、同じ core/route/__init__.py を触る<br>退行テストと設定の読み方 → 実装のプランの静的解析のステップ: 静的解析の suite の無い設定のプランが今と同じことを、先に固定した退行テストで確かめ、同じ test_flows.py・test_invoke.py を触る |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（プレリファクタリング） | しない | 触るファイルで大きいのは `core/route/__init__.py` 969 行・`progress/units_invoke.py` 967 行・`progress/invoke.py` 921 行。7 タスクのうち同じファイルを触る割合が最も高いのは `core/route/__init__.py` の 2 タスク（29%）で、どのタスクも関数の引数を 1 つ足すか定数を足す変更である。覆うテストは `test_invoke.py` 64・`test_flows.py` 46・`test_units_invoke.py` 40 件 |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | 設定の `test` のセクションから `local_tests` と `lint` を求める処理（`core/route/__init__.py` の `_write_plan`・`progress/invoke.py` の `prepare_plan`・`progress/units_invoke.py` の `_unit_context`） | 3 つの入口が同じ 2 つの真偽値を別々に求め、同じ引数の組で `render` 系へ渡すため |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| `impl.json` と `core/route/__init__.py` は cross-review の作り直し（ https://github.com/devbasex/ai-plugins/issues/4850 ）でも変わる | マージ先を取り込んで衝突したら、ステップのルートを設計書の「実装のプランのステップ」の表に合わせて直し、Task 5 のテストで確かめる |
+| 単位「静的解析のコマンド」をマージした後、単位「実装のプランの静的解析のステップ」より前に工程からの起動で組んだプランは、まだ静的解析のステップを持たない | 振る舞いは今と同じで、壊れない。静的解析が走るのは最後の単位のマージの後である |
+| 単位「静的解析のコマンド」（見込み 500 行）と「実装のプランの静的解析のステップ」（見込み 580 行）は、1 単位の目安 400 行を超え、レビューの差分が大きい | 上限 1,000 行には収まる。`render` が示した分け方の案は採らない。Task 4 は Task 3 と同じテストのファイルを触る 70 行で、分けても読む量が減らない。Task 5 は `worker_kinds.write_values` の引数に `lint` を足し、Task 6 の `progress/invoke.py` がそれを呼ぶ。分けると、間の単位で呼び出しの引数が合わずテストが通らない |
+| `values.json` の形に `lint` を足すため、前の版で保存した値は読めない | 設計どおり `prepare_plan` が組み直す（普及の前なので前の形を読まない）。Task 6 のテストで確かめる |
+
+## 切り戻し手順
+
+- データ移行は無い。単位の PR を revert すれば戻る。保存済みの `values.json` に `lint` が残っても、戻した版はそのキーを読まずに値を使う（`worker_kinds._has_shape` は形に無いキーを見ない）。戻した版のテンプレートには静的解析のステップが無いので、組んだプランは今と同じになる
+
+## 完了の定義
+
+- [ ] 受け入れ条件（5007:1〜9）をすべて満たし、条件ごとに検証手段と結果が対応している
+- [ ] 範囲テスト（`uv run --frozen --project . --all-extras pytest <変えた処理のテスト> -q`）と、設定の静的解析の suite が通る。全体テストは CI で通す
+- [ ] このリポジトリで `ndf route render implement` を打ち、`push` の前に静的解析のステップがあり、走らせるコマンドが設定の静的解析の suite と一致する（要求仕様書の「検証手段」の手動確認）
