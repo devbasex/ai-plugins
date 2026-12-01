@@ -9,6 +9,83 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "answer",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "plan": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "request": {
+          "type": "string",
+          "description": "開いているリクエストのキー",
+          "x-ndf-positional": true
+        },
+        "--result": {
+          "type": "string",
+          "description": "回答の語（利用者に問わずに戻すときは returned）"
+        },
+        "--reason": {
+          "type": "string"
+        },
+        "--by": {
+          "type": "string",
+          "enum": [
+            "human",
+            "organizer"
+          ],
+          "description": "回答した者。承認は human だけが記録できる"
+        },
+        "--gate": {
+          "type": "string",
+          "description": "承認ゲートの質問の id（routes の値）"
+        },
+        "--head": {
+          "type": "string",
+          "description": "見た PR の head の SHA"
+        },
+        "--material-sha256": {
+          "type": "string",
+          "description": "見た承認資料の sha256"
+        },
+        "--body-sha256": {
+          "type": "string",
+          "description": "見た PR の本文の sha256（#4446）"
+        },
+        "--title-sha256": {
+          "type": "string",
+          "description": "見た PR の題の sha256（承認の質問の文は題から作る。#4446）"
+        },
+        "--presentation": {
+          "type": "string",
+          "description": "利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）"
+        },
+        "--notes": {
+          "type": "string",
+          "description": "変更要求（request_changes）の指摘ファイル"
+        },
+        "--drop": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "設計承認ゲートで外す課題の番号"
+        }
+      },
+      "required": [
+        "subcommand",
+        "plan",
+        "request",
+        "--result",
+        "--reason",
+        "--by"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "answered",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -24,6 +101,38 @@
         "subcommand",
         "sprint_id",
         "--answer"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "decided",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "sprint_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--questions": {
+          "type": "string",
+          "description": "AskUserQuestion の questions を書いた JSON のファイル"
+        },
+        "--choice": {
+          "type": "string",
+          "description": "選んだ選択肢（推奨の選択肢）"
+        },
+        "--reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subcommand",
+        "sprint_id",
+        "--questions",
+        "--choice",
+        "--reason"
       ]
     },
     {
@@ -128,6 +237,28 @@
       "required": [
         "subcommand",
         "plan_file"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "keep",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "plan": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--lock-fd": {
+          "type": "integer",
+          "description": "移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "plan"
       ]
     },
     {
@@ -292,6 +423,15 @@
         },
         "--reason": {
           "type": "string"
+        },
+        "--level": {
+          "type": "string",
+          "enum": [
+            "major",
+            "minor",
+            "patch"
+          ],
+          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）"
         }
       },
       "required": [
@@ -712,6 +852,10 @@
             "type": "string"
           },
           "description": "知らせ済みの止まり（<レーン>/<行>）"
+        },
+        "--keeper-down-known": {
+          "type": "boolean",
+          "description": "見守りプロセスが居ないことを通知済みとする（前の wait の next が渡す）"
         }
       },
       "required": [

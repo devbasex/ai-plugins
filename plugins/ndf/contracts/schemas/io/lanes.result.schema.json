@@ -29,12 +29,12 @@
           "type": "string",
           "description": "計画の状態（init・start・status・wait）"
         },
-        "run_pid": {
+        "keep_pid": {
           "type": [
             "integer",
             "null"
           ],
-          "description": "切り離して起動した耐久ワークフローの pid（start）。実行中の計画で耐久ワークフローが動いていれば起動せず null"
+          "description": "切り離して起動した見守りプロセスの pid（start）。見守りプロセスが動いていれば起動せず null"
         },
         "lane_machine_id": {
           "type": "string",
@@ -60,7 +60,7 @@
             "string",
             "null"
           ],
-          "description": "リクエストのキー（request close・question）"
+          "description": "リクエストのキー（request close・question・answer）"
         },
         "opened": {
           "type": "boolean",
@@ -75,7 +75,7 @@
         },
         "result": {
           "type": "string",
-          "description": "まとめたリリースの回答（release）"
+          "description": "回答の語（release・answer）"
         },
         "seq": {
           "type": [
@@ -114,7 +114,7 @@
           "items": {
             "type": "object"
           },
-          "description": "開いているリクエスト（status）"
+          "description": "開いているリクエスト（status）。answer（回答の記録）と delivered（回答を渡した記録の via）は記録のあるリクエストだけ"
         },
         "closed_requests": {
           "type": "array",
@@ -122,6 +122,13 @@
             "type": "object"
           },
           "description": "閉じたリクエストと回答（status）"
+        },
+        "decided": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "レーンが自分で決めた質問の記録（status）。lane・row・questions・choice・reason"
         },
         "complete": {
           "type": "boolean",
@@ -138,12 +145,19 @@
           },
           "description": "リリースの回答 → リクエストの数（status）"
         },
+        "formats": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "打った NDF の形の番号（status）。名前 → 番号。見守りプロセスが導入済みのバージョンの値を読み、計画が記録した値と違うバージョンへは移らない"
+        },
         "outcome": {
           "type": [
             "string",
             "null"
           ],
-          "description": "耐久ワークフローの終わり方（run）"
+          "description": "耐久ワークフローの終わり方（run）か、見守りプロセスの終わり方（keep）"
         },
         "launched": {
           "type": "array",

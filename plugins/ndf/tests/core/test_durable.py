@@ -75,6 +75,17 @@ def test_launch_names_executor_and_application_after_the_key(tmp_path):
     assert [(r.run_name, r.workflow_id, r.status) for r in records] == [(name, "wf-named", "SUCCESS")]
 
 
+def test_session_records_the_revision_in_the_app_version(tmp_path):
+    root = tmp_path / "state"
+    with durable.session(root, "revised-key", revision=2):
+        durable.start(flow, "wf-revised", [])
+    durable.release_store(root)
+
+    retired = root / "dbos" / "retired" / f"{durable.run_name('revised-key')}.sqlite"
+    (record,) = durable.workflows(f"sqlite:///{retired}")
+    assert record.app_version == durable.app_version("revised-key", 2) != durable.app_version("revised-key")
+
+
 @pytest.fixture
 def ordered(monkeypatch):
     """`session` の中の段取り（ロック・片付け・DBOS の起動と終了・退避）を差し替え、呼ばれた順を記録する。"""
@@ -90,7 +101,7 @@ def ordered(monkeypatch):
 
     monkeypatch.setattr(durable, "run_lock", lock)
     monkeypatch.setattr(durable, "sweep", lambda _root: order.append("sweep"))
-    monkeypatch.setattr(durable, "launch", lambda _url, _key: order.append("launch"))
+    monkeypatch.setattr(durable, "launch", lambda _url, _key, _revision=0: order.append("launch"))
     monkeypatch.setattr(durable, "shutdown", lambda: order.append("shutdown"))
     monkeypatch.setattr(durable, "retire", lambda _root, _key: order.append("retire"))
     return order

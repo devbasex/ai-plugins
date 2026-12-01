@@ -352,12 +352,12 @@ def _mark(conn: sa.Connection, sprint_id: str, build: Callable[[LaneRow], model.
     return checked_write(conn, plan_id, lane, [build(row)])[0]
 
 
-def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any]) -> Optional[int]:
-    """オーガナイザーが送った回答を、スプリントを持つレーンの行へ載せる（3346-5）。
+def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any], actor: str = "organizer") -> Optional[int]:
+    """回答を、スプリントを持つレーンの行へ載せる（3346-5）。`actor` は書き込み元（リリースの結果は耐久ワークフローが載せる）。
 
     載った時点が、そのレーンの conductor が次の `ndf progress next` を打つ契機になる。レーンの外なら None。
     """
-    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_answered", "organizer", r.key, payload={"answer": answer}))
+    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_answered", actor, r.key, payload={"answer": answer}))
 
 
 def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:

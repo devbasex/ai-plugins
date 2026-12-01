@@ -9,6 +9,9 @@
 | スプリント実行計画 | `sprint_plan` | 課題のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される | 実行計画 | — | `plugins/ndf/contracts/workflow/sprint-plan.schema.json` |
 | 並列開発計画 | `parallel_plan` | 計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ | 並列の計画 | — | `plugins/ndf/contracts/workflow/parallel-plan.schema.json` |
 | 計画の作業 | `plan_work` | スプリント実行計画に並べる 1 件。課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する | — | — | `plugins/ndf/contracts/workflow/sprint-plan.schema.json` |
+| 見守りプロセス | `keep` | 計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
+| 回答の返送 | `deliver` | オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
+| リリースの提示のリクエスト | `release_ready` | 耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | バンドル | `bundle` | 1 本の設計 Pull Request で決める課題の集合 | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 課題グループ | — | マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 変更重複 | — | 2 つの Pull Request が同じファイルを触ること。セクション（見出し）・関数の単位で程度を分ける | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
@@ -136,6 +139,6 @@
 | 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 空いた時間にやることの一覧 | — | 計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 割り当て | — | 耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| 見守りプロセス | `keep` | 並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | — |
-| 回答の返送 | — | オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | — |
-| リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | — |
+| 見守りプロセス | `keep` | 並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
+| 回答の返送 | — | オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
+| リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |

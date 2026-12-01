@@ -89,6 +89,7 @@
       {"name": "ndf.domains.worktree.guard_decide.MAX_LISTED", "kind": "implementation", "reason": "案内の文に並べるパスの件数。表示の都合で決めた"},
       {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "セッションの始めの案内に並べる変更の件数。表示の都合で決めた"},
       {"name": "ndf.progress.lane.machine.LOCK_POLL_SECONDS", "kind": "implementation", "reason": "起動の排他を取り直す間隔。待ちの上限は方針 parallel-machine.admit-lock が持つ"},
+      {"name": "ndf.progress.plan.deliver.STARTUP_SECONDS", "kind": "implementation", "reason": "耐久ワークフローが ndf relay answer を待つ時間のうち、ラッパーの入力を待つ上限（relay.lanes-ask の answer_seconds）の外の、サブコマンドの起動と結果の出力の分（#4304）。待ちの上限は answer_seconds が持ち、この値は打つ側の時間切れを上限より後ろへずらすだけ"},
       {"name": "ndf.testing.records.SECONDS_PER_DAY", "kind": "external", "reason": "1 日の秒数（単位の換算）"},
       {"name": "ndf.testing.slots.POLL_SECONDS", "kind": "implementation", "reason": "スロットとメモリを確かめる間隔。待ちの上限は方針 test-slots.wait が持つ"}
     ]

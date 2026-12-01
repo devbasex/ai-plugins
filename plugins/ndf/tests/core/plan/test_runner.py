@@ -479,3 +479,13 @@ def test_answer_record_scenes(request, scene, values):
 def test_step_env_names_the_plan_run_the_step_and_its_nth_run():
     assert runner.plan_step_env("run-1", "s", 3) == {"NDF_PLAN_RUN_ID": "run-1", "NDF_STEP_ID": "s", "NDF_STEP_ATTEMPT": "3"}
     assert runner.plan_step_env(None, "s", 1) == {"NDF_STEP_ID": "s", "NDF_STEP_ATTEMPT": "1"}
+
+
+def test_final_result_carries_the_merge_of_this_run_only(two_steps):
+    """プランの結果の `metrics.merge` は、この回のステップが残したマージの結果である（#4304 の Task 7）。別の回の記録は載せない。"""
+    records._keep_merge(two_steps.state_dir, "run-other", "merged")
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert "merge" not in out["metrics"]
+    records._keep_merge(two_steps.state_dir, two_steps.run_id, "deferred")
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert out["metrics"]["merge"] == "deferred"

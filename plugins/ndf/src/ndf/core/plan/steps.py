@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import process_group
+from ndf import contracts, process_group
 from ndf.adapters import git, run_log
 from ndf.contracts import exit_codes, limits, result
 from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
@@ -48,6 +48,12 @@ STEPS_DIR = "steps"
 PID_SUFFIX = ".pid.json"
 LOG_SUFFIX = ".log"
 RUN_STEP_LIMIT = "supervise.run-step"
+# マージの結果の語（`ndf ci merge` の `metrics.merge`）。プランの結果の `metrics.merge` に引き継ぐ（#4304 の Task 7）
+MERGE_VALUES = contracts.schema_enum(contracts.schema_path("io/plan.result"), "/properties/metrics/properties/merge")
+# マージ済みを表す語（`ndf ci merge` がマージした・マージ済みだった）。済んだかの確かめで飛ばしたマージは `already` にする
+MERGED, ALREADY = "merged", "already"
+# マージを打つステップのコマンドの先頭
+MERGE_COMMAND = tuple(result.command("ci", "merge")["argv"])
 
 
 class StepRefused(Exception):
@@ -141,6 +147,7 @@ def _plain(status: str, kind: Optional[str], summary: str, code: Optional[int]) 
         "outputs": None,
         "gaps": None,
         result.MISSING_OUTPUTS: None,
+        "merge": None,
     }
 
 
@@ -173,7 +180,15 @@ def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
         "presentation_path": _presentation_path(found),
         "production": _gate_reaches_production(found),
         "launch": _launch_values(found),
+        "merge": _merge_value(found),
     }
+
+
+def _merge_value(found: dict[str, Any]) -> Optional[str]:
+    """`ndf ci merge` の結果のマージの語（`metrics.merge`。#4304 の Task 7）。無いか知らない語なら None。"""
+    metrics = found.get("metrics")
+    got = metrics.get("merge") if isinstance(metrics, dict) else None
+    return got if got in MERGE_VALUES else None
 
 
 def _launch_values(found: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -219,7 +234,9 @@ def _probe(ctx: StepContext, step: Step, timeout: float) -> Optional[dict[str, A
         return _stopped("precondition", f"ステップ {step.id} の probe を打てない: {exc}")
     found = outcome_of(step, done.returncode, done.stdout)
     if found["status"] == OK:
-        return {**found, "summary": f"済んでいた（{step.id} の probe）"}
+        # マージのステップを確かめで飛ばしたときは、マージ済みを確かめたのでマージの語を `already` にする（#4304 の Task 7）
+        merge = ALREADY if tuple(step.run[: len(MERGE_COMMAND)]) == MERGE_COMMAND else found["merge"]
+        return {**found, "summary": f"済んでいた（{step.id} の probe）", "merge": merge}
     not_yet = found["code"] == exit_codes.code_of("failed") and last_json(done.stdout) is None
     if found["kind"] == "not_applicable" or not_yet:
         return None

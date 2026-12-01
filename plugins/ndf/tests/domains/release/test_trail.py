@@ -516,8 +516,9 @@ def test_present_fixes_the_four_values_the_repo_and_the_pr(monkeypatch, capsys, 
     --after を持つ。結果は writer・merger・repo を返す。"""
     hub = _release_hub(monkeypatch, repo="up/stream")
     got = _present(capsys, last_result, tmp_path)
-    assert got["status"] == "gate" and got["outputs"] == {"head": HEAD, "writer": "answer", "merger": "ndf_ci_merge", "repo": "up/stream"}
     (shown,) = _presentations(hub)
+    expected = {"head": HEAD, "writer": "answer", "merger": "ndf_ci_merge", "repo": "up/stream"}
+    assert got["status"] == "gate" and got["outputs"] == {**expected, "presentation": shown.comment_id, "after": 0}
     assert shown.fixed == release_approval.Fixed("main", True, "c1", "ndf_ci_merge") and (shown.repo, shown.number) == ("up/stream", 7)
     argv = got["routes"]["approved"]["argv"]
     assert argv[argv.index("--repo") + 1] == "up/stream" and argv[argv.index("--presentation") + 1] == str(shown.comment_id)

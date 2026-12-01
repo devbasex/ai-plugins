@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from ndf.domains.relay import account_decide, accounts, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import account_decide, accounts, registry, signals, switch_decide, wrapper, wrapper_ask
 from ndf.domains.relay import account_registry as reg
 
 VERSION = "11.0.0-dev.4"
@@ -172,6 +172,7 @@ def make_settings(tmp_path: Path, **changes) -> wrapper.Settings:
         context_limit=800_000,
         guards=account_decide.Guards(85.0, 90.0),
         transcript_bytes=4096,
+        ask_retry=wrapper_ask.AskRetry(5, 5.0, 300.0),
     )
     values.update(changes)
     return wrapper.Settings(**values)

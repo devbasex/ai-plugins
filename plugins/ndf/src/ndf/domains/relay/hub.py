@@ -560,7 +560,8 @@ def _confirm(ctx: Context, name: str) -> Outcome:
 
 
 def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
-    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由を足す。
+    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由・止まりの原因（`stall`。質問の止まりは `ask`。
+    #4304）を足す。止まっているラッパーの行の `stall` は None。
 
     `activity` が真（`ndf relay ls --activity`）なら、動いている行に conductor の活動（`turn_done`・`moved`・`background`。
     #4036）も載せる。偽なら活動を読まず 3 つとも None。/proc の親の一覧はシェルの生死を確かめる行まで進んだときに 1 度だけ読み、
@@ -575,6 +576,7 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         state = registry.read_state(registry.wrapper_dir(ctx.state_dir, name))
         status = (state or {}).get("state") if name in running else "stopped"  # noqa: NDF501 ファイル: 状態が無ければ起動の途中
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
+        row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
         listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)

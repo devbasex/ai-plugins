@@ -12,6 +12,7 @@ from ndf.contracts import causes
 from ndf.core import durable
 from ndf.progress import lane, model, plan, store
 from ndf.progress.plan import cli as plan_cli
+from ndf.progress.plan import keep
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
@@ -55,20 +56,6 @@ def _plan_file(path: Path, doc: dict) -> str:
 NO_GIT_REPO = "https://example.invalid/o/work"
 
 
-@pytest.fixture
-def run_lock(monkeypatch):
-    """`start` が試す実行のキーのロック。`held` を真にすると、動いている `run` が持っている（取れない）とみなす。"""
-    state: dict = {"held": False, "tried": []}
-
-    @contextlib.contextmanager
-    def lock(root, key, database_url=None, wait=True):
-        state["tried"].append((key, wait))
-        yield None if state["held"] else root
-
-    monkeypatch.setattr(durable, "run_lock", lock)
-    return state
-
-
 @contextlib.contextmanager
 def _no_git_conn(tmp_path):
     """`no_git` の保存先の DB のトランザクション。"""
@@ -101,16 +88,15 @@ def _three_running(capsys, tmp_path) -> str:
     return path
 
 
-def test_start_on_a_running_plan_instructs_every_running_row_and_launches_run_once(no_git, capsys, tmp_path, detached, run_lock):
+def test_start_on_a_running_plan_instructs_every_running_row_and_starts_the_keeper_once(no_git, capsys, tmp_path, detached):
     path = _three_running(capsys, tmp_path)
-    # 作る `start` は今と同じに、ロックを試さず引数なしで切り離す
-    assert detached == [("p6", no_git, ())] and run_lock["tried"] == []
+    # 作る `start` は見守りプロセスを 1 本起動する
+    assert detached == [("p6", no_git)]
     before, _, events = _no_git_view(tmp_path)
     code, out = _cli(capsys, "start", path)
     assert code == 0 and out["status"] == "ok"
-    assert out["metrics"]["state"] == "running" and out["metrics"]["run_pid"] == 4242
-    assert run_lock["tried"] == [(plan_run.run_key("p6"), False)]
-    assert detached[1:] == [("p6", no_git, ("--instructed",))]
+    assert out["metrics"]["state"] == "running" and out["metrics"]["keep_pid"] == 4242
+    assert detached[1:] == [("p6", no_git)]
     view, rows, after = _no_git_view(tmp_path)
     # 計画の記録を作り直さず、計画の事象も足さない。実行中の作業すべてに指示を書き、未着手の作業には書かない
     assert view.machine_id == before.machine_id and after == events
@@ -118,34 +104,33 @@ def test_start_on_a_running_plan_instructs_every_running_row_and_launches_run_on
     assert rows["a"][1].recovery_seq == 0
 
 
-def test_start_while_run_holds_the_lock_instructs_but_does_not_launch_a_second_run(no_git, capsys, tmp_path, detached, run_lock):
+def test_start_while_the_keeper_is_alive_instructs_but_does_not_start_a_second_keeper(no_git, capsys, tmp_path, detached, monkeypatch):
     path = _three_running(capsys, tmp_path)
-    run_lock["held"] = True
+    monkeypatch.setattr(keep, "alive", lambda record: True)
     code, out = _cli(capsys, "start", path)
-    # 結果は成功で、`run_pid` は null（結果のスキーマを通る）
-    assert code == 0 and out["status"] == "ok" and out["metrics"]["run_pid"] is None
-    assert detached == [("p6", no_git, ())]
+    # 結果は成功で、`keep_pid` は null（結果のスキーマを通る）
+    assert code == 0 and out["status"] == "ok" and out["metrics"]["keep_pid"] is None
+    assert detached == [("p6", no_git)]
     _, rows, _ = _no_git_view(tmp_path)
     assert _recovered(rows) == [("a", "r1"), ("b", "r1"), ("c", "r1")]
 
 
-def test_start_on_a_paused_plan_resumes_instructs_and_launches_without_trying_the_lock(no_git, capsys, tmp_path, detached, run_lock):
+def test_start_on_a_paused_plan_resumes_instructs_and_starts_the_keeper(no_git, capsys, tmp_path, detached):
     path = _three_running(capsys, tmp_path)
     assert _cli(capsys, "stop", "p6", "--reason", "区切る")[0] == 0
-    run_lock["held"] = True
     code, out = _cli(capsys, "start", path)
-    assert code == 0 and out["metrics"]["state"] == "running" and out["metrics"]["run_pid"] == 4242
-    assert run_lock["tried"] == [] and detached[1:] == [("p6", no_git, ("--instructed",))]
+    assert code == 0 and out["metrics"]["state"] == "running" and out["metrics"]["keep_pid"] == 4242
+    assert detached[1:] == [("p6", no_git)]
     _, rows, _ = _no_git_view(tmp_path)
     assert _recovered(rows) == [("a", "r1"), ("b", "r1"), ("c", "r1")]
 
 
-def test_start_on_a_cancelled_plan_is_refused_and_writes_no_instruction(no_git, capsys, tmp_path, detached, run_lock):
+def test_start_on_a_cancelled_plan_is_refused_and_writes_no_instruction(no_git, capsys, tmp_path, detached):
     path = _three_running(capsys, tmp_path)
     assert _cli(capsys, "stop", "p6", "--now", "--reason", "放棄する")[0] == 0
     code, out = _cli(capsys, "start", path)
     assert code == causes.exit_code("refused") and out["cause"]["kind"] == "refused"
-    assert detached == [("p6", no_git, ())] and run_lock["tried"] == []
+    assert detached == [("p6", no_git)]
     _, rows, _ = _no_git_view(tmp_path)
     assert _recovered(rows) == []
 
@@ -219,7 +204,7 @@ def test_advance_hands_before_to_the_durable_session(no_git, capsys, tmp_path, m
     seen = []
 
     @contextlib.contextmanager
-    def session(root, key, database_url=None, before=None):
+    def session(root, key, database_url=None, before=None, revision=0):
         seen.append(before)
         raise model.Refused("進めない")
         yield
@@ -234,17 +219,41 @@ def test_advance_hands_before_to_the_durable_session(no_git, capsys, tmp_path, m
     assert seen == [marker]
 
 
-def test_detach_adds_the_extra_arguments_after_the_plan_name(tmp_path, monkeypatch):
-    seen = {}
+def test_a_subcommand_after_start_asks_for_the_keeper_and_carries_its_warning(no_git, capsys, tmp_path, monkeypatch):
+    path = _three_running(capsys, tmp_path)
+    asked = []
+    monkeypatch.setattr(
+        keep, "ensure", lambda where, plan, view, environ: asked.append((plan, view.state)) or ("down", "見守りプロセスが居ない")
+    )
+    code, out = _cli(capsys, "status", "p6")
+    assert code == 0 and out["warnings"] == ["見守りプロセスが居ない"] and asked == [("p6", "running")]
+    # `start` 自身は見守りプロセスを起動する側なので、確かめない
+    assert _cli(capsys, "start", path)[0] == 0 and len(asked) == 1
 
-    class _Proc:
-        pid = 4343
 
-    def popen(argv, **kw):
-        seen["argv"] = argv
-        return _Proc()
+# --- 見守りプロセスの知らせ run_down（#4304 の I8） --------------------------------------------------------
 
-    monkeypatch.setattr(plan_run, "record_dir", lambda cwd, name: tmp_path / "rec")
-    monkeypatch.setattr(plan_run.subprocess, "Popen", popen)
-    assert plan_run.detach("p6", tmp_path, ["--instructed"]) == 4343
-    assert seen["argv"][-4:] == ["lanes", "run", "p6", "--instructed"]
+
+def _open_run_down(st, pid, gave_up):
+    with store.transaction(st) as conn:
+        return plan.open_request(conn, pid, {"kind": "run_down", "gave_up": gave_up}, "知らせ", "keeper")
+
+
+def test_start_closes_a_run_down_that_gave_up_but_keeps_one_that_only_told_a_format_difference(opened):
+    pid = _two(opened)
+    gave_up, told = _open_run_down(opened, pid, True), _open_run_down(opened, pid, False)
+    with store.transaction(opened) as conn:
+        plan.start_plan(conn, pid)
+    view = _view(opened, pid)[0]
+    assert view.requests[gave_up].closed and not view.requests[told].closed
+
+
+def test_request_close_refuses_a_run_down_that_gave_up_and_closes_a_format_difference(opened):
+    pid = _two(opened)
+    gave_up, told = _open_run_down(opened, pid, True), _open_run_down(opened, pid, False)
+    with store.transaction(opened) as conn:
+        with pytest.raises(model.Refused, match="start"):
+            plan.close_request(conn, pid, gave_up, "閉じる")
+        plan.close_request(conn, pid, told, "読んだ")
+    view = _view(opened, pid)[0]
+    assert view.requests[told].closed and not view.requests[gave_up].closed
