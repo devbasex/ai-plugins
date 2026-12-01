@@ -350,7 +350,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `find_culprit` — 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
 - `enforce` — 事後条件: None なら HEAD に自分の違反が無い（不変条件 I1）。名前を返すときは、残る自分の組が無い。残った修正担当のコミットは、対象範囲の中だけを変え、保護するファイル（テストの定義のファイル）を変えていない。戻したのは原因の組と巻き込んだ組だけである（不変条件 I8）。副作用: `check`、修正担当の起動（`deps.fix`）、範囲の外を変えた直しの `reset --hard`、`culprit_gate.revert_culprit`・`step_newest`、`rejected` の行の追記
 
-「比べる側」は、開始時の先頭とマージした側のコミットを指す。`LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並び・対象範囲・保護の指定を持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。`enforce` は修正担当を起動するたびに、`check_fix` と同じ範囲の検査（`final_gate.changed_by_commit` と `final_gate_decide.verify_final_fix`）を当てる。対象範囲の外か保護するファイルを変えていれば、起動の前のコミットへ戻し、直しの 1 回に数え、戻したファイルを状態の `lint` に記録する。範囲の中の直しは、`kind: lint-fix` の組として `segments` に足す。違反を消すために、対象範囲の外や静的解析の設定を書き換えたコミットを PR へ送らないためである。
+「比べる側」は、開始時の先頭とマージした側のコミットを指す。`LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並び・対象範囲・保護の指定を持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。`enforce` は修正担当を起動するたびに、起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。起動の後には、`check_fix` と同じ範囲の検査（`final_gate.changed_by_commit` と `final_gate_decide.verify_final_fix`）を当てる。対象範囲の外か保護するファイルを変えていれば、起動の前のコミットへ戻し、直しの 1 回に数え、戻したファイルを状態の `lint` に記録する。範囲の中の直しは、`kind: lint-fix` の組として `segments` に足す。違反を消すために、対象範囲の外や静的解析の設定を書き換えたコミットを PR へ送らないためである。
 
 ### 異常系の処理
 
@@ -535,23 +535,25 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `send` | `final_gate.py` | 変更 | `(g: git.Git, branch: str, sync: Callable[[str], None]) -> str` | PR の先頭を取得して `sync` で含め、push する。載せ直さない。今の `send` は含める前に `.cross_refactoring/` の追跡していないファイルを消す（`workspace.drop_untracked_results`。#4244） |
+| `send` | `final_gate.py` | 変更 | `(g: git.Git, branch: str, sync: Callable[[str], None]) -> str` | PR の先頭を取得して `sync` で含め、push する。載せ直さない。`sync` で含める前に `workspace.drop_untracked_results` で `.cross_refactoring/` の追跡していないファイルを消す。これはこれまでの `send` の処理で、この設計でも残す（#4244）。残さないと、リモートの先頭が前の実行の作業ファイルを追跡しているときに、`merge_in` が上書きされる未追跡のファイルを見つけて `SyncRefused`（`precondition`）で止まる |
 | `conflicting` | 同上 | 新設 | `(hub: GitHub, pr: int, sleep: Callable) -> Optional[str]` | PR がベースと衝突していれば理由。これまでの `ensure_mergeable` を、止めずに返す形にする |
 | `wait_ci` | 同上 | 変更 | シグネチャは変えない | 1 つ落ちても、残りの必須のチェックが終わるまで同じ待ちの予算で読む |
 | `conclusions` | 同上 | 新設 | `(hub: GitHub, sha: str) -> dict[str, str]` | コミットのチェックの名前と結論（終わっていなければ空文字列） |
 | `gate_once` | 同上 | 新設 | `(g: git.Git, hub: GitHub, cfg: GateConfig, ports: GatePorts) -> Observed` | push・衝突の確かめ・待ちの 1 周。判定はしない |
 | `check_fix` | 同上 | 変更 | `(g, before, failed, scope, excluded=None, before_undo=None) -> Optional[dict]` | 範囲の外を変えた直しを戻し、その記録を返す。止めない |
-| `run_local_gate` | `local_gate.py` | 変更 | シグネチャは変えない | 周を `decide_local` で進め、`revert` は `culprit_gate` で戻して次の周へ進み、完了・見送り・PR の落ちの記録を返す。今の `run_local_gate` は、送るコミットがあれば直しの起点を取る前に `workspace.reset_results` で追跡された `.cross_refactoring/` を外すコミットを足す（#4244） |
-| `_take_in` | 同上 | 変更 | シグネチャは変えない | `HEAD` が先頭を含まなければ `sync` でマージする。今の `_take_in` は合わせる前に `workspace.drop_untracked_results` を呼ぶ（#4244） |
+| `run_local_gate` | `local_gate.py` | 変更 | シグネチャは変えない | 周を `decide_local` で進め、`revert` は `culprit_gate` で戻して次の周へ進み、完了・見送り・PR の落ちの記録を返す。送るコミットがあれば、直しの起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼び、追跡された `.cross_refactoring/` を外すコミットを起点より前に足す。これはこれまでの `run_local_gate` の処理で、この設計でも残す（#4244）。理由は下の「直しの起点の前に作り直す理由」にある |
+| `_take_in` | 同上 | 変更 | シグネチャは変えない | `HEAD` が先頭を含まなければ `sync` でマージする。合わせる前に `workspace.drop_untracked_results` を呼ぶ。これはこれまでの `_take_in` の処理で、この設計でも残す（#4244。残さない場合に止まる理由は `send` と同じ） |
 | `_resend_sent` | 同上 | 変更 | シグネチャは変えない | 送った後に落ちる suite は、テストの確かめの基準を基準側にして比べる（設計文書の手元の経路の表） |
 | `_compare` | 同上 | 変更 | `(…, round_no: int) -> Decision` | 基準側の結果を `LocalFacts` にして `decide_local` を返す |
 | `own_changed` | 同上 | 新設 | `(g: git.Git, segments: Sequence) -> list[str]` | 記録の組のうち、`reverted` が偽で `kind` が `revert` でない組が変えたファイル。打ち消した組と打ち消しのコミットの組は、変更が相殺されているので数えない |
 
 - `gate_once` — 事後条件: 待つ前に `status: waiting`・PR・コミット・チェックを `ports.on_wait` で保存し、同じ内容を標準エラーに 1 行出す（受け入れ条件 19）。`Observed` は `head`・`failed_tests`・`failed_other`・`unfinished`・`conflict`・`conclusions` を持つ。`conflicting` が衝突を返した場合は、CI を待たず、`conflict` に理由を入れた `Observed` をすぐに返す。副作用: `send`、GitHub の読み取り、状態の保存
-- `send` — 副作用: `git fetch`、`.cross_refactoring/` の追跡していないファイルの削除（今の形）、`sync`、`git push`
+- `send` — 副作用: `git fetch`、`.cross_refactoring/` の追跡していないファイルの削除（これまでの処理を残す）、`sync`、`git push`
 - `run_local_gate` — 事後条件: 記録の `status` は `passed` か `failed`。`failed` は `cause`（`pr_local_failed`）と `failed_checks`（suite の呼び名）を持つ。`passed` の終わり方は `decide_local` が `kept` と `adopted` で決め、採った項目が 1 つも残らなければ見送りにする。副作用: 検証用の作業場所、テストの実行、push、修正担当の起動
 
 `GatePorts` は `ci`（`CiPort`）・`sleep`・`sync`・`on_wait` を持つ。`CiPort` には `conclusions` を足す。`LocalGateConfig` には `sync` を足し、保護するファイルの確かめ（`_refuse_protected_change`）は `own_changed` を使う。マージで入ったほかの人の変更を、この実行の変更に数えないためである。再開の時の判定（`drive._resume_protection`）も、同じ `own_changed` を使う。`onto` から `HEAD` までの差分で判定すると、開始と再開でマージしたベースがテストの定義のファイルを変えているだけで、打ち直しが毎回停止する。
+
+**直しの起点の前に作り直す理由**: 修正担当を起動して直しの起点の HEAD を取る処理は、どれも起点を取る前に `workspace.reset_results(coding=True)` を呼ぶ。この設計で起点を取るのは、`conclude` の最終ゲート修正の周、`run_local_gate`、`lint_gate.enforce`、駆動の `_items`・`_flaky_fix` である。`launch.py` は担当を起動する直前に `reset_results` を呼び、追跡された `.cross_refactoring/` があれば、それを外すコミットを足す。起点を取った後にこのコミットが入ると、`verify_final_fix` は、このコミットを対象範囲の外の変更と見て、直しを起点へ戻す。戻した後の起動でも同じコミットが入るため、直しが毎回戻される。起点より前に作り直しておけば、起動の直前の `reset_results` は何も足さない（#4244）。
 
 ### 異常系の処理
 
@@ -787,7 +789,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `record_owned` | `workspace.py` | 新設 | `(state: dict, paths: Sequence[Path]) -> None` | あるファイルを `gate_logs` に `{name, st_dev, st_ino, kind: "agent"}` で足す |
 | `release_logs` | 同上 | 新設 | `(root: Path, state: dict) -> list[str]` | `kind: agent` のファイルを消し、空の `read/`・`logs/` を消す。残した理由を返す |
 | `sweep_refs` | 同上 | 新設 | `(repo: git.Git, now: float) -> list[str]` | `refs/ndf/refactor/` を `ref_action` で片付け、残した参照の名前と理由を返す |
-| `sweep` | 同上 | 変更 | シグネチャは変えない | ログの期限の掃除に `sweep_refs` を足す。今の掃除は、`NDF_WORKTREE_BASE` が無ければ前のバージョンの位置（`<メインディレクトリ>/.worktrees/.ndf`）の `rf<PR>/` のログも見る |
+| `sweep` | 同上 | 変更 | シグネチャは変えない | ログの期限の掃除に `sweep_refs` を足す。これまでの掃除は、`NDF_WORKTREE_BASE` が無ければ前のバージョンの位置（`<メインディレクトリ>/.worktrees/.ndf`）の `rf<PR>/` のログも見る。この設計でも、この掃除は変えずに残す |
 | `_drop_empty` | 同上 | 変更 | シグネチャは変えない | `read/` も空なら消す |
 
 - `release_logs` — 副作用: 記録したファイルと同じ識別子のファイルの削除、空のディレクトリの削除
@@ -900,7 +902,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 - `_history` — 副作用: 履歴の読み取り
 
-`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。今の `_items`・`_flaky_fix` は起点の HEAD を取る前に `workspace.reset_results` を呼ぶ（#4244）ので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く（呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである）。
+`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。`_items`・`_flaky_fix` は、これまでと同じく起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。この設計でもこの順序を残すので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く（呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである）。
 
 `drive.py` はこれまで 987 行で、行数の上限は 1,000 行である。最終ゲートの周・コメント・報告を `closing.py` へ、取得と PR の決定を `target.py` へ移してから足す。
 
@@ -990,7 +992,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `check_run` | `crossreview/report_decide._test_runs` | `git grep signed_off` | 行の形を `core` へ移して両方が使う |
 | `prior_failures`・`own_failures`・`decide`・`decide_local` | `ci.Classifier`・`ci.split_failed`・`local_gate._compare` | `adapters/ci.py` | `Classifier` は停止の種類だけを返し、前からの失敗を扱わない。`is_test_check` は使う |
 | `conflicting`・`conclusions`・`gate_once`・`own_changed` | `ensure_mergeable`・`ci.latest`・`GitHub.check_runs`・`protected_changes` | `final_gate.py`・`local_gate.py` | 使う（形を変える） |
-| `start_failed`・`conclude`・`hand_off`・`ending_output`・`post_plan_comment`・`publish` | `final_gate.run_gate`・`drive._plan_comment`・`_publish`・`ci.Watch.until` | `drive.py` | 移して広げる。待ちは `Watch.until` を使う。今の `run_gate` は直しの起点を取る前に `workspace.reset_results` を呼ぶ（#4244） |
+| `start_failed`・`conclude`・`hand_off`・`ending_output`・`post_plan_comment`・`publish` | `final_gate.run_gate`・`drive._plan_comment`・`_publish`・`ci.Watch.until` | `drive.py` | 移して広げる。待ちは `Watch.until` を使う。これまでの `run_gate` は、直しの起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。`run_gate` を消した後も、この呼び出しは `conclude` の最終ゲート修正の周（手順の `fix` の行）へ移して残す |
 | `edit_comment` | `crossreview/cli.py`・`leftover.py` の `PATCH issues/comments` | `git grep PATCH` | `Publisher` に無いので足す。cross-review の呼び出しはこの変更では置き換えない |
 | `screen`・`after_of`・`totals`・`functions`・`measure`・`exists`・`screen_items`・`record_after` | `symbols_decide.python_symbols`・`lizard` | `git grep complexity` は 0 件 | `python_symbols` と `lizard` を使う |
 | `lint_fix` | `prompt_decide.fix`・`final_fix` | `prompt_decide.py` | 項目の失敗のキーや CI のテストを前提にした文で、使えない。`COMMIT_RESULT` は使う |

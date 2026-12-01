@@ -8,8 +8,7 @@
 
 - `domains/crossrefactor/drive.py` の行数を 983 行から 987 行へ直した（この文書の「文脈と制約」、詳細設計書の駆動の節の末尾、実装計画の Task 1 とリファクタリングの表）
 - 詳細設計書の地図の依存に、今の import に合わせて `workspace` を足した（`final_gate.py`・`local_gate.py`・`launch.py`）
-- 詳細設計書の `send`・`_take_in`・`run_local_gate`・`sweep` の責務と、既存の部品の再利用の表の `run_gate` の行に、#4244 で入った今の処理（`.cross_refactoring/` の追跡していないファイルの削除・作り直し、前のバージョンの位置のログの掃除）を書き足した
-- 詳細設計書の駆動の節に、今の `_items`・`_flaky_fix` が起点の HEAD を取る前に `.cross_refactoring/` を作り直すことを書き足した
+- #4244 で入った `.cross_refactoring/` の片付け（合わせる前の追跡していないファイルの削除、直しの起点の前の作り直し）と、前のバージョンの位置のログの掃除は、この設計でも残す。承認した設計が書いていなかった前提を明記したもので、判断は変えていない。詳細設計書の `send`・`_take_in`・`run_local_gate`・`sweep` の責務と、駆動の節の `_items`・`_flaky_fix` に、残すことを書いた。削除する `run_gate` の作り直しは、`conclude` の最終ゲート修正の周へ移すと既存の部品の再利用の表に書いた。新しく作る直しの起動（`lint_gate.enforce` と最終ゲート修正の周）も起点を取る前に作り直すことと、その理由を、最終ゲートの節に書いた。落とすと、合わせる処理が `SyncRefused` で止まるか、直しが起点へ戻され続けるためである
 - 既存の部品の再利用の表で、`untracked_in_the_way` の置き場所を今の `adapters/git_untracked.py` と書いた
 - 作業場所の根は今はメインディレクトリの `.ndf/var/work/rf<PR>`（保存先の表の行 `cross-work`）で、`workspace.py` の所有の記録（`gate_logs`）・`_drop_empty`・`sweep` のシグネチャ・`release` は設計の前提と同じであることを確かめた。この設計の文書は作業場所の根のパスを書いていないので、直す所は無い
 
