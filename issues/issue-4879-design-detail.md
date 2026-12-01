@@ -590,10 +590,12 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `post_plan_comment` | `items` も `ending` も無い（計画の前の停止） | `skipped` |
 | 同上 | 本文のハッシュ値が前と同じ | `unchanged` |
 | 同上 | 状態にコメントの ID がある | 編集する。失敗したら次の行へ |
-| 同上 | PR のコメントに目印（`report_decide.MARKER`）で始まるものがある | 最後の 1 件を編集する |
-| 同上 | それ以外 | 新しく作る |
+| 同上 | PR のコメントのうち、認証している利用者が書き、目印（`report_decide.MARKER`）で始まるものがある | 最後の 1 件を編集する |
+| 同上 | それ以外（認証している利用者を読めない場合を含む） | 新しく作る |
 
 目印で探すのは、状態を捨てた実行や `ndf refactor release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。
+
+探す対象は、書き手のアカウント ID（`Authored.author_id`）が `GitHub.viewer()` の `account_id` と同じコメントに限る。GitHub では書き込み権限を持つ利用者が他人のコメントを編集できるので、目印だけで探すと、目印ごと本文を貼った人や別の利用者のコメントを計画の本文で上書きしてしまうためである。`viewer` の `account_id` が 0（読めない）なら、目印で探さずに新しく作る。`viewer` は 1 回だけ読むので、この確かめで GitHub の呼び出しは状態にコメントの ID が無い場合の 1 回だけ増える。
 
 ### 異常系の処理
 
@@ -622,7 +624,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None | 失敗なら担当を起動しない。待ちの上限で実行中なら停止 |
 | `conclude`・`finish_withdrawn` | 衝突も失敗も無ければ完了 | 前からの失敗だけで責了。`ok` で返る | 上限で見送り。停止の後の打ち直しは提案・実装を起動しない |
 | `ending_output` | 責了と完了が違う値 | マージが無ければ `base_merged` が偽 | — |
-| `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない |
+| `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない。他人のコメントは目印があっても編集せず、新しく作る |
 
 ## 効き目の測定（`effect.py`・`effect_decide.py`・`items_decide.py`・`prompt_decide.py`）
 
@@ -807,7 +809,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 - `edit_comment`
   - 副作用: GitHub の `PATCH /repos/<repo>/issues/comments/<id>`
 
-`drive.Ports.comment` の差し替えの形は `(work, pr, body, comment_id) -> (url, comment_id)` にし、`comment_id` が 0 なら作る。目印を探す読み取りは `GitHub.comments` を使う。
+`drive.Ports.comment` の差し替えの形は `(work, pr, body, comment_id) -> (url, comment_id)` にし、`comment_id` が 0 なら作る。目印を探す読み取りは `GitHub.comments` を使い、書き手を `GitHub.viewer()` の `account_id` で絞る（`CommentPort` に両方を持たせる）。
 
 ### 異常系の処理
 
