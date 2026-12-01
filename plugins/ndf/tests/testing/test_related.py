@@ -119,3 +119,20 @@ def test_picked_in_resolves_relative_imports_against_the_test_package(tmp_path):
 def test_imports_of_resolves_relative_imports_with_a_path():
     got = related.imports_of("from .conftest import F\nfrom .. import up\nimport os\n", path="a/tests/x/test_y.py")
     assert got == frozenset({"a.tests.x.conftest", "a.tests.x.conftest.F", "a.tests.up", "os"})
+
+
+DOCS = {
+    "scripts/parity/README.md": "# parity\n",
+    "plugins/ndf/tests/testing/junit_samples/README.md": "# samples\n",
+    "tests/runtime-smoke/README.md": "# smoke\n",
+    "tests/fixtures/foo.json": "{}\n",
+    "lib/foo.json": "{}\n",
+}
+
+
+def test_picked_in_does_not_pick_non_code_files_in_a_test_dir_by_the_same_stem(tmp_path):
+    # #5044（PR 5051）: README.md を変えても、テストの置き場の README.md や同じ語幹のデータを選ばない
+    work = _work(tmp_path, DOCS)
+    got = related.picked_in(work, ["scripts/parity/README.md", "lib/foo.json"], sorted(DOCS))
+    assert got.files == ()
+    assert got.unmapped == ("lib/foo.json", "scripts/parity/README.md")
