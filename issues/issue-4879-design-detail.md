@@ -1,6 +1,6 @@
 # #4879 の詳細設計: cross-refactoring の終わり方と再開
 
-この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。
+この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。直す担当 `ci-fix`・`fix`（既存の worker の種類。CI で落ちたチェックか手元のテストの落ちを直してコミットする担当）の入力と手順を広げる部分（決定 21）は、行数の上限のため [issue-4879-design-detail-2.md](issue-4879-design-detail-2.md) に分けた。
 
 この文書では、次の語を次の意味で使う。
 
@@ -25,13 +25,13 @@ s/domains/crossrefactor/    target.py*  resume_decide.py*  lint_gate.py*  lint_d
                             allocation_history_decide.py  workspace.py  launch.py  store.py
 s/domains/crossreview/      finish_decide.py  report_decide.py
 s/adapters/                 publish.py  github_actions.py
-s/core/route/               launch_scripts.py
+s/core/                     route/launch_scripts.py  worker.py  worker_fix.py*
 s/progress/                 refactor_values.py  gate/asking.py
 c/                          schemas/result.schema.json  schemas/limits.schema.json
                             schemas/ndf-settings/project.schema.json
                             schemas/io/refactor.{args,result}.schema.json
                             workflow/context.schema.json  workflow/stages/refactor.json
-                            templates/cross-refactoring.json  templates/check.json
+                            templates/cross-refactoring.json  templates/check.json  worker/kinds.json  worker/test-weakening.json*
                             limits/cross-refactoring.effect-floor.json*
                             limits/cross-refactoring.saved-ref.keep.json*
                             limits/cross-refactoring.blame-rounds.json*
@@ -85,7 +85,9 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/progress/refactor_values.py` | 変更 | 既定の起動の値 | `launch_scripts`・`means` | `refactor_values` | `_test_check`（新設）・`_default_launch`（変更） |
 | `s/progress/gate/asking.py` | 変更 | 承認資料の欄 | `ending` | `asking` | `refactor_lines`（新設）・`material`（変更） |
 | `c/` の JSON（地図のツリーのうち、下の行のテンプレートを除くもの） | 変更 / 新設 | 出力の語彙・工程の定義・上限の方針 | — | — | — |
-| `c/templates/cross-refactoring.json`・`check.json` | 変更 | PR の落ちを直す枝のステップ | `parts/steps.json` の `push`・`follow` | — | — |
+| `c/templates/cross-refactoring.json`・`check.json` | 変更 | PR の落ちを直す枝のステップ | `parts/steps.json` の `ci`・`push`・`follow` | — | — |
+| `s/core/worker_fix.py` | 新設 | `ci-fix`・`fix` の手順の文・読む結果のファイル・弱めた直しの検出 | `contracts/worker_kinds`・`adapters/git` | `Weakening` | `fix_rules`・`state_reads`・`weakened`・`origin_missing`（新設） |
+| `s/core/worker.py`・`c/worker/kinds.json`・`c/worker/test-weakening.json`* | 変更 / 新設 | 規則文へ手順と読むファイルを足し、済んだ結果を確かめる。`ci-fix`・`fix` の `reads` | `worker_fix` | — | `system_prompt`・`run`（変更）。`KIND_RULES` の `ci-fix` の行を `worker_fix` へ移す |
 | `pyproject.toml`・`uv.lock` | 変更 | 依存 `lizard==1.26.1` | — | — | — |
 | `docs/contracts/commands.md`・`schemas/io/refactor.args.schema.json` | 変更 | `ndf check --write-spec` の生成物 | — | — | — |
 | Skill の文書とテンプレート・`.ndf/project.json` | 変更 | 手順書と設定 | — | — | — |
@@ -121,11 +123,12 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | --- | --- | --- |
 | `refactor`（変更） | `{{refactor}}` の後ろに `--result {state_dir}/refactor.json --pushed-out {state_dir}/pushed-sha`。`check` は今の `--sync-command` も残す | `pr_ci_failed` → `refactor-repeat`、`pr_local_failed` → `refactor-repeat-local`。今の `incomplete` の行き先は変えない |
 | `refactor-repeat`・`refactor-repeat-local` | `ndf route repeat --result {state_dir}/refactor.json --log {state_dir}/refactor-causes.jsonl` | 次は `refactor-follow`・`refactor-follow-local`。上限で `fix_limit` |
-| `refactor-follow`・`refactor-follow-local` | 既存の `follow`（`use`）を id を変えて置く | 次は `refactor-ci-fix`・`refactor-fix` |
+| `refactor-follow`・`refactor-follow-local` | 既存の `follow`（`use`）を id を変えて置く | 次は `refactor-ci`・`refactor-fix` |
+| `refactor-ci` | 既存の `ci`（`use`）を id を変えて置く。CI の経路だけ。プランの `params` に `ci_budget`・`required`・`tests` を足す | `test_failed`・`check_failed` → `refactor-ci-fix`。成功 → `refactor` |
 | `refactor-ci-fix`・`refactor-fix` | `["{{worker}}", "ci-fix"]`・`["{{worker}}", "fix"]` | 次は `refactor-push` |
 | `refactor-push` | 既存の `push`（`use`）。断られたら `fix-push` | 次は `refactor` |
 
-`ndf refactor run`（`cli.py`）は `--result <ファイル>` を足し、結果 JSON と同じ中身を書く。停止 `pr_ci_failed`・`pr_local_failed` の結果 JSON は、`metrics.failed_tests` に落ちたものの名前を持つ（`closing.hand_off`）。`ndf route repeat` の `cause_key` が、停止の種類とこの並びで同じ原因を見分けるためである。`--pushed-out` は CI の経路でも受ける。どちらも打ち直しで比べる値に入れない。単体テストは `tests/route/test_templates.py`（2 つのプランが原因ごとに枝へ進み、`refactor` へ戻る）に置く。
+`ndf refactor run`（`cli.py`）は `--result <ファイル>` を足し、結果 JSON と同じ中身を書く。停止 `pr_ci_failed`・`pr_local_failed` の結果 JSON は、`metrics.failed_tests` に落ちたものの名前を、`metrics.handoff` に直す担当が読む起点を持つ（`closing.hand_off`。形は設計文書の「結果 JSON」）。`ndf route repeat` の `cause_key` が、停止の種類とこの並びで同じ原因を見分けるためである。`--pushed-out` は CI の経路でも受ける。どちらも打ち直しで比べる値に入れない。単体テストは `tests/route/test_templates.py`（2 つのプランが原因ごとに枝へ進み、`refactor` へ戻る）に置く。
 
 ## 再開の判定（`resume_decide.py`）
 
@@ -591,7 +594,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 - `start_failed` — 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す。ただし、そのコミットで初めての失敗なら実行し直して名前を返さない（決定 18）。副作用: GitHub の読み取り（待つ場合は同じ予算で）、失敗したジョブの実行し直し（コミットごとに 1 回まで）、状態の保存
 - `conclude` — 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, reverted}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`。副作用: `start_failed`、`enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`culprit_gate`、push。順序: 最初の push の前は、`enforce` の前に `start_failed(wait=False)` を読む。開始時のテストが失敗で終わっていれば、静的解析の修正担当を起動せずに `ci-fix` へ渡す。落ちたテストの上で静的解析を直しても、直した後の先頭でやり直すことになるためである（決定 18）
-- `hand_off` — 事後条件: 状態と作業場所の自分のコミットは残る。状態に `blame` は残らず、新しい順に戻した項目はすべて巻き込み（`rejected` の行も `suspected` も無し）になる。理由の文に、落ちたチェックか suite の名前と、直す担当（`ci-fix`・`fix`）で直して PR へ push してから打ち直すことを書く。結果 JSON の `metrics.failed_tests` に、落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名を、重ねずに並べる。副作用: `finish_blame`（`blame` があるとき）、push（`push` のとき）、`--pushed-out` の書き込み、計画のコメントの編集、状態の保存
+- `hand_off` — 事後条件: 状態と作業場所の自分のコミットは残る。状態に `blame` は残らず、新しい順に戻した項目はすべて巻き込み（`rejected` の行も `suspected` も無し）になる。理由の文に、落ちたチェックか suite の名前と、直す担当（`ci-fix`・`fix`）で直して PR へ push してから打ち直すことを書く。結果 JSON の `metrics.failed_tests` に、落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名を、重ねずに並べる。`metrics.handoff` に、開始時の先頭・`merges`・残る自分の組と戻した組の `(start, end)`・落ちた suite の名前とコマンドを書き、`--result` の写しにも同じものが載る。副作用: `finish_blame`（`blame` があるとき）、push（`push` のとき）、`--pushed-out` の書き込み、計画のコメントの編集、状態の保存
   - `metrics.failed_tests` に載せるのは、プランの枝の `ndf route repeat` が同じ原因を `cause_key`（`core/route/__init__.py`）で数え、このキーが停止の種類と `metrics.failed_tests` だけを比べるためである。載せないと、どの `pr_ci_failed` も同じキーになり、原因の違う渡しが続くだけで `same_cause`（2）を超えて `fix_limit` で人へ戻る
 - `post_plan_comment` — 事後条件: 戻り値は `written`・`unchanged`・`failed`・`skipped`。`state["plan_comment"]` は `{id, url, digest}`。副作用: PR のコメントの作成か編集
 - `publish` — 副作用: `post_plan_comment`、`logs/report.md` の書き込みと所有の記録、履歴の追記

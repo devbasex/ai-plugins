@@ -2,7 +2,7 @@
 
 これまで cross-refactoring は 4 回に 3 回が途中で止まり、打ち直しても続かず、人か AI が工程を手で閉じていました。この設計では、終わり方を完了・責了・見送りの 3 つにし、人にしか直せない停止は打ち直すと続くようにします。あわせて、静的解析とベースブランチのマージを実行の中へ入れ、改善の項目を予算と効き目で選びます。採らなかった案は [issue-4879-design-decisions.md](issue-4879-design-decisions.md)、調べた標準・製品・ライブラリは末尾の「外部の調査」にあります。
 
-**設計承認の後の変更（2026-12-01）**: 承認した設計は、直らない実行でこの実行の項目を全部打ち消し、開始時にテストが落ちていれば何もせずに終えていました。利用者の指摘（「全部破棄では困る」「工程一つを簡単に飛ばしすぎ」）に合わせ、原因の項目だけを戻してほかの項目を残す形と、落ちたテストを既存の worker の種類 `ci-fix`（手元の経路は `fix`）へ渡して直した後に続ける形に変えました。変更前と変更後の対照と理由は、決定の記録の「設計承認の後の変更」と決定 6・9・18〜20 にあります。
+**設計承認の後の変更（2026-12-01）**: 承認した設計は、直らない実行でこの実行の項目を全部打ち消し、開始時にテストが落ちていれば何もせずに終えていました。利用者の指摘（「全部破棄では困る」「工程一つを簡単に飛ばしすぎ」）に合わせ、原因の項目だけを戻してほかの項目を残す形と、落ちたテストを既存の worker の種類 `ci-fix`（手元の経路は `fix`）へ渡して直した後に続ける形に変えました。worker は、NDF のプランが作業を 1 つ渡して起動する AI の担当です。`ci-fix` は CI で落ちたチェックを、`fix` は手元のテストの落ちを直してコミットする種類で、設計・実装・マージのプランがこれまでも使っています。続く 2 回目の指摘（「ci-fix はこれらの新しい責務に対応できるようになっていますか？」）で、この 2 つの種類の入力と手順が、PR の変更によらない落ちに足りないと分かりました。そこで、新しい種類を作らずに入力と手順を広げます（決定 21）。変更前と変更後の対照と理由は、決定の記録の「設計承認の後の変更」と決定 6・9・18〜21 にあります。
 
 ## 今の姿
 
@@ -62,7 +62,8 @@ graph TD
     G -->|直しの上限でも自分の失敗が残る| B[原因の項目を探して戻す]
     B --> G
     G -->|自分の組をすべて戻しても落ちる| PF[停止 pr_ci_failed]
-    PF --> CF[プランの枝の ci-fix が<br/>直して push]
+    PF --> CW[プランの枝が CI を読み直し<br/>落ちたチェックを渡す]
+    CW --> CF[ci-fix が落ちを持ち込んだ<br/>コミットを調べて直し、push]
     CF --> M
     G -->|人にしか直せない| H[停止。打ち直すと続く]
 ```
@@ -146,7 +147,8 @@ graph TD
 | 終わり方の共通の部品（`core/converge/ending.py`） | 終わり方の語と、責了の記録の形 | 新設。cross-review も参照する |
 | 打ち消し（`domains/crossrefactor/withdraw.py`） | 自分のコミットの組を新しいコミットで打ち消す | 新設 |
 | 原因の探索（`domains/crossrefactor/culprit_decide.py`・`culprit_gate.py`） | 直らない失敗の原因の組を、手元の二分探索か新しい順の打ち消しで探し、その項目を戻す。静的解析・CI の経路・手元の経路が共有する | 新設 |
-| プランの枝（`contracts/templates/cross-refactoring.json`・`check.json`） | 停止 `pr_ci_failed`・`pr_local_failed` を受けて `ci-fix`・`fix` を起動し、push してから `run` へ戻る | 変える |
+| プランの枝（`contracts/templates/cross-refactoring.json`・`check.json`） | 停止 `pr_ci_failed`・`pr_local_failed` を受けて、CI を読み直してから `ci-fix`・`fix` を起動し、push してから `run` へ戻る | 変える |
+| 直す担当（`contracts/worker/kinds.json`・`core/worker.py`・`core/worker_fix.py`） | `ci-fix`・`fix` に、保存先の結果のファイルを読ませ、PR の変更によらない落ちの手順を渡す。弱めた直しを済んだとしない | 変える。`worker_fix.py` は新設（`worker.py` が 989 行で上限に近いため） |
 | 終了処理（`domains/crossrefactor/closing.py`） | 静的解析の確かめから終わり方までを回し、コメント・報告・履歴を書く。駆動のファイルの行数の上限のために分ける | 新設 |
 | 効き目の測定（`domains/crossrefactor/effect.py`・`effect_decide.py`） | 関数の複雑度と行数を測り、基準で項目を分ける | 新設 |
 | 履歴（`domains/crossrefactor/allocation.py`） | 取り消しの行と終わり方の行を足し、集計を読む | 変える |
@@ -171,7 +173,7 @@ graph TD
     FG --> CU
     CU --> WD[打ち消し]
     DR --> WS[作業場所の片付け]
-    PB[プランの枝] -->|pr_ci_failed・pr_local_failed| FX[ci-fix・fix]
+    PB[プランの枝] -->|pr_ci_failed・pr_local_failed| FX[ci-fix・fix<br/>直す担当の手順]
     FX --> PB
     PB --> DR
 ```
@@ -262,6 +264,7 @@ graph TD
 | `outputs.refactor_ending` | `{ending, commit, reason, failed_checks, checks: [{suite, command, passed}], base_merged, reverted: [{item, reason, culprit}]}`。`reverted` は戻した項目と理由である。`culprit` は文字列の列挙で、`"culprit"`（原因）・`"suspected"`（原因と確かめていない。新しい順の戻しで落ちが消えた直前の項目）・`"involved"`（巻き込み）のどれかを取る。値は状態の `items[].reverted_as` から写す |
 | `items[]` の `kind: final` | 最終ゲートの記録（落ちたチェックの名前を含む） |
 | `metrics.failed_tests` | 停止 `pr_ci_failed`・`pr_local_failed` のときだけ。落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名。プランの枝の `ndf route repeat` が、停止の種類とこの並びで同じ原因を見分ける |
+| `metrics.handoff` | 停止 `pr_ci_failed`・`pr_local_failed` のときだけ。`{start_head, merges: [{source, commit, theirs}], own: [{start, end}], suites: [{name, command}]}`。直す担当が、前から落ちているかと、どのコミットから落ちたかを調べる起点である。`own` は自分のコミットの組で、担当はこの組に無いコミットを打ち消さない。`suites` は手元の経路と静的解析で落ちた suite だけ |
 | `summary` | 先頭に「完了」「責了」「見送り」を書く |
 
 `outputs.refactor_ending` は、結果の出力の語彙・スプリントの文脈・工程の定義に足し、承認資料が「リファクタリングの終わり方」の欄に載せる。
@@ -488,6 +491,31 @@ graph TD
 - 戻した後の周で、自分の組がすべて戻っていても落ちが残れば、この実行の変更によらない落ちとして直す担当へ渡す（下の「直す担当へ渡す」）
 - 繰り返しの終わる条件: 戻すたびに組が 1 つ以上減り、組が尽きれば直す担当へ渡すか終わる。二分探索の確かめの実行は、点の数 N に対して `log2(N)` 回である
 
+戻す項目の範囲は、場面ごとに次のとおりである。どの場面でも、巻き込みは原因の項目（新しい順の戻しでは原因と確かめていない項目）より後に適用した項目に限り、それより前に適用した項目は戻さない（要求仕様書の条件 9・30）。
+
+| 場面 | 原因として戻す項目 | 巻き込みとして戻す項目 | 残す項目 | 直した後の打ち直し |
+| --- | --- | --- | --- | --- |
+| 二分探索で原因の組が決まり、打ち消しが衝突しない | 原因の組の項目（`culprit`） | 無し | ほかのすべて | — |
+| 二分探索で原因の組が決まり、打ち消しが衝突する | 原因の組の項目（`culprit`） | 原因の組より後に適用した組の項目 | 原因の組より前の項目 | — |
+| 新しい順に戻し、落ちが消えた | 最後に戻した組の項目（`suspected`） | その前に戻した、より新しい組の項目 | 戻していない、より古い項目 | — |
+| 新しい順に戻し、CI の経路で周の上限（3 周）に達した | 無し | 戻した組（最大 3 組）の項目。戻したままにする | まだ戻していない項目 | `ci-fix` が直した後、戻した組を当て直さずに続ける |
+| 自分の組をすべて戻しても落ちる | 無し | 戻したすべての項目 | 無し | `ci-fix`・`fix` が直した後、当て直さずに続ける（終わり方は見送り） |
+
+```mermaid
+graph TD
+    U[直しの上限でも自分の失敗が残る] --> Q{手元で再現できるか}
+    Q -->|できる| BS[二分探索で原因の組を決める]
+    BS -->|決まる| RC{原因の組の打ち消しが衝突するか}
+    RC -->|しない| R1[原因の組だけ戻す]
+    RC -->|する| R2[一番新しい組から原因の組まで戻す<br/>原因より後の組は巻き込み]
+    BS -->|決まらない| NW
+    Q -->|できない| NW[一番新しい組を 1 組戻して確かめる]
+    NW -->|落ちが消えた| R3[最後に戻した組は suspected<br/>その前の組は巻き込み]
+    NW -->|消えない・組が残る・3 周未満| NW
+    NW -->|CI の経路で 3 周| H1[戻した組は戻したまま巻き込み<br/>残りの組は残して ci-fix へ渡す]
+    NW -->|組が尽きた| H2[すべて巻き込みとして<br/>ci-fix・fix へ渡す]
+```
+
 CI のテストを手元で打つのは、落ちたテストのファイルだけである。CI テストの設定（`test.ci.only`）のあるリポジトリで全体テストを手元で打たない、という要求の非機能の条件は守る。
 
 戻した組が既に PR へ送ったものなら、打ち消しのコミットは次の周の push で送る。打ち消しのコミットは `kind: revert` の組として `segments` に載り、後の打ち消しの対象にしない。打ち消しのコミットを打ち消すと、戻した項目が PR に戻ってしまうためである。ベースブランチのマージと PR の先頭のマージ、人のコミットは戻さない。
@@ -516,7 +544,9 @@ graph TD
     R -->|pr_local_failed| RL[refactor-repeat-local<br/>ndf route repeat]
     RP --> FW[refactor-follow<br/>ndf refactor follow]
     RL --> FL[refactor-follow-local<br/>ndf refactor follow]
-    FW --> CF[refactor-ci-fix<br/>worker ci-fix]
+    FW --> CI[refactor-ci<br/>ndf ci watch]
+    CI -->|落ちたチェックがある| CF[refactor-ci-fix<br/>worker ci-fix]
+    CI -->|すべて通る| R
     FL --> LF[refactor-fix<br/>worker fix]
     CF --> PS[refactor-push]
     LF --> PS
@@ -527,7 +557,8 @@ graph TD
 
 - `refactor-repeat`: `refactor` の結果の写し（`{state_dir}/refactor.json`）を `ndf route repeat` に渡し、同じ原因（停止の種類と落ちたチェックの集まり）の続きを数える。上限は既存の `supervise.step-rerun` の `same_cause` である。`ndf route repeat` は停止の種類と結果 JSON の `metrics.failed_tests` だけを比べるので、`run` は渡すときに落ちたものの名前をここへ書く（「結果 JSON」の表）
 - `refactor-follow`: 既存の `ndf refactor follow` で、プランの作業場所を `run` が送った PR の先頭へ早送りする。直す担当が、戻した後の先頭の上で直すためである
-- `refactor-ci-fix`・`refactor-fix`: 既存の worker の種類 `ci-fix`・`fix` を起動する。入力は `branch` である
+- `refactor-ci`: 既存の `ci` のステップ（`ndf ci watch`）で PR の CI を読み直し、落ちたチェックを保存先の `ci.json` に書く。マージのプランで `ci-fix` が読むものと同じ形である。必須のチェックがすべて通っていれば（一時的な失敗が実行し直しで通った場合など）、担当を起動せずに `refactor` へ戻る。手元の経路には置かない
+- `refactor-ci-fix`・`refactor-fix`: 既存の worker の種類 `ci-fix`・`fix` を起動する。入力は `branch` と、保存先の `ci.json`（`ci-fix` だけ）と `refactor.json` である（下の「直す担当の手順」）
 - `refactor-push`: 既存の `push` のステップで送り、`refactor` へ戻る。打ち直しは PR の先頭をマージし、CI か手元の確かめで直ったことを確かめて続く
 
 2 つのプランの `refactor` のステップは、`check` のプランが `--sync-command` を足すのと同じく、`{{refactor}}` の後ろに `--result {state_dir}/refactor.json` と `--pushed-out {state_dir}/pushed-sha` を足す。`follow` のステップが読むファイルと同じである。`ndf refactor run` には結果の写しを書く `--result` を足し、`--pushed-out` は CI の経路でも受ける（これまでは手元の経路だけ）。単独起動ではプランの枝が無いので、停止の理由の文に「`ci-fix`（手元の経路は `fix`）で直して PR へ push してから打ち直す」と書き、手順書も同じ手順を案内する。
@@ -545,6 +576,22 @@ graph TD
 | 判断の要る衝突・認証・push の拒否・安全網の上限 | 人 | これまでどおり停止し、直した後に打ち直すと続く |
 
 採る項目が無い実行（提案が無い・効き目の基準や予算ですべて見送った）は、直す落ちが無いので担い手を要らない。終わり方は変えない。
+
+### 直す担当の手順
+
+これまでの `ci-fix`・`fix` は、この枝の仕事に足りなかった。入力はブランチの名前（`branch`）だけで、`ci-fix` の手順（`core/worker.py` の `KIND_RULES`）は「この変更で変えた定義を期待値に直書きしたテストを直す」ことを前提にしていた。`fix` には手順が無かった。この設計では、新しい種類を作らず、2 つの種類を次のように広げる（決定 21）。
+
+| 項目 | これまで | この設計 |
+| --- | --- | --- |
+| 入力 | `branch`（と任意の `unit_file`） | 加えて、`kinds.json` の新しいキー `reads` が挙げる保存先のファイルのうち在るもの。`ci-fix` は `ci.json`（落ちたチェック）と `refactor.json`、`fix` は `test.json`（手元のテストの落ち）と `refactor.json`。`refactor.json` は停止の種類が `pr_ci_failed`・`pr_local_failed` のときだけ読み、`metrics.handoff` から開始時の先頭・マージの記録・自分のコミットの組・落ちた suite を得る |
+| 前からの落ちか | 見分けない | 落ちたテストのファイルだけ（`fix` の静的解析は落ちた suite）を、開始時の先頭とマージした側のコミットへ読み取り用の作業場所を切り替えて打つ。手元で打てなければ、それらのコミットの CI の結果を読む |
+| 原因のコミット | 探さない | 前から落ちていれば、落ちたテストのファイルだけで `git bisect` を回すか、テストと確かめるコードの `git log` を読み、落ちを持ち込んだコミットを特定する |
+| 直し方 | 期待値の直書きを直す | 原因を直すコミットを足す。期待値を変えてよいのは、原因のコミットが意図して変えた仕様に合わせ、同じ強さの別の値へ書き直すときだけである |
+| してはいけないこと | 書いていない | 他人のコミット（`handoff.own` に無いもの）を `git revert`・`reset` で打ち消さない。期待値を緩めない。テストを消さない。skip で外さない。直せない落ち（認証・外部の障害など）は判断が要る（`gate`）で返す |
+| 記録 | `ci-fix` だけ `expectation_search` | 加えて、2 つの種類とも `metrics.failure_origin`（`preexisting`・`introduced_by`・`fixed_by`）。無ければ同じ会話で再起動する |
+| 機械の確かめ | 無し | `ndf worker run` が、起動の前の HEAD との差分で、テストのファイルを消したか skip の印を足したかを見る。当たれば済んだ結果を `gate` に変え、当たったファイルを `gaps` に載せる。テストのファイルの形と skip の印は `contracts/worker/test-weakening.json` に、言語ごとの一般的な形で持つ |
+
+この手順は、どのプランから起動した `ci-fix`・`fix` にも当たる。マージのプランでも、PR の変更によらない落ちは同じように起きるためである。
 
 ### 効き目で選ぶ
 
@@ -588,7 +635,7 @@ graph TD
 - **所要**: 静的解析の確かめと原因の特定の分、1 回の実行の時間が延びる。開始時の先頭の CI が終わる前に push の段に達すると、その終わりを待つ。ベースより遅れた PR では、開始時のマージのコミットを push するので、PR の CI 全体の実行が 1 回増える（理由は決定 5）。cross-refactoring のプランのステップの上限で打ち切られても、打ち直すと続く
 - **開始時のテスト**: 担当を起動する前の読み取りは、チェックの結果の API の呼び出しを 2 回足す。開始時の先頭のテストのチェックが落ちていれば、失敗したジョブを 1 回実行し直し、それでも落ちれば停止 `pr_ci_failed` で `ci-fix` へ渡す。実行し直しの分、CI のジョブの実行が増えるのは、開始時に失敗があったコミットごとに 1 回だけである。担当を起動した後に失敗が分かった場合は、適用した項目を残したまま直しを待つ
 - **原因の探索**: 直しの上限でも自分の失敗が残ると、原因の項目を探して戻す。手元で再現できる落ちは、二分探索の点の数 N に対して `log2(N)` 回の確かめの実行が増える。再現できない CI の落ちは、新しい順に 1 組ずつ戻すたびに push と CI の待ちが 1 回増える。周の上限（3 周）を置くので、増えるのは 1 回の渡しあたり最大 3 回で、上限を超えると `ci-fix` へ渡す。原因でない新しい組も巻き込みで戻ることがある
-- **プランの定義**: `cross-refactoring` と `check` のプランに、PR の落ちを直す枝のステップが増える。`ci-fix`・`fix` の起動は、使用量の実験の割り付け（`launch-experiments.json` の `fix`）に数えられる
+- **プランの定義**: `cross-refactoring` と `check` のプランに、PR の落ちを直す枝のステップ（CI の読み直しを含む）が増える。`ci-fix`・`fix` の手順の広がりは、設計・実装・マージのプランから起動した場合にも当たり、どの起動でも `failure_origin` を書き、弱めた直しは `gate` で返る。`ci-fix`・`fix` の起動は、使用量の実験の割り付け（`launch-experiments.json` の `fix`）に数えられる
 - **マージした側のコミットの確かめ**: マージがあり、静的解析かテスト以外のチェックが落ちた場合は、マージで取り込んだ相手側のコミットでも確かめる。そのため suite の実行と、チェックの結果の API の呼び出しが増える。目的は、ほかの人の違反を直すために担当の AI を起動しないことである。ただし、ベースブランチでそのチェックが動かないリポジトリでは、CI だけで分かる違反がベースから入ると、この実行の失敗として扱う
 - **前からの違反**: `scope_command`（渡したファイルだけを調べるコマンド）の無い suite が開始時の先頭かマージした側のコミットで落ちていると、その suite の新しい違反は手元で分からない。結果と計画のコメントに suite の名前を載せ、CI の結果は終わり方の判定が読む
 - **効き目の基準**: 測定値が小さい対象への改名や説明変数の導入は、採られなくなる
@@ -636,7 +683,7 @@ graph TD
 | 6・I8 | 直しの上限でも通らない実行が、原因の項目だけを戻して `ok` の完了・責了・見送りになる。原因でない項目は残る | 上限で `stopped` を返す。すべての項目を打ち消す |
 | 7 | 責了の結果とコメントに、終わり方・コミット・確かめのコマンドと結果がある。承認資料の欄が責了と完了を分ける | 責了を完了と同じ値で返す |
 | 8・I4 | テストのチェックが失敗していれば完了にも責了にもならない。`test.ci.check` が無ければ必須の失敗はテストとして扱う | テストの失敗を前からのものとして責了にする |
-| 9・30・I5 | 手元で再現できる CI の落ちは二分探索で原因の組だけが戻り、再現できない落ちは新しい順に戻して落ちが消えた所で止まる。新しい順の戻しは 3 周で `ci-fix` へ渡し、落ちが消えた項目にも `rejected` の行を書かない。戻した項目と理由（原因か、原因と確かめていないか、巻き込みか）が結果とコメントにある | 打ち消しを省く。原因でない項目を戻し続ける。ほかの人のコミットとベースのマージを打ち消す |
+| 9・30・I5 | 戻した項目はどの場面でも原因の項目より後に適用したものだけで、それより前の項目は残る。CI の経路の 3 周で渡すときは、戻した組が戻ったまま巻き込みになり、残りの組は残り、直した後の打ち直しで当て直されない。手元で再現できる CI の落ちは二分探索で原因の組だけが戻り、再現できない落ちは新しい順に戻して落ちが消えた所で止まる。新しい順の戻しは 3 周で `ci-fix` へ渡し、落ちが消えた項目にも `rejected` の行を書かない。戻した項目と理由（原因か、原因と確かめていないか、巻き込みか）が結果とコメントにある | 打ち消しを省く。原因でない項目を戻し続ける。ほかの人のコミットとベースのマージを打ち消す |
 | 10・12 | push の前に、`scope_command` の無い suite を含むすべての静的解析が実行される | `scope_command` を持つ suite だけを実行する |
 | 11・I1 | 違反が残るコミットは push されない。直らなければ、打ち消しが衝突しない場合は原因の項目だけが戻る。衝突する場合は原因より後の項目も戻り、巻き込みの理由が付き、`rejected` の行は原因の項目だけにある。原因の組が無ければ、違反が消えるまで新しい順に戻る | 違反を残して push する。衝突しないのに全項目を戻す。原因の組が無いときに全項目を戻す |
 | 13 | テスト以外の失敗の名前が記録とコメントに載り、直しを試す | テスト以外の失敗で直ちに停止する |
@@ -656,6 +703,8 @@ graph TD
 | 29（開始時の結果） | 開始時のテストのチェックの初めての失敗では、失敗したジョブを 1 回実行し直して終わっていないものとして扱う。実行し直した後も失敗していれば、担当を起動せず `pr_ci_failed` で止まる。計画の前に止まっても、停止の理由と落ちたチェックの名前を載せたコメントが PR に 1 件ある。終わっていなければ進み、最初の push の前に待って読む。そこで失敗していれば、push せず、修正担当を起動せずに止まり、作業場所の自分のコミットが残る | 失敗を読まずに担当を起動する。見送りで終える。計画が無いのでコメントを書かない。結果を待たずに push する。前からのテストの失敗に直しを走らせる。実行し直さずに渡す。同じコミットで 2 回実行し直す |
 | 29（直した後の打ち直し） | 直す担当が PR へ push した後の打ち直しは、PR の先頭をマージし、マージした先頭のチェックを読んで続き、適用した項目をやり直さない。push の直前の待ちの上限で実行中のチェックが残れば停止し、現れないだけなら push へ進む | 開始時の先頭のチェックを読み続けて止まり続ける。状態を捨てて項目をやり直す。実行中のまま push する |
 | 29・30（プランの枝） | `cross-refactoring`・`check` のプランで、`pr_ci_failed` は `ci-fix`、`pr_local_failed` は `fix` を起動し、push して `refactor` へ戻る。同じ原因が上限を超えれば `fix_limit` で止まる | 停止を次のステップへ素通しする。上限なしに繰り返す |
+| 31 | `pr_ci_failed` の結果 JSON と `refactor.json` に `metrics.handoff`（開始時の先頭・マージの記録・自分のコミットの組）がある。CI の経路の枝は `ci-fix` の前に `ci` のステップを通り、落ちたチェックが `ci.json` にある。すべて通っていれば担当を起動せずに `refactor` へ戻る。`ci-fix`・`fix` の起動指示に、在る結果のファイルだけが載り、停止の種類が違う `refactor.json` は載らない | `ci` のステップを飛ばす。`handoff` を書かない。古い `refactor.json` を渡す |
+| 32 | `ci-fix`・`fix` の規則文に前からの落ちの手順がある。済んだ結果に `failure_origin` が無ければ再起動する。テストのファイルを消したか skip の印を足した直しは `gate` になり、当たったファイルが `gaps` にある。期待値の値を書き直しただけの直しは `ok` のまま | 記録が無くても済んだとする。テストを消した直しを `ok` で返す。skip の印を見落とす |
 | 30 | 自分の組をすべて戻しても落ちる場合は、CI の経路と静的解析では戻した後の先頭が push され（手元の経路は送らない）、`pr_ci_failed`・`pr_local_failed` で止まり、`--pushed-out` に先頭が書かれる | 見送りで終える。push せずに渡す |
 | 打ち消しの再開 | 打ち消しの衝突を解いて打ち直すと、残りの組から続き、CI を待ち直さない。戻した項目は「戻した」になる。新しい順の戻しの途中で打ち切られても、次の組から続く | 打ち直しで打ち消しを最初からやり直す。打ち消した後に項目を「採った」のまま残す。新しい順の戻しを直しからやり直す |
 | 退避の参照 | 記録のコミットだけの参照は期限で消え、記録に無いコミットか、打ち消しの衝突を解いた人のコミットを持つ参照は残る | 参照を残し続ける。人のコミットを持つ参照を消す |
@@ -669,7 +718,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4879 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/target.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/resume_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/ending_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/culprit_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/culprit_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/closing.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/items_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation_history_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/launch.py`、`plugins/ndf/src/ndf/domains/crossrefactor/store.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/core/converge/ending.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.args.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/refactor.json`、`plugins/ndf/contracts/templates/cross-refactoring.json`、`plugins/ndf/contracts/templates/check.json`、`plugins/ndf/contracts/limits/cross-refactoring.effect-floor.json`（新設）、`plugins/ndf/contracts/limits/cross-refactoring.saved-ref.keep.json`（新設）、`plugins/ndf/contracts/limits/cross-refactoring.blame-rounds.json`（新設）、`plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/cross-refactoring/docs/02-plan-and-implement.md`、`plugins/ndf/skills/cross-refactoring/docs/04-verify-and-report.md`、`plugins/ndf/skills/cross-refactoring/prompts/add-tests.md`、`plugins/ndf/skills/cross-refactoring/prompts/implement.md`、`plugins/ndf/skills/cross-refactoring/prompts/fix.md`、`plugins/ndf/skills/cross-refactoring/prompts/final-fix.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`.ndf/project.json`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_resume.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_ending.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_effect.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_culprit.py`（新設）、`plugins/ndf/tests/route/test_templates.py` |
+| #4879 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/target.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/resume_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/ending_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/culprit_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/culprit_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/closing.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/items_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation_history_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/launch.py`、`plugins/ndf/src/ndf/domains/crossrefactor/store.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/core/converge/ending.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.args.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/refactor.json`、`plugins/ndf/contracts/templates/cross-refactoring.json`、`plugins/ndf/contracts/templates/check.json`、`plugins/ndf/contracts/limits/cross-refactoring.effect-floor.json`（新設）、`plugins/ndf/contracts/limits/cross-refactoring.saved-ref.keep.json`（新設）、`plugins/ndf/contracts/limits/cross-refactoring.blame-rounds.json`（新設）、`plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/cross-refactoring/docs/02-plan-and-implement.md`、`plugins/ndf/skills/cross-refactoring/docs/04-verify-and-report.md`、`plugins/ndf/skills/cross-refactoring/prompts/add-tests.md`、`plugins/ndf/skills/cross-refactoring/prompts/implement.md`、`plugins/ndf/skills/cross-refactoring/prompts/fix.md`、`plugins/ndf/skills/cross-refactoring/prompts/final-fix.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`.ndf/project.json`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_resume.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_ending.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_effect.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_culprit.py`（新設）、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/worker/test-weakening.json`（新設）、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/worker_fix.py`（新設）、`plugins/ndf/tests/worker/test_delegate.py`、`plugins/ndf/tests/worker/test_worker_fix.py`（新設） |
 
 ## 人へ残す判断
 
@@ -687,7 +736,8 @@ graph TD
 | 責了と見送りの割合 | 開始時の先頭の必須のチェックの結果が分からない場面の頻度は、リリースの後の実行の記録で分かる |
 | 静的解析の確かめの所要 | 原因の特定を含む所要は、違反が出る実行で分かる |
 | 原因の探索の所要 | 手元で再現できない CI の落ちで、新しい順の戻しに何周かかるかは、リリースの後の実行の記録で分かる |
-| `ci-fix` が落ちを読む手段 | `ci-fix` はマージのプランでは前のステップの `ndf ci watch` の結果（`ci.json`）の後に動く。この枝では `run` の結果の写し（`refactor.json`）と PR の CI から読む。足りなければ、実装で `refactor-ci-fix` の前に既存の `ci` のステップ（`ndf ci watch`）を置く |
+| `cross-refactoring` のプランの CI の待ちの値 | 枝の `ci` のステップは `ci_budget`・`required`・`tests` を差し込みに持つ。`check`・`merge` のプランと同じ埋め方で埋まるかは、実装で確かめる |
+| 期待値を緩めた直し | テストを消す・skip を足すは機械で分かるが、期待値を緩めたか（完全一致を部分一致にするなど）は差分から決められない。規則の文と単位のレビューに任せる |
 
 ## 外部の調査
 

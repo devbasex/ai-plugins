@@ -1,0 +1,71 @@
+# #4879 の詳細設計（続き）: 直す担当 `ci-fix`・`fix` の入力と手順
+
+この文書は [issue-4879-design-detail.md](issue-4879-design-detail.md) の続きで、行数の上限のために分けた。語の意味・地図・依存の向きは、そちらの文書にある。`s/` は `plugins/ndf/src/ndf/`、`c/` は `plugins/ndf/contracts/` を表す。
+
+`ci-fix` と `fix` は、NDF の既存の worker の種類である。worker は、プランのステップが作業を 1 つ渡して起動する AI の担当で、`ndf worker run` が起動する。`ci-fix` は CI で落ちたチェックを、`fix` は手元のテストの落ちを直して、作業場所でコミットする。どちらも、設計・実装・マージのプランがこれまでも使っている。
+
+## 直す担当（`worker_fix.py`・`worker.py`・`kinds.json`）
+
+満たす決定: 決定 19・21、受け入れ条件 31・32
+
+これまで、2 つの種類が受け取る入力はブランチの名前（`branch`）と任意の `unit_file` だけだった。`ci-fix` の手順（`core/worker.py` の `KIND_RULES`）は、この変更で変えた定義を期待値に直書きしたテストを探して直すことだけを書いていた。`fix` には手順が無かった。そのため、PR の変更によらない落ち（開始時の PR の先頭で落ちていたテスト、ベースブランチから入った落ち）を渡されても、どこから落ちたかを調べる起点と手順を持たなかった。この節は、新しい種類を作らずに、その入力と手順を足す。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `fix_rules` | `s/core/worker_fix.py` | 新設 | `(kind: str, state_dir: Path) -> tuple[str, ...]` | `ci-fix`・`fix` の手順の文。`ci-fix` は今の期待値の直書きの手順に、下の「前からの落ちの手順」を続ける。`fix` は前からの落ちの手順だけ。ほかの種類は空 |
+| `state_reads` | 同上 | 新設 | `(kind: str, state_dir: Path) -> list[Path]` | `kinds.json` の `reads` が挙げる保存先のファイルのうち、在って読めるもの。`refactor.json` は、`status` が `stopped` で停止の種類（`cause.kind`）が `pr_ci_failed`・`pr_local_failed` のときだけ返す |
+| `weakened` | 同上 | 新設 | `(cwd: Path, before: str) -> Weakening` | `before..HEAD` の差分から、消したテストのファイルと、skip の印を足したテストのファイルを返す。テストのファイルの形と印は `c/worker/test-weakening.json` から読む |
+| `origin_missing` | 同上 | 新設 | `(report: Any) -> bool` | 済んだ（`status: ok`）結果に、形の合う `metrics.failure_origin` が無ければ真 |
+| `system_prompt` | `s/core/worker.py` | 変更 | シグネチャは変えない | 規則文に `fix_rules` を足し、`state_reads` が返すファイルを「## 読む結果のファイル」の見出しで絶対パスの並びにして足す。`KIND_RULES` の `ci-fix` の行は `worker_fix` へ移す |
+| `run`（`ndf worker run`） | 同上 | 変更 | 引数は変えない | `ci-fix`・`fix` では、起動の前に作業場所の HEAD を読む。済んだ結果を返す前に `weakened` を確かめ、当たれば `gate` に変える |
+| `_missing_record` | 同上 | 変更 | シグネチャは変えない | `ci-fix` は今の `expectation_search` に加えて `origin_missing`、`fix` は `origin_missing` で再起動を決める（`RECORD_KINDS` に `fix` を足す） |
+
+`Weakening` は、消したテストのファイルの並び `deleted` と、skip の印を足したファイルと印の組の並び `skipped` を持つ。どちらも空なら当たらない。
+
+`failure_origin` の形は `{preexisting: bool, checks: [str], introduced_by: [str], fixed_by: [str]}` である。`checks` は直した落ちの名前、`introduced_by` は落ちを持ち込んだコミット、`fixed_by` は足したコミットである。`preexisting` が偽（この PR の変更による落ち）なら `introduced_by` は空でよい。
+
+### 前からの落ちの手順（`fix_rules` の文）
+
+1. 保存先の結果のファイル（`ci.json`・`test.json`・`refactor.json`）から、落ちたチェックか suite と、`refactor.json` があれば `metrics.handoff` の開始時の先頭・マージの記録・自分のコミットの組を読む
+2. 落ちたテストのファイルだけ（suite は落ちた suite のコマンドだけ）を、読み取り用の作業場所（`git worktree add --detach`）を開始時の先頭とマージした側のコミットへ切り替えて打つ。`handoff` が無ければ、PR のマージ先との分岐点で打つ。手元で打てない（suite が無い・打つ道具が無い）ときは、それらのコミットのチェックの結果を `gh` で読む。全体テストは打たない
+3. どこかで落ちていれば前からの落ちとする。落ちたテストのファイルだけで `git bisect run` を回すか、テストのファイルと確かめるコードの `git log` を読み、落ちを持ち込んだコミットを特定する
+4. 原因を直すコミットを、作業場所に足す。期待値を変えてよいのは、原因のコミットが意図して変えた仕様に合わせて、同じ強さの別の値へ書き直すときだけである
+5. してはいけないこと: `handoff.own` に無いコミットを `git revert`・`git reset` で打ち消す。期待値を緩める（完全一致を部分一致にする・比べる値を減らす・許す幅を広げる）。テストを消す。skip・xfail で外す
+6. 直せない（認証・外部のサービスの障害・人の判断が要る仕様の食い違い）なら、直さずに `status: gate` で、理由と持ち込んだコミットを返す
+7. 結果ファイルの `metrics.failure_origin` に、調べた結果を書く
+
+### 異常系の処理
+
+| 関数 | 異常 | 原因 | 検出 | 処理 | 停止の種類 | 回復 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `state_reads` | 結果のファイルが読めない・JSON でない | 前のステップの失敗・書きかけ | `OSError`・`JSONDecodeError` | そのファイルを並びから外す（起動は止めない） | — | 担当は PR の CI と作業場所から調べる |
+| `run` | 起動の前の HEAD を読めない | 作業場所が Git のリポジトリでない | `git rev-parse` の失敗 | 起動しない | `precondition` | 作業場所を直して打ち直す |
+| `weakened` | 差分を読めない | 担当が履歴を書き換えて `before` が消えた | `git diff` の失敗 | 済んだ結果を `gate` に変え、理由を `gaps` に載せる | — | 人が差分を確かめる |
+| `weakened` | 設定のファイルが読めない | `test-weakening.json` の欠け・形の誤り | `ContractError` | 起動しない | `precondition` | NDF を入れ直す |
+| `run` | 弱めた直し | テストを消した・skip の印を足した | `weakened` が当たる | 済んだ結果を `gate` に変え、`gaps` に `{kind: "weakened_test", name: <ファイル>, reason}` を足す | — | 人か conductor が直しを確かめる |
+
+### 内部のデータと定数
+
+| 名前 | 置き場 | 値 |
+| --- | --- | --- |
+| `reads` | `c/worker/kinds.json` の `ci-fix`・`fix` | `ci-fix` は `["ci.json", "refactor.json"]`、`fix` は `["test.json", "refactor.json"]`。保存先からの相対の名前。`summary` に、保存先の結果のファイルを読むことと、前からの落ちも直すことを足す |
+| `test_paths` | `c/worker/test-weakening.json` | テストのファイルの形。`test_*.py`・`*_test.py`・`tests/` の下・`*_test.go`・`*.test.*`・`*.spec.*`・`*Test.java`・`*Test.kt`・`*Tests.swift`・`*_test.dart` |
+| `skip_markers` | 同上 | 足した行に含まれれば skip とみなす文字列。`pytest.mark.skip`・`pytest.mark.xfail`・`pytest.skip(`・`unittest.skip`・`it.skip(`・`describe.skip(`・`test.skip(`・`xit(`・`t.Skip(`・`@Disabled`・`@Ignore`・`XCTSkip` |
+| `FIX_KINDS` | `s/core/worker_fix.py` | `("ci-fix", "fix")` |
+| `ORIGIN_RECORD` | 同上 | `"failure_origin"` |
+
+テストのファイルの形と skip の印は、言語ごとの一般的な形だけを持ち、このリポジトリに固有の名前を持たない（要求仕様書の非機能の条件「システム環境」）。
+
+### 単体テストの観点
+
+テストは `plugins/ndf/tests/worker/test_worker_fix.py`（新設）・`test_rules.py`・`test_delegate.py` に置く。
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `fix_rules`・`system_prompt` | `ci-fix` の規則文に期待値の直書きの手順と前からの落ちの手順があり、`fix` には前からの落ちの手順だけがある。`impl` などほかの種類には無い | 保存先のパスに空白があっても 1 つのパスとして載る | — |
+| `state_reads` | 在る `ci.json` と、停止 `pr_ci_failed` の `refactor.json` が並ぶ | 状態が `ok` か、停止の種類が別の `refactor.json` は並ばない。ファイルが無ければ空 | 壊れた JSON は外れ、起動は止まらない |
+| `weakened` | 実際の Git のリポジトリで、テストのファイルを消すと `deleted`、`@pytest.mark.skip` を足すと `skipped` に載る | 期待値の値を書き換えただけ・テストでないファイルを消しただけなら当たらない。印を消した行は当たらない | `before` が履歴に無ければ当たったとみなす |
+| `run` | `ci-fix` が弱めた直しで `ok` を書くと、結果は `gate` で `gaps` にファイルがある | 弱めていなければ `ok` のまま | HEAD を読めなければ起動しない |
+| `_missing_record`・`origin_missing` | `failure_origin` の無い `ok` の結果で 1 回再起動し、書けば終わる | `gate`・`stopped` の結果は再起動しない。`preexisting` が偽なら `introduced_by` が空でよい | 形の違う `failure_origin` は無いとみなす |
