@@ -6,6 +6,11 @@
 
 何が起きたか・目的・受け入れ条件は、要求の SSOT である要求仕様書（[issue-4879-requirements.md](./issue-4879-requirements.md) ）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
+この文書と決定の記録で使う番号は次のとおりである。
+
+- 「Value N」: このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md) 、バージョン 11）の Value の項目
+- 「C7」: NDF の共通原則（[ndf-common-principles.md](./ndf-common-principles.md) ）の「必ず人の承認が要る操作」の 1 つで、利用者の設定（`.ndf/`）と指示書の書き換え
+
 次の図はこれまでの流れに、この設計で変える所を重ねたものである。矢印の「変える」はこの設計で変える所を示す。「全体の静的解析」は、この設計で足す。
 
 ```mermaid
@@ -46,6 +51,7 @@ graph TD
 graph TD
     S[対象の PR を決める] --> M[作業場所を合わせ<br/>ベースをマージ]
     M --> P[提案と計画<br/>効き目の基準と予算で選ぶ]
+    M -->|開始時のテストが失敗| W
     P --> I[項目の実装と検証]
     I --> L[全体の静的解析<br/>直すか取り消す]
     L --> G[push して CI を待つ]
@@ -55,9 +61,9 @@ graph TD
     G -->|人にしか直せない| H[停止。打ち直すと続く]
 ```
 
-- この設計では、PR・対象範囲・ベースブランチを `ndf refactor run` が自分で決め、起動の側はブランチとマージ先だけを渡すようにする
+- この設計では、起動の側は対象のブランチ（`--branch`）とマージ先（`--base`）を渡し、PR と対象範囲は `ndf refactor run` が決めるようにする。マージするベースブランチは `--base` で、`--base` がコミットのときは PR のマージ先を `run` が読む
 - この設計では、打ち直しで、利用者が指定した引数だけを前の実行と比べる。作業場所は消さず、進んだ先頭をマージして続ける
-- この設計では、工程を完了・責了・見送りのどれかで終える。どの終わり方でも、実行の前に成功していた必須のチェックを失敗のまま残さない
+- この設計では、工程を完了・責了・見送りのどれかで終える。どの終わり方でも、実行の前に成功していた必須のチェックを失敗のまま残さない。開始の時点でテストのチェックが失敗していると分かれば、担当を起動せずに見送りで終える
 - この設計では、採った理由・見送った理由・効き目の前後の値を、PR の計画のコメントと実行の記録に残す
 
 ## ドメインモデル
@@ -88,7 +94,7 @@ graph TD
 | I4 | 実行 | 完了と責了の対象のコミットは、テストのチェックの失敗を持たない | 見送り |
 | I5 | 実行 | どの終わり方でも、開始時の先頭で成功していた必須のチェックを、自分の変更が原因で失敗のまま残さない | 責了にせず、自分のコミットを打ち消して見送り |
 | I6 | 実行 | 終わり方に達した実行の最終ゲートの記録は、`status` の値を持つ | `status` の無い記録は未実施と読み、最終ゲートからやり直す |
-| I7 | 実行 | 計画ができた実行は、対象の PR に計画のコメントが 1 件ある | 書けなければ警告し、次の出口で書き直す |
+| I7 | 実行 | 計画ができた実行は、対象の PR に計画のコメントがちょうど 1 件ある。本文が長くても分けない | 書けなければ警告し、次の出口で書き直す |
 
 ### ドメインイベント
 
@@ -101,7 +107,7 @@ graph TD
 | E5 | 最終ゲートの合否が出た | CI か手元のテスト | 終わり方の判定 |
 | E6 | 実行が停止か打ち切りになった | 人にしか直せない理由・時間の上限 | 打ち直し |
 | E7 | 実行が完了・責了・見送りで終わった | 終わり方の判定 | 工程・承認資料・履歴 |
-| E8 | 作業場所とログを片付けた | `release`・保存の期限 | — |
+| E8 | 作業場所・ログ・退避の参照を片付けた | `release`（`ndf refactor release`。作業場所と状態を片付けるコマンド）・保存の期限 | — |
 
 ## 機能一覧
 
@@ -113,7 +119,7 @@ graph TD
 | F4 | 効き目の基準と、前に取り消された理由で項目を選ぶ | 利用者 |
 | F5 | 採った理由・見送った理由・落ちた確かめを PR で読める | レビューする人 |
 | F6 | バージョンごとの終わり方の回数と効き目を読める | NDF の開発者 |
-| F7 | AI の担当のログと空の作業フォルダが片付く | 利用者 |
+| F7 | AI の担当のログ・空の作業フォルダ・退避の参照が片付く | 利用者 |
 
 ## 構成要素
 
@@ -134,7 +140,7 @@ graph TD
 | 効き目の測定（`domains/crossrefactor/effect.py`・`effect_decide.py`） | 関数の複雑度と行数を測り、基準で項目を分ける | 新設 |
 | 履歴（`domains/crossrefactor/allocation.py`） | 取り消しの行と終わり方の行を足し、集計を読む | 変える |
 | 計画のコメント（`domains/crossrefactor/report_decide.py`・`adapters/publish.py`） | 1 件のコメントを書き、出口のたびに編集する | 変える |
-| 作業場所の片付け（`domains/crossrefactor/workspace.py`） | AI の担当のログを所有の記録に載せ、片付ける | 変える |
+| 作業場所の片付け（`domains/crossrefactor/workspace.py`） | AI の担当のログを所有の記録（NDF が作ったファイルを状態ファイルに載せた記録。今は手元の最終ゲートのログの `gate_logs`）に載せ、ログと退避の参照を片付ける | 変える |
 | 承認資料（`progress/gate/asking.py`） | 工程「リファクタリング」の終わり方を載せる | 変える |
 
 ```mermaid
@@ -162,10 +168,12 @@ graph TD
 | --- | --- |
 | `identity` | 打ち直しで比べる値（下の「入出力のコントラクト」） |
 | `start_head` | 開始時の先頭（担当を起動する前の、ベースブランチをマージした後の PR の先頭） |
-| `head` | 最後に記録した作業場所の HEAD。作業場所が消えていれば、ここから作り直す |
+| `head` | 最後に記録した作業場所の HEAD。作業場所の中の `work`（コードを書く担当が使う作業ディレクトリ）が消えていれば、ここから作り直す |
+| `running` | コードを書く担当を起動している間の記録 `{phase, start}`。起動の前に書き、結果を回収したら消す |
+| `reverting` | 打ち消しの途中の記録（目的・打ち消す組の並び・打ち消し済みの組・直前の HEAD）。打ち消し切ったら消す |
 | `base_merges` | マージしたベースブランチのコミットと、マージのコミット |
 | `segments` | 自分のコミットの記録 `{kind, item, start, end}` |
-| `baseline` | 開始時の先頭の必須のチェックの結果（最初の push の前に 1 回読む）と、静的解析の前からの失敗 |
+| `baseline` | 開始時の先頭の必須のチェックの結果と、静的解析の前からの失敗。読む時点は下の「開始時の結果」 |
 | `lint` | 静的解析の確かめの記録（suite・コマンド・合否・原因の組） |
 | `final` | 最終ゲートの記録。`status`（`waiting`・`passed`・`failed`・`stopped`）は必ず持つ。`pr`・`head`・`checks`・`failed_checks`・停止の `kind` と理由 |
 | `ending` | 終わり方（`completed`・`signed_off`・`withdrawn`）・コミット・理由・実行した確かめ |
@@ -177,16 +185,17 @@ graph TD
 
 | `kind` | 書く時点 | 持つ値 |
 | --- | --- | --- |
-| `rejected` | 改善項目を戻したとき（`reverted`） | `path`・`symbol`・`technique`・理由・PR |
+| `rejected` | 静的解析か項目の検証で原因と特定できた改善項目を戻したとき | `path`・`symbol`・`technique`・理由・PR |
 | `outcome` | 実行の出口（完了・責了・見送り・停止） | NDF のバージョン・終わり方か停止の種類・ベースブランチのマージの有無・項目の数・効き目の前後の合計 |
 
-設定は次の 3 か所で、新しいキーは足さない。
+使う設定は次の 3 つである。使う側のプロジェクトの設定（`.ndf/project.json`）に、新しいキーは足さない。
 
 | 設定 | 使い方 |
 | --- | --- |
 | `test.ci.check` | テストのチェックの名前。無ければ、用語集の定義どおり `ci.required_checks` のすべてをテストのチェックとして扱う |
 | `test.suites[]` の `kind: lint` | 手元で実行する静的解析 |
-| 上限の方針 `cross-refactoring.effect-floor` | 効き目の基準の値（複雑度 5・関数の行数 20） |
+| 上限の方針 `cross-refactoring.effect-floor` | 効き目の基準の値（複雑度 5・関数の行数 20）。上限の方針は NDF が持つ値のファイル（`plugins/ndf/contracts/limits/<名前>.json`）で、利用者は書かない |
+| 上限の方針 `cross-refactoring.saved-ref.keep` | 退避の参照を残す期間（30 日。手元の最終ゲートのログと同じ） |
 
 ## 入出力のコントラクト
 
@@ -204,9 +213,16 @@ graph TD
 
 ### 打ち直しで比べる値
 
+比べる場面は 2 つある。
+
+- **未完了の状態を続けるとき**: 停止か打ち切りの後に打ち直した場面。違えば `invalid` で停止する
+- **完了の記録の再利用**: 終わり方に達した実行と同じコマンドをもう一度打った場面。下の表の「比べる」の値と PR の先頭がすべて同じなら、担当を起動せずに前の結果を返す。違えば前の状態を捨て、新しい実行として始める
+
+表の「候補の中身」は、`--candidates` で渡すファイルの中身（SHA-256）である。
+
 | 値 | 未完了の状態を続けるとき | 完了の記録の再利用 |
 | --- | --- | --- |
-| `--branch`・`--base`・指定した `--scope`・`--symbols`・`--participants`・`--max-fix`・予算・候補の中身 | 比べる。違えば `invalid` | 比べる |
+| `--branch`・`--base`・指定した `--scope`・`--symbols`・`--participants`・`--max-fix`・予算・候補の中身 | 比べる | 比べる |
 | `--required`・`--ci-test`・`--local-test` | 比べない（最終ゲートは今の引数で回す） | 比べる |
 | 差分から作った対象範囲 | 比べない（状態の値を使う） | 比べない（PR の先頭を比べる） |
 | `--safety-net-minutes` | 比べない | 比べない |
@@ -226,21 +242,24 @@ graph TD
 
 停止（`status: stopped`）は、打ち直すと続くものだけになる。
 
-| 停止の種類 | 打ち直す前にすること |
-| --- | --- |
-| `precondition` | 理由に示す前提（開いた PR・認証・担当の起動）を満たす |
-| `base_conflict` | 理由に示す作業場所か PR のブランチで衝突を解き、コミットする |
-| `push_rejected` | push を断られた原因を直す |
-| `fix_limit` | `--safety-net-minutes` を大きくする |
-| `wait_timeout`・`ci_pending`・`infra_wait` | CI が終わるのを待つ |
-| `work_stopped`・`usage_limit`・`transient` | 担当を起動できる状態にする |
-| `invalid`・`store_broken` | 引数か状態ファイルを直す |
+| 停止の種類 | 起きる条件 | 打ち直す前にすること |
+| --- | --- | --- |
+| `precondition` | 開いた PR・認証・担当の起動などの前提が無い。作業場所に、担当の途中の変更ではない未コミットの変更か、解き終えていないマージや打ち消しがある。再開で、作業のコミットが広げた保護の指定に当たる | 理由に示す前提を満たす。未コミットの変更はコミットするか退避する。保護の指定は戻すか、`release` してから打ち直す |
+| `base_conflict` | ベースブランチか PR の先頭のマージ、または打ち消しが衝突した | 理由に示す作業場所か PR のブランチで衝突を解き、コミットする |
+| `push_rejected` | PR のブランチへの push が断られた | push を断られた原因を直す |
+| `fix_limit` | コードを書く担当の起動の秒の累計が、安全網の上限に達した。手元の経路では、テスト全体の実行の累計が上限に達した場合も含む | `--safety-net-minutes` を大きくする。手元のテストの上限は設定 `test.local_total_minutes` で広げる |
+| `wait_timeout`・`ci_pending`・`infra_wait` | CI の待ちの上限に達した。必須のチェックが終わらないか現れない。Runner の割り当てや GitHub の応答を待っている | CI が終わるのを待つ |
+| `work_stopped`・`usage_limit`・`transient` | 担当が作業を終えずに終わった。AI の利用上限に達した。一時的な通信の失敗 | 担当を起動できる状態にする |
+| `invalid`・`store_broken` | 引数が前の実行と違う。状態ファイルか設定が読めない | 引数か状態ファイルを直す |
 
-`test_failed`・`check_failed`・`refused`（最終ゲート修正が範囲の外を変えた）は、最終ゲートの停止の種類ではなくなる。
+`test_failed`・`check_failed`・`refused` は、停止の種類ではなくなる。これまで `refused` で停止していた 2 つの場面は、次のように扱う。
+
+- 最終ゲート修正が範囲の外を変えた: 修正を戻して、直しの 1 回に数える
+- この実行のコミットが、保護するファイル（テストの定義のファイル）を変えた: 最終ゲートの時点なら、手元のテストで確かめられないので push せずに見送る。再開の時点で、利用者が広げた保護の指定に当たった場合は `precondition` で停止し、コミットを残す
 
 ### 計画のコメント
 
-PR に 1 件だけ置き、計画ができた時点で書いて、出口のたびに編集する。載せるものは次のとおりである。
+PR に 1 件だけ置き、計画ができた時点で書いて、出口のたびに編集する。本文が GitHub のコメントの長さの上限を超える場合も分けない。採った項目と見送った提案の行はすべて残し、見送った提案の要約の列を省く。それでも超えれば、各行の理由を先頭から同じ文字数で切り詰め、切り詰めたことを本文に書く。載せるものは次のとおりである。
 
 - 終わり方（実行中・完了・責了・見送り・停止と理由）、ベースブランチのマージの有無、予算
 - 採った項目の表: 対象・要約・状態・採った理由（グレード・提案した担当の数・効き目の種類と測定値）・効き目の前後
@@ -256,20 +275,46 @@ AI の出力ログの中身と、静的解析の出力は載せない。
 ```mermaid
 graph TD
     A[PR を決める] --> B{作業場所があるか}
-    B -->|無い| C[作る]
+    B -->|無い| C{状態があるか}
+    C -->|ある| CS[状態の head から作る]
+    C -->|無い| CN[PR の先頭から作る]
+    CS --> D
     B -->|ある| D{状態があり<br/>start_head が<br/>PR の先頭の祖先か}
-    D -->|いいえ| E[届いていないコミットを<br/>参照へ保存し、今の先頭へ]
+    D -->|いいえ| E[届いていないコミットを<br/>参照へ保存し、今の先頭へ。<br/>状態は捨てる]
     D -->|はい| F[途中の工程を起点へ戻し<br/>PR の先頭をマージ]
-    C --> G{自分のコミットが<br/>あるか}
-    E --> G
-    F --> G
-    G -->|無い| H[ベースが進んでいれば<br/>マージして push]
+    F --> G{自分のコミットが<br/>あるか}
+    CN --> H[ベースが進んでいれば<br/>マージして push]
+    E --> H
+    G -->|無い| H
     G -->|ある| I[続き。衝突は<br/>最終ゲートで確かめる]
 ```
 
-- 作業場所の `work` に追跡ファイルの未コミットの変更があれば、打ち切られた担当の途中の変更とみなして戻す。マージが途中（`MERGE_HEAD` がある）なら、人が解いている衝突として `precondition` で停止し、何も変えない
-- 打ち切られた最終ゲート修正・静的解析の修正・フレーキーの直しは、起動の前に記録した起点へ戻してからやり直す。範囲の検査を通っていないコミットを送らないためである
-- 参照の名前は `refs/ndf/refactor/pr<PR>/<時刻>` とし、結果の `items` と標準エラーに出す
+- 状態を捨てる場合は、`start_head`・`segments`・`items`・`baseline`・`final` を含むすべてを捨て、最初の実行として始める。引き継ぐのは `plan_comment` だけである（計画のコメントを 1 件に保つ）。ブランチに無い項目を、適用済みとして扱わないためである
+- 状態の `reverting` があれば、先に打ち消しの再開（下の「見送りの打ち消し」）を行う
+- 作業場所の `work` に追跡ファイルの未コミットの変更がある場合、状態の `running` があれば、打ち切られた担当の途中の変更とみなして戻す
+- `running` が無いのに未コミットの変更がある場合と、`MERGE_HEAD`・`REVERT_HEAD`・`CHERRY_PICK_HEAD` がある場合は、人が作業している途中とみなし、何も変えずに `precondition` で停止する
+- 打ち切られたコードを書く担当（最終ゲート修正・静的解析の修正・フレーキーの直しを含む）は、`running` の起点へ戻してからやり直す。範囲の検査を通っていないコミットを送らないためである
+
+### 開始時の結果
+
+開始時の先頭の必須のチェックは、次の時点で読む。開始時にベースブランチをマージした場合は、そのマージのコミットを push してから担当を起動するので、開始時の先頭には CI の結果が付く。
+
+| 時点 | 読み方 | 結果の使い方 |
+| --- | --- | --- |
+| 提案の担当を起動する前と、最初の実装の担当を起動する前 | 待たずに 1 回ずつ読む | テストのチェックが失敗で終わっていれば、担当を起動せず、落ちたチェックの名前を理由にして見送りで終える。まだ終わっていなければ進む |
+| 自分のコミットを最初に push する直前 | 終わっていなければ、終わるのを待ってから読む | `baseline` に記録し、終わり方の判定に使う。先に push すると、開始時の先頭の CI が取り消される設定のリポジトリがあるためである |
+
+待っても結果が無い（チェックが現れない・取り消された）場合は、開始時の結果が分からないとして扱う。手元の経路は、開始時にテストを実行しない。
+
+### 退避の参照
+
+届いていないコミットは、参照へ保存してから作業場所を合わせる。名前は、すべてのコミットがこの実行の記録のコミットなら `refs/ndf/refactor/pr<PR>/own/<時刻>`、記録に無いコミット（人が作業場所で作ったものなど）を含めば `refs/ndf/refactor/pr<PR>/other/<時刻>` とする。名前は結果の `items` と標準エラーに出す。片付けは、`release` と次の `run` の期限の掃除が行う。
+
+| 参照の指すコミット | 片付け |
+| --- | --- |
+| すべて PR の先頭かリモートの追跡参照に含まれる | すぐに参照を消す |
+| 含まれないものがあり、`own/` の参照 | 上限の方針 `cross-refactoring.saved-ref.keep`（30 日）を過ぎたら消す |
+| 含まれないものがあり、`other/` の参照 | 自動では消さない。`release` が参照の名前と、残している理由を知らせる |
 
 ### 静的解析の確かめと最終ゲート
 
@@ -290,12 +335,16 @@ graph TD
     J -->|停止| ST[記録して停止]
 ```
 
-静的解析の失敗は、同じ suite を開始時の先頭でも実行し、前からの失敗と自分の違反に分ける。開始時の先頭でも落ちる suite の扱いは、次のとおりである。
+静的解析の失敗は、同じ suite を開始時の先頭でも実行し、前からの失敗と自分の違反に分ける。開始時の先頭でも落ちる suite の扱いは、suite の `scope_command`（渡したファイルだけを調べるコマンド）の有無で変わる。
 
-- `scope_command` がある: 変えたファイルごとに比べる
-- `scope_command` が無い: 前からの失敗として記録する
+- `scope_command` がある: 変えたファイルごとに、開始時の先頭と今の HEAD で `scope_command` を実行して比べる。今の HEAD だけで落ちるファイル（実行が足したファイルを含む）を自分の違反にする
+- `scope_command` が無い: suite 全体を前からの失敗として記録する
 
-原因は、自分のコミットの記録の `(起点, 終点)` の組から特定する。組の終点を二分探索し、最初に落ちる組を原因にする。原因の項目の打ち消しが衝突する場合は、後の組から順に打ち消す。
+原因は、自分のコミットの記録の `(起点, 終点)` の組から特定する。組の終点を二分探索し、最初に落ちる組を原因にする。打ち消しは次のとおりである。
+
+- 原因の組の打ち消しが衝突しなければ、原因の項目だけを戻す
+- 衝突する場合は打ち消しをやめ、いちばん新しい組から原因の組まで、順にすべて打ち消す。途中の組の項目は原因でなくても戻り、当て直さない
+- 巻き込んで戻した項目も状態は「戻した」にし、理由に「原因の項目の打ち消しに巻き込まれた」と書く。履歴の `rejected` の行は書かない
 
 ### 終わり方の判定
 
@@ -303,6 +352,8 @@ graph TD
 
 - テストのチェック
 - テスト以外のチェックで、開始時の先頭で失敗（`failure`・`timed_out`）していなかったもの。開始時の結果が分からない場合も自分の失敗にする
+
+ここでの「自分の失敗」は、この実行が直すか打ち消しで引き受ける失敗を指す。テストのチェックは、実行の前から落ちていても含む。不変条件 I1・I5 の「自分の違反」「自分の変更が原因」より広い。
 
 上から順に当て、最初に当たった行で決める。
 
@@ -315,20 +366,34 @@ graph TD
 | 自分の失敗があり、直しの回数が残る | 最終ゲート修正。範囲の外を変えた修正は戻して 1 回に数える |
 | 自分の失敗があり、直しの回数の上限 | 見送り |
 
-手元の経路（`--local-test`）は、次の表で決める。この経路に責了は無い。落ちるものがテストだけだからである。
+手元の経路（`--local-test`）は、次の表を上から順に当て、最初に当たった行で決める。この経路に責了は無い。落ちるものがテストだけだからである。
 
-| 手元のテストの結果 | 終わり方 |
+表の「基準側」は、今のコードと同じで、その周で取得した PR の先頭である（この実行の送っていないコミットを含まない）。開始時の先頭ではない。変更後に落ちた suite だけを、基準側でも実行して比べる。
+
+| 手元の状態とテストの結果 | 決め方 |
 | --- | --- |
+| この実行のコミットが保護するファイルを変えた | 見送り（push しない） |
 | テストに合格するか、送る変更が無い | 完了 |
-| 直しの上限でも落ちる suite がある | 見送り |
-| 基準側でも落ちる suite がある | 見送り |
+| 落ちた suite が起動できず、基準側でも起動できない | `precondition` で停止 |
+| 送った後のコミットで suite が落ちる | 見送り |
+| 落ちた suite が、すべて基準側でも落ちる | 見送り。直しは試さない |
+| 基準側で通る suite が落ち、直しの回数が残る | 最終ゲート修正。直させるのは基準側で通る suite だけ |
+| 基準側で通る suite が落ち、直しの回数の上限 | 見送り |
 
 ### 見送りの打ち消し
 
 1. 自分のコミットを PR へ送っていなければ、参照へ保存して push しない
-2. 送っていれば、記録のコミットを新しい順に打ち消し、打ち消しを 1 つのコミットにして push する。ベースブランチのマージと、PR の先頭のマージは打ち消さない
+2. 送っていれば、記録の組を新しい順に打ち消し、組ごとに打ち消しのコミットを作って、最後に 1 回だけ push する。ベースブランチのマージと、PR の先頭のマージは打ち消さない
 3. 記録のコミットが触ったファイルが `start_head` と同じ内容に戻ったこと（後のマージが変えたファイルを除く）を確かめ、結果に載せる
-4. 打ち消しが衝突したら `base_conflict` で停止する
+4. 打ち消しが衝突したら、衝突を作業場所に残して `base_conflict` で停止する
+
+打ち消しは、始める前に状態の `reverting` へ目的と組の並びを書き、1 組ごとに打ち消し済みを記録する（静的解析の原因の打ち消しも同じ）。打ち直しは `reverting` があれば、最終ゲートへ進まずに残りの組から続ける。衝突した組の扱いは次のとおりである。
+
+| 打ち直しの時点の作業場所 | 扱い |
+| --- | --- |
+| 衝突が解かれ、コミットがある | その組を打ち消し済みとし、人のコミットを打ち消しのコミットとして記録して、次の組へ進む |
+| 衝突が解き終わっていない | `precondition` で停止し、何も変えない |
+| 衝突を取りやめて、直前の HEAD のまま | その組の打ち消しをやり直す |
 
 見送りで終わった実行の項目は、状態を「戻した」にする。履歴の取り消しの行は、静的解析か項目の検証で原因と特定できた項目だけに書く。
 
@@ -369,7 +434,8 @@ graph TD
 - **壊れうる箇所**: 手元の最終ゲート（`local_gate.py`）は、載せ直し（cherry-pick）からマージへ変わる。保護するファイルの検査は記録のコミットだけを見るように変える。現状固定のテストを先に置く
 - **書きかけの文書**: https://github.com/devbasex/ai-plugins/issues/3483 の設計（古い作業場所を退避する）は実装されていない。この設計が置き換える
 - **同じファイルを触る別の変更**: cross-review の責了の記録（`domains/crossreview`）が、共通の部品を参照するようになる
-- **所要**: 静的解析の確かめと原因の特定の分、1 回の実行の時間が延びる。cross-refactoring のプランのステップの上限で打ち切られても、打ち直すと続く
+- **所要**: 静的解析の確かめと原因の特定の分、1 回の実行の時間が延びる。開始時の先頭の CI が終わる前に push の段に達すると、その終わりを待つ。cross-refactoring のプランのステップの上限で打ち切られても、打ち直すと続く
+- **開始時のテスト**: 担当を起動する前の読み取りは、チェックの結果の API の呼び出しを 2 回足す。一時的な失敗を開始時に読むと、その実行は見送りになる（PR の先頭が変わるまで、同じコマンドは前の結果を返す）
 - **前からの違反**: `scope_command` の無い suite が開始時の先頭で落ちていると、その suite の新しい違反は手元で分からない。結果と計画のコメントに suite の名前を載せ、CI の結果は終わり方の判定が読む
 - **効き目の基準**: 測定値が小さい対象への改名や説明変数の導入は、採られなくなる
 
@@ -394,7 +460,7 @@ graph TD
 | --- | --- | --- |
 | 実行の終わり方 | `ndf refactor run` が工程を終える形。完了・責了・見送りの 3 つで、停止は含めない | 追加 |
 | 責了 | cross-refactoring では、自分の失敗が無く、残る必須のチェックの失敗が実行の前からのものだけのとき、改善項目を残して終える終わり方 | 追加（`ndf-cross-refactoring` の意味） |
-| 実行の見送り | 自分の失敗が直らないとき、この実行の変更を打ち消して理由を残して終える終わり方 | 追加 |
+| 実行の見送り | 自分の失敗が直らないときは、この実行の変更を打ち消し、理由を残して終える終わり方。開始時のテストが失敗しているときは、担当を起動せずに同じ終わり方にする | 追加 |
 | 開始時の先頭 | 担当を起動する前の、ベースブランチをマージした後の PR の先頭のコミット。前からの失敗をここで比べる | 追加 |
 | 効き目の基準 | 改善項目を採る前に当てる条件。減らすもの（複雑度・行数・重複）の申告と、対象の測定値 | 追加 |
 
@@ -410,13 +476,13 @@ graph TD
 | 2 | 実装がファイルを足した後・ベースが進んだ後・マージの後の打ち直しが断られない | 差分から作る範囲を比べる値に入れる |
 | 3 | 打ち切りの後の打ち直しで、終えた項目の担当を起動しない | 打ち直しで状態を空にする |
 | 4・I2・I3 | 先頭が進んでいれば今の先頭を含んでから担当を起動する。状態が無い場合は届いていないコミットが参照に残る | 既にある作業場所を比べずに使う。参照を作らずに合わせる |
-| 5 | 1〜4 の各場面が、ファイルと作業場所を人が触らずに通る | 途中の変更が残る作業場所で停止する |
+| 5 | 1〜4 の各場面が、ファイルと作業場所を人が触らずに通る。`running` が無い未コミットの変更と、解いている途中のマージや打ち消しは、戻さずに停止する | 打ち切られた担当の途中の変更が残る作業場所で停止する。人の変更を戻す |
 | 6 | 直しの上限でも通らない実行が `ok` で責了か見送りになる | 上限で `stopped` を返す |
 | 7 | 責了の結果とコメントに、終わり方・コミット・確かめのコマンドと結果がある。承認資料の欄が責了と完了を分ける | 責了を完了と同じ値で返す |
 | 8・I4 | テストのチェックが失敗していれば完了にも責了にもならない。`test.ci.check` が無ければ必須の失敗はテストとして扱う | テストの失敗を前からのものとして責了にする |
 | 9・I5 | 見送りの後、記録のコミットが触ったファイルが開始時の内容へ戻る。理由が結果とコメントにある | 打ち消しを省く。ほかの人のコミットを打ち消す |
 | 10・12 | push の前に、`scope_command` の無い suite を含むすべての静的解析が実行される | `scope_command` を持つ suite だけを実行する |
-| 11・I1 | 違反が残るコミットは push されない。直らなければ原因の項目だけが戻る | 違反を残して push する。全項目を戻す |
+| 11・I1 | 違反が残るコミットは push されない。直らなければ、打ち消しが衝突しない場合は原因の項目だけが戻る。衝突する場合は原因より後の項目も戻り、巻き込みの理由が付き、`rejected` の行は原因の項目だけにある | 違反を残して push する。衝突しないのに全項目を戻す |
 | 13 | テスト以外の失敗の名前が記録とコメントに載り、直しを試す | テスト以外の失敗で直ちに停止する |
 | 14 | 静的解析の設定が無くても停止しない | suite が無いと停止する |
 | 15 | 担当の起動の前にベースをマージする。衝突があれば担当を起動しない | マージを最終ゲートまで遅らせる |
@@ -427,9 +493,13 @@ graph TD
 | 20 | 前に取り消された対象と手法は、対処の理由が無ければ見送る | 履歴を読まない |
 | 21 | 予算に入っても基準に満たない提案が、理由つきで見送られる | 予算だけで選ぶ |
 | 22 | 採った項目の前後の値が記録され、`history` がバージョンごとに返す | 後の値を書かない |
-| 23・24・I7 | 見送った提案の理由がすべて載る。打ち切りでもコメントがある | 出口でだけコメントを書く |
+| 23・24・I7 | 見送った提案の理由がすべて載る。打ち切りでもコメントがある。長さの上限を超える本文でも 1 件で、すべての提案の行と理由の先頭が残る | 出口でだけコメントを書く。2 件に分ける。上限を超えた行を落とす |
 | 25 | 指示のテンプレートとコードに、項目の番号の検査の食い違いが無い（手動の確認） | — |
 | 26 | `release` の後に担当のログと空のフォルダが残らず、利用者が置いたファイルは残る | ディレクトリごと消す |
+| 開始時の結果 | 開始時のテストのチェックが失敗していれば、担当を起動せず見送りになる。終わっていなければ進み、最初の push の前に待って読む | 失敗を読まずに担当を起動する。結果を待たずに push する |
+| 打ち消しの再開 | 打ち消しの衝突を解いて打ち直すと、残りの組から続き、CI を待ち直さない | 打ち直しで打ち消しを最初からやり直す |
+| 退避の参照 | 記録のコミットだけの参照は期限で消え、記録に無いコミットを持つ参照は残る | 参照を残し続ける。人のコミットを持つ参照を消す |
+| 保護するファイル | 実行のコミットが保護するファイルを変えていれば、push せずに見送る | push する |
 | 27 | 衝突も失敗も無い実行は完了で終わる | 静的解析の前からの失敗で見送る |
 | 28 | リリースの後に実測する（要求の「リリース後の確認の計画」） | — |
 
@@ -439,9 +509,21 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4879 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/target.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/resume_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/ending_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/items_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation_history_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/launch.py`、`plugins/ndf/src/ndf/domains/crossrefactor/store.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/core/converge/ending.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/refactor.json`、`plugins/ndf/contracts/limits/cross-refactoring.effect-floor.json`（新設）、`plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/cross-refactoring/docs/02-plan-and-implement.md`、`plugins/ndf/skills/cross-refactoring/docs/04-verify-and-report.md`、`plugins/ndf/skills/cross-refactoring/prompts/add-tests.md`、`plugins/ndf/skills/cross-refactoring/prompts/implement.md`、`plugins/ndf/skills/cross-refactoring/prompts/fix.md`、`plugins/ndf/skills/cross-refactoring/prompts/final-fix.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`.ndf/project.json`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_resume.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_ending.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_effect.py`（新設）、`plugins/ndf/tests/route/test_templates.py` |
+| #4879 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/target.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/resume_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_gate.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/ending_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/effect_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/items_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation.py`、`plugins/ndf/src/ndf/domains/crossrefactor/allocation_history_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/launch.py`、`plugins/ndf/src/ndf/domains/crossrefactor/store.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/core/converge/ending.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/refactor.json`、`plugins/ndf/contracts/limits/cross-refactoring.effect-floor.json`（新設）、`plugins/ndf/contracts/limits/cross-refactoring.saved-ref.keep.json`（新設）、`plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/cross-refactoring/docs/02-plan-and-implement.md`、`plugins/ndf/skills/cross-refactoring/docs/04-verify-and-report.md`、`plugins/ndf/skills/cross-refactoring/prompts/add-tests.md`、`plugins/ndf/skills/cross-refactoring/prompts/implement.md`、`plugins/ndf/skills/cross-refactoring/prompts/fix.md`、`plugins/ndf/skills/cross-refactoring/prompts/final-fix.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`.ndf/project.json`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_resume.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_lint_gate.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_ending.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_effect.py`（新設）、`plugins/ndf/tests/route/test_templates.py` |
 
 ## 人へ残す判断
+
+要求仕様書の未決は、次の決定が案を出している。利用者は設計の承認で決める。
+
+| 要求の未決 | 案を出す決定 |
+| --- | --- |
+| 1. 責了で終える条件と、責了にしない場合 | 決定 8 |
+| 2. 責了と見送りの分け方と、PR へ送った変更の扱い | 決定 9 |
+| 3. ベースブランチのマージの置き場所と、単位のレビュー | 決定 5 |
+| 4. 効き目として測る値と、採る基準 | 決定 11・12 |
+| 5. https://github.com/devbasex/ai-plugins/issues/3483 をまとめるか | 決定 4 |
+
+このほかに、設計の承認で見る設定の変更がある。
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
@@ -491,10 +573,21 @@ graph TD
 | LIB5 | pre-commit | 4.7.0 | MIT | 2026-10-12 | 無し | 検査の実行の枠組み。利用先に別の設定ファイルを求め、今の `test.suites` と二重になる | https://pypi.org/pypi/pre-commit/json （2026-12-01） |
 | LIB6 | reviewdog | 0.21.3 | MIT | 2026-11-07 | 無し | 指摘を差分の行に絞る手段。行に出ない検査（行数の上限・生成物の一致）を扱えない | https://api.github.com/repos/reviewdog/reviewdog/releases/latest （2026-12-01） |
 
+`lizard` を選ぶ前に、利用の広さ・保守・実績・セキュリティの対応を追加で確かめた（2026-12-01）。
+
+| 観点 | 確かめた値 | 出典 |
+| --- | --- | --- |
+| 利用の広さ | 直近 1 か月のダウンロードが約 219 万回。GitHub のスターが 2,620、フォークが 309 | https://pypistats.org/api/packages/lizard/recent ・ https://github.com/terryyin/lizard |
+| 保守の活発さと実績 | PyPI のリリースが 136 版。2026 年 10〜11 月に 7 版。直近 1 年のコミットが 100 件以上。アーカイブされていない | https://pypi.org/pypi/lizard/json ・ https://api.github.com/repos/terryyin/lizard/commits |
+| ライセンスと依存 | MIT。実行時の依存は `pygments` と `pathspec` | https://github.com/terryyin/lizard/blob/master/LICENSE.txt ・ https://pypi.org/pypi/lizard/json |
+| セキュリティの対応 | OSV と GitHub のアドバイザリに、公開された脆弱性は 0 件。脆弱性の報告の方針（`SECURITY.md`）は無い | https://api.osv.dev/v1/query ・ https://api.github.com/repos/terryyin/lizard/security-advisories |
+
+脆弱性の報告の方針が無い点は残る。`lizard` は対象のコードを読んで数えるだけで、実行もネットワークの接続もしないので、採る。依存の脆弱性の知らせは、ほかの依存と同じ週次の検査が拾う。
+
 ### 確かめられなかったこと
 
 | 対象 | 試した手段 | 結果と理由 |
 | --- | --- | --- |
 | 責任校了の公的な定義 | 「責任校了 責了 印刷 校正 意味」を検索 | 定義を示すページに当たらなかった。意味は要求仕様書の前提 1 に依る |
 
-調べた量: 候補 13 件・取得の試み 18 回。
+調べた量: 候補 13 件・取得の試み 18 回（`lizard` の利用と脆弱性の追加の確認は含まない）。
