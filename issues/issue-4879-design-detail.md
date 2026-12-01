@@ -236,7 +236,13 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `save_unsent`
   - 事後条件: 戻り値の参照から、渡した `head` を辿れる。保存できなければ `SyncRefused`
   - 副作用: `git rev-list`、`save_ref`
-  - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す。打ち切られた担当のコミットは記録の組に無いので、`interrupted_commits` で分ける。区間の始まりは `running.at`（担当を起動する前に書いた時刻）、終わりは担当のログ（`owned_files` のファイル）の最終更新の時刻のうち一番新しいものである。この区間のコミットは担当のものとして `own_commits` に加え、それ以外（人が停止の後に足したコミット）は加えない。担当のコミットだけなら `own/` になって期限で消え、人のコミットを 1 つでも含めば `other/` になって残る。打ち切りはプランのステップの時間の上限でよく起きるので、担当のコミットだけの参照が残り続けて利用者が手で消すことのないようにするためである（Value 6）。ログが無く終わりが決まらなければ、すべてを人のものとして `other/` にする。担当の動いている間に人が同じ作業場所でコミットした場合は担当のものに数えるが、NDF が作る作業場所で人が担当と同時にコミットすることは想定しない
+  - 呼び手: `prepare`（`running.start` へ戻す前と `DISCARD`）と `cli._release_held`。`running.start` へ戻す前は `exclude` に `running.start` を渡し、保存した参照の名前を標準エラーと結果に出す
+  - 打ち切られた担当のコミットの見分け方: 打ち切られた担当のコミットは記録の組に無いので、`interrupted_commits` で分ける
+    - 区間: 始まりは `running.at`（担当を起動する前に書いた時刻）、終わりは担当のログ（`owned_files` のファイル）の最終更新の時刻のうち一番新しいものである
+    - 分け方: 区間の中のコミットは担当のものとして `own_commits` に加える。区間の外のコミット（人が停止の後に足したコミット）は加えない。担当のコミットだけなら `own/` になって期限で消え、人のコミットを 1 つでも含めば `other/` になって残る
+    - ログが無く終わりが決まらないとき: すべてを人のものとして `other/` にする
+    - 理由: 担当の打ち切りは、プランのステップ（NDF が工程を進める 1 回分の作業）の時間の上限でよく起きる。担当のコミットだけの参照が打ち切りのたびに残り続け、利用者が手で消すことのないようにするためである（MVV の Value 6「使うほど散らからない」）
+    - 想定しないこと: 担当が動いている間に人が同じ作業場所でコミットすると、担当のものに数える。NDF が作る作業場所で人が担当と同時にコミットすることは想定しない
 
 ### 異常系の処理
 
@@ -625,7 +631,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `effect_floor` | `effect_decide.py` | 新設 | `(project: Mapping) -> dict` | 上限の方針の既定値に、`.ndf/project.json` の `refactor.effect_floor` に書いたキーを重ねた基準 `{complexity, length}` |
+| `effect_floor` | `effect_decide.py` | 新設 | `(project: Mapping) -> dict` | 上限の方針（`c/limits/cross-refactoring.effect-floor.json`）の既定値を、`.ndf/project.json` の `refactor.effect_floor` に書いたキーで上書きした基準 `{complexity, length}` |
 | `screen` | 同上 | 新設 | `(item: Mapping, before: Optional[Mapping], duplicate_ok: bool, rejected: Sequence, require_kind: bool, floor: Mapping) -> Optional[str]` | 見送る理由。残すなら None |
 | `after_of` | 同上 | 新設 | `(target: Optional[Mapping], added: Sequence[Mapping]) -> Optional[dict]` | 対象と足した関数の、複雑度と行数それぞれの最大 |
 | `totals` | 同上 | 新設 | `(items: Sequence) -> dict` | 採った項目の前後の合計と、測れた項目の数 |
