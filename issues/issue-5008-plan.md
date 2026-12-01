@@ -78,7 +78,7 @@
 ### Task 6: マージ済みの作業場所を `--force` を使わずに外す部品を作る
 
 - **対象ファイル:** `src/ndf/domains/crossrefactor/workspace.py`、`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** 詳細設計書の `Kept`・`merged_roots`・`removable_lock`・`release_merged` を作る。今の保存先と前のバージョンの保存先（`.worktrees/.ndf/`）の両方から作業場所を集め、その PR の NDF の lock だけを外し、変更のある worktree は残す
+- **変更内容:** 詳細設計書の `Kept`・`merged_roots`・`removable_lock`・`release_merged` を作る。今の保存先と前のバージョンの保存先（`.worktrees/.ndf/`）の両方から作業場所を集め、その PR の NDF の lock だけを外し、変更のある worktree と、push していないコミットを持つ worktree は残す
 - **満たす受け入れ条件:** 5008:6、5008:7、5008:9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。一時のリポジトリに作業場所を作って確かめる
 

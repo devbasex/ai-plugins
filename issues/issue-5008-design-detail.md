@@ -315,7 +315,7 @@ plugins/ndf/
 | `prepare` | `domains/crossrefactor/workspace.py` | 変更 | シグネチャは変えない | `work` が無い（新しく作る）ときだけ空きを確かめ、作った `work` にだけ依存物を共有する |
 | `merged_roots` | `domains/crossrefactor/workspace.py` | 新設 | `(repo: git.Git) -> dict[int, list[Path]]` | このリポジトリの作業場所を、今の保存先と前のバージョンの保存先から PR ごとに集める |
 | `removable_lock` | `domains/crossrefactor/workspace.py` | 新設 | `(raw: Optional[str], pr: int) -> bool` | lock の理由が、その PR の作業として NDF が掛けたもの（または lock が無い）か |
-| `release_merged` | `domains/crossrefactor/workspace.py` | 新設 | `(repo: git.Git, root: Path, pr: int) -> list[Kept]` | PR のロックを持って呼び、`root` の下の worktree を `--force` を使わずに外す |
+| `release_merged` | `domains/crossrefactor/workspace.py` | 新設 | `(repo: git.Git, root: Path, pr: int, head: str) -> list[Kept]` | PR のロックを持って呼び、`root` の下の worktree を `--force` を使わずに外す。`head` は GitHub が返す PR の最後のコミット（`Pull.head_sha`） |
 
 - `prepare`
   - 事前条件: 呼び手は PR のロック（`hold_pr`）を持っている
@@ -328,8 +328,10 @@ plugins/ndf/
   - 事後条件: 次の表の「外してよい」の行だけが真である
 - `release_merged`
   - 事前条件: 呼び手は PR のロックを持っている。PR はマージ済みである
-  - 事後条件: `root` の下に登録のある worktree（`work`・`read/*`・`verify-*`）のうち、`Kept` に載らないものは登録もディレクトリも無い。`Kept` に載る worktree は、lock も中身も呼ぶ前と同じである
-  - 副作用: `git worktree list --porcelain`・`git status --porcelain`・`git worktree unlock`・`git worktree remove`（`--force` なし）・失敗したときの `git worktree lock --reason <元の理由>`
+  - 事後条件: `root` の下に登録のある worktree（`work`・`read/*`・`verify-*`）のうち、`Kept` に載らないものは登録もディレクトリも無い。`Kept` に載る worktree は、lock も中身も呼ぶ前と同じである。外した worktree の HEAD は、外す前に、ほかの参照から届くことを確かめてある（下の「HEAD が届く」）
+  - HEAD が届く: 次のどちらかが成り立つこと。(a) `git merge-base --is-ancestor HEAD <head>` が成功する（HEAD が PR の最後のコミットと同じか、その祖先である）。(b) `git for-each-ref --contains HEAD --count=1 refs/remotes` の結果が空でない（リモート追跡ブランチのどれかが HEAD を含む）。ローカルのブランチは数えない。worktree 自身のブランチが HEAD を含むので、確かめにならないためである
+  - 届くかを確かめる理由: `_add` はコミットを指定して作業場所を作るので、worktree は detached HEAD である。push していない作業のコミットがあっても `git status --porcelain` は空になる。`git worktree remove` は `--force` が無くてもこのコミットを守らず、外した後は reflog からしか戻せない。cross-refactoring の最終ゲートが `check_failed` で終わった作業場所が、これに当たりうる（決定 5 の C4）
+  - 副作用: `git worktree list --porcelain`・`git status --porcelain`・`git merge-base --is-ancestor`・`git for-each-ref --contains`・`git worktree unlock`・`git worktree remove`（`--force` なし）・失敗したときの `git worktree lock --reason <元の理由>`
 
 ### 異常系の処理
 
@@ -340,6 +342,7 @@ plugins/ndf/
 | `prepare` | 依存物の共有に失敗する | `uv sync` の失敗 | `Shared.result` | 既定値で続ける | 標準エラーに 1 行 | テストのコマンドが `.venv` を作る |
 | `release_merged` | 外してよくない lock | 利用者・ほかの作業の lock | `removable_lock` が偽 | 呼び出し元へ返す（`Kept`。I5） | `items` の `kept` と理由 | 人が `ndf refactor release --pr` で外せる |
 | `release_merged` | 追跡しているファイルの変更・無視されない未追跡のファイル | 作業の残り | `git status --porcelain` が空でない | 呼び出し元へ返す（lock を外さずに `Kept`） | 同上 | 同上 |
+| `release_merged` | push していないコミットがある | 最終ゲートで止まった作業・push の前に止まった作業 | HEAD が届かない（`head` の祖先でなく、どのリモート追跡ブランチにも含まれない。`head` のコミットが手元に無いときも届かないと数える） | 呼び出し元へ返す（lock を外さずに `Kept`、理由「push していないコミットがある」） | `items` の `kept` と理由 | 人が中身を確かめ、`ndf refactor release --pr` で外せる |
 | `release_merged` | `git worktree remove` が拒む | 確かめた後に変更ができた・登録の不整合 | `git.GitError` | lock を元の理由で掛け直し、`Kept` で返す | 同上 | 次のクリーンアップで打ち直す |
 | `release_merged` | lock を掛け直せない | git の失敗 | `git.GitError` | `Kept` の理由に「lock を掛け直せなかった」を足して返す | 同上 | 人が確かめる |
 | `merged_roots` | 保存先を求められない | git の外・設定の誤り | `places.PlaceError` | 止める（既存の `STOP_KINDS` で `precondition`） | `cause.kind: precondition` | 直して打ち直す |
@@ -353,15 +356,16 @@ plugins/ndf/
 | `removable_lock` | オーナーの無い前の形で、`raw == lock_reason(SKILL, pr)` | 真（`parse_holder` がキー全体を返すので上の行と同じ比較になる） |
 | `removable_lock` | `ndf ` で始まるが工程か PR の番号が違う | 偽 |
 | `removable_lock` | `ndf ` で始まらない・理由が空 | 偽 |
-| `release_merged` | 外してよい lock があり、`git status` が空 | unlock → `git worktree remove` |
-| `release_merged` | lock が無く、`git status` が空 | `git worktree remove` |
+| `release_merged` | 外してよい lock があり、`git status` が空で、HEAD が届く | unlock → `git worktree remove` |
+| `release_merged` | lock が無く、`git status` が空で、HEAD が届く | `git worktree remove` |
 | `release_merged` | `git status` が空でない | 何もせず `Kept` |
-| `release_merged` | ディレクトリが無く、登録だけが残る | `git status` を打たない。`removable_lock` が真なら unlock → `git worktree remove`、偽なら `Kept`。`git worktree prune` は、ほかの worktree の登録にも及ぶので打たない |
+| `release_merged` | `git status` が空で、HEAD が届かない | 何もせず `Kept`（理由「push していないコミットがある」） |
+| `release_merged` | ディレクトリが無く、登録だけが残る | `git status` と HEAD の確かめを打たない（中身が無いので、守るコミットも作業場所の側に無い）。`removable_lock` が真なら unlock → `git worktree remove`、偽なら `Kept`。`git worktree prune` は、ほかの worktree の登録にも及ぶので打たない |
 
 `git worktree remove`（`--force` なし）の振る舞いは、2026-12-01 に git の一時のリポジトリで確かめた。ディレクトリが無い worktree の登録を消し、無視されたファイル（`.venv`）だけを持つ worktree を外す。無視されない未追跡のファイルを持つ worktree は拒む。
 
 - 繰り返しの終わる条件: `root` の下の登録のある worktree を 1 回ずつ見て終える
-- 計算量の注意: worktree 1 つにつき git の起動が 3〜4 回である。2026-12-01 に残っていた 81 個でも、1 回のクリーンアップで数百回の起動に収まる
+- 計算量の注意: worktree 1 つにつき git の起動が 4〜6 回である。2026-12-01 に残っていた 81 個でも、1 回のクリーンアップで数百回の起動に収まる
 
 ### 並行と排他
 
@@ -391,7 +395,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `prepare` | 新しい作業場所 → `work` にだけ共有を打つ | 再開（`work` が在る）→ 空きを確かめず共有も打たない | 空きが下回る → `DiskLow` で何も作らない・設定の誤り → `invalid` |
 | `removable_lock` | その PR の lock（今のホスト・別のホスト・オーナーの無い形）→ 真 | lock が無い → 真 | 別の PR の番号・別の工程・利用者の lock・空の理由 → 偽 |
-| `release_merged` | 外してよい lock の worktree を `--force` なしで外す | `verify-*` も外す | 追跡しているファイルの変更・無視されない未追跡のファイル → lock を外さず残す・remove が拒む → lock を元の理由で掛け直して残す |
+| `release_merged` | 外してよい lock の worktree を `--force` なしで外す | `verify-*` も外す・HEAD が `head` と同じ → 外す・HEAD がリモート追跡ブランチだけに含まれる → 外す | 追跡しているファイルの変更・無視されない未追跡のファイル → lock を外さず残す・push していないコミットを持つ detached HEAD（`git status` は空）→ lock を外さず残す・`head` のコミットが手元に無く、リモート追跡ブランチにも無い → 残す・remove が拒む → lock を元の理由で掛け直して残す |
 | `merged_roots` | 今の保存先と `.worktrees/.ndf/rf<PR>` の両方を集める | 作業場所が 1 つも無い → 空 | `rf` で始まるが数字でない名前 → 入れない |
 
 ## 手元の最終ゲート
@@ -457,11 +461,11 @@ plugins/ndf/
 | `_release_merged` | PR が開いている | `result: open`（何もしない） |
 | `_release_merged` | PR がマージせずに閉じている・読めない | `result: kept` と理由 |
 | `_release_merged` | PR がマージ済み・ロックを取れない | `result: kept`・理由 `held_elsewhere` |
-| `_release_merged` | PR がマージ済み・ロックを取れた・`Kept` が空 | `result: removed`、`_log_only` |
+| `_release_merged` | PR がマージ済み・ロックを取れた・`Kept` が空（`release_merged` には `head` として PR の `head_sha` を渡す） | `result: removed`、`_log_only` |
 | `_release_merged` | PR がマージ済み・ロックを取れた・`Kept` がある | `result: kept`・理由は `Kept` の並び |
 
 - 繰り返しの終わる条件: 集めた作業場所を 1 回ずつ見て終える。1 つの PR に今と前の 2 か所があれば、ロックは場所ごとの親で取る（`hold_pr(root.parent, pr)`）
-- 最終ゲートの記録（`check_failed` など）は条件に入れない（受け入れ条件 5・6）
+- 最終ゲートの記録（`check_failed` など）は条件に入れない（受け入れ条件 5・6）。記録を見ない代わりに、push していないコミットは `release_merged` の HEAD の確かめで残す
 
 ### ログと記録の出力
 
