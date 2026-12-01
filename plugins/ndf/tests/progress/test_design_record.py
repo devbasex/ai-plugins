@@ -344,7 +344,9 @@ def test_held_record_prefers_the_record_carried_by_a_hand_finish_and_falls_back_
     carried = dr.build(REVIEWED, _design_units())
     by_hand = folding.StepProgress(held_finish={"step": "design-gate", dr.HELD_KEY: carried})
     assert dr.held_record(stage, by_hand) == carried
-    flowed = folding.StepProgress(done={"design-pr-review": {"outputs": {"reviewed": REVIEWED}}, "units-check": {"outputs": {"design_units": _design_units()}}})
+    flowed = folding.StepProgress(
+        done={"design-pr-review": {"outputs": {"reviewed": REVIEWED}}, "units-check": {"outputs": {"design_units": _design_units()}}}
+    )
     assert dr.held_record(stage, flowed) == carried
     with pytest.raises(model.Refused):
         dr.held_record(stage, folding.StepProgress(held_finish={"step": "design-gate"}))

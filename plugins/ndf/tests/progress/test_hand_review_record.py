@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,11 +14,8 @@ import merge_hub
 import pytest
 from result_json import last_result
 
-from ndf.adapters.github import Authored
-from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, design_record, gate, invoke, model, run, store
-from ndf.progress.gate import answering, asking, delivery_check, finishing, rechecking, release, targets
-from ndf.progress.run_view import APPROVAL_POSTING
+from ndf.progress import command, design_record, gate, model, run
+from ndf.progress.gate import answering, delivery_check, finishing, rechecking, targets
 
 ISSUE = 4520
 DESIGN = "設計"
@@ -239,8 +235,11 @@ def test_a_reset_of_another_gate_keeps_the_hand_finished_wait(repo, st, env, cap
     assert out["status"] == "ok", out
     v = run.read(st, tid)
     other = model.EventDraft(
-        "step_recorded", "workflow", REVIEW,
-        payload={"step": "docs-ci", "status": "reset", "report": None, "generation": 0, "reason": "別のステップ"}, rev=v.rev,
+        "step_recorded",
+        "workflow",
+        REVIEW,
+        payload={"step": "docs-ci", "status": "reset", "report": None, "generation": 0, "reason": "別のステップ"},
+        rev=v.rev,
     )
     run._write(st, tid, other)
     assert run.step_progress(run.read(st, tid), REVIEW).held_finish is not None
