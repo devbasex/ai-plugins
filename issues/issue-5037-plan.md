@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「地図」から引き写す。パスは `plugins/ndf/` からの相対で書き、リポジトリの根のファイルには `（根）` を付ける。変える中身はタスクにある。テストのファイルは各タスクに書く。
+詳細設計書の「地図」からコピーする。パスは `plugins/ndf/` からの相対で書き、リポジトリのルートのファイルには `（根）` を付ける。変える中身はタスクにある。テストのファイルは各タスクに書く。
 
 | ファイル | 触るタスク |
 | --- | --- |
@@ -109,7 +109,7 @@
 
 ### Task 5: 定義の取得と参照コマンド
 - **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/domains/records/environments.py`・`src/ndf/domains/records/cli.py`・`contracts/domains/entrypoints.json`・`contracts/domains/entrypoint-cases.json`・`contracts/schemas/io/records.result.schema.json`・`contracts/schemas/io/records.args.schema.json`・`docs/contracts/commands.md`・`tests/domains/records/test_environments.py`・`tests/domains/records/test_cli.py`
-- **変更内容:** `ENVIRONMENTS_FILE`・`start_of`、`environments.py` の `current`・`check_file`、`ndf records environments current / check`、入口の行と見本。`entrypoint-cases.json`・`records.args.schema.json`・`commands.md` は詳細設計の地図に無い。今あるテストが入口ごとに見本を求め、残り 2 つは生成物なので足す
+- **変更内容:** `ENVIRONMENTS_FILE`・`start_of`、`environments.py` の `current`・`check_file`、`ndf records environments current / check`、エントリポイントの行と見本。`entrypoint-cases.json`・`records.args.schema.json`・`commands.md` は詳細設計の地図に無い。今あるテストがエントリポイントごとに見本を求め、残り 2 つは生成物なので足す
 - **満たす受け入れ条件:** 5037:4・5037:6・5037:7
 - **進め方:** 失敗するテスト（起点の決め方の表、作業場所の定義と `branches.base` が効かない、取得の失敗は `unreadable`）→ 通す最小実装 → 整理
 
@@ -123,7 +123,7 @@
 - **対象ファイル:** `contracts/schemas/mvv-verdict.schema.json`・`contracts/schemas/internal/mvv-validation.schema.json`・`src/ndf/domains/records/mvv_material_decide.py`・`src/ndf/domains/records/mvv_gate.py`・`src/ndf/domains/records/mvv_decide.py`・`src/ndf/progress/gate/checks.py`・`tests/domains/records/test_mvv_material.py`・`tests/domains/records/test_mvv_gate.py`・`tests/domains/records/test_mvv_gate_skip.py`・`tests/domains/records/test_mvv_gate_table.py`・`tests/progress/gate/test_gate_mvv_lines.py`・`tests/progress/gate/test_gate_checks.py`・`tests/progress/gate/test_gate_sections.py`・`tests/progress/gate/test_gate_present.py`・`tests/progress/test_run.py`・`tests/progress/test_run_mvv_answers.py`・`tests/domains/records/test_mvv_gate_no_environments.py`
 - **変更内容:** 回答のスキーマに `exempted` を必須で足し、`SYSTEM`・`prompt`・`_judge_inputs`・`_judge_pull`・`VERDICT_DETAILS`、`MvvFacts.exempt_names`・`well_formed`・`may_skip`・`note` を変える。回答の形を変えるので、指示・スキーマ・形の確かめを 1 つの単位で入れる。テストの偽の回答には `exempted` を足す（`test_run*.py` と `test_gate_*.py` の一部は地図に無く、偽の回答を持つために足す。形の確かめに掛からないファイルは変えない）
 - **満たす受け入れ条件:** 5037:4・5037:9・5037:13・5037:14・5037:15
-- **進め方:** 失敗するテスト（材料にブロックが載る、定義に合わない `exempted` は省かない、記録の行とコメントに写る）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（材料にブロックが載る、定義に合わない `exempted` は省かない、記録の行とコメントにコピーされる）→ 通す最小実装 → 整理
 
 ### Task 8: 定義を変えるマージかの判定
 - **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py`・`tests/core/test_definition_merge_approval.py`
@@ -163,7 +163,7 @@
 
 ### Task 14: cross-review が当たらない判定を受けて突き合わせ、要約に載せる
 - **対象ファイル:** `contracts/data/review-criteria.json`・`contracts/schemas/result.schema.json`・`src/ndf/domains/crossreview/seats.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/report_decide.py`・`src/ndf/domains/crossreview/drive.py`・`src/ndf/domains/crossreview/cli.py`・`tests/domains/crossreview/test_crossreview_exempted.py`・`tests/domains/crossreview/test_crossreview_report.py`
-- **変更内容:** `_SeatResult.exempted`・`_parsed_answer`・`_fix_record`・`apply_fix`・`ingest_exemptions`・`_made_by_ndf`・`comment`・`result_outputs`、ラウンドの記録、`review-criteria.json` と結果のスキーマ。`cli.py` は詳細設計の地図の `crossreview/*.py` に含まれ、`result_outputs` の呼び元なので触る。テストは新しいファイルに置く（`test_crossreview_report.py` は 981 行）
+- **変更内容:** `_SeatResult.exempted`・`_parsed_answer`・`_fix_record`・`apply_fix`・`ingest_exemptions`・`_made_by_ndf`・`comment`・`result_outputs`、ラウンドの記録、`review-criteria.json` と結果のスキーマ。`cli.py` は詳細設計の地図の `crossreview/*.py` に含まれ、`result_outputs` の呼び出し元なので触る。テストは新しいファイルに置く（`test_crossreview_report.py` は 981 行）
 - **満たす受け入れ条件:** 5037:13・5037:14
 - **進め方:** 失敗するテスト（外れた行は `needs_user`、紐づかない `exempted` は指摘を 1 件、同じ組で増えない、根拠の確かめで閉じない）→ 通す最小実装 → 整理
 
