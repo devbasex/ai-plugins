@@ -26,7 +26,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any, Optional
+from typing import IO, Any, Optional, TypeVar
 
 import sqlalchemy as sa
 import tenacity
@@ -34,9 +34,9 @@ from sqlalchemy import event as sa_event
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.core import durable
+from ndf.core import durable, durable_locks
 from ndf.progress import backup as _backup
-from ndf.progress import model, stages
+from ndf.progress import model, stages, store_deadline
 
 # バックアップと戻しの名前は ndf.progress.backup が持つ。呼び手（command・テスト）は store から引く
 from ndf.progress.backup import (  # noqa: F401
@@ -61,6 +61,9 @@ BUSY_TIMEOUT = "progress.busy-timeout"
 # SQLite のエラーの文言で取り合い（StoreBusy）と破損（StoreBroken）を見分ける語
 BUSY_MARKERS = ("locked", "busy")
 BROKEN_MARKERS = ("malformed", "not a database")
+# 締め切りのある操作の上限（PostgreSQL の接続のサーバー側の上限の秒。contracts/limits/）
+TOUCHES = "parallel-run.touches"
+T = TypeVar("T")
 # 表のバージョン（ndf_progress_meta の schema_version）
 SCHEMA_VERSION = 2
 SCHEMA_VERSION_KEY = "schema_version"
@@ -212,15 +215,20 @@ def _flock(handle: IO[str], exclusive: bool, path: Path) -> None:
 
 
 @contextmanager
-def db_lock(path: Path, exclusive: bool) -> Iterator[Path]:
+def db_lock(path: Path, exclusive: bool, wait: bool = True) -> Iterator[Path]:
     """実ファイルの隣の `<実ファイル>.lock` を取る。共有は待って取り、排他は待たずに試す（取れなければ `StoreInUse`）。
+
+    `wait` が偽の共有は待たずに試し、取れなければ `StoreBusy`（締め切りのある読み出し。#4295）。
 
     実ファイルが保存先の中でも外でも取る。どのチェックアウトから・どの URL の書き方で開いても同じパスに解ける（I11）。
     """
     lock = Path(f"{path}{durable.LOCK_SUFFIX}")
     handle = durable.open_lock_file(lock)
     try:
-        _flock(handle, exclusive, lock)
+        if exclusive or wait:
+            _flock(handle, exclusive, lock)
+        elif not durable_locks.try_flock(handle, fcntl.LOCK_SH):
+            raise StoreBusy(f"ステートマシンの DB をほかのプロセスが排他で開いている: {path}")
         yield lock
     finally:
         handle.close()
@@ -241,6 +249,8 @@ class Store:
     stack: ExitStack = field(default_factory=ExitStack)
     # 保存先の閲覧範囲を開いた OS の利用者だけに限れたか（`restrict`）。偽なら判定の自由記述を伏せて書く（#3959）
     private: bool = False
+    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline` と `run_within`）
+    until: store_deadline.Until = field(default_factory=store_deadline.Until)
 
     def close(self) -> None:
         self.engine.dispose()
@@ -253,8 +263,10 @@ class Store:
         self.close()
 
 
-def _sqlite_engine(path: Path) -> sa.Engine:
-    """WAL と busy_timeout で開き、トランザクションを `BEGIN IMMEDIATE` で始める Engine（接続はまだしない）。"""
+def _sqlite_engine(path: Path, until: Optional[store_deadline.Until] = None) -> sa.Engine:
+    """WAL と busy_timeout で開き、トランザクションを `BEGIN IMMEDIATE` で始める Engine（接続はまだしない）。
+
+    `until` に締め切りがあれば、接続を張るたびに、その時点の残り時間を `busy_timeout` にする。"""
     busy = limits.seconds(BUSY_TIMEOUT)
     engine = sa.create_engine(f"{durable.SQLITE_PREFIX}{path}", connect_args={"timeout": busy}, poolclass=sa.NullPool)
 
@@ -262,9 +274,11 @@ def _sqlite_engine(path: Path) -> sa.Engine:
     def _pragmas(dbapi_conn: Any, _record: Any) -> None:
         # pysqlite の暗黙の BEGIN を止め、begin の事象で BEGIN IMMEDIATE を打つ（読んでから書く間の取り合いを避ける）
         dbapi_conn.isolation_level = None
+        left = busy if until is None or until.at is None else store_deadline.remaining(until.at)
         cur = dbapi_conn.cursor()
+        # 締め切りがあれば、journal_mode の確かめの待ちも残り時間で区切るので busy_timeout を先に置く
+        cur.execute(f"PRAGMA busy_timeout={int(left * 1000)}")
         cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute(f"PRAGMA busy_timeout={int(busy * 1000)}")
         cur.close()
 
     @sa_event.listens_for(engine, "begin")
@@ -274,13 +288,22 @@ def _sqlite_engine(path: Path) -> sa.Engine:
     return engine
 
 
+def _timed_out(error: Any) -> bool:
+    """締め切りのある PostgreSQL の操作の、接続の待ちの上限と取り消し（SQLSTATE 57014）。"""
+    return type(error).__name__ == "ConnectionTimeout" or getattr(error, "sqlstate", None) == "57014"
+
+
 @contextmanager
-def _translated(store: Store) -> Iterator[None]:
-    """SQLite の取り合いと破損、DB へ繋げない・切れたことを停止理由へ包み直す。破損を受けたら検査の目印を消す。"""
+def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
+    """SQLite の取り合いと破損、DB へ繋げない・切れたことを停止理由へ包み直す。破損を受けたら検査の目印を消す。
+
+    `bounded`（締め切りを渡した操作）では、接続の待ちの上限と取り消しを `StoreBusy` にする。"""
     try:
         yield
     except sa.exc.OperationalError as exc:
         text = str(exc.orig)
+        if bounded and _timed_out(exc.orig):
+            raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
         if any(m in text for m in BUSY_MARKERS):
             raise StoreBusy(f"ステートマシンの DB の書き込みが {limits.seconds(BUSY_TIMEOUT):g} 秒を超えて待った: {text}") from exc
         # 接続の失敗・認証の失敗・途中の切断。接続 URL のパスワードを結果 JSON・ログへ出さない
@@ -418,25 +441,28 @@ def open_store(url: str, root: Path, now: Optional[datetime] = None) -> Store:
 NOT_READY = "ステートマシンの保存先か DB が無いか、今の NDF の形にそろっていない。ndf progress のコマンドで用意してから打ち直す"
 
 
-def open_existing(url: str, root: Path) -> Store:
+def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: bool = True) -> Store:
     """既にある保存先と DB を、変えずに開く（判定の入力を読むだけの経路。#3959）。
 
     `open_store` と違い、保存先の作成・旧い形の退避・表の作成・`quick_check`・バックアップ・目印の更新をしない。
     SQLite の保存先が今の形でなければ、DB の実ファイルか今のバージョンの表が無ければ、何も書かずに `StoreNotReady`。
     表が新しすぎれば `StoreFormatNewer`。呼び手は使い終えたら `close` する（`with` で使える）。
+
+    `deadline`（`time.monotonic()` の絶対時刻。#4295）があれば、開くときのロックと接続の待ちをすべて締め切りで区切り、
+    届けば `StoreBusy`。`keep` が偽なら、新しく取った保存先の共有のロックを `Store` を閉じるときに放す。
     """
     path = sqlite_path(url)
     stack = ExitStack()
     try:
         if path is None:
-            store = Store(url, root, sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool), None, stack=stack)
+            store = Store(url, root, _pg_engine(url, deadline), None, stack=stack)
         else:
-            if not durable.hold_existing_store(root) or not path.is_file():
-                raise StoreNotReady(NOT_READY)
-            stack.enter_context(db_lock(path, exclusive=False))
-            store = Store(url, root, _sqlite_engine(path), path, stack=stack)
-        with _translated(store):
-            found = _read_version(store.engine)
+            store = _sqlite_existing(url, root, path, stack, deadline, keep)
+        if deadline is None:
+            with _translated(store):
+                found = _read_version(store.engine)
+        else:
+            found = _within_deadline(store, lambda: _read_version(store.engine), deadline)
         if found is not None and found > SCHEMA_VERSION:
             shown = store.engine.url.render_as_string(hide_password=True)
             raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
@@ -446,6 +472,71 @@ def open_existing(url: str, root: Path) -> Store:
     except BaseException:
         stack.close()
         raise
+
+
+def _pg_engine(url: str, deadline: Optional[float]) -> sa.Engine:
+    if deadline is None:
+        return sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
+    return store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
+
+
+def _hold_writes(root: Path, keep: bool, wait: bool) -> Any:
+    """保存先の共有のロックを取る。待たない取り方で取れなければ `StoreBusy`。"""
+    try:
+        return durable.hold_existing_store(root, keep=keep, wait=wait)
+    except durable.StoreInUse as exc:
+        if wait:
+            raise
+        raise StoreBusy(str(exc)) from exc
+
+
+def _sqlite_existing(url: str, root: Path, path: Path, stack: ExitStack, deadline: Optional[float], keep: bool) -> Store:
+    held = _hold_writes(root, keep, deadline is None)
+    if not isinstance(held, bool):
+        stack.callback(held.close)
+    if not held or not path.is_file():
+        raise StoreNotReady(NOT_READY)
+    stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
+    until = store_deadline.Until(deadline)
+    return Store(url, root, _sqlite_engine(path, until), path, stack=stack, until=until)
+
+
+def _within_deadline(store: Store, work: Callable[[], T], deadline: float) -> T:
+    """`work` を締め切りの中で動かす。SQLite は呼び出し元のスレッド、PostgreSQL は使い捨てのスレッド。"""
+
+    def translated() -> T:
+        with _translated(store, bounded=True):
+            return work()
+
+    try:
+        store_deadline.remaining(deadline)
+        if store.path is None:
+            return store_deadline.run(store.url, translated, deadline)
+        with store.until.at_most(deadline):
+            return translated()
+    except store_deadline.Expired as exc:
+        raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {exc}") from exc
+
+
+def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float) -> T:
+    """トランザクションの開始・`body(conn)`・コミットを同じスレッドで続けて動かし、`body` の戻り値を返す（#4295）。
+
+    `deadline` に届けば `StoreBusy`。PostgreSQL の `store` は `open_existing` を締め切り付きで開いたものを渡す。"""
+
+    def work() -> T:
+        with store.engine.begin() as conn:
+            conn.info[PRIVATE_KEY] = store.private
+            return body(conn)
+
+    return _within_deadline(store, work, deadline)
+
+
+def budget(url: str, peer_wait: float) -> float:
+    """1 回の DB の操作の予算の秒。PostgreSQL は接続 2 本ぶんの接続の待ちの上限（ホストの数 × 2 秒）を足す。"""
+    # 複数のホストを並べた URL は SQLAlchemy の解析が断るので、backend は接頭辞で見分ける
+    if url.startswith("sqlite"):
+        return peer_wait
+    return peer_wait + 2 * store_deadline.CONNECT_SECONDS * store_deadline.host_count(url)
 
 
 # --- バックアップと戻し --------------------------------------------------------------------------

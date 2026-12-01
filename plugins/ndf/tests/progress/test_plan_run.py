@@ -484,6 +484,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "merged": [],
         "overlaps": [],
         "release": None,
+        "urgent": False,
     }
     assert list(snap) == [
         "state",
@@ -509,6 +510,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "merged",
         "overlaps",
         "release",
+        "urgent",
     ]
 
 
@@ -574,7 +576,9 @@ def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
     assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False, free=3)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
+    # 終わったスプリントの行は、最後の観測が済むまで読み直しのたびに観測する（#4295）
+    ended = _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
+    assert _snapshot(opened, pid) == {**ended, "urgent": True}
 
 
 def test_first_input_starts_the_row_with_the_lane_table_as_parent(opened):

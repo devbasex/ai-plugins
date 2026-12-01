@@ -451,6 +451,15 @@ def test_impl_plan_carries_the_unit_file_which_is_empty_by_default():
     assert route.render(t, {**given, "unit_file": "/s/unit.md"})["unit_file"] == "/s/unit.md"
 
 
+def test_impl_plan_has_touches_only_when_values_are_given():
+    given = values("implement")
+    given.pop("touches", None)
+    t = route.choose("implement")
+    assert "touches" not in route.render(t, given)
+    assert "touches" not in route.render(t, {**given, "touches": [""]})
+    assert route.render(t, {**given, "touches": ["a.py::f", "", "b.py"]})["touches"] == ["a.py::f", "b.py"]
+
+
 # --- 単位の経路のテンプレートとレビューの起動（#4369） ---
 
 _CI_ONLY_REACHABLE = list(units_invoke.CI_STEPS)

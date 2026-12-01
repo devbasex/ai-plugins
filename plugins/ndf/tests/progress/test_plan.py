@@ -506,7 +506,7 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
     _run_sprint(opened, pid, "lroot", "r1", "s-root")
     view, rows = _view(opened, pid)
-    free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n)]
+    free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n, k)]
     assert free == [("lfac", "r1")]
 
 

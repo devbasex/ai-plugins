@@ -13,7 +13,7 @@
 | [ndf-workflow-unit-and-gates.md](ndf-workflow-unit-and-gates.md) | モードを判定する単位、起動時の worktree の設定の確認、承認ゲートと設計 Pull Request の本文の突き合わせ、実行証跡の gate と本文の語の分割。手順は `development-workflow` の SKILL.md が正 |
 | [ndf-workflow-blockers.md](ndf-workflow-blockers.md) | 工程が止まる 2 か所の直しと push の退避。手順は各 Skill の SKILL.md が正 |
 | [ndf-documentation-mode.md](ndf-documentation-mode.md) | ビジネス文書のワークフロー（`documentation` モード）。3 つの軸と 2 つの承認ゲート。手順は各 Skill の `SKILL.md` が正 |
-| [doc-consistency-checks.md](doc-consistency-checks.md) | 版とリリースの正本のチェック J（版数の例を例どうしで比べる規則）、配る Skill の外向きリンクのチェック、文書のリンクの追跡をやめた理由（#4883）。書き方は正本とチェックスクリプトが正 |
+| [doc-consistency-checks.md](doc-consistency-checks.md) | 版とリリースの正本のチェック J（版数の例を例どうしで比べる規則）、配る Skill の外向きリンクのチェック、`plugins/ndf/` を名指すパスのチェックが `.md` を読まないこと、文書のリンクの追跡をやめた範囲と理由（#4883）。書き方は正本とチェックスクリプトが正 |
 | [ndf-worktree-declaration-and-entry-points.md](ndf-worktree-declaration-and-entry-points.md) | 設定を共有と個人に分ける重ね合わせ、追従を既定で止めること、読めない設定と `init` の終了コード、編集の案内が読む書き込み先の抽出。手順は `worktree` の SKILL.md と `references/declaration.md` が正 |
 | [ndf-testenv-lock-and-registry.md](ndf-testenv-lock-and-registry.md) | テスト環境の排他の判定を陳腐化の規則へ揃えたこと、worktree レジストリへ書けなかったときの扱い。手順は `worktree` の `references/test-execution.md` が正 |
 | [ndf-issue-upkeep-root-cause.md](ndf-issue-upkeep-root-cause.md) | 溜まった課題を根本原因の場所で直す判定（ルートコーズ）と、構造の判断の担い手。親 issue とサブイシューの実測、マイルストーンを連番で読む理由。手順は `backlog-refinement` の SKILL.md と `references/` が正 |
@@ -250,5 +250,7 @@
 | [ndf-requirements-doc-as-source.md](ndf-requirements-doc-as-source.md) | 要求の正を要求仕様書（`issues/issue-<番号>-requirements.md`）にし、Issue の本文を報告のまま残すこと。読むコマンド `ndf records requirements show` の読み先の順と `--release`、消えた要求仕様書の最終版の選び方、実行の印と条件のハッシュ値で結ぶ確認の表、本文の書き換えの共通化、実装の単位とスプリント PR の前の全件の確認、PR の本文と承認資料、`move-requirements`、まとめ用の Issue の常に成り立つ条件・決定の理由・テスト観点（#4735）。語「要求仕様書」「まとめ用の Issue」「受け入れ条件の番号」の SSOT。手順は `requirements-design` の SKILL.md が正 |
 | [ndf-requirements-doc-as-source-release-and-close.md](ndf-requirements-doc-as-source-release-and-close.md) | 要求仕様書を要求の正にする仕組みのうちリリースから Issue を閉じるまで。リリースの対応の記録（`acceptance`）、確認対象のハッシュ値、閉じる判定（`close-check`）、閉じた後の照合し直し（`ndf records close-release`）、閉じるときの表の整理、リリース後テストでの読み出し（#4735） |
 | [ndf-parallel-unattended-progress.md](ndf-parallel-unattended-progress.md) | 並列開発計画の進行管理をオーガナイザーの手を待たずに進める仕組み（回答の返送 `ndf lanes answer`・区分の無い質問をレーンが決める guard と質問の止まり・マージ後の触る場所の解放と重なりの既定の順序・まとめたリリースの組み立て・見守りプロセス `ndf lanes keep`・外のオーガナイザーとのファイル）の常に成り立つ条件・決定の理由・テスト観点（#4304）。語「見守りプロセス」「回答の返送」「リリースの提示のリクエスト」の SSOT。手順は `development-workflow` の `references/parallel.md` が正 |
+| [ndf-parallel-touches-observation.md](ndf-parallel-touches-observation.md) | 並列の計画の行の触る場所を設計の触るファイルと地図へ置き換え（`touches_from_design`）、単位の PR が変えたファイルを記録して重なりを知らせる（`touches_overlap`）観測。常に成り立つ条件（I1〜I9）、実装の入口の待ち、計画の完了（#4295） |
+| [ndf-touch-symbols-and-unit-conflict.md](ndf-touch-symbols-and-unit-conflict.md) | 触るファイルの `<パス>::<名前>` と重なりの判定（I5。キューと U4 が共有）、単位の実装のプランの `touches`、単位の衝突を解く手順と中断の続き（#2037） |
 
 Skill の挙動仕様はここに置かない。Skill に関する詳細は対象 Skill の `SKILL.md` を参照する。
