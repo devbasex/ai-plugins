@@ -13,7 +13,7 @@
 | [ndf-workflow-unit-and-gates.md](ndf-workflow-unit-and-gates.md) | モードを判定する単位、起動時の worktree の設定の確認、承認ゲートと設計 Pull Request の本文の突き合わせ、実行証跡の gate と本文の語の分割。手順は `development-workflow` の SKILL.md が正 |
 | [ndf-workflow-blockers.md](ndf-workflow-blockers.md) | 工程が止まる 2 か所の直しと push の退避。手順は各 Skill の SKILL.md が正 |
 | [ndf-documentation-mode.md](ndf-documentation-mode.md) | ビジネス文書のワークフロー（`documentation` モード）。3 つの軸と 2 つの承認ゲート。手順は各 Skill の `SKILL.md` が正 |
-| [doc-consistency-checks.md](doc-consistency-checks.md) | 版とリリースの正本のチェック J（版数の例を例どうしで比べる規則）、配る Skill の外向きリンクのチェック、文書のリンクの追跡をやめた理由（#4883）。書き方は正本とチェックスクリプトが正 |
+| [doc-consistency-checks.md](doc-consistency-checks.md) | 版とリリースの正本のチェック J（版数の例を例どうしで比べる規則）、配る Skill の外向きリンクのチェック、`plugins/ndf/` を名指すパスのチェックが `.md` を読まないこと、文書のリンクの追跡をやめた範囲と理由（#4883）。書き方は正本とチェックスクリプトが正 |
 | [ndf-worktree-declaration-and-entry-points.md](ndf-worktree-declaration-and-entry-points.md) | 設定を共有と個人に分ける重ね合わせ、追従を既定で止めること、読めない設定と `init` の終了コード、編集の案内が読む書き込み先の抽出。手順は `worktree` の SKILL.md と `references/declaration.md` が正 |
 | [ndf-testenv-lock-and-registry.md](ndf-testenv-lock-and-registry.md) | テスト環境の排他の判定を陳腐化の規則へ揃えたこと、worktree レジストリへ書けなかったときの扱い。手順は `worktree` の `references/test-execution.md` が正 |
 | [ndf-issue-upkeep-root-cause.md](ndf-issue-upkeep-root-cause.md) | 溜まった課題を根本原因の場所で直す判定（ルートコーズ）と、構造の判断の担い手。親 issue とサブイシューの実測、マイルストーンを連番で読む理由。手順は `backlog-refinement` の SKILL.md と `references/` が正 |
