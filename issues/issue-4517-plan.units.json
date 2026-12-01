@@ -1,0 +1,644 @@
+{
+  "version": 1,
+  "issues": [
+    4517
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の工程表の作り方を固定する退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_run.py"
+      ],
+      "lines": 80,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "判定の基準を mode-criteria.md の 1 か所に置く",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/mode-criteria.md",
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/workflow-modes.md"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4517:4",
+        "4517:10",
+        "4517:11"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "hotfix と優先の順をモードの定義に足す",
+      "files": [
+        "plugins/ndf/contracts/workflow/modes/hotfix.json",
+        "plugins/ndf/contracts/workflow/modes/standard.json",
+        "plugins/ndf/contracts/workflow/modes/light.json",
+        "plugins/ndf/contracts/workflow/modes/operation.json",
+        "plugins/ndf/contracts/workflow/modes/documentation.json",
+        "plugins/ndf/contracts/workflow/stages/post-release-review.json",
+        "plugins/ndf/contracts/workflow/stages/release-verification.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/tests/progress/test_definition.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4517:1",
+        "4517:2",
+        "4517:3"
+      ],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "判定の記録を確かめ、スプリントのモードを決める部品",
+      "files": [
+        "plugins/ndf/src/ndf/progress/judgment.py",
+        "plugins/ndf/tests/progress/test_judgment.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4517:8",
+        "4517:12"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "要求の工程の終わりに判定の記録を書き、記録の無いまま後の工程へ進ませない",
+      "files": [
+        "plugins/ndf/contracts/workflow/stages/requirements.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/contracts/workflow/modes/legacy-refactor.json",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/skills/development-workflow/references/stage-notes.md",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_definition.py"
+      ],
+      "lines": 480,
+      "criteria": [
+        "4517:6"
+      ],
+      "after": [
+        "T1",
+        "T2",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "判定のモードが違えば工程表を改訂 2 として作り直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/judgment.py",
+        "plugins/ndf/src/ndf/progress/store.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/tests/progress/test_judgment.py",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_run.py"
+      ],
+      "lines": 520,
+      "criteria": [
+        "4517:6"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "スプリントの始めにモードの混ざった課題を分ける",
+      "files": [
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4517:8",
+        "4517:12"
+      ],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "並列の計画の行に課題ごとの判定を持たせ、レーンの起動の既定のモードを消す",
+      "files": [
+        "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/src/ndf/progress/lane/launch.py",
+        "plugins/ndf/src/ndf/progress/lane/types.py",
+        "plugins/ndf/tests/progress/test_lane_launch.py",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 520,
+      "criteria": [
+        "4517:7",
+        "4517:9",
+        "4517:12"
+      ],
+      "after": [
+        "T4",
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "出現の少ないモードの行を先に並べ、先に起動する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/lane/machine.py",
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_lane_order.py"
+      ],
+      "lines": 400,
+      "criteria": [
+        "4517:12"
+      ],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "開発計画の手順で課題ごとにモードを判定して行を切る",
+      "files": [
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md",
+        "plugins/ndf/skills/development-workflow/references/loop.md"
+      ],
+      "lines": 140,
+      "criteria": [
+        "4517:9",
+        "4517:12"
+      ],
+      "after": [
+        "T8",
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "完了判定で差分からモードを照らし直し、mode_check を残して失敗にする",
+      "files": [
+        "plugins/ndf/src/ndf/progress/judgment.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/skills/quality-gates/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/stage-notes.md",
+        "plugins/ndf/tests/progress/test_judgment.py",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_command.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "4517:8",
+        "4517:11"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "流し直しに下限を渡し、レーンの行を付け替える",
+      "files": [
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/store.py",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 500,
+      "criteria": [
+        "4517:6"
+      ],
+      "after": [
+        "T11",
+        "T9"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "分けた変更を置いたブランチからスプリントを始める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/contracts/workflow/stages/worktree.json",
+        "plugins/ndf/contracts/templates/worktree.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/tests/progress/test_command.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4517:8"
+      ],
+      "after": [
+        "T12",
+        "T10"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "operation の外部への適用の前に判定し、必ず人の承認が要る単位は承認を待つ",
+      "files": [
+        "plugins/ndf/contracts/workflow/stages/operation-implement.json",
+        "plugins/ndf/contracts/workflow/modes/operation.json",
+        "plugins/ndf/skills/development-workflow/references/operation-run.md",
+        "plugins/ndf/tests/progress/test_definition.py",
+        "plugins/ndf/tests/progress/test_run.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "4517:13"
+      ],
+      "after": [
+        "T11"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "タイプ「リポジトリの知識」で社外の文書の工程を外し、文書ごとのタイプを渡す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/contracts/workflow/stages/document-sources.json",
+        "plugins/ndf/contracts/workflow/stages/layout-review.json",
+        "plugins/ndf/contracts/workflow/stages/plan-to-spec.json",
+        "plugins/ndf/contracts/workflow/stages/release-verification.json",
+        "plugins/ndf/contracts/workflow/stages/design.json",
+        "plugins/ndf/contracts/workflow/stages/deploy.json",
+        "plugins/ndf/contracts/workflow/stages/implement.json",
+        "plugins/ndf/contracts/workflow/stages/document-rebuild.json",
+        "plugins/ndf/contracts/workflow/stage-io.schema.json",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_definition.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4517:11"
+      ],
+      "after": [
+        "T13",
+        "T14"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "タイプ「リポジトリの知識」の手順書",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/document-types.md",
+        "plugins/ndf/skills/document-drafting/references/type-repo-knowledge.md",
+        "plugins/ndf/skills/document-drafting/SKILL.md",
+        "plugins/ndf/skills/document-rebuild/references/related-skills.md",
+        "plugins/ndf/skills/design/SKILL.md",
+        "plugins/ndf/skills/release/SKILL.md"
+      ],
+      "lines": 300,
+      "criteria": [
+        "4517:11"
+      ],
+      "after": [
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "マージ済みの PR を直さずに読むリリース後レビュー",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_post_release.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "4517:2",
+        "4517:13"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "hotfix の工程表と、リリース後テストからリリース後レビューへの続き",
+      "files": [
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/stage-notes.md",
+        "plugins/ndf/skills/development-workflow/references/agent-layers.md",
+        "plugins/ndf/skills/release-verification/SKILL.md"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4517:1",
+        "4517:2",
+        "4517:3"
+      ],
+      "after": [
+        "T2",
+        "T11",
+        "T17"
+      ]
+    },
+    {
+      "id": "T19",
+      "title": "旧い即時修正の経路を消す",
+      "files": [
+        "plugins/ndf/contracts/templates/fix.json",
+        "plugins/ndf/src/ndf/core/route/__init__.py",
+        "plugins/ndf/skills/development-workflow/references/conductor-entrypoints.md",
+        "plugins/ndf/skills/out-of-scope/SKILL.md",
+        "plugins/ndf/agents/worker.md",
+        "plugins/ndf/skills/development-workflow/references/glossary.md",
+        "plugins/ndf/tests/route/test_templates.py",
+        "plugins/ndf/tests/route/test_flows.py",
+        "plugins/ndf/tests/route/test_cli.py",
+        "plugins/ndf/tests/route/test_commands.py"
+      ],
+      "lines": 160,
+      "criteria": [
+        "4517:1",
+        "4517:10"
+      ],
+      "after": [
+        "T18"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "判定の基準",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "モードの定義",
+      "tasks": [
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "判定の部品",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "モードの定義",
+          "reason": "priority_of と高さが hotfix を含むモードの定義を読む"
+        }
+      ]
+    },
+    {
+      "name": "判定の記録",
+      "tasks": [
+        "T1",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "判定の基準",
+          "reason": "作業の種類 mode の excerpt が mode-criteria.md を指す"
+        },
+        {
+          "unit": "判定の部品",
+          "reason": "要求の工程の終わりに check を当てる"
+        },
+        {
+          "unit": "モードの定義",
+          "reason": "context.schema.json と test_definition.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "工程表の作り直し",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "判定の記録",
+          "reason": "mode_decided と印 judgment の上に改訂を足し、command.py と run.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "混ざりを分ける",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "工程表の作り直し",
+          "reason": "分けた後の判定の記録で改訂を作る経路を使い、command.py と run.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "計画の行の判定",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "混ざりを分ける",
+          "reason": "lane/__init__.py と test_lane.py を同じく触り、row_errors が split_groups と同じ組の規則を使う"
+        }
+      ]
+    },
+    {
+      "name": "優先の順",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "計画の行の判定",
+          "reason": "行の judgments から優先を求め、lane/__init__.py と plan/cli.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "計画の手順書",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "計画の行の判定",
+          "reason": "手順が行の judgments の形を指す"
+        },
+        {
+          "unit": "優先の順",
+          "reason": "手順が優先の順の並べ直しを指す"
+        }
+      ]
+    },
+    {
+      "name": "完了判定の照らし直し",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "混ざりを分ける",
+          "reason": "recheck が sprint_mode の側の規則を使い、command.py・run.py・progress.json を同じく触る"
+        },
+        {
+          "unit": "判定の記録",
+          "reason": "stage-notes.md を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "流し直し",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "完了判定の照らし直し",
+          "reason": "mode_check を rerun_floor へ写す"
+        },
+        {
+          "unit": "優先の順",
+          "reason": "lane/__init__.py と test_lane.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "分けた変更の続き",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "流し直し",
+          "reason": "command.py と context.schema.json を同じく触る"
+        },
+        {
+          "unit": "計画の手順書",
+          "reason": "parallel-plan.md を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "operation の承認",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "完了判定の照らし直し",
+          "reason": "適用前の確かめが mode_check の形で失敗にし、run.py と test_run.py を同じく触る"
+        },
+        {
+          "unit": "モードの定義",
+          "reason": "operation.json と test_definition.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "リポジトリの知識の工程",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "分けた変更の続き",
+          "reason": "command.py を同じく触る"
+        },
+        {
+          "unit": "operation の承認",
+          "reason": "run.py・test_run.py・test_definition.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "リポジトリの知識の手順書",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "リポジトリの知識の工程",
+          "reason": "手順書が outside_reader と documents と merge の入出力を指す"
+        }
+      ]
+    },
+    {
+      "name": "リリース後レビュー",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "モードの定義",
+          "reason": "工程「リリース後レビュー」の定義の入出力を使う"
+        }
+      ]
+    },
+    {
+      "name": "hotfix の手順書",
+      "tasks": [
+        "T18"
+      ],
+      "after": [
+        {
+          "unit": "判定の基準",
+          "reason": "development-workflow の SKILL.md を同じく触る"
+        },
+        {
+          "unit": "完了判定の照らし直し",
+          "reason": "stage-notes.md を同じく触る"
+        },
+        {
+          "unit": "リリース後レビュー",
+          "reason": "手順書が run --post-release を指す"
+        }
+      ]
+    },
+    {
+      "name": "旧い経路を消す",
+      "tasks": [
+        "T19"
+      ],
+      "after": [
+        {
+          "unit": "hotfix の手順書",
+          "reason": "置き換える先の hotfix のスプリントの始め方ができてから旧い経路を消す"
+        },
+        {
+          "unit": "判定の基準",
+          "reason": "glossary.md は基準の文書のリンク先の語を使う"
+        }
+      ]
+    }
+  ]
+}
