@@ -4,12 +4,14 @@
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
+- 本数は、起動の種類によらず、動いているラッパーと要求の `held`（実行中の行を持つレーンの名前。ラッパーの生死を問わない）の和集合で
+  数える（#4044 の決定 1）。`held` は、置き換えの起動では起動の許可が、通常の起動と再起動では頼む側が載せる。`held` の無い要求は
+  動いているラッパーだけを数える。`held` にある名前の通常の起動は、席を消さないよう断り、再起動へ案内する
 - 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`_over_cap` が対象を除いた本数で判定する）。上限は名前つきの
   ラッパーの数だけで、1 日の起動の回数を持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）
 - 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
-- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。本数には、
-  起動の許可が数えた実行中の行を持つレーン（要求の `held`。ラッパーの生死を問わない）との和集合で数える。続きの起動（`--seated`）は、行を始める起動が
+- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
 - 置き換えの種別を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
@@ -233,7 +235,7 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         if kind in ("spawn", REPLACE):
             return spawn(requester(ctx, req), req)
         if kind == "restart":
-            return restart(requester(ctx, req), str(req["name"]))
+            return restart(requester(ctx, req), req)
         if kind == "stop":
             return stop(ctx, str(req["name"]))
     except (registry.RegistryError, named_cap.NamedCapError) as exc:
@@ -324,10 +326,15 @@ def _spawn_admitted(
         return refused
     if target and not replacing:
         return Outcome(False, f"{name} は既に動いている", "refused")
+    held = _held(req)
+    # 実行中の行を持つレーンを通常の起動で起動すると、登録簿の席が消えて次の続きの起動が断られる（#4044 の決定 1）
+    if not replacing and name in held:
+        return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+        # 本数はどの起動の種類でも要求の held との和集合で数える（#4044 の決定 1）。通常の起動は対象が無いので held から除かない
+        refused = _over_cap(ctx, running, name if replacing else None, held)
     return (name, target) if refused is None else refused
 
 
@@ -416,8 +423,9 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
     return Path(str(entry.get("cwd") or ctx.state_dir))
 
 
-def restart(ctx: Context, name: str) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。"""
+def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
+    name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
     if entry is None:
@@ -430,7 +438,7 @@ def restart(ctx: Context, name: str) -> Outcome:
     target = any(r.name == name for r in running)
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
-    refused = _over_cap(ctx, running, name)
+    refused = _over_cap(ctx, running, name, _held(req))
     if refused is not None:
         return refused
     env = _checked_env(ctx, name, entry)
