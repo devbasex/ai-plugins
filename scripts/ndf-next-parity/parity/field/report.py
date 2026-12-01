@@ -3,15 +3,18 @@
 記録（`records/*.json`）と確かめる対象（`targets.json`）の形と書き方は `scripts/ndf-next-parity/README.md` にある。
 今の結果は記録から毎回導き、ファイルに書かない。
 
-    scripts/ndf-next-parity から: uv run --frozen --project ../.. --all-extras python -m parity.field.report
+    scripts/ndf-next-parity から: uv run --frozen --project ../.. --all-extras python -m parity.field.report [--final-version <X.Y.Z>]
 
-終了コードは 0 が一覧を出した、2 が記録か対象を読めない・形の誤り（誤りを標準エラーへ 1 行ずつ出し、一覧は出さない）。
+終了コードは 0 が一覧を出した（`--final-version` では欠けが無い）、1 が `--final-version` で受け入れ条件 1〜3 に欠けがある
+（欠けを標準エラーへ 1 行ずつ出す）、2 が記録か対象を読めない・形の誤り・`--final-version` の形の違い（誤りを標準エラーへ
+出し、一覧は出さない）。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -187,9 +190,38 @@ def render(entries: Sequence[Entry]) -> str:
     return "\n".join(["# 実地の結果", "", *head, *sections])
 
 
+def gaps(entries: Sequence[Entry], final_version: str) -> list[str]:
+    """受け入れ条件 1〜3 に欠けている対象を、条件ごとに 1 行ずつ並べる。条件 4 は形の検証（I3）が守るので数えない。
+
+    条件 1 は記録の無い行（`not_built` を除く）と機能、条件 2 は `final_version` 以上の最も新しい通った・落ちたが
+    `passed` でない退行させないものの行、条件 3 は `final_version` 以上の通った・落ちたが無い不具合である。
+    """
+    found = []
+    for e in entries:
+        key = f"#{e.key}" if e.target == "defect" else e.key
+        if e.target != "defect" and not e.observations and not e.not_built:
+            found.append(f"条件1: {key}: 記録が無い")
+        if e.non_regression:
+            picked = latest(e.observations, final_version)
+            if picked is None or picked["result"] != PASSED:
+                now = SECTIONS[e.target][1][picked and picked["result"]]
+                found.append(f"条件2: {key}: {final_version} 以上で通ったと確認できていない（{final_version} 以上の最も新しい結果: {now}）")
+        if e.target == "defect" and latest(e.observations, final_version) is None:
+            found.append(f"条件3: {key}: {final_version} 以上の通った・落ちたの記録が無い")
+    return found
+
+
+def _version(value: str) -> str:
+    """`--final-version` の値。`X.Y.Z` の全体一致で、SemVer として読めるものだけを受ける。"""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) or parse_version(value) is None:
+        raise argparse.ArgumentTypeError(f"X.Y.Z の形で渡す（v や -rc.N を付けない）: {value}")
+    return value
+
+
 def main(argv: Sequence[str] | None = None, field: Path = FIELD) -> int:
     parser = argparse.ArgumentParser(description="実地の記録から、対応表の行・表に無い機能・不具合ごとの今の結果を一覧にする（#3692）")
-    parser.parse_args(argv)
+    parser.add_argument("--final-version", type=_version, help="検証を終える版。受け入れ条件 1〜3 の欠けを数え、欠けがあれば 1 で終える")
+    args = parser.parse_args(argv)
     try:
         targets, records = load(field)
     except ValueError as e:
@@ -200,7 +232,14 @@ def main(argv: Sequence[str] | None = None, field: Path = FIELD) -> int:
     if errs:
         print("\n".join(errs), file=sys.stderr)
         return 2
-    print(render(entries(targets, records, features)))
+    found = entries(targets, records, features)
+    print(render(found))
+    if args.final_version is None:
+        return 0
+    missing = gaps(found, args.final_version)
+    if missing:
+        print("\n".join(missing), file=sys.stderr)
+        return 1
     return 0
 
 

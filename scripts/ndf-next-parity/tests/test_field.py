@@ -332,3 +332,91 @@ def test_main_stops_on_shape_errors_without_the_list(tmp_path, capsys, observati
 def test_main_stops_on_unreadable_file(tmp_path, capsys):
     assert report.main([], field=tmp_path) == 2
     assert "targets.json" in capsys.readouterr().err
+
+
+# 欠けの判定（--final-version）
+
+FINAL = "11.1.0"
+
+
+def _gaps(*entries):
+    return report.gaps(list(entries), FINAL)
+
+
+def test_gaps_are_empty_when_everything_is_confirmed():
+    assert (
+        _gaps(
+            _entry(observations=[_obs("row", "hook:x", "failed")]),
+            _entry(key="non-regression:1", non_regression=True, observations=[_obs("row", "non-regression:1", "passed", ndf=FINAL)]),
+            _entry("feature", "codex-host", [_obs("feature", "codex-host", "not_run")]),
+            _entry("defect", 3858, [_obs("defect", 3858, "failed", ndf=FINAL)]),
+            _entry(key="skill:x", not_built="作らない理由"),
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        pytest.param(_entry(key="hook:x"), ["条件1"], id="row_without_record"),
+        pytest.param(_entry("feature", "codex-host"), ["条件1"], id="feature_without_record"),
+        pytest.param(_entry(key="non-regression:1", non_regression=True), ["条件1", "条件2"], id="non_regression_without_record"),
+        pytest.param(
+            _entry(key="non-regression:1", non_regression=True, observations=[_obs("row", "non-regression:1", "not_run")]),
+            ["条件2"],
+            id="non_regression_only_not_run",
+        ),
+        pytest.param(
+            _entry(key="non-regression:1", non_regression=True, observations=[_obs("row", "non-regression:1", "failed", ndf=FINAL)]),
+            ["条件2"],
+            id="non_regression_failed_with_issue",
+        ),
+        pytest.param(
+            _entry(key="non-regression:1", non_regression=True, observations=[_obs("row", "non-regression:1", "passed", ndf="11.0.63")]),
+            ["条件2"],
+            id="non_regression_only_older_passed",
+        ),
+        pytest.param(_entry("defect", 3858, [_obs("defect", 3858, "passed", ndf="11.0.63")]), ["条件3"], id="defect_only_older"),
+        pytest.param(_entry("defect", 3858), ["条件3"], id="defect_without_record"),
+    ],
+)
+def test_gaps_report_each_missing_condition(entry, expected):
+    found = _gaps(entry)
+    assert [g.split(":")[0] for g in found] == expected
+    assert all(str(entry.key) in g for g in found)
+
+
+def test_gaps_compare_versions_as_numbers():
+    defect = _entry("defect", 3858, [_obs("defect", 3858, "passed", ndf="11.0.13")])
+    assert report.gaps([defect], "11.0.9") == []
+    assert report.gaps([defect], "11.0.13") == []
+
+
+def _complete_field(path, features):
+    observations = [_obs("row", r["id"], "passed", ndf=FINAL) for r in features["rows"]]
+    observations += [_obs("feature", f, "passed", ndf=FINAL) for f in _targets()["features"]]
+    observations += [_obs("defect", d["issue"], "passed", ndf=FINAL) for d in _targets()["defects"]]
+    return _write_field(path, observations)
+
+
+def test_main_final_version_without_gaps_is_zero(tmp_path, capsys, features):
+    assert report.main(["--final-version", FINAL], field=_complete_field(tmp_path, features)) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_main_final_version_with_gaps_is_one(tmp_path, capsys):
+    assert report.main(["--final-version", FINAL], field=_write_field(tmp_path, [])) == 1
+    out, err = capsys.readouterr()
+    assert "## 対応表の行" in out
+    lines = err.splitlines()
+    assert any(line.startswith("条件1: non-regression:1") for line in lines)
+    assert any(line.startswith("条件2: non-regression:1") for line in lines)
+    assert any(line.startswith("条件3: #3858") for line in lines)
+
+
+@pytest.mark.parametrize("value", ["v11.1.0", "11.1", "11.1.0-rc.1", "11.01.0"])
+def test_main_rejects_final_version_shape(value, capsys):
+    with pytest.raises(SystemExit) as stop:
+        report.main(["--final-version", value])
+    assert stop.value.code == 2
