@@ -8824,6 +8824,30 @@
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "未公開環境",
+      "context": "ndf-loop",
+      "meaning": "一般公開していなくて検証データだけを持ち、プロジェクトが `.ndf/environments.json` に定めた環境。開発環境と、公開前の本番環境が当たる。検証環境（マージの前に変更を試す場所）とは別の語",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "一般公開",
+      "context": "ndf-loop",
+      "meaning": "環境を、招待や所属に限らない利用者が使える状態にすること。一般公開した環境は未公開環境でない",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "当たる範囲",
+      "context": "ndf-loop",
+      "meaning": "共通原則の C1〜C4 が人の承認を求める操作の範囲。操作が影響を残す先で決める",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "当たらない判定",
+      "context": "ndf-loop",
+      "meaning": "操作や差分が C1〜C4 の当たる範囲の外だと AI が決めること。根拠にした未公開環境と理由を記録する",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
     }
   ]
 }

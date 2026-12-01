@@ -56,3 +56,7 @@
 | 同時に動く本数 | — | スプリントの実装のステージの経過のあいだに、同時に動いていた実装のプランの本数の時間平均 | — | — | `docs/specifications/ndf-loop-selection-touch-estimate.md` |
 | 順位の逆転 | — | 開発ループの選定で、順位の高い課題を触る場所の見込みの重なりを理由に後ろへ回し、順位の低い課題を先に選ぶこと | — | — | `docs/specifications/ndf-loop-selection-touch-estimate.md` |
 | 逆転の幅 | — | 開発ループの選定で、残りのスロットの数を超えて並べ替えの対象にする候補の件数。0 なら順位の逆転は起きない | — | — | `docs/specifications/ndf-loop-selection-touch-estimate.md` |
+| 未公開環境 | — | 一般公開していなくて検証データだけを持ち、プロジェクトが `.ndf/environments.json` に定めた環境。開発環境と、公開前の本番環境が当たる。検証環境（マージの前に変更を試す場所）とは別の語 | — | — | `plugins/ndf/contracts/data/ndf-common-principles.md` |
+| 一般公開 | — | 環境を、招待や所属に限らない利用者が使える状態にすること。一般公開した環境は未公開環境でない | — | — | `plugins/ndf/contracts/data/ndf-common-principles.md` |
+| 当たる範囲 | — | 共通原則の C1〜C4 が人の承認を求める操作の範囲。操作が影響を残す先で決める | — | — | `plugins/ndf/contracts/data/ndf-common-principles.md` |
+| 当たらない判定 | — | 操作や差分が C1〜C4 の当たる範囲の外だと AI が決めること。根拠にした未公開環境と理由を記録する | — | — | `plugins/ndf/contracts/data/ndf-common-principles.md` |
