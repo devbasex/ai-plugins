@@ -576,9 +576,11 @@ plugins/ndf/
 | `close_disk_low` | `progress/plan/run.py` | 新設 | `@durable.step (spec: dict[str, Any]) -> bool | None` | `write_close_disk` の耐久ステップ。`_REQUEST_STEPS` に `CloseDisk` で足す |
 
 - `_disk_notice`
-  - 事後条件: `DISK_LOW` が写しの `reported` にも `unreported` の `Report.key` にも無ければ、`Report("", DISK_LOW, value["detail"], DISK_LOW, (("disks", value["waiting"]["disks"]),))` が `unreported` の末尾にある。読み直し 1 回に 1 件までで、開いている間は足さない
+  - 事後条件: `DISK_LOW` が写しの `reported`・`state.reported`・`unreported` の `Report.key` のどれにも無ければ、`Report("", DISK_LOW, value["detail"], DISK_LOW, (("disks", value["waiting"]["disks"]),))` が `unreported` の末尾にある。読み直し 1 回に 1 件までで、開いている間は足さない
+  - `state.reported` も見る理由: 既存の `_after_report` は、書いたキーを `unreported` から外して `state.reported` にだけ足し、写しの `reported` は次の読み直しまで変わらない。写しと `unreported` だけを見ると、同じ読み直しで行 A が空きで待って `disk_low` を書いた後に、行 B が空きで待つと 2 件目を書く（`_relist_notice` が `state.noticed` を見るのと同じ考え方）
 - `_disk_clear`
-  - 事後条件: 次の 3 つがそろうときだけ `CloseDisk()` を返す。(1) `DISK_LOW` が写しの `reported` にある (2) `state.disk_waits` が空 (3) `found` に行を始める起動（止める手でも続きの起動でもない手）が残っていない。つまり、この読み直しの行を始める起動をすべて打ち終え、どれも空きで待たされなかったか、起動する行が無い
+  - 事後条件: 次の 4 つがそろうときだけ `CloseDisk()` を返す。(0) 写しの `state` が `WATCHED_STATES`（`RUNNING`・`PAUSED`）にある (1) `DISK_LOW` が写しの `reported` にある (2) `state.disk_waits` が空 (3) `found` に行を始める起動（止める手でも続きの起動でもない手）が残っていない。つまり、計画が動いていて、この読み直しの行を始める起動をすべて打ち終え、どれも空きで待たされなかったか、起動する行が無い
+  - (0) を置く理由: `write_close_disk` は計画が `WATCHED_STATES` でなければ書かずに None を返し、`_after_close_disk` は写しから外して読み直しに任せる。一方、`snapshot_of` は計画の状態によらず開いているリクエストを写しの `reported` に載せる。(0) が無いと、`disk_low` を開いたまま中止（`CANCELLED`）した計画で、読み直し → `CloseDisk` → None → 読み直しが待たずに繰り返し、計画を進める耐久ワークフローが終わらない
 - `write_close_disk`
   - 事後条件: `view.open_requests()` のうち `body["kind"] == DISK_LOW` のものをすべて閉じる（`table.close_request`、理由「ディスクの空きが下限以上に戻った」）。`delivery.watched_open` と同じく、計画が `WATCHED_STATES` でなければ書かない
   - 副作用: 計画のステートマシンへ事象を書く
@@ -588,7 +590,8 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `write_close_disk` | 計画が動いていない・区切りで止めた計画でない | 終わった計画のステートマシンへは事象を書けない | `lane.read_plan` の状態 | 呼び出し元へ返す（None） | 無し | — |
-| `close_disk_low` | 計画が動いていない・リクエストが既に閉じている | 写しが古い・オーガナイザーが閉じた | `write_close_disk` が None | 呼び出し元へ返す。`_after_close_disk` は写しから外して読み直しに任せる | 無し | 次の読み直しで写しを作り直す |
+| `_disk_clear` | 計画が動いていない（中止・完了など） | `disk_low` を開いたまま計画を止めた | 写しの `state` が `WATCHED_STATES` に無い | 閉じる手を出さない（None）。閉じても `write_close_disk` が書けず、読み直しとの間で繰り返すため | 無し | — |
+| `close_disk_low` | リクエストが既に閉じている・読み直しの後に計画が止まった | 写しが古い・オーガナイザーが閉じた | `write_close_disk` が None | 呼び出し元へ返す。`_after_close_disk` は写しから外して読み直しに任せる。次の読み直しでは、閉じていれば写しに載らず、計画が止まっていれば `_disk_clear` の (0) で手を出さないので、繰り返さない | 無し | 次の読み直しで写しを作り直す |
 | `report`（既存） | `disk_low` を書けない | 計画が終わっている | `write_report` が None | 既存の `_after_report` のとおり読み直す | 無し | — |
 | `_disk_notice` | オーガナイザーが `disk_low` を手で閉じた | 人の操作 | 写しの `reported` から消える（`_reopen_closed`） | 空きの待ちが続けば、次の読み直しで開き直す（I3） | 新しい `disk_low` | — |
 
@@ -598,7 +601,8 @@ plugins/ndf/
 | --- | --- | --- |
 | `_after_launch` | 結果が `waiting.reason: disk` | `tried` と `disk_waits` に足し、`_disk_notice`。失敗にも起動にも数えない |
 | `_after_launch` | 待ちの理由（`waiting.reason`）が `disk` 以外 | 今と同じ（`tried` に足すだけ） |
-| `_after_observe` | `disk_low` が開いている・この読み直しで空きの待ちが無い・行を始める候補が残らない | `CloseDisk` |
+| `_after_observe` | 計画が動いている・`disk_low` が開いている・この読み直しで空きの待ちが無い・行を始める候補が残らない | `CloseDisk` |
+| `_after_observe`・`_before_end` | 計画が動いていない（`WATCHED_STATES` に無い）・`disk_low` が開いている | `CloseDisk` を出さない |
 | `_after_observe` | `disk_low` が開いている・行を始める候補が残る | 候補を先に打つ（閉じるかは打ち終えてから決める） |
 | `_before_end` | 計画の全行が終わり、`disk_low` が開いている | `CloseDisk` を完了より先に打つ |
 | `decide`（Observe の後） | 読み直した | `disk_waits=()`（`tried=()` と同じ所） |
@@ -632,7 +636,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_after_launch`・`_disk_notice` | 空きの待ち → 失敗に数えず、`disk_low` を 1 件だけ並べる | 同じ読み直しで 2 つの起動が空きで待つ → 1 件・次の読み直しでも待つ → 開き直さない | オーガナイザーが閉じた後も待つ → 開き直す |
-| `_disk_clear` | 空きが戻り起動できた読み直し → `CloseDisk` | 起動する行が無くなった → `CloseDisk`・候補が残る → まだ返さない | 同じ読み直しで 1 つでも空きで待つ → 返さない |
+| `_disk_clear` | 空きが戻り起動できた読み直し → `CloseDisk` | 起動する行が無くなった → `CloseDisk`・候補が残る → まだ返さない | 同じ読み直しで 1 つでも空きで待つ → 返さない・中止した計画で `disk_low` が開いている → 返さない |
 | `_before_end` | 全行が終わり `disk_low` が開いている → 閉じてから完了 | — | 閉じる条件を消すと完了しないことをテストが捉える |
 | `close_disk_low` | 開いている `disk_low` を閉じる | 開いていない → None | 計画が終わっている → None |
 
