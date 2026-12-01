@@ -4,8 +4,11 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4879-requirements.md](./issue-4879-requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）。受け入れ条件は `4879:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4879-design.md](./issue-4879-design.md)。詳細設計書は [issue-4879-design-detail.md](./issue-4879-design-detail.md)、決定の記録は [issue-4879-design-decisions.md](./issue-4879-design-decisions.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-4879-requirements.md](./issue-4879-requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）
+- 受け入れ条件の指し方: 受け入れ条件は `4879:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4879-design.md](./issue-4879-design.md)
+- 詳細設計書: [issue-4879-design-detail.md](./issue-4879-design-detail.md)。関数の仕様・異常系・単体テストの観点はここにある
+- 決定の記録: [issue-4879-design-decisions.md](./issue-4879-design-decisions.md)
 - モード: `standard`（`ndf refactor run` の結果 JSON の終わり方と再開の判定という公開インタフェースを変え、触るファイルが多いため）
 
 ## 修正対象
@@ -34,7 +37,7 @@
 
 用語集の語の追加と削除は設計 PR で済んでいるので、実装では変えない。
 
-見込みの行数は追加と削除の和で、`plugins/ndf/uv.lock` と工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/uv.lock' ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。`plugins/ndf/uv.lock` と、工程が書く `issues/issue-*` は数えない。数えるコマンドは `git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/uv.lock' ':(exclude)issues/issue-*'` である。
 
 ## タスク分解
 
@@ -43,7 +46,7 @@
 ### Task 1: 駆動から終了処理と PR の取得を別のモジュールへ移す
 - **対象ファイル:** `src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/target.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_drive_local.py`
 - **変更内容:** `drive.py` の最終ゲートの周・計画のコメント・完了報告（`_final*`・`_record_final`・`_gate_text`・`_plan_comment`・`_publish`）を `closing.py` へ移す。PR の取得（`_fetch_both`・`_base_of_pr`）は `target.py` へ移す。担当の起動は呼び手が渡す関数で行い、移した先は `drive` を import しない。振る舞いは変えない。`drive.py` は 983 行で上限が 1,000 行なので、足す前に行う
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** テストは足さない（振る舞いを変えない移動）。既存のテストが通ることで確かめ、テストの変更は参照先の付け替えだけにする
 
 ### Task 2: 衝突も失敗も無い実行が完了で終わることを固定する
@@ -55,19 +58,19 @@
 ### Task 3: 終わり方の語と確かめの行を共通の部品にする
 - **対象ファイル:** `src/ndf/core/converge/ending.py`・`src/ndf/domains/crossreview/finish_decide.py`・`src/ndf/domains/crossreview/report_decide.py`・`tests/domains/crossrefactor/test_ending.py`
 - **変更内容:** `ending.py` に終わり方の語 3 つ・表示の名前・`check_run` を置く。cross-review の `SIGNED_OFF` と `_test_runs` はそれを参照する。cross-review の責了のテストは変えずに通す
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 4: 作業場所の同期の部品を足す
 - **対象ファイル:** `src/ndf/core/converge/worktree.py`・`tests/core/converge/test_worktree_merge.py`
 - **変更内容:** `merge_in`・`in_progress`・`save_ref`・`refs_under`・`delete_ref` と `Merged` を足す。cross-review が使う `sync_worktree`・`sync_fetched` は残す
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 5: push の前の取り込みをマージにする
 - **対象ファイル:** `src/ndf/domains/crossrefactor/final_gate.py`・`src/ndf/domains/crossrefactor/local_gate.py`・`src/ndf/domains/crossrefactor/closing.py`・`tests/domains/crossrefactor/test_gate_and_probe.py`・`tests/domains/crossrefactor/test_local_gate.py`・`tests/domains/crossrefactor/test_drive.py`
 - **変更内容:** `final_gate.send` を、呼び手が渡す `sync` で PR の先頭を含めてから push する形にする。`local_gate._take_in` も cherry-pick の載せ直しをやめて `sync` でマージする。Task 9 が作業場所にマージのコミットを作るので、その前に載せ直しをやめる
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 6: 最終ゲートの 1 周の部品を足す
@@ -79,19 +82,19 @@
 ### Task 7: 打ち直しの比較と作業場所の合わせ方を決める関数を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/resume_decide.py`・`tests/domains/crossrefactor/test_resume.py`
 - **変更内容:** 詳細設計書の「再開の判定」の関数を作る。`decide_workspace` の表の各行を 1 件ずつテストする
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 8: 自分のコミットの打ち消しを作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/withdraw.py`・`tests/domains/crossrefactor/test_withdraw.py`
 - **変更内容:** `squash_revert`・`try_undo`・`undo`・`resume_undo`・`withdraw` を作る。衝突して停止した打ち消しが、人の解いた後に残りの組から続くことを、実際の git のリポジトリで確かめる
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 9: 対象の PR と作業場所を決める部品を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/target.py`・`tests/domains/crossrefactor/test_resume.py`
 - **変更内容:** `select_pull`・`locate`・`scope_of`・`merge_recorded`・`sync_base`・`prepare` を作る。Task 1 で移した取得の関数は `locate` にまとめる
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 10: 駆動を新しい対象の準備と再開の判定へ切り替える
@@ -103,19 +106,19 @@
 ### Task 11: 履歴に取り消しの行と終わり方の行を足す
 - **対象ファイル:** `src/ndf/domains/crossrefactor/allocation.py`・`src/ndf/domains/crossrefactor/allocation_history_decide.py`・`tests/domains/crossrefactor/test_allocation.py`・`tests/domains/crossrefactor/test_allocation_decide.py`
 - **変更内容:** `append`・`rows`・`rejected_row`・`outcome_row`・`summarize` を足し、`record_run` は `append` を使う。配分の表は `kind: run` の行だけを読み続ける
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 12: 効き目の測定と基準を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/effect.py`・`src/ndf/domains/crossrefactor/effect_decide.py`・`contracts/limits/cross-refactoring.effect-floor.json`・`contracts/schemas/limits.schema.json`・`pyproject.toml`・`uv.lock`・`tests/domains/crossrefactor/test_effect.py`
 - **変更内容:** 依存 `lizard==1.26.1` を足し、`screen`・`after_of`・`totals`・`functions`・`measure`・`exists`・`screen_items`・`record_after` を作る。基準の値は上限の方針に置く。`uv.lock` の行は見込みに数えない
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 13: 静的解析の失敗の分類と原因の特定を作る
 - **対象ファイル:** `src/ndf/domains/crossrefactor/lint_decide.py`・`tests/domains/crossrefactor/test_lint_gate.py`
 - **変更内容:** `lint_suites`・`classify`・`culprit`・`undo_candidates` を作る
-- **満たす受け入れ条件:** 無し（後のタスクが使う部品か、確かめの土台）
+- **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 14: 静的解析を実行して直すか取り消す部品を作る
@@ -239,7 +242,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | `drive.py` から終了処理と PR の取得を `closing.py`・`target.py` へ移す（Task 1） | `drive.py` は 983 行で上限が 1,000 行である。25 タスクのうち 7 つがこのファイルを触るので、足す前に分ける |
+| 実装の前（プレリファクタリング） | `drive.py` から終了処理と PR の取得を `closing.py`・`target.py` へ移す（Task 1） | `drive.py` は 983 行で上限が 1,000 行である。25 タスクのうち 7 つがこのファイルを触るので、足す前に分ける |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `closing.py` と `drive.py` の状態の読み書き、`final_gate.py` と `local_gate.py` の記録の組み立て、`publish.edit_comment` と cross-review の `PATCH issues/comments` の呼び出し | 複数の単位が同じファイルと同じ形の処理を足す。cross-review の呼び出しは、この変更では置き換えない |
 

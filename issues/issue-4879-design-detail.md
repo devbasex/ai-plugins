@@ -1,6 +1,6 @@
 # #4879 の詳細設計: cross-refactoring の終わり方と再開
 
-この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。
+この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。
 
 この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。
 
@@ -30,7 +30,16 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 .ndf/project.json
 ```
 
-依存の向き: `drive` が `target`・`closing`・`effect`・`allocation` を呼ぶ。`closing` は `final_gate`・`local_gate`・`lint_gate`・`withdraw`・`ending_decide`・`report_decide`・`allocation` を呼ぶ。`target` と `withdraw` は `final_gate.GateStopped` を使う。`final_gate`・`local_gate` は `target` を import せず、ベースや PR の先頭のマージは呼び手が渡す関数（`sync`）で行う。担当の起動も呼び手が渡す関数で行うので、下のモジュールは `drive` を import しない。`*_decide` は純粋な関数で、同じディレクトリの殻を import しない。`core/converge` は `domains` を import せず、`domains/crossreview` と `domains/crossrefactor` は互いを import しない。
+依存の向きは次のとおりである。
+
+- `drive` が `target`・`closing`・`effect`・`allocation` を呼ぶ
+- `closing` は `final_gate`・`local_gate`・`lint_gate`・`withdraw`・`ending_decide`・`report_decide`・`allocation` を呼ぶ
+- `target` と `withdraw` は `final_gate.GateStopped` を使う
+- `final_gate`・`local_gate` は `target` を import しない。ベースや PR の先頭のマージは、呼び手が渡す関数（`sync`）で行う
+- 担当の起動も呼び手が渡す関数で行うので、下のモジュールは `drive` を import しない
+- `*_decide` は純粋な関数で、同じディレクトリの入出力を行うモジュールを import しない
+- `core/converge` は `domains` を import しない
+- `domains/crossreview` と `domains/crossrefactor` は互いを import しない
 
 | パス | 種類 | 役割 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -89,7 +98,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `refactor_launch` | 先頭が `ndf refactor run` で、`--pr`・`--scope` を持たない | 手元の経路は `--local-test` だけ | — |
 | `_test_check`・`_default_launch` | `test.ci.check` が `--ci-test` に載る | 設定が無い・空文字列なら `--ci-test` を足さない | ブランチ戦略の設定の誤りは今と同じ `RouteError` |
 
-`plugins/ndf/tests/route/test_templates.py` の包み（`REFACTOR_WITH_PR`）のテストは削る。
+`plugins/ndf/tests/route/test_templates.py` にある、シェルの本文（`REFACTOR_WITH_PR`）のテストは削る。
 
 ## 再開の判定（`resume_decide.py`）
 
@@ -106,8 +115,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `add_segment` | 同上 | 新設 | `(segments: Sequence, kind: str, item: Optional[str], start: str, end: str) -> list` | 記録の組を足した並びを返す。`start == end` なら足さない |
 | `kept_segments` | 同上 | 新設 | `(segments: Sequence, reachable: Collection[str]) -> list` | 終点が `reachable` にある組だけを残す |
 | `own_commits` | 同上 | 新設 | `(segment_commits: Collection[str], merges: Sequence[Mapping], human: Collection[str]) -> frozenset[str]` | 記録の組のコミットと NDF が作ったマージのコミットから、人のコミットを除く |
-| `ref_name` | 同上 | 新設 | `(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str` | 参照の名前。`unreached` がすべて `own` なら `own/`、1 つでも違えば `other/` |
-| `ref_action` | 同上 | 新設 | `(name: str, contained: bool, now: float, keep: float) -> str` | `delete` か `keep`。含まれていれば消す。`own/` は名前の時刻から `keep` 秒を過ぎれば消す。`other/` は残す |
+| `ref_name` | 同上 | 新設 | `(pr: int, unreached: Sequence[str], own: Collection[str], stamp: str) -> str` | 参照の名前。PR に届いていないコミット（`unreached`）がすべて `own` なら `own/`、1 つでも違えば `other/` |
+| `ref_action` | 同上 | 新設 | `(name: str, contained: bool, now: float, keep: float) -> str` | `delete` か `keep`。参照のコミットがすべて PR の先頭かリモートの追跡参照に含まれていれば消す。`own/` は名前の時刻から `keep` 秒を過ぎれば消す。`other/` は残す |
 
 ### 処理の手順
 
@@ -197,7 +206,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `locate` | 同上 | 新設 | `(hub: GitHub, repo: git.Git, branch: str, base: str, pr: Optional[int]) -> Target` | `--base` をブランチかコミットに分けて取得し、PR・先頭・ベースの先頭・差分の起点を返す |
 | `scope_of` | 同上 | 新設 | `(g: git.Git, diff_base: str, head: str) -> tuple[str, ...]` | 分岐点から `head` までに足すか変えたファイル（消したファイルを除く） |
 | `merge_recorded` | 同上 | 新設 | `(g: git.Git, source: str, commit: str, state: dict, save: Save) -> bool` | `merging` を書いてからマージし、`merges` に記録する。HEAD が動けば真 |
-| `sync_base` | 同上 | 新設 | `(g: git.Git, branch: str, target: Target, state: dict, save: Save) -> str` | 自分のコミットが無い開始で、ベースより遅れていればマージし、HEAD が PR の先頭より先なら push して、PR の先頭を返す |
+| `sync_base` | 同上 | 新設 | `(g: git.Git, branch: str, target: Target, state: dict, save: Save) -> str` | 自分のコミットがまだ無い開始のときに、ベースより遅れていればマージし、HEAD が PR の先頭より先なら push して、PR の先頭を返す |
 | `prepare` | 同上 | 新設 | `(repo: git.Git, target: Target, state: dict, save: Save, runtimes: Sequence[str]) -> Workspace` | 作業場所を用意し、`decide_workspace` の結果どおりに合わせる |
 
 - `merge_recorded`
@@ -220,7 +229,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `scope_of` | 差分が空 | 変更が無い | 結果が 0 件 | 止める | `precondition`（差分が空） | 打ち直せる |
 | `merge_recorded` | 衝突 | 判断の要る変更 | `Merged.conflicts` | 止める | `base_conflict`。理由に作業場所のパス・衝突したファイル・PR のブランチで解く場合の `git merge --abort` | `merging` と衝突を残す。解いてコミットすれば続く |
 | `sync_base` | push が断られる | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | マージのコミットは作業場所に残り、打ち直すと送る |
-| `prepare` | 解き終えていない操作・人の未コミットの変更 | 人の作業の途中 | `decide_workspace` が `STOP` | 止める | `precondition`。理由に作業場所のパスとする操作 | 何も変えない |
+| `prepare` | 解き終えていない操作・人の未コミットの変更 | 人の作業の途中 | `decide_workspace` が `STOP` | 止める | `precondition`。理由に、作業場所のパスと、する操作 | 何も変えない |
 | `prepare` | 状態の `head` が手元に無い | 掃除で消えた | `commit_or_none` | 既定値で続ける（PR の先頭から作り、`DISCARD`） | 標準エラーに 1 行 | 打ち直し不要 |
 
 ### 処理の手順
@@ -288,7 +297,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `withdraw` | push が断られる | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | 打ち消しのコミットは残り、打ち直すと送る |
 | `withdraw` | 退避できない | 参照の書き込み | `save_ref` | 止める | `precondition` | コミットを戻さない |
 
-人が解いたコミット（`reverting.head` から HEAD まで）は、その組の打ち消しとして `reverting` に記録し、`human_commits` にも足す。
+打ち消しを再開するとき、人が衝突を解いて作ったコミット（`reverting.head` から HEAD まで）がある場合がある。このコミットは、その組の打ち消しとして `reverting` に記録し、`human_commits` にも足す。
 
 ### 単体テストの観点
 
@@ -309,7 +318,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `lint_suites` | `lint_decide.py` | 新設 | `(raws: Any) -> tuple[LintSuite, ...]` | `kind: lint` で `command` を持つ suite を設定の順に読む |
 | `classify` | 同上 | 新設 | `(side_failed: bool, has_scope: bool) -> str` | HEAD で落ちた suite を `own`・`by_file`・`prior` に分ける |
 | `culprit` | 同上 | 新設 | `(points: Sequence[str], fails: Callable[[str], bool]) -> Optional[str]` | 古い順の点を二分探索し、違反が最初に現れる点を返す |
-| `undo_candidates` | 同上 | 新設 | `(segments: Sequence, end: str) -> tuple[list, list]` | 原因の組から、(原因の項目の組だけ, 一番新しい組から原因まで) の 2 つの並びを新しい順で返す。項目を持たない組が原因なら、前の並びはその組だけ |
+| `undo_candidates` | 同上 | 新設 | `(segments: Sequence, end: str) -> tuple[list, list]` | `end` で終わる組を原因の組とし、2 つの並びを新しい順で返す。1 つ目は原因の項目の組だけ、2 つ目は一番新しい組から原因の組まで。原因の組が項目を持たなければ、1 つ目はその組だけ |
 | `check` | `lint_gate.py` | 新設 | `(deps: LintDeps) -> tuple[Failure, ...]` | すべての suite を全体に実行し、自分の違反を返す |
 | `find_culprit` | 同上 | 新設 | `(deps: LintDeps, failure: Failure) -> Optional[str]` | 原因の組の終点。原因の組が無ければ None |
 | `enforce` | 同上 | 新設 | `(deps: LintDeps) -> Optional[str]` | 自分の違反が無くなるまで直すか取り消す。残れば見送りの理由を返す |
@@ -322,6 +331,8 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `enforce`
   - 事後条件: None なら HEAD に自分の違反が無い（不変条件 I1）
   - 副作用: `check`、修正担当の起動（`deps.fix`）、`try_undo`・`undo`、`rejected` の行の追記
+
+「比べる側」は、開始時の先頭とマージした側のコミットを指す。
 
 `LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並びを持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。
 
@@ -346,11 +357,11 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | どれかで落ち、`scope_command` がある | 記録の組が触ったファイルごとに実行し、HEAD だけで落ちるファイルを自分の違反にする |
 | 同上 | どれかで落ち、`scope_command` が無い | `prior`（`baseline.lint` に記録） |
 | `enforce` | 違反があり、直しの回数が残る | 修正担当を起動して `check` し直す |
-| 同上 | 回数の上限で、原因の組がある | 原因の項目の組を `try_undo`。衝突すれば広い方の並びを `undo` |
+| 同上 | 回数の上限で、原因の組がある | 原因の項目の組を `try_undo`。衝突すれば `undo_candidates` の 2 つ目の並びを `undo` |
 | 同上 | 回数の上限で、原因の組が無い | 見送りの理由を返す |
 
-- 原因の点は、組の終点とマージの結果のコミット（`merges[].merge`）を `git rev-list --topo-order --reverse start_head..HEAD` の順に並べたものである。点がマージのコミットなら原因の組は無い
-- 広い方の並びで戻した原因でない項目は、状態を「戻した」、理由を「原因の項目の打ち消しに巻き込まれた」にし、`rejected` の行を書かない
+- 原因を探す点は、組の終点とマージの結果のコミット（`merges[].merge`）である。点は `git rev-list --topo-order --reverse start_head..HEAD` の順に並べる。原因の点がマージのコミットなら、原因の組は無い
+- 2 つ目の並びで戻した原因でない項目は、状態を「戻した」、理由を「原因の項目の打ち消しに巻き込まれた」にし、`rejected` の行を書かない
 - 繰り返しの終わる条件: 直しは `max_fix` 回まで。取り消しは 1 回ごとに組が 1 つ以上減り、組が尽きれば終わる
 - 計算量の注意: 二分探索の suite の実行は、点の数 N に対して `log2(N)` 回
 
@@ -389,12 +400,16 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `decide` | 同上 | 新設 | `(facts: GateFacts) -> Decision` | 必須のチェックの経路の次の手を、設計文書の「終わり方の判定」の表の順に決める |
 | `decide_local` | 同上 | 新設 | `(facts: LocalFacts) -> Decision` | 手元の経路の次の手を、同じセクションの 2 つ目の表の順に決める |
 
-`ending.py` は終わり方の語 `COMPLETED = "completed"`・`SIGNED_OFF = "signed_off"`・`WITHDRAWN = "withdrawn"` と表示の名前（完了・責了・見送り）を持つ。これまで `crossreview/finish_decide.py` が字で持っていた `SIGNED_OFF` はここを参照し、`crossreview/report_decide.py` の `_test_runs` は `check_run` で行を作る。
+`ending.py` は、終わり方の語と表示の名前（完了・責了・見送り）を持つ。語は `COMPLETED = "completed"`・`SIGNED_OFF = "signed_off"`・`WITHDRAWN = "withdrawn"` である。
+
+- これまで `crossreview/finish_decide.py` が文字列リテラルで持っていた `SIGNED_OFF` は、ここを参照する
+- `crossreview/report_decide.py` の `_test_runs` は、`check_run` で行を作る
 
 `prior_failures` の規則は次のとおりである。失敗は結論が `failure` か `timed_out` のものを指す。
 
 - 開始時の先頭で失敗していた名前は前からの失敗
-- マージした側のコミットで失敗していた名前は前からの失敗。ただし、そのコミットがこの実行の記録のコミットを含む場合は、最後に push したコミット（`final.head`）で成功していた名前に限る
+- マージした側のコミットで失敗していた名前は前からの失敗
+- ただし、そのコミットがこの実行の記録のコミットを含む場合は、そこで失敗していても、最後に push したコミット（`final.head`）で成功していた名前だけを前からの失敗にする
 - どちらの結果も無い名前は前からの失敗にしない
 
 ### 内部のデータと定数
@@ -490,7 +505,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
   - 事後条件: 手元の経路と、チェックの結果が無い場合は None
   - 副作用: GitHub の読み取り（待つ場合は同じ予算で）、状態の保存
 - `conclude`
-  - 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks}` を持ち、`final.status` が `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`
+  - 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`
   - 副作用: `enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`withdraw`、push
 - `finish_withdrawn`
   - 副作用: `withdraw`、状態の保存
@@ -500,7 +515,12 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `publish`
   - 副作用: `post_plan_comment`、`logs/report.md` の書き込みと所有の記録、履歴の追記
 
-`Closing` は、作業場所・読み取り用ディレクトリ・GitHub・状態と `save`・PR・ブランチ・対象範囲・必須とテストのチェック・`max_fix`・手元の経路の設定・担当を起動する関数・`Ports` を持つ。
+`Closing` は次のものを持つ。
+
+- 作業場所・読み取り用ディレクトリ・GitHub・状態と `save`
+- PR・ブランチ・対象範囲
+- 必須とテストのチェック・`max_fix`・手元の経路の設定
+- 担当を起動する関数・`Ports`
 
 ### 処理の手順
 
@@ -508,14 +528,14 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `conclude` | `final.status` が `passed`、または `ending` がある | 何もせず今の終わり方を返す。`status` の無い記録は未実施として最初から（不変条件 I6） |
+| `conclude` | `final.status` が `passed`、または `ending` がある | 何もせず、記録済みの終わり方を返す。`status` の無い記録は未実施として最初から（不変条件 I6） |
 | 同上 | 静的解析の `enforce` が理由を返す | `finish_withdrawn` |
 | 同上 | 手元の経路 | `run_local_gate`。`passed` は完了、`failed` は `finish_withdrawn` |
 | 同上 | 最初の push の前に `start_failed(wait=True)` が名前を返す | push も直しもせず `finish_withdrawn`（決定 18） |
 | 同上 | 実行のコミットが保護するファイルを変えた（最終ゲート） | push せず `finish_withdrawn` |
 | 同上 | `decide` が `completed`・`signed_off` | `ending` を記録して終える |
 | 同上 | `merge_base` | ベースを `merge_recorded` で含めて次の周 |
-| 同上 | `fix` | 最終ゲート修正。記録の組を足すか、`check_fix` で戻して次の周（静的解析から） |
+| 同上 | `fix` | 最終ゲート修正。範囲の中の直しは記録の組を足し、範囲の外を変えた直しは `check_fix` で戻す。どちらも次の周（静的解析から） |
 | 同上 | `withdrawn` | `finish_withdrawn` |
 | 同上 | `stop` | `final` を `stopped` にして `GateStopped` |
 
@@ -532,7 +552,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | PR のコメントに目印（`report_decide.MARKER`）で始まるものがある | 最後の 1 件を編集する |
 | 同上 | それ以外 | 新しく作る |
 
-目印で探すのは、状態を捨てた実行や `release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。
+目印で探すのは、状態を捨てた実行や `ndf refactor release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。
 
 ### 異常系の処理
 
@@ -608,7 +628,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | 残る種類が `complexity`・`length` だけで、複雑度が下限未満かつ行数が下限未満 | 見送る |
 | 同上 | 測れない | 残す（「未測定」） |
 
-計画の担当が結果を返さず提案を項目にする場合は `require_kind` を偽にする。その場合も、取り消しの行と測定値の行は当てる（受け入れ条件 20・21）。
+計画の担当が結果を返さず提案を項目にする場合は `require_kind` を偽にする。その場合も、上の表の取り消し済みの条件（1 行目）と測定値の条件（4 行目）は当てる（受け入れ条件 20・21）。
 
 ### 内部のデータと定数
 
@@ -812,7 +832,10 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む | 失敗なら担当を起動しない |
 | `run_config`・`_drive_parsers`・`_run`・`_history`・`_release_held` | 3 つの終わり方が `ok` | `--local-test` と `--ci-test` の併用は今と同じく `invalid` | 停止は `stopped` |
 
-`test_drive.py`・`test_drive_local.py`・`test_local_gate.py`・`test_refactor_cli.py`・`test_workspace_gate.py` のうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるテストは、新しい振る舞いに合わせて書き換える。
+次のテストのファイルにあるテストのうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるものは、新しい振る舞いに合わせて書き換える。
+
+- `test_drive.py`・`test_drive_local.py`・`test_local_gate.py`
+- `test_refactor_cli.py`・`test_workspace_gate.py`
 
 ## 承認資料と出力の語彙（`asking.py`・コントラクトの JSON）
 
@@ -834,7 +857,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 工程の出力 | 設定値 | `c/workflow/stages/refactor.json` の `metadata.ndf.outputs` と `optional_outputs` | `refactor_ending` |
 | 結果の計測値と項目 | 型 | `c/schemas/io/refactor.result.schema.json` | `metrics.ending`、`kind: final` の欄（`means`・`checks`・`failed_checks`・`pr`・`kind`・`detail`）、`kind: history` |
 
-`optional_outputs` にも載せるのは、工程を飛ばした場合と手で終えた場合（`ndf progress finish`）に、値が無くても欠けにしないためである。承認資料の書き方は `development-workflow` の `references/approval-request.md` にも足す。
+`optional_outputs` にも載せるのは、工程を飛ばした場合と手で終えた場合（`ndf progress finish`）に、値が無くても、出力の不足とみなさないためである。承認資料の書き方は `development-workflow` の `references/approval-request.md` にも足す。
 
 ### 単体テストの観点
 
