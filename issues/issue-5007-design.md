@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5007-requirements.md](./issue-5007-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5007-requirements.md](./issue-5007-requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う NDF の言葉は次のとおりである。
 
@@ -91,7 +91,7 @@ graph LR
 | 設定の形（`contracts/schemas/ndf-settings/project.schema.json`） | 変更 | `test` のセクションに `lint_suite_seconds`（正の整数、省略可）を足す。`test.suites` の形は変えない |
 | プランを組む処理（`ndf.core.route` の `expanded` と、2 つの入口 `ndf route render`・`ndf.progress.invoke`） | 変更 | 設定に静的解析の suite が無ければ、静的解析のステップを外して組む。CI テストの設定と同じ場所で読む |
 | 同じ原因の続きの数え方（`ndf.core.route.repeat` の `cause_key`） | 変更 | 落ちた suite の名前の集まりを原因のキーに含める。上限で止まるときの停止理由に suite の名前が載る |
-| 停止理由の種類 `check_timeout`（`contracts/causes/check_timeout.json`） | 新設 | 「静的解析の suite が、自動の打ち直しでも時間の上限を超えた」を表す。行き先は人（`route: human`）で、プランのステップはこの種類へのルートを持たない。そのため最初の回で止まる |
+| 停止理由の種類 `check_timeout`（`contracts/causes/check_timeout.json`） | 新設 | 「静的解析の suite が、自動の打ち直しでも時間の上限を超えた」を表す。行き先は人（`route: human`）で、プランのステップはこの種類へのルートを持たない。そのため、`ndf route lint` が `check_timeout` を返した回で、プランが止まる |
 | 直す worker の作業（`contracts/worker/kinds.json` の `lint-fix`） | 新設 | 結果 JSON と suite ごとの出力を読んで直し、作業場所でコミットする |
 | 単位の経路の外すステップ（`ndf.progress.units_invoke` の `CI_STEPS`） | 変更 | 単位の PR に待つチェックが無いとき、CI の失敗からしか行かない `lint-fixed` も外す |
 | 手順書（`development-workflow` の「テストを CI に寄せる」と `agents/worker.md`） | 変更 | push の前に静的解析をプランが走らせると書き、静的解析のコマンドを起動指示に自分で書く手順を消す |
@@ -282,7 +282,7 @@ sequenceDiagram
 | 2. 走らせるコマンドが設定の suite の `command` から決まる | `ndf route lint` が設定の `kind: lint` の suite の `command` を設定の順に打ち、`items` に並べる。suite を 1 本足すか外すと `items` もそれに合わせて変わる。`kind: test` の suite は打たない | 一覧をコードに固定する、`kind` を見ずに全 suite を打つ、`scope_command` を打つ |
 | 3. 落ちると push せずに直し、走らせ直してから push へ進む | 落ちる suite の設定でプランを流すと、`lint` → `lint-repeat` → `lint-fix` → `lint` の順に進み、通るまで `push` を打たない | `lint` の `check_failed` のルートを消す、`lint-fix` の行き先を `push` にする |
 | 4. 同じ原因が上限まで続くと止まり、停止理由に suite の名前が載る | 同じ suite が続けて落ちた結果を `ndf route repeat` に渡すと、上限を超えた回で `fix_limit` になり、`summary` に suite の名前が入る。落ちた suite の集まりが変われば別の原因として数え直す。`ndf route lint` がすべて通ると `--causes-log` の記録が消え、その後に同じ suite が 1 回落ちても 1 回目として数える | `cause_key` が `failed_suites` を読まない、通ったときに記録を消さない |
-| 5. 修正の後の push の前にも同じ静的解析が走る | 組んだプランで、`review`・`mark-unresolved`・`ci-local`（外れたときは `ci-fix`）・`ci-local-before-review`（外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが静的解析のステップを通る。CI テストの設定がある・無いの両方で組む。設計・マージなどほかのテンプレートで組んだプランの `base-sync`・`fix-base`・`fix-push` の行き先は `push` のまま | どれか 1 つの行き先を `push` のまま残す、共有のステップの `next` を `lint` に変える |
+| 5. 修正の後の push の前にも同じ静的解析が走る | 組んだプランで、`review`・`mark-unresolved`・`ci-local`（プランから外れたときは `ci-fix`）・`ci-local-before-review`（プランから外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが静的解析のステップを通る。CI テストの設定がある・無いの両方で組む。設計・マージなどほかのテンプレートで組んだプランの `base-sync`・`fix-base`・`fix-push` の行き先は `push` のまま | どれか 1 つの行き先を `push` のまま残す、共有のステップの `next` を `lint` に変える |
 | 6. CI テストの設定のないリポジトリでも静的解析が走る | CI テストの設定が無く静的解析の suite がある設定で組むと、静的解析のステップがあり、手元のテストのステップも残る | 静的解析のステップを CI テストの設定のときだけ足す |
 | 7. 静的解析の suite が無いリポジトリでは今と同じステップ | suite が無い設定で組んだプランが、静的解析のステップの無いテンプレートから組んだプランとステップ・ルートとも一致する。単発の入口と工程からの入口の両方で一致する | 外すときにルートを付け替えない、片方の入口だけで外す |
 | 8. CI テストの設定があれば手元でテストの suite を走らせない | CI テストの設定と静的解析の suite がある設定で組むと、`test`・`test-all`・`ci-local` のステップが無く、`ndf route lint` は `kind: test` の suite を打たない | 静的解析のステップの追加と一緒に手元のテストのステップを戻す |

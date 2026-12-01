@@ -81,7 +81,7 @@ plugins/ndf/
 - `needed`・`resolve`・`_used_by`・`worker_only_names`（どれも `ndf.core.route`）
 - `template_values`・`_fill_from_sources`（`ndf.progress.invoke`）
 
-これらの関数は、静的解析のステップを含めた形から、差し込みと worker だけが読む値を求める。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じである。そのため、外しても外さなくても求める値は変わらない。
+これらの関数は、静的解析のステップを含めたテンプレートから、2 つの値の名前を求める。テンプレートの差し込み（`{state_dir}` のような埋め込み）の値と、worker だけが読む値である。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じである。そのため、静的解析のステップをプランから外しても外さなくても、これらの関数が求める値は変わらない。
 
 作業の名前の並び（`kinds_of`）だけは、静的解析の有無を受ける。組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
 
@@ -125,7 +125,7 @@ plugins/ndf/
 | `cmd_lint` | 結果・出力のファイルを書けない、原因の記録を消せない | 保存先の権限・空き（`OSError`） | 書き込みと `unlink` | 止める | `stopped`・`precondition`（書けなかったパス） | 消せないまま `ok` にすると、次の落ちを続きとして数えるため止める。打ち直せる |
 | `run_one` | 上限を超えた | 検査が止まった・遅い | `runner` が送る `subprocess.TimeoutExpired` | 呼び出し元へ返す（`timed_out` が真の `Ran`） | 出力のファイルの最後に「上限 <秒> 秒を超えた」 | プロセスグループごと止めるのは `slots.run_command` の責務。`run_suites` が 1 回だけ打ち直す |
 | `run_one` | コマンドが見つからない | 手元に CLI が無い（終了コード 127） | `CompletedProcess.returncode` | 既定値で続ける（`skipped`） | `items` に `skipped: true` と理由 | 判定は CI に任せる（決定 3） |
-| `run_one` | 検査が落ちた | 0 と 127 以外の終了コード（シグナルで止まった子の負の値と 128 以上を含む） | `CompletedProcess.returncode` | 呼び出し元へ返す（`passed` が偽） | `items` に終了コードと出力のファイル | 直す worker（`lint-fix`）へ回る。同じ原因の上限で止まる |
+| `run_one` | 検査が落ちた | 0 と 127 以外の終了コード（シグナルで止まった子の負の値と 128 以上を含む） | `CompletedProcess.returncode` | 呼び出し元へ返す（`passed` が偽） | `items` に終了コードと出力のファイル | 直す worker（`lint-fix`）へ回る。同じ原因が続いた回数の上限（`ndf route repeat`）で止まる |
 | `verdict` | 打ち直しでも上限を超えた | 検査が常に上限より遅い・止まっている | `Ran.timed_out` | 止める | `stopped`・`check_timeout`。`summary` に suite の名前・上限の秒数・上げ方（`test.lint_suite_seconds`） | 直す worker へ回さない。上限を上げるか検査を直して打ち直す（決定 4） |
 | `verdict` | 落ちた suite がある | 検査の落ち | `Ran.passed` | 止める | `stopped`・`check_failed`。`summary` に落ちた suite の名前 | 原因の記録に触れない（数えるのは `lint-repeat`） |
 
@@ -366,7 +366,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | `lint` | ステップ（`{"use": "lint"}`） | `impl.json` の `base-merge` と `push` の間 | 共有の定義のまま |
 | `lint-reviewed` | ステップ（`{"use": "lint", "id": "lint-reviewed"}`） | `review` と `push-reviewed` の間 | 共有の定義のまま。`review` の通常の行き先は並びの次なので、上書きは要らない |
 | `lint-fixed` | ステップ（`{"use": "lint", "id": "lint-fixed"}`） | `ci-local` と `push-fixed` の間 | 共有の定義のまま |
-| `lint-repeat`・`lint-fix` | ステップ（`{"use": "lint-repeat"}`・`{"use": "lint-fix"}`） | `fix-push` の前（並びの流れに入らない場所。どちらも `next` を持つ） | 共有の定義のまま |
+| `lint-repeat`・`lint-fix` | ステップ（`{"use": "lint-repeat"}`・`{"use": "lint-fix"}`） | `fix-push` の前。並びの順に進んで入る場所ではなく、ルートからだけ入る。どちらも `next` を持つので、並びの次へは進まない | 共有の定義のまま |
 | `base-merge` | 上書き | `{"use": "base-sync", "id": "base-merge", "next": "lint"}` | `next`: `lint` |
 | `fix-push`・`fix-base`・`base-sync` | 上書き | `{"use": "<名前>", "next": "lint"}` | `next`: `lint` |
 | `ci-fix-lint-before-review` | 上書き | 既にある `next` を変える | `next`: `lint` |
@@ -382,7 +382,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 対象 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `impl.json` | 落ちる suite の結果を与えると `lint` → `lint-repeat` → `lint-fix` → `lint` と進み、通るまで `push` を打たない（受け入れ条件 3） | `review`・`mark-unresolved`・`ci-local`（外れたときは `ci-fix`）・`ci-local-before-review`（外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが、CI テストの設定がある・無いの両方で静的解析のステップを通る（受け入れ条件 5） | 静的解析のステップが `check_timeout` へのルートを持たない |
+| `impl.json` | 落ちる suite の結果を与えると `lint` → `lint-repeat` → `lint-fix` → `lint` と進み、通るまで `push` を打たない（受け入れ条件 3） | `review`・`mark-unresolved`・`ci-local`（プランから外れたときは `ci-fix`）・`ci-local-before-review`（プランから外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが、CI テストの設定がある・無いの両方で静的解析のステップを通る（受け入れ条件 5） | 静的解析のステップが `check_timeout` へのルートを持たない |
 | `parts/steps.json` | 設計・マージのテンプレートで組んだプランの `base-sync`・`fix-base`・`fix-push` の行き先が `push` のまま | — | — |
 
 ## 同じ原因の続きの数え方（`ndf route repeat`）
@@ -419,7 +419,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `cause_key` と `ndf route repeat` | 同じ suite が続けて落ちた結果を渡すと、上限を超えた回で `fix_limit` になり、`summary` に suite の名前が入る | 落ちた suite の集まりが変わると 1 回目として数え直す。`ndf route lint` が通った後に同じ suite が 1 回落ちても 1 回目 | `failed_suites` の無い結果のキーが今と同じ |
+| `cause_key` と `ndf route repeat` | 同じ suite が続けて落ちた結果を渡すと、同じ原因が続いた回数の上限を超えた回で `fix_limit` になり、`summary` に suite の名前が入る | 落ちた suite の集まりが変わると 1 回目として数え直す。`ndf route lint` が通った後に同じ suite が 1 回落ちても 1 回目 | `failed_suites` の無い結果のキーが今と同じ |
 
 ## 停止理由の種類 `check_timeout`
 
@@ -471,7 +471,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `CI_STEPS` | 定数 | `src/ndf/progress/units_invoke.py` | 今の並びの `push-fixed` の前に `lint-fixed` を足す。`lint-fixed` は `ci-local`（外れたときは `ci-fix`）からしか行かず、待つチェックが無い単位ではどこからも行かないステップになるため |
+| `CI_STEPS` | 定数 | `src/ndf/progress/units_invoke.py` | 今の並びの `push-fixed` の前に `lint-fixed` を足す。`lint-fixed` は `ci-local`（プランから外れたときは `ci-fix`）からしか行かず、待つチェックが無い単位ではどこからも行かないステップになるため |
 
 ### 単体テストの観点
 
