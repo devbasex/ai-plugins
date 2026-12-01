@@ -51,7 +51,7 @@
 
 ### Task 1: 駆動から終了処理と PR の取得を別のモジュールへ移す
 - **対象ファイル:** `src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/target.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_drive_local.py`
-- **変更内容:** `drive.py` の最終ゲートの周・計画のコメント・完了報告（`_final*`・`_record_final`・`_gate_text`・`_plan_comment`・`_publish`）を `closing.py` へ移す。PR の取得（`_fetch_both`・`_base_of_pr`）は `target.py` へ移す。担当の起動は呼び手が渡す関数で行い、移した先は `drive` を import しない。振る舞いは変えない。`drive.py` は 983 行で上限が 1,000 行なので、足す前に行う
+- **変更内容:** `drive.py` の最終ゲートの周・計画のコメント・完了報告（`_final*`・`_record_final`・`_gate_text`・`_plan_comment`・`_publish`）を `closing.py` へ移す。PR の取得（`_fetch_both`・`_base_of_pr`）は `target.py` へ移す。担当の起動は呼び手が渡す関数で行い、移した先は `drive` を import しない。振る舞いは変えない。`drive.py` は 987 行で上限が 1,000 行なので、足す前に行う
 - **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** テストは足さない（振る舞いを変えない移動）。既存のテストが通ることで確かめ、テストの変更は参照先の付け替えだけにする
 
@@ -270,7 +270,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | `drive.py` から終了処理と PR の取得を `closing.py`・`target.py` へ移す（Task 1） | `drive.py` は 983 行で上限が 1,000 行である。25 タスクのうち 7 つがこのファイルを触るので、足す前に分ける |
+| 実装の前（プレリファクタリング） | `drive.py` から終了処理と PR の取得を `closing.py`・`target.py` へ移す（Task 1） | `drive.py` は 987 行で上限が 1,000 行である。25 タスクのうち 7 つがこのファイルを触るので、足す前に分ける |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `closing.py` と `drive.py` の状態の読み書き、`final_gate.py` と `local_gate.py` の記録の組み立て、`publish.edit_comment` と cross-review の `PATCH issues/comments` の呼び出し | 複数の単位が同じファイルと同じ形の処理を足す。cross-review の呼び出しは、この変更では置き換えない |
 
