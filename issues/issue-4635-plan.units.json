@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "issues": [
+    4635
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "待っているサブエージェントを終わったと読む不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/domains/relay/test_relay_observe.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "4635:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "起動の記録の完了のフラグでサブエージェントの終わりを決める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/observe.py::_meta_finished",
+        "plugins/ndf/src/ndf/domains/relay/observe.py::_ended_subagent",
+        "plugins/ndf/tests/domains/relay/test_relay_observe.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "4635:1",
+        "4635:3",
+        "4635:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "計画の判断が待っている conductor の止まりを知らせない",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_run_stall.py"
+      ],
+      "lines": 70,
+      "criteria": [
+        "4635:1",
+        "4635:2",
+        "4635:3"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "サブエージェントの終わりの判定",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}

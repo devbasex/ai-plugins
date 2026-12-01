@@ -8803,6 +8803,19 @@
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
+      "term": "ベースブランチの遅れの知らせ",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の実行中のレーンの Pull Request が、ベースブランチと衝突しているか、閾値以上のコミット数遅れていることを、計画の耐久ワークフローがオーガナイザーへ伝えるリクエスト。解けたら同じ耐久ワークフローが閉じる",
+      "code": "base_behind",
+      "pending_source": "issues/issue-5006-design.md"
+    },
+    {
+      "term": "遅れ（ベースブランチからの）",
+      "context": "ndf-parallel",
+      "meaning": "ベースブランチにあって Pull Request の head に無いコミットの数（GitHub の比較の behindBy）",
+      "pending_source": "issues/issue-5006-design.md"
+    },
+    {
       "term": "実行の終わり方",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
