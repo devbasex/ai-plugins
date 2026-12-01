@@ -25,7 +25,7 @@ from ndf.domains.crossreview import finish_decide as fin
 
 # ラウンドの記録のキー（`rounds[].kind`・`extended`・`last`）と状態の変更要求の回数のキー
 KIND, EXTENDED, LAST, GATE_REJECTIONS = "kind", "extended", "last", "gate_rejections"
-# ラウンドの記録の枠の区分のキー（`--round-pool` の値。無い記録は既定の区分 `""`）
+# ラウンドの記録の区分のキー（`--round-pool` の値。無い記録は既定の区分 `""`）
 POOL = "pool"
 # 修正の前の判定で critical と同じに扱う項目があった最後のラウンドが持つキー（再開でテストから続けたときに延長ラウンドを足すかを決める）
 CRITICAL_KEY = "critical_like"
@@ -104,7 +104,7 @@ def kind_of(row: Mapping[str, Any]) -> str:
 
 
 def pool_of(row: Mapping[str, Any]) -> str:
-    """ラウンドの枠の区分。`pool` を持たない記録は既定の区分 `""` に数える。"""
+    """ラウンドを数える区分。`pool` を持たない記録は既定の区分 `""` に数える。"""
     pool = row.get(POOL)
     return pool if isinstance(pool, str) else ""
 

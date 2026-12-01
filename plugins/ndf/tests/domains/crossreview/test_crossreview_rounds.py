@@ -289,7 +289,7 @@ def test_tests_resume_needs_the_same_head_and_conditions() -> None:
     assert not rd.tests_resume(_r(2, fin.ERROR, tests={"status": fin.TEST_PASSED, "head": "h"}), "h", True)
 
 
-# --- 枠の区分（#5042） ---------------------------------------------------------------------
+# --- ラウンドの区分（#5042） ---------------------------------------------------------------------
 
 
 def _exhausted() -> list[dict]:
