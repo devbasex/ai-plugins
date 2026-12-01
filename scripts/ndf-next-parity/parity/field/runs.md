@@ -4,6 +4,15 @@
 
 どの実行も、導入先の NDF 11.1.1 の `ndf` と hook の入口を直に指して打った（PATH の `ndf` は別の作業場所の開発中の版を指していたため）。
 
+この文書と記録で使う呼び名は次のとおりである。
+
+| 呼び名 | 指すもの |
+| --- | --- |
+| p9 | NDF 11.x の複数の Issue を並行して開発した計画（並列開発計画）の名前。この検証（#3692）も p9 の 1 つとして進め、NDF 11.0.13 以降の作業を検証の対象にした（[要求仕様書](../../../../issues/issue-3692-requirements.md)） |
+| V | 検証を終える版。作業の待ちをファイル単位で決める変更（ https://github.com/devbasex/ai-plugins/pull/4997 ）、リリースの変更点を GitHub Release で届ける変更（ https://github.com/devbasex/ai-plugins/pull/5019 ）、NDF が作るファイルの保存先を 1 つの表で決める変更（ https://github.com/devbasex/ai-plugins/pull/4998 ）がすべて入って、最初に公開される NDF の版である（[設計書](../../../../issues/issue-3692-design.md)の「今の姿」）。2026-12-01 の時点では公開されていない |
+| レーン | p9 の中で 1 つの作業を進める単位。記録の `lane` の欄に名前を書く。`le2e` はこの検証のレーン、`organizer` はレーンの外の作業である |
+| オーガナイザー | p9 のレーンからの質問に答え、計画を進める AI。利用者に問うか自分で決めるかを選び、自分で決めたものは利用者へ報告する |
+
 <a id="run-1"></a>
 ## run-1: hook の入口へ作り物の入力を渡す
 
@@ -66,15 +75,45 @@
 
 Codex の導入先にある NDF は 11.0.14 のままだった（`local-logs.md` の「hooks」）。導入されたバージョンが最後のリリースと一致するかは、`non-regression:4` の確認（最後のリリースの後）で見る。
 
-## 未実行のまま残した行の扱い（2026-12-01、レーン le2e の進行を受け持つ AI とオーガナイザーが決めた）
+<a id="run-5"></a>
+## run-5: 旧いエントリポイントの後継のコマンドを作り物の入力で打つ
 
-単位 3 の作業が「判断が要る」として残した 4 点の扱いである。
+| 項目 | 値 |
+| --- | --- |
+| 日時（UTC） | 2026-12-01T12:56:52Z〜12:59:26Z |
+| NDF | 11.1.1 |
+| ランタイム | claude |
+| 題材 | 作業場所の中の作り物の入力（`true`・`false` のコマンド、一時ディレクトリの cross-review の状態）と、この Pull Request（5064）と #3692。GitHub へは読むだけで、書き込みはしていない |
 
-| 残したもの | 扱い | 決めた者と理由 |
+| # | 旧いエントリポイント | 打ったコマンド | 終了コード | 成否を判断した出力 |
+| --- | --- | --- | --- | --- |
+| 1 | `scripts/test-run.py` | `ndf route test --result <一時ファイル> -- true` | 0 | テストのコマンドが通ったときは、出力も結果ファイルも作らずに 0 を返す（`local_tests.cmd_test` のとおり） |
+| 2 | 同上 | `ndf route test --result <一時ファイル> -- false` | 1 | `"cause": {"kind": "test_failed"}`・「テストのコマンドが終了コード 1 で落ちた」 |
+| 3 | `scripts/design-match.py` | `ndf loop design-tests --issue 3692` | 1 | 設計書 3 件・名前の出るテスト 6 件・`"missing": 2`。missing の 2 件（`tests/test_field.py`・`tests/conftest.py`）は、設計書が `scripts/ndf-next-parity/` を省いた短いパスで書いたためで、ファイルはある。判定は働いている |
+| 4 | `scripts/pr-steps.py` | `ndf worker closing-check --base origin/main` | 0 | `"status": "ok"`・「origin/main..HEAD のコミットに closing keywords は無い」 |
+| 5 | `skills/cross-review/scripts/measure.py` | `ndf models report --since 2026-11-30 --until 2026-12-01` | 0 | `"status": "ok"`・集計 40 件・使用量の記録 2,215 件・実験の記録 1,612 件・壊れた行 0 件 |
+| 6 | `scripts/parallel-measure.py` | `ndf test-slot report --since 1d` | 0 | `"status": "ok"`・実行 32 本・待った 0 本・メモリで止めた 0 本・諦めた 0 本 |
+| 7 | `scripts/worktree-localenv.sh` | `ndf worktree localenv verify .` | 0 | 「適用外（設定か、そのセクションが無い）」。このリポジトリの設定に localenv が無い |
+| 8 | 同上 | `ndf worktree localenv mode .` | 0 | 7 と同じ |
+| 9 | `scripts/worktree-session.sh` | worktree の中で `ndf worktree session` | 0 | `"status": "ok"`・「伝えることは無い」・`"dirty": 1`（メインディレクトリの未コミットの変更の数） |
+| 10 | `skills/cross-review/scripts/rotate-pr.sh` | `ndf cross-review state-file --state-dir <一時ディレクトリ> --pr 5064 --current 5064` | 0 | `"status": "ok"`・状態ファイルを作り、元の番号と今の番号を 5064 と記録した |
+| 11 | `skills/fix/scripts/fix-steps.py` | `ndf cross-review fix-gate --state-dir <10 と同じ一時ディレクトリ> --pr 5064` | 0 | `"status": "ok"`・「次のラウンドへ進める」 |
+| 12 | `skills/fix/scripts/fetch-pr-comments.sh` | `gh pr view 5064 --json body,comments,reviews` | 0 | 本文・コメント・レビューの 3 種を読めた |
+| 13 | 同上 | `gh api graphql` で PR 5064 の `reviewThreads` | 0 | スレッドの数（0）を読めた |
+| 14 | `skills/pr-review/scripts/pr-review-steps.py` | `gh pr diff 5064 --name-only` | 0 | 変更したファイル 4 件を読めた。`gh pr review` での投稿はしていない |
+| 15 | `scripts/issue-file.py` | `gh issue list --state all --search "doc-lint in:title,body"` | 0 | 閉じたものを含めて重複の候補 3 件（#5063 など）を読めた。`gh issue create` での起票はしていない |
+
+どの行を通ったとし、どの行を未実行のまま残したかと、その理由は `records/p9-run.json` の 2026-12-01T12:56 以降の記録にある。
+
+## 未実行のまま残した行の扱い
+
+検証の作業が「判断が要る」として残した 4 点を、誰がどう決めたかを次の表にまとめる。設計書は、まだ実行していない機能を戻せる手順で 1 回ずつ実行すると定めている（[設計書](../../../../issues/issue-3692-design.md)の決定 5）。また、hook の守りの欠けをどう扱うかは、利用者が設計承認ゲートの回答で選ぶと定めている（同じ設計書の「影響と危険」）。表の 1 行目と 4 行目は、この 2 つの定めのとおりには決まっていない。
+
+| 残したもの | 扱い | 誰が決めたか・根拠 |
 | --- | --- | --- |
-| p9 で使われなかった Skill 22 個とエージェント 7 個 | 未実行の理由のまま残す。この単位では実行しない | 進行を受け持つ AI。受け入れ条件 1 の読み方で、未実行の行は理由があれば足りる |
-| 後継の見当たらない旧いエントリポイント 20 行と data 1 行 | 調べて理由を書き直した（後継あり 18・外した 2・欠けていて #5063 を起票 1） | 進行を受け持つ AI |
-| documentation モード・operation モード・Codex をホストにした実行・人のいない実行 | 未実行の理由のまま残す。Codex の導入先の更新（11.0.14 のまま）と `non-regression:4` の確認は、V の公開の後のリリース後テストで行う | 進行を受け持つ AI。人の承認・利用者の設定の書き換え・別の会話の起動が要り、この単位の作業で行えない |
-| hook の守りの欠け（#5059） | 設計書の (a)「guard を足す」で進める。メインディレクトリの案内と秘密の拒否を hook へつなぐ変更を、この単位とは別の Pull Request で出す | オーガナイザー（計画 p9 の request-317 の回答）。AGENTS.md の方針が前提にしている守りのため |
+| p9 で使われなかった Skill 22 個とエージェント 7 個 | 未実行のまま残す。設計書の決定 5 を満たしていないので、実行する手段を足すか、決定 5 を直すかを利用者に問う | 2026-12-01 に検証のレーンの AI が、未実行の理由があれば受け入れ条件 1 を満たすと読んで未実行のままにした。この読み方は、決定 5 が「採らなかった案」とした扱いと同じである。この検証の worker は Skill もエージェントも起動できず、計画の外の会話を起動することも許されていない。**利用者の判断はまだ無い** |
+| 後継のある旧いエントリポイント 20 行と data 1 行 | 後継を調べて理由を書き直した（後継あり 18 行・11.x で外した 2 行・欠けていて起票した 1 行）。後継あり 18 行のうち 8 行は run-5 で通った。残る 10 行は、GitHub への書き込み・承認ゲート・会話の起動・ローカル環境のコンテナのどれかが要るので、その理由を書いた。欠けは、11.x に文書の書き方の検査（10 系の doc-lint）が無いこと（ https://github.com/devbasex/ai-plugins/issues/5063 ） | 検証のレーンの AI。決定 5 の手順の中で行った |
+| documentation モード・operation モード・Codex をホストにした実行・人のいない実行 | 未実行の理由のまま残す。Codex の導入先にある NDF は 11.0.14 のままで、導入先の更新と退行させないものの行 `non-regression:4` の確認は、V を公開した後のリリース後テストで行う | 検証のレーンの AI。人の承認・利用者の設定の書き換え・別の会話の起動が要り、この検証の作業の中では行えない |
+| hook の守りの欠け（ https://github.com/devbasex/ai-plugins/issues/5059 。10 系にあった hook の判定のうち 4 つが 11.x に無い） | 設計書の (a)「guard を足す」で進める。メインディレクトリへの書き込みを案内する guard を hook に戻す変更を、別の Pull Request（ https://github.com/devbasex/ai-plugins/pull/5065 。2026-12-01 の時点で開いている）で出した。秘密の形の値の書き込みを止める guard は、10 系にも無かったと分かったので作らない（#5059 の本文） | 利用者は設計の Pull Request（ https://github.com/devbasex/ai-plugins/pull/5048 ）を 2026-12-01 に承認したが、(a) と (b) のどちらにするかは答えていない。(a) はオーガナイザーが決め、利用者への報告はオーガナイザーが受け持った（報告したかは、この記録では確かめていない）。理由は、AGENTS.md の方針がこの守りを前提にしているためである。秘密の guard を作らないことは検証のレーンの AI が決めた。**設計書の定めどおりの利用者の選択はまだ無い** |
 
-この単位の作業で残す欠けは無い。
+利用者の判断を待っているのは、1 行目（Skill とエージェントを実行する手段か、決定 5 の直し）と 4 行目（(a) の選択の確認）の 2 点である。
