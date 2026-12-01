@@ -9,10 +9,13 @@
 ```text
 plugins/ndf/
 ├── agents/worker.md
+├── docs/contracts/commands.md
 ├── contracts/
 │   ├── causes/check_timeout.json *
 │   ├── domains/launch-experiments.json
 │   ├── limits/route.lint.json *
+│   ├── schemas/io/route.args.schema.json
+│   ├── schemas/io/route.result.schema.json
 │   ├── schemas/ndf-settings/project.schema.json
 │   ├── templates/impl.json
 │   ├── templates/parts/steps.json
@@ -60,6 +63,8 @@ plugins/ndf/
 | `contracts/worker/kinds.json` | 変更 | worker の作業の種類 | — | — | — |
 | `contracts/limits/route.lint.json` | 新設 | suite 1 本ごとの上限の既定値 | — | — | — |
 | `contracts/causes/check_timeout.json` | 新設 | 停止理由の種類 `check_timeout` | — | — | — |
+| `contracts/schemas/io/route.result.schema.json` | 変更 | `ndf route` の結果 JSON の形に、`lint_run` の項目と静的解析の計測値を足す（下の「結果 JSON のスキーマに足すもの」） | — | — | — |
+| `contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md` | 変更（生成物） | `ndf route` の引数の形とサブコマンドの一覧。手で書かず、`_parser` と結果のスキーマを直した後に `ndf check --write-spec` で作り直す | `_parser`・`route.result.schema.json` | — | — |
 | `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds` を足す | — | — | — |
 | `skills/development-workflow/schemas/project.schema.json` | 変更 | 上の行のコピー（`scripts/check-ndf-contracts.py` の `SCHEMA_COPIES` が 1 バイトの違いも落とす） | — | — | — |
 | `contracts/version.json` | 変更 | コントラクトのバージョンを 1 つ上げ、指紋の行を足す（停止理由の種類を足すため） | — | — | — |
@@ -166,10 +171,33 @@ plugins/ndf/
 | --- | --- |
 | `items` の 1 件 | `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}` |
 | 打ち直した suite の件 | 上の形に `retried`・`first_seconds` を足す |
-| 上限を超えた suite の件 | 上の形に `timed_out` を足す |
+| 上限を超えた suite の件 | 上の形から `exit_code` を除き、`timed_out` を足す |
 | 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
 | `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過） |
 | 止まったときの `metrics` | 上に `failed_tests: []` を足す |
+| テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない |
+
+上限を超えた suite の件は `exit_code` の欄を持たない。`Ran.exit_code` は None だが、結果 JSON には null を書かず、欄ごと省く。結果のスキーマの `exit_code` は integer のままにし、終了コードが無いことを欄の有無で表すためである（飛ばした suite の件と同じ扱い）。
+
+#### 結果 JSON のスキーマに足すもの
+
+`ndf route` の結果 JSON のスキーマ（`contracts/schemas/io/route.result.schema.json`）は、`items` の要素と `metrics` を閉じている（`additionalProperties: false`）。テストの間に出る結果 JSON は、すべてこのスキーマで確かめる（`tests/conftest.py` の `_checked_emit`）。そのため、上の形の結果 JSON を出す前に、次の欄をスキーマへ足す。足さないと、`tests/route/test_lint.py` が形の誤りで落ちる。
+
+| 場所 | 足す欄 | 型 |
+| --- | --- | --- |
+| `items[].kind` の enum | `lint_run` | — |
+| `items` の要素 | `log` | string（出力のファイルのパス） |
+| `items` の要素 | `seconds` | number（その回の経過秒） |
+| `items` の要素 | `retried` | boolean |
+| `items` の要素 | `first_seconds` | number（1 回目の経過秒） |
+| `items` の要素 | `timed_out` | boolean |
+| `items` の要素 | `skipped` | boolean |
+| `items` の要素 | `reason` | string（飛ばした理由） |
+| `items` の要素 | `retired_from`・`retired_to` | string（`Stopped.retired` の項目） |
+| `metrics` | `failed_suites`・`timed_out_suites`・`skipped_suites` | array of string（suite の名前） |
+| `metrics` | `seconds` | number |
+
+`items` の既にある欄（`suite`・`command`・`exit_code`・`passed`）と `metrics` の `runs`・`failed_tests` は、型を変えずにそのまま使う。
 
 ### 並行と排他
 

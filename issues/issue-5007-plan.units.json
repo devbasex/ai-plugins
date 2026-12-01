@@ -44,9 +44,12 @@
         "plugins/ndf/src/ndf/core/route/__init__.py::_parser",
         "plugins/ndf/contracts/causes/check_timeout.json",
         "plugins/ndf/contracts/version.json",
+        "plugins/ndf/contracts/schemas/io/route.result.schema.json",
+        "plugins/ndf/contracts/schemas/io/route.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/route/test_lint.py"
       ],
-      "lines": 430,
+      "lines": 480,
       "criteria": [
         "5007:2",
         "5007:8"
