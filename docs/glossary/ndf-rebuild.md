@@ -10,6 +10,8 @@
 | プラグインの入れ替え | — | 作り直した `plugins/ndf-next/` を 1 本の PR で `plugins/ndf/` へ `git mv` し、名前とバージョンを替えること。取得元とプラグイン名は変えない。「入れ替え」と略す | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
 | 旧いプラグイン | — | #1142 の作り直しの前から配っている NDF のプラグイン（`plugins/ndf/`）。作り直した `plugins/ndf-next/` と区別して呼ぶ | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 機能の対応表 | — | 旧いプラグインの機能 1 つを 1 行に持ち、ルートの子・作らない理由・試走の結果を持つ表。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/features.json` で、ndf-next のリリース対象に置かない | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
+| 実地の結果 | — | NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・通らないのどれだったか。CI のテストと入れ替えの前の試走の結果は含まない | — | — | — |
+| 実地の記録 | — | 実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/` | — | — | — |
 | 子の表 | — | #1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 入れ替えの前の試走 | — | プラグインの入れ替え（S2 #3304）の前に、`plugins/ndf-next/` だけを読む起動でスプリントを流し、機能の対応表の行ごとに機能が届くかを確かめること（T2 #3411） | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 移す | — | 旧いプラグインの関数の振る舞い（入力・判定・書くファイルの保存先と形）を変えずに、新しいプラグインのモジュールへ書き直すこと。旧いプラグインのファイルは変えない | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |

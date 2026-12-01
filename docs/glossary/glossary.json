@@ -7285,6 +7285,16 @@
       "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
+      "term": "実地の結果",
+      "context": "ndf-rebuild",
+      "meaning": "NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・通らないのどれだったか。CI のテストと入れ替えの前の試走の結果は含まない"
+    },
+    {
+      "term": "実地の記録",
+      "context": "ndf-rebuild",
+      "meaning": "実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/`"
+    },
+    {
       "term": "子の表",
       "context": "ndf-rebuild",
       "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
