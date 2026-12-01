@@ -498,7 +498,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `check_fix` | 範囲の外の直し | 担当 | `verify_final_fix` | 既定値で続ける（戻して 1 回に数える） | 記録の `outside_failures` | これまでの `refused` の停止はしない |
 | `run_local_gate` | 起動できない・設定の手段が違う | 環境・設定 | これまでと同じ | 止める | `precondition` | 打ち直せる |
 
-停止のときの記録はすべて `status: stopped`・`kind`・`detail`・`head` を持つ。`GateStopped` の `record` を省いた場合は、呼び手（`closing`）が埋める（#3890・#4163 の `KeyError: 'status'` を防ぐ）。
+停止のときの記録はすべて `status: stopped`・`kind`・`detail`・`head` を持つ。`GateStopped` の `record` を省いた場合は、呼び手（`closing`）が埋める。最終ゲートがベースブランチとの衝突や push の拒否で止まると、停止理由によっては最終ゲートの記録が `status` の無い空の形で保存され、打ち直しがそれを読んで `KeyError: 'status'` で落ちた（ https://github.com/devbasex/ai-plugins/issues/3890 ・ https://github.com/devbasex/ai-plugins/issues/4163 ）。それを防ぐためである。
 
 ### 単体テストの観点
 
@@ -530,7 +530,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
   - 副作用: GitHub の読み取り（待つ場合は同じ予算で）、状態の保存
 - `conclude`
   - 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, start_tests}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`
-  - 副作用: `enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`withdraw`、push
+  - 副作用: `start_failed`、`enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`withdraw`、push
+  - 順序: 最初の push の前は、`enforce` の前に `start_failed(wait=False)` を読む。開始時のテストが失敗で終わっていれば、静的解析の修正担当を起動しない。結果の決まった実行に費用を使わないためである（決定 18）
 - `finish_withdrawn`
   - 事後条件: 打ち消しの前に状態の `withdrawing` へ `{reason, failed, start_tests}` を保存し、`start_tests` は `ending` にも写す。`start_tests` が真の理由の文には、CI を実行し直して成功させた後に同じコマンドを打てば読み直すことを書く。`ending` を記録し、項目を「戻した」にしてから `withdrawing` を消す。途中で停止すれば `withdrawing` が残る
   - 副作用: `withdraw`、状態の保存
@@ -553,8 +554,10 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `conclude` | `final.status` が `passed`、または `ending` がある | 何もせず、記録済みの終わり方を返す。`status` の無い記録は未実施として最初から（不変条件 I6） |
+| `conclude` | `final.status` が `passed`、または `start_tests` が偽の `ending` がある | 何もせず、記録済みの終わり方を返す。`status` の無い記録は未実施として最初から（不変条件 I6） |
+| 同上 | `start_tests` が真の `ending` がある（開始時のテストの失敗で見送った） | 記録済みの終わり方を返さず、下の行から続けて開始時のチェックを読み直す（決定 18。完了の記録の `retry` で、打ち直しは新しい実行になる） |
 | 同上 | `withdrawing` がある（見送りの打ち消しか push の途中で停止した） | 静的解析へ進まず、`withdrawing` の理由と `start_tests` で `finish_withdrawn` を続ける |
+| 同上 | 最初の push の前に、静的解析より先に `start_failed(wait=False)` が名前を返す | 静的解析も修正担当の起動もせず `finish_withdrawn(start_tests=True)`（決定 18） |
 | 同上 | 静的解析の `enforce` が理由を返す | `finish_withdrawn` |
 | 同上 | 手元の経路 | `run_local_gate`。`passed` は完了、`failed` は `finish_withdrawn` |
 | 同上 | 最初の push の前に `start_failed(wait=True)` が名前を返す | push も直しもせず `finish_withdrawn(start_tests=True)`（決定 18） |
