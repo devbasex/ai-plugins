@@ -343,6 +343,36 @@ def test_trunk_notes_block_of_each_unit_lists_only_its_own_range(tmp_path: Path)
     assert record_decide.unit_trailer("a", "1.0.1", [10, 12]) in message and record_decide.unit_trailer("b", "2.0.1", [12]) in message
 
 
+def test_trunk_other_unit_lists_only_the_pulls_that_changed_it(tmp_path: Path) -> None:
+    """代表でない単位の起点が古くても（タグの無い単位）、その単位の含む PR は単位のディレクトリを変えた PR だけで、代表の単位の前の
+    リリースで出した PR を含む PR・`Ndf-Unit-Pulls` に載せない（11.2.0 の組み立てで、#4882 が README だけを変えた mcp-* の範囲の
+    260 件を載せた）。"""
+    manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pb"}]}
+    seed = _seed(
+        tmp_path,
+        {
+            ".claude-plugin/marketplace.json": json.dumps(manifest),
+            "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
+            "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
+        },
+        section("plugin"),
+    )
+    commit_files(seed, {"pa/x.py": "x\n"}, "a だけを直した (#5)")
+    commit_files(seed, {"pb/v.py": "v\n"}, "b だけを直した (#6)")
+    commit_files(seed, {"pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.1"})}, "Release: a v1.0.1")
+    git_sandbox.sh(seed, "tag", "a--v1.0.1")
+    commit_files(seed, {"pa/z.py": "z\n", "pb/w.py": "w\n"}, "両方を直した (#12)")
+    commit_files(seed, {"docs/d.md": "d\n"}, "文書だけを直した (#13)")
+    work = _publish(tmp_path, seed, "main")
+    target = assemble.Target("production", "patch", "main", "main", "origin")
+    hub = _hub(tmp_path, 5, 6, 12, 13)
+    built = assemble.assemble(work, hub, target, Strategy(section("plugin")))
+    message = git_sandbox.sh(work, "log", "-1", "--format=%B", f"origin/{built.branch}")
+    assert "Ndf-Included-Pulls: #6 #12 #13\n" in message
+    assert f'{record_decide.unit_trailer("a", "1.0.2", [12, 13])}\n' in message
+    assert f'{record_decide.unit_trailer("b", "2.0.1", [6, 12])}\n' in message
+
+
 def test_unsupported_form_stops_every_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """受け入れ条件 13: 扱わない形では materials・assemble・publish が precondition で止まり、形の名前と表の在りかを出す。"""
     work = _web(tmp_path, {"src/b.ts": "b\n"})
