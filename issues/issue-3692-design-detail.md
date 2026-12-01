@@ -57,7 +57,7 @@ scripts/ndf-next-parity/
 
 | `$defs` | 形 |
 | --- | --- |
-| `observation` | 設計文書の「データ構造」の項目。`row`・`defect`・`feature` は `oneOf` でちょうど 1 つ。`result` と `at` は常に必須。`passed`・`failed` は `ndf`・`runtime`・`lane`・`pr`・`evidence` も必須。`failed` は `reason` と、`issue` か `fix_pr`（`anyOf`）も必須。`not_run` は `reason` が必須で、ほかの項目は任意 |
+| `observation` | 設計文書の「データ構造」の項目。`row`・`defect`・`feature` は `oneOf` でちょうど 1 つ。`result` と `at` は常に必須。`passed`・`failed` は `ndf`・`runtime`・`lane`・`pr`・`evidence` も必須（`lane` は機能を使ったレーンの名前の文字列で、並列開発計画がレーンに付けた名前を書く。例: `lorg`。レーンの外で使ったときは `organizer`）。`failed` は `reason` と、`issue` か `fix_pr`（`anyOf`）も必須。`not_run` は `reason` が必須で、ほかの項目は任意 |
 | `observations_file` | `version`（`const: 1`）と `observations`（`observation` の配列） |
 | `targets_file` | `version`（`const: 1`）、`from_version`、`defects`（`issue` と `viewpoint` を持つオブジェクトの配列）、`features`（空でない文字列の配列）。2 つの配列は `uniqueItems: true` |
 
@@ -108,7 +108,7 @@ scripts/ndf-next-parity/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `field_errors` | `table._schema_errors`、`table.shape_errors` | `parity/table.py` を読む | `_schema_errors` は使う。`shape_errors` は対応表の 2 つの表の専用なので呼ばない |
+| `field_errors` | `table._schema_errors`、`table.shape_errors` | `parity/table.py` を読む | `_schema_errors` は使う。`shape_errors` は、対応表を成す 2 つの表（`parity/features.json` と `parity/fixes.json`）の専用なので呼ばない |
 | `_field_reference_errors` | `table._missing_rows` | 同上 | 受け付けた不具合（`intake`）の形を前提にするので使えない |
 
 ### 単体テストの観点
@@ -145,7 +145,8 @@ scripts/ndf-next-parity/
 - `render`
   - 列は 対象・今の結果・バージョン・ランタイム・レーン・Pull Request・根拠・落ちた記録（Issue と直し）・理由。無い値は `—`
   - 対象の列は、行は id と `feature` の文、不具合は Issue の番号と `viewpoint`、表に無い機能は `targets.json` の `features` に書いた文字列にする
-  - 今の結果の表示は、`passed`・`failed`・`not_run`・記録なしの順に、行と機能が「通った・落ちた・通らない・記録なし」、不具合が「再び起きない・まだ起きる・通らない・記録なし」。「通らない」は失敗ではなく、実行して確かめていないことを指す
+  - 今の結果の表示は、`passed`・`failed`・`not_run`・記録なしの順に、行と機能が「通った・落ちた・未実行・記録なし」、不具合が「再び起きない・まだ起きる・未実行・記録なし」。「未実行」は失敗ではなく、実行して確かめていないことを指す
+  - 理由の列は、今の結果にした記録の `reason`（記録の無い `not_built` の行は `not_built` の内容）
   - 落ちた記録の列は、今の結果に関わらず、`failed` の記録の `issue` と `fix_pr` をすべて並べる
   - セルの `|` は `\|` に、改行は空白に直す（対応表の `feature` に `|` を含む行がある）
   - 件数は、対応表の行・表に無い機能・不具合で分けて数える
@@ -195,7 +196,7 @@ scripts/ndf-next-parity/
 | `kind` が `non-regression` の行 | `latest(記録, final_version)` が `None` か、`passed` でない | 条件 2 |
 | 不具合 | `latest(記録, final_version)` が `None` | 条件 3 |
 
-対応表に「11.x ではその機能を作らない」理由（`not_built`）が書かれた行は、記録が無ければ今の結果を「通らない」とし、理由には `not_built` の内容を出す。記録があれば記録を使う。
+対応表に「11.x ではその機能を作らない」理由（`not_built`）が書かれた行は、記録が無ければ今の結果を「未実行」とし、理由には `not_built` の内容を出す。記録があれば記録を使う。
 
 ### 内部のデータと定数
 
@@ -212,7 +213,7 @@ scripts/ndf-next-parity/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `load` | `table.load`・`table._read` | `parity/table.py` を読む | 対応表は `table.load("features")` で読む。`_read` は `parity/` の直下の固定の名前だけを読むので、記録には使えない |
-| `version_errors`・`latest` | `scripts/lib/versions.py` の `parse_version` | `grep -rn "semver" scripts/lib/*.py` | 使う。`semver` を呼ぶのはこのモジュールだけと決まっている |
+| `version_errors`・`latest` | `scripts/lib/versions.py` の `parse_version` | `grep -rn "semver" scripts/lib/*.py` | 使う。`scripts/` の下で `semver` を呼ぶのは `versions.py` だけと決まっているので、`report.py` は `semver` を直接呼ばない |
 | `entries`・`gaps` | `table.entrypoints`・`table.user_commands` | `parity/table.py` を読む | 移行先を引く関数で、記録を扱わないので使えない |
 | `render` | `scripts/lib/mdtable.py` の `table_markdown`・`cell_text` | `scripts/lib/` の一覧と `mdtable.py` を読む | 使わない。このモジュールを読むと `tabulate` のグループが要り、設計文書の外部の調査で使わないと決めている。セルの直し方（`\|` と改行）は同じにする |
 | `main` | `scripts/lib/ndf_wrappers.py` の `require` | `check-script-structure.py` の説明を読む | 使う |
