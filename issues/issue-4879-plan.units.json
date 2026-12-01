@@ -107,7 +107,7 @@
         "plugins/ndf/src/ndf/domains/crossrefactor/withdraw.py",
         "plugins/ndf/tests/domains/crossrefactor/test_withdraw.py"
       ],
-      "lines": 380,
+      "lines": 320,
       "criteria": [],
       "after": [
         "T4"
@@ -220,7 +220,8 @@
       "after": [
         "T8",
         "T11",
-        "T13"
+        "T13",
+        "T26"
       ]
     },
     {
@@ -267,7 +268,8 @@
         "4879:13",
         "4879:16",
         "4879:19",
-        "4879:27"
+        "4879:27",
+        "4879:30"
       ],
       "after": [
         "T6",
@@ -275,7 +277,8 @@
         "T14",
         "T15",
         "T18",
-        "T19"
+        "T19",
+        "T26"
       ]
     },
     {
@@ -284,12 +287,14 @@
       "files": [
         "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
-        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+        "plugins/ndf/src/ndf/adapters/github_actions.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/adapters/test_github_actions.py"
       ],
-      "lines": 250,
+      "lines": 290,
       "criteria": [
         "4879:8",
-        "4879:9"
+        "4879:29"
       ],
       "after": [
         "T16"
@@ -347,10 +352,12 @@
       "criteria": [
         "4879:6",
         "4879:8",
-        "4879:9"
+        "4879:9",
+        "4879:30"
       ],
       "after": [
-        "T17"
+        "T17",
+        "T26"
       ]
     },
     {
@@ -464,8 +471,72 @@
       "after": [
         "T20",
         "T22",
+        "T24",
+        "T27"
+      ]
+    },
+    {
+      "id": "T26",
+      "title": "原因の項目を探して戻す部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/culprit_decide.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/culprit_gate.py",
+        "plugins/ndf/contracts/limits/cross-refactoring.blame-rounds.json",
+        "plugins/ndf/tests/domains/crossrefactor/test_culprit.py"
+      ],
+      "lines": 390,
+      "criteria": [],
+      "after": [
+        "T8",
+        "T11",
+        "T13"
+      ]
+    },
+    {
+      "id": "T27",
+      "title": "PR の落ちを直す担当へ渡す枝をプランに足す",
+      "files": [
+        "plugins/ndf/contracts/templates/cross-refactoring.json",
+        "plugins/ndf/contracts/templates/check.json",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
+        "plugins/ndf/contracts/schemas/io/refactor.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/refactor.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/route/test_templates.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "4879:29",
+        "4879:30",
+        "4879:31"
+      ],
+      "after": [
+        "T17",
+        "T20",
+        "T22",
         "T24"
       ]
+    },
+    {
+      "id": "T28",
+      "title": "直す担当 ci-fix・fix に、保存先の結果のファイルと前からの落ちの手順を渡す",
+      "files": [
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/worker/test-weakening.json",
+        "plugins/ndf/src/ndf/core/worker.py",
+        "plugins/ndf/src/ndf/core/worker_fix.py",
+        "plugins/ndf/tests/worker/test_worker_fix.py",
+        "plugins/ndf/tests/worker/test_rules.py",
+        "plugins/ndf/tests/worker/test_delegate.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4879:31",
+        "4879:32"
+      ],
+      "after": []
     }
   ],
   "units": [
@@ -594,6 +665,26 @@
       "after": []
     },
     {
+      "name": "原因の探索",
+      "tasks": [
+        "T26"
+      ],
+      "after": [
+        {
+          "unit": "打ち消し",
+          "reason": "undo と try_undo を使う"
+        },
+        {
+          "unit": "静的解析の分類",
+          "reason": "culprit と undo_candidates を使う"
+        },
+        {
+          "unit": "履歴の行",
+          "reason": "rejected の行を書く"
+        }
+      ]
+    },
+    {
       "name": "静的解析の確かめ",
       "tasks": [
         "T14"
@@ -610,6 +701,10 @@
         {
           "unit": "履歴の行",
           "reason": "rejected の行を書く"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "原因の組が無い違反を新しい順に戻すのに使う"
         }
       ]
     },
@@ -702,6 +797,10 @@
         {
           "unit": "出力の語彙と承認資料",
           "reason": "結果の outputs.refactor_ending の形を先に持つ"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "直しの上限で原因の項目を戻すのに使う"
         }
       ]
     },
@@ -713,7 +812,7 @@
       "after": [
         {
           "unit": "終了処理の切り替え",
-          "reason": "finish_withdrawn を使う"
+          "reason": "hand_off を使い、同じ closing.py を変える"
         }
       ]
     },
@@ -726,6 +825,10 @@
         {
           "unit": "開始時の確かめ",
           "reason": "同じ closing.py を変える"
+        },
+        {
+          "unit": "原因の探索",
+          "reason": "手元の経路で原因の項目を戻すのに使う"
         }
       ]
     },
@@ -782,6 +885,41 @@
       ]
     },
     {
+      "name": "直す担当の手順",
+      "tasks": [
+        "T28"
+      ],
+      "after": []
+    },
+    {
+      "name": "PR の落ちの枝",
+      "tasks": [
+        "T27"
+      ],
+      "after": [
+        {
+          "unit": "開始時の確かめ",
+          "reason": "run が pr_ci_failed で止まる"
+        },
+        {
+          "unit": "手元の経路",
+          "reason": "run が pr_local_failed で止まる"
+        },
+        {
+          "unit": "片付けと集計",
+          "reason": "同じ cli.py・refactor.args.schema.json・commands.md を変える"
+        },
+        {
+          "unit": "起動の組み立て",
+          "reason": "同じ test_templates.py を変える"
+        },
+        {
+          "unit": "直す担当の手順",
+          "reason": "ci-fix・fix が読む結果のファイルの名前と handoff の読み方を先に持つ"
+        }
+      ]
+    },
+    {
       "name": "手順書と設定",
       "tasks": [
         "T25"
@@ -798,6 +936,14 @@
         {
           "unit": "起動の組み立て",
           "reason": "起動の引数を書く"
+        },
+        {
+          "unit": "PR の落ちの枝",
+          "reason": "直す担当へ渡す手順を書く"
+        },
+        {
+          "unit": "直す担当の手順",
+          "reason": "直す担当の前からの落ちの手順を書く"
         }
       ]
     }
