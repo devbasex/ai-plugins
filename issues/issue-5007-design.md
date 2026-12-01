@@ -92,7 +92,7 @@ graph LR
 | プランを組む処理（`ndf.core.route` の `expanded` と、2 つの入口 `ndf route render`・`ndf.progress.invoke`） | 変更 | 設定に静的解析の suite が無ければ、静的解析のステップを外して組む。CI テストの設定と同じ場所で読む |
 | 同じ原因の続きの数え方（`ndf.core.route.repeat` の `cause_key`） | 変更 | 落ちた suite の名前の集まりを原因のキーに含める。上限で止まるときの停止理由に suite の名前が載る |
 | 停止理由の種類 `check_timeout`（`contracts/causes/check_timeout.json`） | 新設 | 「静的解析の suite が、自動の打ち直しでも時間の上限を超えた」を表す。行き先は人（`route: human`）で、プランのステップはこの種類へのルートを持たない。そのため、`ndf route lint` が `check_timeout` を返した回で、プランが止まる |
-| 直す worker の作業（`contracts/worker/kinds.json` の `lint-fix`） | 新設 | 結果 JSON と suite ごとの出力を読んで直し、作業場所でコミットする |
+| 直す worker の作業（`contracts/worker/kinds.json` の `lint-fix`） | 新設 | 結果 JSON と suite ごとの出力を読んで直し、作業場所でコミットする。`.ndf/` 以下の設定は書き換えない（`test.suites` を編集して suite を外す・緩めると、落ちた検査を直さずに通せてしまうため） |
 | 単位の経路の外すステップ（`ndf.progress.units_invoke` の `CI_STEPS`） | 変更 | 単位の PR に待つチェックが無いとき、CI の失敗からしか行かない `lint-fixed` も外す |
 | 手順書（`development-workflow` の「テストを CI に寄せる」と `agents/worker.md`） | 変更 | push の前に静的解析をプランが走らせると書き、静的解析のコマンドを起動指示に自分で書く手順を消す |
 

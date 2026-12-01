@@ -70,7 +70,7 @@
 
 ### Task 5: 実装のプランの 3 つの push の前に静的解析のステップを置く
 - **対象ファイル:** `contracts/templates/parts/steps.json`・`contracts/templates/impl.json`・`contracts/worker/kinds.json`・`contracts/domains/launch-experiments.json`・`src/ndf/core/plan/model.py`・`src/ndf/core/route/__init__.py`・`src/ndf/contracts/worker_kinds.py`・`tests/route/test_flows.py`・`tests/contracts/test_worker_kinds_shape.py`
-- **変更内容:** 共有のステップ `lint`・`lint-repeat`・`lint-fix` と、`impl.json` の `lint`・`lint-reviewed`・`lint-fixed` と行き先の上書き（決定 1）。作業の種類 `lint-fix`・`CHECK_FIXES`・工程 `fix` の作業の並び。`LINT_STEPS`・`_declared_test` と、`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` が設定に静的解析の suite が無いとき静的解析のステップを外す（決定 5）。`worker_kinds.py` の値に `lint` を足す
+- **変更内容:** 共有のステップ `lint`・`lint-repeat`・`lint-fix` と、`impl.json` の `lint`・`lint-reviewed`・`lint-fixed` と行き先の上書き（決定 1）。作業の種類 `lint-fix`（`summary` に「`.ndf/` 以下の設定は書き換えない」を書く）・`CHECK_FIXES`・工程 `fix` の作業の並び。`LINT_STEPS`・`_declared_test` と、`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` が設定に静的解析の suite が無いとき静的解析のステップを外す（決定 5）。`worker_kinds.py` の値に `lint` を足す
 - **満たす受け入れ条件:** 5007:1・5007:3・5007:5・5007:6・5007:7・5007:8
 - **進め方:** 失敗するテスト（落ちる suite の結果で `lint` → `lint-repeat` → `lint-fix` → `lint` と進み通るまで `push` を打たない・修正の後の push へ向かうルートが CI テストの設定がある・無いの両方で静的解析を通る・`check_timeout` へのルートが無い・ほかのテンプレートの `base-sync`・`fix-base`・`fix-push` の行き先は `push` のまま・suite の無い設定では Task 1 のプランと一致）→ 通す最小実装 → 整理
 
@@ -82,7 +82,7 @@
 
 ### Task 7: 手順書に push の前の静的解析を書く
 - **対象ファイル:** `skills/development-workflow/SKILL.md`・`agents/worker.md`
-- **変更内容:** 「テストを CI に寄せる」から、静的解析のコマンドを `ndf route test` に自分で渡す手順を消し、プランが 3 つの push の前に設定の `kind: lint` の suite を走らせること、上限は `test.lint_suite_seconds` で上げられることを書く。worker の定義は、静的解析は push の前にプランが走らせ、`lint-fix` は結果（`lint.json`）と suite ごとの出力を読むと書き直す
+- **変更内容:** 「テストを CI に寄せる」から、静的解析のコマンドを `ndf route test` に自分で渡す手順を消し、プランが 3 つの push の前に設定の `kind: lint` の suite を走らせること、上限は `test.lint_suite_seconds` で上げられることを書く。worker の定義は、静的解析は push の前にプランが走らせ、`lint-fix` は結果（`lint.json`）と suite ごとの出力を読み、`.ndf/` 以下の設定は書き換えないと書き直す
 - **満たす受け入れ条件:** 5007:9
 - **進め方:** テスト駆動を適用しない。文書だけの変更で、文言のテストは書かない（リポジトリの決まり）。差分をレビューで見る
 

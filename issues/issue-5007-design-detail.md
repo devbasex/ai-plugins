@@ -88,7 +88,7 @@ plugins/ndf/
 
 これらの関数は、静的解析のステップを含めたテンプレートから、2 つの値の名前を求める。テンプレートの差し込み（`{state_dir}` のような埋め込み）の値と、worker だけが読む値である。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じである。そのため、静的解析のステップをプランから外しても外さなくても、これらの関数が求める値は変わらない。
 
-この設計では、作業の名前の並びを返す `kinds_of` だけが、静的解析の有無を引数で受ける。組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
+この設計では、上の 6 つの関数は静的解析の有無を引数で受けない。静的解析の有無を引数で受けるのは、上の表にある、プランを組む関数（`expanded`・`rendered`・`render`・`work_values`・`write_values`・`plan_values`）と、作業の名前の並びを返す `kinds_of` である。この中で `kinds_of` を含めるのは、組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
 
 ## 静的解析の実行（`ndf route lint`）
 
@@ -174,14 +174,14 @@ plugins/ndf/
 | 上限を超えた suite の件 | 上の形から `exit_code` を除き、`timed_out` を足す |
 | 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
 | `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過） |
-| 止まったときの `metrics` | 上に `failed_tests: []` を足す |
+| `check_failed`・`check_timeout` で止まったときの `metrics` | 上に `failed_tests: []` を足す。`ndf route repeat` の `cause_key` は `metrics.failed_tests` を読んで原因のキーを作る（無ければ空と読む）。静的解析の落ちは落ちたテストの id を持たないので、同じ欄を空の並びで置き、`ndf route test` の落ちの結果と読む側から見た形をそろえる |
 | テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない（スキーマの必須の条件は下の「結果 JSON のスキーマに足すもの」で緩める） |
 
 上限を超えた suite の件は `exit_code` の欄を持たない。`Ran.exit_code` は None だが、結果 JSON には null を書かず、欄ごと省く。結果のスキーマの `exit_code` は integer のままにし、終了コードが無いことを欄の有無で表すためである（飛ばした suite の件と同じ扱い）。
 
 #### 結果 JSON のスキーマに足すもの
 
-`ndf route` の結果 JSON のスキーマ（`contracts/schemas/io/route.result.schema.json`）は、`items` の要素と `metrics` を閉じている（`additionalProperties: false`）。テストの間に出る結果 JSON は、すべてこのスキーマで確かめる（`tests/conftest.py` の `_checked_emit`）。そのため、上の形の結果 JSON を出す前に、次の欄をスキーマへ足し、`items` の要素の必須の条件を変える。足さないと、`tests/route/test_lint.py` が形の誤りで落ちる。
+今の仕組みでは、`ndf route` の結果 JSON のスキーマ（`contracts/schemas/io/route.result.schema.json`）は、`items` の要素と `metrics` を閉じている（`additionalProperties: false`）。テストの間に出る結果 JSON は、すべてこのスキーマで確かめる（`tests/conftest.py` の `_checked_emit`）。そのため、この設計では、上の形の結果 JSON を出す前に、次の欄をスキーマへ足し、`items` の要素の必須の条件を変える。足さないと、`tests/route/test_lint.py` が形の誤りで落ちる。
 
 | 場所 | 足す欄 | 型 |
 | --- | --- | --- |
@@ -200,7 +200,7 @@ plugins/ndf/
 
 `items` の既にある欄（`suite`・`command`・`exit_code`・`passed`）と `metrics` の `runs`・`failed_tests` は、型を変えずにそのまま使う。
 
-これまでのスキーマは、`items` の要素に `kind` を必須としていた。この設計では、テストのスロットで止まったときの退避の項目に `kind` を足さず、スキーマの必須の条件を上の表のとおりに緩める。退避の項目は `slots.Stopped` が作り、cross-refactoring の CLI と `ndf test-slot` も同じ項目を `kind` なしで `items` に載せているためである（`test-slot.result.schema.json`・`delegate-run.result.schema.json` は `kind` を必須にしていない）。`ndf route` だけで `kind` を足すと、同じ項目の形が CLI ごとに分かれる。必須を外すだけにしないのは、`kind` を書き忘れた通常の項目を形の誤りとして見つけ続けるためである。
+今のスキーマは、`items` の要素に `kind` を必須としている。この設計の決定として、テストのスロットで止まったときの退避の項目に `kind` を足さず、スキーマの必須の条件を上の表のとおりに緩める。退避の項目は `slots.Stopped` が作り、cross-refactoring の CLI と `ndf test-slot` も同じ項目を `kind` なしで `items` に載せているためである（`test-slot.result.schema.json`・`delegate-run.result.schema.json` は `kind` を必須にしていない）。`ndf route` だけで `kind` を足すと、同じ項目の形が CLI ごとに分かれる。必須を外すだけにしないのは、`kind` を書き忘れた通常の項目を形の誤りとして見つけ続けるためである。
 
 ### 並行と排他
 
@@ -322,9 +322,9 @@ plugins/ndf/
 | `render` | `src/ndf/core/route/__init__.py` | 変更 | `render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]` | `lint` を `rendered` へ渡す |
 | `kinds_of` | `src/ndf/core/route/__init__.py` | 変更 | `kinds_of(t: Template, local_tests: bool, *, lint: bool = True) -> list[str]` | `lint` を `expanded` へ渡し、`rendered` が返す作業の並びと同じ展開から取る |
 | `_declared_test` | `src/ndf/core/route/__init__.py` | 新設（`_declared_ci_only` を置き換える） | `_declared_test(values: Mapping[str, Value]) -> dict[str, object]` | 埋める先のリポジトリ（`repo`、無ければ打った場所）の設定の `test` のセクションを返す |
-| `_write_plan` | `src/ndf/core/route/__init__.py` | 変更（シグネチャは変えない） | `_write_plan(a: argparse.Namespace) -> tuple[Template, Path]` | `_declared_test` の 1 回の読みから `local`（`not scoped.ci_only`）と `lint`（`bool(scoped.lint_suites)`）を求め、`render` と `work_values` へ渡す |
+| `_write_plan` | `src/ndf/core/route/__init__.py` | 変更（シグネチャは変えない） | `_write_plan(a: argparse.Namespace) -> tuple[Template, Path]` | `_declared_test` の 1 回の読みから `local`（`not scoped.ci_only(test)`）と `lint`（`bool(scoped.lint_suites(test))`）を求め、`render` と `work_values` へ渡す |
 | `work_values` | `src/ndf/core/route/__init__.py` | 変更 | `work_values(t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool) -> Optional[dict[str, Any]]` | `lint` を `worker_kinds.plan_values` へ渡す |
-| `has_lint_suites` | `src/ndf/progress/invoke.py` | 新設 | `has_lint_suites(project: Mapping[str, Any]) -> bool` | 設定の中身に静的解析の suite が 1 本以上あるかを返す（`ci_only` と同じく `test` のセクションを取り出して `scoped.lint_suites` へ渡す） |
+| `has_lint_suites` | `src/ndf/progress/invoke.py` | 新設 | `has_lint_suites(project: Mapping[str, Any]) -> bool` | 設定の中身に静的解析の suite が 1 本以上あるかを返す（同じファイルの `ci_only(project)` と同じく `test` のセクションを取り出して `scoped.lint_suites(test)` へ渡す） |
 | `PreparedPlan` | `src/ndf/progress/invoke.py` | 変更 | `PreparedPlan(template, values, local_tests, lint: bool, released=None, uses_released=None)` | 組んだ値に静的解析のステップを含めるかを持つ |
 | `prepare_plan` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedPlan]` | `has_lint_suites(project)` を求め、`kinds_of`・`write_values`・`PreparedPlan` へ渡す |
 | `_prepared` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `_prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan` | 保存した `values.json` の `lint` で `PreparedPlan` を組む（再開で設定を読み直さない） |
@@ -349,7 +349,7 @@ plugins/ndf/
 | `_declared_test` | 設定を読めない | 壊れた `.ndf/project.json` | `declared.test_section` | 既定値で続ける（空のセクション。今の `_declared_ci_only` と同じ） | 出さない。静的解析のステップを外して組む | 設定を直して組み直せる |
 | `has_lint_suites` | 形の違う設定 | `test` が辞書でない | 関数の中の型の確かめ | 既定値で続ける（偽） | 出さない | 副作用が無い |
 | `_prepared` | 前のバージョンの `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。NDF は利用者に広く使われる前の段階で、前のバージョンとの互換を持たない方針なので、前の形は読まない |
-| `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す。これまで、手元のテストの有無が 2 つの作業場所で食い違い、始まりの `test` がプランに無いときと同じ扱いにする | プランの実行が、渡された始まりのステップ `lint` をプランの中に見つけられずに止まる。止まり方は、始まりの `test` が無いときのこれまでの止まり方と同じで、この設計では変えない | 設定をそろえて打ち直す |
+| `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す。今は、手元のテストの有無が 2 つの作業場所で食い違い、始まりの `test` がプランに無いとき、プランの実行は「<プラン名> に test は無い」という誤り（`PlanError`）で止まる。この設計では、始まりの `lint` がプランに無いときも同じ扱いにする | プランの実行が、渡された始まりのステップ `lint` をプランの中に見つけられずに止まる。止まり方は、始まりの `test` が無いときのこれまでの止まり方と同じで、この設計では変えない | 設定をそろえて打ち直す |
 
 ### 処理の手順
 
@@ -481,7 +481,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `lint-fix` | 作業の種類 | `contracts/worker/kinds.json` | `work`: `修正`、`summary`: 「プランの保存先（起動指示の state_dir）の lint.json の items と、log が指す suite ごとの出力を読んで静的解析の落ちを直し、作業場所でコミットする。検査は打ち直さない。入力 unit_file があれば、そのファイルを読んで単位の範囲に従う」、`skills`: `[]`、`excerpt`: null、`inputs`: `["branch"]`、`optional_inputs`: `["unit_file"]`、`cwd`: `worktree`、`outputs`: `[]` |
+| `lint-fix` | 作業の種類 | `contracts/worker/kinds.json` | `work`: `修正`、`summary`: 「プランの保存先（起動指示の state_dir）の lint.json の items と、log が指す suite ごとの出力を読んで静的解析の落ちを直し、作業場所でコミットする。検査は打ち直さない。`.ndf/` 以下の設定（`.ndf/project.json` の `test.suites` など）は書き換えない。suite を外す・緩めると、落ちた検査を直さずに通せてしまうためである。入力 unit_file があれば、そのファイルを読んで単位の範囲に従う」、`skills`: `[]`、`excerpt`: null、`inputs`: `["branch"]`、`optional_inputs`: `["unit_file"]`、`cwd`: `worktree`、`outputs`: `[]` |
 | `CHECK_FIXES` | 定数 | `src/ndf/core/plan/model.py` | `frozenset({"fix", "ci-fix", "lint-fix"})`。この一覧の作業は、2 回目以降に起動するとき、その直前に止まった停止理由（`lint-fix` では `check_failed`）を worker へ渡す打ち直しの理由（`transition_decide.retry_reason` が返す値）にする。かかった費用は、実装の工程に割り当てた予算の手戻りとして数える（#2944）。`lint-fix` を足すのは、`fix`・`ci-fix` と同じ扱いにするためである |
 | 工程 `fix` の作業の並び | 設定値 | `contracts/domains/launch-experiments.json` の `id: fix` の行の `launches.worker` | `["fix", "ci-fix", "lint-fix", "fix-push", "fix-base"]`。`retries` は既に `check_failed` を持つ |
 
@@ -521,4 +521,4 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | 「テストを CI に寄せる」の 2 項目め | 手順書の本文 | `skills/development-workflow/SKILL.md` | 静的解析の suite のコマンドを `ndf route test "<静的解析のコマンド>"` の形で自分で渡す手順を消す。代わりに、実装のプランが単位の PR の 3 つの push の前に設定の `kind: lint` の suite を手元で走らせること、上限は `test.lint_suite_seconds` で上げられることを書く |
-| CI テストの設定があるときの段落の「静的解析は手元で走らせてよい」 | 手順書の本文 | `agents/worker.md` | 静的解析は push の前にプランが走らせると書き直す。落ちたときに起動される `lint-fix` は、静的解析のコマンドを自分で選ばずに、プランの結果（`lint.json`）と suite ごとの出力を読む |
+| CI テストの設定があるときの段落の「静的解析は手元で走らせてよい」 | 手順書の本文 | `agents/worker.md` | 静的解析は push の前にプランが走らせると書き直す。落ちたときに起動される `lint-fix` は、静的解析のコマンドを自分で選ばずに、プランの結果（`lint.json`）と suite ごとの出力を読む。直すのはコードと文書で、`.ndf/` 以下の設定（`test.suites` など）は書き換えないと、`lint-fix` の説明に書く |
