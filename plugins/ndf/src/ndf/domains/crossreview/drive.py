@@ -122,11 +122,6 @@ TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # 予備延長枠の基本の大きさの上限の設定（#4850 の決定 4）
 EXTENSION_ROUNDS = "cross-review.extension-rounds"
-# 延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）
-NO_RESERVE = (
-    "PR を通した通常ラウンド {normal} と延長ラウンド {extension}（予備延長枠 {reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。"
-    "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
-)
 # 予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残ったときの注意（#4850 の決定 4）
 CRITICAL_LEFT = (
     "round {n} は最後のラウンドで critical と同じに扱う指摘が残るが、その修正を読む延長ラウンドが残らないので、修正担当を起動せずに止める"
@@ -186,6 +181,8 @@ class _Run:
     remote: str = ""
     synced_head: str = ""
     pushed: set[str] = field(default_factory=set)
+    # この起動でラウンドを数える区分（判定待ちを再開したときは記録された区分。最初に決めたら変えない）
+    pool: Optional[str] = None
     # PR が足した根拠の記述の確かめ（`changes.CitationRun`）
     checked_head: Optional[str] = None
     last_target: Optional[changes.Target] = None
@@ -795,10 +792,12 @@ def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def _tests_resume(run: _Run) -> bool:
+def _tests_resume(run: _Run, plan: rd.RoundPlan) -> bool:
     """最後のラウンドがテストを実行できずに止まり（`not_run`）、今の HEAD がそのテストの HEAD で、レビューの条件も同じか
     （真なら、相手役を起動せずにそのラウンドテストから続ける。#4850 の決定 6 の「`not_run` の再開」）。"""
     record = store.last_round(run.data)
+    if rd.pool_of(record) != _run_pool(run) or plan.start is rd.Start.REJECTED:
+        return False  # 別の区分のテストと、変更要求を読んでいないテストからは続けない
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
         return False
@@ -947,8 +946,9 @@ def _plan(run: _Run) -> rd.RoundPlan:
 
 def _run_pool(run: _Run) -> str:
     """ラウンドを数える区分。判定待ちのラウンドは、記録された区分で再開する（起動に渡された区分が違っても）。"""
-    pending = _pending_record(run)
-    return rd.pool_of(pending) if pending is not None else run.cfg.round_pool
+    pending = _pending_record(run) if run.pool is None else None
+    run.pool = run.pool if run.pool is not None else (rd.pool_of(pending) if pending is not None else run.cfg.round_pool)
+    return run.pool
 
 
 def _pending_record(run: _Run) -> Optional[dict[str, Any]]:
@@ -973,7 +973,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
-    if _tests_resume(run):
+    if _tests_resume(run, plan):
         ended, resumed = drive_tests.resume_tests(run, launch), 1
         _save(run)
         if ended is not None:
@@ -994,7 +994,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
             break
         extend, slot = (rd.CRITICAL_FIXED if slot.last else None), None
     if not ran and slot is None:
-        detail = NO_RESERVE.format(normal=plan.normal_used, extension=plan.extension_used, reserve=plan.reserve)
+        detail = rd.no_reserve_detail(plan, _run_pool(run))
         run.stop = ("incomplete", detail)
         run.note(first, "plan", "延長ラウンドが残らない", detail)
     return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)

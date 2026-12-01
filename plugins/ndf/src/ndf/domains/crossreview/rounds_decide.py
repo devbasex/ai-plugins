@@ -147,7 +147,9 @@ def plan(
     前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
-    counted = max(counts.rejections, counts.recorded_rejections)
+    named = bool(pool)
+    # 承認ゲートの変更要求の加算は既定の区分だけに認める（名前付きの区分へは足さない）
+    counted = 0 if named else max(counts.rejections, counts.recorded_rejections)
     mine = in_pool(rounds, pool)
     used = (_count(mine, NORMAL), _count(mine, EXTENSION))
     base = RoundPlan(Start.FIRST, counts.max_rounds, counts.reserve + counted, counted, *used)
@@ -156,16 +158,33 @@ def plan(
     if not rounds:
         return base
     whole_last = rounds[-1]
+    if not named and counts.rejections > counts.recorded_rejections:
+        return base._replace(start=Start.REJECTED)
+    if reusable and whole_last.get("verdict") in _REUSABLE:
+        # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
+        return base._replace(start=Start.REUSE)
     if not mine:
-        # 新しい区分は通常ラウンドから始める。変わっていない PR の前回の結果だけは返す
-        return base._replace(start=Start.REUSE if reusable and whole_last.get("verdict") in _REUSABLE else Start.FIRST)
+        return base  # 新しい区分は通常ラウンドから始める
     last = mine[-1]
-    start = _start(last, counts.rejections > counts.recorded_rejections, reusable and whole_last.get("verdict") in _REUSABLE)
+    start = _start(last, False, False)
     if start is not Start.RESUME:
         return base._replace(start=start)
     extended = last.get(EXTENDED)
     stopped = kind_of(last)
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
+
+
+def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
+    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。"""
+    advice = (
+        "名前付きの区分には承認ゲートの変更要求の回数を足せない。区分を省いて（既定の区分で）打ち直す"
+        if pool
+        else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
+    )
+    return (
+        f"{f'区分 {pool} の' if pool else 'PR を通した'}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
+        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}"
+    )
 
 
 def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:

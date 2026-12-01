@@ -667,6 +667,11 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     """`--reviewed-out`・`--reviewed-pr-out` の前の起動が書いた出力を空に戻し（`outputs.check` で全部を確かめてから `outputs.clear_previous`）、`--repo` の対象のリポジトリを
     子の `gh` へ渡す。`--repo` の形が違うか、出力先が重なるか、出力先に書けなければ、止まった結果を出した終了コードを返す
     （書かれないと分かっている出力のために、レビューの token と時間を使わない。#3702）。"""
+    try:
+        # 区分名の誤りは、出力先を片付ける前に前提の欠けとして止める（何も書かない）
+        _round_pool(args.round_pool)
+    except ValueError as exc:
+        return _stop("precondition", str(exc))
     shared = outputs.shared(_output_paths(args))
     if args.findings and shared is None and outputs.same_file(args.findings, _output_paths(args)):
         # 入力の指摘を読む前に片付けで消してしまう（PR 4638 の C4）

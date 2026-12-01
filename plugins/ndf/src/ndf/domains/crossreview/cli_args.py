@@ -65,7 +65,8 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     )
     r.add_argument(
         "--round-pool",
-        help="ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドをこの区分だけで数える",
+        help="ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドを指定した区分で数える。"
+        "省略時は区分名が記録されていないラウンドを数える。判定待ちのラウンドを再開するときは、そのラウンドに記録された区分で数える",
     )
     r.add_argument("--findings")
     r.add_argument(

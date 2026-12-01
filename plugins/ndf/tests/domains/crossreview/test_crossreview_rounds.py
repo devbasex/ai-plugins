@@ -357,3 +357,29 @@ def test_pending_wins_over_the_pool() -> None:
 def test_a_pool_with_rounds_decides_the_start_by_its_own_last_round() -> None:
     rounds = [*_exhausted(), _r(7, fin.ERROR, pool="p")]
     assert _pooled(rounds, "p").start is rd.Start.RESUME
+
+
+def test_reuse_is_decided_by_the_last_round_of_the_whole_pr_not_by_the_pool_history() -> None:
+    # 区分 a の最後は max_rounds（枠を使い切り）、PR 全体の最後は区分 b の converged
+    rounds = [_r(i, CR, pool="a", fix=FIX) for i in range(1, 4)]
+    rounds += [_r(4, fin.MAX_ROUNDS, last=True, pool="a", fix=FIX), _r(5, fin.CONVERGED, pool="b")]
+    assert _pooled(rounds, "a", reusable=True).start is rd.Start.REUSE
+
+
+def test_a_new_gate_rejection_in_the_default_pool_stops_reuse_even_without_its_own_history() -> None:
+    rounds = [_r(1, fin.CONVERGED, pool="p")]
+    got = rd.plan(rounds, None, rd.Counts(4, 2, 1, 0), True, pool="")
+    assert got.start is rd.Start.REJECTED
+
+
+def test_a_named_pool_never_takes_the_gate_rejection_addition() -> None:
+    rounds = [_r(1, fin.CONVERGED, pool="p")]
+    got = rd.plan(rounds, None, rd.Counts(4, 2, 3, 3), False, pool="p")
+    assert got.reserve == 2 and got.rejections == 0
+    assert got.start is not rd.Start.REJECTED
+
+
+def test_no_reserve_detail_names_the_pool_actually_used() -> None:
+    got = _pooled(_exhausted(), "p")
+    assert "区分 p" in rd.no_reserve_detail(got, "p")
+    assert "--gate-rejections" in rd.no_reserve_detail(got, "")
