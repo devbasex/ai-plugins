@@ -16,7 +16,7 @@ plugins/ndf/
 ├── src/ndf/domains/relay/cli.py        通常の spawn と restart の要求に held を載せ、読めない理由と版 1 の索引の件数を warnings に出す
 ├── src/ndf/domains/relay/hub.py        通常の起動と restart も要求の held を _over_cap へ渡す。通常の起動が held の名前を取るのを断る。handle が restart へ要求を渡す
 ├── contracts/limits/relay.seats.json   新設。上限の設定 relay.seats（30 秒。読み手は ndf.domains.relay.cli）
-├── contracts/schemas/io/lanes.*.schema.json  サブコマンド seats の引数と結果（metrics の unreadable・legacy）を足す（args は規約の生成で作り直す）
+├── contracts/schemas/io/lanes.*.schema.json  サブコマンド seats の引数と結果（items の name、metrics の unreadable・legacy）を足す（args は規約の生成で作り直す）
 ├── docs/contracts/commands.md          規約の生成で作り直す（ndf lanes seats の行）
 ├── skills/development-workflow/references/relay.md   同時に動かす数の上限の段落に、実行中の行を持つレーンを数えることを足す
 └── tests/…                             下の「テスト」
@@ -55,7 +55,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   下の「確定仕様�
 | `src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` の頼む側 | `seats`・`hub` | — | `_hub`・`_outcome`（中身だけ） |
 | `src/ndf/domains/relay/hub.py` | 変更 | リレーハブの判定 | `hub_decide`・`registry` | モジュール | `restart`（変更）、`spawn`・`_spawn_admitted`・`handle`（中身だけ）。数える `_over_cap` は変えない |
 | `contracts/limits/relay.seats.json` | 新設 | 上限の設定 | — | — | `relay.seats` |
-| `contracts/schemas/io/lanes.args.schema.json`・`lanes.result.schema.json`、`docs/contracts/commands.md` | 変更 | サブコマンドの規約 | — | — | `seats` の引数と結果 |
+| `contracts/schemas/io/lanes.args.schema.json`・`lanes.result.schema.json`、`docs/contracts/commands.md` | 変更 | サブコマンドの規約 | — | — | `seats` の引数と結果。`lanes.result.schema.json` の `items` の項目（`additionalProperties` は偽）に `name` を足す |
 
 ## 関数
 
@@ -67,17 +67,17 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   下の「確定仕様�
 | `indexed_url` | `store.py` | 新設 | `indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]` | 索引の接続先から開く URL を解く。SQLite で `db["url"]` のパスが絶対パスでなければ None（頼む側の作業ディレクトリで解かない）。`exact` が真なら `db["url"]`。偽なら `environ` の `NDF_PROGRESS_DB` を `index_url` に通した `url` が `db["url"]` と文字列で一致するときだけその値、それ以外（変数が無い・別の DB）は None。比べる `url` は認証情報の外のクエリを含むので、ホスト・ポート・DB 名がクエリで指定されていても、どれか 1 つでも違えば一致しない。一致して違ってよいのは、パスワードと認証情報のクエリだけである（同じ接続先の別の認証情報） |
 | `open_existing` | `store.py` | 変更 | `open_existing(url: str, root: Path, read_only: bool = False) -> Store` | `read_only` が偽なら今のまま。真でも、変えずに開く確かめ（保存先の形・実ファイル・表のバージョン。違えば今と同じ例外）は今の 1 か所を通り、開き方だけを変える。SQLite: `file:<実ファイル>?mode=ro` で開き（`durable.check_file` と同じ形）、トランザクションを `BEGIN`（DEFERRED）で始め、`busy_timeout` は 0 にする（WAL の読み手は書き手を待たないので、待つのは WAL の回復の間だけで、そのときは `StoreBusy` として読めない計画にする）。バックアップからの戻しの排他（保存先と `<実ファイル>.lock`）は待たずに試し、取れなければ `StoreInUse`。PostgreSQL: 接続して `SET TRANSACTION READ ONLY` で読む。`transaction` はこの `Store` でも使える |
 | `machine_seats` | `machine.py` | 新設 | `machine_seats(listed: Mapping[str, Mapping[str, Any]]) -> Seated` | 索引の計画（`indexed()` を 1 回だけ呼ぶ。版 1 も含む）を `plan_id` ごとに 1 回 `read_indexed` で読み、`Seated(NamedTuple)` の `names: tuple[str, ...]`（`held_seats(plans, "")`。実行中の行を持つレーンのラッパーの名前）・`unreadable: tuple[str, ...]`（読めない計画の鍵。`readable` が偽の `key`）・`legacy: int` を返す。`legacy` は同じ 1 回の `indexed()` の一覧のうち `store_root` か `db` が None の計画の数（その鍵は `unreadable` にも載る）。登録簿の役が `conductor` の項目の計画のうち索引に無いもの（`(cwd, plan)` が索引に無い）は、ID を解くのに Git が要るので読まずに `unreadable` に載せる。`read_lanes`・`machine_plans` は呼ばない（`machine_plans`・`read_lanes` は変えない） |
-| `_cmd_seats` | `progress/plan/cli.py` | 新設 | `_cmd_seats(a: argparse.Namespace, stdin: TextIO = sys.stdin) -> dict[str, Any]` | 標準入力の登録簿の一覧（`ndf relay ls` の `items` と同じ形の JSON 配列）を `launch.by_name` で名前で引ける形にし、`machine_seats` を通して結果 JSON を作る。`metrics.legacy` は `Seated.legacy` をそのまま載せ、`ok` の結果にいつも置く（0 を含む）。`launch.wrappers()` は呼ばない（プロセスを起こさない）。一覧を読めなければ `stopped`（原因 `invalid`） |
+| `_cmd_seats` | `progress/plan/cli.py` | 新設 | `_cmd_seats(a: argparse.Namespace, stdin: TextIO = sys.stdin) -> dict[str, Any]` | 標準入力の登録簿の一覧（`ndf relay ls` の `items` と同じ形の JSON 配列）を `launch.by_name` で名前で引ける形にし、`machine_seats` を通して結果 JSON を作る。`items` は `Seated.names` の 1 つを `{"name": <名前>}` にした配列にする。`metrics.legacy` は `Seated.legacy` をそのまま載せ、`ok` の結果にいつも置く（0 を含む）。`launch.wrappers()` は呼ばない（プロセスを起こさない）。一覧を読めなければ `stopped`（原因 `invalid`） |
 | `by_name` | `launch.py` | 新設 | `by_name(items: Any) -> Optional[dict[str, dict[str, Any]]]` | `items` が配列なら、`name` を持つ行を名前で引ける形にして返す。配列でなければ None。`wrappers` はこれを使う（中身の切り出しで、振る舞いは変えない） |
 | `call` | `subcommand.py` | 変更 | `call(plugin_root, args, timeout, runner=subprocess.run, cwd=None, stdin: Optional[str] = None) -> Called` | `stdin` があれば `runner` へ `input=stdin` で渡す。ほかは今のまま（`ndf plan pending` などの呼び手は変えない） |
-| `read` | `domains/relay/seats.py` | 新設 | `read(plugin_root: Path, timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.run) -> Seats` | `subcommand.call(plugin_root, ["lanes", "seats"], timeout, runner, stdin=json.dumps(listed))` を 1 回打ち、`items` の文字列だけを名前として返し、`metrics.legacy` を `Seats.legacy` へ写す。読めなければ名前を None にして理由を返す |
+| `read` | `domains/relay/seats.py` | 新設 | `read(plugin_root: Path, timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.run) -> Seats` | `subcommand.call(plugin_root, ["lanes", "seats"], timeout, runner, stdin=json.dumps(listed))` を 1 回打ち、`items` の各要素の `name` を名前として返し、`metrics.legacy` を `Seats.legacy` へ写す。読めなければ名前を None にして理由を返す |
 | `restart` | `hub.py` | 変更 | `restart(ctx: Context, req: Mapping[str, Any]) -> Outcome`（今は `name: str`） | `name` は `str(req["name"])`。本数の判定を `_over_cap(ctx, running, name, _held(req))` にする。ほかは今のまま |
 
 ### `machine_seats`・`_cmd_seats`
 
 - `ndf lanes seats` は引数を取らず、標準入力から登録簿の一覧を読む（頼む側が同じプロセスで読んだ `hub.listing` の結果）。標準入力が端末なら読まずに `stopped`（原因 `invalid`。「登録簿の一覧を標準入力に渡す」）を返し、待ち続けない。`_dispatch` は `a.action == "seats"` のとき、`_where`（チェックアウトの保存先を求める）より前に `_cmd_seats(a)` を返す。git の外の作業ディレクトリ（リレーの頼む側の作業ディレクトリ）から打てるようにするためである
 - 同じ登録簿の一覧を頼む側とサブコマンドで 2 回読まない（サブコマンドの中で `ndf relay ls` を打つと、通常の起動と再起動のたびに CLI の起動が 2 本増える）
-- 結果: `{"tool": "lanes", "status": "ok", "summary": "実行中の行を持つレーンのラッパー: <数> 本", "items": [<名前>…], "metrics": {"unreadable": [<計画の鍵>…], "legacy": <数>}}`。`items` は名前の文字列の昇順の配列である
+- 結果: `{"tool": "lanes", "status": "ok", "summary": "実行中の行を持つレーンのラッパー: <数> 本", "items": [{"name": <名前>}…], "metrics": {"unreadable": [<計画の鍵>…], "legacy": <数>}}`。`items` は `name` の昇順の配列である。要素を名前の文字列にしないのは、結果の共通の契約（`contracts/schemas/result.schema.json`）が要素をオブジェクトに限るためである。文字列にすると、`result.emit` は名前が 1 件以上ある結果を `stopped`（`invalid`）に置き換える
 - 事後条件: 同じ登録簿・索引・計画の状態について、索引の版 2 に載り開ける計画の分の `items` は、起動の許可（`admitted`）が `go` に渡す `held_seats` から自分の計画の分を除いたものと同じ規則（`lanes_of`・`held_seats`）で作られる（自分の計画を持たないので、`skip` は空）。起動の許可は行を始める起動の前に計画を索引に書く（`admitted` の `index_plan`）ので、実行中の行を持つ計画は耐久ワークフローが動く間は索引に載る
 - `metrics.legacy` は版 1 の索引の計画（`store_root` か `db` が無い）の数である。名前を作るのと同じ 1 回の索引の読みから数える
 - 索引に無く、登録簿の役が `conductor` の項目にだけ載る計画は読まない（`metrics.unreadable` に鍵を載せ、`items` に名前を含めない）。起動の許可はこの計画を `read_lanes` で読んで名前に含めるので、両者の名前を比べるのは索引の版 2 に載る計画に限る。そのラッパーが動いていればハブが数える。耐久ワークフローが終わって索引から外れた後も実行中の行が残る計画は、ラッパーが止まると数え落とす（既知の限界。#4051（索引を消す条件の直し）の実装の後は、索引が数える行の無くなるまで残るので起きにくくなる）
@@ -93,7 +93,7 @@ class Seats(NamedTuple):
     legacy: Optional[int]
 ```
 
-- 結果の `items` が配列でなければ、読めなかったとする（`note` に「サブコマンド lanes seats の items が配列でない」）。配列の要素のうち空でない文字列だけを名前にする
+- 結果の `items` が配列でなければ、読めなかったとする（`note` に「サブコマンド lanes seats の items が配列でない」）。配列の要素のうち、オブジェクトで `name` が空でない文字列のものだけを名前にする
 
 ### 頼む側（`cli._hub`）
 
@@ -154,6 +154,7 @@ class Seats(NamedTuple):
 | 上限に空きがある状態で、`held` にある名前（登録簿のシートを持つ止まったレーン）の通常の起動が `refused` になり（理由が `ndf relay restart <名前>` を案内する）、登録簿のその行の `seat` が変わらない。その後の同じシートの `--seated` の続きの起動が通る。`held` に無い名前の通常の起動は今のとおり通る | 同上 |
 | 頼む側が、通常の `spawn` と `restart` の要求に `ndf lanes seats` の名前を `held` で載せ、`--replace` の要求と `--seated` の要求では打たない（`runner` が 0 回で、`--seated` の要求に `held` が無い）。1 回の通常の起動・再起動で `runner` が 1 回だけ呼ばれ、その `input` に登録簿の一覧が載る。サブコマンドが読めないとき・登録簿を読めないとき、`held` を載せずに結果の `warnings` に理由が 1 行載る。`metrics.legacy` が 1 以上なら版 1 の行が、無い・負・数でないなら「読めない」の行が `warnings` に 1 行載り、`held` には読めた名前が載る。0 ならどちらの行も無い（`runner` を差し替える） | `tests/domains/relay/test_relay_cli.py` |
 | `ndf lanes seats` が、標準入力の一覧から、索引（版 2）に載る計画の実行中の行を持つレーンの名前を返し、git の外の作業ディレクトリから打てる。名前を起動の許可の `held_seats` と比べるのは、索引の版 2 に載り両方の経路が読める計画だけで、同じ名前になる。索引に無く、登録簿の役が `conductor` の項目にだけ載る計画は、`items` に名前が無く `metrics.unreadable` に鍵が載る（同じ状態の起動の許可はその名前を含む）。`ndf relay ls` を打たない（`launch` の `run` を差し替えて呼ばれないことを確かめる）。索引の計画 3 件（別々のチェックアウト）を読む間に、子プロセスを起こす口（`subprocess.run`・`subprocess.Popen`）が 0 回しか呼ばれない（Git を起こさない）。標準入力が配列でなければ `stopped`（`invalid`）。同じ `plan_id` を 1 回だけ読み、`_cmd_seats` 1 回につき `indexed` を 1 回だけ呼ぶ | `tests/progress/test_lane_machine.py`・`tests/progress/test_plan.py` |
+| 数えるレーンが 1 本以上ある状態で、`_cmd_seats` の戻り値を `result.emit`（結果の共通の契約の検査）に通した出力が、`stopped` に置き換わらず `status: ok` で、`items` が `[{"name": <名前>}]` になり、`lanes.result.schema.json` の検査にも通る。その出力を `runner` の戻り値にして `seats.read` に読ませると、同じ名前が返る | `tests/progress/test_plan.py`・`tests/domains/relay/test_relay_cli.py` |
 | 接続先: 計画が保存先の外の SQLite（`NDF_PROGRESS_DB`）で起動の許可を通り、頼む側の環境に `NDF_PROGRESS_DB` が無いとき・別の SQLite を指すとき、`read_indexed` が索引の `db` の DB の名前を返す。相対の `NDF_PROGRESS_DB=sqlite:///progress.db` で起動の許可を通すと、索引の `db.url` が実ファイル（`realpath`）の絶対パスになり、同じ相対の値と同じ `plan_id` の別の DB がある作業ディレクトリから打っても、計画の DB の名前だけを返す。相対パスの `db.url`（手で書いた版 2 の索引）は、`indexed_url` が None で、DB を開かない。パスワードつきの URL（`index_url` の `exact` が偽）は、頼む側の `NDF_PROGRESS_DB` が無いと `unreadable`、同じ URL なら開く URL がその値になる（`indexed_url` を直に縛る）。頼む側の `NDF_PROGRESS_DB` が同じ `plan_id` を持つ別の SQLite を指しても、その DB の行を名前に含めない。クエリだけが違う別の DB（計画が `postgresql://u:p@/ndf?host=db-a`、頼む側が `postgresql://u:p@/ndf?host=db-b`。どちらも同じ `plan_id` の行を持つ）では `indexed_url` が None を返し、`read_indexed` が頼む側の DB を開かずに `unreadable` を返す（`open_existing` を差し替えて呼ばれないことを確かめる）。パスワードだけが違う同じ接続先では開く。索引のファイルに、パスワードと認証情報のクエリ（`?sslpassword=…` を付けた URL で確かめる）の文字列が無い | `tests/progress/test_lane_machine.py`・`tests/progress/test_store_sqlite.py` |
 | 開き方: 別の接続が `BEGIN IMMEDIATE` で書き込みを開いたまま（未確定の行あり）のとき、`open_existing(..., read_only=True)` と `transaction` で確定済みの行を読み、`StoreBusy` にならない（`busy_timeout` は 0 なので、待つ形なら即座に落ちる）。目印の古い DB を開いても、目印の時刻・バックアップの一覧・表が変わらない。表の無い DB・実ファイルの無い保存先では今と同じ `StoreNotReady` で、表もファイルも作らない | `tests/progress/test_store_sqlite.py` |
 | 版 1 の索引だけに載る計画（登録簿に役が `conductor` の項目が無く、ラッパーは止まり、実行中の行を持つレーンが 1 本）で、更新の直後に、起動の許可（`machine_plans` → `count`・`held_seats`）がそのレーンを数えて上限 1 で待たせ、`held_seats` に名前を含める。同じ状態の `ndf lanes seats` は名前を返さず `metrics.unreadable` に鍵、`metrics.legacy` に 1 を載せ、頼む側の結果の `warnings` に版 1 の索引の行が 1 行載る。その計画の起動の許可を 1 回通した後、索引が版 2 になり、`ndf lanes seats` が名前を返す | `tests/progress/test_lane_machine.py`・`tests/progress/test_plan.py`・`tests/domains/relay/test_relay_cli.py` |
