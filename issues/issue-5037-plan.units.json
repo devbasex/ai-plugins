@@ -192,7 +192,7 @@
   },
   {
    "id": "T11",
-   "title": "承認ゲートとリリースの提示・回答・写しに「定義が変わる」を通す",
+   "title": "承認ゲートとリリースの提示・回答・コピーに「定義が変わる」を通す",
    "files": [
     "plugins/ndf/src/ndf/progress/gate/asking.py",
     "plugins/ndf/src/ndf/progress/gate/targets.py",

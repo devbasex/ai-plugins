@@ -6,7 +6,9 @@
 
 ## 地図
 
-パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
+### パッケージ・モジュール構成と依存の向き
+
+触るファイルだけを載せます。`*` は新設です。
 
 ```text
 plugins/ndf/
@@ -43,6 +45,8 @@ plugins/ndf/
 ```
 
 依存の向き: `core` は標準ライブラリと `adapters` だけに依り、`progress` は `core` に依り、`domains` は `progress` と `core` に依ります。逆向きの import は足しません。このため、MVV 判定と cross-review が共有する「当たらない判定の突き合わせ」は `progress/gate/checks.py` に置きます。`domains` の両方がそこを呼びます。当たる範囲と定義の文を組む関数は `domains/records/environments_decide.py` に置きます。`progress` からは呼びません。`core/production_merge.py` は hook がシステムの python3 で読むため、これまでどおり標準ライブラリと `ndf.identity` だけに依ります。
+
+### ファイルごとの役割
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -264,7 +268,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `prompt` | 一覧の後ろにブロックが載る（条件 9） | 定義が無いとき「定義が無い」が載る | 読めないとき「定義を読めない」が載る |
 | `_bound` | 定義を変えない PR は今までどおり省ける | head が古いだけの PR と、起点で承認済みの定義を本番へ運ぶ PR は省ける | 定義のファイルを足す・変える・消す・名前を変える PR と、定義の内容が変わる起点の指定の変更は、判定が follow でも承認ゲートを省かない（条件 8） |
-| `VERDICT_DETAILS` | `exempted` が記録の行と再利用の行にコピーされる（条件 14） | 空の配列も写る | — |
+| `VERDICT_DETAILS` | `exempted` が記録の行と再利用の行にコピーされる（条件 14） | 空の配列もコピーされる | — |
 
 ## 承認ゲートの機械の検査と表示（`checks.py`・`model.py`・`asking.py`）
 
@@ -341,7 +345,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `start_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から開発の起点の名前を決める（表は「定義の取得」の節） |
+| `start_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から開発の起点の名前を決める（表は「定義の取得」のセクション） |
 | `production_of` | `production_merge.py` | 新設 | `(text: Optional[str]) -> Optional[str]` | 同じ本文の `branch_strategy.branches.production`。ファイルか欄が無ければ None（壊れた本文は `start_of` が先に None を返す） |
 | `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える」の 3 ステップの判定。`tip` と `fork` は比べる相手のブランチ（マージ先か起点）のもの。`fork` は値が違うときだけ呼ぶ |
 | `DefinitionFacts` | `release_config.py` | 新設 | 型（`default_branch`・`default_config: FileAt`・`base_env: Optional[str]`・`head_env: Optional[str]`） | 1 回の照会で取った、定義と起点の判定に要る値。`*_env` は blob の oid |
@@ -360,7 +364,7 @@ plugins/ndf/
        - 起点の名前を `pr_touches(マージ先の起点, head の起点, 分岐点の起点)` に渡し、PR が起点の名前を変えるかを決める
        - 変えると決まったら、変更の前後の起点のブランチにある定義の oid を比べ、違えば当たる。両方のブランチに定義が無ければ同じとみなす
     3. マージ先が本番ブランチで起点と違うとき、次のどちらかで当たる
-       - 定義の内容: `pr_touches(base_env, head_env, 分岐点の oid)` が真で、`pr_touches(起点の先頭の oid, head_env, 起点と head の分岐点の oid)` も真
+       - 定義の内容: 次の 2 つがどちらも真。`pr_touches(base_env, head_env, 分岐点の oid)` と、`pr_touches(起点の先頭の oid, head_env, 起点と head の分岐点の oid)`
        - 起点の名前: PR がマージ先の起点の名前を変え（2 と同じ判定）、head の起点の名前が今の起点と違い、2 つのブランチの定義の oid が違う
   - 事後条件: `touches` は、本番ブランチ（起点と違う）宛てでは `changes` と同じ。ほかのマージ先では、マージ先を問わず、PR がマージ先の定義を変えるか（`pr_touches`）、定義の内容が変わる起点の指定の変更なら真。`changes` が真なら `touches` も真
   - 判定に要る値が 1 つでも読めなければ `changes` と `touches` が真で、`reasons` に「読めない」を置く
@@ -483,7 +487,11 @@ plugins/ndf/
 
 ## 承認の証跡
 
-対象のファイル: `merge_approval.py`・`release_approval.py`・`approval_decide.py`・`answering.py`・`targets.py`・`asking.py`・`release/cli.py`・`release/trail.py`
+対象のファイル:
+
+- `merge_approval.py`・`release_approval.py`・`approval_decide.py`
+- `answering.py`・`targets.py`・`asking.py`
+- `release/cli.py`・`release/trail.py`
 
 満たす決定: 決定 13、受け入れ条件 8、I6
 

@@ -147,11 +147,11 @@
 - **満たす受け入れ条件:** 5037:8
 - **進め方:** 失敗するテスト（行の無い古い証跡は偽、`service:mvv` の行は数えない、工程を開き直すと失効する）→ 通す最小実装 → 整理
 
-### Task 11: 承認ゲートとリリースの提示・回答・写しに「定義が変わる」を通す
+### Task 11: 承認ゲートとリリースの提示・回答・コピーに「定義が変わる」を通す
 - **対象ファイル:** `src/ndf/progress/gate/asking.py`・`src/ndf/progress/gate/targets.py`・`src/ndf/progress/gate/answering.py`・`src/ndf/domains/release/trail.py`・`src/ndf/domains/release/cli.py`・`tests/progress/gate/test_gate_definition_merge.py`・`tests/domains/release/test_trail_definition.py`
 - **変更内容:** `Target.definition`・`material`・`_presented_target_moved`・`TargetReader.read`・`_check_presented`・`_trail_by`・`_post_trail`・`_note_posting`、`now_of`・`_copy_missing`・`_write_copy`・`_Copying`・`release-steps answer` の `Fixed`。テストは新しいファイルに置く（`test_trail.py` は 981 行）
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（承認資料に定義の行、質問の後に判定が変わった回答は受けない、写しが値を持つ、利用者でない回答者は断る）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（承認資料に定義の行、質問の後に判定が変わった回答は受けない、コピーが値を持つ、利用者でない回答者は断る）→ 通す最小実装 → 整理
 
 ### Task 12: ndf ci merge が定義を変えるマージに利用者の承認を求める
 - **対象ファイル:** `src/ndf/ci_cli.py`・`contracts/causes/definition_unapproved.json`・`contracts/schemas/result.schema.json`・`skills/development-workflow/references/production-merge.md`・`tests/adapters/test_ci_cli_definition.py`
