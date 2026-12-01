@@ -2,6 +2,15 @@
 
 この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。
 
+この文書では、次の語を次の意味で使う。
+
+| 語 | 意味 |
+| --- | --- |
+| 記録の組 | この実行の担当か NDF が作ったコミットの範囲 1 つ分（起点 `start` から終点 `end` まで）と、その種類と項目。状態の `segments` に並べる |
+| 「自分の」（コミット・違反・失敗） | この実行が作ったもの、またはこの実行が直すか打ち消しで引き受けるもの。失敗の範囲は設計文書の「終わり方の判定」にある |
+| 基準側 | 手元の経路で比べる相手のコミット。その周（push と合否の確かめの 1 回分）で取得した PR の先頭で、この実行の送っていないコミットを含まない |
+| 配分の履歴 | 実行の記録を追記し、時間の配分の見積りに使うファイル（`cross-refactoring-allocation.jsonl`） |
+
 この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。
 
 ## 地図
@@ -109,7 +118,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `identity_of` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。候補は中身の SHA-256、`scope` は利用者が指定した並びだけ |
+| `identity_of` | `resume_decide.py` | 新設 | `(values: Mapping[str, Any]) -> dict[str, Any]` | 引数の値から、打ち直しで比べる値の辞書を作る。`--candidates` で渡すファイルはパスでなく中身の SHA-256、`scope` は利用者が指定した並びだけ |
 | `mismatched` | 同上 | 新設 | `(saved: Mapping, current: Mapping, *, finished: bool) -> tuple[str, ...]` | 違うキーの名前を返す。`finished` が偽なら `required`・`ci_test`・`local_test` を比べない |
 | `done_args` | 同上 | 新設 | `(identity: Mapping) -> list[str]` | 完了の記録の再利用（`finished_decide.finished`）へ渡す並び（キー順の `キー=JSON`） |
 | `decide_workspace` | 同上 | 新設 | `(facts: Facts) -> Resume` | 作業場所の合わせ方を、下の表で決める |
@@ -410,8 +419,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `check_run` | `core/converge/ending.py` | 新設 | `(suite: str, command: str, passed: bool) -> dict[str, Any]` | 実行した確かめの行 `{suite, command, passed}` |
-| `prior_failures` | `ending_decide.py` | 新設 | `(names: Sequence[str], prior: Prior) -> frozenset[str]` | 落ちたテスト以外のチェックのうち、前からの失敗と確かめられる名前 |
-| `own_failures` | 同上 | 新設 | `(facts: GateFacts) -> tuple[str, ...]` | テストのチェックの失敗と、前からでないテスト以外の失敗 |
+| `prior_failures` | `ending_decide.py` | 新設 | `(names: Sequence[str], prior: Prior) -> frozenset[str]` | テストでないチェックのうち、落ちていて、前からの失敗と確かめられるものの名前 |
+| `own_failures` | 同上 | 新設 | `(facts: GateFacts) -> tuple[str, ...]` | 次の 2 つの名前を返す。テストのチェックの失敗すべてと、テストでないチェックの失敗のうち前からの失敗と確かめられないもの |
 | `decide` | 同上 | 新設 | `(facts: GateFacts) -> Decision` | 必須のチェックの経路の次の手を、設計文書の「終わり方の判定」の表の順に決める |
 | `decide_local` | 同上 | 新設 | `(facts: LocalFacts) -> Decision` | 手元の経路の次の手を、同じセクションの 2 つ目の表の順に決める |
 
@@ -424,7 +433,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 - 開始時の先頭で失敗していた名前は前からの失敗
 - マージした側のコミットで失敗していた名前は前からの失敗
-- ただし、そのコミットがこの実行の記録のコミットを含む場合は、そこで失敗していても、最後に push したコミット（`final.head`）で成功していた名前だけを前からの失敗にする
+- ただし、そのコミットがこの実行の記録のコミットを含む場合は、そこでの失敗が自分の変更によるかもしれない。この場合は、そこで失敗していた名前のうち、最後に push したコミット（`final.head`）で成功していたものだけを前からの失敗にする
 - どちらの結果も無い名前は前からの失敗にしない
 
 ### 内部のデータと定数
@@ -835,7 +844,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 - `_history`
   - 副作用: 履歴の読み取り
 
-`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。手元の経路の `--pushed-out` には、見送りの場合も PR の先頭を書く（プランの `follow` が同じ先頭へそろえるためである）。
+`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。手元の経路の `--pushed-out` には、見送りの場合も PR の先頭を書く（呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである）。
 
 `drive.py` はこれまで 983 行で、行数の上限は 1,000 行である。最終ゲートの周・コメント・報告を `closing.py` へ、取得と PR の決定を `target.py` へ移してから足す。
 
