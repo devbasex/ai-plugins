@@ -66,8 +66,8 @@ def is_collected(path: str) -> bool:
     """範囲テストへ引数として渡すテストのファイルか（#5081）。
 
     テストのファイルのうち、テストを支えるファイル（`conftest.py`・`__init__.py`）を外す。Python のファイルは、
-    表 `test-files` の Python の名前の行（pytest の収集の規則 `test_*.py`・`*_test.py`）に当たるものだけにする。
-    テストの置く場所の補助のファイル（`_durable_run.py` など）を pytest の引数に入れると、import の時点で止まるためである。
+    表 `test-files` の Python の名前の行（テストの実行器が集める名前 `test_*.py`・`*_test.py`）に当たるものだけにする。
+    テストの置く場所の補助のファイル（`_durable_run.py` など）をテストの実行器の引数に入れると、import の時点で止まるためである。
     """
     if not is_test_file(path) or is_support_file(path):
         return False
