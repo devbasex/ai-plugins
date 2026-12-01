@@ -8,7 +8,7 @@
 | --- | --- |
 | 記録の組 | この実行の担当か NDF が作ったコミットの範囲 1 つ分（起点 `start` から終点 `end` まで）と、その種類と項目。状態の `segments` に並べる |
 | 「自分の」（コミット・違反・失敗） | この実行が作ったもの、またはこの実行が直すか打ち消しで引き受けるもの。失敗の範囲は設計文書の「終わり方の判定」にある |
-| 基準側 | 手元の経路で比べる相手のコミット。その周（push と合否の確かめの 1 回分）で取得した PR の先頭を使う。この先頭は、この実行がまだ送っていないコミットを含まない。ただし、PR の先頭がこの実行の送ったコミットを含むときは、テストの確かめの基準（`closing.start_failed` と同じ選び方）を使う |
+| 基準側 | 手元の経路で比べる相手のコミット。PR の先頭がこの実行の送ったコミットを含まない間は、その周（push と合否の確かめの 1 回分）で取得した PR の先頭を使う。PR の先頭がこの実行の送ったコミットを含むとき（1 度でも push した後は、ふつうこちら）は、テストの確かめの基準を使う。テストの確かめの基準は、`merges` のうち `source: pr_head` で自分のコミットを含まない一番新しい行の `commit`、無ければ `start_head` である（`closing.start_failed` と同じ選び方） |
 | 配分の履歴 | 実行の記録を追記し、時間の配分の見積りに使うファイル（`cross-refactoring-allocation.jsonl`） |
 
 ## 地図
@@ -181,7 +181,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `_plan`・`_verify` | 基準で見送った理由が残る | 計画の担当が結果を返さない | 戻した項目が `rejected` に載る |
 | `_record_phase`・`_launch_status`・`_reset` | 回収後に `running` が無い | 打ち切りの後は `running` が残る | 終えた項目の担当を起動し直さない |
 | `_resume_protection` | 当たらなければ続く | マージしたベースがテストの定義のファイルを変えていても停止しない | 記録の組が当たれば `precondition` |
-| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む。開始時の失敗で見送った後の打ち直しは、前の結果を返さない | 失敗なら担当を起動しない |
+| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む。開始時のテストの失敗で `pr_ci_failed` に止まった後の打ち直しは、記録済みの結果を返さずにチェックを読み直す | 失敗なら担当を起動しない |
 | `run_config`・`_drive_parsers`・`_run`・`_history`・`_release_held` | 3 つの終わり方が `ok` | `--local-test` と `--ci-test` の併用は今と同じく `invalid` | 停止は `stopped` |
 
 次のテストのファイルにあるテストのうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるものは、新しい振る舞いに合わせて書き換える。
@@ -676,7 +676,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 ### 処理の手順
 
-`conclude` の 1 周は次の順である。
+`conclude` の 1 周は次の順である。表の 1〜5 行目は上から順に確かめ、当たった行で周を終える。6 行目から下は、`decide` が返した `kind` ごとの処理である。
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
@@ -685,13 +685,11 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | 静的解析の `enforce` が名前を返す（自分の組をすべて戻しても違反が残る） | `hand_off("pr_local_failed", push=True)`（決定 20） |
 | 同上 | 手元の経路 | `run_local_gate`。`passed` は完了（採った項目が 1 つも残らなければ見送り）、`failed` は `hand_off("pr_local_failed", push=False)` |
 | 同上 | 最初の push の前に `start_failed(wait=True)` が名前を返す | push も直しもせず `hand_off("pr_ci_failed", push=False)`（決定 18） |
-| 同上 | `decide` が `completed`・`signed_off` | `ending` を記録して終える |
+| 同上 | `decide` が `completed`・`signed_off`・`withdrawn` | `ending` を記録して終える。`blame` があり、その周で自分の失敗が消えたときは、先に `finish_blame(cleared=True)` を呼ぶ |
 | 同上 | `merge_base` | ベースを `merge_recorded` で含めて次の周 |
 | 同上 | `fix` | 最終ゲート修正。範囲の中の直しは記録の組を足し、範囲の外を変えた直しは `check_fix` で戻す。どちらも次の周（静的解析から） |
-| 同上 | `revert` | `culprit_gate` の処理の手順で原因の項目を戻し、次の周（静的解析から）。直しの回数は増やさない |
+| 同上 | `revert` | `culprit_gate` の処理の手順で原因の項目を戻し、次の周（静的解析から）。直しの回数は増やさない。CI の経路の新しい順の戻しで `step_newest` が偽を返した（周の上限に達した）ときは、残る組を戻さずに `hand_off("pr_ci_failed", push=True)`（決定 9） |
 | 同上 | `handoff` | `hand_off("pr_ci_failed", push=True)`（決定 20） |
-| 同上 | `revert` で、`step_newest` が偽を返した（CI の経路の新しい順の戻しが周の上限に達した） | 残る組を戻さずに `hand_off("pr_ci_failed", push=True)`（決定 9） |
-| 同上 | `blame` があり、その周で自分の失敗が消えた | `finish_blame(cleared=True)` の後に、判定の結果（完了・責了・見送り）を記録する |
 | 同上 | `stop` | `final` を `stopped` にして `GateStopped` |
 
 - 繰り返しの終わる条件: 直しは `max_fix` 回まで。ベースのマージの周は 3 回まで（定数 `BASE_ROUNDS`）で、超えたら `base_conflict` で停止する
