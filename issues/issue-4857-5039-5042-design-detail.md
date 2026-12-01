@@ -1,6 +1,6 @@
 # #4857 #5039 #5042 の詳細設計: 工程「ドキュメントレビュー」が設計承認ゲートへ着き、止まっても理由が読め、手で終えても承認資料が出る
 
-設計文書 [issue-4857-5039-5042-design.md](./issue-4857-5039-5042-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。別ファイルにしたのは、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである（新設 6 つ・シグネチャを変える既存の関数 4 つ。数えた場所は下の「関数の仕様」の表の「種類」の列）。パスは `plugins/ndf/src/ndf/` からの相対で書く。
+設計文書 [issue-4857-5039-5042-design.md](./issue-4857-5039-5042-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。別ファイルにしたのは、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである（新設 6 つ。既存の関数の変更は 6 つで、うち引数が増えてシグネチャが変わるのは `plan`・`_failed_with`・`from_steps` の 3 つ。数えた場所は下の「関数の仕様」の表の「種類」の列）。パスは `plugins/ndf/src/ndf/` からの相対で書く。
 
 ## 地図
 
@@ -42,7 +42,7 @@ progress/
 
 ## 枠の区分でラウンドを数える
 
-満たす決定: 決定 1・2・3・4、受け入れ条件 #5042 の 1〜6
+満たす決定（設計文書の決定の記録）: 決定 1 枠の区分で数える・決定 2 入り直しごとに枠を保証する・決定 3 同じ HEAD を回し直さない・決定 4 `--round-pool` だけを渡す。受け入れ条件 #5042 の 1〜6
 
 ### 関数の仕様
 
@@ -50,22 +50,24 @@ progress/
 | --- | --- | --- | --- | --- |
 | `pool_of` | `domains/crossreview/rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> str` | ラウンドの記録の枠の区分を返す。`pool` を持たない記録は既定の区分 `""` |
 | `in_pool` | `domains/crossreview/rounds_decide.py` | 新設 | `(rounds: Sequence[Mapping[str, Any]], pool: str) -> list[Mapping[str, Any]]` | 同じ区分のラウンドだけを、並びを保って返す |
-| `plan` | `domains/crossreview/rounds_decide.py` | 変更 | `(rounds, pending, counts, reusable, pool: str = "") -> RoundPlan` | 通常・延長の使用数を `pool` のラウンドだけで数え、起動の扱いを決める。`reusable` の判定だけは `rounds` 全体の最後で決める |
+| `plan` | `domains/crossreview/rounds_decide.py` | 変更 | `(rounds, pending, counts, reusable, pool: str = "") -> RoundPlan` | 通常・延長の使用数を `pool` のラウンドだけで数え、起動の扱いを決める。`reusable`（HEAD が変わっておらず、前回の結果をそのまま返してよいかの真偽値）の判定だけは `rounds` 全体の最後で決める |
 | `next_slot` | `domains/crossreview/rounds_decide.py` | 変更 | `(plan_, done, number, extend) -> Optional[Slot]`（型は不変。`done` を区分のラウンドだけにする約束を足す） | 次のラウンドを返す。`number` は PR 全体の通し番号、`done` は区分のラウンド |
 | `_round_pool` | `domains/crossreview/cli.py` | 新設 | `(value: Optional[str]) -> str` | `--round-pool` の名前の形（半角英数字・`.`・`-`・`_` の 1〜64 文字）を確かめ、省略は `""` |
-| `pool_values` | `progress/plan_runs.py` | 新設 | `(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]` | レビューの起動 `{{review}}` の後ろに `--round-pool <工程の id>.g<世代>.r<戻し回数>` を足す。`rejection_values` を置き換える |
+| `pool_values` | `progress/plan_runs.py` | 新設 | `(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]` | レビューの起動 `{{review}}` の後ろに `--round-pool <工程の id>.g<世代>.r<戻し回数>` を足す。世代は、変更要求と開き直し（`retry`）で 1 ずつ増える工程の数で、戻し回数は、読み手役が文書を直してレビューへ戻した回数である。`rejection_values` を置き換える |
 
-`plan` は引数の追加が既定値付きなので、呼ばない側の既存の呼び出しは変わらない。それでも「シグネチャを変える既存の関数」に数える（上の「別ファイルにする」の数え方）。
+`plan` は、追加した引数 `pool` が既定値付きなので、`pool` を渡さない既存の呼び出しは変わらない。それでも「シグネチャを変える既存の関数」に数える（冒頭の数え方）。
+
+起動の扱い `Start` の値は、`PENDING`（判定待ちのラウンドのやり直し）・`FIRST`（最初の起動）・`REUSE`（相手役を起動せずに前回の結果を返す）・`REJECTED`（変更要求の後の掛け直し）・`RERUN`（終わった後の掛け直し）・`RESUME`（途中で止まった後の再開）である。
 
 - `plan`
   - 事前条件: `rounds` は PR 全体のラウンド（並び順は記録の順）。`pending` は判定待ちのラウンドの記録
-  - 事後条件: `pool` が空なら、結果は今までと同じ。`pool` が空でなく、そのラウンドが 1 つも無ければ、`reusable` が真で最後が収束か責了のときだけ `Start.REUSE`、それ以外は `Start.FIRST`（`RERUN`・`REJECTED`・`RESUME` にしない。新しい区分は通常ラウンドから始めるため。決定 2）。判定待ちのラウンドがあれば区分に関わらず `Start.PENDING`（決定 3）
+  - 事後条件: `pool` が空なら、結果は今までと同じ。`pool` が空でなく、そのラウンドが 1 つも無ければ、`reusable` が真で最後が収束か責了のときだけ `Start.REUSE`、それ以外は `Start.FIRST`（`RERUN`・`REJECTED`・`RESUME` にしない。新しい区分は通常ラウンドから始めるため。設計文書の決定 2「入り直しごとに枠を保証する」）。判定待ちのラウンドがあれば区分に関わらず `Start.PENDING`（設計文書の決定 3「同じ HEAD を回し直さない」）
   - 副作用: 無い
 - `_round_pool`
   - 事後条件: 返す値は `""` か検査を通った名前
   - 副作用: 無い
 - `pool_values`
-  - 事前条件: `run.stage_id`・`run.generation` と戻し回数が組み立てた時点で最新である（`plan_runs.write_findings` が打ち直しのたびに書き直す時点と同じ。設計の「未確認のまま残ること」の 3 つ目への答え）
+  - 事前条件: `pool_values` を呼ぶ時点で、`run.stage_id`・`run.generation`・戻し回数が最新の値になっている。この時点は、`plan_runs.write_findings` が打ち直しのたびに書き直す時点と同じである（設計文書の「未確認のまま残ること」の 3 つ目への答え）
   - 事後条件: `ndf cross-review run` を持たない起動（`workflow.launch.review` で差し替えたもの）と、レビューの起動を持たないプランには足さない。`--gate-rejections` は足さない（決定 4）
   - 副作用: 無い
 
@@ -81,7 +83,7 @@ progress/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_round_pool` | 名前の形が違う | 工程の外で手で打った誤り | `cli` の引数の検査 | 止める（`ValueError`） | レビューを始めずに終了コード 3・`precondition`・渡された値を挙げた文 | 何も書かない。直して打ち直せる |
-| `plan` | 判定待ちの記録に `kind` が無い | 11.0.54 までの状態 | `plan` の先頭 | 呼び出し元へ返す（`ValueError`。今のまま） | 今のまま `precondition` | 今のまま |
+| `plan` | 判定待ちの記録に `kind` が無い | `kind` の欄を持たない古い形の記録（11.0.54 までの状態） | `plan` の先頭 | 呼び出し元へ返す（`ValueError`。今のまま） | 今のまま `precondition` | 今のまま |
 | `drive._next_slot` | 予備延長枠の残らない critical の修正 | 実装の誤り | `rd.next_slot` | 止める（今のまま `DriveStopped`） | 今のまま | 今のまま |
 | `pool_values` | 区分に使えない文字が工程の id に入る | 工程の定義の誤り | `ndf cross-review run` が `_round_pool` で断る | 呼び出し元へ返す（レビューが `precondition` で止まる） | 工程が `precondition` の失敗で止まる | 工程の定義を直して打ち直す |
 
@@ -117,7 +119,7 @@ progress/
 
 ## 失敗の事象へ欠けを載せる
 
-満たす決定: 決定 5、受け入れ条件 #4857 の 1〜5
+満たす決定（設計文書の決定の記録）: 決定 5 止まったステップの欠けを失敗の事象へ載せる。受け入れ条件 #4857 の 1〜5
 
 ### 関数の仕様
 
@@ -140,7 +142,7 @@ progress/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_failed_gaps` | 欠けの形が不正（文字列でない・空） | 止まったステップの結果の誤り | `_failed_gaps` の整形 | 既定値で続ける（その欠けを捨て、残らなければ補う） | `wait`・`next` が `stopped`・`incomplete` と `gaps` を返す（終了コード 2 にならない） | 事象は書き換えない。打ち直せる |
-| `_failed_report` | 古い事象が `gaps` を持たない | 11.0.63 までに書かれた失敗 | `_failed_gaps` | 既定値で続ける（補う） | 同上 | 同上 |
+| `_failed_report` | 古い事象が `gaps` を持たない | `gaps` の欄を持たない古い形の失敗（11.0.63 までに書かれたもの） | `_failed_gaps` | 既定値で続ける（補う） | 同上 | 同上 |
 
 ### 内部のデータと定数
 
@@ -163,7 +165,9 @@ progress/
 
 ## 手で終えた回答待ちの承認の記録
 
-満たす決定: 決定 6・7、受け入れ条件 #5039 の 1〜5
+用語: 「手で終える」は、工程の自動の流れを待たずに `ndf progress finish` で工程を終える操作である。「回答待ち」は、手で終えた工程が承認ゲートの人の回答を待つ状態で、記録する事象が `finish_held`、履歴を畳んだ状態が `held_finish` である。「承認の記録」は、承認資料に載せる「レビュー済みの文書の一覧（`reviewed`）」と「設計の単位の一覧（`design_units`）」をまとめた値である。
+
+満たす決定（設計文書の決定の記録）: 決定 6 承認の記録を `finish` の時点で組む・決定 7 未了へ戻したら回答待ちも外す。受け入れ条件 #5039 の 1〜5
 
 ### 関数の仕様
 

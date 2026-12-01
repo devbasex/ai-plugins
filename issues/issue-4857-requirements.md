@@ -15,7 +15,7 @@
 
 `ndf progress show` は、同じ工程「設計」を `failed`（`cause.kind: incomplete`、`gaps` なし）として正しく返した。conductor は show を読んで retry へ進めた。
 
-11.0.61 でも再発した（2026-11-30、PR [#5013 CHANGELOG をファイルとして持つことをやめ、変更点を GitHub Release で届ける](https://github.com/devbasex/ai-plugins/pull/5013)）。工程「実装」の単位のレビューに未解決の指摘（`held_finding`）が残り、conductor へ戻る所で、同じ誤りで終了コード 2 になった。[#5042 工程「ドキュメントレビュー」のレビューが設計承認ゲートへ着けない](https://github.com/devbasex/ai-plugins/issues/5042) でも、止まった結果の `wait` が同じ形の誤りで終わるため、`retry`（止まった工程をやり直す操作）を打っても承認ゲートへ着かなかった。
+11.0.61 でも再発した（2026-11-30、PR [#5013 CHANGELOG をファイルとして持つことをやめ、変更点を GitHub Release で届ける](https://github.com/devbasex/ai-plugins/pull/5013)）。工程「実装」のレビューに、直しも見送りも決めていない指摘（`held_finding`）が残り、その結果を `wait` が conductor へ返す所で、同じ誤りで終了コード 2 になった。[#5042 工程「ドキュメントレビュー」のレビューが設計承認ゲートへ着けない](https://github.com/devbasex/ai-plugins/issues/5042) でも、止まった結果の `wait` が同じ形の誤りで終わるため、`retry`（止まった工程をやり直す操作）を打っても承認ゲートへ着かなかった。
 
 ## 種類
 
@@ -35,7 +35,7 @@
 
 ## 期待する結果
 
-工程が `incomplete` で止まっても、`wait`・`next` が工程の失敗と次に打てる手（retry / finish / cancel）を、形の検査を通る結果で返し、終了コード 2 にならない。
+工程が `incomplete` で止まっても、`wait`・`next` が工程の失敗と次に打てる手（retry / finish / cancel）を、形の検査を通る結果で返すようにする。終了コードは 2 にならないようにする。
 
 ## 再現手順
 
@@ -66,11 +66,11 @@ conductor が `wait` の結果から工程の失敗と routes を受け取れな
 
 ## 前提
 
-- 前提 1: 欠けの名前は、ステップの結果の要約や出力から取れる（今回の例は `r6-1`）。取れない失敗でも、形の検査を通る値を返す
+- 前提 1: 欠けの名前は、ステップの結果の要約や出力から取れる（今回の例は `r6-1`）。取れない失敗でも、形の検査を通る値を返す。どんな値かは設計で決める（受け入れ条件 3 のとおり、欠けを 1 件以上示す値にする）
 
 ## 受け入れ条件
 
-- [ ] 1. 理由が `incomplete` の工程の失敗で、`ndf progress wait` と `ndf progress next` は、形の検査を通る結果を返し、終了コードは失敗の結果を示す値（形の誤りの 2 ではない）になる
+- [ ] 1. 理由が `incomplete` の工程の失敗で、`ndf progress wait` と `ndf progress next` は、形の検査を通る結果を返し、終了コードは失敗の結果を示す値（形の誤りの 2 ではない。具体的な値は、`incomplete` 以外の失敗の返りに合わせる）になる
 - [ ] 2. その結果は、工程の失敗の理由・欠けの一覧（`gaps`）・routes（retry / finish / cancel）を含む
 - [ ] 3. ステップの結果に `gaps` があるときは、その内容が返る。`gaps` が無いときも、欠けを 1 件以上示す値で返る（空の `gaps` で形の検査を通すだけにしない）
 - [ ] 4. `ndf progress show` の返す内容は変わらない

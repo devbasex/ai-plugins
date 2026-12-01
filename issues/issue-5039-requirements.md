@@ -6,7 +6,7 @@
 
 2026-12-01、ある機能（[#4879 cross-refactoring: 開いている課題をまとめて解き、1 回の実行が止まらずに終わるようにする](https://github.com/devbasex/ai-plugins/issues/4879)）の開発を、標準の流れ（`standard`）で AI が自動で進めていた。工程「ドキュメントレビュー」で、AI によるレビューと修正（cross-review）が回数の上限に達して止まった。上限とは、通常のラウンド、延長ラウンド、予備の延長枠（追加で回せるラウンド）を合わせた回数である。理由は `no_extension_round` で、工程は「ステップが残した欠け 1 件」で失敗した。
 
-進行を担当する AI（conductor）は、残った指摘を直し、CI と単位の確かめ（`ndf plan units check --design-gate`）を通した。そのうえで、人が手で工程を終える操作（`ndf progress finish`）をした。このとき、レビュー済みの文書の一覧（`reviewed`）、設計の単位の一覧（`design_units`）、判断基準の確認結果（`mvv_gate`）を出力として渡した。`finish` は「承認の記録が無いので回答を待つ」を返した。
+進行を担当する AI（conductor）は、残った指摘を直し、CI と単位の確かめ（`ndf plan units check --design-gate`）を通した。そのうえで、工程を手で終える操作（`ndf progress finish`。自動の流れを待たずに工程を終える操作）をした。このとき、レビュー済みの文書の一覧（`reviewed`）、設計の単位の一覧（`design_units`）、判断基準の確認結果（`mvv_gate`）を出力として渡した。`finish` は「承認の記録が無いので回答を待つ」を返した。
 
 続けて、次へ進める操作（`ndf progress next`）を打ったが、承認資料は出なかった。代わりに次が返った。
 
@@ -26,9 +26,9 @@
 
 `ndf progress finish` は、失敗した工程を人が手で終える操作である。standard・legacy-refactor の工程「ドキュメントレビュー」のあとは設計承認ゲートで、承認資料を人へ出す。
 
-承認の記録（`plugins/ndf/src/ndf/progress/design_record.py` の `from_steps`）は、工程が流したステップの出力（`stages.carried_values` の `done`）からしか値を組まない。`finish` に渡した出力の `reviewed`・`design_units` は読まれない。
+承認の記録とは、承認資料に載せる「レビュー済みの文書の一覧」と「設計の単位の一覧」をまとめた値である。これを組む処理（`plugins/ndf/src/ndf/progress/design_record.py` の `from_steps`）は、工程が自動で流したステップの出力（`stages.carried_values` の `done`）からしか値を組まない。`finish` に渡した出力の `reviewed`・`design_units` は読まれない。
 
-`plugins/ndf/src/ndf/progress/gate/entry.py` の `_restart` は、値が組めないとき、ステップを未了へ戻す事象を書いて工程を先頭へ戻す。しかし、手で終えた回答待ち（`folding.py` の `held_finish`）は消えない。次の `next` は同じ回答待ちを読み、同じ分岐へ入る。
+`plugins/ndf/src/ndf/progress/gate/entry.py` の `_restart` は、値が組めないとき、ステップを未了へ戻す事象を書いて工程を先頭へ戻す。しかし、手で終えた回答待ち（`folding.py` の `held_finish`）は消えない。次の `next` は同じ回答待ちを読み、再び「承認の記録を組む値が無い」の分岐へ入る。
 
 根本原因は 2 つある。(a) 手で終えた工程の出力が、承認の記録の入力に使われない。(b) 工程を先頭へ戻すとき、手で終えた回答待ちを外さない。
 
@@ -38,7 +38,7 @@
 
 ## 期待する結果
 
-standard・legacy-refactor で、工程「ドキュメントレビュー」を `finish` で手で終えると、出力から承認の記録を組み、承認資料が出る。組めないときは、`finish` の時点で断って理由を返す。`next` が工程を先頭へ戻すときは、手で終えた回答待ちも外し、同じ結果を繰り返さない。
+standard・legacy-refactor で、工程「ドキュメントレビュー」を `finish` で手で終えると、出力から承認の記録を組み、承認資料が出るようにする。組めないときは、`finish` の時点で断って理由を返すようにする。`next` が工程を先頭へ戻すときは、手で終えた回答待ちも外し、同じ結果を繰り返さないようにする。
 
 ## 再現手順
 
@@ -72,7 +72,7 @@ NDF 11.0.63。ステートマシン `sprint:2cea9b46d998:p9-lcrefac-r1-306a555f5
 
 ## 前提
 
-- 前提 1: `finish` に渡す出力の `reviewed`・`design_units` は、人が確かめて渡した値として扱う。値の正しさは `finish` の既存の検査に従う
+- 前提 1: `finish` に渡す出力の `reviewed`・`design_units` は、人が確かめて渡した値として扱う。値の正しさは `finish` が今行っている検査（出力の形の検査）に従う。値が欠けているときの断りは、新しく足す
 
 ## 受け入れ条件
 
@@ -89,7 +89,7 @@ NDF 11.0.63。ステートマシン `sprint:2cea9b46d998:p9-lcrefac-r1-306a555f5
 | --- | --- |
 | 公開インタフェース | `finish` の出力が承認の記録に使われる。`finish` が断る場合が増える |
 | 重さ | 設計承認ゲートへ進めず、スプリントが止まる。回避は `retry --later keep` |
-| データ | 事象の列に変更は無い見込み。手で終えた回答待ちの外し方は設計で決める |
+| データ | 事象の種類は増えない見込み。手で終えた回答待ちを外すために事象を追記するか、読み取りの側で外すかは設計で決める |
 | 既存の振る舞い | 手で終えた工程の、`finish` と `next` の返り |
 
 ## 検証手段
