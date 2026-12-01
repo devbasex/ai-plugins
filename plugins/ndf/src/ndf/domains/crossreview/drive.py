@@ -794,9 +794,9 @@ def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
     """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（相手役を起動せずにテストから
-    続ける。#4850 の決定 6）。別の区分のラウンドが後にあっても続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
+    続ける。#4850 の決定 6）。別の区分のラウンドが後にあっても続ける。未解決の指摘（別の区分の回答で加わったものを含む）・未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
     record = ({}, *rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run)))[-1]
-    if plan.start is rd.Start.REJECTED or run.journal.pending(run.cfg.handed)[1]:
+    if plan.start is rd.Start.REJECTED or any(run.journal.pending(run.cfg.handed)):
         return None
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
