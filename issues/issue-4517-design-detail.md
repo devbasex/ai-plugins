@@ -4,7 +4,7 @@
 
 ## 地図
 
-パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
+パッケージ・モジュール構成（触る主なファイル。`*` は新設。触るファイルのすべては下の表にある）:
 
 ```text
 plugins/ndf/
@@ -59,7 +59,20 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_post_release.py *
 ```
 
-言葉: 「相手役」は `cross-review` でレビューだけをする別の AI（既定は codex と kiro）、「修正担当」は指摘を直すか見送るかを決める claude である。「モードの高さ」は混ざったときに勝つ順の数（`contracts/workflow/modes/*.json` の `metadata.ndf.height`。大きいほど工程が多い）である。
+言葉:
+
+| 言葉 | 意味 |
+| --- | --- |
+| 相手役 | `cross-review` でレビューだけをする別の AI（既定は codex と kiro） |
+| 修正担当 | 指摘を直すか見送るかを決める claude |
+| モードの高さ | 工程の多さの順を表す数（`contracts/workflow/modes/*.json` の `metadata.ndf.height`。大きいほど工程が多い）。完了判定の照らし直し（`recheck`）でモードを比べるときと、分ける組を選ぶときに使う。課題の判定が混ざっても、高い方へ寄せない（`sprint_mode` は `MixedModes` を投げる） |
+| conductor | 利用者と対話し、工程を進める AI のセッション |
+| オーガナイザー | 並列の計画のレーンを起動・監視するセッション |
+| レーン | 並列の計画で、スプリントを順に進める 1 本の作業の列 |
+| 計画の行 | レーンの中の 1 本のスプリントの予定。1 行が 1 本のスプリントになる |
+| ラッパー | 中継（relay）が 1 本のレーンのセッションを包んで起動する単位。名前でレーンを見分ける |
+| ステートマシン | スプリントの工程の並びと、どこまで進んだかを記録するもの。`ndf progress new` で作る |
+| C1〜C4・P3 | 必ず人の承認が要る操作の記号。C1 秘密（トークン・キー・認証情報）に触れる、C2 認証・認可を変える、C3 利用者のデータを変える・移す、C4 戻せない操作（履歴の書き換え・強制 push・データの削除）。定義は NDF の共通原則（`contracts/data/ndf-common-principles.md`）にある。P3 はリリースの経路（CD）の外で、リリースのタグ・GitHub Release・マーケットプレイスの配布物を作る・変える・消す操作で、定義は `.ndf/mvv.md` にある |
 
 依存の向き: `judgment.py` は `definition`・`stages`・`model` だけを読み、`command.py`・`run.py`・`plan/cli.py`・`lane/__init__.py`・`lane/launch.py` から呼ばれる。`command.py` は流し直しの行の付け替えで `lane.restart_row` を呼ぶ（`lane` は `command` を読まない）。`judgment.py` は `store` を読まず、定義の改訂の書き込みは呼び手が `store.append_definition` で行う。レーンの側が使うのは計画の行の確かめ（`row_errors`）と行のモードの決め方（`sprint_mode`）だけで、正式な判定はスプリントの中で行う。循環は無い。
 
@@ -112,6 +125,12 @@ plugins/ndf/
 | `src/ndf/progress/plan/cli.py` | 変更 | `lanes init`・`lane add` が計画の行の `judgments` を `judgment.row_errors` で確かめ、`row add` に `--judgments` を足す | `judgment` | モジュール | `lanes init` の検査・`_row_add`（変更） |
 | `src/ndf/progress/lane/launch.py` | 変更 | 行の判定から決めたモードを参考の値として渡し、`DEFAULT_MODE` を消す | `judgment` | モジュール | `start_commands`（変更） |
 | `src/ndf/domains/crossreview/cli.py` | 変更 | マージ済みの PR を直さずに読むラウンド | 既存の `run` | モジュール | `run` の引数 `--post-release`（変更） |
+| `src/ndf/progress/run_approval.py` | 変更 | `apply-gate` だけの分岐を置く。`needs_approval` が真の単位が無いときだけ `service:operation` の承認を書いて通し、先の承認の使い回しと MVV 判定による省略を使わない（「人に問わずに通す経路」） | `model` | モジュール | `consume_answer`・`_pass_without_answer`（変更） |
+| `src/ndf/progress/model.py` | 変更 | `service:operation` の名前を `MVV_SERVICE` と並べて置く | — | モジュール | — |
+| `src/ndf/progress/gate/answering.py` | 変更 | `apply-gate` への回答を、人と、中継と確かめた `organizer` だけ受ける。見た対象の `request` を照らして記録する（「回答した者の確かめ」「見た対象の照合」） | — | モジュール | `_check_presented`・`_trail_by`・`_refusal`・`github_observe`（変更） |
+| `src/ndf/progress/gate/asking.py` | 変更 | 見た対象 `Target` に欄 `request`（承認要求の ID）を足す | — | `Target` | — |
+| `src/ndf/progress/gate/entry.py` | 変更 | `ndf answer` に引数 `--seen-request` を足す | — | モジュール | — |
+| `src/ndf/progress/approval_decide.py` | 変更 | `content_differences` に承認要求の ID（キー `request`）を足す | — | モジュール | `content_differences`（変更） |
 
 ## 判定の記録
 
@@ -144,7 +163,7 @@ plugins/ndf/
 
   - `repo-knowledge` と社外向けのタイプを別の組にするのは、社外の文書に要る工程（素材の収集と出典の確定・体裁レビュー）が課題ごとには選べず、スプリント全体で有効か無効かが決まるためである。モードの違いと同じく `MixedModes` で表し、要求の工程では分けて続け、計画の行では断る（下の「混ざりを分ける・出現の少ないモードを先に流す」）
   - `floor` があれば、まず `hotfix` の課題を `standard` として数え（流し直しのスプリントは即時修正にしない）、その結果と `floor` の高い方を返す。`floor` は `recheck` の戻り値なので `hotfix` にならない。したがって `floor` があるとき `hotfix` は返らず、課題 1 つの条件を破らない
-  - `floor` と課題の判定で側（「コード」「リポジトリの知識」「社外の文書」。`recheck` の「側」）が違えば、高さを比べずに `JudgmentError` を投げる（「差分の分類は `floor` の側。課題の判定を直す」）。`floor` の側は `rerun_floor.mode` と `rerun_floor.doc_type` で決まる。`floor` が文書の側なのは判定の訂正（`reclassify`）のときだけで、そのときは課題の判定がすべて同じ側であることを求め、`documentation` を返す
+  - `floor` と課題の判定で側（「コード」「リポジトリの知識」「社外の文書」。`recheck` の「側」）が違えば、高さを比べずに `JudgmentError` を投げる（「差分の分類（コード・リポジトリの知識・社外の文書）が課題の判定と違う。課題の判定を差分の分類に合わせて直す」）。`floor` の側は `rerun_floor.mode` と `rerun_floor.doc_type` で決まる。`floor` が文書の側なのは判定の訂正（`reclassify`）のときだけで、そのときは課題の判定がすべて同じ側であることを求め、`documentation` を返す
 - `recheck`
   - 返す `mode` は「流し直す先のモード」で、比べたモードと同じものを返す。`hotfix` は返さない
   - 側: 部分とスプリントを、実行する工程の違いで 3 つの側に分けて比べる。`documentation` でないものは「コード」、`documentation` で `doc_type` が `repo-knowledge` のものは「リポジトリの知識」、`documentation` でほかのタイプのものは「社外の文書」である。側が違えば工程表か有効な工程が違うので、高さでは比べない。スプリントの側は、判定の記録の課題ごとのモードとタイプから決まる（`sprint_mode` が 1 つの側しか受けないので 1 つに決まる）
@@ -281,7 +300,7 @@ plugins/ndf/
 | `check` | 判定の記録が無い | 印のあるステートマシンで、文脈にも要求の工程の出力にも `mode_judgment` が無い | `_cmd_finish`・`_finish_stage`・`_prepare_new`（`--requirements`） | 止める | `refused`、「判定の記録が無い」。終了コード 1 | 何も書かない。出力を直して打ち直せる |
 | `check` | 根拠が空・知らないモード・課題の組の食い違い | worker の出力の誤り | 同上 | 止める | `refused` に誤りの一覧 | 同上 |
 | `sprint_mode` | 組が 2 つ以上（`MixedModes`。モードの混ざり・`hotfix` の課題が 2 つ以上・`repo-knowledge` と社外向けのタイプの混ざり） | 計画の切り方の誤りか、要求で判定が分かれた | 計画の行の登録・要求の工程を終えるとき | 計画の行では止める。要求の工程では `split_groups` で分けて続ける（下の「混ざりを分ける」） | 計画の行は `invalid`、「組の違う課題は行を分ける」。要求の工程は `ok` と `items` の `split_out` | 計画の行は直して打ち直せる |
-| `sprint_mode` | `floor` と課題の判定で側が違う（`JudgmentError`。`MixedModes` ではない） | 流し直しの判定が差分の分類と合わない | 流し直しのスプリントの要求の工程を終えるとき | 止める。分けない | `refused`、「差分の分類は `floor` の側。課題の判定を直す」 | 何も書かない。判定を直して打ち直せる |
+| `sprint_mode` | `floor` と課題の判定で側が違う（`JudgmentError`。`MixedModes` ではない） | 流し直しの判定が差分の分類と合わない | 流し直しのスプリントの要求の工程を終えるとき | 止める。分けない | `refused`、「差分の分類（コード・リポジトリの知識・社外の文書）が課題の判定と違う。課題の判定を差分の分類に合わせて直す」 | 何も書かない。判定を直して打ち直せる |
 | `append_definition` | 改訂の番号がぶつかる | 同時の書き込み | `store` の一意の制約 | 呼び元へ返す | 既存の `Conflict` の扱い（読み直して書き直す回数の方針 `contracts/limits/` の方針 `progress.append`） | 読み直して再試行できる |
 
 ### 処理の手順
@@ -357,7 +376,7 @@ plugins/ndf/
 
 満たす決定: 決定 9
 
-完了判定が差分から得たモードは、次のスプリントの判定の下限として渡す。下限が無いと、要求が同じなので次の判定もまた低いモードを選び、同じ完了判定で落ち続ける。
+この設計では、完了判定が差分から得たモードを、次のスプリントの判定の下限として渡す。下限が無いと、要求が同じなので次の判定もまた低いモードを選び、同じ完了判定で落ち続ける。
 
 ### `mode_check` を残して失敗にする
 
@@ -624,6 +643,8 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 満たす決定: 決定 3・11、受け入れ条件 6・10
 
+ここで「出現の少ないモード」は、`metadata.ndf.priority` の小さいモード（`hotfix` 1・`operation` 2・`light` 3）を指す。並べる順はこの値で決め、出現の頻度は数えない。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -762,7 +783,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 この設計では、`apply-gate` だけの分岐を `run_approval.py` に置く。分岐は 1 の出力の `apply_request.units` を読み、`needs_approval` が真の単位が 1 つも無いときだけ、`service:operation` の承認を書いて通す。この承認の payload には、人の回答と同じく見た対象 `seen: {"request": <1 の出力の apply_request.id>}` を書く。3 の「適用してよいかの判定」は、人の回答と同じく `seen.request` を照らすので、書かなければ承認の要らない計画も必ず適用を断られる。照合は省かない。省くと、人の承認の経路でも `apply_request.id` の照合が効かなくなるためである。真の単位が 1 つでもあれば、先の承認も MVV の省略も見ずに人の回答を待つ。`service:operation` の名前は `model.py` に `MVV_SERVICE` と並べて置く。`gate/answering.py` の `_trail_by` は、`service:operation` の回答を、`service:mvv` と同じく証跡を書かない回答として扱う。`ndf answer --by service:operation` で外から書かれた回答は、上の「回答した者の確かめ」で断る（この回答は `next` だけが書く）。
 
-`run_approval.py`・`model.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py`・`approval_decide.py` の 6 つのファイルは、冒頭の「地図」に無い。地図は `operation` の工程の定義と手順書を新設・改訂する前提で作ったが、人に問わずに通す分岐と、回答した者と見た対象の照合は、今の承認ゲートの実装の中にしか置けないため、実装計画の Task 14 の対象に足す。
+`run_approval.py`・`model.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py`・`approval_decide.py` の 6 つのファイルは、地図を作った後に表へ足した。地図は `operation` の工程の定義と手順書を新設・改訂する前提で作ったが、人に問わずに通す分岐と、回答した者と見た対象の照合は、今の承認ゲートの実装の中にしか置けないためである。この 6 つは、実装計画（[issue-4517-plan.md](./issue-4517-plan.md)）の Task 14（`operation` の外部への適用の前の確かめ）の対象に足す。
 
 ### リリース後レビューの `hold`
 
@@ -808,7 +829,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | `row_errors` | `src/ndf/progress/judgment.py` | 新設 | `row_errors(issues: Sequence[int], judgments: Sequence[Mapping[str, Any]], heights: Mapping[str, int]) -> list[str]` | 計画の行の課題ごとの判定の誤りを並べる。課題の組の食い違い・根拠が空・知らないモード・`doc_type` の欠けと知らない値・モードの混ざり・`hotfix` で課題が 2 つ以上・`repo-knowledge` とほかのタイプの混ざり（どれも `sprint_mode` の `MixedModes`）を誤りにする |
 | `add_row`・`carry_issues` | `src/ndf/progress/lane/__init__.py` | 変更 | 変えない | 足す行の `input` を `row_errors` で確かめ、誤りがあれば `Refused` |
 
-計画の行は、課題ごとの判定をそのまま持つ。行のモードは計画を書く者が書かず、コードが課題ごとの判定から決める（決定 3 と同じ規則）。こうすると、`documentation` と他のモードの混ざりを計画の登録の時点で断れる。
+これまで、計画の行のモードは行の `args` の `--mode` に書き、無ければ `standard` が入っていた。この設計では、計画の行に課題ごとの判定をそのまま持たせる。行のモードは計画を書く者が書かず、コードが課題ごとの判定から決める（決定 3 と同じ規則）。こうすると、`documentation` と他のモードの混ざりを計画の登録の時点で断れる。
 
 - スキーマ `parallel-plan.schema.json` の `kind: sprint` の行は `judgments`（`[{issue, mode, basis, doc_type}]`。`doc_type` は `documentation` の課題だけ。`issues` の課題ごとに 1 つ）を必須にし、`args` に `--mode` を書くことを断る（同じ値を 2 か所に持たない）
 - 行を作る入口は 4 つで、どれも同じ `row_errors` を通す。誤りがあれば行を作らない
@@ -867,7 +888,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 #### 再開の正本と起票の重複の防ぎ方
 
-再開のときに読む正本は、このスプリントの実行記録（`--state-dir` の結果のファイルと、進捗の DB の工程の出力）だけである。PR のコメントは人が読むための写しで、再開では読まない。PR にコメントできる第三者がレビュー済みの結果を装っても、レビューは省かれず、課題も作られない。
+この設計では、`--post-release` のラウンドを再開するときに読む正本を、このスプリントの実行記録（`--state-dir` の結果のファイルと、進捗の DB の工程の出力）だけにする。PR のコメントは人が読むための写しで、再開では読まない。PR にコメントできる第三者がレビュー済みの結果を装っても、レビューは省かれず、課題も作られない。
 
 | 時点 | すること |
 | --- | --- |
@@ -900,9 +921,9 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 ### 前の工程「リリース後テスト」からの続き
 
-`release-verification` の SKILL.md は、振り返りを通らない変更では自分を最終工程とする。`hotfix` は振り返りを通らないが、後にリリース後レビューがあるので、同 Skill の終了の条件を次のとおり直す。
+これまで、`release-verification` の SKILL.md は、振り返りを通らない変更では自分を最終工程としてきた。`hotfix` は振り返りを通らないが、後にリリース後レビューがあるので、同 Skill の終了の条件を次のとおり直す。
 
-`hotfix` のリリース後テストは、工程としてはどの結果でも終わり（`finished`）、検証の結果は出力 `verification` に持つ。不合格のときの起票はリリース後レビューにまとめ、リリース後テストは起票しない。同じ不合格で直しと戻しの 2 件の課題ができないようにするためである。
+この設計では、`hotfix` のリリース後テストは、工程としてはどの結果でも終わり（`finished`）、検証の結果を出力 `verification` に持つ。不合格のときの起票はリリース後レビューにまとめ、リリース後テストは起票しない。同じ不合格で直しと戻しの 2 件の課題ができないようにするためである。
 
 | リリース後テストの結果 | 出力 `verification` | 次 |
 | --- | --- | --- |
