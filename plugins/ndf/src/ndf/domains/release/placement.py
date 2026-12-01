@@ -21,6 +21,25 @@ def changes_unit(files: frozenset[str], unit_dir: str) -> bool:
     return unit_dir == "" or any(changes_decide.under(f, unit_dir) is not None for f in files)
 
 
+def own_pulls(
+    scope: gather.Scope, by_unit: Mapping[str, frozenset[int]], commits_by_since: Mapping[str, dict[int, str]], representative: str
+) -> dict[str, frozenset[int]]:
+    """代表でなくディレクトリが根でない単位の含む PR を、その単位のディレクトリの下を変えた PR に絞る。代表の単位はそのまま。
+
+    単位の範囲の起点はその単位の前のリリース（タグが無ければバージョンが入ったコミット）なので、代表より古い起点の単位の範囲には、
+    代表の前のリリースで出した PR が入る。絞らないと、それらが含む PR・`Ndf-Unit-Pulls`・リリース記録に載る（11.2.0 の組み立てで、
+    README だけを変えたタグの無い単位の範囲の 260 件が載った。#4882）。"""
+    dirs = {u.name: u.dir for u in scope.units}
+    out = dict(by_unit)
+    for unit, numbers in by_unit.items():
+        if unit == representative or dirs[unit] == "":
+            continue
+        commits = commits_by_since[scope.since_by_unit[unit]]
+        files = gather.changed_by_pull(scope.repo_git, {n: commits[n] for n in numbers})
+        out[unit] = frozenset(n for n in numbers if changes_unit(files[n], dirs[unit]))
+    return out
+
+
 def place(
     dirs: Mapping[str, str],
     by_unit: Mapping[str, frozenset[int]],
