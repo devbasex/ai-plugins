@@ -113,7 +113,7 @@ graph TD
 | 工程「クリーンアップ」のプラン（`contracts/templates/merged.json`） | PR の worktree の片付けの後に `ndf refactor release --merged` を打つ || レーンの起動（`progress/plan/run.py` の `launch_lane`） | 行を始める起動の前に空きを確かめ、下回れば待ちの結果（理由 `disk`）を返す |
 | 起動の許可（`progress/lane/machine.py`） | 待ちの理由に `disk` を足し、待ちの結果の形を作る |
 | 計画の判断（`progress/plan/run_decide.py`・`run_acts.py`） | 空きで待たせた起動があれば `disk_low` を 1 回知らせ、無くなれば閉じる |
-| 設定と表（`worktree.schema.json`・`ndf-files.json`・`locations.json`・`contracts/limits/` の設定・停止理由の表・子の表） | キー `disk` と `deps.uv_sync_args`、保存先の行 `uv-cache`、上限 `worktree.disk-floor`・`worktree.uv-share`、`infra_wait` の意味、PL1 のパッケージ |
+| 設定と表（`worktree.schema.json`・`ndf-files.json`・`locations.json`・`contracts/limits/` の設定・上限の設定のスキーマ `limits.schema.json`・停止理由の表・子の表） | キー `disk` と `deps.uv_sync_args`、保存先の行 `uv-cache`、上限 `worktree.disk-floor`・`worktree.uv-share`、上限の設定のキー `min_gib`・`max_gib`、`infra_wait` の意味、PL1 のパッケージ |
 | 手順書（`worktree`・`merged`・`cross-refactoring`・`development-workflow` の `parallel.md`） | 依存物の共有と空きの下限、作業場所の片付け、`disk_low` への対処を書く |
 
 ```mermaid
@@ -229,7 +229,7 @@ sequenceDiagram
 - **代償**: テストを打つ worktree を 1 つ作るたびに、`uv sync` の子のプロセスの起動が 1 回増える（読み取り用の worktree には打たない）。2026-12-01 にこのリポジトリ（`--all-extras`、`.venv` は 440 MB）で測ると、空のキャッシュから取得して作ると 0.9 秒、キャッシュがあると 0.3 秒だった。取得の時間は回線で変わるので、上限を 600 秒に置く（決定 3）。キャッシュに無いパッケージは作成の時点で取得する
 - 作り方: ライブラリやサービスを使う・標準に倣う
 - 比べた候補: LIB1 / STD1 / STD2 / PRD1
-- 根拠: Value 2「安く使える」（費用が増える仕組みを足すときは、その理由と代わりの案を示す）/ Value 4「どのプロジェクトでもそのまま使える」（ai-plugins の流儀を使う側のプロジェクトに持ち込まない）/ Value 12「調べて分析した、実績のある最新のやり方で作られる」（MVV バージョン 11）。STD1・PRD1
+- 根拠: Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」・Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」・Value 12「調べて分析した、実績のある最新のやり方で作られる」（MVV バージョン 11）。STD1・PRD1
 
 ### 決定 2: 利用者の uv の設定を変えずにリンクさせるため、キャッシュは既定の位置が同じファイルシステムならそれを使い、違えばメインディレクトリの `.ndf/var/uv-cache` を使う
 
@@ -245,7 +245,7 @@ sequenceDiagram
 ### 決定 3: 依存物を用意できなくても作業を止めないため、共有の失敗は警告にして worktree の作成を成功で返す
 
 - **質問**: `uv sync` が失敗したとき（グループの衝突・取得の失敗・時間切れ）に、worktree の作成を止めるか
-- **選んだ案**: 止めない。`.venv` を消し、失敗の末尾を警告と `kind: uv_share` の項目に載せて成功で返す。時間の上限は `contracts/limits/` の設定 `worktree.uv-share`（600 秒）に置く。AI のテストのコマンドは今と同じに `.venv` を作る
+- **選んだ案**: 止めない。`.venv` を消し、失敗の末尾を警告と `kind: uv_share` の項目に載せて成功で返す。時間の上限は `contracts/limits/` の設定 `worktree.uv-share` の既存のキー `seconds`（600）に置く。AI のテストのコマンドは今と同じに `.venv` を作る
 - 採らなかった案: 失敗したら worktree の作成を止める（共有はディスクの節約で、無くても作業は進められる）
 - **代償**: 失敗した worktree では、今と同じに約 500 MB を使う
 - 根拠: Value 5「待つだけで止まらない」（MVV バージョン 11）
@@ -284,7 +284,7 @@ sequenceDiagram
 ### 決定 6: 満杯になる前に止め、利用者の開発機を止め続けないため、空きの下限の既定をファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値にする
 
 - **質問**: 空きの下限の既定の値をいくつにするか（要求の未決）
-- **選んだ案**: ファイルシステムごとに、大きさの 10% を求め、5 GiB を下回れば 5 GiB、20 GiB を上回れば 20 GiB にした値を下限にする（`max(5 GiB, min(大きさの 10%, 20 GiB))`）。割合・最小・最大は `contracts/limits/` の設定 `worktree.disk-floor`（`factor` 0.1・`gib` 5・`max_gib` 20）に置く。この既定なら、2026-11-30 の 290 GB のボリュームでは空き 20 GiB（約 21.5 GB）を下回った時点で止まる。1 TB のディスクで空きが 80 GB（使用率 92%）の開発機では、下限は 20 GiB で、新しい作業は止まらない
+- **選んだ案**: ファイルシステムごとに、大きさの 10% を求め、5 GiB を下回れば 5 GiB、20 GiB を上回れば 20 GiB にした値を下限にする（`max(5 GiB, min(大きさの 10%, 20 GiB))`）。割合・最小・最大は、`contracts/limits/` の設定 `worktree.disk-floor` に置く。割合は、既にある割合のキー `ratio`（0 より大きく 1 以下）に 0.1 を書く。最小と最大は、ディスクの量を表すキーが上限の設定のスキーマ（`contracts/schemas/limits.schema.json`）に無いので、`min_gib`（5）と `max_gib`（20）を足す。どちらも 0 以上の数で、説明は「空きの下限の最小・最大の GiB（worktree.disk-floor）」とする。既にある `factor`（1 以上の倍率）と `gib`（テストのスロットのメモリの重み）は意味が違うので使わない。この既定なら、2026-11-30 の 290 GB のボリュームでは空き 20 GiB（約 21.5 GB）を下回った時点で止まる。1 TB のディスクで空きが 80 GB（使用率 92%）の開発機では、下限は 20 GiB で、新しい作業は止まらない
 - 採らなかった案: 大きさの 10% と 5 GiB の大きい方にする（上限が無いと、1 TB（約 931 GiB）のディスクでは下限が約 93 GiB になる。マシン全体の使い方で空きが 93 GiB を切っている開発機では、版を上げた直後から worktree の作成とレーンの起動がすべて止まり、NDF の作業では空きが戻らない。STD3 の 10% は専用のノードのための値で、利用者の手元の開発機は適用の範囲の外である）
 - 採らなかった案: 決まった量（例: 10 GiB）だけにする（小さなディスクでは、大きさに比べて下限が大きすぎる）
 - 採らなかった案: 下限を置かずに満杯の手前（例: 1 GiB）で止める（止めた後も走っている作業がテストと `.venv` で空きを使い、DB の書き込みが落ちうる）
@@ -325,7 +325,7 @@ sequenceDiagram
 - 採らなかった案: 起動の失敗（`launch_failed`）として知らせる（人がリクエストを閉じるまで起動し直さず、受け入れ条件 13 を満たさない）
 - 採らなかった案: レーンごとに知らせる（原因はマシンのディスク 1 つで、同じ知らせがレーンの数だけ重なる）
 - **代償**: リクエストの種類が 1 つ増え、オーガナイザーの手順書に対処を足す
-- 根拠: Value 3「同じ手順は毎回同じ結果になる」/ Value 1「人の判断を、読み切れる量の大事な所だけにする」（MVV バージョン 11）
+- 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 1「人の判断を、読み切れる量の大事な所だけにする」（MVV バージョン 11）
 
 ### 決定 11: 打ち直せば通る止まりとして扱うため、worktree の作成で止めた理由を `infra_wait` にする
 
@@ -415,7 +415,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5008 | 実装する | — | `.ndf/worktree.json`、`plugins/ndf/src/ndf/core/disk_space.py`（新設）、`plugins/ndf/src/ndf/core/uv_share.py`（新設）、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/contracts/limits/worktree.disk-floor.json`（新設）、`plugins/ndf/contracts/limits/worktree.uv-share.json`（新設）、`plugins/ndf/contracts/causes/infra_wait.json`、`plugins/ndf/contracts/templates/merged.json`、`plugins/ndf/contracts/schemas/io/worktree.result.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.args.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/core/test_disk_space.py`（新設）、`plugins/ndf/tests/core/test_uv_share.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_git.py`、`plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_plan_run_stall.py` |
+| #5008 | 実装する | — | `.ndf/worktree.json`、`plugins/ndf/src/ndf/core/disk_space.py`（新設）、`plugins/ndf/src/ndf/core/uv_share.py`（新設）、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/contracts/limits/worktree.disk-floor.json`（新設）、`plugins/ndf/contracts/limits/worktree.uv-share.json`（新設）、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/causes/infra_wait.json`、`plugins/ndf/contracts/templates/merged.json`、`plugins/ndf/contracts/schemas/io/worktree.result.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.args.schema.json`、`plugins/ndf/contracts/schemas/io/refactor.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/core/test_disk_space.py`（新設）、`plugins/ndf/tests/core/test_uv_share.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_git.py`、`plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_plan_run_stall.py` |
 
 ## 未確認のまま残ること
 
