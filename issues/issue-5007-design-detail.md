@@ -175,13 +175,13 @@ plugins/ndf/
 | 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
 | `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過） |
 | 止まったときの `metrics` | 上に `failed_tests: []` を足す |
-| テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない |
+| テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない（スキーマの必須の条件は下の「結果 JSON のスキーマに足すもの」で緩める） |
 
 上限を超えた suite の件は `exit_code` の欄を持たない。`Ran.exit_code` は None だが、結果 JSON には null を書かず、欄ごと省く。結果のスキーマの `exit_code` は integer のままにし、終了コードが無いことを欄の有無で表すためである（飛ばした suite の件と同じ扱い）。
 
 #### 結果 JSON のスキーマに足すもの
 
-`ndf route` の結果 JSON のスキーマ（`contracts/schemas/io/route.result.schema.json`）は、`items` の要素と `metrics` を閉じている（`additionalProperties: false`）。テストの間に出る結果 JSON は、すべてこのスキーマで確かめる（`tests/conftest.py` の `_checked_emit`）。そのため、上の形の結果 JSON を出す前に、次の欄をスキーマへ足す。足さないと、`tests/route/test_lint.py` が形の誤りで落ちる。
+`ndf route` の結果 JSON のスキーマ（`contracts/schemas/io/route.result.schema.json`）は、`items` の要素と `metrics` を閉じている（`additionalProperties: false`）。テストの間に出る結果 JSON は、すべてこのスキーマで確かめる（`tests/conftest.py` の `_checked_emit`）。そのため、上の形の結果 JSON を出す前に、次の欄をスキーマへ足し、`items` の要素の必須の条件を変える。足さないと、`tests/route/test_lint.py` が形の誤りで落ちる。
 
 | 場所 | 足す欄 | 型 |
 | --- | --- | --- |
@@ -194,10 +194,13 @@ plugins/ndf/
 | `items` の要素 | `skipped` | boolean |
 | `items` の要素 | `reason` | string（飛ばした理由） |
 | `items` の要素 | `retired_from`・`retired_to` | string（`Stopped.retired` の項目） |
+| `items` の要素の必須 | `required: ["kind"]` を `anyOf: [{"required": ["kind"]}, {"required": ["retired_from", "retired_to"]}]` に置き換える | — |
 | `metrics` | `failed_suites`・`timed_out_suites`・`skipped_suites` | array of string（suite の名前） |
 | `metrics` | `seconds` | number |
 
 `items` の既にある欄（`suite`・`command`・`exit_code`・`passed`）と `metrics` の `runs`・`failed_tests` は、型を変えずにそのまま使う。
+
+これまでのスキーマは、`items` の要素に `kind` を必須としていた。この設計では、テストのスロットで止まったときの退避の項目に `kind` を足さず、スキーマの必須の条件を上の表のとおりに緩める。退避の項目は `slots.Stopped` が作り、cross-refactoring の CLI と `ndf test-slot` も同じ項目を `kind` なしで `items` に載せているためである（`test-slot.result.schema.json`・`delegate-run.result.schema.json` は `kind` を必須にしていない）。`ndf route` だけで `kind` を足すと、同じ項目の形が CLI ごとに分かれる。必須を外すだけにしないのは、`kind` を書き忘れた通常の項目を形の誤りとして見つけ続けるためである。
 
 ### 並行と排他
 
