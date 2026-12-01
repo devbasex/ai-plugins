@@ -4102,14 +4102,14 @@
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す。区分を渡さない起動の区分は PR 全体である",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
@@ -4122,9 +4122,16 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
+    },
+    {
+      "term": "ラウンドの区分",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review が通常ラウンドと延長ラウンドを数える単位。--round-pool で渡す名前で分け、渡さない起動は既定の区分（PR 全体）で数える。工程の進行が工程から打つときは <工程の id>.g<世代>.r<戻し回数> を渡すので、工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに新しい区分になり、通常ラウンドから数える。ラウンドの記録の pool に残り、pool を持たない記録は既定の区分に数える",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+      "code": "--round-pool"
     },
     {
       "term": "AI の実行量",

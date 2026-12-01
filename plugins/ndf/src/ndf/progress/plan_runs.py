@@ -65,8 +65,12 @@ class StageRun:
     # 行の打ち直し（conductor の retry）の回数と、方針による自動の打ち直しか。プランはどちらでも新しい回を始める（`plan_attempt`）
     retries: int = 0
     again: bool = False
-    # 工程の世代（承認ゲートの request_changes の回答と開き直しで 1 つ上がる）。レビューの起動へ渡す（`rejection_values`）
+    # 工程の id（工程の定義の `id`）。レビューの起動へ渡す区分の名前の頭になる（`pool_values`）
+    stage_id: str = ""
+    # 工程の世代（承認ゲートの request_changes の回答と開き直しで 1 つ上がる）。区分の名前に入れる（`pool_values`）
     generation: int = 0
+    # このステップを未了へ戻した回数（読み手役が文書を直してレビューへ戻した回数）。区分の名前に入れる（`pool_values`）
+    resets: int = 0
     # 同じ工程の承認ゲートの最新の承認の回答が見た対象（事象の `seen`。`gate.Target.as_dict` の形）。無ければ None（#4409）
     approved: Optional[dict[str, Any]] = None
     # 工程が承認ゲートを持つか（light の設計のように持たない工程のマージは、承認をデプロイへ先送りする。#4409）
@@ -192,17 +196,18 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
     return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
 
 
-def rejection_values(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]:
-    """レビューの起動 `{{review}}` の後ろに足す `--gate-rejections <工程の世代>`（予備延長枠に足す変更要求の回数。#4850 の決定 4）。
+def pool_values(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]:
+    """レビューの起動 `{{review}}` の後ろに足す `--round-pool <工程の id>.g<世代>.r<戻し回数>`（ラウンドを数える区分の名前。#5042 の決定 4）。
 
-    世代が 0（変更要求も開き直しも無い）か、レビューの起動を持たないプランには足さない。並びに `ndf cross-review run` を
-    持たない起動（`workflow.launch.review` で差し替えたもの）にも足さない（この引数を受けると決められず、未知の引数で落ちる）。
+    工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに名前が変わり、新しい区分は通常ラウンドから数える。`--gate-rejections` は
+    渡さない（世代は区分の名前が持つ）。レビューの起動を持たないプランと、`ndf cross-review run` を持たない起動
+    （`workflow.launch.review` で差し替えたもの）には足さない（この引数を受けると決められず、未知の引数で落ちる）。
     単位の経路の起動は、包み（`unit_review_launch`）の後ろの並びで見分ける。
     """
     review = values.get("review")
-    if not run.generation or not isinstance(review, list) or not launch_scripts.runs_cross_review(review):
+    if not run.stage_id or not isinstance(review, list) or not launch_scripts.runs_cross_review(review):
         return {}
-    return {"review": [*review, "--gate-rejections", str(run.generation)]}
+    return {"review": [*review, "--round-pool", f"{run.stage_id}.g{run.generation}.r{run.resets}"]}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------

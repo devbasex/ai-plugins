@@ -1,7 +1,7 @@
 ---
 name: cross-review
 description: "Review a PR with codex and kiro as read-only reviewers while claude fixes, looping rounds until no unresolved finding remains. Use when a converging multi-AI review is wanted（クロスレビュー・両AIレビュー・収束レビュー）."
-argument-hint: "--pr N --base BRANCH [--state-dir DIR] [--worktree DIR] [--branch NAME] [--purpose P] [--reviewer RUNTIME]... [--max-rounds N] [--gate-rejections N] [--findings FILE]"
+argument-hint: "--pr N --base BRANCH [--state-dir DIR] [--worktree DIR] [--branch NAME] [--purpose P] [--reviewer RUNTIME]... [--max-rounds N] [--gate-rejections N] [--round-pool NAME] [--findings FILE]"
 allowed-tools:
   - Bash
   - Read
@@ -126,6 +126,7 @@ PR を**読むだけの相手役（既定は codex と kiro）**にレビュー�
 | `--reviewer RUNTIME` | 相手役（繰り返して複数。同じ名前の重なりは 1 者に数え、1 者だけなら席を埋めない） | 既定の席（codex・kiro。`allowed` で足りなければ claude で埋める） |
 | `--max-rounds N` | PR を通した通常ラウンドの上限 | 設計の PR（`--purpose design`）は `3`、ほかは `4` |
 | `--gate-rejections N` | その PR の承認ゲートの変更要求の回数。予備延長枠に足す。渡した値と記録の大きいほうを使うので、後で省いても減らない | `0` |
+| `--round-pool NAME` | ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドをこの区分だけで数える。工程から打つときは工程の進行が渡す | 省くと既定の区分（PR 全体） |
 | `--findings FILE` | 組み直しが残した足すべき内容（組み直しの結果 JSON のファイル。`items` に文字列か `{"id", "text"}`）。指摘と同じく直したか見送ったかで終わらせる | なし |
 
 例:
@@ -206,7 +207,7 @@ ndf cross-review run --pr <PR> --base <マージ先のブランチ> [--worktree 
 | ---: | --- | --- |
 | 1 | マージ先のマージ（先へ進んでいれば）→ push → PR | 実装のプランはその後に衝突を確かめる |
 | 2 | レビューの前の CI の待ち | 失敗はレビューの前に直して push し、待ち直す |
-| 3 | レビュー | 工程の世代が 1 以上（変更要求の後）なら、`--gate-rejections` を足す |
+| 3 | レビュー | `--round-pool <工程の id>.g<世代>.r<戻し回数>` を足す。変更要求・開き直し・読み手役の戻しで入り直すたびに名前が変わり、新しい区分は通常ラウンドから数える。`--gate-rejections` は渡さない。差し替えたレビューの起動には足さない |
 | 4 | push → CI の待ち | CI の修正などで HEAD が変われば、実装のプランは 3 へ戻る（掛け直し＝延長ラウンド） |
 
 実装のプランは、3 が `incomplete` なら未解決のフラグを置いて CI まで進めてから止まる。フラグは 3 が成功したときに消える。
