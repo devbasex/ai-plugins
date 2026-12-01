@@ -61,16 +61,16 @@ plugins/ndf/
 | `contracts/limits/route.lint.json` | 新設 | suite 1 本ごとの上限の既定値 | — | — | — |
 | `contracts/causes/check_timeout.json` | 新設 | 停止理由の種類 `check_timeout` | — | — | — |
 | `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds` を足す | — | — | — |
-| `skills/development-workflow/schemas/project.schema.json` | 変更 | 上の行の写し（`scripts/check-ndf-contracts.py` の `SCHEMA_COPIES` が 1 バイトの違いも落とす） | — | — | — |
+| `skills/development-workflow/schemas/project.schema.json` | 変更 | 上の行のコピー（`scripts/check-ndf-contracts.py` の `SCHEMA_COPIES` が 1 バイトの違いも落とす） | — | — | — |
 | `contracts/version.json` | 変更 | コントラクトのバージョンを 1 つ上げ、指紋の行を足す（停止理由の種類を足すため） | — | — | — |
 | `contracts/domains/launch-experiments.json` | 変更 | 工程 `fix` の作業の並びに `lint-fix` を足す | — | — | — |
 | `skills/development-workflow/SKILL.md`・`agents/worker.md` | 変更 | 手順書 | — | — | — |
 | `tests/route/test_lint.py` | 新設 | `ndf route lint` と原因のキーの範囲テスト | — | — | — |
 | `tests/route/test_flows.py`・`tests/progress/test_invoke.py`・`test_invoke_per_unit.py`・`test_units_invoke.py`・`tests/testing/test_scoped.py`・`test_means.py`・`tests/contracts/test_worker_kinds_shape.py` | 変更 | 組んだプラン・再開・値の保存の範囲テスト | — | — | — |
 
-依存の向き（どの向きも一方向で、循環は無い）:
+この設計での依存の向き（どの向きも一方向で、循環は無い）:
 
-- この設計では、新設する `ndf.core.route.lint` は、`ndf.testing`（`scoped`・`means`・`slots`・`declared`）と `ndf.contracts`（`result`・`limits`）だけを読む
+- 新設する `ndf.core.route.lint` は、`ndf.testing`（`scoped`・`means`・`slots`・`declared`）と `ndf.contracts`（`result`・`limits`）だけを読む
 - `ndf.core.route`（`__init__.py`）は、サブコマンドを登録するために `lint` を読む。`lint` は `ndf.core.route` の `__init__.py` を読まない（既にある `local_tests.py` と同じ形）
 - `ndf.progress.invoke`・`units_invoke`・`units_flow` は、`ndf.core.route` と `ndf.testing.scoped` を読む。`ndf.testing` は `core` と `progress` を読まない
 
@@ -83,7 +83,7 @@ plugins/ndf/
 
 これらの関数は、静的解析のステップを含めたテンプレートから、2 つの値の名前を求める。テンプレートの差し込み（`{state_dir}` のような埋め込み）の値と、worker だけが読む値である。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じである。そのため、静的解析のステップをプランから外しても外さなくても、これらの関数が求める値は変わらない。
 
-作業の名前の並び（`kinds_of`）だけは、静的解析の有無を受ける。組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
+この設計では、作業の名前の並びを返す `kinds_of` だけが、静的解析の有無を引数で受ける。組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
 
 ## 静的解析の実行（`ndf route lint`）
 
@@ -269,7 +269,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、その写しの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
+| `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、そのコピーの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
 | `route.lint` | 上限の設定（`summary`・`seconds`・`read_by: ["ndf.core.route.lint"]`） | `contracts/limits/route.lint.json` | `seconds: 120` |
 
 ### 単体テストの観点
@@ -309,7 +309,7 @@ plugins/ndf/
   - 事後条件: `lint` が偽のとき、組んだプランは静的解析のステップの無い今の `impl.json` から組んだプランと一致する。ステップの並びも、各ステップの辞書（ルートを含む）も一致する（受け入れ条件 7）
   - 事後条件: `LINT_STEPS` へ向かうルートは、`without_steps` がそのステップの通常の行き先へ付け替える。行き先は `lint` → `push`、`lint-reviewed` → `push-reviewed`、`lint-fixed` → `push-fixed` である
 - `_prepared`
-  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ。`lint` の無い前の版の `values.json` は、`values_of` が None を返し、`prepare_plan` が組み直す
+  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ。`lint` の無い前のバージョンの `values.json` は、`values_of` が None を返し、`prepare_plan` が組み直す
 
 ### 異常系の処理
 
@@ -317,7 +317,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_declared_test` | 設定を読めない | 壊れた `.ndf/project.json` | `declared.test_section` | 既定値で続ける（空のセクション。今の `_declared_ci_only` と同じ） | 出さない。静的解析のステップを外して組む | 設定を直して組み直せる |
 | `has_lint_suites` | 形の違う設定 | `test` が辞書でない | 関数の中の型の確かめ | 既定値で続ける（偽） | 出さない | 副作用が無い |
-| `_prepared` | 前の版の `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。普及の前なので前の形を読まない |
+| `_prepared` | 前のバージョンの `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。普及の前なので前の形を読まない |
 | `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す（今の `local_tests` と同じ扱い） | 今の `test` の始まりと同じ停止 | 設定をそろえて打ち直す |
 
 ### 処理の手順
@@ -413,7 +413,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_failed_suites` | `local_tests.failed_tests_in`・`local_tests._metrics_of` | `src/ndf/core/route/local_tests.py` を読んだ | 形は同じだが読むキーが違う。`failed_tests_in` に suite の名前を入れると、テストの id として読む処理がファイルとして扱う（決定 6）。`_metrics_of` は private なので、同じ 2 行を `repeat.py` に書く |
+| `_failed_suites` | `local_tests.failed_tests_in`・`local_tests._metrics_of` | `src/ndf/core/route/local_tests.py` を読んだ | 形は同じだが読むキーが違う。`failed_tests_in` に suite の名前を入れると、その値をテストの id として読む処理が、suite の名前をファイルとして扱う（決定 6）。`_metrics_of` は private なので、同じ 2 行を `repeat.py` に書く |
 
 ### 単体テストの観点
 

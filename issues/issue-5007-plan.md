@@ -12,14 +12,14 @@
 
 ## 修正対象
 
-詳細設計書の「地図」から引き写す。パスは `plugins/ndf/` からの相対で書く。
+詳細設計書の「地図」からコピーする。パスは `plugins/ndf/` からの相対で書く。
 
 | ファイル | 変える中身 |
 | --- | --- |
 | `src/ndf/testing/scoped.py` | 新設: 型 `LintSuite`・`lint_suites` |
 | `src/ndf/testing/means.py` | 新設: `lint_suite_seconds` |
 | `contracts/limits/route.lint.json` | 新設（suite 1 本の上限の既定値 120 秒） |
-| `contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | `test.lint_suite_seconds` を足す（2 つは同じ内容の写し） |
+| `contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | `test.lint_suite_seconds` を足す（2 つは同じ内容のコピー） |
 | `src/ndf/core/route/lint.py` | 新設: `ndf route lint` の本体（`cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes`、型 `Ran`） |
 | `src/ndf/core/route/__init__.py` | `_parser` にサブコマンド `lint`。定数 `LINT_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）。`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` に `lint` |
 | `contracts/causes/check_timeout.json` | 新設（停止理由の種類 `check_timeout`） |
@@ -76,7 +76,7 @@
 - **対象ファイル:** `src/ndf/progress/invoke.py`・`src/ndf/progress/units_invoke.py`・`src/ndf/progress/units_flow.py`・`tests/progress/test_invoke.py`・`tests/progress/test_invoke_per_unit.py`・`tests/progress/test_units_invoke.py`
 - **変更内容:** `has_lint_suites`・`PreparedPlan` の `lint`・`prepare_plan`・`_prepared`（保存した値の `lint` で組み、再開で設定を読み直さない）・`plan_path`。`CI_STEPS` に `lint-fixed`。`Context`・`_unit_context`・`_start_unit`・`resume_of`（手元のテストが無く静的解析があれば始まりを `lint` にする）
 - **満たす受け入れ条件:** 5007:1・5007:7
-- **進め方:** 失敗するテスト（工程からの入口でも suite の無い設定は Task 1 のプランと一致・`lint` の無い前の版の `values.json` は組み直す・待つチェックが無い単位に `lint-fixed` が無く `lint` と `lint-reviewed` は残る・再開の始まり）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（工程からの入口でも suite の無い設定は Task 1 のプランと一致・`lint` の無い前のバージョンの `values.json` は組み直す・待つチェックが無い単位に `lint-fixed` が無く `lint` と `lint-reviewed` は残る・再開の始まり）→ 通す最小実装 → 整理
 
 ### Task 7: 手順書に push の前の静的解析を書く
 - **対象ファイル:** `skills/development-workflow/SKILL.md`・`agents/worker.md`
@@ -117,11 +117,11 @@
 | `impl.json` と `core/route/__init__.py` は cross-review の作り直し（ https://github.com/devbasex/ai-plugins/issues/4850 ）でも変わる | マージ先を取り込んで衝突したら、ステップのルートを設計書の「実装のプランのステップ」の表に合わせて直し、Task 5 のテストで確かめる |
 | 単位「静的解析のコマンド」をマージした後、単位「実装のプランの静的解析のステップ」より前に工程からの起動で組んだプランは、まだ静的解析のステップを持たない | 振る舞いは今と同じで、壊れない。静的解析が走るのは最後の単位のマージの後である |
 | 単位「静的解析のコマンド」（見込み 500 行）と「実装のプランの静的解析のステップ」（見込み 580 行）は、1 単位の目安 400 行を超え、レビューの差分が大きい | 上限 1,000 行には収まる。`render` が示した分け方の案は採らない。Task 4 は Task 3 と同じテストのファイルを触る 70 行で、分けても読む量が減らない。Task 5 は `worker_kinds.write_values` の引数に `lint` を足し、Task 6 の `progress/invoke.py` がそれを呼ぶ。分けると、間の単位で呼び出しの引数が合わずテストが通らない |
-| `values.json` の形に `lint` を足すため、前の版で保存した値は読めない | 設計どおり `prepare_plan` が組み直す（普及の前なので前の形を読まない）。Task 6 のテストで確かめる |
+| `values.json` の形に `lint` を足すため、前のバージョンで保存した値は読めない | 設計どおり `prepare_plan` が組み直す（普及の前なので前の形を読まない）。Task 6 のテストで確かめる |
 
 ## 切り戻し手順
 
-- データ移行は無い。単位の PR を revert すれば戻る。保存済みの `values.json` に `lint` が残っても、戻した版はそのキーを読まずに値を使う（`worker_kinds._has_shape` は形に無いキーを見ない）。戻した版のテンプレートには静的解析のステップが無いので、組んだプランは今と同じになる
+- データ移行は無い。単位の PR を revert すれば戻る。保存済みの `values.json` に `lint` が残っても、戻したバージョンはそのキーを読まずに値を使う（`worker_kinds._has_shape` は形に無いキーを見ない）。戻したバージョンのテンプレートには静的解析のステップが無いので、組んだプランは今と同じになる
 
 ## 完了の定義
 
