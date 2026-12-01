@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 
 from ndf.contracts import limits
 from ndf.core import durable
@@ -180,3 +181,152 @@ def test_restore_refuses_a_sqlite_url_with_a_query_without_writing(root, tmp_pat
     with pytest.raises(store.UnsupportedUrl):
         store.restore(f"sqlite:///{db}?timeout=30", root, tmp_path / "missing.sqlite")
     assert not list(tmp_path.glob("progress.sqlite*"))
+
+
+# --- 索引に書く接続先と、読み取り専用で開く（#4044 の受け入れ条件 1・3） ----------------------------------------
+
+
+def test_index_url_writes_the_real_sqlite_file_as_an_exact_url(tmp_path, monkeypatch):
+    db = tmp_path / "real" / "progress.sqlite"
+    db.parent.mkdir()
+    link = tmp_path / "link.sqlite"
+    link.symlink_to(db)
+    monkeypatch.chdir(tmp_path)
+    expected = {"url": f"sqlite:///{db.resolve()}", "exact": True}
+    assert store.index_url("sqlite:///real/progress.sqlite") == expected
+    assert store.index_url(f"sqlite:///{link}") == expected
+
+
+def test_index_url_drops_secrets_from_a_postgresql_url():
+    assert store.index_url("postgresql://u@h:5432/db") == {"url": "postgresql://u@h:5432/db", "exact": True}
+    got = store.index_url("postgresql://u:pw@h/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full")
+    assert got == {"url": "postgresql://u@h/db?sslmode=require&sslmode=verify-full", "exact": False}
+    assert "pw" not in got["url"] and "sslpassword" not in got["url"] and "token" not in got["url"]
+
+
+def test_index_url_is_the_same_whatever_the_order_of_the_query():
+    a = store.index_url("postgresql://u@h/db?b=2&a=1")
+    b = store.index_url("postgresql://u@h/db?a=1&b=2")
+    assert a == b == {"url": "postgresql://u@h/db?a=1&b=2", "exact": True}
+
+
+def test_index_url_refuses_an_unreadable_url():
+    with pytest.raises(store.UnsupportedUrl):
+        store.index_url("not a url")
+
+
+def test_indexed_url_returns_an_exact_url_as_is(tmp_path):
+    db = {"url": f"sqlite:///{tmp_path}/progress.sqlite", "exact": True}
+    assert store.indexed_url(db, {}) == db["url"]
+    assert store.indexed_url({"url": "postgresql://u@h/db", "exact": True}, {"NDF_PROGRESS_DB": "postgresql://x@y/z"}) == (
+        "postgresql://u@h/db"
+    )
+
+
+def test_indexed_url_takes_the_variable_only_when_it_names_the_same_db():
+    db = store.index_url("postgresql://u:pw@h/db?sslmode=require")
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:other@h/db?sslmode=require"}) == (
+        "postgresql://u:other@h/db?sslmode=require"
+    )
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h/db?sslmode=require&host=elsewhere"}) is None
+    assert store.indexed_url(db, {}) is None
+
+
+def test_indexed_url_refuses_a_relative_sqlite_path():
+    assert store.indexed_url({"url": "sqlite:///progress.sqlite", "exact": True}, {}) is None
+
+
+def _ready(root: Path) -> str:
+    """今の形の保存先と、行を 1 つ持つ DB を用意し、保存先の共有のロックを放す（ほかのプロセスとして振る舞う）。"""
+    durable.prepare_store(root)
+    url = store.default_url(root)
+    with store.open_store(url, root, T0) as st:
+        _write_one(st, "a")
+    durable.release_store(root)
+    return url
+
+
+def _machine_names(st: store.Store) -> list[str]:
+    with store.transaction(st) as conn:
+        return [r.name for r in conn.execute(sa.select(store.MACHINES.c.name).order_by(store.MACHINES.c.name))]
+
+
+def test_read_only_reads_committed_rows_while_a_writer_holds_the_db(root):
+    url = _ready(root)
+    with store.open_store(url, root, T0) as writer, writer.engine.connect() as conn:
+        # 最初の実行で BEGIN IMMEDIATE が打たれ、書き込みのロックを持ったままにする
+        conn.execute(sa.insert(store.MACHINES).values(id="x", level="sprint", repo="r", name="b", created_at=T0))
+        with store.open_existing(url, root, read_only=True) as st:
+            assert _machine_names(st) == ["a"]
+        conn.rollback()
+
+
+def test_read_only_refuses_writes(progress_url, root):
+    if store.sqlite_path(progress_url) is not None:
+        _ready(root)
+    else:
+        store.open_store(progress_url, root, T0).close()
+    with store.open_existing(progress_url, root, read_only=True) as st, pytest.raises(sa.exc.DBAPIError):
+        with st.engine.begin() as conn:
+            conn.execute(sa.insert(store.MACHINES).values(id="ro", level="sprint", repo="r", name="ro", created_at=T0))
+
+
+def test_read_only_leaves_the_mark_backups_and_tables_as_they_are(root):
+    url = _ready(root)
+    (root / store.CHECKED_MARK).unlink()
+    backups_before = sorted(p.name for p in (root / store.BACKUP_DIR).glob("*")) if (root / store.BACKUP_DIR).exists() else []
+    db = root / store.DB_NAME
+    before = db.read_bytes()
+    with store.open_existing(url, root, read_only=True) as st:
+        assert _machine_names(st) == ["a"]
+    assert not (root / store.CHECKED_MARK).exists()
+    after_backups = sorted(p.name for p in (root / store.BACKUP_DIR).glob("*")) if (root / store.BACKUP_DIR).exists() else []
+    assert after_backups == backups_before
+    assert db.read_bytes() == before
+
+
+def test_read_only_without_the_db_stops_without_creating_files(root):
+    durable.prepare_store(root)
+    durable.release_store(root)
+    before = sorted(p.name for p in root.parent.rglob("*"))
+    with pytest.raises(store.StoreNotReady):
+        store.open_existing(store.default_url(root), root, read_only=True)
+    assert sorted(p.name for p in root.parent.rglob("*")) == before
+
+
+def test_read_only_without_the_tables_is_not_ready(root):
+    durable.prepare_store(root)
+    durable.release_store(root)
+    sqlite3.connect(root / store.DB_NAME).close()
+    with pytest.raises(store.StoreNotReady):
+        store.open_existing(store.default_url(root), root, read_only=True)
+
+
+def test_read_only_does_not_wait_while_a_restore_holds_the_store(root):
+    url = _ready(root)
+    with durable.store_lock(root, exclusive=True), pytest.raises(durable.StoreInUse):
+        store.open_existing(url, root, read_only=True)
+    with store.db_lock(root / store.DB_NAME, exclusive=True), pytest.raises(durable.StoreInUse):
+        store.open_existing(url, root, read_only=True)
+
+
+def test_read_only_reports_an_unopenable_db_as_unreachable(root, monkeypatch):
+    url = _ready(root)
+
+    def refuse(*_a, **_k):
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(store.sqlite3, "connect", refuse)
+    with pytest.raises(store.StoreUnreachable):
+        store.open_existing(url, root, read_only=True)
+
+
+def test_read_only_reports_lock_contention_as_busy(root, monkeypatch):
+    url = _ready(root)
+
+    def busy(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store.sqlite3, "connect", busy)
+    with pytest.raises(store.StoreBusy):
+        store.open_existing(url, root, read_only=True)
