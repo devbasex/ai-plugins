@@ -1,6 +1,6 @@
-# ラッパーでカットポイントを自動にする（Claude Code だけ）
+# 対話セッションの中継とカットポイント
 
-**`/ndf:development-workflow` のカットポイントで人が行っていた「`/exit`・起動し直し・
+**Claude Code では `/ndf:development-workflow` のカットポイントで人が行っていた「`/exit`・起動し直し・
 次のコマンドの貼り付け」を、ラッパー（`ndf relay`）が行う。** 人が入力するのは承認ゲートの回答だけになる。
 
 例: 設計承認ゲートをまたいで実装へ進む。
@@ -37,6 +37,22 @@
 - 旧い NDF（10.x）の複製は残す。旧いラッパーを止めてから `ndf relay install --replace-old` で置き換える
 - `/ndf:install-wrapper status` で、複製と PATH のエントリポイントの有無と状態を見られる
 - **devbase では `~/.claude` が同じアカウントグループのコンテナで共有される。** 導入・取り外しの効果は同じグループの全コンテナに及ぶ
+
+### Codex の対話セッションを中継する
+
+Codex CLI を PATH に置き、`codex login` で認証する。導入した NDF の `bin/ndf` か、`ndf relay install` が置いた
+PATH の `ndf` を使う。
+
+| 操作 | コマンド |
+| --- | --- |
+| 今の端末で開く | `ndf relay run --runtime codex` |
+| tmux の名前つきレーンを開く | `ndf relay spawn --runtime codex --name codex1` |
+| 既存の会話を ID で開く | `ndf relay run --runtime codex -- resume <会話 ID>` |
+
+`--` の後ろには Codex CLI の引数を渡す。`ndf relay ls` の `runtime` が起動したランタイムを示す。
+`stop` は指定したレーンを止め、`restart` は保存したランタイムと引数で tmux のレーンを開き直す。
+Codex の認証・モデル・権限は Codex 自身の設定に従う。カットポイントの自動切り替え、アカウント切り替え、
+バックグラウンド作業の検知は Claude Code の中継で提供する。
 
 ## 外し方・戻し方
 

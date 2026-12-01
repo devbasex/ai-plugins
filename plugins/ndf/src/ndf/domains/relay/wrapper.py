@@ -64,6 +64,7 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
+from ndf.domains.relay.wrapper_admit import open_wrapper
 from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, Halt, Launched, LaunchSteps
 from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
@@ -84,7 +85,6 @@ MAJOR_CHANGED_INSTALL_LINE = (
 )
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
-STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
 # バージョンの混ざりの判定を通った直後に書く状態の理由（ハブはこれを見て起動したと返す。#4575 の決定 7）
 CHECKED_REASON = "バージョンの混ざりを確かめた。最初のセグメントを始める"
 # 停止で次のセグメントを保留したときに一度だけ端末へ出す 1 行（カットポイントの案内「ndf-relay: の 1 行が出たら従う」が待つ行）
@@ -321,27 +321,9 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
 
     def run(self, prompt: str) -> Ended:
         """錠を取り、バージョンの混ざりを確かめてからセグメントを回す。"""
-        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:  # 錠と状態を書く前に、旧版の保存先も含めて自分の 0700 にそろえる（どの起動経路でも）
-            os.chmod(self.dir, 0o700)
-        except OSError as exc:
-            return Ended("precondition", f"中継の保存先（{self.dir}）を自分だけが読める 0700 のディレクトリにできない（{exc}）")
-        with signals.held(self.dir / registry.LOCK_FILE, 0) as got:
-            if not got:
-                return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
-            # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
-            stop_signal.drop_stop(self.dir)
-            # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
-            # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
-            self._write_state(registry.STARTING, STARTING_REASON)
-            _, mix = registry.checked_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
-            if not mix.ok:
-                self._write_state("stopped", mix.reason)
-                return Ended("precondition", mix.reason)
-            # 待つ間に届いた停止は `running` を書く前に処理する。先に書くと、ハブが起動しないラッパーを起動したと返す
-            if stop_signal.has_stop(self.dir):
-                stop_signal.drop_stop(self.dir)
-                return self._end(Ended("", STOP_REASON))
+        with open_wrapper(self.s.state_dir, self.s.name, self.s.version, self.s.environ, self._write_state, self.clock) as refused:
+            if refused is not None:
+                return self._end(refused) if refused.reason == STOP_REASON else refused
             self._write_state("running", CHECKED_REASON)
             try:
                 with wrapper_winsize.following(lambda: None if self.section is None else self.section.child):
@@ -961,6 +943,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             {
                 "name": self.s.name,
                 "version": self.s.version,
+                "runtime": "claude",
                 "pid": os.getpid(),
                 "cwd": str(self.s.cwd),
                 "state": state,

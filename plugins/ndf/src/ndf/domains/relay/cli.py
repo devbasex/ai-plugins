@@ -4,8 +4,8 @@
     ndf relay account use <名前> | show | clear               # 子の claude を起動するアカウントの指定（#2464）
     ndf relay account add | add-bedrock | add-api-key | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
-    ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
-    ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
+    ndf relay run --name <名前> [--runtime <ランタイム>] [--prompt <1 行>] [-- <子の引数>]   # ラッパーを今の端末で動かす
+    ndf relay spawn [--name <名前>] [--runtime <ランタイム>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <子の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
@@ -54,6 +54,7 @@ from ndf.domains.relay import (
     pending,
     plugin_update,
     registry,
+    runtime,
     session_env,
     signals,
     stop_signal,
@@ -268,12 +269,15 @@ def _hub(args: argparse.Namespace) -> int:
         # 置き換えは旧版のハブが通常の起動として処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）
         req = {"kind": hub.REPLACE if args.replace else "spawn", "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
         req["args"] = args.rest
+        if args.runtime != runtime.DEFAULT_RUNTIME:
+            req.update({"runtime": args.runtime, "kind": hub.REPLACE_RUNTIME if args.replace else hub.SPAWN_RUNTIME})
         if args.replace:
             req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
     elif args.action == "stop" and args.all:
         return _stop_all(ctx)
     else:
-        req = {"kind": args.action, "name": args.name}
+        kind = hub.RESTART_RUNTIME if args.action == "restart" else args.action
+        req = {"kind": kind, "name": args.name}
     return _outcome(hub.submit(ctx, req))
 
 
@@ -316,10 +320,11 @@ def _stop_all(ctx: hub.Context) -> int:
 
 def _stop_one(ctx: hub.Context, name: str) -> hub.Outcome:
     try:
-        stop_signal.location_stop(registry.wrapper_dir(ctx.state_dir, name))
+        directory = registry.wrapper_dir(ctx.state_dir, name)
+        stop_signal.location_stop(directory)
     except (OSError, registry.RegistryError) as exc:
         return hub.Outcome(False, f"停止シグナルファイルを置けない: {exc}", "refused")
-    if ctx.tmux.has(name):
+    if ctx.tmux.has(name) or hub.stops_on_request(directory):
         return hub.submit(ctx, {"kind": "stop", "name": name})
     return hub.Outcome(True, f"{name} へ停止シグナルファイルを置いた（tmux の外。今のセッションが終わると止まる）")
 
@@ -417,6 +422,37 @@ def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     name = args.name or os.environ.get("NDF_RELAY_NAME") or f"w{os.getpid()}"
+    interactive = runtime.ADAPTERS[args.runtime].interactive
+    return _run_interactive(args, name, interactive) if interactive is not None else _run_claude(args, name)
+
+
+def _run_interactive(args: argparse.Namespace, name: str, interactive: runtime.Interactive) -> int:
+    ident = identity.load()
+    cwd, lost = _cwd(os.environ)
+    if lost is not None:
+        return _ended(wrapper.Ended("precondition", lost))
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return _ended(wrapper.Ended("precondition", f"{args.runtime} の対話セッションを中継するには端末が要る"))
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    tty.setraw(fd)
+    try:
+        ended = interactive.run(
+            ident.state_dir,
+            name,
+            plugin_version(ident.root),
+            cwd,
+            os.environ,
+            interactive.argv(args.rest, args.prompt),
+            fd,
+            sys.stdout.buffer,
+        )
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    return _ended(ended)
+
+
+def _run_claude(args: argparse.Namespace, name: str) -> int:
     parsed = claude_args.parse(args.rest, os.environ, sys.stdin.isatty() and sys.stdout.isatty())
     if parsed.passthrough:
         return _passthrough(args.rest, parsed)
@@ -447,7 +483,7 @@ def _ended(ended: wrapper.Ended) -> int:
     止まったときの子の終了コード）か、無ければ停止理由の種類の終了コードを返す。
     """
     if not ended.cause:
-        return 0
+        return ended.code if ended.code is not None else 0
     print(f"ndf-relay: {ended.reason}", file=sys.stderr)
     return ended.code if ended.code is not None else causes.exit_code(ended.cause)
 
@@ -466,6 +502,9 @@ def _parser() -> argparse.ArgumentParser:
     cli_account.parser(sub, COMMANDS["account"])
     for name in ("run", "spawn"):
         p[name].add_argument("--name")
+        p[name].add_argument(
+            "--runtime", choices=tuple(runtime.ADAPTERS), default=runtime.DEFAULT_RUNTIME, help="子の対話ランタイム（既定: claude）"
+        )
         p[name].add_argument("rest", nargs=argparse.REMAINDER)
     p["run"].add_argument("--prompt")
     for opt in ("--cwd", "--role", "--plan", "--seat"):
@@ -494,13 +533,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-OWN_OPTIONS = {"run": ("--name", "--prompt"), "spawn": ("--name", "--cwd", "--role", "--plan", "--seat", "--held")}
-# 値を取らない spawn のオプション（claude の引数との区切りを読むときに 1 語として飛ばす）
+OWN_OPTIONS = {
+    "run": ("--name", "--runtime", "--prompt"),
+    "spawn": ("--name", "--runtime", "--cwd", "--role", "--plan", "--seat", "--held"),
+}
+# 値を取らない spawn のオプション（子の引数との区切りを読むときに 1 語として飛ばす）
 OWN_FLAGS = {"run": (), "spawn": ("--replace", "--seated")}
 
 
-def _split_claude_args(argv: list[str]) -> list[str]:
-    """run・spawn は先頭の ndf のオプションだけを読み、残りの前に -- を差して claude へ渡す。
+def _split_child_args(argv: list[str]) -> list[str]:
+    """run・spawn は先頭の ndf のオプションだけを読み、残りの前に -- を差して子へ渡す。
 
     argparse の REMAINDER は、先頭が - の知らない語を拾わない（`run --resume x` が止まる）。
     """
@@ -535,7 +577,7 @@ def _spawn_flags_error(args: argparse.Namespace) -> str | None:
 
 def _parse(argv: list[str]) -> argparse.Namespace:
     parser = _parser()
-    args = parser.parse_args(_split_claude_args(argv))
+    args = parser.parse_args(_split_child_args(argv))
     if args.action == "context" and args.context_action == "record" and (args.verdict is not None) != (args.reason is not None):
         parser.error("--verdict 再起動 には --reason を、--event には --reason を付けない")
     if args.action == "spawn" and (reason := _spawn_flags_error(args)):

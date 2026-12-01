@@ -110,3 +110,11 @@ def test_main_turns_a_refused_combination_into_the_invalid_exit_code(argv, capsy
 def test_cache_report_takes_an_optional_since():
     assert (cli._parse(["cache", "report"]).cache_action, cli._parse(["cache", "report"]).since) == ("report", None)
     assert cli._parse(["cache", "report", "--since", "2026-11-24"]).since == "2026-11-24"
+
+
+@pytest.mark.parametrize("action", ["run", "spawn"])
+def test_runtime_selection_keeps_native_codex_arguments(action):
+    args = cli._parse([action, "--runtime=codex", "--name", "codex1", "--", "resume", "example-session", "--no-alt-screen"])
+    assert args.runtime == "codex"
+    assert args.rest == ["resume", "example-session", "--no-alt-screen"]
+    assert cli._parse([action]).runtime == "claude"

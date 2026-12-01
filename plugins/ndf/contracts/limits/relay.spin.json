@@ -3,6 +3,6 @@
   "count": 3,
   "seconds": 120,
   "read_by": [
-    "ndf.domains.relay.hub"
+    "ndf.domains.relay.runtime"
   ]
 }

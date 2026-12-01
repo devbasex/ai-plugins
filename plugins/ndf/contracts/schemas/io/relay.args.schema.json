@@ -648,6 +648,15 @@
         "--name": {
           "type": "string"
         },
+        "--runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ],
+          "default": "claude",
+          "description": "子の対話ランタイム（既定: claude）"
+        },
         "rest": {
           "type": "array",
           "items": {
@@ -673,6 +682,15 @@
         },
         "--name": {
           "type": "string"
+        },
+        "--runtime": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ],
+          "default": "claude",
+          "description": "子の対話ランタイム（既定: claude）"
         },
         "rest": {
           "type": "array",
