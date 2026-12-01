@@ -1,12 +1,12 @@
 # worktree の依存物とディスクの空き: 並列開発を続けても満杯にならず、空きが減れば新しい作業が止まる（#5008）
 
-これまで、worktree ごとに約 500 MB の `.venv` が実体で作られ、マージ済みの Pull Request の cross-refactoring の作業場所も残り続け、空きを見る仕組みも無かったため、2026-11-30 にディスクが満杯になって計画が約 3 時間止まった。この設計では、NDF が worktree を作るときに、worktree と同じファイルシステムにある uv のキャッシュから `.venv` を作り（2 つ目以降はほとんど空きが減らない）、マージ済みの作業場所を工程「クリーンアップ」で片付け、空きが下限を下回ればそれ以上の worktree の作成とレーンの起動を止めてオーガナイザーへ知らせる。調べた製品と仕様は末尾の「外部の調査」に、採らなかった案は「決定の記録」にある。
+これまで、`.venv` が worktree ごとに約 500 MB の実体で作られ、マージ済みの Pull Request の cross-refactoring の作業場所も残り続け、空きを見る仕組みも無かった。そのため 2026-11-30 にディスクが満杯になり、計画が約 3 時間止まった。この設計では、NDF が worktree を作るときに、worktree と同じファイルシステムにある uv のキャッシュから `.venv` を作り（2 つ目以降はほとんど空きが減らない）、マージ済みの作業場所を工程「クリーンアップ」で片付ける。空きが下限を下回れば、それ以上の worktree の作成とレーンの起動を止めてオーガナイザーへ知らせる。調べた製品と仕様は末尾の「外部の調査」に、採らなかった案は「決定の記録」にある。
 
 ## 今の姿
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5008-requirements.md](./issue-5008-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-要求の 3 つの困りごと（`.venv` の重複・作業場所の残り・空きを見ないこと）は、どれも「NDF が作業のために作るものが、ディスクの空きを考えずに増える」という同じ欠けから来ているため、1 本の設計で扱う。下の図の ★ が変える位置である。
+要求の 3 つの困りごと（`.venv` の重複・作業場所の残り・空きを見ないこと）は、どれも同じ欠けから来ている。「NDF が作業のために作るものが、ディスクの空きを考えずに増える」という欠けである。そのため 1 本の設計で扱う。下の図の ★ が変える位置である。
 
 ```mermaid
 graph TD
@@ -21,10 +21,10 @@ graph TD
 設計に要る今の構造は次のとおりである。
 
 - **依存物の作られ方。** worktree を作るコマンド（`plugins/ndf/src/ndf/domains/worktree/create.py`）は `git worktree add` だけを打ち、依存物を用意しない。依存の用意（`ndf worktree deps`。`deps.py`）は手で打つか、テスト環境・ローカル環境の用意から呼ばれたときだけ動く。`.venv` は、AI が worktree で最初にテストのコマンドを打ったときに uv が作る
-- **uv のキャッシュの位置。** この環境では uv のキャッシュ（`~/.cache/uv`）が `/` に、worktree が `/work` にあり、ハードリンクを張れない（`ln` が `Invalid cross-device link` を返した。2026-12-01）。同じファイルシステムにキャッシュを置いて `.venv` を 2 つ作ると、2 つ目で減った空きは 3,564 KB で、1 つ目の 450,132 KB の 0.8% だった（2026-12-01 の実測。`_pytest/main.py` のリンク数は 3）
-- **`.venv` は worktree ごとに中身が違う。** このリポジトリの `.venv` は `playwright_kit` を editable で入れ、その `.pth` は worktree の中のパスを指す（`/work/ai-plugins/.venv/lib/python3.14/site-packages/_editable_impl_playwright_kit.pth`）。1 つの `.venv` を複数の worktree で使うと、別の worktree のコードでテストが走る
-- **作業場所の片付け。** cross-refactoring の作業場所（`rf<PR>/`。今は `.ndf/var/work/` の下、前のバージョンは `.worktrees/.ndf/` の下）の worktree は、実行が最終ゲートまで終わったときと、人が `ndf refactor release --pr <番号>` を打ったときだけ外れる（`crossrefactor/cli.py` の `_release_held`）。マージの後のクリーンアップ（`ndf worktree merged`。工程「クリーンアップ」のプラン `contracts/templates/merged.json`）は PR の head のブランチの worktree だけを外す。2026-12-01 に `.worktrees/.ndf/` の下に作業場所が 55 個残り、その worktree 81 個のうち 80 個に NDF の lock が掛かり、81 個とも追跡しているファイルの変更も無視されない未追跡のファイルも無かった
-- **レーンの起動。** 計画を進める耐久ワークフロー（`progress/plan/run.py`）は、行を始める起動の前にマシン全体の本数の上限だけを見る（`progress/lane/machine.py` の `admitted`）。上限に当たった起動は「待ち」（結果の `waiting`）として失敗に数えず、次の読み直しで数え直す
+- **uv のキャッシュの位置。** この環境では、uv のキャッシュ（`~/.cache/uv`）は `/` に、worktree は `/work` にある。そのためハードリンクを張れない（`ln` が `Invalid cross-device link` を返した。2026-12-01）。同じファイルシステムにキャッシュを置いて `.venv` を 2 つ作ると、2 つ目で減った空きは 3,564 KB だった。1 つ目の 450,132 KB の 0.8% である（2026-12-01 の実測。`_pytest/main.py` のリンク数は 3）
+- **`.venv` は worktree ごとに中身が違う。** このリポジトリの `.venv` は `playwright_kit` を editable で入れている。その `.pth` は worktree の中のパスを指す（`/work/ai-plugins/.venv/lib/python3.14/site-packages/_editable_impl_playwright_kit.pth`）。1 つの `.venv` を複数の worktree で使うと、別の worktree のコードでテストが走る
+- **作業場所の片付け。** cross-refactoring の作業場所（`rf<PR>/`）は、今は `.ndf/var/work/` の下に、前のバージョンでは `.worktrees/.ndf/` の下にある。その worktree が外れるのは、実行が最終ゲートまで終わったときと、人が `ndf refactor release --pr <番号>` を打ったときだけである（`crossrefactor/cli.py` の `_release_held`）。マージの後のクリーンアップ（`ndf worktree merged`。工程「クリーンアップ」のプラン `contracts/templates/merged.json`）は、PR の head のブランチの worktree だけを外す。2026-12-01 には、`.worktrees/.ndf/` の下に作業場所が 55 個残っていた。その worktree 81 個のうち 80 個に NDF の lock が掛かっていた。81 個とも、追跡しているファイルの変更も、無視されない未追跡のファイルも無かった
+- **レーンの起動。** 計画を進める耐久ワークフロー（`progress/plan/run.py`）は、行（計画に並んだスプリントや開発ループの 1 件）を始める起動の前に、マシン全体の本数の上限だけを見る（`progress/lane/machine.py` の `admitted`）。上限に当たった起動は「待ち」（結果の `waiting`）として失敗に数えず、次の読み直しで数え直す
 - **空きを読む処理は無い**（`git grep -n -i -E 'disk_usage|statvfs|shutil\.disk' -- plugins/ndf/src plugins/ndf/contracts plugins/ndf/scripts` → 0 件、2026-12-01）
 
 ## 文脈と制約
@@ -33,7 +33,7 @@ graph TD
 - `--force` が要る削除は共通原則の C4 に当たり、承認ゲートを通らない経路では行えない。マージ後のクリーンアップは承認なしで流れるため、`--force` を使わずに外す
 - 共通の部品は、worktree の領域（子の表の M8）・cross-refactoring の領域（M4）・計画の領域（P3）の 3 つから読む。M8 と M4 は同じ順番（6）にあり、互いを import すると子の表の規則（IG2）に当たる
 - 設定のファイル（`.ndf/*.json`）にキーを足すときは、スキーマと保存先の表（`contracts/domains/ndf-files.json`）の `keys` をそろえる（規則 `spec-decl`）
-- 開いたリクエストが残る計画は完了しない（`run_decide` の I16）。新しい知らせは、閉じる条件を持たせる
+- 開いたリクエストが残る計画は完了しない（`run_decide` の既存の条件 I16）。そのため、新しく足す知らせのリクエストには閉じる条件を持たせる
 - uv が無い・`uv.lock` が無いリポジトリでも、worktree の作成とレーンの起動は今と同じに動く
 
 ## 解き方の全体像
@@ -49,10 +49,10 @@ graph TD
     M[工程 クリーンアップ] --> C[マージ済みの<br/>作業場所を片付ける]
 ```
 
-- この設計では、NDF が worktree を作るとき（`ndf worktree create`・cross-refactoring の作業場所・手元の最終ゲートの検証用の作業場所）、`uv.lock` があれば、worktree と同じファイルシステムにある uv のキャッシュで `uv sync` を打ち、`.venv` をキャッシュからのリンクで作る。AI が後で打つテストのコマンドは、その `.venv` をそのまま使う
-- この設計では、worktree を作る前と、行を始めるレーンの起動の前に、worktree の保存先とステートマシンの DB の保存先のファイルシステムの空きを読み、下限を下回れば作らない・起動しない。レーンでは起動を待ちにして、オーガナイザーへ `disk_low` のリクエストを 1 回知らせ、空きが戻って起動できたら閉じる
-- この設計では、工程「クリーンアップ」のプランが、PR の worktree の片付けに続けて `ndf refactor release --merged` を打ち、マージ済みの PR の作業場所を、NDF の lock を外したうえで `--force` を使わずに外す
-- この設計では、下限を `.ndf/worktree.json` の `disk.free_floor_gib` で変えられるようにし、書かなければファイルシステムの大きさの 10% と 5 GiB の大きい方になる
+- この設計では、NDF が worktree を作るとき、`uv.lock` があれば、worktree と同じファイルシステムにある uv のキャッシュで `uv sync` を打つ。`.venv` はキャッシュからのリンクで作る。worktree を作るときとは、`ndf worktree create`・cross-refactoring の作業場所・手元の最終ゲートの検証用の作業場所の 3 つである。AI が後で打つテストのコマンドは、その `.venv` をそのまま使う
+- この設計では、worktree を作る前と、行を始めるレーンの起動の前に、空きを読む。読むのは worktree の保存先とステートマシンの DB の保存先のファイルシステムで、下限を下回れば作らない・起動しない。レーンでは起動を待ちにして、オーガナイザーへ `disk_low` のリクエストを 1 回出して知らせる。空きが戻って起動できたら、そのリクエストを閉じる
+- この設計では、工程「クリーンアップ」のプランが、PR の worktree の片付けに続けて `ndf refactor release --merged` を打つ。このコマンドは、マージ済みの PR の作業場所を、NDF の lock を外したうえで `--force` を使わずに外す
+- この設計では、下限を `.ndf/worktree.json` の `disk.free_floor_gib` で変えられるようにする。書かなければ、ファイルシステムの大きさの 10% と 5 GiB の大きい方になる
 
 ## ドメインモデル
 
@@ -102,7 +102,7 @@ graph TD
 
 | 要素 | 責務 |
 | --- | --- |
-| 空きの確認（新設 `ndf.core.disk_space`） | 渡されたディレクトリ（無ければ最も近い親）のファイルシステムごとに空きと下限を求め、下回るものを返す。下限は設定 `disk.free_floor_gib`、無ければ上限の設定 `worktree.disk-floor` から求める。設定の形が違えば例外にする |
+| 空きの確認（新設 `ndf.core.disk_space`） | 渡されたディレクトリ（無ければ最も近い親）のファイルシステムごとに空きと下限を求め、下回るものを返す。下限は設定 `disk.free_floor_gib`、無ければ `contracts/limits/` の設定 `worktree.disk-floor` から求める。設定の形が違えば例外にする |
 | 依存物の共有（新設 `ndf.core.uv_share`） | worktree の根に `uv.lock` があり `uv` を打てるとき、worktree と同じファイルシステムの uv のキャッシュを選び、`uv sync --frozen --all-extras --all-groups` を打つ。結果（用意した・用意しない理由・失敗の末尾）を返す |
 | worktree の作成（`domains/worktree/create.py`・`cli.py`） | 作る前に空きを確かめ、作った後に依存物を共有する。止めた理由と警告を結果に載せる |
 | cross-refactoring の作業場所（`domains/crossrefactor/workspace.py`） | 作業場所を新しく作るときだけ空きを確かめる。作った worktree に依存物を共有する。マージ済みの PR の作業場所を一覧にして片付ける |
@@ -112,7 +112,7 @@ graph TD
 | レーンの起動（`progress/plan/run.py` の `launch_lane`） | 行を始める起動の前に空きを確かめ、下回れば待ちの結果（理由 `disk`）を返す |
 | 起動の許可（`progress/lane/machine.py`） | 待ちの理由に `disk` を足し、待ちの結果の形を作る |
 | 計画の判断（`progress/plan/run_decide.py`・`run_acts.py`） | 空きで待たせた起動があれば `disk_low` を 1 回知らせ、無くなれば閉じる |
-| 設定と表（`worktree.schema.json`・`ndf-files.json`・`locations.json`・上限の設定・停止理由の表・子の表） | キー `disk`、保存先の行 `uv-cache`、上限 `worktree.disk-floor`・`worktree.uv-share`、`infra_wait` の意味、PL1 のパッケージ |
+| 設定と表（`worktree.schema.json`・`ndf-files.json`・`locations.json`・`contracts/limits/` の設定・停止理由の表・子の表） | キー `disk`、保存先の行 `uv-cache`、上限 `worktree.disk-floor`・`worktree.uv-share`、`infra_wait` の意味、PL1 のパッケージ |
 | 手順書（`worktree`・`merged`・`cross-refactoring`・`development-workflow` の `parallel.md`） | 依存物の共有と空きの下限、作業場所の片付け、`disk_low` への対処を書く |
 
 ```mermaid
@@ -153,7 +153,7 @@ graph TD
 | `ndf refactor release --merged` | `--pr` の代わりに `--merged` を受ける（2 つは同時に渡せない）。`--work` は今と同じ | `items` に作業場所ごとの `kind: workspace`（`name` は作業場所のパス、`pr`、`result` は `removed`・`kept`・`open`、`kept` には `reason`）。`metrics` に `removed`・`kept` | PR の状態を読めなければ `status: stopped`・`cause.kind: transient`（何も消さない） | 新しいオプション。`--pr` の振る舞いは変えない |
 | レーンの起動の待ち（耐久ステップの結果） | — | `waiting.reason: disk` と `waiting.disks`（ディレクトリ・`free_gib`・`floor_gib` の並び） | 下限の設定の形が違えば `{"ok": false, "final": true, "detail": …}` | 待ちの理由に 1 つ足す。待ちを失敗に数えない扱いは変えない |
 | 計画のリクエスト `disk_low` | — | 中身は `kind: disk_low`・`lane: ""`・`detail`（空きと下限を GB で示す文）・`disks`。知らせのキーは `disk_low` | — | リクエストの種類に 1 つ足す |
-| 設定 `.ndf/worktree.json` の `disk` | `{"free_floor_gib": <0 以上の数>}`。0 は確認しない | — | 数でない・負ならスキーマに落ちる | キーを 1 つ足す。書かない利用者には既定の値が当たる |
+| 設定 `.ndf/worktree.json` の `disk` | `{"free_floor_gib": <0 以上の数>}`。0 は確認しない | — | 数でない・負なら、スキーマの検査で落ちる | キーを 1 つ足す。書かない利用者には既定の値が当たる |
 
 ## 処理の流れ
 
@@ -172,7 +172,7 @@ graph TD
     D -->|済み・不要| G[成功で返す]
 ```
 
-cross-refactoring の作業場所と、手元の最終ゲートの検証用の作業場所も、`git worktree add` の後に同じ依存物の共有を通す。空きを確かめるのは作業場所を新しく作るときだけで、再開と検証用の作業場所では確かめない（走っている実行を止めないため）。
+cross-refactoring の作業場所と、手元の最終ゲートの検証用の作業場所も、`git worktree add` の後に同じ依存物の共有を通す。空きを確かめるのは、作業場所を新しく作るときだけである。再開と検証用の作業場所では確かめない（走っている実行を止めないため）。
 
 行を始めるレーンの起動:
 
@@ -195,7 +195,13 @@ sequenceDiagram
     end
 ```
 
-マージ済みの作業場所の片付け（`ndf refactor release --merged`）は、このリポジトリの作業場所を今の保存先・前のバージョンの保存先から集め、PR の状態を GitHub から 1 回で読み、マージ済みの PR ごとに次を行う。PR のロックを待たずに取れなければ残す。取れたら、作業場所の worktree ごとに、利用者の lock・別のホストの lock・追跡しているファイルの変更があれば残し、無ければ NDF の lock を外して `git worktree remove`（`--force` なし）で外す。外せなかった worktree が無ければ、状態ファイルをログの記録だけにする（`--pr` の片付けと同じ）。
+マージ済みの作業場所の片付け（`ndf refactor release --merged`）は、次の順に進む。
+
+1. このリポジトリの作業場所を、今の保存先と前のバージョンの保存先から集める
+2. PR の状態を GitHub から 1 回で読む
+3. マージ済みの PR ごとに、PR のロックを待たずに取る。取れなければ残す
+4. 取れたら、作業場所の worktree ごとに見る。利用者の lock・別のホストの lock・追跡しているファイルの変更があれば残す。無ければ NDF の lock を外して、`git worktree remove`（`--force` なし）で外す
+5. 外せなかった worktree が無ければ、状態ファイルをログの記録だけにする（`--pr` の片付けと同じ）
 
 ## 非機能の実現方式
 
@@ -210,7 +216,7 @@ sequenceDiagram
 ### 決定 1: 2 つ目以降の worktree で空きを減らさないため、worktree を作るときに同じファイルシステムの uv のキャッシュから `.venv` を作る
 
 - **質問**: 同じ `uv.lock` の `.venv` を、worktree の間でどう実体に複写しないようにするか
-- **選んだ案**: NDF が worktree を作った直後に、worktree と同じファイルシステムの uv のキャッシュを使って `uv sync --frozen --all-extras --all-groups` を打つ。`.venv` は worktree ごとに別のディレクトリで、ファイルはキャッシュからのリンクになる。`uv run` は既定でほかのグループのパッケージを消さないため、AI が後で打つテストのコマンドはこの `.venv` をそのまま使う（2026-12-01 の実測で、別のキャッシュの設定の `uv run --frozen --all-extras` が増やした空きは 28 KB）
+- **選んだ案**: NDF が worktree を作った直後に、worktree と同じファイルシステムの uv のキャッシュを使って `uv sync --frozen --all-extras --all-groups` を打つ。`.venv` は worktree ごとに別のディレクトリで、ファイルはキャッシュからのリンクになる。`uv run` は既定でほかのグループのパッケージを消さない。そのため、AI が後で打つテストのコマンドはこの `.venv` をそのまま使う（2026-12-01 の実測で、別のキャッシュの設定の `uv run --frozen --all-extras` で減った空きは 28 KB）
 - 採らなかった案: `UV_PROJECT_ENVIRONMENT` で `uv.lock` ごとに 1 つの `.venv` を共有する（editable で入れたパッケージの `.pth` が 1 つの worktree を指し、ほかの worktree のテストが別の worktree のコードで走る）
 - 採らなかった案: 設定 `deps.copy_from_main` でメインディレクトリの `.venv` をハードリンクでコピーする（`.venv` の中のスクリプトと `.pth` が元のパスを指し、コピーした先では使えない）
 - 採らなかった案: セッションの環境変数 `UV_CACHE_DIR` を中継とセッション開始の hook で渡す（Claude Code と Codex で渡し方が違い、NDF の外で起動したセッションと外部 AI のコマンドでは効かない）
@@ -234,7 +240,7 @@ sequenceDiagram
 ### 決定 3: 依存物を用意できなくても作業を止めないため、共有の失敗は警告にして worktree の作成を成功で返す
 
 - **質問**: `uv sync` が失敗したとき（グループの衝突・取得の失敗・時間切れ）に、worktree の作成を止めるか
-- **選んだ案**: 止めない。`.venv` を消し、失敗の末尾を警告と `kind: uv_share` の項目に載せて成功で返す。時間の上限は上限の設定 `worktree.uv-share`（600 秒）に置く。AI のテストのコマンドは今と同じに `.venv` を作る
+- **選んだ案**: 止めない。`.venv` を消し、失敗の末尾を警告と `kind: uv_share` の項目に載せて成功で返す。時間の上限は `contracts/limits/` の設定 `worktree.uv-share`（600 秒）に置く。AI のテストのコマンドは今と同じに `.venv` を作る
 - 採らなかった案: 失敗したら worktree の作成を止める（共有はディスクの節約で、無くても作業は進められる）
 - **代償**: 失敗した worktree では、今と同じに約 500 MB を使う
 - 根拠: Value 5「待つだけで止まらない」（MVV バージョン 11）
@@ -251,7 +257,7 @@ sequenceDiagram
 ### 決定 5: 人の承認なしに流れる片付けで C4 に当たらないため、作業場所の worktree は NDF の lock を外してから `--force` を使わずに外す
 
 - **質問**: マージ済みの作業場所の worktree を、どう外すか
-- **選んだ案**: このホストが掛けた NDF の lock だけを外し、`git worktree remove` を `--force` なしで打つ。無視されたファイル（`.venv`・`.cross_refactoring/`）は git がそのまま消す。追跡しているファイルの変更・無視されない未追跡のファイル・利用者の lock・別のホストの lock がある worktree は外さずに理由を返し、人が `ndf refactor release --pr <番号>` を打てば今と同じに外せる。2026-12-01 に残っていた worktree 81 個は、どれもこの手順で外せる状態だった
+- **選んだ案**: このホストが掛けた NDF の lock だけを外し、`git worktree remove` を `--force` なしで打つ。無視されたファイル（`.venv`・`.cross_refactoring/`）は git がそのまま消す。追跡しているファイルの変更・無視されない未追跡のファイル・利用者の lock・別のホストの lock がある worktree は、外さずに理由を返す。人が `ndf refactor release --pr <番号>` を打てば、今と同じに外せる。2026-12-01 に残っていた worktree 81 個は、どれもこの手順で外せる状態だった
 - 採らなかった案: `--pr` の片付けと同じに `--force` で外す（承認ゲートを通らない経路で `--force` を打つと C4 に当たる）
 - 採らなかった案: マージ後のクリーンアップの退避（`trash.evacuate`）を使う（worktree の領域の部品で、cross-refactoring の領域から読めない。作業場所に退避の要るファイルは残っていなかった）
 - **代償**: 変更が残った worktree は人が片付けるまで残る
@@ -260,7 +266,7 @@ sequenceDiagram
 ### 決定 6: 満杯になる前に止めるため、空きの下限の既定をファイルシステムの大きさの 10% と 5 GiB の大きい方にする
 
 - **質問**: 空きの下限の既定の値をいくつにするか（要求の未決）
-- **選んだ案**: ファイルシステムごとに、大きさの 10% と 5 GiB の大きい方を下限にする。割合と最小は上限の設定 `worktree.disk-floor`（`factor` 0.1・`gib` 5）に置く。2026-11-30 の 290 GB のボリュームなら 29 GB で止まり、空き 26 GB の時点で新しい作業は始まらなかった
+- **選んだ案**: ファイルシステムごとに、大きさの 10% と 5 GiB の大きい方を下限にする。割合と最小は `contracts/limits/` の設定 `worktree.disk-floor`（`factor` 0.1・`gib` 5）に置く。この既定なら、2026-11-30 の 290 GB のボリュームでは空き 29 GB で止まる。空きが 26 GB だった時点では、新しい作業は始まらなかったことになる
 - 採らなかった案: 決まった量（例: 10 GiB）だけにする（ディスクの大きさで余裕の割合が大きく変わる）
 - 採らなかった案: 下限を置かずに満杯の手前（例: 1 GiB）で止める（止めた後も走っている作業がテストと `.venv` で空きを使い、DB の書き込みが落ちうる）
 - **代償**: 大きなディスクでは、まだ空きが多い時点で新しい作業が止まる。設定で下げられる
@@ -388,7 +394,7 @@ sequenceDiagram
 
 | 項目 | 内容 |
 | --- | --- |
-| 実際の並列開発での空きの減り | 2 つ目の `.venv` の減りは 2026-12-01 の実測で 0.8% だった。レーンが並ぶ実際の計画で 10% 以下に収まるかは、リリースの後にこの環境で worktree を 2 つ作って `df` と `du -s` を比べて確かめる（要求のリリース後の確認の計画の条件 1） |
+| 実際の並列開発での空きの減り | 2 つ目の `.venv` の減りは 2026-12-01 の実測で 0.8% だった。レーンが並ぶ実際の計画で 10% 以下に収まるかは、リリースの後にこの環境で worktree を 2 つ作って `df` と `du -s` を比べて確かめる（要求仕様書の「リリース後の確認の計画」の条件 1） |
 | 前から残る作業場所の状態 | 2026-12-01 には 81 個の worktree がどれも `--force` なしで外せる状態だった。リリースの時点で変更を持つ worktree が増えていれば、その分は残る。リリースの後の最初のクリーンアップで `.worktrees/.ndf/` を見て確かめる（同じ計画の条件 7） |
 | `.ndf/var/uv-cache` の増え方 | 依存のバージョンを上げるたびに増えるが、速さは測っていない。リリースの後 1 か月の大きさを `du -s` で測り、増え続けるなら片付けを別の課題にする |
 | `--all-groups` で解けないリポジトリ | 互いに衝突するグループを持つ uv のプロジェクトでは `uv sync` が失敗し、決定 3 のとおり共有されない。利用先で起きる割合は、利用先の worktree の作成の警告で分かる |
