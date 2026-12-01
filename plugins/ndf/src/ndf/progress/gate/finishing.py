@@ -450,7 +450,7 @@ def _finish_drafts(
             outputs = {**outputs, model.MVV_KEY: report["outputs"][model.MVV_KEY]}
     if held and design_record.applies(v.snap, read.stage):
         # 承認資料に載せる記録は `finish` の時点で組む。組めなければ回答待ちに入らず断る（足りない値の名前を返す）
-        payload[design_record.HELD_KEY] = design_record.build(outputs.get("reviewed"), outputs.get("design_units"))
+        payload[design_record.HELD_KEY] = design_record.from_outputs(outputs)
     kind = FINISH_HELD if held else "manual_finished"
     done = model.EventDraft(kind, command.ACTOR, a.stage, reason=a.reason, payload=payload, rev=v.rev)
     draft, dropped = stages.outputs_draft(read.stage, v.rev, outputs, command.ACTOR)
