@@ -35,10 +35,8 @@ from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, merge_approval
 from ndf.core.plan import cli as plan_cli
-from ndf.core.plan import runner as plan_runner
 from ndf.progress import (
     approval_decide,
-    carry,
     command,
     definition,
     delivery_decide,
@@ -48,6 +46,7 @@ from ndf.progress import (
     model,
     redo,
     requirements_stage,
+    run_failed,
     run_view,
     stages,
     store,
@@ -68,6 +67,7 @@ from ndf.progress.folding import (
     step_progress,
 )
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
+from ndf.progress.run_failed import APPROVAL_STALE, failed_gaps, failed_routes, stale_routes
 from ndf.progress.run_approval import approved_seen, consume_answer, prior_approval, standing_approval
 from ndf.progress.run_view import (
     ACTOR,
@@ -91,7 +91,8 @@ from ndf.progress.run_view import (
     sync_warnings,
 )
 
-TOOL = __package__.rpartition(".")[2]
+TOOL = run_failed.TOOL
+carry_path = run_failed.carry_path  # 外から呼ぶ名前（`gate.entry`・テスト）
 
 
 # 回答の語（承認・変更要求・承認しない）
@@ -223,8 +224,7 @@ def decide(v: View) -> Move:
 # --- 結果 JSON ------------------------------------------------------------------------------
 
 
-def _cmd(*args: str, ask: tuple[str, ...] = ()) -> dict[str, Any]:
-    return result.command(TOOL, *args, ask=ask)
+_cmd = run_failed.cmd
 
 
 def _listen_choices(step: stages.StepDef) -> list[str]:
@@ -256,41 +256,6 @@ def _gate_routes(machine_id: str, m: Move) -> dict[str, Any]:
     return out
 
 
-def failed_routes(machine_id: str, stage: str) -> dict[str, Any]:
-    """失敗した行で conductor が選ぶ手（回答の語彙の retry・finish・cancel）。"""
-    return {
-        "retry": _cmd("retry", machine_id, stage, ask=("reason",)),
-        "finish": _cmd("finish", machine_id, stage, ask=("output", "reason")),
-        "cancel": _cmd("cancel", machine_id, ask=("reason",)),
-    }
-
-
-# 承認の後に承認の対象が変わった・有効な承認が無いマージの停止理由（`ndf ci merge --production-gate stale`。#4409）
-APPROVAL_STALE = plan_runner.APPROVAL_STALE
-
-
-def carry_path(root: Path, machine_id: str) -> Path:
-    """会話で受けた設計 PR の回答の保存先（`approval_stale` で止まった工程ごと。場所はこの関数が決め、会話のセッションに選ばせない）。"""
-    return carry.path(root, machine_id)
-
-
-def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """`approval_stale` で止まった工程の経路。工程を最初から流し直す記録（routes の retry。理由は approval_stale）と、
-    記録した工程を流して承認ゲートに今の承認の対象で質問し直させる `ndf progress next`（結果の next）をこの順で返す。
-
-    `retry` はいつも `--carry` を持つ（会話の回答のファイルの有無を、結果を作る時点で決めない。会話のセッションは最初の結果を受けてから
-    ファイルを書くので、有無で付けるとファイルを書いた後に打つ `retry` に付かず、会話の回答が読み込まれない）。`--carry` はファイルが
-    無ければ読み込まずに流し直す。ファイルがあるときの案内は結果の summary に書く（`gate.entry.present`）。
-
-    `ndf ci merge` は状態機械の ID と工程を知らないので、止まったプランの結果からは写さず、ここで組む（#4409 の決定 4・5）。
-    """
-    routes = {
-        "retry": _cmd("retry", machine_id, stage, "--reason", APPROVAL_STALE, "--carry"),
-        "cancel": _cmd("cancel", machine_id, ask=("reason",)),
-    }
-    return routes, _cmd("next", machine_id)
-
-
 def _metrics(v: View, m: Move) -> dict[str, Any]:
     out: dict[str, Any] = {"machine_id": v.machine_id, "rev": v.rev, "state": v.whole, "move": m.action}
     if m.stage is not None:
@@ -298,25 +263,6 @@ def _metrics(v: View, m: Move) -> dict[str, Any]:
     if m.step is not None:
         out["step"] = m.step.id
     return out
-
-
-def _failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> list[dict[str, str]]:
-    """`incomplete` の失敗の欠けの一覧。形の整った欠けがあればそれを返し、無ければ止まったステップと理由の欠けを 1 件補う（#4857）。
-
-    結果の形は `incomplete` に 1 件以上の欠けを求める。古い事象（`gaps` を持たない）も同じ規則で補う。`incomplete` 以外は空。
-    """
-    if causes.kind_of(cause) != "incomplete":
-        return []
-    keys = ("kind", "name", "reason")
-    ok = (
-        [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)]
-        if isinstance(gaps, list)
-        else []
-    )
-    if ok:
-        return ok
-    detail = cause.get("detail")
-    return [{"kind": "step", "name": step or "unknown", "reason": detail if isinstance(detail, str) and detail else "欠けの詳細が無い"}]
 
 
 def _failed_report(v: View, m: Move) -> dict[str, Any]:
@@ -327,7 +273,7 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
     kind = kind if kind is not None and causes.has(kind) else "unknown"
     detail = cause["detail"] if isinstance(cause.get("detail"), str) and cause["detail"] else f"工程 {m.stage.name} が失敗した"
     summary = f"工程 {m.stage.name} が失敗した: {detail}"
-    gaps = _failed_gaps(cause, p.get("step"), p.get("gaps"))
+    gaps = failed_gaps(cause, p.get("step"), p.get("gaps"))
     extra = {"gaps": gaps} if gaps else {}
     if kind == APPROVAL_STALE:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
@@ -801,7 +747,7 @@ def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepPro
         why = f"ステップ {step.id} が {APPROVAL_STALE} で止まったので、レビューから流し直す"
         back = design_record.stale_step_drafts(v, s, step.id, causes.kind_of(cause), why)
         gaps = res.report.get("gaps") if causes.kind_of(cause) == "incomplete" else None
-        return [*back, _failed_with(s, step.id, v.rev, cause, _failed_gaps(cause, step.id, gaps))]
+        return [*back, _failed_with(s, step.id, v.rev, cause, failed_gaps(cause, step.id, gaps))]
     errs = definition.validate_io(step.output_ref, res.report) if step.output_ref and res.status == result.OK else []
     if errs:
         return [_failed(s, step.id, v.rev, "bad_report", _step_gap_detail(step, res.report, errs))]
