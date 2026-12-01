@@ -92,6 +92,7 @@ graph TD
 - **当たるモード**: スプリントのステートマシンを作るすべてのモード
 - **壊れうる箇所と扱い**:
   - 結果のスキーマは `additionalProperties: false` なので、スキーマに `cause` を足さずに出力だけ変えると、結果の検査で落ちる。スキーマ・生成した規約の文書・出力を同じ変更に入れる
+  - **移行**: 要らない。記録（失敗の事象）の形と保存先を変えず、表示のときに既にある記録から原因を取り出すだけだからである。古い記録で原因の形が違っても `cause` が `null` になるだけで、書き直す記録は無い。結果のスキーマ（`contracts/schemas/io/progress.result.schema.json`）はコマンドの出力の形を決めるもので、保存された記録の形ではない。`cause` を足しても、書き直す保存データは無い
   - この変更が触る `command.py`・`progress.result.schema.json`・`commands.md` のうち、同じスプリントの #5006（ https://github.com/devbasex/ai-plugins/issues/5006 ）も作り直すのは `commands.md` だけである。#5006 は、レーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更である。どちらも `ndf check --write-spec` の生成なので、後にマージする側が生成し直せば食い違いは残らない
 
 ### 代表のリポジトリでの振る舞い

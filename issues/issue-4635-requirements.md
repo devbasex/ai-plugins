@@ -34,7 +34,7 @@ NDF の並列開発計画（以下、計画）は、複数の課題を同時に�
 ### エンジニア向けの補足
 
 - 終わったサブエージェントの見分け方は `_ended_subagent` で、サブエージェントの記録の最後の `assistant` の `stop_reason` が終わりを示し、未回答の `tool_use` が無ければ終わりとみなす
-- この振る舞いは既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time`（[plugins/ndf/tests/domains/relay/test_relay_observe.py](../plugins/ndf/tests/domains/relay/test_relay_observe.py)）が固定している。2026-12-01 に `pytest plugins/ndf/tests/domains/relay/test_relay_observe.py plugins/ndf/tests/progress/test_plan_run_stall.py -k "4036 or subagent"` で 42 件が通ることを確かめた
+- この振る舞いは既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time`（[plugins/ndf/tests/domains/relay/test_relay_observe.py](../plugins/ndf/tests/domains/relay/test_relay_observe.py)）が固定している。このテストが縛る「本当に終わったサブエージェントを数から外す」振る舞いは、受け入れ条件 3 で保つ側に当たる。この要求で変えるのは、待っているだけのサブエージェントの扱いだけである。テストを残すか書き換えるかは設計が決める（設計書の「影響と危険」）。2026-12-01 に `pytest plugins/ndf/tests/domains/relay/test_relay_observe.py plugins/ndf/tests/progress/test_plan_run_stall.py -k "4036 or subagent"` で 42 件が通ることを確かめた
 - 閾値の 10 分は [plugins/ndf/contracts/limits/parallel-run.idle.json](../plugins/ndf/contracts/limits/parallel-run.idle.json) の 600 秒
 
 ## 事象
@@ -93,9 +93,10 @@ conductor がバックグラウンドのサブエージェントの完了を待�
       結果: そのレーンの判定は止まり（`idle_conductor`）にならず、`background` は 1 以上になる
 - [ ] 2. 条件 1 の状態で見張り（`ndf lanes wait`）が回っても、そのレーンの止まりのリクエストは開かない
 - [ ] 3. サブエージェントが作業を終えて conductor へ結果を返し、走っているバックグラウンドの作業が 0 件のまま 10 分を過ぎたら、これまでと同じく止まり（`idle_conductor`）と判定する（退行しない）
-      前提の確認: `pytest plugins/ndf/tests/progress/test_plan_run_stall.py -k subagent` の `test_a_conductor_idle_after_its_subagent_finished_is_a_stall` が通る（2026-12-01、NDF 11.0.61 のコード）
+      変更の前に確かめた事実: `pytest plugins/ndf/tests/progress/test_plan_run_stall.py -k subagent` の `test_a_conductor_idle_after_its_subagent_finished_is_a_stall` が、NDF 11.0.61 のコードで通る（2026-12-01）。つまり、この退行を見る側の振る舞いは今も働いている。合否の確かめ方は、変更の後にも同じテストが通ることである
+      あわせて、サブエージェントが終わったかを決める処理（`observe.py`）は 11.0.45 と 11.0.61 で差が無く（`git diff ndf--v11.0.45 ndf--v11.0.61 -- plugins/ndf/src/ndf/domains/relay/observe.py` が空）、条件 1 の不具合は 11.0.61 にも残る
 - [ ] 4. サブエージェントの記録が読めないときは、これまでと同じくそのサブエージェントを走っているものとして数え、止まりと判定しない（退行しない）
-      前提の確認: `test_4036_a_subagent_that_cannot_be_read_or_runs_is_counted` が通る（2026-12-01）
+      変更の前に確かめた事実: `test_4036_a_subagent_that_cannot_be_read_or_runs_is_counted` が NDF 11.0.61 のコードで通る（2026-12-01）。合否の確かめ方は、変更の後にも同じテストが通ることである
 - [ ] 5. 条件 1 の状態を再現するテストがあり、直す前のコードでは落ちる
 
 ## 影響
@@ -105,7 +106,7 @@ conductor がバックグラウンドのサブエージェントの完了を待�
 | 公開インタフェース | 変わらない（`ndf lanes status` と `ndf lanes wait` の出力の形は同じで、判定の結果だけが正しくなる） |
 | 重さ | オーガナイザーが誤った止まりの知らせを受け、画面を読んで確かめる手間が出る。計画の進行そのものは止まらない。回避は、知らせを受けたら conductor の画面を読み、待っていればリクエストを閉じること |
 | データ | 変わらない |
-| 既存の振る舞い | サブエージェントを待つ conductor の判定が、止まり（`idle_conductor`）から動いている（`alive`）に変わる |
+| 既存の振る舞い | サブエージェントを待つ conductor の判定が、止まり（`idle_conductor`）から、ラッパーが動いているときの判定（`alive`）に変わる。`alive` は「動いているか・正常に待っているか・止まったか」の 3 つのうち「動いている」の側である。「正常に待っている」の判定（`waiting_answer` など）は承認ゲートや質問の回答を待つときのもので、この要求では使わない。受け入れ条件 1 が求めるのは、止まり（`idle_conductor`）にならないことである |
 
 ## ドメインイベント
 
@@ -142,7 +143,7 @@ conductor がバックグラウンドのサブエージェントの完了を待�
 
 | # | 条件 | 推した出所 | この要求での扱い |
 | --- | --- | --- | --- |
-| S1 | 見張りはシェルの作業だけを数え、サブエージェントの待ちを数えていない（直し方は `background` にサブエージェントを数えること） | 元の Issue の「何が起きたか」と「期待する結果」の 1 つ目 | 採らない（11.0.45 で既に数えていた。「今の姿」）。止まりと判定しないことは受け入れ条件 1・2 |
+| S1 | 見張りはシェルの作業だけを数え、サブエージェントの待ちを数えていない（直し方は `background` にサブエージェントを数えること） | 元の Issue の「何が起きたか」と「期待する結果」の 1 つ目 | 原因の推定は採らない（11.0.45 で既にサブエージェントを数えていたことを確かめた。「今の姿」）。求める結果（待っている間を止まりと判定しないこと）は受け入れ条件 1・2 で採る |
 | S2 | 判定できないときは、止まりのリクエストを開く前に、ラッパーの画面か記録でサブエージェントの有無を確かめる | 元の Issue の「期待する結果」の 2 つ目 | 含まない（画面を読む方法は解き方で、設計が決める。記録が読めないときに止まりにしないことは受け入れ条件 4） |
 | S3 | supervisor のフェーズは 10 分を超えるのがふつうで、フェーズごとに誤った知らせが出うる | 元の Issue の「影響」 | 「なぜ困るか」の根拠 |
 

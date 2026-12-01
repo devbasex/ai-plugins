@@ -143,7 +143,7 @@ plugins/ndf/
 | `github_reader` | `progress/plan/base_watch.py` | 新設 | `(repo: str) -> Callable[[list[int]], dict[int, Optional[BaseStatus]]]` | 計画のレーンのリポジトリの値（リモートの URL）から `<所有者>/<リポジトリ>` を解き、`GitHub(...).base_statuses` を返す。認証の値は耐久ワークフローのプロセスの中で 1 回だけ得て、すべてのリポジトリと読み直しで使い回す |
 | `read_statuses` | `progress/plan/base_watch.py` | 新設 | `(found: Sequence[Target], reader: Callable[[str], Callable[[list[int]], dict[int, Optional[BaseStatus]]]]) -> tuple[dict[tuple[str, int], Optional[BaseStatus]], set[str]]` | 番号をリポジトリごとに分けて、リポジトリごとに 1 回だけ読む。読めたものを（リポジトリ, 番号）ごとに、読めなかったリポジトリを集合で返す |
 | `classify` | `progress/plan/base_watch.py` | 新設 | `(found: Sequence[Target], statuses: Mapping[tuple[str, int], Optional[BaseStatus]], failed: set[str], limit: int) -> Watched` | レーンごとに衝突・遅れ・該当なし・読めないを決め、衝突か遅れのレーンの知らせ（キー・本文・中身）を作る（純粋な関数） |
-| `watch` | `progress/plan/base_watch.py` | 新設 | `(root: Path, found: Sequence[Target], unread: Sequence[str], reader: Callable[[str], Callable[[list[int]], dict[int, Optional[BaseStatus]]]] = github_reader) -> Watched` | `threshold`・`read_statuses`・`classify` を順に呼び、読み直しへ返す 1 つの入口 |
+| `watch` | `progress/plan/base_watch.py` | 新設 | `(root: Path, found: Sequence[Target], unread: Sequence[str], reader: Callable[[str], Callable[[list[int]], dict[int, Optional[BaseStatus]]]] = github_reader) -> Watched` | `threshold`・`read_statuses`・`classify` を順に呼び、読み直しへ返す 1 つの入口。引数 `unread`（`targets` の 2 つ目の返り。スプリントの記録を読めず `Target` を作れなかったレーン）を、`classify` が返す読めないレーンに足して `Watched.unread` にする担い手である |
 
 - `targets`
   - 事前条件: 計画のステートマシンを読むトランザクションの中で呼ぶ（`observe` の `with _conn(spec)` の中）
@@ -161,6 +161,8 @@ plugins/ndf/
   - 副作用: `reader` が返す関数を通して GitHub を読む
 - `watch`
   - 事後条件: 例外を上げない。GitHub を読めなかった・番号の無い読み直しでも、`Watched` を返す
+  - 事後条件: `Watched.unread` は、引数 `unread` のレーンと、`classify` が読めないと決めたレーン（読めなかったリポジトリのレーン・`UNKNOWN` のレーン）の和で、重複を除く。`classify` は `unread` を受けないので、引数 `unread` を `Watched.unread` へ入れるのは `watch` だけである。これを落とすと、スプリントの記録を読めなかったレーンは関係にも読めないレーンにも現れず、`_base_withdrawable` がそのレーンの開いている知らせを閉じてしまい、不変条件 I2 に反する
+  - `reader` を呼ぶ前に例外が起きる箇所（`threshold`）は既定値で続ける（下の異常系の表）ので、`unread` は例外の有無によらず `Watched.unread` に入る
   - 副作用: `threshold` と `read_statuses` の副作用
 
 ### 異常系の処理
@@ -232,7 +234,7 @@ plugins/ndf/
 | `github_reader` | 2 つのリポジトリで続けて 2 回呼んでも、認証の値を読む関数（テストダブル）が 1 回だけ呼ばれる | 無し | 認証の値を読む関数が `GitHubError` を上げた次の呼び出しでは、もう一度読む |
 | `read_statuses` | 同じリポジトリの 3 本で `reader` を 1 回呼び、番号が 3 つ渡る | 番号 0 個で呼ばない。2 つのリポジトリで 2 回呼ぶ（非機能） | 片方のリポジトリが `GitHubError` なら、そのリポジトリだけが読めなかった集合に入り、もう片方は読める |
 | `classify` | 衝突は `conflicting`、遅れ 200 は `behind`（受け入れ条件 1・3） | 遅れ 199 は該当なし（受け入れ条件 4）。`limit` 50 で遅れ 50 は `behind` | `UNKNOWN` と読めなかったリポジトリのレーンは読めない（受け入れ条件 7）。閉じた Pull Request は該当なし |
-| `watch` | 上の 3 つをつないで `Watched` を返す | 番号 0 個で `reader` を呼ばない | `reader` が例外を上げても例外を上げない |
+| `watch` | 上の 3 つをつないで `Watched` を返す。引数 `unread` のレーンが `Watched.unread` に入る（不変条件 I2） | 番号 0 個で `reader` を呼ばない。そのときも引数 `unread` のレーンは `Watched.unread` に入る | `reader` が例外を上げても例外を上げない |
 
 ## 読み直し
 
@@ -354,7 +356,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_notice_bases` | 衝突の関係から `Report`（`base_behind`・番号・`conflicting`）が 1 つ出る（受け入れ条件 1） | 同じ写しで 2 回回しても開く手は 1 回（受け入れ条件 5・I1）。遅れが 400 に増えても開き直さない（受け入れ条件 3） | `base_judged` 偽で何もしない |
-| `_base_withdrawable` | 衝突でなくなると閉じる手（受け入れ条件 6・I3）。実行中でなくなったレーンと閉じた Pull Request も閉じる | 遅れから衝突へ変わると、遅れを閉じてから衝突を開く | 問い合わせが失敗した回と `UNKNOWN` のレーンは閉じない（受け入れ条件 7・I2） |
+| `_base_withdrawable` | 衝突でなくなると閉じる手（受け入れ条件 6・I3）。実行中でなくなったレーンと、マージされたか閉じられた Pull Request も閉じる。スプリントの記録を読めなかったレーン（`watch` が `Watched.unread` に入れたもの）の知らせは閉じない（I2） | 遅れから衝突へ変わると、遅れを閉じてから衝突を開く | 問い合わせが失敗した回と `UNKNOWN` のレーンは閉じない（受け入れ条件 7・I2） |
 | `decide` | 既存の `-k "stall or launch"` の 318 件がそのまま通る（受け入れ条件 10） | 無し | GitHub を読めない回にも、起動と止まりの知らせが同じ回に出る（受け入れ条件 7） |
 
 ## 計画の状態
