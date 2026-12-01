@@ -64,7 +64,7 @@ graph TD
 | 出力 | `items` の要素に `cause`（object か null）が増える。object は `kind`（string）と `detail`（string）の 2 つだけを持つ |
 | 失敗の形 | 変わらない。原因が読めないときは `cause` を `null` にし、終了コードも結果の `status` も変えない |
 | 互換性 | 足すだけで、今のキー（`stage`・`phase`・`state`・`label`・`at`・`reason`・`gates`・`outputs`）と値は変わらない |
-| 置く場所と検査 | `progress.result.schema.json` の `items` の要素の `properties` に `cause` を足し、`ndf check --write-spec` で `commands.md` を作り直す。CI の規約の検査が、生成の食い違いと、スキーマに無いキーを返す出力を落とす |
+| 置く場所と検査 | `progress.result.schema.json` の `items` の要素の `properties` に `cause` を足し、`ndf check --write-spec` で `commands.md` を作り直す。生成の食い違いと、スキーマに無いキーを返す出力は、CI の既存の規約の検査がこれまでも落としている。この変更では CI に手を入れない |
 
 ## 決定の記録
 

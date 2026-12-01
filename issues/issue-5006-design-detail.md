@@ -4,6 +4,20 @@
 
 既存の関数のシグネチャは変えない。読み直し（`run.observe`）・判断（`run_decide`）・計画の状態（`status_of`）は、責務だけを変える。`snapshot_of` に引数を足さず、GitHub の読み取りの結果は `observe` が新設の `with_base` で写しへ載せる。
 
+この文書の語は、次の意味で使う。詳しくは設計文書の「ドメインモデル」と「用語」にある。
+
+| 語 | 意味 |
+| --- | --- |
+| 計画 | NDF の並列開発計画。複数の課題を同時に進める単位で、状態を計画のステートマシン（DB）に持つ |
+| レーン | 計画の中で 1 つの作業の流れを受け持つ単位。レーンごとに AI のセッション（conductor）が動き、自分のブランチと Pull Request を持つ |
+| スプリント | レーンが 1 回に進める作業のまとまり。工程の進み具合と、開いた Pull Request の番号（文脈の `pr`）を記録する |
+| オーガナイザー | 計画全体を見張り、レーンへ指示する AI。知らせを受けて対応する |
+| 計画の耐久ワークフロー | 計画を最後まで進める処理。60 秒ごとに計画とレーンの状態を読み直す（読み直し）。各ステップの返りを記録し、中断した後は記録を再生して再開する |
+| 写し | 読み直しのステップが返すスナップショット（`Snapshot`）。耐久ワークフローが記録し、再開のときはこの記録を使う。このため `observe` は記録に残らない副作用を持たない |
+| 知らせ・リクエスト | 知らせの実体は、計画のステートマシンに書くオーガナイザー宛てのリクエストである。「開く」はリクエストを書くこと、「閉じる」は理由を付けてリクエストを閉じることである。リクエストのキーは DB が振る識別子、知らせのキー（`base:<レーン>/<番号>/<状態>`）は同じ知らせを 2 度開かないための識別子である |
+| 止まり・止まりの知らせ | レーンが進まなくなった状態（stall）と、それを知らせるリクエスト（`lane_stalled`）。この設計は止まりの知らせの開閉の型をそのまま使う |
+| 手 | 判断が返す操作の 1 つ（開く操作・閉じる操作 `Withdraw` など） |
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
@@ -48,7 +62,9 @@ plugins/ndf/
 
 設計文書の「設計の結果」の `plugins/ndf/src/ndf/progress/plan/cli.py` は変えない。`_cmd_status` は `status_of` の返りをそのまま出すので、`base` は `status_of` が載せれば出る。
 
-| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+「役割」の列は、種類が新設の行ではファイルの役割を、変更の行ではこの設計で足す・変える部分だけを書く（ファイルの今の役割の全体ではない）。
+
+| パス | 種類 | 役割（変更の行は、この設計で足す・変える部分） | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | 番号ごとのベースブランチとの関係の GraphQL の選択と、返りを詰める型を持つ | 無し（標準ライブラリだけ） | モジュール `github_pulls`・クラス `BaseStatus` | `base_status_selection`（新設）・`BaseStatus.from_graphql`（新設） |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 番号の並びのベースブランチとの関係を、エイリアスをまとめた GraphQL で読む | `github_pulls` | クラス `GitHub` | `GitHub.base_statuses`（新設） |
@@ -184,7 +200,10 @@ plugins/ndf/
 | 遅れとみなすコミット数の既定 | 設定値 | `contracts/limits/parallel-run.base-behind.json` の `commits` | 200 |
 | プロジェクトの上書き | 設定値 | `.ndf/project.json` の `workflow.base_behind_commits`（形は `contracts/schemas/project-workflow.schema.json`） | 無し（省ける） |
 
-- 本文（`detail`）は「レーン <レーン> の Pull Request #<番号> がベースブランチ <ベースブランチ> と衝突している（遅れ <数> コミット）。レーンの conductor にベースブランチのマージを促す」の形にする。遅れのときは「衝突している」を「から <数> コミット遅れている」にする。遅れが None なら括弧の部分を省く
+- 本文（`detail`）は「レーン <レーン> の Pull Request #<番号> がベースブランチ <ベースブランチ> と衝突している（遅れ <数> コミット）。レーンの conductor にベースブランチのマージを促す」の形にする。遅れのときは「衝突している（遅れ <数> コミット）」を「から <数> コミット遅れている」に置き換え、括弧を付けない。衝突で遅れが None なら括弧の部分を省く。できあがる本文は次のとおりである
+  - 衝突: 「レーン lplace の Pull Request #4998 がベースブランチ main と衝突している（遅れ 312 コミット）。レーンの conductor にベースブランチのマージを促す」
+  - 遅れ: 「レーン lplace の Pull Request #4998 がベースブランチ main から 312 コミット遅れている。レーンの conductor にベースブランチのマージを促す」
+  - 本文はオーガナイザーが読む知らせの文で、「促す」のはオーガナイザーである
 - 上限値の表の `read_by` には `ndf.progress.plan.base_watch` を書く
 
 ### 並行と排他
@@ -286,7 +305,7 @@ plugins/ndf/
 | `_notice_bases` | `progress/plan/run_decide.py` | 新設 | `(state: RunState) -> RunState` | 写しの関係のうち、知らせると決めたキー（`noticed`）にも開いている知らせのキーにも無いものを、`Report(lane, key, detail, BASE_BEHIND, facts)` にして知らせる前の知らせ（`unreported`）へ置く |
 | `_base_withdrawable` | `progress/plan/run_decide.py` | 新設 | `(snap: Snapshot) -> list[Withdraw]` | 読めた読み直しで、開いている `base_behind` の知らせのうちキーが関係から消え、レーンが読めないレーンに無いものを閉じる手にする |
 | `_withdrawable` | `progress/plan/run_decide.py` | 変更 | 変えない（`(snap: Snapshot) -> list[Withdraw]`） | 止まりの知らせの閉じる手に、`_base_withdrawable` の手を続けて返す |
-| `_after_withdraw` | `progress/plan/run_decide.py` | 変更 | 変えない | 閉じたリクエストを、止まりの知らせの並びに加えて `base_requests` からも外す |
+| `_after_withdraw` | `progress/plan/run_decide.py` | 変更 | 変えない | 閉じたリクエストを、これまでどおり止まりの知らせの並び（`stall_requests`）から外し、`base_requests` からも外す |
 | `decide` | `progress/plan/run_decide.py` | 変更 | 変えない | 読み直しの結果を受けたとき、`_notice_stalls` の後に `_notice_bases` を通す |
 
 - `_notice_bases`

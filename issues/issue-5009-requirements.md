@@ -70,14 +70,14 @@
 
 - [ ] 1. 前提: スプリントの工程が 1 回失敗し、その事象に原因（種類 `base_conflict`、説明「Pull Request がベースブランチと衝突している」）が記録されている
       操作: `ndf progress show <ID>` を打つ
-      結果: その工程の一覧の項目の `cause` が、種類 `base_conflict` と、その説明を持つ
+      結果: その工程の一覧の項目の `cause` が、種類 `base_conflict` と、その説明を持つ。形は失敗の事象の原因と同じキーのオブジェクト `{"kind": "base_conflict", "detail": "Pull Request がベースブランチと衝突している"}` である
 - [ ] 2. 同じ工程が 2 回失敗し、原因の種類が 1 回目と 2 回目で違うとき、一覧の項目の `cause` は 2 回目の原因になる
 - [ ] 3. 失敗した後に打ち直して、状態が失敗でなくなった工程（実行中・完了など）の一覧の項目の `cause` は空（`null`）になる
 - [ ] 4. 1 度も失敗していない工程の一覧の項目の `cause` は空（`null`）になる
 - [ ] 5. 失敗の事象に原因が無いか、形が違う（古い記録など）とき、一覧の項目の `cause` は空（`null`）になり、`ndf progress show` は失敗しない
 - [ ] 6. 一覧の項目のこれまでのキー（`stage`・`phase`・`state`・`label`・`at`・`reason`・`gates`・`outputs`）と値は、これまでと同じになる（退行しない）
       前提の確認: `pytest plugins/ndf/tests/progress -k show` が通る（2026-12-01、40 件）
-- [ ] 7. コマンドの規約（`plugins/ndf/docs/contracts/commands.md`）の `ndf progress show` の `items` の要素に `cause` が載り、規約の生成の検査が通る
+- [ ] 7. コマンドの規約（`plugins/ndf/docs/contracts/commands.md`）の `ndf progress show` の `items` の要素に `cause` が載り、規約の生成の検査が通る。`commands.md` は手で書かず、結果のスキーマから `ndf check --write-spec` で生成する。規約の生成の検査は、生成し直した結果と `commands.md` の食い違いを落とす CI の既存の検査である
 
 ## 影響
 
@@ -92,7 +92,7 @@
 | # | イベント | 引き金 | 失敗したとき | 順序の前提 |
 | --- | --- | --- | --- | --- |
 | E1 | 工程が失敗し、原因を記録した | 工程を流す作業の失敗 | — | — |
-| E2 | 見張る側が `ndf progress show` で一覧を読んだ | オーガナイザーか conductor の確認 | 記録が読めなければ今と同じく止まりを返す | E1 |
+| E2 | 見張る側が `ndf progress show` で一覧を読んだ | オーガナイザーか conductor の確認 | 記録（スプリントのステートマシンの DB）そのものが読めなければ、今と同じく結果の `status` を `stopped` にして返す。原因の形が違うだけのときは受け入れ条件 5 のとおり `ok` で返す | E1 |
 | E3 | 工程を打ち直し、状態が失敗でなくなった | conductor の打ち直し | — | E1（受け入れ条件 3） |
 
 ## 検証手段
