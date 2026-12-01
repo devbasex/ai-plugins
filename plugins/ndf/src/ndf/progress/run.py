@@ -25,7 +25,7 @@ import functools
 import json
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -300,6 +300,21 @@ def _metrics(v: View, m: Move) -> dict[str, Any]:
     return out
 
 
+def _failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> list[dict[str, str]]:
+    """`incomplete` の失敗の欠けの一覧。形の整った欠けがあればそれを返し、無ければ止まったステップと理由の欠けを 1 件補う（#4857）。
+
+    結果の形は `incomplete` に 1 件以上の欠けを求める。古い事象（`gaps` を持たない）も同じ規則で補う。`incomplete` 以外は空。
+    """
+    if causes.kind_of(cause) != "incomplete":
+        return []
+    keys = ("kind", "name", "reason")
+    ok = [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)] if isinstance(gaps, list) else []
+    if ok:
+        return ok
+    detail = cause.get("detail")
+    return [{"kind": "step", "name": step or "unknown", "reason": detail if isinstance(detail, str) and detail else "欠けの詳細が無い"}]
+
+
 def _failed_report(v: View, m: Move) -> dict[str, Any]:
     assert m.stage is not None
     p = event_payload(m.event) if m.event is not None else {}
@@ -308,11 +323,13 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
     kind = kind if kind is not None and causes.has(kind) else "unknown"
     detail = cause["detail"] if isinstance(cause.get("detail"), str) and cause["detail"] else f"工程 {m.stage.name} が失敗した"
     summary = f"工程 {m.stage.name} が失敗した: {detail}"
+    gaps = _failed_gaps(cause, p.get("step"), p.get("gaps"))
+    extra = {"gaps": gaps} if gaps else {}
     if kind == APPROVAL_STALE:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
         summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
-    return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name))
+    return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name), **extra)
 
 
 def report(v: View, m: Move) -> dict[str, Any]:
@@ -747,9 +764,12 @@ def answer(st: store.Store, machine_id: str, stage: str, value: str, reason: str
 # --- work（next が起動する作業） ----------------------------------------------------------------
 
 
-def _failed_with(s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any]) -> model.EventDraft:
-    """行を失敗にする事象の下書き（停止理由と、止まったステップ）。"""
-    return model.EventDraft(FAILED, ACTOR, s.name, payload={"cause": cause, "step": step}, rev=rev)
+def _failed_with(s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any], gaps: Sequence[Mapping[str, Any]] = ()) -> model.EventDraft:
+    """行を失敗にする事象の下書き（停止理由と、止まったステップ。欠けがあれば `gaps` へ載せる）。"""
+    payload: dict[str, Any] = {"cause": cause, "step": step}
+    if gaps:
+        payload["gaps"] = [dict(g) for g in gaps]
+    return model.EventDraft(FAILED, ACTOR, s.name, payload=payload, rev=rev)
 
 
 def _failed(s: stages.StageDef, step: Optional[str], rev: int, kind: str, detail: str) -> model.EventDraft:
@@ -772,7 +792,8 @@ def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepPro
         # 未了に戻す事象は実行中の行にしか書けないので、失敗の事象より先に置く
         why = f"ステップ {step.id} が {APPROVAL_STALE} で止まったので、レビューから流し直す"
         back = design_record.stale_step_drafts(v, s, step.id, causes.kind_of(cause), why)
-        return [*back, _failed_with(s, step.id, v.rev, cause)]
+        gaps = res.report.get("gaps") if causes.kind_of(cause) == "incomplete" else None
+        return [*back, _failed_with(s, step.id, v.rev, cause, _failed_gaps(cause, step.id, gaps))]
     errs = definition.validate_io(step.output_ref, res.report) if step.output_ref and res.status == result.OK else []
     if errs:
         return [_failed(s, step.id, v.rev, "bad_report", _step_gap_detail(step, res.report, errs))]
