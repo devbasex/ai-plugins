@@ -287,9 +287,11 @@
       "files": [
         "plugins/ndf/src/ndf/domains/crossrefactor/closing.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
-        "plugins/ndf/tests/domains/crossrefactor/test_drive.py"
+        "plugins/ndf/src/ndf/adapters/github_actions.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_drive.py",
+        "plugins/ndf/tests/adapters/test_github_actions.py"
       ],
-      "lines": 250,
+      "lines": 290,
       "criteria": [
         "4879:8",
         "4879:29"

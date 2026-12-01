@@ -24,7 +24,7 @@ s/domains/crossrefactor/    target.py*  resume_decide.py*  lint_gate.py*  lint_d
                             report_decide.py  items_decide.py  prompt_decide.py  allocation.py
                             allocation_history_decide.py  workspace.py  launch.py  store.py
 s/domains/crossreview/      finish_decide.py  report_decide.py
-s/adapters/                 publish.py
+s/adapters/                 publish.py  github_actions.py
 s/core/route/               launch_scripts.py
 s/progress/                 refactor_values.py  gate/asking.py
 c/                          schemas/result.schema.json  schemas/limits.schema.json
@@ -80,6 +80,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `s/domains/crossrefactor/store.py` | 変更 | 状態のキーの説明（モジュールの説明だけ） | なし | `store` | — |
 | `s/domains/crossreview/finish_decide.py`・`report_decide.py` | 変更 | 共通の語と行の形を使う | `core/converge/ending` | 同左 | `SIGNED_OFF`・`_test_runs` |
 | `s/adapters/publish.py` | 変更 | コメントの編集 | `github` | `Publisher` | `edit_comment`（新設） |
+| `s/adapters/github_actions.py` | 変更 | 開始時の失敗したジョブの実行し直し | `github` | `github_actions` | `rerun_failed_jobs`（新設） |
 | `s/core/route/launch_scripts.py` | 変更 | 既定の起動の並び | `identity` | `launch_scripts` | `refactor_launch`（変更）。`REFACTOR_WITH_PR`（削除） |
 | `s/progress/refactor_values.py` | 変更 | 既定の起動の値 | `launch_scripts`・`means` | `refactor_values` | `_test_check`（新設）・`_default_launch`（変更） |
 | `s/progress/gate/asking.py` | 変更 | 承認資料の欄 | `ending` | `asking` | `refactor_lines`（新設）・`material`（変更） |
@@ -580,14 +581,15 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | テストの確かめの基準（`merges` の `source: pr_head` で自分のコミットを含まない一番新しい行の `commit`、無ければ `start_head`）の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。`wait` が真なら終わりを待ち、`baseline.checks` に記録する。待ちの上限で実行中か割り当て待ちのチェックが残れば止める |
+| `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | テストの確かめの基準（`merges` の `source: pr_head` で自分のコミットを含まない一番新しい行の `commit`、無ければ `start_head`）の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。失敗で終わったテストのチェックがあり、そのコミットが `baseline.reruns` に無ければ、名前を返さずに `github_actions.rerun_failed_jobs` で失敗したジョブを実行し直し、コミットを `baseline.reruns` に足して保存し、そのチェックを終わっていないものとして扱う。`wait` が真なら終わりを待ち、`baseline.checks` に記録する。待ちの上限で実行中か割り当て待ちのチェックが残れば止める |
+| `rerun_failed_jobs` | `adapters/github_actions.py` | 新設 | `(hub: GitHub, run_id: int) -> None` | 実行 `run_id` の失敗したジョブを実行し直す（`POST /actions/runs/<id>/rerun-failed-jobs`）。`run_id` は落ちたチェックのジョブから `GitHub.job` で読む |
 | `conclude` | 同上 | 新設 | `(c: Closing) -> str` | 静的解析・push・判定・直し・原因の項目の戻しを回し、終わり方を返す |
 | `hand_off` | 同上 | 新設 | `(c: Closing, cause: str, failed: Sequence[str], *, push: bool) -> NoReturn` | PR の落ちとして直す担当へ渡す。`blame` があれば `finish_blame(cleared=False)` で終える。`push` なら今の HEAD を送り、`--pushed-out` に PR の先頭を書き、`final` を `stopped`（`kind` は `cause`）にして、結果 JSON の `metrics.failed_tests` に落ちたものの名前を載せて `GateStopped` を出す |
 | `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る。`reverted` は「戻した」の項目ごとに `{item, reason, culprit}` を作り、`culprit` には項目の `reverted_as` をそのまま写す。値は `"culprit"`・`"suspected"`・`"involved"` の列挙で、`undo_items` のキー `culprit`・`suspected`・`involved` と同じ名前である。`reverted_as` の無い「戻した」項目は `"culprit"` にする。この設計では項目を戻すすべての経路（`settle`・`_undo_item`）が書くので、無いのはこの変更より前の版が書いた状態ファイルだけである。前の版で項目を戻したのは項目自身の確かめで落ちた場合だけだったので、原因に当たる |
 | `post_plan_comment` | 同上 | 新設 | `(port: CommentPort, work: git.Git, pr: int, state: dict, save: Save, outcome: str) -> str` | PR の計画のコメントを 1 件に保って書く |
 | `publish` | 同上 | 新設 | `(c: Closing, kind: str, detail: str) -> dict[str, str]` | 出口の処理。コメント・完了報告・`outcome` の行 |
 
-- `start_failed` — 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す。副作用: GitHub の読み取り（待つ場合は同じ予算で）、状態の保存
+- `start_failed` — 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す。ただし、そのコミットで初めての失敗なら実行し直して名前を返さない（決定 18）。副作用: GitHub の読み取り（待つ場合は同じ予算で）、失敗したジョブの実行し直し（コミットごとに 1 回まで）、状態の保存
 - `conclude` — 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, reverted}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`。副作用: `start_failed`、`enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`culprit_gate`、push。順序: 最初の push の前は、`enforce` の前に `start_failed(wait=False)` を読む。開始時のテストが失敗で終わっていれば、静的解析の修正担当を起動せずに `ci-fix` へ渡す。落ちたテストの上で静的解析を直しても、直した後の先頭でやり直すことになるためである（決定 18）
 - `hand_off` — 事後条件: 状態と作業場所の自分のコミットは残る。状態に `blame` は残らず、新しい順に戻した項目はすべて巻き込み（`rejected` の行も `suspected` も無し）になる。理由の文に、落ちたチェックか suite の名前と、直す担当（`ci-fix`・`fix`）で直して PR へ push してから打ち直すことを書く。結果 JSON の `metrics.failed_tests` に、落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名を、重ねずに並べる。副作用: `finish_blame`（`blame` があるとき）、push（`push` のとき）、`--pushed-out` の書き込み、計画のコメントの編集、状態の保存
   - `metrics.failed_tests` に載せるのは、プランの枝の `ndf route repeat` が同じ原因を `cause_key`（`core/route/__init__.py`）で数え、このキーが停止の種類と `metrics.failed_tests` だけを比べるためである。載せないと、どの `pr_ci_failed` も同じキーになり、原因の違う渡しが続くだけで `same_cause`（2）を超えて `fix_limit` で人へ戻る
@@ -637,6 +639,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `start_failed` | チェックを読めない | 通信・認証 | `GitHubError` | 呼び出し元へ返す | `transient` | 打ち直せる |
+| `start_failed` | 実行し直せない | GitHub Actions でないチェック・`run_id` が無い・要求の拒否 | `GitHubError`・応答の欠け | `baseline.reruns` に足し、実行し直さずに名前を返す | `pr_ci_failed` | `ci-fix` へ渡す。同じコミットで実行し直しを試し直さない |
 | `start_failed` | 待ちの上限で実行中か割り当て待ちのチェックが残る | CI の遅れ | `Reading` の `running`・`queued` | 止める（`final` は `stopped`） | `ci_pending`・`infra_wait`・`wait_timeout` | push しない。打ち直すと待ち直す |
 | `conclude` | 停止の理由に当たる | 衝突・push・CI の待ち・安全網 | 各部品の `GateStopped`・`DriveStopped` | 止める（`final` に `stopped`・`kind`・`detail`） | 停止理由 | 打ち直すと最終ゲートから |
 | `hand_off` | push の拒否 | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | 打ち直すと送ってから渡す |
@@ -656,7 +659,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None。直した PR の先頭をマージした後は、そのコミットのチェックを読む | 失敗なら担当を起動しない。待ちの上限で実行中なら停止 |
+| `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None。直した PR の先頭をマージした後は、そのコミットのチェックを読む。初めての失敗は実行し直して None、`baseline.reruns` にあるコミットの失敗は名前を返す | 実行し直した後も失敗なら担当を起動しない。実行し直しを拒まれたら名前を返す。待ちの上限で実行中なら停止 |
 | `conclude`・`hand_off` | 衝突も失敗も無ければ完了 | 前からの失敗だけで責了。`ok` で返る。項目がすべて戻れば見送り。新しい順の戻しが `rounds` 周に達すると、残る組を戻さずに `pr_ci_failed` | 上限で原因の項目だけが戻る。組をすべて戻しても落ちれば push して `pr_ci_failed`。渡した後は `blame` が無く、`metrics.failed_tests` に落ちたものの名前がある。停止の後の打ち直しは提案・実装を起動しない |
 | `ending_output` | 責了と完了が違う値。戻した項目の `culprit` が `culprit`・`suspected`・`involved` のどれかになる。項目の検証で戻した項目は `culprit` | マージが無ければ `base_merged` が偽。`reverted_as` の無い戻した項目は `culprit` | — |
 | `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない。他人のコメントは目印があっても編集せず、新しく作る |
