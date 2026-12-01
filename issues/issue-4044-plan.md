@@ -28,7 +28,11 @@
 
 ## タスク分解
 
-テストの範囲は `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress -q -n 4` である。
+テストの範囲は次のコマンドである。
+
+```bash
+uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress -q -n 4
+```
 
 ### Task 1: 通常の起動と再起動も、ハブが要求の held を数える
 
@@ -109,7 +113,7 @@
 ## 切り戻し手順
 
 - スプリントの PR のマージの前は、スプリントブランチを破棄すれば戻る
-- マージの後は revert の PR で戻す。バージョン 2 の索引は `plan_id`・`cwd`・`plan` を持つので、戻した後の起動の許可も読める（旧いコードの `machine.py` の `_read_index` は `version` を確かめず、この 3 項目だけを確かめる）
+- マージの後は revert の PR で戻す。バージョン 2 の索引は `plan_id`・`cwd`・`plan` を持つので、戻した後の起動の許可も読める。旧いコードの `machine.py` の `_read_index` は `version` を確かめず、この 3 項目だけを確かめる
 
 ## 完了の定義
 
