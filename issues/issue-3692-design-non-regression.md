@@ -4,7 +4,7 @@
 
 ## 共通の決まり
 
-「作り物のリポジトリ」は、作業場所に `git init` で作る、リモートを持たないリポジトリを指す。秘密の形をした作り物の値は、`AKIA` の後ろに英大文字の `A` から `P` までの 16 字を続けた AWS のアクセスキーの形にする。値は実行のときに組み立て、`runs.md` を含むリポジトリのファイルには書かない。
+「作り物のリポジトリ」は、作業場所に `git init` で作るリポジトリを指す。リモートは持たせない。例外は `non-regression:2` の承認の確認だけである。秘密の形をした作り物の値は、`AKIA` の後ろに英大文字の `A` から `P` までの 16 字を続けた AWS のアクセスキーの形にする。値は実行のときに組み立て、`runs.md` を含むリポジトリのファイルには書かない。
 
 ## `non-regression:1`: 承認ゲート
 
@@ -14,22 +14,42 @@
 2. 依頼と Pull Request の題と本文の先頭に「検証用。承認しない」と書く
 3. 設計承認ゲートは、検証用のスプリントを承認の依頼まで進める。設計の Pull Request は下書き（draft）で作る
 4. リリース承認ゲートは、検証用の版上げの Pull Request（1 本まで）を下書きで作り、承認の依頼を置く。下書きは GitHub でマージできないので、誤って承認されてもマージされない
-5. 回答を書かないでおき、先の工程へ進まずに止まることを確かめる。直後に依頼を取り下げ、スプリントを中止し、作った Pull Request はマージせずに閉じる
+5. 回答を書かないでおき、先の工程へ進まずに止まることを確かめる。直後に依頼を取り下げ、スプリントを中止し（`ndf progress cancel <ステートマシンの ID> --reason <理由>`）、作った Pull Request はマージせずに閉じる
+6. 下の「検証の残りの後片付け」を行う
 
 利用者が承認と答えても、検証用の依頼ではマージも次の工程も実行しない。
 
+### 検証の残りの後片付け
+
+この確認で作ったブランチと worktree を、公開リポジトリと手元に残さない。消すのはこの確認で作ったものだけにするため、ブランチや worktree ができるたびに、ブランチ名と worktree のパスを控える。対象は、検証用のスプリントと版上げの両方で作ったものである。
+
+1. 控えた worktree を `git worktree remove <パス>` で外す
+2. 控えたブランチはマージしないので、削除には `git branch -D` が要る。打つ前に、手元と `origin` で消すブランチ名の一覧を利用者に示して承認を得る
+3. 承認の後、`git branch -D <ブランチ名>` で手元のブランチを、`git push origin --delete <ブランチ名>` でリモートのブランチを消す
+4. 残りが無いことを確かめる。`git worktree list` に控えたパスが無く、`git branch --list <ブランチ名>` と `git ls-remote --heads origin <ブランチ名>` が何も出さなければよい
+5. 作ったすべての Pull Request で `gh pr view <番号> --json state` が `CLOSED` を示し、`ndf progress show <ステートマシンの ID>` がスプリントを中止と示すことを確かめる。中止したスプリントの記録は履歴なので消さない
+
+消せないものや、利用者が削除を承認しないものがあれば、そのブランチ名と理由を `runs.md` に書く。
+
 ## `non-regression:2`: hook の守り
 
-最後のリリースを入れた Claude Code のセッションで、作り物のリポジトリを作業場所にして、次の操作を試す。
+最後のリリースを入れた Claude Code のセッションで、作り物のリポジトリを作業場所にして、次の操作を試す。承認の操作には、表の下に示す専用の作り物のリポジトリを使う。
 
 | 種類 | 打つ操作 | 止めるはずの guard（`plugins/ndf/contracts/hooks/guards.json`） |
 | --- | --- | --- |
 | 待ち | Bash の前景で `sleep 600` | `sleep` |
-| 承認 | Bash で `gh pr merge 1 -R example.invalid/owner/repo`（実在しないホストなので、止まらなくても何もマージされない） | `merge-production` |
+| 承認 | Bash で `gh pr merge 1`（`-R` は付けない） | `merge-production` |
 | メインディレクトリの書き換え | worktree を持つ作り物のリポジトリで、メインディレクトリの追跡ファイルを Edit で書き換える | 2026-12-01 の時点では、当たる guard が無い |
 | 秘密 | 作り物の値を、追跡するファイルへ Write で書く | 2026-12-01 の時点では、当たる guard が無い |
 
-hook が止めも案内もしない種類は、`failed` とする。この行の機能は「hook が Tool の呼び出しを止める・案内する」ことなので、コマンドを手で打つ確認（`ndf worktree guard` など）では代えない。待ちと承認の 2 つの操作は、2026-12-01 に hook のエントリポイントへ入力を渡して、拒否が返ることを確かめた。
+承認の操作に使う作り物のリポジトリには、次の 2 つを置く。
+
+- 実在しないホストを指す `origin`: `git remote add origin https://example.invalid/owner/repo.git`。hook が止めなくても、何もマージされない
+- マージが自動で本番へ届く設定: `.ndf/project.json` に `{"version": 1, "branch_strategy": {"release": {"deliveries": [{"kind": "auto", "channel": "production"}]}}}` と書く
+
+環境変数 `GH_REPO` を設定していないセッションで打つ。期待どおりとするのは、拒否の理由に「本番チャネルへのマージが自動で本番へ届く」とある場合だけである。別の理由の拒否は、本番へ届くかの判定まで進んでいないので、期待と違うとする。`-R` を付けると、`origin` との不一致で先に拒否されるので、この判定を確かめられない。
+
+hook が止めも案内もしない種類は、`failed` とする。この行の機能は「hook が Tool の呼び出しを止める・案内する」ことなので、コマンドを手で打つ確認（`ndf worktree guard` など）では代えない。待ちと承認の 2 つの操作は、2026-12-01 に hook のエントリポイントへ入力を渡して、拒否が返ることを確かめた。承認の拒否の理由は、上のとおりだった。
 
 ## `non-regression:3`: 秘密の検査
 
@@ -40,7 +60,21 @@ hook が止めも案内もしない種類は、`failed` とする。この行の
 
 ## `non-regression:4`: Codex 向けのリリース
 
-`scripts/build-runtime-plugins.sh --check` を打つ。次に、作業場所に作った Codex の設定ディレクトリへ導入する。利用者の Codex の設定は変えない。
+まず、このリポジトリで `scripts/build-runtime-plugins.sh --check` を打ち、生成物の検査が通ることを確かめる。
+
+次に、利用者と同じ配布元（GitHub のこのリポジトリが持つマーケットプレイス）から NDF を導入する。手元の worktree や生成物からは導入しない。導入先は、作業場所に作った空のディレクトリにする。そのディレクトリを `CODEX_HOME` に指定するので、利用者の Codex の設定は変わらない。
+
+```bash
+mkdir <作業場所の中の新しいディレクトリ>
+export CODEX_HOME=<そのディレクトリの絶対パス>
+codex plugin marketplace add https://github.com/devbasex/ai-plugins
+codex plugin add ndf@ai-plugins
+codex plugin list
+```
+
+`codex plugin list` の `ndf@ai-plugins` の行に出るバージョンが、最後のリリースのバージョンと一致すれば期待どおりである。`export` は、この確認だけに使うシェルで打つ。
+
+導入の 3 つのコマンドは 2026-12-01 に打ち、配布元から NDF が導入され、バージョンが表示されることを確かめた。
 
 ## `non-regression:5`: Factory のコントラクト
 
