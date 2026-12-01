@@ -30,7 +30,7 @@
 | `src/ndf/adapters/publish.py` | コメントの編集 |
 | `src/ndf/core/route/launch_scripts.py`・`src/ndf/progress/refactor_values.py`・`src/ndf/progress/gate/asking.py` | 既定の起動と承認資料の欄 |
 | `contracts/templates/cross-refactoring.json`・`check.json` | PR の落ちを直す担当へ渡す枝 |
-| `contracts/` の `schemas/result.schema.json`・`schemas/limits.schema.json`・`schemas/io/refactor.args.schema.json`・`schemas/io/refactor.result.schema.json`・`workflow/context.schema.json`・`workflow/stages/refactor.json`・`limits/cross-refactoring.effect-floor.json`*・`limits/cross-refactoring.saved-ref.keep.json`* | 出力の語彙、工程の定義、上限の方針 |
+| `contracts/` の `schemas/result.schema.json`・`schemas/limits.schema.json`・`schemas/io/refactor.args.schema.json`・`schemas/io/refactor.result.schema.json`・`workflow/context.schema.json`・`workflow/stages/refactor.json`・`limits/cross-refactoring.effect-floor.json`*・`limits/cross-refactoring.saved-ref.keep.json`*・`limits/cross-refactoring.blame-rounds.json`* | 出力の語彙、工程の定義、上限の方針 |
 | `pyproject.toml`・`uv.lock`・`docs/contracts/commands.md` | 依存 `lizard==1.26.1` と、生成するコマンドの仕様書 |
 | `skills/cross-refactoring/` の `SKILL.md`・`docs/`・`prompts/`、`skills/development-workflow/references/approval-request.md` | 手順書と指示のテンプレート |
 | `.ndf/project.json`（根） | テストのチェックと静的解析の suite |
@@ -138,7 +138,7 @@
 
 ### Task 16: 終了処理を終わり方の判定へ切り替える
 - **対象ファイル:** `src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/cli.py`・`src/ndf/domains/crossrefactor/final_gate.py`・`src/ndf/domains/crossrefactor/final_gate_decide.py`・`src/ndf/domains/crossrefactor/local_gate.py`・`src/ndf/domains/crossrefactor/prompt_decide.py`・`tests/domains/crossrefactor/_drive_world.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/domains/crossrefactor/test_gate_and_probe.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** `conclude`・`hand_off`・`ending_output` を作る。直しの上限で自分の失敗が残れば、Task 26 の部品で原因の項目だけを戻して次の周へ進み、自分の組をすべて戻しても落ちれば、push して停止 `pr_ci_failed` で渡す（`hand_off`）。`_steps`・`_summary`・`_done` と `cli._run` を 3 つの終わり方に合わせる。push の前に `lint_gate.enforce` を呼ぶ。`run_gate`・`ensure_mergeable`・`final_gate_decide.cause` を削除し、`check_fix` は記録を返す。停止の記録は必ず `status` を持つ。`final_fix` の指示文を「テストと検査」にする。手元の経路は Task 20 まで今の `run_local_gate` を呼び、`check_fix` の戻り値を今と同じ停止にする
+- **変更内容:** `conclude`・`hand_off`・`ending_output` を作る。直しの上限で自分の失敗が残れば、Task 26 の部品で原因の項目だけを戻して次の周へ進み、自分の組をすべて戻しても落ちるか、新しい順の戻しが周の上限に達すれば、push して停止 `pr_ci_failed` で渡す（`hand_off`）。`hand_off` は新しい順の戻しの記録（`blame`）を `finish_blame(cleared=False)` で消し、結果 JSON の `metrics.failed_tests` に落ちたものの名前を書く。終わり方の見送りは、残る組の数でなく、採った項目のうち戻していないものの数（`kept`）が 0 かで決める。`_steps`・`_summary`・`_done` と `cli._run` を 3 つの終わり方に合わせる。push の前に `lint_gate.enforce` を呼ぶ。`run_gate`・`ensure_mergeable`・`final_gate_decide.cause` を削除し、`check_fix` は記録を返す。停止の記録は必ず `status` を持つ。`final_fix` の指示文を「テストと検査」にする。手元の経路は Task 20 まで今の `run_local_gate` を呼び、`check_fix` の戻り値を今と同じ停止にする
 - **満たす受け入れ条件:** 4879:1・4879:6・4879:7・4879:8・4879:9・4879:10・4879:11・4879:13・4879:16・4879:19・4879:27・4879:30
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -197,8 +197,8 @@
 - **進め方:** テスト駆動は適用しない（文書と設定。手順書の文言を照合するテストは書かない）。条件 7・25 は読んで確かめ、条件 12 は違反を 1 件ずつ作って手元で落ちることを確かめる
 
 ### Task 26: 原因の項目を探して戻す部品を作る
-- **対象ファイル:** `src/ndf/domains/crossrefactor/culprit_decide.py`・`src/ndf/domains/crossrefactor/culprit_gate.py`・`tests/domains/crossrefactor/test_culprit.py`
-- **変更内容:** `live_segments`・`probe_for`・`next_newest`・`settle_blame` と、`bisect`・`revert_culprit`・`step_newest`・`finish_blame`・`settle` を作る。手元で再現できる落ちは二分探索で原因の組だけを戻し、再現できない落ちは新しい順に 1 組ずつ戻す。打ち消しは Task 8、二分探索は Task 13 の `culprit`、`rejected` の行は Task 11 の部品を使う。原因でない組が残ることを実際の git のリポジトリで確かめる
+- **対象ファイル:** `src/ndf/domains/crossrefactor/culprit_decide.py`・`src/ndf/domains/crossrefactor/culprit_gate.py`・`contracts/limits/cross-refactoring.blame-rounds.json`・`tests/domains/crossrefactor/test_culprit.py`
+- **変更内容:** `live_segments`・`probe_for`・`next_newest`・`settle_blame` と、`bisect`・`revert_culprit`・`step_newest`・`finish_blame`・`settle` を作る。手元で再現できる落ちは二分探索で原因の組だけを戻し、再現できない落ちは新しい順に 1 組ずつ戻す（CI の経路は上限の方針 `cross-refactoring.blame-rounds` の 3 周まで）。新しい順の戻しで落ちが消えた項目は `suspected` にし、`rejected` の行は二分探索で決めた原因にだけ書く。打ち消しは Task 8、二分探索は Task 13 の `culprit`、`rejected` の行は Task 11 の部品を使う。原因でない組が残ることを実際の git のリポジトリで確かめる
 - **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

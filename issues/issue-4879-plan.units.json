@@ -479,6 +479,7 @@
       "files": [
         "plugins/ndf/src/ndf/domains/crossrefactor/culprit_decide.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/culprit_gate.py",
+        "plugins/ndf/contracts/limits/cross-refactoring.blame-rounds.json",
         "plugins/ndf/tests/domains/crossrefactor/test_culprit.py"
       ],
       "lines": 390,
