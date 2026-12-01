@@ -100,9 +100,8 @@ def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, lau
     return ended
 
 
-def resume_tests(run: Any, launch: Launcher) -> Optional[str]:
-    """止まったラウンドテストから続ける。レビューの判定は、指摘の修正の記録があれば修正が要った、無ければ収束だった。"""
-    record = store.last_round(run.data)
+def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional[str]:
+    """`record`（止まったラウンド）のラウンドテストから続ける。レビューの判定は、指摘の修正の記録があれば修正が要った、無ければ収束だった。"""
     record["verdict"] = CHANGES_REQUIRED if "fix" in record else fin.CONVERGED
     round_no = int(record.get("round") or len(store.list_of(run.data, store.ROUNDS)))
     return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)

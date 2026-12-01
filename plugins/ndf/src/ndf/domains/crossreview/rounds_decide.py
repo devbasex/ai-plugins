@@ -25,6 +25,8 @@ from ndf.domains.crossreview import finish_decide as fin
 
 # ラウンドの記録のキー（`rounds[].kind`・`extended`・`last`）と状態の変更要求の回数のキー
 KIND, EXTENDED, LAST, GATE_REJECTIONS = "kind", "extended", "last", "gate_rejections"
+# ラウンドの記録の区分のキー（`--round-pool` の値。無い記録は既定の区分 `""`）
+POOL = "pool"
 # 修正の前の判定で critical と同じに扱う項目があった最後のラウンドが持つキー（再開でテストから続けたときに延長ラウンドを足すかを決める）
 CRITICAL_KEY = "critical_like"
 # `rounds[].kind` の値
@@ -101,6 +103,17 @@ def kind_of(row: Mapping[str, Any]) -> str:
     return EXTENSION if row.get(KIND) == EXTENSION else NORMAL
 
 
+def pool_of(row: Mapping[str, Any]) -> str:
+    """ラウンドを数える区分。`pool` を持たない記録は既定の区分 `""` に数える。"""
+    pool = row.get(POOL)
+    return pool if isinstance(pool, str) else ""
+
+
+def in_pool(rounds: Sequence[Mapping[str, Any]], pool: str) -> list[Mapping[str, Any]]:
+    """同じ区分のラウンドだけを、並びを保って返す。"""
+    return [r for r in rounds if isinstance(r, Mapping) and pool_of(r) == pool]
+
+
 def _count(rounds: Sequence[Mapping[str, Any]], kind: str) -> int:
     return sum(1 for r in rounds if isinstance(r, Mapping) and kind_of(r) == kind)
 
@@ -127,25 +140,52 @@ def _start(last: Mapping[str, Any], rejected: bool, reusable: bool) -> Start:
     return Start.RERUN
 
 
-def plan(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool) -> RoundPlan:
-    """起動の扱いと PR を通した数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
-    判定待ちの記録が `kind` を持たなければ `ValueError`。"""
+def plan(
+    rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool, pool: str = ""
+) -> RoundPlan:
+    """起動の扱いと、`pool` の区分で数えた数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
+    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
-    counted = max(counts.rejections, counts.recorded_rejections)
-    used = (_count(rounds, NORMAL), _count(rounds, EXTENSION))
+    named = bool(pool)
+    # 承認ゲートの変更要求の加算は既定の区分だけに認める（名前付きの区分へは足さない）
+    counted = 0 if named else max(counts.rejections, counts.recorded_rejections)
+    mine = in_pool(rounds, pool)
+    used = (_count(mine, NORMAL), _count(mine, EXTENSION))
     base = RoundPlan(Start.FIRST, counts.max_rounds, counts.reserve + counted, counted, *used)
     if pending is not None:
         return base._replace(start=Start.PENDING)
     if not rounds:
         return base
-    last = rounds[-1]
-    start = _start(last, counts.rejections > counts.recorded_rejections, reusable)
+    whole_last = rounds[-1]
+    rejected = not named and counts.rejections > counts.recorded_rejections
+    if rejected and mine:
+        return base._replace(start=Start.REJECTED)
+    if not rejected and reusable and whole_last.get("verdict") in _REUSABLE:
+        # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
+        return base._replace(start=Start.REUSE)
+    if not mine:
+        return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
+    last = mine[-1]
+    start = _start(last, False, False)
     if start is not Start.RESUME:
         return base._replace(start=start)
     extended = last.get(EXTENDED)
     stopped = kind_of(last)
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
+
+
+def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
+    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。"""
+    advice = (
+        "この区分の上限に達したので止めた。承認ゲートの変更要求の回数は、名前付きの区分の予備延長枠には足さない"
+        if pool
+        else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
+    )
+    return (
+        f"{f'区分 {pool} の' if pool else 'PR を通した'}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
+        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}"
+    )
 
 
 def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
