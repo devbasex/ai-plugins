@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.adapters import agents, claude, claude_choice, run_log
+from ndf.adapters.judge_reply import Reply
 
 # 判断用の子にはプロジェクトや利用者の設定、シェル、MCP、サブエージェントを渡さない。
 _DISABLE = ("shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "plugins", "hooks")
@@ -20,7 +21,7 @@ _FAILURES = {
 }
 
 
-def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str, prompt: str, timeout: float) -> claude.ClaudeReply:
+def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str, prompt: str, timeout: float) -> Reply:
     with tempfile.TemporaryDirectory(prefix="ndf-codex-judge-") as temporary:
         cwd = Path(temporary)
         paths = agents.AgentPaths.at(cwd / "judge")
@@ -65,7 +66,13 @@ def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str,
         events = agents.codex_events(paths.out)
         reply = _reply(status, events, answer_path)
         recorder = claude.launch_recorder
-        if reply.launched and recorder is not None and run.choice is not None and hasattr(recorder, "record_codex"):
+        if (
+            status.seconds is not None
+            and status.exit_code is not None
+            and recorder is not None
+            and run.choice is not None
+            and hasattr(recorder, "record_codex")
+        ):
             try:
                 recorder.record_codex(agents.codex_usage(events), run.meta("ask"), run.choice)
             except (OSError, ValueError) as exc:
@@ -73,7 +80,7 @@ def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str,
         return reply
 
 
-def _reply(status: agents.AgentStatus, events: list[dict[str, Any]], answer: Path) -> claude.ClaudeReply:
+def _reply(status: agents.AgentStatus, events: list[dict[str, Any]], answer: Path) -> Reply:
     if status.state != agents.AgentState.DONE:
         failure = _FAILURES.get(status.state)
         if status.state == agents.AgentState.FAILED:
@@ -81,11 +88,11 @@ def _reply(status: agents.AgentStatus, events: list[dict[str, Any]], answer: Pat
                 failure = claude.Failure.LAUNCH
             elif agents.codex_refused(events):
                 failure = claude.Failure.MODEL_REFUSED
-        got = claude.ClaudeReply.failed("", f"Codex: {status.shown}", failure=failure)
+        got = Reply(error=f"Codex: {status.shown}", failure=failure)
     else:
         text = agents.whole_output(answer)
         try:
-            got = claude.ClaudeReply(True, json.loads(text), text, 0.0)
+            got = Reply(answer=json.loads(text), raw=text)
         except json.JSONDecodeError:
-            got = claude.ClaudeReply.failed(text, "Codex の回答を JSON として読めない")
-    return got._replace(launched=status.seconds is not None and status.exit_code is not None, seconds=status.seconds)
+            got = Reply(raw=text, error="Codex の回答を JSON として読めない")
+    return got._replace(seconds=status.seconds)

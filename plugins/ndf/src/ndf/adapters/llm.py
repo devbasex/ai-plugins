@@ -29,6 +29,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from ndf.adapters import claude, claude_choice, codex_judge, run_log
+from ndf.adapters.judge_reply import Reply
 from ndf.contracts import causes, facts
 from ndf.contracts.internal import InternalError
 from ndf.values import LastOne
@@ -106,12 +107,12 @@ def _prompt(question: str, material: str, errors: list[str]) -> str:
     return "\n\n".join(parts)
 
 
-def _head(reply: claude.ClaudeReply) -> str:
+def _head(reply: Reply) -> str:
     shown = json.dumps(reply.answer, ensure_ascii=False) if reply.answer is not None else reply.raw
     return shown[:ANSWER_HEAD]
 
 
-def judge_outcome(reply: claude.ClaudeReply, schema: dict) -> tuple[str, list[str]]:
+def judge_outcome(reply: Reply | claude.ClaudeReply, schema: dict) -> tuple[str, list[str]]:
     """判定の起動 1 回の終わり方（`valid`・`invalid`・`timeout`・`unknown`）と回答の誤り（空なら合う）。
 
     `timeout` は起動した後の期限切れ。スキーマの検査は、正常に終わった回答だけに 1 回打つ。
@@ -130,9 +131,9 @@ class _Checks:
     """1 件の質問の回答の検査。同じ回答を使用量ログの行と打ち直しの判断の両方に使い、スキーマの検査を 1 回で済ませる。"""
 
     def __init__(self, schema: dict) -> None:
-        self._memo: LastOne[claude.ClaudeReply, tuple[str, list[str]]] = LastOne(lambda reply: judge_outcome(reply, schema))
+        self._memo: LastOne[Reply | claude.ClaudeReply, tuple[str, list[str]]] = LastOne(lambda reply: judge_outcome(reply, schema))
 
-    def of(self, reply: claude.ClaudeReply) -> tuple[str, list[str]]:
+    def of(self, reply: Reply | claude.ClaudeReply) -> tuple[str, list[str]]:
         return self._memo.of(reply)
 
 
@@ -154,7 +155,7 @@ class _Ask:
     runtime: str
 
 
-def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> claude.ClaudeReply:
+def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> Reply:
     """選んだ値で 1 回起動する。モデルを理由に拒まれ基準へ切り替えられれば、残りの期限で 1 回だけ起動し直す。
 
     期限は起動の前から単調時計で持ち、子の返した秒を引いた方が短ければそちらを使う。切り替えは `ChoiceRun.fall_back_until` が期限の中で
@@ -169,11 +170,11 @@ def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> claude.
     return reply
 
 
-def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> claude.ClaudeReply:
+def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
     """起動 1 回。子が終わるたびに行を渡す（差し替えた呼び出しは呼び出しの後に 1 行渡す）。"""
     call = claude.ClaudeCall(SYSTEM, claude.Permission.JUDGE, json_schema=q.schema, model=run.model, effort=run.effort)
     argv = claude.claude_args(call)
-    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(r)[0]})
+    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(_from_claude(r))[0]})
     with run_log.overlay_env(run.env_changes()):
         if q.call is None:
             reply = claude.call_claude(argv, prompt, timeout, None, claude.LaunchOptions(log=log))
@@ -181,13 +182,17 @@ def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: fl
             reply = q.call(argv, prompt, timeout)
             log.report(reply)
     run.seen(reply)
-    return reply
+    return _from_claude(reply)
 
 
-_JudgeCall = Callable[[claude_choice.ChoiceRun, _Ask, str, float], claude.ClaudeReply]
+def _from_claude(reply: claude.ClaudeReply) -> Reply:
+    return Reply(reply.answer, reply.raw, reply.cost, reply.error, reply.failure, reply.seconds)
 
 
-def _codex_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> claude.ClaudeReply:
+_JudgeCall = Callable[[claude_choice.ChoiceRun, _Ask, str, float], Reply]
+
+
+def _codex_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
     return codex_judge.ask(run, q.schema, SYSTEM, prompt, timeout)
 
 
@@ -203,7 +208,7 @@ _JUDGES = {
 }
 
 
-def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> claude.ClaudeReply:
+def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
     run_log.record("judge_launch", runtime=q.runtime, model=run.model)
     return _JUDGES[q.runtime].launch(run, q, prompt, timeout)
 
