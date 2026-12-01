@@ -1,6 +1,6 @@
 # 実装のプラン: 単位の PR を push する前に設定の静的解析を手元で通す（#5007）
 
-これまで、単位の PR の静的解析の落ち（書式・行数・禁止語・指紋）は push の後の CI で初めて分かり、そのたびに CI を待って直す往復が入っていた。この設計では、実装のプランのすべての push の前に静的解析のステップを置き、リポジトリの設定（`.ndf/project.json` の `test.suites`）のうち `kind` が `lint` の suite を手元で走らせる。落ちたら push せずに直す worker を起動し、同じ原因が上限まで続けば止まる。比べた外部の仕組みは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
+これまで、単位の PR の静的解析の落ち（書式・行数・禁止語・指紋）は push の後の CI で初めて分かり、そのたびに CI を待って直す往復が入っていた。この設計では、実装のプランのすべての push の前に静的解析のステップを置き、リポジトリの設定（`.ndf/project.json` の `test.suites`）のうち `kind` が `lint` の suite を手元で走らせる。落ちたら push せずに直す worker を起動し、同じ原因が上限を超えて続けば止まる。比べた外部の仕組みは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
 
 ## 今の姿
 
@@ -107,7 +107,7 @@ graph LR
 | 出力（通った） | `--causes-log` のファイルを消す（無ければ何もしない）。`ndf route repeat` は記録の末尾から同じキーが続いた数を数えるので、通った時点で続きを切る。`status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "reason"}`。`metrics` に `runs`・`failed_suites`（空）・`skipped_suites`・`seconds`（合計） |
 | 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び。`--result` のファイルにも同じ結果 JSON を書く |
 | 上限を超えた suite の打ち直し | すべての suite を 1 回ずつ打った後、上限を超えた suite だけを設定の順にもう 1 回打つ。上限は 1 回目と同じ秒数で、打ち直しは 1 回だけにする。打ち直しの結果（通った・落ちた・超えた）をその suite の結果とし、`items` のその suite に `retried: true` と 1 回目の `seconds` を残す。マシンが一時的に混んだだけなら、ここで通って先へ進む |
-| 出力（上限を超えた） | 打ち直しでも時間の上限を超えた suite が 1 本でもあれば、`status: stopped`、`cause.kind` が `check_timeout`。ほかに落ちた suite があっても `check_failed` より先に選ぶ（直す worker が直しても、上限を超えた suite は通らないため）。`summary` に上限を超えた suite の名前・使った上限の秒数・上げ方（設定の `test.lint_suite_seconds`）を書き、落ちた suite があれば並べる。`metrics.timed_out_suites` に上限を超えた suite の名前を入れる |
+| 出力（上限を超えた） | 打ち直しでも時間の上限を超えた suite が 1 本でもあれば、`status: stopped`、`cause.kind` が `check_timeout`。ほかに落ちた suite があっても、`check_timeout` を `check_failed` より優先する（直す worker が直しても、上限を超えた suite は通らないため）。`summary` に上限を超えた suite の名前・使った上限の秒数・上げ方（設定の `test.lint_suite_seconds`）を書き、落ちた suite があれば並べる。`metrics.timed_out_suites` に上限を超えた suite の名前を入れる |
 | 失敗の形 | 設定を読めない: `invalid`（終了コードは `contracts/exit_codes` の `invalid`）。suite が 1 本も無い: `ok`（「静的解析の suite が無い」。プランを組む側が外すので通常は打たれない） |
 | 走らせ方 | `command` を作業場所でシェルのコマンドとして打つ。テストのスロットの下で、新しいプロセスグループとして起動する（cross-refactoring の検証と同じ `ndf.testing.slots.run_command`）。上限は suite 1 本ごとに、設定の `test.lint_suite_seconds` があればその秒数、無ければ `contracts/limits/route.lint.json` の秒数（決定 4）。超えたらプロセスグループごと止め、その suite を上限超過として記録して次の suite へ進む |
 | テストのための差し替え | コマンドを起動する関数（既定は `ndf.testing.slots.run_command`）と、上限の秒数を引数で受ける。テストは起動する関数を、決めた終了コードを返すか `subprocess.TimeoutExpired` を送る関数に差し替える。子のプロセスを起動せず、実際の時間も待たない |
@@ -125,10 +125,10 @@ graph LR
 
 | ステップ | 打つもの | ルート |
 | --- | --- | --- |
-| `lint` | `ndf route lint --result {state_dir}/lint.json --log-dir {state_dir}/lint-logs --causes-log {state_dir}/lint-causes.jsonl` | 通れば `push`。`check_failed` なら `lint-repeat`。`check_timeout` へのルートは持たず、停止理由の表のとおり人へ戻る |
+| `lint` | `ndf route lint --result {state_dir}/lint.json --log-dir {state_dir}/lint-logs --causes-log {state_dir}/lint-causes.jsonl` | 通れば `push`。`check_failed` なら `lint-repeat`。`check_timeout` へのルートは持たず、停止理由の種類の定義（`contracts/causes/check_timeout.json` の `route: human`）のとおり人へ戻る |
 | `lint-reviewed` | `lint` と同じ | 通れば `push-reviewed`。`check_failed` なら `lint-repeat`。`check_timeout` は `lint` と同じ |
 | `lint-fixed` | `lint` と同じ | 通れば `push-fixed`。`check_failed` なら `lint-repeat`。`check_timeout` は `lint` と同じ |
-| `lint-repeat` | `ndf route repeat --result {state_dir}/lint.json --log {state_dir}/lint-causes.jsonl` | 通れば `lint-fix`。上限なら `fix_limit` で止まる |
+| `lint-repeat` | `ndf route repeat --result {state_dir}/lint.json --log {state_dir}/lint-causes.jsonl` | 同じ原因の続きが上限の内なら `lint-fix`。上限を超えたら `fix_limit` で止まる |
 | `lint-fix` | `{{worker}} lint-fix` | `lint` |
 
 既にあるステップの行き先は、次の表のとおり `impl.json` の側だけで変える。共有のステップ（`parts/steps.json`）の `next: push` は変えない。`impl.json` の各ステップに `"next": "lint"` などを書いて上書きする。`base-merge` は既に `{"use": "base-sync", "id": "base-merge"}` の形で使っているので、そこへ `next` を足す。
