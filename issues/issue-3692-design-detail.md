@@ -195,7 +195,7 @@ scripts/ndf-next-parity/
 | `kind` が `non-regression` の行 | `latest(記録, final_version)` が `None` か、`passed` でない | 条件 2 |
 | 不具合 | `latest(記録, final_version)` が `None` | 条件 3 |
 
-対応表に作らない理由（`not_built`）がある行は、記録が無ければ今の結果を「通らない」、理由を対応表の `not_built` にする。記録があれば記録を使う。
+対応表に「11.x ではその機能を作らない」理由（`not_built`）が書かれた行は、記録が無ければ今の結果を「通らない」とし、理由には `not_built` の内容を出す。記録があれば記録を使う。
 
 ### 内部のデータと定数
 
