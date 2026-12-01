@@ -518,21 +518,21 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | 開始時の先頭の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。`wait` が真なら終わりを待ち、`baseline.checks` に記録する |
+| `start_failed` | `closing.py` | 新設 | `(c: Closing, *, wait: bool) -> Optional[tuple[str, ...]]` | 開始時の先頭の必須のチェックを読み、失敗で終わったテストのチェックの名前を返す。`wait` が真なら終わりを待ち、`baseline.checks` に記録する。待ちの上限で実行中か割り当て待ちのチェックが残れば止める |
 | `conclude` | 同上 | 新設 | `(c: Closing) -> str` | 静的解析・push・判定・直し・見送りを回し、終わり方を返す |
-| `finish_withdrawn` | 同上 | 新設 | `(c: Closing, reason: str, failed: Sequence[str]) -> str` | 打ち消し（か退避）をして、項目を「戻した」にし、`ending` を記録する |
+| `finish_withdrawn` | 同上 | 新設 | `(c: Closing, reason: str, failed: Sequence[str], *, start_tests: bool = False) -> str` | 打ち消し（か退避）をして、項目を「戻した」にし、`ending` を記録する |
 | `ending_output` | 同上 | 新設 | `(state: Mapping) -> dict[str, Any]` | 結果の `outputs.refactor_ending` を作る |
 | `post_plan_comment` | 同上 | 新設 | `(port: CommentPort, work: git.Git, pr: int, state: dict, save: Save, outcome: str) -> str` | PR の計画のコメントを 1 件に保って書く |
 | `publish` | 同上 | 新設 | `(c: Closing, kind: str, detail: str) -> dict[str, str]` | 出口の処理。コメント・完了報告・`outcome` の行 |
 
 - `start_failed`
-  - 事後条件: 手元の経路と、チェックの結果が無い場合は None
+  - 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す
   - 副作用: GitHub の読み取り（待つ場合は同じ予算で）、状態の保存
 - `conclude`
-  - 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`
+  - 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, start_tests}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`
   - 副作用: `enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`withdraw`、push
 - `finish_withdrawn`
-  - 事後条件: 打ち消しの前に状態の `withdrawing` へ `{reason, failed}` を保存する。`ending` を記録し、項目を「戻した」にしてから `withdrawing` を消す。途中で停止すれば `withdrawing` が残る
+  - 事後条件: 打ち消しの前に状態の `withdrawing` へ `{reason, failed, start_tests}` を保存し、`start_tests` は `ending` にも写す。`start_tests` が真の理由の文には、CI を実行し直して成功させた後に同じコマンドを打てば読み直すことを書く。`ending` を記録し、項目を「戻した」にしてから `withdrawing` を消す。途中で停止すれば `withdrawing` が残る
   - 副作用: `withdraw`、状態の保存
 - `post_plan_comment`
   - 事後条件: 戻り値は `written`・`unchanged`・`failed`・`skipped`。`state["plan_comment"]` は `{id, url, digest}`
@@ -554,11 +554,10 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `conclude` | `final.status` が `passed`、または `ending` がある | 何もせず、記録済みの終わり方を返す。`status` の無い記録は未実施として最初から（不変条件 I6） |
-| 同上 | `withdrawing` がある（見送りの打ち消しか push の途中で停止した） | 静的解析へ進まず、`withdrawing` の理由で `finish_withdrawn` を続ける |
+| 同上 | `withdrawing` がある（見送りの打ち消しか push の途中で停止した） | 静的解析へ進まず、`withdrawing` の理由と `start_tests` で `finish_withdrawn` を続ける |
 | 同上 | 静的解析の `enforce` が理由を返す | `finish_withdrawn` |
 | 同上 | 手元の経路 | `run_local_gate`。`passed` は完了、`failed` は `finish_withdrawn` |
-| 同上 | 最初の push の前に `start_failed(wait=True)` が名前を返す | push も直しもせず `finish_withdrawn`（決定 18） |
-| 同上 | 実行のコミットが保護するファイルを変えた（最終ゲート） | push せず `finish_withdrawn` |
+| 同上 | 最初の push の前に `start_failed(wait=True)` が名前を返す | push も直しもせず `finish_withdrawn(start_tests=True)`（決定 18） |
 | 同上 | `decide` が `completed`・`signed_off` | `ending` を記録して終える |
 | 同上 | `merge_base` | ベースを `merge_recorded` で含めて次の周 |
 | 同上 | `fix` | 最終ゲート修正。範囲の中の直しは記録の組を足し、範囲の外を変えた直しは `check_fix` で戻す。どちらも次の周（静的解析から） |
@@ -566,6 +565,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 同上 | `stop` | `final` を `stopped` にして `GateStopped` |
 
 - 繰り返しの終わる条件: 直しは `max_fix` 回まで。ベースのマージの周は 3 回まで（定数 `BASE_ROUNDS`）で、超えたら `base_conflict` で停止する
+- 保護するファイルの検査は手元の経路だけが持つ。この実行のコミットが当たれば、`run_local_gate` が push せずに `failed` の記録を返し、`conclude` は `finish_withdrawn` へ進む
 - テスト以外の失敗の直しは、落ちたチェックの名前を指示文に載せる。テストの失敗は、これまでと同じく落ちたテストの id を載せる
 
 `post_plan_comment` は次の順で書き先を決める。
@@ -585,6 +585,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `start_failed` | チェックを読めない | 通信・認証 | `GitHubError` | 呼び出し元へ返す | `transient` | 打ち直せる |
+| `start_failed` | 待ちの上限で実行中か割り当て待ちのチェックが残る | CI の遅れ | `Reading` の `running`・`queued` | 止める（`final` は `stopped`） | `ci_pending`・`infra_wait`・`wait_timeout` | push しない。打ち直すと待ち直す |
 | `conclude` | 停止の理由に当たる | 衝突・push・CI の待ち・安全網 | 各部品の `GateStopped`・`DriveStopped` | 止める（`final` に `stopped`・`kind`・`detail`） | 停止理由 | 打ち直すと最終ゲートから |
 | `finish_withdrawn` | 打ち消しの衝突・push の拒否 | `withdraw` | `GateStopped` | 止める | `base_conflict`・`push_rejected` | `withdrawing`（衝突なら `reverting` も）が残り、打ち直しで見送りを続ける |
 | `post_plan_comment` | 書けない | 通信・権限 | `GitHubError` | 既定値で続ける（`failed`。結果は変えない） | 標準エラーに 1 行 | 次の出口で書き直す |
@@ -603,7 +604,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None | 失敗なら担当を起動しない |
+| `start_failed` | 成功は None | 終わっていないチェックは、待たない読み取りで None。待ちの上限で現れないだけなら None | 失敗なら担当を起動しない。待ちの上限で実行中なら停止 |
 | `conclude`・`finish_withdrawn` | 衝突も失敗も無ければ完了 | 前からの失敗だけで責了。`ok` で返る | 上限で見送り。停止の後の打ち直しは提案・実装を起動しない |
 | `ending_output` | 責了と完了が違う値 | マージが無ければ `base_merged` が偽 | — |
 | `post_plan_comment`・`publish` | 計画の時点で 1 件 | 状態が無くても目印で同じコメントを編集 | 書けなくても結果が変わらない |
@@ -824,7 +825,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `drive` | `drive.py` | 変更 | シグネチャは変えない | `locate` で PR を決めてから排他ロックを取る。`cfg.pr` を決まった番号に置き換える |
-| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く |
+| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く。`retry` を持つ完了の記録は再利用せず、片付けの記録と `plan_comment` を残して状態を捨てる |
 | `_init` | 同上 | 変更 | シグネチャは変えない | `identity`・`start_head`・対象範囲（省かれたら `scope_of`）を記録する |
 | `_plan` | 同上 | 変更 | シグネチャは変えない | `screen_items` を予算の選び方の前に当て、計画のコメントを書く |
 | `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start}` も書く |
@@ -834,7 +835,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_steps` | 同上 | 変更 | シグネチャは変えない | 提案の前と最初の実装の前に `start_failed(wait=False)`、項目の後に `conclude`。状態に `withdrawing` があれば、担当を起動せずに `conclude` へ進む |
 | `_resume_protection` | 同上 | 変更 | シグネチャは変えない | 手元の経路の再開で、`local_gate.own_changed` が返すファイルだけを保護の指定と比べる。当たれば `precondition` で停止し、コミットを残す。載せ直しの記録 `rebasing` の扱いは削る |
 | `_summary` | 同上 | 変更 | シグネチャは変えない | 要約の先頭に終わり方を書き、`outputs.refactor_ending` と `metrics.ending` を持たせる。`_gate_text` の文はここに統合する |
-| `_done` | 同上 | 変更 | シグネチャは変えない | 完了の記録に `identity` と、実行が最後に確かめた PR の先頭を書く |
+| `_done` | 同上 | 変更 | シグネチャは変えない | 完了の記録に `identity` と、実行が最後に確かめた PR の先頭を書く。`ending.start_tests` が真なら `retry: true` を足す |
 | `run_config` | `cli.py` | 変更 | シグネチャは変えない | `--pr`・`--scope` の省略を受ける |
 | `_drive_parsers` | 同上 | 変更 | シグネチャは変えない | `--pr`・`--scope` を任意にし、`history [--work]` を足す |
 | `_run` | 同上 | 変更 | シグネチャは変えない | 終わった 3 つは `ok` で、`outputs.refactor_ending` を載せる |
@@ -855,7 +856,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_open` | 比べる引数が前と違う | 打ち直しの指定 | `mismatched` | 止める | `invalid`。違うキーの名前と状態ファイルのパス | 何も変えない |
 | `_launch_status` | 起動の途中の打ち切り | 時間の上限・外からの停止 | `running` が残る | 呼び出し元へ返す | 停止理由 | 打ち直しで起点へ戻してやり直す |
 | `_resume_protection` | この実行のコミットが保護するファイルに当たる | 利用者が保護の指定を広げた | `own_changed` | 止める | `precondition`。理由にファイルと、指定を戻すか `release` する案内 | コミットを残す |
-| `_steps` | 開始時のテストが失敗 | 実行の前からの失敗 | `start_failed` | 呼び出し元へ返す（`finish_withdrawn`） | 終わり方 見送り（`ok`） | PR の先頭が変わるまで同じ結果 |
+| `_steps` | 開始時のテストが失敗 | 実行の前からの失敗 | `start_failed` | 呼び出し元へ返す（`finish_withdrawn`） | 終わり方 見送り（`ok`） | 打ち直すと新しい実行になり、開始時のチェックを読み直す |
 | `_history` | 履歴が無い | 初回 | `rows` が空 | 既定値で続ける | `ok` で 0 件 | — |
 
 ### 単体テストの観点
@@ -866,7 +867,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `_plan`・`_verify` | 基準で見送った理由が残る | 計画の担当が結果を返さない | 戻した項目が `rejected` に載る |
 | `_record_phase`・`_launch_status`・`_reset` | 回収後に `running` が無い | 打ち切りの後は `running` が残る | 終えた項目の担当を起動し直さない |
 | `_resume_protection` | 当たらなければ続く | マージしたベースがテストの定義のファイルを変えていても停止しない | 記録の組が当たれば `precondition` |
-| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む | 失敗なら担当を起動しない |
+| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む。開始時の失敗で見送った後の打ち直しは、前の結果を返さない | 失敗なら担当を起動しない |
 | `run_config`・`_drive_parsers`・`_run`・`_history`・`_release_held` | 3 つの終わり方が `ok` | `--local-test` と `--ci-test` の併用は今と同じく `invalid` | 停止は `stopped` |
 
 次のテストのファイルにあるテストのうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるものは、新しい振る舞いに合わせて書き換える。

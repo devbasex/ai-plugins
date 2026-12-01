@@ -1,6 +1,6 @@
 # #4879: cross-refactoring の終わり方と再開
 
-受け入れ条件のハッシュ値: #4879=e250b5b71603
+受け入れ条件のハッシュ値: #4879=ecad3cd8aeea
 
 ## 関連リンク
 
@@ -69,7 +69,7 @@
 
 ### Task 5: push の前の取り込みをマージにする
 - **対象ファイル:** `src/ndf/domains/crossrefactor/final_gate.py`・`src/ndf/domains/crossrefactor/local_gate.py`・`src/ndf/domains/crossrefactor/closing.py`・`tests/domains/crossrefactor/test_gate_and_probe.py`・`tests/domains/crossrefactor/test_local_gate.py`・`tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** `final_gate.send` を、呼び手が渡す `sync` で PR の先頭を含めてから push する形にする。`local_gate._take_in` も cherry-pick の載せ直しをやめて `sync` でマージする。Task 9 が作業場所にマージのコミットを作るので、その前に載せ直しをやめる
+- **変更内容:** `final_gate.send` を、呼び手が渡す `sync` で PR の先頭を含めてから push する形にする。`local_gate._take_in` も cherry-pick の載せ直しをやめて `sync` でマージする。Task 9 が作業場所にマージのコミットを作るので、その前に載せ直しをやめる。変える前に、取り込みと保護するファイルの検査の今の振る舞いのうち変えないもの（送る変更が無い周は完了・保護するファイルを変えた実行のコミットは送らない）を固定するテストを置く
 - **満たす受け入れ条件:** 無し（後のタスクが使う部品、または後の確認の基準になるテスト）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -141,7 +141,7 @@
 
 ### Task 17: 開始時のテストの失敗を担当の起動と push の前に確かめる
 - **対象ファイル:** `src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** `start_failed` を作り、提案の前と最初の実装の前は待たずに、最初の push の前は待って読む。計画の前に見送る場合もコメントを書く
+- **変更内容:** `start_failed` を作り、提案の前と最初の実装の前は待たずに、最初の push の前は待って読む。計画の前に見送る場合もコメントを書く。待ちの上限で実行中のチェックが残れば停止する。この理由の見送りは完了の記録に `retry` を付け、打ち直しで再利用しない
 - **満たす受け入れ条件:** 4879:8・4879:9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
