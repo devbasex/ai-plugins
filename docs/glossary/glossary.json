@@ -8852,7 +8852,7 @@
     {
       "term": "空きの下限",
       "context": "ndf-worktree",
-      "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% と 5 GiB の大きい方",
+      "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値",
       "source": "",
       "pending_source": "issues/issue-5008-design.md"
     }
