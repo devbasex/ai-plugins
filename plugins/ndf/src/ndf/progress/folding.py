@@ -156,6 +156,9 @@ class StepProgress:
             self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
             if self.waiting is not None and self.waiting["step"] == step:
                 self.waiting = None
+            if self.held_finish is not None and self.held_finish.get("step") == step:
+                # 手で終えた回答待ちのゲートを未了へ戻したら回答待ちも外す（外さないと次の `next` が同じ分岐を繰り返す）
+                self.held_finish = None
             if isinstance(p.get(stages.REVIEW_AGAIN), dict):
                 self.again.append({"seq": ev.seq, "gate": p.get("gate"), **p[stages.REVIEW_AGAIN]})
         else:

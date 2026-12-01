@@ -12,7 +12,7 @@ from ndf.adapters.git import Git
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
 from ndf.progress import design_record as dr
-from ndf.progress import model, run_view, stages
+from ndf.progress import folding, model, run_view, stages
 
 LIMITS = ud.Limits(target=400, max=1000)
 REVIEWED = {"repo": "o/r", "pr": 12, "head": "a" * 40, "base": "main"}
@@ -337,3 +337,14 @@ def test_without_refuses_when_a_remaining_unit_needs_a_dropped_one(work):
 
     with pytest.raises(model.Refused):
         dr.without_issues(record, [7], _files(work, record))
+
+
+def test_held_record_prefers_the_record_carried_by_a_hand_finish_and_falls_back_to_the_steps():
+    stage = _snap().stage("ドキュメントレビュー")
+    carried = dr.build(REVIEWED, _design_units())
+    by_hand = folding.StepProgress(held_finish={"step": "design-gate", dr.HELD_KEY: carried})
+    assert dr.held_record(stage, by_hand) == carried
+    flowed = folding.StepProgress(done={"design-pr-review": {"outputs": {"reviewed": REVIEWED}}, "units-check": {"outputs": {"design_units": _design_units()}}})
+    assert dr.held_record(stage, flowed) == carried
+    with pytest.raises(model.Refused):
+        dr.held_record(stage, folding.StepProgress(held_finish={"step": "design-gate"}))

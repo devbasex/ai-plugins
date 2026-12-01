@@ -506,9 +506,10 @@ def _unit_sections(v: run.View, q: Question) -> list[str]:
     stage = v.snap.stage(q.stage)
     if q.gate != DESIGN_GATE or not design_record.applies(v.snap, stage):
         return []
-    done = run.step_progress(v, q.stage).done
-    record = design_record.from_steps(stage, done)
-    report = done["units-check"]
+    progress = run.step_progress(v, q.stage)
+    record = design_record.held_record(stage, progress)
+    # 手で終えた回答待ちは単位の確かめのステップを流さないので、確かめの警告は無い
+    report = progress.done.get("units-check", {})
     warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
     return [
         "",

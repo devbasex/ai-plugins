@@ -31,7 +31,7 @@ def outdated(v: run.View, q: Question, now: Target) -> Optional[str]:
     if stage is None:
         return None
     try:
-        record = design_record.from_steps(stage, run.step_progress(v, q.stage).done)
+        record = design_record.held_record(stage, run.step_progress(v, q.stage))
     except model.Refused as exc:
         return exc.reason
     if now.binding() is None:
@@ -66,7 +66,7 @@ def answer_extra(v: run.View, q: Question, value: str, drop: Sequence[int]) -> d
     stage = _stage_of(v, q) if value == run.APPROVED else None
     if stage is None:
         return {}
-    record = design_record.from_steps(stage, run.step_progress(v, q.stage).done)
+    record = design_record.held_record(stage, run.step_progress(v, q.stage))
     if drop:
         record = design_record.narrowed(record, drop, Path(v.context()["worktree"]))
     return {design_record.TARGET_KEY: record}
