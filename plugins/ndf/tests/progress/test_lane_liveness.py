@@ -417,3 +417,31 @@ def test_4575_working_result_is_true_only_for_a_wait_timeout_stop(out, want):
     }[out]()
     assert liveness.working_result(made) is want
     assert (liveness.sprint_wait(made) == liveness.SPRINT_WORKING) is want
+
+
+# --- 質問の止まり（#4304 の受け入れ条件 4・I4） ---------------------------------------------------------------
+
+ASK = {"name": "w", "running": True, "state": "stalled", "stall": "ask", "reason": "計画のリクエストへ載せられない質問で子を止めた"}
+
+
+@pytest.mark.parametrize("sprint", [liveness.SPRINT_GATE, liveness.SPRINT_IDLE, liveness.SPRINT_WORKING, liveness.SPRINT_UNKNOWN])
+def test_a_question_stall_wins_over_the_gate_wait_and_is_a_stall(sprint):
+    verdict = liveness.judge(RUNNING_ROW, sprint, ASK, True)
+    assert verdict.kind == liveness.ASK_STALLED and verdict.stall and "載せられない" in verdict.reason
+
+
+def test_a_question_stall_after_an_answer_is_still_resuming():
+    assert liveness.judge(AWAITING_ROW, liveness.SPRINT_GATE, ASK, True).kind == liveness.RESUMING
+
+
+def test_a_question_stall_is_not_a_candidate_for_the_goal_relaunch():
+    from ndf.progress.plan import run, run_decide
+
+    probes = liveness.Probes(
+        wrapper_name=lambda name: "w",
+        wrappers=lambda: {"w": ASK},
+        sprint=lambda _sid: _gate(),
+        account_ok=lambda: True,
+    )
+    got = run._judge({"a": [RUNNING_ROW]}, run_decide.RUNNING, probes, {})
+    assert [s[1] for s in got.stalls] == ["stall:a/r1:ask_stalled"] and got.relaunch == []

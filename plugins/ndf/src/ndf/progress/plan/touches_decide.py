@@ -195,6 +195,9 @@ def _overlap_notice(
         "kind": lane.TOUCHES_OVERLAP,
         "lane": key[0],
         "row": key[1],
+        # 既定の順序（`rules.default_order`。#4304 の決定 10）が読む、重なった 2 つのレーンとそれぞれの行（自分が先）
+        "lanes": [key[0], key[3]],
+        "rows": [key[1], key[4]],
         "source": "design" if design else "diff",
         "files": sorted(before | set(overlap.files)),
         "added": sorted(fresh | newly),

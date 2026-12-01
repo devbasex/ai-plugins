@@ -163,7 +163,7 @@ NDF が実装の前に書く 5 つの文書（要求仕様・設計書・詳細�
   行と順が一致すること
 - 次の設計 PR の `document-rebuild` の報告に、問いごとの言い直しと合否と、不合格の理由（回答なし・欠落・
   食い違い）が載ること（リリース後テストで確かめる）
-- CI の必須のチェック（`check-skill-frontmatter`・`check-markdown-links`・`check-doc-line-limit` を含む）が通ること
+- CI の必須のチェック（`check-skill-frontmatter`・`check-doc-line-limit` を含む）が通ること
 
 ## 関連リンク
 

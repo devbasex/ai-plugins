@@ -21,8 +21,8 @@ crc = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(crc)
 
-# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除いた 10 個（#2231）
-REQUIRED_9 = [
+# 2026-10-05 の develop の必須のチェック 12 個から、配布をやめた runtime-smoke の kiro・agy を除き（#2231）、リンクの検査のジョブを外した（#4883）8 個
+REQUIRED_8 = [
     "guard",
     "pytest",
     "runtime-smoke (claude)",
@@ -31,9 +31,8 @@ REQUIRED_9 = [
     "skill-frontmatter-check",
     "skill-repo-assumptions-check",
     "runtime-plugin-validate",
-    "markdown-link-check",
 ]
-# 承認ゲート 2 で ruleset へ足した 6 つ（#653）。足した後の必須は 15 個（pr-body-decisions-check と instruction-files-check は 10 系のスクリプトを打つ検査で、外した）
+# 承認ゲート 2 で ruleset へ足した 6 つ（#653）。足した後の必須は 14 個（pr-body-decisions-check と instruction-files-check は 10 系のスクリプトを打つ検査で、外した）
 ADDED_6 = [
     "doc-line-limit-check",
     "glossary-check",
@@ -42,7 +41,7 @@ ADDED_6 = [
     "script-structure-check",
     "skill-shell-vars-check",
 ]
-REQUIRED_15 = REQUIRED_9 + ADDED_6
+REQUIRED_14 = REQUIRED_8 + ADDED_6
 
 
 def rules(*contexts: str) -> list[dict]:
@@ -113,13 +112,13 @@ SIMPLE = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n"
 
 
 def test_this_repository_has_only_the_awaiting_six_and_itself(tmp_path, capsys):
-    """AC6: 9 個の必須と必須にしないジョブの宣言だけで、差は 5 つと突き合わせのチェック自身だけ。"""
+    """AC6: 8 個の必須と必須にしないジョブの宣言だけで、差は 5 つと突き合わせのチェック自身だけ。"""
     allow = json.loads((REPO / "scripts" / "required-checks-allow.json").read_text(encoding="utf-8"))
     (tmp_path / "allow.json").write_text(
         json.dumps({"version": 1, "not_required": allow["not_required"], "awaiting": allow["awaiting"], "statuses": allow["statuses"]}),
         encoding="utf-8",
     )
-    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_9)), encoding="utf-8")
+    (tmp_path / "rules.json").write_text(json.dumps(rules(*REQUIRED_8)), encoding="utf-8")
     code = crc.main(
         [
             "--root",
@@ -428,7 +427,7 @@ def test_the_job_runs_only_on_pull_requests():
 
 def test_cli_runs_as_a_script(tmp_path):
     rules_file = tmp_path / "rules.json"
-    rules_file.write_text(json.dumps(rules(*REQUIRED_15)), encoding="utf-8")
+    rules_file.write_text(json.dumps(rules(*REQUIRED_14)), encoding="utf-8")
     p = subprocess.run(
         [sys.executable, str(CHECK), "--root", str(REPO), "--repo", "o/r", "--branch", "develop", "--rules-file", str(rules_file)],
         capture_output=True,

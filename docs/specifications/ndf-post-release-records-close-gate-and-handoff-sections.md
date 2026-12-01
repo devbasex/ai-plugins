@@ -267,7 +267,7 @@ conductor が更新するときだけで、落ちたときは違反のセクシ�
 | 時点を足した見出しを本体に残し、`## 現在地メモ` と「前の会話の進み」を移すこと | `plugins/ndf/tests/domains/records/test_handoff.py` の `test_trim_keeps_dated_headings_and_moves_lookalikes`・`test_section_of_matches_the_head_followed_by_a_space_or_an_open_paren`・`test_section_of_boundaries_of_the_exact_and_head_match` |
 | 必須のセクションの欠けを 1 つずつ名前つきで、順の逆と頭の名前での重なりを `check_failed`（1）で返すこと | `test_check_body_reports_each_missing_required_section`・`test_check_body_reports_reversed_order_and_overlap_by_the_head`・`test_handoff_check_keeps_a_dated_heading_and_reports_missing_and_reversed_sections` |
 | 任意のセクションを欠いたテンプレートどおりの本体が通ること | `test_check_body_passes_the_full_template_and_dated_headings_without_the_optional_ones`・`test_required_sections_are_a_template_subsequence` |
-| 記録を置く PR の書き分け・リリース後の確認の計画・閉じる条件の文が、上のコマンドの振る舞いと一致すること | 文書の規則だけで、文言を照らすテストは置かない。参照切れは CI の文書の検査が見る |
+| 記録を置く PR の書き分け・リリース後の確認の計画・閉じる条件の文が、上のコマンドの振る舞いと一致すること | 文書の規則だけで、文言を照らすテストは置かない。文書はレビューで見る |
 
 次のことは実物の GitHub でまだ確かめていない。
 

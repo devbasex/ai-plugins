@@ -8,7 +8,7 @@
 入れ替え（#3304。`plugins/ndf-next/` を `plugins/ndf/` へ置き換える）で消えるパスを、workflow・宣言・指示書・根の検査が
 指したまま残らないようにする（#3341 の決定 1。設計は https://github.com/devbasex/ai-plugins/blob/759d2a3858fa0b384e555da8edf25763dccd2bd3/issues/issue-3341-design-detail.md の R0）。
 
-- `check --tree current`: 参照先が今の `plugins/ndf/` に実在するか。表を読まない
+- `check --tree current`: 参照先が今の `plugins/ndf/` に実在するか。表を読まない。`.md` の中の参照は判定しない（#4883）
 - `check --tree swapped`: `plugins/ndf-next/` を `plugins/ndf/` と読み替え、書き換えの表（scripts/plugin-refs-swap.json）を
   当てた参照先が実在するか。表に無く入れ替えの後に実在しない参照（同じファイルの行の `from` の出現の外にある出現）・
   行き先の無い「向け直す」の行・`to` が `target` を名指さない「向け直す」の行・行き先ができた「未作成」の行・参照を持たない行で
@@ -413,9 +413,10 @@ def _rel(path: str) -> str:
 
 
 def check_current(root: Path, refs: list[Ref]) -> Outcome:
-    """参照先が今の `plugins/ndf/` に実在するか。表を読まない。"""
+    """`.md` でないファイルの参照先が今の `plugins/ndf/` に実在するか。表を読まない。"""
     base = root / PLUGIN
-    return Outcome([Finding("missing", r.file, r.path) for r in refs if not target_exists(base, _rel(r.path))], {"refs": len(refs)})
+    judged = [r for r in refs if not r.file.endswith(".md")]
+    return Outcome([Finding("missing", r.file, r.path) for r in judged if not target_exists(base, _rel(r.path))], {"refs": len(judged)})
 
 
 def _uncovered(text: str, path: str, frms: list[str]) -> bool:

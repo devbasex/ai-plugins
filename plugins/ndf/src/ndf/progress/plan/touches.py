@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from ndf.adapters import cli_floor
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.github_pulls import head_repo_name
 from ndf.contracts import limits
 from ndf.core import design_results
 from ndf.core.plan import units_files
@@ -368,7 +369,7 @@ def _list_page(ctx: Cycle, cwd: str, repo: str, page: int) -> tuple[datetime, li
                 int(p["number"]),
                 p["base"]["ref"],
                 p["head"]["ref"],
-                p["head"]["repo"]["full_name"] if p["head"]["repo"] else "",
+                head_repo_name(p["head"]),
                 p["head"]["sha"],
                 _github_time(p["updated_at"]),
             )

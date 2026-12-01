@@ -261,6 +261,14 @@ def test_scope_of_a_design_pr_narrows_to_the_last_head_once_every_section_was_re
     assert got["items"] == [_scope(scope_decide.SINCE, scope_run.heads["def"], [])]
 
 
+def test_issue_4850_7_scope_of_a_design_pr_starts_from_the_signed_off_commit_like_run(scope_run) -> None:
+    """条件 7: 責了としたコミットはレビュー済みなので、`review-scope` も `run` と同じくそのコミットを差分の起点にする。"""
+    signed = {"verdict": "signed_off", "signed_off": {"commit": scope_run.heads["abc"]}}
+    rounds = [{"round": 1, "head": "def", "base": MB, **signed}]
+    code, got = scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS, **ON_MAIN})
+    assert got["items"] == [_scope(scope_decide.SINCE, scope_run.heads["abc"], [])]
+
+
 def test_scope_that_is_full_does_not_ask_git_for_the_last_head(scope_run, monkeypatch: pytest.MonkeyPatch) -> None:
     """#4285: 詳細レビューを通らないセクションが残る設計の PR は、前の head によらず全差分なので、祖先かを git に尋ねない。"""
     asked: list = []

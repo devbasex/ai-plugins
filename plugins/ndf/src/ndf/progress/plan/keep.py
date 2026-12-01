@@ -1,0 +1,453 @@
+"""見守りプロセス（`ndf lanes keep`。#4304）が耐久ワークフローを起動し直す環境。判断は `keep_decide` が持つ。
+
+`ndf lanes start` の環境のうち、認証と設定の保存先と接続先とモデルを指す秘密でない値だけを `start.json` に残し、サブコマンドが
+見守りプロセスを起動し直すときは、呼び出し元の環境からアカウントの値を取り除いて残した値を入れる。呼び出し元はレーンの
+ことがあり、残すとレーンのアカウントを引き継ぐ。秘密の値は残せないので、計画を始めた環境が使う秘密の変数は名前だけを残す。
+秘密でないと分かる値だけを残すので、環境変数の表に無い名前を持つ従量の接続の設定と、URL に userinfo（`user:pass@`）かクエリ
+（`?` の後ろ）を持つ値も、秘密として扱う。
+
+変数の名前はここに書かず、環境変数の表（`contracts/domains/env.json`）の列 `keeper`・`secret`・`provider`・`cloud`・
+`child`・`area` で行を引く（#4304 の決定 14）。
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Any, Optional
+
+from ndf import identity
+from ndf.contracts import facts, limits
+from ndf.contracts.provider_flag import declared_pairs, metered_checked, provider_on
+from ndf.core import durable_locks
+from ndf.progress import lane, store
+from ndf.progress import plan as table
+from ndf.progress.lane import launch
+from ndf.progress.plan import keep_decide
+from ndf.progress.plan import run as plan_run
+from ndf.values import URL_USERINFO
+
+# 計画の記録の保存先（`plan_run.record_dir`）の中の、起動し直しに使う値のファイルと、見守りプロセスの排他のファイル
+START_FILE = "start.json"
+KEEP_LOCK = "keep.lock"
+# 見守りプロセスが計画のステートマシンへ書くときの書き手（`contracts/workflow/progress.json` の `actors`）
+ACTOR = "keeper"
+# `run` の結果の `outcome` のうち、見守りプロセスが付ける語
+ALREADY, GAVE_UP, MIGRATED = "already", "gave_up", "migrated"
+# 見守りプロセスが `run.log` へ足す 1 行の頭（子の出力の最後の結果 JSON を読むとき、この行は読み飛ばす）
+NOTE_PREFIX = "ndf lanes keep: "
+LIMITS = "parallel-run.keep"
+# 中継とレーンの 1 回の起動だけに意味がある変数の区分（名前が NDF_ の行）
+_SESSION_AREAS = ("relay", "organizer")
+# クエリを持つ URL。引数の名前では、キーを載せているかを言い切れないので、名前を問わない
+_URL_QUERY = re.compile(r"://[^\s?]*\?")
+
+
+def policy() -> keep_decide.Policy:
+    """起動し直しの間隔と上限。"""
+    return keep_decide.Policy(
+        seconds=limits.seconds(LIMITS),
+        max_seconds=limits.value(LIMITS, "max_seconds"),
+        attempts=int(limits.value(LIMITS, "attempts")),
+        stable_seconds=limits.value(LIMITS, "stable_seconds"),
+    )
+
+
+def _names(**where: Any) -> set[str]:
+    return set(facts.ids("env", **where))
+
+
+def _fallback() -> set[str]:
+    """従量の接続の設定を値に持つ変数（列 `keeper` が drop の秘密の行）。値の中身で残すかを決める。"""
+    return _names(keeper="drop", secret=True)
+
+
+def _url_holds_secret(value: str) -> bool:
+    """値の中の URL が資格情報を持ちうるか（userinfo かクエリがある）。"""
+    return bool(URL_USERINFO.search(value) or _URL_QUERY.search(value))
+
+
+def _holds_secret(value: str) -> bool:
+    """従量の接続の設定が秘密を持ちうるか。
+
+    持たないと言えるのは、全部の名前が環境変数の表の秘密でない行にあり、どの値の URL にも userinfo とクエリが無いときだけである。
+    読めない値は、持つとして扱う。
+    """
+    got = declared_pairs(value)
+    return got is None or not set(got) <= _names(secret=False) or any(_url_holds_secret(v) for v in got.values())
+
+
+def _direct_clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
+    """`environ` が直接選んでいる提供元のクラウド（列 `cloud`）。値を解けない選択は、選んでいるとして扱う。"""
+    return {r.get("cloud") for r in facts.rows("env", provider=True) if provider_on(environ.get(str(r["id"]))) is not False}
+
+
+def _clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
+    """`environ` と、その中の読める従量の接続の設定が選んでいる提供元のクラウド。
+
+    従量の接続の子は親の環境の認証のキーを使うので、設定の中の選択も、キーを数える判定と除く判定に含める。
+    """
+    declared = (declared_pairs(environ[name]) for name in _fallback() if name in environ)
+    return _direct_clouds(environ).union(*(_direct_clouds(d) for d in declared if d is not None))
+
+
+def _saved_names() -> set[str]:
+    """値を残す候補の変数（保存先とアカウントとモデルの変数と、従量の接続で比べる秘密でない変数）。"""
+    return _names(keeper="keep", secret=False) | (set(metered_checked()) - _names(secret=True))
+
+
+def counted_secrets(environ: Mapping[str, str]) -> list[str]:
+    """計画を始めた環境で、選んでいる提供元と認証の方式が使う秘密の変数の名前を返す。
+
+    環境に値が真の提供元の選択が無ければ、提供元を使わない認証を数える（値を解けない選択では、Claude Code がこの認証を使いうる）。
+    環境か従量の接続の設定が AWS と Foundry を選んでいれば、その認証とキーも数える。
+    LLM ゲートウェイの認証とヘッダーは提供元によらず数える。値が空の変数は数えない（devcontainer などはホストで未設定の変数を
+    空で定義する）。値を残す候補の変数でも、URL に userinfo かクエリがあれば秘密として数える。
+    """
+    clouds = _clouds(environ)
+    groups = {"auth-any", "header"}
+    if not any(provider_on(environ.get(name)) is True for name in facts.ids("env", provider=True)):
+        groups.add("auth")
+    if "aws" in clouds:
+        groups |= {"aws", "aws-key"}
+    if "foundry" in clouds:
+        groups.add("foundry")
+    used = {str(r["id"]) for r in facts.rows("env", secret=True) if r.get("keeper") in groups}
+    used |= {name for name in _fallback() if name in environ and _holds_secret(environ[name])}
+    used |= {name for name in _saved_names() & set(environ) if _url_holds_secret(environ[name])}
+    return [n for n in facts.ids("env") if n in used and environ.get(n)]
+
+
+def save_start(record: Path, cwd: Path, environ: Mapping[str, str]) -> None:
+    """作業場所・残す変数の値・数えた秘密の変数の名前を `start.json`（権限 0600）へ書く。書けなければ `OSError`。"""
+    counted = counted_secrets(environ)
+    kept = (_saved_names() | _fallback()) - set(counted)
+    body = {"cwd": str(cwd), "env": {k: v for k, v in environ.items() if k in kept}, "counted": counted}
+    record.mkdir(parents=True, exist_ok=True)
+    # 一時ファイルは 0600 で作られる。置き換えるまで、読み手は前の中身を読む
+    handle, temp = tempfile.mkstemp(prefix=f".{START_FILE}.", dir=record)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(body, out, ensure_ascii=False)
+        os.replace(temp, record / START_FILE)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def read_start(record: Path) -> Optional[dict[str, Any]]:
+    """`start.json` の中身。無い・読めない・形が違えば None（起動し直せない計画として扱う）。"""
+    try:
+        got = json.loads((record / START_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録からは起動し直さず、呼び出し元が警告する
+        return None
+    if not isinstance(got, dict) or not isinstance(got.get("cwd"), str):
+        return None
+    env, counted = got.get("env"), got.get("counted")
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        return None
+    if not isinstance(counted, list) or not all(isinstance(n, str) for n in counted):
+        return None
+    return got
+
+
+def restart_env(caller: Mapping[str, str], saved: Mapping[str, Any]) -> dict[str, str]:
+    """起動し直しの環境。呼び出し元から中継とセッションの変数とアカウントの変数を除き、計画を始めた時の値を入れる。
+
+    AWS のアクセスキーはアプリを利用者へ届ける操作などにも使うので、計画を始めた環境と呼び出し元のどちらかが（従量の接続の設定を
+    含めて）AWS を使う提供元を選んでいるときだけ除く。
+    """
+    rows = facts.rows("env")
+    drop = {str(r["id"]) for r in rows if r.get("area") in _SESSION_AREAS and str(r["id"]).startswith("NDF_")}
+    drop |= {str(r["id"]) for r in rows if "child" in r}  # 子への渡し方を持つ行は、セッションかアカウントの変数
+    drop |= _names(keeper="keep") | _names(keeper="drop") | set(metered_checked())
+    if "aws" not in _clouds(caller) | _clouds(saved["env"]):
+        drop -= _names(keeper="aws-key")
+    return {**{k: v for k, v in caller.items() if k not in drop}, **saved["env"]}
+
+
+# --- 見守りプロセスの本体 -----------------------------------------------------------------------------------------
+
+
+def hold_lock(record: Path, fd: Optional[int] = None) -> Optional[IO[str]]:
+    """計画ごとの見守りプロセスの排他（`keep.lock`）を、待たずに取る。取れなければ None。
+
+    `fd` が `keep.lock` を指すディスクリプタ（`fstat` の inode が同じ）なら、移行で引き継いだ排他なので、開き直さずにそれを使い、
+    子へ継承しない設定に戻す。開き直して排他を取ると、引き継いだ排他と衝突して 2 本目として終わる。
+    """
+    record.mkdir(parents=True, exist_ok=True)
+    path = record / KEEP_LOCK
+    if fd is not None and _is_lock_fd(fd, path):
+        os.set_inheritable(fd, False)
+        return os.fdopen(fd, "a+", encoding="utf-8")
+    handle = path.open("a+", encoding="utf-8")
+    if not durable_locks.try_flock(handle, fcntl.LOCK_EX):
+        handle.close()
+        return None
+    handle.truncate(0)
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
+def _is_lock_fd(fd: int, path: Path) -> bool:
+    try:
+        got, want = os.fstat(fd), path.stat()
+    except OSError:  # noqa: NDF401 ファイル: 開けない・閉じたディスクリプタは引き継ぎでないとして開き直す
+        return False
+    return (got.st_dev, got.st_ino) == (want.st_dev, want.st_ino)
+
+
+def alive(record: Path) -> bool:
+    """見守りプロセスが動いているか（排他が取られているか）を待たずに確かめる。取れたらすぐ放す。"""
+    path = record / KEEP_LOCK
+    if not path.exists():
+        return False
+    with path.open("a+", encoding="utf-8") as handle:
+        return not durable_locks.try_flock(handle, fcntl.LOCK_EX)
+
+
+def detach(plan: str, cwd: Path, env: Mapping[str, str]) -> int:
+    """`ndf lanes keep <計画>` を切り離して起動し、pid を返す。出力は計画の記録の保存先の `run.log` へ足していく。"""
+    where = plan_run.record_dir(cwd, plan)
+    where.mkdir(parents=True, exist_ok=True)
+    with (where / plan_run.RUN_LOG).open("ab") as log:
+        proc = subprocess.Popen(
+            [str(launch.entry()), "lanes", "keep", plan],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            cwd=str(cwd),
+            env=dict(env),
+        )
+    return proc.pid
+
+
+def gave_up_open(view: lane.PlanView) -> bool:
+    """起動し直しをやめた知らせ（開いた `run_down` で `gave_up` が真）があるか。"""
+    return any(table.gave_up_down(r) for r in view.open_requests())
+
+
+def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mapping[str, str]) -> tuple[str, Optional[str]]:
+    """見守りプロセスが居なければ起動し直すか、警告の文を返す。（状態の語, 警告）。
+
+    状態の語は `idle`（計画が動いていない）・`up`（動いている）・`restarted`（起動し直した）・`down`（起動し直せない計画で居ない）。
+    警告を返すのは `down` だけである。
+    """
+    if view.state != lane.RUNNING:
+        return "idle", None
+    record = plan_run.record_dir(where.cwd, plan)
+    if alive(record):
+        return "up", None
+    saved = read_start(record)
+    if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
+        return "down", (
+            f"計画 {plan} の見守りプロセスが居ない。サブコマンドからは起動し直せないので、"
+            f"利用者の環境で ndf lanes start --resume {plan} を打ち直す"
+        )
+    detach(plan, Path(saved["cwd"]), restart_env(environ, saved))
+    return "restarted", None
+
+
+def probe(entry: Path, plan: str, cwd: Path, runner: Optional[Callable[..., Any]] = None) -> Optional[str]:
+    """導入済みのバージョンの `ndf lanes status <計画>` を打ち、結果の `metrics.formats` を自分の形の番号と比べる。
+
+    返りは `same`・`different`・`missing`（結果に項目が無い）。打てない・終了コードが 0 でない・結果を読めないなら None。
+    """
+    call = runner if runner is not None else subprocess.run
+    try:
+        done = call([str(entry), "lanes", "status", plan], capture_output=True, text=True, check=False, cwd=str(cwd))
+    except OSError:  # noqa: NDF401 外部コマンド: 打てなければ移らず次の見回りで打ち直す
+        return None
+    got = launch.last_json(done.stdout) if done.returncode == 0 else None
+    metrics = got.get("metrics") if got is not None else None
+    if not isinstance(metrics, dict):
+        return None
+    if "formats" not in metrics:
+        return "missing"
+    return "same" if metrics["formats"] == lane.current_formats() else "different"
+
+
+# `run` が起動する子のプロセスの口（テストは `poll`・`terminate`・`kill`・`wait`・`pid` を持つ偽を渡す）
+Child = subprocess.Popen[bytes]
+
+
+def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
+    return subprocess.Popen(
+        list(argv), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, cwd=str(cwd)
+    )
+
+
+def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> None:
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        table.open_request(conn, table.plan_id(where.repo, plan), body, reason, ACTOR)
+
+
+def _run_down_told(where: plan_run.Where, plan: str) -> bool:
+    """形の番号の違いの知らせ（`gave_up` が偽の `run_down`）を、開いたものも閉じたものも含めて既に書いたか。"""
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, table.plan_id(where.repo, plan))
+    return any(r.body.get("kind") == keep_decide.RUN_DOWN and not r.body.get("gave_up") for r in view.requests.values())
+
+
+def _exec_keep(entry: str, argv: list[str]) -> None:
+    os.execv(entry, argv)
+
+
+@dataclass(frozen=True)
+class Ports:
+    """`run` が外へ出る口。テストは差し替え、本物は既定の値である。"""
+
+    installed: Callable[[Path], Path] = launch.installed_entry
+    own_entry: Callable[[], Path] = launch.entry
+    spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
+    probe: Callable[[Path, str, Path], Optional[str]] = probe
+    open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], None] = _open_run_down
+    run_down_told: Callable[[plan_run.Where, str], bool] = _run_down_told
+    replace: Callable[[str, list[str]], None] = _exec_keep
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+    poll: Callable[[], float] = lambda: plan_run.policy().poll
+
+
+PORTS = Ports()
+
+
+def _runlog(record: Path, line: str) -> None:
+    try:
+        with (record / plan_run.RUN_LOG).open("a", encoding="utf-8") as out:
+            out.write(f"{NOTE_PREFIX}{line}\n")
+    except OSError as exc:
+        print(f"{NOTE_PREFIX}{plan_run.RUN_LOG} に残せない: {exc}", file=sys.stderr)
+
+
+def _read_outcome(log: Path, offset: int, code: int) -> tuple[Optional[str], str]:
+    """子の出力（`offset` より後）の最後の結果 JSON から、計画の終わりの語と、異常の理由を読む。"""
+    try:
+        text = log.read_bytes()[offset:].decode("utf-8", errors="replace")
+    except OSError:
+        text = ""
+    got = launch.last_json("\n".join(ln for ln in text.splitlines() if not ln.startswith(NOTE_PREFIX)))
+    metrics = got.get("metrics") if got is not None else None
+    outcome = metrics.get("outcome") if isinstance(metrics, dict) else None
+    detail = got.get("summary") if got is not None else None
+    return (outcome if isinstance(outcome, str) else None), f"終了コード {code}" + (f"（{detail}）" if detail else "")
+
+
+def _stop_child(child: Child, seconds: float) -> None:
+    """子へ SIGTERM を送り、`seconds` 秒待っても終わらなければ SIGKILL を送る。"""
+    child.terminate()
+    try:
+        child.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optional[int] = None) -> dict[str, Any]:
+    """排他を取り、計画が終わるまで `keep_decide.decide` の手を行う。結果は `outcome` を持つ辞書。
+
+    終わるのは、子が計画の終わりの語で終わった（`outcome` はその語）・起動し直しをやめた（`gave_up`）・排他を取れなかった
+    （`already`。何もしない）ときである。移行（`migrate`）では、子を止めて排他を引き継げるようにし、導入済みのバージョンの
+    `ndf lanes keep` へ自分を置き換える（戻らない。差し替えた口が戻ったときは `migrated`）。
+    """
+    record = plan_run.record_dir(where.cwd, plan)
+    lock = hold_lock(record, lock_fd)
+    if lock is None:
+        return {"outcome": ALREADY}
+    with lock:
+        return _Keeper(where, plan, record, lock, ports).loop()
+
+
+class _Keeper:
+    """見守りプロセスの 1 回の実行（排他を持っている間）。子と判断の状態を持ち、判断の手を 1 つずつ行う。"""
+
+    def __init__(self, where: plan_run.Where, plan: str, record: Path, lock: IO[str], ports: Ports) -> None:
+        self.where, self.plan, self.record, self.lock, self.ports = where, plan, record, lock, ports
+        self.pol = policy()
+        self.state = keep_decide.State(own=str(launch.OWN_VERSION), told_format=ports.run_down_told(where, plan))
+        self.log = record / plan_run.RUN_LOG
+        self.child: Optional[Child] = None
+        self.started, self.offset = 0.0, 0
+        self.ended: Optional[dict[str, Any]] = None
+
+    def loop(self) -> dict[str, Any]:
+        """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
+        hands = {
+            "start": self._hand_start,
+            "watch": self._hand_watch,
+            "wait": self._hand_wait,
+            "tell_format": self._hand_tell,
+            "give_up": self._hand_give_up,
+            "finish": self._hand_finish,
+            "migrate": self._hand_migrate,
+        }
+        while self.ended is None:
+            seen = self._observe_child()
+            step, self.state = keep_decide.decide(self.pol, self.state, seen)
+            hands[step.kind](step, seen)
+        return self.ended
+
+    def _hand_start(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        self.offset = self.log.stat().st_size if self.log.exists() else 0
+        with self.log.open("ab") as out:
+            self.child = self.ports.spawn([str(self.ports.own_entry()), "lanes", "run", self.plan, "--instructed"], self.where.cwd, out)
+        self.started = self.ports.clock()
+        _runlog(self.record, f"耐久ワークフローを起動した（pid {self.child.pid}）")
+
+    def _hand_watch(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        self.ports.sleep(self.ports.poll())
+
+    def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        self.child = None
+        _runlog(self.record, f"耐久ワークフローが異常に終わった（{step.reason}）。{step.seconds:g} 秒後に起動し直す")
+        self.ports.sleep(step.seconds)
+
+    def _hand_tell(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        _runlog(self.record, f"導入済みの {step.reason} は計画の形の番号が違うので移らない")
+        body = {"kind": keep_decide.RUN_DOWN, "gave_up": False, "installed": step.reason, "log": str(self.log)}
+        reason = f"導入済みのバージョン {step.reason} は計画の形の番号が違うので、耐久ワークフローを移さない"
+        self.ports.open_run_down(self.where, self.plan, body, reason)
+        self.ports.sleep(self.ports.poll())
+
+    def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        _runlog(self.record, f"同じ失敗が {self.pol.attempts} 回続いたので起動し直しをやめる（{step.reason}）")
+        body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": step.reason, "log": str(self.log)}
+        self.ports.open_run_down(self.where, self.plan, body, f"耐久ワークフローの起動し直しをやめた: {step.reason}")
+        self.ended = {"outcome": GAVE_UP, "reason": step.reason}
+
+    def _hand_finish(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        self.ended = {"outcome": seen.outcome}
+
+    def _hand_migrate(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
+        """子を止め、排他を継承できるようにして、導入済みのバージョンの `ndf lanes keep` へ置き換わる。"""
+        if self.child is not None:
+            _stop_child(self.child, self.pol.seconds)
+        entry = self.ports.installed(self.where.cwd)
+        _runlog(self.record, f"導入済みのバージョン {entry.parent.parent} へ移る")
+        fd = self.lock.fileno()
+        os.set_inheritable(fd, True)
+        self.ports.replace(str(entry), [str(entry), "lanes", "keep", self.plan, "--lock-fd", str(fd)])
+        self.ended = {"outcome": MIGRATED}
+
+    def _observe_child(self) -> keep_decide.Seen:
+        """見回り 1 回の観測。子が動いていれば、導入済みのバージョンと、読む必要があれば形の番号を足す。"""
+        if self.child is None:
+            return keep_decide.Seen("none", None, None, None, None)
+        code = self.child.poll()
+        if code is not None:
+            outcome, error = _read_outcome(self.log, self.offset, code)
+            return keep_decide.Seen("exited", outcome, error, None, None)
+        entry = self.ports.installed(self.where.cwd)
+        installed = identity.version_of(entry.parent.parent)
+        formats = self.ports.probe(entry, self.plan, self.where.cwd) if keep_decide.needs_probe(self.state, installed) else None
+        return keep_decide.Seen("running", None, None, installed, formats, self.ports.clock() - self.started)

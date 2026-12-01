@@ -93,6 +93,11 @@ def _lightest_blocking() -> str:
     return _edge(True, min)
 
 
+def heaviest() -> str:
+    """尺度で最も重い重さ（critical。#4850 の決定 3 の延長ラウンドの判定が使う）。"""
+    return _edge(True, max)
+
+
 def heaviest_light() -> str:
     """収束の妨げにならない重さのうち最も重いもの（minor）。"""
     return _edge(False, max)
@@ -302,9 +307,49 @@ def citation_text(error: Mapping[str, Any], version: int) -> str:
     return str(t["citation"].format(path=error["path"], cited=error["cited"], version=version, reason=reason))
 
 
-def fixer_ci_only() -> str:
-    """テストを CI に寄せる設定のリポジトリで、修正担当への指示に足す文（#4030）。"""
-    return str(_table()["fixer_ci_only"])
+def fixer_tests_by_run() -> str:
+    """修正担当への指示にいつも足す、テストは `run` が実行するので自分では打たない旨の文（`test.ci.only` によらない。#4850 の決定 5）。"""
+    return str(_table()["fixer_tests_by_run"])
+
+
+def fixer_self_review() -> str:
+    """最後のラウンドで critical と同じに扱う項目が無いときに、修正担当へ `self_review` を求める文（責了。#4850 の決定 3）。"""
+    return str(_table()["fixer_self_review"])
+
+
+def _fence(output: str) -> str:
+    """出力を入れるコードのブロックの囲い（出力の中のどの ` の並びより長く、3 つ以上）。"""
+    return "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", output)), default=0))
+
+
+def _test_failure_lines(tests: Sequence[tuple[str, str]]) -> list[str]:
+    """`run` が実行して落ちたテストの行（無ければ空）。"""
+    if not tests:
+        return []
+    t = _table()["fixer_test_failed"]
+    lines = [str(t["lead"])]
+    for command, output in tests:
+        fence = _fence(output)
+        lines += [str(t["command"]).format(command=command), f"{fence}text", output, fence]
+    return lines
+
+
+def _ci_failure_lines(ci: Sequence[str], ci_tests: Sequence[str]) -> list[str]:
+    """ラウンドを始める時点で分かっていた CI の失敗の行（無ければ空）。"""
+    if not ci and not ci_tests:
+        return []
+    c = _table()["fixer_ci_failed"]
+    lines = [str(c["lead"])]
+    lines += [str(c["check"]).format(name=name) for name in ci]
+    lines += [str(c["test"]).format(test=test) for test in ci_tests]
+    return lines
+
+
+def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = (), ci_tests: Sequence[str] = ()) -> list[str]:
+    """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）と、ラウンドを始める時点で分かっていた CI の失敗（失敗したチェックの
+    名前とテストの id）を修正担当への指示の行にする（無ければ空。#4850 の決定 6・7）。
+    出力はテストのプロセスが書いたデータなので、コードのブロックに入れて指示と分ける（囲いは出力の中のどの ` の並びより長くする）。"""
+    return [*_test_failure_lines(tests), *_ci_failure_lines(ci, ci_tests)]
 
 
 def fixer_requirements_copy() -> str:

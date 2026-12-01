@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from ndf.core import durable
 from ndf.progress import command, lane, model, plan, store, store_deadline
-from ndf.progress.plan import run_decide, touches
+from ndf.progress.plan import run_decide, run_order, touches
 from ndf.progress.plan import touches_decide as decide
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -474,6 +474,23 @@ def test_design_overlap_makes_both_rows_wait_and_an_unreadable_design_keeps_the_
         assert lane.implementation_wait(view, rows, name, "r1") == [f"touches_overlap:{view.open_requests()[0].key}"]
 
 
+def _order(running, request):
+    with store.open_store(running.url, running.root) as st, store.transaction(st) as conn:
+        return run_order.write_order(conn, running.pid, request)
+
+
+def test_the_default_order_reads_the_notice_the_observer_opens(running, github):
+    """観測が開いた知らせに、既定の順序（#4304 の決定 10）がそのまま順序を付けて閉じる。"""
+    github.designs = {"a": ["src/same.py"], "b": ["src/same.py"]}
+    _observe(running)
+    [request] = _view(running)[0].open_requests()
+    assert _order(running, request.key) == {"closed": True, "rule": "ordered", "lane": "b", "after": "a/r1"}
+    view, rows = _view(running)
+    assert view.open_requests() == []
+    assert lane.implementation_wait(view, rows, "a", "r1") == []
+    assert lane.implementation_wait(view, rows, "b", "r1") == ["a/r1"]
+
+
 def test_an_unreadable_design_leaves_the_row_on_its_setting(running, github):
     github.designs = {"a": None, "b": ["src/y.py"]}
     _observe(running)
@@ -708,6 +725,9 @@ def test_an_overlap_with_a_row_of_another_plan_is_told_to_each_plan_without_afte
         [],
     )
     assert [p["plan_id"] for p in view.places] == [other] and view.owed == {} and lane.plan_errors(view, rows) == []
+    # 別の計画の行には `after` を足せないので、既定の順序は理由を書いて閉じる
+    [request] = view.open_requests()
+    assert _order(running, request.key) == {"closed": True, "rule": "base_sync"}
 
 
 def test_the_observer_reads_the_review_stage_of_a_real_sprint(st, capsys):

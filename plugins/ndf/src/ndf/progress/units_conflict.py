@@ -105,7 +105,7 @@ def interrupted(worktree: Path, unit_dir: Path, remote: str, base: str) -> bool:
         return False
     if g.rev_parse("HEAD") != held["head"] or not g.is_ancestor(merging, f"refs/remotes/{remote}/{base}"):
         return False
-    fork = g.run("merge-base", "HEAD", merging).strip()
+    fork = g.merge_base("HEAD", merging)
     if set(g.status_paths()) - (_merge_side_files(g, fork, "HEAD") | _merge_side_files(g, fork, merging)):
         return False
     return "state" not in held or held["state"] == _state(g, worktree)

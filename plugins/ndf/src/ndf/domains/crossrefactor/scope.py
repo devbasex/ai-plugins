@@ -12,6 +12,7 @@ from pathlib import Path
 from ndf.adapters.git import Git, GitError
 from ndf.domains.crossrefactor import diff_decide, range_decide, symbols_decide, tests_decide
 from ndf.domains.crossrefactor.symbols_decide import PYTHON_SUFFIX, Touched
+from ndf.testing import related
 
 
 class ScopeError(Exception):
@@ -69,10 +70,9 @@ def scope_test_files(work: Path, scope: Sequence[str]) -> list[str]:
     return tests_decide.scope_test_files(tracked(work, scope), scope)
 
 
-def tests_for_change(work: Path, changed: Sequence[str]) -> tests_decide.PickedTests:
-    """項目が触るファイルに対応するテストのファイル（#3049）。作業場所の追跡されるテストのファイルから選ぶ。"""
-    tests = {p: _read(work / p) for p in tracked(work, ["."]) if tests_decide.is_test_file(p)}
-    return tests_decide.tests_for_change(changed, tests)
+def tests_for_change(work: Path, changed: Sequence[str]) -> related.PickedTests:
+    """項目が触るファイルに対応するテストのファイル（#3049）。選び方は cross-review と共用する（#4850）。"""
+    return related.picked_in(work, changed, tracked(work, ["."]))
 
 
 def _nearest(work: Path, path: str) -> str | None:

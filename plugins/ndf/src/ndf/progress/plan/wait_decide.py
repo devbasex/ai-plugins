@@ -31,6 +31,21 @@ class Seen:
     notices: tuple[dict[str, Any], ...]
     last_seq: int
     stalls: tuple[str, ...]
+    # 見守りプロセスの状態（`up`・`restarted`・`down`）。`down` は起動し直せない計画で居ないとき
+    keeper: str = "up"
+    # `wait` が読みの後に決めた値: この読みが警告で返る理由か・次の `wait` に通知済みのフラグが効くか
+    keeper_warn: bool = False
+    keeper_known: bool = False
+
+
+def keeper_step(keeper: str, known: bool) -> tuple[bool, bool]:
+    """見守りプロセスの状態と通知済みのフラグから、（警告で返るか, 次もフラグが効くか）を返す。
+
+    居る（`up`・`restarted`）ならフラグは効かなくなる。居ない（`down`）ときは、フラグが無ければ警告で返り、次からフラグが効く。
+    """
+    if keeper != "down":
+        return False, False
+    return not known, True
 
 
 def notices(events: Iterable[dict[str, Any]], after: int) -> list[dict[str, Any]]:
@@ -43,12 +58,13 @@ def notices(events: Iterable[dict[str, Any]], after: int) -> list[dict[str, Any]
     ]
 
 
-def done(seen: Seen, known: Iterable[str]) -> bool:
-    """待ちを終えるか。"""
-    return bool(seen.notices) or seen.ended or bool(set(seen.stalls) - set(known))
+def done(seen: Seen, known: Iterable[str], keeper_known: bool = False) -> bool:
+    """待ちを終えるか。見守りプロセスが居ないことを、まだ知らせていなければ終える。"""
+    return bool(seen.notices) or seen.ended or bool(set(seen.stalls) - set(known)) or keeper_step(seen.keeper, keeper_known)[0]
 
 
-def next_wait(plan: str, seen: Seen) -> dict[str, Any]:
-    """次に打つ wait（返した番号の後から、知らせた止まりを渡して待つ）。"""
+def next_wait(plan: str, seen: Seen, keeper_known: bool = False) -> dict[str, Any]:
+    """次に打つ wait（返した番号の後から、知らせた止まりを渡して待つ）。見守りプロセスの通知済みのフラグが効いていれば付ける。"""
     stalls = ["--known-stalls", *seen.stalls] if seen.stalls else []
-    return result.command("lanes", "wait", plan, "--after", str(seen.last_seq), *stalls)
+    flag = ["--keeper-down-known"] if keeper_known or seen.keeper_known else []
+    return result.command("lanes", "wait", plan, "--after", str(seen.last_seq), *stalls, *flag)

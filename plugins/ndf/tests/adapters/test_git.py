@@ -7,7 +7,6 @@ import io
 import json
 import os
 import subprocess
-import time
 import weakref
 from pathlib import Path
 
@@ -313,6 +312,19 @@ def test_failure_message_masks_credentials_and_query_of_urls(call, url: str, sho
     with pytest.raises(git.GitError) as exc:
         call(git.Git(runner=_fake(128, stderr=f"fatal: unable to access {url} : Could not resolve host")))
     assert str(exc.value).endswith(f"fatal: unable to access {shown} : Could not resolve host")
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://h?email=a@b&token=dummy", "https://***"),
+        ("https://h#a@b&token=dummy", "https://***"),
+        ("https://user:pa?dummy@h/o/r.git", "https://***"),
+        ("https://user:pa#dummy@h", "https://***"),
+    ],
+)
+def test_mask_urls_hides_everything_when_userinfo_and_query_cannot_be_told_apart(url: str, shown: str) -> None:
+    assert git.mask_urls(f"access {url} : failed") == f"access {shown} : failed"
 
 
 def test_run_git_disables_terminal_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -974,19 +986,3 @@ def test_rewrites_again_does_not_read_a_git_failure_as_no_rules() -> None:
     """設定を読めないとき（終了コード 1 以外の失敗）は、書き換えが無いと読まない。"""
     with pytest.raises(git.GitError, match="終了コード 128"):
         git.Git(runner=_fake(128, stderr="bad config")).rewrites_again("git@github.com:o/r.git")
-
-
-def test_a_deadline_gives_the_remaining_seconds_to_each_start(tmp_path, monkeypatch):
-    """締め切りのある `Git` は起動のたびに残りの秒を時間の上限にし、時間切れを `GitError` にする（#4295）。"""
-    seen: list[float] = []
-
-    def spawn(args, **kwargs):
-        seen.append(kwargs["timeout"])
-        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
-
-    monkeypatch.setattr(subprocess, "run", spawn)
-    g = git.Git(tmp_path, deadline=time.monotonic() + 30)
-    for call in (lambda: g.attempt("status"), lambda: g.run_bytes("status")):
-        with pytest.raises(git.GitError, match="締め切り"):
-            call()
-    assert len(seen) == 2 and all(0 < s <= 30 for s in seen)

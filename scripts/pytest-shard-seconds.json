@@ -403,7 +403,6 @@
   "scripts/tests/test_check_legacy_branch_decl.py": 0.0,
   "scripts/tests/test_check_legacy_script_calls.py": 0.2,
   "scripts/tests/test_check_lint.py": 1.1,
-  "scripts/tests/test_check_markdown_links.py": 6.2,
   "scripts/tests/test_check_ndf_choices.py": 0.1,
   "scripts/tests/test_check_ndf_contracts.py": 2.7,
   "scripts/tests/test_check_plugin_refs.py": 2.5,

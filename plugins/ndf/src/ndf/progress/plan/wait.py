@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,18 +39,26 @@ def wait(
     seconds: float,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    keeper_known: bool = False,
 ) -> Seen:
-    """知らせが出るか上限の秒を過ぎるまで読み直す。"""
+    """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。"""
     interval = limits.value(POLL, "interval")
     deadline = clock() + seconds
-    seen = read()
-    while not wait_decide.done(seen, known) and clock() < deadline:
-        sleep(interval)
+    flag = keeper_known
+    while True:
         seen = read()
-    return seen
+        warn, after = wait_decide.keeper_step(seen.keeper, flag)
+        seen = replace(seen, keeper_warn=warn, keeper_known=after)
+        if wait_decide.done(seen, known, flag) or clock() >= deadline:
+            return seen
+        flag = after
+        sleep(interval)
 
 
-def report(plan: str, seen: Seen, known: list[str]) -> dict[str, Any]:
+KEEPER_DOWN = "見守りプロセスが居ない。利用者の環境で ndf lanes start --resume {plan} を打ち直す"
+
+
+def report(plan: str, seen: Seen, known: list[str], keeper_known: bool = False) -> dict[str, Any]:
     """結果の中身（要約・知らせ・次に打つ wait）。"""
     new_stalls = sorted(set(seen.stalls) - set(known))
     ended = seen.ended
@@ -58,7 +67,8 @@ def report(plan: str, seen: Seen, known: list[str]) -> dict[str, Any]:
         "summary": summary,
         "items": list(seen.notices),
         "metrics": {"state": seen.state, "last_seq": seen.last_seq, "stalls": list(seen.stalls), "new_stalls": new_stalls},
-        "next": None if ended else wait_decide.next_wait(plan, seen),
+        "next": None if ended else wait_decide.next_wait(plan, seen, keeper_known),
+        "warnings": [KEEPER_DOWN.format(plan=plan)] if seen.keeper_warn else [],
     }
 
 

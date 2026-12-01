@@ -15,6 +15,7 @@ from urllib.parse import quote
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.github_pulls import PER_PAGE
 from ndf.contracts import limits
+from ndf.values import DISPATCH_EVENT
 
 # `return_run_details` を持つ API のバージョン（`2026-03-10` はこの項目を廃止して常に実行の ID を返す）
 API_VERSION = {"X-GitHub-Api-Version": "2022-11-28"}
@@ -47,7 +48,7 @@ def dispatched_runs(hub: GitHub, workflow: str, since: Optional[str]) -> list[di
     """workflow `workflow` を `workflow_dispatch` で起動した実行のうち、`since`（ISO 8601。None なら絞らない）以後に作られたもの。
     `total_count` に届くまでページを読み、`github.list-pages` ページを超えたら `GitHubError`。"""
     path = f"/repos/{hub.repo}/actions/workflows/{quote(workflow, safe='')}/runs"
-    params: dict[str, object] = {"event": "workflow_dispatch", "per_page": PER_PAGE}
+    params: dict[str, object] = {"event": DISPATCH_EVENT, "per_page": PER_PAGE}
     if since:
         params["created"] = f">={since}"
     pages = int(limits.value("github.list-pages", "count"))

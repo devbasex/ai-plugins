@@ -32,7 +32,7 @@ def test_ci_fix_runs_failed_tests_locally_before_push():
     """#3188: CI の修正は、落ちたテストを手元で打って通してから push する（#3879 から push-fixed。レビューを経ずに CI へ戻る）。
 
     手元で落ちれば同じ原因の数え（repeat-check）を通って ci-fix へ戻り（push しない）、同じ原因で CI を往復しない。
-    CI を待つのは修正の前と後の 2 回だけ。
+    レビューの後に CI を待つのは修正の前と後の 2 回だけ。
     """
     script = {"ci": [stopped("test_failed")], "ci-local": [stopped("test_failed")]}
     visited, state = walk(plan_of("implement"), script)
@@ -219,8 +219,8 @@ def test_design_plan_checks_ci_after_push():
     push → PR → レビュー → push の後の CI の待ちが確かめる。"""
     visited, state = walk(plan_of("design"), {})
     assert visited == [
-        "design", "rebuild", "design-check", "push", "pr", "head-check", "review", "design-check-reviewed", "push-reviewed",
-        "conflict-check", "ci",
+        "design", "rebuild", "design-check", "base-merge", "push", "pr", "head-check", "ci-before-review", "review",
+        "design-check-reviewed", "push-reviewed", "conflict-check", "ci",
     ]  # fmt: skip
     assert state.status == OK
 
@@ -248,7 +248,7 @@ def test_design_plan_rereads_pr_head_until_github_catches_up():
     """#3292: 既存の PR へ push した直後は GitHub の PR の head の更新が遅れる。読み直して揃えばレビューへ進む。"""
     visited, state = walk(plan_of("design"), {"head-check": [stopped("precondition")]})
     i = visited.index("head-check")
-    assert visited[i : i + 3] == ["head-check", "head-check", "review"]
+    assert visited[i : i + 4] == ["head-check", "head-check", "ci-before-review", "review"]
     assert state.status == OK
 
 
@@ -270,11 +270,84 @@ def test_design_review_gets_rebuild_findings():
 FAILED_CHECK = stopped("check_failed")
 
 
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_ci_passes_after_merging_the_base_before_the_review_starts(purpose):
+    """#4850 の決定 14: レビューの前に、マージ先をマージして push し、CI を待ってから review へ進む。レビューの後の CI も待つ。"""
+    visited, state = walk(plan_of(purpose), {})
+    at = visited.index("review")
+    assert visited.index("base-merge") < visited.index("push") < visited.index("ci-before-review") < at
+    assert "ci" in visited[at:] and state.status == OK
+
+
+def test_impl_ci_failure_before_the_review_is_fixed_without_reviewing():
+    """#4850 の決定 14: レビューの前の CI が落ちたら review へ進まずに ci-fix が直し、手元のテストと push の後に CI を待ち直す。"""
+    script = {"ci-before-review": [stopped("test_failed")], "ci-local-before-review": [stopped("test_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review", "repeat-check-before-review",
+        "ci-fix-before-review", "ci-local-before-review", "push", "pr", "conflict-check", "ci-before-review", "base-fetch",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+def test_impl_check_failure_before_the_review_is_fixed_and_pushed_without_the_local_test():
+    """#4850 の決定 14: テスト以外のチェックの落ちも review へ進まずに ci-fix が直す。落ちたテストが無いので
+    ci-local-before-review（--failed-from）を通らずに push し、CI を待ち直す。"""
+    visited, state = walk(plan_of("implement"), {"ci-before-review": [stopped("check_failed")]})
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-lint-before-review", "ci-fix-lint-before-review", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+@pytest.mark.parametrize("kind", ["test_failed", "check_failed"])
+def test_design_ci_failure_before_the_review_is_fixed_without_reviewing(kind):
+    """#4850 の決定 14: 設計のプランも、レビューの前の CI の落ちは review へ進まずに直し、設計の検査を通して push し直す。"""
+    visited, state = walk(plan_of("design"), {"ci-before-review": [stopped(kind)]})
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-before-review", "ci-fix-before-review", "design-check", "base-merge", "push", "pr", "head-check",
+        "ci-before-review",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_same_ci_failure_streak_before_the_review_stops_to_human(purpose):
+    """#2844: レビューの前の CI の落ちが同じ原因で続いたら、review へ進まずに fix_limit で人へ戻す。"""
+    script = {"ci-before-review": [stopped("test_failed")], "repeat-check-before-review": [stopped("fix_limit")]}
+    visited, state = walk(plan_of(purpose), script)
+    assert "review" not in visited
+    assert (state.status, state.kind) == (STOPPED, "fix_limit")
+
+
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_base_merge_conflict_is_fixed_before_the_first_push(purpose):
+    """#4850 の決定 14: マージ先のマージが衝突したら worker が解いてから push する（設計は設計の検査を通る）。"""
+    visited, state = walk(plan_of(purpose), {"base-merge": [stopped("base_conflict")]})
+    i = visited.index("base-merge")
+    between = visited[i + 1 : visited.index("push")]
+    assert between == (["fix-base"] if purpose == "implement" else ["fix-base-merge", "design-check", "base-merge"])
+    assert state.status == OK
+
+
+def test_conflicted_pr_before_the_review_is_synced_instead_of_waiting_for_ci():
+    """#2752: レビューの前の CI の待ちが衝突を返したら、マージ先をマージして push し直し、CI を待ってからレビューする。"""
+    for purpose, sync in (("implement", "base-sync"), ("design", "base-merge")):
+        visited, state = walk(plan_of(purpose), {"ci-before-review": [stopped("base_conflict")]})
+        i = visited.index("ci-before-review")
+        assert visited[i + 1 : i + 3] == [sync, "push"], purpose
+        assert visited.index("review") > i and state.status == OK, purpose
+
+
 def test_design_plan_fixes_a_failed_design_check_and_checks_again():
     """#2912 決定 2: 設計のプランは push の前に設計の検査を打ち、落ちれば同じ原因を数えて worker が直し、検査へ戻る。"""
     visited, state = walk(plan_of("design"), {"design-check": [FAILED_CHECK]})
     i = visited.index("design-check")
-    assert visited[i : i + 5] == ["design-check", "design-check-repeat", "design-check-fix", "design-check", "push"]
+    assert visited[i : i + 5] == ["design-check", "design-check-repeat", "design-check-fix", "design-check", "base-merge"]
     assert state.status == OK
 
 
@@ -354,140 +427,103 @@ def test_impl_plan_ends_when_ci_passes_at_the_reviewed_head():
     """#3879 決定 2: 実装のプランは単位の PR をレビューしてから CI を待ち、CI が通った HEAD がレビューした HEAD なら終える。"""
     visited, state = walk(plan_of("implement"), {})
     assert visited == [
-        "done-check", "guard", "work", "acceptance", "test", "push", "pr", "conflict-check", "base-fetch", "review",
-        "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
+        "done-check", "guard", "work", "acceptance", "test", "base-merge", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
     ]  # fmt: skip
     assert state.status == OK
 
 
 def test_impl_plan_reviews_the_commits_after_the_reviewed_head():
-    """#3879 決定 2: CI の修正の後に CI が通っても、レビューした HEAD の後のコミットがあれば、その差分をレビューして
+    """#3879 決定 2: CI の修正の後に CI が通っても、レビューした HEAD の後のコミットがあれば、レビューを掛け直して
     レビューした HEAD を書き直し、CI を待ち直してから終える。"""
     script = {"ci": [stopped("test_failed")], "head-reviewed": [stopped("unreviewed")]}
     visited, state = walk(plan_of("implement"), script)
     first = visited.index("head-reviewed")
     assert visited[visited.index("ci") + 1 : first] == ["repeat-check", "ci-fix", "ci-local", "push-fixed", "ci"]
-    assert visited[first:] == ["head-reviewed", "review-delta", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved"]
+    assert visited[first:] == ["head-reviewed", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved"]
     assert state.status == OK
 
 
 def test_impl_reviews_the_fix_of_the_last_round_before_ci():
     """PR 3888 の指摘: レビューが最後のラウンドの修正のコミットを残して incomplete で終えると、review-head が HEAD の
-    食い違い（unreviewed）を見つけ、CI の前にその差分をレビューする。PR 3904 の指摘: 未解決のフラグを置いて CI まで進め、
+    食い違い（unreviewed）を見つけ、CI の前にレビューを掛け直す。PR 3904 の指摘: 未解決のフラグを置いて CI まで進め、
     最後の resolved がフラグを見つけて incomplete で止まる（未解決のまま終えない）。"""
     script = {"review": [stopped("incomplete")], "review-head": [stopped("unreviewed")], "resolved": [stopped("incomplete")]}
     visited, state = walk(plan_of("implement"), script)
     first = visited.index("review")
     assert visited[first:] == [
-        "review", "mark-unresolved", "push-reviewed", "review-head", "review-delta", "push-reviewed", "review-head", "ci",
+        "review", "mark-unresolved", "push-reviewed", "review-head", "review", "push-reviewed", "review-head", "ci",
         "head-reviewed", "resolved",
     ]  # fmt: skip
     assert (state.status, state.kind) == (STOPPED, "incomplete")
 
 
-def test_impl_keeps_unresolved_findings_past_the_delta_review(tmp_path):
-    """PR 3904 の指摘: 単位のレビューが未解決を残すとフラグを置き、差分のレビュー（別の状態ディレクトリ）が通ってもフラグは残って
-    resolved が incomplete で止まる。フラグを消すのは単位のレビューの始めだけ。"""
+# 偽のレビュー: $0.code があればその終了コードで終え、無ければ今の HEAD を --reviewed-out へ書いて ok
+_FAKE_REVIEW = (
+    'printf "%s\\n" "$@" > "$0.out"; [ ! -e "$0.code" ] || exit "$(cat "$0.code")"; '
+    'while [ "$1" != --reviewed-out ]; do shift; done; git rev-parse HEAD > "$2"'
+)
+
+
+def _review_scene(tmp_path, body=_FAKE_REVIEW):
     repo = repo_with_base(tmp_path, {"a.py": "a\n"})
     state = tmp_path / "state"
     state.mkdir()
+    bindir = fake_bin(tmp_path, "review", body)
+    return repo, state, bindir, plan_of("implement", review=[str(bindir / "review")])
+
+
+def test_impl_review_that_passes_clears_the_unresolved_flag(tmp_path):
+    """#4850 の決定 11: 未解決のフラグは、レビューのステップが終了コード 0 で終わったときだけ消す。0 以外で終われば残り、終了コードは
+    そのまま返す。"""
+    repo, state, bindir, plan = _review_scene(tmp_path)
     fill = {"state_dir": str(state)}
-    bindir = fake_bin(tmp_path, "review-ok", 'while [ "$1" != --reviewed-out ]; do shift; done; git rev-parse HEAD > "$2"')
-    plan = plan_of("implement", review=[str(bindir / "review-ok")])
-    assert run_step(step_of(plan, "review"), repo, fill=fill)["status"] == OK
-    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["status"] == OK
     assert run_step(step_of(plan, "mark-unresolved"), repo, fill=fill)["status"] == OK
-    assert run_step(step_of(plan, "review-delta"), repo, fill=fill)["status"] == OK
-    found = run_step(step_of(plan, "resolved"), repo, fill=fill)
-    assert (found["status"], found["kind"]) == (STOPPED, "incomplete")
+    for code in (1, 6):
+        (bindir / "review.code").write_text(f"{code}\n", encoding="utf-8")
+        found = run_step(step_of(plan, "review"), repo, fill=fill)
+        assert (found["status"], found["code"]) == (STOPPED, code)
+        assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
+    (bindir / "review.code").unlink()
     assert run_step(step_of(plan, "review"), repo, fill=fill)["status"] == OK
+    assert not (state / "unresolved").exists()
     assert run_step(step_of(plan, "resolved"), repo, fill=fill)["status"] == OK
 
 
-def test_impl_rechecks_the_delta_findings_after_resuming_from_the_unit_review(tmp_path):
-    """PR 3904 の指摘 r2-1: 差分のレビューが未解決を残して止まった後に単位のレビューから再開しても、差分のフラグは消えない。
-    単位のレビューが今の HEAD を記録しても review-head が unreviewed を返し、差分のレビューを同じ起点・同じ状態ディレクトリで
-    打ち直す。それが通るまで resolved は incomplete で止まる。"""
-    repo = repo_with_base(tmp_path, {"a.py": "a\n"})
-    state = tmp_path / "state"
-    state.mkdir()
+def test_impl_goes_on_to_ci_and_ends_incomplete_when_the_review_reads_no_commit(tmp_path):
+    """#4850 の決定 4: 延長ラウンドが残らない掛け直しは、どのコミットも読まずに incomplete で終わる。review-head・head-reviewed は
+    通し（CI まで進む）、resolved が incomplete で止める。"""
+    repo, state, bindir, plan = _review_scene(tmp_path)
     fill = {"state_dir": str(state)}
-    base = git(repo, "rev-parse", "HEAD").strip()
-    (state / "reviewed-head").write_text(base + "\n", encoding="utf-8")
-    (repo / "b.py").write_text("b\n", encoding="utf-8")
-    git(repo, "add", ".")
-    git(repo, "commit", "-q", "-m", "fix")
-    # 偽のレビュー: 引数を残し、フラグのファイル（$0.fail）があれば incomplete、無ければ今の HEAD を記録して ok
-    bindir = fake_bin(
-        tmp_path,
-        "review",
-        'printf "%s\\n" "$@" > "$0.out"; [ ! -e "$0.fail" ] || exit 1; '
-        'while [ "$1" != --reviewed-out ]; do shift; done; git rev-parse HEAD > "$2"',
-    )
-    plan = plan_of("implement", review=[str(bindir / "review")])
-    (bindir / "review.fail").touch()
-    assert run_step(step_of(plan, "review-delta"), repo, fill=fill)["status"] == STOPPED
-    assert run_step(step_of(plan, "mark-delta-unresolved"), repo, fill=fill)["status"] == OK
-    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
-    (bindir / "review.fail").unlink()
-    # 単位のレビューから再開する。単位のレビューは差分の指摘を知らずに通り、今の HEAD を記録する
-    assert run_step(step_of(plan, "review"), repo, fill=fill)["status"] == OK
-    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
-    found = run_step(step_of(plan, "review-head"), repo, fill=fill)
-    assert (found["status"], found["kind"]) == (STOPPED, "unreviewed")
-    assert run_step(step_of(plan, "review-delta"), repo, fill=fill)["status"] == OK
-    args = (bindir / "review.out").read_text().split()
-    assert args[args.index("--base") + 1] == base
-    assert args[args.index("--state-dir") + 1] == f"{state}/cross-review-delta"
-    for step_id in ("review-head", "head-reviewed", "resolved"):
-        assert run_step(step_of(plan, step_id), repo, fill=fill)["status"] == OK
-    assert not (state / "delta-base").exists()
-
-
-def test_impl_delta_review_stops_when_the_cleanup_fails(tmp_path):
-    """PR 3904 の指摘 r3-1: 差分のレビューが通っても未解決のフラグを消せなければ、レビューの成功の結果 JSON より後に止まる結果を
-    出してプランを止める。フラグを起点の記録より先に消すので、フラグが残るあいだ起点の記録も残り、打ち直しは元の起点から読む。"""
-    repo = repo_with_base(tmp_path, {"a.py": "a\n"})
-    state = tmp_path / "state"
-    state.mkdir()
-    fill = {"state_dir": str(state)}
-    base = git(repo, "rev-parse", "HEAD").strip()
-    (state / "delta-base").write_text(base + "\n", encoding="utf-8")
-    # 消せないフラグ（中身のあるディレクトリは rm -f で消えない）
-    (state / "unresolved-delta").mkdir()
-    (state / "unresolved-delta" / "keep").touch()
-    bindir = fake_bin(
-        tmp_path,
-        "review",
-        'while [ "$1" != --reviewed-out ]; do shift; done; git rev-parse HEAD > "$2"; '
-        'echo \'{"status": "ok", "summary": "レビューは通った"}\'',
-    )
-    plan = plan_of("implement", review=[str(bindir / "review")])
-    found = run_step(step_of(plan, "review-delta"), repo, fill=fill)
-    assert (found["status"], found["kind"]) == (STOPPED, "precondition")
-    assert (state / "delta-base").read_text().strip() == base
-    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
-
-
-def test_impl_review_steps_record_the_head_the_review_read(tmp_path):
-    """#3879 構成要素 1・PR 3888 の指摘: review と review-delta はレビューの起動に --reviewed-out を足し、レビューした HEAD を
-    起動に書かせる。review-head・head-reviewed は書かれた HEAD と今の HEAD を比べ、進めば unreviewed、記録が無ければ止まる。
-    review-delta はレビューした HEAD を起点（--base）に、最初のレビューと分けた状態ディレクトリで打つ。"""
-    repo = repo_with_base(tmp_path, {"a.py": "a\n"})
-    state = tmp_path / "state"
-    state.mkdir()
-    fill = {"state_dir": str(state)}
-    head = git(repo, "rev-parse", "HEAD").strip()
+    (bindir / "review.code").write_text("6\n", encoding="utf-8")
+    assert run_step(step_of(plan, "review"), repo, fill=fill)["code"] == 6
+    assert run_step(step_of(plan, "mark-unresolved"), repo, fill=fill)["status"] == OK
     for step_id in ("review-head", "head-reviewed"):
-        assert run_step(step_of(plan_of("implement"), step_id), repo, fill=fill)["status"] == STOPPED
-    bindir = fake_bin(
-        tmp_path,
-        "write-head",
-        'printf "%s\\n" "$@" > "$0.out"; while [ "$1" != --reviewed-out ]; do shift; done; git rev-parse HEAD > "$2"',
-    )
-    plan = plan_of("implement", review=[str(bindir / "write-head")])
+        assert run_step(step_of(plan, step_id), repo, fill=fill)["status"] == OK
+    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
+
+
+def test_impl_review_stops_when_the_flag_cannot_be_cleared(tmp_path):
+    """詳細設計の異常系: レビューが通ってもフラグを消せなければ、レビューの成功の結果 JSON より後に止まる結果を出す。"""
+    body = _FAKE_REVIEW + '; echo \'{"status": "ok", "summary": "レビューは通った"}\''
+    repo, state, _, plan = _review_scene(tmp_path, body)
+    # 消せないフラグ（中身のあるディレクトリは rm -f で消えない）
+    (state / "unresolved").mkdir()
+    (state / "unresolved" / "keep").touch()
+    found = run_step(step_of(plan, "review"), repo, fill={"state_dir": str(state)})
+    assert (found["status"], found["kind"], found["code"]) == (STOPPED, "precondition", 1)
+
+
+def test_impl_review_records_the_head_the_review_read(tmp_path):
+    """#3879 構成要素 1・#4850 の決定 11: review はレビューの起動に --reviewed-out を足し、レビューした HEAD を起動に書かせる。
+    review-head・head-reviewed は書かれた HEAD と今の HEAD を比べ、進めば unreviewed（review の掛け直し）、記録が無ければ止まる。
+    掛け直しは最初と同じ起動で、--base も --state-dir も足さない。"""
+    repo, state, bindir, plan = _review_scene(tmp_path)
+    fill = {"state_dir": str(state)}
+    for step_id in ("review-head", "head-reviewed"):
+        assert run_step(step_of(plan, step_id), repo, fill=fill)["status"] == STOPPED
     assert run_step(step_of(plan, "review"), repo, fill=fill)["status"] == OK
-    assert (state / "reviewed-head").read_text().strip() == head
+    assert (state / "reviewed-head").read_text().strip() == git(repo, "rev-parse", "HEAD").strip()
     for step_id in ("review-head", "head-reviewed"):
         assert run_step(step_of(plan, step_id), repo, fill=fill)["status"] == OK
     (repo / "b.py").write_text("b\n", encoding="utf-8")
@@ -496,17 +532,14 @@ def test_impl_review_steps_record_the_head_the_review_read(tmp_path):
     for step_id in ("review-head", "head-reviewed"):
         found = run_step(step_of(plan, step_id), repo, fill=fill)
         assert (found["status"], found["kind"]) == (STOPPED, "unreviewed")
-    run_step(step_of(plan, "review-delta"), repo, fill=fill)
-    args = (bindir / "write-head.out").read_text().split()
-    assert args[args.index("--base") + 1] == head
-    assert args[args.index("--state-dir") + 1] == f"{state}/cross-review-delta"
-    assert args[args.index("--reviewed-out") + 1] == f"{state}/reviewed-head"
+    assert run_step(step_of(plan, "review"), repo, fill=fill)["status"] == OK
+    assert (bindir / "review.out").read_text().split() == ["--reviewed-out", f"{state}/reviewed-head"]
     assert run_step(step_of(plan, "head-reviewed"), repo, fill=fill)["status"] == OK
 
 
 def test_cross_review_takes_a_remote_ref_or_a_commit_as_the_base(tmp_path):
     """#3879 の未確認の 1 行: cross-review は --base を差分（base...HEAD）の起点にだけ使い、ブランチ名として扱わない。
-    実装のプランが渡す <リモート>/<base> と、review-delta が渡すコミットのどちらでも、変わったファイルを読める。"""
+    実装のプランが渡す <リモート>/<base> と、工程が渡すコミット（gathered）のどちらでも、変わったファイルを読める。"""
     repo = repo_with_base(tmp_path, {"doc.md": "# 見出し\n"})
     sha = git(repo, "rev-parse", "origin/develop").strip()
     for base in ("origin/develop", sha):

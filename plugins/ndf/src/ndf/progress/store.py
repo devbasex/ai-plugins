@@ -34,7 +34,7 @@ from sqlalchemy import event as sa_event
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.core import durable
+from ndf.core import durable, durable_locks
 from ndf.progress import backup as _backup
 from ndf.progress import model, stages, store_deadline
 
@@ -227,11 +227,8 @@ def db_lock(path: Path, exclusive: bool, wait: bool = True) -> Iterator[Path]:
     try:
         if exclusive or wait:
             _flock(handle, exclusive, lock)
-        else:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise StoreBusy(f"ステートマシンの DB をほかのプロセスが排他で開いている: {path}") from exc
+        elif not durable_locks.try_flock(handle, fcntl.LOCK_SH):
+            raise StoreBusy(f"ステートマシンの DB をほかのプロセスが排他で開いている: {path}")
         yield lock
     finally:
         handle.close()

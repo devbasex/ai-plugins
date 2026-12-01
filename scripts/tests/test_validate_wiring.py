@@ -9,15 +9,18 @@
 
 from __future__ import annotations
 
+import pytest
 from doc_staleness_helpers import CHECKER, REPO_ROOT
 
 VALIDATE = REPO_ROOT / "scripts/validate-runtime-plugins.sh"
 CHECKER_NAME = "scripts/check-doc-staleness.py"
+# 配る Skill の外向きリンクと、旧いスクリプトの呼び出しの検査（#4883 の受け入れ条件 3・4）
+KEPT_CHECKS = ["scripts/check-plugin-links.py", "scripts/check-legacy-script-calls.py"]
 
 
-def invocation_lines(body: str) -> list[str]:
-    """説明文書のチェックを起動している行。コメント行は候補から除く。"""
-    return [line for line in body.splitlines() if CHECKER_NAME in line and not line.lstrip().startswith("#")]
+def invocation_lines(body: str, name: str = CHECKER_NAME) -> list[str]:
+    """`name` の検査を起動している行。コメント行は候補から除く。"""
+    return [line for line in body.splitlines() if name in line and not line.lstrip().startswith("#")]
 
 
 def test_checker_script_exists() -> None:
@@ -55,3 +58,12 @@ def test_validate_passes_the_repository_root() -> None:
 def test_a_call_without_the_root_option_is_detected() -> None:
     lines = invocation_lines(f'run python3 "$ROOT_DIR/{CHECKER_NAME}"\n')
     assert lines and all("--root" not in line for line in lines)
+
+
+@pytest.mark.parametrize("name", KEPT_CHECKS)
+def test_validate_invokes_the_kept_check_with_the_root(name: str) -> None:
+    lines = invocation_lines(VALIDATE.read_text(encoding="utf-8"), name)
+    assert (REPO_ROOT / name).is_file()
+    assert lines, f"{VALIDATE} に {name} の呼び出し行が無い"
+    for line in lines:
+        assert "--root" in line

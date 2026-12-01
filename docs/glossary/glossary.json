@@ -1325,6 +1325,27 @@
       "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
     {
+      "term": "見守りプロセス",
+      "context": "ndf-parallel",
+      "meaning": "計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
+      "code": "keep",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "回答の返送",
+      "context": "ndf-parallel",
+      "meaning": "オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "code": "deliver",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "リリースの提示のリクエスト",
+      "context": "ndf-parallel",
+      "meaning": "耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready）",
+      "code": "release_ready",
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
       "term": "バンドル",
       "context": "ndf-parallel",
       "meaning": "1 本の設計 Pull Request で決める課題の集合",
@@ -2608,7 +2629,8 @@
       "meaning": "1 回のリリースとして出す課題と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
       "code": "sprint",
       "deprecated": [
-        "ミッション"
+        "ミッション",
+        "ライン"
       ],
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
@@ -3307,8 +3329,7 @@
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
       "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "hook の締め切り",
@@ -4082,40 +4103,35 @@
     {
       "term": "責了",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストの失敗も中断も無ければ終える（手元で実行しなかったテストは CI で確かめる）。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "signed_off"
     },
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
     {
       "term": "関連するテスト",
       "context": "ndf-cross-review",
       "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
       "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
     },
     {
@@ -5055,10 +5071,32 @@
       "term": "レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-      "deprecated": [
-        "ライン"
-      ]
+      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
+    },
+    {
+      "term": "同時実行数の 1 つ分",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "数え方の状態",
+      "context": "ndf-parallel",
+      "meaning": "実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・一時停止の処理中（vacating）・一時停止中（vacated）・再開の処理中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは一時停止中だけ",
+      "code": "seat",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "待機中のレーンの一時停止",
+      "context": "ndf-parallel",
+      "meaning": "実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "一時停止中のレーンの再開",
+      "context": "ndf-parallel",
+      "meaning": "一時停止中のスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）再開すること。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "オーガナイザー",
@@ -7285,6 +7323,16 @@
       "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
+      "term": "実地の結果",
+      "context": "ndf-rebuild",
+      "meaning": "NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・未実行（実行して確かめていない）のどれだったか。CI のテストと入れ替えの前の試走の結果は含まない"
+    },
+    {
+      "term": "実地の記録",
+      "context": "ndf-rebuild",
+      "meaning": "実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/`"
+    },
+    {
       "term": "子の表",
       "context": "ndf-rebuild",
       "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
@@ -8772,20 +8820,20 @@
       "context": "ndf-parallel",
       "meaning": "並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
       "code": "keep",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
       "term": "リリースの提示のリクエスト",
       "context": "ndf-parallel",
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
-      "pending_source": "issues/issue-4304-design.md"
+      "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     }
   ]
 }

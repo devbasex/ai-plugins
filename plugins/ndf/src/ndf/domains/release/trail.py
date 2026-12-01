@@ -643,6 +643,17 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
     return Answered(_judgment_of(effective), copied, origin, now.merger, pull.base_ref, dequeue, terms)
 
 
+def _held_mvv(
+    judgment: approval_decide.Judgment, value: str, head: str, judged: Optional[release_approval.Fixed]
+) -> Optional[approval_decide.Trail]:
+    """判定に使っている証跡が、書こうとしている MVV 判定の回答と同じならその証跡。違えば None。"""
+    held = judgment.trail
+    if held is None or judgment.state != value or (held.answer, held.sha, held.by) != (value, head, MVV_BY):
+        return None
+    kept, now = ((f.base, f.config, f.merger) if f is not None else None for f in (held.judged, judged))
+    return held if kept == now else None
+
+
 def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy: Strategy) -> Answered:
     """MVV 判定の回答を書く。資料の SHA-256 も提示も受けず、提示が無くても今の HEAD でSSOTだけを書く（#4446）。
 
@@ -674,14 +685,20 @@ def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy
     elif pull.head_sha != presented.head:
         raise TrailError(f"#{number} の {moved}（提示し直す）")
     merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref)
-    posted = Publisher(hub).comment(number, approval_decide.render_trail(value, pull.head_sha, MVV_BY, judged=judged))
+    # 判定に使っている証跡が同じ回答・HEAD・担い手・判定した値なら投稿しない（打ち直しで同じ証跡を重ねない）
+    held = _held_mvv(got.judgment, value, pull.head_sha, judged)
+    if held is not None:
+        origin = held.comment_id
+    else:
+        body = approval_decide.render_trail(value, pull.head_sha, MVV_BY, judged=judged)
+        origin = Publisher(hub).comment(number, body).comment_id
     after = read(hub, number)
     if after.judgment.state != value or after.pull.head_sha != pull.head_sha:
         raise TrailError(f"#{number} へ書いた回答 {value} が判定に届いていない（判定: {after.judgment.detail}）")
     if project is None and value == approval_decide.APPROVED and merger == Merger.NDF_CI_MERGE:
         project = hub.branch_file(pull.base_ref, PROJECT_FILE).text  # 返すマージのコマンドの方式と必須のチェックの取得元
     terms = MergeTerms(project)
-    return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref, terms=terms)
+    return Answered(after.judgment, merge_approval.NOT_REQUIRED, origin, merger, pull.base_ref, terms=terms)
 
 
 def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -> Answered:

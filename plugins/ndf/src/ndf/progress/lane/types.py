@@ -16,6 +16,10 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
+# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録が空に戻る
+RELEASE_STUCK = "release_stuck"
+# 起動の記録（`release_dispatched`）の `step` のうち、組み立ての起動の語。この記録は組み立ての開始の記録へ畳み、リクエストへは畳まない
+DISPATCH_ASSEMBLE = "assemble"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
 ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 # 行の終わりの知らせ（計画。`row_ended` と同じトランザクションで書く。#4050）
@@ -109,15 +113,24 @@ class ScopeChange:
 
 @dataclass(frozen=True)
 class Request:
-    """レーンの側からオーガナイザーへのリクエスト（`request_opened`）。閉じたら `closed` に理由を持つ。"""
+    """レーンの側からオーガナイザーへのリクエスト（`request_opened`）。閉じたら `closed` に理由を持つ。
+
+    `answer` は回答の記録（`request_answered`。`result`・`reason`・`by`・`row`・`sprint_id`）、`delivered` は回答を渡した記録の
+    `via`（`answer_delivered`）、`level` は閉じるときに指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
+    """
 
     key: str
     lane: Optional[str]
     body: dict[str, Any]
     reason: Optional[str]
     closed: Optional[str] = None
-    # まとめたリリースの回答で閉じたリクエストの回答（result・version・release・batch）。採らずに閉じたリクエストは None
+    # まとめたリリースの結果（result・version・release・batch。released では store・delivery も）。`release_recorded` か、
+    # 回答で閉じた `request_closed` が置く。結果の無いリクエストは None
     release: Optional[dict[str, Any]] = None
+    answer: Optional[dict[str, Any]] = None
+    delivered: Optional[str] = None
+    level: Optional[str] = None
+    dispatched: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +169,12 @@ class PlanView:
     unverified: tuple[dict[str, Any], ...] = ()
     # 完了に最後の観測を求めるか（触る場所を観測する耐久ワークフローが読み直すときに立てる。I6）
     require_final: bool = False
+    # 触る場所を外したレーンの作業（レーン, 行のキー）
+    released: frozenset[tuple[str, str]] = frozenset()
+    # レーンが自分で決めた質問の記録（`lane_decided` の中身にレーンの名前を足した値）。書いた順
+    decided: tuple[dict[str, Any], ...] = ()
+    # まとめたリリースの組み立ての開始の記録（`release_assembly_started` の中身）。書いた順
+    assemblies: tuple[dict[str, Any], ...] = ()
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
