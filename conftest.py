@@ -57,7 +57,16 @@ import pytest_shard  # noqa: E402  ジョブの割り当て（scripts/ を上で
 # Python のパッケージになった。そのテストは `uv run --project plugins/ndf pytest` で流し、根からは収集しない。
 # 根から収集すると、`tests/__init__.py` を持つ束どうし（playwright-kit-ops）の conftest が
 # 同じ `tests.conftest` になって収集が止まり、プラグインの依存も根の環境には無い。
-collect_ignore_glob = ["plugins/*/dev.agy", "plugins/ndf", "scripts/ndf-next-parity"]
+#
+# 機能の対応表（`scripts/ndf-next-parity`）は、対応表と実地の記録の形のテスト（`test_table.py`・`test_field.py`）を
+# 根の環境で流し、後から足す記録が壊れたまま入らないようにする（#3692 の決定 8）。外すのは 2 ファイルだけである。
+# `test_skill_table.py` は根の環境に無い `ndf` を読み、`test_trial_probe.py` は削除済みの `plugins/ndf-next` を指す。
+collect_ignore_glob = [
+    "plugins/*/dev.agy",
+    "plugins/ndf",
+    "scripts/ndf-next-parity/tests/test_skill_table.py",
+    "scripts/ndf-next-parity/tests/test_trial_probe.py",
+]
 
 # 束ごとに要る外部コマンド（前提のコマンドの一覧）。**束によって前提が違う**ため、一覧は
 # 1 か所に置きつつ収集した束にだけ適用する。全体へ課すと、必要のないコマンドを求めることになる。
