@@ -4,7 +4,7 @@
 
 **`ndf lanes run` の耐久ワークフローは、レーンの行の触る場所を、承認された設計の「触るファイル」へ機械で置き換える。** あわせて、単位の PR が実際に変えたファイルを拾い、ほかのレーンの行と重なればオーガナイザーへ知らせる。レーンは止めない（ https://github.com/devbasex/ai-plugins/issues/4295 ）。
 
-例: 同じディレクトリ `relay/` を予想の触る場所に書いた 2 本のレーンに `touches_from_design: true` を付けると、`after` を書かずに両方の設計が流れる。設計 PR のマージの後、設計の触るファイルが `relay/a.py` と `relay/b.py` に分かれていれば、両方が同時に実装へ進む。同じファイルがあれば `touches_overlap` の知らせが開き、閉じるまで両方の行が実装の入口で待つ。
+例: 同じディレクトリ `relay/` を予想の触る場所に書いた 2 本のレーンに `touches_from_design: true` を付けると、`after` を書かずに両方の設計が流れる。設計 PR のマージの後、設計の触るファイルが `relay/a.py` と `relay/b.py` に分かれていれば、両方が同時に実装へ進む。同じファイルがあれば `touches_overlap` の知らせが開き、閉じるまで両方の行が実装の入口で待つ。知らせには耐久ワークフローが既定の順序を付けて閉じるので（#4304）、順序を付けられた後の行は、先の行の終わりを待つ。
 
 オーガナイザーの操作の手順は [parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「触る場所の観測」、検査の誤りの直し方は [parallel-checks.md](../../plugins/ndf/skills/development-workflow/references/parallel-checks.md)、計画の書き方は [parallel-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) にある。この文書は、決定の理由・常に成り立つ条件・記録の形を持つ。同じ変更のうち、`<パス>::<名前>` の重なりの判定と単位の衝突は [ndf-touch-symbols-and-unit-conflict.md](ndf-touch-symbols-and-unit-conflict.md) にある。
 
