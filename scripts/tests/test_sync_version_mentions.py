@@ -34,12 +34,12 @@ def _export(tmp_path: Path) -> Path:
     return tree
 
 
-def _bump(tree: Path, plugin: str) -> str:
+def _bump(tree: Path, plugin: str, level: str = "patch") -> str:
     """版上げの PR の組み立てと同じく、`version` の値だけを上げる（ほかの行は触らない）。"""
     claude = tree / "plugins" / plugin / ".claude-plugin" / "plugin.json"
     old = json.loads(claude.read_text(encoding="utf-8"))["version"]
     major, minor, patch = (int(p) for p in old.split("-")[0].split("."))
-    new = f"{major}.{minor}.{patch + 1}"
+    new = {"patch": f"{major}.{minor}.{patch + 1}", "minor": f"{major}.{minor + 1}.0", "major": f"{major + 1}.0.0"}[level]
     for path in (claude, claude.parent.parent / ".codex-plugin" / "plugin.json"):
         if path.is_file():
             text = path.read_text(encoding="utf-8")
@@ -63,6 +63,37 @@ def test_bumped_tree_becomes_consistent(tmp_path: Path) -> None:
     description = json.loads((tree / "plugins/ndf/.claude-plugin/plugin.json").read_text(encoding="utf-8"))["description"]
     assert f"(v{new})" in description
     assert "そろえた: README.md" in got.stdout
+
+
+def _next_version_examples(tree: Path) -> list[str]:
+    """版の付け方の表の開発版・公開前の確認版の行と、次の開発の例の行。"""
+    lines = (tree / "docs/versioning-and-distribution.md").read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line.startswith(("| 開発版 |", "| 公開前の確認版 |")) or "の次を開発するなら" in line]
+
+
+@pytest.mark.parametrize("level", ["minor", "major"])
+def test_minor_and_major_bumps_advance_the_next_version_examples(tmp_path: Path, level: str) -> None:
+    # 11.0.63 → 11.1.0 の組み立て: 開発版・公開前の確認版の行と次の開発の例が 11.1.0 のまま残って検査が落ちた
+    tree = _export(tmp_path)
+    new = _bump(tree, "ndf", level)
+    major, minor, _ = new.split(".")
+    upcoming = f"{major}.{int(minor) + 1}.0"
+    got = _run(tree)
+    assert got.returncode == 0, got.stderr
+    dev, rc, example = _next_version_examples(tree)
+    assert f"`{upcoming}-dev.1`" in dev
+    assert f"`{upcoming}-rc.1`" in rc
+    assert f"`{new}` の次を開発するなら `{upcoming}-dev.1`" in example
+
+
+def test_patch_bump_keeps_the_next_version_examples(tmp_path: Path) -> None:
+    tree = _export(tmp_path)
+    before = _next_version_examples(tree)
+    old = json.loads((tree / "plugins/ndf/.claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+    new = _bump(tree, "ndf")
+    got = _run(tree)
+    assert got.returncode == 0, got.stderr
+    assert _next_version_examples(tree) == [line.replace(f"`{old}`", f"`{new}`") for line in before]
 
 
 def test_root_plugin_manifest_follows_the_claude_version(tmp_path: Path) -> None:
