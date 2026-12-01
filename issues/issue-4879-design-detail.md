@@ -29,6 +29,7 @@ s/adapters/                 publish.py
 s/core/route/               launch_scripts.py
 s/progress/                 refactor_values.py  gate/asking.py
 c/                          schemas/result.schema.json  schemas/limits.schema.json
+                            schemas/ndf-settings/project.schema.json
                             schemas/io/refactor.{args,result}.schema.json
                             workflow/context.schema.json  workflow/stages/refactor.json
                             limits/cross-refactoring.effect-floor.json*
@@ -622,13 +623,14 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `screen` | `effect_decide.py` | 新設 | `(item: Mapping, before: Optional[Mapping], duplicate_ok: bool, rejected: Sequence, require_kind: bool) -> Optional[str]` | 見送る理由。残すなら None |
+| `effect_floor` | `effect_decide.py` | 新設 | `(project: Mapping) -> dict` | 上限の方針の既定値に、`.ndf/project.json` の `refactor.effect_floor` に書いたキーを重ねた基準 `{complexity, length}` |
+| `screen` | 同上 | 新設 | `(item: Mapping, before: Optional[Mapping], duplicate_ok: bool, rejected: Sequence, require_kind: bool, floor: Mapping) -> Optional[str]` | 見送る理由。残すなら None |
 | `after_of` | 同上 | 新設 | `(target: Optional[Mapping], added: Sequence[Mapping]) -> Optional[dict]` | 対象と足した関数の、複雑度と行数それぞれの最大 |
 | `totals` | 同上 | 新設 | `(items: Sequence) -> dict` | 採った項目の前後の合計と、測れた項目の数 |
 | `functions` | `effect.py` | 新設 | `(work: Path, path: str) -> Optional[dict[str, dict]]` | ファイルの関数ごとの `{complexity, length}`。対応しない言語は None |
 | `measure` | 同上 | 新設 | `(work: Path, path: str, symbol: str) -> Optional[dict]` | 対象の関数の値。関数でない・見つからなければ None |
 | `exists` | 同上 | 新設 | `(work: Path, ref: Mapping) -> bool` | `duplicate_of` の場所（ファイルと、指定があれば名前）が実在するか |
-| `screen_items` | 同上 | 新設 | `(work: Path, items: Sequence, rejected: Sequence, require_kind: bool) -> tuple[list, list]` | 項目に `effect.before` を付け、残すものと理由つきの見送りに分ける |
+| `screen_items` | 同上 | 新設 | `(work: Path, items: Sequence, rejected: Sequence, require_kind: bool, floor: Mapping) -> tuple[list, list]` | 項目に `effect.before` を付け、残すものと理由つきの見送りに分ける。`floor` は `drive` が `effect_floor` で読んで渡す |
 | `record_after` | 同上 | 新設 | `(work: Path, item: dict) -> None` | 採った項目に `effect.after` と、変えたファイルの行数の合計を書く |
 | `lint_fix` | `prompt_decide.py` | 新設 | `(pr: int, failures: Sequence[str]) -> str` | 静的解析の違反を直す指示文 |
 | `propose` | 同上 | 変更 | `(pr, touched, candidates="", mvv="", rejected=()) -> str` | 前の取り消しの対象・手法・理由を載せ、出し直すなら `answers_rejection` を求める |
@@ -657,7 +659,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | `screen` | 同じ `path`・`symbol`・`technique` の取り消しがあり、`answers_rejection` が空 | 見送る（前の理由を添える） |
 | 同上 | `require_kind` で、`effect_kinds` に 3 つの値がどれも無い | 見送る |
 | 同上 | `duplication` で `duplicate_ok` が偽。ほかの種類が無い | 見送る |
-| 同上 | 残る種類が `complexity`・`length` だけで、複雑度が下限未満かつ行数が下限未満 | 見送る |
+| 同上 | 残る種類が `complexity`・`length` だけで、複雑度が `floor.complexity` 未満かつ行数が `floor.length` 未満 | 見送る |
 | 同上 | 測れない | 残す（「未測定」） |
 
 計画の担当が結果を返さず提案を項目にする場合は `require_kind` を偽にする。その場合も、上の表の取り消し済みの条件（1 行目）と測定値の条件（4 行目）は当てる（受け入れ条件 20・21）。
@@ -666,7 +668,8 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 効き目の基準 | 設定値 | `c/limits/cross-refactoring.effect-floor.json`（`read_by` は `effect_decide`） | `complexity` 5・`length` 20 |
+| 効き目の基準の既定値 | 設定値 | `c/limits/cross-refactoring.effect-floor.json`（`read_by` は `effect_decide`） | `complexity` 5・`length` 20 |
+| プロジェクトごとの効き目の基準 | 設定値 | `.ndf/project.json` の `refactor.effect_floor`（省略可）。`c/schemas/ndf-settings/project.schema.json` の最上位に `refactor` を足し、`effect_floor` は正の整数の `complexity`・`length` を持つ（どちらも省略可、ほかのキーは不可） | 無し（既定値を使う） |
 | 上限の方針のキー `complexity`・`length` | 型 | `c/schemas/limits.schema.json` の `properties` に足す | — |
 | 効き目の種類 | 定数 | `effect_decide.py` | `complexity`・`length`・`duplication` |
 | 項目の `effect` | 型 | 状態の `items[].effect` | `{kinds, before, after, files_lines}` |
@@ -678,6 +681,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `screen` | 基準に当たる項目は残る | 複雑度 5・行数 20 は残る | 小さい対象・申告なし・取り消し済みは見送る |
+| `effect_floor` | 設定が無ければ既定値 | `length` だけを書けば `complexity` は既定値 | — |
 | `after_of`・`totals`・`record_after` | 抽出した関数を含めた最大 | 対象が消えても値が残る | 未測定は合計に入れない |
 | `functions`・`measure`・`exists`・`screen_items` | クラスのメソッドを測る | 入れ子の関数がある | シェルは None。実在しない `duplicate_of` は偽 |
 | `lint_fix`・`propose`・`plan`・`final_fix` | 取り消しの理由が載る | 取り消しが無ければ載せない | — |
