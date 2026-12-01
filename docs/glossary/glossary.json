@@ -8833,7 +8833,7 @@
     {
       "term": "実行の見送り",
       "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring の終わり方の 1 つ。自分の失敗が直しの上限でも残るとき、この実行の変更を打ち消し、理由を残して終える。保護するファイルを変えた場合と、開始時の先頭のテストのチェックが失敗している場合（push も直しもしない）も同じ終わり方にする。1 件の提案を採らない「見送った提案」とは別",
+      "meaning": "cross-refactoring の終わり方の 1 つ。直しの上限でも残る失敗の原因として項目を戻した結果、採った改善項目が 1 つも Pull Request に残らずに終える。理由と戻した項目を残す。1 件の提案を採らない「見送った提案」とは別",
       "source": "",
       "pending_source": "issues/issue-4879-design.md",
       "code": "withdrawn"
