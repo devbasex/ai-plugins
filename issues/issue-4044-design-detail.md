@@ -333,11 +333,13 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `read_indexed` | `read_lanes` | `progress/lane/machine.py` を通読 | 使えない（Git で保存先と ID を解き、`open_store` で開く）。`read_view`・`lanes_of`・`_UNREADABLE` は使う |
+| `read_indexed` | `read_lanes`、`read_peer` | `progress/lane/machine.py` を通読 | `read_lanes` は使えない（Git で保存先と ID を解き、`open_store` で開く）。`read_peer`（#4997）・`lanes_of`・`_UNREADABLE` を使う |
 | `machine_seats` | `machine_plans`、`held_seats`、`discover` | 同上 | `held_seats`・`discover` を使う。`machine_plans` は `read_lanes` を呼ぶので使えない |
 | `_place` | `PlanPlace` を作る 2 か所 | `grep -n "PlanPlace" src/ndf/progress/plan/run.py` | 2 か所で同じ引数になるので 1 つにする |
 
 PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判定する「触る場所」をファイル単位にする実装）は、ほかの計画の読み方も変える。`store.open_existing` に締め切りの引数を足し、`machine.py` にほかの計画を読む関数 `read_peer` を足す。この PR が先にマージされたら、`read_indexed` は別の読み方を作らず、その `open_existing` と `read_peer` を土台にする（設計文書の「影響と危険」）。
+
+#4997 は 2026-12-01 に main へマージされた。そのため `open_existing` は `open_existing(url, root, deadline=None, keep=True, read_only=False)` の 1 つにまとめ、読み取り専用の SQLite も #4997 の `_sqlite_existing` の流れで開く（実ファイルを先に確かめ、保存先と `<実ファイル>.lock` の共有のロックを待たずに取り、`mode=ro` で開いて `BEGIN` で始める）。`read_peer` は `read_only` を受けて `open_existing` へ渡す。`read_indexed` は索引の保存先と解いた接続先から `PeerSource` を作り、触る場所の判定がほかの計画 1 件に使う予算（`store.budget` と `parallel-run.touches` の `peer_wait`）を締め切りにして `read_peer(..., read_only=True)` で読み、`lanes_of` でレーンにする。締め切りに届いた読み（`StoreBusy`）は `_UNREADABLE` に入るので、読めない計画になる。
 
 ### 単体テストの観点
 

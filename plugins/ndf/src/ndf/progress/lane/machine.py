@@ -226,15 +226,17 @@ def peer_sources(own_id: str, places: Iterable[tuple[str, str]]) -> list[PeerSou
     return list(found.values())
 
 
-def read_peer(source: PeerSource, deadline: float) -> PlanSide:
-    """ほかの計画の畳み込みを締め切りの中で読む。DB を作らず、保存先のロックは読み終えたら放す（#4295）。"""
+def read_peer(source: PeerSource, deadline: float, read_only: bool = False) -> PlanSide:
+    """ほかの計画の畳み込みを締め切りの中で読む。DB を作らず、保存先のロックは読み終えたら放す（#4295）。
+
+    `read_only` なら DB を読み取り専用で開き、書き込み中の接続と戻しの終わりを待たない（索引の計画の読み。#4044）。"""
 
     def body(conn: Any) -> PlanSide:
         view, rows = read_view(conn, source.place.plan_id)
         ids = (view.machine_id, *(spec.machine_id for spec in view.lanes.values()))
         return PlanSide(view, rows, seqs={mid: store.last_seq(conn, mid) for mid in ids})
 
-    with store.open_existing(source.url, source.root, deadline=deadline, keep=False) as st:
+    with store.open_existing(source.url, source.root, deadline=deadline, keep=False, read_only=read_only) as st:
         return store.run_within(st, body, deadline)
 
 
@@ -324,10 +326,11 @@ def machine_plans(own: PlanLanes, listed: Mapping[str, Mapping[str, Any]], place
 
 
 def read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ) -> PlanLanes:
-    """索引の 1 件の計画を、Git を起動せず、索引の保存先と接続先の DB を読み取り専用で開いて読む（#4044）。
+    """索引の 1 件の計画を、Git を起動せず、索引の保存先と接続先の DB を `read_peer` で読み取り専用で読む（#4044）。
 
     バージョン 1 の索引（保存先か接続先が無い）と、接続先を解けない計画は開かない。読めなければ `readable` が偽の行で、キーは
-    `read_lanes` と同じ `<作業ディレクトリ>:<計画の名前>`。呼んだ側の `NDF_PROGRESS_DB`（`store.default_url`）は使わない。"""
+    `read_lanes` と同じ `<作業ディレクトリ>:<計画の名前>`。呼んだ側の `NDF_PROGRESS_DB`（`store.default_url`）は使わない。
+    締め切りは触る場所の判定がほかの計画 1 件に使う予算（`store.budget`）と同じで、届けば読めない計画にする。"""
     key = f"{place.cwd}:{place.plan}"
     if place.store_root is None or place.db is None:
         return PlanLanes(key, readable=False)
@@ -335,8 +338,9 @@ def read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ) -> P
         url = store.indexed_url(place.db, environ)
         if url is None:
             return PlanLanes(key, readable=False)
-        with store.open_existing(url, Path(place.store_root), read_only=True) as st, store.transaction(st) as conn:
-            return lanes_of(*read_view(conn, place.plan_id))
+        deadline = time.monotonic() + store.budget(url, limits.value(store.TOUCHES, "peer_wait"))
+        side = read_peer(PeerSource(place, url, Path(place.store_root)), deadline, read_only=True)
+        return lanes_of(side.view, side.lanes)
     except _UNREADABLE:
         # 読めない計画は呼び手が unreadable に載せる（DB もファイルも作らない）
         return PlanLanes(key, readable=False)
