@@ -1,6 +1,6 @@
 # #4879 の詳細設計: cross-refactoring の終わり方と再開
 
-この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。
+この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。
 
 この文書では、次の語を次の意味で使う。
 
@@ -10,8 +10,6 @@
 | 「自分の」（コミット・違反・失敗） | この実行が作ったもの、またはこの実行が直すか打ち消しで引き受けるもの。失敗の範囲は設計文書の「終わり方の判定」にある |
 | 基準側 | 手元の経路で比べる相手のコミット。その周（push と合否の確かめの 1 回分）で取得した PR の先頭で、この実行の送っていないコミットを含まない。PR の先頭がこの実行の送ったコミットを含むときは、テストの確かめの基準（`closing.start_failed` と同じ選び方）にする |
 | 配分の履歴 | 実行の記録を追記し、時間の配分の見積りに使うファイル（`cross-refactoring-allocation.jsonl`） |
-
-この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。
 
 ## 地図
 
@@ -273,9 +271,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | `CONTINUE` | PR の先頭を `merge_recorded(source="pr_head")` で含める。自分のコミットが無ければ `sync_base` |
 | 同上 | `DISCARD`・PR の先頭に含まれないコミットがある | `save_ref` で保存し、参照の名前を標準エラーと結果に出してから PR の先頭へ戻し、`sync_base` |
 
-`MERGE` の後の push は、自分のコミットが無ければ `sync_base` が行う。`merge_recorded` は `merging` を書き換えるので、`MERGE` の行は元の `merging` の値を手元に控えてから呼ぶ。
-
-PR の先頭を先に含めるのは、人が PR のブランチで衝突を解いた場合に、その解いたコミットを含まないまま同じマージをやり直すと、同じ衝突で停止し続けるためである。
+`MERGE` の後の push は、自分のコミットが無ければ `sync_base` が行う。`merge_recorded` は `merging` を書き換えるので、`MERGE` の行は元の `merging` の値を手元に控えてから呼ぶ。PR の先頭を先に含めるのは、人が PR のブランチで衝突を解いた場合に、その解いたコミットを含まないまま同じマージをやり直すと、同じ衝突で停止し続けるためである。
 
 ### 単体テストの観点
 
@@ -350,11 +346,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 - `find_culprit` — 副作用: 読み取り用ディレクトリを点へ切り替えて suite を実行する
 - `enforce` — 事後条件: None なら HEAD に自分の違反が無い（不変条件 I1）。名前を返すときは、残る自分の組が無い。残った修正担当のコミットは、対象範囲の中だけを変え、保護するファイル（テストの定義のファイル）を変えていない。戻したのは原因の組と巻き込んだ組だけである（不変条件 I8）。副作用: `check`、修正担当の起動（`deps.fix`）、範囲の外を変えた直しの `reset --hard`、`culprit_gate.revert_culprit`・`step_newest`、`rejected` の行の追記
 
-「比べる側」は、開始時の先頭とマージした側のコミットを指す。
-
-`LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並び・対象範囲・保護の指定を持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。
-
-`enforce` は修正担当を起動するたびに、`check_fix` と同じ範囲の検査（`final_gate.changed_by_commit` と `final_gate_decide.verify_final_fix`）を当てる。対象範囲の外か保護するファイルを変えていれば、起動の前のコミットへ戻し、直しの 1 回に数え、戻したファイルを状態の `lint` に記録する。範囲の中の直しは、`kind: lint-fix` の組として `segments` に足す。違反を消すために、対象範囲の外や静的解析の設定を書き換えたコミットを PR へ送らないためである。
+「比べる側」は、開始時の先頭とマージした側のコミットを指す。`LintDeps` は作業場所・読み取り用ディレクトリ・状態・`save`・`fix`（落ちた内容と回数を受けて起動する関数）・`max_fix`・suite の並び・対象範囲・保護の指定を持つ。`Failure` は suite の名前と、`by_file` の場合の対象のファイルを持つ。`enforce` は修正担当を起動するたびに、`check_fix` と同じ範囲の検査（`final_gate.changed_by_commit` と `final_gate_decide.verify_final_fix`）を当てる。対象範囲の外か保護するファイルを変えていれば、起動の前のコミットへ戻し、直しの 1 回に数え、戻したファイルを状態の `lint` に記録する。範囲の中の直しは、`kind: lint-fix` の組として `segments` に足す。違反を消すために、対象範囲の外や静的解析の設定を書き換えたコミットを PR へ送らないためである。
 
 ### 異常系の処理
 
@@ -396,9 +388,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | --- | --- | --- | --- |
 | `LintSuite(name, command, scope_command, paths)` | 型 | `lint_decide.py` | `scope_command` は None |
 | suite 1 回の上限 | 設定値 | 上限の方針 `test-run.test`（既存） | — |
-| 静的解析の修正の担当の工程 | 定数 | 表 `loop-phases` の `final-fix` を使う（`stem` は `lint-r<回>`） | — |
-
-新しい工程を表に足さないのは、監視の上限と安全網の数え方が最終ゲート修正と同じためである。
+| 静的解析の修正の担当の工程 | 定数 | 表 `loop-phases` の `final-fix` を使う（`stem` は `lint-r<回>`）。新しい工程を表に足さないのは、監視の上限と安全網の数え方が最終ゲート修正と同じためである | — |
 
 ### 単体テストの観点
 
@@ -600,17 +590,11 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 - `start_failed` — 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す。副作用: GitHub の読み取り（待つ場合は同じ予算で）、状態の保存
 - `conclude` — 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, reverted}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`。副作用: `start_failed`、`enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`culprit_gate`、push。順序: 最初の push の前は、`enforce` の前に `start_failed(wait=False)` を読む。開始時のテストが失敗で終わっていれば、静的解析の修正担当を起動せずに `ci-fix` へ渡す。落ちたテストの上で静的解析を直しても、直した後の先頭でやり直すことになるためである（決定 18）
 - `hand_off` — 事後条件: 状態と作業場所の自分のコミットは残る。状態に `blame` は残らず、新しい順に戻した項目はすべて巻き込み（`rejected` の行も `suspected` も無し）になる。理由の文に、落ちたチェックか suite の名前と、直す担当（`ci-fix`・`fix`）で直して PR へ push してから打ち直すことを書く。結果 JSON の `metrics.failed_tests` に、落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名を、重ねずに並べる。副作用: `finish_blame`（`blame` があるとき）、push（`push` のとき）、`--pushed-out` の書き込み、計画のコメントの編集、状態の保存
-  - `blame` を終えるのは、直す担当が直した後の打ち直しで「`blame` があり、その周で自分の失敗が消えた」に当たり、直していない項目を原因と記録しないためである
   - `metrics.failed_tests` に載せるのは、プランの枝の `ndf route repeat` が同じ原因を `cause_key`（`core/route/__init__.py`）で数え、このキーが停止の種類と `metrics.failed_tests` だけを比べるためである。載せないと、どの `pr_ci_failed` も同じキーになり、原因の違う渡しが続くだけで `same_cause`（2）を超えて `fix_limit` で人へ戻る
 - `post_plan_comment` — 事後条件: 戻り値は `written`・`unchanged`・`failed`・`skipped`。`state["plan_comment"]` は `{id, url, digest}`。副作用: PR のコメントの作成か編集
 - `publish` — 副作用: `post_plan_comment`、`logs/report.md` の書き込みと所有の記録、履歴の追記
 
-`Closing` は次のものを持つ。
-
-- 作業場所・読み取り用ディレクトリ・GitHub・状態と `save`
-- PR・ブランチ・対象範囲
-- 必須とテストのチェック・`max_fix`・手元の経路の設定
-- 担当を起動する関数・`Ports`
+`Closing` は、作業場所・読み取り用ディレクトリ・GitHub・状態と `save`、PR・ブランチ・対象範囲、必須とテストのチェック・`max_fix`・手元の経路の設定、担当を起動する関数・`Ports` を持つ。
 
 ### 処理の手順
 
@@ -646,9 +630,7 @@ PR の先頭を先に含めるのは、人が PR のブランチで衝突を解�
 | 同上 | PR のコメントのうち、認証している利用者が書き、目印（`report_decide.MARKER`）で始まるものがある | 最後の 1 件を編集する |
 | 同上 | それ以外（認証している利用者を読めない場合を含む） | 新しく作る |
 
-目印で探すのは、状態を捨てた実行や `ndf refactor release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。
-
-探す対象は、書き手のアカウント ID（`Authored.author_id`）が `GitHub.viewer()` の `account_id` と同じコメントに限る。GitHub では書き込み権限を持つ利用者が他人のコメントを編集できるので、目印だけで探すと、目印ごと本文を貼った人や別の利用者のコメントを計画の本文で上書きしてしまうためである。`viewer` の `account_id` が 0（読めない）なら、目印で探さずに新しく作る。`viewer` は 1 回だけ読むので、この確かめで GitHub の呼び出しは状態にコメントの ID が無い場合の 1 回だけ増える。
+目印で探すのは、状態を捨てた実行や `ndf refactor release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。探す対象は、書き手のアカウント ID（`Authored.author_id`）が `GitHub.viewer()` の `account_id` と同じコメントに限る。GitHub では書き込み権限を持つ利用者が他人のコメントを編集できるので、目印だけで探すと、目印ごと本文を貼った人や別の利用者のコメントを計画の本文で上書きしてしまうためである。`viewer` の `account_id` が 0（読めない）なら、目印で探さずに新しく作る。`viewer` は 1 回だけ読むので、この確かめで GitHub の呼び出しは状態にコメントの ID が無い場合の 1 回だけ増える。
 
 ### 異常系の処理
 
