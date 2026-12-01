@@ -175,3 +175,36 @@ def test_ask_launches_both_tries_with_the_same_arguments_and_no_model_or_effort(
     first, second = (argv for argv, _, _ in fake.calls)
     assert first == second
     assert not {"--model", "--effort"} & set(first)
+
+
+def test_codex_host_uses_its_judge_and_preserves_schema_retries(monkeypatch):
+    from ndf.adapters import codex_judge
+
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("NDF_JUDGE_RUNTIME", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "codex-thread")
+    calls = []
+
+    def launch(_run, schema, _instructions, prompt, _timeout):
+        calls.append((schema, prompt))
+        return reply(good("wrong" if len(calls) == 1 else "fix"))
+
+    monkeypatch.setattr(codex_judge, "ask", launch)
+    schema = llm.answer_schema(choices=["fix"])
+    got = llm.ask("問い", "複数行の材料\n次の行", schema, 30)
+    assert got.ok and got.attempts == 2
+    assert all(sent == schema and "複数行の材料\n次の行" in prompt for sent, prompt in calls)
+
+
+def test_explicit_adapter_selection_uses_only_the_registered_runtime(monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("NDF_JUDGE_RUNTIME", "other")
+    got = llm.ask("q", "m", llm.answer_schema(choices=["fix"]), 30)
+    assert not got.ok and got.attempts == 0
+    assert got.cause["kind"] == "precondition"
+
+    def launch(_run, _question, _prompt, _timeout):
+        return reply(good())
+
+    monkeypatch.setitem(llm._JUDGES, "other", llm._JudgeAdapter(launch, ("OTHER_SESSION",)))
+    assert llm.ask("q", "m", llm.answer_schema(choices=["fix"]), 30).ok
