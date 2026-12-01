@@ -711,7 +711,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | ステップ | 定義 | すること |
 | --- | --- | --- |
 | 1. `prepare`（作業） | 新設の `contracts/workflow/stages/operation-implement.json`（工程名は「実装」。`operation.json` の「実装」はこの定義を指す） | 範囲の表を作り、dry-run を流し、`operation` の問いで判定し、実行計画かリクエストを制限された保存先に保存する（「`operation` の外部への適用の前の確かめ」）。報告の出力に承認要求 `apply_request: {"id", "units": [{"unit", "target", "needs_approval", "ref", "sha256"}]}` を書く。`needs_approval` は、単位が本番系に届くか、必ず人の承認が要る操作（C1・C2・C3・C4・P3）に当たるときに真である。`id` は承認要求の ID で、`units` の sha256 を並べた値の sha256 にする |
-| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表と、各単位の `ref` と sha256 を載せる。真の単位が無ければ、MVV 判定で省けるゲートと同じく、回答した者 `service:operation` の承認を書いて人に問わずに通す（今の `service:mvv` と同じ経路） |
+| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表と、各単位の `ref` と sha256 を載せる。人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、回答した者 `service:operation` の承認を書いて通す。この判定には、MVV 判定による省略と、同じ対象への先の承認の使い回しを使わない（下の「人に問わずに通す経路」） |
 | 3. `apply`（作業） | 同上 | 承認された単位だけを、保存した実行計画かリクエストのまま適用する。適用の後の記録は項目名と変更の種類だけにする |
 
 | 項目 | 決まり |
@@ -721,6 +721,21 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | 再開 | 回答の後に conductor が `ndf progress next` を打つと、今のゲートと同じく回答を読んで 3 のステップを流す。`retry` は使わない |
 | 適用してよいかの判定 | 3 のステップは単位ごとに、2 への回答が承認で、その見た対象が 1 の `apply_request.id` と同じかを見る。さらに、適用しようとしている実行計画かリクエストの sha256 が、1 の出力の sha256 と同じかを見る。どれかが違えば、その単位を適用しない |
 | 承認されなかったとき・適用しないとき | 工程「実装」を失敗にし、理由に承認の無い単位を書く。計画を作り直すときは `ndf progress retry` で 1 から流し直し、新しい `apply_request.id` で問い直す。前の承認は `id` が違うので使われない |
+
+#### 人に問わずに通す経路
+
+`apply-gate` は、今の承認ゲートが人に問わずに通る 2 つの経路のどちらも使わない。どちらかに相乗りすると、認証・認可の変更を含む単位が、人の承認なしに外部へ適用されうるためである。
+
+今のコードでは、回答の無い承認ゲートは `src/ndf/progress/run_approval.py` の `_pass_without_answer`（`consume_answer` から呼ぶ）が、次の順で通す。
+
+| 今の経路 | 今の振る舞い | `apply-gate` で使わない理由 |
+| --- | --- | --- |
+| 先の承認の使い回し（`standing_approval`・`prior_approval`） | 同じ行（スプリント）の事象から、同じ `gate` への最新の承認を探し（`approval_decide.counted_approval`）、対象が変わっていなければその承認でゲートを済ませる | `apply-gate` は `gate: release` なので、工程「デプロイ」など先のリリース承認が数えられうる。その承認は `apply_request.id` と単位の sha256 を見ていない |
+| MVV 判定による省略（`model.mvv_skip`・`model.MVV_SERVICE`・`_confirm_mvv`） | 直前の MVV 判定が省けると決めていれば、回答した者 `service:mvv` の承認を書いて通す | MVV 判定は設計や変更の方針を見るもので、単位ごとの `needs_approval` を見ない |
+
+この設計では、`apply-gate` だけの分岐を `run_approval.py` に置く。分岐は 1 の出力の `apply_request.units` を読み、`needs_approval` が真の単位が 1 つも無いときだけ、`service:operation` の承認を書いて通す。真の単位が 1 つでもあれば、先の承認も MVV の省略も見ずに人の回答を待つ。`service:operation` の名前は `model.py` に `MVV_SERVICE` と並べて置く。`gate/answering.py` の `_trail_by` は、`service:operation` の回答を、`service:mvv` と同じく証跡を書かない回答として扱う。`ndf answer --by service:operation` で外から書かれた回答は断る（この回答は `next` だけが書く）。
+
+この 3 つのファイルは、冒頭の「地図」に無い。地図は `operation` の工程の定義と手順書を新設・改訂する前提で作ったが、人に問わずに通す分岐は今の承認ゲートの実装の中にしか置けないため、実装計画の Task 14 の対象に足す。
 
 ### リリース後レビューの `hold`
 
@@ -749,7 +764,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | 確かめ | 正常 | 異常 |
 | --- | --- | --- |
-| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認で人に問わずに 3 へ進む | 承認しない回答 → 適用せず工程を失敗にする。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → 適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
+| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認で人に問わずに 3 へ進む | 承認しない回答 → 適用せず工程を失敗にする。同じ行に先のリリース承認があり、直前の MVV 判定が省けると決めていても、`needs_approval` が真の単位があれば 2 のステップは人の回答を待つ。`ndf answer --by service:operation` → 断る。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → 適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
 | 記録の値 | 項目名と変更の種類だけが記録・`mode_check`・`rerun_floor` に残る。`evidence` の型が `current`・`planned` を受けない | 秘密の形の値（`check-repo-secrets.py` の規則に当たるもの）が記録に入る → 書かずに止める |
 | 公開の書き込み | 項目名で説明できる指摘はコメントに書く | 説明に実値が要る指摘 → `hold` になり、コメントも起票もせず `判断が要る` で止まる。`--findings-out`・PR のコメント・課題の本文のそれぞれが、「`hold` だった指摘の書き出し」の表の「書く項目」をすべて持ち、「書かない項目」を持たないことを確かめる。人が `fix` に決めた後の `retry` でも同じで、課題の本文には照合の印 `ndf:post-release-finding` が入り、起票の直後に落ちて打ち直しても同じ課題を 2 件作らない |
 

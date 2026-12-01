@@ -61,7 +61,7 @@
 | `src/ndf/core/route/__init__.py` | `immediate_fix` の説明を消す |
 | `tests/progress/` の `test_judgment.py`（新設）・`test_command.py`・`test_run.py`・`test_definition.py`・`test_lane_launch.py`・`test_plan.py`・`test_lane_machine.py`、`tests/domains/crossreview/test_crossreview_post_release.py`（新設） | 詳細設計書の「単体テストの観点」 |
 
-地図に無いファイルを足すタスクは、その「変更内容」に理由を書く（Task 8 の `lane/types.py`、Task 7・8・9・12 の `test_lane.py`・`test_lane_order.py`、Task 19 の `tests/route/`）。
+地図に無いファイルを足すタスクは、その「変更内容」に理由を書く（Task 8 の `lane/types.py`、Task 7・8・9・12 の `test_lane.py`・`test_lane_order.py`、Task 14 の `run_approval.py`・`model.py`・`gate/answering.py`、Task 19 の `tests/route/`）。
 
 見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -148,10 +148,10 @@
 - **進め方:** 失敗するテスト（`--from-branch` のスプリントの作業場所の用意がそのブランチで作業場所を作る・ブランチがリモートに無ければ `precondition`）→ 通す最小実装 → 整理
 
 ### Task 14: `operation` の外部への適用の前に判定し、必ず人の承認が要る単位は承認を待つ
-- **対象ファイル:** `contracts/workflow/stages/operation-implement.json`・`contracts/workflow/modes/operation.json`・`skills/development-workflow/references/operation-run.md`・`tests/progress/test_definition.py`・`tests/progress/test_run.py`
-- **変更内容:** `prepare`・`apply-gate`（`gate: release`）・`apply` の 3 ステップ、`operation.json` の「実装」をこの定義へ。`needs_approval` の単位が無ければ `service:operation` の承認で通る。dry-run の結果の判定と `mode_check` の `evidence`（実値を持たない）、記録に実値を書かない手順
+- **対象ファイル:** `contracts/workflow/stages/operation-implement.json`・`contracts/workflow/modes/operation.json`・`skills/development-workflow/references/operation-run.md`・`src/ndf/progress/run_approval.py`・`src/ndf/progress/model.py`・`src/ndf/progress/gate/answering.py`・`tests/progress/test_definition.py`・`tests/progress/test_run.py`
+- **変更内容:** `prepare`・`apply-gate`（`gate: release`）・`apply` の 3 ステップ、`operation.json` の「実装」をこの定義へ。`apply-gate` を人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、`service:operation` の承認を書いて通す。MVV 判定による省略（`model.mvv_skip`・`_confirm_mvv`）と、同じ対象への先の承認の使い回し（`standing_approval`・`prior_approval`）では、`apply-gate` を通さない。`gate: release` なので、使い回すと工程「デプロイ」など先のリリース承認でゲートが済んでしまうためである。3 のステップで、承認の見た対象が `apply_request.id` と同じで、実行計画かリクエストの sha256 が 1 の出力と同じ単位だけを適用する照合。dry-run の結果の判定と `mode_check` の `evidence`（実値を持たない）、記録に実値を書かない手順。`run_approval.py`・`model.py`・`gate/answering.py` は地図に無いが、人に問わずに通す分岐と回答した者 `service:operation` の扱いは今の承認ゲートの実装の中にしか置けないので足す（詳細設計書の「人に問わずに通す経路」）
 - **満たす受け入れ条件:** 4517:13
-- **進め方:** 失敗するテスト（認証・認可の変更を含む単位は承認の記録が無ければ適用しない・承認の後に sha256 か `apply_request.id` が変われば適用しない・承認しない回答で工程が失敗する）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（認証・認可の変更を含む単位は承認の記録が無ければ適用しない・`needs_approval` が真の単位が無ければ `service:operation` の承認で人に問わずに通る・同じ行に先のリリース承認があっても `needs_approval` が真ならゲートが人の回答を待つ・直前の MVV 判定が省けると決めていても `needs_approval` が真ならゲートが人の回答を待つ・承認の後に sha256 か `apply_request.id` が変われば適用しない・承認しない回答で工程が失敗する）→ 通す最小実装 → 整理
 
 ### Task 15: タイプ「リポジトリの知識」で社外の文書の工程を外し、文書ごとのタイプを渡す
 - **対象ファイル:** `src/ndf/progress/run.py`・`src/ndf/progress/command.py`・`contracts/workflow/stages/document-sources.json`・`layout-review.json`・`plan-to-spec.json`・`release-verification.json`・`design.json`・`deploy.json`・`implement.json`・`document-rebuild.json`・`contracts/workflow/stage-io.schema.json`・`tests/progress/test_run.py`・`tests/progress/test_definition.py`

@@ -269,6 +269,9 @@
         "plugins/ndf/contracts/workflow/stages/operation-implement.json",
         "plugins/ndf/contracts/workflow/modes/operation.json",
         "plugins/ndf/skills/development-workflow/references/operation-run.md",
+        "plugins/ndf/src/ndf/progress/run_approval.py",
+        "plugins/ndf/src/ndf/progress/model.py",
+        "plugins/ndf/src/ndf/progress/gate/answering.py",
         "plugins/ndf/tests/progress/test_definition.py",
         "plugins/ndf/tests/progress/test_run.py"
       ],
