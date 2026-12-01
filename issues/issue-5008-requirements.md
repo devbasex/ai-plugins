@@ -24,10 +24,10 @@ NDF は、課題や Pull Request ごとに worktree（課題ごとに作る作�
 これまで、worktree の依存物（`.venv` など、パッケージマネージャが入れるディレクトリ）は worktree ごとに実体で作られてきた。
 
 - worktree には最初、依存物が無い。テストのコマンド（このリポジトリでは `.ndf/project.json` の `test.suites` の `uv run --frozen --project . ...`）を最初に打つと、uv がその worktree の根に `.venv` を作る。大きさは 1 個あたり約 500 MB（2026-12-01 に測った値は 506 MB）
-- uv は既定で、パッケージのキャッシュから `.venv` へハードリンクを張り、張れないときは複写する（uv の設定 `link-mode` の説明: https://docs.astral.sh/uv/reference/settings/#link-mode ）。この環境では uv のキャッシュ（`~/.cache/uv`）が `/` に、worktree が `/work` にあり、別のファイルシステムである。`.venv` の中のファイルはハードリンクの数が 1 で、共有されずに複写されていた（2026-12-01 に `stat` で確かめた）
+- uv は、パッケージのキャッシュから `.venv` へファイルを写すとき、Linux と macOS では既定でコピーオンライトの複製（clone）を使う（uv の設定 `link-mode` の説明: https://docs.astral.sh/uv/reference/settings/#link-mode 。uv 0.13.9 の `uv help pip install` でも同じ）。コピーオンライトを持たないファイルシステム（この環境の `/work` は ext4）では、同じファイルシステムのキャッシュからはハードリンクが張られた（2026-12-01 に、`/work` に置いたキャッシュで作った `.venv` のファイルのリンク数が 3 だった）。キャッシュが別のファイルシステムにあると、どちらも張れずに複写する。この環境では uv のキャッシュ（`~/.cache/uv`）が `/` に、worktree が `/work` にあり、別のファイルシステムである。`.venv` の中のファイルはハードリンクの数が 1 で、共有されずに複写されていた（2026-12-01 に `stat` で確かめた）
 - 依存物をメインディレクトリからハードリンクで写す設定（`.ndf/worktree.json` の `deps` の `copy_from_main`。`plugins/ndf/src/ndf/domains/worktree/deps.py`）はあるが、このリポジトリは使っていない
 
-使い終えた worktree は、Pull Request のマージの後のクリーンアップ（`merged`）で消える。ただし、cross-refactoring が Pull Request ごとに作る作業場所（`.worktrees/.ndf/rf<PR 番号>/`。中に worktree を 4 つ持つ）は、このクリーンアップの対象外である（`plugins/ndf/skills/merged/SKILL.md` の 117 行目）。作業場所が消えるのは、cross-refactoring の実行が最終ゲートまで終わったときと、人が `ndf refactor release --pr <番号>` を打ったときだけである（`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`）。
+使い終えた worktree は、Pull Request のマージの後のクリーンアップ（`merged`）で消える。ただし、cross-refactoring が Pull Request ごとに作る作業場所（`rf<PR 番号>/`。中に worktree を 4 つ持つ）は、このクリーンアップの対象外である（`plugins/ndf/skills/merged/SKILL.md` の 117 行目）。作業場所が消えるのは、cross-refactoring の実行が最終ゲートまで終わったときと、人が `ndf refactor release --pr <番号>` を打ったときだけである（`plugins/ndf/skills/cross-refactoring/docs/01-state-and-propose.md`）。作業場所の置き場所は、今のバージョンではメインディレクトリの `.ndf/var/work/` の下で、前のバージョンでは `.worktrees/.ndf/` の下だった。2026-12-01 に残っていた作業場所は、前のバージョンの `.worktrees/.ndf/` の下にあった。
 
 - 2026-12-01 の 35 個の `.venv` のうち 19 個・9.9 GB は、Pull Request がマージ済みの作業場所に残っていた。確かめた 3 件の状態ファイルでは、最終ゲートの記録が空か `check_failed` で、実行の終わりの片付けが動いていなかった
 
