@@ -9,8 +9,6 @@
 - 設計書: [issue-4879-design.md](./issue-4879-design.md)
 - 詳細設計書: [issue-4879-design-detail.md](./issue-4879-design-detail.md) と続きの [issue-4879-design-detail-2.md](./issue-4879-design-detail-2.md)（直す担当 `ci-fix`・`fix`）。関数の仕様・異常系・単体テストの観点はここにある
 - 決定の記録: [issue-4879-design-decisions.md](./issue-4879-design-decisions.md)
-- 設計承認の後の変更（2026-12-01）: 利用者の指摘で、直らない実行の全部の打ち消しを、原因の項目だけを戻す形に変え、開始時の落ちと戻しても残る落ちを既存の worker の種類 `ci-fix`・`fix` へ渡す形に変えた（決定の記録の「設計承認の後の変更」）。この計画では Task 8・14・16・17・20・25 を書き換え、Task 26・27 を足した
-- 2 回目の変更（2026-12-01、設計承認ゲート）: 利用者の問い「ci-fix はこれらの新しい責務に対応できるようになっていますか？」に「対応していない」と答え、`ci-fix`・`fix`（既存の worker の種類。CI か手元のテストの落ちを直してコミットする担当）の入力と手順を広げた（決定 21、受け入れ条件 31・32）。この計画では Task 27 を書き換え、Task 28 を足した
 - モード: `standard`（`ndf refactor run` の結果 JSON の終わり方と再開の判定という公開インタフェースを変え、触るファイルが多いため）
 
 ## 修正対象
@@ -147,7 +145,7 @@
 
 ### Task 17: 開始時のテストの失敗を担当の起動と push の前に確かめる
 - **対象ファイル:** `src/ndf/domains/crossrefactor/closing.py`・`src/ndf/domains/crossrefactor/drive.py`・`src/ndf/adapters/github_actions.py`・`tests/domains/crossrefactor/test_drive.py`・`tests/adapters/test_github_actions.py`
-- **変更内容:** `start_failed` を作り、提案の前と最初の実装の前と、最初の push の前の静的解析（`enforce`）の前は待たずに、最初の push の直前は待って読む。そのコミットで初めての失敗なら、`github_actions.rerun_failed_jobs`（新設）で失敗したジョブを 1 回だけ実行し直し、`baseline.reruns` に記録して終わっていないものとして扱う（`ci-fix` は CI を実行し直さないので、一時的な失敗で人へ戻らないようにする）。実行し直した後も失敗が分かれば、担当を起動せず push もせずに停止 `pr_ci_failed` で `ci-fix` へ渡し、状態と作業場所の自分のコミットを残す。計画の前に止まる場合もコメントを書く。待ちの上限で実行中のチェックが残れば停止する。読むコミットは、開始の後にマージした PR の先頭のうち自分のコミットを含まない一番新しいもの（無ければ開始時の先頭）にし、直した後の打ち直しが直したチェックを読んで続く
+- **変更内容:** `start_failed` を作り、提案の前と最初の実装の前と、最初の push の前の静的解析（`enforce`）の前は待たずに、最初の push の直前は待って読む。そのコミットで初めての失敗なら、`github_actions.rerun_failed_jobs`（新設）で失敗したジョブを 1 回だけ実行し直す。`baseline.reruns` に記録して、終わっていないものとして扱う（`ci-fix` は CI を実行し直さないので、一時的な失敗で人へ戻らないようにする）。実行し直した後も失敗が分かれば、担当を起動せず push もせずに停止 `pr_ci_failed` で `ci-fix` へ渡し、状態と作業場所の自分のコミットを残す。計画の前に止まる場合もコメントを書く。待ちの上限で実行中のチェックが残れば停止する。読むコミットは、開始の後にマージした PR の先頭のうち自分のコミットを含まない一番新しいもの（無ければ開始時の先頭）にし、直した後の打ち直しが直したチェックを読んで続く
 - **満たす受け入れ条件:** 4879:8・4879:29
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -195,7 +193,7 @@
 
 ### Task 25: 手順書とこのリポジトリの設定を合わせる
 - **対象ファイル:** `skills/cross-refactoring/SKILL.md`・`skills/cross-refactoring/docs/01-state-and-propose.md`・`skills/cross-refactoring/docs/02-plan-and-implement.md`・`skills/cross-refactoring/docs/04-verify-and-report.md`・`.ndf/project.json（根）`
-- **変更内容:** 手順書に、省ける引数・3 つの終わり方・原因の項目だけを戻すこと・打ち直し・静的解析・効き目の基準・単独起動で `pr_ci_failed`・`pr_local_failed` に止まった後に `ci-fix`・`fix` で直して push してから打ち直す手順を書き、「停止したら取り消さずに人へ渡す」の記述を直す。`.ndf/project.json` に詳細設計書の「設定と手順書」の表の値を足す（利用者の設定の書き換えで、設計の承認で見る）。足した suite のコマンドは、書いた後に実行して確かめる
+- **変更内容:** 手順書に、省ける引数・3 つの終わり方・原因の項目だけを戻すこと・打ち直し・静的解析・効き目の基準を書く。単独起動で `pr_ci_failed`・`pr_local_failed` に止まった後に、`ci-fix`・`fix` で直して push してから打ち直す手順も書く。「停止したら取り消さずに人へ渡す」の記述を直す。`.ndf/project.json` に詳細設計書の「設定と手順書」の表の値を足す（利用者の設定の書き換えで、設計の承認で見る）。足した suite のコマンドは、書いた後に実行して確かめる
 - **満たす受け入れ条件:** 4879:7・4879:12・4879:25
 - **進め方:** テスト駆動は適用しない（文書と設定。手順書の文言を照合するテストは書かない）。条件 7・25 は読んで確かめ、条件 12 は違反を 1 件ずつ作って手元で落ちることを確かめる
 
@@ -207,7 +205,7 @@
 
 ### Task 27: PR の落ちを直す担当へ渡す枝をプランに足す
 - **対象ファイル:** `contracts/templates/cross-refactoring.json`・`contracts/templates/check.json`・`src/ndf/domains/crossrefactor/cli.py`・`src/ndf/domains/crossrefactor/closing.py`・`contracts/schemas/io/refactor.args.schema.json`・`contracts/schemas/io/refactor.result.schema.json`・`docs/contracts/commands.md`・`tests/route/test_templates.py`・`tests/domains/crossrefactor/test_refactor_cli.py`
-- **変更内容:** 2 つのプランの `refactor` のステップに `--result` と `--pushed-out` を足し、`pr_ci_failed` は `ci-fix`、`pr_local_failed` は `fix` を起動する枝（`ndf route repeat` → `follow` → CI の経路だけ `ci`（`ndf ci watch`）→ worker → `push` → `refactor`）を足す。`ci` のステップがすべて通れば worker を起動せずに `refactor` へ戻る。`cross-refactoring` のプランの `params` に `ci_budget`・`required`・`tests` を足す。`closing.hand_off` は結果 JSON の `metrics.handoff` に開始時の先頭・マージの記録・自分のコミットの組・落ちた suite を書く。`ndf refactor run` に `--result` を足し、`--pushed-out` を CI の経路でも受ける。コマンドの仕様書は `ndf check --write-spec` で作り直す
+- **変更内容:** 2 つのプランの `refactor` のステップに `--result` と `--pushed-out` を足す。`pr_ci_failed` は `ci-fix`、`pr_local_failed` は `fix` を起動する枝を足す。枝は `ndf route repeat` → `follow` → CI の経路だけ `ci`（`ndf ci watch`）→ worker → `push` → `refactor` の順に進む。`ci` のステップがすべて通れば worker を起動せずに `refactor` へ戻る。`cross-refactoring` のプランの `params` に `ci_budget`・`required`・`tests` を足す。`closing.hand_off` は結果 JSON の `metrics.handoff` に開始時の先頭・マージの記録・自分のコミットの組・落ちた suite を書く。`ndf refactor run` に `--result` を足し、`--pushed-out` を CI の経路でも受ける。コマンドの仕様書は `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 4879:29・4879:30・4879:31
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -294,3 +292,8 @@
 - [ ] 受け入れ条件 4879:1〜4879:27・4879:29〜4879:32 をすべて満たし、条件ごとに検証手段と結果が対応している
 - [ ] 受け入れ条件 4879:28 は、リリース後テストで確かめる
 - [ ] CI（テストと静的解析）が通る
+
+## 計画の変更の記録
+
+- 設計承認の後の変更（2026-12-01）: 利用者の指摘で、直らない実行の全部の打ち消しを、原因の項目だけを戻す形に変え、開始時の落ちと戻しても残る落ちを既存の worker の種類 `ci-fix`・`fix` へ渡す形に変えた（決定の記録の「設計承認の後の変更」）。この計画では Task 8・14・16・17・20・25 を書き換え、Task 26・27 を足した
+- 2 回目の変更（2026-12-01、設計承認ゲート）: 利用者の問い「ci-fix はこれらの新しい責務に対応できるようになっていますか？」に「対応していない」と答え、`ci-fix`・`fix`（既存の worker の種類。CI か手元のテストの落ちを直してコミットする担当）の入力と手順を広げた（決定 21、受け入れ条件 31・32）。この計画では Task 27 を書き換え、Task 28 を足した

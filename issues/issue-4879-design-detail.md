@@ -1,6 +1,6 @@
 # #4879 の詳細設計: cross-refactoring の終わり方と再開
 
-この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。直す担当 `ci-fix`・`fix`（既存の worker の種類。CI で落ちたチェックか手元のテストの落ちを直してコミットする担当）の入力と手順を広げる部分（決定 21）は、行数の上限のため [issue-4879-design-detail-2.md](issue-4879-design-detail-2.md) に分けた。
+この詳細設計は、設計文書 [issue-4879-design.md](issue-4879-design.md) の構成要素を、ファイルと関数の単位へ下ろすものである。決定の中身は [issue-4879-design-decisions.md](issue-4879-design-decisions.md) にある。受け入れ条件の番号は [issue-4879-requirements.md](issue-4879-requirements.md) の番号である。「不変条件 I<N>」は設計文書の「不変条件」の表を指す。終わり方（完了・責了・見送り）と開始時の先頭の意味は、設計文書の「用語」の表にある。「マージした側のコミット」の意味は、設計文書の「データ構造」の表の `merges` の行にある。「手元の経路」は `--local-test` を指定した場合の最終ゲートである。この文書の関数の仕様・異常系・手順は、すべてこの設計で作る形を書く。これまでの形に触れる文には「これまで」を付ける。設計承認の後の変更（全部の打ち消しをやめて原因の項目だけを戻す・PR の落ちを `ci-fix`・`fix` へ渡す）は、決定の記録の「設計承認の後の変更」にあり、この文書は変更後の形だけを書く。直す担当 `ci-fix`・`fix` の入力と手順を広げる部分（決定 21）は、行数の上限のため [issue-4879-design-detail-2.md](issue-4879-design-detail-2.md) に分けた。`ci-fix`・`fix` は既存の worker の種類で、CI で落ちたチェックか手元のテストの落ちを直してコミットする担当である。
 
 この文書では、次の語を次の意味で使う。
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | 記録の組 | この実行の担当か NDF が作ったコミットの範囲 1 つ分（起点 `start` から終点 `end` まで）と、その種類と項目。状態の `segments` に並べる |
 | 「自分の」（コミット・違反・失敗） | この実行が作ったもの、またはこの実行が直すか打ち消しで引き受けるもの。失敗の範囲は設計文書の「終わり方の判定」にある |
-| 基準側 | 手元の経路で比べる相手のコミット。その周（push と合否の確かめの 1 回分）で取得した PR の先頭で、この実行の送っていないコミットを含まない。PR の先頭がこの実行の送ったコミットを含むときは、テストの確かめの基準（`closing.start_failed` と同じ選び方）にする |
+| 基準側 | 手元の経路で比べる相手のコミット。その周（push と合否の確かめの 1 回分）で取得した PR の先頭が、この実行の送ったコミットを含まなければ、その先頭を使う（この実行の送っていないコミットは含まない）。含むときは、テストの確かめの基準（`closing.start_failed` と同じ選び方）を使う |
 | 配分の履歴 | 実行の記録を追記し、時間の配分の見積りに使うファイル（`cross-refactoring-allocation.jsonl`） |
 
 ## 地図
@@ -129,6 +129,65 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `refactor-push` | 既存の `push`（`use`）。断られたら `fix-push` | 次は `refactor` |
 
 `ndf refactor run`（`cli.py`）は `--result <ファイル>` を足し、結果 JSON と同じ中身を書く。停止 `pr_ci_failed`・`pr_local_failed` の結果 JSON は、`metrics.failed_tests` に落ちたものの名前を、`metrics.handoff` に直す担当が読む起点を持つ（`closing.hand_off`。形は設計文書の「結果 JSON」）。`ndf route repeat` の `cause_key` が、停止の種類とこの並びで同じ原因を見分けるためである。`--pushed-out` は CI の経路でも受ける。どちらも打ち直しで比べる値に入れない。単体テストは `tests/route/test_templates.py`（2 つのプランが原因ごとに枝へ進み、`refactor` へ戻る）に置く。
+
+## 駆動と引数（`drive.py`・`cli.py`）
+
+満たす決定: 決定 1・2・10・18、受け入れ条件 1〜3・6・18・27
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `drive` | `drive.py` | 変更 | シグネチャは変えない | `locate` で PR を決めてから排他ロックを取る。`cfg.pr` を決まった番号に置き換える |
+| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く |
+| `_init` | 同上 | 変更 | シグネチャは変えない | `identity`・`start_head`・対象範囲（省かれたら `scope_of`）を記録する |
+| `_plan` | 同上 | 変更 | シグネチャは変えない | `screen_items` を予算の選び方の前に当て、計画のコメントを書く |
+| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start, at}` も書く。`at` は書いた時刻（エポック秒） |
+| `_launch_status` | 同上 | 変更 | シグネチャは変えない | 結果を回収したら `running` を消し、`owned_files` を所有の記録に載せる |
+| `_reset` | 同上 | 変更 | シグネチャは変えない | 戻した後、`segments` を `kept_segments` で絞る |
+| `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行と `reverted_as: "culprit"` |
+| `_undo_item` | 同上 | 変更 | シグネチャは変えない | 状態を「戻した」にするときは、項目に `reverted_as: "culprit"` を書く。呼び手（`_verify` と、足したテストが収集されない・直す前のコードで通らないときの戻し）は、どれも項目自身の確かめで落ちた場合で、決定 13 の「原因と特定できた」に当たるためである。`undo_items` を通る戻し（`culprit_gate.settle`）は、この関数を使わず自分で `reverted_as` を書く |
+| `_steps` | 同上 | 変更 | シグネチャは変えない | 提案の前と最初の実装の前に `start_failed(wait=False)`、名前が返れば `hand_off("pr_ci_failed", push=False)`。項目の後に `conclude`。状態に `blame` か `undo_items` があれば、担当を起動せずに `conclude` へ進む |
+| `_resume_protection` | 同上 | 変更 | シグネチャは変えない | 手元の経路の再開で、`local_gate.own_changed` が返すファイルだけを保護の指定と比べる。当たれば `precondition` で停止し、コミットを残す。載せ直しの記録 `rebasing` の扱いは削る |
+| `_summary` | 同上 | 変更 | シグネチャは変えない | 要約の先頭に終わり方を書き、`outputs.refactor_ending` と `metrics.ending` を持たせる。`_gate_text` の文はここに統合する |
+| `_done` | 同上 | 変更 | シグネチャは変えない | 完了の記録に `identity` と、実行が最後に確かめた PR の先頭を書く |
+| `run_config` | `cli.py` | 変更 | シグネチャは変えない | `--pr`・`--scope` の省略を受ける |
+| `_drive_parsers` | 同上 | 変更 | シグネチャは変えない | `--pr`・`--scope` を任意にし、`history [--work]` を足す |
+| `_run` | 同上 | 変更 | シグネチャは変えない | 終わった 3 つは `ok` で、`outputs.refactor_ending` を載せる |
+| `_history` | 同上 | 新設 | `(a: argparse.Namespace) -> dict` | `summarize` の結果を `items` の `kind: history` で返す |
+| `_release_held` | 同上 | 変更 | シグネチャは変えない | 作業場所を外す前に `save_unsent` で保存し、外した後に `release_logs` を呼び、残した参照を返す |
+
+- `_history` — 副作用: 履歴の読み取り
+
+`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。`_items`・`_flaky_fix` は、これまでと同じく起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。この設計でもこの順序を残すので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く。呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである。
+
+`drive.py` はこれまで 987 行で、行数の上限は 1,000 行である。最終ゲートの周・コメント・報告を `closing.py` へ、取得と PR の決定を `target.py` へ移してから足す。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_open` | 比べる引数が前と違う | 打ち直しの指定 | `mismatched` | 止める | `invalid`。違うキーの名前と状態ファイルのパス | 何も変えない |
+| `_launch_status` | 起動の途中の打ち切り | 時間の上限・外からの停止 | `running` が残る | 呼び出し元へ返す | 停止理由 | 打ち直しで起点へ戻してやり直す |
+| `_resume_protection` | この実行のコミットが保護するファイルに当たる | 利用者が保護の指定を広げた | `own_changed` | 止める | `precondition`。理由にファイルと、指定を戻すか `release` する案内 | コミットを残す |
+| `_steps` | 開始時のテストが失敗 | 実行の前からの失敗 | `start_failed` | 止める（`hand_off`） | `pr_ci_failed` | `ci-fix` が直して push した後の打ち直しは、状態を続けてチェックを読み直す |
+| `_history` | 履歴が無い | 初回 | `rows` が空 | 既定値で続ける | `ok` で 0 件 | — |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `drive`・`_open`・`_init` | `--pr`・`--scope` 無しで走る | ファイルを足した後・ベースが進んだ後の打ち直しが通る | 予算の違いは `invalid` |
+| `_plan`・`_verify` | 基準で見送った理由が残る | 計画の担当が結果を返さない | 戻した項目が `rejected` に載る |
+| `_record_phase`・`_launch_status`・`_reset` | 回収後に `running` が無い | 打ち切りの後は `running` が残る | 終えた項目の担当を起動し直さない |
+| `_resume_protection` | 当たらなければ続く | マージしたベースがテストの定義のファイルを変えていても停止しない | 記録の組が当たれば `precondition` |
+| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む。開始時の失敗で見送った後の打ち直しは、前の結果を返さない | 失敗なら担当を起動しない |
+| `run_config`・`_drive_parsers`・`_run`・`_history`・`_release_held` | 3 つの終わり方が `ok` | `--local-test` と `--ci-test` の併用は今と同じく `invalid` | 停止は `stopped` |
+
+次のテストのファイルにあるテストのうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるものは、新しい振る舞いに合わせて書き換える。
+
+- `test_drive.py`・`test_drive_local.py`・`test_local_gate.py`
+- `test_refactor_cli.py`・`test_workspace_gate.py`
 
 ## 再開の判定（`resume_decide.py`）
 
@@ -364,7 +423,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `enforce` | 修正担当が対象範囲の外か保護するファイルを変えた | 担当 | `verify_final_fix` | 既定値で続ける（起点へ戻して 1 回に数える） | 状態の `lint` に戻したファイル | 上限で取り消しへ進む |
 | `enforce` | 修正担当が結果を出さない | 担当の失敗 | `fix` の戻り値 | 既定値で続ける（起点へ戻して 1 回に数える） | 無し | 上限で取り消しへ進む |
 | `enforce` | 原因の組が無い違反が直らない | 実行ごとに結果が変わる・マージとの組み合わせ | `find_culprit` が None | 再試行（新しい順に 1 組ずつ戻して `check` し直す） | 戻した項目の理由に suite の名前 | 違反が消えた時点の最後の組は `suspected`（原因と確かめていない）にし、`rejected` の行は書かない |
-| `enforce` | 自分の組をすべて戻しても残る | この実行の変更によらない（マージとの組み合わせ・記録の外の原因） | `live_segments` が空 | 呼び出し元へ返す（suite の名前） | 呼び手が push して停止 `pr_local_failed` | 呼び手の `hand_off` が `blame` を終える（戻した項目はすべて巻き込み）。`fix` が直して push した後の打ち直しで続く |
+| `enforce` | 自分の組をすべて戻しても残る | この実行の変更によらない（マージとの組み合わせ・記録の外の原因） | `live_segments` が空 | 呼び出し元へ返す（suite の名前） | 呼び手が push して停止 `pr_local_failed` | 呼び手の `hand_off` が `blame` を終える（戻した項目はすべて巻き込み）。worker の種類 `fix` が直して push した後の打ち直しで続く |
 
 ### 処理の手順
 
@@ -430,6 +489,14 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 
 `UndoDeps` は作業場所・読み取り用ディレクトリ・状態と `save`・PR・suite の並び・履歴への追記の関数を持つ。`Probe` は実行するコマンドの並びと、どの落ちを再現するかの名前を持つ。
 
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bisect` | 点で確かめを実行できない | コミットの欠け・環境 | git の失敗・`slots.Stopped` | 既定値で続ける（None。新しい順に戻す） | 標準エラーに 1 行 | 打ち直せる |
+| `revert_culprit`・`step_newest` | 打ち消しの衝突 | 後のマージや組が同じ行を変えた | `withdraw.undo` | 止める | `base_conflict` | `reverting`・`undo_items`・`blame` が残り、解いてコミットすれば続く |
+| `probe_for` | 落ちたテストのファイルが読めない | CI の結果に id が無い | 空の並び | 既定値で続ける（None） | 無し | 新しい順に戻す |
+
 ### 処理の手順
 
 呼び手は、直しの上限でも自分の失敗が残ったときに、上から順に当てる。
@@ -449,14 +516,6 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - 新しい順の戻しで落ちが消えても、最後に戻した組が原因だとは確かめていない。CI の一時的な失敗なら、戻した周にたまたま通っただけのこともある。そのため `rejected` の行（決定 13 の自動の見送りに使う）は書かず、項目の理由に「新しい順に戻したときに落ちが消えた（原因と確かめていない）」と書く
 - 繰り返しの終わる条件: 戻すたびに残る組が 1 つ以上減る。直しの回数は増やさない
 - CI の経路の新しい順の戻しの上限: 1 周ごとに push と CI の全体の実行が 1 回増えるので、上限の方針 `cross-refactoring.blame-rounds` の `rounds`（3）周までにする。上限に達したら、残る組を戻さずに PR の落ちとして `ci-fix` へ渡す。静的解析と手元の経路は push しないので、この上限を当てない（手元の経路のテストの累計は既存の `test.local_total_minutes` が抑える）
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `bisect` | 点で確かめを実行できない | コミットの欠け・環境 | git の失敗・`slots.Stopped` | 既定値で続ける（None。新しい順に戻す） | 標準エラーに 1 行 | 打ち直せる |
-| `revert_culprit`・`step_newest` | 打ち消しの衝突 | 後のマージや組が同じ行を変えた | `withdraw.undo` | 止める | `base_conflict` | `reverting`・`undo_items`・`blame` が残り、解いてコミットすれば続く |
-| `probe_for` | 落ちたテストのファイルが読めない | CI の結果に id が無い | 空の並び | 既定値で続ける（None） | 無し | 新しい順に戻す |
 
 ### 内部のデータと定数
 
@@ -566,7 +625,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `check_fix` | 範囲の外の直し | 担当 | `verify_final_fix` | 既定値で続ける（戻して 1 回に数える） | 記録の `outside_failures` | これまでの `refused` の停止はしない |
 | `run_local_gate` | 起動できない・設定の手段が違う | 環境・設定 | これまでと同じ | 止める | `precondition` | 打ち直せる |
 
-停止のときの記録はすべて `status: stopped`・`kind`・`detail`・`head` を持つ。`GateStopped` の `record` を省いた場合は、呼び手（`closing`）が埋める。最終ゲートがベースブランチとの衝突や push の拒否で止まると、停止理由によっては最終ゲートの記録が `status` の無い空の形で保存され、打ち直しがそれを読んで `KeyError: 'status'` で落ちた（ https://github.com/devbasex/ai-plugins/issues/3890 ・ https://github.com/devbasex/ai-plugins/issues/4163 ）。それを防ぐためである。
+停止のときの記録はすべて `status: stopped`・`kind`・`detail`・`head` を持つ。`GateStopped` の `record` を省いた場合は、呼び手（`closing`）が埋める。最終ゲートがベースブランチとの衝突や push の拒否で止まると、停止理由によっては最終ゲートの記録が `status` の無い空の形で保存された。打ち直しはそれを読んで `KeyError: 'status'` で落ちた（ https://github.com/devbasex/ai-plugins/issues/3890 ・ https://github.com/devbasex/ai-plugins/issues/4163 ）。それを防ぐためである。
 
 ### 単体テストの観点
 
@@ -597,11 +656,23 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 - `start_failed` — 事後条件: 手元の経路と、チェックの結果が無い（現れないか取り消された）場合は None。テストのチェックの失敗があれば、ほかのチェックが実行中でも名前を返す。ただし、そのコミットで初めての失敗なら実行し直して名前を返さない（決定 18）。副作用: GitHub の読み取り（待つ場合は同じ予算で）、失敗したジョブの実行し直し（コミットごとに 1 回まで）、状態の保存
 - `conclude` — 事後条件: `state["ending"]` が `{ending, commit, reason, failed_checks, checks, reverted}` を持つ。`final.status` は `passed` か `failed`。停止は `GateStopped` で出て、`final` は `stopped`。副作用: `start_failed`、`enforce`、`gate_once` か `run_local_gate`、修正担当の起動、`culprit_gate`、push。順序: 最初の push の前は、`enforce` の前に `start_failed(wait=False)` を読む。開始時のテストが失敗で終わっていれば、静的解析の修正担当を起動せずに `ci-fix` へ渡す。落ちたテストの上で静的解析を直しても、直した後の先頭でやり直すことになるためである（決定 18）
 - `hand_off` — 事後条件: 状態と作業場所の自分のコミットは残る。状態に `blame` は残らず、新しい順に戻した項目はすべて巻き込み（`rejected` の行も `suspected` も無し）になる。理由の文に、落ちたチェックか suite の名前と、直す担当（`ci-fix`・`fix`）で直して PR へ push してから打ち直すことを書く。結果 JSON の `metrics.failed_tests` に、落ちたテストの id（CI の結果に id があるテストのチェック）と、テスト以外のチェックの名前か suite の呼び名を、重ねずに並べる。`metrics.handoff` に、開始時の先頭・`merges`・残る自分の組と戻した組の `(start, end)`・落ちた suite の名前とコマンドを書き、`--result` の写しにも同じものが載る。副作用: `finish_blame`（`blame` があるとき）、push（`push` のとき）、`--pushed-out` の書き込み、計画のコメントの編集、状態の保存
-  - `metrics.failed_tests` に載せるのは、プランの枝の `ndf route repeat` が同じ原因を `cause_key`（`core/route/__init__.py`）で数え、このキーが停止の種類と `metrics.failed_tests` だけを比べるためである。載せないと、どの `pr_ci_failed` も同じキーになり、原因の違う渡しが続くだけで `same_cause`（2）を超えて `fix_limit` で人へ戻る
+  - `metrics.failed_tests` に載せるのは、プランの枝の `ndf route repeat` が同じ原因を `cause_key`（`core/route/__init__.py`）で数えるためである。このキーは停止の種類と `metrics.failed_tests` だけを比べる。載せないと、どの `pr_ci_failed` も同じキーになり、原因の違う渡しが続くだけで `same_cause`（2）を超えて `fix_limit` で人へ戻る
 - `post_plan_comment` — 事後条件: 戻り値は `written`・`unchanged`・`failed`・`skipped`。`state["plan_comment"]` は `{id, url, digest}`。副作用: PR のコメントの作成か編集
 - `publish` — 副作用: `post_plan_comment`、`logs/report.md` の書き込みと所有の記録、履歴の追記
 
 `Closing` は、作業場所・読み取り用ディレクトリ・GitHub・状態と `save`、PR・ブランチ・対象範囲、必須とテストのチェック・`max_fix`・手元の経路の設定、担当を起動する関数・`Ports` を持つ。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `start_failed` | チェックを読めない | 通信・認証 | `GitHubError` | 呼び出し元へ返す | `transient` | 打ち直せる |
+| `start_failed` | 実行し直せない | GitHub Actions でないチェック・`run_id` が無い・要求の拒否 | `GitHubError`・応答の欠け | `baseline.reruns` に足し、実行し直さずに名前を返す | `pr_ci_failed` | `ci-fix` へ渡す。同じコミットで実行し直しを試し直さない |
+| `start_failed` | 待ちの上限で実行中か割り当て待ちのチェックが残る | CI の遅れ | `Reading` の `running`・`queued` | 止める（`final` は `stopped`） | `ci_pending`・`infra_wait`・`wait_timeout` | push しない。打ち直すと待ち直す |
+| `conclude` | 停止の理由に当たる | 衝突・push・CI の待ち・安全網 | 各部品の `GateStopped`・`DriveStopped` | 止める（`final` に `stopped`・`kind`・`detail`） | 停止理由 | 打ち直すと最終ゲートから |
+| `hand_off` | push の拒否 | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | 打ち直すと送ってから渡す |
+| `post_plan_comment` | 書けない | 通信・権限 | `GitHubError` | 既定値で続ける（`failed`。結果は変えない） | 標準エラーに 1 行 | 次の出口で書き直す |
+| `publish` | 履歴かログを書けない | ファイル | `OSError` | 既定値で続ける | 標準エラーに 1 行 | 結果は変えない |
 
 ### 処理の手順
 
@@ -638,18 +709,6 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 同上 | それ以外（認証している利用者を読めない場合を含む） | 新しく作る |
 
 目印で探すのは、状態を捨てた実行や `ndf refactor release` の後の実行でも、コメントを 1 件に保つためである（不変条件 I7）。探す対象は、書き手のアカウント ID（`Authored.author_id`）が `GitHub.viewer()` の `account_id` と同じコメントに限る。GitHub では書き込み権限を持つ利用者が他人のコメントを編集できるので、目印だけで探すと、目印ごと本文を貼った人や別の利用者のコメントを計画の本文で上書きしてしまうためである。`viewer` の `account_id` が 0（読めない）なら、目印で探さずに新しく作る。`viewer` は 1 回だけ読むので、この確かめで GitHub の呼び出しは状態にコメントの ID が無い場合の 1 回だけ増える。
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `start_failed` | チェックを読めない | 通信・認証 | `GitHubError` | 呼び出し元へ返す | `transient` | 打ち直せる |
-| `start_failed` | 実行し直せない | GitHub Actions でないチェック・`run_id` が無い・要求の拒否 | `GitHubError`・応答の欠け | `baseline.reruns` に足し、実行し直さずに名前を返す | `pr_ci_failed` | `ci-fix` へ渡す。同じコミットで実行し直しを試し直さない |
-| `start_failed` | 待ちの上限で実行中か割り当て待ちのチェックが残る | CI の遅れ | `Reading` の `running`・`queued` | 止める（`final` は `stopped`） | `ci_pending`・`infra_wait`・`wait_timeout` | push しない。打ち直すと待ち直す |
-| `conclude` | 停止の理由に当たる | 衝突・push・CI の待ち・安全網 | 各部品の `GateStopped`・`DriveStopped` | 止める（`final` に `stopped`・`kind`・`detail`） | 停止理由 | 打ち直すと最終ゲートから |
-| `hand_off` | push の拒否 | 保護・先頭の移動 | 終了コード | 止める | `push_rejected` | 打ち直すと送ってから渡す |
-| `post_plan_comment` | 書けない | 通信・権限 | `GitHubError` | 既定値で続ける（`failed`。結果は変えない） | 標準エラーに 1 行 | 次の出口で書き直す |
-| `publish` | 履歴かログを書けない | ファイル | `OSError` | 既定値で続ける | 標準エラーに 1 行 | 結果は変えない |
 
 ### ログと記録の出力
 
@@ -873,65 +932,6 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `plan_comment`・`report` | 見送った提案がすべて理由つきで載る。責了は確かめの行を持つ | 上限を超えても 1 件で、すべての行が残る | 静的解析の出力が載らない |
 | `edit_comment` | 同じ番号を書き換える | — | 失敗が例外で返る |
 
-## 駆動と引数（`drive.py`・`cli.py`）
-
-満たす決定: 決定 1・2・10・18、受け入れ条件 1〜3・6・18・27
-
-### 関数の仕様
-
-| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
-| --- | --- | --- | --- | --- |
-| `drive` | `drive.py` | 変更 | シグネチャは変えない | `locate` で PR を決めてから排他ロックを取る。`cfg.pr` を決まった番号に置き換える |
-| `_open` | 同上 | 変更 | `(cfg, ports, repo, root, target) -> tuple` | 完了の記録の再利用・引数の比較・`target.prepare` の順に開く |
-| `_init` | 同上 | 変更 | シグネチャは変えない | `identity`・`start_head`・対象範囲（省かれたら `scope_of`）を記録する |
-| `_plan` | 同上 | 変更 | シグネチャは変えない | `screen_items` を予算の選び方の前に当て、計画のコメントを書く |
-| `_record_phase` | 同上 | 変更 | シグネチャは変えない | コードを書く工程では `running = {phase, start, at}` も書く。`at` は書いた時刻（エポック秒） |
-| `_launch_status` | 同上 | 変更 | シグネチャは変えない | 結果を回収したら `running` を消し、`owned_files` を所有の記録に載せる |
-| `_reset` | 同上 | 変更 | シグネチャは変えない | 戻した後、`segments` を `kept_segments` で絞る |
-| `_verify` | 同上 | 変更 | シグネチャは変えない | 採った項目に `record_after`、戻した項目に `rejected` の行と `reverted_as: "culprit"` |
-| `_undo_item` | 同上 | 変更 | シグネチャは変えない | 状態を「戻した」にするときは、項目に `reverted_as: "culprit"` を書く。呼び手（`_verify` と、足したテストが収集されない・直す前のコードで通らないときの戻し）は、どれも項目自身の確かめで落ちた場合で、決定 13 の「原因と特定できた」に当たるためである。`undo_items` を通る戻し（`culprit_gate.settle`）は、この関数を使わず自分で `reverted_as` を書く |
-| `_steps` | 同上 | 変更 | シグネチャは変えない | 提案の前と最初の実装の前に `start_failed(wait=False)`、名前が返れば `hand_off("pr_ci_failed", push=False)`。項目の後に `conclude`。状態に `blame` か `undo_items` があれば、担当を起動せずに `conclude` へ進む |
-| `_resume_protection` | 同上 | 変更 | シグネチャは変えない | 手元の経路の再開で、`local_gate.own_changed` が返すファイルだけを保護の指定と比べる。当たれば `precondition` で停止し、コミットを残す。載せ直しの記録 `rebasing` の扱いは削る |
-| `_summary` | 同上 | 変更 | シグネチャは変えない | 要約の先頭に終わり方を書き、`outputs.refactor_ending` と `metrics.ending` を持たせる。`_gate_text` の文はここに統合する |
-| `_done` | 同上 | 変更 | シグネチャは変えない | 完了の記録に `identity` と、実行が最後に確かめた PR の先頭を書く |
-| `run_config` | `cli.py` | 変更 | シグネチャは変えない | `--pr`・`--scope` の省略を受ける |
-| `_drive_parsers` | 同上 | 変更 | シグネチャは変えない | `--pr`・`--scope` を任意にし、`history [--work]` を足す |
-| `_run` | 同上 | 変更 | シグネチャは変えない | 終わった 3 つは `ok` で、`outputs.refactor_ending` を載せる |
-| `_history` | 同上 | 新設 | `(a: argparse.Namespace) -> dict` | `summarize` の結果を `items` の `kind: history` で返す |
-| `_release_held` | 同上 | 変更 | シグネチャは変えない | 作業場所を外す前に `save_unsent` で保存し、外した後に `release_logs` を呼び、残した参照を返す |
-
-- `_history` — 副作用: 履歴の読み取り
-
-`RunConfig.pr` は `Optional[int]`、`scope` は空を許す。これまでの `RunConfig.args()` は `identity_of` に置き換える。`Finish` は `outputs` を持つ。記録の組は、項目の工程と最終ゲート修正・フレーキーの直しの起動の後に `add_segment` で足す。`_items`・`_flaky_fix` は、これまでと同じく起点の HEAD を取る前に `workspace.reset_results(coding=True)` を呼ぶ（#4244）。この設計でもこの順序を残すので、追跡された `.cross_refactoring/` を外すコミットは起点より前に来る（理由は最終ゲートの節の「直しの起点の前に作り直す理由」）。完了の記録の `head` は、実行が最後に確かめた PR の先頭にする。`--pushed-out` には、どちらの経路でも、終わり方に達した場合と PR の落ちで止まった場合に PR の先頭を書く（呼び出し元の作業場所をその SHA へ早送りする処理 `local_gate.follow_pushed` が読み、同じ先頭へそろえるためである）。
-
-`drive.py` はこれまで 987 行で、行数の上限は 1,000 行である。最終ゲートの周・コメント・報告を `closing.py` へ、取得と PR の決定を `target.py` へ移してから足す。
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `_open` | 比べる引数が前と違う | 打ち直しの指定 | `mismatched` | 止める | `invalid`。違うキーの名前と状態ファイルのパス | 何も変えない |
-| `_launch_status` | 起動の途中の打ち切り | 時間の上限・外からの停止 | `running` が残る | 呼び出し元へ返す | 停止理由 | 打ち直しで起点へ戻してやり直す |
-| `_resume_protection` | この実行のコミットが保護するファイルに当たる | 利用者が保護の指定を広げた | `own_changed` | 止める | `precondition`。理由にファイルと、指定を戻すか `release` する案内 | コミットを残す |
-| `_steps` | 開始時のテストが失敗 | 実行の前からの失敗 | `start_failed` | 止める（`hand_off`） | `pr_ci_failed` | `ci-fix` が直して push した後の打ち直しは、状態を続けてチェックを読み直す |
-| `_history` | 履歴が無い | 初回 | `rows` が空 | 既定値で続ける | `ok` で 0 件 | — |
-
-### 単体テストの観点
-
-| 関数 | 正常 | 境界値 | 異常 |
-| --- | --- | --- | --- |
-| `drive`・`_open`・`_init` | `--pr`・`--scope` 無しで走る | ファイルを足した後・ベースが進んだ後の打ち直しが通る | 予算の違いは `invalid` |
-| `_plan`・`_verify` | 基準で見送った理由が残る | 計画の担当が結果を返さない | 戻した項目が `rejected` に載る |
-| `_record_phase`・`_launch_status`・`_reset` | 回収後に `running` が無い | 打ち切りの後は `running` が残る | 終えた項目の担当を起動し直さない |
-| `_resume_protection` | 当たらなければ続く | マージしたベースがテストの定義のファイルを変えていても停止しない | 記録の組が当たれば `precondition` |
-| `_steps`・`_summary`・`_done` | 完了で終わる | 開始時のチェックが終わっていなければ進む。開始時の失敗で見送った後の打ち直しは、前の結果を返さない | 失敗なら担当を起動しない |
-| `run_config`・`_drive_parsers`・`_run`・`_history`・`_release_held` | 3 つの終わり方が `ok` | `--local-test` と `--ci-test` の併用は今と同じく `invalid` | 停止は `stopped` |
-
-次のテストのファイルにあるテストのうち、`refused`・`test_failed` の停止、載せ直し、`RunConfig.args` を確かめるものは、新しい振る舞いに合わせて書き換える。
-
-- `test_drive.py`・`test_drive_local.py`・`test_local_gate.py`
-- `test_refactor_cli.py`・`test_workspace_gate.py`
-
 ## 承認資料と出力の語彙（`asking.py`・コントラクトの JSON）
 
 満たす決定: 決定 10、受け入れ条件 7
@@ -973,7 +973,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | `test.suites` | `glossary`（`kind: lint`、`command` は `plugins/ndf/bin/ndf records glossary render --check && plugins/ndf/bin/ndf records glossary meanings`、`ci_jobs` は `.github/workflows/glossary.yml`） |
 | `test.ci_exempt` | `.github/workflows/glossary.yml` の行を外す |
 
-どちらの suite も `scope_command` を持たない。Skill の文書（`SKILL.md` と `docs/` の 3 つ）には、省ける引数、3 つの終わり方、原因の項目だけを戻すこと、打ち直し、静的解析、効き目の基準、停止 `pr_ci_failed`・`pr_local_failed` の後に `ci-fix`・`fix` で直して push してから打ち直す手順（単独起動の場合）を書き、「停止したら取り消さずに人へ渡す」の記述を直す。手順書の文言を照合するテストは書かない。
+どちらの suite も `scope_command` を持たない。Skill の文書（`SKILL.md` と `docs/` の 3 つ）には、省ける引数、3 つの終わり方、原因の項目だけを戻すこと、打ち直し、静的解析、効き目の基準を書く。停止 `pr_ci_failed`・`pr_local_failed` の後に `ci-fix`・`fix` で直して push してから打ち直す手順（単独起動の場合）も書く。「停止したら取り消さずに人へ渡す」の記述を直す。手順書の文言を照合するテストは書かない。
 
 ## 既存の部品の再利用
 
