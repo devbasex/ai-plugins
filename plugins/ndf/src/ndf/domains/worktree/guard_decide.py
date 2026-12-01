@@ -10,8 +10,23 @@ from __future__ import annotations
 
 import posixpath
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
+from ndf import identity
+
+# 許可パスの既定（設定に guard.allow_paths の配列が無いとき）。知識と設定の保存先と、git の無視の設定のファイル
+GITIGNORE = ".gitignore"
+DEFAULT_ALLOW_PATHS = (
+    "issues/",
+    "docs/",
+    ".claude/",
+    ".codex/",
+    ".kiro/",
+    ".agents/",
+    ".serena/",
+    identity.FIXED_WORDS["ndf_settings_dir"] + "/",
+    GITIGNORE,
+)
 # 案内に並べるパスの上限（超えた分は件数へ丸める）
 MAX_LISTED = 5
 SUMMARY = "メインディレクトリを編集しています。開発は {wdir}/<ブランチ名> の worktree で行ってください"
@@ -40,6 +55,15 @@ def relative_to(path: str, root: str) -> Optional[str]:
         return "."
     prefix = root.rstrip("/") + "/"
     return path[len(prefix) :] if path.startswith(prefix) else None
+
+
+def allow_paths(settings: dict[str, Any]) -> tuple[str, ...]:
+    """worktree の設定の値から、案内を出さないパス。`guard.allow_paths` の配列があればそれ（空の配列は何も許さない）、無ければ既定。"""
+    guard = settings.get("guard")
+    items = guard.get("allow_paths") if isinstance(guard, dict) else None
+    if not isinstance(items, list):
+        return DEFAULT_ALLOW_PATHS
+    return tuple(x for x in items if isinstance(x, str) and x)
 
 
 def is_allowed(rel: str, entries: Iterable[str]) -> bool:

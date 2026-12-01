@@ -132,6 +132,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `sleep` | PreToolUse（Bash） | 前景のループの中の `sleep` と前景の長い `sleep` の待ちを止め、Monitor か背景の起動を勧める |
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
 | `full-test` | PreToolUse（Bash） | worker の中で、設定したテストの suite の全体の実行を止める |
+| `main-dir-write` | PreToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | 書き込み先がメインディレクトリの `guard.allow_paths` の外なら、worktree で作業するよう案内する（止めない）。worktree の中と `.ndf/worktree.json` の無いリポジトリでは何も出さない |
 | `script-chain` | PreToolUse（Bash） | `ndf` のサブコマンドをシェルの演算子やループでつないで待つ呼び出しを止める |
 | `read-repeat` | PreToolUse（Read） | 同じファイルの同じ範囲を続けて読むのを止め、Grep を勧める |
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継とオーガナイザーへ渡し、待ちの知らせを送信待ちへ書く |
@@ -164,7 +165,7 @@ Codex の hook は Codex 側で明示的に有効化するまで実行されま�
 }
 ```
 
-`guard.allow_paths` は、メインディレクトリで編集しても案内を出さないパスです。書き込み先の判断は `ndf worktree guard`、
+`guard.allow_paths` は、メインディレクトリで編集しても案内を出さないパスです。書き込み先の判断は `ndf worktree guard` と hook の guard `main-dir-write`（同じ判定）、
 メインディレクトリに残った未コミットの変更の案内は `ndf worktree session` が出します。手順は `/ndf:worktree` にあります。
 
 ### NDF が作る記録の保存先

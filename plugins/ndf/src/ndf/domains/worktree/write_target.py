@@ -391,6 +391,11 @@ def cp_mv_destination(args: list[str]) -> str:
     return tdir if tdir else dest
 
 
+def readable(command: str) -> bool:
+    """構文を読み切れるか（読み切れないコマンドは `shell_targets` が空を返すので、書き込まないのと区別する）。"""
+    return not _parser().parse(command.encode("utf-8")).root_node.has_error
+
+
 def shell_targets(command: str, base: str = "") -> list[str]:
     """シェルのコマンドの書き込み先（実行の順。重複あり）。`base` を渡すと絶対パスで返す。読み切れなければ空。"""
     if not command:
