@@ -711,8 +711,8 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | ステップ | 定義 | すること |
 | --- | --- | --- |
-| 1. `prepare`（作業） | 新設の `contracts/workflow/stages/operation-implement.json`（工程名は「実装」。`operation.json` の「実装」はこの定義を指す） | 範囲の表を作り、dry-run を流し、`operation` の問いで判定し、実行計画かリクエストを制限された保存先に保存する（「`operation` の外部への適用の前の確かめ」）。報告の出力に承認要求 `apply_request: {"id", "units": [{"unit", "target", "needs_approval", "ref", "sha256"}]}` を書く。`needs_approval` は、単位が本番系に届くか、必ず人の承認が要る操作（C1・C2・C3・C4・P3）に当たるときに真である。`id` は承認要求の ID で、`units` の sha256 を並べた値の sha256 にする |
-| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表と、各単位の `ref` と sha256 を載せる。人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、回答した者 `service:operation` の承認を書いて通す。この判定には、MVV 判定による省略と、同じ対象への先の承認の使い回しを使わない（下の「人に問わずに通す経路」） |
+| 1. `prepare`（作業） | 新設の `contracts/workflow/stages/operation-implement.json`（工程名は「実装」。`operation.json` の「実装」はこの定義を指す） | 範囲の表を作り、dry-run を流し、`operation` の問いで判定し、実行計画かリクエストを制限された保存先に保存する（「`operation` の外部への適用の前の確かめ」）。報告の出力に承認要求 `apply_request: {"id", "units": [{"unit", "target", "changes", "needs_approval", "ref", "sha256"}]}` を書く。`changes` は単位が変える項目の名前と変更の種類の配列 `[{"field", "change"}]`（`change` は `add`・`modify`・`delete`）で、`evidence` の `changes` と同じ形にする。dry-run の計画を持つ単位も、計画から項目名と変更の種類を書き出す。実値は書かない。`needs_approval` は、単位が本番系に届くか、必ず人の承認が要る操作（C1・C2・C3・C4・P3）に当たるときに真である。`id` は承認要求の ID で、`units` の sha256 を並べた値の sha256 にする |
+| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表を載せる。単位の表は、単位ごとに、適用する先（`target`）、変える項目の名前と変更の種類（`changes`）、`needs_approval`、`ref`、sha256 を必ず持つ。承認は承認要求の全体に 1 つで取るので、人が各単位の中身を問いの中で確かめられるようにするためである。実値は問いに載せない。人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、回答した者 `service:operation` の承認を書いて通す。この判定には、MVV 判定による省略と、同じ対象への先の承認の使い回しを使わない（下の「人に問わずに通す経路」） |
 | 3. `apply`（作業） | 同上 | 承認された承認要求の単位すべてを、保存した実行計画かリクエストのまま適用する。承認は承認要求の全体に 1 つで、単位ごとには取らない（下の「承認の粒度」）。適用の後の記録は項目名と変更の種類だけにする |
 
 #### 承認の粒度
@@ -738,11 +738,16 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | 問いを出すとき | 2 のステップの今の対象を、PR ではなく 1 の出力から読む。`Target(request=<apply_request.id>)` で、ほかの欄は None。問いの本文に `apply_request.id` を載せる | `gate/answering.py` の `github_observe` が返す読み手（`Observe`）に、`apply-gate` の分岐を足す |
 | 回答を受けるとき | `--seen-request` の値を見た対象の `request` に入れる。値が無い、または今の対象の `request` と違えば、ほかの承認ゲートで head が違うときと同じく断る | `gate/entry.py`（引数）・`gate/answering.py` の `_check_presented` と `now.differs` |
 | 違いの判定 | `approval_decide.content_differences` に「承認要求の ID」（キー `request`）を足す。今の側が分かるときは、見た側が無くても違いに数える | `approval_decide.py` |
-| 記録 | `Target.as_dict` が `request` を持つときだけ `seen` に書く | `gate/asking.py` |
+| 記録 | 回答の事象の `seen` は、今のコードでは `_refusal` が組む。PR の無い `apply-gate` では `shown.binding()` が None なので、`shown.presented(...)` が返す対象がそのまま書かれる。この設計では、次の 3 つを変えて `seen.request` を残す。(1) `_refusal` が返す見た対象に、`now.differs` で照らし済みの `--seen-request` の値を `request` として入れる（binding がある場合の `replace(shown, ...)` も同じ）。(2) `Target.presented` が、回答した者が見た `request` を写す。(3) `Target.as_dict` が `request` を持つときだけ `seen` に書き、`Target.from_dict` が `request` を読み戻す | `gate/answering.py` の `_refusal`・`gate/asking.py` の `Target` |
 
 #### 回答した者の確かめ
 
 `gate/answering.py` の回答を受ける入口で、質問のステップが `apply-gate` なら、`_trail_by` を呼ぶ前に回答した者を見る。`human` か、`_relayed_by_organizer` で中継と確かめられた `organizer` でなければ `model.Refused` を投げる。`run_approval.py` の `consume_answer` も、`apply-gate` では、回答した者が `human`・`organizer`・`service:operation` のどれでもない承認を、承認として読まずに承認ゲートの待ちを返す。入口の確かめを通らずに事象が書かれても、AI の回答だけで 3 へ進まないためである。
+
+`service:operation` の承認も AI（`next`）が書く回答なので、`consume_answer` と 3 の「適用してよいかの判定」は、次の 2 つがどちらも成り立つときだけ承認として読む。どちらかが成り立たなければ、承認ゲートの待ちを返し、3 へ進まない。入口を通らない書き込みや、分岐の誤りで書かれた `service:operation` の承認で、`needs_approval` が真の単位を適用しないためである。
+
+- 1 の出力の `apply_request.units` に、`needs_approval` が真の単位が 1 つも無い
+- 承認の `seen.request` が、1 の出力の今の `apply_request.id` と同じ
 
 #### 人に問わずに通す経路
 
@@ -755,7 +760,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | 先の承認の使い回し（`standing_approval`・`prior_approval`） | 同じ工程の今の改訂の事象（`View.row_events(工程名)`）から、同じ `gate` への最新の承認を探し（`approval_decide.counted_approval`）、対象が変わっていなければその承認でゲートを済ませる。境界（`approval_boundary`）は開き直し・手で終えた回答待ち・質問の出し直しで、`retry` の事象は境界にならない | `apply-gate` では、同じ工程「実装」の 2 のステップへの前の承認が数えられうる。例えば、承認の後に計画を作り直して `retry` で 1 から流し直したとき、前の `apply_request.id` への承認が残る。その承認は今の `apply_request.id` と単位の sha256 を見ていない。工程「デプロイ」の承認は別の工程の事象なので、もともと数えられない |
 | MVV 判定による省略（`model.mvv_skip`・`model.MVV_SERVICE`・`_confirm_mvv`） | 直前の MVV 判定が省けると決めていれば、回答した者 `service:mvv` の承認を書いて通す | MVV 判定は設計や変更の方針を見るもので、単位ごとの `needs_approval` を見ない |
 
-この設計では、`apply-gate` だけの分岐を `run_approval.py` に置く。分岐は 1 の出力の `apply_request.units` を読み、`needs_approval` が真の単位が 1 つも無いときだけ、`service:operation` の承認を書いて通す。真の単位が 1 つでもあれば、先の承認も MVV の省略も見ずに人の回答を待つ。`service:operation` の名前は `model.py` に `MVV_SERVICE` と並べて置く。`gate/answering.py` の `_trail_by` は、`service:operation` の回答を、`service:mvv` と同じく証跡を書かない回答として扱う。`ndf answer --by service:operation` で外から書かれた回答は、上の「回答した者の確かめ」で断る（この回答は `next` だけが書く）。
+この設計では、`apply-gate` だけの分岐を `run_approval.py` に置く。分岐は 1 の出力の `apply_request.units` を読み、`needs_approval` が真の単位が 1 つも無いときだけ、`service:operation` の承認を書いて通す。この承認の payload には、人の回答と同じく見た対象 `seen: {"request": <1 の出力の apply_request.id>}` を書く。3 の「適用してよいかの判定」は、人の回答と同じく `seen.request` を照らすので、書かなければ承認の要らない計画も必ず適用を断られる。照合は省かない。省くと、人の承認の経路でも `apply_request.id` の照合が効かなくなるためである。真の単位が 1 つでもあれば、先の承認も MVV の省略も見ずに人の回答を待つ。`service:operation` の名前は `model.py` に `MVV_SERVICE` と並べて置く。`gate/answering.py` の `_trail_by` は、`service:operation` の回答を、`service:mvv` と同じく証跡を書かない回答として扱う。`ndf answer --by service:operation` で外から書かれた回答は、上の「回答した者の確かめ」で断る（この回答は `next` だけが書く）。
 
 `run_approval.py`・`model.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py`・`approval_decide.py` の 6 つのファイルは、冒頭の「地図」に無い。地図は `operation` の工程の定義と手順書を新設・改訂する前提で作ったが、人に問わずに通す分岐と、回答した者と見た対象の照合は、今の承認ゲートの実装の中にしか置けないため、実装計画の Task 14 の対象に足す。
 
@@ -787,7 +792,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | 確かめ | 正常 | 異常 |
 | --- | --- | --- |
-| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認で人に問わずに 3 へ進む | 承認しない回答 → どの単位も適用せず工程を失敗にする。工程「実装」に前の `apply_request.id` への承認がある状態で `retry` し、新しい計画で `needs_approval` が真なら、2 のステップは人の回答を待つ。直前の MVV 判定が省けると決めていても同じく待つ。`ndf answer --by conductor`・`--by service:mvv`・`--by service:operation` の承認 → `production` によらず `refused` で、3 へ進まない。`--seen-request` が無い、または今の `apply_request.id` と違う回答 → 断る。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → どの単位も適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
+| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認が `seen.request` に今の `apply_request.id` を持って書かれ、人に問わずに 3 が流れて実際に適用する。人が承認した回答の事象の `seen.request` が `apply_request.id` と一致し、3 が適用する。問いの単位の表に、単位ごとの `target` と `changes`（項目名と変更の種類）が載り、実値が載らない | 承認しない回答 → どの単位も適用せず工程を失敗にする。`needs_approval` が真の単位がある計画に `service:operation` の承認の事象がある → 承認として読まず、3 へ進まない。工程「実装」に前の `apply_request.id` への承認がある状態で `retry` し、新しい計画で `needs_approval` が真なら、2 のステップは人の回答を待つ。直前の MVV 判定が省けると決めていても同じく待つ。`ndf answer --by conductor`・`--by service:mvv`・`--by service:operation` の承認 → `production` によらず `refused` で、3 へ進まない。`--seen-request` が無い、または今の `apply_request.id` と違う回答 → 断る。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → どの単位も適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
 | 記録の値 | 項目名と変更の種類だけが記録・`mode_check`・`rerun_floor` に残る。`evidence` の型が `current`・`planned` を受けない | 秘密の形の値（`check-repo-secrets.py` の規則に当たるもの）が記録に入る → 書かずに止める |
 | 公開の書き込み | 項目名で説明できる指摘はコメントに書く | 説明に実値が要る指摘 → `hold` になり、コメントも起票もせず `判断が要る` で止まる。修正担当が `hold` にしなかった指摘の本文か題が秘密の形（`SECRET_VALUE`・`ASSIGNED_SECRET`）に当たる → 書かずに `hold` へ倒し、`判断が要る` で止まる。`--findings-out`・PR のコメント・課題の本文のそれぞれが、「`hold` だった指摘の書き出し」の表の「書く項目」をすべて持ち、「書かない項目」を持たないことを確かめる。人が `fix` に決めた後の `retry` でも同じで、課題の本文には照合の印 `ndf:post-release-finding` が入り、起票の直後に落ちて打ち直しても同じ課題を 2 件作らない |
 
