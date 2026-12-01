@@ -6,7 +6,7 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5007-requirements.md](./issue-5007-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-これまでの実装のプラン（テンプレート `plugins/ndf/contracts/templates/impl.json`）は、次の並びで push していた。CI テストの設定（`test.ci.only: true`）のあるリポジトリでは、太線の手元のテスト（`test`・`ci-local`）がプランを組む時点で外れ、push の前に手元で何も走らなかった。
+これまでの実装のプラン（テンプレート `plugins/ndf/contracts/templates/impl.json`）は、次の並びで push していた。CI テストの設定（`test.ci.only: true`）のあるリポジトリでは、手元のテスト（`test`・`ci-local`）がプランを組む時点で外れた。そのため push の前に手元で何も走らなかった。
 
 ```mermaid
 graph LR
@@ -22,22 +22,22 @@ graph LR
 ```
 
 - 設計に要る今の構造は次の 4 つである
-  - これまで、プランを組む処理（`ndf.core.route` の `expanded`）は、CI テストの設定があれば手元のテストのステップ（`LOCAL_TEST_STEPS`）を `without_steps` で外し、そこへ向かうルートを後ろのステップへ付け替えていた
+  - これまで、プランを組む処理（`ndf.core.route` の `expanded`）は、手元のテストのステップ（`LOCAL_TEST_STEPS`）を外していた。外すのは CI テストの設定があるときで、`without_steps` を使う。そこへ向かうルートは後ろのステップへ付け替えていた
   - これまで、手元のテストのステップ（`ndf route test`）は渡されたコマンド 1 つだけを打ち、設定から静的解析の suite を選ばなかった
-  - 同じ原因の続きは `ndf route repeat` が数えていた。原因のキーは停止理由の種類と落ちたテストの集まりで、上限（`contracts/limits/supervise.step-rerun.json` の `same_cause` = 2）を超えると `fix_limit` で止まった
-  - 「検査 → 続きを数える → 直す → 検査」の輪は、設計のプラン（`design.json`）の `design-check`・`design-check-repeat`・`design-check-fix` に前例がある
-- 静的解析の suite の選び方は、cross-refactoring の検証（`ndf.domains.crossrefactor.verify`）が既に `kind` が `lint` の suite を CI テストの設定に関わらず手元で打っている
-- 2026-12-01 時点のこのリポジトリ（コミット `a2bcf9fff`）の設定では、`kind` が `lint` の suite は 10 本ある。要求仕様書の 11 本はコミット `06865fe53` の数で、その後 `markdown-link-check` が外れた（#4883 の「文書のリンクの検査を外す」変更。コミット `34a09830b`）
+  - 同じ原因の続きは `ndf route repeat` が数えていた。原因のキーは、停止理由の種類と落ちたテストの集まりだった。上限（`contracts/limits/supervise.step-rerun.json` の `same_cause` = 2）を超えると `fix_limit` で止まった
+  - 「検査 → 続きを数える → 直す → 検査」の輪には前例がある。設計のプラン（`design.json`）の `design-check`・`design-check-repeat`・`design-check-fix` である
+- 静的解析の suite の選び方には前例がある。cross-refactoring の検証（`ndf.domains.crossrefactor.verify`）は、`kind` が `lint` の suite を既に手元で打っている。CI テストの設定には関わらない
+- 2026-12-01 時点のこのリポジトリ（コミット `a2bcf9fff`）の設定では、`kind` が `lint` の suite は 10 本ある。要求仕様書の 11 本は、コミット `06865fe53` の数である。その後 `markdown-link-check` が外れた（#4883 の「文書のリンクの検査を外す」変更。コミット `34a09830b`）
 
 ## 文脈と制約
 
 - 静的解析の suite は、リポジトリごとに設定の `test.suites` が持つ。手順書やコードに固定の一覧を書かない（要求の受け入れ条件 2・9）
 - 設定の `test.suites` の形は変えない（要求の「影響」のデータの行）。suite を手元で走らせないための新しいキーを足さない
-- テストの suite（`kind` が `test`）は、CI テストの設定があるリポジトリでは今と同じく手元で走らせない（受け入れ条件 8）。worker が全体テストを打つと hook の guard `full-test` が止めるが、静的解析は止めない
+- テストの suite（`kind` が `test`）は、CI テストの設定があるリポジトリでは今と同じく手元で走らせない（受け入れ条件 8）。worker が全体テストを打つと、hook の guard `full-test` が止める。静的解析は止めない
 - 静的解析の suite が 1 本も無いリポジトリでは、組んだプランが今と同じステップの並びになる（受け入れ条件 7）
 - 同じ原因の続きの上限は、今の手元のテストの落ちと同じ `supervise.step-rerun` を使う（要求の前提 2）
-- 実装のプランは、単発の `ndf route render implement` と、スプリントの単位の経路（`ndf.progress.units_invoke` → `ndf.progress.invoke`）の 2 つの入口から組まれる。どちらでも同じプランにする
-- cross-review・cross-refactoring の中の push、`.githooks/pre-push`、単位の PR 以外のプランは変えない（要求の対象範囲「含まない」）
+- 実装のプランは 2 つの入口から組まれる。単発の `ndf route render implement` と、スプリントの単位の経路（`ndf.progress.units_invoke` → `ndf.progress.invoke`）である。どちらでも同じプランにする
+- 次のものは変えない（要求の対象範囲「含まない」）: cross-review・cross-refactoring の中の push、`.githooks/pre-push`、単位の PR 以外のプラン
 
 ## 解き方の全体像
 
@@ -50,14 +50,14 @@ graph LR
   lint & lintr & lintf -->|check_failed| rep[lint-repeat]
   rep -->|上限を超えた| stop([fix_limit で止まる])
   rep --> fix[lint-fix 直す worker] --> lint
-  fixp[fix-push・fix-base・ci-fix-lint-before-review] --> lint
+  fixp[fix-push・fix-base・base-sync・ci-fix-lint-before-review] --> lint
 ```
 
-- この設計では、実装のプランの 3 つの push（`push`・`push-reviewed`・`push-fixed`）の直前に、静的解析のステップ（`lint`・`lint-reviewed`・`lint-fixed`）を置く
+- この設計では、実装のプランの 3 つの push の直前に、静的解析のステップを 1 つずつ置く。`push` の前に `lint`、`push-reviewed` の前に `lint-reviewed`、`push-fixed` の前に `lint-fixed` である
 - 静的解析のステップは新しいサブコマンド `ndf route lint` を打つ。打つ時点の作業場所の設定から `kind` が `lint` で `command` を持つ suite を読み、`command` を 1 本ずつ手元で走らせる
-- どれかが落ちると、プランは push せずに `lint-repeat` で同じ原因の続きを数え、`lint-fix` の worker に直させてから `lint` へ戻る。上限を超えると、落ちた suite の名前を停止理由に載せて止まる
-- 直した後に push へ向かうルート（`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review`）は、push ではなく `lint` へ向かう
-- 設定に静的解析の suite が無いリポジトリでは、プランを組む時点で静的解析のステップを外し、ルートを push へ付け替える。組んだプランは今と同じになる
+- この設計では、どれかが落ちると、プランは push せずに `lint-repeat` で同じ原因の続きを数え、`lint-fix` の worker に直させてから `lint` へ戻る。上限を超えると、落ちた suite の名前を停止理由に載せて止まる
+- この設計では、直した後に push へ向かうルートも `lint` へ向かう（`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review`）
+- この設計では、設定に静的解析の suite が無いリポジトリでは、プランを組む時点で静的解析のステップを外し、ルートを push へ付け替える。組んだプランは今と同じになる
 
 ## 構成要素
 
@@ -79,11 +79,11 @@ graph LR
 | 項目 | 内容 |
 | --- | --- |
 | 名前 | `ndf route lint --result <結果 JSON のファイル> --log-dir <出力を置くディレクトリ>` |
-| 入力 | 打った場所（作業場所）から根へ探した設定 `.ndf/project.json` の `test.suites`。`kind` が `lint` で `command` が文字列の suite だけを、設定の順に使う。`scope_command` は使わない（決定 2） |
+| 入力 | 打った場所（作業場所）から親のディレクトリへたどって見つけた設定 `.ndf/project.json` の `test.suites`。`kind` が `lint` で `command` が文字列の suite だけを、設定の順に使う。`scope_command` は使わない（決定 2） |
 | 出力（通った） | `status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "reason"}`。`metrics` に `runs`・`failed_suites`（空）・`skipped_suites`・`seconds`（合計） |
 | 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び。`--result` のファイルにも同じ結果 JSON を書く |
 | 失敗の形 | 設定を読めない: `invalid`（終了コードは `contracts/exit_codes` の `invalid`）。suite が 1 本も無い: `ok`（「静的解析の suite が無い」。プランを組む側が外すので通常は打たれない） |
-| 走らせ方 | `command` を作業場所でシェルのコマンドとして打つ。テストのスロットの下で、自分のプロセスの組で起動する（cross-refactoring の検証と同じ `ndf.testing.slots.run_command`）。上限は suite 1 本ごとに `contracts/limits/route.lint.json` の秒数（決定 4）。超えたら組ごと止め、その suite を落ちたとして数える |
+| 走らせ方 | `command` を作業場所でシェルのコマンドとして打つ。テストのスロットの下で、新しいプロセスグループとして起動する（cross-refactoring の検証と同じ `ndf.testing.slots.run_command`）。上限は suite 1 本ごとに `contracts/limits/route.lint.json` の秒数（決定 4）。超えたらプロセスグループごと止め、その suite を落ちたとして数える |
 | 走らせられない suite | 終了コード 127（コマンドが見つからない）の suite は落ちたとせず、`skipped` として残して次へ進む（決定 3） |
 | 互換性 | 新しいサブコマンドで、既存の `ndf route test`・`ndf route repeat` の引数と結果 JSON の形は変えない |
 
@@ -104,7 +104,13 @@ graph LR
 | `lint-repeat` | `ndf route repeat --result {state_dir}/lint.json --log {state_dir}/lint-causes.jsonl` | 通れば `lint-fix`。上限なら `fix_limit` で止まる |
 | `lint-fix` | `{{worker}} lint-fix` | `lint` |
 
-行き先を `push` から `lint` へ変えるステップ: `base-merge`・`base-sync`・`fix-base`・`fix-push`・`ci-fix-lint-before-review`。`review` の後と `mark-unresolved` の行き先は `push-reviewed` から `lint-reviewed` へ、`ci-local` の行き先は `push-fixed` から `lint-fixed` へ変える。
+既にあるステップの行き先は次のように変える。
+
+| ステップ | 変える前の行き先 | 変えた後の行き先 |
+| --- | --- | --- |
+| `base-merge`・`base-sync`・`fix-base`・`fix-push`・`ci-fix-lint-before-review` | `push` | `lint` |
+| `review` の後・`mark-unresolved` | `push-reviewed` | `lint-reviewed` |
+| `ci-local` | `push-fixed` | `lint-fixed` |
 
 ## 処理の流れ
 
@@ -148,11 +154,14 @@ sequenceDiagram
 ### 決定 1: 3 つの push のどれにも同じ静的解析を当てるため、push の直前に静的解析のステップを置き、直した後のルートを静的解析へ向ける
 
 - **質問**: 静的解析を、実装のプランのどこで、どの push の前に走らせるか
-- **選んだ案**: `push`・`push-reviewed`・`push-fixed` の直前に `lint`・`lint-reviewed`・`lint-fixed` を置く。落ちたときの輪（`lint-repeat` → `lint-fix` → `lint`）は 1 本にし、直した後は `lint` → `push` の経路へ戻す。`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` の行き先も `lint` にする。マージ先のマージ（`base-merge`）の後に置き、CI が見るマージ後の内容を確かめる
+- **選んだ案**: `push`・`push-reviewed`・`push-fixed` の直前に `lint`・`lint-reviewed`・`lint-fixed` を置く。落ちたときの輪（`lint-repeat` → `lint-fix` → `lint`）は 1 本にし、直した後は `lint` → `push` の経路へ戻す。`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` の行き先も `lint` にする。マージ先のブランチを取り込むステップ（`base-merge`）の後に置き、CI が見るマージ後の内容を確かめる
 - 採らなかった案: push のステップの中で静的解析を打つ（落ちたときに直す worker へ分ける経路を、プランのルートで表せない）
-- 採らなかった案: 静的解析の輪を push ごとに 3 本持つ（ステップが 9 本に増える。直した後はどの経路でも `review` を通り直すため、行き先を分けても流れは変わらない。`fix-push` が既にすべての push の拒否を `push` へ戻す形をとっている）
-- 採らなかった案: `.githooks/pre-push` のような git の hooks で走らせる（AI の worktree で hooks を有効にする課題は #4300 が扱う。hooks の拒否は `fix-push` が直す経路に入り、落ちた suite の名前を結果 JSON に残せない）
-- **代償**: `lint-reviewed`・`lint-fixed` で落ちて直すと、`lint` → `push` → `pr` → `ci-before-review` の経路を通り直すため、CI の待ちが 1 回増えることがある
+- 採らなかった案: 静的解析の輪を push ごとに 3 本持つ。理由は次の 3 つである
+  - ステップが 9 本に増える
+  - 直した後はどの経路でも `review` を通り直すため、行き先を分けても流れは変わらない
+  - `fix-push` が既に、すべての push の拒否を `push` へ戻す形をとっている
+- 採らなかった案: `.githooks/pre-push` のような git の hooks で走らせる。AI の worktree で hooks を有効にする課題は #4300 が扱う。また hooks の拒否は `fix-push` が直す経路に入り、落ちた suite の名前を結果 JSON に残せない
+- **代償**: `lint-reviewed`・`lint-fixed` で落ちて直すと、`lint` → `push` → `pr` → `ci-before-review` の経路を通り直す。そのため CI の待ちが 1 回増えることがある
 - 作り方: 自前で作る
 - 比べた候補: STD1 / PRD1 / LIB1 / LIB2
 - 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」・Value 5（MVV バージョン 11）。STD1
@@ -161,14 +170,14 @@ sequenceDiagram
 
 - **質問**: push の前の静的解析を、変えたファイルの範囲（`scope_command`）に絞るか、全体（`command`）で走らせるか（要求の未決 1）
 - **選んだ案**: `command` を全体で走らせる。このリポジトリの 10 本を全体で打った実測は合計 18.1 秒（2026-12-01）で、範囲を絞って縮む時間は数秒にとどまる
-- 採らなかった案: 変えたファイルを `scope_command` の `{paths}` へ入れる（CI は全体で打つため、変えていないファイルに現れる落ち（コントラクトの指紋の不一致・行数の上限など）を手元で見逃し、CI の往復が残る。`scope_command` を持たない suite は結局全体で打つ）
+- 採らなかった案: 変えたファイルを `scope_command` の `{paths}` へ入れる。CI は全体で打つため、変えていないファイルに現れる落ちを手元で見逃し、CI の往復が残る（コントラクトの指紋の不一致・行数の上限など）。`scope_command` を持たない suite は結局全体で打つ
 - **代償**: suite の多いリポジトリや遅い静的解析を持つリポジトリでは、push の前の待ちが範囲を絞るより長い
 - 根拠: Value 2「役に立たない繰り返し（同じ指摘の出し直し、指摘の無いレビューの追加）に費用を使わない」・Value 5（MVV バージョン 11）
 
 ### 決定 3: 手元の環境の不足で push を止めないため、終了コード 127 の suite は飛ばして記録する
 
 - **質問**: 手元で走らせられない suite（外部の CLI が要るものなど）をどう扱うか（要求の未決 3）
-- **選んだ案**: 終了コード 127（シェルがコマンドを見つけられない）の suite は落ちたとせず、`skipped` として理由とともに結果 JSON に残し、次の suite へ進む。判定は CI に任せる
+- **選んだ案**: 終了コード 127（シェルがコマンドを見つけられない）の suite は落ちたとしない。`skipped` として理由とともに結果 JSON に残し、次の suite へ進む。判定は CI に任せる
 - 採らなかった案: 落ちたとして数える（直す worker は環境に CLI を入れられず、上限で止まって人へ戻るだけになる）
 - 採らなかった案: suite に「手元で走らせない」の印を設定へ足す（設定の `test.suites` の形を変えない要求の制約に反する）
 - **代償**: 127 で終わる suite の落ちは、これまでどおり CI で初めて分かる
@@ -177,17 +186,17 @@ sequenceDiagram
 ### 決定 4: 止まった検査で待ち続けないため、suite 1 本ごとに 120 秒の上限を置く
 
 - **質問**: 静的解析の待ちの上限を、どの単位で、どの値にするか（要求の未決 2）
-- **選んだ案**: 上限は suite 1 本ごとに置き、値は新しい上限の設定 `contracts/limits/route.lint.json` の 120 秒にする。超えた suite は組ごと止めて落ちたとして数え、`summary` に上限を超えたことを書く
+- **選んだ案**: 上限は suite 1 本ごとに置き、値は新しい上限の設定 `contracts/limits/route.lint.json` の 120 秒にする。超えた suite はプロセスグループごと止めて落ちたとして数え、`summary` に上限を超えたことを書く
 - 採らなかった案: ステップ全体の合計に上限を置く（どの suite が待たせたかを結果に残しにくく、上限に当たると残りの suite の合否が分からない）
-- 採らなかった案: テストの上限 `test-run.test`（900 秒・実測の 3 倍）を使う（静的解析の実測は最長 7.2 秒で、900 秒は止まった検査を見つけるには長すぎる）
-- **代償**: 実測で 120 秒を超える静的解析を持つリポジトリでは、その suite が毎回落ちたとして数えられ、上限の設定を書き換えるまで止まる
+- 採らなかった案: テストの上限 `test-run.test`（900 秒・実測の 3 倍）を使う。静的解析の実測は最長 7.2 秒で、900 秒は止まった検査を見つけるには長すぎる
+- **代償**: 実測で 120 秒を超える静的解析を持つリポジトリでは、その suite が毎回落ちたとして数えられる。上限は利用先の設定ではなく、NDF の上限の設定（`contracts/limits/route.lint.json`）が持つ。そのため、その値を書き換えるまで、プランは同じ原因の上限に当たって止まる
 - 根拠: Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」（MVV バージョン 11）
 
 ### 決定 5: プランを組む時点と走らせる時点で役割を分けるため、suite の有無は組む時点、suite の中身は走らせる時点の設定から読む
 
 - **質問**: 走らせるコマンドの一覧を、プランを組む時点でプランに書き込むか、ステップを打つ時点で設定から読むか
 - **選んだ案**: プランを組む時点では「静的解析の suite が 1 本以上あるか」だけを読み、無ければ静的解析のステップを外す。コマンドの一覧は `ndf route lint` が打つ時点の作業場所の設定から読む
-- 採らなかった案: 組む時点でコマンドをプランへ書き込む（単位の PR のブランチが設定の suite を足し外ししたとき、CI はブランチの設定で打つのに手元は古い一覧で打つ。#4883 は実装の途中で `markdown-link-check` を外した）
+- 採らなかった案: 組む時点でコマンドをプランへ書き込む。単位の PR のブランチが設定の suite を足し外ししたとき、CI はブランチの設定で打つのに、手元は古い一覧で打つ。#4883 は実装の途中で `markdown-link-check` を外した
 - **代償**: プランのファイルを見ても、走らせるコマンドは分からない。結果 JSON の `items` で見る
 - 根拠: Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」・Value 4（MVV バージョン 11）
 
@@ -195,8 +204,8 @@ sequenceDiagram
 
 - **質問**: 静的解析の落ちの「同じ原因」を何で見分け、上限で止まったときの停止理由に suite の名前をどう載せるか
 - **選んだ案**: `cause_key` が結果の `metrics.failed_suites` を読み、空でなければ 3 つ目の要素としてキーへ足す。空のときはこれまでと同じキーにし、手元のテストと CI の落ちの数え方を変えない
-- 採らなかった案: 落ちた suite の名前を `metrics.failed_tests` に入れる（テストの id として読む処理（`ndf route test --failed-from`・CI の落ちの範囲の組み立て）が suite の名前をファイルとして扱う）
-- 採らなかった案: 停止理由の種類を `check_failed` でなく新しい種類にする（`check_failed` の意味が「テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた」で、そのまま当たる）
+- 採らなかった案: 落ちた suite の名前を `metrics.failed_tests` に入れる。テストの id として読む処理が、suite の名前をファイルとして扱う（`ndf route test --failed-from`・CI の落ちの範囲の組み立て）
+- 採らなかった案: 停止理由の種類を `check_failed` でなく新しい種類にする。`check_failed` の意味は「テスト以外のチェックが落ちた」で、そのまま当たる（静的解析・文書の検査・PR の本文の検査）
 - **代償**: 原因のキーの形が 2 通りになる
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」（MVV バージョン 11）
 
@@ -206,9 +215,9 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 走らせる静的解析は設定（`.ndf/project.json` の `test.suites`）で受ける。上限の秒数は NDF の上限の設定（`contracts/limits/route.lint.json`）が持つ
 - **当たるモード**: 実装のプラン（テンプレート `impl`）を流すすべてのモード。設計・確定仕様化・スプリントの PR（テンプレート `pr`）のプランは変わらない
 - 壊れうる箇所と扱い
-  - ステップのルートの付け替え: 静的解析の suite が無い設定と、CI テストの設定がある設定・無い設定の組み合わせで、組んだプランのステップとルートを範囲テストで確かめる（テスト設計）
+  - ステップのルートの付け替え: 組んだプランのステップとルートを範囲テストで確かめる（テスト設計）。設定は、静的解析の suite が無いものと、CI テストの設定がある・無いものを組み合わせる
   - 単位の経路の `CI_STEPS`: `lint-fixed` は CI の失敗からしか行かないため、待つチェックが無い単位では外す。外し忘れると、どこからも行かないステップが残る
-  - プランの再開: 工程からの起動はプランを組む値（`local_tests` など）を保存して再開に使う（`ndf.progress.invoke` の `PreparedPlan`）。静的解析の有無も同じ所に持たせ、再開で組んだプランが変わらないようにする
+  - プランの再開: 工程からの起動は、プランを組む値（`local_tests` など）を保存して再開に使う（`ndf.progress.invoke` の `PreparedPlan`）。静的解析の有無も同じ所に持たせ、再開で組んだプランが変わらないようにする
   - コントラクトの検査: 共有のステップ・作業の種類・上限の設定を足すため、`scripts/check-ndf-contracts.py` の検査（指紋を含む）を通す
   - 同じファイルを触る別の変更: `impl.json` と `ndf.core.route` は cross-review の作り直し（#4850）でも変わる。マージ先の取り込みで衝突したら、ステップのルートを本設計の表に合わせて直す
 
@@ -241,7 +250,7 @@ sequenceDiagram
 | 8. CI テストの設定があれば手元でテストの suite を走らせない | CI テストの設定と静的解析の suite がある設定で組むと、`test`・`test-all`・`ci-local` のステップが無く、`ndf route lint` は `kind: test` の suite を打たない | 静的解析のステップの追加と一緒に手元のテストのステップを戻す |
 | 9. 手順書が push の前の静的解析を書き、コマンドを自分で書く手順を求めない | 文言のテストは書かない（リポジトリの決まり）。`development-workflow` と `agents/worker.md` の差分をレビューで見る | — |
 | 決定 3: 127 の suite は飛ばす | 見つからないコマンドを持つ suite を打つと、`skipped` として残り、ほかの suite が通れば `ok` になる | 127 を落ちとして数える |
-| 決定 4: suite ごとの上限 | 上限を短くした設定で眠り続ける suite を打つと、組ごと止まって落ちたとして数えられ、次の suite へ進む | 上限を渡さずに打つ |
+| 決定 4: suite ごとの上限 | 上限を短くした設定で眠り続ける suite を打つと、プロセスグループごと止まって落ちたとして数えられ、次の suite へ進む | 上限を渡さずに打つ |
 | 非機能・運用: 出力の場所が残る | 落ちた suite の出力が `--log-dir` の下の suite の名前のファイルに残り、`items` の `log` がそのパスを指す | 出力を捨てる |
 
 ## 設計の結果
@@ -275,7 +284,7 @@ sequenceDiagram
 
 | # | 製品 | どう解いているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
-| PRD1 | Chromium の depot_tools（presubmit） | `git cl upload` の前に、変更したファイルを囲むディレクトリの `PRESUBMIT.py` を集めて走らせる。検査はできる範囲のもので、すべて通っても CQ で落ちうると明記している | 検査の一覧をリポジトリ側の設定に置き、送る前に走らせる形に倣う。手元の検査は CI の判定の代わりにせず、CI の結果で確かめ続ける | https://chromium.org/developers/how-tos/depottools/presubmit-scripts （2026-12-01） |
+| PRD1 | Chromium の depot_tools（presubmit） | `git cl upload` の前に、変更したファイルを囲むディレクトリの `PRESUBMIT.py` を集めて走らせる。検査はできる範囲のもので、すべて通っても CQ（Commit Queue）で落ちうると明記している | 検査の一覧をリポジトリ側の設定に置き、送る前に走らせる形に倣う。手元の検査は CI の判定の代わりにせず、CI の結果で確かめ続ける | https://chromium.org/developers/how-tos/depottools/presubmit-scripts （2026-12-01） |
 
 ### ライブラリとサービス
 
