@@ -68,7 +68,7 @@ def test_bumped_tree_becomes_consistent(tmp_path: Path) -> None:
 def _next_version_examples(tree: Path) -> list[str]:
     """版の付け方の表の開発版・公開前の確認版の行と、次の開発の例の行。"""
     lines = (tree / "docs/versioning-and-distribution.md").read_text(encoding="utf-8").splitlines()
-    return [line for line in lines if line.startswith(("| 開発版 |", "| 公開前の確認版 |")) or "の次を開発するなら" in line]
+    return [line for line in lines if line.startswith(("| 開発版 |", "| 公開前の確認版 |")) or "の次を開発するなら `" in line]
 
 
 @pytest.mark.parametrize("level", ["minor", "major"])
