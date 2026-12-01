@@ -334,8 +334,9 @@ bash scripts/install-dev-hooks.sh
 - `plugins/<名前>/.claude-plugin/plugin.json` の `version` を更新（**版を持つのはここだけ**。
   `marketplace.json` に `version` フィールドは置かない）
 - 版数を書いた説明文書の記載（`description` の `(vX.Y.Z)`）を揃える。これは読み手向けの記載で、取得する版は
-  変えない。その版の変化と移行の手順は `CHANGELOG.md` の版の節へ書き、プラグインの README には版ごとの更新の節を
-  置かない（README は CHANGELOG.md を参照する「`## 更新情報`」の節だけを持つ）
+  変えない。その版の変化と移行の手順は実装の PR の本文の `## 利用者向けの変化` と `## 移行の手順` へ書き
+  （版上げの PR の本文と GitHub Release に載る）、プラグインの README には版ごとの更新の節を置かない
+  （README は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する「`## 更新情報`」の節だけを持つ）
 - 取得元が自動更新されるとは限らない。利用者側で `claude plugin marketplace update` を実行する
 - Claude Codeを再起動
 

@@ -1,20 +1,25 @@
-"""名前の書式（タグ・リリースブランチ・CHANGELOG の見出し）を作り、読み戻す（#3615 の決定 4）。"""
+"""名前の書式（タグ・リリースブランチ）を作り、読み戻す（#3615 の決定 4）。無くした設定の項目が残るときの停止（#4882）。"""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
+from strategy_fixture import section
 
+from ndf.core import branch_strategy
+from ndf.domains.release import cli as release_cli
 from ndf.domains.release import names_decide
+from ndf.domains.release import ndf_settings as decl_mod
 
-KEEP_A_CHANGELOG = "## [{version}] - {date}"
+REMOVED_HEADING = "## [{version}] - {date}"
 
 
 def test_formats_of_reads_the_keys_and_fills_defaults() -> None:
-    got = names_decide.formats_of({"tag": "v{version}", "branch": "rel-{version}", "changelog_heading": KEEP_A_CHANGELOG})
-    assert got == names_decide.NameFormats("v{version}", "rel-{version}", KEEP_A_CHANGELOG)
-    assert names_decide.formats_of({"tag": None}) == names_decide.NameFormats(
-        None, names_decide.DEFAULT_BRANCH, names_decide.DEFAULT_HEADING
-    )
+    got = names_decide.formats_of({"tag": "v{version}", "branch": "rel-{version}"})
+    assert got == names_decide.NameFormats("v{version}", "rel-{version}")
+    assert names_decide.formats_of({"tag": None}) == names_decide.NameFormats(None, names_decide.DEFAULT_BRANCH)
 
 
 @pytest.mark.parametrize(
@@ -62,19 +67,6 @@ def test_release_branch_names() -> None:
         other.version_of_branch("sprint/x")
 
 
-def test_headings_and_keys() -> None:
-    """受け入れ条件 6・7: 既定の書式は今の見出し、Keep a Changelog の書式はその形。セクションは日付まで含めた見出しの全体一致で探す。"""
-    default = names_decide.NameFormats(None)
-    assert default.heading_of("kit", "1.2.3", "2026-11-17") == "## [kit 1.2.3] - 2026-11-17"
-    assert default.heading_pattern("kit", "1.2.3").fullmatch("## [kit 1.2.3] - 2026-11-17")
-    keep = names_decide.NameFormats(None, changelog_heading=KEEP_A_CHANGELOG)
-    assert keep.heading_of("app", "1.2.3", "2026-11-17") == "## [1.2.3] - 2026-11-17"
-    assert keep.heading_pattern("app", "1.2.3").fullmatch("## [1.2.3] - 2026-11-17")
-    assert not keep.heading_pattern("app", "1.2.3").fullmatch("## [1.2.30] - 2026-11-17")
-    no_date = names_decide.NameFormats(None, changelog_heading="## {version}")
-    assert no_date.heading_pattern("app", "1.2.3").fullmatch("## 1.2.3")
-
-
 def test_highest_tag_skips_suffixes_and_other_formats() -> None:
     names = names_decide.NameFormats("v{version}")
     tags = ["v1.2.2", "v1.10.0", "v2.0.0-dev.1", "app-1.0.0", "v9"]
@@ -91,11 +83,69 @@ def test_several_units_need_a_tag_format_with_the_unit() -> None:
         names_decide.NameFormats("v{version}").require_unit_names(["a", "b"])
 
 
-def test_several_units_need_a_changelog_heading_with_the_unit() -> None:
-    """単位が 2 つ以上なら、CHANGELOG の見出しも `{plugin}` を含む（同じバージョンの別の単位のセクションを置き換えないため）。"""
-    keep = names_decide.NameFormats("{plugin}--v{version}", changelog_heading=KEEP_A_CHANGELOG)
-    keep.require_unit_names(["app"])
-    with pytest.raises(names_decide.FormatMismatch, match="CHANGELOG"):
-        keep.require_unit_names(["a", "b"])
-    with pytest.raises(names_decide.FormatMismatch, match="CHANGELOG"):
-        names_decide.NameFormats(None, changelog_heading=KEEP_A_CHANGELOG).require_unit_names(["a", "b"])
+@pytest.mark.parametrize(
+    ("fmt", "name", "want"),
+    [
+        ("{plugin}--v{version}", "gone--v0.2.0", ("gone", "0.2.0")),
+        ("{plugin}@{version}/{plugin}", "kit@1.2.3/kit", ("kit", "1.2.3")),
+        ("{plugin}@{version}/{plugin}", "kit@1.2.3/other", None),
+        ("v{version}", "v1.2.3", ("", "1.2.3")),
+        ("v{version}", "release-1.2.3", None),
+        (None, "v1.2.3", None),
+    ],
+)
+def test_unit_of_tag_reads_the_unit_of_any_tag(fmt: str | None, name: str, want: tuple[str, str] | None) -> None:
+    """知らない単位（消したプラグイン）のタグも単位とバージョンを読む。書式が単位を持たなければ単位は空文字（#4882）。"""
+    assert names_decide.NameFormats(fmt).unit_of_tag(name) == want
+
+
+# --- 無くした設定の項目が残るとき（#4882。受け入れ条件 14）----------------------------------
+
+
+def _write_settings(root: Path, name: str, data: dict) -> None:
+    (root / ".ndf").mkdir(parents=True, exist_ok=True)
+    (root / ".ndf" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def _project_with_heading(heading: bool) -> dict:
+    got = section("plugin")
+    if heading:
+        got["release"]["changelog_heading"] = REMOVED_HEADING
+    return {"version": 1, "branch_strategy": got}
+
+
+def test_release_settings_with_the_changelog_key_stop_with_the_migration(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "release", {"version": 1, "changelog": "CHANGELOG.md"})
+    with pytest.raises(decl_mod.NdfSettingsError) as caught:
+        decl_mod.load(tmp_path)
+    text = str(caught.value)
+    assert "/changelog は消す" in text and f"ndf settings migrate --root {tmp_path}" in text
+    _write_settings(tmp_path, "release", {"version": 1})
+    assert decl_mod.load(tmp_path) == decl_mod.NdfSettings()
+
+
+def test_branch_strategy_with_the_changelog_heading_stops_with_the_migration(tmp_path: Path) -> None:
+    _write_settings(tmp_path, "project", _project_with_heading(True))
+    for read in (lambda: branch_strategy.load(tmp_path), lambda: branch_strategy.of_project(_project_with_heading(True))):
+        with pytest.raises(branch_strategy.StrategyError) as caught:
+            read()
+        assert caught.value.exit_id == branch_strategy.PRECONDITION
+        assert "/branch_strategy/release/changelog_heading は消す" in caught.value.reason
+        assert "ndf settings migrate --root" in caught.value.reason
+    _write_settings(tmp_path, "project", _project_with_heading(False))
+    assert branch_strategy.load(tmp_path).section == section("plugin")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["assemble", "--channel", "production", "--base", "main", "--production", "main"],
+        ["publish", "--revision", "HEAD"],
+    ],
+)
+def test_assemble_and_publish_stop_on_the_changelog_heading(tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
+    _write_settings(tmp_path, "project", _project_with_heading(True))
+    code = release_cli.main([argv[0], "--root", str(tmp_path), "--repo", "o/r", *argv[1:]])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code != 0 and out["status"] == "stopped" and out["cause"]["kind"] == "precondition"
+    assert "changelog_heading" in out["summary"] and "ndf settings migrate" in out["summary"]

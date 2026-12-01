@@ -242,7 +242,7 @@ def test_layout_counts_removed_fails(tree: Path) -> None:
     ["plugins/ndf/README.md", "plugins/playwright-kit/README.md", "plugins/mcp/mcp-serena/README.md"],
 )
 def test_upgrade_section_in_plugin_readme_fails(tree: Path, readme: str) -> None:
-    """どの plugin の README でも、版ごとの更新の節が戻れば落とす（更新情報は CHANGELOG.md が正本）。"""
+    """どの plugin の README でも、版ごとの更新の節が戻れば落とす（更新情報は GitHub Release が持つ）。"""
     path = tree / readme
     path.parent.mkdir(parents=True, exist_ok=True)
     body = path.read_text(encoding="utf-8") if path.is_file() else "# plugin\n"

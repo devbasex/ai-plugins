@@ -99,7 +99,7 @@
           "items": {"$ref": "#/$defs/gap"}
         },
         "product_version": {"$ref": "#/$defs/text", "description": "出したものを指す値。バージョン番号を持つリポジトリでのバージョン番号の形（$defs/version_number）は ndf worker run が確かめる（#4513）"},
-        "head": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "release-steps: 承認の対象の PR の HEAD（present・approval-check・approval-state）。document-rebuild gate: 確かめた PR の head"},
+        "head": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "release-steps: 承認の対象の PR の HEAD（present・approval-check・approval-state）。notes は組み直した後の HEAD。document-rebuild gate: 確かめた PR の head"},
         "questions": {"type": "string", "minLength": 1, "description": "document-rebuild gate: 記録した承認の質問（AskUserQuestion の questions）のファイルのパス（#4446）"},
         "material": {
           "type": "object",
@@ -128,6 +128,9 @@
         },
         "state": {"type": "string", "minLength": 1, "description": "release-steps: 承認の判定（answer・approval-check・approval-state。release-cd.yml の approval-check が読む）"},
         "writer": {"type": "string", "minLength": 1, "description": "release-steps present: 承認の証跡の書き手"},
+        "excess": {"type": "integer", "minimum": 1, "description": "release-steps assemble・notes: 変更点を載せた承認資料を提示のコメントの形にしたとき、長さの上限を超えた文字数（停止の種類 limit。#4882）"},
+        "changed": {"type": "boolean", "description": "release-steps notes: 版上げの PR の本文か版上げのブランチのコミットを変えたか（#4882）"},
+        "approval_reset": {"type": "boolean", "description": "release-steps notes: 承認済みの head から変更点の値を変えたか。真なら承認し直してからマージする（#4882）"},
         "merger": {"type": "string", "enum": ["review", "human", "workflow", "workflow_dispatch", "ndf_ci_merge"], "description": "release-steps present・answer: マージする主体（#4795）"},
         "merge_approval": {"type": "string", "enum": ["written", "already", "not_required", "failed"], "description": "release-steps answer: マージの承認の証跡の写しを書いたか（#4795）"},
         "repo": {"type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "release-steps present・answer: 提示を固定したベースリポジトリ（<所有者>/<リポジトリ>。#4795）"},

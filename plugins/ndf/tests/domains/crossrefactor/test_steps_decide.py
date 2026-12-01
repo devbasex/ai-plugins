@@ -132,7 +132,7 @@ def test_plan_comment_and_report_show_items_budget_and_steps() -> None:
     text = report_decide.report(7, state, "完了")
     for part in ("成立しない（codex", "implement: 12 秒", "pytest:b: kept", budget_decide.NO_ESTIMATE, "未実施"):
         assert part in text
-    assert report_decide.digest(body) == report_decide.digest(body) != report_decide.digest(text)
+    assert report_decide.plan_comment_digest(body) == report_decide.plan_comment_digest(body) != report_decide.plan_comment_digest(text)
 
 
 def test_flaky_fix_log_is_split_into_commits_with_trailer_and_paths() -> None:

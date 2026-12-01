@@ -1413,7 +1413,7 @@
     {
       "term": "リリース済みバージョン",
       "context": "ndf-instructions",
-      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（変更履歴の文書・タグ）は設定が決める",
+      "meaning": "リポジトリがリリース済みとして定義したバージョン。取り出し方（タグの形）は設定が決める",
       "source": "docs/specifications/ndf-instruction-files-check.md",
       "deprecated": [
         "出た版"
@@ -3640,36 +3640,30 @@
       "context": "ndf-release",
       "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない",
       "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "更新情報の節"
-      ]
-    },
-    {
-      "term": "バージョンのセクション",
-      "context": "ndf-release",
-      "meaning": "CHANGELOG.md の `## [<plugin> <基底のバージョン>]` の見出しから次の `## ` までのセクション。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT",
-      "source": "docs/specifications/ndf-release-readme-update-info.md",
-      "deprecated": [
-        "版の節"
       ]
     },
     {
       "term": "変更点",
       "context": "ndf-release",
       "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
-      "pending_source": "issues/issue-4882-design.md"
+      "deprecated": [
+        "バージョンのセクション",
+        "版の節"
+      ],
+      "source": "docs/specifications/ndf-release-notes-github-release.md"
     },
     {
       "term": "範囲の終点",
       "context": "ndf-release",
-      "meaning": "バージョンのセクションと承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
+      "meaning": "変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す",
       "source": ""
     },
     {
       "term": "リリースタグ",
       "context": "ndf-release",
-      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンのセクションは工程から書き換えない",
+      "meaning": "正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンの GitHub Release は工程から書き換えない",
       "source": ""
     },
     {
@@ -3896,7 +3890,7 @@
     {
       "term": "設計との突き合わせ",
       "context": "ndf-workflow",
-      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様と変更履歴・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
+      "meaning": "完了判定で、設計に名前の出るテスト・既存の確定仕様・設計の決定を実装と照らし、食い違いを残すこと。確認 (a)(b)(c) の 3 つからなる",
       "source": "docs/specifications/quality-gates-design-match.md"
     },
     {
@@ -4049,8 +4043,7 @@
       "term": "置き換える箇条",
       "context": "ndf-release",
       "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く",
-      "source": "plugins/ndf/skills/release/references/release-steps.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "plugins/ndf/skills/release/references/release-steps.md"
     },
     {
       "term": "状態の保存先",
@@ -5704,7 +5697,6 @@
       "context": "ndf-release",
       "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "配布物の変化なし"
       ]
@@ -8443,8 +8435,7 @@
       "term": "名前の書式",
       "context": "ndf-release",
       "meaning": "リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
-      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md",
-      "pending_source": "issues/issue-4882-design.md"
+      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
     },
     {
       "term": "リリース対象外のファイル",

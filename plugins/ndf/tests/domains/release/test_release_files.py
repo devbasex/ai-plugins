@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import git_sandbox
 import pytest
 
 from ndf import cli
+from ndf.adapters.github import GitHubError
+from ndf.contracts import result as contracts_result
 from ndf.adapters import git as git_mod
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import cleanup, names_decide, tagging
+from ndf.domains.release import cleanup, names_decide, notes_decide, tagging
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
@@ -110,24 +114,54 @@ def _bumped_repo(tmp_path: Path) -> tuple[Path, str]:
     git_sandbox.sh(root, "commit", "-q", "-m", "init")
     for rel in ("tools/kit/.claude-plugin/plugin.json", "tools/kit/.codex-plugin/plugin.json"):
         write_json(root / rel, {"name": "kit", "version": "1.2.3"})
-    (root / "CHANGELOG.md").write_text("# 変更履歴\n\n## [kit 1.2.3] - 2026-01-01\n\n- 直した（#5）\n", encoding="utf-8")
     git_sandbox.sh(root, "add", "-A")
     git_sandbox.sh(root, "commit", "-q", "-m", "Release: kit v1.2.3")
     return root, git_sandbox.sh(root, "rev-parse", "HEAD").strip()
 
 
+def _block(unit: str = "kit", version: str = "1.2.3", text: str = "- 直した（#5）") -> str:
+    return notes_decide.render_block(unit, version, [5], [text], [])
+
+
+def _bump_pull(hub: FakeHub, revision: str, blocks: tuple[str, ...], *, body: str | None = None, number: int = 9) -> None:
+    """コミット `revision` で本番へ入った版上げの PR。本文はブロックの並び（`body` で差し替える）、PR のコミットは各ブロックの
+    `Ndf-Notes` の行を持つ。"""
+    head = str(number) * 40
+    got = pull(number, head=head, ref="release/v1.2.3", merged=True, body="\n\n".join(blocks) if body is None else body)
+    hub.pulls[number] = got._replace(state="closed", merge_sha=revision)
+    lines = [notes_decide.notes_trailer(b.unit, b.version, notes_decide.digest(b.text)) for x in blocks for b in notes_decide.blocks(x)]
+    message = "Release: kit v1.2.3\n\n" + "\n".join(lines)
+    hub.commits_of[head] = [{"sha": head, "commit": {"message": message}, "parents": [{"sha": "p" * 40}]}]
+    row = {"number": number, "merged_at": _MERGED, "merge_commit_sha": revision, "base": {"ref": "main"}, "head": {"ref": got.head_ref}}
+    hub.responses[("GET", f"/repos/o/r/commits/{revision}/pulls")] = [row]
+
+
+def _absent(hub: FakeHub, *tags: str) -> None:
+    for tag in tags:
+        hub.responses[("GET", f"/repos/o/r/git/ref/tags/{tag}")] = not_found()
+        hub.responses[("GET", f"/repos/o/r/releases/tags/{tag}")] = not_found()
+
+
+def _released_bodies(hub: FakeHub) -> dict[str, str]:
+    return {p["tag_name"]: p["body"] for m, path, p in hub.requests if m == "POST" and path.endswith("/releases")}
+
+
+def _posted(hub: FakeHub) -> list[str]:
+    return [path for m, path, _ in hub.requests if m in ("POST", "PATCH")]
+
+
 def test_publish_creates_missing_tag_and_release_for_bumped_plugins(tmp_path: Path) -> None:
     root, head = _bumped_repo(tmp_path)
     hub = FakeHub()
-    hub.responses[("GET", "/repos/o/r/git/ref/tags/kit--v1.2.3")] = not_found()
-    hub.responses[("GET", "/repos/o/r/releases/tags/kit--v1.2.3")] = not_found()
+    _bump_pull(hub, head, (_block(),))
+    _absent(hub, "kit--v1.2.3")
     made = tagging.publish(root, hub, head, strategy("plugin"))
     assert [m.item() for m in made] == [
         {"kind": "tag", "name": "kit--v1.2.3", "result": "created"},
         {"kind": "release", "name": "kit--v1.2.3", "result": "created"},
     ]
     release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
-    assert release["body"] == "- 直した（#5）" and release["name"] == "kit v1.2.3"
+    assert release["body"] == "## 利用者向けの変化\n\n- 直した（#5）" and release["name"] == "kit v1.2.3"
 
 
 @pytest.mark.parametrize(
@@ -143,6 +177,7 @@ def test_issue_3615_publish_compares_where_an_existing_tag_points(tmp_path: Path
     """I7: 同じ名前のタグがあれば、コミットまでたどった指す先（注釈付きタグはタグオブジェクトの先）を比べ、違えば止まる。"""
     root, head = _bumped_repo(tmp_path)
     hub = FakeHub()
+    _bump_pull(hub, head, (_block(),))
     fill = {"HEAD": head}
     ref = {"object": {**ref["object"], "sha": fill.get(ref["object"]["sha"], ref["object"]["sha"])}}
     hub.responses[("GET", "/repos/o/r/git/ref/tags/kit--v1.2.3")] = ref
@@ -177,12 +212,14 @@ def _tag_only_repo(tmp_path: Path, hub: FakeHub, rows: list) -> tuple[Path, str]
     hub.responses[("GET", f"/repos/o/r/commits/{sha}/pulls")] = [
         {**r, "merge_commit_sha": sha} if r["merge_commit_sha"] == _REV else r for r in rows
     ]
+    hub.pulls[7] = pull(7, ref="release/v1.2.3", merged=True)._replace(state="closed", merge_sha=sha)  # 行を持たない版上げの PR
     return root, sha
 
 
 def _pr_row(head: str, merged: bool = True, base: str = "main", merge_sha: str = _REV) -> dict:
     """`commits/<SHA>/pulls` の行（マージ済みなら `merged_at` と `merge_commit_sha` を持つ）。"""
-    return {"merged_at": _MERGED if merged else None, "merge_commit_sha": merge_sha, "base": {"ref": base}, "head": {"ref": head}}
+    row = {"number": 7, "merged_at": _MERGED if merged else None, "merge_commit_sha": merge_sha}
+    return {**row, "base": {"ref": base}, "head": {"ref": head}}
 
 
 @pytest.mark.parametrize(
@@ -258,21 +295,19 @@ def test_publish_with_tag_only_store_reads_a_release_closed_by_strict_squash(tmp
 
 
 def test_publish_walks_the_pushed_range_and_reads_each_commit(tmp_path: Path) -> None:
-    """`since` を渡せば、その push で入った first-parent のコミットを古い順に公開する。版上げのコミットの CHANGELOG を本文にし、
-    作業場所の HEAD（後のコミット）の CHANGELOG を混ぜない。一時の作業場所は残さない。"""
+    """`since` を渡せば、その push で入った first-parent のコミットを古い順に公開する。版上げのコミットの版上げの PR の変更点を
+    本文にする。一時の作業場所は残さない。"""
     root, bumped = _bumped_repo(tmp_path)
     before = git_sandbox.sh(root, "rev-parse", f"{bumped}^").strip()
-    (root / "CHANGELOG.md").write_text("# 変更履歴\n\n## [kit 1.2.3] - 2026-01-01\n\n- 書き換えた\n", encoding="utf-8")
-    git_sandbox.sh(root, "commit", "-q", "-am", "後の直し")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", "後の直し")
     after = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
     hub = FakeHub()
-    hub.responses[("GET", "/repos/o/r/git/ref/tags/kit--v1.2.3")] = not_found()
-    hub.responses[("GET", "/repos/o/r/releases/tags/kit--v1.2.3")] = not_found()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit--v1.2.3")
     made = tagging.publish(root, hub, after, strategy("plugin"), since=before)
     assert [m.name for m in made] == ["kit--v1.2.3", "kit--v1.2.3"]
     tag = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/git/refs"))
-    release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
-    assert tag["sha"] == bumped and release["body"] == "- 直した（#5）"
+    assert tag["sha"] == bumped and _released_bodies(hub) == {"kit--v1.2.3": "## 利用者向けの変化\n\n- 直した（#5）"}
     assert len(git_mod.Git(root).worktrees()) == 1
 
 
@@ -307,6 +342,312 @@ def test_publish_with_version_files_skips_unchanged_and_dev_versions(tmp_path: P
     hub = FakeHub()
     assert tagging.publish(root, hub, git_sandbox.sh(root, "rev-parse", "HEAD").strip(), strategy("plugin")) == []
     assert hub.requests == []
+
+
+class _LateHub(FakeHub):
+    """`commits/<SHA>/pulls` が、はじめの `empty` 回は空を返す GitHub の偽物（マージの直後の一覧）。"""
+
+    empty: int = 0
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        got = super().rest(method, path, payload, params)
+        if path.endswith("/pulls") and "/commits/" in path and self.empty:
+            self.empty -= 1
+            return []
+        return got
+
+
+def _waits() -> tuple[list[float], Callable[[float], None]]:
+    """読み直しの待ち（秒）を残し、実時間を待たない `sleep` の代わり。"""
+    waited: list[float] = []
+    return waited, waited.append
+
+
+def test_publish_takes_each_units_own_block_as_its_release_body(tmp_path: Path) -> None:
+    """受け入れ条件 8: 単位が 2 つの版上げの PR では、各 Release の本文がその単位のブロックの中身で、ほかの単位の箇条を含まない。"""
+    root, _ = _bumped_repo(tmp_path)
+    write_json(root / "plugins" / "mcp" / "x" / ".claude-plugin" / "plugin.json", {"name": "mcp-x", "version": "0.2.0"})
+    git_sandbox.sh(root, "commit", "-q", "-am", "mcp-x のバージョン")
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD~2")
+    git_sandbox.sh(root, "commit", "-q", "-m", "Release: kit v1.2.3")
+    head = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    kit = notes_decide.render_block("kit", "1.2.3", [5], ["- kit の変化（#5）"], ["- kit の移行（#5）"])
+    mcp = _block("mcp-x", "0.2.0", "- mcp の変化（#6）")
+    hub = FakeHub()
+    _bump_pull(hub, head, (kit, mcp))
+    _absent(hub, "kit--v1.2.3", "mcp-x--v0.2.0")
+    tagging.publish(root, hub, head, strategy("plugin"))
+    assert _released_bodies(hub) == {
+        "kit--v1.2.3": "## 利用者向けの変化\n\n- kit の変化（#5）\n\n## 移行の手順\n\n- kit の移行（#5）",
+        "mcp-x--v0.2.0": "## 利用者向けの変化\n\n- mcp の変化（#6）",
+    }
+
+
+def test_publish_rereads_until_the_bump_pull_appears(tmp_path: Path) -> None:
+    """版上げに見えるコミットで一覧が空なら読み直し、途中で返れば本文のそろった Release を作る。"""
+    root, head = _bumped_repo(tmp_path)
+    hub = _LateHub()
+    hub.empty = 2
+    _bump_pull(hub, head, (_block(),))
+    _absent(hub, "kit--v1.2.3")
+    waited, sleep = _waits()
+    tagging.publish(root, hub, head, strategy("plugin"), sleep=sleep)
+    assert waited == [10, 10] and _released_bodies(hub) == {"kit--v1.2.3": "## 利用者向けの変化\n\n- 直した（#5）"}
+
+
+def test_publish_stops_without_a_release_and_a_rerun_completes_it(tmp_path: Path) -> None:
+    """受け入れ条件 9: 上限まで版上げの PR が見つからなければ 1 行の Release もタグも作らず、打ち直すと本文のそろった Release ができる。"""
+    root, bumped = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", f"{bumped}^").strip()
+    hub = FakeHub()
+    _absent(hub, "kit--v1.2.3")
+    waited, sleep = _waits()
+    with pytest.raises(tagging.PublishStopped) as raised:
+        tagging.publish(root, hub, bumped, strategy("plugin"), since=before, sleep=sleep)
+    got = raised.value
+    assert (got.kind, got.revision, got.made, waited) == ("github", bumped, [], [10] * 5) and _posted(hub) == []
+    assert [r for r in hub.requests if r[0] == "PAGES"]  # 名前でも引いている
+    _bump_pull(hub, bumped, (_block(),))
+    made = tagging.publish(root, hub, bumped, strategy("plugin"), since=before, sleep=sleep)
+    assert [m.result for m in made] == ["created", "created"]
+    assert _released_bodies(hub) == {"kit--v1.2.3": "## 利用者向けの変化\n\n- 直した（#5）"}
+
+
+def test_publish_stops_after_keeping_what_the_earlier_commits_made(tmp_path: Path) -> None:
+    root, first = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", f"{first}^").strip()
+    for rel in ("tools/kit/.claude-plugin/plugin.json", "tools/kit/.codex-plugin/plugin.json"):
+        write_json(root / rel, {"name": "kit", "version": "1.2.4"})
+    git_sandbox.sh(root, "commit", "-q", "-am", "Release: kit v1.2.4")
+    second = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    hub = FakeHub()
+    _bump_pull(hub, first, (_block(),))
+    hub.responses[("GET", f"/repos/o/r/commits/{second}/pulls")] = GitHubError("無い", 404)
+    _absent(hub, "kit--v1.2.3")
+    with pytest.raises(tagging.PublishStopped) as raised:
+        tagging.publish(root, hub, second, strategy("plugin"), since=before)
+    assert (raised.value.revision, [m.result for m in raised.value.made]) == (second, ["created", "created"])
+
+
+@pytest.mark.parametrize("failing", ["list", "pull", "commits"])
+def test_publish_stops_when_github_cannot_be_read(tmp_path: Path, failing: str) -> None:
+    """一覧・本文・コミットの取得が 404 を含む誤りで失敗したら、タグも Release も作らない。"""
+    root, head = _bumped_repo(tmp_path)
+
+    class Broken(FakeHub):
+        def pull(self, number: int):
+            if failing == "pull":
+                raise GitHubError("無い", 404)
+            return super().pull(number)
+
+        def compare_commits(self, base: str, head: str) -> list[dict]:
+            if failing == "commits":
+                raise GitHubError("無い", 404)
+            return super().compare_commits(base, head)
+
+    hub = Broken()
+    _bump_pull(hub, head, (_block(),))
+    if failing == "list":
+        hub.responses[("GET", f"/repos/o/r/commits/{head}/pulls")] = GitHubError("無い", 404)
+    _absent(hub, "kit--v1.2.3")
+    with pytest.raises(tagging.PublishStopped) as raised:
+        tagging.publish(root, hub, head, strategy("plugin"))
+    assert raised.value.kind == "github" and _posted(hub) == []
+
+
+@pytest.mark.parametrize("body", [_block(text="- 直した後に書き換えた（#5）"), "ブロックを消した本文"])
+def test_publish_stops_when_the_block_does_not_match_the_commit(tmp_path: Path, body: str) -> None:
+    root, head = _bumped_repo(tmp_path)
+    hub = FakeHub()
+    _bump_pull(hub, head, (_block(),), body=body)
+    _absent(hub, "kit--v1.2.3")
+    with pytest.raises(tagging.PublishStopped, match="kit 1.2.3") as raised:
+        tagging.publish(root, hub, head, strategy("plugin"))
+    assert raised.value.kind == "precondition" and _posted(hub) == []
+
+
+def test_publish_stops_when_two_bump_pulls_match(tmp_path: Path) -> None:
+    root, head = _bumped_repo(tmp_path)
+    hub = FakeHub()
+    _bump_pull(hub, head, (_block(),), number=8)
+    _bump_pull(hub, head, (_block(),), number=9)
+    rows = [{"number": n, "merged_at": _MERGED, "merge_commit_sha": head, "base": {"ref": "main"}} for n in (8, 9)]
+    hub.responses[("GET", f"/repos/o/r/commits/{head}/pulls")] = []
+    hub.lists[("/repos/o/r/pulls", "o:release/v1.2.3")] = rows
+    with pytest.raises(tagging.PublishStopped, match="#8") as raised:
+        tagging.publish(root, hub, head, strategy("plugin"))
+    assert raised.value.kind == "precondition" and _posted(hub) == []
+
+
+def test_publish_uses_one_line_for_a_pull_without_notes(tmp_path: Path) -> None:
+    """受け入れ条件 10: NDF が組んだ変更点を持たない PR（手でバージョンを上げた PR）は `<名前> v<バージョン>` の 1 行。"""
+    root, head = _bumped_repo(tmp_path)
+    hub = FakeHub()
+    _bump_pull(hub, head, (), body="手でバージョンを上げた")
+    _absent(hub, "kit--v1.2.3")
+    tagging.publish(root, hub, head, strategy("plugin"))
+    assert _released_bodies(hub) == {"kit--v1.2.3": "kit v1.2.3"}
+
+
+def test_publish_does_not_reread_for_a_direct_commit(tmp_path: Path) -> None:
+    """版上げに見えない直接のコミットは、名前で引かず読み直さずに 1 行の Release を作る。"""
+    root, _ = _bumped_repo(tmp_path)
+    git_sandbox.sh(root, "commit", "-q", "--amend", "-m", "バージョンを手で上げる")
+    head = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    hub = FakeHub()
+    _absent(hub, "kit--v1.2.3")
+    waited, sleep = _waits()
+    tagging.publish(root, hub, head, strategy("plugin"), sleep=sleep)
+    assert waited == [] and not [r for r in hub.requests if r[0] == "PAGES"]
+    assert _released_bodies(hub) == {"kit--v1.2.3": "kit v1.2.3"}
+
+
+def test_publish_leaves_an_existing_release_untouched(tmp_path: Path) -> None:
+    """受け入れ条件 11・不変条件 I5: 同じタグの Release があれば、作成も更新も要求しない。"""
+    root, head = _bumped_repo(tmp_path)
+    hub = FakeHub()
+    _bump_pull(hub, head, (_block(),))
+    hub.responses[("GET", "/repos/o/r/git/ref/tags/kit--v1.2.3")] = {"object": {"type": "commit", "sha": head}}
+    hub.responses[("GET", "/repos/o/r/releases/tags/kit--v1.2.3")] = {"tag_name": "kit--v1.2.3"}
+    made = tagging.publish(root, hub, head, strategy("plugin"))
+    assert [m.result for m in made] == ["exists", "exists"] and _posted(hub) == []
+
+
+def test_publish_without_github_release_reads_no_pull(tmp_path: Path) -> None:
+    """受け入れ条件 12: `release.github_release` が偽なら Release を作らず、版上げの PR も読まない。"""
+    root, head = _bumped_repo(tmp_path)
+    got = section("plugin")
+    got["release"]["github_release"] = False
+    hub = FakeHub()
+    _absent(hub, "kit--v1.2.3")
+    made = tagging.publish(root, hub, head, Strategy(got))
+    assert [m.kind for m in made] == ["tag"] and not [r for r in hub.requests if r[1].endswith("/pulls")]
+
+
+def test_publish_creates_nothing_when_a_block_would_be_redacted(tmp_path: Path) -> None:
+    """不変条件 I4: 伏せる値がある本文では、タグも Release も作らず、単位・行番号・種類だけを返す。"""
+    root, head = _bumped_repo(tmp_path)
+    secret = "ghp_" + "a1" * 18
+    hub = FakeHub()
+    _bump_pull(hub, head, (_block(text=f"- キー {secret}（#5）"),))
+    _absent(hub, "kit--v1.2.3")
+    with pytest.raises(tagging.PublishStopped) as raised:
+        tagging.publish(root, hub, head, strategy("plugin"))
+    got = raised.value
+    assert (got.kind, got.hits) == ("precondition", (("kit", 3, "secret_shape"),)) and _posted(hub) == []
+    assert secret not in str(got)
+
+
+def test_publish_with_tag_only_store_rereads_a_release_commit(tmp_path: Path) -> None:
+    """保存先が `tag` でも、版上げに見えるコミットの PR が無ければ読み直し、上限まで無ければ黙らずに止まる。"""
+    hub = _LateHub()
+    root, sha = _tag_only_repo(tmp_path, hub, [_pr_row("release/v1.2.3")])
+    git_sandbox.sh(root, "commit", "-q", "--amend", "--allow-empty", "-m", "Release: app v1.2.3")
+    head = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    hub.responses[("GET", f"/repos/o/r/commits/{head}/pulls")] = [{**_pr_row("release/v1.2.3"), "merge_commit_sha": head}]
+    _absent(hub, "v1.2.3")
+    hub.empty = 100
+    waited, sleep = _waits()
+    with pytest.raises(tagging.PublishStopped) as raised:
+        tagging.publish(root, hub, head, _tag_only(), sleep=sleep)
+    assert (raised.value.kind, waited) == ("github", [10] * 5) and _posted(hub) == []
+    hub.empty = 1
+    waited.clear()
+    made = tagging.publish(root, hub, head, _tag_only(), sleep=sleep)
+    assert [m.name for m in made if m.kind == "tag"] == ["v1.2.3"] and waited == [10]
+
+
+def test_publish_with_tag_only_store_and_rebase_publishes_at_the_last_commit(tmp_path: Path) -> None:
+    """`rebase` で版上げの PR のコミットが 2 つ以上なら、積み直した途中のコミットでは止まらずに何も作らず、最後のコミットで作る。"""
+    hub = FakeHub()
+    root, before = _tag_only_repo(tmp_path, hub, [])
+    shas = []
+    for message in ("Release: app v1.2.3", "直し"):
+        git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", message)
+        shas.append(git_sandbox.sh(root, "rev-parse", "HEAD").strip())
+    middle, last = shas
+    _bump_pull(hub, last, (_block(),))
+    hub.responses[("GET", f"/repos/o/r/commits/{middle}/pulls")] = hub.responses[("GET", f"/repos/o/r/commits/{last}/pulls")]
+    _absent(hub, "v1.2.3")
+    got = _tag_only()
+    rebase = Strategy({**got.section, "merge": {**got.section["merge"], "commit": "rebase"}})
+    waited, sleep = _waits()
+    made = tagging.publish(root, hub, last, rebase, since=before, sleep=sleep)
+    assert [m.name for m in made if m.kind == "tag"] == ["v1.2.3"] and waited == []
+    assert [p["sha"] for m, path, p in hub.requests if m == "POST" and path.endswith("/git/refs")] == [last]
+    assert not [path for m, path, _ in hub.requests if path.endswith(f"/git/commits/{middle}")]
+
+
+@pytest.mark.parametrize(
+    ("message", "want"),
+    [
+        ("Release: kit v1.2.3 (#9)", True),
+        ("Release: kit v1.2.3", True),
+        ("Merge pull request #9 from o/release/v1.2.3", True),
+        ("Land #9 from release/v1.2.3", True),
+        ("直す\n\nNdf-Notes: kit 1.2.3 " + "0" * 64, True),
+        ("Merge pull request #9 from o/feat/x", False),
+        ("バージョンを手で上げる", False),
+    ],
+)
+def test_looks_like_bump(tmp_path: Path, message: str, want: bool) -> None:
+    root = init_repo(tmp_path / "repo")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", "init")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", message)
+    assert tagging.looks_like_bump(git_mod.Git(root), "HEAD", names_decide.NameFormats(None)) is want
+
+
+def test_looks_like_bump_reads_the_commits_a_merge_brought_in(tmp_path: Path) -> None:
+    root = init_repo(tmp_path / "repo")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", "init")
+    git_sandbox.sh(root, "checkout", "-q", "-b", "side")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", "バージョン\n\nNdf-Notes: kit 1.2.3 " + "0" * 64)
+    git_sandbox.sh(root, "checkout", "-q", "develop")
+    git_sandbox.sh(root, "merge", "-q", "--no-ff", "-m", "まとめる", "side")
+    assert tagging.looks_like_bump(git_mod.Git(root), "HEAD", names_decide.NameFormats(None))
+
+
+@pytest.mark.parametrize(
+    ("stopped", "wants"),
+    [
+        (tagging.PublishStopped("github", _REV, "読めない"), ["gh run rerun", "--failed"]),
+        (
+            tagging.PublishStopped("precondition", _REV, "伏せる値がある", (("kit", 3, "secret_shape"),)),
+            ["notes-check", "止まったバージョンの変更点の届け方"],
+        ),
+    ],
+)
+def test_cmd_publish_reports_where_it_stopped(monkeypatch: pytest.MonkeyPatch, stopped, wants: list[str]) -> None:
+    stopped.made = [tagging.Made("tag", "kit--v1.2.2", "created")]
+
+    def raise_stopped(*_args: object, **_kw: object) -> None:
+        raise stopped
+
+    monkeypatch.setattr(release_cli, "_strategy", lambda args: strategy("plugin"))
+    monkeypatch.setattr(release_cli, "_hub", lambda args: FakeHub())
+    monkeypatch.setattr(tagging, "publish", raise_stopped)
+    got = release_cli.cmd_publish(argparse.Namespace(root=".", revision=_REV, since=None))
+    assert contracts_result.errors(got) == [] and got["status"] == "stopped" and got["cause"]["kind"] == stopped.kind
+    assert _REV in got["summary"] and "1 件作った" in got["summary"] and all(w in got["summary"] for w in wants)
+    assert [i for i in got["items"] if i["kind"] == "redacted"] == [
+        {"kind": "redacted", "unit": u, "line": n, "rule": r} for u, n, r in stopped.hits
+    ]
+
+
+@pytest.mark.parametrize("secret", [True, False])
+def test_cmd_notes_check_reports_lines_without_the_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, secret: bool) -> None:
+    value = "ghp_" + "a1" * 18
+    path = tmp_path / "body.md"
+    path.write_text(f"- 直した\n- {value if secret else '直した'}\n", encoding="utf-8")
+    hub = FakeHub()
+    monkeypatch.setattr(release_cli, "_hub", lambda args: hub)
+    got = release_cli.cmd_notes_check(argparse.Namespace(root=".", file=str(path)))
+    assert contracts_result.errors(got) == [] and value not in json.dumps(got, ensure_ascii=False) and _posted(hub) == []
+    if secret:
+        assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+        assert got["items"] == [{"kind": "redacted", "line": 2, "rule": "secret_shape"}]
+    else:
+        assert (got["status"], got["items"]) == ("ok", [])
 
 
 def _entry(path: str, branch: str | None) -> git_mod.WorktreeEntry:
@@ -402,6 +743,7 @@ def test_release_steps_parser_current_behavior() -> None:
         ],
         "approval-check": common + [pr, req("--production")],
         "approval-state": common + [pr],
+        "notes": common + [pr],
         "pull-checks": common + [pr],
         "merge": common + [pr, req("--budget", float), opt("--approval")],
         "dispatch-merge": common
@@ -452,6 +794,7 @@ def test_release_steps_parser_current_behavior() -> None:
             ("--landed", False, False, None, None, "_StoreTrueAction"),
         ],
         "publish": common + [req("--revision"), opt("--since")],
+        "notes-check": common + [req("--file")],
         "sync-base": common + [req("--main-dir"), req("--base")],
         "config-snapshot": common + [req("--out")],
         "config-check": common + [req("--before")],
@@ -481,11 +824,10 @@ def test_ndf_settings_parse_reads_every_key(tmp_path: Path) -> None:
         "steps": [{"name": "a", "stage": "verify", "command": ["echo", "{version}"], "writes": ["x"], "timeout_seconds": 5}],
         "undistributed": ["docs/"],
         "bump_undistributed": True,
-        "changelog": "docs/CL.md",
     }
     write_json(decl_mod.path_of(tmp_path), raw)
     got = decl_mod.load(tmp_path)
-    assert got == decl_mod.NdfSettings((decl_mod.Step("a", "verify", ("echo", "{version}"), ("x",), 5.0),), ("docs/",), True, "docs/CL.md")
+    assert got == decl_mod.NdfSettings((decl_mod.Step("a", "verify", ("echo", "{version}"), ("x",), 5.0),), ("docs/",), True)
     assert got.raw == raw
     write_json(decl_mod.path_of(tmp_path), {"version": 1, "undistributed": []})
     assert decl_mod.load(tmp_path) == decl_mod.NdfSettings(undistributed=())
@@ -508,9 +850,8 @@ def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> No
         ({}, "設定の version が 1 でない: None"),
         ({"version": "1"}, "設定の version が 1 でない: '1'"),
         ({"version": 1, "steps": {}}, "steps は配列"),
-        ({"version": 1, "bump_undistributed": "yes"}, "bump_undistributed は真偽、changelog は文字列"),
-        ({"version": 1, "bump_undistributed": None}, "bump_undistributed は真偽、changelog は文字列"),
-        ({"version": 1, "changelog": 3}, "bump_undistributed は真偽、changelog は文字列"),
+        ({"version": 1, "bump_undistributed": "yes"}, "bump_undistributed は真偽"),
+        ({"version": 1, "bump_undistributed": None}, "bump_undistributed は真偽"),
         ({"version": 1, "undistributed": "x"}, "undistributed は文字列の配列"),
         ({"version": 1, "steps": [1]}, "steps の行がオブジェクトでない: 1"),
         (
@@ -554,7 +895,7 @@ def test_release_steps_args_table_matches_handlers() -> None:
 
 
 def test_name_formats_current_behavior() -> None:
-    """現状固定（I-021）: 名前の書式の作る側と読み戻す側。タグと見出しは基底のバージョン（接尾辞を落とす）で作り、
+    """現状固定（I-021）: 名前の書式の作る側と読み戻す側。タグは基底のバージョン（接尾辞を落とす）で作り、
     リリースブランチは接尾辞もビルドのメタデータも残す。リリースブランチの `{plugin}` は空で埋め、`{version}` の無い書式は読み戻さない。"""
     default = names_decide.NameFormats(None)
     assert default.branch_of("1.2.3-dev.4") == "release/v1.2.3-dev.4" and default.branch_of("1.2.3+b.1") == "release/v1.2.3+b.1"
@@ -564,18 +905,12 @@ def test_name_formats_current_behavior() -> None:
     assert not default.is_release_branch("release/v01.2.3")
     with pytest.raises(names_decide.FormatMismatch, match=r"リリースブランチ（release/v\{version\}）でない: 'release/v1.2'"):
         default.version_of_branch("release/v1.2")
-    assert default.heading_of("kit", "1.2.3-dev.4", "2026-11-17") == "## [kit 1.2.3] - 2026-11-17"
-    assert default.heading_pattern("kit", "1.2.3-dev.4").fullmatch("## [kit 1.2.3] - 2026-11-17")
 
-    custom = names_decide.NameFormats(
-        "{plugin}/v{version}/{version}", branch="{plugin}rel/{version}", changelog_heading="### {plugin} v{version} ({date})"
-    )
+    custom = names_decide.NameFormats("{plugin}/v{version}/{version}", branch="{plugin}rel/{version}")
     assert custom.tag_of("a.b", "1.2.3-dev.4") == "a.b/v1.2.3/1.2.3"
     assert custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.3") == "1.2.3" and custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.4") is None
     assert custom.branch_of("1.2.3") == "rel/1.2.3" and custom.version_of_branch("rel/1.2.3") == "1.2.3"
     assert not custom.is_release_branch("a.brel/1.2.3")
-    assert custom.heading_of("a.b", "1.2.3-dev.4", "2026-11-17") == "### a.b v1.2.3 (2026-11-17)"
-    assert custom.heading_pattern("a.b", "1.2.3-dev.4").fullmatch("### a.b v1.2.3 (2026-11-17)")
 
     fixed = names_decide.NameFormats("latest", branch="release")
     assert fixed.tag_of("app", "1.2.3") == "latest" and fixed.version_of_tag("app", "latest") is None

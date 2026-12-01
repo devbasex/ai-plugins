@@ -1,11 +1,11 @@
-# 他のプラグインの上げ幅と移行の手順: 承認資料に上げ幅の候補と移行の手順が載り、本番は承認した上げ幅で版を上げ、移行の手順が CHANGELOG へ写る
+# 他のプラグインの上げ幅と移行の手順: 承認資料に上げ幅の候補と移行の手順が載り、本番は承認した上げ幅で版を上げ、移行の手順が変更点へ写る
 
 ## 目的
 
 - **主のプラグイン（宣言の `release.plugin`）以外のプラグインの版は、PATCH に決め打たれず、互換の扱いに合った
   上げ幅で出る。** 上げ幅の候補は材料の字面から機械で出し、最終の上げ幅はリリース承認ゲート（本番へのリリースの承認）で決まる
-- **利用者の操作が要る変更の移行の手順は、人が手で足さなくても CHANGELOG の版の節へ載る。** 正は実装の PR の本文の
-  `## 移行の手順` の節である
+- **利用者の操作が要る変更の移行の手順は、人が手で足さなくても版上げの PR の本文の変更点と GitHub Release へ載る。** 正は
+  実装の PR の本文の `## 移行の手順` の節である
 - **上げ幅の候補と根拠、移行の手順は承認資料にそろって載り、** 承認する人か MVV 判定が 1 回で判断できる
 
 例: スプリント m744 のデプロイ（playwright-kit から Drive への保管と `--pwk-drive-folder` を外した版）を、今の仕組みで流す。
@@ -17,7 +17,7 @@
 | 3 | 承認資料に `## 版を上げる他のプラグイン` の表と `## 移行の手順` の節が載り、`## 同意を求めること` に同意の行が 1 つ足される |
 | 4 | リリース承認ゲートで承認される（上げ幅を変えるなら、承認の前に `--set playwright-kit=<上げ幅>` で表を書き直す） |
 | 5 | 本番のリリースプランの `bump-others` が `changed-plugins --decided <承認資料>` で表を読み、playwright-kit を 3.0.0 へ上げる。表が読めなければ PATCH へ倒さずに止まる |
-| 6 | `notes` が PR 本文の移行の手順を、CHANGELOG の主のプラグインの版の節の `### 移行の手順` の下へ `（#n）` つきで写す |
+| 6 | `assemble` が PR 本文の移行の手順を、版上げの PR の本文の変更点の `#### 移行の手順` の下へ `（#n）` つきで写す。公開すると GitHub Release の本文の `## 移行の手順` になる |
 
 本番チャネルへのマージで届く CD の宣言があるリポジトリでは、承認資料はリリースの PR を作った後に本番のプランが組む。開発版のプランは `others` を持たず、本番の `bump-others` は承認資料の表でなく `changed-plugins --prs <スプリント PR>` の候補の上げ幅で上げる。上げ幅は承認資料の表で人が見る。
 
@@ -27,7 +27,7 @@
 | --- | --- |
 | 本番の `bump-others` と開発版の `others` のステップの役割、上げ幅を変える操作（`--set`） | [`release` の `references/form-package-plugin.md`](../../plugins/ndf/skills/release/references/form-package-plugin.md) |
 | `changed-plugins`（`--prs`・`--approval`・`--set`・`--decided`）と `notes` の呼び方、結果の要点 | [`release` の `references/release-steps.md`](../../plugins/ndf/skills/release/references/release-steps.md) |
-| 変更履歴の本文を PR 本文から組むこと | [`release` の SKILL.md](../../plugins/ndf/skills/release/SKILL.md) の「3. 版と説明文書を更新する」 |
+| 変更点を PR 本文から組むこと | [`release` の SKILL.md](../../plugins/ndf/skills/release/SKILL.md) の「3. 版と説明文書を更新する」 |
 | PR 本文の `## 移行の手順` の書き方 | [`pr` の SKILL.md](../../plugins/ndf/skills/pr/SKILL.md) の「4. PR の作成・更新」 |
 | 要求の「公開インタフェース」の行に互換なしの印を書くこと | [`requirements-design` の `references/spec-template.md`](../../plugins/ndf/skills/requirements-design/references/spec-template.md) の「影響」 |
 | 版の付け方・チャネル・版数を持つ箇所 | [版とリリース](../versioning-and-distribution.md) |
@@ -45,18 +45,19 @@
 | 扱う | 扱わない |
 | --- | --- |
 | リリースの形が `package-plugin` のときの、他のプラグインの上げ幅の候補・承認資料の表・本番の上げ方 | 主のプラグインの上げ幅の決め方（リリースプランの `--version` で決まる） |
-| PR 本文の `## 移行の手順`（`pr-steps.py template` の雛形・実装のプランの `pr` のステップ・スプリント PR の `collect`） | 他のプラグイン自身の CHANGELOG の版の節（`## [playwright-kit 3.0.0]` のような節）の自動作成 |
-| `notes` が移行の手順を CHANGELOG と承認資料へ写すこと（plugin の README には写さない） | `package-plugin` 以外のリリースの形 |
+| PR 本文の `## 移行の手順`（`pr-steps.py template` の雛形・実装のプランの `pr` のステップ・スプリント PR の `collect`） | — |
+| 移行の手順を変更点と承認資料へ写すこと（plugin の README には写さない） | `package-plugin` 以外のリリースの形 |
 | | 上げ幅の規則（セマンティックバージョニング）・取得元・既定ブランチ |
 
 ## 背景
 
 リリースは他のプラグインの版を PATCH に決め打って上げ、リリース承認ゲートの承認資料にも他のプラグインの版が
 載っていなかった。m744 では MAJOR の要る playwright-kit 2.0.6 が、利用者がリリース承認ゲートの直前に気付いて手で
-直さなければ 2.0.7 で出ていた。移行の手順も PR 本文に書く節が無く、CHANGELOG へ写す工程も無かった。
+直さなければ 2.0.7 で出ていた。移行の手順も PR 本文に書く節が無く、利用者が読む版の説明へ写す工程も無かった。
 
-**手で CHANGELOG へ足した移行の手順は残らない。** `notes` は版の節の中身を PR 本文の箇条で差し替えるため、版の節へ
-手で足した文は次の `notes` で消える（10.17.61 で実測）。移行の手順の正を PR 本文の節に置くのはこのためである。
+**版の説明へ手で足した移行の手順は残らない。** 版の説明は PR 本文の箇条から組み直すため、手で足した文は組み直しで
+消える（10.17.61 の当時の変更履歴で実測）。今の変更点のブロックは、コミットの値と違うと承認と公開が止まる。移行の手順の
+正を PR 本文の節に置くのはこのためである。
 
 ## 仕様
 
@@ -66,7 +67,7 @@
 | --- | --- |
 | [`release_lib/others.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/release_lib/others.py) | 上げ幅の候補を材料の字面から決める処理、承認資料の `## 版を上げる他のプラグイン` の節の組み立て・読み取り・書き換え（`--set`）、本番で上げる版の確かめ（`decided_versions`） |
 | [`release_lib/changed.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/release_lib/changed.py) | PR・課題・マージのコミットの読み取りと、承認資料のファイルの読み書き |
-| [`release-steps.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/release-steps.py) の `changed-plugins` / `notes` | 他のプラグインの列挙と結果の出力。`notes` は移行の手順を版の節と承認資料へ写す |
+| [`release-steps.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/release-steps.py) の `changed-plugins` / `notes` | 他のプラグインの列挙と結果の出力。`notes` は移行の手順を承認資料へ写す。変更点は `ndf release-steps` の `assemble` と `notes` が組む |
 | [`lib/versions.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/versions.py) の `next_version` | 上げ幅で上げた正式版（接尾辞付きはその基底から上げる） |
 | [`lib/gh_sections.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/gh_sections.py) の `section_items` | 節の箇条を `<本文>（#n）` で返す。字下げした子の箇条は親の項目の中に 1 段の入れ子で残す。「利用者向けの変化」「未検証・残る危険」「移行の手順」の 3 つが同じ処理を使う |
 | [`lib/closing.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/closing.py) | 閉じる語（`Closes #n` など）の読み取り。`pr-steps.py` と `release-steps.py` が使う |
@@ -79,7 +80,7 @@
 | --- | --- | --- | --- | --- |
 | 承認資料 | `release-steps.py`（`approval-facts` が作り、`notes --approval` と `changed-plugins --approval` が自分の節だけを書く） | 承認資料（`issues/approval-<主>-v<版>.md`） | 他のプラグインの行（プラグイン名で識別） | 上げ幅・版・根拠・移行の手順の箇条 |
 | PR 本文 | `pr` のステップ（`supervise_lib/pr.py`）と `pr-steps.py` | PR 本文 | 移行の手順の節 | 移行の手順の箇条（`（#n）` つき） |
-| CHANGELOG の版の節 | `release-steps.py`（`changelog` が作り、`notes` が中身を差し替える） | 版の節（`## [<主> <版>]`） | 移行の手順の小見出し（`### 移行の手順`） | 箇条 |
+| 変更点 | `ndf release-steps`（`assemble` が組み、`notes` が組み直す） | 単位ごとのブロック | 移行の手順の小見出し（`#### 移行の手順`） | 箇条 |
 | 他のプラグインの版 | `release-steps.py bump` | `plugins/<名前>/.claude-plugin/plugin.json` の `version` | — | 版 |
 
 **承認資料の他のプラグインの行は `changed-plugins --approval` だけが書く。** 本番の `bump-others` は読むだけで書かない。
@@ -134,8 +135,8 @@ classDiagram
 | I3 | 承認資料 | 上げ幅の候補は材料の字面だけで決まり、LLM を挟まない（規則は「上げ幅の候補の規則」） | — （同じ材料からは同じ候補が出る） |
 | I4 | 承認資料 | 材料を読めない PR があれば、候補は PATCH のままで、根拠の欄に読めなかったことが書かれる | — |
 | I5 | 他のプラグインの版 | 前のタグから既に版が変わっているプラグインは上げ直さない（`上げ済み` の行・`metrics.already`） | — |
-| I6 | CHANGELOG の版の節 | 移行の手順を持つ PR が 0 件なら、版の節に `### 移行の手順` を作らない | — |
-| I7 | CHANGELOG の版の節 | 移行の手順の箇条は `### 移行の手順` の下にだけ並び、どの箇条にも PR 番号が付く | — |
+| I6 | 変更点 | 移行の手順を持つ PR が 0 件なら、ブロックに `#### 移行の手順` を作らない | — |
+| I7 | 変更点 | 移行の手順の箇条は `#### 移行の手順` の下にだけ並び、どの箇条にも PR 番号が付く | — |
 | I8 | PR 本文 | 要求の非機能の条件に「移行性」の行があり、同じ要求の「公開インタフェース」の行に互換なしの印がある課題の実装 PR の `## 移行の手順` は「無し」にならない | `pr` のステップが要求の行から組んだ箇条で節を差し替える |
 | I9 | 承認資料 | 主のプラグインは他のプラグインの行に載らない | — （列挙の段で除く） |
 
@@ -143,13 +144,13 @@ classDiagram
 
 | # | イベント | 発生元 | 受け手 |
 | --- | --- | --- | --- |
-| E1 | 実装 PR の本文に `## 移行の手順` の節を書いた | 実装のプランの `pr` のステップ | スプリント PR の `collect`、`notes`、`changed-plugins` |
+| E1 | 実装 PR の本文に `## 移行の手順` の節を書いた | 実装のプランの `pr` のステップ | スプリント PR の `collect`、変更点の組み立て、`changed-plugins` |
 | E2 | 前のタグからの差分にある他のプラグインを列挙した | 開発版のプランの `others` のステップ | E3 |
 | E3 | 他のプラグインごとに上げ幅の候補を決めた | `changed-plugins --prs` | E4 |
 | E4 | 承認資料に他のプラグインの表と移行の手順を書いた | `changed-plugins --approval`・`notes --approval` | リリース承認ゲート（人か MVV 判定） |
 | E5 | リリース承認ゲートで上げ幅が決まった | 利用者の承認か MVV 判定（変えるときは `changed-plugins --approval --set`） | E6 |
 | E6 | リリースで他のプラグインの版を決まった上げ幅で上げた | 本番のプランの `bump-others`（`changed-plugins --decided`） | `bump` |
-| E7 | CHANGELOG の主のプラグインの版の節に移行の手順を写した | 開発版と本番の `notes` | 利用者（CHANGELOG の版の節） |
+| E7 | 版上げの PR の本文の変更点に移行の手順を載せた | `assemble`・`notes` | 承認する人と利用者（GitHub Release） |
 
 `others` と `bump-others` は落ちたら judge へ進む。開発版の `others` は `explain`（`notes --approval`）の次に置かれ、
 助言の MVV 判定（`pace: normal`）はその後に走るため、他のプラグインの表も判定の材料に入る。
@@ -237,23 +238,26 @@ graph TD
 `notes --approval` は同じ位置へ `## 移行の手順` の節を置き、走らせ直したら差し替える。中身は PR ごとの箇条
 （`（#n）` つき）で、0 件なら「- 無し」である。
 
-### CHANGELOG の版の節
+### 版上げの PR の本文の変更点
 
-`notes` は版の節の中身を次の形に差し替える（版数と日付は例）。plugin の README には書かない（README は
-CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持つ）。移行の手順を持つ PR が 0 件なら `### 移行の手順` を
-作らない（I6）。
+版上げの PR の本文の単位ごとのブロックは次の形である（版数と番号は例）。plugin の README には書かない（README は
+GitHub Releases の一覧を参照する固定の「`## 更新情報`」の節だけを持つ）。移行の手順を持つ PR が 0 件なら
+`#### 移行の手順` を作らない（I6）。
 
 ```markdown
-## [ndf 10.17.62] - 2026-10-10
+<!-- ndf:release-notes ndf 11.1.0 #12 -->
+#### 利用者向けの変化
 
-- <利用者向けの変化の箇条（#n）>
+- <利用者向けの変化の箇条（#12）>
 
-### 移行の手順
+#### 移行の手順
 
-- <移行の手順の箇条（#n）>
+- <移行の手順の箇条（#12）>
+<!-- ndf:release-notes-end -->
 ```
 
-`### ` の小見出しは、版の節の境を `## ` で決める既存の読み取りの中に留まる。
+公開ではマーカーの行を外し、`#### ` の見出しを `## ` にして GitHub Release の本文にする。組み方の正は
+[`release` の references/release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md) の「版上げの PR の変更点」である。
 
 ### `changed-plugins` の結果
 
@@ -287,8 +291,8 @@ CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持�
 | MINOR の候補は出さない | 機能の追加だけを示す記述は要求の雛形に固定の語が無く、字面からは決められない。PATCH は今の値と同じで、見落としの向きの退行は起きない |
 | 課題は PR 本文の閉じる語から読む | 宛先が既定ブランチでない PR（スプリント PR）は、GitHub の `closingIssuesReferences` が空になる |
 | 節の箇条を読む処理を `gh_sections.section_items` の 1 つにする | 「利用者向けの変化」と同じ処理が移行の手順でも要り、3 か所目を書き足さない |
-| 機械の節で差し替えるのは、互換なしの印がある課題に限る | 印の無い移行性の行の多くは「利用者の操作は要らない」と書く。それを写すと操作の無い箇条が CHANGELOG に載り、プラグインの名前に触れれば互換の変更が MAJOR の候補になる |
-| 移行の手順は主のプラグインの版の節の中へ `### 移行の手順` で置く | 既存の版の節の読み取りを変えない。小見出しの語を PR 本文の節とそろえる |
+| 機械の節で差し替えるのは、互換なしの印がある課題に限る | 印の無い移行性の行の多くは「利用者の操作は要らない」と書く。それを写すと操作の無い箇条が変更点に載り、プラグインの名前に触れれば互換の変更が MAJOR の候補になる |
+| 移行の手順は変更点の中に、利用者向けの変化と分けた小見出し（`#### 移行の手順`）で置く | 利用者が行う操作を変化の説明に埋もれさせない。小見出しの語を PR 本文の節とそろえる |
 
 ## 残る制約
 
@@ -296,7 +300,7 @@ CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持�
 | --- | --- |
 | 印の付け漏れ | 互換なしの印も移行の手順も書かれていない互換の無い変更は、候補が PATCH のまま承認資料に載る。承認する人が根拠の欄の「材料に互換の無い変更の記述が無い」を見て判断する |
 | MAJOR の過剰 | 1 つの PR が互換の無い課題と、関係の無いプラグインの小さな変更を同時に持つと、そのプラグインも MAJOR の候補になる。リリース承認ゲートで `--set` で下げる |
-| 版の節へ手で足した文 | 次の `notes` で消える。正は PR 本文の節だけである |
+| 変更点へ手で足した文 | 版上げのコミットの値と違うと承認と公開が止まる。正は PR 本文の節だけである |
 | プラグインの置き場の決め方 | `changed-plugins` はプラグインの置き場を名前で決め打っている（[#1756](https://github.com/devbasex/ai-plugins/issues/1756)） |
 
 ## テスト観点
@@ -315,7 +319,7 @@ CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持�
 | 引数の組み合わせ | `--approval` の無い `--set`・表に無い名前・知らない上げ幅で終了コード 2 になること | 同上 |
 | PR 本文の節（I8） | 雛形と `PR_SYSTEM` と機械の本文が `## 移行の手順` を持つこと。互換なしの印がある要求で LLM が「無し」を返すと要求の行で差し替わり、印が無ければ「無し」のまま残り、LLM の書いた手順は残ること | `test_supervise.py`・`test_pr_steps.py` |
 | スプリント PR | `collect` が実装の PR の移行の手順を `（#n）` つきで集めること | `test_sprint_procedures.py` |
-| CHANGELOG への写し（I6・I7） | `notes` が移行の手順を `### 移行の手順` の下へ `（#n）` つきで写し、plugin の README を変えないこと。0 件なら見出しを作らないこと | `test_release_steps.py`・`test_release_notes_changelog.py` |
+| 変更点への写し（I6・I7） | 移行の手順が `#### 移行の手順` の下へ `（#n）` つきで写り、plugin の README を変えないこと。0 件なら見出しを作らないこと | `plugins/ndf/tests/domains/release/test_release_notes.py` |
 
 **リリース後テストで確かめる観点:** 次に他のプラグインを含む版を出すとき、リリース承認ゲートの承認資料に他のプラグインの表と
 移行の手順の節が載り、承認した上げ幅で本番の版が出ること。
@@ -328,8 +332,8 @@ CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持�
 - [`requirements-design` の要求の雛形](../../plugins/ndf/skills/requirements-design/references/spec-template.md)
 - [版とリリース](../versioning-and-distribution.md)
 - [リリースコマンドの設定と、版ごとのトークン消費の記録](ndf-release-steps-and-token-usage-snapshot.md)
-- [README の更新情報の節と CHANGELOG の版の節](ndf-release-readme-update-info.md) — README に触れないリリースの手順と子の箇条の読み方
+- [README の更新情報のセクションと変更点](ndf-release-readme-update-info.md) — README に触れないリリースの手順と子の箇条の読み方
 - 課題 [#1752](https://github.com/devbasex/ai-plugins/issues/1752)
 - [PR #1757](https://github.com/devbasex/ai-plugins/pull/1757) — 設計
 - [PR #1762](https://github.com/devbasex/ai-plugins/pull/1762) — 実装
-- 課題 [#1755](https://github.com/devbasex/ai-plugins/issues/1755) — リリース済みの 10.17.61 の節から消えた移行の手順
+- 課題 [#1755](https://github.com/devbasex/ai-plugins/issues/1755) — リリース済みの 10.17.61 の版の説明から消えた移行の手順
