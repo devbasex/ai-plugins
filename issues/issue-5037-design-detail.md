@@ -44,6 +44,9 @@ plugins/ndf/
     ├── core/merge_approval.py
     ├── core/release_approval.py
     ├── ci_cli.py
+    ├── adapters/git.py
+    ├── core/route/__init__.py
+    ├── core/converge/participants.py
     ├── domains/hooks/strict.py
     ├── progress/model.py
     ├── progress/store.py
@@ -85,6 +88,10 @@ plugins/ndf/
 | `src/ndf/progress/gate/targets.py` | 変更 | 承認ゲートの対象の値として「定義が変わる」を読み取る | `core.release_config` | `TargetReader` | `read`（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | 回答の突き合わせと証跡に「定義が変わる」を足す | `core.merge_approval` | モジュール | `_check_presented`・`_trail_by`・`_post_trail`・`_note_posting`（変更） |
 | `src/ndf/progress/approval_decide.py` | 変更 | 取り消しの対象を定義の承認へ広げる | `core.merge_approval` | モジュール | `_answer_target_of`（変更） |
+| `src/ndf/adapters/git.py` | 変更 | 既定ブランチの名前をリモートへ問い合わせる | — | `Git` | `remote_default_branch_live`（新設） |
+| `src/ndf/core/route/__init__.py` | 変更 | 差し込みの既定の値に含まれる `{{名前}}` を置き換える | — | モジュール | `resolve`（変更） |
+| `src/ndf/core/converge/participants.py` | 変更 | 担当の回答の object を、値の形を変えずに取り出す | — | モジュール | `object_of`（新設） |
+| `skills/development-workflow/references/approval-request.md` | 変更 | supervisor が組む承認資料の当たらない判定の載せ方 | — | — | — |
 | `src/ndf/core/production_merge.py` | 変更 | 起点と本番ブランチの名前と「PR が変えるか」の純粋な判定 | `ndf.identity` | モジュール | `ENVIRONMENTS_FILE`・`start_of`・`production_of`・`pr_touches`（新設） |
 | `src/ndf/domains/hooks/strict.py` | 変更 | 手元に定義があるリポジトリの直接の `gh pr merge` を止める | `core.production_merge`・`tables` | モジュール | `_has_definition`（新設）、`_judge`（変更） |
 | `contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json` | 変更 | guard の説明と、読む上限の行 | — | — | — |
@@ -109,7 +116,7 @@ plugins/ndf/
 | --- | --- |
 | `ndf-common-principles.md` | 設計書の「共通原則に足す文」をそのまま入れる。見出しは `### C1〜C4 の当たる範囲` で、`scope_section` はこの見出しの文字で探す |
 | `environments.schema.json` | 設計書の「データ構造」の表のとおり。`additionalProperties: false`、`unreleased` は `minItems: 0`、`targets` は `minItems: 1`。`targets` の `description` に「秘密の値は書かない」を入れる |
-| `ndf-files.json` | `{"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["version", "unreleased"]}` を足す。解析（リポジトリを調べて `.ndf/` の設定の値を書く機能）は書かない |
+| `ndf-files.json` | `{"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["version", "unreleased"]}` を足す。解析（リポジトリを調べて `.ndf/` の設定の値を書く機能）は書かない。あわせて、`definition_unapproved` の `next` が書くプランの行 `{"id": "definition-merge", "location": "ndf-tmp", "path": "definition-merge-<pr>/", "kind": "record", "tracked": false, "writer": "ndf route run", "ends": "cleanup"}` を足す |
 | `entrypoints.json` | `records environments current` と `records environments check` の行を足す |
 | `records.result.schema.json` | `outputs.environments`（`state`・`base`・`commit`・`names`・`block`）を足す |
 | `mvv-verdict.schema.json` | `exempted` を `required` に足す。要素は `item`・`environment`・`reason` の空でない文字列 |
@@ -143,9 +150,10 @@ plugins/ndf/
 - `block`
   - 事後条件: 文は次の順に並ぶ。`absent` と `unreadable` では 3 を置かず、「C1〜C4 はすべて当たる」の 1 行を置く
     1. `scope_section` の本文
-    2. 定義の状態の行（「定義: 開発の起点 `<base>` のコミット `<commit>`」か「定義が無い」「定義を読めない」）
+    2. 定義の状態の行（「定義: 開発の起点 `<base>` の `.ndf/environments.json`」か「定義が無い」「定義を読めない」）
     3. 有効な環境ごとに名前・`stage`・`targets` の箇条
     4. `ended` を持つ環境は「未公開環境でなくなった（日付・理由）」の箇条
+  - 事後条件: 読んだコミット（`Definition.commit`）と読めない理由（`problems`）は文に載せない。ブロックは MVV 判定の材料に載り、判定の再利用のキーは入力の全体の sha256 である。コミットを載せると、定義に関係の無いマージが起点に 1 件入るだけでキーが変わり、LLM を呼び直す。同じ定義からは、起点のコミットが違っても同じ文になる。読んだコミットは、参照コマンドと MVV 判定の出力、判定のコメントと記録にだけ置く
 
 ### 異常系の処理
 
@@ -181,7 +189,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `definition_of` | 開発環境と公開前の本番の 2 件で `defined` | `unreleased` が空の配列で `defined`・有効 0 件 | None で `absent`、壊れた JSON・欄の欠け・知らない欄・名前の重なりで `unreadable` |
 | `active_names` | `ended` の無い名前だけ | すべて `ended` で空 | `absent`・`unreadable` で空 |
-| `block` | 有効な環境の `targets` が載り、`ended` の環境は外れた記録として載る | 有効 0 件 | `absent`・`unreadable` で「すべて当たる」の行が載り、環境の箇条が無い |
+| `block` | 有効な環境の `targets` が載り、`ended` の環境は外れた記録として載る | 有効 0 件。定義が同じでコミットだけが違えば同じ文 | `absent`・`unreadable` で「すべて当たる」の行が載り、環境の箇条が無い |
 | `scope_section` | 実物の共通原則から次の `###` の前まで切れる | 下に `####` があっても切れない | 見出しが無ければ `ValueError` |
 
 ## 定義の取得（`environments.py`）と参照コマンド（`records/cli.py`）
@@ -193,6 +201,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `current` | `environments.py` | 新設 | `(root: Path, remote: str) -> Definition` | リモートの既定ブランチの設定から開発の起点を決め、起点のブランチを取得してその定義を読む |
+| `Git.remote_default_branch_live` | `adapters/git.py` | 新設 | `(self, remote: str) -> Optional[str]` | `git ls-remote --symref <remote> HEAD` の `ref: refs/heads/<名前>` の行から既定ブランチの名前を返す。行が無ければ None、照会できなければ `GitError` |
 | `check_file` | `environments.py` | 新設 | `(path: Path) -> Optional[list[str]]` | 手元のファイルの形を確かめる。無ければ None |
 | `_environments_current` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `current` を打ち、結果 JSON を組む |
 | `_environments_check` | `records/cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `check_file` を打ち、結果 JSON を組む |
@@ -200,12 +209,12 @@ plugins/ndf/
 - `current`
   - 事前条件: `remote` は判定するリポジトリのリモート名（呼び出し元が解いたもの）。作業場所の設定は渡さない
   - 事後条件: 例外を投げない。手順は次のとおり
-    1. `Git.remote_default_branch(remote)` で既定ブランチの名前を得る
+    1. `Git.remote_default_branch_live(remote)` で既定ブランチの名前をリモートへ問い合わせる。手元の `refs/remotes/<remote>/HEAD` は読まない。この参照はブランチの取得では更新されず、`git remote set-head` で任意のブランチへ向けられるためである。マージの確かめが読む GitHub の `defaultBranchRef` と同じ、リモートの今の既定ブランチになる
     2. 既定ブランチを取得し、`<remote>/<既定>` の `.ndf/project.json` を `Git.blobs` で読む
     3. `production_merge.start_of` で起点の名前を決める
     4. 起点が既定と違えば起点を取得する
     5. `<remote>/<起点>` の `.ndf/environments.json` を読み、`rev_parse` でコミットを得て `definition_of` に渡す
-  - 副作用: `git fetch`（既定ブランチと起点の 2 回まで）
+  - 副作用: `git ls-remote` 1 回と `git fetch`（既定ブランチと起点の 2 回まで）
 - `_environments_current`
   - 事後条件: いつも `ok`。`outputs.environments` に `state`・`base`・`commit`・`names`（`active_names` を並べたもの）・`block` を置く。`unreadable` なら `warnings` に理由を置く
 
@@ -213,7 +222,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `current` | 既定ブランチが分からない | リモートの HEAD の設定が無い | `remote_default_branch` が None | 既定値で続ける（`unreadable` を返す） | `ok`・`state: unreadable`・警告。終了コード 0 | 取得し直して打ち直せる |
+| `current` | 既定ブランチが分からない | 照会できない、またはリモートが HEAD のブランチを返さない | `remote_default_branch_live` が `GitError` か None | 既定値で続ける（`unreadable` を返す）。手元の `refs/remotes/<remote>/HEAD` で代えない | `ok`・`state: unreadable`・警告。終了コード 0 | 取得し直して打ち直せる |
 | `current` | 取得・読み取りの失敗 | ネットワーク・認証・ブランチが無い | `GitError`・`OSError` | 既定値で続ける（`unreadable`。理由は `problems`） | 同上 | 打ち直せる |
 | `current` | 設定が壊れている | 既定ブランチの `project.json` が JSON でない | `start_of` が None | 既定値で続ける（`unreadable`） | 同上 | 設定を直す PR の後に打ち直す |
 | `check_file` | 形に合わない | 書き誤り | `problems_of` | 呼び出し元へ返す | `stopped`（種類 `invalid`）、欄と理由。終了コード 1 | ファイルを直して打ち直す |
@@ -231,7 +240,8 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `current` | `Git.remote_default_branch`・`Git.fetch_branch_or_raise`・`Git.blobs`・`Git.rev_parse` | `grep -n "    def " src/ndf/adapters/git.py` | 使う |
+| `current` | `Git.fetch_branch_or_raise`・`Git.blobs`・`Git.rev_parse` | `grep -n "    def " src/ndf/adapters/git.py` | 使う |
+| `remote_default_branch_live` | `Git.remote_default_branch`・`Git.remote_head` | 読んだ | 使えない（前者は取得済みの手元の参照を読み、後者はブランチの名前を渡して SHA を返す）。`remote_head` と同じ打ち方で並べる |
 | `current` | `mvv.current`（ベースの MVV の読み取り） | 読んだ | 使えない（MVV の承認の記録を突き合わせる読み取り）。同じ取得の仕方に合わせる |
 | `check_file` | `environments_decide.problems_of` | 同じ設計 | 使う |
 | `_environments_current`・`_environments_check` | `records/cli.py` の `_glossary_render` などの登録の形 | 読んだ | 同じ形で登録する |
@@ -240,8 +250,8 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `current` | 既定ブランチの `branches.base` が指すブランチの定義が効く | 起点が既定と同じ。起点にファイルが無く `absent` | 作業場所の定義と `branches.base` を書き換えても結果が変わらない（条件 7）。既定ブランチが分からない・取得できないと `unreadable` |
-| `current` | 定義を消したコミットを読むと有効 0 件で、`commit` が変わる（条件 6） | — | — |
+| `current` | 既定ブランチの `branches.base` が指すブランチの定義が効く | 起点が既定と同じ。起点にファイルが無く `absent` | 作業場所の定義と `branches.base` を書き換えても結果が変わらない（条件 7）。手元の `refs/remotes/<remote>/HEAD` を別のブランチへ向けても、消しても、結果が変わらない。リモートの既定ブランチを変えて古いブランチを残すと、新しい既定ブランチの設定が効く。既定ブランチが分からない・取得できないと `unreadable` |
+| `current` | 定義を消したコミットを読むと有効 0 件で、`block` の文が変わる（条件 6） | 定義に触れないコミットが起点に増えると、`commit` は変わり `block` は変わらない | — |
 | `_environments_check` | 形に合えば `ok` | ファイルが無ければ `ok` | 欄の欠け・知らない欄・名前の重なりで `stopped` |
 
 ## MVV 判定（`mvv_material_decide.py`・`mvv_gate.py`・`mvv_decide.py`）
@@ -290,7 +300,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `unmatched_exemptions` | `checks.py` | 新設 | `(exempted: object, names: frozenset[str]) -> list[dict[str, Any]]` | 当たらない判定のうち、番号が C1〜C4 でないか名前が `names` に無いもの（形の違う要素を含む）を並べる。MVV 判定と cross-review が使う唯一の突き合わせ |
+| `unmatched_exemptions` | `checks.py` | 新設 | `(exempted: object, names: frozenset[str]) -> list[dict[str, str]]` | 当たらない判定のうち、番号が C1〜C4 でないか名前が `names` に無いもの（形の違う要素を含む）を並べる。MVV 判定と cross-review が使う唯一の突き合わせ |
 | `check_exempted` | `checks.py` | 新設 | `(f: MvvFacts, verdict: Any) -> Optional[str]` | 突き合わせに外れた件があれば省かない理由を返す。理由には件数と、形に合う番号だけを書く |
 | `definition_refusal` | `checks.py` | 新設 | `(merge: DefinitionMerge) -> Optional[str]` | `touches` が真なら省かない理由を返す |
 | `MvvFacts` | `checks.py` | 変更 | 欄 `exempt_names: frozenset[str] = frozenset()` を足す | 有効な環境の名前を検査へ渡す |
@@ -298,7 +308,7 @@ plugins/ndf/
 | `may_skip` | `checks.py` | 変更 | 変えない | `boundary` の検査の後に `check_exempted` を通す |
 | `note` | `checks.py` | 変更 | `(gate: str, verdict: Any, why: Sequence[str], holds: Optional[Sequence[str]] = None, head: Optional[str] = None, environments: Optional[Mapping[str, Any]] = None) -> str` | 「当たらない判定」の見出しで番号・環境の名前・理由を全文で載せ、定義を読んだコミットを載せる |
 | `EXEMPT_ITEM` | `model.py` | 新設 | 定数（`re.compile(r"C[1-4]")`） | 当たらない判定の番号の形。伏せるとき残す番号と、突き合わせの番号の唯一の定義 |
-| `exempted_stored_view` | `model.py` | 新設 | `(raw: Any) -> Any` | 配列の各要素の `environment` と `reason` を `MVV_WITHHELD` に置き換え、`item` は `EXEMPT_ITEM` に合うときだけ残す |
+| `exempted_stored_view` | `model.py` | 新設 | `(raw: Any) -> Any` | 配列の各要素の `environment` と `reason` を `MVV_WITHHELD` に置き換え、`item` は `EXEMPT_ITEM` に合うときだけ残す。配列でない値と object でない要素は、丸ごと `MVV_WITHHELD` にする |
 | `mvv_stored_view` | `model.py` | 変更 | 変えない | `verdict.exempted` を `exempted_stored_view` に通す |
 | `_verdict_lines` | `asking.py` | 変更 | 変えない | 閲覧範囲を限れるときは当たらない判定を全文で、限れないときは件数・形に合う番号だけを載せる |
 
@@ -306,7 +316,7 @@ plugins/ndf/
 
 - `unmatched_exemptions`
   - 事前条件: `names` は開発の起点の定義から読んだ有効な名前。定義が無い・読めないなら空集合
-  - 事後条件: 配列でない `exempted` は 1 件の外れとして返す。返す要素は元の要素のコピーで、元を書き換えない
+  - 事後条件: 返す要素は必ず `item`・`environment`・`reason` を持つ object で、元を書き換えない。object の要素はそのコピーで、欠けた欄と文字列でない欄は空の文字列にする。object でない要素と、配列でない `exempted` は、1 件につき `{"item": "", "environment": "", "reason": <元の値の JSON の文字列>}` の外れとして返す。空の配列だけが 0 件になる
 
 ### 異常系の処理
 
@@ -448,19 +458,38 @@ plugins/ndf/
 | `_approval_of` | `ci_cli.py` | 変更 | `(args, hub, pull, target, pair, verdict, definition: bool) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict]]` | `definition` を `_approved_by` へ渡す |
 | `_approved_by` | `ci_cli.py` | 変更 | `(args, hub, pull, target, verdict, definition: bool, seen=None) -> tuple[Optional[str], Optional[dict]]` | 本番へ反映されるか定義が変わるなら、`Need` に合う証跡を求める |
 | `_approval` | `ci_cli.py` | 変更 | `(hub, target, need: merge_approval.Need, seen=None) -> Optional[merge_approval.MergeRow]` | `need` を `merge_judgment` へ渡す |
-| `_unapproved` | `ci_cli.py` | 変更 | `(args, target, verdict, definition: bool) -> dict` | `defer` で本番へ反映されず定義だけが理由なら、`definition_unapproved` の `stopped` で止まり、`next` に同じブランチの単発の `merge` のプランを置く |
+| `_unapproved` | `ci_cli.py` | 変更 | `(args, pull: Pull, target, verdict, definition: bool) -> dict` | `defer` で本番へ反映されず定義だけが理由なら、`definition_unapproved` の `stopped` で止まり、`next` に同じブランチの単発の `design-merge` のプランを置く（argv は下の表） |
+| `resolve` | `core/route/__init__.py` | 変更 | 変えない | 渡されず既定で決まる値の中の `{{名前}}` を、ほかの決まった差し込みの値で置き換える。`{state_dir}` と渡した値は変えない |
 | `_asking`・`_presented`・`_approval_material` | `ci_cli.py` | 変更 | それぞれ `definition: bool` を足す | 提示のファイルに `"definition"` を書き、承認資料に定義の行を足す |
 | `_unchanged_target` | `ci_cli.py` | 変更 | 変えない | 提示の `definition`（無ければ偽）と今の判定が違えば回答を受けない |
 | `_answer` | `ci_cli.py` | 変更 | 変えない | 提示の `definition` を `MergeRow` に入れ、本番へ反映されるか定義が変わるなら証跡を書く |
 | `_ask_approval` | `ci_cli.py` | 変更 | 変えない | 承認の対象に `read_definition_merge` の値を足す |
 | `_Rejudge` | `ci_cli.py` | 変更 | `__init__` に `definition: bool = False` を足す | 判定し直して本番へ反映されなくなっても、`definition` が真なら定義の承認の証跡を確かめ直す |
 
+### `definition_unapproved` の `next`
+
+`next` の argv は `ndf route run design_merge` に次の引数を足したものです。`design_merge` はテンプレート `design-merge` の用途の名前で、設計の PR に限らず使えます。
+
+| 引数 | 値 | 出所 |
+| --- | --- | --- |
+| `--out` | `<worktree>/.ndf/tmp/definition-merge-<PR の番号>/plan.json` | 下の `worktree` と `pull.number` |
+| `--set worktree=` | 作業場所の根の絶対パス | `ndf ci merge` を打った場所の `Git().toplevel()` |
+| `--set repo=` | `worktree` と同じ | 打つ場所によって結果が変わらないように渡す |
+| `--set branch=` | PR の head のブランチ | `pull.head_ref` |
+| `--set base=` | PR の今のマージ先 | `pull.base_ref`。省くとブランチ戦略のマージ先になり、PR のマージ先と違うブランチを取り込み得る |
+
+- `remote`・`worker`・`gate`・`merge_method`・`production_gate` は渡さず、`ndf route` の補いと既定（`stop`）を使う
+- `required` と `tests` は渡さない。`design-merge` はこの 2 つを使わないので、必須のチェックが無いリポジトリでも同じ argv で組める
+- テンプレート `merge` を使わないのは、`required` に既定が無く、必須のチェックが無いリポジトリでは `ndf route run` に空の並びを渡せないためである
+- `design-merge` は CI を待たない。`merge`・`plan-to-spec` の工程は、マージのステップで止まる前に CI を待ち終えている。衝突の解消で head がその後に変わった場合、新しい head の CI は待たない。ブランチ保護で必須のチェックを定めたリポジトリでは GitHub がマージを断り、定めていないリポジトリでは承認ゲートで人が確かめる
+- `design-merge` の `gate` の既定は `{{branch}}` を含む。今の `ndf route` は既定の値の中を置き換えないため、単発で組むと承認ゲートのステップに `{{branch}}` の文字が残る（コミット `7b94cbb7d` で `ndf route render design_merge` を打って確かめた）。`resolve` の変更で直す
+
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_approved_by` | 証跡が無い（`stop`） | 利用者がまだ承認していない | `_approval` が None | これまでどおり承認待ち | `gate`。承認資料に定義の行 | 回答の後に打ち直す |
-| `_unapproved` | 証跡が無い（`defer`・定義だけ） | 承認ゲートの無い工程の PR | `definition` が真で本番へ反映されない | 止める | `stopped`（`definition_unapproved`）、`next` に単発の `merge`。終了コード 1 | `next` を打ち、承認の後に工程を打ち直す |
+| `_unapproved` | 証跡が無い（`defer`・定義だけ） | 承認ゲートの無い工程の PR | `definition` が真で本番へ反映されない | 止める | `stopped`（`definition_unapproved`）、`next` に単発の `design-merge`。終了コード 1 | `next` を打ち、承認の後に工程を打ち直す |
 | `_unapproved` | 証跡が無い（`stale`） | 承認の後に PR が動いた | これまでどおり | これまでどおり `approval_stale` | これまでどおり | これまでどおり |
 | `_Rejudge` | 直前の確かめで証跡が無い | MVV 判定の承認（`service:mvv`）しか無い | `Need.definition` で数えない | マージしない | `stopped` | 利用者の承認の後に打ち直す |
 
@@ -469,7 +498,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_merge` | 開発の起点が本番チャネルでない設定でも、利用者の承認があれば定義を変える PR をマージする（I6） | どちらの起点にも定義が無い起点の変更は証跡なしでマージする。head が古いだけの PR もマージする | 証跡が無い・`service:mvv` の承認だけでは止まる |
-| `_unapproved` | `defer` で定義だけが理由なら `definition_unapproved`・`next` が単発の `merge` | 本番へも反映されるなら今までどおり先送り | — |
+| `_unapproved` | `defer` で定義だけが理由なら `definition_unapproved`。`next` の argv の引数を `ndf route render` に渡すとプランが組め、`base` が PR のマージ先で、どのステップにも `{{` が残らない（マージの方式の照会は差し替える） | 本番へも反映されるなら今までどおり先送り。必須のチェックの無い設定でも同じ argv で組める | — |
 | `_unchanged_target` | 提示と今の `definition` が同じなら受ける | `definition` の無い古い提示は偽と読む | 違えば受けない |
 
 ## 直接のマージを止める hook（`strict.py`）
@@ -485,10 +514,16 @@ plugins/ndf/
 
 - `_has_definition`
   - 手順は次の 2 回の git で、どちらも `cwd=repo_root`、時間の上限は `hook.git-rev-parse`
-    1. `git for-each-ref --format=%(objectname):.ndf refs/heads refs/remotes` の出力の行に、`HEAD:.ndf` を足して重なりを除く
-    2. その行を `git cat-file --batch` の標準入力へ渡し、返る tree の中身に定義のファイル名の項目があれば真
-  - blob を持たない部分 clone でも tree は手元にある。`GIT_NO_LAZY_FETCH=1` を渡し、取得（通信）を起こさない（hook は通信しない決まり IH7）
-  - 事後条件: ref が 1 本も無いリポジトリは偽。パスと名前は `production_merge.ENVIRONMENTS_FILE` から組む
+    1. `git for-each-ref --format=%(objectname) refs/heads refs/remotes` で出るコミットに `HEAD` を足し、重なりを除いたものを「対象」にする
+    2. 対象ごとに `<対象>^{tree}` と `<対象>:.ndf` の 2 行を `git cat-file --batch` の標準入力へ渡す。`HEAD` には `HEAD` だけの行も足し、これが missing（コミットが無い）なら `HEAD` は対象から外す
+  - 判定は対象ごとに次の順にする
+    - `^{tree}` が missing なら、確かめられない（止める）
+    - 根の tree に `.ndf` の項目が無ければ、その対象に定義は無い
+    - `.ndf` の項目があるのに `<対象>:.ndf` が missing なら、確かめられない（止める）
+    - `.ndf` の tree の中身に定義のファイル名の項目があれば真
+  - `<対象>:.ndf` の missing だけでは、`.ndf` が無い場合と tree が手元に無い場合を区別できない。このため根の tree も読む。部分 clone を作って確かめた（git 2.53.0）。`--filter=tree:0` では根の tree から手元に無く、`--filter=tree:1` では根の tree はあって `.ndf` の tree が手元に無い
+  - blob を持たない部分 clone では tree は手元にある。`GIT_NO_LAZY_FETCH=1` を渡し、取得（通信）を起こさない（hook は通信しない決まり IH7）
+  - 事後条件: 定義がある対象が 1 つでもあれば真。無く、確かめられない対象があれば `subprocess.SubprocessError` を上げる（`_judge` が止める）。コミットも ref も無いリポジトリは偽。パスと名前は `production_merge.ENVIRONMENTS_FILE` から組む
 - 止める理由の文は、手元に定義があること、定義を変えるかを hook の中で確かめられないこと、NDF のマージの手順で打つことを書く
 - 1 回の git で定義の blob を直接問わないのは、blob を持たない部分 clone で「無い」と返るためである（このリポジトリの手元の git 2.53.0 で確かめた）
 
@@ -496,14 +531,14 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_has_definition` | git を打てない・失敗・時間切れ | git が無い・壊れた参照・ref が多すぎる | `OSError`・`subprocess.SubprocessError` | `_judge` が止める（`strict` は、自身の確かめに失敗したら止める） | hook の拒否。定義があるかを確かめられないと書く | NDF のマージの手順で打つ |
+| `_has_definition` | git を打てない・失敗・時間切れ・tree が手元に無い | git が無い・壊れた参照・ref が多すぎる・部分 clone の filter が tree を省いた | `OSError`・`subprocess.SubprocessError` | `_judge` が止める（`strict` は、自身の確かめに失敗したら止める） | hook の拒否。定義があるかを確かめられないと書く | NDF のマージの手順で打つ |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_judge` | 作業場所に無く別のブランチだけに定義があると止まる。リモート追跡ブランチだけでも止まる | 定義がどこにも無ければ今と同じ（手動の届け先は通る）。コミットの無いリポジトリは通る | git の失敗と時間切れは止まる |
-| `_has_definition` | 定義を持つ ref があると真 | blob を持たない部分 clone でも真 | — |
+| `_has_definition` | 定義を持つ ref があると真 | blob を持たない部分 clone でも真。コミットの無いリポジトリは偽 | 根の tree か `.ndf` の tree が手元に無いと、確かめられないとして止まる（根の tree を省く場合と `.ndf` の tree を省く場合） |
 
 ## 承認の証跡
 
@@ -576,10 +611,11 @@ plugins/ndf/
 | `review_prompt` | `reviewing.py` | 変更 | 変えない | `run.scope` を `reviewer_block` へ渡し、結果の形に最上位の `exempted` を足す |
 | `_fix_prompt` | `fixer.py` | 変更 | 変えない | `run.scope` を渡し、`findings` の各行と最上位に `exempted` を書けると示す |
 | `ask` | `verify.py` | 変更 | 変えない | 判定役の指示にブロックを足す |
-| `_SeatResult`・`_parsed_answer` | `seats.py` | 変更 | `_SeatResult` に `exempted: tuple[dict, ...] = ()` を足す | 相手役の回答の最上位の `exempted` を `participants.listed_of(text, "exempted")` で読む |
-| `_fix_record` | `fixer.py` | 変更 | 変えない | 修正の結果の最上位の `exempted` をジャーナルへ渡し、行ごとの `exempted` は `apply_fix` へ渡す |
+| `object_of` | `core/converge/participants.py` | 新設 | `(text: str, key: str) -> Optional[dict[str, Any]]` | 担当の出力の中で、`key` の値が配列の最後の object を、中身を落とさずに返す |
+| `_SeatResult`・`_parsed_answer` | `seats.py` | 変更 | `_SeatResult` に `exempted: object = ()` を足す | 相手役の回答の `object_of(text, "findings")` から、最上位の `exempted` の生の値を取り出す。キーが無いときだけ空にする。`listed_of` は object でない要素を捨て、配列でない値に None を返すので使わない |
+| `_fix_record` | `fixer.py` | 変更 | 変えない | 修正の結果の最上位の `exempted` の生の値をジャーナルへ渡し、行ごとの `exempted` の生の値は `apply_fix` へ渡す。キーが無いときだけ空にする |
 | `FindingJournal.apply_fix` | `journal.py` | 変更 | `(items, handed, round_no, *, mvv=None, names: frozenset[str] = frozenset()) -> list[dict[str, Any]]` | 行の `exempted` が `checks.unmatched_exemptions` で定義に合わないと出たら、担当が返した `outcome`・`defer` によらずその指摘を `needs_user` の見送りにする |
-| `FindingJournal.ingest_exemptions` | `journal.py` | 新設 | `(self, exempted: Sequence[Mapping[str, Any]], names: frozenset[str], round_no: int) -> list[dict[str, Any]]` | 指摘に紐づかない `exempted` を突き合わせ、外れた組ごとに、`by` が NDF の `needs_user` の見送りの指摘を 1 件作る。同じ組では増やさない。全件に `matched` を付けて返す |
+| `FindingJournal.ingest_exemptions` | `journal.py` | 新設 | `(self, exempted: object, names: frozenset[str], round_no: int) -> list[dict[str, Any]]` | 指摘に紐づかない `exempted` の生の値を `unmatched_exemptions` で突き合わせ、外れた組ごとに、`by` が NDF の `needs_user` の見送りの指摘を 1 件作る。同じ組では増やさない。全件を `unmatched_exemptions` の返す要素と同じ形にし、`matched` を付けて返す |
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | NDF が根拠の記述の誤りとして作った指摘だけを対象にする。当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）は外し、根拠の確かめで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Sequence[Mapping[str, Any]] = ()` を足す | 記録のコメントと要約に「当たらない判定」の一覧を全文で載せる（定義に合わないものは、それと分かるように示す）。結果 JSON の `outputs.exempted` に置く |
 | `_Run` と準備 | `drive.py` | 変更 | `_Run` に `scope: str`・`exempt_names: frozenset[str]`・`exempted: list[dict]` を足す | 1 回の実行の始めに `environments.current` を 1 回打ち、ブロックと名前を持つ。ラウンドごとの `exempted` をラウンドの記録に積む |
@@ -593,7 +629,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | 実行の準備 | 定義を読めない | `environments.current` が `unreadable` | `state` | 既定値で続ける（名前を空集合、ブロックに「読めない」） | 当たらない判定はすべて定義に合わない扱い | 次の実行で読み直す |
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `unmatched_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
-| `_parsed_answer` | `exempted` の形が違う | 担当の書き誤り | `listed_of` | 形の違う要素も外れとして渡す | 同上 | 同上 |
+| `_parsed_answer`・`_fix_record` | `exempted` の形が違う（文字列の配列、object 1 つなど） | 担当の書き誤り | `unmatched_exemptions` | 生の値のまま渡し、外れにする。読み取りの段で捨てない | 同上 | 同上 |
 
 ### 既存の部品の再利用
 
@@ -609,6 +645,7 @@ plugins/ndf/
 | `reviewer_block`・`fixer_block` | 承認済みの MVV が無くてもブロックが載る（条件 10） | — | — |
 | `apply_fix` | 定義に合う行の `exempted` は結果どおり | — | 外れた行は `outcome` が `fixed` でも `needs_user` の見送り |
 | `ingest_exemptions` | 外れた組で指摘を 1 件作る | 同じ組が再び来ても増えない | 指摘に紐づかない `exempted` を読み捨てない（I5） |
+| `_parsed_answer`・`_fix_record` | 配列の `exempted` を読む | キーが無ければ空 | `["C4: 開発環境"]`（文字列の配列）と、object 1 つなどの配列でない値が、`needs_user` の指摘と要約の一覧に残る |
 | `_made_by_ndf` | 根拠の確かめで当たらない判定の指摘が閉じない | — | — |
 | `comment` | 「当たらない判定」の一覧が全文で載る（条件 14） | 空なら見出しを出さない | — |
 
@@ -641,6 +678,7 @@ plugins/ndf/
 | `agents/data-analyst.md` | 破壊的な操作の確認に「未公開環境の中で閉じる操作は C1〜C4 の当たる範囲の外（共通原則を指す）」を足す |
 | `development-workflow/references/asking.md` | `redline:C<番号>` の行と例に、当たる範囲を当ててから使うことと、当たらない判定の 1 行の形を足す |
 | `development-workflow/SKILL.md`・`references/pace.md`・`references/project-mvv.md` | C1〜C8 を説明する所に、C1〜C4 の当たる範囲が共通原則にあることを足す。`SKILL.md` の guard `merge-production` の行に、定義があるときの拒否を足す。`project-mvv.md` に、C1〜C8 を自分の文で言い直した MVV も当たる範囲で読むことを足す |
+| `development-workflow/references/approval-request.md` | 「判定を載せる」の、supervisor の経路の資料に本文を載せない文に、当たらない判定の環境の名前と理由を足す。表に、当たらない判定は件数・`item`（`C1`〜`C4` の形に合うものだけ）・全文の参照先（`noted` の表と同じもの）だけを載せる行を足す |
 | `development-workflow/references/production-merge.md` | 「定義を変えるマージ」の確かめ（本番ブランチ宛てを含む）と、`definition_unapproved` の終え方、直接の `gh pr merge` を手元に定義があれば hook が止めることを足す |
 | `development-workflow/references/stage-completeness.md` | guard `merge-production` の行に、手元に定義があるリポジトリの直接の `gh pr merge` を止めることを足す |
 | `decision-request/SKILL.md`・`design/SKILL.md`・`design/references/decisions.md`・`requirements-design/SKILL.md` | 人へ残す判断の例に、未公開環境の中で閉じる操作は当たらないことを足す |

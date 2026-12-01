@@ -21,7 +21,11 @@
 | `src/ndf/domains/crossreview/drive_ranges.py` | Task 2 |
 | `contracts/data/ndf-common-principles.md` | Task 4 |
 | `contracts/schemas/ndf-settings/environments.schema.json` | Task 4 |
-| `contracts/domains/ndf-files.json` | Task 4 |
+| `contracts/domains/ndf-files.json` | Task 4・12 |
+| `src/ndf/adapters/git.py` | Task 5 |
+| `src/ndf/core/route/__init__.py` | Task 12 |
+| `src/ndf/core/converge/participants.py` | Task 14 |
+| `skills/development-workflow/references/approval-request.md` | Task 16 |
 | `src/ndf/domains/records/environments_decide.py` | Task 4 |
 | `docs/contracts/files.md` | Task 4 |
 | `docs/contracts/ndf-settings.md` | Task 4 |
@@ -112,10 +116,10 @@
 - **進め方:** 失敗するテスト（詳細設計の「定義の読み取りの判断」の単体テストの観点）→ 通す最小実装 → 整理
 
 ### Task 5: 定義の取得と参照コマンド
-- **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/domains/records/environments.py`・`src/ndf/domains/records/cli.py`・`contracts/domains/entrypoints.json`・`contracts/domains/entrypoint-cases.json`・`contracts/schemas/io/records.result.schema.json`・`contracts/schemas/io/records.args.schema.json`・`docs/contracts/commands.md`・`tests/domains/records/test_environments.py`・`tests/domains/records/test_cli.py`
-- **変更内容:** `ENVIRONMENTS_FILE`・`start_of`、`environments.py` の `current`・`check_file`、`ndf records environments current / check`、エントリポイントの行と見本。`entrypoint-cases.json`・`records.args.schema.json`・`commands.md` は詳細設計の地図に無い。今あるテストがエントリポイントごとに見本を求め、残り 2 つは生成物なので足す
+- **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/domains/records/environments.py`・`src/ndf/adapters/git.py`・`src/ndf/domains/records/cli.py`・`contracts/domains/entrypoints.json`・`contracts/domains/entrypoint-cases.json`・`contracts/schemas/io/records.result.schema.json`・`contracts/schemas/io/records.args.schema.json`・`docs/contracts/commands.md`・`tests/domains/records/test_environments.py`・`tests/domains/records/test_cli.py`
+- **変更内容:** `ENVIRONMENTS_FILE`・`start_of`、`Git.remote_default_branch_live`、`environments.py` の `current`・`check_file`、`ndf records environments current / check`、エントリポイントの行と見本。`entrypoint-cases.json`・`records.args.schema.json`・`commands.md` は詳細設計の地図に無い。今あるテストがエントリポイントごとに見本を求め、残り 2 つは生成物なので足す
 - **満たす受け入れ条件:** 5037:4・5037:6・5037:7
-- **進め方:** 失敗するテスト（起点の決め方の表、作業場所の定義と `branches.base` が効かない、取得の失敗は `unreadable`）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（起点の決め方の表、作業場所の定義と `branches.base` が効かない、手元の `refs/remotes/<remote>/HEAD` を書き換えても結果が変わらない、取得の失敗は `unreadable`、定義に触れないコミットでブロックが変わらない）→ 通す最小実装 → 整理
 
 ### Task 6: 当たらない判定の突き合わせと伏せ方と承認資料の表示
 - **対象ファイル:** `src/ndf/progress/model.py`・`src/ndf/progress/gate/checks.py`・`src/ndf/progress/store.py`・`src/ndf/progress/gate/asking.py`・`tests/progress/gate/test_gate_exempted.py`
@@ -154,10 +158,10 @@
 - **進め方:** 失敗するテスト（承認資料に定義の行、質問の後に判定が変わった回答は受けない、コピーが値を持つ、利用者でない回答者は断る）→ 通す最小実装 → 整理
 
 ### Task 12: ndf ci merge が定義を変えるマージに利用者の承認を求める
-- **対象ファイル:** `src/ndf/ci_cli.py`・`contracts/causes/definition_unapproved.json`・`contracts/schemas/result.schema.json`・`skills/development-workflow/references/production-merge.md`・`tests/adapters/test_ci_cli_definition.py`
-- **変更内容:** `_merge`・`_approval_of`・`_approved_by`・`_approval`・`_unapproved`・`_asking`・`_presented`・`_approval_material`・`_unchanged_target`・`_answer`・`_ask_approval`・`_Rejudge`、停止の種類 `definition_unapproved`、`production-merge.md`。テストは新しいファイルに置く（`test_ci_cli.py` は 988 行）。生成するコントラクトのページに差分が出れば含める
+- **対象ファイル:** `src/ndf/ci_cli.py`・`contracts/causes/definition_unapproved.json`・`contracts/schemas/result.schema.json`・`skills/development-workflow/references/production-merge.md`・`src/ndf/core/route/__init__.py`・`contracts/domains/ndf-files.json`・`tests/adapters/test_ci_cli_definition.py`
+- **変更内容:** `_merge`・`_approval_of`・`_approved_by`・`_approval`・`_unapproved`・`_asking`・`_presented`・`_approval_material`・`_unchanged_target`・`_answer`・`_ask_approval`・`_Rejudge`、停止の種類 `definition_unapproved` と、その `next`（単発の `design-merge`。詳細設計の表）、`next` が書くプランの保存先の行、`route.resolve` の既定の値の置き換え、`production-merge.md`。テストは新しいファイルに置く（`test_ci_cli.py` は 988 行）。生成するコントラクトのページに差分が出れば含める
 - **満たす受け入れ条件:** 5037:7・5037:8
-- **進め方:** 失敗するテスト（詳細設計の「マージの前の承認の確かめ」の単体テストの観点と、`ndf ci answer` の後にマージできる）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（詳細設計の「マージの前の承認の確かめ」の単体テストの観点と、`next` の argv でプランが組める、`ndf ci answer` の後にマージできる）→ 通す最小実装 → 整理
 
 ### Task 13: cross-review の指示に当たる範囲と定義のブロックを足す
 - **対象ファイル:** `src/ndf/domains/crossreview/criteria_decide.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/verify.py`・`src/ndf/domains/crossreview/drive.py`・`tests/domains/crossreview/test_crossreview_criteria.py`
@@ -166,10 +170,10 @@
 - **進め方:** 失敗するテスト（承認済みの MVV が無くても 3 つの指示にブロックが載る）→ 通す最小実装 → 整理
 
 ### Task 14: cross-review が当たらない判定を受けて突き合わせ、要約に載せる
-- **対象ファイル:** `contracts/data/review-criteria.json`・`contracts/schemas/result.schema.json`・`src/ndf/domains/crossreview/seats.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/report_decide.py`・`src/ndf/domains/crossreview/drive.py`・`src/ndf/domains/crossreview/cli.py`・`tests/domains/crossreview/test_crossreview_exempted.py`・`tests/domains/crossreview/test_crossreview_report.py`
-- **変更内容:** `_SeatResult.exempted`・`_parsed_answer`・`_fix_record`・`apply_fix`・`ingest_exemptions`・`_made_by_ndf`・`comment`・`result_outputs`、ラウンドの記録、`review-criteria.json` と結果のスキーマ。`cli.py` は詳細設計の地図の `crossreview/*.py` に含まれ、`result_outputs` の呼び出し元なので触る。テストは新しいファイルに置く（`test_crossreview_report.py` は 981 行）
+- **対象ファイル:** `contracts/data/review-criteria.json`・`contracts/schemas/result.schema.json`・`src/ndf/domains/crossreview/seats.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/report_decide.py`・`src/ndf/domains/crossreview/drive.py`・`src/ndf/domains/crossreview/cli.py`・`src/ndf/core/converge/participants.py`・`tests/domains/crossreview/test_crossreview_exempted.py`・`tests/domains/crossreview/test_crossreview_report.py`
+- **変更内容:** `participants.object_of`・`_SeatResult.exempted`・`_parsed_answer`・`_fix_record`・`apply_fix`・`ingest_exemptions`・`_made_by_ndf`・`comment`・`result_outputs`、ラウンドの記録、`review-criteria.json` と結果のスキーマ。`cli.py` は詳細設計の地図の `crossreview/*.py` に含まれ、`result_outputs` の呼び出し元なので触る。テストは新しいファイルに置く（`test_crossreview_report.py` は 981 行）
 - **満たす受け入れ条件:** 5037:13・5037:14
-- **進め方:** 失敗するテスト（外れた行は `needs_user`、紐づかない `exempted` は指摘を 1 件、同じ組で増えない、根拠の確かめで閉じない）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（外れた行は `needs_user`、紐づかない `exempted` は指摘を 1 件、同じ組で増えない、根拠の確かめで閉じない、文字列の配列と配列でない値も残る）→ 通す最小実装 → 整理
 
 ### Task 15: cross-refactoring の提案と計画の指示にブロックを足す
 - **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_prompt_decide.py`
@@ -178,7 +182,7 @@
 - **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る）→ 通す最小実装 → 整理
 
 ### Task 16: 手順書とエージェント定義を当たる範囲へ向ける
-- **対象ファイル:** `agents/data-analyst.md`・`skills/development-workflow/SKILL.md`・`skills/development-workflow/references/asking.md`・`skills/development-workflow/references/pace.md`・`skills/development-workflow/references/project-mvv.md`・`skills/development-workflow/references/stage-completeness.md`・`skills/decision-request/SKILL.md`・`skills/design/SKILL.md`・`skills/design/references/decisions.md`・`skills/requirements-design/SKILL.md`・`skills/fix/SKILL.md`・`skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-refactoring/SKILL.md`・`skills/backlog-refinement/references/research.md`
+- **対象ファイル:** `agents/data-analyst.md`・`skills/development-workflow/SKILL.md`・`skills/development-workflow/references/asking.md`・`skills/development-workflow/references/pace.md`・`skills/development-workflow/references/project-mvv.md`・`skills/development-workflow/references/approval-request.md`・`skills/development-workflow/references/stage-completeness.md`・`skills/decision-request/SKILL.md`・`skills/design/SKILL.md`・`skills/design/references/decisions.md`・`skills/requirements-design/SKILL.md`・`skills/fix/SKILL.md`・`skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-refactoring/SKILL.md`・`skills/backlog-refinement/references/research.md`
 - **変更内容:** 詳細設計の「手順書とエージェント定義・用語集」の表のとおり（`production-merge.md` は Task 12）。当たる範囲は書き写さず共通原則を指す。`merged`・`release` の C4 の承認は変えない。用語集の 4 語は設計 PR で足したので変えない
 - **満たす受け入れ条件:** 5037:2・5037:11・5037:12
 - **進め方:** テスト駆動を適用しない（文書で、`.md` の文言を照合するテストは書かない方針のため）
@@ -187,7 +191,7 @@
 - **対象ファイル:** `src/ndf/domains/hooks/strict.py`・`contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json`・`tests/domains/hooks/test_strict.py`
 - **変更内容:** `_has_definition`、`_judge` の拒否、guard の説明と上限の行
 - **満たす受け入れ条件:** 5037:7・5037:8
-- **進め方:** 失敗するテスト（詳細設計の「直接のマージを止める hook」の単体テストの観点。定義の無いリポジトリの今のテストはそのまま通す）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（詳細設計の「直接のマージを止める hook」の単体テストの観点。定義の無いリポジトリの今のテストはそのまま通す。tree が手元に無い部分 clone は止まる）→ 通す最小実装 → 整理
 
 ## レビューの単位
 
@@ -240,6 +244,7 @@
 | 回答のスキーマに `exempted` を必須で足すため、指示・形の確かめ・偽の回答のどれかが古いと MVV 判定が承認ゲートを省かなくなる | Task 7 で 1 つの単位にまとめて入れる。Task 3 の退行テストで定義の無いプロジェクトの条件を固定する |
 | 承認を書く経路より先にマージの確かめが入ると、定義を変える PR をマージできない | 「承認の提示と回答」の単位を「マージの前の承認の確かめ」より先にマージする |
 | マージの確かめより先に hook が入ると、案内した先の `ndf ci merge` が定義を確かめない | 「直接のマージを止める」の単位を「マージの前の承認の確かめ」の後にマージする |
+| `core/route/__init__.py` は 985 行で、Task 12 の追加が 14 行を超えると上限に当たる | 追加は `resolve` の置き換えに限る |
 | `crossrefactor/drive.py` は 983 行で、Task 15 の追加が 16 行を超えると上限に当たる | 追加は `environments.current` の呼び出しと受け渡しに限る。超えるなら、組み立てを呼ぶ側の別モジュールへ置く |
 | `.ndf/` のほかの設定を変える PR を止める直し（#4471 https://github.com/devbasex/ai-plugins/issues/4471 ）が同じ `progress/gate/checks.py` を触りうる | 先に入った側へ、後の単位がベースを取り込んで合わせる |
 

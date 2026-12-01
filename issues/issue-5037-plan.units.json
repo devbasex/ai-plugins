@@ -76,6 +76,7 @@
     "plugins/ndf/contracts/schemas/io/records.result.schema.json",
     "plugins/ndf/contracts/schemas/io/records.args.schema.json",
     "plugins/ndf/docs/contracts/commands.md",
+    "plugins/ndf/src/ndf/adapters/git.py",
     "plugins/ndf/tests/domains/records/test_environments.py",
     "plugins/ndf/tests/domains/records/test_cli.py"
    ],
@@ -219,6 +220,8 @@
     "plugins/ndf/contracts/causes/definition_unapproved.json",
     "plugins/ndf/contracts/schemas/result.schema.json",
     "plugins/ndf/skills/development-workflow/references/production-merge.md",
+    "plugins/ndf/src/ndf/core/route/__init__.py",
+    "plugins/ndf/contracts/domains/ndf-files.json",
     "plugins/ndf/tests/adapters/test_ci_cli_definition.py"
    ],
    "lines": 390,
@@ -266,6 +269,7 @@
     "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
     "plugins/ndf/src/ndf/domains/crossreview/drive.py",
     "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+    "plugins/ndf/src/ndf/core/converge/participants.py",
     "plugins/ndf/tests/domains/crossreview/test_crossreview_exempted.py",
     "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
    ],
@@ -304,6 +308,7 @@
     "plugins/ndf/skills/development-workflow/references/asking.md",
     "plugins/ndf/skills/development-workflow/references/pace.md",
     "plugins/ndf/skills/development-workflow/references/project-mvv.md",
+    "plugins/ndf/skills/development-workflow/references/approval-request.md",
     "plugins/ndf/skills/development-workflow/references/stage-completeness.md",
     "plugins/ndf/skills/decision-request/SKILL.md",
     "plugins/ndf/skills/design/SKILL.md",
