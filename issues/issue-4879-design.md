@@ -200,7 +200,7 @@ graph TD
 | `test.ci.check` | テストのチェックの名前。無ければ、用語集の定義どおり `ci.required_checks` のすべてをテストのチェックとして扱う |
 | `test.suites[]` の `kind: lint` | 手元で実行する静的解析 |
 | 上限の方針 `cross-refactoring.effect-floor` | 効き目の基準の既定値（複雑度 5・関数の行数 20）。上限の方針は NDF が持つ値のファイル（`plugins/ndf/contracts/limits/<名前>.json`）で、利用者は書かない |
-| `refactor.effect_floor`（新設・省略可） | プロジェクトごとの効き目の基準 `{complexity, length}`。書いたキーだけが既定値に代わる。既定値は ai-plugins の実行の記録で採った Python の項目 534 件（上の「調べた事実」）の集計から決めた値で、関数の長さや複雑さの普通の値は言語やプロジェクトの規約で違うためである |
+| `refactor.effect_floor`（新設・省略可） | プロジェクトごとの効き目の基準 `{complexity, length}`。書いたキーだけが既定値に代わる。既定値は ai-plugins の実行の記録で採った Python の項目 534 件（「今の姿」の表）の集計から決めた値で、関数の長さや複雑さの普通の値は言語やプロジェクトの規約で違うためである |
 | 上限の方針 `cross-refactoring.saved-ref.keep` | 退避の参照を残す期間（30 日。手元の最終ゲートのログと同じ） |
 
 ## 入出力のコントラクト
