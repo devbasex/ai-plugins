@@ -61,7 +61,10 @@ case "$runtime" in
     ;;
   codex)
     if [ -n "${OPENAI_API_KEY:-}" ]; then
-      timeout 60s codex exec --dangerously-bypass-approvals-and-sandbox "Print OK only for runtime smoke." >> "$log" 2>&1
+      if ! bash "${2:?Codex authenticated check is required}" >> "$log" 2>&1; then
+        echo "Codex authenticated smoke failed (see authenticated-smoke.log)" >&2
+        exit 1
+      fi
       auth_ran=true
     fi
     run_bigquery_secret_check

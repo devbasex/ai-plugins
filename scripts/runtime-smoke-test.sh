@@ -129,7 +129,9 @@ inject_secrets() {
 
   {
     for name in "${RAW_SECRET_NAMES[@]}"; do
-      [ -n "${!name:-}" ] && printf 'export %s=%q\n' "$name" "${!name}"
+      if [ -n "${!name:-}" ]; then
+        printf 'export %s=%q\n' "$name" "${!name}"
+      fi
     done
   } | docker exec -i "$cid" sh -c 'cat > /tmp/runtime-secrets/raw-env && chmod 0444 /tmp/runtime-secrets/raw-env'
 
