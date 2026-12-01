@@ -294,7 +294,11 @@ def test_tests_resume_needs_the_same_head_and_conditions() -> None:
 
 def _exhausted() -> list[dict]:
     """区分を持たない記録で、通常ラウンド 4 と延長ラウンド 2 を使い切った PR。"""
-    return [*_normal(4, fin.MAX_ROUNDS), _r(5, fin.CONVERGED, rd.EXTENSION, rd.RERUN, True), _r(6, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True)]
+    return [
+        *_normal(4, fin.MAX_ROUNDS),
+        _r(5, fin.CONVERGED, rd.EXTENSION, rd.RERUN, True),
+        _r(6, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True),
+    ]
 
 
 def _pooled(rounds: list[dict], pool: str, **kw: Any) -> rd.RoundPlan:
@@ -327,7 +331,11 @@ def test_an_exhausted_pool_returns_none_while_another_pool_still_runs() -> None:
     assert (got.normal_used, got.extension_used) == (4, 0)
     done = rd.in_pool(rounds, "p")
     assert rd.next_slot(got, done, 11, rd.RERUN) == rd.Slot(11, rd.EXTENSION, rd.RERUN, True)
-    full = [*rounds, _r(11, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p"), _r(12, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p")]
+    full = [
+        *rounds,
+        _r(11, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p"),
+        _r(12, fin.MAX_ROUNDS, rd.EXTENSION, rd.RERUN, True, pool="p"),
+    ]
     assert rd.next_slot(_pooled(full, "p"), rd.in_pool(full, "p"), 13, rd.RERUN) is None
 
 

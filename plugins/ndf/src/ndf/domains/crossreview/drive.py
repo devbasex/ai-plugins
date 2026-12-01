@@ -762,7 +762,9 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
     needs_fix = verdict == CHANGES_REQUIRED or bool(round_ci.ci_input(record.get(CI_KEY)).failed)
     if run.plan is None:
         raise RuntimeError("ラウンドの計画を作る前にラウンドを回した")
-    pre = rd.pre_fix(slot, rd.reserve_left(run.plan, rd.in_pool(store.list_of(run.data, store.ROUNDS)[:-1], _pool(run)), slot), critical, needs_fix)
+    pre = rd.pre_fix(
+        slot, rd.reserve_left(run.plan, rd.in_pool(store.list_of(run.data, store.ROUNDS)[:-1], _pool(run)), slot), critical, needs_fix
+    )
     if slot.last and critical:
         record[rd.CRITICAL_KEY] = True
     if pre is rd.PreFix.STOP:
