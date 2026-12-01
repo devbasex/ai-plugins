@@ -20,8 +20,9 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from sqlalchemy import event as sa_event
 from ndf import process_group
 from ndf.contracts import limits
 from ndf.core import durable
+from ndf.core import durable_locks
 from ndf.progress import backup as _backup
 from ndf.progress import model, stages
 
@@ -199,6 +201,47 @@ def default_url(root: Path) -> str:
     """`NDF_PROGRESS_DB` があればその値、無ければ保存先の既定の SQLite の URL。"""
     given = os.environ.get("NDF_PROGRESS_DB")
     return given if given else f"{durable.SQLITE_PREFIX}{root / DB_NAME}"
+
+
+# 索引に書く接続先から除く、PostgreSQL の URL のクエリのキー（キー名の小文字にどれかを含めば除く）
+SECRET_QUERY_KEYS = ("password", "secret", "token")
+
+
+def index_url(url: str) -> dict[str, Any]:
+    """マシンの計画の索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る（#4044）。
+
+    SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL はパスワードと、キー名に `SECRET_QUERY_KEYS` を含む
+    クエリを除き、残りのクエリをキーの順に並べて組み直す。除いたものが無ければ `exact` は真。読めない URL は `UnsupportedUrl`。
+    """
+    path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
+    if path is not None:
+        return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
+    parsed = sa.engine.make_url(url)
+    query = {k: parsed.query[k] for k in sorted(parsed.query) if not any(s in k.lower() for s in SECRET_QUERY_KEYS)}
+    # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
+    rebuilt = sa.engine.URL.create(parsed.drivername, parsed.username, None, parsed.host, parsed.port, parsed.database, query)
+    exact = parsed.password is None and len(query) == len(parsed.query)
+    return {"url": rebuilt.render_as_string(hide_password=False), "exact": exact}
+
+
+def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]:
+    """索引の接続先 `db` から、開いてよい URL を解く。解けなければ None（#4044）。
+
+    相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので開かない。`exact` が偽なら、`environ` の
+    `NDF_PROGRESS_DB` が同じ接続先を指すときだけ、その値（認証情報を含む）を返す。
+    """
+    url = db.get("url")
+    if not isinstance(url, str):
+        return None
+    # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
+    if sqlite_path(url) is not None and not os.path.isabs(str(sa.engine.make_url(url).database)):
+        return None
+    if db.get("exact") is True:
+        return url
+    given = environ.get("NDF_PROGRESS_DB")
+    if given and index_url(given)["url"] == url:
+        return given
+    return None
 
 
 def _flock(handle: IO[str], exclusive: bool, path: Path) -> None:
@@ -418,23 +461,80 @@ def open_store(url: str, root: Path, now: Optional[datetime] = None) -> Store:
 NOT_READY = "ステートマシンの保存先か DB が無いか、今の NDF の形にそろっていない。ndf progress のコマンドで用意してから打ち直す"
 
 
-def open_existing(url: str, root: Path) -> Store:
+def _try_shared(path: Path) -> IO[str]:
+    """ロックのファイルを共有で待たずに取る。排他で持たれていれば（戻しの最中）閉じて `StoreInUse`。"""
+    handle = durable.open_lock_file(path)
+    if not durable_locks.try_flock(handle, fcntl.LOCK_SH):
+        handle.close()
+        raise durable.StoreInUse(f"ステートマシンの DB をほかのプロセスが戻している: {path}", (path,))
+    return handle
+
+
+def _readonly_engine(path: Optional[Path], url: str) -> sa.Engine:
+    """読み取り専用の Engine（接続はまだしない）。SQLite は `mode=ro` で待たずに開き、PRAGMA を打たない。
+
+    PostgreSQL（`path` が None）はトランザクションの始めに `SET TRANSACTION READ ONLY` を打つ。
+    """
+    if path is None:
+        engine = sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
+
+        @sa_event.listens_for(engine, "begin")
+        def _read_only(conn: sa.Connection) -> None:
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+
+        return engine
+
+    def _connect() -> sqlite3.Connection:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0)
+        conn.isolation_level = None
+        return conn
+
+    engine = sa.create_engine("sqlite://", creator=_connect, poolclass=sa.NullPool)
+
+    @sa_event.listens_for(engine, "begin")
+    def _begin(conn: sa.Connection) -> None:
+        conn.exec_driver_sql("BEGIN")
+
+    return engine
+
+
+def _existing_sqlite(path: Path, root: Path, read_only: bool, stack: ExitStack) -> sa.Engine:
+    """既にある SQLite の保存先と実ファイルを確かめ、ロックを `stack` に持たせて Engine を返す。無ければ `StoreNotReady`。
+
+    読み取り専用は、実ファイルを確かめてから `state.lock` → `<実ファイル>.lock` を共有で待たずに取る。同じプロセスが
+    `state.lock` を共有で持つので、その後の `hold_existing_store` も待たない。
+    """
+    if read_only:
+        if not path.is_file():
+            raise StoreNotReady(NOT_READY)
+        stack.callback(_try_shared(durable_locks.store_lock_path(root)).close)
+        stack.callback(_try_shared(Path(f"{path}{durable.LOCK_SUFFIX}")).close)
+    if not durable.hold_existing_store(root) or not path.is_file():
+        raise StoreNotReady(NOT_READY)
+    if read_only:
+        return _readonly_engine(path, str(path))
+    stack.enter_context(db_lock(path, exclusive=False))
+    return _sqlite_engine(path)
+
+
+def open_existing(url: str, root: Path, read_only: bool = False) -> Store:
     """既にある保存先と DB を、変えずに開く（判定の入力を読むだけの経路。#3959）。
 
     `open_store` と違い、保存先の作成・旧い形の退避・表の作成・`quick_check`・バックアップ・目印の更新をしない。
     SQLite の保存先が今の形でなければ、DB の実ファイルか今のバージョンの表が無ければ、何も書かずに `StoreNotReady`。
     表が新しすぎれば `StoreFormatNewer`。呼び手は使い終えたら `close` する（`with` で使える）。
+
+    `read_only` なら読み取り専用で開き、書き込み中の接続も、戻し（`ndf progress restore`）の終わりも待たない。戻しの
+    最中なら `StoreInUse`。SQLite は実ファイルを確かめてから `state.lock` → `<実ファイル>.lock` の順に共有で取る（#4044）。
     """
     path = sqlite_path(url)
     stack = ExitStack()
     try:
         if path is None:
-            store = Store(url, root, sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool), None, stack=stack)
+            engine = _readonly_engine(None, url) if read_only else sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
         else:
-            if not durable.hold_existing_store(root) or not path.is_file():
-                raise StoreNotReady(NOT_READY)
-            stack.enter_context(db_lock(path, exclusive=False))
-            store = Store(url, root, _sqlite_engine(path), path, stack=stack)
+            engine = _existing_sqlite(path, root, read_only, stack)
+        store = Store(url, root, engine, path, stack=stack)
         with _translated(store):
             found = _read_version(store.engine)
         if found is not None and found > SCHEMA_VERSION:
