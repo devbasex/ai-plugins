@@ -477,11 +477,11 @@ graph TD
 
 ## 設計の結果
 
-詳細設計は後の工程で `issue-3692-design-detail.md` に書く（新設する関数が 2 つ以上あるため）。
+詳細設計は [issue-3692-design-detail.md](./issue-3692-design-detail.md) にある（新設する関数が 2 つ以上あるため、別ファイルにした）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #3692 | 実装する | — | `scripts/ndf-next-parity/parity/schema.json`、`scripts/ndf-next-parity/parity/table.py`、`scripts/ndf-next-parity/parity/field/__init__.py`（新設）、`scripts/ndf-next-parity/parity/field/report.py`（新設）、`scripts/ndf-next-parity/parity/field/targets.json`（新設）、`scripts/ndf-next-parity/parity/field/records/p9-backfill.json`（新設）、`scripts/ndf-next-parity/parity/field/records/p9-run.json`（新設）、`scripts/ndf-next-parity/parity/field/local-logs.md`（新設）、`scripts/ndf-next-parity/parity/field/runs.md`（新設）、`scripts/ndf-next-parity/tests/test_field.py`（新設）、`scripts/ndf-next-parity/README.md`、`conftest.py`、`docs/specifications/ndf-rebuild-review-scope.md` |
+| #3692 | 実装する | — | `scripts/ndf-next-parity/parity/schema.json`、`scripts/ndf-next-parity/parity/table.py`、`scripts/ndf-next-parity/parity/field/__init__.py`（新設）、`scripts/ndf-next-parity/parity/field/report.py`（新設）、`scripts/ndf-next-parity/parity/field/targets.json`（新設）、`scripts/ndf-next-parity/parity/field/records/p9-backfill.json`（新設）、`scripts/ndf-next-parity/parity/field/records/p9-run.json`（新設）、`scripts/ndf-next-parity/parity/field/local-logs.md`（新設）、`scripts/ndf-next-parity/parity/field/runs.md`（新設）、`scripts/ndf-next-parity/tests/test_field.py`（新設）、`scripts/ndf-next-parity/tests/conftest.py`、`scripts/ndf-next-parity/README.md`、`conftest.py`、`docs/specifications/ndf-rebuild-review-scope.md` |
 
 `p9-final.json` は、p9 の最後のリリースの後に別の Pull Request で足す。最後のリリースの確認で使う実行の根拠も、この Pull Request で `runs.md` に足す。
 
