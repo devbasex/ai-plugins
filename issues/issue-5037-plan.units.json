@@ -148,7 +148,7 @@
     "plugins/ndf/src/ndf/core/release_config.py",
     "plugins/ndf/tests/core/test_definition_merge_approval.py"
    ],
-   "lines": 380,
+   "lines": 400,
    "criteria": [
     "5037:8"
    ],
@@ -158,7 +158,7 @@
   },
   {
    "id": "T9",
-   "title": "定義を変えるマージになる PR の承認ゲートを省かない",
+   "title": "定義を変える PR の承認ゲートを省かない",
    "files": [
     "plugins/ndf/src/ndf/progress/gate/checks.py",
     "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
@@ -304,6 +304,7 @@
     "plugins/ndf/skills/development-workflow/references/asking.md",
     "plugins/ndf/skills/development-workflow/references/pace.md",
     "plugins/ndf/skills/development-workflow/references/project-mvv.md",
+    "plugins/ndf/skills/development-workflow/references/stage-completeness.md",
     "plugins/ndf/skills/decision-request/SKILL.md",
     "plugins/ndf/skills/design/SKILL.md",
     "plugins/ndf/skills/design/references/decisions.md",
@@ -325,7 +326,27 @@
     "T9",
     "T12",
     "T14",
-    "T15"
+    "T15",
+    "T17"
+   ]
+  },
+  {
+   "id": "T17",
+   "title": "手元に定義があるリポジトリの直接のマージを止める",
+   "files": [
+    "plugins/ndf/src/ndf/domains/hooks/strict.py",
+    "plugins/ndf/contracts/hooks/guards.json",
+    "plugins/ndf/contracts/limits/hook.git-rev-parse.json",
+    "plugins/ndf/tests/domains/hooks/test_strict.py"
+   ],
+   "lines": 150,
+   "criteria": [
+    "5037:7",
+    "5037:8"
+   ],
+   "after": [
+    "T5",
+    "T12"
    ]
   }
  ],
@@ -520,6 +541,22 @@
    ]
   },
   {
+   "name": "直接のマージを止める",
+   "tasks": [
+    "T17"
+   ],
+   "after": [
+    {
+     "unit": "定義の取得と参照コマンド",
+     "reason": "ENVIRONMENTS_FILE を使う"
+    },
+    {
+     "unit": "マージの前の承認の確かめ",
+     "reason": "案内する先の ndf ci merge が定義を変えるマージを確かめてから止める"
+    }
+   ]
+  },
+  {
    "name": "手順書とエージェント定義",
    "tasks": [
     "T16"
@@ -544,6 +581,10 @@
     {
      "unit": "cross-refactoring の指示",
      "reason": "指示にブロックが載ることを書く"
+    },
+    {
+     "unit": "直接のマージを止める",
+     "reason": "guard の拒否を手順書に書く"
     }
    ]
   }

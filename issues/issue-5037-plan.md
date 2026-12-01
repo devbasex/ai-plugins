@@ -26,6 +26,9 @@
 | `docs/contracts/files.md` | Task 4 |
 | `docs/contracts/ndf-settings.md` | Task 4 |
 | `src/ndf/core/production_merge.py` | Task 5・8 |
+| `src/ndf/domains/hooks/strict.py` | Task 17 |
+| `contracts/hooks/guards.json` | Task 17 |
+| `contracts/limits/hook.git-rev-parse.json` | Task 17 |
 | `src/ndf/domains/records/environments.py` | Task 5 |
 | `src/ndf/domains/records/cli.py` | Task 5 |
 | `contracts/domains/entrypoints.json` | Task 5 |
@@ -69,6 +72,7 @@
 | `skills/development-workflow/references/asking.md` | Task 16 |
 | `skills/development-workflow/references/pace.md` | Task 16 |
 | `skills/development-workflow/references/project-mvv.md` | Task 16 |
+| `skills/development-workflow/references/stage-completeness.md` | Task 16 |
 | `skills/decision-request/SKILL.md` | Task 16 |
 | `skills/design/SKILL.md` | Task 16 |
 | `skills/design/references/decisions.md` | Task 16 |
@@ -127,15 +131,15 @@
 
 ### Task 8: 定義を変えるマージかの判定
 - **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py`・`tests/core/test_definition_merge_approval.py`
-- **変更内容:** `pr_touches`、`DefinitionFacts`・`DefinitionMerge`・`definition_selections`・`definition_facts_of`・`definition_merge`・`read_definition_merge`、`ConfigPair`・`_selections`・`read_pair`
+- **変更内容:** `production_of`・`pr_touches`（本番ブランチ宛ての起点との比べと `touches` を含む）、`DefinitionFacts`・`DefinitionMerge`・`definition_selections`・`definition_facts_of`・`definition_merge`・`read_definition_merge`、`ConfigPair`・`_selections`・`read_pair`
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（詳細設計の判定表、値が同じなら要求が増えない、読めなければ真）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（詳細設計の判定表、本番ブランチ宛ての持ち込みは真で承認済みの内容を運ぶ PR は偽、値が同じなら要求が増えない、読めなければ真）→ 通す最小実装 → 整理
 
-### Task 9: 定義を変えるマージになる PR の承認ゲートを省かない
+### Task 9: 定義を変える PR の承認ゲートを省かない
 - **対象ファイル:** `src/ndf/progress/gate/checks.py`・`src/ndf/domains/records/mvv_gate.py`・`tests/domains/records/test_mvv_gate_skip.py`
 - **変更内容:** `definition_refusal`、`mvv_gate` の `_target`・`_bound`
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（定義を変える PR は判定が follow でも省かない、head が古いだけの PR は省ける）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（定義を変える PR は判定が follow でも省かない、head が古いだけの PR と承認済みの定義を本番へ運ぶ PR は省ける）→ 通す最小実装 → 整理
 
 ### Task 10: 承認の証跡と提示の値に「定義が変わる」を持たせる
 - **対象ファイル:** `src/ndf/core/merge_approval.py`・`src/ndf/core/release_approval.py`・`src/ndf/progress/approval_decide.py`・`tests/core/test_definition_merge_approval.py`
@@ -174,10 +178,16 @@
 - **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る）→ 通す最小実装 → 整理
 
 ### Task 16: 手順書とエージェント定義を当たる範囲へ向ける
-- **対象ファイル:** `agents/data-analyst.md`・`skills/development-workflow/SKILL.md`・`skills/development-workflow/references/asking.md`・`skills/development-workflow/references/pace.md`・`skills/development-workflow/references/project-mvv.md`・`skills/decision-request/SKILL.md`・`skills/design/SKILL.md`・`skills/design/references/decisions.md`・`skills/requirements-design/SKILL.md`・`skills/fix/SKILL.md`・`skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-refactoring/SKILL.md`・`skills/backlog-refinement/references/research.md`
-- **変更内容:** 詳細設計の「手順書とエージェント定義・用語集」の表のとおり。当たる範囲は書き写さず共通原則を指す。`merged`・`release` の C4 の承認は変えない。用語集の 4 語は設計 PR で足したので変えない
+- **対象ファイル:** `agents/data-analyst.md`・`skills/development-workflow/SKILL.md`・`skills/development-workflow/references/asking.md`・`skills/development-workflow/references/pace.md`・`skills/development-workflow/references/project-mvv.md`・`skills/development-workflow/references/stage-completeness.md`・`skills/decision-request/SKILL.md`・`skills/design/SKILL.md`・`skills/design/references/decisions.md`・`skills/requirements-design/SKILL.md`・`skills/fix/SKILL.md`・`skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-refactoring/SKILL.md`・`skills/backlog-refinement/references/research.md`
+- **変更内容:** 詳細設計の「手順書とエージェント定義・用語集」の表のとおり（`production-merge.md` は Task 12）。当たる範囲は書き写さず共通原則を指す。`merged`・`release` の C4 の承認は変えない。用語集の 4 語は設計 PR で足したので変えない
 - **満たす受け入れ条件:** 5037:2・5037:11・5037:12
 - **進め方:** テスト駆動を適用しない（文書で、`.md` の文言を照合するテストは書かない方針のため）
+
+### Task 17: 手元に定義があるリポジトリの直接のマージを止める
+- **対象ファイル:** `src/ndf/domains/hooks/strict.py`・`contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json`・`tests/domains/hooks/test_strict.py`
+- **変更内容:** `_has_definition`、`_judge` の拒否、guard の説明と上限の行
+- **満たす受け入れ条件:** 5037:7・5037:8
+- **進め方:** 失敗するテスト（詳細設計の「直接のマージを止める hook」の単体テストの観点。定義の無いリポジトリの今のテストはそのまま通す）→ 通す最小実装 → 整理
 
 ## レビューの単位
 
@@ -189,7 +199,7 @@
 | 定義の取得と参照コマンド | Task 5 | 5037:4・5037:6・5037:7 | 380 | 2 | 当たる範囲と定義の形（environments.current が definition_of・block と定義のスキーマを使う） | 5 |  |
 | 当たらない判定の突き合わせと伏せ方 | Task 6 | 5037:14 | 280 | 1 | 無し | 4 |  |
 | MVV 判定 | Task 7 | 5037:4・5037:9・5037:13・5037:14・5037:15 | 390 | 3 | 定義の取得と参照コマンド（mvv_gate が environments.current を打つ）、当たらない判定の突き合わせと伏せ方（may_skip が unmatched_exemptions を使い、同じ checks.py を触る） | 6 |  |
-| 定義を変えるマージの判定 | Task 8 | 5037:8 | 380 | 3 | 定義の取得と参照コマンド（start_of と ENVIRONMENTS_FILE を使い、同じ production_merge.py を触る） | 7 |  |
+| 定義を変えるマージの判定 | Task 8 | 5037:8 | 400 | 3 | 定義の取得と参照コマンド（start_of と ENVIRONMENTS_FILE を使い、同じ production_merge.py を触る） | 7 |  |
 | 承認ゲートを省かない検査 | Task 9 | 5037:8 | 140 | 4 | MVV 判定（同じ checks.py と mvv_gate.py を触る）、定義を変えるマージの判定（definition_refusal が DefinitionMerge を受ける） | 10 |  |
 | 承認の証跡の値 | Task 10 | 5037:8 | 300 | 4 | 定義を変えるマージの判定（同じ test_definition_merge_approval.py に足し、判定の値を証跡の条件の前提にする） | 11 |  |
 | 承認の提示と回答 | Task 11 | 5037:8 | 380 | 5 | 承認の証跡の値（Need・MergeRow.definition・Fixed.definition を使う）、当たらない判定の突き合わせと伏せ方（同じ asking.py を触る）、定義を変えるマージの判定（targets と trail が definition_merge を呼ぶ） | 13 |  |
@@ -197,7 +207,8 @@
 | cross-review の当たらない判定 | Task 14 | 5037:13・5037:14 | 400 | 4 | cross-review の指示（同じ drive.py・fixer.py・reviewing.py を触り、_Run の有効な名前を使う）、当たらない判定の突き合わせと伏せ方（journal が unmatched_exemptions と EXEMPT_ITEM を使う） | 12 |  |
 | マージの前の承認の確かめ | Task 12 | 5037:7・5037:8 | 390 | 6 | ci_cli の分割（分割した後の ci_cli.py に足す）、定義を変えるマージの判定（_merge が definition_merge を打つ）、承認の証跡の値（Need を使って証跡を数える）、承認の提示と回答（承認を書く経路が先に無いと、定義を変える PR を承認してもマージできない）、cross-review の当たらない判定（同じ result.schema.json を触る） | 14 |  |
 | cross-refactoring の指示 | Task 15 | 5037:10 | 100 | 3 | 定義の取得と参照コマンド（environments.current のブロックを指示に載せる） | 9 |  |
-| 手順書とエージェント定義 | Task 16 | 5037:2・5037:11・5037:12 | 150 | 7 | MVV 判定（手順書が実装した exempted と記録の形を書く）、承認ゲートを省かない検査（定義の変更を省かないことを書く）、マージの前の承認の確かめ（definition_unapproved の終え方と合わせる）、cross-review の当たらない判定（needs_user の扱いを書く）、cross-refactoring の指示（指示にブロックが載ることを書く） | 15 |  |
+| 直接のマージを止める | Task 17 | 5037:7・5037:8 | 150 | 7 | 定義の取得と参照コマンド（ENVIRONMENTS_FILE を使う）、マージの前の承認の確かめ（案内する先の ndf ci merge が定義を変えるマージを確かめてから止める） | 15 |  |
+| 手順書とエージェント定義 | Task 16 | 5037:2・5037:11・5037:12 | 150 | 8 | MVV 判定（手順書が実装した exempted と記録の形を書く）、承認ゲートを省かない検査（定義の変更を省かないことを書く）、マージの前の承認の確かめ（definition_unapproved の終え方と合わせる）、cross-review の当たらない判定（needs_user の扱いを書く）、cross-refactoring の指示（指示にブロックが載ることを書く）、直接のマージを止める（guard の拒否を手順書に書く） | 16 |  |
 
 単位の外: #5037:16（リリース後、リリース後テスト）
 
@@ -207,11 +218,12 @@
 | --- | --- | --- | --- |
 | 1 | ci_cli の分割、cross-review の drive の分割、当たる範囲と定義の形、当たらない判定の突き合わせと伏せ方 | ci_cli の分割: cross-review の drive の分割、当たる範囲と定義の形、定義の取得と参照コマンド、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示<br>cross-review の drive の分割: ci_cli の分割、当たる範囲と定義の形、定義の取得と参照コマンド、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-refactoring の指示<br>当たる範囲と定義の形: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方<br>当たらない判定の突き合わせと伏せ方: ci_cli の分割、cross-review の drive の分割、当たる範囲と定義の形、定義の取得と参照コマンド、定義を変えるマージの判定、承認の証跡の値、cross-review の指示、cross-refactoring の指示 | 無し |
 | 2 | 定義の取得と参照コマンド | 定義の取得と参照コマンド: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方 | 当たる範囲と定義の形 → 定義の取得と参照コマンド: environments.current が definition_of・block と定義のスキーマを使う |
-| 3 | MVV 判定、定義を変えるマージの判定、cross-review の指示、cross-refactoring の指示 | MVV 判定: ci_cli の分割、cross-review の drive の分割、定義を変えるマージの判定、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ、cross-refactoring の指示<br>定義を変えるマージの判定: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示<br>cross-review の指示: ci_cli の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-refactoring の指示<br>cross-refactoring の指示: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ | 定義の取得と参照コマンド → MVV 判定: mvv_gate が environments.current を打つ<br>当たらない判定の突き合わせと伏せ方 → MVV 判定: may_skip が unmatched_exemptions を使い、同じ checks.py を触る<br>定義の取得と参照コマンド → 定義を変えるマージの判定: start_of と ENVIRONMENTS_FILE を使い、同じ production_merge.py を触る<br>cross-review の drive の分割 → cross-review の指示: 分割した後の drive.py に足す<br>定義の取得と参照コマンド → cross-review の指示: environments.current のブロックを指示に載せる<br>定義の取得と参照コマンド → cross-refactoring の指示: environments.current のブロックを指示に載せる |
-| 4 | 承認ゲートを省かない検査、承認の証跡の値、cross-review の当たらない判定 | 承認ゲートを省かない検査: ci_cli の分割、cross-review の drive の分割、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ、cross-refactoring の指示<br>承認の証跡の値: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、承認ゲートを省かない検査、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示<br>cross-review の当たらない判定: ci_cli の分割、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-refactoring の指示 | MVV 判定 → 承認ゲートを省かない検査: 同じ checks.py と mvv_gate.py を触る<br>定義を変えるマージの判定 → 承認ゲートを省かない検査: definition_refusal が DefinitionMerge を受ける<br>定義を変えるマージの判定 → 承認の証跡の値: 同じ test_definition_merge_approval.py に足し、判定の値を証跡の条件の前提にする<br>cross-review の指示 → cross-review の当たらない判定: 同じ drive.py・fixer.py・reviewing.py を触り、_Run の有効な名前を使う<br>当たらない判定の突き合わせと伏せ方 → cross-review の当たらない判定: journal が unmatched_exemptions と EXEMPT_ITEM を使う |
+| 3 | MVV 判定、定義を変えるマージの判定、cross-review の指示、cross-refactoring の指示 | MVV 判定: ci_cli の分割、cross-review の drive の分割、定義を変えるマージの判定、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ、cross-refactoring の指示、直接のマージを止める<br>定義を変えるマージの判定: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示<br>cross-review の指示: ci_cli の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-refactoring の指示<br>cross-refactoring の指示: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ、直接のマージを止める | 定義の取得と参照コマンド → MVV 判定: mvv_gate が environments.current を打つ<br>当たらない判定の突き合わせと伏せ方 → MVV 判定: may_skip が unmatched_exemptions を使い、同じ checks.py を触る<br>定義の取得と参照コマンド → 定義を変えるマージの判定: start_of と ENVIRONMENTS_FILE を使い、同じ production_merge.py を触る<br>cross-review の drive の分割 → cross-review の指示: 分割した後の drive.py に足す<br>定義の取得と参照コマンド → cross-review の指示: environments.current のブロックを指示に載せる<br>定義の取得と参照コマンド → cross-refactoring の指示: environments.current のブロックを指示に載せる |
+| 4 | 承認ゲートを省かない検査、承認の証跡の値、cross-review の当たらない判定 | 承認ゲートを省かない検査: ci_cli の分割、cross-review の drive の分割、承認の証跡の値、承認の提示と回答、cross-review の指示、cross-review の当たらない判定、マージの前の承認の確かめ、cross-refactoring の指示、直接のマージを止める<br>承認の証跡の値: ci_cli の分割、cross-review の drive の分割、当たらない判定の突き合わせと伏せ方、MVV 判定、承認ゲートを省かない検査、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示<br>cross-review の当たらない判定: ci_cli の分割、MVV 判定、定義を変えるマージの判定、承認ゲートを省かない検査、承認の証跡の値、承認の提示と回答、cross-refactoring の指示 | MVV 判定 → 承認ゲートを省かない検査: 同じ checks.py と mvv_gate.py を触る<br>定義を変えるマージの判定 → 承認ゲートを省かない検査: definition_refusal が DefinitionMerge を受ける<br>定義を変えるマージの判定 → 承認の証跡の値: 同じ test_definition_merge_approval.py に足し、判定の値を証跡の条件の前提にする<br>cross-review の指示 → cross-review の当たらない判定: 同じ drive.py・fixer.py・reviewing.py を触り、_Run の有効な名前を使う<br>当たらない判定の突き合わせと伏せ方 → cross-review の当たらない判定: journal が unmatched_exemptions と EXEMPT_ITEM を使う |
 | 5 | 承認の提示と回答 | 承認の提示と回答: ci_cli の分割、cross-review の drive の分割、MVV 判定、承認ゲートを省かない検査、cross-review の指示、cross-review の当たらない判定、cross-refactoring の指示 | 承認の証跡の値 → 承認の提示と回答: Need・MergeRow.definition・Fixed.definition を使う<br>当たらない判定の突き合わせと伏せ方 → 承認の提示と回答: 同じ asking.py を触る<br>定義を変えるマージの判定 → 承認の提示と回答: targets と trail が definition_merge を呼ぶ |
 | 6 | マージの前の承認の確かめ | マージの前の承認の確かめ: MVV 判定、承認ゲートを省かない検査、cross-refactoring の指示 | ci_cli の分割 → マージの前の承認の確かめ: 分割した後の ci_cli.py に足す<br>定義を変えるマージの判定 → マージの前の承認の確かめ: _merge が definition_merge を打つ<br>承認の証跡の値 → マージの前の承認の確かめ: Need を使って証跡を数える<br>承認の提示と回答 → マージの前の承認の確かめ: 承認を書く経路が先に無いと、定義を変える PR を承認してもマージできない<br>cross-review の当たらない判定 → マージの前の承認の確かめ: 同じ result.schema.json を触る |
-| 7 | 手順書とエージェント定義 | 手順書とエージェント定義: 無し | MVV 判定 → 手順書とエージェント定義: 手順書が実装した exempted と記録の形を書く<br>承認ゲートを省かない検査 → 手順書とエージェント定義: 定義の変更を省かないことを書く<br>マージの前の承認の確かめ → 手順書とエージェント定義: definition_unapproved の終え方と合わせる<br>cross-review の当たらない判定 → 手順書とエージェント定義: needs_user の扱いを書く<br>cross-refactoring の指示 → 手順書とエージェント定義: 指示にブロックが載ることを書く |
+| 7 | 直接のマージを止める | 直接のマージを止める: MVV 判定、承認ゲートを省かない検査、cross-refactoring の指示 | 定義の取得と参照コマンド → 直接のマージを止める: ENVIRONMENTS_FILE を使う<br>マージの前の承認の確かめ → 直接のマージを止める: 案内する先の ndf ci merge が定義を変えるマージを確かめてから止める |
+| 8 | 手順書とエージェント定義 | 手順書とエージェント定義: 無し | MVV 判定 → 手順書とエージェント定義: 手順書が実装した exempted と記録の形を書く<br>承認ゲートを省かない検査 → 手順書とエージェント定義: 定義の変更を省かないことを書く<br>マージの前の承認の確かめ → 手順書とエージェント定義: definition_unapproved の終え方と合わせる<br>cross-review の当たらない判定 → 手順書とエージェント定義: needs_user の扱いを書く<br>cross-refactoring の指示 → 手順書とエージェント定義: 指示にブロックが載ることを書く<br>直接のマージを止める → 手順書とエージェント定義: guard の拒否を手順書に書く |
 
 ## リファクタリングの時機
 
@@ -227,6 +239,7 @@
 | --- | --- |
 | 回答のスキーマに `exempted` を必須で足すため、指示・形の確かめ・偽の回答のどれかが古いと MVV 判定が承認ゲートを省かなくなる | Task 7 で 1 つの単位にまとめて入れる。Task 3 の退行テストで定義の無いプロジェクトの条件を固定する |
 | 承認を書く経路より先にマージの確かめが入ると、定義を変える PR をマージできない | 「承認の提示と回答」の単位を「マージの前の承認の確かめ」より先にマージする |
+| マージの確かめより先に hook が入ると、案内した先の `ndf ci merge` が定義を確かめない | 「直接のマージを止める」の単位を「マージの前の承認の確かめ」の後にマージする |
 | `crossrefactor/drive.py` は 983 行で、Task 15 の追加が 16 行を超えると上限に当たる | 追加は `environments.current` の呼び出しと受け渡しに限る。超えるなら、組み立てを呼ぶ側の別モジュールへ置く |
 | `.ndf/` のほかの設定を変える PR を止める直し（#4471 https://github.com/devbasex/ai-plugins/issues/4471 ）が同じ `progress/gate/checks.py` を触りうる | 先に入った側へ、後の単位がベースを取り込んで合わせる |
 

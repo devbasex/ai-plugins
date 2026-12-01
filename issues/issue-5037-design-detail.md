@@ -16,6 +16,8 @@ plugins/ndf/
 │   ├── data/review-criteria.json
 │   ├── domains/entrypoints.json
 │   ├── domains/ndf-files.json
+│   ├── hooks/guards.json
+│   ├── limits/hook.git-rev-parse.json
 │   └── schemas/
 │       ├── ndf-settings/environments.schema.json *
 │       ├── mvv-verdict.schema.json
@@ -28,6 +30,7 @@ plugins/ndf/
     ├── core/merge_approval.py
     ├── core/release_approval.py
     ├── ci_cli.py
+    ├── domains/hooks/strict.py
     ├── progress/model.py
     ├── progress/store.py
     ├── progress/approval_decide.py
@@ -66,7 +69,9 @@ plugins/ndf/
 | `src/ndf/progress/gate/targets.py` | 変更 | 承認ゲートの対象の値として「定義が変わる」を読み取る | `core.release_config` | `TargetReader` | `read`（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | 回答の突き合わせと証跡に「定義が変わる」を足す | `core.merge_approval` | モジュール | `_check_presented`・`_trail_by`・`_post_trail`・`_note_posting`（変更） |
 | `src/ndf/progress/approval_decide.py` | 変更 | 取り消しの対象を定義の承認へ広げる | `core.merge_approval` | モジュール | `_answer_target_of`（変更） |
-| `src/ndf/core/production_merge.py` | 変更 | 起点の名前と「PR が変えるか」の純粋な判定 | `ndf.identity` | モジュール | `ENVIRONMENTS_FILE`・`start_of`・`pr_touches`（新設） |
+| `src/ndf/core/production_merge.py` | 変更 | 起点と本番ブランチの名前と「PR が変えるか」の純粋な判定 | `ndf.identity` | モジュール | `ENVIRONMENTS_FILE`・`start_of`・`production_of`・`pr_touches`（新設） |
+| `src/ndf/domains/hooks/strict.py` | 変更 | 手元に定義があるリポジトリの直接の `gh pr merge` を止める | `core.production_merge`・`tables` | モジュール | `_has_definition`（新設）、`_judge`（変更） |
+| `contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json` | 変更 | guard の説明と、読む上限の行 | — | — | — |
 | `src/ndf/core/release_config.py` | 変更 | 設定の照会に定義の読み取りを載せ、定義を変えるマージかを決める | `adapters.github`・`production_merge` | モジュール | `DefinitionFacts`・`DefinitionMerge`・`definition_selections`・`definition_facts_of`・`definition_merge`・`read_definition_merge`（新設）、`ConfigPair`・`_selections`・`read_pair`（変更） |
 | `src/ndf/core/merge_approval.py` | 変更 | 証跡の行に「定義が変わる」を持たせ、数える条件を分ける | — | モジュール | `Need`・`DEFINITION_LINE`（新設）、`MergeRow`・`render_merge_row`・`_parse_merge_row`・`_live_approvals`・`merge_judgment`・`write_answer_row`・`_not_voided`・`_queued_on_another`（変更） |
 | `src/ndf/core/release_approval.py` | 変更 | 提示に固定する値に「定義が変わる」を足す | — | モジュール | `Fixed`・`render_request`・`_fixed_of`・`fixed_mismatch`（変更） |
@@ -76,7 +81,7 @@ plugins/ndf/
 | `src/ndf/domains/crossreview/*.py` | 変更 | 指示にブロックを足し、`exempted` を受けて突き合わせ、要約に載せる | `environments`・`progress.gate.checks` | `FindingJournal`・モジュール | 下の「cross-review」のセクション |
 | `src/ndf/domains/crossrefactor/{prompt_decide,drive}.py` | 変更 | 提案と計画の指示にブロックを足す | `environments` | モジュール | `propose`・`plan`（変更） |
 | 手順書・エージェント定義・用語集（`skills/`・`agents/`・`docs/`） | 変更 | 当たる範囲を共通原則へ指し、語を足す | — | — | — |
-| テスト（`tests/` の 10 ファイル。2 つは新設） | 新設 / 変更 | 各セクションの「単体テストの観点」を確かめる | — | — | — |
+| テスト（`tests/` の 11 ファイル。2 つは新設） | 新設 / 変更 | 各セクションの「単体テストの観点」を確かめる | — | — | — |
 
 ## 共通原則・スキーマ・保存先の表
 
@@ -95,6 +100,8 @@ plugins/ndf/
 | `mvv-validation.schema.json` | 行に任意の `exempted`（同じ形の配列）を足す |
 | `result.schema.json` | cross-review の `outputs.exempted`（要素は同じ形。`matched` の真偽を足す）を足す |
 | `causes/definition_unapproved.json` | 停止の種類の表の行。打ち直しでは直らず、承認が要ると書く |
+| `hooks/guards.json` | `merge-production` の `summary` に定義があるときの拒否を足し、`limits` に `hook.git-rev-parse` を足す |
+| `limits/hook.git-rev-parse.json` | `read_by` に `ndf.domains.hooks.strict` を足し、`summary` を参照と tree の読み取りに合わせる |
 | `review-criteria.json` | 相手役と修正担当の結果の JSON の形の説明に `exempted` を足す（置く場所は設計書の「`exempted` の場所」の表） |
 
 ## 定義の読み取りの判断（`environments_decide.py`）
@@ -233,8 +240,8 @@ plugins/ndf/
 | `prompt` | `mvv_material_decide.py` | 変更 | `(redlines: Mapping[str, str], scope: str, materials: Mapping[str, str]) -> str` | レッドラインの一覧の直後に当たる範囲と定義のブロック `scope` を置く |
 | `_judge_inputs` | `mvv_gate.py` | 変更 | `(gate_name: str, number: int, project: str, body: Optional[str], rows: list[dict[str, Any]], scope: str) -> dict[str, str]` | 材料に `scope` を渡す |
 | `_judge_pull` | `mvv_gate.py` | 変更 | 変えない | ベースの MVV を読んだ後に `environments.current(root, remote)` を打ち、ブロックを材料へ、有効な名前を `MvvFacts.exempt_names` へ、定義を読んだコミットを出力へ渡す |
-| `_target` | `mvv_gate.py` | 変更 | `(hub: GitHub, pull: Pull, paths: Sequence[str]) -> tuple[dict[str, Any], dict[str, Optional[tuple[str, ...]]], list[Unread], DefinitionMerge]` | 今の照会に `release_config.definition_selections` を載せ、`definition_merge` で定義を変えるマージかを決めて返す |
-| `_bound` | `mvv_gate.py` | 変更 | 変えない | `_target` の 4 つ目が定義を変えるマージなら `checks.definition_refusal` の理由で省かない |
+| `_target` | `mvv_gate.py` | 変更 | `(hub: GitHub, pull: Pull, paths: Sequence[str]) -> tuple[dict[str, Any], dict[str, Optional[tuple[str, ...]]], list[Unread], DefinitionMerge]` | 今の照会に `release_config.definition_selections` を載せ、`definition_merge` の値を返す |
+| `_bound` | `mvv_gate.py` | 変更 | 変えない | `_target` の 4 つ目の `touches` が真なら `checks.definition_refusal` の理由で省かない |
 | `VERDICT_DETAILS` | `mvv_decide.py` | 変更 | 定数 | `exempted` を足し、記録の行と再利用の行へコピーする |
 
 - `_judge_pull`
@@ -248,7 +255,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_judge_pull` | 定義を読めない | `environments.current` が `unreadable` | 返り値の `state` | 既定値で続ける。ブロックは「読めない」を書き、`exempt_names` は空集合にする | 判定は打つ。当たらない判定はどれも定義に合わず、承認ゲートを省かない | 次の判定で読み直す |
-| `_target` | 定義を変えるマージかを決める値を読めない | 分岐点・起点のブランチを読めない | `definition_merge` | 定義を変えるマージとして扱う | 省かない理由に「定義を変えるマージかを確かめられない」 | 打ち直せる |
+| `_target` | PR が定義を変えるかを決める値を読めない | 分岐点・起点のブランチを読めない | `definition_merge` | `changes` と `touches` を真として扱う | 省かない理由に「定義を変えるかを確かめられない」 | 打ち直せる |
 | `_target` | 照会の失敗 | GitHub | `GitHubError` | これまでどおり省かない | これまでどおり | これまでどおり |
 
 ### 単体テストの観点
@@ -256,7 +263,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `prompt` | 一覧の後ろにブロックが載る（条件 9） | 定義が無いとき「定義が無い」が載る | 読めないとき「定義を読めない」が載る |
-| `_bound` | 定義を変えない PR は今までどおり省ける | head が古いだけの PR は省ける | 定義のファイルを足す・変える・消す・名前を変える PR と、定義の内容が変わる起点の指定の変更は、判定が follow でも承認ゲートを省かない（条件 8） |
+| `_bound` | 定義を変えない PR は今までどおり省ける | head が古いだけの PR と、起点で承認済みの定義を本番へ運ぶ PR は省ける | 定義のファイルを足す・変える・消す・名前を変える PR と、定義の内容が変わる起点の指定の変更は、判定が follow でも承認ゲートを省かない（条件 8） |
 | `VERDICT_DETAILS` | `exempted` が記録の行と再利用の行にコピーされる（条件 14） | 空の配列も写る | — |
 
 ## 承認ゲートの機械の検査と表示（`checks.py`・`model.py`・`asking.py`）
@@ -269,7 +276,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `unmatched_exemptions` | `checks.py` | 新設 | `(exempted: object, names: frozenset[str]) -> list[dict[str, Any]]` | 当たらない判定のうち、番号が C1〜C4 でないか名前が `names` に無いもの（形の違う要素を含む）を並べる。MVV 判定と cross-review が使う唯一の突き合わせ |
 | `check_exempted` | `checks.py` | 新設 | `(f: MvvFacts, verdict: Any) -> Optional[str]` | 突き合わせに外れた件があれば省かない理由を返す。理由には件数と、形に合う番号だけを書く |
-| `definition_refusal` | `checks.py` | 新設 | `(merge: DefinitionMerge) -> Optional[str]` | 定義を変えるマージなら省かない理由を返す |
+| `definition_refusal` | `checks.py` | 新設 | `(merge: DefinitionMerge) -> Optional[str]` | `touches` が真なら省かない理由を返す |
 | `MvvFacts` | `checks.py` | 変更 | 欄 `exempt_names: frozenset[str] = frozenset()` を足す | 有効な環境の名前を検査へ渡す |
 | `well_formed` | `checks.py` | 変更 | 変えない | `exempted` が配列で、要素が 3 つの空でない文字列の object であることも求める |
 | `may_skip` | `checks.py` | 変更 | 変えない | `boundary` の検査の後に `check_exempted` を通す |
@@ -328,39 +335,46 @@ plugins/ndf/
 
 ## 定義を変えるマージかの判定（`production_merge.py`・`release_config.py`）
 
-満たす決定: 決定 12・14、受け入れ条件 8、I4・I6
+満たす決定: 決定 12・14・16、受け入れ条件 7・8、I4・I6
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `start_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から開発の起点の名前を決める（表は「定義の取得」の節） |
-| `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える対象」の 3 ステップの判定。`fork` は値が違うときだけ呼ぶ |
+| `production_of` | `production_merge.py` | 新設 | `(text: Optional[str]) -> Optional[str]` | 同じ本文の `branch_strategy.branches.production`。ファイルか欄が無ければ None（壊れた本文は `start_of` が先に None を返す） |
+| `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える」の 3 ステップの判定。`tip` と `fork` は比べる相手のブランチ（マージ先か起点）のもの。`fork` は値が違うときだけ呼ぶ |
 | `DefinitionFacts` | `release_config.py` | 新設 | 型（`default_branch`・`default_config: FileAt`・`base_env: Optional[str]`・`head_env: Optional[str]`） | 1 回の照会で取った、定義と起点の判定に要る値。`*_env` は blob の oid |
-| `DefinitionMerge` | `release_config.py` | 新設 | 型（`changes: bool`・`reasons: tuple[str, ...]`） | 定義を変えるマージか、と当たった対象（定義の変更・起点の指定の変更・読めない） |
+| `DefinitionMerge` | `release_config.py` | 新設 | 型（`changes: bool`・`touches: bool`・`reasons: tuple[str, ...]`） | `changes` は定義を変えるマージか（マージの確かめと承認の値が使う）。`touches` は承認ゲートの検査が使う値。`reasons` は当たった対象（定義の変更・起点の指定の変更・起点に無い定義の持ち込み・読めない） |
 | `definition_selections` | `release_config.py` | 新設 | `(base_ref: str, head_sha: str) -> dict[str, str]` | 照会に載せる選択（マージ先と head の定義の oid、既定ブランチの設定の本文と oid） |
 | `definition_facts_of` | `release_config.py` | 新設 | `(got: Mapping[str, Any], repo: str) -> DefinitionFacts` | 照会の応答から `DefinitionFacts` を作る |
-| `definition_merge` | `release_config.py` | 新設 | `(hub: GitHub, pair: ConfigPair) -> DefinitionMerge` | 定義を変えるマージかを決める。値が違うときだけ分岐点と起点のブランチを読む |
+| `definition_merge` | `release_config.py` | 新設 | `(hub: GitHub, pair: ConfigPair) -> DefinitionMerge` | `changes` と `touches` を決める。値が違うときだけ分岐点と起点のブランチを読む |
 | `read_definition_merge` | `release_config.py` | 新設 | `(hub: GitHub, number: int, base_ref: str, head_sha: str) -> DefinitionMerge` | `read_pair` を打って `definition_merge` を返す（承認ゲートの対象の読み手が使う） |
 | `ConfigPair` | `release_config.py` | 変更 | 欄 `definition: Optional[DefinitionFacts] = None` を足す | 応答の定義の値を持つ |
 | `_selections`・`read_pair` | `release_config.py` | 変更 | 変えない | `definition_selections` を載せ、`definition_facts_of` を `ConfigPair` に入れる |
 
 - `definition_merge`
-  - 事後条件: 次の 2 つを順に決め、どちらかに当たれば `changes` が真。
-    1. マージ先が開発の起点（`start_of(既定の設定, 既定)` と同じ名前）のとき、`pr_touches(base_env, head_env, 分岐点の定義の oid)`
+  - 事後条件: `changes` は、次の 3 つのどれかに当たれば真。起点と本番の名前は、既定ブランチの設定から `start_of`・`production_of` で決める
+    1. マージ先が開発の起点のとき、`pr_touches(base_env, head_env, 分岐点の定義の oid)`
     2. マージ先が既定ブランチのとき、次の順で決める
        - 起点の名前を `pr_touches(マージ先の起点, head の起点, 分岐点の起点)` に渡し、PR が起点の名前を変えるかを決める
        - 変えると決まったら、変更の前後の起点のブランチにある定義の oid を比べ、違えば当たる。両方のブランチに定義が無ければ同じとみなす
-  - 判定に要る値が 1 つでも読めなければ `changes` が真で、`reasons` に「読めない」を置く
+    3. マージ先が本番ブランチで起点と違うとき、次のどちらかで当たる
+       - 定義の内容: `pr_touches(base_env, head_env, 分岐点の oid)` が真で、`pr_touches(起点の先頭の oid, head_env, 起点と head の分岐点の oid)` も真
+       - 起点の名前: PR がマージ先の起点の名前を変え（2 と同じ判定）、head の起点の名前が今の起点と違い、2 つのブランチの定義の oid が違う
+  - 事後条件: `touches` は、本番ブランチ（起点と違う）宛てでは `changes` と同じ。ほかのマージ先では、マージ先を問わず、PR がマージ先の定義を変えるか（`pr_touches`）、定義の内容が変わる起点の指定の変更なら真。`changes` が真なら `touches` も真
+  - 判定に要る値が 1 つでも読めなければ `changes` と `touches` が真で、`reasons` に「読めない」を置く
   - 副作用: アダプターに関数を足さない。読み取りは次のとおり
     - 分岐点: `hub.rest` の compare（`per_page=1`、`merge_base_commit.sha`）1 回と、`hub.aliased` の `object(expression)` 1 回
     - 起点のブランチ: `hub.aliased` 1 回（2 つのブランチの `ref` と定義の oid を同じ要求に載せる）
+    - 3 の起点との分岐点: 起点の先頭の定義が head と違うときだけ、起点と head の compare と定義の読み取りの 2 回
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `definition_merge` | 分岐点を読めない | GitHub の失敗・応答の形 | `GitHubError`・`merge_base_commit` が無い | 定義を変えるマージとして扱う | 呼び出し元が承認を求める | 打ち直せる |
+| `definition_merge` | 本番ブランチ宛てで起点のブランチが無い | 起点をまだ作っていない | `ref` が null | PR がマージ先の定義を変えるときは、定義を変えるマージとして扱う | 同上 | ブランチを作った後に打ち直せる |
 | `definition_merge` | 変更の後の起点のブランチが無い | 起点を新しいブランチへ向けた | `ref` が null | 同上（設計書の「定義の内容を読めないとき」） | 同上 | ブランチを作った後に打ち直せる |
 | `definition_merge` | 既定ブランチの設定が読めない | 壊れた JSON | `start_of` が None | 同上 | 同上 | 設定を直す |
 | `read_pair` | 照会の失敗 | — | これまでどおり | これまでどおり | これまでどおり | これまでどおり |
@@ -372,7 +386,10 @@ plugins/ndf/
 | `pr_touches` | `tip == head` | 偽（`fork` を呼ばない） |
 | 同上 | `tip != head` かつ `fork() == head` | 偽（head が古いだけ） |
 | 同上 | `tip != head` かつ `fork() != head` | 真 |
-| `definition_merge` | マージ先が起点でも既定ブランチでもない（スプリントブランチなど） | 偽（設計書の「スプリントブランチへのマージは止めません」） |
+| `definition_merge` | マージ先が起点・既定ブランチ・本番ブランチのどれでもない（スプリントブランチなど） | `changes` は偽（設計書の「スプリントブランチへのマージは止めません」）。`touches` は PR が定義を変えれば真 |
+| 同上 | 本番ブランチ宛てで、head の定義が起点の先頭と同じ | `changes` も `touches` も偽 |
+| 同上 | 本番ブランチ宛てで、head の定義が起点との分岐点と同じ（切った後に起点だけが変わった） | `changes` も `touches` も偽 |
+| 同上 | 本番ブランチ宛てで、head の定義が起点の先頭とも分岐点とも違い、マージ先の定義も変える | `changes` も `touches` も真 |
 | 同上 | 起点と既定が同じブランチ（trunk） | 1 と 2 の両方を見る |
 
 ### 既存の部品の再利用
@@ -392,7 +409,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `pr_touches` | 3 行の判定表のとおり | 両方 None（ファイルが無い）で偽 | — |
 | `start_of` | `branches.base` を返す | ファイルが無い・欄が無いと既定 | 壊れた JSON で None |
-| `definition_merge` | 定義を足す・変える・消す PR で真 | head が古いだけで偽。どちらの起点にも定義が無い起点の変更で偽 | 分岐点・起点のブランチを読めないと真。照会の要求が、値が同じときに増えない |
+| `definition_merge` | 定義を足す・変える・消す PR で真。本番ブランチ宛てで起点に無い追加・書き換え・削除は真 | head が古いだけで偽。どちらの起点にも定義が無い起点の変更で偽。本番ブランチ宛てで起点の先頭か切った時点の内容を運ぶ PR は偽。スプリントブランチ宛ては `touches` だけが真 | 分岐点・起点のブランチを読めないと真。照会の要求が、値が同じときに増えない |
+| `production_of` | `branches.production` を返す | ファイルが無い・欄が無いと None | — |
 
 ## マージの前の承認の確かめ（`ci_cli.py`）
 
@@ -402,7 +420,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_merge` | `ci_cli.py` | 変更 | 変えない | `read_pair_of` の後に `release_config.definition_merge` を打ち、承認の確かめへ渡す |
+| `_merge` | `ci_cli.py` | 変更 | 変えない | `read_pair_of` の後に `release_config.definition_merge` を打ち、`changes` を承認の確かめへ渡す |
 | `_approval_of` | `ci_cli.py` | 変更 | `(args, hub, pull, target, pair, verdict, definition: bool) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict]]` | `definition` を `_approved_by` へ渡す |
 | `_approved_by` | `ci_cli.py` | 変更 | `(args, hub, pull, target, verdict, definition: bool, seen=None) -> tuple[Optional[str], Optional[dict]]` | 本番へ反映されるか定義が変わるなら、`Need` に合う証跡を求める |
 | `_approval` | `ci_cli.py` | 変更 | `(hub, target, need: merge_approval.Need, seen=None) -> Optional[merge_approval.MergeRow]` | `need` を `merge_judgment` へ渡す |
@@ -430,6 +448,39 @@ plugins/ndf/
 | `_unapproved` | `defer` で定義だけが理由なら `definition_unapproved`・`next` が単発の `merge` | 本番へも反映されるなら今までどおり先送り | — |
 | `_unchanged_target` | 提示と今の `definition` が同じなら受ける | 行の無い古い提示は偽と読む | 違えば受けない |
 
+## 直接のマージを止める hook（`strict.py`）
+
+満たす決定: 決定 15、受け入れ条件 7・8、I7
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_judge` | `strict.py` | 変更 | 変えない | 今の判定（作業ディレクトリ・マージ先のリポジトリ・届け先）で止まらない呼び出しを、`_has_definition` が真なら止める |
+| `_has_definition` | `strict.py` | 新設 | `(repo_root: Path, seconds: float) -> bool` | 手元のローカルブランチ・リモート追跡ブランチ・`HEAD` の先頭の tree に定義のファイルがあるか |
+
+- `_has_definition`
+  - 手順は次の 2 回の git で、どちらも `cwd=repo_root`、時間の上限は `hook.git-rev-parse`
+    1. `git for-each-ref --format=%(objectname):.ndf refs/heads refs/remotes` の出力の行に、`HEAD:.ndf` を足して重なりを除く
+    2. その行を `git cat-file --batch` の標準入力へ渡し、返る tree の中身に定義のファイル名の項目があれば真
+  - blob を持たない部分 clone でも tree は手元にある。`GIT_NO_LAZY_FETCH=1` を渡し、取得（通信）を起こさない（IH7）
+  - 事後条件: ref が 1 本も無いリポジトリは偽。パスと名前は `production_merge.ENVIRONMENTS_FILE` から組む
+- 止める理由の文は、手元に定義があること、定義を変えるかを hook の中で確かめられないこと、NDF のマージの手順で打つことを書く
+- 1 回の git で定義の blob を直接問わないのは、blob を持たない部分 clone で「無い」と返るためである（このリポジトリの手元の git 2.53.0 で確かめた）
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_has_definition` | git を打てない・失敗・時間切れ | git が無い・壊れた参照・ref が多すぎる | `OSError`・`subprocess.SubprocessError` | `_judge` が止める（`strict` は自分の失敗で止める側へ倒す） | hook の拒否。定義があるかを確かめられないと書く | NDF のマージの手順で打つ |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_judge` | 作業場所に無く別のブランチだけに定義があると止まる。リモート追跡ブランチだけでも止まる | 定義がどこにも無ければ今と同じ（手動の届け先は通る）。コミットの無いリポジトリは通る | git の失敗と時間切れは止まる |
+| `_has_definition` | 定義を持つ ref があると真 | blob を持たない部分 clone でも真 | — |
+
 ## 承認の証跡
 
 対象のファイル: `merge_approval.py`・`release_approval.py`・`approval_decide.py`・`answering.py`・`targets.py`・`asking.py`・`release/cli.py`・`release/trail.py`
@@ -450,13 +501,13 @@ plugins/ndf/
 | `_not_voided`・`_queued_on_another` | `merge_approval.py` | 変更 | 変えない | `Need(False, False)` で数え、本番へ反映される承認と定義の承認の両方を取り消しの対象にする |
 | `Fixed`・`render_request`・`_fixed_of`・`fixed_mismatch` | `release_approval.py` | 変更 | `Fixed` に欄 `definition: bool = False` を足す | 提示に「定義が変わる: はい / いいえ」を固定する。行の無い提示は偽と読む |
 | `_answer_target_of` | `approval_decide.py` | 変更 | 変えない | `production` か `definition` が真の承認を対象にする |
-| `TargetReader.read` | `targets.py` | 変更 | 変えない | 承認ゲートの対象に `read_definition_merge` の値を `Target.definition` として足す |
+| `TargetReader.read` | `targets.py` | 変更 | 変えない | 承認ゲートの対象に `read_definition_merge` の `changes` を `Target.definition` として足す |
 | `Target` | `asking.py` | 変更 | 欄 `definition: Optional[bool] = None` を足す | 承認の対象の中身として比べ、`as_dict`・`from_dict` に入れる |
 | `_presented_target_moved` | `asking.py` | 変更 | 変えない | `definition` の違いでも書き直す |
 | `material` | `asking.py` | 変更 | 変えない | `q.target.definition` が真なら `DEFINITION_LINE` の行を、本番へ反映される行とは別に足す |
 | `_check_presented` | `answering.py` | 変更 | 変えない | 提示と今の `definition` が違えば回答を受けない |
 | `_trail_by`・`_post_trail`・`_note_posting` | `answering.py` | 変更 | 変えない | 本番へ反映されるか定義が変わるなら証跡と取り消しの記録を書く。定義を変えるマージでは、利用者でない回答者の承認を断る |
-| `now_of` | `trail.py` | 変更 | 変えない | `Fixed.definition` に `release_config.definition_merge` の値を入れる。定義か起点の指定の値が違うときだけ照会が増える |
+| `now_of` | `trail.py` | 変更 | 変えない | `Fixed.definition` に `release_config.definition_merge` の `changes` を入れる。定義か起点の指定の値が違うときだけ照会が増える |
 | `_copy_missing`・`_write_copy`・`_Copying` | `trail.py` | 変更 | `_copy_missing` の `reaches` は「本番へ反映されるか定義が変わるか」の意味にする。`_Copying` に `definition` を足す | コピーにも「定義が変わる」を移す |
 | 判定の時点の `Fixed` を組む箇所 | `release/cli.py` | 変更 | 変えない | `judged` の `Fixed` に `definition` を渡す |
 
@@ -561,8 +612,9 @@ plugins/ndf/
 | --- | --- |
 | `agents/data-analyst.md` | 破壊的な操作の確認に「未公開環境の中で閉じる操作は C1〜C4 の当たる範囲の外（共通原則を指す）」を足す |
 | `development-workflow/references/asking.md` | `redline:C<番号>` の行と例に、当たる範囲を当ててから使うことと、当たらない判定の 1 行の形を足す |
-| `development-workflow/SKILL.md`・`references/pace.md`・`references/project-mvv.md` | C1〜C8 を説明する所に、C1〜C4 の当たる範囲が共通原則にあることを足す。`project-mvv.md` に、C1〜C8 を自分の文で言い直した MVV も当たる範囲で読むことを足す |
-| `development-workflow/references/production-merge.md` | 「定義を変えるマージ」の確かめと、`definition_unapproved` の終え方を足す |
+| `development-workflow/SKILL.md`・`references/pace.md`・`references/project-mvv.md` | C1〜C8 を説明する所に、C1〜C4 の当たる範囲が共通原則にあることを足す。`SKILL.md` の guard `merge-production` の行に、定義があるときの拒否を足す。`project-mvv.md` に、C1〜C8 を自分の文で言い直した MVV も当たる範囲で読むことを足す |
+| `development-workflow/references/production-merge.md` | 「定義を変えるマージ」の確かめ（本番ブランチ宛てを含む）と、`definition_unapproved` の終え方、直接の `gh pr merge` を手元に定義があれば hook が止めることを足す |
+| `development-workflow/references/stage-completeness.md` | guard `merge-production` の行に、手元に定義があるリポジトリの直接の `gh pr merge` を止めることを足す |
 | `decision-request/SKILL.md`・`design/SKILL.md`・`design/references/decisions.md`・`requirements-design/SKILL.md` | 人へ残す判断の例に、未公開環境の中で閉じる操作は当たらないことを足す |
 | `fix/SKILL.md`・`cross-review/SKILL.md`・`cross-review/docs/01-state-and-review.md`・`cross-refactoring/SKILL.md` | MVV と突き合わせるレビューの基準 5 の説明に当たる範囲と `exempted`、定義に合わないときの `needs_user` を足す |
 | `backlog-refinement/references/research.md` | C1・C3 の注意に、当たる範囲を指す一文を足す |

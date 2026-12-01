@@ -72,7 +72,8 @@ graph TD
 - プロジェクトは、開発環境と公開前の本番環境を未公開環境として `.ndf/environments.json` に定める。NDF は開発の起点のブランチにある定義だけを読む
 - 定義が無い・読めない・対象の環境を判定できないときは、C1〜C4 は当たる扱いになる
 - AI が「当たらない」と決めたとき（以下「当たらない判定」）は、番号・環境の名前・理由を記録する。MVV 判定と cross-review は番号と名前を機械で突き合わせ、定義に合わなければ人の承認へ戻す
-- 定義のファイルを変える Pull Request と、開発の起点の指定を変えて定義の内容が変わる Pull Request は、NDF のマージの処理では人の承認なしにマージしない
+- 定義を変えるマージ（定義のファイルの変更、開発の起点の指定の変更、本番ブランチ宛ての PR が起点に無い定義を持ち込むもの）は、NDF のマージの処理では人の承認なしにマージしない
+- AI が直接打つ `gh pr merge` は、手元の clone に定義があれば hook が止め、NDF のマージの処理へ案内する
 
 ## ドメインモデル
 
@@ -96,9 +97,10 @@ graph TD
 | I1 | 未公開環境の定義 | 定義が無い・読めない・形に合わないときは、有効な環境が 0 件になる | 定義を読み取る処理は状態を「無い」「読めない」で返し、既定の中身を作らない |
 | I2 | 未公開環境の定義 | 未公開環境でなくなった記録（`ended`）を持つ環境は有効でない | 有効な名前の一覧に入れない |
 | I3 | 未公開環境の定義 | 判定に使うのは開発の起点のブランチにある定義だけで、起点の名前はリモートの既定ブランチの設定から決める | 作業場所の定義と設定は読まない |
-| I4 | 未公開環境の定義 | 定義のファイルを変える PR と、起点の指定を変えて定義の内容が変わる PR の承認ゲートは、マージ先を問わず MVV 判定で省かない。PR がこれらを変えるかは、マージの確かめと同じ関数で決める | 機械の検査が理由を返す |
+| I4 | 未公開環境の定義 | PR が定義を変えるときの承認ゲートは MVV 判定で省かない。マージ先は問わない。ただし本番ブランチ宛ての PR は、定義を変えるマージに当たるときだけである（開発の起点で承認済みの内容を運ぶ PR は省ける）。マージの確かめと同じ関数で決める | 機械の検査が理由を返す |
 | I5 | MVV 判定の結果と cross-review の結果 | 当たらない判定の番号は C1〜C4 のどれかで、環境の名前は有効な定義にある | MVV 判定は承認ゲートを省かない。cross-review は人の承認を待つ指摘にする |
-| I6 | 未公開環境の定義 | 定義のファイルの変更と、定義の内容が変わる起点の指定の変更は、人の承認なしに NDF のマージの処理を通らない | マージせずに終える。人が承認した後はマージできる |
+| I6 | 未公開環境の定義 | 定義を変えるマージ（「定義を変えるマージ」の表の 3 種類）は、人の承認なしに NDF のマージの処理を通らない | マージせずに終える。人が承認した後はマージできる |
+| I7 | 未公開環境の定義 | 手元の clone に定義があるリポジトリでは、AI が Bash で直接打つ `gh pr merge` は通らない。定義があるかを確かめられないときも通らない | hook が止め、NDF のマージの処理へ案内する |
 
 ### ドメインイベント
 
@@ -123,10 +125,11 @@ graph TD
 | 定義の取得（`records/environments.py`、新設） | リモートの既定ブランチの設定から起点の名前を決め、起点のブランチを取得して定義を読む |
 | 参照コマンド（`ndf records environments`、新設） | AI と人が定義を引く・手元の定義の形を確かめる |
 | MVV 判定（`mvv_material_decide.py`・`mvv_gate.py`・`mvv_decide.py`・`mvv-verdict.schema.json`） | ブロックを材料に足し、当たらない判定を受け取り、記録する |
-| 承認ゲートの機械の検査と表示（`progress/gate/checks.py`・`asking.py`・`progress/model.py`） | 定義を変えるマージになる PR と、定義に合わない当たらない判定を止める。当たらない判定を承認資料に出す。伏せる条件と対象は「当たらない判定の開示」のとおり |
+| 承認ゲートの機械の検査と表示（`progress/gate/checks.py`・`asking.py`・`progress/model.py`） | 定義を変える PR（I4）と、定義に合わない当たらない判定を止める。当たらない判定を承認資料に出す。伏せる条件と対象は「当たらない判定の開示」のとおり |
 | 進捗の保存（`progress/store.py`） | 閲覧範囲を限れない保存先へ書くとき、当たらない判定の自由記述を伏せる |
-| 定義を変えるマージかの判定（`core/release_config.py`・`core/production_merge.py`） | 今の設定の照会に定義の読み取りを載せ、内容が違うときだけ分岐点を読む。「定義を変えるマージ」を「本番へ反映される」と別の値で返す |
+| 定義を変えるマージかの判定（`core/release_config.py`・`core/production_merge.py`） | 今の設定の照会に定義の読み取りを載せ、内容が違うときだけ分岐点と起点のブランチを読む。「定義を変えるマージ」を「本番へ反映される」と別の値で返し、承認ゲートの検査が使う「PR が定義を変える」も返す |
 | マージの前の承認の確かめ（`ci_cli.py`） | 定義を変えるマージは、今の head への利用者の承認の証跡が無ければマージしない |
+| 直接のマージを止める hook（`domains/hooks/strict.py` の guard `merge-production`） | 今の届け先の判定を通った直接の `gh pr merge` を、手元の clone に定義があれば止める。通信せず、手元の git だけを読む |
 | 承認の証跡（`core/merge_approval.py`・`core/release_approval.py`・`progress/approval_decide.py`・`progress/gate/answering.py`・`progress/gate/targets.py`・`progress/gate/asking.py`・`domains/release/cli.py`・`domains/release/trail.py`） | 承認資料に定義が変わることを書き、提示に固定し、証跡に残し、数え、取り消す |
 | cross-review（`criteria_decide.py`・`reviewing.py`・`seats.py`・`fixer.py`・`journal.py`・`report_decide.py`・`drive.py`） | 相手役・修正担当・判定役の指示にブロックを足し、当たらない判定を定義と突き合わせ、要約と記録のコメントに載せる |
 | cross-refactoring（`prompt_decide.py`・`drive.py`） | 提案と計画の指示にブロックを足し、当たらないとした理由を項目の理由に書かせる |
@@ -274,31 +277,50 @@ conductor・supervisor・worker は参照コマンドで定義を引きます。
 
 ### 定義を変えるマージ
 
-この設計では、NDF のマージの処理（`ndf ci merge`）に次の確かめを足します。下のどちらかに当たるマージを「定義を変えるマージ」と判定し、今の head への利用者の承認の証跡が無ければマージしないようにします。
+この設計では、NDF のマージの処理（`ndf ci merge`）に次の確かめを足します。下のどれかに当たるマージを「定義を変えるマージ」と判定し、今の head への利用者の承認の証跡が無ければマージしないようにします。
 
-| 変更の種類 | マージ先 | PR が変える対象 |
+| 変更の種類 | マージ先 | 当たる条件 |
 | --- | --- | --- |
-| 定義の変更 | 開発の起点 | `.ndf/environments.json` の内容（追加・削除・名前の変更を含む） |
-| 起点の指定の変更 | リモートの既定ブランチ | `.ndf/project.json` から決まる起点の名前。名前が変わり、かつ変更の前の起点と後の起点で定義の内容が違うときだけ当たる |
+| 定義の変更 | 開発の起点 | PR が `.ndf/environments.json` の内容を変える（追加・削除・名前の変更を含む） |
+| 起点の指定の変更 | リモートの既定ブランチ | PR が `.ndf/project.json` から決まる起点の名前を変え、変更の前の起点と後の起点で定義の内容が違う |
+| 起点に無い定義の持ち込み | 本番ブランチ（起点と違うとき） | PR がマージ先の定義の内容を変え、head の内容が開発の起点に対しても変更になる。起点の指定は、PR がマージ先の指定を変え、head の指定が今の起点と違い、2 つのブランチの定義の内容が違う |
 
-起点の指定の変更で比べる定義の内容は、2 つのブランチの `.ndf/environments.json` です。変更の前の起点はマージ先の設定が指すブランチ、後の起点は PR の head の設定が指すブランチです。両方にファイルが無ければ同じとみなします。このため、定義を一度も置いていないプロジェクトでは、起点を変える PR（導入のときに起点を develop にする、など）に承認は増えません。変更の後の起点のブランチがまだ無いときは、定義の内容を読めないときに含めます。
+本番ブランチの名前は、起点と同じく、リモートの既定ブランチの `project.json`（`branch_strategy.branches.production`）から決めます。欄が無ければ 3 行目は当てません。
 
-この文書のほかの所で「定義の内容が変わる起点の指定の変更」と書くのは、この表の条件に当たるものです。
+起点の指定の変更で比べる定義の内容は、2 つのブランチの `.ndf/environments.json` です。2 行目では、変更の前の起点はマージ先の設定が指すブランチ、後の起点は PR の head の設定が指すブランチです。両方にファイルが無ければ同じとみなします。このため、定義を一度も置いていないプロジェクトでは、起点を変える PR（導入のときに起点を develop にする、など）に承認は増えません。変更の後の起点のブランチがまだ無いときは、定義の内容を読めないときに含めます。
 
-PR が表の「PR が変える対象」を変えるかは、次の順で決めます。起点の指定の変更は、名前が変わると決まった後に、定義の内容を比べます。
+この文書のほかの所で「定義の内容が変わる起点の指定の変更」と書くのは、この表の起点の指定の条件に当たるものです。
 
-1. マージ先の先頭と PR の head で値が同じなら、変えない
-2. 違うときだけ、分岐点（マージ先と head の merge base）の値を読む。head が分岐点と同じなら変えない。PR が触れておらず、head が古いだけだからです。マージしてもマージ先の値が残ります
+「PR が変える」は、比べる相手のブランチ（マージ先か起点）と PR の head について、次の順で決めます。起点の指定の変更は、名前が変わると決まった後に、定義の内容を比べます。
+
+1. 相手のブランチの先頭と PR の head で値が同じなら、変えない
+2. 違うときだけ、分岐点（そのブランチと head の merge base）の値を読む。head が分岐点と同じなら変えない。PR が触れておらず、head が古いだけだからです。マージしても相手のブランチの値が残ります
 3. head が分岐点とも違えば、変える
+
+3 行目の「起点に対しても変更になる」は、相手を開発の起点にして同じ順で決めます。head の内容が起点の先頭と同じか、起点と head の分岐点の内容と同じなら、起点にあった内容を運んでいるだけなので当たりません。起点で承認済みの定義をそのまま本番へ運ぶリリースの PR には、承認が増えません。リリースのブランチを切った後に起点で定義が変わった場合も同じです。リリースのブランチや本番向けの直しで定義を書き足した PR は当たります。
 
 そのほかの扱いは次のとおりです。
 
 - 判定に要る値を読めないときは、定義を変えるマージとして扱います
 - 開発の起点が本番チャネルでない構成、開発版へのマージ、設計承認ゲートの無いモードでも同じです
 - スプリントブランチへのマージは止めません。そこにある定義は読まれず、開発の起点へ入る PR でもう一度判定します
-- 承認ゲートの機械の検査（I4）も、同じ関数で PR が変えるかを決めます。マージ先は問わないので、マージで承認が要る PR の承認ゲートを MVV 判定が省くことはありません
-- `ndf release-steps merge` と CD の workflow は変えません。この 2 つが扱う本番への PR は、人の承認が済んだものです。その後に本番の内容を開発の起点へ戻す PR は、確かめ直しません
-- GitHub で人がマージすれば、人の承認です。NDF のマージの処理を使わないマージは、この確かめでは止まりません
+- 承認ゲートの機械の検査（I4）も、同じ関数で決めます。マージ先は問わず、PR がマージ先の定義か起点の指定を変えれば省きません。本番ブランチ宛ての PR だけは、定義を変えるマージに当たるときに省きません
+- `ndf release-steps merge` と CD の workflow は変えません。この 2 つは本番への PR を承認の証跡か GitHub のレビューなしには入れず、定義を持ち込む PR の承認ゲートは MVV 判定で省かれない（I4）ので、その承認は人のものです。承認資料には定義の行が載ります。その後に本番の内容を開発の起点へ戻す PR は、確かめ直しません
+- GitHub の画面や人の端末で人がマージすれば、人の承認です。AI が利用者の token で打つマージは人の承認に数えず、次の「直接打つマージ」のとおり止めます
+
+#### 直接打つマージ
+
+AI が Bash で直接打つ `gh pr merge` は、今の hook `merge-production` では、自動で本番へ届く構成と、設定を読めない構成だけを止めます。この設計では、そこを通る呼び出しも、定義を変えるマージになり得れば止めて `ndf ci merge` へ案内します。
+
+hook は通信しない決まり（[ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) の IH7）なので、PR のマージ先と中身を知りません。そこで、定義を変え得るかを手元の clone で決めます。
+
+| 手元の clone の状態 | 扱い |
+| --- | --- |
+| ローカルブランチ・リモート追跡ブランチ・`HEAD` のどれかの先頭に `.ndf/environments.json` がある | 定義を変えるかを判定できないので、PR とマージ先によらず止める |
+| どこにも無い | これまでどおり通す |
+| git を打てない・時間内に終わらないなどで確かめられない | 止める |
+
+定義を足す PR をこの clone で作るか取得していれば、そのブランチが手元にあるので止まります。定義を一度も置いておらず、手元にも無いプロジェクトでは、止まる呼び出しは増えません。止まった後の `ndf ci merge` は、定義を変えるマージに当たらなければ承認を求めずにマージします。手元に無い PR など、この確かめで止まらない経路は「影響と危険」に書きます。
 
 #### 承認の証跡
 
@@ -364,7 +386,7 @@ graph TD
 | 条件 | 実現方式 |
 | --- | --- |
 | セキュリティ: 定義に秘密の値を書かない | `targets` は見分けるための記述だとスキーマの説明と手順書に書く。PR に入る秘密の値は、今ある秘密の検査が見る |
-| セキュリティ: 迷う場合は当たる | 読み取りの失敗はすべて有効な環境 0 件にする（I1）。MVV 判定と cross-review の当たらない判定は名前と番号を機械で突き合わせる（I5）。定義を変えるマージは、人の承認なしに NDF のマージの処理を通さない（I6） |
+| セキュリティ: 迷う場合は当たる | 読み取りの失敗はすべて有効な環境 0 件にする（I1）。MVV 判定と cross-review の当たらない判定は名前と番号を機械で突き合わせる（I5）。定義を変えるマージは、人の承認なしに NDF のマージの処理を通さない（I6）。手元に定義があるリポジトリの直接の `gh pr merge` は止める（I7） |
 | 費用: 定義を変えない PR で GitHub への照会を増やさない | 定義と起点の読み取りは、今の設定の照会に載せる。GitHub への要求の増え方は表の下に示す |
 | 運用・保守性: 問わずに進めた理由を後から追える | MVV 判定は記録の行と PR のコメント、レビューは記録のコメント、操作の直前の判断は工程の報告に残す |
 
@@ -376,6 +398,8 @@ graph TD
 - MVV 判定の検査は、承認ゲートを省くと決めるときに今打っている設定の照会（`mvv_gate` の `_target`）に同じ読み取りを載せる
 - 値が違うときだけ、GitHub への要求が 2 回増える。分岐点を引く要求と、分岐点の内容を読む要求である
 - 起点の名前を変える PR では、変更の前後の起点の定義を読む要求がさらに 1 回増える
+- 本番ブランチ宛てで定義を変える PR では、起点の先頭を読む要求が 1 回、起点の先頭と違えば起点との分岐点の要求が 2 回、さらに増える
+- 直接打つ `gh pr merge` の確かめは、手元の git を 2 回打つだけで、GitHub への要求は無い
 
 ## 決定の記録
 
@@ -532,6 +556,27 @@ graph TD
 - **代償**: 値が違う PR では、要求が 2 回増える
 - 根拠: Value 1「ワークフロー上の課題で、利用者に操作を求めない」・Value 2「利用者が払う費用が小さい」・Value 3（MVV バージョン 11）
 
+### 決定 15: 定義を置かないプロジェクトの操作を止めずに承認の穴を塞ぐため、直接のマージは手元に定義があるときだけ止める
+
+- **質問**: AI が直接打つ `gh pr merge` が定義を変えるマージに当たるかを、通信しない hook がどう決めるか
+- **選んだ案**: 手元の clone のブランチの先頭に定義のファイルがあれば、PR によらず止めて `ndf ci merge` へ案内する。当たるかは `ndf ci merge` が決める
+- 採らなかった案: hook から GitHub へ PR の中身を問い合わせる（hook は同期の経路で通信しない決まり（IH7）で、時間切れの hook は操作を通す）
+- 採らなかった案: 直接の `gh pr merge` を常に止める（定義を置かないプロジェクトで、止まる操作が増える）
+- 採らなかった案: NDF のマージの処理を通るときだけ守ると定める（承認していない定義が効き、受け入れ条件 7・8 を満たさない）
+- 採らなかった案: 手元の作業ツリーの定義だけを見る（定義を初めて足す PR は別の worktree のブランチにあり、見落とす）
+- **代償**: 手元に定義があるリポジトリでは、定義に触れない PR の直接のマージも止まる。手元に無い内容は見つけられない
+- 根拠: Value 1・Value 4（MVV バージョン 11）
+
+### 決定 16: 承認していない定義が本番から起点へ戻らないよう、本番ブランチ宛ての PR は起点との比べも確かめる
+
+- **質問**: 本番ブランチだけに入った定義は、本番を起点へ戻す PR で起点に入る。どこで人の承認を確かめるか
+- **選んだ案**: 本番ブランチ宛ての PR が、起点に無い定義の内容を持ち込むときを、定義を変えるマージに含める。起点との比べは、分岐点を使う同じ関数で行う
+- 採らなかった案: 戻す PR の側で確かめる（本番へ入った後で止まり、リリースが途中で残る）
+- 採らなかった案: 本番ブランチ宛てで定義を変える PR をすべて含める（起点で承認済みの定義を運ぶリリースに承認が増える）
+- 採らなかった案: head と起点の先頭だけを比べる（リリースのブランチを切った後に起点で定義が変わると、承認済みの内容でも承認を求める）
+- **代償**: 本番ブランチ宛てで定義が変わる PR は、GitHub への要求がさらに増える
+- 根拠: Value 1（MVV バージョン 11）
+
 ## 影響と危険
 
 - **働く範囲**: NDF を使うすべてのリポジトリ。定義を置かないリポジトリは、人へ問う操作が変わらない。MVV 判定の材料とレビューの指示には、定義が無いことの記載と、当たる範囲の文が増える
@@ -539,6 +584,14 @@ graph TD
 - **当たるモード**: MVV 判定・cross-review・cross-refactoring を通るすべてのモード
 - **壊れうる箇所**: 判定役が当たる操作を当たらないとする危険がある。この危険は、名前と番号の突き合わせ、定義が無いときに当たる扱いにすること、定義を変えるマージの承認で小さくする。残る危険は、人が記録から確かめる
 - **判定の再利用**: 材料が変わるため、導入の後の最初の MVV 判定は、前の「従う」という結果を再利用せずに判定し直す。共通原則の中身が変わると MVV の識別子も変わるので、レビューで見送った指摘も判定し直しになる
+- **止まる直接のマージ**: 手元に定義があるリポジトリでは、AI の直接の `gh pr merge` がすべて止まり、`ndf ci merge` へ回る。承認は定義を変えるマージだけに求める
+- **残る危険（直接のマージ）**: hook が止めるのは Bash の `gh pr merge` だけで、次は止まらない。定義を足す変更が人の承認なしに起点へ入り得る
+  - 手元の clone のどのブランチにも定義が無いまま、定義を初めて足す PR（ほかの端末や fork で作り、取得していないもの）を直接マージする
+  - `gh api` や GraphQL のマージ、MCP などの別の Tool のマージ、スクリプトの中から打つマージ
+  - 環境変数 `NDF_HOOK_OFF` で guard を止めた状態
+- **残る危険（直接の push）**: 起点のブランチへの `git push` を止める仕組みは NDF に無い。guard の表（`contracts/hooks/guards.json`）に `git push` を見る guard は無く、NDF は GitHub の ruleset やブランチ保護を設定しない。止まるのは、プロジェクトが GitHub 側で直接の push を禁じている場合だけである
+- **残る危険（戻す PR）**: 戻す PR のマージの結果は確かめ直さない。本番の PR を squash で入れる設定では、起点で前のリリースの後に足した定義を、リリースのブランチを切った後に消すと、戻すマージで前の内容が起点に戻り得る
+- 上の残る危険は、AI が本人になりすます意図的な回避を除いても、うっかりで起き得る
 - **利用者の MVV**: ai-plugins の `.ndf/mvv.md` は 8 項目を箇条で言い直している。この変更では改訂しない（決定 11）
 - **ほかの変更との重なり**: 次の 2 つの直しは含めない。MVV 判定が当たる操作を見落とす直し（#3017）と、`.ndf/` のほかの設定を変える PR を止める直し（#4471）である。#4471 とは `progress/gate/checks.py` が重なりうる
 
@@ -576,7 +629,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | 条件 5・I2 | `ended` を持つ項目は有効な名前に入らず、ブロックが外れたことを書く | `ended` を無視すると落ちる |
 | 条件 6 | 定義を消したコミットを読むと有効な環境が 0 件で、判定の入力の識別子が変わる | 定義を前の読み取りから再利用すると落ちる |
 | 条件 7・I3 | 作業場所とスプリントブランチの定義は効かず、開発の起点の定義だけが効く。作業場所の `branches.base` を書き換えても起点は変わらない | 作業場所か PR のマージ先を読むと落ちる |
-| 条件 8・I4 | 定義のファイルを足す・変える・消す・名前を変える PR と、定義の内容が変わる起点の指定の変更の PR は、判定が「従う」でも省かない。定義がどちらの起点にも無い起点の指定の変更は、この理由では止めない。head が古いだけで定義に触れない PR は、この理由では止めない | 検査を外すか、マージ先の先頭とだけ比べると落ちる |
+| 条件 8・I4 | 定義のファイルを足す・変える・消す・名前を変える PR と、定義の内容が変わる起点の指定の変更の PR は、判定が「従う」でも省かない。定義がどちらの起点にも無い起点の指定の変更は、この理由では止めない。head が古いだけで定義に触れない PR は、この理由では止めない。起点で承認済みの定義を本番へ運ぶ PR は、この理由では止めない | 検査を外すか、マージ先の先頭とだけ比べると落ちる。本番ブランチ宛ての PR を起点と比べないと落ちる |
 | 条件 9 | MVV 判定の材料に、一覧・当たる範囲・定義（無い・読めないときはそのこと）が載る | ブロックを足し忘れると落ちる |
 | 条件 10 | 相手役・修正担当・判定役と、提案・計画の指示に同じブロックが載る。MVV が無いレビューの指示にも載る | MVV があるときだけに戻すと落ちる |
 | 条件 12 | 手動: 範囲外の差分の見本で、レッドラインにも別の区分にも当たる質問が出ない | — |
@@ -588,6 +641,10 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | I6 | 開発の起点が本番チャネルでない設定でも、定義を変える PR と、定義の内容が変わる起点の指定の変更の PR のマージは、人の承認の証跡が無いと止まる。`service:mvv` の承認だけでも止まる。定義がどちらの起点にも無い起点の指定の変更は、証跡なしでマージできる | 本番へ届くマージだけを確かめると落ちる |
 | I6 | 同じ設定で、利用者が承認した後はマージできる（承認ゲートの回答、`ndf ci answer`、`release-steps answer` のそれぞれ） | 証跡を本番へのマージだけで書くか数えると落ちる |
 | I6 | `defer` で組んだプランは、定義だけが理由なら `definition_unapproved` で止まり、`next` が単発の `merge` を返す | 先送りして `ok` を返すと落ちる |
+| I6 | 本番ブランチ宛てで起点に無い定義を持ち込む PR（起点に無い追加、起点と違う書き換え、起点にある定義の削除）は、本番の届け先が手動だけでも、人の承認が無いと止まる | 本番ブランチ宛てを確かめないと落ちる |
+| I6 | 本番ブランチ宛ての PR が、起点の定義と同じ内容、または切った時点の起点の内容を運ぶだけなら、定義の承認を求めない | 起点の先頭とだけ比べるか、すべての変更を当てると落ちる |
+| I7 | 手元のローカルブランチかリモート追跡ブランチの先頭に定義があると、直接の `gh pr merge` は止まる。作業場所に定義が無く、別のブランチだけにあっても止まる | 作業ツリーだけを見るか、届け先の判定だけで通すと落ちる |
+| I7 | 定義がどこにも無いリポジトリは、直接の `gh pr merge` の扱いが今と同じ。git の失敗と時間切れは止まる | 常に止めるか、失敗で通すと落ちる |
 | I6 | head が古いだけで定義に触れない PR は、承認なしでマージできる | 分岐点を読まないと落ちる |
 | I6 | 定義を承認した後に工程を開き直すと、同じ HEAD ではマージできない | 取り消しの対象を本番へ反映される承認だけにすると落ちる |
 | I6 | 質問の後に定義の判定が変わった回答は受けない。`release-steps answer` のコピーは「定義が変わる: はい」を持つ | 提示に固定しないか、コピーに値を移さないと落ちる |
@@ -600,7 +657,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5037 | 実装する | — | `plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/contracts/causes/definition_unapproved.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/ndf-settings/environments.schema.json`（新設）、`plugins/ndf/contracts/schemas/mvv-verdict.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/src/ndf/domains/records/environments_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/environments.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/mvv_material_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/core/release_approval.py`、`plugins/ndf/src/ndf/progress/approval_decide.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/gate/targets.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/seats.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/agents/data-analyst.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/pace.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/decision-request/SKILL.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/design/references/decisions.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/fix/SKILL.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/research.md`、`plugins/ndf/tests/domains/records/test_environments.py`（新設）、`plugins/ndf/tests/core/test_definition_merge_approval.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_material.py`、`plugins/ndf/tests/domains/records/test_mvv_gate.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_skip.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py`、`plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-loop.md` |
+| #5037 | 実装する | — | `plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/contracts/causes/definition_unapproved.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/ndf-settings/environments.schema.json`（新設）、`plugins/ndf/contracts/schemas/mvv-verdict.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/src/ndf/domains/records/environments_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/environments.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/mvv_material_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`、`plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/skills/development-workflow/references/stage-completeness.md`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/core/release_approval.py`、`plugins/ndf/src/ndf/progress/approval_decide.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/gate/targets.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/seats.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py`、`plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/agents/data-analyst.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/pace.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/decision-request/SKILL.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/design/references/decisions.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/fix/SKILL.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-refactoring/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/research.md`、`plugins/ndf/tests/domains/records/test_environments.py`（新設）、`plugins/ndf/tests/core/test_definition_merge_approval.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_material.py`、`plugins/ndf/tests/domains/records/test_mvv_gate.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_skip.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py`、`plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-loop.md` |
 
 手順書の `merged` と `release` は、手元のブランチや退避先の削除に C4 の承認を求めます。これは手順で作り直せないものの削除なので、変えません。
 
@@ -609,6 +666,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
 | C1〜C4 の当たる範囲を限る改訂（上の「共通原則に足す文」）をこの文で行う | C2 | AI が人の承認なしに行える操作の範囲が広がり、誰が何をできるかが変わる |
+| 「影響と危険」の残る危険（直接のマージの残る経路、直接の push、戻す PR）を残したまま入れる | C7 | 人の承認を通らずに、未公開環境の定義（NDF の設定）が書き換わり得る経路が残る |
 
 この改訂は共通原則の「改訂」の定めで、設計の承認とリリースの承認を通ります。承認の工程は足しません。
 
@@ -617,6 +675,8 @@ AI の判定そのものは自動テストで確かめられないため、要�
 | 項目 | 内容 |
 | --- | --- |
 | 判定役の読み方 | 当たる範囲を判定役とレビューの担当が例のとおりに当てるかは、実装の後の手動確認（条件 1・12・13）で分かる |
+| hook の所要時間 | 手元の git の 2 回の合計は、このリポジトリの clone（ref 639 本）で約 0.2 秒だった。ref がさらに多いリポジトリで、上限（`hook.git-rev-parse`）を超えて止まらないかは確かめていない |
+| treeless の clone | tree を持たない部分 clone（`--filter=tree:0`）では、定義があっても見つけられない可能性がある。blob を持たない部分 clone で見つかることは確かめた |
 | 言い直しを持つ MVV | ai-plugins の MVV のように 8 項目を言い直す本文を、判定役が当たる範囲で読むかは、同じ手動確認で分かる |
 
 ## 外部の調査
