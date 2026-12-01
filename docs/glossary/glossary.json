@@ -1586,8 +1586,7 @@
       "context": "ndf-worktree",
       "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json）",
       "code": "registry",
-      "source": "docs/specifications/ndf-testenv-lock-and-registry.md",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "ポーリング",
@@ -7336,7 +7335,7 @@
     {
       "term": "旧い保存先",
       "context": "ndf-rebuild",
-      "meaning": "10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先（`.git/ndf/state`）の 2 つだけである。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う",
+      "meaning": "10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先の 2 つだけである。チェックアウトの保存先は、この退避の時点では `.git/ndf/state` で、後に `.ndf/var/state` へ移した。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う",
       "source": "docs/specifications/ndf-next-closed-children-subcommands.md"
     },
     {
@@ -7379,8 +7378,7 @@
       "term": "チェックアウトの保存先",
       "context": "ndf-code-structure",
       "meaning": "<メインディレクトリ>/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
-      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "形の番号",
@@ -7997,8 +7995,7 @@
       "term": "機械の状態のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "メインディレクトリの `.ndf/var/`。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ `*` だけの `.gitignore` を置く",
-      "source": "",
-      "pending_source": "issues/issue-3500-4243-4244-design.md"
+      "source": "docs/specifications/ndf-file-locations.md"
     },
     {
       "term": "定義",

@@ -10,6 +10,7 @@ from typing import Optional
 
 import pytest
 
+from ndf.core import places
 from ndf.domains.crossreview import cli, fixgate_decide, migration, repo, store
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -380,8 +381,8 @@ CR = fixgate_decide.CHANGES_REQUIRED
 
 
 def _legacy(main: Path, place: str, mtime: Optional[int] = None, name_pr: int = ORIGIN, **data) -> Path:
-    """11.0.54 のプランの作業場所の下（ステップの保存先）の状態ファイル。"""
-    path = main / ".git" / "ndf" / "state" / "progress-work" / "m1" / place / store.STATE_NAME.format(pr=name_pr)
+    """11.0.54 のプランの作業場所の下（ステップの保存先）の状態ファイル。状態の保存先は今の位置（`.ndf/var/state`。#4244）。"""
+    path = places.resolve(places.STATE, main) / "progress-work" / "m1" / place / store.STATE_NAME.format(pr=name_pr)
     store.write_object(path, {"pr": name_pr, "target_repo": SLUG, **data})
     if mtime is not None:
         os.utime(path, (mtime, mtime))

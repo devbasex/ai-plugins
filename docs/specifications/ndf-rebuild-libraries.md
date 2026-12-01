@@ -12,7 +12,7 @@ NDF の作り直し（#1142）のうち、汎用の処理を外部ライブラ�
 | ---: | --- |
 | 1 | `bin/ndf` が `plugins/ndf/uv.lock` で固定した環境を用意し（無ければ uv を入れてから）、`python -m ndf` を起動する |
 | 2 | キュー（`ndf.core.plan.queue_run`）が 2 本の `触るファイル` を比べる。同じファイルを持てば a の後に b を流し、重ならなければ子のプロセスの `ndf plan next` で同時に流す |
-| 3 | 各プランは耐久ワークフロー `plan_workflow`（`ndf.core.plan.runner`）で流れ、ステップは耐久ステップとして DBOS の SQLite に記録される。記録は実行のキーごとのファイル `<git の共通ディレクトリ>/ndf/state/dbos/<キーの名前>.sqlite` |
+| 3 | 各プランは耐久ワークフロー `plan_workflow`（`ndf.core.plan.runner`）で流れ、ステップは耐久ステップとして DBOS の SQLite に記録される。記録は実行のキーごとのファイル `<メインディレクトリ>/.ndf/var/state/dbos/<キーの名前>.sqlite` |
 | 4 | `kill -9` の後に同じコマンドを打つと、DBOS が記録から続ける。済んだステップは流し直さず、前の回の子のプロセスが残っていれば止めてから流れていたステップを打つ |
 
 ### 構成要素と責務

@@ -52,7 +52,7 @@ def run_deps(tool: str, args: argparse.Namespace) -> dict[str, Any]:
     try:
         got = deps.prepare(_where(args), if_unprepared=args.if_unprepared)
     except deps.DepsError as exc:
-        return result.stopped(tool, "precondition", f"依存の用意: 設定が壊れている（{exc}）")
+        return result.stopped(tool, "precondition", f"依存の用意: 手順を行えない（{exc}）")
     if got.failed:
         return result.stopped(
             tool, "check_failed", f"依存の用意: 失敗（{got.failed}・{got.seconds} 秒）", items=[{"line": x} for x in got.tail]

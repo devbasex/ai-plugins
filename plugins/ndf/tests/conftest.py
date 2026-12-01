@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -33,6 +34,7 @@ os.environ.setdefault("GITHUBKIT_HTTPX2_DISABLE_FLAG", "1")
 from ndf import cli
 from ndf.checks import spec_model
 from ndf.contracts import result as result_contract
+from ndf.core import legacy_store
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -44,6 +46,15 @@ NARROWING_OPTIONS = ("keyword", "markexpr", "deselect", "lf", "last_failed", "fa
 # ok を確かめたサブコマンドの名前を書き出すファイル（CI の分けたジョブが使う）
 OK_TOOLS_OUT_ENV = "NDF_OK_TOOLS_OUT"
 _ok_tools: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def _real_records_stay(monkeypatch):
+    """移し替え（#4244）はテストの一時ディレクトリの中の旧位置だけを対象にする。作業ディレクトリがこのリポジトリのままの
+    テストが、開発の機械の本物の記録 `.git/ndf/` を移さないためである。"""
+    pending = legacy_store.pending
+    inside = Path(tempfile.gettempdir()).resolve()
+    monkeypatch.setattr(legacy_store, "pending", lambda legacy: legacy.resolve().is_relative_to(inside) and pending(legacy))
 
 
 def pytest_configure(config: pytest.Config) -> None:

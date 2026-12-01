@@ -36,6 +36,12 @@ def test_state_dir_is_in_the_main_directory_from_any_worktree(repo_dir, git_in, 
     assert state.state_dir(wt, "acme/widgets") == tmp_path / "env" / "acme__widgets"
 
 
+def test_state_dir_from_env_does_not_need_git(tmp_path, monkeypatch):
+    # 現状固定（#4243-10）: 差し替えの値があるときは、git の外でもその位置を使う
+    monkeypatch.setenv("NDF_UPKEEP_STATE_DIR", str(tmp_path / "env"))
+    assert state.state_dir(tmp_path, "acme/widgets") == tmp_path / "env" / "acme__widgets"
+
+
 def test_state_dir_stops_outside_git(tmp_path):
     with pytest.raises(state.StateError):
         state.state_dir(tmp_path, "acme/widgets")

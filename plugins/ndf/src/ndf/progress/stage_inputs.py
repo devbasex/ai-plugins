@@ -31,7 +31,7 @@ def stage_inputs_of(cwd: Path, machine_id: str, step_id: str) -> dict[str, Any]:
         meta = store.read_machine(conn, machine_id)
         if meta is None:
             raise model.Refused(f"ステートマシン {machine_id} は無い")
-        if meta["repo"] != command.repo_id(cwd, root):
+        if meta["repo"] != command.repo_id(cwd):
             raise model.Refused(f"ステートマシン {machine_id} はこのリポジトリのものでない")
         current = command.read_current(conn, machine_id)
     found = [s for s in current.snapshot.stages if any(step.id == step_id for step in s.steps)]

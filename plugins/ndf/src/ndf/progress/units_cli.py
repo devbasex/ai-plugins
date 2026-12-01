@@ -84,7 +84,7 @@ def check_plan(st: store.Store, a: argparse.Namespace, cwd: Path) -> dict[str, A
     given = os.environ.get(units_invoke.UNIT_FILE_ENV)
     review_file = (cwd / given) if given else None
     try:
-        repo = command.repo_id(cwd, st.root)
+        repo = command.repo_id(cwd)
         reasons = units_guard.guard(st, repo, a.issue, a.base, a.branch, units_guard.Instructions(unit_file, review_file))
     except units_guard.Unreadable as exc:
         return result.stopped(run.TOOL, "precondition", str(exc))

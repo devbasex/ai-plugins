@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Optional
 
+from ndf import place_paths
 from ndf.core import actors
 from ndf.domains.hooks import outbox, tables
 from ndf.domains.hooks.guards import reading_check
@@ -63,8 +64,8 @@ def lane_kind(env: Mapping[str, str]) -> Optional[str]:
     """計画のレーンなら `plan`、外のオーガナイザーのレーンなら `organizer`、どちらでもなければ None。"""
     if actors.relay_plan(env):
         return "plan"
-    organizer = next(r for r in tables.load("domains/locations.json")["rows"] if r["id"] == "organizer")["env"]
-    return "organizer" if env.get(organizer) else None
+    organizer = place_paths.env_of("organizer")
+    return "organizer" if organizer and env.get(organizer) else None
 
 
 def no_source_denial(kind: str) -> str:

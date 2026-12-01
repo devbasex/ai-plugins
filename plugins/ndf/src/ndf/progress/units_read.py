@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ndf.adapters.git import Git
-from ndf.contracts import facts
+from ndf.core import places
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import units_files
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, has_units
@@ -37,9 +37,7 @@ def is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
 
 def plans_at(g: Git, commit: str, issues: Sequence[int]) -> Seen:
     """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
-    names = [
-        p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{facts.value('locations', 'issues', 'path')}/").split("\0") if p
-    ]
+    names = [p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{places.relpath('issues')}/").split("\0") if p]
     paths = [p for p in names if is_sprint_plan(p, issues)]
     blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
     plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]

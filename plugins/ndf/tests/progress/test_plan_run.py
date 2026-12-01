@@ -606,7 +606,7 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
 
 def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st, repo, capsys):
     """`ndf lanes answered` だけで回答した行には、回答の後の起動の手が出る（#4304 の退行テスト）。"""
-    rid = command.repo_id(repo, command.store_root_of(repo))
+    rid = command.repo_id(repo)
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, rid, _doc(_decl("a", [[1]])), True)
         sid = _start(conn, pid, "a", "r1")

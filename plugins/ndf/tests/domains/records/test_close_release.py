@@ -6,6 +6,7 @@ GitHub と git は差し替え、閉じる・確かめ直す・開き直す・�
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
@@ -14,7 +15,6 @@ from filelock import FileLock
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import result
-from ndf.core import issue_body
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import close_decide as cd
 from ndf.domains.records import close_release, requirements_cmd
@@ -195,7 +195,9 @@ class _FakeGit:
 
 @pytest.fixture
 def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
-    for module in (records_cli, close_release, issue_body):
+    # 保存先（状態ファイルと本文のロック）は `places` が本物の git で求めるので、作業場所をリポジトリにする
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for module in (records_cli, close_release):
         monkeypatch.setattr(module, "Git", _FakeGit)
     state: dict[str, Any] = {"hub": _Hub(ard.render_acceptance(_map(), PR), _check((7, "passed", NOW), (8, "passed", NOW)))}
     monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo: state["hub"])
@@ -295,7 +297,7 @@ def test_close_release_without_an_acceptance_map_writes_nothing_and_returns_the_
     got = run()
     assert got["status"] == "stopped" and got["cause"]["kind"] == "not_applicable"
     assert got["outputs"]["released_at"] == RELEASED_AT and got["outputs"]["bodies"][0]["number"] == PR
-    assert hub.count("comments") == 1 and hub.count("nodes") == 0 and not run.path.parent.exists()
+    assert hub.count("comments") == 1 and hub.count("nodes") == 0 and not run.path.exists()
     # 保存したこの出力を close-check --records が受ける
     saved = tmp_path / "records.json"
     saved.write_text(json.dumps(got), encoding="utf-8")
@@ -304,7 +306,7 @@ def test_close_release_without_an_acceptance_map_writes_nothing_and_returns_the_
 
 
 def test_close_release_stops_while_another_run_holds_the_state(run) -> None:
-    run.path.parent.mkdir(parents=True)
+    run.path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(run.path) + ".lock", timeout=0):
         got = run()
     assert got["cause"]["kind"] == "store_in_use" and run.state["hub"].count("closed") == 0

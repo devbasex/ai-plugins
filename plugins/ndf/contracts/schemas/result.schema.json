@@ -128,6 +128,8 @@
         },
         "state": {"type": "string", "minLength": 1, "description": "release-steps: 承認の判定（answer・approval-check・approval-state。release-cd.yml の approval-check が読む）"},
         "writer": {"type": "string", "minLength": 1, "description": "release-steps present: 承認の証跡の書き手"},
+        "id": {"$ref": "#/$defs/text", "description": "places path: 返した保存先の名前（保存先の表 locations の id。#4243）"},
+        "path": {"$ref": "#/$defs/text", "description": "places path: 保存先の絶対パス（#4243）"},
         "excess": {"type": "integer", "minimum": 1, "description": "release-steps assemble・notes: 変更点を載せた承認資料を提示のコメントの形にしたとき、長さの上限を超えた文字数（停止の種類 limit。#4882）"},
         "changed": {"type": "boolean", "description": "release-steps notes: 版上げの PR の本文か版上げのブランチのコミットを変えたか（#4882）"},
         "approval_reset": {"type": "boolean", "description": "release-steps notes: 承認済みの head から変更点の値を変えたか。真なら承認し直してからマージする（#4882）"},

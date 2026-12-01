@@ -67,9 +67,9 @@ from pathlib import Path
 from typing import Any
 
 from ndf.contracts import facts, limits, result
-from ndf.core import durable, loop
+from ndf.core import durable, loop, places
 from ndf.core.plan import steps as plan_steps
-from ndf.progress import command, lane, model, settings_roots, stages, store
+from ndf.progress import command, lane, model, stages, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
@@ -668,12 +668,12 @@ def _log_recovery(spec: dict[str, Any], lane_name: str, name: str, row: str, wor
     """起動し直したレーンを、計画の記録の保存先の `run.log` へ 1 行残す（#4575 の非機能の運用・保守性）。書けなければ標準エラーに
     警告して続ける（起動は済んでいる）。"""
     line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）\n"
-    where = record_dir(Path(spec["cwd"]), spec["plan"])
     try:
+        where = record_dir(Path(spec["cwd"]), spec["plan"])
         where.mkdir(parents=True, exist_ok=True)
         with (where / RUN_LOG).open("a", encoding="utf-8") as log:
             log.write(line)
-    except OSError as exc:
+    except (OSError, places.PlaceError) as exc:
         print(f"ndf lanes: 起動し直しを {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
@@ -983,6 +983,9 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
 
 
 def record_dir(cwd: Path, plan: str) -> Path:
-    """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。"""
-    base = settings_roots.ndf_settings_path(cwd, facts.value("locations", "ndf-parallel", "path"))
-    return base / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)
+    """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。
+
+    メインディレクトリの下なので、どの worktree から求めても同じで、worktree を片付けても残る。親の保存先は用意し、
+    計画のフォルダは作らない。求められなければ `places.PlaceError`。
+    """
+    return places.prepare("ndf-parallel", cwd) / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)

@@ -143,7 +143,7 @@ def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
     monkeypatch.chdir(work)
     root = tmp_path / "store"
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
-    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/work")
+    monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/work")
 
     def probes(repo, name):
         return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)

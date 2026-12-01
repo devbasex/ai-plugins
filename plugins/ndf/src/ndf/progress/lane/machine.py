@@ -38,7 +38,7 @@ from ndf import contracts, identity
 from ndf.adapters.git import GitError
 from ndf.contracts import limits
 from ndf.contracts import named_cap
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.core import durable_locks as locks
 from ndf.progress import command, model, store
 from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
@@ -62,6 +62,7 @@ _UNREADABLE = (
     sa.exc.SQLAlchemyError,
     contracts.ContractError,
     GitError,
+    places.PlaceError,
     subprocess.CalledProcessError,
     OSError,
 )
@@ -172,7 +173,7 @@ def read_lanes(cwd: Path, plan: str, skip: Collection[str] = ()) -> Optional[Pla
             # ステートマシンの DB が無いチェックアウトの計画は読めない（DB を作らない）
             return PlanLanes(key, readable=False)
         with store.open_store(url, root) as st:
-            pid = model.machine_id("plan", command.repo_id(cwd, st.root), plan)
+            pid = model.machine_id("plan", command.repo_id(cwd), plan)
             if pid in skip:
                 return None
             with store.transaction(st) as conn:
@@ -200,7 +201,7 @@ def peer_sources(own_id: str, places: Iterable[tuple[str, str]]) -> list[PeerSou
         try:
             root = command.store_root_of(Path(cwd))
             url = store.default_url(root)
-            pid = model.machine_id("plan", command.repo_id(Path(cwd), root), plan)
+            pid = model.machine_id("plan", command.repo_id(Path(cwd)), plan)
         except _UNREADABLE:  # noqa: S112 ファイル: 無くなったチェックアウトの所在は、読む相手が無いので飛ばす
             continue
         if pid != own_id and pid not in found:

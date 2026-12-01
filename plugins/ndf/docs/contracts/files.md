@@ -50,6 +50,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `mvv-gate-failures` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-gate-failures.jsonl` | record | — | MVV 判定の失敗の診断の記録（#3959） | kept | 内部（予告なく変えてよい） |
 | `mvv-signals` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-signals.jsonl` | record | — | 承認ゲートの回答の写し（M7） | kept | 内部（予告なく変えてよい） |
 | `mvv-validation` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-validation.jsonl` | record | — | MVV 判定（M7） | kept | 内部（予告なく変えてよい） |
+| `notes` | `ndf-notes` main:.ndf/notes | `<sprint>/` | record | — | スプリントの工程（承認資料・PR 本文の下書き・cross-review の出力） | cleanup | 内部（予告なく変えてよい） |
 | `organizer-answer` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `answers/<id>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-batch` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `batch.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-lane` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `lanes/<レーン>.json` | exchange | — | 計画とレーンのステートマシン（P3） | replaced | 公開 |
@@ -60,13 +61,12 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `organizer-request` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `requests/<id>.json` | exchange | — | 計画とレーンのステートマシン（P3） | kept | 公開 |
 | `organizer-result` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `results/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `parallel` | `ndf-parallel` repo:.ndf/parallel | `<id>/` | record | — | 計画のステートマシン（P3） | cleanup | 内部（予告なく変えてよい） |
-| `parallel-keep-lock` | `ndf-parallel` repo:.ndf/parallel | `<id>/keep.lock` | exchange | — | 見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304） | cleanup | 内部（予告なく変えてよい） |
-| `parallel-start` | `ndf-parallel` repo:.ndf/parallel | `<id>/start.json` | record | — | ndf lanes start（見守りプロセスが起動し直す作業場所と残す変数。権限 0600。#4304） | cleanup | 内部（予告なく変えてよい） |
+| `parallel` | `ndf-parallel` main:.ndf/parallel | `<id>/` | record | — | 計画のステートマシン（P3） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-keep-lock` | `ndf-parallel` main:.ndf/parallel | `<id>/keep.lock` | exchange | — | 見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-start` | `ndf-parallel` main:.ndf/parallel | `<id>/start.json` | record | — | ndf lanes start（見守りプロセスが起動し直す作業場所と残す変数。権限 0600。#4304） | cleanup | 内部（予告なく変えてよい） |
 | `plan-progress` | `ndf-tmp` repo:.ndf/tmp | `<sprint>/<n>-<plan>-state/progress.jsonl` | record | — | プランの実行（C2） | cleanup | 公開 |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
-| `project-analysis-ignore` | `analysis` repo:.ndf/analysis | `.gitignore` | record | — | 解析（M7） | kept | 内部（予告なく変えてよい） |
 | `projects` | `ndf` repo:.ndf | `projects.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
@@ -99,12 +99,12 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
-| `sprint` | `ndf-sprints` repo:.ndf/sprints | `<id>/` | record | — | 開発ループとスプリント（M1） | cleanup | 内部（予告なく変えてよい） |
 | `supervise` | `ndf` repo:.ndf | `supervise.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `usage-log-file` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `usage.jsonl` | record | — | 使用量の使用量ログ（M7） | kept | 内部（予告なく変えてよい） |
 | `worker-append-lock` | `state-root` state:. | `worker-append.lock` | exchange | — | worker の報告の追記（C5） | kept | 内部（予告なく変えてよい） |
 | `worktree` | `ndf` repo:.ndf | `worktree.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `worktree-local` | `ndf` repo:.ndf | `worktree.local.json` | ndf_settings | — | 人（各自の機械の値。worktree.json のキーを上書きする） | kept | 内部（予告なく変えてよい） |
+| `worktree-local` | `ndf-main` main:.ndf | `worktree.local.json` | ndf_settings | — | 人（各自の機械の値。worktree.json のキーを上書きする） | kept | 内部（予告なく変えてよい） |
+| `worktree-registry` | `ndf-var` main:.ndf/var | `worktree-registry.json` | record | — | 作業場所の用意と片付け（M8） | replaced | 内部（予告なく変えてよい） |
 
 ## 公開する行の項目
 

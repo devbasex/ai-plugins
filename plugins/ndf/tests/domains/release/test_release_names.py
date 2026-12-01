@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,7 @@ def _project_with_heading(heading: bool) -> dict:
 
 
 def test_release_settings_with_the_changelog_key_stop_with_the_migration(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     _write_settings(tmp_path, "release", {"version": 1, "changelog": "CHANGELOG.md"})
     with pytest.raises(decl_mod.NdfSettingsError) as caught:
         decl_mod.load(tmp_path)

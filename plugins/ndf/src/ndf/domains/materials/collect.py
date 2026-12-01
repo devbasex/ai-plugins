@@ -20,7 +20,8 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from ndf import contracts
-from ndf.contracts import facts, worker_paths
+from ndf.contracts import worker_paths
+from ndf.core import places
 from ndf.core.issue_docs import design_issues
 from ndf.core.plan.inputs_decide import files_cell
 from ndf.core.plan.queue_decide import split_symbol
@@ -353,9 +354,9 @@ def tracked_names(raw: bytes) -> list[str]:
 
 
 def design_folder() -> str:
-    """設計文書の保存先（保存先の表 `contracts/domains/locations.json` の項目 `issues`）。追跡パスとの突き合わせと
-    ディレクトリを開く処理の両方がここを使う。表は呼ばれたときに読む（読み込みの時点のコントラクトの保存先に縛らない）。"""
-    return facts.value("locations", "issues", "path")
+    """設計文書の保存先（保存先の表の行 `issues`）の、根からの相対パス。追跡パスとの突き合わせとディレクトリを開く処理の
+    両方がここを使う。"""
+    return places.relpath("issues")
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:

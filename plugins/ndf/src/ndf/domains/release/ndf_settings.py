@@ -1,6 +1,6 @@
 """リリースの設定（`.ndf/release.json`）を読み、設定の手順を流す。
 
-保存先と名前は事実の表（`ndf-files` の `release` と `locations` の `ndf`）から引き、写さない。設定が無ければ
+読むのはコマンドを打った作業場所のファイルで、位置は保存先の表の行（`ndf-files` の `release`）から `core.places` が返す。設定が無ければ
 既定の値（手順なし・テストをリリース対象に数えない）で進める。無くした項目が残る設定では止まり、位置と
 `ndf settings migrate` を理由に出す（#4882）。
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from ndf import contracts
 from ndf.adapters import github as github_mod
-from ndf.contracts import facts
+from ndf.core import places
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.settings import renames
 
@@ -75,8 +75,11 @@ class NdfSettings:
 
 
 def path_of(root: Path) -> Path:
-    location = facts.value("ndf-files", "release", "location")
-    return root / facts.value("locations", location, "path") / facts.value("ndf-files", "release", "path")
+    """`root` の作業場所の設定の位置。git の外などで求められなければ `NdfSettingsError`。"""
+    try:
+        return places.file_path("release", root)
+    except places.PlaceError as exc:
+        raise NdfSettingsError(str(exc)) from None
 
 
 def _value(raw: dict, key: str, default: object) -> object:

@@ -232,3 +232,8 @@ def parse_status_z(text: str) -> list[str]:
             out.append(fields[i])
             i += 1
     return out
+
+
+def nul_paths(text: str) -> list[str]:
+    """`-z` の出力（NUL 区切りのパス一覧）を空の項目を除いて読む。"""
+    return [p for p in text.split("\0") if p]

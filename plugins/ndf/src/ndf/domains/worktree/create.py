@@ -15,7 +15,9 @@
 - 起点は origin に参照があればそれ、無ければローカルのブランチから切る。どちらにも無ければ作らずに止める
 - ブランチが既にあれば、そのブランチを checkout した worktree を作る（新しいブランチを切らない）。ローカルに無く origin に
   あれば（CD が作った版上げのブランチなど）、origin のブランチを追うローカルのブランチを作る（起点から切り直さない）
-- 保存先が既にある・保存先が `.gitignore` に無い・ブランチ名として使えないときは作らずに止める
+- 保存先が既にある・ブランチ名として使えないときは作らずに止める。保存先 `.worktrees/` は用意するときに中の `.gitignore` で
+  無視させるので、根の `.gitignore` の登録は求めず、書き換えもしない
+- worktree の設定があるリポジトリでは、個人設定の無視の行を `.ndf/.gitignore` に用意する。足せなければ警告にして作る
 """
 
 from __future__ import annotations
@@ -25,7 +27,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git, mask_urls, tracking_refspec
-from ndf.domains.worktree import ndf_settings, repo
+from ndf.core import places
+from ndf.domains.worktree import ndf_settings, repo, setup
 
 
 class CreateError(Exception):
@@ -61,13 +64,16 @@ def _check_name(git: Git, branch: str) -> None:
         raise CreateError("invalid", f"ブランチ名として使えない: {branch}")
 
 
-def _check_location(git: Git, main_dir: Path, target: Path) -> None:
-    rel = repo.worktrees_dir(main_dir).relative_to(main_dir).as_posix()
-    ignored = git.attempt("check-ignore", "-q", f"{rel}/")
-    if ignored.returncode != 0:
-        raise CreateError("precondition", f"{rel}/ が .gitignore に無い。作る前に登録する")
+def _check_location(target: Path) -> None:
     if target.exists():
         raise CreateError("refused", f"worktree の保存先が既にある: {target}")
+
+
+def _target(main_dir: Path, branch: str) -> Path:
+    try:
+        return repo.worktree_path(main_dir, branch)
+    except places.PlaceError as exc:
+        raise CreateError(exc.kind, str(exc)) from exc
 
 
 def _fetch(git: Git, remote: str) -> list[str]:
@@ -118,20 +124,20 @@ def create(
     """worktree を作る。git の失敗は `GitError` のまま返す（呼び手が結果 JSON にする）。"""
     g = git if git is not None else Git(main_dir)
     _check_name(g, branch)
-    target = repo.worktree_path(main_dir, branch)
-    _check_location(g, main_dir, target)
+    target = _target(main_dir, branch)
+    _check_location(target)
     try:
-        ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では作らない
+        settings = ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では作らない
     except ndf_settings.NdfSettingsError as exc:
         raise CreateError("precondition", str(exc)) from exc
     base = start_branch(main_dir) if start is None else start
     snap = _snapshot(main_dir, state_dir)
     remote = g.remote()
+    warnings = [] if settings is None else list(setup.ignore_local(g.cwd or main_dir))
     if require_fetch:
-        warnings: list[str] = []
         ref = _fetch_declared(g, remote, base, branch)
     else:
-        warnings = _fetch(g, remote)
+        warnings += _fetch(g, remote)
         ref = _start_ref(g, base, remote)
     if g.has_ref(f"refs/heads/{branch}"):
         g.run("worktree", "add", "-q", str(target), branch)

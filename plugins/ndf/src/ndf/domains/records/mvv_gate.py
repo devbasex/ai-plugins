@@ -31,7 +31,7 @@ from ndf.adapters import github, llm, publish, run_log
 from ndf.adapters.git import Git, GitError, repo_of_url
 from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
-from ndf.core import issue_docs, merge_approval, production_merge
+from ndf.core import issue_docs, merge_approval, places, production_merge
 from ndf.domains.records import design_check_rules, files, jsonfile, jsonl, mvv
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
@@ -209,17 +209,13 @@ def snapshot_facts(root: Path, snap: mvv.Snapshot, inputs: Mapping[str, Any]) ->
     return MvvFacts(snap.state, sha, sha, ref, str(inputs.get("mode")), boundary_paths=paths), body
 
 
-def _common_dir(where: Path) -> str:
-    return Git(where).run("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-
-
 def _is_worktree_of(where: Path, root: Path) -> bool:
     """作業場所 `where` が `root` と同じリポジトリか。同じパスなら Git を呼ばず、違うパスのときだけ共通ディレクトリを比べる。"""
     try:
         if where.resolve() == root.resolve():
             return True
-        return _common_dir(where) == _common_dir(root)
-    except (GitError, OSError):  # noqa: NDF401 外部コマンド: worktree でないパスは同じリポジトリでないとして呼ぶ側の GateError で止める
+        return places.common_dir(where) == places.common_dir(root)
+    except (places.PlaceError, OSError):  # noqa: NDF401 外部コマンド: worktree でないパスは同じリポジトリでないとして呼ぶ側の GateError で止める
         return False
 
 

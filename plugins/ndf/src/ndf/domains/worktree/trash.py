@@ -17,20 +17,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ndf import identity
 from ndf.adapters.git import Git, GitError
+from ndf.core import places
+from ndf.domains.worktree import deps
 
 # 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
 REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 # 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
 MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
-# 退避先の保存先の名前（git の共通ディレクトリの下の、プラグイン名の保存先に置く）
-TRASH_DIR = "worktree-trash"
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def trash_root(git: Git) -> Path:
-    return git.common_dir() / identity.load().name / TRASH_DIR
+    """退避先の親（保存先の表の行 `worktree-trash`。所有者だけが読み書きできる）。求められなければ `GitError`。"""
+    try:
+        return places.prepare("worktree-trash", git.workdir())
+    except places.PlaceError as exc:
+        raise GitError(str(exc)) from exc
 
 
 def _others(git: Git) -> list[str]:
@@ -76,11 +79,33 @@ class Evacuated:
     discarded: tuple[str, ...]
 
 
+def _drop_ndf_scratch(worktree: Path) -> None:
+    """NDF 自身の使い捨て（`.ndf/tmp/` の依存の用意の目印と、NDF が置いた `.gitignore`）を消し、空になったフォルダも消す。
+
+    途中がリンクなら何も消さない（リンクの先は worktree の外でありうる）。追跡されているファイルは消さない。
+    """
+    rel = places.relpath("ndf-tmp")
+    folder = worktree / rel
+    if folder.parent.is_symlink() or folder.is_symlink() or not folder.is_dir():
+        return
+    tracked = set(Git(worktree).run("ls-files", "-z", "--", rel).split("\0"))
+    ignore = places.own_ignore(folder)
+    ours = [deps.MARK] if ignore is None else [deps.MARK, ignore.name]
+    for name in ours:
+        if f"{rel}/{name}" not in tracked:
+            (folder / name).unlink(missing_ok=True)
+    for empty in (folder, folder.parent):  # 空のフォルダも追跡していないパスに数えられる
+        if any(empty.iterdir()):
+            return
+        empty.rmdir()
+
+
 def evacuate(main: Git, worktree: Path, branch: str, head: str, merge: str = "") -> Evacuated:
     """`worktree` の追跡していないファイルを退避先へ移し、作り直せる生成物を消す。移せなければ `TrashError`。
 
     `merge` は PR のマージで本流へ入ったコミット（squash・rebase のマージでは HEAD と別。分からなければ空）。
     """
+    _drop_ndf_scratch(worktree)
     rels = _others(Git(worktree))
     discarded = tuple(r for r in rels if _regenerable(worktree, r))
     moved = tuple(r for r in rels if not _regenerable(worktree, r))

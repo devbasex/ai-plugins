@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from ndf.core import places
 from ndf.domains.records import jsonl, mvv, mvv_gate
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
@@ -140,10 +141,10 @@ GATES = {
 
 @pytest.fixture
 def fake_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Git のアダプターを偽にした判定の場所。メインディレクトリの一覧だけを返し、git のプロセスを起動しない。"""
+    """Git のアダプターを偽にした判定の場所。メインディレクトリだけを返し、git のプロセスを起動しない。"""
     monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "mvv-state"))
     main = tmp_path / "main"
-    monkeypatch.setattr(mvv.git_mod.Git, "worktrees", lambda self: [SimpleNamespace(path=main)])
+    monkeypatch.setattr(places, "main_dir", lambda cwd: main)
     monkeypatch.setattr(mvv.git_mod.Git, "run", _no_git)
     return main
 

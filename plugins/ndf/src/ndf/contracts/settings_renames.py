@@ -25,8 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts, identity
-from ndf.contracts import facts
+from ndf import contracts, identity, place_paths
 
 # 改名表（コントラクトの保存先からの相対パス）
 TABLE = "data/ndf-settings-renames.json"
@@ -92,9 +91,8 @@ class LegacyKey:
 
 
 def relpath(file: str) -> str:
-    """設定ファイルの根からの相対パス（表 ndf-files の location から表 locations の path を引き、ndf-files の path を継ぐ）。"""
-    location = facts.value("ndf-files", file, "location")
-    return f"{facts.value('locations', location, 'path')}/{facts.value('ndf-files', file, 'path')}"
+    """設定ファイルの根からの相対パス（`ndf.place_paths.file_rel`。層の下なので `ndf.core.places` を読まない）。"""
+    return place_paths.file_rel(file)
 
 
 def load() -> tuple[Rename, ...]:
