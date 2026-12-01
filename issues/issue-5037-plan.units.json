@@ -1,0 +1,551 @@
+{
+ "version": 1,
+ "issues": [
+  5037
+ ],
+ "tasks": [
+  {
+   "id": "T1",
+   "title": "ci_cli の引数の定義を別モジュールへ移す",
+   "files": [
+    "plugins/ndf/src/ndf/ci_cli.py",
+    "plugins/ndf/src/ndf/ci_args.py",
+    "plugins/ndf/src/ndf/checks/children.json"
+   ],
+   "lines": 250,
+   "criteria": [],
+   "after": []
+  },
+  {
+   "id": "T2",
+   "title": "cross-review の drive の差分の範囲の群を別モジュールへ移す",
+   "files": [
+    "plugins/ndf/src/ndf/domains/crossreview/drive.py",
+    "plugins/ndf/src/ndf/domains/crossreview/drive_ranges.py"
+   ],
+   "lines": 300,
+   "criteria": [],
+   "after": []
+  },
+  {
+   "id": "T3",
+   "title": "定義の無いプロジェクトの今の振る舞いを固定する退行テスト",
+   "files": [
+    "plugins/ndf/tests/domains/records/test_mvv_gate_no_environments.py"
+   ],
+   "lines": 60,
+   "criteria": [
+    "5037:15"
+   ],
+   "after": []
+  },
+  {
+   "id": "T4",
+   "title": "当たる範囲と定義の形と読み取りの判断",
+   "files": [
+    "plugins/ndf/contracts/data/ndf-common-principles.md",
+    "plugins/ndf/contracts/schemas/ndf-settings/environments.schema.json",
+    "plugins/ndf/contracts/domains/ndf-files.json",
+    "plugins/ndf/src/ndf/domains/records/environments_decide.py",
+    "plugins/ndf/tests/domains/records/test_environments.py",
+    "plugins/ndf/docs/contracts/files.md",
+    "plugins/ndf/docs/contracts/ndf-settings.md"
+   ],
+   "lines": 330,
+   "criteria": [
+    "5037:1",
+    "5037:2",
+    "5037:3",
+    "5037:4",
+    "5037:5",
+    "5037:12"
+   ],
+   "after": [
+    "T3"
+   ]
+  },
+  {
+   "id": "T5",
+   "title": "定義の取得と参照コマンド",
+   "files": [
+    "plugins/ndf/src/ndf/core/production_merge.py",
+    "plugins/ndf/src/ndf/domains/records/environments.py",
+    "plugins/ndf/src/ndf/domains/records/cli.py",
+    "plugins/ndf/contracts/domains/entrypoints.json",
+    "plugins/ndf/contracts/domains/entrypoint-cases.json",
+    "plugins/ndf/contracts/schemas/io/records.result.schema.json",
+    "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+    "plugins/ndf/docs/contracts/commands.md",
+    "plugins/ndf/tests/domains/records/test_environments.py",
+    "plugins/ndf/tests/domains/records/test_cli.py"
+   ],
+   "lines": 380,
+   "criteria": [
+    "5037:4",
+    "5037:6",
+    "5037:7"
+   ],
+   "after": [
+    "T4"
+   ]
+  },
+  {
+   "id": "T6",
+   "title": "当たらない判定の突き合わせと伏せ方と承認資料の表示",
+   "files": [
+    "plugins/ndf/src/ndf/progress/model.py",
+    "plugins/ndf/src/ndf/progress/gate/checks.py",
+    "plugins/ndf/src/ndf/progress/store.py",
+    "plugins/ndf/src/ndf/progress/gate/asking.py",
+    "plugins/ndf/tests/progress/gate/test_gate_exempted.py"
+   ],
+   "lines": 280,
+   "criteria": [
+    "5037:14"
+   ],
+   "after": []
+  },
+  {
+   "id": "T7",
+   "title": "MVV 判定に当たる範囲を渡し、当たらない判定を受けて記録する",
+   "files": [
+    "plugins/ndf/contracts/schemas/mvv-verdict.schema.json",
+    "plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json",
+    "plugins/ndf/src/ndf/domains/records/mvv_material_decide.py",
+    "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
+    "plugins/ndf/src/ndf/domains/records/mvv_decide.py",
+    "plugins/ndf/src/ndf/progress/gate/checks.py",
+    "plugins/ndf/tests/domains/records/test_mvv_material.py",
+    "plugins/ndf/tests/domains/records/test_mvv_gate.py",
+    "plugins/ndf/tests/domains/records/test_mvv_gate_skip.py",
+    "plugins/ndf/tests/domains/records/test_mvv_gate_table.py",
+    "plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py",
+    "plugins/ndf/tests/progress/gate/test_gate_checks.py",
+    "plugins/ndf/tests/progress/gate/test_gate_sections.py",
+    "plugins/ndf/tests/progress/gate/test_gate_present.py",
+    "plugins/ndf/tests/progress/test_run.py",
+    "plugins/ndf/tests/progress/test_run_mvv_answers.py",
+    "plugins/ndf/tests/domains/records/test_mvv_gate_no_environments.py"
+   ],
+   "lines": 390,
+   "criteria": [
+    "5037:4",
+    "5037:9",
+    "5037:13",
+    "5037:14",
+    "5037:15"
+   ],
+   "after": [
+    "T5",
+    "T6"
+   ]
+  },
+  {
+   "id": "T8",
+   "title": "定義を変えるマージかの判定",
+   "files": [
+    "plugins/ndf/src/ndf/core/production_merge.py",
+    "plugins/ndf/src/ndf/core/release_config.py",
+    "plugins/ndf/tests/core/test_definition_merge_approval.py"
+   ],
+   "lines": 380,
+   "criteria": [
+    "5037:8"
+   ],
+   "after": [
+    "T5"
+   ]
+  },
+  {
+   "id": "T9",
+   "title": "定義を変えるマージになる PR の承認ゲートを省かない",
+   "files": [
+    "plugins/ndf/src/ndf/progress/gate/checks.py",
+    "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
+    "plugins/ndf/tests/domains/records/test_mvv_gate_skip.py"
+   ],
+   "lines": 140,
+   "criteria": [
+    "5037:8"
+   ],
+   "after": [
+    "T7",
+    "T8"
+   ]
+  },
+  {
+   "id": "T10",
+   "title": "承認の証跡と提示の値に「定義が変わる」を持たせる",
+   "files": [
+    "plugins/ndf/src/ndf/core/merge_approval.py",
+    "plugins/ndf/src/ndf/core/release_approval.py",
+    "plugins/ndf/src/ndf/progress/approval_decide.py",
+    "plugins/ndf/tests/core/test_definition_merge_approval.py"
+   ],
+   "lines": 300,
+   "criteria": [
+    "5037:8"
+   ],
+   "after": [
+    "T8"
+   ]
+  },
+  {
+   "id": "T11",
+   "title": "承認ゲートとリリースの提示・回答・写しに「定義が変わる」を通す",
+   "files": [
+    "plugins/ndf/src/ndf/progress/gate/asking.py",
+    "plugins/ndf/src/ndf/progress/gate/targets.py",
+    "plugins/ndf/src/ndf/progress/gate/answering.py",
+    "plugins/ndf/src/ndf/domains/release/trail.py",
+    "plugins/ndf/src/ndf/domains/release/cli.py",
+    "plugins/ndf/tests/progress/gate/test_gate_definition_merge.py",
+    "plugins/ndf/tests/domains/release/test_trail_definition.py"
+   ],
+   "lines": 380,
+   "criteria": [
+    "5037:8"
+   ],
+   "after": [
+    "T10",
+    "T6"
+   ]
+  },
+  {
+   "id": "T12",
+   "title": "ndf ci merge が定義を変えるマージに利用者の承認を求める",
+   "files": [
+    "plugins/ndf/src/ndf/ci_cli.py",
+    "plugins/ndf/contracts/causes/definition_unapproved.json",
+    "plugins/ndf/contracts/schemas/result.schema.json",
+    "plugins/ndf/skills/development-workflow/references/production-merge.md",
+    "plugins/ndf/tests/adapters/test_ci_cli_definition.py"
+   ],
+   "lines": 390,
+   "criteria": [
+    "5037:7",
+    "5037:8"
+   ],
+   "after": [
+    "T1",
+    "T8",
+    "T10",
+    "T11"
+   ]
+  },
+  {
+   "id": "T13",
+   "title": "cross-review の指示に当たる範囲と定義のブロックを足す",
+   "files": [
+    "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py",
+    "plugins/ndf/src/ndf/domains/crossreview/reviewing.py",
+    "plugins/ndf/src/ndf/domains/crossreview/fixer.py",
+    "plugins/ndf/src/ndf/domains/crossreview/verify.py",
+    "plugins/ndf/src/ndf/domains/crossreview/drive.py",
+    "plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py"
+   ],
+   "lines": 200,
+   "criteria": [
+    "5037:10"
+   ],
+   "after": [
+    "T2",
+    "T5"
+   ]
+  },
+  {
+   "id": "T14",
+   "title": "cross-review が当たらない判定を受けて突き合わせ、要約に載せる",
+   "files": [
+    "plugins/ndf/contracts/data/review-criteria.json",
+    "plugins/ndf/contracts/schemas/result.schema.json",
+    "plugins/ndf/src/ndf/domains/crossreview/seats.py",
+    "plugins/ndf/src/ndf/domains/crossreview/reviewing.py",
+    "plugins/ndf/src/ndf/domains/crossreview/fixer.py",
+    "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+    "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+    "plugins/ndf/src/ndf/domains/crossreview/drive.py",
+    "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+    "plugins/ndf/tests/domains/crossreview/test_crossreview_exempted.py",
+    "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
+   ],
+   "lines": 400,
+   "criteria": [
+    "5037:13",
+    "5037:14"
+   ],
+   "after": [
+    "T6",
+    "T13"
+   ]
+  },
+  {
+   "id": "T15",
+   "title": "cross-refactoring の提案と計画の指示にブロックを足す",
+   "files": [
+    "plugins/ndf/src/ndf/domains/crossrefactor/prompt_decide.py",
+    "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+    "plugins/ndf/tests/domains/crossrefactor/test_prompt_decide.py"
+   ],
+   "lines": 100,
+   "criteria": [
+    "5037:10"
+   ],
+   "after": [
+    "T5"
+   ]
+  },
+  {
+   "id": "T16",
+   "title": "手順書とエージェント定義を当たる範囲へ向ける",
+   "files": [
+    "plugins/ndf/agents/data-analyst.md",
+    "plugins/ndf/skills/development-workflow/SKILL.md",
+    "plugins/ndf/skills/development-workflow/references/asking.md",
+    "plugins/ndf/skills/development-workflow/references/pace.md",
+    "plugins/ndf/skills/development-workflow/references/project-mvv.md",
+    "plugins/ndf/skills/decision-request/SKILL.md",
+    "plugins/ndf/skills/design/SKILL.md",
+    "plugins/ndf/skills/design/references/decisions.md",
+    "plugins/ndf/skills/requirements-design/SKILL.md",
+    "plugins/ndf/skills/fix/SKILL.md",
+    "plugins/ndf/skills/cross-review/SKILL.md",
+    "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
+    "plugins/ndf/skills/cross-refactoring/SKILL.md",
+    "plugins/ndf/skills/backlog-refinement/references/research.md"
+   ],
+   "lines": 150,
+   "criteria": [
+    "5037:2",
+    "5037:11",
+    "5037:12"
+   ],
+   "after": [
+    "T7",
+    "T9",
+    "T12",
+    "T14",
+    "T15"
+   ]
+  }
+ ],
+ "units": [
+  {
+   "name": "ci_cli の分割",
+   "tasks": [
+    "T1"
+   ],
+   "after": []
+  },
+  {
+   "name": "cross-review の drive の分割",
+   "tasks": [
+    "T2"
+   ],
+   "after": []
+  },
+  {
+   "name": "当たる範囲と定義の形",
+   "tasks": [
+    "T3",
+    "T4"
+   ],
+   "after": []
+  },
+  {
+   "name": "定義の取得と参照コマンド",
+   "tasks": [
+    "T5"
+   ],
+   "after": [
+    {
+     "unit": "当たる範囲と定義の形",
+     "reason": "environments.current が definition_of・block と定義のスキーマを使う"
+    }
+   ]
+  },
+  {
+   "name": "当たらない判定の突き合わせと伏せ方",
+   "tasks": [
+    "T6"
+   ],
+   "after": []
+  },
+  {
+   "name": "MVV 判定",
+   "tasks": [
+    "T7"
+   ],
+   "after": [
+    {
+     "unit": "定義の取得と参照コマンド",
+     "reason": "mvv_gate が environments.current を打つ"
+    },
+    {
+     "unit": "当たらない判定の突き合わせと伏せ方",
+     "reason": "may_skip が unmatched_exemptions を使い、同じ checks.py を触る"
+    }
+   ]
+  },
+  {
+   "name": "定義を変えるマージの判定",
+   "tasks": [
+    "T8"
+   ],
+   "after": [
+    {
+     "unit": "定義の取得と参照コマンド",
+     "reason": "start_of と ENVIRONMENTS_FILE を使い、同じ production_merge.py を触る"
+    }
+   ]
+  },
+  {
+   "name": "承認ゲートを省かない検査",
+   "tasks": [
+    "T9"
+   ],
+   "after": [
+    {
+     "unit": "MVV 判定",
+     "reason": "同じ checks.py と mvv_gate.py を触る"
+    },
+    {
+     "unit": "定義を変えるマージの判定",
+     "reason": "definition_refusal が DefinitionMerge を受ける"
+    }
+   ]
+  },
+  {
+   "name": "承認の証跡の値",
+   "tasks": [
+    "T10"
+   ],
+   "after": [
+    {
+     "unit": "定義を変えるマージの判定",
+     "reason": "同じ test_definition_merge_approval.py に足し、判定の値を証跡の条件の前提にする"
+    }
+   ]
+  },
+  {
+   "name": "承認の提示と回答",
+   "tasks": [
+    "T11"
+   ],
+   "after": [
+    {
+     "unit": "承認の証跡の値",
+     "reason": "Need・MergeRow.definition・Fixed.definition を使う"
+    },
+    {
+     "unit": "当たらない判定の突き合わせと伏せ方",
+     "reason": "同じ asking.py を触る"
+    },
+    {
+     "unit": "定義を変えるマージの判定",
+     "reason": "targets と trail が definition_merge を呼ぶ"
+    }
+   ]
+  },
+  {
+   "name": "cross-review の指示",
+   "tasks": [
+    "T13"
+   ],
+   "after": [
+    {
+     "unit": "cross-review の drive の分割",
+     "reason": "分割した後の drive.py に足す"
+    },
+    {
+     "unit": "定義の取得と参照コマンド",
+     "reason": "environments.current のブロックを指示に載せる"
+    }
+   ]
+  },
+  {
+   "name": "cross-review の当たらない判定",
+   "tasks": [
+    "T14"
+   ],
+   "after": [
+    {
+     "unit": "cross-review の指示",
+     "reason": "同じ drive.py・fixer.py・reviewing.py を触り、_Run の有効な名前を使う"
+    },
+    {
+     "unit": "当たらない判定の突き合わせと伏せ方",
+     "reason": "journal が unmatched_exemptions と EXEMPT_ITEM を使う"
+    }
+   ]
+  },
+  {
+   "name": "マージの前の承認の確かめ",
+   "tasks": [
+    "T12"
+   ],
+   "after": [
+    {
+     "unit": "ci_cli の分割",
+     "reason": "分割した後の ci_cli.py に足す"
+    },
+    {
+     "unit": "定義を変えるマージの判定",
+     "reason": "_merge が definition_merge を打つ"
+    },
+    {
+     "unit": "承認の証跡の値",
+     "reason": "Need を使って証跡を数える"
+    },
+    {
+     "unit": "承認の提示と回答",
+     "reason": "承認を書く経路が先に無いと、定義を変える PR を承認してもマージできない"
+    },
+    {
+     "unit": "cross-review の当たらない判定",
+     "reason": "同じ result.schema.json を触る"
+    }
+   ]
+  },
+  {
+   "name": "cross-refactoring の指示",
+   "tasks": [
+    "T15"
+   ],
+   "after": [
+    {
+     "unit": "定義の取得と参照コマンド",
+     "reason": "environments.current のブロックを指示に載せる"
+    }
+   ]
+  },
+  {
+   "name": "手順書とエージェント定義",
+   "tasks": [
+    "T16"
+   ],
+   "after": [
+    {
+     "unit": "MVV 判定",
+     "reason": "手順書が実装した exempted と記録の形を書く"
+    },
+    {
+     "unit": "承認ゲートを省かない検査",
+     "reason": "定義の変更を省かないことを書く"
+    },
+    {
+     "unit": "マージの前の承認の確かめ",
+     "reason": "definition_unapproved の終え方と合わせる"
+    },
+    {
+     "unit": "cross-review の当たらない判定",
+     "reason": "needs_user の扱いを書く"
+    },
+    {
+     "unit": "cross-refactoring の指示",
+     "reason": "指示にブロックが載ることを書く"
+    }
+   ]
+  }
+ ]
+}
