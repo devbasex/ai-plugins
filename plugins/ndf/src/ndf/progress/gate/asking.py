@@ -509,8 +509,12 @@ def _unit_sections(v: run.View, q: Question) -> list[str]:
     progress = run.step_progress(v, q.stage)
     record = design_record.approval_record(stage, progress)
     # 手で終えた回答待ちは単位の確かめのステップを流さないので、確かめの警告は無い
-    report = progress.done["units-check"] if "units-check" in progress.done else {}
-    warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
+    # 以前のコミットの `units-check` の警告は今回の単位の結果ではないので、載せずに確かめていない旨を明記する
+    if progress.held_finish is not None:
+        warnings = ["手で終えたため、自動の単位の確かめ（units-check）は流していない。警告の有無は未確認"]
+    else:
+        report = progress.done["units-check"] if "units-check" in progress.done else {}
+        warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
     return [
         "",
         "## レビューの単位",

@@ -600,6 +600,9 @@ def _cmd_check(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, A
         return result.stopped(
             command.TOOL, "refused", f"{a.stage} の出力が規約に合わない: {'; '.join(read.errors)}", metrics=metrics, items=missing
         )
+    if stage.gates and design_record.applies(run.read(st, a.machine_id).snap, stage):
+        # `finish` が回答待ちへ載せる承認の記録を、同じ関数で組めるかを確かめる（HEAD の不一致などを `finish` の前に知らせる）
+        design_record.from_outputs(read.outputs)
     _, dropped = stages.keep_declared(stage.outputs, read.outputs)
     st.warnings.extend(_generated_warnings(read))
     st.warnings.extend(f"工程 {a.stage} の定義の outputs に無いキーを finish が捨てる: {k}" for k in dropped)
