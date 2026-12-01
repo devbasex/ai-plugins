@@ -174,7 +174,8 @@ def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: fl
     """起動 1 回。子が終わるたびに行を渡す（差し替えた呼び出しは呼び出しの後に 1 行渡す）。"""
     call = claude.ClaudeCall(SYSTEM, claude.Permission.JUDGE, json_schema=q.schema, model=run.model, effort=run.effort)
     argv = claude.claude_args(call)
-    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(_from_claude(r))[0]})
+    normalized = LastOne(_from_claude)
+    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(normalized.of(r))[0]})
     with run_log.overlay_env(run.env_changes()):
         if q.call is None:
             reply = claude.call_claude(argv, prompt, timeout, None, claude.LaunchOptions(log=log))
@@ -182,7 +183,7 @@ def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: fl
             reply = q.call(argv, prompt, timeout)
             log.report(reply)
     run.seen(reply)
-    return _from_claude(reply)
+    return normalized.of(reply)
 
 
 def _from_claude(reply: claude.ClaudeReply) -> Reply:
@@ -193,7 +194,7 @@ _JudgeCall = Callable[[claude_choice.ChoiceRun, _Ask, str, float], Reply]
 
 
 def _codex_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
-    return codex_judge.ask(run, q.schema, SYSTEM, prompt, timeout)
+    return codex_judge.run_judge(run, q.schema, SYSTEM, prompt, timeout)
 
 
 @dataclass(frozen=True)
@@ -202,10 +203,10 @@ class _JudgeAdapter:
     host_markers: tuple[str, ...]
 
 
-_JUDGES = {
-    "claude": _JudgeAdapter(_claude_once, ("CLAUDECODE",)),
-    "codex": _JudgeAdapter(_codex_once, ("CODEX_PLUGIN_ROOT", "CODEX_THREAD_ID")),
-}
+_JUDGES = dict(
+    claude=_JudgeAdapter(_claude_once, ("CLAUDECODE",)),
+    codex=_JudgeAdapter(_codex_once, ("CODEX_PLUGIN_ROOT", "CODEX_THREAD_ID")),
+)
 
 
 def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:

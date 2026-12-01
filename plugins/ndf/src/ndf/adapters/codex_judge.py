@@ -1,4 +1,4 @@
-"""構造化された判断を Codex CLI に依頼する。"""
+"""構造化された判断を Codex CLI で実行する。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,15 @@ from ndf.adapters import agents, claude, claude_choice, run_log
 from ndf.adapters.judge_reply import Reply
 
 # 判断用の子にはプロジェクトや利用者の設定、シェル、MCP、サブエージェントを渡さない。
-_DISABLE = ("shell_tool", "unified_exec", "multi_agent", "multi_agent_v2", "plugins", "hooks")
+_DISABLE = (
+    "features.shell_tool",
+    "features.unified_exec",
+    "features.multi_agent",
+    "features.multi_agent_v2",
+    "features.plugins",
+    "features.hooks",
+    "features.apps",
+)
 _FAILURES = {
     agents.AgentState.REFUSED: claude.Failure.REFUSED,
     agents.AgentState.NO_SLOT: claude.Failure.NO_SLOT,
@@ -21,7 +29,7 @@ _FAILURES = {
 }
 
 
-def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str, prompt: str, timeout: float) -> Reply:
+def run_judge(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str, prompt: str, timeout: float) -> Reply:
     with tempfile.TemporaryDirectory(prefix="ndf-codex-judge-") as temporary:
         cwd = Path(temporary)
         paths = agents.AgentPaths.at(cwd / "judge")
@@ -30,7 +38,7 @@ def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str,
         question_path = cwd / "question.txt"
         schema_path.write_text(json.dumps(schema), encoding="utf-8")
         question_path.write_text(f"{instructions}\n\n{prompt}", encoding="utf-8")
-        flags = [arg for feature in _DISABLE for arg in ("--disable", feature)]
+        flags = [arg for feature in _DISABLE for arg in ("-c", f"{feature}=false")]
         argv = [
             agents.executable("codex"),
             "exec",
@@ -42,6 +50,8 @@ def ask(run: claude_choice.ChoiceRun, schema: dict[str, Any], instructions: str,
             "read-only",
             "-c",
             "project_doc_max_bytes=0",
+            "-c",
+            'web_search="disabled"',
             *flags,
             *run.cli_args(),
             "--json",

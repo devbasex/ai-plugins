@@ -189,9 +189,9 @@ def test_codex_host_uses_its_judge_and_preserves_schema_retries(monkeypatch):
         calls.append((schema, prompt))
         return reply(good("wrong" if len(calls) == 1 else "fix"))
 
-    monkeypatch.setattr(codex_judge, "ask", launch)
+    monkeypatch.setattr(codex_judge, "run_judge", launch)
     schema = llm.answer_schema(choices=["fix"])
-    got = llm.ask("問い", "複数行の材料\n次の行", schema, 30)
+    got = llm.ask("質問", "複数行の材料\n次の行", schema, 30)
     assert got.ok and got.attempts == 2
     assert all(sent == schema and "複数行の材料\n次の行" in prompt for sent, prompt in calls)
 
