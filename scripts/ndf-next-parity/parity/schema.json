@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "parity.schema.json",
-  "title": "機能の対応表（features.json）と直しの棚卸し（fixes.json）の形",
-  "description": "ファイルごとに $defs の features_file（features.json）か fixes_file（fixes.json）で確かめる",
+  "title": "機能の対応表（features.json）・直しの棚卸し（fixes.json）・実地の記録（field/）の形",
+  "description": "ファイルごとに $defs の features_file（features.json）・fixes_file（fixes.json）・observations_file（field/records/*.json）・targets_file（field/targets.json）で確かめる",
   "$defs": {
     "child": {
       "type": "string",
@@ -398,6 +398,228 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/intake"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "description": "実地の記録 1 件（#3692）。対象は row・defect・feature のちょうど 1 つ",
+      "type": "object",
+      "required": [
+        "result",
+        "at"
+      ],
+      "properties": {
+        "row": {
+          "type": "string",
+          "minLength": 1
+        },
+        "defect": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "feature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "ndf": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "runtime": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "lane": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pr": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "pattern": "^(https://github\\.com/devbasex/ai-plugins/\\S+|field/local-logs\\.md(#\\S+)?|field/runs\\.md#run-[1-9][0-9]*)$"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "issue": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fix_pr": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "row"
+          ]
+        },
+        {
+          "required": [
+            "defect"
+          ]
+        },
+        {
+          "required": [
+            "feature"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "enum": [
+                  "passed",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ndf",
+              "runtime",
+              "lane",
+              "pr",
+              "evidence"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "issue"
+                ]
+              },
+              {
+                "required": [
+                  "fix_pr"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result": {
+                "const": "not_run"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ]
+    },
+    "observations_file": {
+      "type": "object",
+      "required": [
+        "version",
+        "observations"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "targets_file": {
+      "type": "object",
+      "required": [
+        "version",
+        "from_version",
+        "defects",
+        "features"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "from_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "defects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": [
+              "issue",
+              "viewpoint"
+            ],
+            "properties": {
+              "issue": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "viewpoint": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },
