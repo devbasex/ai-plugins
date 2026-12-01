@@ -42,7 +42,7 @@ plugins/ndf/
     └── templates/merged.json
 ```
 
-依存の向き: 子の表（`src/ndf/checks/children.json`）は、パッケージを「子」に分け、どの子がどの子を import できるかを決める。新設する `ndf.core.disk_space` と `ndf.core.uv_share` は、子の表の PL1（保存先の層。順番 3）に置く。読む先は次の 3 つだけである。`ndf.core.places`（同じ PL1）、`ndf.contracts`（D1。上限の設定とスキーマの検証器）、`ndf.core.durable_locks`（C1。PL1 の先に要る LS1 の閉包に入る）である。`uv_share` は `disk_space` の設定の読み取り（`worktree_setting`）を読み、逆の向きは無い。worktree（M8）・cross-refactoring（M4）・計画（P3）の 3 つの領域は、PL1 を先に要る子に挙げているので、この 2 つを読める。PL1 から上の層を読まないので、輪はできない。型の関係は設計書の「構成要素」の図にあり、ここでは描き直さない。
+依存の向き: 子の表（`src/ndf/checks/children.json`）は、パッケージを「子」に分け、どの子がどの子を import できるかを決める。新設する `ndf.core.disk_space` と `ndf.core.uv_share` は、子の表の PL1（保存先の層。順番 3）に置く。読む先は次の 3 つだけである。`ndf.core.places`（同じ PL1）、`ndf.contracts`（D1。上限の設定とスキーマの検証器）、`ndf.core.durable_locks`（C1。PL1 の先に要る LS1 の閉包に入る）である。PL1・D1・C1・LS1 などの記号は、子の表での子の名前である。D1 は `ndf.contracts` を、C1 は `ndf.core.durable_locks` などを持つ子で、LS1 は PL1 が先に要る子の 1 つである。「閉包に入る」とは、PL1 が LS1 を通して間接に import してよい先に入っていることを指す。`uv_share` は `disk_space` の設定の読み取り（`worktree_setting`）を読み、逆の向きは無い。worktree（M8）・cross-refactoring（M4）・計画（P3）の 3 つの領域は、PL1 を先に要る子に挙げているので、この 2 つを読める。PL1 から上の層を読まないので、輪はできない。型の関係は設計書の「構成要素」の図にあり、ここでは描き直さない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -207,7 +207,7 @@ plugins/ndf/
 | `choose_cache` | `uv cache dir` が失敗する | uv の設定の誤り | 終了コードが 0 でない・`OSError` | 既定のキャッシュを使えないとみなし、NDF の保存先を試す | 無し | — |
 | `choose_cache` | どちらのキャッシュも別のファイルシステム | `NDF_WORKTREE_BASE` で別のディスクへ移した | `st_dev` の比較 | 既定値で続ける（`skipped`、決定 2） | `warnings` に理由 | — |
 | `choose_cache` | 保存先 `uv-cache` を用意できない | 権限が無い | `places.PlaceError`・`OSError` | 既定値で続ける（`skipped`） | `warnings` に理由 | — |
-| `sync_args` | 設定の形が違う | 文字列の並びでない | `disk_space.FloorInvalid` | 既定値で続ける（`failed`。共有の失敗は止めない。決定 3） | `warnings` に設定の誤り | 設定を直し、次に作る worktree から効く |
+| `sync_args` | 設定の形が違う | 文字列の並びでない | `disk_space.FloorInvalid` | `uv sync` を打たずに `failed` を返し、worktree の作成は続ける（共有の失敗は止めない。決定 3） | `warnings` に設定の誤り | 設定を直し、次に作る worktree から効く |
 | `share` | `uv sync` が 0 以外で終わる | extras の衝突・取得の失敗 | 終了コード | 既定値で続ける（`failed`）。`.venv` を消す | `warnings` に標準エラーの末尾 | テストのコマンドが今と同じに `.venv` を作る |
 | `share` | `uv sync` が時間切れ | 回線が遅い | `subprocess.TimeoutExpired`（上限は `worktree.uv-share` の `seconds`） | 同上 | 同上 | 同上 |
 
@@ -267,14 +267,14 @@ plugins/ndf/
 | `CreateError.__init__` | `domains/worktree/create.py` | 変更 | `(kind: str, detail: str, items: Sequence[dict[str, Any]] = ()) -> None` | 止めた理由に、確かめたディレクトリごとの `kind: disk` を添える |
 | `Created` | `domains/worktree/create.py` | 変更 | 項目 `disks: tuple[dict[str, Any], ...] = ()`・`shared: Optional[dict[str, Any]] = None` を足す | 確かめた空きと共有の結果を返す |
 | `_check_disk` | `domains/worktree/create.py` | 新設 | `(main_dir: Path, target: Path) -> tuple[list[dict[str, Any]], list[str]]` | worktree の保存先と DB の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError("infra_wait")` |
-| `create` | `domains/worktree/create.py` | 変更 | シグネチャは変えない | 設定を読んだ後・取得の前に `_check_disk`、`git worktree add` の後に `uv_share.share` を打つ |
+| `create` | `domains/worktree/create.py` | 変更 | シグネチャは変えない | 設定を読んだ後・取得（`git fetch`）の前に `_check_disk`、`git worktree add` の後に `uv_share.share` を打つ |
 | `_create` | `domains/worktree/cli.py` | 変更 | シグネチャは変えない | 止めた結果に `exc.items` を、成功の結果に `disks` と `shared` を載せる |
 
 - `_check_disk`
   - 事後条件: 確かめるのは `target.parent`（`.worktrees/` の下）と `disk_space.store_dir(main_dir)` の 2 つである。下回ったものが無ければ `items`（`result: ok`）と、読めなかったディレクトリの警告を返す
   - 副作用: 読むだけ
 - `create`
-  - 事後条件: 下回れば `git worktree add` も取得もスナップショットも打たない。成功なら `Created.shared` に `Shared.item()` があり、`Shared.warning()` があれば `warnings` に足してある
+  - 事後条件: 下回れば `git worktree add` も、取得（`git fetch`）も、設定のスナップショットの書き込み（`ndf_settings.write_start_snapshot`）も打たない。成功なら `Created.shared` に `Shared.item()` があり、`Shared.warning()` があれば `warnings` に足してある
   - 副作用: 既存に加えて `uv sync` の子のプロセス
 
 ### 異常系の処理
@@ -494,7 +494,7 @@ plugins/ndf/
 
 満たす決定: 決定 4、受け入れ条件 5・7
 
-`contracts/templates/merged.json` の `ndf worktree merged` のステップの後へ、ステップを 1 つ足す。打つのは `ndf refactor release --merged --work <メインディレクトリ>` である。結果の `status: stopped`（`transient`）は、そのステップの失敗として記録し、マージの後のクリーンアップ全体は止めない。`ndf worktree merged` が済んだ後に打つので、このステップが失敗しても、PR の worktree の片付けは取り消されない。関数を持たないので、関数の仕様は無い。
+`contracts/templates/merged.json` の `ndf worktree merged` のステップの後へ、ステップを 1 つ足す。打つのは `ndf refactor release --merged --work <メインディレクトリ>` である。この設計では、このステップの結果が `status: stopped`（`transient`）のとき、そのステップの失敗として記録し、マージの後のクリーンアップ全体は止めない。`ndf worktree merged` が済んだ後に打つので、このステップが失敗しても、PR の worktree の片付けは取り消されない。関数を持たないので、関数の仕様は無い。
 
 ## レーンの起動
 
@@ -522,7 +522,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_disk_wait` | 空きが下限を下回る | ディスクの残りが少ない | `Checked.low` | 待たせる（`disk_waiting`。I2） | 計画の判断が `disk_low` を開く | 次の読み直しで確かめ直す |
-| `_disk_wait` | 下限の設定の形が違う | 設定の誤り | `FloorInvalid` | 止める（`final: True`。I6） | 計画の判断が `launch_failed` を開く | 設定を直してリクエストを閉じても、`final` なので行が動くまで起動しない（既存の扱い） |
+| `_disk_wait` | 下限の設定の形が違う | 設定の誤り | `FloorInvalid` | 止める（`final: True`。I6） | 計画の判断が `launch_failed` を開く | `final` の失敗なので、設定を直してリクエストを閉じても、自動では起動し直さない。行の状態が変わるか、行が中止されるまで起動しない（既存の扱い。`run_decide.py` の冒頭の説明） |
 | `_disk_wait` | 空きを読めない | 権限が無い | `Checked.unreadable` | 既定値で続ける（決定 8） | `run.log` に 1 行 | — |
 | `_append_run_log` | `run.log` を書けない | 権限・保存先の誤り | `OSError`・`places.PlaceError` | 既定値で続ける | 標準エラーに 1 行 | — |
 
@@ -580,7 +580,7 @@ plugins/ndf/
   - `state.reported` も見る理由: 既存の `_after_report` は、書いたキーを `unreported` から外して `state.reported` にだけ足し、写しの `reported` は次の読み直しまで変わらない。写しと `unreported` だけを見ると、同じ読み直しで行 A が空きで待って `disk_low` を書いた後に、行 B が空きで待つと 2 件目を書く（`_relist_notice` が `state.noticed` を見るのと同じ考え方）
 - `_disk_clear`
   - 事後条件: 次の 4 つがそろうときだけ `CloseDisk()` を返す。(0) 写しの `state` が `WATCHED_STATES`（`RUNNING`・`PAUSED`）にある (1) `DISK_LOW` が写しの `reported` にある (2) `state.disk_waits` が空 (3) `found` に行を始める起動（止める手でも続きの起動でもない手）が残っていない。つまり、計画が動いていて、この読み直しの行を始める起動をすべて打ち終え、どれも空きで待たされなかったか、起動する行が無い
-  - (0) を置く理由: `write_close_disk` は計画が `WATCHED_STATES` でなければ書かずに None を返し、`_after_close_disk` は写しから外して読み直しに任せる。一方、`snapshot_of` は計画の状態によらず開いているリクエストを写しの `reported` に載せる。(0) が無いと、`disk_low` を開いたまま中止（`CANCELLED`）した計画で、読み直し → `CloseDisk` → None → 読み直しが待たずに繰り返し、計画を進める耐久ワークフローが終わらない
+  - (0) を置く理由: `write_close_disk` は計画が `WATCHED_STATES` でなければ書かずに None を返し、`_after_close_disk` は写しから外して読み直しに任せる。一方、既存の `snapshot_of` は、これまでどおり（この設計では変えない）計画の状態によらず開いているリクエストを写しの `reported` に載せる。(0) が無いと、`disk_low` を開いたまま中止（`CANCELLED`）した計画で、読み直し → `CloseDisk` → None → 読み直しが待たずに繰り返し、計画を進める耐久ワークフローが終わらない
 - `write_close_disk`
   - 事後条件: `view.open_requests()` のうち `body["kind"] == DISK_LOW` のものをすべて閉じる（`table.close_request`、理由「ディスクの空きが下限以上に戻った」）。`delivery.watched_open` と同じく、計画が `WATCHED_STATES` でなければ書かない
   - 副作用: 計画のステートマシンへ事象を書く
