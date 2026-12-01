@@ -51,7 +51,7 @@ graph TD
 
 この設計では、次のようになる。
 
-- この設計では、状態が失敗の工程の項目にだけ、最後の失敗の原因（種類と説明）が載る。2 回失敗した工程は 2 回目の原因になる
+- 状態が失敗の工程の項目にだけ、最後の失敗の原因（種類と説明）が載る。2 回失敗した工程は 2 回目の原因になる
 - 打ち直して状態が失敗でなくなった工程と、1 度も失敗していない工程の `cause` は `null` になる
 - 原因の無い・形の違う古い記録でも `cause` を `null` にするだけで、`ndf progress show` は失敗しない
 - `ndf progress new` も同じ 1 行の作り方を使うので、作った直後の一覧の `cause` はすべて `null` になる
@@ -92,7 +92,7 @@ graph TD
 - **当たるモード**: スプリントのステートマシンを作るすべてのモード
 - **壊れうる箇所と扱い**:
   - 結果のスキーマは `additionalProperties: false` なので、スキーマに `cause` を足さずに出力だけ変えると、結果の検査で落ちる。スキーマ・生成した規約の文書・出力を同じ変更に入れる
-  - 同じファイル `command.py`・`progress.result.schema.json`・`commands.md` のうち、`commands.md` は同じスプリントのレーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更（#5006。 https://github.com/devbasex/ai-plugins/issues/5006 ）も作り直す。どちらも `ndf check --write-spec` の生成なので、後にマージする側が生成し直せば食い違いは残らない
+  - この変更が触る `command.py`・`progress.result.schema.json`・`commands.md` のうち、同じスプリントの #5006（ https://github.com/devbasex/ai-plugins/issues/5006 ）も作り直すのは `commands.md` だけである。#5006 は、レーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更である。どちらも `ndf check --write-spec` の生成なので、後にマージする側が生成し直せば食い違いは残らない
 
 ### 代表のリポジトリでの振る舞い
 

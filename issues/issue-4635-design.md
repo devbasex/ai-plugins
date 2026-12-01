@@ -54,7 +54,7 @@ graph TD
 - `agent-<ID>.meta.json` は Claude Code の公開の文書に無いので、形が変わったときの落ち先を決めておく。起動の記録のファイルが無いときだけ、これまでの会話の記録による判定へ落ちる。ファイルがあるのに読めない・形が違う・完了のフラグが真でないときは、走っているとみなす（決定 2）。そのため、Claude Code の側の変わり方によって起きることが違う
   - 保存先が変わってファイルが見つからなくなった場合: これまでの判定へ戻り、この不具合が再び起きうる
   - 完了のフラグの名前や JSON の形が変わった場合: どのサブエージェントも終わったと読めず、すべて走っているとみなされる。conductor の止まりの知らせ（`idle_conductor`）が出なくなる
-- 層の規則で `progress` は `domains` を読まない。判定の材料はこれまでどおり `domains/relay` が読む。読んだ結果は、計画の監視が読むレーンごとの活動の値（ラッパーの一覧の 1 行ごとに `conductor_activity` が返す、走っているバックグラウンドの作業の数 `background` と最後の活動の時刻 `moved`）に載せる。ラッパーとは、レーンの conductor を動かす Claude Code のセッションを包んで起動・監視する NDF のプロセスで、その一覧がレーンごとの会話の記録の保存先（`transcript`）を持つ。起動の記録の値そのものは載せず、「走っているサブエージェントの数」に数え込む
+- 層の規則で `progress` は `domains` を読まない。判定の材料はこれまでどおり `domains/relay` が読む。読んだ結果は、計画の監視が読むレーンごとの活動の値に載せる。活動の値とは、ラッパーの一覧の 1 行ごとに `conductor_activity` が返す、走っているバックグラウンドの作業の数（`background`）と最後の活動の時刻（`moved`）である。ラッパーとは、レーンの conductor を動かす Claude Code のセッションを包んで起動・監視する NDF のプロセスで、その一覧がレーンごとの会話の記録の保存先（`transcript`）を持つ。起動の記録の値そのものは載せず、「走っているサブエージェントの数」に数え込む
 
 ## 解き方の全体像
 
@@ -106,9 +106,11 @@ graph TD
 - **プロジェクトごとに違うもの**: 無い。読むのは Claude Code の記録の保存先（ラッパーの状態の `transcript` の隣）で、プロジェクトの設定と引数を足さない
 - **当たるモード**: モードに依らない。並列開発計画のレーンだけに効く
 - **壊れうる箇所と扱い**:
-  - 強制終了・ラッパーの再起動で `finished` を書けずに残ったサブエージェントは、Stop の一覧に載り続ける間、走っているとみなされる。Stop の一覧とは、conductor が応答を終えるたびに Stop の hook がラッパーの保存先へ書く、その時点のバックグラウンドの作業（シェルとサブエージェント）の一覧で、`conductor_activity` はここに載った作業だけを数える。conductor が次の応答を始めると、前の応答の Stop の一覧は使われなくなり、次の応答を終えたときに書き直される。そのため、一覧から外れた古い記録は読まれない。conductor が応答を始めないまま残ると、`idle_conductor` が出ずに `alive` のままになる。この場合も、ラッパーが落ちれば、生死の判定の「ラッパーが一覧に無く、スプリントが conductor の手を待っている」の規則（`ended`）で知らせる。そのため、レーン全体の止まりを見落とすのは「ラッパーは生きていて conductor が応答しない」形だけである
+  - 強制終了・ラッパーの再起動で `finished` を書けずに残ったサブエージェントは、Stop の一覧に載り続ける間、走っているとみなされる。Stop の一覧とは、conductor が応答を終えるたびに Stop の hook がラッパーの保存先へ書く、その時点のバックグラウンドの作業（シェルとサブエージェント）の一覧である。`conductor_activity` はここに載った作業だけを数える。conductor が次の応答を始めると、前の応答の Stop の一覧は使われなくなり、次の応答を終えたときに書き直される。そのため、一覧から外れた古い記録は読まれない。conductor が応答を始めないまま残ると、`idle_conductor` が出ずに `alive` のままになる。この場合も、ラッパーが落ちれば、生死の判定の「ラッパーが一覧に無く、スプリントが conductor の手を待っている」の規則（`ended`）で知らせる。そのため、レーン全体の止まりを見落とすのは「ラッパーは生きていて conductor が応答しない」形だけである
   - 既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time` は起動の記録を置かない。決定 2 によりこれまでの判定のまま通る
-  - 同じファイル [observe.py](../plugins/ndf/src/ndf/domains/relay/observe.py) は、同じスプリントのほかの 2 件、レーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更（#5006。 https://github.com/devbasex/ai-plugins/issues/5006 ）と`ndf progress show` の工程の一覧に失敗の原因を載せる変更（#5009。 https://github.com/devbasex/ai-plugins/issues/5009 ）のどちらも触らない
+  - 同じファイル [observe.py](../plugins/ndf/src/ndf/domains/relay/observe.py) は、同じスプリントのほかの 2 件のどちらも触らない
+    - #5006（ https://github.com/devbasex/ai-plugins/issues/5006 ）: レーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更
+    - #5009（ https://github.com/devbasex/ai-plugins/issues/5009 ）: `ndf progress show` の工程の一覧に失敗の原因を載せる変更
 
 ### 代表のリポジトリでの振る舞い
 

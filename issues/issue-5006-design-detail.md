@@ -33,7 +33,18 @@ plugins/ndf/
     └── progress/test_plan_run_base.py *
 ```
 
-依存の向き: `progress/plan/run.py` が `base_watch` と `run_decide` を呼ぶ。`base_watch` は `adapters/github.py`・`adapters/git_parse.py`（`repo_of_url`）・`contracts/limits`・`progress/command`（`read_current`）・`progress/stages`（`compose_context`・`recorded_outputs`）を読み、`run_decide`・`run_snapshot` を読まない。`run_decide` は `run_acts`（知らせの種類の定数）と `run_snapshot`（写しの型）だけを読み、`base_watch` も GitHub も読まない。`status_view` は `run_acts` の定数だけを読み、GitHub を読まない。`adapters` は `progress` を読まない。どの向きも一方向で、循環は無い。型の関係は設計文書の「ドメインモデル」の集約の表を見る。
+依存の向きは次のとおりである。どの向きも一方向で、循環は無い。型の関係は設計文書の「ドメインモデル」の集約の表を見る。
+
+- `progress/plan/run.py` が `base_watch` と `run_decide` を呼ぶ
+- `base_watch` は次を読み、`run_decide`・`run_snapshot` を読まない
+  - `adapters/github.py`
+  - `adapters/git_parse.py`（`repo_of_url`）
+  - `contracts/limits`
+  - `progress/command`（`read_current`）
+  - `progress/stages`（`compose_context`・`recorded_outputs`）
+- `run_decide` は `run_acts`（知らせの種類の定数）と `run_snapshot`（写しの型）だけを読み、`base_watch` も GitHub も読まない
+- `status_view` は `run_acts` の定数だけを読み、GitHub を読まない
+- `adapters` は `progress` を読まない
 
 設計文書の「設計の結果」の `plugins/ndf/src/ndf/progress/plan/cli.py` は変えない。`_cmd_status` は `status_of` の返りをそのまま出すので、`base` は `status_of` が載せれば出る。
 
@@ -71,7 +82,7 @@ plugins/ndf/
 - `GitHub.base_statuses`
   - 事前条件: `self.repo` が `<所有者>/<リポジトリ>` で、番号はそのリポジトリの番号である
   - 事後条件: 返す辞書は渡した番号をすべてキーに持つ。Pull Request でない・無い番号の値は None
-  - 副作用: GitHub の GraphQL へ読み取りを `ceil(番号の数 / 100)` 回送る。書き込みはしない
+  - 副作用: GitHub の GraphQL へ読み取りを `ceil(番号の数 / 1 回のクエリの件数)` 回送る（件数は `github.graphql-batch` の値で、今は 100）。書き込みはしない
 
 ### 異常系の処理
 
@@ -212,7 +223,7 @@ plugins/ndf/
 
 - `observe`
   - 変える前: 計画とレーンのステートマシンと生死の材料から写しを作る。GitHub は読まない
-  - 変えた後: 上の 3 つの手順を足す。`with_base` は、再開の指示の有無（`targets` の分岐）によらず、どちらの返りにも当てる。開いている知らせの並びは `view.open_requests()` のうち中身の `kind` が `BASE_BEHIND` のものから作る
+  - 変えた後: 上の 3 つの手順を足す。`observe` の返り方は、再開の指示を待つ作業（`observe` の中の変数 `targets`。`base_watch.targets` とは別のもの）があるかで 2 つに分かれる。`with_base` は、どちらの返りにも当てる。開いている知らせの並びは `view.open_requests()` のうち中身の `kind` が `BASE_BEHIND` のものから作る
   - 副作用: これまでの副作用に、GitHub の GraphQL の読み取り（リポジトリの数だけ）と `.ndf/project.json` の読み取りを足す
 - `withdraw_report`
   - 変える前: 理由はいつも「レーン <レーン> が動き出した」

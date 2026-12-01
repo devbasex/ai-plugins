@@ -6,7 +6,7 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5006-requirements.md](./issue-5006-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-変えるのは、計画の耐久ワークフローの読み直しと判断、`ndf lanes status` の 3 か所である。太枠が変える箇所、点線が足す箇所である。GitHub を読むのは読み直しだけで、`ndf lanes status` は計画のステートマシンに開いている知らせを読む。
+変えるのは、計画の耐久ワークフローの読み直しと判断、`ndf lanes status` の 3 か所である。太枠が変える箇所、点線が足す箇所である。この設計では、GitHub を読むのは読み直しだけにする。`ndf lanes status` は、計画のステートマシンに開いている知らせを読む。
 
 ```mermaid
 graph TD
@@ -55,7 +55,7 @@ graph TD
 
 この設計では、次のように判定して知らせる。
 
-- この設計では、Pull Request が開いていて GitHub の判定が `CONFLICTING` なら「衝突」とする。衝突でなく、遅れが閾値以上なら「遅れ」とする。閾値は、計画のリポジトリのプロジェクトの設定（`.ndf/project.json` の `workflow.base_behind_commits`）があればその値、無ければ NDF の上限値の表（`contracts/limits/parallel-run.base-behind.json`）の既定の 200 コミットである（決定 3）
+- Pull Request が開いていて GitHub の判定が `CONFLICTING` なら「衝突」とする。衝突でなく、遅れが閾値以上なら「遅れ」とする。閾値は、計画のリポジトリのプロジェクトの設定（`.ndf/project.json` の `workflow.base_behind_commits`）があればその値とする。無ければ NDF の上限値の表（`contracts/limits/parallel-run.base-behind.json`）の既定の 200 コミットである（決定 3）
 - 衝突か遅れのレーンには、知らせのキー `base:<レーン>/<Pull Request の番号>/<衝突か遅れ>` でリクエストを 1 回だけ開く。キーが消えた読み直しで閉じる
 - 問い合わせが失敗した回と、判定が `UNKNOWN` のレーンでは、開きも閉じもしない
 - `ndf lanes status` は、開いている `base_behind` の知らせを読み、そのレーンの項目にだけ `base`（番号・状態・遅れのコミット数）を載せる。GitHub は読まない。衝突か遅れかの状態は知らせのキーに入っているので、状態が変われば次の読み直しで知らせが閉じて開き直り、表示は最大 60 秒の遅れで追いつく。遅れのコミット数は知らせを開いた時点の値で、知らせが開いている間は更新しない（決定 5）
@@ -209,7 +209,9 @@ sequenceDiagram
   - 計画と別のリポジトリ（サブリポジトリ）のレーンも、そのリポジトリへの問い合わせで衝突と遅れを知らせる。そのリポジトリを GitHub の token で読めないときは、そのリポジトリのレーンだけが毎回「読めない」になり、知らせは出ない
   - 読み直しの耐久ステップに GitHub の読み取りが入る。失敗は例外にせず、スナップショットの読めないレーンへ畳むので、耐久ワークフローの回復と再開には影響しない（決定 4）
   - スナップショット（`Snapshot`）に項目を足す。前のバージョンが書いたスナップショットには無いので、空で補って読む（既存の項目と同じ扱い）
-  - 同じファイル `run.py`・`run_decide.py`・`status_view.py` は、同じスプリントのほかの 2 件、計画の監視が、自分のバックグラウンドの作業を待つ supervisor を終わったと読む不具合の修正（#4635。 https://github.com/devbasex/ai-plugins/issues/4635 ）と`ndf progress show` の工程の一覧に失敗の原因を載せる変更（#5009。 https://github.com/devbasex/ai-plugins/issues/5009 ）のどちらも触らない。ただし `commands.md` は、後者も作り直す。どちらも `ndf check --write-spec` の生成なので、後にマージする側が生成し直せば食い違いは残らない
+  - 同じファイル `run.py`・`run_decide.py`・`status_view.py` は、同じスプリントのほかの 2 件のどちらも触らない。ただし `commands.md` は、#5009 も作り直す。どちらも `ndf check --write-spec` の生成なので、後にマージする側が生成し直せば食い違いは残らない
+    - #4635（ https://github.com/devbasex/ai-plugins/issues/4635 ）: 計画の監視が、自分のバックグラウンドの作業を待つ supervisor を終わったと読む不具合の修正
+    - #5009（ https://github.com/devbasex/ai-plugins/issues/5009 ）: `ndf progress show` の工程の一覧に失敗の原因を載せる変更
 
 ### 代表のリポジトリでの振る舞い
 
