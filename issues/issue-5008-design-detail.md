@@ -329,7 +329,7 @@ plugins/ndf/
 - `release_merged`
   - 事前条件: 呼び手は PR のロックを持っている。PR はマージ済みである
   - 事後条件: `root` の下に登録のある worktree（`work`・`read/*`・`verify-*`）のうち、`Kept` に載らないものは登録もディレクトリも無い。`Kept` に載る worktree は、lock も中身も呼ぶ前と同じである。外した worktree の HEAD は、外す前に、ほかの参照から届くことを確かめてある（下の「HEAD が届く」）
-  - HEAD が届く: 次のどちらかが成り立つこと。(a) `git merge-base --is-ancestor HEAD <head>` が成功する（HEAD が PR の最後のコミットと同じか、その祖先である）。(b) `git for-each-ref --contains HEAD --count=1 refs/remotes` の結果が空でない（リモート追跡ブランチのどれかが HEAD を含む）。ローカルのブランチは数えない。worktree 自身のブランチが HEAD を含むので、確かめにならないためである
+  - HEAD が届く: HEAD は `git worktree list --porcelain` の `HEAD <コミット>` の値を使い、主のリポジトリで確かめる（ディレクトリが無い worktree でも登録の側に HEAD が残るため）。次のどちらかが成り立つこと。(a) `git merge-base --is-ancestor <HEAD> <head>` が成功する（HEAD が PR の最後のコミットと同じか、その祖先である）。(b) `git for-each-ref --contains <HEAD> --count=1 refs/remotes` の結果が空でない（リモート追跡ブランチのどれかが HEAD を含む）。ローカルのブランチは数えない。worktree 自身のブランチが HEAD を含むので、確かめにならないためである
   - 届くかを確かめる理由: `_add` はコミットを指定して作業場所を作るので、worktree は detached HEAD である。push していない作業のコミットがあっても `git status --porcelain` は空になる。`git worktree remove` は `--force` が無くてもこのコミットを守らず、外した後は reflog からしか戻せない。cross-refactoring の最終ゲートが `check_failed` で終わった作業場所が、これに当たりうる（決定 5 の C4）
   - 副作用: `git worktree list --porcelain`・`git status --porcelain`・`git merge-base --is-ancestor`・`git for-each-ref --contains`・`git worktree unlock`・`git worktree remove`（`--force` なし）・失敗したときの `git worktree lock --reason <元の理由>`
 
@@ -360,7 +360,7 @@ plugins/ndf/
 | `release_merged` | lock が無く、`git status` が空で、HEAD が届く | `git worktree remove` |
 | `release_merged` | `git status` が空でない | 何もせず `Kept` |
 | `release_merged` | `git status` が空で、HEAD が届かない | 何もせず `Kept`（理由「push していないコミットがある」） |
-| `release_merged` | ディレクトリが無く、登録だけが残る | `git status` と HEAD の確かめを打たない（中身が無いので、守るコミットも作業場所の側に無い）。`removable_lock` が真なら unlock → `git worktree remove`、偽なら `Kept`。`git worktree prune` は、ほかの worktree の登録にも及ぶので打たない |
+| `release_merged` | ディレクトリが無く、登録だけが残る | `git status` は打たない。登録の側の HEAD は残っていて、登録を消すとそのコミットへの参照も消えるので、HEAD が届くかは確かめる。`removable_lock` が真で HEAD が届けば unlock → `git worktree remove`、どちらかが偽なら `Kept`。`git worktree prune` は、ほかの worktree の登録にも及ぶので打たない |
 
 `git worktree remove`（`--force` なし）の振る舞いは、2026-12-01 に git の一時のリポジトリで確かめた。ディレクトリが無い worktree の登録を消し、無視されたファイル（`.venv`）だけを持つ worktree を外す。無視されない未追跡のファイルを持つ worktree は拒む。
 
