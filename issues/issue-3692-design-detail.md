@@ -1,6 +1,6 @@
 # #3692 の詳細設計: 実地の結果の記録と、一覧と判定のコマンド
 
-設計文書 [issue-3692-design.md](./issue-3692-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。記録の項目・不変条件（I1〜I6）・欠けの数え方は設計文書が持ち、ここにはコピーしない。
+設計文書 [issue-3692-design.md](./issue-3692-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。目的と背景、記録の項目、不変条件（I1〜I6）、欠けの数え方は設計文書にあり、ここでは繰り返さない。この文書の「対応表」は機能の対応表（`scripts/ndf-next-parity/parity/features.json`）を指す。「p9」は、設計文書の冒頭で説明する並列開発計画の呼び名である。
 
 ## 地図
 
@@ -33,16 +33,16 @@ scripts/ndf-next-parity/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `scripts/ndf-next-parity/parity/schema.json` | 変更 | 記録と対象のファイルの形を持つ | — | — | `$defs` の `observation`・`observations_file`・`targets_file`（新設） |
-| `scripts/ndf-next-parity/parity/table.py` | 変更 | 記録と対象の形と参照の誤りを数える | `schema.json`、`jsonschema` | `parity.table` | `field_errors`・`_field_reference_errors`（新設）、`_schema_errors`（変更） |
+| `scripts/ndf-next-parity/parity/table.py` | 変更 | 記録と対象の形と参照の誤りを並べる | `schema.json`、`jsonschema` | `parity.table` | `field_errors`・`_field_reference_errors`（新設）、`_schema_errors`（変更） |
 | `scripts/ndf-next-parity/parity/field/__init__.py` | 新設 | `parity.field` を読めるようにする | — | `parity.field` | — |
 | `scripts/ndf-next-parity/parity/field/report.py` | 新設 | 記録を読み、一覧を出し、欠けを判定する | `table.py`、`scripts/lib/versions.py`、`scripts/lib/ndf_wrappers.py` | `parity.field.report`、`Entry` | `load`・`version_errors`・`entries`・`latest`・`render`・`gaps`・`main`（新設） |
 | `scripts/ndf-next-parity/parity/field/targets.json` | 新設 | 確かめる対象を持つ | — | — | — |
 | `scripts/ndf-next-parity/parity/field/records/p9-backfill.json` | 新設 | 過去の記録から書き起こした記録 | — | — | — |
-| `scripts/ndf-next-parity/parity/field/records/p9-run.json` | 新設 | 検証の手順で通した記録 | — | — | — |
+| `scripts/ndf-next-parity/parity/field/records/p9-run.json` | 新設 | 検証の手順で実行した記録 | — | — | — |
 | `scripts/ndf-next-parity/parity/field/local-logs.md` | 新設 | 手元の記録の集計 | — | — | — |
 | `scripts/ndf-next-parity/parity/field/runs.md` | 新設 | 手順で実行した結果 | — | — | — |
 | `scripts/ndf-next-parity/tests/test_field.py` | 新設 | 不変条件と判定の振る舞いをテストする | `report.py`、`table.py` | `test_field` | — |
-| `scripts/ndf-next-parity/tests/conftest.py` | 変更 | 収集の範囲を説明する docstring を実際に合わせる | — | — | — |
+| `scripts/ndf-next-parity/tests/conftest.py` | 変更 | 収集の範囲を説明する docstring を、実際の収集の範囲に合わせて直す | — | — | — |
 | `scripts/ndf-next-parity/README.md` | 変更 | 記録の形・根拠・コマンドを説明する | — | — | — |
 | `conftest.py` | 変更 | 収集から外す対象を 2 ファイルに絞る | — | ルートの `conftest` | — |
 | `docs/specifications/ndf-rebuild-review-scope.md` | 変更 | 対応表のテストが CI で走ることを書く | — | — | — |
@@ -115,7 +115,7 @@ scripts/ndf-next-parity/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `field_errors` | リポジトリに入れる記録と対象が空の一覧になる | `pr: null`、`evidence` が 3 種類のそれぞれ | 対象が 2 つか 0、無い行の id、対象に無い不具合と機能、`passed` で `lane`・`ndf`・`evidence` の欠け、`issue` も `fix_pr` も無い `failed`、手元のパスとほかのリポジトリの URL の `evidence`、`at` の形の違い |
+| `field_errors` | リポジトリに入れる記録と対象が空の一覧になる | `pr: null`、`evidence` が 3 種類のそれぞれ | `row`・`defect`・`feature` が 2 つある記録と 1 つも無い記録、無い行の id、`targets.json` に無い不具合と機能、`passed` で `lane`・`ndf`・`evidence` の欠け、`issue` も `fix_pr` も無い `failed`、手元のパスとほかのリポジトリの URL の `evidence`、`at` の形の違い |
 
 ## `parity/field/report.py`
 
@@ -144,8 +144,8 @@ scripts/ndf-next-parity/
   - 事前条件: 記録の `ndf` と `since` が `X.Y.Z` の形
 - `render`
   - 列は 対象・今の結果・バージョン・ランタイム・レーン・Pull Request・根拠・落ちた記録（Issue と直し）・理由。無い値は `—`
-  - 対象の列は、行は id と `feature` の文、不具合は Issue の番号と `viewpoint`、表に無い機能は書く文字列にする
-  - 今の結果の表示は、行と機能が「通った・落ちた・通らない・記録なし」、不具合が「再び起きない・まだ起きる・通らない・記録なし」
+  - 対象の列は、行は id と `feature` の文、不具合は Issue の番号と `viewpoint`、表に無い機能は `targets.json` の `features` に書いた文字列にする
+  - 今の結果の表示は、`passed`・`failed`・`not_run`・記録なしの順に、行と機能が「通った・落ちた・通らない・記録なし」、不具合が「再び起きない・まだ起きる・通らない・記録なし」
   - 落ちた記録の列は、今の結果に関わらず、`failed` の記録の `issue` と `fix_pr` をすべて並べる
   - セルの `|` は `\|` に、改行は空白に直す（対応表の `feature` に `|` を含む行がある）
   - 件数は、対応表の行・表に無い機能・不具合で分けて数える
@@ -229,7 +229,7 @@ scripts/ndf-next-parity/
 | `gaps` | 欠けの無い組は空の一覧 | 指定のバージョンと同じ記録は欠けにならない | 記録なしの行と機能、退行させない行の `not_run` だけ・`failed`（`issue` があっても）・古い `passed` だけ、不具合の古い記録だけ |
 | `main` | 指定無しは 0、欠けの無い組の `--final-version` は 0 | — | 欠けは 1、形の誤り・読めないファイル・`--final-version` の形の違いは 2 |
 
-`main` の欠けの無い組は、`test_field.py` が実際の対応表の id から `tmp_path` に記録を作って渡す。リポジトリに入れる記録と対象は、`main([])` が 0 を返すことで確かめる。
+`main` の欠けの無い記録の組は、`test_field.py` が実際の対応表の id から `tmp_path` に記録を作って渡す。リポジトリに入れる記録と対象は、`main([])` が 0 を返すことで確かめる。
 
 ## テストの収集と説明の文書
 
@@ -250,7 +250,7 @@ collect_ignore_glob = [
 
 | ファイル | 直すこと |
 | --- | --- |
-| `conftest.py` | 除外の直前のコメントに、2 ファイルを外す理由（`ndf` を読めない、削除済みのディレクトリを指す）を足す |
+| `conftest.py` | 除外の直前のコメントに、2 ファイルを外す理由を足す（`test_skill_table.py` は `ndf` を読めず、`test_trial_probe.py` は削除済みの `plugins/ndf-next` を指す） |
 | `scripts/ndf-next-parity/tests/conftest.py` | docstring の「ndf-next の依存の環境で流す」「このディレクトリを収集から外す」を、ルートの環境で `test_table.py`・`test_field.py` を流し、2 ファイルを外すことへ直す |
 | `scripts/ndf-next-parity/README.md` | ファイルの表に `field/` を足し、記録の形・根拠にできるもの・一覧のコマンドのセクションを足す |
 | `docs/specifications/ndf-rebuild-review-scope.md` | 「根の pytest は収集から外す」と書いた段落を、除外する 2 ファイルの説明へ直す |
