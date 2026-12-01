@@ -1,7 +1,8 @@
-"""機能の対応表のテストの前提。ndf-next の依存の環境（`plugins/ndf-next/uv.lock`）で、リポジトリの根から流す。
+"""機能の対応表のテストの前提。根の環境（`uv run --frozen --project . --all-extras pytest`）で、リポジトリの根から流す。
 
-対応表のパッケージ（`parity`）をこのディレクトリの親から読めるようにする。根の環境（`pytest .`）は `jsonschema` と
-`ndf` を持たないため、根の `conftest.py` がこのディレクトリを収集から外す（#3617 の決定 10）。
+対応表のパッケージ（`parity`）をこのディレクトリの親から読めるようにする。根の環境で流すのは、対応表と実地の記録の形の
+テスト（`test_table.py`・`test_field.py`）である。`test_skill_table.py`（根の環境に無い `ndf` を読む）と
+`test_trial_probe.py`（削除済みの `plugins/ndf-next` を指す）の 2 ファイルは、根の `conftest.py` が収集から外す（#3692 の決定 8）。
 """
 
 from __future__ import annotations

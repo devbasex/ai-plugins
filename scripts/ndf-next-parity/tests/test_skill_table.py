@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from ndf.domains.manifests import table
+import pytest
 
-from parity import table as parity
-from parity.trial import probe
+# 根の環境（`uv run --project . pytest`）には `ndf` が無い。差分に関連するテストとして根のコマンドに直接渡されても
+# 読み込みで落ちないよう、`ndf` が無ければこのファイルを飛ばす（#5044 の残り。根の conftest.py は収集から外している）
+pytest.importorskip("ndf")
+
+from ndf.domains.manifests import table  # noqa: E402
+
+from parity import table as parity  # noqa: E402
+from parity.trial import probe  # noqa: E402
 
 
 def test_the_table_lists_the_skills_s1a_moves():
