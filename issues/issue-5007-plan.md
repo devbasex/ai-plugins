@@ -4,8 +4,10 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5007-requirements.md](./issue-5007-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5007 ）。受け入れ条件は `5007:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5007-design.md](./issue-5007-design.md)。詳細設計書は [issue-5007-design-detail.md](./issue-5007-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 課題: https://github.com/devbasex/ai-plugins/issues/5007
+- 要求仕様: [issue-5007-requirements.md](./issue-5007-requirements.md)。受け入れ条件は `5007:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5007-design.md](./issue-5007-design.md)
+- 詳細設計書: [issue-5007-design-detail.md](./issue-5007-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
 - モード: `standard`（実装のプランのステップの並びと手順書が変わり、公開インタフェースに触れるため。実装計画を省く条件を満たさない）
 
 ## 修正対象
@@ -36,7 +38,7 @@
 | `tests/route/test_lint.py` | 新設: `ndf route lint` と原因のキーの範囲テスト |
 | `tests/route/test_flows.py`・`tests/progress/test_invoke.py`・`tests/progress/test_invoke_per_unit.py`・`tests/progress/test_units_invoke.py`・`tests/testing/test_scoped.py`・`tests/testing/test_means.py`・`tests/contracts/test_worker_kinds_shape.py` | 詳細設計書の「単体テストの観点」 |
 
-見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 

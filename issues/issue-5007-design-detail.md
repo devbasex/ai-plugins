@@ -43,8 +43,6 @@ plugins/ndf/
     └── testing/test_scoped.py
 ```
 
-依存の向き: この設計では、新設する `ndf.core.route.lint` は、`ndf.testing`（`scoped`・`means`・`slots`・`declared`）と `ndf.contracts`（`result`・`limits`）だけを読む。`ndf.core.route`（`__init__.py`）はサブコマンドを登録するために `lint` を読むが、`lint` は `ndf.core.route` の `__init__.py` を読まない（既にある `local_tests.py` と同じ形）。`ndf.progress.invoke`・`units_invoke`・`units_flow` は `ndf.core.route` と `ndf.testing.scoped` を読み、`ndf.testing` は `core` と `progress` を読まない。どの向きも一方向で、循環は無い。設計書に「構造」のセクション（クラス図）は無く、型の関係は各小見出しの関数の表で示す。
-
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits` | モジュール `ndf.core.route.lint`、型 `Ran` | 新設: `cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes` |
@@ -70,7 +68,22 @@ plugins/ndf/
 | `tests/route/test_lint.py` | 新設 | `ndf route lint` と原因のキーの範囲テスト | — | — | — |
 | `tests/route/test_flows.py`・`tests/progress/test_invoke.py`・`test_invoke_per_unit.py`・`test_units_invoke.py`・`tests/testing/test_scoped.py`・`test_means.py`・`tests/contracts/test_worker_kinds_shape.py` | 変更 | 組んだプラン・再開・値の保存の範囲テスト | — | — | — |
 
-この設計で呼ぶ引数も責務も変えない次の関数は、上の表に名前を載せない。`needed`・`resolve`・`_used_by`・`worker_only_names`（どれも `ndf.core.route`）と、`template_values`・`_fill_from_sources`（`ndf.progress.invoke`）は、静的解析のステップを含めた形から差し込みと、worker だけが読む値を求める。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じなので、外しても外さなくても求める値は変わらない。作業の名前の並び（`kinds_of`）だけは、組んだプランと同じ展開から取る約束（記録済みの値を使うプランかを判定するため。 https://github.com/devbasex/ai-plugins/issues/4513 ）があるため、静的解析の有無を受ける。
+依存の向き（どの向きも一方向で、循環は無い）:
+
+- この設計では、新設する `ndf.core.route.lint` は、`ndf.testing`（`scoped`・`means`・`slots`・`declared`）と `ndf.contracts`（`result`・`limits`）だけを読む
+- `ndf.core.route`（`__init__.py`）は、サブコマンドを登録するために `lint` を読む。`lint` は `ndf.core.route` の `__init__.py` を読まない（既にある `local_tests.py` と同じ形）
+- `ndf.progress.invoke`・`units_invoke`・`units_flow` は、`ndf.core.route` と `ndf.testing.scoped` を読む。`ndf.testing` は `core` と `progress` を読まない
+
+設計書に「構造」のセクション（クラス図）は無く、型の関係は各小見出しの関数の表で示す。
+
+この設計で呼ぶ引数も責務も変えない次の関数は、上の表に名前を載せない。
+
+- `needed`・`resolve`・`_used_by`・`worker_only_names`（どれも `ndf.core.route`）
+- `template_values`・`_fill_from_sources`（`ndf.progress.invoke`）
+
+これらの関数は、静的解析のステップを含めた形から、差し込みと worker だけが読む値を求める。静的解析のステップは新しい差し込みを使わず、`lint-fix` の入力は既にある `fix` と同じである。そのため、外しても外さなくても求める値は変わらない。
+
+作業の名前の並び（`kinds_of`）だけは、静的解析の有無を受ける。組んだプランと同じ展開から取る約束があるためである。この約束は、記録済みの値を使うプランかを判定するためにある（ https://github.com/devbasex/ai-plugins/issues/4513 ）。
 
 ## 静的解析の実行（`ndf route lint`）
 
@@ -88,7 +101,7 @@ plugins/ndf/
 | `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], timeout: float, seconds: float) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む |
 | `clear_causes` | `src/ndf/core/route/lint.py` | 新設 | `clear_causes(path: Path) -> None` | 原因の記録のファイルを消す。無ければ何もしない |
 
-この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名で、`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`）を受ける。テストはこれを差し替え、子のプロセスを起動しない。
+この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`）を受ける。テストはこれを差し替え、子のプロセスを起動しない。
 
 - `cmd_lint`
   - 事前条件: `a.result`・`a.log_dir`・`a.causes_log` がそろっている（`_parser` が 3 つとも必須にする）
@@ -147,7 +160,16 @@ plugins/ndf/
 | 上限の秒数 | 設定値 | `contracts/limits/route.lint.json` の `seconds`。設定の `test.lint_suite_seconds` が上書きする | `120` |
 | 出力のファイルの名前 | 設定値でなく `log_path` が組む | `--log-dir` の下の `<suite の名前>.log`。名前の `/`・`\`・NUL と先頭の `.` は `_` に置き換える | — |
 
-結果 JSON の `items` の 1 件は `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}` で、打ち直した suite は `retried`・`first_seconds` を、上限を超えた suite は `timed_out` を足す。飛ばした suite は `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` にする。`metrics` は `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過）で、止まったときは `failed_tests: []` を足す。
+結果 JSON の `items` と `metrics`:
+
+| 対象 | 形 |
+| --- | --- |
+| `items` の 1 件 | `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}` |
+| 打ち直した suite の件 | 上の形に `retried`・`first_seconds` を足す |
+| 上限を超えた suite の件 | 上の形に `timed_out` を足す |
+| 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
+| `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過） |
+| 止まったときの `metrics` | 上に `failed_tests: []` を足す |
 
 ### 並行と排他
 
@@ -284,9 +306,10 @@ plugins/ndf/
 | `_start_unit` | `src/ndf/progress/units_invoke.py` | 変更（シグネチャは変えない） | 既存のまま | `resume_of` へ `lint=ctx.lint` を渡す（2 か所） |
 
 - `expanded`
-  - 事後条件: `lint` が偽のとき、組んだプランは静的解析のステップの無い今の `impl.json` から組んだプランと、ステップの並び・各ステップの辞書（ルートを含む）とも一致する（受け入れ条件 7）。`LINT_STEPS` へ向かうルートは `without_steps` がそのステップの通常の行き先（`lint` → `push`、`lint-reviewed` → `push-reviewed`、`lint-fixed` → `push-fixed`）へ付け替える
+  - 事後条件: `lint` が偽のとき、組んだプランは静的解析のステップの無い今の `impl.json` から組んだプランと一致する。ステップの並びも、各ステップの辞書（ルートを含む）も一致する（受け入れ条件 7）
+  - 事後条件: `LINT_STEPS` へ向かうルートは、`without_steps` がそのステップの通常の行き先へ付け替える。行き先は `lint` → `push`、`lint-reviewed` → `push-reviewed`、`lint-fixed` → `push-fixed` である
 - `_prepared`
-  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ（`lint` の無い前の版の `values.json` は `values_of` が None を返し、`prepare_plan` が組み直す）
+  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ。`lint` の無い前の版の `values.json` は、`values_of` が None を返し、`prepare_plan` が組み直す
 
 ### 異常系の処理
 
@@ -431,7 +454,12 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | `CHECK_FIXES` | 定数 | `src/ndf/core/plan/model.py` | `frozenset({"fix", "ci-fix", "lint-fix"})`。入った元の停止理由 `check_failed` を引き上げの理由にし、費用を実装の割り付けに手戻りとして負わせる |
 | 工程 `fix` の作業の並び | 設定値 | `contracts/domains/launch-experiments.json` の `id: fix` の行の `launches.worker` | `["fix", "ci-fix", "lint-fix", "fix-push", "fix-base"]`。`retries` は既に `check_failed` を持つ |
 
-この設計では定数と表へ値を足すだけで、引き上げの理由を決める関数（`transition_decide.retry_reason`）と割り付けを渡す関数は変えないため、この構成要素のための単体テストは足さない。`kinds.json` の形と、テンプレートが使う作業の名前が `kinds.json` にあることは、既にあるコントラクトの検査（`scripts/check-ndf-contracts.py`）とテンプレートの検査（`template_errors`）が見る。
+この構成要素のための単体テストは足さない。この設計では定数と表へ値を足すだけで、引き上げの理由を決める関数（`transition_decide.retry_reason`）と割り付けを渡す関数は変えないためである。
+
+次の 2 つは、既にあるコントラクトの検査（`scripts/check-ndf-contracts.py`）とテンプレートの検査（`template_errors`）が見る。
+
+- `kinds.json` の形
+- テンプレートが使う作業の名前が `kinds.json` にあること
 
 ## 単位の経路の外すステップ（`CI_STEPS`）
 

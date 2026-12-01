@@ -20,8 +20,6 @@
 
 これまでの実装のプラン（テンプレート `plugins/ndf/contracts/templates/impl.json`）は、次の並びで push していた。CI テストの設定（`test.ci.only: true`）のあるリポジトリでは、手元のテストのステップがプランを組む時点で外れた。そのため push の前に手元で何も走らなかった。
 
-外すステップの一覧（`LOCAL_TEST_STEPS`）は `test`・`test-all`・`ci-local`・`ci-local-before-review` の 4 つである。このうち `test-all` は `impl.json` に無いので、実装のプランから実際に外れるのは残りの 3 つだった。要求仕様書の受け入れ条件 8 とテスト設計の 8 は、一覧のとおり `test-all` も含めて「無い」ことを確かめる。
-
 ```mermaid
 graph LR
   work[work 実装] --> acc[acceptance]
@@ -35,6 +33,8 @@ graph LR
   ci -->|test_failed| cifix[ci-fix] --> cil[ci-local] --> pushf[push-fixed] --> ci
   push -.->|拒まれた| fixp[fix-push] --> push
 ```
+
+外すステップの一覧（`LOCAL_TEST_STEPS`）は `test`・`test-all`・`ci-local`・`ci-local-before-review` の 4 つである。このうち `test-all` は `impl.json` に無いので、実装のプランから実際に外れるのは残りの 3 つだった。要求仕様書の受け入れ条件 8 とテスト設計の 8 は、一覧のとおり `test-all` も含めて「無い」ことを確かめる。
 
 - 設計に要る今の構造は次の 4 つである
   - これまで、プランを組む処理（`ndf.core.route` の `expanded`）は、手元のテストのステップ（`LOCAL_TEST_STEPS`）を外していた。外すのは CI テストの設定があるときで、`without_steps` を使う。そこへ向かうルートは後ろのステップへ付け替えていた
@@ -131,7 +131,7 @@ graph LR
 | `lint-repeat` | `ndf route repeat --result {state_dir}/lint.json --log {state_dir}/lint-causes.jsonl` | 通れば `lint-fix`。上限なら `fix_limit` で止まる |
 | `lint-fix` | `{{worker}} lint-fix` | `lint` |
 
-既にあるステップの行き先は、次の表のとおり `impl.json` の側だけで変える。共有のステップ（`parts/steps.json`）の `next: push` は変えない。`impl.json` の各ステップに `"next": "lint"` などを書いて上書きする（`base-merge` は既に `{"use": "base-sync", "id": "base-merge"}` の形で使っているので、そこへ `next` を足す）。
+既にあるステップの行き先は、次の表のとおり `impl.json` の側だけで変える。共有のステップ（`parts/steps.json`）の `next: push` は変えない。`impl.json` の各ステップに `"next": "lint"` などを書いて上書きする。`base-merge` は既に `{"use": "base-sync", "id": "base-merge"}` の形で使っているので、そこへ `next` を足す。
 
 | ステップ | 変える前の行き先 | 変えた後の行き先 |
 | --- | --- | --- |
