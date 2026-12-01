@@ -124,7 +124,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `targets` | `progress/plan/base_watch.py` | 新設 | `(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> tuple[list[Target], list[str]]` | 実行中の作業ごとにスプリントの文脈の `pr` を読み、番号を持つレーンを `Target`（レーン・リポジトリ・番号）で返す。スプリントの記録を読めないレーンは 2 つ目の返りに入れる |
 | `threshold` | `progress/plan/base_watch.py` | 新設 | `(root: Path) -> int` | 計画のリポジトリの `.ndf/project.json` の `workflow.base_behind_commits` があればその値、無ければ上限値の表の既定を返す |
-| `github_reader` | `progress/plan/base_watch.py` | 新設 | `(repo: str) -> Callable[[list[int]], dict[int, Optional[BaseStatus]]]` | 計画のレーンのリポジトリの値（リモートの URL）から `<所有者>/<リポジトリ>` を解き、`GitHub(...).base_statuses` を返す |
+| `github_reader` | `progress/plan/base_watch.py` | 新設 | `(repo: str) -> Callable[[list[int]], dict[int, Optional[BaseStatus]]]` | 計画のレーンのリポジトリの値（リモートの URL）から `<所有者>/<リポジトリ>` を解き、`GitHub(...).base_statuses` を返す。認証の値は耐久ワークフローのプロセスの中で 1 回だけ得て、すべてのリポジトリと読み直しで使い回す |
 | `read_statuses` | `progress/plan/base_watch.py` | 新設 | `(found: Sequence[Target], reader: Callable[[str], Callable[[list[int]], dict[int, Optional[BaseStatus]]]]) -> tuple[dict[tuple[str, int], Optional[BaseStatus]], set[str]]` | 番号をリポジトリごとに分けて、リポジトリごとに 1 回だけ読む。読めたものを（リポジトリ, 番号）ごとに、読めなかったリポジトリを集合で返す |
 | `classify` | `progress/plan/base_watch.py` | 新設 | `(found: Sequence[Target], statuses: Mapping[tuple[str, int], Optional[BaseStatus]], failed: set[str], limit: int) -> Watched` | レーンごとに衝突・遅れ・該当なし・読めないを決め、衝突か遅れのレーンの知らせ（キー・本文・中身）を作る（純粋な関数） |
 | `watch` | `progress/plan/base_watch.py` | 新設 | `(root: Path, found: Sequence[Target], unread: Sequence[str], reader: Callable[[str], Callable[[list[int]], dict[int, Optional[BaseStatus]]]] = github_reader) -> Watched` | `threshold`・`read_statuses`・`classify` を順に呼び、読み直しへ返す 1 つの入口 |
@@ -134,7 +134,12 @@ plugins/ndf/
   - 事後条件: 返す `Target` は、実行中の作業を持つレーンのうち、そのスプリントの文脈の `pr` が整数のものだけである。レーンが実行中の作業を 2 つ持つときは、後の作業（`rows` の並びの後ろ）の番号を使う
   - 副作用: 計画の DB のスプリントのステートマシンを読む（`command.read_current`）。書き込みはしない
 - `threshold`
+  - 事前条件: `root` は計画を始めたリポジトリの作業ディレクトリである（`observe` が渡す `spec["cwd"]`）。計画の状態を置くディレクトリ（`spec["root"]`）ではない
   - 副作用: `root/.ndf/project.json` を読む
+- `github_reader`
+  - 事前条件: 無し
+  - 事後条件: 認証の値（`github.token()`）は、プロセスの中で最初に得られた 1 回の値を覚えておき、2 回目からは読まない。`GH_TOKEN`・`GITHUB_TOKEN` が無い環境では `gh auth token` の起動がそのつど増えるので、読み直し（60 秒ごと）とリポジトリの数だけ起動しないようにする。得られなかったとき（`GitHubError`）は覚えず、次の読み直しで読み直す
+  - 副作用: 最初の 1 回だけ、環境変数か `gh auth token` から認証の値を読む。覚えた値で `github.client(auth=...)` を作る
 - `read_statuses`
   - 事後条件: `reader` を呼ぶ回数は、`found` の中のリポジトリの数と等しい。番号が 0 個なら呼ばない
   - 副作用: `reader` が返す関数を通して GitHub を読む
@@ -194,7 +199,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `targets` | `run_view.View.last_pr`・`View.context`・`command.read_current`・`stages.compose_context` | `grep -n "def last_pr\|def context" progress/run_view.py`、`grep -rn "from ndf.progress import.*run\b" progress/plan/` | `command.read_current` と `stages.compose_context`・`stages.recorded_outputs` を使う（`View.context` と同じ組み合わせ）。`progress.run.view` は `progress/plan/` から読んだ前例が無く、`last_pr` は開き直しで今の文脈から外れた番号も返すため使わない |
 | `threshold` | `units_files.limits_of`・`flow.read_flow`・`limits.value` | `grep -rn "review_units\|def read_flow" src/ndf` | `limits.value("parallel-run.base-behind", "commits")` を使う。`limits_of` は `review_units` 専用の形で、`read_flow` は `workflow` の全体をスキーマで確かめて止まる（例外）ので、読めなくても既定で続けたいここでは使わない。`.ndf/project.json` のパスは `production_merge.PROJECT_FILE` を使う |
-| `github_reader` | `git.Git.remote_repo`・`git_parse.repo_of_url`・`github.client` | `grep -rn "def repo_of_url\|def remote_repo" adapters/` | `repo_of_url` と `github.client` を使う。`remote_repo` はリポジトリの作業ディレクトリを要し、サブリポジトリの作業ディレクトリを持たない耐久ワークフローでは使えない |
+| `github_reader` | `git.Git.remote_repo`・`git_parse.repo_of_url`・`github.client` | `grep -rn "def repo_of_url\|def remote_repo" adapters/` | `repo_of_url` と `github.client` を使う。`remote_repo` はリポジトリの作業ディレクトリを要し、サブリポジトリの作業ディレクトリを持たない耐久ワークフローでは使えない。`github.client()` を引数なしで呼ぶと、そのつど `github.token()` が `gh auth token` を起動しうるので、覚えておいた認証の値を `auth` に渡す |
 | `read_statuses` | `GitHub.pulls` の読み替え | `grep -n "def pulls" adapters/github.py` | 使えない。REST への読み替えは 1 本につき 2 回の問い合わせになり、非機能の条件を超える。リポジトリごとに分けるだけの処理なので新設する |
 | `classify` | `run_decide._notice_stalls`・`liveness` の判定 | `grep -n "def _notice_stalls" progress/plan/run_decide.py` | 使えない。止まりの判定は生死の材料を読むもので、衝突と遅れの値を持たない |
 | `watch` | `run.probes` | `grep -n "def probes" progress/plan/run.py` | 使えない。生死の材料を読む口で、GitHub を読まない。同じ「呼び手から読み手を差し替える」形（引数 `reader`）に揃える |
@@ -205,6 +210,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `targets` | 実行中の作業の文脈に `pr` 4998 があると、`Target("a", 計画のリポジトリ, 4998)` を返す。`repo` を定義したレーンはそのリポジトリになる | 文脈に `pr` が無い・整数でないレーンは返らない（受け入れ条件 9） | スプリントの記録が無いレーンは読めないレーンに入る |
 | `threshold` | 設定の 50 を返す | 設定が無ければ 200 | 設定が 0・文字列・壊れた JSON なら 200 で、標準エラーに 1 行 |
+| `github_reader` | 2 つのリポジトリで続けて 2 回呼んでも、認証の値を読む関数（テストダブル）が 1 回だけ呼ばれる | 無し | 認証の値を読む関数が `GitHubError` を上げた次の呼び出しでは、もう一度読む |
 | `read_statuses` | 同じリポジトリの 3 本で `reader` を 1 回呼び、番号が 3 つ渡る | 番号 0 個で呼ばない。2 つのリポジトリで 2 回呼ぶ（非機能） | 片方のリポジトリが `GitHubError` なら、そのリポジトリだけが読めなかった集合に入り、もう片方は読める |
 | `classify` | 衝突は `conflicting`、遅れ 200 は `behind`（受け入れ条件 1・3） | 遅れ 199 は該当なし（受け入れ条件 4）。`limit` 50 で遅れ 50 は `behind` | `UNKNOWN` と読めなかったリポジトリのレーンは読めない（受け入れ条件 7）。閉じた Pull Request は該当なし |
 | `watch` | 上の 3 つをつないで `Watched` を返す | 番号 0 個で `reader` を呼ばない | `reader` が例外を上げても例外を上げない |
@@ -217,13 +223,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `observe` | `progress/plan/run.py` | 変更 | 変えない（`(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[str] = ()) -> dict[str, Any]`） | これまでの写しに加えて、DB を読む間に `base_watch.targets` で番号を集め、接続を閉じて生死の材料を読んだ後に `base_watch.watch` で GitHub を読み、`with_base` で写しへ載せる |
+| `observe` | `progress/plan/run.py` | 変更 | 変えない（`(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[str] = ()) -> dict[str, Any]`） | これまでの写しに加えて、DB を読む間に `base_watch.targets` で番号を集め、接続を閉じて生死の材料を読んだ後に `base_watch.watch` で GitHub を読み、`with_base` で写しへ載せる。`watch` の `root` には `Path(spec["cwd"])`（計画を始めたリポジトリの作業ディレクトリ）を渡す |
 | `with_base` | `progress/plan/run_snapshot.py` | 新設 | `(snap: dict[str, Any], watched: Sequence[Sequence[Any]], unread: Sequence[str], requests: Sequence[tuple[str, str, str]]) -> dict[str, Any]` | 写しへ、ベースブランチとの関係（`Relation` の並び）・読めないレーン・開いている `base_behind` の知らせの（リクエストのキー, レーン, 知らせのキー）を載せ、`base_judged` を真にする |
 | `withdraw_report` | `progress/plan/run.py` | 変更 | 変えない（`(conn: Any, plan_id: str, request: str, lane_name: str) -> bool \| None`） | 閉じるリクエストの中身の `kind` で、閉じる理由の文を選ぶ |
 
 - `observe`
   - 変える前: 計画とレーンのステートマシンと生死の材料から写しを作る。GitHub は読まない
-  - 変えた後: 上の 3 つの手順を足す。`observe` の返り方は、再開の指示を待つ作業（`observe` の中の変数 `targets`。`base_watch.targets` とは別のもの）があるかで 2 つに分かれる。`with_base` は、どちらの返りにも当てる。開いている知らせの並びは `view.open_requests()` のうち中身の `kind` が `BASE_BEHIND` のものから作る
+  - 変えた後: 上の 3 つの手順を足す。`base_watch.watch` の `root` には、計画を始めたリポジトリの作業ディレクトリ `Path(spec["cwd"])` を渡す。`spec["root"]` は計画の状態を置くディレクトリ（`command.store_root_of(cwd)`）で、`.ndf/project.json` が無い。これを渡すと `threshold` は設定を読めず、標準エラーにも出さずに既定の 200 を返してしまう。`observe` の返り方は、再開の指示を待つ作業（`observe` の中の変数 `targets`。`base_watch.targets` とは別のもの）があるかで 2 つに分かれる。`with_base` は、どちらの返りにも当てる。開いている知らせの並びは `view.open_requests()` のうち中身の `kind` が `BASE_BEHIND` のものから作る
   - 副作用: これまでの副作用に、GitHub の GraphQL の読み取り（リポジトリの数だけ）と `.ndf/project.json` の読み取りを足す
 - `withdraw_report`
   - 変える前: 理由はいつも「レーン <レーン> が動き出した」
@@ -265,7 +271,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `observe` | 同じリポジトリの 3 本のレーンで、GitHub のテストダブルの呼び出しが 1 回（非機能） | 番号が 0 個の計画で GitHub を読まない | GitHub のテストダブルが失敗しても、同じ回の写しに止まりが載る（受け入れ条件 7）。テストダブルに渡るのは読み取りだけ（受け入れ条件 8） |
+| `observe` | 同じリポジトリの 3 本のレーンで、GitHub のテストダブルの呼び出しが 1 回（非機能）。`spec["cwd"]` の作業ディレクトリの `.ndf/project.json` に `base_behind_commits` 50 を置き、`spec["root"]`（状態のディレクトリ）には置かないと、遅れ 50 の Pull Request が `behind` になる（状態のディレクトリでなく作業ディレクトリの設定を読む）。読み直しを 2 回しても、認証の値を読む関数（テストダブル）は 1 回だけ呼ばれる（非機能） | 番号が 0 個の計画で GitHub を読まない | GitHub のテストダブルが失敗しても、同じ回の写しに止まりが載る（受け入れ条件 7）。テストダブルに渡るのは読み取りだけ（受け入れ条件 8） |
 | `with_base` | 項目を載せ `base_judged` が真になる | 空の並びでも `base_judged` が真 | 前のバージョンの写しを読むと空と偽で補う |
 | `withdraw_report` | `base_behind` のリクエストを「解けた」の理由で閉じる | 無し | 閉じたリクエストでは None |
 
