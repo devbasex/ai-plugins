@@ -360,7 +360,7 @@ def test_a_pool_with_rounds_decides_the_start_by_its_own_last_round() -> None:
 
 
 def test_reuse_is_decided_by_the_last_round_of_the_whole_pr_not_by_the_pool_history() -> None:
-    # 区分 a の最後は max_rounds（枠を使い切り）、PR 全体の最後は区分 b の converged
+    # 区分 a の最後は max_rounds（ラウンドの上限に達した）、PR 全体の最後は区分 b の converged
     rounds = [_r(i, CR, pool="a", fix=FIX) for i in range(1, 4)]
     rounds += [_r(4, fin.MAX_ROUNDS, last=True, pool="a", fix=FIX), _r(5, fin.CONVERGED, pool="b")]
     assert _pooled(rounds, "a", reusable=True).start is rd.Start.REUSE
