@@ -2,6 +2,15 @@
 
 設計書 [issue-5037-design.md](./issue-5037-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書です。この詳細設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、設計書とは別のファイルにしています。
 
+この文書の語は次の意味です。
+
+| 語 | 意味 |
+| --- | --- |
+| C1〜C4 | 共通原則の「必ず人の承認が要る操作」のうち、秘密・認可・利用者のデータ・戻せない操作の 4 項目 |
+| 定義 | 未公開環境の定義（`.ndf/environments.json`） |
+| 当たらない判定 | C1〜C4 の当たる範囲の外だと AI が決めること。結果の欄は `exempted` |
+| 省く・省かない | 承認ゲート（人の承認）を MVV 判定で省くかどうか |
+
 読み手は、実装する人とコードレビューの担当です。必要な構成要素のセクションだけを読めるように、地図の後に構成要素ごとのセクションを置きます。決定の番号は設計書の「決定の記録」、条件の番号は要求仕様書（[issue-5037-requirements.md](./issue-5037-requirements.md)）の受け入れ条件、I の番号は設計書の「不変条件」を指します。
 
 ## 地図
@@ -252,7 +261,7 @@ plugins/ndf/
   - 事後条件: 出力（文脈のキー `mvv_gate`）に `environments: {"state": ..., "commit": ...}` を置く。名前・`targets`・理由は置かない
   - 副作用: `environments.current` の `git fetch`。ベースの MVV の取得と同じリモートを使う
 - `_target`
-  - 副作用: これまでの 1 回の照会に選択を載せる。マージ先と head の値が違うときだけ分岐点の読み取り 2 回、起点の名前を変える PR ではさらに 1 回（設計書の「非機能の実現方式」の費用の行）
+  - 副作用: これまでの 1 回の照会に定義の読み取りの選択を載せる。マージ先と head の定義の値が違うときだけ分岐点の読み取り 2 回、起点の名前を変える PR ではさらに 1 回（設計書の「非機能の実現方式」の費用の行）
 
 ### 異常系の処理
 
@@ -289,6 +298,8 @@ plugins/ndf/
 | `exempted_stored_view` | `model.py` | 新設 | `(raw: Any) -> Any` | 配列の各要素の `environment` と `reason` を `MVV_WITHHELD` に置き換え、`item` は `EXEMPT_ITEM` に合うときだけ残す |
 | `mvv_stored_view` | `model.py` | 変更 | 変えない | `verdict.exempted` を `exempted_stored_view` に通す |
 | `_verdict_lines` | `asking.py` | 変更 | 変えない | 閲覧範囲を限れるときは当たらない判定を全文で、限れないときは件数・形に合う番号だけを載せる |
+
+閲覧範囲を限れるかの条件は、設計書の「当たらない判定の開示」にあります。
 
 - `unmatched_exemptions`
   - 事前条件: `names` は開発の起点の定義から読んだ有効な名前。定義が無い・読めないなら空集合
@@ -347,7 +358,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `start_of` | `production_merge.py` | 新設 | `(text: Optional[str], default: str) -> Optional[str]` | 既定ブランチの設定の本文から開発の起点の名前を決める（表は「定義の取得」のセクション） |
 | `production_of` | `production_merge.py` | 新設 | `(text: Optional[str]) -> Optional[str]` | 同じ本文の `branch_strategy.branches.production`。ファイルか欄が無ければ None（壊れた本文は `start_of` が先に None を返す） |
-| `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える」の 3 ステップの判定。`tip` と `fork` は比べる相手のブランチ（マージ先か起点）のもの。`fork` は値が違うときだけ呼ぶ |
+| `pr_touches` | `production_merge.py` | 新設 | `(tip: object, head: object, fork: Callable[[], object]) -> bool` | 設計書の「PR が変える」の 3 ステップの判定。`tip` は比べる相手のブランチ（マージ先か起点）の先頭の値。`fork` はそのブランチと head の分岐点の値を返し、値が違うときだけ呼ぶ |
 | `DefinitionFacts` | `release_config.py` | 新設 | 型（`default_branch`・`default_config: FileAt`・`base_env: Optional[str]`・`head_env: Optional[str]`） | 1 回の照会で取った、定義と起点の判定に要る値。`*_env` は blob の oid |
 | `DefinitionMerge` | `release_config.py` | 新設 | 型（`changes: bool`・`touches: bool`・`reasons: tuple[str, ...]`） | `changes` は定義を変えるマージか（マージの確かめと承認の値が使う）。`touches` は承認ゲートの検査が使う値。`reasons` は当たった対象（定義の変更・起点の指定の変更・起点に無い定義の持ち込み・読めない） |
 | `definition_selections` | `release_config.py` | 新設 | `(base_ref: str, head_sha: str) -> dict[str, str]` | 照会に載せる選択（マージ先と head の定義の oid、既定ブランチの設定の本文と oid） |
@@ -358,15 +369,19 @@ plugins/ndf/
 | `_selections`・`read_pair` | `release_config.py` | 変更 | 変えない | `definition_selections` を載せ、`definition_facts_of` を `ConfigPair` に入れる |
 
 - `definition_merge`
+  - 下の `pr_touches` の 3 番目の引数に値を書いた所は、その値を返す関数 `fork` を渡すことを表す
   - 事後条件: `changes` は、次の 3 つのどれかに当たれば真。起点と本番の名前は、既定ブランチの設定から `start_of`・`production_of` で決める
     1. マージ先が開発の起点のとき、`pr_touches(base_env, head_env, 分岐点の定義の oid)`
     2. マージ先が既定ブランチのとき、次の順で決める
-       - 起点の名前を `pr_touches(マージ先の起点, head の起点, 分岐点の起点)` に渡し、PR が起点の名前を変えるかを決める
+       - `pr_touches(マージ先の起点の名前, head の起点の名前, 分岐点の起点の名前)` で、PR が起点の名前を変えるかを決める
        - 変えると決まったら、変更の前後の起点のブランチにある定義の oid を比べ、違えば当たる。両方のブランチに定義が無ければ同じとみなす
     3. マージ先が本番ブランチで起点と違うとき、次のどちらかで当たる
        - 定義の内容: 次の 2 つがどちらも真。`pr_touches(base_env, head_env, 分岐点の oid)` と、`pr_touches(起点の先頭の oid, head_env, 起点と head の分岐点の oid)`
-       - 起点の名前: PR がマージ先の起点の名前を変え（2 と同じ判定）、head の起点の名前が今の起点と違い、2 つのブランチの定義の oid が違う
-  - 事後条件: `touches` は、本番ブランチ（起点と違う）宛てでは `changes` と同じ。ほかのマージ先では、マージ先を問わず、PR がマージ先の定義を変えるか（`pr_touches`）、定義の内容が変わる起点の指定の変更なら真。`changes` が真なら `touches` も真
+       - 起点の名前: 次の 3 つがすべて成り立つ
+         - PR がマージ先の起点の名前を変える（2 と同じ判定）
+         - head の起点の名前が今の起点と違う
+         - 2 つのブランチの定義の oid が違う
+  - 事後条件: `touches` は、本番ブランチ（起点と違う）宛てでは `changes` と同じ。ほかのマージ先では、どのブランチ宛てでも、PR がマージ先の定義を変える（`pr_touches`）か、定義の内容が変わる起点の指定の変更なら真。`changes` が真なら `touches` も真
   - 判定に要る値が 1 つでも読めなければ `changes` と `touches` が真で、`reasons` に「読めない」を置く
   - 副作用: アダプターに関数を足さない。読み取りは次のとおり
     - 分岐点: `hub.rest` の compare（`per_page=1`、`merge_base_commit.sha`）1 回と、`hub.aliased` の `object(expression)` 1 回
@@ -420,6 +435,8 @@ plugins/ndf/
 
 満たす決定: 決定 12・13、受け入れ条件 8、I6
 
+このセクションの `defer` は、本番へのマージをリリース承認ゲートへ先送りする指定です。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -450,7 +467,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_merge` | 開発の起点が本番チャネルでない設定でも、利用者の承認があれば定義を変える PR をマージする（I6） | どちらの起点にも定義が無い起点の変更は証跡なしでマージする。head が古いだけの PR もマージする | 証跡が無い・`service:mvv` の承認だけでは止まる |
 | `_unapproved` | `defer` で定義だけが理由なら `definition_unapproved`・`next` が単発の `merge` | 本番へも反映されるなら今までどおり先送り | — |
-| `_unchanged_target` | 提示と今の `definition` が同じなら受ける | 行の無い古い提示は偽と読む | 違えば受けない |
+| `_unchanged_target` | 提示と今の `definition` が同じなら受ける | `definition` の無い古い提示は偽と読む | 違えば受けない |
 
 ## 直接のマージを止める hook（`strict.py`）
 
@@ -460,14 +477,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_judge` | `strict.py` | 変更 | 変えない | 今の判定（作業ディレクトリ・マージ先のリポジトリ・届け先）で止まらない呼び出しを、`_has_definition` が真なら止める |
+| `_judge` | `strict.py` | 変更 | 変えない | 今の判定（作業ディレクトリ・マージ先のリポジトリ・届け先。設計書の「直接打つマージ」）で止まらない呼び出しを、`_has_definition` が真なら止める |
 | `_has_definition` | `strict.py` | 新設 | `(repo_root: Path, seconds: float) -> bool` | 手元のローカルブランチ・リモート追跡ブランチ・`HEAD` の先頭の tree に定義のファイルがあるか |
 
 - `_has_definition`
   - 手順は次の 2 回の git で、どちらも `cwd=repo_root`、時間の上限は `hook.git-rev-parse`
     1. `git for-each-ref --format=%(objectname):.ndf refs/heads refs/remotes` の出力の行に、`HEAD:.ndf` を足して重なりを除く
     2. その行を `git cat-file --batch` の標準入力へ渡し、返る tree の中身に定義のファイル名の項目があれば真
-  - blob を持たない部分 clone でも tree は手元にある。`GIT_NO_LAZY_FETCH=1` を渡し、取得（通信）を起こさない（IH7）
+  - blob を持たない部分 clone でも tree は手元にある。`GIT_NO_LAZY_FETCH=1` を渡し、取得（通信）を起こさない（hook は通信しない決まり IH7）
   - 事後条件: ref が 1 本も無いリポジトリは偽。パスと名前は `production_merge.ENVIRONMENTS_FILE` から組む
 - 止める理由の文は、手元に定義があること、定義を変えるかを hook の中で確かめられないこと、NDF のマージの手順で打つことを書く
 - 1 回の git で定義の blob を直接問わないのは、blob を持たない部分 clone で「無い」と返るためである（このリポジトリの手元の git 2.53.0 で確かめた）
@@ -476,7 +493,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_has_definition` | git を打てない・失敗・時間切れ | git が無い・壊れた参照・ref が多すぎる | `OSError`・`subprocess.SubprocessError` | `_judge` が止める（`strict` は自分の失敗で止める側へ倒す） | hook の拒否。定義があるかを確かめられないと書く | NDF のマージの手順で打つ |
+| `_has_definition` | git を打てない・失敗・時間切れ | git が無い・壊れた参照・ref が多すぎる | `OSError`・`subprocess.SubprocessError` | `_judge` が止める（`strict` は、自身の確かめに失敗したら止める） | hook の拒否。定義があるかを確かめられないと書く | NDF のマージの手順で打つ |
 
 ### 単体テストの観点
 
@@ -516,7 +533,7 @@ plugins/ndf/
 | `_check_presented` | `answering.py` | 変更 | 変えない | 提示と今の `definition` が違えば回答を受けない |
 | `_trail_by`・`_post_trail`・`_note_posting` | `answering.py` | 変更 | 変えない | 本番へ反映されるか定義が変わるなら証跡と取り消しの記録を書く。定義を変えるマージでは、利用者でない回答者の承認を断る |
 | `now_of` | `trail.py` | 変更 | 変えない | `Fixed.definition` に `release_config.definition_merge` の `changes` を入れる。定義か起点の指定の値が違うときだけ照会が増える |
-| `_copy_missing`・`_write_copy`・`_Copying` | `trail.py` | 変更 | `_copy_missing` の `reaches` は「本番へ反映されるか定義が変わるか」の意味にする。`_Copying` に `definition` を足す | コピーにも「定義が変わる」を移す |
+| `_copy_missing`・`_write_copy`・`_Copying` | `trail.py` | 変更 | `_copy_missing` の `reaches` は「本番へ反映されるか定義が変わるか」の意味にする。`_Copying` に `definition` を足す | 承認の証跡のコピーにも「定義が変わる」を移す |
 | 判定の時点の `Fixed` を組む箇所 | `release/cli.py` | 変更 | 変えない | `judged` の `Fixed` に `definition` を渡す |
 
 ### 異常系の処理
@@ -558,8 +575,8 @@ plugins/ndf/
 | `ask` | `verify.py` | 変更 | 変えない | 判定役の指示にブロックを足す |
 | `_SeatResult`・`_parsed_answer` | `seats.py` | 変更 | `_SeatResult` に `exempted: tuple[dict, ...] = ()` を足す | 相手役の回答の最上位の `exempted` を `participants.listed_of(text, "exempted")` で読む |
 | `_fix_record` | `fixer.py` | 変更 | 変えない | 修正の結果の最上位の `exempted` をジャーナルへ渡し、行ごとの `exempted` は `apply_fix` へ渡す |
-| `FindingJournal.apply_fix` | `journal.py` | 変更 | `(items, handed, round_no, *, mvv=None, names: frozenset[str] = frozenset()) -> list[dict[str, Any]]` | 行の `exempted` が `checks.unmatched_exemptions` に外れたら、返した `outcome`・`defer` によらずその指摘を `needs_user` の見送りにする |
-| `FindingJournal.ingest_exemptions` | `journal.py` | 新設 | `(self, exempted: Sequence[Mapping[str, Any]], names: frozenset[str], round_no: int) -> list[dict[str, Any]]` | 指摘に紐づかない `exempted` を突き合わせ、外れた組ごとに `needs_user` の見送りの指摘を NDF の名で 1 件作る。同じ組では増やさない。全件に `matched` を付けて返す |
+| `FindingJournal.apply_fix` | `journal.py` | 変更 | `(items, handed, round_no, *, mvv=None, names: frozenset[str] = frozenset()) -> list[dict[str, Any]]` | 行の `exempted` が `checks.unmatched_exemptions` に外れたら、担当が返した `outcome`・`defer` によらずその指摘を `needs_user` の見送りにする |
+| `FindingJournal.ingest_exemptions` | `journal.py` | 新設 | `(self, exempted: Sequence[Mapping[str, Any]], names: frozenset[str], round_no: int) -> list[dict[str, Any]]` | 指摘に紐づかない `exempted` を突き合わせ、外れた組ごとに、`by` が NDF の `needs_user` の見送りの指摘を 1 件作る。同じ組では増やさない。全件に `matched` を付けて返す |
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | NDF が根拠の記述の誤りとして作った指摘だけを対象にする。当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）は外し、根拠の確かめで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Sequence[Mapping[str, Any]] = ()` を足す | 記録のコメントと要約に「当たらない判定」の一覧を全文で載せる（定義に合わないものは、それと分かるように示す）。結果 JSON の `outputs.exempted` に置く |
 | `_Run` と準備 | `drive.py` | 変更 | `_Run` に `scope: str`・`exempt_names: frozenset[str]`・`exempted: list[dict]` を足す | 1 回の実行の始めに `environments.current` を 1 回打ち、ブロックと名前を持つ。ラウンドごとの `exempted` をラウンドの記録に積む |
@@ -579,7 +596,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `ingest_exemptions` | `FindingJournal.ingest_citations`・`_cite`・`_next_id` | 読んだ | `_next_id` と `_journal_row` は使う。`ingest_citations` は使えない（見つからなかった指摘を直したへ戻すため。当たらない判定の指摘は閉じない） |
+| `ingest_exemptions` | `FindingJournal.ingest_citations`・`_cite`・`_next_id` | 読んだ | `_next_id` と `_journal_row` は使う。`ingest_citations` は使えない（見つからなかった指摘を「直した」の状態へ戻すため。当たらない判定の指摘は閉じない） |
 | `ingest_exemptions` の突き合わせ | `checks.unmatched_exemptions` | 同じ設計 | 使う（MVV 判定と同じ関数） |
 
 ### 単体テストの観点
