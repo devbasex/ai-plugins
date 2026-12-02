@@ -2,6 +2,8 @@
 
 設計文書 [issue-5132-design.md](./issue-5132-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ guard を外すか、採らなかった案、手順書と確定仕様の直し方は設計文書にあり、ここでは繰り返さない。別ファイルにしたのは、既存の関数のシグネチャを 1 つ変える（`ask._write_relay` の引数 `extra` を外す）ためである。
 
+読み手役は、会話の経緯を知らずに文書を読み、読み手に通じない文を指摘する AI である。これまで guard `reading-check` は、読み手役がその質問の文を確かめた記録（`ndf records reading add` や `ndf document-rebuild gate` が書く `reading-checks.jsonl`）が無い承認・判断の質問を止めていた。中継・オーガナイザー・レーンの意味は、要求仕様書 [issue-5132-requirements.md](./issue-5132-requirements.md) の「用語」にある。
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。手順書と確定仕様は設計文書の「`reading-check` の当たりの判定」の表に従い、ここには載せない）:
@@ -40,7 +42,7 @@ scripts/pytest-shard-seconds.json
 | `plugins/ndf/contracts/hooks/runtimes.json` | 変更 | Codex で動かない guard の一覧から `reading-check` の行を消す | — | — | — |
 | `plugins/ndf/contracts/limits/hook.git-rev-parse.json` | 削除 | hook が git を起動する時間の上限。このファイルを読むコードが無くなる | — | — | — |
 | `plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py` | 削除 | 読み手役の記録を調べる guard | — | — | — |
-| `plugins/ndf/src/ndf/domains/hooks/guards/ask.py` | 変更 | 質問の転送と、レーンの区分なしの拒否 | `tables`・`signals`・`outbox` | `ndf.domains.hooks.guards.ask` | `kind_of`（新設）、`_lane_denial`・`_category`・`_to_organizer`・`_write_relay`（変更）、`_question_extra`（削除） |
+| `plugins/ndf/src/ndf/domains/hooks/guards/ask.py` | 変更 | 質問を中継・オーガナイザーへ転送する。この設計では、レーンで出た区分の無い質問だけを拒否する | `tables`・`signals`・`outbox` | `ndf.domains.hooks.guards.ask` | `kind_of`（新設）、`_lane_denial`・`_category`・`_to_organizer`・`_write_relay`（変更）、`_question_extra`（削除） |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの質問のリクエストを開き、承認ゲートの質問かを見分ける | `contracts` | `ndf.progress.plan` | `gate_question`（説明の文だけ）。質問の項目の一覧から `reading` を外す |
 | `plugins/ndf/tests/domains/hooks/test_reading_check.py` | 削除 | guard のテスト | — | — | — |
 | `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` | 変更 | レーンの質問の拒否と転送のテスト | `ask` | — | — |
@@ -72,14 +74,14 @@ scripts/pytest-shard-seconds.json
 | `_lane_denial` | 同上 | 変更 | `_lane_denial(ctx, svc, kind: str, wait: float) -> Optional[Verdict]`（変えない） | レーンの区分なしの質問だけを拒否して数える。区分つきは常に None |
 | `_category` | 同上 | 変更 | `_category(ctx) -> Optional[str]`（変えない） | 同じモジュールの `kind_of` で区分を返す |
 | `_to_organizer` | 同上 | 変更 | `_to_organizer(ctx, svc, wait: float) -> bool`（変えない） | オーガナイザーの質問の保存先へ、`extra` を渡さずに書く |
-| `_write_relay` | 同上 | 変更 | `_write_relay(relay, ctx, wait: float) -> bool`（引数 `extra` を外す） | 中継の質問のファイルへ、今の起動の質問として書く |
+| `_write_relay` | 同上 | 変更 | `_write_relay(relay, ctx, wait: float) -> bool`（引数 `extra` を外す） | 中継の `question.json` へ、この hook の呼び出しで受けた質問を書く |
 
 `kind_of` は `reading_check.kind_of` を移したもので、振る舞いは変えない。区分の並び `_KINDS` も一緒に移す。
 
 - `_lane_denial`
   - 変える前: 区分つきの質問は、`reading_check.outcome_of` の結果が `no_record`・`head_moved` のとき、その語ごとに数えて拒否した
   - 変えた後: 区分つきの質問は数えずに None を返す。区分なしの質問の拒否と数え方（質問の並びのハッシュごと）は変えない
-- `check`: 中継へ書くときに `_question_extra(ctx)` を渡さない。前の guard が止めた質問を書かない分岐（`svc.decided`）は、`ask-closed` など同じ事象の前の guard のために残す
+- `check`: 中継へ書くときに `_question_extra(ctx)` を渡さない。同じ PreToolUse のイベントで `ask-forward` より先に動く guard（`ask-closed` など）が止めた質問を中継へ書かないため、その分岐（`svc.decided`）は残す
 - モジュールの docstring と `_lane_denial` の docstring から、`reading-check` の結果で拒否する記述を消す
 
 ### 異常系の処理
@@ -118,7 +120,7 @@ scripts/pytest-shard-seconds.json
 | --- | --- | --- | --- |
 | `kind_of` | `ndf-gate:x` は `GATE`、`ndf-ask:x` は `ASK` | None・空文字・接頭辞の途中まで（`ndf-gat`）は None | — |
 | `_lane_denial` | 計画のレーンで、記録の無い区分つきの質問が拒否されず、`denied.json` が無い（受け入れ条件 6） | 同じ区分つきの質問を続けて出しても回数が増えない | 区分なしの質問はレーンで拒否され、理由に `ndf records reading add` が出ない（受け入れ条件 8・9） |
-| `_write_relay`・`_to_organizer` | 計画のレーンで、区分つきの質問が中継の `question.json` とオーガナイザーの `questions/<レーン名>.json` の両方へ `source` つき・`reading` なしで書かれる（受け入れ条件 4）。外のオーガナイザーのレーン（計画の外でオーガナイザーが動かし、中継の下でないレーン）では後者だけへ書かれる（受け入れ条件 5） | — | 中継へ書けなければ拒否する（変えない） |
+| `_write_relay`・`_to_organizer` | 計画のレーンで、区分つきの質問が中継の `question.json` とオーガナイザーの `questions/<レーン名>.json` の両方へ `source` つき・`reading` なしで書かれる（受け入れ条件 4）。オーガナイザーのレーン（計画の外でオーガナイザーが動かすレーン）のうち中継の下でないものでは後者だけへ書かれる（受け入れ条件 5） | — | 中継へ書けなければ拒否する（変えない） |
 | guard の表 | `reading-check` の名前が無く、各項目の `module` が import できる（受け入れ条件 7） | — | — |
 
 `test_ask_forward_lane.py` の `rc` を使う 3 つのテスト（142・155・173 行目）は、記録を作らずに区分つきの質問を出す形へ書き直す。期待値は上の表の `_lane_denial` と `_write_relay` の行である。
@@ -138,7 +140,7 @@ scripts/pytest-shard-seconds.json
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `gate_question` | `source` が `ndf-gate:` で始まるリクエストは真、`ndf-ask:` は偽（受け入れ条件 11） | `source` が無いリクエストは偽 | `ask-forward` の `params` から `gate_prefix` を消すと表から見つからずに落ちる |
+| `gate_question` | `source` が `ndf-gate:` で始まるリクエストは真、`ndf-ask:` は偽（受け入れ条件 11） | `source` が無いリクエストは偽 | `ask-forward` の `params` から `gate_prefix` を消すと、`gate_question` は guard を表から見つけられず、`next` が `StopIteration` を送出する（今のコードのまま変えない） |
 
 ## 消すテストと計測の表
 
