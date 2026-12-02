@@ -274,7 +274,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 | `criteria` | criteria | — | — | 任意 | version 3 で全プロファイルに足す指摘の基準（番号 → 文）。番号はプロファイルか既定の基準と重ならない |
 | `fixer_sessions` | boolean | `false` | — | 任意 | version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る |
 | `focus` | array of string | — | — | 任意 | レビューで必ず見る観点の文。version 1 では必須 |
-| `limits` | limits | — | — | 任意 | version 1 だけで書ける。cross-review の上限（#2468）。limits はオブジェクトです。rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。rounds はラウンド数の上限、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省ける。seconds と usd を省くと NDF の既定（contracts/limits/ の cross-review.max-seconds・cross-review.max-usd）を使い、rounds を省くとプロジェクトのラウンド数の上限を置かない。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する） |
+| `limits` | limits | — | — | 任意 | version 1 だけで書ける。cross-review のラウンドの数と費用と時間の上限（#2468・#5120）。limits はオブジェクトです。design_rounds・code_rounds・extension_rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。design_rounds は設計 PR の通常ラウンドの数、code_rounds は設計 PR 以外の通常ラウンドの数、extension_rounds は予備延長枠の基本の大きさ（1 つの区分で延長ラウンドを回せる数のもと。区分名を指定しないレビューでは承認者が修正を求めた回数を足す）、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省け、省いたキーは NDF の既定（contracts/limits/ の cross-review.max-rounds.design・cross-review.max-rounds・cross-review.extension-rounds・cross-review.max-seconds・cross-review.max-usd）を使う。ndf cross-review run の引数 --max-rounds を渡すと、通常ラウンドは design_rounds・code_rounds より引数を使う。旧版の limits.rounds は廃止した（ndf settings migrate が消す）。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は seconds と usd について読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する） |
 | `not_written` | not_written | — | — | 任意 | version 3 で全プロファイルに足す、書かないものの並び |
 | `profile` | profile | — | — | 任意 | version 2 のプロファイル（指摘の基準・書かないもの・見送りの種類・返信・観点の区分）。version 3 では書かず profiles に移す |
 | `profiles` | array of profile_entry | — | — | 任意 | version 3 のプロファイルの候補。PR の変更ファイルのパスが paths に当たる先頭の 1 つを選ぶ。name は重ならず、paths を持たない候補は高々 1 つで末尾に置く |
@@ -282,7 +282,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 例: `{"version": 1, "focus": ["処理の回数と所要時間"]}`
 例: `{"version": 1, "focus": [], "fixer_sessions": true}`
-例: `{"version": 1, "focus": [], "limits": {"rounds": 4, "seconds": 3600, "usd": 20}}`
+例: `{"version": 1, "focus": [], "limits": {"design_rounds": 5, "code_rounds": 10, "extension_rounds": 15, "seconds": 3600, "usd": 20}}`
 例: `{"version": 3, "focus": ["処理の回数と所要時間"], "profiles": [{"name": "docs", "paths": ["docs/**"], "criteria": {"1": "読み手が違う手順を踏む食い違い"}}, {"name": "code"}]}`
 
 ## `.ndf/runtimes.json`（runtime-policy）

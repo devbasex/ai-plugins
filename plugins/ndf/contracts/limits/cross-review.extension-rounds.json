@@ -2,6 +2,7 @@
   "summary": "cross-review の予備延長枠の基本の大きさ（PR を通した延長ラウンドの数。承認ゲートの変更要求の回数を足す。#4850 の決定 4）",
   "count": 2,
   "read_by": [
-    "ndf.domains.crossreview.drive"
+    "ndf.domains.crossreview.drive",
+    "ndf.domains.crossreview.settings"
   ]
 }

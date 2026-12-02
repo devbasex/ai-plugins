@@ -23,7 +23,9 @@ from ndf.domains.records import mvv
 # ラウンドの上限の既定の方針（contracts/limits/）。実装の PR と、設計の PR で分ける（#3780）
 MAX_ROUNDS = "cross-review.max-rounds"
 DESIGN_MAX_ROUNDS = "cross-review.max-rounds.design"
-# `.ndf/review.json` が秒と費用の上限を書かないときの既定の方針（#2468）。ラウンド数には置かない
+# 予備延長枠の基本の大きさの既定の方針（#4850 の決定 4。`.ndf/review.json` の `limits.extension_rounds` を書かないとき）
+EXTENSION_ROUNDS = "cross-review.extension-rounds"
+# `.ndf/review.json` が秒と費用の上限を書かないときの既定の方針（#2468）
 MAX_SECONDS = "cross-review.max-seconds"
 MAX_USD = "cross-review.max-usd"
 
@@ -88,7 +90,7 @@ def settings_path(root: Path, file_id: str) -> Path:
 class ReviewSettings(NamedTuple):
     """実行者のメインディレクトリの `.ndf/review.json`（同期の前に読む。PR 3944 の r4-1）。`focus` は重点（基準 3。#3941）、
     `raw` はファイルのバイト列（無ければ None。PR の head の同じパスと比べる）。`fixer_sessions` は修正担当の会話を
-    保存して続けるか（#4013。既定は偽）。`limits` は費用と時間の上限で、`read_settings` が秒と費用の既定を入れて返す（#2468）。"""
+    保存して続けるか（#4013。既定は偽）。`limits` はラウンドの数と費用と時間の上限で、`read_settings` が書かれない値の既定を入れて返す（#2468・#5120）。"""
 
     focus: tuple[str, ...] = ()
     raw: Optional[bytes] = None
@@ -98,10 +100,15 @@ class ReviewSettings(NamedTuple):
 
 
 def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
-    """書かれた上限に、書かれていない秒と費用の既定を足す（#2468）。"""
-    seconds = limits.value(MAX_SECONDS, "seconds") if declared.seconds is None else declared.seconds
-    usd = limits.value(MAX_USD, "count") if declared.usd is None else declared.usd
-    return declared._replace(seconds=seconds, usd=usd)
+    """書かれた上限に、書かれていないラウンドの数・秒・費用の既定（`contracts/limits/`）を足す（#2468・#5120）。"""
+    default = {
+        "design_rounds": int(limits.value(DESIGN_MAX_ROUNDS, "count")),
+        "code_rounds": int(limits.value(MAX_ROUNDS, "count")),
+        "extension_rounds": int(limits.value(EXTENSION_ROUNDS, "count")),
+        "seconds": limits.value(MAX_SECONDS, "seconds"),
+        "usd": limits.value(MAX_USD, "count"),
+    }
+    return declared._replace(**{key: value for key, value in default.items() if getattr(declared, key) is None})
 
 
 def _inside(path: Path, tree: Path) -> bool:
@@ -110,7 +117,7 @@ def _inside(path: Path, tree: Path) -> bool:
 
 
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
-    """`main` の下の `.ndf/review.json`。無ければ秒と費用の上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
+    """`main` の下の `.ndf/review.json`。無ければ上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
 
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
     場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない

@@ -72,7 +72,7 @@ def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, 
 
 @pytest.mark.parametrize("purpose", ["code", "design"])
 def test_issue_5120_9_max_rounds_argument_is_the_limit_of_the_run_config(tmp_path: Path, monkeypatch, purpose: str) -> None:
-    """`--max-rounds` を渡した起動の `RunConfig.max_rounds` は、目的によらず引数の値になる。省いた起動は契約の既定になる。"""
+    """`--max-rounds` を渡した起動の `RunConfig.max_rounds` は、目的によらず引数の値になる。省いた起動はコントラクトの既定になる。"""
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     base = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     base += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", "--purpose", purpose]
