@@ -5,7 +5,8 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 
 - 変更の識別子（`change_id`）: 対象のルールセットの今の規則・足す規則・実際の適用範囲（条件と、リポジトリごとに解決したブランチ）・
   外すチェック（変更 C）から作る。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば、既存の許可は効かない）。
-  適用範囲は全部を解決できたもの（`RulesetReach` の `complete` が真）だけを受け、取得漏れがあれば `UnresolvedReach` で止まる
+  適用範囲は全部を解決できたもの（`RulesetReach` の `complete` が真）だけを受け、取得漏れがあれば `UnresolvedReach` で止まる。
+  リポジトリのルールセットの適用先は、対象のリポジトリ 1 件だけである（別のリポジトリが混ざれば `UnresolvedReach`）
 - 提示のハッシュ（`presentation_hash`）: 提示のコメントの本文の SHA-256。回答がそれを持つので、利用者が見た差分に結び付く
 - 信用の判定（`trusted_permission`・`trusted_record`）: 編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）
   ・書き手と承認者がともに管理者（許可）か実行アカウント（意図・結果）・提示のハッシュ・識別子・対象が一致する記録だけを数える
@@ -17,6 +18,7 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -163,9 +165,9 @@ class Shown(NamedTuple):
 class Given(NamedTuple):
     """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）を持つ。
 
-    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original_sha256`（回答の全文の SHA-256）を持つ。コメントへ載せるのは承認の文
-    （`approval_statement`）と日時だけで、回答の全文は載せない。承認者は、載る範囲をこの文で確認できる。全文は呼び手が
-    アクセスを制限した保存先に置き、そのハッシュで結ぶ。"""
+    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original`（会話の回答の原文）を持つ。`render_permission` は、原文に
+    今の提示への承認の文（`approval_statement`）があることを確かめ、原文から SHA-256 を作る。コメントへ載せるのは承認の文と日時と
+    そのハッシュだけで、原文は載せない。承認者は、載る範囲をこの文で確認できる。原文は呼び手がアクセスを制限した保存先に置く。"""
 
     shown_hash: str
     change: str
@@ -174,7 +176,7 @@ class Given(NamedTuple):
     by: str
     evidence: str = ""
     answered_at: str = ""
-    original_sha256: str = ""
+    original: str = ""
 
 
 class Intent(NamedTuple):
@@ -226,34 +228,39 @@ def _as_set(value: Any) -> Any:
     return value
 
 
-def _resolved(reach: Any) -> dict:
+def _resolved(scope: Scope, reach: Any) -> dict:
     """全部を解決できた適用範囲を、ハッシュに入れる形にする。型が違う・`complete` が偽・条件か適用先が無い・
     適用先のリポジトリかブランチに空や文字列でない値がある・リポジトリのブランチを読んでいない（`None`）なら `UnresolvedReach`。
+    リポジトリのルールセット（`scope.org` が無い）では、適用先は `scope.repo` の 1 件だけで、それ以外なら `UnresolvedReach`。
     読み終えて当たるブランチが無いリポジトリ（空の一覧）は受け、ハッシュに入れる（当たるブランチが後でできれば別の値になる）。"""
     if not isinstance(reach, RulesetReach) or reach.complete is not True or not isinstance(reach.conditions, Mapping):
         raise UnresolvedReach("適用範囲を全部は解決できていない")
     branches = reach.branches
     if not isinstance(branches, Mapping) or not branches or not all(isinstance(r, str) and r for r in branches):
         raise UnresolvedReach("適用先のリポジトリを全部は解決できていない")
+    if scope.org is None and [r.lower() for r in branches] != [scope.repo.lower()]:
+        raise UnresolvedReach("リポジトリのルールセットの適用先が、対象のリポジトリ 1 件と一致しない")
     for names in branches.values():
         if not isinstance(names, (list, tuple)) or not all(isinstance(b, str) and b for b in names):
             raise UnresolvedReach("適用先のブランチを全部は解決できていない")
     return _as_set({"conditions": dict(reach.conditions), "branches": {r: list(b) for r, b in branches.items()}})
 
 
-def reach_digest(reach: Any) -> str:
+def reach_digest(scope: Scope, reach: Any) -> str:
     """実際の適用範囲（適用条件と、リポジトリごとに解決したブランチ）のハッシュ（16 桁）。提示に書く。
-    文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。解決できていなければ `UnresolvedReach`。"""
-    return ruleset_digest(_resolved(reach))
+    文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。解決できていない・リポジトリのルールセットで
+    適用先が対象のリポジトリ 1 件でなければ `UnresolvedReach`。"""
+    return ruleset_digest(_resolved(scope, reach))
 
 
 def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str:
     """変更の識別子（16 桁）。対象と今の規則・足す規則・実際の適用範囲・外すチェックのハッシュを連結して、もう一度ハッシュを取る。
     提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。
-    `reach` を全部は解決できていなければ（`RulesetReach` でない・`complete` が偽など）、ハッシュにせず `UnresolvedReach` を投げる。"""
+    `reach` を全部は解決できていなければ（`RulesetReach` でない・`complete` が偽など）、またリポジトリのルールセットで適用先が
+    `scope.repo` の 1 件でなければ、ハッシュにせず `UnresolvedReach` を投げる。"""
     parts = [
         ruleset_digest([_scope_key(scope), list(current)], 64),
-        *(ruleset_digest(v, 64) for v in (list(added), _resolved(reach), list(removed))),
+        *(ruleset_digest(v, 64) for v in (list(added), _resolved(scope, reach), list(removed))),
     ]
     return ruleset_digest("".join(parts))
 
@@ -308,7 +315,7 @@ def render_presentation(shown: Shown) -> str:
         f"{KIND}: {_flat_text(shown.kind)}",
         *_scope_lines(shown.scope),
         f"{BASE}: {_code_span(shown.base)}",
-        f"{REACH}: {reach_digest(shown.reach)}",
+        f"{REACH}: {reach_digest(shown.scope, shown.reach)}",
     ]
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
@@ -331,8 +338,24 @@ def approval_statement(shown_hash: str, change: str, scope: Scope, by: str) -> s
     return _flat_text(f"{by} は提示 {shown_hash} の変更 {change}（対象 {target}）を許可する")
 
 
+# 承認の文の形（`approval_statement` の「は提示」から後）。原文に、今の提示へのものでない承認の文が混ざっていないかを見る
+_STATEMENT_TAIL = re.compile(r"は提示 \S+ の変更 \S+?（対象 [^）]*）を許可する")
+
+
+def _approves_current(original: str, statement: str) -> bool:
+    """会話の回答の原文が、今の提示への承認の文を含み、別の提示・識別子・対象・承認者への承認の文を含まないか。
+    原文の空白（改行の折り返しを含む）は 1 つの空白として比べる。"""
+    flat = _flat_text(original)
+    if statement not in flat:
+        return False
+    tail = statement[statement.index("は提示 ") :]
+    return flat.count(statement) == len(_STATEMENT_TAIL.findall(flat)) and all(t == tail for t in _STATEMENT_TAIL.findall(flat))
+
+
 def render_permission(given: Given) -> str:
-    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、全文のハッシュを添える。
+    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、原文のハッシュを添える。
+    `chat` の原文（`given.original`）が今の提示への承認の文を含まない・前の提示など別の承認の文を含むなら `ValueError`
+    （前の提示への回答をうっかり渡しても記録を作らない）。原文のハッシュは、その原文の UTF-8 の SHA-256 である。
     `chat` の日時は解析して秒までの ISO 8601 で書く。日時でない・時差の無い値は `ValueError`。"""
     lines = [
         f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
@@ -345,12 +368,14 @@ def render_permission(given: Given) -> str:
         lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
     if given.route == CHAT:
         statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
+        if not _approves_current(given.original, statement):
+            raise ValueError("会話の回答の原文に、今の提示への承認の文が無い（または別の承認の文が混ざっている）")
         at = _iso_time(given.answered_at)
         if at is None:
             raise ValueError("回答の日時は時差付きの日時で渡す")
         lines += [
             f"{QUOTE}: {_code_span(statement + chr(10) + at)}",
-            f"{QUOTE_SHA}: {_flat_text(given.original_sha256)}",
+            f"{QUOTE_SHA}: {hashlib.sha256(given.original.encode()).hexdigest()}",
         ]
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 

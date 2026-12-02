@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from ndf.core import ruleset_permission as rp
@@ -17,7 +19,6 @@ ADDED = [{"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}
 
 REACH = rp.RulesetReach(conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, branches={"o/r": ("main",)}, complete=True)
 ANSWERED_AT = "2026-12-02T10:00:00+09:00"
-ORIGINAL_SHA = "e" * 64
 EVIDENCE_URL = "https://github.com/o/r/pull/1#issuecomment-1"
 
 
@@ -28,11 +29,18 @@ def _shown(scope=REPO_SCOPE, change="c1", **kw):
 
 
 def _given(shown_hash, scope=REPO_SCOPE, change="c1", route="chat", **kw):
-    fields = {"by": "alice", "answered_at": ANSWERED_AT, "original_sha256": ORIGINAL_SHA}
+    fields = {"by": "alice", "answered_at": ANSWERED_AT}
     if route != "chat":
         fields = {"by": "alice", "evidence": EVIDENCE_URL}
     fields.update(kw)
+    if route == "chat" and "original" not in fields:
+        fields["original"] = _original(shown_hash, change, scope, fields["by"])
     return rp.Given(shown_hash=shown_hash, change=change, scope=scope, route=route, **fields)
+
+
+def _original(shown_hash, change="c1", scope=REPO_SCOPE, by="alice"):
+    """会話の回答の原文。承認の文の前後に、承認者の別の言葉が付いている。"""
+    return f"確認しました。\n{rp.approval_statement(shown_hash, change, scope, by)}\nよろしくお願いします。"
 
 
 def _evidence_ok(url, by, shown_hash, change, scope, answer):
@@ -75,17 +83,44 @@ def test_change_id_same_input_same_value_and_differs_by_each_part():
 
 def test_change_id_follows_reach_even_when_rules_do_not_change():
     """規則を変えずに適用範囲（条件・対象のリポジトリ）が広がれば、別の識別子になる（既存の許可が効かない）。"""
-    base = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
+    base = rp.change_id(ORG_SCOPE, CURRENT, ADDED, REACH)
     wider = REACH._replace(branches={"o/r": ["main"], "o/other": ["main"]})
-    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, wider)
-    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH._replace(conditions={"ref_name": {"include": ["~ALL"]}}))
-    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, rp.RulesetReach(REACH.conditions, {"o/r": ["main"]}, True))
+    assert base != rp.change_id(ORG_SCOPE, CURRENT, ADDED, wider)
+    assert base != rp.change_id(ORG_SCOPE, CURRENT, ADDED, REACH._replace(conditions={"ref_name": {"include": ["~ALL"]}}))
+    assert base == rp.change_id(ORG_SCOPE, CURRENT, ADDED, rp.RulesetReach(REACH.conditions, {"o/r": ["main"]}, True))
+    repo = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
+    assert repo != rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH._replace(conditions={"ref_name": {"include": ["~ALL"]}}))
+
+
+@pytest.mark.parametrize(
+    "branches",
+    [
+        {"o/r": ["main"], "o/other": ["main"]},  # 対象のリポジトリに別のリポジトリが足されている
+        {"o/other": ["main"]},  # 対象のリポジトリでない
+        {"o/r": ["main"], "O/R": ["main"]},  # 同じリポジトリが 2 件
+    ],
+)
+def test_repo_scope_reach_must_be_exactly_the_scope_repo(branches):
+    """リポジトリのルールセットの適用先は、対象のリポジトリ 1 件だけ。違えば識別子も提示も作らない（r9-3）。"""
+    reach = REACH._replace(branches=branches)
+    with pytest.raises(rp.UnresolvedReach):
+        rp.change_id(REPO_SCOPE, CURRENT, ADDED, reach)
+    with pytest.raises(rp.UnresolvedReach):
+        rp.reach_digest(REPO_SCOPE, reach)
+    with pytest.raises(rp.UnresolvedReach):
+        rp.render_presentation(_shown(reach=reach))
+    rp.change_id(ORG_SCOPE, CURRENT, ADDED, reach)  # 組織のルールセットは複数のリポジトリへ当たる
+
+
+def test_repo_scope_reach_compares_repo_name_like_the_scope():
+    """対象のリポジトリ名の比べ方は、対象の比べ方（大文字と小文字を区別しない）と同じ。"""
+    assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH._replace(branches={"O/R": ["main"]}))
 
 
 def test_reach_follows_resolved_branches_when_conditions_are_symbolic():
     """`~DEFAULT_BRANCH` のように条件が同じでも、解決したブランチが違えば別の適用範囲・識別子・提示になる（r8-1）。"""
     renamed = REACH._replace(branches={"o/r": ["trunk"]})
-    assert rp.reach_digest(REACH) != rp.reach_digest(renamed)
+    assert rp.reach_digest(REPO_SCOPE, REACH) != rp.reach_digest(REPO_SCOPE, renamed)
     assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH) != rp.change_id(REPO_SCOPE, CURRENT, ADDED, renamed)
     shown = rp.render_presentation(_shown())
     assert rp.presentation_hash(shown) != rp.presentation_hash(rp.render_presentation(_shown(reach=renamed)))
@@ -98,7 +133,7 @@ def test_reach_accepts_a_repo_whose_branches_were_read_and_none_matched():
     そのリポジトリに当たるブランチができる・リポジトリが外れると別の値になる。"""
     reach = rp.RulesetReach({"ref_name": {"include": ["refs/heads/x"]}}, {"o/a": ["x"], "o/b": []}, True)
     base = rp.change_id(ORG_SCOPE, CURRENT, ADDED, reach)
-    assert rp.reach_digest(reach) != rp.reach_digest(reach._replace(branches={"o/a": ["x"], "o/b": ["x"]}))
+    assert rp.reach_digest(ORG_SCOPE, reach) != rp.reach_digest(ORG_SCOPE, reach._replace(branches={"o/a": ["x"], "o/b": ["x"]}))
     assert base != rp.change_id(ORG_SCOPE, CURRENT, ADDED, reach._replace(branches={"o/a": ["x"]}))
     rp.render_presentation(_shown(scope=ORG_SCOPE, reach=reach))
 
@@ -107,9 +142,9 @@ def test_reach_lists_of_strings_are_order_independent():
     """リポジトリ・ブランチの列挙順が変わっても、適用範囲のハッシュと識別子は同じ。"""
     a = rp.RulesetReach({"ref_name": {"include": ["x", "y"]}}, {"o/a": ["x", "y"], "o/b": ["y"]}, True)
     b = rp.RulesetReach({"ref_name": {"include": ["y", "x"]}}, {"o/b": ["y"], "o/a": ["y", "x"]}, True)
-    assert rp.reach_digest(a) == rp.reach_digest(b)
-    assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, a) == rp.change_id(REPO_SCOPE, CURRENT, ADDED, b)
-    assert rp.reach_digest(a) != rp.reach_digest(a._replace(branches={"o/a": ["x", "y"]}))
+    assert rp.reach_digest(ORG_SCOPE, a) == rp.reach_digest(ORG_SCOPE, b)
+    assert rp.change_id(ORG_SCOPE, CURRENT, ADDED, a) == rp.change_id(ORG_SCOPE, CURRENT, ADDED, b)
+    assert rp.reach_digest(ORG_SCOPE, a) != rp.reach_digest(ORG_SCOPE, a._replace(branches={"o/a": ["x", "y"]}))
 
 
 def test_change_id_includes_removed_checks_of_change_c():
@@ -136,7 +171,7 @@ def test_presentation_roundtrip():
     assert rec.fields["変更"] == "c1"
     assert rp.record_scope(rec) == ORG_SCOPE
     assert rec.lossless("固定先の SHA") == "abc"
-    assert rec.fields["適用範囲のハッシュ"] == rp.reach_digest(REACH)
+    assert rec.fields["適用範囲のハッシュ"] == rp.reach_digest(REPO_SCOPE, REACH)
     assert rp.presentation_hash(body) != rp.presentation_hash(body + " ")
 
 
@@ -240,7 +275,7 @@ def test_trusted_permission_refuses(case):
         elif case == "chat_with_evidence":
             body = rp.render_permission(_given(H, evidence="https://x/e"))
         elif case == "chat_without_original_hash":
-            body = rp.render_permission(_given(H, original_sha256="x"))
+            body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("原文のハッシュ: "))
         elif case == "approver_not_admin":
             body = rp.render_permission(_given(H, by="mallory"))
         elif case == "gate_evidence_unverified":
@@ -325,7 +360,8 @@ def test_chat_posts_only_the_approval_excerpt_and_hash_of_the_original():
     rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
     assert rec is not None
     assert rec.lossless("回答の抜粋") == rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n" + ANSWERED_AT
-    assert rec.fields["原文のハッシュ"] == ORIGINAL_SHA
+    assert rec.fields["原文のハッシュ"] == hashlib.sha256(_original(H).encode()).hexdigest()
+    assert "確認しました" not in body
     assert "回答の原文" not in body
     longer = body.replace("\\n" + ANSWERED_AT, "\\n" + ANSWERED_AT + "\\n機密の相談内容")
     assert longer != body and _trusted([_comment(longer)], H, "c1", REPO_SCOPE, _admins("alice")) is None
@@ -498,8 +534,9 @@ def test_removed_checks_belong_to_change_c_only(kind, removed):
 
 
 def test_presentation_hash_follows_reach_hash():
-    other = _shown(reach=REACH._replace(branches={"o/r": ["main"], "o/x": ["main"]}))
-    assert rp.presentation_hash(rp.render_presentation(_shown())) != rp.presentation_hash(rp.render_presentation(other))
+    other = _shown(scope=ORG_SCOPE, reach=REACH._replace(branches={"o/r": ["main"], "o/x": ["main"]}))
+    base = rp.presentation_hash(rp.render_presentation(_shown(scope=ORG_SCOPE)))
+    assert base != rp.presentation_hash(rp.render_presentation(other))
 
 
 def test_before_json_is_posted_only_where_disclosure_is_confirmed_restricted():
@@ -579,7 +616,7 @@ def test_unresolved_reach_stops_before_making_an_id_or_presentation(reach):
     with pytest.raises(rp.UnresolvedReach):
         rp.render_presentation(_shown(reach=reach))
     with pytest.raises(rp.UnresolvedReach):
-        rp.reach_digest(reach)
+        rp.reach_digest(REPO_SCOPE, reach)
 
 
 @pytest.mark.parametrize(
@@ -613,3 +650,29 @@ def test_chat_record_whose_time_line_is_not_the_written_format_is_not_trusted(se
     forged = body.replace(rec.fields["回答の抜粋"], rp._code_span(rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n" + second))
     assert forged != body
     assert _trusted([_comment(forged)], H, "c1", REPO_SCOPE, _admins("alice")) is None
+
+
+def test_chat_permission_hashes_the_original_it_was_given():
+    """原文のハッシュは、渡した原文から作る。呼び手が別に計算した値を書くのではない（r9-1）。"""
+    original = "はい\n" + rp.approval_statement(H, "c1", REPO_SCOPE, "alice")
+    rec = rp.parse_ruleset_record(rp.render_permission(_given(H, original=original)), rp.PERMISSION_MARK)
+    assert rec is not None and rec.fields["原文のハッシュ"] == hashlib.sha256(original.encode()).hexdigest()
+    assert _trusted([_comment(rp.render_permission(_given(H, original=original)))], H, "c1", REPO_SCOPE, _admins("alice")) is not None
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "",
+        "はい、許可します",  # 承認の文が無い
+        _original("b" * 64),  # 前の提示（違うハッシュ）への回答
+        _original(H, change="c0"),  # 前の識別子への回答
+        _original(H, scope=ORG_SCOPE),  # 別の対象への回答
+        _original(H, by="bob"),  # 別の人の承認の文
+        _original("b" * 64) + "\n" + _original(H),  # 前の提示への承認が混ざっている
+    ],
+)
+def test_chat_permission_refuses_an_original_without_the_current_approval(original):
+    """会話の回答の原文に、今の提示への承認の文が無ければ記録を作らない。前の提示への回答をうっかり渡しても許可にならない（r9-1）。"""
+    with pytest.raises(ValueError):
+        rp.render_permission(_given(H, original=original))
