@@ -249,7 +249,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `cmd_merge` | `cli.py` | 変更 | シグネチャは変えない | `outputs.records` を、まとめの PR（`names_decide.bundle_numbers(pull.head_ref)` が None でない）では偽にする |
 
-まとめの PR が入っても公開（`tagging.publish`）は新しいバージョンの無いコミットを飛ばすので、`tagging.py` は変えない。
+公開（`tagging.publish`）はこれまでも新しいバージョンの無いコミットを飛ばすので、まとめの PR が入っても `tagging.py` は変えない。
 
 ### 単体テストの観点
 
@@ -347,7 +347,7 @@ plugins/ndf/
 
 「記録の材料がそろった」は、版上げの PR ではリリース記録がそろったこと（これまでの `release_record`）、まとめの PR では PR が入ったコミットのバージョンを読めたことである（決定 5）。
 
-`landing` の判定表:
+`landing` の判定表（反映のコミットは、承認の対象の PR が本番ブランチへ入ったマージコミット。設計書の I7）:
 
 | PR | `queued` | 起動の状態 | `dequeued` | 結果 |
 | --- | --- | --- | --- | --- |
@@ -360,7 +360,7 @@ plugins/ndf/
 
 `dequeued` は、上の 2・3 行目に当たる候補のときだけ `_settle_seen` が `ports.dequeued_after` で読む。ほかの行では None のまま渡す。
 
-`verdict_of` の判定表（`path` は `bundled`・`merged_before`・`neither`、`reach` は `saved`・`current`・`merge_commit` の各コミットが反映のコミットから辿れるか）:
+`verdict_of` の判定表（`path` は `bundled`・`merged_before`・`neither`、`reach` は次の各コミットが反映のコミットから辿れるか。`saved` は保存した HEAD（`heads`）、`current` は PR の今の HEAD、`merge_commit` は PR 自身のマージのコミット）:
 
 | `path` | `reach` | 結果と理由 |
 | --- | --- | --- |
@@ -482,7 +482,7 @@ plugins/ndf/
 | `dequeued_after` | 無し | `grep -rn "REMOVED_FROM_MERGE_QUEUE" src/ndf` で 0 件 | 新設する |
 | `reaches` | `GitHub.compare_contains` | `grep -n "def compare_contains" adapters/github.py` | 使う（`compare_contains(commit, landing)`） |
 | `workflow_inputs` | `release_config` の設定の読み | `grep -rn "contents/" src/ndf/core/release_config.py` | 照会の窓口だけを使う。workflow の YAML を読む関数は無いので新設する |
-| `bundle_version` | `landed_record`（`release-steps records --landed`） | 同ファイルの読み | 使えない。リリース記録を読む手で、まとめの PR は記録を持たない |
+| `bundle_version` | `landed_record`（`release-steps records --landed`） | 同ファイルの読み | 使えない。リリース記録を読む処理で、まとめの PR は記録を持たない |
 | `now` | `_now` | 同ファイルの読み | 中で呼ぶ |
 
 ### 単体テストの観点

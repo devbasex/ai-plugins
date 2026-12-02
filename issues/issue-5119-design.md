@@ -58,7 +58,7 @@ graph TD
     - 組み立ての対象になる設定: `release_assemble.assemblable` が、組み立てない理由を返さない設定
     - マージコミットを作る設定: `branch_strategy.merge.commit` が `merge` の設定。マージ方式は設定から読む
 - この設計は、承認の対象の PR が入った後もスプリントの PR の HEAD が本番ブランチの祖先として残ることに頼る。squash と rebase は PR のコミットを作り直すので、この前提が成り立たない（[GitHub のマージ方式](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges) ）。[マージキュー](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#managing-a-merge-queue) も squash と rebase を選べる
-- `merge.commit` が `squash` か `rebase` の設定では、これまでの手順のままにする。まとめる PR に未マージのものがあれば、耐久ワークフローは組み立てを起動せずに `release_stuck` を開く。理由には「この設定ではスプリントの PR を先にマージしてからまとめる」と書く
+- `merge.commit` が `squash` か `rebase` の設定では、これまでの手順のままにする。この設計では、まとめる PR に未マージのものがあれば、耐久ワークフローは組み立てを起動せずに `release_stuck` を開く。理由には「この設定ではスプリントの PR を先にマージしてからまとめる」と書く
 - CD の workflow は利用先ごとにある。テンプレートは `plugins/ndf/skills/release/assets/workflows/ndf-release.yml` である。入力を足すと、テンプレートから作った利用先の workflow も直す必要がある（移行は「影響と危険」の「CD の workflow の移行」）
 - 普及の前の段階なので、入力と記録の形を変えても互換の層は置かない。ただし、NDF をこの版へ上げる前から進んでいるまとめたリリースは止めない。扱いは「影響と危険」の「進行中のまとめたリリース」に書く
 
