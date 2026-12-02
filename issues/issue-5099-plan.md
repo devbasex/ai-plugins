@@ -1,6 +1,6 @@
 # #5099: 検査の構成が無い merge queue のリポジトリでも、承認済みの PR を手動マージなしで出す（実装計画）
 
-受け入れ条件のハッシュ値: #5099=4f2e2444d6b7
+受け入れ条件のハッシュ値: #5099=58323f7a4790
 
 ## 関連リンク
 - 要求仕様: [issue-5099-requirements.md](./issue-5099-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5099 ）。受け入れ条件は番号で指す
