@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.core.canonical_digest import sha256_of
+from ndf.core.canonical_digest import canonical_json, sha256_of
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PRESENTATION_MARK = f"<!-- {_NS}:ruleset-presentation -->"
@@ -186,15 +186,25 @@ def _scope_key(scope: Scope) -> list:
     return ["org", scope.org.lower(), scope.ruleset_id] if scope.org else ["repo", scope.repo.lower(), scope.ruleset_id]
 
 
+def _as_set(value: Any) -> Any:
+    """適用範囲の中の文字列だけの配列（リポジトリ・ブランチ・パターン）は集合として扱い、並びを昇順にそろえる。"""
+    if isinstance(value, Mapping):
+        return {k: _as_set(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return sorted(value) if all(isinstance(v, str) for v in value) else [_as_set(v) for v in value]
+    return value
+
+
 def reach_digest(reach: Any) -> str:
-    """実際の適用範囲（適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。"""
-    return ruleset_digest(reach)
+    """実際の適用範囲（適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。
+    文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。"""
+    return ruleset_digest(_as_set(reach))
 
 
 def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str:
     """変更の識別子（16 桁）。対象と今の規則・足す規則・実際の適用範囲・外すチェックのハッシュを連結して、もう一度ハッシュを取る。
     提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。"""
-    parts = [ruleset_digest([_scope_key(scope), list(current)], 64), *(ruleset_digest(v, 64) for v in (list(added), reach, list(removed)))]
+    parts = [ruleset_digest([_scope_key(scope), list(current)], 64), *(ruleset_digest(v, 64) for v in (list(added), _as_set(reach), list(removed)))]
     return ruleset_digest("".join(parts))
 
 
@@ -212,7 +222,7 @@ def _code_span(value: Any) -> str:
     """値を 1 行のまま可逆に、Markdown として解釈されない形で書く（コードスパンに入れた JSON）。`Record.lossless`・`Record.data` で戻せる。
     コードスパンの中では、`*`・`_`・`[]`・`<>`・`@`・`:`・`$` などが解釈されない。コードスパンを閉じる `` ` ``、行の区切りになる文字、
     HTML の表示で潰れる連続した空白は、JSON の `\\uXXXX` に書き換える。"""
-    text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    text = canonical_json(value)
     text = re.sub(r"[`\x85\u2028\u2029]", lambda m: f"\\u{ord(m.group()):04x}", text)
     return "`" + re.sub(r"  +", lambda m: " " + "\\u0020" * (len(m.group()) - 1), text) + "`"
 

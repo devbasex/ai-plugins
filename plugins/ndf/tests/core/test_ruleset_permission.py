@@ -81,9 +81,18 @@ def test_change_id_follows_reach_even_when_rules_do_not_change():
     assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, {"repos": ["o/r"], "conditions": REACH["conditions"]})
 
 
+def test_reach_lists_of_strings_are_order_independent():
+    """リポジトリ・ブランチの列挙順が変わっても、適用範囲のハッシュと識別子は同じ。"""
+    a = {"repos": ["o/a", "o/b"], "conditions": {"ref_name": {"include": ["x", "y"]}}}
+    b = {"repos": ["o/b", "o/a"], "conditions": {"ref_name": {"include": ["y", "x"]}}}
+    assert rp.reach_digest(a) == rp.reach_digest(b)
+    assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, a) == rp.change_id(REPO_SCOPE, CURRENT, ADDED, b)
+    assert rp.reach_digest(a) != rp.reach_digest({**a, "repos": ["o/a"]})
+
+
 def test_change_id_includes_removed_checks_of_change_c():
     """変更 C で外すチェックと発行元が識別子に入る。外す対象が違えば別の識別子。"""
-    a = [{"context": "ndf-release-config", "integration_id": 15368}]
+    a = [{"context": "ndf-release-config", "integration_id": 424242}]
     b = [{"context": "ndf-release-config", "integration_id": 99}]
     base = rp.change_id(REPO_SCOPE, CURRENT, [], REACH, a)
     assert base == rp.change_id(REPO_SCOPE, CURRENT, [], REACH, list(a))
@@ -449,7 +458,7 @@ def test_chat_permission_with_deeply_nested_excerpt_is_skipped_not_raised():
 
 def test_change_c_presentation_shows_removed_checks_and_issuers_and_hash_follows_them():
     """変更 C では、外すチェックと発行元が提示に機械可読で出て、提示のハッシュ（許可が結ぶ値）に入る。"""
-    a = [{"context": "ndf-release-config", "integration_id": 15368}]
+    a = [{"context": "ndf-release-config", "integration_id": 424242}]
     b = [{"context": "ndf-release-config", "integration_id": 99}]
     shown = _shown(kind="C", added=[], removed=a)
     body = rp.render_presentation(shown)

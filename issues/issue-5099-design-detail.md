@@ -463,7 +463,7 @@ plugins/ndf/
 | `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・外すチェックが違うと別の値 | — |
 | `render_presentation`・`parse_ruleset_record` | 変更 C の外すチェックと発行元が機械で読め、提示のハッシュに入る | Markdown の構文・改行・連続する空白・行の区切りの文字を含む値が、読み戻して同じ値になる | 変更 C 以外に外すチェックを書く・C で空にするとエラー |
 | `render_ruleset_intent` | 原文を載せてよいと確かめた書き先で折りたたみに載る | 既定は載せない | 組織のルールセット・公開リポジトリ・公開範囲が不明なら `before_disclosable` が偽 |
-| `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・全文以外を載せた抜粋・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |
+| `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・回答の抜粋に承認文と日時以外の内容が含まれるコメント・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |
 | `trusted_record` | 実行アカウントが書いた未編集の意図が通る | 許可の URL が違う意図は無いものとして扱う | 実行アカウント以外・編集済みは無いものとして扱う |
 
 ## `ndf ci queue-setup`（`ci_setup.py`・`adapters/github_rules.py`・`ci_cli.py`）
@@ -501,7 +501,7 @@ plugins/ndf/
 | 型 | 項目 |
 | --- | --- |
 | `Target` | `repo`・`base`・`ruleset: Scope`・`org_scope: Optional[Scope]`・`workflow_repo`・`workflow_path`・`workflow_sha` |
-| `Change` | `id`・`kind: "A" or "B" or "C"`・`added: tuple[dict, ...]`・`scope: Scope`・`impact` |
+| `Change` | `id`・`kind: "A" or "B" or "C"`・`added: tuple[dict, ...]`・`removed: tuple[dict, ...]`（変更 C で外すチェックと発行元。A・B は空）・`scope: Scope`・`impact` |
 | `Unmet` | `code: "B1"〜"B6" か条件 1〜3`・`reason`・`fix`・`blocked: bool` |
 | `Survey` | — |
 | `TemplateFacts` | 固定先のリポジトリ・パス・SHA・形が同じか・`NDF_TAG` が残っていないか・タグを解決できたか |
@@ -526,8 +526,8 @@ plugins/ndf/
 | 3 | B のとき、適用の直前に B1〜B6 と固定先を確かめ直し、提示と違う | `precondition` |
 | 4 | `_save_before` が失敗 | `transient`（書き込まない） |
 | 5 | 意図のコメントを書けない | `transient`（書き込まない） |
-| 6 | 書き込み（手順 1 の基準の JSON に足す規則だけを加えて PUT。PUT の本体も基準から組む） | HTTP のエラーは下の異常系の表 |
-| 7 | 書き込み後に読み直し、足した規則以外が手順 1 の基準の値と違う | `precondition`。停止理由に変更前の JSON の 2 つの保存先。自動で復元しない |
+| 6 | 書き込み（手順 1 の基準の JSON に、足す規則を加え、`Change.removed` のチェックだけを外して PUT。PUT の本体も基準から組む。`removed` は提示し承認したものと同じ値で、これ以外の規則は外さない） | HTTP のエラーは下の異常系の表 |
+| 7 | 書き込み後に読み直し、足した規則以外が手順 1 の基準の値と違う | `precondition`。停止理由に変更前の JSON を実際に保存した場所（ローカルのファイル。コメントに載せた場合はそのコメントも）。自動で復元しない |
 | 8 | 結果のコメントを書く | `outputs.applied`（`source` は `applied`） |
 
 ### 異常系の処理
