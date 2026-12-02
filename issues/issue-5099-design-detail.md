@@ -64,7 +64,7 @@ plugins/ndf/
 | `src/ndf/core/merge_approval.py` | 変更 | 追加の記録に種類を持たせ、外した記録を足す | （既存のまま） | モジュール | 新設: `render_removal`・`removal_total`・`enqueue_kind`・`counted_enqueues`。変更: `render_enqueue`・`_record_of`・`QueueEnqueue`・`QueueRecords` |
 | `src/ndf/ci_queue.py` | 変更 | NDF だけで照らす経路でキューへ入れて出し、マージ後に照合する | `merge_approval`・`github_queue`（`ci_plan` から読まれる側で、`ci_plan` は読まない） | `Waiting` | 新設: `merge_self`・`earlier_entries`・`_wait_clear`・`_enqueue_self`・`_after_check`・`_self_dequeue`・`_merged_result`・`config_drift`・`revoked_before`・`_pending_again`。変更: `merge_bound`・`await_queue`・`_Enqueuer`・`requeue_check`・`Waiting` |
 | `src/ndf/core/ruleset_permission.py` | 新設 | ルールセット変更の許可の記録の書式・識別子・信用の判定 | 標準ライブラリだけ | モジュール | `ruleset_digest`・`change_id`・`rules_hash`・`render_presentation`・`render_permission`・`render_ruleset_intent`・`render_applied`・`parse_ruleset_record`・`trusted_permission`・`trusted_record` |
-| `src/ndf/adapters/github_rules.py` | 変更 | ルールセットの読み書きと、コメントの編集情報・書き手の権限を読む | `ruleset_permission`・`github`（`hub` を引数で受ける） | モジュール | 新設: `ruleset_path`・`read_ruleset`・`find_rulesets`・`put_ruleset`・`with_rules`・`comment_edits`・`is_admin`・`workflow_reach` |
+| `src/ndf/adapters/github_rules.py` | 変更 | ルールセットの読み書きと、コメントの編集情報・書き手の権限を読む | `ruleset_permission`・`github`（`hub` を引数で受ける） | モジュール | 新設: `ruleset_path`・`read_ruleset`・`find_rulesets`・`ruleset_reach`・`put_ruleset`・`with_rules`・`comment_edits`・`is_admin`・`workflow_reach` |
 | `src/ndf/ci_setup.py` | 新設 | `ndf ci queue-setup` の読み取り・提示・回答・適用 | `ruleset_permission`・`github_rules`・`merge_method`・`github_queue` | モジュール | `add_queue_setup`・`queue_setup`・`resolve_target`・`survey`・`change_a`・`change_b`・`b_unmet`・`present`・`answer`・`apply`・`_resume`・`_save_before` |
 | `src/ndf/ci_cli.py` | 変更 | サブコマンドを登録する。失効の経路を `expire_entry` へ寄せ、マージ済みの入口から照合へ進め、経路を `Waiting` へ渡す | `ci_setup`・`ci_plan`・`ci_queue` | モジュール | 変更: `_parser`・`_before_reading`・`_numbered_target`・`_send_merge`・`_queue_merge`。削除: `_dequeue_queued` |
 
@@ -396,7 +396,7 @@ plugins/ndf/
 | `ruleset_digest` | `core/ruleset_permission.py` | 新設 | `(value: Any, chars: int = 16) -> str` | キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁 |
 | `rules_hash` | `core/ruleset_permission.py` | 新設 | `(rules: Sequence[dict]) -> str` | 規則の配列の SHA-256 の全桁（期待値の比較用） |
 | `reach_digest` | `core/ruleset_permission.py` | 新設 | `(reach: RulesetReach) -> str` | 実際の適用範囲（ルールセットの適用条件と、リポジトリごとに条件を解決したブランチ）のハッシュ（16 桁）。提示に書く。全部を解決できていなければ `UnresolvedReach` |
-| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: RulesetReach, removed: Sequence[dict] = ()) -> str` | 対象（種類・ID・組織名）の今の規則・足す規則・実際の適用範囲（`reach`）・外すチェック（変更 C の `removed`）を合わせた変更の識別子（16 桁）。呼び手は提示の時と適用の直前に同じ形の `reach` を読んで再計算する。`reach` は適用先を最後まで取得できたとき（`complete` が真）だけ受け、`None`・途中までの一覧・空や不明な適用先・解決できない（空の）ブランチはハッシュにせず `UnresolvedReach` で止まる（書き込みの前に止まる） |
+| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: RulesetReach, removed: Sequence[dict] = ()) -> str` | 対象（種類・ID・組織名）の今の規則・足す規則・実際の適用範囲（`reach`）・外すチェック（変更 C の `removed`）を合わせた変更の識別子（16 桁）。呼び手は提示の時と適用の直前に同じ形の `reach` を読んで再計算する。`reach` は適用先を最後まで取得できたとき（`complete` が真）だけ受け、`None`・途中までの一覧・空や不明な適用先・ブランチをまだ読んでいない（`None` の）リポジトリはハッシュにせず `UnresolvedReach` で止まる（書き込みの前に止まる）。ブランチを読み終えて、条件に当たるものが無かったリポジトリ（空の一覧）は受けてハッシュに入れる |
 | `approval_statement` | `core/ruleset_permission.py` | 新設 | `(shown_hash: str, change: str, scope: Scope, by: str) -> str` | 会話での許可に必要な承認の文（1 行）。承認者・提示のハッシュ・識別子・対象を含む。AI は提示の後にこの文を承認者へ示し、承認者が返した文を回答の抜粋にする |
 | `before_disclosable` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, repo_private: Optional[bool]) -> bool` | 変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリへ書くときだけ真。組織のルールセット・公開・不明は偽 |
 | `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・適用範囲のハッシュ・足す規則・外すチェック・影響・固定先）を組む。外部から得た値（対象の名前・本番ブランチ・影響・固定先・規則）は、コードスパンに入れた JSON（`` `"…"` ``）で書き、Markdown として解釈させない。変更 C は外すチェックの名前と発行元を `外すチェック` に書く（C 以外は空、C は空にできない）。提示のハッシュは本文のハッシュなので、外すチェックと適用範囲のハッシュが許可に入る |
@@ -414,7 +414,7 @@ plugins/ndf/
 | `Scope` | `repo`・`org: Optional[str]`・`ruleset_id` |
 | `CommentEdit` | `comment_id`・`author`・`author_id`・`body`・`url`・`last_edited_at: Optional[str]`・`includes_created_edit: bool`・`created_at: Optional[str]`（GraphQL の `createdAt`） |
 | `Answer` | `comment_id`・`url`・`created_at`・`route`（`verify_evidence` へ渡す判定中の回答） |
-| `RulesetReach` | `conditions`（適用条件）・`branches`（対象のリポジトリの全件から、そのリポジトリで条件を解決したブランチの一覧への対応。`~DEFAULT_BRANCH` は条件の字面が変わらなくても既定ブランチの変更で適用先が変わるため、解決した先をハッシュに入れる）・`complete: bool`（適用先を最後まで取得できたときだけ真）。解決できていない値（ブランチの一覧が空・解決できないものを含む）は `UnresolvedReach`（`ValueError` の子） |
+| `RulesetReach` | `conditions`（適用条件）・`branches`（対象のリポジトリの全件から、そのリポジトリで条件を解決したブランチの一覧への対応。`~DEFAULT_BRANCH` は条件の字面が変わらなくても既定ブランチの変更で適用先が変わるため、解決した先をハッシュに入れる）・`complete: bool`（適用先を最後まで取得できたときだけ真。読んでいる途中のリポジトリがあれば偽）。リポジトリの値は 3 通りに分ける。読み終えて当たるブランチがあれば、その一覧。読み終えて当たるものが無ければ空の一覧（組織のルールセットで、条件のブランチを持たないリポジトリ）。まだ読んでいなければ `None`。`None` や、一覧でない値・空や文字列でない名前を含む値は `UnresolvedReach`（`ValueError` の子） |
 | `Record` | `comment_id`・`author`・`url`・`fields: Mapping[str, str]` |
 | `Shown`・`Given`・`Intent`・`Applied` | それぞれ書く欄を持つ値。`Shown` は `reach`（実際の適用範囲）と `removed`（変更 C で外すチェックと発行元）を持つ。`Shown.impact` はコメントへそのまま載るので、公開してよい要約（対象のリポジトリ数など）だけを渡す |
 
@@ -424,6 +424,31 @@ plugins/ndf/
   - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手と、回答に書かれた承認者の 2 つのアカウントで判定する）
   - 確かめられない範囲: 承認の文を返したのが実際に人であること。コードは、承認の文の内容（承認者・提示のハッシュ・識別子・対象）と、書き手・承認者の権限、ゲートの証跡の呼び手による確認までを保証する
   - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない。ゲートの回答は `created_at`（GraphQL の `createdAt`）があるものだけを数える。呼び手（`comment_edits`）は `createdAt` を要求して `created_at` に入れ、取得できなかったときは `None` にする
+
+### 適用範囲の取得の方法と要求数
+
+この設計では、変更の識別子に実際の適用範囲を入れるため、提示の時と適用の直前の 2 回、`ruleset_reach` が GitHub の API で適用範囲を読む。費用が増える仕組みなので、条件ごとの読み方と API の要求数、採らなかった案をここに書く。要求数は 1 回の読み取り（提示か適用の直前の片方）あたりの値で、1 回の変更では 2 倍になる。N は組織のリポジトリ数、B はそのリポジトリのブランチ数、k は条件に字面で書かれたブランチ名の数で、一覧は 1 ページ 100 件で読む。
+
+| 読むもの | 読み方 | 要求数 |
+| --- | --- | --- |
+| 対象のリポジトリ（リポジトリのルールセット） | 書き先の `GET /repos/{owner}/{repo}` を使う。公開・非公開の判定（`before_disclosable`）と同じ応答なので、呼び手が `repo_info` で渡す | 0（読み済みの応答を使う） |
+| 対象のリポジトリ（組織のルールセット、`repository_name`・`repository_id`） | `GET /orgs/{org}/repos` を読み、条件で絞る | ⌈N/100⌉ |
+| 対象のリポジトリ（組織のルールセット、`repository_property`） | 上に加えて `GET /orgs/{org}/properties/values` を読み、条件で絞る | ⌈N/100⌉ × 2 |
+| `~DEFAULT_BRANCH` | 上のリポジトリ情報の `default_branch` を使う。ブランチの一覧は読まない | 0 |
+| ワイルドカードを含まない字面のブランチ名（`refs/heads/main` など） | `GET /repos/{owner}/{repo}/branches/{branch}` で有無を読む。404 は「読み終えて当たらない」として扱う | 対象のリポジトリごとに k |
+| `~ALL`・ワイルドカードを含むパターン | [ブランチの一覧](https://docs.github.com/en/rest/branches/branches#list-branches)（`GET /repos/{owner}/{repo}/branches`）を読み、パターンに当てる。同じリポジトリの条件がいくつあっても一覧は 1 回だけ読む | 対象のリポジトリごとに ⌈B/100⌉ |
+
+同じ段階の中では読み直さない。`ruleset_reach` が返した値を、同じ段階の `reach_digest` と `change_id` の両方に渡す。字面の名前とパターンが同じリポジトリに並ぶときは、一覧を読むなら一覧から字面の名前も当て、個別の読み取りはしない。
+
+提示の時に読んだ値は、適用の直前には使い回さない。2 つの段階の間は承認を待つので数日あくことがあり、その間に既定ブランチの変更やブランチの作成で適用範囲が変わりうるためである。適用の直前に読み直して識別子を作り直し、利用者が見た範囲と同じときだけ書き込む。
+
+採らなかった案:
+
+| 案 | 要求数 | 採らない理由 |
+| --- | --- | --- |
+| 条件の字面だけをハッシュに入れ、ブランチを読まない | 0 | `~DEFAULT_BRANCH` は字面が変わらないまま既定ブランチの変更で適用先が変わり、利用者が見ていないブランチへ規則が及ぶ |
+| `~DEFAULT_BRANCH` だけを解決し、`~ALL`・パターンは字面のまま入れる | ブランチの一覧の分が 0 になる | 提示の後にパターンに当たるブランチが作られると、利用者が見ていないブランチへ規則が及んでも識別子が変わらない |
+| GraphQL で複数のリポジトリの `refs` をまとめて読む | リポジトリ数に比例しない（1 回の問い合わせに数リポジトリ） | リポジトリとブランチの 2 重のページ送りになり、読んでいる途中の判定が複雑になる。費用の差を測っていないので、まず REST で作り、対象のリポジトリが多い組織で要求数が問題になったときに測って切り替える |
 
 ### 権限照会の回数（実測）
 
@@ -462,7 +487,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・条件が同じでも解決したブランチ（既定ブランチ）が違う・外すチェックが違うと別の値。ブランチを解決できない・空なら `UnresolvedReach` | — |
+| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・条件が同じでも解決したブランチ（既定ブランチ）が違う・外すチェックが違うと別の値。読み終えて当たるブランチが無いリポジトリ（空の一覧）は受け、そのリポジトリに当たるブランチがあるときと別の値 | ブランチをまだ読んでいない（`None`）・`complete` が偽（読んでいる途中）なら `UnresolvedReach` |
 | `render_presentation`・`parse_ruleset_record` | 変更 C の外すチェックと発行元が機械で読め、提示のハッシュに入る | Markdown の構文・改行・連続する空白・行の区切りの文字を含む値が、読み戻して同じ値になる | 変更 C 以外に外すチェックを書く・C で空にするとエラー |
 | `render_ruleset_intent` | 原文を載せてよいと確かめた書き先で折りたたみに載る | 既定は載せない | 組織のルールセット・公開リポジトリ・公開範囲が不明なら `before_disclosable` が偽 |
 | `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・回答の抜粋に承認文と日時以外の内容が含まれるコメント・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |
@@ -493,6 +518,7 @@ plugins/ndf/
 | `ruleset_path` | `github_rules.py` | 新設 | `(scope: Scope) -> str` | `/orgs/{org}/rulesets/{id}` か `/repos/{repo}/rulesets/{id}` |
 | `read_ruleset`・`put_ruleset` | `github_rules.py` | 新設 | `(hub, scope) -> dict`・`(hub, scope, body: dict) -> dict` | ルールセットの読み取りと、規則の配列全体を置き換える更新 |
 | `find_rulesets` | `github_rules.py` | 新設 | `(hub, repo: str, org: Optional[str], branch: str) -> list[dict]` | 本番ブランチに当たるルールセットを探す（対象が 1 つに決まらないとき `--ruleset` を求めるため） |
+| `ruleset_reach` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, ruleset: dict, repo_info: Optional[dict] = None) -> RulesetReach` | ルールセットの適用条件から、実際の適用範囲を読む。取得の方法と API の要求数は「適用範囲の取得の方法と要求数」のとおり。`repo_info` は、同じ段階で読み済みのリポジトリ情報（`GET /repos/{owner}/{repo}` の応答）で、渡されれば読み直さない。ページを読み切れない・一覧の取得に失敗したリポジトリは `None` にし、`complete` を偽にして返す |
 | `with_rules` | `github_rules.py` | 新設 | `(ruleset: dict, added: Sequence[dict]) -> dict` | 今のルールセットに、足す規則だけを加えた本体（同じ種類の規則は置き換え、ほかは変えない） |
 | `comment_edits` | `github_rules.py` | 新設 | `(hub: GitHub, number: int) -> list[CommentEdit]` | GraphQL で `lastEditedAt`・`includesCreatedEdit`・`createdAt` を含めてコメントを読む。`createdAt` は `CommentEdit.created_at` に入れる。`createdAt` が返らないコメントは `created_at` を `None` にして渡す（ゲートの回答としては数えられず、会話の回答の判定には影響しない） |
 | `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか |
