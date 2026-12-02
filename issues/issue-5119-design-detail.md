@@ -29,7 +29,7 @@ plugins/ndf/
     └── progress/
         ├── gate/release.py            # レーンのリリースのリクエスト
         └── plan/
-            ├── run_acts.py            # 耐久ワークフローの手の語
+            ├── run_acts.py            # 耐久ワークフローが次に打つ処理の種類
             ├── run_decide.py          # 写しから手を選ぶ
             ├── release_assemble.py    # 組み立てと承認の後の判断と記録
             └── release_ports.py       # 組み立ての外部呼び出し
@@ -54,7 +54,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | まとめの PR のブランチ名を組み、読み分ける | — | モジュール | `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`（新設） |
 | `plugins/ndf/src/ndf/domains/release/included_decide.py` | 変更 | GitHub のマージコミットの件名とまとめの PR の題を 1 か所に持つ | — | モジュール | `PULL_MERGE_SUBJECT`・`BUNDLE_TITLE`（定数を新設）・`is_assembled_merge`（新設） |
 | `plugins/ndf/src/ndf/domains/release/gather.py` | 変更 | first-parent で版上げの PR とまとめの PR のマージに当たったら、中の PR を数える | `included_decide.py`・`names_decide.py` | モジュール | `included_commits`（変更） |
-| `plugins/ndf/src/ndf/progress/plan/run_acts.py` | 変更 | 承認の質問を出している間（`ready`）も承認の後の手を出す語にする | — | モジュール | `SETTLE_PHASES`（定数を変更） |
+| `plugins/ndf/src/ndf/progress/plan/run_acts.py` | 変更 | 進みが `ready`（承認の質問を出している間）のときも、承認の後の処理（`Settle`）を出すようにする | — | モジュール | `SETTLE_PHASES`（定数を変更） |
 | `plugins/ndf/src/ndf/progress/plan/run_decide.py` | 変更 | `_release_act` の説明を、`ready` でも `Settle` を出す振る舞いに合わせる | `run_acts.py` | モジュール | `_release_act`（説明の文だけ） |
 | `plugins/ndf/src/ndf/progress/plan/release_assemble.py` | 変更 | まとめる PR と HEAD を集めて組み立てを起動し、HEAD の照合・マージの打ち直し・リクエストごとの結果を決める | `release_ports.py`（`Ports` 経由）・`run_acts.py` | モジュール | `Bundle`・`bundle_of`・`merge_run_matches`・`dispatch_state`・`landing`・`verdict_of`・`_pulls_of`・`_return_requests`・`_restart`・`_withdraw`・`_recorded_results`（新設）・`Ports`・`phase`・`next_assembly`・`next_settle`・`_write_started`・`_dispatch`・`_start`・`_assembling_seen`・`advance_assembly`・`_merge_stuck`・`_dispatch_merge`・`_record`・`_settle_seen`・`advance_settle`（変更）・`_recorded_result`（削除。`_recorded_results` へ置き換える） |
 | `plugins/ndf/src/ndf/progress/plan/release_ports.py` | 変更 | 起動の入力に `prs`・`dispatch` を載せ、PR・マージキュー・workflow の定義・コミットの祖先の関係を読む | `names_decide.py`・`assemble.py`・GitHub の窓口 | `_Real` | `open_pulls`・`in_queue`・`dequeued_after`・`reaches`・`workflow_inputs`・`bundle_version`・`now`（新設）・`cd_runs`・`open_bump`・`pull`・`real_ports`（変更） |
@@ -139,12 +139,12 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `assemble` | 範囲の種類が `units`（`release_branch`） | これまでどおり `units.pin` で固定する。`target.prs` が渡されたら `AssembleError` で止める（`release_branch` はまとめたリリースの組み立ての対象外） |
+| `assemble` | 範囲の種類が `units`（リリース方式が `release_branch`） | これまでどおり `units.pin` で固定する。`target.prs` が渡されたら `AssembleError` で止める（`release_branch` はまとめたリリースの組み立ての対象外） |
 | `assemble` | 範囲の種類が `trunk` で `target.prs` が空 | これまでどおり本番ブランチの先頭で組む |
 | `assemble` | 範囲の種類が `trunk` で `target.prs` がある | `_pull_pins` で固定し、本番ブランチの先頭から作る作業場所で `units.build` を流してから組む |
 | `_build` | 計画に上げる単位がある | `branch_unit_name` で選んだ単位の次のバージョンでリリースブランチを名付け、版上げのコミットを足す |
 | `_build` | 計画が空で、入れた PR がある | `names_decide.bundle_branch(入れた PR の番号)` で名付け、`_write`・`_commit` を流さない |
-| `_bumps_of` | `pull` がある（`materials --pr`）で、`pull.head_ref` がまとめの PR のブランチ | 空の計画 |
+| `_bumps_of` | `materials --pr` から呼ばれて `pull` があり、`pull.head_ref` がまとめの PR のブランチ | 空の計画 |
 | `_bumps_of` | `pull` が無く、`target.prs` があり、`_plan` が `NothingToRelease` を投げ、範囲に入れた PR がある | 空の計画 |
 
 ### 既存の部品の再利用
@@ -276,7 +276,7 @@ plugins/ndf/
 | `landing` | `release_assemble.py` | 新設 | `def landing(pull: Optional[Mapping[str, Any]], state: str, queued: Optional[bool], dequeued: Optional[bool]) -> str` | 本番へ入ったかを `landed`・`not_landed`・`unknown` に分ける |
 | `verdict_of` | `release_assemble.py` | 新設 | `def verdict_of(path: str, reach: Mapping[str, Optional[bool]]) -> tuple[str, Optional[str]]` | I7 の「記録の前の判定」の 2 つの表で、リクエストの結果（`released`・`returned`）と `returned` の理由を決める |
 | `phase` | `release_assemble.py` | 変更 | シグネチャは変えない | 開始の記録の並びのリクエストがすべて結果を持てば、その世代を組み立て中と見なさない |
-| `next_assembly` | `release_assemble.py` | 変更 | シグネチャは変えない | `seen` の `moved`（組み立ての実行が PR を作らずに終わった後、動いた PR か入らなかった古いリクエストがある）で `restart` を返す |
+| `next_assembly` | `release_assemble.py` | 変更 | シグネチャは変えない | 組み立ての実行が PR を作らずに終わった後、`seen` の `moved` があれば `restart` を返す。`moved` は、動いた PR か、入らなかった古いリクエストがあることを表す |
 | `next_settle` | `release_assemble.py` | 変更 | シグネチャは変えない | `seen` に `moved`・`landed`（3 つの語）・`dequeued`・`stale`・`attempts`・`limit` を足し、`withdraw` と打ち直しを決める |
 | `Ports` | `release_assemble.py` | 変更 | フィールド `open_pulls`・`in_queue`・`dequeued_after`・`reaches`・`workflow_inputs`・`bundle_version`・`now` を足す | 外を呼ぶポートを足す（中身は「組み立ての外部呼び出し」） |
 | `_pulls_of` | `release_assemble.py` | 新設 | `def _pulls_of(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: Ports) -> dict[int, Optional[Mapping[str, Any]]]` | まとめたリクエストのスプリントの PR を、PR ごとに 1 回だけ照会する |
@@ -299,7 +299,7 @@ plugins/ndf/
   - 事前条件: `pulls` は `batch` のリクエストが持つ PR の番号をすべてキーに持つ（照会の失敗は呼び手が `PortError` で止めている）
   - 事後条件: `prs` は `heads` を持つリクエストの、開いていて HEAD が `heads` と同じ PR だけ。マージ済みの PR は `prs` に入らない。HEAD が違うリクエストは `returned` に「#<番号> の HEAD が <保存した SHA> から <今の SHA> へ動いた」を持つ。`heads` を持たず未マージの PR を持つリクエストは `returned` に「HEAD を保存していないリクエストで、未マージの PR を組めない」を持つ。`kept` は `returned` に無いリクエスト
 - `_write_started`
-  - 副作用: 計画の記録へ `release_recorded`（`returned` の数）と `release_assembly_started` を同じトランザクションで追記する。観測の後に進みか並びが変わっていれば何も書かない
+  - 副作用: `returned` にするリクエストの数だけ `release_recorded` を書き、`release_assembly_started` と同じトランザクションで計画の記録へ追記する。観測の後に進みか並びが変わっていれば何も書かない
 - `_restart`
   - 事前条件: `next_assembly` が `restart` を返した（プランは起動していない・実行はすべて終わった・承認の対象の PR が無い）
   - 副作用: PR の照会（PR ごとに 1 回）・計画の記録への追記・CD の起動（残りがあるときだけ）
@@ -313,17 +313,17 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_start` | `merge.commit` が `squash` か `rebase` で、未マージの PR がある | 設計の対象外の設定 | `ports.strategy()` と `bundle_of` の結果 | 止める（起動しない） | `release_stuck`。理由は「この設定ではスプリントの PR を先にマージしてからまとめる」 | 人が閉じると組み立て直す |
-| `_start` | `prs` を付けるのに、本番ブランチの workflow が入力 `prs` を持たない | 古いテンプレートの写し | `ports.workflow_inputs()` | 止める（起動しない） | `release_stuck`。理由に `release-workflow.md` の移行の手順へのパス | 写しを置き換えて閉じると組み立て直す |
+| `_start` | `merge.commit` が `squash` か `rebase` で、未マージの PR がある | 設計の対象外の設定 | `ports.strategy()` と `bundle_of` の結果 | 止める（起動しない） | `release_stuck`。理由は「この設定ではスプリントの PR を先にマージしてからまとめる」 | 人が `release_stuck` を閉じると組み立て直す |
+| `_start` | `prs` を付けるのに、本番ブランチの workflow が入力 `prs` を持たない | 古いテンプレートの写し | `ports.workflow_inputs()` | 止める（起動しない） | `release_stuck`。理由に `release-workflow.md` の移行の手順へのパス | 写しを置き換えて `release_stuck` を閉じると組み立て直す |
 | `_start`・`_restart` | PR の照会の失敗 | GitHub の一時的な失敗 | `ports.pull` の `PortError` | 呼び出し元へ返す（何も書かない） | 耐久ワークフローの `errors`。続けば `give_up` | 次の観測で打ち直す |
 | `_write_started` | 観測の後に進みか並びが変わった | 別の観測が先に書いた | 排他の中の読み直し | 何も書かずに `stale` を返す（これまでと同じ） | — | 次の観測で読み直す |
 | `_withdraw` | ブランチを消せない | 人が積んだコミット・権限 | `cleanup_bump` | `release_leftover` を開いて `release_ready` を閉じる（却下と同じ） | `release_leftover` | 人がブランチを片付けて閉じる |
 | `_start` | `bundle.kept` が空 | まとめたリクエストがすべて出し直し | `bundle_of` の結果 | `returned` だけを書いて開始の記録を書かない | レーンへ `returned` が届く | レーンが出し直すと次の組み立て |
-| `_restart` | 照会し直しても動いた PR も古いリクエストも無い | 組み立てが別の理由で失敗した | `next_assembly` の `seen` | これまでどおり `_assembled_without_pr`（`release_stuck`） | `release_stuck` | 人が閉じると組み直す |
+| `_restart` | 照会し直しても動いた PR も古いリクエストも無い | 組み立てが別の理由で失敗した | `next_assembly` の `seen` | これまでどおり `_assembled_without_pr`（`release_stuck`） | `release_stuck` | 人が `release_stuck` を閉じると組み直す |
 | `_settle_seen` | 照会の失敗 | GitHub の一時的な失敗 | 各ポートの `PortError` | 呼び出し元へ返す。`landing` は `unknown` にしない（観測ごと打ち直す） | 耐久ワークフローの `errors`。続けば `give_up_settle` が `release_waiting` を開く | 次の観測で打ち直す |
 | `_dispatch_merge` | 起動の要求を GitHub が断る | 一時的な失敗・定義に無い入力 | `ports.dispatch` の `PortError` | 記録は書いてあるので止めない。起動未成立として `overdue` の後に打ち直す | 結果は `ok`。`detail` に断られたこと | `attempt` の上限まで打ち直す |
 | `_dispatch_merge` | workflow のファイルを読めない | 一時的な失敗 | `ports.workflow_inputs` の `PortError` | 呼び出し元へ返す（記録も起動もしない） | 耐久ワークフローの `errors` | 次の観測で打ち直す |
-| `advance_settle` | `not_landed` で上限に達した・証跡が古い・起動の後に除外のイベント | 人の判断が要る状態 | `next_settle` | 止める | `release_stuck`（`step` が `merge`）。中身は `_merge_stuck` の値だけ | 人が閉じると、起動の記録が無効になってマージを起動し直す（これまでと同じ） |
+| `advance_settle` | `not_landed` で上限に達した・証跡が古い・起動の後に除外のイベント | 人の判断が要る状態 | `next_settle` | 止める | `release_stuck`（`step` が `merge`）。中身は `_merge_stuck` の値だけ | 人が `release_stuck` を閉じると、起動の記録が無効になってマージを起動し直す（これまでと同じ） |
 | `_recorded_results` | まとめの PR のバージョンを読めない | 入ったコミットの取得の失敗 | `ports.bundle_version` の `PortError` | 呼び出し元へ返す | 耐久ワークフローの `errors` | 次の観測で打ち直す |
 | `_recorded_results` | バージョンが 1 行のリリースの識別子でない | 保存先の値の誤り | `table.release_answer_errors` | `PortError` で返す（これまでと同じ） | 同上 | 続けば `release_waiting` |
 
@@ -334,7 +334,7 @@ plugins/ndf/
 | 条件 | 結果 |
 | --- | --- |
 | `release_ready` が開いていない | `done` |
-| `answer` が無いか承認で、`moved` が空でなく、`landed` が `landed` でない、かつ「起動の記録が無い」か「`landed` が `not_landed`」 | `withdraw` |
+| 次の 4 つをすべて満たす。(1) `answer` が無いか承認。(2) `moved` が空でない。(3) `landed` が `landed` でない。(4) 「起動の記録が無い」か「`landed` が `not_landed`」 | `withdraw` |
 | `answer` が無い | `wait` |
 | 結果の無いリクエストがあり、却下か、`landed` が `landed` で記録の材料がそろった | `record` |
 | 結果の無いリクエストが無い | 承認なら `close`、却下なら `cleanup` |
@@ -511,7 +511,7 @@ plugins/ndf/
 | `_reissue` | `gate/release.py` | 新設 | `def _reissue(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]` | `returned` を受けたリクエストを閉じ、今の提示の HEAD で新しいリクエストを開く |
 | `take_reply` | `gate/release.py` | 変更 | シグネチャは変えない | 回答が `returned` なら承認ゲートへ回答を書かずに `_reissue` を呼ぶ |
 
-- `_request_fields` の HEAD は、ゲートが提示のときに照会して固定した対象（`read_presented`）の HEAD である。提示の後に PR の HEAD が動けば、ゲートが資料を出し直して新しいリクエストの ID を作るので（`_close_earlier`）、リクエストの `heads` は常に提示した HEAD と一致する
+- `_request_fields` の HEAD は、ゲートが提示のときに照会して固定した対象（`read_presented`）の HEAD である。これまでも、提示の後に PR の HEAD が動けば、ゲートが資料を出し直して新しいリクエストの ID を作る（`_close_earlier`）。そのため、リクエストの `heads` は常に提示した HEAD と一致する
 - `_reissue`
   - 事前条件: 計画のステートマシンのレーン（外のオーガナイザーのファイルでは `returned` を書かない）
   - 副作用: 計画の記録へ `request_closed` と `request_opened` を追記する。`requests.record_issued` で発行を記録する
