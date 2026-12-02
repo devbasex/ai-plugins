@@ -182,8 +182,22 @@ def test_pull_files_rejects_missing_status_and_empty_previous_and_skips_recheck_
     hub_, _ = _files_hub([_pr(changed=1)], {1: [{"filename": "a"}]})
     with pytest.raises(github.GitHubError):
         github_queue.pull_files(hub_, 7, 3)
-    hub_, _ = _files_hub([_pr(changed=1)], {1: [_f("n.json", "renamed", "")]})
+    hub_, _ = _files_hub([_pr(changed=1)], {1: [{**_f("n.json", "renamed"), "previous_filename": ""}]})
     assert github_queue.pull_files(hub_, 7, 3).unknown_origin
     hub_, log = _files_hub([_pr(changed=5)], {1: [_f("a")]})
     assert not github_queue.pull_files(hub_, 7, 1).complete
     assert log == ["pr", "files1", "pr", "files1"]
+
+
+def test_queue_items_flags_duplicate_pull_across_pages() -> None:
+    pages = {None: _qpage([_entry(8, HEAD, 100)], "c1"), "c1": _qpage([_entry(8, HEAD, 101)], None)}
+    assert not github_queue.queue_items(_hub(_queue_handler(pages)), "main", 10).complete
+
+
+def test_pull_files_requires_count_match_at_limit_and_rejects_empty_status() -> None:
+    pages = {p: [_f(f"f{p}-{i}") for i in range(100)] for p in range(1, 31)}
+    hub_, _ = _files_hub([_pr(changed=2999)], pages)
+    assert not github_queue.pull_files(hub_, 7, 1).complete
+    hub_, _ = _files_hub([_pr(changed=1)], {1: [{"filename": "a", "status": ""}]})
+    with pytest.raises(github.GitHubError):
+        github_queue.pull_files(hub_, 7, 3)

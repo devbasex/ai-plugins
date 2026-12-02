@@ -143,7 +143,7 @@ plugins/ndf/
 
 - `queue_items`
   - 事前条件: `pages` は呼び手が `merge_queue.QUEUE_PAGES` を渡す（キューを読む上限を 1 か所にするため）
-  - 事後条件: キューが無い（`mergeQueue` が `null`）ときは空で `complete=True`。`pages` ページで読み切れなければ、読んだ分を返して `complete=False`
+  - 事後条件: キューが無い（`mergeQueue` が `null`）ときは空で `complete=True`。`pages` ページで読み切れなければ、読んだ分を返して `complete=False`。位置が 1 ずつ増えていない（抜け・重なり・逆転）ときと、同じ PR 番号が 2 回以上現れるとき（ページの間にキューの先頭へ PR が足されると、前のページの末尾の PR が次のページにも現れる）も `complete=False`
   - 副作用: GraphQL の読み取りだけ
 - `pull_files`
   - 事後条件: 同じ差分を読んだ根拠を、PR の HEAD・マージ先のブランチとその時点の先端（`base.ref`・`base.sha`）・変更ファイルの総数（`changed_files`）の 3 つの組（以下「根拠」）で持つ。次の順で完全かどうかを決める
@@ -151,7 +151,7 @@ plugins/ndf/
     2. 一覧が 3,000 件未満で、件数が `changed_files` と違えば、その場で読み直す（完全と判定できない一覧の照合に費用を使わない）
     3. 完全と判定できる候補にだけ、最後に PR をもう一度読んで根拠を比べる。1 ページの PR も省かない
     4. 根拠が違えば `retries` 回まで一覧を読み直し、尽きたら `complete=False`
-    5. 一覧が 3,000 件に達したときは、`changed_files` が 3,000 以下なら完全、超える・読めないなら `complete=False`
+    5. 一覧が 3,000 件に達したときも、件数が `changed_files` と同じことを必須にする。`changed_files` が 3,000 を超えるときは読み直さず `complete=False`、3,000 件に達して総数が違う（2,999 など）ときは読み直す。読めないなら `complete=False`
   - 対応: `PullFiles.head` は 1 の読み取りの HEAD である。呼び手（`earlier_entries`）は、これがキューの項目の `head`（`QueueItem.head`）と同じときだけ、その一覧を項目の差分として使う。違えば不完全として扱う（変えうるものとして待つ）
   - 副作用: REST の読み取りだけ（`GET /repos/{repo}/pulls/{n}/files` と `GET /repos/{repo}/pulls/{n}`）
   - 読み終わりの再確認は 1 ページの PR でも省かない。呼び手のキューの項目の HEAD との照合は、読み取りの前に控えた HEAD（`PullFiles.head`）だけを比べるので、読み取りの間に HEAD やマージ先の先端が変わり、件数が同じだけの別の差分を、控えた HEAD に結び付けた一覧を検出できない。マージ先の先端（`base.sha`）は PR の応答にだけ現れる。再確認するのは完全と判定できる候補（件数が合う一覧）だけである。根拠が取れない（`base.sha` を読めない）一覧は完全にしない
@@ -189,8 +189,8 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `queue_items` | 101〜1,000 件のキューを全ページ読み、位置の昇順で返す | 10 ページ目に続きがあれば `complete=False`。キューが無ければ空で `complete=True` | HTTP エラーで `GitHubError` |
-| `pull_files` | 1 ページの PR は PR を 1 回読み、件数が `changed_files` と同じなら完全 | 100 件ちょうどで PR を 2 回読む。3,000 件で総数が 3,000 なら完全、3,001 なら不完全、総数を読めなければ不完全。読み取りの間に HEAD・マージ先の先端・件数のどれかが変わり、同じ HEAD・同じ件数でもマージ先の先端だけが変わったときに読み直す。`PullFiles.head` とキューの項目の HEAD が違えば不完全 | 読み直しが `retries` を超えて不完全。`base.sha` を読めず不完全 |
+| `queue_items` | 101〜1,000 件のキューを全ページ読み、位置の昇順で返す | 10 ページ目に続きがあれば `complete=False`。位置が連続しない・同じ PR 番号が重複するときも `complete=False`。キューが無ければ空で `complete=True` | HTTP エラーで `GitHubError` |
+| `pull_files` | 1 ページの PR は PR を 1 回読み、件数が `changed_files` と同じなら完全 | 1 ページの PR も件数が合えば PR を 2 回（読む前と読み終わり）読む。3,000 件で総数が 3,000 なら完全、総数が 2,999 なら読み直し、3,001 なら不完全、総数を読めなければ不完全。読み取りの間に HEAD・マージ先の先端・件数のどれかが変わり、同じ HEAD・同じ件数でもマージ先の先端だけが変わったときに読み直す。`PullFiles.head` とキューの項目の HEAD が違えば不完全 | 読み直しが `retries` を超えて不完全。`base.sha` を読めず不完全 |
 | `may_change` | 新しいパスが一致で真 | 旧パスだけが一致（`previous_filename`）で真。改名で旧パスを確認できないときも真 | 不完全な一覧は真 |
 | `config_oid_at` | blob の oid を返す（`read_queue_group` と同じ値） | ファイルが無ければ `None`（`object` が `null`） | 読み取りの失敗は `GitHubError` |
 | `pre_merge_commit` | merge commit・squash は第 1 親。複数コミットの rebase は n 回たどった先 | n が 1・250・251。複数コミットの rebase の後に規則が squash へ変わっても、記録した方式（`REBASE`）で n 回たどる | 親が 2 つで方式が `SQUASH`・メッセージが合わない・方式の記録が無く n が 2 以上 で `None` |

@@ -240,6 +240,9 @@ def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
             raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（pullRequest か position が無い）")
         items.append(QueueItem(pr["number"], target_of(pr)[1], node["position"], text_of(node.get("enqueuedAt"))))
     positions = [i.position for i in items]
+    numbers = [i.number for i in items]
+    if len(set(numbers)) != len(numbers):
+        complete = False  # ページの間に先頭へ足され、同じ PR が 2 回現れた
     if any(b != a + 1 for a, b in zip(positions, positions[1:])):
         complete = False  # ページの間で項目が抜け・重なり・入れ替わり、位置が連続しなくなった
     return QueueRead(tuple(sorted(items, key=lambda i: i.position)), complete)
@@ -263,7 +266,7 @@ def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
     for page in range(1, FILES_MAX // PER_PAGE + 1):
         got = hub.rest("GET", f"{pull_path}/files", params={"per_page": PER_PAGE, "page": page})
         if not isinstance(got, list) or not all(
-            isinstance(r, dict) and text_of(r.get("filename")) and isinstance(r.get("status"), str) for r in got
+            isinstance(r, dict) and text_of(r.get("filename")) and text_of(r.get("status")) for r in got
         ):
             raise GitHubError(f"{pull_path} の変更ファイルの応答の形が違う（配列でない、または filename・status が無い行がある）")
         rows += got
@@ -301,10 +304,9 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
         rows = _read_file_rows(hub, pull_path)
         paths, unknown = _old_and_new_paths(rows)
         last = PullFiles(before[0], before[1], paths, unknown, False)
-        if len(rows) >= FILES_MAX:
-            if total > FILES_MAX:
-                return last  # 3,000 件を超える（読み直しても増えない）
-        elif len(rows) != total:
+        if len(rows) >= FILES_MAX and total > FILES_MAX:
+            return last  # 3,000 件を超える（読み直しても増えない）
+        if len(rows) != total:
             continue  # 件数が合わない。完全と判定できないので判定に使えない一覧のために PR を読まず読み直す
         if _pull_basis(hub.rest("GET", pull_path)) != before:
             continue  # 読む間に根拠が変わった
