@@ -94,6 +94,12 @@ class StageRun:
         """単位に分けない呼び出し。入力の `branch` は除く（残すと差し込みの `branch` になり、作業場所の今のブランチを使わない）。"""
         return replace(self, per_unit=False, inputs={k: v for k, v in self.inputs.items() if k != "branch"})
 
+    @property
+    def pool_args(self) -> tuple[str, ...]:
+        """レビューの起動へ渡す区分の引数列 `("--round-pool", <区分の名前>)`。工程から組まない実行（区分の名前が空）は空。"""
+        name = pool_name(self)
+        return ("--round-pool", name) if name else ()
+
     def env(self, extra: Mapping[str, str]) -> dict[str, str]:
         out = {**os.environ, **extra}
         if self.notes is not None:
@@ -209,10 +215,9 @@ def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default:
     それが使われる）。単位の経路の起動は `units_invoke` が既定のときに足す。
     """
     review = values.get("review")
-    name = pool_name(run)
-    if not by_default or not name or not isinstance(review, list):
+    if not by_default or not run.pool_args or not isinstance(review, list):
         return {}
-    return {"review": [*review, "--round-pool", name]}
+    return {"review": [*review, *run.pool_args]}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------
