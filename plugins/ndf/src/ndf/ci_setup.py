@@ -25,6 +25,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import ci_queue_check, identity
 from ndf.adapters import github_queue, github_rules
 from ndf.adapters.github import GitHub, GitHubError
+from ndf.adapters.github_pulls import account_id_of
 from ndf.adapters.github_rules import REQUIRED_RULE
 from ndf.adapters.publish import Publisher
 from ndf.ci_queue import TOOL
@@ -44,8 +45,9 @@ _TAG = re.compile(r"ndf--v\d+\.\d+\.\d+")
 _QUEUE_CHECK_SOURCE = Path(ci_queue_check.__file__).resolve().relative_to(identity.ROOT.parents[1]).as_posix()
 _QUEUE_CHECK_ARGS = ('"queue-check"', '"--repo"', '"--group-head"', '"--group-base"', '"--head-ref"')
 _WORKFLOWS_DIR = ".github/workflows"
-# `--on` に受ける、提示・回答のコメントか PR・Issue の URL
+# `--on` に受ける、提示・回答のコメントか PR・Issue の URL。コメントの URL は末尾の `#issuecomment-<ID>` でコメントを指す
 _ON_URL = re.compile(r"^https://[^/]+/(?P<repo>[^/]+/[^/]+)/(?:pull|issues)/(?P<number>\d+)(?:[/?#].*)?$")
+_ON_COMMENT = re.compile(r"#issuecomment-(?P<comment>\d+)$")
 # 非公開・社内の固定先を、組織のほかのリポジトリが実行できる共有設定
 _SHARED = ("organization", "enterprise")
 
@@ -86,6 +88,9 @@ class Change(NamedTuple):
     impact: str = ""
     reach: Any = None
     shown: tuple[dict, ...] = ()
+    # ルールセットの最終更新の時刻（`updated_at`）。同じ提示はこれより後にしか書かれないので、打ち直しの確かめはこれより後の
+    # コメントだけを読む（`_own_same`）。読めなければ空で、全部を読む
+    since: str = ""
 
 
 class Unmet(NamedTuple):
@@ -146,7 +151,13 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.add_argument("--permit", action="store_true", help="許可の記録（--present か --answer のどちらか一方と使う）")
     q.add_argument("--present", action="store_true", help="--permit と使う。変更の提示のコメントを --on に書く")
     q.add_argument("--answer", action="store_true", help="--permit と使う。利用者の回答を許可のコメントとして --on に書く")
-    q.add_argument("--on", help="提示・許可を書く PR か Issue の番号（--repo のもの）か、提示のコメントの URL")
+    q.add_argument(
+        "--on",
+        help=(
+            "提示・許可を書く PR か Issue の番号（--repo のもの）か URL。--answer は提示のコメントの URL（提示の outputs.presentation.url）"
+            "を渡せば、コメントの数によらずその提示を直接読む"
+        ),
+    )
     q.add_argument("--change", help="変更の識別子（読み取りの outputs.changes の change）")
     q.add_argument("--presentation", help="--answer: 提示のハッシュ（提示の outputs.presentation.hash）")
     q.add_argument("--by", help="--answer: 承認した人のアカウント")
@@ -161,13 +172,17 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.set_defaults(run=lambda args: run_setup(hub_of, args))
 
 
-def _on_ref(value: str) -> Optional[tuple[Optional[str], int]]:
-    """`--on` の値を（リポジトリ、番号）にする。番号だけならリポジトリは None。読めなければ None。"""
+def _on_ref(value: str) -> Optional[tuple[Optional[str], int, Optional[int]]]:
+    """`--on` の値を（リポジトリ、番号、コメントの ID）にする。番号だけならリポジトリは None、コメントの URL でなければコメントの ID は
+    None。読めなければ None。"""
     text = value.strip().removeprefix("#")
     if text.isascii() and text.isdigit():
-        return None, int(text)
+        return None, int(text), None
     m = _ON_URL.match(value.strip())
-    return (m["repo"], int(m["number"])) if m else None
+    if m is None:
+        return None
+    comment = _ON_COMMENT.search(value.strip())
+    return m["repo"], int(m["number"]), (int(comment["comment"]) if comment else None)
 
 
 def _bad_args(args: argparse.Namespace) -> Optional[str]:
@@ -192,13 +207,13 @@ def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Nam
     bad = _bad_args(args)
     if bad is not None:
         return result.stopped(TOOL, "invalid", bad)
-    args.on_number = None
+    args.on_number = args.on_comment = None
     try:
         if args.on is not None:
             got = _on_ref(args.on)
             if got is None:
                 return result.stopped(TOOL, "invalid", f"--on {args.on} は番号か、PR・Issue（のコメント）の URL でない")
-            repo, args.on_number = got
+            repo, args.on_number, args.on_comment = got
             if repo is not None and args.repo is not None and repo.lower() != args.repo.lower():
                 raise Stop("precondition", f"--on のリポジトリ {repo} と --repo {args.repo} が違う")
             if repo is not None:
@@ -212,7 +227,7 @@ def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
     """引数の組み合わせで、読み取り・提示・回答に振り分ける。足せる変更が無いのに `--permit` を打てば何も書かずに止まる。"""
     if args.answer and args.route == rp.CHAT and args.evidence:
         raise Stop("precondition", "--route chat では --evidence を渡さない（回答のコメントの URL が証跡になる）")
-    shown, comments = _presentation_of(hub, args) if args.answer else (None, [])
+    shown, presented = _presentation_of(hub, args) if args.answer else (None, None)
     target = resolve_target(hub, args, shown)
     found = survey_setup(hub, target)
     if not args.permit:
@@ -220,7 +235,7 @@ def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
     change = _wanted(target, found, args.change)
     if shown is None:
         return present(hub, target, change, int(args.on_number), found.template)
-    return answer(hub, args, shown, comments)
+    return answer(hub, args, shown, presented)
 
 
 def _wanted(target: Target, found: Survey, wanted: str) -> Change:
@@ -383,6 +398,12 @@ def _rules_of(ruleset: dict) -> list[dict]:
     return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
 
 
+def _updated_at(ruleset: dict) -> str:
+    """ルールセットの最終更新の時刻（`updated_at`）。無ければ空。"""
+    got = ruleset["updated_at"] if "updated_at" in ruleset else None
+    return got if isinstance(got, str) else ""
+
+
 def _reach(hub: GitHub, scope: rp.Scope, ruleset: dict) -> rp.RulesetReach:
     conditions = ruleset[rp.CONDITIONS] if rp.CONDITIONS in ruleset else {}
     return rp.RulesetReach(*github_rules.ruleset_reach(hub, scope, conditions))
@@ -436,8 +457,12 @@ def _b_items(template: TemplateFacts, app_id: int) -> tuple[dict, dict]:
 
 
 def _b_shown(template: TemplateFacts, app_id: int) -> tuple[dict, ...]:
-    """変更 B の提示に載せる差分: 足す項目だけの `workflows` と必須のチェックの規則（既存の項目と設定は載せない）。"""
+    """変更 B の提示に載せる差分: 足す項目だけの `workflows` と必須のチェックの規則（既存の項目と設定は載せない）。
+    `workflows` の項目は固定先のリポジトリの ID（`repository_id`）を除き、パスと SHA だけを載せる。提示は公開のリポジトリにも書くので、
+    資源の ID を置かない（Value 17）。固定先のリポジトリは提示の「固定先のリポジトリ」の欄（公開でなければ名前のハッシュ）が示し、
+    ID を含む更新の全体は識別子（`rp.change_id`）が縛る。"""
     pinned, required = _b_items(template, app_id)
+    pinned = {k: v for k, v in pinned.items() if k != "repository_id"}
     return (
         {"type": WORKFLOWS_RULE, "parameters": {WORKFLOWS_RULE: [pinned]}},
         {"type": REQUIRED_RULE, "parameters": {REQUIRED_RULE: [required]}},
@@ -667,7 +692,7 @@ def _survey_a(hub: GitHub, target: Target, rules: Sequence[dict]) -> tuple[list[
             except rp.UnresolvedReach as exc:
                 missing.append(_pending("reach", f"変更 A の適用範囲を読めない（{exc}）", "読める状態で読み取りを打ち直す"))
             else:
-                changes.append(a._replace(id=cid, scope=target.ruleset, impact=_impact(reach), reach=reach))
+                changes.append(a._replace(id=cid, scope=target.ruleset, impact=_impact(reach), reach=reach, since=_updated_at(own)))
     if _allgreen(rules) is not True and not changes and not missing:
         why = "グループの方式を ALLGREEN にできる merge queue の規則が、リポジトリのルールセットに無い"
         missing.append(Unmet("1", why, "--ruleset で merge queue の規則を持つルールセットを指す", True))
@@ -691,7 +716,8 @@ def _survey_b(hub: GitHub, target: Target, app_id: Optional[int]) -> tuple[Optio
         return None, unmet, template
     assert template is not None and app_id is not None
     cid = rp.change_id(target.org_scope, _rules_of(org), b.added, reach)
-    return b._replace(id=cid, impact=_impact(reach), reach=reach, shown=_b_shown(template, app_id)), [], template
+    shown = _b_shown(template, app_id)
+    return b._replace(id=cid, impact=_impact(reach), reach=reach, shown=shown, since=_updated_at(org)), [], template
 
 
 def _impact(reach: rp.RulesetReach) -> str:
@@ -759,11 +785,6 @@ def _survey_result(target: Target, found: Survey) -> dict:
 # --- 提示と回答 ----------------------------------------------------------------------------------------------------------
 
 
-def _edits(hub: GitHub, number: int) -> list[rp.CommentEdit]:
-    """`number` のコメントを編集の情報と合わせて読む。"""
-    return [rp.CommentEdit(**raw) for raw in github_rules.comment_edits(hub, number)]
-
-
 def _same_comment(comments: Sequence[rp.CommentEdit], viewer_id: int, body: str) -> Optional[rp.CommentEdit]:
     """実行アカウントが書いた、編集されていない同じ本文のコメント（打ち直しで同じ記録を 2 つ書かないため）。無ければ None。"""
     if viewer_id <= 0:
@@ -782,16 +803,22 @@ def _post_unchanged(hub: GitHub, number: int, body: str, what: str) -> Any:
     return made
 
 
-def _earlier_presentation(hub: GitHub, on: int, body: str) -> Optional[rp.CommentEdit]:
-    """実行アカウントが `on` に書いた、編集されていない同じ本文の提示（回答の側が受け付ける条件と同じ。`_same_comment`）。
-    新しい側からさかのぼり、見つけた時点で古いページは読まない。GitHub のコメントだけを正とするので、別の作業場所や端末から
-    打ち直しても見つかる。無ければ None。"""
+def _own_same(hub: GitHub, on: int, body: str, since: str, what: str) -> Optional[rp.CommentEdit]:
+    """実行アカウントが `on` に書いた、編集されていない同じ本文のコメント（回答の側が提示として受け付ける条件と同じ。`_same_comment`）。
+    読むのは `since` より後に作成か更新されたコメントだけで（GitHub が絞る）、本文と書き手が同じものだけ編集の情報を読む。
+    GitHub のコメントだけを正とするので、別の作業場所や端末から打ち直しても見つかる。無ければ None。
+    読む件数が `github.list-pages` ページを超えるか読めなければ、見つからないとは言えないので、何も書かずに `github` で止まる。"""
     viewer = hub.viewer().account_id
-    for page in github_rules.newest_comment_pages(hub, on):
-        found = _same_comment([rp.CommentEdit(**raw) for raw in page], viewer, body)
-        if found is not None:
-            return found
-    return None
+    if viewer <= 0:
+        return None
+    try:
+        rows = github_rules.comments_since(hub, on, since)
+        same = [c for c in rows if account_id_of(c.get("user")) == viewer and c.get("body") == body]
+        edits = [rp.CommentEdit(**raw) for raw in github_rules.comment_edits_of(hub, same)]
+    except GitHubError as exc:
+        detail = f"{hub.repo}#{on} に前に書いた同じ{what}があるかを確かめきれないので、{what}を書かない（{exc}）"
+        raise Stop("github", detail) from None
+    return _same_comment(edits, viewer, body)
 
 
 def _disclose_pin(hub: GitHub, target: Target, template: Optional[TemplateFacts]) -> bool:
@@ -813,7 +840,7 @@ def present(hub: GitHub, target: Target, change: Change, on: int, template: Opti
     )  # fmt: skip
     body = rp.render_presentation(shown)
     digest = rp.presentation_hash(body)
-    before = _earlier_presentation(hub, on, body)
+    before = _own_same(hub, on, body, change.since, "提示")
     if before is not None:  # 同じ入力の打ち直し: 書き足さずに、前に書いた提示を返す
         url = before.url
     else:
@@ -832,25 +859,58 @@ def present(hub: GitHub, target: Target, change: Change, on: int, template: Opti
     return result.result(TOOL, result.OK, summary, outputs=outputs, next=nxt)
 
 
-def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, list[rp.CommentEdit]]:
-    """`--on`・`--change`・`--presentation` に合う、実行アカウントが書いた編集されていない提示の記録と、読んだコメントの一覧
-    （回答の打ち直しを見分けるのに使い回す）。無ければ `precondition`。"""
+def _presented_rows(hub: GitHub, args: argparse.Namespace, missing: Stop) -> list[dict]:
+    """提示の候補（REST の形のコメント）。`--on` がコメントの URL なら、そのコメントだけを直接読む（履歴の長さによらず 1 回）。
+    番号なら一覧を読み、実行アカウントが書いた提示のハッシュの合うものに絞る。一覧が `github.list-pages` ページを超えれば、
+    提示のコメントの URL を求めて `github` で止まる。"""
+    if args.on_comment is not None:
+        try:
+            raw = hub.comment(int(args.on_comment))
+        except GitHubError as exc:
+            if exc.status == 404:
+                raise missing from None
+            raise Stop("github", f"提示のコメント {args.on} を読めない（{exc}）") from None
+        issue = raw["issue_url"] if isinstance(raw, dict) and isinstance(raw.get("issue_url"), str) else ""
+        # 別の PR・Issue のコメントを指す URL は、その番号の提示として読まない
+        return [raw] if issue.lower().endswith(f"/repos/{hub.repo.lower()}/issues/{int(args.on_number)}") else []
+    try:
+        rows = github_rules.comments_since(hub, int(args.on_number))
+    except GitHubError as exc:
+        why = f"{hub.repo}#{args.on_number} のコメントを読み切れない（{exc}）。--on に提示のコメントの URL（提示の outputs.presentation.url）を渡す"
+        raise Stop("github", why) from None
+    viewer = hub.viewer().account_id
+    return [c for c in rows if account_id_of(c.get("user")) == viewer and rp.presentation_hash(str(c.get("body"))) == args.presentation]
+
+
+def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, rp.CommentEdit]:
+    """`--on`・`--change`・`--presentation` に合う、実行アカウントが書いた編集されていない提示の記録とそのコメント（複数あれば最新）。
+    候補は `_presented_rows` が読み、編集の情報は候補だけを GraphQL で読む。無ければ `precondition`。"""
+    missing = Stop(
+        "precondition",
+        f"{args.on} に、{hub.repo}#{args.on_number} の変更 {args.change} の提示のハッシュ {args.presentation} を持つ提示が無い",
+    )
     viewer = hub.viewer()
+    if viewer.account_id <= 0:
+        raise missing
+    rows = _presented_rows(hub, args, missing)
+    try:
+        edits = [rp.CommentEdit(**e) for e in github_rules.comment_edits_of(hub, rows)]
+    except GitHubError as exc:
+        raise Stop("github", f"提示のコメントの編集の情報を読めない（{exc}）") from None
     found = []
-    comments = _edits(hub, int(args.on_number))
-    for c in comments:
+    for c in edits:
         unedited = c.last_edited_at is None and not c.includes_created_edit
         if c.author_id != viewer.account_id or not unedited or rp.presentation_hash(c.body) != args.presentation:
+            continue
+        if args.on_comment is not None and c.comment_id != int(args.on_comment):
             continue
         rec = rp.parse_ruleset_record(c.body, rp.PRESENTATION_MARK)
         if rec is not None and rec.raw(rp.CHANGE) == args.change:
             found.append((c, rec))
-    if not found or viewer.account_id <= 0:
-        raise Stop(
-            "precondition", f"{hub.repo}#{args.on_number} に、変更 {args.change} の提示のハッシュ {args.presentation} を持つ提示が無い"
-        )
+    if not found:
+        raise missing
     c, rec = max(found, key=lambda pair: pair[0].comment_id)
-    return rp.Record(rec.fields, c.comment_id, c.author, c.url), comments
+    return rp.Record(rec.fields, c.comment_id, c.author, c.url), c
 
 
 def _original_dir(scope: rp.Scope) -> Path:
@@ -883,9 +943,10 @@ def _keep_original(scope: rp.Scope, change: str, text: str) -> str:
     return str(path)
 
 
-def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, comments: Sequence[rp.CommentEdit] = ()) -> dict:
-    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`comments` は提示を探すときに
-    読んだコメントで、実行アカウントが同じ本文の許可を既に書いていれば書き足さずにその URL を返す（打ち直し）。"""
+def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, presented: Optional[rp.CommentEdit] = None) -> dict:
+    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`presented` は提示のコメントで、
+    許可はその後に書かれるので、提示の作成時刻より後のコメントだけを読み、実行アカウントが同じ本文の許可を既に書いていれば
+    書き足さずにその URL を返す（打ち直し）。"""
     scope = rp.record_scope(shown)
     assert scope is not None
     given = rp.Given(args.presentation, args.change, scope, args.route, args.by, args.evidence, args.answered_at, args.quote)
@@ -894,7 +955,8 @@ def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, comments: Se
     except ValueError as exc:
         raise Stop("precondition", f"許可を記録できない（{exc}）") from None
     kept = _keep_original(scope, args.change, args.quote) if args.route == rp.CHAT else ""
-    before = _same_comment(comments, hub.viewer().account_id, body)
+    since = presented.created_at if presented is not None and presented.created_at else ""
+    before = _own_same(hub, int(args.on_number), body, since, "許可")
     made = before if before is not None else _post_unchanged(hub, int(args.on_number), body, "許可")
     kind = shown.raw(rp.KIND)
     target_args = ["--repo", scope.repo, "--base", shown.lossless(rp.BASE), "--ruleset", str(scope.ruleset_id)]

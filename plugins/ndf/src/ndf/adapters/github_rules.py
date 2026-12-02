@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import account_id_of
-from ndf.contracts import limits
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
 # 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
@@ -343,29 +342,20 @@ def ruleset_reach(hub: Any, scope: Any, conditions: Any, repo_info: Optional[dic
     return Reached(cond, branches, whole and all(v is not None for v in branches.values()))
 
 
-# GraphQL の別名で欄を読む（応答のキーをこのモジュールの語にそろえる）
-COMMENT_EDITS = """
-query($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    issueOrPullRequest(number: $number) {
-      ... on Issue { comments(first: 100, after: $after) { ...C } }
-      ... on PullRequest { comments(first: 100, after: $after) { ...C } }
+# GraphQL の別名で欄を読む（応答のキーをこのモジュールの語にそろえる）。REST で読んだコメントの `node_id` で、編集の情報だけを読む
+COMMENT_EDIT_NODES = """
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on IssueComment {
+      comment_id: databaseId body url last_edited_at: lastEditedAt includes_created_edit: includesCreatedEdit created_at: createdAt
+      author { login ... on User { databaseId } ... on Bot { databaseId } }
     }
   }
 }
-fragment C on IssueCommentConnection {
-  nodes {
-    comment_id: databaseId body url last_edited_at: lastEditedAt includes_created_edit: includesCreatedEdit created_at: createdAt
-    author { login ... on User { databaseId } ... on Bot { databaseId } }
-  }
-  pageInfo { hasNextPage endCursor hasPreviousPage startCursor }
-}
 """
-# 新しい側から 100 件ずつさかのぼって読む（`newest_comment_pages`）
-NEWEST_COMMENT_EDITS = COMMENT_EDITS.replace("$after: String", "$before: String").replace(
-    "comments(first: 100, after: $after)", "comments(last: 100, before: $before)"
-)
-# `comment_edits` が返す辞書のキー（`core.ruleset_permission.CommentEdit` の欄と同じ）
+# GraphQL の `nodes` に 1 回で渡せる ID の数
+_NODES_PER_QUERY = 100
+# `comment_edits_of` が返す辞書のキー（`core.ruleset_permission.CommentEdit` の欄と同じ）
 EDIT_KEYS = ("comment_id", "author", "author_id", "body", "url", "last_edited_at", "includes_created_edit", "created_at")
 
 
@@ -383,44 +373,27 @@ def _comment_edit(node: Any) -> Optional[dict]:
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
 
 
-def newest_comment_pages(hub: Any, number: int, pages: Optional[int] = None) -> Iterator[list[dict]]:
-    """Issue か PR `number` のコメントを、新しい側から 100 件ずつさかのぼって 1 ページずつ返す（ページの中は古い順。形は
-    `comment_edits` と同じ）。呼び手がやめれば、後のページは読まない。`pages`（省けば `github.list-pages` の設定の値）ページを
-    読んだら、それより古いコメントは返さずに終える（同じ記録の打ち直しを見分けるためで、見つからなければ書き足すだけなので止めない）。"""
-    before: Optional[str] = None
-    for _ in range(pages if pages is not None else int(limits.value("github.list-pages", "count"))):
-        repo = hub.repository(NEWEST_COMMENT_EDITS, {"number": int(number), "before": before})
-        node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
-        conn = node.get("comments") if isinstance(node, dict) else None
-        if not isinstance(conn, dict):
-            raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
-        yield [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
-        info = conn["pageInfo"] if isinstance(conn.get("pageInfo"), dict) else {}
-        if not info.get("hasPreviousPage") or not isinstance(info.get("startCursor"), str):
-            return
-        before = info["startCursor"]
+def comments_since(hub: Any, number: int, since: str = "") -> list[dict]:
+    """Issue か PR `number` のコメントを、REST の形のまま古い順に読む。`since`（ISO 8601）を渡せば、その時刻より後に作成か更新された
+    コメントだけを GitHub が絞って返す（`GET /issues/{number}/comments?since=`）。`github.list-pages` ページを超えたら、途中で切らずに
+    `GitHubError`（`hub.pages`）。呼び手は、超えたときに「見つからなかった」と扱わず止まる。"""
+    query = {"since": since} if since else None
+    return [c for c in hub.pages(f"/repos/{hub.repo}/issues/{int(number)}/comments", query) if isinstance(c, dict)]
 
 
-def comment_edits(hub: Any, number: int, pages: Optional[int] = None) -> list[dict]:
-    """Issue か PR `number` のコメントを、編集の情報（`lastEditedAt`・`includesCreatedEdit`）と作成時刻と合わせて古い順に読む
-    （キーは `EDIT_KEYS`）。編集の欄を取得できなかったコメントは渡さない（証跡として受け付けない）。`pages`（省けば
-    `github.list-pages` の設定の値）ページを超えたら `GitHubError`。"""
-    if pages is None:
-        pages = int(limits.value("github.list-pages", "count"))
+def comment_edits_of(hub: Any, comments: Sequence[dict]) -> list[dict]:
+    """REST で読んだコメント `comments` の編集の情報（`lastEditedAt`・`includesCreatedEdit`）と作成時刻を、`node_id` で GraphQL から
+    読む（100 件ごとに 1 回。キーは `EDIT_KEYS`）。編集の欄を取得できなかったコメントは渡さない（証跡として受け付けない）。
+    `comments` が空なら要求しない。"""
+    ids = [c["node_id"] for c in comments if isinstance(c.get("node_id"), str)]
     out: list[dict] = []
-    after: Optional[str] = None
-    for _ in range(pages):
-        repo = hub.repository(COMMENT_EDITS, {"number": int(number), "after": after})
-        node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
-        conn = node.get("comments") if isinstance(node, dict) else None
-        if not isinstance(conn, dict):
-            raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
-        out += [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
-        info = conn["pageInfo"] if isinstance(conn.get("pageInfo"), dict) else {}
-        if not info.get("hasNextPage"):
-            return out
-        after = info.get("endCursor")
-    raise GitHubError(f"{hub.repo}#{number} のコメントが {pages} ページを超える")
+    for at in range(0, len(ids), _NODES_PER_QUERY):
+        data = hub.graphql(COMMENT_EDIT_NODES, {"ids": ids[at : at + _NODES_PER_QUERY]})
+        nodes = data.get("nodes") if isinstance(data, dict) else None
+        if not isinstance(nodes, list):
+            raise GitHubError(f"{hub.repo} のコメントの編集の情報を読めない")
+        out += [c for n in nodes if (c := _comment_edit(n)) is not None]
+    return out
 
 
 def is_admin(hub: Any, scope: Any, login: str) -> bool:

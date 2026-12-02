@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import re
 from types import SimpleNamespace
 from typing import Any, Optional
 from urllib.parse import quote
@@ -52,6 +53,8 @@ class World:
         self.open: dict[tuple[str, str], list[tuple[int, str]]] = {}
         self.sent: list[tuple[str, str]] = []
         self.made = 1000
+        # コメントの一覧が `github.list-pages` ページを超える件数（`pages` がこの件数を超えたら GitHubError。None は上限なし）
+        self.cap: Optional[int] = None
         self.config = SimpleNamespace(base_url="https://api.github.com/")
 
 
@@ -66,13 +69,13 @@ class SetupHub:
         w.sent.append((method, path))
         if method == "POST" and path.startswith(f"/repos/{self.repo}/issues/") and path.endswith("/comments"):
             number = int(path.split("/")[-2])
-            w.made += 1
-            url = f"https://github.com/{self.repo}/issues/{number}#issuecomment-{w.made}"
-            w.comments.setdefault((self.repo, number), []).append({"id": w.made, "body": payload["body"], "url": url, "author": BOT})
-            return {"id": w.made, "html_url": url}
+            _add_comment(w, self.repo, number, payload["body"])
+            return {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
         if method == "GET" and path.startswith(f"/repos/{self.repo}/issues/comments/"):
             cid = int(path.rsplit("/", 1)[-1])
-            found = next(({"body": c["body"]} for cs in w.comments.values() for c in cs if c["id"] == cid), None)
+            found = next(
+                (_rest_comment(self.repo, n, c) for (r, n), cs in w.comments.items() if r == self.repo for c in cs if c["id"] == cid), None
+            )
             if found is None:
                 raise GitHubError(f"{method} {path}: Not Found", status=404)
             return found
@@ -84,21 +87,31 @@ class SetupHub:
         return copy.deepcopy(got)
 
     def pages(self, path: str, query: Optional[dict] = None) -> list:
-        return self.rest("GET", path)
+        m = re.fullmatch(rf"/repos/{re.escape(self.repo)}/issues/(\d+)/comments", path)
+        if m is None:
+            return self.rest("GET", path)
+        self.api.sent.append(("GET", path))
+        since = query["since"] if query is not None and "since" in query else ""
+        rows = [_rest_comment(self.repo, int(m[1]), c) for c in self.api.comments.get((self.repo, int(m[1])), []) if c["at"] >= since]
+        if self.api.cap is not None and len(rows) > self.api.cap:
+            raise GitHubError(f"{path} が github.list-pages ページを超える")
+        return rows
 
     def branch_rules(self, branch: str) -> list[dict]:
         return self.pages(f"/repos/{self.repo}/rules/branches/{quote(branch, safe='')}")
 
-    def repository(self, query: str, variables: dict) -> dict:
+    def graphql(self, query: str, variables: dict) -> dict:
+        self.api.sent.append(("GRAPHQL", "nodes"))
+        every = {f"IC_{c['id']}": c for cs in self.api.comments.values() for c in cs}
         nodes = [
             {
                 "comment_id": c["id"], "body": c["body"], "url": c["url"], "last_edited_at": c.get("edited"),
-                "includes_created_edit": False, "created_at": "2026-12-02T00:00:00Z",
+                "includes_created_edit": False, "created_at": c["at"],
                 "author": {"login": c["author"].login, "databaseId": c["author"].account_id},
             }
-            for c in self.api.comments.get((self.repo, variables["number"]), [])
+            for c in (every.get(i) for i in variables["ids"]) if c is not None
         ]  # fmt: skip
-        return {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}
+        return {"nodes": nodes}
 
     def visibilities(self, repos: Any) -> dict[str, str]:
         return {r: self.api.visibility.get(r, "UNKNOWN") for r in repos}
@@ -116,6 +129,41 @@ class SetupHub:
         return "admin"
 
 
+def _add_comment(w: World, repo: str, number: int, body: str, author: Viewer = BOT, at: str = "") -> dict:
+    """コメントを足す。`at`（作成時刻）を省けば、ルールセットの更新（`RULESET_UPDATED`）より後の、足した順に進む時刻にする。"""
+    w.made += 1
+    url = f"https://github.com/{repo}/issues/{number}#issuecomment-{w.made}"
+    at = at if at else f"2026-12-02T01:{w.made // 60 % 60:02d}:{w.made % 60:02d}Z"
+    c = {"id": w.made, "body": body, "url": url, "author": author, "at": at}
+    w.comments.setdefault((repo, number), []).append(c)
+    return c
+
+
+def _rest_comment(repo: str, number: int, c: dict) -> dict:
+    """REST の形のコメント（`GET /issues/comments/<id>`・`GET /issues/<n>/comments` の 1 件）。"""
+    user = {"login": c["author"].login, "id": c["author"].account_id}
+    issue = f"https://api.github.com/repos/{repo}/issues/{number}"
+    return {
+        "id": c["id"],
+        "node_id": f"IC_{c['id']}",
+        "body": c["body"],
+        "html_url": c["url"],
+        "user": user,
+        "issue_url": issue,
+        "created_at": c["at"],
+    }
+
+
+# ルールセットの最終更新の時刻。これより前のコメントは、提示の打ち直しの確かめで読まない
+RULESET_UPDATED = "2026-12-02T00:30:00Z"
+
+
+def _old_comments(w: World, count: int, number: int = 5) -> None:
+    """ルールセットの更新より前の、ほかの人のコメントを `count` 件足す（履歴の長い PR を作る）。"""
+    for i in range(count):
+        _add_comment(w, REPO, number, f"old {i}", Viewer("carol", 7), f"2026-12-01T00:00:{i % 60:02d}Z")
+
+
 def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
     """`o/r` の `main` に、リポジトリのルールセット 7（merge queue）が当たる。`org` なら組織 `o` のルールセット 70 も当たり、
     組織の `o/r`・`o/r2` に適用される。固定先 `o/ci` には、タグを置換した正しいコピーがある（B1〜B6 を全部満たす）。"""
@@ -125,7 +173,12 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
     project = (identity.ROOT.parents[1] / ".ndf" / "project.json").read_text(encoding="utf-8")  # production は main
     r[("GET", f"/repos/{REPO}/contents/.ndf/project.json")] = _b64(project)
     rules = [_queue_rule(7, grouping)]
-    ruleset7 = {"id": 7, "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [_queue_rule(7, grouping)]}
+    ruleset7 = {
+        "id": 7,
+        "updated_at": RULESET_UPDATED,
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [_queue_rule(7, grouping)],
+    }
     r[("GET", f"/repos/{REPO}/rulesets/7")] = ruleset7
     # リポジトリの根を読める（.github/workflows が無いのは、権限が無いからでなくディレクトリが無いから）
     r[("GET", f"/repos/{REPO}/contents")] = [{"type": "file", "path": "README.md"}]
@@ -134,7 +187,12 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
             {"type": "pull_request", "ruleset_id": 70, "ruleset_source_type": "Organization", "ruleset_source": "o", "parameters": {}}
         )
         conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}, "repository_name": {"include": ["~ALL"], "exclude": []}}
-        r[("GET", "/orgs/o/rulesets/70")] = {"id": 70, "conditions": conditions, "rules": [{"type": "pull_request", "parameters": {}}]}
+        r[("GET", "/orgs/o/rulesets/70")] = {
+            "id": 70,
+            "updated_at": RULESET_UPDATED,
+            "conditions": conditions,
+            "rules": [{"type": "pull_request", "parameters": {}}],
+        }
         r[("GET", "/orgs/o/repos")] = [{"name": "r", "id": 1, "default_branch": "main"}, {"name": "r2", "id": 2, "default_branch": "main"}]
         r[("GET", "/orgs/o")] = {"public_repos": 0, "total_private_repos": 2}
         r[("GET", f"/repos/{OTHER}/rules/branches/main")] = [_queue_rule(8, "ALLGREEN", owner=OTHER)]
@@ -465,20 +523,84 @@ def test_5099_rerunning_present_and_answer_returns_the_same_comment_without_writ
     assert len(world.comments[(REPO, 5)]) == 2
 
 
-def test_5099_rerunning_present_finds_an_older_presentation_and_skips_an_edited_one(run, monkeypatch) -> None:
-    """新しい側の 100 件に無い提示も、古いページへさかのぼって見つける。編集された提示は回答の側が受け付けないので使わない。"""
-    world, shown, _ = _present_a(run)
-    (first,) = world.comments[(REPO, 5)]
-    pages = [[], [rp.CommentEdit(first["id"], "ndf-bot", 99, first["body"], first["url"], None, False, None)._asdict()]]
-    monkeypatch.setattr(ci_setup.github_rules, "newest_comment_pages", lambda hub, number: iter(pages))
+def _requests(world: World, since: int) -> tuple[int, int]:
+    """`since` 番目より後に送った、コメントの一覧の GET と GraphQL の数。"""
+    sent = world.sent[since:]
+    return len([p for m, p in sent if m == "GET" and p.endswith("/issues/5/comments")]), len([m for m, _ in sent if m == "GRAPHQL"])
+
+
+def test_5099_present_reads_only_comments_after_the_ruleset_update_and_skips_an_edited_presentation(run) -> None:
+    """初回の提示は、ルールセットの更新より後のコメントだけを一覧で 1 回読み、GraphQL は打たない。打ち直しは一覧 1 回と、同じ本文の
+    コメントの編集の情報を読む GraphQL 1 回で前の提示を返す。編集された提示は回答の側が受け付けないので使わずに書き直す（r5-5）。"""
+    world = _world("HEADGREEN")
+    _old_comments(world, 5)
+    world.cap = 3  # 古いコメントまで読むと上限を超える
     _, read = run(world, "--repo", REPO)
+    mark = len(world.sent)
+    code, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert code == 0, shown
+    assert _requests(world, mark) == (1, 0)
+    mark = len(world.sent)
     _, again = run(world, *read["next"]["argv"][3:], "--on", "5")
     assert again["outputs"]["presentation"] == shown["outputs"]["presentation"]
-    assert len(world.comments[(REPO, 5)]) == 1
-    pages[1][0]["last_edited_at"] = "2026-12-02T01:00:00Z"
+    assert _requests(world, mark) == (1, 1)
+    assert len(world.comments[(REPO, 5)]) == 6
+    world.comments[(REPO, 5)][-1]["edited"] = "2026-12-02T02:00:00Z"
     _, fresh = run(world, *read["next"]["argv"][3:], "--on", "5")
     assert fresh["outputs"]["presentation"]["url"] != shown["outputs"]["presentation"]["url"]
-    assert len(world.comments[(REPO, 5)]) == 2
+    assert len(world.comments[(REPO, 5)]) == 7
+
+
+def test_5099_a_history_over_the_page_limit_goes_from_present_to_answer(run) -> None:
+    """コメントが上限を超える PR でも、提示が返した URL から許可を記録でき、打ち直しても許可は 1 件のまま（r5-3）。"""
+    world = _world("HEADGREEN")
+    _old_comments(world, 5)
+    world.cap = 3
+    _, read = run(world, "--repo", REPO)
+    change = _changes(read)["A"]
+    _, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
+    for _ in range(2):
+        code, out = run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
+        assert code == 0, out
+    permissions = [c for c in world.comments[(REPO, 5)] if c["body"].startswith(rp.PERMISSION_MARK)]
+    assert [c["url"] for c in permissions] == [out["outputs"]["permission"]]
+
+
+def test_5099_present_writes_nothing_when_it_cannot_read_every_comment_it_has_to_check(run) -> None:
+    """前の提示があるかを上限までに確かめきれなければ、新しく書かずに止まる（r5-4）。ルールセットの更新時刻が無いときも、
+    更新より後のコメントが上限を超えるときも同じ。"""
+    world = _world("HEADGREEN")
+    _, read = run(world, "--repo", REPO)
+    run(world, *read["next"]["argv"][3:], "--on", "5")
+    for i in range(4):
+        _add_comment(world, REPO, 5, f"later {i}", Viewer("carol", 7))
+    world.cap = 3
+    code, out = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert code == causes.exit_code("github") and "書かない" in out["cause"]["detail"]
+    assert len(world.comments[(REPO, 5)]) == 5
+    fresh = _world("HEADGREEN")
+    del fresh.routes[("GET", f"/repos/{REPO}/rulesets/7")]["updated_at"]
+    _old_comments(fresh, 5)
+    fresh.cap = 3
+    _, read = run(fresh, "--repo", REPO)
+    code, _ = run(fresh, *read["next"]["argv"][3:], "--on", "5")
+    assert code == causes.exit_code("github")
+    assert len(fresh.comments[(REPO, 5)]) == 5
+
+
+def test_5099_an_answer_on_a_number_reads_the_list_and_asks_for_the_url_past_the_limit(run) -> None:
+    """番号の --on は一覧から提示を探す。一覧が上限を超えれば、何も書かずに提示のコメントの URL を求めて止まる。"""
+    world, shown, _ = _present_a(run)
+    argv = list(shown["next"]["argv"][3:])
+    argv[argv.index("--on") + 1] = "5"
+    gate = ("--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, out = run(world, *argv, *gate)
+    assert code == 0, out
+    _old_comments(world, 5)
+    world.cap = 3
+    code, out = run(world, *argv, *gate)
+    assert code == causes.exit_code("github") and "outputs.presentation.url" in out["cause"]["detail"]
+    assert len(world.comments[(REPO, 5)]) == 7
 
 
 def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner(run, tmp_path) -> None:
@@ -566,7 +688,8 @@ def test_5099_the_same_number_in_another_repository_does_not_find_the_presentati
     world, shown, change = _present_a(run)
     world.routes.update({(m, p.replace(REPO, "o/r3")): v for (m, p), v in world.routes.items() if p.startswith(f"/repos/{REPO}/")})
     digest = shown["outputs"]["presentation"]["hash"]
-    argv = ("--permit", "--answer", "--on", "5", "--repo", "o/r3", "--change", change, "--presentation", digest)
+    url = shown["outputs"]["presentation"]["url"].replace(REPO, "o/r3")
+    argv = ("--permit", "--answer", "--on", url, "--change", change, "--presentation", digest)
     code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
     assert code == causes.exit_code("precondition")
     assert (("o/r3", 5)) not in world.comments
@@ -625,18 +748,19 @@ def _org_with_existing_items(world: World) -> tuple[dict, dict]:
 
 
 def test_5099_the_presentation_of_b_shows_only_the_added_items_not_the_existing_ones(run) -> None:
-    """提示のコメントに載るのは今回足す workflows の 1 件と ndf-release-config だけ。既存の項目の全体は識別子が縛る（r2-4）。"""
+    """提示のコメントに載るのは今回足す workflows の 1 件（パスと SHA）と ndf-release-config だけ。既存の項目と固定先の ID を含む
+    全体は識別子が縛る（r2-4・r5-2）。"""
     world = _world("ALLGREEN", org=True)
     kept_check, kept_flow = _org_with_existing_items(world)
     _, out = run(world, *ORG_ARGS)
     run(world, *out["next"]["argv"][3:], "--on", "5")
     body = world.comments[(REPO, 5)][0]["body"]
-    for secret in ("secret-build", "hidden-lint.yml", "c" * 40, '"repository_id":9'):
-        assert secret not in body
+    for secret in ("secret-build", "hidden-lint.yml", "c" * 40, '"repository_id"'):
+        assert secret not in body  # 固定先のリポジトリの ID も載せない（r5-2）
     rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
     assert rec is not None
     flows, checks = (r["parameters"] for r in rec.data(rp.ADDED_RULES))
-    assert flows == {"workflows": [{"repository_id": 5, "path": PIN_PATH, "sha": PIN_SHA}]}
+    assert flows == {"workflows": [{"path": PIN_PATH, "sha": PIN_SHA}]}
     assert [c["context"] for c in checks["required_status_checks"]] == ["ndf-release-config"]
     (b,) = out["outputs"]["changes"]
     assert rec.raw(rp.CHANGE) == b["change"] and kept_flow in b["added"][0]["parameters"]["workflows"]

@@ -307,50 +307,30 @@ def test_5099_an_org_reach_is_incomplete_when_the_token_cannot_list_every_reposi
     assert not got.complete
 
 
-def _comments_server(nodes: list) -> RouteServer:
-    data = {"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}}}
-    return RouteServer({("POST", "/graphql"): [httpx.Response(200, json=data)]})
+def test_5099_comments_since_asks_github_to_narrow_by_the_time() -> None:
+    """一覧の絞り込みは GitHub に任せる（`since` を付けて読む）。時刻が無ければ付けない。"""
+    rows = [{"id": 11, "node_id": "IC_11", "body": "b"}]
+    server = RouteServer({("GET", f"/repos/{REPO}/issues/7/comments"): [httpx.Response(200, json=rows)] * 2})
+    assert github_rules.comments_since(hub(REPO, server), 7, "2026-12-02T00:00:00Z") == rows
+    assert server.sent("GET")[0].url.params["since"] == "2026-12-02T00:00:00Z"
+    github_rules.comments_since(hub(REPO, server), 7)
+    assert "since" not in server.sent("GET")[1].url.params
 
 
-def test_5099_comment_edits_reads_the_edit_fields_and_drops_comments_without_them() -> None:
+def test_5099_comment_edits_of_reads_the_edit_fields_by_node_id_and_drops_comments_without_them() -> None:
     node = {
         "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
         "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
     }  # fmt: skip
     no_created = {**node, "comment_id": 12, "created_at": None}
     no_edit = {k: v for k, v in node.items() if k != "last_edited_at"} | {"comment_id": 13}
-    got = github_rules.comment_edits(hub(REPO, _comments_server([node, no_created, no_edit])), 7)
+    server = RouteServer({("POST", "/graphql"): [httpx.Response(200, json={"data": {"nodes": [node, no_created, no_edit]}})]})
+    got = github_rules.comment_edits_of(hub(REPO, server), [{"node_id": f"IC_{n}"} for n in (11, 12, 13)])
     assert [c["comment_id"] for c in got] == [11, 12]
     assert got[0] == dict(zip(github_rules.EDIT_KEYS, (11, "alice", 5, "b", "u", None, False, "2026-12-02T00:00:00Z")))
     assert got[1]["created_at"] is None
-
-
-def test_5099_newest_comment_pages_walk_back_from_the_newest_and_stop_when_the_caller_stops() -> None:
-    node = {
-        "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
-        "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
-    }  # fmt: skip
-
-    def page(nodes: list, earlier: bool) -> httpx.Response:
-        info = {"hasPreviousPage": earlier, "startCursor": "c" if earlier else None}
-        return httpx.Response(200, json={"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": info}}}}})
-
-    server = RouteServer({("POST", "/graphql"): [page([], True), page([node], True), page([], False)]})
-    walk = github_rules.newest_comment_pages(hub(REPO, server), 7)
-    assert next(walk) == [] and [c["comment_id"] for c in next(walk)] == [11]
-    assert len(server.sent("POST")) == 2  # 呼び手がやめれば、さらに古いページは読まない
-    assert b"comments(last: 100, before: $before)" in server.sent("POST")[0].content
-    capped = RouteServer({("POST", "/graphql"): [page([], True)]})
-    assert list(github_rules.newest_comment_pages(hub(REPO, capped), 7, pages=2)) == [[], []]
-
-
-def test_5099_comment_edits_stops_past_the_page_limit_it_is_given() -> None:
-    data = {
-        "data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c"}}}}}
-    }
-    server = RouteServer({("POST", "/graphql"): [httpx.Response(200, json=data)] * 3})
-    with pytest.raises(github_rules.GitHubError):
-        github_rules.comment_edits(hub(REPO, server), 7, pages=2)
+    assert b"IC_11" in server.sent("POST")[0].content and len(server.sent("POST")) == 1
+    assert github_rules.comment_edits_of(hub(REPO, server), []) == [] and len(server.sent("POST")) == 1
 
 
 @pytest.mark.parametrize(
