@@ -12,6 +12,7 @@ import json
 import subprocess
 import sys
 from collections import defaultdict
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,12 @@ def scan(sources: list[Source], rules: dict[str, Any]) -> dict[Path, list[tuple[
 
 
 def run_ruff(rules: dict[str, Any], paths: list[Path]) -> list[dict[str, Any]]:
-    """ruff を起動し、JSON の結果（指摘の並び）を返す。起動できない・止まった・読めないときは `CheckError`。"""
+    """ruff を起動し、JSON の結果（指摘の並び）を返す。無い・起動できない・止まった・読めないときは `CheckError`。
+
+    `python -m ruff` は ruff が無くても終了コード 1（指摘ありと同じ）で終わるため、起動の前に同じインタプリタで探す（#5081）。
+    """
+    if find_spec("ruff") is None:
+        raise CheckError(f"ruff が無い: {sys.executable} の環境に ruff を入れる")
     try:
         done = subprocess.run(command(rules, paths), capture_output=True, text=True, check=False)
     except OSError as exc:

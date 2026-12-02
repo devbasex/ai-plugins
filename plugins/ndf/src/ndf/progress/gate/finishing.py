@@ -25,6 +25,7 @@ from ndf.progress import (
     command,
     definition,
     delivery_decide,
+    design_record,
     invoke,
     model,
     redo,
@@ -447,6 +448,9 @@ def _finish_drafts(
         payload["judged"] = {"step": step.id, "report": report}
         if report is not None:
             outputs = {**outputs, model.MVV_KEY: report["outputs"][model.MVV_KEY]}
+    if held and design_record.applies(v.snap, read.stage):
+        # 承認資料に載せる記録は `finish` の時点で組む。組めなければ回答待ちに入らず断る（足りない値の名前を返す）
+        payload[design_record.HELD_KEY] = design_record.from_outputs(outputs)
     kind = FINISH_HELD if held else "manual_finished"
     done = model.EventDraft(kind, command.ACTOR, a.stage, reason=a.reason, payload=payload, rev=v.rev)
     draft, dropped = stages.outputs_draft(read.stage, v.rev, outputs, command.ACTOR)
@@ -596,6 +600,9 @@ def _cmd_check(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, A
         return result.stopped(
             command.TOOL, "refused", f"{a.stage} の出力が規約に合わない: {'; '.join(read.errors)}", metrics=metrics, items=missing
         )
+    if stage.gates and design_record.applies(run.read(st, a.machine_id).snap, stage):
+        # `finish` が回答待ちへ載せる承認の記録を、同じ関数で組めるかを確かめる（HEAD の不一致などを `finish` の前に知らせる）
+        design_record.from_outputs(read.outputs)
     _, dropped = stages.keep_declared(stage.outputs, read.outputs)
     st.warnings.extend(_generated_warnings(read))
     st.warnings.extend(f"工程 {a.stage} の定義の outputs に無いキーを finish が捨てる: {k}" for k in dropped)

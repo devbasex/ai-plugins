@@ -112,9 +112,9 @@ graph TD
 | 手順で実行した結果（`parity/field/runs.md`、新設） | 検証の手順で機能を実行したときの根拠。実行 1 回に見出し 1 つ（`run-1` から連番）を持つ |
 | 一覧と判定（`parity/field/report.py`、新設） | 記録の読み込み、行ごとの今の結果の導出、一覧の出力、欠けの判定 |
 | 形（`parity/schema.json`・`parity/table.py`） | 記録と対象のファイルの形を足し、形の検証を一覧のコマンドからも呼べるようにする |
-| テスト（`tests/test_field.py`、新設） | 不変条件と判定の振る舞いをテストで確認する |
+| テスト（`scripts/ndf-next-parity/tests/test_field.py`、新設） | 不変条件と判定の振る舞いをテストで確認する |
 | ルートの `conftest.py` | 収集から外す対象を、ルートの環境ではテストが成功しない 2 ファイルに絞る |
-| テストの `conftest.py`（`tests/conftest.py`） | 収集の範囲を説明する docstring を、変えた後の収集の範囲に合わせる |
+| テストの `conftest.py`（`scripts/ndf-next-parity/tests/conftest.py`） | 収集の範囲を説明する docstring を、変えた後の収集の範囲に合わせる |
 | 対応表の説明（`README.md`） | 記録の形・根拠にできるもの・コマンドを足す |
 | 確定仕様（`docs/specifications/ndf-rebuild-review-scope.md`） | 対応表のテストが CI で走ることに合わせる |
 

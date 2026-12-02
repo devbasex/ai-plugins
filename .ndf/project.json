@@ -7,6 +7,20 @@
     },
     "suites": [
       {
+        "name": "pytest-ndf",
+        "runner": "pytest",
+        "command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
+        "scope_command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf {paths} -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
+        "junit": ".ndf/tmp/junit-ndf.xml",
+        "needs": [],
+        "paths": [
+          "plugins/ndf"
+        ],
+        "ci_jobs": [
+          ".github/workflows/pytest.yml"
+        ]
+      },
+      {
         "name": "pytest",
         "runner": "pytest",
         "command": "uv run --frozen --project . --all-extras pytest . -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit.xml",
