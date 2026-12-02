@@ -7,6 +7,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -330,6 +331,31 @@ def test_read_only_reads_committed_rows_while_a_writer_holds_the_db(root):
         with store.open_existing(url, root, read_only=True) as st:
             assert _machine_names(st) == ["a"]
         conn.rollback()
+
+
+def test_read_only_connection_waits_until_the_deadline(root, monkeypatch):
+    """読み取り専用の接続は busy の待ちに締め切りまでの残りを渡し、締め切りが無ければ `busy_timeout` を渡す。
+
+    WAL の共有メモリを作り直す読み手がいる間、同時に開いたほかの読み手は busy になる。待ち 0 秒の接続では読み手どうしで
+    読めない計画を作る（PR 5131 の CI）。時計と接続を差し替え、実際のロック待ちをせずに渡す値だけを確かめる。"""
+    url = _ready(root)
+    monkeypatch.setattr(store.store_deadline, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    waits: list[float] = []
+    real_connect = sqlite3.connect
+
+    def spy(database, *args, **kwargs):
+        if str(database).endswith("?mode=ro"):
+            waits.append(kwargs["timeout"])
+        return real_connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(store.sqlite3, "connect", spy)
+    seen: dict[float | None, set[float]] = {}
+    for deadline in (107.5, None):
+        waits.clear()
+        with store.open_existing(url, root, deadline=deadline, read_only=True) as st:
+            assert _machine_names(st) == ["a"]
+        seen[deadline] = set(waits)
+    assert seen == {107.5: {7.5}, None: {limits.seconds(store.BUSY_TIMEOUT)}}
 
 
 def test_read_only_refuses_writes(progress_url, root):
