@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github_merge
+from ndf.adapters import github_merge, github_queue
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
@@ -151,7 +151,7 @@ class MergeHub:
         return list(self.runs_of.get((workflow, head_sha), []))
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-        if "history(" in query:
+        if query == github_queue.HISTORY_QUERY:
             return self._commit_history(variables or {})
         self.calls.append("timeline")
         if self.timeline is None:

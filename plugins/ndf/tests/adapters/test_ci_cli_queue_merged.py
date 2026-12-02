@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from ndf import ci_plan, ci_queue
+from ndf.adapters import github_merge
 from ndf.adapters.github import GitHubError
 
 import merge_hub
@@ -290,13 +291,19 @@ def test_5099_a_merge_whose_latest_binding_is_another_approval_is_unknown(monkey
 
 
 def test_5099_a_rejection_of_another_presentation_is_not_reported_as_the_revocation(monkeypatch) -> None:
-    """r1-3: 提示を出し直した後の、別の提示への却下は、マージに使った承認の取り消しとして報告せず `unknown`。"""
+    """r1-3: 提示を出し直した後の、別の提示への承認を却下に変えても、マージに使った承認の取り消しとして報告せず `unknown`。"""
     from ndf.core.approval_words import REJECTED
+    from ndf.core.branch_strategy import Strategy
+    from ndf.domains.release import trail
+
+    from .test_ci_cli_target import _material
 
     hub, bound, section = _setup(monkeypatch)
     w = _waiting(hub, bound)
+    again = _bound(hub, section, reask=True)
     hub.now += 10
-    _bound(hub, section, value=REJECTED, reask=True)
+    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(_material()), int(again[3]), int(again[5]))
+    trail.answer(hub, 7, REJECTED, "user", shown, Strategy(section))
     assert ci_queue.revoked_before(w, merge_hub.iso(hub.now + 5)) == "unknown"
 
 
@@ -339,32 +346,24 @@ def test_5099_an_entry_merged_before_it_was_taken_out_unbound_gives_the_same_res
 
 
 def test_5099_a_merge_while_taking_out_a_voided_entry_is_reconciled_in_the_command(monkeypatch) -> None:
-    """r1-6: 監視中に承認の失効を読み、外す途中でマージが確定したら、マージ結果の確認を利用者に求めず、コマンドの中で突き合わせる。"""
-    from .test_ci_cli_queue_self import _run as _run_self
+    """r1-6: 承認の失効を読んで項目を外す途中でマージが確定したら（外す結果が `merged`）、マージ結果の確認を利用者に求めず、
+    コマンドの中で突き合わせた成功を返す。"""
+    from ndf.core import merge_approval
 
     hub, bound, section = _setup(monkeypatch)
     _pre_config(hub, "c1")
-    revoked: list[bool] = []
-
-    def revoke_then_merge(h: merge_hub.MergeHub) -> None:
-        if h.pulls_of[7].queued and not revoked:
-            revoked.append(True)
-            h.now += 10
-            _revoke(h, section, bound)
-
-    original = hub.dequeue
-
-    def merged_first(number: int, entry_at=None, keep=None):  # type: ignore[no-untyped-def]
-        if hub.pulls_of[number].queued:
-            hub.now += 5  # マージは取り消しより後の時刻
-            hub.land_queue(number)
-        return original(number, entry_at, keep)
-
-    hub.on_sleep = revoke_then_merge
-    monkeypatch.setattr(hub, "dequeue", merged_first)
-    found = _run_self(hub, _waiting(hub, bound))
-    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self"
-    assert found["outputs"].get("approval_revoked") is True
+    entry_at = merge_hub.iso(hub.now)
+    trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash"))
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", entry_at))
+    hub.now += 10
+    _revoke(hub, section, bound)
+    hub.now += 5
+    hub.land_queue(7)
+    found = ci_queue._stale_after_release(
+        _waiting(hub, bound), "承認が有効でなくなった", ci_queue.expiry_of(github_merge.DEQUEUE_MERGED, entry_at)
+    )
+    assert found["status"] == "ok" and found["outputs"]["queue_check"] == "self"
+    assert found["outputs"].get("approval_revoked") is True and "config_drift" not in found["outputs"]
 
 
 def test_5099_an_unreadable_merge_time_still_reconciles_the_config(monkeypatch, capsys, last_result) -> None:
