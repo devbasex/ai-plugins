@@ -52,7 +52,7 @@
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `ndf lanes status` の `machine_waits`（起動の待ちの理由と数・マシンの集計） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py`・`hub_decide.py` | リレーハブの判定。判定のたびに上限を読み（`_max_named`）、本数は起動の種類によらず動いているラッパーと要求の `held` の和集合で数える（続きの起動を除く）。置き換えの起動（`hub_decide.replace`）と再起動は元のラッパーを止める前に本数を判定する。`held` にある名前の通常の起動は断る。続きの起動は席を確かめる（`_seated_ok`）。一覧（`listing`）は錠を持つラッパーをすべて載せる |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | `ndf relay cap [--named <数> \| --clear]` と、`ndf relay spawn` の `--replace`・`--seat`・`--seated`・`--held`。通常の `spawn`（`--replace` なし）と `restart` は、登録簿の一覧を読んで `seats.read` へ渡し、返った名前を要求の `held` に、読めなかった理由と読めない計画を結果の `warnings` に載せる（`_lane_seats`）。通常の `spawn` の要求は種別 `spawn-held` で書く |
-| `plugins/ndf/src/ndf/domains/relay/seats.py` | `ndf lanes seats` を 1 回打ち、名前とバージョン 1 の索引の計画の件数を型（`Seats`）にする。リレーは計画のパッケージ（`ndf.progress`）を読み込まないので、計画の側とはこのプロセスでだけつなぐ。子は `bin/ndf` を通さず、今の Python から `ndf.child_command.ndf_command` で打つので、依存の準備（`uv sync`・`uv run`）を繰り返さない。子の出力は UTF-8 で読み、終了コードが 0 でない・文字コードで読めないときは名前を読めなかったものとして扱う |
+| `plugins/ndf/src/ndf/domains/relay/seats.py` | `ndf lanes seats` を 1 回打ち、名前・バージョン 1 の索引の計画の件数・読めなかった計画（`metrics.unreadable`）を型（`Seats`）にする。リレーは計画のパッケージ（`ndf.progress`）を読み込まないので、計画の側とはこのプロセスでだけつなぐ。子は `bin/ndf` を通さず、今の Python から `ndf.child_command.ndf_command` で打つので、依存の準備（`uv sync`・`uv run`）を繰り返さない。子の出力は UTF-8 で読み、終了コードが 0 でない・文字コードで読めないときは名前を読めなかったものとして扱う |
 | `plugins/ndf/contracts/limits/` | `relay.max-named`（6）・`relay.seats`（30 秒）・`parallel-machine.admit-lock`（10 秒）・`parallel-run.poll`（60 秒） |
 
 置き換えの起動の手は、引数の多い関数の検査（PLR0913）に掛からないよう、`launch.spawn` の引数を増やさず別の関数 `launch.replace` に分けてある。上限の読み手を `ndf.contracts` に置くのは、既存の子 D1 が持つパッケージで、`progress` と `domains` のどちらからも依存の向きが逆にならないためである。
