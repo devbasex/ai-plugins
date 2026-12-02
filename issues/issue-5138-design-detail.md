@@ -411,7 +411,7 @@ plugins/ndf/
 | `child_config_dir` | `domains/relay/account_registry.py` | 新設 | `(store: Path, name: str, pending: bool = False) -> Path` | 本登録は `abspath(store)/<名前>`、`pending` は `abspath(store)/.pending-<名前>/config`。symlink を解かない |
 | `pending_dir` | 同上 | 変更 | `(store: Path, name: str) -> Path` | `account_login` から移す。定数 `PENDING_CONFIG` も同じ場所へ移す（`child_config_dir` が `account_login` を参照して循環しないため） |
 | `check_name` | `domains/relay/account_login.py` | 変更 | `(store: Path, name: str) -> None` | macOS を断る分岐を消す |
-| `_start` | 同上 | 変更 | `(store, name, environ, now) -> Added` | 子の環境へ `child_config_dir(pending=True)` を渡す。macOS では登録の排他（`locked(store, name)`）を取り、前の途中の状態を捨て、途中のディレクトリを作ってから、ログインの子を起動する前に `item_absent(途中の Target)` で同じ名前の項目が無いことを確かめる。捨てて項目を消せないか、確かめが `ok` でなければ、ログインの子を起動せずに止まる（作った途中のディレクトリは捨てる）。排他はログインの子を起動して認可の URL を読み終えるまで持つ |
+| `_start` | 同上 | 変更 | `(store, name, environ, now) -> Added` | 子の環境へ `child_config_dir(pending=True)` を渡す。macOS では登録の排他（`locked(store, name)`）を取り、前の途中の状態を捨て、途中のディレクトリを作ってから、ログインの子を起動する前に `item_absent(途中の Target)` で同じ名前の項目が無いことを確かめる。捨てて項目を消せないか、確かめが `ok` でなければ、ログインの子を起動せずに止まる。確かめで止まるときは、今回作った途中のディレクトリだけを `reg.discard` で消し、Keychain の項目を消す `discard_pending` は呼ばない（見つかった項目は別のアカウントのものかもしれないため）。排他はログインの子を起動して認可の URL を読み終えるまで持つ |
 | `_register` | 同上 | 変更 | `(store, name, config_dir, environ, now, settle=None) -> Added` | ログインの確かめを、Linux は認証ファイル、macOS は `item_read` の `ok` にする。項目が無い・読めなければ `keychain_failure` の文で止まる。読めた中身が `keychain.line_fits` に収まらなければ、`too_long` として確定を始めずに止まる |
 | `_pass_code` | 同上 | 変更 | 変更なし | `finally` の `discard_pending` は、`commit.json` が無いときだけ呼ぶ（下の「`_pass_code` の後始末の条件」） |
 | `add` | 同上 | 変更 | 変更なし | 途中のディレクトリに `commit.json` があれば `_resume` へ進む |
@@ -453,7 +453,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_register` | 途中の項目を読めない・項目なし（`commit.json` なし） | 決定 8 の各結果 | `item_read` の返り | 途中の項目を消し、消せればディレクトリも消して `LoginError` で止まる。登録しない | `summary` に決定 8 の文。原因の種類は表のとおり | 打ち直せる |
-| `_start` | 途中の項目と同じ名前の項目がある・有無を見られない | ハッシュの偶然の一致・利用者が残した項目・ロック | `item_absent` の返り | ログインの子を起動せず、作った途中のディレクトリを捨てて `LoginError` で止まる | `refused` は名前を変えて登録する案内、それ以外は決定 8 の文 | 名前を変えるかロックを解除して再実行する |
+| `_start` | 途中の項目と同じ名前の項目がある・有無を見られない | ハッシュの偶然の一致・利用者が残した項目・ロック | `item_absent` の返り | ログインの子を起動せず、今回作った途中のディレクトリだけを消して `LoginError` で止まる。`discard_pending` は呼ばず、Keychain の項目に触れない。44 以外の失敗は「項目なし」とみなさない | `refused` は名前を変えて登録する案内、それ以外は決定 8 の文 | 名前を変えるかロックを解除して再実行する |
 | `_register` | 途中の項目の中身が 1 行に収まらない | 認証 JSON が大きい | `keychain.line_fits` | `commit.json` を書かず、途中の状態を捨てて `LoginError` で止まる | 決定 8 の「1 行に収まらない」の文。原因の種類は `precondition` | 同じ資格情報では再実行しても同じ結果 |
 | `register_held` | 今の登録が無い名前で、本登録の項目と同じ名前の項目がある・有無を見られない | I19 | `item_absent` の返り | `commit.json` を書かずに `LoginError` で止まる。`_pass_code` が途中の状態を捨てる | 名前を変えて登録するよう案内 | 名前を変えて再実行する |
 | `register_held` | 本登録の項目へ書けない | 決定 8 の各結果 | `item_write` の返り | `commit.json`（`stage=started`）・途中の項目・途中のディレクトリを残して `LoginError` で止まる | `summary` に決定 8 の文 | 同じ名前の `account add` で確定を続ける |
@@ -510,7 +510,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `child_config_dir` | 相対パスの保存先でも 5 つの呼び手が同じ文字列を使う | symlink を解かない | — |
 | `register_held` | macOS で本登録の項目に資格情報があり、途中の項目が無く、一覧に載る。2 つ目を登録しても 1 つ目の項目は変わらない | 確定の各時点（`commit.json` の後・項目へ書いた後・途中の項目を消した後・登録し直しで設定のファイルを 1 つ移した後・`account.json` の後）で止めて `account add` を打ち直すと登録済みになり、移った設定のファイルが残る。期限を過ぎても `sweep_pending` は確定の途中のディレクトリを捨てず、確定が済んだディレクトリは消す | 同じ名前の項目がある・書けない・消せない。途中の項目を消した直後（`stage=placing` を書く前）で止めた打ち直しは、途中の項目が無くても削除を成功とみなして登録済みになる |
-| `_start` | 同じ名前の項目が無ければログインの子を起動する | 別のアカウントの項目と途中の項目の名前を重ねると、ログインの子を起動せずに `refused` | ロックで有無を見られなければログインの子を起動しない |
+| `_start` | 同じ名前の項目が無ければログインの子を起動する | 別のアカウントの項目と途中の項目の名前を重ねると、ログインの子を起動せずに `refused`。このとき見つかった項目は消えず、途中のディレクトリだけが消える | ロック・打ち切りで有無を見られなければ、項目なしとみなさずにログインの子を起動しない |
 | `_pass_code` | 成功で途中の状態が消える | 本人の確かめの失敗（`commit.json` の前）は途中の状態を捨てる | `item_write` の失敗を `_pass_code` の外へ伝えると、途中の項目・途中のディレクトリ・`commit.json` が残る |
 | `_resume` | `stage` ごとに続きから登録済みになる | `stage=started` で途中の項目が無ければ、`commit.json` と途中のディレクトリが消え、続けて打つ `account add <名前>` が 1 回目としてログインを始める。今の登録があれば `needs_relogin` が残り、無ければ本登録の項目が消える | 読み取りのロックでは何も消さない |
 | `_register` | 項目あり | 予備のファイルだけがあっても登録しない | 36・128・44・起動できない・打ち切りがどれも登録せず、決定 8 の文と原因の種類 |
