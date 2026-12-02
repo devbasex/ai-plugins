@@ -801,6 +801,25 @@ def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueuein
     assert found["kind"] == "refused" and word in found["cause"]["detail"] and hub.enqueued == []
 
 
+def test_5099_a_complete_configuration_does_not_read_the_earlier_entries(monkeypatch, capsys, last_result) -> None:
+    """照らせる構成がそろうとき、キューの検査が照らすので、前に並ぶ項目の確認（キューの項目と変更ファイルの読み取り）を足さない（退行しない）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    hub.ahead, hub.changes = [(8, "b" * 40)], {8: [".ndf/project.json"]}
+    assert _run(_merge_cmd(*_bound(hub, section)), capsys, last_result)["kind"] == "ok"
+    assert hub.enqueued == [7] and "queue_items" not in hub.calls and "pull_files" not in hub.calls
+
+
+def test_5099_approved_config_alone_is_refused_without_reading_the_rules(monkeypatch, capsys, last_result) -> None:
+    """`--approved-config` だけで `--presentation` と `--approval` が無い呼び出しは、承認に結び付けられないので、アサーション違反で異常終了せず
+    `refused` で止まる。停止理由に足りない引数を書く（届け先が手動だけなので承認の判定は通り、方式の確かめまで進む）。"""
+    section = _section(deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    found = _run(_merge_cmd("--approved-config", "c1"), capsys, last_result)
+    assert found["kind"] == "refused" and "--presentation" in found["cause"]["detail"] and "--approval" in found["cause"]["detail"]
+    assert hub.enqueued == [] and hub.merged == [] and "branch_rules" not in hub.calls
+
+
 def test_4795_a_pinned_definition_that_does_not_run_the_check_is_refused(monkeypatch, capsys, last_result) -> None:
     """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ照らせない構成として止まる。"""
     section = _section()

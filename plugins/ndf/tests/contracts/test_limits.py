@@ -94,6 +94,7 @@ _SCHEMA_VALUE_KEYS = (
     "requeue",
     "binding_seconds",
     "earlier_removals",
+    "files_retries",
     "retry",
     "reopen",
     "listed_seconds",

@@ -115,6 +115,12 @@ class MergeHub:
     commits_of: dict[str, list[dict]] = field(default_factory=dict)
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
+    # --- 偽のキューの先行項目（#5099）: 自分（PR 7）より前に並ぶ他の PR の（番号, HEAD）の並びと、PR ごとの変更ファイルのパス ---
+    ahead: list[tuple[int, str]] = field(default_factory=list)
+    changes: dict[int, list[str]] = field(default_factory=dict)
+    # 先行項目の読み取りを失敗させるか（キューの一覧・変更ファイルのそれぞれ）
+    queue_read_fails: bool = False
+    files_read_fails: bool = False
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
@@ -129,6 +135,17 @@ class MergeHub:
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")
         return self.timeline
+
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """キューの項目の読み取り（`github_queue.queue_items`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""
+        self.calls.append("queue_items")
+        if self.queue_read_fails:
+            raise GitHubError("キューを読めない（偽の失敗）")
+        rows = [(n, h, iso(self.now)) for n, h in self.ahead]
+        rows += [(n, p.head_sha, self.entries[n]) for n, p in self.pulls_of.items() if p.queued and n in self.entries]
+        nodes = [{"position": i + 1, "enqueuedAt": at, "pullRequest": {"number": n, "headRefOid": h}} for i, (n, h, at) in enumerate(rows)]
+        entries = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+        return {"repository": {"mergeQueue": {"entries": entries}}}
 
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
@@ -210,6 +227,9 @@ class MergeHub:
             if text is None:
                 raise GitHubError("定義が無い（偽の 404）", status=404)
             return {"content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+        pulled = re.fullmatch(rf"/repos/{self.repo}/pulls/(\d+)(/files)?", path)
+        if pulled is not None and int(pulled.group(1)) in self.changes:
+            return self._pull_files(int(pulled.group(1)), bool(pulled.group(2)))
         if "/git/commits" in path:
             # 早送りのマージのコミット（読んだ head の木と、作ったコミット）
             return {"tree": {"sha": "e" * 40}} if method == "GET" else {"sha": "d" * 40}
@@ -243,6 +263,17 @@ class MergeHub:
             return github_merge.Dequeued(github_merge.DEQUEUE_FAILED, cause=self.dequeue_cause, retry_after=self.dequeue_retry_after)
         self.leave_queue(number)
         return github_merge.Dequeued(github_merge.REMOVED, None, now)
+
+    def _pull_files(self, number: int, listing: bool) -> Any:
+        """先行 PR の本体（HEAD・マージ先の最新のコミット・変更ファイルの総数）か、変更ファイルの一覧（`github_queue.pull_files`）の応答。"""
+        self.calls.append("pull_files")
+        if self.files_read_fails:
+            raise GitHubError("変更ファイルを読めない（偽の失敗）")
+        paths = self.changes[number]
+        if listing:
+            return [{"filename": p, "status": "modified"} for p in paths]
+        head = dict(self.ahead).get(number, HEAD)
+        return {"head": {"sha": head}, "base": {"ref": "main", "sha": "f" * 40}, "changed_files": len(paths)}
 
     def leave_queue(self, number: int) -> None:
         """PR をキューから外す（キューの検査で外れた場合も同じ）。"""

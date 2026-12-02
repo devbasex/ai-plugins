@@ -23,6 +23,9 @@ from ndf.adapters.github_rules import REQUIRED_RULE, MethodFacts
 from ndf.adapters.publish import Publisher
 
 DIRECT, STRICT, QUEUE = "direct", "strict", "merge-queue"
+# `merge-queue` の承認と設定を照らす経路。`CHECKED` はキューの検査（`ndf ci queue-check`）、`SELF` は NDF だけで照らす経路（#5099）。
+# 追加の記録の「経路:」の値と結果の `outputs.queue_check` の値でもある
+CHECKED, SELF = "checked", "self"
 # 早送りの `merge.commit` の値（`rebase` はマージのコミットを作らずに head そのものへ進める）
 REBASE, SQUASH, MERGE = "rebase", "squash", "merge"
 
