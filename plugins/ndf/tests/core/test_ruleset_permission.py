@@ -15,7 +15,8 @@ CURRENT = [{"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREE
 ADDED = [{"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}}]
 
 
-REACH = {"conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, "repos": ["o/r"]}
+REACH = rp.RulesetReach(conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, repos=("o/r",), complete=True)
+ANSWERED_AT = "2026-12-02T10:00:00+09:00"
 ORIGINAL_SHA = "e" * 64
 EVIDENCE_URL = "https://github.com/o/r/pull/1#issuecomment-1"
 
@@ -27,14 +28,14 @@ def _shown(scope=REPO_SCOPE, change="c1", **kw):
 
 
 def _given(shown_hash, scope=REPO_SCOPE, change="c1", route="chat", **kw):
-    fields = {"by": "alice", "answered_at": "2026-12-02 10:00", "original_sha256": ORIGINAL_SHA}
+    fields = {"by": "alice", "answered_at": ANSWERED_AT, "original_sha256": ORIGINAL_SHA}
     if route != "chat":
         fields = {"by": "alice", "evidence": EVIDENCE_URL}
     fields.update(kw)
     return rp.Given(shown_hash=shown_hash, change=change, scope=scope, route=route, **fields)
 
 
-def _evidence_ok(url, by, shown_hash, change, scope):
+def _evidence_ok(url, by, shown_hash, change, scope, answer):
     return url == EVIDENCE_URL
 
 
@@ -42,8 +43,8 @@ def _trusted(comments, shown_hash, change, scope, admins, verify=_evidence_ok):
     return rp.trusted_permission(comments, shown_hash, change, scope, admins, verify)
 
 
-def _comment(body, cid=1, author="alice", author_id=10, edited=None, created_edit=False):
-    return rp.CommentEdit(cid, author, author_id, body, f"https://x/{cid}", edited, created_edit)
+def _comment(body, cid=1, author="alice", author_id=10, edited=None, created_edit=False, created_at="2026-12-02T01:00:00Z"):
+    return rp.CommentEdit(cid, author, author_id, body, f"https://x/{cid}", edited, created_edit, created_at)
 
 
 def _admins(*names):
@@ -75,19 +76,19 @@ def test_change_id_same_input_same_value_and_differs_by_each_part():
 def test_change_id_follows_reach_even_when_rules_do_not_change():
     """規則を変えずに適用範囲（条件・対象のリポジトリ）が広がれば、別の識別子になる（既存の許可が効かない）。"""
     base = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
-    wider = {**REACH, "repos": ["o/r", "o/other"]}
+    wider = REACH._replace(repos=["o/r", "o/other"])
     assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, wider)
-    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, {**REACH, "conditions": {"ref_name": {"include": ["~ALL"]}}})
-    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, {"repos": ["o/r"], "conditions": REACH["conditions"]})
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH._replace(conditions={"ref_name": {"include": ["~ALL"]}}))
+    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, rp.RulesetReach(REACH.conditions, ["o/r"], True))
 
 
 def test_reach_lists_of_strings_are_order_independent():
     """リポジトリ・ブランチの列挙順が変わっても、適用範囲のハッシュと識別子は同じ。"""
-    a = {"repos": ["o/a", "o/b"], "conditions": {"ref_name": {"include": ["x", "y"]}}}
-    b = {"repos": ["o/b", "o/a"], "conditions": {"ref_name": {"include": ["y", "x"]}}}
+    a = rp.RulesetReach({"ref_name": {"include": ["x", "y"]}}, ["o/a", "o/b"], True)
+    b = rp.RulesetReach({"ref_name": {"include": ["y", "x"]}}, ["o/b", "o/a"], True)
     assert rp.reach_digest(a) == rp.reach_digest(b)
     assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, a) == rp.change_id(REPO_SCOPE, CURRENT, ADDED, b)
-    assert rp.reach_digest(a) != rp.reach_digest({**a, "repos": ["o/a"]})
+    assert rp.reach_digest(a) != rp.reach_digest(a._replace(repos=["o/a"]))
 
 
 def test_change_id_includes_removed_checks_of_change_c():
@@ -129,11 +130,11 @@ def test_parse_record_rejects_wrong_marker_missing_field_and_non_leading_marker(
 def test_values_cannot_inject_lines():
     """値の改行で別の欄を偽造しても、欄は書いた値のまま。"""
     shown_hash = "h" * 64
-    rec = rp.parse_ruleset_record(
-        rp.render_permission(_given(shown_hash, answered_at="10:00\n識別子: evil\n提示のハッシュ: other")), rp.PERMISSION_MARK
-    )
+    rec = rp.parse_ruleset_record(rp.render_permission(_given(shown_hash, by="a\n識別子: evil\n提示のハッシュ: other")), rp.PERMISSION_MARK)
     assert rec is not None
     assert rec.fields["識別子"] == "c1" and rec.fields["提示のハッシュ"] == shown_hash
+    with pytest.raises(ValueError):
+        rp.render_permission(_given(shown_hash, answered_at="10:00\n識別子: evil\n提示のハッシュ: other"))
     shown = rp.parse_ruleset_record(rp.render_presentation(_shown(impact="x\n足す規則: []\n影響: y")), rp.PRESENTATION_MARK)
     assert shown is not None and shown.lossless("影響") == "x\n足す規則: []\n影響: y"
     assert shown.data("足す規則") == ADDED
@@ -214,7 +215,7 @@ def test_trusted_permission_refuses(case):
         elif case == "gate_without_evidence":
             body = rp.render_permission(_given(H, route="design_gate", evidence=""))
         elif case == "chat_without_quote":
-            body = rp.render_permission(_given(H, answered_at=""))
+            body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("回答の抜粋: "))
         elif case == "chat_with_evidence":
             body = rp.render_permission(_given(H, evidence="https://x/e"))
         elif case == "chat_without_original_hash":
@@ -252,7 +253,7 @@ def test_gate_evidence_is_verified_by_caller_with_approver_hash_and_target():
     c = _comment(rp.render_permission(_given(H, route="design_gate")))
     calls = []
 
-    def verify(url, by, shown_hash, change, scope):
+    def verify(url, by, shown_hash, change, scope, answer):
         calls.append((url, by, shown_hash, change, scope))
         return True
 
@@ -299,13 +300,13 @@ def test_chat_statement_binds_hash_change_target_and_approver():
 
 def test_chat_posts_only_the_approval_excerpt_and_hash_of_the_original():
     """コメントへ載せるのは承認の文と日時だけ。回答の全文は載せず、アクセスを制限した保存先に置いてハッシュで結ぶ。"""
-    body = rp.render_permission(_given(H, answered_at="2026-12-02 10:00"))
+    body = rp.render_permission(_given(H))
     rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
     assert rec is not None
-    assert rec.lossless("回答の抜粋") == rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n2026-12-02 10:00"
+    assert rec.lossless("回答の抜粋") == rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n" + ANSWERED_AT
     assert rec.fields["原文のハッシュ"] == ORIGINAL_SHA
     assert "回答の原文" not in body
-    longer = body.replace("\\n2026-12-02 10:00", "\\n2026-12-02 10:00\\n機密の相談内容")
+    longer = body.replace("\\n" + ANSWERED_AT, "\\n" + ANSWERED_AT + "\\n機密の相談内容")
     assert longer != body and _trusted([_comment(longer)], H, "c1", REPO_SCOPE, _admins("alice")) is None
 
 
@@ -476,7 +477,7 @@ def test_removed_checks_belong_to_change_c_only(kind, removed):
 
 
 def test_presentation_hash_follows_reach_hash():
-    other = _shown(reach={**REACH, "repos": ["o/r", "o/x"]})
+    other = _shown(reach=REACH._replace(repos=["o/r", "o/x"]))
     assert rp.presentation_hash(rp.render_presentation(_shown())) != rp.presentation_hash(rp.render_presentation(other))
 
 
@@ -501,3 +502,88 @@ def test_before_json_is_posted_only_where_disclosure_is_confirmed_restricted():
 )
 def test_before_disclosable(scope, private, expect):
     assert rp.before_disclosable(scope, private) is expect
+
+
+def _gate_comment(cid, created_at):
+    return _comment(rp.render_permission(_given(H, route="design_gate")), cid=cid, created_at=created_at)
+
+
+def test_gate_evidence_verifier_receives_the_answer_comment_and_route():
+    """同じ証跡の URL を指す回答が複数あっても、呼び手は回答ごとの ID・作成時刻・経路で区別して照合できる（r6-3）。"""
+    seen = []
+
+    def verify(url, by, shown_hash, change, scope, answer):
+        seen.append(answer)
+        return answer.created_at > "2026-12-02T00:30:00Z"  # 証跡（00:30）より後に書かれた回答だけを数える
+
+    early, late = _gate_comment(5, "2026-12-02T00:10:00Z"), _gate_comment(3, "2026-12-02T01:00:00Z")
+    got = rp.trusted_permission([early, late], H, "c1", REPO_SCOPE, _admins("alice"), verify)
+    assert got is not None and got.comment_id == 3
+    assert seen == [
+        rp.Answer(5, "https://x/5", "2026-12-02T00:10:00Z", "design_gate"),
+        rp.Answer(3, "https://x/3", "2026-12-02T01:00:00Z", "design_gate"),
+    ]
+
+
+def test_gate_answer_without_creation_time_is_not_counted():
+    """作成時刻が無い回答は、証跡が回答より前にあるかを照合できないので数えない（照合の手段も呼ばない）。"""
+    asked = []
+    c = _gate_comment(1, None)
+    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), lambda *a: asked.append(a) or True) is None
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    "reach",
+    [
+        None,
+        {"conditions": {}, "repos": ["o/r"]},  # 型が違う（取得が済んだかを表せない）
+        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, ["o/r"], False),  # 途中までの一覧
+        rp.RulesetReach(None, ["o/r"], True),  # 条件を取得できていない
+        rp.RulesetReach({"ref_name": {}}, None, True),  # 適用先を取得できていない
+        rp.RulesetReach({"ref_name": {}}, [], True),  # 適用先が 0 件（対象のリポジトリすら無い）
+        rp.RulesetReach({"ref_name": {}}, ["o/r", None], True),  # 不明な適用先
+        rp.RulesetReach({"ref_name": {}}, ["o/r", ""], True),
+    ],
+)
+def test_unresolved_reach_stops_before_making_an_id_or_presentation(reach):
+    """適用先を全部解決できたときだけ識別子と提示を作る。取得漏れ・不明な適用先はハッシュにせず止まる（r6-4）。"""
+    with pytest.raises(rp.UnresolvedReach):
+        rp.change_id(REPO_SCOPE, CURRENT, ADDED, reach)
+    with pytest.raises(rp.UnresolvedReach):
+        rp.render_presentation(_shown(reach=reach))
+    with pytest.raises(rp.UnresolvedReach):
+        rp.reach_digest(reach)
+
+
+@pytest.mark.parametrize(
+    "given, expect",
+    [
+        ("2026-12-02T10:00:00+09:00", "2026-12-02T10:00:00+09:00"),
+        ("2026-12-02T01:00:00Z", "2026-12-02T01:00:00+00:00"),
+        ("2026-12-02 10:00+09:00", "2026-12-02T10:00:00+09:00"),
+        ("2026-12-02T10:00:00.123456+09:00", "2026-12-02T10:00:00+09:00"),
+    ],
+)
+def test_answered_at_is_parsed_and_written_in_one_format(given, expect):
+    """回答の日時は日時として解析し、秒までの ISO 8601（時差付き）で書く（r6-5）。"""
+    rec = rp.parse_ruleset_record(rp.render_permission(_given(H, answered_at=given)), rp.PERMISSION_MARK)
+    assert rec is not None and rec.lossless("回答の抜粋").split("\n")[1] == expect
+
+
+@pytest.mark.parametrize("value", ["", "   ", "昨日", "10:00", "2026-12-02", "2026-12-02 10:00", "2026-12-02T10:00:00+09:00 追記"])
+def test_answered_at_that_is_not_a_timezone_aware_datetime_is_refused(value):
+    """日時でない文字列・時差の無い日時は書かない（r6-5）。"""
+    with pytest.raises(ValueError):
+        rp.render_permission(_given(H, answered_at=value))
+
+
+@pytest.mark.parametrize("second", ["昨日の夜", "2026-12-02 10:00", "2026-12-02T10:00:00.5+09:00", "2026-12-02T01:00:00Z"])
+def test_chat_record_whose_time_line_is_not_the_written_format_is_not_trusted(second):
+    """抜粋の 2 行目が決めた形式の日時でない記録は、許可として数えない（r6-5）。"""
+    body = rp.render_permission(_given(H))
+    rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
+    assert rec is not None
+    forged = body.replace(rec.fields["回答の抜粋"], rp._code_span(rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n" + second))
+    assert forged != body
+    assert _trusted([_comment(forged)], H, "c1", REPO_SCOPE, _admins("alice")) is None

@@ -4,7 +4,8 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 結び付けるために使う。記録の行の形（`見出し: 値`）は `core.merge_approval` と同じにする。
 
 - 変更の識別子（`change_id`）: 対象のルールセットの今の規則・足す規則・実際の適用範囲（条件と対象のリポジトリ・ブランチ）・
-  外すチェック（変更 C）から作る。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば、既存の許可は効かない）
+  外すチェック（変更 C）から作る。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば、既存の許可は効かない）。
+  適用範囲は全部を解決できたもの（`RulesetReach` の `complete` が真）だけを受け、取得漏れがあれば `UnresolvedReach` で止まる
 - 提示のハッシュ（`presentation_hash`）: 提示のコメントの本文の SHA-256。回答がそれを持つので、利用者が見た差分に結び付く
 - 信用の判定（`trusted_permission`・`trusted_record`）: 編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）
   ・書き手と承認者がともに管理者（許可）か実行アカウント（意図・結果）・提示のハッシュ・識別子・対象が一致する記録だけを数える
@@ -19,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
@@ -64,7 +66,8 @@ class Scope(NamedTuple):
 
 
 class CommentEdit(NamedTuple):
-    """GraphQL で読んだコメント。`last_edited_at` が `None` で `includes_created_edit` が偽のものだけが編集されていない。"""
+    """GraphQL で読んだコメント。`last_edited_at` が `None` で `includes_created_edit` が偽のものだけが編集されていない。
+    `created_at` はコメントの作成時刻（GraphQL の `createdAt`）。ゲートの回答は、これが無いと証跡と前後を照合できないので数えない。"""
 
     comment_id: int
     author: str
@@ -73,6 +76,29 @@ class CommentEdit(NamedTuple):
     url: str
     last_edited_at: Optional[str]
     includes_created_edit: bool
+    created_at: Optional[str] = None
+
+
+class Answer(NamedTuple):
+    """`verify_evidence` へ渡す、判定中の回答コメント。同じ証跡の URL を指す回答が複数あっても、ID・作成時刻・経路で区別できる。"""
+
+    comment_id: int
+    url: str
+    created_at: str
+    route: str
+
+
+class RulesetReach(NamedTuple):
+    """実際の適用範囲。`conditions` はルールセットの適用条件、`repos` は対象になるリポジトリの全件。
+    `complete` は、呼び手が適用先を最後まで（ページを残さず）取得できたときだけ真にする。"""
+
+    conditions: Any
+    repos: Any
+    complete: bool
+
+
+class UnresolvedReach(ValueError):
+    """適用範囲を全部は解決できていない（取得漏れ・不明な適用先）。識別子も提示も作らず、書き込みの前に止まる。"""
 
 
 class Record(NamedTuple):
@@ -112,8 +138,9 @@ def _decoded(raw: str) -> Any:
 class Shown(NamedTuple):
     """提示に書く欄。`kind` は変更 A・B・C。固定先（B のとき）は 3 つ組で、無ければ空。
 
-    `reach` は実際の適用範囲（ルールセットの適用条件と、対象になるリポジトリ・ブランチ）。`change_id` に渡す値と同じものを渡す。
+    `reach` は実際の適用範囲（`RulesetReach`）。`change_id` に渡す値と同じものを渡す。
     提示にはそのハッシュだけを書く（公開されていないリポジトリ名や条件を、コメントへ出さないため）。
+    `impact` はコメントへそのまま載るので、公開してよい要約（対象のリポジトリ数など）だけを渡す。
     `removed` は変更 C で外すチェック（`{"context": ..., "integration_id": ...}` の配列）。C のときだけ空にできない。"""
 
     scope: Scope
@@ -132,7 +159,7 @@ class Shown(NamedTuple):
 class Given(NamedTuple):
     """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）を持つ。
 
-    `chat` は `answered_at`（回答の日時）と `original_sha256`（回答の全文の SHA-256）を持つ。コメントへ載せるのは承認の文
+    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original_sha256`（回答の全文の SHA-256）を持つ。コメントへ載せるのは承認の文
     （`approval_statement`）と日時だけで、回答の全文は載せない。承認者は、載る範囲をこの文で確認できる。全文は呼び手が
     アクセスを制限した保存先に置き、そのハッシュで結ぶ。"""
 
@@ -195,18 +222,30 @@ def _as_set(value: Any) -> Any:
     return value
 
 
+def _resolved(reach: Any) -> dict:
+    """全部を解決できた適用範囲を、ハッシュに入れる形にする。型が違う・`complete` が偽・条件か適用先が無い・
+    適用先に空や文字列でない値があれば `UnresolvedReach`。"""
+    if not isinstance(reach, RulesetReach) or reach.complete is not True or not isinstance(reach.conditions, Mapping):
+        raise UnresolvedReach("適用範囲を全部は解決できていない")
+    repos = reach.repos
+    if not isinstance(repos, (list, tuple)) or not repos or not all(isinstance(r, str) and r for r in repos):
+        raise UnresolvedReach("適用先のリポジトリを全部は解決できていない")
+    return _as_set({"conditions": dict(reach.conditions), "repos": list(repos)})
+
+
 def reach_digest(reach: Any) -> str:
     """実際の適用範囲（適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。
-    文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。"""
-    return ruleset_digest(_as_set(reach))
+    文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。解決できていなければ `UnresolvedReach`。"""
+    return ruleset_digest(_resolved(reach))
 
 
 def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str:
     """変更の識別子（16 桁）。対象と今の規則・足す規則・実際の適用範囲・外すチェックのハッシュを連結して、もう一度ハッシュを取る。
-    提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。"""
+    提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。
+    `reach` を全部は解決できていなければ（`RulesetReach` でない・`complete` が偽など）、ハッシュにせず `UnresolvedReach` を投げる。"""
     parts = [
         ruleset_digest([_scope_key(scope), list(current)], 64),
-        *(ruleset_digest(v, 64) for v in (list(added), _as_set(reach), list(removed))),
+        *(ruleset_digest(v, 64) for v in (list(added), _resolved(reach), list(removed))),
     ]
     return ruleset_digest("".join(parts))
 
@@ -240,6 +279,15 @@ def _scope_lines(scope: Scope) -> list[str]:
 
 def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
     return f"{mark}\n## {title}\n\n" + "\n".join(lines) + "\n" + tail
+
+
+def _iso_time(value: str) -> Optional[str]:
+    """時差付きの日時を、秒までの ISO 8601（`2026-12-02T10:00:00+09:00`）にする。日時でない・時差が無ければ `None`。"""
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at.isoformat(timespec="seconds") if at.tzinfo is not None else None
 
 
 def render_presentation(shown: Shown) -> str:
@@ -276,7 +324,8 @@ def approval_statement(shown_hash: str, change: str, scope: Scope, by: str) -> s
 
 
 def render_permission(given: Given) -> str:
-    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、全文のハッシュを添える。"""
+    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、全文のハッシュを添える。
+    `chat` の日時は解析して秒までの ISO 8601 で書く。日時でない・時差の無い値は `ValueError`。"""
     lines = [
         f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
         f"{ID}: {_flat_text(given.change)}",
@@ -288,8 +337,11 @@ def render_permission(given: Given) -> str:
         lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
     if given.route == CHAT:
         statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
+        at = _iso_time(given.answered_at)
+        if at is None:
+            raise ValueError("回答の日時は時差付きの日時で渡す")
         lines += [
-            f"{QUOTE}: {_code_span(statement + chr(10) + _flat_text(given.answered_at))}",
+            f"{QUOTE}: {_code_span(statement + chr(10) + at)}",
             f"{QUOTE_SHA}: {_flat_text(given.original_sha256)}",
         ]
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
@@ -389,7 +441,8 @@ _GATES = (DESIGN_GATE, RELEASE_GATE)
 def _evidenced(record: Record, shown_hash: str, change: str, scope: Scope) -> bool:
     """経路に合う証跡の形があるか。ゲートは `evidence` だけ（中身の確認は `trusted_permission` の `verify_evidence`）。
     `chat` は、承認者本人が提示のハッシュ・識別子・対象を挙げた承認の文と日時の 2 行だけの抜粋と、回答の全文のハッシュを持つもの。
-    空白だけの回答・承認の文でない回答・別の提示や対象への許可は、抜粋が承認の文と一致しないので数えない。"""
+    空白だけの回答・承認の文でない回答・別の提示や対象への許可は、抜粋が承認の文と一致しないので数えない。
+    2 行目は `render_permission` が書く形式（秒までの時差付き ISO 8601）の日時でなければ数えない。"""
     f = record.fields
     route, evidence = f.get(ROUTE), f.get(EVIDENCE)
     if route in _GATES:
@@ -397,8 +450,12 @@ def _evidenced(record: Record, shown_hash: str, change: str, scope: Scope) -> bo
     excerpt = record.data(QUOTE)
     if route != CHAT or not isinstance(excerpt, str) or evidence or not _SHA256.fullmatch(record.raw(QUOTE_SHA)):
         return False
-    lines = [ln.strip() for ln in excerpt.splitlines() if ln.strip()]
-    return len(lines) == 2 and lines[0] == approval_statement(shown_hash, change, scope, record.lossless(BY))
+    lines = excerpt.split("\n")
+    return (
+        len(lines) == 2
+        and lines[0] == approval_statement(shown_hash, change, scope, record.lossless(BY))
+        and _iso_time(lines[1]) == lines[1]
+    )
 
 
 def _with_comment(c: CommentEdit, rec: Record) -> Record:
@@ -417,14 +474,15 @@ def trusted_permission(
     change: str,
     scope: Scope,
     is_admin: Callable[[str], bool],
-    verify_evidence: Optional[Callable[[str, str, str, str, Scope], bool]] = None,
+    verify_evidence: Optional[Callable[[str, str, str, str, Scope, Answer], bool]] = None,
 ) -> Optional[Record]:
     """提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。
     `is_admin` はアカウントで判定する。新しい順に判定して最初の有効なもので終え、同じアカウントの判定は使い回す（組織向けの照会は API 呼び出しになるため）。
 
     会話（`chat`）の回答は承認の文（`approval_statement`）で判定する。ゲートの回答は `verify_evidence(証跡の URL, 承認者, 提示のハッシュ,
-    識別子, 対象)` が真のものだけを数える。呼び手は、証跡が回答の前からある人の承認の記録で、承認者本人が提示のハッシュか識別子と
-    対象を含めて承認していることを読んで確認する。渡さなければゲートの回答は数えない。
+    識別子, 対象, 回答)` が真のものだけを数える。`回答`（`Answer`）は判定中の回答コメントの ID・URL・作成時刻・経路で、同じ証跡を指す
+    回答が複数あっても区別できる。呼び手は、証跡がその回答の作成時刻より前からある人の承認の記録で、経路に合う記録であり、承認者本人が
+    提示のハッシュか識別子と対象を含めて承認していることを読んで確認する。渡さなければ、また回答の作成時刻が無ければ、ゲートの回答は数えない。
     確かめられない範囲: 承認の文を返したのが実際に人であること（会話の記録は AI が書くため）。この層は、文の内容と、承認者・書き手の権限までを確かめる。"""
     candidates = []
     for c in comments:
@@ -444,8 +502,13 @@ def trusted_permission(
         by = rec.lossless(BY)
         if not (admin_of(c.author) and admin_of(by)):
             continue
-        if rec.fields[ROUTE] in _GATES and not (verify_evidence and verify_evidence(rec.fields[EVIDENCE], by, shown_hash, change, scope)):
-            continue
+        route = rec.fields[ROUTE]
+        if route in _GATES:
+            if not (verify_evidence and c.created_at):
+                continue
+            answer = Answer(c.comment_id, c.url, c.created_at, route)
+            if not verify_evidence(rec.fields[EVIDENCE], by, shown_hash, change, scope, answer):
+                continue
         return _with_comment(c, rec)
     return None
 
