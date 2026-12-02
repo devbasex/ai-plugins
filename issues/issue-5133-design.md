@@ -121,7 +121,7 @@ hook は作業ツリーの設定で、`ndf ci merge` は今の設定で判定の
 
 | 工程の PR | head の決まり | 決まりの出所 |
 | --- | --- | --- |
-| スプリントの PR、設計 PR・確定仕様化の PR | 接頭辞 `sprint/` で始まる | NDF の契約の値（`merged_decide.SPRINT_PREFIX` と同じ値を 1 か所に置く） |
+| スプリントの PR、設計 PR・確定仕様化の PR | 接頭辞 `sprint/` か `design/` で始まる | NDF の契約の値（進行の表 `contracts/workflow/progress.json` の `branch_prefixes` の `sprint`・`design`。ブランチを作る側と同じ値を読み、`merged_decide.SPRINT_PREFIX` も同じ表から読む） |
 | 版上げの PR | リリースブランチの書式に合う。`{version}` には空でない任意の文字列が当たるとし、版の妥当性は見ない | 設定の各版の `branch_strategy.release.branch`（無ければ `release/v{version}`） |
 | ベースブランチから本番へ出す PR（`merge_base_branch`） | `branches.base` と同じ名前（`branches.production` と違うとき） | 設定の各版の `branch_strategy.branches.base` |
 
@@ -136,8 +136,8 @@ hook は作業ツリーの設定で、`ndf ci merge` は今の設定で判定の
 #### エンジニア向けの補足（版の履歴の読み方）
 
 - 今の設定だけで工程の PR と決まったときは、履歴を読まない。工程の外と決まりそうなときだけ、履歴の照会を 1 回足す
-- 照会で、作成時刻の後に `.ndf/project.json` を変えたコミットが無ければ、今の設定が作成時の設定と同じなので、照会はそれで終える
-- 変えたコミットがあれば、作成時刻の直前の版と、変えた各コミットの版を読む。読む版の数は、PR が開いている間に設定を変えた回数に 1 を足した数である
+- 照会は 1 回で、作成時刻の直前の版と、作成時刻の後に `.ndf/project.json` を変えた各コミットの版の本文を、同じ要求で読む。変えたコミットが無ければ、作成時の版は今の設定と同じである
+- 読む版の数は、PR が開いている間に設定を変えた回数に 1 を足した数である
 
 ### 決定 2: hook は承認を省く判定をせず、対象を付けた `ndf ci merge` へ案内する
 
@@ -207,7 +207,7 @@ hook は作業ツリーの設定で、`ndf ci merge` は今の設定で判定の
 - **防げること**: 工程の PR は、作った端末・マージする端末・ステートマシンの保存先・clone の設定の古さによらず、承認なしではマージされない。hook は承認を省かず、`ndf ci merge` は GitHub の head と PR を開いてからの設定の版で見分けるためである
 - **防げないこと（命名）**: head が決まりに合わない名前の工程の PR は、`ndf ci merge` で工程の外として扱われる。これを防ぐ条件は、工程が PR を作るすべての経路で head が決まりに合うことである。実装で、PR を作る経路（スプリント・設計 PR・確定仕様化の PR・版上げの PR）の head を一覧にし、決まりに合わない経路があれば決まりの表へ足す（未確認の表の 1 行目）
 - **変えないこと**: hook の判定の値は、これまでどおり作業ツリーの設定から決める。作業ツリーの設定が手動だけ（`manual`）で、今の本番ブランチの設定が自動（`automatic`）の clone では、これまでも hook は止めていなかった。この設計は hook に通す経路を足さないので、この振る舞いは変わらない
-- **処理の回数**: hook は git を起動しない。読むファイルは、対象を省いた呼び出しでの `.git` の `HEAD` だけ増える。`ndf ci merge` は、今の設定で工程の PR と決まれば、これまで読んでいた PR と設定の取得結果だけで見分ける。工程の外と決まりそうなときだけ、設定の履歴の照会を 1 回と、PR を開いた後に設定を変えた回数に 1 を足した数の版の読み取りを足す（決定 1）。merge queue へ承認を省いて足すときは、構成の照会（規則の一覧・Actions のアプリ・キューの検査の定義）を足す。`--pr-head` は開いた PR の一覧を 1 回読む。キューの検査は、結び付けの無い項目で同じ履歴の照会を足す
+- **処理の回数**: hook は git を起動しない。読むファイルは、対象を省いた呼び出しでの `.git` の `HEAD` だけ増える。`ndf ci merge` は、今の設定で工程の PR と決まれば、これまで読んでいた PR と設定の取得結果だけで見分ける。工程の外と決まりそうなときだけ、設定の版を読む照会を 1 回足す（決定 1）。merge queue へ承認を省いて足すときは、構成の照会（規則の一覧・Actions のアプリ・キューの検査の定義）を足す。`--pr-head` は開いた PR の一覧を 1 回読む。キューの検査は、結び付けの無い項目で同じ履歴の照会を足す
 - **壊れうる箇所**: 決まりの表と、工程が実際に付けるブランチ名がずれると、工程の PR が `ndf ci merge` で承認なしに本番へマージされる。スプリントの接頭辞は 1 か所に置き、ブランチ名を作る側と見分ける側が同じ値を読む
 - **同じファイルを触る別の変更**: #5132 も `plugins/ndf/contracts/hooks/guards.json` を触る。触る項目は別で、重ならない
 
@@ -227,7 +227,7 @@ hook は作業ツリーの設定で、`ndf ci merge` は今の設定で判定の
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | 自動で届く設定で、`gh pr merge 5085` を hook が止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を案内する。`-R` か URL で別のマージ先を指定したときは、そのマージ先が案内に載る。`gh pr merge fix/typo` は `--branch fix/typo`、対象を省いた呼び出しは現在のブランチの `--branch` を案内する | 案内から `--repo` を落とすと落ちる。案内の対象を元の呼び出しと違えると落ちる |
+| 1 | 自動で届く設定で、`gh pr merge 5085` を hook が止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を案内する。`-R` か URL で別のマージ先を指定したときは、そのマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を案内する | 案内から `--repo` を落とすと落ちる。案内の対象を元の呼び出しと違えると落ちる |
 | 2 | 自動で届く設定で、head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）hook が直の `gh pr merge` を止める。作業ツリーの設定とリモート追跡ブランチの設定が違っても、hook は承認を省かない | hook が head や手元の設定で通すと落ちる |
 | 3 | `ndf ci merge` で、今の設定を読めない・形が違うとき（`unknown`）と、設定の履歴を読めないときに承認を求める。作業場所が detached のとき、対象を省いた `gh pr merge` を hook が止め、ブランチ名か番号を付けるよう案内する。`ndf ci merge --repo … --pr …` は、作業場所が detached でも、作業ツリーの設定が古くても、GitHub から読んだ PR の head と今の設定で見分ける | 決められないときに「工程の外」を返すと落ちる。`ndf ci merge` が作業場所のブランチか作業ツリーの設定で見分けると落ちる |
 | 4 | `ndf ci merge` が、head が `fix/typo` の PR を、`automatic` と `unset` の今の設定で承認の証跡なしにマージへ進める | 見分けを呼ばないと落ちる |
@@ -241,15 +241,17 @@ hook は作業ツリーの設定で、`ndf ci merge` は今の設定で判定の
 
 ## 設計の結果
 
+詳細設計は [issue-5133-design-detail.md](./issue-5133-design-detail.md) にある（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）。触るファイルのうち、`env.json`・`adapters/github.py`・`adapters/github_pulls.py`・`core/release_config.py` とそのテストは、詳細設計でコードを読んで足した（理由は詳細設計の地図）。
+
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5133 | 実装する | — | `plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/release/test_process_pulls.py`、`plugins/ndf/tests/core/test_production_merge.py`、`plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/README.md`、`docs/specifications/ndf-production-merge-approval.md` |
+| #5133 | 実装する | — | `plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/tests/domains/release/test_process_pulls.py`、`plugins/ndf/tests/core/test_production_merge.py`、`plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`、`plugins/ndf/tests/adapters/test_github_pull.py`、`plugins/ndf/tests/core/test_release_config.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/README.md`、`docs/specifications/ndf-production-merge-approval.md` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
-| 工程が付ける head の一覧 | 工程が PR を作るすべての経路の head が、決定 1 の表に合うかを確かめていない。実装で、PR を作る Skill とスクリプトの head を一覧にし、合わない経路があれば表へ足してから見分けを入れる |
+| 工程が付ける head の一覧 | 詳細設計で、ブランチの接頭辞の表（`branch_prefixes`）から設計 PR の `design/` を見つけて表へ足した。PR を作るほかの経路（リリースの組み立て・振り返り・cherry-pick の PR など）の head が表に合うかは確かめていない。実装の最初に、PR を作る Skill とスクリプトの head を一覧にし、合わない経路があれば表へ足してから見分けを入れる |
 | ベースブランチから本番へ出す PR の head | `merge_base_branch` で版上げの PR の head が `branches.base` かリリースブランチかを確かめていない。実装で確かめ、表の 3 行目を合わせる |
 | 非 `trunk` の必須チェック | `merge_base_branch`・`release_branch` で `ndf/release-approval` を必須にした代表のリポジトリが実在するかを確かめていない。見つかれば、決定 4 の代償に当たる運用の報告をその時点で受ける |
 

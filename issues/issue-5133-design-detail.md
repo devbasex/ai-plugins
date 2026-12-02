@@ -1,0 +1,427 @@
+# #5133 の詳細設計: 工程の PR の見分けと、承認を省く判定を `ndf ci merge` に置く
+
+設計文書 [issue-5133-design.md](./issue-5133-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ GitHub の head と PR を開いてからの設定の版で見分けるか、hook で承認を省かない理由、採らなかった案は設計文書にあり、ここでは繰り返さない。別ファイルにしたのは、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである。
+
+## 地図
+
+パッケージ・モジュール構成（触るファイルだけ。`*` は新設。手順書と確定仕様は設計文書の「設計の結果」に従い、ここには載せない）:
+
+```text
+plugins/ndf/
+├── contracts/
+│   ├── domains/env.json
+│   └── hooks/guards.json
+├── src/ndf/
+│   ├── adapters/
+│   │   ├── github.py
+│   │   └── github_pulls.py
+│   ├── ci_cli.py
+│   ├── ci_queue.py
+│   ├── core/
+│   │   ├── production_merge.py
+│   │   └── release_config.py
+│   └── domains/
+│       ├── hooks/strict.py
+│       ├── release/
+│       │   ├── names_decide.py
+│       │   └── process_pulls.py *
+│       └── worktree/merged_decide.py
+└── tests/
+    ├── adapters/
+    │   ├── test_ci_cli.py
+    │   ├── test_ci_cli_queue_check.py
+    │   └── test_github_pull.py
+    ├── core/
+    │   ├── test_production_merge.py
+    │   └── test_release_config.py
+    └── domains/
+        ├── hooks/test_strict.py
+        └── release/test_process_pulls.py *
+```
+
+依存の向き: `ci_cli.py` と `ci_queue.py` が、見分けの部品 `process_pulls.py`（通信しない）と、GitHub から版を読む `core/release_config.py` を呼ぶ。`process_pulls.py` は `names_decide.py`（書式との照合）と `progress/model.py`（ブランチの接頭辞の表）だけを読み、通信もファイルの書き込みもしない。`core/production_merge.py` は標準ライブラリだけで書いたまま `process_pulls.py` を読まず、見分けの結果を真偽の値で受ける。hook（`strict.py`）は `process_pulls.py` も `release_config.py` も読まない。循環は無い。
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/release/process_pulls.py` | 新設 | head のブランチ名と設定の版の並びから、工程の PR かを 3 値で返す | `names_decide`、`progress.model` | `ndf.domains.release.process_pulls`、`Kind` | `classify`・`judge`・`section_of`・`prefixes`（新設） |
+| `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | 書式との形だけの照合を足す | `branch_strategy` | `ndf.domains.release.names_decide` | `fits_branch_form`（新設）、`_pattern`（変更） |
+| `plugins/ndf/src/ndf/domains/worktree/merged_decide.py` | 変更 | スプリントの接頭辞を進行の表から読む | `progress.model` | `ndf.domains.worktree.merged_decide` | 定数 `SPRINT_PREFIX` |
+| `plugins/ndf/src/ndf/core/production_merge.py` | 変更 | 承認の要否に、工程の外の PR の経路を足す | `identity` | `ndf.core.production_merge` | `may_skip`（新設）、`needs_approval`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、設定の履歴の照会の文を持つ | — | `Pull` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILE_HISTORY`（新設） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | ブランチの 1 ファイルの版の並びを 1 回の照会で読む | `github_pulls` | `GitHub` | `file_versions`（新設） |
+| `plugins/ndf/src/ndf/core/release_config.py` | 変更 | PR を開いてからの設定の版を読み、キューのグループの設定の本文も読む | `GitHub` | `PullState`・`QueueGroup` | `config_versions`（新設）、`_pull_of`・`read_queue_group`（変更） |
+| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の外なら承認を求めない | `process_pulls`、`release_config`、`production_merge`、`ci_queue` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_queue_unchecked`・`_head_target`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_approved_by`・`_approval_of`・`_merge`・`_Rejudge.__call__`（変更） |
+| `plugins/ndf/src/ndf/ci_queue.py` | 変更 | キューの検査で、結び付けの無い項目も見分ける | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_queue` | `_unbound_refusal`（新設）、`queue_check`・`_unbound`（変更） |
+| `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | 直の `gh pr merge` を止めるときに、対象を付けた `ndf ci merge` を案内する | `identity`、`production_merge`、`git_parse` | `MergeCall`・`ShellContext` | `_guide`・`_current_branch`・`_remote_url`・`host_of_url`（新設）、`judge`（`GH_HOST` を渡すだけ）・`check`・`_merge_call`・`_assigned`（旧 `_assigned_gh_repo`）・`_moved`・`_first_denial`・`_call_verdict`・`_judge`・`_remote_slug`（変更） |
+| `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数 `GH_HOST` の行（キー `gh-host`）を足す | — | — | — |
+| `plugins/ndf/contracts/hooks/guards.json` | 変更 | `merge-production` の要約に、止めるときに `ndf ci merge` を案内することを足す | — | — | — |
+| テスト（上のツリーの `tests/`） | 変更・新設 | 下の「単体テストの観点」を縛る | — | — | — |
+
+`env.json`・`adapters/github.py`・`adapters/github_pulls.py`・`core/release_config.py` と、そのテストの `test_github_pull.py`・`test_release_config.py` は、詳細設計でコードを読んで足した。PR の作成時刻（`Pull` に無い）、設定の履歴（読む関数が無い）、キューのグループの設定の本文（`QueueGroup` は oid だけを持つ）、`GH_HOST` の名前（環境変数の表に無い）を読むためである。
+
+## 工程の PR の見分け（`process_pulls.py`・`names_decide.py`・`merged_decide.py`）
+
+満たす決定: 決定 1・決定 3、受け入れ条件 3・4・5
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Kind` | `process_pulls.py` | 新設 | `class Kind(str, Enum)`: `PROCESS`・`OUTSIDE`・`UNDECIDED` | 見分けの 3 値 |
+| `prefixes` | 同上 | 新設 | `prefixes() -> tuple[str, ...]` | 工程の PR の head の接頭辞（進行の表の `branch_prefixes` の `sprint`・`design`）を返す |
+| `section_of` | 同上 | 新設 | `section_of(text: Optional[str]) -> object` | 設定の本文から `branch_strategy` のセクションを返す。読めなければ None |
+| `classify` | 同上 | 新設 | `classify(head: str, sections: Sequence[object]) -> Kind` | 設定の版の並びのどれかで head が決まりに合うかを 3 値で返す |
+| `judge` | 同上 | 新設 | `judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Optional[str]]]]) -> Kind` | 今の設定で見分け、工程の外になりそうなときだけ `history` を呼んで、PR を開いてからの版で見分け直す |
+| `fits_branch_form` | `names_decide.py` | 新設 | `fits_branch_form(fmt: str, name: str) -> bool` | 名前がリリースブランチの書式に形だけ合うか（`{version}` は空でない任意の文字列） |
+| `_pattern` | 同上 | 変更 | `_pattern(fmt: str, unit: Optional[str], version_form: str = _VERSION_FORM) -> re.Pattern[str]` | `{version}` に当てる形を受けられるようにする。既存の呼び手は既定値のまま |
+
+- `classify`
+  - 事前条件: `sections` の各要素は `section_of` の戻り値（dict か None）
+  - 事後条件: head が `prefixes()` のどれかで始まれば、設定によらず `PROCESS`。そうでなければ、決まりに合う版が 1 つでもあれば `PROCESS`、合う版が無く読めない版が 1 つでもあれば `UNDECIDED`、`sections` が空なら `UNDECIDED`、ほかは `OUTSIDE`
+- `judge`
+  - 事後条件: `classify(head, [section_of(now)])` が `OUTSIDE` でなければ、その値を返し `history` を呼ばない。`OUTSIDE` なら `history()` を呼び、None なら `UNDECIDED`、並びがあれば `classify(head, [section_of(now), *map(section_of, 並び)])` を返す
+  - 副作用: 無し（`history` の中の通信は呼び手が渡す）
+
+### 処理の手順
+
+`classify` が 1 つの版（`branch_strategy` のセクション）に当てる判定は次のとおりである。
+
+| 条件 | 結果 |
+| --- | --- |
+| セクションが dict でない、`release` が dict でない、`release.branch` が文字列でない（キーが無いときは既定 `release/v{version}`）、`branches` が dict でない | 読めない版 |
+| `fits_branch_form(release.branch, head)` が真 | 合う |
+| `branches.base` が空でない文字列で、`branches.production` と違い、head と同じ | 合う |
+| ほか | 合わない |
+
+- 繰り返しの終わる条件: 合う版が見つかった時点で `PROCESS` を返して終える
+- 計算量の注意: 版の数は「PR を開いた後に設定を変えた回数 + 2」（今の設定・作成時の版・変えた各版）で、照合は版ごとに正規表現 1 回である
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| 工程の head の接頭辞 | 設定値 | `plugins/ndf/contracts/workflow/progress.json` の `branch_prefixes` の `sprint`・`design`（`progress.model.branch_prefix` で読む） | `sprint/`・`design/` |
+| `SPRINT_PREFIX` | 定数 | `merged_decide.py`（値は上の表から import の時点で読む。文字列リテラルを消す） | `sprint/` |
+| 書式との形だけの照合の形 | 定数 | `names_decide.py` の `_LOOSE_VERSION_FORM` | `.+` |
+
+接頭辞を進行の表から読むのは、ブランチを作る側（`progress.model.branch_prefix`。設計 PR の作り直しのブランチ `design/<番号>-redo-…` を作る `redo_decide.branch_name` など）と見分ける側が同じ値を読むためである（設計文書の「影響と危険」の「壊れうる箇所」）。`design/` は、詳細設計で工程が付ける head を調べて足した（設計文書の決定 1 の表の 1 行目と「未確認のまま残ること」の 1 行目）。進行の表の `issue`（`feat/`）は課題のブランチで、マージ先がスプリントブランチなので本番の判定に当たらない。`release`（`release/`）は、リリースブランチの書式（`release.branch`）で見分けるので接頭辞には入れない。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `classify` | `names_decide.NameFormats.is_release_branch` | `grep -n 'def ' plugins/ndf/src/ndf/domains/release/names_decide.py` | 使えない。版の妥当性（semver）を見るので、形だけ合う名前を工程の外にしてしまう。代わりに `fits_branch_form` を足す |
+| `fits_branch_form` | `names_decide._pattern` | 同上 | 使う。書式から正規表現を作る規則を 1 か所に保つため、`{version}` の形を引数で受ける |
+| `prefixes` | `progress.model.branch_prefix`・`merged_decide.SPRINT_PREFIX` | `grep -rn '"sprint/' plugins/ndf/src plugins/ndf/contracts` | `branch_prefix` を使う。`SPRINT_PREFIX` も同じ表から読むよう直す |
+| `section_of` | `ci_plan._strategy_of` | `grep -rn 'def _strategy_of' plugins/ndf/src` | 使えない。`branch_strategy.of_project` の検査を通らない設定を None にするので、古い版の設定で読めない版が増える。ここでは `branch_strategy` のセクションを取り出すだけにする |
+| `judge` | 無し | `grep -rn 'history' plugins/ndf/src/ndf/core plugins/ndf/src/ndf/domains/release` | 新設 |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `classify` | `fix/typo` は `OUTSIDE`。`sprint/5133-x`・`design/issue-1` は設定によらず `PROCESS`。`release/v11.2.2` は既定の書式で `PROCESS`。`merge_base_branch` で `branches.base` と同じ head は `PROCESS` | `release/vX`（版でない）も `PROCESS`。今の書式が `rel-{version}` で、古い版が `release/v{version}` なら `release/v11.2.2` は `PROCESS`。`sections` が空なら `UNDECIDED` | 読めない版（None・`release` が配列）だけなら `UNDECIDED`。読めない版と合う版が並べば `PROCESS` |
+| `judge` | 今の設定で `PROCESS` なら `history` を呼ばない | `history` が空の並びを返せば、今の設定だけの結果 | `history` が None なら `UNDECIDED` |
+| `fits_branch_form` | `release/v{version}` と `release/v1.2.3` は真 | `release/v` は偽（空の版）。`{plugin}` を含む書式は単位の名前を空として照らす | 書式の外の正規表現の文字（`.`）は文字そのものとして照らす |
+
+## 承認の要否（`production_merge.py`）
+
+満たす決定: 決定 1・決定 2、受け入れ条件 3・4
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `may_skip` | `plugins/ndf/src/ndf/core/production_merge.py` | 新設 | `may_skip(v: Verdict) -> bool` | 工程の外なら承認を省ける判定の値か（`AUTOMATIC`・`UNSET`）を返す |
+| `needs_approval` | 同上 | 変更 | `needs_approval(v: Verdict, outside: bool = False) -> bool` | 承認の要否。`outside` が真で `may_skip(v)` が真なら偽を返す |
+
+- `reaches_production` は `needs_approval(v)`（`outside` を渡さない）のままにする。承認資料の「本番へ反映され得る」の値は、工程の外かどうかで変えない
+- `needs_approval` は真偽の値だけを受け、`process_pulls` を読まない。hook が標準ライブラリだけでこのモジュールを読むためである（`strict.py` の docstring）
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `_SKIPPABLE` | 定数 | `production_merge.py` | `frozenset({Verdict.AUTOMATIC, Verdict.UNSET})` |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `may_skip` | `needs_approval`・`_NEEDS_APPROVAL` | ファイルを読んだ | 使えない。`UNKNOWN` は承認が要るが省けない値なので、別の集合が要る（設計文書の「判定の値ごとの扱い」） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `needs_approval` | `AUTOMATIC`・`UNSET` は `outside` が偽なら真、真なら偽 | `UNKNOWN` は `outside` によらず真。`MANUAL`・`NOT_PRODUCTION` は偽 | — |
+
+## GitHub から読む値（`github_pulls.py`・`github.py`・`release_config.py`）
+
+満たす決定: 決定 1・決定 3、受け入れ条件 3・5
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Pull`（項目 `created_at`） | `adapters/github_pulls.py` | 変更 | `created_at: str = ""`。`PULL_FIELDS` に `createdAt` を足し、`from_rest` は `created_at`、`from_graphql` は `createdAt` を読む | PR の作成時刻を持つ |
+| `FILE_HISTORY` | 同上 | 新設 | GraphQL の文の定数 | ブランチの先端から、`path` を変えたコミットを `since` 以降と、`since` より前の最後の 1 件を読み、各コミットの `file(path:)` の本文を選ぶ |
+| `GitHub.file_versions` | `adapters/github.py` | 新設 | `file_versions(self, branch: str, path: str, since: str) -> list[Optional[str]]` | `since` の直前の版と、`since` 以降に変えた各版の本文を、古い順に 1 回の照会で返す |
+| `config_versions` | `core/release_config.py` | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str) -> Optional[list[Optional[str]]]` | PR を開いてからのマージ先の設定の版を返す。読めなければ None |
+| `PullState`（項目 `created_at`）・`_pull_of` | 同上 | 変更 | `created_at: str` を足す | キューの検査が PR の作成時刻を読めるようにする |
+| `QueueGroup`（項目 `base_text`）・`read_queue_group` | 同上 | 変更 | `base_text: Optional[str] = None` を足す。照会の `base` の選択で `oid` に加えて `text` を読む | キューの検査がグループのマージ先の設定の本文を読めるようにする |
+
+- `GitHub.file_versions`
+  - 事前条件: `since` は空でない ISO 8601 の時刻
+  - 事後条件: 戻り値の先頭は `since` より前の最後の版（無ければ None）、続けて `since` 以降の各版。ファイルが消えた版は None
+  - 副作用: GraphQL の照会 1 回（`history(path:, since:, first: 100)` と `history(path:, until:, first: 1)` を同じ要求に載せる）
+- `config_versions`
+  - 事後条件: `created_at` が空、または `file_versions` が `GitHubError` を投げたら None。ほかは `file_versions` の戻り値
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GitHub.file_versions` | 照会の失敗 | 通信・権限・GraphQL の誤り | `self.graphql` | 呼び出し元へ返す（`GitHubError`） | — | 再実行できる |
+| `GitHub.file_versions` | 変えたコミットが 100 件を超える | PR を開いている間の設定の変更が多い | `pageInfo.hasNextPage` | 呼び出し元へ返す（`GitHubError`）。途中までの版で見分けない | — | 再実行しても同じ。承認を得てマージする |
+| `config_versions` | 版を読めない | 上の 2 つ・作成時刻が空 | `config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求める側へ倒す） | `ndf ci merge` が承認待ちで終える | 再実行できる |
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `_HISTORY_FIRST` | 定数 | `adapters/github.py` | `100`（GraphQL の `first` の上限） |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `GitHub.file_versions` | `GitHub.branch_file`・`branch_file_with`・`compare_commits` | `grep -n 'def ' plugins/ndf/src/ndf/adapters/github.py` | 使えない。どれもコミットの履歴をパスで絞らない |
+| `config_versions` | `read_pair_of` | `grep -n 'def ' plugins/ndf/src/ndf/core/release_config.py` | 使えない。今の設定と PR の HEAD の設定だけを読む |
+
+`Commit.history(path:, since:, until:)` と `Commit.file(path:)` が GitHub の GraphQL で期待どおりに返るか（`since` が当てる時刻、消えたファイルの `file` が null になること）は、実装の最初に `gh api graphql` で 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `Pull.from_rest`・`from_graphql` | 作成時刻を読む | 無ければ空 | — |
+| `GitHub.file_versions` | 作成前の版 1 つと後の版 2 つを古い順に返す | 後の版が無ければ要素 1 つ。作成前の版が無ければ先頭が None | `hasNextPage` が真なら `GitHubError` |
+| `config_versions` | `file_versions` の値を返す | `created_at` が空なら照会せず None | `GitHubError` なら None |
+| `read_queue_group` | `base_text` に本文を読む | 設定が無いコミットなら None | — |
+
+## `ndf ci merge`（`ci_cli.py`）
+
+満たす決定: 決定 1・決定 2・決定 3、受け入れ条件 1・3・4・5
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_add_merge` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 変えない | 引数 `--pr-head <ブランチ名>`・`--match-head-commit <SHA>` を足す |
+| `_invalid_args` | 同上 | 変更 | 変えない | 下の「処理の手順」の組み合わせを `invalid` で止める |
+| `_target` | 同上 | 変更 | 変えない | `--pr-head` なら `_head_target` を呼ぶ |
+| `_head_target` | 同上 | 新設 | `_head_target(hub: GitHub, args: argparse.Namespace) -> Pull \| dict` | `--repo` のリポジトリで head が `--pr-head` の開いた PR がちょうど 1 件なら返し、ほかは止まる結果を返す |
+| `_held_mismatch` | 同上 | 変更 | 変えない | `--match-head-commit` が PR の head を指さなければ `refused` の結果を返す |
+| `_outside` | 同上 | 新設 | `_outside(hub: GitHub, pull: Pull, text: Optional[str]) -> bool` | `process_pulls.judge` が `OUTSIDE` を返すか（履歴は `release_config.config_versions` で読む） |
+| `_queue_unchecked` | 同上 | 新設 | `_queue_unchecked(hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> bool` | マージ先が merge queue を持ち、キューの検査で照らせない構成か |
+| `_approved_by` | 同上 | 変更 | `_approved_by(args, hub, pull, target, verdict, seen=None, outside: bool = False)` | `needs_approval(verdict, outside)` で承認の要否を決める |
+| `_approval_of` | 同上 | 変更 | `_approval_of(args, hub, pull, target, pair, verdict, outside: bool)` | `outside` を `_approved_by` へ渡す |
+| `_merge` | 同上 | 変更 | 変えない | 判定の後に `outside` を決めて渡し、`--match-head-commit` を期待 SHA に使う |
+| `_Held`（項目 `queue_ok`） | 同上 | 変更 | `queue_ok: bool = True` を足す | 判定し直しで、承認を省いてよい送り方かを引き継ぐ |
+| `_Rejudge.__call__` | 同上 | 変更 | 変えない | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める |
+
+- `_merge`
+  - 事後条件: `outside` は、`may_skip(verdict)` が真で、`_outside(hub, pull, pair.base.text)` が真で、`_queue_unchecked(...)` が偽のときだけ真。`may_skip(verdict)` が偽なら `_outside` も `_queue_unchecked` も呼ばない（照会を増やさない）
+  - 事後条件: `--match-head-commit` があれば、`expect_head` にその値を使う（`hub.merge` は短い SHA も受ける）
+- `_Rejudge.__call__`
+  - 事後条件: `may_skip(again)` が真なら `outside = self.held.queue_ok and _outside(self._hub, self._pull, text)` を求め直す。工程の PR に変われば、これまでどおり証跡を探し、無ければ `_REJUDGED` で止まる
+  - 副作用: `_outside` が履歴の照会を 1 回足すことがある
+
+### 処理の手順
+
+`_invalid_args` が止める組み合わせ（足すもの）:
+
+| 条件 | 結果 |
+| --- | --- |
+| `--pr-head` と `--branch` か `--pr` を同時に渡した | `invalid`（「--pr-head は --branch・--pr と同時に使えない」） |
+| `--pr-head` の値に `:` がある（`<所有者>:<ブランチ>`） | `invalid`（「フォークの PR は番号か URL で指定する」） |
+| `--match-head-commit` を `--pr` も `--pr-head` も無しで渡した | `invalid` |
+| `--match-head-commit` が 7〜40 桁の 16 進でない | `invalid` |
+| `--branch`・`--pr`・`--pr-head` のどれも無い | `invalid`（これまでの「--branch か --pr のどちらか」に `--pr-head` を足す） |
+
+`_merge` の承認の要否（設計文書の「判定の値ごとの扱い」を関数へ下ろしたもの）:
+
+| 判定の値 | `_outside` | `_queue_unchecked` | `outside` | 承認 |
+| --- | --- | --- | --- | --- |
+| `automatic`・`unset` | 真 | 偽 | 真 | 求めない |
+| `automatic`・`unset` | 真 | 真 | 偽 | 証跡を求める |
+| `automatic`・`unset` | 偽（工程の PR・決められない） | 呼ばない | 偽 | 証跡を求める |
+| `unknown` | 呼ばない | 呼ばない | 偽 | 証跡を求める |
+| `manual`・`not_production` | 呼ばない | 呼ばない | 偽 | 求めない |
+
+`_queue_unchecked` は、`hub.branch_rules(pull.base_ref)` を読み、`method_facts_of(...).queue` が偽なら偽を返す。真なら `merge_method.queue_checkable(rules, github_queue.actions_app_id(hub), 規則のワークフローの本文)` が空でなければ真を返す。規則を読めない（`GitHubError`）ときは真を返し、承認を求める側へ倒す。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_head_target` | 開いた PR が無い | ブランチ名の誤り・PR が閉じた | `hub.open_pulls_of_head(args.pr_head, enough=2, base=args.base)` | 止める | `precondition`（「<ブランチ> の開いた PR が無い。PR の番号か URL を付けて打ち直す」） | 再実行できる |
+| `_head_target` | 開いた PR が 2 件以上 | マージ先の違う PR が並ぶ | 同上 | 止める | `precondition`（「<ブランチ> の開いた PR が 2 件以上ある。`--pr <番号>` で打ち直す」） | 番号を付けて再実行する |
+| `_held_mismatch` | head が `--match-head-commit` と違う | 確かめた後に push された | `git.sha_matches` | 止める（マージキューから外す） | `refused`（「#<番号> の HEAD が --match-head-commit <SHA> と違う」） | 新しい head を確かめて再実行する |
+| `_outside` | 履歴を読めない | `config_versions` が None | `process_pulls.judge` | 既定値で続ける（`UNDECIDED`。承認を求める） | 証跡が無ければ `--production-gate` の形 | 再実行できる |
+| `_queue_unchecked` | 規則を読めない | 通信・権限 | `hub.branch_rules` | 既定値で続ける（真。承認を求める） | 同上 | 再実行できる |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `_merged` | これまでどおり `metrics.verdict` と、承認したときだけ `metrics.approved_by`。工程の外で承認を省いたマージは、`verdict` が `automatic`・`unset` で `approved_by` が無い結果として残る | 結果 JSON | token |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_head_target` | `GitHub.open_pulls_of_head`・`_open_pull` | `grep -n 'def _open_pull\|def open_pulls_of_head' plugins/ndf/src/ndf/ci_cli.py plugins/ndf/src/ndf/adapters/github.py` | `open_pulls_of_head` を使う（フォークの PR を除き、2 件目まで読めば足りる）。`_open_pull` は最新の 1 件を採るので使えない |
+| `_outside` | `process_pulls.judge`・`release_config.config_versions` | 上の節 | 使う |
+| `_queue_unchecked` | `ci_plan._queue_plan`・`merge_method.queue_checkable`・`queue_refusal` | `grep -n 'queue_checkable\|def _queue_plan' plugins/ndf/src/ndf/ci_plan.py plugins/ndf/src/ndf/core/merge_method.py` | `queue_checkable` を使う。`_queue_plan` は `merge.method` の照合と組で、結び付いたマージの止まる結果を返すので使えない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4） | merge queue のマージ先で、照らせる構成なら承認を省き、照らせない構成なら証跡を求める | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える。`unknown` と、履歴を読めないときは証跡を求める（受け入れ条件 3・5） |
+| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める |
+| `_head_target` | 開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる |
+| `_held_mismatch` | `--match-head-commit` が head と同じなら進む | 短い SHA でも前方一致で進む | 違えば `refused` |
+| `_invalid_args` | — | — | 上の「処理の手順」の各行 |
+
+テストは GitHub の応答を差し替えて確かめ、子のプロセスを起動しない（設計文書の「テスト設計」の後の段落）。作業場所の `HEAD` と作業ツリーの設定を工程の PR に見える形にしても結果が変わらないことで、「作業場所で見分けない」を縛る（受け入れ条件 3）。
+
+## キューの検査（`ci_queue.py`）
+
+満たす決定: 決定 3、受け入れ条件 5
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `queue_check` | `plugins/ndf/src/ndf/ci_queue.py` | 変更 | 変えない | 結び付けの無い項目に、読んだグループ（`group`）とマージ先を渡す |
+| `_unbound` | 同上 | 変更 | `_unbound(hub: GitHub, group: release_config.QueueGroup, base: str, head: str, seen: Sequence[Authored]) -> dict` | これまでの提示の確かめの後に、`_unbound_refusal` が理由を返せば失敗にする |
+| `_unbound_refusal` | 同上 | 新設 | `_unbound_refusal(hub: GitHub, group: release_config.QueueGroup, base: str) -> Optional[str]` | グループのマージ先の設定と、PR を開いてからの版で見分け、承認なしで通せなければ理由を返す |
+
+### 処理の手順
+
+`_unbound_refusal` の判定:
+
+| グループのマージ先の設定（`group.base_text`）の判定 | 見分け（`process_pulls.judge`） | 結果 |
+| --- | --- | --- |
+| `needs_approval` が偽（`manual`・`not_production`） | 呼ばない | None（通す） |
+| `unknown` | 呼ばない | 「マージ先の設定を読めない」 |
+| `automatic`・`unset` | `OUTSIDE` | None（通す） |
+| `automatic`・`unset` | `PROCESS` | 「工程の PR が承認との結び付けなしにキューにある」 |
+| `automatic`・`unset` | `UNDECIDED` | 「工程の PR かを決められない」 |
+
+見分けの `history` には `release_config.config_versions(hub, base, group.pull.created_at)` を渡す。読む履歴はマージ先のブランチの先端までで、グループのマージ先のコミットより後の版を含むことがある。版が増えると `PROCESS` に当たりやすくなるだけなので、承認を求める側へしか倒れない。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_unbound` | 工程の PR・決められない項目 | 承認との結び付けの無いままキューへ入った | `_unbound_refusal` | 止める（`_fail`） | キューの検査が失敗し、GitHub がその項目をキューから外す | 承認を得て、結び付いたマージで入れ直す |
+
+工程の PR を、証跡はあるが提示と結び付けずに merge queue へ入れる経路（`--approved-config` 無しの `ndf ci merge`）も、この検査で失敗する。設計文書の決定 3 の「工程の PR と決まった項目、決められない項目は失敗にする」のとおりで、merge queue へ入れる工程の PR は、提示に結び付いたマージ（`ci_plan._queue_plan` の経路）で入れる。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_unbound_refusal` | `production_merge.judge_project_text`・`process_pulls.judge`・`release_config.config_versions` | 上の節 | 使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_unbound` | head が `fix/typo` で、グループのマージ先の設定が `automatic` なら通す | `manual` なら head によらず通す | 承認を省いて足した後にグループのマージ先の書式が head に合う形へ変われば失敗する。`sprint/` の項目、設定を読めない項目、履歴を読めない項目は失敗する |
+
+## hook の案内（`strict.py`・`env.json`・`guards.json`）
+
+満たす決定: 決定 2、受け入れ条件 1・2・3・6・7
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `MergeCall` | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | `repo: Optional[str]`、`host: Optional[str] = None`、`target: Optional[str] = None`、`match_head: Optional[str] = None` | `gh pr merge` の呼び出しの、マージ先・明示したホスト・対象（番号・URL・ブランチ名）・`--match-head-commit` の値を持つ |
+| `ShellContext` | 同上 | 変更 | `gh_host: Optional[str] = None` を足す | 文を打つ環境の `GH_HOST` を持つ |
+| `check` | 同上 | 変更 | `check(raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None) -> Optional[Verdict]` | hook の起動時の `GH_HOST` も受ける（`judge` が環境変数から渡す） |
+| `_assigned` | 同上 | 変更（`_assigned_gh_repo` を改名） | `_assigned(words: List[str], name: str, current: Optional[str]) -> Optional[str]` | 語の並びの `<name>=<値>` の最後の値を返す。`GH_REPO` と `GH_HOST` に使う |
+| `_moved` | 同上 | 変更 | 変えない | `export`・代入・`unset` で `GH_HOST` も移す |
+| `_first_denial` | 同上 | 変更 | 変えない | 文の前の一時的な代入で `GH_HOST` も移す |
+| `_merge_call` | 同上 | 変更 | `_merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[MergeCall]`（変えない） | 値を取る引数（`-A`・`--author-email`・`-b`・`--body`・`-F`・`--body-file`・`-t`・`--subject`・`--match-head-commit`・`-R`・`--repo`）の値を対象と取り違えずに読み、上の項目を埋める |
+| `_call_verdict` | 同上 | 変更 | 変えない | `ctx.gh_host` を `_judge` へ渡す |
+| `_judge` | 同上 | 変更 | `_judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None) -> Optional[Verdict]` | 止める判定は変えず、止める理由を `_guide` の案内にする |
+| `_guide` | 同上 | 新設 | `_guide(call: MergeCall, repo: Optional[str], host: Optional[str], branch: Optional[str]) -> str` | 決定 2 の表のとおり、打ち直すコマンドか、コマンドを示さない案内を返す |
+| `_current_branch` | 同上 | 新設 | `_current_branch(repo_root: Path) -> Optional[str]` | `.git` の `HEAD`（linked worktree では `_linked_git_dir` が指す先の `HEAD`）を読み、`ref: refs/heads/<名前>` なら名前を返す。detached・読めないなら None |
+| `_remote_url` | 同上 | 新設 | `_remote_url(repo_root: Path) -> Optional[str]` | リモートの URL（`_remote_slug` が読んでいた値） |
+| `_remote_slug` | 同上 | 変更 | 変えない | `slug_of_url(_remote_url(repo_root))` |
+| `host_of_url` | 同上 | 新設 | `host_of_url(url: str) -> Optional[str]` | git の URL（https・ssh・scp の形）のホスト |
+
+- `_guide`
+  - 事前条件: 呼ぶのは止めるときだけ
+  - 事後条件: 下の「処理の手順」の表の 1 行の文を返す。コマンドは必ず `--repo` を付ける
+  - 副作用: 無し（git もネットワークも使わない）
+
+### 処理の手順
+
+マージ先 `repo` は、`call.repo`（URL・`-R`・`--repo`・`GH_REPO`）、無ければ作業ディレクトリのリモート（`_remote_slug`）で決める。ホスト `host` は、URL・`-R`・`GH_REPO` に書いたホスト、無ければ `GH_HOST`、無ければリモートの URL のホスト（`host_of_url`）で決める。`_guide` は上から順に照らし、最初に当たった行の案内を返す。
+
+| 条件 | 案内 |
+| --- | --- |
+| `repo` を決められない | これまでの案内（マージ先の clone へ cd して打ち直す） |
+| `host` が `github.com` でない、または `GH_HOST` が `github.com` 以外 | `ndf ci merge` は `github.com` の PR だけを扱うこと、マージ先のホスト、そのホストの画面か承認を得た手順でマージすること。コマンドは示さない |
+| `call.match_head` があり、`git_parse.SHORT_SHA` に合わない（小文字にして照らす） | 確かめたコミットの SHA を `--match-head-commit` に書いて打ち直すこと。コマンドは示さない |
+| `call.target` が番号か、PR の URL | `ndf ci merge --repo <repo> --pr <番号>` |
+| `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
+| `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
+| `call.target` が無く、`_current_branch` が名前を返した | `ndf ci merge --repo <repo> --pr-head <現在のブランチ>` |
+| `call.target` が無く、現在のブランチを読めない | ブランチ名か番号を付けて打ち直すこと。コマンドは示さない |
+
+コマンドを示す行では、`call.match_head` があれば `--match-head-commit <値>` を同じ値で付ける。`_judge` で止める 3 つの場面（作業ディレクトリのリモートと `call.repo` が違う・設定を読めない（`unknown`）・`automatic`）は、どれもこの案内を理由の後半に使う。止める判定（どの値で止めるか）は変えない。
+
+- 繰り返しの終わる条件: 1 行目から順に照らし、最初に当たった行で終える
+- 計算量の注意: 読むファイルは、対象を省いた呼び出しでの `HEAD` 1 つだけ増える。git は起動しない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_current_branch` | `HEAD` を読めない・detached | `.git` が壊れている・detached | `OSError`・`ref: refs/heads/` で始まらない | 既定値で続ける（None。ブランチ名か番号を求める案内） | hook の拒否の理由 | 対象を付けて再実行する |
+| `host_of_url` | ホストを読めない | URL の形が違う | 解析の結果が空 | 既定値で続ける（None。`github.com` と確かめられないのでコマンドを示さない） | 同上 | — |
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `_GH_HOST` | 定数 | `strict.py`（名前は `contracts/domains/env.json` のキー `gh-host` の行から `identity.env_name` で読む） | `GH_HOST` |
+| `_VALUE_FLAGS` | 定数 | `strict.py` | 上の `_merge_call` の行の 11 個 |
+| `_GITHUB_HOST` | 定数 | `strict.py` | `github.com` |
+
+`_VALUE_FLAGS` は `gh help pr merge`（gh 2.106.0、2026-12-02）の FLAGS のうち値を取るものである。`--flag=値` の形も値つきとして読む。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_guide` | `_MERGE_HELP` | ファイルを読んだ | 使う（マージ先を決められない行の案内） |
+| `_current_branch` | `domains/worktree/repo.current_branch`・`_linked_git_dir` | `grep -rn 'def current_branch\|def _linked_git_dir' plugins/ndf/src/ndf` | `_linked_git_dir` を使う。`repo.current_branch` は `Git` を通して git を起動するので使えない |
+| `_remote_url` | `_remote_slug` | ファイルを読んだ | `_remote_slug` の URL を読む部分を切り出す |
+| `host_of_url` | `slug_of_url`・`git_parse` の URL の読み方 | `grep -n 'urlsplit' plugins/ndf/src/ndf/adapters/git_parse.py` | `slug_of_url` と同じ形（https・ssh・scp）を扱う。scp の形（`git@host:owner/repo`）は `urlsplit` で読めないので、`@` と `:` で切る |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL の別のマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない | detached では対象を求める（受け入れ条件 3）。`$SHA` の `--match-head-commit`、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない |
+| `check` | head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）止める。作業ツリーとリモート追跡ブランチの設定が違っても止める（受け入れ条件 2） | 届け先が手動だけの設定では止めない（受け入れ条件 6） | 証跡のマーカーを含むコメントを書く呼び出しは、これまでどおり止める（受け入れ条件 7） |
+| `host_of_url` | https・ssh・scp の形のホストを返す | ポート付きの ssh の URL | 形の違う文字列は None |

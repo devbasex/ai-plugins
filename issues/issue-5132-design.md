@@ -180,6 +180,8 @@ graph LR
 
 ## 設計の結果
 
+詳細設計は [issue-5132-design-detail.md](./issue-5132-design-detail.md) にある（既存の関数のシグネチャを 1 つ変えるため、別ファイルにした）。
+
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #5132 | 実装する | — | `plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/hooks/runtimes.json`、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`、`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/tests/domains/hooks/test_reading_check.py`、`plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`、`plugins/ndf/tests/domains/hooks/test_budget.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/hooks/test_env_key_guards.py`、`plugins/ndf/tests/core/test_places.py`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/launch-config/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`docs/ndf-plugin-reference.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-reading-check-before-approval-gate.md`、`docs/specifications/ndf-relay-pending-question-guard.md`、`docs/specifications/ndf-parallel-unattended-progress.md`、`docs/specifications/README.md`、`scripts/pytest-shard-seconds.json` |
