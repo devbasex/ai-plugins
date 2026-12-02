@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "from_version": "11.0.13",
+  "defects": [
+    {
+      "issue": 3858,
+      "viewpoint": "レーンの最初の入力"
+    },
+    {
+      "issue": 3880,
+      "viewpoint": "回答の後のレーンの再開"
+    },
+    {
+      "issue": 3862,
+      "viewpoint": "停止の検知"
+    },
+    {
+      "issue": 3877,
+      "viewpoint": "確認ダイアログでの停止"
+    },
+    {
+      "issue": 3893,
+      "viewpoint": "レビューの相手役"
+    },
+    {
+      "issue": 3909,
+      "viewpoint": "更新と中継"
+    },
+    {
+      "issue": 3918,
+      "viewpoint": "更新と、レーンを起動し続けるプロセス"
+    },
+    {
+      "issue": 3916,
+      "viewpoint": "リリース後テストのバージョン"
+    },
+    {
+      "issue": 3908,
+      "viewpoint": "工程のプランの起動"
+    },
+    {
+      "issue": 3915,
+      "viewpoint": "受け入れ条件の数え方"
+    },
+    {
+      "issue": 3907,
+      "viewpoint": "学習の設定の確認"
+    }
+  ],
+  "features": [
+    "documentation-mode",
+    "operation-mode",
+    "codex-host",
+    "account-switch",
+    "unattended-run"
+  ]
+}

@@ -4102,14 +4102,14 @@
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
@@ -4122,9 +4122,16 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
+    },
+    {
+      "term": "ラウンドの区分",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review が通常ラウンドと延長ラウンドを数える単位。--round-pool で渡す名前で分け、渡さない起動は、区分名が記録されていないラウンドだけを数える。判定待ちのラウンドは、記録されている区分で再開する。工程の進行が工程から打つときは <工程の id>.g<世代>.r<戻し回数> を渡すので、工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに新しい区分になり、通常ラウンドから数える。ラウンドの記録の pool に残り、pool を持たない記録は既定の区分に数える",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+      "code": "--round-pool"
     },
     {
       "term": "AI の実行量",
@@ -7901,6 +7908,18 @@
       ]
     },
     {
+      "term": "NDF だけで照らす経路",
+      "context": "ndf-release",
+      "meaning": "`ndf ci merge` が merge queue の検査（必須のチェック `ndf-release-config`）を使えない構成のリポジトリで、PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
+      "term": "ルールセット変更の許可",
+      "context": "ndf-release",
+      "meaning": "ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
       "term": "バージョンの保存先",
       "context": "ndf-release",
       "meaning": "リリースの単位のバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ",
@@ -8803,6 +8822,19 @@
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
+      "term": "ベースブランチの遅れの知らせ",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の実行中のレーンの Pull Request が、ベースブランチと衝突しているか、閾値以上のコミット数遅れていることを、計画の耐久ワークフローがオーガナイザーへ伝えるリクエスト。解けたら同じ耐久ワークフローが閉じる",
+      "code": "base_behind",
+      "pending_source": "issues/issue-5006-design.md"
+    },
+    {
+      "term": "遅れ（ベースブランチからの）",
+      "context": "ndf-parallel",
+      "meaning": "ベースブランチにあって Pull Request の head に無いコミットの数（GitHub の比較の behindBy）",
+      "pending_source": "issues/issue-5006-design.md"
+    },
+    {
       "term": "実行の終わり方",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring の実行が工程を終える形。完了・責了・見送りの 3 つで、人にしか直せない理由の停止は含めない",
@@ -8841,6 +8873,20 @@
       "source": "",
       "pending_source": "issues/issue-4879-design.md",
       "code": "effect_floor"
+    },
+    {
+      "term": "依存物の共有",
+      "context": "ndf-worktree",
+      "meaning": "worktree ごとの依存物を、同じファイルシステムにあるパッケージのキャッシュからのリンクで作り、ファイルの実体を worktree の数だけ複写しないこと。依存物のディレクトリは worktree ごとに別である",
+      "source": "",
+      "pending_source": "issues/issue-5008-design.md"
+    },
+    {
+      "term": "空きの下限",
+      "context": "ndf-worktree",
+      "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値",
+      "source": "",
+      "pending_source": "issues/issue-5008-design.md"
     }
   ]
 }

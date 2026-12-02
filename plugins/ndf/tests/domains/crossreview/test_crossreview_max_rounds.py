@@ -261,3 +261,19 @@ def test_issue_4850_the_next_extension_round_reads_from_the_signed_off_commit(
     assert _kinds(st)[-1][1:3] + _kinds(st)[-1][4:] == (rd.EXTENSION, rd.RERUN, "since", fin.CONVERGED)
     diffs = [v for k, v in again.inputs.items() if k.startswith("round2") and k.endswith(".diff")]
     assert diffs and all("later.txt" in d and "fix0.txt" not in d for d in diffs)
+
+
+@pytest.mark.parametrize("name", ["a" * 65, "", "a b", "a/b", "日本語"])
+def test_round_pool_with_a_bad_name_is_invalid(name: str) -> None:
+    from ndf.domains.crossreview import cli
+
+    with pytest.raises(ValueError):
+        cli._round_pool(name)
+
+
+def test_round_pool_accepts_a_name_and_defaults_to_empty() -> None:
+    from ndf.domains.crossreview import cli
+
+    assert cli._round_pool(None) == ""
+    assert cli._round_pool("a" * 64) == "a" * 64
+    assert cli._round_pool("design-review.g0.r1") == "design-review.g0.r1"

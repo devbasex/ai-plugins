@@ -55,6 +55,23 @@ def from_steps(stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]]) ->
     return build(held.get("reviewed"), held.get("design_units"))
 
 
+HELD_KEY = "design_record"
+
+
+def approval_record(stage: stages.StageDef, progress: folding.StepProgress) -> dict[str, Any]:
+    """承認ゲートが読む承認の記録（記録を取る唯一のエントリポイント）。手で終えた回答待ちは `finish` の時点で組んで載せた記録、
+    自動の流れは済んだステップの出力から組む。組めなければ `model.Refused`。"""
+    held = progress.held_finish
+    if held is not None and isinstance(held.get(HELD_KEY), dict):
+        return dict(held[HELD_KEY])
+    return from_steps(stage, progress.done)
+
+
+def from_outputs(outputs: Mapping[str, Any]) -> dict[str, Any]:
+    """`finish` の出力から記録を組む（`build`）。"""
+    return build(outputs.get("reviewed"), outputs.get("design_units"))
+
+
 def build(reviewed: Optional[Mapping[str, Any]], design_units: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """2 つの事象の値から記録を組む。値が欠けるか、確かめたコミットがレビューした HEAD と違えば `model.Refused`。"""
     lack = [] if reviewed else ["reviewed"]
@@ -102,7 +119,7 @@ def moved_reason(record: Mapping[str, Any], repo: Any, pr: Any, head: Any, base:
 
 
 def mvv_extra(
-    v: run_view.View, stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]], held: Mapping[str, Any]
+    v: run_view.View, stage: stages.StageDef, progress: folding.StepProgress, held: Mapping[str, Any]
 ) -> tuple[dict[str, Any], list[model.EventDraft]]:
     """MVV 判定 `held` で人の承認を省く回答に添える値と、省かずにレビューへ戻す事象（どちらかが空）。
 
@@ -112,7 +129,7 @@ def mvv_extra(
         return {}, []
     target = held["target"] if isinstance(held.get("target"), Mapping) else {}
     try:
-        record = from_steps(stage, done)
+        record = approval_record(stage, progress)
     except model.Refused as exc:
         return {}, reset_drafts(v, stage, exc.reason)
     why = moved_reason(record, *(target.get(k) for k in ("repo", "pr", "head", "base")))

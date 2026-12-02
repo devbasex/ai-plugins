@@ -92,7 +92,7 @@ def _pass_without_answer(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]
     qid = model.question_id(v.machine_id, v.rev, m.stage.name, m.step.id, m.progress.anchor)
     payload, reason = model.mvv_answer(m.step.id, invoke.LISTEN, APPROVED, held, qid)
     # 判定が読んだ PR が設計の承認の記録と違えば、省かずにレビューへ戻す（#3702）
-    extra, back = design_record.mvv_extra(v, m.stage, m.progress.done, held)
+    extra, back = design_record.mvv_extra(v, m.stage, m.progress, held)
     if back:
         d.write(*back)
         return d.proceed(v, m, f"承認ゲートを省かずレビューへ戻した（{back[0].payload['reason']}）。続きは next を打つ")

@@ -25,7 +25,8 @@
     {"name": "repo-secrets-check", "reason": "秘密・.env・インフラの定義の検査（#2169 の境界の検査から #2646 で factory/ に依存しない種類を残したもの）。ruleset の必須への追加は承認ゲート 2 で利用者が行う"},
     {"name": "ndf-contracts-check", "reason": "エントリポイントの契約の一覧の構造チェック（#2336）。ruleset の必須への追加は承認ゲート 2 で利用者が行う"},
     {"name": "ndf/release-approval", "reason": "リリース承認の証跡のチェック（#2773）。main の ruleset の必須へ出元 GitHub Actions のアプリ（15368）に限って足すのは利用者が行う（共通原則 C2。設計の決定 12 の手順 2）"},
-    {"name": "ndf/renovate-gate", "reason": "依存の PR の関門（#3370 の受け入れ条件 9・決定 8）。renovate-gate.yml が main に入って状態を付け始めた後に、main の ruleset の必須へ出元 GitHub Actions のアプリ（15368）に限って足すのは利用者が承認ゲート 2 で行う。足す前に開いている PR は workflow の再実行で状態を得る"}
+    {"name": "ndf/renovate-gate", "reason": "依存の PR の関門（#3370 の受け入れ条件 9・決定 8）。renovate-gate.yml が main に入って状態を付け始めた後に、main の ruleset の必須へ出元 GitHub Actions のアプリ（15368）に限って足すのは利用者が承認ゲート 2 で行う。足す前に開いている PR は workflow の再実行で状態を得る"},
+    {"name": "ndf-release-config", "reason": "merge queue の検査で、承認した PR の設定のバージョンと承認を照らす（#5099）。ruleset の必須へ出元 GitHub Actions のアプリ（15368）に限って足し、workflows の規則で SHA を固定するのは、このファイルが main に入った後に利用者が行う"}
   ],
   "statuses": [
     {"name": "ndf/release-approval", "workflow": ".github/workflows/release-cd.yml", "reason": "ジョブの名前でなく、approval-check が API で PR の先端へ付ける commit status の名前で必須になる（#2773 の決定 13）"},

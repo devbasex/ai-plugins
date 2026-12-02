@@ -97,6 +97,16 @@ def test_scan_raises_check_error_when_ruff_cannot_start(plugin, rules, monkeypat
         lint.scan(srcs, rules)
 
 
+def test_scan_raises_check_error_when_ruff_is_not_installed(plugin, rules, monkeypatch):
+    # #5081: `python -m ruff` は ruff が無くても終了コード 1（指摘ありと同じ）で終わるので、起動の前に見分ける
+    srcs = sources(plugin, {"src/ndf/a.py": "x = 1\n"})
+    calls = _fake_run(monkeypatch, returncode=1, stderr="No module named ruff\n")
+    monkeypatch.setattr(lint, "find_spec", lambda name: None)
+    with pytest.raises(CheckError, match="^ruff が無い"):
+        lint.scan(srcs, rules)
+    assert calls == []
+
+
 @pytest.mark.parametrize("code", [2, 127, -9])
 def test_scan_raises_check_error_on_unexpected_exit_code(plugin, rules, monkeypatch, code):
     srcs = sources(plugin, {"src/ndf/a.py": "x = 1\n"})

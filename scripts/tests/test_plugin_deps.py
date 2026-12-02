@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -84,8 +85,10 @@ def run_scope(wf: dict, cwd: Path, event: str) -> dict[str, str]:
     out = cwd / "github-output"
     out.write_text("", encoding="utf-8")
     env = {**os.environ, **{k: str(v) for k, v in (wf.get("env") or {}).items()}}
-    env.update(GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(out))
-    subprocess.run(["bash", "-e", "-c", scope_step(wf)["run"]], cwd=cwd, env=env, check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as runner_temp:
+        # GitHub Actions の外でも打てるよう、手順が書く `$RUNNER_TEMP` を一時ディレクトリにする（#5081）
+        env.update(GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(out), RUNNER_TEMP=runner_temp)
+        subprocess.run(["bash", "-e", "-c", scope_step(wf)["run"]], cwd=cwd, env=env, check=True, capture_output=True)
     pairs = [line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if line]
     return dict(pairs)
 
