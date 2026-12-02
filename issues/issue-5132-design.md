@@ -6,7 +6,16 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5132-requirements.md](./issue-5132-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-`AskUserQuestion` の PreToolUse には、これまで 2 つの guard が順に働いていた。変更の位置は `reading-check` と、その結果を読む `ask-forward` の 2 か所である。
+`AskUserQuestion` の PreToolUse には、これまで 2 つの guard が順に働いていた。変更の位置は `reading-check` と、その結果を読む `ask-forward` の 2 か所である。図の order は guard の表（`plugins/ndf/contracts/hooks/guards.json`）の呼ぶ順で、小さい順に呼ばれる。
+
+質問の書き込み先は 2 つある。この文書では次のように呼ぶ。
+
+| 呼び方 | 何か | 質問を書くファイル | 書く条件 |
+| --- | --- | --- | --- |
+| 中継 | AI の会話を子のプロセスとして起動し、子が出した質問を人か取りまとめ役へ届けるラッパー（`ndf relay`） | 中継の保存先（環境変数 `NDF_RELAY_DIR`）の `question.json` | 会話が中継の下で動いているとき |
+| オーガナイザー | 並列開発の計画で、レーンの質問を受けて利用者に問うか自分で決める取りまとめ役 | オーガナイザーの保存先（`NDF_ORGANIZER_DIR`）の `questions/<レーン名>.json` | `NDF_ORGANIZER_DIR` と `NDF_ORGANIZER_LANE` があるとき |
+
+計画のレーンは中継の下で動き、オーガナイザーの変数も持つので、両方へ書く。外のオーガナイザーのレーン（計画の外でオーガナイザーが動かすレーン）は、中継の下で動くときだけ中継へも書き、そうでなければオーガナイザーのファイルだけへ書く。
 
 ```mermaid
 graph LR
@@ -20,6 +29,7 @@ graph LR
 - `reading-check` は、結果の語（`ok`・`unreadable`・`no_head`・`no_record`・`head_moved`）をモジュールの変数に持たせていた。同じ実行の中で `ask-forward` が読めるようにするためである
 - `ask-forward`（`.../guards/ask.py`）は、レーンでは `no_record`・`head_moved` の質問を拒否して回数を数えていた。通した質問のファイルには、結果の語（項目 `reading`）を足していた。区分の接頭辞も、`reading-check` の `params` から読んでいた
 - 承認ゲートの質問かを決める `gate_question` も、同じ `params` から `ndf-gate:` を読んでいた。実装は `plugins/ndf/src/ndf/progress/plan/__init__.py` にある。guard を消すだけでは、この読み取りが落ちる
+- 止められた質問が届くかは、レーンの内外で違っていた。レーンの外では、hook の共通の仕組みが、同じ guard の同じ理由の拒否を利用者の入力ごとに 2 回（`contracts/limits/hook.deny-repeat.json` の `attempts`）まで返し、3 回目は止めずに注意を付けて通していた。そのため、利用者に届くのは AI が同じ質問を 3 回出した後で、AI が 1・2 回目で諦めると届かなかった。レーンでは `ask-forward` が拒否し、この guard は同じ拒否を数えて通す仕組みの外（`fail_closed`・`deny_key` が `none`）なので、何回出しても届かなかった
 
 `reading-check` の名前を持つ所は、guard を指すものと、記録の種類を指すものの 2 つに分かれる。記録の種類は、`reading-checks.jsonl` の行の形・スキーマ・保存先の表である。記録の種類は、guard を外した後も読み手役のステップと `ndf records reading` が使う。そのため、この設計では記録の種類を残す。
 
@@ -28,8 +38,8 @@ graph LR
 - 利用者は 2026-12-02 に、読み手役を hook で強制する機能を削除すると決めた。読み手役そのもの（工程の中で文書を読ませる手順）の廃止は含まない（[要求仕様](./issue-5132-requirements.md)の「含まない」）
 - 区分の無い質問をレーンで拒否する振る舞いと、guard の `ask-answered`・`ask-closed` は変えない
 - 区分の接頭辞（`ndf-gate:`・`ndf-ask:`）は、`ask-forward`・`gate_question`・手順書が使う契約の値である。値は変えない
-- hook は標準ライブラリだけで動く部分と、依存を読む部分に分かれる。`ask-forward` は `fail_closed` の guard で、例外を拒否にする。この性質は変えない
-- 普及のフェーズまで後方互換は求めない（Value 4）
+- hook は標準ライブラリだけで動く部分（表の `strict` が真の guard）と、依存を読む部分に分かれる。`ask-forward` は依存を読む部分に属する（`strict` が偽）。`kind_of` は文字列の先頭を比べるだけなので、移しても依存は増えない。`ask-forward` は `fail_closed` の guard で、例外を拒否にする。この性質は変えない
+- 普及のフェーズまで後方互換は求めない（Value 4「どのプロジェクトでもそのまま使える」の運用。守るのは代表のリポジトリの種類を扱えることだけ）
 - 環境変数 `NDF_HOOK_OFF` に書く名前は、`frozenset` の所属で判定する（`plugins/ndf/src/ndf/domains/hooks/tables.py` の `is_off` ）。そのため `reading-check` と書き続けても何も起きない
 
 ## 解き方の全体像
@@ -56,7 +66,7 @@ graph LR
 | --- | --- |
 | `contracts/hooks/guards.json` の `ask-forward` | 区分の接頭辞（`gate_prefix`・`ask_prefix`）を `params` に持つ。要約から `reading-check` への言及を消す |
 | `domains/hooks/guards/ask.py` | 区分の見分け（`kind_of`）と、レーンの区分なしの拒否・回数・上限の記録を持つ |
-| `progress/plan/__init__.py` の `gate_question`・質問の項目の一覧 | 接頭辞を `ask-forward` の `params` から読む。質問のファイルから `reading` の項目を外す |
+| `progress/plan/__init__.py` の `gate_question`・質問の項目の一覧 | 接頭辞を `ask-forward` の `params` から読む（コードは変えず、説明の文だけ直す。決定 2）。質問のファイルから `reading` の項目を外す |
 | `contracts/hooks/runtimes.json` | `reading-check` の行（Codex に Tool が無い理由）を消す |
 | 手順書・確定仕様（下の「`reading-check` の当たりの判定」） | hook が止める前提の文を直す |
 
@@ -67,18 +77,18 @@ graph LR
 - **質問**: 記録が無い質問を止める guard を、外すか、止めずに助言だけ出す形へ下げるか
 - **選んだ案**: guard を外す。質問は記録を調べずに通す
 - 採らなかった案: 止めずに「読み手役に読ませるとよい」と助言を付けて通す（利用者が機能の削除を決めており、助言も記録を調べる処理と guard の保守を残す）
-- 採らなかった案: 止める回数を増やして最後に通す（これまでも 3 回目は注意つきで通していた。止まっている間は利用者に届かず、同じ理由で止まり続ける）
+- 採らなかった案: 止める回数を増やして最後に通す（レーンの外では、これまでも同じ質問の 3 回目は注意つきで通していた。それでも 2 回目までは利用者に届かず、レーンでは何回出しても届かなかった。回数を増やすと届くまでがさらに遅れる）
 - **代償**: 読み手に通じない質問の文を、hook は検出しなくなる。用語集の整理と、工程の中の読み手役のステップが防ぐ範囲に頼る
-- 根拠: Value 1 / Value 3（MVV バージョン 11）。利用者の判断（2026-12-02）
+- 根拠: Value 1「人の判断を、読み切れる量の大事な所だけにする」/ Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 11）。利用者の判断（2026-12-02）
 
 ### 決定 2: 区分の接頭辞を `reading-check` の `params` から外すため、`ask-forward` の `params` へ移す
 
 - **質問**: 消す guard が持っていた接頭辞を、どこへ置くか
-- **選んだ案**: `ask-forward` の `params` に `gate_prefix`・`ask_prefix` を移し、`kind_of` を `ask.py` に置く。`gate_question` は、`gate_prefix` を持つ guard を表から探す。この読み方を変えないまま、`ask-forward` の項目を見つける
+- **選んだ案**: `ask-forward` の `params` に `gate_prefix`・`ask_prefix` を移し、`kind_of` を `ask.py` に置く。`gate_question` は、`gate_prefix` を持つ guard を表から探すコードで、項目の名前を見ない。そのため、`gate_question` のコードは変えずに `ask-forward` の項目を見つける。直すのは「接頭辞は guard `reading-check` の `params` が持つ」という説明の文だけである
 - 採らなかった案: 新しい契約のファイルを作る（読むのは `ask-forward` と `gate_question` の 2 か所だけで、guard の表で足りる）
 - 採らなかった案: `reading_check.py` を区分の関数だけ残す（guard が無いのに guard の名前のモジュールが残り、読む人が guard の有無を誤る）
 - **代償**: `gate_question` が guard の表の `ask-forward` の項目に依存する。表の項目名を直すときは、この読み取りも確かめる
-- 根拠: Value 8（MVV バージョン 11）
+- 根拠: Value 8「正しいデータ構造で作られる」（MVV バージョン 11）
 
 ### 決定 3: 読む側の無い値を持たないため、質問のファイルに結果の語を書かない
 
@@ -86,15 +96,25 @@ graph LR
 - **選んだ案**: 書かない。`plan/__init__.py` の項目の一覧からも外す
 - 採らなかった案: `unreadable` などの固定の値を書き続ける（調べる処理が無く、読み手がいない値になる）
 - **代償**: 計画の質問のリクエストから、読み手役の確認の有無を後から調べられなくなる
-- 根拠: Value 6（MVV バージョン 11）
+- 根拠: Value 6「使うほど散らからない」（MVV バージョン 11）
 
 ### 決定 4: 範囲を hook に絞るため、読み手役のステップと記録のコマンドを残す
 
 - **質問**: 記録を作るコマンドと、手順書の決まりを残すか。コマンドは `ndf document-rebuild gate`・`ndf records reading add`・`ndf records reading check` である
-- **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外す。承認ゲートの 1 つ前のステップが記録した質問があるときは、それをそのまま出す、と書く。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く
+- **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外す。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く。承認の質問の出し方は次のとおり書き直す
+
+承認ゲートの質問は、これまでどおり `ndf document-rebuild gate` が作る。このコマンドは、承認資料と質問を作って読み手役に読ませ、質問を状態の保存先の `questions.json` に書き、そのパスを結果の `outputs.questions` に返す。工程の中では、承認ゲートの直前にある「読み手役のステップ」がこのコマンドを打つ。手順書は次のように書き直す。
+
+| 場面 | これまでの手順書 | この設計での手順書 |
+| --- | --- | --- |
+| 工程の承認ゲートで質問を出す | `ndf records reading check --questions-out` で記録と突き合わせ、返った質問を出す | 読み手役のステップの結果の `outputs.questions` が指す `questions.json` の質問を、1 字も変えずに出す。記録との突き合わせは打たない |
+| 工程の外で承認を求める（会話のセッションのリリースなど） | `ndf document-rebuild gate` を打ち、記録と突き合わせてから出す | `ndf document-rebuild gate` を打ち、`outputs.questions` の質問をそのまま出す |
+| 判断の質問（`ndf-ask:`） | 質問を JSON に書き、`ndf records reading add` で記録してから出す | 記録せずに出す。`ndf records reading add` は任意の確かめとして残す |
+
+- `ndf progress reread` は残す。使うのは、承認ゲートで待っている間に承認の対象（PR の head や承認資料）が変わったときだけである。読み手役のステップを打ち直して、今の対象で承認資料と質問を作り直し、承認ゲートの待ちを新しい質問で出し直す。hook を通すために打つ手順は消す。要求仕様の未決「`ndf progress reread` をどう直すか」への答えは、「コマンドは変えず、手順書から hook を通すための使い方を消し、対象が変わったときの使い方だけを残す」である
 - 採らなかった案: コマンドと `reading-checks.jsonl` を消す（工程のステップが同じ経路で承認資料の記録を書くため、範囲が承認資料の作り方まで広がる。要求仕様でも読み手役そのものの廃止は含まない）
-- **代償**: `ndf records reading add`・`ndf records reading check` を、hook を通すために呼ぶ必要は無くなる。使われ方は次の棚卸しで見る
-- 根拠: Value 3（MVV バージョン 11）。要求仕様の「含まない」
+- **代償**: `ndf records reading add`・`ndf records reading check` を、hook を通すために呼ぶ必要は無くなる。使われ方は、NDF の Skill とコマンドの使われ方を定期的に見直す次の棚卸しで見る
+- 根拠: Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 11）。要求仕様の「含まない」
 
 ## `reading-check` の当たりの判定
 
@@ -146,7 +166,8 @@ graph LR
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1・2・3 | レーンの外で、区分つきの質問を記録が無い・head が動いた状態で出しても、hook が拒否を返さない | guard を表へ戻す、または `ask-forward` に記録の検査を足すと落ちる |
-| 4・5 | 計画のレーン・オーガナイザーのレーンで、区分つきの質問が中継とオーガナイザーのファイルへ書かれる | 区分つきの質問を拒否する側へ戻すと落ちる |
+| 4 | 計画のレーン（中継の下で、オーガナイザーの変数を持つ）で、記録の無い区分つきの質問が、中継の `question.json` とオーガナイザーの `questions/<レーン名>.json` の両方へ書かれる | 区分つきの質問を拒否する側へ戻すと落ちる。どちらかへ書かないと落ちる |
+| 5 | 外のオーガナイザーのレーン（中継の下でない）で、記録の無い区分つきの質問が、オーガナイザーの `questions/<レーン名>.json` へ書かれる。中継の保存先が無いので `question.json` は無い | 区分つきの質問を拒否する側へ戻すと落ちる |
 | 6 | レーンで区分つきの質問を続けて出しても、拒否の回数が増えず `denied.json` が無い | 区分つきの経路で回数を数えるように戻すと落ちる |
 | 7 | guard の表に `reading-check` の名前が無く、表の各項目の module が実在する | 表に項目だけ残す、または module を消し忘れると落ちる |
 | 8 | 拒否の理由の全文に、読み手役の確認の記録を求める語（`ndf records reading add`）が出ない | 理由の文を残すと落ちる |
@@ -164,8 +185,11 @@ graph LR
 
 | 項目 | 内容 |
 | --- | --- |
-| `plugins/ndf/tests/core/test_places.py` が `reading_check._tracked` を使う試験 | 作業ディレクトリが別名のリンクのときに参照を読めるかを確かめる試験で、guard と一緒に消えると、同じ振る舞いを守るテストが無くなる。詳細設計で、`main_dir_of` を直接呼ぶテストに移すかを決める。デプロイの前に、移した後も同じ試験が落ちることを実装で確かめる |
-| `hook.git-rev-parse` の上限の読み手 | `reading_check` 以外に読み手があるかを、実装の最初に `grep -rn 'git-rev-parse'` で確かめる。2026-12-02 の検索では `guards.json` と `reading_check.py` だけが当たった。読み手が無ければ上限のファイルも消す |
+| `hook.git-rev-parse` の上限の読み手 | この上限は、hook が git を 1 回起動して参照を読む時間の上限（0.4 秒、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`）である。2026-12-02 の検索では、値を読むコードは `reading_check.py` だけだった。上限のファイルの `read_by` には `ndf.domains.hooks.budget` も載っている。実装の最初に `budget` が実際に読むかを確かめ、読まなければ上限のファイルも消す。読むなら `read_by` から `reading_check` だけを外す |
+
+`plugins/ndf/tests/core/test_places.py` の 1 行（480 行目）は `reading_check._tracked` を呼ぶ。この行は、別の Git ディレクトリを指す linked worktree で、guard が PR の head（git のリモート追跡ブランチ）を読まずに空を返すことを確かめている。guard と一緒に、この振る舞いも無くなるので、行を消す。同じ試験のほかの行が、`strict.main_dir_of`（作業ディレクトリからメインディレクトリを求める関数）などの同じ場面の振る舞いを確かめ続ける。
+
+`scripts/pytest-shard-seconds.json` は、CI でテストを分けて並べるための各テストのファイルの所要時間の表である。消す `test_reading_check.py` の行を消すために触る。
 
 ## 外部の調査
 
