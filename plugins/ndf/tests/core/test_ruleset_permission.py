@@ -227,7 +227,8 @@ def test_applied_roundtrip():
 
 
 @pytest.mark.parametrize(
-    "mark, render", [(rp.INTENT_MARK, lambda: rp.render_ruleset_intent(_intent())), (rp.APPLIED_MARK, lambda: rp.render_applied(_applied()))]
+    "mark, render",
+    [(rp.INTENT_MARK, lambda: rp.render_ruleset_intent(_intent())), (rp.APPLIED_MARK, lambda: rp.render_applied(_applied()))],
 )
 def test_trusted_record_accepts_viewer_comment(mark, render):
     c = _comment(render(), author_id=42)

@@ -18,7 +18,6 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.core.release_record import OBSERVED
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PRESENTATION_MARK = f"<!-- {_NS}:ruleset-presentation -->"
@@ -161,7 +160,11 @@ def _flat_text(value: object) -> str:
 
 
 def _scope_lines(scope: Scope) -> list[str]:
-    return [f"{REPO}: {_flat_text(scope.repo)}", f"{ORG}: {_flat_text(scope.org) if scope.org else _NONE}", f"{RULESET}: {int(scope.ruleset_id)}"]
+    return [
+        f"{REPO}: {_flat_text(scope.repo)}",
+        f"{ORG}: {_flat_text(scope.org) if scope.org else _NONE}",
+        f"{RULESET}: {int(scope.ruleset_id)}",
+    ]
 
 
 def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
@@ -170,14 +173,22 @@ def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
 
 def render_presentation(shown: Shown) -> str:
     """提示のコメントの本文（変更・対象・足す規則・影響・固定先）。"""
-    lines = [f"{CHANGE}: {_flat_text(shown.change)}", f"{KIND}: {_flat_text(shown.kind)}", *_scope_lines(shown.scope), f"{BASE}: {_flat_text(shown.base)}"]
+    lines = [
+        f"{CHANGE}: {_flat_text(shown.change)}",
+        f"{KIND}: {_flat_text(shown.kind)}",
+        *_scope_lines(shown.scope),
+        f"{BASE}: {_flat_text(shown.base)}",
+    ]
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
             f"{PIN_REPO}: {_flat_text(shown.workflow_repo)}",
             f"{PIN_PATH}: {_flat_text(shown.workflow_path)}",
             f"{PIN_SHA}: {_flat_text(shown.workflow_sha)}",
         ]
-    lines += [f"{IMPACT}: {_flat_text(shown.impact)}", f"{ADDED_RULES}: {json.dumps(list(shown.added), sort_keys=True, ensure_ascii=False)}"]
+    lines += [
+        f"{IMPACT}: {_flat_text(shown.impact)}",
+        f"{ADDED_RULES}: {json.dumps(list(shown.added), sort_keys=True, ensure_ascii=False)}",
+    ]
     return _body(PRESENTATION_MARK, "ルールセット変更の提示", lines)
 
 
