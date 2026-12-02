@@ -327,7 +327,7 @@ def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_can_be_retri
 
 
 def test_5099_after_earlier_entry_records_do_not_use_up_the_normal_requeue_slots() -> None:
-    """通常の入口の確認（`requeue_check`）も、`after-earlier-entry` を再投入の枠に数えない。"""
+    """通常のエントリポイントの確認（`requeue_check`）も、`after-earlier-entry` を再投入のスロットに数えない。"""
     records = merge_approval.QueueRecords(
         enqueues=tuple(
             merge_approval.QueueEnqueue(i + 1, 1, i + 1, "", kind)
@@ -335,4 +335,4 @@ def test_5099_after_earlier_entry_records_do_not_use_up_the_normal_requeue_slots
         ),
     )
     assert merge_approval.counted_enqueues(records, 1) == 1
-    assert [e.comment_id for e in merge_approval.counted_records(records, 1)] == [1]
+    assert [e.comment_id for e in merge_approval.counted_enqueue_records(records, 1)] == [1]

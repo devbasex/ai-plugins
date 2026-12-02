@@ -52,7 +52,7 @@ RETRY = "release.dispatch-retry"
 clock: Callable[[], float] = time.time
 sleep: Callable[[float], None] = time.sleep
 # `before_enqueue` が追加の要求を送らないと決めたときの種類（呼び手へ返す `MergeOutcome.kind`。結果 JSON には出さない）
-_OTHER, _LIMIT, _UNRECORDED = "queue_other", "queue_limit", "queue_unrecorded"
+_OTHER, _LIMIT, _UNRECORDED, _DEADLINE = "queue_other", "queue_limit", "queue_unrecorded", "queue_deadline"
 # 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
 REMAKE = "資料と質問を作り直して提示し直す"
 _REMAKE = REMAKE
@@ -193,6 +193,8 @@ class _Enqueuer:
 
     def __call__(self) -> Optional[MergeOutcome]:
         w, head = self.w, self.w.pull.head_sha
+        if w.deadline is not None and clock() >= w.deadline:  # 追加の要求の直前に、通算の期限を照らす（期限後に新しく入れない）
+            return MergeOutcome(False, _DEADLINE, f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった", head)
         route = w.route if w.route == merge_method.SELF else ""
         body = merge_approval.render_enqueue(w.bound.approval, self.turn + 1, self.kind, route, self.method)
         try:
@@ -203,7 +205,7 @@ class _Enqueuer:
         valid = merge_approval.valid_enqueues(records, w.bound.approval)
         if mine not in {e.comment_id for e in valid}:
             return MergeOutcome(False, _OTHER, f"#{w.pull.number} は同じ承認の別のコマンドがキューへ追加する", head)
-        counted = [e.comment_id for e in merge_approval.counted_records(records, w.bound.approval)][: 1 + requeue_limit()]
+        counted = [e.comment_id for e in merge_approval.counted_enqueue_records(records, w.bound.approval)][: 1 + requeue_limit()]
         if self.kind == merge_approval.KIND_AFTER_EARLIER or mine in counted:
             return None
         return MergeOutcome(False, _LIMIT, f"#{w.pull.number} は同じ承認でキューへの再投入の上限に当たった（追加しない）", head)
@@ -223,7 +225,7 @@ def _bind(w: Waiting, entry_at: Optional[str]) -> bool:
     return True
 
 
-def _bounded(w: Waiting, until: float) -> float:
+def _until_deadline(w: Waiting, until: float) -> float:
     """待ちの終わりの時刻 `until` を、通算の期限（`w.deadline`。NDF だけで照らす経路）より後にしない。"""
     return until if w.deadline is None else min(until, w.deadline)
 
@@ -239,7 +241,7 @@ def requeue_check(w: Waiting, records: merge_approval.QueueRecords) -> Optional[
     def read() -> Optional[str]:
         return actions_status(w.hub.api.config.base_url)
 
-    status, done = poll(read, lambda s: s in (None, OPERATIONAL), _bounded(w, clock() + w.budget), clock, sleep)
+    status, done = poll(read, lambda s: s in (None, OPERATIONAL), _until_deadline(w, clock() + w.budget), clock, sleep)
     if not done:
         return _pending(w, f"GitHub Actions の稼働状況が {status} のまま回復しない（{STATUS_URL}）。キューへ入れない")
     return None
@@ -274,12 +276,9 @@ def _put_in_queue(w: Waiting, records: merge_approval.QueueRecords, kind: str = 
         return AfterEnqueue(None, refused)
     turn = len(merge_approval.valid_enqueues(records, w.bound.approval))
     outcome = w.send(_Enqueuer(w, turn, kind, method))
-    if outcome.kind == _LIMIT:
-        return AfterEnqueue(None, _pending(w, outcome.detail))
-    if outcome.kind == _UNRECORDED:
-        return AfterEnqueue(
-            None, result.stopped(TOOL, "transient", outcome.detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
-        )
+    unsent = _unsent(w, outcome)
+    if unsent is not None:
+        return AfterEnqueue(None, unsent)
     entry_at = outcome.entry_at
     if outcome.kind == _OTHER:
         entry_at = _appeared(w)
@@ -287,12 +286,30 @@ def _put_in_queue(w: Waiting, records: merge_approval.QueueRecords, kind: str = 
             return AfterEnqueue(None, _pending(w, f"{outcome.detail}が、待つ間にキューへ現れなかった"))
     elif outcome.kind != github_merge.MERGE_QUEUE_PENDING:
         return AfterEnqueue(None, w.finish(outcome))
-    if entry_at is None and w.route == merge_method.SELF:
-        entry_at = _identify(w)
-        if entry_at is None:
+    if w.route == merge_method.SELF:
+        # 投入結果と項目の対応を確かめられない項目は、結び付けも除外もしない（別の実行や利用者の項目を自分の承認にしない）
+        if entry_at is None or (outcome.kind == _OTHER and not _owned(w, entry_at)):
             return AfterEnqueue(None, _untraceable(w))
+        if outcome.kind == _OTHER:
+            return _after_binding(w, entry_at)
     if not _bind(w, entry_at) and w.route == merge_method.SELF:
         return AfterEnqueue(entry_at, _unbound_entry(w, entry_at))
+    return _after_binding(w, entry_at)
+
+
+def _unsent(w: Waiting, outcome: MergeOutcome) -> Optional[dict]:
+    """追加の要求を送らなかった結果（回数の上限・通算の期限・記録を書けない）の停止。送ったときは None。"""
+    if outcome.kind == _LIMIT:
+        return _pending(w, outcome.detail)
+    if outcome.kind == _DEADLINE:
+        return _pending_again(w, f"{outcome.detail}。承認は有効のまま。同じコマンドを打ち直す")
+    if outcome.kind == _UNRECORDED:
+        return result.stopped(TOOL, "transient", outcome.detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+    return None
+
+
+def _after_binding(w: Waiting, entry_at: Optional[str]) -> AfterEnqueue:
+    """結び付けの後の確認: 承認が今も有効かを読み、失効していれば項目を外して止める。"""
     try:
         void = merge_approval.bound_void(w.hub.comments(w.pull.number), w.viewer, w.hub.trusts, w.bound)
     except GitHubError:
@@ -301,11 +318,11 @@ def _put_in_queue(w: Waiting, records: merge_approval.QueueRecords, kind: str = 
         return AfterEnqueue(entry_at, None)  # 読めない間は、監視（`await_queue`）が期限まで読み直し、読めなければ項目を外して止める
     if void is not None:
         got = merge_approval.dequeue_recorded(w.hub, w.pull.number, w.bound.approval, "追加の後に承認が有効でなくなった", entry_at)
-        return AfterEnqueue(entry_at, _stale_stop(w, void_detail(w.pull.number, w.bound.approval, void), got.dequeued.result))
+        return AfterEnqueue(entry_at, _stale_after_release(w, void_detail(w.pull.number, w.bound.approval, void), got.dequeued.result))
     return AfterEnqueue(entry_at, None)
 
 
-def _stale_stop(w: Waiting, detail: str, got: str) -> dict:
+def _stale_after_release(w: Waiting, detail: str, got: str) -> dict:
     """承認の失効・設定の変更を見つけて外した結果の停止。NDF だけで照らす経路は、外せなかったら `transient`（失効済みで項目が残り、同じコマンドで外し直せる）。"""
     if w.route == merge_method.SELF and got == github_merge.DEQUEUE_FAILED:
         again = (
@@ -317,13 +334,19 @@ def _stale_stop(w: Waiting, detail: str, got: str) -> dict:
     return stale(w, detail, got)
 
 
-def _identify(w: Waiting) -> Optional[str]:
-    """投入の応答に追加時刻が無いとき、キューに現れた項目の追加時刻を特定する。どの承認にも結び付いていない項目だけを、自分の項目とする。"""
-    appeared = _appeared(w)
-    if appeared is None:
-        return None
-    _, records = _queue_records(w)
-    return appeared if merge_approval.entry_binding(records, appeared) is None else None
+def _owned(w: Waiting, entry_at: str) -> bool:
+    """同じ承認の別のコマンドが追加した項目（追加時刻 `entry_at`）に、別のコマンドが同じ承認の結び付けを書いたと、待つ間に確かめられるか。
+
+    結び付けが無い・別の承認の項目は、投入した実行を特定できないので、自分の項目とみなさない。"""
+    until = _until_deadline(w, clock() + float(limits.value(RETRY, "binding_seconds")))
+    found, _ = poll(
+        lambda: merge_approval.entry_binding(_queue_records(w)[1], entry_at),
+        lambda e: e is not None,
+        until,
+        clock,
+        sleep,
+    )
+    return found is not None and found.approval == w.bound.approval
 
 
 def _untraceable(w: Waiting) -> dict:
@@ -402,7 +425,7 @@ def _config_changed(w: Waiting, oid: Optional[str]) -> str:
     return f"#{w.pull.number} のマージ先の設定がキューで待つ間に承認したバージョンから {config_version(oid)} へ変わった（{_REMAKE}）"
 
 
-def _named(earlier: Earlier) -> str:
+def _blocker_text(earlier: Earlier) -> str:
     """停止理由・進行の出力に書く、待つ原因の言い方。"""
     if earlier.blocking:
         return "先行 PR " + "、".join(f"#{n}" for n in earlier.blocking)
@@ -428,7 +451,7 @@ def _wait_clear(w: Waiting) -> Optional[dict]:
         hint[:] = earlier.blocking[:1]
         if (earlier.blocking or earlier.incomplete) and not told:
             told.append(True)
-            sys.stderr.write(f"#{w.pull.number}: {_named(earlier)}が設定を変えうるので、{_jst(until)} まで入れずに待つ\n")
+            sys.stderr.write(f"#{w.pull.number}: {_blocker_text(earlier)}が設定を変えうるので、{_jst(until)} まで入れずに待つ\n")
         return _Clear(pair, void, earlier)
 
     def settled(c: _Clear) -> bool:
@@ -452,7 +475,7 @@ def _wait_clear(w: Waiting) -> Optional[dict]:
         return stale(w, _config_changed(w, got.pair.base.oid), None)
     if done:
         return None
-    detail = f"#{w.pull.number}: {_named(got.earlier)}が設定を変えうるので、待つ上限（ci_budget）までキューへ入れなかった。承認は有効のまま。先行 PR がキューを出たら同じコマンドを打ち直す"
+    detail = f"#{w.pull.number}: {_blocker_text(got.earlier)}が設定を変えうるので、待つ上限（ci_budget）までキューへ入れなかった。承認は有効のまま。先行 PR がキューを出たら同じコマンドを打ち直す"
     return _pending_again(w, detail)
 
 
@@ -521,7 +544,7 @@ def _read_pair(w: Waiting) -> release_config.ConfigPair:
 
 def _appeared(w: Waiting) -> Optional[str]:
     """同じ承認の別のコマンドの追加で、PR がキューに現れるまで待つ。現れたらその項目の追加時刻。"""
-    until = _bounded(w, clock() + float(limits.value(RETRY, "binding_seconds")))
+    until = _until_deadline(w, clock() + float(limits.value(RETRY, "binding_seconds")))
     pair, done = poll(lambda: _read_pair(w), lambda p: p.pull.in_queue or p.pull.merged, until, clock, sleep)
     return pair.pull.enqueued_at if done and pair.pull.in_queue else None
 
@@ -576,11 +599,11 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
         detail = f"#{w.pull.number} がマージキューでマージされた"
         return result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number), metrics={"merge": "merged"})
     if look.void is not None:
-        got = _held(w, pair, entry_at, "承認が有効でなくなった")
-        return _stale_stop(w, void_detail(w.pull.number, w.bound.approval, look.void), got)
+        got = _release_watched(w, pair, entry_at, "承認が有効でなくなった")
+        return _stale_after_release(w, void_detail(w.pull.number, w.bound.approval, look.void), got)
     if pair.base.oid != w.bound.config:
-        got = _held(w, pair, entry_at, "マージ先の設定が変わった")
-        return _stale_stop(w, _config_changed(w, pair.base.oid), got)
+        got = _release_watched(w, pair, entry_at, "マージ先の設定が変わった")
+        return _stale_after_release(w, _config_changed(w, pair.base.oid), got)
     if not done and look.unread:
         return _unread(w, entry_at)
     if not done:
@@ -588,8 +611,10 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     return _left(w, entry_at, requeued, until)
 
 
-def _held(w: Waiting, pair: release_config.ConfigPair, entry_at: Optional[str], why: str) -> str:
+def _release_watched(w: Waiting, pair: release_config.ConfigPair, entry_at: Optional[str], why: str) -> str:
     """監視を始めた項目（追加時刻 `entry_at`）だけを外す。同じ読み取りで項目が別の追加に入れ替わっていると分かれば、外さずに `entry_changed`。"""
+    if w.route != merge_method.SELF:  # 検査付きキューの経路は、従来どおり今の項目の追加時刻で別の承認の項目かを突き合わせる
+        return release_hold(w.hub, w.pull, w.bound.approval, Held(pair.pull.enqueued_at, pair.base.oid), why)
     if entry_at is not None and pair.pull.in_queue and pair.pull.enqueued_at != entry_at:
         return github_merge.ENTRY_CHANGED
     return release_hold(w.hub, w.pull, w.bound.approval, Held(entry_at, pair.base.oid), why)
@@ -637,11 +662,16 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
 def _requeue_self(w: Waiting, until: float) -> dict:
     """別のコマンドが外した後の入れ直し（NDF だけで照らす経路）: 通算の期限を引き継ぎ、入れる前の確認（先行 PR の待ち・追加の種類・方式の記録）へ戻す。"""
     try:
-        return _self_flow(w._replace(deadline=until), _read_pair(w), True)
+        pair = _read_pair(w)
     except release_config.PairMoved as exc:
         return stale(w, f"{exc}（{_REMAKE}）", None)
     except GitHubError as exc:
         detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（入れていない。打ち直せる）: {exc}"
+        return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+    try:
+        return _self_flow(w._replace(deadline=until), pair, True)
+    except GitHubError as exc:  # 入れ直した後の失敗かもしれないので、「入れていない」とは言わない
+        detail = f"#{w.pull.number} の入れ直しの途中で読み取りに失敗した（PR はキューに入っている可能性がある）。同じコマンドを打ち直すと、入っている項目の監視と外す操作を続ける: {exc}"
         return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
 
 
