@@ -210,9 +210,12 @@ def test_5099_a_newer_permission_does_not_hide_the_finished_apply(run) -> None:
     world.fail_post = rp.APPLIED_MARK
     run(world, *apply)
     world.fail_post = None
-    later = [*_chat(shown, change)[:-1], "2026-12-02T11:00:00+09:00"]
-    code, second = run(world, *shown["next"]["argv"][3:], *later)
-    assert code == 0 and second["outputs"]["permission"] != first["outputs"]["permission"]
+    # 適用の後はルールセットが変わっていて `--permit --answer` は変更が無いと止まるので、同じ提示への別の有効な許可は記録を直接足して作る
+    digest, scope = shown["outputs"]["presentation"]["hash"], rp.Scope(REPO, None, 7)
+    statement = rp.approval_statement(digest, change, scope, "alice")
+    given = rp.Given(digest, change, scope, rp.CHAT, "alice", "", "2026-12-02T11:00:00+09:00", statement)
+    second = _add_comment(world, REPO, 5, rp.render_permission(given))
+    assert second["url"] != first["outputs"]["permission"]
     code, out = run(world, *apply)
     assert code == 0, out
     assert len(_puts(world)) == 1
