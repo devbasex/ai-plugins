@@ -387,7 +387,14 @@ def wrappers(run: Optional[Any] = None, activity: bool = False) -> Optional[dict
     out = _probe(_entry("relay", "ls", *(["--activity"] if activity else [])), run)
     if out is None or out.get("status") != result.OK or not isinstance(out.get("items"), list):
         return None
-    return {str(r["name"]): r for r in out["items"] if isinstance(r, dict) and "name" in r}
+    return wrappers_by_name(out["items"])
+
+
+def wrappers_by_name(items: Any) -> Optional[dict[str, dict[str, Any]]]:
+    """`ndf relay ls` の `items` を名前で引ける形にする（`name` の無い要素は飛ばす）。配列でなければ None（#4044）。"""
+    if not isinstance(items, list):
+        return None
+    return {str(r["name"]): r for r in items if isinstance(r, dict) and "name" in r}
 
 
 def account_ok(run: Optional[Any] = None) -> bool:
