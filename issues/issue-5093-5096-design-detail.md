@@ -59,7 +59,13 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 | _launch_target / _rewake_plan | 既存引数を保持 | Claude固有の候補・hook設定はClaude adaptorへ渡す |
 | position / lines | 既存引数にadaptor任意注入 | CLIの直接の子かを判定、選択runtimeの案内を返す |
 
-`StartRequest` はレーン・起動ID・cwd・初回引数・prompt・kind（new/resume/handover）・任意のhandover_from（runtime/会話ID/起動ID）・継続入力のハッシュを持つ。
+`StartRequest` は次の項目を持つ。
+
+- レーン・起動ID・cwd・初回引数・prompt
+- kind（new/resume/handover）
+- 任意のhandover_from（runtime/会話ID/起動ID）
+- 継続入力のハッシュ
+
 `LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はlaunch_id・session_id・turn_id・revision・turn_done・backgroundを持ち、未観測はNone。revisionはその起動の事象追記順であり、時刻だけで鮮度を決めない。
 開始した応答のturn_idと最新の完了事象が一致し、その後のUserPromptSubmit/作業開始が無いときだけ完了を使う。IDや開始事象が取れないadaptorは完了不明を返す。
 CLIの実行は既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。

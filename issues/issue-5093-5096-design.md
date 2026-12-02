@@ -16,7 +16,8 @@ graph TD
   Args --> Child[claude]
 ```
 
-`cli.py::_run` が常に `claude_args.parse` を呼び、`wrapper.py::_start` が `--session-id` / `--resume` を組む。
+`cli.py::_run` は常に `claude_args.parse` を呼ぶ。
+`wrapper.py::_start` は `--session-id` / `--resume` を組む。
 `wrapper_launch.py` は Claude の hook 登録・認証・利用率に依存する。
 `notice.py::first_claude` もプロセス名を固定する。`hooks/runtimes.json` は Codex の `relay-busy` を対象外にしている。
 
@@ -188,6 +189,8 @@ stateDiagram-v2
   登録済 --> 停止済: 停止要求または子の終了
   再開中 --> 停止済: 起動失敗
 ```
+
+### 相関と切替の規則
 
 応答の完了は起動ID・会話ID・応答ID・事象の追記順を照合する。新しい入力・作業開始の後に古いStopを使わず、順序が不明なら完了不明を返す。
 Codex が開始イベントを出してから親が child_pid を保存する競合は、hook が事象を追記しラッパーが後から照合することで扱う。
