@@ -1,6 +1,8 @@
 """`ndf ci merge` のマージの送り方と、提示に結び付いたマージ（#4795）の照らし合わせ（`ci_cli` から分けた）。
 
+- `add_bound_arguments`: `ndf ci merge` の提示に結び付いたマージと merge queue の引数
 - `bound_check`: `--approved-config`・`--presentation`・`--approval` を今のマージ先の設定と有効な最新の承認に照らす
+- `expire_entry`: 承認か設定が失効した投入済みの PR の項目を、結び付けを確かめて外す（失効を見つける 3 つの経路が共有する。#5099）
 - `method_check`: 本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らし、送り方（`Plan`）を決める
 - `strict_fast_forward`: 規則の無い `strict` の早送り
 """
@@ -9,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol, Sequence
 
 from ndf import ci_queue
 from ndf.adapters import github as github_mod
@@ -30,18 +32,159 @@ class Rejudging(Protocol):
     def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]: ...
 
 
+def add_bound_arguments(m: argparse.ArgumentParser) -> None:
+    """サブコマンド `merge` の、提示に結び付いたマージ（#4795）と merge queue の引数。"""
+    m.add_argument(
+        "--approved-config",
+        help="提示が固定したマージ先の設定のバージョン（blob の oid）。今の設定と違えば、承認が要るかによらず approval_stale で止まる（#4795）",
+    )
+    m.add_argument("--presentation", type=int, help="提示のコメントの ID（--approval と組で渡す。release-steps present・answer が返す）")
+    m.add_argument(
+        "--approval",
+        type=int,
+        help="承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）",
+    )
+    m.add_argument(
+        "--requeue",
+        action="store_true",
+        help="キューの待ちの期限の後に入れ直す（再投入の回数の上限と稼働状況の回復は、付けなくても同じく確かめる）",
+    )
+    m.add_argument(
+        ci_queue.QUEUED_AT,
+        help="失効した PR を外せなかった結果の next が渡す、外そうとしたキューの項目の追加時刻。今の項目の追加時刻が違えば外さずに状態を返す",
+    )
+
+
 # `metrics.gate` の値（`ndf ci merge` の承認待ち・先送りと `ndf ci ask` が共有する）
 GATE_NAME = "production-merge"
 
 
-def stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None) -> dict:
-    """承認の取り直しで止まる結果。再試行のコマンドは工程の実行側が組む（状態機械の ID と工程を知らないため）。"""
+def stale(
+    target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None, kind: str = merge_approval.STALE_KIND
+) -> dict:
+    """承認の取り直しで止まる結果（`kind` を渡すと、外せなかったときの `transient` など別の種類）。再試行のコマンドは工程の実行側が組む
+    （状態機械の ID と工程を知らないため）。"""
     metrics: dict[str, Any] = {"gate": GATE_NAME}
     if verdict is not None:
         metrics["verdict"] = verdict.value
-    return result.stopped(
-        ci_queue.TOOL, merge_approval.STALE_KIND, detail, instance=target.head, items=ci_queue.pr_items(target.number), metrics=metrics
+    return result.stopped(ci_queue.TOOL, kind, detail, instance=target.head, items=ci_queue.pr_items(target.number), metrics=metrics)
+
+
+Expiry = ci_queue.Expiry
+
+
+def expire_entry(
+    hub: GitHub,
+    pull: Pull,
+    approval: int,
+    why: str,
+    held: ci_queue.Held = ci_queue.Held(),
+    seen: Optional[Sequence[github_mod.Authored]] = None,
+) -> Expiry:
+    """承認が失効した PR の項目を、結び付けを確かめて外し、外した結果を返す（失効を見つける 3 つの経路が共有する）。
+
+    PR がキューに無ければ外さず `not_queued`。今の項目が今の有効な別の承認に結び付いていれば（新しい承認で投入された項目）外さず
+    `superseded`。結び付けの記録が無い項目は、投入元を確かめられないので外さず `origin_unknown`（`held.unbound_ok` なら外す）。`held.entry_at`（監視を始めた項目の追加時刻）があれば、今の項目の追加時刻が同じときだけ外し、違えば `entry_changed`。
+    `held.oid` は今のマージ先の設定のバージョン。`stale` は、承認の取り直しへ進んでよい結果（外せた・キューに無い・別の承認の項目）の
+    ときだけ真。`seen` は呼び手が読み済みのコメントの一覧（あれば読み直さない。無く、読み直せなければ外さずに `failed`）。
+    今の項目の追加時刻が分からなければ、どの経路でも外す要求を送らずに `failed`（`ci_queue.dequeue_matched`）。"""
+    return ci_queue.expiry_of(ci_queue.release_hold(hub, pull, approval, held, why, seen), held.entry_at)
+
+
+def _swapped(args: argparse.Namespace, state: release_config.PullState) -> Optional[Expiry]:
+    """打ち直し（`--queued-at` に前の実行が外そうとした項目の追加時刻）で、今の項目がその時刻と違えば、外さずに返す `entry_changed`。
+    差し替わった項目は、前の実行が失効を確かめた項目でないので、読み取りだけで状態を返す。キューにあるのに今の項目の追加時刻を読めなければ、
+    差し替わったと確かめられないので、外さずに `failed`（`--queued-at` を保った打ち直しを案内する）。違わない・受けていなければ None。"""
+    want = getattr(args, "queued_at", None)
+    if want is None or state.enqueued_at == want:
+        return None
+    if state.enqueued_at is None:
+        return ci_queue.expiry_of(github_merge.DEQUEUE_FAILED, want)
+    return ci_queue.expiry_of(github_merge.ENTRY_CHANGED, want)
+
+
+def expire_queued(
+    args: argparse.Namespace, hub: GitHub, pull: Pull, why: str, pair: Optional[release_config.ConfigPair] = None
+) -> Optional[Expiry]:
+    """読んだ PR がマージキューに入っていれば、結び付けを確かめて外す（止まると返した後に、GitHub のキューがマージしないようにする）。
+
+    最初に読んだ PR `pull` も、呼び手が読み済みの設定の組 `pair` の PR の状態も、キューに無ければ None（`pull` の後に入った PR も外す）。
+    読み直した状態でマージ済みなら `merged`、キューを出ていれば `not_queued` を返す。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
+    結び付けを書かずにキューへ入れるので、結び付けの無い項目も外す（承認の無い PR を本番へマージさせない）。どちらの経路も、今の項目を
+    読み直せなければ項目を特定できないので外さない（`failed`。打ち直しを案内し、`--queued-at` があれば引き継ぐ）。`--queued-at` の項目から差し替わっていれば外さない。"""
+    if not (pull.queued or (pair is not None and pair.pull.in_queue)):
+        return None
+    legacy = args.approval is None
+    try:
+        now = release_config.read_pair_of(hub, pull)
+    except (release_config.PairMoved, github_mod.GitHubError):  # 読めなければ項目を特定できないので外す要求を送らない
+        return ci_queue.expiry_of(github_merge.DEQUEUE_FAILED, getattr(args, "queued_at", None))
+    # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
+    settled = ci_queue.settled_result(now.pull)
+    if settled is not None:
+        return ci_queue.expiry_of(settled)
+    swapped = _swapped(args, now.pull)
+    if swapped is not None:
+        return swapped
+    held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
+    return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
+
+
+def queued_retry(
+    args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget, pair: release_config.ConfigPair
+) -> Optional[dict]:
+    """`--queued-at` 付きの呼び出し（外せなかった失効の打ち直し）で、今回は失効を見つけなかったときの結果。`--queued-at` が無ければ None。
+
+    打ち直しは、前の実行が外そうとした項目の状態を確かめ、必要なら外すだけで終える（キューへの新しい投入やマージへ進まない）。
+    同じ項目がキューに残っていれば外し、外せたかで止め方を分ける（1 回目で外せたときと同じ `approval_stale`。外せなければ同じ打ち直し）。
+    マージ済み・キューの外・差し替わった項目は、外さずにその状態で返す。"""
+    want = getattr(args, "queued_at", None)
+    if want is None:
+        return None
+    settled = ci_queue.settled_result(pair.pull)
+    found = ci_queue.expiry_of(settled, want) if settled is not None else _swapped(args, pair.pull)
+    if found is None:
+        held = ci_queue.Held(want, pair.base.oid, args.approval is None)
+        found = expire_entry(hub, pull, args.approval if args.approval is not None else 0, "失効した項目を外す操作の打ち直し", held)
+    detail = (
+        f"#{pull.number} は、前の実行が失効を見つけて外そうとしたキューの項目（追加時刻 {want}）を外す操作の打ち直しなので、"
+        f"キューへ入れず、マージもしない（{ci_queue.REMAKE}）"
     )
+    return stopped_by_expiry(args, stale(target, detail), found)
+
+
+def unconfirmed_expiry(
+    args: argparse.Namespace, target: merge_approval.MergeTarget, detail: str, found: Optional[Expiry]
+) -> Optional[dict]:
+    """失効で外そうとした PR を外せたと確かめられなければ（`found.stale` が偽）、`--production-gate` によらず `transient` で止まる結果
+    （PR がキューに残り得ることと打ち直しの手順）。外せた・キューに無い・外す必要が無ければ None（呼び手の止め方のまま）。"""
+    if found is None or found.stale:
+        return None
+    return stopped_by_expiry(args, stale(target, detail), found)
+
+
+def _retry_of(args: argparse.Namespace, found: Expiry) -> dict:
+    """外せていない結果（打ち直すと外す操作をやり直す）の `next`: 同じ `ndf ci merge` の引数に、外そうとした項目の追加時刻（`--queued-at`）を
+    引き継ぐ。外せた・外す前にマージされた（マージ結果の確認が先）・項目が入れ替わった・引数が無ければ空。"""
+    argv = getattr(args, "argv", None)
+    return {} if not found.retry or not argv else {"next": result.command(ci_queue.TOOL, *ci_queue.retry_argv(argv, found.entry_at))}
+
+
+def stopped_by_expiry(args: argparse.Namespace, stopped: dict, found: Optional[Expiry]) -> dict:
+    """承認の取り直しで止まる結果 `stopped` を、外した結果 `found` で止め方を分けた結果にする（外せたときだけ `approval_stale`）。"""
+    if found is None or stopped["cause"]["kind"] != merge_approval.STALE_KIND:
+        return stopped
+    kind, detail = ci_queue.expiry_stop(stopped["cause"]["detail"], found)
+    again = result.stopped(
+        ci_queue.TOOL,
+        kind,
+        detail,
+        instance=stopped["cause"]["instance"],
+        items=stopped["items"],
+        metrics=stopped["metrics"],
+        **_retry_of(args, found),
+    )
+    return {**again, "outputs": {"dequeue": found.dequeue}}
 
 
 def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPair) -> Optional[merge_approval.BoundNow]:
@@ -77,11 +220,16 @@ def bound_check(
         detail = bound_void_detail(hub, pull, bound, seen if seen is not None else [])
     if detail is None:
         return None
-    stopped = stale(target, detail)
-    if pull.queued or pair.pull.in_queue:
-        now, mine = ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), args.approval if args.approval is not None else 0
-        stopped["outputs"] = {"dequeue": ci_queue.release_hold(hub, pull, mine, now, "古いマージのコマンド", seen)}
-    return stopped
+    if not (pull.queued or pair.pull.in_queue):
+        return stale(target, detail)
+    mine = args.approval if args.approval is not None else 0
+    # 照らした時点でマージ済み・キューの外・打ち直しの項目から差し替わっていれば、外す要求を送らずにその状態で止まる
+    settled = ci_queue.settled_result(pair.pull)
+    held = ci_queue.expiry_of(settled) if settled is not None else _swapped(args, pair.pull)
+    if held is None:
+        held = expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), seen)
+    kind, text = ci_queue.expiry_stop(detail, held)
+    return {**stale(target, text, kind=kind), **_retry_of(args, held), "outputs": {"dequeue": held.dequeue}}
 
 
 class Plan(NamedTuple):

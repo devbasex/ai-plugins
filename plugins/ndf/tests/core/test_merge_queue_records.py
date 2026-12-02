@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Sequence
 
 import pytest
 
@@ -74,15 +74,32 @@ def test_a_removal_record_of_another_writer_or_an_edited_one_is_not_read():
     assert ma.queue_records_of([_comment(body, edited=True)], WRITER).removals == ()
 
 
-def test_removal_total_counts_both_reasons_of_the_same_approval_only():
-    records = _records(
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
-        ma.render_removal(APPROVAL, AT_B, ma.REMOVED_READ_FAILED),
-        ma.render_removal(APPROVAL + 1, AT_B, ma.REMOVED_EARLIER),
-    )
+def _removed(entry_at: str, reason: str = ma.REMOVED_EARLIER, approval: int = APPROVAL, outcome: str = "removed") -> list[Authored]:
+    """外した記録・除外の意図・結果の記録（1 回分）のコメント。"""
+    removal = _comment(ma.render_removal(approval, entry_at, reason))
+    intent = _comment(ma.render_intent(entry_at, approval, reason))
+    return [removal, intent, _comment(ma.render_result(intent.comment_id, outcome, entry_at))]
 
-    assert ma.removal_total(records, APPROVAL) == 2
-    assert ma.removal_total(records, APPROVAL + 2) == 0
+
+def _total(*groups: list[Authored], also: Sequence[str] = ()) -> int:
+    records = ma.queue_records_of([c for g in groups for c in g], WRITER)
+    return ma.removal_total(records, APPROVAL, also)
+
+
+def test_removal_total_counts_removed_items_of_the_same_approval_only():
+    assert _total(_removed(AT_A), _removed(AT_B, ma.REMOVED_READ_FAILED), _removed(AT_B, approval=APPROVAL + 1)) == 2
+
+
+def test_removal_total_counts_one_item_once_across_reasons_and_runs():
+    # 外す要求が失敗した read-failed の記録と、同じ項目を外せた earlier-entry の記録は、1 つの項目
+    assert _total(_removed(AT_A, ma.REMOVED_READ_FAILED, outcome="failed"), _removed(AT_A)) == 1
+    assert _total(_removed(AT_A), _removed(AT_A)) == 1
+
+
+def test_removal_total_does_not_count_an_item_whose_dequeue_failed_but_counts_the_one_just_removed():
+    assert _total(_removed(AT_A, outcome="failed")) == 0
+    assert _total(_removed(AT_A, outcome="failed"), also=(AT_A,)) == 1
+    assert _total(also=(AT_A, AT_B, AT_A)) == 2  # 同じ実行で外せた項目はすべて数える
 
 
 def test_counted_enqueues_skips_after_earlier_entry_but_counts_old_records_without_kind():
@@ -197,3 +214,23 @@ def test_a_successful_intent_is_linked_even_when_a_later_run_wrote_its_removal_r
     comments.append(_comment(ma.render_result(comments[-1].comment_id, "not_queued", None)))
 
     assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_AFTER_EARLIER
+
+
+def test_a_self_removal_whose_removal_record_was_not_written_is_still_after_earlier_entry():
+    """外した記録だけを書けなかった自己外しも、同じ承認・追加時刻・理由の除外の意図と `removed` の結果で裏付けられれば、通常の再投入にしない。"""
+    first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
+    comments = [
+        _comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)]
+    ]
+    comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
+
+    assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_AFTER_EARLIER
+
+
+def test_an_earlier_entry_intent_of_another_approval_does_not_restore_a_self_removal():
+    first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
+    intent = ma.render_intent(AT_A, APPROVAL + 1, ma.REMOVED_EARLIER)
+    comments = [_comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), intent]]
+    comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
+
+    assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_REQUEUE
