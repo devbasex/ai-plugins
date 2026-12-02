@@ -55,11 +55,13 @@ experimental/ndf/
   - 事後条件: 返す `ProjectLimits` の 3 つのラウンドのキーは、`None` か 1 以上の `int` である。`4.0` は `4` で返る（これまでの `rounds` と同じ扱い）
 - `_with_defaults`
   - 事後条件: 返す `ProjectLimits` の 5 つの値がすべて埋まっている
-  - 既定は `limits.value` で読む。`limits.value` は内部で `limits.policy` を使い、既定のファイルをファイルごとにプロセスで 1 回だけ読む
+  - 既定は、モジュール `ndf.contracts.limits` の関数 `value` で読む（設定の `limits` のキーとは別物）。`value` は同じモジュールの関数 `policy` を使い、既定のファイルをファイルごとにプロセスで 1 回だけ読む
 - `_run_config`
   - 事後条件: 通常ラウンドは `--max-rounds` があればその値、無ければ `every_section` が真のとき `design_rounds`、偽のとき `code_rounds`。`extension_rounds` は引数の有無によらず設定の値
   - 副作用: なし
-  - `_ready` は、11.0.54 までの状態ファイルを新しい保存先へ移す処理（移行。`_open_session`）に上限を渡す。この上限は `--max-rounds` か `default_max_rounds(cfg.every_section)` で決め、設定の値を含めない。これまでは `cfg.max_rounds` を渡していた。設定の値を含めない理由は、設計書の「設定を変えて再開するとき」にある
+  - `_ready` は、11.0.54 までの状態ファイルを新しい保存先へ移す処理（移行。`_open_session`）に上限を渡す。移行に上限が要るのは、移す判定待ちのラウンドが通常か延長か、最後のラウンドか（`last`）を、先に終えたラウンドの数と上限を比べて決めるからである（`rounds_decide.normalize_legacy`）
+  - これまでは、この上限に `cfg.max_rounds` を渡していた。今は設定の値が上限に使われないので、`cfg.max_rounds` は `--max-rounds` か契約の既定と同じ値になる
+  - この設計では、渡す上限を変える。`--max-rounds` があればその値、無ければ契約の既定（`default_max_rounds(cfg.every_section)`）を渡し、設定の `design_rounds`・`code_rounds` を含めない。設定を含めない理由は、設計書の「設定を変えて再開するとき」の 3 行目にある
 
 ### 異常系の処理
 
@@ -116,6 +118,7 @@ experimental/ndf/
   - 操作の文は、設定を直した後の続け方を 2 つ書く。1 つ目は、`ndf progress` の工程（設計・ドキュメントレビューなどの工程を順に進める仕組み）から始めたレビューの続け方で、次の 2 つを順に打つ
     1. 止まった工程の結果にある `routes.retry` のコマンド（`ndf progress retry <machine_id> <工程> --reason <理由>`）を実行する。`<machine_id>` は、工程の進み具合を記録するステートマシンの ID である
     2. そのコマンドに含まれる同じステートマシン ID を指定して、`ndf progress next <machine_id>` を打つ。工程は、前と同じ区分の名前でレビューを起動し直す
+  - この続け方は、工程のプランがレビューのステップ（`review` か `review-fixed`）で止まった場合に限ると、文に添える。レビューより後ろのステップで止まった工程は、この 2 つを打っても再び `incomplete` になる（設計書の「延長枠切れで止まったときの工程の経路」の最後）
   - 工程から始めたレビューでこの 2 つを打つのは、`ndf cross-review run` だけを手で打ち直すと、レビューが終わっても `ndf progress` の上の工程は失敗のままだからである
   - 2 つ目は、単独で始めたレビューの続け方である。同じ区分（既定の区分なら `--round-pool` を省く、名前付きなら同じ `--round-pool <名前>`）を指定して再実行する。別の区分で起動すると、使用済みの数を引き継がず、止まったレビューの続きにならないからである
   - `ignored` が真なら、元の clone の `.ndf` と `review.json` を実体にしてから再実行する操作を足す（リンクのままでは上げた値が読まれない）
@@ -129,7 +132,7 @@ experimental/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_rounds_from` | 進行中に `extension_rounds` を下げて再開し、最後のラウンド自身が critical を直した修正を読む延長ラウンドが残らない | 利用者が設定を下げた | `_rounds_from` の始め（`_tests_resume` の前） | 呼び出し元へ返す（`run.stop` に `incomplete`・欠けの種類 `no_extension_round`） | これまでは `drive._next_slot` の `precondition`（実装の誤りとして）だった。この設計では `incomplete` で、停止の文に使用済みの延長の数と要る値が入る | 状態は変わらない。設定を戻すか要る値以上にして打ち直せば、同じ区分の延長ラウンドから続く |
+| `_rounds_from` | 進行中に `extension_rounds` を下げて再開したため、最後のラウンドが直した修正を相手役が読む延長ラウンドが残らない（直したのが critical と同じに扱う項目のとき。範囲は設計書の失敗の表） | 利用者が設定を下げた | `_rounds_from` の始め（`_tests_resume` の前） | 呼び出し元へ返す（`run.stop` に `incomplete`・欠けの種類 `no_extension_round`） | これまでは `drive._next_slot` の `precondition`（実装の誤りとして）だった。この設計では `incomplete` で、停止の文に使用済みの延長の数と要る値が入る | 状態は変わらない。設定を戻すか要る値以上にして打ち直せば、同じ区分の延長ラウンドから続く |
 | `_rounds_from` | 延長ラウンドが要るのに予備延長枠が残らない（通常の停止） | 区分を使い切った | ラウンドの繰り返しで 1 つもラウンドを回せなかった後（コードの `not ran`） | 同じ | 同じ形の `incomplete`。文に操作が足される | これまでどおり |
 | `rd.next_slot` | `reserve_short` が先に止めるため通らないはずの、critical を直した修正を読む延長ラウンドの無い状態 | 実装の誤り | `next_slot` の `ValueError` | 呼び出し元へ返す（`_next_slot` が `precondition`） | 残す。誤りの検知として働き続ける | — |
 
@@ -199,7 +202,7 @@ experimental/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `MIN_SAMPLES` | 定数（規則の下限） | `cross_review_rounds.py` | 30（設計書の決定 1 の規則。契約には置かない。値を動かす規則ではなく、集計の見方の目安のため） |
+| `MIN_SAMPLES` | 定数（規則の下限） | `cross_review_rounds.py` | 30。設計書の決定 1 の規則の下限で、`main` はこの値と件数を比べて、3 つの値ごとに据え置くか動かすかを判定する。この値は契約（`contracts/limits/`）には置かない。契約は NDF が実行時に読む既定の値の置き場で、この下限を読むのは手で呼ぶ集計スクリプトだけだからである |
 
 ### 既存の部品の再利用
 
