@@ -51,39 +51,30 @@ def test_first_round_reads_the_full_diff(repos: Repos, wt: Path, tmp_path: Path,
         assert fake.inputs[Path(found.group(1)).name] == want
 
 
+CODE_DEFAULT = int(contract_limits.value("cross-review.max-rounds", "count"))
+DESIGN_DEFAULT = int(contract_limits.value("cross-review.max-rounds.design", "count"))
+
+
 @pytest.mark.parametrize(
     ("extra", "limit"),
     [
-        ((), 4),
-        (("--purpose", "code"), 4),
-        (("--purpose", "design"), 3),
+        ((), CODE_DEFAULT),
+        (("--purpose", "code"), CODE_DEFAULT),
+        (("--purpose", "design"), DESIGN_DEFAULT),
+        (("--purpose", "code", "--max-rounds", "7"), 7),
         (("--purpose", "design", "--max-rounds", "7"), 7),
+        (("--purpose", "design", "--max-rounds", "1"), 1),
         (("--max-rounds", "1"), 1),
     ],
 )
 def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, extra: tuple[str, ...], limit: int) -> None:
-    """受け入れ条件 3: `--max-rounds` を省けば設計の PR は 3、ほか（`code`・省略時）は 4。渡せばその値が勝つ。"""
+    """受け入れ条件 3（#3780）と #5120 の 9: `--max-rounds` を省けば設計の PR と、ほか（`code`・省略時）でコントラクトの
+    既定が分かれる。渡せば目的によらずその値が `RunConfig.max_rounds` になる。"""
     # 一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     argv += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", *extra]
     assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(argv)).max_rounds == limit
-
-
-@pytest.mark.parametrize("purpose", ["code", "design"])
-def test_issue_5120_9_max_rounds_argument_is_the_limit_of_the_run_config(tmp_path: Path, monkeypatch, purpose: str) -> None:
-    """`--max-rounds` を渡した起動の `RunConfig.max_rounds` は、目的によらず引数の値になる。省いた起動はコントラクトの既定になる。"""
-    monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
-    base = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
-    base += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", "--purpose", purpose]
-
-    def config(*extra: str):
-        return cli._run_config(cli_args.review_parser(cli.TOOL).parse_args([*base, *extra]))
-
-    assert config("--max-rounds", "7").max_rounds == 7
-    assert config("--max-rounds", "1").max_rounds == 1
-    policy = "cross-review.max-rounds.design" if purpose == "design" else "cross-review.max-rounds"
-    assert config().max_rounds == contract_limits.value(policy, "count")
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------
