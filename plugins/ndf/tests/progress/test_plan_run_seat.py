@@ -1,0 +1,99 @@
+"""置き換えの起動の席の値（`<レーンのステートマシンの ID>:<行のキー>`）。
+
+`launch_lane`（行を始める起動・続きの起動）と `_relaunch`（返送の起動し直し）が、同じレーン・同じ行に同じ席の値を渡すことを
+確かめる。`launch.replace` は差し替え、本物の子プロセスを持ち込まない。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ndf.progress import lane, plan, store
+from ndf.progress.lane import launch
+from ndf.progress.plan import run
+from plan_decls import NO_SEAT, REPO
+from plan_decls import decl as _decl
+from plan_decls import doc as _doc
+
+OK = {"ok": True, "detail": "起動した"}
+
+
+@pytest.fixture
+def seats(fake_launch_lane):
+    """偽の読み取りでレーン a の作業 r1 を起動し、`replace` へ渡した席（`launch.Seat`）を順に返す関数。"""
+    fake = fake_launch_lane()
+
+    def launch_with(how, *results, cap=3):
+        got = fake.launch_with(how, *results, cap=cap)
+        return got, list(fake.seen["replace"])
+
+    return launch_with
+
+
+def test_a_starting_launch_takes_the_seat_of_the_lane_machine_and_the_row(seats):
+    """行を始める起動は、起動の許可を通して `<レーンのステートマシンの ID>:<行のキー>` の席を席の指定なしで打つ。"""
+    got, (seat,) = seats({}, OK)
+    assert got == OK
+    assert (seat.seat, seat.seated) == ("lane:a:r1", False)
+
+
+@pytest.mark.parametrize("how", [{"resume": "s1", "seq": 3}, {"cancel": "s1"}, {"goal": "s1"}])
+def test_a_continuing_launch_takes_the_same_seat_seated(seats, how):
+    """続きの起動（回答の後・中止・/goal の入れ直し）は、行を始めた起動と同じ席を、席の指定付きで打つ。"""
+    got, (seat,) = seats(how, OK)
+    assert got == OK
+    assert (seat.seat, seat.seated, seat.held) == ("lane:a:r1", True, ())
+
+
+@pytest.fixture
+def real(opened, progress_url, root, tmp_path, monkeypatch):
+    """本物の DB に計画を作り、レーン a の作業 r1 を始める。`replace` は席を記録して `answers` を順に返す。"""
+    seen: list[launch.Seat] = []
+    answers: list[dict] = []
+
+    def replace(repo, plan_name, lane_name, cwd, first, seat):
+        seen.append(seat)
+        return answers.pop(0)
+
+    monkeypatch.setattr(launch, "replace", replace)
+    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
+    monkeypatch.setattr(run, "first_input", lambda conn, pid, act: "入力")
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+        view, _ = lane.read_plan(conn, pid)
+        machine_id = view.lanes["a"].machine_id
+        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), machine_id, None, [])
+        lane.start_row(conn, pid, "a", "r1", sid)
+    spec = {"url": progress_url, "root": str(root), "plan_id": pid, "plan": view.name, "repo": REPO, "cwd": str(tmp_path)}
+    return spec, machine_id, seen, answers
+
+
+def test_a_relaunch_takes_the_seat_of_the_lane_machine_and_the_row(real):
+    """返送の起動し直しは、DB のレーンのステートマシンの ID と行のキーの席を、席の指定付きで打つ。"""
+    spec, machine_id, seen, answers = real
+    answers[:] = [OK]
+    assert run._relaunch(spec, "a", "r1", "続き") == OK
+    (seat,) = seen
+    assert (seat.seat, seat.seated) == (f"{machine_id}:r1", True)
+
+
+def test_a_relaunch_without_a_seat_retries_with_the_same_seat_unseated(real):
+    """席が無いと断られた起動し直しは、同じ席の値で席の指定を外して打ち直す。"""
+    spec, machine_id, seen, answers = real
+    answers[:] = [NO_SEAT, OK]
+    assert run._relaunch(spec, "a", "r1", "続き") == {**OK, "no_seat": True}
+    first, again = seen
+    assert (first.seat, first.seated) == (f"{machine_id}:r1", True)
+    assert (again.seat, again.seated) == (f"{machine_id}:r1", False)
+
+
+def test_a_continuing_launch_and_a_relaunch_take_the_same_seat(real):
+    """同じレーン・同じ行なら、続きの起動（`launch_lane`）と起動し直し（`_relaunch`）の席の値は同じ。"""
+    spec, machine_id, seen, answers = real
+    answers[:] = [OK, OK]
+    assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": "s1", "seq": 3}) == OK
+    assert run._relaunch(spec, "a", "r1", "続き") == OK
+    by_launch, by_relaunch = seen
+    assert by_launch.seat == by_relaunch.seat == f"{machine_id}:r1"
+    assert by_launch.seated is by_relaunch.seated is True
