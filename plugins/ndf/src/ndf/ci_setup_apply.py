@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple, Optional
+from urllib.parse import urlsplit
 
 from ndf import ci_setup as setup
 from ndf import contracts
@@ -89,13 +90,26 @@ def _gate_approved(route: str, body: str) -> bool:
     return bool(answers) and all(answer == APPROVED and by == USER_BY for answer, by in answers)
 
 
-def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]:
+def _comment_at(url: str) -> Optional[tuple[str, str, int, int]]:
+    """コメントの URL の所属先（ホスト・リポジトリ・PR か Issue の番号・コメントの ID）。形が違えば None。PR の URL（`/pull/`）と
+    Issue の URL（`/issues/`）は、GitHub がどちらでも同じコメントへ案内するので区別しない。"""
+    m, comment = setup._ON_URL.match(url.strip()), setup._ON_COMMENT.search(url.strip())
+    if m is None or comment is None:
+        return None
+    return urlsplit(url.strip()).netloc.lower(), m["repo"].lower(), int(m["number"]), int(comment["comment"])
+
+
+def _evidence_checker(
+    hub: GitHub, known: Optional[dict[tuple[str, int], rp.CommentEdit]] = None
+) -> Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]:
     """ゲートの回答の証跡を読んで確かめる（`rp.trusted_permission` の `verify_evidence`）。証跡は PR か Issue のコメントの URL で、
     編集されておらず（`github_rules.comment_edits_of` の編集の情報。読めなければ数えない）、経路のゲートの回答として承認であり
     （`_gate_approved`）、承認者本人（`by`）が書き、回答より前に書かれ、本文に承認者・提示のハッシュか識別子・対象（組織のルールセットは
     組織、リポジトリのルールセットはリポジトリ）を含むものだけを数える。本文に承認者の名前があるだけで、別の人が書いた記録は数えない。
-    読めない・形が違う証跡は数えない。読んだ証跡は覚え、1 回の適用の中で同じコメントを読み直さない。"""
-    seen: dict[tuple[str, int], Optional[rp.CommentEdit]] = {}
+    読んだコメントの所属先（ホスト・リポジトリ・番号）が証跡の URL と違えば数えない（番号を取り違えた URL から、別の PR の回答を数えない）。
+    読めない・形が違う証跡は数えない。読んだ証跡は覚え、1 回の適用の中で同じコメントを読み直さない。`known` は、許可と適用の記録と
+    一緒に編集の情報を読んだ証跡（`_apply_records`）で、これに入っているコメントは読み直さない。"""
+    seen: dict[tuple[str, int], Optional[rp.CommentEdit]] = dict(known or {})
 
     def read(repo: str, cid: int) -> Optional[rp.CommentEdit]:
         if (repo.lower(), cid) not in seen:
@@ -111,11 +125,11 @@ def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp
         return seen[(repo.lower(), cid)]
 
     def verify(url: str, by: str, shown_hash: str, change: str, scope: rp.Scope, answer: rp.Answer) -> bool:
-        m, comment = setup._ON_URL.match(url.strip()), setup._ON_COMMENT.search(url.strip())
-        if m is None or comment is None or int(comment["comment"]) == answer.comment_id or not by:
+        at = _comment_at(url)
+        if at is None or at[3] == answer.comment_id or not by:
             return False
-        got = read(m["repo"], int(comment["comment"]))
-        if got is None or got.comment_id != int(comment["comment"]):
+        got = read(at[1], at[3])
+        if got is None or got.comment_id != at[3] or _comment_at(got.url) != at:
             return False
         body, made, answered = got.body, _aware_time(got.created_at), _aware_time(answer.created_at)
         named = str(scope.org if scope.org else scope.repo).lower() in body.lower()
@@ -148,15 +162,39 @@ def _admin_check(hub: GitHub, scope: rp.Scope) -> Callable[[str], bool]:
     return check
 
 
-def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.CommentEdit]:
-    """`on` の、`since`（提示の作成時刻。無ければ全部）より後の許可・意図・結果のコメント（編集の情報つき）。読み切れなければ、
-    許可が無いとは言えないので、何も書かずに `github` で止まる。"""
+class Records(NamedTuple):
+    """`on` の許可・意図・結果のコメント（`rows`）と、同じ一覧にあったゲートの証跡（`evidence`。キーは `(リポジトリの小文字, コメントの ID)`）。
+    どちらも編集の情報つき。"""
+
+    rows: list[rp.CommentEdit]
+    evidence: dict[tuple[str, int], rp.CommentEdit]
+
+
+def _listed_evidence(hub: GitHub, on: int, listed: Sequence[dict], rows: Sequence[dict]) -> list[dict]:
+    """許可のコメントが証跡に挙げたコメントのうち、`listed`（`on` の一覧）にあるもの。記録と同じ GraphQL の要求で編集の情報を読み、
+    証跡ごとに読み直さないために使う。"""
+    wanted: set[int] = set()
+    for c in rows:
+        rec = rp.parse_ruleset_record(str(c.get("body")), rp.PERMISSION_MARK)
+        at = _comment_at(rec.raw(rp.EVIDENCE)) if rec is not None else None
+        if at is not None and at[1] == hub.repo.lower() and at[2] == on:
+            wanted.add(at[3])
+    return [c for c in listed if c.get("id") in wanted and c not in rows]
+
+
+def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> Records:
+    """`on` の、`since`（提示の作成時刻。無ければ全部）より後の許可・意図・結果のコメントと、同じ一覧にある証跡のコメント（編集の
+    情報は 1 回の GraphQL でまとめて読む）。読み切れなければ、許可が無いとは言えないので、何も書かずに `github` で止まる。"""
     try:
         listed = github_rules.comments_since(hub, on, since) if since is not None else github_rules.comments_since(hub, on)
         rows = [c for c in listed if str(c.get("body")).startswith(_RECORD_MARKS)]
-        return [rp.CommentEdit(**e) for e in github_rules.comment_edits_of(hub, rows)]
+        extra = _listed_evidence(hub, on, listed, rows)
+        edits = [rp.CommentEdit(**e) for e in github_rules.comment_edits_of(hub, rows + extra)]
     except GitHubError as exc:
         raise setup.Stop("github", f"{hub.repo}#{on} の許可と適用の記録を読み切れないので、ルールセットを書かない（{exc}）") from None
+    mine = {c.get("id") for c in rows}
+    evidence = {(hub.repo.lower(), e.comment_id): e for e in edits if e.comment_id not in mine}
+    return Records([e for e in edits if e.comment_id in mine], evidence)
 
 
 # 打ち直しの突き合わせ（手順 0）で許可を確かめられなかったときの文。前の --apply の書き込みが済んでいるかは、まだ確かめていない
@@ -394,10 +432,11 @@ def apply(hub: GitHub, args: argparse.Namespace) -> dict:
     target = setup.resolve_target(hub, args, shown)
     scope = rp.record_scope(shown)
     assert scope is not None
-    rows = _apply_records(hub, int(args.on_number), presented.created_at)
+    records = _apply_records(hub, int(args.on_number), presented.created_at)
+    rows = records.rows
     again = setup._apply_command(args, shown, scope)
     shown_hash = rp.presentation_hash(presented.body)
-    checks = (_admin_check(hub, scope), _evidence_checker(hub))
+    checks = (_admin_check(hub, scope), _evidence_checker(hub, records.evidence))
     run = Run(hub, int(args.on_number), scope, args.change, shown_hash, again, Publisher(hub), *checks)
     done = _already_applied(run, rows)
     if done is not None:

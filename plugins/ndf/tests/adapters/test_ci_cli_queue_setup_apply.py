@@ -270,13 +270,17 @@ def test_5099_failing_to_save_the_before_json_or_the_intent_sends_no_write(run, 
     assert code == causes.exit_code("transient") and _puts(world) == []
 
 
-def _gate_permission(run, world: World, evidence_body: str, author: Viewer = Viewer("alice", 5)) -> list[str]:
+def _gate_permission(
+    run, world: World, evidence_body: str, author: Viewer = Viewer("alice", 5), number: int = 5, url: str = ""
+) -> list[str]:
+    """ゲートの経路の許可を記録し、`--apply` の引数を返す。証跡は PR `number` に書く（5 は許可と同じ PR で、記録の一覧と一緒に読む）。
+    `url` を渡せば、`--evidence` に証跡のコメントの URL の代わりに渡す（`{id}` は証跡のコメントの ID）。"""
     _, read = run(world, "--repo", REPO)
     change = _changes(read)["A"]
     _, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
     digest = shown["outputs"]["presentation"]["hash"]
-    record = _add_comment(world, REPO, 5, evidence_body.format(digest=digest, change=change), author)
-    gate = ("--by", "alice", "--route", "design_gate", "--evidence", record["url"])
+    record = _add_comment(world, REPO, number, evidence_body.format(digest=digest, change=change), author)
+    gate = ("--by", "alice", "--route", "design_gate", "--evidence", url.format(id=record["id"]) if url else record["url"])
     code, out = run(world, *shown["next"]["argv"][3:], *gate)
     assert code == 0, out
     return list(out["next"]["argv"][3:])
@@ -306,6 +310,16 @@ def test_5099_a_gate_permission_counts_only_when_its_evidence_names_the_change_a
     apply = _gate_permission(run, world, evidence, Viewer(author, 5 if author == "alice" else 6))
     code, _ = run(world, *apply)
     assert (code == 0) is written and bool(_puts(world)) is written
+
+
+@pytest.mark.parametrize("number", [5, 6])
+def test_5099_a_gate_evidence_url_whose_pr_number_differs_from_the_comment_is_not_counted(run, number) -> None:
+    """証跡の URL の PR の番号が、コメントの実際の所属先と違えば、ID の示すコメントが承認でも数えない。"""
+    world = _world("HEADGREEN")
+    wrong = f"https://github.com/{REPO}/issues/{11 - number}#issuecomment-{{id}}"
+    apply = _gate_permission(run, world, APPROVED_GATE, number=number, url=wrong)
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("precondition") and "許可" in out["cause"]["detail"] and _puts(world) == []
 
 
 def _edited_after_the_answer(world: World) -> None:
@@ -464,17 +478,23 @@ def test_5099_a_rate_limited_owner_lookup_is_a_transient_stop_without_a_permissi
     assert out["next"]["argv"][3:] == apply and _puts(world) == []
 
 
-def test_5099_one_apply_reads_the_same_gate_evidence_once(run) -> None:
-    """意図があり今の状態が期待値と違う打ち直しでも、突き合わせと許可の確かめで同じ証跡のコメントを読み直さない。"""
+def _resume_requests(run, number: int) -> tuple[int, int]:
+    """証跡を PR `number` に置いて、期待値と違う打ち直しを打ち、証跡のコメントの REST の GET と GraphQL の要求の回数を返す。"""
     world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE)
+    apply = _gate_permission(run, world, APPROVED_GATE, number=number)
     world.after_put = lambda stored: stored.update(enforcement="disabled")
     run(world, *apply)
-    evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")
-    path = f"/repos/{REPO}/issues/comments/{evidence['id']}"
+    evidence = next(c for c in world.comments[(REPO, number)] if c["author"].login == "alice")
     world.sent.clear()
     run(world, *apply)
-    assert world.sent.count(("GET", path)) == 1
+    return world.sent.count(("GET", f"/repos/{REPO}/issues/comments/{evidence['id']}")), world.sent.count(("GRAPHQL", "nodes"))
+
+
+def test_5099_one_apply_reads_the_same_gate_evidence_once(run) -> None:
+    """意図があり今の状態が期待値と違う打ち直しでも、突き合わせと許可の確かめで同じ証跡のコメントを読み直さない。証跡が許可と同じ
+    PR にあれば、記録の一覧と同じ GraphQL の要求で編集の情報を読み、証跡のための要求を足さない。"""
+    (same_gets, same_graphql), (other_gets, other_graphql) = _resume_requests(run, 5), _resume_requests(run, 6)
+    assert (same_gets, other_gets) == (0, 1) and other_graphql == same_graphql + 1
 
 
 def test_5099_a_broken_before_json_kept_under_the_same_name_stops_before_the_write(run, tmp_path) -> None:
@@ -491,12 +511,12 @@ def test_5099_a_broken_before_json_kept_under_the_same_name_stops_before_the_wri
 def test_5099_a_rate_limit_while_reading_evidence_or_writing_is_a_transient_stop(run, monkeypatch, where) -> None:
     """API の上限は、証跡が無い・権限が足りないとは扱わず、同じ --apply で打ち直せる transient にする。"""
     world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE)
+    apply = _gate_permission(run, world, APPROVED_GATE, number=6)
     limited = GitHubError("rate limit", status=403, quota="rest")
     if where == "put":
         world.put_error = limited
     else:
-        evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")["id"]
+        evidence = next(c for c in world.comments[(REPO, 6)] if c["author"].login == "alice")["id"]
         read = SetupHub.comment
 
         def comment(self, comment_id: int):
@@ -515,11 +535,11 @@ def test_5099_a_rate_limit_while_reading_evidence_or_writing_is_a_transient_stop
 def test_5099_a_rate_limit_while_resuming_does_not_claim_the_ruleset_is_unchanged(run, monkeypatch) -> None:
     """書き込みの後に結果を書けなかった適用の打ち直しで、証跡の読み取りが上限に当たっても、ルールセットを変えていないとは報告しない。"""
     world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE)
+    apply = _gate_permission(run, world, APPROVED_GATE, number=6)
     world.fail_post = rp.APPLIED_MARK
     run(world, *apply)
     world.fail_post = None
-    evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")["id"]
+    evidence = next(c for c in world.comments[(REPO, 6)] if c["author"].login == "alice")["id"]
     read = SetupHub.comment
 
     def comment(self, comment_id: int):
