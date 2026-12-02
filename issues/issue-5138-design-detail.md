@@ -293,7 +293,7 @@ plugins/ndf/
 | `item_write` | 同上 | 新設 | `(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]` | 登録用。本登録の項目へ `body` を書く。書く前に `check_target` を通す |
 | `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す（`keychain.delete`。アカウント名で見つからなければサービス名だけでも消す）。項目が無いのは `ok`。消す前に `check_target` を通す |
 | `item_absent` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 新しく項目を作る前の確かめ（設計文書の決定 9）。`check_target` を通してから `keychain.exists` を呼ぶ。項目が無ければ `ok`、あれば `refused`、見られなければその `Result` を返す。上限は `relay.keychain-prompt` |
-| `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の事後条件の 1 つ目と 2 つ目（対象が専用のディレクトリであること）を確かめる。登録済みと登録の途中の 2 つの階層を別の規則で見る。3 つ目（共有の項目と別であること）は、`check_target` が `_shared_services` の返りと比べて確かめる |
+| `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の事後条件の 1 つ目と 2 つ目（対象が専用のディレクトリであること）を確かめる。登録済みと登録の途中の 2 つの階層を別の規則で見る。3 つ目（共有の設定と別であること）は `check_target` が確かめる。`check_target` は、対象の実パスを共有の設定ディレクトリの実パスと比べ、対象の項目の名前を `_shared_services` の返りと比べる。どちらか一方でも一致すれば拒む。項目の名前だけでは、共有の設定ディレクトリを別名の symlink で指したときに名前が違っても同じ場所を指すことを見落とすため、両方を比べる |
 | `_shared_services` | 同上 | 新設 | `(environ: Mapping[str, str]) -> set[str]` | 共有の設定ディレクトリの項目の名前の集合（ハッシュ無しの名前と、共有の設定ディレクトリの文字列から求めた名前、`CLAUDE_CONFIG_DIR` があればその値から求めた名前） |
 
 - `check_target`
@@ -301,7 +301,9 @@ plugins/ndf/
   - 事後条件:
     - 登録済みの `<保存先>/<名前>` は symlink でなく、実パスの親が保存先の実パスであること
     - 登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でないこと。`config` の実パスの親の親が保存先の実パスであること
-    - 対象の実パスが共有の設定ディレクトリの実パスと違い、対象の項目の名前が `_shared_services` に無いこと
+    - 共有の設定と別であること。次の 2 つをどちらも満たす。片方だけを比べる実装にしない
+      - 対象の実パスが、共有の設定ディレクトリ（`account_registry.shared_config_dir`）の実パスと違う。共有の設定を別名の symlink で指定すると項目の名前は違っても実パスは一致するので、これで拒む
+      - 対象の項目の名前が `_shared_services` に無い
   - 副作用: `lstat` と `realpath` だけ。項目には触れず、`security` を打たない。I19 は、新しく項目を作る呼び手が `item_absent` で守る（設計文書の決定 9）
 - `item_absent`
   - 事前条件: 呼び手が登録の排他（`locked(store, name)`）を持つ
@@ -317,7 +319,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `check_target` | 対象が専用のディレクトリでない・共有の項目と同じ | symlink・保存先の外・共有の項目の名前と一致 | `_guard`（symlink・保存先の外）と `check_target`（共有の項目との一致） | `not_account_local` を返す。項目には触れない | 呼び手が `refused` で止める | 設定を直せば再実行できる |
+| `check_target` | 対象が専用のディレクトリでない・共有の設定と同じ | symlink・保存先の外・共有の設定ディレクトリと実パスが一致（別名の symlink で指した場合を含む）・共有の項目の名前と一致 | `_guard`（symlink・保存先の外）と `check_target`（共有の設定ディレクトリとの実パスの比較と、共有の項目の名前との比較の両方） | `not_account_local` を返す。項目には触れない | 呼び手が `refused` で止める | 設定を直せば再実行できる |
 | `item_absent` | 同じ名前の項目がある | ハッシュの先頭 8 桁の偶然の一致・利用者が残した項目 | `keychain.exists` の `ok` | `refused` を返す。項目には触れない | 名前を変えて登録するよう `summary` で案内する | 名前を変えて再実行する |
 | `item_absent` | 項目の有無を見られない | 決定 8 の各結果 | 返りの `Result` | その `Result` を返す | 呼び手が `keychain_failure` で文にする | ロックを解除して再実行する |
 | `read_auth` | 項目を読めない | ロック・拒否・打ち切り・起動できない・ほかの失敗 | `keychain.read` の種類 | `keychain_unavailable` を返す | 起動の前の確かめは理由の符号として出す。使用率の取得はその回を失敗として扱う | 次の見回りで再度読む |
@@ -350,7 +352,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_target` | 登録済みと登録の途中の専用のディレクトリで通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local` | — |
+| `check_target` | 登録済みと登録の途中の専用のディレクトリで通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local`。共有の設定を別名の symlink で指定し、項目の名前は違うが実パスが対象と一致する場合も `not_account_local` | — |
 | `read_auth` | macOS で項目から読み、`Seen` が `pair_hash` | 項目なし・壊れた JSON は `no_credentials` | ロック・拒否・打ち切りは `keychain_unavailable`。予備のファイルがあっても読まない |
 | `replace_auth` | 組が同じなら `claudeAiOauth` だけ替えて書く | ほかの欄を残す | 組が変わっていれば書かない・直前の読み直しの失敗で偽 |
 | `item_*` | 書いた項目を読める。消すと読めない | 項目が無い削除は `ok`。違う `USER` で書いた項目も消える | I1 で書かない・消さない |
