@@ -5,7 +5,7 @@
 
 ## 地図
 
-この文書は、この設計で実装する変更を書く。「既存」と書いた処理だけが今のコードにある。
+この文書は、この設計で実装する変更を書く。地図の種類が「新設」の行はこれから作るもの、「変更」の行は今あるファイルを直すものである。
 
 依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
 Claude adaptor は既存の認証・観測・更新を再利用する。この設計では、共通ラッパーは具体的CLIを import しない。
@@ -69,7 +69,7 @@ Claude adaptor は既存の認証・観測・更新を再利用する。この�
 - 継続入力のハッシュ
 
 `LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はlaunch_id・session_id・turn_id・revision・turn_done・backgroundを持ち、未観測はNone。revisionはその起動の事象追記順であり、時刻だけで鮮度を決めない。
-開始した応答のturn_idと最新の完了事象が一致し、その後のUserPromptSubmit/作業開始が無いときだけ完了を使う。IDや開始事象が取れないadaptorは完了不明を返す。
+自動切替の前に完了を確認する。確認できるのは、開始した応答のturn_idと最新の完了事象が一致し、その後に新しい入力（hookのUserPromptSubmit）も作業開始も無いときだけである。IDや開始事象が取れないadaptorは完了不明を返す。
 CLIの実行は既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。
 Codex引数は --no-daemon を強制し、--remote、resume --last、会話選択の曖昧な指定を拒否する。
 CLIに渡すpromptは必ず1引数。引数末尾の -- とハイフン開始のpromptの扱いを実CLIで確かめ、オプションとして読まれない形にする。
@@ -111,7 +111,7 @@ Codex hookの child_pid は入力JSONから推測しない。no-daemon構成（`
 spawn前に来たイベントは履歴へ置き、親がPIDを確定した後に照合する。イベントの時刻だけで相関を決めない。
 root会話を区別できない構成はbinding未確定として実装の受入を失敗にし、方式を見直す。
 
-引継ぎとは、登録した会話が既存 next.json に残した次の指示を、新しい会話で一度だけ実行することである。使う前に、next.json の起動IDと会話IDを登録した会話と照合する。
+これまでも会話は next.json に次の指示を残していた。この設計では、引継ぎで、その指示を新しい会話で一度だけ実行する。使う前に、next.json の起動IDと会話IDを登録した会話と照合する。
 処理済みの継続入力は起動ID・会話ID・nextの内容のハッシュをキーに consumed-next.json へ原子的に記録し、同じ入力を2回起動しない。
 同じ会話へのresumeと新しい会話への引継ぎはStartRequestの種類で区別する。新会話のbinding確定後に処理済みを確定する。
 spawn失敗時は未消費のまま失敗を記録して再試行可能にし、起動したか不明なら自動再試行せず重複を防ぐ。
