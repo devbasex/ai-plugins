@@ -2,6 +2,8 @@
 
 設計文書 [issue-5138-design.md](./issue-5138-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにする（新設する関数は 36 個、シグネチャを変える関数は 9 個）。決定の中身は設計文書にあり、ここには書かない。
 
+この文書の「決定 <数>」は設計文書の「決定の記録」の番号、「I<数>」は設計文書の「不変条件」の番号、「STD<数>」「PRD<数>」「LIB<数>」は設計文書の「外部の調査」の番号である。
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
@@ -289,7 +291,7 @@ plugins/ndf/
 | `item_write` | 同上 | 新設 | `(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]` | 登録用。本登録の項目へ `body` を書く。書く前に `check_target` を通す |
 | `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す（`keychain.delete`。アカウント名で見つからなければサービス名だけでも消す）。項目が無いのは `ok`。消す前に `check_target` を通す |
 | `item_absent` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 新しく項目を作る前の確かめ（設計文書の決定 9）。`check_target` を通してから `keychain.exists` を呼ぶ。項目が無ければ `ok`、あれば `refused`、見られなければその `Result` を返す。上限は `relay.keychain-prompt` |
-| `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の (1)。登録済みと登録の途中の 2 つの階層を別の規則で見る |
+| `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の事後条件の 1 つ目と 2 つ目（対象が専用のディレクトリであること）を確かめる。登録済みと登録の途中の 2 つの階層を別の規則で見る。3 つ目（共有の項目と別であること）は、`check_target` が `_shared_services` の返りと比べて確かめる |
 | `_shared_services` | 同上 | 新設 | `(environ: Mapping[str, str]) -> set[str]` | 共有の設定ディレクトリの項目の名前の集合（ハッシュ無しの名前と、共有の設定ディレクトリの文字列から求めた名前、`CLAUDE_CONFIG_DIR` があればその値から求めた名前） |
 
 - `check_target`
@@ -313,7 +315,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `check_target` | 対象が専用のディレクトリでない・共有の項目と同じ | symlink・保存先の外・共有の項目の名前と一致 | `_guard` | `not_account_local` を返す。項目には触れない | 呼び手が `refused` で止める | 設定を直せば再実行できる |
+| `check_target` | 対象が専用のディレクトリでない・共有の項目と同じ | symlink・保存先の外・共有の項目の名前と一致 | `_guard`（symlink・保存先の外）と `check_target`（共有の項目との一致） | `not_account_local` を返す。項目には触れない | 呼び手が `refused` で止める | 設定を直せば再実行できる |
 | `item_absent` | 同じ名前の項目がある | ハッシュの先頭 8 桁の偶然の一致・利用者が残した項目 | `keychain.exists` の `ok` | `refused` を返す。項目には触れない | 名前を変えて登録するよう `summary` で案内する | 名前を変えて再実行する |
 | `item_absent` | 項目の有無を見られない | 決定 8 の各結果 | 返りの `Result` | その `Result` を返す | 呼び手が `keychain_failure` で文にする | ロックを解除して再実行する |
 | `read_auth` | 項目を読めない | ロック・拒否・打ち切り・起動できない・ほかの失敗 | `keychain.read` の種類 | `keychain_unavailable` を返す | 起動の前の確かめは理由の符号として出す。使用率の取得はその回を失敗として扱う | 次の見回りで再度読む |
@@ -362,7 +364,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `_check_credentials` | `domains/relay/account_dir.py` | 変更 | `(local: Local, target: account_files.Target) -> Optional[str]` | `account_files.read_auth` で資格情報を読み、`no_credentials`・`no_refresh`・`keychain_unavailable` を返す。Linux の `_read_fixed` を `read_auth` に統合する |
 | `check_account` | 同上 | 変更 | `(store, account, registered, shared, shared_file, launch, target: account_files.Target) -> Union[Checked, str]` | 引数 `target` を足す。`own` のスタンプを `credential_stamps` から得る |
-| `credential_stamps` | 同上 | 新設 | `(account: Path) -> dict[str, Optional[tuple]]` | Linux は認証ファイルの `stat_stamp`。macOS は既定の Keychain のファイルの `stat_stamp`、引けなければ `{str(account): ("keychain-unknown",)}` |
+| `credential_stamps` | 同上 | 新設 | `(account: Path) -> dict[str, Optional[tuple]]` | Linux は認証ファイルの `stat_stamp`。macOS は既定の Keychain のファイルの `stat_stamp`。既定の Keychain のパスを引けなければ `{str(account): ("keychain-unknown",)}`。比べる側の `launch_inputs.unchanged` はキーのパスを `stat` し直すので、この値とは決して一致せず、比べるたびに「変わった」と判定される |
 | `_probe_stamps` | 同上 | 変更 | `(account: Path) -> dict[str, Optional[tuple]]` | 認証ファイルのスタンプを `credential_stamps` に替える |
 | `_where` | 同上 | 変更 | `(store, name, environ) -> _Where` | `account` を `reg.child_config_dir(store, name)` から得る（I17）。結果は今の `abspath` と同じ文字列 |
 | `ready`・`prepare` | 同上 | 変更 | 変更なし（呼ぶ引数を足すだけ） | `Target` を作って `check_account` へ渡す。`prepare` はキャッシュを使わず毎回読み直す |
@@ -372,7 +374,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_check_credentials` | 項目を読めない（macOS） | ロック・拒否・打ち切り | `read_auth` の返り | `keychain_unavailable`。そのアカウントを飛ばす | 「Keychain を読めない（ロック・拒否・応答なし）。ロックを解除して許可すると次の起動で使う」 | 次の見回りか `prepare` で読み直す |
-| `credential_stamps` | 既定の Keychain のパスを引けない | `default_keychain_path` が None | 関数の中 | 比べるたびに変わるスタンプを返す | 無し | 無し |
+| `credential_stamps` | 既定の Keychain のパスを引けない | `default_keychain_path` が None | 関数の中 | `stat_stamp` の返りと決して一致しないスタンプ（`("keychain-unknown",)`）を返す。比べるたびに「変わった」と判定され、確かめを毎回やり直す | 無し | 無し |
 
 ### 単体テストの観点
 
@@ -417,13 +419,22 @@ plugins/ndf/
 | `add` | 同上 | 変更 | 変更なし | 途中のディレクトリに `commit.json` があれば `_resume` へ進む |
 | `_resume` | 同上 | 新設 | `(store, name, environ, now, settle) -> Added` | 登録の排他の中で `commit.json` から本人・世代・`stage` を読み、`stage` の続きから確定を続ける（設計文書「確定の途中で止まったときの打ち直し」の表）。途中の項目が無い（44）ときは、下の「処理の手順」のとおり途中の状態を捨てて止まる |
 | `_commit_path` | 同上 | 新設 | `(store: Path, name: str) -> Path` | `<途中のディレクトリ>/commit.json` |
-| `discard_pending` | 同上 | 変更 | `(store: Path, name: str) -> None` | macOS では途中の項目を先に消し（記録も外れる）、消せたときだけディレクトリを消す。消せなければ `LoginError` を投げ、ディレクトリを残す（I18）。途中の `config` のディレクトリが無ければ項目に触れない（`security` を打たない） |
+| `discard_pending` | 同上 | 変更 | `(store: Path, name: str) -> None` | macOS では途中の項目を先に消し、消せたときだけディレクトリを消す。消せなければ `LoginError` を投げ、ディレクトリを残す（I18）。途中の `config` のディレクトリが無ければ項目に触れない（`security` を打たない） |
 | `sweep_pending`・`_discard_expired` | 同上 | 変更 | `(store, now) -> set[str]` ほか | 登録の排他の中で、`commit.json` があり本登録の `account.json` の世代が `commit.json` の世代と同じ（確定が済んだ）ディレクトリは期限によらず消す。それ以外の `commit.json` のあるディレクトリは捨てない。項目を消せなければディレクトリを残す |
 | `logout` | 同上 | 変更 | `(store, name, environ) -> bool` | 子の環境へ `child_config_dir(store, name)` を渡す |
 | `keychain_failure` | 同上 | 新設 | `(result: keychain.Result, name: str) -> LoginError` | 決定 8 の表のとおり、結果の種類を原因の種類と `summary` の文へ割り当てる |
 | `check_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目について `check_target` を呼ぶ（`security` を打たない）。通れば None、拒めば (原因の種類, 文) |
 | `purge_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目を消す。成功か項目なしなら None、失敗なら (原因の種類, 文) |
-| `register_held` | `domains/relay/account_register.py` | 変更 | `(store, name, staging, who, now, settle=None) -> str` | macOS では「処理の流れ」の順に、今の登録が無い名前なら本登録の項目の有無の確かめ（`item_absent`）・`commit.json`（`stage=started`）・`needs_relogin`・本登録の項目の書き込み・`stage=item_written`・途中の項目の削除・`stage=placing`・設定ディレクトリの設置（`account.json` は最後）・途中のディレクトリの削除を行う。再開のときは `stage` の続きから同じ関数の手順を使う。Linux は今のまま |
+| `register_held` | `domains/relay/account_register.py` | 変更 | `(store, name, staging, who, now, settle=None) -> str` | macOS では、下の「`register_held` の手順（macOS）」の順に確定する。再開のときは `stage` の続きから同じ関数の手順を使う。Linux は今のまま |
+
+- `register_held` の手順（macOS）。設計文書の「処理の流れ」の順である
+  1. 今の登録が無い名前なら、本登録の項目と同じ名前の項目が無いことを確かめる（`item_absent`）
+  2. `commit.json` を書く（`stage=started`）
+  3. 登録し直しなら、今の登録に `needs_relogin`（ログインし直しが要る印）を立てる
+  4. 本登録の項目へ書き、`stage=item_written` にする
+  5. 途中の項目を消し、`stage=placing` にする
+  6. 設定ディレクトリを置く（`account.json` は最後）
+  7. 途中のディレクトリを消す
 
 - `commit.json`
   - 内容: `version`・`name`・`email`・`org_id`・`org_name`・`generation`・`started_at`・`stage`。トークンの値を持たない
@@ -438,7 +449,9 @@ plugins/ndf/
   - 成功して返る: `register_held` が途中のディレクトリを消し終えているので、`discard_pending` は何もしない
 - `discard_pending`
   - 事前条件: 登録の排他を持つ
-  - 事後条件: macOS で項目を消せなかったときは、途中のディレクトリと `commit.json` が残る。同じ名前の新しい登録の 1 回目は、`_start` が `discard_pending` を呼んで失敗するため、ログインを始めない
+  - 事後条件: macOS で項目を消せなかったときは、途中のディレクトリが残る
+    - `commit.json` があれば、それも残る。次の `ndf relay account add` は `_resume` へ進む
+    - `commit.json` が無ければ、同じ名前の新しい登録の 1 回目は、`_start` が `discard_pending` を呼び直して再び失敗するため、ログインを始めない
 - `keychain_failure` の結果への対応:
 
 | 結果の種類 | 原因の種類 |
