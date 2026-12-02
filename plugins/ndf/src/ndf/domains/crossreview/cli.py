@@ -430,7 +430,7 @@ def cmd_scope(args: argparse.Namespace) -> int:
     wt = Path(args.worktree)
     # `run` と同じ担当の指定と既定・重点・単位の指示で決める（担当を足した打ち直しで `run` と違う範囲を返さない。重点か単位の
     # 指示を変えた打ち直しは、設計の PR なら全差分。PR 3944 の r3-4・r4-3、#4369・#3780）
-    resolved = _or_stop(lambda: _resolve(wt, args.reviewer))
+    resolved = _or_stop(lambda: _resolve(wt, args.reviewer, defaults=False))
     if isinstance(resolved, int):
         return resolved
     got, warnings = local_scope.decide(wt, args.base, lambda: _every_section(args.purpose), data, resolved)
@@ -526,12 +526,13 @@ class Resolved(NamedTuple):
     unit: str
 
 
-def _resolve(wt: Path, requested: Optional[list[str]]) -> Resolved:
-    """メインディレクトリと `allowed`、今回の相手役、レビューの設定、レビューの単位の指示を求める。"""
+def _resolve(wt: Path, requested: Optional[list[str]], defaults: bool = True) -> Resolved:
+    """メインディレクトリと `allowed`、今回の相手役、レビューの設定、レビューの単位の指示を求める。`defaults` が偽なら、
+    書かれていない上限を既定で埋めない（上限を使わない `review-scope`。PR 5156 の r1-5）。"""
     policy = _policy(wt)
     seats = _reviewers(requested, policy)
     # 同期の前に読む（`--worktree` がメインディレクトリそのものでも、PR のコミットの設定を実行者の設定にしない。PR 3944 の r4-1）
-    return Resolved(policy, seats, read_settings(policy.main, wt), _unit_text())
+    return Resolved(policy, seats, read_settings(policy.main, wt, defaults), _unit_text())
 
 
 def _unit_text() -> str:

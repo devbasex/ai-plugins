@@ -100,15 +100,16 @@ class ReviewSettings(NamedTuple):
 
 
 def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
-    """書かれた上限に、書かれていないラウンドの数・秒・費用の既定（`contracts/limits/`）を足す（#2468・#5120）。"""
-    default = {
-        "design_rounds": int(limits.value(DESIGN_MAX_ROUNDS, "count")),
-        "code_rounds": int(limits.value(MAX_ROUNDS, "count")),
-        "extension_rounds": int(limits.value(EXTENSION_ROUNDS, "count")),
-        "seconds": limits.value(MAX_SECONDS, "seconds"),
-        "usd": limits.value(MAX_USD, "count"),
-    }
-    return declared._replace(**{key: value for key, value in default.items() if getattr(declared, key) is None})
+    """書かれた上限に、書かれていないラウンドの数・秒・費用の既定（`contracts/limits/`）を足す（#2468・#5120）。
+    既定のファイルは書かれていない項目の分だけ開く（PR 5156 の r1-5）。"""
+    d = declared
+    return d._replace(
+        design_rounds=int(limits.value(DESIGN_MAX_ROUNDS, "count")) if d.design_rounds is None else d.design_rounds,
+        code_rounds=int(limits.value(MAX_ROUNDS, "count")) if d.code_rounds is None else d.code_rounds,
+        extension_rounds=int(limits.value(EXTENSION_ROUNDS, "count")) if d.extension_rounds is None else d.extension_rounds,
+        seconds=limits.value(MAX_SECONDS, "seconds") if d.seconds is None else d.seconds,
+        usd=limits.value(MAX_USD, "count") if d.usd is None else d.usd,
+    )
 
 
 def _inside(path: Path, tree: Path) -> bool:
@@ -116,8 +117,11 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def read_settings(main: Path, worktree: Path) -> ReviewSettings:
+def read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSettings:
     """`main` の下の `.ndf/review.json`。無ければ上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
+
+    `defaults` が偽なら、書かれていない上限を既定で埋めず None のまま返す（検証はする）。上限を使わない `review-scope` が
+    既定のファイルを開かないため（PR 5156 の r1-5）。
 
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
     場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない
@@ -128,8 +132,9 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         present = participants.setting_present(path)
     except participants.SettingUnreadable as exc:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
+    fill = _with_defaults if defaults else (lambda declared: declared)
     if not present:
-        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()))
+        return ReviewSettings(limits=fill(criteria_decide.ProjectLimits()))
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
@@ -147,7 +152,7 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
             f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{criteria_decide.FIXER_SESSIONS} で会話の保存を有効にしないので、メインディレクトリに通常のファイルとして置く"
         )
-    return ReviewSettings(focus, raw, saved, _with_defaults(declared), linked)
+    return ReviewSettings(focus, raw, saved, fill(declared), linked)
 
 
 LIMITS_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクなので、limits は読まず既定の上限を使う（リンク先は PR が書き換えられることがある）"

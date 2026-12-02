@@ -372,6 +372,21 @@ def test_issue_5120_11_seconds_and_usd_only_settings_keep_their_values(tmp_path:
     assert settings.read_settings(tmp_path / "none", tmp_path / "wt").limits[-2:] == (default_seconds, default_usd)
 
 
+def test_issue_5120_7_only_the_defaults_of_omitted_values_are_read(tmp_path: Path, monkeypatch) -> None:
+    """既定のファイルは書かれていない項目の分だけ開き、`defaults` を偽にした読み込み（`review-scope`）は 1 つも開かずに検証する。"""
+    opened: list[str] = []
+    real = settings.limits.value
+    monkeypatch.setattr(settings.limits, "value", lambda name, key: opened.append(name) or real(name, key))
+    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"seconds": 60, "usd": 5}})
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt", defaults=False).limits
+    assert (got, opened) == (criteria_decide.ProjectLimits(seconds=60, usd=5), [])
+    settings.read_settings(tmp_path / "main", tmp_path / "wt")
+    assert sorted(opened) == sorted([settings.DESIGN_MAX_ROUNDS, settings.MAX_ROUNDS, settings.EXTENSION_ROUNDS])
+    _declare(tmp_path / "bad", {"version": 1, "focus": [], "limits": {"code_rounds": 0}})
+    with pytest.raises(criteria_decide.ReviewDeclInvalid):
+        settings.read_settings(tmp_path / "bad", tmp_path / "wt", defaults=False)
+
+
 def _link_settings(main: Path, holder: Path, link: str) -> None:
     """`main` の `.ndf`（`dir`）か `review.json`（`file`）を、`holder` の同じ名前へのシンボリックリンクにする。"""
     if link == "dir":
@@ -418,11 +433,9 @@ def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(
     assert settings.LIMITS_IGNORED in got["warnings"]
 
 
-@pytest.mark.parametrize("limits", [{"seconds": -1}, {"design_rounds": 0}, {"extension_rounds": 4.5}, {"rounds": 4}])
-def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, limits: dict
-) -> None:
-    _declare(repos.main, {"version": 1, "focus": [], "limits": limits})
+def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """不正な値の種類ごとの検証は `project_limits_of` のテストが確かめる。ここは CLI が止まり、相手役を起動しないことだけを見る。"""
+    _declare(repos.main, {"version": 1, "focus": [], "limits": {"design_rounds": 0}})
     fake = Fake(tmp_path / "st", {})
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
