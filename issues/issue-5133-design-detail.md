@@ -62,9 +62,9 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、複数のコミットの 1 ファイルを読む照会の文を持つ | — | `Pull` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILES_AT`（新設） |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`merge`（変更） |
 | `plugins/ndf/src/ndf/core/release_config.py` | 変更 | マージ先のブランチの更新履歴から、PR を開いてから有効だった設定の版を読む | `GitHub` | `Versions` | `config_versions`・`versions_since`・`effective_commits`（新設）、`read_pair`（変更） |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、判定し直しの後に送信の直前の確かめをやり直す | — | `FileAt`・`MergeExpect` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `reconfirm`）、`verify`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、確かめの照会に履歴の差分のコミットの設定の本文を並べて読む | — | `FileAt`・`MergeExpect`・`Verified` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `before_verify`）、`Verified`（項目 `versions`）、`verified_of`・`verify`（変更） |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
-| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直し、その後に送信の直前の確かめをやり直す。判定し直しには本文でなく読み直した `FileAt`（先端のコミット ID を含む）を渡す | — | `ndf.ci_plan` | `strict_fast_forward`（変更） |
+| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す。読み直しの照会の前に履歴の差分を読み、その照会に差分のコミットの設定の本文を並べる。判定し直しには本文でなく読み直した `FileAt`（先端のコミット ID を含む）を渡す | — | `ndf.ci_plan` | `strict_fast_forward`（変更） |
 | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | 直の `gh pr merge` を止めるのを `automatic` だけにし、止めるときに対象を付けた `ndf ci merge` を案内する | `identity`、`production_merge`、`git_parse` | `MergeCall`・`ShellContext` | `_guide`・`_current_branch`・`_remote_url`・`host_of_url`（新設）、`judge`（`GH_HOST` を渡すだけ）・`check`・`_merge_call`・`_assigned`（旧 `_assigned_gh_repo`）・`_moved`・`_first_denial`・`_call_verdict`・`_judge`・`_remote_slug`（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数 `GH_HOST` の行（キー `gh-host`）を足す | — | — | — |
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | `merge-production` の要約に、止めるときに `ndf ci merge` を案内することを足す | — | — | — |
@@ -191,14 +191,15 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Pull`（項目 `created_at`） | `adapters/github_pulls.py` | 変更 | `created_at: str = ""`。`PULL_FIELDS` に `createdAt` を足し、`from_rest` は `created_at`、`from_graphql` は `createdAt` を読む | PR の作成時刻を持つ |
-| `FILES_AT` | 同上 | 新設 | GraphQL の文を組む関数（コミットごとに別名を付けた `object(oid:)` の `file(path:)` を 1 つの要求に並べる） | 複数のコミットの 1 ファイルの本文を選ぶ |
+| `FILES_AT` | 同上 | 新設 | GraphQL の文を組む関数（コミットごとに別名を付けた `object(oid:)` の `file(path:)` を 1 つの要求に並べる） | 複数のコミットの 1 ファイルの本文を選ぶ。`GitHub.files_at` の照会と、送信の直前の確かめの照会（`VERIFY_QUERY`・`MERGE_QUEUE_VERIFY_QUERY`・`read_pair` の照会）に足す別名の並びの両方に使う |
 | `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]` | 各コミットの `path` の本文を、渡した順に 1 回の照会で返す |
 | `GitHub.open_pulls_of_head` | 同上 | 変更 | `open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]` | `forks` が真なら、フォークの同じ名前のブランチの PR も候補に数えて返す（`Pull.cross_repository` で見分けられる）。既定の偽では、これまでどおり除く |
 | `FileAt`（項目 `tip`） | `adapters/github_merge.py` | 変更 | `tip: Optional[str] = None` を足す。`branch_file_with` と送信の直前の確かめの照会で、ブランチの `target { oid }` も読む | 設定を読んだ時点のマージ先のブランチの先端のコミット ID を持つ。履歴がこのコミットまでつながるかの照合に使う |
 | `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の中で確かめたマージ先の先端のコミット ID と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`） |
 | `effective_commits` | 同上 | 新設 | `effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]` | ブランチの更新（`GitHub.branch_activity` の新しい順の各項目）から、起点の時点でブランチが指していたコミットと、それ以後にブランチが指した各コミットを古い順に返し、読んだ最も新しい項目の ID と、起点の項目を添える。起点は `since` が真を返す最初の項目。特定できなければ None |
 | `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。読めなければ None |
-| `versions_since` | 同上 | 新設 | `versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions, tip: Optional[str]) -> Optional[Versions]` | 更新履歴を新しい順に 1 回だけ読み、前回読んだ最も新しい更新（ID が `held.last_id` の項目）に当たればその後の版だけを `held.texts` に足して返す。先に PR の作成時刻より前の更新に当たれば、読んだ範囲の版を全件として返す。取得したページを読み直さない |
+| `Since` | 同上 | 新設 | `class Since(NamedTuple)`: `texts: list[Optional[str]]`、`commits: list[str]`、`tip: str`、`last_id: int` | 送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）と、本文をまだ読んでいないコミット（`commits`）と、読んだ履歴の最も新しい更新後のコミット（`tip`）と項目の ID を持つ。本文は読まない（送信の直前の確かめの照会に並べて読む） |
+| `versions_since` | 同上 | 新設 | `versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]` | 更新履歴を新しい順に 1 回だけ読み、前回読んだ最も新しい更新（ID が `held.last_id` の項目）に当たれば、`held.texts` とその後のコミットを返す。先に PR の作成時刻より前の更新に当たれば、読んだ範囲のコミットを全件として返す（`texts` は空）。取得したページを読み直さず、設定の本文も照会しない |
 
 設定の版を、コミットの作成時刻ではなくマージ先のブランチの更新履歴（GitHub の Activity API。`GET /repos/{owner}/{repo}/activity?ref=refs/heads/<ブランチ>`）から特定する。コミットの作成時刻で絞ると、設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward でマージ先へ入った場合に、PR を開いた時点で有効だった旧設定を落とすためである。更新履歴の各項目は、項目の ID（`id`）、ブランチが指していたコミット（`before`）、更新後のコミット（`after`）、更新の時刻（`timestamp`）を持つ。
 
@@ -219,10 +220,11 @@ plugins/ndf/
   - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` か `files_at` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から `Versions(files_at(commits, PROJECT_FILE), tip, last_id)` を返す。`commits` が空なら本文を照会せず `Versions([], tip, last_id)` を返す
 - `versions_since`
   - 事後条件: 起点の条件を「ID が `held.last_id` の項目、または時刻が `created_at` より前の項目」にして、`effective_commits` を 1 回だけ呼ぶ。新しい順に読むので、前回の確認位置がまだ一覧にあれば、先にそれに当たる。コミットではなく更新の項目そのもので照らすのは、先端が A → B → A と動いたときに、最後の A への更新を前回の確認位置と取り違えないためである
-  - 事後条件: 起点が ID `held.last_id` の項目なら、起点より新しい項目の `after` の本文だけを `files_at` で読み、`Versions(held.texts + 読んだ本文, tip, 新しい last_id)` を返す。起点より新しい項目が無ければ本文を照会しない
-  - 事後条件: 起点が作成時刻より前の項目なら（前回の確認位置が一覧から消えていた）、同じ 1 回の読み取りで PR を開いた時点まで遡れているので、返ったすべてのコミットの本文を `files_at` で読み、`Versions(読んだ本文, tip, 新しい last_id)` を返す。`config_versions` を呼び直さず、取得したページを読み直さない
-  - 事後条件: `effective_commits` が None（履歴に抜けがある・どちらの起点にも当たらないまま一覧が終わる・`tip` を確かめられない）か、`GitHubError` のときは、その時点で None を返す。全件の読み直しはしない。抜けがある履歴は読み直しても同じ抜けがあり、判定できないことは変わらないためである。呼び手は見分けを `UNDECIDED` にし、承認を求めない（設計文書の決定 5）
-  - 副作用: Activity API の照会（1 ページあたり 1 回、最大 `github.list-pages` 回）。前回から更新が少なければ 1 ページで終わる
+  - 事後条件: `effective_commits` の `tip` には、読んだ最も新しい項目の `after` を渡す（履歴の中の照合だけを行う）。読んだ履歴がマージ先の今の先端までつながるかは、呼び手が送信の直前の確かめの応答の先端と `Since.tip` を比べて確かめる（`_Rejudge.__call__`）。先端を先に読むと、その照会と送信の直前の確かめの照会が別に要るためである
+  - 事後条件: 起点が ID `held.last_id` の項目なら、`Since(held.texts, 起点より新しい項目の after, 最も新しい after, 新しい last_id)` を返す。起点より新しい項目が無ければ `commits` は空で、`tip` は `held.tip` である
+  - 事後条件: 起点が作成時刻より前の項目なら（前回の確認位置が一覧から消えていた）、同じ 1 回の読み取りで PR を開いた時点まで遡れているので、`Since([], 返ったすべてのコミット, 最も新しい after, 新しい last_id)` を返す。`config_versions` を呼び直さず、取得したページを読み直さない
+  - 事後条件: `effective_commits` が None（履歴に抜けがある・どちらの起点にも当たらないまま一覧が終わる）か、`GitHubError` のときは、その時点で None を返す。全件の読み直しはしない。抜けがある履歴は読み直しても同じ抜けがあり、判定できないことは変わらないためである。呼び手は見分けを `UNDECIDED` にし、承認を求めない（設計文書の決定 5）
+  - 副作用: Activity API の照会（1 ページあたり 1 回、最大 `github.list-pages` 回）。前回から更新が少なければ 1 ページで終わる。設定の本文の照会はしない
 
 ### 異常系の処理
 
@@ -230,7 +232,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `GitHub.files_at` | 照会の失敗 | 通信・権限・GraphQL の誤り | `self.graphql` | 呼び出し元へ返す（`GitHubError`） | — | 再実行できる |
 | `config_versions` | 更新履歴を読み切れない | `branch_activity` が `github.list-pages` ページを超えた・通信の失敗 | `branch_activity` | 既定値で続ける（None） | 下の行と同じ | — |
-| `config_versions`・`versions_since` | 有効だった版を特定できない | 履歴に抜けがある・PR を開いた時点まで遡れない（空の応答を含む）・判定に使ったコミットが履歴に無い・作成時刻か先端のコミットが空・上の 2 つ | `effective_commits`・`config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求めない。設計文書の決定 5） | `ndf ci merge` が承認を求めずにマージへ進む | — |
+| `config_versions`・`versions_since` | 有効だった版を特定できない | 履歴に抜けがある・PR を開いた時点まで遡れない（空の応答を含む）・判定に使ったコミットが履歴に無い（`config_versions` だけ）・作成時刻か先端のコミットが空・上の 2 つ | `effective_commits`・`config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求めない。設計文書の決定 5） | `ndf ci merge` が承認を求めずにマージへ進む | — |
 
 ### 内部のデータと定数
 
@@ -254,7 +256,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | --- | --- | --- | --- |
 | `Pull.from_rest`・`from_graphql` | 作成時刻を読む | 無ければ空 | — |
 | `effective_commits` | 作成後の更新 2 件と作成前の更新 1 件から、作成時のコミットと更新後の 2 つを古い順に返す。設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward で入った履歴でも、作成時のコミット（旧設定）を返す | 作成前の項目があり、その `after` が `tip` で、作成後の更新が無ければ空の並び。作成前の項目に当たったら次のページを読まない。`tip` より新しい更新は版に含める | 空の応答は None（空の並びにしない）。隣り合う項目の `before` と `after` が違えば None。作成前の項目に当たらないまま一覧が終われば None。読んだどの `after` も `tip` でなければ None |
-| `versions_since` | 前回読んだ最も新しい項目の後の更新 1 件だけを読み、その本文を `held.texts` に足す | 前回の後に更新が無ければ本文を照会しない。前回の後に先端が A → B → A と動いたら、B と A の両方の本文を足す（最後の A への更新を起点と取り違えない）。前回の項目が一覧から消えていれば、同じ読み取りで作成時刻まで遡った版を全件として返し、`branch_activity` を 2 回目に呼ばない | 抜けがあれば、そこで None を返し、`config_versions` を呼ばない |
+| `versions_since` | 前回読んだ最も新しい項目の後の更新 1 件だけを読み、`held.texts` とその更新後のコミットを返す。設定の本文は照会しない | 前回の後に更新が無ければ `commits` は空。前回の後に先端が A → B → A と動いたら、`commits` に B と A の両方を返す（最後の A への更新を起点と取り違えない）。前回の項目が一覧から消えていれば、同じ読み取りで作成時刻まで遡ったコミットを全件として返し（`texts` は空）、`branch_activity` を 2 回目に呼ばない | 抜けがあれば、そこで None を返し、`config_versions` を呼ばない |
 | `GitHub.files_at` | 3 つのコミットの本文を渡した順に返す | 同じコミットを 2 回渡しても照会では 1 回選ぶ。ファイルの無いコミットは None | 照会の失敗は `GitHubError` |
 | `config_versions` | 特定したコミットの本文を返す | `created_at` か `tip` が空なら照会せず None。作成後の更新が無ければ `files_at` を呼ばず本文の空の並び | `branch_activity` が `GitHubError` なら None。`effective_commits` が None なら None |
 
@@ -278,43 +280,58 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `ci_plan.method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | 規則の無い `strict` で早送りの `Plan` を返す前に、`args.method` があり設定の `merge.commit` と違えば `refused` の結果を返す。これまでは `args.method` を見ずに `merge.commit` で早送りしていた |
 | `_merge` | 同上 | 変更 | 変えない | 判定の後に `outside` を決めて渡す。`--match-head-commit` は最初に読んだ PR の head の照合に使う。照合に通ったら、送信時の期待 SHA にはその head の完全な SHA を使う |
 | `_Held`（項目 `outside`・`versions`） | 同上 | 変更 | `outside: bool = False`、`versions: Optional[Versions] = None` を足す | 初めの判定で承認を省いたかと、そのとき確かめた設定の版を、送信の直前の確かめへ引き継ぐ |
-| `_Rejudge.__call__` | 同上 | 変更 | `__call__(self, now: FileAt) -> Optional[MergeOutcome]`（本文に加えて先端のコミット ID を受ける） | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める |
-| `MergeExpect`（項目 `reconfirm`） | `adapters/github_merge.py` | 変更 | `reconfirm: bool = False` を足す | 真なら、`rejudge` が送ってよいと返した後に、送信の直前の確かめの照会をもう一度行う |
-| `verify` | 同上 | 変更 | 変えない | `expect.reconfirm` が真で `rejudge` が None を返したら、`GitHub.merge` が確かめの照会をやり直し、マージ先・head・ベースリポジトリ・設定の blob・マージ先の先端を 1 回目の応答と比べる。違えば `TARGET_MOVED` を返す |
+| `_Rejudge.__call__` | 同上 | 変更 | `__call__(self, now: FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]`（本文に加えて先端のコミット ID と、確かめの照会に並べて読んだ版の本文を受ける） | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める |
+| `_Rejudge.before_verify` | 同上 | 新設 | `before_verify(self) -> tuple[str, ...]` | 承認を省いた送信でだけ、送信の直前の確かめの照会より前に `versions_since` で履歴の差分を読み、本文を読むコミットを返す。結果を保持し、同じ送信で 2 回目に呼ばれても履歴を読み直さない |
+| `MergeExpect`（項目 `before_verify`） | `adapters/github_merge.py` | 変更 | `before_verify: Callable[[], tuple[str, ...]] = lambda: ()` を足す | 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む |
+| `Verified`（項目 `versions`） | 同上 | 変更 | `versions: tuple[Optional[str], ...] = ()` を足す | 確かめの照会に並べて読んだ版の本文を、`before_verify` が返した順に持つ |
+| `verify` | 同上 | 変更 | 変えない | 設定の blob が違うか `expect.always` が真なら、`expect.rejudge(fresh.config, fresh.versions)` を呼ぶ |
 
 - `_merge`
   - 事後条件: `needs_approval(verdict)` が真（`automatic`・`unset`）のときだけ、`is_outside, versions = _outside(hub, pull, pair.base)` と展開する。`outside` は `is_outside` と同じ値にする。`versions` は `_Held.versions` に入れる。`needs_approval(verdict)` が偽（`unknown`・`manual`・`not_production`）なら `_outside` を呼ばない（照会を増やさない）
   - 事後条件: merge queue のマージ先でも、`outside` が真なら承認を省いてキューへ足す。キューの検査の構成は読まない（設計文書の決定 3）
   - 事後条件: `outside` が真でも、`_approval_of` の `ci_plan.bound_of`・`ci_plan.bound_check`・`trail.cd_now`・`trail.cd_mvv_stale` と、そのための `hub.comments` の読み取りはこれまでどおり行う。省くのは `_approved_by` の中の承認の証跡の探索（`_approval`）だけで、`needs_approval(verdict, outside)` が偽のときに起きる。`_approval_of` は判定の値（`unknown`・`manual`・`not_production` を含む）と `outside` によらず、これまでどおり呼ぶ。承認の後に設定が `manual` へ変わった PR を、古い `--approved-config` でマージさせないためである（`ci_plan.bound_check` が `approval_stale` で止める）
   - 事後条件: `--match-head-commit` は、初めに読んだ PR の head と前方一致で照らすことだけに使う。照らして通ったら、`expect_head` には初めに読んだ完全な SHA（`pull.head_sha`）を使う。短い値を送信時の期待 SHA に使うと、照らした後に同じ短い SHA で始まる別のコミットへ PR が更新されたときに、そのコミットをマージしてしまうためである
-  - 事後条件: `outside` が真なら、通常のマージでも `strict` の早送りでも、送信の直前の確かめで設定の blob が初めと同じでも `_Rejudge` を呼ぶ。通常のマージは `MergeExpect` の `always` と `reconfirm` を真にし、早送り（`ci_plan.strict_fast_forward`）は呼ぶ条件に `rejudge.held.outside` を足し、判定し直しの後に同じ確かめをやり直す。blob が同じでも、待つ間に設定が変わって元へ戻ると、その間の版で工程の PR に当たることがあるためである
+  - 事後条件: `outside` が真なら、通常のマージでも `strict` の早送りでも、送信の直前の確かめで設定の blob が初めと同じでも `_Rejudge` を呼ぶ。blob が同じでも、待つ間に設定が変わって元へ戻ると、その間の版で工程の PR に当たることがあるためである。通常のマージは `MergeExpect` の `always` を真にし、`before_verify` に `rejudge.before_verify` を渡す。早送り（`ci_plan.strict_fast_forward`）は、呼ぶ条件に `rejudge.held.outside` を足し、`read_pair_of` の前に `rejudge.before_verify()` を呼んで、返ったコミットの本文を `read_pair_of` の同じ照会に並べる
+  - 事後条件: `outside` が偽なら、`before_verify` を渡さない（既定の空の並び）。承認を省かない送信の照会は、これまでと同じである
+- `_Rejudge.before_verify`
+  - 事後条件: `self.held.outside` が偽なら、履歴を読まずに空の並びを返す
+  - 事後条件: `self.held.outside` が真なら、`versions_since(hub, base_ref, created_at, self.held.versions)` を 1 回だけ呼び、結果（`Since` か None）を保持して `Since.commits` を返す（None なら空の並び）。`self.held.versions` が None（初めの判定で履歴を読めなかった）なら、履歴を読まずに None を保持する。同じ送信で 2 回目に呼ばれたら（マージキューのマージ先で、直接のマージを断られた後に確かめの照会をもう一度打つとき）、保持した結果のコミットを返し、履歴を読み直さない
 - `_Rejudge.__call__`
-  - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、`is_outside, _ = _outside(self._hub, self._pull, now, self.held.versions)` と展開し、`outside = is_outside` を送信の直前に求め直す。履歴は、初めの判定で読んだ最も新しい更新の項目（`held.versions.last_id`）より後の差分だけを読む（理由は下の「送信の直前に読む履歴」）。工程の PR に変わったときは、これまでどおり証跡を探し、無ければ `_REJUDGED` で止まる。履歴を読めず決められないときは、承認を求めない（設計文書の決定 5）
+  - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None なら、見分けは `UNDECIDED` で、承認を求めない（設計文書の決定 5）。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に `extra`（確かめの照会に並べて読んだ本文）を足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。工程の PR に変わったときは、これまでどおり証跡を探し、無ければ `_REJUDGED` で止まる
   - 事後条件: `needs_approval(again)` が偽（`unknown`・`manual`・`not_production` に変わった）なら、承認を求めない
   - 事後条件: `self.held.outside` が偽なら、これまでどおり `needs_approval(again)` で決める（初めに証跡を求めた PR は、送信の直前に承認を省く側へ変えない。初めの判定で証跡を確かめているので、`unknown` に変わって承認が要らなくなっても、確かめた証跡のまま送る）
-  - 副作用: 承認を省く送信の直前に足す照会は、下の表のとおりである
-
-| 送信の直前に読む情報 | 照会の回数 | 読み直す理由・使い回す条件 |
-| --- | --- | --- |
-| マージ先のブランチの更新履歴 | 1 ページあたり 1 回。初めの判定の後の更新が 1 ページに収まれば 1 回 | 下の「送信の直前に読む履歴」 |
-| 設定の本文 | 0 回か 1 回 | 初めの判定の後にブランチが更新されたときだけ読む |
-| 送信の直前の確かめのやり直し（PR のマージ先・head・ベースリポジトリ・設定の blob・マージ先の先端） | 1 回 | 下の「判定し直しの間のマージ先の変更」 |
+  - 副作用: 照会しない（履歴は `before_verify` が、本文は確かめの照会が読んだものを使う）
 
 #### 送信の直前に読む履歴
 
-送信の直前の判定し直しでは、初めの判定で読んだ最も新しい更新の項目より後の更新履歴だけを読む。初めの判定の後に増えた版だけを足せば、PR を開いてからの版がそろうためである。起点はコミットではなく項目の ID で照らす。先端が同じコミットへ戻る更新（A → B → A）でも、途中の版を読み落とさないためである。前回の項目が一覧から消えていたときも、同じ 1 回の読み取りで PR の作成時刻まで遡り、読んだページを読み直さない（`versions_since`）。
+承認を省く送信では、送信の直前の確かめの照会より前に、初めの判定で読んだ最も新しい更新の項目より後の更新履歴だけを読む。初めの判定の後に増えた版だけを足せば、PR を開いてからの版がそろうためである。起点はコミットではなく項目の ID で照らす。先端が同じコミットへ戻る更新（A → B → A）でも、途中の版を読み落とさないためである。前回の項目が一覧から消えていたときも、同じ 1 回の読み取りで PR の作成時刻まで遡り、読んだページを読み直さない（`versions_since`）。
+
+履歴の読み取りは、マージ先の先端が初めの判定と同じでも省かない。先端が A → B → A と動くと、先端も設定の blob も初めと同じになり、確かめの照会の応答からは途中の版 B を見分けられないためである。GitHub の GraphQL にはブランチの更新履歴（Activity API）に当たる項目が無いので、この読み取りは確かめの照会にまとめられない。
+
+代わりに、履歴を確かめの照会より前に読むことで、ほかの照会を確かめの照会にまとめる。
+
+- 差分のコミットの設定の本文は、確かめの照会に別名を付けた `object(oid:)` の `file(path:)` として並べ、同じ 1 回で読む（`FILES_AT` の並び）
+- 確かめの照会の応答のマージ先の先端が、読んだ履歴の最も新しい更新後のコミット（`Since.tip`）と同じなら、履歴が今の先端までつながっていると分かる。違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED` を返す
+- 判定し直しは、確かめの照会の応答だけで行い、確かめの照会から送信までの間に照会を挟まない。そのため、PR のマージ先・head・ベースリポジトリをこれまでの確かめで照らした後に変わる幅は、これまでのマージと同じである。確かめの照会をもう一度打つ必要は無い
+
+承認を省く通常のマージ 1 件あたりの照会の差は、経路ごとに次のとおりである。省ける照会は、`_approved_by` の中の承認の証跡の探索（`_approval`）である。
+
+| 経路 | 足す照会 | 省ける照会 |
+| --- | --- | --- |
+| 初めの判定 | 更新履歴を 1 ページあたり 1 回（最大 `github.list-pages` 回）。PR を開いてからマージ先が更新されていれば、設定の本文を 1 回（`files_at`）。今の設定だけで工程の PR と決まれば 0 回 | 証跡の探索の、利用者の照会 1 回と、PR のコメント一覧の 1 ページあたり 1 回（`--approved-config` などの照らし合わせで同じ一覧を既に読んでいれば 0 回）と、書き手の権限の照会（マーカーを持つコメントの書き手が `MEMBER`・`COLLABORATOR` のとき 1 人あたり 1 回） |
+| 送信の直前（通常のマージ・マージキューのマージ先へのキューの追加） | 初めの判定の後の更新履歴を 1 ページあたり 1 回（多くは 1 回、最大 `github.list-pages` 回）。設定の本文は既存の確かめの照会に並べるので 0 回 | 無し |
+| 送信の直前（`strict` の早送り） | 同上。設定の本文は既存の読み直しの照会（`read_pair_of`）に並べるので 0 回 | 無し |
+| 承認を省かない送信（工程の PR・`unknown`・`manual`・`not_production`） | 0 回 | 無し |
+
+工程の外の PR は、これまで証跡を探して見つからず、`--production-gate` の形で止まっていた。承認を得た後の打ち直しでも、同じ証跡の探索がもう 1 回あった。この設計では、承認を省くことで、その止まりと打ち直しの 2 回目の照会も無くなる。
 
 | 案 | 送信の直前に足す照会 | 採否 |
 | --- | --- | --- |
 | PR を開いた時点までの履歴を毎回読み直す | Activity API を、PR を開いてからの更新の数に応じて最大 `github.list-pages` 回、設定の本文を最大 1 回 | 採らない。初めの判定と同じ照会を繰り返すだけで、確かめられる範囲は差分の案と同じである |
 | 差分を読み、前回の項目まで遡れなければ `config_versions` で全件を読み直す | 差分の読み取りに加え、切り替えのたびに同じ先頭のページから最大 `github.list-pages` 回 | 採らない。取得済みのページを読み直すだけで、確かめられる範囲は次の案と同じである |
-| 初めに読んだ最も新しい更新の項目か、PR の作成時刻より前の項目の、先に当たった方を起点にして 1 回だけ読む | 多くは Activity API 1 回。設定の本文は、初めの判定の後に更新があったときだけ 1 回 | 採る。安全性は同じで照会が少ない（MVV バージョン 11 の Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」） |
-
-#### 判定し直しの間のマージ先の変更
-
-これまでの `verify` は、確かめの照会で読んだ PR のマージ先を判定時の値と比べてから `rejudge` を呼んでいた。承認を省く送信では、`rejudge` の中で更新履歴と設定の本文を読むので、照会の間に PR のマージ先が変わることがある。マージの要求の期待 SHA（`expectedHeadOid`）は PR の head だけを固定し、マージ先を固定しない。そのままでは、前のブランチで決めた「承認なし」のまま、別のブランチへマージしてしまう。
-
-そこで、`reconfirm` が真の送信では、`rejudge` が送ってよいと返した後に、確かめの照会（`verified_of` が読む 1 回の GraphQL）をもう一度打つ。マージ先・head・ベースリポジトリ・設定の blob・マージ先の先端のどれかが 1 回目の応答と違えば、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら送る。やり直しの照会から送信までの間は、これまでのマージの確かめから送信までと同じ幅で、承認を省く経路だけが広げることはない。
+| 確かめの照会の後に履歴と本文を読み、確かめの照会をもう一度打って、マージ先などが変わっていないかを確かめる（この設計の前の版） | Activity API を多くは 1 回、設定の本文を 0 回か 1 回、確かめの照会をもう 1 回 | 採らない。履歴を確かめの照会より前に読めば、本文と先端の照合を既存の確かめの照会にまとめられ、確かめられる範囲は同じである |
+| マージ先の先端が初めの判定と同じなら履歴を読まない | 先端が同じなら 0 回 | 採らない。先端が A → B → A と動いたときに、途中の版 B を読み落とす |
+| 確かめの照会より前に、初めに読んだ最も新しい更新の項目か、PR の作成時刻より前の項目の、先に当たった方を起点にして 1 回だけ読む | 多くは Activity API 1 回。設定の本文と先端の照合は既存の確かめの照会にまとめる | 採る。安全性は同じで照会が最も少ない（MVV バージョン 11 の Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」） |
 
 採らなかった案: 承認を省くのを、マージ先を送信の時点で固定できる経路に限る。GitHub のマージの要求（REST の merge・GraphQL の `mergePullRequest`・`enqueuePullRequest`）には、マージ先を固定する引数が無いので、限ると承認を省ける経路が無くなる。
 
@@ -362,7 +379,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | `ci_plan.method_check` | `--method` が早送りの方式と違う | 規則の無い `strict` で、設定の `merge.commit` と違う方式を指定した | `method_check` | 止める | `refused`（「指定した方式 <method> では早送りできない。設定の方式は <merge.commit>」） | 方式を外すか設定の方式で再実行する |
 | `_held_mismatch` | head が `--match-head-commit` と違う | 確かめた後に push された・古い SHA を渡した | `git.sha_matches` | 止める。マージキューの登録は外さない（期待 SHA を満たさない操作を、別に承認を得て登録済みのマージに作用させない） | `refused`（「#<番号> の HEAD が --match-head-commit <SHA> と違う」） | 新しい head を確かめて再実行する |
 | `_outside` | 履歴を読めない | `config_versions`・`versions_since` が None | `process_pulls.judge` | 既定値で続ける（`UNDECIDED`。承認を求めない。設計文書の決定 5） | 承認を求めずにマージへ進む | — |
-| `verify`（やり直し） | 判定し直しの間に対象が変わった | PR のマージ先・head・設定・マージ先の先端が変わった | `GitHub.merge` の確かめのやり直し | 止める | `TARGET_MOVED`（「判定からやり直す」） | 再実行できる |
+| `_Rejudge.__call__` | 履歴を読んだ後にマージ先が更新された | 確かめの照会の応答の先端が `Since.tip` と違う | `_Rejudge.__call__` | 止める | `TARGET_MOVED`（「判定からやり直す」） | 再実行できる |
 
 ### ログと記録の出力
 
@@ -376,15 +393,15 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | --- | --- | --- | --- |
 | `_head_target` | `GitHub.open_pulls_of_head`・`_open_pull` | `grep -n 'def _open_pull\|def open_pulls_of_head' plugins/ndf/src/ndf/ci_cli.py plugins/ndf/src/ndf/adapters/github.py` | `open_pulls_of_head` に `forks` を足して使う（これまではフォークの PR を除いていた。ほかの呼び手は既定の偽のまま）。`_open_pull` は最新の 1 件を採るので使えない。候補が 2 件そろうか一覧の終わりまでページを送るので、照会は 1 ページあたり 1 回、1 回の呼び出しで最大 `github.list-pages` 回になる（PR の番号で指定するこれまでの経路には無い照会） |
 | `_outside` | `process_pulls.judge`・`release_config.config_versions` | 上の節 | 使う |
-| 確かめのやり直し | `github_merge.verified_of`・`verify` | `grep -n 'def verify\|def verified_of' plugins/ndf/src/ndf/adapters/github_merge.py` | 使う。同じ照会と比べ方をもう一度呼ぶ |
+| `_Rejudge.before_verify`・確かめの照会に並べる本文 | `github_merge.verified_of`・`verify`・`VERIFY_QUERY`・`MERGE_QUEUE_VERIFY_QUERY`・`release_config.read_pair_of` | `grep -n 'def verify\|def verified_of\|VERIFY_QUERY' plugins/ndf/src/ndf/adapters/github_merge.py` | 使う。既存の確かめの照会に `FILES_AT` の別名の並びを足し、照会の回数を増やさない |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4）。merge queue のマージ先でも、キューの検査の構成によらず承認を省いてキューへ足す | 短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える（受け入れ条件 5）。`unknown` と、履歴を読めないときは、証跡なしでマージへ進める（受け入れ条件 3）。`--approved-config` で承認した後にマージ先の設定が `manual` へ変わった PR は、`approval_stale` で止まる（照らし合わせを判定の値で飛ばさない） |
-| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、初めに読んだ最も新しい更新の項目より後の更新履歴だけを読む。再判定で工程の PR と分かれば、`_outside` の第 1 要素が偽なので止まる | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる。承認を省くときは、待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
-| `verify`（やり直し） | 判定し直しの間に何も変わらなければ送る | 承認を省かない送信では、やり直しの照会を打たない | 判定し直しの間に PR のマージ先が変われば、送らずに `TARGET_MOVED` |
+| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば止まる。`__call__` 自身は照会しない | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる。承認を省くときは、待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
+| `_Rejudge.before_verify`・`verify` | 承認を省く送信では、確かめの照会の前に履歴の差分を 1 回読み、差分のコミットの本文を確かめの照会に並べて読む。確かめの照会は 1 回だけ打つ | 承認を省かない送信では、履歴を読まず、確かめの照会に本文を並べない。マージキューのマージ先で確かめの照会を 2 回打つときも、履歴は 1 回だけ読む | 履歴を読んだ後、確かめの照会までにマージ先が更新されれば、送らずに `TARGET_MOVED`。確かめの照会で PR のマージ先が変わっていれば、これまでどおり送らずに `TARGET_MOVED` |
 | `_head_target` | 同じリポジトリの開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる。同じリポジトリとフォークに同じ名前のブランチの PR が 1 件ずつあれば止まる。フォークの PR だけが 1 件なら止まる。止まるときの案内が `--repo <所有者>/<リポジトリ> --pr <番号>` の形で、URL を `--pr` に渡す例を示さない |
 | `ci_plan.method_check` | `--method` が設定の `merge.commit` と同じなら早送りへ進む | `--method` が無ければこれまでどおり `merge.commit` で早送りする | 規則の無い `strict` で `--method` が `merge.commit` と違えば `refused` で止まり、早送りしない |
 | `_held_mismatch`・`_before_reading` | `--match-head-commit` が head と同じなら進む | 短い SHA でも前方一致で進む | 違えば `refused`。キューに登録済みの PR でも `dequeue` を呼ばない。`--pr-head` と `--reviewed` を組で渡し、選んだ PR の head が `--reviewed` と違えば `refused` |
