@@ -914,7 +914,7 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。"""
     recorded = run.data.get(rd.GATE_REJECTIONS)
-    # 予備延長枠の基本の大きさは起動の設定の値（設定か契約の既定。#5120）
+    # 予備延長枠の基本の大きさは起動の設定の値（設定かコントラクトの既定。#5120）
     counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))

@@ -73,7 +73,7 @@ class RunConfig:
     every_section: bool
     reviewers: tuple[str, ...]
     max_rounds: int = field(default_factory=lambda: default_max_rounds(False))
-    # 予備延長枠の基本の大きさ（設定の `limits.extension_rounds`、書かれなければ契約の既定。#5120）
+    # 予備延長枠の基本の大きさ（設定の `limits.extension_rounds`、書かれなければコントラクトの既定。#5120）
     extension_rounds: int = field(default_factory=lambda: int(limits.value(EXTENSION_ROUNDS, "count")))
     handed: tuple[fin.Handed, ...] = ()
     fixer: str = participants.FIXER

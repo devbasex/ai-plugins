@@ -72,7 +72,7 @@ DESIGN_DEFAULT = int(contract_limits.value("cross-review.max-rounds.design", "co
 )
 def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, extra: tuple[str, ...], limit: int) -> None:
     """受け入れ条件 3（#3780）と #5120 の 7・9: `--max-rounds` を省けば設計の PR と、ほか（`code`・省略時）でコントラクトの
-    既定が分かれる。渡せば目的によらずその値が `RunConfig.max_rounds` になる。設定が無ければ延長ラウンドも契約の既定。"""
+    既定が分かれる。渡せば目的によらずその値が `RunConfig.max_rounds` になる。設定が無ければ延長ラウンドもコントラクトの既定。"""
     cfg = cli._run_config(_args(tmp_path, monkeypatch, *extra))
     assert (cfg.max_rounds, cfg.extension_rounds) == (limit, EXTENSION_DEFAULT)
 
@@ -118,7 +118,7 @@ def test_issue_5120_settings_rounds_are_used_unless_max_rounds_is_passed(
 
 @pytest.mark.parametrize("link", ["dir", "file"])
 def test_issue_5120_settings_through_a_link_fall_back_to_the_defaults(tmp_path: Path, monkeypatch, link: str) -> None:
-    """`.ndf` か `review.json` がシンボリックリンクなら、ラウンドの値を読まずに既定を使い、警告の印が付く（PR が上限を上げられない）。"""
+    """`.ndf` か `review.json` がシンボリックリンクなら、ラウンドの値を読まずに既定を使い、警告が付く（PR が上限を上げられない）。"""
     holder, main = tmp_path / "holder", tmp_path / "main"
     _declare(holder, DECLARED)
     main.mkdir()

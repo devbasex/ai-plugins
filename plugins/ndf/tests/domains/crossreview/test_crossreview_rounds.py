@@ -402,7 +402,7 @@ def test_no_reserve_detail_for_a_named_pool_does_not_suggest_switching_pools() -
 
 @pytest.mark.parametrize(("extension", "rejections"), [(5, 0), (5, 1), (1, 0)])
 def test_issue_5120_5_drive_plan_takes_the_reserve_from_the_run_config(monkeypatch, extension: int, rejections: int) -> None:
-    """`drive._plan` は契約の既定を読まず `RunConfig.extension_rounds` を予備延長枠の基本の大きさにし、既定の区分では変更要求の回数を足す。"""
+    """`drive._plan` はコントラクトの既定を読まず `RunConfig.extension_rounds` を予備延長枠の基本の大きさにし、既定の区分では変更要求の回数を足す。"""
     from ndf.domains.crossreview import drive
 
     monkeypatch.setattr(drive, "_save", lambda run: None)
