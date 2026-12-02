@@ -13,7 +13,9 @@ plugins/ndf/
 │   ├── limits/cross-review.max-rounds.json           # 説明を直す
 │   ├── limits/cross-review.max-rounds.design.json    # 説明を直す
 │   ├── limits/cross-review.extension-rounds.json     # 説明と read_by を直す
-│   └── schemas/ndf-settings/review.schema.json       # limits のキーを置き換える
+│   ├── schemas/ndf-settings/review.schema.json       # limits のキーを置き換える
+│   ├── schemas/result.schema.json                    # 欠けに severity を足す
+│   └── schemas/io/progress.result.schema.json        # metrics.recovery の形を足す（引数のスキーマは生成し直す）
 ├── src/ndf/domains/crossreview/
 │   ├── criteria_decide.py                            # ProjectLimits・project_limits_of
 │   ├── settings.py                                   # RunConfig・_with_defaults
@@ -23,11 +25,11 @@ plugins/ndf/
 │   └── rounds_decide.py                              # reserve_short*・no_reserve_detail
 ├── src/ndf/contracts/result.py                       # carry_cwd
 └── src/ndf/progress/
-    ├── run_failed.py                                 # recovery_of*・Restart*・recovery_reason*
+    ├── run_failed.py                                 # recovery_target*・recovery_of*・Restart*・recovery_reason*
     ├── run.py                                        # _failed_report
     ├── recover.py*                                   # recover*・write_extension_rounds*・settings_state*
     ├── command.py                                    # recover のサブコマンドを足す
-    └── folding.py                                    # recovery_answered・recovery_applied の読み方
+    └── folding.py                                    # recovery_answered・recovery_applying・recovery_applied の読み方
 experimental/ndf/
 └── cross_review_rounds.py*                           # 集計スクリプト
 ```
@@ -41,8 +43,8 @@ experimental/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 起動の引数と設定から `RunConfig` を作る | `settings` | モジュール | `_run_config`（変更）、`_ready`（移行へ渡す上限の取り方だけ変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの計画と駆動 | `settings`・`rounds_decide` | モジュール | `_plan`（変更）、`_rounds_from`（変更）、`EXTENSION_ROUNDS`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | ラウンドの計画と停止の判定（純粋な処理） | なし | モジュール | `reserve_short`（新設）、`no_reserve_detail`（変更） |
-| `plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/src/ndf/progress/run.py` | 変更 | 失敗した工程の結果に、続け方の選択肢を載せる | `invoke`・`route`・`plan_runs`・`recover` | モジュール | `recovery_of`・`Restart`・`recovery_reason`（新設）、`_failed_report`（変更） |
-| `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/command.py`・`plugins/ndf/src/ndf/progress/folding.py` | 新設・変更 | 回答を受けて、記録・設定の書き換え・工程の操作を行う `ndf progress recover` | `run_failed`・`store` | モジュール | `recover`・`write_extension_rounds`・`settings_state`（新設） |
+| `plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/src/ndf/progress/run.py` | 変更 | 失敗した工程の結果に、続け方の選択肢を載せる | `invoke`・`route`・`plan_runs`・`recover` | モジュール | `recovery_target`・`recovery_of`・`Restart`・`recovery_reason`（新設）、`_failed_report`（変更） |
+| `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/command.py`・`plugins/ndf/src/ndf/progress/folding.py` | 新設・変更 | 回答を受けて、記録・設定の書き換え・工程の操作を行う `ndf progress recover` | `run_failed`・`store`・`core.durable_locks` | モジュール | `recover`・`write_extension_rounds`・`settings_state`（新設） |
 | `plugins/ndf/src/ndf/contracts/result.py` | 変更 | 後続のコマンドへ `--cwd` を足す | なし | モジュール | `carry_cwd`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 延長枠切れの欠け（結果 JSON の `gaps` に載る、レビューが終わらなかった理由の 1 件）の名前に、続けるのに要る値を入れる。未レビューの修正を示す欠けを 1 件足す | `rounds_decide` | モジュール | 欠けを組む箇所（実装計画の Task 4「延長枠切れで止まるとき、続けるための設定の値を示す」） |
 | `experimental/ndf/cross_review_rounds.py` | 新設 | 過去の状態ファイルから総ラウンド数の分布を数える（手で呼ぶ） | `store`・`rounds_decide` | モジュール | `collect`・`percentile`・`main`（新設） |
@@ -189,33 +191,45 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `recovery_of` | `progress/run_failed.py` | 新設 | `(machine_id: str, stage: str, stop: int, template: str, gaps: Sequence[Mapping[str, str]], restart: Restart, settings_writable: bool, launch_by_default: bool, earlier: Sequence[str]) -> Optional[dict[str, Any]]` | 設計書の「対象にする停止」の表で対象を決め、`metrics.recovery` を組む。対象外なら `None`。純粋な処理 |
+| `recovery_target` | `progress/run_failed.py` | 新設 | `(template: str, gaps: Sequence[Mapping[str, str]]) -> bool` | 設計書の「対象にする停止」の表で、テンプレートと欠けだけから対象かを決める。`_failed_report` と `recover` が共有し、対象の判定を 2 か所に書かない。純粋な処理 |
+| `recovery_of` | `progress/run_failed.py` | 新設 | `(machine_id: str, stage: str, stop: int, template: str, gaps: Sequence[Mapping[str, str]], restart: Restart, settings_writable: bool, launch_by_default: bool, earlier: Sequence[str]) -> dict[str, Any]` | `recovery_target` が真の停止について、`metrics.recovery` を組む。純粋な処理 |
 | `Restart` | `progress/run_failed.py` | 新設（型） | `known: bool`・`step: Optional[str]` | 打ち直しの再開点。`known` が偽なら、前の回の記録が無いか読めない |
 | `recovery_reason` | `progress/run_failed.py` | 新設 | `(stop: int, choice: str, value: Optional[int], by: str, via: str) -> str` | `retry`・`cancel` の理由に付ける文を組む。形を組むのはこの関数だけで、手順書は組まない |
-| `_failed_report` | `progress/run.py` | 変更 | `(v: View, m: Move, root: Path) -> dict[str, Any]`（保存先の根を足す） | `next` と `wait` が使う `Store.root` から工程のプランの保存先を求め、`plan_runs.previous` で `Restart` を作る。元の clone の設定の状態と、工程のレビューの起動が既定かを求め、`recovery_of` に渡す。同じ停止に `recovery_answered` があり、操作が済んでいなければ `pending` を載せる |
+| `_failed_report` | `progress/run.py` | 変更 | `(v: View, m: Move, root: Path) -> dict[str, Any]`（保存先の根を足す） | 先に、失敗の事象が持つテンプレートと欠けで `recovery_target` を判定する。偽なら、プランの記録・元の clone の設定・レビューの起動形式を読まずに、これまでどおりの失敗の結果を返す。真のときだけ、`next` と `wait` が使う `Store.root` から工程のプランの保存先を求め、`plan_runs.previous` で `Restart` を作る。元の clone の設定の状態と、工程のレビューの起動が既定かを求め、`recovery_of` に渡す。同じ停止に `recovery_answered` があり、操作が済んでいなければ、記録した引数から `pending` を組んで載せる |
 | `carry_cwd` | `contracts/result.py` | 変更 | 同じ | 直下の `routes`・`next` に加えて、`metrics.recovery` の `choices` と `pending` のコマンドにも `--cwd` を足す |
 | `recover` | `progress/recover.py` | 新設 | `(st: store.Store, a: argparse.Namespace) -> dict[str, Any]` | `ndf progress recover` の本体。確かめる → 回答を記録する → 設定を書き換える → 工程を動かす → 返す、の順に進み、済んだ段は事象から読んで飛ばす |
-| `write_extension_rounds` | `progress/recover.py` | 新設 | `(main: Path, value: int) -> tuple[Optional[int], int]` | 元の clone の `.ndf/review.json` の `limits.extension_rounds` を書き、前と後の値を返す。無ければ作る。他のキーを保つ。一時ファイルから置き換える |
+| `write_extension_rounds` | `progress/recover.py` | 新設 | `(main: Path, value: int, lock: Path) -> tuple[Optional[int], int]` | 元の clone の `.ndf/review.json` の `limits.extension_rounds` を、今の値より大きいときだけ書き、前と後の値を返す。無ければ作る。他のキーを保つ。読み取りから置き換えまでを `lock` の排他のロックで守り、置き換えの直前に読み直して、読んだ時から変わっていれば最新の内容で判定し直す |
 | `settings_state` | `progress/recover.py` | 新設 | `(main: Path) -> str` | `absent`・`writable`・`linked`・`broken` のどれかを返す。`recovery_of` の `settings_writable` と `recover` の確かめが共有する |
 
+- `recovery_target`
+  - `design-pr-review` で種類 `no_extension_round` の欠けがあるときだけ真を返す。`impl` の `resolved` の欠けは、延長枠切れと、レビュー済みの HEAD に未解決の指摘が残った場合を区別できないので偽にする。`cross-review` など他のテンプレートは、同じ欠けがあっても偽
+  - 対象外の停止では、`metrics.recovery` を載せず、これまでどおりの失敗の結果（理由と `routes`）になる
 - `recovery_of`
-  - 対象は `template` と欠けの組だけで決める。`design-pr-review` で種類 `no_extension_round` の欠けがあるとき、または `impl` でステップ `resolved`（未解決の指摘が残っていないかを確かめるステップ）が欠けを返して止まったときだけ対象にする。`impl` の停止では、延長枠切れか未解決の指摘が残っただけかを区別できず、打ち直しもレビューを通らないので、A を載せない。`cross-review` など他のテンプレートは、同じ欠けがあっても `None`
   - `required` は、`no_extension_round` の欠けの名前 `extension_rounds>=<整数>` から取る。名前がこの形でなければ A を載せない
-  - `explanation` は共通の文に、`unreviewed_fix` の欠けがあるときだけ未レビューの修正の文を足す
+  - `explanation` は共通の文に、`unreviewed_fix` の欠けがあるときだけ未レビューの修正の文を足す。さらに、1 回分の値で何ができるかを書く。`required` で再開すると延長ラウンドを 1 回だけ回せ、そのラウンドで critical の指摘が見つかると、`rounds_decide.pre_fix` が修正の前に `max_rounds` で止める。critical を直して相手役に読み直させるには `required + 1` が要る（設計書の「続けるのに要る値」）
   - `passes_review` は、`restart.known` が真で、かつ `restart.step` が次のどれかのときに真である
     - `None`（初めから）
     - テンプレートのステップの並び（`route.templates()` の展開から取る）で `review` 以前
     - `review-fixed`
-  - 選択肢の A・C・D は、設計書の「選択肢」の表の A（上限を上げて再開する。`--choice extend`）・C（前の工程に戻す。`--choice reopen`）・D（中止する。`--choice cancel`）である。B（そのまま通過とする）は、設計書の「B を載せない理由」のとおり載せない
-  - A は、`design-pr-review` で `passes_review` と `settings_writable` が真のときだけ載せる。`ask_source` は、conductor が質問に付ける問い合わせの区分（AskUserQuestion の `metadata.source` の値）で、A を載せるときは `ndf-ask:redline:C7`（`.ndf/` の設定を書き換えるので、承認の要る操作として問う区分）にする。A を載せないときは `choices` を空にし、`ask_source` を空にする（問わずに報告する）
-  - C は、A を載せるときに `earlier` の工程ごとに 1 つのコマンドを持つ。工程の名前は位置引数ではなく `recover` の `--to` に入れる。表示の文は `launch_by_default` で書き分ける。`launch_by_default` は、工程が既定のレビューの起動を使ったか（プロジェクトが `workflow.launch.review` で起動を差し替えていないか）を表す。既定の起動では、開き直すと区分の名前が変わり通常ラウンドから数え直す。差し替えた起動（偽）では区分の名前が変わらず、使用済みの数を引き継いで同じ上限で再び止まりうるので、そのことを書く
+  - 選択肢の A・C・D は、設計書の「選択肢」の表の A（上限を上げて再開する。`--choice extend`）・C（前の工程に戻す。`--choice reopen`）・D（このスプリント全体を中止する。`--choice cancel`）である。B（そのまま通過とする）は、設計書の「B を載せない理由」のとおり載せない
+  - A は、`passes_review`・`settings_writable`・`launch_by_default` がすべて真のときだけ載せる。`launch_by_default` を条件にするのは、`workflow.launch.review` で差し替えた起動が、元の clone の `.ndf/review.json` を読む `ndf cross-review run` を呼ぶとは限らないからである。差し替えた起動が同じ欠けを返しても、書き換えた設定が次のレビューで読まれるとは確かめられない。`ask_source` は、conductor が質問に付ける問い合わせの区分（AskUserQuestion の `metadata.source` の値）で、A を載せるときは `ndf-ask:redline:C7`（`.ndf/` の設定を書き換えるので、承認の要る操作として問う区分）にする。A を載せないときは `choices` を空にし、`ask_source` を空にする（問わずに報告する）
+  - C は、A を載せるときに `earlier` の工程ごとに 1 つのコマンドを持つ。止まった工程は位置引数、戻す工程は `recover` の `--to` に入れる。A を載せるのは `launch_by_default` が真のときだけなので、C の文は既定の起動の場合だけを書く。開き直すと区分の名前が変わり、通常ラウンドから数え直す
+  - D の表示の文は「このスプリント全体を中止する」とする。`progress cancel` は、止まった工程だけでなく、ステートマシンの未完了の工程すべてとステートマシン自体を中止し、中止した後は `retry --later reopen` でも開き直せないからである。質問の文にも、中止の範囲と開き直せないことを書く
   - どの選択肢のコマンドも、回答で埋める値（`--value`・`--answer`・`--by`・`--via`・`--answer-id`）を結果の形の `ask` で求める。位置引数は結果を組む時点ですべて埋める
 - `recover`
-  - 確かめる段: `--stop` が今の失敗の事象の番号と違えば `precondition`。`recovery_of` を同じ入力で組み直し、`--choice` が無ければ `invalid`。`extend` の `--value` は、省けば `required` にする。整数でないか `required` より小さければ `invalid`（文に `required` を載せる）。`settings_state` が `linked` か `broken` なら `invalid`（`broken` では `ndf settings migrate` を案内する）。どの断りも何も書かない
-  - 記録の段: 事象 `recovery_answered`（停止の番号・選択肢・値・回答の文・`--by`・`--via`・`--answer-id`）。同じ停止に既にあれば書かない
-  - 書き換えの段（`extend` だけ）: `write_extension_rounds` の後に事象 `recovery_applied`（パス・前の値・後の値）。既にあれば飛ばす。設定が既に値以上なら、ファイルは書き換えずに事象 `recovery_applied` だけを書く（前の値と後の値は同じ）
-  - 動かす段: `extend` は失敗した工程の打ち直し、`reopen` は `--to` の工程の開き直し（`--later reopen`）、`cancel` は中止。理由は `recovery_reason` の文。既に工程が失敗でなければ飛ばす
+  - 確かめる段は、同じ `--stop` の `recovery_answered` が記録済みかで分ける
+    - 記録済みのとき: 記録した選択肢・値・戻す工程（`--to`）と、今回の引数を比べる。1 つでも違えば、何も書かずに `precondition` で断り、文に記録済みの回答を載せる（古い停止へ別の操作を求める打ち直しを、同じ回答の再送として受けない）。同じなら、今の失敗の事象との照合・選択肢の組み直し・`settings_state` の確認を飛ばし、記録した値で残りの段へ進む。動かす段まで済んでいれば、何も書かずに、1 回目と同じ形の成功の結果を返す
+    - 記録が無いとき: `--stop` が今の失敗の事象の番号と違えば `precondition`。`recovery_target` が偽なら `invalid`。`recovery_of` を同じ入力で組み直し、`--choice` が選択肢に無ければ `invalid`。`reopen` では、`--to` がその選択肢に載せた戻し先のどれかでなければ `invalid`。`extend` の `--value` は、省けば `required` にする。整数でないか `required` より小さければ `invalid`（文に `required` を載せる）。どの断りも何も書かない
+  - 記録の段: 事象 `recovery_answered` に、操作の全引数を保存する。中身は、停止の番号・選択肢・値（省いた `--value` は `required` に決めた後の値）・戻す工程（`--to`）・回答の文・`--by`・`--via`・`--answer-id` である。`pending` のコマンドと打ち直しの照合は、この保存値から組む
+  - 書き換えの段（`extend` だけ）: ここで初めて `settings_state` を確かめ、`linked` か `broken` なら `invalid` で断る（`broken` では `ndf settings migrate` を案内する）。記録済みの回答は残るので、設定を直して打ち直せば、この段から続く。`write_extension_rounds` は、ロックを取って今の値を読み、書く前に事象 `recovery_applying`（パス・前の値・後の値）を書いてから置き換え、続けて事象 `recovery_applied`（同じ 3 つ）を書く。設定が既に値以上なら、ファイルは書き換えずに、読んだ値を前と後の両方に入れた `recovery_applied` だけを書く
+  - 書き換えの段の再開: `recovery_applied` があれば飛ばす。`recovery_applying` だけがあれば、ロックを取って実ファイルを読む。値が保存した後の値と同じなら、保存した前の値と後の値で `recovery_applied` を書く。違えば、最新の内容から書き換えの段をやり直す。こうして、中断をまたいでも、実際に行った変更（前の値から後の値）が記録に残る
+  - 動かす段: `extend` は失敗した工程の打ち直し、`reopen` は `--to` の工程の開き直し（`--later reopen`）、`cancel` は中止。理由は、記録した値から `recovery_reason` が組む文である。工程の事象に同じ理由の文を持つ事象があれば、済んだものとして飛ばす。工程の状態（失敗かどうか）では判定しない。動かした後は工程が失敗でなくなり、状態からは同じ回答の再送と区別できないからである
   - 返す段: `next` に `ndf progress next <machine_id>` を載せる
+- `write_extension_rounds`
+  - 複数のレーンの `recover` は、同じ元の clone の `.ndf/review.json` を書き換える。2 つが同じ旧い値を読み、大きい値を書いた後に小さい値で上書きすることと、その間に利用者が変えた別のキーを消すことを防ぐ
+  - ロックは、元の clone の追跡しない進行の記録の置き場（`progress/command.py` の `store_root_of` が返す根）に置く 1 つのファイルで、`core/durable_locks.exclusive_lock` で取る。`recover` どうしは、読み取りから置き換えまでを、このロックで 1 つずつにする
+  - 利用者の手での編集はロックを取らない。そのため、一時ファイルを書いた後、置き換えの直前に実ファイルを読み直す。読んだ時から内容が変わっていれば、一時ファイルを捨て、最新の内容で今の値と比べ直してから書き直す
+  - 値は、今の値より大きいときだけ書く。先に別のレーンが大きい値を書いていれば、書き換えずに、読んだ値を前と後に入れて返す
 
 ### 異常系の処理
 
@@ -224,6 +238,9 @@ experimental/ndf/
 | `_failed_report` | 工程のプランの保存先が無い・読めない | `Restart(known=False)` で渡し、A を載せない。結果は止めない |
 | `recovery_of` | 延長枠切れの欠けの名前が `extension_rounds>=<整数>` の形でない | A を載せない（`required` を決められない） |
 | `recover` | 書き換えの段で書けない（権限・ディスク） | `recovery_applied` を書かずに `failed` で返す。打ち直すと書き換えの段から続く |
+| `recover` | 書き換えの段で、設定がリンクか壊れている（回答の記録の後に設定が変わった） | `invalid` で返す。記録済みの回答は残る。設定を直して打ち直すと書き換えの段から続く。`reopen`・`cancel` はこの確かめを通らない |
+| `recover` | 書き換えの段で、ロックが上限まで取れない | `StoreInUse` を `failed` で返す。打ち直すと書き換えの段から続く |
+| `recover` | 同じ停止に、違う選択肢・値・戻し先の回答が記録済み | 何も書かずに `precondition` で返し、記録済みの回答を文に載せる |
 | `recover` | 動かす段で断られる（工程が動いている） | 何も足さずに返す。打ち直すと動かす段から続く |
 
 ### 単体テストの観点
@@ -232,11 +249,11 @@ experimental/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_failed_report`・`recovery_of` | `design-pr-review` で push まで終わり `next` の無い結果 → A・C・D、A が推奨、`ask_source` が `ndf-ask:redline:C7`、`required` が欠けの名前の値。`review-fixed` で止まった結果 → A。`unreviewed_fix` の欠けがあれば説明に未レビューの修正が入り、無ければ入らない。`wait` と `next` の結果が同じ | `fix-push` で止まった結果・前の回の記録が無い停止・`review.json` がリンク → `choices` が空で `ask_source` が空。差し替えた起動（`launch_by_default` が偽）→ C の文が区分を引き継ぐと書く | `impl` の `resolved` → 対象なので結果を返すが、A を載せず `choices` と `ask_source` が空。`cross-review` テンプレートの `no_extension_round`・実装単位の補った欠け・`fix_limit`・`max_rounds` → 対象外なので `None` |
-| 選択肢のコマンド | 各コマンドに回答の値を足すと、`ndf progress` の実物の引数解析器（`command` のパーサー）で解析が通る | C の戻す工程が 2 つ以上あれば、コマンドも同じ数 | — |
+| `_failed_report`・`recovery_of` | `design-pr-review` で push まで終わり `next` の無い結果 → A・C・D、A が推奨、`ask_source` が `ndf-ask:redline:C7`、`required` が欠けの名前の値、説明に 1 回分の値でできることと `required + 1` が入る。`review-fixed` で止まった結果 → A。`unreviewed_fix` の欠けがあれば説明に未レビューの修正が入り、無ければ入らない。`wait` と `next` の結果が同じ。D の文が「このスプリント全体を中止する」で、開き直せないことを書く | `fix-push` で止まった結果・前の回の記録が無い停止・`review.json` がリンク・差し替えた起動（`launch_by_default` が偽）→ `choices` が空で `ask_source` が空 | `impl` の `resolved`・`cross-review` テンプレートの `no_extension_round`・実装単位の補った欠け・`fix_limit`・`max_rounds` → `recovery_target` が偽で `metrics.recovery` が載らない。このとき、プランの記録・元の clone の設定・レビューの起動形式を読まない（読む関数を差し替えた偽物が呼ばれない） |
+| 選択肢のコマンド | 各コマンドに回答の値を足すと、`ndf progress` の実物の引数解析器（`command` のパーサー）で解析が通る。C のコマンドは、止まった工程（位置引数）と戻す工程（`--to`）が違う例で、解析した位置引数が止まった工程、`--to` が戻す工程になる | C の戻す工程が 2 つ以上あれば、コマンドも同じ数 | — |
 | `carry_cwd` | `--cwd` 付きの `next`・`wait` の結果で、`choices` と `pending` のコマンドに `--cwd` が付く | `metrics.recovery` が無い結果は変わらない | — |
-| `recover` | `extend` で、事象 `recovery_answered`・`recovery_applied`・打ち直しが 1 回ずつ書かれ、設定が値になる。`reopen`・`cancel` も同じ停止の番号で記録される | 記録の段・書き換えの段・動かす段のそれぞれの後で中断させた状態から打ち直すと、残りの段だけが進み、同じ事象が 2 回書かれない。記録の段の後で中断した停止では `next`・`wait` に `pending` が載る | `--stop` が違う・`--value` が `required` より小さいか整数でない・`linked`・`broken` → 何も書かずに断る |
-| `write_extension_rounds` | 他のキーと他の設定項目を保つ | ファイルが無ければ `version: 1` で作る | — |
+| `recover` | `extend` で、事象 `recovery_answered`・`recovery_applying`・`recovery_applied`・打ち直しが 1 回ずつ書かれ、設定が値になる。`reopen`・`cancel` も同じ停止の番号で記録され、`recovery_answered` に `--to` を含む全引数が残る。`pending` のコマンドが保存値から組まれる | 記録の段・`recovery_applying` の後・置き換えの後で `recovery_applied` の前・書き換えの段・動かす段のそれぞれの後で中断させた状態から打ち直すと、残りの段だけが進み、同じ事象が 2 回書かれない。置き換えの後で中断した打ち直しでは、`recovery_applied` の前の値が変更前の値になる。動かす段の後で同じコマンドを打ち直すと、何も書かずに 1 回目と同じ成功の結果を返す。回答を記録した後に `review.json` をリンクにしても、`reopen`・`cancel` は進み、`extend` は書き換えの段で `invalid` になる | `--stop` が違う（記録が無いとき）・`--value` が `required` より小さいか整数でない・`--to` が選択肢に無い戻し先・記録済みの停止へ違う選択肢か値か戻し先を送る → 何も書かずに断る |
+| `write_extension_rounds` | 他のキーと他の設定項目を保つ | ファイルが無ければ `version: 1` で作る。`limits` の無い有効なファイルでは `limits` を作る。空の `limits` も扱う。既に大きい値なら書き換えない | 一時ファイルを書いた後に実ファイルを別の内容へ差し替える（偽物の読み取りで再現する）と、最新の内容で判定し直し、差し替えで足されたキーが残る |
 | `recovery_reason` | 停止の番号・選択肢・値・回答者・経路が文に入る | `reopen`・`cancel` では値が入らない | — |
 
 ## 集計スクリプト（構成要素: `experimental/ndf/cross_review_rounds.py`）
