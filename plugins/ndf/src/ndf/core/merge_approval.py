@@ -788,9 +788,16 @@ def valid_enqueues(records: QueueRecords, approval: int) -> list[QueueEnqueue]:
     return release_approval.first_per_key(mine, lambda e: e.turn if e.turn is not None else -e.comment_id, lambda e: e.comment_id)
 
 
+def counted_records(records: QueueRecords, approval: int) -> list[QueueEnqueue]:
+    """承認 `approval` の、再投入の上限に数える追加の記録（`after-earlier-entry` を除く。種類を持たない古い記録は数える）。
+
+    上限の判定（`requeue_check`・`_Enqueuer`・`_expired`）はすべてこの関数の件数・先頭から数えた順を使う。"""
+    return [e for e in valid_enqueues(records, approval) if e.kind != KIND_AFTER_EARLIER]
+
+
 def counted_enqueues(records: QueueRecords, approval: int) -> int:
-    """承認 `approval` の、再投入の上限に数える追加の数（`after-earlier-entry` を除く。種類を持たない古い記録は数える）。"""
-    return sum(1 for e in valid_enqueues(records, approval) if e.kind != KIND_AFTER_EARLIER)
+    """承認 `approval` の、再投入の上限に数える追加の数（`counted_records` の件数）。"""
+    return len(counted_records(records, approval))
 
 
 def removal_total(records: QueueRecords, approval: int) -> int:

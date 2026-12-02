@@ -91,11 +91,16 @@ def test_5099_a_missing_condition_enqueues_on_the_self_route(monkeypatch, name, 
 def test_5099_the_enqueue_record_names_the_kind_the_route_and_the_method(monkeypatch) -> None:
     """追加の記録は、種類（初回）・経路（`self`）・投入時のキューの方式を、追加の要求の前に書く。結び付けも 1 件書く。"""
     hub, bound, _ = _setup(monkeypatch)
-    hub.rules_of = {"main": _rules_without(lambda r: r.clear())}
+    # merge queue の規則を残し、検査の条件だけを欠かせる。方式は SQUASH にして、記録に実際の方式が入ることを確かめる
+    hub.rules_of = {
+        "main": _rules_without(
+            lambda r: (r[1]["parameters"].update(required_status_checks=[]), r[0]["parameters"].update(merge_method="SQUASH"))
+        )
+    }
     hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
     assert _run(hub, _waiting(hub, bound))["kind"] == "ok"
     (record,) = _marks(hub, merge_approval.ENQUEUE_MARK)
-    assert "種類: first" in record and "経路: self" in record
+    assert "種類: first" in record and "経路: self" in record and "マージの方式: squash" in record
     assert len(_marks(hub, merge_approval.ENTRY_MARK)) == 1
 
 
@@ -287,3 +292,47 @@ def test_5099_the_requeue_limit_does_not_count_after_earlier_entry_records(monke
     assert sent is None  # 上限（1 + requeue）に数える追加は first の 1 件だけなので、続けて追加できる
     last = _marks(hub, merge_approval.ENQUEUE_MARK)[-1]
     assert "順番: 4" in last and "種類: after-earlier-entry" in last
+
+
+def test_5099_a_swapped_entry_is_not_dequeued_by_the_old_run(monkeypatch) -> None:
+    """監視中に承認が失効しても、項目が別の追加に入れ替わっていれば除外せず、その事実（`entry_changed`）を返す。"""
+    hub, bound, section = _setup(monkeypatch)
+    swapped: list[bool] = []
+
+    def swap(h: merge_hub.MergeHub) -> None:
+        if not swapped:
+            swapped.append(True)
+            _reject_without_dequeue(h, section)
+            h.entries[7] = "2099-01-01T00:00:00Z"  # 別の追加に入れ替わった
+
+    hub.on_sleep = swap
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "entry_changed" and hub.pulls_of[7].queued
+
+
+def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_can_be_retried(monkeypatch) -> None:
+    """失効した承認の項目を外せなかったら `transient`。項目が残っていることと、同じコマンドで外し直せることを示す。"""
+    hub, bound, section = _setup(monkeypatch)
+    stale_once: list[bool] = []
+
+    def reject(h: merge_hub.MergeHub) -> None:
+        if not stale_once:
+            stale_once.append(True)
+            _reject_without_dequeue(h, section)
+            h.dequeue_fails = True
+
+    hub.on_sleep = reject
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "failed" and "同じコマンド" in found["cause"]["detail"]
+
+
+def test_5099_after_earlier_entry_records_do_not_use_up_the_normal_requeue_slots() -> None:
+    """通常の入口の確認（`requeue_check`）も、`after-earlier-entry` を再投入の枠に数えない。"""
+    records = merge_approval.QueueRecords(
+        enqueues=tuple(
+            merge_approval.QueueEnqueue(i + 1, 1, i + 1, "", kind)
+            for i, kind in enumerate(("first", "after-earlier-entry", "after-earlier-entry"))
+        ),
+    )
+    assert merge_approval.counted_enqueues(records, 1) == 1
+    assert [e.comment_id for e in merge_approval.counted_records(records, 1)] == [1]
