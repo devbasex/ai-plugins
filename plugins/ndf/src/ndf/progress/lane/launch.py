@@ -385,9 +385,9 @@ def wrappers(run: Optional[Any] = None, activity: bool = False) -> Optional[dict
     `activity` が真なら `--activity` を付け、conductor の活動も読ませる（生死の判定だけが使う。#4036）。
     """
     out = _probe(_entry("relay", "ls", *(["--activity"] if activity else [])), run)
-    if out is None or out.get("status") != result.OK or not isinstance(out.get("items"), list):
+    if out is None or out.get("status") != result.OK:
         return None
-    return wrappers_by_name(out["items"])
+    return wrappers_by_name(out.get("items"))
 
 
 def wrappers_by_name(items: Any) -> Optional[dict[str, dict[str, Any]]]:
