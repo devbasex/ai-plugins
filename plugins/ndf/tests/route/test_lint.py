@@ -62,7 +62,9 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (root / ".ndf").mkdir(parents=True)
     monkeypatch.chdir(root)
     monkeypatch.setattr(lint, "step_budget", lambda: 1000.0)
-    args = SimpleNamespace(result=str(tmp_path / "out" / "result.json"), log_dir=str(tmp_path / "logs"), causes_log=str(tmp_path / "causes.jsonl"))
+    args = SimpleNamespace(
+        result=str(tmp_path / "out" / "result.json"), log_dir=str(tmp_path / "logs"), causes_log=str(tmp_path / "causes.jsonl")
+    )
     return SimpleNamespace(root=root, args=args, logs=tmp_path / "logs")
 
 
@@ -84,6 +86,20 @@ def test_runs_lint_suites_in_config_order_and_never_a_test_suite(work, capsys, l
     assert [i["suite"] for i in found["items"]] == ["b", "a"]
     assert found["summary"].startswith(str(work.logs / "001"))
     assert json.loads(Path(work.args.result).read_text())["items"] == found["items"]
+
+
+def test_adding_or_removing_a_suite_changes_what_is_run(work, capsys, last_result):
+    configure(work, [suite("a")])
+    one = Script(Clock(), {})
+    _, found = run(work, one, capsys, last_result)
+    configure(work, [suite("a"), suite("b")])
+    two = Script(Clock(), {})
+    _, grown = run(work, two, capsys, last_result)
+    assert (len(found["items"]), len(grown["items"])) == (1, 2) and two.commands == ["run-a", "run-b"]
+    configure(work, [suite("b")])
+    last = Script(Clock(), {})
+    run(work, last, capsys, last_result)
+    assert last.commands == ["run-b"]
 
 
 def test_no_lint_suite_is_ok_and_clears_the_cause_log(work, capsys, last_result):
@@ -361,7 +377,7 @@ def test_an_unlaunchable_suite_is_a_precondition_stop(work, capsys, last_result)
     def runner(*_a: Any, **_k: Any) -> Any:
         raise FileNotFoundError(2, "No such file or directory", "/gone")
 
-    code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
+    assert lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None) != 0
     found = last_result(capsys.readouterr().out)
     assert found["status"] == "stopped" and found["cause"]["kind"] == "precondition"
 
