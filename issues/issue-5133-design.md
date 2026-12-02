@@ -1,6 +1,6 @@
 # 本番へのマージ: 承認の証跡を工程の PR だけに求め、工程の外の PR は止めない（#5133）
 
-これまで、本番へ自動で届くリポジトリでは、工程の外で作った Pull Request（以下 PR）も hook に止められた。止まっていたのは、PR を直にマージする `gh pr merge` だった（要求は [issue-5133-requirements.md](./issue-5133-requirements.md) ）。この設計では、PR の head のブランチ名が NDF の工程の命名の決まりに合うかで工程の PR を見分ける。見分けはどの端末・どの保存先でも同じ結果になる。hook と `ndf ci merge` は、工程の外と決まった PR だけを止めない。head を知らない呼び出しと決められないときは、これまでと同じく止める。hook は番号か URL で打つ呼び出しの head を知らないので、その呼び出しは止めて `ndf ci merge` へ回す。`ndf ci merge` は head を読み、工程の外なら承認を求めずにマージへ進む。CI の承認の検査は変えない。外部の調査は省き、採らなかった案は決定の記録にある。
+これまで、本番へ自動で届くリポジトリでは、工程の外で作った Pull Request（以下 PR）も hook に止められた。止まっていたのは、PR を直にマージする `gh pr merge` だった（要求は [issue-5133-requirements.md](./issue-5133-requirements.md) ）。この設計では、PR の head のブランチ名が NDF の工程の命名の決まりに合うかで工程の PR を見分ける。決まりの一部（リリースブランチの書式・ベースブランチ）は、マージ先の本番ブランチにある設定から読む。そのため、見分けは端末・保存先・作業ツリーの設定の違いによらず、本番ブランチの同じ版の設定に対して同じ結果になる。hook と `ndf ci merge` は、工程の外と決まった PR だけを止めない。head を知らない呼び出しと決められないときは、これまでと同じく止める。hook は番号か URL で打つ呼び出しの head を知らないので、その呼び出しは止めて `ndf ci merge` へ回す。`ndf ci merge` は head を読み、工程の外なら承認を求めずにマージへ進む。CI の承認の検査は変えない。外部の調査は省き、採らなかった案は決定の記録にある。
 
 ## 用語
 
@@ -57,7 +57,7 @@ graph TD
 - hook は通信しない（[要求仕様](./issue-5133-requirements.md)の前提 2）。`strict` の guard は標準ライブラリだけで書き、依存の import より先に呼ぶ（`ndf-rebuild.md` の決定 91）。Claude Code の hook の制限時間は 3 秒（`plugins/ndf/hooks/claude.json` の `timeout`）
 - 工程の PR の承認の求め方と証跡の形は変えない。証跡のマーカーを含むコメントを書く呼び出しを止める振る舞いも変えない
 - 工程の PR かを決められないときは、止める側へ倒す（受け入れ条件 3）
-- 同じ PR に同じ手順を打てば、端末と保存先（SQLite か PostgreSQL か）によらず同じ結果にする（Value 3・Value 15）
+- 同じ PR に同じ手順を打てば、端末と保存先（SQLite か PostgreSQL か）によらず同じ結果にする（Value 3・Value 15）。見分けに使う設定も、作業ツリーごとに違いうる `.ndf/project.json` ではなく、マージ先の本番ブランチの設定にそろえる
 - 普及のフェーズまで後方互換は求めない（Value 4）。どの経路も互換の仕組みを持たない
 
 ## 解き方の全体像
@@ -79,9 +79,10 @@ graph TD
 
 この設計では、次のようにする。
 
-- 標準ライブラリだけの新しい部品 `core/process_pulls.py` が、head のブランチ名とマージ先の設定から、「工程の PR」「工程の外」「決められない」の 3 値を返す。ステートマシンの記録は読まない
+- 標準ライブラリだけの新しい部品 `core/process_pulls.py` が、head のブランチ名とマージ先の本番ブランチの設定から、「工程の PR」「工程の外」「決められない」の 3 値を返す。ステートマシンの記録は読まない
+- 見分けに渡す設定は、`ndf ci merge` では GitHub から読むマージ先のブランチの設定、hook では手元のリモート追跡ブランチ（`refs/remotes/<リモート>/<本番ブランチ>`）の設定である。どちらも本番ブランチの設定で、hook は最後に fetch した時点の版を読む
 - hook と `ndf ci merge` は、判定の値ごとに下の表のとおり見分けを呼ぶ。「工程の外」のときだけ止めない・承認を求めない
-- hook は、番号か URL で打つ呼び出しでは head を知らないので、見分けを呼ばずに止め、`ndf ci merge` へ回す。`ndf ci merge` は GitHub から head を読んで見分ける
+- hook は、番号か URL で打つ呼び出しでは head を知らないので、見分けを呼ばずに止め、マージ先のリポジトリと番号を付けた `ndf ci merge` を案内する。`ndf ci merge` は GitHub から head を読んで見分ける
 - `ndf ci merge` は、初めの判定とマージの直前の判定し直しの両方で見分けを呼ぶ
 - CD の承認の検査と、証跡のマーカーを書くコメントの検査は変えない
 
@@ -89,9 +90,9 @@ graph TD
 
 | 判定の値 | hook | `ndf ci merge` |
 | --- | --- | --- |
-| `automatic` | 見分けを呼ぶ。工程の外なら止めない。工程の PR・決められない・head を知らない呼び出しは止める | 見分けを呼ぶ。工程の外なら承認を求めない。工程の PR・決められないは証跡を求める |
+| `automatic` | 見分けを呼ぶ。工程の外なら止めない。工程の PR・決められない（本番ブランチの設定を読めないときを含む）・head を知らない呼び出しは止める | 見分けを呼ぶ。工程の外なら承認を求めない。工程の PR・決められないは証跡を求める |
 | `unset` | これまでどおり止めない（見分けを呼ばない） | 見分けを呼ぶ。工程の外なら承認を求めない。工程の PR・決められないは証跡を求める |
-| `unknown` | これまでどおり止める（設定を読めないので見分けも決められない） | 設定を読めないので見分けは「決められない」を返す。これまでどおり証跡を求める |
+| `unknown` | これまでどおり止める（設定を読めないので見分けも決められない） | 設定を読めないので見分けを呼ばず、決められないとして扱う。これまでどおり証跡を求める |
 | `manual` | これまでどおり止めない | これまでどおり承認を求めない |
 | `not_production` | hook はマージ先を知らないのでこの値を出さない | これまでどおり承認を求めない |
 
@@ -104,7 +105,7 @@ graph TD
 | `core/process_pulls.py`（新設） | head のブランチ名と、マージ先の設定の `branch_strategy` のセクションから、工程の PR・工程の外・決められないの 3 値を返す。標準ライブラリだけで書き、ファイルも通信も使わない |
 | リリースブランチの書式の一致の規則 | 書式から名前の正規表現を作る規則を、標準ライブラリだけの core の部品へ移す。`domains/release/names_decide.py` もそれを使い、版の妥当性（semver）の確かめだけを自分で足す |
 | `core/production_merge.py` | 承認の要否を返す `needs_approval` に、見分けの値を受ける経路を足す。上の表の `unset`・`automatic` で、工程の外なら承認が要らないと返す |
-| `domains/hooks/strict.py` | `gh pr merge` の対象を読む。番号か URL なら head を知らないとして止め、`ndf ci merge` を案内する。ブランチ名を明示した呼び出しはその名前を、対象を省いた呼び出しだけ作業ディレクトリの現在のブランチを head とする。現在のブランチは `.git`（linked worktree では `.git` のファイルが指す先）の `HEAD` から標準ライブラリで読み、ブランチでない（detached）なら決められないとする |
+| `domains/hooks/strict.py` | `gh pr merge` の対象を読む。番号か URL なら head を知らないとして止め、`ndf ci merge` を案内する（決定 2 の案内の形）。見分けに渡す設定は、リモート追跡ブランチ `refs/remotes/<リモート>/<本番ブランチ>` の `.ndf/project.json` を git の起動 1 回（`git show`、時間の上限は `contracts/limits/hook.git-rev-parse.json` の 0.4 秒）で読む。起動できない・時間を超えた・ファイルが無い・形が違うときは決められないとする。ブランチ名を明示した呼び出しはその名前を、対象を省いた呼び出しだけ作業ディレクトリの現在のブランチを head とする。現在のブランチは `.git`（linked worktree では `.git` のファイルが指す先）の `HEAD` から標準ライブラリで読み、ブランチでない（detached）なら決められないとする |
 | `ci_cli.py` | `ndf ci merge` が GitHub から読んだ PR の head（`head_ref`）と、マージ先のブランチの設定で見分けを呼ぶ。初めの判定（`_approved_by`）とマージの直前の判定し直し（`_Rejudge`）の両方で呼ぶ |
 
 ## 決定の記録
@@ -121,17 +122,19 @@ graph TD
 | ベースブランチから本番へ出す PR（`merge_base_branch`） | `branches.base` と同じ名前（`branches.production` と違うとき） | 設定 `branch_strategy.branches.base` |
 
 - 版の妥当性を見ないのは、書式に形だけ合う名前も工程の PR として止める側へ倒すためである
-- 工程の外の PR の head がたまたま決まりに合うと、工程の PR として止まる。安全側の誤りなので許す
+- 工程の外の PR の head がたまたま決まりに合うと、工程の PR として止まる。安全側の誤りなので許す。要求仕様書の受け入れ条件 1・4 の変更の案に、この例外と代わりの経路（承認を得て `ndf ci merge` でマージする・ブランチ名を付け直す）を書いた
 - 採らなかった案: ステートマシンの記録に PR の番号かブランチ名があるかで決める。記録は端末ごとの保存先にあり、別の端末で作った工程の PR は記録に無いので工程の外として通る。同じ PR でも端末と保存先（SQLite か PostgreSQL か）で結果が変わり、Value 3・Value 15 に反する。版上げの PR の番号も記録に残らない
 - 採らなかった案: PR の本文のマーカーで決める（本文を読むには hook の中で通信が要り、前提 2 に反する。本文は誰でも書き換えられる）
 - 採らなかった案: hook の中で `gh pr view` を 1 回呼び、番号の呼び出しでも head を読む（受け入れ条件 1 を番号の呼び出しまで満たせるが、前提 2 に反し、通信の失敗と締め切りの扱いが増える。前提 2 を外すかは利用者が決める）
-- **代償**: hook は番号か URL で打つ呼び出しの head を知らないので、工程の外の PR でも止め、`ndf ci merge` へ回す。受け入れ条件 1 は、ブランチ名を明示した呼び出しと、対象を省いた呼び出しで満たす（要求仕様書の受け入れ条件 1 の変更の案）
+- **設定の版**: 決まりの表のうち、リリースブランチの書式とベースブランチは設定から読む。作業ツリーの `.ndf/project.json` は clone ごとに古さが違うので、見分けには使わない。`ndf ci merge` はマージ先のブランチの設定を GitHub から読む（これまでの判定と同じ読み方）。hook は通信しないので、手元のリモート追跡ブランチの本番ブランチの設定を読む。同じ結果になると言えるのは、両者が本番ブランチの同じコミットの設定を読む範囲である。範囲を外れるのは、最後の fetch の後に本番ブランチの設定が変わった clone から hook を通るときである（影響と危険の「防げないこと」）
+- 採らなかった案: hook も作業ツリーの設定で見分ける（clone ごとに設定の古さが違い、同じ PR に同じ `gh pr merge` を打っても、一方は止まり一方は通る）
+- **代償**: hook は番号か URL で打つ呼び出しの head を知らないので、工程の外の PR でも止め、`ndf ci merge` へ回す。受け入れ条件 1 は、ブランチ名を明示した呼び出しと、対象を省いた呼び出しで満たす（要求仕様書の受け入れ条件 1・4 の変更の案。設計承認ゲートで利用者が確かめる）
 - 根拠: Value 3 / Value 15 / Value 4（MVV バージョン 11）。利用者の判断（2026-12-02）。要求仕様の前提 2・受け入れ条件 3
 
 ### 決定 2: hook が head を知らない呼び出しは止める側へ倒す
 
 - **質問**: hook は、番号か URL で打つ `gh pr merge` で、PR の head をどう扱うか
-- **選んだ案**: head を知らないので、見分けを呼ばずに止める。止める理由には `ndf ci merge --pr <番号>` を案内する。ブランチ名を明示した呼び出し（`gh pr merge release/v11.2.2` など）はその名前を、対象を省いた呼び出しは現在のブランチを head として見分ける。どちらも版上げの PR のブランチ名なら工程の PR として止まる
+- **選んだ案**: head を知らないので、見分けを呼ばずに止める。止める理由には、マージ先のリポジトリを明示した `ndf ci merge --repo <所有者>/<リポジトリ> --pr <番号>` を案内する。`ndf ci merge` は `--repo` を省くと作業場所のリモートを使い、PR の番号はリポジトリの中でしか一意でないためである。`<所有者>/<リポジトリ>` には、hook が既に決めているマージ先（PR の URL・`-R`・`--repo`・`GH_REPO`、無ければ作業ディレクトリのリモート）を入れる。hook はこれまでどおり、指定されたマージ先が作業ディレクトリのリモートと違えば別の理由で止める。マージ先を決められないときは、番号付きのコマンドを示さず、これまでの案内（マージ先の clone へ cd して打ち直す）を返す。ブランチ名を明示した呼び出し（`gh pr merge release/v11.2.2` など）はその名前を、対象を省いた呼び出しは現在のブランチを head として見分ける。どちらも版上げの PR のブランチ名なら工程の PR として止まる
 - 採らなかった案: 手元の Git にリリースブランチの書式のブランチがあれば版上げが進行中とみなし、その間だけ番号の呼び出しを止める（手元のブランチの有無は clone ごとに違い、完了した版上げのブランチが残ると止まり続け、別の clone にしか無い版上げの PR は取りこぼす）
 - **代償**: 工程の外の PR も、番号か URL で打つと hook で 1 回止まり、`ndf ci merge` を打ち直す手間が 1 回増える
 - 根拠: Value 1（MVV バージョン 11）。要求仕様の受け入れ条件 3
@@ -159,7 +162,9 @@ graph TD
 - **プロジェクトごとに違うもの**: リリースブランチの書式は設定 `branch_strategy.release.branch`、ベースブランチは `branch_strategy.branches.base` で受ける。スプリントの接頭辞は NDF の契約の値で、設定では変えない
 - **当たるモード**: すべて。hook は工程のモードを見ない
 - **防げること**: 工程の PR は、作った端末・マージする端末・ステートマシンの保存先によらず、head が決まりに合うので止まる。PR を作った直後で記録がまだ無くても同じである。版上げの PR は、ブランチ名で打っても現在のブランチで打っても、リリースブランチの書式に合うので止まる
-- **防げないこと**: head が決まりに合わない名前の工程の PR は、工程の外として通る。これを防ぐ条件は、工程が PR を作るすべての経路で head が決まりに合うことである。実装で、PR を作る経路（スプリント・設計 PR・確定仕様化の PR・版上げの PR）の head を一覧にし、決まりに合わない経路があれば決まりの表へ足す（未確認の表の 1 行目）
+- **防げないこと（設定の版）**: hook は最後に fetch した時点の本番ブランチの設定で見分ける。その後に本番ブランチでリリースブランチの書式かベースブランチの設定が変わると、新しい決まりに合う工程の PR を、古い設定の clone から打つ `gh pr merge` が通しうる。設定の変更自体が本番ブランチへのマージで起き、hook を通る経路でも fetch の後は解消する。`ndf ci merge` は GitHub から読むので当たらない
+- **防げないこと（命名）**: head が決まりに合わない名前の工程の PR は、工程の外として通る。これを防ぐ条件は、工程が PR を作るすべての経路で head が決まりに合うことである。実装で、PR を作る経路（スプリント・設計 PR・確定仕様化の PR・版上げの PR）の head を一覧にし、決まりに合わない経路があれば決まりの表へ足す（未確認の表の 1 行目）
+- **処理の回数**: 自動で届くリポジトリで head の分かる `gh pr merge` を打つたびに、hook が git を 1 回起動する。番号の呼び出しと、自動で届かないリポジトリでは起動しない
 - **壊れうる箇所**: 決まりの表と、工程が実際に付けるブランチ名がずれると、工程の PR が承認なしに本番へマージされる。スプリントの接頭辞は 1 か所に置き、ブランチ名を作る側と見分ける側が同じ値を読む
 - **同じファイルを触る別の変更**: #5132 も `plugins/ndf/contracts/hooks/guards.json` を触る。触る項目は別で、重ならない
 
@@ -179,22 +184,23 @@ graph TD
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | 自動で届く設定で、`gh pr merge fix/typo` と、現在のブランチが `fix/typo` のときの対象を省いた `gh pr merge` を hook が止めない。番号で打つ `gh pr merge 5085` は止め、理由に `ndf ci merge` を案内する | 見分けを呼ばず常に止めると落ちる。番号の呼び出しを通すと落ちる |
+| 1 | 自動で届く設定で、`gh pr merge fix/typo` と、現在のブランチが `fix/typo` のときの対象を省いた `gh pr merge` を hook が止めない。番号で打つ `gh pr merge 5085` は止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を案内する。`-R` か URL で別のマージ先を指定したときは、そのマージ先が案内に載る | 見分けを呼ばず常に止めると落ちる。番号の呼び出しを通すと落ちる。案内から `--repo` を落とすと落ちる |
 | 2 | `gh pr merge sprint/5133-x`、`gh pr merge release/v11.2.2`、現在のブランチが `sprint/` か版上げのブランチのときの対象を省いた呼び出しを、hook が止める。ベースブランチの名前も止める | 決まりの表のどれかを見ないと落ちる |
-| 3 | 設定を読めない・形が違う・現在のブランチが detached のとき、hook が止め、`ndf ci merge` が承認を求める | 決められないときに「工程の外」を返すと落ちる |
+| 3 | 設定を読めない・形が違うとき、hook と `ndf ci merge` の両方で止まる（hook は止め、`ndf ci merge` は承認を求める）。hook では、本番ブランチの設定を読む git が失敗したときも同じである。作業場所が detached のとき、対象を省いた `gh pr merge` を hook が止める。`ndf ci merge --repo … --pr …` は、作業場所が detached でも、GitHub から読んだ PR の head で見分ける（head が `fix/typo` なら承認を求めない） | 決められないときに「工程の外」を返すと落ちる。`ndf ci merge` が作業場所のブランチで見分けると落ちる |
+| 3 の補足 | 作業ツリーの設定と本番ブランチの設定でリリースブランチの書式が違うとき、hook が本番ブランチの設定で見分ける | 作業ツリーの設定で見分けると落ちる |
 | 4 | `ndf ci merge` が、head が `fix/typo` の PR を、`automatic` と `unset` の設定で承認の証跡なしにマージへ進める | 見分けを呼ばないと落ちる |
 | 5 | `ndf ci merge` が、head が `sprint/` か版上げのブランチの PR を、証跡が無ければ `--production-gate` の形で終える。待つ間に設定のリリースブランチの書式が変わり head が合うようになったとき、マージの直前の判定し直しで止まる | 工程の PR を工程の外として通すと落ちる。判定し直しで見分けを呼ばないと落ちる |
 | 6 | 届け先が手動だけの設定で、head によらず hook が止めない | 手動の設定で見分けの結果により止めると落ちる |
 | 7 | コメントを書く `gh` の呼び出しの証跡のマーカー検査が、見分けの結果に依らず止める | マーカーの検査を見分けの後ろへ移すと落ちる |
 | 8 | 設計書の「今の姿」の表と決定 4（レビューで読んで確かめる。文言を照合するテストは書かない） | — |
 
-見分けは head のブランチ名と設定だけで決まるので、別の端末で作った PR と、作った直後の PR は、上の表の同じ head の場合で縛れる。
+hook が本番ブランチの設定を読む git の起動は、テストでは差し替えた読み手に置き換え、子のプロセスを起動して確かめない。見分けは head のブランチ名と設定だけで決まるので、別の端末で作った PR と、作った直後の PR は、上の表の同じ head の場合で縛れる。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5133 | 実装する | — | `plugins/ndf/src/ndf/core/process_pulls.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/core/test_process_pulls.py`、`plugins/ndf/tests/core/test_production_merge.py`、`plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/README.md`、`docs/specifications/ndf-production-merge-approval.md` |
+| #5133 | 実装する | — | `plugins/ndf/src/ndf/core/process_pulls.py`、`plugins/ndf/src/ndf/core/production_merge.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`、`plugins/ndf/tests/core/test_process_pulls.py`、`plugins/ndf/tests/core/test_production_merge.py`、`plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/README.md`、`docs/specifications/ndf-production-merge-approval.md` |
 
 ## 未確認のまま残ること
 
