@@ -274,7 +274,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `_head_target` | 同上 | 新設 | `_head_target(hub: GitHub, args: argparse.Namespace) -> Pull \| dict` | `--repo` のリポジトリへの開いた PR のうち、head のブランチ名が `--pr-head` のものを、フォークの PR も含めて数える。ちょうど 1 件で、それが同じリポジトリの PR なら返し、ほかは止まる結果を返す |
 | `_held_mismatch` | 同上 | 変更 | 変えない | `--match-head-commit` が PR の head を指さなければ `refused` の結果を返す。`--reviewed` の照合を、`--pr` のときに加えて `--pr-head` のときも行う（これまでは `args.pr` があるときだけ照らしていた。`--pr-head` では作業場所の HEAD を読まないので `_worktree_head` も照らさず、照合が抜けるため） |
 | `_before_reading` | 同上 | 変更 | 変えない | `--match-head-commit` だけが合わないときは、マージキューから外さずに止まる。これまでの承認した対象・レビューを経た HEAD との不一致は、これまでどおり外す |
-| `_outside` | 同上 | 新設 | `_outside(hub: GitHub, pull: Pull, now: FileAt, held: Optional[Versions] = None) -> tuple[bool, Optional[Versions]]` | `process_pulls.judge` が `PROCESS` 以外（`OUTSIDE` か `UNDECIDED`）を返すか（第 1 要素）と、確かめた版（第 2 要素）を返す。呼び手は必ず展開し、承認の要否には第 1 要素だけを使う（タプルのまま真偽に使うと `(False, None)` も真になる）。履歴は、`held` が無ければ `release_config.config_versions`、あれば `versions_since` で読む |
+| `_outside` | 同上 | 新設 | `_outside(hub: GitHub, pull: Pull, now: FileAt) -> tuple[bool, Optional[Versions]]` | `process_pulls.judge` が `PROCESS` 以外（`OUTSIDE` か `UNDECIDED`）を返すか（第 1 要素）と、確かめた版（第 2 要素）を返す。呼び手は必ず展開し、承認の要否には第 1 要素だけを使う（タプルのまま真偽に使うと `(False, None)` も真になる）。履歴は `release_config.config_versions` で読む。呼ぶのは初めの判定（`_merge`）だけで、送信の直前の差分は `_outside` でなく `_Rejudge.before_verify` が `versions_since` で読む |
 | `_approved_by` | 同上 | 変更 | `_approved_by(args, hub, pull, target, verdict, seen=None, outside: bool = False)` | `needs_approval(verdict, outside)` で承認の要否を決める |
 | `_approval_of` | 同上 | 変更 | `_approval_of(args, hub, pull, target, pair, verdict, outside: bool)` | `outside` を `_approved_by` へ渡す |
 | `ci_plan.method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | 規則の無い `strict` で早送りの `Plan` を返す前に、`args.method` があり設定の `merge.commit` と違えば `refused` の結果を返す。これまでは `args.method` を見ずに `merge.commit` で早送りしていた |
@@ -368,7 +368,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | 2 件以上（同じリポジトリの PR が 2 件、同じリポジトリとフォークに 1 件ずつ、など） | 止まる（「2 件以上ある。`--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す」） |
 | フォークの PR が 1 件だけ | 止まる（「フォークの PR は `--repo <所有者>/<リポジトリ> --pr <番号>` で指定する」） |
 
-`--pr` は番号（整数）だけを受け、URL は受けない。`ndf ci merge` 自身が出す打ち直しの案内は、入力の検査（`_invalid_args`）と候補の検索（`_head_target`）のどちらでも、`--repo <所有者>/<リポジトリ> --pr <番号>` の形の例を示し、PR の URL しか分からないときは URL の `<所有者>/<リポジトリ>` と末尾の番号を使うよう添える（例: `https://github.com/devbasex/ai-plugins/pull/5085` なら `--repo devbasex/ai-plugins --pr 5085`）。
+これまでどおり、`--pr` は番号（整数）だけを受け、URL は受けない。この設計では、`ndf ci merge` 自身が出す打ち直しの案内を次の形にする。案内は、入力の検査（`_invalid_args`）と候補の検索（`_head_target`）のどちらでも、`--repo <所有者>/<リポジトリ> --pr <番号>` の形の例を示し、PR の URL しか分からないときは URL の `<所有者>/<リポジトリ>` と末尾の番号を使うよう添える（例: `https://github.com/devbasex/ai-plugins/pull/5085` なら `--repo devbasex/ai-plugins --pr 5085`）。
 
 hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じリポジトリのブランチかフォークのブランチかを区別しない。フォークの候補を数えずに 1 件と決めると、フォークから作業する利用者が案内どおりに打ったときに、同じリポジトリの同じ名前のブランチから開かれた別の PR をマージしてしまう。そのため、候補はフォークを含めて数え、一意に決まらなければ `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直すよう求める。
 
@@ -381,7 +381,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | `_held_mismatch` | `--pr-head` で選んだ PR の head が `--reviewed` と違う | レビューの後に push された | `git.sha_matches` | 止める（`--pr` のときと同じ） | `refused`（「#<番号> の HEAD がレビューを経た HEAD <SHA> と違う」） | レビューし直して再実行する |
 | `ci_plan.method_check` | `--method` が早送りの方式と違う | 規則の無い `strict` で、設定の `merge.commit` と違う方式を指定した | `method_check` | 止める | `refused`（「指定した方式 <method> では早送りできない。設定の方式は <merge.commit>」） | 方式を外すか設定の方式で再実行する |
 | `_held_mismatch` | head が `--match-head-commit` と違う | 確かめた後に push された・古い SHA を渡した | `git.sha_matches` | 止める。マージキューの登録は外さない（期待 SHA を満たさない操作を、別に承認を得て登録済みのマージに作用させない） | `refused`（「#<番号> の HEAD が --match-head-commit <SHA> と違う」） | 新しい head を確かめて再実行する |
-| `_outside` | 履歴を読めない | `config_versions`・`versions_since` が None | `process_pulls.judge` | 既定値で続ける（`UNDECIDED`。承認を求めない。設計文書の決定 5） | 承認を求めずにマージへ進む | — |
+| `_outside` | 履歴を読めない | `config_versions` が None | `process_pulls.judge` | 既定値で続ける（`UNDECIDED`。承認を求めない。設計文書の決定 5） | 承認を求めずにマージへ進む | — |
 | `_Rejudge.__call__` | 履歴を読んだ後にマージ先が更新された | 確かめの照会の応答の先端が `Since.tip` と違う | `_Rejudge.__call__` | 止める | `TARGET_MOVED`（「判定からやり直す」） | 再実行できる |
 
 ### ログと記録の出力
@@ -463,7 +463,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 
 | 場面 | これまで | この設計 |
 | --- | --- | --- |
-| `call.repo` があり、作業ディレクトリのリポジトリと同じだと確かめられない（cd の先を決められない・作業ディレクトリがリポジトリでない・リモートと違う・リモートを読めない） | 止めていた | 利用者が設計承認ゲートで決めるまで、これまでどおり止める。理由を `_guide` の案内にし、`--repo` には `call.repo` を入れる（設計文書の決定 5 の「作業場所による差」）。作業ツリーの設定は読まない。利用者が通す案を選んだときは、この行を「通す（None）」に変える |
+| `call.repo` があり、作業ディレクトリのリポジトリと同じだと確かめられない（cd の先を決められない・作業ディレクトリがリポジトリでない・リモートと違う・リモートを読めない） | 止めていた | この行の扱いは未決で、利用者がこの設計の承認（設計承認ゲート）で止めるか通すかを決める。決まるまでの実装は、これまでどおり止める。理由を `_guide` の案内にし、`--repo` には `call.repo` を入れる（設計文書の決定 5 の「作業場所による差」）。作業ツリーの設定は読まない。利用者が通す案を選んだときは、設計の担当がこの行を「通す（None）」に書き換え、実装も通す側に直す |
 | `call.repo` が無く、cd の先が展開・`-`・pushd・popd で、作業ディレクトリを決められない | 止めていた | 通す（None） |
 | `call.repo` が無く、作業ディレクトリがリポジトリでない | 止めていた | 通す（None） |
 | `call.repo` が無く、リモートを読めない（マージ先を決められない） | 止めていた | 通す（None） |
