@@ -7,7 +7,6 @@ import contextlib
 import io
 import json
 import subprocess
-import time
 import types
 from collections import Counter
 from datetime import UTC, datetime
@@ -299,14 +298,6 @@ def test_4044_read_indexed_does_not_read_the_event_numbers(other_repo, monkeypat
     path, _, pid = other_repo
     monkeypatch.setattr(store, "last_seq", lambda *a: pytest.fail("事象の番号を読んだ"))
     assert machine.read_indexed(_v2(pid, path), {}).readable
-
-
-def test_4044_read_indexed_does_not_open_after_the_whole_deadline(other_repo, monkeypatch):
-    """呼び出し全体の締め切りを過ぎていれば、計画ごとの予算が残っていても開かずに読めない計画にする。"""
-    path, _, pid = other_repo
-    monkeypatch.setattr(store, "open_existing", lambda *a, **k: pytest.fail("開いた"))
-    got = machine.read_indexed(_v2(pid, path), {}, until=time.monotonic() - 1)
-    assert got == machine.PlanLanes(f"{path}:q1", readable=False)
 
 
 def test_4044_machine_seats_reads_independent_plans_at_the_same_time(monkeypatch):

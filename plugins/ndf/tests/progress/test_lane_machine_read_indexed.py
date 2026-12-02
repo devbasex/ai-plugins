@@ -81,7 +81,8 @@ def test_the_deadline_is_the_earlier_of_the_budget_and_the_whole_call(until, dea
 
 @pytest.mark.parametrize("until", [NOW, NOW - 1.0])
 def test_a_deadline_already_reached_is_not_opened(until, opened):
-    """締め切りが今と同じか過ぎていれば、開かずに読めない計画にする（境界の今ちょうども開かない）。"""
+    """呼び出し全体の締め切りが今と同じか過ぎていれば、計画ごとの予算が残っていても開かずに読めない計画にする（境界の今ちょうども
+    開かない）。"""
     assert machine.read_indexed(_place(), {}, until=until) == machine.PlanLanes("/c:q1", readable=False)
     assert opened == []
 
