@@ -44,6 +44,7 @@
         "plugins/ndf/src/ndf/core/route/__init__.py::_parser",
         "plugins/ndf/contracts/causes/check_timeout.json",
         "plugins/ndf/contracts/limits/supervise.run-step.json",
+        "plugins/ndf/contracts/limits/procs.stop-test.json",
         "plugins/ndf/contracts/version.json",
         "plugins/ndf/contracts/schemas/io/route.result.schema.json",
         "plugins/ndf/contracts/schemas/io/route.args.schema.json",

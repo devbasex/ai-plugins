@@ -12,33 +12,21 @@
 
 ## 修正対象
 
-詳細設計書の「地図」からコピーする。パスは `plugins/ndf/` からの相対で書く。
+触るファイルの一覧と、ファイルごとに足す・変える関数と定数は、詳細設計書の「地図」の表を正とする。ここには写さず、ファイルごとに中身を書いた節を指す。パスは `plugins/ndf/` からの相対で書く。
 
-| ファイル | 変える中身 |
+| ファイル | 中身を書いた詳細設計書の節 |
 | --- | --- |
-| `src/ndf/testing/scoped.py` | 新設: 型 `LintSuite`・`lint_suites` |
-| `src/ndf/testing/means.py` | 新設: `lint_suite_seconds` |
-| `contracts/limits/route.lint.json` | 新設（suite 1 本の上限の既定値 120 秒） |
-| `contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | `test.lint_suite_seconds` を足す（2 つは同じ内容のコピー） |
-| `src/ndf/core/route/lint.py` | 新設: `ndf route lint` の本体（`cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes`、型 `Ran`） |
-| `src/ndf/core/route/__init__.py` | `_parser` にサブコマンド `lint`。定数 `LINT_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）。`expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan` に `lint` |
-| `contracts/causes/check_timeout.json` | 新設（停止理由の種類 `check_timeout`） |
-| `contracts/schemas/io/route.result.schema.json` | `items[].kind` の enum に `lint_run`、`items` と `metrics` に静的解析の欄（詳細設計書の「結果 JSON のスキーマに足すもの」） |
-| `contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md` | 生成物。`ndf check --write-spec` で作り直す |
-| `contracts/version.json` | コントラクトのバージョンを 1 つ上げ、指紋の行を足す |
-| `src/ndf/core/route/repeat.py` | 新設: `_failed_suites`。変更: `cause_key` |
-| `contracts/templates/parts/steps.json` | 共有のステップ `lint`・`lint-repeat`・`lint-fix` を足す |
-| `contracts/templates/impl.json` | 3 つの push の前に静的解析のステップを置き、既にあるステップの行き先を付け替える |
-| `contracts/worker/kinds.json` | 作業の種類 `lint-fix` |
-| `contracts/domains/launch-experiments.json` | 工程 `fix` の作業の並びに `lint-fix` |
-| `src/ndf/core/plan/model.py` | 定数 `CHECK_FIXES` に `lint-fix` |
-| `src/ndf/contracts/worker_kinds.py` | `VALUES_SHAPE`・`write_values`・`plan_values`・`hand_plan_values` に `lint` |
-| `src/ndf/progress/invoke.py` | 新設: `has_lint_suites`。変更: `PreparedPlan`・`prepare_plan`・`_prepared`・`plan_path` |
-| `src/ndf/progress/units_invoke.py` | 定数 `CI_STEPS` に `lint-fixed`。`Context`・`_unit_context`・`_start_unit` に `lint` |
-| `src/ndf/progress/units_flow.py` | `resume_of` に `lint` |
-| `skills/development-workflow/SKILL.md`・`agents/worker.md` | 手順書（詳細設計書の「手順書」） |
-| `tests/route/test_lint.py` | 新設: `ndf route lint` と原因のキーの範囲テスト |
-| `tests/route/test_flows.py`・`tests/progress/test_invoke.py`・`tests/progress/test_invoke_per_unit.py`・`tests/progress/test_units_invoke.py`・`tests/testing/test_scoped.py`・`tests/testing/test_means.py`・`tests/contracts/test_worker_kinds_shape.py` | 詳細設計書の「単体テストの観点」 |
+| `src/ndf/testing/scoped.py` | 静的解析の suite の選び方 |
+| `src/ndf/testing/means.py`・`contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | suite 1 本ごとの上限と止めない suite の読み方と設定の形 |
+| `src/ndf/core/route/lint.py`・`contracts/limits/route.lint.json`・`contracts/limits/supervise.run-step.json`・`contracts/limits/procs.stop-test.json`・`contracts/schemas/io/route.result.schema.json` | 静的解析の実行 |
+| `src/ndf/core/route/__init__.py`・`src/ndf/contracts/worker_kinds.py`・`src/ndf/progress/invoke.py`・`src/ndf/progress/units_flow.py`・`src/ndf/progress/units_invoke.py` | プランを組む処理（`units_invoke.py` の `CI_STEPS` は「単位の経路の外すステップ」） |
+| `contracts/templates/parts/steps.json`・`contracts/templates/impl.json` | 実装のプランのテンプレートと共有のステップ |
+| `src/ndf/core/route/repeat.py` | 同じ原因の続きの数え方 |
+| `contracts/causes/check_timeout.json`・`contracts/version.json` | 停止理由の種類 `check_timeout` |
+| `contracts/worker/kinds.json`・`contracts/domains/launch-experiments.json`・`src/ndf/core/plan/model.py` | 直す worker の作業 |
+| `skills/development-workflow/SKILL.md`・`agents/worker.md` | 手順書 |
+| `contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md`・`docs/contracts/exit-codes.md`・`docs/contracts/index.md` | 生成物。手で書かず `ndf check --write-spec` で作り直す（「地図」の表） |
+| `tests/` の下 | 各節の「単体テストの観点」 |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -57,10 +45,10 @@
 - **進め方:** 失敗するテスト（`kind` を省いた suite と `kind: test` の suite を返さない・形の違う要素を読まない・0・負・真偽値の上限は None・止めない suite の並びの形の違う要素を読まない）→ 通す最小実装 → 整理
 
 ### Task 3: `ndf route lint` で設定の静的解析の suite を打ち、結果 JSON にする
-- **対象ファイル:** `src/ndf/core/route/lint.py`・`src/ndf/core/route/__init__.py`・`contracts/causes/check_timeout.json`・`contracts/limits/supervise.run-step.json`・`contracts/version.json`・`contracts/schemas/io/route.result.schema.json`・`contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md`・`docs/contracts/exit-codes.md`・`docs/contracts/index.md`・`tests/route/test_lint.py`
-- **変更内容:** `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`verdict`・`clear_causes`・`stop_on_sigterm` と、`_parser` のサブコマンド `lint`。終了コード 127 の suite は `skipped` にする（決定 3）。上限を超えた suite は全体の後に 1 回だけ打ち直し、2 回目も超えれば `check_timeout` にする。ステップ全体の上限（`supervise.run-step`）の残りで suite の上限を縮め、SIGTERM を受けたら suite のプロセスの組を止めてから終わる（決定 4）。止めない suite の落ちは `ok` にする（決定 7）。打つたびに番号つきの回のディレクトリへ出力と結果の写しを残し、`summary` の先頭にそのパスを書く。すべて通れば原因の記録を消し、同じ内容の合格の印を書く。印と同じ内容なら suite を打たない（決定 8）。停止理由の種類 `check_timeout` を足し、`scripts/check-ndf-contracts.py` が示す指紋でコントラクトのバージョンを上げる。上限の設定 `supervise.run-step.json` の `read_by` に `ndf.core.route.lint` を足す。結果のスキーマ `route.result.schema.json` に `lint_run` の項目と静的解析の計測値の欄を足す。引数のスキーマ・サブコマンドの一覧・停止理由の表（`exit-codes.md`）・ページの件数（`index.md`）を `ndf check --write-spec` で作り直す
+- **対象ファイル:** `src/ndf/core/route/lint.py`・`src/ndf/core/route/__init__.py`・`contracts/causes/check_timeout.json`・`contracts/limits/supervise.run-step.json`・`contracts/limits/procs.stop-test.json`・`contracts/version.json`・`contracts/schemas/io/route.result.schema.json`・`contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md`・`docs/contracts/exit-codes.md`・`docs/contracts/index.md`・`tests/route/test_lint.py`
+- **変更内容:** `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`prune_runs`・`verdict`・`clear_causes`・`stop_on_sigterm` と、`_parser` のサブコマンド `lint`。終了コード 127 の suite は `skipped` にする（決定 3）。上限を超えた suite は全体の後に 1 回だけ打ち直し、2 回目も超えれば `check_timeout` にする。ステップ全体の上限（`supervise.run-step`）から取り置きを引いた期限までの残りで suite の上限を縮め、止める suite を止めない suite より先に打ち、SIGTERM を受けたら suite のプロセスの組を止めてから終わる（決定 4）。止めない suite の落ちは `ok` にする（決定 7）。打つたびに番号つきの回のディレクトリへ出力と結果の写しを残し、`summary` の先頭にそのパスを書く。結果が `ok` なら原因の記録を消し、suite ごとの結果を持つ印を書き、その回のほかの回のディレクトリを消す。印と同じ内容で、今の設定で止める suite が印ですべて通ったか飛ばしたなら suite を打たない（決定 8）。木の id は `Git.rev_parse` でなく `Git.run("rev-parse", "--verify", "HEAD^{tree}")` で得る。停止理由の種類 `check_timeout` を足し、`scripts/check-ndf-contracts.py` が示す指紋でコントラクトのバージョンを上げる。上限の設定 `supervise.run-step.json`・`procs.stop-test.json` の `read_by` に `ndf.core.route.lint` を足す。結果のスキーマ `route.result.schema.json` に `lint_run` の項目と静的解析の計測値の欄を足す。引数のスキーマ・サブコマンドの一覧・停止理由の表（`exit-codes.md`）・ページの件数（`index.md`）を `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 5007:2・5007:8
-- **進め方:** 失敗するテスト（コマンドを起動する関数・時計・木の照会を差し替え、子のプロセスを起動せず実際の時間を待たない。設定の順に打つ・`kind: test` を打たない・127 は飛ばす・上限超過の打ち直しは 1 回だけ・設定の上書きの秒数を渡す・全体の残りで上限が縮む・止めない suite の落ちは `ok`・落ちた suite の出力が回のディレクトリに残り次の回で消えない・名前を置き換えると同じになる suite が別のファイルになる・同じ内容の合格では起動しない）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（コマンドを起動する関数・時計・木の照会を差し替え、子のプロセスを起動せず実際の時間を待たない。設定の順に打つ・`kind: test` を打たない・127 は飛ばす・上限超過の打ち直しは 1 回だけ・設定の上書きの秒数を渡す・全体の残りで上限が縮む・止めない suite の落ちは `ok`・落ちた suite の出力が回のディレクトリに残り次の回で消えない・名前を置き換えると同じになる suite が別のファイルになる・同じ内容の合格では起動しない・止める扱いへ戻した suite が前の回で落ちていれば合格を使わない・止めない suite が先にあっても止める suite を先に打つ・通った回の後に前の回のディレクトリが消える・`tree_state` が偽の `Git` から木の id を求める）→ 通す最小実装 → 整理
 
 ### Task 4: 同じ原因のキーに落ちた suite の名前を含める
 - **対象ファイル:** `src/ndf/core/route/repeat.py`・`tests/route/test_lint.py`
