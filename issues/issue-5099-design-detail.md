@@ -395,13 +395,16 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `ruleset_digest` | `core/ruleset_permission.py` | 新設 | `(value: Any, chars: int = 16) -> str` | キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁 |
 | `rules_hash` | `core/ruleset_permission.py` | 新設 | `(rules: Sequence[dict]) -> str` | 規則の配列の SHA-256 の全桁（期待値の比較用） |
-| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict]) -> str` | 対象（種類・ID・組織名）の今の規則と、足す規則を合わせた変更の識別子（16 桁） |
-| `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・足す規則・影響・固定先）を組む |
-| `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`・`quote`）を組む |
-| `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前の JSON か ハッシュ・許可の URL）を組む |
+| `reach_digest` | `core/ruleset_permission.py` | 新設 | `(reach: Any) -> str` | 実際の適用範囲（ルールセットの適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く |
+| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str` | 対象（種類・ID・組織名）の今の規則・足す規則・実際の適用範囲（`reach`）・外すチェック（変更 C の `removed`）を合わせた変更の識別子（16 桁）。呼び手は提示の時と適用の直前に同じ形の `reach` を読んで再計算する |
+| `approval_statement` | `core/ruleset_permission.py` | 新設 | `(shown_hash: str, change: str, scope: Scope, by: str) -> str` | 会話での許可に必要な承認の文（1 行）。承認者・提示のハッシュ・識別子・対象を含む。AI は提示の後にこの文を承認者へ示し、承認者が返した文を回答の抜粋にする |
+| `before_disclosable` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, repo_private: Optional[bool]) -> bool` | 変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリへ書くときだけ真。組織のルールセット・公開・不明は偽 |
+| `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・適用範囲のハッシュ・足す規則・外すチェック・影響・固定先）を組む。外部から得た値（対象の名前・本番ブランチ・影響・固定先・規則）は、コードスパンに入れた JSON（`` `"…"` ``）で書き、Markdown として解釈させない。変更 C は外すチェックの名前と発行元を `外すチェック` に書く（C 以外は空、C は空にできない）。提示のハッシュは本文のハッシュなので、外すチェックと適用範囲のハッシュが許可に入る |
+| `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`）を組む。`chat` は、承認の文と日時の 2 行だけを `回答の抜粋` に載せ、回答の全文は載せずに SHA-256 を `原文のハッシュ` に書く（全文は呼び手がアクセスを制限した保存先に置く）。`Given` の `quote` は `answered_at`・`original_sha256` に変えた |
+| `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent, may_disclose: bool = False) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前のハッシュ・許可の URL）を組む。変更前の JSON の原文は、`may_disclose`（`before_disclosable` の結果）が真で、渡されたときだけ折りたたみで載せる。既定は載せず、原文は保存先（アクセスを制限したローカル）に残す |
 | `render_applied` | `core/ruleset_permission.py` | 新設 | `(applied: Applied) -> str` | 結果のコメント（対象・識別子・許可の URL・`route`・変更前の保存先・時刻・`source`）を組む |
-| `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | 本文の先頭にあるマーカーを確認し、各欄の値を `Record.fields` に格納する。先頭がマーカーでない・必須の欄が無いときは `None`。固定先のパスと回答原文は JSON 文字列で記録するので、呼び手は `Record.lossless` で元の文字列を取り出す（`fields` の値をそのままパスとして使わない） |
-| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの。`chat` の回答は、回答原文を最後まで復号できるものだけを数える。新しい順に権限を判定して最初の有効な回答で終わり、同じ書き手の判定は 1 回の呼び出しの中で使い回す |
+| `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | 本文の先頭にあるマーカーを確認し、各欄の値を `Record.fields` に格納する。先頭がマーカーでない・必須の欄が無いときは `None`。外部から得た値は `_code_span` 形式（コードスパンに入れた JSON）で記録するので、呼び手は `Record.lossless`（文字列）・`Record.data`（配列・オブジェクト）で元の値を取り出す（`fields` の値をそのままパスや規則として使わない）。対象の名前（`リポジトリ`・`組織`）も同じ形で、`record_scope` が戻す |
+| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool], verify_evidence: Optional[Callable[[str, str, str, str, Scope], bool]] = None) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。`chat` は、抜粋が承認の文（`approval_statement`）と日時の 2 行で、原文のハッシュがあるものだけを数える（空白だけ・承認でない・別の提示や対象の文は数えない）。ゲートは `verify_evidence(証跡の URL, 承認者, 提示のハッシュ, 識別子, 対象)` が真のものだけを数え、渡されなければ数えない（呼び手が証跡を読み、人の承認の記録に承認者・提示のハッシュか識別子・対象があることを確認する）。新しい順に権限を判定して最初の有効な回答で終わり、同じアカウントの判定は 1 回の呼び出しの中で使い回す |
 | `trusted_record` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], mark: str, viewer_id: int, change: str, scope: Scope, permission_url: str) -> Optional[Record]` | 意図・結果のコメントのうち、実行アカウントが書いた・未編集・対象と識別子と許可の URL が一致するもの |
 
 型（同じファイルに置く）:
@@ -411,12 +414,13 @@ plugins/ndf/
 | `Scope` | `repo`・`org: Optional[str]`・`ruleset_id` |
 | `CommentEdit` | `comment_id`・`author`・`author_id`・`body`・`url`・`last_edited_at: Optional[str]`・`includes_created_edit: bool` |
 | `Record` | `comment_id`・`author`・`url`・`fields: Mapping[str, str]` |
-| `Shown`・`Given`・`Intent`・`Applied` | それぞれ書く欄を持つ値 |
+| `Shown`・`Given`・`Intent`・`Applied` | それぞれ書く欄を持つ値。`Shown` は `reach`（実際の適用範囲）と `removed`（変更 C で外すチェックと発行元）を持つ |
 
 - `change_id`
-  - 事後条件: 同じ対象・同じ規則・同じ足す規則なら同じ値。今の規則が変わると別の値になる
+  - 事後条件: 同じ対象・同じ規則・同じ足す規則・同じ適用範囲・同じ外すチェックなら同じ値。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば別の値になり、既存の許可は効かない）
 - `trusted_permission`
-  - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手のアカウントで判定する）
+  - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手と、回答に書かれた承認者の 2 つのアカウントで判定する）
+  - 確かめられない範囲: 承認の文を返したのが実際に人であること。コードは、承認の文の内容（承認者・提示のハッシュ・識別子・対象）と、書き手・承認者の権限、ゲートの証跡の呼び手による確認までを保証する
   - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない
 
 ### 権限照会の回数（実測）
@@ -456,8 +460,10 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値 | — |
-| `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・管理者でない・組織名が違う・提示のハッシュが違うコメントは数えない |
+| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・外すチェックが違うと別の値 | — |
+| `render_presentation`・`parse_ruleset_record` | 変更 C の外すチェックと発行元が機械で読め、提示のハッシュに入る | Markdown の構文・改行・連続する空白・行の区切りの文字を含む値が、読み戻して同じ値になる | 変更 C 以外に外すチェックを書く・C で空にするとエラー |
+| `render_ruleset_intent` | 原文を載せてよいと確かめた書き先で折りたたみに載る | 既定は載せない | 組織のルールセット・公開リポジトリ・公開範囲が不明なら `before_disclosable` が偽 |
+| `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・全文以外を載せた抜粋・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |
 | `trusted_record` | 実行アカウントが書いた未編集の意図が通る | 許可の URL が違う意図は無いものとして扱う | 実行アカウント以外・編集済みは無いものとして扱う |
 
 ## `ndf ci queue-setup`（`ci_setup.py`・`adapters/github_rules.py`・`ci_cli.py`）
@@ -551,7 +557,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `present` | 提示のコメント | PR か Issue のコメント | 無し |
 | `answer` | 回答のコメント | 同上 | 無し |
-| `apply` | 意図・結果のコメント、変更前の JSON | 同上、ローカルの保存先 | トークン。ルールセットの JSON は認可の規則で、秘密を含まない |
+| `apply` | 意図・結果のコメント、変更前の JSON | 同上、ローカルの保存先 | トークン。変更前の JSON の原文は、公開範囲を確かめた書き先（`before_disclosable`）以外ではコメントへ載せない（組織のルールセットは公開されていない適用条件や資源 ID を含み得る） |
 
 ### 既存の部品の再利用
 

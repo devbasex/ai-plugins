@@ -15,16 +15,31 @@ CURRENT = [{"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREE
 ADDED = [{"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}}]
 
 
-def _shown(scope=REPO_SCOPE, change="c1"):
-    return rp.Shown(scope=scope, change=change, kind="A", added=ADDED, impact="o/r の main だけ", base="main")
+REACH = {"conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, "repos": ["o/r"]}
+ORIGINAL_SHA = "e" * 64
+EVIDENCE_URL = "https://github.com/o/r/pull/1#issuecomment-1"
+
+
+def _shown(scope=REPO_SCOPE, change="c1", **kw):
+    base = dict(scope=scope, change=change, kind="A", added=ADDED, impact="o/r の main だけ", base="main", reach=REACH)
+    base.update(kw)
+    return rp.Shown(**base)
 
 
 def _given(shown_hash, scope=REPO_SCOPE, change="c1", route="chat", **kw):
-    fields = {"by": "alice", "quote": "許可します（2026-12-02 10:00）"}
+    fields = {"by": "alice", "answered_at": "2026-12-02 10:00", "original_sha256": ORIGINAL_SHA}
     if route != "chat":
-        fields = {"by": "alice", "evidence": "https://github.com/o/r/pull/1#issuecomment-1"}
+        fields = {"by": "alice", "evidence": EVIDENCE_URL}
     fields.update(kw)
     return rp.Given(shown_hash=shown_hash, change=change, scope=scope, route=route, **fields)
+
+
+def _evidence_ok(url, by, shown_hash, change, scope):
+    return url == EVIDENCE_URL
+
+
+def _trusted(comments, shown_hash, change, scope, admins, verify=_evidence_ok):
+    return rp.trusted_permission(comments, shown_hash, change, scope, admins, verify)
 
 
 def _comment(body, cid=1, author="alice", author_id=10, edited=None, created_edit=False):
@@ -48,19 +63,38 @@ def test_rules_hash_is_full_length_and_follows_content():
 
 
 def test_change_id_same_input_same_value_and_differs_by_each_part():
-    base = rp.change_id(REPO_SCOPE, CURRENT, ADDED)
+    base = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
     assert len(base) == 16
-    assert base == rp.change_id(REPO_SCOPE, tuple(CURRENT), tuple(ADDED))
-    assert base != rp.change_id(rp.Scope("o/r", None, 8), CURRENT, ADDED)  # ID
-    assert base != rp.change_id(rp.Scope("o/r", "acme", 7), CURRENT, ADDED)  # 組織名
-    assert base != rp.change_id(REPO_SCOPE, [*CURRENT, {"type": "x"}], ADDED)  # 今の規則が変わった
-    assert base != rp.change_id(REPO_SCOPE, CURRENT, [{"type": "y"}])  # 足す規則が違う
+    assert base == rp.change_id(REPO_SCOPE, tuple(CURRENT), tuple(ADDED), REACH)
+    assert base != rp.change_id(rp.Scope("o/r", None, 8), CURRENT, ADDED, REACH)  # ID
+    assert base != rp.change_id(rp.Scope("o/r", "acme", 7), CURRENT, ADDED, REACH)  # 組織名
+    assert base != rp.change_id(REPO_SCOPE, [*CURRENT, {"type": "x"}], ADDED, REACH)  # 今の規則が変わった
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, [{"type": "y"}], REACH)  # 足す規則が違う
+
+
+def test_change_id_follows_reach_even_when_rules_do_not_change():
+    """規則を変えずに適用範囲（条件・対象のリポジトリ）が広がれば、別の識別子になる（既存の許可が効かない）。"""
+    base = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
+    wider = {**REACH, "repos": ["o/r", "o/other"]}
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, wider)
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, {**REACH, "conditions": {"ref_name": {"include": ["~ALL"]}}})
+    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, {"repos": ["o/r"], "conditions": REACH["conditions"]})
+
+
+def test_change_id_includes_removed_checks_of_change_c():
+    """変更 C で外すチェックと発行元が識別子に入る。外す対象が違えば別の識別子。"""
+    a = [{"context": "ndf-release-config", "integration_id": 15368}]
+    b = [{"context": "ndf-release-config", "integration_id": 99}]
+    base = rp.change_id(REPO_SCOPE, CURRENT, [], REACH, a)
+    assert base == rp.change_id(REPO_SCOPE, CURRENT, [], REACH, list(a))
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, [], REACH, b)
+    assert base != rp.change_id(REPO_SCOPE, CURRENT, [], REACH)
 
 
 def test_change_id_of_org_ruleset_ignores_target_repo():
-    a = rp.change_id(rp.Scope("o/r1", "acme", 9), CURRENT, ADDED)
-    assert a == rp.change_id(rp.Scope("o/r2", "acme", 9), CURRENT, ADDED)
-    assert a != rp.change_id(rp.Scope("o/r1", "other", 9), CURRENT, ADDED)
+    a = rp.change_id(rp.Scope("o/r1", "acme", 9), CURRENT, ADDED, REACH)
+    assert a == rp.change_id(rp.Scope("o/r2", "acme", 9), CURRENT, ADDED, REACH)
+    assert a != rp.change_id(rp.Scope("o/r1", "other", 9), CURRENT, ADDED, REACH)
 
 
 def test_presentation_roundtrip():
@@ -70,7 +104,8 @@ def test_presentation_roundtrip():
     assert rec is not None
     assert rec.fields["変更"] == "c1"
     assert rp.record_scope(rec) == ORG_SCOPE
-    assert rec.fields["固定先の SHA"] == "abc"
+    assert rec.lossless("固定先の SHA") == "abc"
+    assert rec.fields["適用範囲のハッシュ"] == rp.reach_digest(REACH)
     assert rp.presentation_hash(body) != rp.presentation_hash(body + " ")
 
 
@@ -83,20 +118,23 @@ def test_parse_record_rejects_wrong_marker_missing_field_and_non_leading_marker(
 
 
 def test_values_cannot_inject_lines():
-    """回答の原文が改行で別の欄を偽造しても、欄は書いた値のまま。"""
+    """値の改行で別の欄を偽造しても、欄は書いた値のまま。"""
     shown_hash = "h" * 64
-    given = _given(shown_hash, quote="はい\n識別子: evil\n提示のハッシュ: other")
-    rec = rp.parse_ruleset_record(rp.render_permission(given), rp.PERMISSION_MARK)
+    rec = rp.parse_ruleset_record(
+        rp.render_permission(_given(shown_hash, answered_at="10:00\n識別子: evil\n提示のハッシュ: other")), rp.PERMISSION_MARK
+    )
     assert rec is not None
     assert rec.fields["識別子"] == "c1" and rec.fields["提示のハッシュ"] == shown_hash
-    assert "evil" in rec.fields["回答の原文"]
+    shown = rp.parse_ruleset_record(rp.render_presentation(_shown(impact="x\n足す規則: []\n影響: y")), rp.PRESENTATION_MARK)
+    assert shown is not None and shown.lossless("影響") == "x\n足す規則: []\n影響: y"
+    assert shown.data("足す規則") == ADDED
 
 
 @pytest.mark.parametrize("route", rp.ROUTES)
 def test_trusted_permission_accepts_every_route(route):
     h = "a" * 64
     c = _comment(rp.render_permission(_given(h, route=route)))
-    got = rp.trusted_permission([c], h, "c1", REPO_SCOPE, _admins("alice"))
+    got = _trusted([c], h, "c1", REPO_SCOPE, _admins("alice"))
     assert got is not None and got.comment_id == 1 and got.url == "https://x/1" and got.author == "alice"
     assert got.fields["経路"] == route
 
@@ -111,10 +149,10 @@ def test_trusted_permission_picks_newest_and_asks_each_author_once():
         return login == "alice"
 
     comments = [_comment(body, cid=i, author=a) for i, a in [(1, "alice"), (2, "alice"), (5, "bob"), (6, "bob"), (9, "bob"), (3, "alice")]]
-    got = rp.trusted_permission(comments, h, "c1", REPO_SCOPE, is_admin)
+    got = _trusted(comments, h, "c1", REPO_SCOPE, is_admin)
     assert got is not None and got.comment_id == 3 and asked == ["bob", "alice"]
     asked.clear()
-    got = rp.trusted_permission([_comment(body, cid=i) for i in (5, 9, 2)], h, "c1", REPO_SCOPE, lambda a: asked.append(a) or True)
+    got = _trusted([_comment(body, cid=i) for i in (5, 9, 2)], h, "c1", REPO_SCOPE, lambda a: asked.append(a) or True)
     assert got is not None and got.comment_id == 9 and asked == ["alice"]
 
 
@@ -137,6 +175,9 @@ H = "a" * 64
         "gate_without_evidence",
         "chat_without_quote",
         "chat_with_evidence",
+        "chat_without_original_hash",
+        "approver_not_admin",
+        "gate_evidence_unverified",
     ],
 )
 def test_trusted_permission_refuses(case):
@@ -164,27 +205,99 @@ def test_trusted_permission_refuses(case):
         elif case == "gate_without_evidence":
             body = rp.render_permission(_given(H, route="design_gate", evidence=""))
         elif case == "chat_without_quote":
-            body = rp.render_permission(_given(H, quote=""))
+            body = rp.render_permission(_given(H, answered_at=""))
         elif case == "chat_with_evidence":
             body = rp.render_permission(_given(H, evidence="https://x/e"))
+        elif case == "chat_without_original_hash":
+            body = rp.render_permission(_given(H, original_sha256="x"))
+        elif case == "approver_not_admin":
+            body = rp.render_permission(_given(H, by="mallory"))
+        elif case == "gate_evidence_unverified":
+            body = rp.render_permission(_given(H, route="design_gate", evidence="https://x/forged"))
         comments = [_comment(body, **kw)]
-    assert rp.trusted_permission(comments, shown_hash, change, scope, admins) is None
+    assert _trusted(comments, shown_hash, change, scope, admins) is None
 
 
 def test_trusted_permission_org_scope_requires_matching_org():
     given = _given(H, scope=ORG_SCOPE)
     c = _comment(rp.render_permission(given))
-    assert rp.trusted_permission([c], H, "c1", ORG_SCOPE, _admins("alice")) is not None
-    assert rp.trusted_permission([c], H, "c1", rp.Scope("o/r", "other", 9), _admins("alice")) is None
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice")) is None
+    assert _trusted([c], H, "c1", ORG_SCOPE, _admins("alice")) is not None
+    assert _trusted([c], H, "c1", rp.Scope("o/r", "other", 9), _admins("alice")) is None
+    assert _trusted([c], H, "c1", REPO_SCOPE, _admins("alice")) is None
 
 
-def test_admin_is_judged_by_comment_author_not_by_body():
+def test_admin_is_judged_by_comment_author_and_by_named_approver():
+    """コメントの書き手と、回答した人（承認者）の両方が管理者でなければ許可にならない。"""
     given = _given(H, by="mallory")
     c = _comment(rp.render_permission(given), author="mallory")
     seen = []
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, lambda login: seen.append(login) or False) is None
+    assert _trusted([c], H, "c1", REPO_SCOPE, lambda login: seen.append(login) or False) is None
     assert seen == ["mallory"]
+    bot = _comment(rp.render_permission(_given(H, by="alice")), author="bot")
+    assert _trusted([bot], H, "c1", REPO_SCOPE, _admins("bot")) is None  # 書き手だけが管理者
+    assert _trusted([bot], H, "c1", REPO_SCOPE, _admins("bot", "alice")) is not None
+
+
+def test_gate_evidence_is_verified_by_caller_with_approver_hash_and_target():
+    """ゲートの証跡は、呼び手が承認者・提示のハッシュ・識別子・対象を確認した結果が真のときだけ数える。検証の手段が無ければ数えない。"""
+    c = _comment(rp.render_permission(_given(H, route="design_gate")))
+    calls = []
+
+    def verify(url, by, shown_hash, change, scope):
+        calls.append((url, by, shown_hash, change, scope))
+        return True
+
+    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice")) is None
+    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), verify) is not None
+    assert calls == [(EVIDENCE_URL, "alice", H, "c1", REPO_SCOPE)]
+    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), lambda *a: False) is None
+
+
+def test_gate_evidence_is_not_fetched_for_non_admin_writers():
+    c = _comment(rp.render_permission(_given(H, route="release_gate")))
+    asked = []
+    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins(), lambda *a: asked.append(a) or True) is None
+    assert asked == []
+
+
+def _chat_comment(body_given):
+    return _comment(rp.render_permission(body_given))
+
+
+@pytest.mark.parametrize("quote_text", ["", "   ", "\n\n", "許可します", "いいえ、許可しません", "はい"])
+def test_chat_answer_must_be_the_approval_statement(quote_text):
+    """空白だけ・承認でない・提示と対象に結び付かない文は、会話での許可にならない。"""
+    body = rp.render_permission(_given(H))
+    rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
+    assert rec is not None
+    forged = body.replace(rec.fields["回答の抜粋"], rp._code_span(quote_text))
+    assert forged != body
+    assert _trusted([_comment(forged)], H, "c1", REPO_SCOPE, _admins("alice")) is None
+
+
+def test_chat_statement_binds_hash_change_target_and_approver():
+    """承認の文は、提示のハッシュ・識別子・対象・承認者を含む。別の提示・別の対象・別の人の文は流用できない。"""
+    stmt = rp.approval_statement(H, "c1", REPO_SCOPE, "alice")
+    assert H in stmt and "c1" in stmt and "alice" in stmt and "\n" not in stmt
+    assert stmt != rp.approval_statement("b" * 64, "c1", REPO_SCOPE, "alice")
+    assert stmt != rp.approval_statement(H, "c2", REPO_SCOPE, "alice")
+    assert stmt != rp.approval_statement(H, "c1", ORG_SCOPE, "alice")
+    assert stmt != rp.approval_statement(H, "c1", REPO_SCOPE, "bob")
+    assert stmt == rp.approval_statement(H, "c1", rp.Scope("O/R", None, 7), "alice")  # 対象の比べ方は trusted と同じ
+    c = _comment(rp.render_permission(_given("b" * 64)))
+    assert _trusted([c], H, "c1", REPO_SCOPE, _admins("alice")) is None  # 提示のハッシュが違う回答
+
+
+def test_chat_posts_only_the_approval_excerpt_and_hash_of_the_original():
+    """コメントへ載せるのは承認の文と日時だけ。回答の全文は載せず、アクセスを制限した保存先に置いてハッシュで結ぶ。"""
+    body = rp.render_permission(_given(H, answered_at="2026-12-02 10:00"))
+    rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
+    assert rec is not None
+    assert rec.lossless("回答の抜粋") == rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n2026-12-02 10:00"
+    assert rec.fields["原文のハッシュ"] == ORIGINAL_SHA
+    assert "回答の原文" not in body
+    longer = body.replace("\\n2026-12-02 10:00", "\\n2026-12-02 10:00\\n機密の相談内容")
+    assert longer != body and _trusted([_comment(longer)], H, "c1", REPO_SCOPE, _admins("alice")) is None
 
 
 def _intent(**kw):
@@ -215,7 +328,7 @@ def _applied(**kw):
 
 
 def test_intent_with_and_without_inline_before():
-    inline = rp.render_ruleset_intent(_intent(before_json='{"a": 1}'))
+    inline = rp.render_ruleset_intent(_intent(before_json='{"a": 1}'), may_disclose=True)
     assert "<details>" in inline and '{"a": 1}' in inline
     assert "<details>" not in rp.render_ruleset_intent(_intent())
     rec = rp.parse_ruleset_record(inline, rp.INTENT_MARK)
@@ -263,25 +376,62 @@ def test_record_scope_skips_non_ascii_digit_ruleset_id():
     assert rp.record_scope(rec) is None
 
 
-def test_lossless_fields_restore_path_spaces_and_multiline_quote():
+def test_lossless_fields_restore_path_spaces():
     shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s")
     rec = rp.parse_ruleset_record(rp.render_presentation(shown), rp.PRESENTATION_MARK)
     assert rec is not None and rec.lossless("固定先のパス") == "x  y/z.yml"
-    quote = "はい\n  ただし main だけ"
-    rec = rp.parse_ruleset_record(rp.render_permission(_given("h" * 64, quote=quote)), rp.PERMISSION_MARK)
-    assert rec is not None and rec.lossless("回答の原文") == quote
+
+
+MARKDOWN_VALUES = [
+    "x/[a](http://evil)_y_.yml",
+    "**bold** `code` <b>t</b> ~~s~~ ![i](u) @someone :smile: $x$ | a",
+    'back\\slash \\u0041 "q"  two  spaces',
+    "改行\nの\u2028値\x85",
+    "```fence```\n# heading\n- item",
+]
+
+
+@pytest.mark.parametrize("value", MARKDOWN_VALUES)
+def test_markdown_syntax_in_values_is_shown_literally_and_read_back_unchanged(value):
+    """Markdown の構文を含む値でも、表示は 1 つのコードスパンで文字どおりになり、読み戻して同じ値が得られる。"""
+    shown = _shown(
+        impact=value, base=value, added=[{"type": "x", "parameters": {"v": value}}], removed=[{"context": value, "integration_id": 1}]
+    )
+    shown = shown._replace(kind="C", workflow_repo=value, workflow_path=value, workflow_sha=value)
+    body = rp.render_presentation(shown)
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
+    assert rec is not None
+    for head in ("影響", "本番ブランチ", "固定先のリポジトリ", "固定先のパス", "固定先の SHA"):
+        assert rec.lossless(head) == value
+        raw = rec.fields[head]
+        assert raw.startswith("`") and raw.endswith("`") and "`" not in raw[1:-1]  # コードスパン 1 つ。中に Markdown を解釈させる文字は無い
+    assert rec.data("足す規則") == [{"type": "x", "parameters": {"v": value}}]
+    assert rec.data("外すチェック") == [{"context": value, "integration_id": 1}]
+    plain = _shown(kind="C", removed=[{"context": "c", "integration_id": 1}])._replace(
+        workflow_repo="r", workflow_path="p", workflow_sha="s"
+    )
+    assert len(body.splitlines()) == len(rp.render_presentation(plain).splitlines())  # 値の中の改行が行を増やさない
+
+
+def test_markdown_in_scope_names_and_approver_roundtrips():
+    scope = rp.Scope("o/r_*x*", "ac_me", 9)
+    rec = rp.parse_ruleset_record(rp.render_permission(_given(H, scope=scope, by="a_b")), rp.PERMISSION_MARK)
+    assert rec is not None and rp.record_scope(rec) == scope and rec.lossless("回答した人") == "a_b"
+    assert rp.record_scope(rp.parse_ruleset_record(rp.render_permission(_given(H)), rp.PERMISSION_MARK)) == REPO_SCOPE
 
 
 def test_unicode_line_separators_roundtrip():
-    quote = "はい\u2028続き\x85さらに\u2029末尾"
-    rec = rp.parse_ruleset_record(rp.render_permission(_given("h" * 64, quote=quote)), rp.PERMISSION_MARK)
-    assert rec is not None and rec.lossless("回答の原文") == quote
+    value = "はい\u2028続き\x85さらに\u2029末尾"
+    rec = rp.parse_ruleset_record(rp.render_presentation(_shown(impact=value)), rp.PRESENTATION_MARK)
+    assert rec is not None and rec.lossless("影響") == value
 
 
-def test_chat_permission_with_truncated_quote_is_not_trusted():
-    h = "a" * 64
-    body = rp.render_permission(_given(h)).replace('）"', "）")
-    assert rp.trusted_permission([_comment(body)], h, "c1", REPO_SCOPE, _admins("alice")) is None
+def test_chat_permission_with_truncated_excerpt_is_not_trusted():
+    body = rp.render_permission(_given(H))
+    rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
+    assert rec is not None
+    raw = rec.fields["回答の抜粋"]
+    assert _trusted([_comment(body.replace(raw, raw[:-1]))], H, "c1", REPO_SCOPE, _admins("alice")) is None
 
 
 def test_record_scope_skips_ruleset_id_beyond_int_digit_limit():
@@ -289,8 +439,56 @@ def test_record_scope_skips_ruleset_id_beyond_int_digit_limit():
     assert rp.record_scope(rec) is None
 
 
-def test_chat_permission_with_deeply_nested_quote_is_skipped_not_raised():
-    h = "a" * 64
-    lines = rp.render_permission(_given(h)).splitlines()
-    body = "\n".join([*lines[:-1], "回答の原文: " + "[" * 100000])
-    assert rp.trusted_permission([_comment(body)], h, "c1", REPO_SCOPE, _admins("alice")) is None
+def test_chat_permission_with_deeply_nested_excerpt_is_skipped_not_raised():
+    lines = rp.render_permission(_given(H)).splitlines()
+    idx = next(i for i, ln in enumerate(lines) if ln.startswith("回答の抜粋: "))
+    for nested in ("[" * 100000, "`" + "[" * 100000 + "`", "`" + "[" * 100000 + "]" * 100000 + "`"):
+        body = "\n".join([*lines[:idx], "回答の抜粋: " + nested, *lines[idx + 1 :]])
+        assert _trusted([_comment(body)], H, "c1", REPO_SCOPE, _admins("alice")) is None
+
+
+def test_change_c_presentation_shows_removed_checks_and_issuers_and_hash_follows_them():
+    """変更 C では、外すチェックと発行元が提示に機械可読で出て、提示のハッシュ（許可が結ぶ値）に入る。"""
+    a = [{"context": "ndf-release-config", "integration_id": 15368}]
+    b = [{"context": "ndf-release-config", "integration_id": 99}]
+    shown = _shown(kind="C", added=[], removed=a)
+    body = rp.render_presentation(shown)
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
+    assert rec is not None and rec.data("外すチェック") == a and rec.data("足す規則") == []
+    assert rp.presentation_hash(body) != rp.presentation_hash(rp.render_presentation(_shown(kind="C", added=[], removed=b)))
+
+
+@pytest.mark.parametrize(
+    "kind, removed", [("C", []), ("A", [{"context": "x", "integration_id": 1}]), ("B", [{"context": "x", "integration_id": 1}])]
+)
+def test_removed_checks_belong_to_change_c_only(kind, removed):
+    with pytest.raises(ValueError):
+        rp.render_presentation(_shown(kind=kind, removed=removed))
+
+
+def test_presentation_hash_follows_reach_hash():
+    other = _shown(reach={**REACH, "repos": ["o/r", "o/x"]})
+    assert rp.presentation_hash(rp.render_presentation(_shown())) != rp.presentation_hash(rp.render_presentation(other))
+
+
+def test_before_json_is_posted_only_where_disclosure_is_confirmed_restricted():
+    """変更前の JSON の原文は、公開範囲が確かめられた書き先にだけ載せる。不明なら（既定）ハッシュだけにする。"""
+    intent = _intent(before_json='{"conditions": {"secret_id": 123}}')
+    default = rp.render_ruleset_intent(intent)
+    assert "secret_id" not in default and "<details>" not in default and "s" * 64 in default
+    allowed = rp.render_ruleset_intent(intent, may_disclose=True)
+    assert "secret_id" in allowed and "<details>" in allowed
+    assert rp.parse_ruleset_record(default, rp.INTENT_MARK) is not None
+
+
+@pytest.mark.parametrize(
+    "scope, private, expect",
+    [
+        (REPO_SCOPE, True, True),
+        (REPO_SCOPE, False, False),
+        (REPO_SCOPE, None, False),  # 公開範囲が不明
+        (ORG_SCOPE, True, False),  # 組織のルールセットは適用条件や資源 ID を含み得る
+    ],
+)
+def test_before_disclosable(scope, private, expect):
+    assert rp.before_disclosable(scope, private) is expect

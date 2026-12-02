@@ -3,10 +3,15 @@
 GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ルールセットを変える前に「利用者が見た変更」と「適用する変更」を
 結び付けるために使う。記録の行の形（`見出し: 値`）は `core.merge_approval` と同じにする。
 
-- 変更の識別子（`change_id`）: 対象のルールセットの今の規則と、足す規則から作る。今の規則が変わると別の値になる
+- 変更の識別子（`change_id`）: 対象のルールセットの今の規則・足す規則・実際の適用範囲（条件と対象のリポジトリ・ブランチ）・
+  外すチェック（変更 C）から作る。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば、既存の許可は効かない）
 - 提示のハッシュ（`presentation_hash`）: 提示のコメントの本文の SHA-256。回答がそれを持つので、利用者が見た差分に結び付く
 - 信用の判定（`trusted_permission`・`trusted_record`）: 編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）
-  ・書き手が管理者（許可）か実行アカウント（意図・結果）・提示のハッシュ・識別子・対象が一致する記録だけを数える
+  ・書き手と承認者がともに管理者（許可）か実行アカウント（意図・結果）・提示のハッシュ・識別子・対象が一致する記録だけを数える
+
+コードで確かめられる範囲は、ここまでである。**実際に人が承認したこと**そのものは、この層からは確かめられない。ゲートの
+証跡は呼び手が読んで確認し（`verify_evidence`）、会話での回答は、承認者本人が提示のハッシュ・識別子・対象を含む承認の文
+（`approval_statement`）を返したことの記録を数えるだけである。
 """
 
 from __future__ import annotations
@@ -34,14 +39,15 @@ APPLIED = "applied"
 CHANGE, KIND, REPO, ORG, RULESET = "変更", "種類", "リポジトリ", "組織", "ルールセット"
 BASE, IMPACT, ADDED_RULES = "本番ブランチ", "影響", "足す規則"
 PIN_REPO, PIN_PATH, PIN_SHA = "固定先のリポジトリ", "固定先のパス", "固定先の SHA"
-SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE = "提示のハッシュ", "識別子", "経路", "回答した人", "証跡", "回答の原文"
+SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE = "提示のハッシュ", "識別子", "経路", "回答した人", "証跡", "回答の抜粋"
+QUOTE_SHA, REACH, REMOVED = "原文のハッシュ", "適用範囲のハッシュ", "外すチェック"
 EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION = "期待値のハッシュ", "変更前の保存先", "変更前のハッシュ", "許可"
 APPLIED_AT, SOURCE = "適用の時刻", "結果の種類"
 
 _NONE = "-"
 # 記録の種類ごとの、無いと読めない欄
 _REQUIRED = {
-    PRESENTATION_MARK: (CHANGE, KIND, REPO, ORG, RULESET, ADDED_RULES),
+    PRESENTATION_MARK: (CHANGE, KIND, REPO, ORG, RULESET, REACH, ADDED_RULES, REMOVED),
     PERMISSION_MARK: (SHOWN_HASH, ID, REPO, ORG, RULESET, ROUTE, BY),
     INTENT_MARK: (ID, REPO, ORG, RULESET, EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION),
     APPLIED_MARK: (ID, REPO, ORG, RULESET, PERMISSION, ROUTE, BEFORE_PATH, APPLIED_AT, SOURCE),
@@ -77,28 +83,38 @@ class Record(NamedTuple):
     author: str = ""
     url: str = ""
 
+    def raw(self, head: str) -> str:
+        """欄の値（書かれたまま）。欄が無ければ空。"""
+        return self.fields[head] if head in self.fields else ""
+
     def lossless(self, head: str) -> str:
-        """`_lossless` で書いた欄（固定先のパス・回答の原文）を原文へ戻す。JSON の文字列でなければ書かれた値のまま返す。"""
-        raw = self.fields[head] if head in self.fields else ""
+        """`_code_span` で書いた欄（固定先・影響・対象の名前など）を原文へ戻す。コードスパンの JSON 文字列でなければ書かれた値のまま返す。"""
+        raw = self.raw(head)
         val = _decoded(raw)
-        return raw if val is None else val
+        return raw if not isinstance(val, str) else val
+
+    def data(self, head: str) -> Any:
+        """`_code_span` で書いた配列・オブジェクトの欄を読み戻す。欄が無い・読めないときは `None`。"""
+        return _decoded(self.raw(head))
 
 
-def _decoded(raw: str) -> Optional[str]:
-    """`_lossless` で書いた値を最後まで復号できれば原文、できなければ `None`。"""
-    if not raw.startswith(
-        '"'
-    ):  # 配列・オブジェクトは復号へ渡さない（入れ子の深い値の `RecursionError` を避ける）。文字列の構文は `json.loads` が確かめる
+def _decoded(raw: str) -> Any:
+    """`_code_span` で書いた値（コードスパンに入れた JSON）を最後まで復号できればその値、できなければ `None`。"""
+    if len(raw) < 2 or raw[0] != "`" or raw[-1] != "`":
         return None
     try:
-        val = json.loads(raw)
-    except ValueError:
+        val = json.loads(raw[1:-1])
+    except (ValueError, RecursionError):  # 不正な JSON・入れ子の深い値
         val = None
-    return val if isinstance(val, str) else None
+    return val
 
 
 class Shown(NamedTuple):
-    """提示に書く欄。`kind` は変更 A・B・C。固定先（B のとき）は 3 つ組で、無ければ空。"""
+    """提示に書く欄。`kind` は変更 A・B・C。固定先（B のとき）は 3 つ組で、無ければ空。
+
+    `reach` は実際の適用範囲（ルールセットの適用条件と、対象になるリポジトリ・ブランチ）。`change_id` に渡す値と同じものを渡す。
+    提示にはそのハッシュだけを書く（公開されていないリポジトリ名や条件を、コメントへ出さないため）。
+    `removed` は変更 C で外すチェック（`{"context": ..., "integration_id": ...}` の配列）。C のときだけ空にできない。"""
 
     scope: Scope
     change: str
@@ -106,13 +122,19 @@ class Shown(NamedTuple):
     added: Sequence[dict]
     impact: str
     base: str
+    reach: Any
+    removed: Sequence[dict] = ()
     workflow_repo: str = ""
     workflow_path: str = ""
     workflow_sha: str = ""
 
 
 class Given(NamedTuple):
-    """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）、`chat` は `quote`（回答の原文と日時）を持つ。"""
+    """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）を持つ。
+
+    `chat` は `answered_at`（回答の日時）と `original_sha256`（回答の全文の SHA-256）を持つ。コメントへ載せるのは承認の文
+    （`approval_statement`）と日時だけで、回答の全文は載せない。承認者は、載る範囲をこの文で確認できる。全文は呼び手が
+    アクセスを制限した保存先に置き、そのハッシュで結ぶ。"""
 
     shown_hash: str
     change: str
@@ -120,11 +142,13 @@ class Given(NamedTuple):
     route: str
     by: str
     evidence: str = ""
-    quote: str = ""
+    answered_at: str = ""
+    original_sha256: str = ""
 
 
 class Intent(NamedTuple):
-    """適用の意図に書く欄。`before_json` はコメントへ載せられるときだけ持つ（上限を超えるときは `before_sha256` だけ）。"""
+    """適用の意図に書く欄。`before_json` はコメントへ載せられるときだけ持つ（上限を超えるときや、公開範囲が確かめられない
+    書き先のときは `before_sha256` だけ。原文は `before_path` のアクセスを制限した保存先に残す。`before_disclosable` を見る）。"""
 
     scope: Scope
     change: str
@@ -162,9 +186,16 @@ def _scope_key(scope: Scope) -> list:
     return ["org", scope.org.lower(), scope.ruleset_id] if scope.org else ["repo", scope.repo.lower(), scope.ruleset_id]
 
 
-def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict]) -> str:
-    """変更の識別子（16 桁）。対象と今の規則のハッシュ・足す規則のハッシュを連結して、もう一度ハッシュを取る。"""
-    return ruleset_digest(ruleset_digest([_scope_key(scope), list(current)], 64) + ruleset_digest(list(added), 64))
+def reach_digest(reach: Any) -> str:
+    """実際の適用範囲（適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。"""
+    return ruleset_digest(reach)
+
+
+def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str:
+    """変更の識別子（16 桁）。対象と今の規則・足す規則・実際の適用範囲・外すチェックのハッシュを連結して、もう一度ハッシュを取る。
+    提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。"""
+    parts = [ruleset_digest([_scope_key(scope), list(current)], 64), *(ruleset_digest(v, 64) for v in (list(added), reach, list(removed)))]
+    return ruleset_digest("".join(parts))
 
 
 def presentation_hash(body: str) -> str:
@@ -177,17 +208,19 @@ def _flat_text(value: object) -> str:
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
-def _lossless(value: object) -> str:
-    """値を 1 行のまま可逆に書く（JSON の文字列）。改行・連続する空白を保ち、`Record.lossless` で原文へ戻せる。"""
-    text = json.dumps(str(value), ensure_ascii=False)
-    # `splitlines()`（読み手の行境界）が切る文字のうち、JSON が書き換えないもの（U+0085・U+2028・U+2029）も書き換える
-    return re.sub("[\x85\u2028\u2029]", lambda m: f"\\u{ord(m.group()):04x}", text)
+def _code_span(value: Any) -> str:
+    """値を 1 行のまま可逆に、Markdown として解釈されない形で書く（コードスパンに入れた JSON）。`Record.lossless`・`Record.data` で戻せる。
+    コードスパンの中では、`*`・`_`・`[]`・`<>`・`@`・`:`・`$` などが解釈されない。コードスパンを閉じる `` ` ``、行の区切りになる文字、
+    HTML の表示で潰れる連続した空白は、JSON の `\\uXXXX` に書き換える。"""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    text = re.sub(r"[`\x85\u2028\u2029]", lambda m: f"\\u{ord(m.group()):04x}", text)
+    return "`" + re.sub(r"  +", lambda m: " " + "\\u0020" * (len(m.group()) - 1), text) + "`"
 
 
 def _scope_lines(scope: Scope) -> list[str]:
     return [
-        f"{REPO}: {_flat_text(scope.repo)}",
-        f"{ORG}: {_flat_text(scope.org) if scope.org else _NONE}",
+        f"{REPO}: {_code_span(scope.repo)}",
+        f"{ORG}: {_code_span(scope.org) if scope.org else _NONE}",
         f"{RULESET}: {int(scope.ruleset_id)}",
     ]
 
@@ -197,44 +230,67 @@ def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
 
 
 def render_presentation(shown: Shown) -> str:
-    """提示のコメントの本文（変更・対象・足す規則・影響・固定先）。"""
+    """提示のコメントの本文（変更・対象・適用範囲・足す規則・外すチェック・影響・固定先）。外部から得た値は `_code_span` で書く。
+    外すチェックは変更 C の差分で、取り外すチェックの名前と発行元を書く。本文のハッシュが許可に結び付くので、これらも許可の対象に入る。"""
+    if (shown.kind == "C") != bool(shown.removed):
+        raise ValueError("外すチェックは変更 C にだけ書く（C では空にできない）")
     lines = [
         f"{CHANGE}: {_flat_text(shown.change)}",
         f"{KIND}: {_flat_text(shown.kind)}",
         *_scope_lines(shown.scope),
-        f"{BASE}: {_flat_text(shown.base)}",
+        f"{BASE}: {_code_span(shown.base)}",
+        f"{REACH}: {reach_digest(shown.reach)}",
     ]
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
-            f"{PIN_REPO}: {_flat_text(shown.workflow_repo)}",
-            f"{PIN_PATH}: {_lossless(shown.workflow_path)}",
-            f"{PIN_SHA}: {_flat_text(shown.workflow_sha)}",
+            f"{PIN_REPO}: {_code_span(shown.workflow_repo)}",
+            f"{PIN_PATH}: {_code_span(shown.workflow_path)}",
+            f"{PIN_SHA}: {_code_span(shown.workflow_sha)}",
         ]
     lines += [
-        f"{IMPACT}: {_flat_text(shown.impact)}",
-        f"{ADDED_RULES}: {json.dumps(list(shown.added), sort_keys=True, ensure_ascii=False)}",
+        f"{IMPACT}: {_code_span(shown.impact)}",
+        f"{ADDED_RULES}: {_code_span(list(shown.added))}",
+        f"{REMOVED}: {_code_span(list(shown.removed))}",
     ]
     return _body(PRESENTATION_MARK, "ルールセット変更の提示", lines)
 
 
+def approval_statement(shown_hash: str, change: str, scope: Scope, by: str) -> str:
+    """会話での許可に必要な承認の文（1 行）。承認者が提示のハッシュ・識別子・対象を挙げて許可したことを表す。
+    AI は提示を書いた後、この文を承認者に示し、承認者が返した文を `Given` の抜粋にする。"""
+    target = " ".join(str(x) for x in _scope_key(scope))
+    return _flat_text(f"{by} は提示 {shown_hash} の変更 {change}（対象 {target}）を許可する")
+
+
 def render_permission(given: Given) -> str:
-    """回答のコメントの本文。経路に合う証跡の欄（`evidence` か `quote`）を書く。"""
+    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、全文のハッシュを添える。"""
     lines = [
         f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
         f"{ID}: {_flat_text(given.change)}",
         *_scope_lines(given.scope),
         f"{ROUTE}: {_flat_text(given.route)}",
-        f"{BY}: {_flat_text(given.by)}",
+        f"{BY}: {_code_span(given.by)}",
     ]
     if given.evidence:
         lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
-    if given.quote:
-        lines.append(f"{QUOTE}: {_lossless(given.quote)}")
+    if given.route == CHAT:
+        statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
+        lines += [
+            f"{QUOTE}: {_code_span(statement + chr(10) + _flat_text(given.answered_at))}",
+            f"{QUOTE_SHA}: {_flat_text(given.original_sha256)}",
+        ]
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 
 
-def render_ruleset_intent(intent: Intent) -> str:
-    """適用の意図のコメントの本文。変更前の JSON は、渡されたときだけ折りたたみで載せる。"""
+def before_disclosable(scope: Scope, repo_private: Optional[bool]) -> bool:
+    """変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリのコメントへ書くときだけ真。
+    組織のルールセット（公開されていない適用条件や資源 ID を含み得る）・公開のリポジトリ・公開範囲が不明（`None`）は偽で、ハッシュだけを載せる。"""
+    return scope.org is None and repo_private is True
+
+
+def render_ruleset_intent(intent: Intent, may_disclose: bool = False) -> str:
+    """適用の意図のコメントの本文。変更前の JSON は、渡され、かつ `may_disclose`（`before_disclosable` の結果）が真のときだけ
+    折りたたみで載せる。既定は載せない（公開先・公開範囲が不明な書き先ではハッシュだけ。原文は `before_path` の保存先に残す）。"""
     lines = [
         f"{ID}: {_flat_text(intent.change)}",
         *_scope_lines(intent.scope),
@@ -244,7 +300,9 @@ def render_ruleset_intent(intent: Intent) -> str:
         f"{PERMISSION}: {_flat_text(intent.permission_url)}",
     ]
     tail = (
-        f"\n<details>\n<summary>変更前の JSON</summary>\n\n```json\n{intent.before_json}\n```\n\n</details>\n" if intent.before_json else ""
+        f"\n<details>\n<summary>変更前の JSON</summary>\n\n```json\n{intent.before_json}\n```\n\n</details>\n"
+        if intent.before_json and may_disclose
+        else ""
     )
     return _body(INTENT_MARK, "ルールセット変更の意図", lines, tail)
 
@@ -281,6 +339,7 @@ def parse_ruleset_record(body: str, mark: str) -> Optional[Record]:
 
 _ALL_HEADS = frozenset(
     (CHANGE, KIND, REPO, ORG, RULESET, BASE, IMPACT, ADDED_RULES, PIN_REPO, PIN_PATH, PIN_SHA, SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE)
+    + (QUOTE_SHA, REACH, REMOVED)
     + (EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION, APPLIED_AT, SOURCE)
 )
 
@@ -291,14 +350,14 @@ def record_scope(record: Record) -> Optional[Scope]:
     rid = f[RULESET] if RULESET in f else ""
     if not (rid.isascii() and rid.isdigit()):
         return None
-    org = f[ORG] if ORG in f else _NONE
+    org = _NONE if record.raw(ORG) in ("", _NONE) else record.lossless(ORG)
     try:
         number: Optional[int] = int(rid)
     except ValueError:  # 桁数が整数変換の上限を超えた
         number = None
     if number is None:
         return None
-    return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, number)
+    return Scope(record.lossless(REPO), None if org == _NONE else org, number)
 
 
 def _same_target(record: Record, scope: Scope) -> bool:
@@ -310,13 +369,23 @@ def _unedited(c: CommentEdit) -> bool:
     return c.last_edited_at is None and not c.includes_created_edit
 
 
-def _evidenced(record: Record) -> bool:
-    """経路に合う証跡があるか。ゲートは `evidence` だけ、`chat` は `quote` だけ（両方は不可）。"""
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_GATES = (DESIGN_GATE, RELEASE_GATE)
+
+
+def _evidenced(record: Record, shown_hash: str, change: str, scope: Scope) -> bool:
+    """経路に合う証跡の形があるか。ゲートは `evidence` だけ（中身の確認は `trusted_permission` の `verify_evidence`）。
+    `chat` は、承認者本人が提示のハッシュ・識別子・対象を挙げた承認の文と日時の 2 行だけの抜粋と、回答の全文のハッシュを持つもの。
+    空白だけの回答・承認の文でない回答・別の提示や対象への許可は、抜粋が承認の文と一致しないので数えない。"""
     f = record.fields
-    route, evidence, quote = f.get(ROUTE), f.get(EVIDENCE), f.get(QUOTE)
-    if route in (DESIGN_GATE, RELEASE_GATE):
-        return bool(evidence) and not quote
-    return route == CHAT and quote is not None and bool(_decoded(quote)) and not evidence
+    route, evidence = f.get(ROUTE), f.get(EVIDENCE)
+    if route in _GATES:
+        return bool(evidence) and QUOTE not in f
+    excerpt = record.data(QUOTE)
+    if route != CHAT or not isinstance(excerpt, str) or evidence or not _SHA256.fullmatch(record.raw(QUOTE_SHA)):
+        return False
+    lines = [ln.strip() for ln in excerpt.splitlines() if ln.strip()]
+    return len(lines) == 2 and lines[0] == approval_statement(shown_hash, change, scope, record.lossless(BY))
 
 
 def _with_comment(c: CommentEdit, rec: Record) -> Record:
@@ -330,24 +399,41 @@ def _newest(found: list[tuple[CommentEdit, Record]]) -> Optional[Record]:
 
 
 def trusted_permission(
-    comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]
+    comments: Sequence[CommentEdit],
+    shown_hash: str,
+    change: str,
+    scope: Scope,
+    is_admin: Callable[[str], bool],
+    verify_evidence: Optional[Callable[[str, str, str, str, Scope], bool]] = None,
 ) -> Optional[Record]:
-    """提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの。
-    `is_admin` はコメントの書き手のアカウントで判定する（回答の本文の「回答した人」は見ない）。
-    新しい順に判定して最初の有効なもので終える。同じ書き手の判定は使い回す（組織向けの照会は API 呼び出しになるため）。"""
+    """提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。
+    `is_admin` はアカウントで判定する。新しい順に判定して最初の有効なもので終え、同じアカウントの判定は使い回す（組織向けの照会は API 呼び出しになるため）。
+
+    会話（`chat`）の回答は承認の文（`approval_statement`）で判定する。ゲートの回答は `verify_evidence(証跡の URL, 承認者, 提示のハッシュ,
+    識別子, 対象)` が真のものだけを数える。呼び手は、証跡が回答の前からある人の承認の記録で、承認者本人が提示のハッシュか識別子と
+    対象を含めて承認していることを読んで確認する。渡さなければゲートの回答は数えない。
+    確かめられない範囲: 承認の文を返したのが実際に人であること（会話の記録は AI が書くため）。この層は、文の内容と、承認者・書き手の権限までを確かめる。"""
     candidates = []
     for c in comments:
         rec = parse_ruleset_record(c.body, PERMISSION_MARK) if _unedited(c) else None
         if rec is None or rec.fields[SHOWN_HASH] != shown_hash or rec.fields[ID] != change:
             continue
-        if _same_target(rec, scope) and _evidenced(rec):
+        if _same_target(rec, scope) and _evidenced(rec, shown_hash, change, scope):
             candidates.append((c, rec))
     admin: dict[str, bool] = {}
+
+    def admin_of(login: str) -> bool:
+        if login not in admin:
+            admin[login] = is_admin(login)
+        return admin[login]
+
     for c, rec in sorted(candidates, key=lambda pair: pair[0].comment_id, reverse=True):
-        if c.author not in admin:
-            admin[c.author] = is_admin(c.author)
-        if admin[c.author]:
-            return _with_comment(c, rec)
+        by = rec.lossless(BY)
+        if not (admin_of(c.author) and admin_of(by)):
+            continue
+        if rec.fields[ROUTE] in _GATES and not (verify_evidence and verify_evidence(rec.fields[EVIDENCE], by, shown_hash, change, scope)):
+            continue
+        return _with_comment(c, rec)
     return None
 
 
