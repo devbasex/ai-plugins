@@ -23,6 +23,7 @@ from ndf import contracts, identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
 from ndf.adapters.github import GitHub, GitHubError, Pull
+from ndf.adapters.github_pulls import previous_name
 from ndf.contracts import internal, worker_paths
 from ndf.core import places
 from ndf.core.converge import oscillation
@@ -863,8 +864,7 @@ def _local_files(g: git_mod.Git, remote: str, base: str, head: str) -> list[dict
 
 def changed_of(rows: list[dict[str, Any]]) -> list[Changed]:
     """GitHub の files の行 → 機械の検査の変えたファイル（名前を変えた前のパスを持つ）。"""
-    return [Changed(str(f["filename"]), f["previous_filename"] if "previous_filename" in f else None,
-                    f["status"] == "renamed") for f in rows]  # fmt: skip
+    return [Changed(str(f["filename"]), previous_name(f), f["status"] == "renamed") for f in rows]  # fmt: skip
 
 
 def pr_facts(hub: GitHub, number: int, base: MvvFacts, rows: list[dict[str, Any]], pull: Optional[Pull] = None) -> MvvFacts:

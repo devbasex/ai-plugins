@@ -38,13 +38,13 @@
 ### Task 2: ルールセット変更の許可の記録を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/core/ruleset_permission.py`（新設）、`plugins/ndf/tests/core/test_ruleset_permission.py`（新設）
 - **変更内容:** 詳細設計書の「ルールセット変更の許可の記録」の関数（提示・許可・意図・結果の記録の書式、変更の識別子、提示のハッシュ、信用の判定）を、標準ライブラリだけを使う純粋な関数として作る
-- **満たす受け入れ条件:** 無し
+- **満たす受け入れ条件:** 5099:4
 - **進め方:** 許可の記録が無い・識別子が違う・提示のハッシュが違う・書いた人が管理者でない・編集された、のどれでも信用しない失敗するテスト → 通す最小実装 → 整理
 
 ### Task 3: 追加の記録に種類を持たせ、外した記録と上限の値を足す
 - **対象ファイル:** `plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/contracts/limits/release.dispatch-retry.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/adapters/test_github_merge.py`
 - **変更内容:** 詳細設計書の「NDF だけで照らす経路」のうち、記録の関数と自己外しの上限の値を足す。記録の関数は、`render_enqueue` の `kind`、`render_removal`、`removal_total`、`enqueue_kind`、`counted_enqueues`、`_record_of` である。`kind` を持たない既存の記録は、今のとおり上限に数える
-- **満たす受け入れ条件:** 無し
+- **満たす受け入れ条件:** 5099:1、5099:2
 - **進め方:** 自己外しの後の打ち直しが上限に当たらないこと、`kind` の無い記録を数えること、外した記録が無いときに `after-earlier-entry` にならないことの失敗するテスト → 通す最小実装 → 整理
 
 ### Task 4: 前に並ぶ項目と変更ファイルを読む
