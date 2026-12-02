@@ -488,7 +488,7 @@ def test_5099_an_entry_already_in_the_queue_is_checked_for_earlier_entries_too(m
 
 
 def test_5099_an_entry_without_a_past_ndf_enqueue_is_not_taken_out_by_the_check(monkeypatch) -> None:
-    """利用者が GitHub から入れた項目（過去の NDF の投入の記録と照合できない）は、先行 PR がいても自己外しの対象にしない。"""
+    """利用者が GitHub から入れた項目（過去の NDF の投入の記録と突き合わせできない）は、先行 PR がいても自己外しの対象にしない。"""
     hub, bound, _ = _setup(monkeypatch)
     hub.put_in_queue(7)
     _blocks(hub)
@@ -499,7 +499,7 @@ def test_5099_an_entry_without_a_past_ndf_enqueue_is_not_taken_out_by_the_check(
 
 
 def test_5099_a_pull_the_user_took_out_during_the_check_is_not_enqueued_again(monkeypatch) -> None:
-    """入れた後の確認で外す前に利用者が PR を外していた（`not_queued`）なら、自己外しの入れ直しへ進まず、外した主体の照合（`_left`）へ渡す。"""
+    """入れた後の確認で外す前に利用者が PR を外していた（`not_queued`）なら、自己外しの入れ直しへ進まず、外した主体の突き合わせ（`_left`）へ渡す。"""
     hub, bound, _ = _setup(monkeypatch)
     _appears_after_enqueueing(hub)
     post = hub.before_post

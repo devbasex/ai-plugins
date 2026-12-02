@@ -9,6 +9,7 @@
   "listed_seconds": 300,
   "read_by": [
     "ndf.ci_queue",
+    "ndf.ci_queue_check",
     "ndf.domains.release.dispatch"
   ]
 }

@@ -85,6 +85,15 @@ def test_removal_total_counts_both_reasons_of_the_same_approval_only():
     assert ma.removal_total(records, APPROVAL + 2) == 0
 
 
+def test_removal_total_counts_two_reasons_of_one_item_twice():
+    records = _records(
+        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_READ_FAILED),
+        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
+    )
+
+    assert ma.removal_total(records, APPROVAL) == 2
+
+
 def test_removal_total_counts_one_item_once_even_when_two_runs_recorded_it():
     records = _records(
         ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),

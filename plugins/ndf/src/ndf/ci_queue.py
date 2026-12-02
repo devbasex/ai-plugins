@@ -15,15 +15,13 @@
 検査の構成が欠けた merge queue（`merge_method.SELF`）では、キューの検査が承認と設定を照らせないので、NDF が入れる前に
 先行 PR が設定を変えうるかを確かめて待ち（`merge_self`）、入れた後も承認を読み直す（`await_queue`。#5099）。
 
-キューの検査（`queue_check`）は、項目に結び付いた承認を記録で決め、その承認が今も有効で、グループのコミットとマージ先の設定の
-バージョンが承認した組み合わせと同じときだけ通す。照らす経路で確かめられないことは失敗にする。
+キューの検査（`ndf ci queue-check`）は `ci_queue_check` が担う。
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
-import re
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -36,7 +34,7 @@ from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
-from ndf.core import merge_approval, merge_method, release_approval, release_config
+from ndf.core import merge_approval, merge_method, release_config
 from ndf.core.production_merge import PROJECT_FILE
 
 # GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
@@ -68,8 +66,7 @@ def config_version(oid: Optional[str]) -> str:
     return oid[:12] if oid else "（無い）"
 
 
-_GROUP = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<number>\d+)-(?P<head>[0-9a-f]{40})$")
-_MERGER = "ndf_ci_merge"
+MERGER = "ndf_ci_merge"
 
 
 # キューの待ちの既定の秒（工程の `ci_budget` の既定）を持つ表
@@ -165,7 +162,7 @@ def _valid_now(
     hub: GitHub, seen: Sequence[Authored], viewer: Viewer, pull: Pull, oid: Optional[str], entry: merge_approval.QueueEntry
 ) -> bool:
     """項目に結び付いた承認 `entry` が今の有効な承認か（今の HEAD への最新の提示への有効な最新の回答で、4 行が今と同じ）。"""
-    now = merge_approval.BoundNow(entry.presentation, entry.approval, pull.head_sha, pull.base_ref, oid, _MERGER)
+    now = merge_approval.BoundNow(entry.presentation, entry.approval, pull.head_sha, pull.base_ref, oid, MERGER)
     return merge_approval.bound_void(seen, viewer, hub.trusts, now) is None
 
 
@@ -205,6 +202,11 @@ class Expiry(NamedTuple):
 
     dequeue: str
     stale: bool
+
+    @property
+    def retry(self) -> bool:
+        """失効の事実を持つ同じコマンドの打ち直し（外す操作のやり直し）を案内してよいか。外せていない結果だけ。外す前にマージされた結果は、マージ結果の確認が先。"""
+        return not self.stale and self.dequeue != github_merge.DEQUEUE_MERGED
 
 
 # 外せた・キューに無い・今の有効な別の承認の項目（外さない）は、承認の取り直しへ進んでよい。ほかは項目が残るか、状態が分からない
@@ -419,7 +421,7 @@ def _stale_after_release(w: Waiting, detail: str, got: str) -> dict:
     外せていなければ、失効の事実を持つ同じコマンドを `next` に返す（打ち直すと外す操作をやり直す）。"""
     found = expiry_of(got)
     kind, text = expiry_stop(detail, found)
-    again = None if found.stale or found.dequeue == github_merge.DEQUEUE_MERGED or not w.argv else result.command(*w.argv)
+    again = result.command(*w.argv) if found.retry and w.argv else None
     return _stopped(w, kind, text, got, again)
 
 
@@ -610,10 +612,12 @@ def merge_self(w: Waiting, pair: release_config.ConfigPair) -> dict:
 
 def _self_flow(w: Waiting, pair: release_config.ConfigPair, requeued: bool = False) -> dict:
     """入れる前の待ち・投入・入れた後の確認・キューを出るまでの待ち。入れた後に先行 PR が現れて自分を外したら、設定の組を読み直して入れる前の待ちへ戻る。"""
+    removed: Optional[Removed] = None
     while True:
-        found = _self_pass(w, pair, requeued)
+        found = _self_pass(w, pair, requeued, removed)
         if isinstance(found, dict):
             return found
+        removed = found
         try:
             pair = _read_pair(w)
         except release_config.PairMoved as exc:
@@ -623,59 +627,117 @@ def _self_flow(w: Waiting, pair: release_config.ConfigPair, requeued: bool = Fal
             return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
 
 
-def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool) -> dict | None:
-    """`_self_flow` の 1 周。止まる・終わる結果を返す。入れた後の確認で自分の項目を外して待ちへ戻るときは None。"""
-    seen, records = _queue_records(w)
+class Removed(NamedTuple):
+    """入れた後の確認で自分の項目を外せた記録。`why` は理由の文、`got` は外した結果（`github_merge` の定数の値）。"""
+
+    why: str
+    got: str
+
+
+def _records_retrying(w: Waiting, retry: bool) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
+    """PR のコメントと自分のキューの記録を読む。`retry` なら、読めない間は通算の期限まで読み直す（期限までに読めなければ送出する）。"""
+    if not retry or w.deadline is None:
+        return _queue_records(w)
+    failed: list[GitHubError] = []
+
+    def read() -> Optional[tuple[Sequence[Authored], merge_approval.QueueRecords]]:
+        try:
+            return _queue_records(w)
+        except GitHubError as exc:
+            failed.append(exc)
+            return None
+
+    got, _ = poll(read, lambda found: found is not None, w.deadline, clock, sleep)
+    if got is None:
+        raise failed[-1]
+    return got
+
+
+def _removal_limit(w: Waiting, records: merge_approval.QueueRecords, removed: Removed) -> Optional[dict]:
+    """自己外しの通算が上限に当たっていれば、キューの外で `ci_pending`（`next` なし）。続けてよければ None。同時実行の記録を含む今の記録で決める。"""
+    total = merge_approval.removal_total(records, w.bound.approval)
+    if total < earlier_removals():
+        return None
+    detail = (
+        f"#{w.pull.number}: {removed.why}自分の項目を外した（外した通算 {total} 回で、入れ直しの上限 {earlier_removals()} 回に当たった）。"
+        "承認は有効のまま。先行 PR がキューを出たら同じ ndf ci merge を打ち直す"
+    )
+    return _pending(w, detail, removed.got)
+
+
+def _resume_entry(w: Waiting, records: merge_approval.QueueRecords, entry_at: Optional[str]) -> tuple[bool, Optional[dict]]:
+    """既にキューにある項目で再開する。入れた後の確認で自分の項目を外してよいか（`traced`）と、止まる結果。"""
+    if entry_at is None:
+        return False, _untraceable(w)
+    bound = merge_approval.entry_binding(records, entry_at)
+    if bound is not None and bound.approval != w.bound.approval:
+        detail = f"#{w.pull.number} のキューの項目は別の承認 {bound.approval} に結び付いている。結び付けも外す操作もせずに止まる"
+        return False, _stopped(w, "refused", detail, github_merge.SUPERSEDED)
+    if bound is not None:
+        return True, None
+    # 投入元を確かめられない項目（利用者が GitHub から入れたもの）は結び付けず、外さず、読み取りだけで見守る
+    traced = _enqueued_by_ndf(w, records, entry_at)
+    return traced, (_unbound_entry(w, entry_at) if traced and not _bind(w, entry_at) else None)
+
+
+def _enter_queue(
+    w: Waiting, pair: release_config.ConfigPair, records: merge_approval.QueueRecords, seen: Sequence[Authored]
+) -> AfterEnqueue:
+    """キューの外から入れる: 取得済みの記録で上限が分かれば待たずに止め、先行 PR を待ち、期限を確かめて入れる。"""
     assert w.deadline is not None  # `merge_self` が最初に決める
-    traced = True  # 入れた後の確認で自分の項目を外してよいか（この実行が入れたか、過去の NDF の投入と照合できた項目だけ）
+    if (
+        merge_approval.enqueue_kind(records, w.bound.approval, None) == merge_approval.KIND_AFTER_EARLIER
+        and len(_self_enqueues(records, w.bound.approval)) >= 1 + earlier_removals()
+    ):  # 投入の直前の判定は同時実行に備えて残す
+        return AfterEnqueue(None, _pending(w, _earlier_limit_detail(w)))
+    stop = _wait_clear(w, (pair, seen))
+    if stop is not None:
+        return AfterEnqueue(None, stop)
+    if clock() >= w.deadline:  # 先行項目が消えた最終読み取りが期限の時刻でも、期限後に新しく入れない
+        detail = f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった。承認は有効のまま。同じコマンドを打ち直す"
+        return AfterEnqueue(None, _pending_again(w, detail))
+    _, records = _queue_records(w)
+    return _enqueue_self(w, records, pair)
+
+
+def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool, removed: Optional[Removed] = None) -> dict | Removed:
+    """`_self_flow` の 1 周。止まる・終わる結果を返す。入れた後の確認で自分の項目を外して待ちへ戻るときは `Removed`。
+
+    `removed` は前のループの 1 回で自分の項目を外した記録。このループの 1 回の冒頭で読む記録で自己外しの通算の上限を決める（読み取りを前のループの 1 回と共有する）。"""
+    try:
+        seen, records = _records_retrying(w, removed is not None)
+    except GitHubError as exc:
+        detail = f"#{w.pull.number}: 自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}"
+        return _stopped(w, "transient", detail, removed.got if removed else None, result.command(*w.argv) if w.argv else None)
+    if removed is not None:
+        limit = _removal_limit(w, records, removed)
+        if limit is not None:
+            return limit
+    traced = True  # 入れた後の確認で自分の項目を外してよいか（この実行が入れたか、過去の NDF の投入と突き合わせた項目だけ）
     if pair.pull.in_queue:
         entry_at = pair.pull.enqueued_at
-        if entry_at is None:
-            return _untraceable(w)
-        bound = merge_approval.entry_binding(records, entry_at)
-        if bound is not None and bound.approval != w.bound.approval:
-            detail = f"#{w.pull.number} のキューの項目は別の承認 {bound.approval} に結び付いている。結び付けも外す操作もせずに止まる"
-            return _stopped(w, "refused", detail, github_merge.SUPERSEDED)
-        if bound is None:
-            # 投入元を確かめられない項目（利用者が GitHub から入れたもの）は結び付けず、外さず、読み取りだけで見守る
-            traced = _traced(w, records, entry_at)
-            if traced and not _bind(w, entry_at):
-                return _unbound_entry(w, entry_at)
+        traced, stop = _resume_entry(w, records, entry_at)
     else:
-        if (
-            merge_approval.enqueue_kind(records, w.bound.approval, None) == merge_approval.KIND_AFTER_EARLIER
-            and len(_self_enqueues(records, w.bound.approval)) >= 1 + earlier_removals()
-        ):  # 取得済みの記録で上限が分かるなら、待たずに止める（投入の直前の判定は同時実行に備えて残す）
-            return _pending(w, _earlier_limit_detail(w))
-        stop = _wait_clear(w, (pair, seen))
-        if stop is not None:
-            return stop
-        if clock() >= w.deadline:  # 先行項目が消えた最終読み取りが期限の時刻でも、期限後に新しく入れない
-            return _pending_again(
-                w,
-                f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった。承認は有効のまま。同じコマンドを打ち直す",
-            )
-        _, records = _queue_records(w)
-        got = _enqueue_self(w, records, pair)
-        if got.stop is not None:
-            return got.stop
-        entry_at = got.entry_at
+        got = _enter_queue(w, pair, records, seen)
+        entry_at, stop = got.entry_at, got.stop
+    if stop is not None:
+        return stop
     checked = _after_check(w, entry_at, records) if entry_at is not None and traced else AfterCheck()
     if checked.stop is not None:
         return checked.stop
-    return None if checked.again else await_queue(w, entry_at, requeued, w.deadline)
+    return checked.removed if checked.removed is not None else await_queue(w, entry_at, requeued, w.deadline)
 
 
 class AfterCheck(NamedTuple):
-    """`_after_check` の結果。`stop` は止まる結果、`again` は自分を外して入れる前の待ちへ戻るか。"""
+    """`_after_check` の結果。`stop` は止まる結果、`removed` があれば自分を外して入れる前の待ちへ戻る。"""
 
     stop: Optional[dict] = None
-    again: bool = False
+    removed: Optional[Removed] = None
 
 
-def _traced(w: Waiting, records: merge_approval.QueueRecords, entry_at: str) -> bool:
-    """既にキューにある項目（追加時刻 `entry_at`）が、同じ承認の過去の NDF の投入と照合できるか（追加の記録が、追加時刻の直前の
-    結び付けを待つ上限の秒以内にある）。照合できない項目（利用者が GitHub から入れたもの）は自己外しの対象にしない。"""
+def _enqueued_by_ndf(w: Waiting, records: merge_approval.QueueRecords, entry_at: str) -> bool:
+    """既にキューにある項目（追加時刻 `entry_at`）が、同じ承認の過去の NDF の投入と突き合わせできるか（追加の記録が、追加時刻の直前の
+    結び付けを待つ上限の秒以内にある）。突き合わせできない項目（利用者が GitHub から入れたもの）は自己外しの対象にしない。"""
     at = epoch_of(entry_at)
     if at is None:
         return False
@@ -728,10 +790,9 @@ def _removal_stop(w: Waiting, got: str, why: str) -> Optional[dict]:
 def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords) -> AfterCheck:
     """入れた後に前の項目をもう一度読み、設定を変えうる項目があれば自分を外す（入れる前に確かめた後で、先行 PR が入ることがある）。
 
-    外せて自己外しの通算が `earlier_removals` 回未満なら、入れる前の待ちへ戻る（再投入の上限に数えない）。通算に当たったら、キューの外で
-    `ci_pending`（`next` なし。先行 PR がキューを出たら同じコマンドを打ち直す）。読み取りが失敗したら自分を外して `transient`。
+    外せたら、入れる前の待ちへ戻る（再投入の上限に数えない。通算の上限は次のループの 1 回が決める）。読み取りが失敗したら自分を外して `transient`。
     `records` は呼び手が読み済みのコメントの記録。自分が外したと確かめられたとき（`removed`）だけ入れ直しへ進み、既にキューに無かった
-    （`not_queued`。利用者が外した）ときは何もせず、`await_queue` → `_left` の外した主体の照合へ渡す。"""
+    （`not_queued`。利用者が外した）ときは何もせず、`await_queue` → `_left` の外した主体の突き合わせへ渡す。"""
     number = w.pull.number
     try:
         found = earlier_entries(w, number, None)
@@ -755,23 +816,8 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
     if stop is not None:
         return AfterCheck(stop)
     if got != github_merge.REMOVED:
-        return AfterCheck()  # 外す前にキューがマージした・既にキューに無かった。監視が結果を返し、外した主体は `_left` が照合する
-    try:
-        _, after = _queue_records(w)  # 入れ直しの可否は、書いた後の記録（同時実行の記録を含む）で決める
-    except GitHubError as exc:
-        return AfterCheck(
-            _stopped(
-                w, "transient", f"#{number}: {why}自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}", got
-            )
-        )
-    total = merge_approval.removal_total(after, w.bound.approval)
-    if total < earlier_removals():
-        return AfterCheck(again=True)
-    detail = (
-        f"#{number}: {why}自分の項目を外した（外した通算 {total} 回で、入れ直しの上限 {earlier_removals()} 回に当たった）。"
-        "承認は有効のまま。先行 PR がキューを出たら同じ ndf ci merge を打ち直す"
-    )
-    return AfterCheck(_pending(w, detail, got))
+        return AfterCheck()  # 外す前にキューがマージした・既にキューに無かった。監視が結果を返し、外した主体は `_left` が突き合わせする
+    return AfterCheck(removed=Removed(why, got))  # 通算の上限は、次のループの 1 回の冒頭で読む記録で決める
 
 
 def _read_pair(w: Waiting) -> release_config.ConfigPair:
@@ -938,97 +984,3 @@ def _left(w: Waiting, entry_at: Optional[str], requeued: bool, until: float) -> 
     if pending:
         detail += "。ほかのコマンドが外したかを確かめられなかった。この承認のマージのコマンドを打ち直せばキューへ入れ直せる"
     return result.stopped(TOOL, "refused", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
-
-
-# --- キューの検査（`ndf ci queue-check`） -----------------------------------------------------------------------------------
-
-
-def _fail(number: int, detail: str) -> dict:
-    return result.stopped(TOOL, "refused", f"#{number} のキューの検査: {detail}", items=pr_items(number))
-
-
-def _trusted_writers(seen: Sequence[Authored], mark: str, trusts: Callable[[Authored], bool]) -> set[int]:
-    """マーカー `mark` を含むコメントの書き手のうち、write 以上の権限を持つ（`trusts` を通る）アカウントの ID。
-
-    追加時刻は PR の公開情報なので、権限の無い人が同じ時刻の偽の記録を書けば本物より優先されてしまう。書き手をここで絞る。"""
-    return {c.author_id for c in seen if mark in c.body and c.author_id > 0 and trusts(c)}
-
-
-def _entries_by_any(
-    seen: Sequence[Authored], entry_at: Optional[str], trusts: Callable[[Authored], bool]
-) -> Optional[merge_approval.QueueEntry]:
-    """信用する書き手（`trusts`）の結び付けのうち、追加時刻 `entry_at` を持つ最も新しいもの（書き手は呼び手が提示・回答の書き手と照らす）。"""
-    writers = _trusted_writers(seen, merge_approval.ENTRY_MARK, trusts)
-    found = [e for w in writers if (e := merge_approval.entry_binding(merge_approval.queue_records_of(seen, w), entry_at))]
-    return max(found, key=lambda e: e.comment_id) if found else None
-
-
-def _recent_enqueue(seen: Sequence[Authored], entry_at: Optional[str], trusts: Callable[[Authored], bool]) -> bool:
-    """今の項目の追加時刻より前の、結び付けを待つ上限の秒以内に、信用する書き手（`trusts`）が投稿した有効な追加の記録があるか。"""
-    at = epoch_of(entry_at)
-    if at is None:
-        return False
-    window = float(limits.value(RETRY, "binding_seconds"))
-    writers = _trusted_writers(seen, merge_approval.ENQUEUE_MARK, trusts)
-    for writer in writers:
-        records = merge_approval.queue_records_of(seen, writer)
-        valid = {e.comment_id for a in {e.approval for e in records.enqueues} for e in merge_approval.valid_enqueues(records, a)}
-        for e in records.enqueues:
-            posted = epoch_of(e.created_at)
-            if e.comment_id in valid and posted is not None and at - window <= posted <= at:
-                return True
-    return False
-
-
-def _binding(hub: GitHub, number: int, entry_at: Optional[str]) -> tuple[Optional[merge_approval.QueueEntry], Sequence[Authored]]:
-    """項目に結び付いた承認と、読んだコメントの一覧。結び付けが無く追加の記録が新しければ、現れるまで読み直して待つ。"""
-    seen = hub.comments(number)
-    entry = _entries_by_any(seen, entry_at, hub.trusts)
-    if entry is not None or not _recent_enqueue(seen, entry_at, hub.trusts):
-        return entry, seen
-    until = (epoch_of(entry_at) or clock()) + float(limits.value(RETRY, "binding_seconds"))
-    seen, _ = poll(
-        lambda: hub.comments(number), lambda found: _entries_by_any(found, entry_at, hub.trusts) is not None, until, clock, sleep
-    )
-    return _entries_by_any(seen, entry_at, hub.trusts), seen
-
-
-def add_queue_check(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) -> None:
-    """サブコマンド `queue-check` の引数（`ndf ci` の引数の表に足す）。`hub_of` は引数から GitHub の読み書きを作る。"""
-    q = sub.add_parser("queue-check", help="merge queue の項目を、結び付いた承認とマージ先の設定のバージョンで照らす（#4795）")
-    q.add_argument("--repo", required=True, help="<所有者>/<リポジトリ>")
-    q.add_argument("--group-head", required=True, help="グループのコミット（merge_group.head_sha）")
-    q.add_argument("--group-base", required=True, help="グループのマージ先のコミット（merge_group.base_sha）")
-    q.add_argument("--head-ref", required=True, help="グループのブランチ名（merge_group.head_ref）")
-    q.set_defaults(run=lambda args: queue_check(hub_of(args), args))
-
-
-def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
-    """キューの項目（グループのブランチ名 `--head-ref`）が、結び付いた承認とその時点の設定で照らせるときだけ通す。"""
-    m = _GROUP.match(args.head_ref)
-    if m is None:
-        return result.stopped(TOOL, "invalid", f"--head-ref {args.head_ref} は merge queue のグループのブランチ名でない")
-    base, number, head = m["base"], int(m["number"]), m["head"]
-    group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
-    entry, seen = _binding(hub, number, group.pull.enqueued_at)
-    if entry is None:
-        return _unbound(hub, number, head, seen)
-    writer = Viewer("", entry.author_id)
-    now = merge_approval.BoundNow(entry.presentation, entry.approval, head, base, entry.config, _MERGER)
-    void = merge_approval.bound_void(seen, writer, hub.trusts, now)
-    if void is not None:
-        return _fail(number, f"結び付いた承認 {entry.approval} が今の有効な承認でない（{void}）")
-    if group.base_oid != entry.config:
-        return _fail(number, f"キューのマージ先の設定のバージョン {group.base_oid} が承認した {entry.config} と違う")
-    if group.group_oid not in (entry.config, group.head_oid):
-        return _fail(number, f"グループのコミットの設定のバージョン {group.group_oid} が承認した組み合わせと違う")
-    return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=pr_items(number))
-
-
-def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:
-    """結び付けの無い項目: 最新の提示が `ndf ci merge` の主体を固定していれば照らす経路の項目なので失敗、ほかは照らさずに通す。"""
-    shown = [p for i, c in enumerate(seen) if not c.edited and hub.trusts(c) and (p := release_approval.request_in(c, i)) is not None]
-    latest = release_approval.latest_presentation(shown, head)
-    if latest is not None and latest.fixed is not None and latest.fixed.merger == _MERGER:
-        return _fail(number, "ndf ci merge が担う提示への項目なのに、承認との結び付けの記録が無い")
-    return result.result(TOOL, result.OK, f"#{number} は提示に結び付いたマージの項目でないので照らさない", items=pr_items(number))

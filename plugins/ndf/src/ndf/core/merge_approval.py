@@ -801,8 +801,9 @@ def counted_enqueues(records: QueueRecords, approval: int) -> int:
 
 
 def removal_total(records: QueueRecords, approval: int) -> int:
-    """承認 `approval` の外した項目（理由を問わない）の数。自己外しの通算の数え方で、同じ追加時刻の項目は何件記録されても 1 回に数える。"""
-    return len({r.entry_at for r in records.removals if r.approval == approval})
+    """承認 `approval` の自己外しの通算。同じ追加時刻・同じ理由の記録は、同時実行で何件書かれても 1 回に数え、同じ項目でも理由（`earlier-entry`・
+    `read-failed`）が違えば別に数える。"""
+    return len({(r.entry_at, r.reason) for r in records.removals if r.approval == approval})
 
 
 def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str]) -> str:

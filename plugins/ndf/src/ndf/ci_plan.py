@@ -84,7 +84,7 @@ def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -
 def _retry_of(args: argparse.Namespace, found: Expiry) -> dict:
     """外せていない結果（打ち直すと外す操作をやり直す）の `next`: 同じ `ndf ci merge` の引数。外せた・外す前にマージされた（マージ結果の確認が先）・引数が無ければ空。"""
     argv = getattr(args, "argv", None)
-    return {} if found.stale or found.dequeue == github_merge.DEQUEUE_MERGED or not argv else {"next": result.command(ci_queue.TOOL, *argv)}
+    return {} if not found.retry or not argv else {"next": result.command(ci_queue.TOOL, *argv)}
 
 
 def stopped_by_expiry(args: argparse.Namespace, stopped: dict, found: Optional[Expiry]) -> dict:

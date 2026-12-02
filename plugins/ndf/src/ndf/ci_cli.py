@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import ci_plan, ci_queue, cli
+from ndf import ci_plan, ci_queue, ci_queue_check, cli
 from ndf.adapters import git
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
@@ -101,7 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
     w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
     w2.set_defaults(run=_answer)
-    ci_queue.add_queue_check(sub, _hub)
+    ci_queue_check.add_queue_check(sub, _hub)
     return p
 
 
