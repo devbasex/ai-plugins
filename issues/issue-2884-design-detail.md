@@ -208,7 +208,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `layout` | 新しい形の設定から、固定の文書のパスを返す。`max_lines` を持つ設定と持たない設定 | `max_lines` が上限の方針と同じ | 旧い形で `legacy_format`・`yaml` で止まる |
+| `layout` | 新しい形の設定から、固定の文書のパスを返す。`max_lines` を持つ設定と持たない設定 | `max_lines` が上限の方針 `glossary.max-lines` の既定値と同じ | 旧い形で `legacy_format`・`yaml` で止まる |
 | `legacy_layout` | `document_dir` がある設定とない設定（`docs/glossary.md` から `docs/glossary`） | 拡張子の無い `document` | — |
 | `doc_dir_items` | マーカーのあるファイルだけなら空。保存先が無くても空 | `.gitignore` と `split.json` のマーカーの形（設計書の「文書の保存先に置くもの」の表） | マーカーの無い md・マーカーの無い `.gitignore`・マーカーの無い JSON |
 | `render` | `.gitignore`・索引・表ができ、`git status --porcelain` が空。2 回目は空の返り | id が `index` のコンテキスト・上限ちょうどの行数（マーカーの 1 行を含む） | マーカーの無いファイルで何も書かない。上限超過で何も書かない。消えたコンテキストの表だけが消える。`--check` は利用者のファイルがあっても通る |
@@ -233,7 +233,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 | `_tidy_docs` | 同上 | 新設 | `_tidy_docs(root: Path, g: Mapping[str, Any], old: gd.Layout, to: str) -> tuple[list[str], list[str]]` | 手順 5。旧い文書を片付け、（消したパス、`kept_modified` のパス）を返す |
 | `_drop_old` | 同上 | 新設 | `_drop_old(root: Path, old: gd.Layout, digest: str) -> None` | 手順 6。旧い本体を読み直して SHA-256 を比べ、同じなら消す |
 | `_rewrite_config` | 同上 | 新設 | `_rewrite_config(root: Path, config: Mapping[str, Any], to: str) -> None` | 手順 7。`format`・`source` を書き換え、`document`・`document_dir` を消す（一時ファイル経由） |
-| `_record` | 同上 | 新設 | `_record(root: Path, fields: Mapping[str, Any] \| None) -> dict[str, Any] \| None` | 進行の記録 `.ndf/glossary-doc/split.json` を、`fields` があれば書き、無ければ読む（マーカーの確かめ込み）。`fields` が空の辞書で消す |
+| `_record` | 同上 | 新設 | `_record(root: Path, fields: Mapping[str, Any] \| None) -> dict[str, Any] \| None` | 進行の記録 `.ndf/glossary-doc/split.json` を、`fields` が `None` なら記録を読み、マーカー（`written_by`）を確かめる。空でない辞書なら書き、空の辞書なら消す |
 
 - `init`
   - 事前条件: `source` が `None` なら既定の `docs/glossary`
@@ -268,7 +268,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 | 一致しない（手で直した・作り直していない） | 触らず `kept_modified` に入れる |
 | 旧い本文が `RenderError` になる（旧い文書が上限を超えるとき） | 比べる本文が作れないので、旧い文書はすべて `kept_modified` にする |
 
-- 手順 3 の無視の確かめ: 移行先に書くすべてのパス（`README.md`・`contexts/<id>.json`・`terms/<id>/<語>.json`）を、既存の `domains.project.write.check_ignored(root, rels)`（`git check-ignore -v -z --stdin` を 1 回打ち、終了コード 0 と 1 を成功として読む）に渡す。返った `rules` に入ったパスがあれば、`ignored` で止める（`items` にそのパス）。`error` が空でなければ、判定できなかったので `precondition` で止める。2026-12-02 に一時リポジトリで `git check-ignore` を確かめた結果は次のとおり
+- 手順 3 の無視の確かめ: 移行先に書くすべてのパス（`README.md`・`contexts/<id>.json`・`terms/<id>/<語>.json`）を、既存の `domains.project.write.check_ignored(root, rels)`（`git check-ignore -v -z --stdin` を 1 回打ち、終了コード 0 と 1 を成功として読む）に渡す。返った `rules` に入ったパスがあれば、`ignored` で止める（`items` にそのパス）。`error` が空でなければ、判定できなかったので `ignored`（`detail` に `error`）で止める。出力は `precondition` である。2026-12-02 に一時リポジトリで `git check-ignore` を確かめた結果は次のとおり
   - 一部が無視の対象のとき、出力は無視の対象のパスだけで、終了コードは 0
   - どれも無視の対象でなければ、出力は空で、終了コードは 1
   - パスを渡さなければ、終了コードは 128
@@ -327,6 +327,8 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 
 ## 確定仕様化の書き戻し（`spec.py`）
 
+確定仕様化は、実装の後に、設計書の内容を `docs/specifications/` の仕様書へ移す工程である（設計書の「今の姿」）。
+
 満たす決定: 決定 6・9、受け入れ条件 3
 
 ### 関数の仕様
@@ -337,7 +339,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 
 - `_glossary`
   - これまで: 本体の 1 ファイルを書き直し、`glossary.render` で文書を作り直して、本体のパスと文書のパスを返していた
-  - この設計では: `load` で辞書を読み、`plan_glossary` の結果の `plan.sources` の語（`(context, term)`）だけを `write_term` で書き戻す。文書は作らず、返すのは書いた語ファイルのパスだけである（`items[].path` と `-m` のコミットの対象に `.ndf/glossary-doc/` が入らない）。上限の確かめは、書く前に `render_files(applied, lay, DOC_MARK)` を呼んで本文を作るだけで行う（文書は書かない）
+  - この設計では: `load` で辞書を読み、`plan_glossary` の結果の `plan.sources` の語（`(context, term)`）だけを `write_term` で書き戻す。文書は作らず、返すのは書いた語ファイルのパスだけである（結果の `items[].path` にも、`-m` を渡したときのコミットの対象にも `.ndf/glossary-doc/` が入らない）。上限の確かめは、書く前に `render_files(applied, lay, DOC_MARK)` を呼んで本文を作るだけで行う（文書は書かない）
   - 事前条件: 設定が新しい形
   - 副作用: 変えた語のファイルの書き込み。`plan` が無い（移す語が無い）ときは何も書かず空の一覧を返す
 
