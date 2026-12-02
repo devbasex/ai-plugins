@@ -41,6 +41,7 @@ from ndf.ci_queue_expiry import (
     Expiry as Expiry,
     Held as Held,
     confirmed_removal,
+    enqueued_by_ndf,
     expiry_of,
     expiry_stop,
     release_hold as release_hold,
@@ -130,6 +131,9 @@ class Waiting(NamedTuple):
     # 失効した項目を外す関数（`ci_plan.expire_entry`。`ci_queue` は `ci_plan` を読まないので呼び手が渡す。引数は PR・承認・理由・今の項目
     # `Held`）。無ければ実装の誤りとして `await_queue` が止まる
     expire: Optional[Callable[..., "Expiry"]] = None
+    # 監視する項目が NDF の投入と確かめた項目か（この実行が入れたか、過去の追加の記録と突き合わせた）。利用者が GitHub から入れた項目を
+    # 見守るだけの待ちは偽で、承認のコメントを読めない期限でもその項目を外さない
+    traced: bool = True
 
 
 def pr_items(number: int, merge_sha: str = "") -> list[dict]:
@@ -674,7 +678,7 @@ def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool, remo
     checked = _after_check(w, entry_at, records) if entry_at is not None and traced else AfterCheck()
     if checked.stop is not None:
         return checked.stop
-    return checked.removed if checked.removed is not None else await_queue(w, entry_at, requeued, w.deadline)
+    return checked.removed if checked.removed is not None else await_queue(w._replace(traced=traced), entry_at, requeued, w.deadline)
 
 
 class AfterCheck(NamedTuple):
@@ -685,23 +689,9 @@ class AfterCheck(NamedTuple):
 
 
 def _enqueued_by_ndf(w: Waiting, records: merge_approval.QueueRecords, entry_at: str) -> bool:
-    """既にキューにある項目（追加時刻 `entry_at`）が、同じ承認の過去の NDF の投入と突き合わせできるか（追加の記録が、追加時刻の直前の
-    結び付けを待つ上限の秒以内にある）。突き合わせできない項目（利用者が GitHub から入れたもの）は自己外しの対象にしない。"""
-    at = epoch_of(entry_at)
-    if at is None:
-        return False
-    window = float(limits.value(RETRY, "binding_seconds"))
-    taken = [
-        t
-        for t in (epoch_of(e.entry_at) for e in records.entries if e.approval == w.bound.approval and e.entry_at != entry_at)
-        if t is not None
-    ]
-    for e in merge_approval.valid_enqueues(records, w.bound.approval):
-        posted = epoch_of(e.created_at)
-        # 追加の記録が、別の項目に使い済み（その記録の直後の窓に別の項目の結び付けがある）なら、この項目の投入元でない
-        if posted is not None and at - window <= posted <= at and not any(posted <= t <= posted + window for t in taken):
-            return True
-    return False
+    """既にキューにある項目（追加時刻 `entry_at`）が、同じ承認の過去の NDF の投入と突き合わせできるか（`enqueued_by_ndf`）。
+    突き合わせできない項目（利用者が GitHub から入れたもの）は自己外しの対象にしない。"""
+    return enqueued_by_ndf(records, w.bound.approval, entry_at)
 
 
 def _removal_written(records: merge_approval.QueueRecords, approval: int, entry_at: str, reason: str) -> bool:
@@ -865,8 +855,10 @@ def _release_watched(w: Waiting, pair: release_config.ConfigPair, entry_at: Opti
 def _unread(w: Waiting, entry_at: Optional[str]) -> dict:
     """期限までに承認のコメントを読めなかった。監視してきた項目（追加時刻 `entry_at`）だけを外し、外せたかで文を分けて `transient` で止まる。
 
-    コメントを読めないので、別の承認の項目かの確認（`superseded`）は行えない。外す要求が項目の追加時刻を突き合わせるので、入れ替わった項目は外さない。"""
-    got = release_hold(w.hub, w.pull, w.bound.approval, Held(entry_at, w.bound.config), "承認を確かめられなかった", seen=[])
+    コメントを読めないので、別の承認の項目かの確認（`superseded`）は行えない。外す要求が項目の追加時刻を突き合わせるので、入れ替わった項目は外さない。
+    利用者が GitHub から入れた項目を見守るだけの待ち（`w.traced` が偽）は、外さずに `superseded` で止まる。"""
+    held = Held(entry_at, w.bound.config, own=w.traced)  # 読めないので、監視してきた項目が NDF の投入かは呼び手の確かめで決める
+    got = release_hold(w.hub, w.pull, w.bound.approval, held, "承認を確かめられなかった", seen=[])
     detail = f"#{w.pull.number} の承認・設定が今も有効かを期限までに読めなかった"
     detail += (
         "（項目はキューから外した）"

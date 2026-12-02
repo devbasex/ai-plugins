@@ -21,7 +21,7 @@ from ndf.domains.release import route_decide
 
 import merge_hub
 
-from .test_ci_cli_target import QUEUE_RULES, _bound, _bound_hub, _marks, _merge_cmd, _section, _template, trail_publisher
+from .test_ci_cli_target import QUEUE_RULES, _bind_entry, _bound, _bound_hub, _marks, _merge_cmd, _section, _template, trail_publisher
 from .test_ci_cli_target import _run as _run_cli
 
 CONFIG = production_merge.PROJECT_FILE
@@ -577,6 +577,7 @@ def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_says_the_pul
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
     old = _bound(hub, section)
+    _bind_entry(hub, old)
     _bound(hub, section, reask=True)
     found = _run_cli(_merge_cmd(*old), capsys, last_result)
     assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
@@ -593,6 +594,8 @@ def test_5099_a_mismatched_approved_head_dequeues_and_a_failed_dequeue_is_transi
     """承認した HEAD が今の PR と違うときも、投入済みの PR を外し、外せなかったら `transient`。外せたら `approval_stale`。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
+    _bind_entry(hub, _bound(hub, section))  # NDF が入れた項目で、その承認は次の提示で失効する
+    _bound(hub, section, reask=True)
     found = _run_cli(MISMATCH, capsys, last_result)
     assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"] and found["outputs"]["dequeue"] == "failed"
     hub.dequeue_fails = False

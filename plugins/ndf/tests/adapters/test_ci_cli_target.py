@@ -478,6 +478,8 @@ def test_4795_an_old_command_after_a_rejection_does_not_merge(monkeypatch, capsy
     section = _section(deliveries="manual")
     hub = _bound_hub(monkeypatch, section, queued=queued)
     old = _bound(hub, section)
+    if queued:
+        _bind_entry(hub, old)  # NDF がこの承認で入れた項目（結び付けの無い項目は外さない）
     _bound(hub, section, "rejected", reask=True)
     assert ci_cli.main(_merge_cmd(*old)) == causes.exit_code("approval_stale")
     assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
@@ -499,6 +501,8 @@ def test_4795_a_change_to_no_approval_after_presenting_is_stale_at_first(monkeyp
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=queued)
     bound = _bound(hub, section)
+    if queued:
+        _bind_entry(hub, bound)
     hub.files = {"main": (merge_hub.project_text(_section(deliveries="manual")), "c2")}
     assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("approval_stale")
     assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
@@ -844,6 +848,17 @@ def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monke
     assert hub.pulls_of[7].queued and hub.dequeued == []
 
 
+def test_5099_an_old_command_leaves_an_entry_the_user_added_from_github(monkeypatch, capsys, last_result) -> None:
+    """古いコマンドで止まるとき、追加時刻を読めても NDF の結び付けも追加の記録も無い項目（利用者が GitHub から入れた項目）は外さない。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    old = _bound(hub, section)
+    _bound(hub, section, "rejected", reask=True)
+    found = _run(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "superseded"
+    assert hub.pulls_of[7].queued and hub.dequeued == []
+
+
 def test_4795_a_rejection_while_the_queue_waits_takes_the_pull_out(monkeypatch, capsys, last_result) -> None:
     """キューに入った後の却下: `answer` の却下が PR をキューから外し、待っている `ndf ci merge` は未マージのまま止まる。"""
     section = _section()
@@ -956,10 +971,15 @@ def test_i002_an_unbound_entry_in_the_queue_is_bound_once_and_awaited(monkeypatc
 
 
 def _queued_and_bound(monkeypatch: pytest.MonkeyPatch) -> tuple[merge_hub.MergeHub, list[str]]:
-    from ndf.core import merge_approval
-
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=True)
     bound = _bound(hub, section)
-    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7]))
+    _bind_entry(hub, bound)
     return hub, bound
+
+
+def _bind_entry(hub: merge_hub.MergeHub, bound: list[str]) -> None:
+    """今のキューの項目を、`_bound` が返した承認に結び付ける（NDF がその承認で入れた項目にする）。"""
+    from ndf.core import merge_approval
+
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7]))
