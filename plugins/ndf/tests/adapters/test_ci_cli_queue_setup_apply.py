@@ -446,3 +446,27 @@ def test_5099_a_rate_limit_while_reading_evidence_or_writing_is_a_transient_stop
     code, out = run(world, *apply)
     assert code == causes.exit_code("transient") and out["next"]["argv"][3:] == apply
     assert "Administration" not in out["cause"]["detail"] and _bodies(world, rp.APPLIED_MARK) == []
+    # 書き込みの失敗は、前の送信が反映されていることがあるので「変えていない」と言い切らない
+    assert ("変えていない" in out["cause"]["detail"]) is (where == "evidence")
+
+
+def test_5099_a_rate_limit_while_resuming_does_not_claim_the_ruleset_is_unchanged(run, monkeypatch) -> None:
+    """書き込みの後に結果を書けなかった適用の打ち直しで、証跡の読み取りが上限に当たっても、ルールセットを変えていないとは報告しない。"""
+    world = _world("HEADGREEN")
+    apply = _gate_permission(run, world, f"alice は {REPO} の変更 {{change}} を承認する")
+    world.fail_post = rp.APPLIED_MARK
+    run(world, *apply)
+    world.fail_post = None
+    evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")["id"]
+    read = SetupHub.comment
+
+    def comment(self, comment_id: int):
+        if comment_id == evidence:
+            raise GitHubError("rate limit", status=403, quota="rest")
+        return read(self, comment_id)
+
+    monkeypatch.setattr(SetupHub, "comment", comment)
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("transient") and out["next"]["argv"][3:] == apply
+    assert "変えていない" not in out["cause"]["detail"] and "適用済みかは確かめられていない" in out["cause"]["detail"]
+    assert len(_puts(world)) == 1

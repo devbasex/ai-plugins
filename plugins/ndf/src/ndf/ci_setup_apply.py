@@ -147,22 +147,36 @@ def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.Commen
         raise setup.Stop("github", f"{hub.repo}#{on} の許可と適用の記録を読み切れないので、ルールセットを書かない（{exc}）") from None
 
 
-def _trusted_permission(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[rp.Record]:
+# 打ち直しの突き合わせ（手順 0）で許可を確かめられなかったときの文。前の --apply の書き込みが済んでいるかは、まだ確かめていない
+_RESUME_UNKNOWN = (
+    "この実行ではルールセットを書き換えていない。前の --apply が適用済みかは確かめられていないので、同じ --apply の次の実行で確かめる"
+)
+# 書き込み（PUT）が失敗したときの文。共通のクライアントは 5xx と上限で要求を送り直すので、最後の応答より前の送信が反映されていることがある
+_PUT_UNKNOWN = (
+    "書き込みが反映されたかは確かめていない（GitHub の失敗で要求を送り直すことがあり、最後の応答より前の送信が反映されている場合がある）。"
+    "同じ --apply を打ち直すと、今のルールセットを意図の期待値と比べて確かめる"
+)
+
+
+def _trusted_permission(run: Run, rows: Sequence[rp.CommentEdit], resuming: bool = False) -> Optional[rp.Record]:
     """信用できる許可の記録（`rp.trusted_permission`。書き手と承認者がルールセットの管理者か、ゲートの証跡を読んで確かめる）。
     書き手と承認者の権限を照会できなければ、許可が無いとは言わない。API の上限（`quota`）なら `transient` で打ち直しを、
-    トークンに照会の権限が無い（403）なら要る権限を示して `github` で止まる。"""
+    トークンに照会の権限が無い（403）なら要る権限を示して `github` で止まる。`resuming` は打ち直しの突き合わせ（手順 0）からの
+    呼び出しで、前の --apply の書き込みが済んでいることがあるので、「ルールセットは変えていない」とは書かず、適用済みかを確かめて
+    いないことを書く。"""
     try:
         return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin, run.evidence)
     except GitHubError as exc:
         who = f"組織 {run.scope.org} のオーナー" if run.scope.org else f"リポジトリ {run.scope.repo} の管理者"
+        state = _RESUME_UNKNOWN if resuming else "ルールセットは変えていない"
         if exc.quota is not None:
-            detail = f"GitHub の API の上限に当たり、許可を書いた人と承認者が{who}かを照会できない。ルールセットは変えていない"
+            detail = f"GitHub の API の上限に当たり、許可を書いた人・承認者が{who}か、または承認の証跡を確かめられない。{state}"
             raise setup.Stop("transient", f"{detail}。時間をおいて同じ --apply を打ち直す", run.again) from None
         if exc.status == 403:
             need = github_rules.admin_lookup_need_of(run.scope)
-            detail = f"許可を書いた人と承認者が{who}かを照会できない（403）。ルールセットは変えていない"
+            detail = f"許可を書いた人と承認者が{who}かを照会できない（403）。{state}"
             raise setup.Stop("github", f"{detail}。トークンに {need} が要る。権限を整えてから同じ --apply を打ち直す") from None
-        raise setup.Stop("github", f"許可を書いた人と承認者の権限を読めない（{exc}）。ルールセットは変えていない") from None
+        raise setup.Stop("github", f"許可を書いた人と承認者の権限を読めない（{exc}）。{state}") from None
 
 
 def _applied_result(change: str, source: str, url: str, before: str, where: str = "") -> dict:
@@ -210,7 +224,7 @@ def _already_applied(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[dict]
     current: Optional[str] = None
     for url in _intent_permissions(run, rows, viewer):
         intent = rp.trusted_record(rows, rp.INTENT_MARK, viewer, run.change, run.scope, url)
-        perm = _trusted_permission(run, [c for c in rows if c.url == url]) if intent is not None else None
+        perm = _trusted_permission(run, [c for c in rows if c.url == url], resuming=True) if intent is not None else None
         if intent is None or perm is None:
             continue
         if current is None:
@@ -317,20 +331,21 @@ def _unchanged_since(run: Run, base: dict) -> None:
 
 
 def _put(run: Run, body: dict) -> None:
-    """書き込み（手順 6）。権限が無ければ要る役割とトークンの権限を、GitHub が断れば応答を停止理由に書く。"""
+    """書き込み（手順 6）。権限が無ければ要る役割とトークンの権限を、GitHub が断れば応答を停止理由に書く。どの失敗でも、最後の応答より
+    前の送信が反映されていることがあるので、「変えていない」とは書かず、打ち直しが期待値と比べて確かめることを書く（`_PUT_UNKNOWN`）。"""
     path = github_rules.ruleset_path(run.scope)
     try:
         github_rules.put_ruleset(run.hub, run.scope, _writable(body))
     except GitHubError as exc:
         if exc.quota is not None:  # API の上限の 403 は権限不足でない。上限の解除後に同じ --apply で打ち直せる
-            detail = f"GitHub の API の上限に当たり、ルールセット {path} を書き換えられない。ルールセットは変えていない"
-            raise setup.Stop("transient", f"{detail}。時間をおいて同じ --apply を打ち直す", run.again) from None
+            detail = f"GitHub の API の上限に当たり、ルールセット {path} の書き込みが失敗した。{_PUT_UNKNOWN}"
+            raise setup.Stop("transient", f"{detail}。時間をおいて打ち直す", run.again) from None
         if exc.status in (401, 403, 404):
             role, token = github_rules.need_of(run.scope), github_rules.token_need_of(run.scope, "write")
-            detail = f"ルールセット {path} を書き換えられない（{exc.status}）。ルールセットは変えていない。{role}の役割と、トークンに {token} の権限が要る"
-            raise setup.Stop("github", f"{detail}。権限を整えてから同じ --apply を打ち直す") from None
+            detail = f"ルールセット {path} を書き換えられない（{exc.status}）。{role}の役割と、トークンに {token} の権限が要る"
+            raise setup.Stop("github", f"{detail}。権限を整えてから同じ --apply を打ち直す。{_PUT_UNKNOWN}") from None
         if exc.status == 422:
-            raise setup.Stop("refused", f"GitHub がルールセット {path} の更新を断った（{exc}）。ルールセットは変えていない") from None
+            raise setup.Stop("refused", f"GitHub がルールセット {path} の更新を断った（{exc}）。{_PUT_UNKNOWN}") from None
         raise setup.Stop(
             "transient", f"ルールセット {path} の書き込みの結果が分からない（{exc}）。同じ --apply で確かめる", run.again
         ) from None
