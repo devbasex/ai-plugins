@@ -124,8 +124,9 @@ Claude互換・Codex profile・不正runtime・非対応能力・終了コード
 | hooks.main.run_entry | 変更 | 既存引数を保持 | SessionStart/Stop/SessionEnd に加え、UserPromptSubmit と作業開始（PreToolUse）も `append_event` で追記する。追記のたびに revision が進み、これより前の Stop は完了の根拠にならない |
 | write_next | 変更 | `(directory, session_id, block, goal_active, wait, launch: Optional[str] = None) -> bool` | next.json に、書いた時点の起動ID（環境変数 `NDF_RELAY_LAUNCH` の値）を `launch` として保存する。起動IDが現在の launch.json と一致しない書き込みは拒否する |
 | read_next | 変更 | `(directory, launch: Optional[str] = None) -> Optional[dict]` | next.json の `launch` と `session_id` が、現在の launch.json の起動IDと登録済みbindingの会話IDに一致するときだけ返す。不一致は None |
-| save_pending | 新設 | `(directory, launch: str, session_id: str, next_hash: str) -> None` | 停止の前に read_next で照合できた引継ぎ要求を pending-handover.json へ原子的に書く（元の起動ID・会話ID・next のハッシュ） |
-| read_pending | 新設 | `(directory) -> Optional[dict]` | 停止後と spawn 失敗後の再試行で使う。next.json の内容のハッシュが pending のハッシュと一致するときだけ継続入力を返す |
+| save_pending | 新設 | `(directory, launch: str, session_id: str, block: str, next_hash: str) -> None` | 停止の前に read_next で照合できた継続入力の本文（block）を、元の起動ID・会話ID・ハッシュと一緒に pending-handover.json へ原子的に書く |
+| read_pending | 新設 | `(directory) -> Optional[dict]` | 停止後と spawn 失敗後の再試行で使う。pending-handover.json の block を、ハッシュが保存した値と一致するときだけ返す。next.json は読まない |
+| Wrapper._on_switch | 変更 | 既存引数を保持 | 既存の順序（停止成功→`signals.drop(NEXT_FILE)`→次の spawn）は変えない。drop の前に save_pending を呼び、停止後の継続入力を pending-handover.json から取る |
 | consume_next | 新設 | `(directory, next_hash: str, launch: str, session_id: str) -> bool` | consumed-next.json へ原子的に追記する。同じキーが既にあれば False を返し、二重の引継ぎを止める |
 | relay_mark.check（write_next の呼び出し） | 変更 | 既存Context | hook の環境の `NDF_RELAY_LAUNCH` を読み、write_next の `launch` へ渡す |
 
@@ -139,7 +140,7 @@ root会話を区別できない構成はbinding未確定として実装の受入
 これまで next.json は、会話が次に行う指示を残すだけで、書いた起動IDを持たなかった。この設計では、write_next が起動IDを `launch` 項目として保存し、引継ぎで、その指示を新しい会話で一度だけ実行する。
 使う前に、read_next が next.json の `launch` と `session_id` を、現在の起動IDと登録済みbindingの会話IDに照合する。
 照合は、起動のたびに採る既存のラッパー排他（stop-lock）の下で行う。
-既存の停止処理（wrapper_stop.py の `_stop_if_clear`・`_clear_launch`）は、停止の後に launch.json の起動IDを None に戻す。そのため停止後は read_next が一致しない。そこで、停止の前に照合できた引継ぎ要求を save_pending で pending-handover.json に永続化する。停止後と spawn 失敗後の再試行は、read_pending でその要求を使う。別の起動が遅れて書いた next.json は、ハッシュが pending と一致しないため拒否される。consume_next の成功後に pending-handover.json を消す。
+既存の停止処理（wrapper_stop.py の `_stop_if_clear`・`_clear_launch`）は、停止の後に launch.json の起動IDを None に戻す。そのため停止後は read_next が一致しない。そこで、停止の前に照合できた引継ぎ要求を save_pending で pending-handover.json に永続化する。停止後と spawn 失敗後の再試行は、read_pending でその要求を使う。既存の `Wrapper._on_switch` は、停止成功の後、次の spawn の前に next.json を削除する。そのため pending-handover.json は継続入力の本文（block）自体を持ち、停止後は next.json が無くても再試行できるようにする。別の起動が遅れて書いた next.json は、再試行では読まないため混ざらない。consume_next の成功後に pending-handover.json を消す。
 処理済みの継続入力は、起動ID・会話ID・nextの内容のハッシュをキーに consume_next が consumed-next.json へ原子的に記録し、同じ入力を2回起動しない。
 再開と引継ぎは StartRequest の kind で区別し、永続記録にも残す。引継ぎの要求を出すときに、runtime-events.jsonl へ `handover_requested` 事象を追記する。この事象は `event`（種別）、`handover_from`（元のruntime・会話ID・起動ID）、継続入力のハッシュを持つ。
 新しい会話のbindingが確定したときに `handover_bound` 事象を追記し、新しい起動IDと新しい会話IDを `handover_from` へ結び付ける。再起動後も、この2つの事象を読めば、同じ会話の再開（`resume_requested`）と新しい会話への引継ぎを区別できる。
