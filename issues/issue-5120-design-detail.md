@@ -213,7 +213,7 @@ experimental/ndf/
 - `recover`
   - 確かめる段: `--stop` が今の失敗の事象の番号と違えば `precondition`。`recovery_of` を同じ入力で組み直し、`--choice` が無ければ `invalid`。`extend` の `--value` は、省けば `required` にする。整数でないか `required` より小さければ `invalid`（文に `required` を載せる）。`settings_state` が `linked` か `broken` なら `invalid`（`broken` では `ndf settings migrate` を案内する）。どの断りも何も書かない
   - 記録の段: 事象 `recovery_answered`（停止の番号・選択肢・値・回答の文・`--by`・`--via`・`--answer-id`）。同じ停止に既にあれば書かない
-  - 書き換えの段（`extend` だけ）: `write_extension_rounds` の後に事象 `recovery_applied`（パス・前の値・後の値）。既にあれば飛ばす。設定が既に値以上なら書かずに記録だけを書く
+  - 書き換えの段（`extend` だけ）: `write_extension_rounds` の後に事象 `recovery_applied`（パス・前の値・後の値）。既にあれば飛ばす。設定が既に値以上なら、ファイルは書き換えずに事象 `recovery_applied` だけを書く（前の値と後の値は同じ）
   - 動かす段: `extend` は失敗した工程の打ち直し、`reopen` は `--to` の工程の開き直し（`--later reopen`）、`cancel` は中止。理由は `recovery_reason` の文。既に工程が失敗でなければ飛ばす
   - 返す段: `next` に `ndf progress next <machine_id>` を載せる
 
