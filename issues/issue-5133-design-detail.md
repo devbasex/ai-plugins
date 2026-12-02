@@ -65,7 +65,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、確かめの照会に履歴の差分のコミットの設定の本文を並べて読む | — | `FileAt`・`MergeExpect`・`Verified` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `before_verify`）、`Verified`（項目 `versions`）、`verified_of`・`verify`（変更） |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
 | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す。読み直しの照会の前に履歴の差分を読み、その照会に差分のコミットの設定の本文を並べる。判定し直しには本文でなく読み直した `FileAt`（先端のコミット ID を含む）を渡す | — | `ndf.ci_plan` | `strict_fast_forward`（変更） |
-| `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | 直の `gh pr merge` を止めるのを `automatic` だけにし、止めるときに対象を付けた `ndf ci merge` を案内する | `identity`、`production_merge`、`git_parse` | `MergeCall`・`ShellContext` | `_guide`・`_remote_urls`・`_one_repo`・`_remote_url`・`host_of_url`（新設）、`judge`（`GH_HOST` を渡すだけ）・`check`・`_merge_call`・`_assigned`（旧 `_assigned_gh_repo`）・`_moved`・`_first_denial`・`_call_verdict`・`_judge`・`_remote_slug`（変更） |
+| `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | 直の `gh pr merge` を止めるのを `automatic` だけにし、止めるときに対象を付けた `ndf ci merge` を案内する | `identity`、`production_merge`、`git_parse` | `MergeCall`・`ShellContext` | `_guide`・`_remote_url`・`host_of_url`（新設）、`judge`（`GH_HOST` を渡すだけ）・`check`・`_merge_call`・`_assigned`（旧 `_assigned_gh_repo`）・`_moved`・`_first_denial`・`_call_verdict`・`_judge`・`_remote_slug`（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数 `GH_HOST` の行（キー `gh-host`）を足す | — | — | — |
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | `merge-production` の要約に、止めるときに `ndf ci merge` を案内することを足す | — | — | — |
 | テスト（上のツリーの `tests/`） | 変更・新設 | 下の「単体テストの観点」を縛る | — | — | — |
@@ -297,7 +297,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
   - 事後条件: `self.held.outside` が偽なら、履歴を読まずに空の並びを返す
   - 事後条件: `self.held.outside` が真なら、`versions_since(hub, base_ref, created_at, self.held.versions)` を 1 回だけ呼び、結果（`Since` か None）を保持して `Since.commits` を返す（None なら空の並び）。`self.held.versions` が None（初めの判定で履歴を読めなかった）なら、履歴を読まずに None を保持する。同じ送信で 2 回目に呼ばれたら（マージキューのマージ先で、直接のマージを断られた後に確かめの照会をもう一度打つとき）、保持した結果のコミットを返し、履歴を読み直さない
 - `_Rejudge.__call__`
-  - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None なら、見分けは `UNDECIDED` で、承認を求めない（設計文書の決定 5）。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に `extra`（確かめの照会に並べて読んだ本文）を足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。工程の PR に変わったときは、これまでどおり証跡を探し、無ければ `_REJUDGED` で止まる
+  - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None なら、見分けは `UNDECIDED` で、承認を求めない（設計文書の決定 5）。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に `extra`（確かめの照会に並べて読んだ本文）を足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。`PROCESS`（工程の PR）に変わったときは、証跡を探さずに送らず、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。証跡の探索（`_approval`）は利用者とコメントの照会を打つので、確かめの照会の後に呼ぶと、その間に PR のマージ先が変わっても確かめないまま送ってしまうためである。打ち直すと、初めの判定が更新された履歴で `PROCESS` になり、これまでどおり証跡を探して、無ければ `--production-gate` の形で終える
   - 事後条件: `needs_approval(again)` が偽（`unknown`・`manual`・`not_production` に変わった）なら、承認を求めない
   - 事後条件: `self.held.outside` が偽なら、これまでどおり `needs_approval(again)` で決める（初めに証跡を求めた PR は、送信の直前に承認を省く側へ変えない。初めの判定で証跡を確かめているので、`unknown` に変わって承認が要らなくなっても、確かめた証跡のまま送る）
   - 副作用: 照会しない（履歴は `before_verify` が、本文は確かめの照会が読んだものを使う）
@@ -400,7 +400,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4）。merge queue のマージ先でも、キューの検査の構成によらず承認を省いてキューへ足す | 短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える（受け入れ条件 5）。`unknown` と、履歴を読めないときは、証跡なしでマージへ進める（受け入れ条件 3）。`--approved-config` で承認した後にマージ先の設定が `manual` へ変わった PR は、`approval_stale` で止まる（照らし合わせを判定の値で飛ばさない） |
-| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば止まる。`__call__` 自身は照会しない | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる。承認を省くときは、待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
+| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば、証跡を探さずに `TARGET_MOVED` で止まる。`__call__` 自身は照会しない（`_approval` を呼ばない） | 初めに承認を省いた PR は、待つ間に書式が head に合う形へ変われば `TARGET_MOVED` で止まる。待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `TARGET_MOVED` で止まる。初めに証跡を確かめた PR は、これまでどおり `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
 | `_Rejudge.before_verify`・`verify` | 承認を省く送信では、確かめの照会の前に履歴の差分を 1 回読み、差分のコミットの本文を確かめの照会に並べて読む。確かめの照会は 1 回だけ打つ | 承認を省かない送信では、履歴を読まず、確かめの照会に本文を並べない。マージキューのマージ先で確かめの照会を 2 回打つときも、履歴は 1 回だけ読む | 履歴を読んだ後、確かめの照会までにマージ先が更新されれば、送らずに `TARGET_MOVED`。確かめの照会で PR のマージ先が変わっていれば、これまでどおり送らずに `TARGET_MOVED` |
 | `_head_target` | 同じリポジトリの開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる。同じリポジトリとフォークに同じ名前のブランチの PR が 1 件ずつあれば止まる。フォークの PR だけが 1 件なら止まる。止まるときの案内が `--repo <所有者>/<リポジトリ> --pr <番号>` の形で、URL を `--pr` に渡す例を示さない |
 | `ci_plan.method_check` | `--method` が設定の `merge.commit` と同じなら早送りへ進む | `--method` が無ければこれまでどおり `merge.commit` で早送りする | 規則の無い `strict` で `--method` が `merge.commit` と違えば `refused` で止まり、早送りしない |
@@ -426,9 +426,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | `_merge_call` | 同上 | 変更 | `_merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[MergeCall]`（変えない） | 値を取る引数（`-A`・`--author-email`・`-b`・`--body`・`-F`・`--body-file`・`-t`・`--subject`・`--match-head-commit`・`-R`・`--repo`）の値を対象と取り違えずに読み、上の項目を埋める。`-m`・`--merge`・`-s`・`--squash`・`-r`・`--rebase` を値の無い形か `=true` の形で 1 つだけ受けたら `method` に入れる。方式が 2 つ以上ある・`=false` の形・対象とマージ先と `--match-head-commit` と方式のほかの指定（`--disable-auto`・`--auto`・`--admin`・`-d`・`--delete-branch` と、`-A`・`-b`・`-F`・`-t` などの値を取る指定）は、指定の名前を `unsupported` に入れる |
 | `_call_verdict` | 同上 | 変更 | 変えない | `ctx.gh_host` を `_judge` へ渡す |
 | `_judge` | 同上 | 変更 | `_judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None) -> Optional[Verdict]` | 作業ツリーの設定が `automatic` のときだけ止め、止める理由を `_guide` の案内にする。マージ先の設定を読めないとき（下の表）は None を返して通す |
-| `_guide` | 同上 | 新設 | `_guide(call: MergeCall, repo: Optional[str], host: Optional[str], one_repo: bool) -> str` | 決定 2 の表のとおり、打ち直すコマンドか、コマンドを示さない案内を返す。`one_repo` は、マージ先を明示していない呼び出しで、作業ディレクトリのリモートがすべて同じリポジトリを指すか（`_one_repo` の値。マージ先を明示した呼び出しでは真を渡す） |
-| `_remote_urls` | 同上 | 新設 | `_remote_urls(repo_root: Path) -> tuple[str, ...]` | `_remote_slug` と同じ `.git/config` の、すべての `[remote "<名前>"]` の `url` を返す。読めなければ空 |
-| `_one_repo` | 同上 | 新設 | `_one_repo(repo_root: Path) -> bool` | `_remote_urls` が 1 つ以上あり、どれも `host_of_url` と `slug_of_url`（大文字と小文字を区別しない）が同じなら真 |
+| `_guide` | 同上 | 新設 | `_guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str` | 決定 2 の表のとおり、打ち直すコマンドか、コマンドを示さない案内を返す |
 | `_remote_url` | 同上 | 新設 | `_remote_url(repo_root: Path) -> Optional[str]` | リモートの URL（`_remote_slug` が読んでいた値） |
 | `_remote_slug` | 同上 | 変更 | 変えない | `slug_of_url(_remote_url(repo_root))` |
 | `host_of_url` | 同上 | 新設 | `host_of_url(url: str) -> Optional[str]` | git の URL（https・ssh・scp の形）のホスト |
@@ -440,9 +438,9 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 
 ### 処理の手順
 
-マージ先 `repo` は、`call.repo`（URL・`-R`・`--repo`・`GH_REPO`）、無ければ作業ディレクトリのリモート（`_remote_slug`）で決める。ホスト `host` は、URL・`-R`・`GH_REPO` に書いたホスト、無ければ `GH_HOST`、無ければリモートの URL のホスト（`host_of_url`）で決める。`call.repo` が無いときは、`_judge` が `_one_repo` を読んで `_guide` へ渡す。
+マージ先 `repo` は、`call.repo`（URL・`-R`・`--repo`・`GH_REPO`）、無ければ作業ディレクトリのリモート（`_remote_slug`）で決める。ホスト `host` は、URL・`-R`・`GH_REPO` に書いたホスト、無ければ `GH_HOST`、無ければリモートの URL のホスト（`host_of_url`）で決める。作業ディレクトリのリモートで決めた `repo` は、ホストと形の確かめにだけ使い、コマンドには入れない（下の表の `call.repo` が無い行）。
 
-`_guide` は表を上から順に照らし、最初に当たった行の案内を返す。対象を省いた呼び出しは、対象の値を見る行の条件に当たらず、表の最後の行で止まる。
+`_guide` は表を上から順に照らし、最初に当たった行の案内を返す。対象を省いた呼び出しは、対象の値を見る行の条件に当たらず、「`call.target` が無い」行で止まる。
 
 | 条件 | 案内 |
 | --- | --- |
@@ -450,11 +448,11 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | `call.unsupported` が空でない | 表せない指定の名前と、`ndf ci merge` ではその操作を同じ条件で行えないこと、マージしたいならその指定を外して打ち直すこと。コマンドは示さない（設計文書の決定 2。`--disable-auto` をマージへ置き換えないため） |
 | `call.match_head` があり、`git_parse.SHORT_SHA` に合わない（小文字にして照らす） | 確かめたコミットの SHA を `--match-head-commit` に書いて打ち直すこと。コマンドは示さない |
 | `call.target` があり、その値が `_LITERAL_TARGET` に合わない。または、`repo` が `_LITERAL_REPO` に合わない | PR の番号か URL を、変数・ブレース・ワイルドカードを使わずに書いて打ち直すこと。コマンドは示さない（設計文書の決定 2）。hook の語は展開する前の文字列で、元の引用の状態も残らないので、`$`・`` ` ``・`{`・`}`・`*`・`?`・`[`・`~` などを含む値は、元のシェルで別の値か複数の対象に展開されたかを確かめられない。別のリポジトリを明示した呼び出しも止めるので、`$REPO` のようなマージ先もこの行に来る。`call.target` が無く、`repo` が合う呼び出しはこの行に当たらず、後の行へ進む |
-| `call.target` があり、`call.repo` が無く、`one_repo` が偽 | マージ先を明示していないので、PR の URL か、`-R <所有者>/<リポジトリ>` と番号を付けて打ち直すこと。コマンドは示さない。GitHub CLI は自分の既定のリポジトリを使い、作業ディレクトリに別のリポジトリを指すリモート（フォークと元のリポジトリなど）があると、`repo` と違うことがあるため（設計文書の決定 2） |
+| `call.target` が無い（`-R`・`--repo` の有無によらない） | PR の番号か URL を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI は対象を省いた呼び出しで、作業中のブランチの名前ではなく、ブランチの設定が追跡する PR を対象にするので、名前で `--pr-head` を組み立てると別の PR をマージしうる（設計文書の決定 2）。`-R`・`--repo` を付けた呼び出しは、GitHub CLI が引数の誤り（`argument required when using the --repo flag`）で拒み、元の呼び出しは何もマージしない |
+| `call.repo` が無い（PR の URL・`-R`・`--repo`・`GH_REPO` のどれも無い） | マージ先を書いていないので、PR の URL か、`-R <所有者>/<リポジトリ>` と番号（またはブランチ名）を付けて打ち直すこと。コマンドは示さない。GitHub CLI が使う既定のリポジトリは、リモートの URL のほか `remote.<名前>.gh-resolved` と Git の URL の書き換えでも変わり、hook はそれが作業ディレクトリのリモート `repo` と同じだと確かめられないため（設計文書の決定 2） |
 | `call.target` が番号か、PR の URL | `ndf ci merge --repo <repo> --pr <番号>` |
 | `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
 | `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
-| `call.target` が無い（`-R`・`--repo` の有無によらない） | PR の番号か URL を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI は対象を省いた呼び出しで、作業中のブランチの名前ではなく、ブランチの設定が追跡する PR を対象にするので、名前で `--pr-head` を組み立てると別の PR をマージしうる（設計文書の決定 2）。`-R`・`--repo` を付けた呼び出しは、GitHub CLI が引数の誤り（`argument required when using the --repo flag`）で拒み、元の呼び出しは何もマージしない |
 
 コマンドを示す行では、`call.match_head` があれば `--match-head-commit <値>` を同じ値で付け、`call.method` があれば `--method <方式>` を同じ方式で付ける。コマンドの各引数（`repo`・番号・ブランチ名・SHA・方式）は `shlex.quote` で引用し、シェルの引数 1 つとして組み立てる。引用は出力を安全にするためで、上の `_LITERAL_TARGET`・`_LITERAL_REPO` の確かめの代わりにはしない。`_guide` を呼ぶのは、`_judge` が止めるとき（作業ツリーの設定が `automatic` のときと、`call.repo` が作業ディレクトリのリポジトリと同じだと確かめられないとき）だけである。マージ先 `repo` は、`call.repo` があればその値、無ければ作業ディレクトリのリモートで決まっており、決められない場合は無い。
 
@@ -473,14 +471,13 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 どの通す場面も、hook がマージ先の設定を読めず、本番へ自動で届くと判定できない場面である。マージ先を明示した呼び出しは、作業ディレクトリのリポジトリと同じだと確かめられなければ、打つ場所によって承認の要否が変わる抜け道になるので、利用者が決めるまで通す場面に入れない（設計文書の決定 5 の「作業場所による差」）。通す場面では、NDF が無いときと同じく元の呼び出しを通し、マージの可否は GitHub の規則に任せる。`call.repo` の行は、作業ディレクトリを調べる行より先に照らす。後に置くと、リポジトリの外から `-R` で明示した呼び出しが「作業ディレクトリがリポジトリでない」の行で先に通るためである。
 
 - 繰り返しの終わる条件: 1 行目から順に照らし、最初に当たった行で終える
-- 計算量の注意: 読むファイルは増えない。`_one_repo` は、`_remote_slug` が既に読む `.git/config` を読む。git は起動しない
+- 計算量の注意: 読むファイルは増えない。git は起動しない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_remote_urls` | `.git/config` を読めない | `.git` が壊れている | `OSError` | 既定値で続ける（空。`_one_repo` が偽になり、URL か `-R` と番号を求める案内） | hook の拒否の理由 | 対象を付けて再実行する |
-| `host_of_url` | ホストを読めない | URL の形が違う | 解析の結果が空 | 既定値で続ける（None。`github.com` と確かめられないのでコマンドを示さない） | 同上 | — |
+| `host_of_url` | ホストを読めない | URL の形が違う | 解析の結果が空 | 既定値で続ける（None。`github.com` と確かめられないのでコマンドを示さない） | hook の拒否の理由 | — |
 
 ### 内部のデータと定数
 
@@ -499,7 +496,6 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `_guide` | `_MERGE_HELP` | ファイルを読んだ | 使う（マージ先を決められない行の案内） |
-| `_remote_urls` | `_remote_slug`・`_config_lines` | ファイルを読んだ | `_config_lines` で同じ `.git/config` を読む。`Git` を通す読み方は git を起動するので使わない |
 | `_remote_url` | `_remote_slug` | ファイルを読んだ | `_remote_slug` の URL を読む部分を切り出す |
 | `host_of_url` | `slug_of_url`・`git_parse` の URL の読み方 | `grep -n 'urlsplit' plugins/ndf/src/ndf/adapters/git_parse.py` | `slug_of_url` と同じ形（https・ssh・scp）を扱う。scp の形（`git@host:owner/repo`）は `urlsplit` で読めないので、`@` と `:` で切る |
 
@@ -507,6 +503,6 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL で作業中と同じリポジトリを指定すると、そのリポジトリが案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo` を出す（受け入れ条件 1）。マージ先を明示せず、リモートが `origin` と `upstream` の 2 つで同じリポジトリを指せば、番号の案内を出す | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない）。`fix/typo-2.x_y` のように英数字と `.`・`_`・`-`・`/` だけのブランチ名は案内に載る | 対象を省いた呼び出しは、作業中のブランチがあっても、detached でも、ブランチの設定が `refs/pull/<番号>/head` を追跡していても、コマンドを示さず PR の番号か URL を求める（受け入れ条件 1・3）。マージ先を明示せず、リモートが別のリポジトリ（フォークと元のリポジトリ）を指す呼び出しは、`gh pr merge 5085` でもコマンドを示さず、URL か `-R` と番号を求める。`$SHA` の `--match-head-commit`、`gh pr merge "$PR"`・`` gh pr merge `cat pr` ``・`gh pr merge fix/{a,b}`・`gh pr merge 'fix/*'`・`a'b;c` の対象、`-R "$REPO"` のマージ先、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。作業中のリポジトリと同じ `-R <自分のリポジトリ>` を付けて対象を省いた呼び出しでも、`--pr-head` を示さず対象を補うよう案内する。作業ツリーの設定を読めない（`unknown`）呼び出しと、マージ先を明示せずに cd の先を決められない・作業ディレクトリがリポジトリでない呼び出しは、止めない（受け入れ条件 3）。`-R other/repo` か別のリポジトリの PR の URL を指定した呼び出しは、作業ツリーの設定が `manual` でも止め、`--repo other/repo` を付けた案内を出す。リポジトリでないディレクトリと、cd の先を決められない呼び出しでも、`-R other/repo` を指定していれば止め、同じ案内を出す |
+| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge -R <作業中のリポジトリ> 5085` を止め、理由に `ndf ci merge --repo <作業中のリポジトリ> --pr 5085` を出す。PR の URL か `GH_REPO` で作業中と同じリポジトリを書いても、そのリポジトリが案内に載る。`gh pr merge -R <作業中のリポジトリ> fix/typo` は `--pr-head fix/typo` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない）。`fix/typo-2.x_y` のように英数字と `.`・`_`・`-`・`/` だけのブランチ名は案内に載る | 対象を省いた呼び出しは、作業中のブランチがあっても、detached でも、ブランチの設定が `refs/pull/<番号>/head` を追跡していても、コマンドを示さず PR の番号か URL を求める（受け入れ条件 1・3）。マージ先を書いていない `gh pr merge 5085`・`gh pr merge fix/typo` は、リモートが 1 つでも、`.git/config` に `gh-resolved` が無くても、コマンドを示さず URL か `-R` と番号を求める（受け入れ条件 1）。`$SHA` の `--match-head-commit`、`gh pr merge "$PR"`・`` gh pr merge `cat pr` ``・`gh pr merge fix/{a,b}`・`gh pr merge 'fix/*'`・`a'b;c` の対象、`-R "$REPO"` のマージ先、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。作業中のリポジトリと同じ `-R <自分のリポジトリ>` を付けて対象を省いた呼び出しでも、`--pr-head` を示さず対象を補うよう案内する。作業ツリーの設定を読めない（`unknown`）呼び出しと、マージ先を明示せずに cd の先を決められない・作業ディレクトリがリポジトリでない呼び出しは、止めない（受け入れ条件 3）。`-R other/repo` か別のリポジトリの PR の URL を指定した呼び出しは、作業ツリーの設定が `manual` でも止め、`--repo other/repo` を付けた案内を出す。リポジトリでないディレクトリと、cd の先を決められない呼び出しでも、`-R other/repo` を指定していれば止め、同じ案内を出す |
 | `check` | head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）止める。作業ツリーとリモート追跡ブランチの設定が違っても止める（受け入れ条件 2） | 届け先が手動だけの設定では止めない（受け入れ条件 6） | 証跡のマーカーを含むコメントを書く呼び出しは、これまでどおり止める（受け入れ条件 7） |
 | `host_of_url` | https・ssh・scp の形のホストを返す | ポート付きの ssh の URL | 形の違う文字列は None |
