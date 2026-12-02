@@ -4,7 +4,7 @@
 
 ## 何が起きたか
 
-複数の作業を並べて進める並列開発の 1 つとして、cross-review の作り直し（ https://github.com/devbasex/ai-plugins/issues/4850 ）のスプリントを進めていた。2026-11-29 12:00 UTC から 2026-11-30 14:00 UTC までの約 26 時間に、工程の失敗が 26 回記録された（起票者が工程の履歴の失敗の原因の種類を集計した値）。
+AI が複数の作業を並行して進める開発計画のうち、AI 同士でレビューする仕組み（cross-review）を作り直す課題（ https://github.com/devbasex/ai-plugins/issues/4850 ）のスプリントを流していたレーンで、2026-11-29 12:00 UTC（日本時間 21:00）から 2026-11-30 14:00 UTC（日本時間 23:00）までの約 26 時間に、工程の失敗が 26 回記録された。起票者が、工程の履歴に残る失敗の原因の種類を集計した値である。
 
 | 原因の種類 | 回数 | 例 |
 | --- | --- | --- |
@@ -26,10 +26,10 @@ CI の落ち 9 回のうち少なくとも 5 回は、書式・行数・禁止�
 
 - これまで、CI テストの設定（`.ndf/project.json` の `test.ci.only: true`）のあるリポジトリでは、実装のプランから手元のテストのステップ（`test`・`test-all`・`ci-local`）がすべて外れていた。静的解析の suite（`kind` が `lint`）を走らせる別のステップも無いため、実装の後に手元で何も走らせずに push していた
 - CI テストの設定のないリポジトリでも、手元のテストのステップ（`ndf route test`）は渡されたコマンドだけを走らせ、設定から静的解析の suite を選ばなかった
-  - 確かめた手段: このリポジトリ（コミット `06865fe53`、導入済みの ndf 11.2.0）で `ndf route render implement` を打ち、組んだプランのステップが `done-check` → `guard` → `work` → `acceptance` → `base-merge` → `push` → `pr` → … と並び、`push` の前に静的解析のステップが無いことを確かめた（2026-12-01）
+  - 確かめた手段: このリポジトリ（コミット `49c547ed9`、導入済みの ndf 11.2.1）で `ndf route render implement` を打ち、組んだプランのステップが `done-check` → `guard` → `work` → `acceptance` → `base-merge` → `push` → `pr` → … と並び、`push` の前に静的解析のステップが無いことを確かめた（2026-12-02。前に確かめた ndf 11.2.0 でも同じだった）
 - 静的解析の落ちは、push の後に CI の結果を読むステップ（`ci-before-review`・`ci`）で初めて分かる。落ちていれば CI の失敗の改修（`ci-fix`・`ci-fix-lint-before-review`）が直して push し、もう一度 CI を待っていた
 - 手順書の決まりは `development-workflow` の「テストを CI に寄せる（CI テストの設定）」（[plugins/ndf/skills/development-workflow/SKILL.md](../plugins/ndf/skills/development-workflow/SKILL.md)）にある。そこでは、静的解析のコマンドを `ndf route test "<コマンド>"` に自分で渡したときだけ手元で走ると書いており、プランが自分で静的解析を選んで走らせる仕組みは無かった
-- 静的解析の suite は、これまでもリポジトリごとに設定の `test.suites` に書かれていた。2026-12-01 にコミット `06865fe53` で数えたこのリポジトリの設定では、`kind` が `lint` の suite が 11 本（`lint`・`script-structure`・`ndf-contracts`・`markdown-link-check`・`doc-line-limit-check` など）あり、それぞれ `ci_jobs` で CI のジョブと結んでいた
+- 静的解析の suite は、これまでもリポジトリごとに設定の `test.suites` に書かれていた。2026-12-01 にコミット `06865fe53` で数えたこのリポジトリの設定では、`kind` が `lint` の suite が 11 本（`lint`・`script-structure`・`ndf-contracts`・`markdown-link-check`・`doc-line-limit-check` など）あり、それぞれ `ci_jobs` で CI のジョブと結んでいた。必須のチェック（`ci.required_checks`）のうち、`pytest`・`glossary-check`・`runtime-smoke` などは静的解析の suite に結ばれていなかった
   - 同じ日のうちに、文書のリンクの検査（`markdown-link-check`）が設定から外れた（ https://github.com/devbasex/ai-plugins/issues/4883 の変更。コミット `34a09830b`）。そのため、設計書（[issue-5007-design.md](./issue-5007-design.md)）が数えたコミット `a2bcf9fff` では 10 本である
 
 ## 何を足すか・変えるか
@@ -92,7 +92,7 @@ CI の落ち 9 回のうち少なくとも 5 回は、書式・行数・禁止�
 - ~~[ ] 7. 静的解析の suite が設定に 1 本も無いリポジトリでは、実装のプランは今と同じステップで組まれ、push の前に何も走らせずに止まらない（退行しない）~~ → 次の文へ変更（2026-12-01、レビューの指摘。「何も走らせずに止まらない」が「止まらずに進む」と「何も走らせないことはない」の 2 通りに読めたため。意味は前者で変えていない）
 - [ ] 7. 静的解析の suite が設定に 1 本も無いリポジトリでは、実装のプランは今と同じステップで組まれる。push の前に走らせる静的解析が無いことを理由に止まらず、今と同じく push へ進む（退行しない）
 - [ ] 8. CI テストの設定のあるリポジトリでは、push の前にテストの suite（`kind` が `test`）を手元で走らせない（退行しない）
-      前提の確認: このリポジトリで `ndf route render implement` を打ち、組んだプランに `test`・`test-all`・`ci-local` のステップが無いことを確かめた（ndf 11.2.0、2026-12-01）
+      前提の確認: このリポジトリで `ndf route render implement` を打ち、組んだプランに `test`・`test-all`・`ci-local` のステップが無いことを確かめた（ndf 11.2.1、2026-12-02）
 - [ ] 9. 手順書（`development-workflow` の「テストを CI に寄せる」と worker の定義）が、単位の PR の push の前に静的解析をプランが走らせることを書き、静的解析のコマンドを起動指示に自分で書く手順を求めない
 
 ## 非機能の条件
