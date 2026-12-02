@@ -140,6 +140,8 @@
         "after": {"type": "integer", "minimum": 0, "description": "release-steps present: 問うた時点の有効な最新の回答のコメントの ID（無ければ 0。#4304）"},
         "dequeue": {"type": "string", "enum": ["removed", "not_queued", "failed", "merged", "superseded", "entry_changed"], "description": "release-steps answer（却下）・ndf ci merge（古いコマンド・キューの待ちの期限）: PR をマージキューから外した結果（#4795）"},
         "dequeue_cause": {"type": "string", "enum": ["transient", "permission", "other"], "description": "release-steps answer（却下）: dequeue が failed のときの失敗の種類（transient は通信の失敗・5xx・上限・一時的な GraphQL の誤り、permission は 401・403・権限の不足。#4795）"},
+        "queue_check": {"type": "string", "enum": ["self", "checked"], "description": "ndf ci merge: merge queue の項目を承認と設定に照らした経路（self は NDF だけで照らす経路、checked はキューの検査が照らす経路。#5099）"},
+        "entry_unbound": {"type": "boolean", "description": "ndf ci merge: キューの項目を承認に結び付けられないままマージされた（結び付けのコメントを書けず外す前にマージが先に成立した。#5099）"},
         "stale": {"type": "string", "enum": ["user", "mvv"], "description": "release-steps merge・approval-check・approval-state: 承認と数えなかった古い判定の種類（user は利用者の回答が指す提示、mvv は MVV 判定の SSOT が固定した値が今と違う。#4795）"},
         "done_comment": {"type": "integer", "minimum": 1, "description": "release-steps merge --approval: 書いた後処理の完了の記録のコメントの ID（#4795）"},
         "dispatch": {"type": "string", "enum": ["dispatched", "running", "done", "queued", "cancelled"], "description": "release-steps dispatch-merge: 起動したか・同じ承認の実行が動いているか・後処理まで済んだか・PR がキューにあるか・実行が取り消されたか（#4795）"},
