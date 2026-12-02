@@ -292,7 +292,7 @@ def _place_of(data: Mapping[str, Any]) -> PlanPlace:
     store_root = data.get("store_root")
     db = data.get("db")
     url, exact = (db.get("url"), db.get("exact")) if isinstance(db, dict) else (None, None)
-    # 読む先のスキーマを確定できない印は、読む側が開かないよう残す（PR 5137 の r5-4。`store.indexed_url`）
+    # 読む先のスキーマを確定できないという索引の記録は、読む側が開かないよう残す（PR 5137 の r5-4。`store.indexed_url`）
     pinned = {"schema_pinned": False} if isinstance(db, dict) and db.get("schema_pinned") is False else {}
     return PlanPlace(
         str(data["plan_id"]),

@@ -199,7 +199,7 @@ def test_4044_a_broken_place_in_the_index_is_read_as_none(extra):
 
 
 def test_an_index_whose_schema_is_not_pinned_keeps_the_mark_and_is_not_opened(monkeypatch):
-    """`PGOPTIONS` で読むスキーマを選ぶ計画の印は、索引を読み直しても残り、開かずに読めない計画にする（PR 5137 の r5-4）。"""
+    """`PGOPTIONS` で読むスキーマを選ぶ計画の索引の記録は、索引を読み直しても残り、開かずに読めない計画にする（PR 5137 の r5-4）。"""
     db = store.index_url("postgresql://u@h:1/db", {"PGOPTIONS": "-c search_path=lanes"})
     _write_index("p", {"version": 2, "plan_id": "plan:p", "cwd": "/c", "plan": "q1", "store_root": "/x", "db": db})
     (got,) = machine.indexed()
