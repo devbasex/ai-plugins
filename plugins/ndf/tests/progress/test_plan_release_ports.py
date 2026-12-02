@@ -120,3 +120,12 @@ def test_4304_guides_are_read_from_the_production_steps_of_the_release_settings(
 )
 def test_4304_a_bump_pr_is_told_by_the_release_branch_name(release, ref, expected):
     assert release_ports.is_bump_branch(release, ref) is expected
+
+
+def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
+    # 作業場所の親は保存先の表の行 `worktrees` から求める（定数 `route.WORKTREES` は #4244 で消えた）
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = _repo(tmp_path), tmp_path
+    assert real.pushed_head("release/v1.0.1") is None
+    real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
+    assert real.discard_local("release/v1.0.1", []) == ""
