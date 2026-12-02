@@ -195,7 +195,7 @@ class _Enqueuer:
             mine = self.comment = Publisher(w.hub).comment(w.pull.number, body).comment_id
         except GitHubError as exc:
             return MergeOutcome(False, _UNRECORDED, f"#{w.pull.number} のキューへの追加の記録を書けない（追加しない）: {exc}", head)
-        records = merge_approval.queue_records_of(w.hub.comments(w.pull.number), w.viewer.account_id)
+        _, records = queue_records(w)
         valid = merge_approval.valid_enqueues(records, w.bound.approval)
         if mine not in {e.comment_id for e in valid}:
             return MergeOutcome(False, _OTHER, f"#{w.pull.number} は同じ承認の別のコマンドがキューへ追加する", head)
@@ -281,8 +281,7 @@ def merge_bound(w: Waiting, pair: release_config.ConfigPair) -> dict:
         return _no_expire(w)
     if w.route == merge_method.SELF:
         return merge_self(w, pair)
-    seen = w.hub.comments(w.pull.number)
-    records = merge_approval.queue_records_of(seen, w.viewer.account_id)
+    _, records = queue_records(w)
     if pair.pull.in_queue:
         entry_at = pair.pull.enqueued_at
         bound = merge_approval.entry_binding(records, entry_at)
@@ -537,13 +536,21 @@ def _self_flow(w: Waiting, pair: release_config.ConfigPair, requeued: bool = Fal
         if isinstance(found, dict):
             return found
         removed = found._replace(earlier=(*removed.earlier, removed.entry_at) if removed is not None else ())
-        try:
-            pair = _read_pair(w)
-        except release_config.PairMoved as exc:
-            return stale(w, f"{exc}（{_REMAKE}）", None)
-        except GitHubError as exc:
-            detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（自分の項目は外した。入れていない。打ち直せる）: {exc}"
-            return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+        reread = _reread_pair(w, "自分の項目は外した。入れていない。打ち直せる")
+        if isinstance(reread, dict):
+            return reread
+        pair = reread
+
+
+def _reread_pair(w: Waiting, note: str) -> "release_config.ConfigPair | dict":
+    """入れ直しの前に設定の組を読み直す。読めなければ止まる結果（dict）を返す。`note` は読み取りに失敗したときの括弧内の注記。"""
+    try:
+        return _read_pair(w)
+    except release_config.PairMoved as exc:
+        return stale(w, f"{exc}（{_REMAKE}）", None)
+    except GitHubError as exc:
+        detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（{note}）: {exc}"
+        return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
 
 
 class Removed(NamedTuple):
@@ -742,6 +749,17 @@ def _removal_stop(w: Waiting, got: str, why: str) -> Optional[dict]:
     return None
 
 
+def _remove_self(
+    w: Waiting, entry_at: str, records: merge_approval.QueueRecords, reason: str, why: str
+) -> tuple[str, bool, Optional[dict]]:
+    """入れた後の確認で自分の項目を外す。既存の外した記録を確かめ、外し、入れ直しへ進めない結果なら止まる結果を添える。
+
+    外した結果（`github_merge` の定数の値）・外した記録があるか・止まる結果（進めるなら None）を返す。"""
+    written = _removal_written(records, w.bound.approval, entry_at, reason)
+    got, recorded = _self_dequeue(w, entry_at, reason, written)
+    return got, recorded, _removal_stop(w, got, why)
+
+
 def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords) -> AfterCheck:
     """入れた後に前の項目をもう一度読み、設定を変えうる項目があれば自分を外す（入れる前に確かめた後で、先行 PR が入ることがある）。
 
@@ -752,10 +770,8 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
     try:
         found = earlier_entries(w, number, None)
     except GitHubError as exc:
-        written = _removal_written(records, w.bound.approval, entry_at, merge_approval.REMOVED_READ_FAILED)
-        got, _ = _self_dequeue(w, entry_at, merge_approval.REMOVED_READ_FAILED, written)
         why = f"入れた後の先行 PR の確認を読めず（{exc}）、"
-        stop = _removal_stop(w, got, why)
+        got, _, stop = _remove_self(w, entry_at, records, merge_approval.REMOVED_READ_FAILED, why)
         if stop is not None:
             return AfterCheck(stop)
         if got == github_merge.DEQUEUE_MERGED:
@@ -764,10 +780,8 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
         return AfterCheck(_stopped(w, "transient", detail, got))
     if not (found.blocking or found.incomplete):
         return AfterCheck()
-    written = _removal_written(records, w.bound.approval, entry_at, merge_approval.REMOVED_EARLIER)
-    got, recorded = _self_dequeue(w, entry_at, merge_approval.REMOVED_EARLIER, written)
     why = f"入れた後に{_blocker_text(found)}が設定を変えうると分かったので、"
-    stop = _removal_stop(w, got, why)
+    got, recorded, stop = _remove_self(w, entry_at, records, merge_approval.REMOVED_EARLIER, why)
     if stop is not None:
         return AfterCheck(stop)
     if got != github_merge.REMOVED:
@@ -962,13 +976,9 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
 
 def _requeue_self(w: Waiting, until: float) -> dict:
     """別のコマンドが外した後の入れ直し（NDF だけで照らす経路）: 通算の期限を引き継ぎ、入れる前の確認（先行 PR の待ち・追加の種類・方式の記録）へ戻す。"""
-    try:
-        pair = _read_pair(w)
-    except release_config.PairMoved as exc:
-        return stale(w, f"{exc}（{_REMAKE}）", None)
-    except GitHubError as exc:
-        detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（入れていない。打ち直せる）: {exc}"
-        return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+    pair = _reread_pair(w, "入れていない。打ち直せる")
+    if isinstance(pair, dict):
+        return pair
     try:
         return _self_flow(w._replace(deadline=until), pair, True)
     except GitHubError as exc:  # 入れ直した後の失敗かもしれないので、「入れていない」とは言わない
