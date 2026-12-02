@@ -1,6 +1,6 @@
 # #5120: cross-review のラウンドの上限を、実績から決めた既定とプロジェクトの設定で決める（実装計画）
 
-受け入れ条件のハッシュ値: #5120=492fd73b8a18
+受け入れ条件のハッシュ値: #5120=53712b82df02
 
 ## 関連リンク
 - 要求仕様: [issue-5120-requirements.md](./issue-5120-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
