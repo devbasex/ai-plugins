@@ -86,26 +86,22 @@
 
 ## 複数のループを並べる（リレーハブ）
 
-例: 同じコンテナで `l20261031`・`lroot`・`lflow` の 3 本の開発ループを回す。1 つ目の端末で `claude` を打つと、
-今どおり前景でラッパーが動き、そのラッパーが**リレーハブ**を兼ねる。2 つ目の端末で `NDF_RELAY_NAME=lroot claude` を打つと、
-リレーハブが tmux の中に名前つきのラッパー `lroot` を起動し、その端末が結び付く。3 本目は conductor が応答に起動のブロックを置いて始める:
+例: 同じコンテナで `l20261031`・`lroot`・`lflow` の 3 本の開発ループを回す。1 本目は端末で `claude` を打ち、前景でラッパーを動かす。
+残りの 2 本は `ndf relay spawn` で、リレーハブに tmux の中の名前つきのラッパーとして起動させる:
 
-````markdown
-```ndf-spawn lflow
-/goal .ndf/handoff/loop-lflow.md を読んで続ける
+```bash
+ndf relay spawn --name lflow -- "/goal .ndf/handoff/loop-lflow.md を読んで続ける"
 ```
-````
 
 `ndf relay ls` で 3 本の状態と承認待ちが 1 つの表に出て、`ndf relay stop lroot` で 1 本だけを止められる。
 
-並列開発をまとめて始めるときは、起動のブロックを並べずに並列開発計画とスプリント実行計画を書き（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)・
+並列開発をまとめて始めるときは、`ndf relay spawn` を並べずに並列開発計画とスプリント実行計画を書き（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)・
 [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)。スプリント実行計画だけでもよい）、`--parallel <計画名>` でオーガナイザーに起動させる（[parallel.md](parallel.md)）。リリースがレーンどうしでぶつからない。
 
 | 操作 | 効き目 |
 | --- | --- |
-| リレーハブが居るときに端末で `claude` | リレーハブに起動を頼み、tmux の名前つきのラッパーへ結び付く。名前は `NDF_RELAY_NAME`、無ければ `t2`・`t3`… |
+| 端末で `claude` | 前景でラッパーを起動する（`ndf relay run`）。リレーハブへ起動を頼まない |
 | `ndf relay spawn --name <名前> -- <最初の入力>` | 端末の結び付いていない名前つきのラッパーを起動する。最初のセグメントの claude が入力を受け取る |
-| 応答の起動のブロック（情報文字列 `ndf-spawn <名前>`、中身が最初の入力） | Stop hook がリレーハブへリクエストを置く。置いたセグメントは止まらない。1 つの応答に複数置ける |
 | `ndf relay ls` | 名前・動いているか（`running`）・状態（`state`。`running` / `waiting` / `stalled` / `stopped`）・その理由（`reason`）・作業ディレクトリ・起動したときの引数・登録簿にあるか（`registered`）を出す。結果は 1 行の JSON |
 | `tmux -L ndf-lanes attach -t <名前>` | 打った端末をそのラッパーへ結び付ける。端末を閉じてもラッパーは動き続ける |
 | `ndf relay restart <名前>` | 1 本を止め、起動したときの最初の入力と作業ディレクトリで起動し直す。残っていたバックグラウンドの作業は途中で終了し、失われる |
@@ -113,12 +109,13 @@
 
 - **同時に動かす数の上限**: 現在の上限と出所は `ndf relay cap` で確認する。設定が無い場合の上限は 6 本。
   通常の `spawn`（`--replace` なし）と `restart` は、ハブが数える稼働中の名前つきラッパーと、実行中の行を持つレーン（ラッパーが落ちていても数える）を、同じ名前につき 1 本と数える。
-  レーンの名前（`ndf lanes seats` で読む）を読めない場合は、稼働中のラッパーだけで判定し、理由を結果の `warnings` に出す（#4044）。
-  AI の起動（`ndf relay spawn`・`ndf relay restart`・起動のブロック）が上限を超えるときは、理由（上限と動いている名前）を出して終了コード 3 で断る。
-  名前が重なる・名前の形（`^[a-z0-9][a-z0-9_-]{0,31}$`）が違うときも 3。実行中の行を持つレーンの名前の `spawn` も断る（そのレーンは `ndf relay restart <名前>` で起動し直す）
-- **端末で打った `claude`（人の起動）は上限で断らず、上限にも数えない。** 上限を超えていたら
-  `ndf-relay: 同時に動かすラッパーの上限 6 を超えて起動する（動いている: …）` の 1 行を出して起動し、リレーハブの記録
-  （`hub-log.jsonl`）の `started` の行に `over_limit` を残す。一覧（`ndf relay ls`）には出る。`ndf relay restart` で起動し直すと AI の起動として数える
+  レーンの名前は `ndf lanes seats` で読む。結果を取得できなければ、稼働中のラッパーだけで本数を判定し、`warnings` に理由を出す。
+  一部の計画を読めなかった場合は、読めたレーンを数える。バージョン 1 の索引を数えなかった場合は `warnings` に出す（#4044）。
+  `ndf relay spawn` と `ndf relay restart` が上限で断られると、停止理由 `refused`（終了コード 1）と、結果の `items` に数えた本数（`running`）と上限（`cap`）が返る。
+  既に動いている名前と、実行中の行を持つレーンの名前の `spawn` も `refused` で断る（そのレーンは `ndf relay restart <名前>` で起動し直す）。
+  名前の形（`^[a-z0-9][a-z0-9_-]{0,31}$`）が違うときは `invalid`（終了コード 2）で断る
+- **端末で打った `claude`（人の起動）は、リレーハブの上限の判定を通さずに起動する。** 起動後、バージョンを記録した稼働中の
+  ラッパーは、リレーハブが `spawn` や `restart` を判定するときの本数に入る
 - **リレーハブが落ちても**名前つきのラッパーは止まらない（tmux のサーバが親）。次に端末で打った `claude` がリレーハブになる。
   リレーハブが `NDF_RELAY_HUB_WAIT`（既定 10 秒）回答なければ、2 本目は 1 行出して今の前景の起動になる
 - **起動の確かめ**: リレーハブは `spawn`・`restart` でセッションを作った後、`NDF_RELAY_LAUNCH_CHECK`（既定 2 秒）待ってセッションが残っているかを見る。
