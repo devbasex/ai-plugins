@@ -5,7 +5,6 @@
     "ndf.adapters.github",
     "ndf.adapters.github_actions",
     "ndf.adapters.github_pulls",
-    "ndf.adapters.github_rules",
     "ndf.domains.backlog.issues_gh",
     "ndf.domains.backlog.settle",
     "ndf.domains.crossreview.leftover",
