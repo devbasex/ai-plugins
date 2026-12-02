@@ -344,6 +344,14 @@ def test_5099_is_admin_of_an_organization_ruleset_needs_an_active_owner(membersh
     assert github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice") is admin
 
 
+def test_5099_is_admin_does_not_turn_a_token_without_the_members_permission_into_a_non_owner() -> None:
+    """照会の権限が無い（403）ときは、オーナーでないとは言えないので偽にせず GitHubError を投げる（呼び手が要る権限を示す）。"""
+    server = RouteServer({("GET", "/orgs/devbasex/memberships/alice"): [httpx.Response(403, json={"message": "Forbidden"})]})
+    with pytest.raises(github.GitHubError) as caught:
+        github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice")
+    assert caught.value.status == 403
+
+
 def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -> None:
     public = RouteServer({("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "public"})]})
     assert github_rules.workflow_reach(hub(REPO, public), "devbasex/ci") == github_rules.Reach("public", "")

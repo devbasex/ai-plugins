@@ -396,6 +396,13 @@ def render_permission(given: Given) -> str:
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 
 
+def ruleset_store_dir(scope: Scope) -> str:
+    """対象ごとの手元の保存先（`ndf-var` の下の `queue-setup/<リポジトリまたは組織>/<ルールセット ID>`）。会話の回答の原文と
+    変更前の JSON を置く。コメントには、この相対パスだけを載せる（手元の絶対パスを公開先へ出さない）。"""
+    owner = scope.org if scope.org else scope.repo.replace("/", "_")
+    return f"queue-setup/{owner}/{int(scope.ruleset_id)}"
+
+
 def before_disclosable(scope: Scope, repo_private: Optional[bool]) -> bool:
     """変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリのコメントへ書くときだけ真。
     組織のルールセット（公開されていない適用条件や資源 ID を含み得る）・公開のリポジトリ・公開範囲が不明（`None`）は偽で、ハッシュだけを載せる。"""

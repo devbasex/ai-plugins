@@ -806,9 +806,10 @@ def _same_comment(comments: Sequence[rp.CommentEdit], viewer_id: int, body: str)
     return same[-1] if same else None
 
 
-def _post_unchanged(hub: GitHub, number: int, body: str, what: str) -> Any:
-    """本文を変えずにコメントで書く。書く前の検査で本文が変わるなら `precondition`（`comment_unchanged`）で書かない。"""
-    made = Publisher(hub).comment_unchanged(number, body)
+def _post_unchanged(hub: GitHub, number: int, body: str, what: str, pub: Optional[Publisher] = None) -> Any:
+    """本文を変えずにコメントで書く。書く前の検査で本文が変わるなら `precondition`（`comment_unchanged`）で書かない。
+    `pub` を渡せば、その書き手が一度読んだ書き先の公開範囲を使い回す（同じ処理の中で何度も書くときに照会を 1 回にする）。"""
+    made = (pub if pub is not None else Publisher(hub)).comment_unchanged(number, body)
     if made is None:
         raise Stop(
             "precondition", f"comment_unchanged: {what}の本文が書く前の検査で変わるので書かない（内容を確かめて読み取りから打ち直す）"
@@ -930,9 +931,8 @@ def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, 
 
 
 def _original_dir(scope: rp.Scope) -> Path:
-    """会話の回答の原文を置く、追跡しないディレクトリ（`.ndf/var/queue-setup/<リポジトリまたは組織>/<ルールセット ID>`）。"""
-    owner = scope.org if scope.org else scope.repo.replace("/", "_")
-    return places.prepare("ndf-var", Path.cwd()) / "queue-setup" / owner / str(int(scope.ruleset_id))
+    """会話の回答の原文と変更前の JSON を置く、追跡しないディレクトリ（`.ndf/var/` の下の `rp.ruleset_store_dir(scope)`）。"""
+    return places.prepare(places.VAR, Path.cwd()) / rp.ruleset_store_dir(scope)
 
 
 def _keep_original(scope: rp.Scope, change: str, text: str) -> str:

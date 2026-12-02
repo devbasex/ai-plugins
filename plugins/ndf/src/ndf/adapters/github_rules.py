@@ -145,6 +145,18 @@ def need_of(scope: Any) -> str:
     return ORG_ADMIN if scope.org else REPO_ADMIN
 
 
+def token_need_of(scope: Any, access: str) -> str:
+    """ルールセットを読み書きするトークンに要る権限（fine-grained の権限の名前と、その権限を付ける先）。`access` は `read` か `write`。
+    組織のルールセットは組織の権限の `Administration`、リポジトリのルールセットはリポジトリの権限の `Administration` である。"""
+    where = f"組織 {scope.org} の組織の権限" if scope.org else f"リポジトリ {scope.repo} のリポジトリの権限"
+    return f"{where} `Administration: {access}`"
+
+
+def members_need_of(scope: Any) -> str:
+    """組織のオーナーかを照会するトークンに要る権限（`GET /orgs/{org}/memberships/{login}`）。"""
+    return f"組織 {scope.org} の組織の権限 `Members: read`"
+
+
 def read_ruleset(hub: Any, scope: Any) -> dict:
     """ルールセットの本体（`GET`）。辞書でなければ `GitHubError`。権限が無いときの 403・404 も `GitHubError` のまま投げる（呼び手が要る権限を示す）。"""
     got = hub.rest("GET", ruleset_path(scope))
@@ -423,7 +435,8 @@ def comment_edits_of(hub: Any, comments: Sequence[dict]) -> list[dict]:
 
 def is_admin(hub: Any, scope: Any, login: str) -> bool:
     """`login` がルールセットを変えられる管理者か。リポジトリのルールセットは対象のリポジトリの admin 権限、組織のルールセットは
-    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。照会できない（404・403）なら偽。"""
+    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。組織に属さない（404）なら偽。トークンに照会の権限が無い
+    （403）ときは、オーナーでないとは言えないので `GitHubError` のまま投げる（呼び手が `members_need_of` の権限を示す）。"""
     if not login:
         return False
     if not scope.org:
@@ -431,7 +444,7 @@ def is_admin(hub: Any, scope: Any, login: str) -> bool:
     try:
         got = hub.rest("GET", f"/orgs/{quote(scope.org, safe='')}/memberships/{quote(login, safe='')}")
     except GitHubError as exc:
-        if exc.status in (403, 404):
+        if exc.status == 404:
             return False
         raise
     return isinstance(got, dict) and got.get("role") == "admin" and got.get("state") == "active"

@@ -61,6 +61,8 @@ class World:
         self.put_error: Optional[Exception] = None
         self.after_put: Optional[Any] = None
         self.fail_post: Optional[str] = None
+        # コメントを書いた直後に呼ぶ（本文を受ける）。書き込みの直前までに別の管理者の変更を重ねるのに使う
+        self.after_post: Optional[Any] = None
         # 管理者のアカウント（None なら全員）
         self.admins: Optional[set[str]] = None
         self.put_bodies: list[dict] = []
@@ -80,7 +82,10 @@ class SetupHub:
                 raise GitHubError(f"{method} {path}: Server Error", status=502)
             number = int(path.split("/")[-2])
             _add_comment(w, self.repo, number, payload["body"])
-            return {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
+            made = {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
+            if w.after_post is not None:
+                w.after_post(payload["body"])
+            return made
         if method == "GET" and path.startswith(f"/repos/{self.repo}/issues/comments/"):
             cid = int(path.rsplit("/", 1)[-1])
             found = next(

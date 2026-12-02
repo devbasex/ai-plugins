@@ -2,8 +2,9 @@
 
 信用できる許可の記録（`rp.trusted_permission`）があり、変更の識別子が今のルールセットから計算し直した値と同じときだけ書き込む。
 順序は打ち直しの突き合わせ（手順 0）・許可の確かめ（1）・空の差分（2）・B の条件の確かめ直し（3）・変更前の保存（4）・意図の記録（5）・
-書き込み（6）・書き込みの後の読み直し（7）・結果の記録（8）である。手順 6 より前で止まれば書き込みは送らない。書き込みの後に失敗しても、
-同じ `--apply` を打ち直せば、意図の期待値と今の規則を比べて書き込みを送らずに結果だけを書く。
+書き込みの直前の読み直しと書き込み（6）・書き込みの後の読み直し（7）・結果の記録（8）である。手順 6 の書き込みより前で止まれば、
+書き込みは送らない。書き込みの後に失敗しても、同じ `--apply` を打ち直せば、意図の期待値と今のルールセットを比べて、書き込みを送らずに
+結果だけを書く。
 
 読み取り・提示・回答の部品は `ci_setup` が持ち、このモジュールはそれを使う（`ci_setup` からは import しない）。
 """
@@ -21,6 +22,7 @@ from ndf import ci_setup as setup
 from ndf import contracts
 from ndf.adapters import github_rules
 from ndf.adapters.github import GitHub, GitHubError
+from ndf.adapters.publish import Publisher
 from ndf.ci_queue import TOOL
 from ndf.contracts import result
 from ndf.core import places
@@ -35,22 +37,27 @@ _RECORD_MARKS = (rp.PERMISSION_MARK, rp.INTENT_MARK, rp.APPLIED_MARK)
 
 
 class Saved(NamedTuple):
-    """保存した変更前の JSON。`inline` は意図のコメントへ載せる原文（載せないときは空）、`sha256` は原文の SHA-256。"""
+    """保存した変更前の JSON。`path` は手元の絶対パス（結果と停止理由に返す）、`ref` はコメントに載せる作業場所の根からの相対パス、
+    `inline` は意図のコメントへ載せる原文（載せないときは空）、`sha256` は原文の SHA-256。"""
 
     path: str
+    ref: str
     inline: str
     sha256: str
 
 
 class Run(NamedTuple):
-    """1 回の適用の文脈。`on` は記録を書く PR か Issue、`perm` は信用できる許可の記録、`again` は同じ適用を打ち直すコマンド。"""
+    """1 回の適用の文脈。`on` は記録を書く PR か Issue、`again` は同じ適用を打ち直すコマンド、`pub` は意図と結果のコメントを書く
+    書き手（書き先の公開範囲を 1 回だけ読む）、`admin` は管理者かの判定（同じアカウントは 1 回だけ照会する）。"""
 
     hub: GitHub
     on: int
     scope: rp.Scope
     change: str
-    perm: rp.Record
+    shown_hash: str
     again: dict
+    pub: Publisher
+    admin: Callable[[str], bool]
 
 
 def _same_scope(a: Optional[rp.Scope], b: Optional[rp.Scope]) -> bool:
@@ -72,8 +79,9 @@ def _aware_time(value: object) -> Optional[datetime]:
 
 def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]:
     """ゲートの回答の証跡を読んで確かめる（`rp.trusted_permission` の `verify_evidence`）。証跡は PR か Issue のコメントの URL で、
-    回答より前に書かれ、本文に承認者・提示のハッシュか識別子・対象（組織のルールセットは組織、リポジトリのルールセットはリポジトリ）を
-    含むものだけを数える。読めない・形が違う証跡は数えない。"""
+    承認者本人（`by`）が書き、回答より前に書かれ、本文に承認者・提示のハッシュか識別子・対象（組織のルールセットは組織、
+    リポジトリのルールセットはリポジトリ）を含むものだけを数える。本文に承認者の名前があるだけで、別の人が書いた記録は数えない。
+    読めない・形が違う証跡は数えない。"""
 
     def verify(url: str, by: str, shown_hash: str, change: str, scope: rp.Scope, answer: rp.Answer) -> bool:
         m, comment = setup._ON_URL.match(url.strip()), setup._ON_COMMENT.search(url.strip())
@@ -85,10 +93,14 @@ def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp
             return False
         if not isinstance(raw, dict) or not isinstance(raw.get("body"), str):
             return False
+        user = raw.get("user")
+        author = user.get("login") if isinstance(user, dict) else None
         body, made, answered = raw["body"], _aware_time(raw.get("created_at")), _aware_time(answer.created_at)
         named = str(scope.org if scope.org else scope.repo).lower() in body.lower()
         return (
-            made is not None
+            isinstance(author, str)
+            and author.lower() == by.lower()
+            and made is not None
             and answered is not None
             and made < answered
             and by in body
@@ -97,6 +109,19 @@ def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp
         )
 
     return verify
+
+
+def _admin_check(hub: GitHub, scope: rp.Scope) -> Callable[[str], bool]:
+    """ルールセットの管理者かの判定（`github_rules.is_admin`）。打ち直しの突き合わせと許可の確かめで同じアカウントを照会し直さない。"""
+    sib = setup._sibling(hub, scope.repo)
+    seen: dict[str, bool] = {}
+
+    def check(login: str) -> bool:
+        if login not in seen:
+            seen[login] = github_rules.is_admin(sib, scope, login)
+        return seen[login]
+
+    return check
 
 
 def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.CommentEdit]:
@@ -110,14 +135,16 @@ def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.Commen
         raise setup.Stop("github", f"{hub.repo}#{on} の許可と適用の記録を読み切れないので、ルールセットを書かない（{exc}）") from None
 
 
-def _trusted_permission(hub: GitHub, rows: Sequence[rp.CommentEdit], shown_hash: str, change: str, scope: rp.Scope) -> Optional[rp.Record]:
-    """信用できる許可の記録（`rp.trusted_permission`。書き手と承認者がルールセットの管理者か、ゲートの証跡を読んで確かめる）。"""
-    sib = setup._sibling(hub, scope.repo)
+def _trusted_permission(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[rp.Record]:
+    """信用できる許可の記録（`rp.trusted_permission`。書き手と承認者がルールセットの管理者か、ゲートの証跡を読んで確かめる）。
+    組織のオーナーかを照会する権限がトークンに無ければ（403）、許可が無いとは言わず、要る権限を示して `github` で止まる。"""
     try:
-        return rp.trusted_permission(
-            rows, shown_hash, change, scope, lambda login: github_rules.is_admin(sib, scope, login), _evidence_checker(hub)
-        )
+        return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin, _evidence_checker(run.hub))
     except GitHubError as exc:
+        if exc.status == 403 and run.scope.org:
+            need = github_rules.members_need_of(run.scope)
+            detail = f"許可を書いた人と承認者が組織 {run.scope.org} のオーナーかを照会できない（403）。ルールセットは変えていない"
+            raise setup.Stop("github", f"{detail}。トークンに {need} が要る。権限を整えてから同じ --apply を打ち直す") from None
         raise setup.Stop("github", f"許可を書いた人と承認者の権限を読めない（{exc}）。ルールセットは変えていない") from None
 
 
@@ -128,36 +155,66 @@ def _applied_result(change: str, source: str, url: str, before: str) -> dict:
     return result.result(TOOL, result.OK, summary, outputs=outputs)
 
 
-def _record_applied(run: Run, before: str, source: str) -> dict:
-    """結果のコメントを書き、`outputs.applied` を返す。書けなければ `transient`（打ち直しは書き込みを送らず、結果だけを書く）。"""
+def _record_applied(run: Run, perm: rp.Record, saved: Saved, source: str) -> dict:
+    """結果のコメントを書き、`outputs.applied` を返す。書けなければ `transient`（打ち直しは書き込みを送らず、結果だけを書く）。
+    コメントには変更前の JSON の相対パスを、`outputs.applied.before` には手元の絶対パスを載せる。"""
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    body = rp.render_applied(rp.Applied(run.scope, run.change, run.perm.url, run.perm.raw(rp.ROUTE), before, at, source))
+    body = rp.render_applied(rp.Applied(run.scope, run.change, perm.url, perm.raw(rp.ROUTE), saved.ref, at, source))
     try:
-        made = setup._post_unchanged(run.hub, run.on, body, "結果")
+        made = setup._post_unchanged(run.hub, run.on, body, "結果", run.pub)
     except GitHubError as exc:
         detail = f"ルールセットは変えたが、結果のコメントを書けない（{exc}）。同じ --apply で結果だけを書く"
         raise setup.Stop("transient", detail, run.again) from None
-    return _applied_result(run.change, source, made.url, before)
+    return _applied_result(run.change, source, made.url, saved.path)
+
+
+def _expected_digest(ruleset: dict) -> str:
+    """意図の期待値: 書き込みの本体として比べる項目（`_writable`）全体のハッシュ。規則だけでなく、有効かどうか（`enforcement`）・
+    適用条件・迂回の設定も含めるので、手順 7 の書き込みの後の突き合わせと同じ状態のときだけ打ち直しが適用済みと見なす。"""
+    return rp.ruleset_digest(_writable(ruleset), 64)
+
+
+def _intent_permissions(run: Run, rows: Sequence[rp.CommentEdit], viewer: int) -> list[str]:
+    """実行アカウントが書いた、この変更と対象の意図が参照する許可の URL（新しい意図の順。重複は除く）。"""
+    urls: list[str] = []
+    for c in sorted(rows, key=lambda r: r.comment_id, reverse=True):
+        rec = rp.parse_ruleset_record(c.body, rp.INTENT_MARK) if c.author_id == viewer else None
+        if rec is not None and rec.fields[rp.ID] == run.change and rec.fields[rp.PERMISSION] not in urls:
+            urls.append(rec.fields[rp.PERMISSION])
+    return urls
 
 
 def _already_applied(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[dict]:
-    """打ち直しの突き合わせ（手順 0）。信用する意図があり、今の規則のハッシュが意図の期待値と同じなら、書き込まずに結果を返す。
+    """打ち直しの突き合わせ（手順 0）。信用する意図があり、その意図が参照した許可が今も信用でき、今のルールセットが意図の期待値と
+    同じなら、書き込まずに結果を返す。後から同じ提示への別の許可が記録されても、意図が実際に参照した許可で確かめる。
     結果のコメントが既にあればそれを、無ければ観測した結果（`observed`）を書く。当たらなければ None（手順 1 から行う）。"""
     viewer = run.hub.viewer().account_id
-    intent = rp.trusted_record(rows, rp.INTENT_MARK, viewer, run.change, run.scope, run.perm.url)
-    if intent is None or rp.rules_hash(setup._rules_of(setup._read_scope(run.hub, run.scope))) != intent.raw(rp.EXPECTED):
+    current: Optional[str] = None
+    for url in _intent_permissions(run, rows, viewer):
+        intent = rp.trusted_record(rows, rp.INTENT_MARK, viewer, run.change, run.scope, url)
+        perm = _trusted_permission(run, [c for c in rows if c.url == url]) if intent is not None else None
+        if intent is None or perm is None:
+            continue
+        if current is None:
+            current = _expected_digest(setup._read_scope(run.hub, run.scope))
+        if current != intent.raw(rp.EXPECTED):
+            continue
+        name = f"{run.change}-before.json"
+        saved = Saved(str(setup._original_dir(run.scope) / name), intent.raw(rp.BEFORE_PATH), "", intent.raw(rp.BEFORE_SHA))
+        done = rp.trusted_record(rows, rp.APPLIED_MARK, viewer, run.change, run.scope, url)
+        if done is not None:
+            return _applied_result(run.change, done.raw(rp.SOURCE), done.url, saved.path)
+        return _record_applied(run, perm, saved, OBSERVED)
+    return None
+
+
+def _repo_private(run: Run) -> Optional[bool]:
+    """書き先（`hub.repo`）が非公開か（社内は非公開でないとする）。組織のルールセットは原文を載せないので読まない（None）。
+    読むときは意図と結果を書く `run.pub` の公開範囲を使い、同じ値を照会し直さない。読めなければ None（変更前の JSON をコメントへ載せない）。"""
+    if run.scope.org:
         return None
-    before = intent.raw(rp.BEFORE_PATH)
-    done = rp.trusted_record(rows, rp.APPLIED_MARK, viewer, run.change, run.scope, run.perm.url)
-    if done is not None:
-        return _applied_result(run.change, done.raw(rp.SOURCE), done.url, before)
-    return _record_applied(run, before, OBSERVED)
-
-
-def _repo_private(hub: GitHub) -> Optional[bool]:
-    """書き先（`hub.repo`）が非公開か（社内は非公開でないとする）。読めなければ None（変更前の JSON をコメントへ載せない）。"""
     try:
-        seen = hub.visibilities([hub.repo]).get(hub.repo)
+        seen = run.pub.visibility()
     except GitHubError:  # noqa: NDF401 ネットワーク: 公開範囲が不明なら原文を載せない側に倒す
         return None
     return seen == "PRIVATE" if seen != "UNKNOWN" else None
@@ -167,12 +224,14 @@ def _save_before(scope: rp.Scope, change: str, ruleset: dict, disclosable: bool)
     """変更前の JSON を本人だけが読めるローカルのファイル（`<識別子>-before.json`）へ保存し、意図のコメントへ載せる形を返す。
     原文を載せるのは、`disclosable`（`rp.before_disclosable`）が真で、上限の文字数に収まるときだけ。保存できなければ `transient`。"""
     text = json.dumps(ruleset, ensure_ascii=False, indent=2, sort_keys=True)
+    name = f"{change}-before.json"
     try:
-        path = setup._private_file(scope, f"{change}-before.json", text)
+        path = setup._private_file(scope, name, text)
     except (OSError, places.PlaceError) as exc:
         raise setup.Stop("transient", f"変更前のルールセットの JSON を保存できない（{exc}）。ルールセットは変えていない") from None
     inline = text if disclosable and len(text) <= _INLINE_LIMIT else ""
-    return Saved(path, inline, hashlib.sha256(text.encode()).hexdigest())
+    ref = f"{places.relpath(places.VAR)}/{rp.ruleset_store_dir(scope)}/{name}"
+    return Saved(path, ref, inline, hashlib.sha256(text.encode()).hexdigest())
 
 
 def _intent(run: Run, rows: Sequence[rp.CommentEdit], intent: rp.Intent) -> str:
@@ -182,7 +241,7 @@ def _intent(run: Run, rows: Sequence[rp.CommentEdit], intent: rp.Intent) -> str:
     if before is not None:
         return before.url
     try:
-        return setup._post_unchanged(run.hub, run.on, body, "意図").url
+        return setup._post_unchanged(run.hub, run.on, body, "意図", run.pub).url
     except GitHubError as exc:
         raise setup.Stop("transient", f"適用の意図のコメントを書けない（{exc}）。ルールセットは変えていない", run.again) from None
 
@@ -192,15 +251,30 @@ def _writable(ruleset: dict) -> dict:
     return {k: ruleset[k] for k in ("name", "target", "enforcement", "bypass_actors", rp.CONDITIONS, "rules") if k in ruleset}
 
 
+def _unchanged_since(run: Run, base: dict) -> None:
+    """書き込みの直前に読み直し、識別子を計算したときのルールセット（`base`）から変わっていないかを確かめる。PUT は規則の配列全体を
+    置き換えるので、間に別の管理者が足した規則は、書き込みの後の突き合わせでも変更前の JSON でも見つからないまま消える。変わっていれば
+    書き込まずに `precondition`。読めなければ `transient`（書き込まない）。"""
+    try:
+        now = github_rules.read_ruleset(run.hub, run.scope)
+    except GitHubError as exc:
+        raise setup.Stop(
+            "transient", f"書き込みの直前にルールセットを読み直せない（{exc}）。ルールセットは変えていない", run.again
+        ) from None
+    if _writable(now) != _writable(base):
+        detail = "識別子を計算した後に、ルールセットが別の変更で変わった。ルールセットは変えていない"
+        raise setup.Stop("precondition", f"{detail}。読み取りから提示し直す")
+
+
 def _put(run: Run, body: dict) -> None:
-    """書き込み（手順 6）。権限が無ければ要る権限を、GitHub が断れば応答を停止理由に書く。"""
+    """書き込み（手順 6）。権限が無ければ要る役割とトークンの権限を、GitHub が断れば応答を停止理由に書く。"""
     path = github_rules.ruleset_path(run.scope)
     try:
         github_rules.put_ruleset(run.hub, run.scope, _writable(body))
     except GitHubError as exc:
         if exc.status in (401, 403, 404):
-            need = github_rules.need_of(run.scope)
-            detail = f"ルールセット {path} を書き換えられない（{exc.status}）。ルールセットは変えていない。トークンに {need} の権限が要る"
+            role, token = github_rules.need_of(run.scope), github_rules.token_need_of(run.scope, "write")
+            detail = f"ルールセット {path} を書き換えられない（{exc.status}）。ルールセットは変えていない。{role}の役割と、トークンに {token} の権限が要る"
             raise setup.Stop("github", f"{detail}。権限を整えてから同じ --apply を打ち直す") from None
         if exc.status == 422:
             raise setup.Stop("refused", f"GitHub がルールセット {path} の更新を断った（{exc}）。ルールセットは変えていない") from None
@@ -209,14 +283,15 @@ def _put(run: Run, body: dict) -> None:
         ) from None
 
 
-def _write(run: Run, change: setup.Change, rows: Sequence[rp.CommentEdit]) -> dict:
-    """手順 4〜8: 変更前の保存・意図の記録・書き込み・書き込みの後の読み直し・結果の記録。基準は識別子を計算したときに読んだ
-    ルールセット（`change.base`）で、書き込みの本体もそこから組む（保存した古い JSON を書き戻さない）。"""
+def _write(run: Run, perm: rp.Record, change: setup.Change, rows: Sequence[rp.CommentEdit]) -> dict:
+    """手順 4〜8: 変更前の保存・意図の記録・書き込みの直前の読み直しと書き込み・書き込みの後の読み直し・結果の記録。基準は識別子を
+    計算したときに読んだルールセット（`change.base`）で、書き込みの本体もそこから組む（保存した古い JSON を書き戻さない）。"""
     assert change.base is not None
     body = github_rules.with_rules(change.base, change.added, change.removed)
-    saved = _save_before(run.scope, run.change, change.base, rp.before_disclosable(run.scope, _repo_private(run.hub)))
-    intent = rp.Intent(run.scope, run.change, rp.rules_hash(setup._rules_of(body)), saved.path, saved.sha256, run.perm.url, saved.inline)
+    saved = _save_before(run.scope, run.change, change.base, rp.before_disclosable(run.scope, _repo_private(run)))
+    intent = rp.Intent(run.scope, run.change, _expected_digest(body), saved.ref, saved.sha256, perm.url, saved.inline)
     intent_url = _intent(run, rows, intent)
+    _unchanged_since(run, change.base)
     _put(run, body)
     try:
         after = github_rules.read_ruleset(run.hub, run.scope)
@@ -226,7 +301,17 @@ def _write(run: Run, change: setup.Change, rows: Sequence[rp.CommentEdit]) -> di
         where = saved.path + (f" と意図のコメント {intent_url}" if saved.inline else "")
         detail = "書き換えた後のルールセットが、足した規則のほかにも変更前と違う（別の管理者の変更と重なったおそれがある）"
         raise setup.Stop("precondition", f"{detail}。自動では戻さない。変更前の JSON は {where} にある")
-    return _record_applied(run, saved.path, APPLIED)
+    return _record_applied(run, perm, saved, APPLIED)
+
+
+def _current_pin(hub: GitHub, target: setup.Target, shown: rp.Record) -> setup.Target:
+    """固定先の SHA を、提示に載った値でなく今の値にする。提示の後に固定先のファイルが変わっていれば、計算し直した識別子が
+    許可した識別子と合わなくなり、`_wanted` が書き込まずに止める（承認していないワークフローを組織のルールセットへ固定しない）。
+    固定先を伏せた提示は、`resolve_target` が既に今の SHA を読んでいるので読み直さない。"""
+    pin = shown.raw(rp.PIN_REPO)
+    if not (target.workflow_repo and target.workflow_path and pin) or rp.pin_repo_hidden(shown.lossless(rp.PIN_REPO)):
+        return target
+    return target._replace(workflow_sha=setup._latest_sha(hub, target.workflow_repo, target.workflow_path))
 
 
 def apply(hub: GitHub, args: argparse.Namespace) -> dict:
@@ -237,17 +322,20 @@ def apply(hub: GitHub, args: argparse.Namespace) -> dict:
     scope = rp.record_scope(shown)
     assert scope is not None
     rows = _apply_records(hub, int(args.on_number), presented.created_at)
-    perm = _trusted_permission(hub, rows, rp.presentation_hash(presented.body), args.change, scope)
+    again = setup._apply_command(args, shown, scope)
+    shown_hash = rp.presentation_hash(presented.body)
+    run = Run(hub, int(args.on_number), scope, args.change, shown_hash, again, Publisher(hub), _admin_check(hub, scope))
+    done = _already_applied(run, rows)
+    if done is not None:
+        return done
+    perm = _trusted_permission(run, rows)
     if perm is None:
         detail = (
             f"変更 {args.change} の、信用できる許可の記録が無い（未編集で、書き手と承認者が管理者で、提示のハッシュと識別子が合う回答）"
         )
         raise setup.Stop("precondition", f"{detail}。提示から許可を取り直す")
-    run = Run(hub, int(args.on_number), scope, args.change, perm, setup._apply_command(args, shown, scope))
-    done = _already_applied(run, rows)
-    if done is not None:
-        return done
+    target = _current_pin(hub, target, shown)
     change = setup._wanted(target, setup.survey_setup(hub, target), args.change)
     if change.kind != shown.raw(rp.KIND) or not _same_scope(change.scope, scope) or change.base is None:
         raise setup.Stop("precondition", f"変更 {args.change} の種類か対象が、許可した提示と違う。提示から許可を取り直す")
-    return _write(run, change, rows)
+    return _write(run, perm, change, rows)

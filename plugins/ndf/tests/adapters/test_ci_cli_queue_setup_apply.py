@@ -17,7 +17,20 @@ from ndf.adapters.github import GitHubError, Viewer
 from ndf.contracts import causes
 from ndf.core import ruleset_permission as rp
 
-from .test_ci_cli_queue_setup import ORG_ARGS, REPO, World, _add_comment, _changes, _chat, _present_b, _world, make_run
+from .test_ci_cli_queue_setup import (
+    ORG_ARGS,
+    PIN_SHA,
+    PINNED,
+    REPO,
+    SetupHub,
+    World,
+    _add_comment,
+    _changes,
+    _chat,
+    _present_b,
+    _world,
+    make_run,
+)
 
 
 @pytest.fixture
@@ -64,6 +77,9 @@ def test_5099_apply_writes_change_a_only_after_a_trusted_permission_and_records_
     rec = rp.parse_ruleset_record(applied, rp.APPLIED_MARK)
     assert rec is not None and rec.raw(rp.SOURCE) == rp.APPLIED and rec.raw(rp.ROUTE) == rp.CHAT
     assert "変更前の JSON" in intent  # 非公開のリポジトリのルールセットは、原文を折りたたみで載せる
+    # コメントには作業場所の根からの相対パスだけを載せ、手元の絶対パスは結果だけに返す（公開先の伏せ字の検査で止まらない）
+    for body in (intent, applied):
+        assert str(tmp_path) not in body and f".ndf/var/queue-setup/o_r/7/{change}-before.json" in body
     got = out["outputs"]["applied"]
     assert got["change"] == change and got["source"] == rp.APPLIED and got["before"] == str(saved)
     assert "--apply" not in out.get("next", {}).get("argv", [])
@@ -137,6 +153,7 @@ def test_5099_a_refused_write_keeps_the_ruleset_and_names_the_permission_needed(
     assert _grouping(world) == "HEADGREEN" and _bodies(world, rp.APPLIED_MARK) == []
     detail = out["cause"]["detail"]
     assert ("リポジトリの管理者" in detail) is (kind == "github") and ("bad rule" in detail) is (kind == "refused")
+    assert ("Administration: write" in detail and REPO in detail) is (kind == "github")
     assert "画面" not in detail and "merge" not in str(out.get("next", ""))
 
 
@@ -147,6 +164,24 @@ def test_5099_a_write_overlapping_another_change_stops_without_restoring_and_nam
     assert code == causes.exit_code("precondition")
     assert str(tmp_path / f"{change}-before.json") in out["cause"]["detail"]
     assert len(_puts(world)) == 1 and _bodies(world, rp.APPLIED_MARK) == []
+    # 打ち直しても、規則が同じだけでは適用済みとしない（無効にされたルールセットを、済んだと記録しない）
+    code, _ = run(world, *apply)
+    assert code == causes.exit_code("precondition")
+    assert len(_puts(world)) == 1 and _bodies(world, rp.APPLIED_MARK) == []
+
+
+def test_5099_a_change_made_after_the_identifier_was_computed_stops_before_the_write(run) -> None:
+    """識別子を計算した後（意図を書いた後）に別の管理者が規則を足したら、PUT を送らない（足された規則を上書きで消さない）。"""
+    world, apply, _ = _permitted_a(run)
+
+    def meddle(body: str) -> None:
+        if body.startswith(rp.INTENT_MARK):
+            world.routes[("GET", f"/repos/{REPO}/rulesets/7")]["rules"].append({"type": "deletion"})
+
+    world.after_post = meddle
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("precondition") and _puts(world) == []
+    assert {"type": "deletion"} in world.routes[("GET", f"/repos/{REPO}/rulesets/7")]["rules"]
 
 
 def test_5099_a_failure_after_the_write_is_resumed_by_recording_only_the_result(run) -> None:
@@ -164,6 +199,28 @@ def test_5099_a_failure_after_the_write_is_resumed_by_recording_only_the_result(
     assert rec is not None and rec.raw(rp.SOURCE) == "observed" and out["outputs"]["applied"]["source"] == "observed"
 
 
+def test_5099_a_newer_permission_does_not_hide_the_finished_apply(run) -> None:
+    """適用の後に同じ提示への別の有効な許可が記録されても、打ち直しは意図が参照した許可で適用済みを突き合わせし、書き込みを送らない。"""
+    world = _world("HEADGREEN")
+    _, read = run(world, "--repo", REPO)
+    change = _changes(read)["A"]
+    _, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
+    _, first = run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
+    apply = list(first["next"]["argv"][3:])
+    world.fail_post = rp.APPLIED_MARK
+    run(world, *apply)
+    world.fail_post = None
+    later = [*_chat(shown, change)[:-1], "2026-12-02T11:00:00+09:00"]
+    code, second = run(world, *shown["next"]["argv"][3:], *later)
+    assert code == 0 and second["outputs"]["permission"] != first["outputs"]["permission"]
+    code, out = run(world, *apply)
+    assert code == 0, out
+    assert len(_puts(world)) == 1
+    (applied,) = _bodies(world, rp.APPLIED_MARK)
+    rec = rp.parse_ruleset_record(applied, rp.APPLIED_MARK)
+    assert rec is not None and rec.raw(rp.PERMISSION) == first["outputs"]["permission"]
+
+
 def test_5099_failing_to_save_the_before_json_or_the_intent_sends_no_write(run, monkeypatch, tmp_path) -> None:
     world, apply, _ = _permitted_a(run)
     world.fail_post = rp.INTENT_MARK
@@ -177,22 +234,30 @@ def test_5099_failing_to_save_the_before_json_or_the_intent_sends_no_write(run, 
     assert code == causes.exit_code("transient") and _puts(world) == []
 
 
-def _gate_permission(run, world: World, evidence_body: str) -> list[str]:
+def _gate_permission(run, world: World, evidence_body: str, author: Viewer = Viewer("alice", 5)) -> list[str]:
     _, read = run(world, "--repo", REPO)
     change = _changes(read)["A"]
     _, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
     digest = shown["outputs"]["presentation"]["hash"]
-    record = _add_comment(world, REPO, 5, evidence_body.format(digest=digest, change=change), Viewer("alice", 5))
+    record = _add_comment(world, REPO, 5, evidence_body.format(digest=digest, change=change), author)
     gate = ("--by", "alice", "--route", "design_gate", "--evidence", record["url"])
     code, out = run(world, *shown["next"]["argv"][3:], *gate)
     assert code == 0, out
     return list(out["next"]["argv"][3:])
 
 
-@pytest.mark.parametrize(("evidence", "written"), [(f"alice は {REPO} の変更 {{change}} を承認する", True), ("alice は承認する", False)])
-def test_5099_a_gate_permission_counts_only_when_its_evidence_names_the_change_and_the_target(run, evidence, written) -> None:
+@pytest.mark.parametrize(
+    ("evidence", "author", "written"),
+    [
+        (f"alice は {REPO} の変更 {{change}} を承認する", "alice", True),
+        ("alice は承認する", "alice", False),
+        (f"alice は {REPO} の変更 {{change}} を承認する", "bob", False),  # 承認者の名前を挙げただけの、別の人の記録
+    ],
+)
+def test_5099_a_gate_permission_counts_only_when_its_evidence_names_the_change_and_the_target(run, evidence, author, written) -> None:
+    """ゲートの証跡は、承認者本人が書き、変更と対象を挙げた記録だけを数える。"""
     world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, evidence)
+    apply = _gate_permission(run, world, evidence, Viewer(author, 5 if author == "alice" else 6))
     code, _ = run(world, *apply)
     assert (code == 0) is written and bool(_puts(world)) is written
 
@@ -234,3 +299,52 @@ def test_5099_a_permission_for_change_a_does_not_write_change_b(run) -> None:
     apply[apply.index("--change") + 1] = _changes(full)["B"]
     code, _ = run(world, *apply)
     assert code == causes.exit_code("precondition") and _puts(world) == []
+
+
+def _permitted_b(run, world: World) -> list[str]:
+    """B を提示して会話で許可し、適用のコマンドの引数を返す。"""
+    shown = _present_b(run, world)
+    (b,) = run(world, *ORG_ARGS)[1]["outputs"]["changes"]
+    statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], b["change"], rp.Scope(REPO, "o", 70), "alice")
+    chat = ("--by", "alice", "--route", "chat", "--quote", statement, "--answered-at", "2026-12-02T10:00:00+09:00")
+    code, permitted = run(world, *shown["next"]["argv"][3:], *chat)
+    assert code == 0, permitted
+    return list(permitted["next"]["argv"][3:])
+
+
+def test_5099_an_unreadable_org_membership_names_the_members_permission_instead_of_a_missing_permission(run) -> None:
+    """組織のオーナーかを照会する権限がトークンに無い（403）ときは、許可が無いと言わず、組織の Members: read を示す。"""
+    world = _world("ALLGREEN", org=True)
+    _org_admins(world)
+    apply = _permitted_b(run, world)
+    for login in ("ndf-bot", "alice"):
+        world.routes[("GET", f"/orgs/o/memberships/{login}")] = GitHubError("Forbidden", status=403)
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("github") and "Members: read" in out["cause"]["detail"]
+    assert "取り直す" not in out["cause"]["detail"] and _puts(world) == []
+
+
+def test_5099_a_pinned_workflow_changed_after_the_permission_is_not_written(run) -> None:
+    """固定先を開示した B で、許可の後に固定先のファイルが変わったら、提示の SHA で書かずに止まる。"""
+    world = _world("ALLGREEN", org=True)
+    world.routes[("GET", f"/repos/{PINNED}")]["visibility"] = "public"
+    _org_admins(world)
+    apply = _permitted_b(run, world)
+    assert PIN_SHA in world.comments[(REPO, 5)][0]["body"]
+    world.routes[("GET", f"/repos/{PINNED}/commits")] = [{"sha": "b" * 40}]
+    code, _ = run(world, *apply)
+    assert code == causes.exit_code("precondition") and _puts(world) == []
+
+
+def test_5099_applying_change_b_reads_no_visibility_for_the_comments(run, monkeypatch) -> None:
+    """組織のルールセットの適用は、変更前の JSON をコメントへ載せないので、そのための公開範囲を読まない。意図と結果のコメントは
+    書き先の公開範囲を 1 回だけ読む。"""
+    world = _world("ALLGREEN", org=True)
+    _org_admins(world)
+    apply = _permitted_b(run, world)
+    asked: list[list[str]] = []
+    original = SetupHub.visibilities
+    monkeypatch.setattr(SetupHub, "visibilities", lambda self, repos: asked.append(sorted(repos)) or original(self, repos))
+    code, out = run(world, *apply)
+    assert code == 0, out
+    assert asked.count([REPO]) == 1

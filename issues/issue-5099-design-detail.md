@@ -424,7 +424,7 @@ plugins/ndf/
 | `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent, may_disclose: bool = False) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前のハッシュ・許可の URL）を組む。変更前の JSON の原文は、`may_disclose`（`before_disclosable` の結果）が真で、渡されたときだけ折りたたみで載せる。既定は載せず、原文は保存先（アクセスを制限したローカル）に残す |
 | `render_applied` | `core/ruleset_permission.py` | 新設 | `(applied: Applied) -> str` | 結果のコメント（対象・識別子・許可の URL・`route`・変更前の保存先・時刻・`source`）を組む |
 | `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | 本文の先頭にあるマーカーを確認し、各欄の値を `Record.fields` に格納する。先頭がマーカーでない・必須の欄が無いときは `None`。外部から得た値は `_code_span` 形式（コードスパンに入れた JSON）で記録するので、呼び手は `Record.lossless`（文字列）・`Record.data`（配列・オブジェクト）で元の値を取り出す（`fields` の値をそのままパスや規則として使わない）。対象の名前（`リポジトリ`・`組織`）も同じ形で、`record_scope` が戻す |
-| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool], verify_evidence: Optional[Callable[[str, str, str, str, Scope, Answer], bool]] = None) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。`chat` は、抜粋が承認の文（`approval_statement`）と決めた形式の日時の 2 行で、原文のハッシュがあるものだけを数える（空白だけ・承認でない・別の提示や対象の文は数えない）。ゲートは `verify_evidence(証跡の URL, 承認者, 提示のハッシュ, 識別子, 対象, 回答)` が真のものだけを数え、渡されなければ、また回答の作成時刻が無ければ数えない（`回答` は判定中の回答コメントの ID・URL・作成時刻・経路で、同じ証跡を指す回答が複数あっても区別できる。呼び手が証跡を読み、回答より前からある人の承認の記録に承認者・提示のハッシュか識別子・対象があることを確認する）。新しい順に権限を判定して最初の有効な回答で終わり、同じアカウントの判定は 1 回の呼び出しの中で使い回す |
+| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool], verify_evidence: Optional[Callable[[str, str, str, str, Scope, Answer], bool]] = None) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。`chat` は、抜粋が承認の文（`approval_statement`）と決めた形式の日時の 2 行で、原文のハッシュがあるものだけを数える（空白だけ・承認でない・別の提示や対象の文は数えない）。ゲートは `verify_evidence(証跡の URL, 承認者, 提示のハッシュ, 識別子, 対象, 回答)` が真のものだけを数え、渡されなければ、また回答の作成時刻が無ければ数えない（`回答` は判定中の回答コメントの ID・URL・作成時刻・経路で、同じ証跡を指す回答が複数あっても区別できる。呼び手が証跡を読み、回答より前からある人の承認の記録で、承認者本人が書き、承認者・提示のハッシュか識別子・対象があることを確認する。本文に承認者の名前があるだけの、別の人が書いた記録は数えない）。新しい順に権限を判定して最初の有効な回答で終わり、同じアカウントの判定は 1 回の呼び出しの中で使い回す |
 | `trusted_record` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], mark: str, viewer_id: int, change: str, scope: Scope, permission_url: str) -> Optional[Record]` | 意図・結果のコメントのうち、実行アカウントが書いた・未編集・対象と識別子と許可の URL が一致するもの |
 
 型（同じファイルに置く）:
@@ -583,7 +583,7 @@ B5 では、変更 B が当たるリポジトリごとに、`ndf-release-config`
 | `answer` | `ci_setup.py` | 新設 | `(hub: GitHub, args: argparse.Namespace, shown: Record) -> dict` | 経路ごとの必須の引数を確かめ、回答のコメントを書き、その URL を返す |
 | `apply` | `ci_setup.py` | 新設 | `(hub: GitHub, args: argparse.Namespace) -> dict` | 打ち直しの照合、許可の照合、変更前の保存、意図の記録、書き込み、書き込み後の照合、結果の記録を順に行う |
 | `_resume` | `ci_setup.py` | 新設 | `(hub: GitHub, target: Target, comments: Sequence[CommentEdit], change: str) -> Optional[dict]` | 信用する意図があり、今の規則のハッシュが期待値と同じなら、書き込まずに結果の記録だけを書く |
-| `_save_before` | `ci_setup.py` | 新設 | `(target: Target, change: str, ruleset: dict) -> Saved` | 変更前の JSON をローカルへ保存し、コメントへ載せる形（本文かハッシュ）を返す |
+| `_save_before` | `ci_setup.py` | 新設 | `(target: Target, change: str, ruleset: dict) -> Saved` | 変更前の JSON をローカルへ保存し、コメントへ載せる形（本文かハッシュ）を返す。コメントに載せる保存先は、作業場所の根からの相対パス（`.ndf/var/queue-setup/…`）にする。手元の絶対パス（`/home/…` など）は公開のリポジトリで伏せ字の検査に掛かり、意図のコメントを書けなくなるので、結果の `outputs.applied.before` と停止理由だけに返す |
 | `_parser` | `ci_cli.py` | 変更 | （変えない） | これまでは 4 つのサブコマンドを登録した。この設計では `add_queue_setup` も呼ぶ |
 | `ruleset_path` | `github_rules.py` | 新設 | `(scope: Scope) -> str` | `/orgs/{org}/rulesets/{id}` か `/repos/{repo}/rulesets/{id}` |
 | `read_ruleset`・`put_ruleset` | `github_rules.py` | 新設 | `(hub, scope) -> dict`・`(hub, scope, body: dict) -> dict` | ルールセットの読み取りと、規則の配列全体を置き換える更新 |
@@ -592,7 +592,7 @@ B5 では、変更 B が当たるリポジトリごとに、`ndf-release-config`
 | `with_rules` | `github_rules.py` | 新設 | `(ruleset: dict, added: Sequence[dict]) -> dict` | 今のルールセットに、足す規則だけを加えた本体（同じ種類の規則は置き換え、ほかは変えない） |
 | `comments_since` | `github_rules.py` | 新設 | `(hub: GitHub, number: int, since: str = "") -> list[dict]` | PR か Issue のコメントを REST の形で古い順に読む。`since` を渡せば、その時刻より後に作成か更新されたコメントだけを GitHub が返す。`github.list-pages` のページ数を超えたら `GitHubError`（呼び手は、見つからなかったとは扱わずに止まる）。要求数は「提示の打ち直しの確かめの要求数」のとおり |
 | `comment_edits_of` | `github_rules.py` | 新設 | `(hub: GitHub, comments: Sequence[dict]) -> list[dict]` | REST で読んだコメントの `node_id` で、GraphQL の `nodes` から `lastEditedAt`・`includesCreatedEdit`・`createdAt` を読む（100 件ごとに 1 回。空なら要求しない）。`createdAt` は `CommentEdit.created_at` に入れる。`createdAt` が返らないコメントは `created_at` を `None` にして渡す（ゲートの回答としては数えられず、会話の回答の判定には影響しない） |
-| `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか |
+| `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか。組織に属さない（404）なら偽にする。トークンに照会の権限が無い（403）ときは、オーナーでないとは言えないので偽にせず `GitHubError` を投げる。`apply` はこれを、許可が無いとは報告せず、組織の権限 `Members: read` が要ることを停止理由に書いて `github` で止まる |
 | `workflow_reach` | `github_rules.py` | 新設 | `(hub: GitHub, repo: str) -> Reach` | 固定先の公開・非公開と、Actions の共有設定を読む（B4） |
 
 型（`ci_setup.py`）:
@@ -619,13 +619,13 @@ B5 では、変更 B が当たるリポジトリごとに、`ndf-release-config`
 
 | 手順 | 条件 | 結果 |
 | --- | --- | --- |
-| 0 | 信用する意図があり、今の規則のハッシュが期待値と同じ | `_resume`（書き込まない）。結果のコメントが既にあれば何もせず同じ結果を返し、無ければ `source: observed` で書く |
+| 0 | 信用する意図があり、その意図が参照した許可が今も信用でき、今のルールセットのハッシュが期待値と同じ。期待値は、規則だけでなく PUT が受ける項目の全体（有効かどうか・適用条件・迂回の設定を含む）のハッシュで、手順 7 で書き込みの後に比べるのと同じ状態だけを適用済みとする。後から同じ提示へ別の許可が記録されても、意図が参照した許可で確かめる | `_resume`（書き込まない）。結果のコメントが既にあれば何もせず同じ結果を返し、無ければ `source: observed` で書く |
 | 1 | ルールセットを読み直し（この値が基準。A も B も同じ 1 回の読み取り）、識別子を再計算して、違う・提示のハッシュが違う・許可が無い | `precondition`（書き込まない） |
 | 2 | 足せる変更が 0 件で、手順 0 に当たらない | `precondition`（`nothing_to_change`） |
 | 3 | B のとき、適用の直前に B1〜B6 と固定先を確かめ直し、提示と違う | `precondition` |
 | 4 | `_save_before` が失敗 | `transient`（書き込まない） |
 | 5 | 意図のコメントを書けない | `transient`（書き込まない） |
-| 6 | 書き込み（手順 1 の基準の JSON に、足す規則を加え、`Change.removed` のチェックだけを外して PUT。PUT の本体も基準から組む。`removed` は提示し承認したものと同じ値で、これ以外の規則は外さない） | HTTP のエラーは下の異常系の表 |
+| 6 | 書き込みの直前にルールセットを読み直し、手順 1 の基準と違えば書き込まずに `precondition` で止まる（PUT は規則の配列全体を置き換えるので、間に別の管理者が足した規則を消さないため）。同じなら書き込む（手順 1 の基準の JSON に、足す規則を加え、`Change.removed` のチェックだけを外して PUT。PUT の本体も基準から組む。`removed` は提示し承認したものと同じ値で、これ以外の規則は外さない） | HTTP のエラーは下の異常系の表 |
 | 7 | 書き込み後に読み直し、足した規則以外が手順 1 の基準の値と違う | `precondition`。停止理由に変更前の JSON を実際に保存した場所（ローカルのファイル。コメントに載せた場合はそのコメントも）。自動で復元しない |
 | 8 | 結果のコメントを書く | `outputs.applied`（`source` は `applied`） |
 
@@ -636,7 +636,7 @@ B5 では、変更 B が当たるリポジトリごとに、`ndf-release-config`
 | `queue_setup` | 引数の組み合わせが違う | `--permit` に `--present` も `--answer` も無い・両方ある、`--apply` と `--permit` の同時指定、`chat` で `--evidence` | 先頭 | 止める | `invalid`（`chat` の `--evidence` は設計書どおり `precondition`） | 引数を直して打ち直す |
 | `apply` | 許可の記録が無い・識別子が違う・提示のハッシュが違う | 許可が無い・変更の後にルールセットが変わった | 手順 1 | 止める | `precondition` | 提示から取り直す |
 | `apply` | 変更前の JSON を保存できない・意図を書けない | ディスクの失敗・コメントの失敗 | 手順 4・5 | 止める（書き込まない） | `transient` | 同じ `--apply` |
-| `apply` | 書き込みが 403 | トークンの権限が無い | 手順 6 | 止める | `github`。停止理由に要る権限（リポジトリは管理者、組織は組織の管理者） | 権限を整えて打ち直す |
+| `apply` | 書き込みが 403 | トークンの権限が無い | 手順 6 | 止める | `github`。停止理由に要る役割（リポジトリは管理者、組織は組織の管理者）と、トークンに要る権限（リポジトリのルールセットはそのリポジトリの権限、組織のルールセットはその組織の権限の `Administration: write`） | 権限を整えて打ち直す |
 | `apply` | 書き込みが 422 | GitHub が規則を断った | 手順 6 | 止める | `refused`。停止理由に GitHub の応答 | 無し |
 | `apply` | 書き込み後の読み直しの差 | 別の管理者の変更と重なった | 手順 7 | 止める（復元しない） | `precondition`。停止理由に変更前の JSON の保存先 | 手で戻す。同じ `--apply` は意図の照合を通る |
 | `apply` | 書き込みの成功後に、読み直しか結果のコメントの書き込みに失敗 | `GitHubError` | 手順 7・8 | 止める | `transient` | 同じ `--apply`。手順 0 が適用済みを照合する |
