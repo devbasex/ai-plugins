@@ -810,6 +810,37 @@ def test_5099_a_watched_entry_of_unknown_origin_is_not_put_in_again(monkeypatch)
     assert found["kind"] == "refused" and hub.enqueued == [7] and hub.merged == []
 
 
+@pytest.mark.parametrize("stale", ["config", "rejected"])
+def test_5099_a_binding_seen_while_watching_lets_the_stale_entry_be_taken_out(monkeypatch, stale) -> None:
+    """再開の時点で結び付けが無くても、監視で読んだ一覧に今の項目と同じ承認の結び付けが現れれば、失効で項目を外す（r11-1）。"""
+    hub, bound, section = _setup(monkeypatch)
+    hub.put_in_queue(7)  # 結び付けを書く前に止まった投入（再開の時点では投入元を確かめられない）
+    changed: list[bool] = []
+
+    def bind_then_stale(h: merge_hub.MergeHub) -> None:
+        if changed:
+            return
+        changed.append(True)
+        _bind_entry(h, bound)
+        if stale == "config":
+            h.files.update({"main": (merge_hub.project_text(section), "c2")})
+        else:
+            _reject_without_dequeue(h, section)
+
+    hub.on_sleep = bind_then_stale
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+
+
+def test_5099_a_binding_seen_while_watching_lets_the_entry_be_taken_out_at_the_deadline(monkeypatch) -> None:
+    """再開の後の監視の間に同じ承認の結び付けが現れた項目は、待ちの期限でも外す（r11-1）。"""
+    hub, bound, _ = _setup(monkeypatch)
+    hub.put_in_queue(7)
+    hub.on_sleep = lambda h: None if _marks(h, merge_approval.ENTRY_MARK) else _bind_entry(h, bound)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued and hub.merged == []
+
+
 def test_5099_an_enqueue_record_in_the_window_alone_does_not_make_the_entry_ndfs(monkeypatch) -> None:
     """追加の記録が追加時刻の直前にあっても、投入の応答か結び付けの無い項目は NDF の投入とみなさず、結び付けも自己外しもしない。"""
     from ndf.adapters.publish import Publisher
@@ -878,7 +909,7 @@ def test_5099_a_pull_that_entered_the_queue_after_the_first_read_is_taken_out(mo
 
 
 def test_5099_a_retry_with_queued_at_neither_enqueues_nor_merges(monkeypatch, capsys, last_result) -> None:
-    """`--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の状態を返すだけで、キューへの投入もマージもしない。"""
+    """`--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の状態を返すだけで、merge queue への追加もマージもしない。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section)
     found = _run_cli([*_merge_cmd(*_bound(hub, section)), "--queued-at", QUEUED_AT_OLD], capsys, last_result)

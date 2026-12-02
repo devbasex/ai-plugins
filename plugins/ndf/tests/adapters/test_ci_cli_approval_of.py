@@ -72,8 +72,8 @@ def _wire(
         calls.cd_stale.append((now, seen))
         return SimpleNamespace(detail=old) if old is not None else None
 
-    def approved_by(args, hub, pull, target, verdict, seen, pair=None):
-        calls.approved_by.append(seen)
+    def approved_by(args, hub, pull, target, verdict, read):
+        calls.approved_by.append(read.seen)
         return approved
 
     monkeypatch.setattr(ci_cli.ci_plan, "bound_check", bound_check)

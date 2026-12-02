@@ -219,7 +219,9 @@ def test_a_successful_intent_is_linked_even_when_a_later_run_wrote_its_removal_r
 def test_a_self_removal_whose_removal_record_was_not_written_is_still_after_earlier_entry():
     """外した記録だけを書けなかった自己外しも、同じ承認・追加時刻・理由の除外の意図と `removed` の結果で裏付けられれば、通常の再投入にしない。"""
     first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
-    comments = [_comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)]]
+    comments = [
+        _comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)]
+    ]
     comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
 
     assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_AFTER_EARLIER

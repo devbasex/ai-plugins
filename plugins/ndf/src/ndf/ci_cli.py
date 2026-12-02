@@ -588,31 +588,37 @@ def _held_mismatch(args: argparse.Namespace, pull: Pull, target: merge_approval.
     return None
 
 
+class _ReadNow(NamedTuple):
+    """`_approved_by` へ渡す、呼び手が読み済みの値。`seen` はコメントの一覧、`pair` は設定の組。"""
+
+    seen: Optional[list[github_mod.Authored]] = None
+    pair: Optional[release_config.ConfigPair] = None
+
+
 def _approved_by(
     args: argparse.Namespace,
     hub: GitHub,
     pull: Pull,
     target: merge_approval.MergeTarget,
     verdict: Verdict,
-    seen: Optional[list[github_mod.Authored]] = None,
-    pair: Optional[release_config.ConfigPair] = None,
+    read: _ReadNow = _ReadNow(),
 ) -> tuple[Optional[str], Optional[dict]]:
     """承認が要る判定なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して `--production-gate` の結果。
     token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。
     キューにある PR を外せたと確かめられなければ、どちらでもなく `transient`（PR がキューに残り得ることと打ち直し）。
-    `pair` は呼び手が読み済みの設定の組で、最初の読み取りの後にキューへ入った PR もその状態から外す。"""
+    `read.pair` は呼び手が読み済みの設定の組で、最初の読み取りの後にキューへ入った PR もその状態から外す。"""
     if not production_merge.needs_approval(verdict):
         return None, None
     unreadable: Optional[dict] = None
     try:
-        row = _approval(hub, target, seen)
+        row = _approval(hub, target, read.seen)
     except merge_approval.TrailError as exc:
         # token の利用者を読めず証跡を数えられない。承認し直しても変わらないので approval_stale にせず precondition で止まる
         row = None
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
     if row is not None:
         return row.by, None
-    found = ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い", pair)
+    found = ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い", read.pair)
     # 外せたと確かめられなければ、`--production-gate` によらず、PR がキューに残り得ることと打ち直しを返す（先送り・取り直しにしない）
     detail = f"#{target.number}（{target.base} 宛て、HEAD {target.head[:12]}）に、本番チャネルの承認の証跡が無い"
     kept = ci_plan.unconfirmed_expiry(args, target, detail, found)
@@ -774,7 +780,7 @@ def _approval_of(
         old = trail.cd_mvv_stale(hub, pull, cd, seen)
         if old is not None:
             return None, bound, _stale(target, f"#{pull.number} の{old.detail}")
-    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen, pair)
+    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, _ReadNow(seen, pair))
     if unapproved is None:
         # `--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の確かめと外す操作で終える（投入・マージへ進まない）
         unapproved = ci_plan.queued_retry(args, hub, pull, target, pair)

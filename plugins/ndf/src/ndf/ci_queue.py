@@ -853,18 +853,29 @@ def _untraced(entry_at: Optional[str]) -> Expiry:
     return expiry_of(github_merge.ORIGIN_UNKNOWN, entry_at)
 
 
+def _traced_now(w: Waiting, entry_at: Optional[str], seen: Optional[Sequence[Authored]]) -> bool:
+    """項目（追加時刻 `entry_at`）を NDF の投入と確かめられるか。再開の時点で確かめられなくても（`w.traced` が偽）、監視で読んだ
+    一覧 `seen` に今の項目と同じ承認の結び付けが現れていれば確かめられたとする（#5099 r11-1）。"""
+    if w.traced:
+        return True
+    if seen is None or entry_at is None:
+        return False
+    bound = merge_approval.entry_binding(merge_approval.queue_records_of(seen, w.viewer.account_id), entry_at)
+    return bound is not None and bound.approval == w.bound.approval
+
+
 def _release_watched(
     w: Waiting, pair: release_config.ConfigPair, entry_at: Optional[str], why: str, seen: Optional[Sequence[Authored]] = None
 ) -> Expiry:
     """監視を始めた項目（追加時刻 `entry_at`）だけを外す（`w.expire`。両経路で同じ）。同じ読み取りで項目が別の追加に入れ替わっていると分かれば、
     外さずに `entry_changed`。監視の項目を持たない（`entry_at` が無い）ときだけ、読んだ今の項目の追加時刻を使う。`seen` は監視で読んだ
     コメントの一覧で、項目の結び付けをそこから確かめる（追加の読み取りが失敗しても、失効を確かめた項目を外せる）。投入元を確かめられない
-    項目（`w.traced` が偽）は外さずに `origin_unknown`。"""
+    項目（`w.traced` が偽）は、`seen` に今の項目と同じ承認の結び付けが現れていなければ外さずに `origin_unknown`。"""
     assert w.expire is not None  # `await_queue` が先に確かめる
     settled = settled_result(pair.pull)  # 同じ読み取りでキューを出た・マージされたと分かれば、項目を確かめずにその状態で返す
     if settled is not None:
         return expiry_of(settled, entry_at)
-    if not w.traced:
+    if not _traced_now(w, entry_at if entry_at is not None else pair.pull.enqueued_at, seen):
         return _untraced(entry_at)
     if entry_at is None:
         return w.expire(w.hub, w.pull, w.bound.approval, why, Held(pair.pull.enqueued_at, pair.base.oid), seen)
@@ -914,7 +925,7 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
     dequeue: Optional[str] = None
     if entry is not None and entry.approval != w.bound.approval:
         dequeue = github_merge.SUPERSEDED
-    elif entry is not None and w.traced:
+    elif entry is not None:  # 自分の承認の結び付けがある項目（再開の後の監視の間に結び付けが現れた項目も含む。r11-1）
         dequeue = dequeue_matched(w.hub, w.pull.number, w.bound.approval, "キューの待ちの期限", entry_at)
     detail = f"#{w.pull.number} のキューの検査が期限までに終わらなかった（承認は有効。キューの結果: {dequeue or '外していない'}）"
     if dequeue == github_merge.ENTRY_CHANGED:  # 外した応答の項目が監視してきた項目と違う（決定 6）。入れ直さずに知らせる

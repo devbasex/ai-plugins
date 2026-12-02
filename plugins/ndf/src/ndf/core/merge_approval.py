@@ -828,7 +828,7 @@ def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str])
 
     承認の最新の結び付けの項目を、理由 `earlier-entry` の外した記録と、同じ追加時刻の除外の意図・`removed` の結果の記録の
     両方が裏付け、その項目が今のキューに無ければ `after-earlier-entry`。外した記録だけを書けなかった自己外しも、同じ承認・追加時刻・
-    理由の除外の意図と `removed` の結果で裏付けられれば同じ（NDF の記録の失敗だけで通常の再投入の枠を使わない）。そうでなく同じ承認の
+    理由の除外の意図と `removed` の結果で裏付けられれば同じ（NDF の記録の失敗だけで通常の再投入のスロットを使わない）。そうでなく同じ承認の
     追加の記録があれば `requeue`、無ければ `first`。"""
     binding = entry_binding(records, _latest_entry_at(records, approval))
     if binding is not None and binding.entry_at != queued_at:
@@ -860,9 +860,7 @@ def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Option
     intents = {
         i.comment_id: i
         for i in records.intents
-        if i.entry_at == entry_at
-        and i.why == REMOVED_EARLIER
-        and (i.comment_id > after if after is not None else i.basis == approval)
+        if i.entry_at == entry_at and i.why == REMOVED_EARLIER and (i.comment_id > after if after is not None else i.basis == approval)
     }
     done = sorted(r.intent for r in records.results if r.entry_at == entry_at and _confirms(intents.get(r.intent), r))
     if not done:
