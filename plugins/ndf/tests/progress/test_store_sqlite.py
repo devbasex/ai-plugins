@@ -447,3 +447,15 @@ def test_read_only_reports_lock_contention_as_busy(root, monkeypatch):
     monkeypatch.setattr(store.sqlite3, "connect", busy)
     with pytest.raises(store.StoreBusy):
         store.open_existing(url, root, read_only=True)
+
+
+def test_indexed_url_refuses_an_exact_url_the_readers_environment_would_fill():
+    """`exact` でも、URL に無い接続先や検証の項目を読む側の環境変数（`PGHOSTADDR`・`PGSSLMODE` など）が補うなら開かない。
+    libpq が補うと、索引を書いた側と違う接続先・検証で、索引のホストの認証情報を使ってしまう（PR 5137 の r2-1）。"""
+    db = store.index_url("postgresql://u@h:1/db", {})
+    assert db["exact"] is True
+    assert store.indexed_url(db, {"PGHOSTADDR": "10.0.0.9"}) is None
+    assert store.indexed_url(db, {"PGSSLMODE": "disable"}) is None
+    # 索引が既に持つ項目は URL が勝つので、読む側の環境変数があっても開く
+    pinned = store.index_url("postgresql://u@h:1/db?sslmode=verify-full", {})
+    assert store.indexed_url(pinned, {"PGSSLMODE": "disable", "PGPORT": "6432"}) == pinned["url"]

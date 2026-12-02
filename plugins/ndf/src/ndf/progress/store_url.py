@@ -170,19 +170,24 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
 
     `environ` は索引を読むプロセス（頼む側）の環境である。相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので
     開かない。ホストか DB 名の無い PostgreSQL は、計画を起動した側で決まらなかった接続先なので開かない。`exact` が真なら
-    `db["url"]` をそのまま返す。偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い、除いた値が `db["url"]` と同じで、
+    `db["url"]` をそのまま返す。ただし PostgreSQL で、URL に無い項目（`PGHOSTADDR`・`PGSSLMODE` など）を `environ` が補うなら、
+    libpq が索引と違う接続先・検証で開くので None。偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い、除いた値が `db["url"]` と同じで、
     除いたキーがどれも `PG_SAFE_DROP` にある（サーバーの検証を弱めない）ときだけ、補った値（認証情報を含む）を返す。
     """
     url = db.get("url")
     if not isinstance(url, str):
         return None
-    if sqlite_path(url) is not None:
+    sqlite = sqlite_path(url) is not None
+    if sqlite:
         # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
         if not os.path.isabs(str(sa.engine.make_url(url).database)):
             return None
     elif _pg_pinned(sa.engine.make_url(url), {}) is None:
         return None
     if db.get("exact") is True:
+        # URL に無い項目を読む側の環境変数が補うなら、索引を書いた側と違う接続先・検証で開きうるので開かない（PR 5137 の r2-1）
+        if not sqlite and _pg_pinned(sa.engine.make_url(url), environ) != _pg_pinned(sa.engine.make_url(url), {}):
+            return None
         return url
     given = environ.get("NDF_PROGRESS_DB")
     if not given or sqlite_path(given) is not None:

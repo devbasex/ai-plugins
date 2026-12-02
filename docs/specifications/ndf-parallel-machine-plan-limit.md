@@ -200,7 +200,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 | --- | --- |
 | `store_root` | 計画を作った Git の作業ディレクトリ（チェックアウト）のパス |
 | `db.url` | 計画が実際に使う DB。SQLite は実ファイルの絶対パスの URL。PostgreSQL は、起動の許可のプロセスの環境で補ったうえで、パスワードと、接続先とサーバーの検証を決めないクエリを除いた接続先 |
-| `db.exact` | 接続先から除いたものが無いか。読む側はまず `db.url` を検査し、SQLite のファイルパスが相対パスの場合と、PostgreSQL のホストまたは DB 名が索引で確定していない場合は開かない。検査を通った URL は、`db.exact` が真ならそのまま開く。偽なら、読む側の接続先（`NDF_PROGRESS_DB`）を環境変数で補い、索引と同じ規則でパスワードと対象のクエリを除いた URL を `db.url` と比較する。取り除いたクエリがすべて `PG_SAFE_DROP`（`store_url.py`）に含まれ、URL が一致したときだけ、補った接続先で開く |
+| `db.exact` | 接続先から除いたものが無いか。読む側はまず `db.url` を検査し、SQLite のファイルパスが相対パスの場合と、PostgreSQL のホストまたは DB 名が索引で確定していない場合は開かない。検査を通った URL の扱いは次のとおり。<br>**真のとき**: SQLite はそのまま開く。PostgreSQL は、URL に無い項目（`PGHOSTADDR`・`PGSSLMODE` など、`store_url.py` の `PG_PINNED`・`PG_VERIFY` の環境変数）を読む側の環境変数が補わない場合だけ、そのまま開く。補う場合は、libpq が索引を書いた側と違う接続先・検証で索引のホストの認証情報を使いうるので開かない。<br>**偽のとき**: (1) 読む側の接続先 `NDF_PROGRESS_DB` を読む側の環境変数で補う。(2) 索引と同じ規則で、パスワードと索引に書かないクエリを除く。(3) 除いた URL が `db.url` と一致し、除いたクエリがすべて `PG_SAFE_DROP`（`store_url.py`）に含まれるときだけ、(1) で補った接続先で開く |
 
 起動の許可はバージョンによらず数える。バージョン 1（`{"version": 1, "plan_id", "cwd", "plan"}`）の索引は `ndf lanes seats` が開かず、次の起動の許可がバージョン 2 に書き直す。
 
