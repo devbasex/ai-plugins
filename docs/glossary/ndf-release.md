@@ -117,6 +117,8 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | merge queue への追加 | — | 承認済みのコミット を `expectedHeadOid` に渡して、本番の PR を merge queue へ入れること（GraphQL の `enqueuePullRequest`）。PR の head が違えば GitHub が断る | キューへの投入 | — | — |
 | NDF だけで照らす経路 | — | `ndf ci merge` が merge queue の検査（必須のチェック `ndf-release-config`）を使えない構成のリポジトリで、PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ | — | — | — |
 | ルールセット変更の許可 | — | ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない | — | — | — |
+| 固定先 | — | 組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする | — | — | — |
+| 自己外し | — | NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある | — | — | — |
 | バージョンの保存先 | — | リリースの単位のバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ | — | — | — |
 | リリースのワークフロー | — | 本番リリースのパイプライン。本番チャネルへ変更を届ける手順の並び | 本番のプラン | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | 本番のマージ | — | 承認済みのコミットを、検査がそろうのを待ってから、ブランチ戦略の設定のマージの主体と方式（land_approved）で本番ブランチへ入れること。結果は入れた・merge queue へ入れた・人のマージを待つ・止まったのどれか | — | — | `docs/specifications/ndf-release-production-land-and-trunk-sprint.md` |
