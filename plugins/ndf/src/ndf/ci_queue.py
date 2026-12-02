@@ -582,7 +582,7 @@ def _self_flow(w: Waiting, pair: release_config.ConfigPair, requeued: bool = Fal
         found = _self_pass(w, pair, requeued, removed)
         if isinstance(found, dict):
             return found
-        removed = found
+        removed = found._replace(earlier=(*removed.earlier, removed.entry_at) if removed is not None else ())
         try:
             pair = _read_pair(w)
         except release_config.PairMoved as exc:
@@ -598,6 +598,7 @@ class Removed(NamedTuple):
     why: str
     got: str
     entry_at: str
+    earlier: tuple[str, ...] = ()  # 同じ実行の先の周回で外せたと確かめた項目の追加時刻（結果の記録を書けなかった項目も上限に数える）
 
 
 _UNREAD = "unread"  # 読めなかった読み取りの値（続けて同じ値なら `poll` が間隔を伸ばす）
@@ -616,12 +617,16 @@ def _records_retrying(w: Waiting, retry: bool) -> tuple[Sequence[Authored], merg
         except GitHubError as exc:
             if not exc.passing:
                 raise
+            if exc.retry_after is not None and clock() + exc.retry_after > (w.deadline or clock()):
+                raise  # 示された待ちが通算の期限に収まらない: 読み直さず、待ち時間を呼び手へ返す
             if not failed:
                 until = w.deadline or clock()
                 sys.stderr.write(
                     f"#{w.pull.number}: 自分の項目を外した後のコメントを読めない（{exc}）ので、{_jst(until)} まで読み直して待つ\n"
                 )
             failed.append(exc)
+            if exc.retry_after is not None:
+                sleep(exc.retry_after)  # GitHub が示した待ちまで再照会しない
             return _UNREAD
 
     got, _ = poll(read, lambda found: found != _UNREAD, w.deadline, clock, sleep)
@@ -632,7 +637,7 @@ def _records_retrying(w: Waiting, retry: bool) -> tuple[Sequence[Authored], merg
 
 def _removal_limit(w: Waiting, records: merge_approval.QueueRecords, removed: Removed) -> Optional[dict]:
     """自己外しの通算が上限に当たっていれば、キューの外で `ci_pending`（`next` なし）。続けてよければ None。同時実行の記録を含む今の記録で決める。"""
-    total = merge_approval.removal_total(records, w.bound.approval, removed.entry_at)
+    total = merge_approval.removal_total(records, w.bound.approval, (*removed.earlier, removed.entry_at))
     if total < earlier_removals():
         return None
     detail = (
@@ -643,26 +648,36 @@ def _removal_limit(w: Waiting, records: merge_approval.QueueRecords, removed: Re
 
 
 def _unread_records(w: Waiting, exc: GitHubError, removed: Optional[Removed]) -> dict:
-    """コメントを読めずに止まる結果。自己外しの後（`removed`）か、最初の読み取りか（項目には触れていない）を書き分ける。"""
+    """コメントを読めずに止まる結果。自分の外した後（`removed`）か、最初の読み取りか（項目には触れていない）を書き分ける。
+    打ち直せない失敗（権限が無い 403 など）は `next` を返さず、権限を直す必要を伝える。"""
     number = w.pull.number
+    again = result.command(*w.argv) if w.argv and exc.passing else None
+    fix = "" if exc.passing else "。コメントを読む権限を直してから打ち直す（このまま打ち直しても同じ失敗になる）"
     if removed is None:
-        detail = f"#{number}: コメントを読めない（キューの項目には触れていない。打ち直せる）: {exc}"
-        return result.stopped(
-            TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(number), retry_after=exc.retry_after,
-            **({"next": result.command(*w.argv)} if w.argv else {}),
-        )  # fmt: skip
-    detail = f"#{number}: 自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}"
-    return _stopped(w, "transient", detail, removed.got, result.command(*w.argv) if w.argv else None)
+        detail = f"#{number}: コメントを読めない（キューの項目には触れていない。{'打ち直せる' if exc.passing else '打ち直しても読めない'}）: {exc}{fix}"
+    else:
+        detail = f"#{number}: 自分の項目を外したが、外した記録を読めない（入れ直していない。{'打ち直せる' if exc.passing else '打ち直しても読めない'}）: {exc}{fix}"
+    extra: dict[str, Any] = {"outputs": {"dequeue": removed.got}} if removed is not None else {}
+    if again is not None:
+        extra["next"] = again
+    return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(number), retry_after=exc.retry_after, **extra)
 
 
 def _stale_now(w: Waiting, pair: release_config.ConfigPair, seen: Sequence[Authored]) -> Optional[dict]:
-    """読んだコメントで承認が有効でなくなった・読んだ設定が承認時と違うなら、承認の取り直しで止まる結果。有効なら None。"""
+    """読んだコメントで承認が有効でなくなった・読んだ設定が承認時と違うなら、承認の取り直しで止まる結果。有効なら None。
+    その PR が今キューにあれば（自己外しの直後に別の実行が入れ直した項目）、`expire_entry` で追加時刻を照合して外し、外した結果で止め方を決める。"""
+    assert w.expire is not None  # `merge_self` が先に確かめる
     void = merge_approval.bound_void(seen, w.viewer, w.hub.trusts, w.bound)
     if void is not None:
-        return stale(w, void_detail(w.pull.number, w.bound.approval, void), None)
-    if pair.base.oid != w.bound.config:
-        return stale(w, _config_changed(w, pair.base.oid), None)
-    return None
+        detail, why = void_detail(w.pull.number, w.bound.approval, void), "承認が有効でなくなった"
+    elif pair.base.oid != w.bound.config:
+        detail, why = _config_changed(w, pair.base.oid), "マージ先の設定が変わった"
+    else:
+        return None
+    if not pair.pull.in_queue:
+        return stale(w, detail, None)
+    got = w.expire(w.hub, w.pull, w.bound.approval, why, Held(pair.pull.enqueued_at, pair.base.oid), seen).dequeue
+    return _stale_after_release(w, detail, got)
 
 
 def _resume_entry(w: Waiting, records: merge_approval.QueueRecords, entry_at: Optional[str]) -> tuple[bool, Optional[dict]]:
@@ -711,6 +726,12 @@ def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool, remo
     if removed is not None:
         limit = _removal_limit(w, records, removed)
         if limit is not None:
+            try:
+                pair = _read_pair(w)  # コメントの読み直しを待った間に設定が変わったかを、上限の停止の前に読み直す
+            except release_config.PairMoved as exc:
+                return stale(w, f"{exc}（{_REMAKE}）", None)
+            except GitHubError:  # noqa: NDF401 ネットワーク: 読み直せなければ前の組で決める
+                pass
             return _stale_now(w, pair, seen) or limit  # 失効していれば、上限より先に承認の取り直しを案内する
     traced = True  # 入れた後の確認で自分の項目を外してよいか（この実行が入れたか、過去の NDF の投入と突き合わせた項目だけ）
     if pair.pull.in_queue:

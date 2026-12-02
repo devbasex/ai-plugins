@@ -800,15 +800,27 @@ def counted_enqueues(records: QueueRecords, approval: int) -> int:
     return len(counted_enqueue_records(records, approval))
 
 
-def removal_total(records: QueueRecords, approval: int, also: Optional[str] = None) -> int:
+def removal_total(records: QueueRecords, approval: int, also: Sequence[str] = ()) -> int:
     """承認 `approval` の自己外しの通算: 外した記録を書いた項目のうち、自己外しの意図（理由 `earlier-entry`・`read-failed`）の `removed` の結果が
     ある項目の数（追加時刻ごとに 1 回。理由が違う記録が同じ項目に付いても、同時実行で同じ記録が二重に書かれても 1 回）。外す要求が失敗した項目は数えない。
-    `also` は呼び手が今の実行で外せたと確かめた項目の追加時刻（結果の記録を書けなかった場合も数える）。"""
+    `also` は呼び手が今の実行で外せたと確かめた項目の追加時刻すべて（結果の記録を書けなかった場合も数える）。"""
     reasons = (REMOVED_EARLIER, REMOVED_READ_FAILED)
     recorded = {r.entry_at for r in records.removals if r.approval == approval}
     intents = {i.comment_id: i for i in records.intents if i.why in reasons and i.basis == approval}
-    done = {r.entry_at for r in records.results if r.result == REMOVED and r.intent in intents and r.entry_at is not None}
-    return len((recorded & done) | ({also} if also else set()))
+    done = {r.entry_at for r in records.results if r.entry_at is not None and _confirms(intents.get(r.intent), r)}
+    return len((recorded & done) | set(also))
+
+
+def _confirms(intent: Optional[QueueIntent], found: QueueResult) -> bool:
+    """除外の結果 `found` が、意図 `intent` の項目を外せたと確かめるか（結果が `removed` で、意図の追加時刻と応答の追加時刻が同じ）。
+    自己外しの集計（`removal_total`）と入れ直しの分類（`_self_removal`）が共有する照合。"""
+    return (
+        intent is not None
+        and found.result == REMOVED
+        and found.intent == intent.comment_id
+        and intent.entry_at is not None
+        and found.entry_at == intent.entry_at
+    )
 
 
 def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str]) -> str:
@@ -842,9 +854,11 @@ def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Option
     # 同じ項目の除外を二つの実行が記録したとき、先の実行の意図が後の外した記録より前でも成功の証拠として残すため、最も古い記録を基準にする
     removal = min(removals, key=lambda r: r.comment_id)
     intents = {
-        i.comment_id for i in records.intents if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id
+        i.comment_id: i
+        for i in records.intents
+        if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id
     }
-    done = any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
+    done = any(r.entry_at == entry_at and _confirms(intents.get(r.intent), r) for r in records.results)
     return removal if done else None
 
 
