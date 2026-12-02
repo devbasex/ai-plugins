@@ -199,16 +199,17 @@ def test_index_url_writes_the_real_sqlite_file_as_an_exact_url(tmp_path, monkeyp
 
 def test_index_url_drops_secrets_from_a_postgresql_url():
     assert store.index_url("postgresql://u@h:5432/db", {}) == {"url": "postgresql://u@h:5432/db", "exact": True}
-    got = store.index_url("postgresql://u:pw@h/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full", {})
-    assert got == {"url": "postgresql://u@h/db", "exact": False}
+    got = store.index_url("postgresql://u:pw@h:1/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full", {})
+    assert got == {"url": "postgresql://u@h:1/db?sslmode=require&sslmode=verify-full", "exact": False}
     assert "pw" not in got["url"] and "sslpassword" not in got["url"] and "token" not in got["url"]
 
 
 def test_index_url_keeps_only_the_query_that_names_the_db():
     """自由形式のクエリ（`options` など）に入れた認証情報も索引に書かない。接続先を決めるキーだけを残す（PR 5080 の r3-1）。"""
-    got = store.index_url("postgresql://u@h/db?options=-c%20password%3Dx&application_name=a", {})
-    assert got == {"url": "postgresql://u@h/db", "exact": False}
-    assert store.index_url("postgresql:///db?user=u&host=h", {}) == {"url": "postgresql:///db?host=h&user=u", "exact": True}
+    got = store.index_url("postgresql://u@h:1/db?options=-c%20password%3Dx&application_name=a", {})
+    assert got == {"url": "postgresql://u@h:1/db", "exact": False}
+    want = {"url": "postgresql:///db?host=h&port=1&user=u", "exact": True}
+    assert store.index_url("postgresql:///db?user=u&host=h&port=1", {}) == want
 
 
 def test_index_url_is_the_same_whatever_the_order_of_the_query():
@@ -231,19 +232,48 @@ def test_indexed_url_returns_an_exact_url_as_is(tmp_path):
 
 
 def test_indexed_url_takes_the_variable_only_when_it_names_the_same_db():
-    db = store.index_url("postgresql://u:pw@h/db?sslmode=require", {})
-    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:other@h/db?sslmode=require"}) == (
-        "postgresql://u:other@h/db?sslmode=require"
+    db = store.index_url("postgresql://u:pw@h:1/db?sslmode=require", {})
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:other@h:1/db?sslmode=require"}) == (
+        "postgresql://u:other@h:1/db?sslmode=require"
     )
-    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h/db?sslmode=require&host=elsewhere"}) is None
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h:1/db?sslmode=require&host=elsewhere"}) is None
     assert store.indexed_url(db, {}) is None
 
 
+def test_indexed_url_does_not_weaken_the_server_check_of_the_launch():
+    """起動側のサーバーの検証（`sslmode=verify-full` など）を索引に残し、読む側の値が同じときだけ開く（PR 5080 の r4-2）。"""
+    db = store.index_url("postgresql://u:pw@h:1/db", {"PGSSLMODE": "verify-full", "PGSSLROOTCERT": "/ca.pem"})
+    assert db == {"url": "postgresql://u@h:1/db?sslmode=verify-full&sslrootcert=%2Fca.pem", "exact": False}
+    same = "postgresql://u:pw@h:1/db?sslmode=verify-full&sslrootcert=/ca.pem"
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": same}) == ("postgresql://u:pw@h:1/db?sslmode=verify-full&sslrootcert=%2Fca.pem")
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h:1/db"}) is None
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": same.replace("verify-full", "disable")}) is None
+    # 検証を変えうるか分からないキーを持つ変数は開かない。秘密とクライアント側の設定は除いて比べる
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": same + "&unknown=1"}) is None
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": same + "&sslpassword=x&application_name=a"}) is not None
+
+
+def test_index_url_pins_the_default_port_against_the_readers_pgport():
+    """起動側の URL にも環境にもポートが無ければ libpq の既定の 5432 を書き、読む側の PGPORT で別のポートへ行かない（r4-3）。"""
+    db = store.index_url("postgresql://u@h/db", {})
+    assert db == {"url": "postgresql://u@h/db?port=5432", "exact": True}
+    assert store.indexed_url(db, {"PGPORT": "6432"}) == "postgresql://u@h/db?port=5432"
+    hidden = store.index_url("postgresql://u:pw@h/db", {})
+    assert store.indexed_url(hidden, {"NDF_PROGRESS_DB": "postgresql://u:pw@h/db", "PGPORT": "6432"}) is None
+
+
 def test_index_url_pins_what_libpq_would_take_from_the_environment():
-    """URL に無いホスト・ポート・ユーザー・DB 名は、起動した側の PGHOST などで補って書く。クエリの host は URL の値として残す。"""
+    """URL に無いホスト・ポート・ユーザー・DB 名は、起動した側の PGHOST などでクエリに補って書く。クエリの host は残す。"""
     env = {"PGHOST": "h", "PGPORT": "6432", "PGUSER": "u", "PGDATABASE": "db"}
-    assert store.index_url("postgresql://", env) == {"url": "postgresql://u@h:6432/db", "exact": True}
-    assert store.index_url("postgresql:///db?host=/run/pg", env)["url"] == "postgresql://u@:6432/db?host=%2Frun%2Fpg"
+    assert store.index_url("postgresql://", env) == {"url": "postgresql://?dbname=db&host=h&port=6432&user=u", "exact": True}
+    assert store.index_url("postgresql:///db?host=/run/pg", env)["url"] == "postgresql:///db?host=%2Frun%2Fpg&port=6432&user=u"
+
+
+def test_index_url_keeps_a_socket_directory_from_pghost_as_the_host():
+    """PGHOST のソケットのディレクトリは、読み直してもホストのまま残るクエリの host に書く（PR 5080 の r4-4）。"""
+    db = store.index_url("postgresql://u@/db", {"PGHOST": "/run/postgresql"})
+    assert db == {"url": "postgresql://u@/db?host=%2Frun%2Fpostgresql&port=5432", "exact": True}
+    assert store.indexed_url(db, {}) == db["url"]
 
 
 def test_indexed_url_refuses_a_postgresql_url_without_a_host_or_a_db():
@@ -258,8 +288,9 @@ def test_indexed_url_refuses_a_postgresql_url_without_a_host_or_a_db():
 def test_indexed_url_pins_the_variable_with_the_callers_environment():
     """パスワードを除いた接続先は、頼む側の NDF_PROGRESS_DB を頼む側の PGHOST で補い、同じ接続先のときだけ補った値で開く。"""
     db = store.index_url("postgresql://u:pw@/db", {"PGHOST": "h"})
-    assert db == {"url": "postgresql://u@h/db", "exact": False}
-    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "h"}) == "postgresql://u:pw@h/db"
+    assert db == {"url": "postgresql://u@/db?host=h&port=5432", "exact": False}
+    got = store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "h"})
+    assert got == "postgresql://u:pw@/db?host=h&port=5432"
     assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "other"}) is None
 
 

@@ -51,54 +51,129 @@ PG_PINNED = (
     ("database", "dbname", "PGDATABASE", True),
 )
 
+# URL にも環境変数にもポートが無いときに libpq が使うポート。読む側の PGPORT で変わらないよう索引に書く（PR 5080 の r4-3）
+PG_DEFAULT_PORT = "5432"
 
-# 索引に書いてよい PostgreSQL の URL のクエリのキー（接続先を決めるものだけ）
-PG_QUERY_KEYS = frozenset(key for _, key, _, _ in PG_PINNED)
+# サーバーの検証と接続先の選び方を決める、秘密でないクエリのキーと、URL に無ければ libpq が補う環境変数（PR 5080 の r4-2）。
+# 索引に書き、読む側の接続も同じ値で開く。値は libpq の接続パラメータの一覧
+# （https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS）による
+PG_VERIFY = (
+    ("hostaddr", "PGHOSTADDR"),
+    ("service", "PGSERVICE"),
+    ("sslmode", "PGSSLMODE"),
+    ("requiressl", "PGREQUIRESSL"),
+    ("sslnegotiation", "PGSSLNEGOTIATION"),
+    ("sslrootcert", "PGSSLROOTCERT"),
+    ("sslcrl", "PGSSLCRL"),
+    ("sslcrldir", "PGSSLCRLDIR"),
+    ("sslsni", "PGSSLSNI"),
+    ("requirepeer", "PGREQUIREPEER"),
+    ("require_auth", "PGREQUIREAUTH"),
+    ("channel_binding", "PGCHANNELBINDING"),
+    ("gssencmode", "PGGSSENCMODE"),
+    ("krbsrvname", "PGKRBSRVNAME"),
+    ("gsslib", "PGGSSLIB"),
+    ("ssl_min_protocol_version", "PGSSLMINPROTOCOLVERSION"),
+    ("ssl_max_protocol_version", "PGSSLMAXPROTOCOLVERSION"),
+    ("target_session_attrs", "PGTARGETSESSIONATTRS"),
+    ("load_balance_hosts", "PGLOADBALANCEHOSTS"),
+)
+
+# 索引に書いてよい PostgreSQL の URL のクエリのキー（接続先とサーバーの検証を決めるもの）
+PG_QUERY_KEYS = frozenset(key for _, key, _, _ in PG_PINNED) | frozenset(key for key, _ in PG_VERIFY)
+
+# 索引から除いても、接続先とサーバーの検証が変わらないクエリのキー（秘密・クライアント側の設定・接続の調整）。
+# これと PG_QUERY_KEYS のどちらにも無いキーを持つ `NDF_PROGRESS_DB` は、検証を弱めないと確かめられないので開かない
+PG_SAFE_DROP = frozenset(
+    {
+        "password",
+        "passfile",
+        "sslpassword",
+        "sslcert",
+        "sslkey",
+        "sslcertmode",
+        "sslkeylogfile",
+        "sslcompression",
+        "scram_client_key",
+        "scram_server_key",
+        "gssdelegation",
+        "options",
+        "application_name",
+        "fallback_application_name",
+        "client_encoding",
+        "connect_timeout",
+        "keepalives",
+        "keepalives_idle",
+        "keepalives_interval",
+        "keepalives_count",
+        "tcp_user_timeout",
+        "replication",
+    }
+)
+
+
+def _multihost(host: Optional[str], query_host: Any) -> bool:
+    """ホストが複数か。SQLAlchemy はホストが複数なら `port` を必ず明示して渡すので、libpq は `PGPORT` を読まない。"""
+    return isinstance(query_host, tuple) or "," in str(query_host or host or "")
 
 
 def _pg_pinned(parsed: sa.engine.URL, environ: Mapping[str, str]) -> Optional[sa.engine.URL]:
-    """URL にもクエリにも無い接続先の項目を、libpq と同じく `environ` の `PGHOST` などで補った URL（#4044）。
+    """URL に無い接続先とサーバーの検証の項目を、libpq と同じく `environ` の `PGHOST` などで補った URL（#4044）。
 
-    接続を開くプロセスごとに環境変数は違いうるので、索引には補った値を書く。ホストか DB 名が決まらなければ None。"""
-    filled: dict[str, Any] = {}
+    接続を開くプロセスごとに環境変数は違いうるので、索引には補った値を書く。補った値は URL の項目でなくクエリ（`host` など）に
+    入れる。ソケットのディレクトリ（`PGHOST=/run/postgresql`）を URL のホスト欄に入れると、読み直したときに DB 名へずれるため
+    （PR 5080 の r4-4）。ホストが 1 つでポートがどこにも無ければ、libpq の既定の `5432` を書く（r4-3）。ホストか DB 名が決まらなければ None。"""
+    query = dict(parsed.query)
     for part, key, env, required in PG_PINNED:
-        if getattr(parsed, part) not in (None, "") or key in parsed.query:
+        if getattr(parsed, part) not in (None, "") or key in query:
             continue
         given = environ.get(env)
-        if given and (part != "port" or given.isdigit()):
-            filled[part] = int(given) if part == "port" else given
+        if given:
+            query[key] = given
+        elif part == "port":
+            if not _multihost(parsed.host, query.get("host")):
+                query[key] = PG_DEFAULT_PORT
         elif required:
             return None
-    return parsed.set(**filled)
+    for key, env in PG_VERIFY:
+        if key not in query and environ.get(env):
+            query[key] = environ[env]
+    return parsed.set(query=query)
+
+
+def _pg_index(pinned: sa.engine.URL) -> tuple[str, bool, bool]:
+    """補った URL から、索引に書く URL・除いたものが無いか（`exact`）・除いたキーがどれも `PG_SAFE_DROP` にあるか、を作る。"""
+    query = {k: pinned.query[k] for k in sorted(pinned.query) if k in PG_QUERY_KEYS}
+    dropped = set(pinned.query) - set(query)
+    # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
+    rebuilt = sa.engine.URL.create(pinned.drivername, pinned.username, None, pinned.host, pinned.port, pinned.database, query)
+    return rebuilt.render_as_string(hide_password=False), pinned.password is None and not dropped, dropped <= PG_SAFE_DROP
 
 
 def index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, Any]:
     """マシンの計画の索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る（#4044）。
 
-    SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL は URL に無いホスト・ポート・ユーザー・DB 名を `environ` の
-    `PGHOST` などで補い（`_pg_pinned`。決まらなければ補わずに書き、`indexed_url` が開かない）、パスワードと、接続先を決める
-    キー（`PG_QUERY_KEYS`）でないクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので書かない（PR 5080 の
-    r3-1）。残りのクエリはキーの順に並べて組み直す。除いたものが無ければ `exact` は真。
-    読めない URL は `UnsupportedUrl`。
+    `environ` は索引を書くプロセス（起動の許可）の環境で、URL に無い値を補うのに使う。SQLite は実ファイルの絶対パスの URL で、
+    `exact` は真。PostgreSQL は `_pg_pinned` で補い（決まらなければ補わずに書き、`indexed_url` が開かない）、パスワードと
+    `PG_QUERY_KEYS` に無いクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので書かない（PR 5080 の r3-1）。
+    サーバーの検証のキー（`sslmode` など）は秘密でないので残す（r4-2）。残りのクエリはキーの順に並べて組み直す。
+    除いたものが無ければ `exact` は真。読めない URL は `UnsupportedUrl`。
     """
     path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
     if path is not None:
         return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
     parsed = sa.engine.make_url(url)
-    pinned = _pg_pinned(parsed, environ) or parsed
-    query = {k: pinned.query[k] for k in sorted(pinned.query) if k in PG_QUERY_KEYS}
-    # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
-    rebuilt = sa.engine.URL.create(pinned.drivername, pinned.username, None, pinned.host, pinned.port, pinned.database, query)
-    exact = pinned.password is None and len(query) == len(pinned.query)
-    return {"url": rebuilt.render_as_string(hide_password=False), "exact": exact}
+    text, exact, _ = _pg_index(_pg_pinned(parsed, environ) or parsed)
+    return {"url": text, "exact": exact}
 
 
 def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]:
     """索引の接続先 `db` から、開いてよい URL を解く。解けなければ None（#4044）。
 
-    相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので開かない。ホストか DB 名の無い PostgreSQL は、計画を
-    起動した側で決まらなかった接続先なので開かない。`exact` が偽なら、`environ` の `NDF_PROGRESS_DB` を同じように補って除いた
-    値が同じ接続先を指すときだけ、補った値（認証情報を含む）を返す。
+    `environ` は索引を読むプロセス（頼む側）の環境である。相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので
+    開かない。ホストか DB 名の無い PostgreSQL は、計画を起動した側で決まらなかった接続先なので開かない。`exact` が真なら
+    `db["url"]` をそのまま返す。偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い、除いた値が `db["url"]` と同じで、
+    除いたキーがどれも `PG_SAFE_DROP` にある（サーバーの検証を弱めない）ときだけ、補った値（認証情報を含む）を返す。
     """
     url = db.get("url")
     if not isinstance(url, str):
@@ -112,7 +187,10 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
     if db.get("exact") is True:
         return url
     given = environ.get("NDF_PROGRESS_DB")
-    if not given or index_url(given, environ)["url"] != url:
+    if not given or sqlite_path(given) is not None:
         return None
     pinned = _pg_pinned(sa.engine.make_url(given), environ)
-    return None if pinned is None else pinned.render_as_string(hide_password=False)
+    if pinned is None:
+        return None
+    text, _, safe = _pg_index(pinned)
+    return pinned.render_as_string(hide_password=False) if safe and text == url else None

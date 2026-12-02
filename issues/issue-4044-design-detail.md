@@ -46,7 +46,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 | `src/ndf/progress/lane/launch.py` | 変更 | ラッパーの一覧を読む | — | `launch` | 新設: `by_name` / 変更: `wrappers` |
 | `src/ndf/progress/lane/machine.py` | 変更 | マシンの数え方と計画の索引 | `launch`・`store` | `PlanPlace`・`Seated` | 新設: `read_indexed`・`machine_seats`・`_read_within` / 変更: `index_plan`・`indexed`・`read_peer`（中身だけ） |
 | `src/ndf/progress/plan/run.py` | 変更 | レーンの起動 | `machine`・`store` | `run` | 新設: `_place` / 変更: `launch_lane`・`_relaunch` |
-| `src/ndf/progress/store.py` | 変更 | ステートマシンの DB の保存 | `durable`・`durable_locks` | `store` | 新設: `index_url`・`indexed_url`・`_pg_pinned`・`_readonly_engine`・`_try_shared` / 変更: `open_existing` |
+| `src/ndf/progress/store.py` | 変更 | ステートマシンの DB の保存 | `durable`・`durable_locks` | `store` | 新設: `index_url`・`indexed_url`・`_pg_pinned`・`_pg_index`・`_readonly_engine`・`_try_shared` / 変更: `open_existing` |
 | `contracts/limits/relay.seats.json` | 新設 | レーンの名前を読む秒の上限 | — | — | — |
 | `contracts/limits/parallel-run.touches.json` | 変更 | 索引の計画を同時に読む件数（`count`）を足す | — | — | — |
 | `contracts/schemas/io/lanes.args.schema.json` | 変更 | 引数の規約（生成） | — | — | — |
@@ -373,15 +373,21 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
 
 - `index_url`
   - SQLite: `durable.SQLITE_PREFIX` に `sqlite_path(url)` の実ファイルのパスを続けた URL で、`exact` は真
-  - PostgreSQL: 接続を開くプロセスが違えば `PGHOST` などの値も変わるので、計画を起動した側で接続先を確定させる。URL にもクエリ（`host`・`port`・`user`・`dbname`）にも無いホスト・ポート・ユーザー・DB 名を、`environ` の `PGHOST`・`PGPORT`・`PGUSER`・`PGDATABASE` で補う（`_pg_pinned`）。ホストか DB 名が決まらなければ補わずに書き、`indexed_url` が開かない
-  - PostgreSQL: そのうえで、パスワードと、`PG_QUERY_KEYS` に無いクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので残さない（PR 5080 の r3-1）。除いたものが無ければ `exact` は真
+  - `environ` は索引を書くプロセス（起動の許可）の環境である。読む側の環境は使わない
+  - PostgreSQL: 接続を開くプロセスが違えば `PGHOST` などの値も変わるので、計画を起動した側で接続先を確定させる（`_pg_pinned`）
+    - URL にもクエリ（`host`・`port`・`user`・`dbname`）にも無いホスト・ポート・ユーザー・DB 名を、`environ` の `PGHOST`・`PGPORT`・`PGUSER`・`PGDATABASE` で補う。補った値はクエリに入れる（ソケットのディレクトリを URL のホスト欄に入れると、読み直すと DB 名の一部になる。PR 5080 の r4-4）
+    - ホストが 1 つで、ポートがどこにも無ければ、クエリに `port=5432`（libpq の既定）を入れる（読む側の `PGPORT` で変わらないように。r4-3）。ホストが複数なら SQLAlchemy が `port` を必ず明示して渡すので、補わない
+    - `PG_VERIFY` のキー（`sslmode`・`sslrootcert`・`channel_binding`・`hostaddr`・`service` など、サーバーの検証と接続先の選び方を決める秘密でない設定）が無ければ、`environ` の対応する変数（`PGSSLMODE` など）で補う（r4-2）
+    - ホストか DB 名が決まらなければ補わずに書き、`indexed_url` が開かない
+  - PostgreSQL: そのうえで、パスワードと、`PG_QUERY_KEYS`（接続先の 4 つのキーと `PG_VERIFY` のキー）に無いクエリを除く（`_pg_index`）。自由形式のクエリ（`options` など）は認証情報を持ちうるので残さない（PR 5080 の r3-1）。除いたものが無ければ `exact` は真
   - URL は `sa.engine.URL.create(...)` で組み直し、`render_as_string(hide_password=False)` で文字列にする。`URL.set(password=None)` はパスワードを除かないので使わない（SQLAlchemy で確かめた。2026-12-01）
   - 事後条件: 返す値に認証情報が無い。同じ接続先の URL は、クエリの順が違っても同じ文字列になる
 - `indexed_url`
   - SQLite の `db["url"]` のファイルのパスが絶対パスでなければ None（`sqlite_path` に渡すと、呼んだ側の作業ディレクトリで解けてしまう）
   - PostgreSQL の `db["url"]` にホストか DB 名が無ければ None（起動した側で確定できなかった接続先は、頼む側の環境で別の DB に解けてしまう）
-  - `exact` が真なら `db["url"]`
-  - 偽なら、`environ` の `NDF_PROGRESS_DB` があり、その `index_url(..., environ)["url"]` が `db["url"]` と一致するときだけ、変数の値を `environ` で補った URL を返す。ほかは None
+  - `exact` が真なら `db["url"]`。`environ` では補わない
+  - `environ` は索引を読むプロセス（頼む側）の環境である。使うのは、次の `exact` が偽のときだけである
+  - `exact` が偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い（`_pg_pinned`）、除いた値（`_pg_index`）を `db["url"]` と比べる。一致し、かつ除いたキーがどれも `PG_SAFE_DROP`（パスワード・`sslpassword`・クライアント証明書・`application_name` など、サーバーの検証を変えないキー）にあるときだけ、補った値（認証情報を含む）を返す。ほかは None
 - `open_existing`
   - `read_only` が偽なら今のまま
   - 真でも、保存先の形・実ファイルの有無・表のバージョンの確認は、今と同じ 1 か所のコードを通り、同じ例外になる
@@ -436,8 +442,8 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `index_url` | SQLite は絶対パス、認証情報の無い PostgreSQL は `exact` が真。URL に無いホストと DB 名は `PGHOST`・`PGDATABASE` で補う | 相対パス・シンボリックリンクは実ファイルになる。同じキーのクエリが 2 つでも落ちない。`sslpassword` を除く | 読めない URL は `UnsupportedUrl` |
-| `indexed_url` | `exact` が真なら `db["url"]`。パスワードだけが違う同じ接続先は変数の値 | クエリの `host` だけが違う DB は None。頼む側の `PGHOST` で補うと別の接続先になる変数は None | 変数が無い・相対パスの SQLite・ホストか DB 名の無い PostgreSQL は None |
+| `index_url` | SQLite は絶対パス、認証情報の無い PostgreSQL は `exact` が真。URL に無いホストと DB 名は `PGHOST`・`PGDATABASE` でクエリに補う。`PGSSLMODE` などの検証の設定もクエリに補って残す | 相対パス・シンボリックリンクは実ファイルになる。同じキーのクエリが 2 つでも落ちない。`sslpassword` を除く。ポートがどこにも無ければ `port=5432`。`PGHOST` のソケットのディレクトリはクエリの `host` に入る | 読めない URL は `UnsupportedUrl` |
+| `indexed_url` | `exact` が真なら `db["url"]`（読む側の `PGPORT` で変わらない）。パスワードだけが違う同じ接続先は変数の値 | クエリの `host` だけが違う DB は None。頼む側の `PGHOST` で補うと別の接続先になる変数は None。`sslmode` などの検証の設定が索引と違う変数と、検証に関わるか分からないクエリを持つ変数は None | 変数が無い・相対パスの SQLite・ホストか DB 名の無い PostgreSQL は None |
 | `open_existing`（`read_only=True`） | 書き込みを開いたままの接続があっても、確定済みの行を読む | 検査をした日時の目印が古い DB を読み取り専用で開いても、目印・バックアップ・表が変わらない | 表か実ファイルが無ければ `StoreNotReady` でファイルを作らない。戻しのロックがあれば待たずに `StoreInUse` |
 
 接続先と開き方のテストは `tests/progress/test_store_sqlite.py`、索引を通した確認は `tests/progress/test_lane_machine.py` に置く。
@@ -461,7 +467,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 索引の形は、次のように書く。
 
-- 形は `{"version": 2, "plan_id", "cwd", "plan", "store_root", "db": {"url", "exact"}}`。`db.url` は、SQLite が実ファイルの絶対パスの URL、PostgreSQL がパスワードと認証情報のクエリを除いた接続先である
+- 形は `{"version": 2, "plan_id", "cwd", "plan", "store_root", "db": {"url", "exact"}}`。`db.url` は、SQLite が実ファイルの絶対パスの URL、PostgreSQL が、起動の許可のプロセスの環境で補ったうえで、パスワードと、接続先とサーバーの検証を決めないクエリを除いた接続先である
 - 起動の許可はバージョンによらず数える。`ndf lanes seats` はバージョン 1 を開かず、次の起動の許可がバージョン 2 に書き直す
 - 確定仕様の今の記述 `{"version": 1, "cwd", "plan"}` は `plan_id` を欠いている。この記述も、この形へ直す
 
