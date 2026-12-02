@@ -98,26 +98,34 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次に回すラウンドが延長ラウンドで、かつ予備延長枠が残らないときに真を返す。ここで見る延長ラウンドは、critical と同じに扱う指摘を直した修正を相手役が読むためのものである |
-| `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、`.ndf/review.json` の `limits.extension_rounds` を要る値以上に上げて打ち直すことである |
+| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 区分の最後のラウンド自身が critical と同じに扱う指摘を直し、その修正を相手役が読む延長ラウンドが予備延長枠に残らないときに真を返す。修正の無いラウンドでテストだけが止まった記録では偽を返す |
+| `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を示した値以上にし、同じ区分を指定して再実行することである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
-| `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する |
+| `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する。偽なら、止まったテストの再開を含め、これまでどおりに進む |
 
 - `reserve_short`
   - 事前条件: `last` は `plan_` の区分の最後のラウンドの記録（無ければ空の辞書）
-  - 事後条件: `first_extend(plan_, last)` が `critical` で、かつ `plan_.reserve − plan_.extension_used` が 0 以下のときだけ真。純粋な処理で、状態も入出力も触らない
+  - 事後条件: 次の 3 つがすべて成り立つときだけ真。純粋な処理で、状態も入出力も触らない
+    - `plan_.start` が `Start.RESUME`（途中で止まったレビューの再開）
+    - `_fixed_critical(last)` が真。つまり、最後のラウンド自身が critical と同じに扱う指摘を修正担当に直させ、その修正がまだ相手役のレビューを待っている
+    - `plan_.reserve − plan_.extension_used` が 0 以下
+  - `first_extend(plan_, last)` だけでは判定しない。`first_extend` は、最後のラウンドが前のラウンドの修正を読むために始まった延長ラウンド（`plan_.stopped_extended` が `critical`）のときも `critical` を返すからである。そのラウンドが自分では何も直さず、テストだけが `not_run` で止まっていれば、レビュー待ちの修正は無い。テストを再開して通れば収束するので、止める理由が無い
 - `no_reserve_detail`
-  - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。名前付きの区分では `plan_.rejections` が 0 なので、変更要求の加算は自然に入らない。`ignored` が真なら、`.ndf` と `review.json` を実体にしてから打ち直す操作を足す（リンクのままでは上げた値が読まれない）
+  - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。名前付きの区分では `plan_.rejections` が 0 なので、変更要求の加算は自然に入らない
+  - 操作の文は、設定を直す場所を「worktree を作った元の clone の `.ndf/review.json`」と書く。`run` はレビュー対象の worktree からも起動できるが、`read_settings` が上限を読むのはメインディレクトリ（元の clone）の設定だからである。worktree の `.ndf/review.json` を直しても上限は変わらず、同じ停止を繰り返す
+  - 操作の文は、再実行に同じ区分（既定の区分なら `--round-pool` を省く、名前付きなら同じ `--round-pool <名前>`）を指定することも書く。別の区分で起動すると、使用済みの数を引き継がず、止まったレビューの続きにならないからである
+  - `ignored` が真なら、元の clone の `.ndf` と `review.json` を実体にしてから再実行する操作を足す（リンクのままでは上げた値が読まれない）
   - 例（設計書と同じ）: 既定の区分で加算 2・延長 3 回なら 2、名前付きの区分で延長 3 回なら 4
 - `_rounds_from`
   - 事後条件: 真のとき、`run.stop` に `incomplete` と `no_reserve_detail` の文を入れ、`run.note` に記録を足す。`rounds` の記録を書き換えない。指摘を直す AI（修正担当）・レビューする AI（相手役）・ラウンドごとのテスト（ラウンドテスト）のどれも起動しない。`_plan` が書く変更要求の回数（`gate_rejections`）は、これまでどおり書く
   - 止まったラウンドテストの再開は 2 つの関数で行う。`drive._tests_resume` が続けるべき記録を探し、`drive_tests.resume_tests` がその記録からテストを再開する。真のときは、どちらにも進まない
+  - 偽のときは、テストの再開へ自動で進む。利用者に設定の変更を求めるのは、追加のレビュー（延長ラウンド）が要る場合だけである。テストを再開した後に延長ラウンドが要り、予備延長枠が残らなければ、これまでの延長枠切れの停止（下の異常系の表の 2 行目）で止まり、同じ操作を案内する
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_rounds_from` | 進行中に `extension_rounds` を下げて再開し、critical を直した修正を読む延長ラウンドが残らない | 利用者が設定を下げた | `_rounds_from` の始め（`_tests_resume` の前） | 呼び出し元へ返す（`run.stop` に `incomplete`・欠けの種類 `no_extension_round`） | これまでは `drive._next_slot` の `precondition`（実装の誤りとして）だった。この設計では `incomplete` で、停止の文に使用済みの延長の数と要る値が入る | 状態は変わらない。設定を戻すか要る値以上にして打ち直せば、同じ区分の延長ラウンドから続く |
+| `_rounds_from` | 進行中に `extension_rounds` を下げて再開し、最後のラウンド自身が critical を直した修正を読む延長ラウンドが残らない | 利用者が設定を下げた | `_rounds_from` の始め（`_tests_resume` の前） | 呼び出し元へ返す（`run.stop` に `incomplete`・欠けの種類 `no_extension_round`） | これまでは `drive._next_slot` の `precondition`（実装の誤りとして）だった。この設計では `incomplete` で、停止の文に使用済みの延長の数と要る値が入る | 状態は変わらない。設定を戻すか要る値以上にして打ち直せば、同じ区分の延長ラウンドから続く |
 | `_rounds_from` | 延長ラウンドが要るのに予備延長枠が残らない（通常の停止） | 区分を使い切った | ラウンドの繰り返しで 1 つもラウンドを回せなかった後（コードの `not ran`） | 同じ | 同じ形の `incomplete`。文に操作が足される | これまでどおり |
 | `rd.next_slot` | `reserve_short` が先に止めるため通らないはずの、critical を直した修正を読む延長ラウンドの無い状態 | 実装の誤り | `next_slot` の `ValueError` | 呼び出し元へ返す（`_next_slot` が `precondition`） | 残す。誤りの検知として働き続ける | — |
 
@@ -127,8 +135,8 @@ experimental/ndf/
 
 | 条件 | 結果 |
 | --- | --- |
-| `reserve_short(plan, 区分の最後のラウンド)` が真 | `incomplete` で止める。テストの再開に進まない |
-| 偽で、`_tests_resume` が記録を返す | これまでどおり、テストを再開する |
+| `reserve_short(plan, 区分の最後のラウンド)` が真（最後のラウンドにレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らない） | `incomplete` で止める。テストの再開に進まない |
+| 偽で、`_tests_resume` が記録を返す | これまでどおり、テストを再開する。前の修正を読むための延長ラウンドで、修正が無くテストだけが止まった記録もここに来る |
 | 偽で、判定待ちのラウンドがある（`Start.PENDING`） | これまでどおり、`resumed_slot` が返す保存した種類と `last` のまま、そのラウンドを判定する。再開の前に通常ラウンドの値を変えても、種類と `last` を書き換えない |
 | ほか | これまでどおり、`first_extend` の理由で `next_slot` へ進む |
 
@@ -142,16 +150,16 @@ experimental/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | `first_extend` を使う（`critical` の理由を決める判定を二重に書かない）。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（テストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、`first_extend` と予備延長枠の残りだけで決める |
+| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | `_fixed_critical` を使う（critical を直したかの判定を二重に書かない）。`first_extend` は使わない。止まった延長ラウンドの理由（`stopped_extended`）からも `critical` を返し、レビュー待ちの修正が無い記録まで止めてしまうからである。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（critical を直した後にテストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、`Start.RESUME`・`_fixed_critical`・予備延長枠の残りで決める |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reserve_short` | critical を直した最後の延長ラウンドの後で延長を使い切ると真 | 延長がちょうど 1 つ残るとき偽。区分が空のとき偽 | 最後のラウンドが critical を直していなければ偽 |
-| `no_reserve_detail` | 既定の区分で加算 2・使用 3 → 2、名前付きで使用 3 → 4。`ignored` が真ならリンクを実体にする操作が入る | 要る値が 1 より小さくなるとき 1。加算が使用より大きいとき | `ignored` が偽ならリンクの案内を載せない |
+| `reserve_short` | critical を直した最後の延長ラウンドの後で延長を使い切ると真。critical を直した後にテストが `not_run` で止まった記録でも真 | 延長がちょうど 1 つ残るとき偽。区分が空のとき偽 | 最後のラウンドが critical を直していなければ偽。前の修正を読むために始まった延長ラウンド（`stopped_extended` が `critical`）で、自分では直さずテストだけが `not_run` で止まった記録は、延長を使い切っていても偽 |
+| `no_reserve_detail` | 既定の区分で加算 2・使用 3 → 2、名前付きで使用 3 → 4。文が元の clone の `.ndf/review.json` と、同じ区分での再実行を挙げる。`ignored` が真ならリンクを実体にする操作が入る | 要る値が 1 より小さくなるとき 1。加算が使用より大きいとき | `ignored` が偽ならリンクの案内を載せない |
 | `_plan` | `cfg.extension_rounds` が予備延長枠の基本の大きさになる | 変更要求の加算が足される | `_plan` が契約の既定を直接読む形に戻ると、設定の値が効かず、このテストが落ちる |
-| `_rounds_from` | 既定の区分と名前付きの区分の両方で `incomplete`・`no_extension_round` で止まり、`rounds` が変わらない。テストが `not_run` で止まった記録でも、`resume_tests`（差し替えた偽物）が呼ばれない。値を戻した計画では同じ区分の延長ラウンドが選ばれる | 延長がちょうど 1 つ残る設定では止まらない | `precondition` で止まる・テストを先に再開する・状態を書き換えると落ちる |
+| `_rounds_from` | 既定の区分と名前付きの区分の両方で `incomplete`・`no_extension_round` で止まり、`rounds` が変わらない。critical を直した後にテストが `not_run` で止まった記録でも、`resume_tests`（差し替えた偽物）が呼ばれない。値を戻した計画では同じ区分の延長ラウンドが選ばれる。前の修正を読む延長ラウンドで修正が無くテストだけが `not_run` で止まった記録は、延長を使い切っていても止まらず、`resume_tests` が呼ばれる | 延長がちょうど 1 つ残る設定では止まらない | `precondition` で止まる・レビュー待ちの修正があるのにテストを先に再開する・修正の無い記録でテストを再開せずに止まる・状態を書き換えると落ちる |
 
 ## 集計スクリプト（構成要素: `experimental/ndf/cross_review_rounds.py`）
 
@@ -161,15 +169,17 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `collect` | `cross_review_rounds.py` | 新設 | `(root: Path) -> list[Group]`（`Group` はこのファイルの `NamedTuple`: `repo`・`pr`・`pool`・`has_sections`・`normal`・`extension`・`verdict`） | 置き場の PR ごとの状態ファイルを読み、PR と区分の組ごとの通常ラウンド数・延長ラウンド数・最後の判定を返す |
+| `collect` | `cross_review_rounds.py` | 新設 | `(root: Path) -> list[Group]`（`Group` はこのファイルの `NamedTuple`: `repo`・`pr`・`pool`・`has_sections`・`normal`・`extension`・`verdict`） | 1 つの置き場の PR ごとの状態ファイルを読み、PR と区分の組ごとの通常ラウンド数・延長ラウンド数・最後の判定を返す |
 | `percentile` | 同上 | 新設 | `(values: Sequence[int], q: float) -> int` | 最近順位法（小さい順に並べ、順位 `ceil(q × 件数)` の値）でパーセンタイルを返す |
-| `main` | 同上 | 新設 | `(argv: Sequence[str]) -> int` | 引数を読み、`collect` の結果を設計書の決定 1 の規則に当てて、表を標準出力へ書く |
+| `main` | 同上 | 新設 | `(argv: Sequence[str]) -> int` | 引数で対象リポジトリの置き場を 1 つ以上受け取り、置き場ごとの `collect` の結果を結合してから、設計書の決定 1 の規則に当てて、表を標準出力へ書く |
 
 - `collect`
-  - 事前条件: `root` は `.ndf/cross-review` の置き場である
+  - 事前条件: `root` は 1 つの clone の `.ndf/cross-review` の置き場である。ai-plugins と nd-factory の状態ファイルは、それぞれの clone の別の置き場にあるので、1 回の呼び出しでは片方しか読まない
   - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
   - 副作用: 状態ファイルを読むだけで、ロックを取らず書かない
 - `main`
+  - 引数: 置き場のパスを 1 つ以上受け取る（例: ai-plugins の clone の `.ndf/cross-review` と nd-factory の clone の `.ndf/cross-review`）
+  - 処理: 置き場ごとに `collect` を呼び、すべての結果を 1 つの標本に結合する。パーセンタイルと件数の下限（`MIN_SAMPLES`）は、結合した標本に当てる。置き場ごとに規則を当ててから結果を合わせることはしない。決定 1 の延長ラウンドの規則は、2 つのリポジトリを合わせた件数で下限を判定するからである
   - 事後条件: 規則の結果を表で出す。表には、設計側・実装側の件数と、延長を使った組の数を載せる。`design_rounds`・`code_rounds`・`extension_rounds` に当たる 3 つの値について、据え置くか動かすかも載せる
   - `reviewed_sections` が空でない組を設計側、空の組を実装側として数える。状態ファイルは起動の目的を記録しないので、これは代わりの目安である。そのことを出力の脚注に書く
 
@@ -178,7 +188,7 @@ experimental/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `collect` | 状態ファイルが壊れている・辞書でない | 書き込み中の記録・手での編集 | `store.read_object`（`StateBroken`） | 既定値で続ける（その組を数えず、数えなかった件数を数える） | 標準エラーへ数えなかった件数とパス。終了コード 0 | 読むだけなので後始末は無い。何度でも打てる |
-| `collect` | `root` が無い | 引数の誤り | `main` | 止める | 標準エラーへ文。終了コード 2 | 再実行できる |
+| `main` | 渡した置き場のどれかが無い・置き場が 1 つも渡されない | 引数の誤り | `main` | 止める（ほかの置き場も読まない） | 標準エラーへ無かったパスの文。終了コード 2 | 再実行できる |
 | `percentile` | `values` が空 | 組が 0 件 | `percentile` の入口 | 呼び出し元へ返す（`ValueError`）。`main` が件数 0 を先に判定し、呼ばずに「該当なし」を出す | — | — |
 
 ### 内部のデータと定数
@@ -203,4 +213,4 @@ experimental/ndf/
 | --- | --- | --- | --- |
 | `collect` | 設計側・実装側・区分付きの組を、設計書の「数えたもの」の表のとおり数える | `.carried-` の複製を除く。`kind` 無しを通常に数える | 壊れた状態ファイルを数えず、件数を標準エラーへ出す |
 | `percentile` | 設計書の累積の表と同じ値（設計側 90 パーセンタイルが 6） | 件数 1・`q` がちょうど順位の境にある | 空で `ValueError` |
-| `main` | 規則の結果の表が出る | 件数が 30 未満の側は据え置きと出る | `root` が無いと終了コード 2 |
+| `main` | 規則の結果の表が出る。2 つの置き場（作り物の ai-plugins と nd-factory）を渡すと、件数と延長ラウンドの 90 パーセンタイルが、2 つを結合した標本の値になる | 件数が 30 未満の側は据え置きと出る。片方の置き場だけでは 30 未満で、2 つを合わせると 30 以上になる標本で、延長ラウンドの規則が合わせた件数で判定される | 渡した置き場のどれかが無いと終了コード 2 |

@@ -126,8 +126,8 @@ classDiagram
 | 3 つのキーの値が 1 以上の整数値でない（0・負・`4.5` のような整数でない数・文字列・真偽値） | 相手役を起動する前に `stopped`・`invalid` で止まる。文にはキーの名前だけを載せ、書かれた値は載せない。既定へ黙って置き換えない |
 | `limits` に知らないキー（改名前の `rounds` を含む） | 同じ `invalid`。許すキーの一覧を文に載せる |
 | `.ndf` か `review.json` がシンボリックリンク | `limits` を読まず既定を使い、警告（`limits_ignored`）を出す。止まらない |
-| 延長ラウンドが要るのに予備延長枠が残らない | これまでどおり `incomplete`（欠けの種類 `no_extension_round`）で止まる。この設計では、停止の文の次の操作に、同じ区分で続ける手順を足す。設定が読まれていれば、`.ndf/review.json` の `limits.extension_rounds` を下の「続けるのに要る値」以上に上げて打ち直す。同じ起動で `limits_ignored` の警告が出ていれば、`.ndf` と `review.json` をシンボリックリンクでない実体にしてから打ち直す（リンクのままでは上げた値が読まれない）。名前付きの区分で変更要求の回数を足さないことの説明は残す |
-| 進行中に `extension_rounds` を下げて再開し、critical と同じに扱う指摘を直した修正を読む延長ラウンドが残らない | 例: 旧い上限 3 で延長を 2 回使い、最後のラウンドで critical を直した直後に中断した。上限を 2 に下げて再開した。これまでは `rounds_decide.next_slot` の `ValueError`（実装の誤りの検知）を `drive` が `precondition` にしていた。上限を設定で変えられると、この状態は利用者の操作で起きる。そのため、この設計では上と同じ `incomplete`（`no_extension_round`）で止める。判定は `drive._rounds_from` の始め、止まったラウンドテストの再開（`_tests_resume`・`drive_tests.resume_tests`）より前に行う。そのため、テストが `not_run` で止まった記録から再開するときも、テストを回さず、修正担当も起動せず、状態ファイルを書き換えない。直した修正は、相手役が読む前の記録のまま残る。停止の文には、使用済みの延長の数と、続けるのに要る値を載せる。設定を戻して打ち直せば、同じ区分で延長ラウンドから続く |
+| 延長ラウンドが要るのに予備延長枠が残らない | これまでどおり `incomplete`（欠けの種類 `no_extension_round`）で止まる。この設計では、停止の文の次の操作に、同じ区分で続ける手順を足す。設定が読まれていれば、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を下の「続けるのに要る値」以上にし、同じ区分を指定して再実行する。元の clone と書くのは、`run` をレビュー対象の worktree から起動しても、`read_settings` が上限を読むのは元の clone の設定だからである。同じ起動で `limits_ignored` の警告が出ていれば、元の clone の `.ndf` と `review.json` をシンボリックリンクでない実体にしてから再実行する（リンクのままでは上げた値が読まれない）。名前付きの区分で変更要求の回数を足さないことの説明は残す |
+| 進行中に `extension_rounds` を下げて再開し、最後のラウンド自身が critical と同じに扱う指摘を直した修正を読む延長ラウンドが残らない | 例: 旧い上限 3 で延長を 2 回使い、最後のラウンドで critical を直した直後に中断した。上限を 2 に下げて再開した。これまでは `rounds_decide.next_slot` の `ValueError`（実装の誤りの検知）を `drive` が `precondition` にしていた。上限を設定で変えられると、この状態は利用者の操作で起きる。そのため、この設計では上と同じ `incomplete`（`no_extension_round`）で止める。止める条件は、最後のラウンドにレビュー待ちの critical の修正があること（`rounds_decide._fixed_critical`）と、予備延長枠が残らないことの 2 つである。判定は `drive._rounds_from` の始め、止まったラウンドテストの再開（`_tests_resume`・`drive_tests.resume_tests`）より前に行う。そのため、critical を直した後にテストが `not_run` で止まった記録から再開するときも、テストを回さず、修正担当も起動せず、状態ファイルを書き換えない。直した修正は、相手役が読む前の記録のまま残る。停止の文には、使用済みの延長の数と、続けるのに要る値を載せる。設定を戻して再実行すれば、同じ区分で延長ラウンドから続く。一方、最後のラウンドが前の修正を読むために始まった延長ラウンドで、そのラウンド自身は何も直さず、テストだけが `not_run` で止まった場合は止めない。レビュー待ちの修正が無く、テストを再開して通れば収束するからである。この場合は、設定を変えずにテストの再開へ自動で進む。利用者に `extension_rounds` の引き上げを求めるのは、追加のレビューが要る場合だけである |
 
 ### 続けるのに要る値
 
@@ -144,8 +144,27 @@ classDiagram
 | 場面 | 扱い | 理由 |
 | --- | --- | --- |
 | 判定待ちのラウンド（相手役の結果を保存した後、判定の前に止まった）の再開 | 保存した種類（`kind`）と最後のラウンドか（`last`）のまま判定する（`rounds_decide.resumed_slot`）。変えた通常ラウンドの値は、その次に計画するラウンドから効く | 保存した結果は、その種類と `last` で回したラウンドのものである。判定の前に書き換えると、同じ記録から打ち直しのたびに違う判定が出る（Value 3）。代償として、通常ラウンドを 4 から 2 に下げて第 2 ラウンドの判定待ちから再開すると、そのラウンドは最後と扱われないので、修正の後に次のラウンドを計画する。通常ラウンドは 2 回で使い切っているので、次は延長ラウンドになる。そのため major の指摘だけを直した場合も、延長を 1 回使う。上げた場合は、`last` が付いた判定待ちのラウンドはそのまま最後として判定し、次の起動から上げた値で数える |
-| 延長枠切れと、進行中に延長の上限を下げた場合の停止 | 上の失敗の表のとおり `incomplete`（`no_extension_round`）を返す。工程のプランは、これまでの延長枠切れと同じ経路を通る。`design-pr-review` の `on_cause` の `incomplete` は設計の検査へ進み、通れば push する | 延長枠切れは、これまでも同じ経路で設計の検査と push を経て、欠けを持ったまま設計承認ゲートへ進んでいた。停止の原因が設定の変更でも、人が欠けを見て決める点は同じなので、経路を 1 つに保つ。その場で止める案（`precondition` のまま、または新しい停止の経路を足す）は、欠けと次の操作が工程の結果に載らない。または、延長枠切れだけ違う経路をプランに足すことになる。費用は、`precondition` で止めていたこれまでと比べ、設計の検査の CLI 起動が 1 回、検査が通れば `git push` が 1 回増える。この増分は、延長枠切れの通常の停止と同じで、上限を下げた再開でだけ起きる |
+| 延長枠切れと、進行中に延長の上限を下げた場合の停止 | 上の失敗の表のとおり `incomplete`（`no_extension_round`）を返す。工程のプランは、これまでの延長枠切れと同じ経路を通り、設計承認ゲートには着かない。経路は下の「延長枠切れで止まったときの工程の経路」にある | 延長枠切れは、これまでも同じ経路で止まっていた。停止の原因が設定の変更でも、欠けと次の操作を工程の結果に載せて人へ戻す点は同じなので、経路を 1 つに保つ。止め方の案と費用の比較も、同じ節にある |
 | 11.0.54 までの状態ファイルを新しい保存先へ移すとき | 移す判定待ちのラウンドの種類を決める上限に、プロジェクトの設定の値を使わない。`run` は `--max-rounds` か、渡さなければ契約の既定（`default_max_rounds`）を `_open_session` に渡す。`cfg.max_rounds`（設定の値を含む）は渡さない | 移した結果は、移した後の再開すべての出発点になる。設定の値を使うと、設定を書いたプロジェクトだけ、最初に `run` と `report` のどちらを呼ぶかで移した結果が変わる。設計 PR の `run` は設計用の既定 3、`report` はいつも実装用の既定 4 を使うという差は、これまでからある。移行の処理は保持の日数が過ぎた後の版で消すもので、この設計では変えない |
+
+#### 延長枠切れで止まったときの工程の経路
+
+延長枠切れで止まったときの工程の経路は、これまでの延長枠切れと同じで、この設計は変えない。`design-pr-review` のプラン（`contracts/templates/design-pr-review.json`）では、次のように進む。
+
+1. レビューのステップが `incomplete` で終わる。`cross-review` は欠けを結果の `outputs.gaps` に載せる。`on_cause` の `incomplete` により、設計の検査へ進む
+2. 設計の検査が通れば push する。検査が落ちれば、worker（修正担当）が直し、直した版をレビューし直す（`review-fixed`）。このレビューは同じ区分で起動するので、予備延長枠が残らず、相手役を起動せずに `incomplete` で終わる。`review-fixed` は `incomplete` の行き先を持たないので、プランはそこで止まる
+3. push まで終わっても、プランの最終結果は `incomplete` になる。`core/plan/runner.py` の `_finished_result` が、ステップが残した欠け（`outputs.gaps`）を見て `incomplete` を返すからである
+4. `ndf progress` は、プランの `incomplete` を受けて工程を失敗にし、欠けの一覧を結果に載せる。設計承認ゲートへは進まない
+
+止め方の案と、`precondition` で止めていたこれまでと比べた費用は、次のとおりである。
+
+| 案 | 工程の結果 | 増える処理 |
+| --- | --- | --- |
+| `incomplete` で止める（選んだ案） | 工程の失敗に、欠けの種類 `no_extension_round` と次の操作が載る | 設計の検査が通る場合: 検査の CLI 起動 1 回と `git push` 1 回。検査が落ちる場合: 検査の CLI 起動 1 回（同じ原因を数える `design-check-repeat` を含む）、worker の起動 1 回、`review-fixed` の `ndf cross-review run` の起動 1 回（相手役は起動しない） |
+| `precondition` のまま止める（これまで） | 実装の誤りとして止まり、欠けと次の操作が工程の結果に載らない | 増えない |
+| 延長枠切れだけ別の停止の経路をプランに足す | 欠けは載せられる | 増えない。ただし `design-pr-review` のプランに延長枠切れだけの分岐が増え、経路が 2 つになる |
+
+選んだ案の費用は、承認ゲートに着かない再開でも払う。この増分は、延長枠切れの通常の停止でこれまでも払っていたもので、上限を下げた再開で新たに増える分も同じ大きさである。それでも選ぶのは、利用者が工程の結果だけを見て、どの値をいくつに上げれば続けられるかを知れるからである（Value 1）。別の経路を足す案は、費用を省ける代わりに、同じ欠けを返す経路を 2 つ持つことになる（Value 11）。
 
 互換の扱い: 新しい 3 つのキーは省いてよいので、書かないプロジェクトはそのまま動く。これまで `limits.rounds` は、読まれていなかったが検証はされていた。この設計の後は、このキーを書いていたプロジェクトは `invalid` で止まる。`ndf settings migrate` がこのキーを消す（決定 2）。
 
@@ -192,7 +211,7 @@ sequenceDiagram
   - 合計の件数が 30 未満の側は、その側の通常ラウンドの今の値を据え置く
   - 件数が 30 以上の側の通常ラウンドは、合計の 90 パーセンタイルから、採った延長ラウンドの値を引いた数にする。引いた数が 1 より小さければ 1 にする（契約は 1 以上の整数だけを受ける）
   - 据え置くのは通常ラウンドで、合計ではない。合計は、通常ラウンドと共通の延長ラウンドを足した結果である。延長が変われば、件数が 30 未満の側の合計も変わる。通常ラウンドを 1 に丸めた側では、合計が 90 パーセンタイルを超える。延長は両側で 1 つの値なので、片側の合計の目標より延長を優先する
-- **今回の結果**: 公開リポジトリ 2 つの記録で、設計側は 21 件、実装側は 12 件だった。延長を使った組は両側を合わせて 20 組だった。どれも 30 に届かないので、設計 PR は通常 3・実装 PR は通常 4・延長ラウンドは 2 を据え置く。参考の 90 パーセンタイルは、合計が設計 6・実装 5、延長が両側を合わせて 3 である。既定では止まりが減らないので、止まりやすいプロジェクトは設定で上げる（決定 2）
+- **今回の結果**: 公開リポジトリ 2 つの記録では、設計側・実装側の件数も、延長を使った組の数も、規則の下限 30 に届かなかった。そのため、設計 PR は通常 3・実装 PR は通常 4・延長ラウンドは 2 を据え置く。件数と参考の 90 パーセンタイルの実測値は、集計文書だけに置く（[実績の集計](./issue-5120-design-evidence.md) の「値の決め方と結果」の表と、「集計の結果」の「見る値」の表の「件数」「総ラウンド数の 90 パーセンタイル」「延長ラウンドを 1 回以上使った組」の行）。集計を取り直して数が変わったときに、この設計書の数が古いまま残らないようにするためである（Value 11）。既定では止まりが減らないので、止まりやすいプロジェクトは設定で上げる（決定 2）
 - 採らなかった案: 3 つのリポジトリ（非公開の 1 つを含む）の記録で、設計 PR を通常 5・延長 2（合計 7）に上げる。この案は前の版の設計書が選んでいた
   - 非公開のリポジトリの実績を、公開リポジトリの文書に載せることになる（Value 17 に反する）
   - 要求仕様書の前提 1 の範囲（ai-plugins と nd-factory）を超える
@@ -324,10 +343,10 @@ sequenceDiagram
 | 10（止まった工程の結果） | 既存の `tests/progress/test_incomplete_report.py` に、ドキュメントレビュー工程の `design-pr-review` ステップの結果として 2 つの例を足す。1 つは最後のラウンドが上限（`max_rounds`）で終わった結果、もう 1 つは延長枠切れの `stopped`・`incomplete`（欠けの種類 `no_extension_round`）の結果である。どちらも `ndf progress next` の結果の組み立てが `gaps` と次の操作を返し、終了コード 2 にならないことを確かめる。結果の JSON を直接渡し、相手役も子のプロセスも起動しない | 欠けの一覧か次の操作を持たない結果を返すと落ちる |
 | 11（秒と費用） | 秒と費用だけを書く設定で、秒と費用の値が今と同じで、ラウンドの 3 つの値が既定になる | 秒と費用の読み方を変えると落ちる |
 | `.ndf` か `review.json` がシンボリックリンク | `limits` を読まず既定を使い、警告が出る（PR が上限を上げられない） | リンクを通した設定のラウンドの値を読むと落ちる |
-| 延長枠切れの停止の文 | `rounds_decide.no_reserve_detail` の文が、既定の区分でも名前付きの区分でも、`limits.extension_rounds` を要る値以上に上げて打ち直す操作を挙げる。要る値は、既定の区分で変更要求の加算 2・延長の使用 3 なら 2、名前付きの区分で延長の使用 3 なら 4 になる。`limits_ignored` の警告が出た起動では、リンクをやめて実体にする操作を挙げる | 次の操作から `extension_rounds` かリンクの案内を落とす、要る値に変更要求の加算を入れ忘れる（既定の区分で 4 を求める）と落ちる |
-| 進行中に `extension_rounds` を下げた再開 | 状態の辞書を直接組み、critical を直した最後のラウンドの後で延長を使い切った区分を、小さくした `RunConfig.extension_rounds` で計画する（相手役も子のプロセスも起動しない）。既定の区分と名前付きの区分の両方で確かめる。`incomplete`（`no_extension_round`）で止まり、停止の文に要る値が入り、状態の `rounds` が変わらない。最後のラウンドのテストが `not_run` で止まった記録でも、テストの再開（`resume_tests` を差し替えた偽物）が呼ばれない。値を戻した計画では、同じ区分の延長ラウンドが critical の理由で選ばれる | `precondition` で止まる、テストを先に再開する、状態を書き換える、値を戻しても続けられないと落ちる |
+| 延長枠切れの停止の文 | `rounds_decide.no_reserve_detail` の文が、既定の区分でも名前付きの区分でも、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にし、同じ区分を指定して再実行する操作を挙げる。要る値は、既定の区分で変更要求の加算 2・延長の使用 3 なら 2、名前付きの区分で延長の使用 3 なら 4 になる。`limits_ignored` の警告が出た起動では、リンクをやめて実体にする操作を挙げる | 次の操作から `extension_rounds`・元の clone・同じ区分・リンクの案内のどれかを落とす、要る値に変更要求の加算を入れ忘れる（既定の区分で 4 を求める）と落ちる |
+| 進行中に `extension_rounds` を下げた再開 | 状態の辞書を直接組み、critical を直した最後のラウンドの後で延長を使い切った区分を、小さくした `RunConfig.extension_rounds` で計画する（相手役も子のプロセスも起動しない）。既定の区分と名前付きの区分の両方で確かめる。`incomplete`（`no_extension_round`）で止まり、停止の文に要る値が入り、状態の `rounds` が変わらない。critical を直した最後のラウンドのテストが `not_run` で止まった記録でも、テストの再開（`resume_tests` を差し替えた偽物）が呼ばれない。値を戻した計画では、同じ区分の延長ラウンドが critical の理由で選ばれる。もう 1 つの例として、最後のラウンドが前の修正を読むために始まった延長ラウンドで、自分では直さずテストだけが `not_run` で止まった区分を、延長を使い切った設定で計画する。こちらは止まらず、`resume_tests` が呼ばれる | `precondition` で止まる、レビュー待ちの修正があるのにテストを先に再開する、修正の無い記録でテストを再開せずに止まる、状態を書き換える、値を戻しても続けられないと落ちる |
 | 判定待ちのラウンドの再開で通常ラウンドの値を変えた | 第 2 ラウンドを通常の上限 4（`last` なし）で保存した判定待ちを上限 2 で、上限 2（`last` 付き）で保存した判定待ちを上限 4 で、それぞれ計画する。どちらも `rounds_decide.resumed_slot` が保存した `kind` と `last` のままの枠を返す。次に計画するラウンドは変えた上限で数える | 判定待ちのラウンドの `last` を変えた上限で付け直すと落ちる |
-| 延長枠切れの後のプランの経路 | 既存の `tests/route/test_templates.py` の `design-pr-review` の `incomplete` の経路のテストに、欠けの種類 `no_extension_round` を持つ結果の例を足し、設計の検査へ進むことを確かめる | `incomplete` の行き先を変えると落ちる |
+| 延長枠切れの後のプランの経路 | 2 つのテストで、検査への遷移と工程の最終結果を確かめる。1 つは既存の `tests/route/test_templates.py` の `design-pr-review` の `incomplete` の経路のテストで、欠けの種類 `no_extension_round` を持つ結果の例を足し、設計の検査へ進むことを確かめる。もう 1 つは既存の `tests/core/plan/test_runner.py` の `final_result` のテストで、push まで終わったプランの `outputs.gaps` に `no_extension_round` の欠けがあると、最終結果が `incomplete` になり、その欠けを持つことを確かめる。どちらも記録を直接組み、子のプロセスを起動しない | `incomplete` の行き先を変える、欠けを持つプランを `ok` で終える（設計承認ゲートへ進める）と落ちる |
 | 11.0.54 までの状態の移行 | `test_crossreview_max_rounds.py` で、`limits.code_rounds`（または `design_rounds`）に 2 を書いた設定で `run` の起動を組み立てると、移行（`_open_session`）に渡す上限が、設定の無いときと同じ値になる | `cfg.max_rounds` を移行へ渡すと落ちる |
 
 詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は 4 つで、集計スクリプトの 3 つ（`collect`・`percentile`・`main`）と、延長枠切れの事前判定の `rounds_decide.reserve_short` である。シグネチャを変える関数は `rounds_decide.no_reserve_detail`（停止の文へ設定の案内を載せるため、リンクの有無の引数を足す）の 1 つである。新設する関数が 2 つ以上で、シグネチャを変える関数もあるので、詳細設計を別ファイルにする。
@@ -336,13 +355,13 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py` |
+| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
-| 規則に当てた実績の偏り | 公開リポジトリ 2 つの記録で、件数は設計側 21・実装側 12 しかない。実装で集計スクリプトを打ち直した結果が [実績の集計](./issue-5120-design-evidence.md)の表と違うときは、次のように扱う。既定の値が変わらない違い（件数・期間・分布の数）なら、集計した時点と入力の範囲を添えて表だけを直す。規則の結果として既定の値が変わるなら、契約のファイルを書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す |
+| 規則に当てた実績の偏り | 公開リポジトリ 2 つの記録で、件数はどちらの側も規則の下限に届かない（実測値は [実績の集計](./issue-5120-design-evidence.md) の「見る値」の表の「件数」の行）。実装で集計スクリプトを打ち直した結果が [実績の集計](./issue-5120-design-evidence.md)の表と違うときは、次のように扱う。既定の値が変わらない違い（件数・期間・分布の数）なら、集計した時点と入力の範囲を添えて表だけを直す。規則の結果として既定の値が変わるなら、契約のファイルを書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す |
 | 工程から起動したレビューが設定の値を使うこと（受け入れ条件 6） | 単体テストは `_run_config` と起動の組み立てまでを縛る。実際のスプリントの設計 PR のレビューが設定の数で回るかは、nd-factory で設定を書いて確かめる。分かるのはリリースの後 |
 
 ## 外部の調査
