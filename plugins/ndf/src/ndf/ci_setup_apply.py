@@ -109,7 +109,7 @@ def _evidence_checker(
     読んだコメントの所属先（ホスト・リポジトリ・番号）が証跡の URL と違えば数えない（番号を取り違えた URL から、別の PR の回答を数えない）。
     読めない・形が違う証跡は数えない。読んだ証跡は覚え、1 回の適用の中で同じコメントを読み直さない。`known` は、許可と適用の記録と
     一緒に編集の情報を読んだ証跡（`_apply_records`）で、これに入っているコメントは読み直さない。"""
-    seen: dict[tuple[str, int], Optional[rp.CommentEdit]] = dict(known or {})
+    seen: dict[tuple[str, int], Optional[rp.CommentEdit]] = {} if known is None else dict(known)
 
     def read(repo: str, cid: int) -> Optional[rp.CommentEdit]:
         if (repo.lower(), cid) not in seen:
