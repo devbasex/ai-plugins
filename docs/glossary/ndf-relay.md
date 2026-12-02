@@ -45,7 +45,8 @@
 | スロットの大きさの設定 | — | 利用者が登録済みアカウントごとに書くスロットの大きさ（account.json の capacity）。対応表の値より先に効く | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
 | モデル別の週のクォータ | — | 使用量の応答の limits[] のうち kind が weekly_scoped のもの。特定のモデル（例: Fable）だけの週の上限 | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | claude.ai のコネクタ | — | 利用者が claude.ai で接続した MCP サーバー（Slack・Notion・Google Drive など）。Claude Code は起動時に claude.ai から一覧を取り、claude mcp list に claude.ai <名前> として並べる | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
-| アカウントの設定ディレクトリ | `account_dir` | 登録済みアカウントごとのディレクトリ（アカウントの保存先の <名前>/）。認証ファイルと登録の記録を実体で持ち、そのアカウントで起動する claude の CLAUDE_CONFIG_DIR になる | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
+| アカウントの設定ディレクトリ | `account_dir` | 登録済みアカウントごとのディレクトリ（アカウントの保存先の <名前>/）。登録の記録を実体で持ち（Linux ではアカウントの資格情報の認証ファイルも持つ）、そのアカウントで起動する claude の CLAUDE_CONFIG_DIR になる | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
+| アカウントの資格情報 | — | 登録済みアカウントの OAuth のトークン（claudeAiOauth）。Linux ではアカウントの設定ディレクトリの認証ファイル（.credentials.json）、macOS では設定ディレクトリの文字列から名前が決まる Keychain の項目に置く | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
 | 共有の設定ディレクトリ | — | ラッパーを通さずに起動した claude が使う設定ディレクトリ（${CLAUDE_CONFIG_DIR:-~/.claude}）。会話の記録・プラグイン・設定の正を持ち、登録済みアカウントの claude の中ではアカウントの設定ディレクトリの symlink の参照先になる | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
 | アカウント固有の項目 | — | アカウントの設定ディレクトリに実体で持ち、共有の設定ディレクトリへの symlink にしない項目（認証ファイル・.claude.json・更新の排他・NDF の記録など） | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
 | 同期のバックアップ | — | 前の同期で両側へ書いた共有する設定の部分の写しと、その時点のアカウント側の userID（アカウントの設定ディレクトリの .ndf-shared-base.json） | — | — | `docs/specifications/ndf-relay-account-config-dir.md` |
