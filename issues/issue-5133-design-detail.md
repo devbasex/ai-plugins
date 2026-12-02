@@ -292,7 +292,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 - `_merge`
   - 事後条件: `is_outside, versions = _outside(hub, pull, pair.base)` と展開する。`outside` は、`may_skip(verdict)` が真で、`is_outside` が真で、`_queue_unchecked(...).unchecked` が偽のときだけ真。`versions` は `_Held.versions` に、`_queue_unchecked(...).pinned` は `_Held.workflow` に入れる。`may_skip(verdict)` が偽なら `_outside` も `_queue_unchecked` も呼ばない（照会を増やさない）
-  - 事後条件: `outside` が真でも、`_approval_of` の `ci_plan.bound_of`・`ci_plan.bound_check`・`trail.cd_now`・`trail.cd_mvv_stale` と、そのための `hub.comments` の読み取りはこれまでどおり行う。省くのは `_approved_by` の中の承認の証跡の探索（`_approval`）だけで、`needs_approval(verdict, outside)` が偽のときに起きる
+  - 事後条件: `outside` が真でも、`_approval_of` の `ci_plan.bound_of`・`ci_plan.bound_check`・`trail.cd_now`・`trail.cd_mvv_stale` と、そのための `hub.comments` の読み取りはこれまでどおり行う。省くのは `_approved_by` の中の承認の証跡の探索（`_approval`）だけで、`needs_approval(verdict, outside)` が偽のときに起きる。`_approval_of` は判定の値（`manual`・`not_production` を含む）と `outside` によらず、これまでどおり呼ぶ。承認の後に設定が `manual` へ変わった PR を、古い `--approved-config` でマージさせないためである（`ci_plan.bound_check` が `approval_stale` で止める）
   - 事後条件: `--match-head-commit` は、初めに読んだ PR の head と前方一致で照らすことだけに使う。照らして通ったら、`expect_head` には初めに読んだ完全な SHA（`pull.head_sha`）を使う。短い値を送信時の期待 SHA に使うと、照らした後に同じ短い SHA で始まる別のコミットへ PR が更新されたときに、そのコミットをマージしてしまうためである
   - 事後条件: `outside` が真なら、通常のマージでも `strict` の早送りでも、送信の直前の確かめで設定の blob が初めと同じでも `_Rejudge` を呼ぶ。通常のマージは `MergeExpect` の `always` を真にし、早送り（`ci_plan.strict_fast_forward`）は呼ぶ条件に `rejudge.held.outside` を足す。blob が同じでも、待つ間に設定が変わって元へ戻ると、その間の版で工程の PR に当たることがあるためである
 - `_Rejudge.__call__`
@@ -419,7 +419,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4） | merge queue のマージ先で、キューの検査で見分け直せる構成なら承認を省き、見分け直せない構成なら証跡を求める。workflow の `ndf ci queue-check` に `--judge-unbound` が無ければ証跡を求める。短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える。`unknown` と、履歴を読めないときは証跡を求める（受け入れ条件 3・5） |
+| `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4） | merge queue のマージ先で、キューの検査で見分け直せる構成なら承認を省き、見分け直せない構成なら証跡を求める。workflow の `ndf ci queue-check` に `--judge-unbound` が無ければ証跡を求める。短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える。`unknown` と、履歴を読めないときは証跡を求める（受け入れ条件 3・5）。`--approved-config` で承認した後にマージ先の設定が `manual` へ変わった PR は、`approval_stale` で止まる（照らし合わせを判定の値で飛ばさない） |
 | `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、初めに読んだ最も新しい更新の項目より後の更新履歴だけを読む。再判定で工程の PR と分かれば、`_outside` の第 1 要素が偽なので止まる | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる。承認を省くときは、待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。待つ間にマージ先が検査付きの merge queue から検査の無い merge queue に変われば、送信の直前に証跡を求め、無ければ `_REJUDGED` で止まる。規則を読めなければ証跡を求める |
 | `_head_target` | 開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる |
 | `_held_mismatch`・`_before_reading` | `--match-head-commit` が head と同じなら進む | 短い SHA でも前方一致で進む | 違えば `refused`。キューに登録済みの PR でも `dequeue` を呼ばない |
@@ -519,7 +519,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `call.target` が番号か、PR の URL | `ndf ci merge --repo <repo> --pr <番号>` |
 | `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
 | `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
-| `call.target` が無く、`-R`・`--repo` で明示したマージ先がある | 対象（PR の番号か URL かブランチ名）を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI はこの組み合わせを引数の誤り（`argument required when using the --repo flag`）で拒むので、元の呼び出しは何もマージしない。現在のブランチから `--pr-head` を組み立てると、別のリポジトリの同じ名前のブランチの PR をマージしてしまう |
+| `call.target` が無く、`call.repo_flag` が真（`-R`・`--repo` でマージ先を明示した。作業中のリポジトリと同じリポジトリでも当たる） | 対象（PR の番号か URL かブランチ名）を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI はこの組み合わせを引数の誤り（`argument required when using the --repo flag`）で拒むので、元の呼び出しは何もマージしない。現在のブランチから `--pr-head` を組み立てると、別のリポジトリの同じ名前のブランチの PR をマージしてしまう |
 | `call.target` が無く、`_current_branch` が名前を返した | `ndf ci merge --repo <repo> --pr-head <現在のブランチ>` |
 | `call.target` が無く、現在のブランチを読めない | ブランチ名か番号を付けて打ち直すこと。コマンドは示さない |
 
@@ -558,6 +558,6 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL の別のマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない） | detached では対象を求める（受け入れ条件 3）。`$SHA` の `--match-head-commit`、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。対象を省いて `-R other/repo` を付けた呼び出しでは、現在のブランチの `--pr-head` を示さず対象を補うよう案内する |
+| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL の別のマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない） | detached では対象を求める（受け入れ条件 3）。`$SHA` の `--match-head-commit`、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。対象を省いて `-R other/repo` を付けた呼び出しと、作業中のリポジトリと同じ `-R <自分のリポジトリ>` を付けた呼び出しでは、どちらも現在のブランチの `--pr-head` を示さず対象を補うよう案内する |
 | `check` | head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）止める。作業ツリーとリモート追跡ブランチの設定が違っても止める（受け入れ条件 2） | 届け先が手動だけの設定では止めない（受け入れ条件 6） | 証跡のマーカーを含むコメントを書く呼び出しは、これまでどおり止める（受け入れ条件 7） |
 | `host_of_url` | https・ssh・scp の形のホストを返す | ポート付きの ssh の URL | 形の違う文字列は None |
