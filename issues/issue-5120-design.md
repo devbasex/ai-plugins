@@ -43,7 +43,8 @@ graph TD
 
 | 起動の形 | 区分の名前 | 使用済みの数 |
 | --- | --- | --- |
-| 工程からの起動（`ndf progress`） | `<工程の id>.g<世代>.r<戻し回数>`。例: ドキュメントレビュー工程の初回は `document-review.g0.r0` | 同じ工程を同じ世代・戻し回数で再開すれば、同じ名前なので引き継ぐ |
+| 工程の既定のレビュー起動（`ndf progress`） | `<工程の id>.g<世代>.r<戻し回数>`。例: ドキュメントレビュー工程の初回は `document-review.g0.r0` | 同じ工程を同じ世代・戻し回数で再開すれば、同じ名前なので引き継ぐ |
+| `workflow.launch.review` で起動を差し替えた工程 | 工程は名前を足さない（`plan_runs.pool_values`）。設定の起動に書いた `--round-pool` を使い、書いていなければ既定の区分（名前は空） | 既定の区分なら、工程をまたいで PR を通した使用済みの数を引き継ぐ。工程ごとに枠を分けるには、設定の起動に `--round-pool` を書く |
 | 承認ゲートの変更要求か開き直し（`retry`）の後 | 世代が 1 つ進む。例: `document-review.g1.r0` | 新しい区分なので、通常ラウンドから数える |
 | レビューのステップが未完了へ戻された後 | 戻し回数が 1 つ進む。例: `document-review.g0.r1` | 同上 |
 | `--round-pool` を省いた手での起動 | 既定の区分（名前は空） | PR を通して同じ区分で数え、起動し直しても引き継ぐ |
@@ -125,6 +126,8 @@ classDiagram
 | 3 つのキーの値が 1 以上の整数値でない（0・負・`4.5` のような整数でない数・文字列・真偽値） | 相手役を起動する前に `stopped`・`invalid` で止まる。文にはキーの名前だけを載せ、書かれた値は載せない。既定へ黙って置き換えない |
 | `limits` に知らないキー（改名前の `rounds` を含む） | 同じ `invalid`。許すキーの一覧を文に載せる |
 | `.ndf` か `review.json` がシンボリックリンク | `limits` を読まず既定を使い、警告（`limits_ignored`）を出す。止まらない |
+| 延長ラウンドが要るのに予備延長枠が残らない | これまでどおり `incomplete`（欠けの種類 `no_extension_round`）で止まる。この設計では、停止の文の次の操作に「同じ区分で続けるには `.ndf/review.json` の `limits.extension_rounds` を上げて打ち直す」を足す。名前付きの区分で変更要求の回数を足さないことの説明は残す |
+| 進行中に `extension_rounds` を下げて再開し、critical と同じに扱う指摘を直した修正を読む延長ラウンドが残らない | 例: 旧い上限 3 で延長を 2 回使い、最後のラウンドで critical を直した直後に中断した。上限を 2 に下げて再開した。これまでは `rounds_decide.next_slot` の `ValueError`（実装の誤りの検知）を `drive` が `precondition` にしていた。上限を設定で変えられると、この状態は利用者の操作で起きる。そのため、この設計では `drive._next_slot` が、この場合だけを上と同じ `incomplete`（`no_extension_round`）に変える。停止の文には、使用済みの延長の数と、続けるのに要る `extension_rounds` の値（使用済み + 1 以上）を載せる。状態ファイルは書き換えず、直した修正は相手役が読む前の状態のまま残す。設定を戻して打ち直せば、同じ区分で延長ラウンドから続く |
 
 互換の扱い: 新しい 3 つのキーは省いてよいので、書かないプロジェクトはそのまま動く。これまで `limits.rounds` は、読まれていなかったが検証はされていた。この設計の後は、このキーを書いていたプロジェクトは `invalid` で止まる。`ndf settings migrate` がこのキーを消す（決定 2）。
 
@@ -167,9 +170,10 @@ sequenceDiagram
 - **質問**: 通常ラウンドと延長ラウンドの既定の値を、何を根拠にどう決めるか
 - **選んだ案**: 過去のレビューの総ラウンド数の分布（[実績の集計](./issue-5120-design-evidence.md)）に、次の規則を当てる
   - 通常と延長を合わせた合計は、設計側・実装側ごとに 90 パーセンタイル（最近順位法）にする
-  - 延長ラウンドは、合計と同じ件数の下限を当て、下限に届けば使った組の 90 パーセンタイルにする
-  - 件数が 30 未満の種類は、今の値を据え置く。通常ラウンドは合計から延長ラウンドを引く
-- **今回の結果**: 公開リポジトリ 2 つの記録で、設計側は 21 件、実装側は 12 件だった。どちらも 30 に届かないので、設計 PR は通常 3・実装 PR は通常 4・延長ラウンドは 2 を据え置く。参考の 90 パーセンタイルは、合計が設計 6・実装 5、延長が設計 5・実装 2 である。既定では止まりが減らないので、止まりやすいプロジェクトは設定で上げる（決定 2）
+  - 延長ラウンドの既定は、設計側と実装側で共通の 1 つの値（`extension_rounds`）である。そのため、両側を合わせ、延長を 1 回以上使った組の延長ラウンド数から 90 パーセンタイルを求める。この標本が 30 組未満なら（延長を使った組が 0 のときも）、今の値を据え置く
+  - 合計の件数が 30 未満の側は、その側の通常ラウンドの今の値を据え置く
+  - 件数が 30 以上の側の通常ラウンドは、合計の 90 パーセンタイルから、採った延長ラウンドの値を引いた数にする。引いた数が 1 より小さければ 1 にする（契約は 1 以上の整数だけを受ける）
+- **今回の結果**: 公開リポジトリ 2 つの記録で、設計側は 21 件、実装側は 12 件だった。延長を使った組は両側を合わせて 20 組だった。どれも 30 に届かないので、設計 PR は通常 3・実装 PR は通常 4・延長ラウンドは 2 を据え置く。参考の 90 パーセンタイルは、合計が設計 6・実装 5、延長が両側を合わせて 3 である。既定では止まりが減らないので、止まりやすいプロジェクトは設定で上げる（決定 2）
 - 採らなかった案: 3 つのリポジトリ（非公開の 1 つを含む）の記録で、設計 PR を通常 5・延長 2（合計 7）に上げる。この案は前の版の設計書が選んでいた
   - 非公開のリポジトリの実績を、公開リポジトリの文書に載せることになる（Value 17 に反する）
   - 要求仕様書の前提 1 の範囲（ai-plugins と nd-factory）を超える
@@ -179,7 +183,11 @@ sequenceDiagram
 - 採らなかった案: 延長ラウンドを 90 パーセンタイルの 5 にする（設計側で延長を 3 回以上使った組の止まりを防げる見込みがある。ただし件数が下限に届かない。費用は、延長が要る場面で 1 区分あたり最大 3 ラウンド、既定の 2 席で相手役の起動が最大 6 回増える。延長が 2 回で尽きたレビューは、今と同じく `no_extension_round` で人へ戻り、人が設定の `extension_rounds` を上げるか、新しい世代で掛け直すかを決める）
 - 採らなかった案: 通常と延長の合計を中央値（設計 4）にする（設計側の 48% が 4 ラウンドで終わっておらず、止まる回が増える）
 - 採らなかった案: 最大値にする（設計 PR は 9 ラウンドになり、1 回のレビューの費用の上限が今の約 2 倍になる）
-- **代償**: 既定の値が変わらないので、設定を書かないプロジェクトでは止まりは減らない。nd-factory のように止まったプロジェクトは、自分で `design_rounds` を書く必要がある。規則は件数が下限に届いたときに初めて値を動かすので、実績が増えたら集計を取り直して見直す
+- **代償**: 既定の値が変わらないので、設定を書かないプロジェクトでは止まりは減らない。止まりを減らしたいプロジェクトは、自分で設定を書く必要がある。どの値を上げるかは、止まり方で決まる
+  - 新しい区分で通常ラウンドから回すレビューの枠を広げるときは、`design_rounds`（`code_rounds`）を上げる
+  - 延長枠切れ（`no_extension_round`）で止まった区分を、同じ区分のまま再開するときは、`extension_rounds` を上げる。終わった後の同じ区分の掛け直しは、通常ラウンドが残っていても延長ラウンドを選ぶ（`rounds_decide.first_extend`）。そのため、`design_rounds` だけを上げても、同じ理由で再び止まる。起点の nd-factory の停止はこの形だった
+  - 停止の文（`rounds_decide.no_reserve_detail`）の次の操作にも、この区別を載せる（「入出力のコントラクト」の失敗の表）
+- **見直し**: 規則は件数が下限に届いたときに初めて値を動かすので、実績が増えたら集計を取り直して見直す
 - **根拠**:
   - Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」: 根拠の弱い値で全リポジトリの費用の上限を上げない。上げる案は、費用の増分と代案を並べて退けた
   - Value 13「効果は実測（費用・秒・件数）で示され、測らずに良くなったとは言われない」: 値は実測の件数と規則から決め、件数が足りなければ動かさない
@@ -214,10 +222,15 @@ sequenceDiagram
 - **選んだ案**: `read_settings` が、秒と費用と同じ入れ方で 3 つの既定を入れる。`_run_config` が `RunConfig.extension_rounds` へ渡す。`drive._plan` は `cfg.extension_rounds` だけを読み、`EXTENSION_ROUNDS` の定数と `limits.value` の呼び出しを消す
 - 採らなかった案: `drive._plan` が設定を読み直す（設定の信頼の規則を 2 か所で扱うことになる）
 - 採らなかった案: 通常ラウンドは `RunConfig`、延長ラウンドは、これまでどおり `drive` が `contracts/limits/` の既定を直接読む（延長だけ設定の値を使えない）
-- **代償**: `RunConfig` の項目が 1 つ増える。`limits/cross-review.extension-rounds.json` の読み手が `drive` から `settings` に変わる
+- 採らなかった案: `.ndf/review.json` は 1 回だけ検証し、既定は起動の目的に要るものだけを `settings` が後から解決する。たとえば `--max-rounds` 付きの `run` は通常ラウンドの既定を読まず、`review-scope` はラウンドの既定を 1 つも読まない
+  - 選んだ案では、設定が無い起動で、既定のファイルの読み込みと検証が `run` で 1〜2 件、`review-scope` で 3 件増える。`limits.policy` はファイルごとにプロセスで 1 回だけ読む
+  - 2026-12-02 に手元で 3 件を読んで検証した時間は、合わせて 0.74 ミリ秒だった。CLI の起動・API の呼び出し・相手役の起動は増えない
+  - 後から解決する案では、`ReviewSettings.limits` に、埋まった値と埋まっていない値が混ざる。読む側がどちらかを毎回確かめる必要があり、秒と費用と入れ方が分かれる。増える費用はこの複雑さに見合わないので、3 つとも先に読む
+- **代償**: `RunConfig` の項目が 1 つ増える。`limits/cross-review.extension-rounds.json` の読み手が `drive` から `settings` に変わる。既定のファイルを使わない起動でも、ファイルを最大 3 件多く読む
 - **根拠**:
   - Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち」: 設定を読んで値を決めるのは `settings`、ラウンドを回すのは `drive` に分ける
   - Value 11「同じ規則・定数・処理は 1 か所にまとまり」: 既定の入れ方と信頼の規則を `read_settings` の 1 か所にする
+  - Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」: 読み込みが増える分を実測し、後から解決する案と比べた
 
 ### 決定 5: 実績を再現できるよう、集計を実験版のスクリプトに残す
 
@@ -239,7 +252,7 @@ sequenceDiagram
 - 壊れうる箇所:
   - `limits.rounds` を書いていた設定が `invalid` で止まる（決定 2。移行の行で消せる）
   - 設定で上限を上げたプロジェクトでは、レビュー 1 回の費用が上がる。`limits.seconds`・`limits.usd` はまだ停止に使われないため、ここでは歯止めにならない
-  - 区分の数え方（#5042）を変えないこと（`rounds_decide` は触らない）
+  - 区分の数え方（#5042）を変えないこと。`rounds_decide` で変えるのは、延長枠切れの停止の文（`no_reserve_detail`）だけである。進行中に上限を下げたときの停止は、`drive._next_slot` で扱う
 
 ### 代表のリポジトリでの振る舞い
 
@@ -247,12 +260,12 @@ sequenceDiagram
 
 | 代表のリポジトリ | 工程（モード） | 起動の目的 | 使う通常ラウンドの値 |
 | --- | --- | --- | --- |
-| Web サービス・モバイルアプリ | 設計 PR のドキュメントレビュー（`standard` の `design-pr-review`） | `design` | `design_rounds` |
+| Web サービス・モバイルアプリ・業務文書だけ | 設計工程の設計書のレビュー（`standard` の設計工程の `design-review`。テンプレートは `document-review`） | `code`（`launch_scripts.review_command`） | `code_rounds` |
+| Web サービス・モバイルアプリ・業務文書だけ | 設計 PR のドキュメントレビュー（`standard` のドキュメントレビュー工程の `design-pr-review`） | `design` | `design_rounds` |
 | Web サービス・モバイルアプリ | 実装 PR のレビュー（`standard`） | `code` | `code_rounds` |
-| 業務文書だけ | 設計 PR のドキュメントレビュー（`standard` の `design-pr-review`） | `design` | `design_rounds` |
 | 業務文書だけ | 文書のレビュー（`documentation` の `docs-review`。テンプレートは `document-review`） | `code`（`launch_scripts.review_command`） | `code_rounds` |
 
-`documentation` モードの文書の PR は、設計 PR と同じ数え方にはならず、`code_rounds` を使う。業務文書だけのリポジトリで文書のレビューの上限を変えるときは、`code_rounds` を書く。延長ラウンドは、どの工程も `extension_rounds` を使う。どの種類のリポジトリでも、この変更で扱えなくなることは無い。
+`standard` モードでは、設計工程の `design-review` は、ステップ名に design が付いても `code_rounds` を使う。後続のドキュメントレビュー工程の `design-pr-review` だけが `design_rounds` を使う。`documentation` モードの `docs-review` も `code_rounds` を使う。業務文書だけのリポジトリで上限を変えるときは、`standard` モードの `design-pr-review` の上限なら `design_rounds` を、それ以外のステップの上限なら `code_rounds` を書く。延長ラウンドは、どの工程も `extension_rounds` を使う。どの種類のリポジトリでも、この変更で扱えなくなることは無い。
 
 ### このリポジトリだけの事情
 
@@ -283,6 +296,8 @@ sequenceDiagram
 | 10（止まった工程の結果） | 既存の `tests/progress/test_incomplete_report.py` に、ドキュメントレビュー工程の `design-pr-review` ステップの結果として 2 つの例を足す。1 つは最後のラウンドが上限（`max_rounds`）で終わった結果、もう 1 つは延長枠切れの `stopped`・`incomplete`（欠けの種類 `no_extension_round`）の結果である。どちらも `ndf progress next` の結果の組み立てが `gaps` と次の操作を返し、終了コード 2 にならないことを確かめる。結果の JSON を直接渡し、相手役も子のプロセスも起動しない | 欠けの一覧か次の操作を持たない結果を返すと落ちる |
 | 11（秒と費用） | 秒と費用だけを書く設定で、秒と費用の値が今と同じで、ラウンドの 3 つの値が既定になる | 秒と費用の読み方を変えると落ちる |
 | `.ndf` か `review.json` がシンボリックリンク | `limits` を読まず既定を使い、警告が出る（PR が上限を上げられない） | リンクを通した設定のラウンドの値を読むと落ちる |
+| 延長枠切れの停止の文 | `rounds_decide.no_reserve_detail` の文が、既定の区分でも名前付きの区分でも `limits.extension_rounds` を上げて打ち直す操作を挙げる | 次の操作から `extension_rounds` を落とすと落ちる |
+| 進行中に `extension_rounds` を下げた再開 | 状態の辞書を直接組み、critical を直した最後のラウンドの後で延長を使い切った区分を、小さくした `RunConfig.extension_rounds` で計画する（相手役も子のプロセスも起動しない）。`incomplete`（`no_extension_round`）で止まり、停止の文に要る `extension_rounds` の値が入り、状態の `rounds` が変わらない。値を戻した計画では、同じ区分の延長ラウンドが critical の理由で選ばれる | `precondition` で止まる、状態を書き換える、値を戻しても続けられないと落ちる |
 
 詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は集計スクリプトの 3 つ（仮の名前は `collect`・`percentile`・`main`）で、シグネチャを変える関数は無い。新設する関数が 2 つ以上なので、詳細設計を別ファイルにする。
 
@@ -290,7 +305,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py` |
+| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py` |
 
 ## 未確認のまま残ること
 
