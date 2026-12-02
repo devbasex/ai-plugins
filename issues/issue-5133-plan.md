@@ -22,7 +22,9 @@
 | `plugins/ndf/src/ndf/core/release_config.py` | `effective_commits`・`config_versions` を新設し、マージ先のブランチの更新履歴から PR を開いてから有効だった設定の版を読む。`PullState` に作成時刻、`QueueGroup` にマージ先の設定の本文を持たせる |
 | `plugins/ndf/src/ndf/ci_cli.py` | `ndf ci merge` で見分けを呼び、工程の外なら承認を求めない。引数 `--pr-head`・`--match-head-commit` を足す |
 | `plugins/ndf/src/ndf/ci_plan.py` | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す |
-| `plugins/ndf/src/ndf/core/merge_method.py` | キューの検査の workflow が checkout する NDF の版を読み（`ndf_tag`）、結び付けの無い項目を見分ける版以上かを返す（`unbound_checking`・`UNBOUND_SINCE`） |
+| `plugins/ndf/src/ndf/core/merge_method.py` | 必須のチェックのジョブが `merge_group` で打つ `ndf ci queue-check` に `--judge-unbound` が付いているかを返す（`unbound_checking`・`UNBOUND_FLAG`） |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | `FileAt` にマージ先のブランチの先端のコミット ID（`tip`）を持たせ、送信の直前の確かめから `_Rejudge` へ渡す |
+| `plugins/ndf/skills/release/assets/workflows/ndf-release-queue-check.yml`、`plugins/ndf/contracts/schemas/io/ci.args.schema.json` | キューの検査のテンプレートと引数の契約に `--judge-unbound` を足す |
 | `plugins/ndf/src/ndf/ci_queue.py` | キューの検査で、承認との結び付けの無い項目も見分ける（`_unbound_refusal`） |
 | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 直の `gh pr merge` を止めるときに、マージ先と対象を付けた `ndf ci merge` を案内する（止める判定は変えない） |
 | `plugins/ndf/contracts/domains/env.json` | 環境変数 `GH_HOST` の行（キー `gh-host`）を足す |
@@ -57,22 +59,22 @@
 - **進め方:** 失敗するテスト（判定の値ごとの `needs_approval` の表）→ 通す最小実装 → 整理
 
 ### Task 4: PR を開いてからの設定の版を GitHub から読む
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/tests/adapters/test_github_pull.py`、`plugins/ndf/tests/core/test_release_config.py`
-- **変更内容:** 詳細設計書の「GitHub から読む値」のとおり。設定の版は、コミットの作成時刻ではなく、マージ先のブランチの更新履歴（Activity API。既存の `GitHub.branch_activity`）から、PR を開いた時点とそれ以後にブランチが指したコミットを特定して読む。実装の最初に、`gh api` で Activity API の `timestamp`・`before`・`after` と、GraphQL の `object(oid:)` の `file(path:)` の返りを 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。有効だった版を特定できない・読めないときは `config_versions` が None を返し、見分けは `UNDECIDED` に倒れる
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/tests/adapters/test_github_pull.py`、`plugins/ndf/tests/core/test_release_config.py`
+- **変更内容:** 詳細設計書の「GitHub から読む値」のとおり。設定の版は、コミットの作成時刻ではなく、マージ先のブランチの更新履歴（Activity API。既存の `GitHub.branch_activity`）から、PR を開いた時点とそれ以後にブランチが指したコミットを特定して読む。履歴が判定に使ったマージ先のコミット（`FileAt` に足す `tip`）までつながることも確かめる。実装の最初に、`gh api` で Activity API の `timestamp`・`before`・`after` と、GraphQL の `object(oid:)` の `file(path:)` の返りを 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。有効だった版を特定できない・読めないときは `config_versions` が None を返し、見分けは `UNDECIDED` に倒れる
 - **満たす受け入れ条件:** 3・4
-- **進め方:** 失敗するテスト（GitHub の応答を差し替え、作成時と作成後のコミットの並び・設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward で入った履歴で旧設定を含むこと・履歴の抜けと遡れない一覧の None・作成時刻が空のときの None）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（GitHub の応答を差し替え、作成時と作成後のコミットの並び・設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward で入った履歴で旧設定を含むこと・履歴の抜けと遡れない一覧の None・空の応答の None・判定に使ったコミットが履歴に無いときの None・作成時刻が空のときの None・`versions_since` の差分だけの読み取りと、つながらないときの全件の読み直し）→ 通す最小実装 → 整理
 
 ### Task 5: `ndf ci merge` で工程の外の PR の承認を省く
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/core/merge_method.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_github_rules.py`
-- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、merge queue ではキューの検査で見分け直せる構成のときだけ承認を省く。見分け直せる構成には、必須のチェックの workflow が checkout する NDF が `UNBOUND_SINCE` 以上のタグであることを含める。承認を省くときは、送信の直前に設定の blob が同じでも判定し直し、マージ方式と必須のチェックの構成も読み直す。`--match-head-commit` は初めの照合だけに使い、送信の期待 SHA は初めに読んだ完全な SHA にする。`--match-head-commit` だけが合わないときはマージキューの登録を外さない。引数 `--pr-head`・`--match-head-commit` を足す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめる。確かめた結果に見分けの表を合わせる（設計書の「未確認のまま残ること」の 2 行目）
+- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、merge queue ではキューの検査で見分け直せる構成のときだけ承認を省く。見分け直せる構成には、必須のチェックのジョブが `merge_group` で打つ `ndf ci queue-check` に `--judge-unbound` が付いていることを含める（`unbound_checking`）。承認を省くときは、送信の直前に設定の blob が同じでも判定し直し、マージ方式と必須のチェックの構成も読み直す。送信の直前の履歴は、初めに確かめた先端のコミットから後の差分だけを読む（`versions_since`）。`--match-head-commit` は初めの照合だけに使い、送信の期待 SHA は初めに読んだ完全な SHA にする。`--match-head-commit` だけが合わないときはマージキューの登録を外さない。引数 `--pr-head`・`--match-head-commit` を足す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめる。確かめた結果に見分けの表を合わせる（設計書の「未確認のまま残ること」の 2 行目）
 - **満たす受け入れ条件:** 1・3・4・5
-- **進め方:** 失敗するテスト（`fix/typo` の PR を証跡なしでマージへ進める・判定し直しで工程の PR に変われば止まる・設定が変わって元へ戻り blob が同じでも、通常のマージと早送りで判定し直す・待つ間に検査の無い merge queue へ変われば止まる・従来版の NDF を固定した workflow では証跡を求める・`--pr-head` の 0 件と 2 件以上・`--match-head-commit` の不一致でキューから外さない・短い `--match-head-commit` でも送信は完全な SHA）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（`fix/typo` の PR を証跡なしでマージへ進める・判定し直しで工程の PR に変われば止まる・設定が変わって元へ戻り blob が同じでも、通常のマージと早送りで判定し直す・待つ間に検査の無い merge queue へ変われば止まる・`--judge-unbound` の無い workflow と、別のジョブにだけ引数がある workflow では証跡を求める・`--pr-head` の 0 件と 2 件以上・`--match-head-commit` の不一致でキューから外さない・短い `--match-head-commit` でも送信は完全な SHA）→ 通す最小実装 → 整理
 
 ### Task 6: キューの検査で結び付けの無い項目を見分ける
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`
-- **変更内容:** 詳細設計書の「キューの検査」のとおり。グループのマージ先の設定と PR を開いてからの版で見分け、工程の PR と決められない項目は失敗にする
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/core/merge_method.py`（定数 `UNBOUND_FLAG`）、`plugins/ndf/skills/release/assets/workflows/ndf-release-queue-check.yml`、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`
+- **変更内容:** 詳細設計書の「キューの検査」のとおり。グループのマージ先の設定と PR を開いてからの版で見分け、工程の PR と決められない項目は失敗にする。履歴はグループのマージ先のコミット（`merge_group.base_sha`）までつながることを確かめる。`ndf ci queue-check` に引数 `--judge-unbound` を足し、配るテンプレートの呼び出しに付ける。実装の最初に、キューで 2 番目以降に並ぶ項目の `merge_group.base_sha` がマージ先のブランチのコミットかを `gh api` で確かめる
 - **満たす受け入れ条件:** 4・5
-- **進め方:** 失敗するテスト（承認を省いて足した後に書式が head に合う形へ変われば失敗・`sprint/` の項目は失敗・`manual` は通す）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（承認を省いて足した後に書式が head に合う形へ変われば失敗・`sprint/` の項目は失敗・`manual` は通す・履歴に `merge_group.base_sha` が無ければ失敗・`--judge-unbound` を受ける）→ 通す最小実装 → 整理
 
 ### Task 7: hook が止めるときに、対象を付けた `ndf ci merge` を案内する
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/hooks/test_strict.py`
@@ -126,7 +128,7 @@
 | 差分の見込みが約 1,940 行で、1 単位の上限 1,000 行を超える | 依存の向きで 6 つの単位に分けた（部品 → 使う側 → 手順書）。どの単位も単独でテストが通る |
 | 承認を省いてキューへ足す経路が、キューの検査より先に入り、検査で見分け直せない期間ができる | 「`ndf ci merge` の承認の省略」の単位を、「キューの検査」の単位の後に流す依存を書いた |
 | Activity API の更新履歴と GraphQL の `object(oid:)` の `file(path:)` が想定どおりに返らない | Task 4 の最初に `gh api` で確かめる。読めない・PR を開いた時点まで遡れないときは承認を求める側へ倒れる |
-| `UNBOUND_SINCE` が、結び付けの無い項目を見分ける版を実際に含むリリースの版とずれる | 定数を足す PR で、そのリリースの版を入れる。小さすぎると従来版の workflow で承認を省くので、迷ったら大きい側に倒す（承認を求める側へ倒れる） |
+| このリポジトリのキューの検査（`.github/workflows/ndf-release-queue-check.yml`。`ref: ndf--v11.2.0`）に `--judge-unbound` を先に足すと、従来版の NDF が知らない引数で失敗し、このリポジトリの merge queue が止まる | 引数を受ける版をリリースした後に、`ref` をその版のタグへ上げる変更と同じ PR で引数を足す。それまでは `ndf ci merge` が承認を省かない側へ倒れるだけで、止まらない |
 | PR を作るほかの経路（リリースの組み立て・振り返り・cherry-pick）の head が接頭辞の表に合わず、工程の PR が工程の外として通る | Task 2 の最初に head を一覧にし、合わない経路を表へ足してから見分けを入れる |
 | #5132 の単位も `guards.json` を触る | 「hook の案内」の単位を、#5132 の単位の後に流す依存を書いた |
 
