@@ -1,0 +1,442 @@
+"""`ndf ci queue-setup` の読み取り・提示・許可の回答（#5099 の決定 4。受け入れ条件 3・4）。
+
+偽の GitHub（`SetupHub`）でルールセット・規則・固定先・コメントを返し、ネットワークへ出ない。ルールセットへの書き込みは
+この単位に無いので、どの経路でも PUT が送られないことと、提示・許可のコメントの形を確かめる。
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+from types import SimpleNamespace
+from typing import Any, Optional
+from urllib.parse import quote
+
+import pytest
+
+from ndf import ci_cli, ci_queue_check, ci_setup, identity
+from ndf.adapters import github
+from ndf.adapters.github import GitHubError, Viewer
+from ndf.contracts import causes
+from ndf.core import ruleset_permission as rp
+from ndf.core.merge_method import QUEUE_TEMPLATE
+
+REPO, OTHER, PINNED = "o/r", "o/r2", "o/ci"
+PIN_PATH = "ci/ndf-release-queue-check.yml"
+PIN_SHA = "a" * 40
+TAG = "ndf--v11.2.1"
+NDF_REPO = "devbasex/ai-plugins"
+BOT = Viewer("ndf-bot", 99)
+
+
+def _b64(text: str) -> dict:
+    return {"content": base64.b64encode(text.encode()).decode()}
+
+
+def _copy_text(tag: str = TAG) -> str:
+    return (identity.ROOT / QUEUE_TEMPLATE).read_text(encoding="utf-8").replace("NDF_TAG", tag)
+
+
+def _queue_rule(ruleset: int, grouping: str, source: str = "Repository", owner: str = REPO) -> dict:
+    params = {"grouping_strategy": grouping, "merge_method": "MERGE"}
+    return {"type": "merge_queue", "ruleset_id": ruleset, "ruleset_source_type": source, "ruleset_source": owner, "parameters": params}
+
+
+class World:
+    """偽の GitHub の状態（リポジトリをまたいで共有する）。`routes` は (メソッド, パス) から応答（例外なら投げる）。"""
+
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], Any] = {}
+        self.comments: dict[tuple[str, int], list[dict]] = {}
+        self.visibility: dict[str, str] = {REPO: "PRIVATE", OTHER: "PRIVATE"}
+        self.open: dict[tuple[str, str], list[tuple[int, str]]] = {}
+        self.sent: list[tuple[str, str]] = []
+        self.made = 1000
+        self.config = SimpleNamespace(base_url="https://api.github.com/")
+
+
+class SetupHub:
+    """`ndf ci queue-setup` が使う `GitHub` の部分だけを持つ偽物。`api` に `World` を受ける（`GitHub(repo, api)` と同じ並び）。"""
+
+    def __init__(self, repo: str, api: World) -> None:
+        self.repo, self.api = repo, api
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
+        w = self.api
+        w.sent.append((method, path))
+        if method == "POST" and path.startswith(f"/repos/{self.repo}/issues/") and path.endswith("/comments"):
+            number = int(path.split("/")[-2])
+            w.made += 1
+            url = f"https://github.com/{self.repo}/issues/{number}#issuecomment-{w.made}"
+            w.comments.setdefault((self.repo, number), []).append({"id": w.made, "body": payload["body"], "url": url, "author": BOT})
+            return {"id": w.made, "html_url": url}
+        if method == "GET" and path.startswith(f"/repos/{self.repo}/issues/comments/"):
+            cid = int(path.rsplit("/", 1)[-1])
+            return next({"body": c["body"]} for cs in w.comments.values() for c in cs if c["id"] == cid)
+        got = w.routes.get((method, path))
+        if got is None:
+            raise GitHubError(f"{method} {path}: Not Found", status=404)
+        if isinstance(got, Exception):
+            raise got
+        return copy.deepcopy(got)
+
+    def pages(self, path: str, query: Optional[dict] = None) -> list:
+        return self.rest("GET", path)
+
+    def branch_rules(self, branch: str) -> list[dict]:
+        return self.pages(f"/repos/{self.repo}/rules/branches/{quote(branch, safe='')}")
+
+    def repository(self, query: str, variables: dict) -> dict:
+        nodes = [
+            {
+                "comment_id": c["id"], "body": c["body"], "url": c["url"], "last_edited_at": c.get("edited"),
+                "includes_created_edit": False, "created_at": "2026-12-02T00:00:00Z",
+                "author": {"login": c["author"].login, "databaseId": c["author"].account_id},
+            }
+            for c in self.api.comments.get((self.repo, variables["number"]), [])
+        ]  # fmt: skip
+        return {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}
+
+    def visibilities(self, repos: Any) -> dict[str, str]:
+        return {r: self.api.visibility.get(r, "UNKNOWN") for r in repos}
+
+    def viewer(self) -> Viewer:
+        return BOT
+
+    def comment(self, comment_id: int) -> Any:
+        return self.rest("GET", f"/repos/{self.repo}/issues/comments/{comment_id}")
+
+    def open_heads(self, base: str) -> list[tuple[int, str]]:
+        return self.api.open.get((self.repo, base), [])
+
+    def permission(self, login: str) -> str:
+        return "admin"
+
+
+def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
+    """`o/r` の `main` に、リポジトリのルールセット 7（merge queue）が当たる。`org` なら組織 `o` のルールセット 70 も当たり、
+    組織の `o/r`・`o/r2` に適用される。固定先 `o/ci` には、タグを置換した正しいコピーがある（B1〜B6 を全部満たす）。"""
+    w = World()
+    r = w.routes
+    r[("GET", f"/repos/{REPO}")] = {"id": 1, "default_branch": "main", "visibility": "private"}
+    project = (identity.ROOT.parents[1] / ".ndf" / "project.json").read_text(encoding="utf-8")  # production は main
+    r[("GET", f"/repos/{REPO}/contents/.ndf/project.json")] = _b64(project)
+    rules = [_queue_rule(7, grouping)]
+    ruleset7 = {"id": 7, "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [_queue_rule(7, grouping)]}
+    r[("GET", f"/repos/{REPO}/rulesets/7")] = ruleset7
+    if org:
+        rules.append(
+            {"type": "pull_request", "ruleset_id": 70, "ruleset_source_type": "Organization", "ruleset_source": "o", "parameters": {}}
+        )
+        conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}, "repository_name": {"include": ["~ALL"], "exclude": []}}
+        r[("GET", "/orgs/o/rulesets/70")] = {"id": 70, "conditions": conditions, "rules": [{"type": "pull_request", "parameters": {}}]}
+        r[("GET", "/orgs/o/repos")] = [{"name": "r", "id": 1, "default_branch": "main"}, {"name": "r2", "id": 2, "default_branch": "main"}]
+        r[("GET", f"/repos/{OTHER}/rules/branches/main")] = [_queue_rule(8, "ALLGREEN", owner=OTHER)]
+    r[("GET", f"/repos/{REPO}/rules/branches/main")] = rules
+    r[("GET", f"/repos/{PINNED}")] = {"id": 5, "visibility": "private"}
+    r[("GET", f"/repos/{PINNED}/actions/permissions/access")] = {"access_level": "organization"}
+    r[("GET", f"/repos/{PINNED}/commits")] = [{"sha": PIN_SHA}]
+    r[("GET", f"/repos/{PINNED}/contents/{PIN_PATH}")] = _b64(_copy_text())
+    r[("GET", f"/repos/{NDF_REPO}/git/ref/tags/{TAG}")] = {"ref": f"refs/tags/{TAG}"}
+    source = ci_setup._QUEUE_CHECK_SOURCE
+    r[("GET", f"/repos/{NDF_REPO}/contents/{source}")] = _b64(open(ci_queue_check.__file__, encoding="utf-8").read())
+    return w
+
+
+@pytest.fixture
+def run(monkeypatch, capsys, last_result, tmp_path):
+    """`ndf ci queue-setup <argv>` を偽の GitHub で打ち、（終了コード、結果 JSON）を返す関数。"""
+    monkeypatch.setattr(ci_cli, "GitHub", SetupHub)
+    monkeypatch.setattr(ci_setup, "_original_dir", lambda scope: tmp_path)
+    holder: dict[str, World] = {}
+
+    def go(world: World, *argv: str) -> tuple[int, dict]:
+        monkeypatch.setattr(github, "client", lambda **_: world)
+        holder["w"] = world
+        code = ci_cli.main(["queue-setup", *argv])
+        return code, last_result(capsys.readouterr().out)
+
+    return go
+
+
+ORG_ARGS = ("--repo", REPO, "--org", "o", "--workflow-repo", PINNED, "--workflow-path", PIN_PATH)
+
+
+def _changes(out: dict) -> dict[str, str]:
+    return {c["kind"]: c["change"] for c in out["outputs"]["changes"]}
+
+
+def _codes(out: dict) -> dict[str, str]:
+    return {m["code"]: m["state"] for m in out["outputs"]["missing"]}
+
+
+def _writes(world: World) -> list[tuple[str, str]]:
+    return [s for s in world.sent if s[0] != "GET"]
+
+
+# --- 読み取り ------------------------------------------------------------------------------------------------------------
+
+
+def test_5099_the_repository_form_of_ai_plugins_reads_zero_changes_with_blocked_only_and_no_next(run) -> None:
+    """ai-plugins の形（リポジトリのルールセットだけ・ALLGREEN）では、足せる変更は 0 件で、満たさない条件は blocked だけ、next は無い。"""
+    world = _world("ALLGREEN")
+    code, out = run(world, "--repo", REPO)
+    assert code == 0
+    assert out["outputs"]["changes"] == []
+    assert set(_codes(out).values()) == {ci_setup.BLOCKED}
+    assert "next" not in out
+    assert _writes(world) == []
+
+
+def test_5099_change_a_is_offered_for_a_headgreen_queue_and_next_presents_it_with_the_target(run) -> None:
+    world = _world("HEADGREEN")
+    code, out = run(world, "--repo", REPO)
+    assert code == 0
+    (change,) = out["outputs"]["changes"]
+    assert change["kind"] == "A" and change["owner"] == "repository" and change["ruleset"] == 7
+    assert change["added"][0]["parameters"]["grouping_strategy"] == "ALLGREEN"
+    argv = out["next"]["argv"]
+    assert argv[:5] == ["ndf", "ci", "queue-setup", "--permit", "--present"]
+    assert ["--repo", REPO] == argv[argv.index("--repo") : argv.index("--repo") + 2]
+    assert out["next"]["ask"] == ["on"]
+
+
+def test_5099_change_b_is_offered_when_b1_to_b6_hold_and_has_a_different_identifier_from_a(run) -> None:
+    """A と B は別の識別子で出る（A を出す世界と B を出す世界で識別子が違う。B は組織のルールセットを指す）。"""
+    _, with_a = run(_world("HEADGREEN"), "--repo", REPO)
+    code, with_b = run(_world("ALLGREEN", org=True), *ORG_ARGS)
+    assert code == 0
+    assert set(_changes(with_b)) == {"B"}
+    (b,) = with_b["outputs"]["changes"]
+    assert b["owner"] == "organization" and b["org"] == "o" and b["ruleset"] == 70 and b["repos"] == 2
+    assert [r["type"] for r in b["added"]] == ["workflows", "required_status_checks"]
+    assert b["added"][0]["parameters"]["workflows"] == [{"repository_id": 5, "path": PIN_PATH, "sha": PIN_SHA}]
+    assert _changes(with_a)["A"] != b["change"]
+    assert with_b["outputs"]["template"] == {"repo": PINNED, "path": PIN_PATH, "sha": PIN_SHA, "same": True}
+
+
+def _lack_b1(w: World, monkeypatch) -> None:
+    w.routes[("GET", f"/repos/{OTHER}/rules/branches/main")] = [_queue_rule(8, "HEADGREEN", owner=OTHER)]
+
+
+def _lack_b2(w: World, monkeypatch) -> None:
+    w.routes[("GET", f"/repos/{PINNED}/contents/ci/other.yml")] = _b64(_copy_text())
+
+
+def _lack_b3(w: World, monkeypatch) -> None:
+    w.routes[("GET", f"/repos/{PINNED}/contents/{PIN_PATH}")] = _b64(_copy_text("NDF_TAG"))
+
+
+def _lack_b4(w: World, monkeypatch) -> None:
+    w.routes[("GET", f"/repos/{PINNED}/actions/permissions/access")] = {"access_level": "none"}
+
+
+def _lack_b5(w: World, monkeypatch) -> None:
+    path = ".github/workflows/check.yml"
+    w.routes[("GET", f"/repos/{OTHER}/contents/.github/workflows")] = [{"type": "file", "path": path, "name": "check.yml"}]
+    w.routes[("GET", f"/repos/{OTHER}/contents/{path}")] = _b64(_copy_text())
+
+
+def _lack_b6(w: World, monkeypatch) -> None:
+    w.open[(OTHER, "main")] = [(3, "b" * 40)]
+    monkeypatch.setattr(ci_setup, "_live_approval", lambda hub, number, base, head: hub.repo == OTHER and number == 3)
+
+
+@pytest.mark.parametrize(
+    ("code", "lack"),
+    [("B1", _lack_b1), ("B2", _lack_b2), ("B3", _lack_b3), ("B4", _lack_b4), ("B5", _lack_b5), ("B6", _lack_b6)],
+)
+def test_5099_change_b_is_neither_offered_nor_presented_when_one_of_b1_to_b6_is_missing(run, monkeypatch, code, lack) -> None:
+    """B1〜B6 を 1 つずつ欠くと、B は読み取りにも出ず、提示も送られない。B1・B5・B6 は --repo 以外のリポジトリ（o/r2）だけで欠かす。"""
+    _, full = run(_world("ALLGREEN", org=True), *ORG_ARGS)
+    b_id = _changes(full)["B"]
+    world = _world("ALLGREEN", org=True)
+    lack(world, monkeypatch)
+    args = ORG_ARGS if code != "B2" else (*ORG_ARGS[:-1], "ci/other.yml")
+    _, out = run(world, *args)
+    assert "B" not in _changes(out)
+    assert _codes(out)[code] == ci_setup.PENDING
+    assert out["next"]["argv"][:3] == ["ndf", "ci", "queue-setup"]  # 準備の後の打ち直し
+    got, shown = run(world, *args, "--permit", "--present", "--on", "5", "--change", b_id)
+    assert got == causes.exit_code("precondition")
+    assert _writes(world) == []
+
+
+def test_5099_b3_rejects_a_copy_whose_tag_does_not_resolve(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    del world.routes[("GET", f"/repos/{NDF_REPO}/git/ref/tags/{TAG}")]
+    _, out = run(world, *ORG_ARGS)
+    assert _codes(out)["B3"] == ci_setup.PENDING
+    assert out["outputs"]["template"]["same"] is False
+
+
+@pytest.mark.parametrize(("path", "need"), [(f"/repos/{REPO}/rulesets/7", "リポジトリの管理者"), ("/orgs/o/rulesets/70", "組織の管理者")])
+def test_5099_an_unreadable_ruleset_stops_with_the_permission_it_needs(run, path, need) -> None:
+    world = _world("ALLGREEN", org=True)
+    world.routes[("GET", path)] = GitHubError("Forbidden", status=403)
+    code, out = run(world, *ORG_ARGS)
+    assert code == causes.exit_code("github")
+    assert need in out["cause"]["detail"]
+    assert _writes(world) == []
+
+
+# --- 空の差分 ------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "step",
+    [("--present",), ("--answer", "--presentation", "0" * 64, "--by", "alice", "--route", "design_gate", "--evidence", "https://x/1")],
+)
+def test_5099_permit_on_an_empty_diff_stops_with_nothing_to_change_and_writes_nothing(run, step) -> None:
+    world = _world("ALLGREEN")
+    if step[0] == "--answer":  # 提示は前の状態（HEADGREEN）で書いたもの
+        _, read = run(_world("HEADGREEN"), "--repo", REPO)
+        before = _world("HEADGREEN")
+        _, shown = run(before, "--repo", REPO, "--permit", "--present", "--on", "5", "--change", _changes(read)["A"])
+        world.comments = before.comments
+        step = ("--answer", "--presentation", shown["outputs"]["presentation"]["hash"], *step[3:])
+        change = _changes(read)["A"]
+    else:
+        change = "0123456789abcdef"
+    sent = len(_writes(world))
+    code, out = run(world, "--repo", REPO, "--permit", *step, "--on", "5", "--change", change)
+    assert code == causes.exit_code("precondition")
+    assert "nothing_to_change" in out["cause"]["detail"]
+    assert len(_writes(world)) == sent
+
+
+# --- 提示と回答 ----------------------------------------------------------------------------------------------------------
+
+
+def _present_a(run) -> tuple[World, dict, str]:
+    world = _world("HEADGREEN")
+    _, read = run(world, "--repo", REPO)
+    change = _changes(read)["A"]
+    code, out = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert code == 0
+    return world, out, change
+
+
+def test_5099_present_writes_the_presentation_and_next_answers_with_the_comment_url(run) -> None:
+    world, out, change = _present_a(run)
+    (comment,) = world.comments[(REPO, 5)]
+    assert comment["body"].startswith(rp.PRESENTATION_MARK)
+    shown = out["outputs"]["presentation"]
+    assert shown == {"hash": rp.presentation_hash(comment["body"]), "url": comment["url"]}
+    argv = out["next"]["argv"]
+    assert argv[argv.index("--on") + 1] == comment["url"] and argv[argv.index("--change") + 1] == change
+    assert argv[argv.index("--repo") + 1] == REPO
+    assert out["next"]["ask"] == ["by", "route"]
+    assert [s for s in world.sent if s[0] == "PUT"] == []
+
+
+@pytest.mark.parametrize("route", rp.ROUTES)
+def test_5099_the_three_routes_record_the_same_form_of_permission(run, route) -> None:
+    world, shown, change = _present_a(run)
+    digest = shown["outputs"]["presentation"]["hash"]
+    scope = rp.Scope(REPO, None, 7)
+    if route == rp.CHAT:
+        statement = rp.approval_statement(digest, change, scope, "alice")
+        extra = ("--quote", f"はい。{statement}", "--answered-at", "2026-12-02T10:00:00+09:00")
+    else:
+        extra = ("--evidence", "https://github.com/o/r/pull/5#issuecomment-1")
+    code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", "--route", route, *extra)
+    assert code == 0, out
+    body = world.comments[(REPO, 5)][-1]["body"]
+    rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
+    assert rec is not None and rec.raw(rp.ID) == change and rec.raw(rp.ROUTE) == route and rec.raw(rp.SHOWN_HASH) == digest
+    assert out["outputs"]["permission"] == world.comments[(REPO, 5)][-1]["url"]
+    assert out["next"]["argv"][3] == "--apply"
+    assert [s for s in world.sent if s[0] == "PUT"] == []
+
+
+def test_5099_a_permission_for_change_a_does_not_count_for_another_change(run) -> None:
+    """A の許可の記録は、別の識別子の変更（B）の許可として数えない（`trusted_permission` は識別子で照らす）。"""
+    world, shown, change = _present_a(run)
+    digest = shown["outputs"]["presentation"]["hash"]
+    run(world, *shown["next"]["argv"][3:], "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    edits = [
+        rp.CommentEdit(c["id"], "ndf-bot", 99, c["body"], c["url"], None, False, "2026-12-02T00:00:00Z") for c in world.comments[(REPO, 5)]
+    ]
+    always = lambda *a: True  # noqa: E731
+    assert rp.trusted_permission(edits, digest, change, rp.Scope(REPO, None, 7), always, always) is not None
+    assert rp.trusted_permission(edits, digest, "f" * 16, rp.Scope(REPO, None, 7), always, always) is None
+
+
+def test_5099_answering_with_an_identifier_of_another_change_stops(run) -> None:
+    """A の提示に、今の変更でない識別子で回答しても、許可は書かれない。"""
+    world, shown, change = _present_a(run)
+    argv = list(shown["next"]["argv"][3:])
+    argv[argv.index("--change") + 1] = "f" * 16
+    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == causes.exit_code("precondition")
+    assert len(world.comments[(REPO, 5)]) == 1
+
+
+def test_5099_the_answer_takes_the_target_from_the_presentation_and_rejects_a_different_one(run) -> None:
+    world, shown, change = _present_a(run)
+    url = shown["outputs"]["presentation"]["url"]
+    digest = shown["outputs"]["presentation"]["hash"]
+    base = (
+        "--permit",
+        "--answer",
+        "--change",
+        change,
+        "--presentation",
+        digest,
+        "--by",
+        "alice",
+        "--route",
+        "release_gate",
+        "--evidence",
+        "https://x/1",
+    )
+    code, out = run(world, *base, "--on", url, "--base", "develop")
+    assert code == causes.exit_code("precondition") and "--base" in out["cause"]["detail"]
+    code, out = run(world, *base, "--on", url, "--repo", "o/elsewhere")
+    assert code == causes.exit_code("precondition")
+    code, out = run(world, *base, "--on", url)
+    assert code == 0, out
+    assert out["next"]["argv"][out["next"]["argv"].index("--repo") + 1] == REPO
+
+
+def test_5099_the_same_number_in_another_repository_does_not_find_the_presentation(run) -> None:
+    """同じ番号の PR が別のリポジトリにあっても、そのリポジトリの提示としては読まない（--on の番号はリポジトリの中でしか一意でない）。"""
+    world, shown, change = _present_a(run)
+    world.routes.update({(m, p.replace(REPO, "o/r3")): v for (m, p), v in world.routes.items() if p.startswith(f"/repos/{REPO}/")})
+    digest = shown["outputs"]["presentation"]["hash"]
+    argv = ("--permit", "--answer", "--on", "5", "--repo", "o/r3", "--change", change, "--presentation", digest)
+    code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == causes.exit_code("precondition")
+    assert (("o/r3", 5)) not in world.comments
+
+
+@pytest.mark.parametrize(
+    ("extra", "kind"),
+    [
+        (("--route", "chat", "--evidence", "https://x/1", "--quote", "q", "--answered-at", "2026-12-02T10:00:00+09:00"), "precondition"),
+        (("--route", "design_gate"), "invalid"),
+        (("--route", "chat"), "invalid"),
+    ],
+)
+def test_5099_route_arguments_are_checked_before_writing(run, extra, kind) -> None:
+    world, shown, _ = _present_a(run)
+    code, _ = run(world, *shown["next"]["argv"][3:], "--by", "alice", *extra)
+    assert code == causes.exit_code(kind)
+    assert len(world.comments[(REPO, 5)]) == 1
+
+
+def test_5099_a_chat_answer_without_the_current_statement_is_not_recorded(run) -> None:
+    world, shown, _ = _present_a(run)
+    extra = ("--route", "chat", "--quote", "はい、お願いします", "--answered-at", "2026-12-02T10:00:00+09:00")
+    code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", *extra)
+    assert code == causes.exit_code("precondition")
+    assert len(world.comments[(REPO, 5)]) == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "kind"), [(("--present",), "invalid"), (("--permit",), "invalid"), (("--permit", "--present", "--answer"), "invalid")]
+)
+def test_5099_permit_needs_exactly_one_of_present_or_answer(run, argv, kind) -> None:
+    code, _ = run(_world(), "--repo", REPO, *argv, "--on", "5", "--change", "x")
+    assert code == causes.exit_code(kind)

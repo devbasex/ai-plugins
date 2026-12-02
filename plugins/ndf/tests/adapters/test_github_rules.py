@@ -6,8 +6,11 @@ githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない�
 from __future__ import annotations
 
 import httpx
+import pytest
 
+from ndf.adapters import github_rules
 from ndf.adapters.github_rules import NO_RULES, RuleFacts, merge_facts
+from ndf.core.ruleset_permission import Scope
 
 from ._github_helpers import RouteServer, hub, offline_client
 
@@ -208,3 +211,91 @@ def test_queue_checkable_lists_each_missing_condition() -> None:
     assert merge_method.queue_workflow(_checkable_rules(sha=None)) is None
     assert len(merge_method.queue_checkable(_checkable_rules(sha=None), 15368, _template_text())) == 1
     assert len(merge_method.queue_checkable(_checkable_rules(), 15368, None)) == 1
+
+
+# --- ndf ci queue-setup のルールセットの読み取り（#5099 の決定 4） ----------------------------------------------------------
+
+
+def test_5099_find_rulesets_splits_repository_and_organization_rulesets() -> None:
+    rules = [
+        {"type": "merge_queue", "ruleset_id": 7, "ruleset_source_type": "Repository", "ruleset_source": REPO},
+        {"type": "pull_request", "ruleset_id": 7, "ruleset_source_type": "Repository", "ruleset_source": REPO},
+        {"type": "workflows", "ruleset_id": 70, "ruleset_source_type": "Organization", "ruleset_source": "devbasex"},
+        {"type": "workflows", "ruleset_id": 71, "ruleset_source_type": "Organization", "ruleset_source": "elsewhere"},
+    ]
+    server = RouteServer({("GET", f"/repos/{REPO}/rules/branches/main"): [httpx.Response(200, json=rules)]})
+    got = hub(REPO, server)
+    assert github_rules.find_rulesets(got, REPO, None, "main") == [{"id": 7, "types": {"merge_queue", "pull_request"}}]
+    assert github_rules.find_rulesets(got, REPO, "DevBasex", "main") == [{"id": 70, "types": {"workflows"}}]
+
+
+def test_5099_ruleset_reach_resolves_the_default_branch_wildcards_and_literal_names() -> None:
+    routes = {
+        ("GET", f"/repos/{REPO}"): [httpx.Response(200, json={"default_branch": "main"})],
+        ("GET", f"/repos/{REPO}/branches"): [httpx.Response(200, json=[{"name": "main"}, {"name": "release/1"}, {"name": "feat"}])],
+    }
+    server = RouteServer(routes)
+    conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH", "refs/heads/release/*"], "exclude": []}}
+    got = github_rules.ruleset_reach(hub(REPO, server), Scope(REPO, None, 7), conditions)
+    assert got.branches == {REPO: ["main", "release/1"]} and got.complete
+    literal = RouteServer({("GET", f"/repos/{REPO}/branches/gone"): [httpx.Response(404, json={})]})
+    got = github_rules.ruleset_reach(
+        hub(REPO, literal), Scope(REPO, None, 7), {"ref_name": {"include": ["refs/heads/gone"]}}, {"default_branch": "main"}
+    )
+    assert got.branches == {REPO: []} and got.complete
+
+
+def test_5099_ruleset_reach_of_an_organization_ruleset_reads_every_matching_repository() -> None:
+    routes = {
+        ("GET", "/orgs/devbasex/repos"): [httpx.Response(200, json=[{"name": "ai-plugins", "id": 1, "default_branch": "main"}, {"name": "x", "id": 2, "default_branch": "dev"}, {"name": "y", "id": 3, "default_branch": "main"}])],
+        ("GET", "/orgs/devbasex/properties/values"): [httpx.Response(200, json=[{"repository_name": "ai-plugins", "properties": [{"property_name": "tier", "value": "prod"}]}, {"repository_name": "x", "properties": [{"property_name": "tier", "value": "prod"}]}])],
+        ("GET", "/repos/devbasex/x/branches"): [httpx.Response(500, json={})],
+    }  # fmt: skip
+    conditions = {
+        "ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
+        "repository_property": {"include": [{"name": "tier", "property_values": ["prod"]}], "exclude": []},
+    }
+    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), conditions)
+    assert got.branches == {"devbasex/ai-plugins": ["main"], "devbasex/x": ["dev"]} and got.complete
+    unread = github_rules.ruleset_reach(
+        hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), {**conditions, "ref_name": {"include": ["~ALL"]}}
+    )
+    assert unread.branches["devbasex/x"] is None and not unread.complete
+
+
+def _comments_server(nodes: list) -> RouteServer:
+    data = {"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}}}
+    return RouteServer({("POST", "/graphql"): [httpx.Response(200, json=data)]})
+
+
+def test_5099_comment_edits_reads_the_edit_fields_and_drops_comments_without_them() -> None:
+    node = {
+        "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
+        "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
+    }  # fmt: skip
+    no_created = {**node, "comment_id": 12, "created_at": None}
+    no_edit = {k: v for k, v in node.items() if k != "last_edited_at"} | {"comment_id": 13}
+    got = github_rules.comment_edits(hub(REPO, _comments_server([node, no_created, no_edit])), 7)
+    assert [c["comment_id"] for c in got] == [11, 12]
+    assert got[0] == dict(zip(github_rules.EDIT_KEYS, (11, "alice", 5, "b", "u", None, False, "2026-12-02T00:00:00Z")))
+    assert got[1]["created_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("membership", "admin"), [({"role": "admin", "state": "active"}, True), ({"role": "member", "state": "active"}, False), (None, False)]
+)
+def test_5099_is_admin_of_an_organization_ruleset_needs_an_active_owner(membership, admin) -> None:
+    response = httpx.Response(200, json=membership) if membership is not None else httpx.Response(404, json={})
+    server = RouteServer({("GET", "/orgs/devbasex/memberships/alice"): [response]})
+    assert github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice") is admin
+
+
+def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -> None:
+    public = RouteServer({("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "public"})]})
+    assert github_rules.workflow_reach(hub(REPO, public), "devbasex/ci") == github_rules.Reach("public", "")
+    assert public.sent("GET")[-1].url.path == "/repos/devbasex/ci"
+    private = RouteServer({
+        ("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "private"})],
+        ("GET", "/repos/devbasex/ci/actions/permissions/access"): [httpx.Response(200, json={"access_level": "organization"})],
+    })  # fmt: skip
+    assert github_rules.workflow_reach(hub(REPO, private), "devbasex/ci") == github_rules.Reach("private", "organization")

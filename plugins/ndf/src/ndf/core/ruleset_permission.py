@@ -49,6 +49,8 @@ EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION = "期待値のハッシュ", "変
 APPLIED_AT, SOURCE = "適用の時刻", "結果の種類"
 
 _NONE = "-"
+# ルールセットの適用条件のキー（GitHub のルールセットの `conditions`）
+CONDITIONS = "conditions"
 # 記録の種類ごとの、無いと読めない欄
 _REQUIRED = {
     PRESENTATION_MARK: (CHANGE, KIND, REPO, ORG, RULESET, REACH, ADDED_RULES, REMOVED),
@@ -243,7 +245,7 @@ def _resolved(scope: Scope, reach: Any) -> dict:
     for names in branches.values():
         if not isinstance(names, (list, tuple)) or not all(isinstance(b, str) and b for b in names):
             raise UnresolvedReach("適用先のブランチを全部は解決できていない")
-    return _as_set({"conditions": dict(reach.conditions), "branches": {r: list(b) for r, b in branches.items()}})
+    return _as_set({CONDITIONS: dict(reach.conditions), "branches": {r: list(b) for r, b in branches.items()}})
 
 
 def reach_digest(scope: Scope, reach: Any) -> str:

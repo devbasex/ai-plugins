@@ -1,12 +1,23 @@
 """本番ブランチの ruleset と従来のブランチ保護の事実（外部との接続の層。#3672 の I10。`github.py` から分けた）。
 
-GitHub へはつながない。読み取りは `ndf.adapters.github.GitHub.rule_facts` が行い、ここは応答の配列と辞書から事実を組んで重ねる。
+事実を組む関数（`rule_facts_of` など）は GitHub へつながない。読み取りは `ndf.adapters.github.GitHub.rule_facts` が行い、
+ここは応答の配列と辞書から事実を組んで重ねる。
+
+`ruleset_path` から下は、`ndf ci queue-setup`（#5099 の決定 4）がルールセット・適用範囲・コメントの編集の情報・書き手の権限を
+読むためのもので、GitHub の読み書き（`hub`）を引数で受ける（`github.py` がこのモジュールを読むので、`github` を import しない）。
+対象（`scope`）は `repo`・`org`・`ruleset_id` を持つ値（`core.ruleset_permission.Scope`）で、返す値は素の値にし、
+識別子や信用の判定の型（`core.ruleset_permission`）へは呼び手が詰め替える。
 """
 
 from __future__ import annotations
 
+import fnmatch
 from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional
+from urllib.parse import quote
+
+from ndf.adapters.github_limits import GitHubError
+from ndf.adapters.github_pulls import account_id_of
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
 # 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
@@ -93,3 +104,263 @@ def method_facts_of(rules: Sequence[dict], classic_strict: bool, classic_present
     return MethodFacts(
         facts.queue, facts.queue_merge_method, facts.up_to_date or classic_strict, facts.present or classic_present or classic_strict
     )
+
+
+# --- ルールセットの読み取り（`ndf ci queue-setup`。#5099 の決定 4） -----------------------------------------------------------
+
+# ルールセットを読む・変えるのに要る権限（停止理由に書く）
+REPO_ADMIN = "リポジトリの管理者（admin）"
+ORG_ADMIN = "組織の管理者（オーナー）"
+# ルールセットの適用条件のキー（`conditions`）のうち、ブランチの条件
+REF_NAME = "ref_name"
+
+
+class Reached(NamedTuple):
+    """読んだ適用範囲。`branches` はリポジトリから当たるブランチの一覧への対応（読めないリポジトリは None）。
+    `complete` は適用先を最後まで読めたときだけ真。`core.ruleset_permission.RulesetReach` と同じ並び。"""
+
+    conditions: dict
+    branches: dict
+    complete: bool
+
+
+class Reach(NamedTuple):
+    """固定先のリポジトリの公開範囲（`public`・`private`・`internal`）と、Actions の共有設定（`none`・`user`・`organization`・`enterprise`）。
+    読めなければ `access` は空。"""
+
+    visibility: str
+    access: str
+
+
+def ruleset_path(scope: Any) -> str:
+    """ルールセットの API のパス（組織は `/orgs/{org}/rulesets/{id}`、リポジトリは `/repos/{repo}/rulesets/{id}`）。"""
+    if scope.org:
+        return f"/orgs/{quote(scope.org, safe='')}/rulesets/{int(scope.ruleset_id)}"
+    return f"/repos/{scope.repo}/rulesets/{int(scope.ruleset_id)}"
+
+
+def need_of(scope: Any) -> str:
+    """ルールセットを読み書きするのに要る権限（停止理由に書く語）。"""
+    return ORG_ADMIN if scope.org else REPO_ADMIN
+
+
+def read_ruleset(hub: Any, scope: Any) -> dict:
+    """ルールセットの本体（`GET`）。辞書でなければ `GitHubError`。権限が無いときの 403・404 も `GitHubError` のまま投げる（呼び手が要る権限を示す）。"""
+    got = hub.rest("GET", ruleset_path(scope))
+    if not isinstance(got, dict):
+        raise GitHubError(f"{ruleset_path(scope)} の応答がルールセットの形でない")
+    return got
+
+
+def find_rulesets(hub: Any, repo: str, org: Optional[str], branch: str) -> list[dict]:
+    """本番ブランチ `branch` に当たるルールセット（`{"id", "types"}`。ID の昇順）。`org` があればその組織のルールセットだけ、
+    無ければリポジトリのルールセットだけを返す。`types` はそのルールセットがブランチに当てる規則の種類。"""
+    found: dict[int, dict] = {}
+    for r in hub.pages(f"/repos/{repo}/rules/branches/{quote(branch, safe='')}"):
+        rid, kind, source = r.get("ruleset_id"), r.get("ruleset_source_type"), r.get("ruleset_source")
+        if not isinstance(rid, int) or isinstance(rid, bool):
+            continue
+        ours = kind == "Organization" and isinstance(source, str) and source.lower() == org.lower() if org else kind == "Repository"
+        if ours:
+            found.setdefault(rid, {"id": rid, "types": set()})["types"].add(r.get("type"))
+    return [found[k] for k in sorted(found)]
+
+
+def _patterns(cond: Any, key: str) -> list[str]:
+    got = cond[key] if isinstance(cond, dict) and key in cond else None
+    return [p for p in got if isinstance(p, str)] if isinstance(got, list) else []
+
+
+def _ref_match(name: str, pattern: str, default: str) -> bool:
+    """ブランチ名 `name` が条件のパターンに当たるか。`~DEFAULT_BRANCH`・`~ALL`・`refs/heads/` 付きの fnmatch のパターン。"""
+    if pattern == "~ALL":
+        return True
+    if pattern == "~DEFAULT_BRANCH":
+        return name == default
+    return fnmatch.fnmatchcase(name, pattern.removeprefix("refs/heads/"))
+
+
+def _wild(pattern: str) -> bool:
+    return pattern == "~ALL" or any(ch in pattern for ch in "*?[")
+
+
+def _branch_exists(hub: Any, repo: str, name: str) -> bool:
+    try:
+        hub.rest("GET", f"/repos/{repo}/branches/{quote(name, safe='')}")
+    except GitHubError as exc:
+        if exc.status == 404:
+            return False
+        raise
+    return True
+
+
+def _branches_of(hub: Any, repo: str, default: str, ref_name: Any) -> Optional[list[str]]:
+    """リポジトリ `repo` で、条件 `ref_name` に当たるブランチ（昇順）。読めなければ None。
+    `~DEFAULT_BRANCH` は既定ブランチ、字面の名前は 1 件ずつ有無を読み、`~ALL`・ワイルドカードはブランチの一覧を 1 回だけ読む。"""
+    include, exclude = _patterns(ref_name, "include"), _patterns(ref_name, "exclude")
+    try:
+        if any(_wild(p) for p in include + exclude):
+            names = [b["name"] for b in hub.pages(f"/repos/{repo}/branches") if isinstance(b, dict) and isinstance(b.get("name"), str)]
+        else:
+            literal = {p.removeprefix("refs/heads/") for p in include + exclude if p != "~DEFAULT_BRANCH"}
+            names = [default] if default else []
+            names += [n for n in sorted(literal) if n != default and _branch_exists(hub, repo, n)]
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めないリポジトリは None にし、適用範囲を解決できないとして呼び手が止まる
+        return None
+    hit = {n for n in names if any(_ref_match(n, p, default) for p in include) and not any(_ref_match(n, p, default) for p in exclude)}
+    return sorted(hit)
+
+
+def _has_property(props: dict, rule: Any) -> bool:
+    """リポジトリのカスタムプロパティ `props` が、条件の 1 件（`name` と `property_values`）に当たるか。"""
+    if not isinstance(rule, dict) or not isinstance(rule.get("property_values"), list):
+        return False
+    got = props[rule.get("name")] if rule.get("name") in props else None
+    return any(g in rule["property_values"] for g in (got if isinstance(got, list) else [got]))
+
+
+def _rules_in(cond: Any, key: str) -> list:
+    got = cond[key] if isinstance(cond, dict) and key in cond else None
+    return got if isinstance(got, list) else []
+
+
+def _by_property(hub: Any, org: str, repos: list[dict], cond: Any) -> list[dict]:
+    """組織のリポジトリを、カスタムプロパティの条件（`repository_property` の `include`・`exclude`）で絞る。"""
+    values: dict[str, dict] = {}
+    for v in hub.pages(f"/orgs/{quote(org, safe='')}/properties/values"):
+        props = v.get("properties") if isinstance(v, dict) and isinstance(v.get("properties"), list) else []
+        values[str(v.get("repository_name"))] = {p.get("property_name"): p.get("value") for p in props if isinstance(p, dict)}
+    include, exclude = _rules_in(cond, "include"), _rules_in(cond, "exclude")
+    picked = []
+    for r in repos:
+        props = values[r["name"]] if r["name"] in values else {}
+        if all(_has_property(props, i) for i in include) and not any(_has_property(props, e) for e in exclude):
+            picked.append(r)
+    return picked
+
+
+def _org_repos(hub: Any, org: str, conditions: dict) -> list[dict]:
+    """組織のルールセットの条件（`repository_name`・`repository_id`・`repository_property`）に当たる組織のリポジトリ。"""
+    repos = [r for r in hub.pages(f"/orgs/{quote(org, safe='')}/repos") if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    if "repository_name" in conditions:
+        inc, exc = _patterns(conditions["repository_name"], "include"), _patterns(conditions["repository_name"], "exclude")
+        repos = [
+            r for r in repos
+            if any(p == "~ALL" or fnmatch.fnmatchcase(r["name"], p) for p in inc) and not any(fnmatch.fnmatchcase(r["name"], p) for p in exc)
+        ]  # fmt: skip
+    if "repository_id" in conditions:
+        cond = conditions["repository_id"]
+        ids = cond["repository_ids"] if isinstance(cond, dict) and isinstance(cond.get("repository_ids"), list) else []
+        repos = [r for r in repos if r.get("id") in ids]
+    if "repository_property" in conditions:
+        repos = _by_property(hub, org, repos, conditions["repository_property"])
+    return repos
+
+
+def default_branch_of(info: Any) -> str:
+    """リポジトリの情報（`GET /repos/{repo}` の応答）の既定ブランチ。無ければ空。"""
+    got = info["default_branch"] if isinstance(info, dict) and "default_branch" in info else None
+    return got if isinstance(got, str) else ""
+
+
+def ruleset_reach(hub: Any, scope: Any, conditions: Any, repo_info: Optional[dict] = None) -> Reached:
+    """ルールセットの適用条件 `conditions` から、実際の適用範囲（リポジトリごとに当たるブランチ）を読む。`repo_info` は読み済みの
+    `GET /repos/{repo}` の応答（リポジトリのルールセットのとき、渡されれば読み直さない）。ブランチを読めないリポジトリは None にし、
+    組織のリポジトリの一覧を読めなければ空の対応で、どちらも `complete` を偽にする（識別子を作る側が止まる）。"""
+    cond = dict(conditions) if isinstance(conditions, dict) else {}
+    try:
+        if scope.org:
+            repos = [(f"{scope.org}/{r['name']}", r) for r in _org_repos(hub, scope.org, cond)]
+        else:
+            repos = [(scope.repo, repo_info if isinstance(repo_info, dict) else hub.rest("GET", f"/repos/{scope.repo}"))]
+    except GitHubError:  # 適用先を読めなければ解決できない適用範囲として返し、呼び手が止まる
+        return Reached(cond, {}, False)
+    ref_name = cond[REF_NAME] if REF_NAME in cond else None
+    branches = {name: _branches_of(hub, name, default_branch_of(info), ref_name) for name, info in repos}
+    return Reached(cond, branches, all(v is not None for v in branches.values()))
+
+
+# GraphQL の別名で欄を読む（応答のキーをこのモジュールの語にそろえる）
+COMMENT_EDITS = """
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue { comments(first: 100, after: $after) { ...C } }
+      ... on PullRequest { comments(first: 100, after: $after) { ...C } }
+    }
+  }
+}
+fragment C on IssueCommentConnection {
+  nodes {
+    comment_id: databaseId body url last_edited_at: lastEditedAt includes_created_edit: includesCreatedEdit created_at: createdAt
+    author { login ... on User { databaseId } ... on Bot { databaseId } }
+  }
+  pageInfo { hasNextPage endCursor }
+}
+"""
+# `comment_edits` が返す辞書のキー（`core.ruleset_permission.CommentEdit` の欄と同じ）
+EDIT_KEYS = ("comment_id", "author", "author_id", "body", "url", "last_edited_at", "includes_created_edit", "created_at")
+
+
+def _comment_edit(node: Any) -> Optional[dict]:
+    """GraphQL のコメントの節点。編集の欄（`lastEditedAt`・`includesCreatedEdit`）が返らない節点は、編集されていないと確かめられないので None。"""
+    if not isinstance(node, dict) or "last_edited_at" not in node or not isinstance(node.get("includes_created_edit"), bool):
+        return None
+    cid, body, url = node.get("comment_id"), node.get("body"), node.get("url")
+    if not (isinstance(cid, int) and isinstance(body, str) and isinstance(url, str)):
+        return None
+    author = node["author"] if isinstance(node.get("author"), dict) else {}
+    login = author["login"] if isinstance(author.get("login"), str) else ""
+    edited, created = node["last_edited_at"], node.get("created_at")
+    values = (cid, login, account_id_of(author), body, url, edited if isinstance(edited, str) else None, node["includes_created_edit"])
+    return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
+
+
+def comment_edits(hub: Any, number: int, pages: int = 30) -> list[dict]:
+    """Issue か PR `number` のコメントを、編集の情報（`lastEditedAt`・`includesCreatedEdit`）と作成時刻と合わせて古い順に読む
+    （キーは `EDIT_KEYS`）。編集の欄を取得できなかったコメントは渡さない（証跡として受け付けない）。`pages` ページを超えたら `GitHubError`。"""
+    out: list[dict] = []
+    after: Optional[str] = None
+    for _ in range(pages):
+        repo = hub.repository(COMMENT_EDITS, {"number": int(number), "after": after})
+        node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
+        conn = node.get("comments") if isinstance(node, dict) else None
+        if not isinstance(conn, dict):
+            raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
+        out += [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
+        info = conn["pageInfo"] if isinstance(conn.get("pageInfo"), dict) else {}
+        if not info.get("hasNextPage"):
+            return out
+        after = info.get("endCursor")
+    raise GitHubError(f"{hub.repo}#{number} のコメントが {pages} ページを超える")
+
+
+def is_admin(hub: Any, scope: Any, login: str) -> bool:
+    """`login` がルールセットを変えられる管理者か。リポジトリのルールセットは対象のリポジトリの admin 権限、組織のルールセットは
+    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。照会できない（404・403）なら偽。"""
+    if not login:
+        return False
+    if not scope.org:
+        return hub.permission(login) == "admin"
+    try:
+        got = hub.rest("GET", f"/orgs/{quote(scope.org, safe='')}/memberships/{quote(login, safe='')}")
+    except GitHubError as exc:
+        if exc.status in (403, 404):
+            return False
+        raise
+    return isinstance(got, dict) and got.get("role") == "admin" and got.get("state") == "active"
+
+
+def workflow_reach(hub: Any, repo: str) -> Reach:
+    """固定先 `repo` の公開範囲と、Actions の共有設定（`GET /repos/{repo}/actions/permissions/access`）。
+    公開のリポジトリは共有設定を読まない（どのリポジトリからも実行できる）。共有設定を読めなければ `access` は空。"""
+    info = hub.rest("GET", f"/repos/{repo}")
+    visibility = info["visibility"] if isinstance(info, dict) and isinstance(info.get("visibility"), str) else ""
+    if visibility == "public":
+        return Reach(visibility, "")
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/actions/permissions/access")
+    except GitHubError:  # 共有設定を読めなければ空にし、呼び手が B4 を満たさないとして止まる
+        return Reach(visibility, "")
+    level = got.get("access_level") if isinstance(got, dict) else None
+    return Reach(visibility, level if isinstance(level, str) else "")
