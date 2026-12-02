@@ -758,7 +758,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
         own = machine.lanes_of(view, rows)
-        seat = f"{view.lanes[lane_name].machine_id}:{row}"
+        seat = _seat(view, lane_name, row)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
