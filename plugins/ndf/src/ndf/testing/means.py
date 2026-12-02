@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from ndf.contracts import limits
 from ndf.testing import scoped, weight
 
 
@@ -119,6 +120,16 @@ def total_minutes(project: Mapping[str, Any]) -> float | None:
 def lint_suite_seconds(project: Mapping[str, Any]) -> float | None:
     """静的解析の suite 1 本ごとの上限の秒の上書き（`test.lint_suite_seconds`。#5007）。無いか、0・負・数でなければ None。"""
     return _positive(project, "lint_suite_seconds")
+
+
+# 静的解析の suite 1 本ごとの上限の既定の方針（contracts/limits/）
+LINT_POLICY = "route.lint"
+
+
+def lint_suite_limit(project: Mapping[str, Any]) -> float:
+    """静的解析の suite 1 本ごとの上限の秒。設定の上書きが無ければ既定（120 秒。#5007 の決定 4）。"""
+    override = lint_suite_seconds(project)
+    return override if override is not None else limits.value(LINT_POLICY, "count")
 
 
 def lint_advisory_suites(project: Mapping[str, Any]) -> frozenset[str]:

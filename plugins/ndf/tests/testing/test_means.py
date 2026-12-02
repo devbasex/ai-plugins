@@ -98,3 +98,10 @@ def test_lint_advisory_suites_reads_only_names(value, want):
     got = means.lint_advisory_suites({"test": {} if value is None else {"lint_advisory_suites": value}})
     assert got == frozenset(want)
 
+
+
+def test_lint_suite_limit_defaults_to_120_seconds_and_takes_the_override():
+    # #5007 の決定 4: 既定 120 秒。設定の正の数が上書きする
+    assert means.lint_suite_limit({}) == 120
+    assert means.lint_suite_limit({"test": {"lint_suite_seconds": 30}}) == 30
+    assert means.lint_suite_limit({"test": {"lint_suite_seconds": 0}}) == 120
