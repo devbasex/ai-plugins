@@ -44,7 +44,7 @@ experimental/ndf/
 | `plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/src/ndf/progress/run.py` | 変更 | 失敗した工程の結果に、続け方の選択肢を載せる | `invoke`・`route`・`plan_runs`・`recover` | モジュール | `recovery_of`・`Restart`・`recovery_reason`（新設）、`_failed_report`（変更） |
 | `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/command.py`・`plugins/ndf/src/ndf/progress/folding.py` | 新設・変更 | 回答を受けて、記録・設定の書き換え・工程の操作を行う `ndf progress recover` | `run_failed`・`store` | モジュール | `recover`・`write_extension_rounds`・`settings_state`（新設） |
 | `plugins/ndf/src/ndf/contracts/result.py` | 変更 | 後続のコマンドへ `--cwd` を足す | なし | モジュール | `carry_cwd`（変更） |
-| `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 延長枠切れの欠けの名前に要る値を入れ、未レビューの修正の欠けを足す | `rounds_decide` | モジュール | 欠けを組む箇所（実装計画の Task 4「延長枠切れで止まるとき、続けるための設定の値を示す」） |
+| `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 延長枠切れの欠け（結果 JSON の `gaps` に載る、レビューが終わらなかった理由の 1 件）の名前に、続けるのに要る値を入れる。未レビューの修正を示す欠けを 1 件足す | `rounds_decide` | モジュール | 欠けを組む箇所（実装計画の Task 4「延長枠切れで止まるとき、続けるための設定の値を示す」） |
 | `experimental/ndf/cross_review_rounds.py` | 新設 | 過去の状態ファイルから総ラウンド数の分布を数える（手で呼ぶ） | `store`・`rounds_decide` | モジュール | `collect`・`percentile`・`main`（新設） |
 | `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`・`plugins/ndf/contracts/data/ndf-settings-renames.json`・`plugins/ndf/contracts/limits/cross-review.*.json` | 変更 | 設定の形・改名表・既定の値 | — | — | 関数なし |
 
@@ -113,7 +113,7 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 区分の最後のラウンド自身が critical と同じに扱う指摘を直し、その修正を相手役が読む延長ラウンドが予備延長枠に残らないときに真を返す。修正の無いラウンドでテストだけが止まった記録では偽を返す |
+| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次の 2 つがそろうときに真を返す。(1) 区分（`--round-pool` で分けたラウンドの数え方の単位）の最後のラウンドが、critical と同じに扱う指摘（critical・重要度が無いか尺度に無い指摘・直すか見送るかが決まっていない `--findings` の項目。設計書の失敗の表）を修正担当に直させた。(2) その修正をレビューする AI（相手役）が読むための延長ラウンドが、予備延長枠に残っていない。修正の無いラウンドでテストだけが止まった記録では偽を返す |
 | `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を示した値以上にし、同じ区分を指定して再実行することである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
 | `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する。偽なら、止まったテストの再開を含め、これまでどおりに進む |
@@ -126,7 +126,7 @@ experimental/ndf/
     - `plan_.reserve − plan_.extension_used` が 0 以下
   - `first_extend(plan_, last)` だけでは判定しない。`first_extend` は、最後のラウンドが前のラウンドの修正を読むために始まった延長ラウンド（`plan_.stopped_extended` が `critical`）のときも `critical` を返すからである。そのラウンドが自分では何も直さず、テストだけが `not_run` で止まっていれば、レビュー待ちの修正は無い。テストを再開して通れば収束するので、止める理由が無い
 - `no_reserve_detail`
-  - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。名前付きの区分では `plan_.rejections` が 0 なので、変更要求の加算は自然に入らない
+  - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。既定の区分の予備延長枠は、設定の値に承認ゲートの変更要求の回数（`plan_.rejections`）を足した大きさなので、設定に要る値はその回数を引いた数になる。名前付きの区分は変更要求の回数を足さない（`plan_.rejections` が 0）ので、要る値は使った数 + 1 になる
   - 操作の文は、設定を直す場所を「worktree を作った元の clone の `.ndf/review.json`」と書く。`run` はレビュー対象の worktree からも起動できるが、`read_settings` が上限を読むのはメインディレクトリ（元の clone）の設定だからである。worktree の `.ndf/review.json` を直しても上限は変わらず、同じ停止を繰り返す
   - 操作の文は、設定を直した後の続け方を 2 つ書く。1 つ目は、`ndf progress` の工程（設計・ドキュメントレビューなどの工程を順に進める仕組み）から始めたレビューの続け方で、次の 2 つを順に打つ
     1. 止まった工程の結果にある `routes.retry` のコマンド（`ndf progress retry <machine_id> <工程> --reason <理由>`）を実行する。`<machine_id>` は、工程の進み具合を記録するステートマシンの ID である
@@ -199,7 +199,7 @@ experimental/ndf/
 | `settings_state` | `progress/recover.py` | 新設 | `(main: Path) -> str` | `absent`・`writable`・`linked`・`broken` のどれかを返す。`recovery_of` の `settings_writable` と `recover` の確かめが共有する |
 
 - `recovery_of`
-  - 対象は `template` と欠けの組だけで決める。`design-pr-review` で種類 `no_extension_round` の欠けがあるとき、または `impl` で `resolved` のステップの欠けがあるときだけ対象にする。`cross-review` など他のテンプレートは、同じ欠けがあっても `None`
+  - 対象は `template` と欠けの組だけで決める。`design-pr-review` で種類 `no_extension_round` の欠けがあるとき、または `impl` でステップ `resolved`（未解決の指摘が残っていないかを確かめるステップ）が欠けを返して止まったときだけ対象にする。`impl` の停止では、延長枠切れか未解決の指摘が残っただけかを区別できず、打ち直しもレビューを通らないので、A を載せない。`cross-review` など他のテンプレートは、同じ欠けがあっても `None`
   - `required` は、`no_extension_round` の欠けの名前 `extension_rounds>=<整数>` から取る。名前がこの形でなければ A を載せない
   - `explanation` は共通の文に、`unreviewed_fix` の欠けがあるときだけ未レビューの修正の文を足す
   - `passes_review` は、`restart.known` が真で、かつ `restart.step` が次のどれかのときに真である
@@ -207,8 +207,8 @@ experimental/ndf/
     - テンプレートのステップの並び（`route.templates()` の展開から取る）で `review` 以前
     - `review-fixed`
   - 選択肢の A・C・D は、設計書の「選択肢」の表の A（上限を上げて再開する。`--choice extend`）・C（前の工程に戻す。`--choice reopen`）・D（中止する。`--choice cancel`）である。B（そのまま通過とする）は、設計書の「B を載せない理由」のとおり載せない
-  - A は、`design-pr-review` で `passes_review` と `settings_writable` が真のときだけ載せる。A を載せないときは `choices` を空にし、`ask_source` を空にする（問わずに報告する）
-  - C は、A を載せるときに `earlier` の工程ごとに 1 つのコマンドを持つ。工程の名前は位置引数ではなく `recover` の `--to` に入れる。表示の文は `launch_by_default` で書き分ける（偽なら、同じ区分で使用済みの数を引き継ぐことを書く）
+  - A は、`design-pr-review` で `passes_review` と `settings_writable` が真のときだけ載せる。`ask_source` は、conductor が質問に付ける問い合わせの区分（AskUserQuestion の `metadata.source` の値）で、A を載せるときは `ndf-ask:redline:C7`（`.ndf/` の設定を書き換えるので、承認の要る操作として問う区分）にする。A を載せないときは `choices` を空にし、`ask_source` を空にする（問わずに報告する）
+  - C は、A を載せるときに `earlier` の工程ごとに 1 つのコマンドを持つ。工程の名前は位置引数ではなく `recover` の `--to` に入れる。表示の文は `launch_by_default` で書き分ける。`launch_by_default` は、工程が既定のレビューの起動を使ったか（プロジェクトが `workflow.launch.review` で起動を差し替えていないか）を表す。既定の起動では、開き直すと区分の名前が変わり通常ラウンドから数え直す。差し替えた起動（偽）では区分の名前が変わらず、使用済みの数を引き継いで同じ上限で再び止まりうるので、そのことを書く
   - どの選択肢のコマンドも、回答で埋める値（`--value`・`--answer`・`--by`・`--via`・`--answer-id`）を結果の形の `ask` で求める。位置引数は結果を組む時点ですべて埋める
 - `recover`
   - 確かめる段: `--stop` が今の失敗の事象の番号と違えば `precondition`。`recovery_of` を同じ入力で組み直し、`--choice` が無ければ `invalid`。`extend` の `--value` は、省けば `required` にする。整数でないか `required` より小さければ `invalid`（文に `required` を載せる）。`settings_state` が `linked` か `broken` なら `invalid`（`broken` では `ndf settings migrate` を案内する）。どの断りも何も書かない
