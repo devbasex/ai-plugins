@@ -47,7 +47,7 @@ def test_a_continuing_launch_takes_the_same_seat_seated(seats, how):
 
 @pytest.fixture
 def progress_url(root):
-    """席の値と再試行の指定は DB の種類によらないので、本物の DB で確かめるのは SQLite だけにする（PostgreSQL を起こさない）。"""
+    """席の値と再試行の指定は DB の種類によらないので、本物の DB で確かめるのは SQLite だけにする（PostgreSQL を起動しない）。"""
     return store.default_url(root)
 
 
