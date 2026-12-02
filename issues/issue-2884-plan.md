@@ -5,7 +5,7 @@
 ## 関連リンク
 - 要求仕様: [issue-2884-requirements.md](./issue-2884-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/2884 ）。受け入れ条件は番号で指す
 - 設計書: [issue-2884-design.md](./issue-2884-design.md)、詳細設計書: [issue-2884-design-detail.md](./issue-2884-design-detail.md)
-- モード: `standard`（設定 `.ndf/glossary.json` の形とコマンドの口が変わる機能追加。設計書と詳細設計書があり、公開インタフェースに触れ、触るファイルが 4 を超えるので、実装計画も省かない）
+- モード: `standard`（設定 `.ndf/glossary.json` の形とコマンドのインターフェースが変わる機能追加。設計書と詳細設計書があり、公開インタフェースに触れ、触るファイルが 4 を超えるので、実装計画も省かない）
 
 ## 修正対象
 
@@ -16,9 +16,9 @@
 | `plugins/ndf/src/ndf/domains/records/glossary_store.py`（新設） | 本体を読んで辞書にし、語を 1 ファイルずつ書き、名前とパスの規則を持つ |
 | `plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（新設） | 用語集を新しく用意し（`init`）、旧い形の本体を新しい形へ移す（`split`） |
 | `plugins/ndf/src/ndf/domains/records/glossary.py` | 設定から保存先を求め、文書を `.ndf/glossary-doc/` へ作る（`layout`・`load`・`render` の変更、`legacy_layout`・`doc_dir_items` の新設） |
-| `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 文書の 1 行目に印を置く（`render_files` の変更、定数 `DOC_MARK` の新設） |
+| `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 文書の 1 行目にマーカーを置く（`render_files` の変更、定数 `DOC_MARK` の新設） |
 | `plugins/ndf/src/ndf/domains/records/spec.py` | 確定仕様化で変わった語のファイルだけを書き戻す（`_glossary`） |
-| `plugins/ndf/src/ndf/domains/records/cli.py` | `init`・`split` の口を足し、止まった理由を `items` へ並べる |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | `init`・`split` のサブコマンドを足し、止まった理由を `items` へ並べる |
 | `plugins/ndf/src/ndf/domains/records/__init__.py` | モジュールの一覧の行に新設の 2 つを足す |
 | `plugins/ndf/src/ndf/checks/words.py` | 禁止語を新しい本体から読み、当てはまるすべての語で代わりを示す |
 | `scripts/lib/diff_kinds.py` | 用語集の本体をディレクトリ配下のパターンとして文書に数える（`_glossary_decl_files`） |
@@ -57,19 +57,25 @@
 
 ### Task 5: 読む側を新しい本体へ切り替え、このリポジトリの用語集を移す
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary.py`（`layout`・`load`・`doc_dir_items`・`render`）、`plugins/ndf/src/ndf/domains/records/glossary_decide.py`、`plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_render`・`_spec`・`_run`）、`plugins/ndf/src/ndf/checks/words.py`、`scripts/lib/diff_kinds.py`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/ndf-settings/glossary.schema.json`、テスト（`plugins/ndf/tests/domains/records/test_glossary.py`・`test_spec.py`・`plugins/ndf/tests/checks/test_words.py`・`scripts/tests/test_ci_heavy_skip.py`）、`.ndf/glossary.json`、`.ndf/project.json`、`.github/workflows/glossary.yml`、`.github/workflows/script-structure.yml`、`docs/glossary/`・`docs/glossary.md`（`split` が書き換える）
-- **変更内容:** 詳細設計書の「文書の作成」「確定仕様化の書き戻し」「禁止語の検査」「入口と契約」を実装する。続けて、設計書の決定 6 のとおり、このリポジトリで `ndf records glossary split --to docs/glossary` を打ち、`docs/glossary.md` が案内文書になり、旧いコンテキストごとの表 30 本が消え、`kept_modified` が 0 件であることを確かめる。`GlossaryError` を `StoreError` の子にする。受け入れ条件 1・2 の `git merge-tree` のテスト（通常の CI の 5 回）を足し、全コンテキストの 59 組とほかの組は 1 度だけ流して PR 本文に書く。CI の `glossary.yml` のジョブの所要時間を前後で測り、PR 本文に書く
+- **変更内容:** 詳細設計書の「文書の作成」「確定仕様化の書き戻し」「禁止語の検査」「エントリポイントと契約」を実装する。続けて、設計書の決定 6 のとおり、このリポジトリで `ndf records glossary split --to docs/glossary` を打ち、`docs/glossary.md` が案内文書になり、旧いコンテキストごとの表 30 本が消え、`kept_modified` が 0 件であることを確かめる。`GlossaryError` を `StoreError` の子にする。受け入れ条件 1・2 の `git merge-tree` のテスト（通常の CI の 5 回）を足し、全コンテキストの 59 組とほかの組は 1 度だけ流して PR 本文に書く。CI の `glossary.yml` のジョブの所要時間を前後で測り、PR 本文に書く
 - **満たす受け入れ条件:** 2884:1、2884:2、2884:3、2884:4
-- **進め方:** 設計書のテスト設計の表の条件 1〜3 の振る舞い（同じコンテキストと隣り合うコンテキストへの追加が衝突しない・`git status --porcelain` が空・`API` と `api` が `duplicate`・`split` で読み戻した辞書が元と等しい・`banned-word` の理由の文が決定 10 の 10 語だけ変わる・`spec` の `items[].path` に `.ndf/glossary-doc/` が入らない）の失敗するテスト → 通す最小実装 → 整理。移行の後に `render --check`・`meanings`・`ndf check` を打って通す
+- **進め方:** 設計書のテスト設計の表の条件 1〜3 の振る舞いの失敗するテスト → 通す最小実装 → 整理。移行の後に `render --check`・`meanings`・`ndf check` を打って通す。テストにする振る舞いは次のとおり
+  - 同じコンテキストと隣り合うコンテキストへの追加が衝突しない
+  - `git status --porcelain` が空
+  - `API` と `api` が `duplicate`
+  - `split` で読み戻した辞書が元と等しい
+  - `banned-word` の理由の文が決定 10 の 10 語だけ変わる
+  - `spec` の `items[].path` に `.ndf/glossary-doc/` が入らない
 
 ### Task 6: 用語集を新しく用意する `init` を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（`init`）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_init` の新設と `_parser`）、`plugins/ndf/tests/domains/records/test_glossary_migrate.py`、`plugins/ndf/skills/requirements-design/SKILL.md`（手順 0 で `init` を打つ）
 - **変更内容:** 詳細設計書の `init` の事前条件・事後条件と、設計書の入出力のコントラクトの (1)〜(4) を作る。書く順は本体の `README.md`、設定（最後）。`requirements-design` の手順 0 は、用語集が無いときにこのコマンドを打つ
 - **満たす受け入れ条件:** 2884:4（新規作成の経路）
-- **進め方:** 設計書のテスト設計の「条件 4: 新規作成」「`init` の保全と再開」の失敗するテスト（`README.md` だけの本体を新しいクローンで読む・印の無い `README.md` で `exists`・設定だけある状態から `README.md` を書く）→ 通す最小実装 → 整理
+- **進め方:** 設計書のテスト設計の「条件 4: 新規作成」「`init` の保全と再開」の失敗するテスト（`README.md` だけの本体を新しいクローンで読む・マーカーの無い `README.md` で `exists`・設定だけある状態から `README.md` を書く）→ 通す最小実装 → 整理
 
 ### Task 7: 手順書と確定仕様の参照を新しい形へ直す
 - **対象ファイル:** `plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/requirements-design/references/glossary-format.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/src/ndf/checks/README.md`、`docs/specifications/` の参照を持つファイル
-- **変更内容:** 設定の雛形と文書の説明を新しい形にし、利用先のリポジトリが `split` で移す手順を `glossary-format.md` に書く。`plan-to-spec` が確定仕様の「用語」の章から指す先を本体の `README.md` にする。確定仕様の中の `docs/glossary/glossary.json` を指す 29 か所を `docs/glossary/` へ、`docs/glossary/<id>.md` を指す 12 か所を `docs/glossary/terms/<id>/` へ直す（`docs/glossary.md` を指す 163 か所は案内文書が残るので直さない）。直すファイルは実装で `grep` して列挙する
+- **変更内容:** 設定のテンプレートと文書の説明を新しい形にし、利用先のリポジトリが `split` で移す手順を `glossary-format.md` に書く。`plan-to-spec` が確定仕様の「用語」の章から指す先を本体の `README.md` にする。確定仕様の中の `docs/glossary/glossary.json` を指す 29 か所を `docs/glossary/` へ、`docs/glossary/<id>.md` を指す 12 か所を `docs/glossary/terms/<id>/` へ直す（`docs/glossary.md` を指す 163 か所は案内文書が残るので直さない）。直すファイルは実装で `grep` して列挙する
 - **満たす受け入れ条件:** 2884:4（移す手順が文書にある）
 - **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。`grep` で、確定仕様の中に `docs/glossary/glossary.json` と `docs/glossary/<id>.md` を指す参照が 0 件になったことと、書いた手順のコマンドを実際に打って通ることを確かめる
 
@@ -107,7 +113,7 @@
 | --- | --- | --- |
 | 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` が 832、`words.py` が 159、`glossary_decide.py` が 172、`spec.py` が 88、`glossary.py` が 78 で、大きいのは `cli.py` だけである。`cli.py` を触るタスクは 7 つのうち 3 つ（Task 4・5・6）で、どれも口の登録と例外の受けだけを足し、処理は新設の `glossary_migrate.py` に置く。覆うテストは `test_glossary.py` が 12 件、`test_spec.py` が 14 件、`test_words.py` が 12 件ある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `glossary_store.py` と `glossary_migrate.py` と `glossary.py` のファイルの書き込みと印の確かめ | 3 つの単位（ストアの読み書き・`split`・読む側の切り替え）が、一時ファイル経由の書き込みと、`.ndf/glossary-doc/` の印の確かめを別々に持ちうるため |
+| スプリントの終わり（cross-refactoring） | `glossary_store.py` と `glossary_migrate.py` と `glossary.py` のファイルの書き込みとマーカーの確かめ | 3 つの単位（ストアの読み書き・`split`・読む側の切り替え）が、一時ファイル経由の書き込みと、`.ndf/glossary-doc/` のマーカーの確かめを別々に持ちうるため |
 
 ## リスクと対処
 
