@@ -92,6 +92,8 @@ class Plan(NamedTuple):
     commit: str = ""
     # 真なら提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）
     queue: bool = False
+    # キューの承認と設定を照らす経路（`merge_method.CHECKED`・`SELF`。#5099）
+    route: str = merge_method.CHECKED
 
 
 def _strategy_of(text: Optional[str]) -> Optional[branch_strategy.Strategy]:
@@ -127,7 +129,7 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if bound and method == merge_method.DIRECT:
         return Plan(), _refused(pull, f"merge.method が direct では承認した条件をマージの確定の時点で守れない。{UNENFORCEABLE[method]}")
     if bound and method == merge_method.QUEUE:
-        return _queue_plan(hub, pull, pair, commit)
+        return _queue_plan(args, hub, pull, pair, commit)
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
         return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
@@ -143,8 +145,14 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     return Plan(), None
 
 
-def _queue_plan(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]:
-    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方とキューの検査を照らせる構成かを確かめる。"""
+def _queue_plan(
+    args: argparse.Namespace, hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str
+) -> tuple[Plan, Optional[dict]]:
+    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方とキューの検査を照らせる構成かを確かめる。
+
+    `--presentation` か `--approval` が無い呼び出しは、承認に結び付けられず、承認を読めないので、規則を読む前に止める（#5099）。"""
+    if args.presentation is None or args.approval is None:
+        return Plan(), _refused(pull, "承認に結び付けるには --presentation と --approval も要る（--approved-config だけではマージしない）")
     try:
         rules = hub.branch_rules(pull.base_ref)
     except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
