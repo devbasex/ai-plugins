@@ -74,7 +74,9 @@ class Target(NamedTuple):
 
 
 class Change(NamedTuple):
-    """足せる変更。`id` は `rp.change_id` の識別子、`reach` はその計算に使った実際の適用範囲（提示に同じ値を渡す）。"""
+    """足せる変更。`id` は `rp.change_id` の識別子、`reach` はその計算に使った実際の適用範囲（提示に同じ値を渡す）。
+    `added` は更新に使う規則の全体（B では組織のルールセットの既存の項目を含む）。`shown` は提示のコメントに載せる、今回足す差分だけ
+    （空なら `added` を載せる）。既存の項目は公開先のコメントに載せず、`added` の全体は識別子（`rp.change_id`）が縛る。"""
 
     id: str
     kind: str
@@ -83,6 +85,7 @@ class Change(NamedTuple):
     scope: Optional[rp.Scope] = None
     impact: str = ""
     reach: Any = None
+    shown: tuple[dict, ...] = ()
 
 
 class Unmet(NamedTuple):
@@ -106,6 +109,8 @@ class TemplateFacts(NamedTuple):
     tag: str
     tag_ok: bool
     problem: str
+    # 固定先の公開範囲（`GET /repos/{repo}` の `visibility`）。読めなければ空で、提示は固定先の名前を伏せる
+    visibility: str = ""
 
 
 class Survey(NamedTuple):
@@ -148,7 +153,9 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.add_argument("--route", choices=rp.ROUTES, help="--answer: 承認の経路")
     q.add_argument("--evidence", default="", help="--answer: design_gate・release_gate の人の承認の記録の URL（chat では渡さない）")
     q.add_argument(
-        "--quote", default="", help="--answer: chat の回答の原文（承認の文を含む）。コメントには承認の文と日時とハッシュだけを載せる"
+        "--quote",
+        default="",
+        help="--answer: chat の回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる",
     )
     q.add_argument("--answered-at", default="", help="--answer: chat の回答の日時（時差付きの ISO 8601）")
     q.set_defaults(run=lambda args: run_setup(hub_of, args))
@@ -212,7 +219,7 @@ def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
         return _survey_result(target, found)
     change = _wanted(target, found, args.change)
     if shown is None:
-        return present(hub, target, change, int(args.on_number))
+        return present(hub, target, change, int(args.on_number), found.template)
     return answer(hub, args, shown, comments)
 
 
@@ -245,11 +252,17 @@ def _from_shown(args: argparse.Namespace, shown: rp.Record) -> tuple[dict, Optio
     if scope is None:
         raise Stop("precondition", "提示の記録の対象を読めない")
     pinned = bool(shown.raw(rp.PIN_REPO))
+    pin_repo = shown.lossless(rp.PIN_REPO) if pinned else ""
+    if pinned and rp.pin_repo_hidden(pin_repo):
+        # 提示が固定先の名前を伏せている: 提示の next が渡す --workflow-repo を、提示の名前のハッシュと照らして使う
+        if not (args.workflow_repo and rp.pin_repo_matches(pin_repo, args.workflow_repo)):
+            raise Stop("precondition", "提示は固定先の名前を伏せている。提示の next の --workflow-repo を付けて打ち直す")
+        pin_repo = args.workflow_repo
     got = {
         "repo": scope.repo,
         "base": shown.lossless(rp.BASE),
         "org": scope.org,
-        "workflow_repo": shown.lossless(rp.PIN_REPO) if pinned else "",
+        "workflow_repo": pin_repo,
         "workflow_path": shown.lossless(rp.PIN_PATH) if pinned else "",
         "workflow_sha": shown.lossless(rp.PIN_SHA) if pinned else "",
     }
@@ -414,11 +427,27 @@ def _with_item(current: Sequence[dict], kind: str, defaults: dict, item: dict) -
     return {"type": kind, "parameters": params}
 
 
+def _b_items(template: TemplateFacts, app_id: int) -> tuple[dict, dict]:
+    """変更 B で足す項目: 固定先のコピーを SHA で固定するワークフローと、発行元を GitHub Actions にした必須のチェック。"""
+    return {"repository_id": template.repo_id, "path": template.path, "sha": template.sha}, {
+        "context": QUEUE_CHECK,
+        "integration_id": app_id,
+    }
+
+
+def _b_shown(template: TemplateFacts, app_id: int) -> tuple[dict, ...]:
+    """変更 B の提示に載せる差分: 足す項目だけの `workflows` と必須のチェックの規則（既存の項目と設定は載せない）。"""
+    pinned, required = _b_items(template, app_id)
+    return (
+        {"type": WORKFLOWS_RULE, "parameters": {WORKFLOWS_RULE: [pinned]}},
+        {"type": REQUIRED_RULE, "parameters": {REQUIRED_RULE: [required]}},
+    )
+
+
 def _b_rules(template: TemplateFacts, app_id: int, current: Sequence[dict] = ()) -> list[dict]:
-    """変更 B で足す規則: 固定先のコピーを SHA で固定する `workflows` と、発行元を GitHub Actions にした必須のチェック。
-    組織のルールセットの今の同じ種類の規則（`current`）の項目と設定を保ち、NDF の項目を足した形にする（`_with_item`）。"""
-    pinned = {"repository_id": template.repo_id, "path": template.path, "sha": template.sha}
-    required = {"context": QUEUE_CHECK, "integration_id": app_id}
+    """変更 B で更新に使う規則: `_b_items` の項目を、組織のルールセットの今の同じ種類の規則（`current`）の項目と設定を保って
+    足した形にする（`_with_item`）。"""
+    pinned, required = _b_items(template, app_id)
     return [
         _with_item(current, WORKFLOWS_RULE, {"do_not_enforce_on_create": False}, pinned),
         _with_item(current, REQUIRED_RULE, {"do_not_enforce_on_create": False, "strict_required_status_checks_policy": False}, required),
@@ -444,7 +473,10 @@ def template_facts(hub: GitHub, target: Target) -> Optional[TemplateFacts]:
         info = hub.rest("GET", f"/repos/{target.workflow_repo}")
     except GitHubError as exc:
         return facts._replace(problem=f"固定先 {target.workflow_repo} を読めない（{exc}）")
-    facts = facts._replace(repo_id=info["id"] if isinstance(info, dict) and isinstance(info.get("id"), int) else 0)
+    facts = facts._replace(
+        repo_id=info["id"] if isinstance(info, dict) and isinstance(info.get("id"), int) else 0,
+        visibility=info["visibility"] if isinstance(info, dict) and isinstance(info.get("visibility"), str) else "",
+    )
     text = (
         github_queue.repo_file_text(hub, target.workflow_repo, target.workflow_path, target.workflow_sha) if target.workflow_sha else None
     )
@@ -657,8 +689,9 @@ def _survey_b(hub: GitHub, target: Target, app_id: Optional[int]) -> tuple[Optio
     b = change_b(target, org, unmet, _b_rules(template, app_id, _rules_of(org)) if template is not None and app_id is not None else ())
     if b is None:
         return None, unmet, template
+    assert template is not None and app_id is not None
     cid = rp.change_id(target.org_scope, _rules_of(org), b.added, reach)
-    return b._replace(id=cid, impact=_impact(reach), reach=reach), [], template
+    return b._replace(id=cid, impact=_impact(reach), reach=reach, shown=_b_shown(template, app_id)), [], template
 
 
 def _impact(reach: rp.RulesetReach) -> str:
@@ -761,11 +794,23 @@ def _earlier_presentation(hub: GitHub, on: int, body: str) -> Optional[rp.Commen
     return None
 
 
-def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
-    """提示のコメントを `on` に書き、提示のハッシュとリポジトリ付きの URL を返す。B の条件は呼び手（`survey_setup`）が確かめ直している。"""
+def _disclose_pin(hub: GitHub, target: Target, template: Optional[TemplateFacts]) -> bool:
+    """固定先の完全名を提示に載せてよいか。固定先が公開と読めたか、書き先（`hub.repo`）と同じリポジトリのときだけ真。
+    非公開・社内・公開範囲を読めないときは偽で、提示は名前を伏せる（公開先のコメントへ組織の非公開のリポジトリ名を出さない）。"""
+    if _same_name(target.workflow_repo, hub.repo):
+        return True
+    return template is not None and _same_name(template.repo, target.workflow_repo) and template.visibility == "public"
+
+
+def present(hub: GitHub, target: Target, change: Change, on: int, template: Optional[TemplateFacts] = None) -> dict:
+    """提示のコメントを `on` に書き、提示のハッシュとリポジトリ付きの URL を返す。B の条件は呼び手（`survey_setup`）が確かめ直している。
+    `template` は読み取りで読んだ固定先で、固定先の名前を載せるかの判定（`_disclose_pin`）に使う。"""
     assert change.scope is not None
     pin = (target.workflow_repo, target.workflow_path, target.workflow_sha) if change.kind == "B" else ("", "", "")
-    shown = rp.Shown(change.scope, change.id, change.kind, change.added, change.impact, target.base, change.reach, change.removed, *pin)
+    shown = rp.Shown(
+        change.scope, change.id, change.kind, change.shown if change.shown else change.added, change.impact, target.base,
+        change.reach, change.removed, *pin, disclose_pin=change.kind == "B" and _disclose_pin(hub, target, template),
+    )  # fmt: skip
     body = rp.render_presentation(shown)
     digest = rp.presentation_hash(body)
     before = _earlier_presentation(hub, on, body)
@@ -856,7 +901,9 @@ def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, comments: Se
     if kind == "B" and scope.org:
         target_args += ["--org", scope.org]
     if shown.raw(rp.PIN_REPO):
-        target_args += ["--workflow-repo", shown.lossless(rp.PIN_REPO), "--workflow-path", shown.lossless(rp.PIN_PATH)]
+        # 固定先の名前は、`_from_shown` が提示と照らした引数（伏せた提示では --workflow-repo）を使う
+        pin_repo = args.workflow_repo if args.workflow_repo else shown.lossless(rp.PIN_REPO)
+        target_args += ["--workflow-repo", pin_repo, "--workflow-path", shown.lossless(rp.PIN_PATH)]
     nxt = result.command(*SUBCOMMAND, "--apply", "--on", shown.url, "--change", args.change, *target_args)
     where = f"（回答の原文は {kept}）" if kept else ""
     summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した{where}"

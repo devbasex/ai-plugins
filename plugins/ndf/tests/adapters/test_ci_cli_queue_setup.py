@@ -483,11 +483,11 @@ def test_5099_rerunning_present_finds_an_older_presentation_and_skips_an_edited_
 
 def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner(run, tmp_path) -> None:
     world, shown, change = _present_a(run)
-    for lead in ("はい。", "お願いします。"):
+    for lead in ("", "\n"):
         code, _ = run(world, *shown["next"]["argv"][3:], *_chat(shown, change, lead))
         assert code == 0
     kept = sorted(tmp_path.glob(f"{change}-*-answer.txt"))
-    assert len(kept) == 2 and {p.read_text(encoding="utf-8").split("。")[0] for p in kept} == {"はい", "お願いします"}
+    assert len(kept) == 2 and {p.read_text(encoding="utf-8")[:1] == "\n" for p in kept} == {True, False}
     assert all(p.stat().st_mode & 0o777 == 0o600 for p in kept)
 
 
@@ -498,7 +498,7 @@ def test_5099_the_three_routes_record_the_same_form_of_permission(run, route) ->
     scope = rp.Scope(REPO, None, 7)
     if route == rp.CHAT:
         statement = rp.approval_statement(digest, change, scope, "alice")
-        extra = ("--quote", f"はい。{statement}", "--answered-at", "2026-12-02T10:00:00+09:00")
+        extra = ("--quote", f"{statement}\n", "--answered-at", "2026-12-02T10:00:00+09:00")
     else:
         extra = ("--evidence", "https://github.com/o/r/pull/5#issuecomment-1")
     code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", "--route", route, *extra)
@@ -593,6 +593,110 @@ def test_5099_a_chat_answer_without_the_current_statement_is_not_recorded(run) -
     code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", *extra)
     assert code == causes.exit_code("precondition")
     assert len(world.comments[(REPO, 5)]) == 1
+
+
+def _refused_quotes(statement: str) -> list[str]:
+    return [f"「{statement}」とは書きません。許可しません", f"{statement}。ただし適用は来週にしてください"]
+
+
+def test_5099_a_chat_answer_must_be_only_the_statement_and_quoting_it_to_refuse_is_not_a_permission(run) -> None:
+    """承認の文を引用して拒否した回答・条件を足した回答は、許可を書かずに止まり、承認の文だけを返してもらうよう案内する（r1-1・r3-3）。"""
+    world, shown, change = _present_a(run)
+    statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], change, rp.Scope(REPO, None, 7), "alice")
+    for quote_text in _refused_quotes(statement):
+        extra = ("--by", "alice", "--route", "chat", "--quote", quote_text, "--answered-at", "2026-12-02T10:00:00+09:00")
+        code, out = run(world, *shown["next"]["argv"][3:], *extra)
+        assert code == causes.exit_code("precondition") and "next" not in out
+        assert "承認の文だけ" in out["cause"]["detail"] and statement in out["cause"]["detail"]
+        assert len(world.comments[(REPO, 5)]) == 1
+    code, out = run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
+    assert code == 0, out
+    assert len(world.comments[(REPO, 5)]) == 2
+
+
+def _org_with_existing_items(world: World) -> tuple[dict, dict]:
+    kept_check = {"context": "secret-build", "integration_id": 1}
+    kept_flow = {"repository_id": 9, "path": ".github/workflows/hidden-lint.yml", "sha": "c" * 40}
+    world.routes[("GET", "/orgs/o/rulesets/70")]["rules"] += [
+        {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True, "required_status_checks": [kept_check]}},
+        {"type": "workflows", "parameters": {"do_not_enforce_on_create": True, "workflows": [kept_flow]}},
+    ]  # fmt: skip
+    return kept_check, kept_flow
+
+
+def test_5099_the_presentation_of_b_shows_only_the_added_items_not_the_existing_ones(run) -> None:
+    """提示のコメントに載るのは今回足す workflows の 1 件と ndf-release-config だけ。既存の項目の全体は識別子が縛る（r2-4）。"""
+    world = _world("ALLGREEN", org=True)
+    kept_check, kept_flow = _org_with_existing_items(world)
+    _, out = run(world, *ORG_ARGS)
+    run(world, *out["next"]["argv"][3:], "--on", "5")
+    body = world.comments[(REPO, 5)][0]["body"]
+    for secret in ("secret-build", "hidden-lint.yml", "c" * 40, '"repository_id":9'):
+        assert secret not in body
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
+    assert rec is not None
+    flows, checks = (r["parameters"] for r in rec.data(rp.ADDED_RULES))
+    assert flows == {"workflows": [{"repository_id": 5, "path": PIN_PATH, "sha": PIN_SHA}]}
+    assert [c["context"] for c in checks["required_status_checks"]] == ["ndf-release-config"]
+    (b,) = out["outputs"]["changes"]
+    assert rec.raw(rp.CHANGE) == b["change"] and kept_flow in b["added"][0]["parameters"]["workflows"]
+    assert kept_check in b["added"][1]["parameters"]["required_status_checks"]
+
+
+def _present_b(run, world: World) -> dict:
+    _, out = run(world, *ORG_ARGS)
+    code, shown = run(world, *out["next"]["argv"][3:], "--on", "5")
+    assert code == 0, shown
+    return shown
+
+
+@pytest.mark.parametrize(("visibility", "named"), [("private", False), ("internal", False), (None, False), ("public", True)])
+def test_5099_the_pinned_repository_name_is_shown_only_when_it_is_public(run, visibility, named) -> None:
+    """固定先の完全名は、公開か書き先と同じリポジトリのときだけ載せる。非公開・可視性を読めないときは伏せる（r1-5）。"""
+    world = _world("ALLGREEN", org=True)
+    info = world.routes[("GET", f"/repos/{PINNED}")]
+    info.pop("visibility")
+    if visibility is not None:
+        info["visibility"] = visibility
+    shown = _present_b(run, world)
+    body = world.comments[(REPO, 5)][0]["body"]
+    assert (PINNED in body) is named
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
+    assert rec is not None and rp.pin_repo_matches(rec.lossless(rp.PIN_REPO), PINNED)
+    argv = shown["next"]["argv"]
+    assert argv[argv.index("--workflow-repo") + 1] == PINNED
+    code, out = run(world, *argv[3:], "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == 0, out
+    nxt = out["next"]["argv"]
+    assert nxt[nxt.index("--workflow-repo") + 1] == PINNED
+    assert PINNED not in world.comments[(REPO, 5)][-1]["body"]  # 許可のコメントは固定先を持たない
+
+
+def test_5099_a_hidden_pinned_repository_must_be_named_to_answer(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    shown = _present_b(run, world)
+    argv = list(shown["next"]["argv"][3:])
+    at = argv.index("--workflow-repo")
+    del argv[at : at + 2]
+    code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == causes.exit_code("precondition") and "--workflow-repo" in out["cause"]["detail"]
+    argv[at:at] = ["--workflow-repo", "o/other-ci"]
+    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == causes.exit_code("precondition")
+    assert len(world.comments[(REPO, 5)]) == 1
+
+
+def test_5099_the_pinned_repository_name_is_shown_when_it_is_the_written_repository(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    own = world.routes[("GET", f"/repos/{REPO}")]
+    for (m, path), v in list(world.routes.items()):
+        if path.startswith(f"/repos/{PINNED}"):
+            world.routes[(m, path.replace(PINNED, REPO))] = v
+    world.routes[("GET", f"/repos/{REPO}")] = {**own, "id": 5}
+    _, out = run(world, *ORG_ARGS[:-3], REPO, *ORG_ARGS[-2:])
+    run(world, *out["next"]["argv"][3:], "--on", "5")
+    rec = rp.parse_ruleset_record(world.comments[(REPO, 5)][0]["body"], rp.PRESENTATION_MARK)
+    assert rec is not None and rec.lossless(rp.PIN_REPO) == REPO
 
 
 @pytest.mark.parametrize(

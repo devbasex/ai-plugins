@@ -276,7 +276,7 @@
         "--quote": {
           "type": "string",
           "default": "",
-          "description": "--answer: chat の回答の原文（承認の文を含む）。コメントには承認の文と日時とハッシュだけを載せる"
+          "description": "--answer: chat の回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる"
         },
         "--answered-at": {
           "type": "string",

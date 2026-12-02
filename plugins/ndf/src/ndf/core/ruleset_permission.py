@@ -13,7 +13,8 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 
 コードで確かめられる範囲は、ここまでである。**実際に人が承認したこと**そのものは、この層からは確かめられない。ゲートの
 証跡は呼び手が読んで確認し（`verify_evidence`）、会話での回答は、承認者本人が提示のハッシュ・識別子・対象を含む承認の文
-（`approval_statement`）を返したことの記録を数えるだけである。
+（`approval_statement`）だけを返したことの記録を数えるだけである。回答は空白をそろえて承認の文と一致するときだけ受け、
+前後に別の文がある回答（引用した上での拒否・条件付きの承認・否定の語）は許可にしない。
 """
 
 from __future__ import annotations
@@ -149,7 +150,10 @@ class Shown(NamedTuple):
     `reach` は実際の適用範囲（`RulesetReach`）。`change_id` に渡す値と同じものを渡す。
     提示にはそのハッシュだけを書く（公開されていないリポジトリ名や条件を、コメントへ出さないため）。
     `impact` はコメントへそのまま載るので、公開してよい要約（対象のリポジトリ数など）だけを渡す。
-    `removed` は変更 C で外すチェック（`{"context": ..., "integration_id": ...}` の配列）。C のときだけ空にできない。"""
+    `removed` は変更 C で外すチェック（`{"context": ..., "integration_id": ...}` の配列）。C のときだけ空にできない。
+    `added` はコメントへそのまま載るので、今回足す差分だけを渡す（既存の規則の項目を含む更新の全体は `change` の識別子が縛る）。
+    `disclose_pin` は固定先のリポジトリの完全名を載せてよいか（呼び手が、固定先が公開か書き先と同じリポジトリと確かめたときだけ真）。
+    偽なら名前を伏せ、`pin_repo_label` の形（名前のハッシュ）で書く。"""
 
     scope: Scope
     change: str
@@ -162,13 +166,14 @@ class Shown(NamedTuple):
     workflow_repo: str = ""
     workflow_path: str = ""
     workflow_sha: str = ""
+    disclose_pin: bool = False
 
 
 class Given(NamedTuple):
     """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）を持つ。
 
-    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original`（会話の回答の原文）を持つ。`render_permission` は、原文に
-    今の提示への承認の文（`approval_statement`）があることを確かめ、原文から SHA-256 を作る。コメントへ載せるのは承認の文と日時と
+    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original`（会話の回答の原文）を持つ。`render_permission` は、原文が
+    空白をそろえて今の提示への承認の文（`approval_statement`）と一致することを確かめ、原文から SHA-256 を作る。コメントへ載せるのは承認の文と日時と
     そのハッシュだけで、原文は載せない。承認者は、載る範囲をこの文で確認できる。原文は呼び手がアクセスを制限した保存先に置く。"""
 
     shown_hash: str
@@ -307,6 +312,25 @@ def _iso_time(value: str) -> Optional[str]:
     return at.isoformat(timespec="seconds") if at.tzinfo is not None else None
 
 
+_HIDDEN_PIN = "組織内の非公開のリポジトリ（名前のハッシュ {}）"
+_HIDDEN_PIN_FORM = re.compile(r"組織内の非公開のリポジトリ（名前のハッシュ [0-9a-f]{16}）")
+
+
+def pin_repo_label(name: str, disclose: bool) -> str:
+    """提示に書く固定先のリポジトリ。`disclose` なら完全名、偽なら名前（小文字にそろえる）のハッシュだけを持つ伏せた形。"""
+    return name if disclose else _HIDDEN_PIN.format(ruleset_digest(name.lower()))
+
+
+def pin_repo_hidden(label: str) -> bool:
+    """提示の固定先のリポジトリが、名前を伏せた形か。"""
+    return bool(_HIDDEN_PIN_FORM.fullmatch(label))
+
+
+def pin_repo_matches(label: str, name: str) -> bool:
+    """提示の固定先のリポジトリ `label` が、リポジトリ `name` を指すか（完全名は大文字・小文字を区別せず、伏せた形はハッシュで照らす）。"""
+    return label == pin_repo_label(name, False) if pin_repo_hidden(label) else label.lower() == name.lower()
+
+
 def render_presentation(shown: Shown) -> str:
     """提示のコメントの本文（変更・対象・適用範囲・足す規則・外すチェック・影響・固定先）。外部から得た値は `_code_span` で書く。
     外すチェックは変更 C の差分で、取り外すチェックの名前と発行元を書く。本文のハッシュが許可に結び付くので、これらも許可の対象に入る。"""
@@ -321,7 +345,7 @@ def render_presentation(shown: Shown) -> str:
     ]
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
-            f"{PIN_REPO}: {_code_span(shown.workflow_repo)}",
+            f"{PIN_REPO}: {_code_span(pin_repo_label(shown.workflow_repo, shown.disclose_pin))}",
             f"{PIN_PATH}: {_code_span(shown.workflow_path)}",
             f"{PIN_SHA}: {_code_span(shown.workflow_sha)}",
         ]
@@ -340,24 +364,16 @@ def approval_statement(shown_hash: str, change: str, scope: Scope, by: str) -> s
     return _flat_text(f"{by} は提示 {shown_hash} の変更 {change}（対象 {target}）を許可する")
 
 
-# 承認の文の形（`approval_statement` の「は提示」から後）。原文に、今の提示へのものでない承認の文が混ざっていないかを見る
-_STATEMENT_TAIL = re.compile(r"は提示 \S+ の変更 \S+?（対象 [^）]*）を許可する")
-
-
 def _approves_current(original: str, statement: str) -> bool:
-    """会話の回答の原文が、今の提示への承認の文を含み、別の提示・識別子・対象・承認者への承認の文を含まないか。
-    原文の空白（改行の折り返しを含む）は 1 つの空白として比べる。"""
-    flat = _flat_text(original)
-    if statement not in flat:
-        return False
-    tail = statement[statement.index("は提示 ") :]
-    return flat.count(statement) == len(_STATEMENT_TAIL.findall(flat)) and all(t == tail for t in _STATEMENT_TAIL.findall(flat))
+    """会話の回答の原文が、今の提示への承認の文そのものか。原文の空白（改行の折り返しを含む）は 1 つの空白として比べ、前後の空白は除く。
+    部分一致では受けない: 承認の文を引用して拒否した回答・条件を足した回答・別の提示の文を含む回答から、許可を作らないため。"""
+    return _flat_text(original) == statement
 
 
 def render_permission(given: Given) -> str:
     """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、原文のハッシュを添える。
-    `chat` の原文（`given.original`）が今の提示への承認の文を含まない・前の提示など別の承認の文を含むなら `ValueError`
-    （前の提示への回答をうっかり渡しても記録を作らない）。原文のハッシュは、その原文の UTF-8 の SHA-256 である。
+    `chat` の原文（`given.original`）が、空白をそろえて今の提示への承認の文と一致しなければ `ValueError`
+    （前後に別の文がある回答・前の提示への回答をうっかり渡しても記録を作らない）。原文のハッシュは、その原文の UTF-8 の SHA-256 である。
     `chat` の日時は解析して秒までの ISO 8601 で書く。日時でない・時差の無い値は `ValueError`。"""
     lines = [
         f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
@@ -371,7 +387,10 @@ def render_permission(given: Given) -> str:
     if given.route == CHAT:
         statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
         if not _approves_current(given.original, statement):
-            raise ValueError("会話の回答の原文に、今の提示への承認の文が無い（または別の承認の文が混ざっている）")
+            raise ValueError(
+                "会話の回答が今の提示の承認の文と一致しない（前後の文・否定や条件・別の提示の文を含む回答は許可にしない）。"
+                f"利用者に、承認の文だけを返してもらう: {statement}"
+            )
         at = _iso_time(given.answered_at)
         if at is None:
             raise ValueError("回答の日時は時差付きの日時で渡す")
