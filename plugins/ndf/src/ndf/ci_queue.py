@@ -537,13 +537,21 @@ def _self_flow(w: Waiting, pair: release_config.ConfigPair, requeued: bool = Fal
         if isinstance(found, dict):
             return found
         removed = found._replace(earlier=(*removed.earlier, removed.entry_at) if removed is not None else ())
-        try:
-            pair = _read_pair(w)
-        except release_config.PairMoved as exc:
-            return stale(w, f"{exc}（{_REMAKE}）", None)
-        except GitHubError as exc:
-            detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（自分の項目は外した。入れていない。打ち直せる）: {exc}"
-            return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+        reread = _reread_pair(w, "自分の項目は外した。入れていない。打ち直せる")
+        if isinstance(reread, dict):
+            return reread
+        pair = reread
+
+
+def _reread_pair(w: Waiting, note: str) -> "release_config.ConfigPair | dict":
+    """入れ直しの前に設定の組を読み直す。読めなければ止まる結果（dict）を返す。`note` は読み取りに失敗したときの括弧内の注記。"""
+    try:
+        return _read_pair(w)
+    except release_config.PairMoved as exc:
+        return stale(w, f"{exc}（{_REMAKE}）", None)
+    except GitHubError as exc:
+        detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（{note}）: {exc}"
+        return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
 
 
 class Removed(NamedTuple):
@@ -962,13 +970,9 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
 
 def _requeue_self(w: Waiting, until: float) -> dict:
     """別のコマンドが外した後の入れ直し（NDF だけで照らす経路）: 通算の期限を引き継ぎ、入れる前の確認（先行 PR の待ち・追加の種類・方式の記録）へ戻す。"""
-    try:
-        pair = _read_pair(w)
-    except release_config.PairMoved as exc:
-        return stale(w, f"{exc}（{_REMAKE}）", None)
-    except GitHubError as exc:
-        detail = f"#{w.pull.number} の入れ直しの前の読み取りに失敗した（入れていない。打ち直せる）: {exc}"
-        return result.stopped(TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
+    pair = _reread_pair(w, "入れていない。打ち直せる")
+    if isinstance(pair, dict):
+        return pair
     try:
         return _self_flow(w._replace(deadline=until), pair, True)
     except GitHubError as exc:  # 入れ直した後の失敗かもしれないので、「入れていない」とは言わない
