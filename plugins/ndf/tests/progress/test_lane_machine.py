@@ -6,8 +6,8 @@ from __future__ import annotations
 import contextlib
 import json
 import subprocess
-import threading
 import time
+import types
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -271,19 +271,38 @@ def test_4044_read_indexed_does_not_open_after_the_whole_deadline(other_repo, mo
 
 
 def test_4044_machine_seats_reads_independent_plans_at_the_same_time(monkeypatch):
-    """接続を待つ計画があっても、ほかの計画の読みは並んで進む（同時に読めなければ待ち合わせが外れる）。全体の締め切りを渡す。"""
+    """計画ごとの読みを 1 つのスレッドのプールへまとめて渡し、計画の数だけ同時に走らせる。全体の締め切りを渡す。
+
+    実際の時間を待たないよう、プールを記録するだけの実行器に差し替えて、渡した幅と読みの投入を確かめる（PR 5080 の r4-7）。"""
     places = [machine.PlanPlace(f"plan:{n}", f"/c{n}", "q1", "/r", {"url": "sqlite:////r/state.db", "exact": True}) for n in "ab"]
     monkeypatch.setattr(machine, "indexed", lambda: places)
-    met = threading.Barrier(2, timeout=5)
+    pools = []
+
+    class Pool:
+        def __init__(self, max_workers):
+            self.width, self.submitted = max_workers, []
+            pools.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, items):
+            self.submitted = list(items)  # 結果を受け取る前に、すべての読みを投入する
+            return [fn(item) for item in self.submitted]
+
+    monkeypatch.setattr(machine, "futures", types.SimpleNamespace(ThreadPoolExecutor=Pool))
     seen = []
 
     def read(place, environ, until):
         seen.append(until)
-        met.wait()
         return machine.PlanLanes(place.plan_id, ((f"w-{place.plan_id[-1]}", True),))
 
     monkeypatch.setattr(machine, "read_indexed", read)
     assert machine.machine_seats({}, until=123.0) == machine.Seated(("w-a", "w-b"), (), 0)
+    assert [(pool.width, pool.submitted) for pool in pools] == [(2, places)]
     assert seen == [123.0, 123.0]
 
 
