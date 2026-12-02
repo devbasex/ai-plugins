@@ -209,8 +209,12 @@ class _Enqueuer:
             return MergeOutcome(False, _OTHER, f"#{w.pull.number} は同じ承認の別のコマンドがキューへ追加する", head)
         counted = [e.comment_id for e in merge_approval.counted_enqueue_records(records, w.bound.approval)][: 1 + requeue_limit()]
         if self.kind == merge_approval.KIND_AFTER_EARLIER or mine in counted:
-            # 記録の書き込みと読み取りの間に期限を過ぎたら、送らない。書いた記録は追加の 1 回として残る（順番と上限は記録の数で決まるため）
+            # 記録の書き込みと読み取りの間に期限を過ぎたら、送らない。送らない記録が再投入の上限に数えられないよう、書いた記録を消す
             if w.deadline is not None and clock() >= w.deadline:
+                try:
+                    w.hub.delete_comment(mine)
+                except GitHubError:  # noqa: S110 ネットワーク: 消せなければ記録は残り、打ち直しの上限に 1 回数えられる（誤って多く入れるより安全側）
+                    pass
                 return MergeOutcome(
                     False, _DEADLINE, f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった", head
                 )
