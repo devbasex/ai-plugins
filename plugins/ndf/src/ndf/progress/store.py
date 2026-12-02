@@ -536,9 +536,11 @@ def _sqlite_existing(url: str, root: Path, stack: ExitStack, deadline: Optional[
     until = store_deadline.Until(deadline)
     if read_only:
         stack.callback(_try_shared(Path(f"{path}{durable.LOCK_SUFFIX}")).close)
-        return Store(url, root, _readonly_sqlite_engine(path, until), path, stack=stack, until=until)
-    stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
-    return Store(url, root, _sqlite_engine(path, until), path, stack=stack, until=until)
+        engine = _readonly_sqlite_engine(path, until)
+    else:
+        stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
+        engine = _sqlite_engine(path, until)
+    return Store(url, root, engine, path, stack=stack, until=until)
 
 
 def _within_deadline(store: Store, work: Callable[[], T], deadline: float) -> T:
