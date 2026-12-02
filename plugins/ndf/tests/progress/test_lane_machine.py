@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import subprocess
 import time
@@ -240,6 +241,33 @@ def test_4044_machine_seats_names_the_same_lanes_as_the_admission(other_repo, mo
     admission = machine.held_seats(machine.machine_plans(machine.PlanLanes("plan:own"), {}), "")
     assert got == machine.Seated(admission, (), 0) and got.names == (launch.wrapper_name(repo, "q1", "a"),)
     assert len(calls) == 2 and reads == [pid]  # machine_seats の 1 回と、比べるための machine_plans の 1 回
+
+
+def test_4044_lanes_seats_reads_three_indexed_plans_without_a_child_process(other_repo, monkeypatch):
+    """`ndf lanes seats` は索引の計画 3 件を実際に読む間も、Git と `ndf relay ls` の子プロセスを 1 本も起動しない。"""
+    from ndf.progress.plan import cli as plan_cli
+
+    path, repo, pid = other_repo
+    root = command.store_root_of(path)
+    pids = [pid]
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        for name in ("q2", "q3"):
+            pids.append(plan.create_plan(conn, repo, {**doc(decl("a", [[1]])), "name": name}, True))
+            view, _ = lane.read_plan(conn, pids[-1])
+            sid = store.create_machine(conn, ("sprint", repo, f"{name}-a-r1"), view.lanes["a"].machine_id, None, [])
+            lane.start_row(conn, pids[-1], "a", "r1", sid)
+    for plan_id, name in zip(pids, ("q1", "q2", "q3")):
+        machine.index_plan(_v2(plan_id, path, name))
+
+    def forbidden(*a, **k):
+        raise AssertionError("子プロセスを起動した")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    out = plan_cli._cmd_seats(io.StringIO("[]"))
+    want = sorted(launch.wrapper_name(repo, name, "a") for name in ("q1", "q2", "q3"))
+    assert out["status"] == "ok" and out["items"] == [{"name": n} for n in want]
+    assert out["metrics"] == {"unreadable": [], "legacy": 0}
 
 
 def test_4044_machine_seats_without_an_index_is_empty():
