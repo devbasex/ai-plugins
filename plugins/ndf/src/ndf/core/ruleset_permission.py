@@ -84,8 +84,13 @@ class Record(NamedTuple):
         return raw if val is None else val
 
 
+_JSON_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]|\\.)*"')
+
+
 def _decoded(raw: str) -> Optional[str]:
     """`_lossless` で書いた値を最後まで復号できれば原文、できなければ `None`。"""
+    if not _JSON_STRING.fullmatch(raw):  # 入れ子の JSON などは復号へ渡さない（`RecursionError` を避ける）
+        return None
     try:
         val = json.loads(raw)
     except ValueError:

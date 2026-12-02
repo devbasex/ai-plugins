@@ -287,3 +287,9 @@ def test_chat_permission_with_truncated_quote_is_not_trusted():
 def test_record_scope_skips_ruleset_id_beyond_int_digit_limit():
     rec = rp.Record({"リポジトリ": "o/r", "組織": "-", "ルールセット": "9" * 5000})
     assert rp.record_scope(rec) is None
+
+
+def test_chat_permission_with_deeply_nested_quote_is_skipped_not_raised():
+    h = "a" * 64
+    body = rp.render_permission(_given(h)).replace(rp.render_permission(_given(h)).splitlines()[-1], "回答の原文: " + "[" * 100000)
+    assert rp.trusted_permission([_comment(body)], h, "c1", REPO_SCOPE, _admins("alice")) is None
