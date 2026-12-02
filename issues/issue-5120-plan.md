@@ -24,7 +24,7 @@
 | `plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json` | 説明に実績の集計と規則から決めたことを書く（数は変えない）。`cross-review.extension-rounds.json` の `read_by` は、読み手を変えるコードと同じタスクで直す。`settings` が読み始める Task 2 で `settings` を足し、`drive` が読まなくなる Task 3 で `drive` を外す |
 | `experimental/ndf/cross_review_rounds.py`（新設） | 過去の状態ファイルからラウンド数の分布を数える集計スクリプト（`collect`・`percentile`・`main`） |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | スキーマから `ndf check --write-spec` で生成し直す（Task 2。手で書かない） |
-| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md` | 設定の 3 つのキーと、延長枠切れの停止で続ける操作を書く |
+| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md` | 設定の 3 つのキーと、延長枠切れの停止で続ける操作を書く。延長枠切れで止まった工程を受けた conductor が、利用者に選択肢を問い、回答に応じた操作を実行して記録する手順を書く |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`test_crossreview_max_rounds.py`、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py` | 設計書の「テスト設計」の表のとおりに縛る |
 
 ## タスク分解
@@ -62,9 +62,9 @@
 - **進め方:** テスト駆動を適用しない。単体テストを持たない実験版で（設計書の決定 5）、詳細設計書の「単体テストの観点」の表を作り物の状態データで手元で打って確かめる
 
 ### Task 6: 手順書・設定の説明・用語集に 3 つのキーと停止の操作を書く
-- **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`
-- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義に、設定で変えられることを書き足す（設計書の「用語」）
-- **満たす受け入れ条件:** 無し（文書だけの変更で、振る舞いは Task 2〜4 が縛る）
+- **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`
+- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。`progress-tracking` の SKILL.md には、延長枠切れで止まった工程を受けた conductor の手順を書く。問う時点・質問に載せる材料・4 つの選択肢（載せる条件・実行する操作・推奨にする条件）・記録・回答が無いときの扱いは、設計書の「止まった後に利用者へ問う手順」のとおりにする。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義に、設定で変えられることを書き足す（設計書の「用語」）
+- **満たす受け入れ条件:** 12（止まった後に利用者へ問う手順）。ほかは無し（振る舞いは Task 2〜4 が縛る）
 - **進め方:** テスト駆動を適用しない。文書だけの変更で、`.md` の文言を照らすテストは書かない方針のため。書いたコマンドは打って確かめる
 
 ## レビューの単位
@@ -74,7 +74,7 @@
 | 設定のキーと既定 | Task 1・2 | 5120:7・5120:8・5120:9・5120:11 | 330 | 1 | 無し | 1 |  |
 | 起動と延長の計画 | Task 3 | 5120:3・5120:4・5120:5・5120:6・5120:9 | 260 | 2 | 設定のキーと既定（RunConfig へ入れる値を、検証して既定で埋めた設定の 3 つのキーから取る） | 2 |  |
 | 延長枠切れの停止 | Task 4 | 5120:10 | 350 | 3 | 起動と延長の計画（停止の判定が cfg.extension_rounds を使い、drive.py と test_crossreview_rounds.py を同じく触る） | 3 |  |
-| 集計と文書 | Task 5・6 | 5120:1・5120:2 | 350 | 4 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く） | 4 |  |
+| 集計と文書 | Task 5・6 | 5120:1・5120:2・5120:12 | 400 | 4 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く） | 4 |  |
 
 ## 並列と直列
 
