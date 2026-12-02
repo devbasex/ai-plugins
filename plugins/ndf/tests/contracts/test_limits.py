@@ -93,6 +93,7 @@ _SCHEMA_VALUE_KEYS = (
     "count",
     "requeue",
     "binding_seconds",
+    "earlier_removals",
     "retry",
     "reopen",
     "listed_seconds",
