@@ -413,11 +413,13 @@ NDF をこの版へ上げた時点で進んでいるまとめたリリースは�
 | I4 | 上げる単位があれば版上げのコミットとリリースブランチの書式の名前、無ければまとめの PR のブランチ名になる | 上げる単位が無いのに版上げのコミットを作ると落ちる |
 | I5 | 宛先が範囲の終点のブランチでないスプリントの PR を渡すと、`assemble` が組まずに止まる | 宛先の確かめを外すと落ちる |
 
+詳細設計: [issue-5119-design-detail.md](./issue-5119-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5119 | 実装する | — | `.github/workflows/release-cd.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/units.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/included_decide.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_release_settle.py`、`plugins/ndf/tests/progress/test_plan_release_ports.py` |
+| #5119 | 実装する | — | `.github/workflows/release-cd.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/tests/progress/test_plan_run_release.py`、`plugins/ndf/tests/domains/release/test_release_cd.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/units.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/included_decide.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_release_settle.py`、`plugins/ndf/tests/progress/test_plan_release_ports.py` |
 
 ## 未確認のまま残ること
 
