@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "issues": [5132],
+  "tasks": [
+    {"id": "T1", "title": "変えない振る舞いを退行テストで縛る", "files": ["plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py", "plugins/ndf/tests/progress/test_plan_answer.py"], "lines": 50, "criteria": ["5132:9", "5132:10", "5132:11"], "after": []},
+    {"id": "T2", "title": "guard reading-check を外し、区分の見分けを ask-forward へ移す", "files": ["plugins/ndf/contracts/hooks/guards.json", "plugins/ndf/contracts/hooks/runtimes.json", "plugins/ndf/contracts/limits/hook.git-rev-parse.json", "plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py", "plugins/ndf/src/ndf/domains/hooks/guards/ask.py", "plugins/ndf/src/ndf/progress/plan/__init__.py", "plugins/ndf/tests/domains/hooks/test_reading_check.py", "plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py", "plugins/ndf/tests/domains/hooks/test_budget.py", "plugins/ndf/tests/domains/hooks/test_guards.py", "plugins/ndf/tests/domains/hooks/test_env_key_guards.py", "plugins/ndf/tests/core/test_places.py", "scripts/pytest-shard-seconds.json"], "lines": 620, "criteria": ["5132:1", "5132:2", "5132:3", "5132:4", "5132:5", "5132:6", "5132:7", "5132:8", "5132:11"], "after": ["T1"]},
+    {"id": "T3", "title": "手順書と確定仕様を、止めない振る舞いに合わせる", "files": ["plugins/ndf/skills/development-workflow/references/asking.md", "plugins/ndf/skills/development-workflow/references/approval-request.md", "plugins/ndf/skills/development-workflow/references/approval-answer.md", "plugins/ndf/skills/launch-config/SKILL.md", "docs/ndf-plugin-reference.md", "docs/specifications/ndf-writing-criteria-and-reading-check.md", "docs/specifications/ndf-reading-check-before-approval-gate.md", "docs/specifications/ndf-relay-pending-question-guard.md", "docs/specifications/ndf-parallel-unattended-progress.md", "docs/specifications/README.md"], "lines": 200, "criteria": ["5132:12"], "after": ["T2"]}
+  ],
+  "units": [
+    {"name": "読み手役の guard を外す", "tasks": ["T1", "T2", "T3"], "after": []}
+  ]
+}
