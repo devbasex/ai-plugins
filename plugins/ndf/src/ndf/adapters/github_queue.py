@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -26,6 +27,7 @@ class GitHub(Protocol):
     """ここが使う `ndf.adapters.github.GitHub` の口（`github` を読まずに型を書く）。"""
 
     api: Any
+    repo: str
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
@@ -161,3 +163,110 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
         return base64.b64decode(content).decode("utf-8")
     except (ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない本文は照らせない構成として呼び手が止める
         return None
+
+
+# 変更ファイルの 1 ページの件数と全体の上限（GitHub の仕様の値）
+FILES_PAGE = 100
+FILES_MAX = 3000
+
+_QUEUE_ITEMS_QUERY = (
+    "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
+    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
+    " nodes { position enqueuedAt pullRequest { number headRefOid } } } } } }"
+)
+
+
+@dataclass(frozen=True)
+class QueueItem:
+    number: int
+    head: str
+    position: int
+    enqueued_at: str
+
+
+@dataclass(frozen=True)
+class QueueRead:
+    items: tuple[QueueItem, ...]  # 位置の昇順
+    complete: bool  # 全ページを読み切ったか
+
+
+@dataclass(frozen=True)
+class PullFiles:
+    head: str
+    base: str  # `<base.ref>@<base.sha>`
+    paths: frozenset[str]  # `filename` と `previous_filename` の両方
+    unknown_origin: bool  # 改名・複製で `previous_filename` が無い
+    complete: bool
+
+
+def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
+    """ブランチ `branch` のキューの項目を 100 件ずつ `pages` ページまで読む。キューが無ければ空で完全。"""
+    owner, _, name = hub.repo.partition("/")
+    items: list[QueueItem] = []
+    after = None
+    for _ in range(pages):
+        data = hub.graphql(_QUEUE_ITEMS_QUERY, {"owner": owner, "name": name, "branch": branch, "after": after})
+        queue = data["repository"]["mergeQueue"]
+        if queue is None:
+            return QueueRead((), True)
+        entries = queue["entries"]
+        for node in entries["nodes"]:
+            pr = node["pullRequest"]
+            items.append(QueueItem(int(pr["number"]), text_of(pr["headRefOid"]), int(node["position"]), text_of(node["enqueuedAt"])))
+        if not entries["pageInfo"]["hasNextPage"]:
+            return QueueRead(tuple(sorted(items, key=lambda i: i.position)), True)
+        after = entries["pageInfo"]["endCursor"]
+    return QueueRead(tuple(sorted(items, key=lambda i: i.position)), False)
+
+
+def _basis(pull: Any) -> Optional[tuple[str, str, Optional[int]]]:
+    """同じ差分を読んだ根拠（HEAD・マージ先の ref と先端・変更ファイルの総数）。HEAD かマージ先の先端を読めなければ None。"""
+    if not isinstance(pull, dict):
+        return None
+    head = text_of((pull.get("head") or {}).get("sha"))
+    base = pull.get("base") or {}
+    ref, sha = text_of(base.get("ref")), text_of(base.get("sha"))
+    if not head or not ref or not sha:
+        return None
+    total = pull.get("changed_files")
+    return head, f"{ref}@{sha}", total if isinstance(total, int) else None
+
+
+def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
+    """PR `number` の変更ファイルのパス（新旧）。複数ページの読み取りの間に根拠が変われば `retries` 回まで読み直し、尽きたら不完全。"""
+    pull_path = f"/repos/{hub.repo}/pulls/{int(number)}"
+    last = PullFiles("", "", frozenset(), False, False)
+    for _ in range(retries + 1):
+        before = _basis(hub.rest("GET", pull_path))
+        if before is None:
+            return last
+        rows: list[dict] = []
+        for page in range(1, FILES_MAX // FILES_PAGE + 1):
+            got = hub.rest("GET", f"{pull_path}/files", params={"per_page": FILES_PAGE, "page": page})
+            got = [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+            rows += got
+            if len(got) < FILES_PAGE:
+                break
+        paths: set[str] = set()
+        unknown = False
+        for row in rows:
+            paths.add(text_of(row.get("filename")))
+            if isinstance(row.get("previous_filename"), str):
+                paths.add(row["previous_filename"])
+            elif row.get("status") in ("renamed", "copied"):
+                unknown = True
+        total = before[2]
+        counted = total is not None and (len(rows) == total if len(rows) < FILES_MAX else total <= FILES_MAX)
+        last = PullFiles(before[0], before[1], frozenset(paths), unknown, False)
+        if len(rows) >= FILES_PAGE and _basis(hub.rest("GET", pull_path)) != before:
+            continue  # 複数ページを読む間に根拠が変わった
+        if counted:
+            return PullFiles(before[0], before[1], frozenset(paths), unknown, True)
+        if len(rows) >= FILES_MAX:
+            return last  # 3,000 件を超える（読み直しても増えない）
+    return last
+
+
+def may_change(files: PullFiles, path: str) -> bool:
+    """`files` が `path` を変えうるか。不完全・改名元が分からない・新旧どちらかが `path` のとき真。"""
+    return not files.complete or files.unknown_origin or path in files.paths
