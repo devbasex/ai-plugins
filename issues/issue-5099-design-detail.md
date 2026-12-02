@@ -2,9 +2,9 @@
 
 設計書 [issue-5099-design.md](./issue-5099-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。読み手は実装する人とコードレビュー担当で、要る構成要素の小見出しだけを引いて読む。要求は [issue-5099-requirements.md](./issue-5099-requirements.md) にある。
 
-別ファイルにした理由は、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである（新設の関数は 5 つのモジュールで数十個、シグネチャを変える関数は `ci_plan._queue_plan` と `merge_approval.render_enqueue`）。
+別ファイルにした理由は、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである。新設の関数は 5 つのモジュールで数十個あり、シグネチャを変える関数は `ci_plan._queue_plan` と `merge_approval.render_enqueue` である。
 
-この文書は、実装を終えた後の姿を書く。変える前の振る舞いは「これまで」と書いて区別する。
+この文書は、実装を終えた後の姿を書く。変える前の振る舞いは「これまで」と書いて区別する。3 つの条件・変更 A と B・B1〜B6・「設定を変えうる」の判定は、設計書の「今の姿」「入出力のコントラクト」「決定の記録」にある。
 
 次の 3 点は、設計書とコードを読み合わせて決めた。最初の 2 点は設計書の側も同じ変更で直した。
 
@@ -68,7 +68,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `queue_route` | `core/merge_method.py` | 新設 | `(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> str` | `queue_checkable` が空なら `CHECKED`、欠けがあれば `SELF` を返す |
 | `queue_refusal` | `core/merge_method.py` | 削除 | — | 呼び手が `_queue_plan` だけで、構成の欠けを止める理由にする設計をやめたため消す（後方互換は求めない） |
-| `_queue_plan` | `ci_plan.py` | 変更 | `(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]` | これまでは条件の欠けを `refused` にしていた。この設計では欠けを `Plan(queue=True, route=SELF)` で返し、`refused` にするのは入口の条件・規則を読めないとき・`rule_refusal` の 3 つだけにする |
+| `_queue_plan` | `ci_plan.py` | 変更 | `(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]` | これまでは条件の欠けを `refused` にしていた。この設計では欠けを `Plan(queue=True, route=SELF)` で返し、`refused` にするのは、入口の条件（`--presentation` か `--approval` が無い呼び出し）・規則を読めないとき・`rule_refusal` の 3 つだけにする |
 | `bound_check` | `ci_plan.py` | 変更 | （変えない） | これまでは外す結果によらず `approval_stale` を返していた。この設計では、自分の項目を外せたと確認できたときだけ `approval_stale` を返し、確認できなければ `transient` を返す |
 
 - `_queue_plan`
@@ -76,7 +76,9 @@ plugins/ndf/
   - 事後条件: `args.approval` か `args.presentation` が無ければ `refused`（停止理由に足りない引数）。それ以外で `queue_route` が `CHECKED` なら `Plan(queue=True, route=CHECKED)`、`SELF` なら `Plan(queue=True, route=SELF)`
   - 副作用: 規則の一覧・`workflows` の規則が指す定義・Actions のアプリの ID を読む（これまでと同じ）
 - `bound_check`
-  - 事後条件: PR がキューにあって承認が失効していたとき、結果は次のとおり。`outputs.dequeue`（`github_merge` の定数の値）が `removed`・`not_queued`・`superseded` なら `approval_stale`、それ以外（`failed`・`entry_changed`・`merged`）なら `transient`
+  - 事後条件: PR がキューにあって承認が失効していたとき、結果は `outputs.dequeue`（`github_merge` の定数の値）で決まる
+    - `removed`・`not_queued`・`superseded` なら `approval_stale`
+    - それ以外（`failed`・`entry_changed`・`merged`）なら `transient`
 
 ### 異常系の処理
 
@@ -84,14 +86,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_queue_plan` | `--presentation` か `--approval` が無い | `--approved-config` だけの呼び出し | 関数の先頭 | 止める | `refused`。停止理由に足りない引数を書く（終了コードは停止の種類の表が決める） | 引数を揃えて打ち直す |
 | `_queue_plan` | 規則を読めない | `hub.branch_rules` が `GitHubError` | 同じ | 止める（これまでと同じ） | `refused` | そのまま打ち直せる |
-| `bound_check` | 外す要求が失敗した・応答の項目が違う | キューの外す変更の失敗 | `release_hold` の結果 | 止める（`transient`） | `transient`。停止理由に「PR はキューに残っている」と失効の事実を書く | 同じ `ndf ci merge`。打ち直しが手順 1 で外し直す |
+| `bound_check` | 外す要求が失敗した・応答の項目が違う | キューの外す変更の失敗 | `release_hold` の結果 | 止める（`transient`） | `transient`。停止理由に「PR はキューに残っている」と失効の事実を書く | 同じ `ndf ci merge`。打ち直しが（設計書の「処理の流れ」の）手順 1 で外し直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `queue_route` | 3 つの条件がそろえば `CHECKED` | 条件 (3) が SHA 固定だけで形が違う・定義の取得が `None` のとき `SELF` | 3 つ全部が欠ければ `SELF` |
-| `_queue_plan` | 欠けているとき `refused` でなく `queue=True, route=SELF` | `direct`・規則のある `strict` は変わらず `refused`（受け入れ条件 8） | `--approved-config` 単独で `refused`（アサーションで終わらない） |
+| `_queue_plan` | 欠けているとき `refused` でなく `queue=True, route=SELF` | `direct`・規則のある `strict` は変わらず `refused`（受け入れ条件 8） | `--approved-config` 単独で `refused`（アサーション違反で異常終了しない） |
 | `bound_check` | 外せたとき `approval_stale` | 別の承認の項目（`superseded`）は外さず `approval_stale` | 外す要求が失敗する偽の GitHub で `transient` |
 
 ## 前に並ぶ項目の読み取り（`adapters/github_queue.py`）
@@ -121,11 +123,16 @@ plugins/ndf/
   - 事後条件: キューが無い（`mergeQueue` が `null`）ときは空で `complete=True`。`pages` ページで読み切れなければ、読んだ分を返して `complete=False`
   - 副作用: GraphQL の読み取りだけ
 - `pull_files`
-  - 事後条件: ページ 1 が 100 件未満なら、そこで完全とする。100 件ちょうどなら PR を 1 件読んで HEAD と変更ファイルの総数（`changed_files`）を控え、残りのページを読み、最後に PR をもう一度読む。控えと違えば `retries` 回まで一覧を読み直し、尽きたら `complete=False`。一覧が 3,000 件に達したときは、総数が 3,000 以下なら完全、超える・読めないなら `complete=False`
+  - 事後条件: 次の順で完全かどうかを決める
+    1. ページ 1 が 100 件未満なら、そこで完全とする
+    2. 100 件ちょうどなら、PR を 1 件読んで HEAD と変更ファイルの総数（`changed_files`）を控える
+    3. 残りのページを読み、最後に PR をもう一度読む
+    4. 控えと違えば `retries` 回まで一覧を読み直し、尽きたら `complete=False`
+    5. 一覧が 3,000 件に達したときは、総数が 3,000 以下なら完全、超える・読めないなら `complete=False`
   - 副作用: REST の読み取りだけ（`GET /repos/{repo}/pulls/{n}/files` と `GET /repos/{repo}/pulls/{n}`）
   - ページ 1 を読んでから PR を読むまでの間の変化は検出できない。キューにある項目は HEAD が動くと GitHub が項目を外すので、先行 PR には当たらないと想定する
 - `pre_merge_commit`
-  - 事後条件: `method` が `MERGE`・`SQUASH` なら、`merge_commit_sha` の第 1 親を返す（`GitHub.commit_parents`）。`REBASE` なら、`merge_commit_sha` から第 1 親を PR のコミット数 n 回たどった先を返す。たどる途中で親が 1 つでないコミットがある・たどったコミットのメッセージの先頭行が PR のコミット（`pulls/{n}/commits`）と順に一致しない・n が 250 を超える・`method` が `None` のときは `None`
+  - 事後条件: `method` が `MERGE`・`SQUASH` なら、`merge_commit_sha` の第 1 親を返す（`GitHub.commit_parents`）。`REBASE` なら、`merge_commit_sha` から第 1 親を PR のコミット数 n 回たどった先を返す。次のいずれかのときは `None` を返す。たどる途中で親が 1 つでないコミットがある。たどったコミットのメッセージの先頭行が、PR のコミット（`pulls/{n}/commits`）と順に一致しない。n が 250 を超える。`method` が `None` である
   - 副作用: REST の読み取りだけ
 
 ### 異常系の処理
@@ -181,8 +188,8 @@ plugins/ndf/
 | `_self_dequeue` | `ci_queue.py` | 新設 | `(w: Waiting, entry_at: str, reason: str) -> str` | 外した記録を書いてから自分の項目を外し、応答の項目の追加時刻が結び付けた値と同じかを照合する |
 | `await_queue` | `ci_queue.py` | 変更 | `(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: Optional[float] = None) -> dict` | これまでは設定のバージョンと PR の状態だけを読んでいた。この設計では `w.route` が `SELF` のとき承認の失効も読み、マージされたら `_merged_result` で照合する |
 | `_pending_again` | `ci_queue.py` | 新設 | `(w: Waiting, detail: str, dequeue: Optional[str] = None) -> dict` | `ci_pending` を、`--requeue` を付けない同じ `ndf ci merge` を `next` にして返す |
-| `Waiting` | `ci_queue.py` | 変更 | フィールド `route: str = CHECKED` を足す | 経路を持つ。既定値は今の経路で、既存の呼び出しを変えない |
-| `_Enqueuer.__init__`・`__call__` | `ci_queue.py` | 変更 | `(w: Waiting, used: int, kind: str = "")` | これまでは承認と順番だけを書いた。この設計では追加の記録に `kind` を書く。`kind` が空なら今の形で書く |
+| `Waiting` | `ci_queue.py` | 変更 | フィールド `route: str = CHECKED` を足す | 経路を持つ。既定値は、これまでと同じ経路（`CHECKED`）で、既存の呼び出しを変えない |
+| `_Enqueuer.__init__`・`__call__` | `ci_queue.py` | 変更 | `(w: Waiting, used: int, kind: str = "")` | これまでは承認と順番だけを書いた。この設計では追加の記録に `kind` を書く。`kind` が空なら、これまでの形で書く |
 | `requeue_check` | `ci_queue.py` | 変更 | （変えない） | これまでは有効な追加をすべて数えた。この設計では `counted_enqueues` で数え、`after-earlier-entry` を上限に数えない |
 | `render_enqueue` | `core/merge_approval.py` | 変更 | `(approval: int, turn: int, kind: str = "") -> str` | これまでは承認と順番だけを書いた。この設計では `kind` があれば行を足す |
 | `render_removal` | `core/merge_approval.py` | 新設 | `(approval: int, entry_at: str, total: int) -> str` | 外した記録（`ndf:merge-queue-removal`）の本文を組む。理由は `earlier-entry` に固定する |
@@ -199,7 +206,7 @@ plugins/ndf/
 | `AfterEnqueue` | `entry_at: Optional[str]`・`stop: Optional[dict]`（止まるときの結果） |
 | `AfterCheck` | `stop: Optional[dict]`・`again: bool`（自分を外して入れる前の待ちへ戻る） |
 
-`QueueEnqueue`（`merge_approval.py`）に `kind: str = ""` を足し、`QueueRecords` に `removals: tuple[QueueRemoval, ...] = ()` を足す。`QueueRemoval` は `comment_id`・`approval`・`entry_at`・`reason`・`total` を持つ。
+`merge_approval.py` では、`QueueEnqueue` に `kind: str = ""` を足す。`QueueRecords` には `removals: tuple[QueueRemoval, ...] = ()` を足す。`QueueRemoval` は `comment_id`・`approval`・`entry_at`・`reason`・`total` を持つ。
 
 - `merge_self`
   - 事前条件: `w.route == SELF`。承認と設定は `ci_plan.bound_check` が既に照らしている
@@ -211,7 +218,12 @@ plugins/ndf/
   - 副作用: 読み取りだけ
 - `_self_dequeue`
   - 事前条件: `entry_at` は承認に結び付けた項目の追加時刻
-  - 事後条件: `github_merge` の定数の値のどれかを返す。`removed`（外せて、応答の追加時刻も同じ）、`not_queued`（既にキューに無い）、`merged`、`entry_changed`（照会時か応答の追加時刻が違う・応答に項目が無い・読めない。別の項目を外した可能性）、`failed`（外す要求が失敗）。応答の照合で違いを見つけたときも `entry_changed` にする（新しい語を足さない）
+  - 事後条件: `github_merge` の定数の値のどれかを返す。応答の照合で違いを見つけたときも `entry_changed` にする（新しい語を足さない）
+    - `removed`: 外せて、応答の追加時刻も同じ
+    - `not_queued`: 既にキューに無い
+    - `merged`: マージされた
+    - `entry_changed`: 外す前の照会で読んだ追加時刻か、応答の追加時刻が、結び付けた値と違う。応答に項目が無い、または読めない場合も同じである。別の項目を外した可能性がある
+    - `failed`: 外す要求が失敗した
   - 副作用: PR に外した記録を書き（外す直前）、既存の `dequeue_recorded` が意図と結果の記録を書く
 
 ### 処理の手順
@@ -243,7 +255,7 @@ plugins/ndf/
 
 | 条件 | 結果 |
 | --- | --- |
-| 同じ承認の外した記録があり、その `entry_at` が同じ承認の最新の結び付け（`ndf:merge-queue-entry`）の追加時刻と同じで、`queued_at` がそれと違う（項目が今のキューに無い） | `after-earlier-entry` |
+| 同じ承認の外した記録があり、その `entry_at` が同じ承認の最新の結び付け（`ndf:merge-queue-entry`）の追加時刻と同じで、`queued_at` がその追加時刻と違う（項目が今のキューに無い） | `after-earlier-entry` |
 | 上に当たらず、同じ承認の追加の記録がある | `requeue` |
 | 同じ承認の追加の記録が無い | `first` |
 
@@ -251,12 +263,12 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `earlier_entries` | 読み取りの失敗 | `GitHubError` | `merge_self` が受ける | 入れる前は入れずに止める。入れた後は自分を外す | `transient`（設計書の結果表） | 同じ `ndf ci merge`。入れた後なら次の打ち直しが手順 1 で外し直す |
+| `earlier_entries` | 読み取りの失敗 | `GitHubError` | `merge_self` が受ける | 入れる前は入れずに止める。入れた後は自分を外す | `transient`（設計書の結果表） | 同じ `ndf ci merge`。入れた後なら次の打ち直しが（設計書の「処理の流れ」の）手順 1 で外し直す |
 | `_enqueue_self` | 結び付けのコメントを書けない | `Publisher.comment` の失敗 | 結び付けを書く直後 | 応答で特定した項目を外し、止める | `transient`。外せなかったときは停止理由に「PR はキューに残っている。承認に結び付いていない」 | 同じ `ndf ci merge` |
 | `_enqueue_self` | 追加の記録が上限・別のコマンドに負けた | 既存の `_Enqueuer` の判定 | 既存どおり | 既存どおり（`_pending`・待つ） | 既存どおり | 既存どおり |
 | `_self_dequeue` | 外した記録を書けない | `Publisher.comment` の失敗 | 外す直前 | 外さず止める（記録なしで外すと、打ち直しが `kind` を決められず再投入の上限を使う） | `transient` | 同じ `ndf ci merge` |
-| `_self_dequeue` | 応答の追加時刻が結び付けた値と違う・応答に項目が無い | 照合から外すまでの間に項目が入れ替わった | 応答の `Dequeued.entry_at` | 止める（自動で再投入しない） | `transient`。停止理由に「別の項目を外した可能性」 | 同じ `ndf ci merge`（別のコマンドの外された記録の確認が 1 回だけ入れ直す） |
-| `await_queue`（`SELF`） | 承認の読み直しの失敗 | `GitHubError` | 周期の読み取り | 呼び出し元へ返す（既存の `GitHubError` の経路） | 既存どおり（`unknown`・`infra_wait`） | 打ち直しは手順 1 から承認を確かめる |
+| `_self_dequeue` | 応答の追加時刻が結び付けた値と違う・応答に項目が無い | 照合から外すまでの間に項目が入れ替わった | 応答の `Dequeued.entry_at` | 止める（自動で再投入しない） | `transient`。停止理由に「別の項目を外した可能性」 | 同じ `ndf ci merge`（別のコマンドが、外された記録を既存の確認で見つけて、1 回だけ入れ直す） |
+| `await_queue`（`SELF`） | 承認の読み直しの失敗 | `GitHubError` | 周期の読み取り | 呼び出し元へ返す（既存の `GitHubError` の経路） | 既存どおり（`unknown`・`infra_wait`） | 打ち直しは、設計書の「処理の流れ」の手順 1 から承認を確かめる |
 | `_merged_result` | マージ前のコミットを特定できない・設定を読めない | `pre_merge_commit` が `None`・`config_oid_at` が `GitHubError` | 照合の中 | 既定値で続ける（`outputs.config_drift` を `unknown` にする。警告の無い状態にしない） | `ok` に `outputs.config_drift: unknown` を添える | 無し |
 
 ### 内部のデータと定数
@@ -271,7 +283,7 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ承認での `ndf ci merge` の 2 つのコマンド | PR のコメント（追加の記録）とキューの項目 | 追加の記録の順番（`turn`。先に書いた記録だけが追加を送る）。変えない | 外した記録を外す直前に書くので、書いた後に中断しても、打ち直しが `kind` を `after-earlier-entry` と決める |
+| 同じ承認での `ndf ci merge` の 2 つのコマンド | PR のコメント（追加の記録）とキューの項目 | 追加の記録の順番（`turn`。先に書いた記録だけが追加の要求を送る）。変えない | 外した記録を外す直前に書くので、書いた後に中断しても、打ち直しが `kind` を `after-earlier-entry` と決める |
 | 自己外しの通算の数え方 | 外した記録の `total` | 2 つのコマンドが同じ回数を書いても、`removal_total` は最大値なので少なく数えるだけで、上限（3 回）を超えて入れる側には倒れない | 無し |
 | 別の PR の追加・外す | キュー | GitHub が持つ。NDF は自分の項目だけを外す | 外す前に追加時刻を照合し、応答でも照合する（決定 6） |
 
@@ -318,7 +330,7 @@ plugins/ndf/
 
 - `_merged_result`
   - 事前条件: PR がマージ済み（`await_queue` がマージを見たとき、または `merge_self` の入口がマージ済みのとき）
-  - 事後条件: `w.route` が `SELF` のとき `outputs.config_drift` を返す（`drift` か `unknown` のときだけ。`ok` は載せない）。`outputs.approval_revoked` は取り消しがマージより前のときだけ真。`CHECKED` のときは今の結果と同じで、照合しない（受け入れ条件 7）
+  - 事後条件: `w.route` が `SELF` のとき `outputs.config_drift` を返す（`drift` か `unknown` のときだけ。`ok` は載せない）。`outputs.approval_revoked` は取り消しがマージより前のときだけ真。`CHECKED` のときは、これまでの結果と同じで、照合しない（受け入れ条件 7）
   - 副作用: 読み取りだけ（規則の `merge_method`・マージ済み PR・親コミット・設定の blob・コメント）
 - `config_drift`
   - 事後条件: 対象 PR 自身が `.ndf/project.json` を変えるマージは、適用前のコミットの設定を読むので、`drift` にならない
@@ -359,7 +371,14 @@ plugins/ndf/
 | `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの |
 | `trusted_record` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], mark: str, viewer_id: int, change: str, scope: Scope, permission_url: str) -> Optional[Record]` | 意図・結果のコメントのうち、実行アカウントが書いた・未編集・対象と識別子と許可の URL が一致するもの |
 
-型（同じファイルに置く）: `Scope`（`repo`・`org: Optional[str]`・`ruleset_id`）、`CommentEdit`（`comment_id`・`author`・`author_id`・`body`・`url`・`last_edited_at: Optional[str]`・`includes_created_edit: bool`）、`Record`（`comment_id`・`author`・`url`・`fields: Mapping[str, str]`）、`Shown`・`Given`・`Intent`・`Applied`（それぞれ書く欄を持つ値）。
+型（同じファイルに置く）:
+
+| 型 | 項目 |
+| --- | --- |
+| `Scope` | `repo`・`org: Optional[str]`・`ruleset_id` |
+| `CommentEdit` | `comment_id`・`author`・`author_id`・`body`・`url`・`last_edited_at: Optional[str]`・`includes_created_edit: bool` |
+| `Record` | `comment_id`・`author`・`url`・`fields: Mapping[str, str]` |
+| `Shown`・`Given`・`Intent`・`Applied` | それぞれ書く欄を持つ値 |
 
 - `change_id`
   - 事後条件: 同じ対象・同じ規則・同じ足す規則なら同じ値。今の規則が変わると別の値になる
@@ -426,7 +445,16 @@ plugins/ndf/
 | `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか |
 | `workflow_reach` | `github_rules.py` | 新設 | `(hub: GitHub, repo: str) -> Reach` | 固定先の公開・非公開と、Actions の共有設定を読む（B4） |
 
-型（`ci_setup.py`）: `Target`（`repo`・`base`・`ruleset: Scope`・`org_scope: Optional[Scope]`・`workflow_repo`・`workflow_path`・`workflow_sha`）、`Change`（`id`・`kind: "A" or "B"`・`added: tuple[dict, ...]`・`scope: Scope`・`impact`）、`Unmet`（`code: "B1"〜"B6" か条件 1〜3`・`reason`・`fix`・`blocked: bool`）、`Survey`、`TemplateFacts`（固定先のリポジトリ・パス・SHA・形が同じか・`NDF_TAG` が残っていないか・タグを解決できたか）、`Saved`（`path`・`inline: Optional[str]`・`sha256`）。
+型（`ci_setup.py`）:
+
+| 型 | 項目 |
+| --- | --- |
+| `Target` | `repo`・`base`・`ruleset: Scope`・`org_scope: Optional[Scope]`・`workflow_repo`・`workflow_path`・`workflow_sha` |
+| `Change` | `id`・`kind: "A" or "B"`・`added: tuple[dict, ...]`・`scope: Scope`・`impact` |
+| `Unmet` | `code: "B1"〜"B6" か条件 1〜3`・`reason`・`fix`・`blocked: bool` |
+| `Survey` | — |
+| `TemplateFacts` | 固定先のリポジトリ・パス・SHA・形が同じか・`NDF_TAG` が残っていないか・タグを解決できたか |
+| `Saved` | `path`・`inline: Optional[str]`・`sha256` |
 
 - `apply`
   - 事前条件: `--on` と `--change` を受けている。`--permit` と同時に指定しない
