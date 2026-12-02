@@ -124,6 +124,8 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
     rules = [_queue_rule(7, grouping)]
     ruleset7 = {"id": 7, "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [_queue_rule(7, grouping)]}
     r[("GET", f"/repos/{REPO}/rulesets/7")] = ruleset7
+    # リポジトリの根を読める（.github/workflows が無いのは、権限が無いからでなくディレクトリが無いから）
+    r[("GET", f"/repos/{REPO}/contents")] = [{"type": "file", "path": "README.md"}]
     if org:
         rules.append(
             {"type": "pull_request", "ruleset_id": 70, "ruleset_source_type": "Organization", "ruleset_source": "o", "parameters": {}}
@@ -133,6 +135,7 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
         r[("GET", "/orgs/o/repos")] = [{"name": "r", "id": 1, "default_branch": "main"}, {"name": "r2", "id": 2, "default_branch": "main"}]
         r[("GET", "/orgs/o")] = {"public_repos": 0, "total_private_repos": 2}
         r[("GET", f"/repos/{OTHER}/rules/branches/main")] = [_queue_rule(8, "ALLGREEN", owner=OTHER)]
+        r[("GET", f"/repos/{OTHER}/contents")] = [{"type": "file", "path": "README.md"}]
     r[("GET", f"/repos/{REPO}/rules/branches/main")] = rules
     r[("GET", f"/repos/{PINNED}")] = {"id": 5, "visibility": "private"}
     r[("GET", f"/repos/{PINNED}/actions/permissions/access")] = {"access_level": "organization"}
@@ -274,6 +277,39 @@ def test_5099_b5_finds_a_copy_named_by_its_job_id_and_stops_on_an_unreadable_def
     world.routes[("GET", f"/repos/{OTHER}/contents/{path}")] = _b64("jobs: [")
     _, out = run(world, *ORG_ARGS)
     assert "B" not in _changes(out) and _codes(out)["B5"] == ci_setup.PENDING
+
+
+def test_5099_b5_stops_when_the_contents_of_a_repository_cannot_be_read(run) -> None:
+    """.github/workflows も根も 404 なら、ディレクトリが無いのでなく読む権限が無いとして B を出さない。"""
+    world = _world("ALLGREEN", org=True)
+    del world.routes[("GET", f"/repos/{OTHER}/contents")]
+    _, out = run(world, *ORG_ARGS)
+    assert "B" not in _changes(out) and "o/r2" in next(m["reason"] for m in out["outputs"]["missing"] if m["code"] == "B5")
+
+
+def test_5099_b5_stops_reading_definitions_once_it_finds_the_check(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    _lack_b5(world, None)
+    listing = world.routes[("GET", f"/repos/{OTHER}/contents/.github/workflows")]
+    listing.append({"type": "file", "path": ".github/workflows/later.yml", "name": "later.yml"})
+    run(world, *ORG_ARGS)
+    assert ("GET", f"/repos/{OTHER}/contents/.github/workflows/later.yml") not in world.sent
+
+
+def test_5099_b4_rejects_an_internal_repository_for_a_private_pinned_repository(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    world.visibility[OTHER] = "INTERNAL"
+    _, out = run(world, *ORG_ARGS)
+    assert "B" not in _changes(out) and "o/r2" in next(m["reason"] for m in out["outputs"]["missing"] if m["code"] == "B4")
+
+
+def test_5099_an_unresolved_reach_does_not_read_each_repository(run) -> None:
+    """適用範囲を読み切れなければ、リポジトリごとの規則・ワークフロー・PR を読まない。"""
+    world = _world("ALLGREEN", org=True)
+    world.routes[("GET", "/orgs/o")] = {"public_repos": 0, "total_private_repos": 3}
+    _, out = run(world, *ORG_ARGS)
+    assert set(_codes(out)) == {"reach"}
+    assert not [p for _, p in world.sent if p.startswith(f"/repos/{OTHER}/") or "/contents/.github" in p]
 
 
 def test_5099_b4_rejects_a_pinned_repository_in_another_organization(run) -> None:

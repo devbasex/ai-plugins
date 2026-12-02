@@ -361,6 +361,8 @@ fragment C on IssueCommentConnection {
   pageInfo { hasNextPage endCursor }
 }
 """
+# 最新の 100 件だけを 1 回で読む（`recent_comment_edits`）
+RECENT_COMMENT_EDITS = COMMENT_EDITS.replace(", $after: String", "").replace("comments(first: 100, after: $after)", "comments(last: 100)")
 # `comment_edits` が返す辞書のキー（`core.ruleset_permission.CommentEdit` の欄と同じ）
 EDIT_KEYS = ("comment_id", "author", "author_id", "body", "url", "last_edited_at", "includes_created_edit", "created_at")
 
@@ -377,6 +379,17 @@ def _comment_edit(node: Any) -> Optional[dict]:
     edited, created = node["last_edited_at"], node.get("created_at")
     values = (cid, login, account_id_of(author), body, url, edited if isinstance(edited, str) else None, node["includes_created_edit"])
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
+
+
+def recent_comment_edits(hub: Any, number: int) -> list[dict]:
+    """Issue か PR `number` の最新の 100 件のコメント（古い順。形は `comment_edits` と同じ）を 1 回の要求で読む。
+    同じ記録の打ち直しを見分けるためで、コメントの履歴が長くても要求の数は増えず、上限で止まらない。"""
+    repo = hub.repository(RECENT_COMMENT_EDITS, {"number": int(number)})
+    node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
+    conn = node.get("comments") if isinstance(node, dict) else None
+    if not isinstance(conn, dict):
+        raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
+    return [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
 
 
 def comment_edits(hub: Any, number: int, pages: Optional[int] = None) -> list[dict]:

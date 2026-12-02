@@ -494,17 +494,33 @@ def _job_checks(text: Optional[str]) -> Optional[set[str]]:
     return {j["name"] if isinstance(j, dict) and isinstance(j.get("name"), str) else str(k) for k, j in jobs.items()}
 
 
-def _has_copy(hub: GitHub, repo: str) -> Optional[bool]:
-    """`repo` の既定ブランチの `.github/workflows/` に、チェック `ndf-release-config` を発行する定義があるか。一覧か
-    定義のどれかを読み切れなければ None（既存のコピーが無いとは言えない）。"""
+def _workflow_paths(hub: GitHub, repo: str) -> Optional[list[str]]:
+    """`repo` の既定ブランチの `.github/workflows/` にある定義のパス。読めなければ None。GitHub は、ディレクトリが無いときも
+    Contents を読む権限が無いときも 404 を返し、`repo_listing` はどちらも空にするので、空ならリポジトリの根を読み、
+    読めたときだけディレクトリが無い（空）とする。"""
     try:
-        paths = [p for p in github_queue.repo_listing(hub, repo, _WORKFLOWS_DIR) if p.endswith((".yml", ".yaml"))]
-    except GitHubError:  # noqa: NDF401 ネットワーク: 一覧を読めなければ有無を確かめられないとして B5 を満たさない
+        files = github_queue.repo_listing(hub, repo, _WORKFLOWS_DIR)
+        if not files and not isinstance(hub.rest("GET", f"/repos/{repo}/contents"), list):
+            return None
+    except GitHubError:  # noqa: NDF401 ネットワーク: 一覧か根を読めなければ権限が無いとして B5 を満たさない
         return None
-    names = [_job_checks(github_queue.repo_file_text(hub, repo, p)) for p in paths]
-    if any(QUEUE_CHECK in n for n in names if n is not None):
-        return True
-    return None if any(n is None for n in names) else False
+    return [p for p in files if p.endswith((".yml", ".yaml"))]
+
+
+def _has_copy(hub: GitHub, repo: str) -> Optional[bool]:
+    """`repo` の既定ブランチの `.github/workflows/` に、チェック `ndf-release-config` を発行する定義があるか。見つけた時点で
+    残りの定義は読まない。一覧か定義のどれかを読み切れず、見つからなければ None（既存のコピーが無いとは言えない）。"""
+    paths = _workflow_paths(hub, repo)
+    if paths is None:
+        return None
+    unread = False
+    for path in paths:
+        names = _job_checks(github_queue.repo_file_text(hub, repo, path))
+        if names is None:
+            unread = True
+        elif QUEUE_CHECK in names:
+            return True
+    return None if unread else False
 
 
 def _pending(code: str, reason: str, fix: str) -> Unmet:
@@ -534,27 +550,37 @@ def _per_repo(hub: GitHub, target: Target, repos: dict[str, list[str]]) -> tuple
     return not_green, copies, unread, approved
 
 
-def _pinned_unmet(hub: GitHub, template: Optional[TemplateFacts], repos: list[str]) -> list[Unmet]:
-    """B2・B3・B4: 固定先の名前、コピーの中身とタグ、適用対象のリポジトリから実行できるか。"""
+def _template_unmet(template: Optional[TemplateFacts]) -> list[Unmet]:
+    """B2・B3: 固定先の名前と、コピーの中身とタグ（読み済みの `template` だけで決まる）。"""
     if template is None or template.path.rsplit("/", 1)[-1] != QUEUE_TEMPLATE_NAME:
         fix = f"--workflow-repo と --workflow-path（ファイル名は {QUEUE_TEMPLATE_NAME}）で固定先を指す"
         return [_pending("B2", "固定先のコピーが指されていない、またはファイル名が違う", fix)]
-    out = []
     if template.problem:
         fix = f"NDF_TAG を NDF のリリースタグに書き換えたコピーを {template.repo} の {template.path} に置く PR を ndf ci merge で出す"
-        out.append(_pending("B3", template.problem, fix))
+        return [_pending("B3", template.problem, fix)]
+    return []
+
+
+def _pinned_unmet(hub: GitHub, template: Optional[TemplateFacts], repos: list[str]) -> list[Unmet]:
+    """B2・B3・B4: 固定先の名前、コピーの中身とタグ、適用対象のリポジトリから実行できるか。"""
+    out = _template_unmet(template)
+    if template is None or any(u.code == "B2" for u in out):
+        return out
     try:
         reach = github_rules.workflow_reach(hub, template.repo)
         seen = hub.visibilities(repos) if reach.visibility != "public" else {}
     except GitHubError as exc:
         return [*out, _pending("B4", f"固定先の公開範囲か共有設定を読めない（{exc}）", "読める状態で読み取りを打ち直す")]
     owner = template.repo.split("/", 1)[0].lower()
+    # 非公開（private）の固定先のワークフローを実行できるのは非公開のリポジトリだけで、社内（internal）の固定先は非公開と社内の
+    # リポジトリが実行できる（GitHub のルールセットの workflows の規則の仕様）
+    runnable = ("PRIVATE",) if reach.visibility == "private" else ("PRIVATE", "INTERNAL")
     # 共有設定 organization は同じ組織の、enterprise は同じ Enterprise のリポジトリだけが使える。Enterprise の所属は読めないので、
     # どちらも固定先と同じ組織のリポジトリだけを実行できるものとして数える
     bad = [
         r for r in repos
         if reach.visibility != "public"
-        and (reach.access not in _SHARED or seen.get(r) not in ("PRIVATE", "INTERNAL") or r.split("/", 1)[0].lower() != owner)
+        and (reach.access not in _SHARED or seen.get(r) not in runnable or r.split("/", 1)[0].lower() != owner)
     ]  # fmt: skip
     if bad:
         out.append(
@@ -572,7 +598,9 @@ def b_unmet(hub: GitHub, target: Target, template: Optional[TemplateFacts], reac
     リポジトリとブランチのすべて（`reach`）で確かめる（`--repo` だけを調べない）。"""
     out: list[Unmet] = []
     if reach is None or not reach.complete:
+        # 適用範囲を確定できなければ B は出せないので、リポジトリごとの読み取り（B1・B4〜B6）はせず、固定先の確かめだけを返す
         out.append(_pending("reach", "組織のルールセットの適用範囲を全部は読めない", "読める状態で読み取りを打ち直す"))
+        return out + _template_unmet(template)
     repos = {r: b for r, b in (reach.branches.items() if reach is not None else ()) if b is not None}
     not_green, copies, unread, approved = _per_repo(hub, target, repos)
     if not_green:
@@ -727,7 +755,8 @@ def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
     pin = (target.workflow_repo, target.workflow_path, target.workflow_sha) if change.kind == "B" else ("", "", "")
     shown = rp.Shown(change.scope, change.id, change.kind, change.added, change.impact, target.base, change.reach, change.removed, *pin)
     body = rp.render_presentation(shown)
-    before = _same_comment(_edits(hub, on), hub.viewer().account_id, body)
+    recent = [rp.CommentEdit(**raw) for raw in github_rules.recent_comment_edits(hub, on)]
+    before = _same_comment(recent, hub.viewer().account_id, body)
     if before is not None:  # 同じ入力の打ち直し: 書き足さずに、前に書いた提示を返す
         url = before.url
     else:

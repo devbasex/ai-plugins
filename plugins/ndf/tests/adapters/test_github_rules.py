@@ -325,6 +325,18 @@ def test_5099_comment_edits_reads_the_edit_fields_and_drops_comments_without_the
     assert got[1]["created_at"] is None
 
 
+def test_5099_recent_comment_edits_reads_the_last_page_in_one_request() -> None:
+    node = {
+        "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
+        "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
+    }  # fmt: skip
+    server = _comments_server([node])
+    got = github_rules.recent_comment_edits(hub(REPO, server), 7)
+    assert [c["comment_id"] for c in got] == [11]
+    (sent,) = server.sent("POST")
+    assert b"comments(last: 100)" in sent.content
+
+
 def test_5099_comment_edits_stops_past_the_page_limit_it_is_given() -> None:
     data = {
         "data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c"}}}}}
