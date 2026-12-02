@@ -262,8 +262,6 @@ def test_4044_lanes_seats_reads_three_indexed_plans_without_a_child_process(othe
     def forbidden(*a, **k):
         raise AssertionError("子プロセスを起動した")
 
-    # 確かめるのは子プロセスを起動しないことなので、1 件 2 秒の読みの予算は混んだ CI でも届かない長さにする（PR 5131 の CI で q2 だけが読めない計画になった）
-    monkeypatch.setattr(store, "budget", lambda url, peer_wait: 60.0)
     monkeypatch.setattr(subprocess, "run", forbidden)
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     out = plan_cli._cmd_seats(io.StringIO("[]"))

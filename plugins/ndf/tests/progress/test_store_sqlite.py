@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -330,6 +332,30 @@ def test_read_only_reads_committed_rows_while_a_writer_holds_the_db(root):
         with store.open_existing(url, root, read_only=True) as st:
             assert _machine_names(st) == ["a"]
         conn.rollback()
+
+
+def test_read_only_readers_opened_at_once_all_read(tmp_path):
+    """WAL の共有メモリを作り直す間、同時に開いたほかの読み手は busy になる。読み手どうしで読めない計画を作らない（PR 5131 の CI）。"""
+    errors: list[BaseException] = []
+
+    def read(url: str, root: Path) -> None:
+        try:
+            with store.open_existing(url, root, deadline=time.monotonic() + 30, keep=False, read_only=True) as st:
+                assert store.run_within(
+                    st, lambda conn: conn.execute(sa.select(store.MACHINES.c.name)).scalars().all(), time.monotonic() + 30
+                ) == ["a"]
+        except BaseException as exc:  # noqa: BLE001 - スレッドの失敗をテストの本体へ渡す
+            errors.append(exc)
+
+    for i in range(10):
+        root = tmp_path / str(i)
+        url = _ready(root)
+        threads = [threading.Thread(target=read, args=(url, root)) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert errors == []
 
 
 def test_read_only_refuses_writes(progress_url, root):

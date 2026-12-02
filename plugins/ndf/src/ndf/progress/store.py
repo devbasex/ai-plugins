@@ -435,11 +435,15 @@ def _try_shared(path: Path) -> IO[str]:
     return handle
 
 
-def _readonly_sqlite_engine(path: Path) -> sa.Engine:
-    """読み取り専用の SQLite の Engine（接続はまだしない）。`mode=ro` で待たずに開き、PRAGMA を打たず `BEGIN` で始める。"""
+def _readonly_sqlite_engine(path: Path, until: store_deadline.Until) -> sa.Engine:
+    """読み取り専用の SQLite の Engine（接続はまだしない）。`mode=ro` で開き、PRAGMA を打たず `BEGIN` で始める。
+
+    WAL の読み手は書き込み中の接続を待たないが、共有メモリを作り直す読み手がいる間は、同時に開いたほかの読み手が busy に
+    なる（PR 5131 の CI）。そこで busy の待ちを `_sqlite_engine` と同じく締め切りまでの残り（無ければ `busy_timeout`）にする。"""
 
     def _connect() -> sqlite3.Connection:
-        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0)
+        left = limits.seconds(BUSY_TIMEOUT) if until.at is None else store_deadline.remaining(until.at)
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=left)
         conn.isolation_level = None
         return conn
 
@@ -532,7 +536,7 @@ def _sqlite_existing(url: str, root: Path, stack: ExitStack, deadline: Optional[
     until = store_deadline.Until(deadline)
     if read_only:
         stack.callback(_try_shared(Path(f"{path}{durable.LOCK_SUFFIX}")).close)
-        return Store(url, root, _readonly_sqlite_engine(path), path, stack=stack, until=until)
+        return Store(url, root, _readonly_sqlite_engine(path, until), path, stack=stack, until=until)
     stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
     return Store(url, root, _sqlite_engine(path, until), path, stack=stack, until=until)
 
