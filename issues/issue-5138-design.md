@@ -1,6 +1,6 @@
 # ラッパーの周りの機能: macOS でも Linux と同じに動く（#5138）
 
-これまで、ラッパーの子の判定・レーンのシェルの数・アカウントの登録などは、Linux にだけある `/proc` と、資格情報のファイル（`.credentials.json`）を前提にしていたため、macOS では働かなかった。この設計では、プロセスの情報を psutil で OS によらず読み、claude をプロセスの名前だけでなく実行ファイルのパスでも見分ける。macOS の資格情報は、claude 自身が使う Keychain の項目を、claude と同じ `security` コマンドの形で読み書きする。比べた案は「決定の記録」に、調べた一次情報は末尾の「外部の調査」にある。
+ラッパーの子の判定・レーンのシェルの数・アカウントの登録などは、Linux にだけある `/proc` と資格情報のファイル（`.credentials.json`）を前提にしており、macOS では働かなかった。この設計では、プロセスの情報を psutil で OS によらず読み、claude をプロセスの名前だけでなく実行ファイルのパスでも見分ける。macOS の資格情報は、claude 自身が使う Keychain の項目を、claude と同じ `security` コマンドの形で読み書きする。比べた案は「決定の記録」に、調べた一次情報は末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -25,11 +25,11 @@ graph TD
 
 設計に要る、これまでの構造は次のとおりである。
 
-- **ラッパーの子の判定**: 呼び手から親をたどり、プロセスの名前が `claude` の最初の祖先の親が、ラッパーの pid と同じかで決める。最初の `claude` で止めるのは、conductor が Bash から起動した `claude -p` を子の claude の孫として「中でない」と判定するためである（`notice.py` の docstring）。macOS のネイティブインストールでは、名前がバージョンの番号（例: `2.1.332`）になり、`claude` に当たらない
-- **シェルの数**: `/proc/<pid>/stat` から親ごとの子の一覧を組み（レーンの一覧を読み直す 1 回に 1 度）、ラッパーの子のうち起動引数の先頭が `claude` のものを conductor とし、その子の Bash のシェルを数える。`/proc` が無ければ `None` を返し、判定は動いている（`alive`）になる
+- **ラッパーの子の判定**: 呼び手から親をたどり、プロセスの名前が `claude` の最初の祖先を見つける。その親がラッパーの pid と同じなら子とする。最初の `claude` で止めるのは、conductor が Bash から起動した `claude -p` を「中でない」と判定するためである。この `claude -p` は子の claude の孫に当たる（`notice.py` の docstring）。macOS のネイティブインストールでは、名前がバージョンの番号（例: `2.1.332`）になり、`claude` に当たらない
+- **シェルの数**: `/proc/<pid>/stat` から親ごとの子の一覧を組む（レーンの一覧を読み直す 1 回に 1 度）。ラッパーの子のうち起動引数の先頭が `claude` のものを conductor とし、その子の Bash のシェルを数える。`/proc` が無ければ `None` を返し、判定は動いている（`alive`）になる
 - **作業ディレクトリの表示**: `os.readlink("/proc/self/cwd")` の値、読めなければ `PWD`、それも無ければ「（不明）」を出す
 - **一時ファイルの掃除**: `/proc` のすべてのプロセスの起動引数を読み、どれか 1 つでも読めなければ何も消さない
-- **資格情報**: 認証ファイルを読むのは `account_files.read_auth`、書くのは `replace_auth` だけである。起動の前の確かめ（`account_dir._check_credentials`）は同じファイルを別に読む。登録は、登録の途中の設定ディレクトリ（`<保存先>/.pending-<名前>/config`）でログインさせ、確定するとディレクトリごと `<保存先>/<名前>` へ移す。macOS では `account_login.check_name` が登録の前に断る
+- **資格情報**: 認証ファイルを読むのは `account_files.read_auth`、書くのは `replace_auth` だけである。起動の前の確かめ（`account_dir._check_credentials`）は同じファイルを別に読む。登録では、登録の途中の設定ディレクトリ（`<保存先>/.pending-<名前>/config`）でログインさせる。確定するとディレクトリごと `<保存先>/<名前>` へ移す。macOS では `account_login.check_name` が登録の前に断る
 
 ## 文脈と制約
 
@@ -106,7 +106,7 @@ graph TD
 | # | イベント | 発生元 | 受け手 |
 | --- | --- | --- | --- |
 | E2 | 会話の中で、ラッパーの子かを判定した | `ndf relay notice`（`notice.py`） | 呼び手の claude（アナウンスの文） |
-| E4 | レーンのバックグラウンドのシェルを数えた | レーンの一覧の読み直し（`hub.py`・`observe.py`） | 止まりの判定（E5） |
+| E4 | レーンのバックグラウンドのシェルを数えた | レーンの一覧の読み直し（`hub.py`・`observe.py`） | レーンが止まっているかの判定（E5） |
 | E7 | 資格情報を受け取り、アカウントを登録した | `ndf relay account add` の 2 回目（`account_login.py`） | 起動の前の用意・使用率の取得（E8） |
 | E8 | 登録済みアカウントの使用率を読んだ | ラッパーの見回り（`accounts.py`） | アカウントの切り替えの判断（E9） |
 
@@ -131,7 +131,12 @@ graph TD
 
 ## 処理の流れ
 
-この設計で macOS のアカウントを登録する流れ（`ndf relay account add <名前>` の 2 回目）を示す。1 回目（認可の URL を出す）はこれまでと同じである。この図に現れない構成要素（プロセスの情報の読み取り・ラッパーの子の判定・シェルの数・作業ディレクトリの表示・一時ファイルの掃除・起動の前の確かめ・待ちの上限）は、呼び手と部品の関係を「解き方の全体像」の図が示し、処理の順序はこれまでと変えない。
+この設計で macOS のアカウントを登録する流れ（`ndf relay account add <名前>` の 2 回目）を示す。1 回目（認可の URL を出す）はこれまでと同じである。
+
+この図に現れない構成要素は次の 7 つである。呼び手と部品の関係は「解き方の全体像」の図が示し、処理の順序はこれまでと変えない。
+
+- プロセスの情報の読み取り・ラッパーの子の判定・シェルの数・作業ディレクトリの表示
+- 一時ファイルの掃除・起動の前の確かめ・待ちの上限
 
 ```mermaid
 sequenceDiagram
@@ -142,7 +147,7 @@ sequenceDiagram
     R->>F: 途中の設定ディレクトリの資格情報があるか
     F->>K: 途中の項目を読む
     alt 読めない・拒まれた・項目が無い
-        F-->>R: 理由の符号
+        F-->>R: 理由のコード
         R->>F: 途中の項目を消す
         R-->>R: 理由と次にすることを summary に書いて止まる（登録しない）
     else 読めた
@@ -153,7 +158,7 @@ sequenceDiagram
     end
 ```
 
-この設計でも、使用率の取得でトークンを更新するときは、これまでと同じく登録の排他と更新の排他（`.oauth_refresh.lock`）の中で、読んだ後に中身が変わっていないことを確かめてから書く。Linux は認証ファイルの `stat` で比べ、macOS は読み直した項目のアクセストークンとリフレッシュトークンの組のハッシュ（`account_files.pair_hash`）で比べる。
+使用率の取得でトークンを更新するときの手順は、この設計でもこれまでと同じである。登録の排他と更新の排他（`.oauth_refresh.lock`）の中で、読んだ後に中身が変わっていないことを確かめてから書く。Linux は認証ファイルの `stat` で比べ、macOS は読み直した項目のアクセストークンとリフレッシュトークンの組のハッシュ（`account_files.pair_hash`）で比べる。
 
 ## 非機能の実現方式
 
@@ -162,7 +167,7 @@ sequenceDiagram
 | 大項目 | 実現方式 |
 | --- | --- |
 | 性能・拡張性 | 親ごとの子の一覧は、`procinfo.py` が psutil の一覧（`process_iter` で pid と親の pid だけを引く）から組み、今と同じく 1 回の読み直しに 1 度だけ組んで全レーンで共有する。起動引数は conductor の子にだけ引く。`security` は登録・起動の前の確かめ・使用率の取得の 1 回ごとに 1〜2 回打ち、上限の秒（`relay.keychain`）で打ち切る |
-| セキュリティ | トークンの値は `security -i` の標準入力へ 16 進（`-X`）で渡し、起動引数に出さない。読むときは `security find-generic-password -w` の標準出力からだけ受ける。理由の文は決まった文と項目の名前だけで、値を入れない。Keychain の項目は `security` コマンドが作るため、claude が同じ `security` コマンドで読むときに利用者へ許可を求めない |
+| セキュリティ | トークンの値は `security -i` の標準入力へ 16 進（`-X`）で渡し、起動引数に出さない。読むときは `security find-generic-password -w` の標準出力からだけ受ける。理由の文は決まった文と項目の名前だけで、値を入れない。Keychain の項目は `security` コマンドが作る。そのため、claude が同じ `security` コマンドで読むときに利用者へ許可を求めない見込みである（実機では未確認。「未確認のまま残ること」） |
 | システム環境 | macOS（Darwin 25.6.0）とネイティブインストールの claude で動く。Linux は psutil が `/proc` を読むので、今と同じ情報を得る |
 
 ## 決定の記録
@@ -171,7 +176,7 @@ sequenceDiagram
 
 - **質問**: macOS で名前がバージョンの番号になる claude を、どう見分けるか
 - **選んだ案**: プロセスの名前が `claude` か、実行ファイルのパス（psutil の `exe()`）の親のディレクトリが `versions` でその親が `claude` なら claude とみなす。`exe()` を読めないプロセス（他の利用者のもの）は claude でないとみなして親のたどりを続ける。最初の claude の親をラッパーの pid と比べる規則は変えない。シェルの数の conductor の見分けも同じ関数を使い、今の起動引数の先頭が `claude` の条件も残す
-- 採らなかった案: 名前に頼らず「呼び手の祖先に、ラッパーの pid を親に持つプロセスがいるか」で判定する（conductor が Bash から起動した `claude -p` が、子の claude の孫なのに中と判定される。手順書 relay.md の「fork したセッションで進めたとき」の約束に反する）
+- 採らなかった案: 名前に頼らず「呼び手の祖先に、ラッパーの pid を親に持つプロセスがいるか」で判定する。conductor が Bash から起動した `claude -p` は子の claude の孫だが、中と判定される。手順書 relay.md の「fork したセッションで進めたとき」の約束に反する
 - 採らなかった案: 起動引数の先頭が `claude` かだけで見分ける（macOS の実機で確かめた値は `name()` と `exe()` だけで、起動引数の値は #4805 の記録に無い）
 - **代償**: ネイティブインストールのディレクトリの形（`claude/versions/<バージョン>`）が変わると、macOS で再び外と判定される
 - 作り方: ライブラリやサービスを使う
@@ -201,8 +206,12 @@ sequenceDiagram
 ### 決定 4: claude と同じ資格情報を使うため、macOS では claude 自身の Keychain の項目を `security` コマンドで読み書きする
 
 - **質問**: macOS で、登録済みアカウントの資格情報をどこに置き、どう読み書きするか
-- **選んだ案**: claude が使う Keychain の項目（サービス名 `Claude Code-credentials-<設定ディレクトリの文字列の NFC 正規化の SHA-256 の先頭 8 桁>`、アカウント名は環境変数 `USER`。英数字と `._-` 以外を含むか無ければ `claude-code-user`）をそのまま読み書きする。読むのは `security find-generic-password -a <アカウント名> -s <サービス名> -w`、書くのは `security -i` の標準入力へ `add-generic-password -U -a "<アカウント名>" -s "<サービス名>" -X "<16 進>"` の 1 行を渡す形で、claude 2.1.334 が自分で書くときと同じ形である。項目が無ければ設定ディレクトリの認証ファイルを読む（claude が Keychain に書けなかったときの予備の保存先）
-- 採らなかった案: ログインの後に Keychain の項目を認証ファイルへ書き出し、項目を消して、以後はファイルだけを使う（claude はトークンを更新すると Keychain へ書くため、ファイルが古くなる。NDF が古いリフレッシュトークンで更新すると、Keychain の側のトークンも使えなくなる）
+- **選んだ案**: claude が使う Keychain の項目をそのまま読み書きする。項目が無ければ設定ディレクトリの認証ファイルを読む（claude が Keychain に書けなかったときの予備の保存先）
+  - サービス名: `Claude Code-credentials-<設定ディレクトリの文字列の NFC 正規化の SHA-256 の先頭 8 桁>`
+  - アカウント名: 環境変数 `USER` の値。`USER` が無いとき、または英数字と `._-` 以外の文字を含むときは `claude-code-user`
+  - 読む: `security find-generic-password -a <アカウント名> -s <サービス名> -w`
+  - 書く: `security -i` の標準入力へ `add-generic-password -U -a "<アカウント名>" -s "<サービス名>" -X "<16 進>"` の 1 行を渡す。claude 2.1.334 が自分で書くときと同じ形である
+- 採らなかった案: ログインの後に Keychain の項目を認証ファイルへ書き出し、項目を消して、以後はファイルだけを使う。claude はトークンを更新すると Keychain へ書くため、ファイルが古くなる。NDF が古いリフレッシュトークンで更新すると、Keychain の側のトークンも使えなくなる
 - 採らなかった案: Python の keyring ライブラリで読み書きする（作った項目の利用許可が Python に付き、claude が `security` で読むと利用者に許可を求める。依存も 1 つ増える）
 - 採らなかった案: トークンを環境変数 `CLAUDE_CODE_OAUTH_TOKEN` で子へ渡す（確定仕様が退けた形。コネクタと Remote Control が使えず、更新を NDF が持つことになる）
 - **代償**: 項目の名前の規則と中身の形（`claudeAiOauth`）は claude が決めており、公開の仕様ではない。claude が規則を変えると、登録の確定のときに項目が見つからず止まる（I17 の扱い）
@@ -213,7 +222,7 @@ sequenceDiagram
 ### 決定 5: 呼び手が保存先の違いを知らずに済むよう、資格情報の読み書きを `account_files.py` の関数に集めて OS で保存先を選ぶ
 
 - **質問**: macOS の Keychain の読み書きを、呼び手（登録・起動の前の確かめ・使用率の取得）ごとに分岐させるか、1 か所に集めるか
-- **選んだ案**: `account_files.py` に、読む（今の `read_auth`）・置き換える（今の `replace_auth`）・移す・消すの関数を置き、OS を見るのはこのファイルの 1 つの関数だけにする。起動の前の確かめ（`account_dir._check_credentials`）と登録のログインの確かめも、このファイルの読む関数を使う。読む関数の返りの 2 つ目（今の `os.stat_result`）は、書く前に比べるための値（呼び手は中身を見ない）にし、Linux は `stat`、macOS は中身のハッシュを入れる
+- **選んだ案**: `account_files.py` に、読む（今の `read_auth`）・置き換える（今の `replace_auth`）・移す・消すの関数を置き、OS を見るのはこのファイルの 1 つの関数だけにする。起動の前の確かめ（`account_dir._check_credentials`）と登録のログインの確かめも、このファイルの読む関数を使う。読む関数の返りの 2 つ目は、今は `os.stat_result` である。この設計では、これを書く前に比べるための値にする。呼び手は中身を見ない。Linux は `stat`、macOS は中身のハッシュを入れる
 - 採らなかった案: 呼び手ごとに `sys.platform` で分ける（今の `check_name` と同じ形が 4 か所に広がり、1 か所の直し漏れで macOS だけが壊れる）
 - **代償**: Linux の読む関数の返りの型が「書く前に比べるための値」へ広がり、使用率の取得のテストの一部が型を合わせ直す
 - 根拠: Value 9「責務の分かれた設計で作られる」・Value 11「重複と冗長が無い」（MVV バージョン 11）
@@ -221,9 +230,9 @@ sequenceDiagram
 ### 決定 6: 登録し直しで今の資格情報を壊さないため、ログインは登録の途中の設定ディレクトリで行い、確定のときに Keychain の項目を移す
 
 - **質問**: 項目の名前は設定ディレクトリの文字列で決まる。今の登録の流れ（途中の設定ディレクトリでログインし、確定でディレクトリを移す）を保つか
-- **選んだ案**: 流れを保ち、確定のとき（`account_register.register_held`）に、途中の設定ディレクトリの項目を読んで本登録の設定ディレクトリの項目へ書き、途中の項目を消す。登録し直しでは本登録の項目を上書きする（Linux で認証ファイルを置き換えるのと同じ時点）。登録の途中の状態を捨てるときと、`ndf relay account remove` で登録を外すときも、その設定ディレクトリの項目を消す（claude の `auth logout` が消せなかったときの残りを消す）
+- **選んだ案**: 流れを保ち、確定のとき（`account_register.register_held`）に、途中の設定ディレクトリの項目を読んで本登録の設定ディレクトリの項目へ書き、途中の項目を消す。登録し直しでは本登録の項目を上書きする（Linux で認証ファイルを置き換えるのと同じ時点）。登録の途中の状態を捨てるときと、`ndf relay account remove` で登録を外すときも、その設定ディレクトリの項目を消す。claude の `auth logout` が消せなかったときの残りを消すためである
 - 採らなかった案: 最初から本登録の設定ディレクトリでログインさせる（登録し直しで、ログインが通る前に今の登録の資格情報が上書きされ、失敗すると今の登録も使えなくなる）
-- 採らなかった案: 子へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡し、項目の名前を設定ディレクトリと切り離す（claude 2.1.334 の実行ファイルにある変数だが公開の文書に無い。子の環境の変数が 1 つ増え、移す処理は登録の 1 か所で済む）
+- 採らなかった案: 子へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡し、項目の名前を設定ディレクトリと切り離す。この変数は claude 2.1.334 の実行ファイルにあるが、公開の文書に無い。採ると子の環境の変数が 1 つ増える。選んだ案でも、項目を移す処理は登録の 1 か所で済む
 - **代償**: 確定の途中で止まると、途中の項目と本登録の項目が両方残ることがある。次の登録の掃除（`sweep_pending`）が途中の項目を消す
 - 根拠: Value 7「不具合が根本原因から直される」（MVV バージョン 11）。PRD1
 
@@ -245,15 +254,17 @@ sequenceDiagram
 
 ## 影響と危険
 
-- **働く範囲**: 利用先のリポジトリでも働く。ラッパー（`ndf relay`）と `ndf plan` の `claude -p` のアカウントの起動を使う利用者のうち、macOS の利用者の振る舞いが変わる。Linux の利用者の振る舞いは変えない
+- **働く範囲**: 利用先のリポジトリでも働く。ラッパー（`ndf relay`）か、`ndf plan` が登録済みアカウントで `claude -p` を起動する機能を使う利用者のうち、macOS の利用者の振る舞いが変わる。Linux の利用者の振る舞いは変えない
 - **プロジェクトごとに違うもの**: 無い。OS は実行時に `sys.platform` で見分け、設定も引数も足さない
 - **当たるモード**: どのモードにも依らない（ラッパーの機能）
 - **壊れうる箇所と扱い**:
-  - プロセスの情報を `/proc` のファイルで組むテスト（`test_relay_observe.py`・`test_relay_cli.py`・`test_relay_key_recovery.py`）は、psutil の返りを差し替える形へ書き直す。書き直した後も、今の受け入れ条件 3・6 の前提の確認のテストが通ることを確かめる
+  - プロセスの情報を `/proc` のファイルで組むテストは、psutil の返りを差し替える形へ書き直す（`test_relay_observe.py`・`test_relay_cli.py`・`test_relay_key_recovery.py`）。書き直した後も、今の受け入れ条件 3・6 の前提の確認のテストが通ることを確かめる
   - 使用率の取得のテスト（`test_relay_usage_fetch.py`）は、読む関数の返りの 2 つ目を書く前に比べるための値として扱う形へ合わせる
   - claude が Keychain の項目の名前の規則か中身の形を変えると、macOS の登録が確定のときに止まる（決定 4 の代償）。実機の確かめ（リリース後テスト）で見る
   - `adapters/training_cache.py` にも Keychain を読む処理がある（学習の設定の確かめ。既定の設定ディレクトリだけを読む）。ラッパーの外の処理なので、この設計では変えない
-  - 確定仕様のうち macOS で働かないと書いた箇所（[ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md)・[ndf-lane-idle-conductor.md](../docs/specifications/ndf-lane-idle-conductor.md)・[ndf-relay-launch-failure.md](../docs/specifications/ndf-relay-launch-failure.md)）と、手順書 [relay-accounts.md](../plugins/ndf/skills/development-workflow/references/relay-accounts.md) の「Linux だけで使える」は、実装の中で直す
+  - 次の箇所は macOS で働かないと書いているため、実装の中で直す
+    - 確定仕様: [ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) ・ [ndf-lane-idle-conductor.md](../docs/specifications/ndf-lane-idle-conductor.md) ・ [ndf-relay-launch-failure.md](../docs/specifications/ndf-relay-launch-failure.md)
+    - 手順書 [relay-accounts.md](../plugins/ndf/skills/development-workflow/references/relay-accounts.md) の「Linux だけで使える」
 
 ### 代表のリポジトリでの振る舞い
 
@@ -310,7 +321,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | --- | --- |
 | macOS の psutil の `cwd()` | 作業ディレクトリが消えたプロセスで、macOS の psutil がそのパスを返すかは確かめていない（要求仕様の前提 2）。返さなければ今と同じく `PWD` か「（不明）」を出す。リリース後テストの受け入れ条件 13 で分かる |
 | 項目の名前の規則の実機での一致 | サービス名の規則は claude 2.1.334 の Linux 用の実行ファイルで読んだ（外部の調査の PRD1）。macOS 用の claude が同じ規則で、受け取った `CLAUDE_CONFIG_DIR` を実パスに解かずに使うかは、macOS の実機で確かめていない。リリース後テストの受け入れ条件 7 で分かり、食い違えば登録の確定のときに「項目が無い」で止まる |
-| macOS の claude の予備の保存先 | macOS の claude が、Keychain に項目が無いときに設定ディレクトリの認証ファイルを読むかは、macOS 用の実行ファイルで確かめていない（公開されたソースのコピーの記述による。PRD3）。NDF の読む順は claude に合わせるが、予備の保存先を使う利用者は少ない見込みで、リリース後テストで項目のあるアカウントだけを確かめる |
+| macOS の claude の予備の保存先 | macOS の claude が、Keychain に項目が無いときに設定ディレクトリの認証ファイルを読むかは、macOS 用の実行ファイルで確かめていない（公開されたソースのコピーの記述による。PRD3）。NDF の読む順は claude に合わせる。予備の保存先を使う利用者は少ない見込みのため、リリース後テストでは項目のあるアカウントだけを確かめる |
 | Keychain の許可の画面 | `security` コマンドが作った項目を、claude が `security` で読むときに許可の画面が出ないことは、macOS の実機で確かめていない。リリース後テストの受け入れ条件 9 で分かる |
 
 ## 外部の調査
@@ -333,7 +344,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 
 | # | 製品 | どう解いているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
-| PRD1 | Claude Code 2.1.334（Linux 用の実行ファイル） | サービス名は `"Claude Code" + "-credentials" + ("-" + sha256(設定ディレクトリの文字列の NFC 正規化)[:8]` を `CLAUDE_CONFIG_DIR` があるときだけ)`、アカウント名は `USER`（使えない文字なら `claude-code-user`）。書くときは `security -i` の標準入力へ `add-generic-password -U -a "…" -s "…" -X "<16 進>"` を渡す。`CLAUDE_SECURESTORAGE_CONFIG_DIR` があると、名前と予備のファイルの場所をその値で決める | 決定 4・6・7 | `~/.local/share/claude/versions/2.1.334` を Python の mmap で検索（`function qqe(`・`add-generic-password`・`CLAUDE_SECURESTORAGE_CONFIG_DIR`）（2026-12-02） |
+| PRD1 | Claude Code 2.1.334（Linux 用の実行ファイル） | サービス名は `Claude Code-credentials`。`CLAUDE_CONFIG_DIR` があるときだけ、末尾に `-` と `sha256(設定ディレクトリの文字列の NFC 正規化)[:8]` を足す。アカウント名は `USER`（使えない文字なら `claude-code-user`）。書くときは `security -i` の標準入力へ `add-generic-password -U -a "…" -s "…" -X "<16 進>"` を渡す。`CLAUDE_SECURESTORAGE_CONFIG_DIR` があると、名前と予備のファイルの場所をその値で決める | 決定 4・6・7 | `~/.local/share/claude/versions/2.1.334` を Python の mmap で検索（`function qqe(`・`add-generic-password`・`CLAUDE_SECURESTORAGE_CONFIG_DIR`）（2026-12-02） |
 | PRD2 | Claude Code のネイティブインストールの形 | `~/.local/bin/claude` が `~/.local/share/claude/versions/<バージョン>` へのシンボリックリンク | 決定 1 | `ls ~/.local/share/claude/versions/`（2026-12-02、この開発環境）と #4805 の記録 |
 | PRD3 | Claude Code の公開されたソースのコピー（`macOsKeychainHelpers.ts`） | 設定ディレクトリが既定でないときだけ、パスのハッシュを名前に足す。Keychain に書けないときは平文のファイルへ書く | 決定 4（項目が無ければ認証ファイルを読む） | https://tangled.org/oppi.li/claude-code/blob/main/utils/secureStorage/macOsKeychainHelpers.ts （2026-12-02、Web 検索の結果の抜粋。本文は取得していない） |
 | PRD4 | ai-usagebar（使用率を表示する Rust 製のツール。Keychain の claude の項目を読む） | `Claude Code-credentials-<ハッシュ>` の名前で項目を読む | 決定 4（ほかの製品も claude の項目をそのまま読んでいる） | https://docs.rs/crate/ai-usagebar/0.21.0/source/src/anthropic/keychain.rs （2026-12-02、Web 検索の結果の抜粋） |
