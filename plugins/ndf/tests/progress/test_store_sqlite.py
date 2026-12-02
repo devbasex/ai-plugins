@@ -403,20 +403,19 @@ def test_read_only_without_the_db_stops_without_creating_files(root):
     assert sorted(p.name for p in root.parent.rglob("*")) == before
 
 
-def test_read_only_without_the_lock_file_stops_without_creating_it(root):
-    """DB の実ファイルはあってもロックのファイルが無ければ、読み取り専用はロックのファイルを作らずに断る（PR 5080 の r3-5）。"""
+@pytest.mark.parametrize(
+    "lock_of",
+    [
+        # DB の実ファイルはあっても、その隣のロックのファイルが無い（PR 5080 の r3-5）
+        pytest.param(lambda url, root: Path(f"{store.sqlite_path(url)}{durable.LOCK_SUFFIX}"), id="db-lock"),
+        # 保存先のロック（`state.lock`）が無い（PR 5080 の r4-5）
+        pytest.param(lambda url, root: durable_locks.store_lock_path(root), id="store-lock"),
+    ],
+)
+def test_read_only_without_the_lock_file_stops_without_creating_it(root, lock_of):
+    """ロックのファイルが無ければ、読み取り専用はそれを作らずに断る。"""
     url = _ready(root)
-    lock = Path(f"{store.sqlite_path(url)}{durable.LOCK_SUFFIX}")
-    lock.unlink()
-    with pytest.raises(store.StoreNotReady):
-        store.open_existing(url, root, read_only=True)
-    assert not lock.exists()
-
-
-def test_read_only_without_the_store_lock_stops_without_creating_it(root):
-    """保存先のロック（`state.lock`）が無ければ、読み取り専用はそれも作らずに断る（PR 5080 の r4-5）。"""
-    url = _ready(root)
-    lock = durable_locks.store_lock_path(root)
+    lock = lock_of(url, root)
     lock.unlink()
     with pytest.raises(store.StoreNotReady):
         store.open_existing(url, root, read_only=True)
