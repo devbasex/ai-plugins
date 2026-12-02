@@ -1,0 +1,124 @@
+# relay の詳細設計（#5093・#5096）
+
+[設計書](issue-5093-5096-design.md) の決定を、実装するファイルと関数に下ろす。
+新設する関数が2つ以上あり、既存の起動関数の引数も変えるため別ファイルとする。
+
+## 地図
+
+依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
+Claude adaptor は既存の認証・観測・更新を再利用する。共通ラッパーは具体的CLIを import しない。
+
+| パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume |
+| `plugins/ndf/src/ndf/adapters/relay_runtime_registry.py` | 新設 | 起動 | resolve | adaptor登録表 | resolve(runtime) |
+| `plugins/ndf/src/ndf/adapters/relay_claude.py` | 新設 | 起動 | ClaudeRelay | Claude固有の既存処理を包む | parse / prepare / observe / resume |
+| `plugins/ndf/src/ndf/adapters/relay_codex.py` | 新設 | 起動 | CodexRelay | Codex引数とローカル起動 | parse / prepare / observe / resume |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 起動 | 入口 | runtimeを受けて解決 | _run / wrapper_settings / _hub |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 起動 | ハブ | runtimeを保存し再起動へ渡す | _spawn_admitted / restart / spawn_env / listing |
+| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 起動 | Wrapper | 外部差をadaptorへ渡す | _start / _env_for / _write_state / _recorded_transcript |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 起動 | LaunchSteps | Claude固有の準備をadaptorへ移す | _launch_target / _rewake_plan |
+| `plugins/ndf/src/ndf/domains/relay/notice.py` | 変更 | 起動 | notice | 選択CLIの直接の子を判定 | position / lines |
+| `plugins/ndf/src/ndf/domains/relay/runtime_sessions.py` | 新設 | 相関 | SessionBinding | 起動と会話の相関・観測の履歴 | append_event / bind / current |
+| `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 相関 | signals | 未登録会話で起動IDを渡す | launch_env / set_launch |
+| `plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 相関 | 開始イベント | Codexの開始登録を委譲 | check |
+| `plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 相関 | 停止イベント | 完了と未知の活動を伝える | check |
+| `plugins/ndf/src/ndf/domains/hooks/main.py` | 変更 | 相関 | hook入口 | 開始終了イベントを相関へ渡す | run_entry |
+| `plugins/ndf/contracts/hooks/runtimes.json` | 変更 | 相関 | hook表 | Codex relay-busy のskipを実装に合わせて解除 | データ |
+| `plugins/ndf/contracts/schemas/io/relay.args.schema.json` | 再生成 | 起動 | 引数契約 | --runtime を入口から生成 | 生成物 |
+| `plugins/ndf/contracts/schemas/io/relay.result.schema.json` | 変更 | 起動 | 結果契約 | runtime・binding・能力を定義 | データ |
+| `plugins/ndf/contracts/domains/env.json` | 変更 | 相関 | 環境契約 | runtime・未登録会話の環境の意味を定義 | データ |
+| `plugins/ndf/tests/domains/relay/test_relay_runtimes.py` | 新設 | 起動 | 契約試験 | 3 adaptor の同じ操作を試す | tests |
+| `plugins/ndf/tests/domains/relay/test_runtime_sessions.py` | 新設 | 相関 | 相関試験 | 競合・再開と安全性を試す | tests |
+| `plugins/ndf/tests/domains/hooks/test_relay_runtime_events.py` | 新設 | 相関 | hook試験 | 実際のイベントの形を通す | tests |
+| `plugins/ndf/skills/development-workflow/references/relay.md` | 変更 | 相関 | 利用手順 | runtime選択と非対応範囲を説明 | 文書 |
+
+## 起動と runtime の契約
+
+満たす決定: 1・4。要求 #5093 の条件1〜8。
+
+| 関数 | シグネチャ | 責務と出力 |
+| --- | --- | --- |
+| resolve | `(runtime: str) -> RelayRuntime` | 登録表から解決、未知なら RuntimeError。副作用前に呼ぶ |
+| parse | `(args: Sequence[str], env, tty: bool) -> ParsedArgs` | CLI固有の引数を初回・継続へ分ける。profile値や引用済み1引数を割らない |
+| prepare | `(request: StartRequest) -> LaunchSpec` | argvとenv、先に決められる会話ID、能力を返す。Codexは会話IDを未確定で返す |
+| resume | `(request: ResumeRequest) -> LaunchSpec` | 明示IDだけの再開。ID欠落を拒否し、Claude --resume / Codex resume IDを組む |
+| observe | `(launch: LaunchContext) -> Observation` | 応答・背景・文脈の既知/未知を共通型で返す |
+| _run | `(args: Namespace) -> int` | runtime解決→専用parse→同じWrapper経路。端末をfinallyで復元 |
+| wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略は既定登録IDから解決 |
+| _hub | `(args: Namespace) -> int` | runtimeをspawn要求へ渡す |
+| _spawn_admitted | 既存引数を保持 | runtimeを登録行へ加える。未指定旧行だけClaudeと読む |
+| restart | 既存引数を保持 | 旧子の終了を確認して登録済み会話を同runtimeで再開 |
+| spawn_env | 既存引数を保持 | 共通の起動情報とadaptorの環境を渡す |
+| listing | 既存引数を保持 | runtime・binding・能力の理由を表示 |
+| _start | 既存Launchを共通StartRequestへ変換 | UUIDをCLI会話IDと同一視せずadaptorへ渡す |
+| _env_for | 会話IDをOptional[str]へ変更 | 未取得のIDを偽のUUIDで埋めず、起動IDを渡す |
+| _write_state / _recorded_transcript | 既存引数を保持 | bindingとadaptorの観測だけを表示・記録へ使う |
+| _launch_target / _rewake_plan | 既存引数を保持 | Claude固有の候補・hook設定はClaude adaptorへ渡す |
+| position / lines | 既存引数にadaptor任意注入 | CLIの直接の子かを判定、選択runtimeの案内を返す |
+
+`StartRequest` はレーン・起動ID・cwd・初回引数・promptを持つ。
+`LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はsession_id、turn_done、backgroundを持ち、未観測はNone。
+CLIの実行は既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。
+Codex引数は --no-daemon を強制し、--remote、resume --last、会話選択の曖昧な指定を拒否する。
+CLIに渡すpromptは必ず1引数。引数末尾の -- とハイフン開始のpromptの扱いを実CLIで確かめ、オプションとして読まれない形にする。
+
+### 異常系
+
+| 失敗 | 検出 | 扱い | 後始末 |
+| --- | --- | --- | --- |
+| runtime未登録 | resolve | invalidで起動しない | 登録行を書かない |
+| 実行ファイル無し・版不足 | adaptorのprepare | 既存の起動失敗区分、理由表示 | 端末復元・起動印を外す |
+| CodexでClaude機能要求 | capability検査 | unsupportedと理由 | 他CLIへ落とさない |
+| spawn後の早期終了 | Wrapper | 子の終了コードを保持 | 現起動だけ完了にする |
+| resumeのID欠落 | resume | session_unbound | 元bindingを消さない |
+
+### 再利用と単体試験
+
+`claude_args.parse`、`accounts`、`plugin_update.Updater`、`observe` をClaude adaptorから使う。
+調査はそれらの関数と呼び出し元のrg検索で行った。共通WrapperのPTYと停止・サイズ変更を再利用する。
+3つ目の偽adaptorをテスト内の登録表へ加え、CLI・hub・Wrapperを変えずに起動・一覧・停止・再開が通ることを検査する。
+Claude互換・Codex profile・不正runtime・非対応能力・終了コードをそれぞれ壊して落ちる試験を置く。
+
+## 会話の相関とイベント
+
+満たす決定: 2・3。要求 #5096 の条件1〜9。
+
+| 関数 | シグネチャ | 責務 |
+| --- | --- | --- |
+| append_event | `(directory, event: RuntimeEvent) -> None` | 起動に相関する正規化事象を排他下で追記。hookはbindingを直接更新しない |
+| bind | `(directory, launch, child_pid, events) -> Optional[SessionBinding]` | 現起動・runtime・CLIの直接子・会話IDが一致した開始だけ確定 |
+| current | `(directory, launch=None) -> Optional[SessionBinding]` | 破損を成功扱いせず、最後の確定会話を読む |
+| launch_env | `(directory, launch, session_id: Optional[str], runtime) -> dict` | 会話未登録はsession変数を入れず、runtimeと起動IDを渡す |
+| set_launch | 既存引数にruntimeとchild_pidを任意追加 | 起動前後の世代と直接子PIDを保存 |
+| relay_busy.check | 既存Context | root SessionStartの証拠をadaptorにより正規化 |
+| relay_mark.check | 既存Context | Stopの完了と背景の既知/未知を正規化。未知を0にしない |
+| hooks.main.run_entry | 既存引数を保持 | SessionStart/Stop/SessionEndの相関イベントを渡す |
+
+Codex hookの child_pid は入力JSONから捏造しない。no-daemon構成でhookプロセスの祖先を `psutil` で調べる。
+最も近い対象CLIがwrapper直下のCLIで、起動IDが一致したrootイベントだけを受ける。入れ子の対象CLIを越えて探索しない。
+spawn前に来たイベントは履歴へ置き、親がPIDを確定した後に照合する。イベントの時刻だけで相関を決めない。
+root会話を区別できない構成はbinding未確定として実装の受入を失敗にし、方式を見直す。
+
+### 並行と排他
+
+| 同時の処理 | 資源 | 排他・冪等性 |
+| --- | --- | --- |
+| hook追記と親の登録 | 起動情報・binding・事象 | 既存question.json.lockを共有。起動IDを取り直してから原子的置換 |
+| 遅れたSessionEndと次の開始 | binding | 終了イベントは旧世代を消せない。binding履歴を残す |
+| 重複SessionStart | 起動と会話 | 同じ組は同じ結果。異なる会話は競合で拒否 |
+| 再開とstop | 子のプロセス | 既存stop-lockと終了確認。二重起動しない |
+
+### 異常系と記録
+
+| 失敗 | 扱い | 利用者の表示 | 再実行 |
+| --- | --- | --- | --- |
+| 読めない・壊れたbinding | 会話を推定しない | session_unbound | 正しい開始イベントが得られれば再登録 |
+| 遅延・入れ子・別レーン | 受け入れず原因を記録 | binding状態は変えない | 現世代イベントを待つ |
+| 背景作業の観測無し | 自動切替は待つ | automatic_handover unsupportedと理由 | 明示停止→終了確認→同会話再開は可能 |
+| イベントの追記失敗 | 未確認を保つ | runtime_event_unreadable | 原因解消後のイベントで回復 |
+
+記録はruntime・起動ID・会話ID・種別・時刻・PID・拒否理由だけを含む。認証、引数の秘密、prompt本文を記録しない。
+新しい秘密読取処理は作らず、認証をCLIへ任せる。
+単体テストでは遅延・重複・同cwdの二レーン・入れ子・背景不明・古いStop・終了後binding保持を固定する。
+認証付きtmux試験では2会話を作り、停止後の明示restartが同じ会話に戻ることを確認する。

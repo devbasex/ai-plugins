@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "issues": [
+    5093
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "既存経路と実CLIの形を固定する",
+      "files": [
+        "plugins/ndf/contracts/schemas/io/relay.result.schema.json",
+        "plugins/ndf/tests/domains/relay/test_relay_runtimes.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5093:7"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "adaptorで対話起動・管理を通す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/runtime.py",
+        "plugins/ndf/src/ndf/adapters/relay_runtime_registry.py",
+        "plugins/ndf/src/ndf/adapters/relay_claude.py",
+        "plugins/ndf/src/ndf/adapters/relay_codex.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
+        "plugins/ndf/src/ndf/domains/relay/notice.py",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/relay.result.schema.json",
+        "plugins/ndf/tests/domains/relay/test_relay_runtimes.py"
+      ],
+      "lines": 840,
+      "criteria": [
+        "5093:1",
+        "5093:2",
+        "5093:3",
+        "5093:4",
+        "5093:5",
+        "5093:6",
+        "5093:7",
+        "5093:8"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "ランタイム別の起動と管理",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    }
+  ]
+}
