@@ -69,7 +69,7 @@ def expire_entry(
 def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Optional[Expiry]:
     """読んだ PR がマージキューに入っていれば、結び付けを確かめて外す（止まると返した後に、GitHub のキューがマージしないようにする）。
 
-    入っていなければ None。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
+    入っていなければ None。読み直した状態でマージ済みなら `merged`、キューを出ていれば `not_queued` を返す。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
     結び付けを書かずにキューへ入れるので、結び付けの無い項目も外し、今の項目を読めなければ確かめずに外す（承認の無い PR を本番へ
     マージさせない）。承認に結び付いた経路で今の項目を読めなければ、突き合わせできないので外さない（`failed`）。"""
     if not pull.queued:
@@ -78,9 +78,15 @@ def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -
     held = ci_queue.Held(unbound_ok=legacy)
     try:
         now = release_config.read_pair_of(hub, pull)
+    except (release_config.PairMoved, github_mod.GitHubError):  # 読めなければ項目を特定しない値で決める
+        now = None
+    if now is not None:
+        # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
+        if now.pull.merged:
+            return ci_queue.expiry_of(github_merge.DEQUEUE_MERGED)
+        if not now.pull.in_queue:
+            return ci_queue.expiry_of(github_merge.NOT_QUEUED)
         held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
-    except (release_config.PairMoved, github_mod.GitHubError):  # noqa: S110 ネットワーク: 読めなければ項目を特定しない値で決める
-        pass
     return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
 
 

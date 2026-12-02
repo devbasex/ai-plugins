@@ -12,6 +12,11 @@ from ndf.core import merge_approval
 MERGER = "ndf_ci_merge"
 # 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
 REMAKE = "資料と質問を作り直して提示し直す"
+# 投入元を確かめられず外さなかった（`origin_unknown`）ときに添える警告と確かめ方（失効の経路と、承認を読めない待ちの期限で同じ文）
+ORIGIN_NOTE = (
+    "キューの項目に NDF の結び付けの記録が無く、NDF が入れた項目か確かめられないので外していない。PR はキューに残っていて、"
+    "このままでは承認の取り直しを待たずにマージされ得る。キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す"
+)
 
 
 def _valid_now(
@@ -101,9 +106,7 @@ def expiry_stop(detail: str, found: Expiry) -> tuple[str, str]:
     if found.dequeue == github_merge.ORIGIN_UNKNOWN:
         return (
             "transient",
-            detail
-            + "。キューの項目に NDF の結び付けの記録が無く、NDF が入れた項目か確かめられないので外していない。PR はキューに残っていて、"
-            "このままでは承認の取り直しを待たずにマージされ得る。キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す",
+            detail + "。" + ORIGIN_NOTE,
         )
     if found.dequeue == github_merge.DEQUEUE_MERGED:
         return "transient", detail + "。外す前に PR がマージされた。マージの結果を確かめる"

@@ -37,6 +37,7 @@ from ndf.core import merge_approval, merge_method, release_config
 from ndf.ci_queue_earlier import RETRY, Earlier, blocker_text as _blocker_text, earlier_entries
 from ndf.ci_queue_expiry import (
     MERGER as MERGER,
+    ORIGIN_NOTE,
     REMAKE as REMAKE,
     Expiry as Expiry,
     Held as Held,
@@ -873,11 +874,12 @@ def _unread(w: Waiting, entry_at: Optional[str]) -> dict:
     held = Held(entry_at, w.bound.config, unbound_ok=w.traced)  # 読めないので、監視してきた項目が NDF の投入かは呼び手の確かめで決める
     got = release_hold(w.hub, w.pull, w.bound.approval, held, "承認を確かめられなかった", seen=[])
     detail = f"#{w.pull.number} の承認・設定が今も有効かを期限までに読めなかった"
-    detail += (
-        "（項目はキューから外した）"
-        if got in (github_merge.REMOVED, github_merge.NOT_QUEUED)
-        else "。PR はキューに残っている。承認を確認できていない"
-    )
+    if got in (github_merge.REMOVED, github_merge.NOT_QUEUED):
+        detail += "（項目はキューから外した）"
+    elif got == github_merge.ORIGIN_UNKNOWN:
+        detail += "。承認を確認できていない。" + ORIGIN_NOTE
+    else:
+        detail += "。PR はキューに残っている。承認を確認できていない"
     return _stopped(w, "transient", detail, got)
 
 

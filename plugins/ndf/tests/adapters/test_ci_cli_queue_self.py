@@ -642,3 +642,32 @@ def test_5099_an_entry_that_cannot_be_identified_is_not_dequeued() -> None:
     hub = merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)})
     got = ci_queue.release_hold(hub, hub.pulls_of[7], 1, ci_queue.Held(), "古いマージのコマンド")
     assert got == github_merge.DEQUEUE_FAILED and hub.dequeued == [] and hub.pulls_of[7].queued
+
+
+def test_5099_an_unread_approval_on_an_entry_of_unknown_origin_warns_that_it_may_merge(monkeypatch) -> None:
+    """承認を読めない待ちの期限でも、投入元を確かめられない項目（結び付けも追加の記録も無い）は外さず、マージされ得ることと確かめ方を返す。"""
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    reading: list[bool] = []
+
+    def failing(number: int) -> Any:
+        if reading:
+            raise GitHubError("コメントを読めない（偽の失敗）")
+        return list(hub.comments_of.get(number, []))
+
+    monkeypatch.setattr(hub, "comments", failing)
+    hub.on_sleep = lambda h: reading.append(True)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "origin_unknown"
+    assert "期限までに読めなかった" in found["cause"]["detail"] and "マージされ得る" in found["cause"]["detail"]
+    assert hub.dequeued == [] and hub.pulls_of[7].queued
+
+
+def test_5099_a_pull_that_left_the_queue_before_the_cleanup_is_not_queued(monkeypatch) -> None:
+    """最初に読んだときはキューにあっても、読み直した状態でキューを出ていれば `not_queued`（キューに残っていると伝えない）。"""
+    import argparse
+
+    hub, _, _ = _setup(monkeypatch)
+    found = ci_plan.expire_queued(
+        argparse.Namespace(approval=None), hub, hub.pulls_of[7]._replace(queued=True), "承認した対象が今の PR と違う"
+    )
+    assert found is not None and found.dequeue == github_merge.NOT_QUEUED and found.stale and hub.dequeued == []
