@@ -24,7 +24,7 @@ plugins/ndf/
     │   ├── cli.py                     # release-steps assemble・merge
     │   ├── land.py                    # リリースの PR のマージとリリース記録
     │   ├── route_decide.py            # まとめたリリースの対象の設定とまとめの PR の判定
-    │   ├── version_decide.py          # 版数の読みの比較
+    │   ├── tagging.py                 # 公開と、2 つのコミットの間の版数の変化
     │   ├── assemble.py                # 組み立て
     │   ├── units.py                   # ブランチや PR を入れるマージ
     │   ├── names_decide.py            # ブランチ名の書式
@@ -54,9 +54,9 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/github.pull-heads-per-query.json` | 新設 | `Ports.pull_heads` が 1 回の照会に並べる PR の数の上限（`count`。既定 50） | — | 上限の設定 | — |
 | `plugins/ndf/contracts/schemas/result.schema.json` | 変更 | `release-steps assemble` の結果の `outputs` に `bumped`・`bundled`・`moved` を足す | — | JSON スキーマ | `outputs.properties` |
 | `plugins/ndf/src/ndf/domains/release/cli.py` | 変更 | `--prs` を受けて組み立てへ渡し、結果の出力とマージの記録の要否を決める | `assemble.py`・`names_decide.py` | モジュール | `_pin_arg`（新設）・`_target_args`・`_target`・`cmd_assemble`・`assembled`・`cmd_merge`（変更） |
-| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | 対象の設定のまとめの PR を、版数を変えないことを確かめてからマージし、`--approval` 付きの経路でもリリース記録を書かない | `route_decide.py`・`version_decide.py` | `Lander` | `_bundle_drift`（新設）・`land`・`_record_release`（変更） |
+| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | 対象の設定のまとめの PR を、版数を変えないことを確かめてからマージし、`--approval` 付きの経路でもリリース記録を書かない | `route_decide.py`・`tagging.py`・`version_store.py` | `Lander` | `_bundle_drift`（新設）・`__init__`・`land`・`_record_release`（変更） |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py` | 変更 | 設定がまとめたリリースの対象かと、PR をまとめの PR として扱うかを 1 か所で判定する | `names_decide.py` | モジュール | `bundle_unsupported`・`is_bundle_pull`（新設） |
-| `plugins/ndf/src/ndf/domains/release/version_decide.py` | 変更 | 2 つの時点の版数の読みを比べる | — | モジュール | `version_drift`（新設） |
+| `plugins/ndf/src/ndf/domains/release/tagging.py` | 変更 | 2 つのコミットの間で版数が変わった単位を返す関数を、公開とまとめの PR の確かめで共有する | `version_store.py` | モジュール | `versions_changed`（新設）・`_released_by_files`（変更） |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | 変更 | まとめたスプリントの PR を本番ブランチの先頭へ入れてから計画し、版上げの PR かまとめの PR を作る | `units.py`・`gather.py`・`names_decide.py`・`included_decide.py` | モジュール | `PullPin`・`HeadsMoved`・`branch_unit_name`・`_pull_pins`・`_require_contains`（新設）・`Target`・`Built`・`_select_branch_unit`・`_bumps_of`・`_included`・`open_releases`・`assemble`・`_build`（変更） |
 | `plugins/ndf/src/ndf/domains/release/units.py` | 変更 | 入れる単位ごとに件名を持てるようにする | `included_decide.py` | モジュール | `Pins`・`_merge_unit`・`build`（変更） |
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | まとめの PR のブランチ名を組み、読み分ける | — | モジュール | `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`（新設） |
@@ -72,7 +72,7 @@ plugins/ndf/
 
 テストは次のファイルに足す。
 
-- `plugins/ndf/tests/domains/release/` の `test_release_assemble.py`・`test_release_materials.py`・`test_release_names.py`・`test_release_approval.py`
+- `plugins/ndf/tests/domains/release/` の `test_release_assemble.py`・`test_release_materials.py`・`test_release_names.py`・`test_release_approval.py`・`test_release_files.py`
 - `plugins/ndf/tests/progress/` の `test_plan_release_assemble.py`・`test_plan_release_settle.py`・`test_plan_release_ports.py`・`test_plan_run_release.py`
 
 ## CD の workflow の組み立て
@@ -276,19 +276,38 @@ plugins/ndf/
 
 ### 版数を変えないことの確かめ
 
-まとめの PR はバージョンを変えない PR である。ただし、それはブランチ名では保証されない。公開（`tagging.publish`）は、ファイルに版数を持つ設定では PR の名前を見ない（`tagging._released_by_files`）。マージのコミットとその第 1 親で版数を比べ、変わっていればタグと GitHub Release を作る。そのため、版数のファイルを変えたまとめの PR が入ると、タグと GitHub Release は公開されるのに、リリース記録は名前で省かれて作られない。
+まとめの PR はバージョンを変えない PR である。ただし、それはブランチ名では保証されない。公開（`tagging.publish`）は、版数をファイルに持つ保存先では PR の名前を見ない。`tagging._released_by_files` が、マージのコミットとその第 1 親で保存先のすべての単位の版数を比べ、変わっていればタグと GitHub Release を作る。そのため、版数のファイルを変えたまとめの PR が入ると、タグと GitHub Release は公開されるのに、リリース記録は名前で省かれて作られない。
 
-これを防ぐため、この設計では、まとめの PR がバージョンを変えないことを、設定の版数の保存先（`branch_strategy.release.version_store`）で確かめる。確かめは組み立てとマージの 2 か所で行う。
+これを防ぐため、この設計では、まとめの PR が版数を変えないことを、公開と同じ読み方で確かめる。公開と読み方が違うと、公開がタグを作る変更を確かめが見落とすためである。同じ読み方とは、次の 3 つが公開と同じことを指す。
+
+- 保存先: 設定の版数の保存先から `version_store.load` で作るアダプター（`plugin`・`json`・`pubspec`）
+- 単位: 保存先の全単位（`VersionStore.units()`）。代表の単位だけにしない。`plugin` の保存先で代表以外のプラグインの版数を変えた場合も見つける
+- 版数の読み: 保存先の `version_paths` と `read` を、git のコミットに対して使う
+
+確かめない保存先は、公開が版数をファイルで見ない保存先（`store.paths()` が空の `tag`・`none`）だけである。`tag` の公開は版上げの PR のブランチ名で版数を決めるので、まとめの PR のブランチ名ではタグを作らない。`none` は版数を持たない。
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `version_drift` | `version_decide.py` | 新設 | `def version_drift(before: Mapping[str, Optional[str]], after: Mapping[str, Optional[str]]) -> list[str]` | 候補ごとの版数の 2 つの読み（キーは版数の候補）を比べ、違う候補を返す。比べる規則の唯一の保存先 |
-| `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、スプリントの PR を入れた HEAD と本番ブランチの先頭で、保存先の版数を単位ごとに読み、`version_drift` が空でなければ PR を作らずに止める（`AssembleError`） |
-| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | まとめの PR の HEAD と本番ブランチの先頭で、`version_rows` の候補のすべての版数を `_file_at` で読み、`version_drift` が空でなければ `refused` を返す |
+| `versions_changed` | `tagging.py` | 新設（`_released_by_files` から切り出す） | `def versions_changed(repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | 2 つのコミットの間で版数が変わった単位と新しい版数を返す。`before`..`after` の差分を 1 回読み、`version_paths` が変わった単位だけを `read` で比べる。版数の変化を判定する規則の唯一の保存先 |
+| `_released_by_files` | `tagging.py` | 変更 | シグネチャは変えない | `versions_changed(repo_git, store, found, f"{revision}^1", revision)` を呼ぶだけにする（公開の振る舞いは変えない） |
+| `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、`store.paths()` が空でなければ、`versions_changed(本番ブランチの先頭, スプリントの PR を入れた HEAD)` を呼ぶ。空でなければ PR を作らずに止める（`AssembleError`） |
+| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | `store.paths()` が空でなければ、本番ブランチの先頭とまとめの PR の HEAD を 1 回の `git fetch` で取得し、`versions_changed(本番ブランチの先頭, PR の HEAD)` を呼ぶ。空でなければ `refused` を返す |
+| `Lander`（コンストラクター） | `land.py` | 変更 | 引数 `repo_git: Optional[git_mod.Git]`・`store: Optional[store_mod.VersionStore]` を足す（既定は None） | `cmd_merge` が CD の作業場所（`args.root`）の `git_mod.Git` と、`version_store.load` の保存先を渡す。`_bundle_drift` だけが使う。まとめの PR でないときは読まない |
 
-- 版数をファイルに持たない保存先（タグだけの保存先）では、PR が版数を変えることが無いので確かめない。公開もブランチ名の書式で版上げを見分ける
-- GitHub の呼び出しは、まとめの PR のマージのときだけ、候補のファイルの数 × 2 回増える。版上げの PR では呼ばない
-- 拒んだときの理由は「まとめの PR が版数を変えている（<候補>）。版数の変更はスプリントの PR から外し、組み立て直す」とする
+- 拒んだときの理由は「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」とする
+- `plugin` の保存先の単位の解決（マーケットプレイスの登録）も、`store.units()` が作業場所のファイルから読むので、GitHub の API を呼ばない
+
+#### 読み方の比較（費用と代わりの案）
+
+確かめは、まとめの PR のマージのたびに 1 回だけ走る。版上げの PR では走らない。比べた案は次のとおりである（`n` は保存先の単位の数、`k` は版数のパスのうち PR が変えたものの数）。
+
+| 案 | まとめの PR のマージ 1 回あたりの追加 | 公開と同じ読み方か | 採否 |
+| --- | --- | --- | --- |
+| A: 候補のファイルを GitHub の API で 1 つずつ取得する（`version_rows` と `_file_at`） | REST が `2 × n` 回。`plugin` では登録の解決に、さらにマーケットプレイスの登録のファイルの取得が 1 回 | 違う。`version_rows` は `pubspec` で空を返し、`plugin` では代表のプラグインしか返さない | 採らない。`pubspec` と代表以外のプラグインの変更を見落とす |
+| B: GitHub の compare API で変わったファイルを読み、版数のパスに当たるものだけ取得する | REST が `1 + 2 × k` 回。`plugin` では登録の取得が 1 回足される | 版数の読みを API で別に書くことになり、公開の `read` と 2 か所に分かれる | 採らない。読み方が 2 つになる（Value 11） |
+| C: 2 つのコミットを git で取得し、公開と同じ `versions_changed` で読む（選んだ案） | `git fetch` が 1 回。GitHub の REST と GraphQL は 0 回 | 同じ（同じ関数を呼ぶ） | 採る |
+
+C を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い違いが起きず、GitHub の API の呼び出しも増やさないことである。代償として、CD の `merge` のジョブに作業場所（チェックアウト）が要る。`release-steps merge` は、再利用可能なワークフローでこれまでも `--root repo` の作業場所で動いているので、新しい要件にはならない。
 
 ### 関数の仕様
 
@@ -304,7 +323,7 @@ plugins/ndf/
 - 承認が今の HEAD に対するものかは、マージの直前に `_blocker` が `_refusal` を呼んで確かめる。承認の後に HEAD が動いていれば止まる
 - token の確かめと、後処理を終えた先の実行があるかの確かめ（`_already_done`）も、これまでどおり行う
 
-`_record_release` が None を返すので、`_finish` はこれまでどおり後処理の完了の記録を書く。まとめの PR ではリリース記録が無いことを、記録の欠けと扱わない。`tagging.py` は変えない。まとめの PR が版数を変えないことは、上の確かめで保証する。
+`_record_release` が None を返すので、`_finish` はこれまでどおり後処理の完了の記録を書く。まとめの PR ではリリース記録が無いことを、記録の欠けと扱わない。`tagging.py` は `versions_changed` の切り出しだけを変え、公開の振る舞いは変えない。まとめの PR が版数を変えないことは、上の確かめで保証する。
 
 ### 単体テストの観点
 
@@ -312,10 +331,10 @@ plugins/ndf/
 | --- | --- | --- |
 | `bundle_unsupported`・`is_bundle_pull` | `trunk`・`merge`・バージョン番号ありの設定で、まとめの書式のブランチは真 | `squash`・`rebase`・`merge_base_branch`・バージョン番号なしの設定では、まとめの書式でも偽 |
 | `cmd_merge` | 版上げの PR では `records` が真、対象の設定のまとめの PR では偽 | `squash` の設定のまとめの書式の PR で偽にすると落ちる |
-| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる。どちらの書式でもないブランチは拒まれる |
+| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる（`json`・`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合の 3 つ）。どちらの書式でもないブランチは拒まれる |
 | `Lander._record_release`（`test_release_approval.py`） | まとめの PR ではリリース記録を書かず、後処理の完了の記録は書く | `squash` の設定のまとめの書式の PR で記録を省くと落ちる |
-| `_build`（`test_release_assemble.py`） | 版数を変えないスプリントの PR だけなら、まとめの PR を作る | 版数のファイルを変えたスプリントの PR を入れると、まとめの PR を作らずに止まる |
-| `version_drift` | 同じ版数なら空 | 1 つの候補だけ違えば、その候補を返す |
+| `_build`（`test_release_assemble.py`） | 版数を変えないスプリントの PR だけなら、まとめの PR を作る。`tag` の保存先では確かめない | 版数のファイルを変えたスプリントの PR を入れると、まとめの PR を作らずに止まる（`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合を含む） |
+| `versions_changed`（`test_release_files.py`） | 版数が同じなら空。`_released_by_files` の既存のテストがそのまま通る。代表以外の単位だけ版数が変わっても、その単位を返す | `pubspec` の版数の変化を返さないと落ちる |
 
 ## 耐久ワークフローの組み立てと承認の後（release_assemble.py）
 

@@ -21,7 +21,7 @@
 | `plugins/ndf/src/ndf/domains/release/cli.py` | `--prs` を受けて組み立てへ渡し、まとめの PR ではリリース記録を書かない |
 | `plugins/ndf/src/ndf/domains/release/land.py` | 対象の設定のまとめの PR を、版数を変えないことを確かめてからマージし、`--approval` 付きの経路でもリリース記録を書かない |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py` | 設定がまとめたリリースの対象かと、PR をまとめの PR として扱うかを 1 か所で判定する |
-| `plugins/ndf/src/ndf/domains/release/version_decide.py` | 2 つの時点の版数の読みを比べる |
+| `plugins/ndf/src/ndf/domains/release/tagging.py` | 2 つのコミットの間で版数が変わった単位を返す関数（`versions_changed`）を切り出し、公開とまとめの PR の確かめで共有する |
 | `plugins/ndf/contracts/limits/github.pull-heads-per-query.json` | 新設。まとめた PR の HEAD を読む GraphQL の照会 1 回に並べる PR の数の上限 |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | まとめたスプリントの PR を本番ブランチの先頭へ入れてから計画し、版上げの PR かまとめの PR を作る |
 | `plugins/ndf/src/ndf/domains/release/units.py` | 入れる単位ごとに件名を持てるようにする |
@@ -53,8 +53,8 @@
 
 ### Task 2: 上げる変化が無いまとめで、まとめの PR を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/names_decide.py`・`plugins/ndf/src/ndf/domains/release/included_decide.py`・`plugins/ndf/src/ndf/domains/release/gather.py`・`plugins/ndf/src/ndf/domains/release/assemble.py`・`plugins/ndf/src/ndf/domains/release/cli.py`・`plugins/ndf/src/ndf/domains/release/land.py`・`plugins/ndf/src/ndf/domains/release/route_decide.py`・`plugins/ndf/src/ndf/domains/release/version_decide.py`・`plugins/ndf/tests/domains/release/test_release_names.py`・`plugins/ndf/tests/domains/release/test_release_materials.py`・`plugins/ndf/tests/domains/release/test_release_assemble.py`・`plugins/ndf/tests/domains/release/test_release_approval.py`
-- **変更内容:** `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`・`BUNDLE_TITLE`・`is_assembled_merge`・`branch_unit_name` を新設する。上げる単位が無くて `--prs` があれば、版上げのコミットを足さずに `release/bundle-<番号>-<番号>` のまとめの PR を作る（I4）。`_included` は計画が空なら単位ごとに組まず、範囲に含む PR を承認資料へ載せる。含む PR の数え方はまとめの PR のマージも読む。`materials --pr` はまとめの PR に上げる単位の無い資料を返す。まとめの PR として扱うかは、ブランチ名だけでなく設定（`route_decide.is_bundle_pull`）で決める。`cmd_merge` と `Lander._record_release` はまとめの PR でリリース記録を書かない。`Lander.land` はまとめの PR をブランチ名の検査で拒まず、版数を変えていないこと（`_bundle_drift`）を確かめる。組み立ての `_build` も、版数を変えるまとめの PR を作らない。承認の検証（`_blocker` の `_refusal`）は変えない
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/names_decide.py`・`plugins/ndf/src/ndf/domains/release/included_decide.py`・`plugins/ndf/src/ndf/domains/release/gather.py`・`plugins/ndf/src/ndf/domains/release/assemble.py`・`plugins/ndf/src/ndf/domains/release/cli.py`・`plugins/ndf/src/ndf/domains/release/land.py`・`plugins/ndf/src/ndf/domains/release/route_decide.py`・`plugins/ndf/src/ndf/domains/release/tagging.py`・`plugins/ndf/tests/domains/release/test_release_names.py`・`plugins/ndf/tests/domains/release/test_release_materials.py`・`plugins/ndf/tests/domains/release/test_release_assemble.py`・`plugins/ndf/tests/domains/release/test_release_approval.py`・`plugins/ndf/tests/domains/release/test_release_files.py`
+- **変更内容:** `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`・`BUNDLE_TITLE`・`is_assembled_merge`・`branch_unit_name` を新設する。上げる単位が無くて `--prs` があれば、版上げのコミットを足さずに `release/bundle-<番号>-<番号>` のまとめの PR を作る（I4）。`_included` は計画が空なら単位ごとに組まず、範囲に含む PR を承認資料へ載せる。含む PR の数え方はまとめの PR のマージも読む。`materials --pr` はまとめの PR に上げる単位の無い資料を返す。まとめの PR として扱うかは、ブランチ名だけでなく設定（`route_decide.is_bundle_pull`）で決める。`cmd_merge` と `Lander._record_release` はまとめの PR でリリース記録を書かない。`Lander.land` はまとめの PR をブランチ名の検査で拒まず、版数を変えていないこと（`_bundle_drift`）を確かめる。組み立ての `_build` も、版数を変えるまとめの PR を作らない。どちらも公開と同じ `tagging.versions_changed` で、保存先の全単位を git で読む（`pubspec` を含む）。承認の検証（`_blocker` の `_refusal`）は変えない
 - **満たす受け入れ条件:** 5119:3・5119:4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

@@ -28,11 +28,12 @@
         "plugins/ndf/src/ndf/domains/release/cli.py",
         "plugins/ndf/src/ndf/domains/release/land.py",
         "plugins/ndf/src/ndf/domains/release/route_decide.py",
-        "plugins/ndf/src/ndf/domains/release/version_decide.py",
+        "plugins/ndf/src/ndf/domains/release/tagging.py",
         "plugins/ndf/tests/domains/release/test_release_names.py",
         "plugins/ndf/tests/domains/release/test_release_materials.py",
         "plugins/ndf/tests/domains/release/test_release_assemble.py",
-        "plugins/ndf/tests/domains/release/test_release_approval.py"
+        "plugins/ndf/tests/domains/release/test_release_approval.py",
+        "plugins/ndf/tests/domains/release/test_release_files.py"
       ],
       "lines": 500,
       "criteria": ["5119:3", "5119:4"],
