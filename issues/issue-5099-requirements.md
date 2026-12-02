@@ -6,7 +6,7 @@
 
 2026-12-02、ai-plugins で利用者が承認した PR を、AI が NDF のマージのコマンド（`ndf ci merge`）で `main` へ入れようとした。コマンドは PR を merge queue へ入れずに、`refused`（送らずに止めた）で止まった。停止理由は「merge queue の検査で、承認と設定のバージョンを照らせる構成になっていない」だった。
 
-承認の記録は書けていた。止まったのはマージだけで、利用者が GitHub の画面でマージを押して出した。PR #5082（cross-review のラウンドテストが単位と無関係に落ちないようにする。 https://github.com/devbasex/ai-plugins/pull/5082 ）で起き、その構成を整える PR #5100（merge queue の検査のファイルを置く。 https://github.com/devbasex/ai-plugins/pull/5100 ）も同じ理由で手動マージが要る。
+承認の記録は書けていた。止まったのはマージだけで、利用者が GitHub の画面でマージを押して出した。PR #5082（cross-review のラウンドテストが単位と無関係に落ちないようにする。 https://github.com/devbasex/ai-plugins/pull/5082 ）で起き、その構成を整えるために検査用のファイルを追加した PR #5100（ https://github.com/devbasex/ai-plugins/pull/5100 ）でも、同じ理由で手動マージが必要になった（PR #5100 はマージ済み）。
 
 起票者の記録では、利用者はこの件を受けて「GitHub の画面からの手動マージは基本的に採用しない。AI が `ndf ci merge` で出せる状態をふつうの状態にする」という方針を示した（起票者の言い換え。下の「起票者の推定」S1）。
 
@@ -31,7 +31,7 @@
 
 **根本原因**: これまで、照らせる構成を整えるには、検査のファイルを置く PR をマージ先へ入れてから、ルールセットを更新する必要があった。ところが、そのファイルを置く PR 自体も承認に結び付けた `ndf ci merge` で出すため、構成が無い理由で `refused` になっていた。これまでの NDF には、構成が無い状態から構成を整えるまでを NDF のコマンドだけで進める経路が無かった。そのため、最初の 1 回は人が GitHub の画面でマージするしかなかった。ai-plugins に限らず、merge queue を使うリポジトリへ NDF を入れるたびに、同じ詰まりが起きていた。
 
-2026-12-02 に `main` のルールセット「protect main」（ID 22332172）を読み、`merge_queue` の規則のグループの方式は `ALLGREEN` だが、`workflows` の規則と必須のチェック `ndf-release-config` が無いことを確かめた。
+2026-12-02 に `main` のルールセット「protect main」を、`gh api repos/devbasex/ai-plugins/rulesets` の一覧から名前で選んで読み、（実際のルールセットの ID はこの文書に写さない）`merge_queue` の規則のグループの方式は `ALLGREEN` だが、`workflows` の規則と必須のチェック `ndf-release-config` が無いことを確かめた。
 
 ## 何を足すか・変えるか
 
@@ -73,7 +73,7 @@ ai-plugins の PR #5082 で、`release-steps answer --by user` が返した `ndf
 3. `release-steps answer` が返した `ndf ci merge` をそのまま打つ
 4. 「事象」の停止理由で `refused` になる。照らせる構成が欠けている間は毎回起きる
 
-この要求仕様を書くときに `ndf ci merge` は打ち直していない（打つと本物の PR のマージを試みるため）。代わりに、ルールセットの状態を読んで条件がそろっていることを確かめ、同じ止まり方を固定する既存のテスト（`plugins/ndf/tests/adapters/test_ci_cli_target.py` の `test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing`）が通ることを確かめた。
+この要求仕様を書くときに `ndf ci merge` は打ち直していない（打つと本物の PR のマージを試みるため）。代わりに、ルールセットに必須のチェックと `workflows` の規則が無いことを確認し、同じ停止（`refused`）を固定する既存のテスト（`plugins/ndf/tests/adapters/test_ci_cli_target.py` の `test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing`）が通ることを確かめた。
 
 ## 環境
 
@@ -118,7 +118,9 @@ ai-plugins の PR #5082 で、`release-steps answer --by user` が返した `ndf
 
 ## 受け入れ条件
 
-- [ ] 1. 照らせる構成の 3 つの条件のうち 1 つでも欠けた `merge-queue` のリポジトリで、`release-steps answer` が返した `ndf ci merge` を打つと、PR がマージされるか、構成を整えるために次に打つ NDF のコマンドが結果の `next` に載る。`refused` のまま次のコマンドが無い結果で終わらない（3 つの条件を 1 つずつ欠いた場合をそれぞれテストで確かめる）
+- [ ] 1. キューの中で承認時の設定を検証できなくても、承認済みの変更は NDF でマージできる。準備や待機が必要なら、NDF が次の操作を案内する。次の操作が無いまま止まらない（条件を 1 つずつ欠いた場合をそれぞれテストで確かめる）
+      変更（2026-12-02、設計の確定）: ~~構成を整えるために次に打つ NDF のコマンドが結果の `next` に載る~~ → 構成を整えなくても NDF だけの経路でマージする。`next` には待ちの打ち直しや承認の取り直しを載せる（構成を整える操作に限らない）。理由は設計書の「場面ごとの結果」にある。
+      エンジニア向けの補足: 対象は `merge-queue` のリポジトリで、検査の構成（3 つの条件）のうち 1 つでも欠けた場合である。`release-steps answer` が返した `ndf ci merge` を打つと、PR がマージされるか、`outputs.queue_check` が `self` で待ち・承認の取り直しの `next` が返る。`refused` のまま次のコマンドが無い結果で終わらない
 - [ ] 2. 受け入れ条件 1 の結果から、返されたコマンドを順に打つと、利用者の会話での回答のほかに人の操作を挟まずに、承認した PR が `main` へ入る
 - [ ] 3. 照らせる構成を整える作業（検査のファイルを置く PR のマージと、ルールセットへの `workflows` の規則と必須のチェック `ndf-release-config` の追加）を NDF のコマンドで進められる。検査のファイルを置く PR のマージにも、GitHub の画面でのマージを要しない
 - [ ] 4. ルールセットを変えるコマンドは、利用者がその変更を許可した記録が無いときは、ルールセットを変えずに止まる
@@ -174,7 +176,7 @@ E3 は E5 の前に要る（ルールセットが固定するのは、既にあ�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `plugins/ndf` で `uv run --frozen --project . --all-extras pytest tests/adapters/test_ci_cli_target.py tests/adapters/test_ci_cli_queue_check.py tests/adapters/test_github_rules.py tests/adapters/test_merge_queue.py -q`（偽の GitHub の規則の一覧で、3 つの条件を 1 つずつ欠いた場合と、権限・許可の無い場合を確かめる） |
+| テスト | `plugins/ndf` で `uv run --frozen --project . --all-extras pytest tests/adapters/test_ci_cli_target.py tests/adapters/test_ci_cli_queue_check.py tests/adapters/test_github_rules.py tests/adapters/test_merge_queue.py tests/adapters/test_ci_cli_queue_setup.py -q`（`test_ci_cli_queue_setup.py` は設計が新設するテストで、実装計画で追加する。偽の GitHub の規則の一覧で、3 つの条件を 1 つずつ欠いた場合と、権限・許可の無い場合を確かめる） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh`（リポジトリの根で実行） |
 | 手動確認 | 受け入れ条件 9 は、レビューで停止理由の文と手順書の該当セクションを読んで確かめる。リリース後に、ai-plugins で承認済みの PR が `ndf ci merge` だけで `main` へ入ることを確かめる |
 
@@ -248,7 +250,7 @@ E3 は E5 の前に要る（ルールセットが固定するのは、既にあ�
 >
 > | 要るもの | ai-plugins の今 |
 > | --- | --- |
-> | ルールセットの `workflows` の規則で `ndf-release-queue-check.yml` をコミットの SHA で固定する | ルールセット `protect main`（22332172）に無い |
+> | ルールセットの `workflows` の規則で `ndf-release-queue-check.yml` をコミットの SHA で固定する | ルールセット `protect main`（ID は Value 17 に従い伏せた）に無い |
 > | 必須のチェックに `ndf-release-config`（発行元は GitHub Actions）を入れる | 無い |
 > | merge queue のグループの方式を `ALLGREEN` にする | 設定済み |
 > | テンプレートの `NDF_TAG` を書き換えて置く | PR #5100 が置く（未マージ） |
