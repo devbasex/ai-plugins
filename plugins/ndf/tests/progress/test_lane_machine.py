@@ -6,6 +6,8 @@ from __future__ import annotations
 import contextlib
 import json
 import subprocess
+import threading
+import time
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -251,6 +253,38 @@ def test_4044_machine_seats_does_not_read_plans_outside_the_index_and_counts_ver
     listed = {"c": _row(cwd="/only-listed", plan_name="q9")}
     got = machine.machine_seats(listed)
     assert got == machine.Seated((), tuple(sorted(("/only-listed:q9", f"{path}:q1"))), 1)
+
+
+def test_4044_read_indexed_does_not_read_the_event_numbers(other_repo, monkeypatch):
+    """索引の計画は畳み込みだけを読み、更新を見分ける事象の番号（read_peer の seqs）は読まない。"""
+    path, _, pid = other_repo
+    monkeypatch.setattr(store, "last_seq", lambda *a: pytest.fail("事象の番号を読んだ"))
+    assert machine.read_indexed(_v2(pid, path), {}).readable
+
+
+def test_4044_read_indexed_does_not_open_after_the_whole_deadline(other_repo, monkeypatch):
+    """呼び出し全体の締め切りを過ぎていれば、計画ごとの予算が残っていても開かずに読めない計画にする。"""
+    path, _, pid = other_repo
+    monkeypatch.setattr(store, "open_existing", lambda *a, **k: pytest.fail("開いた"))
+    got = machine.read_indexed(_v2(pid, path), {}, until=time.monotonic() - 1)
+    assert got == machine.PlanLanes(f"{path}:q1", readable=False)
+
+
+def test_4044_machine_seats_reads_independent_plans_at_the_same_time(monkeypatch):
+    """接続を待つ計画があっても、ほかの計画の読みは並んで進む（同時に読めなければ待ち合わせが外れる）。全体の締め切りを渡す。"""
+    places = [machine.PlanPlace(f"plan:{n}", f"/c{n}", "q1", "/r", {"url": "sqlite:////r/state.db", "exact": True}) for n in "ab"]
+    monkeypatch.setattr(machine, "indexed", lambda: places)
+    met = threading.Barrier(2, timeout=5)
+    seen = []
+
+    def read(place, environ, until):
+        seen.append(until)
+        met.wait()
+        return machine.PlanLanes(place.plan_id, ((f"w-{place.plan_id[-1]}", True),))
+
+    monkeypatch.setattr(machine, "read_indexed", read)
+    assert machine.machine_seats({}, until=123.0) == machine.Seated(("w-a", "w-b"), (), 0)
+    assert seen == [123.0, 123.0]
 
 
 # --- 起動の排他と同時の判定 ---------------------------------------------------------------------------

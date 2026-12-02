@@ -209,41 +209,74 @@ def default_url(root: Path) -> str:
 SECRET_QUERY_KEYS = ("password", "secret", "token")
 
 
-def index_url(url: str) -> dict[str, Any]:
+# URL に無ければ libpq が環境変数から補う PostgreSQL の接続先の項目（URL の項目・クエリのキー・環境変数・決まらなければ開かないか）
+PG_PINNED = (
+    ("host", "host", "PGHOST", True),
+    ("port", "port", "PGPORT", False),
+    ("username", "user", "PGUSER", False),
+    ("database", "dbname", "PGDATABASE", True),
+)
+
+
+def _pg_pinned(parsed: sa.engine.URL, environ: Mapping[str, str]) -> Optional[sa.engine.URL]:
+    """URL にもクエリにも無い接続先の項目を、libpq と同じく `environ` の `PGHOST` などで補った URL（#4044）。
+
+    接続を開くプロセスごとに環境変数は違いうるので、索引には補った値を書く。ホストか DB 名が決まらなければ None。"""
+    filled: dict[str, Any] = {}
+    for part, key, env, required in PG_PINNED:
+        if getattr(parsed, part) not in (None, "") or key in parsed.query:
+            continue
+        given = environ.get(env)
+        if given and (part != "port" or given.isdigit()):
+            filled[part] = int(given) if part == "port" else given
+        elif required:
+            return None
+    return parsed.set(**filled)
+
+
+def index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, Any]:
     """マシンの計画の索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る（#4044）。
 
-    SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL はパスワードと、キー名に `SECRET_QUERY_KEYS` を含む
-    クエリを除き、残りのクエリをキーの順に並べて組み直す。除いたものが無ければ `exact` は真。読めない URL は `UnsupportedUrl`。
+    SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL は URL に無いホスト・ポート・ユーザー・DB 名を `environ` の
+    `PGHOST` などで補い（`_pg_pinned`。決まらなければ補わずに書き、`indexed_url` が開かない）、パスワードと、キー名に
+    `SECRET_QUERY_KEYS` を含むクエリを除き、残りのクエリをキーの順に並べて組み直す。除いたものが無ければ `exact` は真。
+    読めない URL は `UnsupportedUrl`。
     """
     path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
     if path is not None:
         return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
     parsed = sa.engine.make_url(url)
-    query = {k: parsed.query[k] for k in sorted(parsed.query) if not any(s in k.lower() for s in SECRET_QUERY_KEYS)}
+    pinned = _pg_pinned(parsed, environ) or parsed
+    query = {k: pinned.query[k] for k in sorted(pinned.query) if not any(s in k.lower() for s in SECRET_QUERY_KEYS)}
     # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
-    rebuilt = sa.engine.URL.create(parsed.drivername, parsed.username, None, parsed.host, parsed.port, parsed.database, query)
-    exact = parsed.password is None and len(query) == len(parsed.query)
+    rebuilt = sa.engine.URL.create(pinned.drivername, pinned.username, None, pinned.host, pinned.port, pinned.database, query)
+    exact = pinned.password is None and len(query) == len(pinned.query)
     return {"url": rebuilt.render_as_string(hide_password=False), "exact": exact}
 
 
 def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]:
     """索引の接続先 `db` から、開いてよい URL を解く。解けなければ None（#4044）。
 
-    相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので開かない。`exact` が偽なら、`environ` の
-    `NDF_PROGRESS_DB` が同じ接続先を指すときだけ、その値（認証情報を含む）を返す。
+    相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので開かない。ホストか DB 名の無い PostgreSQL は、計画を
+    起動した側で決まらなかった接続先なので開かない。`exact` が偽なら、`environ` の `NDF_PROGRESS_DB` を同じように補って除いた
+    値が同じ接続先を指すときだけ、補った値（認証情報を含む）を返す。
     """
     url = db.get("url")
     if not isinstance(url, str):
         return None
-    # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
-    if sqlite_path(url) is not None and not os.path.isabs(str(sa.engine.make_url(url).database)):
+    if sqlite_path(url) is not None:
+        # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
+        if not os.path.isabs(str(sa.engine.make_url(url).database)):
+            return None
+    elif _pg_pinned(sa.engine.make_url(url), {}) is None:
         return None
     if db.get("exact") is True:
         return url
     given = environ.get("NDF_PROGRESS_DB")
-    if given and index_url(given)["url"] == url:
-        return given
-    return None
+    if not given or index_url(given, environ)["url"] != url:
+        return None
+    pinned = _pg_pinned(sa.engine.make_url(given), environ)
+    return None if pinned is None else pinned.render_as_string(hide_password=False)
 
 
 def _flock(handle: IO[str], exclusive: bool, path: Path) -> None:

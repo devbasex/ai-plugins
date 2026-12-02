@@ -198,15 +198,15 @@ def test_index_url_writes_the_real_sqlite_file_as_an_exact_url(tmp_path, monkeyp
 
 
 def test_index_url_drops_secrets_from_a_postgresql_url():
-    assert store.index_url("postgresql://u@h:5432/db") == {"url": "postgresql://u@h:5432/db", "exact": True}
-    got = store.index_url("postgresql://u:pw@h/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full")
+    assert store.index_url("postgresql://u@h:5432/db", {}) == {"url": "postgresql://u@h:5432/db", "exact": True}
+    got = store.index_url("postgresql://u:pw@h/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full", {})
     assert got == {"url": "postgresql://u@h/db?sslmode=require&sslmode=verify-full", "exact": False}
     assert "pw" not in got["url"] and "sslpassword" not in got["url"] and "token" not in got["url"]
 
 
 def test_index_url_is_the_same_whatever_the_order_of_the_query():
-    a = store.index_url("postgresql://u@h/db?b=2&a=1")
-    b = store.index_url("postgresql://u@h/db?a=1&b=2")
+    a = store.index_url("postgresql://u@h/db?b=2&a=1", {})
+    b = store.index_url("postgresql://u@h/db?a=1&b=2", {})
     assert a == b == {"url": "postgresql://u@h/db?a=1&b=2", "exact": True}
 
 
@@ -224,12 +224,36 @@ def test_indexed_url_returns_an_exact_url_as_is(tmp_path):
 
 
 def test_indexed_url_takes_the_variable_only_when_it_names_the_same_db():
-    db = store.index_url("postgresql://u:pw@h/db?sslmode=require")
+    db = store.index_url("postgresql://u:pw@h/db?sslmode=require", {})
     assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:other@h/db?sslmode=require"}) == (
         "postgresql://u:other@h/db?sslmode=require"
     )
     assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h/db?sslmode=require&host=elsewhere"}) is None
     assert store.indexed_url(db, {}) is None
+
+
+def test_index_url_pins_what_libpq_would_take_from_the_environment():
+    """URL に無いホスト・ポート・ユーザー・DB 名は、起動した側の PGHOST などで補って書く。クエリの host は URL の値として残す。"""
+    env = {"PGHOST": "h", "PGPORT": "6432", "PGUSER": "u", "PGDATABASE": "db"}
+    assert store.index_url("postgresql://", env) == {"url": "postgresql://u@h:6432/db", "exact": True}
+    assert store.index_url("postgresql:///db?host=/run/pg", env)["url"] == "postgresql://u@:6432/db?host=%2Frun%2Fpg"
+
+
+def test_indexed_url_refuses_a_postgresql_url_without_a_host_or_a_db():
+    """起動した側でホストか DB 名が決まらなかった接続先は、頼む側の環境で解けてしまうので開かない。"""
+    for url in ("postgresql://u@/db", "postgresql://u@h/"):
+        db = store.index_url(url, {})
+        assert store.indexed_url(db, {"PGHOST": "h", "PGDATABASE": "db"}) is None
+    hidden = store.index_url("postgresql://u:pw@/db", {})
+    assert store.indexed_url(hidden, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "h"}) is None
+
+
+def test_indexed_url_pins_the_variable_with_the_callers_environment():
+    """パスワードを除いた接続先は、頼む側の NDF_PROGRESS_DB を頼む側の PGHOST で補い、同じ接続先のときだけ補った値で開く。"""
+    db = store.index_url("postgresql://u:pw@/db", {"PGHOST": "h"})
+    assert db == {"url": "postgresql://u@h/db", "exact": False}
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "h"}) == "postgresql://u:pw@h/db"
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@/db", "PGHOST": "other"}) is None
 
 
 def test_indexed_url_refuses_a_relative_sqlite_path():
