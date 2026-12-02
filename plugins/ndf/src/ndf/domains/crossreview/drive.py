@@ -61,7 +61,6 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import agents, git, run_log
-from ndf.adapters.github import GitHubError
 from ndf.contracts import limits
 from ndf.core import issue_docs
 from ndf.core.converge import oscillation, worktree
@@ -118,8 +117,7 @@ UNKNOWN_FILES = "マージ先のマージが衝突した {n} 件のファイル�
 UNKNOWN_PARKED = "帰属を判定できない指摘 {n} 件は直さずに残した（人が確かめる）"
 # ラウンドの記録のテストの修正の並びと CI の読み取りのキー（#4850 の決定 6・7）
 TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
-# CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
-CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
+CI_UNREAD = drive_tests.CI_UNREAD
 # 予備延長枠の基本の大きさの上限の設定（#4850 の決定 4）
 EXTENSION_ROUNDS = "cross-review.extension-rounds"
 # 予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残ったときの注意（#4850 の決定 4）
@@ -719,7 +717,7 @@ def _round(run: _Run, slot: rd.Slot, launch: Launcher) -> Optional[str]:
     """1 ラウンドを回す。終わり方（`finish_decide` の FINALS）か、次へ進むなら None。"""
     rounds, round_no = run.data.setdefault(store.ROUNDS, []), slot.round
     prep = _prepare_round(run, round_no)
-    ci_record = _read_ci(run, round_no, prep.head)
+    ci_record = drive_tests.read_ci(run, round_no, prep.head)
     got = _round_results(run, round_no, prep, launch)
     unread = {s: u.hint for s, u in got.unread.items()}
     checked = _enter_raised(run, slot, prep, got, launch)
@@ -775,21 +773,6 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
         if ended is not None:
             return ended
     return drive_tests.after_tests(run, slot.round, record, prep.scope.base or prep.base, launch)
-
-
-def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
-    """ラウンドの始めに PR の HEAD の CI を 1 回だけ読む（待たない）。口が無い・必須のチェックが無ければ None。読めなければ
-    注意に 1 行残して None（次のラウンドで読み直す）。"""
-    port = run.ci_for() if run.ci_for is not None else None
-    if port is None:
-        return None
-    previous = store.last_round(run.data).get(CI_KEY)
-    try:
-        names = round_ci.ci_names(run.cfg.worktree)
-        return round_ci.read_round_ci(port, head, names, run.ci_seen, previous if isinstance(previous, dict) else None)
-    except GitHubError as exc:
-        run.warnings.append(f"round {round_no}: " + CI_UNREAD.format(error=exc))
-        return None
 
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Optional
 
+from ndf.adapters.github import GitHubError
 from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -20,7 +21,24 @@ CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 TEST_FIXES = "test_fixes"
 # ラウンドの記録の CI の読み取りのキー（#4850 の決定 7）
 CI_KEY = "ci"
+# CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
+CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
+
+
+def read_ci(run: Any, round_no: int, head: str) -> Optional[dict[str, Any]]:
+    """ラウンドの始めに PR の HEAD の CI を 1 回だけ読む（待たない）。口が無い・必須のチェックが無ければ None。読めなければ
+    注意に 1 行残して None（次のラウンドで読み直す）。"""
+    port = run.ci_for() if run.ci_for is not None else None
+    if port is None:
+        return None
+    previous = store.last_round(run.data).get(CI_KEY)
+    try:
+        names = round_ci.ci_names(run.cfg.worktree)
+        return round_ci.read_round_ci(port, head, names, run.ci_seen, previous if isinstance(previous, dict) else None)
+    except GitHubError as exc:
+        run.warnings.append(f"round {round_no}: " + CI_UNREAD.format(error=exc))
+        return None
 
 
 def local_ok(prs: Optional[threads.Reader], warnings: list[str]) -> bool:
