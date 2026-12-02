@@ -319,7 +319,7 @@ sequenceDiagram
 | 延長枠切れの後のプランの経路 | 既存の `tests/route/test_templates.py` の `design-pr-review` の `incomplete` の経路のテストに、欠けの種類 `no_extension_round` を持つ結果の例を足し、設計の検査へ進むことを確かめる | `incomplete` の行き先を変えると落ちる |
 | 11.0.54 までの状態の移行 | `test_crossreview_max_rounds.py` で、`limits.code_rounds`（または `design_rounds`）に 2 を書いた設定で `run` の起動を組み立てると、移行（`_open_session`）に渡す上限が、設定の無いときと同じ値になる | `cfg.max_rounds` を移行へ渡すと落ちる |
 
-詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は集計スクリプトの 3 つ（仮の名前は `collect`・`percentile`・`main`）で、シグネチャを変える関数は無い。新設する関数が 2 つ以上なので、詳細設計を別ファイルにする。
+詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は 4 つで、集計スクリプトの 3 つ（`collect`・`percentile`・`main`）と、延長枠切れの事前判定の `rounds_decide.reserve_short` である。シグネチャを変える関数は `rounds_decide.no_reserve_detail`（停止の文へ設定の案内を載せるため、リンクの有無の引数を足す）の 1 つである。新設する関数が 2 つ以上で、シグネチャを変える関数もあるので、詳細設計を別ファイルにする。
 
 ## 設計の結果
 
