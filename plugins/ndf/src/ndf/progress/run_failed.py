@@ -55,6 +55,14 @@ def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str,
     return routes, cmd("next", machine_id)
 
 
+def _well_formed_gaps(gaps: Any) -> list[dict[str, str]]:
+    """`gaps` のうち `kind`・`name`・`reason` が空でない文字列で揃った欠けだけを写して返す。リストでなければ空。"""
+    if not isinstance(gaps, list):
+        return []
+    keys = ("kind", "name", "reason")
+    return [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)]
+
+
 def failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> list[dict[str, str]]:
     """`incomplete` の失敗の欠けの一覧。形の整った欠けがあればそれを返し、無ければ止まったステップと理由の欠けを 1 件補う（#4857）。
 
@@ -62,12 +70,7 @@ def failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> lis
     """
     if causes.kind_of(cause) != "incomplete":
         return []
-    keys = ("kind", "name", "reason")
-    ok = (
-        [{k: g[k] for k in keys} for g in gaps if isinstance(g, dict) and all(isinstance(g.get(k), str) and g[k] for k in keys)]
-        if isinstance(gaps, list)
-        else []
-    )
+    ok = _well_formed_gaps(gaps)
     if ok:
         return ok
     detail = cause.get("detail")
