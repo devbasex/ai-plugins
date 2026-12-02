@@ -7,6 +7,8 @@
 | 呼び名 | 意味 |
 | --- | --- |
 | `--production-gate` の形で終える | 承認が要るのに有効な証跡が無いとき、マージせずに `--production-gate` の値で決まる結果を返して終えること（`stop`: 承認待ちで止まる、`defer`: マージせずに ok、`stale`: `approval_stale` で止まる） |
+| `TARGET_MOVED` で止まる | マージを送らずに、これまでマージ先が変わったときと同じ結果で終えること。結果は `stopped`（`refused`）で、承認に結び付いたマージと `--production-gate stale` では `approval_stale` になる。呼び手が同じコマンドを打ち直すと、初めの判定からやり直す |
+| 設定の版 | 設計文書の用語「PR を開いてからの設定の版」の略。マージ先のブランチが指した各コミットの `.ndf/project.json` の内容を指す。NDF やリリースの版数ではない |
 
 ## 地図
 
@@ -60,11 +62,11 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/worktree/merged_decide.py` | 変更 | スプリントの接頭辞を進行の表から読む | `progress.model` | `ndf.domains.worktree.merged_decide` | 定数 `SPRINT_PREFIX` |
 | `plugins/ndf/src/ndf/core/production_merge.py` | 変更 | 承認の要否に、工程の外の PR の経路を足し、`unknown` で承認を求めないようにする | `identity` | `ndf.core.production_merge` | `needs_approval`・`reaches_production`（変更） |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、複数のコミットの 1 ファイルを読む照会の文を持つ | — | `Pull` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILES_AT`（新設） |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`merge`（変更） |
-| `plugins/ndf/src/ndf/core/release_config.py` | 変更 | マージ先のブランチの更新履歴から、PR を開いてから有効だった設定の版を読む | `GitHub` | `Versions` | `config_versions`・`versions_since`・`effective_commits`（新設）、`read_pair`（変更） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`branch_file_with`・`merge`（変更） |
+| `plugins/ndf/src/ndf/core/release_config.py` | 変更 | マージ先のブランチの更新履歴から、PR を開いてから有効だった設定の版を読む | `GitHub` | `Versions` | `config_versions`・`versions_since`・`effective_commits`（新設）、`read_pair`（変更。本文に出る `read_pair_of` は、`read_pair` を呼ぶ既存の入口） |
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、確かめの照会に履歴の差分のコミットの設定の本文を並べて読む | — | `FileAt`・`MergeExpect`・`Verified` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `before_verify`）、`Verified`（項目 `versions`）、`verified_of`・`verify`（変更） |
-| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
-| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す。読み直しの照会の前に履歴の差分を読み、その照会に差分のコミットの設定の本文を並べる。判定し直しには本文でなく読み直した `FileAt`（先端のコミット ID を含む）を渡す | — | `ndf.ci_plan` | `strict_fast_forward`（変更） |
+| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`・`_Rejudge.before_verify`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
+| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す。読み直しの照会の前に履歴の差分を読み、その照会に差分のコミットの設定の本文を並べる。判定し直しには本文でなく読み直した `FileAt`（先端のコミット ID を含む）を渡す | — | `ndf.ci_plan` | `strict_fast_forward`・`method_check`（変更） |
 | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | 直の `gh pr merge` を止めるのを `automatic` だけにし、止めるときに対象を付けた `ndf ci merge` を案内する | `identity`、`production_merge`、`git_parse` | `MergeCall`・`ShellContext` | `_guide`・`_remote_url`・`host_of_url`（新設）、`judge`（`GH_HOST` を渡すだけ）・`check`・`_merge_call`・`_assigned`（旧 `_assigned_gh_repo`）・`_moved`・`_first_denial`・`_call_verdict`・`_judge`・`_remote_slug`（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数 `GH_HOST` の行（キー `gh-host`）を足す | — | — | — |
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | `merge-production` の要約に、止めるときに `ndf ci merge` を案内することを足す | — | — | — |
@@ -127,7 +129,7 @@ plugins/ndf/
 | `SPRINT_PREFIX` | 定数 | `merged_decide.py`（値は上の表から import の時点で読む。文字列リテラルを消す） | `sprint/` |
 | 書式との形だけの照合の形 | 定数 | `names_decide.py` の `_LOOSE_VERSION_FORM` | `.+` |
 
-接頭辞を進行の表から読むのは、ブランチを作る側と見分ける側が同じ値を読むためである（設計文書の「影響と危険」の「壊れうる箇所」）。作る側は `progress.model.branch_prefix` で、設計 PR の作り直しのブランチ `design/<番号>-redo-…` を作る `redo_decide.branch_name` などが使う。`design/` は、詳細設計で工程が付ける head を調べて足した（設計文書の決定 1 の表の 1 行目と「未確認のまま残ること」の「工程が付ける head の一覧」）。進行の表の `issue`（`feat/`）は課題のブランチで、マージ先がスプリントブランチなので本番の判定に当たらない。`release`（`release/`）は、リリースブランチの書式（`release.branch`）で見分けるので接頭辞には入れない。
+接頭辞を進行の表から読むのは、ブランチを作る側と見分ける側が同じ値を読むためである（設計文書の「影響と危険」の「壊れうる箇所」）。ブランチを作る側は、これまでも `progress.model.branch_prefix` を使っている（設計 PR の作り直しのブランチ `design/<番号>-redo-…` を作る `redo_decide.branch_name` など）。この設計では作る側を変えない。`design/` は、詳細設計で工程が付ける head を調べて足した（設計文書の決定 1 の表の 1 行目と「未確認のまま残ること」の「工程が付ける head の一覧」）。進行の表の `issue`（`feat/`）は課題のブランチで、マージ先がスプリントブランチなので本番の判定に当たらない。`release`（`release/`）は、リリースブランチの書式（`release.branch`）で見分けるので接頭辞には入れない。
 
 ### 既存の部品の再利用
 
@@ -221,7 +223,7 @@ plugins/ndf/
 - `versions_since`
   - 事後条件: 起点の条件を「ID が `held.last_id` の項目、または時刻が `created_at` より前の項目」にして、`effective_commits` を 1 回だけ呼ぶ。新しい順に読むので、前回の確認位置がまだ一覧にあれば、先にそれに当たる。コミットではなく更新の項目そのもので照らすのは、先端が A → B → A と動いたときに、最後の A への更新を前回の確認位置と取り違えないためである
   - 事後条件: `effective_commits` の `tip` には、読んだ最も新しい項目の `after` を渡す（履歴の中の照合だけを行う）。読んだ履歴がマージ先の今の先端までつながるかは、呼び手が送信の直前の確かめの応答の先端と `Since.tip` を比べて確かめる（`_Rejudge.__call__`）。先端を先に読むと、その照会と送信の直前の確かめの照会が別に要るためである
-  - 事後条件: 起点が ID `held.last_id` の項目なら、`Since(held.texts, 起点より新しい項目の after, 最も新しい after, 新しい last_id)` を返す。起点より新しい項目が無ければ `commits` は空で、`tip` は `held.tip` である
+  - 事後条件: 起点が ID `held.last_id` の項目なら、`Since(held.texts, 起点より新しい項目の after, 最も新しい after, 新しい last_id)` を返す。2 つ目の値は、`effective_commits` が返した並びから先頭（起点の項目の `after`。`held.texts` で確かめ済み）を除いたものである。起点より新しい項目が無ければ `commits` は空で、`tip` は `held.tip` である
   - 事後条件: 起点が作成時刻より前の項目なら（前回の確認位置が一覧から消えていた）、同じ 1 回の読み取りで PR を開いた時点まで遡れているので、`Since([], 返ったすべてのコミット, 最も新しい after, 新しい last_id)` を返す。`config_versions` を呼び直さず、取得したページを読み直さない
   - 事後条件: `effective_commits` が None（履歴に抜けがある・どちらの起点にも当たらないまま一覧が終わる）か、`GitHubError` のときは、その時点で None を返す。全件の読み直しはしない。抜けがある履歴は読み直しても同じ抜けがあり、判定できないことは変わらないためである。呼び手は見分けを `UNDECIDED` にし、承認を求めない（設計文書の決定 5）
   - 副作用: Activity API の照会（1 ページあたり 1 回、最大 `github.list-pages` 回）。前回から更新が少なければ 1 ページで終わる。設定の本文の照会はしない
@@ -370,7 +372,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 これまでどおり、`--pr` は番号（整数）だけを受け、URL は受けない。この設計では、`ndf ci merge` 自身が出す打ち直しの案内を次の形にする。案内は、入力の検査（`_invalid_args`）と候補の検索（`_head_target`）のどちらでも、`--repo <所有者>/<リポジトリ> --pr <番号>` の形の例を示し、PR の URL しか分からないときは URL の `<所有者>/<リポジトリ>` と末尾の番号を使うよう添える（例: `https://github.com/devbasex/ai-plugins/pull/5085` なら `--repo devbasex/ai-plugins --pr 5085`）。
 
-hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じリポジトリのブランチかフォークのブランチかを区別しない。フォークの候補を数えずに 1 件と決めると、フォークから作業する利用者が案内どおりに打ったときに、同じリポジトリの同じ名前のブランチから開かれた別の PR をマージしてしまう。そのため、候補はフォークを含めて数え、一意に決まらなければ `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直すよう求める。
+hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名は、同じリポジトリのブランチかフォークのブランチかを区別しない。hook はこの名前を `--pr-head` に写して案内する。フォークの候補を数えずに 1 件と決めると、フォークから作業する利用者が案内どおりに打ったときに、同じリポジトリの同じ名前のブランチから開かれた別の PR をマージしてしまう。そのため、候補はフォークを含めて数え、一意に決まらなければ `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直すよう求める。
 
 ### 異常系の処理
 
