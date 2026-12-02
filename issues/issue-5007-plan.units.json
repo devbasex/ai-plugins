@@ -141,6 +141,23 @@
       "after": [
         "T5"
       ]
+    },
+    {
+      "id": "T8",
+      "title": "受け入れ条件 10 を測って記録し、手元のほうが遅い suite を CI に任せる",
+      "files": [
+        "issues/issue-5007-criterion10.md",
+        ".ndf/project.json"
+      ],
+      "lines": 5,
+      "criteria": [
+        "5007:10"
+      ],
+      "after": [
+        "T5",
+        "T6",
+        "T7"
+      ]
     }
   ],
   "units": [
@@ -170,7 +187,8 @@
       "tasks": [
         "T5",
         "T6",
-        "T7"
+        "T7",
+        "T8"
       ],
       "after": [
         {
