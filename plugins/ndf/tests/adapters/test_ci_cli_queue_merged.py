@@ -430,3 +430,107 @@ def _args(bound: list[str]) -> object:
     import argparse
 
     return argparse.Namespace(approved_config=bound[1], presentation=int(bound[3]), approval=int(bound[5]))
+
+
+# --- マージ後の突き合わせの 2 回目の指摘への対応（#5099 の Task 7 の r2） ---------------------------------------------------------
+
+
+def _record(hub: merge_hub.MergeHub, body: str) -> int:
+    return trail_publisher(hub).comment(7, body).comment_id
+
+
+def test_5099_a_watched_entry_that_was_taken_out_before_another_merge_is_unknown_on_both_entries(monkeypatch, capsys, last_result) -> None:
+    """r2-3: 監視していた項目を外した記録があり、その後に別の経路でマージされたら、初回（キューを出たのを見届けた）も打ち直しも、
+    古い承認で照らさず同じ `unknown` を返す。"""
+    from ndf.core import merge_approval
+
+    hub, bound, _ = _self_hub(monkeypatch)
+    _pre_config(hub, "c1")
+    _enqueue_record(hub, bound)
+    _entry_record(hub, bound)
+    intent = _record(hub, merge_approval.render_intent(MERGED_AT_OLD, int(bound[5]), "待ちの期限"))
+    _record(hub, merge_approval.render_result(intent, github_merge.REMOVED, MERGED_AT_OLD))
+    hub.land_queue(7)
+    w = _waiting(hub, bound)
+    first = ci_queue.merged_result(w, merge_hub.iso(hub.now), "マージされた", known=ci_queue.Known(merge_hub.MERGE_SHA))
+    again = _run_cli(_cmd(bound), capsys, last_result)
+    expected = {"queue_check": "self", "config_drift": "unknown", "approval_revoked": "unknown"}
+    assert first["outputs"] == again["outputs"] == expected
+
+
+def test_5099_a_merge_requeued_through_the_checked_queue_is_not_reconciled_as_self(monkeypatch, capsys, last_result) -> None:
+    """r2-4: 同じ承認で、検査の導入後にキューの検査が照らす経路で入れ直してマージされたら、前の `self` の投入と組み合わせず、突き合わせない。"""
+    from ndf.core import merge_approval
+
+    hub, bound, _ = _self_hub(monkeypatch)
+    _pre_config(hub, "c2")
+    _enqueue_record(hub, bound)
+    _entry_record(hub, bound)
+    _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))
+    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", "2026-11-30T00:00:00Z"))
+    hub.land_queue(7)
+    found = _run_cli(_cmd(bound), capsys, last_result)
+    assert found["kind"] == "ok" and "outputs" not in found
+
+
+def test_5099_a_rejection_written_beside_the_approval_after_the_enqueue_is_a_revocation(monkeypatch) -> None:
+    """r2-6: 投入の時点で有効だった承認に、同じ前の回答で並んで却下が書かれ（回答の連なりは却下を採り、承認を外す）、その後にマージされたら `yes`。"""
+    from ndf.core import merge_approval, release_approval
+    from ndf.core.approval_words import REJECTED
+    from ndf.domains.release import approval_decide, trail
+
+    from .test_ci_cli_target import _material
+
+    hub, bound, _ = _setup(monkeypatch)
+    anchor = _record(hub, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "merge"))
+    hub.now += 10
+    answering = release_approval.Answering(int(bound[3]), 0)
+    body = approval_decide.render_trail(REJECTED, merge_hub.HEAD, "user", trail.material_digest(_material()), answering)
+    _record(hub, body)
+    w = _waiting(hub, bound)
+    assert ci_queue.revoked_before(w, merge_hub.iso(hub.now + 5), None, anchor) == "yes"
+
+
+def test_5099_an_unbound_merge_with_unreadable_comments_keeps_the_unbound_fact(monkeypatch) -> None:
+    """r2-7: 結び付けを書けずにマージされたと確かめた経路は、コメントを読めなくても `entry_unbound` と承認の `unknown` を残す。"""
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    hub.land_queue(7)
+
+    def unreadable(_number: int) -> list:
+        raise GitHubError("コメントを読めない（偽の失敗）")
+
+    hub.comments = unreadable  # type: ignore[method-assign]
+    found = ci_queue.merged_result(_waiting(hub, bound), merge_hub.iso(hub.now), "マージされた", known=ci_queue.Known(unbound=True))
+    assert found["outputs"] == {"queue_check": "self", "entry_unbound": True, "config_drift": "unknown", "approval_revoked": "unknown"}
+
+
+def test_5099_an_unrecorded_method_reads_only_the_tip_of_the_history(monkeypatch) -> None:
+    """r2-8: 方式の記録が空なら、マージのコミットの親と PR のコミット数だけで決まるので、履歴を 1 件だけ読む。"""
+    hub, bound, _ = _setup(monkeypatch)
+    hub.land_queue(7)
+    _pre_config(hub, "c1")
+    asked: list[int] = []
+    history = hub._commit_history
+
+    def counted(variables: dict) -> dict:
+        asked.append(variables["first"])
+        return history(variables)
+
+    monkeypatch.setattr(hub, "_commit_history", counted)
+    assert ci_queue.config_drift(_waiting(hub, bound), 7, "") == "ok"
+    assert asked == [1]
+
+
+def test_5099_a_merge_found_while_taking_out_reuses_the_merge_commit(monkeypatch) -> None:
+    """r2-9: 外す途中でマージを確かめた経路は、読み直した PR の状態のマージのコミットを使い、マージのコミットのために PR を読み直さない。"""
+    from ndf.core import merge_approval
+
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    _pre_config(hub, "c1")
+    _record(hub, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash"))
+    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", hub.entries[7]))
+    hub.land_queue(7)
+    hub.calls.clear()
+    found = ci_queue.released_stop(_waiting(hub, bound), "承認が有効でなくなった", ci_queue.expiry_of(github_merge.DEQUEUE_MERGED))
+    assert found["status"] == "ok" and found["items"][0]["merge_sha"] == merge_hub.MERGE_SHA
+    assert "pulls" not in hub.calls

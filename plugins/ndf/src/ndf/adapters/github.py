@@ -953,7 +953,7 @@ class GitHub:
         node = repo.get("pullRequest")
         if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
             if expect.release is not None:  # 別の承認で入った項目を PR の ID だけで外さない（承認と追加時刻を呼び手が確かめる。#5099）
-                expect.release()
+                expect.release(github_merge.entry_of(node))
             else:
                 self._leave_queue(node["id"])
         return stop

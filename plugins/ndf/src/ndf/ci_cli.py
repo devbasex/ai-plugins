@@ -874,13 +874,16 @@ def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: 
     pull, pair = got.pull, got.pair
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
-    release = ci_plan.releaser(args, hub, pull, route)
+    kept: list[ci_queue.Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
+    release = ci_plan.releaser(args, hub, pull, route, kept)
 
     def send(before: Any) -> MergeOutcome:
         expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, True, release)
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:
+        if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
+            return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
         return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
 
     bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [TOOL, *args.argv]

@@ -628,10 +628,46 @@ def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_bound_to_anoth
     new = _bound(hub, section)
     trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
     args = argparse.Namespace(approval=int(new[-1]) - 1, queued_at=None)
-    assert ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.CHECKED) is None
-    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF)
+    kept: list[ci_queue.Expiry] = []
+    assert ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.CHECKED, kept) is None
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, kept)
     assert release is not None
-    assert release().dequeue == "superseded" and hub.pulls_of[7].queued and hub.dequeued == []
+    assert release(hub.entries[7]).dequeue == "superseded" and hub.pulls_of[7].queued and hub.dequeued == []
+    assert [k.dequeue for k in kept] == ["superseded"]
+
+
+def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_queued_again_after_the_stop(monkeypatch) -> None:
+    """r2-2: 停止を決めた照会で読んだ項目と、読み直した今の項目の追加時刻が違えば（同じ承認で入れ直された）、外さずに `entry_changed`。"""
+    import argparse
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    bound = _bound(hub, section)
+    _bind_entry(hub, bound)
+    args = argparse.Namespace(approval=int(bound[5]), queued_at=None)
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, [])
+    assert release is not None
+    assert release("2026-01-01T00:00:00Z").dequeue == github_merge.ENTRY_CHANGED and hub.dequeued == []
+    assert release(None).dequeue == github_merge.DEQUEUE_FAILED and hub.dequeued == []  # 追加時刻が分からなければ外さない
+
+
+@pytest.mark.parametrize(
+    ("dequeue", "kind"), [(github_merge.DEQUEUE_FAILED, "transient"), (github_merge.DEQUEUE_MERGED, "ok")], ids=["failed", "merged"]
+)
+def test_5099_a_failed_or_merged_release_before_the_self_enqueue_is_not_a_plain_stale(monkeypatch, dequeue, kind) -> None:
+    """r2-1: 送る直前の停止で外せなければ、外した結果と打ち直しのコマンドを持つ `transient`。外す前にマージ済みなら突き合わせた成功。"""
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    entry_at = hub.entries[7]
+    if dequeue == github_merge.DEQUEUE_MERGED:
+        hub.land_queue(7)
+    w = _waiting(hub, bound)
+    found = ci_queue.released_stop(w, "承認が有効でなくなった", ci_queue.expiry_of(dequeue, entry_at))
+    status = found["cause"]["kind"] if found["status"] == "stopped" else found["status"]
+    assert status == kind
+    if kind == "transient":
+        assert found["outputs"]["dequeue"] == dequeue and "next" in found
+    else:
+        assert found["outputs"]["queue_check"] == "self"
 
 
 def test_5099_a_config_change_while_queued_with_a_failed_dequeue_is_transient(monkeypatch, capsys, last_result) -> None:

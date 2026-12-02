@@ -352,13 +352,18 @@ def _after_binding(w: Waiting, entry_at: Optional[str]) -> AfterEnqueue:
     return AfterEnqueue(entry_at, None)
 
 
+def released_stop(w: Waiting, detail: str, found: Expiry) -> dict:
+    """失効を見つけて外した結果 `found` の停止（`_stale_after_release`。送る直前の確かめで止まった `ndf ci merge` も使う。#5099）。"""
+    return _stale_after_release(w, detail, found)
+
+
 def _stale_after_release(w: Waiting, detail: str, found: Expiry) -> dict:
     """承認の失効・設定の変更を見つけて外した結果 `found` の停止（経路によらず `expiry_stop` の止め方）。外せたときだけ `approval_stale`。
     外せていなければ、失効の事実を持つ同じコマンドに外そうとした項目の追加時刻（`--queued-at`）を付けて `next` に返す（打ち直すと
     その項目だけを外し直し、差し替わっていれば外さない）。"""
     if w.route == merge_method.SELF and found.dequeue == github_merge.DEQUEUE_MERGED:
         why = detail.replace(f"（{REMAKE}）", "").replace(f"。{REMAKE}", "")
-        return _merged_now(w, found.entry_at, f"{why}。外す前に PR がマージされた。マージ時の設定と承認を突き合わせた")
+        return _merged_now(w, f"{why}。外す前に PR がマージされた。マージ時の設定と承認を突き合わせた")
     kind, text = expiry_stop(detail, found)
     again = result.command(*retry_argv(w.argv, found.entry_at)) if found.retry and w.argv else None
     return _stopped(w, kind, text, found.dequeue, again)
@@ -401,7 +406,7 @@ def _unbound_entry(w: Waiting, entry_at: Optional[str]) -> dict:
     got = dequeue_matched(w.hub, number, w.bound.approval, "結び付けを書けなかった", entry_at)
     if got == github_merge.DEQUEUE_MERGED:
         detail = f"#{number} がマージキューでマージされた（承認との結び付けを書けないまま）"
-        return _merged_now(w, entry_at, detail)
+        return _merged_now(w, detail, unbound=True)
     kept = got not in (github_merge.REMOVED, github_merge.NOT_QUEUED)
     detail = f"#{number} のキューの項目を承認に結び付けられなかった" + (
         "。PR はキューに残っている。承認に結び付いていない。キューの画面で PR を外すかを確かめる" if kept else "（項目はキューから外した）"
@@ -473,7 +478,7 @@ def _wait_clear(w: Waiting, first: Optional[tuple[release_config.ConfigPair, Seq
     if got.void is not None:
         return stale(w, void_detail(w.pull.number, w.bound.approval, got.void), None)
     if got.pair.pull.merged:
-        return merged_result(w, got.pair.pull.merged_at, f"#{w.pull.number} がマージされた")
+        return merged_result(w, got.pair.pull.merged_at, f"#{w.pull.number} がマージされた", known=Known(got.pair.pull.merge_sha))
     if got.pair.base.oid != w.bound.config:
         return stale(w, _config_changed(w, got.pair.base.oid), None)
     if done:
@@ -511,7 +516,11 @@ def merge_self(w: Waiting, pair: release_config.ConfigPair) -> dict:
         return _no_expire(w)
     if pair.pull.merged:  # 読んでから打つまでの間にマージされていた。入れずに、マージ後の突き合わせだけを行う
         return merged_result(
-            w, pair.pull.merged_at, f"#{w.pull.number} は読んだ後にマージされていた。マージ時の設定と承認を突き合わせた", "already"
+            w,
+            pair.pull.merged_at,
+            f"#{w.pull.number} は読んだ後にマージされていた。マージ時の設定と承認を突き合わせた",
+            "already",
+            Known(pair.pull.merge_sha),
         )
     started = epoch_of(pair.pull.enqueued_at) if pair.pull.in_queue else None
     w = w._replace(deadline=w.deadline if w.deadline is not None else (started if started is not None else clock()) + w.budget)
@@ -836,7 +845,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     if pair is None:
         return _unread(w, entry_at, state_read=False)
     if pair.pull.merged:
-        known = Known(seen=look.seen, entry_at=entry_at)
+        known = Known(pair.pull.merge_sha, look.seen)
         return merged_result(w, pair.pull.merged_at, f"#{w.pull.number} がマージキューでマージされた", known=known)
     if look.void is not None:
         found = _release_watched(w, pair, entry_at, "承認が有効でなくなった", look.seen)

@@ -401,7 +401,7 @@ def _pull_node(p: Pull, entry_at: Optional[str] = None, merged_at: Optional[str]
     return {
         "number": p.number, "state": p.state.upper(), "merged": p.merged, "headRefOid": p.head_sha, "headRefName": p.head_ref,
         "baseRefName": p.base_ref, "body": p.body, "mergeStateStatus": p.merge_state.upper(), "author": {"login": p.author},
-        "authorAssociation": p.association, "mergeCommit": None, "title": "", "isInMergeQueue": p.queued,
+        "authorAssociation": p.association, "mergeCommit": {"oid": p.merge_sha} if p.merge_sha else None, "title": "", "isInMergeQueue": p.queued,
         "isCrossRepository": p.cross_repository, "mergedAt": merged_at,
         "mergeQueueEntry": {"enqueuedAt": entry_at} if entry_at is not None and p.queued else None,
     }  # fmt: skip

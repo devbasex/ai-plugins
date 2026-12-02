@@ -394,10 +394,12 @@ def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> O
     方式が無いときは、PR のコミットが 1 つなら squash と rebase は同じなので親が 1 つのときの第 1 親、2 つ以上なら squash と rebase を
     区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。
 
-    PR のコミット数と履歴は GraphQL の 1 回の要求で読み、rebase で 1 ページ（100 件）を超えるときだけ続きのページを読む。"""
+    PR のコミット数と履歴は GraphQL の 1 回の要求で読む。rebase 以外（方式が空も）はマージのコミットの親と PR のコミット数で決まるので
+    マージのコミットの 1 件だけを読み、rebase は 1 ページ（100 件）を読んで、超えるときだけ続きのページを読む。"""
     if not merge_sha:
         return None
-    page = _history_page(hub, number, merge_sha, 1 if method in (_MERGE, _SQUASH) else _HISTORY_PAGE, None)
+    first = _HISTORY_PAGE if method == _REBASE else 1  # rebase 以外はマージのコミットの 1 件で決まる
+    page = _history_page(hub, number, merge_sha, first, None)
     if page is None or page.steps[0].oid != merge_sha:
         return None
     tip = page.steps[0]

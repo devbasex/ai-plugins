@@ -32,8 +32,12 @@ def pr_items(number: int, merge_sha: str = "") -> list[dict]:
 
 def self_enqueues(records: merge_approval.QueueRecords, approval: int) -> list[merge_approval.QueueEnqueue]:
     """承認 `approval` の、経路が `self` の有効な追加の記録（古い順）。"""
-    mine = [e for e in merge_approval.valid_enqueues(records, approval) if e.route == merge_method.SELF]
-    return sorted(mine, key=lambda e: e.comment_id)
+    return [e for e in _enqueues(records, approval) if e.route == merge_method.SELF]
+
+
+def _enqueues(records: merge_approval.QueueRecords, approval: int) -> list[merge_approval.QueueEnqueue]:
+    """承認 `approval` の、経路によらない有効な追加の記録（古い順）。"""
+    return sorted(merge_approval.valid_enqueues(records, approval), key=lambda e: e.comment_id)
 
 
 def recorded_method(records: merge_approval.QueueRecords, approval: int) -> Optional[str]:
@@ -43,8 +47,8 @@ def recorded_method(records: merge_approval.QueueRecords, approval: int) -> Opti
 
 
 class Link(NamedTuple):
-    """マージされた項目に結び付いた記録。`enqueue` は投入の直前に書いた追加の記録、`entry` は投入の応答の追加時刻で書いた結び付け
-    （書けていなければ None。そのときは承認・設定を記録から特定できない）。"""
+    """マージされた項目に結び付いた記録。`enqueue` は投入の直前に書いた追加の記録（経路によらない）、`entry` は投入の応答の追加時刻で
+    書いた結び付け（書けていなければ None。そのときは承認・設定を記録から特定できない）。"""
 
     enqueue: merge_approval.QueueEnqueue
     entry: Optional[merge_approval.QueueEntry]
@@ -56,29 +60,21 @@ def _entry_removed(records: merge_approval.QueueRecords, entry_at: str) -> bool:
     return any(r.entry_at == entry_at and r.result == github_merge.REMOVED for r in records.results)
 
 
-def merged_link(records: merge_approval.QueueRecords, approval: int, entry_at: Optional[str]) -> Optional[Link]:
+def merged_link(records: merge_approval.QueueRecords, approval: int) -> Optional[Link]:
     """マージされた項目に結び付いた、承認 `approval` の記録。特定できなければ None。
 
-    `entry_at` はマージを見届けた項目の追加時刻（この実行の投入の応答か監視した項目。打ち直しで分からなければ None）。
-    - `entry_at` があれば、その時刻の結び付けと、その直前の `self` の追加の記録。結び付けが無ければ最新の `self` の追加の記録だけ（`entry` は None）
-    - 無ければ、記録の最新の結び付けが最新の `self` の追加の記録より後にあり、外した記録の無い項目のものなら、その組。最新の
-      `self` の追加の記録の後に結び付けが無ければ（結び付けを書けなかった・投入の要求が届かなかった）、追加の記録だけ（`entry` は None）
-    結び付けが別の承認のもの・外された項目のもの・前に `self` の追加の記録が無いものは特定しない。"""
-    mine = self_enqueues(records, approval)
+    初回（キューを出たのを見届けた）と打ち直し（既にマージ済み）で同じ結果になるよう、記録だけから決める。記録の最新の結び付けが、
+    承認 `approval` の最新の追加の記録（経路によらない）より後にあり、外した記録の無い項目のものなら、その結び付けと直前の追加の記録の組。
+    最新の追加の記録の後に結び付けが無ければ（結び付けを書けなかった・投入の要求が届かなかった）、追加の記録だけ（`entry` は None）。
+    結び付けが別の承認のもの・外された項目のもの・前に追加の記録が無いものは特定しない。経路は呼び手が組の追加の記録から判定する。"""
+    mine = _enqueues(records, approval)
     if not mine:
         return None
-    if entry_at is not None:
-        entry = merge_approval.entry_binding(records, entry_at)
-        if entry is None:
-            return Link(mine[-1], None)
-    else:
-        entry = max(records.entries, key=lambda e: e.comment_id) if records.entries else None
-        if entry is None or entry.comment_id < mine[-1].comment_id:
-            return Link(mine[-1], None)
-        if _entry_removed(records, entry.entry_at):
-            return None
+    entry = max(records.entries, key=lambda e: e.comment_id) if records.entries else None
+    if entry is None or entry.comment_id < mine[-1].comment_id:
+        return Link(mine[-1], None)
     before = [e for e in mine if e.comment_id < entry.comment_id]
-    if entry.approval != approval or not before:
+    if entry.approval != approval or not before or _entry_removed(records, entry.entry_at):
         return None
     return Link(before[-1], entry)
 
@@ -109,36 +105,33 @@ def config_drift(w: Any, number: int, method: Optional[str], merge_sha: Optional
     return SAME if oid == approved else DRIFT
 
 
-def _state_at(w: Any, comments: Sequence[Authored]) -> str:
-    """コメント `comments` だけがあった時点の承認の状態: 有効なら `no`、承認した提示への回答の連なりで、その承認の後の却下が有効な最新の
-    回答になっていれば `yes`、ほか（提示の更新・書き手の違い・記録の欠落、承認と却下の前後を時刻で確かめられない）は `unknown`。"""
+def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> str:
+    """コメント `comments` だけがあった時点の承認の状態: 有効なら `no`、承認した提示への有効な最新の回答が却下で、投入の時点
+    （`held`）で承認が有効だったなら `yes`、ほか（提示の更新・書き手の違い・記録の欠落・投入の時点で承認が有効だったと言えない）は `unknown`。
+
+    同じ提示への承認と却下が同じ前の回答で並んで書かれると、回答の連なりは却下を採り、承認を連なりから外す。そのため、承認が連なりに
+    残るかでなく、投入の時点で有効だったか（`held`）と、この時点の有効な回答が却下かで判定する。"""
     if merge_approval.bound_void(comments, w.viewer, w.hub.trusts, w.bound) is None:
         return NO
     shown, trails = merge_approval.release_records(comments, w.viewer, w.bound.head, w.hub.trusts)
     latest = release_approval.latest_presentation(shown, w.bound.head)
-    if latest is None or latest.comment_id != w.bound.presentation:
+    if latest is None or latest.comment_id != w.bound.presentation or not held:
         return UNKNOWN
-    chain = release_approval.answer_chain(trails, latest)
-    approval = next((t for t in trails if t.comment_id == w.bound.approval), None)
-    rejection = chain.latest
-    if rejection is None or rejection.answer != merge_approval.REJECTED or approval is None or approval.order not in chain.members:
-        return UNKNOWN
-    at = {c.comment_id: epoch_of(c.created_at) for c in comments}
-    approved, rejected = at.get(approval.comment_id), at.get(rejection.comment_id)
-    if approved is None or rejected is None or not approved < rejected:
-        return UNKNOWN
-    return YES
+    rejection = release_approval.answer_chain(trails, latest).latest
+    return YES if rejection is not None and rejection.answer == merge_approval.REJECTED else UNKNOWN
 
 
 def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Authored]] = None, anchor: int = 0) -> str:
     """マージされた時刻 `merged_at` の時点で承認が取り消されていたかを、その時点までのコメントから `yes`・`no`・`unknown` で返す。
 
     マージの後の回答（再承認・却下）は判定に入れない。コメントの ID が `anchor`（マージより前に書いた投入の追加の記録）か承認以下のものと、
-    作成の時刻がマージより前のものを、マージの時点にあったとみなす。時刻がマージと同じ・読めないコメントは、入れても入れなくても
-    結果が同じときだけその結果を返し、違えば `unknown`。`seen` は呼び手が読み済みのコメントの一覧（無ければ読む。読めなければ `GitHubError`）。"""
+    作成の時刻がマージより前のものを、マージの時点にあったとみなす。`anchor` 以下のコメントだけで承認が有効だったかを、投入の時点で
+    有効だったかとする。時刻がマージと同じ・読めないコメントは、入れても入れなくても結果が同じときだけその結果を返し、違えば `unknown`。
+    `seen` は呼び手が読み済みのコメントの一覧（無ければ読む。読めなければ `GitHubError`）。"""
     found = list(seen) if seen is not None else w.hub.comments(w.pull.number)
     merged = epoch_of(merged_at)
     floor = max(anchor, w.bound.approval)
+    held = merge_approval.bound_void([c for c in found if c.comment_id <= floor], w.viewer, w.hub.trusts, w.bound) is None
     sure: set[int] = set()
     unsure: set[int] = set()
     for c in found:
@@ -147,46 +140,58 @@ def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Aut
             sure.add(c.comment_id)
         elif at is None or merged is None or at == merged:
             unsure.add(c.comment_id)
-    without = _state_at(w, [c for c in found if c.comment_id in sure])
+    without = _state_at(w, [c for c in found if c.comment_id in sure], held)
     if not unsure:
         return without
-    within = _state_at(w, [c for c in found if c.comment_id in sure or c.comment_id in unsure])
+    within = _state_at(w, [c for c in found if c.comment_id in sure or c.comment_id in unsure], held)
     return without if within == without else UNKNOWN
 
 
-def merged_warnings(
-    w: Any,
-    merged_at: Optional[str],
-    seen: Optional[Sequence[Authored]] = None,
-    entry_at: Optional[str] = None,
-    merge_sha: Optional[str] = None,
-) -> tuple[dict[str, Any], list[str]]:
+class Known(NamedTuple):
+    """マージを確かめたときに読み済みの値（突き合わせで読み直さない）。`merge_sha` はマージのコミット、`seen` はコメントの一覧、
+    `unbound` はこの実行が結び付けを書けないままマージされたと確かめたか（コメントを読めなくても結果に残す）。"""
+
+    merge_sha: str = ""
+    seen: Optional[Sequence[Authored]] = None
+    unbound: bool = False
+
+
+def _unknown_both(outputs: dict[str, Any], notes: list[str], why: str) -> None:
+    outputs["config_drift"] = UNKNOWN
+    outputs["approval_revoked"] = UNKNOWN
+    notes.append(why)
+
+
+def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) -> Optional[tuple[dict[str, Any], list[str]]]:
     """マージ済みの PR の突き合わせの結果 `outputs`（`config_drift` は `drift`・`unknown` のときだけ、`approval_revoked` は取り消しなら真、
     確かめられなければ `unknown`、`entry_unbound` はマージされた項目に承認の結び付けが無いとき真）と、`summary` の末尾に書く注意の文。
 
-    `seen` は呼び手が読み済みのコメントの一覧（経路・方式・承認を同じ一覧で判定する。無ければ 1 回だけ読む）、`entry_at` はマージを見届けた
-    項目の追加時刻、`merge_sha` は読み済みのマージのコミット。マージされた項目を記録から特定できなければ、設定と承認のどちらも `unknown`。
-    コメントを読めなければ、承認の取り消しを載せず、その旨を注意に書く。"""
+    マージされた項目の追加の記録の経路が `self` でなければ（同じ承認で、キューの検査が照らせる構成で入れ直した）None（突き合わせない）。
+    マージされた項目を記録から特定できなければ、設定と承認のどちらも `unknown`。コメントを読めなければ、承認の取り消しを載せず、その旨を
+    注意に書く（この実行が結び付けを書けなかったと確かめていれば、`entry_unbound` と、承認の `unknown` を載せる）。"""
     outputs: dict[str, Any] = {}
     notes: list[str] = []
     try:
-        comments = list(seen) if seen is not None else w.hub.comments(w.pull.number)
+        comments = list(known.seen) if known.seen is not None else w.hub.comments(w.pull.number)
     except GitHubError:
+        if known.unbound:
+            outputs["entry_unbound"] = True
+            _unknown_both(outputs, notes, "マージされた項目に承認の結び付けが無く、コメントを読めず設定と承認を突き合わせられなかった")
+            return outputs, notes
         outputs["config_drift"] = UNKNOWN
         notes.append("マージ直前の設定が承認時と同じか確かめられなかった")
         notes.append("承認の取り消しを確かめられなかった（コメントを読めない）")
         return outputs, notes
-    records = merge_approval.queue_records_of(comments, w.viewer.account_id)
-    link = merged_link(records, w.bound.approval, entry_at)
+    link = merged_link(merge_approval.queue_records_of(comments, w.viewer.account_id), w.bound.approval)
+    if link is not None and link.enqueue.route != merge_method.SELF:
+        return None
     if link is not None and link.entry is None:
         outputs["entry_unbound"] = True
         notes.append("マージされた項目に承認の結び付けが無い")
     if link is None or link.entry is None:
-        outputs["config_drift"] = UNKNOWN
-        outputs["approval_revoked"] = UNKNOWN
-        notes.append("マージされた項目を投入の記録から特定できず、設定と承認を突き合わせられなかった")
+        _unknown_both(outputs, notes, "マージされた項目を投入の記録から特定できず、設定と承認を突き合わせられなかった")
         return outputs, notes
-    drift = config_drift(w, w.pull.number, link.enqueue.merge_method, merge_sha, link.entry.config)
+    drift = config_drift(w, w.pull.number, link.enqueue.merge_method, known.merge_sha, link.entry.config)
     if drift != SAME:
         outputs["config_drift"] = drift
         notes.append("マージ直前の設定が承認時と違う" if drift == DRIFT else "マージ直前の設定が承認時と同じか確かめられなかった")
@@ -200,23 +205,16 @@ def merged_warnings(
     return outputs, notes
 
 
-class Known(NamedTuple):
-    """マージを確かめたときに読み済みの値（突き合わせで読み直さない）。`merge_sha` はマージのコミット、`seen` はコメントの一覧、
-    `entry_at` はマージを見届けた項目の追加時刻（マージされた項目を記録から特定する）。"""
-
-    merge_sha: str = ""
-    seen: Optional[Sequence[Authored]] = None
-    entry_at: Optional[str] = None
-
-
 def merged_result(w: Any, merged_at: Optional[str], detail: str, how: str = "merged", known: Known = Known()) -> dict:
     """マージ済みの PR の結果。NDF だけで照らす経路（`w.route` が `SELF`）なら、`outputs.queue_check` と、設定・承認の突き合わせの警告を足す。
 
-    キューの検査の経路（`CHECKED`）は突き合わせず、これまでの結果のまま（`merged_warnings`）。`known` は読み済みの値（`Known`）。"""
+    キューの検査の経路（`CHECKED`）と、マージされた項目をキューの検査が照らせる構成で入れた（追加の記録の経路が `self` でない）ときは
+    突き合わせず、これまでの結果のまま（`merged_warnings`）。`known` は読み済みの値（`Known`）。"""
     plain = result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number, known.merge_sha), metrics={"merge": how})
-    if w.route != merge_method.SELF:
+    found = merged_warnings(w, merged_at, known) if w.route == merge_method.SELF else None
+    if found is None:
         return plain
-    outputs, notes = merged_warnings(w, merged_at, known.seen, known.entry_at, known.merge_sha)
+    outputs, notes = found
     return {
         **plain,
         "summary": plain["summary"] + (f"（{'・'.join(notes)}）" if notes else ""),
@@ -224,11 +222,13 @@ def merged_result(w: Any, merged_at: Optional[str], detail: str, how: str = "mer
     }
 
 
-def merged_now(w: Any, entry_at: Optional[str], detail: str) -> dict:
-    """外す途中でマージが確定した項目（追加時刻 `entry_at`）を、マージの時刻を読み直してマージ後の突き合わせへ渡す（NDF だけで照らす経路）。
-    マージは外す前の照会で確かめ済みなので、時刻を読めなくても突き合わせへ渡す（時刻が要る承認の判定は `unknown` になり得る）。"""
+def merged_now(w: Any, detail: str, unbound: bool = False) -> dict:
+    """外す途中でマージが確定した項目を、マージの時刻とマージのコミットを読み直してマージ後の突き合わせへ渡す（NDF だけで照らす経路）。
+    マージは外す前の照会で確かめ済みなので、読めなくても突き合わせへ渡す（時刻が要る承認の判定は `unknown` になり得る）。`unbound` は
+    この実行が結び付けを書けないままマージされたと確かめたか。"""
     try:
-        merged_at = release_config.read_pair_of(w.hub, w.pull).pull.merged_at
-    except (release_config.PairMoved, GitHubError):  # 時刻を読めなくても、設定はマージのコミットから照らせる
-        merged_at = None
-    return merged_result(w, merged_at, detail, known=Known(entry_at=entry_at))
+        state = release_config.read_pair_of(w.hub, w.pull).pull
+        merged_at, merge_sha = state.merged_at, state.merge_sha
+    except (release_config.PairMoved, GitHubError):  # 読めなくても、設定はマージのコミットを読み直して照らせる
+        merged_at, merge_sha = None, ""
+    return merged_result(w, merged_at, detail, known=Known(merge_sha, unbound=unbound))
