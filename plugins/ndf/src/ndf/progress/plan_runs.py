@@ -215,9 +215,10 @@ def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default:
     それが使われる）。単位の経路の起動は `units_invoke` が既定のときに足す。
     """
     review = values.get("review")
-    if not by_default or not run.pool_args or not isinstance(review, list):
+    pool = run.pool_args
+    if not by_default or not pool or not isinstance(review, list):
         return {}
-    return {"review": [*review, *run.pool_args]}
+    return {"review": [*review, *pool]}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------

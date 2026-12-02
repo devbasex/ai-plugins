@@ -473,14 +473,13 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
 def _review_command(project: Mapping[str, Any], base: str, run: StageRun) -> tuple[str, ...]:
     """単位の PR のレビューの起動。設定（`workflow.launch.review`）があればそれ、無ければ `--pr` を持たない既定の起動。
 
-    既定の起動だけに、区分の名前（`--round-pool`。`plan_runs.pool_name`）を足す。設定の起動は触らない（#5042）。"""
+    既定の起動だけに、区分の名前（`--round-pool`。`StageRun.pool_args`）を足す。設定の起動は触らない（#5042）。"""
     workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
     launch = workflow["launch"] if isinstance(workflow.get("launch"), Mapping) else {}
     held = launch["review"] if "review" in launch else None
     if isinstance(held, list) and held and all(isinstance(a, str) and a for a in held):
         return tuple(held)
-    name = plan_runs.pool_name(run)
-    return (*launch_scripts.review_command("impl", base), *(("--round-pool", name) if name else ()))
+    return (*launch_scripts.review_command("impl", base), *run.pool_args)
 
 
 def _watching(ctx: Context, ports: Ports, hub: github.GitHub) -> units_queue.Watching:
