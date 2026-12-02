@@ -185,19 +185,21 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
     # 書いた側の `options`・`PGOPTIONS` が読む先のスキーマを変えうる接続先は、同じスキーマを読めないので開かない（PR 5137 の r5-4）
     if not isinstance(url, str) or db.get("schema_pinned") is False:
         return None
-    sqlite = sqlite_path(url) is not None
+    sqlite = sqlite_path(url) is not None  # 読めない URL は make_url より先にここで断る
+    parsed = sa.engine.make_url(url)
+    pinned_alone = None if sqlite else _pg_pinned(parsed, {})
     if sqlite:
         # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
-        if not os.path.isabs(str(sa.engine.make_url(url).database)):
+        if not os.path.isabs(str(parsed.database)):
             return None
-    elif _pg_pinned(sa.engine.make_url(url), {}) is None:
+    elif pinned_alone is None:
         return None
-    elif "service" in sa.engine.make_url(url).query or environ.get("PGSERVICE") or environ.get("PGSERVICEFILE"):
+    elif "service" in parsed.query or environ.get("PGSERVICE") or environ.get("PGSERVICEFILE"):
         # サービスファイルは読む側の定義が書いた側と同じかを確かめられないので開かない（PR 5137 の r5-3）
         return None
     if db.get("exact") is True:
         # URL に無い項目を読む側の環境変数が補うなら、索引を書いた側と違う接続先・検証で開きうるので開かない（PR 5137 の r2-1）
-        if not sqlite and _pg_pinned(sa.engine.make_url(url), environ) != _pg_pinned(sa.engine.make_url(url), {}):
+        if not sqlite and _pg_pinned(parsed, environ) != pinned_alone:
             return None
         return url
     given = environ.get("NDF_PROGRESS_DB")
