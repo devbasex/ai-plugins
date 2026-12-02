@@ -359,7 +359,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、そのコピーの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
 | `test.lint_advisory_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる」 | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析が push を止める） |
-| `test.lint_ci_only_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「push の前に手元で打たず、CI だけで確かめる静的解析の suite の名前（#5007）。手元で打つと CI の結果より遅い suite を挙げる。挙げる前に、同じコマンドを打つ CI のジョブとステップが、ブランチやパスの絞り込みによらずどの PR でも動くことを確かめる。動かない PR があると、その PR ではこの検査が手元でも CI でも走らない。`kind` は `lint` のままで、cross-refactoring の検証は変わらない」。挙げる条件は設計書の決定 9 の「手元のほうが遅い検査を CI に任せる」にある | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析を push の前に打つ） |
+| `test.lint_ci_only_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「push の前に手元で打たず、CI だけで確かめる静的解析の suite の名前（#5007）。手元で打つと CI の結果より遅い suite を挙げる。挙げる前に、同じコマンドを打つ CI のジョブとステップが、ブランチやパスの絞り込みによらずどの PR でも動くことを確かめる。動かない PR があると、その PR ではこの検査が手元でも CI でも走らない。認証情報や公開してはいけない情報を見つける検査（このリポジトリの `repo-secrets-check`）は、push の後では間に合わないので挙げない。`kind` は `lint` のままで、cross-refactoring の検証は変わらない」。挙げる条件は設計書の決定 9 の「手元のほうが遅い検査を CI に任せる」にある | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析を push の前に打つ） |
 | `route.lint` | 上限の設定（`summary`・`seconds`・`margin`・`read_by: ["ndf.core.route.lint"]`）。どちらの項目も上限の設定の形に既にあり、`contracts/schemas/limits.schema.json` と `limits.Policy` は変えない | `contracts/limits/route.lint.json` | `seconds: 120`・`margin: 20` |
 
 ### 単体テストの観点
