@@ -5,10 +5,12 @@
 
 ## 地図
 
-依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
-Claude adaptor は既存の認証・観測・更新を再利用する。共通ラッパーは具体的CLIを import しない。
+この文書は、この設計で実装する変更を書く。「既存」と書いた処理だけが今のコードにある。
 
-| パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
+依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
+Claude adaptor は既存の認証・観測・更新を再利用する。この設計では、共通ラッパーは具体的CLIを import しない。
+
+| パス | 種類 | 担当する決定 | クラス・モジュール | 責務 | 変更する関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/adapters/relay_runtime_registry.py` | 新設 | 起動 | resolve | adaptor登録表 | resolve(runtime) |
@@ -35,7 +37,7 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 
 ## 起動と runtime の契約
 
-満たす決定: 1・4。要求 #5093 の条件1〜8。
+満たす決定: 決定 1（登録式 adaptor）・決定 4（非対応機能の明示）。要求 #5093 の条件1〜8。
 
 | 関数 | シグネチャ | 責務と出力 |
 | --- | --- | --- |
@@ -47,13 +49,13 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 | event | `(context: HookContext, ancestry) -> Optional[RuntimeEvent]` | 対象CLIのroot hookだけを共通事象へ翻訳。直接子と起動の証拠を付ける |
 | child | `(ancestry, wrapper_pid, expected_child) -> Optional[int]` | 最寄りの対象CLIがwrapper直接子かを判定。入れ子CLIを越えて探索しない |
 | _run | `(args: Namespace) -> int` | runtime解決→専用parse→同じWrapper経路。端末をfinallyで復元 |
-| wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略は既定登録IDから解決 |
+| wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略は既定のruntime（Claude）の登録IDから解決 |
 | _hub | `(args: Namespace) -> int` | runtimeをspawn要求へ渡す |
 | _spawn_admitted | 既存引数を保持 | runtimeを登録行へ加える。未指定旧行だけClaudeと読む |
 | restart | 既存引数を保持 | 旧子の終了を確認して登録済み会話を同runtimeで再開 |
 | spawn_env | 既存引数を保持 | 共通の起動情報とadaptorの環境を渡す |
 | listing | 既存引数を保持 | runtime・binding・能力の理由を表示 |
-| _start | 既存Launchを共通StartRequestへ変換 | UUIDをCLI会話IDと同一視せずadaptorへ渡す |
+| _start | 既存Launchを共通StartRequestへ変換 | relayが採番した起動IDのUUIDを、CLIが決める会話IDと同一視せずadaptorへ渡す |
 | _env_for | 会話IDをOptional[str]へ変更 | 未取得のIDを偽のUUIDで埋めず、起動IDを渡す |
 | _write_state / _recorded_transcript | 既存引数を保持 | bindingとadaptorの観測だけを表示・記録へ使う |
 | _launch_target / _rewake_plan | 既存引数を保持 | Claude固有の候補・hook設定はClaude adaptorへ渡す |
@@ -91,7 +93,7 @@ Claude互換・Codex profile・不正runtime・非対応能力・終了コード
 
 ## 会話の相関とイベント
 
-満たす決定: 2・3。要求 #5096 の条件1〜9。
+満たす決定: 決定 2（起動と会話の分離）・決定 3（未知を保つ）。要求 #5096 の条件1〜9。
 
 | 関数 | シグネチャ | 責務 |
 | --- | --- | --- |
@@ -104,12 +106,12 @@ Claude互換・Codex profile・不正runtime・非対応能力・終了コード
 | relay_mark.check | 既存Context | Stopの完了と背景の既知/未知を正規化。未知を0にしない |
 | hooks.main.run_entry | 既存引数を保持 | SessionStart/Stop/SessionEndの相関イベントを渡す |
 
-Codex hookの child_pid は入力JSONから捏造しない。no-daemon構成でhookプロセスの祖先を `psutil` で調べる。
-最も近い対象CLIがwrapper直下のCLIで、起動IDが一致したrootイベントだけを受ける。入れ子の対象CLIを越えて探索しない。
+Codex hookの child_pid は入力JSONから推測しない。no-daemon構成（`--no-daemon` を付けたローカル起動）でhookプロセスの祖先を `psutil` で調べる。
+最も近い対象CLIがwrapper直下のCLIで、起動IDが一致したrootイベント（入れ子でない最上位の会話の事象）だけを受ける。入れ子の対象CLIを越えて探索しない。
 spawn前に来たイベントは履歴へ置き、親がPIDを確定した後に照合する。イベントの時刻だけで相関を決めない。
 root会話を区別できない構成はbinding未確定として実装の受入を失敗にし、方式を見直す。
 
-引継ぎでは、登録した会話が出した既存 next.json の起動IDと会話IDを照合する。
+引継ぎとは、登録した会話が既存 next.json に残した次の指示を、新しい会話で一度だけ実行することである。使う前に、next.json の起動IDと会話IDを登録した会話と照合する。
 処理済みの継続入力は起動ID・会話ID・nextの内容のハッシュをキーに consumed-next.json へ原子的に記録し、同じ入力を2回起動しない。
 同じ会話へのresumeと新しい会話への引継ぎはStartRequestの種類で区別する。新会話のbinding確定後に処理済みを確定する。
 spawn失敗時は未消費のまま失敗を記録して再試行可能にし、起動したか不明なら自動再試行せず重複を防ぐ。
