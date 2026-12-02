@@ -813,7 +813,7 @@ def removal_total(records: QueueRecords, approval: int, also: Sequence[str] = ()
 
 def _confirms(intent: Optional[QueueIntent], found: QueueResult) -> bool:
     """除外の結果 `found` が、意図 `intent` の項目を外せたと確かめるか（結果が `removed` で、意図の追加時刻と応答の追加時刻が同じ）。
-    自己外しの集計（`removal_total`）と入れ直しの分類（`_self_removal`）が共有する照合。"""
+    自己外しの集計（`removal_total`）と入れ直しの分類（`_self_removal`）が共有する判定。"""
     return (
         intent is not None
         and found.result == REMOVED
