@@ -282,7 +282,7 @@ experimental/ndf/
 
 - `collect`
   - 事前条件: `root` は 1 つの clone の `.ndf/cross-review` の置き場である。ai-plugins と nd-factory の状態ファイルは、それぞれの clone の別の置き場にあるので、1 回の呼び出しでは片方しか読まない
-  - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。状態ファイルが読めない PR は組に入れず、その件数を `skipped` に入れる。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
+  - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。状態ファイルが読めない PR は組に入れず、その件数を `skipped` に入れる。読めない PR には、JSON として読めない記録（`store.read_object` の `StateBroken`）に加え、JSON として読めても進みを復元できない記録（`store.progress_broken` が理由を返すもの。`rounds` が並びでない、ラウンドの並びに `null` が入りラウンドの番号が 1 から続かない、など）も入れる。`progress_broken` は副作用の無い検査なので、`collect` が読み取りの後に呼び、理由を返した PR を数えずに次のファイルへ進む。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
   - 副作用: 状態ファイルを読むだけで、ロックを取らず書かない
 - `main`
   - 引数: 置き場のパスを 1 つ以上受け取る（例: ai-plugins の clone の `.ndf/cross-review` と nd-factory の clone の `.ndf/cross-review`）
@@ -294,7 +294,7 @@ experimental/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `collect` | 状態ファイルが壊れている・辞書でない | 書き込み中の記録・手での編集 | `store.read_object`（`StateBroken`） | その PR を数えずに続け、件数を `Collected.skipped` に足して返す | `main` が合算した件数を標準出力の表に載せる。どの PR を数えなかったかは、パスを標準エラーへ出す。終了コード 0 | 読むだけなので後始末は無い。何度でも打てる |
+| `collect` | 状態ファイルが壊れている・辞書でない、または JSON として読めてもラウンドの記録が壊れている（`rounds` が辞書、ラウンドの並びに `null` が入るなど） | 書き込み中の記録・手での編集 | `store.read_object`（`StateBroken`）と、その後の `store.progress_broken`（理由を返す） | その PR を数えずに次のファイルへ進み、件数を `Collected.skipped` に足して返す | `main` が合算した件数を標準出力の表に載せる。どの PR を数えなかったかは、パスを標準エラーへ出す。終了コード 0 | 読むだけなので後始末は無い。何度でも打てる |
 | `main` | 渡した置き場のどれかが無い・置き場が 1 つも渡されない | 引数の誤り | `main` | 止める（ほかの置き場も読まない） | 標準エラーへ無かったパスの文。終了コード 2 | 再実行できる |
 | `percentile` | `values` が空 | 組が 0 件 | `percentile` の入口 | 呼び出し元へ返す（`ValueError`）。`main` が件数 0 を先に判定し、呼ばずに「該当なし」を出す | — | — |
 
@@ -308,7 +308,7 @@ experimental/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `collect` | `store.read_object`・`rounds_decide.kind_of`・`rounds_decide.pool_of` | `rg "def read_object\|def kind_of\|def pool_of" plugins/ndf/src/ndf/domains/crossreview` で読んだ | 使う。状態ファイルの読み方と種類・区分の見分け方を二重に持たない |
+| `collect` | `store.read_object`・`store.progress_broken`・`rounds_decide.kind_of`・`rounds_decide.pool_of` | `rg "def read_object\|def progress_broken\|def kind_of\|def pool_of" plugins/ndf/src/ndf/domains/crossreview` で読んだ | 使う。状態ファイルの読み方・壊れた記録の見分け方・種類と区分の見分け方を二重に持たない |
 | `percentile` | `statistics.quantiles` | 2026-12-02 に `python3 -c "import statistics; print(statistics.quantiles([1,2,3,4,5,6,9], n=10, method='inclusive'))"` を打った。結果は `[1.6, 2.2, 2.8, 3.4, 4.0, 4.6, 5.2, 5.8, 7.2]` | 使えない。小数で返り、記録にない値になる。契約の整数にそのまま書けない |
 | `main` | 実験版 `mvv_replay.py` の引数の読み方 | `rg "argparse" experimental/ndf/mvv_replay.py` で読んだ | 同じ `argparse` の形にそろえる。共通の部品としては切り出さない（単体の補助のため） |
 
@@ -318,6 +318,6 @@ experimental/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `collect` | 設計側・実装側・区分付きの組を、設計書の「数えたもの」の表のとおり数える | `.carried-` の複製を除く。`kind` 無しを通常に数える | 壊れた状態ファイルを数えず、`skipped` にその件数が入り、パスが標準エラーへ出る |
+| `collect` | 設計側・実装側・区分付きの組を、設計書の「数えたもの」の表のとおり数える | `.carried-` の複製を除く。`kind` 無しを通常に数える | 壊れた状態ファイルを数えず、`skipped` にその件数が入り、パスが標準エラーへ出る。JSON として読めても `rounds` が辞書の記録と、ラウンドの並びに `null` が入った記録も、止まらずに `skipped` に入る |
 | `percentile` | 設計書の累積の表と同じ値（設計側 90 パーセンタイルが 6） | 件数 1・`q` がちょうど順位の境にある | 空で `ValueError` |
 | `main` | 規則の結果の表が出る。2 つの置き場（作り物の ai-plugins と nd-factory）を渡すと、件数と延長ラウンドの 90 パーセンタイルが、2 つを結合した標本の値になる | 件数が 30 未満の側は据え置きと出る。片方の置き場だけでは 30 未満で、2 つを合わせると 30 以上になる標本で、延長ラウンドの規則が合わせた件数で判定される | 渡した置き場のどれかが無いと終了コード 2。2 つの置き場に壊れた状態ファイルを 1 件ずつ置くと、表の「記録が読めず数えなかった PR」が 2 になる |
