@@ -1,6 +1,6 @@
 {
   "summary": "push の前に打つ静的解析の suite 1 本ごとの手元の上限（秒。#5007。test.lint_suite_seconds で上書きできる）",
-  "count": 120,
+  "seconds": 120,
   "read_by": [
     "ndf.testing.means"
   ]

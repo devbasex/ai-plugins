@@ -129,7 +129,7 @@ LINT_POLICY = "route.lint"
 def lint_suite_limit(project: Mapping[str, Any]) -> float:
     """静的解析の suite 1 本ごとの上限の秒。設定の上書きが無ければ既定（120 秒。#5007 の決定 4）。"""
     override = lint_suite_seconds(project)
-    return override if override is not None else limits.value(LINT_POLICY, "count")
+    return override if override is not None else limits.seconds(LINT_POLICY)
 
 
 def lint_advisory_suites(project: Mapping[str, Any]) -> frozenset[str]:
