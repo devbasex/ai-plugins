@@ -177,7 +177,8 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
     `environ` は索引を読むプロセス（頼む側）の環境である。相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので
     開かない。ホストか DB 名の無い PostgreSQL は、計画を起動した側で決まらなかった接続先なので開かない。`exact` が真なら
     `db["url"]` をそのまま返す。ただし PostgreSQL で、URL に無い項目（`PGHOSTADDR`・`PGSSLMODE` など）を `environ` が補うなら、
-    libpq が索引と違う接続先・検証で開くので None。偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い、除いた値が `db["url"]` と同じで、
+    libpq が索引と違う接続先・検証で開くので None。URL のクエリに `service` があるか、`environ` に `PGSERVICE`・`PGSERVICEFILE`
+    がある PostgreSQL は、libpq が読む側のサービスファイルから補う値を確かめられないので、`exact` の真偽によらず None。偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い、除いた値が `db["url"]` と同じで、
     除いたキーがどれも `PG_SAFE_DROP` にある（サーバーの検証を弱めない）ときだけ、補った値（認証情報を含む）を返す。
     """
     url = db.get("url")
@@ -190,6 +191,9 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
         if not os.path.isabs(str(sa.engine.make_url(url).database)):
             return None
     elif _pg_pinned(sa.engine.make_url(url), {}) is None:
+        return None
+    elif "service" in sa.engine.make_url(url).query or environ.get("PGSERVICE") or environ.get("PGSERVICEFILE"):
+        # サービスファイルは読む側の定義が書いた側と同じかを確かめられないので開かない（PR 5137 の r5-3）
         return None
     if db.get("exact") is True:
         # URL に無い項目を読む側の環境変数が補うなら、索引を書いた側と違う接続先・検証で開きうるので開かない（PR 5137 の r2-1）

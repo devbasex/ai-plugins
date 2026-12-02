@@ -471,3 +471,22 @@ def test_indexed_url_refuses_an_exact_url_the_readers_environment_would_fill():
     # 索引が既に持つ項目は URL が勝つので、読む側の環境変数があっても開く
     pinned = store.index_url("postgresql://u@h:1/db?sslmode=verify-full", {})
     assert store.indexed_url(pinned, {"PGSSLMODE": "disable", "PGPORT": "6432"}) == pinned["url"]
+
+
+@pytest.mark.parametrize(
+    "url, environ",
+    [
+        ("postgresql://u@h:1/db?service=main", {}),
+        ("postgresql://u@h:1/db?service=main", {"PGSERVICEFILE": "/home/u/.pg_service.conf"}),
+        ("postgresql://u@h:1/db?sslmode=verify-full", {"PGSERVICE": "main"}),
+        ("postgresql://u@h:1/db?sslmode=verify-full", {"PGSERVICEFILE": "/home/u/.pg_service.conf"}),
+    ],
+)
+def test_indexed_url_refuses_a_postgresql_url_that_reads_a_service_file(url, environ):
+    """サービスファイルは読む側の定義が索引を書いた側と同じかを確かめられない。libpq がそこから接続先や検証を補うと、
+    索引と違うサーバーへ認証情報を送りうるので、`exact` の真偽によらず開かない（PR 5137 の r5-3）。"""
+    exact = store.index_url(url, {})
+    assert store.indexed_url(exact, environ) is None
+    hidden = store.index_url(url.replace("u@", "u:pw@"), {})
+    assert hidden["exact"] is False
+    assert store.indexed_url(hidden, {"NDF_PROGRESS_DB": url.replace("u@", "u:pw@"), **environ}) is None

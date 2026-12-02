@@ -340,7 +340,11 @@ def _spawn_admitted(
         return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
     # 頼む側が名前を読めなければ、どの登録が実行中の行を持つか分からない。登録簿にある名前は席と起動引数を置き換えない（PR 5137 の r1-1）
     if not replacing and req.get("held_unknown") is True and name in entries:
-        why = f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。`ndf relay restart {name}` で起動し直す"
+        # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
+        why = (
+            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。作業を続けるなら計画の再開の手順（`ndf lanes`）を使う。"
+            f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
+        )
         return Outcome(False, why, "refused")
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
