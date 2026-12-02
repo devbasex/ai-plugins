@@ -195,7 +195,7 @@ class _Enqueuer:
             mine = self.comment = Publisher(w.hub).comment(w.pull.number, body).comment_id
         except GitHubError as exc:
             return MergeOutcome(False, _UNRECORDED, f"#{w.pull.number} のキューへの追加の記録を書けない（追加しない）: {exc}", head)
-        records = merge_approval.queue_records_of(w.hub.comments(w.pull.number), w.viewer.account_id)
+        _, records = queue_records(w)
         valid = merge_approval.valid_enqueues(records, w.bound.approval)
         if mine not in {e.comment_id for e in valid}:
             return MergeOutcome(False, _OTHER, f"#{w.pull.number} は同じ承認の別のコマンドがキューへ追加する", head)
@@ -281,8 +281,7 @@ def merge_bound(w: Waiting, pair: release_config.ConfigPair) -> dict:
         return _no_expire(w)
     if w.route == merge_method.SELF:
         return merge_self(w, pair)
-    seen = w.hub.comments(w.pull.number)
-    records = merge_approval.queue_records_of(seen, w.viewer.account_id)
+    _, records = queue_records(w)
     if pair.pull.in_queue:
         entry_at = pair.pull.enqueued_at
         bound = merge_approval.entry_binding(records, entry_at)
