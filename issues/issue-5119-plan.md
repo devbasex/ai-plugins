@@ -119,7 +119,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | 最も集中する `release_assemble.py`（901 行）を触るのは 7 タスク中 3 つで、テストが 77 件ある（`test_plan_release_assemble.py` 55 件・`test_plan_release_settle.py` 22 件）。`assemble.py`（1000 行）と `cli.py`（986 行）は 7 タスク中 2 つで、テストが 47 件ある。触る関数は詳細設計書で名前まで決まっている |
+| 実装の前（プレリファクタリング） | しない | 最も集中する `release_assemble.py`（901 行）を触るのは 7 タスク中 3 つで、テストが 77 件ある（`test_plan_release_assemble.py` 55 件・`test_plan_release_settle.py` 22 件）。`assemble.py`（1000 行）と `cli.py`（986 行）は 7 タスク中 2 つで、テストが 47 件ある。触る関数は詳細設計書で名前まで決まっている |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `release_assemble.py` の組み立ての手と承認の後の手の分け方、`release_ports.py` の照会の重なり | 3 つの単位が `release_assemble.py` に関数を足し、1,300 行を超える見込みである。PR の照会（`pull`・`open_pulls`・`reaches`）が組み立てと承認の後の両方に増える |
 

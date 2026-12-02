@@ -35,7 +35,12 @@ plugins/ndf/
             └── release_ports.py       # 組み立ての外部呼び出し
 ```
 
-依存の向き: `progress/plan/release_assemble.py` は `release_ports.py` が作る口（`Ports`）だけを通して外を呼び、`release_ports.py` は `domains/release`（`names_decide`・`assemble` の公開関数）と GitHub の窓口を呼ぶ。`domains/release` の中は `cli.py` → `assemble.py` → `units.py`・`gather.py` → `names_decide.py`・`included_decide.py` の一方向で、`domains/release` から `progress` へは向かない。`gate/release.py` は計画の記録（`progress.plan`）を読み書きするだけで、`release_assemble.py` を呼ばない。循環は無い。要素の間の関係は設計書の「構成要素」の図にある。
+依存の向きは次のとおりで、循環は無い。要素の間の関係は設計書の「構成要素」の図にある。
+
+- `progress/plan/release_assemble.py` は、`release_ports.py` が作るポート（`Ports`）だけを通して外を呼ぶ
+- `release_ports.py` は、`domains/release`（`names_decide`・`assemble` の公開関数）と GitHub の窓口を呼ぶ
+- `domains/release` の中は `cli.py` → `assemble.py` → `units.py`・`gather.py` → `names_decide.py`・`included_decide.py` の一方向である。`domains/release` から `progress` へは向かない
+- `gate/release.py` は計画の記録（`progress.plan`）を読み書きするだけで、`release_assemble.py` を呼ばない
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +62,10 @@ plugins/ndf/
 | `plugins/ndf/skills/release/references/release-workflow.md` | 変更 | 写し済みのテンプレートに `prs` を足す移行の手順を書き足す | — | 文書 | — |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 変更 | 「まとめたリリース」に、スプリントの PR を入れて組むことと、まとめの PR を書き足す | — | 文書 | — |
 
-テストは `plugins/ndf/tests/domains/release/` の `test_release_assemble.py`・`test_release_materials.py`・`test_release_names.py` と、`plugins/ndf/tests/progress/` の `test_plan_release_assemble.py`・`test_plan_release_settle.py`・`test_plan_release_ports.py`・`test_plan_run_release.py` に足す。
+テストは次のファイルに足す。
+
+- `plugins/ndf/tests/domains/release/` の `test_release_assemble.py`・`test_release_materials.py`・`test_release_names.py`
+- `plugins/ndf/tests/progress/` の `test_plan_release_assemble.py`・`test_plan_release_settle.py`・`test_plan_release_ports.py`・`test_plan_run_release.py`
 
 ## CD の workflow の組み立て
 
@@ -202,6 +210,12 @@ plugins/ndf/
 - `included_commits`
   - 事後条件: まとめの PR か版上げの PR を本番ブランチへ入れたマージは、それ自体の番号を数えず、中のスプリントの PR の番号を数える。スプリントの PR を 1 本ずつ main へ入れたときと同じ番号の集合になる
 
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bundle_branch` | 番号が空 | 呼び手の誤り | 関数の入口 | 止める（`ValueError`） | 呼び手の結果に載る | 呼び手を直す |
+
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
@@ -209,12 +223,6 @@ plugins/ndf/
 | `BUNDLE_BRANCH` | 定数 | `names_decide.py` | `"release/bundle-{numbers}"`（設定では変えない。設計書の決定 4） |
 | `PULL_MERGE_SUBJECT` | 定数 | `included_decide.py` | `"Merge pull request #{number} from {owner}/{branch}"`。`_MERGE` の正規表現と同じ所に置き、件名の形を 1 か所に持つ |
 | `BUNDLE_TITLE` | 定数 | `included_decide.py` | `"Bundle: {numbers}"`（`numbers` は `#12, #34` の形）。`_NOT_INCLUDED_TITLES` に足し、squash で入った場合も番号を数えない |
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `bundle_branch` | 番号が空 | 呼び手の誤り | 関数の入口 | 止める（`ValueError`） | 呼び手の結果に載る | 呼び手を直す |
 
 ### 既存の部品の再利用
 
@@ -253,7 +261,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・3・4・5・6、受け入れ条件 1・5・7・8・9・10、不変条件 I2・I3・I6・I7
 
-この構成要素は、判断だけの関数（外を呼ばない）と、記録を書く・口を呼ぶ関数に分ける。判断だけの関数は単体テストで条件の組み合わせを縛る。
+この構成要素は、判断だけの関数（外を呼ばない）と、記録を書く・ポートを呼ぶ関数に分ける。判断だけの関数は単体テストで条件の組み合わせを縛る。
 
 ### 関数の仕様
 
@@ -270,7 +278,7 @@ plugins/ndf/
 | `phase` | `release_assemble.py` | 変更 | シグネチャは変えない | 開始の記録の並びのリクエストがすべて結果を持てば、その世代を組み立て中と見なさない |
 | `next_assembly` | `release_assemble.py` | 変更 | シグネチャは変えない | `seen` の `moved`（組み立ての実行が PR を作らずに終わった後、動いた PR か入らなかった古いリクエストがある）で `restart` を返す |
 | `next_settle` | `release_assemble.py` | 変更 | シグネチャは変えない | `seen` に `moved`・`landed`（3 つの語）・`dequeued`・`stale`・`attempts`・`limit` を足し、`withdraw` と打ち直しを決める |
-| `Ports` | `release_assemble.py` | 変更 | フィールド `open_pulls`・`in_queue`・`dequeued_after`・`reaches`・`workflow_inputs`・`bundle_version`・`now` を足す | 外を呼ぶ口を足す（中身は「組み立ての外部呼び出し」） |
+| `Ports` | `release_assemble.py` | 変更 | フィールド `open_pulls`・`in_queue`・`dequeued_after`・`reaches`・`workflow_inputs`・`bundle_version`・`now` を足す | 外を呼ぶポートを足す（中身は「組み立ての外部呼び出し」） |
 | `_pulls_of` | `release_assemble.py` | 新設 | `def _pulls_of(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: Ports) -> dict[int, Optional[Mapping[str, Any]]]` | まとめたリクエストのスプリントの PR を、PR ごとに 1 回だけ照会する |
 | `_return_requests` | `release_assemble.py` | 新設 | `def _return_requests(conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lanes, returned: Mapping[str, str]) -> None` | リクエストごとに `release_recorded`（`result` が `returned`・`reason`）を書き、レーンの行へ回答 `returned` を載せる |
 | `_write_started` | `release_assemble.py` | 変更 | `def _write_started(spec: Mapping[str, Any], batch: list[str], after: int, bundle: Bundle) -> Optional[dict[str, Any]]` | 同じ排他の中で `bundle.returned` を書き、`bundle.kept` を並びに、`bundle.prs` を中身の `prs` に持つ開始の記録を書く |
@@ -312,7 +320,7 @@ plugins/ndf/
 | `_withdraw` | ブランチを消せない | 人が積んだコミット・権限 | `cleanup_bump` | `release_leftover` を開いて `release_ready` を閉じる（却下と同じ） | `release_leftover` | 人がブランチを片付けて閉じる |
 | `_start` | `bundle.kept` が空 | まとめたリクエストがすべて出し直し | `bundle_of` の結果 | `returned` だけを書いて開始の記録を書かない | レーンへ `returned` が届く | レーンが出し直すと次の組み立て |
 | `_restart` | 照会し直しても動いた PR も古いリクエストも無い | 組み立てが別の理由で失敗した | `next_assembly` の `seen` | これまでどおり `_assembled_without_pr`（`release_stuck`） | `release_stuck` | 人が閉じると組み直す |
-| `_settle_seen` | 照会の失敗 | GitHub の一時的な失敗 | 各口の `PortError` | 呼び出し元へ返す。`landing` は `unknown` にしない（観測ごと打ち直す） | 耐久ワークフローの `errors`。続けば `give_up_settle` が `release_waiting` を開く | 次の観測で打ち直す |
+| `_settle_seen` | 照会の失敗 | GitHub の一時的な失敗 | 各ポートの `PortError` | 呼び出し元へ返す。`landing` は `unknown` にしない（観測ごと打ち直す） | 耐久ワークフローの `errors`。続けば `give_up_settle` が `release_waiting` を開く | 次の観測で打ち直す |
 | `_dispatch_merge` | 起動の要求を GitHub が断る | 一時的な失敗・定義に無い入力 | `ports.dispatch` の `PortError` | 記録は書いてあるので止めない。起動未成立として `overdue` の後に打ち直す | 結果は `ok`。`detail` に断られたこと | `attempt` の上限まで打ち直す |
 | `_dispatch_merge` | workflow のファイルを読めない | 一時的な失敗 | `ports.workflow_inputs` の `PortError` | 呼び出し元へ返す（記録も起動もしない） | 耐久ワークフローの `errors` | 次の観測で打ち直す |
 | `advance_settle` | `not_landed` で上限に達した・証跡が古い・起動の後に除外のイベント | 人の判断が要る状態 | `next_settle` | 止める | `release_stuck`（`step` が `merge`）。中身は `_merge_stuck` の値だけ | 人が閉じると、起動の記録が無効になってマージを起動し直す（これまでと同じ） |
@@ -447,7 +455,7 @@ plugins/ndf/
 | `_Real.workflow_inputs` | `release_ports.py` | 新設 | `def workflow_inputs(self) -> frozenset[str]` | 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前 |
 | `_Real.bundle_version` | `release_ports.py` | 新設 | `def bundle_version(self, number: int) -> Optional[dict[str, Any]]` | 入ったまとめの PR の反映のコミットで、代表の単位のバージョンを読む。入っていなければ None |
 | `_Real.now` | `release_ports.py` | 新設 | `def now(self) -> str` | 手元の時計の今（`_now`）。起動の記録を送る前に書くために使う |
-| `real_ports` | `release_ports.py` | 変更 | シグネチャは変えない | 足した口を `Ports` へ渡す |
+| `real_ports` | `release_ports.py` | 変更 | シグネチャは変えない | 足したポートを `Ports` へ渡す |
 
 - `workflow_inputs`
   - 副作用: GitHub の REST（`contents/<release.cd.workflow>?ref=<本番ブランチ>`）1 回。YAML を `yaml.safe_load` で読み、`on`（YAML 1.1 で真偽値に読まれる `True` のキーも見る）の `workflow_dispatch.inputs` のキーを返す
@@ -460,7 +468,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 足したすべての口 | GitHub の照会の失敗 | 一時的な失敗・権限 | `_github_failure` | `PortError` で呼び出し元へ返す | 耐久ワークフローの `errors` | 次の観測で打ち直す |
+| 足したすべてのポート | GitHub の照会の失敗 | 一時的な失敗・権限 | `_github_failure` | `PortError` で呼び出し元へ返す | 耐久ワークフローの `errors` | 次の観測で打ち直す |
 | `workflow_inputs` | ファイルが無い・YAML として読めない | 設定の誤り | `yaml.YAMLError`・HTTP 404 | `PortError` で返す | 同上。続けば `release_waiting` か `release_stuck` | 設定を直せば進む |
 | `bundle_version` | 保存先にバージョンが無い | 保存先の設定の誤り | 保存先の `read` が None | `PortError` で返す | 同上 | 設定を直せば進む |
 | `reaches` | 比べるコミットが GitHub に無い（HTTP 404） | 消されたブランチだけにあったコミット | `hub.compare_contains` | 偽を返す（辿れない） | `verdict_of` が `returned` にする | レーンが出し直す |
