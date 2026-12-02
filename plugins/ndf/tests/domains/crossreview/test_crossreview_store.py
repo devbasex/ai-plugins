@@ -520,17 +520,22 @@ def test_issue_4850_10_pending_record_gets_its_kind_from_the_rounds_before_it(do
     assert all(r["kind"] == "normal" and "last" not in r for r in rounds)
 
 
-@pytest.mark.parametrize(("entry", "design"), [("run", True), ("report", False)])
+@pytest.mark.parametrize(
+    ("entry", "design", "done", "last"),
+    [("run", True, 2, True), ("report", False, 2, False), ("report", False, 3, True)],
+)
 def test_issue_5120_migration_keeps_the_legacy_limit_when_the_new_default_is_raised(
-    repos: Repos, tmp_path: Path, monkeypatch, entry: str, design: bool
+    repos: Repos, tmp_path: Path, monkeypatch, entry: str, design: bool, done: int, last: bool
 ) -> None:
-    """旧い設計 PR の第 3 ラウンドの判定待ちは、新規のレビューの既定を上げても、移行用の上限（`run` の設計 PR は設計用、`report` は
-    ほか）で決めた種類と `last` のまま移る（#5120。上げた既定で移すと、旧版で止まった判定待ちが別の種類になる）。"""
-    rounds = [_old_round(1), _old_round(2)]
-    _legacy(repos.main, "g0/cross-review", rounds=rounds, pending_review={"record": {"round": 3}})
-    want_rounds, want = [dict(r) for r in rounds], {"round": 3}
+    """旧い状態の判定待ちは、新規のレビューの既定を上げても、移行用の上限（`run` の設計 PR は設計用、`report` は
+    ほか）で決めた種類と `last` のまま移る（#5120。上げた既定で移すと、旧版で止まった判定待ちが別の種類になる）。
+    `report` の第 4 ラウンドは旧上限に当たるので `last` が付く（上げた既定で移すと落ちる）。"""
+    rounds = [_old_round(n + 1) for n in range(done)]
+    _legacy(repos.main, "g0/cross-review", rounds=rounds, pending_review={"record": {"round": done + 1}})
+    want_rounds, want = [dict(r) for r in rounds], {"round": done + 1}
     legacy = int(contract_limits.value("cross-review.legacy-max-rounds" + (".design" if design else ""), "count"))
     rd.normalize_legacy(want_rounds, want, legacy)
+    assert want.get("last", False) is last
     # 新規のレビューの既定（Task 5 で上がる値）を、どれも大きく差し替える
     real = contract_limits.value
     raised = {crs.DESIGN_MAX_ROUNDS, crs.MAX_ROUNDS}
