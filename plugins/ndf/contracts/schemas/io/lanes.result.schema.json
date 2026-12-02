@@ -268,6 +268,17 @@
             "type": "integer"
           },
           "description": "一覧から外した課題（idle show）"
+        },
+        "unreadable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "読めない計画（seats）。<作業ディレクトリ>:<計画の名前>"
+        },
+        "legacy": {
+          "type": "integer",
+          "description": "バージョン 1 の索引の計画の件数（seats）。開かずに unreadable に載る"
         }
       }
     },
@@ -281,6 +292,10 @@
           "lane": {
             "type": "string",
             "description": "レーンの名前（status）"
+          },
+          "name": {
+            "type": "string",
+            "description": "実行中の行を持つレーンのラッパーの名前（seats）"
           },
           "state": {
             "type": [

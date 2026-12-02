@@ -23,7 +23,7 @@ class Pending(NamedTuple):
 
 def read(plugin_root: Path, timeout: float, runner: Any = subprocess.run) -> Pending:
     """`ndf plan pending` を打って一覧を読む。"""
-    got = subcommand.call(plugin_root, ["plan", "pending"], timeout, runner)
+    got = subcommand.call(subcommand.bin_head(plugin_root), ["plan", "pending"], timeout, runner)
     if got.result is None:
         return Pending(None, got.note)
     items = got.result.get("items")

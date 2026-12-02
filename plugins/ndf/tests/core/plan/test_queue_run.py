@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.cli import ndf_command
+from ndf.child_command import ndf_command
 from ndf.core.plan import model, queue_run
 
 
