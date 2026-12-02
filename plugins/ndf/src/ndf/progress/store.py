@@ -521,7 +521,8 @@ def _sqlite_existing(url: str, root: Path, stack: ExitStack, deadline: Optional[
     共有で待たずに取る。排他で持たれていれば（戻しの最中）`StoreInUse`。"""
     path = sqlite_path(url)
     assert path is not None
-    if read_only and not path.is_file():
+    # 読み取り専用は、実ファイルも保存先のロック（state.lock）も無ければ作らずに断る（PR 5080 の r4-5）
+    if read_only and not (path.is_file() and durable_locks.store_lock_path(root).is_file()):
         raise StoreNotReady(NOT_READY)
     held = durable.hold_existing_store(root, keep=keep, wait=False) if read_only else _hold_writes(root, keep, deadline is None)
     if not isinstance(held, bool):

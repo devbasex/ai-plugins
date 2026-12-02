@@ -84,7 +84,8 @@ PG_QUERY_KEYS = frozenset(key for _, key, _, _ in PG_PINNED) | frozenset(key for
 
 # 索引から除いても、接続先とサーバーの検証が変わらないクエリのキー（秘密・クライアント側の設定・接続の調整）。
 # これと PG_QUERY_KEYS のどちらにも無いキーを持つ `NDF_PROGRESS_DB` は、検証を弱めないと確かめられないので開かない
-PG_SAFE_DROP = frozenset(durable_locks.pg_connect_args("")) | frozenset(
+# `options` は `search_path` などで読む先を変えうるので数えない（PR 5080 の r5-1）
+PG_SAFE_DROP = frozenset(durable_locks.pg_connect_args("")) - {"options"} | frozenset(
     {
         "password",
         "passfile",

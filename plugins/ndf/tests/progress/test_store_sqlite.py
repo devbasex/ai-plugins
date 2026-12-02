@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 
 from ndf.contracts import limits
-from ndf.core import durable
+from ndf.core import durable, durable_locks
 from ndf.progress import backup, model, store
 
 T0 = datetime(2026, 11, 14, 0, 0, tzinfo=UTC)
@@ -240,6 +240,15 @@ def test_indexed_url_takes_the_variable_only_when_it_names_the_same_db():
     assert store.indexed_url(db, {}) is None
 
 
+def test_indexed_url_refuses_a_variable_with_options():
+    """`options` は `search_path` などで読む先を変えうるので、外してよいキーに数えない（PR 5080 の r5-1）。"""
+    db = store.index_url("postgresql://u:pw@h:1/db", {})
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h:1/db?options=-csearch_path%3Dother"}) is None
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u:pw@h:1/db?application_name=a"}) == (
+        "postgresql://u:pw@h:1/db?application_name=a"
+    )
+
+
 def test_indexed_url_does_not_weaken_the_server_check_of_the_launch():
     """起動側のサーバーの検証（`sslmode=verify-full` など）を索引に残し、読む側の値が同じときだけ開く（PR 5080 の r4-2）。"""
     db = store.index_url("postgresql://u:pw@h:1/db", {"PGSSLMODE": "verify-full", "PGSSLROOTCERT": "/ca.pem"})
@@ -360,6 +369,16 @@ def test_read_only_without_the_lock_file_stops_without_creating_it(root):
     """DB の実ファイルはあってもロックのファイルが無ければ、読み取り専用はロックのファイルを作らずに断る（PR 5080 の r3-5）。"""
     url = _ready(root)
     lock = Path(f"{store.sqlite_path(url)}{durable.LOCK_SUFFIX}")
+    lock.unlink()
+    with pytest.raises(store.StoreNotReady):
+        store.open_existing(url, root, read_only=True)
+    assert not lock.exists()
+
+
+def test_read_only_without_the_store_lock_stops_without_creating_it(root):
+    """保存先のロック（`state.lock`）が無ければ、読み取り専用はそれも作らずに断る（PR 5080 の r4-5）。"""
+    url = _ready(root)
+    lock = durable_locks.store_lock_path(root)
     lock.unlink()
     with pytest.raises(store.StoreNotReady):
         store.open_existing(url, root, read_only=True)
