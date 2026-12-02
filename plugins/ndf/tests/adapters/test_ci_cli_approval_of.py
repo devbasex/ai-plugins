@@ -72,7 +72,7 @@ def _wire(
         calls.cd_stale.append((now, seen))
         return SimpleNamespace(detail=old) if old is not None else None
 
-    def approved_by(args, hub, pull, target, verdict, seen):
+    def approved_by(args, hub, pull, target, verdict, seen, pair=None):
         calls.approved_by.append(seen)
         return approved
 

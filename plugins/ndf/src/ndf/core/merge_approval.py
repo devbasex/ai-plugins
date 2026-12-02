@@ -851,7 +851,10 @@ def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Option
     結果がそろうこと（ID は外した記録のもの）。外した記録が無いとき（自己外しの記録だけを書けなかった）は、同じ承認を根拠にし、同じ追加時刻を
     確かめた理由 `earlier-entry` の意図と、その `removed` の結果がそろうこと（ID は最も古いその意図のもの）。別の実行が同じ項目を別の
     理由（待ち期限など）で外した結果は結び付けない。"""
-    removals = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at and r.reason == REMOVED_EARLIER]
+    written = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at]
+    removals = [r for r in written if r.reason == REMOVED_EARLIER]
+    if written and not removals:
+        return None  # 外した記録は書けていて、理由が `earlier-entry` でない（`read-failed` など）。意図の記録から補わない
     # 同じ項目の除外を二つの実行が記録したとき、先の実行の意図が後の外した記録より前でも成功の証拠として残すため、最も古い記録を基準にする
     after = min(r.comment_id for r in removals) if removals else None
     intents = {
