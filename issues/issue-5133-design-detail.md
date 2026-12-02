@@ -292,6 +292,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 - `_merge`
   - 事後条件: `is_outside, versions = _outside(hub, pull, pair.base)` と展開する。`outside` は、`may_skip(verdict)` が真で、`is_outside` が真で、`_queue_unchecked(...).unchecked` が偽のときだけ真。`versions` は `_Held.versions` に、`_queue_unchecked(...).pinned` は `_Held.workflow` に入れる。`may_skip(verdict)` が偽なら `_outside` も `_queue_unchecked` も呼ばない（照会を増やさない）
+  - 事後条件: `outside` が真でも、`_approval_of` の `ci_plan.bound_of`・`ci_plan.bound_check`・`trail.cd_now`・`trail.cd_mvv_stale` と、そのための `hub.comments` の読み取りはこれまでどおり行う。省くのは `_approved_by` の中の承認の証跡の探索（`_approval`）だけで、`needs_approval(verdict, outside)` が偽のときに起きる
   - 事後条件: `--match-head-commit` は、初めに読んだ PR の head と前方一致で照らすことだけに使う。照らして通ったら、`expect_head` には初めに読んだ完全な SHA（`pull.head_sha`）を使う。短い値を送信時の期待 SHA に使うと、照らした後に同じ短い SHA で始まる別のコミットへ PR が更新されたときに、そのコミットをマージしてしまうためである
   - 事後条件: `outside` が真なら、通常のマージでも `strict` の早送りでも、送信の直前の確かめで設定の blob が初めと同じでも `_Rejudge` を呼ぶ。通常のマージは `MergeExpect` の `always` を真にし、早送り（`ci_plan.strict_fast_forward`）は呼ぶ条件に `rejudge.held.outside` を足す。blob が同じでも、待つ間に設定が変わって元へ戻ると、その間の版で工程の PR に当たることがあるためである
 - `_Rejudge.__call__`
@@ -485,7 +486,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MergeCall` | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | `repo: Optional[str]`、`host: Optional[str] = None`、`target: Optional[str] = None`、`match_head: Optional[str] = None`、`method: Optional[str] = None`、`unsupported: tuple[str, ...] = ()` | `gh pr merge` の呼び出しの、マージ先・明示したホスト・対象（番号・URL・ブランチ名）・`--match-head-commit` の値・マージの方式（`merge`・`squash`・`rebase`）・`ndf ci merge` で表せない指定の名前を持つ |
+| `MergeCall` | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | `repo: Optional[str]`、`repo_flag: bool = False`（`-R`・`--repo` で指定したか）、`host: Optional[str] = None`、`target: Optional[str] = None`、`match_head: Optional[str] = None`、`method: Optional[str] = None`、`unsupported: tuple[str, ...] = ()` | `gh pr merge` の呼び出しの、マージ先・明示したホスト・対象（番号・URL・ブランチ名）・`--match-head-commit` の値・マージの方式（`merge`・`squash`・`rebase`）・`ndf ci merge` で表せない指定の名前を持つ |
 | `ShellContext` | 同上 | 変更 | `gh_host: Optional[str] = None` を足す | 文を打つ環境の `GH_HOST` を持つ |
 | `check` | 同上 | 変更 | `check(raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None) -> Optional[Verdict]` | hook の起動時の `GH_HOST` も受ける（`judge` が環境変数から渡す） |
 | `_assigned` | 同上 | 変更（`_assigned_gh_repo` を改名） | `_assigned(words: List[str], name: str, current: Optional[str]) -> Optional[str]` | 語の並びの `<name>=<値>` の最後の値を返す。`GH_REPO` と `GH_HOST` に使う |
@@ -518,6 +519,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `call.target` が番号か、PR の URL | `ndf ci merge --repo <repo> --pr <番号>` |
 | `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
 | `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
+| `call.target` が無く、`-R`・`--repo` で明示したマージ先がある | 対象（PR の番号か URL かブランチ名）を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI はこの組み合わせを引数の誤り（`argument required when using the --repo flag`）で拒むので、元の呼び出しは何もマージしない。現在のブランチから `--pr-head` を組み立てると、別のリポジトリの同じ名前のブランチの PR をマージしてしまう |
 | `call.target` が無く、`_current_branch` が名前を返した | `ndf ci merge --repo <repo> --pr-head <現在のブランチ>` |
 | `call.target` が無く、現在のブランチを読めない | ブランチ名か番号を付けて打ち直すこと。コマンドは示さない |
 
@@ -556,6 +558,6 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL の別のマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない） | detached では対象を求める（受け入れ条件 3）。`$SHA` の `--match-head-commit`、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す |
+| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge 5085` を止め、理由に `ndf ci merge --repo <マージ先> --pr 5085` を出す。`-R` か URL の別のマージ先が案内に載る。`gh pr merge fix/typo` は `--pr-head fix/typo`、対象を省いた呼び出しは現在のブランチの `--pr-head` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない） | detached では対象を求める（受け入れ条件 3）。`$SHA` の `--match-head-commit`、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。対象を省いて `-R other/repo` を付けた呼び出しでは、現在のブランチの `--pr-head` を示さず対象を補うよう案内する |
 | `check` | head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）止める。作業ツリーとリモート追跡ブランチの設定が違っても止める（受け入れ条件 2） | 届け先が手動だけの設定では止めない（受け入れ条件 6） | 証跡のマーカーを含むコメントを書く呼び出しは、これまでどおり止める（受け入れ条件 7） |
 | `host_of_url` | https・ssh・scp の形のホストを返す | ポート付きの ssh の URL | 形の違う文字列は None |
