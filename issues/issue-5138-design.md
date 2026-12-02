@@ -94,7 +94,7 @@ graph TD
 
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
-| I1 | 登録済みアカウント | 共有の設定ディレクトリの資格情報（Linux の `.credentials.json`、macOS の Keychain の項目）を読み書きも削除もしない。共有の設定ディレクトリは `account_registry.shared_config_dir` が決めるもので、`NDF_SHARED_CONFIG_DIR`（空なら `~/.claude`）、無ければ `CLAUDE_CONFIG_DIR`（空か無ければ `~/.claude`）の順に選ぶ | 読む・書く・消す関数は、項目に触れる前に次の 2 つを確かめ、外れれば触れずに `not_account_local` を返す。(1) 対象の設定ディレクトリが、登録済みの `<保存先>/<名前>` か登録の途中の `<保存先>/.pending-<名前>/config` である。確かめ方は既存の `account_dir.check_local`・`account_registry._refuse_shared_dir` と同じで、symlink でなく、実パスの親が保存先の実パスであることを見る。(2) 対象の実パスが共有の設定ディレクトリの実パスと違い、対象から求めた項目の名前が共有の設定ディレクトリの項目の名前（`~/.claude` なら末尾のハッシュの無い `Claude Code-credentials`）と違う |
+| I1 | 登録済みアカウント | 共有の設定ディレクトリの資格情報（Linux の `.credentials.json`、macOS の Keychain の項目）を読み書きも削除もしない。共有の設定ディレクトリは `account_registry.shared_config_dir` が決めるもので、`NDF_SHARED_CONFIG_DIR`（空なら `~/.claude`）、無ければ `CLAUDE_CONFIG_DIR`（空か無ければ `~/.claude`）の順に選ぶ | 読む・書く・消す関数は、項目に触れる前に次の 2 つを確かめ、外れれば触れずに `not_account_local` を返す。(1) 対象の設定ディレクトリが、登録済みか登録の途中の専用ディレクトリである。確かめる階層は 2 つで分ける。登録済みの `<保存先>/<名前>` は、既存の `account_dir.check_local`・`account_registry._refuse_shared_dir` と同じく、symlink でなく、実パスの親が保存先の実パスであることを見る。登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でなく、`config` の実パスの親の親が保存先の実パスであることを見る。(2) 対象の実パスが共有の設定ディレクトリの実パスと違い、対象から求めた項目の名前が共有の設定ディレクトリの項目の名前（`~/.claude` なら末尾のハッシュの無い `Claude Code-credentials`）と違う |
 | I5 | 登録済みアカウント | トークンの値を、画面・記録・結果 JSON と、`security` コマンドの起動引数に出さない | 値は標準入力でだけ渡す。理由は決まった文で出す |
 | I17 | 登録済みアカウント | macOS で資格情報を置く Keychain の項目の名前は、そのアカウントで起動する子へ渡す `CLAUDE_CONFIG_DIR` の文字列と同じ文字列から求める | 文字列を 1 つの関数（`account_registry.child_config_dir`。決定 7）から得る。登録の確定のときに項目が見つからなければ、登録しない（受け入れ条件 11） |
 | I18 | 登録済みアカウント | 登録を完了しなかったとき・登録の途中の状態を捨てたとき、登録の途中の設定ディレクトリの Keychain の項目を残さない | 捨てる処理（`discard_pending`）は、先に項目を消し、消せた（または項目が無かった）ときだけ途中のディレクトリを消す。消せなければディレクトリを残し、それが次の掃除で消し直す証跡になる。同じ名前の新しい登録は、この残りを消せるまで始めない（決定 6） |
@@ -132,6 +132,7 @@ graph TD
 | 削除（`account_registry.py`・`cli_account.py`） | 今の登録を外すとき（`remove_account` の 2 つ目の分岐）だけ、その設定ディレクトリの項目を消す。前の削除の残りだけを消す分岐（1 つ目の分岐）では項目に触れない（決定 6） |
 | 子へ渡さない環境変数（`contracts/domains/env.json`） | `CLAUDE_SECURESTORAGE_CONFIG_DIR` の行を足し、`child` を `account-drop` にする（決定 7） |
 | 待ちの上限（`contracts/limits/relay.keychain.json`・`relay.keychain-prompt.json`、新設） | ラッパーが `security` を打つときの待ちの上限。秒数と使い分けは決定 8 |
+| 読み直しの間隔（`contracts/limits/relay.keychain-recheck.json`、新設） | macOS で、起動の前の確かめの成功の判定を使い回してよい上限（60 秒）。「macOS の起動の前の確かめのスタンプ」 |
 
 #### 読めないプロセスの扱い
 
@@ -140,7 +141,7 @@ graph TD
 | 読めなかったプロセス | シェルの数（`children`・`args`） | 掃除（`sweep_cmdlines`） |
 | --- | --- | --- |
 | 読む間に終わった（`NoSuchProcess`・`ENOENT`・`ESRCH`） | 子の一覧に載せない。起動引数は空とする | 空とする（今と同じ） |
-| 持ち主が別の UID | 子の一覧に載せない（今の `stat` を読めないプロセスと同じ）。conductor の子の起動引数なら、関数の返りを `None` にする | macOS では外して続ける。Linux では一覧の全体を `None` にする（今と同じ） |
+| 持ち主が別の UID | 子の一覧に載せない（今の `stat` を読めないプロセスと同じ）。conductor の子の起動引数なら、関数の返りを `None` にする | macOS では、消す候補の一時ファイルのうち最も古いものの作成より前に始まったプロセス（psutil の `create_time()` で比べる）だけを外して続ける。それより後に始まったもの・開始時刻を読めないものがあれば一覧の全体を `None` にする。Linux では一覧の全体を `None` にする（今と同じ） |
 | 持ち主が自分の UID | 起動引数なら、関数の返りを `None` にする | 一覧の全体を `None` にする |
 | UID 不明 | 起動引数なら、関数の返りを `None` にする | 一覧の全体を `None` にする |
 
@@ -150,8 +151,11 @@ graph TD
 
 起動の前の確かめのキャッシュは、`stamps` のどのパスの `stat` も前と同じなら、確かめをやり直さずに前の結果を使う（`launch_inputs.unchanged`）。この設計では、`unchanged` を変えず、macOS では Keychain の項目の代わりに、既定の Keychain のファイル（例: `~/Library/Keychains/login.keychain-db`）のパスを `stamps` に入れる。claude も NDF も Keychain を選ばずに書くので、項目は既定の Keychain に入る。
 
-- 比べる側は今のまま、そのパスの `stat` を引き直すだけで、`security` を打たない
-- このファイルの更新時刻は項目ごとでなく Keychain の全体で変わるので、別の項目の書き込みでも確かめをやり直す。やり直しは 1 回の読み取りで済み、古い判定は残らない
+- `stat` の比べ方は今のままで、そのパスの `stat` を引き直すだけで済み、`security` を打たない
+- このファイルの更新時刻は項目ごとでなく Keychain の全体で変わるので、別の項目の書き込みでも確かめをやり直す。やり直しは 1 回の読み取りで済む
+- 項目の書き込みや削除でこのファイルの更新時刻が変わることは、macOS の実機で確かめていない（「未確認のまま残ること」）。変わらなかったときに古い判定を使い続けないよう、macOS では前の確かめから `relay.keychain-recheck`（60 秒）を過ぎた判定も使わずに読み直す。このため `launch_inputs.Reader._probe` は、`unchanged` に加えて、macOS では判定を作った時刻を `LaunchCache` に持って比べる
+- 読み取りに失敗した判定（決定 8 の `keychain_unavailable`）は、`stat` が同じでも使い回さない。ロックの解除や許可は Keychain のファイルを変えないためである。失敗の判定の `stamps` には、下の「毎回やり直す」ときと同じ、決して一致しない値を入れる
+- 成功した判定を使い回している間に、利用者が Keychain をロックするか許可を外しても、`stat` は変わらない。この場合も、子を実際に起動する直前の用意（`account_dir.prepare` が呼ぶ `check_account`）はキャッシュを使わずに項目を読み直す。読めなければその回の起動を `keychain_unavailable` で止め、替え先の判定へ戻る。キャッシュが古くても、資格情報を読めないアカウントで子を起動しない
 - 既定の Keychain のパスを引けないときは、そのアカウントの確かめを毎回やり直す（毎回 1 回読む）。そのために、`stamps` にはアカウントの設定ディレクトリのパスを鍵にし、`stat_stamp` の返りと決して一致しない値（例: `("keychain-unknown",)`）を入れる。`unchanged` は変えずに、比べるたびに「変わった」と判定する
 
 ## 処理の流れ
@@ -204,8 +208,8 @@ sequenceDiagram
 この設計では、更新と書き込みを次のように扱う。
 
 - 使っている子がいるアカウントは、今と同じく更新しない。トークンの更新はその子の claude に任せ、NDF と claude が同じ項目を書き合わないようにする
-- 書く直前の読み直しで組が変わっていれば、書かずに読み直した側を残す（今の `changed`・`fresh` の扱い）
-- 更新の API が成功した後に Keychain への書き込みだけが失敗したときは、今と同じく保留の更新（`.ndf-oauth-pending.json`）へ新しいトークンを書き、次の確かめで当てる。新しいトークンを捨てない
+- 書く直前の読み直しで、読めて組が変わっていれば、書かずに読み直した側を残す（今の `changed`・`fresh` の扱い）
+- 更新の API が成功した後に、Keychain への書き込みが失敗したときと、書く直前か書いた後の読み直しが失敗した（ロック・拒否・打ち切りなどで読めない）ときは、保留の更新（`.ndf-oauth-pending.json`）へ新しいトークンを書き、次の確かめで当てる。保留には今と同じく、世代と、更新に使った元の組の `pair_hash` を書く。これまでの `_refresh_apply`・`_reread` は、読めなければ `changed` として応答を捨てていた。この設計では、別の組を確かめられたときだけ `changed` にし、組を確かめられないときは保留にする。次に当てるとき（`apply_pending`）は、今の組の `pair_hash` が保留の元の組と同じときだけ書くので、間に claude が書いた新しい組を上書きしない。新しいトークンを捨てると、更新先が元のリフレッシュトークンを無効にしていた場合に再ログインが要るためである
 - 読み直しと書き込みの間は `security` の 2 回の起動に分かれ、この間の claude 自身の書き込みは止められない。この間に書くのは、ラッパーの外で同じ設定ディレクトリの claude を動かした場合だけで、脅威の範囲の外とする（Linux の `stat` の比較と置き換えの間と同じ）
 
 ## 非機能の実現方式
@@ -225,12 +229,19 @@ sequenceDiagram
 | 経路 | 回数 | 上限 | 再確認が要る理由・同じ処理の中で使い回す結果 |
 | --- | --- | --- | --- |
 | 登録の 2 回目（成功） | 3 回（途中の項目を読む・本登録の項目へ書く・途中の項目を消す） | `relay.keychain-prompt` | 読み取りの結果は、本登録の項目へ書く値に使い回す。書く・消すは別の項目への操作で、消すのは書いた後と決まっているため（処理の流れの表）、1 回の起動にまとめない |
-| 登録の 2 回目（失敗） | 2 回（読む・途中の項目を消す） | `relay.keychain-prompt` | — |
+| 登録の 2 回目（途中の項目を読めない） | 2 回（読む・途中の項目を消す）。消せなければ途中のディレクトリを残す（I18） | `relay.keychain-prompt` | 途中の項目は確定に使えないので残さない |
+| 登録の 2 回目（本登録の項目へ書けない） | 2 回（読む・書く）。途中の項目は消さず、`commit.json` と途中のディレクトリを残して止まる | `relay.keychain-prompt` | 途中の項目は打ち直しで確定を続けるのに要る（I20）。消すのは `account.json` を書いた後だけ |
+| 登録の 2 回目（`account.json` を書いた後に途中の項目を消せない） | 3 回（読む・書く・消す）。登録は済んだとして返し、途中のディレクトリを残す | `relay.keychain-prompt` | 残ったディレクトリは、打ち直しか次の掃除が項目を消し直す証跡になる |
+| 登録の打ち直し（`commit.json` がある） | 本登録の項目へ書く前で止まっていれば 3 回（読む・書く・消す）、`account.json` を書いた後で止まっていれば 1 回（消す） | `relay.keychain-prompt` | 途中の項目を読み直すのは、前の回の読み取りの結果をプロセスの外に残さないためである |
 | 登録の 1 回目 | 前の途中の状態が残っていれば 1 回（途中の項目を消す）、無ければ 0 回 | `relay.keychain-prompt` | — |
 | 削除（今の登録を外す） | 1 回（本登録の項目を消す） | `relay.keychain-prompt` | — |
-| 起動の前の確かめ | Keychain のファイルが前の確かめから変わっていれば 1 回、変わっていなければ 0 回。加えて、ラッパーのプロセスごとに 1 回（既定の Keychain のパス） | `relay.keychain` | スタンプの比較は `stat` だけで済み、`security` を打たない |
+| 削除の打ち直し（消し残した項目の記録がある） | 今の登録も登録の途中の状態も無ければ 1 回（記録の項目を消す）、あれば 0 回 | `relay.keychain-prompt` | — |
+| 起動の前の確かめ（替え先の判定） | Keychain のファイルが変わったか、前の判定から 60 秒を過ぎたか、前の判定が失敗なら 1 回。それ以外は 0 回。加えて、ラッパーのプロセスごとに 1 回（既定の Keychain のパス） | `relay.keychain` | スタンプの比較は `stat` だけで済み、`security` を打たない |
+| 起動の前の確かめ（既定の Keychain のパスを引けない） | 見回りで判定を読むたびに 1 回 | `relay.keychain` | キャッシュを使えないので、使い回せる結果は無い |
+| 子を起動する直前の用意（`prepare`） | 起動 1 回につき 1 回。保留の更新があれば、下の「保留の更新を当てる」の回数を足す | `relay.keychain` | キャッシュを使わない。成功の判定の後のロックや許可の取り消しを、ここで見つける |
+| 保留の更新を当てる（`apply_pending`。使用率の取得の前の確かめと起動の直前の用意から呼ぶ） | 保留があるときだけ 3 回（項目を読む・書く直前に読み直す・書く）。読めなければ保留を残して 1〜2 回 | `relay.keychain` | 保留のファイルは Keychain の外にあり、読むのに `security` を打たない。書く直前の読み直しは、トークンの更新と同じく他の書き込みを見つけるため |
 | 使用率の取得（更新なし） | アカウントごとに取得 1 回につき 1 回。取得の間隔は 1 アカウントにつき 300 秒以上（`relay.usage-fetch`） | `relay.keychain` | 読んだトークンを、同じ取得の API の呼び出しに使い回す |
-| 使用率の取得（トークンの更新あり） | 上に加えて 3 回（更新の排他の中で読み直す・書く直前に読み直す・書く）。書き込みが偽なら、もう 1 回読み直す | `relay.keychain` | 2 回の読み直しは、それぞれ排他を取り直した後に他の書き込みを見つけるためで、前の読み取りを使い回せない。Linux も同じ箇所でファイルを読み直している |
+| 使用率の取得（トークンの更新あり） | 上に加えて 3 回（更新の排他の中で読み直す・書く直前に読み直す・書く）。書き込みが偽なら、もう 1 回読み直す。保留の更新があれば、その回数を足す | `relay.keychain` | 2 回の読み直しは、それぞれ排他を取り直した後に他の書き込みを見つけるためで、前の読み取りを使い回せない。Linux も同じ箇所でファイルを読み直している |
 
 定期の見回りで増えるのは、起動の前の確かめと使用率の取得の分である。採らなかった案は、ラッパーのプロセスの中に読み取りの結果を持ち回ることである。この案では起動を減らせるが、claude 自身の更新を見落として古いトークンで更新を始め、リフレッシュトークンを無効にしうる。そのため、排他ごとの読み直しは残す。
 
@@ -264,12 +275,13 @@ sequenceDiagram
 ### 決定 3: macOS で掃除が働くよう、他の利用者のプロセスで起動引数を読めないものは掃除の判定から外す
 
 - **質問**: macOS では root などのプロセスの起動引数を読めない。「1 つでも読めなければ消さない」規則をそのまま使うか
-- **選んだ案**: macOS でだけ、読めないプロセスのうち持ち主が別の UID のものを判定から外す。自分の UID のもの・UID 不明のもの（読む間の権限の変化など）があれば、今と同じく何も消さない。読む間に終わったプロセスは今と同じく空として扱う。判定は `procinfo.py` の `sweep_cmdlines` が持ち、OS の見分けもそこで行う（構成要素の「読めないプロセスの扱い」）
+- **選んだ案**: macOS でだけ、読めないプロセスのうち、持ち主が別の UID で、消す候補の一時ファイルのうち最も古いものの作成（ファイルの更新時刻）より前に始まったものを判定から外す。掃除が確かめているのは、起動引数に一時ファイルのパスが入っているかである。起動引数はプロセスの起動のときに決まるので、ファイルを作る前に始まったプロセスの起動引数にそのパスは入りえない。これが、起動引数を読めなくても外してよい根拠である。ファイルを作った後に始まった別の UID のプロセス・開始時刻を読めないプロセスは、参照を確かめられないので、今と同じく何も消さない。自分の UID のもの・UID 不明のもの（読む間の権限の変化など）があれば、今と同じく何も消さない。読む間に終わったプロセスは今と同じく空として扱う。判定は `procinfo.py` の `sweep_cmdlines` が持ち、OS の見分けもそこで行う（構成要素の「読めないプロセスの扱い」）
 - Linux では今の規則のまま、別の UID のものでも読めなければ何も消さない。Linux で他の利用者の起動引数が読めないのは `hidepid` などの設定のときだけで、要求仕様の受け入れ条件 16 が Linux の振る舞いを変えないことを求めるためである
 - 採らなかった案: 今の規則のまま（macOS では他の利用者のプロセスが常にあるため、掃除が一度も働かない。受け入れ条件 14 を満たさない）
 - 採らなかった案: 読めないプロセスをすべて外す（自分のプロセスが一時ファイルを参照しているかを確かめないまま消すことがある）
 - 採らなかった案: Linux にも同じ除外を当てる（Linux の利用者が、これまで削除を見送っていた条件で一時ファイルを消すようになる）
-- **代償**: macOS では、他の利用者のプロセスが一時ファイルを参照していても消す。一時ファイルは 0600 で、他の利用者は開けないため、参照していても使えない。OS を見る箇所が、資格情報の保存先（決定 5）とこの関数の 2 か所になる
+- 採らなかった案: 一時ファイルが 0600 であることを根拠に、別の UID のプロセスをすべて外す（root は 0600 のファイルも開ける。UID を変える前に起動引数へパスを受け取ったプロセスも外れてしまう）
+- **代償**: macOS で、一時ファイルを作った後に別の UID のプロセス（root で動くシステムのプロセスなど）が始まると、その回の掃除は何も消さない。残りは次の起動の掃除で消える。OS を見る箇所が、資格情報の保存先（決定 5）とこの関数の 2 か所になる
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」（MVV バージョン 11）
 
 ### 決定 4: claude と同じ資格情報を使うため、macOS では claude 自身の Keychain の項目を `security` コマンドで読み書きする
@@ -304,7 +316,7 @@ sequenceDiagram
 - **選んだ案**: 流れを保ち、確定のとき（`account_register.register_held`）に、途中の設定ディレクトリの項目を読んで本登録の設定ディレクトリの項目へ書く。登録し直しでは本登録の項目を上書きする（Linux で認証ファイルを置き換えるのと同じ時点で、その前に今の登録へ `needs_relogin` を立てる）。途中の項目は `account.json` を書き終えた後に消す。順序と、途中で止まったときの打ち直しは「処理の流れ」の表にある
 - **確定の記録**: 確定を始める前に、途中のディレクトリへ `commit.json`（本人・新しい世代・始めた時刻）を書く。同じ名前の `ndf relay account add` は、1 回目・2 回目のどちらでも、この記録があれば新しいログインを始めずに確定を続け、終えたら登録済みとして返す（I20）。期限を過ぎた途中の状態の掃除（`sweep_pending`）は、この記録のあるディレクトリを捨てない
 - **途中の状態を捨てるとき**: `discard_pending` は、途中の項目を消してから途中のディレクトリを消す。項目を消せない（Keychain がロックされているなど）ときは、ディレクトリを残して決定 8 の理由で止まる。ディレクトリが残るので、次の掃除か打ち直しが同じ項目を消し直せる。同じ名前の新しい登録の 1 回目は、前の途中の状態を捨て終えるまでログインを始めない。途中の項目の名前は名前ごとに同じなので、捨てる前に始めると、新しいログインの資格情報を後から消してしまうためである
-- **削除のとき**: `ndf relay account remove` は、今の登録を外す分岐（`remove_account` の 2 つ目）でだけ、`release`（ログアウト）の後、登録のディレクトリを移す前に本登録の項目を消す。claude の `auth logout` が消せなかったときの残りを消すためである。前の削除の残りだけを消す分岐（1 つ目）は項目に触れない。本登録の項目の名前は名前ごとに同じなので、残りの後に同じ名前で登録し直したアカウントの資格情報を消さないためである。項目を消せなかったときは、登録は今と同じく外し、警告に項目の名前と、消すコマンド（`security delete-generic-password -a <アカウント名> -s <サービス名>`）を出す。残った項目は、同じ名前で登録し直したときに上書きされる
+- **削除のとき**: `ndf relay account remove` は、今の登録を外す分岐（`remove_account` の 2 つ目）でだけ、`release`（ログアウト）の後、登録のディレクトリを移す前に本登録の項目を消す。claude の `auth logout` が消せなかったときの残りを消すためである。前の削除の残りだけを消す分岐（1 つ目）は項目に触れない。本登録の項目の名前は名前ごとに同じなので、残りの後に同じ名前で登録し直したアカウントの資格情報を消さないためである。項目を消せなかったときは、登録は今と同じく外し、消し残した項目の記録（`<保存先>/.keychain-leftovers/<名前>.json`。外した世代と項目の名前）を残す。前の削除の残り（`.removing`）の下に置かないのは、残りの後始末がその中身を消すためである。警告には、`security` のコマンドでなく、`ndf relay account remove <名前>` の打ち直しを案内する。打ち直しは、登録が無いこと（`NotRegistered`）を返す前にこの記録を見て、同じ名前の今の登録も登録の途中の状態も無いときだけ、記録の項目を消して記録を消す。同じ名前で登録し直すと、その確定が記録を消す（項目は新しい登録のものになり、上書きされている）。このため、警告の後に登録し直してから案内に従っても、新しい登録の資格情報は消えない
 - 採らなかった案: 最初から本登録の設定ディレクトリでログインさせる（登録し直しで、ログインが通る前に今の登録の資格情報が上書きされ、失敗すると今の登録も使えなくなる）
 - 採らなかった案: 子へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡し、項目の名前を設定ディレクトリと切り離す。この変数は claude 2.1.334 の実行ファイルにあるが、公開の文書に無い。採ると子の環境の変数が 1 つ増える。選んだ案でも、項目を移す処理は登録の 1 か所で済む
 - 採らなかった案: 確定の途中で止まったら、次の掃除で途中の項目を消す（打ち直した利用者が、続きに要る資格情報を失い、ログインからやり直すことになる）
@@ -402,15 +414,17 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | 9・10 | macOS で Keychain に項目があるアカウントは起動の前の確かめを通り、子の `CLAUDE_CONFIG_DIR` が項目の名前を求めた文字列と同じ | 確かめが認証ファイルだけを見て `no_credentials` にする |
 | 11・I18 | `security` の結果ごとに分けて確かめる（ロック 36・拒否 128・項目なし 44・起動できない・打ち切り）。どれでも登録せず、`summary` が決定 8 の表の文で、原因の種類が表のとおり。項目なしで予備のファイルだけがあっても登録しない。途中の項目を消せればディレクトリも消え、消せなければディレクトリが残り、同じ名前の新しい登録の 1 回目はログインを始めずに止まる | 理由を出さずに止まる・登録する・拒否と項目なしを同じ理由にする・項目を消せないのにディレクトリを消す |
 | 13 | 作業ディレクトリが消えたとき、子を起動せずに止まる。psutil がパスを返せば、末尾の ` (deleted)` を外した文字列が停止理由に出る。返さなければ `PWD`、無ければ「（不明）」が出る（要求仕様の受け入れ条件 13 の 2 つの場合） | `/proc/self/cwd` を読む経路を残す・パスを読めないときに子を起動する |
-| 14 | macOS で、別の UID のプロセスの起動引数が読めなくても、終わったプロセスの一時ファイルは消え、動いている自分のプロセスが参照する一時ファイルは残る。自分の UID か UID 不明のプロセスで読めないものがあれば何も消さない。Linux では、別の UID のプロセスで読めないものがあっても今と同じく何も消さない | 読めないプロセスを一律に「消さない」・一律に「外す」にする・Linux にも除外を当てる |
+| 14 | macOS で、一時ファイルの作成より前に始まった別の UID のプロセスの起動引数が読めなくても、終わったプロセスの一時ファイルは消え、動いている自分のプロセスが参照する一時ファイルは残る。自分の UID か UID 不明のプロセスで読めないものがあれば何も消さない。Linux では、別の UID のプロセスで読めないものがあっても今と同じく何も消さない | 読めないプロセスを一律に「消さない」・一律に「外す」にする・Linux にも除外を当てる |
 | 16 | Linux の既存のテストがすべて通る | 名前の見分け・`/proc` 相当の情報の扱いを Linux で変える |
 | I1 | 次の文字列を渡すと、読み書きも削除もせずに `not_account_local`。`shared_config_dir` が返す共有の設定ディレクトリ（`NDF_SHARED_CONFIG_DIR`・`CLAUDE_CONFIG_DIR`・既定の `~/.claude` の 3 通り）、その別表記（末尾の `/`・`./` を挟む・NFD の正規化）、共有の設定ディレクトリを指す symlink を保存先の下に置いたもの、保存先の外のディレクトリ | 文字列の一致だけで比べる・共有側の項目を読む |
 | I5 | `security` の起動引数にトークンの値が無く、標準入力にだけ 16 進で渡る。理由の文に値が無い | `-w <値>` を起動引数で渡す |
 | I17 | 起動の前の用意・登録の途中・確定・使用率の取得・削除が、保存先を相対パスで指定しても同じ `child_config_dir` の文字列から項目の名前を求める | 呼び手ごとに文字列を組む |
 | I19 | 項目の名前を求める関数を差し替えて 2 つのアカウントの名前を重ねると、書く・移す・消すをせずに `refused` で止まり、もう一方の項目は変わらない | 重なりを確かめずに書く |
 | I20 | 確定の各時点（`commit.json` を書いた後・本登録の項目へ書いた後・`account.json` を書いた後）で止め、同じ名前の `account add` を打ち直すと、新しいログインを始めずに登録済みになり、途中の項目とディレクトリが消える。期限を過ぎても `sweep_pending` は `commit.json` のあるディレクトリを捨てない | 途中の項目を先に消す・打ち直しで新しいログインを始める |
-| 削除 | 今の登録を外すときは本登録の項目が消える。前の削除の残りだけを消す打ち直しでは、同じ名前で登録し直したアカウントの項目が残る。項目を消せなければ登録は外れ、警告に消すコマンドが出る | 残りの分岐で項目を消す |
-| 起動の前の確かめのスタンプ | macOS で、既定の Keychain のファイルの `stat` が同じなら `security` を打たずに前の結果を使い、変われば読み直す。既定の Keychain のパスを引けなければ毎回読む | スタンプを付けずに毎回読む・Keychain が変わっても前の結果を使う |
+| 削除 | 今の登録を外すときは本登録の項目が消える。前の削除の残りだけを消す打ち直しでは、同じ名前で登録し直したアカウントの項目が残る。項目を消せなければ登録は外れ、消し残した項目の記録が残り、警告が打ち直しを案内する。その後に同じ名前で登録し直してから打ち直しても、新しい登録の項目は消えない | 残りの分岐で項目を消す・記録を見ずに項目を消す |
+| 8（保留） | 更新の API の成功の後、書く直前か書いた後の読み直しが打ち切りやロックで失敗すると、新しいトークンが世代と元の組の `pair_hash` とともに保留に残る。読み直して別の組が見えたときだけ保留にせず捨てる | 読めないことを `changed` として応答を捨てる |
+| 14（開始時刻） | macOS で、別の UID の読めないプロセスが一時ファイルの作成より後に始まっていれば、何も消さない。開始時刻を読めなくても何も消さない | 別の UID のプロセスを開始時刻によらず外す |
+| 起動の前の確かめのスタンプ | macOS で、既定の Keychain のファイルの `stat` が同じで 60 秒以内の成功の判定なら `security` を打たずに前の結果を使う。変わったか、60 秒を過ぎたか、前の判定が `keychain_unavailable` なら読み直す。既定の Keychain のパスを引けなければ毎回読む。成功の判定を使い回している間に読めなくなっても、起動の直前の用意が読み直して `keychain_unavailable` で止める | スタンプを付けずに毎回読む・Keychain が変わっても前の結果を使う・失敗の判定を使い回す |
 | 子へ渡さない環境変数 | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても、登録・ログアウトの `auth_env` と登録済みアカウントの子の環境に入らない | 宣言に足さない |
 
 受け入れ条件 15（実機で次のセッションへ自動で切り替わる）は、受け入れ条件 1 が満たされたうえでの通しの確かめで、リリース後テストで利用者の Mac で確かめる。
@@ -419,7 +433,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5138 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/procinfo.py`（新設）、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/observe.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/account_choice.py`、`plugins/ndf/src/ndf/adapters/keychain.py`（新設）、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/contracts/limits/relay.keychain.json`（新設）、`plugins/ndf/contracts/limits/relay.keychain-prompt.json`（新設）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`docs/specifications/ndf-relay-account-config-dir.md`、`docs/specifications/ndf-lane-idle-conductor.md`、`docs/specifications/ndf-relay-launch-failure.md`、`plugins/ndf/tests/domains/relay/test_procinfo.py`（新設）、`plugins/ndf/tests/adapters/test_keychain.py`（新設）、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/relay/test_relay_observe.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_relay_key_recovery.py`、`plugins/ndf/tests/domains/relay/test_account_dir.py`、`plugins/ndf/tests/domains/relay/test_account_registry.py`、`plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py` |
+| #5138 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/procinfo.py`（新設）、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/observe.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/account_choice.py`、`plugins/ndf/src/ndf/adapters/keychain.py`（新設）、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/contracts/limits/relay.keychain.json`（新設）、`plugins/ndf/contracts/limits/relay.keychain-prompt.json`（新設）、`plugins/ndf/contracts/limits/relay.keychain-recheck.json`（新設）、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`docs/specifications/ndf-relay-account-config-dir.md`、`docs/specifications/ndf-lane-idle-conductor.md`、`docs/specifications/ndf-relay-launch-failure.md`、`plugins/ndf/tests/domains/relay/test_procinfo.py`（新設）、`plugins/ndf/tests/adapters/test_keychain.py`（新設）、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/relay/test_relay_observe.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_relay_key_recovery.py`、`plugins/ndf/tests/domains/relay/test_account_dir.py`、`plugins/ndf/tests/domains/relay/test_account_registry.py`、`plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py` |
 
 ## 未確認のまま残ること
 
@@ -428,6 +442,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | macOS の psutil の `cwd()` | 作業ディレクトリが消えたプロセスで、macOS の psutil がそのパスを返すかは確かめていない（要求仕様の前提 2）。返さなければ今と同じく `PWD` か「（不明）」を出す。リリース後テストの受け入れ条件 13 で分かる |
 | 項目の名前の規則の実機での一致 | サービス名の規則は claude 2.1.334 の Linux 用の実行ファイルで読んだ（外部の調査の PRD1）。macOS 用の claude が同じ規則で、受け取った `CLAUDE_CONFIG_DIR` を実パスに解かずに使うかは、macOS の実機で確かめていない。リリース後テストの受け入れ条件 7 で分かり、食い違えば登録の確定のときに「項目が無い」で止まる |
 | macOS の claude の予備の保存先 | macOS の claude が、Keychain に項目が無いときに設定ディレクトリの認証ファイルを読むかは、macOS 用の実行ファイルで確かめていない（公開されたソースのコピーの記述による。PRD3）。この設計では、NDF は予備の保存先を読まず、項目が無ければ登録しない（決定 4）。そのため claude の振る舞いがどちらでも、NDF の読み書きの先は Keychain の 1 つに決まる。リリース後テストでは項目のあるアカウントだけを確かめる |
+| Keychain のファイルの更新時刻 | 項目を書く・消すたびに、既定の Keychain のファイル（`login.keychain-db`）の更新時刻が変わるかは、macOS の実機で確かめていない。変わらなくても、成功の判定は 60 秒で読み直し、子を起動する直前の用意はキャッシュを使わないので、資格情報を読めないアカウントで子を起動しない。リリース後テストで、使い捨ての項目を書いた前後の `stat` を比べて確かめる |
 | `security` の終了コードと書き込みの結果 | 決定 8 の表の終了コード（ロック 36・拒否 128 か 51・項目なし 44）と、`security -i` の書き込みが失敗したときに 0 以外で終わるかは、macOS の実機で確かめていない。この開発環境は Linux で、`security` を打てないためである。食い違えば、表の「ほかの失敗」に入り、原因の種類は `precondition` になる |
 | Keychain の許可の画面 | `security` コマンドが作った項目を、claude が `security` で読むときに許可の画面が出ないことは、macOS の実機で確かめていない。リリース後テストの受け入れ条件 9 で分かる |
 
