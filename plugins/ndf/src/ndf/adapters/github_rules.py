@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
@@ -145,12 +145,54 @@ def need_of(scope: Any) -> str:
     return ORG_ADMIN if scope.org else REPO_ADMIN
 
 
+def token_need_of(scope: Any, access: str) -> str:
+    """ルールセットを読み書きするトークンに要る権限（fine-grained の権限の名前と、その権限を付ける先）。`access` は `read` か `write`。
+    組織のルールセットは組織の権限の `Administration`、リポジトリのルールセットはリポジトリの権限の `Administration` である。"""
+    where = f"組織 {scope.org} の組織の権限" if scope.org else f"リポジトリ {scope.repo} のリポジトリの権限"
+    return f"{where} `Administration: {access}`"
+
+
+def admin_lookup_need_of(scope: Any) -> str:
+    """書き手が管理者かを照会するトークンに要る権限。組織は `GET /orgs/{org}/memberships/{login}`（組織の権限 `Members: read`）、
+    リポジトリは `GET /repos/{repo}/collaborators/{login}/permission`（リポジトリの権限 `Metadata: read`）を読む。"""
+    if scope.org:
+        return f"組織 {scope.org} の組織の権限 `Members: read`"
+    return f"リポジトリ {scope.repo} のリポジトリの権限 `Metadata: read`"
+
+
 def read_ruleset(hub: Any, scope: Any) -> dict:
     """ルールセットの本体（`GET`）。辞書でなければ `GitHubError`。権限が無いときの 403・404 も `GitHubError` のまま投げる（呼び手が要る権限を示す）。"""
     got = hub.rest("GET", ruleset_path(scope))
     if not isinstance(got, dict):
         raise GitHubError(f"{ruleset_path(scope)} の応答がルールセットの形でない")
     return got
+
+
+def put_ruleset(hub: Any, scope: Any, body: dict, before_send: Callable[[], None]) -> dict:
+    """ルールセットを `body` の値で置き換える（`PUT`。規則の配列は全体を置き換える）。`body` は更新が受ける項目だけを持つ形で渡す。
+    `before_send` は書き込みの順番を取った後、送る直前に呼ぶ（呼び手の突き合わせ。例外なら送らない）。結果の分からない失敗（5xx など）を
+    共通の再試行で送り直さない（`sending_once`。呼び手が今の状態を読み直して確かめる）。
+    失敗は `GitHubError` のまま投げる（呼び手が 403 は要る権限、422 は GitHub の応答を停止理由に書く）。"""
+    got = hub.sending_once(before_send).rest("PUT", ruleset_path(scope), body)
+    return got if isinstance(got, dict) else {}
+
+
+def with_rules(ruleset: dict, added: Sequence[dict], removed: Sequence[dict] = ()) -> dict:
+    """今のルールセット `ruleset` に、足す規則 `added` だけを加えた本体。同じ種類の規則は置き換え（位置は保つ）、ほかの規則と項目は
+    変えない。`removed`（変更 C で外す必須のチェック）は、必須のチェックの規則から同じ項目だけを外す。`ruleset` は書き換えない。"""
+    current = ruleset["rules"] if "rules" in ruleset and isinstance(ruleset["rules"], list) else []
+    rules = [dict(r) for r in current if isinstance(r, dict)]
+    for rule in added:
+        at = next((i for i, r in enumerate(rules) if r.get("type") == rule.get("type")), None)
+        if at is None:
+            rules.append(rule)
+        else:
+            rules[at] = rule
+    for i, r in enumerate(rules):
+        params = r.get("parameters")
+        if removed and r.get("type") == REQUIRED_RULE and isinstance(params, dict) and isinstance(params.get(REQUIRED_RULE), list):
+            rules[i] = {**r, "parameters": {**params, REQUIRED_RULE: [c for c in params[REQUIRED_RULE] if c not in removed]}}
+    return {**ruleset, "rules": rules}
 
 
 def find_rulesets(hub: Any, repo: str, org: Optional[str], branch: str, rules: Optional[Sequence[dict]] = None) -> list[dict]:
@@ -398,15 +440,23 @@ def comment_edits_of(hub: Any, comments: Sequence[dict]) -> list[dict]:
 
 def is_admin(hub: Any, scope: Any, login: str) -> bool:
     """`login` がルールセットを変えられる管理者か。リポジトリのルールセットは対象のリポジトリの admin 権限、組織のルールセットは
-    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。照会できない（404・403）なら偽。"""
+    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。組織に属さない・アカウントが無い（上限でない 404）なら偽。
+    トークンに照会の権限が無い（403）ときと API の上限のときは、管理者でないとは言えないので `GitHubError` のまま投げる
+    （呼び手が、上限なら打ち直しを、403 なら `admin_lookup_need_of` の権限を示す）。リポジトリは照会できないときに `none` へ
+    変えない `permission_strict` で読む。"""
     if not login:
         return False
     if not scope.org:
-        return hub.permission(login) == "admin"
+        try:
+            return hub.permission_strict(login) == "admin"
+        except GitHubError as exc:
+            if exc.status == 404 and exc.quota is None:
+                return False
+            raise
     try:
         got = hub.rest("GET", f"/orgs/{quote(scope.org, safe='')}/memberships/{quote(login, safe='')}")
     except GitHubError as exc:
-        if exc.status in (403, 404):
+        if exc.status == 404 and exc.quota is None:
             return False
         raise
     return isinstance(got, dict) and got.get("role") == "admin" and got.get("state") == "active"

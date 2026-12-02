@@ -5,6 +5,8 @@ githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない�
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -342,6 +344,14 @@ def test_5099_is_admin_of_an_organization_ruleset_needs_an_active_owner(membersh
     assert github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice") is admin
 
 
+def test_5099_is_admin_does_not_turn_a_token_without_the_members_permission_into_a_non_owner() -> None:
+    """照会の権限が無い（403）ときは、オーナーでないとは言えないので偽にせず GitHubError を投げる（呼び手が要る権限を示す）。"""
+    server = RouteServer({("GET", "/orgs/devbasex/memberships/alice"): [httpx.Response(403, json={"message": "Forbidden"})]})
+    with pytest.raises(github.GitHubError) as caught:
+        github_rules.is_admin(hub(REPO, server), Scope(REPO, "devbasex", 70), "alice")
+    assert caught.value.status == 403
+
+
 def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -> None:
     public = RouteServer({("GET", "/repos/devbasex/ci"): [httpx.Response(200, json={"visibility": "public"})]})
     assert github_rules.workflow_reach(hub(REPO, public), "devbasex/ci") == github_rules.Reach("public", "")
@@ -351,3 +361,39 @@ def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -
         ("GET", "/repos/devbasex/ci/actions/permissions/access"): [httpx.Response(200, json={"access_level": "organization"})],
     })  # fmt: skip
     assert github_rules.workflow_reach(hub(REPO, private), "devbasex/ci") == github_rules.Reach("private", "organization")
+
+
+def test_5099_with_rules_adds_only_the_added_rules_and_replaces_the_same_type() -> None:
+    """足す規則だけを加え、同じ種類の規則は置き換え、ほかの規則と項目（条件・適用・除外）は変えない。外すチェックだけを外す。"""
+    queue = {"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREEN", "merge_method": "MERGE"}}
+    checks = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "a"}, {"context": "b", "integration_id": 1}]},
+    }
+    ruleset = {
+        "id": 7,
+        "name": "protect",
+        "enforcement": "active",
+        "conditions": {"ref_name": {}},
+        "rules": [queue, {"type": "deletion"}, checks],
+    }
+    green = {"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN", "merge_method": "MERGE"}}
+    got = github_rules.with_rules(ruleset, [green], [{"context": "b", "integration_id": 1}])
+    assert got["rules"] == [
+        green,
+        {"type": "deletion"},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "a"}]}},
+    ]
+    assert {k: got[k] for k in ("name", "enforcement", "conditions")} == {k: ruleset[k] for k in ("name", "enforcement", "conditions")}
+    assert ruleset["rules"][0] is queue and queue["parameters"]["grouping_strategy"] == "HEADGREEN"  # 元の JSON は変えない
+    workflows = {"type": "workflows", "parameters": {"workflows": []}}
+    assert github_rules.with_rules(ruleset, [workflows])["rules"][-1] == workflows
+
+
+def test_5099_put_ruleset_sends_the_body_to_the_ruleset_path() -> None:
+    body = {"name": "org", "enforcement": "active", "conditions": {}, "rules": []}
+    server = RouteServer({("PUT", "/orgs/o/rulesets/70"): [httpx.Response(200, json={"id": 70})]})
+    checked: list[int] = []
+    got = github_rules.put_ruleset(hub(REPO, server), Scope(REPO, "o", 70), body, lambda: checked.append(len(server.seen)))
+    assert got == {"id": 70} and checked == [0]  # 送る直前（まだ何も送っていない時点）に突き合わせを呼ぶ
+    assert json.loads(server.sent("PUT")[0].content) == body

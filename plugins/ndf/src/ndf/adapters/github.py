@@ -238,6 +238,10 @@ class GitHub:
             resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
 
+    def sending_once(self, before_send: Callable[[], None]) -> GitHub:
+        """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
+        return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
+
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。"""

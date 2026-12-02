@@ -1,7 +1,7 @@
 """`ndf ci queue-setup` の読み取り・提示・許可の回答（#5099 の決定 4。受け入れ条件 3・4）。
 
-偽の GitHub（`SetupHub`）でルールセット・規則・固定先・コメントを返し、ネットワークへ出ない。ルールセットへの書き込みは
-この単位に無いので、どの経路でも PUT が送られないことと、提示・許可のコメントの形を確かめる。
+偽の GitHub（`SetupHub`）でルールセット・規則・固定先・コメントを返し、ネットワークへ出ない。提示と回答では PUT が送られないことと、
+提示・許可のコメントの形を確かめる。適用（`--apply`）は `test_ci_cli_queue_setup_apply.py` が確かめ、この偽物と世界を使う。
 """
 
 from __future__ import annotations
@@ -56,6 +56,21 @@ class World:
         # コメントの一覧が `github.list-pages` ページを超える件数（`pages` がこの件数を超えたら GitHubError。None は上限なし）
         self.cap: Optional[int] = None
         self.config = SimpleNamespace(base_url="https://api.github.com/")
+        # ルールセットの書き込み（PUT）: `put_error` があれば投げ、無ければ GET の応答を書き換える。`after_put` は書き込みの後に
+        # 別の管理者の変更を重ねる。`fail_post` はコメントの書き込みを、本文がその文字列で始まるときに失敗させる
+        self.put_error: Optional[Exception] = None
+        self.after_put: Optional[Any] = None
+        self.fail_post: Optional[str] = None
+        # コメントを書いた直後に呼ぶ（本文を受ける）。書き込みの直前までに別の管理者の変更を重ねるのに使う
+        self.after_post: Optional[Any] = None
+        # 管理者のアカウント（None なら全員）
+        self.admins: Optional[set[str]] = None
+        # 書き手の権限の照会（`permission_strict`）を失敗させる例外（None なら `admins` で判定する）
+        self.permission_error: Optional[Exception] = None
+        self.put_bodies: list[dict] = []
+        # 書き込み（PUT）の順番を待つ間に呼ぶ（別の管理者の変更を待ちの間に重ねる）。`put_once` は PUT ごとに、送り直さない書き手で送ったか
+        self.while_waiting: Optional[Any] = None
+        self.put_once: list[bool] = []
 
 
 class SetupHub:
@@ -64,13 +79,32 @@ class SetupHub:
     def __init__(self, repo: str, api: World) -> None:
         self.repo, self.api = repo, api
 
+    # `sending_once` が作った書き手だけが持つ、PUT を送る直前に呼ぶ突き合わせ
+    before_send: Any = None
+
+    def sending_once(self, before_send: Any) -> "SetupHub":
+        once = SetupHub(self.repo, self.api)
+        once.before_send = before_send
+        return once
+
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
         w = self.api
+        if method == "PUT":  # 書き込みの順番を待ってから、送る直前に `before_send` を呼ぶ（`github_limits.once_client` と同じ順）
+            w.put_once.append(self.before_send is not None)
+            if w.while_waiting is not None:
+                w.while_waiting()
+            if self.before_send is not None:
+                self.before_send()
         w.sent.append((method, path))
         if method == "POST" and path.startswith(f"/repos/{self.repo}/issues/") and path.endswith("/comments"):
+            if w.fail_post is not None and payload["body"].startswith(w.fail_post):
+                raise GitHubError(f"{method} {path}: Server Error", status=502)
             number = int(path.split("/")[-2])
             _add_comment(w, self.repo, number, payload["body"])
-            return {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
+            made = {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
+            if w.after_post is not None:
+                w.after_post(payload["body"])
+            return made
         if method == "GET" and path.startswith(f"/repos/{self.repo}/issues/comments/"):
             cid = int(path.rsplit("/", 1)[-1])
             found = next(
@@ -79,6 +113,15 @@ class SetupHub:
             if found is None:
                 raise GitHubError(f"{method} {path}: Not Found", status=404)
             return found
+        if method == "PUT" and "/rulesets/" in path:
+            if w.put_error is not None:
+                raise w.put_error
+            w.put_bodies.append(copy.deepcopy(payload))
+            stored = w.routes[("GET", path)]
+            stored.update({k: copy.deepcopy(v) for k, v in payload.items()} | {"updated_at": "2026-12-02T03:00:00Z"})
+            if w.after_put is not None:
+                w.after_put(stored)
+            return copy.deepcopy(stored)
         got = w.routes.get((method, path))
         if got is None:
             raise GitHubError(f"{method} {path}: Not Found", status=404)
@@ -126,7 +169,12 @@ class SetupHub:
         return self.api.open.get((self.repo, base), [])
 
     def permission(self, login: str) -> str:
-        return "admin"
+        return "admin" if self.api.admins is None or login in self.api.admins else "write"
+
+    def permission_strict(self, login: str) -> str:
+        if self.api.permission_error is not None:
+            raise self.api.permission_error
+        return self.permission(login)
 
 
 def _add_comment(w: World, repo: str, number: int, body: str, author: Viewer = BOT, at: str = "") -> dict:
@@ -211,6 +259,11 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
 @pytest.fixture
 def run(monkeypatch, capsys, last_result, tmp_path):
     """`ndf ci queue-setup <argv>` を偽の GitHub で打ち、（終了コード、結果 JSON）を返す関数。"""
+    return make_run(monkeypatch, capsys, last_result, tmp_path)
+
+
+def make_run(monkeypatch, capsys, last_result, tmp_path):
+    """`run` の中身（適用のテストのフィクスチャも使う）。会話の回答の原文と変更前の JSON は `tmp_path` に置く。"""
     monkeypatch.setattr(ci_cli, "GitHub", SetupHub)
     monkeypatch.setattr(ci_setup, "_original_dir", lambda scope: tmp_path)
     holder: dict[str, World] = {}
@@ -462,7 +515,7 @@ def test_5099_an_unreadable_ruleset_stops_with_the_permission_it_needs(run, path
 
 @pytest.mark.parametrize(
     "step",
-    [("--present",), ("--answer", "--presentation", "0" * 64, "--by", "alice", "--route", "design_gate", "--evidence", "https://x/1")],
+    [("--present",), ("--answer", "--presentation", "0" * 64)],
 )
 def test_5099_permit_on_an_empty_diff_stops_with_nothing_to_change_and_writes_nothing(run, step) -> None:
     world = _world("ALLGREEN")
@@ -471,8 +524,8 @@ def test_5099_permit_on_an_empty_diff_stops_with_nothing_to_change_and_writes_no
         before = _world("HEADGREEN")
         _, shown = run(before, "--repo", REPO, "--permit", "--present", "--on", "5", "--change", _changes(read)["A"])
         world.comments = before.comments
-        step = ("--answer", "--presentation", shown["outputs"]["presentation"]["hash"], *step[3:])
         change = _changes(read)["A"]
+        step = ("--answer", "--presentation", shown["outputs"]["presentation"]["hash"], *_chat(shown, change))
     else:
         change = "0123456789abcdef"
     sent = len(_writes(world))
@@ -504,13 +557,13 @@ def test_5099_present_writes_the_presentation_and_next_answers_with_the_comment_
     argv = out["next"]["argv"]
     assert argv[argv.index("--on") + 1] == comment["url"] and argv[argv.index("--change") + 1] == change
     assert argv[argv.index("--repo") + 1] == REPO
-    assert out["next"]["ask"] == ["by", "route"]
+    assert out["next"]["ask"] == ["by", "quote", "answered-at"]
     assert [s for s in world.sent if s[0] == "PUT"] == []
 
 
-def _chat(shown: dict, change: str, lead: str = "") -> tuple[str, ...]:
-    statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], change, rp.Scope(REPO, None, 7), "alice")
-    return ("--by", "alice", "--route", "chat", "--quote", f"{lead}{statement}", "--answered-at", "2026-12-02T10:00:00+09:00")
+def _chat(shown: dict, change: str, lead: str = "", scope: rp.Scope = rp.Scope(REPO, None, 7)) -> tuple[str, ...]:
+    statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], change, scope, "alice")
+    return ("--by", "alice", "--quote", f"{lead}{statement}", "--answered-at", "2026-12-02T10:00:00+09:00")
 
 
 def test_5099_rerunning_present_and_answer_returns_the_same_comment_without_writing_again(run) -> None:
@@ -591,15 +644,14 @@ def test_5099_present_writes_nothing_when_it_cannot_read_every_comment_it_has_to
 
 def test_5099_an_answer_on_a_number_reads_the_list_and_asks_for_the_url_past_the_limit(run) -> None:
     """番号の --on は一覧から提示を探す。一覧が上限を超えれば、何も書かずに提示のコメントの URL を求めて止まる。"""
-    world, shown, _ = _present_a(run)
+    world, shown, change = _present_a(run)
     argv = list(shown["next"]["argv"][3:])
     argv[argv.index("--on") + 1] = "5"
-    gate = ("--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
-    code, out = run(world, *argv, *gate)
+    code, out = run(world, *argv, *_chat(shown, change))
     assert code == 0, out
     _old_comments(world, 5)
     world.cap = 3
-    code, out = run(world, *argv, *gate)
+    code, out = run(world, *argv, *_chat(shown, change))
     assert code == causes.exit_code("github") and "outputs.presentation.url" in out["cause"]["detail"]
     assert len(world.comments[(REPO, 5)]) == 7
 
@@ -614,21 +666,14 @@ def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner
     assert all(p.stat().st_mode & 0o777 == 0o600 for p in kept)
 
 
-@pytest.mark.parametrize("route", rp.ROUTES)
-def test_5099_the_three_routes_record_the_same_form_of_permission(run, route) -> None:
+def test_5099_a_chat_answer_records_the_permission_with_the_chat_route(run) -> None:
     world, shown, change = _present_a(run)
     digest = shown["outputs"]["presentation"]["hash"]
-    scope = rp.Scope(REPO, None, 7)
-    if route == rp.CHAT:
-        statement = rp.approval_statement(digest, change, scope, "alice")
-        extra = ("--quote", f"{statement}\n", "--answered-at", "2026-12-02T10:00:00+09:00")
-    else:
-        extra = ("--evidence", "https://github.com/o/r/pull/5#issuecomment-1")
-    code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", "--route", route, *extra)
+    code, out = run(world, *shown["next"]["argv"][3:], *_chat(shown, change, "\n"))
     assert code == 0, out
     body = world.comments[(REPO, 5)][-1]["body"]
     rec = rp.parse_ruleset_record(body, rp.PERMISSION_MARK)
-    assert rec is not None and rec.raw(rp.ID) == change and rec.raw(rp.ROUTE) == route and rec.raw(rp.SHOWN_HASH) == digest
+    assert rec is not None and rec.raw(rp.ID) == change and rec.raw(rp.ROUTE) == rp.CHAT and rec.raw(rp.SHOWN_HASH) == digest
     assert out["outputs"]["permission"] == world.comments[(REPO, 5)][-1]["url"]
     assert out["next"]["argv"][3] == "--apply"
     assert [s for s in world.sent if s[0] == "PUT"] == []
@@ -638,13 +683,13 @@ def test_5099_a_permission_for_change_a_does_not_count_for_another_change(run) -
     """A の許可の記録は、別の識別子の変更（B）の許可として数えない（`trusted_permission` は識別子で照らす）。"""
     world, shown, change = _present_a(run)
     digest = shown["outputs"]["presentation"]["hash"]
-    run(world, *shown["next"]["argv"][3:], "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
     edits = [
         rp.CommentEdit(c["id"], "ndf-bot", 99, c["body"], c["url"], None, False, "2026-12-02T00:00:00Z") for c in world.comments[(REPO, 5)]
     ]
     always = lambda *a: True  # noqa: E731
-    assert rp.trusted_permission(edits, digest, change, rp.Scope(REPO, None, 7), always, always) is not None
-    assert rp.trusted_permission(edits, digest, "f" * 16, rp.Scope(REPO, None, 7), always, always) is None
+    assert rp.trusted_permission(edits, digest, change, rp.Scope(REPO, None, 7), always) is not None
+    assert rp.trusted_permission(edits, digest, "f" * 16, rp.Scope(REPO, None, 7), always) is None
 
 
 def test_5099_answering_with_an_identifier_of_another_change_stops(run) -> None:
@@ -652,7 +697,7 @@ def test_5099_answering_with_an_identifier_of_another_change_stops(run) -> None:
     world, shown, change = _present_a(run)
     argv = list(shown["next"]["argv"][3:])
     argv[argv.index("--change") + 1] = "f" * 16
-    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, _ = run(world, *argv, *_chat(shown, "f" * 16))
     assert code == causes.exit_code("precondition")
     assert len(world.comments[(REPO, 5)]) == 1
 
@@ -668,12 +713,7 @@ def test_5099_the_answer_takes_the_target_from_the_presentation_and_rejects_a_di
         change,
         "--presentation",
         digest,
-        "--by",
-        "alice",
-        "--route",
-        "release_gate",
-        "--evidence",
-        "https://x/1",
+        *_chat(shown, change),
     )
     code, out = run(world, *base, "--on", url, "--base", "develop")
     assert code == causes.exit_code("precondition") and "--base" in out["cause"]["detail"]
@@ -691,7 +731,7 @@ def test_5099_the_same_number_in_another_repository_does_not_find_the_presentati
     digest = shown["outputs"]["presentation"]["hash"]
     url = shown["outputs"]["presentation"]["url"].replace(REPO, "o/r3")
     argv = ("--permit", "--answer", "--on", url, "--change", change, "--presentation", digest)
-    code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, out = run(world, *argv, *_chat(shown, change, scope=rp.Scope("o/r3", None, 7)))
     assert code == causes.exit_code("precondition")
     assert (("o/r3", 5)) not in world.comments
 
@@ -699,12 +739,11 @@ def test_5099_the_same_number_in_another_repository_does_not_find_the_presentati
 @pytest.mark.parametrize(
     ("extra", "kind"),
     [
-        (("--route", "chat", "--evidence", "https://x/1", "--quote", "q", "--answered-at", "2026-12-02T10:00:00+09:00"), "precondition"),
-        (("--route", "design_gate"), "invalid"),
-        (("--route", "chat"), "invalid"),
+        (("--quote", "q"), "invalid"),
+        (("--answered-at", "2026-12-02T10:00:00+09:00"), "invalid"),
     ],
 )
-def test_5099_route_arguments_are_checked_before_writing(run, extra, kind) -> None:
+def test_5099_answer_arguments_are_checked_before_writing(run, extra, kind) -> None:
     world, shown, _ = _present_a(run)
     code, _ = run(world, *shown["next"]["argv"][3:], "--by", "alice", *extra)
     assert code == causes.exit_code(kind)
@@ -713,7 +752,7 @@ def test_5099_route_arguments_are_checked_before_writing(run, extra, kind) -> No
 
 def test_5099_a_chat_answer_without_the_current_statement_is_not_recorded(run) -> None:
     world, shown, _ = _present_a(run)
-    extra = ("--route", "chat", "--quote", "はい、お願いします", "--answered-at", "2026-12-02T10:00:00+09:00")
+    extra = ("--quote", "はい、お願いします", "--answered-at", "2026-12-02T10:00:00+09:00")
     code, out = run(world, *shown["next"]["argv"][3:], "--by", "alice", *extra)
     assert code == causes.exit_code("precondition")
     assert len(world.comments[(REPO, 5)]) == 1
@@ -728,7 +767,7 @@ def test_5099_a_chat_answer_must_be_only_the_statement_and_quoting_it_to_refuse_
     world, shown, change = _present_a(run)
     statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], change, rp.Scope(REPO, None, 7), "alice")
     for quote_text in _refused_quotes(statement):
-        extra = ("--by", "alice", "--route", "chat", "--quote", quote_text, "--answered-at", "2026-12-02T10:00:00+09:00")
+        extra = ("--by", "alice", "--quote", quote_text, "--answered-at", "2026-12-02T10:00:00+09:00")
         code, out = run(world, *shown["next"]["argv"][3:], *extra)
         assert code == causes.exit_code("precondition") and "next" not in out
         assert "承認の文だけ" in out["cause"]["detail"] and statement in out["cause"]["detail"]
@@ -775,6 +814,12 @@ def _present_b(run, world: World) -> dict:
     return shown
 
 
+def _chat_b(shown: dict) -> tuple[str, ...]:
+    """B の提示（組織のルールセット 70）への会話の回答の引数。"""
+    argv = shown["next"]["argv"]
+    return _chat(shown, argv[argv.index("--change") + 1], scope=rp.Scope(REPO, "o", 70))
+
+
 @pytest.mark.parametrize(("visibility", "named"), [("private", False), ("internal", False), (None, False), ("public", True)])
 def test_5099_the_pinned_repository_name_is_shown_only_when_it_is_public(run, visibility, named) -> None:
     """固定先の完全名は、公開か書き先と同じリポジトリのときだけ載せる。非公開・可視性を読めないときは伏せる（r1-5）。"""
@@ -790,7 +835,7 @@ def test_5099_the_pinned_repository_name_is_shown_only_when_it_is_public(run, vi
     assert '"repository_id"' not in body and rp.ruleset_digest(PINNED) not in body
     argv = shown["next"]["argv"]
     assert argv[argv.index("--workflow-repo") + 1] == PINNED
-    code, out = run(world, *argv[3:], "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, out = run(world, *argv[3:], *_chat_b(shown))
     assert code == 0, out
     nxt = out["next"]["argv"]
     assert nxt[nxt.index("--workflow-repo") + 1] == PINNED
@@ -803,16 +848,16 @@ def test_5099_a_hidden_pinned_repository_must_be_named_to_answer(run) -> None:
     argv = list(shown["next"]["argv"][3:])
     at = argv.index("--workflow-repo")
     del argv[at : at + 2]
-    code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, out = run(world, *argv, *_chat_b(shown))
     assert code == causes.exit_code("precondition") and "--workflow-repo" in out["cause"]["detail"]
     argv[at:at] = ["--workflow-repo", "o/other-ci"]
-    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, _ = run(world, *argv, *_chat_b(shown))
     assert code == causes.exit_code("precondition")
     # 提示はパスも伏せる: 名前が合っても、別のパスなら変更の識別子が合わず許可を書かない（r5-1）
     argv[at + 1] = PINNED
     path_at = argv.index("--workflow-path")
     argv[path_at + 1] = "ci/other.yml"
-    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    code, _ = run(world, *argv, *_chat_b(shown))
     assert code == causes.exit_code("precondition")
     assert len(world.comments[(REPO, 5)]) == 1
 

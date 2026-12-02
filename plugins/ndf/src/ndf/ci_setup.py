@@ -7,7 +7,7 @@
   （発行元は GitHub Actions）を足す（条件 2・3）。B1〜B6 の適用条件を全部満たすときだけ出す
 
 引数なしは読み取りだけを行う。`--permit --present` は提示のコメントを、`--permit --answer` は利用者の回答（設計承認ゲート・
-リリース承認ゲート・会話）を記録した許可のコメントを書く。ルールセットはここでは読むだけで、書き込み（`--apply`）は後の単位で足す。
+リリース承認ゲート・会話）を記録した許可のコメントを書く。`--apply`（許可を確かめて書き換える）は `ci_setup_apply` が持つ。
 記録の書式・識別子・信用の判定は `core.ruleset_permission` が持つ。
 """
 
@@ -52,6 +52,9 @@ _ON_COMMENT = re.compile(r"#issuecomment-(?P<comment>\d+)$")
 _SHARED = ("organization", "enterprise")
 
 
+Applier = Callable[[GitHub, argparse.Namespace], dict]
+
+
 class Stop(Exception):
     """`kind`（停止理由の表の語）で止める。`nxt` は止まった後に打つコマンド（`result.command` の値。無ければ None）。"""
 
@@ -93,6 +96,8 @@ class Change(NamedTuple):
     since: str = ""
     # 変更 B の固定先（名前・パス・SHA）を提示に載せてよいか（`_disclose_pin`）。偽なら `shown` の固定先の項目も伏せてある
     disclose_pin: bool = False
+    # 識別子を計算したときに読んだルールセットの本体。適用はこの値を基準にして書き込みの本体を組み、書き込みの後の値と比べる
+    base: Optional[dict] = None
 
 
 class Unmet(NamedTuple):
@@ -129,8 +134,8 @@ class Survey(NamedTuple):
 # --- 引数 ----------------------------------------------------------------------------------------------------------------
 
 
-def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) -> None:
-    """サブコマンド `queue-setup` の引数（`ndf ci` の引数の表に足す）。`hub_of` は引数から GitHub の読み書きを作る。"""
+def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub], apply_change: Applier) -> None:
+    """サブコマンド `queue-setup` の引数。`hub_of` は引数から GitHub の読み書きを作り、`apply_change` は `--apply` を行う（`ci_setup_apply.apply`）。"""
     q = sub.add_parser(
         "queue-setup",
         help="merge queue の検査を使える構成へ整える変更（A・B）を読み、提示し、利用者の許可を記録する（#5099）",
@@ -153,6 +158,7 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.add_argument("--permit", action="store_true", help="許可の記録（--present か --answer のどちらか一方と使う）")
     q.add_argument("--present", action="store_true", help="--permit と使う。変更の提示のコメントを --on に書く")
     q.add_argument("--answer", action="store_true", help="--permit と使う。利用者の回答を許可のコメントとして --on に書く")
+    q.add_argument("--apply", action="store_true", help="許可した変更をルールセットへ書き込む（許可の next）")
     q.add_argument(
         "--on",
         help=(
@@ -163,15 +169,13 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.add_argument("--change", help="変更の識別子（読み取りの outputs.changes の change）")
     q.add_argument("--presentation", help="--answer: 提示のハッシュ（提示の outputs.presentation.hash）")
     q.add_argument("--by", help="--answer: 承認した人のアカウント")
-    q.add_argument("--route", choices=rp.ROUTES, help="--answer: 承認の経路")
-    q.add_argument("--evidence", default="", help="--answer: design_gate・release_gate の人の承認の記録の URL（chat では渡さない）")
     q.add_argument(
         "--quote",
         default="",
-        help="--answer: chat の回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる",
+        help="--answer: 会話での回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる",
     )
-    q.add_argument("--answered-at", default="", help="--answer: chat の回答の日時（時差付きの ISO 8601）")
-    q.set_defaults(run=lambda args: run_setup(hub_of, args))
+    q.add_argument("--answered-at", default="", help="--answer: 会話での回答の日時（時差付きの ISO 8601）")
+    q.set_defaults(run=lambda args: run_setup(hub_of, args, apply_change))
 
 
 def _on_ref(value: str) -> Optional[tuple[Optional[str], int, Optional[int]]]:
@@ -189,23 +193,21 @@ def _on_ref(value: str) -> Optional[tuple[Optional[str], int, Optional[int]]]:
 
 def _bad_args(args: argparse.Namespace) -> Optional[str]:
     """引数の組み合わせの誤り（無ければ None）。"""
-    gate = args.route in (rp.DESIGN_GATE, rp.RELEASE_GATE)
     wrong = [
         (args.present and args.answer, "--present と --answer は同時に付けない"),
+        (args.apply and (args.permit or not (args.on and args.change)), "--apply には --on と --change を付け、--permit は付けない"),
         (args.permit != (args.present or args.answer), "--permit には --present か --answer のどちらか一方を付ける"),
         (args.permit and not (args.on and args.change), "--permit には --on と --change が要る"),
-        (args.answer and not (args.presentation and args.by and args.route), "--answer には --presentation・--by・--route が要る"),
-        (args.answer and gate and not args.evidence, f"--route {args.route} には --evidence（人の承認の記録の URL）が要る"),
         (
-            args.answer and args.route == rp.CHAT and not (args.quote and args.answered_at),
-            "--route chat には --quote（回答の原文）と --answered-at（回答の日時）が要る",
+            args.answer and not (args.presentation and args.by and args.quote and args.answered_at),
+            "--answer には --presentation・--by・--quote（会話での回答の原文）・--answered-at（回答の日時）が要る",
         ),
     ]
     return next((why for bad, why in wrong if bad), None)
 
 
-def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Namespace) -> dict:
-    """`--on` の URL からリポジトリを決めてから GitHub の読み書きを作り、`queue_setup` を打つ。止める理由は結果 JSON にする。"""
+def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Namespace, apply_change: Applier) -> dict:
+    """`--on` の URL からリポジトリを決めて GitHub の読み書きを作り、`queue_setup`（`--apply` は `apply_change`）を打つ。止める理由は結果 JSON にする。"""
     bad = _bad_args(args)
     if bad is not None:
         return result.stopped(TOOL, "invalid", bad)
@@ -220,15 +222,13 @@ def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Nam
                 raise Stop("precondition", f"--on のリポジトリ {repo} と --repo {args.repo} が違う")
             if repo is not None:
                 args.repo = repo
-        return queue_setup(hub_of(args), args)
+        return (apply_change if args.apply else queue_setup)(hub_of(args), args)
     except Stop as stop:
         return result.stopped(TOOL, stop.kind, stop.detail, **({"next": stop.nxt} if stop.nxt is not None else {}))
 
 
 def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
     """引数の組み合わせで、読み取り・提示・回答に振り分ける。足せる変更が無いのに `--permit` を打てば何も書かずに止まる。"""
-    if args.answer and args.route == rp.CHAT and args.evidence:
-        raise Stop("precondition", "--route chat では --evidence を渡さない（回答のコメントの URL が証跡になる）")
     shown, presented = _presentation_of(hub, args) if args.answer else (None, None)
     target = resolve_target(hub, args, shown)
     found = survey_setup(hub, target)
@@ -695,7 +695,8 @@ def _survey_a(hub: GitHub, target: Target, rules: Sequence[dict]) -> tuple[list[
             except rp.UnresolvedReach as exc:
                 missing.append(_pending("reach", f"変更 A の適用範囲を読めない（{exc}）", "読める状態で読み取りを打ち直す"))
             else:
-                changes.append(a._replace(id=cid, scope=target.ruleset, impact=_impact(reach), reach=reach, since=_updated_at(own)))
+                found = a._replace(id=cid, scope=target.ruleset, impact=_impact(reach), reach=reach, since=_updated_at(own), base=own)
+                changes.append(found)
     if _allgreen(rules) is not True and not changes and not missing:
         why = "グループの方式を ALLGREEN にできる merge queue の規則が、リポジトリのルールセットに無い"
         missing.append(Unmet("1", why, "--ruleset で merge queue の規則を持つルールセットを指す", True))
@@ -721,7 +722,7 @@ def _survey_b(hub: GitHub, target: Target, app_id: Optional[int]) -> tuple[Optio
     cid = rp.change_id(target.org_scope, _rules_of(org), b.added, reach)
     disclose = _disclose_pin(hub, target, template)
     shown = _b_shown(template, app_id, disclose)
-    b = b._replace(id=cid, impact=_impact(reach), reach=reach, shown=shown, since=_updated_at(org), disclose_pin=disclose)
+    b = b._replace(id=cid, impact=_impact(reach), reach=reach, shown=shown, since=_updated_at(org), disclose_pin=disclose, base=org)
     return b, [], template
 
 
@@ -798,9 +799,10 @@ def _same_comment(comments: Sequence[rp.CommentEdit], viewer_id: int, body: str)
     return same[-1] if same else None
 
 
-def _post_unchanged(hub: GitHub, number: int, body: str, what: str) -> Any:
-    """本文を変えずにコメントで書く。書く前の検査で本文が変わるなら `precondition`（`comment_unchanged`）で書かない。"""
-    made = Publisher(hub).comment_unchanged(number, body)
+def _post_unchanged(hub: GitHub, number: int, body: str, what: str, pub: Optional[Publisher] = None) -> Any:
+    """本文を変えずにコメントで書く。書く前の検査で本文が変わるなら `precondition`（`comment_unchanged`）で書かない。
+    `pub` を渡せば、その書き手が一度読んだ書き先の公開範囲を使い回す（同じ処理の中で何度も書くときに照会を 1 回にする）。"""
+    made = (pub if pub is not None else Publisher(hub)).comment_unchanged(number, body)
     if made is None:
         raise Stop(
             "precondition", f"comment_unchanged: {what}の本文が書く前の検査で変わるので書かない（内容を確かめて読み取りから打ち直す）"
@@ -855,10 +857,10 @@ def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
             raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
         url = made.url
     argv = ("--permit", "--answer", "--on", url, "--change", change.id, "--presentation", digest)
-    nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "route"))
+    nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "quote", "answered-at"))
     summary = (
-        f"変更 {change.kind}（{change.id}）を {url} に提示した。利用者の回答の後に、経路ごとの証跡"
-        "（design_gate・release_gate は --evidence、chat は --quote と --answered-at）を付けて next を打つ"
+        f"変更 {change.kind}（{change.id}）を {url} に提示した。会話で利用者に承認の文を示し、承認の文だけの回答を受けたら、"
+        "その原文（--quote）と日時（--answered-at）を付けて next を打つ"
     )
     outputs = {"presentation": {"hash": digest, "url": url, "reach": _reach_out(change)}}
     return result.result(TOOL, result.OK, summary, outputs=outputs, next=nxt)
@@ -884,16 +886,19 @@ def _presented_rows(hub: GitHub, args: argparse.Namespace, missing: Stop) -> lis
         why = f"{hub.repo}#{args.on_number} のコメントを読み切れない（{exc}）。--on に提示のコメントの URL（提示の outputs.presentation.url）を渡す"
         raise Stop("github", why) from None
     viewer = hub.viewer().account_id
-    return [c for c in rows if account_id_of(c.get("user")) == viewer and rp.presentation_hash(str(c.get("body"))) == args.presentation]
+    return [c for c in rows if account_id_of(c.get("user")) == viewer and _wanted_presentation(args, str(c.get("body")))]
+
+
+def _wanted_presentation(args: argparse.Namespace, body: str) -> bool:
+    """回答は提示のハッシュで、適用（`--presentation` を渡さない）は記録の形で絞る（識別子は `_presentation_of` が照らす）。"""
+    return rp.presentation_hash(body) == args.presentation if args.presentation else body.startswith(rp.PRESENTATION_MARK)
 
 
 def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, rp.CommentEdit]:
-    """`--on`・`--change`・`--presentation` に合う、実行アカウントが書いた編集されていない提示の記録とそのコメント（複数あれば最新）。
+    """`--on`・`--change`・`--presentation`（適用では渡さない）に合う、実行アカウントが書いた編集されていない提示の記録とそのコメント（複数あれば最新）。
     候補は `_presented_rows` が読み、編集の情報は候補だけを GraphQL で読む。無ければ `precondition`。"""
-    missing = Stop(
-        "precondition",
-        f"{args.on} に、{hub.repo}#{args.on_number} の変更 {args.change} の提示のハッシュ {args.presentation} を持つ提示が無い",
-    )
+    digest = f"の提示のハッシュ {args.presentation} を持つ" if args.presentation else "の"
+    missing = Stop("precondition", f"{args.on} に、{hub.repo}#{args.on_number} の変更 {args.change} {digest}提示が無い")
     viewer = hub.viewer()
     if viewer.account_id <= 0:
         raise missing
@@ -905,7 +910,7 @@ def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, 
     found = []
     for c in edits:
         unedited = c.last_edited_at is None and not c.includes_created_edit
-        if c.author_id != viewer.account_id or not unedited or rp.presentation_hash(c.body) != args.presentation:
+        if c.author_id != viewer.account_id or not unedited or not _wanted_presentation(args, c.body):
             continue
         if args.on_comment is not None and c.comment_id != int(args.on_comment):
             continue
@@ -919,60 +924,67 @@ def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, 
 
 
 def _original_dir(scope: rp.Scope) -> Path:
-    """会話の回答の原文を置く、追跡しないディレクトリ（`.ndf/var/queue-setup/<リポジトリまたは組織>/<ルールセット ID>`）。"""
-    owner = scope.org if scope.org else scope.repo.replace("/", "_")
-    return places.prepare("ndf-var", Path.cwd()) / "queue-setup" / owner / str(int(scope.ruleset_id))
+    """会話の回答の原文と変更前の JSON を置く、追跡しないディレクトリ（`.ndf/var/` の下の `rp.ruleset_store_dir(scope)`）。"""
+    return places.prepare(places.VAR, Path.cwd()) / rp.ruleset_store_dir(scope)
 
 
 def _keep_original(scope: rp.Scope, change: str, text: str) -> str:
-    """会話の回答の原文を、作るときから本人だけが読める（0600）ファイルへ置き、そのパスを返す。ファイル名は許可のコメントの
-    原文のハッシュ（UTF-8 の SHA-256）で、同じ変更への別の回答は別のファイルになり、既にあるファイルは書き換えない
-    （同じ名前なら同じ原文）。書きかけの原文を残さないよう、同じディレクトリの一時ファイルに書いてから名前を付ける。
-    置けなければ `transient`。"""
+    """会話の回答の原文を本人だけが読めるファイル（`_private_file`）へ置き、パスを返す。ファイル名は原文のハッシュ（UTF-8 の SHA-256）で、
+    同じ変更への別の回答は別のファイルになり、既にあるファイルは書き換えない（同じ名前なら同じ原文）。置けなければ `transient`。"""
     try:
-        folder = _original_dir(scope)
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = folder / f"{change}-{hashlib.sha256(text.encode()).hexdigest()}-answer.txt"
-        if path.exists():
-            return str(path)
-        temp = folder / f".{path.name}.{os.getpid()}.tmp"
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(text)
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+        return _private_file(scope, f"{change}-{hashlib.sha256(text.encode()).hexdigest()}-answer.txt", text, keep=True)
     except (OSError, places.PlaceError) as exc:
         raise Stop("transient", f"会話の回答の原文を保存できない（{exc}）。許可は書いていない") from None
+
+
+def _private_file(scope: rp.Scope, name: str, text: str, keep: bool = False) -> str:
+    """`text` を `_original_dir(scope)` の `name` へ本人だけが読める（0600）形で置き、パスを返す（一時ファイルに書いてから名前を付け、
+    `keep` なら既にあるファイルは書き換えない）。置けなければ `OSError`・`places.PlaceError`。"""
+    folder = _original_dir(scope)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / name
+    if keep and path.exists():
+        return str(path)
+    temp = folder / f".{path.name}.{os.getpid()}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
     return str(path)
 
 
-def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, presented: Optional[rp.CommentEdit] = None) -> dict:
-    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`presented` は提示のコメントで、
-    許可はその後に書かれるので、提示の作成時刻より後のコメントだけを読み、実行アカウントが同じ本文の許可を既に書いていれば
-    書き足さずにその URL を返す（打ち直し）。"""
-    scope = rp.record_scope(shown)
-    assert scope is not None
-    given = rp.Given(args.presentation, args.change, scope, args.route, args.by, args.evidence, args.answered_at, args.quote)
-    try:
-        body = rp.render_permission(given)
-    except ValueError as exc:
-        raise Stop("precondition", f"許可を記録できない（{exc}）") from None
-    kept = _keep_original(scope, args.change, args.quote) if args.route == rp.CHAT else ""
-    since = presented.created_at if presented is not None and presented.created_at else ""
-    before = _own_same(hub, int(args.on_number), body, since, "許可")
-    made = before if before is not None else _post_unchanged(hub, int(args.on_number), body, "許可")
-    kind = shown.raw(rp.KIND)
+def _apply_command(args: argparse.Namespace, shown: rp.Record, scope: rp.Scope) -> dict:
+    """提示 `shown`（対象は `scope`）の変更を適用するコマンド（許可の `next`。適用が途中で止まったときの打ち直しも同じ形）。"""
     target_args = ["--repo", scope.repo, "--base", shown.lossless(rp.BASE), "--ruleset", str(scope.ruleset_id)]
-    if kind == "B" and scope.org:
+    if shown.raw(rp.KIND) == "B" and scope.org:
         target_args += ["--org", scope.org]
     if shown.raw(rp.PIN_REPO):
         # 固定先は、`_from_shown` が提示と照らした引数（伏せた提示では --workflow-repo と --workflow-path）を使う
         pin_repo = args.workflow_repo if args.workflow_repo else shown.lossless(rp.PIN_REPO)
         pin_path = args.workflow_path if args.workflow_path else shown.lossless(rp.PIN_PATH)
         target_args += ["--workflow-repo", pin_repo, "--workflow-path", pin_path]
-    nxt = result.command(*SUBCOMMAND, "--apply", "--on", shown.url, "--change", args.change, *target_args)
-    where = f"（回答の原文は {kept}）" if kept else ""
-    summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した{where}"
+    return result.command(*SUBCOMMAND, "--apply", "--on", shown.url, "--change", args.change, *target_args)
+
+
+def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, presented: Optional[rp.CommentEdit] = None) -> dict:
+    """会話での回答を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`presented` は提示のコメントで、
+    許可はその後に書かれるので、提示の作成時刻より後のコメントだけを読み、実行アカウントが同じ本文の許可を既に書いていれば
+    書き足さずにその URL を返す（打ち直し）。"""
+    scope = rp.record_scope(shown)
+    assert scope is not None
+    given = rp.Given(args.presentation, args.change, scope, args.by, args.answered_at, args.quote)
+    try:
+        body = rp.render_permission(given)
+    except ValueError as exc:
+        raise Stop("precondition", f"許可を記録できない（{exc}）") from None
+    kept = _keep_original(scope, args.change, args.quote)
+    since = presented.created_at if presented is not None and presented.created_at else ""
+    before = _own_same(hub, int(args.on_number), body, since, "許可")
+    made = before if before is not None else _post_unchanged(hub, int(args.on_number), body, "許可")
+    kind = shown.raw(rp.KIND)
+    nxt = _apply_command(args, shown, scope)
+    summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した（回答の原文は {kept}）"
     return result.result(TOOL, result.OK, summary, outputs={"permission": made.url}, next=nxt)
