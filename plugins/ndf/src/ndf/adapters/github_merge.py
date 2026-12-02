@@ -308,6 +308,9 @@ class MergeExpect(NamedTuple):
     before_enqueue: Optional[Callable[[], Optional["MergeOutcome"]]] = None
     # 真なら REST のマージを送らず、キューへの追加だけを送る（提示に結び付いたマージ。#4795）
     queue_only: bool = False
+    # 送る直前の確かめで止まり、PR がキューにあるときに呼ぶ（項目を承認と追加時刻で確かめて外す。NDF だけで照らす経路。#5099）。
+    # 無ければ PR の ID で外す（キューの検査の経路。キューの検査が別の承認の項目を通さない）
+    release: Optional[Callable[[], Any]] = None
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:

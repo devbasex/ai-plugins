@@ -947,11 +947,15 @@ class GitHub:
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。"""
+        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。`expect.release` があれば、PR の ID で
+        外さずにそれを呼ぶ（項目の承認と追加時刻を確かめて外す）。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
-            self._leave_queue(node["id"])
+            if expect.release is not None:  # 別の承認で入った項目を PR の ID だけで外さない（承認と追加時刻を呼び手が確かめる。#5099）
+                expect.release()
+            else:
+                self._leave_queue(node["id"])
         return stop
 
     def _leave_queue(self, node_id: Any) -> Optional[str]:

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
-from ndf import cli, contracts
+from ndf import contracts
 from ndf.adapters import github_merge, github_queue, http
 from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
@@ -36,8 +36,12 @@ from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
 from ndf.core import merge_approval, merge_method, release_config
 from ndf.ci_queue_merged import (
+    TOOL as TOOL,
+    Known,
     config_drift as config_drift,
-    merged_warnings,
+    merged_now as _merged_now,
+    merged_result as merged_result,
+    pr_items as pr_items,
     recorded_method as recorded_method,
     revoked_before as revoked_before,
 )
@@ -59,7 +63,6 @@ from ndf.ci_queue_expiry import (
 # GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
 from ndf.domains.release.dispatch_decide import epoch_of
 
-TOOL = cli.tool_of("ndf.ci_cli")
 # GitHub の公開の稼働状況（github.com だけ）と、そのうちの Actions の部品の名前・平常の状態
 STATUS_URL = "https://www.githubstatus.com/api/v2/components.json"
 ACTIONS_COMPONENT = "Actions"
@@ -143,11 +146,6 @@ class Waiting(NamedTuple):
     # 監視する項目が NDF の投入と確かめた項目か（この実行の投入の応答か、自分の承認の結び付けで確かめた）。利用者が GitHub から入れた項目を
     # 見守るだけの待ちは偽で、失効・期限・承認のコメントを読めない期限でもその項目を外さず、キューを出ても入れ直さない（読み取りだけで状態を返す）
     traced: bool = True
-
-
-def pr_items(number: int, merge_sha: str = "") -> list[dict]:
-    """PR の項目。マージした・マージ済みだった PR は、GitHub が返したマージコミットを持つ（単位を流す処理が、スプリントの作業場所を最後の単位のマージ結果まで進めるのに使う。#4369）。"""
-    return [{"kind": "pr", "number": number, **({"merge_sha": merge_sha} if merge_sha else {})}]
 
 
 def _stopped(w: Waiting, kind: str, detail: str, dequeue: Optional[str], next_command: Optional[dict[str, Any]] = None) -> dict:
@@ -358,6 +356,9 @@ def _stale_after_release(w: Waiting, detail: str, found: Expiry) -> dict:
     """承認の失効・設定の変更を見つけて外した結果 `found` の停止（経路によらず `expiry_stop` の止め方）。外せたときだけ `approval_stale`。
     外せていなければ、失効の事実を持つ同じコマンドに外そうとした項目の追加時刻（`--queued-at`）を付けて `next` に返す（打ち直すと
     その項目だけを外し直し、差し替わっていれば外さない）。"""
+    if w.route == merge_method.SELF and found.dequeue == github_merge.DEQUEUE_MERGED:
+        why = detail.replace(f"（{REMAKE}）", "").replace(f"。{REMAKE}", "")
+        return _merged_now(w, found.entry_at, f"{why}。外す前に PR がマージされた。マージ時の設定と承認を突き合わせた")
     kind, text = expiry_stop(detail, found)
     again = result.command(*retry_argv(w.argv, found.entry_at)) if found.retry and w.argv else None
     return _stopped(w, kind, text, found.dequeue, again)
@@ -400,7 +401,7 @@ def _unbound_entry(w: Waiting, entry_at: Optional[str]) -> dict:
     got = dequeue_matched(w.hub, number, w.bound.approval, "結び付けを書けなかった", entry_at)
     if got == github_merge.DEQUEUE_MERGED:
         detail = f"#{number} がマージキューでマージされた（承認との結び付けを書けないまま）"
-        return result.result(TOOL, result.OK, detail, items=pr_items(number), metrics={"merge": "merged"}, outputs={"entry_unbound": True})
+        return _merged_now(w, entry_at, detail)
     kept = got not in (github_merge.REMOVED, github_merge.NOT_QUEUED)
     detail = f"#{number} のキューの項目を承認に結び付けられなかった" + (
         "。PR はキューに残っている。承認に結び付いていない。キューの画面で PR を外すかを確かめる" if kept else "（項目はキューから外した）"
@@ -479,21 +480,6 @@ def _wait_clear(w: Waiting, first: Optional[tuple[release_config.ConfigPair, Seq
         return None
     detail = f"#{w.pull.number}: {_blocker_text(got.earlier)}が設定を変えうるので、待つ上限（ci_budget）までキューへ入れなかった。承認は有効のまま。先行 PR がキューを出たら同じコマンドを打ち直す"
     return _pending_again(w, detail)
-
-
-def merged_result(w: Waiting, merged_at: Optional[str], detail: str, how: str = "merged", merge_sha: str = "") -> dict:
-    """マージ済みの PR の結果。NDF だけで照らす経路（`w.route` が `SELF`）なら、`outputs.queue_check` と、設定・承認の突き合わせの警告を足す。
-
-    キューの検査の経路（`CHECKED`）は突き合わせず、これまでの結果のまま（`ci_queue_merged.merged_warnings`）。"""
-    plain = result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number, merge_sha), metrics={"merge": how})
-    if w.route != merge_method.SELF:
-        return plain
-    outputs, notes = merged_warnings(w, merged_at)
-    return {
-        **plain,
-        "summary": plain["summary"] + (f"（{'・'.join(notes)}）" if notes else ""),
-        "outputs": {"queue_check": merge_method.SELF, **outputs},
-    }
 
 
 def _queue_method(w: Waiting, pair: release_config.ConfigPair) -> str:
@@ -850,7 +836,8 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     if pair is None:
         return _unread(w, entry_at, state_read=False)
     if pair.pull.merged:
-        return merged_result(w, pair.pull.merged_at, f"#{w.pull.number} がマージキューでマージされた")
+        known = Known(seen=look.seen, entry_at=entry_at)
+        return merged_result(w, pair.pull.merged_at, f"#{w.pull.number} がマージキューでマージされた", known=known)
     if look.void is not None:
         found = _release_watched(w, pair, entry_at, "承認が有効でなくなった", look.seen)
         return _stale_after_release(w, void_detail(w.pull.number, w.bound.approval, look.void), found)

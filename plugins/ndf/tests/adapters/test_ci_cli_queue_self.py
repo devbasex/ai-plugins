@@ -619,6 +619,21 @@ def test_5099_a_mismatched_approved_head_leaves_an_entry_bound_to_the_current_ap
     assert hub.pulls_of[7].queued and hub.dequeued == []
 
 
+def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_bound_to_another_valid_approval(monkeypatch) -> None:
+    """r1-1: NDF だけで照らす経路で投入の直前に止まっても、別の実行が別の有効な承認で入れた項目は PR の ID だけで外さない（`superseded`）。"""
+    import argparse
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    new = _bound(hub, section)
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
+    args = argparse.Namespace(approval=int(new[-1]) - 1, queued_at=None)
+    assert ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.CHECKED) is None
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF)
+    assert release is not None
+    assert release().dequeue == "superseded" and hub.pulls_of[7].queued and hub.dequeued == []
+
+
 def test_5099_a_config_change_while_queued_with_a_failed_dequeue_is_transient(monkeypatch, capsys, last_result) -> None:
     """検査付きキューの待ちで設定が変わったときも、外す要求が失敗したら `transient`（PR はキューに残っている）。"""
     section = _section()

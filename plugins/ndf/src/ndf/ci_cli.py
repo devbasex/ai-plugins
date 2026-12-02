@@ -874,8 +874,10 @@ def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: 
     pull, pair = got.pull, got.pair
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
+    release = ci_plan.releaser(args, hub, pull, route)
+
     def send(before: Any) -> MergeOutcome:
-        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True)
+        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, True, release)
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:

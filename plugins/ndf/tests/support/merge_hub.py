@@ -128,15 +128,19 @@ class MergeHub:
     merged_at: dict[int, str] = field(default_factory=dict)
     files_read_fails: bool = False
 
-    def commit_parents(self, sha: str) -> list[str]:
-        self.calls.append("commit_parents")
+    def _commit_history(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """`github_queue.HISTORY_QUERY` の応答: PR のコミット数と、`sha` から第 1 親をたどる履歴（`parents_of` に無いコミットで終わる）。"""
+        self.calls.append("commit_history")
+        sha = variables["sha"]
         if sha not in self.parents_of:
             raise GitHubError(f"コミット {sha[:12]} を読めない（偽の失敗）")
-        return list(self.parents_of[sha])
-
-    def pull_commit_count(self, number: int) -> int:
-        self.calls.append("pull_commit_count")
-        return self.commit_count
+        nodes: list[dict[str, Any]] = []
+        while sha in self.parents_of and len(nodes) < variables["first"]:
+            parents = self.parents_of[sha]
+            nodes.append({"oid": sha, "parents": {"parentCount": len(parents), "nodes": [{"oid": p} for p in parents[:2]]}})
+            sha = parents[0] if parents else ""
+        history = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+        return {"pullRequest": {"commits": {"commitCount": self.commit_count}}, "object": {"history": history}}
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
@@ -147,6 +151,8 @@ class MergeHub:
         return list(self.runs_of.get((workflow, head_sha), []))
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        if "history(" in query:
+            return self._commit_history(variables or {})
         self.calls.append("timeline")
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")

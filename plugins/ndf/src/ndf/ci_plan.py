@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, NamedTuple, Optional, Protocol, Sequence
+from typing import Any, Callable, NamedTuple, Optional, Protocol, Sequence
 
-from ndf import ci_queue
+from ndf import ci_queue, ci_queue_merged
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
@@ -114,6 +114,22 @@ def expire_queued(
     読み直せなければ項目を特定できないので外さない（`failed`。打ち直しを案内し、`--queued-at` があれば引き継ぐ）。`--queued-at` の項目から差し替わっていれば外さない。"""
     if not (pull.queued or (pair is not None and pair.pull.in_queue)):
         return None
+    return expire_now(args, hub, pull, why)
+
+
+def releaser(args: argparse.Namespace, hub: GitHub, pull: Pull, route: str) -> Optional[Callable[[], Any]]:
+    """送る直前の確かめで止まったときに PR がキューにあれば呼ぶ関数（`MergeExpect.release`）。NDF だけで照らす経路だけが返す。
+
+    キューの項目は、別の実行が別の有効な承認で入れたものかもしれないので、PR の ID だけで外さず、承認と追加時刻を確かめて外す（`expire_now`）。
+    キューの検査の経路は None（これまでどおり PR の ID で外す。キューの検査が別の承認の項目を通さない）。"""
+    if route != merge_method.SELF:
+        return None
+    return lambda: expire_now(args, hub, pull, "キューへ入れる直前に承認か設定が有効でなくなった")
+
+
+def expire_now(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Expiry:
+    """PR の今の状態を読み直し、キューにあれば項目を結び付けで確かめて外す（`expire_queued` の読み直し以降。送る直前の確かめで止まった
+    NDF だけで照らす経路も使う。#5099）。"""
     legacy = args.approval is None
     try:
         now = release_config.read_pair_of(hub, pull)
@@ -329,24 +345,29 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
 
     `--presentation`・`--approval`・`--approved-config` を受け、同じ書き手の追加の記録のうち経路が `self` のものがあるときだけ返す。無ければ
     None（呼び手がこれまでの `ok` を返す。キューの検査が照らせる構成で入れた・NDF が入れていない PR は突き合わせない）。突き合わせは、
-    現在の設定でなく記録した方式と承認時の設定を使うので、マージの後に `merge.method` が変わってもチェックが導入されても結果は同じになる。"""
+    現在の設定でなく記録した方式と承認時の設定を使うので、マージの後に `merge.method` が変わってもチェックが導入されても結果は同じになる。
+    経路を決めたコメントの一覧とマージのコミット（`pull.merge_sha`）を突き合わせへ渡し、読み直さない。マージの時刻を読めなくても設定は
+    照らし、時刻が要る承認の判定だけ `unknown` になり得る。記録を読めなければ、突き合わせできなかったことを載せた `ok` を返す。"""
     if args.presentation is None or args.approval is None or args.approved_config is None:
         return None
     merger = route_decide.Merger.NDF_CI_MERGE.value
     bound = merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, args.approved_config, merger)
+    w = ci_queue.Waiting(hub, pull, bound, hub.viewer(), 0.0, _never_sent, _never_finished, route=merge_method.SELF, expire=expire_entry)
     try:
-        w = ci_queue.Waiting(
-            hub, pull, bound, hub.viewer(), 0.0, _never_sent, _never_finished, route=merge_method.SELF, expire=expire_entry
-        )
-        _, records = ci_queue.queue_records(w)
-        if ci_queue.recorded_method(records, bound.approval) is None:
-            return None
-        merged_at = release_config.read_pair_of(hub, pull).pull.merged_at
-    except github_mod.GitHubError:  # noqa: NDF401 ネットワーク: 記録かマージの時刻を読めなければ、突き合わせずにこれまでの結果を返す
+        seen, records = ci_queue.queue_records(w)
+    except github_mod.GitHubError:  # 記録を読めなければ経路を決められない。突き合わせできなかったことを載せて返す
+        warn = {"config_drift": ci_queue_merged.UNKNOWN, "approval_revoked": ci_queue_merged.UNKNOWN}
+        detail = f"#{pull.number} は既にマージ済み（投入の記録を読めず、マージ時の設定と承認を突き合わせられなかった）"
+        items = ci_queue.pr_items(pull.number, pull.merge_sha)
+        return result.result(ci_queue.TOOL, result.OK, detail, items=items, metrics={"merge": "already"}, outputs=warn)
+    if ci_queue.recorded_method(records, bound.approval) is None:
         return None
-    return ci_queue.merged_result(
-        w, merged_at, f"#{pull.number} は既にマージ済み。マージ時の設定と承認を突き合わせた", "already", pull.merge_sha
-    )
+    try:
+        merged_at = release_config.read_pair_of(hub, pull).pull.merged_at
+    except (release_config.PairMoved, github_mod.GitHubError):  # 時刻を読めなくても、設定はマージのコミットから照らす
+        merged_at = None
+    detail = f"#{pull.number} は既にマージ済み。マージ時の設定と承認を突き合わせた"
+    return ci_queue.merged_result(w, merged_at, detail, "already", ci_queue_merged.Known(pull.merge_sha, seen))
 
 
 def _refused(pull: Pull, detail: str) -> dict:

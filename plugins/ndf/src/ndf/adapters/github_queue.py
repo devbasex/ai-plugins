@@ -16,7 +16,7 @@ import base64
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
 from ndf.adapters import github_merge
@@ -34,8 +34,6 @@ class GitHub(Protocol):
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
-    def commit_parents(self, sha: str) -> list[str]: ...
-    def pull_commit_count(self, number: int) -> int: ...
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[Any, dict[str, Any], list[Any]]: ...
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
@@ -328,6 +326,63 @@ def may_change(files: PullFiles, path: str) -> bool:
 _MERGE, _SQUASH, _REBASE = "merge", "squash", "rebase"
 
 
+# 適用前のコミットを特定する読み取り（#5099）: PR のコミット数と、マージのコミットからの履歴（各コミットの親の数と SHA）を 1 回で読む。
+# rebase は履歴のページを `after` で続けて読み、コミット数に比例した直列の往復を作らない（`Commit.history` の 1 ページは最大 100 件）
+_HISTORY_PAGE = 100
+HISTORY_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!, $first: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { commitCount: totalCount } }"
+    " object(oid: $sha) { ... on Commit { history(first: $first, after: $after) { pageInfo { hasNextPage endCursor }"
+    " nodes { oid parents(first: 2) { parentCount: totalCount nodes { oid } } } } } } } }"
+)
+
+
+class _Step(NamedTuple):
+    """履歴の 1 コミット: SHA と、親の数・親の SHA（第 1 親から順。最大 2 つ）。"""
+
+    oid: str
+    count: int
+    parents: tuple[str, ...]
+
+
+class _Page(NamedTuple):
+    """履歴の 1 ページ: PR のコミット数（読めなければ None）・コミットの並び・次のページの cursor（無ければ None）。"""
+
+    commits: Optional[int]
+    steps: list[_Step]
+    after: Optional[str]
+
+
+def _commit_step(node: Any) -> Optional[_Step]:
+    """履歴の 1 件を `_Step` にする。形が違えば None。"""
+    parents = node.get("parents") if isinstance(node, dict) else None
+    found = parents.get("nodes") if isinstance(parents, dict) else None
+    count = parents.get("parentCount") if isinstance(parents, dict) else None
+    if not isinstance(node.get("oid"), str) or not isinstance(found, list) or not isinstance(count, int):
+        return None
+    shas = tuple(text_of(p.get("oid")) for p in found if isinstance(p, dict))
+    return _Step(node["oid"], count, shas) if len(shas) == min(count, 2) else None
+
+
+def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optional[str]) -> Optional[_Page]:
+    """マージのコミット `sha` からの履歴の 1 ページ（`HISTORY_QUERY`）。履歴の形が違えば None（特定しない）。"""
+    repo = hub.repository(HISTORY_QUERY, {"number": int(number), "sha": sha, "first": first, "after": after})
+    pull = repo.get("pullRequest")
+    commits = pull.get("commits") if isinstance(pull, dict) else None
+    total = commits.get("commitCount") if isinstance(commits, dict) else None
+    node = repo.get("object")
+    history = node.get("history") if isinstance(node, dict) else None
+    nodes = history.get("nodes") if isinstance(history, dict) else None
+    steps = [_commit_step(n) for n in nodes] if isinstance(nodes, list) else [None]
+    info = history.get("pageInfo") if isinstance(history, dict) else None
+    more = isinstance(info, dict) and info.get("hasNextPage") is True and isinstance(info.get("endCursor"), str)
+    if not steps or any(step is None for step in steps):
+        return None
+    return _Page(
+        total if isinstance(total, int) else None, [step for step in steps if step is not None], info["endCursor"] if more else None
+    )
+
+
 def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> Optional[str]:
     """マージ済みの PR `number` を適用する前のマージ先のコミット。特定できなければ None（呼び手が突き合わせ不能として扱う）。
 
@@ -337,33 +392,54 @@ def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> O
     - rebase: マージのコミットは更新後の最後のコミットで、PR のコミット数 n だけ第 1 親をたどる（複数コミットでは第 1 親が PR 内の別のコミットになるため）。
       たどる途中のコミットが親を 1 つずつ持たなければ（線形でなければ）特定しない
     方式が無いときは、PR のコミットが 1 つなら squash と rebase は同じなので親が 1 つのときの第 1 親、2 つ以上なら squash と rebase を
-    区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。"""
+    区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。
+
+    PR のコミット数と履歴は GraphQL の 1 回の要求で読み、rebase で 1 ページ（100 件）を超えるときだけ続きのページを読む。"""
     if not merge_sha:
         return None
-    parents = hub.commit_parents(merge_sha)
-    if len(parents) == 2:  # 方式が分からないときも、親が 2 つなら merge commit
-        return parents[0] if method in (_MERGE, "") else None
-    if len(parents) != 1 or method == _MERGE:
+    page = _history_page(hub, number, merge_sha, 1 if method in (_MERGE, _SQUASH) else _HISTORY_PAGE, None)
+    if page is None or page.steps[0].oid != merge_sha:
         return None
-    if method == _SQUASH:
-        return parents[0]
-    count = hub.pull_commit_count(number)
+    tip = page.steps[0]
+    if tip.count == 2 or method in (_MERGE, _SQUASH):
+        return _by_parents(tip, method)
+    if tip.count != 1 or page.commits is None or page.commits < 1:
+        return None
     if method == "":
-        return parents[0] if count == 1 else None
-    return _walk_linear(hub, merge_sha, parents, count) if method == _REBASE else None
+        return tip.parents[0] if page.commits == 1 else None
+    return _rebase_base(hub, number, merge_sha, page) if method == _REBASE else None
 
 
-def _walk_linear(hub: GitHub, tip: str, parents: list[str], count: int) -> Optional[str]:
-    """最後のコミット `tip`（親は `parents`）から第 1 親を `count` 回たどったコミット。途中で親が 1 つでなくなれば None。"""
-    if count < 1:
-        return None
-    sha, step = tip, parents
-    for _ in range(count - 1):
-        if len(step) != 1:
+def _by_parents(tip: _Step, method: str) -> Optional[str]:
+    """親の数だけで決まる方式の適用前のコミット: 親が 2 つなら merge commit（方式が `merge` か無いとき）、1 つなら squash（方式が `squash`）。"""
+    if tip.count == 2:  # 方式が分からないときも、親が 2 つなら merge commit
+        return tip.parents[0] if method in (_MERGE, "") else None
+    return tip.parents[0] if tip.count == 1 and method == _SQUASH else None
+
+
+def _rebase_base(hub: GitHub, number: int, merge_sha: str, page: _Page) -> Optional[str]:
+    """rebase の適用前のコミット。PR のコミット数だけの履歴がそろうまで続きのページを読み、`_walk_linear` でたどる。"""
+    assert page.commits is not None  # 呼び手が先に確かめる
+    steps, after = list(page.steps), page.after
+    while len(steps) < page.commits and after is not None:
+        more = _history_page(hub, number, merge_sha, _HISTORY_PAGE, after)
+        if more is None:
             return None
-        sha = step[0]
-        step = hub.commit_parents(sha)
-    return step[0] if len(step) == 1 else None
+        steps, after = steps + more.steps, more.after
+    return _walk_linear(steps, page.commits)
+
+
+def _walk_linear(steps: list[_Step], count: int) -> Optional[str]:
+    """最後のコミットから `count` 個のコミットが、親を 1 つずつ持ち、第 1 親で次のコミットへつながるとき、最後にたどった
+    コミットの親（PR を適用する前のコミット）。足りない・線形でない・つながらなければ None。"""
+    if len(steps) < count:
+        return None
+    for i in range(count):
+        if steps[i].count != 1 or len(steps[i].parents) != 1:
+            return None
+        if i + 1 < count and steps[i].parents[0] != steps[i + 1].oid:
+            return None
+    return steps[count - 1].parents[0]
 
 
 def config_oid_at(hub: GitHub, base_ref: str, path: str, sha: str) -> Optional[str]:
