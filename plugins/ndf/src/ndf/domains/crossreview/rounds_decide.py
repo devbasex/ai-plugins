@@ -178,8 +178,9 @@ def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
         if pool
         else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
     )
+    pool_prefix = f"区分 {pool} の" if pool else "PR を通した"
     return (
-        f"{f'区分 {pool} の' if pool else 'PR を通した'}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
+        f"{pool_prefix}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
         f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}"
     )
 
