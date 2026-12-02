@@ -13,7 +13,7 @@
     ndf cross-review review-scope <worktree> [--state-dir D] --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
     ndf cross-review run --pr N [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
-        [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--findings F] [--reviewed-out F3]
+        [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--round-pool NAME] [--findings F] [--reviewed-out F3]
         [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
@@ -32,6 +32,7 @@ import argparse
 import contextlib
 import importlib
 import os
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import replace
@@ -42,8 +43,8 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
 from ndf.contracts import result, writing
-from ndf.core import route
-from ndf.core.converge import location, participants, worktree
+from ndf.core import places, route
+from ndf.core.converge import participants, worktree
 from ndf.domains.crossreview import (
     cli_args,
     cli_report,
@@ -329,13 +330,13 @@ def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional
         return store.layout_for(Path(args.state_dir).absolute(), "", Path())
     where = cwd if cwd is not None else Path.cwd()
     slug = repo.resolve_target_repo(args.repo, None, where).slug
-    if main is None:
-        try:
-            main = location.main_worktree(git.Git(where))
-        except (git.GitError, OSError) as exc:
-            raise LayoutUnresolved(
-                f"{where} のメインディレクトリを決められず、状態の保存先を決められない: {exc}。--state-dir を渡す"
-            ) from exc
+    try:
+        if main is None:
+            main = places.main_dir(where)
+        # 追跡しない保存先なので、作るときに中へ `.gitignore` を置く（#4244）
+        places.prepare("cross-review-state", main)
+    except (places.PlaceError, OSError) as exc:
+        raise LayoutUnresolved(f"{where} のメインディレクトリを決められず、状態の保存先を決められない: {exc}。--state-dir を渡す") from exc
     return store.layout_for(None, slug, main)
 
 
@@ -495,10 +496,10 @@ def _policy(wt: Path) -> Policy:
     そのものでも `PolicyUnresolved`（同期が設定を書き換える。PR 3944 の r5-1）。"""
     worktree.registration(wt)
     try:
-        # Git が報告する主 worktree から決める（共通ディレクトリの親とみなさない。PR 3944 の r6-2）
-        main = location.main_worktree(git.Git(wt))
+        # 主 worktree は共通ディレクトリの親とみなさずに求める（PR 3944 の r6-2）
+        main = places.main_dir(wt)
         same = main.resolve() == wt.resolve()
-    except (git.GitError, OSError) as exc:
+    except (places.PlaceError, OSError) as exc:
         raise PolicyUnresolved(f"{wt} のメインディレクトリを決められず、ランタイムの設定（allowed）を読めない: {exc}") from exc
     if same:
         # 同期が PR のコミットの `.ndf/review.json`・`.ndf/runtimes.json` をメインディレクトリへ写すため、打ち直すと PR の
@@ -569,12 +570,25 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         check_pr=args.reviewed_pr_out is not None or args.follow_base,
         follow_base=args.follow_base,
         gate_rejections=_gate_rejections(args.gate_rejections),
+        round_pool=_round_pool(args.round_pool),
     )
 
 
 def _gate_rejections(value: int) -> int:
     if value < 0:
         raise ValueError(f"--gate-rejections は 0 以上の整数（{value} を渡された）")
+    return value
+
+
+_POOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _round_pool(value: Optional[str]) -> str:
+    """`--round-pool` の名前（省略は既定の区分 `""`）。"""
+    if value is None:
+        return ""
+    if not _POOL_NAME.fullmatch(value):
+        raise ValueError(f"--round-pool は半角英数字・`.`・`-`・`_` の 1〜64 文字（{value!r} を渡された）")
     return value
 
 
@@ -653,8 +667,14 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     """`--reviewed-out`・`--reviewed-pr-out` の前の起動が書いた出力を空に戻し（`outputs.check` で全部を確かめてから `outputs.clear_previous`）、`--repo` の対象のリポジトリを
     子の `gh` へ渡す。`--repo` の形が違うか、出力先が重なるか、出力先に書けなければ、止まった結果を出した終了コードを返す
     （書かれないと分かっている出力のために、レビューの token と時間を使わない。#3702）。"""
-    shared = outputs.shared(_output_paths(args))
-    if args.findings and shared is None and outputs.same_file(args.findings, _output_paths(args)):
+    try:
+        # 区分名の誤りは、出力先を片付ける前に前提の欠けとして止める（何も書かない）
+        _round_pool(args.round_pool)
+    except ValueError as exc:
+        return _stop("precondition", str(exc))
+    paths = _output_paths(args)
+    shared = outputs.shared(paths)
+    if args.findings and shared is None and outputs.same_file(args.findings, paths):
         # 入力の指摘を読む前に片付けで消してしまう（PR 4638 の C4）
         return _stop("invalid", f"入力 --findings {args.findings} を出力先にも渡している")
     if shared is not None:
@@ -670,7 +690,7 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     except repo.RepoUnresolved as exc:
         return _stop("invalid", str(exc))
     # 出力先をすべて確かめてから、前の起動の出力を片付ける
-    stopped = outputs.settle([Path(p) for p in _output_paths(args)])
+    stopped = outputs.settle([Path(p) for p in paths])
     if stopped is not None:
         return _stop("precondition", stopped)
     if slug is not None:

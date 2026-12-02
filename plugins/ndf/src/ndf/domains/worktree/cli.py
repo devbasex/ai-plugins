@@ -28,7 +28,7 @@ from ndf import cli, identity
 from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.domains.worktree import (
     cleanup,
     cleanup_decide,
@@ -166,7 +166,7 @@ def _guard(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     decl = ndf_settings.load(where.main_dir)
     if decl is None:
         return result.result(TOOL, result.OK, "設定が無いリポジトリでは案内しない")
-    wdir = repo.worktrees_dir(where.main_dir).relative_to(where.main_dir).as_posix()
+    wdir = places.relpath("worktrees")  # 案内では保存先を作らない
     location = guard_decide.Location(str(where.main_dir), where.in_worktree, decl.allow_paths, wdir)
     base = os.path.realpath(args.base if args.base is not None else args.cwd)
     paths = guard_decide.flagged(args.paths, base, location)
@@ -195,7 +195,7 @@ def _redos_of(cwd: Path, machine_id: str) -> dict[int, dict[str, Any]]:
     root = command.store_root_of(cwd)
     with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
         meta = store.read_machine(conn, machine_id)
-        if meta is None or meta["repo"] != command.repo_id(cwd, root):
+        if meta is None or meta["repo"] != command.repo_id(cwd):
             return {}
         rev, _ = store.read_definition(conn, machine_id)
         found = [ev.draft.payload for ev in store.read_kind(conn, machine_id, stages.REDO_EVENT, rev)]
@@ -306,6 +306,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, "precondition", str(exc))
     except GitError as exc:
         return result.stopped(TOOL, "unknown", str(exc))
+    except places.PlaceError as exc:
+        return result.stopped(TOOL, exc.kind, str(exc))
     except github_mod.GitHubError as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)

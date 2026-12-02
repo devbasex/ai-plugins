@@ -1,7 +1,7 @@
 """計画を進める耐久ワークフローの判断（#3097）。DB も DBOS も読まない純粋な関数である。
 
 耐久ワークフロー（`ndf.progress.plan.run`）は、計画とレーンのステートマシンを読んだ写し（`Observe` の結果）を
-この判断へ渡し、次の手を 1 つ受ける。手は 5 つある。
+この判断へ渡し、次の手を 1 つ受ける。手は次のとおりである。
 
 - `Observe`: 計画とレーンのステートマシンを読み直す
 - `Launch`: 止まっているレーンの conductor を起動する。`cancel` があれば、止めた計画で実行中のスプリントを
@@ -27,6 +27,7 @@
   知らせの間は出さない（I10）
 - `Settle`: 回答を記録したまとめたリリースの、マージの起動・結果の記録・片付けを 1 つ進める（#4304 の決定 11）。動いている計画
   （区切りで止めた計画を含む）で、順序の手の後・組み立ての手の前に 1 回の観測で 1 回だけ出す。回答の記録が無い間は出さない（I10）
+- `Touches`: レーンの触る場所の観測を 1 周打つ（#4295）。起動などの手が無い読み直しで、`Sleep` の代わりに出す
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -130,6 +131,7 @@ from ndf.progress.plan.run_acts import (
     Release as Release,
     Report as Report,
     Sleep as Sleep,
+    Touches as Touches,
     Withdraw as Withdraw,
 )
 
@@ -144,6 +146,7 @@ from ndf.progress.plan.run_snapshot import (
     with_release as with_release,
     with_merged as with_merged,
     with_released as with_released,
+    with_urgent as with_urgent,
     with_idle as with_idle,
 )
 
@@ -167,6 +170,8 @@ class Policy:
     attempts: int
     # 起動してから行が実行中になるまでを待つ秒。越えたら起動の失敗の 1 回として数える
     up: float = float("inf")
+    # 読み直しの何回に 1 回、触る場所を観測するか。0 は観測しない（#4295）
+    touches_every: int = 0
     # 返送を打つ回数（失敗がこの回数に達したら `delivery_failed` で知らせる）と、渡してから受け取った記録を待つ秒（#4304）
     deliver_attempts: int = 3
     deliver_grace: float = float("inf")
@@ -222,6 +227,9 @@ class RunState:
     errors: tuple[str, ...] = field(default=())
     handled: tuple[str, ...] = ()
     forgotten: tuple[str, ...] = ()
+    # 読み直しの回数と、最後に観測を打った読み直しの回数（#4295）
+    observed: int = 0
+    touched: int = -1
     # 返送の（リクエスト, 失敗の回数, 渡してからの観測の回数）（#4304）
     delivered: tuple[tuple[str, int, int], ...] = ()
     # まとめたリリースの手（組み立て・承認の後）が続けて失敗した回数。2 つの手は同じ観測で出ないので 1 つで数える
@@ -494,7 +502,27 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return loop.Next.step(assign, state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
         return _finish(state, OUTCOME_CANCEL_FAILED)
+    if _touches_due(state, snap, policy):
+        return loop.Next.step(Touches(), state)
     return loop.Next.step(Sleep(policy.poll), state)
+
+
+def _touches_due(state: RunState, snap: Snapshot, policy: Policy) -> bool:
+    """この読み直しで観測を打つか（最初の読み直しを含み `touches_every` 回に 1 回。写しの `urgent` が真なら毎回。同じ
+    読み直しでは 1 回だけ）。"""
+    every = policy.touches_every
+    if not every or snap.state not in WATCHED_STATES or state.touched == state.observed:
+        return False
+    return snap.urgent or (state.observed - 1) % every == 0
+
+
+def _after_touches(state: RunState, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """観測の後は読み直しの間隔の残りを待つ。その周で計画を完了できると分かれば、待たずに読み直す。"""
+    state = replace(state, touched=state.observed)
+    if value.get("completable"):
+        return loop.Next.step(_observe(state, policy), state)
+    elapsed = float(value["elapsed"]) if "elapsed" in value else 0.0
+    return loop.Next.step(Sleep(max(0.0, policy.poll - elapsed)), state)
 
 
 def _after_all_ended(state: RunState, snap: Snapshot, policy: Policy) -> loop.Next[Act, RunState]:
@@ -920,6 +948,7 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Report: _after_report,
     Withdraw: _after_withdraw,
     Assign: _after_assign,
+    Touches: lambda state, _act, value, policy: _after_touches(state, value, policy),
 }
 
 
@@ -930,7 +959,8 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        fresh = _expire_launched(_settle(replace(_reopen_closed(state, snap), snapshot=snap, tried=())), policy)
+        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1)
+        fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)

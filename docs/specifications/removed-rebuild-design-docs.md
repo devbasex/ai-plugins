@@ -50,7 +50,7 @@ Issue と Pull Request の本文にある 36 本へのリンクは、消す前�
   ```bash
   git grep -nE 'issue-(1142|3347|3388|3395)-' -- \
     plugins scripts docs .github AGENTS.md CLAUDE.md \
-    ':!docs/archive' ':!docs/ndf-12-survey' ':!scripts/ndf-next-parity' ':!**/CHANGELOG.md'
+    ':!docs/archive' ':!docs/ndf-12-survey' ':!scripts/ndf-next-parity'
   ```
 
 - 用語集の語が `pending_source` に 36 本を持たず、`ndf records glossary render --check` が `ok` を返すこと

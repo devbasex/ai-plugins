@@ -122,16 +122,16 @@ def test_cleanup_record_reports_a_failed_write(cwd: Path) -> None:
     assert store.calls == [("read", 1), ("write", 1)]
 
 
-def test_a_batch_resolves_the_git_common_dir_once(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 番号ごとに解決すると、対象の件数だけ git の起動が増える
+def test_a_batch_resolves_the_lock_folder_once(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 番号ごとに求めると、対象の件数だけ保存先の用意が増える
     resolved: list[Path] = []
-    original = issue_body.Git.common_dir
+    original = issue_body.places.prepare_locks
 
-    def common_dir(git: Any) -> Path:
-        resolved.append(git.cwd)
-        return original(git)
+    def prepare_locks(where: Path) -> Path:
+        resolved.append(where)
+        return original(where)
 
-    monkeypatch.setattr(issue_body.Git, "common_dir", common_dir)
+    monkeypatch.setattr(issue_body.places, "prepare_locks", prepare_locks)
     store = Store()
     assert records.sync_records(_view([1, 2], pr=3), cwd, lambda _: store)[1] == []
     assert len(resolved) == 1
@@ -186,7 +186,8 @@ def _append(line: str) -> Any:
 
 
 def test_lock_path_is_shared_by_the_repository(cwd: Path) -> None:
-    assert _lock_path(cwd, 7) == cwd.resolve() / ".git" / "ndf" / "acceptance-7.lock"
+    assert _lock_path(cwd, 7) == issue_body.places.resolve("ndf-locks", cwd) / "acceptance-7.lock"
+    assert not _lock_path(cwd, 7).is_relative_to(cwd.resolve() / ".git")
 
 
 def test_rewrite_reads_once_and_writes_nothing_when_the_body_does_not_change(cwd: Path) -> None:
@@ -250,7 +251,7 @@ def test_rewrite_is_not_settled_when_the_change_cannot_satisfy_the_check(cwd: Pa
 def test_rewrite_leaves_a_busy_lock_to_the_caller(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(issue_body.limits, "seconds", lambda name: 0)
     path = _lock_path(cwd, 7)
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     store = Store()
     with FileLock(str(path)), pytest.raises(Timeout):
         issue_body.rewrite(store, issue_body.BodyLocks(cwd), 7, _append("追記"))
@@ -293,13 +294,11 @@ def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
     cwd: Path, monkeypatch: pytest.MonkeyPatch, writer: str, cause: str
 ) -> None:
     monkeypatch.setattr(issue_body.limits, "seconds", lambda name: 0)
-    path = _lock_path(cwd, 1)
     store = Store(bodies={1: PROGRESS})
     if cause == "busy":
-        path.parent.mkdir(parents=True)
-        held: Any = FileLock(str(path))
+        held: Any = FileLock(str(_lock_path(cwd, 1)))
     else:
-        path.parent.write_text("ディレクトリを作れない")
+        (cwd / ".ndf").write_text("ディレクトリを作れない")
         held = nullcontext()
     with held:
         if writer == "progress":

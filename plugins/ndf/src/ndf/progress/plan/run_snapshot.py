@@ -51,6 +51,8 @@ class Snapshot:
     # まとめたリリースの進み（`release_assemble.phase` の `phase`・`batch`・`ready`。#4304 の決定 11）。組み立てないリポジトリと、
     # 前のバージョンの写しには無い（None）
     release: Optional[dict[str, Any]] = None
+    # 触る場所の観測を読み直しのたびに打つか（`lane.observation_urgent`。#4295）。前のバージョンの写しには無いので、偽で補う
+    urgent: bool = False
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -126,6 +128,11 @@ def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[s
 def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
     """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
     return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
+
+
+def with_urgent(snap: dict[str, Any], urgent: bool) -> dict[str, Any]:
+    """写しへ、触る場所の観測を読み直しのたびに打つかを載せる（#4295）。"""
+    return replace(Snapshot.of(snap), urgent=urgent).as_dict()
 
 
 def with_idle(

@@ -92,6 +92,7 @@ COMMANDS: dict[str, str] = {
     "launch-config": "ndf.domains.settings.launch_config_cli",
     "loop": "ndf.domains.loop.cli",
     "notify": "ndf.adapters.notify",
+    "places": "ndf.domains.places.cli",
     "plan": "ndf.core.plan.cli",
     "progress": "ndf.progress.gate.progress_cli",
     "project": "ndf.domains.project.cli",

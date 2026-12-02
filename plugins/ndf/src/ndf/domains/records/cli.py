@@ -393,7 +393,7 @@ def _skipped_deploy(root: Path, machine_id: str, issue: int, record: Mapping[str
         store_root = command.store_root_of(root)
         with store.open_existing(store.default_url(store_root), store_root) as st, store.transaction(st) as conn:
             meta = store.read_machine(conn, machine_id)
-            if meta is None or meta["repo"] != command.repo_id(root, store_root):
+            if meta is None or meta["repo"] != command.repo_id(root):
                 return f"ステートマシン {machine_id} はこのリポジトリに無い"
             current = command.read_current(conn, machine_id)
     except (model.Refused, store.StoreNotReady) as exc:

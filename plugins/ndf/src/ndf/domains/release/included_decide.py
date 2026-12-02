@@ -58,6 +58,12 @@ def _excluded(branch: str, skipped: Collection[str], is_release: Callable[[str],
     return is_release(branch) or branch in skipped
 
 
+def merged_branch(subject: str) -> str | None:
+    """件名が PR のマージ（`Merge pull request #N from …`）か早送りの反映（`Land #N from …`）なら、入れたブランチ。"""
+    m = _MERGE.match(subject) or _LAND.match(subject)
+    return m.group("branch") if m is not None else None
+
+
 def number_of(subject: str, skipped: Collection[str] = (), is_release: Callable[[str], bool] = _never) -> int | None:
     """件名 1 行の PR の番号。PR のマージでない・リリースブランチか `skipped` のブランチからのマージ・リリースの PR か本番から戻す
     PR の squash なら None。"""

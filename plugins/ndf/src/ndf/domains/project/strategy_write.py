@@ -8,7 +8,7 @@
 - `plan_write`・`plan_remove`: 書く前の検査（`branch_strategy.validate`）を通し、差分とハッシュを作る。書かない
 - `commit_plan`: 錠を取り、今のファイルから計画を作り直してハッシュが合うときだけ一時ファイルから置き換える
 
-錠は git の共通ディレクトリの `ndf-branch-strategy.lock`（10 系の `project_lib/branch_strategy_write.py` と同じ実ファイル）。
+錠は保存先の表の行 `ndf-locks` の `branch-strategy.lock`（メインディレクトリに 1 つ）。
 """
 
 from __future__ import annotations
@@ -22,17 +22,16 @@ from typing import Any, Callable, Optional
 from filelock import FileLock, Timeout
 
 from ndf import contracts
-from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits
 from ndf.core import branch_strategy as bs
 from ndf.core import branch_strategy_legacy as legacy
-from ndf.core import json_pointer
+from ndf.core import json_pointer, places
 from ndf.domains.project.items import obj, seq
 from ndf.domains.records import jsonfile
 from ndf.domains.relay import signals
 
 PRESETS = "data/branch-strategy-presets.json"
-LOCK_NAME = "ndf-branch-strategy.lock"
+LOCK_NAME = "branch-strategy.lock"
 LOCK_LIMIT = "branch-strategy.write-lock"
 # 書く順（I1 の途中の状態を作らない順）。セクションを先に書き、旧い 3 ファイルのキーを後に消す。
 # legacy.FILES は project を先頭に書いてあり、その並びをそのまま使う
@@ -205,18 +204,18 @@ def plan_remove(root: Path) -> WritePlan:
     return plan_files(root, {"project.json": after}, lambda: plan_remove(root))
 
 
-def lock_at(common: Path) -> Path:
-    """解決済みの git の共通ディレクトリから、`.ndf/project.json` を書く錠のファイルのパスを作る（git を起動しない）。
+def lock_at(root: Path) -> Path:
+    """`.ndf/project.json` を書く錠のファイルのパス（フォルダを用意する）。求められなければ `places.PlaceError`。
     ブランチ戦略の書き込みと解析の書き出し（`ndf project write`）が共有する。"""
-    return common / LOCK_NAME
+    return places.prepare("ndf-locks", Path(root)) / LOCK_NAME
 
 
 def lock_path(root: Path) -> Path:
-    """書く錠のファイル（git の共通ディレクトリ）。git の外なら `WriteError`。"""
+    """書く錠のファイル。git の外などで保存先を求められなければ `WriteError`。"""
     try:
-        return lock_at(Git(cwd=Path(root)).common_dir())
-    except GitError as exc:
-        raise WriteError(f"{root}: git の共通ディレクトリを読めない（{exc}）", bs.UNREADABLE) from None
+        return lock_at(root)
+    except places.PlaceError as exc:
+        raise WriteError(f"{root}: 錠の保存先を求められない（{exc}）", bs.UNREADABLE) from None
 
 
 def _write_files(root: Path, plan: WritePlan) -> None:

@@ -37,7 +37,7 @@ skills/     → 実行可能なワークフロー
 
 **リリース済み版の判断と理由は確定仕様（[docs/specifications/](docs/specifications/)）が持つ。**
 v10.17.51 までは [docs/archive/version-decisions/](docs/archive/version-decisions/) にあり、以後は書き足さない。
-変更点は `CHANGELOG.md` が持つ。これらの参照に `@` を付けない（全セッションが毎回読むことになる）。
+変更点は版上げの PR の本文と GitHub Release が持つ。これらの参照に `@` を付けない（全セッションが毎回読むことになる）。
 
 - `CLAUDE.md` に残すのは現行版で決めたことだけ。リリースした版の段落はその主題の確定仕様へ移す（手順は `release`）
 - 版が決まる前の段落は「の次の版で」で書き出す（`.ndf/instructions.json` の `pending_marker`）

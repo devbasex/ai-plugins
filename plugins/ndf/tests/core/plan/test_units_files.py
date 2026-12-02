@@ -369,6 +369,17 @@ def test_render_tables_leaves_units_that_touch_the_same_file_out_of_the_parallel
     assert _rows(text, "並列と直列") == ["| 1 | A、B | A: 無し<br>B: 無し | 無し |"]
 
 
+def test_render_tables_puts_units_changing_separate_functions_in_the_parallel_column():
+    unit_file = ud.parse(
+        _doc(tasks=[_task("T1", files=["a.py::f"]), _task("T2", files=["a.py::g"])], units=[_unit("A", "T1"), _unit("B", "T2")]),
+        "issues/issue-7-plan.units.json",
+    )
+
+    text = uf.render_tables(_plan(1, 2), ud.judge([unit_file], LIMITS, {7: 0}).views)
+
+    assert _rows(text, "並列と直列") == ["| 1 | A、B | A: B<br>B: A | 無し |"]
+
+
 def test_the_reader_picks_the_generated_table_after_a_note_table():
     first, views = _two_files()
     note = "| 単位 | 備考 |\n| --- | --- |\n| 形 | 残る |"

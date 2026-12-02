@@ -28,6 +28,9 @@ SUPPORT_ROLE = "support"
 # 名前の対応（Python 以外のソースと、import を持たないテスト）。`{s}` はソースのファイル名の語幹
 NAME_FORMS = ("test_{s}", "{s}_test", "{s}Test", "{s}Tests", "{s}_spec")
 PYTHON_SUFFIX = ".py"
+# 語幹の一致で選ばない Python のパッケージを表すファイル。どのディレクトリにもあり、語幹が同じでも関連を表さない（#5044）。
+# 表 `test-files` に足すとリリースがすべての `__init__.py` を対象外に数えるので、表には置かない
+PACKAGE_MARKERS = frozenset({"__init__.py"})
 
 
 def is_test_file(path: str) -> bool:
@@ -43,6 +46,41 @@ def is_test_file(path: str) -> bool:
     return False
 
 
+def is_support_file(path: str) -> bool:
+    """テストを支えるファイル（表 `test-files` の役割 `support` の名前の行に当たるか、パッケージを表す `__init__.py`）。語幹の一致では選ばない。"""
+    name = PurePosixPath(path).name
+    if name in PACKAGE_MARKERS:
+        return True
+    return any(
+        row.get("role") == SUPPORT_ROLE and row["where"] == "name" and fnmatch.fnmatchcase(name, row["pattern"])
+        for row in facts.rows(TABLE)
+    )
+
+
+def _python_language() -> str:
+    """拡張子 `.py` を持つ言語の名前（表 `languages` の `id`）。表 `test-files` の行の `language` と突き合わせる。"""
+    return next(r["id"] for r in facts.rows("languages") if PYTHON_SUFFIX in r["extensions"])
+
+
+def is_collected(path: str) -> bool:
+    """範囲テストへ引数として渡すテストのファイルか（#5081）。
+
+    テストのファイルのうち、テストを支えるファイル（`conftest.py`・`__init__.py`）を外す。Python のファイルは、
+    表 `test-files` の Python の名前の行（テストの実行器が集める名前 `test_*.py`・`*_test.py`）に当たるものだけにする。
+    テストの置く場所の補助のファイル（`_durable_run.py` など）をテストの実行器の引数に入れると、import の時点で止まるためである。
+    """
+    if not is_test_file(path) or is_support_file(path):
+        return False
+    if not path.endswith(PYTHON_SUFFIX):
+        return True
+    name, language = PurePosixPath(path).name, _python_language()
+    return any(
+        row.get("language") == language and row["where"] == "name" and fnmatch.fnmatchcase(name, row["pattern"])
+        for row in facts.rows(TABLE)
+        if row.get("role") != SUPPORT_ROLE
+    )
+
+
 def module_names(path: str) -> frozenset[str]:
     """Python のファイルが import されうる名前（パスの末尾から数えた各段の点区切り）。`pkg/__init__.py` は `pkg`。"""
     parts = list(PurePosixPath(path).with_suffix("").parts)
@@ -51,21 +89,42 @@ def module_names(path: str) -> frozenset[str]:
     return frozenset(".".join(parts[i:]) for i in range(len(parts)))
 
 
-def imports_of(source: str) -> frozenset[str]:
-    """テストのファイルが import する名前。`from a import b` は `a` と `a.b` の両方。構文の誤りは `SyntaxError`。"""
-    return frozenset(name for node in ast.walk(ast.parse(source)) for name in _imported(node))
+def imports_of(source: str, path: str | None = None) -> frozenset[str]:
+    """テストのファイルが import する名前。`from a import b` は `a` と `a.b` の両方。構文の誤りは `SyntaxError`。
+
+    `path`（テストのファイルのパス）を渡すと、相対の import（`from .conftest import X`）をそのパッケージから数えた名前にする。
+    渡さなければ相対の点を落とした名前にする（同じ語幹の別のファイル、たとえば根の `conftest.py` にも当たる。#5044）。
+    """
+    package = PurePosixPath(path).parent.parts if path is not None else None
+    return frozenset(name for node in ast.walk(ast.parse(source)) for name in _imported(node, package))
 
 
-def _imported(node: ast.AST) -> list[str]:
-    """1 つのノードが import する名前（import でなければ空）。"""
+def _imported(node: ast.AST, package: tuple[str, ...] | None = None) -> list[str]:
+    """1 つのノードが import する名前（import でなければ空）。`package` はテストのファイルのディレクトリ（相対の import の起点）。"""
     if isinstance(node, ast.Import):
         return [a.name for a in node.names]
     if not isinstance(node, ast.ImportFrom):
         return []
-    base = node.module
+    base = _relative_base(node, package)
     if not base:
         return [a.name for a in node.names]
+    if not node.module:
+        return [f"{base}.{a.name}" for a in node.names]
     return [*(f"{base}.{a.name}" for a in node.names), base]
+
+
+def _relative_base(node: ast.ImportFrom, package: tuple[str, ...] | None) -> str:
+    """`from <base> import ...` の base。相対の import は `package` から `level - 1` 段上がった所に付ける。"""
+    if not node.level or package is None:
+        return "" if node.module is None else node.module
+    up = node.level - 1
+    parts = [*(package[: len(package) - up] if up else package), *([node.module] if node.module else [])]
+    return ".".join(parts)
+
+
+def _is_code(path: str) -> bool:
+    """拡張子が表 `languages` の `code` の言語のものか。テストの置く場所の文書やデータ（README.md など）を語幹の一致で選ばない（#5044）。"""
+    return PurePosixPath(path).name.endswith(tuple(e for r in facts.rows("languages", code=True) for e in r["extensions"]))
 
 
 def _stem(path: str) -> str:
@@ -73,9 +132,15 @@ def _stem(path: str) -> str:
 
 
 def names_match(source: str, test: str) -> bool:
-    """テストのファイルの名前が、ソースの語幹の名前の形（`test_<語幹>`・`<語幹>.test.ts` など）に当たるか。"""
+    """テストのファイルの名前が、ソースの語幹の名前の形（`test_<語幹>`・`<語幹>.test.ts` など）に当たるか。
+
+    語幹が同じだけの一致は、テストの置く場所の中のコードのテストのファイルに限り、準備ファイル（`conftest.py`・`__init__.py`）と
+    文書・データ（`README.md` など）は選ばない（#5044）。
+    """
     s, t = _stem(source), _stem(test)
-    return t in {form.format(s=s) for form in NAME_FORMS} or (t == s and test != source and is_test_file(test))
+    if t in {form.format(s=s) for form in NAME_FORMS}:
+        return True
+    return t == s and test != source and is_test_file(test) and not is_support_file(test) and _is_code(test)
 
 
 @dataclass(frozen=True)
@@ -104,7 +169,7 @@ def _parsed_imports(path: str, text: str | None) -> frozenset[str] | None:
     if not path.endswith(PYTHON_SUFFIX):
         return frozenset()
     try:
-        return imports_of(text)
+        return imports_of(text, path)
     except SyntaxError:  # noqa: NDF401 ファイル: 構文の誤りのテストは import を読まず、名前の対応だけで選ぶ
         return None
 
@@ -124,14 +189,15 @@ def _import_index(tests: Mapping[str, str | None]) -> tuple[dict[str, frozenset[
 def tests_for_change(changed: Iterable[str], tests: Mapping[str, str | None]) -> PickedTests:
     """触るファイルから範囲テストのファイルを選ぶ。
 
-    `tests` はテストのファイル → 中身（読めなければ None）。触ったテストのファイルはそれ自身を選ぶ。
+    `tests` はテストのファイル → 中身（読めなければ None）。触ったテストのファイルはそれ自身を選ぶ。範囲テストが
+    収集しないファイル（`is_collected` が偽）は選ばず、触ったときはそれを import するテストを選ぶ。
     Python のソースはそれを import するテスト、どの言語でも名前の対応するテストを選ぶ。返す並びにディレクトリは入らない。
     """
-    imports, unreadable = _import_index(tests)
+    imports, unreadable = _import_index({p: t for p, t in tests.items() if is_collected(p)})
     files: set[str] = set()
     unmapped: list[str] = []
     for path in sorted(set(changed)):
-        picked = {path} if is_test_file(path) else _tests_of(path, imports)
+        picked = {path} if is_collected(path) else _tests_of(path, imports)
         files |= picked
         if not picked:
             unmapped.append(path)
@@ -150,5 +216,5 @@ def picked_in(work: Path, changed: Sequence[str], tracked: Iterable[str]) -> Pic
 
     `tracked` は呼び出し元が git で一覧にする（`ndf.testing` は `ndf.adapters.git` を読まない。規則 child-deps）。
     """
-    tests = {p: _read(work / p) for p in tracked if is_test_file(p)}
+    tests = {p: _read(work / p) for p in tracked if is_collected(p)}
     return tests_for_change(changed, tests)

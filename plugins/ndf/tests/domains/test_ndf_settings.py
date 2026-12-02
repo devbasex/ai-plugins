@@ -93,4 +93,4 @@ def test_each_ndf_settings_has_one_file():
     # リポジトリへ載る設定は `.ndf` に置く。手元だけの設定（中継のアカウントの指定など）は追跡しない保存先に置く
     tracked = facts.column("locations", "tracked")
     for r in facts.rows(FILES, kind="ndf_settings"):
-        assert r["location"] == "ndf" or not tracked[r["location"]], r["id"]
+        assert facts.value("locations", r["location"], "path") == ".ndf" or not tracked[r["location"]], r["id"]

@@ -57,10 +57,15 @@ def test_reference_from_plugin_manifest_is_a_finding(plugin, rules, table, where
     assert where(_check(plugin, rules)) == [("plugin.json", 1)]
 
 
-def test_reference_from_readme_and_changelog_and_docs_is_allowed(plugin, rules, table):
-    for rel in ("README.md", "CHANGELOG.md", "docs/a.md"):
+def test_reference_from_readme_and_docs_is_allowed(plugin, rules, table):
+    for rel in ("README.md", "docs/a.md"):
         plugin.write(rel, f"試すときは python3 {_needle()}/x.py を打つ\n")
     assert _check(plugin, rules) == []
+
+
+def test_reference_from_changelog_is_a_finding(plugin, rules, table, where):
+    plugin.write("CHANGELOG.md", f"試すときは python3 {_needle()}/x.py を打つ\n")
+    assert where(_check(plugin, rules)) == [("CHANGELOG.md", 1)]
 
 
 def test_location_column_of_the_experimental_row_is_allowed(plugin, rules, table):

@@ -35,6 +35,10 @@ NDF 11.0.52 までが書いた 4 行を持たない古い形の提示と、「�
 届き方のセクションが示した操作と届け先が今の設定と同じで、提示の後にマージ先もマージ先の設定のファイルも変わっていないと証明できる
 ときだけ、提示し直さずに承認を引き継ぎ（写しが欠けていれば `answer --resume`）、確かめられなければ新しい形の資料で質問し直す
 （設計の「更新の前に提示・回答したリリース」）。
+
+版上げの PR の本文の変更点のブロックは、版上げのコミットの行 `Ndf-Notes` の値と照らす（#4882 の決定 3・不変条件 I3）。違えば、
+証跡によらず判定を `stale` にし、提示せず、回答を書かない（承認していない変更点を承認と数えない）。コミットの値は head の SHA が
+同じ間は変わらないので、1 回の実行で (リポジトリ, head) ごとに 1 度だけ読む（`recorded_notes`）。行の無い PR は照らさない。
 """
 
 from __future__ import annotations
@@ -42,22 +46,20 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import NamedTuple
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf import identity
-from collections.abc import Mapping, Sequence
-from typing import Any, Optional, TypeVar
-
 from ndf.adapters import github_merge
 from ndf.adapters.github import WRITE_PERMISSIONS, Authored, FileAt, GitHub, GitHubError, Pull, Viewer, same_repo, text_of
-from ndf.adapters.publish import Publisher
+from ndf.adapters.publish import Publisher, SteadySecret
 from ndf.contracts import facts
 from ndf.core import branch_strategy, merge_approval, release_approval, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import BY_LINE, MVV_BY, USER_BY, TrailError
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide, forms_decide, route_decide
+from ndf.domains.release import approval_decide, forms_decide, notes_decide, route_decide
 from ndf.domains.release.route_decide import Merger
 
 # 迂回の記録のマーカーと行の見出し（旧いプラグインと同じ文字列。作り直しは旧いプラグインを読み込まないため別に持つ）
@@ -86,6 +88,9 @@ APPROVAL_STATES = "approval-states"
 
 # レビューの判定を変える状態（COMMENTED は変えない。GitHub のレビューの判定と同じ）
 REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+# 1 回の実行で読んだ、(リポジトリ, head) ごとの版上げのコミットの変更点の値（`recorded_notes`）
+_RECORDED: dict[tuple[str, str], Optional[dict[tuple[str, str], str]]] = {}
 
 
 def trail_writer(strategy: Strategy, merged_by_human: bool) -> str:
@@ -135,9 +140,31 @@ def _rejects(c: Authored) -> bool:
     return got is not None and got.answer == approval_decide.REJECTED
 
 
-def read(hub: GitHub, number: int, human_only: bool = False) -> Read:
+def recorded_notes(hub: GitHub, pull: Pull) -> Optional[dict[tuple[str, str], str]]:
+    """開いた PR のコミットの行 `Ndf-Notes` の値（`notes_decide.recorded`）。無ければ None。同じ実行で同じ head は 1 度だけ読む
+    （マージキューの読み直しで照会を増やさない）。読めなければ `GitHubError` を送出する（承認と数えない側へ倒す）。"""
+    key = (hub.repo, pull.head_sha)
+    if key not in _RECORDED:
+        _RECORDED[key] = notes_decide.recorded(hub.compare_commits(pull.base_ref, pull.head_sha), pull.head_sha)
+    return _RECORDED[key]
+
+
+def notes_gap(hub: GitHub, pull: Pull, body: Optional[str] = None) -> list[str]:
+    """本文 `body`（省けば `pull.body`）のブロックがコミットの値と違う単位（`<単位> <バージョン>`）。値の無い PR は空。"""
+    got = recorded_notes(hub, pull)
+    return notes_decide.mismatched(pull.body if body is None else body, got) if got else []
+
+
+def _refuse_notes_gap(hub: GitHub, number: int, pull: Pull, what: str) -> None:
+    """本文の変更点がコミットの値と違えば、`what`（回答・写し）を書かずに `TrailError`。"""
+    gap = notes_gap(hub, pull)
+    if gap:
+        raise TrailError(f"#{number} の{what}を書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
+
+
+def read(hub: GitHub, number: int, human_only: bool = False, notes_checked: bool = True) -> Read:
     """PR と、信用する書き手の証跡からの判定。`human_only` なら利用者の証跡だけを数える（迂回の前提。#3506 の I9）。"""
-    return judged(hub, hub.pull(number), human_only)
+    return judged(hub, hub.pull(number), human_only, notes_checked=notes_checked)
 
 
 _Read = TypeVar("_Read", approval_decide.Trail, approval_decide.Presentation)
@@ -154,14 +181,18 @@ def judged(
     human_only: bool = False,
     found: Optional[Sequence[Authored]] = None,
     now: Optional[approval_decide.Now] = None,
+    notes_checked: bool = True,
 ) -> Read:
     """読んだ PR `pull` と、信用する書き手の証跡からの判定（PR を読み直さない。読んだばかりの呼び手が使う）。
     `human_only` は `read` と同じ。`found` を渡せば、コメントを読み直さずにその一覧で判定する。`now` は判定の時点の値
-    （CD の判定。無ければ固定した値を照らさない）。"""
+    （CD の判定。無ければ固定した値を照らさない）。`notes_checked` が偽なら本文の変更点のブロックの不一致を判定に使わない。"""
     if found is None:
         found = hub.comments(pull.number)
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
     shown = _with_ids(approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found), found)
+    gap = notes_gap(hub, pull) if notes_checked else []
+    if gap:
+        return Read(pull, approval_decide.notes_stale(gap, pull.head_sha), tuple(shown), tuple(found))
     trails = _with_ids(approval_decide.trails(comments), found)
     judgment = approval_decide.judge(trails, shown, now if now is not None else approval_decide.Now(pull.head_sha))
     return Read(pull, judgment, tuple(shown), tuple(found))
@@ -232,20 +263,27 @@ def now_of(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, strategy: S
     return _Now(release_approval.Fixed(pull.base_ref, production, str(pair.base.oid), merger.value), merger, pair)
 
 
-def cd_judged(hub: GitHub, pull: Pull, now: _Now, human_only: bool = False, found: Optional[Sequence[Authored]] = None) -> Read:
+def cd_judged(
+    hub: GitHub,
+    pull: Pull,
+    now: _Now,
+    human_only: bool = False,
+    found: Optional[Sequence[Authored]] = None,
+    notes_checked: bool = True,
+) -> Read:
     """CD の判定（`approval-check`・`release-steps merge`）。判定の時点の 4 行 `now` と、提示か SSOT が固定した値を照らす
     （設計の「CD の workflow が SSOT を数える条件」）。今の HEAD への最新の提示が古い形なら、`present` と同じ古い形の分岐（`_legacy`）で
     引き継げると確かめた回答だけを数える（タイムラインの照会はこのときだけ 1 回）。`found` を渡せば、コメントを読み直さない。"""
     if found is None:
         found = hub.comments(pull.number)
-    got = judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed))
+    got = judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed), notes_checked)
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
     if latest is None or latest.fixed is not None:
         return got
     legacy = _legacy(hub, pull, got, now, hub.viewer())
     if legacy is None:
         return got
-    return judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed, legacy.comment_id))
+    return judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed, legacy.comment_id), notes_checked)
 
 
 def cd_now(hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> Optional[_Now]:
@@ -376,13 +414,15 @@ def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: 
     if latest is not None and held is not None:
         args = (now.merger, pull.base_ref, True, latest.comment_id, held.comment_id, now.fixed)
         return Presented(pull.head_sha, False, _judgment_of(held), *args)
-    legacy = None if reask else _legacy(hub, pull, got, now, viewer)
+    # 本文の変更点のブロックがコミットの値と違う PR では、前の回答を引き継がず、下の照らし合わせで提示せずに止まる（#4882 の I3）
+    gap = notes_gap(hub, pull)
+    legacy = None if reask or gap else _legacy(hub, pull, got, now, viewer)
     if latest is not None and legacy is not None:
         missing = now.merger == Merger.NDF_CI_MERGE and _copy_missing(legacy, got.comments, viewer, now.fixed.production)
         args = (now.merger, pull.base_ref, missing, latest.comment_id, legacy.comment_id, now.fixed)
         return Presented(pull.head_sha, False, _judgment_of(legacy), *args, _terms(now, legacy, latest.comment_id))
     chain = _chain(hub, got.comments, latest)
-    if latest is not None and chain.latest is not None and _skipped_rows(latest, chain, sha, now, viewer):
+    if not gap and latest is not None and chain.latest is not None and _skipped_rows(latest, chain, sha, now, viewer):
         answered = chain.latest
         missing = not reask and now.merger == Merger.NDF_CI_MERGE and _copy_missing(answered, got.comments, viewer, now.fixed.production)
         args = (now.merger, pull.base_ref, missing, latest.comment_id, answered.comment_id, now.fixed)
@@ -393,8 +433,20 @@ def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: 
             f"#{number} の承認資料が今の PR とマージ先の設定に合わない: {'、'.join(wrong)}（release-steps materials で資料を"
             "組み直す。工程の承認ゲートの資料は release-steps で提示しない）"
         )
+    for where, differs in (("承認資料", notes_gap(hub, pull, material)), ("PR の本文", gap)):
+        if differs:
+            raise TrailError(
+                f"#{number} の{where}の変更点のブロック {'、'.join(differs)} が {pull.head_sha[:12]} のコミットの値と違う"
+                "（変更点のブロックを組み直してから資料を作り直す）"
+            )
+    over = notes_decide.excess(material, now.fixed, hub.repo, number)
+    if over > 0:
+        raise TrailError(f"#{number} の提示のコメントが上限を {over} 文字超える（変更点のブロックの外を縮める）")
     request = approval_decide.render_request(material, pull.head_sha, sha, now.fixed, hub.repo, number)
-    posted = Publisher(hub).comment_unchanged(number, request)
+    try:
+        posted = Publisher(hub).comment_unchanged(number, request, steady=notes_decide.inner_spans)
+    except SteadySecret:
+        raise TrailError(f"#{number} の承認資料の変更点のブロックに秘密の環境変数の値がある（値を消してから組み直す）") from None
     if posted is None:
         raise TrailError(
             f"#{number} の承認資料に、PR へ書く前に伏せる値（秘密など）がある。示す本文と回答の資料が違わないように、"
@@ -605,6 +657,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
     pull = got.pull
     if pull.head_sha != presented.head:
         raise TrailError(f"#{number} の HEAD が提示した {presented.head[:12]} から {pull.head_sha[:12]} へ動いた（提示し直す）")
+    _refuse_notes_gap(hub, number, pull, "回答")
     shown = _current_presentation(number, got, presented)
     now = _fixed_now(hub, pull, strategy)
     _refuse_moved(number, shown.fixed, now)
@@ -684,6 +737,7 @@ def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy
         judged = fixed
     elif pull.head_sha != presented.head:
         raise TrailError(f"#{number} の {moved}（提示し直す）")
+    _refuse_notes_gap(hub, number, pull, "回答")
     merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref)
     # 判定に使っている証跡が同じ回答・HEAD・担い手・判定した値なら投稿しない（打ち直しで同じ証跡を重ねない）
     held = _held_mvv(got.judgment, value, pull.head_sha, judged)
@@ -734,6 +788,8 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
     current = _origin_fixed(hub, got, trail, strategy, viewer)
+    if trail.answer == approval_decide.APPROVED:  # 回答の後に本文の変更点が直された承認は、写しを作らない（#4882 の I3）
+        _refuse_notes_gap(hub, number, pull, "写し")
     copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, current.fixed, found, dequeue), True)
     _held(number, origin, dequeue, copied, merger, resumed=True)
     # 「回答した提示:」の無い古い形の回答は、今の HEAD への最新の提示への回答と確かめてある（`_origin_fixed`）

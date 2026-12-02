@@ -73,7 +73,7 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | --- | --- |
 | `assemble` | `contents: write`（リリースブランチを送る）・`pull-requests: write`（リリースの PR）・`checks: read`・`statuses: read` |
 | `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く）・`actions: read`（前の実行の記録を読む） |
-| `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（保存先 `tag` で公開するバージョンをリリースの PR から読む） |
+| `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
 
 `release_token` を渡さず `github.token` で `assemble` を流すときは、リポジトリの Settings → Actions → General の
 Workflow permissions で **Allow GitHub Actions to create and approve pull requests** を有効にする。既定（個人のリポジトリ。
@@ -118,11 +118,24 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 - merge queue のグループの方式を `ALLGREEN` にする
 - テンプレートの `NDF_TAG` を、動かす NDF のタグに書き換える
 
+**次の順番は、`merge.method` が `merge-queue` で、承認した PR を `ndf ci merge --approved-config` でキューへ入れる設定のリポジトリに当たる。**
+CD の workflow がマージする設定や、人がマージする設定（`merge.actor: human`）は、このセクションの対象外である。
+
+**置く順番は、ファイルを置く PR のマージが先で、ルールセットの変更が後である。** 必須のチェック `ndf-release-config` を先に足すと、
+まだ無いチェックをすべての PR が待って止まる。次の順に進める。
+
+1. テンプレートを `.github/workflows/` へ置く PR を出す。**同じ PR で、ワークフローのジョブとルールセットの必須のチェックの
+   差を見張る仕組み（リポジトリの CI に置いたもの）にも、`ndf-release-config` を設定する。** 設定が無いと、新しいジョブを
+   「必須に載っていない」と判定して、この PR の CI が落ちる（ルールセットへ足すまでの「追加待ち」の設定へ入れる。
+   足した後は成功のまま残る）。見張る仕組みを持たないリポジトリは、この手順を飛ばす
+2. この PR をマージする。`ndf ci merge` はまだ `refused` で止まるので、承認済みの PR と同じに GitHub 上で人がマージする
+3. ルールセットへ `workflows` の規則と必須のチェックを足す（ルールセットの変更は利用者が行う。変更前の設定はバックアップする）
+
 ## 会話のセッションとの分け方
 
 | 場 | 持つサブコマンド |
 | --- | --- |
-| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`dispatch-merge`（`merge_on: dispatch` の設定） |
+| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す）・`dispatch-merge`（`merge_on: dispatch` の設定） |
 | workflow | `assemble`・`merge`（と `record`）・`publish` |
 
 ## ほかの CI から呼ぶ

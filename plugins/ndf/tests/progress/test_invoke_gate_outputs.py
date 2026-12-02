@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,8 @@ def _gate_at(tmp_path: Path, monkeypatch, last: str, outputs=None, missing=None,
     t = route.Template("release", "release", "試験のテンプレート", (), {"name": "release", "steps": STEPS})
     monkeypatch.setattr(route, "templates", lambda: {"release": t})
     work = tmp_path / "w"
-    work.mkdir()
+    # `runner.prepare` は作業ディレクトリのリポジトリから作業場所の保存先を求める
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
     run = invoke.StageRun(invoke.PLAN, "release", {}, ("delivery", "product_version"), "none", "release")
     argv = invoke.plan_argv(run, work, None, tmp_path)
     plan = Path(argv[argv.index("next") + 1])

@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
@@ -75,12 +76,13 @@ class RunConfig:
     follow_base: bool = False
     # その PR の承認ゲートの変更要求の回数（`--gate-rejections`。予備延長枠の大きさに足す。#4850 の決定 4）
     gate_rejections: int = 0
+    # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）
+    round_pool: str = ""
 
 
 def settings_path(root: Path, file_id: str) -> Path:
     """設定のファイル（表 ndf-files の行）のパス（`root` の下）。"""
-    where = facts.value("ndf-files", file_id, "location")
-    return root / facts.value("locations", where, "path") / facts.value("ndf-files", file_id, "path")
+    return root / places.file_relpath(file_id)
 
 
 class ReviewSettings(NamedTuple):

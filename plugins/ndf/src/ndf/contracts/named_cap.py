@@ -19,8 +19,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
-from ndf import contracts
-from ndf.contracts import facts, limits
+from ndf import contracts, place_paths
+from ndf.contracts import limits
 
 # 上限の設定の名前とキー（`ndf.progress.lane.machine.CAP_POLICY` はこれを指す）
 POLICY = ("relay.max-named", "count")
@@ -49,7 +49,7 @@ class Cap(NamedTuple):
 
 def path(state_dir: Path) -> Path:
     """マシンの設定のパス（リレーハブの保存先の中）。"""
-    return state_dir / facts.value("locations", "relay-hub", "path") / FILE
+    return state_dir / place_paths.rel("relay-hub") / FILE
 
 
 def parse(raw: object, where: str) -> int:

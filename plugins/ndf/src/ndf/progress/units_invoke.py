@@ -31,34 +31,31 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
-from ndf.adapters.git import HEADS, Git, GitError, mask_urls
+from ndf.adapters.git import HEADS, MERGE_HEAD, Git, GitError, mask_urls
 from ndf.cli import ndf_command
-from ndf.contracts import facts, named_cap, result, worker_paths
-from ndf.core import branch_strategy, json_pointer, route
+from ndf.contracts import named_cap, result, worker_paths
+from ndf.core import branch_strategy, json_pointer, places, route
 from ndf.core.route import acceptance_args as route_acceptance
 from ndf.core.route import launch_scripts
-from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import units_files
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
-from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, has_units, unit_key
+from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, refactor_values, units_criteria, units_flow, units_queue
+from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
 from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopped
 from ndf.testing import scoped
 
-# 単位の PR で待つチェックの設定のキー（`workflow` の下。書かなければ `ci.required_checks` を読む。#4369 の決定 13）
-UNIT_CHECKS = "unit_required_checks"
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
 DESIGN_SYNC_FILE = "design-sync.json"
-# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
+# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`_unit_file_and_env` が書く）のファイル
 PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（CI の待ちと、その失敗からしか行かないもの。#4369 の決定 13）
@@ -125,16 +122,6 @@ class Context(NamedTuple):
     bodies: Mapping[str, Sequence[str]] = MappingProxyType({})
 
 
-class _Seen(NamedTuple):
-    """コミット 1 つの、スプリントの課題の実装計画と、単位のファイルがあるか。"""
-
-    plans: list[PlanDoc]
-    unit_files: bool
-
-    def has_units(self) -> bool:
-        return self.unit_files or any(has_units(p.text) for p in self.plans)
-
-
 # --- 開始前の確かめ -----------------------------------------------------------------------------
 
 
@@ -157,12 +144,12 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
     branch = _current_branch(g)
     remote = g.remote()
     fetched = _fetched_tip(g, remote, branch) if branch is not None else None
-    uncommitted = _uncommitted(g, issues)
+    uncommitted = units_read.uncommitted(g, issues)
     # 各コミットは 1 度だけ読む（手元と取得先が同じコミットなら取得先を読まず、進めた後も読み直さない）
     head, tip = fetched if fetched is not None else ("HEAD", None)
-    at_head = _plans_at(g, head, issues)
-    at_tip = at_head if tip is None or tip == head else _plans_at(g, tip, issues)
-    left = _Seen(_worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
+    at_head = units_read.plans_at(g, head, issues)
+    at_tip = at_head if tip is None or tip == head else units_read.plans_at(g, tip, issues)
+    left = units_read.Seen(units_read.worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
     if not (sprint.required or at_head.has_units() or at_tip.has_units() or left.has_units()):
         return _plain_route(work_dir)
     if uncommitted:
@@ -194,7 +181,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
             raise UnitsStopped("invalid", detail)
         units = units_criteria.read_units(g, remote, seen.plans, issues, mode, root)
         _push_sprint(g, remote, branch, "HEAD")
-    return _announced(work_dir, branch, Lineup(units, _unit_ci(project, branch), source, bodies))
+    return _announced(work_dir, branch, Lineup(units, units_read.unit_ci(project, branch), source, bodies))
 
 
 def _announced(work_dir: Path, branch: str, found: Lineup) -> Lineup:
@@ -204,7 +191,7 @@ def _announced(work_dir: Path, branch: str, found: Lineup) -> Lineup:
         f"（{found.unit_ci['key']}）",
         file=sys.stderr,
     )
-    units = [_unit_json(u) for u in found.units]
+    units = [units_read.unit_json(u) for u in found.units]
     held = {"route": "units", "units": units, "unit_ci": found.unit_ci, "source": found.source}
     plan_files.write_json(work_dir / UNITS_FILE, held)
     return found
@@ -313,34 +300,6 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
     raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip()) or why}")
 
 
-def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
-    """スプリントの課題の実装計画のパスか（名前の番号のどれかがスプリントの課題）。"""
-    return bool(plan_issues(path) & set(issues))
-
-
-def _plans_at(g: Git, commit: str, issues: Sequence[int]) -> _Seen:
-    """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
-    names = [
-        p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{facts.value('locations', 'issues', 'path')}/").split("\0") if p
-    ]
-    paths = [p for p in names if _is_sprint_plan(p, issues)]
-    blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
-    plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]
-    return _Seen(plans, bool(units_files.paths_naming(names, issues)))
-
-
-def _uncommitted(g: Git, issues: Sequence[int]) -> list[str]:
-    """変更・削除がコミットされていないか、追跡されていない、スプリントの課題の実装計画と単位のファイルのパス。"""
-    changed = g.status_paths()
-    return sorted({p for p in changed if _is_sprint_plan(p, issues)} | units_files.paths_naming(changed, issues))
-
-
-def _worktree_plans(root: Path, paths: Sequence[str]) -> list[PlanDoc]:
-    """worktree にある未コミットの実装計画（削除されたものは読まない）。"""
-    found = (p for p in paths if plan_issues(p) and (root / p).is_file())
-    return [PlanDoc(p, plan_issues(p), (root / p).read_text(encoding="utf-8")) for p in found]
-
-
 def _plain_route(work_dir: Path) -> None:
     plan_files.write_json(work_dir / UNITS_FILE, {"route": "plain", "units": []})
     return None
@@ -398,28 +357,6 @@ def _catch_up(g: Git, remote: str, branch: str, head: str, tip: str) -> bool:
     if done.returncode != 0:
         raise UnitsStopped("precondition", f"{branch} を {remote} の HEAD へ進められない: {mask_urls(done.stderr.strip())}")
     return True
-
-
-def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
-    """単位の PR で待つチェックと、それを読んだ設定のキー（決定 13）。`workflow.unit_required_checks` が無ければ `ci.required_checks`。"""
-    workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
-    if UNIT_CHECKS in workflow:
-        return {"base": branch, "required": list(workflow[UNIT_CHECKS]), "key": f"workflow.{UNIT_CHECKS}"}
-    section, key = refactor_values.REQUIRED_CHECKS
-    ci = project[section] if isinstance(project.get(section), Mapping) else {}
-    held = ci[key] if key in ci else []
-    return {"base": branch, "required": list(held) if isinstance(held, list) else [], "key": ".".join(refactor_values.REQUIRED_CHECKS)}
-
-
-def _unit_json(unit: Unit) -> dict[str, Any]:
-    return {
-        **unit._asdict(),
-        "tasks": list(unit.tasks),
-        "criteria": [list(c) for c in unit.criteria],
-        "after": list(unit.after),
-        "task_ids": [list(t) for t in unit.task_ids],
-        "digests": [list(d) for d in unit.digests],
-    }
 
 
 def unit_branch(sprint: str, unit: Unit) -> str:
@@ -481,7 +418,9 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     if flowed.failures or flowed.broken:
 
         def pr_of(unit: Unit) -> Optional[int]:
-            return _pr_number(units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)]).round_dir)
+            return _pr_number(
+                units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)], places.read_pair(ctx.sprint)).round_dir
+            )
 
         return units_flow.stopped_stage(found.units, flowed, items, pr_of, {"unit_ci": ctx.unit_ci})
     ordered = [items[units_flow.key_of(u)] for u in found.units]
@@ -506,19 +445,7 @@ def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
     """`prepare` が書いた並び。これまでの経路なら None。"""
     if held["route"] != "units":
         return None
-    units = tuple(
-        Unit(
-            **{
-                **u,
-                "tasks": tuple(u["tasks"]),
-                "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
-                "after": tuple(u["after"] if "after" in u else ()),
-                "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
-                "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
-            }
-        )
-        for u in held["units"]
-    )
+    units = tuple(units_read.unit_from(u) for u in held["units"])
     return Lineup(units, dict(held["unit_ci"]), str(held["source"]) if "source" in held else "")
 
 
@@ -534,7 +461,7 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
         raise UnitsStopped("precondition", detail)
     remote = g.remote()
     test = project["test"] if isinstance(project.get("test"), Mapping) else {}
-    review = _review_command(project, f"{remote}/{branch}")
+    review = _review_command(project, f"{remote}/{branch}", run)
     repo = g.remote_repo(remote)
     bodies = found.bodies
     if bodies is None:
@@ -543,14 +470,16 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
     return Context(run, work_dir, root, branch, remote, repo, found.unit_ci, review, not scoped.ci_only(test), found.source, bodies)
 
 
-def _review_command(project: Mapping[str, Any], base: str) -> tuple[str, ...]:
-    """単位の PR のレビューの起動。設定（`workflow.launch.review`）があればそれ、無ければ `--pr` を持たない既定の起動。"""
+def _review_command(project: Mapping[str, Any], base: str, run: StageRun) -> tuple[str, ...]:
+    """単位の PR のレビューの起動。設定（`workflow.launch.review`）があればそれ、無ければ `--pr` を持たない既定の起動。
+
+    既定の起動だけに、区分の名前（`--round-pool`。`StageRun.pool_args`）を足す。設定の起動は触らない（#5042）。"""
     workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
     launch = workflow["launch"] if isinstance(workflow.get("launch"), Mapping) else {}
     held = launch["review"] if "review" in launch else None
     if isinstance(held, list) and held and all(isinstance(a, str) and a for a in held):
         return tuple(held)
-    return tuple(launch_scripts.review_command("impl", base))
+    return (*launch_scripts.review_command("impl", base), *run.pool_args)
 
 
 def _watching(ctx: Context, ports: Ports, hub: github.GitHub) -> units_queue.Watching:
@@ -603,13 +532,17 @@ def _start_unit(
 
     マージだけを打ち直す判定はスプリントブランチをマージする前の HEAD で行う（マージするとレビューした HEAD と合わなくなる）。
     """
-    worktree = unit_worktree(ctx, branch, ports)
-    state = units_flow.round_state(ctx.work_dir / UNITS_DIR / branch)
+    unit_dir = ctx.work_dir / UNITS_DIR / branch
+    worktree = unit_worktree(ctx, branch, ports, unit_dir)
+    state = units_flow.round_state(unit_dir, places.read_pair(ctx.sprint))
     g = Git(worktree)
     call = None
     round_dir = state.round_dir
+    if units_conflict.interrupted(worktree, unit_dir, ctx.remote, ctx.branch):
+        return _resolving(ctx, unit, worktree, unit_dir, ports, resume=True)
     if units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests).action != "merge":
-        include_sprint(ctx, worktree)
+        if not include_sprint(ctx, unit_dir, worktree):
+            return _resolving(ctx, unit, worktree, unit_dir, ports)
         resume = units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests)
         round_dir = _next_round(state) if resume.new_round else state.round_dir
         planned = unit_run(ctx, unit, worktree, round_dir, resume.start)
@@ -617,7 +550,7 @@ def _start_unit(
         def call() -> StageResult:
             return ports.call_plan(planned, round_dir)
 
-    waiting_file = units_queue.queue_file(ctx.work_dir / UNITS_DIR / branch)
+    waiting_file = units_queue.queue_file(unit_dir)
 
     def merge() -> tuple[dict[str, Any], github_pulls.MergedPull]:
         """マージした PR（マージの応答にマージコミットが無ければ `merge_sha` は空）を返す。"""
@@ -642,6 +575,30 @@ def _start_unit(
         if got.status != result.OK:
             raise _unit_stop_of(got.report, "impl が止まった", _ci_note(ctx, got.report))
         return merge()
+
+    return units_flow.Started(call, land)
+
+
+def _resolving(ctx: Context, unit: Unit, worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> units_flow.Started:
+    """スプリントブランチとの衝突を解く手順を流す単位。解けたら単位を始め直し、解けなければ止める（回の記録は書かない）。"""
+    round_dir = units_conflict.next_dir(unit_dir)
+    unit_file, env = _unit_file_and_env(ctx, unit, round_dir)
+    overrides: dict[str, route.Value] = {
+        "branch": unit_branch(ctx.branch, unit),
+        "base": ctx.branch,
+        "remote": ctx.remote,
+        "unit_file": unit_file,
+    }
+    run = replace(ctx.run, env_extra=env)
+
+    def call() -> StageResult:
+        return units_conflict.resolve(run, overrides, worktree, unit_dir, ports, resume)
+
+    def land(got: Optional[StageResult]) -> tuple[dict[str, Any], github_pulls.MergedPull]:
+        assert got is not None, "解く手順は呼び出しを持つ"
+        if got.status != result.OK:
+            raise _unit_stop_of(got.report, "スプリントブランチとの衝突を解けない")
+        raise units_flow.Outdated("base_conflict", f"{unit.name} の衝突を解いたので、単位を始め直す")
 
     return units_flow.Started(call, land)
 
@@ -715,10 +672,11 @@ def _fetch_sprint(g: Git, ctx: Context) -> str:
     return g.rev_parse(f"refs/remotes/{ctx.remote}/{ctx.branch}")
 
 
-def unit_worktree(ctx: Context, branch: str, ports: Ports) -> Path:
+def unit_worktree(ctx: Context, branch: str, ports: Ports, unit_dir: Path) -> Path:
     """単位の作業場所。スプリントブランチと単位のブランチを取得し直し、docs/specifications/ndf-implement-stage-review-units.md の「単位のブランチと作業場所」の表で用意する。
 
     既にある作業場所に未コミットの変更か進行中のマージがあれば、スプリントブランチのマージも `impl` もせずに止める（利用者の変更に触れない）。
+    NDF が始めて残ったマージ（`units_conflict.interrupted`）は、続きを解くのでそのまま返す。
     """
     g = Git(ctx.sprint)
     tracking = f"refs/remotes/{ctx.remote}/{ctx.branch}"
@@ -737,6 +695,8 @@ def unit_worktree(ctx: Context, branch: str, ports: Ports) -> Path:
     path = next((e.path for e in g.worktrees() if e.branch == branch and not e.prunable), None)
     if path is None:
         path = _created(ctx, branch, ports)
+    elif units_conflict.interrupted(path, unit_dir, ctx.remote, ctx.branch):
+        return path
     else:
         _check_clean(path)
     if behind:
@@ -764,26 +724,30 @@ def _check_clean(path: Path) -> None:
     """作業場所に未コミットの変更（追跡していないファイルを含む）か進行中のマージがあれば止める。"""
     g = Git(path)
     changed = g.status_paths()
-    merging = g.commit_or_none("MERGE_HEAD") is not None
+    merging = g.commit_or_none(MERGE_HEAD) is not None
     if changed or merging:
         what = f"未コミットの変更（{', '.join(changed[:5])}）" if changed else "進行中のマージ"
         raise UnitsStopped("precondition", f"単位の作業場所 {path} に{what}がある。コミットするか取り消してから打ち直す")
 
 
-def include_sprint(ctx: Context, worktree: Path) -> None:
+def include_sprint(ctx: Context, unit_dir: Path, worktree: Path) -> bool:
     """単位の作業場所がスプリントブランチの HEAD（取得済み）を含まなければ `git merge --no-edit` でマージする（I3）。
 
-    衝突すれば、この関数が始めたマージだけを取り消して止める（呼ぶ前からあるマージは `unit_worktree` が先に止める）。
+    衝突すれば、この関数が始めたマージだけを取り消して偽を返し、呼び手が衝突を解く手順へ回す（呼ぶ前からあるマージは
+    `unit_worktree` が先に止める）。マージの間は `units_conflict` の記録を置き、中断しても打ち直しで続きを解ける。
     """
     g = Git(worktree)
     tip = g.rev_parse(f"refs/remotes/{ctx.remote}/{ctx.branch}")
     if g.is_ancestor(tip, "HEAD"):
-        return
+        return True
+    units_conflict.begin_merge(unit_dir, g.rev_parse("HEAD"))
     done = g.attempt("merge", "--no-edit", "-q", tip)
     if done.returncode != 0:
         g.attempt("merge", "--abort")
-        detail = f"{ctx.branch} の HEAD をマージすると衝突するので、そのマージを取り消した: {mask_urls(done.stderr.strip() or done.stdout.strip())}"
-        raise UnitsStopped("base_conflict", detail)
+        said = mask_urls(done.stderr.strip() or done.stdout.strip())
+        print(f"ndf progress: {ctx.branch} の HEAD をマージすると衝突するので取り消し、衝突を解く手順へ回す: {said}", file=sys.stderr)
+    units_conflict.end_merge(unit_dir)
+    return done.returncode == 0
 
 
 def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: Optional[str]) -> StageRun:
@@ -795,8 +759,7 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     if issued is None:
         raise UnitsStopped("precondition", f"課題 #{unit.issue} の作成者に書き込み権限が無く、題と本文を作業へ渡さない")
     run_mark = units_criteria.run_of(ctx.run)
-    bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
+    unit_file, env = _unit_file_and_env(ctx, unit, round_dir)
     overrides: dict[str, route.Value] = {
         **issued,
         "branch": unit_branch(ctx.branch, unit),
@@ -805,13 +768,14 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
         route_acceptance.PARAM: acceptance_args(unit, run_mark, units_criteria.mode_of(ctx.run)),
         "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
+        # 単位の触る範囲。空なら（補った単位・前のバージョンの units.json）プランは touches を持たず、すべてのプランと重なる
+        "touches": list(unit.touches),
     }
     drop = ["done-check"]
     if ctx.unit_ci["required"]:
         overrides["required"] = [str(c) for c in ctx.unit_ci["required"]]
     else:
         drop += CI_STEPS
-    env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
     if ctx.run.sprint is not None and ctx.run.sprint.launched is not None:
         # 実装のプランの確かめ（guard）が照らす記録を、起動の前に残す（#3702 の決定 12）
         issues = [unit.issue, *map(int, route.acceptance_issues(overrides[route_acceptance.PARAM]))]
@@ -820,6 +784,18 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     template = route.unit_template(route.templates()["impl"], ctx.repo, drop)
     inputs = {**plain.inputs, "worktree": str(worktree)}
     return replace(plain, inputs=inputs, overrides=overrides, template=template, env_extra=env, start=start)
+
+
+def _unit_file_and_env(ctx: Context, unit: Unit, round_dir: Path) -> tuple[str, dict[str, str]]:
+    """単位の範囲の指示を回の保存先へ書き、そのパスと、単位のプランの子へ渡す環境変数を返す。
+
+    補った単位は指示を書かず、パスは空で、指示のファイルの環境変数を渡さない。
+    """
+    unit_file = ""
+    if not unit.supplemented:
+        bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source else []
+        unit_file = str(_write_unit_file(round_dir, unit, ctx.source, bodies, units_criteria.run_of(ctx.run)))
+    return unit_file, {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
 
 
 def _task_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]:
@@ -870,7 +846,7 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
 
     PR の番号とレビューした HEAD は、同じ回の保存先から読む。どちらかが無ければマージを打たずに止める。
     PR がマージキューの待ちになれば `units_flow.Queued` で返す。
-    head が最新でないので断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
+    head が最新でないか衝突で断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
     スプリントの作業場所はここでは進めない（進めるのは `advance` と `sprint_pr`）。
     """
     number, reviewed = _pr_number(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
@@ -891,9 +867,11 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
         if stop.kind == github_merge.MERGE_QUEUE_PENDING:
             raise units_flow.Queued(stop.kind, stop.detail, retry_after=stop.retry_after)
         g = Git(worktree)
-        # 最新化を必須とするスプリントブランチは、別の単位のマージで古くなった HEAD を断る。HEAD がスプリントブランチの HEAD を
-        # 含むのに `behind` なら、始め直しても変わらないので失敗にする
-        if report["metrics"].get("behind") is True and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):
+        # 最新化を必須とするスプリントブランチは別の単位のマージで古くなった HEAD を断り（`behind`）、衝突するマージは
+        # `base_conflict` で断る。始め直せばマージして解ける。HEAD がスプリントブランチの HEAD を含むのに断られたのなら、
+        # 始め直しても変わらないので失敗にする
+        behind = stop.kind == "base_conflict" or report["metrics"].get("behind") is True
+        if behind and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):
             raise units_flow.Outdated(stop.kind, stop.detail, retry_after=stop.retry_after)
         raise stop
     return report

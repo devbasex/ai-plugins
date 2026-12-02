@@ -16,7 +16,7 @@
    【キュー】へ実装を先に、開発版を `--then` で後ろに渡した。このプランの列が【パイプライン】で、列の 1 つ分が【ステージ】である
 4. 実装のプランは【ステップ】を `impl → sync → test-limited → judge → pr → test-all → doc-lint → ready → merge` の順に流した。
    `test-limited` が【範囲テスト】、`test-all` が【全体テスト】で、落ちたときだけ `fix` のステップへ回る
-5. 2 本が完了すると、キューがパイプラインの次のステージとして【開発版】のプラン（`bump → changelog → notes → sync → release → verify → facts`）を流した
+5. 2 本が完了すると、キューがパイプラインの次のステージとして【開発版】のプラン（`bump → notes → sync → release → verify → facts`）を流した
 6. `verify` のステップが【インストール確認】を行い、`facts` のステップが【承認資料】を書いて【承認ゲート】を返した。`progress.jsonl` に【attention】の行が載った
 7. リリースの Pull Request の待ちが【スタックしたチェック】で止まる不具合は、起票せず【即時修正】すると決めた。
    修正の Pull Request #1101 を足して、開発版を `10.17.22-dev.2` として出し直した

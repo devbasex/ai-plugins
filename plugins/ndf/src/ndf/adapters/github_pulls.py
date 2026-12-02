@@ -14,15 +14,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import cli_floor
 from ndf.contracts import limits
-
-# GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
-# 形は旧実装 plugins/ndf/scripts/lib/closing.py の CLOSING と同じ。語の後ろの `:` と空白は省いてよく（`Fix:#12`）、
-# 指し先は `#番号`・`<所有者>/<リポジトリ>#番号`・課題の URL（`https://github.com/<所有者>/<リポジトリ>/issues/<番号>`）
-CLOSING = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
-    r"(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)",
-    re.IGNORECASE,
-)
+from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
 
 def same_repo(a: str, b: str) -> bool:
@@ -144,6 +136,11 @@ def _from_fork(head: dict, base: dict) -> bool:
         return True
     ours = base.get("repo")
     return isinstance(ours, dict) and text_of(head["repo"].get("full_name")).lower() != text_of(ours.get("full_name")).lower()
+
+
+def head_repo_name(head: Mapping[str, Any]) -> str:
+    """REST の PR の head のリポジトリの `<所有者>/<名前>`。head のリポジトリが null（消されたフォーク）なら空の文字列。"""
+    return str(head["repo"]["full_name"]) if head["repo"] else ""
 
 
 def head_in_repo(head: Mapping[str, Any], repo: str) -> bool:

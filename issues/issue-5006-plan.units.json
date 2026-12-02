@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "issues": [
+    5006
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の知らせと ndf lanes status の項目を固定する退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_run_base.py"
+      ],
+      "lines": 60,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "番号の並びの衝突の状態と遅れを 1 回の GraphQL で読む",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_pulls.py::base_status_selection",
+        "plugins/ndf/src/ndf/adapters/github_pulls.py::BaseStatus",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.base_statuses",
+        "plugins/ndf/tests/adapters/test_github_base_status.py"
+      ],
+      "lines": 170,
+      "criteria": [
+        "5006:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "実行中のレーンの衝突と遅れを判定する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/base_watch.py",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::BASE_BEHIND",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py::BASE_FIELD",
+        "plugins/ndf/contracts/limits/parallel-run.base-behind.json",
+        "plugins/ndf/contracts/schemas/project-workflow.schema.json",
+        "plugins/ndf/tests/progress/test_plan_run_base.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5006:4",
+        "5006:9"
+      ],
+      "after": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "読み直しで読み、ベースブランチの遅れの知らせを開き閉じる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_snapshot.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/tests/progress/test_plan_run_base.py"
+      ],
+      "lines": 340,
+      "criteria": [
+        "5006:1",
+        "5006:3",
+        "5006:5",
+        "5006:6",
+        "5006:7",
+        "5006:10"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "ndf lanes status に開いている知らせから base を出す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/status_view.py",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/tests/progress/test_plan_run_base.py"
+      ],
+      "lines": 100,
+      "criteria": [
+        "5006:2"
+      ],
+      "after": [
+        "T4"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "退行テストとアダプタ",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "遅れの判定",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "退行テストとアダプタ",
+          "reason": "base_watch が GitHub.base_statuses を呼び、同じ test_plan_run_base.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "知らせの開閉",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "遅れの判定",
+          "reason": "observe が base_watch.watch を呼び、判断が BASE_BEHIND を読み、同じ test_plan_run_base.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "lanes status の表示",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "知らせの開閉",
+          "reason": "status_of が開いている base_behind の知らせを読み、同じ test_plan_run_base.py を触る"
+        },
+        {
+          "unit": "工程の一覧の原因",
+          "issue": 5009,
+          "reason": "同じ commands.md を ndf check --write-spec で作り直す"
+        }
+      ]
+    }
+  ]
+}

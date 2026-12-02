@@ -21,7 +21,7 @@ from typing import Any, Optional
 from ndf import identity
 from ndf.adapters import git
 from ndf.adapters.github import GitHub, GitHubError
-from ndf.adapters.publish import Publisher, redacted_pattern
+from ndf.adapters.publish import Publisher, Steady, SteadySecret, redacted_pattern
 from ndf.contracts import result
 from ndf.core import issue_docs
 from ndf.domains.docrebuild import drive
@@ -30,7 +30,7 @@ from ndf.domains.docrebuild.drive import Precondition, Stop
 from ndf.domains.records import mvv, pull_view, reading
 from ndf.domains.records.pull_view import PullView
 from ndf.core import release_approval, release_config
-from ndf.domains.release import approval_decide, forms_decide
+from ndf.domains.release import approval_decide, forms_decide, notes_decide
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +117,9 @@ class Plan:
     previous: Optional[Path] = None
     # 変更要求を 1 回したので、PR の本文から写した行を直させない（そのときの写した本文）
     frozen_body: Optional[str] = None
+    # 読み手役に見せず目印に置き換えた変更点のブロック（`--gate release`。#4882）と、material.md を戻し終えたか
+    kept_notes: tuple[str, ...] = ()
+    masked: bool = False
 
 
 @dataclass
@@ -143,6 +146,16 @@ class Run:
         （提示のコメントと違う本文への承認を数えない）。"""
         return self.publish_all([text])[0]
 
+    @property
+    def notes_masked(self) -> bool:
+        """変更点のブロックを読み手役に見せないか（`--gate release` の承認資料。#4882）。"""
+        return self.args.gate == RELEASE
+
+    @property
+    def steady(self) -> Optional[Steady]:
+        """伏せ字の検査で、打つ環境に依らない規則を当てる範囲（`--gate release` では変更点のブロックの内側）。"""
+        return notes_decide.inner_spans if self.notes_masked else None
+
     def publish_all(self, texts: Sequence[str]) -> list[str]:
         """`publishable` をまとめて行う。まだ調べていない文を 1 回の検査に通し、同じ文は 1 回だけ調べる。"""
         new = [t for t in dict.fromkeys(texts) if t not in self._published]
@@ -150,9 +163,11 @@ class Run:
             if self._publisher is None:
                 self._publisher = Publisher(self.hub)
             try:
-                safe, _ = self._publisher.guarded(*new)
+                safe, _ = self._publisher.guarded(*new, steady=self.steady)
             except GitHubError as exc:
                 raise Precondition(f"承認資料を公開先に合わせて整えられない: {exc}") from None
+            except SteadySecret as exc:
+                raise Precondition(f"承認資料の{exc}。PR の本文から値を除いて notes を打ち直す") from None
             for text, got in zip(new, safe, strict=True):
                 self._published[text] = self._published[got] = got
         return [self._published[t] for t in texts]
@@ -308,7 +323,7 @@ def working_material(run: Run, rows: Sequence[Mapping[str, Any]]) -> tuple[str, 
     expected = reading.remained_section(reading.remained_of(rows, run.repo, args.gate, pr.number))
     copy = _text_or_none(reading.materials_path(run.repo, args.gate, pr.number)) if done is not None else None
     previous = None
-    if copy is not None and done is not None and reading.material_matches(copy, expected, done):
+    if copy is not None and done is not None and reading.material_matches(copy, expected, done, run.notes_masked):
         previous = reading.split_section(copy, expected)[0]
     if args.material is not None:
         source = _file_text(args.material)
@@ -364,9 +379,22 @@ def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[form
     _put_file(run.state(QUESTIONS_FILE), json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n")
     start, expected, previous, done = working_material(run, rows)
     start = run.publishable(start)
-    material = _put_file(run.state(MATERIAL_FILE), start)
+    shown, kept = reading.mask_notes(start) if run.notes_masked else (start, ())
+    material = _put_file(run.state(MATERIAL_FILE), shown)
     docs = gate_docs(run) if args.gate == DESIGN else {}
-    plan = Plan(questions, reading.rd.question_key(questions), material, expected, start, docs)
+    plan = Plan(questions, reading.rd.question_key(questions), material, expected, start, docs, kept_notes=kept, masked=run.notes_masked)
+    try:
+        return _plan_targets(run, plan, rows, done, shown, previous)
+    except (Stop, OSError):
+        _leave_unmasked(run, plan)  # 決め終える前に止まっても、material.md を目印の形で残さない
+        raise
+
+
+def _plan_targets(
+    run: Run, plan: Plan, rows: Sequence[Mapping[str, Any]], done: Optional[Mapping[str, Any]], shown: str, previous: Optional[str]
+) -> Plan:
+    """`plan_reads` の続き。題の案・質問の文・承認資料（目印の形 `shown` で前の完了の行と比べる）・文書のうち読ませるものを決める。"""
+    args, pr, expected, material = run.args, run.pr, plan.expected, plan.material
     run.state(TITLE_FILE).unlink(missing_ok=True)
     if run.body_route:
         if reading.sent_back(rows, run.repo, args.gate, pr.number):
@@ -375,11 +403,12 @@ def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[form
             plan.title_file = run.state(TITLE_FILE)
             plan.fixable.append(str(plan.title_file))
     _plan_question(run, plan, rows)
-    if done is None or reading.sha256(start) != done[MATERIAL_SHA]:
+    if done is None or reading.sha256(shown) != done[MATERIAL_SHA]:
         plan.targets.append(Read(reading.MATERIAL, material, reading.APPROVER))
         plan.fixable.append(str(material))
-        plan.previous = _put_file(run.state(PREVIOUS_FILE), previous) if previous is not None else None
-    for path, blob in docs.items():
+        shown_previous = reading.mask_notes(previous)[0] if previous is not None and plan.masked else previous
+        plan.previous = _put_file(run.state(PREVIOUS_FILE), shown_previous) if shown_previous is not None else None
+    for path, blob in plan.docs.items():
         _plan_doc(run, plan, rows, path, blob)
     return plan
 
@@ -495,6 +524,9 @@ def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mappi
         raise Precondition(drive.not_run_detail("対象", not_run))
     gaps = [g for g in (_target_gap(run, plan, t, found) for t in plan.targets) if g is not None]
     gaps.extend(_outside_fixable(run, plan, before))
+    # ハッシュは目印の形で照らし終えた。ここから先は変更点のブロックを戻した形で確かめる
+    if _unmask_material(run, plan) is None:
+        gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "変更点の目印を変えた"})
     final = _file_text(plan.material)
     if run.publishable(final) != final:
         gaps.append({"kind": reading.MATERIAL, "name": reading.MATERIAL, "reason": "PR へ書く前に伏せる値（秘密など）がある"})
@@ -507,6 +539,29 @@ def verify_worker(run: Run, plan: Plan, report: Mapping[str, Any], before: Mappi
     if gaps:
         raise Incomplete(gaps)
     return {t.name: found[t.name] for t in plan.targets}
+
+
+def _unmask_material(run: Run, plan: Plan) -> Optional[str]:
+    """material.md の目印の行を変更点のブロックに戻して書き、戻した本文を返す（1 回の実行で 1 度だけ戻す）。
+
+    目印の行が消えた・変わった・増えたら、読ませる前の本文（ブロックを含む）を書き戻して None。抜けた後の material.md は、
+    `--gate release` なら必ずブロックを含む（#4882 の不変条件 I1）。"""
+    if not plan.masked:
+        return _file_text(plan.material)
+    plan.masked = False
+    restored = reading.restore_notes(_file_text(plan.material), plan.kept_notes)
+    _put_file(plan.material, restored if restored is not None else plan.start)
+    return restored
+
+
+def _leave_unmasked(run: Optional[Run], plan: Optional[Plan]) -> None:
+    """止まる経路で、返す前に material.md を戻した形にする。戻せないときは停止理由のほうを返すので、記録だけ残す。"""
+    if run is None or plan is None:
+        return
+    try:
+        _unmask_material(run, plan)
+    except (Stop, OSError) as exc:
+        log.warning("承認資料の変更点のブロックを戻せなかった", extra={"error": type(exc).__name__})
 
 
 def _as_whole(run: Run, plan: Plan, t: Read, rec: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -592,9 +647,11 @@ def post_material(run: Run, now: PullView, final: str) -> None:
     if reading.comment_has(now.comments, reading.sha256(final)):
         return
     try:
-        posted = Publisher(run.hub).comment_unchanged(run.pr.number, final, exposed_before=run.exposed_before())
+        posted = Publisher(run.hub).comment_unchanged(run.pr.number, final, exposed_before=run.exposed_before(), steady=run.steady)
     except GitHubError as exc:
         raise Precondition(f"承認資料を PR のコメントで足せない: {exc}") from None
+    except SteadySecret as exc:
+        raise Precondition(f"承認資料の{exc}。PR の本文から値を除いて notes を打ち直す") from None
     if posted is None:
         raise Precondition(
             "承認資料に、PR へ書く前に伏せる値がある（確認の間に参照先が非公開へ変わった場合を含む）。打ち直すと伏せた本文を読ませる"
@@ -622,10 +679,13 @@ class Final:
     text: str
     section: str
     rows: list[dict[str, Any]]
+    # 読ませた本文のハッシュを、変更点のブロックを目印にした形から求めるか（`--gate release`。#4882）
+    masked: bool = False
 
     @property
     def sha256(self) -> str:
-        return reading.sha256(self.text[: len(self.text) - len(self.section)])
+        body = self.text[: len(self.text) - len(self.section)]
+        return reading.sha256(reading.mask_notes(body)[0] if self.masked else body)
 
     @property
     def file_sha256(self) -> str:
@@ -679,6 +739,8 @@ def drive_gate(
     リリースのゲートだけ、PR のマージ先と HEAD の設定を 1 回の照会で読み（`facts_of`）、HEAD の設定から質問を組み、読み手役を
     起動する前に資料の 3 行をその照会の応答と照らす（`material_mismatch`。#4795）。"""
     g = git_of(args.cwd)
+    run: Optional[Run] = None
+    plan: Optional[Plan] = None
     try:
         remote = g.remote()
         repo = g.remote_repo(remote)
@@ -692,6 +754,7 @@ def drive_gate(
         plan = plan_reads(run, reading.doc_rows(), facts)
         stale = material_mismatch(plan.start, pair) if pair is not None else None
         if stale is not None:  # 古い資料と新しい質問を読み手役に比べさせない（#4795）
+            _leave_unmasked(run, plan)
             return result.stopped(TOOL, "precondition", f"{stale}。release-steps materials で資料を作り直してから打ち直す")
         log.info("承認の前の確認で読ませるものを決めた", extra={"head": run.pr.head_sha, "targets": len(plan.targets)})
         found: dict[str, Mapping[str, Any]] = {}
@@ -701,34 +764,45 @@ def drive_gate(
             log.info("読み手役の worker が終えた", extra={"worker_status": out.get("status")})
             stopped, report = drive.worker_report(out, result_file)
             if stopped is not None:
+                _leave_unmasked(run, plan)
                 return stopped
             found = verify_worker(run, plan, report, before)
+        else:
+            _unmask_material(run, plan)  # 読み手役が触っていないので必ず戻せる
         return complete_check(run, plan, found)
     except Incomplete as exc:
+        _leave_unmasked(run, plan)
         return result.stopped(TOOL, exc.kind, exc.detail, gaps=exc.gaps)
     except Stop as exc:
+        _leave_unmasked(run, plan)
         return result.stopped(TOOL, exc.kind, exc.detail)
     except (git.GitError, reading.ReadingInvalid, OSError) as exc:
+        _leave_unmasked(run, plan)
         return result.stopped(TOOL, "precondition", f"記録か作業場所を読み書きできない: {exc}")
 
 
 def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """手順 5 の残り（残った文のセクション・変更要求の見分け）〜9。"""
+    """手順 5 の残り（残った文のセクション・変更要求の見分け）〜9。
+
+    material.md は変更点のブロックを戻した形で読む。`--gate release` では、読ませた本文のハッシュ・残った文の引き継ぎの突き合わせ・
+    変わった段落の切り出しを目印の形（`shown`）で、投稿・同じコメントの判定・本文から写した行の判定・最終版を戻した形で行う（#4882）。"""
     draft = gd.strip_marks(_file_text(plan.material), plan.expected)
+    masked = run.notes_masked
+    shown = reading.mask_notes(draft)[0] if masked else draft
     raised = {name: gd.quotes_of(rec["checks"][-1]) for name, rec in found.items() if rec["verdict"] == gd.FAIL}
-    hashes = {reading.QUESTION: plan.key, reading.MATERIAL: reading.sha256(draft), **_doc_hashes(run, plan)}
-    contents = {reading.QUESTION: gd.question_text(plan.questions), reading.MATERIAL: draft}
+    hashes = {reading.QUESTION: plan.key, reading.MATERIAL: reading.sha256(shown), **_doc_hashes(run, plan)}
+    contents = {reading.QUESTION: gd.question_text(plan.questions), reading.MATERIAL: shown}
     contents.update({path: _file_text(doc_file(run, path)) for path in plan.docs})
     parts = {t.name: _file_text(t.file) if t.partial else None for t in plan.targets}
     if reading.MATERIAL in parts and plan.previous is not None:
         # 承認資料は worker が書き足した後に変わった段落とその前後だけを読ませるので、読ませた部分は今の本文から切り出す
-        parts[reading.MATERIAL] = gd.changed_part(_file_text(plan.previous), draft)
+        parts[reading.MATERIAL] = gd.changed_part(_file_text(plan.previous), shown)
     prev = reading.remained_of(reading.doc_rows(), run.repo, run.args.gate, run.pr.number)
     rows = gd.doc_rows_of(found, gd.carried_quotes(prev, contents, parts, raised, redacted_pattern), hashes)
     _publish_quotes(run, rows)
     remained = [r for r in rows if r["verdict"] == reading.REMAINED]
     section = reading.remained_section(remained)
-    final = Final(draft + section, section, rows)
+    final = Final(draft + section, section, rows, masked)
     fixed_docs = [p for p in plan.docs if p in plan.fixable and hashes[p] != plan.docs[p]]
     targets = _send_back_targets(run, plan, draft)
     head = push_fixed(run, fixed_docs) if fixed_docs else run.pr.head_sha

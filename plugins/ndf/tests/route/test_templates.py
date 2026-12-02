@@ -173,6 +173,25 @@ def test_omitted_remote_in_a_linked_worktree_reads_the_main_ndf_settings(tmp_pat
     assert route.derived(t, given, linked)["remote"] == "upstream"
 
 
+def test_omitted_worktree_of_a_linked_worktree_is_under_the_main_directory(tmp_path):
+    """linked worktree を `repo` にしても、開発の worktree はメインディレクトリの `.worktrees/<ブランチ>`。"""
+    t = route.choose("immediate_fix")
+    main = _repo(tmp_path / "main")
+    commit = ["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "a"]
+    subprocess.run(commit, check=True)
+    linked = tmp_path / "linked"
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "--detach", str(linked)], check=True)
+    got = route.derived_locally(t, {"repo": str(linked), "branch": "fix/x", "base": "main"}, linked)
+    assert got["worktree"] == str(main.resolve() / ".worktrees" / "fix/x")
+    assert got["base"] == "main"
+
+
+def test_omitted_worktree_outside_a_repository_is_refused(tmp_path):
+    t = route.choose("immediate_fix")
+    with pytest.raises(route.RouteError):
+        route.derived_locally(t, {"repo": str(tmp_path), "remote": "origin", "branch": "fix/x", "base": "main"}, tmp_path)
+
+
 # --- 実装のテンプレートの単位の PR のレビュー（#3879 構成要素 1） ---
 
 
@@ -449,6 +468,15 @@ def test_impl_plan_carries_the_unit_file_which_is_empty_by_default():
     t = route.choose("implement")
     assert route.render(t, given)["unit_file"] == ""
     assert route.render(t, {**given, "unit_file": "/s/unit.md"})["unit_file"] == "/s/unit.md"
+
+
+def test_impl_plan_has_touches_only_when_values_are_given():
+    given = values("implement")
+    given.pop("touches", None)
+    t = route.choose("implement")
+    assert "touches" not in route.render(t, given)
+    assert "touches" not in route.render(t, {**given, "touches": [""]})
+    assert route.render(t, {**given, "touches": ["a.py::f", "", "b.py"]})["touches"] == ["a.py::f", "b.py"]
 
 
 # --- 単位の経路のテンプレートとレビューの起動（#4369） ---

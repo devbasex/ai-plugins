@@ -29,8 +29,8 @@ from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
 from ndf.adapters import git
-from ndf.adapters.git import tracked_files as tracked_files
-from ndf.adapters.git import untracked_in_the_way
+from ndf.adapters.git_untracked import tracked_files as tracked_files
+from ndf.adapters.git_untracked import untracked_in_the_way
 
 T = TypeVar("T")
 

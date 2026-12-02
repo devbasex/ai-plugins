@@ -7,7 +7,7 @@
 | --- | --- | --- | --- | --- |
 | `merge_base_branch` | `release_pr` | 有り（版数の保存先が `none` なら base → production の PR そのもの。`bump` が偽） | base → production | 有り |
 | `release_branch` | `release_pr` | 有り（選んだスプリントを集めたリリースブランチ） | production → production | 有り |
-| `trunk` | `release_pr` | 有り（版数と CHANGELOG だけ） | production → production | 無し |
+| `trunk` | `release_pr` | 有り（版数と変更点だけ） | production → production | 無し |
 | `trunk` | `production_pr` | 無し（スプリントの PR が本番の PR を兼ねる） | — | 無し |
 
 マージする主体（`merger_of`。#4795）は、`release-steps present`・`answer` が使う。表の上の行ほど優先する。
@@ -30,7 +30,7 @@ from ndf.domains.release import names_decide
 
 
 class Route(NamedTuple):
-    """版上げの経路。`release_pr` が偽なら版上げの PR を作らない。`bump` が偽なら版数・CHANGELOG・タグ・Release を作らない。"""
+    """版上げの経路。`release_pr` が偽なら版上げの PR を作らない。`bump` が偽なら版数・タグ・Release を作らない。"""
 
     release_pr: bool
     bump: bool

@@ -15,7 +15,7 @@ PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上�
 計測のマーカー `under_relay` は判定したときだけ書く（判定しなかった行と中継の外を見分ける。#2789）。
 
 サブエージェント（入力の `agent_id`）と、メインディレクトリに `.ndf` の無い会話は判定せず、会話の記録も読まない（#3995 の 3995:15）。
-メインディレクトリは `.git` と管理ディレクトリの `commondir` だけから求め、git のコマンドを起動しない。
+メインディレクトリは `strict.main_dir_of` で git のディレクトリのファイルから求め、git のコマンドを起動しない。
 """
 
 from __future__ import annotations
@@ -28,11 +28,10 @@ from pathlib import Path
 from typing import Optional
 
 from ndf import identity
-from ndf.adapters import git_layout
 from ndf.domains.hooks import tables
 from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
 from ndf.domains.hooks.guards.shell import background_call
-from ndf.domains.hooks.strict import _repo_root
+from ndf.domains.hooks.strict import _repo_root, main_dir_of
 from ndf.domains.relay.context_thresholds import Thresholds, thresholds
 from ndf.domains.relay.signals import keys_known, relay_dir
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
@@ -60,7 +59,7 @@ _METACHARS = frozenset(" \t\n;&|()<>")
 def _main(cwd: str) -> Optional[str]:
     """`cwd` を含むリポジトリのメインディレクトリの実パス。求められないか `.ndf` のディレクトリが無ければ None。"""
     root = _repo_root(Path(os.path.realpath(cwd)))
-    main = git_layout.main_of(root) if root is not None else None
+    main = main_dir_of(root) if root is not None else None
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
 
 

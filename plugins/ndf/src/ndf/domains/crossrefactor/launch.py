@@ -8,6 +8,8 @@
   `.cross_refactoring/` へ書く。起動の側が終わった後に回収先へ移す。担当は作業ディレクトリの外を書かない。
   `--output-format json` は完了まで標準出力を出さないため、担当は同じ `.cross_refactoring/` の進捗ファイルへ
   作業の途中で追記し、無進捗の監視はそのファイルの増え方も測る
+- 起動の直前に、担当が動くディレクトリの `.cross_refactoring/` を作り直す（`workspace.reset_results`。#4244）。作り直せ
+  なければ担当を起動しない
 - 担当が結果を出さずに終わったら None を返す（続け方は `phase_decide.on_no_result` が決める）
 - 起動の費用は担当の標準出力の報告から読む（`cost_decide`）。claude 以外のランタイムは費用を報告しないので不明（None）
 """
@@ -21,10 +23,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters import agents, claude
+from ndf.adapters import agents, claude, git
 from ndf.contracts import limits
 from ndf.core.converge import participants
-from ndf.domains.crossrefactor import cost_decide, launch_decide
+from ndf.domains.crossrefactor import cost_decide, launch_decide, workspace
 
 Launcher = Callable[[agents.Launch], agents.AgentStatus]
 # コードを書く工程の claude に許す Tool（リファクタリングは 1 つのファイルの複数箇所を書き換える）
@@ -118,6 +120,7 @@ def run(req: Request, dirs: Dirs, launcher: Launcher = agents.run_agent) -> tupl
     where = location_of(req, dirs)
     stem = _log_stem(req, dirs)
     read_only = req.phase in launch_decide.read_only_phases()
+    workspace.reset_results(git.Git(Path(where.workdir)), coding=not read_only)
     if read_only:
         spec = _read_only(req, Path(where.workdir), stem)
     else:
