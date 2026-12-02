@@ -266,9 +266,9 @@ def test_4044_lanes_seats_reads_three_indexed_plans_without_a_child_process(othe
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     out = plan_cli._cmd_seats(io.StringIO("[]"))
     want = sorted(launch.wrapper_name(repo, name, "a") for name in ("q1", "q2", "q3"))
-    assert out["status"] == "ok" and out["metrics"]["unreadable"] == [], out["metrics"]
+    assert out["status"] == "ok"
     assert out["items"] == [{"name": n} for n in want]
-    assert out["metrics"] == {"unreadable": [], "legacy": 0}
+    assert out["metrics"] == {"unreadable": [], "legacy": 0}, out["metrics"]
 
 
 def test_4044_machine_seats_without_an_index_is_empty():

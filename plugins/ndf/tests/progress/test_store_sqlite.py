@@ -5,10 +5,9 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -334,28 +333,29 @@ def test_read_only_reads_committed_rows_while_a_writer_holds_the_db(root):
         conn.rollback()
 
 
-def test_read_only_readers_opened_at_once_all_read(tmp_path):
-    """WAL の共有メモリを作り直す間、同時に開いたほかの読み手は busy になる。読み手どうしで読めない計画を作らない（PR 5131 の CI）。"""
-    errors: list[BaseException] = []
+def test_read_only_connection_waits_until_the_deadline(root, monkeypatch):
+    """読み取り専用の接続は busy の待ちに締め切りまでの残りを渡し、締め切りが無ければ `busy_timeout` を渡す。
 
-    def read(url: str, root: Path) -> None:
-        try:
-            with store.open_existing(url, root, deadline=time.monotonic() + 30, keep=False, read_only=True) as st:
-                assert store.run_within(
-                    st, lambda conn: conn.execute(sa.select(store.MACHINES.c.name)).scalars().all(), time.monotonic() + 30
-                ) == ["a"]
-        except BaseException as exc:  # noqa: BLE001 - スレッドの失敗をテストの本体へ渡す
-            errors.append(exc)
+    WAL の共有メモリを作り直す読み手がいる間、同時に開いたほかの読み手は busy になる。待ち 0 秒の接続では読み手どうしで
+    読めない計画を作る（PR 5131 の CI）。時計と接続を差し替え、実際のロック待ちをせずに渡す値だけを確かめる。"""
+    url = _ready(root)
+    monkeypatch.setattr(store.store_deadline, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    waits: list[float] = []
+    real_connect = sqlite3.connect
 
-    for i in range(10):
-        root = tmp_path / str(i)
-        url = _ready(root)
-        threads = [threading.Thread(target=read, args=(url, root)) for _ in range(3)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-    assert errors == []
+    def spy(database, *args, **kwargs):
+        if str(database).endswith("?mode=ro"):
+            waits.append(kwargs["timeout"])
+        return real_connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(store.sqlite3, "connect", spy)
+    seen: dict[float | None, set[float]] = {}
+    for deadline in (107.5, None):
+        waits.clear()
+        with store.open_existing(url, root, deadline=deadline, read_only=True) as st:
+            assert _machine_names(st) == ["a"]
+        seen[deadline] = set(waits)
+    assert seen == {107.5: {7.5}, None: {limits.seconds(store.BUSY_TIMEOUT)}}
 
 
 def test_read_only_refuses_writes(progress_url, root):
