@@ -56,8 +56,8 @@ plugins/ndf/
 | `domains/relay/account_register.py` | 変更 | 登録の確定で設定ディレクトリを置く | `account_files` | `account_register` | `register_held` |
 | `domains/relay/accounts.py` | 変更 | 使用率を取り、トークンを更新する | `account_files` | `accounts` | `_refresh_check`・`_refresh_apply`・`_reread`・`_keep` |
 | `domains/relay/cli_account.py` | 変更 | `account remove` の結果を出す | `account_login` | `cli_account` | `_acc_remove` |
-| `contracts/domains/env.json` | 変更 | 子へ渡さない環境変数の宣言 | — | — | 行 `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す（`child: account-only-drop`）。列 `child` の説明に `account-only-drop` を足す |
-| `domains/relay/session_env.py` | 変更 | 子の環境を作る | — | `session_env` | `account_env`（`account-only-drop` の変数も外す）。`metered_env`・`key_env` は変えない |
+| `contracts/domains/env.json` | 変更 | 子へ渡さない環境変数の宣言 | — | — | 行 `CLAUDE_SECURESTORAGE_CONFIG_DIR`（`child: account-only-drop`）と行 `NDF_SHARED_SECURESTORAGE_CONFIG_DIR`（`child: account-set`）を足す。列 `child` の説明に `account-only-drop` を足す |
+| `domains/relay/session_env.py` | 変更 | 子の環境を作る | — | `session_env` | `account_env`（`account-only-drop` の変数も外す）・`_account_values`（`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` の値を足す）・`metered_env`（`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` を外し、あれば `CLAUDE_SECURESTORAGE_CONFIG_DIR` へ戻す）。`key_env` は `metered_env` を経由するので変えない |
 | `contracts/limits/relay.keychain*.json` | 新設 | `security` の待ちの上限と読み直しの間隔 | — | — | 3 ファイル |
 
 ## プロセスの情報の読み取り
@@ -294,7 +294,17 @@ plugins/ndf/
 | `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す（`keychain.delete`。アカウント名で見つからなければサービス名だけでも消す）。項目が無いのは `ok`。消す前に `check_target` を通す |
 | `item_absent` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 新しく項目を作る前の確かめ（設計文書の決定 9）。`check_target` を通してから `keychain.exists` を呼ぶ。項目が無ければ `ok`、あれば `refused`、見られなければその `Result` を返す。上限は `relay.keychain-prompt` |
 | `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の事後条件の 1 つ目と 2 つ目（対象が専用のディレクトリであること）を確かめる。登録済みと登録の途中の 2 つの階層を別の規則で見る。3 つ目（共有の設定と別であること）は `check_target` が確かめる。`check_target` は、対象の実パスを共有の設定ディレクトリの実パスと比べ、対象の項目の名前を `_shared_services` の返りと比べる。どちらか一方でも一致すれば拒む。項目の名前だけでは、共有の設定ディレクトリを別名の symlink で指したときに名前が違っても同じ場所を指すことを見落とすため、両方を比べる |
-| `_shared_services` | 同上 | 新設 | `(environ: Mapping[str, str]) -> set[str]` | 共有の側の子が使う項目の名前の集合。次の 4 つを入れる。ハッシュ無しの名前。共有の設定ディレクトリの文字列から求めた名前。`CLAUDE_CONFIG_DIR` があればその値から求めた名前。`CLAUDE_SECURESTORAGE_CONFIG_DIR` があればその値から求めた名前（設計文書の決定 7 により、従量の接続と API キーの子へはこの値がそのまま渡り、claude はこの値で項目の名前を決めるため） |
+| `_shared_services` | 同上 | 新設 | `(store: Path, environ: Mapping[str, str]) -> set[str]` | 共有の側の子（ラッパーがアカウントを指定せずに起動する子・従量の接続の子・API キーの子）が実際に使う項目の名前の集合。下の「`_shared_services` に入れる名前」の表のとおり |
+
+- `_shared_services` に入れる名前。登録済みアカウントの子の中で呼ぶと、`CLAUDE_CONFIG_DIR` はそのアカウント自身を指す。共有の側の値は、`session_env.account_env` が入れた `NDF_SHARED_CONFIG_DIR` と `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` から復元する（`session_env.metered_env` が共有の側の子の環境を作るのと同じ規則）
+
+| 名前の元 | 入れる条件 |
+| --- | --- |
+| ハッシュ無しの `Claude Code-credentials` | 常に |
+| 共有の設定ディレクトリ（`account_registry.shared_config_dir(environ)`）の文字列 | 常に。`NDF_SHARED_CONFIG_DIR` があればその値（空なら `~/.claude`）なので、子の中でもアカウント自身を指さない |
+| `CLAUDE_CONFIG_DIR` の文字列のまま | `NDF_SHARED_CONFIG_DIR` が無いとき（ラッパーなど、登録済みアカウントの子の外）だけ。子の中ではアカウント自身を指すので入れない |
+| 共有の側の `CLAUDE_SECURESTORAGE_CONFIG_DIR` | `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` があればその値、無ければ `CLAUDE_SECURESTORAGE_CONFIG_DIR` があればその値 |
+| 保存した従量の接続の設定の `CLAUDE_SECURESTORAGE_CONFIG_DIR` | `account_registry.load_metered(store)` が設定を返し、その `env` にこの変数があるとき。設定を読めないときは入れない（読めない設定では従量の接続の子を起動しないため） |
 
 - `check_target`
   - 事前条件: macOS でだけ呼ぶ。Linux は既存の `account_dir.check_local` が I1 を守る
@@ -303,7 +313,7 @@ plugins/ndf/
     - 登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でないこと。`config` の実パスの親の親が保存先の実パスであること
     - 共有の設定と別であること。次の 2 つをどちらも満たす。片方だけを比べる実装にしない
       - 対象の実パスが、共有の設定ディレクトリ（`account_registry.shared_config_dir`）の実パスと違う。共有の設定を別名の symlink で指定すると項目の名前は違っても実パスは一致するので、これで拒む
-      - 対象の項目の名前が `_shared_services` に無い。`CLAUDE_SECURESTORAGE_CONFIG_DIR` に登録用のディレクトリと同じ文字列を指定した場合は、実パスの比較を通っても、ここで拒む
+      - 対象の項目の名前が `_shared_services(target.store, target.environ)` に無い。共有の側の `CLAUDE_SECURESTORAGE_CONFIG_DIR`（親の環境・`NDF_SHARED_SECURESTORAGE_CONFIG_DIR`・保存した従量の接続の設定のどれか）に登録用のディレクトリと同じ文字列を指定した場合は、実パスの比較を通っても、ここで拒む
   - 副作用: `lstat` と `realpath` だけ。項目には触れず、`security` を打たない。I19 は、新しく項目を作る呼び手が `item_absent` で守る（設計文書の決定 9）
 - `item_absent`
   - 事前条件: 呼び手が登録の排他（`locked(store, name)`）を持つ
@@ -346,7 +356,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `check_target` | `account_dir.check_local`・`account_registry._refuse_shared_dir` | `grep -n "def check_local\|def _refuse_shared_dir" plugins/ndf/src/ndf/domains/relay` | 登録済みの階層の確かめを同じ規則で書く。登録の途中の階層は `check_local` が扱わないので、ここで新設する |
-| `_shared_services` | `account_registry.shared_config_dir` | 同じ検索 | 共有の設定ディレクトリの選び方はこの関数を使い、項目の名前の組み方だけを足す |
+| `_shared_services` | `account_registry.shared_config_dir`・`account_registry.load_metered` | 同じ検索 | 共有の設定ディレクトリの選び方と、保存した従量の接続の設定の読み方は、この 2 つの関数を使う。項目の名前の組み方だけを足す |
 | `item_read`・`item_write`・`item_delete` | `read_auth`・`replace_auth` | 同じ検索 | これらは `Local`（確かめた実体）を前提にし、登録の途中では作れない。別の関数にする |
 | `item_absent` | `item_read` | 同じ検索 | `item_read` は値を読み、アカウント名を付けて引く。有無だけをサービス名で引く確かめは別の関数にする |
 
@@ -354,7 +364,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_target` | 登録済みと登録の途中の専用のディレクトリで通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local`。共有の設定を別名の symlink で指定し、項目の名前は違うが実パスが対象と一致する場合も `not_account_local`。`CLAUDE_SECURESTORAGE_CONFIG_DIR` に対象と同じ文字列を指定した場合も `not_account_local` | — |
+| `check_target` | 登録済みと登録の途中の専用のディレクトリで通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local`。共有の設定を別名の symlink で指定し、項目の名前は違うが実パスが対象と一致する場合も `not_account_local`。共有の側の `CLAUDE_SECURESTORAGE_CONFIG_DIR` に対象と同じ文字列を指定した場合も、値が親の環境・`NDF_SHARED_SECURESTORAGE_CONFIG_DIR`・保存した従量の接続の設定のどれから来ても `not_account_local`。登録済みアカウントの子の中（`CLAUDE_CONFIG_DIR` がそのアカウント、`NDF_SHARED_CONFIG_DIR` が共有の設定）から同じアカウントを確かめると通る | 保存した従量の接続の設定を読めなくても、ほかの名前で確かめる |
 | `read_auth` | macOS で項目から読み、`Seen` が `pair_hash` | 項目なし・壊れた JSON は `no_credentials` | ロック・拒否・打ち切りは `keychain_unavailable`。予備のファイルがあっても読まない |
 | `replace_auth` | 組が同じなら `claudeAiOauth` だけ替えて書く | ほかの欄を残す | 組が変わっていれば書かない・直前の読み直しの失敗で偽 |
 | `item_*` | 書いた項目を読める。消すと読めない | 項目が無い削除は `ok`。違う `USER` で書いた項目も消える | I1 で書かない・消さない |
@@ -609,16 +619,18 @@ plugins/ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `CLAUDE_SECURESTORAGE_CONFIG_DIR` | 環境変数の宣言 | `plugins/ndf/contracts/domains/env.json` | `area: accounts`・`set_by: user`・`type: path`・`child: account-only-drop` |
+| `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` | 環境変数の宣言 | 同上 | `area: accounts`・`set_by: ndf`・`type: path`・`child: account-set`。登録済みアカウントの子の中で、外す前の `CLAUDE_SECURESTORAGE_CONFIG_DIR` を持つ。親にこの変数があれば親の値、無ければ親の `CLAUDE_SECURESTORAGE_CONFIG_DIR`、どちらも無ければ入れない |
 | `account-only-drop` | 列 `child` の値 | 同上 | 登録済みアカウントの子（`session_env.account_env`）と、登録・ログアウトの環境（`account_login.auth_env`）でだけ外す。従量の接続の子と API キーの子には渡す。既存の `account-drop` は、この 3 種類の子のすべてで外す |
 | `relay.keychain` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain.json` | 10 秒（ラッパーが操作なしに打つ経路。`read_by` は `ndf.domains.relay.account_files`） |
 | `relay.keychain-prompt` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-prompt.json` | 120 秒（登録・削除。`read_by` は同上） |
 | `relay.keychain-recheck` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | 60 秒（判定を使い回す上限と、既定の Keychain のパスを引き直すまでの間隔。`read_by` は `ndf.domains.relay.launch_inputs`・`ndf.domains.relay.account_dir`） |
 
-秒数を持つ同じ事実は 3 つのファイルの 1 か所ずつにだけ置き、コードへ数値を書かない。`session_env.account_env` と `account_login.auth_env` は、外す変数を `account-drop` と `account-only-drop` の 2 つの値で宣言から引くように変える。`session_env._without_auth` は `metered_env`・`key_env` と共有しているので変えず、`account_env` の中で `account-only-drop` の変数を外す。
+秒数を持つ同じ事実は 3 つのファイルの 1 か所ずつにだけ置き、コードへ数値を書かない。`session_env.account_env` と `account_login.auth_env` は、外す変数を `account-drop` と `account-only-drop` の 2 つの値で宣言から引くように変える。`session_env._without_auth` は `metered_env`・`key_env` と共有しているので変えず、`account_env` の中で `account-only-drop` の変数を外す。`account_env` は外す前の値を `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` に入れ、`metered_env` はその値を `CLAUDE_SECURESTORAGE_CONFIG_DIR` へ戻す（設計文書の決定 7）。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `auth_env`・`session_env.account_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても子の環境に入らない | 親に無い場合も入らない | — |
-| `session_env.metered_env`・`session_env.key_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があれば、子の環境に親の値のまま入る | 親に無ければ入らない | — |
+| `session_env.account_env` | 親の `CLAUDE_SECURESTORAGE_CONFIG_DIR` の値が `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` に入る。親に `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` があれば、その値が優先する | どちらも無ければ `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` は入らない | — |
+| `session_env.metered_env`・`session_env.key_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があれば、子の環境に親の値のまま入る。親が登録済みアカウントの子なら、`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` の値が `CLAUDE_SECURESTORAGE_CONFIG_DIR` へ戻り、`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` は入らない | 親に無ければ入らない。保存した従量の接続の設定にこの変数があれば、設定の値が優先する | — |
