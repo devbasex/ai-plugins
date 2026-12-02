@@ -64,6 +64,20 @@ hook は集約を書き換えず、相関情報の付いたイベントを置く
 | I4 | 自動切替は応答完了かつ背景作業 0 が確認済みのときだけ | 不明・古い観測では待つ |
 | I5 | runtime の追加は登録と adaptor の実装だけで済む | 第三の偽 adaptor による契約テストで破綻を検出する |
 
+### ドメインイベント
+
+要求仕様の番号を引き継ぐ。
+
+| # | イベント | 発生元 | 受け手 |
+| --- | --- | --- | --- |
+| E1 | ランタイムを選択した | CLI | adaptor登録表 |
+| E2 | レーンを起動した | ハブとラッパー | 子とhook |
+| E3 | レーンを停止した | 停止要求 | ラッパーとハブ |
+| E4 | 会話を登録した | 開始イベント | bindingの所有者 |
+| E5 | 応答が完了した | Stopの観測 | 切替判定 |
+| E6 | 会話を再開した | 明示restart | bindingの所有者 |
+| E7 | 会話が終了した | SessionEnd | 現起動の状態 |
+
 ## 構成要素
 
 | 要素 | 責務 |
@@ -85,6 +99,8 @@ classDiagram
     +prepare(request)
     +observe(launch)
     +resume(request)
+    +event(context)
+    +child(ancestry)
     +capabilities
   }
   class LaunchSpec {
@@ -113,7 +129,7 @@ erDiagram
 | ハブの登録行と wrapper.json | runtime: string | 省略した旧行だけ claude。未知の値は拒否 |
 | launch.json | launch、runtime、child_pid | 今の起動。child_pid は spawn 完了まで未確定 |
 | session-binding.json | launch、runtime、session_id、child_pid、at | 確定した結び付き。未取得時はファイルを作らない |
-| runtime-events.jsonl | launch、runtime、session_id、event、at、child_pid | 起動単位の事象の履歴。本文と秘密は入れない |
+| runtime-events.jsonl | launch、runtime、session_id、turn_id、revision、event、at、child_pid | 起動単位の事象の履歴。本文と秘密は入れない |
 
 | 機能 | 登録行 | 起動 | 結び付き | 事象 |
 | --- | --- | --- | --- | --- |
@@ -173,6 +189,7 @@ stateDiagram-v2
   再開中 --> 停止済: 起動失敗
 ```
 
+応答の完了は起動ID・会話ID・応答ID・事象の追記順を照合する。新しい入力・作業開始の後に古いStopを使わず、順序が不明なら完了不明を返す。
 Codex が開始イベントを出してから親が child_pid を保存する競合は、hook が事象を追記しラッパーが後から照合することで扱う。
 `child_pid` は hook 入力の項目として仮定しない。Codex adaptor のイベント生成部が `psutil` で自分から祖先をたどり、現 wrapper の PID とその直下にいる CLI の PID を証拠として記録する。
 `--no-daemon` の管理対象構成で wrapper 直下の CLI の子孫から来た root SessionStart だけを受ける。`agent_id` 等の子識別があるイベントは除外し、同一起動の異なる会話 ID の競合は binding を不明にして再開を拒否する。

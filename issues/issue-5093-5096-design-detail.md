@@ -10,10 +10,10 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 
 | パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume |
+| `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/adapters/relay_runtime_registry.py` | 新設 | 起動 | resolve | adaptor登録表 | resolve(runtime) |
-| `plugins/ndf/src/ndf/adapters/relay_claude.py` | 新設 | 起動 | ClaudeRelay | Claude固有の既存処理を包む | parse / prepare / observe / resume |
-| `plugins/ndf/src/ndf/adapters/relay_codex.py` | 新設 | 起動 | CodexRelay | Codex引数とローカル起動 | parse / prepare / observe / resume |
+| `plugins/ndf/src/ndf/adapters/relay_claude.py` | 新設 | 起動 | ClaudeRelay | Claude固有の既存処理を包む | parse / prepare / observe / resume / event / child |
+| `plugins/ndf/src/ndf/adapters/relay_codex.py` | 新設 | 起動 | CodexRelay | Codex引数とローカル起動 | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 起動 | 入口 | runtimeを受けて解決 | _run / wrapper_settings / _hub |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 起動 | ハブ | runtimeを保存し再起動へ渡す | _spawn_admitted / restart / spawn_env / listing |
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 起動 | Wrapper | 外部差をadaptorへ渡す | _start / _env_for / _write_state / _recorded_transcript |
@@ -43,7 +43,9 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 | parse | `(args: Sequence[str], env, tty: bool) -> ParsedArgs` | CLI固有の引数を初回・継続へ分ける。profile値や引用済み1引数を割らない |
 | prepare | `(request: StartRequest) -> LaunchSpec` | argvとenv、先に決められる会話ID、能力を返す。Codexは会話IDを未確定で返す |
 | resume | `(request: ResumeRequest) -> LaunchSpec` | 明示IDだけの再開。ID欠落を拒否し、Claude --resume / Codex resume IDを組む |
-| observe | `(launch: LaunchContext) -> Observation` | 応答・背景・文脈の既知/未知を共通型で返す |
+| observe | `(launch: LaunchContext) -> Observation` | 応答・背景・文脈の既知/未知と、起動ID・応答ID・観測順序を共通型で返す |
+| event | `(context: HookContext, ancestry) -> Optional[RuntimeEvent]` | 対象CLIのroot hookだけを共通事象へ翻訳。直接子と起動の証拠を付ける |
+| child | `(ancestry, wrapper_pid, expected_child) -> Optional[int]` | 最寄りの対象CLIがwrapper直接子かを判定。入れ子CLIを越えて探索しない |
 | _run | `(args: Namespace) -> int` | runtime解決→専用parse→同じWrapper経路。端末をfinallyで復元 |
 | wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略は既定登録IDから解決 |
 | _hub | `(args: Namespace) -> int` | runtimeをspawn要求へ渡す |
@@ -57,8 +59,9 @@ Claude adaptor は既存の認証・観測・更新を再利用する。共通�
 | _launch_target / _rewake_plan | 既存引数を保持 | Claude固有の候補・hook設定はClaude adaptorへ渡す |
 | position / lines | 既存引数にadaptor任意注入 | CLIの直接の子かを判定、選択runtimeの案内を返す |
 
-`StartRequest` はレーン・起動ID・cwd・初回引数・promptを持つ。
-`LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はsession_id、turn_done、backgroundを持ち、未観測はNone。
+`StartRequest` はレーン・起動ID・cwd・初回引数・prompt・kind（new/resume/handover）・任意のhandover_from（runtime/会話ID/起動ID）・継続入力のハッシュを持つ。
+`LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はlaunch_id・session_id・turn_id・revision・turn_done・backgroundを持ち、未観測はNone。revisionはその起動の事象追記順であり、時刻だけで鮮度を決めない。
+開始した応答のturn_idと最新の完了事象が一致し、その後のUserPromptSubmit/作業開始が無いときだけ完了を使う。IDや開始事象が取れないadaptorは完了不明を返す。
 CLIの実行は既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。
 Codex引数は --no-daemon を強制し、--remote、resume --last、会話選択の曖昧な指定を拒否する。
 CLIに渡すpromptは必ず1引数。引数末尾の -- とハイフン開始のpromptの扱いを実CLIで確かめ、オプションとして読まれない形にする。
@@ -100,6 +103,12 @@ Codex hookの child_pid は入力JSONから捏造しない。no-daemon構成でh
 spawn前に来たイベントは履歴へ置き、親がPIDを確定した後に照合する。イベントの時刻だけで相関を決めない。
 root会話を区別できない構成はbinding未確定として実装の受入を失敗にし、方式を見直す。
 
+引継ぎでは、登録した会話が出した既存 next.json の起動IDと会話IDを照合する。
+処理済みの継続入力は起動ID・会話ID・nextの内容のハッシュをキーに consumed-next.json へ原子的に記録し、同じ入力を2回起動しない。
+同じ会話へのresumeと新しい会話への引継ぎはStartRequestの種類で区別する。新会話のbinding確定後に処理済みを確定する。
+spawn失敗時は未消費のまま失敗を記録して再試行可能にし、起動したか不明なら自動再試行せず重複を防ぐ。
+背景不明で保留した継続入力は失わず、明示停止で終了を確認した後にだけ引継ぎを行う。
+
 ### 並行と排他
 
 | 同時の処理 | 資源 | 排他・冪等性 |
@@ -118,7 +127,7 @@ root会話を区別できない構成はbinding未確定として実装の受入
 | 背景作業の観測無し | 自動切替は待つ | automatic_handover unsupportedと理由 | 明示停止→終了確認→同会話再開は可能 |
 | イベントの追記失敗 | 未確認を保つ | runtime_event_unreadable | 原因解消後のイベントで回復 |
 
-記録はruntime・起動ID・会話ID・種別・時刻・PID・拒否理由だけを含む。認証、引数の秘密、prompt本文を記録しない。
+記録はruntime・起動ID・会話ID・応答ID・単調なrevision・種別・時刻・PID・拒否理由・継続入力のハッシュだけを含む。認証、引数の秘密、prompt本文を記録しない。
 新しい秘密読取処理は作らず、認証をCLIへ任せる。
 単体テストでは遅延・重複・同cwdの二レーン・入れ子・背景不明・古いStop・終了後binding保持を固定する。
 認証付きtmux試験では2会話を作り、停止後の明示restartが同じ会話に戻ることを確認する。
