@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from ndf import contracts
+from ndf.contracts import limits as contract_limits
 from ndf.adapters import agents
 from ndf.domains.crossreview import criteria_decide, drive, round_tests, settings, store
 from ndf.domains.crossreview import finish_decide as fin
@@ -284,6 +285,22 @@ def test_issue_2468_6_without_declared_limits_seconds_and_usd_take_the_defaults(
 def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None:
     _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"rounds": 2, "usd": 50}})
     assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
+
+
+def test_issue_5120_11_seconds_and_usd_only_settings_keep_their_values(tmp_path: Path) -> None:
+    """秒と費用だけを書いた設定は、書いた値が返り、書かない側は契約の既定になる（ラウンドの設定を足す前から変わらない）。"""
+    default_seconds = contract_limits.value(settings.MAX_SECONDS, "seconds")
+    default_usd = contract_limits.value(settings.MAX_USD, "count")
+    _declare(tmp_path / "both", {"version": 1, "focus": [], "limits": {"seconds": 1800.5, "usd": 5}})
+    both = settings.read_settings(tmp_path / "both", tmp_path / "wt").limits
+    assert (both.seconds, both.usd) == (1800.5, 5.0)
+    _declare(tmp_path / "usd", {"version": 1, "focus": [], "limits": {"usd": 50}})
+    only_usd = settings.read_settings(tmp_path / "usd", tmp_path / "wt").limits
+    assert (only_usd.seconds, only_usd.usd) == (default_seconds, 50)
+    _declare(tmp_path / "seconds", {"version": 1, "focus": [], "limits": {"seconds": 60}})
+    only_seconds = settings.read_settings(tmp_path / "seconds", tmp_path / "wt").limits
+    assert (only_seconds.seconds, only_seconds.usd) == (60, default_usd)
+    assert settings.read_settings(tmp_path / "none", tmp_path / "wt").limits[-2:] == (default_seconds, default_usd)
 
 
 def _link_settings(main: Path, holder: Path, link: str) -> None:

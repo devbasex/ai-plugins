@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git
+from ndf.contracts import limits as contract_limits
 from ndf.domains.crossreview import changes, cli, cli_args
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -67,6 +68,22 @@ def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, 
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     argv += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", *extra]
     assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(argv)).max_rounds == limit
+
+
+@pytest.mark.parametrize("purpose", ["code", "design"])
+def test_issue_5120_9_max_rounds_argument_is_the_limit_of_the_run_config(tmp_path: Path, monkeypatch, purpose: str) -> None:
+    """`--max-rounds` を渡した起動の `RunConfig.max_rounds` は、目的によらず引数の値になる。省いた起動は契約の既定になる。"""
+    monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
+    base = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
+    base += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", "--purpose", purpose]
+
+    def config(*extra: str):
+        return cli._run_config(cli_args.review_parser(cli.TOOL).parse_args([*base, *extra]))
+
+    assert config("--max-rounds", "7").max_rounds == 7
+    assert config("--max-rounds", "1").max_rounds == 1
+    policy = "cross-review.max-rounds.design" if purpose == "design" else "cross-review.max-rounds"
+    assert config().max_rounds == contract_limits.value(policy, "count")
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------
