@@ -756,12 +756,12 @@ def test_5099_the_presentation_of_b_shows_only_the_added_items_not_the_existing_
     _, out = run(world, *ORG_ARGS)
     run(world, *out["next"]["argv"][3:], "--on", "5")
     body = world.comments[(REPO, 5)][0]["body"]
-    for secret in ("secret-build", "hidden-lint.yml", "c" * 40, '"repository_id"'):
-        assert secret not in body  # 固定先のリポジトリの ID も載せない（r5-2）
+    for secret in ("secret-build", "hidden-lint.yml", "c" * 40, '"repository_id"', PINNED, PIN_PATH, PIN_SHA):
+        assert secret not in body  # 非公開の固定先の ID・名前・パス・SHA も載せない（r5-2・r5-1）
     rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
     assert rec is not None
     flows, checks = (r["parameters"] for r in rec.data(rp.ADDED_RULES))
-    assert flows == {"workflows": [{"path": PIN_PATH, "sha": PIN_SHA}]}
+    assert flows == {"workflows": [rp.HIDDEN_PIN]}
     assert [c["context"] for c in checks["required_status_checks"]] == ["ndf-release-config"]
     (b,) = out["outputs"]["changes"]
     assert rec.raw(rp.CHANGE) == b["change"] and kept_flow in b["added"][0]["parameters"]["workflows"]
@@ -785,9 +785,9 @@ def test_5099_the_pinned_repository_name_is_shown_only_when_it_is_public(run, vi
         info["visibility"] = visibility
     shown = _present_b(run, world)
     body = world.comments[(REPO, 5)][0]["body"]
-    assert (PINNED in body) is named
-    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
-    assert rec is not None and rp.pin_repo_matches(rec.lossless(rp.PIN_REPO), PINNED)
+    for value in (PINNED, PIN_PATH, PIN_SHA):  # 伏せるときは名前・パス・SHA のどれも載せない（r5-1）
+        assert (value in body) is named
+    assert '"repository_id"' not in body and rp.ruleset_digest(PINNED) not in body
     argv = shown["next"]["argv"]
     assert argv[argv.index("--workflow-repo") + 1] == PINNED
     code, out = run(world, *argv[3:], "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
@@ -806,6 +806,12 @@ def test_5099_a_hidden_pinned_repository_must_be_named_to_answer(run) -> None:
     code, out = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
     assert code == causes.exit_code("precondition") and "--workflow-repo" in out["cause"]["detail"]
     argv[at:at] = ["--workflow-repo", "o/other-ci"]
+    code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
+    assert code == causes.exit_code("precondition")
+    # 提示はパスも伏せる: 名前が合っても、別のパスなら変更の識別子が合わず許可を書かない（r5-1）
+    argv[at + 1] = PINNED
+    path_at = argv.index("--workflow-path")
+    argv[path_at + 1] = "ci/other.yml"
     code, _ = run(world, *argv, "--by", "alice", "--route", "release_gate", "--evidence", "https://x/1")
     assert code == causes.exit_code("precondition")
     assert len(world.comments[(REPO, 5)]) == 1

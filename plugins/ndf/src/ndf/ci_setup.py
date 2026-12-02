@@ -91,6 +91,8 @@ class Change(NamedTuple):
     # ルールセットの最終更新の時刻（`updated_at`）。同じ提示はこれより後にしか書かれないので、打ち直しの確かめはこれより後の
     # コメントだけを読む（`_own_same`）。読めなければ空で、全部を読む
     since: str = ""
+    # 変更 B の固定先（名前・パス・SHA）を提示に載せてよいか（`_disclose_pin`）。偽なら `shown` の固定先の項目も伏せてある
+    disclose_pin: bool = False
 
 
 class Unmet(NamedTuple):
@@ -234,7 +236,7 @@ def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
         return _survey_result(target, found)
     change = _wanted(target, found, args.change)
     if shown is None:
-        return present(hub, target, change, int(args.on_number), found.template)
+        return present(hub, target, change, int(args.on_number))
     return answer(hub, args, shown, presented)
 
 
@@ -267,19 +269,20 @@ def _from_shown(args: argparse.Namespace, shown: rp.Record) -> tuple[dict, Optio
     if scope is None:
         raise Stop("precondition", "提示の記録の対象を読めない")
     pinned = bool(shown.raw(rp.PIN_REPO))
-    pin_repo = shown.lossless(rp.PIN_REPO) if pinned else ""
-    if pinned and rp.pin_repo_hidden(pin_repo):
-        # 提示が固定先の名前を伏せている: 提示の next が渡す --workflow-repo を、提示の名前のハッシュと照らして使う
-        if not (args.workflow_repo and rp.pin_repo_matches(pin_repo, args.workflow_repo)):
-            raise Stop("precondition", "提示は固定先の名前を伏せている。提示の next の --workflow-repo を付けて打ち直す")
-        pin_repo = args.workflow_repo
+    pin = (shown.lossless(rp.PIN_REPO), shown.lossless(rp.PIN_PATH), shown.lossless(rp.PIN_SHA)) if pinned else ("", "", "")
+    if pinned and rp.pin_repo_hidden(pin[0]):
+        # 提示が固定先（名前・パス・SHA）を伏せている: 提示の next が渡す --workflow-repo と --workflow-path を使い、SHA は今の値を
+        # 読む。突き合わせは変更の識別子で行う（固定先が提示の時と違えば、計算し直した識別子が --change と合わず `_wanted` で止まる）
+        if not (args.workflow_repo and args.workflow_path):
+            raise Stop("precondition", "提示は固定先を伏せている。提示の next の --workflow-repo と --workflow-path を付けて打ち直す")
+        pin = (args.workflow_repo, args.workflow_path, "")
     got = {
         "repo": scope.repo,
         "base": shown.lossless(rp.BASE),
         "org": scope.org,
-        "workflow_repo": pin_repo,
-        "workflow_path": shown.lossless(rp.PIN_PATH) if pinned else "",
-        "workflow_sha": shown.lossless(rp.PIN_SHA) if pinned else "",
+        "workflow_repo": pin[0],
+        "workflow_path": pin[1],
+        "workflow_sha": pin[2],
     }
     differ = [
         f"--{name.replace('_', '-')}"
@@ -456,13 +459,13 @@ def _b_items(template: TemplateFacts, app_id: int) -> tuple[dict, dict]:
     }
 
 
-def _b_shown(template: TemplateFacts, app_id: int) -> tuple[dict, ...]:
+def _b_shown(template: TemplateFacts, app_id: int, disclose: bool) -> tuple[dict, ...]:
     """変更 B の提示に載せる差分: 足す項目だけの `workflows` と必須のチェックの規則（既存の項目と設定は載せない）。
-    `workflows` の項目は固定先のリポジトリの ID（`repository_id`）を除き、パスと SHA だけを載せる。提示は公開のリポジトリにも書くので、
-    資源の ID を置かない（Value 17）。固定先のリポジトリは提示の「固定先のリポジトリ」の欄（公開でなければ名前のハッシュ）が示し、
-    ID を含む更新の全体は識別子（`rp.change_id`）が縛る。"""
+    `workflows` の項目は固定先のリポジトリの ID（`repository_id`）を除き、`disclose`（`_disclose_pin`）が真ならパスと SHA を載せる。
+    偽なら項目を伏せた形（`rp.HIDDEN_PIN`）にし、パスと SHA も載せない。提示は公開のリポジトリにも書くので、開示できない固定先の値と
+    資源の ID を置かない（Value 17）。固定先を含む更新の全体は識別子（`rp.change_id`）が縛る。"""
     pinned, required = _b_items(template, app_id)
-    pinned = {k: v for k, v in pinned.items() if k != "repository_id"}
+    pinned = {k: v for k, v in pinned.items() if k != "repository_id"} if disclose else rp.HIDDEN_PIN
     return (
         {"type": WORKFLOWS_RULE, "parameters": {WORKFLOWS_RULE: [pinned]}},
         {"type": REQUIRED_RULE, "parameters": {REQUIRED_RULE: [required]}},
@@ -716,8 +719,10 @@ def _survey_b(hub: GitHub, target: Target, app_id: Optional[int]) -> tuple[Optio
         return None, unmet, template
     assert template is not None and app_id is not None
     cid = rp.change_id(target.org_scope, _rules_of(org), b.added, reach)
-    shown = _b_shown(template, app_id)
-    return b._replace(id=cid, impact=_impact(reach), reach=reach, shown=shown, since=_updated_at(org)), [], template
+    disclose = _disclose_pin(hub, target, template)
+    shown = _b_shown(template, app_id, disclose)
+    b = b._replace(id=cid, impact=_impact(reach), reach=reach, shown=shown, since=_updated_at(org), disclose_pin=disclose)
+    return b, [], template
 
 
 def _impact(reach: rp.RulesetReach) -> str:
@@ -829,14 +834,14 @@ def _disclose_pin(hub: GitHub, target: Target, template: Optional[TemplateFacts]
     return template is not None and _same_name(template.repo, target.workflow_repo) and template.visibility == "public"
 
 
-def present(hub: GitHub, target: Target, change: Change, on: int, template: Optional[TemplateFacts] = None) -> dict:
+def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
     """提示のコメントを `on` に書き、提示のハッシュとリポジトリ付きの URL を返す。B の条件は呼び手（`survey_setup`）が確かめ直している。
-    `template` は読み取りで読んだ固定先で、固定先の名前を載せるかの判定（`_disclose_pin`）に使う。"""
+    固定先を載せるかは、読み取りが決めた `change.disclose_pin`（`_disclose_pin`）に従う。"""
     assert change.scope is not None
     pin = (target.workflow_repo, target.workflow_path, target.workflow_sha) if change.kind == "B" else ("", "", "")
     shown = rp.Shown(
         change.scope, change.id, change.kind, change.shown if change.shown else change.added, change.impact, target.base,
-        change.reach, change.removed, *pin, disclose_pin=change.kind == "B" and _disclose_pin(hub, target, template),
+        change.reach, change.removed, *pin, disclose_pin=change.kind == "B" and change.disclose_pin,
     )  # fmt: skip
     body = rp.render_presentation(shown)
     digest = rp.presentation_hash(body)
@@ -963,9 +968,10 @@ def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, presented: O
     if kind == "B" and scope.org:
         target_args += ["--org", scope.org]
     if shown.raw(rp.PIN_REPO):
-        # 固定先の名前は、`_from_shown` が提示と照らした引数（伏せた提示では --workflow-repo）を使う
+        # 固定先は、`_from_shown` が提示と照らした引数（伏せた提示では --workflow-repo と --workflow-path）を使う
         pin_repo = args.workflow_repo if args.workflow_repo else shown.lossless(rp.PIN_REPO)
-        target_args += ["--workflow-repo", pin_repo, "--workflow-path", shown.lossless(rp.PIN_PATH)]
+        pin_path = args.workflow_path if args.workflow_path else shown.lossless(rp.PIN_PATH)
+        target_args += ["--workflow-repo", pin_repo, "--workflow-path", pin_path]
     nxt = result.command(*SUBCOMMAND, "--apply", "--on", shown.url, "--change", args.change, *target_args)
     where = f"（回答の原文は {kept}）" if kept else ""
     summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した{where}"

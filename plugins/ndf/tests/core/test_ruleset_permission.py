@@ -445,7 +445,7 @@ def test_record_scope_skips_non_ascii_digit_ruleset_id():
 
 
 def test_lossless_fields_restore_path_spaces():
-    shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s")
+    shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s", disclose_pin=True)
     rec = rp.parse_ruleset_record(rp.render_presentation(shown), rp.PRESENTATION_MARK)
     assert rec is not None and rec.lossless("固定先のパス") == "x  y/z.yml"
 
@@ -476,7 +476,7 @@ def test_markdown_syntax_in_values_is_shown_literally_and_read_back_unchanged(va
     assert rec.data("足す規則") == [{"type": "x", "parameters": {"v": value}}]
     assert rec.data("外すチェック") == [{"context": value, "integration_id": 1}]
     plain = _shown(kind="C", removed=[{"context": "c", "integration_id": 1}])._replace(
-        workflow_repo="r", workflow_path="p", workflow_sha="s"
+        workflow_repo="r", workflow_path="p", workflow_sha="s", disclose_pin=True
     )
     assert len(body.splitlines()) == len(rp.render_presentation(plain).splitlines())  # 値の中の改行が行を増やさない
 
@@ -692,15 +692,15 @@ def test_chat_permission_accepts_only_the_approval_statement_up_to_whitespace():
         assert rec is not None and rec.lossless("回答の抜粋").split("\n")[0] == statement
 
 
-@pytest.mark.parametrize(("disclose", "shown_name"), [(True, True), (False, False)])
-def test_pinned_repository_name_is_shown_only_when_disclosed(disclose, shown_name):
-    """固定先の完全名は、呼び手が公開してよいと判定したとき（公開・書き先と同じ）だけ載せる。伏せたときはハッシュで結ぶ（r1-5）。"""
-    shown = _shown(ORG_SCOPE)._replace(
-        kind="B", workflow_repo="acme/secret-ci", workflow_path="x/ndf-release-queue-check.yml", workflow_sha="abc", disclose_pin=disclose
-    )
+@pytest.mark.parametrize("disclose", [True, False])
+def test_pinned_workflow_is_shown_only_when_disclosed(disclose):
+    """固定先の完全名・パス・SHA は、呼び手が公開してよいと判定したとき（公開・書き先と同じ）だけ載せる。伏せたときは名前のハッシュも
+    載せず、伏せたことだけを書く（固定先を含む更新の全体は変更の識別子が縛る。r1-5・r5-1）。"""
+    name, path, sha = "acme/secret-ci", "x/ndf-release-queue-check.yml", "f" * 40
+    shown = _shown(ORG_SCOPE)._replace(kind="B", workflow_repo=name, workflow_path=path, workflow_sha=sha, disclose_pin=disclose)
     body = rp.render_presentation(shown)
-    assert ("acme/secret-ci" in body) is shown_name
+    assert all((secret in body) is disclose for secret in (name, path, sha))
+    assert rp.ruleset_digest(name) not in body and rp.ruleset_digest(name.lower()) not in body
     rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
-    assert rec is not None and rp.pin_repo_hidden(rec.lossless("固定先のリポジトリ")) is not shown_name
-    assert rp.pin_repo_matches(rec.lossless("固定先のリポジトリ"), "Acme/Secret-CI")
-    assert not rp.pin_repo_matches(rec.lossless("固定先のリポジトリ"), "acme/other-ci")
+    assert rec is not None and rp.pin_repo_hidden(rec.lossless(rp.PIN_REPO)) is not disclose
+    assert bool(rec.raw(rp.PIN_PATH)) is disclose and bool(rec.raw(rp.PIN_SHA)) is disclose

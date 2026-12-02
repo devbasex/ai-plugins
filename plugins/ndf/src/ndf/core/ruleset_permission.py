@@ -152,8 +152,9 @@ class Shown(NamedTuple):
     `impact` はコメントへそのまま載るので、公開してよい要約（対象のリポジトリ数など）だけを渡す。
     `removed` は変更 C で外すチェック（`{"context": ..., "integration_id": ...}` の配列）。C のときだけ空にできない。
     `added` はコメントへそのまま載るので、今回足す差分だけを渡す（既存の規則の項目を含む更新の全体は `change` の識別子が縛る）。
-    `disclose_pin` は固定先のリポジトリの完全名を載せてよいか（呼び手が、固定先が公開か書き先と同じリポジトリと確かめたときだけ真）。
-    偽なら名前を伏せ、`pin_repo_label` の形（名前のハッシュ）で書く。"""
+    `disclose_pin` は固定先（リポジトリの完全名・パス・SHA）を載せてよいか（呼び手が、固定先が公開か書き先と同じリポジトリと確かめた
+    ときだけ真）。偽なら固定先の欄には伏せたこと（`HIDDEN_PIN`）だけを書き、パスと SHA の欄を書かない。`added` の固定先の項目も、
+    呼び手が伏せた形にして渡す。"""
 
     scope: Scope
     change: str
@@ -312,23 +313,14 @@ def _iso_time(value: str) -> Optional[str]:
     return at.isoformat(timespec="seconds") if at.tzinfo is not None else None
 
 
-_HIDDEN_PIN = "組織内の非公開のリポジトリ（名前のハッシュ {}）"
-_HIDDEN_PIN_FORM = re.compile(r"組織内の非公開のリポジトリ（名前のハッシュ [0-9a-f]{16}）")
-
-
-def pin_repo_label(name: str, disclose: bool) -> str:
-    """提示に書く固定先のリポジトリ。`disclose` なら完全名、偽なら名前（小文字にそろえる）のハッシュだけを持つ伏せた形。"""
-    return name if disclose else _HIDDEN_PIN.format(ruleset_digest(name.lower()))
+# 固定先を開示できないときに、固定先の欄と足す規則の `workflows` の項目へ書く値。名前・パス・SHA・ID と名前のハッシュのどれも
+# 持たない（推測できる名前はハッシュから当てられる）。固定先を含む更新の全体は変更の識別子（`change_id`）が縛る
+HIDDEN_PIN = "組織内の非公開のリポジトリ（名前・パス・SHA は伏せる。更新の全体は変更の識別子が縛る）"
 
 
 def pin_repo_hidden(label: str) -> bool:
-    """提示の固定先のリポジトリが、名前を伏せた形か。"""
-    return bool(_HIDDEN_PIN_FORM.fullmatch(label))
-
-
-def pin_repo_matches(label: str, name: str) -> bool:
-    """提示の固定先のリポジトリ `label` が、リポジトリ `name` を指すか（完全名は大文字・小文字を区別せず、伏せた形はハッシュで照らす）。"""
-    return label == pin_repo_label(name, False) if pin_repo_hidden(label) else label.lower() == name.lower()
+    """提示の固定先のリポジトリが、固定先を伏せた形か。"""
+    return label == HIDDEN_PIN
 
 
 def render_presentation(shown: Shown) -> str:
@@ -343,9 +335,12 @@ def render_presentation(shown: Shown) -> str:
         f"{BASE}: {_code_span(shown.base)}",
         f"{REACH}: {reach_digest(shown.scope, shown.reach)}",
     ]
-    if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
+    pinned = bool(shown.workflow_repo or shown.workflow_path or shown.workflow_sha)
+    if pinned and not shown.disclose_pin:
+        lines.append(f"{PIN_REPO}: {_code_span(HIDDEN_PIN)}")
+    elif pinned:
         lines += [
-            f"{PIN_REPO}: {_code_span(pin_repo_label(shown.workflow_repo, shown.disclose_pin))}",
+            f"{PIN_REPO}: {_code_span(shown.workflow_repo)}",
             f"{PIN_PATH}: {_code_span(shown.workflow_path)}",
             f"{PIN_SHA}: {_code_span(shown.workflow_sha)}",
         ]
