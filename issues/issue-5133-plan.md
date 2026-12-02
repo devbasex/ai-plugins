@@ -46,7 +46,7 @@
 
 ### Task 2: 工程の PR の見分けを作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/tests/domains/release/test_process_pulls.py`
-- **変更内容:** 詳細設計書の「工程の PR の見分け」のとおり。`classify` は設定の版のどれかで head が工程の名前に合えば `PROCESS` を返す。合う版が無く、読めない版が 1 つでもあれば `UNDECIDED` を返す（合わない版と読めない版が混ざるときも `OUTSIDE` にしない）。`judge` は今の設定で `PROCESS` なら履歴を読まない。実装の最初に、PR を作る Skill とスクリプトの head を一覧にする。接頭辞の表に合わない経路があれば表へ足す（設計書の「未確認のまま残ること」の 1 行目）
+- **変更内容:** 詳細設計書の「工程の PR の見分け」のとおり。`classify` は設定の版のどれかで head が工程の名前に合えば `PROCESS` を返す。合う版が無く、読めない版が 1 つでもあれば `UNDECIDED` を返す（合わない版と読めない版が混ざるときも `OUTSIDE` にしない）。`judge` は今の設定で `PROCESS` なら履歴を読まない。実装の最初に、PR を作る Skill とスクリプトの head を一覧にする。接頭辞の表に合わない経路があれば表へ足す（設計書の「未確認のまま残ること」の「工程が付ける head の一覧」）
 - **満たす受け入れ条件:** 3・4・5
 - **進め方:** 失敗するテスト（詳細設計書の `classify`・`judge`・`fits_branch_form` の単体テストの観点。合わない版と読めない版が混ざる並びで `UNDECIDED` になることを含む）→ 通す最小実装 → 整理
 
@@ -64,19 +64,24 @@
 
 ### Task 5: `ndf ci merge` で工程の外の PR の承認を省く
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`
-- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、工程の PR と決まったときだけ証跡を求める。`unknown` と、履歴を読めず決められないときは承認を求めない（設計書の決定 5）。merge queue のマージ先でも、キューの検査の構成を読まずに承認を省いてキューへ足す（決定 3）。`_outside` の戻り値は展開し、承認の要否には第 1 要素だけを使う。承認を省くときは、送信の直前に設定の blob が同じでも判定し直し、その後に送信の直前の確かめをやり直して、PR のマージ先などが変わっていれば `TARGET_MOVED` で止まる（`MergeExpect.reconfirm`）。送信の直前の履歴は、初めの判定で読んだ最も新しい更新の項目（Activity API の `id`）より後の差分だけを読む（`versions_since`）。`--match-head-commit` は初めの照合だけに使い、送信の期待 SHA は初めに読んだ完全な SHA にする。`--match-head-commit` だけが合わないときはマージキューの登録を外さない。引数 `--pr-head`・`--match-head-commit` を足す。`--pr-head` はフォークの PR も候補に数え、同じリポジトリの PR が 1 件だけのときだけマージする。証跡を確かめてから入れる工程の PR は、これまでどおり証跡があれば進め、キューの検査もこれまでどおり通す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめる。確かめた結果に見分けの表を合わせる（設計書の「未確認のまま残ること」の 2 行目）
+- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、工程の PR と決まったときだけ証跡を求める。`unknown` と、履歴を読めず決められないときは承認を求めない（設計書の決定 5）。merge queue のマージ先でも、キューの検査の構成を読まずに承認を省いてキューへ足す（決定 3）。`_outside` の戻り値は展開し、承認の要否には第 1 要素だけを使う。承認を省くときは、送信の直前に設定の blob が同じでも判定し直し、その後に送信の直前の確かめをやり直して、PR のマージ先などが変わっていれば `TARGET_MOVED` で止まる（`MergeExpect.reconfirm`）。送信の直前の履歴は、初めの判定で読んだ最も新しい更新の項目（Activity API の `id`）より後の差分だけを読む（`versions_since`）。`--match-head-commit` は初めの照合だけに使い、送信の期待 SHA は初めに読んだ完全な SHA にする。`--match-head-commit` だけが合わないときはマージキューの登録を外さない。引数 `--pr-head`・`--match-head-commit` を足す。`--pr-head` はフォークの PR も候補に数え、同じリポジトリの PR が 1 件だけのときだけマージする。候補を 1 つに決められないときは `--repo <所有者>/<リポジトリ> --pr <番号>` の形で打ち直すよう案内する（`--pr` は URL を受けない）。`--pr-head` と `--reviewed` を組で使うときは、`--pr` と同じく選んだ PR の head と照らす（`_held_mismatch`）。規則の無い `strict` の早送りでは、`--method` が設定の `merge.commit` と違えば `refused` で止める（`ci_plan.method_check`）。証跡を確かめてから入れる工程の PR は、これまでどおり証跡があれば進め、キューの検査もこれまでどおり通す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめる。確かめた結果に見分けの表を合わせる（設計書の「未確認のまま残ること」の「ベースブランチから本番へ出す PR の head」）
 - **満たす受け入れ条件:** 1・3・4・5
-- **進め方:** 失敗するテスト（`fix/typo` の PR を証跡なしでマージへ進める・merge queue のマージ先でも構成によらず承認を省く・`unknown` と履歴を読めないときに証跡なしで進める・判定し直しで工程の PR に変われば止まる・設定が変わって元へ戻り blob が同じでも、通常のマージと早送りで判定し直す・判定し直しの間に PR のマージ先が変われば `TARGET_MOVED` で止まる・再判定で工程の PR と分かれば `_outside` の戻り値がタプルでも止まる・`--pr-head` の 0 件と 2 件以上、同じリポジトリとフォークに同じ名前のブランチの PR があるとき・`--match-head-commit` の不一致でキューから外さない・短い `--match-head-commit` でも送信は完全な SHA）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（`fix/typo` の PR を証跡なしでマージへ進める・merge queue のマージ先でも構成によらず承認を省く・`unknown` と履歴を読めないときに証跡なしで進める・判定し直しで工程の PR に変われば止まる・設定が変わって元へ戻り blob が同じでも、通常のマージと早送りで判定し直す・判定し直しの間に PR のマージ先が変われば `TARGET_MOVED` で止まる・再判定で工程の PR と分かれば `_outside` の戻り値がタプルでも止まる・`--pr-head` の 0 件と 2 件以上、同じリポジトリとフォークに同じ名前のブランチの PR があるとき・止まるときの案内が `--repo … --pr <番号>` の形であること・`--pr-head` と `--reviewed` の不一致で止まる・早送りで `--method` が `merge.commit` と違えば止まる・`--match-head-commit` の不一致でキューから外さない・短い `--match-head-commit` でも送信は完全な SHA）→ 通す最小実装 → 整理
 
 ### Task 6: hook が止めるのを `automatic` だけにし、止めるときに対象を付けた `ndf ci merge` を案内する
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/hooks/test_strict.py`
-- **変更内容:** 詳細設計書の「hook の案内」のとおり。止めるのを作業ツリーの設定が `automatic` のときだけにし、マージ先の設定を読めないとき（`unknown`・cd の先を決められない・リポジトリでない・マージ先が作業中のリポジトリと違う）は通す（設計書の決定 5）。止める理由を `_guide` の案内（`ndf ci merge --repo <マージ先> --pr <番号>` か `--pr-head <ブランチ名>`。元のマージの方式は `--method` に引き継ぐ。自動マージの解除（`--disable-auto`）など `ndf ci merge` で表せない指定があるときと、同じ操作だと確かめられないときはコマンドを示さない）にする。git は起動しない
+- **変更内容:** 詳細設計書の「hook の案内」のとおり。止めるのを作業ツリーの設定が `automatic` のときだけにし、マージ先の設定を読めないとき（`unknown`・cd の先を決められない・リポジトリでない・マージ先が作業中のリポジトリと違う）は通す（設計書の決定 5）。止める理由を `_guide` の案内（`ndf ci merge --repo <マージ先> --pr <番号>` か `--pr-head <ブランチ名>`。元のマージの方式は `--method` に引き継ぐ。自動マージの解除（`--disable-auto`）など `ndf ci merge` で表せない指定があるときと、同じ操作だと確かめられないときはコマンドを示さない）にする。コマンドを示すのは、対象（番号・URL・ブランチ名）と `--match-head-commit` がシェルの展開なしに決まるときだけにする（`$` か `` ` `` を含めば示さない）。コマンドの各引数は `shlex.quote` で引用し、引用符やシェルの特殊文字を含むブランチ名もシェルの引数 1 つとして組み立てる。git は起動しない
+- **設計承認ゲートで決まること:** マージ先が作業中のリポジトリと違う呼び出しを通すか（設計書の決定 5 の表の後の段落と、「未確認のまま残ること」の「マージ先を明示した呼び出しを、作業場所によって通すか」）。作業場所を変えるだけで工程の PR を直の `gh pr merge` でマージできる差なので、利用者の指定（hook の `unknown`）とは分けて問う。利用者が止める案を選べば、その行を止める側へ変えて実装する
 - **満たす受け入れ条件:** 1・2・3・6・7
-- **進め方:** 失敗するテスト（番号・ブランチ名・対象を省いた呼び出しの案内・別ホストと `$SHA` ではコマンドを示さない・detached では対象を求める・`unknown`・cd の先を決められない・別のリポジトリの `-R` では止めない）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（番号・ブランチ名・対象を省いた呼び出しの案内・別ホストと `$SHA` と `"$PR"` の対象ではコマンドを示さない・引用符と `;` を含むブランチ名を `shlex.split` で読み直すと元の名前 1 つに戻る・detached では対象を求める・`unknown`・cd の先を決められない・別のリポジトリの `-R` では止めない）→ 通す最小実装 → 整理
 
 ### Task 7: 手順書と確定仕様に、工程の外の PR の扱いを書く
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/README.md`、`docs/specifications/ndf-production-merge-approval.md`
-- **変更内容:** `ndf ci merge` が工程の外の PR の承認を省くこと、省かない例外、判定できないときは hook も `ndf ci merge` も止めず承認も求めないこと、hook の案内に従って打ち直す手順を書く
+- **変更内容:** 次の 4 つを書く
+  - `ndf ci merge` が工程の外の PR の承認を省くことと、省かない例外
+  - NDF が承認の要否を判定できない場合（マージ先の設定か設定の履歴を読めない場合）は、hook も `ndf ci merge` も止めず、新たな承認を求めないこと
+  - 承認済みの対象との照合に失敗した場合（`--approved-config` などで承認した後に設定や PR が変わり `approval_stale` で止まった場合）は、上の判定できない場合に当たらないこと。従来の停止の手順に従い、利用者に承認し直してもらう。設計書の決定 5 の「変えないもの」を参照させる
+  - hook の案内に従って打ち直す手順
 - **満たす受け入れ条件:** 1・3・4
 - **進め方:** テスト駆動を適用しない（文書の変更で、`.md` の文言を照合するテストは書かない決まりのため）。Task 5・6 の振る舞いと読み比べ、レビューで確かめる
 
