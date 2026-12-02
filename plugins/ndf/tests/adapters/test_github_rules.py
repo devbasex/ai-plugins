@@ -250,6 +250,7 @@ def test_5099_ruleset_reach_of_an_organization_ruleset_reads_every_matching_repo
         ("GET", "/orgs/devbasex/repos"): [httpx.Response(200, json=[{"name": "ai-plugins", "id": 1, "default_branch": "main"}, {"name": "x", "id": 2, "default_branch": "dev"}, {"name": "y", "id": 3, "default_branch": "main"}])],
         ("GET", "/orgs/devbasex/properties/values"): [httpx.Response(200, json=[{"repository_name": "ai-plugins", "properties": [{"property_name": "tier", "value": "prod"}]}, {"repository_name": "x", "properties": [{"property_name": "tier", "value": "prod"}]}])],
         ("GET", "/repos/devbasex/x/branches"): [httpx.Response(500, json={})],
+        ("GET", "/orgs/devbasex"): [httpx.Response(200, json={"public_repos": 1, "total_private_repos": 2})],
     }  # fmt: skip
     conditions = {
         "ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
@@ -261,6 +262,49 @@ def test_5099_ruleset_reach_of_an_organization_ruleset_reads_every_matching_repo
         hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), {**conditions, "ref_name": {"include": ["~ALL"]}}
     )
     assert unread.branches["devbasex/x"] is None and not unread.complete
+
+
+@pytest.mark.parametrize(
+    ("name", "pattern", "hit"),
+    [
+        ("release/1", "release/*", True),
+        ("release/team/v1", "release/*", False),
+        ("release/team/v1", "release/**/*", True),
+        ("release/v1", "release/**/*", True),
+        ("a/b", "a?b", False),
+        ("v1", "v[0-9]", True),
+        ("v/", "v[!0-9]", False),
+    ],
+)
+def test_5099_patterns_follow_github_and_a_star_does_not_cross_a_slash(name, pattern, hit) -> None:
+    assert github_rules.glob_match(name, pattern) is hit
+
+
+def test_5099_an_excluded_star_pattern_leaves_deeper_branches_in_the_reach() -> None:
+    """`release/*` の除外は `release/team/v1` を外さない（GitHub ではそのブランチにもルールが当たる）。"""
+    routes = {("GET", f"/repos/{REPO}/branches"): [httpx.Response(200, json=[{"name": "release/1"}, {"name": "release/team/v1"}])]}
+    conditions = {"ref_name": {"include": ["refs/heads/release/**/*"], "exclude": ["refs/heads/release/*"]}}
+    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, None, 7), conditions, {"default_branch": "main"})
+    assert got.branches == {REPO: ["release/team/v1"]}
+
+
+@pytest.mark.parametrize(
+    ("org", "listed"),
+    [
+        ({"public_repos": 1, "total_private_repos": 2}, [{"name": "ai-plugins", "id": 1, "default_branch": "main"}]),
+        ({"public_repos": 1}, [{"name": "ai-plugins", "id": 1, "default_branch": "main"}]),
+        ({"public_repos": 1, "total_private_repos": 0}, [{"name": "other", "id": 2, "default_branch": "main"}]),
+    ],
+)
+def test_5099_an_org_reach_is_incomplete_when_the_token_cannot_list_every_repository(org, listed) -> None:
+    """組織の件数より少ない一覧・件数を読めない・対象のリポジトリが一覧に無いときは、読み切れていないとする。"""
+    routes = {
+        ("GET", "/orgs/devbasex/repos"): [httpx.Response(200, json=listed)],
+        ("GET", "/orgs/devbasex"): [httpx.Response(200, json=org)],
+    }
+    conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH"]}}
+    got = github_rules.ruleset_reach(hub(REPO, RouteServer(routes)), Scope(REPO, "devbasex", 70), conditions)
+    assert not got.complete
 
 
 def _comments_server(nodes: list) -> RouteServer:
@@ -279,6 +323,15 @@ def test_5099_comment_edits_reads_the_edit_fields_and_drops_comments_without_the
     assert [c["comment_id"] for c in got] == [11, 12]
     assert got[0] == dict(zip(github_rules.EDIT_KEYS, (11, "alice", 5, "b", "u", None, False, "2026-12-02T00:00:00Z")))
     assert got[1]["created_at"] is None
+
+
+def test_5099_comment_edits_stops_past_the_page_limit_it_is_given() -> None:
+    data = {
+        "data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c"}}}}}
+    }
+    server = RouteServer({("POST", "/graphql"): [httpx.Response(200, json=data)] * 3})
+    with pytest.raises(github_rules.GitHubError):
+        github_rules.comment_edits(hub(REPO, server), 7, pages=2)
 
 
 @pytest.mark.parametrize(

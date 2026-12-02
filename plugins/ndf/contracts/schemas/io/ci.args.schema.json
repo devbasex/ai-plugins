@@ -224,12 +224,12 @@
         "--workflow-repo": {
           "type": "string",
           "default": "",
-          "description": "変更 B が固定するコピーを置くリポジトリ（<所有者>/<リポジトリ>）"
+          "description": "組織のルールセットで使うワークフローのファイルを置くリポジトリ（<所有者>/<リポジトリ>）"
         },
         "--workflow-path": {
           "type": "string",
           "default": "",
-          "description": "変更 B が固定するコピーのパス（ファイル名は ndf-release-queue-check.yml）"
+          "description": "組織のルールセットで使うワークフローのファイル。--workflow-repo で指定したリポジトリのルートからの相対パスを指定する。ファイル名は ndf-release-queue-check.yml"
         },
         "--permit": {
           "type": "boolean",

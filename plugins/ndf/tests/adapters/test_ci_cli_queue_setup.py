@@ -131,6 +131,7 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
         conditions = {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}, "repository_name": {"include": ["~ALL"], "exclude": []}}
         r[("GET", "/orgs/o/rulesets/70")] = {"id": 70, "conditions": conditions, "rules": [{"type": "pull_request", "parameters": {}}]}
         r[("GET", "/orgs/o/repos")] = [{"name": "r", "id": 1, "default_branch": "main"}, {"name": "r2", "id": 2, "default_branch": "main"}]
+        r[("GET", "/orgs/o")] = {"public_repos": 0, "total_private_repos": 2}
         r[("GET", f"/repos/{OTHER}/rules/branches/main")] = [_queue_rule(8, "ALLGREEN", owner=OTHER)]
     r[("GET", f"/repos/{REPO}/rules/branches/main")] = rules
     r[("GET", f"/repos/{PINNED}")] = {"id": 5, "visibility": "private"}
@@ -262,6 +263,84 @@ def test_5099_change_b_is_neither_offered_nor_presented_when_one_of_b1_to_b6_is_
     assert _writes(world) == []
 
 
+def test_5099_b5_finds_a_copy_named_by_its_job_id_and_stops_on_an_unreadable_definition(run) -> None:
+    """ジョブの name が無くジョブ ID が ndf-release-config の定義も既存のコピーで、読めない定義があれば B を出さない。"""
+    world = _world("ALLGREEN", org=True)
+    path = ".github/workflows/check.yml"
+    world.routes[("GET", f"/repos/{OTHER}/contents/.github/workflows")] = [{"type": "file", "path": path, "name": "check.yml"}]
+    world.routes[("GET", f"/repos/{OTHER}/contents/{path}")] = _b64("on: [merge_group]\njobs:\n  ndf-release-config:\n    runs-on: x\n")
+    _, out = run(world, *ORG_ARGS)
+    assert "B" not in _changes(out) and "o/r2" in next(m["reason"] for m in out["outputs"]["missing"] if m["code"] == "B5")
+    world.routes[("GET", f"/repos/{OTHER}/contents/{path}")] = _b64("jobs: [")
+    _, out = run(world, *ORG_ARGS)
+    assert "B" not in _changes(out) and _codes(out)["B5"] == ci_setup.PENDING
+
+
+def test_5099_b4_rejects_a_pinned_repository_in_another_organization(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    for (m, path), v in list(world.routes.items()):
+        if path.startswith(f"/repos/{PINNED}"):
+            world.routes[(m, path.replace(PINNED, "x/ci"))] = v
+    _, out = run(world, *ORG_ARGS[:-3], "x/ci", *ORG_ARGS[-2:])
+    assert "B" not in _changes(out) and _codes(out)["B4"] == ci_setup.PENDING
+
+
+def test_5099_change_b_keeps_the_existing_required_checks_and_workflows_of_the_org_ruleset(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    kept_check = {"context": "build", "integration_id": 1}
+    kept_flow = {"repository_id": 9, "path": ".github/workflows/lint.yml", "sha": "c" * 40}
+    world.routes[("GET", "/orgs/o/rulesets/70")]["rules"] += [
+        {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True, "required_status_checks": [kept_check]}},
+        {"type": "workflows", "parameters": {"do_not_enforce_on_create": True, "workflows": [kept_flow]}},
+    ]  # fmt: skip
+    _, out = run(world, *ORG_ARGS)
+    (b,) = out["outputs"]["changes"]
+    flows, checks = (r["parameters"] for r in b["added"])
+    assert flows["workflows"][0] == kept_flow and flows["do_not_enforce_on_create"] is True and len(flows["workflows"]) == 2
+    assert checks["required_status_checks"][0] == kept_check and checks["strict_required_status_checks_policy"] is True
+
+
+def test_5099_change_b_is_not_offered_when_the_token_cannot_list_every_repository_of_the_org(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    world.routes[("GET", "/orgs/o")] = {"public_repos": 0, "total_private_repos": 3}
+    _, out = run(world, *ORG_ARGS)
+    assert "B" not in _changes(out) and _codes(out)["reach"] == ci_setup.PENDING
+
+
+def test_5099_the_reach_lists_the_repositories_and_branches_with_the_digest_of_the_presentation(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    _, out = run(world, *ORG_ARGS)
+    (b,) = out["outputs"]["changes"]
+    assert b["reach"]["branches"] == {REPO: ["main"], OTHER: ["main"]}
+    _, shown = run(world, *out["next"]["argv"][3:], "--on", "5")
+    assert shown["outputs"]["presentation"]["reach"] == b["reach"]
+    assert b["reach"]["digest"] in world.comments[(REPO, 5)][0]["body"]
+
+
+def test_5099_the_rerun_read_after_preparing_b_keeps_the_org_ruleset(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    _lack_b3(world, None)
+    _, out = run(world, *ORG_ARGS)
+    argv = out["next"]["argv"]
+    assert argv[argv.index("--ruleset") + 1] == "70"
+
+
+def test_5099_a_presentation_stopped_by_a_new_unmet_condition_says_what_to_fix(run, monkeypatch) -> None:
+    _, full = run(_world("ALLGREEN", org=True), *ORG_ARGS)
+    world = _world("ALLGREEN", org=True)
+    _lack_b6(world, monkeypatch)
+    code, out = run(world, *ORG_ARGS, "--permit", "--present", "--on", "5", "--change", _changes(full)["B"])
+    assert code == causes.exit_code("precondition")
+    assert "B6" in out["cause"]["detail"] and "o/r2#3" in out["cause"]["detail"]
+    assert out["next"]["argv"][:3] == ["ndf", "ci", "queue-setup"] and "--permit" not in out["next"]["argv"]
+
+
+def test_5099_the_branch_rules_are_read_once_per_run(run) -> None:
+    world = _world("ALLGREEN", org=True)
+    run(world, *ORG_ARGS)
+    assert world.sent.count(("GET", f"/repos/{REPO}/rules/branches/main")) == 1
+
+
 def test_5099_b3_rejects_a_copy_whose_tag_does_not_resolve(run) -> None:
     world = _world("ALLGREEN", org=True)
     del world.routes[("GET", f"/repos/{NDF_REPO}/git/ref/tags/{TAG}")]
@@ -328,6 +407,32 @@ def test_5099_present_writes_the_presentation_and_next_answers_with_the_comment_
     assert argv[argv.index("--repo") + 1] == REPO
     assert out["next"]["ask"] == ["by", "route"]
     assert [s for s in world.sent if s[0] == "PUT"] == []
+
+
+def _chat(shown: dict, change: str, lead: str = "") -> tuple[str, ...]:
+    statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], change, rp.Scope(REPO, None, 7), "alice")
+    return ("--by", "alice", "--route", "chat", "--quote", f"{lead}{statement}", "--answered-at", "2026-12-02T10:00:00+09:00")
+
+
+def test_5099_rerunning_present_and_answer_returns_the_same_comment_without_writing_again(run) -> None:
+    world, shown, change = _present_a(run)
+    _, once = run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
+    _, twice = run(world, *shown["next"]["argv"][3:], *_chat(shown, change))
+    assert once["outputs"]["permission"] == twice["outputs"]["permission"]
+    _, read = run(world, "--repo", REPO)
+    _, present_again = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert present_again["outputs"]["presentation"] == shown["outputs"]["presentation"]
+    assert len(world.comments[(REPO, 5)]) == 2
+
+
+def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner(run, tmp_path) -> None:
+    world, shown, change = _present_a(run)
+    for lead in ("はい。", "お願いします。"):
+        code, _ = run(world, *shown["next"]["argv"][3:], *_chat(shown, change, lead))
+        assert code == 0
+    kept = sorted(tmp_path.glob(f"{change}-*-answer.txt"))
+    assert len(kept) == 2 and {p.read_text(encoding="utf-8").split("。")[0] for p in kept} == {"はい", "お願いします"}
+    assert all(p.stat().st_mode & 0o777 == 0o600 for p in kept)
 
 
 @pytest.mark.parametrize("route", rp.ROUTES)

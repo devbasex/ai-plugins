@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -30,7 +32,7 @@ from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, places, production_merge
 from ndf.core import ruleset_permission as rp
 from ndf.core.merge_method import ALLGREEN, MERGE_QUEUE_RULE, QUEUE_CHECK, QUEUE_TEMPLATE, QUEUE_TEMPLATE_NAME, WORKFLOWS_RULE
-from ndf.core.merge_method import queue_checkable, queue_workflow, workflow_shape
+from ndf.core.merge_method import queue_checkable, queue_workflow
 
 SUBCOMMAND = ("ci", "queue-setup")
 # 状態の語（`outputs.missing` の `state`）。blocked は利用者が直せない、pending は手順を踏めば足せる
@@ -49,11 +51,11 @@ _SHARED = ("organization", "enterprise")
 
 
 class Stop(Exception):
-    """`kind`（停止理由の表の語）で止める。"""
+    """`kind`（停止理由の表の語）で止める。`nxt` は止まった後に打つコマンド（`result.command` の値。無ければ None）。"""
 
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, nxt: Optional[dict] = None) -> None:
         super().__init__(detail)
-        self.kind, self.detail = kind, detail
+        self.kind, self.detail, self.nxt = kind, detail, nxt
 
 
 class Target(NamedTuple):
@@ -67,6 +69,8 @@ class Target(NamedTuple):
     workflow_repo: str = ""
     workflow_path: str = ""
     workflow_sha: str = ""
+    # 本番ブランチに当たる規則の一覧（`rules/branches/<base>`）。対象を決めるときに 1 回だけ読み、読み取りでも使い回す
+    rules: tuple[dict, ...] = ()
 
 
 class Change(NamedTuple):
@@ -123,8 +127,17 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) ->
     q.add_argument("--base", help=f"本番ブランチ。省けば対象のリポジトリの既定ブランチの {production_merge.PROJECT_FILE} から読む")
     q.add_argument("--ruleset", type=int, help="ルールセットの ID（対象が 1 つに決まらないとき。--org があれば組織のルールセット）")
     q.add_argument("--org", help="組織のルールセットを持てる組織の名前（変更 B の対象）")
-    q.add_argument("--workflow-repo", default="", help="変更 B が固定するコピーを置くリポジトリ（<所有者>/<リポジトリ>）")
-    q.add_argument("--workflow-path", default="", help=f"変更 B が固定するコピーのパス（ファイル名は {QUEUE_TEMPLATE_NAME}）")
+    q.add_argument(
+        "--workflow-repo", default="", help="組織のルールセットで使うワークフローのファイルを置くリポジトリ（<所有者>/<リポジトリ>）"
+    )
+    q.add_argument(
+        "--workflow-path",
+        default="",
+        help=(
+            "組織のルールセットで使うワークフローのファイル。--workflow-repo で指定したリポジトリのルートからの相対パスを指定する。"
+            f"ファイル名は {QUEUE_TEMPLATE_NAME}"
+        ),
+    )
     q.add_argument("--permit", action="store_true", help="許可の記録（--present か --answer のどちらか一方と使う）")
     q.add_argument("--present", action="store_true", help="--permit と使う。変更の提示のコメントを --on に書く")
     q.add_argument("--answer", action="store_true", help="--permit と使う。利用者の回答を許可のコメントとして --on に書く")
@@ -185,33 +198,38 @@ def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Nam
                 args.repo = repo
         return queue_setup(hub_of(args), args)
     except Stop as stop:
-        return result.stopped(TOOL, stop.kind, stop.detail)
+        return result.stopped(TOOL, stop.kind, stop.detail, **({"next": stop.nxt} if stop.nxt is not None else {}))
 
 
 def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
     """引数の組み合わせで、読み取り・提示・回答に振り分ける。足せる変更が無いのに `--permit` を打てば何も書かずに止まる。"""
     if args.answer and args.route == rp.CHAT and args.evidence:
         raise Stop("precondition", "--route chat では --evidence を渡さない（回答のコメントの URL が証跡になる）")
-    shown = _presentation_of(hub, args) if args.answer else None
+    shown, comments = _presentation_of(hub, args) if args.answer else (None, [])
     target = resolve_target(hub, args, shown)
     found = survey_setup(hub, target)
     if not args.permit:
         return _survey_result(target, found)
-    change = _wanted(found, args.change)
+    change = _wanted(target, found, args.change)
     if shown is None:
         return present(hub, target, change, int(args.on_number))
-    return answer(hub, args, shown)
+    return answer(hub, args, shown, comments)
 
 
-def _wanted(found: Survey, wanted: str) -> Change:
-    """今のルールセットから計算した変更のうち、識別子が `wanted` のもの。無ければ `precondition`（変更が 0 件なら `nothing_to_change`）。"""
-    if not found.changes:
-        raise Stop("precondition", "nothing_to_change: 足せる変更が無い（提示・許可・更新のどれも作らない）")
+def _wanted(target: Target, found: Survey, wanted: str) -> Change:
+    """今のルールセットから計算した変更のうち、識別子が `wanted` のもの。無ければ `precondition`（変更が 0 件なら `nothing_to_change`）。
+    今の読み取りで満たさない条件（B1〜B6 など）があれば、その理由と直し方を停止理由に書き、`next` に準備の後の読み取りを返す。"""
     for c in found.changes:
         if c.id == wanted:
             return c
+    pending = [u for u in found.missing if not u.blocked]
+    lacks = "".join(f" {u.code}: {u.reason}（直し方: {u.fix}）。" for u in found.missing)
+    nxt = result.command(*SUBCOMMAND, *target_argv(target, "")) if pending else None
+    if not found.changes:
+        raise Stop("precondition", f"nothing_to_change: 足せる変更が無い（提示・許可・更新のどれも作らない）。{lacks}".rstrip(), nxt)
     ids = "、".join(f"{c.kind}={c.id}" for c in found.changes)
-    raise Stop("precondition", f"変更の識別子 {wanted} が今のルールセットから計算した変更（{ids}）と違う。読み取りから打ち直す")
+    detail = f"変更の識別子 {wanted} が今のルールセットから計算した変更（{ids}）と違う。読み取りから打ち直す。{lacks}"
+    raise Stop("precondition", detail.rstrip(), nxt if nxt is not None else result.command(*SUBCOMMAND, *target_argv(target, "")))
 
 
 # --- 対象 ----------------------------------------------------------------------------------------------------------------
@@ -283,10 +301,11 @@ def resolve_target(hub: GitHub, args: argparse.Namespace, shown: Optional[rp.Rec
     base = got["base"] if got["base"] else _production_of(hub, repo)
     org = got["org"]
     try:
-        candidates = github_rules.find_rulesets(hub, repo, None, base)
+        rules = _sibling(hub, repo).branch_rules(base)
+        candidates = github_rules.find_rulesets(hub, repo, None, base, rules)
         with_queue = [r for r in candidates if MERGE_QUEUE_RULE in r["types"]]
         rid = _single(with_queue if with_queue else candidates, hint_repo, "リポジトリのルールセット")
-        oid = _single(github_rules.find_rulesets(hub, repo, org, base), hint_org, f"組織 {org} のルールセット") if org else None
+        oid = _single(github_rules.find_rulesets(hub, repo, org, base, rules), hint_org, f"組織 {org} のルールセット") if org else None
     except GitHubError as exc:
         raise Stop("github", f"{repo} の {base} に当たる規則を読めない（{exc}）") from None
     if org and oid is None:
@@ -301,6 +320,7 @@ def resolve_target(hub: GitHub, args: argparse.Namespace, shown: Optional[rp.Rec
         wrepo,
         wpath,
         sha,
+        tuple(rules),
     )
 
 
@@ -325,7 +345,7 @@ def target_argv(target: Target, kind: str) -> list[str]:
     elif kind == "A" and target.ruleset is not None:
         argv += ["--ruleset", str(target.ruleset.ruleset_id)]
     elif kind == "" and org is not None:
-        argv += ["--org", str(org.org)]
+        argv += ["--org", str(org.org), "--ruleset", str(org.ruleset_id)]
     if kind != "A" and org is not None and target.workflow_repo and target.workflow_path:
         argv += ["--workflow-repo", target.workflow_repo, "--workflow-path", target.workflow_path]
     return argv
@@ -383,16 +403,25 @@ def change_b(target: Target, ruleset: Optional[dict], unmet: Sequence[Unmet], ad
     return Change("", "B", tuple(added), scope=target.org_scope)
 
 
-def _b_rules(template: TemplateFacts, app_id: int) -> list[dict]:
-    """変更 B で足す規則: 固定先のコピーを SHA で固定する `workflows` と、発行元を GitHub Actions にした必須のチェック。"""
+def _with_item(current: Sequence[dict], kind: str, defaults: dict, item: dict) -> dict:
+    """組織のルールセットの今の規則 `current` のうち種類 `kind` の規則に、項目 `item` を足した規則。今の規則の項目と設定は
+    そのまま保つ（同じ種類の規則を置き換えて書くので、NDF の項目だけにすると既存の必須 CI や固定したワークフローが外れる）。
+    同じ項目が既にあれば足さない。その種類の規則が無ければ `defaults` の設定で作る。"""
+    own = next((r for r in current if r.get("type") == kind), None)
+    params = dict(own["parameters"]) if own is not None and isinstance(own.get("parameters"), dict) else dict(defaults)
+    items = [i for i in params[kind] if isinstance(i, dict)] if isinstance(params.get(kind), list) else []
+    params[kind] = items if item in items else [*items, item]
+    return {"type": kind, "parameters": params}
+
+
+def _b_rules(template: TemplateFacts, app_id: int, current: Sequence[dict] = ()) -> list[dict]:
+    """変更 B で足す規則: 固定先のコピーを SHA で固定する `workflows` と、発行元を GitHub Actions にした必須のチェック。
+    組織のルールセットの今の同じ種類の規則（`current`）の項目と設定を保ち、NDF の項目を足した形にする（`_with_item`）。"""
     pinned = {"repository_id": template.repo_id, "path": template.path, "sha": template.sha}
     required = {"context": QUEUE_CHECK, "integration_id": app_id}
     return [
-        {"type": WORKFLOWS_RULE, "parameters": {"do_not_enforce_on_create": False, WORKFLOWS_RULE: [pinned]}},
-        {
-            "type": REQUIRED_RULE,
-            "parameters": {"do_not_enforce_on_create": False, "strict_required_status_checks_policy": False, REQUIRED_RULE: [required]},
-        },
+        _with_item(current, WORKFLOWS_RULE, {"do_not_enforce_on_create": False}, pinned),
+        _with_item(current, REQUIRED_RULE, {"do_not_enforce_on_create": False, "strict_required_status_checks_policy": False}, required),
     ]
 
 
@@ -448,32 +477,61 @@ def _live_approval(hub: GitHub, number: int, base: str, head: str) -> bool:
     return merge_approval.merge_judgment(rows, target, merge_approval.origin_states(comments, viewer, target, hub.trusts)) is not None
 
 
-def _has_copy(hub: GitHub, repo: str) -> bool:
-    """`repo` の既定ブランチの `.github/workflows/` に、`ndf-release-config` のジョブを持つ定義があるか。"""
-    paths = [p for p in github_queue.repo_listing(hub, repo, _WORKFLOWS_DIR) if p.endswith((".yml", ".yaml"))]
-    return any((shape := workflow_shape(github_queue.repo_file_text(hub, repo, p))) is not None and shape[1] for p in paths)
+def _job_checks(text: Optional[str]) -> Optional[set[str]]:
+    """workflow の定義が発行するチェックの名前（ジョブの `name`。無ければジョブ ID）。読めない・形が違えば None。"""
+    if text is None:
+        return None
+    from ruamel.yaml import YAML
+    from ruamel.yaml.error import YAMLError
+
+    try:
+        doc = YAML(typ="safe").load(text)
+    except YAMLError:  # noqa: NDF401 ファイル: 読めない定義は既存のコピーの有無を確かめられないとして呼び手が B を出さない
+        return None
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    if not isinstance(jobs, dict):
+        return None
+    return {j["name"] if isinstance(j, dict) and isinstance(j.get("name"), str) else str(k) for k, j in jobs.items()}
+
+
+def _has_copy(hub: GitHub, repo: str) -> Optional[bool]:
+    """`repo` の既定ブランチの `.github/workflows/` に、チェック `ndf-release-config` を発行する定義があるか。一覧か
+    定義のどれかを読み切れなければ None（既存のコピーが無いとは言えない）。"""
+    try:
+        paths = [p for p in github_queue.repo_listing(hub, repo, _WORKFLOWS_DIR) if p.endswith((".yml", ".yaml"))]
+    except GitHubError:  # noqa: NDF401 ネットワーク: 一覧を読めなければ有無を確かめられないとして B5 を満たさない
+        return None
+    names = [_job_checks(github_queue.repo_file_text(hub, repo, p)) for p in paths]
+    if any(QUEUE_CHECK in n for n in names if n is not None):
+        return True
+    return None if any(n is None for n in names) else False
 
 
 def _pending(code: str, reason: str, fix: str) -> Unmet:
     return Unmet(code, reason, fix, False)
 
 
-def _per_repo(hub: GitHub, repos: dict[str, list[str]]) -> tuple[list[str], list[str], list[str]]:
-    """B1・B5・B6 の材料: ALLGREEN でないブランチ、既存のコピーを持つリポジトリ、承認済みで開いている PR。"""
-    not_green, copies, approved = [], [], []
+def _per_repo(hub: GitHub, target: Target, repos: dict[str, list[str]]) -> tuple[list[str], list[str], list[str], list[str]]:
+    """B1・B5・B6 の材料: ALLGREEN でないブランチ、既存のコピーを持つリポジトリ、既存のコピーの有無を読めないリポジトリ、
+    承認済みで開いている PR。対象のリポジトリの本番ブランチは、対象を決めるときに読んだ規則（`target.rules`）を使い回す。"""
+    not_green, copies, unread, approved = [], [], [], []
     for repo, branches in sorted(repos.items()):
         sib = _sibling(hub, repo)
         for branch in branches:
             try:
-                green = _allgreen(sib.branch_rules(branch))
+                known = _same_name(repo, target.repo) and branch == target.base
+                green = _allgreen(list(target.rules) if known else sib.branch_rules(branch))
             except GitHubError:  # 読めないブランチは満たさないとして B を出さない
                 green = False
             if green is False:
                 not_green.append(f"{repo}:{branch}")
             approved += [f"{repo}#{n}" for n, head in sib.open_heads(branch) if _live_approval(sib, n, branch, head)]
-        if _has_copy(hub, repo):
+        has = _has_copy(_sibling(hub, repo), repo)
+        if has is None:
+            unread.append(repo)
+        elif has:
             copies.append(repo)
-    return not_green, copies, approved
+    return not_green, copies, unread, approved
 
 
 def _pinned_unmet(hub: GitHub, template: Optional[TemplateFacts], repos: list[str]) -> list[Unmet]:
@@ -490,13 +548,20 @@ def _pinned_unmet(hub: GitHub, template: Optional[TemplateFacts], repos: list[st
         seen = hub.visibilities(repos) if reach.visibility != "public" else {}
     except GitHubError as exc:
         return [*out, _pending("B4", f"固定先の公開範囲か共有設定を読めない（{exc}）", "読める状態で読み取りを打ち直す")]
-    bad = [r for r in repos if reach.visibility != "public" and (reach.access not in _SHARED or seen.get(r) not in ("PRIVATE", "INTERNAL"))]
+    owner = template.repo.split("/", 1)[0].lower()
+    # 共有設定 organization は同じ組織の、enterprise は同じ Enterprise のリポジトリだけが使える。Enterprise の所属は読めないので、
+    # どちらも固定先と同じ組織のリポジトリだけを実行できるものとして数える
+    bad = [
+        r for r in repos
+        if reach.visibility != "public"
+        and (reach.access not in _SHARED or seen.get(r) not in ("PRIVATE", "INTERNAL") or r.split("/", 1)[0].lower() != owner)
+    ]  # fmt: skip
     if bad:
         out.append(
             _pending(
                 "B4",
                 f"固定先 {template.repo} を実行できないリポジトリがある（{'、'.join(bad)}）",
-                "固定先の Actions のアクセス設定か、固定先の公開範囲を直す",
+                "固定先を適用先と同じ組織に置き、固定先の Actions のアクセス設定か公開範囲を直す",
             )
         )
     return out
@@ -509,7 +574,7 @@ def b_unmet(hub: GitHub, target: Target, template: Optional[TemplateFacts], reac
     if reach is None or not reach.complete:
         out.append(_pending("reach", "組織のルールセットの適用範囲を全部は読めない", "読める状態で読み取りを打ち直す"))
     repos = {r: b for r, b in (reach.branches.items() if reach is not None else ()) if b is not None}
-    not_green, copies, approved = _per_repo(hub, repos)
+    not_green, copies, unread, approved = _per_repo(hub, target, repos)
     if not_green:
         out.append(
             _pending("B1", f"グループの方式が ALLGREEN でない（{'、'.join(not_green)}）", "それぞれのリポジトリで変更 A を先に適用する")
@@ -518,6 +583,9 @@ def b_unmet(hub: GitHub, target: Target, template: Optional[TemplateFacts], reac
     if copies:
         fix = "固定先へコピーを置いた後、既存のコピーを削除する PR を ndf ci merge で出す"
         out.append(_pending("B5", f"既存のコピーが残る（{'、'.join(copies)}）", fix))
+    if unread:
+        why = f"既存のコピーがあるかを読み切れない（{'、'.join(unread)} の .github/workflows の一覧か定義）"
+        out.append(_pending("B5", why, "定義を読める状態にして読み取りを打ち直す"))
     if approved:
         out.append(
             _pending("B6", f"承認済みで開いている PR がある（{'、'.join(approved)}）", "先に ndf ci merge で出してから読み取りを打ち直す")
@@ -539,7 +607,7 @@ def _survey_a(hub: GitHub, target: Target, rules: Sequence[dict]) -> tuple[list[
             except rp.UnresolvedReach as exc:
                 missing.append(_pending("reach", f"変更 A の適用範囲を読めない（{exc}）", "読める状態で読み取りを打ち直す"))
             else:
-                changes.append(a._replace(id=cid, scope=target.ruleset, impact=f"リポジトリ {target.repo} の 1 件", reach=reach))
+                changes.append(a._replace(id=cid, scope=target.ruleset, impact=_impact(reach), reach=reach))
     if _allgreen(rules) is not True and not changes and not missing:
         why = "グループの方式を ALLGREEN にできる merge queue の規則が、リポジトリのルールセットに無い"
         missing.append(Unmet("1", why, "--ruleset で merge queue の規則を持つルールセットを指す", True))
@@ -558,20 +626,22 @@ def _survey_b(hub: GitHub, target: Target, app_id: Optional[int]) -> tuple[Optio
     unmet = b_unmet(hub, target, template, reach)
     if app_id is None:
         unmet.append(_pending("2", "GitHub Actions のアプリの ID を読めない", "読める状態で読み取りを打ち直す"))
-    b = change_b(target, org, unmet, _b_rules(template, app_id) if template is not None and app_id is not None else ())
+    b = change_b(target, org, unmet, _b_rules(template, app_id, _rules_of(org)) if template is not None and app_id is not None else ())
     if b is None:
         return None, unmet, template
     cid = rp.change_id(target.org_scope, _rules_of(org), b.added, reach)
-    impact = f"組織 {target.org_scope.org} のリポジトリ {len(reach.branches)} 件"
-    return b._replace(id=cid, impact=impact, reach=reach), [], template
+    return b._replace(id=cid, impact=_impact(reach), reach=reach), [], template
+
+
+def _impact(reach: rp.RulesetReach) -> str:
+    """提示のコメントに載せる影響の要約（件数だけ）。一覧は結果の `outputs` の `reach` に返す（`_reach_out`）。"""
+    branches = sum(len(b) for b in reach.branches.values() if b is not None)
+    return f"マージの条件が変わるのはリポジトリ {len(reach.branches)} 件のブランチ {branches} 件"
 
 
 def survey_setup(hub: GitHub, target: Target) -> Survey:
     """足せる変更（A・B）と、満たさない条件（blocked・pending）と、固定先の状態を読む。条件 2・3 が満たされていれば B を見ない。"""
-    try:
-        rules = hub.branch_rules(target.base)
-    except GitHubError as exc:
-        raise Stop("github", f"{target.repo} の {target.base} に当たる規則を読めない（{exc}）") from None
+    rules = list(target.rules)
     changes, missing = _survey_a(hub, target, rules)
     flow = queue_workflow(rules)
     text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
@@ -580,6 +650,13 @@ def survey_setup(hub: GitHub, target: Target) -> Survey:
         return Survey(changes, missing, None)
     b, unmet, template = _survey_b(hub, target, app_id)
     return Survey(changes + ([b] if b is not None else []), missing + unmet, template)
+
+
+def _reach_out(c: Change) -> dict:
+    """承認する人へ返す、変更が当たるリポジトリとブランチの一覧。`digest` は提示のコメントの適用範囲のハッシュと同じ値。"""
+    assert c.scope is not None and isinstance(c.reach, rp.RulesetReach)
+    branches = {r: sorted(b) for r, b in sorted(c.reach.branches.items()) if b is not None}
+    return {"digest": rp.reach_digest(c.scope, c.reach), "branches": branches}
 
 
 def _change_out(c: Change) -> dict:
@@ -593,6 +670,7 @@ def _change_out(c: Change) -> dict:
         "added": list(c.added),
         "impact": c.impact,
         "repos": len(c.reach.branches) if isinstance(c.reach, rp.RulesetReach) else 0,
+        "reach": _reach_out(c),
     }
 
 
@@ -620,6 +698,19 @@ def _survey_result(target: Target, found: Survey) -> dict:
 # --- 提示と回答 ----------------------------------------------------------------------------------------------------------
 
 
+def _edits(hub: GitHub, number: int) -> list[rp.CommentEdit]:
+    """`number` のコメントを編集の情報と合わせて読む。"""
+    return [rp.CommentEdit(**raw) for raw in github_rules.comment_edits(hub, number)]
+
+
+def _same_comment(comments: Sequence[rp.CommentEdit], viewer_id: int, body: str) -> Optional[rp.CommentEdit]:
+    """実行アカウントが書いた、編集されていない同じ本文のコメント（打ち直しで同じ記録を 2 つ書かないため）。無ければ None。"""
+    if viewer_id <= 0:
+        return None
+    same = [c for c in comments if c.author_id == viewer_id and c.last_edited_at is None and not c.includes_created_edit and c.body == body]
+    return same[-1] if same else None
+
+
 def _post_unchanged(hub: GitHub, number: int, body: str, what: str) -> Any:
     """本文を変えずにコメントで書く。書く前の検査で本文が変わるなら `precondition`（`comment_unchanged`）で書かない。"""
     made = Publisher(hub).comment_unchanged(number, body)
@@ -636,25 +727,33 @@ def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
     pin = (target.workflow_repo, target.workflow_path, target.workflow_sha) if change.kind == "B" else ("", "", "")
     shown = rp.Shown(change.scope, change.id, change.kind, change.added, change.impact, target.base, change.reach, change.removed, *pin)
     body = rp.render_presentation(shown)
-    made = _post_unchanged(hub, on, body, "提示")
-    posted = hub.comment(made.comment_id) if made.comment_id else None
-    if not isinstance(posted, dict) or posted.get("body") != body:
-        raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
+    before = _same_comment(_edits(hub, on), hub.viewer().account_id, body)
+    if before is not None:  # 同じ入力の打ち直し: 書き足さずに、前に書いた提示を返す
+        url = before.url
+    else:
+        made = _post_unchanged(hub, on, body, "提示")
+        posted = hub.comment(made.comment_id) if made.comment_id else None
+        if not isinstance(posted, dict) or posted.get("body") != body:
+            raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
+        url = made.url
     digest = rp.presentation_hash(body)
-    argv = ("--permit", "--answer", "--on", made.url, "--change", change.id, "--presentation", digest)
+    argv = ("--permit", "--answer", "--on", url, "--change", change.id, "--presentation", digest)
     nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "route"))
     summary = (
-        f"変更 {change.kind}（{change.id}）を {made.url} に提示した。利用者の回答の後に、経路ごとの証跡"
+        f"変更 {change.kind}（{change.id}）を {url} に提示した。利用者の回答の後に、経路ごとの証跡"
         "（design_gate・release_gate は --evidence、chat は --quote と --answered-at）を付けて next を打つ"
     )
-    return result.result(TOOL, result.OK, summary, outputs={"presentation": {"hash": digest, "url": made.url}}, next=nxt)
+    outputs = {"presentation": {"hash": digest, "url": url, "reach": _reach_out(change)}}
+    return result.result(TOOL, result.OK, summary, outputs=outputs, next=nxt)
 
 
-def _presentation_of(hub: GitHub, args: argparse.Namespace) -> rp.Record:
-    """`--on`・`--change`・`--presentation` に合う、実行アカウントが書いた編集されていない提示の記録。無ければ `precondition`。"""
+def _presentation_of(hub: GitHub, args: argparse.Namespace) -> tuple[rp.Record, list[rp.CommentEdit]]:
+    """`--on`・`--change`・`--presentation` に合う、実行アカウントが書いた編集されていない提示の記録と、読んだコメントの一覧
+    （回答の打ち直しを見分けるのに使い回す）。無ければ `precondition`。"""
     viewer = hub.viewer()
     found = []
-    for c in (rp.CommentEdit(**raw) for raw in github_rules.comment_edits(hub, int(args.on_number))):
+    comments = _edits(hub, int(args.on_number))
+    for c in comments:
         unedited = c.last_edited_at is None and not c.includes_created_edit
         if c.author_id != viewer.account_id or not unedited or rp.presentation_hash(c.body) != args.presentation:
             continue
@@ -666,7 +765,7 @@ def _presentation_of(hub: GitHub, args: argparse.Namespace) -> rp.Record:
             "precondition", f"{hub.repo}#{args.on_number} に、変更 {args.change} の提示のハッシュ {args.presentation} を持つ提示が無い"
         )
     c, rec = max(found, key=lambda pair: pair[0].comment_id)
-    return rp.Record(rec.fields, c.comment_id, c.author, c.url)
+    return rp.Record(rec.fields, c.comment_id, c.author, c.url), comments
 
 
 def _original_dir(scope: rp.Scope) -> Path:
@@ -676,20 +775,32 @@ def _original_dir(scope: rp.Scope) -> Path:
 
 
 def _keep_original(scope: rp.Scope, change: str, text: str) -> str:
-    """会話の回答の原文を、本人だけが読める（0600）ファイルへ置き、そのパスを返す。置けなければ `transient`。"""
+    """会話の回答の原文を、作るときから本人だけが読める（0600）ファイルへ置き、そのパスを返す。ファイル名は許可のコメントの
+    原文のハッシュ（UTF-8 の SHA-256）で、同じ変更への別の回答は別のファイルになり、既にあるファイルは書き換えない
+    （同じ名前なら同じ原文）。書きかけの原文を残さないよう、同じディレクトリの一時ファイルに書いてから名前を付ける。
+    置けなければ `transient`。"""
     try:
         folder = _original_dir(scope)
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{change}-answer.txt"
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o600)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = folder / f"{change}-{hashlib.sha256(text.encode()).hexdigest()}-answer.txt"
+        if path.exists():
+            return str(path)
+        temp = folder / f".{path.name}.{os.getpid()}.tmp"
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
     except (OSError, places.PlaceError) as exc:
         raise Stop("transient", f"会話の回答の原文を保存できない（{exc}）。許可は書いていない") from None
     return str(path)
 
 
-def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record) -> dict:
-    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。"""
+def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, comments: Sequence[rp.CommentEdit] = ()) -> dict:
+    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`comments` は提示を探すときに
+    読んだコメントで、実行アカウントが同じ本文の許可を既に書いていれば書き足さずにその URL を返す（打ち直し）。"""
     scope = rp.record_scope(shown)
     assert scope is not None
     given = rp.Given(args.presentation, args.change, scope, args.route, args.by, args.evidence, args.answered_at, args.quote)
@@ -698,7 +809,8 @@ def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record) -> dict:
     except ValueError as exc:
         raise Stop("precondition", f"許可を記録できない（{exc}）") from None
     kept = _keep_original(scope, args.change, args.quote) if args.route == rp.CHAT else ""
-    made = _post_unchanged(hub, int(args.on_number), body, "許可")
+    before = _same_comment(comments, hub.viewer().account_id, body)
+    made = before if before is not None else _post_unchanged(hub, int(args.on_number), body, "許可")
     kind = shown.raw(rp.KIND)
     target_args = ["--repo", scope.repo, "--base", shown.lossless(rp.BASE), "--ruleset", str(scope.ruleset_id)]
     if kind == "B" and scope.org:

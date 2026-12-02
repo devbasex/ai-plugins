@@ -11,13 +11,15 @@
 
 from __future__ import annotations
 
-import fnmatch
+import functools
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import account_id_of
+from ndf.contracts import limits
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
 # 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
@@ -152,11 +154,13 @@ def read_ruleset(hub: Any, scope: Any) -> dict:
     return got
 
 
-def find_rulesets(hub: Any, repo: str, org: Optional[str], branch: str) -> list[dict]:
+def find_rulesets(hub: Any, repo: str, org: Optional[str], branch: str, rules: Optional[Sequence[dict]] = None) -> list[dict]:
     """本番ブランチ `branch` に当たるルールセット（`{"id", "types"}`。ID の昇順）。`org` があればその組織のルールセットだけ、
-    無ければリポジトリのルールセットだけを返す。`types` はそのルールセットがブランチに当てる規則の種類。"""
+    無ければリポジトリのルールセットだけを返す。`types` はそのルールセットがブランチに当てる規則の種類。`rules` は読み済みの
+    `rules/branches/<branch>` の一覧で、渡されれば読み直さない（リポジトリと組織の候補選びで同じ一覧を使う）。"""
     found: dict[int, dict] = {}
-    for r in hub.pages(f"/repos/{repo}/rules/branches/{quote(branch, safe='')}"):
+    listed = rules if rules is not None else hub.pages(f"/repos/{repo}/rules/branches/{quote(branch, safe='')}")
+    for r in (x for x in listed if isinstance(x, dict)):
         rid, kind, source = r.get("ruleset_id"), r.get("ruleset_source_type"), r.get("ruleset_source")
         if not isinstance(rid, int) or isinstance(rid, bool):
             continue
@@ -171,13 +175,48 @@ def _patterns(cond: Any, key: str) -> list[str]:
     return [p for p in got if isinstance(p, str)] if isinstance(got, list) else []
 
 
+@functools.lru_cache(maxsize=256)
+def _glob(pattern: str) -> re.Pattern[str]:
+    """GitHub のルールセットのパターン（Ruby の `File.fnmatch` に `FNM_PATHNAME` を付けた一致の判定）を正規表現にする。
+    `*`・`?`・`[...]` は `/` をまたがず、`**/` だけが 0 個以上の階層に当たる（`release/*` は `release/team/v1` に当たらない）。"""
+    out, i = [], 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:[^/]*/)*")
+            i += 3
+            continue
+        if ch == "*":
+            out.append("[^/]*")
+        elif ch == "?":
+            out.append("[^/]")
+        elif ch == "\\" and i + 1 < len(pattern):
+            i += 1
+            out.append(re.escape(pattern[i]))
+        elif ch == "[" and (end := pattern.find("]", i + 2)) != -1:
+            body = pattern[i + 1 : end]
+            negate = body[:1] in ("!", "^")
+            inner = re.sub(r"([\\\[\]^])", r"\\\1", body[1:] if negate else body)
+            out.append(f"[^/{inner}]" if negate else f"(?!/)[{inner}]")
+            i = end
+        else:
+            out.append(re.escape(ch))
+        i += 1
+    return re.compile("".join(out))
+
+
+def glob_match(name: str, pattern: str) -> bool:
+    """`name` が GitHub のルールセットのパターン `pattern` に当たるか（大文字と小文字を区別する。`_glob`）。"""
+    return _glob(pattern).fullmatch(name) is not None
+
+
 def _ref_match(name: str, pattern: str, default: str) -> bool:
-    """ブランチ名 `name` が条件のパターンに当たるか。`~DEFAULT_BRANCH`・`~ALL`・`refs/heads/` 付きの fnmatch のパターン。"""
+    """ブランチ名 `name` が条件のパターンに当たるか。`~DEFAULT_BRANCH`・`~ALL`・`refs/heads/` 付きの GitHub のパターン。"""
     if pattern == "~ALL":
         return True
     if pattern == "~DEFAULT_BRANCH":
         return name == default
-    return fnmatch.fnmatchcase(name, pattern.removeprefix("refs/heads/"))
+    return glob_match(name, pattern.removeprefix("refs/heads/"))
 
 
 def _wild(pattern: str) -> bool:
@@ -239,14 +278,35 @@ def _by_property(hub: Any, org: str, repos: list[dict], cond: Any) -> list[dict]
     return picked
 
 
-def _org_repos(hub: Any, org: str, conditions: dict) -> list[dict]:
-    """組織のルールセットの条件（`repository_name`・`repository_id`・`repository_property`）に当たる組織のリポジトリ。"""
+def _count_of(info: Any, key: str) -> Optional[int]:
+    got = info[key] if isinstance(info, dict) and key in info else None
+    return got if isinstance(got, int) and not isinstance(got, bool) else None
+
+
+def _listed_all(hub: Any, org: str, repos: list[dict], conditions: dict, wanted: str) -> bool:
+    """組織のリポジトリの一覧 `repos` が、トークンから見えないリポジトリを欠いていないか。組織の情報の公開と非公開の件数
+    （`public_repos`・`total_private_repos`。組織の管理者にだけ返る）以上の件数があり、条件で ID を名指ししたリポジトリと
+    対象のリポジトリ `wanted`（名前）が一覧にあるときだけ真。"""
+    info = hub.rest("GET", f"/orgs/{quote(org, safe='')}")
+    public, private = _count_of(info, "public_repos"), _count_of(info, "total_private_repos")
+    if public is None or private is None or len(repos) < public + private:
+        return False
+    cond = conditions["repository_id"] if "repository_id" in conditions else None
+    ids = cond["repository_ids"] if isinstance(cond, dict) and isinstance(cond.get("repository_ids"), list) else []
+    seen_ids, names = {r.get("id") for r in repos}, {r["name"].lower() for r in repos}
+    return all(i in seen_ids for i in ids) and (not wanted or wanted.lower() in names)
+
+
+def _org_repos(hub: Any, org: str, conditions: dict, wanted: str = "") -> tuple[list[dict], bool]:
+    """組織のルールセットの条件（`repository_name`・`repository_id`・`repository_property`）に当たる組織のリポジトリと、
+    組織のリポジトリを全部列挙できたか（`_listed_all`）。"""
     repos = [r for r in hub.pages(f"/orgs/{quote(org, safe='')}/repos") if isinstance(r, dict) and isinstance(r.get("name"), str)]
+    whole = _listed_all(hub, org, repos, conditions, wanted)
     if "repository_name" in conditions:
         inc, exc = _patterns(conditions["repository_name"], "include"), _patterns(conditions["repository_name"], "exclude")
         repos = [
             r for r in repos
-            if any(p == "~ALL" or fnmatch.fnmatchcase(r["name"], p) for p in inc) and not any(fnmatch.fnmatchcase(r["name"], p) for p in exc)
+            if any(p == "~ALL" or glob_match(r["name"], p) for p in inc) and not any(glob_match(r["name"], p) for p in exc)
         ]  # fmt: skip
     if "repository_id" in conditions:
         cond = conditions["repository_id"]
@@ -254,7 +314,7 @@ def _org_repos(hub: Any, org: str, conditions: dict) -> list[dict]:
         repos = [r for r in repos if r.get("id") in ids]
     if "repository_property" in conditions:
         repos = _by_property(hub, org, repos, conditions["repository_property"])
-    return repos
+    return repos, whole
 
 
 def default_branch_of(info: Any) -> str:
@@ -266,18 +326,21 @@ def default_branch_of(info: Any) -> str:
 def ruleset_reach(hub: Any, scope: Any, conditions: Any, repo_info: Optional[dict] = None) -> Reached:
     """ルールセットの適用条件 `conditions` から、実際の適用範囲（リポジトリごとに当たるブランチ）を読む。`repo_info` は読み済みの
     `GET /repos/{repo}` の応答（リポジトリのルールセットのとき、渡されれば読み直さない）。ブランチを読めないリポジトリは None にし、
-    組織のリポジトリの一覧を読めなければ空の対応で、どちらも `complete` を偽にする（識別子を作る側が止まる）。"""
+    組織のリポジトリの一覧を読めなければ空の対応で、どちらも `complete` を偽にする（識別子を作る側が止まる）。組織のリポジトリを
+    全部は列挙できない（トークンから見えないリポジトリがある・名指しの ID や対象 `scope.repo` が一覧に無い）ときも `complete` は偽。"""
     cond = dict(conditions) if isinstance(conditions, dict) else {}
+    whole = True
     try:
         if scope.org:
-            repos = [(f"{scope.org}/{r['name']}", r) for r in _org_repos(hub, scope.org, cond)]
+            found, whole = _org_repos(hub, scope.org, cond, str(scope.repo).rsplit("/", 1)[-1] if scope.repo else "")
+            repos = [(f"{scope.org}/{r['name']}", r) for r in found]
         else:
             repos = [(scope.repo, repo_info if isinstance(repo_info, dict) else hub.rest("GET", f"/repos/{scope.repo}"))]
     except GitHubError:  # 適用先を読めなければ解決できない適用範囲として返し、呼び手が止まる
         return Reached(cond, {}, False)
     ref_name = cond[REF_NAME] if REF_NAME in cond else None
     branches = {name: _branches_of(hub, name, default_branch_of(info), ref_name) for name, info in repos}
-    return Reached(cond, branches, all(v is not None for v in branches.values()))
+    return Reached(cond, branches, whole and all(v is not None for v in branches.values()))
 
 
 # GraphQL の別名で欄を読む（応答のキーをこのモジュールの語にそろえる）
@@ -316,9 +379,12 @@ def _comment_edit(node: Any) -> Optional[dict]:
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
 
 
-def comment_edits(hub: Any, number: int, pages: int = 30) -> list[dict]:
+def comment_edits(hub: Any, number: int, pages: Optional[int] = None) -> list[dict]:
     """Issue か PR `number` のコメントを、編集の情報（`lastEditedAt`・`includesCreatedEdit`）と作成時刻と合わせて古い順に読む
-    （キーは `EDIT_KEYS`）。編集の欄を取得できなかったコメントは渡さない（証跡として受け付けない）。`pages` ページを超えたら `GitHubError`。"""
+    （キーは `EDIT_KEYS`）。編集の欄を取得できなかったコメントは渡さない（証跡として受け付けない）。`pages`（省けば
+    `github.list-pages` の設定の値）ページを超えたら `GitHubError`。"""
+    if pages is None:
+        pages = int(limits.value("github.list-pages", "count"))
     out: list[dict] = []
     after: Optional[str] = None
     for _ in range(pages):
