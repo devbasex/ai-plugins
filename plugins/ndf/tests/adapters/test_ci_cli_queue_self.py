@@ -749,7 +749,8 @@ def test_5099_an_unread_pull_state_does_not_claim_the_pull_is_still_queued() -> 
 @pytest.mark.parametrize("approval", [None, 5])
 @pytest.mark.parametrize("error", [GitHubError("照会に失敗した（偽の失敗）"), release_config.PairMoved("PR が動いた（偽の失敗）")])
 def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route(monkeypatch, approval, error) -> None:
-    """失効の後始末で今の項目を読み直せなければ、旧来の経路（`--approval` なし）でも外す要求を送らず `failed`（打ち直しを案内する）。"""
+    """失効の後始末で今の項目を読み直せなければ、旧来の経路（`--approval` なし）でも外す要求を送らず `failed`。外す項目の追加時刻が
+    分からなければ打ち直しを案内せず（`--queued-at` の無い打ち直しは新しく投入し得る。#5099 r4-4）、`--queued-at` があれば引き継いで案内する。"""
     import argparse
 
     hub, _, _ = _setup(monkeypatch, queued=True)
@@ -759,7 +760,10 @@ def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route
 
     monkeypatch.setattr(release_config, "read_pair_of", unreadable)
     found = ci_plan.expire_queued(argparse.Namespace(approval=approval), hub, hub.pulls_of[7], "承認した対象が今の PR と違う")
-    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and not found.stale and found.retry
+    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and not found.stale and not found.retry
+    at = hub.entries[7]
+    known = ci_plan.expire_queued(argparse.Namespace(approval=approval, queued_at=at), hub, hub.pulls_of[7], "承認した対象が今の PR と違う")
+    assert known is not None and known.dequeue == github_merge.DEQUEUE_FAILED and known.entry_at == at and known.retry
     assert hub.dequeued == [] and hub.pulls_of[7].queued
 
 

@@ -112,7 +112,7 @@ def expire_queued(
     最初に読んだ PR `pull` も、呼び手が読み済みの設定の組 `pair` の PR の状態も、キューに無ければ None（`pull` の後に入った PR も外す）。
     読み直した状態でマージ済みなら `merged`、キューを出ていれば `not_queued` を返す。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
     結び付けを書かずにキューへ入れるので、結び付けの無い項目も外す（承認の無い PR を本番へマージさせない）。どちらの経路も、今の項目を
-    読み直せなければ項目を特定できないので外さない（`failed`。打ち直しを案内し、`--queued-at` があれば引き継ぐ）。`--queued-at` の項目から差し替わっていれば外さない。"""
+    読み直せなければ項目を特定できないので外さない（`failed`。`--queued-at` があれば引き継いで打ち直しを案内し、無ければ案内しない）。`--queued-at` の項目から差し替わっていれば外さない。"""
     if not (pull.queued or (pair is not None and pair.pull.in_queue)):
         return None
     return expire_now(args, hub, pull, why)
