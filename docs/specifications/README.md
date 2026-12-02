@@ -220,6 +220,8 @@
 | [ndf-rebuild-scripted-flow.md](ndf-rebuild-scripted-flow.md) | #1142 の作り直しで、止まった理由（`cause.kind`）と行き先（`on_cause`・`retry`）をスクリプトが選ぶプランの実行と選択の記録の決定。索引は `ndf-rebuild.md` |
 | [ndf-rebuild-measure.md](ndf-rebuild-measure.md) | #1142 の作り直しの目的の物差し（G1〜G3・U1〜U3）と、入れ替えの前後を同じ規則の番号で数える測り直しのコマンド。索引は `ndf-rebuild.md` |
 | [ndf-rebuild-review-scope.md](ndf-rebuild-review-scope.md) | #1142 の作り直しの 11.0.0 と 11.x の範囲・設計レビューの項目の行き先・閉じる証拠・テストと CI の予算の決定。索引は `ndf-rebuild.md` |
+| [ndf-field-verification.md](ndf-field-verification.md) | NDF 11.x の実地の検証（#3692）。機能の対応表の行ごとの実地の結果を記録に足し、一覧と受け入れ条件の欠けの判定を 1 つのコマンド（`parity.field.report`）で出す仕組み。常に成り立つ条件・退行させないものの 5 行を通ったとする条件・検証の終え方 |
+| [ndf-field-verification-non-regression.md](ndf-field-verification-non-regression.md) | 退行させないものの 5 行（承認ゲート・hook の守り・秘密の検査・Codex 向けのリリース・Factory のコントラクト）を V で確かめる操作と、検証用の依頼の取り下げ・後片付け |
 | [ndf-review-items.md](ndf-review-items.md) | #1142 の作り直しの設計レビューの項目 182 件の行き先の表（振り分け表）。規則 `review-items` の入力で、`ndf check --write-spec` が `children.json` の `review_items` を生成する元。#3960 で `issues/` から移した |
 | [ndf-review-items-11x.md](ndf-review-items-11x.md) | 振り分け表で 11.x へ回した 72 行の、11.x での行き先の表（11.x の対応表）。規則 `review-items` が 11.x の行の行き先を読む。#3960 で `issues/` から移した |
 | [ndf-code-decision-references.md](ndf-code-decision-references.md) | `plugins/ndf` のコメント・docstring・JSON の説明が #1142 の作り直しの決定を指す形（`docs/specifications/ndf-rebuild-<主題>.md の決定 N`）、作り直しの決定とほかの設計の決定の見分け方、書き換えずに残した参照、子の表と規則 `review-items` の入力の置き場、参照の確かめを検査にしない理由 |
