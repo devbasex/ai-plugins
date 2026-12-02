@@ -849,11 +849,12 @@ def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monke
 
 
 def test_5099_an_old_command_leaves_an_entry_the_user_added_from_github(monkeypatch, capsys, last_result) -> None:
-    """古いコマンドで止まるとき、追加時刻を読めても NDF の結び付けも追加の記録も無い項目（利用者が GitHub から入れた項目）は外さない。"""
+    """古いコマンドで止まるとき、追加時刻を読めても NDF の結び付けも追加の記録も無い項目（利用者が GitHub から入れた項目）は外さない。
+    却下の回答は回答の側が PR を外すので、別の承認で出し直して古いコマンドを失効させる。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=True)
     old = _bound(hub, section)
-    _bound(hub, section, "rejected", reask=True)
+    _bound(hub, section, reask=True)
     found = _run(_merge_cmd(*old), capsys, last_result)
     assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "superseded"
     assert hub.pulls_of[7].queued and hub.dequeued == []
