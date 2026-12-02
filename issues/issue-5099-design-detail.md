@@ -6,6 +6,16 @@
 
 この文書は、実装を終えた後の姿を書く。変える前の振る舞いは「これまで」と書いて区別する。3 つの条件・変更 A と B・B1〜B6・「設定を変えうる」の判定は、設計書の「今の姿」「入出力のコントラクト」「決定の記録」にある。
 
+この文書で使う語は次のとおりである。
+
+- **A・B・B1〜B6・R1〜R4**: A・B は設計書「変更の単位」の 2 つの変更、B1〜B6 は同「B の適用条件」の 6 条件、R1〜R4 は同「この設計が保証しないこと」の 4 つの場合である。条件 (1)〜(3) と「3 つの条件」は、設計書「今の姿」の表の条件である
+- **固定先**: 組織のルールセットが SHA で固定する検査のコピー（`ndf-release-queue-check.yml`）を置く、組織の別のリポジトリ（設計書「固定先のコピー（B）」）
+- **停止の種類**: `refused`・`transient`・`precondition`・`github`・`ci_pending`・`approval_stale` の意味は、設計書「入出力のコントラクト」の表にある
+- **追加の記録・結び付け・追加時刻**: 追加の記録は、PR をキューへ入れる前に書く記録（`ndf:merge-queue-enqueue`）である。結び付けは、入れた項目と承認を結ぶ記録（`ndf:merge-queue-entry`）である。追加時刻は、項目がキューへ入った時刻（GitHub の `enqueuedAt`）である。「入れる」「投入」「追加」は、キューへ入れる同じ操作の呼び方である
+- **自己外し**: NDF が自分の項目をキューから外すことである。外した結果は、外した記録（`ndf:merge-queue-removal`）に残す
+- **経路**: 断りが無ければ、検査の経路（`CHECKED`・`SELF`）を指す。許可の取り方（`design_gate`・`release_gate`・`chat`）は「許可の経路」と書く
+- **稼働状況**: GitHub Actions の公開の稼働状況（障害が起きていないか）である
+
 次の 3 点は、設計書とコードを読み合わせて決めた。最初の 2 点は設計書の側も同じ変更で直した。
 
 | 項目 | 詳細設計での決め方 |
@@ -67,7 +77,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `queue_route` | `core/merge_method.py` | 新設 | `(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> str` | `queue_checkable` が空なら `CHECKED`、欠けがあれば `SELF` を返す |
-| `queue_refusal` | `core/merge_method.py` | 削除 | — | 呼び手が `_queue_plan` だけで、構成の欠けを止める理由にする設計をやめたため消す（後方互換は求めない） |
+| `queue_refusal` | `core/merge_method.py` | 削除 | — | これまで構成の欠けを `refused` の理由にしていたのは、この関数を呼ぶ `_queue_plan` だけだった。この設計では欠けを止める理由にしないため、関数ごと消す（後方互換は求めない） |
 | `_queue_plan` | `ci_plan.py` | 変更 | `(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]` | これまでは条件の欠けを `refused` にしていた。この設計では欠けを `Plan(queue=True, route=SELF)` で返し、`refused` にするのは、入口の条件（`--presentation` か `--approval` が無い呼び出し）・規則を読めないとき・`rule_refusal` の 3 つだけにする |
 | `expire_entry` | `ci_plan.py` | 新設 | `(hub: GitHub, pull: Pull, approval: int, why: str) -> Expiry` | 承認が失効した PR の項目を、結び付けを確かめて外し、外した結果を返す。失効を見つける 3 つの経路（下の表）が共有する |
 | `bound_check` | `ci_plan.py` | 変更 | （変えない） | これまでは外す結果によらず `approval_stale` を返していた。この設計では `expire_entry` を呼び、結果で止め方を分ける |
@@ -89,9 +99,9 @@ plugins/ndf/
 | --- | --- | --- |
 | `ci_plan.bound_check`（承認の失効） | 外す結果によらず `approval_stale` | `expire_entry` の結果で `approval_stale` か `transient` |
 | `ci_cli._before_reading`（承認済みの HEAD・マージ先の不一致） | `_dequeue_queued` が結び付けも結果も見ずに外す | `expire_entry` を呼び、同じ止め方にする。`_dequeue_queued` は削除する |
-| `ci_queue.await_queue` の設定変更・対象移動 | 外す結果を見ずに `approval_stale` | `expire_entry` を呼び、同じ止め方にする |
+| `ci_queue.await_queue` の設定変更・対象移動 | 外す結果を見ずに `approval_stale` | `expire_entry` を、`ci_cli` が引数で渡して呼び、同じ止め方にする（`ci_queue` は `ci_plan` を読まないため） |
 
-古い承認のコマンドが新しい承認の項目を外さないことと、結果が `failed` のとき承認の取り直しを案内せず「PR はキューに残っている」と返すことを、3 つの経路で同じにする。
+次の 2 点を、3 つの経路で同じにする。1 つ目は、古い承認のコマンドが新しい承認の項目を外さないことである。2 つ目は、結果が `failed` のとき、承認の取り直しを案内せず「PR はキューに残っている」と返すことである。
 
 ### 異常系の処理
 
@@ -195,17 +205,17 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `merge_bound` | `ci_queue.py` | 変更 | `(w: Waiting, pair: ConfigPair) -> dict` | これまでは常にキューの検査を使う流れだった。この設計では `w.route` が `SELF` のとき `merge_self` へ渡す |
 | `merge_self` | `ci_queue.py` | 新設 | `(w: Waiting, pair: ConfigPair) -> dict` | 入口の状態（マージ済み・キューにある・キューに無い）で分け、入れる前の待ち・投入・入れた後の確認・キューを出るまでの待ちを進める |
-| `earlier_entries` | `ci_queue.py` | 新設 | `(w: Waiting, mine: Optional[int], hint: Optional[int]) -> Earlier` | 自分より前に並ぶ項目のうち、設定を変えうる PR を調べる。`hint` の PR を先頭に読み、1 件でも見つかれば残りを読まない |
+| `earlier_entries` | `ci_queue.py` | 新設 | `(w: Waiting, mine: Optional[int], hint: Optional[int]) -> Earlier` | 自分より前に並ぶ項目のうち、設定を変えうる PR を調べる。`hint`（前回の待ちで変えうると分かった先行 PR の番号）の PR を先頭に読み、1 件でも見つかれば残りを読まない |
 | `_wait_clear` | `ci_queue.py` | 新設 | `(w: Waiting, pair: ConfigPair) -> Optional[dict]` | 変えうる項目が無くなるまで、`w.deadline`（`merge_self` の入口で決めた通算の期限）まで周期で待つ。止まるときだけ結果を返す |
 | `_enqueue_self` | `ci_queue.py` | 新設 | `(w: Waiting, records: QueueRecords, pair: ConfigPair) -> AfterEnqueue` | 追加の記録に種類を付けて投入し、結び付けを書く。結び付けを書けなければ項目を外して止める |
-| `_after_check` | `ci_queue.py` | 新設 | `(w: Waiting, entry_at: str) -> AfterCheck` | 入れた後に前の項目をもう一度読み、変えうる項目があれば自分を外す |
+| `_after_check` | `ci_queue.py` | 新設 | `(w: Waiting, entry_at: str) -> AfterCheck` | 入れた後に前の項目をもう一度読み、変えうる項目があれば自分を外す（入れる前に確かめた後で、先行 PR が入ることがあるため） |
 | `_self_dequeue` | `ci_queue.py` | 新設 | `(w: Waiting, entry_at: str, reason: str) -> str` | 外した記録を書いてから自分の項目を外し、応答の項目の追加時刻が結び付けた値と同じかを照合する |
 | `await_queue` | `ci_queue.py` | 変更 | `(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: Optional[float] = None) -> dict` | これまでは設定のバージョンと PR の状態だけを読み、期限を渡されないときは追加時刻から数え直していた。この設計では `w.route` が `SELF` のとき承認の失効も読み、マージされたら `_merged_result` で照合する。`SELF` では呼び手が必ず `w.deadline` を渡す |
 | `_left` | `ci_queue.py` | 変更 | （変えない） | これまでは、別のコマンドが項目を外した記録があれば `_enqueue` を直接呼んで入れ直した。この設計では、`w.route` が `SELF` のとき、期限（`w.deadline`）を引き継いだ `merge_self` の入口（入れる前の `_wait_clear`・投入・`_after_check`）へ渡す。確認を通らない再投入の経路を残さない |
 | `_pending_again` | `ci_queue.py` | 新設 | `(w: Waiting, detail: str, dequeue: Optional[str] = None) -> dict` | `ci_pending` を、`--requeue` を付けない同じ `ndf ci merge` を `next` にして返す |
 | `Waiting` | `ci_queue.py` | 変更 | フィールド `route: str = CHECKED`・`deadline: Optional[float] = None` を足す | 経路と、通算の期限を持つ。既定値は、これまでと同じ振る舞い（`CHECKED`・期限なし）で、既存の呼び出しを変えない |
 | `_Enqueuer.__init__`・`__call__` | `ci_queue.py` | 変更 | `(w: Waiting, turn: int, counted: int, kind: str = "")` | これまでは `used` を次の順番（`turn`）と上限の判定の両方に使った。この設計では 2 つに分ける。`turn` は同じ承認の全追加の記録の数で、次の順番（`turn + 1`）を決め、書いた後の重複の判定にも使う。`counted` は `counted_enqueues` の値で、上限（`1 + requeue_limit()`）の判定だけに使う。追加の記録には `kind`・`route`・`merge_method` を書く |
-| `requeue_check` | `ci_queue.py` | 変更 | （変えない） | これまでは有効な追加をすべて数えた。この設計では上限の判定を `counted_enqueues` で行い、`after-earlier-entry` を数えない。稼働状況の待ちは `w.deadline` までとする。`_expired` の `left` も同じ数え方にそろえる |
+| `requeue_check` | `ci_queue.py` | 変更 | （変えない） | これまでは有効な追加をすべて数えた。この設計では上限の判定を `counted_enqueues` で行い、`after-earlier-entry` を数えない。GitHub Actions の稼働状況の回復を待つのは `w.deadline` までとする。`_expired` の `left` も同じ数え方にそろえる |
 | `render_enqueue` | `core/merge_approval.py` | 変更 | `(approval: int, turn: int, kind: str = "", route: str = "", merge_method: str = "") -> str` | これまでは承認と順番だけを書いた。この設計では `kind`・`route`・`merge_method` があれば行を足す。投入の要求の前に書く記録なので、結び付けを後で書けなかった項目でも、どの承認に基づく投入かをこの記録から確定できる |
 | `render_removal` | `core/merge_approval.py` | 新設 | `(approval: int, entry_at: str, reason: str) -> str` | 外した記録（`ndf:merge-queue-removal`）の本文を組む。`reason` は `earlier-entry` か `read-failed`。自己外しの回数は、記録の欄でなく同じ承認の外した記録の件数から数える |
 | `removal_total` | `core/merge_approval.py` | 新設 | `(records: QueueRecords, approval: int) -> int` | 同じ承認の外した記録（理由が `earlier-entry` と `read-failed` の両方）の件数（無ければ 0）。記録の欄の値の最大値は使わない |
@@ -277,7 +287,7 @@ plugins/ndf/
 | 上に当たらず、同じ承認の追加の記録がある | `requeue` |
 | 同じ承認の追加の記録が無い | `first` |
 
-外す要求を送る前に中断し、その間に GitHub 側が項目を外した場合は、除外の結果の記録が無いので、2 行目の「項目が既に無く結果の記録も無い」に当たり `requeue`（再投入の上限に数える）になる。自己外しと外部要因の除外を、結果の記録で区別するためである。
+外す要求を送る前に中断し、その間に別の理由（キューの検査の失敗など）で GitHub 側が項目を外した場合は、除外の結果の記録が無いので、2 行目の「項目が既に無く結果の記録も無い」に当たり `requeue`（再投入の上限に数える）になる。自己外しと外部要因の除外を、結果の記録で区別するためである。
 
 ### 異常系の処理
 
@@ -288,7 +298,7 @@ plugins/ndf/
 | `_enqueue_self` | 追加の記録が上限・別のコマンドに負けた | 既存の `_Enqueuer` の判定 | 既存どおり | 既存どおり（`_pending`・待つ） | 既存どおり | 既存どおり |
 | `_self_dequeue` | 外した記録を書けない | `Publisher.comment` の失敗 | 外す直前 | 外さず止める（記録なしで外すと、打ち直しが `kind` を決められず再投入の上限を使う） | `transient` | 同じ `ndf ci merge` |
 | `_self_dequeue` | 応答の追加時刻が結び付けた値と違う・応答に項目が無い | 照合から外すまでの間に項目が入れ替わった | 応答の `Dequeued.entry_at` | 止める（自動で再投入しない） | `transient`。停止理由に「別の項目を外した可能性」と、現在の状態、再開の条件（同じ `ndf ci merge` を打ち直す）を書く | 同じ `ndf ci merge`。外れた項目と除外結果を記録から照合できた実行だけが再投入する（既存の `removed_by_other` は、同じ書き手の記録から、外れた項目の追加時刻を持つ `removed` の結果を照合する）。応答に項目が無いなど、項目を特定できない場合は自動復旧をせず、現在の状態と再開の条件を返す |
-| `await_queue`（`SELF`） | 承認コメントの読み取りの失敗 | `GitHubError` | 周期の読み取り | 監視を終えず、`w.deadline` までの間、次の周期で再照会する（間隔は既存の `poll` の方針）。期限までに読めなければ、結び付けた項目（追加時刻を持つ）を `expire_entry` で外す。外せなければ通知する | 外せたとき `transient`（承認を確かめられず外した）。外せなかったとき `transient` で停止理由に「PR はキューに残っている。承認を確認できていない」 | 打ち直しは、設計書の「処理の流れ」の手順 1 から承認を確かめる。項目を特定できないときは、外さずにこの通知で人に回す |
+| `await_queue`（`SELF`） | 承認コメントの読み取りの失敗 | `GitHubError` | 周期の読み取り | 監視を終えず、`w.deadline` までの間、次の周期で再照会する（間隔は既存の `poll` の方針）。期限までに読めなければ、結び付けた項目（追加時刻を持つ）を、引数で渡された `expire_entry` で外す。外せなければ通知する | 外せたとき `transient`（承認を確かめられず外した）。外せなかったとき `transient` で停止理由に「PR はキューに残っている。承認を確認できていない」 | 打ち直しは、設計書の「処理の流れ」の手順 1 から承認を確かめる。項目を特定できないときは、外さずにこの通知で人に回す |
 | `_merged_result` | マージ前のコミットを特定できない・設定を読めない | `pre_merge_commit` が `None`・`config_oid_at` が `GitHubError` | 照合の中 | 既定値で続ける（`outputs.config_drift` を `unknown` にする。警告の無い状態にしない） | `ok` に `outputs.config_drift: unknown` を添える | 無し |
 | `await_queue`（`SELF`） | 継続的なコメント取得失敗 | 期限まで `GitHubError` が続く | 周期の読み取り | 上の行どおり | 同上 | 無し |
 
@@ -304,8 +314,8 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ承認での `ndf ci merge` の 2 つのコマンド | PR のコメント（追加の記録）とキューの項目 | 追加の記録の順番（`turn`。先に書いた記録だけが追加の要求を送る）。変えない | 外した記録を外す直前に書くので、書いた後に中断しても、打ち直しが `kind` を `after-earlier-entry` と決める |
-| 自己外しの通算の数え方 | 同じ承認の外した記録 | 外した記録は件数で数え（`removal_total`）、`_Enqueuer` と同じく外す要求の前に記録を書いてから全記録を読み直す。自分の記録が、コメントの順で先頭 `earlier_removals` 件に入らなければ、外さず `ci_pending` で止まる。2 つの実行が別々の項目の除外を記録しても、件数は足し合わさり、上限（3 回）を超えて投入する側へは倒れない。投入は、除外の記録が確定した後の `turn` で直列にする | 無し |
+| 同じ承認での `ndf ci merge` の 2 つのコマンド | PR のコメント（追加の記録）とキューの項目 | 追加の記録の順番（`turn`。先に書いた記録だけが追加の要求を送る）。変えない | 外した記録を外す直前に書くので、書いた後に中断しても、打ち直しは上の `enqueue_kind` の表で `kind` を決める。項目がキューに残っていれば、同じ外した記録で外し直す |
+| 自己外しの通算の数え方 | 同じ承認の外した記録 | 外した記録は件数で数え（`removal_total`）、`_Enqueuer` と同じく外す要求の前に記録を書いてから全記録を読み直す。自分の記録が、コメントの順で先頭 `earlier_removals` 件に入らなければ、外した後に入れ直さず `ci_pending` で止まる（外すこと自体は上限にかかわらず行う）。2 つの実行が別々の項目の除外を記録しても、件数は足し合わさり、上限（3 回）を超えて投入する側へは倒れない。投入は、除外の記録が確定した後の `turn` で直列にする | 無し |
 | 別の PR の追加・外す | キュー | GitHub が持つ。NDF は自分の項目だけを外す | 外す前に追加時刻を照合し、応答でも照合する（決定 6） |
 
 ### ログと記録の出力
@@ -337,7 +347,7 @@ plugins/ndf/
 | `counted_enqueues` | `requeue` と `first` を数える | `after-earlier-entry` を数えない。自己外しの後の投入でも次の `turn` が進み、過去の記録と競合しない | `kind` が無い古い形を数える |
 | `_Enqueuer` | 数えない種類を書いた後も `turn` が進む | 上限は数える種類だけで判定し、自己外し後の投入が回数を消費しない | 上限に当たった承認で `_pending` |
 | `_pending_again` | `next` が `--requeue` なしの同じコマンド | 受けた引数に `--requeue` が含まれるとき取り除く | — |
-| 通算の期限（`w.deadline`） | 入れる前の待ち・自己外し後の待ち・稼働状況の確認・投入後の監視が、同じ期限を使う | 偽の時計で、待ちを 2 回に分けても `ci_budget` の合計を超えない。既存の項目で再開するときは追加時刻から数え、消費済みの時間を差し引く | 期限切れで `_pending_again` |
+| 通算の期限（`w.deadline`） | 入れる前の待ち・自己外し後の待ち・GitHub Actions の稼働状況の回復の確認・投入後の監視が、同じ期限を使う | 偽の時計で、待ちを 2 回に分けても `ci_budget` の合計を超えない。既存の項目で再開するときは追加時刻から数え、消費済みの時間を差し引く | 期限切れで `_pending_again` |
 
 ## マージ後の照合（`ci_queue.py`・`adapters/github_queue.py`）
 
@@ -488,7 +498,7 @@ plugins/ndf/
 
 ### 処理の手順
 
-`apply` の順序（設計書の「書き込みの競合と打ち直し」の手順 0〜6 を、検査の順に並べ直したもの）:
+`apply` の順序（設計書の「書き込みの競合と打ち直し」の手順 0〜6 を、検査の順に並べ直し、B の再確認（手順 3）を足したもの。設計書の 1 が下の 1・2、設計書の 2 が 4、3 が 5、4 が 6、5 が 7、6 が 8 に当たる）:
 
 | 手順 | 条件 | 結果 |
 | --- | --- | --- |
@@ -560,7 +570,7 @@ plugins/ndf/
 
 | 項目 | これまで | この設計では |
 | --- | --- | --- |
-| 検査が要るか | 4 つの条件がそろわなければ `refused` で止まる | 条件がそろわなくても `ndf ci merge` は NDF だけで照らす経路で出せる。条件がそろうと、キューの検査も照らす |
+| 検査が要るか | 4 つの条件（3 つの条件に、`NDF_TAG` の書き換えを足したもの）がそろわなければ `refused` で止まる | 条件がそろわなくても `ndf ci merge` は NDF だけで照らす経路で出せる。条件がそろうと、キューの検査も照らす |
 | 構成を整える順番 | ファイルを置く PR → ルールセットの変更 | まず `ndf ci queue-setup` の読み取りを実行する。A が提示された場合は、許可を得て適用する（A が不要・適用済みなら飛ばす）。B が利用できる場合に限り、固定先の準備と既存のコピーの移行を行い、B の許可を別に取って適用する。B が利用できない環境では、NDF だけの経路で出す |
 | コピーの置き場所 | 対象リポジトリの `.github/workflows/` | 組織の別のリポジトリ（固定先）。対象リポジトリには置かない |
 | 手動マージ | 構成が整うまで人が画面でマージする案内があった | 案内しない。出せないときは `queue-setup` か `ndf ci merge` の `next` を示す |
