@@ -67,7 +67,7 @@ class Scope(NamedTuple):
 
 class CommentEdit(NamedTuple):
     """GraphQL で読んだコメント。`last_edited_at` が `None` で `includes_created_edit` が偽のものだけが編集されていない。
-    `created_at` はコメントの作成時刻（GraphQL の `createdAt`）。ゲートの回答は、これが無いと証跡と前後を照合できないので数えない。"""
+    `created_at` はコメントの作成時刻（GraphQL の `createdAt`）。ゲートの回答は、これが無いと証跡との前後を確かめられないので数えない。"""
 
     comment_id: int
     author: str
@@ -285,7 +285,7 @@ def _iso_time(value: str) -> Optional[str]:
     """時差付きの日時を、秒までの ISO 8601（`2026-12-02T10:00:00+09:00`）にする。日時でない・時差が無ければ `None`。"""
     try:
         at = datetime.fromisoformat(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # noqa: NDF401 ネットワーク: GitHub から読んだ日時の形が違えば None で返し、その回答を数えない
         return None
     return at.isoformat(timespec="seconds") if at.tzinfo is not None else None
 

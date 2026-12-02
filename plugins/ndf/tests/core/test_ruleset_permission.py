@@ -509,7 +509,7 @@ def _gate_comment(cid, created_at):
 
 
 def test_gate_evidence_verifier_receives_the_answer_comment_and_route():
-    """同じ証跡の URL を指す回答が複数あっても、呼び手は回答ごとの ID・作成時刻・経路で区別して照合できる（r6-3）。"""
+    """同じ証跡の URL を指す回答が複数あっても、呼び手は回答ごとの ID・作成時刻・経路で区別して確かめられる（r6-3）。"""
     seen = []
 
     def verify(url, by, shown_hash, change, scope, answer):
@@ -526,7 +526,7 @@ def test_gate_evidence_verifier_receives_the_answer_comment_and_route():
 
 
 def test_gate_answer_without_creation_time_is_not_counted():
-    """作成時刻が無い回答は、証跡が回答より前にあるかを照合できないので数えない（照合の手段も呼ばない）。"""
+    """作成時刻が無い回答は、証跡が回答より前にあるかを確かめられないので数えない（確かめる手段も呼ばない）。"""
     asked = []
     c = _gate_comment(1, None)
     assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), lambda *a: asked.append(a) or True) is None
