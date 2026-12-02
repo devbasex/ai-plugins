@@ -204,7 +204,10 @@ def reach_digest(reach: Any) -> str:
 def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: Any, removed: Sequence[dict] = ()) -> str:
     """変更の識別子（16 桁）。対象と今の規則・足す規則・実際の適用範囲・外すチェックのハッシュを連結して、もう一度ハッシュを取る。
     提示の時と適用の直前に同じ `reach` を読んで再計算するので、規則が同じでも適用範囲が変わっていれば許可と一致しない。"""
-    parts = [ruleset_digest([_scope_key(scope), list(current)], 64), *(ruleset_digest(v, 64) for v in (list(added), _as_set(reach), list(removed)))]
+    parts = [
+        ruleset_digest([_scope_key(scope), list(current)], 64),
+        *(ruleset_digest(v, 64) for v in (list(added), _as_set(reach), list(removed))),
+    ]
     return ruleset_digest("".join(parts))
 
 
