@@ -264,8 +264,8 @@ def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
 def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], list[str]]:
     """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）と、結果に載せる警告を返す（#4044）。
 
-    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、ハブは動いている
-    ラッパーだけを数える（今の数え方）。読めなかった理由とバージョン 1 の索引の計画を数えていないことは警告にする。
+    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、要求に `held_unknown` を
+    載せる。ハブは動いているラッパーだけを数え（今の数え方）、登録簿にある名前への通常の起動を断る。読めなかった理由とバージョン 1 の索引の計画を数えていないことは警告にする。
     """
     try:
         listed = hub.listing(ctx)
@@ -304,6 +304,9 @@ def _hub(args: argparse.Namespace) -> int:
         held, warnings = _lane_seats(ctx)
         if held is not None:
             req["held"] = held
+        else:
+            # 名前を読めなかったことを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1）
+            req["held_unknown"] = True
     return _outcome(hub.submit(ctx, req), warnings)
 
 

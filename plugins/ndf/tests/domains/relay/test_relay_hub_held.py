@@ -88,3 +88,16 @@ def test_4044_a_plain_spawn_of_a_held_name_is_refused_and_keeps_the_seat(ctx):
     assert "ndf relay restart lane-a" in got.summary and not ctx.tmux.has("lane-a")
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-a"]["seat"] == "lane:x:a"
     assert hub.submit(ctx, _replace("lane-a", seat="lane:x:a", seated=True)).ok
+
+
+def test_4044_a_plain_spawn_of_a_registered_name_is_refused_when_the_names_are_unread(ctx):
+    """頼む側が名前を読めなかった（held_unknown）通常の起動は、登録簿にある名前なら空きがあっても断り、席と起動引数を残す。
+    別の名前は今の本数の判定で通る（PR 5137 の r1-1）。"""
+    _lanes_with_one_stopped(ctx)
+    named_cap.write(ctx.state_dir, 5)
+    before = registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-a"]
+    got = hub.submit(ctx, {"kind": "spawn", "name": "lane-a", "args": ["--other"], "held_unknown": True})
+    assert (got.ok, got.cause, got.items) == (False, "refused", [])
+    assert "ndf relay restart lane-a" in got.summary and not ctx.tmux.has("lane-a")
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-a"] == before
+    assert hub.submit(ctx, {"kind": "spawn", "name": "fresh", "held_unknown": True}).ok

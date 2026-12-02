@@ -136,7 +136,7 @@ def test_spawn_and_restart_carry_the_held_names_and_read_them_once(monkeypatch, 
     calls = _fake_seats(monkeypatch, seats.Seats(("w-a", "w-b"), "", 0))
     sent = _fake_submit(monkeypatch)
     assert cli.main(argv) == 0
-    assert sent[0]["held"] == ["w-a", "w-b"] and len(calls) == 1
+    assert sent[0]["held"] == ["w-a", "w-b"] and len(calls) == 1 and "held_unknown" not in sent[0]
     assert "warnings" not in last_result(capsys.readouterr().out)
 
 
@@ -168,6 +168,8 @@ def test_unreadable_names_still_send_the_request_and_warn_on_ok_and_stopped(monk
     sent = _fake_submit(monkeypatch)
     assert cli.main(["spawn", "--name", "other"]) == 0
     assert "held" not in sent[0] and last_result(capsys.readouterr().out)["warnings"] == [note]
+    # 名前を読めなかったことをハブへ伝え、登録簿にある名前への通常の起動を断らせる（PR 5137 の r1-1）
+    assert sent[0]["held_unknown"] is True
     refused = hub.Outcome(False, "上限を超える", "refused", [{"refusal": "max-named", "running": 2, "cap": 2}])
     _fake_submit(monkeypatch, refused)
     assert cli.main(["restart", "other"]) == causes.exit_code("refused")
