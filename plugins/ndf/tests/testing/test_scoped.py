@@ -127,4 +127,3 @@ def test_lint_suites_leaves_out_the_suites_left_to_ci():
 def test_lint_suites_ignores_a_ci_only_list_of_the_wrong_shape(ci_only):
     test = {"suites": [_lint("a"), _lint("slow")], "lint_ci_only_suites": ci_only}
     assert _lint_names(test) == ["a", "slow"]
-

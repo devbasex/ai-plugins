@@ -99,7 +99,6 @@ def test_lint_advisory_suites_reads_only_names(value, want):
     assert got == frozenset(want)
 
 
-
 def test_lint_suite_limit_defaults_to_120_seconds_and_takes_the_override():
     # #5007 の決定 4: 既定 120 秒。設定の正の数が上書きする
     assert means.lint_suite_limit({}) == 120
