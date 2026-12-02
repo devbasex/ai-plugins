@@ -106,12 +106,6 @@ def review_command(template_name: str, base: str) -> list[str]:
     return [entry, "cross-review", "run", "--base", base, "--purpose", purpose]
 
 
-def runs_cross_review(argv: Sequence[str]) -> bool:
-    """起動の並び（包んだ並びを含む）が、`review_command` の先頭と同じ `ndf cross-review run` を持つか。"""
-    words = review_command("", "")[:3]
-    return any(list(argv[i : i + len(words)]) == words for i in range(len(argv)))
-
-
 def unit_review_launch(repo: str, command: Sequence[str]) -> list[str]:
     """単位の経路の `{{review}}`: レビューの起動 `command`（`--pr` を持たない）を、読んだ PR を確かめる `UNIT_REVIEW` で打つ。"""
     return ["sh", "-c", UNIT_REVIEW, repo, "{state_dir}", *command]

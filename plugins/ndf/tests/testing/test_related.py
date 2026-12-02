@@ -93,8 +93,36 @@ def test_picked_in_does_not_pick_support_files_by_the_same_stem(tmp_path):
 
 
 def test_picked_in_still_matches_a_test_in_a_test_dir_by_the_same_stem(tmp_path):
-    work = _work(tmp_path, SUPPORT)
-    assert related.picked_in(work, ["lib/foo.py"], sorted(SUPPORT)).files == ("tests/foo.py",)
+    # Python 以外は、テストの置く場所の同じ語幹のファイルをテストとして選ぶ（#5044）
+    files = {"web/foo.ts": "export const f = 1\n", "tests/foo.ts": "import { f } from '../web/foo'\n"}
+    work = _work(tmp_path, files)
+    assert related.picked_in(work, ["web/foo.ts"], sorted(files)).files == ("tests/foo.ts",)
+
+
+HELPERS = {
+    "lib/foo.py": "X = 1\n",
+    "tests/foo.py": "from lib import foo\n",
+    "tests/core/_durable_run.py": "import sys\nfrom lib import foo\nsys.argv[1]\n",
+    "tests/core/test_durable.py": "from tests.core import _durable_run\n",
+    "tests/conftest.py": "from lib import foo\n",
+    "tests/test_foo.py": "from lib import foo\n",
+    "tests/foo_test.py": "import os\n",
+}
+
+
+def test_picked_in_picks_only_python_files_pytest_collects(tmp_path):
+    # #5081: pytest の収集の規則（表 test-files の Python の名前の行）に当たらない補助のファイルと conftest.py は選ばない
+    work = _work(tmp_path, HELPERS)
+    got = related.picked_in(work, ["lib/foo.py"], sorted(HELPERS))
+    assert got.files == ("tests/foo_test.py", "tests/test_foo.py")
+
+
+def test_picked_in_picks_the_tests_that_import_a_changed_helper(tmp_path):
+    # #5081: 変えた補助のファイルそのものではなく、それを import するテストを選ぶ
+    work = _work(tmp_path, HELPERS)
+    got = related.picked_in(work, ["tests/core/_durable_run.py", "tests/conftest.py"], sorted(HELPERS))
+    assert got.files == ("tests/core/test_durable.py",)
+    assert got.unmapped == ("tests/conftest.py",)
 
 
 RELATIVE = {
