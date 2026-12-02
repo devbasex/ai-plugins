@@ -4,7 +4,9 @@
 
 ## 関連リンク
 - 要求仕様: [issue-5120-requirements.md](./issue-5120-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5120-design.md](./issue-5120-design.md)、詳細設計書: [issue-5120-design-detail.md](./issue-5120-design-detail.md)、実績の集計: [issue-5120-design-evidence.md](./issue-5120-design-evidence.md)
+- 設計書: [issue-5120-design.md](./issue-5120-design.md)
+- 詳細設計書: [issue-5120-design-detail.md](./issue-5120-design-detail.md)
+- 実績の集計: [issue-5120-design-evidence.md](./issue-5120-design-evidence.md)
 - モード: `standard`（公開インタフェース（`.ndf/review.json` の `limits` のキー）が変わる機能追加。設計書と詳細設計書があるため、実装計画も省かない）
 
 ## 修正対象
@@ -48,7 +50,7 @@
 
 ### Task 4: 延長枠切れで止まるとき、続けるための設定の値を示す
 - **対象ファイル:** `rounds_decide.py`（`reserve_short`・`no_reserve_detail`）、`drive.py`（`_rounds_from`）、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`
-- **変更内容:** `reserve_short` を新設し、`_rounds_from` の始め（テストの再開の前）で真なら `incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。`no_reserve_detail` に `ignored` を足し、停止の文に `limits.extension_rounds` の要る値と、リンクのときは実体にする操作を載せる。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す
+- **変更内容:** `reserve_short` を新設する。`_rounds_from` の始め（テストの再開の前）でそれが真なら、`incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。`no_reserve_detail` に `ignored` を足し、停止の文に `limits.extension_rounds` の要る値と、リンクのときは実体にする操作を載せる。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す
 - **満たす受け入れ条件:** 10
 - **進め方:** 失敗するテスト（進行中に `extension_rounds` を下げた再開・停止の文の要る値・`progress next` が終了コード 2 にならない）→ 通す最小実装 → 整理
 
@@ -86,7 +88,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | 触るファイルの行数は `cli.py` 939・`drive.py` 984・`criteria_decide.py` 434・`rounds_decide.py` 289・`settings.py` 183 で、どれも中身の数か所を変えるだけである。同じファイルを触るタスクは `drive.py` と `settings.py` の各 2 タスク（6 タスク中）にとどまる。覆うテストは `test_crossreview_limits.py` 22・`test_crossreview_max_rounds.py` 17・`test_crossreview_rounds.py` 39 で、積む前に整える理由が無い |
+| 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` 939・`drive.py` 984・`criteria_decide.py` 434・`rounds_decide.py` 289・`settings.py` 183 で、どれも中身の数か所を変えるだけである。同じファイルを触るタスクは `drive.py` と `settings.py` の各 2 タスク（6 タスク中）にとどまる。覆うテストは `test_crossreview_limits.py` 22・`test_crossreview_max_rounds.py` 17・`test_crossreview_rounds.py` 39 で、積む前に整える理由が無い |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `drive.py` の `_plan` と `_rounds_from` | 2 つの単位（起動と延長の計画・延長枠切れの停止）が同じファイルの予備延長枠の扱いを触る。延長枠の大きさの計算が 2 か所に分かれていないかを見る |
 

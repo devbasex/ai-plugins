@@ -1,6 +1,6 @@
 # #5120 の詳細設計: cross-review のラウンドの上限を設定で変え、延長枠切れの停止で次の操作を示す
 
-設計書（[issue-5120-design.md](./issue-5120-design.md)）の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。ここで書くのは、新設する関数と、シグネチャ・責務・失敗の扱いのいずれかを変える関数だけである。呼ぶ引数を足すだけの関数は、地図の表に名前だけを置く。
+設計書（[issue-5120-design.md](./issue-5120-design.md)）の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。ここで書くのは、新設する関数と、シグネチャ・責務・失敗の扱いのいずれかを変える関数だけである。呼ぶ引数を足すだけの関数は、地図の表に名前だけを置く。区分・予備延長枠・変更要求の加算などの語の意味は、設計書の「ラウンドを数える区分」「続けるのに要る値」「用語」にある。
 
 ## 地図
 
@@ -24,7 +24,7 @@ experimental/ndf/
 └── cross_review_rounds.py*                           # 集計スクリプト
 ```
 
-依存の向き: `cli` が `settings` と `drive` を呼び、`drive` が `rounds_decide` を呼ぶ向きは、これまでと同じである。`drive` は設定も契約の既定も読まず、`RunConfig` の値だけを使う（決定 4）。集計スクリプトは `ndf.domains.crossreview.store` と `rounds_decide` を読むだけで、本体のどのファイルからも読まれない。型の関係は設計書の「構造」のクラス図にある。
+依存の向き: `cli` が `settings` と `drive` を呼び、`drive` が `rounds_decide` を呼ぶ向きは、これまでと同じである。この設計では、`drive` は設定も契約の既定も読まず、`RunConfig` の値だけを使う。これまでは `_plan` が予備延長枠の大きさを契約の既定から読んでいた（設計書の決定 4）。集計スクリプトは `ndf.domains.crossreview.store` と `rounds_decide` を読むだけで、本体のどのファイルからも読まれない。型の関係は設計書の「構造」のクラス図にある。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -54,19 +54,21 @@ experimental/ndf/
   - 事前条件: `raw` は `focus_of` が version を確かめた後の中身である
   - 事後条件: 返す `ProjectLimits` の 3 つのラウンドのキーは、`None` か 1 以上の `int` である。`4.0` は `4` で返る（これまでの `rounds` と同じ扱い）
 - `_with_defaults`
-  - 事後条件: 返す `ProjectLimits` の 5 つの値がすべて埋まっている。読み取りは `limits.value` を使い、`limits.policy` がファイルごとにプロセスで 1 回だけ読む
+  - 事後条件: 返す `ProjectLimits` の 5 つの値がすべて埋まっている
+  - 既定は `limits.value` で読む。`limits.value` は内部で `limits.policy` を使い、既定のファイルをファイルごとにプロセスで 1 回だけ読む
 - `_run_config`
   - 事後条件: 通常ラウンドは `--max-rounds` があればその値、無ければ `every_section` が真のとき `design_rounds`、偽のとき `code_rounds`。`extension_rounds` は引数の有無によらず設定の値
-  - 副作用: なし。`_ready` が移行（`_open_session`）へ渡す上限は、`--max-rounds` か `default_max_rounds(cfg.every_section)` で、設定の値を含めない。これまでは `cfg.max_rounds` を渡していた
+  - 副作用: なし
+  - `_ready` は、11.0.54 までの状態ファイルを新しい保存先へ移す処理（移行。`_open_session`）に上限を渡す。この上限は `--max-rounds` か `default_max_rounds(cfg.every_section)` で決め、設定の値を含めない。これまでは `cfg.max_rounds` を渡していた。設定の値を含めない理由は、設計書の「設定を変えて再開するとき」にある
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `project_limits_of` | 3 つのキーの値が 1 以上の整数値でない（0・負・`4.5`・文字列・真偽値） | `.ndf/review.json` の記述誤り | `project_limits_of` の検証 | 呼び出し元へ返す（`ReviewDeclInvalid`） | `_or_stop` が `stopped`・`invalid` にする（終了コードは `_stop` が返す今までの値）。文はキーの名前と、期待する形だけを載せ、書かれた値は載せない | 相手役を起動する前なので後始末は無い。設定を直して打ち直せる |
-| `project_limits_of` | 知らないキー（`rounds` を含む） | 改名前の設定 | 同じ | 同じ | 同じ。許すキーの一覧を文に載せる（キーの名前は載せてよいが、知らないキーの名前は載せない。これまでの文の方針と同じ） | 同じ |
+| `project_limits_of` | 知らないキー（`rounds` を含む） | 改名前の設定 | 同じ | 同じ | 同じ。文には許すキーの一覧を載せる。書かれた知らないキーの名前（`rounds` など）は載せない（これまでの文の方針と同じ） | 同じ |
 | `_with_defaults` | 既定のファイルが読めない | 契約ファイルの破損 | `limits.value`（`LimitsError`） | 止める | 設計外の誤りなので捕まえない | — |
-| `read_settings` | `.ndf` か `review.json` がシンボリックリンク | PR による書き換えの危険 | `read_settings` の `linked` | 既定で続ける | `limits_ignored` の警告（`drive` が `LIMITS_IGNORED` を載せる） | 止まらない |
+| `read_settings`（これまでどおりで、変えない） | `.ndf` か `review.json` がシンボリックリンク | レビューされる PR がリンク先を差し替えて、上限を変える危険 | `read_settings` の `linked` | 設定を読まず、既定の値で続ける | `limits_ignored` の警告（`drive` が `LIMITS_IGNORED` を載せる） | 止まらない |
 
 ### 内部のデータと定数
 
@@ -77,13 +79,13 @@ experimental/ndf/
 
 ### 既存の部品の再利用
 
-なし（新設する関数が無いため、このセクションは置かない）。
+なし（この構成要素では関数を新設しない）。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `project_limits_of` | 3 つのキーを書くと `int` で返る。何も書かなければ 3 つとも `None` | `1`・`4.0` を受ける | 0・`-1`・`4.5`・`"3"`・`true`・`rounds` で `invalid`。文にキーの名前が入り、書かれた値が入らない |
+| `project_limits_of` | 3 つのキーを書くと `int` で返る。何も書かなければ 3 つとも `None` | `1`・`4.0` を受ける | 0・`-1`・`4.5`・`"3"`・`true` で `invalid`。文にそのキーの名前が入り、書かれた値が入らない。`rounds` でも `invalid` で、文に許すキーの一覧が入り、`rounds` の名前は入らない |
 | `_with_defaults` | 秒と費用だけの設定で、3 つが既定で埋まる。契約の値と比べ、数をテストにリテラルで書かない | 3 つを書いた設定は書いた値のまま | — |
 | `_run_config` | 設計 PR で `design_rounds`、ほかで `code_rounds` が `max_rounds` に入る。`extension_rounds` が設定の値になる | `--max-rounds` ありで通常ラウンドは引数、延長ラウンドは設定 | `.ndf` がリンクのとき既定になり、警告が付く |
 | `_ready`（移行の上限） | `limits.code_rounds` に 2 を書いても、`_open_session` に渡る上限は設定の無いときと同じ | — | — |
@@ -96,10 +98,10 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次のラウンドが critical を直した修正を読む延長ラウンドになるのに、予備延長枠が残らないかを返す |
-| `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、設定で続ける操作と要る値を載せる |
+| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次に回すラウンドが延長ラウンドで、かつ予備延長枠が残らないときに真を返す。ここで見る延長ラウンドは、critical と同じに扱う指摘を直した修正を相手役が読むためのものである |
+| `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、`.ndf/review.json` の `limits.extension_rounds` を要る値以上に上げて打ち直すことである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
-| `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真ならテストの再開もラウンドも回さずに停止する |
+| `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する |
 
 - `reserve_short`
   - 事前条件: `last` は `plan_` の区分の最後のラウンドの記録（無ければ空の辞書）
@@ -108,14 +110,15 @@ experimental/ndf/
   - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。名前付きの区分では `plan_.rejections` が 0 なので、変更要求の加算は自然に入らない。`ignored` が真なら、`.ndf` と `review.json` を実体にしてから打ち直す操作を足す（リンクのままでは上げた値が読まれない）
   - 例（設計書と同じ）: 既定の区分で加算 2・延長 3 回なら 2、名前付きの区分で延長 3 回なら 4
 - `_rounds_from`
-  - 事後条件: 真のとき、`run.stop` に `incomplete` と `no_reserve_detail` の文を入れ、`run.note` に記録を足す。`rounds` の記録を書き換えない。修正担当・相手役・ラウンドテストを起動しない。`_plan` が書く変更要求の回数（`gate_rejections`）は、これまでどおり書く
+  - 事後条件: 真のとき、`run.stop` に `incomplete` と `no_reserve_detail` の文を入れ、`run.note` に記録を足す。`rounds` の記録を書き換えない。指摘を直す AI（修正担当）・レビューする AI（相手役）・ラウンドごとのテスト（ラウンドテスト）のどれも起動しない。`_plan` が書く変更要求の回数（`gate_rejections`）は、これまでどおり書く
+  - 止まったラウンドテストの再開は 2 つの関数で行う。`drive._tests_resume` が続けるべき記録を探し、`drive_tests.resume_tests` がその記録からテストを再開する。真のときは、どちらにも進まない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_rounds_from` | 進行中に `extension_rounds` を下げて再開し、critical を直した修正を読む延長ラウンドが残らない | 利用者が設定を下げた | `_rounds_from` の始め（`_tests_resume` の前） | 呼び出し元へ返す（`run.stop` に `incomplete`・欠けの種類 `no_extension_round`） | これまでは `drive._next_slot` の `precondition`（実装の誤りとして）だった。この設計では `incomplete` で、停止の文に使用済みの延長の数と要る値が入る | 状態は変わらない。設定を戻すか要る値以上にして打ち直せば、同じ区分の延長ラウンドから続く |
-| `_rounds_from` | 延長ラウンドが要るのに予備延長枠が残らない（通常の停止） | 区分を使い切った | ラウンドの繰り返しの後（`not ran`） | 同じ | 同じ形の `incomplete`。文に操作が足される | これまでどおり |
+| `_rounds_from` | 延長ラウンドが要るのに予備延長枠が残らない（通常の停止） | 区分を使い切った | ラウンドの繰り返しで 1 つもラウンドを回せなかった後（コードの `not ran`） | 同じ | 同じ形の `incomplete`。文に操作が足される | これまでどおり |
 | `rd.next_slot` | `reserve_short` が先に止めるため通らないはずの、critical を直した修正を読む延長ラウンドの無い状態 | 実装の誤り | `next_slot` の `ValueError` | 呼び出し元へ返す（`_next_slot` が `precondition`） | 残す。誤りの検知として働き続ける | — |
 
 ### 処理の手順
@@ -126,14 +129,8 @@ experimental/ndf/
 | --- | --- |
 | `reserve_short(plan, 区分の最後のラウンド)` が真 | `incomplete` で止める。テストの再開に進まない |
 | 偽で、`_tests_resume` が記録を返す | これまでどおり、テストを再開する |
-| 偽で、判定待ちのラウンドがある（`Start.PENDING`） | これまでどおり、`resumed_slot` の種類と `last` のまま判定する。通常ラウンドの値を変えても書き換えない |
+| 偽で、判定待ちのラウンドがある（`Start.PENDING`） | これまでどおり、`resumed_slot` が返す保存した種類と `last` のまま、そのラウンドを判定する。再開の前に通常ラウンドの値を変えても、種類と `last` を書き換えない |
 | ほか | これまでどおり、`first_extend` の理由で `next_slot` へ進む |
-
-### 既存の部品の再利用
-
-| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
-| --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | `first_extend` を使う（`critical` の理由を決める判定を二重に書かない）。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（テストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、`first_extend` と予備延長枠の残りだけで決める |
 
 ### ログと記録の出力
 
@@ -141,13 +138,19 @@ experimental/ndf/
 | --- | --- | --- | --- |
 | `no_reserve_detail`・`_rounds_from` | 停止の文（使った数・要る値・操作）と、`run.note` の記録（`plan`・「延長ラウンドが残らない」） | 結果 JSON の `incomplete` の文と、cross-review の処理の記録 | 設定に書かれた値そのもの（要る値は計算した数で、書かれた値ではない） |
 
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | `first_extend` を使う（`critical` の理由を決める判定を二重に書かない）。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（テストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、`first_extend` と予備延長枠の残りだけで決める |
+
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `reserve_short` | critical を直した最後の延長ラウンドの後で延長を使い切ると真 | 延長がちょうど 1 つ残るとき偽。区分が空のとき偽 | 最後のラウンドが critical を直していなければ偽 |
 | `no_reserve_detail` | 既定の区分で加算 2・使用 3 → 2、名前付きで使用 3 → 4。`ignored` が真ならリンクを実体にする操作が入る | 要る値が 1 より小さくなるとき 1。加算が使用より大きいとき | `ignored` が偽ならリンクの案内を載せない |
-| `_plan` | `cfg.extension_rounds` が予備延長枠の基本の大きさになる | 変更要求の加算が足される | 契約の既定を直接読む形に戻すと設定の値が効かず落ちる |
+| `_plan` | `cfg.extension_rounds` が予備延長枠の基本の大きさになる | 変更要求の加算が足される | `_plan` が契約の既定を直接読む形に戻ると、設定の値が効かず、このテストが落ちる |
 | `_rounds_from` | 既定の区分と名前付きの区分の両方で `incomplete`・`no_extension_round` で止まり、`rounds` が変わらない。テストが `not_run` で止まった記録でも、`resume_tests`（差し替えた偽物）が呼ばれない。値を戻した計画では同じ区分の延長ラウンドが選ばれる | 延長がちょうど 1 つ残る設定では止まらない | `precondition` で止まる・テストを先に再開する・状態を書き換えると落ちる |
 
 ## 集計スクリプト（構成要素: `experimental/ndf/cross_review_rounds.py`）
@@ -167,7 +170,8 @@ experimental/ndf/
   - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
   - 副作用: 状態ファイルを読むだけで、ロックを取らず書かない
 - `main`
-  - 事後条件: 規則の結果（設計側・実装側の件数と、延長を使った組の数、据え置くか動かすかを含む 3 つの値）を表で出す。設計側と実装側の見分けは `reviewed_sections` が空かどうかで、「代わりの目安」であることを出力の脚注に書く
+  - 事後条件: 規則の結果を表で出す。表には、設計側・実装側の件数と、延長を使った組の数を載せる。`design_rounds`・`code_rounds`・`extension_rounds` に当たる 3 つの値について、据え置くか動かすかも載せる
+  - `reviewed_sections` が空でない組を設計側、空の組を実装側として数える。状態ファイルは起動の目的を記録しないので、これは代わりの目安である。そのことを出力の脚注に書く
 
 ### 異常系の処理
 
