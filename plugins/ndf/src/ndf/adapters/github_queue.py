@@ -451,3 +451,32 @@ def config_oid_at(hub: GitHub, base_ref: str, path: str, sha: str) -> Optional[s
     found = got.get("at")
     oid = found.get("oid") if isinstance(found, dict) else None
     return oid if isinstance(oid, str) and oid else None
+
+
+# PR がマージキューから外れた出来事（#5099）。キューでマージされると理由 `merged` の出来事が残り、利用者・NDF・キューの検査が外すと別の理由で
+# 残る（GitHub の実データで確かめた）。新しい順に 100 件まで読む（マージされた項目の追加時刻より後の出来事だけを使うので、古い出来事は要らない）
+_REMOVALS_PAGE = 100
+REMOVALS_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $last: Int!) { repository(owner: $owner, name: $name) {"
+    " pullRequest(number: $number) { timelineItems(last: $last, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {"
+    " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
+)
+MERGED_REASON = "merged"
+
+
+def queue_removals(hub: GitHub, number: int) -> Optional[list[tuple[str, str]]]:
+    """PR `number` がマージキューから外れた出来事の（時刻, 理由を小文字にした値）の並び。形が違えば None（呼び手が特定しない）。
+    読めない失敗は `GitHubError`。"""
+    repo = hub.repository(REMOVALS_QUERY, {"number": int(number), "last": _REMOVALS_PAGE})
+    pull = repo.get("pullRequest")
+    items = pull.get("timelineItems") if isinstance(pull, dict) else None
+    nodes = items.get("nodes") if isinstance(items, dict) else None
+    if not isinstance(nodes, list):
+        return None
+    out: list[tuple[str, str]] = []
+    for node in nodes:
+        at, why = (node.get("removedAt"), node.get("reason")) if isinstance(node, dict) else (None, None)
+        if not isinstance(at, str) or not isinstance(why, str):
+            return None
+        out.append((at, why.lower()))
+    return out

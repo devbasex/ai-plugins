@@ -618,6 +618,8 @@ CONFIG_LINE, ENTRY_LINE = release_approval.CONFIG_LINE, "追加時刻:"
 CHECKED_LINE, BASIS_LINE, WHY_LINE = "確かめた項目の追加時刻:", "根拠の回答:", "理由:"
 INTENT_LINE, RESULT_LINE, REMOVED_AT_LINE = "意図:", "結果:", "外れた項目の追加時刻:"
 KIND_LINE, ROUTE_LINE, METHOD_LINE = "種類:", "経路:", "マージの方式:"
+# 結び付けが指す、投入を送った追加の記録のコメントの ID（マージ後の突き合わせが追加の記録と対応させる。#5099）
+ENQUEUED_BY_LINE = "投入した追加の記録:"
 UNCHECKED = "なし（項目を確かめずに外す）"
 UNKNOWN_AT = "不明"
 
@@ -649,8 +651,8 @@ class QueueEntry(NamedTuple):
     config: Optional[str]
     entry_at: str
     author_id: int
-    # 結び付けた投入の追加の記録の「順番:」（投入を送った実行が書く。無ければ None で、どの追加の記録の投入かを特定しない）
-    turn: Optional[int] = None
+    # 投入を送った追加の記録のコメントの ID（投入を送った実行が書く。無ければ None で、どの追加の記録の投入かを特定しない）
+    enqueue: Optional[int] = None
 
 
 class QueueIntent(NamedTuple):
@@ -703,9 +705,10 @@ def render_removal(approval: int, entry_at: str, reason: str) -> str:
     return f"{REMOVAL_MARK}\n## キューから自分の項目を外す記録\n\n{APPROVAL_LINE} {int(approval)}\n{ENTRY_LINE} {entry_at}\n{WHY_LINE} {reason}\n"
 
 
-def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str, turn: Optional[int] = None) -> str:
-    """結び付けの本文。`turn` はこの項目を入れた追加の記録の「順番:」（投入を送った実行だけが渡す。マージ後の突き合わせが記録の対応に使う）。"""
-    order = f"{TURN_LINE} {int(turn)}\n" if turn is not None else ""
+def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str, enqueue: Optional[int] = None) -> str:
+    """結び付けの本文。`enqueue` はこの項目の投入を送った追加の記録のコメントの ID（投入を送った実行だけが渡す。マージ後の突き合わせが
+    記録の対応に使う。同じ順番で競った別の追加の記録と取り違えない）。"""
+    order = f"{ENQUEUED_BY_LINE} {int(enqueue)}\n" if enqueue is not None else ""
     return (
         f"{ENTRY_MARK}\n## キューの項目と承認の結び付け\n\n{APPROVAL_LINE} {int(approval)}\n{PRESENTED_LINE} {int(presentation)}\n"
         f"{CONFIG_LINE} {config if config is not None else 'None'}\n{ENTRY_LINE} {entry_at}\n{order}"
@@ -741,8 +744,8 @@ def _queue_entry(c: Authored) -> Optional[QueueEntry]:
     shown, entry_at, config = _int_line(body, PRESENTED_LINE), _line(body, ENTRY_LINE), _line(body, CONFIG_LINE)
     if approval is None or shown is None or not entry_at:
         return None
-    turn = _int_line(body, TURN_LINE)
-    return QueueEntry(c.comment_id, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id, turn)
+    enqueue = _int_line(body, ENQUEUED_BY_LINE)
+    return QueueEntry(c.comment_id, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id, enqueue)
 
 
 def _queue_result(c: Authored) -> Optional[QueueResult]:

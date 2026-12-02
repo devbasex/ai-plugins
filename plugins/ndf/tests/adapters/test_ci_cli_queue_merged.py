@@ -191,8 +191,8 @@ def test_5099_an_already_merged_pull_reports_a_revocation_before_the_merge(monke
 
     hub, bound, section = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "merge"))
-    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, 1))
+    sent = trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "merge")).comment_id
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, sent))
     hub.now += 10
     _revoke(hub, section, bound)
     hub.land_queue(7)
@@ -251,16 +251,19 @@ def test_5099_a_config_change_after_the_approval_stops_the_ndf_ci_merge_on_the_s
 # --- マージ後の突き合わせの指摘への対応（#5099 の Task 7 の r1） ---------------------------------------------------------------
 
 
-def _enqueue_record(hub: merge_hub.MergeHub, bound: list[str], approval: int = 0) -> None:
+def _enqueue_record(hub: merge_hub.MergeHub, bound: list[str], approval: int = 0) -> int:
+    """投入を送った追加の記録を書き、そのコメントの ID を返す（結び付けが指す）。"""
     from ndf.core import merge_approval
 
-    trail_publisher(hub).comment(7, merge_approval.render_enqueue(approval or int(bound[5]), 1, "first", "self", "merge"))
+    body = merge_approval.render_enqueue(approval or int(bound[5]), 1, "first", "self", "merge")
+    return trail_publisher(hub).comment(7, body).comment_id
 
 
-def _entry_record(hub: merge_hub.MergeHub, bound: list[str], approval: int = 0) -> None:
+def _entry_record(hub: merge_hub.MergeHub, bound: list[str], enqueue: int, approval: int = 0) -> None:
+    """追加の記録 `enqueue` の投入の結び付けを書く。"""
     from ndf.core import merge_approval
 
-    body = merge_approval.render_entry(approval or int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, 1)
+    body = merge_approval.render_entry(approval or int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, enqueue)
     trail_publisher(hub).comment(7, body)
 
 
@@ -282,9 +285,9 @@ def test_5099_a_merge_whose_latest_binding_is_another_approval_is_unknown(monkey
     """r1-2: マージされた項目の結び付けが別の承認のもの（同じ PR を別の承認で入れ直した）なら、古い承認の記録で照らさず `unknown`。"""
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
-    _entry_record(hub, bound, approval=int(bound[5]) + 1000)
+    sent = _enqueue_record(hub, bound)
+    _entry_record(hub, bound, sent)
+    _entry_record(hub, bound, sent, approval=int(bound[5]) + 1000)
     hub.land_queue(7)
     found = _run_cli(_cmd(bound), capsys, last_result)
     assert found["outputs"] == {"queue_check": "self", "config_drift": "unknown", "approval_revoked": "unknown"}
@@ -356,8 +359,8 @@ def test_5099_a_merge_while_taking_out_a_voided_entry_is_reconciled_in_the_comma
     hub, bound, section = _setup(monkeypatch)
     _pre_config(hub, "c1")
     entry_at = merge_hub.iso(hub.now)
-    trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash"))
-    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", entry_at, 1))
+    sent = trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash")).comment_id
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", entry_at, sent))
     hub.now += 10
     _revoke(hub, section, bound)
     hub.now += 5
@@ -375,8 +378,7 @@ def test_5099_an_unreadable_merge_time_still_reconciles_the_config(monkeypatch, 
 
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c2")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
     hub.land_queue(7)
 
     def unreadable(*_a: object, **_k: object) -> object:
@@ -404,8 +406,7 @@ def test_5099_the_reconciliation_reads_the_comments_and_the_pull_once(monkeypatc
     """r1-8: 打ち直しの突き合わせは、経路を決めたコメントの一覧とマージのコミットを使い回し、コメントと PR の詳細を読み直さない。"""
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
     hub.land_queue(7)
     hub.calls.clear()
     found = ci_plan.reconcile_merged(_args(bound), hub, hub.pulls_of[7])
@@ -446,8 +447,7 @@ def test_5099_a_watched_entry_that_was_taken_out_before_another_merge_is_unknown
 
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
     intent = _record(hub, merge_approval.render_intent(MERGED_AT_OLD, int(bound[5]), "待ちの期限"))
     _record(hub, merge_approval.render_result(intent, github_merge.REMOVED, MERGED_AT_OLD))
     hub.land_queue(7)
@@ -464,10 +464,9 @@ def test_5099_a_merge_requeued_through_the_checked_queue_is_not_reconciled_as_se
 
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c2")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
-    _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))
-    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", "2026-11-30T00:00:00Z", 2))
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
+    again = _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))
+    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", MERGED_AT_OLD, again))
     hub.land_queue(7)
     found = _run_cli(_cmd(bound), capsys, last_result)
     assert found["kind"] == "ok" and "outputs" not in found
@@ -527,8 +526,8 @@ def test_5099_a_merge_found_while_taking_out_reuses_the_merge_commit(monkeypatch
 
     hub, bound, _ = _setup(monkeypatch, queued=True)
     _pre_config(hub, "c1")
-    _record(hub, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash"))
-    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", hub.entries[7], 1))
+    sent = _record(hub, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "squash"))
+    _record(hub, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", hub.entries[7], sent))
     hub.land_queue(7)
     hub.calls.clear()
     found = ci_queue.released_stop(_waiting(hub, bound), "承認が有効でなくなった", ci_queue.expiry_of(github_merge.DEQUEUE_MERGED))
@@ -539,23 +538,23 @@ def test_5099_a_merge_found_while_taking_out_reuses_the_merge_commit(monkeypatch
 # --- マージ後の突き合わせの 3 回目の指摘への対応（#5099 の Task 7 の r3） ---------------------------------------------------------
 
 
-def test_5099_a_watched_entry_is_reconciled_only_with_its_own_binding(monkeypatch) -> None:
-    """r3-1: 監視した項目の追加時刻を突き合わせに渡し、その項目の結び付けが無ければ（GitHub が前の項目を外した後に画面から入れ直した）、
-    前の投入の結び付けで照らさず `unknown`。その項目の結び付けがあれば、その記録で照らす。"""
+def test_5099_an_entry_removed_by_github_before_another_merge_is_unknown_on_both_entries(monkeypatch, capsys, last_result) -> None:
+    """r3-1・r4-1・r4-2: 結び付けた項目を GitHub が外し（NDF の外した記録は無い）、画面から入れ直した項目がマージされたら、初回（キューを
+    出たのを見届けた）も打ち直しも、PR の除外の出来事で前の項目がマージされていないと分かるので、前の結び付けで照らさず同じ `unknown`。"""
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
+    hub.put_in_queue(7)  # 結び付けた項目（追加時刻 MERGED_AT_OLD）
+    hub.now += 10
+    hub.leave_queue(7)  # GitHub が外した
+    hub.now += 10
+    hub.put_in_queue(7)  # 利用者が画面から入れ直した
+    hub.now += 10
     hub.land_queue(7)
-    w = _waiting(hub, bound)
-    other = ci_queue.Known(merge_hub.MERGE_SHA, entry_at="2026-12-01T00:00:00Z")
-    own = ci_queue.Known(merge_hub.MERGE_SHA, entry_at=MERGED_AT_OLD)
-    assert ci_queue.merged_result(w, merge_hub.iso(hub.now), "マージされた", known=other)["outputs"] == {
-        "queue_check": "self",
-        "config_drift": "unknown",
-        "approval_revoked": "unknown",
-    }
-    assert ci_queue.merged_result(w, merge_hub.iso(hub.now), "マージされた", known=own)["outputs"] == {"queue_check": "self"}
+    first = ci_queue.merged_result(_waiting(hub, bound), merge_hub.iso(hub.now), "マージされた", known=ci_queue.Known(merge_hub.MERGE_SHA))
+    again = _run_cli(_cmd(bound), capsys, last_result)
+    expected = {"queue_check": "self", "config_drift": "unknown", "approval_revoked": "unknown"}
+    assert first["outputs"] == again["outputs"] == expected
 
 
 def test_5099_an_enqueue_record_without_a_binding_is_unknown_whatever_its_route(monkeypatch, capsys, last_result) -> None:
@@ -564,23 +563,22 @@ def test_5099_an_enqueue_record_without_a_binding_is_unknown_whatever_its_route(
 
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c1")
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
     _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))  # 投入の要求が失敗した、検査付きの経路の記録
     hub.land_queue(7)
     found = _run_cli(_cmd(bound), capsys, last_result)
     assert found["outputs"] == {"queue_check": "self", "entry_unbound": True, "config_drift": "unknown", "approval_revoked": "unknown"}
 
 
-def test_5099_a_binding_is_paired_with_its_enqueue_record_by_the_turn(monkeypatch, capsys, last_result) -> None:
-    """r3-2: 結び付けの前に別の実行が追加の記録を書いても、結び付けの順番と同じ追加の記録と組む（コメントの順で後の記録と組まない）。"""
+def test_5099_a_binding_is_paired_with_the_enqueue_record_it_names(monkeypatch, capsys, last_result) -> None:
+    """r3-2・r4-3: 結び付けの前に別の実行が追加の記録を書いても、結び付けが指す追加の記録と組む（コメントの順で後の記録と組まない）。"""
     from ndf.core import merge_approval
 
     hub, bound, _ = _self_hub(monkeypatch)
     _pre_config(hub, "c2")
-    _enqueue_record(hub, bound)
+    sent = _enqueue_record(hub, bound)
     _record(hub, merge_approval.render_enqueue(int(bound[5]), 2, "requeue", "", "merge"))  # 別の実行の、検査付きの経路の記録
-    _entry_record(hub, bound)  # 順番 1 の投入の結び付け
+    _entry_record(hub, bound, sent)  # 順番 1 の投入の結び付け
     hub.land_queue(7)
     found = _run_cli(_cmd(bound), capsys, last_result)
     assert found["outputs"] == {"queue_check": "self", "config_drift": "drift"}
@@ -630,9 +628,42 @@ def test_5099_a_merge_found_by_the_expiry_reuses_its_merge_time_and_commit(monke
 def test_5099_an_unreadable_account_is_reported_as_not_reconciled(monkeypatch) -> None:
     """r3-8: 実行アカウントの ID が 0（読めない）なら、記録を数えられないので、突き合わせできなかったことを載せた `ok` を返す。"""
     hub, bound, _ = _self_hub(monkeypatch)
-    _enqueue_record(hub, bound)
-    _entry_record(hub, bound)
+    _entry_record(hub, bound, _enqueue_record(hub, bound))
     hub.land_queue(7)
     hub.account_id = 0
     found = ci_plan.reconcile_merged(_args(bound), hub, hub.pulls_of[7])
     assert found is not None and found["outputs"] == {"config_drift": "unknown", "approval_revoked": "unknown"}
+
+
+# --- マージ後の突き合わせの 4 回目の指摘への対応（#5099 の Task 7 の r4） ---------------------------------------------------------
+
+
+def test_5099_a_binding_whose_sending_record_was_edited_is_unknown(monkeypatch, capsys, last_result) -> None:
+    """r4-3: 結び付けが指す（投入を送った）追加の記録が編集されて数えられなくなったら、同じ順番の、投入を送っていない別の記録と組まず `unknown`。"""
+    from ndf.core import merge_approval
+
+    hub, bound, _ = _self_hub(monkeypatch)
+    _pre_config(hub, "c1")
+    sent = _enqueue_record(hub, bound)
+    _record(hub, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self", "merge"))  # 同じ順番で競って送らなかった記録
+    _entry_record(hub, bound, sent)
+    hub.comments_of[7] = [c._replace(edited=True) if c.comment_id == sent else c for c in hub.comments_of[7]]
+    hub.land_queue(7)
+    found = _run_cli(_cmd(bound), capsys, last_result)
+    assert found["outputs"] == {"queue_check": "self", "config_drift": "unknown", "approval_revoked": "unknown"}
+
+
+def test_5099_a_stale_command_that_cannot_identify_the_entry_does_not_offer_a_rerun(monkeypatch, capsys, last_result) -> None:
+    """r4-4: エントリポイントの照らし合わせ（`bound_check`）で失効を見つけても、今の項目の追加時刻を読めず外せなければ、`--queued-at` の無い同じ
+    コマンドを `next` に載せず（打ち直しが新しく投入し得る）、キューの画面での確かめを案内する。"""
+    from .test_ci_cli_target import _bind_entry
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    old = _bound(hub, section)
+    _bind_entry(hub, old)
+    _bound(hub, section, reask=True)
+    hub.entries.pop(7)  # 項目の追加時刻を読めない
+    found = _run_cli(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "failed" and "next" not in found
+    assert "キューの画面" in found["cause"]["detail"] and hub.pulls_of[7].queued and hub.dequeued == []

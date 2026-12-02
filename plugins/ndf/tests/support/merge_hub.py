@@ -127,6 +127,8 @@ class MergeHub:
     commit_count: int = 1
     merged_at: dict[int, str] = field(default_factory=dict)
     files_read_fails: bool = False
+    # PR がキューから外れた出来事（時刻, 理由）。外すと `manual`、キューがマージすると `merged`（`github_queue.queue_removals` の応答）
+    removals_of: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
 
     def _commit_history(self, variables: dict[str, Any]) -> dict[str, Any]:
         """`github_queue.HISTORY_QUERY` の応答: PR のコミット数と、`sha` から第 1 親をたどる履歴（`parents_of` に無いコミットで終わる）。"""
@@ -153,6 +155,10 @@ class MergeHub:
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if query == github_queue.HISTORY_QUERY:
             return self._commit_history(variables or {})
+        if query == github_queue.REMOVALS_QUERY:
+            self.calls.append("queue_removals")
+            nodes = [{"removedAt": at, "reason": why} for at, why in self.removals_of.get(int((variables or {})["number"]), [])]
+            return {"pullRequest": {"timelineItems": {"nodes": nodes}}}
         self.calls.append("timeline")
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")
@@ -305,8 +311,10 @@ class MergeHub:
         head = dict(self.ahead).get(number, HEAD)
         return {"head": {"sha": head}, "base": {"ref": "main", "sha": "f" * 40}, "changed_files": len(paths)}
 
-    def leave_queue(self, number: int) -> None:
-        """PR をキューから外す（キューの検査で外れた場合も同じ）。"""
+    def leave_queue(self, number: int, reason: str = "manual") -> None:
+        """PR をキューから外す（キューの検査で外れた場合も同じ）。キューにあれば、外れた出来事を `reason` で残す。"""
+        if self.pulls_of[number].queued:
+            self.removals_of.setdefault(number, []).append((iso(self.now), reason))
         self.pulls_of[number] = self.pulls_of[number]._replace(queued=False)
         self.entries.pop(number, None)
 
@@ -318,8 +326,10 @@ class MergeHub:
         return self.entries[number]
 
     def land_queue(self, number: int = 7) -> None:
-        """キューが PR をマージした。"""
-        self.leave_queue(number)
+        """キューが PR をマージした（キューに無かった PR も、キューでマージされた出来事を残す）。"""
+        if not self.pulls_of[number].queued:
+            self.removals_of.setdefault(number, []).append((iso(self.now), github_queue.MERGED_REASON))
+        self.leave_queue(number, github_queue.MERGED_REASON)
         self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed", merge_sha=MERGE_SHA)
         self.merged_at[number] = iso(self.now)
         self.merged.append(number)
