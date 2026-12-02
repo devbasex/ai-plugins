@@ -92,8 +92,11 @@
   - `src/ndf/domains/relay/account_files.py`
   - `src/ndf/domains/relay/account_registry.py`（`child_config_dir`・`pending_dir`・`PENDING_CONFIG`）
   - `src/ndf/domains/relay/account_login.py`（`pending_dir`・`PENDING_CONFIG` を移す元）
-  - `tests/domains/relay/test_account_dir.py`
-- **変更内容:** 詳細設計書の「資格情報の保存先」の関数を作る。Linux は今の認証ファイルの処理のまま、macOS は Keychain の項目だけを読み書きする。共有の設定ディレクトリと保存先の外を `not_account_local` で断る（I1）。名前の重なりを `refused` で止める（I19）。`account_login.py` を触るのは、`child_config_dir` が `account_login` を参照して循環しないよう `pending_dir` を移すためである
+  - `src/ndf/domains/relay/account_dir.py`（`read_auth`・`replace_auth`・`apply_pending` の既存の呼び出し元: `_checked`・`prepare`）
+  - `src/ndf/domains/relay/accounts.py`（既存の呼び出し元: `_ready`・`_credentials`・`_refresh_check`・`_refresh_apply`・`_reread`・`_keep`）
+  - `tests/domains/relay/test_account_dir.py`・`tests/domains/relay/test_relay_usage_fetch.py`
+- **変更内容:** 詳細設計書の「資格情報の保存先」の関数を作る。Linux は今の認証ファイルの処理のまま、macOS は Keychain の項目だけを読み書きする。共有の設定ディレクトリと保存先の外を `not_account_local` で断る（I1）。項目の持ち主の記録（`claim_item`・`release_item`・`_owners_path`。設計書の決定 9）で、別のアカウントと持ち主が重なる項目を `refused` で止める（I19）。`account_login.py` を触るのは、`child_config_dir` が `account_login` を参照して循環しないよう `pending_dir` を移すためである
+- **呼び出し元の移行:** `read_auth`・`replace_auth`・`apply_pending` に必須の引数 `target` を足すので、既存の呼び出し元（`account_dir.py` の `_checked`・`prepare`、`accounts.py` の `_ready`・`_credentials`・`_refresh_check`・`_refresh_apply`・`_reread`・`_keep`）も、この単位の中で `Target` を作って渡す形へ移す。移すのは引数を渡すところまでで、macOS の振る舞いは Task 8・Task 12 で足す。Linux は `target` を使わないので、この単位をマージした時点で既存のテストがそのまま通る。必須の引数を足す単位と呼び出し元を移す単位を分けると、先にマージした時点で起動の前の用意と使用率の取得が引数の不足で落ちるためである
 - **満たす受け入れ条件:** 12、16
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -102,7 +105,7 @@
   - `src/ndf/domains/relay/account_dir.py`
   - `src/ndf/domains/relay/launch_inputs.py`
   - `tests/domains/relay/test_account_dir.py`
-- **変更内容:** `_check_credentials`・`check_account` が保存先の関数で読む。macOS のスタンプを既定の Keychain のファイルにする（`credential_stamps`）。`relay.keychain-recheck`（60 秒）を過ぎた判定を読み直す（`LaunchCache`・`Reader._probe`・`_recheck_due`）
+- **変更内容:** `_check_credentials`・`check_account` が保存先の関数で読む（`Target` を渡す形は Task 7 で済んでいる）。macOS のスタンプを既定の Keychain のファイルにする（`credential_stamps`）。`relay.keychain-recheck`（60 秒）を過ぎた判定を読み直す（`LaunchCache`・`Reader._probe`・`_recheck_due`）
 - **満たす受け入れ条件:** 9、10
 - **進め方:** 失敗するテスト（設計書の「起動の前の確かめのスタンプ」の行）→ 通す最小実装 → 整理
 
@@ -111,7 +114,7 @@
   - `src/ndf/domains/relay/account_login.py`（`check_name`・`_start`・`_register`・`_pass_code`・`add`・`_resume`・`_commit_path`・`keychain_failure`）
   - `src/ndf/domains/relay/account_register.py`
   - `tests/domains/relay/test_account_registry.py`
-- **変更内容:** macOS で登録を断るのをやめる。ログインは途中の設定ディレクトリで行い、確定のときに設計書の「処理の流れ」の順で項目を移す。`commit.json` があれば止まった時点から確定を続ける（I20）。読めないときは決定 8 の文で止まる
+- **変更内容:** macOS で登録を断るのをやめる。ログインは途中の設定ディレクトリで行い、ログインの子を起動する前に途中の項目の持ち主として名乗り出る（I19）。確定のときに設計書の「処理の流れ」の順で項目を移す。`commit.json` の `stage` があれば、記録した手順の続きから確定を続ける（I20）。途中の項目が無く続けられないときは、途中の状態を捨てて 1 回目からやり直せるようにする。`_pass_code` は `commit.json` を書いた後の失敗では途中の状態を捨てない。読めないときと 1 行に収まらないときは決定 8 の文で止まる
 - **満たす受け入れ条件:** 7、11、12
 - **進め方:** 失敗するテスト（確定の各時点で止めて打ち直す場合を含む）→ 通す最小実装 → 整理
 
@@ -120,25 +123,25 @@
   - `src/ndf/domains/relay/account_login.py`（`discard_pending`・`sweep_pending`・`_discard_expired`・`logout`）
   - `contracts/domains/env.json`
   - `tests/domains/relay/test_account_registry.py`
-- **変更内容:** 途中の項目を先に消し、消せたときだけディレクトリを消す（I18）。`commit.json` のあるディレクトリは期限を過ぎても捨てない。子へ渡さない環境変数に `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す（決定 7）
+- **変更内容:** 途中の項目を先に消し、消せたときだけディレクトリを消す（I18）。確定の途中の `commit.json` のあるディレクトリは期限を過ぎても捨てず、確定が済んだ（本登録の `account.json` の世代が同じ）ディレクトリは掃除で消す。子へ渡さない環境変数に `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す（決定 7）
 - **満たす受け入れ条件:** 11
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 11: アカウントの削除で項目を消す
 - **対象ファイル:**
-  - `src/ndf/domains/relay/account_login.py`（`purge_item`）
+  - `src/ndf/domains/relay/account_login.py`（`check_item`・`purge_item`）
   - `src/ndf/domains/relay/account_registry.py`（`remove_account`・`Removal`）
   - `src/ndf/domains/relay/cli_account.py`
   - `tests/domains/relay/test_account_registry.py`
-- **変更内容:** 今の登録を外す分岐だけで本登録の項目を消す。消せなければ登録を外さずに `Removal.blocked` を返し、`account remove` がロックの解除と打ち直しを案内して止まる
+- **変更内容:** 今の登録を外す分岐だけで本登録の項目を消す。対象の確かめ（I1・I19）は `release`（ログアウト）より前に行い、拒めば `release` を呼ばずに止まる。消せなければ登録を外さずに `Removal.blocked` を返し、`account remove` がロックの解除と打ち直しを案内して止まる
 - **満たす受け入れ条件:** なし（設計書の「テスト設計」の「削除」の行で縛る）
-- **進め方:** 失敗するテスト（前の削除の残りだけを消す打ち直しで項目が残る場合を含む）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（前の削除の残りだけを消す打ち直しで項目が残る場合と、確かめで拒むと `release` が呼ばれない場合を含む）→ 通す最小実装 → 整理
 
 ### Task 12: 使用率の取得とトークンの更新を Keychain で行う
 - **対象ファイル:**
   - `src/ndf/domains/relay/accounts.py`
   - `tests/domains/relay/test_relay_usage_fetch.py`
-- **変更内容:** `_refresh_apply`・`_reread`・`_keep` が保存先の関数で読み書きする。書く直前に読み直して組が変わっていれば書かず、書き込みに失敗した新しいトークンは保留の更新に残す
+- **変更内容:** `_refresh_check`・`_refresh_apply`・`_reread`・`_keep` に macOS の振る舞いを足す（`Target` を渡す形は Task 7 で済んでいる）。書く直前に読み直して組が変わっていれば書かず、書き込みに失敗した新しいトークンは保留の更新に残す。更新の API の成功の直後の最初の読み直しが失敗したときも、書き込みを試さずに保留に残す。書き込みの 1 行に収まらない中身なら、更新の API を呼ばずに更新を claude 自身に任せる
 - **満たす受け入れ条件:** 8、10
 - **進め方:** 失敗するテスト（設計書の「テスト設計」の 8 と 8（保留）の行）→ 通す最小実装 → 整理
 
@@ -161,7 +164,7 @@
 | シェルの数 | Task 3 | 5138:4・5138:5・5138:6・5138:16 | 260 | 2 | プロセスの情報の読み取り（procinfo.py の children_map と args を使う） | 4 |  |
 | 作業ディレクトリの表示と掃除 | Task 4・5 | 5138:13・5138:14・5138:16 | 360 | 2 | プロセスの情報の読み取り（procinfo.py の cwd_label と sweep_cmdlines を使う） | 5 |  |
 | Keychain の読み書き | Task 6 | 5138:11 | 390 | 1 | 無し | 2 |  |
-| 資格情報の保存先 | Task 7 | 5138:12・5138:16 | 440 | 2 | Keychain の読み書き（account_files.py が keychain.py の読む・書く・消すを使う） | 6 |  |
+| 資格情報の保存先 | Task 7 | 5138:12・5138:16 | 520 | 2 | Keychain の読み書き（account_files.py が keychain.py の読む・書く・消すを使う） | 6 |  |
 | 起動の前の確かめ | Task 8 | 5138:9・5138:10 | 330 | 3 | 資格情報の保存先（account_dir.py が account_files.py の関数で資格情報を読み、test_account_dir.py を同じく触る） | 7 |  |
 | 登録 | Task 9 | 5138:7・5138:11・5138:12 | 420 | 3 | 資格情報の保存先（account_login.py が child_config_dir と account_files.py の関数を使う） | 8 |  |
 | 途中の状態を捨てる処理と削除 | Task 10・11 | 5138:11 | 400 | 4 | 登録（account_login.py の keychain_failure を使い、test_account_registry.py を同じく触る） | 10 |  |
@@ -186,7 +189,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 触る既存のファイルは 115〜999 行（最大は `account_dir.py` の 999 行）で、千行を大きく超えるものは無い。13 タスクのうち同じファイルを触るのは `account_login.py`（4 タスク）・`account_registry.py`（2 タスク）・`test_account_registry.py`（3 タスク）・`test_account_dir.py`（2 タスク）で、どれも触る関数が分かれる。触るファイルを覆うテストは 6〜56 件（`test_notice.py` 6 件・`test_relay_cli.py` 56 件） |
+| 実装の前（プレリファクタリング） | しない | 触る既存のファイルは 115〜999 行（最大は `account_dir.py` の 999 行）で、千行を大きく超えるものは無い。13 タスクのうち同じファイルを触るのは `account_login.py`（4 タスク）・`account_registry.py`（2 タスク）・`account_dir.py`（2 タスク）・`accounts.py`（2 タスク）・`test_account_registry.py`（3 タスク）・`test_account_dir.py`（2 タスク）・`test_relay_usage_fetch.py`（2 タスク）である。`accounts.py` の `_refresh_check`・`_refresh_apply`・`_reread`・`_keep` は Task 7（引数を渡す形への移行）と Task 12（macOS の振る舞い）の両方が触るが、Task 12 は Task 7 の後に直列で進む。ほかは触る関数が分かれる。触るファイルを覆うテストは 6〜56 件（`test_notice.py` 6 件・`test_relay_cli.py` 56 件） |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `procinfo` を呼ぶ 5 つのファイル（`notice.py`・`observe.py`・`hub.py`・`cli.py`・`account_choice.py`）に残る、読めないプロセスの扱いの重複。`keychain.Result` を原因の種類と文へ割り当てる処理（`account_login.keychain_failure`・`purge_item`・`account_files` の呼び手） | 複数の単位が同じ部品の返りを別々に扱うため、単位をまたいで同じ形の分岐が残りやすい |
 

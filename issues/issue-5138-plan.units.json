@@ -116,9 +116,18 @@
         "plugins/ndf/src/ndf/domains/relay/account_registry.py::PENDING_CONFIG",
         "plugins/ndf/src/ndf/domains/relay/account_login.py::pending_dir",
         "plugins/ndf/src/ndf/domains/relay/account_login.py::PENDING_CONFIG",
-        "plugins/ndf/tests/domains/relay/test_account_dir.py"
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::_checked",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::prepare",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_ready",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_credentials",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_check",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_apply",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_reread",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_keep",
+        "plugins/ndf/tests/domains/relay/test_account_dir.py",
+        "plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py"
       ],
-      "lines": 440,
+      "lines": 520,
       "criteria": [
         "5138:12",
         "5138:16"
@@ -164,6 +173,7 @@
         "plugins/ndf/src/ndf/domains/relay/account_login.py::_commit_path",
         "plugins/ndf/src/ndf/domains/relay/account_login.py::keychain_failure",
         "plugins/ndf/src/ndf/domains/relay/account_register.py::register_held",
+        "plugins/ndf/src/ndf/domains/relay/account_register.py::_replace_on_relogin",
         "plugins/ndf/tests/domains/relay/test_account_registry.py"
       ],
       "lines": 420,
@@ -199,6 +209,7 @@
       "id": "T11",
       "title": "アカウントの削除で項目を消す",
       "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::check_item",
         "plugins/ndf/src/ndf/domains/relay/account_login.py::purge_item",
         "plugins/ndf/src/ndf/domains/relay/account_registry.py::remove_account",
         "plugins/ndf/src/ndf/domains/relay/account_registry.py::Removal",
@@ -216,6 +227,7 @@
       "id": "T12",
       "title": "使用率の取得とトークンの更新を Keychain で行う",
       "files": [
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_check",
         "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_apply",
         "plugins/ndf/src/ndf/domains/relay/accounts.py::_reread",
         "plugins/ndf/src/ndf/domains/relay/accounts.py::_keep",
