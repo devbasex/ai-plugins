@@ -76,8 +76,8 @@ experimental/ndf/
   - 事後条件: 通常ラウンドは `--max-rounds` があればその値、無ければ `every_section` が真のとき `design_rounds`、偽のとき `code_rounds`。`extension_rounds` は引数の有無によらず設定の値
   - 副作用: なし
   - `_ready` は、11.0.54 までの状態ファイルを新しい保存先へ移す処理（移行。`_open_session`）に上限を渡す。移行に上限が要るのは、移す判定待ちのラウンドが通常か延長か、最後のラウンドか（`last`）を、先に終えたラウンドの数と上限を比べて決めるからである（`rounds_decide.normalize_legacy`）
-  - これまでは、この上限に `cfg.max_rounds` を渡していた。今は設定の値が上限に使われないので、`cfg.max_rounds` は `--max-rounds` か契約の既定と同じ値になる
-  - この設計では、渡す上限を変える。`--max-rounds` があればその値、無ければ移行用の上限（`legacy_max_rounds(cfg.every_section)`）を渡す。設定の `design_rounds`・`code_rounds` も、新規のレビューの既定（`default_max_rounds`）も含めない。`report`・`merge-fix`・`fix-gate`・`state-file` が状態を開く `_state_session` も、これまでの `default_max_rounds(False)` に代えて `legacy_max_rounds(False)` を渡す。既定は Task 5 で上がるので、`default_max_rounds` のままでは、旧版が旧い上限で回した判定待ちが移行で別の種類になる。理由は、設計書の「設定を変えて再開するとき」の 3 行目にある
+  - 変える前のコードは、この上限に `cfg.max_rounds` を渡している。変える前は設定の値が上限に使われないので、`cfg.max_rounds` は `--max-rounds` か契約の既定と同じ値である。この設計の後は設定の値が `cfg.max_rounds` に入るので、そのまま渡すと移行の上限が設定で変わる
+  - この設計では、渡す上限を変える。`--max-rounds` があればその値、無ければ移行用の上限（`legacy_max_rounds(cfg.every_section)`）を渡す。移行の上限を決めるとき、設定の `design_rounds`・`code_rounds` も、新規のレビューの既定（`default_max_rounds`）も使わない。`report`・`merge-fix`・`fix-gate`・`state-file` が状態を開く `_state_session` も、これまでの `default_max_rounds(False)` に代えて `legacy_max_rounds(False)` を渡す。既定は Task 5 で上がるので、`default_max_rounds` のままでは、旧版が旧い上限で回した判定待ちが移行で別の種類になる。理由は、設計書の「設定を変えて再開するとき」の 3 行目にある
 
 ### 異常系の処理
 
@@ -111,7 +111,7 @@ experimental/ndf/
 | `_with_defaults` | 秒と費用だけの設定で、3 つが既定で埋まる。契約の値と比べ、数をテストにリテラルで書かない | 3 つを書いた設定は書いた値のまま | — |
 | `_run_config` | 設計 PR で `design_rounds`、ほかで `code_rounds` が `max_rounds` に入る。`extension_rounds` が設定の値になる | `--max-rounds` ありで通常ラウンドは引数、延長ラウンドは設定 | `.ndf` がリンクのとき既定になり、警告が付く |
 | `_ready`（移行の上限） | `limits.code_rounds` に 2 を書いても、`_open_session` に渡る上限は設定の無いときと同じ | — | — |
-| `_ready`・`_state_session`（移行の結果） | 旧い設計 PR の第 3 ラウンドの判定待ちを持つ 11.0.54 までの状態を、`run`（設計 PR）と `report` の両方から移す。`default_max_rounds` を差し替えて上げても、移した判定待ちの種類と `last` は `legacy_max_rounds` で決めたもののままになる（`run` では最後のラウンド） | `--max-rounds` を渡した `run` は、これまでどおり引数の値で移す | — |
+| `_ready`・`_state_session`（移行の結果） | 旧い設計 PR の第 3 ラウンドの判定待ちを持つ 11.0.54 までの状態を、`run`（設計 PR）と `report` の両方から移す。`default_max_rounds` を差し替えて上げても、移した判定待ちの種類と `last` は `legacy_max_rounds` で決めたもののままになる。`run`（設計 PR、上限 3）から移すと最後のラウンド、`report`（上限 4）から移すと旧版と同じく上限 4 で決めたものになる | `--max-rounds` を渡した `run` は、これまでどおり引数の値で移す | — |
 
 ## ラウンドの計画と延長枠切れの停止（構成要素: `drive`・`rounds_decide`）
 
