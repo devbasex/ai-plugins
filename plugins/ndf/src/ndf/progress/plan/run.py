@@ -610,7 +610,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         skipped = _relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped
-    where = machine.place_of(spec)
+    where = machine.indexed_place(spec)
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
@@ -768,7 +768,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     got = go(seated=True)
     if not got.get("no_seat"):
         return got
-    where = machine.place_of(spec)
+    where = machine.indexed_place(spec)
     return _retry_without_seat(own, wrapper, where, False, go)
 
 

@@ -111,7 +111,7 @@ class PlanPlace(NamedTuple):
         return self.store_root is not None and self.db is not None
 
 
-def place_of(spec: Mapping[str, Any]) -> PlanPlace:
+def indexed_place(spec: Mapping[str, Any]) -> PlanPlace:
     """計画の起動の値から、マシンの計画の索引に書く所在（バージョン 2。保存先と認証情報を除いた接続先を持つ。#4044）。
 
     耐久ワークフローのプロセスの中で呼ぶので、相対の SQLite の URL は DB を開いたときと同じ作業ディレクトリから解ける。"""
