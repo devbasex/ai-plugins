@@ -438,6 +438,32 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
     assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
 
 
+def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, capsys, last_result):
+    configure(work, [suite("a")])
+    Path(work.args.causes_log).write_text('{"key": "x"}\n')
+    (work.logs / "passed.json").mkdir(parents=True)  # ファイルでないので書けない
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code != 0 and found["cause"]["kind"] == "precondition"
+    assert Path(work.args.causes_log).read_text() == '{"key": "x"}\n'
+
+
+def test_a_result_that_cannot_be_saved_removes_the_stamp_and_keeps_the_cause_log(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    Path(work.args.causes_log).write_text('{"key": "x"}\n')
+    saved = lint._save_result
+
+    def save(path: str, found: Any) -> None:
+        if found.get("status") == "ok":
+            raise OSError(28, "No space left on device", path)
+        saved(path, found)
+
+    monkeypatch.setattr(lint, "_save_result", save)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code != 0 and found["cause"]["kind"] == "precondition"
+    assert not (work.logs / "passed.json").exists() and Path(work.args.causes_log).exists()
+    assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
+
+
 def test_a_pass_whose_cause_log_cannot_be_removed_keeps_old_runs_and_leaves_no_stamp(work, capsys, last_result):
     configure(work, [suite("a")])
     run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t1")
@@ -518,8 +544,10 @@ def test_step_budget_is_the_whole_step_limit_minus_the_reserve(monkeypatch):
     assert lint.step_budget() == 0.0
 
 
-HERE = {"host": "h", "boot": "1700000000", "pid_ns": "pid:[1]"}
-OWNER = {**HERE, "start": "1700000100.000"}
+HERE = {"host": "h", "boot": "b0e1", "pid_ns": "pid:[1]", "clock": "ticks"}
+OWNER = {**HERE, "start": "12345"}
+WALL_HERE = {"host": "h", "boot": "1700000000", "pid_ns": "-", "clock": "wall"}
+WALL_OWNER = {**WALL_HERE, "start": "1700000100.000"}
 
 
 def test_sigterm_kills_the_running_group_without_grace_and_exits(tmp_path):
@@ -568,13 +596,19 @@ def probe_of(alive: bool = True, here: Optional[dict[str, str]] = HERE, start: O
     [
         (OWNER, probe_of(), "stop"),
         (OWNER, probe_of(start=None), "stop"),  # 先頭が終わり子孫だけが残る組
-        (OWNER, probe_of(start="1700000999.000"), "drop"),  # 番号が使い回された
+        (OWNER, probe_of(start="99999"), "drop"),  # 番号が使い回された
         (OWNER, probe_of(alive=False), "drop"),
-        (OWNER, probe_of(here={**HERE, "boot": "1800000000"}), "drop"),  # 再起動した
+        (OWNER, probe_of(here={**HERE, "boot": "other"}), "drop"),  # 再起動した
         (OWNER, probe_of(here={**HERE, "host": "other"}), "unknown"),
-        (OWNER, probe_of(here={**HERE, "pid_ns": "pid:[2]"}), "unknown"),
+        (OWNER, probe_of(alive=False, here={**HERE, "host": "other"}), "unknown"),  # 別のホストからは組を見られない
+        (OWNER, probe_of(alive=False, here={**HERE, "pid_ns": "pid:[2]"}), "unknown"),
         (None, probe_of(), "unknown"),  # 確かめる値の無い記録
         (OWNER, probe_of(here=None), "unknown"),
+        (OWNER, probe_of(here=WALL_HERE), "unknown"),  # 識別値の種類が違う
+        (WALL_OWNER, probe_of(here=WALL_HERE, start=WALL_OWNER["start"]), "stop"),
+        (WALL_OWNER, probe_of(here=WALL_HERE, start="1700000101.000"), "unknown"),  # 時計の補正で変わりうる
+        (WALL_OWNER, probe_of(here={**WALL_HERE, "boot": "1700000005"}), "unknown"),
+        (WALL_OWNER, probe_of(alive=False, here=WALL_HERE), "drop"),
     ],
 )
 def test_leftover_action(owner, probe, action):

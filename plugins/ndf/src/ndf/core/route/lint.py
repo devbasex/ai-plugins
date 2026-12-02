@@ -413,21 +413,50 @@ def _running_file(log_dir: Path) -> Path:
     return log_dir / RUNNING_FILE
 
 
-def machine_identity() -> Optional[dict[str, str]]:
-    """組の番号が意味を持つ範囲: ホスト名・OS の起動時刻・PID の名前空間（Linux 以外は名前空間が無いので `-`）。読めなければ None。"""
+# 識別値の種類。`ticks` は時計の補正で変わらない値（Linux の boot_id と `/proc/<pid>/stat` の起動からの clock tick）で、
+# 違えば別のものと決められる。`wall` は時計の補正で変わりうる値（psutil の boot_time と create_time。macOS など）で、
+# 同じなら同じものと見るが、違っても別のものとは決めない
+EXACT, WALL = "ticks", "wall"
+_PROC = Path("/proc")
+
+
+def _proc_line(path: Path) -> Optional[str]:
     try:
-        boot = f"{psutil.boot_time():.0f}"
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: 読めなければ、その値で確かめない
+        return None
+
+
+def _linux_start(pid: int) -> Optional[str]:
+    """`/proc/<pid>/stat` の 22 番目の欄（起動からの clock tick）。プロセスが無ければ None。"""
+    stat = _proc_line(_PROC / str(pid) / "stat")
+    fields = stat.rsplit(")", 1)[1].split() if stat is not None and ")" in stat else []
+    return fields[19] if len(fields) > 19 else None
+
+
+def machine_identity() -> Optional[dict[str, str]]:
+    """組の番号が意味を持つ範囲: ホスト名・OS の起動の識別値・PID の名前空間・識別値の種類（`clock`）。読めなければ None。
+
+    Linux は boot_id と PID の名前空間（`ticks`）。`/proc` の無い OS（macOS）は psutil の boot_time と名前空間 `-`（`wall`）。
+    """
+    host = socket.gethostname()
+    boot_id = _proc_line(_PROC / "sys/kernel/random/boot_id")
+    if boot_id:
+        try:
+            namespace = os.readlink(_PROC / "self/ns/pid")
+        except OSError:  # noqa: NDF401 ファイル: 名前空間を読めなければ範囲を決められない
+            return None
+        return {"host": host, "boot": boot_id, "pid_ns": namespace, "clock": EXACT}
+    try:
+        return {"host": host, "boot": f"{psutil.boot_time():.0f}", "pid_ns": "-", "clock": WALL}
     except (OSError, psutil.Error):  # noqa: NDF401 外部コマンド: OS の起動時刻を読めなければ確かめられない
         return None
-    try:
-        namespace = os.readlink("/proc/self/ns/pid")
-    except OSError:  # PID の名前空間の無い OS（macOS）か、読めない環境
-        namespace = "-"
-    return {"host": socket.gethostname(), "boot": boot, "pid_ns": namespace}
 
 
 def leader_start(pid: int) -> Optional[str]:
-    """プロセス `pid` の起動時刻（psutil の `create_time`。Linux と macOS で読める）。プロセスが無いか読めなければ None。"""
+    """プロセス `pid` の起動時刻。`/proc` があれば clock tick、無ければ psutil の create_time。プロセスが無ければ None。"""
+    if _proc_line(_PROC / "sys/kernel/random/boot_id"):  # `machine_identity` と同じ見分け方
+        return _linux_start(pid)
     try:
         return f"{psutil.Process(pid).create_time():.3f}"
     except (psutil.Error, OSError):  # noqa: NDF401 外部コマンド: プロセスが無いか読めない
@@ -452,21 +481,26 @@ class GroupProbe:
 def leftover_action(pgid: int, owner: object, probe: GroupProbe) -> str:
     """前の回の組 `pgid` をどうするか: `stop`（前の回の組と確かめた）・`drop`（前の回の組はもう無い）・`unknown`（確かめられない）。
 
-    POSIX では、組に成員が残る間はその番号を新しいプロセスの番号に使わない。そのため、先頭が終わって子孫だけが残る組も、
-    同じホスト・同じ起動・同じ PID の名前空間で成員が残っていれば前の回の組と分かる。先頭が生きていて起動時刻が違えば、
-    番号が使い回された（前の回の組はもう無い）。ホストか PID の名前空間が違えば、ここからは確かめられない。
+    1. 記録のホスト・PID の名前空間・識別値の種類が今と違えば、ここから組を見ても意味が無いので `unknown`
+    2. 同じ範囲で組に成員が残っていなければ `drop`
+    3. POSIX では、組に成員が残る間はその番号を新しいプロセスに使わない。OS の起動が同じで、先頭が終わって子孫だけが
+       残るか、先頭の起動時刻が同じなら `stop`
+    4. OS の起動か先頭の起動時刻が違うとき、時計の補正で変わらない値（`ticks`）なら `drop`、変わりうる値（`wall`）なら `unknown`
     """
-    if not probe.alive(pgid):
-        return "drop"
     here = probe.machine()
     if not isinstance(owner, Mapping) or here is None:
         return "unknown"
-    if owner.get("host") != here["host"] or owner.get("pid_ns") != here["pid_ns"]:
+    if any(owner.get(k) != here[k] for k in ("host", "pid_ns", "clock")):
         return "unknown"
+    if not probe.alive(pgid):
+        return "drop"
+    exact = here["clock"] == EXACT
     if owner.get("boot") != here["boot"]:
-        return "drop"  # 再起動した。前の回のプロセスは残っていない
+        return "drop" if exact else "unknown"
     start = probe.start(pgid)
-    return "stop" if start is None or start == owner.get("start") else "drop"
+    if start is None or start == owner.get("start"):
+        return "stop"
+    return "drop" if exact else "unknown"
 
 
 class Guard:
@@ -586,11 +620,27 @@ def _names_twice(suites: Sequence[scoped.LintSuite]) -> list[str]:
     return twice
 
 
+def _publish(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path, stamp: Optional[Callable[[], None]] = None) -> None:
+    """合格の記録（`stamp`）・`--result`・同じ原因の記録の削除を、この順に行う。
+
+    どれかに失敗したら、この回に書いた合格の記録と `--result` を消して例外を送る（呼び手が止まった結果を書く）。
+    同じ原因の記録は最後に消すので、合格の記録か結果を書けなかった回では残る。
+    """
+    try:
+        if stamp is not None:
+            stamp()
+        _save_result(a.result, found)
+        if found.get("status") == "ok":
+            clear_causes(causes_log)
+    except OSError:
+        written = [Path(a.result)] if stamp is None else [Path(a.log_dir) / STAMP_FILE, Path(a.result)]
+        for path in written:
+            _remove_quietly(path)
+        raise
+
+
 def _emit_lint(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path) -> int:
-    """`ok` の結果は同じ原因の記録を消してから `--result` へ書いて出す（後処理に失敗した回を合格として読ませない）。"""
-    if found.get("status") == "ok":
-        clear_causes(causes_log)
-    _save_result(a.result, found)
+    _publish(a, found, causes_log)
     return result.emit(found)
 
 
@@ -637,12 +687,9 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     found = verdict(ran, run_dir, timeout, clock() - start, unrun=unrun)
     ok = found["status"] == "ok"
     (run_dir / RESULT_COPY).write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
+    _publish(a, found, causes_log, lambda: write_stamp(log_dir, key, run_dir, ok=ok))
     if ok:
-        clear_causes(causes_log)  # 合格の記録と前の回の消去は、合格の後処理が済んでから
-    write_stamp(log_dir, key, run_dir, ok=ok)
-    if ok:
-        prune_runs(log_dir, [run_dir], limit=None)
-    _save_result(a.result, found)
+        prune_runs(log_dir, [run_dir], limit=None)  # 前の回の消去は、合格の後処理がすべて済んでから
     return result.emit(found)
 
 
@@ -681,9 +728,17 @@ def _os_failure(exc: OSError) -> dict[str, Any]:
 
 
 def _emit_stopped(a: argparse.Namespace, found: Mapping[str, Any]) -> int:
-    """止まった結果を `--result` へ書いて出す。書けなくても標準出力へは出す。"""
+    """止まった結果を `--result` へ書いて出す。書けなければ `--result` を消し（前の結果を読ませない）、標準出力へは出す。"""
     try:
         _save_result(a.result, found)
-    except OSError:  # noqa: S110 ファイル: 結果のファイルへ書けなくても、標準出力の結果で止まったことは伝わる
-        pass
+    except OSError:
+        _remove_quietly(Path(a.result))
     return result.emit(found)
+
+
+def _remove_quietly(path: Path) -> None:
+    """`path` を消す。消せなくても例外を送らない（後始末の中で元の失敗を隠さない）。"""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:  # noqa: S110 ファイル: 後始末で消せなくても、呼び手は止まった結果を出す
+        pass
