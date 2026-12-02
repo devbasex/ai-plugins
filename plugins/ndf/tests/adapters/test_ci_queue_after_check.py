@@ -1,7 +1,9 @@
-"""入れた後の確認（`ci_queue._after_check`）の振る舞いを固定する（I-001 の整理の前に足した）。
+"""入れた後の確認（`ci_queue._after_check`）の、通常のマージ経路のテストが扱わない条件を固定する。
 
-先行 PR の読み取り（`earlier_entries`）・記録の書き込み（`Publisher`）・自分の項目を外す操作（`dequeue_matched`）を偽物に差し替え、
-読み取りの失敗と、設定を変えうる先行 PR が見つかったときの 2 つの経路で、既存の記録の確認・外す・止まるかの判定を確かめる。
+先行 PR が現れたら `earlier-entry` を記録して外すこと、読み取りが失敗したら `read-failed` を記録して外し `transient` で止まること、
+外す要求が失敗した・別の項目だった・外した記録を書けなかったときの止まり方は、通常のマージ経路で `test_ci_cli_queue_self.py` が確かめる。
+ここでは先行 PR の読み取り（`earlier_entries`）・記録の書き込み（`Publisher`）・自分の項目を外す操作（`dequeue_matched`）を偽物に差し替え、
+先行項目の一覧が不完全なとき・既存の外した記録を使う／使わないとき・外す前にマージされた／既にキューに無かったときなどを確かめる。
 """
 
 from __future__ import annotations
@@ -101,8 +103,9 @@ def test_no_blocking_and_complete_does_nothing(patch) -> None:
 # --- 先行 PR を読めた: 設定を変えうる項目がある（earlier-entry） ---
 
 
-@pytest.mark.parametrize("earlier", [BLOCKED, Earlier((), True)], ids=["blocking", "incomplete"])
-def test_blocking_removes_self_and_returns_removed(patch, earlier: Earlier) -> None:
+def test_incomplete_earlier_list_removes_self_and_returns_removed(patch) -> None:
+    # 先行 PR が現れた場合（blocking）は、通常のマージ経路で test_ci_cli_queue_self.py が確かめる
+    earlier = Earlier((), True)
     fakes = patch(github_merge.REMOVED, earlier)
     checked = _check()
     assert checked.stop is None
@@ -137,37 +140,11 @@ def test_blocking_writes_record_when_existing_one_does_not_match(patch, records)
     assert fakes.comments == [_removal_body(merge_approval.REMOVED_EARLIER)]
 
 
-def test_blocking_removed_without_record_stops_with_next(patch) -> None:
-    fakes = patch(github_merge.REMOVED, BLOCKED, comment_fails=True)
-    checked = _check()
-    assert checked.removed is None and checked.stop is not None
-    stop = checked.stop
-    assert stop["cause"]["kind"] == "transient"
-    assert stop["outputs"] == {"dequeue": github_merge.REMOVED}
-    assert stop["next"]["argv"][1:] == list(ARGV)
-    assert "外した記録を書けなかったので入れ直していない" in stop["cause"]["detail"]
-    assert fakes.dequeues == [(NUMBER, APPROVAL, merge_approval.REMOVED_EARLIER, ENTRY_AT)]  # 書けなくても外す
-
-
 def test_blocking_removed_without_record_and_no_argv_has_no_next(patch) -> None:
+    # 記録を書けずに止まる場合の next は、通常のマージ経路で test_ci_cli_queue_self.py が確かめる。ここでは打ち直すコマンドが無いときだけ
     patch(github_merge.REMOVED, BLOCKED, comment_fails=True)
     checked = _check(argv=())
     assert checked.stop is not None and "next" not in checked.stop
-
-
-@pytest.mark.parametrize(
-    ("got", "text"),
-    [(github_merge.ENTRY_CHANGED, "結び付けた項目と違った"), (github_merge.DEQUEUE_FAILED, "自分の項目を外せなかった")],
-)
-def test_blocking_stops_when_removal_cannot_proceed(patch, got: str, text: str) -> None:
-    patch(got, BLOCKED)
-    checked = _check()
-    assert checked.removed is None and checked.stop is not None
-    assert checked.stop["cause"]["kind"] == "transient"
-    assert checked.stop["outputs"] == {"dequeue": got}
-    assert "next" not in checked.stop
-    assert text in checked.stop["cause"]["detail"]
-    assert "設定を変えうると分かったので、" in checked.stop["cause"]["detail"]
 
 
 @pytest.mark.parametrize("got", [github_merge.DEQUEUE_MERGED, github_merge.NOT_QUEUED])
@@ -183,20 +160,6 @@ def test_blocking_not_removed_ignores_record_failure(patch, got: str) -> None:
 
 
 # --- 先行 PR を読めなかった（read-failed） ---
-
-
-def test_read_failure_removes_self_and_stops_transient(patch) -> None:
-    fakes = patch(github_merge.REMOVED, READ_ERROR)
-    checked = _check()
-    assert checked.removed is None and checked.stop is not None
-    stop = checked.stop
-    assert stop["cause"]["kind"] == "transient"
-    assert stop["outputs"] == {"dequeue": github_merge.REMOVED}
-    assert "next" not in stop
-    assert f"入れた後の先行 PR の確認を読めず（{READ_ERROR}）、" in stop["cause"]["detail"]
-    assert "自分の項目をキューから外した（入れ直していない。打ち直せる）" in stop["cause"]["detail"]
-    assert fakes.comments == [_removal_body(merge_approval.REMOVED_READ_FAILED)]
-    assert fakes.dequeues == [(NUMBER, APPROVAL, merge_approval.REMOVED_READ_FAILED, ENTRY_AT)]
 
 
 def test_read_failure_reuses_existing_removal_record(patch) -> None:
@@ -223,17 +186,15 @@ def test_read_failure_without_record_still_stops_the_same(patch) -> None:
     assert fakes.dequeues == [(NUMBER, APPROVAL, merge_approval.REMOVED_READ_FAILED, ENTRY_AT)]
 
 
-@pytest.mark.parametrize(
-    ("got", "text"),
-    [(github_merge.ENTRY_CHANGED, "結び付けた項目と違った"), (github_merge.DEQUEUE_FAILED, "自分の項目を外せなかった")],
-)
-def test_read_failure_stops_when_removal_cannot_proceed(patch, got: str, text: str) -> None:
+def test_read_failure_stops_when_another_entry_was_answered(patch) -> None:
+    # 外す要求が失敗した場合（dequeue_failed）は、通常のマージ経路で test_ci_cli_queue_self.py が確かめる
+    got = github_merge.ENTRY_CHANGED
     patch(got, READ_ERROR)
     checked = _check()
     assert checked.stop is not None
     assert checked.stop["cause"]["kind"] == "transient"
     assert checked.stop["outputs"] == {"dequeue": got}
-    assert text in checked.stop["cause"]["detail"]
+    assert "結び付けた項目と違った" in checked.stop["cause"]["detail"]
     assert "入れた後の先行 PR の確認を読めず" in checked.stop["cause"]["detail"]
 
 

@@ -461,6 +461,8 @@ def test_5099_a_failed_read_after_enqueueing_takes_the_entry_out_with_a_read_fai
     hub.before_post = lambda h, body: setattr(h, "queue_read_fails", True) if merge_approval.ENTRY_MARK in body else None
     found = _run(hub, _waiting(hub, bound))
     assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+    assert "入れた後の先行 PR の確認を読めず" in found["cause"]["detail"] and "next" not in found
+    assert "自分の項目をキューから外した（入れ直していない。打ち直せる）" in found["cause"]["detail"]
     (removal,) = _marks(hub, merge_approval.REMOVAL_MARK)
     assert "理由: read-failed" in removal and hub.enqueued == [7]
     records = merge_approval.queue_records_of(hub.comments(7), hub.account_id)
@@ -807,6 +809,7 @@ def test_5099_a_removal_record_that_cannot_be_written_still_takes_the_entry_out_
     hub.failing_posts = (merge_approval.REMOVAL_MARK,)
     found = _run(hub, _waiting(hub, bound))
     assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "removed" and "next" in found
+    assert "外した記録を書けなかったので入れ直していない" in found["cause"]["detail"]
     assert hub.dequeued == [7] and not hub.pulls_of[7].queued and hub.enqueued == [7] and hub.merged == []
 
 
