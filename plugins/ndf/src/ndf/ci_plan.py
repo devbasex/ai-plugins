@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any, NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol, Sequence
 
 from ndf import ci_queue
 from ndf.adapters import github as github_mod
@@ -49,14 +49,21 @@ def stale(
 Expiry = ci_queue.Expiry
 
 
-def expire_entry(hub: GitHub, pull: Pull, approval: int, why: str, held: ci_queue.Held = ci_queue.Held()) -> Expiry:
+def expire_entry(
+    hub: GitHub,
+    pull: Pull,
+    approval: int,
+    why: str,
+    held: ci_queue.Held = ci_queue.Held(),
+    seen: Optional[Sequence[github_mod.Authored]] = None,
+) -> Expiry:
     """承認が失効した PR の項目を、結び付けを確かめて外し、外した結果を返す（失効を見つける 3 つの経路が共有する）。
 
     PR がキューに無ければ外さず `not_queued`。今の項目が今の有効な別の承認に結び付いていれば（新しい承認で投入された項目）外さず
     `superseded`。`held.entry_at`（監視を始めた項目の追加時刻）があれば、今の項目の追加時刻が同じときだけ外し、違えば `entry_changed`。
     `held.oid` は今のマージ先の設定のバージョン。`stale` は、承認の取り直しへ進んでよい結果（外せた・キューに無い・別の承認の項目）の
-    ときだけ真。"""
-    return ci_queue.expiry_of(ci_queue.release_hold(hub, pull, approval, held, why))
+    ときだけ真。`seen` は呼び手が読み済みのコメントの一覧（あれば読み直さない。無く、読み直せなければ外さずに `failed`）。"""
+    return ci_queue.expiry_of(ci_queue.release_hold(hub, pull, approval, held, why, seen))
 
 
 def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Optional[Expiry]:
@@ -74,13 +81,25 @@ def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -
     return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
 
 
-def stopped_by_expiry(stopped: dict, found: Optional[Expiry]) -> dict:
+def _retry_of(args: argparse.Namespace, found: Expiry) -> dict:
+    """外せていない結果（打ち直すと外す操作をやり直す）の `next`: 同じ `ndf ci merge` の引数。外せた・引数が無ければ空。"""
+    argv = getattr(args, "argv", None)
+    return {} if found.stale or not argv else {"next": result.command(ci_queue.TOOL, *argv)}
+
+
+def stopped_by_expiry(args: argparse.Namespace, stopped: dict, found: Optional[Expiry]) -> dict:
     """承認の取り直しで止まる結果 `stopped` を、外した結果 `found` で止め方を分けた結果にする（外せたときだけ `approval_stale`）。"""
     if found is None or stopped["cause"]["kind"] != merge_approval.STALE_KIND:
         return stopped
     kind, detail = ci_queue.expiry_stop(stopped["cause"]["detail"], found)
     again = result.stopped(
-        ci_queue.TOOL, kind, detail, instance=stopped["cause"]["instance"], items=stopped["items"], metrics=stopped["metrics"]
+        ci_queue.TOOL,
+        kind,
+        detail,
+        instance=stopped["cause"]["instance"],
+        items=stopped["items"],
+        metrics=stopped["metrics"],
+        **_retry_of(args, found),
     )
     return {**again, "outputs": {"dequeue": found.dequeue}}
 
@@ -121,9 +140,9 @@ def bound_check(
     if not (pull.queued or pair.pull.in_queue):
         return stale(target, detail)
     mine = args.approval if args.approval is not None else 0
-    held = expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid))
+    held = expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), seen)
     kind, text = ci_queue.expiry_stop(detail, held)
-    return {**stale(target, text, kind=kind), "outputs": {"dequeue": held.dequeue}}
+    return {**stale(target, text, kind=kind), **_retry_of(args, held), "outputs": {"dequeue": held.dequeue}}
 
 
 class Plan(NamedTuple):

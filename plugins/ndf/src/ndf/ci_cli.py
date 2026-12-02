@@ -755,7 +755,7 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
     落ちれば止まる結果。通れば None。"""
     stopped = _held_mismatch(args, pull, target)
     if stopped is not None:
-        return ci_plan.stopped_by_expiry(stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
+        return ci_plan.stopped_by_expiry(args, stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
     return _failed_checks(args, hub, pull)
 
 
