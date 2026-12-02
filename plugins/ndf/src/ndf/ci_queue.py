@@ -190,6 +190,8 @@ class _Enqueuer:
 
     def __init__(self, w: Waiting, turn: int, kind: str = "", method: str = "") -> None:
         self.w, self.turn, self.kind, self.method = w, turn, kind, method
+        # 追加の要求を送ると決めて None を返したか。偽のままなら、この実行は投入を送っておらず、返った追加時刻は既にキューにあった項目のもの
+        self.sent = False
 
     def __call__(self) -> Optional[MergeOutcome]:
         w, head = self.w, self.w.pull.head_sha
@@ -207,6 +209,12 @@ class _Enqueuer:
             return MergeOutcome(False, _OTHER, f"#{w.pull.number} は同じ承認の別のコマンドがキューへ追加する", head)
         counted = [e.comment_id for e in merge_approval.counted_enqueue_records(records, w.bound.approval)][: 1 + requeue_limit()]
         if self.kind == merge_approval.KIND_AFTER_EARLIER or mine in counted:
+            # 記録の書き込みと読み取りの間に期限を過ぎたら、送らない。書いた記録は追加の 1 回として残る（順番と上限は記録の数で決まるため）
+            if w.deadline is not None and clock() >= w.deadline:
+                return MergeOutcome(
+                    False, _DEADLINE, f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった", head
+                )
+            self.sent = True
             return None
         return MergeOutcome(False, _LIMIT, f"#{w.pull.number} は同じ承認でキューへの再投入の上限に当たった（追加しない）", head)
 
@@ -275,7 +283,8 @@ def _put_in_queue(w: Waiting, records: merge_approval.QueueRecords, kind: str = 
     if refused is not None:
         return AfterEnqueue(None, refused)
     turn = len(merge_approval.valid_enqueues(records, w.bound.approval))
-    outcome = w.send(_Enqueuer(w, turn, kind, method))
+    enqueuer = _Enqueuer(w, turn, kind, method)
+    outcome = w.send(enqueuer)
     unsent = _unsent(w, outcome)
     if unsent is not None:
         return AfterEnqueue(None, unsent)
@@ -288,9 +297,10 @@ def _put_in_queue(w: Waiting, records: merge_approval.QueueRecords, kind: str = 
         return AfterEnqueue(None, w.finish(outcome))
     if w.route == merge_method.SELF:
         # 投入結果と項目の対応を確かめられない項目は、結び付けも除外もしない（別の実行や利用者の項目を自分の承認にしない）
-        if entry_at is None or (outcome.kind == _OTHER and not _owned(w, entry_at)):
+        # この実行が投入を送っていない（別のコマンドの追加、または送る前から既にあった項目）なら、同じ承認の結び付けを確かめてから監視する
+        if entry_at is None or (not enqueuer.sent and not _owned(w, entry_at, outcome.kind == _OTHER)):
             return AfterEnqueue(None, _untraceable(w))
-        if outcome.kind == _OTHER:
+        if not enqueuer.sent:
             return _after_binding(w, entry_at)
     if not _bind(w, entry_at) and w.route == merge_method.SELF:
         return AfterEnqueue(entry_at, _unbound_entry(w, entry_at))
@@ -334,11 +344,13 @@ def _stale_after_release(w: Waiting, detail: str, got: str) -> dict:
     return stale(w, detail, got)
 
 
-def _owned(w: Waiting, entry_at: str) -> bool:
+def _owned(w: Waiting, entry_at: str, wait: bool) -> bool:
     """同じ承認の別のコマンドが追加した項目（追加時刻 `entry_at`）に、別のコマンドが同じ承認の結び付けを書いたと、待つ間に確かめられるか。
 
-    結び付けが無い・別の承認の項目は、投入した実行を特定できないので、自分の項目とみなさない。"""
-    until = _until_deadline(w, clock() + float(limits.value(RETRY, "binding_seconds")))
+    結び付けが無い・別の承認の項目は、投入した実行を特定できないので、自分の項目とみなさない。`wait` が偽なら（送る前から既にあった項目。
+    これから結び付ける実行はいない）読み取りは 1 回で、真なら（同時実行に負けた。勝った実行が結び付ける）結び付けが見えるまで読み直す。"""
+    window = float(limits.value(RETRY, "binding_seconds")) if wait else 0.0
+    until = _until_deadline(w, clock() + window)
     found, _ = poll(
         lambda: merge_approval.entry_binding(_queue_records(w)[1], entry_at),
         lambda e: e is not None,
