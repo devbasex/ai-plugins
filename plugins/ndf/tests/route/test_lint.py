@@ -438,6 +438,16 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
     assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
 
 
+def test_a_pass_whose_cause_log_cannot_be_removed_keeps_old_runs_and_leaves_no_stamp(work, capsys, last_result):
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t1")
+    Path(work.args.causes_log).unlink(missing_ok=True)
+    Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t2")
+    assert code != 0 and found["cause"]["kind"] == "precondition"
+    assert (work.logs / "001").exists() and not (work.logs / "passed.json").exists()
+
+
 def test_the_subcommand_is_wired_with_three_required_options(work, capsys, last_result):
     assert route.main(["lint"]) != 0  # 引数の誤りは使い方の誤りとして終わる
     configure(work, [])
@@ -508,7 +518,8 @@ def test_step_budget_is_the_whole_step_limit_minus_the_reserve(monkeypatch):
     assert lint.step_budget() == 0.0
 
 
-OWNER = {"host": "h", "boot_id": "b", "pid_ns": "pid:[1]", "start": "100"}
+HERE = {"host": "h", "boot": "1700000000", "pid_ns": "pid:[1]"}
+OWNER = {**HERE, "start": "1700000100.000"}
 
 
 def test_sigterm_kills_the_running_group_without_grace_and_exits(tmp_path):
@@ -538,28 +549,59 @@ def test_sigterm_while_waiting_for_a_slot_exits_after_the_runner_returns(work, c
     configure(work, [suite("a")])
 
     def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> Any:
+        assert kwargs["launch"].interrupted() is False
         signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # 起動の前に受けた
-        return subprocess.CompletedProcess(command, 0, "", "")
+        assert kwargs["launch"].interrupted() is True  # スロットの待ちを抜け、子を作らない
+        raise KeyboardInterrupt
 
     with pytest.raises(SystemExit):
         lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
     assert not Path(work.args.result).exists()
 
 
-def test_a_leftover_group_is_stopped_only_when_it_is_the_group_the_last_run_started(tmp_path):
+def probe_of(alive: bool = True, here: Optional[dict[str, str]] = HERE, start: Optional[str] = OWNER["start"]) -> lint.GroupProbe:
+    return lint.GroupProbe(alive=lambda _p: alive, machine=lambda: here, start=lambda _p: start)
+
+
+@pytest.mark.parametrize(
+    ("owner", "probe", "action"),
+    [
+        (OWNER, probe_of(), "stop"),
+        (OWNER, probe_of(start=None), "stop"),  # 先頭が終わり子孫だけが残る組
+        (OWNER, probe_of(start="1700000999.000"), "drop"),  # 番号が使い回された
+        (OWNER, probe_of(alive=False), "drop"),
+        (OWNER, probe_of(here={**HERE, "boot": "1800000000"}), "drop"),  # 再起動した
+        (OWNER, probe_of(here={**HERE, "host": "other"}), "unknown"),
+        (OWNER, probe_of(here={**HERE, "pid_ns": "pid:[2]"}), "unknown"),
+        (None, probe_of(), "unknown"),  # 確かめる値の無い記録
+        (OWNER, probe_of(here=None), "unknown"),
+    ],
+)
+def test_leftover_action(owner, probe, action):
+    assert lint.leftover_action(4242, owner, probe) == action
+
+
+def test_a_leftover_group_is_stopped_when_confirmed_and_kept_when_it_cannot_be(tmp_path):
     stopped: list[int] = []
-    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))
-    assert stopped == [4242] and not (tmp_path / "running.json").exists()
-    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))  # 無ければ何もしない
-    assert stopped == [4242]
-    for now in ({**OWNER, "start": "999"}, {**OWNER, "host": "other"}, {**OWNER, "pid_ns": "pid:[2]"}, None):
-        (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
-        lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p, now=now: now)
-        assert stopped == [4242] and not (tmp_path / "running.json").exists()
-    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242}))  # 確かめる値が無い記録
-    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))
-    assert stopped == [4242]
+    running = tmp_path / "running.json"
+    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
+    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None
+    assert stopped == [4242] and not running.exists()
+    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of()) is None  # 無ければ何もしない
+    running.write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
+    assert lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of(alive=False)) is None
+    assert stopped == [4242] and not running.exists()
+    running.write_text(json.dumps({"pgid": 4242}))
+    note = lint.stop_leftover(tmp_path, stop=stopped.append, probe=probe_of())
+    assert note is not None and "4242" in note and stopped == [4242] and running.exists()
+
+
+def test_an_unconfirmed_leftover_stops_the_command_without_running_suites(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    monkeypatch.setattr(lint, "stop_leftover", lambda _log_dir: "確かめられない")
+    script = Script(Clock(), {})
+    code, found = run(work, script, capsys, last_result)
+    assert code != 0 and found["cause"]["kind"] == "precondition" and script.calls == []
 
 
 def test_a_leftover_suite_is_checked_even_when_no_lint_suite_is_left(work, monkeypatch, capsys, last_result):

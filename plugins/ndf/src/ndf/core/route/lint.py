@@ -11,7 +11,7 @@
 - `ok` の回は合格の記録（`passed.json`: 木の id・上限・suite の並びと回のディレクトリ）を残す。作業場所に未コミットの変更が無く、
   キーが同じなら、suite を打たずに合格の回の結果を使う（決定 8）。
 - SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に、
-  ホスト・起動の識別値・PID の名前空間・組の先頭の起動時刻が記録と合うときだけ止める。
+  ホスト・OS の起動時刻・PID の名前空間・組の先頭の起動時刻で前の回の組と確かめたときだけ止める。確かめられなければ止まる。
 - suite の出力・コマンドは、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録はコマンドのハッシュを持つ。
 
 結果 JSON を標準出力へ 1 行で出す。
@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
+import psutil
+
 from ndf import cli, process_group
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.run_log import redact_output
@@ -54,7 +56,7 @@ RESULT_COPY = "lint.json"
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
-# 組の先頭のプロセスを確かめる値（ホスト・起動の識別値・PID の名前空間・起動時刻）。確かめられなければ None
+# 組の先頭のプロセスを確かめる値（ホスト・OS の起動時刻・PID の名前空間・先頭の起動時刻）。確かめられなければ None
 Identify = Callable[[int], Optional[dict[str, str]]]
 
 
@@ -411,32 +413,60 @@ def _running_file(log_dir: Path) -> Path:
     return log_dir / RUNNING_FILE
 
 
-def _proc_text(path: str) -> Optional[str]:
+def machine_identity() -> Optional[dict[str, str]]:
+    """組の番号が意味を持つ範囲: ホスト名・OS の起動時刻・PID の名前空間（Linux 以外は名前空間が無いので `-`）。読めなければ None。"""
     try:
-        return Path(path).read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: 読めなければ確かめられないとして扱う
+        boot = f"{psutil.boot_time():.0f}"
+    except (OSError, psutil.Error):  # noqa: NDF401 外部コマンド: OS の起動時刻を読めなければ確かめられない
         return None
+    try:
+        namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:  # PID の名前空間の無い OS（macOS）か、読めない環境
+        namespace = "-"
+    return {"host": socket.gethostname(), "boot": boot, "pid_ns": namespace}
 
 
-def _start_ticks(pid: int) -> Optional[str]:
-    """`/proc/<pid>/stat` の起動時刻（22 番目の欄。起動からの clock tick）。読めなければ None。"""
-    stat = _proc_text(f"/proc/{pid}/stat")
-    if stat is None or ")" not in stat:
+def leader_start(pid: int) -> Optional[str]:
+    """プロセス `pid` の起動時刻（psutil の `create_time`。Linux と macOS で読める）。プロセスが無いか読めなければ None。"""
+    try:
+        return f"{psutil.Process(pid).create_time():.3f}"
+    except (psutil.Error, OSError):  # noqa: NDF401 外部コマンド: プロセスが無いか読めない
         return None
-    fields = stat.rsplit(")", 1)[1].split()
-    return fields[19] if len(fields) > 19 else None
 
 
 def process_identity(pid: int) -> Optional[dict[str, str]]:
-    """プロセス `pid` を同じものと確かめる値: ホスト名・起動の識別値（boot_id）・PID の名前空間・起動時刻。1 つでも読めなければ None。"""
-    try:
-        namespace = os.readlink("/proc/self/ns/pid")
-    except OSError:  # noqa: NDF401 ファイル: 名前空間を読めない環境では確かめられない
-        return None
-    boot_id, start = _proc_text("/proc/sys/kernel/random/boot_id"), _start_ticks(pid)
-    if not boot_id or not start:
-        return None
-    return {"host": socket.gethostname(), "boot_id": boot_id, "pid_ns": namespace, "start": start}
+    """組の先頭 `pid` を後で同じものと確かめる値: `machine_identity` と先頭の起動時刻。1 つでも読めなければ None。"""
+    here, start = machine_identity(), leader_start(pid)
+    return {**here, "start": start} if here is not None and start is not None else None
+
+
+@dataclass(frozen=True)
+class GroupProbe:
+    """残った組を確かめる関数: 組に成員が残るか・今の `machine_identity`・先頭の起動時刻。テストが差し替える。"""
+
+    alive: Callable[[int], bool] = process_group.group_alive
+    machine: Callable[[], Optional[dict[str, str]]] = machine_identity
+    start: Callable[[int], Optional[str]] = leader_start
+
+
+def leftover_action(pgid: int, owner: object, probe: GroupProbe) -> str:
+    """前の回の組 `pgid` をどうするか: `stop`（前の回の組と確かめた）・`drop`（前の回の組はもう無い）・`unknown`（確かめられない）。
+
+    POSIX では、組に成員が残る間はその番号を新しいプロセスの番号に使わない。そのため、先頭が終わって子孫だけが残る組も、
+    同じホスト・同じ起動・同じ PID の名前空間で成員が残っていれば前の回の組と分かる。先頭が生きていて起動時刻が違えば、
+    番号が使い回された（前の回の組はもう無い）。ホストか PID の名前空間が違えば、ここからは確かめられない。
+    """
+    if not probe.alive(pgid):
+        return "drop"
+    here = probe.machine()
+    if not isinstance(owner, Mapping) or here is None:
+        return "unknown"
+    if owner.get("host") != here["host"] or owner.get("pid_ns") != here["pid_ns"]:
+        return "unknown"
+    if owner.get("boot") != here["boot"]:
+        return "drop"  # 再起動した。前の回のプロセスは残っていない
+    start = probe.start(pgid)
+    return "stop" if start is None or start == owner.get("start") else "drop"
 
 
 class Guard:
@@ -494,22 +524,32 @@ def stop_on_sigterm(
             signal.signal(signal.SIGTERM, previous)
 
 
-def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None, identify: Identify = process_identity) -> None:
+def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None, probe: GroupProbe = GroupProbe()) -> Optional[str]:
     """前の回が残した `running.json` の組を、前の回が起動した組と確かめられたときだけ止めてからファイルを消す。
 
-    組の番号はホスト・PID の名前空間をまたいで一意でなく、使い回されもする。記録したホスト・起動の識別値・PID の名前空間・
-    組の先頭の起動時刻が今のものと同じときだけ止める（別のジョブを止めない）。`stop` を省けば `process_group.stop_detached_group`。
+    組の番号はホスト・PID の名前空間をまたいで一意でなく、使い回されもする（`leftover_action`）。前の回の組がもう無ければ
+    ファイルだけを消す。確かめられないときは止めずにファイルを残し、利用者に確かめてもらう文を返す（ほかは None）。
+    `stop` を省けば `process_group.stop_detached_group`。
     """
-    found = _load_mapping(_running_file(log_dir))
+    path = _running_file(log_dir)
+    found = _load_mapping(path)
     pgid = found.get("pgid") if found is not None else None
-    recorded = found.get("group_owner") if found is not None else None
-    if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1 and isinstance(recorded, Mapping) and recorded:
-        if identify(pgid) == dict(recorded):
-            if stop is None:
-                process_group.stop_detached_group(pgid)
-            else:
-                stop(pgid)
-    _running_file(log_dir).unlink(missing_ok=True)
+    if not isinstance(pgid, int) or isinstance(pgid, bool) or pgid <= 1:
+        path.unlink(missing_ok=True)
+        return None
+    action = leftover_action(pgid, found.get("group_owner") if found is not None else None, probe)
+    if action == "unknown":
+        return (
+            f"前の回の静的解析の suite（プロセスの組 {pgid}）が動いているかもしれないが、前の回が起動したものか確かめられない"
+            f"（別のホストか PID の名前空間で起動したか、記録が古い）。止まっていることを確かめてから {path} を消して打ち直す"
+        )
+    if action == "stop":
+        if stop is None:
+            process_group.stop_detached_group(pgid)
+        else:
+            stop(pgid)
+    path.unlink(missing_ok=True)
+    return None
 
 
 def _with_tracking(runner: Runner, guard: Guard, log_dir: Path) -> Runner:
@@ -518,12 +558,13 @@ def _with_tracking(runner: Runner, guard: Guard, log_dir: Path) -> Runner:
     def run(command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         guard.pgid, guard.spawning = None, True
         try:
-            return runner(command, cwd, timeout, launch=slots.Launch(on_start=guard.track, count_wait=True), **kwargs)
+            launch = slots.Launch(on_start=guard.track, count_wait=True, interrupted=lambda: guard.pending is not None)
+            return runner(command, cwd, timeout, launch=launch, **kwargs)
         finally:
             guard.pgid, guard.spawning = None, False
             _running_file(log_dir).unlink(missing_ok=True)
             if guard.pending is not None:
-                raise SystemExit(128 + guard.pending)  # 起動の前（スロットの待ち）に受けた SIGTERM
+                raise SystemExit(128 + guard.pending)  # 起動の前（スロットの待ち）に受けた SIGTERM。待ちは中断で抜ける
 
     return run
 
@@ -569,7 +610,9 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     suites = scoped.lint_suites(test)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
+    unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
+    if unsure is not None:
+        return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
     twice = _names_twice(suites)
     if twice:
         return _emit_lint(a, result.stopped(TOOL, "invalid", f"静的解析の suite の名前が重なっている: {', '.join(twice)}"), causes_log)
@@ -594,10 +637,13 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     found = verdict(ran, run_dir, timeout, clock() - start, unrun=unrun)
     ok = found["status"] == "ok"
     (run_dir / RESULT_COPY).write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
+    if ok:
+        clear_causes(causes_log)  # 合格の記録と前の回の消去は、合格の後処理が済んでから
     write_stamp(log_dir, key, run_dir, ok=ok)
     if ok:
         prune_runs(log_dir, [run_dir], limit=None)
-    return _emit_lint(a, found, causes_log)
+    _save_result(a.result, found)
+    return result.emit(found)
 
 
 def cmd_lint(

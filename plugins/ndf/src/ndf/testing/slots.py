@@ -538,11 +538,13 @@ class Launch:
     """`run_command` の起動の周りの指定（#5007）。
 
     `on_start` は起動した直後の `Popen` を渡して呼ぶ（外から組を止める呼び手が組の番号を書き留める）。`count_wait` が真なら、
-    上限をスロットの待ちも含めて呼んだ時から数え、待ちで使い切れば子を起動せずに時間切れにする。
+    上限をスロットの待ちも含めて呼んだ時から数え、待ちで使い切れば子を起動せずに時間切れにする。`interrupted` が真を返したら、
+    スロット・メモリの待ちを抜け（`GateOptions.interrupted`）、子を作る直前にも確かめて、起動せずに `KeyboardInterrupt` を送る。
     """
 
     on_start: Callable[[subprocess.Popen[str]], None] | None = None
     count_wait: bool = False
+    interrupted: Callable[[], bool] | None = None
 
 
 def run_command(
@@ -565,7 +567,10 @@ def run_command(
     """
     launch = launch or Launch()
     ends = time.monotonic() + timeout if launch.count_wait else None
-    with gate(command, cwd, options=GateOptions(suites=suites)) as held:
+    stopping = launch.interrupted or (lambda: False)
+    with gate(command, cwd, options=GateOptions(suites=suites, interrupted=stopping)) as held:
+        if stopping():
+            raise KeyboardInterrupt  # 待ちの後、子を作る前に中断を受けていた
         left = timeout if ends is None else ends - time.monotonic()
         if left <= 0:
             raise subprocess.TimeoutExpired(command, timeout, output="", stderr="")

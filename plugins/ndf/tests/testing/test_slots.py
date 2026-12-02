@@ -136,6 +136,7 @@ def _fake_launch(monkeypatch: pytest.MonkeyPatch, waited: float) -> dict[str, An
 
     @contextlib.contextmanager
     def fake_gate(command: Any, cwd: Path, *, options: Any = None):
+        seen["interrupted"] = options.interrupted
         clock[0] += waited
         yield slots.Held()
 
@@ -153,7 +154,15 @@ def test_run_command_counts_the_slot_wait_when_asked_and_starts_nothing_once_it_
     seen = _fake_launch(monkeypatch, 30.0)
     with pytest.raises(subprocess.TimeoutExpired):
         slots.run_command("lint", tmp_path, 30, suites=[], launch=slots.Launch(count_wait=True))
-    assert seen == {}
+    assert "kwargs" not in seen
+
+
+def test_run_command_passes_the_interruption_to_the_wait_and_starts_nothing_once_interrupted(tmp_path, monkeypatch):
+    seen = _fake_launch(monkeypatch, 0.0)
+    stop = lambda: True  # noqa: E731
+    with pytest.raises(KeyboardInterrupt):
+        slots.run_command("lint", tmp_path, 30, suites=[], launch=slots.Launch(interrupted=stop))
+    assert seen["interrupted"] is stop and "kwargs" not in seen
 
 
 def test_run_command_counts_from_the_slot_by_default_and_reads_undecodable_output_with_replacements(tmp_path, monkeypatch):
