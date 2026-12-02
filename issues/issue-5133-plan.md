@@ -78,7 +78,7 @@
 
 ### Task 7: hook が止めるときに、対象を付けた `ndf ci merge` を案内する
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/strict.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/hooks/test_strict.py`
-- **変更内容:** 詳細設計書の「hook の案内」のとおり。止める判定は変えず、止める理由を `_guide` の案内（`ndf ci merge --repo <マージ先> --pr <番号>` か `--pr-head <ブランチ名>`。同じ操作だと確かめられないときはコマンドを示さない）にする。git は起動しない
+- **変更内容:** 詳細設計書の「hook の案内」のとおり。止める判定は変えず、止める理由を `_guide` の案内（`ndf ci merge --repo <マージ先> --pr <番号>` か `--pr-head <ブランチ名>`。元のマージの方式は `--method` に引き継ぐ。自動マージの解除（`--disable-auto`）など `ndf ci merge` で表せない指定があるときと、同じ操作だと確かめられないときはコマンドを示さない）にする。git は起動しない
 - **満たす受け入れ条件:** 1・2・3・6・7
 - **進め方:** 失敗するテスト（番号・ブランチ名・対象を省いた呼び出しの案内・別ホストと `$SHA` ではコマンドを示さない・detached では対象を求める）→ 通す最小実装 → 整理
 
