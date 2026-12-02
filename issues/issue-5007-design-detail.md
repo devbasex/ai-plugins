@@ -56,7 +56,7 @@ plugins/ndf/
 | `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits`、`ndf.adapters.git` | モジュール `ndf.core.route.lint`、型 `Ran`・`Key`・`Reused` | 新設: `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`prune_runs`・`verdict`・`reused_result`・`clear_causes`・`stop_on_sigterm`・`stop_leftover` |
 | `src/ndf/core/route/__init__.py` | 変更 | プランを組み、`ndf route` のサブコマンドを受ける | `lint`・`ndf.testing.scoped`・`declared` | モジュール `ndf.core.route` | 新設: 定数 `LINT_STEPS`・`RESTART_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）・`restart_step`。変更: `expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan`・`_parser` |
 | `src/ndf/core/route/repeat.py` | 変更 | 同じ原因のキーを作り、続いた回数を数える | `local_tests` | モジュール `ndf.core.route.repeat` | 新設: `_failed_suites`。変更: `cause_key` |
-| `src/ndf/testing/scoped.py` | 変更 | 設定の suite からコマンドを選ぶ | `weight` | モジュール `ndf.testing.scoped`、型 `LintSuite` | 新設: `lint_suites` |
+| `src/ndf/testing/scoped.py` | 変更 | 設定の suite からコマンドを選ぶ | `weight` | モジュール `ndf.testing.scoped`、型 `LintSuite` | 新設: `lint_suites`（`test.lint_ci_only_suites` に名前のある suite を除く。決定 9） |
 | `src/ndf/testing/means.py` | 変更 | 設定の値を読む純粋な関数を置く | `scoped`・`weight` | モジュール `ndf.testing.means` | 新設: `lint_suite_seconds`・`lint_advisory_suites` |
 | `src/ndf/testing/slots.py` | 変更 | 重いコマンドをスロットの下で打つ | — | モジュール `ndf.testing.slots` | 変更: `run_command` に省略可の引数 `on_start`（起動した直後の `Popen` を渡して呼ぶ。既定は None） |
 | `src/ndf/contracts/worker_kinds.py` | 変更 | プランを組む値（`values.json`）を読み書きする | `worker_paths` | モジュール `ndf.contracts.worker_kinds` | 新設: 定数 `OPTIONAL_FLAGS`。変更: `write_values`・`values_of`・`plan_values`・`plan_values_error`・`hand_plan_values` |
@@ -74,7 +74,7 @@ plugins/ndf/
 | `contracts/causes/check_timeout.json` | 新設 | 停止理由の種類 `check_timeout` | — | — | — |
 | `contracts/schemas/io/route.result.schema.json` | 変更 | `ndf route` の結果 JSON の形に、`lint_run` の項目と静的解析の計測値を足す（下の「結果 JSON のスキーマに足すもの」） | — | — | — |
 | `contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md` | 変更（生成物） | `ndf route` の引数の形とサブコマンドの一覧。手で書かず、`_parser` と結果のスキーマを直した後に `ndf check --write-spec` で作り直す | `_parser`・`route.result.schema.json` | — | — |
-| `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds` と `test.lint_advisory_suites` を足す | — | — | — |
+| `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds`・`test.lint_advisory_suites`・`test.lint_ci_only_suites` を足す | — | — | — |
 | `skills/development-workflow/schemas/project.schema.json` | 変更 | 上の行のコピー（`scripts/check-ndf-contracts.py` の `SCHEMA_COPIES` が 1 バイトの違いも落とす） | — | — | — |
 | `contracts/version.json` | 変更 | コントラクトのバージョンを 1 つ上げ、指紋の行を足す（停止理由の種類を足すため） | — | — | — |
 | `contracts/domains/launch-experiments.json` | 変更 | 工程 `fix` の作業の並びに `lint-fix` を足す | — | — | — |
@@ -304,7 +304,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `lint_suites` | `src/ndf/testing/scoped.py` | 新設 | `lint_suites(test: Mapping[str, Any]) -> list[LintSuite]` | 設定の `test` のセクションから、`kind` が `lint` で `name` と `command` が空でない文字列の suite を設定の順に返す |
+| `lint_suites` | `src/ndf/testing/scoped.py` | 新設 | `lint_suites(test: Mapping[str, Any]) -> list[LintSuite]` | 設定の `test` のセクションから、`kind` が `lint` で `name` と `command` が空でない文字列の suite を設定の順に返す。同じセクションの `lint_ci_only_suites`（空でない文字列の名前の並び。無いか並びでなければ空）に名前のある suite は返さない（決定 9）。`test.lint_advisory_suites` にも名前があっても返さない |
 
 - `lint_suites`
   - 事後条件: `scope_command` は読まない（決定 2）。`kind` を省いた suite と `kind: test` の suite は含まない（`weight.is_test_suite` の逆）。形の違う要素は読まない
@@ -313,7 +313,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `lint_suites` | 形の違う値 | `suites` が並びでない・要素が辞書でない・`name` か `command` が文字列でない | 関数の中の型の確かめ | 既定値で続ける（その要素を読まない） | 出さない。設定の形の確かめは `project.schema.json` が持つ | 副作用が無いので、何度呼んでも同じ |
+| `lint_suites` | 形の違う値 | `suites` か `lint_ci_only_suites` が並びでない・要素が辞書でない・`name` か `command` が文字列でない・`lint_ci_only_suites` の要素が文字列でない | 関数の中の型の確かめ | 既定値で続ける（その要素を読まない） | 出さない。設定の形の確かめは `project.schema.json` が持つ | 副作用が無いので、何度呼んでも同じ |
 
 ### 内部のデータと定数
 
@@ -331,7 +331,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `lint_suites` | `kind: lint` の suite だけを設定の順に返す | `kind` を省いた suite を含めない。`suites` が無い・空で空の並び | `command` が無い要素、辞書でない要素を読まない |
+| `lint_suites` | `kind: lint` の suite だけを設定の順に返す。`lint_ci_only_suites` に挙げた suite を返さない | `kind` を省いた suite を含めない。`suites` が無い・空で空の並び。挙げた suite だけが `kind: lint` なら空の並び。`lint_ci_only_suites` が無い・並びでないとき、すべての `kind: lint` の suite を返す | `command` が無い要素、辞書でない要素を読まない |
 
 ## suite 1 本ごとの上限と止めない suite の読み方（`ndf.testing.means`）と設定の形
 
@@ -359,6 +359,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、そのコピーの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
 | `test.lint_advisory_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる」 | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析が push を止める） |
+| `test.lint_ci_only_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「push の前に手元で打たず、CI だけで確かめる静的解析の suite の名前（#5007）。手元で打つと CI の結果より遅い suite を挙げる。`kind` は `lint` のままで、cross-refactoring の検証は変わらない」 | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析を push の前に打つ） |
 | `route.lint` | 上限の設定（`summary`・`seconds`・`margin`・`read_by: ["ndf.core.route.lint"]`）。どちらの項目も上限の設定の形に既にあり、`contracts/schemas/limits.schema.json` と `limits.Policy` は変えない | `contracts/limits/route.lint.json` | `seconds: 120`・`margin: 20` |
 
 ### 単体テストの観点

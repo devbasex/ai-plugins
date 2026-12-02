@@ -40,7 +40,7 @@
 
 ### Task 2: 設定から静的解析の suite と 1 本ごとの上限を読む
 - **対象ファイル:** `src/ndf/testing/scoped.py`・`src/ndf/testing/means.py`・`contracts/limits/route.lint.json`・`contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json`・`tests/testing/test_scoped.py`・`tests/testing/test_means.py`
-- **変更内容:** `LintSuite`・`lint_suites`（`kind: lint` で `name` と `command` を持つ suite を設定の順に返す。`scope_command` は読まない。決定 2）・`lint_suite_seconds`（正の数だけを返す）・`lint_advisory_suites`（止めない suite の名前の集まり。決定 7）・上限の既定値 120 秒（決定 4）・設定の形に `test.lint_suite_seconds` と `test.lint_advisory_suites`
+- **変更内容:** `LintSuite`・`lint_suites`（`kind: lint` で `name` と `command` を持つ suite を設定の順に返す。`scope_command` は読まない。決定 2）・`lint_suite_seconds`（正の数だけを返す）・`lint_advisory_suites`（止めない suite の名前の集まり。決定 7）・上限の既定値 120 秒（決定 4）・`lint_suites` が `test.lint_ci_only_suites` に名前のある suite を除くこと（決定 9）・設定の形に `test.lint_suite_seconds` と `test.lint_advisory_suites` と `test.lint_ci_only_suites`
 - **満たす受け入れ条件:** 5007:2
 - **進め方:** 失敗するテスト（`kind` を省いた suite と `kind: test` の suite を返さない・形の違う要素を読まない・0・負・真偽値の上限は None・止めない suite の並びの形の違う要素を読まない）→ 通す最小実装 → 整理
 
@@ -85,7 +85,7 @@
 
 単位の外: #5007:10（マージ前、実装）
 
-受け入れ条件 10（手元の静的解析が、CI が同じ静的解析の結果を返すまでより短い）は、どの単位にも割り当てない。比べるには、`ndf route lint` が手元で動き（単位「静的解析のコマンド」のマージの後）、比べる CI の実行が終わっている必要がある。どの単位も、自分の受け入れ条件を push の前に確かめるので、この条件を担えない。そこで、単位「静的解析のコマンド」をマージした後、最後の単位のマージを待たずに、スプリントの作業場所で `ndf route lint` を 1 回打って計時し、その時点で終わっている単位の PR の CI の実行と比べて、`ndf loop acceptance record` で確認の区分を記録する。CI の終わりは待たず、測るための push もしない。手元のほうが遅くてもマージは止めず、遅かった suite を `kind: lint` から外して CI に任せる（設計書の決定 9）。スプリントの PR を作る処理は、スプリントの worktree を進めた直後に記録の有無を確かめ、その間に測る処理を持たない。この計画でも足さない。最後の単位のマージまでに記録が無ければ、工程「実装」は `incomplete` で止まる。そのときは測って記録した後、停止結果の `routes.retry` が示す `ndf progress retry <ステートマシンの ID> 実装 --reason <理由>` を実行する。`retry` の結果は次のコマンドを示さないので、`retry` が成功したら、同じ ID を渡して `ndf progress next <ステートマシンの ID>` を実行し、工程を再開する（決定 9 の「測る時機」）
+受け入れ条件 10（手元の静的解析が、CI が同じ静的解析の結果を返すまでより短い）は、どの単位にも割り当てない。比べるには、`ndf route lint` が手元で動き（単位「静的解析のコマンド」のマージの後）、比べる CI の実行が終わっている必要がある。どの単位も、自分の受け入れ条件を push の前に確かめるので、この条件を担えない。そこで、単位「静的解析のコマンド」をマージした後、最後の単位の実装とレビューの間に、スプリントの作業場所で `ndf route lint` を 1 回打って計時し、設計書の決定 9 の選び方で選んだ終わっている CI の実行（単位の PR と head SHA の組）と比べて、`ndf loop acceptance record` で確認の区分を記録する。CI の終わりは待たず、測るための push もしない。CI の時間は実行の作成から数えた下限なので、手元がそれより短いときだけ「マージ前」で記録する。下限以上のとき（判定保留）と、比べられる CI の実行や使える計時が無いとき（比べられない）は、理由と未確認であることを Issue の本文の「受け入れ条件 10 の計測」に書き、「リリース後」で記録する。どの判定でもマージは止めない。判定保留のときは、suite ごとの手元の秒数と CI のステップの秒数を比べ、手元のほうが遅い suite だけを `test.lint_ci_only_suites` に挙げて CI に任せる（設計書の決定 9）。スプリントの PR を作る処理は、スプリントの worktree を進めた直後に記録の有無を確かめ、その間に測る処理を持たない。この計画でも足さない。比べられないときも記録できるので、記録を忘れたときだけ工程「実装」は `incomplete` で止まる。そのときは測って記録した後、停止結果の `routes.retry` が示す `ndf progress retry <ステートマシンの ID> 実装 --reason <理由>` を実行する。`retry` の結果は次のコマンドを示さないので、`retry` が成功したら、同じ ID を渡して `ndf progress next <ステートマシンの ID>` を実行し、工程を再開する（決定 9 の「測る時機」）
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -126,6 +126,6 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件（5007:1〜10）をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] 受け入れ条件 10 は、単位「静的解析のコマンド」をマージした後、最後の単位のマージを待たずに、スプリントの作業場所の `plugins/ndf/bin/ndf route lint` を 1 回打って起動から終了までを計時し、その時点で終わっている単位の PR の CI の実行（初回の試行）と比べる（設計書の決定 9 の「条件 10 の確かめ方」）。手元の秒数・CI の run ID と秒数・比べた結果を、`ndf loop acceptance record` で条件 10 として記録する。手元のほうが遅ければ、マージは止めずに、遅かった suite を `kind: lint` から外す。工程「実装」が先に `incomplete` で止まったときは、記録の後に `ndf progress retry <ステートマシンの ID> 実装 --reason <理由>` を実行し、成功したら同じ ID を渡して `ndf progress next <ステートマシンの ID>` を実行して再開する
+- [ ] 受け入れ条件 10 は、単位「静的解析のコマンド」をマージした後、最後の単位の実装とレビューの間に、スプリントの作業場所の `plugins/ndf/bin/ndf route lint` を 1 回打って起動から終了までを計時し、設計書の決定 9 の選び方で選んだ終わっている CI の実行の組と比べる（設計書の決定 9 の「条件 10 の確かめ方」）。手元が CI の下限より短ければ「マージ前」、判定保留と比べられないときは理由と未確認を Issue の本文の「受け入れ条件 10 の計測」に書いて「リリース後」として、`ndf loop acceptance record` で条件 10 を記録する。どの判定でもマージは止めない。判定保留のときは、suite ごとに比べて手元のほうが遅い suite だけを `test.lint_ci_only_suites` に挙げる。工程「実装」が記録の無いまま `incomplete` で止まったときは、記録の後に `ndf progress retry <ステートマシンの ID> 実装 --reason <理由>` を実行し、成功したら同じ ID を渡して `ndf progress next <ステートマシンの ID>` を実行して再開する
 - [ ] 範囲テスト（`uv run --frozen --project . --all-extras pytest <変えた処理のテスト> -q`）と、設定の静的解析の suite が通る。全体テストは CI で通す
 - [ ] このリポジトリで、要求仕様書の「検証手段」の手動確認の引数で、実装済みの worktree の `plugins/ndf/bin/ndf route render implement` を打ってプランを書き、`push` の前に静的解析のステップがあることを確かめる。走らせたコマンドの一覧は、要求仕様書の「検証手段」の手順どおり、プランを流さずに、プランの `lint` ステップの引数で実装済みの worktree の `plugins/ndf/bin/ndf route lint` だけを実行し（出力先は手動確認専用のパス）、その `lint.json` の `items` が設定の静的解析の suite と一致することを見る
