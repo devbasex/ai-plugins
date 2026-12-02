@@ -374,7 +374,7 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
 - `index_url`
   - SQLite: `durable.SQLITE_PREFIX` に `sqlite_path(url)` の実ファイルのパスを続けた URL で、`exact` は真
   - PostgreSQL: 接続を開くプロセスが違えば `PGHOST` などの値も変わるので、計画を起動した側で接続先を確定させる。URL にもクエリ（`host`・`port`・`user`・`dbname`）にも無いホスト・ポート・ユーザー・DB 名を、`environ` の `PGHOST`・`PGPORT`・`PGUSER`・`PGDATABASE` で補う（`_pg_pinned`）。ホストか DB 名が決まらなければ補わずに書き、`indexed_url` が開かない
-  - PostgreSQL: そのうえで、パスワードと、キー名の小文字に `SECRET_QUERY_KEYS` のどれかを含むクエリを除く。ほかのクエリは残す。除いたものが無ければ `exact` は真
+  - PostgreSQL: そのうえで、パスワードと、`PG_QUERY_KEYS` に無いクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので残さない（PR 5080 の r3-1）。除いたものが無ければ `exact` は真
   - URL は `sa.engine.URL.create(...)` で組み直し、`render_as_string(hide_password=False)` で文字列にする。`URL.set(password=None)` はパスワードを除かないので使わない（SQLAlchemy で確かめた。2026-12-01）
   - 事後条件: 返す値に認証情報が無い。同じ接続先の URL は、クエリの順が違っても同じ文字列になる
 - `indexed_url`
@@ -393,7 +393,7 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
   - SQLite: `creator` で `sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0)` を開き、`isolation_level = None` にして、`begin` で `BEGIN`（DEFERRED）を打つ。`PRAGMA journal_mode` は打たない
   - PostgreSQL（`path` が None）: `durable.sa_url(url)` で開き、`begin` で `SET TRANSACTION READ ONLY` を打つ
 - `_try_shared`
-  - `durable.open_lock_file(path)` を開く
+  - 既にあるロックのファイルを読み取りで開く（`durable.open_lock_file` は追記で開いてファイルを作るので使わない。PR 5080 の r3-5）。開けなければ `StoreNotReady`
   - `durable_locks.try_flock(handle, fcntl.LOCK_SH)` が偽なら、閉じて `durable.StoreInUse`
 
 `open_store`・`transaction`・`db_lock`・`_sqlite_engine` と `core/durable.py` は変えない。
@@ -413,6 +413,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | --- | --- | --- | --- | --- | --- | --- |
 | `index_url`・`indexed_url` | URL を読めない | 壊れた `NDF_PROGRESS_DB` か索引 | `sqlite_path` の `UnsupportedUrl`（`make_url` より先に呼ぶ） | 呼び出し元へ返す | 本文に URL を出さない | `read_indexed` は読めない計画にする |
 | `open_existing` | 保存先か DB が無い、表のバージョンが違う | 消えたチェックアウト、移行の前 | 今の確認 | 呼び出し元へ返す | `StoreNotReady`・`StoreFormatNewer` | 何も作らず、ロックを放す |
+| `_try_shared` | ロックのファイルが無い・開けない | DB の実ファイルだけが残ったチェックアウト | `open` の `OSError` | 呼び出し元へ返す | `StoreNotReady` | ファイルを作らない。読めない計画にする |
 | `_try_shared` | 戻しがロックを排他で持つ | `ndf progress restore` の最中 | `try_flock` が偽 | 呼び出し元へ返す | `StoreInUse` | 待たない。次の呼び出しで読む |
 | `_readonly_engine` | 読み取り専用で開けない | ディレクトリに書けず `-shm` が無い、権限が無い | `sqlite3.OperationalError` を `_translated` が包む | 呼び出し元へ返す | `StoreUnreachable`。ただし SQLite の例外の文言がロックの取り合い（`database is locked` など、`_translated` が今 `StoreBusy` に分ける文言）なら `StoreBusy` | 書き込み側の接続が開き直した後に読める |
 
@@ -420,7 +421,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `SECRET_QUERY_KEYS` | 定数 | `progress/store.py` | `("password", "secret", "token")` |
+| `PG_QUERY_KEYS` | 定数 | `progress/store.py` | `PG_PINNED` のクエリのキー（`host`・`port`・`user`・`dbname`） |
 
 ### 既存の部品の再利用
 

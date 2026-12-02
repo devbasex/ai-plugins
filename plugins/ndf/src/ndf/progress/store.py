@@ -205,10 +205,6 @@ def default_url(root: Path) -> str:
     return given if given else f"{durable.SQLITE_PREFIX}{root / DB_NAME}"
 
 
-# 索引に書く接続先から除く、PostgreSQL の URL のクエリのキー（キー名の小文字にどれかを含めば除く）
-SECRET_QUERY_KEYS = ("password", "secret", "token")
-
-
 # URL に無ければ libpq が環境変数から補う PostgreSQL の接続先の項目（URL の項目・クエリのキー・環境変数・決まらなければ開かないか）
 PG_PINNED = (
     ("host", "host", "PGHOST", True),
@@ -216,6 +212,10 @@ PG_PINNED = (
     ("username", "user", "PGUSER", False),
     ("database", "dbname", "PGDATABASE", True),
 )
+
+
+# 索引に書いてよい PostgreSQL の URL のクエリのキー（接続先を決めるものだけ）
+PG_QUERY_KEYS = frozenset(key for _, key, _, _ in PG_PINNED)
 
 
 def _pg_pinned(parsed: sa.engine.URL, environ: Mapping[str, str]) -> Optional[sa.engine.URL]:
@@ -238,8 +238,9 @@ def index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, An
     """マシンの計画の索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る（#4044）。
 
     SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL は URL に無いホスト・ポート・ユーザー・DB 名を `environ` の
-    `PGHOST` などで補い（`_pg_pinned`。決まらなければ補わずに書き、`indexed_url` が開かない）、パスワードと、キー名に
-    `SECRET_QUERY_KEYS` を含むクエリを除き、残りのクエリをキーの順に並べて組み直す。除いたものが無ければ `exact` は真。
+    `PGHOST` などで補い（`_pg_pinned`。決まらなければ補わずに書き、`indexed_url` が開かない）、パスワードと、接続先を決める
+    キー（`PG_QUERY_KEYS`）でないクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので書かない（PR 5080 の
+    r3-1）。残りのクエリはキーの順に並べて組み直す。除いたものが無ければ `exact` は真。
     読めない URL は `UnsupportedUrl`。
     """
     path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
@@ -247,7 +248,7 @@ def index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, An
         return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
     parsed = sa.engine.make_url(url)
     pinned = _pg_pinned(parsed, environ) or parsed
-    query = {k: pinned.query[k] for k in sorted(pinned.query) if not any(s in k.lower() for s in SECRET_QUERY_KEYS)}
+    query = {k: pinned.query[k] for k in sorted(pinned.query) if k in PG_QUERY_KEYS}
     # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
     rebuilt = sa.engine.URL.create(pinned.drivername, pinned.username, None, pinned.host, pinned.port, pinned.database, query)
     exact = pinned.password is None and len(query) == len(pinned.query)
@@ -517,8 +518,12 @@ NOT_READY = "ステートマシンの保存先か DB が無いか、今の NDF �
 
 
 def _try_shared(path: Path) -> IO[str]:
-    """ロックのファイルを共有で待たずに取る。排他で持たれていれば（戻しの最中）閉じて `StoreInUse`。"""
-    handle = durable.open_lock_file(path)
+    """既にあるロックのファイルを読み取りで開き、共有で待たずに取る。ファイルを作らず、無ければ `StoreNotReady`（PR 5080 の
+    r3-5）。排他で持たれていれば（戻しの最中）閉じて `StoreInUse`。"""
+    try:
+        handle = open(path)  # noqa: SIM115 - ロックを持つ間は開いたまま置く
+    except OSError:  # noqa: NDF401 ファイル: 無い・開けないロックのファイルは、用意されていない保存先として断る
+        raise StoreNotReady(NOT_READY) from None
     if not durable_locks.try_flock(handle, fcntl.LOCK_SH):
         handle.close()
         raise durable.StoreInUse(f"ステートマシンの DB をほかのプロセスが戻している: {path}", (path,))

@@ -200,14 +200,21 @@ def test_index_url_writes_the_real_sqlite_file_as_an_exact_url(tmp_path, monkeyp
 def test_index_url_drops_secrets_from_a_postgresql_url():
     assert store.index_url("postgresql://u@h:5432/db", {}) == {"url": "postgresql://u@h:5432/db", "exact": True}
     got = store.index_url("postgresql://u:pw@h/db?sslmode=require&sslpassword=x&api_token=t&sslmode=verify-full", {})
-    assert got == {"url": "postgresql://u@h/db?sslmode=require&sslmode=verify-full", "exact": False}
+    assert got == {"url": "postgresql://u@h/db", "exact": False}
     assert "pw" not in got["url"] and "sslpassword" not in got["url"] and "token" not in got["url"]
 
 
+def test_index_url_keeps_only_the_query_that_names_the_db():
+    """自由形式のクエリ（`options` など）に入れた認証情報も索引に書かない。接続先を決めるキーだけを残す（PR 5080 の r3-1）。"""
+    got = store.index_url("postgresql://u@h/db?options=-c%20password%3Dx&application_name=a", {})
+    assert got == {"url": "postgresql://u@h/db", "exact": False}
+    assert store.index_url("postgresql:///db?user=u&host=h", {}) == {"url": "postgresql:///db?host=h&user=u", "exact": True}
+
+
 def test_index_url_is_the_same_whatever_the_order_of_the_query():
-    a = store.index_url("postgresql://u@h/db?b=2&a=1", {})
-    b = store.index_url("postgresql://u@h/db?a=1&b=2", {})
-    assert a == b == {"url": "postgresql://u@h/db?a=1&b=2", "exact": True}
+    a = store.index_url("postgresql:///db?user=u&host=h&port=6432", {})
+    b = store.index_url("postgresql:///db?port=6432&host=h&user=u", {})
+    assert a == b == {"url": "postgresql:///db?host=h&port=6432&user=u", "exact": True}
 
 
 def test_index_url_refuses_an_unreadable_url():
@@ -316,6 +323,16 @@ def test_read_only_without_the_db_stops_without_creating_files(root):
     with pytest.raises(store.StoreNotReady):
         store.open_existing(store.default_url(root), root, read_only=True)
     assert sorted(p.name for p in root.parent.rglob("*")) == before
+
+
+def test_read_only_without_the_lock_file_stops_without_creating_it(root):
+    """DB の実ファイルはあってもロックのファイルが無ければ、読み取り専用はロックのファイルを作らずに断る（PR 5080 の r3-5）。"""
+    url = _ready(root)
+    lock = Path(f"{store.sqlite_path(url)}{durable.LOCK_SUFFIX}")
+    lock.unlink()
+    with pytest.raises(store.StoreNotReady):
+        store.open_existing(url, root, read_only=True)
+    assert not lock.exists()
 
 
 def test_read_only_without_the_tables_is_not_ready(root):
