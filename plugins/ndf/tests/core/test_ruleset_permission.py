@@ -19,7 +19,6 @@ ADDED = [{"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}
 
 REACH = rp.RulesetReach(conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, branches={"o/r": ("main",)}, complete=True)
 ANSWERED_AT = "2026-12-02T10:00:00+09:00"
-EVIDENCE_URL = "https://github.com/o/r/pull/1#issuecomment-1"
 
 
 def _shown(scope=REPO_SCOPE, change="c1", **kw):
@@ -28,14 +27,12 @@ def _shown(scope=REPO_SCOPE, change="c1", **kw):
     return rp.Shown(**base)
 
 
-def _given(shown_hash, scope=REPO_SCOPE, change="c1", route="chat", **kw):
+def _given(shown_hash, scope=REPO_SCOPE, change="c1", **kw):
     fields = {"by": "alice", "answered_at": ANSWERED_AT}
-    if route != "chat":
-        fields = {"by": "alice", "evidence": EVIDENCE_URL}
     fields.update(kw)
-    if route == "chat" and "original" not in fields:
+    if "original" not in fields:
         fields["original"] = _original(shown_hash, change, scope, fields["by"])
-    return rp.Given(shown_hash=shown_hash, change=change, scope=scope, route=route, **fields)
+    return rp.Given(shown_hash=shown_hash, change=change, scope=scope, **fields)
 
 
 def _original(shown_hash, change="c1", scope=REPO_SCOPE, by="alice"):
@@ -43,12 +40,8 @@ def _original(shown_hash, change="c1", scope=REPO_SCOPE, by="alice"):
     return "  " + rp.approval_statement(shown_hash, change, scope, by).replace(" ", "\n", 1) + "\n"
 
 
-def _evidence_ok(url, by, shown_hash, change, scope, answer):
-    return url == EVIDENCE_URL
-
-
-def _trusted(comments, shown_hash, change, scope, admins, verify=_evidence_ok):
-    return rp.trusted_permission(comments, shown_hash, change, scope, admins, verify)
+def _trusted(comments, shown_hash, change, scope, admins):
+    return rp.trusted_permission(comments, shown_hash, change, scope, admins)
 
 
 def _comment(body, cid=1, author="alice", author_id=10, edited=None, created_edit=False, created_at="2026-12-02T01:00:00Z"):
@@ -198,13 +191,12 @@ def test_values_cannot_inject_lines():
     assert shown.data("足す規則") == ADDED
 
 
-@pytest.mark.parametrize("route", rp.ROUTES)
-def test_trusted_permission_accepts_every_route(route):
+def test_trusted_permission_accepts_a_chat_answer():
     h = "a" * 64
-    c = _comment(rp.render_permission(_given(h, route=route)))
+    c = _comment(rp.render_permission(_given(h)))
     got = _trusted([c], h, "c1", REPO_SCOPE, _admins("alice"))
     assert got is not None and got.comment_id == 1 and got.url == "https://x/1" and got.author == "alice"
-    assert got.fields["経路"] == route
+    assert got.fields["経路"] == rp.CHAT
 
 
 def test_trusted_permission_picks_newest_and_asks_each_author_once():
@@ -240,12 +232,10 @@ H = "a" * 64
         "other_ruleset",
         "no_marker",
         "bad_route",
-        "gate_without_evidence",
+        "gate_route",
         "chat_without_quote",
-        "chat_with_evidence",
         "chat_without_original_hash",
         "approver_not_admin",
-        "gate_evidence_unverified",
     ],
 )
 def test_trusted_permission_refuses(case):
@@ -270,18 +260,14 @@ def test_trusted_permission_refuses(case):
             body = body.replace(rp.PERMISSION_MARK, "")
         elif case == "bad_route":
             body = body.replace("経路: chat", "経路: slack")
-        elif case == "gate_without_evidence":
-            body = rp.render_permission(_given(H, route="design_gate", evidence=""))
+        elif case == "gate_route":  # 設計承認ゲートの経路の記録は、承認の文の抜粋がそろっていても数えない
+            body = body.replace("経路: chat", "経路: design_gate") + "証跡: https://x/e\n"
         elif case == "chat_without_quote":
             body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("回答の抜粋: "))
-        elif case == "chat_with_evidence":
-            body = rp.render_permission(_given(H, evidence="https://x/e"))
         elif case == "chat_without_original_hash":
             body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("原文のハッシュ: "))
         elif case == "approver_not_admin":
             body = rp.render_permission(_given(H, by="mallory"))
-        elif case == "gate_evidence_unverified":
-            body = rp.render_permission(_given(H, route="design_gate", evidence="https://x/forged"))
         comments = [_comment(body, **kw)]
     assert _trusted(comments, shown_hash, change, scope, admins) is None
 
@@ -304,28 +290,6 @@ def test_admin_is_judged_by_comment_author_and_by_named_approver():
     bot = _comment(rp.render_permission(_given(H, by="alice")), author="bot")
     assert _trusted([bot], H, "c1", REPO_SCOPE, _admins("bot")) is None  # 書き手だけが管理者
     assert _trusted([bot], H, "c1", REPO_SCOPE, _admins("bot", "alice")) is not None
-
-
-def test_gate_evidence_is_verified_by_caller_with_approver_hash_and_target():
-    """ゲートの証跡は、呼び手が承認者・提示のハッシュ・識別子・対象を確認した結果が真のときだけ数える。検証の手段が無ければ数えない。"""
-    c = _comment(rp.render_permission(_given(H, route="design_gate")))
-    calls = []
-
-    def verify(url, by, shown_hash, change, scope, answer):
-        calls.append((url, by, shown_hash, change, scope))
-        return True
-
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice")) is None
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), verify) is not None
-    assert calls == [(EVIDENCE_URL, "alice", H, "c1", REPO_SCOPE)]
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), lambda *a: False) is None
-
-
-def test_gate_evidence_is_not_fetched_for_non_admin_writers():
-    c = _comment(rp.render_permission(_given(H, route="release_gate")))
-    asked = []
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins(), lambda *a: asked.append(a) or True) is None
-    assert asked == []
 
 
 def _chat_comment(body_given):
@@ -536,35 +500,6 @@ def test_presentation_hash_follows_reach_hash():
     other = _shown(scope=ORG_SCOPE, reach=REACH._replace(branches={"o/r": ["main"], "o/x": ["main"]}))
     base = rp.presentation_hash(rp.render_presentation(_shown(scope=ORG_SCOPE)))
     assert base != rp.presentation_hash(rp.render_presentation(other))
-
-
-def _gate_comment(cid, created_at):
-    return _comment(rp.render_permission(_given(H, route="design_gate")), cid=cid, created_at=created_at)
-
-
-def test_gate_evidence_verifier_receives_the_answer_comment_and_route():
-    """同じ証跡の URL を指す回答が複数あっても、呼び手は回答ごとの ID・作成時刻・経路で区別して確かめられる（r6-3）。"""
-    seen = []
-
-    def verify(url, by, shown_hash, change, scope, answer):
-        seen.append(answer)
-        return answer.created_at > "2026-12-02T00:30:00Z"  # 証跡（00:30）より後に書かれた回答だけを数える
-
-    early, late = _gate_comment(5, "2026-12-02T00:10:00Z"), _gate_comment(3, "2026-12-02T01:00:00Z")
-    got = rp.trusted_permission([early, late], H, "c1", REPO_SCOPE, _admins("alice"), verify)
-    assert got is not None and got.comment_id == 3
-    assert seen == [
-        rp.Answer(5, "https://x/5", "2026-12-02T00:10:00Z", "design_gate"),
-        rp.Answer(3, "https://x/3", "2026-12-02T01:00:00Z", "design_gate"),
-    ]
-
-
-def test_gate_answer_without_creation_time_is_not_counted():
-    """作成時刻が無い回答は、証跡が回答より前にあるかを確かめられないので数えない（確かめる手段も呼ばない）。"""
-    asked = []
-    c = _gate_comment(1, None)
-    assert rp.trusted_permission([c], H, "c1", REPO_SCOPE, _admins("alice"), lambda *a: asked.append(a) or True) is None
-    assert asked == []
 
 
 @pytest.mark.parametrize(

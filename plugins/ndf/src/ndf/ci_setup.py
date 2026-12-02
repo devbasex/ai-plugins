@@ -169,14 +169,12 @@ def add_queue_setup(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub], ap
     q.add_argument("--change", help="変更の識別子（読み取りの outputs.changes の change）")
     q.add_argument("--presentation", help="--answer: 提示のハッシュ（提示の outputs.presentation.hash）")
     q.add_argument("--by", help="--answer: 承認した人のアカウント")
-    q.add_argument("--route", choices=rp.ROUTES, help="--answer: 承認の経路")
-    q.add_argument("--evidence", default="", help="--answer: design_gate・release_gate の人の承認の記録の URL（chat では渡さない）")
     q.add_argument(
         "--quote",
         default="",
-        help="--answer: chat の回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる",
+        help="--answer: 会話での回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる",
     )
-    q.add_argument("--answered-at", default="", help="--answer: chat の回答の日時（時差付きの ISO 8601）")
+    q.add_argument("--answered-at", default="", help="--answer: 会話での回答の日時（時差付きの ISO 8601）")
     q.set_defaults(run=lambda args: run_setup(hub_of, args, apply_change))
 
 
@@ -195,17 +193,14 @@ def _on_ref(value: str) -> Optional[tuple[Optional[str], int, Optional[int]]]:
 
 def _bad_args(args: argparse.Namespace) -> Optional[str]:
     """引数の組み合わせの誤り（無ければ None）。"""
-    gate = args.route in (rp.DESIGN_GATE, rp.RELEASE_GATE)
     wrong = [
         (args.present and args.answer, "--present と --answer は同時に付けない"),
         (args.apply and (args.permit or not (args.on and args.change)), "--apply には --on と --change を付け、--permit は付けない"),
         (args.permit != (args.present or args.answer), "--permit には --present か --answer のどちらか一方を付ける"),
         (args.permit and not (args.on and args.change), "--permit には --on と --change が要る"),
-        (args.answer and not (args.presentation and args.by and args.route), "--answer には --presentation・--by・--route が要る"),
-        (args.answer and gate and not args.evidence, f"--route {args.route} には --evidence（人の承認の記録の URL）が要る"),
         (
-            args.answer and args.route == rp.CHAT and not (args.quote and args.answered_at),
-            "--route chat には --quote（回答の原文）と --answered-at（回答の日時）が要る",
+            args.answer and not (args.presentation and args.by and args.quote and args.answered_at),
+            "--answer には --presentation・--by・--quote（会話での回答の原文）・--answered-at（回答の日時）が要る",
         ),
     ]
     return next((why for bad, why in wrong if bad), None)
@@ -234,8 +229,6 @@ def run_setup(hub_of: Callable[[argparse.Namespace], GitHub], args: argparse.Nam
 
 def queue_setup(hub: GitHub, args: argparse.Namespace) -> dict:
     """引数の組み合わせで、読み取り・提示・回答に振り分ける。足せる変更が無いのに `--permit` を打てば何も書かずに止まる。"""
-    if args.answer and args.route == rp.CHAT and args.evidence:
-        raise Stop("precondition", "--route chat では --evidence を渡さない（回答のコメントの URL が証跡になる）")
     shown, presented = _presentation_of(hub, args) if args.answer else (None, None)
     target = resolve_target(hub, args, shown)
     found = survey_setup(hub, target)
@@ -864,10 +857,10 @@ def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
             raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
         url = made.url
     argv = ("--permit", "--answer", "--on", url, "--change", change.id, "--presentation", digest)
-    nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "route"))
+    nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "quote", "answered-at"))
     summary = (
-        f"変更 {change.kind}（{change.id}）を {url} に提示した。利用者の回答の後に、経路ごとの証跡"
-        "（design_gate・release_gate は --evidence、chat は --quote と --answered-at）を付けて next を打つ"
+        f"変更 {change.kind}（{change.id}）を {url} に提示した。会話で利用者に承認の文を示し、承認の文だけの回答を受けたら、"
+        "その原文（--quote）と日時（--answered-at）を付けて next を打つ"
     )
     outputs = {"presentation": {"hash": digest, "url": url, "reach": _reach_out(change)}}
     return result.result(TOOL, result.OK, summary, outputs=outputs, next=nxt)
@@ -977,22 +970,21 @@ def _apply_command(args: argparse.Namespace, shown: rp.Record, scope: rp.Scope) 
 
 
 def answer(hub: GitHub, args: argparse.Namespace, shown: rp.Record, presented: Optional[rp.CommentEdit] = None) -> dict:
-    """経路ごとの引数を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`presented` は提示のコメントで、
+    """会話での回答を確かめ、許可のコメントを提示と同じ PR か Issue に書き、その URL を返す。`presented` は提示のコメントで、
     許可はその後に書かれるので、提示の作成時刻より後のコメントだけを読み、実行アカウントが同じ本文の許可を既に書いていれば
     書き足さずにその URL を返す（打ち直し）。"""
     scope = rp.record_scope(shown)
     assert scope is not None
-    given = rp.Given(args.presentation, args.change, scope, args.route, args.by, args.evidence, args.answered_at, args.quote)
+    given = rp.Given(args.presentation, args.change, scope, args.by, args.answered_at, args.quote)
     try:
         body = rp.render_permission(given)
     except ValueError as exc:
         raise Stop("precondition", f"許可を記録できない（{exc}）") from None
-    kept = _keep_original(scope, args.change, args.quote) if args.route == rp.CHAT else ""
+    kept = _keep_original(scope, args.change, args.quote)
     since = presented.created_at if presented is not None and presented.created_at else ""
     before = _own_same(hub, int(args.on_number), body, since, "許可")
     made = before if before is not None else _post_unchanged(hub, int(args.on_number), body, "許可")
     kind = shown.raw(rp.KIND)
     nxt = _apply_command(args, shown, scope)
-    where = f"（回答の原文は {kept}）" if kept else ""
-    summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した{where}"
+    summary = f"変更 {kind}（{args.change}）の許可を {made.url} に記録した（回答の原文は {kept}）"
     return result.result(TOOL, result.OK, summary, outputs={"permission": made.url}, next=nxt)

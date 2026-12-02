@@ -11,9 +11,10 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 - 信用の判定（`trusted_permission`・`trusted_record`）: 編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）
   ・書き手と承認者がともに管理者（許可）か実行アカウント（意図・結果）・提示のハッシュ・識別子・対象が一致する記録だけを数える
 
-コードで確かめられる範囲は、ここまでである。**実際に人が承認したこと**そのものは、この層からは確かめられない。ゲートの
-証跡は呼び手が読んで確認し（`verify_evidence`）、会話での回答は、承認者本人が提示のハッシュ・識別子・対象を含む承認の文
-（`approval_statement`）だけを返したことの記録を数えるだけである。回答は空白をそろえて承認の文と一致するときだけ受け、
+コードで確かめられる範囲は、ここまでである。**実際に人が承認したこと**そのものは、この層からは確かめられない。許可の経路は
+会話（`chat`）だけで、承認者本人が提示のハッシュ・識別子・対象を含む承認の文（`approval_statement`）だけを返したことの記録を
+数えるだけである。設計承認ゲート・リリース承認ゲートの記録は許可として数えない（ゲートが書く記録には提示のハッシュ・識別子・
+対象が無く、突き合わせられない。作り直しは別の Issue で行う）。回答は空白をそろえて承認の文と一致するときだけ受け、
 前後に別の文がある回答（引用した上での拒否・条件付きの承認・否定の語）は許可にしない。
 """
 
@@ -35,16 +36,15 @@ PERMISSION_MARK = f"<!-- {_NS}:ruleset-permission -->"
 INTENT_MARK = f"<!-- {_NS}:ruleset-intent -->"
 APPLIED_MARK = f"<!-- {_NS}:ruleset-applied -->"
 
-# 承認の経路。どの経路でも同じ形の回答コメントで記録する
-DESIGN_GATE, RELEASE_GATE, CHAT = "design_gate", "release_gate", "chat"
-ROUTES = (DESIGN_GATE, RELEASE_GATE, CHAT)
+# 承認の経路。許可の記録と結果の記録に書く。信用するのは会話（承認の文と一致した回答）だけ
+CHAT = "chat"
 APPLIED = "applied"
 
 # 欄の見出し
 CHANGE, KIND, REPO, ORG, RULESET = "変更", "種類", "リポジトリ", "組織", "ルールセット"
 BASE, IMPACT, ADDED_RULES = "本番ブランチ", "影響", "足す規則"
 PIN_REPO, PIN_PATH, PIN_SHA = "固定先のリポジトリ", "固定先のパス", "固定先の SHA"
-SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE = "提示のハッシュ", "識別子", "経路", "回答した人", "証跡", "回答の抜粋"
+SHOWN_HASH, ID, ROUTE, BY, QUOTE = "提示のハッシュ", "識別子", "経路", "回答した人", "回答の抜粋"
 QUOTE_SHA, REACH, REMOVED = "原文のハッシュ", "適用範囲のハッシュ", "外すチェック"
 EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION = "期待値のハッシュ", "変更前の保存先", "変更前のハッシュ", "許可"
 APPLIED_AT, SOURCE = "適用の時刻", "結果の種類"
@@ -84,15 +84,6 @@ class CommentEdit(NamedTuple):
     last_edited_at: Optional[str]
     includes_created_edit: bool
     created_at: Optional[str] = None
-
-
-class Answer(NamedTuple):
-    """`verify_evidence` へ渡す、判定中の回答コメント。同じ証跡の URL を指す回答が複数あっても、ID・作成時刻・経路で区別できる。"""
-
-    comment_id: int
-    url: str
-    created_at: str
-    route: str
 
 
 class RulesetReach(NamedTuple):
@@ -173,20 +164,18 @@ class Shown(NamedTuple):
 
 
 class Given(NamedTuple):
-    """回答に書く欄。`design_gate`・`release_gate` は `evidence`（人の承認の証跡の URL）を持つ。
+    """回答に書く欄。経路は会話（`chat`）だけである。
 
-    `chat` は `answered_at`（回答の日時。時差付きの ISO 8601）と `original`（会話の回答の原文）を持つ。`render_permission` は、原文が
+    `answered_at`（回答の日時。時差付きの ISO 8601）と `original`（会話の回答の原文）を持つ。`render_permission` は、原文が
     空白をそろえて今の提示への承認の文（`approval_statement`）と一致することを確かめ、原文から SHA-256 を作る。コメントへ載せるのは承認の文と日時と
     そのハッシュだけで、原文は載せない。承認者は、載る範囲をこの文で確認できる。原文は呼び手がアクセスを制限した保存先に置く。"""
 
     shown_hash: str
     change: str
     scope: Scope
-    route: str
     by: str
-    evidence: str = ""
-    answered_at: str = ""
-    original: str = ""
+    answered_at: str
+    original: str
 
 
 class Intent(NamedTuple):
@@ -366,33 +355,28 @@ def _approves_current(original: str, statement: str) -> bool:
 
 
 def render_permission(given: Given) -> str:
-    """回答のコメントの本文。経路に合う証跡の欄を書く。`chat` は承認の文と日時だけを抜粋として載せ、原文のハッシュを添える。
-    `chat` の原文（`given.original`）が、空白をそろえて今の提示への承認の文と一致しなければ `ValueError`
+    """回答のコメントの本文（経路は `chat`）。承認の文と日時だけを抜粋として載せ、原文のハッシュを添える。
+    原文（`given.original`）が、空白をそろえて今の提示への承認の文と一致しなければ `ValueError`
     （前後に別の文がある回答・前の提示への回答をうっかり渡しても記録を作らない）。原文のハッシュは、その原文の UTF-8 の SHA-256 である。
-    `chat` の日時は解析して秒までの ISO 8601 で書く。日時でない・時差の無い値は `ValueError`。"""
+    日時は解析して秒までの ISO 8601 で書く。日時でない・時差の無い値は `ValueError`。"""
+    statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
+    if not _approves_current(given.original, statement):
+        raise ValueError(
+            "会話の回答が今の提示の承認の文と一致しない（前後の文・否定や条件・別の提示の文を含む回答は許可にしない）。"
+            f"利用者に、承認の文だけを返してもらう: {statement}"
+        )
+    at = _iso_time(given.answered_at)
+    if at is None:
+        raise ValueError("回答の日時は時差付きの日時で渡す")
     lines = [
         f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
         f"{ID}: {_flat_text(given.change)}",
         *_scope_lines(given.scope),
-        f"{ROUTE}: {_flat_text(given.route)}",
+        f"{ROUTE}: {CHAT}",
         f"{BY}: {_code_span(given.by)}",
+        f"{QUOTE}: {_code_span(statement + chr(10) + at)}",
+        f"{QUOTE_SHA}: {hashlib.sha256(given.original.encode()).hexdigest()}",
     ]
-    if given.evidence:
-        lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
-    if given.route == CHAT:
-        statement = approval_statement(given.shown_hash, given.change, given.scope, given.by)
-        if not _approves_current(given.original, statement):
-            raise ValueError(
-                "会話の回答が今の提示の承認の文と一致しない（前後の文・否定や条件・別の提示の文を含む回答は許可にしない）。"
-                f"利用者に、承認の文だけを返してもらう: {statement}"
-            )
-        at = _iso_time(given.answered_at)
-        if at is None:
-            raise ValueError("回答の日時は時差付きの日時で渡す")
-        lines += [
-            f"{QUOTE}: {_code_span(statement + chr(10) + at)}",
-            f"{QUOTE_SHA}: {hashlib.sha256(given.original.encode()).hexdigest()}",
-        ]
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 
 
@@ -448,7 +432,7 @@ def parse_ruleset_record(body: str, mark: str) -> Optional[Record]:
 
 
 _ALL_HEADS = frozenset(
-    (CHANGE, KIND, REPO, ORG, RULESET, BASE, IMPACT, ADDED_RULES, PIN_REPO, PIN_PATH, PIN_SHA, SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE)
+    (CHANGE, KIND, REPO, ORG, RULESET, BASE, IMPACT, ADDED_RULES, PIN_REPO, PIN_PATH, PIN_SHA, SHOWN_HASH, ID, ROUTE, BY, QUOTE)
     + (QUOTE_SHA, REACH, REMOVED)
     + (EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION, APPLIED_AT, SOURCE)
 )
@@ -480,20 +464,15 @@ def _unedited(c: CommentEdit) -> bool:
 
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_GATES = (DESIGN_GATE, RELEASE_GATE)
 
 
-def _evidenced(record: Record, shown_hash: str, change: str, scope: Scope) -> bool:
-    """経路に合う証跡の形があるか。ゲートは `evidence` だけ（中身の確認は `trusted_permission` の `verify_evidence`）。
-    `chat` は、承認者本人が提示のハッシュ・識別子・対象を挙げた承認の文と日時の 2 行だけの抜粋と、回答の全文のハッシュを持つもの。
+def _chat_answer(record: Record, shown_hash: str, change: str, scope: Scope) -> bool:
+    """会話（`chat`）の経路の許可の形か。承認者本人が提示のハッシュ・識別子・対象を挙げた承認の文と日時の 2 行だけの抜粋と、
+    回答の全文のハッシュを持つもの。経路が `chat` でない記録（設計承認ゲート・リリース承認ゲートの経路など）は数えない。
     空白だけの回答・承認の文でない回答・別の提示や対象への許可は、抜粋が承認の文と一致しないので数えない。
     2 行目は `render_permission` が書く形式（秒までの時差付き ISO 8601）の日時でなければ数えない。"""
-    f = record.fields
-    route, evidence = f.get(ROUTE), f.get(EVIDENCE)
-    if route in _GATES:
-        return bool(evidence) and QUOTE not in f
     excerpt = record.data(QUOTE)
-    if route != CHAT or not isinstance(excerpt, str) or evidence or not _SHA256.fullmatch(record.raw(QUOTE_SHA)):
+    if record.raw(ROUTE) != CHAT or not isinstance(excerpt, str) or not _SHA256.fullmatch(record.raw(QUOTE_SHA)):
         return False
     lines = excerpt.split("\n")
     return (
@@ -519,22 +498,18 @@ def trusted_permission(
     change: str,
     scope: Scope,
     is_admin: Callable[[str], bool],
-    verify_evidence: Optional[Callable[[str, str, str, str, Scope, Answer], bool]] = None,
 ) -> Optional[Record]:
     """提示のハッシュ・識別子・対象が一致し、書き手と承認者（回答した人）がともに管理者で、編集されていない回答のうち最も新しいもの。
     `is_admin` はアカウントで判定する。新しい順に判定して最初の有効なもので終え、同じアカウントの判定は使い回す（組織向けの照会は API 呼び出しになるため）。
 
-    会話（`chat`）の回答は承認の文（`approval_statement`）で判定する。ゲートの回答は `verify_evidence(証跡の URL, 承認者, 提示のハッシュ,
-    識別子, 対象, 回答)` が真のものだけを数える。`回答`（`Answer`）は判定中の回答コメントの ID・URL・作成時刻・経路で、同じ証跡を指す
-    回答が複数あっても区別できる。呼び手は、証跡がその回答の作成時刻より前からある人の承認の記録で、経路に合う記録であり、承認者本人が
-    提示のハッシュか識別子と対象を含めて承認していることを読んで確認する。渡さなければ、また回答の作成時刻が無ければ、ゲートの回答は数えない。
+    数えるのは会話（`chat`）の回答だけで、承認の文（`approval_statement`）で判定する。ゲートの経路の回答は数えない。
     確かめられない範囲: 承認の文を返したのが実際に人であること（会話の記録は AI が書くため）。この層は、文の内容と、承認者・書き手の権限までを確かめる。"""
     candidates = []
     for c in comments:
         rec = parse_ruleset_record(c.body, PERMISSION_MARK) if _unedited(c) else None
         if rec is None or rec.fields[SHOWN_HASH] != shown_hash or rec.fields[ID] != change:
             continue
-        if _same_target(rec, scope) and _evidenced(rec, shown_hash, change, scope):
+        if _same_target(rec, scope) and _chat_answer(rec, shown_hash, change, scope):
             candidates.append((c, rec))
     admin: dict[str, bool] = {}
 
@@ -545,16 +520,8 @@ def trusted_permission(
 
     for c, rec in sorted(candidates, key=lambda pair: pair[0].comment_id, reverse=True):
         by = rec.lossless(BY)
-        if not (admin_of(c.author) and admin_of(by)):
-            continue
-        route = rec.fields[ROUTE]
-        if route in _GATES:
-            if not (verify_evidence and c.created_at):
-                continue
-            answer = Answer(c.comment_id, c.url, c.created_at, route)
-            if not verify_evidence(rec.fields[EVIDENCE], by, shown_hash, change, scope, answer):
-                continue
-        return _with_comment(c, rec)
+        if admin_of(c.author) and admin_of(by):
+            return _with_comment(c, rec)
     return None
 
 

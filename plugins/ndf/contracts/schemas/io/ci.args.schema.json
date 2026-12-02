@@ -263,29 +263,15 @@
           "type": "string",
           "description": "--answer: 承認した人のアカウント"
         },
-        "--route": {
-          "type": "string",
-          "enum": [
-            "design_gate",
-            "release_gate",
-            "chat"
-          ],
-          "description": "--answer: 承認の経路"
-        },
-        "--evidence": {
-          "type": "string",
-          "default": "",
-          "description": "--answer: design_gate・release_gate の人の承認の記録の URL（chat では渡さない）"
-        },
         "--quote": {
           "type": "string",
           "default": "",
-          "description": "--answer: chat の回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる"
+          "description": "--answer: 会話での回答の原文（承認の文だけ。空白の違いは受ける）。コメントには承認の文と日時とハッシュだけを載せる"
         },
         "--answered-at": {
           "type": "string",
           "default": "",
-          "description": "--answer: chat の回答の日時（時差付きの ISO 8601）"
+          "description": "--answer: 会話での回答の日時（時差付きの ISO 8601）"
         }
       },
       "required": [

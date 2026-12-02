@@ -200,6 +200,20 @@ def test_5099_a_change_made_while_waiting_for_the_write_turn_stops_before_the_wr
     assert {"type": "deletion"} in world.routes[("GET", f"/repos/{REPO}/rulesets/7")]["rules"]
 
 
+def test_5099_a_default_branch_changed_while_waiting_for_the_write_turn_stops_before_the_write(run) -> None:
+    """書き込みの順番を待つ間に既定ブランチが変わったら、ルールセットの JSON が同じでも、承認した適用範囲と違うので PUT を送らない（r5-2）。"""
+    world, apply, _ = _permitted_a(run)
+
+    def move_default() -> None:
+        world.routes[("GET", f"/repos/{REPO}")]["default_branch"] = "develop"
+
+    world.while_waiting = move_default
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("precondition") and _puts(world) == []
+    assert "適用範囲" in out["cause"]["detail"] and "提示し直す" in out["cause"]["detail"]
+    assert _bodies(world, rp.APPLIED_MARK) == []
+
+
 def test_5099_an_unknown_write_failure_is_not_resent_and_resumes_by_reading_the_ruleset(run) -> None:
     """結果の分からない PUT の失敗（5xx）は共通の再試行で送り直さず、打ち直しで今の状態を読み直して突き合わせる。"""
     world, apply, _ = _permitted_a(run)
@@ -246,7 +260,7 @@ def test_5099_a_newer_permission_does_not_hide_the_finished_apply(run) -> None:
     # 適用の後はルールセットが変わっていて `--permit --answer` は変更が無いと止まるので、同じ提示への別の有効な許可は記録を直接足して作る
     digest, scope = shown["outputs"]["presentation"]["hash"], rp.Scope(REPO, None, 7)
     statement = rp.approval_statement(digest, change, scope, "alice")
-    given = rp.Given(digest, change, scope, rp.CHAT, "alice", "", "2026-12-02T11:00:00+09:00", statement)
+    given = rp.Given(digest, change, scope, "alice", "2026-12-02T11:00:00+09:00", statement)
     second = _add_comment(world, REPO, 5, rp.render_permission(given))
     assert second["url"] != first["outputs"]["permission"]
     code, out = run(world, *apply)
@@ -270,78 +284,37 @@ def test_5099_failing_to_save_the_before_json_or_the_intent_sends_no_write(run, 
     assert code == causes.exit_code("transient") and _puts(world) == []
 
 
-def _gate_permission(
-    run, world: World, evidence_body: str, author: Viewer = Viewer("alice", 5), number: int = 5, url: str = ""
-) -> list[str]:
-    """ゲートの経路の許可を記録し、`--apply` の引数を返す。証跡は PR `number` に書く（5 は許可と同じ PR で、記録の一覧と一緒に読む）。
-    `url` を渡せば、`--evidence` に証跡のコメントの URL の代わりに渡す（`{id}` は証跡のコメントの ID）。"""
+def _gate_route_permission(world: World, digest: str, change: str, evidence_url: str) -> None:
+    """ゲートの経路（設計承認ゲート）の許可の記録を足す。経路と証跡の欄のほかは、会話の許可と同じ欄を持つ。"""
+    lines = [
+        f"{rp.SHOWN_HASH}: {digest}",
+        f"{rp.ID}: {change}",
+        f'{rp.REPO}: `"{REPO}"`',
+        f"{rp.ORG}: -",
+        f"{rp.RULESET}: 7",
+        f"{rp.ROUTE}: design_gate",
+        f'{rp.BY}: `"alice"`',
+        f"証跡: {evidence_url}",
+    ]
+    _add_comment(world, REPO, 5, f"{rp.PERMISSION_MARK}\n## ルールセット変更の許可\n\n" + "\n".join(lines) + "\n")
+
+
+def test_5099_apply_does_not_trust_a_gate_route_permission_and_asks_for_a_chat_permission(run) -> None:
+    """設計承認ゲート・リリース承認ゲートの経路の許可は、承認者本人の承認の記録があっても適用では信用しない。ルールセットを変えずに
+    止まり、会話の経路で許可を取り直す案内を返す（next は出さない）。"""
+    world = _world("HEADGREEN")
     _, read = run(world, "--repo", REPO)
     change = _changes(read)["A"]
     _, shown = run(world, *read["next"]["argv"][3:], "--on", "5")
-    digest = shown["outputs"]["presentation"]["hash"]
-    record = _add_comment(world, REPO, number, evidence_body.format(digest=digest, change=change), author)
-    gate = ("--by", "alice", "--route", "design_gate", "--evidence", url.format(id=record["id"]) if url else record["url"])
-    code, out = run(world, *shown["next"]["argv"][3:], *gate)
-    assert code == 0, out
-    return list(out["next"]["argv"][3:])
-
-
-def _gate_record(answer: str = merge_approval.APPROVED, note: str = f"alice は {REPO} の変更 {{change}} を承認する") -> str:
-    """設計承認ゲートの回答の記録（マージの承認の証跡の形）。`note` は本文の最後の行（`{change}` は `_gate_permission` が埋める）。"""
+    digest, url = shown["outputs"]["presentation"]["hash"], shown["outputs"]["presentation"]["url"]
     target = merge_approval.MergeTarget(REPO, 5, "main", "a" * 40)
-    row = merge_approval.MergeRow(answer, merge_approval.USER_BY, target, True, "run:design:p1", note=note + "\n")
-    return merge_approval.render_merge_row(row)
-
-
-APPROVED_GATE = _gate_record()
-
-
-@pytest.mark.parametrize(
-    ("evidence", "author", "written"),
-    [
-        (APPROVED_GATE, "alice", True),
-        (_gate_record(note="alice は承認する"), "alice", False),
-        (APPROVED_GATE, "bob", False),  # 承認者の名前を挙げただけの、別の人の記録
-    ],
-)
-def test_5099_a_gate_permission_counts_only_when_its_evidence_names_the_change_and_the_target(run, evidence, author, written) -> None:
-    """ゲートの証跡は、承認者本人が書き、変更と対象を挙げた記録だけを数える。"""
-    world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, evidence, Viewer(author, 5 if author == "alice" else 6))
-    code, _ = run(world, *apply)
-    assert (code == 0) is written and bool(_puts(world)) is written
-
-
-@pytest.mark.parametrize("number", [5, 6])
-def test_5099_a_gate_evidence_url_whose_pr_number_differs_from_the_comment_is_not_counted(run, number) -> None:
-    """証跡の URL の PR の番号が、コメントの実際の所属先と違えば、ID の示すコメントが承認でも数えない。"""
-    world = _world("HEADGREEN")
-    wrong = f"https://github.com/{REPO}/issues/{11 - number}#issuecomment-{{id}}"
-    apply = _gate_permission(run, world, APPROVED_GATE, number=number, url=wrong)
-    code, out = run(world, *apply)
-    assert code == causes.exit_code("precondition") and "許可" in out["cause"]["detail"] and _puts(world) == []
-
-
-def _edited_after_the_answer(world: World) -> None:
-    next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")["edited"] = "2026-12-02T09:00:00Z"
-
-
-@pytest.mark.parametrize(
-    ("evidence", "spoil"),
-    [
-        (_gate_record(merge_approval.REJECTED), None),  # 承認者本人が却下した記録
-        (f"alice は {REPO} の変更 {{change}} を保留する", None),  # 承認者本人が保留した記録（ゲートの回答の形でない）
-        (APPROVED_GATE, _edited_after_the_answer),  # 回答の後に編集された承認の記録
-    ],
-)
-def test_5099_a_gate_record_that_rejects_holds_or_was_edited_is_not_counted(run, evidence, spoil) -> None:
-    """ゲートの証跡は、そのゲートの回答を既存の判定規則で読んで承認のときだけ数え、編集された記録は数えない。"""
-    world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, evidence)
-    if spoil is not None:
-        spoil(world)
-    code, out = run(world, *apply)
-    assert code == causes.exit_code("precondition") and "許可" in out["cause"]["detail"]
+    note = f"alice は {REPO} の提示 {digest} の変更 {change} を承認する\n"
+    row = merge_approval.MergeRow(merge_approval.APPROVED, merge_approval.USER_BY, target, True, "run:design:p1", note=note)
+    evidence = _add_comment(world, REPO, 5, merge_approval.render_merge_row(row), Viewer("alice", 5))
+    _gate_route_permission(world, digest, change, evidence["url"])
+    code, out = run(world, "--apply", "--on", url, "--change", change, "--repo", REPO, "--base", "main", "--ruleset", "7")
+    assert code == causes.exit_code("precondition") and "next" not in out
+    assert "会話" in out["cause"]["detail"] and "取り直す" in out["cause"]["detail"]
     assert _puts(world) == [] and _bodies(world, rp.INTENT_MARK) == []
 
 
@@ -364,7 +337,7 @@ def test_5099_apply_writes_change_b_to_the_org_ruleset_without_a_merge_queue_rul
     (b,) = run(world, *ORG_ARGS)[1]["outputs"]["changes"]
     scope = rp.Scope(REPO, "o", 70)
     statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], b["change"], scope, "alice")
-    chat = ("--by", "alice", "--route", "chat", "--quote", statement, "--answered-at", "2026-12-02T10:00:00+09:00")
+    chat = ("--by", "alice", "--quote", statement, "--answered-at", "2026-12-02T10:00:00+09:00")
     _, permitted = run(world, *shown["next"]["argv"][3:], *chat)
     code, out = run(world, *permitted["next"]["argv"][3:])
     assert code == 0, out
@@ -389,7 +362,7 @@ def _permitted_b(run, world: World) -> list[str]:
     shown = _present_b(run, world)
     (b,) = run(world, *ORG_ARGS)[1]["outputs"]["changes"]
     statement = rp.approval_statement(shown["outputs"]["presentation"]["hash"], b["change"], rp.Scope(REPO, "o", 70), "alice")
-    chat = ("--by", "alice", "--route", "chat", "--quote", statement, "--answered-at", "2026-12-02T10:00:00+09:00")
+    chat = ("--by", "alice", "--quote", statement, "--answered-at", "2026-12-02T10:00:00+09:00")
     code, permitted = run(world, *shown["next"]["argv"][3:], *chat)
     assert code == 0, permitted
     return list(permitted["next"]["argv"][3:])
@@ -478,25 +451,6 @@ def test_5099_a_rate_limited_owner_lookup_is_a_transient_stop_without_a_permissi
     assert out["next"]["argv"][3:] == apply and _puts(world) == []
 
 
-def _resume_requests(run, number: int) -> tuple[int, int]:
-    """証跡を PR `number` に置いて、期待値と違う打ち直しを打ち、証跡のコメントの REST の GET と GraphQL の要求の回数を返す。"""
-    world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE, number=number)
-    world.after_put = lambda stored: stored.update(enforcement="disabled")
-    run(world, *apply)
-    evidence = next(c for c in world.comments[(REPO, number)] if c["author"].login == "alice")
-    world.sent.clear()
-    run(world, *apply)
-    return world.sent.count(("GET", f"/repos/{REPO}/issues/comments/{evidence['id']}")), world.sent.count(("GRAPHQL", "nodes"))
-
-
-def test_5099_one_apply_reads_the_same_gate_evidence_once(run) -> None:
-    """意図があり今の状態が期待値と違う打ち直しでも、突き合わせと許可の確かめで同じ証跡のコメントを読み直さない。証跡が許可と同じ
-    PR にあれば、記録の一覧と同じ GraphQL の要求で編集の情報を読み、証跡のための要求を足さない。"""
-    (same_gets, same_graphql), (other_gets, other_graphql) = _resume_requests(run, 5), _resume_requests(run, 6)
-    assert (same_gets, other_gets) == (0, 1) and other_graphql == same_graphql + 1
-
-
 def test_5099_a_broken_before_json_kept_under_the_same_name_stops_before_the_write(run, tmp_path) -> None:
     """同じ名前で前に置いた変更前の JSON が壊れていれば、確保できていないので書き込まない。"""
     world, apply, change = _permitted_a(run)
@@ -507,47 +461,29 @@ def test_5099_a_broken_before_json_kept_under_the_same_name_stops_before_the_wri
     assert code == causes.exit_code("precondition") and _puts(world) == []
 
 
-@pytest.mark.parametrize("where", ["evidence", "put"])
-def test_5099_a_rate_limit_while_reading_evidence_or_writing_is_a_transient_stop(run, monkeypatch, where) -> None:
-    """API の上限は、証跡が無い・権限が足りないとは扱わず、同じ --apply で打ち直せる transient にする。"""
-    world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE, number=6)
+@pytest.mark.parametrize("where", ["admin", "put"])
+def test_5099_a_rate_limit_while_checking_the_permission_or_writing_is_a_transient_stop(run, where) -> None:
+    """API の上限は、許可が無い・権限が足りないとは扱わず、同じ --apply で打ち直せる transient にする。"""
+    world, apply, _ = _permitted_a(run)
     limited = GitHubError("rate limit", status=403, quota="rest")
     if where == "put":
         world.put_error = limited
     else:
-        evidence = next(c for c in world.comments[(REPO, 6)] if c["author"].login == "alice")["id"]
-        read = SetupHub.comment
-
-        def comment(self, comment_id: int):
-            if comment_id == evidence:
-                raise limited
-            return read(self, comment_id)
-
-        monkeypatch.setattr(SetupHub, "comment", comment)
+        world.permission_error = limited
     code, out = run(world, *apply)
     assert code == causes.exit_code("transient") and out["next"]["argv"][3:] == apply
     assert "Administration" not in out["cause"]["detail"] and _bodies(world, rp.APPLIED_MARK) == []
     # 書き込みの失敗は、前の送信が反映されていることがあるので「変えていない」と言い切らない
-    assert ("変えていない" in out["cause"]["detail"]) is (where == "evidence")
+    assert ("変えていない" in out["cause"]["detail"]) is (where == "admin")
 
 
-def test_5099_a_rate_limit_while_resuming_does_not_claim_the_ruleset_is_unchanged(run, monkeypatch) -> None:
-    """書き込みの後に結果を書けなかった適用の打ち直しで、証跡の読み取りが上限に当たっても、ルールセットを変えていないとは報告しない。"""
-    world = _world("HEADGREEN")
-    apply = _gate_permission(run, world, APPROVED_GATE, number=6)
+def test_5099_a_rate_limit_while_resuming_does_not_claim_the_ruleset_is_unchanged(run) -> None:
+    """書き込みの後に結果を書けなかった適用の打ち直しで、権限の照会が上限に当たっても、ルールセットを変えていないとは報告しない。"""
+    world, apply, _ = _permitted_a(run)
     world.fail_post = rp.APPLIED_MARK
     run(world, *apply)
     world.fail_post = None
-    evidence = next(c for c in world.comments[(REPO, 6)] if c["author"].login == "alice")["id"]
-    read = SetupHub.comment
-
-    def comment(self, comment_id: int):
-        if comment_id == evidence:
-            raise GitHubError("rate limit", status=403, quota="rest")
-        return read(self, comment_id)
-
-    monkeypatch.setattr(SetupHub, "comment", comment)
+    world.permission_error = GitHubError("rate limit", status=403, quota="rest")
     code, out = run(world, *apply)
     assert code == causes.exit_code("transient") and out["next"]["argv"][3:] == apply
     assert "変えていない" not in out["cause"]["detail"] and "適用済みかは確かめられていない" in out["cause"]["detail"]

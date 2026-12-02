@@ -1,6 +1,7 @@
 """`ndf ci queue-setup --apply`: 利用者が許可したルールセットの変更を書き込む（#5099 の決定 4。受け入れ条件 3・4・5）。
 
-信用できる許可の記録（`rp.trusted_permission`）があり、変更の識別子が今のルールセットから計算し直した値と同じときだけ書き込む。
+信用できる許可の記録（`rp.trusted_permission`。会話の経路の許可だけ）があり、変更の識別子が今のルールセットから計算し直した値と
+同じときだけ書き込む。設計承認ゲート・リリース承認ゲートの経路の許可は信用せず、会話の経路で許可を取り直す案内で止まる。
 順序は打ち直しの突き合わせ（手順 0）・許可の確かめ（1）・空の差分（2）・B の条件の確かめ直し（3）・変更前の保存（4）・意図の記録（5）・
 書き込みの直前の読み直しと書き込み（6）・書き込みの後の読み直し（7）・結果の記録（8）である。手順 6 の書き込みより前で止まれば、
 書き込みは送らない。書き込みの後に失敗しても、同じ `--apply` を打ち直せば、意図の期待値と今のルールセットを比べて、書き込みを送らずに
@@ -18,7 +19,6 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple, Optional
-from urllib.parse import urlsplit
 
 from ndf import ci_setup as setup
 from ndf import contracts
@@ -27,9 +27,8 @@ from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.publish import Publisher
 from ndf.ci_queue import TOOL
 from ndf.contracts import result
-from ndf.core import merge_approval, places, release_approval
+from ndf.core import places
 from ndf.core import ruleset_permission as rp
-from ndf.core.approval_words import APPROVED, USER_BY
 from ndf.core.ruleset_permission import APPLIED
 
 # 結果の種類（`outputs.applied.source`）。`applied` は NDF が書き込んで確かめた、`observed` は打ち直しで変更後の状態を観測した
@@ -48,105 +47,25 @@ class Saved(NamedTuple):
 
 
 class Run(NamedTuple):
-    """1 回の適用の文脈。`on` は記録を書く PR か Issue、`again` は同じ適用を打ち直すコマンド、`pub` は意図と結果のコメントを書く
-    書き手（書き先の公開範囲を 1 回だけ読む）、`admin` は管理者かの判定（同じアカウントは 1 回だけ照会する）、`evidence` はゲートの証跡の
-    確かめ（同じ証跡のコメントは 1 回だけ読む）。打ち直しの突き合わせと許可の確かめが、どちらも同じ `admin` と `evidence` を使う。"""
+    """1 回の適用の文脈。`reach` は提示に書いた適用範囲のハッシュ（承認と結び付いた値）、`on` は記録を書く PR か Issue、`again` は
+    同じ適用を打ち直すコマンド、`pub` は意図と結果のコメントを書く書き手（書き先の公開範囲を 1 回だけ読む）、`admin` は管理者かの判定
+    （同じアカウントは 1 回だけ照会する）。打ち直しの突き合わせと許可の確かめが、どちらも同じ `admin` を使う。"""
 
     hub: GitHub
     on: int
     scope: rp.Scope
     change: str
     shown_hash: str
+    reach: str
     again: dict
     pub: Publisher
     admin: Callable[[str], bool]
-    evidence: Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]
 
 
 def _same_scope(a: Optional[rp.Scope], b: Optional[rp.Scope]) -> bool:
     if a is None or b is None:
         return False
     return (a.repo.lower(), str(a.org).lower(), a.ruleset_id) == (b.repo.lower(), str(b.org).lower(), b.ruleset_id)
-
-
-def _aware_time(value: object) -> Optional[datetime]:
-    """時差付きの日時。日時でない・時差が無ければ None。"""
-    if not isinstance(value, str):
-        return None
-    try:
-        got = datetime.fromisoformat(value)
-    except ValueError:  # noqa: NDF401 ネットワーク: GitHub が返した日時でない値は、前後を決められないとして呼び手が数えない
-        return None
-    return got if got.tzinfo is not None else None
-
-
-def _gate_approved(route: str, body: str) -> bool:
-    """ゲートの回答の記録を、そのゲートの既存の判定規則で読み、利用者（担い手 `user`）の承認か。設計承認ゲートの回答はマージの承認の
-    証跡（`merge_approval.parse_merge_row`）、リリース承認ゲートの回答はリリースの承認の証跡（`release_approval.parse`）かその写しの
-    マージの承認の証跡で記録される。却下・保留（回答の形でない記録）・MVV 判定の回答は承認と数えない。"""
-    row = merge_approval.parse_merge_row(body)
-    trail = release_approval.parse(0, "", body) if route == rp.RELEASE_GATE else None
-    answers = [(r.answer, r.by) for r in (row, trail) if r is not None]
-    return bool(answers) and all(answer == APPROVED and by == USER_BY for answer, by in answers)
-
-
-def _comment_at(url: str) -> Optional[tuple[str, str, int, int]]:
-    """コメントの URL の所属先（ホスト・リポジトリ・PR か Issue の番号・コメントの ID）。形が違えば None。PR の URL（`/pull/`）と
-    Issue の URL（`/issues/`）は、GitHub がどちらでも同じコメントへ案内するので区別しない。"""
-    m, comment = setup._ON_URL.match(url.strip()), setup._ON_COMMENT.search(url.strip())
-    if m is None or comment is None:
-        return None
-    return urlsplit(url.strip()).netloc.lower(), m["repo"].lower(), int(m["number"]), int(comment["comment"])
-
-
-def _evidence_checker(
-    hub: GitHub, known: Optional[dict[tuple[str, int], rp.CommentEdit]] = None
-) -> Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]:
-    """ゲートの回答の証跡を読んで確かめる（`rp.trusted_permission` の `verify_evidence`）。証跡は PR か Issue のコメントの URL で、
-    編集されておらず（`github_rules.comment_edits_of` の編集の情報。読めなければ数えない）、経路のゲートの回答として承認であり
-    （`_gate_approved`）、承認者本人（`by`）が書き、回答より前に書かれ、本文に承認者・提示のハッシュか識別子・対象（組織のルールセットは
-    組織、リポジトリのルールセットはリポジトリ）を含むものだけを数える。本文に承認者の名前があるだけで、別の人が書いた記録は数えない。
-    読んだコメントの所属先（ホスト・リポジトリ・番号）が証跡の URL と違えば数えない（番号を取り違えた URL から、別の PR の回答を数えない）。
-    読めない・形が違う証跡は数えない。読んだ証跡は覚え、1 回の適用の中で同じコメントを読み直さない。`known` は、許可と適用の記録と
-    一緒に編集の情報を読んだ証跡（`_apply_records`）で、これに入っているコメントは読み直さない。"""
-    seen: dict[tuple[str, int], Optional[rp.CommentEdit]] = {} if known is None else dict(known)
-
-    def read(repo: str, cid: int) -> Optional[rp.CommentEdit]:
-        if (repo.lower(), cid) not in seen:
-            try:
-                sib = setup._sibling(hub, repo)
-                raw = sib.comment(cid)
-                edits = github_rules.comment_edits_of(sib, [raw]) if isinstance(raw, dict) else []
-                seen[(repo.lower(), cid)] = rp.CommentEdit(**edits[0]) if len(edits) == 1 else None
-            except GitHubError as exc:
-                if exc.quota is not None:  # API の上限は証跡が無いとは言えない。呼び手が transient で打ち直しを返す
-                    raise
-                seen[(repo.lower(), cid)] = None  # 読めない証跡は None として覚え、ゲートの回答として数えない
-        return seen[(repo.lower(), cid)]
-
-    def verify(url: str, by: str, shown_hash: str, change: str, scope: rp.Scope, answer: rp.Answer) -> bool:
-        at = _comment_at(url)
-        if at is None or at[3] == answer.comment_id or not by:
-            return False
-        got = read(at[1], at[3])
-        if got is None or got.comment_id != at[3] or _comment_at(got.url) != at:
-            return False
-        body, made, answered = got.body, _aware_time(got.created_at), _aware_time(answer.created_at)
-        named = str(scope.org if scope.org else scope.repo).lower() in body.lower()
-        return (
-            got.last_edited_at is None
-            and not got.includes_created_edit
-            and _gate_approved(answer.route, body)
-            and got.author.lower() == by.lower()
-            and made is not None
-            and answered is not None
-            and made < answered
-            and by in body
-            and named
-            and (shown_hash in body or change in body)
-        )
-
-    return verify
 
 
 def _admin_check(hub: GitHub, scope: rp.Scope) -> Callable[[str], bool]:
@@ -162,39 +81,15 @@ def _admin_check(hub: GitHub, scope: rp.Scope) -> Callable[[str], bool]:
     return check
 
 
-class Records(NamedTuple):
-    """`on` の許可・意図・結果のコメント（`rows`）と、同じ一覧にあったゲートの証跡（`evidence`。キーは `(リポジトリの小文字, コメントの ID)`）。
-    どちらも編集の情報つき。"""
-
-    rows: list[rp.CommentEdit]
-    evidence: dict[tuple[str, int], rp.CommentEdit]
-
-
-def _listed_evidence(hub: GitHub, on: int, listed: Sequence[dict], rows: Sequence[dict]) -> list[dict]:
-    """許可のコメントが証跡に挙げたコメントのうち、`listed`（`on` の一覧）にあるもの。記録と同じ GraphQL の要求で編集の情報を読み、
-    証跡ごとに読み直さないために使う。"""
-    wanted: set[int] = set()
-    for c in rows:
-        rec = rp.parse_ruleset_record(str(c.get("body")), rp.PERMISSION_MARK)
-        at = _comment_at(rec.raw(rp.EVIDENCE)) if rec is not None else None
-        if at is not None and at[1] == hub.repo.lower() and at[2] == on:
-            wanted.add(at[3])
-    return [c for c in listed if c.get("id") in wanted and c not in rows]
-
-
-def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> Records:
-    """`on` の、`since`（提示の作成時刻。無ければ全部）より後の許可・意図・結果のコメントと、同じ一覧にある証跡のコメント（編集の
-    情報は 1 回の GraphQL でまとめて読む）。読み切れなければ、許可が無いとは言えないので、何も書かずに `github` で止まる。"""
+def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.CommentEdit]:
+    """`on` の、`since`（提示の作成時刻。無ければ全部）より後の許可・意図・結果のコメント（編集の情報は 1 回の GraphQL でまとめて読む）。
+    読み切れなければ、許可が無いとは言えないので、何も書かずに `github` で止まる。"""
     try:
         listed = github_rules.comments_since(hub, on, since) if since is not None else github_rules.comments_since(hub, on)
         rows = [c for c in listed if str(c.get("body")).startswith(_RECORD_MARKS)]
-        extra = _listed_evidence(hub, on, listed, rows)
-        edits = [rp.CommentEdit(**e) for e in github_rules.comment_edits_of(hub, rows + extra)]
+        return [rp.CommentEdit(**e) for e in github_rules.comment_edits_of(hub, rows)]
     except GitHubError as exc:
         raise setup.Stop("github", f"{hub.repo}#{on} の許可と適用の記録を読み切れないので、ルールセットを書かない（{exc}）") from None
-    mine = {c.get("id") for c in rows}
-    evidence = {(hub.repo.lower(), e.comment_id): e for e in edits if e.comment_id not in mine}
-    return Records([e for e in edits if e.comment_id in mine], evidence)
 
 
 # 打ち直しの突き合わせ（手順 0）で許可を確かめられなかったときの文。前の --apply の書き込みが済んでいるかは、まだ確かめていない
@@ -209,18 +104,18 @@ _PUT_UNKNOWN = (
 
 
 def _trusted_permission(run: Run, rows: Sequence[rp.CommentEdit], resuming: bool = False) -> Optional[rp.Record]:
-    """信用できる許可の記録（`rp.trusted_permission`。書き手と承認者がルールセットの管理者か、ゲートの証跡を読んで確かめる）。
+    """信用できる許可の記録（`rp.trusted_permission`。会話の経路の許可で、書き手と承認者がルールセットの管理者か確かめる）。
     書き手と承認者の権限を照会できなければ、許可が無いとは言わない。API の上限（`quota`）なら `transient` で打ち直しを、
     トークンに照会の権限が無い（403）なら要る権限を示して `github` で止まる。`resuming` は打ち直しの突き合わせ（手順 0）からの
     呼び出しで、前の --apply の書き込みが済んでいることがあるので、「ルールセットは変えていない」とは書かず、適用済みかを確かめて
     いないことを書く。"""
     try:
-        return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin, run.evidence)
+        return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin)
     except GitHubError as exc:
         who = f"組織 {run.scope.org} のオーナー" if run.scope.org else f"リポジトリ {run.scope.repo} の管理者"
         state = _RESUME_UNKNOWN if resuming else "ルールセットは変えていない"
         if exc.quota is not None:
-            detail = f"GitHub の API の上限に当たり、許可を書いた人・承認者が{who}か、または承認の証跡を確かめられない。{state}"
+            detail = f"GitHub の API の上限に当たり、許可を書いた人・承認者が{who}かを確かめられない。{state}"
             raise setup.Stop("transient", f"{detail}。時間をおいて同じ --apply を打ち直す", run.again) from None
         if exc.status == 403:
             need = github_rules.admin_lookup_need_of(run.scope)
@@ -360,8 +255,10 @@ def _writable(ruleset: dict) -> dict:
 
 def _unchanged_since(run: Run, base: dict) -> None:
     """書き込みの順番を取った後、PUT を送る直前に読み直し（`_put` が `before_send` で呼ぶ）、識別子を計算したときのルールセット（`base`）から
-    変わっていないかを確かめる。PUT は規則の配列全体を置き換えるので、間に別の管理者が足した規則は、書き込みの後の突き合わせでも変更前の
-    JSON でも見つからないまま消える。変わっていれば書き込まずに `precondition`。読めなければ `transient`（書き込まない）。"""
+    変わっていないかと、実際の適用範囲（既定ブランチを解決した結果を含む）が承認した提示の値（`run.reach`）のままかを確かめる。
+    PUT は規則の配列全体を置き換えるので、間に別の管理者が足した規則は、書き込みの後の突き合わせでも変更前の JSON でも見つからないまま
+    消える。`~DEFAULT_BRANCH` の条件は既定ブランチが変わっても JSON が同じなので、適用範囲は解決し直して比べる。変わっていれば書き込まずに
+    `precondition`。読めなければ `transient`（書き込まない）。"""
     try:
         now = github_rules.read_ruleset(run.hub, run.scope)
     except GitHubError as exc:
@@ -370,6 +267,14 @@ def _unchanged_since(run: Run, base: dict) -> None:
         ) from None
     if _writable(now) != _writable(base):
         detail = "識別子を計算した後に、ルールセットが別の変更で変わった。ルールセットは変えていない"
+        raise setup.Stop("precondition", f"{detail}。読み取りから提示し直す")
+    try:
+        reach = rp.reach_digest(run.scope, setup._reach(run.hub, run.scope, now))
+    except rp.UnresolvedReach as exc:
+        detail = f"書き込みの直前に、ルールセットの適用範囲を解決し直せない（{exc}）。ルールセットは変えていない"
+        raise setup.Stop("transient", detail, run.again) from None
+    if reach != run.reach:
+        detail = "承認した後に、ルールセットの適用範囲（既定ブランチなど）が変わった。ルールセットは変えていない"
         raise setup.Stop("precondition", f"{detail}。読み取りから提示し直す")
 
 
@@ -432,21 +337,21 @@ def apply(hub: GitHub, args: argparse.Namespace) -> dict:
     target = setup.resolve_target(hub, args, shown)
     scope = rp.record_scope(shown)
     assert scope is not None
-    records = _apply_records(hub, int(args.on_number), presented.created_at)
-    rows = records.rows
+    rows = _apply_records(hub, int(args.on_number), presented.created_at)
     again = setup._apply_command(args, shown, scope)
     shown_hash = rp.presentation_hash(presented.body)
-    checks = (_admin_check(hub, scope), _evidence_checker(hub, records.evidence))
-    run = Run(hub, int(args.on_number), scope, args.change, shown_hash, again, Publisher(hub), *checks)
+    reach = shown.raw(rp.REACH)
+    run = Run(hub, int(args.on_number), scope, args.change, shown_hash, reach, again, Publisher(hub), _admin_check(hub, scope))
     done = _already_applied(run, rows)
     if done is not None:
         return done
     perm = _trusted_permission(run, rows)
     if perm is None:
         detail = (
-            f"変更 {args.change} の、信用できる許可の記録が無い（未編集で、書き手と承認者が管理者で、提示のハッシュと識別子が合う回答）"
+            f"変更 {args.change} の、信用できる許可の記録が無い（会話の経路で、未編集で、書き手と承認者が管理者で、提示のハッシュと"
+            "識別子が合う回答）。設計承認ゲート・リリース承認ゲートの経路の許可は、適用では信用しない"
         )
-        raise setup.Stop("precondition", f"{detail}。提示から許可を取り直す")
+        raise setup.Stop("precondition", f"{detail}。提示から、会話の経路（承認の文だけの回答）で許可を取り直す")
     target = _current_pin(hub, target, shown)
     change = setup._wanted(target, setup.survey_setup(hub, target), args.change)
     if change.kind != shown.raw(rp.KIND) or not _same_scope(change.scope, scope) or change.base is None:
