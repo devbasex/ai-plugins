@@ -105,6 +105,11 @@ class PlanPlace(NamedTuple):
     store_root: Optional[str] = None
     db: Optional[Mapping[str, Any]] = None
 
+    @property
+    def located(self) -> bool:
+        """保存先と接続先がそろうか（バージョン 2 の索引）。そろわなければ開かない。"""
+        return self.store_root is not None and self.db is not None
+
 
 class Seated(NamedTuple):
     """索引の計画から作ったレーンの名前（#4044）。`names` は実行中の行を持つレーンのラッパーの名前、`unreadable` は読めない
@@ -342,23 +347,32 @@ def read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ, unti
     締め切りは触る場所の判定がほかの計画 1 件に使う予算（`store.budget`）で、呼び出し全体の締め切り `until` があれば早いほう。
     届けば読めない計画にする。畳み込みだけを読み、更新を見分ける事象の番号（`read_peer` の `seqs`）は読まない。"""
     key = f"{place.cwd}:{place.plan}"
-    if place.store_root is None or place.db is None:
-        return PlanLanes(key, readable=False)
     try:
-        url = store.indexed_url(place.db, environ)
-        if url is None:
+        found = _indexed_source(place, environ, until)
+        if found is None:
             return PlanLanes(key, readable=False)
-        now = time.monotonic()
-        deadline = now + store.budget(url, limits.value(store.TOUCHES, "peer_wait"))
-        if until is not None:
-            deadline = min(deadline, until)
-        if deadline <= now:
-            return PlanLanes(key, readable=False)
-        source = PeerSource(place, url, Path(place.store_root))
+        source, deadline = found
         return _read_within(source, deadline, lambda conn: lanes_of(*read_view(conn, place.plan_id)), read_only=True)
     except _UNREADABLE:
         # 読めない計画は呼び手が unreadable に載せる（DB もファイルも作らない）
         return PlanLanes(key, readable=False)
+
+
+def _indexed_source(place: PlanPlace, environ: Mapping[str, str], until: Optional[float]) -> Optional[tuple[PeerSource, float]]:
+    """索引の 1 件を開く先と締め切り。保存先か接続先が無い・接続先を解けない・締め切りを過ぎたなら None（開かない）。"""
+    if not place.located:
+        return None
+    assert place.store_root is not None and place.db is not None
+    url = store.indexed_url(place.db, environ)
+    if url is None:
+        return None
+    now = time.monotonic()
+    deadline = now + store.budget(url, limits.value(store.TOUCHES, "peer_wait"))
+    if until is not None:
+        deadline = min(deadline, until)
+    if deadline <= now:
+        return None
+    return PeerSource(place, url, Path(place.store_root)), deadline
 
 
 def machine_seats(listed: Mapping[str, Mapping[str, Any]], until: Optional[float] = None) -> Seated:
