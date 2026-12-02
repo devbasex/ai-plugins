@@ -63,6 +63,12 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     r.add_argument(
         "--gate-rejections", type=int, default=0, help="その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す"
     )
+    r.add_argument(
+        "--round-pool",
+        help="ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドを指定した区分で数える。"
+        "省略時は区分名が記録されていないラウンドを数える。判定待ちのラウンドを再開するときは、そのラウンドに記録された区分で数える。"
+        "承認ゲートの変更要求の回数（--gate-rejections）は、実際に使う区分が既定の区分である場合にだけ、その予備延長枠に足す",
+    )
     r.add_argument("--findings")
     r.add_argument(
         "--reviewed-out",
