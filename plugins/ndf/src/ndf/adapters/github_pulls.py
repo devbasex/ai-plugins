@@ -96,6 +96,12 @@ def target_of(node: dict) -> tuple[str, str]:
     return text_of(node.get("baseRefName")), text_of(node.get("headRefOid"))
 
 
+def previous_name(row: Any) -> Optional[str]:
+    """PR の変更ファイル 1 件の、改名・複製の元のパス（`previous_filename`）。無ければ None。"""
+    got = row.get("previous_filename") if isinstance(row, dict) else None
+    return got if isinstance(got, str) else None
+
+
 def graphql_string(value: str) -> str:
     """GraphQL の文字列の値（JSON の文字列と同じ書き方）。"""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')

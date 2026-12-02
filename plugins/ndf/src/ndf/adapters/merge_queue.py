@@ -7,15 +7,11 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from ndf.adapters.github import GitHubError, text_of
+from ndf.adapters import github_queue
+from ndf.adapters.github_limits import GitHubError
+from ndf.adapters.github_pulls import text_of
 
-# entries を 1 ページ（100 件）ずつ読むクエリと、読むページの上限
-_QUEUE_QUERY = (
-    "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { pullRequest { number headRefOid } } } } } }"
-)
-QUEUE_PAGES = 10
+QUEUE_PAGES = 10  # `heads` が読むページの上限
 
 
 class GraphQLHub(Protocol):
@@ -31,18 +27,7 @@ def heads(hub: GraphQLHub, branch: str) -> list[tuple[int, str]]:
 
     キューの無いブランチ（`mergeQueue` が null）は空。`QUEUE_PAGES` ページで読み切れなければ `GitHubError`。
     """
-    owner, _, name = hub.repo.partition("/")
-    nodes: list[dict] = []
-    after = None
-    for _ in range(QUEUE_PAGES):
-        data = hub.graphql(_QUEUE_QUERY, {"owner": owner, "name": name, "branch": branch, "after": after})
-        queue = data["repository"]["mergeQueue"]
-        if queue is None:
-            return []
-        entries = queue["entries"]
-        nodes += entries["nodes"]
-        page = entries["pageInfo"]
-        if not page["hasNextPage"]:
-            return [(int(n["pullRequest"]["number"]), text_of(n["pullRequest"]["headRefOid"])) for n in nodes]
-        after = page["endCursor"]
-    raise GitHubError(f"本番ブランチ {branch} の merge queue を {QUEUE_PAGES} ページで読み切れない")
+    nodes, complete = github_queue.entry_nodes(hub, branch, QUEUE_PAGES, "pullRequest { number headRefOid }")
+    if not complete:
+        raise GitHubError(f"本番ブランチ {branch} の merge queue を {QUEUE_PAGES} ページで読み切れない")
+    return [(int(n["pullRequest"]["number"]), text_of(n["pullRequest"]["headRefOid"])) for n in nodes]
