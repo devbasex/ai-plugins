@@ -401,7 +401,8 @@ def test_5099_present_writes_the_presentation_and_next_answers_with_the_comment_
     (comment,) = world.comments[(REPO, 5)]
     assert comment["body"].startswith(rp.PRESENTATION_MARK)
     shown = out["outputs"]["presentation"]
-    assert shown == {"hash": rp.presentation_hash(comment["body"]), "url": comment["url"]}
+    assert {k: shown[k] for k in ("hash", "url")} == {"hash": rp.presentation_hash(comment["body"]), "url": comment["url"]}
+    assert shown["reach"]["branches"] == {REPO: ["main"]}
     argv = out["next"]["argv"]
     assert argv[argv.index("--on") + 1] == comment["url"] and argv[argv.index("--change") + 1] == change
     assert argv[argv.index("--repo") + 1] == REPO
