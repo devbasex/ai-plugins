@@ -588,6 +588,15 @@ R1〜R4 では、NDF は PR が承認時と違う設定の下でマージされ�
 | 読み取りの失敗（入れる前） | HTTP エラー・応答の不正のとき、キューへ入れず `transient` で止まる。一覧が不完全（ページ上限）なときは待つ | 失敗を「設定を変える項目が無い」として進める、または失敗と不完全を取り違えると落ちる |
 | 読み取りの失敗（入れた後） | 入れた後に一覧の取得が失敗したとき、承認に結び付けた自分の項目だけを外し、外せたら `transient`、外す要求も失敗したら `transient` で「PR はキューに残っている」と示す。既にマージされていれば成功を返し、設定のバージョンを比べる | 他の PR の項目を外す、または失敗を成功として扱うと落ちる |
 
+## 子の表の変更
+
+| 記号か表 | 項目 | 変更の前 | 変更の後 |
+| --- | --- | --- | --- |
+| X0 | `packages` | `ndf.cli`・`ndf.identity` | `ndf.cli`・`ndf.core.canonical_digest`・`ndf.identity` |
+| PM1 | `packages` | `ndf.core.actors`・`ndf.core.approval_words`・`ndf.core.merge_approval`・`ndf.core.merge_method`・`ndf.core.production_delivery`・`ndf.core.production_merge`・`ndf.core.release_approval`・`ndf.core.release_config`・`ndf.core.release_record` | 変更の前に `ndf.core.ruleset_permission` を足したもの |
+
+`ndf.core.canonical_digest` は、正規化した JSON の SHA-256 を計算する共通モジュールで、`branch_strategy`（B1）と `ruleset_permission`（PM1）の両方が読む。両方より下の層にあるため、先に要る子を持たない X0 に置く。
+
 ## 設計の結果
 
 詳細設計: [issue-5099-design-detail.md](./issue-5099-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）
