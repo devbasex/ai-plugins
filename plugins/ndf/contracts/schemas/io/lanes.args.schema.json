@@ -701,6 +701,19 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "seats",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "set",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

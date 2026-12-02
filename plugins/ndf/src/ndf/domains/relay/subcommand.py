@@ -1,7 +1,8 @@
-"""中継が NDF のサブコマンドを打って結果 JSON を読む（`ndf plan pending`・`ndf lanes question`）。
+"""中継が NDF のサブコマンドを打って結果 JSON を読む（`ndf plan pending`・`ndf lanes question`・`ndf lanes seats`）。
 
 中継はステートマシンの DB を自分では開かず、サブコマンドの結果 JSON の最後の行だけを読む（同じ事実を 2 か所で集めない）。
-サブコマンドが無い・落ちた・読めないときは送出せず、読めなかった理由を返す。
+サブコマンドが無い・落ちた・読めないときは送出せず、読めなかった理由を返す。終了コードが 0 でない・出力を文字コードで
+読めないときも、読めなかったものとして扱う。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.child_command import child_decoding
 from ndf.contracts.exit_codes import OK
 
 # 読めなかった理由に載せる、結果の要約か標準エラーの末尾の字数
@@ -25,16 +27,37 @@ class Called(NamedTuple):
     note: str
 
 
-def call(plugin_root: Path, args: list[str], timeout: float, runner: Any = subprocess.run, cwd: Optional[Path] = None) -> Called:
-    """`ndf <args>` を打ち、結果 JSON の最後の行を読む。"""
-    command = [str(identity.entrypoint(plugin_root)), *args]
+def bin_head(plugin_root: Path) -> list[str]:
+    """プラグインの `bin/ndf` で打つときの argv の先頭（`call` の `head`）。"""
+    return [str(identity.entrypoint(plugin_root))]
+
+
+def call(
+    head: list[str],
+    args: list[str],
+    timeout: float,
+    runner: Any = subprocess.run,
+    cwd: Optional[Path] = None,
+    stdin: Optional[str] = None,
+) -> Called:
+    """`<head> <args>` を打ち、結果 JSON の最後の行を読む。`stdin` があれば標準入力へ渡す（None なら渡さない）。
+
+    `head` は `bin_head`（プラグインの `bin/ndf`）か `ndf.child_command.ndf_command()`（今の Python から直接）。`ndf_command` の子は
+    子が出力を書く文字コード（`ndf.child_command.CHILD_ENCODING`）で読み、ほかはロケールの文字コードで読む。
+    """
+    argv = [*head, *args]
     label = "サブコマンド " + " ".join(args[:2])
+    given = {} if stdin is None else {"input": stdin}
     try:
-        done = runner(command, capture_output=True, text=True, timeout=timeout, check=False, cwd=None if cwd is None else str(cwd))
+        done = runner(
+            argv, capture_output=True, timeout=timeout, check=False, cwd=None if cwd is None else str(cwd), **child_decoding(argv), **given
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Called(None, f"{label} を打てない: {exc}")
+    except UnicodeError as exc:
+        return Called(None, f"{label} の出力を文字コードで読めない: {exc}")
     last = last_json(done.stdout)
-    if last is None or last.get("status") != OK:
+    if done.returncode != 0 or last is None or last.get("status") != OK:
         return Called(None, _failure_note(label, last, done))
     return Called(last, "")
 

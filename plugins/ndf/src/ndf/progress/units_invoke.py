@@ -32,7 +32,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
 from ndf.adapters.git import HEADS, MERGE_HEAD, Git, GitError, mask_urls
-from ndf.cli import ndf_command
+from ndf.child_command import ndf_command
 from ndf.contracts import named_cap, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, places, route
 from ndf.core.route import acceptance_args as route_acceptance

@@ -29,6 +29,6 @@ def plan_asker(
 
     def ask(question: Path) -> str:
         args = ["lanes", "question", plan, "--wrapper", name, "--question", str(question)]
-        return subcommand.call(plugin_root, args, timeout, runner, cwd).note
+        return subcommand.call(subcommand.bin_head(plugin_root), args, timeout, runner, cwd).note
 
     return ask
