@@ -393,5 +393,7 @@ def test_5099_with_rules_adds_only_the_added_rules_and_replaces_the_same_type() 
 def test_5099_put_ruleset_sends_the_body_to_the_ruleset_path() -> None:
     body = {"name": "org", "enforcement": "active", "conditions": {}, "rules": []}
     server = RouteServer({("PUT", "/orgs/o/rulesets/70"): [httpx.Response(200, json={"id": 70})]})
-    assert github_rules.put_ruleset(hub(REPO, server), Scope(REPO, "o", 70), body) == {"id": 70}
+    checked: list[int] = []
+    got = github_rules.put_ruleset(hub(REPO, server), Scope(REPO, "o", 70), body, lambda: checked.append(len(server.seen)))
+    assert got == {"id": 70} and checked == [0]  # 送る直前（まだ何も送っていない時点）に突き合わせを呼ぶ
     assert json.loads(server.sent("PUT")[0].content) == body

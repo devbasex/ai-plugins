@@ -68,6 +68,9 @@ class World:
         # 書き手の権限の照会（`permission_strict`）を失敗させる例外（None なら `admins` で判定する）
         self.permission_error: Optional[Exception] = None
         self.put_bodies: list[dict] = []
+        # 書き込み（PUT）の順番を待つ間に呼ぶ（別の管理者の変更を待ちの間に重ねる）。`put_once` は PUT ごとに、送り直さない書き手で送ったか
+        self.while_waiting: Optional[Any] = None
+        self.put_once: list[bool] = []
 
 
 class SetupHub:
@@ -76,8 +79,22 @@ class SetupHub:
     def __init__(self, repo: str, api: World) -> None:
         self.repo, self.api = repo, api
 
+    # `sending_once` が作った書き手だけが持つ、PUT を送る直前に呼ぶ突き合わせ
+    before_send: Any = None
+
+    def sending_once(self, before_send: Any) -> "SetupHub":
+        once = SetupHub(self.repo, self.api)
+        once.before_send = before_send
+        return once
+
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
         w = self.api
+        if method == "PUT":  # 書き込みの順番を待ってから、送る直前に `before_send` を呼ぶ（`github_limits.once_client` と同じ順）
+            w.put_once.append(self.before_send is not None)
+            if w.while_waiting is not None:
+                w.while_waiting()
+            if self.before_send is not None:
+                self.before_send()
         w.sent.append((method, path))
         if method == "POST" and path.startswith(f"/repos/{self.repo}/issues/") and path.endswith("/comments"):
             if w.fail_post is not None and payload["body"].startswith(w.fail_post):

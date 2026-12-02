@@ -179,7 +179,7 @@ def _line(body: str, head: str) -> str | None:
     return None
 
 
-def _parse_merge_row(body: str) -> MergeRow | None:
+def parse_merge_row(body: str) -> MergeRow | None:
     """本文の証跡の行。マーカーが無い・行が読めなければ None（数えない）。"""
     if MERGE_MARK not in body:
         return None
@@ -248,7 +248,7 @@ def _require_login(viewer: Viewer) -> None:
 def _unedited_rows(comments: Iterable[Authored]) -> Iterator[tuple[Authored, MergeRow]]:
     """編集されていないコメントの証跡の行と、そのコメント。書き手は問わない。"""
     for c in comments:
-        row = None if c.edited else _parse_merge_row(c.body)
+        row = None if c.edited else parse_merge_row(c.body)
         if row is not None:
             yield c, row._replace(url=c.url, comment_id=c.comment_id)
 

@@ -373,7 +373,6 @@ def _intent(**kw):
         scope=REPO_SCOPE,
         change="c1",
         expected=rp.rules_hash(ADDED),
-        before_path=".ndf/queue-setup/o/r/7/c1-before.json",
         before_sha256="s" * 64,
         permission_url="https://x/p",
     )
@@ -387,7 +386,7 @@ def _applied(**kw):
         change="c1",
         permission_url="https://x/p",
         route="chat",
-        before_path="p",
+        before_sha256="s" * 64,
         applied_at="2026-12-02T10:00:00+09:00",
         source="applied",
     )
@@ -395,11 +394,10 @@ def _applied(**kw):
     return rp.Applied(**base)
 
 
-def test_intent_with_and_without_inline_before():
-    inline = rp.render_ruleset_intent(_intent(before_json='{"a": 1}'), may_disclose=True)
-    assert "<details>" in inline and '{"a": 1}' in inline
-    assert "<details>" not in rp.render_ruleset_intent(_intent())
-    rec = rp.parse_ruleset_record(inline, rp.INTENT_MARK)
+def test_intent_carries_only_the_hash_of_the_before_json():
+    body = rp.render_ruleset_intent(_intent())
+    assert "<details>" not in body and "s" * 64 in body and rp.KEPT_LOCALLY in body
+    rec = rp.parse_ruleset_record(body, rp.INTENT_MARK)
     assert rec is not None and rec.fields["期待値のハッシュ"] == rp.rules_hash(ADDED) and rec.fields["許可"] == "https://x/p"
 
 
@@ -538,29 +536,6 @@ def test_presentation_hash_follows_reach_hash():
     other = _shown(scope=ORG_SCOPE, reach=REACH._replace(branches={"o/r": ["main"], "o/x": ["main"]}))
     base = rp.presentation_hash(rp.render_presentation(_shown(scope=ORG_SCOPE)))
     assert base != rp.presentation_hash(rp.render_presentation(other))
-
-
-def test_before_json_is_posted_only_where_disclosure_is_confirmed_restricted():
-    """変更前の JSON の原文は、公開範囲が確かめられた書き先にだけ載せる。不明なら（既定）ハッシュだけにする。"""
-    intent = _intent(before_json='{"conditions": {"secret_id": 123}}')
-    default = rp.render_ruleset_intent(intent)
-    assert "secret_id" not in default and "<details>" not in default and "s" * 64 in default
-    allowed = rp.render_ruleset_intent(intent, may_disclose=True)
-    assert "secret_id" in allowed and "<details>" in allowed
-    assert rp.parse_ruleset_record(default, rp.INTENT_MARK) is not None
-
-
-@pytest.mark.parametrize(
-    "scope, private, expect",
-    [
-        (REPO_SCOPE, True, True),
-        (REPO_SCOPE, False, False),
-        (REPO_SCOPE, None, False),  # 公開範囲が不明
-        (ORG_SCOPE, True, False),  # 組織のルールセットは適用条件や資源 ID を含み得る
-    ],
-)
-def test_before_disclosable(scope, private, expect):
-    assert rp.before_disclosable(scope, private) is expect
 
 
 def _gate_comment(cid, created_at):

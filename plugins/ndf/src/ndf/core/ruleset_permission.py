@@ -48,6 +48,8 @@ SHOWN_HASH, ID, ROUTE, BY, EVIDENCE, QUOTE = "提示のハッシュ", "識別子
 QUOTE_SHA, REACH, REMOVED = "原文のハッシュ", "適用範囲のハッシュ", "外すチェック"
 EXPECTED, BEFORE_PATH, BEFORE_SHA, PERMISSION = "期待値のハッシュ", "変更前の保存先", "変更前のハッシュ", "許可"
 APPLIED_AT, SOURCE = "適用の時刻", "結果の種類"
+# 欄 `BEFORE_PATH` の値。変更前の JSON の原文とその保存先のパスはコメントへ載せず、手元に残したことと原文のハッシュ（`BEFORE_SHA`）だけを書く
+KEPT_LOCALLY = "手元の追跡しない保存先に残した"
 
 _NONE = "-"
 # ルールセットの適用条件のキー（GitHub のルールセットの `conditions`）
@@ -188,16 +190,14 @@ class Given(NamedTuple):
 
 
 class Intent(NamedTuple):
-    """適用の意図に書く欄。`before_json` はコメントへ載せられるときだけ持つ（上限を超えるときや、公開範囲が確かめられない
-    書き先のときは `before_sha256` だけ。原文は `before_path` のアクセスを制限した保存先に残す。`before_disclosable` を見る）。"""
+    """適用の意図に書く欄。変更前の JSON は原文のハッシュ（`before_sha256`）だけを持つ。原文は、公開・非公開を問わずコメントへ
+    載せず、手元のアクセスを制限した保存先に残す（ルールセットの書き込み権限の無い人も読めるコメントへ `bypass_actors` を広げない）。"""
 
     scope: Scope
     change: str
     expected: str
-    before_path: str
     before_sha256: str
     permission_url: str
-    before_json: str = ""
 
 
 class Applied(NamedTuple):
@@ -207,7 +207,7 @@ class Applied(NamedTuple):
     change: str
     permission_url: str
     route: str
-    before_path: str
+    before_sha256: str
     applied_at: str
     source: str
 
@@ -300,8 +300,8 @@ def _scope_lines(scope: Scope) -> list[str]:
     ]
 
 
-def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
-    return f"{mark}\n## {title}\n\n" + "\n".join(lines) + "\n" + tail
+def _body(mark: str, title: str, lines: Sequence[str]) -> str:
+    return f"{mark}\n## {title}\n\n" + "\n".join(lines) + "\n"
 
 
 def _iso_time(value: str) -> Optional[str]:
@@ -398,44 +398,33 @@ def render_permission(given: Given) -> str:
 
 def ruleset_store_dir(scope: Scope) -> str:
     """対象ごとの手元の保存先（`ndf-var` の下の `queue-setup/<リポジトリまたは組織>/<ルールセット ID>`）。会話の回答の原文と
-    変更前の JSON を置く。コメントには、この相対パスだけを載せる（手元の絶対パスを公開先へ出さない）。"""
+    変更前の JSON を置く。コメントにはパスを載せない（`KEPT_LOCALLY` とハッシュだけ）。"""
     owner = scope.org if scope.org else scope.repo.replace("/", "_")
     return f"queue-setup/{owner}/{int(scope.ruleset_id)}"
 
 
-def before_disclosable(scope: Scope, repo_private: Optional[bool]) -> bool:
-    """変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリのコメントへ書くときだけ真。
-    組織のルールセット（公開されていない適用条件や資源 ID を含み得る）・公開のリポジトリ・公開範囲が不明（`None`）は偽で、ハッシュだけを載せる。"""
-    return scope.org is None and repo_private is True
-
-
-def render_ruleset_intent(intent: Intent, may_disclose: bool = False) -> str:
-    """適用の意図のコメントの本文。変更前の JSON は、渡され、かつ `may_disclose`（`before_disclosable` の結果）が真のときだけ
-    折りたたみで載せる。既定は載せない（公開先・公開範囲が不明な書き先ではハッシュだけ。原文は `before_path` の保存先に残す）。"""
+def render_ruleset_intent(intent: Intent) -> str:
+    """適用の意図のコメントの本文。変更前の JSON は、手元に残したこと（`KEPT_LOCALLY`）と原文のハッシュだけを書く。"""
     lines = [
         f"{ID}: {_flat_text(intent.change)}",
         *_scope_lines(intent.scope),
         f"{EXPECTED}: {_flat_text(intent.expected)}",
-        f"{BEFORE_PATH}: {_flat_text(intent.before_path)}",
+        f"{BEFORE_PATH}: {KEPT_LOCALLY}",
         f"{BEFORE_SHA}: {_flat_text(intent.before_sha256)}",
         f"{PERMISSION}: {_flat_text(intent.permission_url)}",
     ]
-    tail = (
-        f"\n<details>\n<summary>変更前の JSON</summary>\n\n```json\n{intent.before_json}\n```\n\n</details>\n"
-        if intent.before_json and may_disclose
-        else ""
-    )
-    return _body(INTENT_MARK, "ルールセット変更の意図", lines, tail)
+    return _body(INTENT_MARK, "ルールセット変更の意図", lines)
 
 
 def render_applied(applied: Applied) -> str:
-    """結果のコメントの本文。"""
+    """結果のコメントの本文。変更前の JSON は、意図と同じく手元に残したことと原文のハッシュだけを書く。"""
     lines = [
         f"{ID}: {_flat_text(applied.change)}",
         *_scope_lines(applied.scope),
         f"{PERMISSION}: {_flat_text(applied.permission_url)}",
         f"{ROUTE}: {_flat_text(applied.route)}",
-        f"{BEFORE_PATH}: {_flat_text(applied.before_path)}",
+        f"{BEFORE_PATH}: {KEPT_LOCALLY}",
+        f"{BEFORE_SHA}: {_flat_text(applied.before_sha256)}",
         f"{APPLIED_AT}: {_flat_text(applied.applied_at)}",
         f"{SOURCE}: {_flat_text(applied.source)}",
     ]

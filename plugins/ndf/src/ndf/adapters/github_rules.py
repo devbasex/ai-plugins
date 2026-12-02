@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
@@ -168,10 +168,12 @@ def read_ruleset(hub: Any, scope: Any) -> dict:
     return got
 
 
-def put_ruleset(hub: Any, scope: Any, body: dict) -> dict:
+def put_ruleset(hub: Any, scope: Any, body: dict, before_send: Callable[[], None]) -> dict:
     """ルールセットを `body` の値で置き換える（`PUT`。規則の配列は全体を置き換える）。`body` は更新が受ける項目だけを持つ形で渡す。
+    `before_send` は書き込みの順番を取った後、送る直前に呼ぶ（呼び手の突き合わせ。例外なら送らない）。結果の分からない失敗（5xx など）を
+    共通の再試行で送り直さない（`sending_once`。呼び手が今の状態を読み直して確かめる）。
     失敗は `GitHubError` のまま投げる（呼び手が 403 は要る権限、422 は GitHub の応答を停止理由に書く）。"""
-    got = hub.rest("PUT", ruleset_path(scope), body)
+    got = hub.sending_once(before_send).rest("PUT", ruleset_path(scope), body)
     return got if isinstance(got, dict) else {}
 
 
