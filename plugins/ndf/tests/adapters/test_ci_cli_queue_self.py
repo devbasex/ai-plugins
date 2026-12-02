@@ -328,7 +328,9 @@ def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_can_be_retri
     hub.on_sleep = reject
     found = _run(hub, _waiting(hub, bound))
     assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "failed" and "同じコマンド" in found["cause"]["detail"]
-    assert "next" in found and found["next"]["argv"][-3:] == ["merge", "--pr", "7"] and ci_queue.REMAKE not in found["cause"]["detail"]
+    argv = found["next"]["argv"]
+    assert argv[-5:-2] == ["merge", "--pr", "7"] and argv[-2:] == [ci_queue.QUEUED_AT, hub.entries[7]]
+    assert ci_queue.REMAKE not in found["cause"]["detail"]
 
 
 def test_5099_after_earlier_entry_records_do_not_use_up_the_normal_requeue_slots() -> None:
@@ -479,7 +481,8 @@ def test_5099_an_entry_already_in_the_queue_is_checked_for_earlier_entries_too(m
 
     hub, bound, _ = _setup(monkeypatch)
     Publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self"))  # 過去の NDF の投入
-    hub.put_in_queue(7)
+    at = hub.put_in_queue(7)
+    Publisher(hub).comment(7, merge_approval.render_entry(int(bound[5]), int(bound[3]), "c1", at))  # 投入の応答で書いた結び付け
     _blocks(hub)
     hub.on_sleep = lambda h: (h.ahead.clear(), h.land_queue(7) if h.pulls_of[7].queued else None)[0]
     found = _run(hub, _waiting(hub, bound))
@@ -687,3 +690,146 @@ def test_5099_an_unread_pull_state_does_not_claim_the_pull_is_still_queued() -> 
     """PR の状態も読めなかった待ちの期限は、キューに残っていると断定せず、残っていればマージされ得ると知らせる。"""
     text = ci_queue._unread_outcome(github_merge.ORIGIN_UNKNOWN, state_read=False)
     assert "キューに残っているかも確かめられていない" in text and "マージされ得る" in text and "結び付けの記録が無く" not in text
+
+
+# --- 除外の要求は、今の項目の追加時刻と、それを入れた承認を突き合わせできたときだけ送る（#5099 r1〜r8 の保留） -----------------------
+
+
+@pytest.mark.parametrize("approval", [None, 5])
+@pytest.mark.parametrize("error", [GitHubError("照会に失敗した（偽の失敗）"), release_config.PairMoved("PR が動いた（偽の失敗）")])
+def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route(monkeypatch, approval, error) -> None:
+    """失効の後始末で今の項目を読み直せなければ、旧来の経路（`--approval` なし）でも外す要求を送らず `failed`（打ち直しを案内する）。"""
+    import argparse
+
+    hub, _, _ = _setup(monkeypatch, queued=True)
+
+    def unreadable(*_a: Any, **_k: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(release_config, "read_pair_of", unreadable)
+    found = ci_plan.expire_queued(argparse.Namespace(approval=approval), hub, hub.pulls_of[7], "承認した対象が今の PR と違う")
+    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and not found.stale and found.retry
+    assert hub.dequeued == [] and hub.pulls_of[7].queued
+
+
+def test_5099_the_legacy_route_without_an_entry_time_does_not_send_a_dequeue() -> None:
+    """結び付けの無い項目を外してよい旧来の経路でも、追加時刻が分からなければ外す要求を送らない（項目を特定せずに外さない）。"""
+    hub = merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)})
+    got = ci_queue.release_hold(hub, hub.pulls_of[7], 0, ci_queue.Held(unbound_ok=True), "承認の証跡が無い")
+    assert got == github_merge.DEQUEUE_FAILED and hub.dequeued == [] and hub.pulls_of[7].queued
+
+
+def _rerun(found: dict) -> list[str]:
+    """`next` の argv から、`ci_cli.main` に渡す引数（`merge` 以降）を取り出す。"""
+    argv = found["next"]["argv"]
+    return argv[argv.index("merge") :]
+
+
+def test_5099_the_retry_of_a_failed_dequeue_carries_the_entry_and_leaves_a_swapped_one(monkeypatch, capsys, last_result) -> None:
+    """外せなかった失効の `next` は外そうとした項目の追加時刻を引き継ぎ、打ち直す前に項目が差し替わっていれば外さずに状態だけを返す。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
+    old = _bound(hub, section)
+    _bind_entry(hub, old)
+    _bound(hub, section, reask=True)
+    first = hub.entries[7]
+    found = _run_cli(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "failed"
+    again = _rerun(found)
+    assert again[again.index("--queued-at") + 1] == first
+    hub.dequeue_fails = False
+    hub.entries[7] = "2099-01-01T00:00:00Z"  # 打ち直す前に、別の追加に差し替わった（結び付けはまだ無い）
+    sent = list(hub.dequeued)
+    found = _run_cli(again, capsys, last_result)
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "entry_changed" and "next" not in found
+    assert hub.dequeued == sent and hub.pulls_of[7].queued
+
+
+def test_5099_a_removal_record_that_cannot_be_written_still_takes_the_entry_out_and_stops(monkeypatch) -> None:
+    """入れた後に先行 PR が現れ、外した記録を書けなくても、追加時刻を突き合わせた自分の項目は外す。記録が無いので自動では入れ直さずに止まる。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub)
+    hub.failing_posts = (merge_approval.REMOVAL_MARK,)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "removed" and "next" in found
+    assert hub.dequeued == [7] and not hub.pulls_of[7].queued and hub.enqueued == [7] and hub.merged == []
+
+
+def test_5099_a_missing_trail_with_an_unconfirmed_dequeue_says_the_pull_may_stay_queued(monkeypatch, capsys, last_result) -> None:
+    """承認の証跡が無い PR を外せなかったら、`--production-gate defer` でも成功にせず、キューに残り得ることと打ち直しを返す。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
+    found = _run_cli(["merge", "--pr", "7", "--method", "merge", "--production-gate", "defer"], capsys, last_result)
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
+    assert found["outputs"]["dequeue"] == "failed" and "next" in found and hub.pulls_of[7].queued
+    hub.dequeue_fails = False
+    found = _run_cli(["merge", "--pr", "7", "--method", "merge", "--production-gate", "defer"], capsys, last_result)
+    assert found["kind"] == "ok" and found["metrics"]["merge"] == "deferred" and not hub.pulls_of[7].queued
+
+
+def test_5099_the_comments_read_while_watching_are_used_to_take_the_stale_entry_out(monkeypatch) -> None:
+    """監視で読んだコメントで承認の失効を確かめたら、追加のコメントの取得が失敗しても、その一覧で項目を確かめて外す。"""
+    hub, bound, section = _setup(monkeypatch)
+    left: list[int] = []
+    real = hub.comments
+
+    def comments(number: int) -> Any:
+        if left:
+            left[0] -= 1
+            if left[0] < 0:
+                raise GitHubError("コメントを読めない（偽の失敗）")
+        return real(number)
+
+    def reject(h: merge_hub.MergeHub) -> None:
+        if not left:
+            _reject_without_dequeue(h, section)
+            left.append(1)  # 監視の次の読み取り（失効を見つける）だけが読める
+
+    monkeypatch.setattr(hub, "comments", comments)
+    hub.on_sleep = reject
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+
+
+def test_5099_a_watched_entry_of_unknown_origin_is_not_put_in_again(monkeypatch) -> None:
+    """投入元を確かめられない項目（利用者が入れた）を見守るだけの待ちは、別のコマンドが外した記録があっても入れ直さない。"""
+    from ndf.adapters.publish import Publisher
+
+    hub, bound, _ = _setup(monkeypatch)
+    hub.put_in_queue(7)
+
+    def other_removes(h: merge_hub.MergeHub) -> None:
+        if h.pulls_of[7].queued:
+            at = h.entries[7]
+            intent = Publisher(h).comment(7, merge_approval.render_intent(at, 999, "別のコマンド")).comment_id
+            Publisher(h).comment(7, merge_approval.render_result(intent, "removed", at))
+            h.leave_queue(7)
+
+    hub.on_sleep = other_removes
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "refused" and hub.enqueued == [7] and hub.merged == []
+
+
+def test_5099_an_enqueue_record_in_the_window_alone_does_not_make_the_entry_ndfs(monkeypatch) -> None:
+    """追加の記録が追加時刻の直前にあっても、投入の応答か結び付けの無い項目は NDF の投入とみなさず、結び付けも自己外しもしない。"""
+    from ndf.adapters.publish import Publisher
+
+    hub, bound, _ = _setup(monkeypatch)
+    Publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[5]), 1, "first", "self"))  # 投入は失敗し、利用者が入れた
+    hub.put_in_queue(7)
+    _blocks(hub)
+    hub.on_sleep = lambda h: (h.ahead.clear(), h.land_queue(7) if h.pulls_of[7].queued else None)[0]
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ok" and hub.dequeued == [] and hub.enqueued == [7]
+    assert _marks(hub, merge_approval.ENTRY_MARK) == []
+
+
+def test_5099_an_old_command_leaves_an_entry_enqueued_by_a_newer_approval_before_its_binding(monkeypatch, capsys, last_result) -> None:
+    """新しい承認の追加の記録だけがあり結び付けの無い項目は、古いコマンドの失効の後始末で外さない（承認を特定できない）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    old = _bound(hub, section)
+    new = _bound(hub, section, reask=True)
+    trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(new[-1]), 1, "first", "self"))
+    found = _run_cli(_merge_cmd(*old), capsys, last_result)
+    assert found["outputs"]["dequeue"] == "origin_unknown" and hub.dequeued == [] and hub.pulls_of[7].queued

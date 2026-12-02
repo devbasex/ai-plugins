@@ -147,21 +147,7 @@ def _add_merge(sub: argparse._SubParsersAction) -> None:
     )
     m.add_argument("--test", action="append", default=[], help="--required で待つときのテストのチェックの名前")
     m.add_argument("--budget", type=float, help="--required で待つ合計の秒")
-    m.add_argument(
-        "--approved-config",
-        help="提示が固定したマージ先の設定のバージョン（blob の oid）。今の設定と違えば、承認が要るかによらず approval_stale で止まる（#4795）",
-    )
-    m.add_argument("--presentation", type=int, help="提示のコメントの ID（--approval と組で渡す。release-steps present・answer が返す）")
-    m.add_argument(
-        "--approval",
-        type=int,
-        help="承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）",
-    )
-    m.add_argument(
-        "--requeue",
-        action="store_true",
-        help="キューの待ちの期限の後に入れ直す（再投入の回数の上限と稼働状況の回復は、付けなくても同じく確かめる）",
-    )
+    ci_plan.add_bound_arguments(m)
     m.set_defaults(run=_merge)
 
 
@@ -611,7 +597,8 @@ def _approved_by(
     seen: Optional[list[github_mod.Authored]] = None,
 ) -> tuple[Optional[str], Optional[dict]]:
     """承認が要る判定なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して `--production-gate` の結果。
-    token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。"""
+    token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。
+    キューにある PR を外せたと確かめられなければ、どちらでもなく `transient`（PR がキューに残り得ることと打ち直し）。"""
     if not production_merge.needs_approval(verdict):
         return None, None
     unreadable: Optional[dict] = None
@@ -623,7 +610,12 @@ def _approved_by(
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
     if row is not None:
         return row.by, None
-    ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い")  # 止まる結果は外した結果によらず `--production-gate` の形
+    found = ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い")
+    # 外せたと確かめられなければ、`--production-gate` によらず、PR がキューに残り得ることと打ち直しを返す（先送り・取り直しにしない）
+    detail = f"#{target.number}（{target.base} 宛て、HEAD {target.head[:12]}）に、本番チャネルの承認の証跡が無い"
+    kept = ci_plan.unconfirmed_expiry(args, target, detail, found)
+    if kept is not None:
+        return None, kept
     return None, unreadable if unreadable is not None else _unapproved(args, target, verdict)
 
 
