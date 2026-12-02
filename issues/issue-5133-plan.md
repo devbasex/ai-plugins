@@ -5,7 +5,7 @@
 ## 関連リンク
 - 要求仕様: [issue-5133-requirements.md](./issue-5133-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5133 ）。受け入れ条件は番号で指す（取り消し線の付いた条件は数えない）
 - 設計書: [issue-5133-design.md](./issue-5133-design.md)、詳細設計書: [issue-5133-design-detail.md](./issue-5133-design-detail.md)
-- モード: `standard`（公開インタフェースが変わる機能追加で、課題が 2 つあるため、実装計画を省く条件に当たらない）
+- モード: `standard`。公開インタフェースが変わる機能追加で、課題が 2 つあるため、実装計画を省く条件に当たらない
 
 ## 修正対象
 
@@ -34,13 +34,17 @@
 
 ### Task 1: 変えない振る舞いを退行テストで縛る
 - **対象ファイル:** `plugins/ndf/tests/domains/hooks/test_strict.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`
-- **変更内容:** 自動で届く設定で hook が直の `gh pr merge` を止めること、手動だけの設定で止めないこと、証跡のマーカーを含むコメントを止めること、`ndf ci merge` が `sprint/` の PR を証跡なしなら `--production-gate` の形で終えることを、既存のテストで縛れているか確かめ、足りなければ足す（要求仕様の「前提の確認」のテストを起点にする）
+- **変更内容:** 次の振る舞いを既存のテストで縛れているか確かめ、足りなければ足す。要求仕様の「前提の確認」のテストを起点にする
+  - 自動で届く設定で、hook が直の `gh pr merge` を止める
+  - 手動だけの設定で止めない
+  - 証跡のマーカーを含むコメントを止める
+  - `ndf ci merge` が `sprint/` の PR を、証跡なしなら `--production-gate` の形で終える
 - **満たす受け入れ条件:** 2・5・6・7
 - **進め方:** 今のコードで通るテストを先に置き、以後のタスクの後も通り続けることで退行を見る
 
 ### Task 2: 工程の PR の見分けを作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/tests/domains/release/test_process_pulls.py`
-- **変更内容:** 詳細設計書の「工程の PR の見分け」のとおり。`classify` は設定の版のどれかで head が工程の名前に合えば `PROCESS`、読めない版だけなら `UNDECIDED` を返す。`judge` は今の設定で `PROCESS` なら履歴を読まない。実装の最初に、PR を作る Skill とスクリプトの head を一覧にし、接頭辞の表に合わない経路があれば表へ足す（設計書の「未確認のまま残ること」の 1 行目）
+- **変更内容:** 詳細設計書の「工程の PR の見分け」のとおり。`classify` は設定の版のどれかで head が工程の名前に合えば `PROCESS`、読めない版だけなら `UNDECIDED` を返す。`judge` は今の設定で `PROCESS` なら履歴を読まない。実装の最初に、PR を作る Skill とスクリプトの head を一覧にする。接頭辞の表に合わない経路があれば表へ足す（設計書の「未確認のまま残ること」の 1 行目）
 - **満たす受け入れ条件:** 3・4・5
 - **進め方:** 失敗するテスト（詳細設計書の `classify`・`judge`・`fits_branch_form` の単体テストの観点）→ 通す最小実装 → 整理
 
@@ -52,13 +56,13 @@
 
 ### Task 4: PR を開いてからの設定の版を GitHub から読む
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_pulls.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/tests/adapters/test_github_pull.py`、`plugins/ndf/tests/core/test_release_config.py`
-- **変更内容:** 詳細設計書の「GitHub から読む値」のとおり。実装の最初に `gh api graphql` で `history(path:, since:, until:)` と `file(path:)` の返りを 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。読めないときは `config_versions` が None を返し、見分けは `UNDECIDED` に倒れる
+- **変更内容:** 詳細設計書の「GitHub から読む値」のとおり。実装の最初に、`gh api graphql` で `history(path:, since:, until:)` と `file(path:)` の返りを 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。読めないときは `config_versions` が None を返し、見分けは `UNDECIDED` に倒れる
 - **満たす受け入れ条件:** 3・4
 - **進め方:** 失敗するテスト（GitHub の応答を差し替え、作成前の版と後の版の並び・`hasNextPage` の失敗・作成時刻が空のときの None）→ 通す最小実装 → 整理
 
 ### Task 5: `ndf ci merge` で工程の外の PR の承認を省く
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`
-- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、merge queue ではキューの検査で照らせる構成のときだけ承認を省く。引数 `--pr-head`・`--match-head-commit` を足す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめ、見分けの表に合わせる（設計書の「未確認のまま残ること」の 2 行目）
+- **変更内容:** 詳細設計書の「`ndf ci merge`」のとおり。初めの判定と判定し直し（`_Rejudge`）の両方で見分けを呼び、merge queue ではキューの検査で見分け直せる構成のときだけ承認を省く。引数 `--pr-head`・`--match-head-commit` を足す。実装で、`merge_base_branch` の版上げの PR の head が `branches.base` かリリースブランチかを確かめる。確かめた結果に見分けの表を合わせる（設計書の「未確認のまま残ること」の 2 行目）
 - **満たす受け入れ条件:** 1・3・4・5
 - **進め方:** 失敗するテスト（`fix/typo` の PR を証跡なしでマージへ進める・判定し直しで工程の PR に変われば止まる・`--pr-head` の 0 件と 2 件以上・`--match-head-commit` の不一致）→ 通す最小実装 → 整理
 
@@ -128,6 +132,6 @@
 
 ## 完了の定義
 - [ ] 受け入れ条件 1〜8 をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] CI の pytest-ndf ジョブで、Task 1〜7 が変更・追加したテストファイルをすべて実行し、チェック名と結論を記録する（`.ndf/project.json` の `test.ci.only: true` に従い、ローカルでは全体の suite を打たない）。対象は `test_strict.py`・`test_ci_cli.py`・`test_process_pulls.py`・`test_production_merge.py`・`test_github_pull.py`・`test_release_config.py`・`test_ci_cli_queue_check.py`
+- [ ] CI の pytest-ndf ジョブで、Task 1〜7 が変更・追加したテストファイルをすべて実行し、チェック名と結論を記録する。`.ndf/project.json` の `test.ci.only: true` に従い、ローカルでは全体の suite を打たない。対象は `test_strict.py`・`test_ci_cli.py`・`test_process_pulls.py`・`test_production_merge.py`・`test_github_pull.py`・`test_release_config.py`・`test_ci_cli_queue_check.py`
 - [ ] リポジトリの根で `bash scripts/check-lint.sh` が通る
 - [ ] 受け入れ条件 8 は、設計書の「今の姿」の表と決定 4 をレビューで読んで確かめた

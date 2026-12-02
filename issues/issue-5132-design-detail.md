@@ -28,13 +28,17 @@ plugins/ndf/
 scripts/pytest-shard-seconds.json
 ```
 
-依存の向き: `ask.py` は guard の表（`domains/hooks/tables.py` 経由で `contracts/hooks/guards.json`）を読み、`progress/plan/__init__.py` も同じ表を読む。`ask.py` が `reading_check.py` を読む向きは消え、`reading_check.py` を読むモジュールは残らない（2026-12-02 に `grep -rn 'reading_check' plugins/ndf/src plugins/ndf/tests` で確かめた。当たりは `ask.py`・`test_ask_forward_lane.py`・`test_places.py` と、記録の種類の名前を持つ `records/cli.py` の `_reading_check`・`tests/contracts/test_internal.py` だけで、後の 2 つは guard でなく記録の種類を指すので触らない）。循環は無い。
+依存の向き:
+
+- `ask.py` は guard の表（`domains/hooks/tables.py` 経由で `contracts/hooks/guards.json`）を読む。`progress/plan/__init__.py` も同じ表を読む
+- `ask.py` が `reading_check.py` を読む向きは消え、`reading_check.py` を読むモジュールは残らない。循環は無い
+- 確かめた手段は 2026-12-02 の `grep -rn 'reading_check' plugins/ndf/src plugins/ndf/tests` である。当たりは `ask.py`・`test_ask_forward_lane.py`・`test_places.py` と、`records/cli.py` の `_reading_check`・`tests/contracts/test_internal.py` だけだった。後の 2 つは guard でなく記録の種類の名前を指すので触らない
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | guard の表。`reading-check` の項目を消し、`ask-forward` の `params` に区分の接頭辞を持たせる | — | — | — |
 | `plugins/ndf/contracts/hooks/runtimes.json` | 変更 | Codex で動かない guard の一覧から `reading-check` の行を消す | — | — | — |
-| `plugins/ndf/contracts/limits/hook.git-rev-parse.json` | 削除 | hook が git を起動する時間の上限。読み手が無くなる | — | — | — |
+| `plugins/ndf/contracts/limits/hook.git-rev-parse.json` | 削除 | hook が git を起動する時間の上限。このファイルを読むコードが無くなる | — | — | — |
 | `plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py` | 削除 | 読み手役の記録を調べる guard | — | — | — |
 | `plugins/ndf/src/ndf/domains/hooks/guards/ask.py` | 変更 | 質問の転送と、レーンの区分なしの拒否 | `tables`・`signals`・`outbox` | `ndf.domains.hooks.guards.ask` | `kind_of`（新設）、`_lane_denial`・`_category`・`_to_organizer`・`_write_relay`（変更）、`_question_extra`（削除） |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの質問のリクエストを開き、承認ゲートの質問かを見分ける | `contracts` | `ndf.progress.plan` | `gate_question`（説明の文だけ）。質問の項目の一覧から `reading` を外す |
@@ -45,14 +49,15 @@ scripts/pytest-shard-seconds.json
 | `plugins/ndf/tests/core/test_places.py` | 変更 | `reading_check._tracked` を呼ぶ 1 行と import を消す | `strict` | — | — |
 | `scripts/pytest-shard-seconds.json` | 変更 | 消すテストのファイルの行を消す | — | — | — |
 
-`hook.git-rev-parse` の上限は、設計文書の「未確認のまま残ること」の 1 行目のとおり読み手を確かめた。`ndf.domains.hooks.budget` は、guard の表の各項目の `limits` に名前がある上限だけを読む（`budget.py` の `_pair_errors` が `guard["limits"]` を回す）。名前を持つのは `reading-check` の項目だけなので、項目を消すと読み手が無くなる。そのため上限のファイルを消す。
+`hook.git-rev-parse` の上限は、設計文書の「未確認のまま残ること」の 1 行目に挙げた「このファイルを読むコードがほかにあるか」を、詳細設計で確かめた。`ndf.domains.hooks.budget` は、guard の表の各項目の `limits` に名前がある上限だけを読む。`budget.py` の `_pair_errors` が `guard["limits"]` を回すためである。名前を持つのは `reading-check` の項目だけなので、項目を消すと、上限のファイルを読むコードが無くなる。そのため上限のファイルを消す。
 
 ## guard の表と Codex の一覧
 
 満たす決定: 決定 1・決定 2、受け入れ条件 7
 
-- `guards.json` から `name` が `reading-check` の項目を丸ごと消す。`ask-forward` の項目の `params` を `{"gate_prefix": "ndf-gate:", "ask_prefix": "ndf-ask:"}` にする。値は変えない
-- `ask-forward` の `summary` から「reading-check が no_record・head_moved とした質問を拒否し」と「検査の結果（reading）」を消し、「区分の接頭辞を params に持つ」ことを足す
+- `guards.json` から `name` が `reading-check` の項目を丸ごと消す。`ask-forward` の項目の `params`（今は空）を `{"gate_prefix": "ndf-gate:", "ask_prefix": "ndf-ask:"}` にする。接頭辞の値は、`reading-check` の `params` にあった値から変えない
+- `ask-forward` の `summary` から次の 2 つを消す。「reading-check が no_record・head_moved とした質問を拒否し」と「検査の結果（reading）」である
+- 同じ `summary` に「区分の接頭辞を params に持つ」ことを足す
 - `runtimes.json` の 82 行目（`"reading-check": "Codex には AskUserQuestion の Tool が無い"`）を消す
 
 ## `ask.py`
@@ -92,7 +97,7 @@ scripts/pytest-shard-seconds.json
 | `GATE`・`ASK` | 定数 | `ask.py`（値の保存先は `guards.json` の `ask-forward` の `params`。`tables.guards()` から import の時点で読む） | `ndf-gate:`・`ndf-ask:` |
 | `_KINDS` | 定数 | `ask.py` | `((GATE, "承認を求める質問"), (ASK, "判断を求める質問"))` |
 
-`GATE`・`ASK` の値は guard の表の 1 か所だけが持つ。`progress/plan/__init__.py` の `gate_question` も同じ項目を読む（`gate_prefix` を持つ guard を探すので、コードは変えない）。
+この設計では、`GATE`・`ASK` の値は guard の表の `ask-forward` の項目の 1 か所だけが持つ。`progress/plan/__init__.py` の `gate_question` も同じ項目を読む（`gate_prefix` を持つ guard を探すので、コードは変えない）。
 
 ### ログと記録の出力
 
@@ -113,7 +118,7 @@ scripts/pytest-shard-seconds.json
 | --- | --- | --- | --- |
 | `kind_of` | `ndf-gate:x` は `GATE`、`ndf-ask:x` は `ASK` | None・空文字・接頭辞の途中まで（`ndf-gat`）は None | — |
 | `_lane_denial` | 計画のレーンで、記録の無い区分つきの質問が拒否されず、`denied.json` が無い（受け入れ条件 6） | 同じ区分つきの質問を続けて出しても回数が増えない | 区分なしの質問はレーンで拒否され、理由に `ndf records reading add` が出ない（受け入れ条件 8・9） |
-| `_write_relay`・`_to_organizer` | 計画のレーンで、区分つきの質問が中継の `question.json` とオーガナイザーの `questions/<レーン名>.json` の両方へ `source` つき・`reading` なしで書かれる（受け入れ条件 4）。外のオーガナイザーのレーンでは後者だけへ書かれる（受け入れ条件 5） | — | 中継へ書けなければ拒否する（変えない） |
+| `_write_relay`・`_to_organizer` | 計画のレーンで、区分つきの質問が中継の `question.json` とオーガナイザーの `questions/<レーン名>.json` の両方へ `source` つき・`reading` なしで書かれる（受け入れ条件 4）。外のオーガナイザーのレーン（計画の外でオーガナイザーが動かし、中継の下でないレーン）では後者だけへ書かれる（受け入れ条件 5） | — | 中継へ書けなければ拒否する（変えない） |
 | guard の表 | `reading-check` の名前が無く、各項目の `module` が import できる（受け入れ条件 7） | — | — |
 
 `test_ask_forward_lane.py` の `rc` を使う 3 つのテスト（142・155・173 行目）は、記録を作らずに区分つきの質問を出す形へ書き直す。期待値は上の表の `_lane_denial` と `_write_relay` の行である。
@@ -142,4 +147,4 @@ scripts/pytest-shard-seconds.json
 - `test_reading_check.py` を消し、`scripts/pytest-shard-seconds.json` からそのファイルの行を消す
 - `test_budget.py` の 89・90 行目（`reading-check の部品の上限 hook.counter-lock …`）を期待値から消す
 - `test_guards.py` の 714 行目と `test_env_key_guards.py` の 17 行目のコメントから `reading-check` の説明を消す
-- `test_places.py` の 26 行目の import と 480 行目を消す。同じテストのほかの行（`strict.main_dir_of`・`strict._remote_slug` など）は残す（設計文書の「未確認のまま残ること」の後の段落）
+- `test_places.py` の 26 行目の import と 480 行目を消す。同じテストのほかの行（`strict.main_dir_of`・`strict._remote_slug` など）は残す（設計文書の「設計の結果」の表の後の段落）

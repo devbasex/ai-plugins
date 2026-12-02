@@ -5,7 +5,7 @@
 ## 関連リンク
 - 要求仕様: [issue-5132-requirements.md](./issue-5132-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5132 ）。受け入れ条件は番号で指す
 - 設計書: [issue-5132-design.md](./issue-5132-design.md)、詳細設計書: [issue-5132-design-detail.md](./issue-5132-design-detail.md)
-- モード: `standard`（公開インタフェースが変わる機能追加で、課題が 2 つあるため、実装計画を省く条件に当たらない）
+- モード: `standard`。公開インタフェースが変わる機能追加で、課題が 2 つあるため、実装計画を省く条件に当たらない
 
 ## 修正対象
 
@@ -33,7 +33,10 @@
 
 ### Task 1: 変えない振る舞いを退行テストで縛る
 - **対象ファイル:** `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`、`plugins/ndf/tests/progress/test_plan_answer.py`
-- **変更内容:** レーンの区分なしの質問が拒否されること、レーンの外の区分なしの質問が通ること、`ndf-gate:` の質問への回答が承認ゲートの回答として記録され `ndf-ask:` は記録されないことを、既存のテストで縛れているか確かめ、足りなければ足す
+- **変更内容:** 次の振る舞いを既存のテストで縛れているか確かめ、足りなければ足す
+  - レーンの区分なしの質問が拒否される
+  - レーンの外の区分なしの質問が通る
+  - `ndf-gate:` の質問への回答が承認ゲートの回答として記録され、`ndf-ask:` は記録されない
 - **満たす受け入れ条件:** 9・10・11
 - **進め方:** 今のコードで通るテストを先に置き、Task 2 の後も通り続けることで退行を見る
 
@@ -85,6 +88,6 @@
 
 ## 完了の定義
 - [ ] 受け入れ条件 1〜12 をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] CI の pytest-ndf ジョブで、Task 1・2 が変更したテストファイルをすべて実行し、チェック名と結論を記録する（`.ndf/project.json` の `test.ci.only: true` に従い、ローカルでは全体の suite を打たない）。対象は `test_ask_forward_lane.py`・`test_plan_answer.py`・`test_budget.py`・`test_guards.py`・`test_env_key_guards.py`・`test_places.py`
+- [ ] CI の pytest-ndf ジョブで、Task 1・2 が変更したテストファイルをすべて実行し、チェック名と結論を記録する。`.ndf/project.json` の `test.ci.only: true` に従い、ローカルでは全体の suite を打たない。対象は `test_ask_forward_lane.py`・`test_plan_answer.py`・`test_budget.py`・`test_guards.py`・`test_env_key_guards.py`・`test_places.py`
 - [ ] リポジトリの根で `bash scripts/check-lint.sh` が通る
 - [ ] 受け入れ条件 12 は、設計書の当たりの判定の表の「直す」の行を、レビューで読んで確かめた

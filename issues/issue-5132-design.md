@@ -29,7 +29,9 @@ graph LR
 - `reading-check` は、結果の語（`ok`・`unreadable`・`no_head`・`no_record`・`head_moved`）をモジュールの変数に持たせていた。同じ実行の中で `ask-forward` が読めるようにするためである
 - `ask-forward`（`.../guards/ask.py`）は、レーンでは `no_record`・`head_moved` の質問を拒否して回数を数えていた。通した質問のファイルには、結果の語（項目 `reading`）を足していた。区分の接頭辞も、`reading-check` の `params` から読んでいた
 - 承認ゲートの質問かを決める `gate_question` も、同じ `params` から `ndf-gate:` を読んでいた。実装は `plugins/ndf/src/ndf/progress/plan/__init__.py` にある。guard を消すだけでは、この読み取りが落ちる
-- 止められた質問が届くかは、レーンの内外で違っていた。レーンの外では、hook の共通の仕組みが、同じ guard の同じ理由の拒否を利用者の入力ごとに 2 回（`contracts/limits/hook.deny-repeat.json` の `attempts`）まで返し、3 回目は止めずに注意を付けて通していた。そのため、利用者に届くのは AI が同じ質問を 3 回出した後で、AI が 1・2 回目で諦めると届かなかった。レーンでは `ask-forward` が拒否し、この guard は同じ拒否を数えて通す仕組みの外（`fail_closed`・`deny_key` が `none`）なので、何回出しても届かなかった
+- 止められた質問が届くかは、レーンの内外で違っていた
+  - レーンの外では、hook の共通の仕組みが、同じ guard の同じ理由の拒否を利用者の入力ごとに 2 回まで返していた（回数は `contracts/limits/hook.deny-repeat.json` の `attempts`）。3 回目は止めずに注意を付けて通していた。そのため、利用者に届くのは AI が同じ質問を 3 回出した後で、AI が 1・2 回目で諦めると届かなかった
+  - レーンでは `ask-forward` が拒否していた。この guard は、同じ拒否を数えて通す仕組みの外（`fail_closed`・`deny_key` が `none`）にある。そのため、何回出しても届かなかった
 
 `reading-check` の名前を持つ所は、guard を指すものと、記録の種類を指すものの 2 つに分かれる。記録の種類は、`reading-checks.jsonl` の行の形・スキーマ・保存先の表である。記録の種類は、guard を外した後も読み手役のステップと `ndf records reading` が使う。そのため、この設計では記録の種類を残す。
 
@@ -104,15 +106,34 @@ graph LR
 - **質問**: 記録を作るコマンドと、手順書の決まりを残すか。コマンドは `ndf document-rebuild gate`・`ndf records reading add`・`ndf records reading check` である
 - **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外す。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く。承認の質問の出し方は次のとおり書き直す
 
-承認ゲートの質問を作るコマンドは、場面によって違う。工程が自動で承認ゲートへ進んだときは、`ndf document-rebuild gate` が作る。このコマンドは、承認資料と質問を作って読み手役に読ませ、質問を状態の保存先の `questions.json` に書き、そのパスを結果の `outputs.questions` に返す。工程の中では、承認ゲートの直前にある「読み手役のステップ」（設計では `design-reading`）がこのコマンドを打つ。`ndf progress finish` で手で終えて回答待ちにした工程では、このステップが流れず、`ndf progress reread` も断る（[approval-answer.md](../plugins/ndf/skills/development-workflow/references/approval-answer.md) の「手で終えた設計の質問を読み手役の確認に通す」と「デプロイなしで終える承認」）。そのため、`outputs.questions` は無い。手順書は場面ごとに次のように書き直す。
+承認ゲートの質問を作るコマンドは、場面によって違う。
+
+- **工程が自動で承認ゲートへ進んだとき**: `ndf document-rebuild gate` が作る。このコマンドは、承認資料と質問を作って読み手役に読ませる。質問は状態の保存先の `questions.json` に書き、そのパスを結果の `outputs.questions` に返す。工程の中では、承認ゲートの直前にある「読み手役のステップ」（設計では `design-reading`）がこのコマンドを打つ
+- **`ndf progress finish` で手で終えて回答待ちにした工程**: このステップが流れず、`ndf progress reread` も断る。そのため、`outputs.questions` は無い。根拠は [approval-answer.md](../plugins/ndf/skills/development-workflow/references/approval-answer.md) の「手で終えた設計の質問を読み手役の確認に通す」と「デプロイなしで終える承認」にある
+
+手順書は場面ごとに次のように書き直す。
 
 | 場面 | これまでの手順書 | この設計での手順書 |
 | --- | --- | --- |
 | 工程の承認ゲートで質問を出す | `ndf records reading check --questions-out` で記録と突き合わせ、返った質問を出す | 読み手役のステップの結果の `outputs.questions` が指す `questions.json` の質問を、1 字も変えずに出す。記録との突き合わせは打たない |
 | 工程の外で承認を求める（会話のセッションのリリースなど） | `ndf document-rebuild gate` を打ち、記録と突き合わせてから出す | `ndf document-rebuild gate` を打ち、`outputs.questions` の質問をそのまま出す |
-| `finish` で手で終えた設計の回答待ち | `ndf records reading check --gate design` で対象と記録を確かめる。記録が無ければ `ndf document-rebuild gate --no-doc-fix` で読み手役に記録させ、`check` を打ち直してから、書き出された質問を出す | 新しい一時ファイルを出力先にして、`ndf records reading check --gate design --pr <設計 PR> --questions-out <ファイル> --head … --base … --title-sha256 … --body-sha256 …` を 1 回打つ。結果ごとに次のとおり扱う。(1) 成功したとき、または記録の有無を示す語（`no_record`・`head_moved`・`material_changed`）だけで止まり、今回の出力先に質問のファイルが書かれたときは、そのファイルの質問を 1 字も変えずに出す。記録を作るための `gate` は打たない。(2) `changed` で止まったときは、これまでどおり `ndf progress next` から資料と `routes` を取り直して打ち直す。(3) PR を読めない・ファイルを書けないなど、ほかの理由で止まったときや、質問のファイルが無いときは、質問を出さず、止まった理由を利用者へ報告する |
+| `finish` で手で終えた設計の回答待ち | `ndf records reading check --gate design` で対象と記録を確かめる。記録が無ければ `ndf document-rebuild gate --no-doc-fix` で読み手役に記録させ、`check` を打ち直してから、書き出された質問を出す | 新しい一時ファイルを出力先にして、`ndf records reading check` を 1 回打つ（コマンドは表の下）。結果ごとの扱いは表の下の 2 つ目の表のとおり |
 | `finish` で手で終えたデプロイなしの回答待ち（人が会話している実行） | 質問を出す前に止まり、問えない理由と承認資料のパスを利用者へ報告する | これまでどおり止まって報告する。止まる理由は、hook ではなく、リリースせずに終えてよいかを問う質問を作るコマンドが無いことである（`ndf records reading check --gate release` はリリースを承認する質問を作り、中身が違う）。手順書の理由の文だけを直す |
 | 判断の質問（`ndf-ask:`） | 質問を JSON に書き、`ndf records reading add` で記録してから出す | 記録せずに出す。`ndf records reading add` は任意の確かめとして残す |
+
+`finish` で手で終えた設計の回答待ちでは、次のコマンドを 1 回打つ。
+
+```bash
+ndf records reading check --gate design --pr <設計 PR> --questions-out <ファイル> --head … --base … --title-sha256 … --body-sha256 …
+```
+
+結果ごとに次のとおり扱う。
+
+| 結果 | 扱い |
+| --- | --- |
+| 成功したとき、または記録の有無を示す語（`no_record`・`head_moved`・`material_changed`）だけで止まり、今回の出力先に質問のファイルが書かれたとき | そのファイルの質問を 1 字も変えずに出す。記録を作るための `gate` は打たない |
+| `changed` で止まったとき | これまでどおり `ndf progress next` から資料と `routes` を取り直して打ち直す |
+| PR を読めない・ファイルを書けないなど、ほかの理由で止まったとき。質問のファイルが無いとき | 質問を出さず、止まった理由を利用者へ報告する |
 
 - `ndf progress reread` は残す。使うのは、承認ゲートで待っている間に承認の対象（PR の head や承認資料）が変わったときだけである。読み手役のステップを打ち直して、今の対象で承認資料と質問を作り直し、承認ゲートの待ちを新しい質問で出し直す。hook を通すために打つ手順は消す。要求仕様の未決「`ndf progress reread` をどう直すか」への答えは、「コマンドは変えず、手順書から hook を通すための使い方を消し、対象が変わったときの使い方だけを残す」である
 - 採らなかった案: コマンドと `reading-checks.jsonl` を消す（工程のステップが同じ経路で承認資料の記録を書くため、範囲が承認資料の作り方まで広がる。要求仕様でも読み手役そのものの廃止は含まない）
@@ -180,21 +201,22 @@ graph LR
 
 ## 設計の結果
 
-詳細設計は [issue-5132-design-detail.md](./issue-5132-design-detail.md) にある（既存の関数のシグネチャを 1 つ変えるため、別ファイルにした）。
+詳細設計は [issue-5132-design-detail.md](./issue-5132-design-detail.md) にある。既存の関数のシグネチャを 1 つ変えるため、別ファイルにした。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #5132 | 実装する | — | `plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/hooks/runtimes.json`、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`、`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/tests/domains/hooks/test_reading_check.py`、`plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`、`plugins/ndf/tests/domains/hooks/test_budget.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/hooks/test_env_key_guards.py`、`plugins/ndf/tests/core/test_places.py`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/launch-config/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`docs/ndf-plugin-reference.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-reading-check-before-approval-gate.md`、`docs/specifications/ndf-relay-pending-question-guard.md`、`docs/specifications/ndf-parallel-unattended-progress.md`、`docs/specifications/README.md`、`scripts/pytest-shard-seconds.json` |
+
+触るファイルのうち、次の 2 つは触る理由を補う。
+
+- `plugins/ndf/tests/core/test_places.py` の 1 行（480 行目）は `reading_check._tracked` を呼ぶ。この行は、別の Git ディレクトリを指す linked worktree で、guard が PR の head（git のリモート追跡ブランチ）を読まずに空を返すことを確かめている。guard と一緒に、この振る舞いも無くなるので、行を消す。同じ試験のほかの行が、`strict.main_dir_of`（作業ディレクトリからメインディレクトリを求める関数）などの同じ場面の振る舞いを確かめ続ける
+- `scripts/pytest-shard-seconds.json` は、CI でテストを分けて並べるための各テストのファイルの所要時間の表である。消す `test_reading_check.py` の行を消すために触る
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
 | `hook.git-rev-parse` の上限の読み手 | この上限は、hook が git を 1 回起動して参照を読む時間の上限（0.4 秒、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`）である。2026-12-02 の検索では、値を読むコードは `reading_check.py` だけだった。上限のファイルの `read_by` には `ndf.domains.hooks.budget` も載っている。実装の最初に `budget` が実際に読むかを確かめ、読まなければ上限のファイルも消す。読むなら `read_by` から `reading_check` だけを外す。同じ PR の #5133 の設計（[issue-5133-design.md](./issue-5133-design.md)）は、hook で git を起動しないので、この上限を使わない |
-
-`plugins/ndf/tests/core/test_places.py` の 1 行（480 行目）は `reading_check._tracked` を呼ぶ。この行は、別の Git ディレクトリを指す linked worktree で、guard が PR の head（git のリモート追跡ブランチ）を読まずに空を返すことを確かめている。guard と一緒に、この振る舞いも無くなるので、行を消す。同じ試験のほかの行が、`strict.main_dir_of`（作業ディレクトリからメインディレクトリを求める関数）などの同じ場面の振る舞いを確かめ続ける。
-
-`scripts/pytest-shard-seconds.json` は、CI でテストを分けて並べるための各テストのファイルの所要時間の表である。消す `test_reading_check.py` の行を消すために触る。
 
 ## 外部の調査
 

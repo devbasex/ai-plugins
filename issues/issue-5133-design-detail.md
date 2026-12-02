@@ -1,6 +1,6 @@
 # #5133 の詳細設計: 工程の PR の見分けと、承認を省く判定を `ndf ci merge` に置く
 
-設計文書 [issue-5133-design.md](./issue-5133-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ GitHub の head と PR を開いてからの設定の版で見分けるか、hook で承認を省かない理由、採らなかった案は設計文書にあり、ここでは繰り返さない。別ファイルにしたのは、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである。
+設計文書 [issue-5133-design.md](./issue-5133-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ GitHub の head と PR を開いてからの設定の版で見分けるか、hook で承認を省かない理由、採らなかった案は設計文書にあり、ここでは繰り返さない。「工程の PR」「工程の外の PR」「PR を開いてからの設定の版」などの語は、設計文書の「用語」の意味で使う。別ファイルにしたのは、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである。
 
 ## 地図
 
@@ -39,7 +39,13 @@ plugins/ndf/
         └── release/test_process_pulls.py *
 ```
 
-依存の向き: `ci_cli.py` と `ci_queue.py` が、見分けの部品 `process_pulls.py`（通信しない）と、GitHub から版を読む `core/release_config.py` を呼ぶ。`process_pulls.py` は `names_decide.py`（書式との照合）と `progress/model.py`（ブランチの接頭辞の表）だけを読み、通信もファイルの書き込みもしない。`core/production_merge.py` は標準ライブラリだけで書いたまま `process_pulls.py` を読まず、見分けの結果を真偽の値で受ける。hook（`strict.py`）は `process_pulls.py` も `release_config.py` も読まない。循環は無い。
+依存の向き:
+
+- `ci_cli.py` と `ci_queue.py` が、見分けの部品 `process_pulls.py`（通信しない）と、GitHub から版を読む `core/release_config.py` を呼ぶ
+- `process_pulls.py` は `names_decide.py`（書式との照合）と `progress/model.py`（ブランチの接頭辞の表）だけを読む。通信もファイルの書き込みもしない
+- `core/production_merge.py` は標準ライブラリだけで書いたまま、`process_pulls.py` を読まない。見分けの結果を真偽の値で受ける
+- hook（`strict.py`）は `process_pulls.py` も `release_config.py` も読まない
+- 循環は無い
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +63,14 @@ plugins/ndf/
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | `merge-production` の要約に、止めるときに `ndf ci merge` を案内することを足す | — | — | — |
 | テスト（上のツリーの `tests/`） | 変更・新設 | 下の「単体テストの観点」を縛る | — | — | — |
 
-`env.json`・`adapters/github.py`・`adapters/github_pulls.py`・`core/release_config.py` と、そのテストの `test_github_pull.py`・`test_release_config.py` は、詳細設計でコードを読んで足した。PR の作成時刻（`Pull` に無い）、設定の履歴（読む関数が無い）、キューのグループの設定の本文（`QueueGroup` は oid だけを持つ）、`GH_HOST` の名前（環境変数の表に無い）を読むためである。
+`env.json`・`adapters/github.py`・`adapters/github_pulls.py`・`core/release_config.py` と、そのテストの `test_github_pull.py`・`test_release_config.py` は、詳細設計でコードを読んで足した。次の 4 つを読むためである。
+
+| 読む値 | 今のコードで読めない理由 |
+| --- | --- |
+| PR の作成時刻 | `Pull` に無い |
+| 設定の履歴 | 読む関数が無い |
+| キューのグループの設定の本文 | `QueueGroup` は oid だけを持つ |
+| `GH_HOST` の名前 | 環境変数の表に無い |
 
 ## 工程の PR の見分け（`process_pulls.py`・`names_decide.py`・`merged_decide.py`）
 
@@ -77,9 +90,13 @@ plugins/ndf/
 
 - `classify`
   - 事前条件: `sections` の各要素は `section_of` の戻り値（dict か None）
-  - 事後条件: head が `prefixes()` のどれかで始まれば、設定によらず `PROCESS`。そうでなければ、決まりに合う版が 1 つでもあれば `PROCESS`、合う版が無く読めない版が 1 つでもあれば `UNDECIDED`、`sections` が空なら `UNDECIDED`、ほかは `OUTSIDE`
+  - 事後条件: head が `prefixes()` のどれかで始まれば、設定によらず `PROCESS`。そうでなければ次のとおり
+    - 決まりに合う版が 1 つでもあれば `PROCESS`
+    - 合う版が無く、読めない版が 1 つでもあれば `UNDECIDED`
+    - `sections` が空なら `UNDECIDED`
+    - ほかは `OUTSIDE`
 - `judge`
-  - 事後条件: `classify(head, [section_of(now)])` が `OUTSIDE` でなければ、その値を返し `history` を呼ばない。`OUTSIDE` なら `history()` を呼び、None なら `UNDECIDED`、並びがあれば `classify(head, [section_of(now), *map(section_of, 並び)])` を返す
+  - 事後条件: `classify(head, [section_of(now)])` が `OUTSIDE` でなければ、その値を返し `history` を呼ばない。`OUTSIDE` なら `history()` を呼ぶ。戻り値が None なら `UNDECIDED` を返す。並びがあれば `classify(head, [section_of(now), *map(section_of, 並び)])` を返す
   - 副作用: 無し（`history` の中の通信は呼び手が渡す）
 
 ### 処理の手順
@@ -104,7 +121,7 @@ plugins/ndf/
 | `SPRINT_PREFIX` | 定数 | `merged_decide.py`（値は上の表から import の時点で読む。文字列リテラルを消す） | `sprint/` |
 | 書式との形だけの照合の形 | 定数 | `names_decide.py` の `_LOOSE_VERSION_FORM` | `.+` |
 
-接頭辞を進行の表から読むのは、ブランチを作る側（`progress.model.branch_prefix`。設計 PR の作り直しのブランチ `design/<番号>-redo-…` を作る `redo_decide.branch_name` など）と見分ける側が同じ値を読むためである（設計文書の「影響と危険」の「壊れうる箇所」）。`design/` は、詳細設計で工程が付ける head を調べて足した（設計文書の決定 1 の表の 1 行目と「未確認のまま残ること」の 1 行目）。進行の表の `issue`（`feat/`）は課題のブランチで、マージ先がスプリントブランチなので本番の判定に当たらない。`release`（`release/`）は、リリースブランチの書式（`release.branch`）で見分けるので接頭辞には入れない。
+接頭辞を進行の表から読むのは、ブランチを作る側と見分ける側が同じ値を読むためである（設計文書の「影響と危険」の「壊れうる箇所」）。作る側は `progress.model.branch_prefix` で、設計 PR の作り直しのブランチ `design/<番号>-redo-…` を作る `redo_decide.branch_name` などが使う。`design/` は、詳細設計で工程が付ける head を調べて足した（設計文書の決定 1 の表の 1 行目と「未確認のまま残ること」の 1 行目）。進行の表の `issue`（`feat/`）は課題のブランチで、マージ先がスプリントブランチなので本番の判定に当たらない。`release`（`release/`）は、リリースブランチの書式（`release.branch`）で見分けるので接頭辞には入れない。
 
 ### 既存の部品の再利用
 
@@ -167,7 +184,7 @@ plugins/ndf/
 | `Pull`（項目 `created_at`） | `adapters/github_pulls.py` | 変更 | `created_at: str = ""`。`PULL_FIELDS` に `createdAt` を足し、`from_rest` は `created_at`、`from_graphql` は `createdAt` を読む | PR の作成時刻を持つ |
 | `FILE_HISTORY` | 同上 | 新設 | GraphQL の文の定数 | ブランチの先端から、`path` を変えたコミットを `since` 以降と、`since` より前の最後の 1 件を読み、各コミットの `file(path:)` の本文を選ぶ |
 | `GitHub.file_versions` | `adapters/github.py` | 新設 | `file_versions(self, branch: str, path: str, since: str) -> list[Optional[str]]` | `since` の直前の版と、`since` 以降に変えた各版の本文を、古い順に 1 回の照会で返す |
-| `config_versions` | `core/release_config.py` | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str) -> Optional[list[Optional[str]]]` | PR を開いてからのマージ先の設定の版を返す。読めなければ None |
+| `config_versions` | `core/release_config.py` | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str) -> Optional[list[Optional[str]]]` | PR を開いてからのマージ先の設定（マージ先のブランチの `.ndf/project.json`）の版を返す。読めなければ None |
 | `PullState`（項目 `created_at`）・`_pull_of` | 同上 | 変更 | `created_at: str` を足す | キューの検査が PR の作成時刻を読めるようにする |
 | `QueueGroup`（項目 `base_text`）・`read_queue_group` | 同上 | 変更 | `base_text: Optional[str] = None` を足す。照会の `base` の選択で `oid` に加えて `text` を読む | キューの検査がグループのマージ先の設定の本文を読めるようにする |
 
@@ -199,7 +216,7 @@ plugins/ndf/
 | `GitHub.file_versions` | `GitHub.branch_file`・`branch_file_with`・`compare_commits` | `grep -n 'def ' plugins/ndf/src/ndf/adapters/github.py` | 使えない。どれもコミットの履歴をパスで絞らない |
 | `config_versions` | `read_pair_of` | `grep -n 'def ' plugins/ndf/src/ndf/core/release_config.py` | 使えない。今の設定と PR の HEAD の設定だけを読む |
 
-`Commit.history(path:, since:, until:)` と `Commit.file(path:)` が GitHub の GraphQL で期待どおりに返るか（`since` が当てる時刻、消えたファイルの `file` が null になること）は、実装の最初に `gh api graphql` で 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。
+`Commit.history(path:, since:, until:)` と `Commit.file(path:)` が GitHub の GraphQL で期待どおりに返るかは、実装の最初に `gh api graphql` で 1 回打って確かめる（AGENTS.md の「外部コマンドを書く前に実行して確かめる」）。確かめるのは、`since` が当てる時刻と、消えたファイルの `file` が null になることである。
 
 ### 単体テストの観点
 
@@ -224,7 +241,7 @@ plugins/ndf/
 | `_head_target` | 同上 | 新設 | `_head_target(hub: GitHub, args: argparse.Namespace) -> Pull \| dict` | `--repo` のリポジトリで head が `--pr-head` の開いた PR がちょうど 1 件なら返し、ほかは止まる結果を返す |
 | `_held_mismatch` | 同上 | 変更 | 変えない | `--match-head-commit` が PR の head を指さなければ `refused` の結果を返す |
 | `_outside` | 同上 | 新設 | `_outside(hub: GitHub, pull: Pull, text: Optional[str]) -> bool` | `process_pulls.judge` が `OUTSIDE` を返すか（履歴は `release_config.config_versions` で読む） |
-| `_queue_unchecked` | 同上 | 新設 | `_queue_unchecked(hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> bool` | マージ先が merge queue を持ち、キューの検査で照らせない構成か |
+| `_queue_unchecked` | 同上 | 新設 | `_queue_unchecked(hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> bool` | マージ先が merge queue を持ち、キューの検査で見分け直せない構成か（見分け直せない構成で承認を省かない理由は設計文書の決定 3） |
 | `_approved_by` | 同上 | 変更 | `_approved_by(args, hub, pull, target, verdict, seen=None, outside: bool = False)` | `needs_approval(verdict, outside)` で承認の要否を決める |
 | `_approval_of` | 同上 | 変更 | `_approval_of(args, hub, pull, target, pair, verdict, outside: bool)` | `outside` を `_approved_by` へ渡す |
 | `_merge` | 同上 | 変更 | 変えない | 判定の後に `outside` を決めて渡し、`--match-head-commit` を期待 SHA に使う |
@@ -290,7 +307,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4） | merge queue のマージ先で、照らせる構成なら承認を省き、照らせない構成なら証跡を求める | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える。`unknown` と、履歴を読めないときは証跡を求める（受け入れ条件 3・5） |
+| `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4） | merge queue のマージ先で、キューの検査で見分け直せる構成なら承認を省き、見分け直せない構成なら証跡を求める | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える。`unknown` と、履歴を読めないときは証跡を求める（受け入れ条件 3・5） |
 | `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま | 待つ間に書式が head に合う形へ変われば `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める |
 | `_head_target` | 開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる |
 | `_held_mismatch` | `--match-head-commit` が head と同じなら進む | 短い SHA でも前方一致で進む | 違えば `refused` |
@@ -330,7 +347,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_unbound` | 工程の PR・決められない項目 | 承認との結び付けの無いままキューへ入った | `_unbound_refusal` | 止める（`_fail`） | キューの検査が失敗し、GitHub がその項目をキューから外す | 承認を得て、結び付いたマージで入れ直す |
 
-工程の PR を、証跡はあるが提示と結び付けずに merge queue へ入れる経路（`--approved-config` 無しの `ndf ci merge`）も、この検査で失敗する。設計文書の決定 3 の「工程の PR と決まった項目、決められない項目は失敗にする」のとおりで、merge queue へ入れる工程の PR は、提示に結び付いたマージ（`ci_plan._queue_plan` の経路）で入れる。
+工程の PR を、証跡はあるが提示と結び付けずに merge queue へ入れる経路（`--approved-config` 無しの `ndf ci merge`）も、この検査で失敗する。設計文書の決定 3 の「工程の PR と決まった項目、決められない項目は失敗にする」のとおりである。merge queue へ入れる工程の PR は、提示に結び付いたマージ（`ci_plan._queue_plan` の経路）で入れる。
 
 ### 既存の部品の再利用
 
