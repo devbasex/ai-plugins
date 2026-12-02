@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git
+from ndf.contracts import limits as contract_limits
 from ndf.domains.crossreview import changes, cli, cli_args
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -50,18 +51,25 @@ def test_first_round_reads_the_full_diff(repos: Repos, wt: Path, tmp_path: Path,
         assert fake.inputs[Path(found.group(1)).name] == want
 
 
+CODE_DEFAULT = int(contract_limits.value("cross-review.max-rounds", "count"))
+DESIGN_DEFAULT = int(contract_limits.value("cross-review.max-rounds.design", "count"))
+
+
 @pytest.mark.parametrize(
     ("extra", "limit"),
     [
-        ((), 4),
-        (("--purpose", "code"), 4),
-        (("--purpose", "design"), 3),
+        ((), CODE_DEFAULT),
+        (("--purpose", "code"), CODE_DEFAULT),
+        (("--purpose", "design"), DESIGN_DEFAULT),
+        (("--purpose", "code", "--max-rounds", "7"), 7),
         (("--purpose", "design", "--max-rounds", "7"), 7),
+        (("--purpose", "design", "--max-rounds", "1"), 1),
         (("--max-rounds", "1"), 1),
     ],
 )
 def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, extra: tuple[str, ...], limit: int) -> None:
-    """受け入れ条件 3: `--max-rounds` を省けば設計の PR は 3、ほか（`code`・省略時）は 4。渡せばその値が勝つ。"""
+    """受け入れ条件 3（#3780）と #5120 の 9: `--max-rounds` を省けば設計の PR と、ほか（`code`・省略時）でコントラクトの
+    既定が分かれる。渡せば目的によらずその値が `RunConfig.max_rounds` になる。"""
     # 一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]

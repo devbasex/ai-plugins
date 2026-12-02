@@ -119,7 +119,7 @@ UNKNOWN_PARKED = "帰属を判定できない指摘 {n} 件は直さずに残し
 TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
 CI_UNREAD = drive_tests.CI_UNREAD
 # 予備延長枠の基本の大きさの上限の設定（#4850 の決定 4）
-EXTENSION_ROUNDS = "cross-review.extension-rounds"
+EXTENSION_ROUNDS = settings.EXTENSION_ROUNDS
 # 予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残ったときの注意（#4850 の決定 4）
 CRITICAL_LEFT = (
     "round {n} は最後のラウンドで critical と同じに扱う指摘が残るが、その修正を読む延長ラウンドが残らないので、修正担当を起動せずに止める"
