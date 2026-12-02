@@ -200,7 +200,7 @@ graph TD
 
 打ち直しの時の `kind` は、次の順に決める。
 
-1. 同じ承認の外した記録があり、その追加時刻が直近の追加の記録の追加時刻と同じで、その項目が今のキューに無ければ、`after-earlier-entry`
+1. 同じ承認の外した記録があり、その追加時刻が同じ承認の最新の結び付け（`ndf:merge-queue-entry`）の追加時刻と同じで、その項目が今のキューに無ければ、`after-earlier-entry`（追加の記録は追加時刻を持たないので、追加時刻は結び付けの記録から読む）
 2. それ以外で、同じ承認の追加の記録が既にあれば、`requeue`（上限に数える）
 3. 追加の記録が無ければ、`first`
 
@@ -555,9 +555,11 @@ R1〜R3 では、NDF は PR が承認時と違う設定の下でマージされ�
 
 ## 設計の結果
 
+詳細設計: [issue-5099-design-detail.md](./issue-5099-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）
+
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5099 | 実装する | — | `plugins/ndf/src/ndf/core/merge_method.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_setup.py`（新設）、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/src/ndf/adapters/github_rules.py`、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_github_rules.py`、`plugins/ndf/tests/adapters/test_github_merge.py`、`plugins/ndf/tests/adapters/test_merge_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`（新設）、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-release.md` |
+| #5099 | 実装する | — | `plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/core/ruleset_permission.py`（新設）、`plugins/ndf/contracts/limits/release.dispatch-retry.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`（新設）、`plugins/ndf/tests/core/test_ruleset_permission.py`（新設）、`plugins/ndf/src/ndf/core/merge_method.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_setup.py`（新設）、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/src/ndf/adapters/github_rules.py`、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_github_rules.py`、`plugins/ndf/tests/adapters/test_github_merge.py`、`plugins/ndf/tests/adapters/test_merge_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`（新設）、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-release.md` |
 
 ## 人へ残す判断
 
