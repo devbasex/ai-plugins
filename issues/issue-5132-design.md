@@ -1,6 +1,6 @@
 # 承認と判断の質問: 読み手役の確認の記録が無くても止めずに利用者へ届ける（#5132）
 
-これまで、承認と判断の質問は、読み手役が確認した記録が無いと hook に止められ、利用者に届かなかった（要求は [issue-5132-requirements.md](./issue-5132-requirements.md)）。この設計では、hook の guard `reading-check` を外し、質問を記録の有無によらず通す。あわせて、この guard の結果を読んでいたレーンの拒否と、区分の接頭辞の保存先も直す。外部の調査は既存の形の延長のため省き、採らなかった案は決定の記録にある。
+これまで、承認と判断の質問は、読み手役が確認した記録が無いと hook に止められていた。止められた質問は利用者に届かなかった（要求は [issue-5132-requirements.md](./issue-5132-requirements.md) ）。この設計では、hook の guard `reading-check` を外し、質問を記録の有無によらず通す。あわせて、この guard の結果を読んでいたレーンの拒否と、区分の接頭辞の保存先も直す。外部の調査は既存の形の延長のため省き、採らなかった案は決定の記録にある。
 
 ## 今の姿
 
@@ -16,19 +16,21 @@ graph LR
     R -.->|no_record・head_moved で拒否| X[利用者に届かない]
 ```
 
-- `reading-check`（`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`）は、区分（`metadata.source` が `ndf-gate:` か `ndf-ask:` で始まる）つきの質問を、`reading-checks.jsonl` の記録と突き合わせて止めていた。結果の語（`ok`・`unreadable`・`no_head`・`no_record`・`head_moved`）は同じ実行の中で `ask-forward` が読めるように、モジュールの変数に持たせていた
-- `ask-forward`（`.../guards/ask.py`）は、レーンでは `no_record`・`head_moved` の質問を拒否して回数を数え、通した質問のファイルに結果の語（項目 `reading`）を足していた。区分の接頭辞も、`reading-check` の `params` から読んでいた
-- 承認ゲートの質問かを決める `gate_question`（`plugins/ndf/src/ndf/progress/plan/__init__.py`）も、同じ `params` から `ndf-gate:` を読んでいた。guard を消すだけでは、この読み取りが落ちる
+- `reading-check` は、区分つきの質問を `reading-checks.jsonl` の記録と突き合わせて止めていた。実装は `plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py` にある。区分つきとは、`metadata.source` が `ndf-gate:` か `ndf-ask:` で始まることを指す
+- `reading-check` は、結果の語（`ok`・`unreadable`・`no_head`・`no_record`・`head_moved`）をモジュールの変数に持たせていた。同じ実行の中で `ask-forward` が読めるようにするためである
+- `ask-forward`（`.../guards/ask.py`）は、レーンでは `no_record`・`head_moved` の質問を拒否して回数を数えていた。通した質問のファイルには、結果の語（項目 `reading`）を足していた。区分の接頭辞も、`reading-check` の `params` から読んでいた
+- 承認ゲートの質問かを決める `gate_question` も、同じ `params` から `ndf-gate:` を読んでいた。実装は `plugins/ndf/src/ndf/progress/plan/__init__.py` にある。guard を消すだけでは、この読み取りが落ちる
 
-`reading-check` の名前を持つ所は、guard を指すものと、記録の種類を指すものの 2 つに分かれる。記録の種類（`reading-checks.jsonl` の行の形・スキーマ・保存先の表）は、guard を外しても読み手役のステップと `ndf records reading` が使い続けるので、この設計では残す。
+`reading-check` の名前を持つ所は、guard を指すものと、記録の種類を指すものの 2 つに分かれる。記録の種類は、`reading-checks.jsonl` の行の形・スキーマ・保存先の表である。記録の種類は、guard を外した後も読み手役のステップと `ndf records reading` が使う。そのため、この設計では記録の種類を残す。
 
 ## 文脈と制約
 
 - 利用者は 2026-12-02 に、読み手役を hook で強制する機能を削除すると決めた。読み手役そのもの（工程の中で文書を読ませる手順）の廃止は含まない（[要求仕様](./issue-5132-requirements.md)の「含まない」）
-- 区分の無い質問をレーンで拒否する振る舞いと、`ask-answered`・`ask-closed` は変えない
+- 区分の無い質問をレーンで拒否する振る舞いと、guard の `ask-answered`・`ask-closed` は変えない
 - 区分の接頭辞（`ndf-gate:`・`ndf-ask:`）は、`ask-forward`・`gate_question`・手順書が使う契約の値である。値は変えない
 - hook は標準ライブラリだけで動く部分と、依存を読む部分に分かれる。`ask-forward` は `fail_closed` の guard で、例外を拒否にする。この性質は変えない
-- 普及のフェーズまで後方互換は求めない（Value 4）。環境変数 `NDF_HOOK_OFF` に書く名前は `frozenset` の所属で判定するので、`reading-check` と書き続けても何も起きない（`plugins/ndf/src/ndf/domains/hooks/tables.py` の `is_off`）
+- 普及のフェーズまで後方互換は求めない（Value 4）
+- 環境変数 `NDF_HOOK_OFF` に書く名前は、`frozenset` の所属で判定する（`plugins/ndf/src/ndf/domains/hooks/tables.py` の `is_off` ）。そのため `reading-check` と書き続けても何も起きない
 
 ## 解き方の全体像
 
@@ -39,14 +41,18 @@ graph LR
     F -.->|レーンで区分なしだけ拒否| X[拒否と回数]
 ```
 
-- この設計では、guard `reading-check` を表と実装から消し、質問は読み手役の記録を調べずに `ask-forward` へ進める
+この設計では、次のようにする。
+
+- guard `reading-check` を表と実装から消し、質問は読み手役の記録を調べずに `ask-forward` へ進める
 - `ask-forward` は、レーンの区分なしの質問だけを拒否して数え、区分つきの質問は記録の有無によらず通す。質問のファイルに結果の語（`reading`）を書かない
 - 区分の接頭辞は `ask-forward` の `params` が持つ。区分を見分ける関数は `ask.py` が持ち、`gate_question` も同じ `params` から読む
 - 手順書と確定仕様は、hook が質問を止めることを前提にした記述を、止めない振る舞いに合わせる。読み手役のステップと、記録を作るコマンドは残す
 
 ## 構成要素
 
-| 要素 | 責務 |
+この設計では、各要素が次の責務を持つ。
+
+| 要素 | この設計での責務 |
 | --- | --- |
 | `contracts/hooks/guards.json` の `ask-forward` | 区分の接頭辞（`gate_prefix`・`ask_prefix`）を `params` に持つ。要約から `reading-check` への言及を消す |
 | `domains/hooks/guards/ask.py` | 区分の見分け（`kind_of`）と、レーンの区分なしの拒否・回数・上限の記録を持つ |
@@ -61,14 +67,14 @@ graph LR
 - **質問**: 記録が無い質問を止める guard を、外すか、止めずに助言だけ出す形へ下げるか
 - **選んだ案**: guard を外す。質問は記録を調べずに通す
 - 採らなかった案: 止めずに「読み手役に読ませるとよい」と助言を付けて通す（利用者が機能の削除を決めており、助言も記録を調べる処理と guard の保守を残す）
-- 採らなかった案: 止める回数を増やして最後に通す（これまでも 3 回目は注意つきで通していた。止まる間は利用者に届かず、同じ止まりが続く）
+- 採らなかった案: 止める回数を増やして最後に通す（これまでも 3 回目は注意つきで通していた。止まっている間は利用者に届かず、同じ理由で止まり続ける）
 - **代償**: 読み手に通じない質問の文を、hook は検出しなくなる。用語集の整理と、工程の中の読み手役のステップが防ぐ範囲に頼る
 - 根拠: Value 1 / Value 3（MVV バージョン 11）。利用者の判断（2026-12-02）
 
 ### 決定 2: 区分の接頭辞を `reading-check` の `params` から外すため、`ask-forward` の `params` へ移す
 
 - **質問**: 消す guard が持っていた接頭辞を、どこへ置くか
-- **選んだ案**: `ask-forward` の `params` に `gate_prefix`・`ask_prefix` を移し、`kind_of` を `ask.py` に置く。`gate_question` は、`gate_prefix` を持つ guard を探す今の読み方のまま `ask-forward` の項目に当たる
+- **選んだ案**: `ask-forward` の `params` に `gate_prefix`・`ask_prefix` を移し、`kind_of` を `ask.py` に置く。`gate_question` は、`gate_prefix` を持つ guard を表から探す。この読み方を変えないまま、`ask-forward` の項目を見つける
 - 採らなかった案: 新しい契約のファイルを作る（読むのは `ask-forward` と `gate_question` の 2 か所だけで、guard の表で足りる）
 - 採らなかった案: `reading_check.py` を区分の関数だけ残す（guard が無いのに guard の名前のモジュールが残り、読む人が guard の有無を誤る）
 - **代償**: `gate_question` が guard の表の `ask-forward` の項目に依存する。表の項目名を直すときは、この読み取りも確かめる
@@ -84,10 +90,10 @@ graph LR
 
 ### 決定 4: 範囲を hook に絞るため、読み手役のステップと記録のコマンドを残す
 
-- **質問**: 記録を作るコマンド（`ndf document-rebuild gate`・`ndf records reading add`・`ndf records reading check`）と、手順書の決まりを残すか
-- **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外し、承認ゲートの 1 つ前のステップが記録した質問があるときは、それをそのまま出す、と書く。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く
+- **質問**: 記録を作るコマンドと、手順書の決まりを残すか。コマンドは `ndf document-rebuild gate`・`ndf records reading add`・`ndf records reading check` である
+- **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外す。承認ゲートの 1 つ前のステップが記録した質問があるときは、それをそのまま出す、と書く。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く
 - 採らなかった案: コマンドと `reading-checks.jsonl` を消す（工程のステップが同じ経路で承認資料の記録を書くため、範囲が承認資料の作り方まで広がる。要求仕様でも読み手役そのものの廃止は含まない）
-- **代償**: `ndf records reading add`・`ndf records reading check` の呼び手が、hook を通す目的では無くなる。使われ方は次の棚卸しで見る
+- **代償**: `ndf records reading add`・`ndf records reading check` を、hook を通すために呼ぶ必要は無くなる。使われ方は次の棚卸しで見る
 - 根拠: Value 3（MVV バージョン 11）。要求仕様の「含まない」
 
 ## `reading-check` の当たりの判定
