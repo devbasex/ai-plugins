@@ -10,10 +10,13 @@
 plugins/ndf/
 ├── agents/worker.md
 ├── docs/contracts/commands.md
+├── docs/contracts/exit-codes.md
+├── docs/contracts/index.md
 ├── contracts/
 │   ├── causes/check_timeout.json *
 │   ├── domains/launch-experiments.json
 │   ├── limits/route.lint.json *
+│   ├── limits/supervise.run-step.json
 │   ├── schemas/io/route.args.schema.json
 │   ├── schemas/io/route.result.schema.json
 │   ├── schemas/ndf-settings/project.schema.json
@@ -48,24 +51,26 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits` | モジュール `ndf.core.route.lint`、型 `Ran` | 新設: `cmd_lint`・`suite_timeout`・`run_suites`・`run_one`・`log_path`・`verdict`・`clear_causes` |
-| `src/ndf/core/route/__init__.py` | 変更 | プランを組み、`ndf route` のサブコマンドを受ける | `lint`・`ndf.testing.scoped`・`declared` | モジュール `ndf.core.route` | 新設: 定数 `LINT_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）。変更: `expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan`・`_parser` |
+| `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits`、`ndf.adapters.git` | モジュール `ndf.core.route.lint`、型 `Ran`・`Stamp` | 新設: `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`verdict`・`clear_causes`・`stop_on_sigterm` |
+| `src/ndf/core/route/__init__.py` | 変更 | プランを組み、`ndf route` のサブコマンドを受ける | `lint`・`ndf.testing.scoped`・`declared` | モジュール `ndf.core.route` | 新設: 定数 `LINT_STEPS`・`RESTART_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）・`restart_step`。変更: `expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan`・`_parser` |
 | `src/ndf/core/route/repeat.py` | 変更 | 同じ原因のキーを作り、続いた回数を数える | `local_tests` | モジュール `ndf.core.route.repeat` | 新設: `_failed_suites`。変更: `cause_key` |
 | `src/ndf/testing/scoped.py` | 変更 | 設定の suite からコマンドを選ぶ | `weight` | モジュール `ndf.testing.scoped`、型 `LintSuite` | 新設: `lint_suites` |
-| `src/ndf/testing/means.py` | 変更 | 設定の値を読む純粋な関数を置く | `scoped`・`weight` | モジュール `ndf.testing.means` | 新設: `lint_suite_seconds` |
-| `src/ndf/contracts/worker_kinds.py` | 変更 | プランを組む値（`values.json`）を読み書きする | `worker_paths` | モジュール `ndf.contracts.worker_kinds` | 変更: 定数 `VALUES_SHAPE`、`write_values`・`plan_values`・`hand_plan_values` |
+| `src/ndf/testing/means.py` | 変更 | 設定の値を読む純粋な関数を置く | `scoped`・`weight` | モジュール `ndf.testing.means` | 新設: `lint_suite_seconds`・`lint_advisory_suites` |
+| `src/ndf/contracts/worker_kinds.py` | 変更 | プランを組む値（`values.json`）を読み書きする | `worker_paths` | モジュール `ndf.contracts.worker_kinds` | 新設: 定数 `OPTIONAL_FLAGS`。変更: `write_values`・`values_of`・`plan_values`・`plan_values_error`・`hand_plan_values` |
 | `src/ndf/core/plan/model.py` | 変更 | プランの形と修正の作業の一覧を持つ | — | モジュール `ndf.core.plan.model` | 変更: 定数 `CHECK_FIXES` |
-| `src/ndf/progress/invoke.py` | 変更 | 工程からプランを組んで流す | `ndf.core.route`・`ndf.testing.scoped` | モジュール `ndf.progress.invoke`、型 `PreparedPlan` | 新設: `has_lint_suites`。変更: `PreparedPlan`・`prepare_plan`・`_prepared`・`plan_path` |
+| `src/ndf/progress/invoke.py` | 変更 | 工程からプランを組んで流す | `ndf.core.route`・`ndf.testing.scoped` | モジュール `ndf.progress.invoke`、型 `PreparedPlan` | 新設: `has_lint_suites`。変更: `PreparedPlan`・`prepare_plan`・`_prepared`・`plan_path`・`plan_argv` |
 | `src/ndf/progress/units_invoke.py` | 変更 | 単位ごとに実装のプランを流す | `ndf.core.route`・`units_flow`・`ndf.testing.scoped` | モジュール `ndf.progress.units_invoke`、型 `Context` | 変更: 定数 `CI_STEPS`、`Context`・`_unit_context`・`_start_unit` |
 | `src/ndf/progress/units_flow.py` | 変更 | 単位の打ち直しの始まりを決める | `ndf.core.route` | モジュール `ndf.progress.units_flow` | 変更: `resume_of` |
 | `contracts/templates/impl.json` | 変更 | 実装のプランのステップとルート | `parts/steps.json` | — | — |
 | `contracts/templates/parts/steps.json` | 変更 | 共有のステップの定義 | — | — | — |
 | `contracts/worker/kinds.json` | 変更 | worker の作業の種類 | — | — | — |
 | `contracts/limits/route.lint.json` | 新設 | suite 1 本ごとの上限の既定値 | — | — | — |
+| `contracts/limits/supervise.run-step.json` | 変更 | ステップ全体の上限の既定値。`ndf route lint` が全体の秒数として読むので、`read_by` に `ndf.core.route.lint` を足す | — | — | — |
+| `docs/contracts/exit-codes.md`・`docs/contracts/index.md` | 変更（生成物） | 停止理由の表と、ページごとの件数。停止理由の種類 `check_timeout` を足すと変わるので、`ndf check --write-spec` で作り直す | `contracts/causes/` | — | — |
 | `contracts/causes/check_timeout.json` | 新設 | 停止理由の種類 `check_timeout` | — | — | — |
 | `contracts/schemas/io/route.result.schema.json` | 変更 | `ndf route` の結果 JSON の形に、`lint_run` の項目と静的解析の計測値を足す（下の「結果 JSON のスキーマに足すもの」） | — | — | — |
 | `contracts/schemas/io/route.args.schema.json`・`docs/contracts/commands.md` | 変更（生成物） | `ndf route` の引数の形とサブコマンドの一覧。手で書かず、`_parser` と結果のスキーマを直した後に `ndf check --write-spec` で作り直す | `_parser`・`route.result.schema.json` | — | — |
-| `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds` を足す | — | — | — |
+| `contracts/schemas/ndf-settings/project.schema.json` | 変更 | 設定の形に `test.lint_suite_seconds` と `test.lint_advisory_suites` を足す | — | — | — |
 | `skills/development-workflow/schemas/project.schema.json` | 変更 | 上の行のコピー（`scripts/check-ndf-contracts.py` の `SCHEMA_COPIES` が 1 バイトの違いも落とす） | — | — | — |
 | `contracts/version.json` | 変更 | コントラクトのバージョンを 1 つ上げ、指紋の行を足す（停止理由の種類を足すため） | — | — | — |
 | `contracts/domains/launch-experiments.json` | 変更 | 工程 `fix` の作業の並びに `lint-fix` を足す | — | — | — |
@@ -92,32 +97,41 @@ plugins/ndf/
 
 ## 静的解析の実行（`ndf route lint`）
 
-満たす決定: 決定 2・3・4・5、受け入れ条件 1・2・3・6・8
+満たす決定: 決定 2・3・4・5・7・8、受け入れ条件 1・2・3・6・8
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cmd_lint` | `src/ndf/core/route/lint.py` | 新設 | `cmd_lint(a: argparse.Namespace, *, runner: Runner = slots.run_command) -> int` | 設定を読み、suite を打ち、結果 JSON を `--result` へ書いて標準出力へ出し、通れば原因の記録を消す |
+| `cmd_lint` | `src/ndf/core/route/lint.py` | 新設 | `cmd_lint(a: argparse.Namespace, *, runner: Runner = slots.run_command, clock: Callable[[], float] = time.monotonic, probe: Probe = tree_state) -> int` | 設定を読み、同じ内容の合格があれば使い、無ければ suite を打つ。結果 JSON を `--result` と打った回のディレクトリへ書いて標準出力へ出し、通れば原因の記録を消して印を残す |
 | `suite_timeout` | `src/ndf/core/route/lint.py` | 新設 | `suite_timeout(project: Mapping[str, Any]) -> float` | suite 1 本の上限の秒数を、設定の上書きか `route.lint` の値から返す |
-| `run_suites` | `src/ndf/core/route/lint.py` | 新設 | `run_suites(suites: Sequence[scoped.LintSuite], cwd: Path, log_dir: Path, timeout: float, *, declared: Sequence[Mapping[str, object]], runner: Runner) -> list[Ran]` | suite を設定の順に 1 回ずつ打ち、上限を超えた suite だけを設定の順にもう 1 回打って、suite ごとの最後の結果を返す |
-| `run_one` | `src/ndf/core/route/lint.py` | 新設 | `run_one(suite: scoped.LintSuite, cwd: Path, log_dir: Path, timeout: float, *, declared: Sequence[Mapping[str, object]], runner: Runner) -> Ran` | suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す |
-| `log_path` | `src/ndf/core/route/lint.py` | 新設 | `log_path(log_dir: Path, name: str) -> Path` | suite の名前から出力のファイルのパスを作る |
-| `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], timeout: float, seconds: float) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む |
+| `step_budget` | `src/ndf/core/route/lint.py` | 新設 | `step_budget() -> float` | ステップ全体の上限の秒数を、プランと同じ上限の設定 `supervise.run-step` から返す |
+| `run_suites` | `src/ndf/core/route/lint.py` | 新設 | `run_suites(suites: Sequence[scoped.LintSuite], cwd: Path, run_dir: Path, timeout: float, *, deadline: float, clock: Callable[[], float], advisory: frozenset[str], declared: Sequence[Mapping[str, object]], runner: Runner) -> list[Ran]` | suite を設定の順に 1 回ずつ打ち、上限を超えた suite だけを設定の順にもう 1 回打って、suite ごとの最後の結果を返す。`deadline`（`clock` の時刻）を過ぎる suite は打たない |
+| `run_one` | `src/ndf/core/route/lint.py` | 新設 | `run_one(suite: scoped.LintSuite, index: int, cwd: Path, run_dir: Path, timeout: float, *, advisory: bool, declared: Sequence[Mapping[str, object]], runner: Runner) -> Ran` | suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す |
+| `next_run_dir` | `src/ndf/core/route/lint.py` | 新設 | `next_run_dir(log_dir: Path) -> Path` | `--log-dir` の下に、既にある番号の最大に 1 を足した 3 桁の番号のディレクトリを作って返す |
+| `log_path` | `src/ndf/core/route/lint.py` | 新設 | `log_path(run_dir: Path, index: int, name: str) -> Path` | 設定の順の番号と suite の名前から出力のファイルのパスを作る |
+| `tree_state` | `src/ndf/core/route/lint.py` | 新設 | `tree_state(cwd: Path) -> Optional[str]` | 作業場所に未コミットの変更が無ければ HEAD の木の id を返す。変更があるか git を打てなければ None |
+| `stamp_of` | `src/ndf/core/route/lint.py` | 新設 | `stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float) -> Optional[Stamp]` | 木の id と suite の名前・コマンドの並びと上限の秒数の組を返す。`tree` が None なら None |
+| `passed_before` | `src/ndf/core/route/lint.py` | 新設 | `passed_before(log_dir: Path, stamp: Stamp) -> Optional[Path]` | 印のファイル（`<log-dir>/passed.json`）が同じ組を持てば、その合格の回のディレクトリを返す。無い・違う・読めないなら None |
+| `write_stamp` | `src/ndf/core/route/lint.py` | 新設 | `write_stamp(log_dir: Path, stamp: Optional[Stamp], run_dir: Path) -> None` | 通った回の組と回のディレクトリを印のファイルへ書く。`stamp` が None か通らなかった回では印のファイルを消す |
+| `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に `run_dir` を書く |
 | `clear_causes` | `src/ndf/core/route/lint.py` | 新設 | `clear_causes(path: Path) -> None` | 原因の記録のファイルを消す。無ければ何もしない |
+| `stop_on_sigterm` | `src/ndf/core/route/lint.py` | 新設 | `stop_on_sigterm() -> ContextManager[None]` | 囲んだ間だけ、SIGTERM を受けたら `SystemExit` を上げる。`slots.run_command` は抜けるときに動いている suite のプロセスの組を止めて回収する |
 
-この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`）を受ける。テストはこれを差し替え、子のプロセスを起動しない。
+この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`）を受ける。テストはこれを差し替え、子のプロセスを起動しない。`clock` も差し替え、実際の時間を待たない。`Probe` は `Callable[[Path], Optional[str]]` の別名で、既定は `tree_state` である。テストは決めた木の id か None を返す関数に差し替え、git を起動しない。`Stamp` は frozen な dataclass（`tree`・`suites`（名前とコマンドの組の並び）・`timeout`）である。
 
 - `cmd_lint`
   - 事前条件: `a.result`・`a.log_dir`・`a.causes_log` がそろっている（`_parser` が 3 つとも必須にする）
-  - 事後条件: 結果 JSON が `--result` のファイルと標準出力の両方にある。`status` が `ok` なら `--causes-log` のファイルは無い
-  - 副作用: 設定（`.ndf/project.json`）を読む。suite のコマンドを子のプロセスで起動する。`--log-dir` の下と `--result` へ書く。`--causes-log` を消す
+  - 事後条件: 結果 JSON が `--result` のファイルと標準出力の両方にある。suite を打った回は、回のディレクトリにも写しがある。`status` が `ok` なら `--causes-log` のファイルは無い
+  - 副作用: 設定（`.ndf/project.json`）を読む。git で木の id と未コミットの変更を照会する。suite のコマンドを子のプロセスで起動する。`--log-dir` の下と `--result` へ書く。`--causes-log` を消す
+  - 手順: 設定を読む → `probe` → `stamp_of` → `passed_before` が回のディレクトリを返せば、suite を打たずに `ok`（`metrics.reused` が真、`summary` にそのディレクトリ）を書いて終わる → `next_run_dir` → `stop_on_sigterm` の中で `run_suites`（`deadline` は起動の時刻に `step_budget()` を足した時刻） → `verdict` → 書く → `write_stamp`
 - `run_suites`
-  - 事後条件: 返す並びは設定の suite の順で、suite 1 本に 1 件。上限を超えた suite の件は打ち直しの結果で、`retried` が真
+  - 事後条件: 返す並びは設定の suite の順で、suite 1 本に 1 件。上限を超えた suite の件は打ち直しの結果で、`retried` が真。`deadline` までの残りが無くて打たなかった suite は件に含めず、`cmd_lint` が名前を `unrun` として `verdict` へ渡す
+  - 打つ前に、渡す上限を `min(timeout, deadline − clock())` にする。縮めた上限を超えた suite は、打ち直しの残りも無いので打ち直さない
   - 副作用: `run_one` を通じて子のプロセスを起動し、出力のファイルを書く
 - `run_one`
-  - 事後条件: `Ran.log` のファイルに、標準出力と標準エラーをこの順で書いてある（上限を超えたときは、捕まえられた分と、上限を超えたことを書いた最後の 1 行）
-  - 副作用: 子のプロセスを 1 つ起動し、`log_path` のファイルを上書きする
+  - 事後条件: `Ran.log` のファイルに、標準出力と標準エラーをこの順で書いてある（上限を超えたときは、捕まえられた分と、上限を超えたことを書いた最後の 1 行）。打ち直しは同じファイルの後ろへ足す
+  - 副作用: 子のプロセスを 1 つ起動し、`log_path` のファイルへ書く
 
 ### 異常系の処理
 
@@ -125,45 +139,53 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `cmd_lint` | 設定を読めない | `.ndf/project.json` が壊れている | `declared.read_ndf_settings` の `NdfSettingsError` | 止める | `stopped`・`invalid`（「設定 <パス> を読めない」）。終了コードは `invalid` | 何も書かない。設定を直して打ち直せる |
 | `cmd_lint` | 静的解析の suite が無い | 設定が無いか、`kind` が `lint` で `command` を持つ suite が 0 本 | `scoped.lint_suites` の空の並び | 既定値で続ける | `ok`（「静的解析の suite が無い」）。終了コード 0 | 原因の記録を消す。プランを組む側が外すので、通常は打たれない |
-| `cmd_lint` | 待ちを諦めた・メモリで止めた | テストのスロットの `slots.Stopped` | `run_one` から上がる例外 | 止める | `stopped`・停止理由は `Stopped.cause`、`items` は `Stopped.retired`（cross-refactoring の CLI と同じ形）。落ちた suite として数えない | 原因の記録に触れない。プランの停止理由の表の扱いで打ち直す |
+| `cmd_lint` | 待ちを諦めた・メモリで止めた | テストのスロットの `slots.Stopped`。静的解析の suite は重さの判定でスロットを取らないので、suite の `command` が設定のテストの suite のコマンドと同じときだけ起きる | `run_one` から上がる例外 | 止める | `stopped`・停止理由は `Stopped.cause`、`items` は `Stopped.retired`（cross-refactoring の CLI と同じ形）。落ちた suite として数えない | 原因の記録に触れない。プランの停止理由の表の扱いで打ち直す |
+| `cmd_lint` | 外から止められた | プランが外側の上限でステップのプロセスの組へ SIGTERM を送った | `stop_on_sigterm` が上げる `SystemExit` | 止める | 結果 JSON は書かない。プランの実行がステップを `interrupted` にする | `slots.run_command` が動いている suite のプロセスの組を止めて回収してから抜ける。回のディレクトリと出力は残る。印は書かない |
+| `cmd_lint` | 同じ内容の合格を調べられない | git を打てない・印のファイルが壊れている | `tree_state`・`passed_before` の None | 既定値で続ける（suite を打つ） | 出さない | 打った回が通れば印を書き直す |
 | `cmd_lint` | コマンドを起動できない | 作業場所が消えた・プロセスを作れない（`OSError`） | `run_one` から上がる例外 | 止める | `stopped`・`precondition`（suite の名前と `strerror`） | 原因の記録に触れない。環境を直して打ち直せる |
 | `cmd_lint` | 結果・出力のファイルを書けない、原因の記録を消せない | 保存先の権限・空き（`OSError`） | 書き込みと `unlink` | 止める | `stopped`・`precondition`（書けなかったパス） | 消せないまま `ok` にすると、次の落ちを続きとして数えるため止める。打ち直せる |
 | `run_one` | 上限を超えた | 検査が止まった・遅い | `runner` が送る `subprocess.TimeoutExpired` | 呼び出し元へ返す（`timed_out` が真の `Ran`） | 出力のファイルの最後に「上限 <秒> 秒を超えた」 | プロセスグループごと止めるのは `slots.run_command` の責務。`run_suites` が 1 回だけ打ち直す |
 | `run_one` | コマンドが見つからない | 手元に CLI が無い（終了コード 127） | `CompletedProcess.returncode` | 既定値で続ける（`skipped`） | `items` に `skipped: true` と理由 | 判定は CI に任せる（決定 3） |
 | `run_one` | 検査が落ちた | 0 と 127 以外の終了コード（シグナルで止まった子の負の値と 128 以上を含む） | `CompletedProcess.returncode` | 呼び出し元へ返す（`passed` が偽） | `items` に終了コードと出力のファイル | 直す worker（`lint-fix`）へ回る。同じ原因が続いた回数の上限（`ndf route repeat`）で止まる |
 | `verdict` | 打ち直しでも上限を超えた | 検査が常に上限より遅い・止まっている | `Ran.timed_out` | 止める | `stopped`・`check_timeout`。`summary` に suite の名前・上限の秒数・上げ方（`test.lint_suite_seconds`） | 直す worker へ回さない。上限を上げるか検査を直して打ち直す（決定 4） |
-| `verdict` | 落ちた suite がある | 検査の落ち | `Ran.passed` | 止める | `stopped`・`check_failed`。`summary` に落ちた suite の名前 | 原因の記録に触れない（数えるのは `lint-repeat`） |
+| `verdict` | ステップ全体の上限に当たった | suite の上限を上げた設定で、全体の秒数を使い切った | `unrun` が空でない、または縮めた上限を超えた `Ran` | 止める | `stopped`・`check_timeout`。`summary` に全体の上限（`supervise.run-step`）に当たったことと、打たなかった suite の名前 | 直す worker へ回さない。suite の上限か検査を見直して打ち直す（決定 4） |
+| `verdict` | 落ちた suite がある | 検査の落ち | `Ran.passed` | 止める | `stopped`・`check_failed`。`summary` に落ちた suite の名前 | 原因の記録に触れない（数えるのは `lint-repeat` と、その `-reviewed`・`-fixed` の組） |
 
 ### 処理の手順
 
-`verdict` の判定表（上の行から当てる）:
+`verdict` の判定表（上の行から当てる）。「止める suite」は、設定の `test.lint_advisory_suites` に名前の無い suite である。名前のある suite は、落ちても上限を超えても `metrics.advisory_failed_suites` と `summary` に並べるだけで、この表の判定に数えない（決定 7）:
 
-| 打ち直しでも上限を超えた suite | 落ちた suite | 結果 |
+| 止める suite のうち、上限を超えた・打たなかったもの | 止める suite のうち、落ちたもの | 結果 |
 | --- | --- | --- |
 | 1 本以上 | 問わない | `stopped`・`check_timeout`。落ちた suite も `summary` と `metrics.failed_suites` に並べる |
 | 0 本 | 1 本以上 | `stopped`・`check_failed` |
-| 0 本 | 0 本 | `ok`（飛ばした suite があっても `ok`） |
+| 0 本 | 0 本 | `ok`（飛ばした suite、止めない suite の落ちがあっても `ok`） |
 
 `run_suites` の打ち直しの判定表:
 
 | 1 回目 | 2 回目 | suite の結果 |
 | --- | --- | --- |
 | 通った・落ちた・飛ばした | 打たない | 1 回目の結果 |
-| 上限を超えた | 通った・落ちた・飛ばした | 2 回目の結果。`retried: true` と 1 回目の `first_seconds` を残す |
-| 上限を超えた | 上限を超えた | 上限を超えた（`timed_out`）。`retried: true` |
+| 上限を超えた（全体の残りがある） | 通った・落ちた・飛ばした | 2 回目の結果。`retried: true` と 1 回目の `first_seconds` を残す |
+| 上限を超えた（全体の残りがある） | 上限を超えた | 上限を超えた（`timed_out`）。`retried: true` |
+| 上限を超えた（全体の残りが無い） | 打たない | 上限を超えた（`timed_out`） |
 
 - 繰り返しの終わる条件: 1 回目の打ちは suite の数だけ、打ち直しは上限を超えた suite の数だけで、打ち直しの結果は見直さない。1 本の suite は最大 2 回しか打たない
-- 計算量の注意: 待ちの最大は「上限 × suite の数 × 2」で、既定（120 秒・このリポジトリの 10 本）では 2400 秒になる。これは検査が止まった異常のときだけ起きる（設計書の「非機能の実現方式」）
+- 計算量の注意: 待ちの最大は「上限 × suite の数 × 2」とステップ全体の上限（既定 3600 秒）の小さいほうである。既定（120 秒・このリポジトリの 10 本）では 2400 秒になる。これは検査が止まった異常のときだけ起きる（設計書の「非機能の実現方式」）
+- 同じ内容の合格を使う回は、git の照会 2 回（`rev-parse HEAD^{tree}` と `status --porcelain`）と印のファイルの読みだけで、suite を起動しない（決定 8）。印を書くのは、止める suite がすべて通って `ok` になった回だけである。止めない suite の落ちがあっても `ok` なら書く
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`reason`・`log`・`seconds`・`retried`・`first_seconds` | `src/ndf/core/route/lint.py` | — |
+| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`advisory`・`reason`・`log`・`seconds`・`retried`・`first_seconds` | `src/ndf/core/route/lint.py` | — |
 | `LINT_POLICY` | 定数（上限の設定の名前） | `src/ndf/core/route/lint.py` | `"route.lint"` |
+| `STEP_POLICY` | 定数（ステップ全体の上限の設定の名前。`ndf.core.plan.steps.RUN_STEP_LIMIT` と同じ値） | `src/ndf/core/route/lint.py` | `"supervise.run-step"` |
 | `NOT_FOUND_EXIT` | 定数（コマンドが見つからない終了コード） | `src/ndf/core/route/lint.py` | `127` |
 | 上限の秒数 | 設定値 | `contracts/limits/route.lint.json` の `seconds`。設定の `test.lint_suite_seconds` が上書きする | `120` |
-| 出力のファイルの名前 | 設定値でなく `log_path` が組む | `--log-dir` の下の `<suite の名前>.log`。名前の `/`・`\`・NUL と先頭の `.` は `_` に置き換える | — |
+| 回のディレクトリ | 設定値でなく `next_run_dir` が組む | `--log-dir` の下の 3 桁の番号（`001`・`002`…）。中に suite ごとの出力と結果 JSON の写し `lint.json` を置く。前の回は消さない | — |
+| 出力のファイルの名前 | 設定値でなく `log_path` が組む | 回のディレクトリの下の `<設定の順の 2 桁の番号>-<suite の名前>.log`（例: `01-lint.log`）。名前の `/`・`\`・NUL と先頭の `.` は `_` に置き換える。置き換えると同じになる名前（`web/lint` と `web_lint`）も、頭の番号で別のファイルになる | — |
+| 印のファイル | 設定値でなく `write_stamp` が書く | `--log-dir` の下の `passed.json`。`tree`・`suites`・`timeout`・`run_dir` | — |
 
 結果 JSON の `items` と `metrics`:
 
@@ -173,7 +195,10 @@ plugins/ndf/
 | 打ち直した suite の件 | 上の形に `retried`・`first_seconds` を足す |
 | 上限を超えた suite の件 | 上の形から `exit_code` を除き、`timed_out` を足す |
 | 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
-| `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`seconds`（`run_suites` の始まりから終わりまでの経過） |
+| 止めない suite の件 | 上のどれかの形に `advisory: true` を足す |
+| `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`advisory_failed_suites`・`unrun_suites`（全体の上限で打たなかった suite）・`seconds`（`run_suites` の始まりから終わりまでの経過）・`reused`（同じ内容の合格を使ったか） |
+| 同じ内容の合格を使ったとき | `items` は空、`metrics` は `runs: 0`・`reused: true`・`seconds: 0`。`summary` は「<使った回のディレクトリ>: 同じ内容（木 <id>）で通った結果を使った」 |
+| `summary` の形 | 先頭にその回のディレクトリのパスを書き、続けて結果の要約を書く。プランの実行は `summary` を進行の記録へ残すので、記録からそのディレクトリをたどれる |
 | `check_failed`・`check_timeout` で止まったときの `metrics` | 上に `failed_tests: []` を足す。`ndf route repeat` の `cause_key` は `metrics.failed_tests` を読んで原因のキーを作る（無ければ空と読む）。静的解析の落ちは落ちたテストの id を持たないので、同じ欄を空の並びで置き、`ndf route test` の落ちの結果と読む側から見た形をそろえる |
 | テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない（スキーマの必須の条件は下の「結果 JSON のスキーマに足すもの」で緩める） |
 
@@ -192,11 +217,13 @@ plugins/ndf/
 | `items` の要素 | `first_seconds` | number（1 回目の経過秒） |
 | `items` の要素 | `timed_out` | boolean |
 | `items` の要素 | `skipped` | boolean |
+| `items` の要素 | `advisory` | boolean |
 | `items` の要素 | `reason` | string（飛ばした理由） |
 | `items` の要素 | `retired_from`・`retired_to` | string（`Stopped.retired` の項目） |
 | `items` の要素の必須 | `required: ["kind"]` を `anyOf: [{"required": ["kind"]}, {"required": ["retired_from", "retired_to"]}]` に置き換える | — |
-| `metrics` | `failed_suites`・`timed_out_suites`・`skipped_suites` | array of string（suite の名前） |
+| `metrics` | `failed_suites`・`timed_out_suites`・`skipped_suites`・`advisory_failed_suites`・`unrun_suites` | array of string（suite の名前） |
 | `metrics` | `seconds` | number |
+| `metrics` | `reused` | boolean |
 
 `items` の既にある欄（`suite`・`command`・`exit_code`・`passed`）と `metrics` の `runs`・`failed_tests` は、型を変えずにそのまま使う。
 
@@ -206,15 +233,15 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 別の単位のプランの `ndf route lint`、cross-refactoring の検証、手元のテスト | マシンの CPU とメモリ | テストのスロット（`slots.run_command` の中の `gate`）が重いコマンドの同時の数を抑える。`declared` に設定の `test.suites` を渡して重さを判定させる | 保存先（`{state_dir}`）はプランの実行ごとに別なので、結果・出力・原因の記録のファイルは共有しない |
-| 同じプランの中の 2 つのステップ | — | プランはステップを 1 つずつ打つ | 中断した `ndf route lint` は、打ち直すとすべての suite を 1 回目から打つ。出力のファイルは上書きで、前の回の結果を読まない |
+| 別の単位のプランの `ndf route lint`、cross-refactoring の検証、手元のテスト | マシンの CPU とメモリ | 取らない。`slots.run_command` の中の `gate` はテストのスロットを重いコマンドにだけ取らせ、重さの判定（`weight.classify`）は `kind` が `lint` の suite を除いて見る。`declared` に設定の `test.suites` を渡しても、静的解析の suite はスロット不要と判定され、スロットの同時の数とメモリの見張りの対象にならない。cross-refactoring の検証の静的解析も今は同じである。1 つのプランは suite を 1 本ずつ打つので、同時に動く静的解析は、並行する単位のプランの数までにとどまる（このリポジトリの 10 本は合計 18.1 秒） | 保存先（`{state_dir}`）はプランの実行ごとに別なので、結果・出力・原因の記録・印のファイルは共有しない |
+| 同じプランの中の 2 つのステップ | — | プランはステップを 1 つずつ打つ | 中断した `ndf route lint` は、打ち直すと新しい回のディレクトリを作り、すべての suite を 1 回目から打つ。前の回のディレクトリは残し、その結果は読まない。中断した回は印を書かないので、その合格を使うことも無い |
 
 ### ログと記録の出力
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `cmd_lint` | 結果 JSON（1 行） | 標準出力と `--result` のファイル。プランの実行がステップの結果として進行の記録へ残す | suite の出力の本文（ファイルのパスだけを載せる） |
-| `run_one` | suite の標準出力と標準エラー | `--log-dir` の下の suite ごとのファイル | 環境変数の値（子へは `slots.run_command` の既定の環境を渡すだけで、書き出さない） |
+| `cmd_lint` | 結果 JSON（1 行） | 標準出力、`--result` のファイル、回のディレクトリの `lint.json`。プランの実行は、このうち `summary` と停止理由の種類だけを進行の記録へ残す（`ndf.core.plan.steps.outcome_of` は `items` と `metrics` を引き継がない） | suite の出力の本文（ファイルのパスだけを載せる） |
+| `run_one` | suite の標準出力と標準エラー | 回のディレクトリの下の suite ごとのファイル | 環境変数の値（子へは `slots.run_command` の既定の環境を渡すだけで、書き出さない） |
 
 ### 既存の部品の再利用
 
@@ -223,23 +250,29 @@ plugins/ndf/
 | `cmd_lint` | `local_tests.cmd_test`（`ndf route test`） | `src/ndf/core/route/local_tests.py` を読んだ | 使えない。渡されたコマンドを `ndf test-slot run` の子として 1 本打つ形で、suite ごとの合否・上限・打ち直しを持たない。結果ファイルの読み方（`local_tests.read_result`）は `ndf route repeat` の側が使う |
 | `suite_timeout` | `limits.seconds`・`means.total_minutes` | `grep -rn "def seconds\|def total_minutes" src/ndf` | 使う。既定値は `limits.seconds(LINT_POLICY)`、上書きは新設の `means.lint_suite_seconds` |
 | `run_suites`・`run_one` | `slots.run_command`、cross-refactoring の検証の `_passes`、cross-review の `round_tests` | `grep -rn "run_command\|TimeoutExpired" src/ndf` | `slots.run_command` を使う（スロット・プロセスグループ・上限での停止を持つ）。`_passes` は合否の真偽だけを返し、出力・終了コード・上限超過を区別しないので使えない |
-| `log_path` | `ndf.testing.records` などの名前の組み立て | `grep -rn "def .*path\b\|replace(\"/\"" src/ndf/testing` | 使えない。suite の名前からファイル名を作る関数は無い |
+| `log_path`・`next_run_dir` | `ndf.testing.records` などの名前の組み立て | `grep -rn "def .*path\b\|replace(\"/\"" src/ndf/testing` | 使えない。suite の名前からファイル名を作る関数と、番号つきのディレクトリを作る関数は無い |
+| `tree_state` | `ndf.adapters.git.Git` の `rev_parse`・`status_paths` | `src/ndf/adapters/git.py` を読んだ | 使う。木の id は `rev_parse("HEAD^{tree}")`、未コミットの変更は `status_paths()` が空か |
+| `step_budget` | `limits.seconds`、`ndf.core.plan.steps.RUN_STEP_LIMIT` | `grep -rn "RUN_STEP_LIMIT" src/ndf` | `limits.seconds` を使う。`ndf.core.route` から `ndf.core.plan.steps` を読むと依存の向きが増えるので、上限の設定の名前は定数 `STEP_POLICY` に書き、上限の設定 `supervise.run-step.json` の `read_by` に `ndf.core.route.lint` を足す |
+| `stop_on_sigterm` | `slots.run_command` の `except BaseException` での組の停止 | `src/ndf/testing/slots.py` を読んだ | 停止と回収は `run_command` を使う。SIGTERM を例外に変える部品は無いので、`signal.signal` で書き、抜けるときに元のハンドラへ戻す |
 | `verdict` | `result.result`・`result.stopped` | `src/ndf/contracts/result.py` を読んだ | 使う。結果 JSON の形の確かめは `result.emit` に任せる |
 | `clear_causes` | `repeat.read_keys`・`append_key` | `src/ndf/core/route/repeat.py` を読んだ | 使えない。記録を消す関数は無い。`Path.unlink(missing_ok=True)` で書く |
 
 ### 単体テストの観点
 
-すべて `tests/route/test_lint.py` に置き、`runner` を差し替えて子のプロセスを起動せず、実際の時間を待たない。
+すべて `tests/route/test_lint.py` に置き、`runner`・`clock`・`probe` を差し替えて、子のプロセス（suite と git）を起動せず、実際の時間を待たない。`tree_state` は `Git` の 2 つの照会を呼ぶだけなので、単体テストを足さない。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `cmd_lint` | 2 本の静的解析の suite が通ると `ok` で、`items` が設定の順に 2 件。`kind: test` の suite は打たない（受け入れ条件 2・8）。原因の記録が消える | suite が 0 本で `ok`。suite を 1 本足すと `items` が 1 件増える | 壊れた設定で `invalid`。`slots.Stopped` で停止理由が `Stopped.cause`。`OSError` で `precondition`。原因の記録を消せないと `precondition` |
+| `cmd_lint` | 2 本の静的解析の suite が通ると `ok` で、`items` が設定の順に 2 件。`kind: test` の suite は打たない（受け入れ条件 2・8）。原因の記録が消える。`summary` の先頭が回のディレクトリ | suite が 0 本で `ok`。suite を 1 本足すと `items` が 1 件増える。通った後に同じ内容で打つと `runner` を呼ばずに `metrics.reused` が真 | 壊れた設定で `invalid`。`slots.Stopped` で停止理由が `Stopped.cause`。`OSError` で `precondition`。原因の記録を消せないと `precondition` |
 | `suite_timeout` | `test.lint_suite_seconds` を書いた設定でその値を、差し替えた `runner` が受ける | 書かない設定で `route.lint.json` の値 | — |
+| `step_budget`・`run_suites` の全体の上限 | 全体の残りが suite の上限より短いと、`runner` が受ける上限が残りの秒数になる | 残りが無くなった後の suite は打たれず `unrun` に入る。縮めた上限を超えた suite は打ち直されない | — |
 | `run_suites` | 上限を超えた suite だけが、すべての suite の後にもう 1 回打たれる | 2 回目に通れば `retried: true` で通ったことになる。3 回目は打たれない。超えていない suite は打ち直されない | 2 回とも超えれば `timed_out` |
 | `run_one` | 終了コード 0 で `passed` | 127 で `skipped`、ほかの suite は続けて打つ | 0 と 127 以外で `passed` が偽。`TimeoutExpired` で `timed_out` |
-| `log_path` | 名前どおりのファイル | `/` や先頭の `.` を含む名前が `--log-dir` の外へ出ない | — |
-| `verdict` | 落ちた suite の名前が `summary` と `metrics.failed_suites` に載る | 落ちた suite と上限を超えた suite が両方あると `check_timeout` を選ぶ | — |
+| `next_run_dir`・`log_path` | 1 回目が `001`、2 回目が `002` で、1 回目の出力が残る。名前どおりのファイル | `/` や先頭の `.` を含む名前が回のディレクトリの外へ出ない。`web/lint` と `web_lint` が別のファイルになる | — |
+| `stamp_of`・`passed_before`・`write_stamp` | 通った回の後、同じ木・suite・上限で回のディレクトリを返す | 木・suite のコマンド・上限のどれかが違うと None。`probe` が None（未コミットの変更がある）だと `stamp_of` が None。落ちた回の後は印が無い | 壊れた印のファイルで None |
+| `verdict` | 落ちた suite の名前が `summary` と `metrics.failed_suites` に載る | 落ちた suite と上限を超えた suite が両方あると `check_timeout` を選ぶ。止めない suite だけが落ちると `ok` で `advisory_failed_suites` に載る。`unrun` があると `check_timeout` | — |
 | `clear_causes` | 記録があれば消える | 記録が無くても例外を上げない | — |
+| `stop_on_sigterm` | 囲んだ間に自分へ SIGTERM を送ると `SystemExit` が上がる（子のプロセスを起動しない） | 抜けた後は元のハンドラに戻る | — |
 
 ## 静的解析の suite の選び方（`ndf.testing.scoped`）
 
@@ -278,15 +311,16 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `lint_suites` | `kind: lint` の suite だけを設定の順に返す | `kind` を省いた suite を含めない。`suites` が無い・空で空の並び | `command` が無い要素、辞書でない要素を読まない |
 
-## suite 1 本ごとの上限の読み方（`ndf.testing.means`）と設定の形
+## suite 1 本ごとの上限と止めない suite の読み方（`ndf.testing.means`）と設定の形
 
-満たす決定: 決定 4、受け入れ条件 2
+満たす決定: 決定 4・7、受け入れ条件 2
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `lint_suite_seconds` | `src/ndf/testing/means.py` | 新設 | `lint_suite_seconds(project: Mapping[str, Any]) -> float \| None` | 設定の `test.lint_suite_seconds` が正の数なら返し、無いか 0・負・数でない（`bool` を含む）なら None を返す |
+| `lint_advisory_suites` | `src/ndf/testing/means.py` | 新設 | `lint_advisory_suites(project: Mapping[str, Any]) -> frozenset[str]` | 設定の `test.lint_advisory_suites` のうち、空でない文字列の名前の集まりを返す。無いか並びでなければ空 |
 
 `means.py` には、これまでどおりファイルを読まない純粋な関数だけを置く。この設計では、上限の設定（`route.lint.json`）の既定値へ切り替える処理を `lint.suite_timeout` に置く。前例の `total_minutes` と同じ分け方である。
 
@@ -295,12 +329,14 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `lint_suite_seconds` | 形の違う値 | 文字列・0・負の数・真偽値 | 関数の中の型と値の確かめ | 既定値で続ける（None） | 出さない。設定の形の確かめが `minimum` で落とす | 副作用が無い |
+| `lint_advisory_suites` | 形の違う値 | 並びでない・要素が文字列でない | 関数の中の型の確かめ | 既定値で続ける（その要素を読まない。並びでなければ空） | 出さない。設定の形の確かめが落とす | 副作用が無い |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、そのコピーの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
+| `test.lint_advisory_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる」 | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析が push を止める） |
 | `route.lint` | 上限の設定（`summary`・`seconds`・`read_by: ["ndf.core.route.lint"]`） | `contracts/limits/route.lint.json` | `seconds: 120` |
 
 ### 単体テストの観点
@@ -308,6 +344,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `lint_suite_seconds` | `300` で 300.0 | キーが無い・`test` が無いで None | `0`・`-1`・`"60"`・`true` で None |
+| `lint_advisory_suites` | `["a", "b"]` で 2 件の集まり | キーが無い・空の並びで空 | 文字列でない要素と空の文字列を読まない。並びでない値で空 |
 
 ## プランを組む処理（`ndf route render`・工程からの起動・単位の再開）
 
@@ -317,11 +354,12 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `expanded` | `src/ndf/core/route/__init__.py` | 変更 | `expanded(t: Template, *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]` | `lint` が偽なら `LINT_STEPS` も外す。手元のテストのステップと一緒に 1 回の `without_steps` で外す |
+| `expanded` | `src/ndf/core/route/__init__.py` | 変更 | `expanded(t: Template, *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]` | `lint` が偽なら `LINT_STEPS`（`lint`・`lint-reviewed`・`lint-fixed` と、3 組の `lint-repeat*`・`lint-fix*` の 9 つ）も外す。手元のテストのステップと一緒に 1 回の `without_steps` で外す |
 | `rendered` | `src/ndf/core/route/__init__.py` | 変更 | `rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> tuple[dict[str, Any], list[str]]` | `lint` を `expanded` へ渡す |
 | `render` | `src/ndf/core/route/__init__.py` | 変更 | `render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]` | `lint` を `rendered` へ渡す |
 | `kinds_of` | `src/ndf/core/route/__init__.py` | 変更 | `kinds_of(t: Template, local_tests: bool, *, lint: bool = True) -> list[str]` | `lint` を `expanded` へ渡し、`rendered` が返す作業の並びと同じ展開から取る |
 | `_declared_test` | `src/ndf/core/route/__init__.py` | 新設（`_declared_ci_only` を置き換える） | `_declared_test(values: Mapping[str, Value]) -> dict[str, object]` | 埋める先のリポジトリ（`repo`、無ければ打った場所）の設定の `test` のセクションを返す |
+| `restart_step` | `src/ndf/core/route/__init__.py` | 新設 | `restart_step(plan: Mapping[str, Any], start: str) -> str` | `start` がプランにあればそのまま返す。無く、`start` が `RESTART_STEPS`（`test`・`lint`・`push` の並び）にあれば、それより後ろでプランにある最初のステップを返す。どちらでもなければ `start` を返す |
 | `_write_plan` | `src/ndf/core/route/__init__.py` | 変更（シグネチャは変えない） | `_write_plan(a: argparse.Namespace) -> tuple[Template, Path]` | `_declared_test` の 1 回の読みから `local`（`not scoped.ci_only(test)`）と `lint`（`bool(scoped.lint_suites(test))`）を求め、`render` と `work_values` へ渡す |
 | `work_values` | `src/ndf/core/route/__init__.py` | 変更 | `work_values(t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool) -> Optional[dict[str, Any]]` | `lint` を `worker_kinds.plan_values` へ渡す |
 | `has_lint_suites` | `src/ndf/progress/invoke.py` | 新設 | `has_lint_suites(project: Mapping[str, Any]) -> bool` | 設定の中身に静的解析の suite が 1 本以上あるかを返す（同じファイルの `ci_only(project)` と同じく `test` のセクションを取り出して `scoped.lint_suites(test)` へ渡す） |
@@ -329,18 +367,22 @@ plugins/ndf/
 | `prepare_plan` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedPlan]` | `has_lint_suites(project)` を求め、`kinds_of`・`write_values`・`PreparedPlan` へ渡す |
 | `_prepared` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `_prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan` | 保存した `values.json` の `lint` で `PreparedPlan` を組む（再開で設定を読み直さない） |
 | `plan_path` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path` | `render`・`rendered` へ `lint=ready.lint` を渡す |
-| `VALUES_SHAPE`・`write_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | `write_values(state_dir: Path, plan: str, values: Mapping[str, Any], inputs: Mapping[str, Any], local_tests: bool, lint: bool, released: Optional[Recorded] = None) -> None` | `values.json` に `lint`（真偽値）を足して書く。`VALUES_SHAPE` と、そこから作る `PLAN_SHAPE` に `"lint": bool` を足す |
+| `plan_argv` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -> list[str]` | `--from` に渡す始まりを、書いたプランに照らして `route.restart_step` で決める |
+| `write_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | `write_values(state_dir: Path, plan: str, values: Mapping[str, Any], inputs: Mapping[str, Any], local_tests: bool, lint: bool, released: Optional[Recorded] = None) -> None` | `values.json` に `lint`（真偽値）を足して書く |
+| `OPTIONAL_FLAGS`・`values_of`・`plan_values_error` | `src/ndf/contracts/worker_kinds.py` | 新設（定数）・変更（シグネチャは変えない） | `OPTIONAL_FLAGS = {"lint": False}` | `lint` は `VALUES_SHAPE`・`PLAN_SHAPE`（必須の形）に入れず、`OPTIONAL_FLAGS` に無いときの値と一緒に置く。`values_of` は無いキーを既定値で埋めて返し、`plan_values_error` は、あれば真偽値かだけを確かめる。真偽値でなければ形の誤りにする |
 | `plan_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | `plan_values(plan: str, values: Mapping[str, Any], local_tests: bool, lint: bool) -> dict[str, Any]` | 単発のプランに持たせる値に `lint` を足す |
 | `hand_plan_values` | `src/ndf/contracts/worker_kinds.py` | 変更（シグネチャは変えない） | `hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool` | プランが持つ `lint` を `write_values` へ渡す |
-| `resume_of` | `src/ndf/progress/units_flow.py` | 変更 | `resume_of(state: RoundState, head: str, local_tests: bool, *, lint: bool) -> Resume` | HEAD が動いた単位を流し直す始まりを、手元のテストがあれば `test`、無く静的解析があれば `lint`、どちらも無ければ `push` にする |
-| `Context`・`_unit_context` | `src/ndf/progress/units_invoke.py` | 変更 | `Context` に `lint: bool` を `local_tests` の後ろに足す | `_unit_context` が `local_tests` と同じ `test` のセクションから `lint` を求める |
-| `_start_unit` | `src/ndf/progress/units_invoke.py` | 変更（シグネチャは変えない） | 既存のまま | `resume_of` へ `lint=ctx.lint` を渡す（2 か所） |
+| `resume_of` | `src/ndf/progress/units_flow.py` | 変更 | `resume_of(state: RoundState, head: str) -> Resume` | HEAD が動いた単位を流し直す始まりを、設定を見ずに `test` にする。プランに `test` が無ければ、`plan_argv` が `restart_step` で `lint` か `push` へ合わせる |
+| `Context`・`_unit_context` | `src/ndf/progress/units_invoke.py` | 変更 | `Context` から `local_tests` を消す（読む所が `resume_of` だけだった） | `_unit_context` はスプリントの作業場所の設定から手元のテストの有無を求めない |
+| `_start_unit` | `src/ndf/progress/units_invoke.py` | 変更（シグネチャは変えない） | 既存のまま | `resume_of` へ手元のテストの有無を渡さない（2 か所） |
 
 - `expanded`
   - 事後条件: `lint` が偽のとき、組んだプランは静的解析のステップの無い今の `impl.json` から組んだプランと一致する。ステップの並びも、各ステップの辞書（ルートを含む）も一致する（受け入れ条件 7）
   - 事後条件: `LINT_STEPS` へ向かうルートは、`without_steps` がそのステップの通常の行き先へ付け替える。行き先は `lint` → `push`、`lint-reviewed` → `push-reviewed`、`lint-fixed` → `push-fixed` である
 - `_prepared`
-  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ。`lint` の無い前のバージョンの `values.json` は、`values_of` が None を返し、`prepare_plan` が組み直す
+  - 事前条件: `values.json` が `VALUES_SHAPE` の形を持つ。`lint` の無い前のバージョンの `values.json` は、`values_of` が `lint` を偽として返し、組み直さずに静的解析のステップの無いプランで続ける。前のバージョンが組んだプランは静的解析のステップを持たないので、止まった所から同じプランで続く
+- `plan_values_error`
+  - 事後条件: `lint` の無い単発のプラン（前のバージョンが描画したもの）は形の誤りにしない。`ndf plan next` は、そのプランを止まった所から流せる
 
 ### 異常系の処理
 
@@ -348,18 +390,18 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_declared_test` | 設定を読めない | 壊れた `.ndf/project.json` | `declared.test_section` | 既定値で続ける（空のセクション。今の `_declared_ci_only` と同じ） | 出さない。静的解析のステップを外して組む | 設定を直して組み直せる |
 | `has_lint_suites` | 形の違う設定 | `test` が辞書でない | 関数の中の型の確かめ | 既定値で続ける（偽） | 出さない | 副作用が無い |
-| `_prepared` | 前のバージョンの `values.json` | `lint` のキーが無い | `values_of` の形の確かめ | 既定値で続ける（`prepare_plan` で組み直す） | 出さない | 組み直した値で上書きする。NDF は利用者に広く使われる前の段階で、前のバージョンとの互換を持たない方針なので、前の形は読まない |
-| `resume_of` | 始まりのステップがプランに無い | 単位の作業場所とスプリントの作業場所で設定の静的解析の suite が違う | プランの実行が始まりのステップを探す所 | 呼び出し元へ返す。今は、手元のテストの有無が 2 つの作業場所で食い違い、始まりの `test` がプランに無いとき、プランの実行は「<プラン名> に test は無い」という誤り（`PlanError`）で止まる。この設計では、始まりの `lint` がプランに無いときも同じ扱いにする | プランの実行が、渡された始まりのステップ `lint` をプランの中に見つけられずに止まる。止まり方は、始まりの `test` が無いときのこれまでの止まり方と同じで、この設計では変えない | 設定をそろえて打ち直す |
+| `_prepared`・`plan_values_error` | 前のバージョンの値 | `lint` のキーが無い | `values_of`・`plan_values_error` の形の確かめ | 既定値で続ける（`lint` を偽として読む） | 出さない | 組み直さない。版を上げる前に始めたプランを、版を上げた後も止まった所から続けるため（MVV の Value 3「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」） |
+| `restart_step` | 始まりのステップがプランに無い | 単位の作業場所の設定に手元のテストか静的解析の suite が無く、組んだプランにそのステップが無い | `plan_argv` が書いたプランのステップの id を見る所 | 既定値で続ける（`test`・`lint`・`push` の順に、プランにある次のステップ） | 出さない | これまでは、スプリントの作業場所と単位の作業場所で手元のテストの有無が食い違うと、プランに無い `test` から始めようとして `PlanError` で止まりえた。この設計では、始まりを組んだプランに合わせるので、この止まり方は無くなる |
 
 ### 処理の手順
 
-`resume_of` の流し直しの始まり（HEAD が動いたとき）:
+流し直しの始まり（HEAD が動いたとき）。`resume_of` は `test` を返し、`plan_argv` が組んだプランに照らして決める:
 
-| 手元のテスト（`local_tests`） | 静的解析の suite（`lint`） | 始まり |
+| 組んだプランの `test` | 組んだプランの `lint` | 始まり |
 | --- | --- | --- |
 | ある | 問わない | `test`（`test` → `base-merge` → `lint` の順に通るので、静的解析も走る） |
 | 無い | ある | `lint` |
-| 無い | 無い | `push`（今と同じ） |
+| 無い | 無い | `push`（これまでの、手元のテストが無いときと同じ） |
 
 HEAD が動いていないときの始まり（`push`）と、ほかの行の判定は変えない。
 
@@ -370,9 +412,10 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | `kinds_of`・`rendered` | `local_tests` と `lint` の 4 通りの組で、`rendered` が返す作業の並びが `kinds_of` と一致する。`lint` が偽なら `lint-fix` を含まない | — | — |
 | `expanded`・`render` | CI テストの設定と静的解析の suite で組むと、3 つの push の直前が `lint`・`lint-reviewed`・`lint-fixed`（受け入れ条件 1）。`test`・`test-all`・`ci-local` が無い（受け入れ条件 8） | 静的解析の suite が無い設定で組んだプランが、静的解析のステップの無いテンプレートから組んだプランと一致する（受け入れ条件 7）。CI テストの設定が無く静的解析がある設定で、静的解析と手元のテストの両方のステップがある（受け入れ条件 6） | — |
 | `_write_plan` | 単発の入口で、設定から `lint` を求めて組む | 単発と工程の入口で、同じ設定から同じプランになる | 壊れた設定で静的解析のステップを外す |
-| `prepare_plan`・`_prepared`・`plan_path` | 工程から組んだプランに静的解析のステップがある | 保存した `values.json` の `lint` が偽なら、再開の前に設定へ suite を足しても静的解析のステップを足さない | `lint` の無い `values.json` を組み直す |
-| `write_values`・`plan_values`・`hand_plan_values` | `values.json` に `lint` が書かれ、`values_of` が読める | 単発のプランの `PLAN_KEY` に `lint` がある | `lint` の無い `values.json` を `values_of` が None にする |
-| `resume_of` | 上の表の 3 行 | HEAD が動いていなければ `push` のまま | — |
+| `prepare_plan`・`_prepared`・`plan_path` | 工程から組んだプランに静的解析のステップがある | 保存した `values.json` の `lint` が偽なら、再開の前に設定へ suite を足しても静的解析のステップを足さない | `lint` の無い `values.json` から、組み直さずに静的解析のステップの無いプランを組む |
+| `write_values`・`plan_values`・`hand_plan_values`・`plan_values_error` | `values.json` に `lint` が書かれ、`values_of` が読める | 単発のプランの `PLAN_KEY` に `lint` がある | `lint` の無い `values.json` と単発のプランを、`lint` が偽の値として読む。`lint` が真偽値でなければ形の誤り |
+| `restart_step`・`plan_argv` | 上の表の 3 行 | プランにある始まり（`push`・`review` など）はそのまま | — |
+| `resume_of` | HEAD が動いていれば `test` | HEAD が動いていなければ `push` のまま | — |
 
 ## 実装のプランのテンプレートと共有のステップ
 
@@ -395,9 +438,11 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `lint` | ステップ（`{"use": "lint"}`） | `impl.json` の `base-merge` と `push` の間 | 共有の定義のまま |
-| `lint-reviewed` | ステップ（`{"use": "lint", "id": "lint-reviewed"}`） | `review` と `push-reviewed` の間 | 共有の定義のまま。`review` の通常の行き先は並びの次なので、上書きは要らない |
-| `lint-fixed` | ステップ（`{"use": "lint", "id": "lint-fixed"}`） | `ci-local` と `push-fixed` の間 | 共有の定義のまま |
+| `lint-reviewed` | ステップ（`{"use": "lint", "id": "lint-reviewed", "on_cause": {"check_failed": "lint-repeat-reviewed"}}`） | `review` と `push-reviewed` の間 | `on_cause` を上書きする。`review` の通常の行き先は並びの次なので、`review` の上書きは要らない |
+| `lint-fixed` | ステップ（`{"use": "lint", "id": "lint-fixed", "on_cause": {"check_failed": "lint-repeat-fixed"}}`） | `ci-local` と `push-fixed` の間 | `on_cause` を上書きする |
 | `lint-repeat`・`lint-fix` | ステップ（`{"use": "lint-repeat"}`・`{"use": "lint-fix"}`） | `fix-push` の前。並びの順に進んで入る場所ではなく、ルートからだけ入る。どちらも `next` を持つので、並びの次へは進まない | 共有の定義のまま |
+| `lint-repeat-reviewed`・`lint-fix-reviewed` | ステップ（`{"use": "lint-repeat", "id": "lint-repeat-reviewed", "next": "lint-fix-reviewed"}`・`{"use": "lint-fix", "id": "lint-fix-reviewed", "next": "lint-reviewed"}`） | `lint-repeat`・`lint-fix` の後。ルートからだけ入る | `next` を上書きする |
+| `lint-repeat-fixed`・`lint-fix-fixed` | ステップ（`{"use": "lint-repeat", "id": "lint-repeat-fixed", "next": "lint-fix-fixed"}`・`{"use": "lint-fix", "id": "lint-fix-fixed", "next": "lint-fixed"}`） | `lint-repeat-reviewed`・`lint-fix-reviewed` の後。ルートからだけ入る | `next` を上書きする |
 | `base-merge` | 上書き | `{"use": "base-sync", "id": "base-merge", "next": "lint"}` | `next`: `lint` |
 | `fix-push`・`fix-base`・`base-sync` | 上書き | `{"use": "<名前>", "next": "lint"}` | `next`: `lint` |
 | `ci-fix-lint-before-review` | 上書き | 既にある `next` を変える | `next`: `lint` |
@@ -413,7 +458,7 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 対象 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `impl.json` | 落ちる suite の結果を与えると `lint` → `lint-repeat` → `lint-fix` → `lint` と進み、通るまで `push` を打たない（受け入れ条件 3） | `review`・`mark-unresolved`・`ci-local`（プランから外れたときは `ci-fix`）・`ci-local-before-review`（プランから外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが、CI テストの設定がある・無いの両方で静的解析のステップを通る（受け入れ条件 5） | 静的解析のステップが `check_timeout` へのルートを持たない |
+| `impl.json` | 落ちる suite の結果を与えると `lint` → `lint-repeat` → `lint-fix` → `lint` と進み、通るまで `push` を打たない（受け入れ条件 3）。`lint-reviewed` で落ちると `lint-repeat-reviewed` → `lint-fix-reviewed` → `lint-reviewed` → `push-reviewed` → `review-head` と進み、`pr`・`ci-before-review` を通らない。`lint-fixed` で落ちると `lint-repeat-fixed` → `lint-fix-fixed` → `lint-fixed` → `push-fixed` と進む | `review`・`mark-unresolved`・`ci-local`（プランから外れたときは `ci-fix`）・`ci-local-before-review`（プランから外れたときは `ci-fix-before-review`）・`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review` から push へ向かうルートが、CI テストの設定がある・無いの両方で静的解析のステップを通る（受け入れ条件 5） | 静的解析のステップが `check_timeout` へのルートを持たない |
 | `parts/steps.json` | 設計・マージのテンプレートで組んだプランの `base-sync`・`fix-base`・`fix-push` の行き先が `push` のまま | — | — |
 
 ## 同じ原因の続きの数え方（`ndf route repeat`）
@@ -502,13 +547,13 @@ HEAD が動いていないときの始まり（`push`）と、ほかの行の判
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `CI_STEPS` | 定数 | `src/ndf/progress/units_invoke.py` | 今の並びの `push-fixed` の前に `lint-fixed` を足す。`lint-fixed` は `ci-local`（プランから外れたときは `ci-fix`）からしか行かず、待つチェックが無い単位ではどこからも行かないステップになるため |
+| `CI_STEPS` | 定数 | `src/ndf/progress/units_invoke.py` | 今の並びの `push-fixed` の前に `lint-fixed`・`lint-repeat-fixed`・`lint-fix-fixed` を足す。`lint-fixed` は `ci-local`（プランから外れたときは `ci-fix`）からしか行かず、後の 2 つは `lint-fixed` からしか行かない。待つチェックが無い単位では、どれもどこからも行かないステップになるため |
 
 ### 単体テストの観点
 
 | 対象 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `CI_STEPS` | 待つチェックが無い単位のプランに `lint-fixed` が無く、`lint` と `lint-reviewed` は残る（`test_invoke_per_unit.py`） | 待つチェックがある単位では `lint-fixed` が残る | — |
+| `CI_STEPS` | 待つチェックが無い単位のプランに `lint-fixed`・`lint-repeat-fixed`・`lint-fix-fixed` が無く、`lint`・`lint-reviewed` とその組は残る（`test_invoke_per_unit.py`） | 待つチェックがある単位では 3 つとも残る | — |
 
 ## 手順書
 

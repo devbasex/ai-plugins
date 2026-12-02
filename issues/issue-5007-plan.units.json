@@ -30,7 +30,7 @@
         "plugins/ndf/tests/testing/test_scoped.py",
         "plugins/ndf/tests/testing/test_means.py"
       ],
-      "lines": 150,
+      "lines": 170,
       "criteria": [
         "5007:2"
       ],
@@ -43,13 +43,16 @@
         "plugins/ndf/src/ndf/core/route/lint.py",
         "plugins/ndf/src/ndf/core/route/__init__.py::_parser",
         "plugins/ndf/contracts/causes/check_timeout.json",
+        "plugins/ndf/contracts/limits/supervise.run-step.json",
         "plugins/ndf/contracts/version.json",
         "plugins/ndf/contracts/schemas/io/route.result.schema.json",
         "plugins/ndf/contracts/schemas/io/route.args.schema.json",
         "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/docs/contracts/exit-codes.md",
+        "plugins/ndf/docs/contracts/index.md",
         "plugins/ndf/tests/route/test_lint.py"
       ],
-      "lines": 480,
+      "lines": 600,
       "criteria": [
         "5007:2",
         "5007:8"
@@ -87,7 +90,7 @@
         "plugins/ndf/tests/route/test_flows.py",
         "plugins/ndf/tests/contracts/test_worker_kinds_shape.py"
       ],
-      "lines": 320,
+      "lines": 350,
       "criteria": [
         "5007:1",
         "5007:3",
@@ -105,6 +108,7 @@
       "id": "T6",
       "title": "工程からの起動と単位の再開でも、静的解析の有無でプランを組む",
       "files": [
+        "plugins/ndf/src/ndf/core/route/__init__.py::restart_step",
         "plugins/ndf/src/ndf/progress/invoke.py",
         "plugins/ndf/src/ndf/progress/units_invoke.py",
         "plugins/ndf/src/ndf/progress/units_flow.py",
@@ -112,7 +116,7 @@
         "plugins/ndf/tests/progress/test_invoke_per_unit.py",
         "plugins/ndf/tests/progress/test_units_invoke.py"
       ],
-      "lines": 220,
+      "lines": 250,
       "criteria": [
         "5007:1",
         "5007:7"
