@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
+from ndf.core import route
 from ndf.core.plan.transition_decide import Outcome
 
 from ndf.domains.crossreview import changes
@@ -12,6 +16,7 @@ from ndf.domains.crossreview import changes
 from ._flow import fake_bin, gate, git, plan_of, repo_with_base, run_step, step_of, stopped, walk
 
 import scenes
+from impl_plan_shape import assert_no_local_tests, impl_routes, no_lint_ndf_settings, routes_of
 
 
 def test_fix_plan_runs_test_then_pr_then_merge_when_green():
@@ -635,3 +640,26 @@ def _release_merges_the_sprint_pr_first_without_a_merge_method():
 def test_merge_answer_flow_scenes(request, scene, values):
     """マージの承認待ちと回答のステップの流れの場面（#4409）。"""
     scenes.play(request, scene, values)
+
+
+# --- 静的解析の suite を持たない設定の実装のプラン（#5007） -------------------------------------
+
+
+@pytest.mark.parametrize("ci_only", [False, True])
+def test_single_render_of_the_impl_plan_without_lint_suites_keeps_its_steps(tmp_path: Path, ci_only: bool):
+    """#5007 の条件 7・8: 静的解析の suite を持たない設定では、`ndf route render implement` が組むステップとルートは変わらず、
+    CI テストの設定があれば手元でテストを打たない（テストのコマンドを渡しても載らない）。
+    """
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"test": no_lint_ndf_settings(ci_only)}), encoding="utf-8")
+    out = tmp_path / "impl.json"
+    args = [
+        "render", "implement", "--out", str(out), "--set", "branch=u1", "--set", "base=sprint/x", "--set", "issue=1",
+        "--set", "title=単位 1", "--set", "body_file=b.md", "--set", "test_command=pytest -q", "--add", "worker=ndf-worker",
+        "--add", "required=test", "--set", f"repo={tmp_path}", "--set", f"worktree={tmp_path}",
+    ]  # fmt: skip
+    assert route.main(args) == 0
+    plan = json.loads(out.read_text(encoding="utf-8"))
+    assert routes_of(plan) == impl_routes(ci_only)
+    if ci_only:
+        assert_no_local_tests(plan)

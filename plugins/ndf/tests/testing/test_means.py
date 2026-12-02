@@ -68,3 +68,39 @@ def test_suites_digest_is_the_digest_of_the_local_test_means():
     got = means.decide({"test": {"suites": suites}})
     assert means.suites_digest(suites) == got.digest
     assert means.suites_digest(suites) != means.suites_digest(suites[:1])
+
+
+@pytest.mark.parametrize(("value", "want"), [(300, 300.0), (0.5, 0.5), (None, None), (0, None), (-1, None), ("60", None), (True, None)])
+def test_lint_suite_seconds_is_a_positive_number(value, want):
+    # #5007 の決定 4: suite 1 本ごとの上限の上書き
+    project = {"test": {} if value is None else {"lint_suite_seconds": value}}
+    assert means.lint_suite_seconds(project) == want
+
+
+@pytest.mark.parametrize("project", [{}, {"test": None}, {"test": "x"}])
+def test_lint_suite_seconds_without_a_test_section_is_none(project):
+    assert means.lint_suite_seconds(project) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        (["a", "b", "a"], {"a", "b"}),
+        (["a", "", 3, None, ["b"]], {"a"}),
+        ([], set()),
+        (None, set()),
+        ("a", set()),
+        ({"a": 1}, set()),
+    ],
+)
+def test_lint_advisory_suites_reads_only_names(value, want):
+    # #5007 の決定 7: 落ちても push を止めない suite の名前
+    got = means.lint_advisory_suites({"test": {} if value is None else {"lint_advisory_suites": value}})
+    assert got == frozenset(want)
+
+
+def test_lint_suite_limit_defaults_to_120_seconds_and_takes_the_override():
+    # #5007 の決定 4: 既定 120 秒。設定の正の数が上書きする
+    assert means.lint_suite_limit({}) == 120
+    assert means.lint_suite_limit({"test": {"lint_suite_seconds": 30}}) == 30
+    assert means.lint_suite_limit({"test": {"lint_suite_seconds": 0}}) == 120
