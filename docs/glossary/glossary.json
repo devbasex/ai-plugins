@@ -3021,8 +3021,14 @@
     {
       "term": "アカウントの設定ディレクトリ",
       "context": "ndf-relay",
-      "meaning": "登録済みアカウントごとのディレクトリ（アカウントの保存先の <名前>/）。認証ファイルと登録の記録を実体で持ち、そのアカウントで起動する claude の CLAUDE_CONFIG_DIR になる",
+      "meaning": "登録済みアカウントごとのディレクトリ（アカウントの保存先の <名前>/）。登録の記録を実体で持ち（Linux ではアカウントの資格情報の認証ファイルも持つ）、そのアカウントで起動する claude の CLAUDE_CONFIG_DIR になる",
       "code": "account_dir",
+      "source": "docs/specifications/ndf-relay-account-config-dir.md"
+    },
+    {
+      "term": "アカウントの資格情報",
+      "context": "ndf-relay",
+      "meaning": "登録済みアカウントの OAuth のトークン（claudeAiOauth）。Linux ではアカウントの設定ディレクトリの認証ファイル（.credentials.json）、macOS では設定ディレクトリの文字列から名前が決まる Keychain の項目に置く",
       "source": "docs/specifications/ndf-relay-account-config-dir.md"
     },
     {
