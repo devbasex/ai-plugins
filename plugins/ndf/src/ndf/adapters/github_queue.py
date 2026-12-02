@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
-from ndf.adapters import github_merge
+from ndf.adapters import github_merge, merge_queue
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
 from ndf.adapters.github_pulls import PER_PAGE, Pull, previous_name, target_of, text_of
@@ -168,13 +168,6 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
 # 変更ファイルの全体の上限（GitHub の仕様の値。1 ページの件数は `PER_PAGE`）
 FILES_MAX = 3000
 
-_QUEUE_ITEMS_QUERY = (
-    "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { position enqueuedAt pullRequest { number headRefOid } } } } } }"
-)
-
-
 @dataclass(frozen=True)
 class QueueItem:
     number: int
@@ -199,23 +192,21 @@ class PullFiles:
 
 
 def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
-    """ブランチ `branch` のキューの項目を 100 件ずつ `pages` ページまで読む。キューが無ければ空で完全。"""
-    owner, _, name = hub.repo.partition("/")
+    """ブランチ `branch` のキューの項目を 100 件ずつ `pages` ページまで読む。キューが無ければ空で完全。
+
+    項目が読めない（`pullRequest` が null・必須の値が無い）なら `GitHubError`。位置が重複・逆転した（ページの間で並びが
+    崩れた）ときと、`pages` で読み切れないときは不完全。"""
+    nodes, complete = merge_queue.entry_nodes(hub, branch, pages, "position enqueuedAt pullRequest { number headRefOid }")
     items: list[QueueItem] = []
-    after = None
-    for _ in range(pages):
-        data = hub.graphql(_QUEUE_ITEMS_QUERY, {"owner": owner, "name": name, "branch": branch, "after": after})
-        queue = data["repository"]["mergeQueue"]
-        if queue is None:
-            return QueueRead((), True)
-        entries = queue["entries"]
-        for node in entries["nodes"]:
-            pr = node["pullRequest"]
-            items.append(QueueItem(int(pr["number"]), target_of(pr)[1], int(node["position"]), text_of(node["enqueuedAt"])))
-        if not entries["pageInfo"]["hasNextPage"]:
-            return QueueRead(tuple(sorted(items, key=lambda i: i.position)), True)
-        after = entries["pageInfo"]["endCursor"]
-    return QueueRead(tuple(sorted(items, key=lambda i: i.position)), False)
+    for node in nodes:
+        pr = node.get("pullRequest") if isinstance(node, dict) else None
+        if not isinstance(pr, dict) or not isinstance(pr.get("number"), int) or not isinstance(node.get("position"), int):
+            raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（pullRequest か position が無い）")
+        items.append(QueueItem(pr["number"], target_of(pr)[1], node["position"], text_of(node.get("enqueuedAt"))))
+    positions = [i.position for i in items]
+    if any(b <= a for a, b in zip(positions, positions[1:])):
+        complete = False  # ページの間で項目が抜け・入れ替わり、並びが崩れた
+    return QueueRead(tuple(sorted(items, key=lambda i: i.position)), complete)
 
 
 def _pull_basis(pull: Any) -> Optional[tuple[str, str, Optional[int]]]:
@@ -235,7 +226,8 @@ def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
     rows: list[dict] = []
     for page in range(1, FILES_MAX // PER_PAGE + 1):
         got = hub.rest("GET", f"{pull_path}/files", params={"per_page": PER_PAGE, "page": page})
-        got = [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+        if not isinstance(got, list) or not all(isinstance(r, dict) and text_of(r.get("filename")) for r in got):
+            raise GitHubError(f"{pull_path} の変更ファイルの応答の形が違う（配列でない、または filename が無い行がある）")
         rows += got
         if len(got) < PER_PAGE:
             break
@@ -264,14 +256,16 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
         before = _pull_basis(hub.rest("GET", pull_path))
         if before is None:
             return last
+        total = before[2]
+        last = PullFiles(before[0], before[1], frozenset(), False, False)
+        if total is None:
+            continue  # 件数が取れるまでは PR 本体だけを読み直す
         rows = _read_file_rows(hub, pull_path)
         paths, unknown = _old_and_new_paths(rows)
-        total = before[2]
-        counted = total is not None and (len(rows) == total if len(rows) < FILES_MAX else total <= FILES_MAX)
         last = PullFiles(before[0], before[1], paths, unknown, False)
-        if len(rows) >= PER_PAGE and _pull_basis(hub.rest("GET", pull_path)) != before:
-            continue  # 複数ページを読む間に根拠が変わった
-        if counted:
+        if _pull_basis(hub.rest("GET", pull_path)) != before:
+            continue  # 読む間に根拠が変わった
+        if len(rows) == total if len(rows) < FILES_MAX else total <= FILES_MAX:
             return PullFiles(before[0], before[1], paths, unknown, True)
         if len(rows) >= FILES_MAX:
             return last  # 3,000 件を超える（読み直しても増えない）

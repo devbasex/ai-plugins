@@ -115,7 +115,7 @@ def test_pull_files_single_page_and_rename() -> None:
     got = github_queue.pull_files(hub_, 7, 3)
     assert got.complete and got.head == HEAD and got.base == "main@b1"
     assert got.paths == {"a.py", ".ndf/project.json", "old.json"} and not got.unknown_origin
-    assert log == ["pr", "files1"]
+    assert log == ["pr", "files1", "pr"]
     assert github_queue.may_change(got, "old.json") and not github_queue.may_change(got, "zzz")
 
 
@@ -151,3 +151,20 @@ def test_pull_files_3000_limit_and_missing_base() -> None:
 def test_may_change_treats_incomplete_as_true() -> None:
     files = github_queue.PullFiles(HEAD, "main@b1", frozenset(), False, False)
     assert github_queue.may_change(files, ".ndf/project.json")
+
+
+def test_queue_items_flags_overlapping_positions_and_raises_on_null_pull() -> None:
+    pages = {None: _qpage([_entry(8, HEAD, 100)], "c1"), "c1": _qpage([_entry(9, OTHER, 100)], None)}
+    assert not github_queue.queue_items(_hub(_queue_handler(pages)), "main", 10).complete
+    nulled = {None: _qpage([{"position": 1, "enqueuedAt": "t", "pullRequest": None}], None)}
+    with pytest.raises(github.GitHubError):
+        github_queue.queue_items(_hub(_queue_handler(nulled)), "main", 10)
+
+
+def test_pull_files_rejects_malformed_rows_and_skips_files_without_count() -> None:
+    hub_, _ = _files_hub([_pr(changed=1)], {1: [{"status": "modified"}]})
+    with pytest.raises(github.GitHubError):
+        github_queue.pull_files(hub_, 7, 3)
+    hub_, log = _files_hub([_pr(changed=None)], {1: [_f("a")]})
+    assert not github_queue.pull_files(hub_, 7, 2).complete
+    assert log == ["pr", "pr", "pr"]
