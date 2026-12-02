@@ -540,6 +540,7 @@ def run_command(
     *,
     suites: Sequence[Mapping[str, object]] | None = None,
     env: Mapping[str, str] | None = None,
+    on_start: Callable[[subprocess.Popen[str]], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """シェルのコマンド 1 つを、重ければスロットの下で、自分のプロセスの組で起動して終わりを待つ（出力は捕まえる）。
 
@@ -547,6 +548,7 @@ def run_command(
     例外をそのまま送る（時間切れは `subprocess.TimeoutExpired`）。待ちの諦めと
     メモリの停止は `Stopped` を送る（落ちたコマンドとして数えない）。`suites` は重さの判定に使う設定（省けば `cwd` から読む）。
     `env` は子へ渡す環境（スロットの変数を足して渡す。省けば親の環境 `os.environ`。絞るときは `allowed_env` で作る）。
+    `on_start` は起動した直後の `Popen` を渡して呼ぶ（外から組を止める呼び手が組の番号を書き留める。#5007）。
     """
     with gate(command, cwd, options=GateOptions(suites=suites)) as held:
         proc = subprocess.Popen(
@@ -555,6 +557,8 @@ def run_command(
         )  # fmt: skip
         held.watch(proc)
         try:
+            if on_start is not None:
+                on_start(proc)
             out, err = proc.communicate(timeout=timeout)
         except BaseException:
             # 自分の組で起動した子は端末の中断を受けないため、止めずにスロットだけ返すと別の検証と並んで動き続ける

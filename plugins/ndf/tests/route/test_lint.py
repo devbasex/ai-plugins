@@ -1,0 +1,526 @@
+"""`ndf route lint`（設定の静的解析の suite を push の前に打つ）と、同じ原因のキーに入る落ちた suite の名前（#5007）。
+
+コマンドを起動する関数・時計・木の照会を差し替え、子のプロセスを起動せず、実際の時間を待たない。
+"""
+
+from __future__ import annotations
+
+import json
+import signal
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+
+from ndf.core import route
+from ndf.core.route import lint, repeat
+from ndf.testing import scoped
+
+
+class Clock:
+    """差し替える時計。起動の関数が打った時間だけ進む。"""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Script:
+    """差し替えるコマンドの起動の関数。コマンドごとに、打つたびの終了コードか "timeout" を順に返す。"""
+
+    def __init__(self, clock: Clock, outcomes: dict[str, list[Any]], took: float = 1.0) -> None:
+        self.clock, self.outcomes, self.took = clock, {k: list(v) for k, v in outcomes.items()}, took
+        self.calls: list[tuple[str, float, dict[str, Any]]] = []
+
+    def __call__(self, command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append((command, timeout, kwargs))
+        queue = self.outcomes.get(command, [0])
+        outcome = queue.pop(0) if len(queue) > 1 else queue[0]
+        if outcome == "timeout":
+            self.clock.now += timeout
+            raise subprocess.TimeoutExpired(command, timeout, output=f"out {command}\n")
+        self.clock.now += self.took
+        return subprocess.CompletedProcess(command, outcome, f"out {command}\n", "err\n")
+
+    @property
+    def commands(self) -> list[str]:
+        return [c for c, _, _ in self.calls]
+
+
+def suite(name: str, command: Optional[str] = None, kind: str = "lint") -> dict[str, str]:
+    return {"name": name, "command": command or f"run-{name}", "kind": kind}
+
+
+@pytest.fixture
+def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """設定を置いた作業場所と、`--result`・`--log-dir`・`--causes-log` の引数。"""
+    root = tmp_path / "repo"
+    (root / ".ndf").mkdir(parents=True)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(lint, "step_budget", lambda: 1000.0)
+    args = SimpleNamespace(result=str(tmp_path / "out" / "result.json"), log_dir=str(tmp_path / "logs"), causes_log=str(tmp_path / "causes.jsonl"))
+    return SimpleNamespace(root=root, args=args, logs=tmp_path / "logs")
+
+
+def configure(work: SimpleNamespace, suites: list[dict[str, str]], **test: Any) -> None:
+    (work.root / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, **test}}), encoding="utf-8")
+
+
+def run(work: SimpleNamespace, script: Script, capsys, last_result, probe=lambda _cwd: None):  # noqa: ANN001
+    code = lint.cmd_lint(work.args, runner=script, clock=script.clock, probe=probe)
+    return code, last_result(capsys.readouterr().out)
+
+
+def test_runs_lint_suites_in_config_order_and_never_a_test_suite(work, capsys, last_result):
+    configure(work, [suite("b"), suite("unit", kind="test"), suite("a"), {"name": "plain", "command": "plain"}])
+    script = Script(Clock(), {})
+    code, found = run(work, script, capsys, last_result)
+    assert code == 0 and found["status"] == "ok"
+    assert script.commands == ["run-b", "run-a"]
+    assert [i["suite"] for i in found["items"]] == ["b", "a"]
+    assert found["summary"].startswith(str(work.logs / "001"))
+    assert json.loads(Path(work.args.result).read_text())["items"] == found["items"]
+
+
+def test_no_lint_suite_is_ok_and_clears_the_cause_log(work, capsys, last_result):
+    configure(work, [suite("unit", kind="test")])
+    Path(work.args.causes_log).write_text('{"key": "x"}\n')
+    script = Script(Clock(), {})
+    code, found = run(work, script, capsys, last_result)
+    assert code == 0 and found["status"] == "ok" and script.calls == []
+    assert not Path(work.args.causes_log).exists()
+
+
+def test_broken_settings_is_invalid(work, capsys, last_result):
+    (work.root / ".ndf" / "project.json").write_text("{", encoding="utf-8")
+    code, found = run(work, Script(Clock(), {}), capsys, last_result)
+    assert found["status"] == "stopped" and found["cause"]["kind"] == "invalid" and code != 0
+
+
+def test_a_failed_suite_stops_with_check_failed_and_keeps_its_output(work, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    code, found = run(work, Script(Clock(), {"run-a": [3]}), capsys, last_result)
+    assert code != 0 and found["status"] == "stopped" and found["cause"]["kind"] == "check_failed"
+    assert found["metrics"]["failed_suites"] == ["a"] and found["metrics"]["failed_tests"] == []
+    assert "a" in found["summary"] and found["summary"].startswith(str(work.logs / "001"))
+    assert "out run-a" in (work.logs / "001" / "01-a.log").read_text()
+    # 次の回でも前の回の出力が残る
+    run(work, Script(Clock(), {"run-a": [3]}), capsys, last_result)
+    assert (work.logs / "001" / "01-a.log").exists() and (work.logs / "002" / "01-a.log").exists()
+
+
+def test_exit_127_is_skipped_and_the_rest_still_run(work, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    script = Script(Clock(), {"run-a": [127]})
+    code, found = run(work, script, capsys, last_result)
+    assert code == 0 and found["status"] == "ok" and script.commands == ["run-a", "run-b"]
+    first = found["items"][0]
+    assert first["skipped"] is True and first["skipped_by"] == "not_found" and found["metrics"]["skipped_suites"] == ["a"]
+
+
+def test_a_timeout_is_retried_once_and_a_pass_on_retry_is_marked(work, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    script = Script(Clock(), {"run-a": ["timeout", 0]})
+    code, found = run(work, script, capsys, last_result)
+    assert code == 0 and script.commands == ["run-a", "run-b", "run-a"]
+    assert found["items"][0]["retried"] is True and found["items"][0]["passed"] is True
+    log = (work.logs / "001" / "01-a.log").read_text()
+    assert "上限 120 秒を超えた" in log and log.count("out run-a") == 2  # 打ち直しは同じファイルの後ろへ足す
+
+
+def test_two_timeouts_stop_with_check_timeout_and_never_a_third_try(work, capsys, last_result):
+    configure(work, [suite("a")])
+    script = Script(Clock(), {"run-a": ["timeout"]})
+    code, found = run(work, script, capsys, last_result)
+    assert script.commands == ["run-a", "run-a"]
+    assert found["cause"]["kind"] == "check_timeout" and code != 0
+    assert "test.lint_suite_seconds" in found["summary"] and "a" in found["summary"]
+    item = found["items"][0]
+    assert item["timed_out"] is True and "exit_code" not in item and item["retried"] is True
+    assert found["metrics"]["timed_out_suites"] == ["a"]
+
+
+def test_the_seconds_override_is_the_limit_passed_to_the_runner(work, capsys, last_result):
+    configure(work, [suite("a")], lint_suite_seconds=300)
+    script = Script(Clock(), {})
+    run(work, script, capsys, last_result)
+    assert script.calls[0][1] == 300.0
+
+
+def test_default_limit_comes_from_the_limits_table(work, capsys, last_result):
+    configure(work, [suite("a")])
+    script = Script(Clock(), {})
+    run(work, script, capsys, last_result)
+    assert script.calls[0][1] == 120.0
+
+
+def test_a_failing_advisory_suite_is_ok_and_listed(work, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    code, found = run(work, Script(Clock(), {"run-adv": [1]}), capsys, last_result)
+    assert code == 0 and found["status"] == "ok"
+    assert found["metrics"]["advisory_failed_suites"] == ["adv"] and "adv" in found["summary"]
+    assert found["items"][1]["advisory"] is True
+    assert found["metrics"]["failed_suites"] == []
+
+
+def test_hard_suites_and_their_retry_run_before_an_advisory_suite_that_comes_first(work, capsys, last_result):
+    configure(work, [suite("adv"), suite("a")], lint_advisory_suites=["adv"])
+    script = Script(Clock(), {"run-a": ["timeout", 0]})
+    run(work, script, capsys, last_result)
+    assert script.commands == ["run-a", "run-a", "run-adv"]
+
+
+def test_the_limit_shrinks_to_what_is_left_of_the_whole_step(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    monkeypatch.setattr(lint, "step_budget", lambda: 150.0)
+    script = Script(Clock(), {}, took=100.0)
+    run(work, script, capsys, last_result)
+    assert [c[1] for c in script.calls] == [120.0, 50.0]
+
+
+def test_suites_left_when_the_budget_runs_out_stop_with_check_timeout(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a"), suite("b"), suite("adv")], lint_advisory_suites=["adv"])
+    monkeypatch.setattr(lint, "step_budget", lambda: 100.0)
+    script = Script(Clock(), {}, took=100.0)
+    code, found = run(work, script, capsys, last_result)
+    assert script.commands == ["run-a"]
+    assert found["cause"]["kind"] == "check_timeout" and found["metrics"]["unrun_suites"] == ["b"]
+    assert "supervise.run-step" in found["summary"] and "test.lint_suite_seconds" not in found["summary"]
+
+
+def test_an_advisory_suite_left_unrun_is_skipped_and_the_result_stays_ok(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    monkeypatch.setattr(lint, "step_budget", lambda: 100.0)
+    code, found = run(work, Script(Clock(), {}, took=100.0), capsys, last_result)
+    assert code == 0 and found["status"] == "ok"
+    assert found["items"][1]["skipped_by"] == "budget"
+
+
+def test_a_timeout_under_a_shrunk_limit_points_at_the_whole_step_and_is_not_retried(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    monkeypatch.setattr(lint, "step_budget", lambda: 150.0)
+    script = Script(Clock(), {"run-b": ["timeout"]}, took=100.0)
+    code, found = run(work, script, capsys, last_result)
+    assert script.commands == ["run-a", "run-b"]
+    assert found["cause"]["kind"] == "check_timeout" and found["metrics"]["unrun_suites"] == []
+    assert "supervise.run-step" in found["summary"] and "test.lint_suite_seconds" not in found["summary"]
+    assert found["items"][1]["capped"] is True
+
+
+def test_a_name_that_collides_after_replacement_gets_its_own_file(work, capsys, last_result):
+    configure(work, [suite("web/lint"), suite("web_lint")])
+    run(work, Script(Clock(), {}), capsys, last_result)
+    assert {p.name for p in (work.logs / "001").glob("*.log")} == {"01-web_lint.log", "02-web_lint.log"}
+
+
+def test_log_path_stays_inside_the_run_directory(tmp_path):
+    for name in ("../x", ".hidden", "a\\b", "a\0b"):
+        got = lint.log_path(tmp_path, 3, name)
+        assert got.parent == tmp_path and got.name.startswith("03-") and "/" not in got.name[3:]
+    assert not lint.log_path(tmp_path, 1, ".h").name[3:].startswith(".")
+
+
+def test_the_same_content_is_not_run_again(work, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    probe = lambda _cwd: "tree1"  # noqa: E731
+    first = Script(Clock(), {})
+    run(work, first, capsys, last_result, probe)
+    second = Script(Clock(), {})
+    code, found = run(work, second, capsys, last_result, probe)
+    assert code == 0 and second.calls == []
+    assert found["metrics"]["reused"] is True and found["metrics"]["runs"] == 0 and found["items"] == []
+    stamp = json.loads((work.logs / "passed.json").read_text())
+    assert set(stamp) == {"tree", "timeout", "suites", "run_dir"}
+
+
+def test_a_different_tree_command_or_limit_runs_again(work, capsys, last_result):
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    again = Script(Clock(), {})
+    run(work, again, capsys, last_result, lambda _c: "t2")
+    assert again.commands == ["run-a"]
+    configure(work, [suite("a", "other")])
+    third = Script(Clock(), {})
+    run(work, third, capsys, last_result, lambda _c: "t2")
+    assert third.commands == ["other"]
+    configure(work, [suite("a", "other")], lint_suite_seconds=30)
+    fourth = Script(Clock(), {})
+    run(work, fourth, capsys, last_result, lambda _c: "t2")
+    assert fourth.commands == ["other"]
+
+
+def test_uncommitted_changes_never_reuse_and_never_stamp(work, capsys, last_result):
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: None)
+    again = Script(Clock(), {})
+    run(work, again, capsys, last_result, lambda _c: None)
+    assert again.commands == ["run-a"] and not (work.logs / "passed.json").exists()
+
+
+def test_a_failed_run_removes_the_stamp(work, capsys, last_result):
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert (work.logs / "passed.json").exists()
+    run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t2")
+    assert not (work.logs / "passed.json").exists()
+
+
+def test_a_suite_moved_back_to_blocking_is_not_reused_when_it_failed_or_was_never_run(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    probe = lambda _c: "t1"  # noqa: E731
+    run(work, Script(Clock(), {"run-adv": [1]}), capsys, last_result, probe)
+    configure(work, [suite("a"), suite("adv")])
+    again = Script(Clock(), {})
+    run(work, again, capsys, last_result, probe)
+    assert "run-adv" in again.commands
+    # 期限で打たれなかった止めない suite
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    monkeypatch.setattr(lint, "step_budget", lambda: 100.0)
+    run(work, Script(Clock(), {}, took=100.0), capsys, last_result, lambda _c: "t3")
+    configure(work, [suite("a"), suite("adv")])
+    third = Script(Clock(), {})
+    run(work, third, capsys, last_result, lambda _c: "t3")
+    assert "run-adv" in third.commands
+
+
+def test_a_suite_skipped_for_not_found_does_not_block_reuse(work, capsys, last_result):
+    configure(work, [suite("a"), suite("b")])
+    probe = lambda _c: "t1"  # noqa: E731
+    run(work, Script(Clock(), {"run-a": [127]}), capsys, last_result, probe)
+    again = Script(Clock(), {})
+    code, found = run(work, again, capsys, last_result, probe)
+    assert again.calls == [] and found["metrics"]["reused"] is True
+
+
+def test_a_reused_pass_still_lists_the_advisory_failures_of_the_run_it_points_at(work, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    probe = lambda _c: "t1"  # noqa: E731
+    run(work, Script(Clock(), {"run-adv": [1]}), capsys, last_result, probe)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, probe)
+    assert found["metrics"]["reused"] is True and found["metrics"]["advisory_failed_suites"] == ["adv"]
+    assert "adv" in found["summary"]
+
+
+def test_a_reused_pass_lists_an_advisory_suite_that_timed_out(work, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    probe = lambda _c: "t1"  # noqa: E731
+    run(work, Script(Clock(), {"run-adv": ["timeout"]}), capsys, last_result, probe)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, probe)
+    assert found["metrics"]["advisory_failed_suites"] == ["adv"]
+
+
+def test_an_unreadable_stamp_runs_the_suites(work, capsys, last_result):
+    configure(work, [suite("a")])
+    work.logs.mkdir()
+    (work.logs / "passed.json").write_text("not json")
+    script = Script(Clock(), {})
+    run(work, script, capsys, last_result, lambda _c: "t1")
+    assert script.commands == ["run-a"]
+
+
+def test_a_pass_removes_the_other_run_directories_and_keeps_the_last_three_while_failing(work, capsys, last_result):
+    configure(work, [suite("a")])
+    for _ in range(4):
+        run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result)
+    assert sorted(p.name for p in work.logs.iterdir() if p.is_dir()) == ["002", "003", "004"]
+    code, found = run(work, Script(Clock(), {}), capsys, last_result)
+    assert code == 0 and sorted(p.name for p in work.logs.iterdir() if p.is_dir()) == ["005"]
+
+
+def test_a_pass_clears_the_cause_log_so_the_next_stop_counts_from_one(work, capsys, last_result):
+    configure(work, [suite("a")])
+    log = Path(work.args.causes_log)
+    stopped, _ = run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result)
+    assert stopped != 0
+    repeat.append_key(log, "k")
+    repeat.append_key(log, "k")
+    run(work, Script(Clock(), {}), capsys, last_result)
+    assert not log.exists() and repeat.read_keys(log) == []
+
+
+def test_the_test_slot_stopping_is_reported_with_its_cause_not_as_a_failed_suite(work, capsys, last_result):
+    from ndf.testing import slots
+
+    configure(work, [suite("a")])
+
+    def runner(*_a: Any, **_k: Any) -> Any:
+        raise slots.Stopped(slots.GAVE_UP, 30.0, None)
+
+    code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
+    found = last_result(capsys.readouterr().out)
+    assert code != 0 and found["status"] == "stopped" and found["cause"]["kind"] == "wait_timeout"
+
+
+def test_an_unlaunchable_suite_is_a_precondition_stop(work, capsys, last_result):
+    configure(work, [suite("a")])
+
+    def runner(*_a: Any, **_k: Any) -> Any:
+        raise FileNotFoundError(2, "No such file or directory", "/gone")
+
+    code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
+    found = last_result(capsys.readouterr().out)
+    assert found["status"] == "stopped" and found["cause"]["kind"] == "precondition"
+
+
+def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, capsys, last_result):
+    configure(work, [suite("a")])
+    Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
+    code = lint.cmd_lint(work.args, runner=Script(Clock(), {}), clock=Clock(), probe=lambda _c: None)
+    found = last_result(capsys.readouterr().out)
+    assert code != 0 and found["cause"]["kind"] == "precondition"
+
+
+def test_the_subcommand_is_wired_with_three_required_options(work, capsys, last_result):
+    assert route.main(["lint"]) != 0  # 引数の誤りは使い方の誤りとして終わる
+    configure(work, [])
+    a = work.args
+    assert route.main(["lint", "--result", a.result, "--log-dir", a.log_dir, "--causes-log", a.causes_log]) == 0
+    assert last_result(capsys.readouterr().out)["summary"] == "静的解析の suite が無い"
+
+
+def test_tree_state_asks_git_for_the_tree_id():
+    calls: list[tuple[str, ...]] = []
+
+    class FakeGit:
+        def __init__(self, cwd: Path) -> None:
+            self.dirty: list[str] = []
+
+        def status_paths(self) -> list[str]:
+            return self.dirty
+
+        def run(self, *args: str) -> str:
+            calls.append(args)
+            return "abc123\n"
+
+    assert lint.tree_state(Path("."), git_of=FakeGit) == "abc123"
+    assert calls == [("rev-parse", "HEAD^{tree}")]
+
+    class Dirty(FakeGit):
+        def status_paths(self) -> list[str]:
+            return ["a.py"]
+
+    assert lint.tree_state(Path("."), git_of=Dirty) is None
+
+    class Broken(FakeGit):
+        def run(self, *args: str) -> str:
+            raise lint.GitError("boom")
+
+    assert lint.tree_state(Path("."), git_of=Broken) is None
+
+
+def test_prune_runs(tmp_path):
+    for n in ("001", "002", "003", "004"):
+        (tmp_path / n).mkdir()
+    lint.prune_runs(tmp_path, [tmp_path / "003"], limit=None)
+    assert [p.name for p in sorted(tmp_path.iterdir())] == ["003"]
+    for n in ("001", "002", "004"):
+        (tmp_path / n).mkdir()
+    lint.prune_runs(tmp_path, [], limit=3)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["002", "003", "004"]
+    lint.prune_runs(tmp_path, [tmp_path / "002"], limit=1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["002", "004"]
+
+
+def test_prune_runs_ignores_a_directory_it_cannot_remove(tmp_path):
+    stuck = tmp_path / "001"
+    (stuck / "inner").mkdir(parents=True)
+    (stuck / "inner" / "x").write_text("x")
+    (tmp_path / "002").mkdir()
+    (stuck / "inner").chmod(0o500)  # 中のファイルを消せない
+    try:
+        lint.prune_runs(tmp_path, [tmp_path / "002"], limit=None)  # 例外を上げない
+        assert stuck.exists()
+    finally:
+        (stuck / "inner").chmod(0o700)
+
+
+def test_step_budget_is_the_whole_step_limit_minus_the_reserve(monkeypatch):
+    assert lint.step_budget() == 3600.0 - 30.0
+    monkeypatch.setattr(lint.limits, "seconds", lambda name: 5.0)
+    assert lint.step_budget() == 0.0
+
+
+def test_sigterm_kills_the_running_group_without_grace_and_exits(tmp_path):
+    killed: list[tuple[int, int]] = []
+    before = signal.getsignal(signal.SIGTERM)
+    with lint.stop_on_sigterm(tmp_path, kill=lambda pgid, sig: killed.append((pgid, sig))) as track:
+        track(SimpleNamespace(pid=4242, args="slow-check"))
+        assert json.loads((tmp_path / "running.json").read_text())["pgid"] == 4242
+        with pytest.raises(SystemExit):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+    assert killed == [(4242, signal.SIGKILL)]
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_a_leftover_group_is_stopped_at_the_start_of_the_next_run(tmp_path):
+    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "command": "x"}))
+    stopped: list[int] = []
+    lint.stop_leftover(tmp_path, stop=stopped.append)
+    assert stopped == [4242] and not (tmp_path / "running.json").exists()
+    lint.stop_leftover(tmp_path, stop=stopped.append)  # 無ければ何もしない
+    assert stopped == [4242]
+
+
+def test_the_runner_receives_on_start_and_the_running_file_is_removed_after_each_suite(work, capsys, last_result):
+    configure(work, [suite("a")])
+    seen: list[Any] = []
+
+    def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> Any:
+        seen.append(kwargs["on_start"])
+        kwargs["on_start"](SimpleNamespace(pid=999999, args=command))
+        assert (work.logs / "running.json").exists()
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
+    assert code == 0 and callable(seen[0]) and not (work.logs / "running.json").exists()
+
+
+def test_lint_suites_left_to_ci_are_never_run(work, capsys, last_result):
+    configure(work, [suite("a"), suite("slow")], lint_ci_only_suites=["slow"])
+    script = Script(Clock(), {})
+    run(work, script, capsys, last_result)
+    assert script.commands == ["run-a"]
+    assert [s.name for s in scoped.lint_suites({"suites": [suite("a"), suite("slow")], "lint_ci_only_suites": ["slow"]})] == ["a"]
+
+
+# --- 同じ原因のキー（Task 4） ---
+
+
+def stopped_result(kind: str = "check_failed", **metrics: Any) -> dict[str, Any]:
+    return {"tool": "route", "status": "stopped", "summary": "s", "items": [], "metrics": metrics, "cause": {"kind": kind, "detail": "d"}}
+
+
+def test_the_key_includes_the_sorted_failed_suites():
+    a = repeat.cause_key(stopped_result(failed_suites=["b", "a"], failed_tests=[]))
+    assert json.loads(a) == ["check_failed", [], ["a", "b"]]
+    assert repeat.cause_key(stopped_result(failed_suites=["a", "b"])) == a
+    assert repeat.cause_key(stopped_result(failed_suites=["a"])) != a
+
+
+def test_the_key_without_failed_suites_is_what_it_was():
+    assert json.loads(repeat.cause_key(stopped_result("test_failed", failed_tests=["t::b", "t::a"]))) == ["test_failed", ["t::a", "t::b"]]
+    assert json.loads(repeat.cause_key(stopped_result(failed_suites=[]))) == ["check_failed", []]
+    assert json.loads(repeat.cause_key({**stopped_result(), "metrics": {"failed_suites": "a"}})) == ["check_failed", []]
+
+
+def test_the_same_suite_failing_to_the_limit_names_it_in_the_fix_limit_summary(tmp_path, capsys, last_result):
+    result = tmp_path / "r.json"
+    log = tmp_path / "causes.jsonl"
+    result.write_text(json.dumps(stopped_result(failed_suites=["markdown-link-check"], failed_tests=[])) + "\n")
+    codes = [route.main(["repeat", "--result", str(result), "--log", str(log)]) for _ in range(3)]
+    found = last_result(capsys.readouterr().out)
+    assert codes[:2] == [0, 0] and codes[2] != 0
+    assert found["cause"]["kind"] == "fix_limit" and "markdown-link-check" in found["summary"]
+
+
+def test_a_changed_set_of_failed_suites_counts_again_from_one(tmp_path, capsys, last_result):
+    result = tmp_path / "r.json"
+    log = tmp_path / "causes.jsonl"
+    for suites in (["a"], ["a"], ["b"]):
+        result.write_text(json.dumps(stopped_result(failed_suites=suites)) + "\n")
+        assert route.main(["repeat", "--result", str(result), "--log", str(log)]) == 0
+    assert last_result(capsys.readouterr().out)["metrics"]["streak"] == 1

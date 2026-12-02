@@ -27,6 +27,8 @@ TOOL = cli.tool_of(__package__)
 TEST_SLOT = (identity.FIXED_WORDS["entrypoint"], "test-slot", "run", "--")
 # これ以上の終了コードはシグナルで止まった子（シェルの 128 + シグナルの番号）。テストの落ちと読まない
 SIGNAL_EXIT_BASE = 128
+# 結果 JSON の `metrics` の落ちたテストの名前（`ndf route repeat` が同じ原因のキーに使う。`ndf route lint` は空の並びで置く）
+FAILED_TESTS_KEY = "failed_tests"
 
 
 class LocalTestError(contracts.ContractError):
@@ -54,7 +56,7 @@ def _metrics_of(found: Mapping[str, Any]) -> Mapping[str, Any]:
 def failed_tests_in(found: Mapping[str, Any]) -> list[str]:
     """結果 JSON の落ちたテスト（`metrics.failed_tests`）。無いか形が違えば空。"""
     metrics = _metrics_of(found)
-    tests = metrics.get("failed_tests") if isinstance(metrics.get("failed_tests"), list) else []
+    tests = metrics.get(FAILED_TESTS_KEY) if isinstance(metrics.get(FAILED_TESTS_KEY), list) else []
     return [str(t) for t in tests]
 
 

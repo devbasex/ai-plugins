@@ -9,6 +9,31 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "lint",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--result": {
+          "type": "string"
+        },
+        "--log-dir": {
+          "type": "string"
+        },
+        "--causes-log": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--result",
+        "--log-dir",
+        "--causes-log"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "render",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
