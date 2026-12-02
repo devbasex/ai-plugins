@@ -413,7 +413,7 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
 
 @pytest.mark.parametrize("ci_only", [False, True])
 def test_stage_built_impl_plan_without_lint_suites_keeps_its_steps(tmp_path, monkeypatch, ci_only):
-    # #5007 の条件 7・8: 静的解析の suite を持たない設定では、工程から組む実装のプランのステップとルートは単発の入口と同じまま変わらず、
+    # #5007 の条件 7・8: 静的解析の suite を持たない設定では、工程から組む実装のプランのステップとルートは単発のエントリポイントと同じまま変わらず、
     # CI テストの設定があれば手元でテストを打たない
     monkeypatch.setitem(PROJECT, "test", no_lint_ndf_settings(ci_only))
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")

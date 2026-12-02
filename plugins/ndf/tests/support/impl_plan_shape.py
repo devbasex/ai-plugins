@@ -1,4 +1,4 @@
-"""静的解析の suite を持たない設定で組む実装のプランの期待の形（#5007）。単発の入口（`tests/route`）と工程からの入口
+"""静的解析の suite を持たない設定で組む実装のプランの期待の形（#5007）。単発のエントリポイント（`tests/route`）と工程からのエントリポイント
 （`tests/progress`）のテストが共有する。
 """
 
@@ -51,7 +51,7 @@ _IMPL_ROUTES = (
     ("fix-base", {"next": "push"}),
     ("mark-unresolved", {"next": "push-reviewed"}),
 )
-# CI テストの設定（`test.ci.only`）があるときに無いステップと、そのため行き先が変わるステップ
+# CI テストの設定（`test.ci.only`）があるときに無いステップと、そのためルートが変わるステップ
 _CI_ONLY_REMOVED = ("test", "ci-local-before-review", "ci-local")
 _CI_ONLY_ROUTES = {"fix": {"next": "base-merge"}, "ci-fix-before-review": {"next": "push"}, "ci-fix": {"next": "push-fixed"}}
 
