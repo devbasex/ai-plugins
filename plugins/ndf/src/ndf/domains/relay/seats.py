@@ -4,9 +4,9 @@
 （`ndf.domains.relay` は `ndf.progress` を読み込まない）、登録簿の一覧を標準入力に渡して結果を読むだけである。
 サブコマンドが無い・落ちた・読めないときは送出せず、読めなかった理由を返す。打って読むのは `subcommand.call` である。
 
-子は `ndf.cli.ndf_command` で今の Python から直接打つ（`bin/ndf` を通さない）。頼む側は依存を用意した環境で動いているので、
+子は `ndf.child_command.ndf_command` で今の Python から直接打つ（`bin/ndf` を通さない）。頼む側は依存を用意した環境で動いているので、
 `bin/ndf` のマニフェストの読み取り・`uv sync`・`uv run` を 1 回の起動ごとに繰り返さない。子の標準出力は
-`ndf.cli.CHILD_ENCODING` に決まり、読む側も同じ文字コードで読む。標準入力へ渡す一覧は `json.dumps` の既定で ASCII だけになり、
+`ndf.child_command.CHILD_ENCODING` に決まり、読む側も同じ文字コードで読む。標準入力へ渡す一覧は `json.dumps` の既定で ASCII だけになり、
 子のロケールの文字コードによらず読める。
 """
 
@@ -16,7 +16,7 @@ import json
 import subprocess
 from typing import Any, NamedTuple, Optional
 
-from ndf.cli import ndf_command
+from ndf.child_command import ndf_command
 from ndf.domains.relay import subcommand
 
 

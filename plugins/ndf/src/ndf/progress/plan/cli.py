@@ -62,7 +62,7 @@ from typing import Any, Optional, TextIO
 import sqlalchemy as sa
 
 from ndf import contracts, identity
-from ndf.cli import ndf_command
+from ndf.child_command import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result

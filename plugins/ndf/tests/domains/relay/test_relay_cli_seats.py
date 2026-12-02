@@ -63,7 +63,7 @@ def test_seats_read_gives_no_legacy_count_when_it_is_not_a_count(tmp_path, metri
 
 
 def test_seats_read_runs_the_child_from_this_python_and_reads_its_encoding(tmp_path):
-    from ndf import cli as top
+    from ndf import child_command as top
 
     seen = []
     runner = lambda *a, **k: seen.append((a[0], k)) or _Done(_seats_out([]))  # noqa: E731

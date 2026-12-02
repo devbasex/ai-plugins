@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.cli import child_decoding
+from ndf.child_command import child_decoding
 from ndf.contracts.exit_codes import OK
 
 # 読めなかった理由に載せる、結果の要約か標準エラーの末尾の字数
@@ -42,8 +42,8 @@ def call(
 ) -> Called:
     """`<head> <args>` を打ち、結果 JSON の最後の行を読む。`stdin` があれば標準入力へ渡す（None なら渡さない）。
 
-    `head` は `bin_head`（プラグインの `bin/ndf`）か `ndf.cli.ndf_command()`（今の Python から直接）。`ndf_command` の子は
-    子が出力を書く文字コード（`ndf.cli.CHILD_ENCODING`）で読み、ほかはロケールの文字コードで読む。
+    `head` は `bin_head`（プラグインの `bin/ndf`）か `ndf.child_command.ndf_command()`（今の Python から直接）。`ndf_command` の子は
+    子が出力を書く文字コード（`ndf.child_command.CHILD_ENCODING`）で読み、ほかはロケールの文字コードで読む。
     """
     argv = [*head, *args]
     label = "サブコマンド " + " ".join(args[:2])

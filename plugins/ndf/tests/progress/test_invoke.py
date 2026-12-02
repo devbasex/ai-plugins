@@ -12,7 +12,7 @@ import pytest
 import sprint_fixture
 from sprint_fixture import sprint_repo as _sprint_repo
 
-from ndf import cli
+from ndf import child_command
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
@@ -902,7 +902,7 @@ def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path,
     got = invoke.invoke(run, tmp_path, tmp_path / "w", runner=runner)
     assert got.outputs == {"worktree": "/w", "branch": "sprint/s"}
     # #4029: src は子の argv（sys.path）で渡し、PYTHONPATH には入れない（プランのステップへ渡らない）
-    assert seen["argv"][: len(cli.ndf_command())] == cli.ndf_command()
+    assert seen["argv"][: len(child_command.ndf_command())] == child_command.ndf_command()
     assert seen["env"].get("PYTHONPATH") == os.environ.get("PYTHONPATH")
     assert seen["env"][plan_runs.NOTES_ENV] == "直す所"
     assert (tmp_path / "w").is_dir()
