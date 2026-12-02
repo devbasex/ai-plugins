@@ -199,7 +199,7 @@ plugins/ndf/
 | `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]` | 各コミットの `path` の本文を、渡した順に 1 回の照会で返す |
 | `GitHub.open_pulls_of_head` | 同上 | 変更 | `open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]` | `forks` が真なら、フォークの同じ名前のブランチの PR も候補に数えて返す（`Pull.cross_repository` で見分けられる）。既定の偽では、これまでどおり除く |
 | `FileAt`（項目 `tip`） | `adapters/github_merge.py` | 変更 | `tip: Optional[str] = None` を足す。`branch_file_with` と送信の直前の確かめの照会で、ブランチの `target { oid }` も読む | 設定を読んだ時点のマージ先のブランチの先端のコミット ID を持つ。履歴がこのコミットまでつながるかの照合に使う |
-| `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の中で確かめたマージ先の先端のコミット ID と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`） |
+| `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の先端と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`）。履歴の先端（`tip`）は、ID が `last_id` の項目の更新後のコミット（`after`）である。`tip` と `last_id` は必ず同じ更新の項目を指す。設定を最初に読んだ時点の先端（`FileAt.tip`）とは別の値で、履歴に `FileAt.tip` より新しい更新があれば、その更新の `after` になる |
 | `effective_commits` | 同上 | 新設 | `effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]` | ブランチの更新（`GitHub.branch_activity` の新しい順の各項目）から、起点の時点でブランチが指していたコミットと、それ以後にブランチが指した各コミットを古い順に返し、読んだ最も新しい項目の ID と、起点の項目を添える。起点は `since` が真を返す最初の項目。特定できなければ None |
 | `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。読めなければ None |
 | `Since` | 同上 | 新設 | `class Since(NamedTuple)`: `texts: list[Optional[str]]`、`commits: list[str]`、`tip: str`、`last_id: int` | 送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）と、本文をまだ読んでいないコミット（`commits`）と、読んだ履歴の最も新しい更新後のコミット（`tip`）と項目の ID を持つ。本文は読まない（送信の直前の確かめの照会に並べて読む） |
@@ -211,7 +211,7 @@ plugins/ndf/
   - 事前条件: `updates` は新しい順。`tip` は判定に使ったマージ先のコミット ID（設定を読んだ時点の先端 `FileAt.tip`）
   - 事後条件: 新しい順に、起点の項目（`since` が真を返す最初の項目）に当たるまで読む。当たったら読むのをやめる
     - 起点の項目に当たらないまま一覧が終われば None。空の応答もこれに当たる。保存期間の外などで、起点まで遡れたと確かめられないためである
-    - 隣り合う項目で、新しい側の `before` と古い側の `after` が違えば None（履歴に抜けがある）
+    - 隣り合う項目で、新しい側の `before` と古い側の `after` が違えば、その時点で読むのをやめて None（履歴に抜けがある。後のページは取得しない）
     - 読んだ項目の `after`（起点の項目を含む）のどれも `tip` でなければ None。マージ先を読んだ時点と Activity API が返した時点が違い、判定に使ったコミットまで履歴がつながると確かめられないためである。`tip` より新しい項目は版に含める（版が増えると承認を求める側へしか倒れない）
     - 起点より新しい項目が無ければ、空の並びを返す（起点から後にブランチは動いていない）。空の並びを返すのは、起点の項目を確かめられたときだけである
     - 起点より新しい項目があれば、起点の項目の `after`（起点の時点の先端）と、より新しい各項目の `after` を古い順に返す
@@ -221,7 +221,8 @@ plugins/ndf/
   - 事後条件: 戻り値の長さは `commits` と同じ。ファイルが無いコミットは None
   - 副作用: GraphQL の照会 1 回。重なるコミットは 1 回だけ選ぶ
 - `config_versions`
-  - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` か `files_at` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から `Versions(files_at(commits, PROJECT_FILE), tip, last_id)` を返す。`commits` が空なら本文を照会せず `Versions([], tip, last_id)` を返す
+  - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` か `files_at` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。引数の `tip`（設定を最初に読んだ時点の先端 `FileAt.tip`）は、履歴がそこまでつながるかの照合にだけ使い、戻り値には入れない
+  - 事後条件: ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から、履歴の先端 `head` を決めて `Versions(files_at(commits, PROJECT_FILE), head, last_id)` を返す。`head` は ID が `last_id` の項目の `after` で、`commits` が空でなければその末尾、空なら起点の項目の `after` である。`commits` が空なら本文を照会せず `Versions([], head, last_id)` を返す。引数の `tip` を入れないのは、設定を最初に読んだ後に別の PR がマージされ、その更新も履歴で確かめた場合に、`last_id` と `tip` が別々の更新を指さないようにするためである。別々の更新を指すと、送信の直前に差分が無い経路（`versions_since` が `held.tip` を返す）で、確かめの照会の先端と古い先端を比べて、確かめ済みの更新なのに `TARGET_MOVED` で止まる
 - `versions_since`
   - 事後条件: 起点の条件を「ID が `held.last_id` の項目、または時刻が `created_at` より前の項目」にして、`effective_commits` を 1 回だけ呼ぶ。新しい順に読むので、前回の確認位置がまだ一覧にあれば、先にそれに当たる。コミットではなく更新の項目そのもので照らすのは、先端が A → B → A と動いたときに、最後の A への更新を前回の確認位置と取り違えないためである
   - 事後条件: `effective_commits` の `tip` には、読んだ最も新しい項目の `after` を渡す（履歴の中の照合だけを行う）。読んだ履歴がマージ先の今の先端までつながるかは、呼び手が送信の直前の確かめの応答の先端と `Since.tip` を比べて確かめる（`_Rejudge.__call__`）。先端を先に読むと、その照会と送信の直前の確かめの照会が別に要るためである
@@ -262,7 +263,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `effective_commits` | 作成後の更新 2 件と作成前の更新 1 件から、作成時のコミットと更新後の 2 つを古い順に返す。設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward で入った履歴でも、作成時のコミット（旧設定）を返す | 作成前の項目があり、その `after` が `tip` で、作成後の更新が無ければ空の並び。作成前の項目に当たったら次のページを読まない。`tip` より新しい更新は版に含める | 空の応答は None（空の並びにしない）。隣り合う項目の `before` と `after` が違えば None。作成前の項目に当たらないまま一覧が終われば None。読んだどの `after` も `tip` でなければ None |
 | `versions_since` | 前回読んだ最も新しい項目の後の更新 1 件だけを読み、`held.texts` とその更新後のコミットを返す。設定の本文は照会しない | 前回の後に更新が無ければ `commits` は空。前回の後に先端が A → B → A と動いたら、`commits` に B と A の両方を返す（最後の A への更新を起点と取り違えない）。前回の項目が一覧から消えていれば、同じ読み取りで作成時刻まで遡ったコミットを全件として返し（`texts` は空）、`branch_activity` を 2 回目に呼ばない | 抜けがあれば、そこで None を返し、`config_versions` を呼ばない |
 | `GitHub.files_at` | 3 つのコミットの本文を渡した順に返す | 同じコミットを 2 回渡しても照会では 1 回選ぶ。ファイルの無いコミットは None | 照会の失敗は `GitHubError` |
-| `config_versions` | 特定したコミットの本文を返す | `created_at` か `tip` が空なら照会せず None。作成後の更新が無ければ `files_at` を呼ばず本文の空の並び | `branch_activity` が `GitHubError` なら None。`effective_commits` が None なら None |
+| `config_versions` | 特定したコミットの本文を返す。設定を最初に読んだ先端より新しい更新が履歴にあれば、`Versions.tip` はその最も新しい更新の `after` で、`last_id` と同じ項目を指す | `created_at` か `tip` が空なら照会せず None。作成後の更新が無ければ `files_at` を呼ばず本文の空の並びで、`Versions.tip` は起点の項目の `after` | `branch_activity` が `GitHubError` なら None。`effective_commits` が None なら None |
 
 ## `ndf ci merge`（`ci_cli.py`・`github_merge.py`）
 
@@ -330,6 +331,22 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | 送信の直前（通常のマージ・マージキューのマージ先へのキューの追加） | 初めの判定の後の更新履歴を 1 ページあたり 1 回（多くは 1 回、最大 `github.list-pages` 回）。設定の本文は既存の確かめの照会に並べるので 0 回 | 無し |
 | 送信の直前（`strict` の早送り） | 同上。設定の本文は既存の読み直しの照会（`read_pair_of`）に並べるので 0 回 | 無し |
 | 承認を省かない送信（工程の PR・`unknown`・`manual`・`not_production`） | 0 回 | 無し |
+
+初めの判定で履歴を判定に使えないとき（見分けが `UNDECIDED` になるとき）の照会は、読めなくなった理由で次のように分かれる。この表は、上の表の「初めの判定」の行のうち最悪の場合を分けたものである。
+
+| 履歴を判定に使えない理由 | 初めの判定で払う Activity API の照会 | 送信の直前 |
+| --- | --- | --- |
+| 最初のページの取得が失敗する（通信・権限） | 1 回 | 履歴を読まない（`held.versions` が None なので `before_verify` は照会しない） |
+| 履歴に抜けがある | 抜けを見つけたページまで（`effective_commits` は抜けを見つけた時点で None を返し、後のページを取得しない） | 同上 |
+| PR の作成時刻より前の更新に当たらないまま一覧が終わる・ページの上限に達する | 最大 `github.list-pages` 回（最悪の場合） | 同上 |
+
+最悪の場合は、PR を開いてからマージ先の更新がページの上限を超えるほど多いか、保存期間を過ぎて作成時刻まで遡れない PR である。この場合、マージを試みるたびに Activity API を最大 `github.list-pages` 回払い、結果は承認を省く（`UNDECIDED`）。費用を抑える案を次のとおり比べた（MVV バージョン 11 の Value 2）。
+
+| 案 | 判定に使えない履歴の照会 | 判定への影響 | 採否 |
+| --- | --- | --- | --- |
+| 上限まで読み、判定に使えなければ送信の直前は読まない | 初めの判定で最大 `github.list-pages` 回、送信の直前は 0 回 | 上限の内で作成時刻まで遡れる PR は、古い設定の版まで照らせる | 採る。同じ試行の中では読んだ結果を使い回し、送信の直前に読み直さない |
+| 履歴の読み取りに `github.list-pages` より小さい専用の上限を設ける | 専用の上限まで | 上限を超える PR が `UNDECIDED` になり、書式を変える前に工程が開いた版上げの PR を工程の外として通す範囲が広がる | 採らない。費用は減るが、古い版で工程の PR と決まるはずの PR を承認なしで通す範囲が広がり、決定 1 の目的に反する |
+| 判定に使えなかった結果を PR ごとに保存し、次の試行で読み直さない | 2 回目以降の試行は 0 回 | 保存した後に履歴が読めるようになっても（一時的な失敗が直っても）判定に使えない。保存先と消す時点が要る | 採らない。読めない理由の多くは一時的な失敗で、次の試行で読み直す方が判定に使える。保存先を足すと、端末ごとに結果が分かれる（Value 3） |
 
 工程の外の PR は、これまで証跡を探して見つからず、`--production-gate` の形で止まっていた。承認を得た後の打ち直しでも、同じ証跡の探索がもう 1 回あった。この設計では、承認を省くことで、その止まりと打ち直しの 2 回目の照会も無くなる。
 
@@ -408,7 +425,7 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4）。merge queue のマージ先でも、キューの検査の構成によらず承認を省いてキューへ足す | 短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | head が `sprint/`・`design/` で始まる PR、リリースブランチの書式に合う版上げの PR（例: `release/v11.2.2`）、設定のベースブランチ（`branches.base`）を head に持つ PR は、証跡が無ければ `--production-gate` の形で終える（受け入れ条件 5）。`unknown` のときは、証跡なしでマージへ進める（受け入れ条件 3）。履歴を読めないときは、今の設定で head が工程の名前に合うかで 2 つに分けて確かめる。合わない PR（例: `fix/typo`）は、証跡なしでマージへ進める（受け入れ条件 3）。合う PR（例: `sprint/5133-x`、今の書式に合う版上げの PR）は、履歴を読めなくても、証跡が無ければ `--production-gate` の形で終える（受け入れ条件 3 の例外 2）。`--approved-config` で承認した後にマージ先の設定が `manual` へ変わった PR は、`approval_stale` で止まる（照らし合わせを判定の値で飛ばさない） |
-| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば、証跡を探さずに `TARGET_MOVED` で止まる。承認を省いた経路で `__call__` が足す見分けは照会しない（`_approval` を呼ばない） | 初めに承認を省いた PR は、待つ間に書式が head に合う形へ変われば `TARGET_MOVED` で止まる。待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `TARGET_MOVED` で止まる。初めに証跡を確かめた PR は、これまでどおり `_REJUDGED` で止まる。初めの判定が `manual` で証跡を探さなかった PR は、待つ間に設定が `automatic` へ変わると、証跡を探さず（`_approval` を呼ばず）に `TARGET_MOVED` で止まる。承認に結び付いたマージは、承認を省く経路でも、初めの判定の後に回答が取り消されていれば `approval_stale` で止まる（`hub.comments` と `bound_void_detail` を呼ぶ） | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めず、読み直した設定でも head が工程の名前に合わなければ、承認を求めずに送る。初めの判定では工程の外で、送信の直前には読み直した設定で head が工程の名前に合い、送信の直前の履歴の読み取りだけが失敗したときは、証跡を探さずに `TARGET_MOVED` で止まる（受け入れ条件 3 の例外 2） |
+| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。初めの判定で設定を読んだ後に別の PR がマージされ、その更新も初めの判定の履歴で確かめていれば、送信の直前に差分が無くても `TARGET_MOVED` にせずに送る（`Versions.tip` が最も新しい更新の `after` であること）。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば、証跡を探さずに `TARGET_MOVED` で止まる。承認を省いた経路で `__call__` が足す見分けは照会しない（`_approval` を呼ばない） | 初めに承認を省いた PR は、待つ間に書式が head に合う形へ変われば `TARGET_MOVED` で止まる。待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `TARGET_MOVED` で止まる。初めに証跡を確かめた PR は、これまでどおり `_REJUDGED` で止まる。初めの判定が `manual` で証跡を探さなかった PR は、待つ間に設定が `automatic` へ変わると、証跡を探さず（`_approval` を呼ばず）に `TARGET_MOVED` で止まる。承認に結び付いたマージは、承認を省く経路でも、初めの判定の後に回答が取り消されていれば `approval_stale` で止まる（`hub.comments` と `bound_void_detail` を呼ぶ） | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めず、読み直した設定でも head が工程の名前に合わなければ、承認を求めずに送る。初めの判定では工程の外で、送信の直前には読み直した設定で head が工程の名前に合い、送信の直前の履歴の読み取りだけが失敗したときは、証跡を探さずに `TARGET_MOVED` で止まる（受け入れ条件 3 の例外 2） |
 | `_Rejudge.before_verify`・`verify` | 承認を省く送信では、確かめの照会の前に履歴の差分を 1 回読み、差分のコミットの本文を確かめの照会に並べて読む。確かめの照会は 1 回だけ打つ | 承認を省かない送信では、履歴を読まず、確かめの照会に本文を並べない。マージキューのマージ先で確かめの照会を 2 回打つときも、履歴は 1 回だけ読む | 履歴を読んだ後、確かめの照会までにマージ先が更新されれば、送らずに `TARGET_MOVED`。確かめの照会で PR のマージ先が変わっていれば、これまでどおり送らずに `TARGET_MOVED` |
 | `_head_target` | 同じリポジトリの開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる。同じリポジトリとフォークに同じ名前のブランチの PR が 1 件ずつあれば止まる。フォークの PR だけが 1 件なら止まる。止まるときの案内が `--repo <所有者>/<リポジトリ> --pr <番号>` の形で、URL を `--pr` に渡す例を示さない |
 | `ci_plan.method_check` | `--method` が設定の `merge.commit` と同じなら早送りへ進む | `--method` が無ければこれまでどおり `merge.commit` で早送りする | 規則の無い `strict` で `--method` が `merge.commit` と違えば `refused` で止まり、早送りしない |
@@ -454,15 +471,16 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 | --- | --- |
 | `host` が `github.com` でない、または `GH_HOST` が `github.com` 以外 | `ndf ci merge` は `github.com` の PR だけを扱うこと、マージ先のホスト、そのホストの画面か承認を得た手順でマージすること。コマンドは示さない |
 | `call.unsupported` が空でない | 表せない指定の名前と、`ndf ci merge` ではその操作を同じ条件で行えないこと、マージしたいならその指定を外して打ち直すこと。コマンドは示さない（設計文書の決定 2。`--disable-auto` をマージへ置き換えないため） |
-| `call.match_head` があり、`git_parse.SHORT_SHA` に合わない（小文字にして照らす） | 確かめたコミットの SHA を `--match-head-commit` に書いて打ち直すこと。コマンドは示さない |
+| `call.match_head` があり、40 桁の 16 進（小文字にして照らす）でない | 確かめたコミットの完全な SHA（40 桁）を `--match-head-commit` に書いて打ち直すこと。コマンドは示さない。GitHub CLI は `--match-head-commit` の値を、期待する head の OID としてそのまま GitHub へ送る（[GitHub CLI のマージ要求](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/merge/merge.go#L265-L275)）。短い値は完全な OID と一致しないので、元の呼び出しはマージされない。`ndf ci merge` の `--match-head-commit` は短い値を前方一致で照らし、照らした時点の head の完全な SHA でマージする。短い値をそのまま案内に写すと、元の呼び出しの条件が前方一致の条件に変わり、実行した時点の head がマージされるため、短い値は引き継がない |
 | `call.target` があり、その値が `_LITERAL_TARGET` に合わない。または、`repo` が `_LITERAL_REPO` に合わない | PR の番号か URL を、変数・ブレース・ワイルドカードを使わずに書いて打ち直すこと。コマンドは示さない（設計文書の決定 2）。hook の語は展開する前の文字列で、元の引用の状態も残らないので、`$`・`` ` ``・`{`・`}`・`*`・`?`・`[`・`~` などを含む値は、元のシェルで別の値か複数の対象に展開されたかを確かめられない。別のリポジトリを明示した呼び出しも止めるので、`$REPO` のようなマージ先もこの行に来る。`call.target` が無く、`repo` が合う呼び出しはこの行に当たらず、後の行へ進む |
 | `call.target` が無い（`-R`・`--repo` の有無によらない） | PR の番号か URL を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI は対象を省いた呼び出しで、作業中のブランチの名前ではなく、ブランチの設定が追跡する PR を対象にするので、名前で `--pr-head` を組み立てると別の PR をマージしうる（設計文書の決定 2）。`-R`・`--repo` を付けた呼び出しは、GitHub CLI が引数の誤り（`argument required when using the --repo flag`）で拒み、元の呼び出しは何もマージしない |
 | `call.repo` が無い（PR の URL・`-R`・`--repo`・`GH_REPO` のどれも無い） | マージ先を書いていないので、PR の URL か、`-R <所有者>/<リポジトリ>` と番号（またはブランチ名）を付けて打ち直すこと。コマンドは示さない。GitHub CLI が使う既定のリポジトリは、リモートの URL のほか `remote.<名前>.gh-resolved` と Git の URL の書き換えでも変わり、hook はそれが作業ディレクトリのリモート `repo` と同じだと確かめられないため（設計文書の決定 2） |
+| `call.method` が無い | マージの方式を選び、`--merge`・`--squash`・`--rebase` のどれかを付けて `gh pr merge` を打ち直すこと。コマンドは示さない。GitHub CLI は merge queue を使わないマージ先で方式が無いと、対話できる端末では方式を尋ね、対話できない端末ではエラーで終える。`--method` の無い `ndf ci merge` はマージ先で許された方式の先頭で黙ってマージするので、元の操作と同じにならない（設計文書の決定 2）。hook はマージ先が merge queue を使うかを確かめられないので、merge queue の有無によらずこの行に当てる |
 | `call.target` が番号か、PR の URL | `ndf ci merge --repo <repo> --pr <番号>` |
 | `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
 | `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
 
-コマンドを示す行では、`call.match_head` があれば `--match-head-commit <値>` を同じ値で付け、`call.method` があれば `--method <方式>` を同じ方式で付ける。コマンドの各引数（`repo`・番号・ブランチ名・SHA・方式）は `shlex.quote` で引用し、シェルの引数 1 つとして組み立てる。引用は出力を安全にするためで、上の `_LITERAL_TARGET`・`_LITERAL_REPO` の確かめの代わりにはしない。`_guide` を呼ぶのは、`_judge` が止めるとき（作業ツリーの設定が `automatic` のときと、`call.repo` が作業ディレクトリのリポジトリと同じだと確かめられないとき）だけである。マージ先 `repo` は、`call.repo` があればその値、無ければ作業ディレクトリのリモートで決まっており、決められない場合は無い。
+コマンドを示す行では、`call.method` を `--method <方式>` に同じ方式で必ず付ける（方式が無い呼び出しは上の行で止まり、ここへ来ない）。`call.match_head` があれば `--match-head-commit <値>` を付ける（値の扱いは上の `call.match_head` の行）。コマンドの各引数（`repo`・番号・ブランチ名・SHA・方式）は `shlex.quote` で引用し、シェルの引数 1 つとして組み立てる。引用は出力を安全にするためで、上の `_LITERAL_TARGET`・`_LITERAL_REPO` の確かめの代わりにはしない。`_guide` を呼ぶのは、`_judge` が止めるとき（作業ツリーの設定が `automatic` のときと、`call.repo` が作業ディレクトリのリポジトリと同じだと確かめられないとき）だけである。マージ先 `repo` は、`call.repo` があればその値、無ければ作業ディレクトリのリモートで決まっており、決められない場合は無い。
 
 `_judge` の分かれ方（設計文書の決定 5）:
 
@@ -511,6 +529,6 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge -R <作業中のリポジトリ> 5085` を止め、理由に `ndf ci merge --repo <作業中のリポジトリ> --pr 5085` を出す。PR の URL か `GH_REPO` で作業中と同じリポジトリを書いても、そのリポジトリが案内に載る。`gh pr merge -R <作業中のリポジトリ> fix/typo` は `--pr-head fix/typo` を出す（受け入れ条件 1） | 16 進の `--match-head-commit` を案内に引き継ぐ。`--squash` を `--method squash` に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない）。`fix/typo-2.x_y` のように英数字と `.`・`_`・`-`・`/` だけのブランチ名は案内に載る | 対象を省いた呼び出しは、作業中のブランチがあっても、detached でも、ブランチの設定が `refs/pull/<番号>/head` を追跡していても、コマンドを示さず PR の番号か URL を求める（受け入れ条件 1・3）。マージ先を書いていない `gh pr merge 5085`・`gh pr merge fix/typo` は、リモートが 1 つでも、`.git/config` に `gh-resolved` が無くても、コマンドを示さず URL か `-R` と番号を求める（受け入れ条件 1）。`$SHA` の `--match-head-commit`、`gh pr merge "$PR"`・`` gh pr merge `cat pr` ``・`gh pr merge fix/{a,b}`・`gh pr merge 'fix/*'`・`a'b;c` の対象、`-R "$REPO"` のマージ先、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。作業中のリポジトリと同じ `-R <自分のリポジトリ>` を付けて対象を省いた呼び出しでも、`--pr-head` を示さず対象を補うよう案内する。作業ツリーの設定を読めない（`unknown`）呼び出しと、マージ先を明示せずに cd の先を決められない・作業ディレクトリがリポジトリでない呼び出しは、止めない（受け入れ条件 3）。`-R other/repo` か別のリポジトリの PR の URL を指定した呼び出しは、作業ツリーの設定が `manual` でも止め、`--repo other/repo` を付けた案内を出す。リポジトリでないディレクトリと、cd の先を決められない呼び出しでも、`-R other/repo` を指定していれば止め、同じ案内を出す |
+| `_judge`・`_guide` | 自動で届く設定で、`gh pr merge -R <作業中のリポジトリ> --squash 5085` を止め、理由に `ndf ci merge --repo <作業中のリポジトリ> --pr 5085 --method squash` を出す。PR の URL か `GH_REPO` で作業中と同じリポジトリを書いても、そのリポジトリが案内に載る。`gh pr merge -R <作業中のリポジトリ> --merge fix/typo` は `--pr-head fix/typo --method merge` を出す（受け入れ条件 1） | 方式を書いていない `gh pr merge -R <作業中のリポジトリ> 5085` は、コマンドを示さず、方式を付けて打ち直すよう案内する（`--method` の無いコマンドを示さない）。40 桁の `--match-head-commit` を案内に引き継ぐ。`--subject fix/typo` の値を対象と取り違えない（`--subject` があるのでコマンドは示さない）。`fix/typo-2.x_y` のように英数字と `.`・`_`・`-`・`/` だけのブランチ名は案内に載る | 対象を省いた呼び出しは、作業中のブランチがあっても、detached でも、ブランチの設定が `refs/pull/<番号>/head` を追跡していても、コマンドを示さず PR の番号か URL を求める（受け入れ条件 1・3）。マージ先を書いていない `gh pr merge 5085`・`gh pr merge fix/typo` は、リモートが 1 つでも、`.git/config` に `gh-resolved` が無くても、コマンドを示さず URL か `-R` と番号を求める（受け入れ条件 1）。短い SHA（例: 7 桁）と `$SHA` の `--match-head-commit`、`gh pr merge "$PR"`・`` gh pr merge `cat pr` ``・`gh pr merge fix/{a,b}`・`gh pr merge 'fix/*'`・`a'b;c` の対象、`-R "$REPO"` のマージ先、`GH_HOST=ghe.example.com`、URL のホストが `github.com` でないときはコマンドを示さない。`--disable-auto`・`--auto`・`--admin`・`--delete-branch`・`--squash --rebase`・`--squash=false` では、コマンドを示さず指定の名前を示す。作業中のリポジトリと同じ `-R <自分のリポジトリ>` を付けて対象を省いた呼び出しでも、`--pr-head` を示さず対象を補うよう案内する。作業ツリーの設定を読めない（`unknown`）呼び出しと、マージ先を明示せずに cd の先を決められない・作業ディレクトリがリポジトリでない呼び出しは、止めない（受け入れ条件 3）。`-R other/repo` か別のリポジトリの PR の URL を指定した呼び出しは、作業ツリーの設定が `manual` でも止め、`--repo other/repo` を付けた案内を出す。リポジトリでないディレクトリと、cd の先を決められない呼び出しでも、`-R other/repo` を指定していれば止め、同じ案内を出す |
 | `check` | head によらず（`fix/typo`・`sprint/5133-x`・`release/v11.2.2`）止める。作業ツリーとリモート追跡ブランチの設定が違っても止める（受け入れ条件 2） | 届け先が手動だけの設定では止めない（受け入れ条件 6） | 証跡のマーカーを含むコメントを書く呼び出しは、これまでどおり止める（受け入れ条件 7） |
 | `host_of_url` | https・ssh・scp の形のホストを返す | ポート付きの ssh の URL | 形の違う文字列は None |
