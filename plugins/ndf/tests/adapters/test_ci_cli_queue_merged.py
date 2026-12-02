@@ -602,7 +602,8 @@ def test_5099_a_release_without_the_entry_time_does_not_offer_a_rerun(monkeypatc
     """r3-6: 外す項目の追加時刻を読めずに外さなかった停止は、`--queued-at` の無い同じコマンドを `next` に載せない（打ち直しが新しく投入し得る）。"""
     hub, bound, _ = _setup(monkeypatch, queued=True)
     found = ci_queue.released_stop(_waiting(hub, bound), "承認が有効でなくなった", ci_queue.expiry_of(github_merge.DEQUEUE_FAILED))
-    assert found["kind"] == "transient" and "next" not in found and found["outputs"]["dequeue"] == "failed"
+    assert found["status"] == "stopped" and found["cause"]["kind"] == "transient"
+    assert "next" not in found and found["outputs"]["dequeue"] == "failed"
     assert "キューの画面" in found["cause"]["detail"]
 
 
