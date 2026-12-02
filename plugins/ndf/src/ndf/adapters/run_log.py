@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Optional
 
 from ndf import identity
+from ndf.adapters import secret_lines
 from ndf.contracts import causes, facts, limits, result
 from ndf.values import CLAUDE_COST_KEY
 
@@ -39,6 +40,8 @@ RUNS_DIR = "runs"
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY", re.IGNORECASE)
 SECRET_MIN = 8
 MASK = "[REDACTED]"
+_KEY_BEGIN = re.compile(r"-----BEGIN[^\n]*PRIVATE KEY")
+_KEY_END = re.compile(r"-----END[^\n]*PRIVATE KEY")
 # 環境変数に無い秘密も、トークンの形で伏せる（I5）。規則は plugins/ndf/scripts/lib/secret_redact.py の _PATTERNS と同じ
 # （ndf-next は ndf のスクリプトを読み込めないため写す）
 SECRET_SHAPES = (
@@ -161,6 +164,30 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return _mask(bytes(value).decode("utf-8", errors="replace"), secrets)
     return _mask(value if isinstance(value, str) else str(value), secrets)
+
+
+def redact_output(text: str) -> str:
+    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
+
+    cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    inside = False
+    for line in lines:
+        begin = None if inside else _KEY_BEGIN.search(line)
+        if begin is not None:
+            inside = not _KEY_END.search(line[begin.end() :])
+            out.append(secret_lines.MASK)
+            continue
+        if inside:
+            if _KEY_END.search(line):
+                inside = False
+            out.append(secret_lines.MASK)
+            continue
+        out.append(line)
+    masked = str(redact("\n".join(out)))
+    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
 def _string_slots(value: Any) -> list[tuple[Any, Any]]:

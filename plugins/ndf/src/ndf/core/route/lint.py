@@ -10,7 +10,9 @@
   新しいものから `keep_runs()` 個、`ok` の回にはその回のほかを消す。
 - `ok` の回は合格の記録（`passed.json`: 木の id・上限・suite の並びと回のディレクトリ）を残す。作業場所に未コミットの変更が無く、
   キーが同じなら、suite を打たずに合格の回の結果を使う（決定 8）。
-- SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に止める。
+- SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に、
+  ホスト・起動の識別値・PID の名前空間・組の先頭の起動時刻が記録と合うときだけ止める。
+- suite の出力・コマンドは、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録はコマンドのハッシュを持つ。
 
 結果 JSON を標準出力へ 1 行で出す。
 """
@@ -18,10 +20,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -32,6 +36,7 @@ from typing import Any, Optional
 
 from ndf import cli, process_group
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
@@ -49,6 +54,8 @@ RESULT_COPY = "lint.json"
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
+# 組の先頭のプロセスを確かめる値（ホスト・起動の識別値・PID の名前空間・起動時刻）。確かめられなければ None
+Identify = Callable[[int], Optional[dict[str, str]]]
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,8 @@ class Ran:
     capped: bool = False
     retried: bool = False
     first_seconds: float = 0.0
+    # 初回に suite の上限で時間切れになったが、ステップ全体の期限までに時間が残らず打ち直せなかった
+    unretried: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,7 +94,7 @@ class Session:
 
 @dataclass(frozen=True)
 class Key:
-    """記録と比べるキー: 木の id・上限の秒・suite の名前とコマンドの並び。"""
+    """記録と比べるキー: 木の id・上限の秒・suite の名前とコマンドのハッシュの並び。"""
 
     tree: str
     timeout: float
@@ -167,11 +176,16 @@ def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[st
         return None
 
 
+def command_digest(command: str) -> str:
+    """記録へ書くコマンドの代わりの SHA-256（コマンドに認証情報が入っていても記録に残さない）。"""
+    return hashlib.sha256(command.encode("utf-8")).hexdigest()
+
+
 def stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float) -> Optional[Key]:
     """記録と比べるキー。`tree` が None なら None。"""
     if tree is None:
         return None
-    return Key(tree, float(timeout), tuple((s.name, s.command) for s in suites))
+    return Key(tree, float(timeout), tuple((s.name, command_digest(s.command)) for s in suites))
 
 
 def _load_mapping(path: Path) -> Optional[Mapping[str, Any]]:
@@ -214,9 +228,9 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional
         return None
     by_name = {i.get("suite"): i for i in items if isinstance(i, Mapping)}
     for name, _ in key.suites:
-        item = by_name.get(name)
         if name in advisory:
             continue
+        item = by_name.get(name)
         if item is None or not (item.get("passed") is True or item.get("skipped_by") == "not_found"):
             return None
     failed = tuple(str(i["suite"]) for i in by_name.values() if i.get("suite") in dict(key.suites) and _failed_in(i))
@@ -252,11 +266,11 @@ def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *
     try:
         done = box.runner(suite.command, box.cwd, timeout, suites=box.declared)
     except subprocess.TimeoutExpired as exc:
-        out = _decoded(exc.stdout) + _decoded(exc.stderr)
+        out = redact_output(_decoded(exc.stdout) + _decoded(exc.stderr))
         _write_log(log, f"{out}上限 {timeout:g} 秒を超えた\n", append)
         return replace(base, timed_out=True, limit=timeout, seconds=box.clock() - started)
     seconds = box.clock() - started
-    _write_log(log, _decoded(done.stdout) + _decoded(done.stderr), append)
+    _write_log(log, redact_output(_decoded(done.stdout) + _decoded(done.stderr)), append)
     code = done.returncode
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)
@@ -283,6 +297,7 @@ def run_lint_suites(
 
     `deadline`（`box.clock` の時刻）までの残りが無い止める suite は打たず、返さない。打たなかった止めない suite は
     `skipped_by: budget` の件にする。残りが上限より短ければ上限を残りに縮め（`capped`）、その上限を超えた suite は打ち直さない。
+    suite の上限で時間切れになり、打ち直す時に残りが無かった suite は `unretried` にする。
     """
     numbered = list(enumerate(suites, 1))
     hard = [(i, s) for i, s in numbered if s.name not in advisory]
@@ -296,8 +311,7 @@ def run_lint_suites(
         if first is None or not first.timed_out or first.capped:
             continue
         again = _attempt(i, s, box, timeout, deadline, advisory=False, append=True)
-        if again is not None:
-            done[i] = replace(again, retried=True, first_seconds=first.seconds)
+        done[i] = replace(first, unretried=True) if again is None else replace(again, retried=True, first_seconds=first.seconds)
     for i, s in numbered:
         if s.name in advisory:
             done[i] = _attempt(i, s, box, timeout, deadline, advisory=True) or _unrun_advisory(s)
@@ -311,7 +325,7 @@ def _unrun_advisory(suite: scoped.LintSuite) -> Ran:
 
 
 def _lint_item(r: Ran) -> dict[str, Any]:
-    item: dict[str, Any] = {"kind": "lint_run", "suite": r.suite, "command": r.command}
+    item: dict[str, Any] = {"kind": "lint_run", "suite": r.suite, "command": redact_output(r.command)}
     if r.skipped:
         item.update(skipped=True, skipped_by=r.skipped_by, reason=r.reason)
     else:
@@ -357,6 +371,7 @@ def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *
         "skipped_suites": _names_where(ran, lambda r: r.skipped),
         "advisory_failed_suites": soft_bad,
         "unrun_suites": list(unrun),
+        "unretried_suites": _names_where(over, lambda r: r.unretried),
         "seconds": round(seconds, 3),
         "reused": False,
     }
@@ -365,8 +380,11 @@ def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *
     if over or unrun:
         metrics[local_tests.FAILED_TESTS_KEY] = []
         names = ", ".join([*(r.suite for r in over), *unrun])
-        if unrun or any(r.capped for r in over):
-            why = f"ステップ全体の上限（{steps.RUN_STEP_LIMIT}）に当たった。時間切れか打たなかった suite: {names}"
+        if unrun or any(r.capped or r.unretried for r in over):
+            why = (
+                f"ステップ全体の上限（{steps.RUN_STEP_LIMIT}）に当たった。時間切れ・打ち直せなかった・打たなかった suite: {names}。"
+                "検査の数か所要時間を見直す"
+            )
         else:
             why = f"suite の上限 {timeout:g} 秒を打ち直しても超えた: {names}。test.lint_suite_seconds で上限を上げられる"
         tail = f"。落ちた suite: {', '.join(failed)}" if failed else ""
@@ -393,58 +411,119 @@ def _running_file(log_dir: Path) -> Path:
     return log_dir / RUNNING_FILE
 
 
-@contextmanager
-def stop_on_sigterm(log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg) -> Iterator[Callable[[subprocess.Popen], None]]:
-    """囲んだ間だけ、SIGTERM を受けたら動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる。
+def _proc_text(path: str) -> Optional[str]:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: 読めなければ確かめられないとして扱う
+        return None
 
-    返す関数は `slots.run_command` の `on_start` へ渡し、起動した組の番号を `running.json` へ書く（suite が終わったら呼び手が消す）。
-    プランを実行する側は SIGTERM の 3 秒後に SIGKILL するので、`run_command` の 10 秒の猶予は待たない。
+
+def _start_ticks(pid: int) -> Optional[str]:
+    """`/proc/<pid>/stat` の起動時刻（22 番目の欄。起動からの clock tick）。読めなければ None。"""
+    stat = _proc_text(f"/proc/{pid}/stat")
+    if stat is None or ")" not in stat:
+        return None
+    fields = stat.rsplit(")", 1)[1].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def process_identity(pid: int) -> Optional[dict[str, str]]:
+    """プロセス `pid` を同じものと確かめる値: ホスト名・起動の識別値（boot_id）・PID の名前空間・起動時刻。1 つでも読めなければ None。"""
+    try:
+        namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:  # noqa: NDF401 ファイル: 名前空間を読めない環境では確かめられない
+        return None
+    boot_id, start = _proc_text("/proc/sys/kernel/random/boot_id"), _start_ticks(pid)
+    if not boot_id or not start:
+        return None
+    return {"host": socket.gethostname(), "boot_id": boot_id, "pid_ns": namespace, "start": start}
+
+
+class Guard:
+    """SIGTERM を受けたら、動いている suite の組へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる見張り。
+
+    `track` は `slots.run_command` の `on_start` へ渡し、組の番号と確かめる値を `running.json` へ書く。起動の途中（`spawning`
+    の間で、まだ組を知らない時）に受けた SIGTERM は、`track` が組を知った直後に組を止めて終わる（起動した suite を残さない）。
     """
-    current: list[int] = []
 
-    def track(proc: subprocess.Popen) -> None:
-        current[:] = [proc.pid]  # suite は自分のセッションで起動するので、組の番号は pid と同じ
-        _running_file(log_dir).write_text(json.dumps({"pgid": proc.pid, "command": str(proc.args)}) + "\n", encoding="utf-8")
+    def __init__(self, log_dir: Path, kill: Callable[[int, int], None], identify: Identify) -> None:
+        self.log_dir, self.kill, self.identify = log_dir, kill, identify
+        self.pgid: Optional[int] = None
+        self.spawning = False
+        self.pending: Optional[int] = None
 
-    def on_term(signum: int, _frame: object) -> None:
-        for pgid in current:
+    def track(self, proc: subprocess.Popen) -> None:
+        self.pgid = proc.pid  # suite は自分のセッションで起動するので、組の番号は pid と同じ
+        if self.pending is not None:
+            self._exit(self.pending)
+        body = {"pgid": proc.pid, "group_owner": self.identify(proc.pid)}
+        _running_file(self.log_dir).write_text(json.dumps(body) + "\n", encoding="utf-8")
+
+    def on_term(self, signum: int, _frame: object) -> None:
+        if self.pgid is None and self.spawning:
+            self.pending = signum  # 起動の途中。組の番号を受けたら止める
+            return
+        self._exit(signum)
+
+    def _exit(self, signum: int) -> None:
+        if self.pgid is not None:
             try:
-                kill(pgid, signal.SIGKILL)
+                self.kill(self.pgid, signal.SIGKILL)
             except OSError:  # noqa: S110 外部コマンド: 組が既に無ければ送る先が無い
                 pass
         raise SystemExit(128 + signum)
 
+
+@contextmanager
+def stop_on_sigterm(
+    log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg, identify: Identify = process_identity
+) -> Iterator[Guard]:
+    """囲んだ間だけ、SIGTERM を `Guard` で受ける。
+
+    プランを実行する側は SIGTERM の 3 秒後に SIGKILL するので、`run_command` の 10 秒の猶予は待たない。
+    """
+    guard = Guard(log_dir, kill, identify)
     try:
-        previous = signal.signal(signal.SIGTERM, on_term)
+        previous = signal.signal(signal.SIGTERM, guard.on_term)
     except ValueError:  # 主スレッド以外はハンドラを置けない
         previous = None
     try:
-        yield track
+        yield guard
     finally:
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
 
 
-def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None) -> None:
-    """前の回が残した `running.json` の組が生きていれば止めてからファイルを消す。`stop` を省けば `process_group.stop_detached_group`。"""
+def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None, identify: Identify = process_identity) -> None:
+    """前の回が残した `running.json` の組を、前の回が起動した組と確かめられたときだけ止めてからファイルを消す。
+
+    組の番号はホスト・PID の名前空間をまたいで一意でなく、使い回されもする。記録したホスト・起動の識別値・PID の名前空間・
+    組の先頭の起動時刻が今のものと同じときだけ止める（別のジョブを止めない）。`stop` を省けば `process_group.stop_detached_group`。
+    """
     found = _load_mapping(_running_file(log_dir))
     pgid = found.get("pgid") if found is not None else None
-    if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1:
-        if stop is None:
-            process_group.stop_detached_group(pgid)
-        else:
-            stop(pgid)
+    recorded = found.get("group_owner") if found is not None else None
+    if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1 and isinstance(recorded, Mapping) and recorded:
+        if identify(pgid) == dict(recorded):
+            if stop is None:
+                process_group.stop_detached_group(pgid)
+            else:
+                stop(pgid)
     _running_file(log_dir).unlink(missing_ok=True)
 
 
-def _with_tracking(runner: Runner, track: Callable[[subprocess.Popen], None], log_dir: Path) -> Runner:
-    """suite の起動を `track` へ知らせ、終わったら `running.json` を消す `Runner`。"""
+def _with_tracking(runner: Runner, guard: Guard, log_dir: Path) -> Runner:
+    """suite の起動を `guard` へ知らせ、上限をスロットの待ちから数え、終わったら `running.json` を消す `Runner`。"""
 
     def run(command: str, cwd: Path, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        guard.pgid, guard.spawning = None, True
         try:
-            return runner(command, cwd, timeout, on_start=track, **kwargs)
+            return runner(command, cwd, timeout, launch=slots.Launch(on_start=guard.track, count_wait=True), **kwargs)
         finally:
+            guard.pgid, guard.spawning = None, False
             _running_file(log_dir).unlink(missing_ok=True)
+            if guard.pending is not None:
+                raise SystemExit(128 + guard.pending)  # 起動の前（スロットの待ち）に受けた SIGTERM
 
     return run
 
@@ -455,47 +534,70 @@ def _save_result(path: str, found: Mapping[str, Any]) -> None:
     out.write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], runner: Runner, clock: Callable[[], float], probe: Probe) -> int:
+def _names_twice(suites: Sequence[scoped.LintSuite]) -> list[str]:
+    """2 つ以上の suite に付いた名前（設定の順）。止めない suite の指定と合格の記録の読み出しは名前で引くので、重なれば区別できない。"""
+    seen: set[str] = set()
+    twice: list[str] = []
+    for s in suites:
+        if s.name in seen and s.name not in twice:
+            twice.append(s.name)
+        seen.add(s.name)
+    return twice
+
+
+def _emit_lint(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path) -> int:
+    """`ok` の結果は同じ原因の記録を消してから `--result` へ書いて出す（後処理に失敗した回を合格として読ませない）。"""
+    if found.get("status") == "ok":
+        clear_causes(causes_log)
+    _save_result(a.result, found)
+    return result.emit(found)
+
+
+@dataclass(frozen=True)
+class Tools:
+    """`_lint` が使う起動・時計・木の照会の関数と、期限を数え始めた時刻（`clock` の時刻）。"""
+
+    runner: Runner
+    clock: Callable[[], float]
+    probe: Probe
+    start: float
+
+
+def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: Tools) -> int:
+    runner, clock, start = tools.runner, tools.clock, tools.start
     test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
     suites = scoped.lint_suites(test)
     causes_log = Path(a.causes_log)
-    if not suites:
-        found = result.result(TOOL, OK, "静的解析の suite が無い", metrics={"runs": 0})
-        clear_causes(causes_log)
-        _save_result(a.result, found)
-        return result.emit(found)
     log_dir = Path(a.log_dir)
-    stop_leftover(log_dir)
+    stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
+    twice = _names_twice(suites)
+    if twice:
+        return _emit_lint(a, result.stopped(TOOL, "invalid", f"静的解析の suite の名前が重なっている: {', '.join(twice)}"), causes_log)
+    if not suites:
+        return _emit_lint(a, result.result(TOOL, OK, "静的解析の suite が無い", metrics={"runs": 0}), causes_log)
     advisory = means.lint_advisory_suites(project)
     timeout = means.lint_suite_limit(project)
-    key = stamp_of(probe(cwd), suites, timeout)
+    key = stamp_of(tools.probe(cwd), suites, timeout)
     reused = passed_before(log_dir, key, advisory) if key is not None else None
     if key is not None and reused is not None:
-        found = reused_result(reused, key)
-        clear_causes(causes_log)
-        _save_result(a.result, found)
         prune_runs(log_dir, [reused.run_dir], limit=None)
-        return result.emit(found)
+        return _emit_lint(a, reused_result(reused, key), causes_log)
     raw = test.get("suites")
     declared_suites = [s for s in raw if isinstance(s, Mapping)] if isinstance(raw, list) else []
     run_dir = next_run_dir(log_dir)
     prune_runs(log_dir, [run_dir, *_stamped_dir(log_dir)], limit=keep_runs())
-    start = clock()
-    with stop_on_sigterm(log_dir) as track:
-        box = Session(cwd, run_dir, declared_suites, _with_tracking(runner, track, log_dir), clock)
+    with stop_on_sigterm(log_dir) as guard:
+        box = Session(cwd, run_dir, declared_suites, _with_tracking(runner, guard, log_dir), clock)
         ran = run_lint_suites(suites, box, timeout, deadline=start + step_budget(), advisory=advisory)
     seen = {r.suite for r in ran}
     unrun = [s.name for s in suites if s.name not in advisory and s.name not in seen]
     found = verdict(ran, run_dir, timeout, clock() - start, unrun=unrun)
     ok = found["status"] == "ok"
     (run_dir / RESULT_COPY).write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
-    _save_result(a.result, found)
-    if ok:
-        clear_causes(causes_log)
     write_stamp(log_dir, key, run_dir, ok=ok)
     if ok:
         prune_runs(log_dir, [run_dir], limit=None)
-    return result.emit(found)
+    return _emit_lint(a, found, causes_log)
 
 
 def cmd_lint(
@@ -505,18 +607,37 @@ def cmd_lint(
     clock: Callable[[], float] = time.monotonic,
     probe: Probe = tree_state,
 ) -> int:
+    """期限は起動した時から数える（設定と Git の照会・残った組の停止・ログの掃除の時間も含める）。
+
+    始めに前の回の `--result` を消し、途中で止まっても前の回の結果を今回の結果として読ませない。
+    """
+    start = clock()
     cwd = Path.cwd()
     try:
+        Path(a.result).unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)
     except declared.NdfSettingsError as exc:
-        return result.emit(result.stopped(TOOL, "invalid", f"設定 {exc.path} を読めない: {exc.cause}"))
+        return _emit_stopped(a, result.stopped(TOOL, "invalid", f"設定 {exc.path} を読めない: {exc.cause}"))
+    except OSError as exc:
+        return _emit_stopped(a, _os_failure(exc))
     project = read[1] if read is not None and isinstance(read[1], Mapping) else {}
     try:
-        return _lint(a, cwd, project, runner, clock, probe)
+        return _lint(a, cwd, project, Tools(runner, clock, probe, start))
     except slots.Stopped as exc:
-        found = result.stopped(TOOL, exc.cause, exc.summary(), items=exc.retired)
-        _save_result(a.result, found)
-        return result.emit(found)
+        return _emit_stopped(a, result.stopped(TOOL, exc.cause, exc.summary(), items=exc.retired))
     except OSError as exc:
-        where = f"{exc.filename}: " if exc.filename else ""
-        return result.emit(result.stopped(TOOL, "precondition", f"{where}{exc.strerror or exc}"))
+        return _emit_stopped(a, _os_failure(exc))
+
+
+def _os_failure(exc: OSError) -> dict[str, Any]:
+    where = f"{exc.filename}: " if exc.filename else ""
+    return result.stopped(TOOL, "precondition", f"{where}{exc.strerror or exc}")
+
+
+def _emit_stopped(a: argparse.Namespace, found: Mapping[str, Any]) -> int:
+    """止まった結果を `--result` へ書いて出す。書けなくても標準出力へは出す。"""
+    try:
+        _save_result(a.result, found)
+    except OSError:  # noqa: S110 ファイル: 結果のファイルへ書けなくても、標準出力の結果で止まったことは伝わる
+        pass
+    return result.emit(found)

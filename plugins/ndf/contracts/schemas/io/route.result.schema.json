@@ -83,6 +83,13 @@
           },
           "description": "ステップ全体の上限で打たなかった止める suite の名前（lint）"
         },
+        "unretried_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "suite の上限で時間切れになり、ステップ全体の上限で打ち直せなかった止める suite の名前（lint）"
+        },
         "seconds": {
           "type": "number",
           "description": "suite を打った経過秒（lint）"

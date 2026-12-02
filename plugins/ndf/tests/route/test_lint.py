@@ -227,6 +227,51 @@ def test_a_timeout_under_a_shrunk_limit_points_at_the_whole_step_and_is_not_retr
     assert found["items"][1]["capped"] is True
 
 
+def test_a_timeout_that_cannot_be_retried_for_lack_of_time_points_at_the_whole_step(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    monkeypatch.setattr(lint, "step_budget", lambda: 120.0)
+    script = Script(Clock(), {"run-a": ["timeout"]})
+    code, found = run(work, script, capsys, last_result)
+    assert script.commands == ["run-a"] and found["cause"]["kind"] == "check_timeout"
+    assert found["metrics"]["unretried_suites"] == ["a"]
+    assert "supervise.run-step" in found["summary"] and "test.lint_suite_seconds" not in found["summary"]
+
+
+def test_the_whole_step_is_counted_from_the_start_of_the_command(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    monkeypatch.setattr(lint, "step_budget", lambda: 150.0)
+    script = Script(Clock(), {})
+
+    def slow_probe(_cwd: Path) -> None:
+        script.clock.now += 50.0  # Git の照会に時間がかかった
+        return None
+
+    run(work, script, capsys, last_result, slow_probe)
+    assert script.calls[0][1] == 100.0
+
+
+def test_suites_sharing_a_name_are_refused(work, capsys, last_result):
+    configure(work, [suite("a", "one"), suite("a", "two")])
+    script = Script(Clock(), {})
+    code, found = run(work, script, capsys, last_result)
+    assert code != 0 and found["cause"]["kind"] == "invalid" and "a" in found["summary"] and script.calls == []
+
+
+def test_secrets_are_hidden_in_the_log_the_result_and_the_stamp(work, capsys, last_result):
+    token = "ghp_" + "A" * 36
+    configure(work, [suite("a", f"check --token {token}")])
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code == 0
+    written = [
+        (work.logs / "001" / "01-a.log").read_text(),
+        (work.logs / "001" / "lint.json").read_text(),
+        (work.logs / "passed.json").read_text(),
+        Path(work.args.result).read_text(),
+        json.dumps(found),
+    ]
+    assert all(token not in text for text in written)
+
+
 def test_a_name_that_collides_after_replacement_gets_its_own_file(work, capsys, last_result):
     configure(work, [suite("web/lint"), suite("web_lint")])
     run(work, Script(Clock(), {}), capsys, last_result)
@@ -385,9 +430,12 @@ def test_an_unlaunchable_suite_is_a_precondition_stop(work, capsys, last_result)
 def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, capsys, last_result):
     configure(work, [suite("a")])
     Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
+    Path(work.args.result).parent.mkdir(parents=True)
+    Path(work.args.result).write_text(json.dumps({"status": "ok"}))  # 前の回の結果
     code = lint.cmd_lint(work.args, runner=Script(Clock(), {}), clock=Clock(), probe=lambda _c: None)
     found = last_result(capsys.readouterr().out)
     assert code != 0 and found["cause"]["kind"] == "precondition"
+    assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
 
 
 def test_the_subcommand_is_wired_with_three_required_options(work, capsys, last_result):
@@ -460,25 +508,66 @@ def test_step_budget_is_the_whole_step_limit_minus_the_reserve(monkeypatch):
     assert lint.step_budget() == 0.0
 
 
+OWNER = {"host": "h", "boot_id": "b", "pid_ns": "pid:[1]", "start": "100"}
+
+
 def test_sigterm_kills_the_running_group_without_grace_and_exits(tmp_path):
     killed: list[tuple[int, int]] = []
     before = signal.getsignal(signal.SIGTERM)
-    with lint.stop_on_sigterm(tmp_path, kill=lambda pgid, sig: killed.append((pgid, sig))) as track:
-        track(SimpleNamespace(pid=4242, args="slow-check"))
-        assert json.loads((tmp_path / "running.json").read_text())["pgid"] == 4242
+    with lint.stop_on_sigterm(tmp_path, kill=lambda pgid, sig: killed.append((pgid, sig)), identify=lambda _p: OWNER) as guard:
+        guard.track(SimpleNamespace(pid=4242, args="slow-check"))
+        assert json.loads((tmp_path / "running.json").read_text()) == {"pgid": 4242, "group_owner": OWNER}
         with pytest.raises(SystemExit):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
     assert killed == [(4242, signal.SIGKILL)]
     assert signal.getsignal(signal.SIGTERM) == before
 
 
-def test_a_leftover_group_is_stopped_at_the_start_of_the_next_run(tmp_path):
-    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "command": "x"}))
+def test_sigterm_while_a_suite_is_being_started_kills_it_as_soon_as_its_group_is_known(tmp_path):
+    killed: list[tuple[int, int]] = []
+    with lint.stop_on_sigterm(tmp_path, kill=lambda pgid, sig: killed.append((pgid, sig)), identify=lambda _p: OWNER) as guard:
+        guard.spawning = True
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # まだ組を知らない。終わらずに待つ
+        assert killed == []
+        with pytest.raises(SystemExit):
+            guard.track(SimpleNamespace(pid=4242, args="slow-check"))
+    assert killed == [(4242, signal.SIGKILL)]
+
+
+def test_sigterm_while_waiting_for_a_slot_exits_after_the_runner_returns(work, capsys, last_result):
+    configure(work, [suite("a")])
+
+    def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> Any:
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # 起動の前に受けた
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with pytest.raises(SystemExit):
+        lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
+    assert not Path(work.args.result).exists()
+
+
+def test_a_leftover_group_is_stopped_only_when_it_is_the_group_the_last_run_started(tmp_path):
     stopped: list[int] = []
-    lint.stop_leftover(tmp_path, stop=stopped.append)
+    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
+    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))
     assert stopped == [4242] and not (tmp_path / "running.json").exists()
-    lint.stop_leftover(tmp_path, stop=stopped.append)  # 無ければ何もしない
+    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))  # 無ければ何もしない
     assert stopped == [4242]
+    for now in ({**OWNER, "start": "999"}, {**OWNER, "host": "other"}, {**OWNER, "pid_ns": "pid:[2]"}, None):
+        (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242, "group_owner": OWNER}))
+        lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p, now=now: now)
+        assert stopped == [4242] and not (tmp_path / "running.json").exists()
+    (tmp_path / "running.json").write_text(json.dumps({"pgid": 4242}))  # 確かめる値が無い記録
+    lint.stop_leftover(tmp_path, stop=stopped.append, identify=lambda _p: dict(OWNER))
+    assert stopped == [4242]
+
+
+def test_a_leftover_suite_is_checked_even_when_no_lint_suite_is_left(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")], lint_ci_only_suites=["a"])
+    seen: list[Path] = []
+    monkeypatch.setattr(lint, "stop_leftover", lambda log_dir: seen.append(log_dir))
+    code, found = run(work, Script(Clock(), {}), capsys, last_result)
+    assert code == 0 and found["summary"] == "静的解析の suite が無い" and seen == [work.logs]
 
 
 def test_the_runner_receives_on_start_and_the_running_file_is_removed_after_each_suite(work, capsys, last_result):
@@ -486,13 +575,14 @@ def test_the_runner_receives_on_start_and_the_running_file_is_removed_after_each
     seen: list[Any] = []
 
     def runner(command: str, cwd: Path, timeout: float, **kwargs: Any) -> Any:
-        seen.append(kwargs["on_start"])
-        kwargs["on_start"](SimpleNamespace(pid=999999, args=command))
+        seen.append(kwargs["launch"])
+        kwargs["launch"].on_start(SimpleNamespace(pid=999999, args=command))
         assert (work.logs / "running.json").exists()
         return subprocess.CompletedProcess(command, 0, "", "")
 
     code = lint.cmd_lint(work.args, runner=runner, clock=Clock(), probe=lambda _c: None)
-    assert code == 0 and callable(seen[0]) and not (work.logs / "running.json").exists()
+    assert code == 0 and callable(seen[0].on_start) and seen[0].count_wait is True
+    assert not (work.logs / "running.json").exists()
 
 
 def test_lint_suites_left_to_ci_are_never_run(work, capsys, last_result):

@@ -29,7 +29,7 @@
 | `bad_report` | 呼んだ作業が結果 JSON を返さなかった・形が違った | validation | 2（unreadable） | conductor | — | — |
 | `base_conflict` | ベースブランチと衝突 | runtime | 4（base_conflict） | step | — | — |
 | `check_failed` | テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた | validation | 1（failed） | step | — | — |
-| `check_timeout` | 静的解析の suite が打ち直しても上限を超えたか、ステップ全体の上限に当たって打てなかった。直す worker へ回さず、上限（test.lint_suite_seconds）か検査を見直して打ち直す | timeout | 1（failed） | human | — | — |
+| `check_timeout` | 静的解析の suite が時間切れになった。直す worker へは回さず、人が見直してから打ち直す。suite ごとの上限を打ち直しでも超えた場合は、上限（test.lint_suite_seconds）か検査を見直す。ステップ全体の上限に当たって打てなかった・打ち直せなかった場合は、検査の数か所要時間を見直す | timeout | 1（failed） | human | — | — |
 | `ci_pending` | CI のチェックが終わっていない | timeout | 1（failed） | retry | cause.ci-pending | step |
 | `config_broken` | プラグインの定義（plugin.json）かコントラクトのファイルが読めず、起動できない | configuration | 2（unreadable） | human | — | — |
 | `deploy_failed` | CD の結果が失敗 | runtime | 5（cd_failed） | human | — | — |
