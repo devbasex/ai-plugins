@@ -657,6 +657,8 @@ class QueueIntent(NamedTuple):
     comment_id: int
     entry_at: Optional[str]
     basis: int
+    # 「理由:」の値。自己外しの意図は外した記録の理由（`earlier-entry`）を書く（待ち期限などの別の除外と区別する）
+    why: str = ""
 
 
 class QueueResult(NamedTuple):
@@ -745,7 +747,7 @@ def _queue_result(c: Authored) -> Optional[QueueResult]:
 
 def _queue_intent(c: Authored) -> Optional[QueueIntent]:
     at, basis = _line(c.body, CHECKED_LINE), _int_line(c.body, BASIS_LINE)
-    return QueueIntent(c.comment_id, None if at in (None, UNCHECKED) else at, basis) if basis is not None else None
+    return QueueIntent(c.comment_id, None if at in (None, UNCHECKED) else at, basis, _line(c.body, WHY_LINE) or "") if basis is not None else None
 
 
 # 記録のマーカー → (`QueueRecords` の欄, 読む関数)。前から順に当てる（`dequeue-result` は `dequeue` を含むので結果が先）
@@ -770,11 +772,11 @@ def _record_of(c: Authored, out: dict[str, list]) -> None:
 
 def queue_records_of(comments: Sequence[Authored], writer: int) -> QueueRecords:
     """コメントの一覧から、アカウント ID `writer` が書き、編集されていないキューの記録を読む（`writer` が 0 なら何も数えない）。"""
-    out: dict[str, list] = {"enqueues": [], "entries": [], "intents": [], "results": [], "removals": []}
+    out: dict[str, list] = {k: [] for k in QueueRecords._fields}
     for c in comments:
         if writer > 0 and c.author_id == writer and not c.edited and c.comment_id > 0:
             _record_of(c, out)
-    return QueueRecords(*(tuple(out[k]) for k in ("enqueues", "entries", "intents", "results", "removals")))
+    return QueueRecords(*(tuple(out[k]) for k in QueueRecords._fields))
 
 
 def valid_enqueues(records: QueueRecords, approval: int) -> list[QueueEnqueue]:
@@ -800,8 +802,11 @@ def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str])
     両方が裏付け、その項目が今のキューに無ければ `after-earlier-entry`。そうでなく同じ承認の追加の記録があれば `requeue`、
     無ければ `first`。"""
     binding = entry_binding(records, _latest_entry_at(records, approval))
-    if binding is not None and binding.entry_at != queued_at and _self_removed(records, approval, binding.entry_at):
-        return KIND_AFTER_EARLIER
+    if binding is not None and binding.entry_at != queued_at:
+        removal = _self_removal(records, approval, binding.entry_at)
+        # 外した記録の後に有効な追加の記録があれば、その自己外しは入れ直しに使われ済み（次の打ち直しは通常の再投入）
+        if removal is not None and not any(e.comment_id > removal.comment_id for e in valid_enqueues(records, approval)):
+            return KIND_AFTER_EARLIER
     return KIND_REQUEUE if any(e.approval == approval for e in records.enqueues) else KIND_FIRST
 
 
@@ -810,13 +815,20 @@ def _latest_entry_at(records: QueueRecords, approval: int) -> Optional[str]:
     return max(mine, key=lambda e: e.comment_id).entry_at if mine else None
 
 
-def _self_removed(records: QueueRecords, approval: int, entry_at: str) -> bool:
-    """追加時刻 `entry_at` の項目を、`earlier-entry` で自分が外したと記録から確かめられるか（外した記録・意図・`removed` の結果）。"""
+def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Optional[QueueRemoval]:
+    """追加時刻 `entry_at` の項目を `earlier-entry` で自分が外したと記録から確かめられるとき、その外した記録。
+
+    外した記録（最新が `earlier-entry`）の後に、同じ追加時刻を確かめ理由が `earlier-entry` の意図があり、その意図の `removed` の
+    結果がそろうこと。別の実行が同じ項目を別の理由（待ち期限など）で外した結果は結び付けない。"""
     removals = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at]
-    if not removals or max(removals, key=lambda r: r.comment_id).reason != REMOVED_EARLIER:
-        return False
-    intents = {i.comment_id for i in records.intents if i.entry_at == entry_at}
-    return any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
+    if not removals:
+        return None
+    removal = max(removals, key=lambda r: r.comment_id)
+    if removal.reason != REMOVED_EARLIER:
+        return None
+    intents = {i.comment_id for i in records.intents if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id}
+    done = any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
+    return removal if done else None
 
 
 def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[QueueEntry]:

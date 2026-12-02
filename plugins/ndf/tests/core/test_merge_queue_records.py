@@ -34,7 +34,7 @@ def _self_removed(entry_at: str, reason: str = ma.REMOVED_EARLIER) -> list[str]:
     return [
         ma.render_entry(APPROVAL, 9, "cfg", entry_at),
         ma.render_removal(APPROVAL, entry_at, reason),
-        ma.render_intent(entry_at, APPROVAL, "先行 PR が設定を変えうる"),
+        ma.render_intent(entry_at, APPROVAL, ma.REMOVED_EARLIER),
     ]
 
 
@@ -161,3 +161,23 @@ def test_the_retry_after_a_self_removal_does_not_hit_the_requeue_limit():
 
 def test_the_self_removal_limit_is_a_setting_of_three():
     assert limits.value("release.dispatch-retry", "earlier_removals") == 3
+
+
+def test_a_self_removal_already_used_by_a_later_enqueue_is_not_counted_again():
+    # 自己外しの後の入れ直しの記録があり、結び付けを書けずに外れた: 次の打ち直しは通常の再投入
+    records = _after_removal()
+    comments = [ma.render_enqueue(APPROVAL, 2, ma.KIND_AFTER_EARLIER)]
+    later = ma.queue_records_of([_comment(b) for b in comments], WRITER)
+    merged = ma.QueueRecords(*(a + b for a, b in zip(records, later)))
+
+    assert ma.enqueue_kind(merged, APPROVAL, None) == ma.KIND_REQUEUE
+
+
+def test_an_intent_with_another_reason_is_not_linked_to_the_self_removal():
+    # 別の実行が待ち期限で同じ項目を外した: 外した記録はあるが、意図の理由が自己外しでない
+    first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
+    comments = [_comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)]]
+    comments.append(_comment(ma.render_intent(AT_A, APPROVAL, "待ち期限")))
+    comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
+
+    assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_REQUEUE
