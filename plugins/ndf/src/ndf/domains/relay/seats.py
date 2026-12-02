@@ -43,9 +43,14 @@ def read(timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.
     if not isinstance(items, list):
         return Seats(None, "サブコマンド lanes seats の items が配列でない", None)
     names = tuple(i["name"] for i in items if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"])
-    metrics = got.result.get("metrics")
+    count, unreadable = _read_metrics(got.result.get("metrics"))
+    return Seats(names, "", count, unreadable)
+
+
+def _read_metrics(metrics: Any) -> tuple[Optional[int], Optional[tuple[str, ...]]]:
+    """結果 JSON の `metrics` から `legacy` の数と `unreadable` の計画を取り出す。形が違う値は None にする。"""
     legacy = metrics.get("legacy") if isinstance(metrics, dict) else None
     count = legacy if isinstance(legacy, int) and not isinstance(legacy, bool) and legacy >= 0 else None
     raw = metrics.get("unreadable") if isinstance(metrics, dict) else None
     unreadable = tuple(str(p) for p in raw) if isinstance(raw, list) else None
-    return Seats(names, "", count, unreadable)
+    return count, unreadable
