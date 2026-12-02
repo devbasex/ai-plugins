@@ -20,7 +20,7 @@ from urllib.parse import quote, urlsplit
 from ndf.adapters import github_merge
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import Pull, target_of, text_of
+from ndf.adapters.github_pulls import PER_PAGE, Pull, previous_name, target_of, text_of
 
 
 class GitHub(Protocol):
@@ -165,8 +165,7 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
         return None
 
 
-# 変更ファイルの 1 ページの件数と全体の上限（GitHub の仕様の値）
-FILES_PAGE = 100
+# 変更ファイルの全体の上限（GitHub の仕様の値。1 ページの件数は `PER_PAGE`）
 FILES_MAX = 3000
 
 _QUEUE_ITEMS_QUERY = (
@@ -212,24 +211,49 @@ def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
         entries = queue["entries"]
         for node in entries["nodes"]:
             pr = node["pullRequest"]
-            items.append(QueueItem(int(pr["number"]), text_of(pr["headRefOid"]), int(node["position"]), text_of(node["enqueuedAt"])))
+            items.append(QueueItem(int(pr["number"]), target_of(pr)[1], int(node["position"]), text_of(node["enqueuedAt"])))
         if not entries["pageInfo"]["hasNextPage"]:
             return QueueRead(tuple(sorted(items, key=lambda i: i.position)), True)
         after = entries["pageInfo"]["endCursor"]
     return QueueRead(tuple(sorted(items, key=lambda i: i.position)), False)
 
 
-def _basis(pull: Any) -> Optional[tuple[str, str, Optional[int]]]:
-    """同じ差分を読んだ根拠（HEAD・マージ先の ref と先端・変更ファイルの総数）。HEAD かマージ先の先端を読めなければ None。"""
-    if not isinstance(pull, dict):
+def _pull_basis(pull: Any) -> Optional[tuple[str, str, Optional[int]]]:
+    """同じ差分を読んだ根拠（HEAD・マージ先の ref と SHA・変更ファイルの総数）。HEAD かマージ先を読めなければ None。"""
+    head, base = (pull.get("head"), pull.get("base")) if isinstance(pull, dict) else (None, None)
+    if not isinstance(head, dict) or not isinstance(base, dict):
         return None
-    head = text_of((pull.get("head") or {}).get("sha"))
-    base = pull.get("base") or {}
-    ref, sha = text_of(base.get("ref")), text_of(base.get("sha"))
-    if not head or not ref or not sha:
+    sha, ref, base_sha = text_of(head.get("sha")), text_of(base.get("ref")), text_of(base.get("sha"))
+    if not sha or not ref or not base_sha:
         return None
     total = pull.get("changed_files")
-    return head, f"{ref}@{sha}", total if isinstance(total, int) else None
+    return sha, f"{ref}@{base_sha}", total if isinstance(total, int) else None
+
+
+def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
+    """変更ファイルの行を `FILES_MAX` 件まで読む。"""
+    rows: list[dict] = []
+    for page in range(1, FILES_MAX // PER_PAGE + 1):
+        got = hub.rest("GET", f"{pull_path}/files", params={"per_page": PER_PAGE, "page": page})
+        got = [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+        rows += got
+        if len(got) < PER_PAGE:
+            break
+    return rows
+
+
+def _old_and_new_paths(rows: list[dict]) -> tuple[frozenset[str], bool]:
+    """行のパス（新旧）と、改名・複製なのに元のパスが無い行があるか。"""
+    paths: set[str] = set()
+    unknown = False
+    for row in rows:
+        paths.add(text_of(row.get("filename")))
+        before = previous_name(row)
+        if before is not None:
+            paths.add(before)
+        elif row.get("status") in ("renamed", "copied"):
+            unknown = True
+    return frozenset(paths), unknown
 
 
 def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
@@ -237,31 +261,18 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
     pull_path = f"/repos/{hub.repo}/pulls/{int(number)}"
     last = PullFiles("", "", frozenset(), False, False)
     for _ in range(retries + 1):
-        before = _basis(hub.rest("GET", pull_path))
+        before = _pull_basis(hub.rest("GET", pull_path))
         if before is None:
             return last
-        rows: list[dict] = []
-        for page in range(1, FILES_MAX // FILES_PAGE + 1):
-            got = hub.rest("GET", f"{pull_path}/files", params={"per_page": FILES_PAGE, "page": page})
-            got = [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
-            rows += got
-            if len(got) < FILES_PAGE:
-                break
-        paths: set[str] = set()
-        unknown = False
-        for row in rows:
-            paths.add(text_of(row.get("filename")))
-            if isinstance(row.get("previous_filename"), str):
-                paths.add(row["previous_filename"])
-            elif row.get("status") in ("renamed", "copied"):
-                unknown = True
+        rows = _read_file_rows(hub, pull_path)
+        paths, unknown = _old_and_new_paths(rows)
         total = before[2]
         counted = total is not None and (len(rows) == total if len(rows) < FILES_MAX else total <= FILES_MAX)
-        last = PullFiles(before[0], before[1], frozenset(paths), unknown, False)
-        if len(rows) >= FILES_PAGE and _basis(hub.rest("GET", pull_path)) != before:
+        last = PullFiles(before[0], before[1], paths, unknown, False)
+        if len(rows) >= PER_PAGE and _pull_basis(hub.rest("GET", pull_path)) != before:
             continue  # 複数ページを読む間に根拠が変わった
         if counted:
-            return PullFiles(before[0], before[1], frozenset(paths), unknown, True)
+            return PullFiles(before[0], before[1], paths, unknown, True)
         if len(rows) >= FILES_MAX:
             return last  # 3,000 件を超える（読み直しても増えない）
     return last
