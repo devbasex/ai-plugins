@@ -79,7 +79,7 @@ class Record(NamedTuple):
 
     def lossless(self, head: str) -> str:
         """`_lossless` で書いた欄（固定先のパス・回答の原文）を原文へ戻す。JSON の文字列でなければ書かれた値のまま返す。"""
-        raw = self.fields.get(head, "")
+        raw = self.fields[head] if head in self.fields else ""
         val = _decoded(raw)
         return raw if val is None else val
 
@@ -93,7 +93,7 @@ def _decoded(raw: str) -> Optional[str]:
     try:
         val = json.loads(raw)
     except ValueError:
-        return None
+        val = None
     return val if isinstance(val, str) else None
 
 
@@ -293,8 +293,10 @@ def record_scope(record: Record) -> Optional[Scope]:
         return None
     org = f[ORG] if ORG in f else _NONE
     try:
-        number = int(rid)
+        number: Optional[int] = int(rid)
     except ValueError:  # 桁数が整数変換の上限を超えた
+        number = None
+    if number is None:
         return None
     return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, number)
 
@@ -314,17 +316,17 @@ def _evidenced(record: Record) -> bool:
     route, evidence, quote = f.get(ROUTE), f.get(EVIDENCE), f.get(QUOTE)
     if route in (DESIGN_GATE, RELEASE_GATE):
         return bool(evidence) and not quote
-    return route == CHAT and bool(_decoded(quote or "")) and not evidence
+    return route == CHAT and quote is not None and bool(_decoded(quote)) and not evidence
 
 
-def _record_of(c: CommentEdit, rec: Record) -> Record:
+def _with_comment(c: CommentEdit, rec: Record) -> Record:
     return Record(rec.fields, c.comment_id, c.author, c.url)
 
 
 def _newest(found: list[tuple[CommentEdit, Record]]) -> Optional[Record]:
     if not found:
         return None
-    return _record_of(*max(found, key=lambda pair: pair[0].comment_id))
+    return _with_comment(*max(found, key=lambda pair: pair[0].comment_id))
 
 
 def trusted_permission(
@@ -345,7 +347,7 @@ def trusted_permission(
         if c.author not in admin:
             admin[c.author] = is_admin(c.author)
         if admin[c.author]:
-            return _record_of(c, rec)
+            return _with_comment(c, rec)
     return None
 
 
