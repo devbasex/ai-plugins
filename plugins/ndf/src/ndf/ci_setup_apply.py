@@ -16,6 +16,7 @@ import hashlib
 import json
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf import ci_setup as setup
@@ -91,8 +92,10 @@ def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp
         if (repo.lower(), cid) not in seen:
             try:
                 seen[(repo.lower(), cid)] = setup._sibling(hub, repo).comment(cid)
-            except GitHubError:  # 読めない証跡は None として覚え、ゲートの回答として数えない
-                seen[(repo.lower(), cid)] = None
+            except GitHubError as exc:
+                if exc.quota is not None:  # API の上限は証跡が無いとは言えない。呼び手が transient で打ち直しを返す
+                    raise
+                seen[(repo.lower(), cid)] = None  # 読めない証跡は None として覚え、ゲートの回答として数えない
         return seen[(repo.lower(), cid)]
 
     def verify(url: str, by: str, shown_hash: str, change: str, scope: rp.Scope, answer: rp.Answer) -> bool:
@@ -262,15 +265,20 @@ def _repo_private(run: Run) -> Optional[bool]:
 
 
 def _save_before(scope: rp.Scope, change: str, ruleset: dict, disclosable: bool) -> Saved:
-    """変更前の JSON を本人だけが読めるローカルのファイル（`<識別子>-<原文の SHA-256>-before.json`。既にあれば書き換えない）へ保存し、意図のコメントへ載せる形を返す。
+    """変更前の JSON を本人だけが読めるローカルのファイル（`<識別子>-<原文の SHA-256>-before.json`。既にあれば書き換えず、中身のハッシュが
+    名前と合うかを確かめる。合わなければ `precondition`）へ保存し、意図のコメントへ載せる形を返す。
     原文を載せるのは、`disclosable`（`rp.before_disclosable`）が真で、上限の文字数に収まるときだけ。保存できなければ `transient`。"""
     text = json.dumps(ruleset, ensure_ascii=False, indent=2, sort_keys=True)
     sha = hashlib.sha256(text.encode()).hexdigest()
     name = _before_name(change, sha)
     try:
         path = setup._private_file(scope, name, text, keep=True)
+        kept = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     except (OSError, places.PlaceError) as exc:
         raise setup.Stop("transient", f"変更前のルールセットの JSON を保存できない（{exc}）。ルールセットは変えていない") from None
+    if kept != sha:  # 前に置いた同じ名前のファイルが壊れている。変更前の JSON を確保できていないので書き込まない
+        detail = f"変更前の JSON の保存先 {path} の中身が、名前のハッシュと合わない（壊れている）。ルールセットは変えていない"
+        raise setup.Stop("precondition", f"{detail}。このファイルを退避してから同じ --apply を打ち直す")
     inline = text if disclosable and len(text) <= _INLINE_LIMIT else ""
     ref = f"{places.relpath(places.VAR)}/{rp.ruleset_store_dir(scope)}/{name}"
     return Saved(path, ref, inline, sha)
@@ -314,6 +322,9 @@ def _put(run: Run, body: dict) -> None:
     try:
         github_rules.put_ruleset(run.hub, run.scope, _writable(body))
     except GitHubError as exc:
+        if exc.quota is not None:  # API の上限の 403 は権限不足でない。上限の解除後に同じ --apply で打ち直せる
+            detail = f"GitHub の API の上限に当たり、ルールセット {path} を書き換えられない。ルールセットは変えていない"
+            raise setup.Stop("transient", f"{detail}。時間をおいて同じ --apply を打ち直す", run.again) from None
         if exc.status in (401, 403, 404):
             role, token = github_rules.need_of(run.scope), github_rules.token_need_of(run.scope, "write")
             detail = f"ルールセット {path} を書き換えられない（{exc.status}）。ルールセットは変えていない。{role}の役割と、トークンに {token} の権限が要る"

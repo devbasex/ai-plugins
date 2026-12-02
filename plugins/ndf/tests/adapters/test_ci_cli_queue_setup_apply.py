@@ -7,6 +7,7 @@ GitHub の拒否・書き込みの競合・書き込みの後の失敗と打ち�
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 from typing import Optional
@@ -412,3 +413,36 @@ def test_5099_one_apply_reads_the_same_gate_evidence_once(run) -> None:
     world.sent.clear()
     run(world, *apply)
     assert world.sent.count(("GET", path)) == 1
+
+
+def test_5099_a_broken_before_json_kept_under_the_same_name_stops_before_the_write(run, tmp_path) -> None:
+    """同じ名前で前に置いた変更前の JSON が壊れていれば、確保できていないので書き込まない。"""
+    world, apply, change = _permitted_a(run)
+    original = json.dumps(world.routes[("GET", f"/repos/{REPO}/rulesets/7")], ensure_ascii=False, indent=2, sort_keys=True)
+    sha = hashlib.sha256(original.encode()).hexdigest()
+    (tmp_path / f"{change}-{sha}-before.json").write_text("broken", encoding="utf-8")
+    code, _ = run(world, *apply)
+    assert code == causes.exit_code("precondition") and _puts(world) == []
+
+
+@pytest.mark.parametrize("where", ["evidence", "put"])
+def test_5099_a_rate_limit_while_reading_evidence_or_writing_is_a_transient_stop(run, monkeypatch, where) -> None:
+    """API の上限は、証跡が無い・権限が足りないとは扱わず、同じ --apply で打ち直せる transient にする。"""
+    world = _world("HEADGREEN")
+    apply = _gate_permission(run, world, f"alice は {REPO} の変更 {{change}} を承認する")
+    limited = GitHubError("rate limit", status=403, quota="rest")
+    if where == "put":
+        world.put_error = limited
+    else:
+        evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")["id"]
+        read = SetupHub.comment
+
+        def comment(self, comment_id: int):
+            if comment_id == evidence:
+                raise limited
+            return read(self, comment_id)
+
+        monkeypatch.setattr(SetupHub, "comment", comment)
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("transient") and out["next"]["argv"][3:] == apply
+    assert "Administration" not in out["cause"]["detail"] and _bodies(world, rp.APPLIED_MARK) == []
