@@ -111,6 +111,13 @@ class PlanPlace(NamedTuple):
         return self.store_root is not None and self.db is not None
 
 
+def place_of(spec: Mapping[str, Any]) -> PlanPlace:
+    """計画の起動の値から、マシンの計画の索引に書く所在（バージョン 2。保存先と認証情報を除いた接続先を持つ。#4044）。
+
+    耐久ワークフローのプロセスの中で呼ぶので、相対の SQLite の URL は DB を開いたときと同じ作業ディレクトリから解ける。"""
+    return PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_url(spec["url"]))
+
+
 class Seated(NamedTuple):
     """索引の計画から作ったレーンの名前（#4044）。`names` は実行中の行を持つレーンのラッパーの名前、`unreadable` は読めない
     計画の所在（`<作業ディレクトリ>:<計画の名前>`）、`legacy` はバージョン 1 の索引の計画の件数（開かずに unreadable に載る）。"""

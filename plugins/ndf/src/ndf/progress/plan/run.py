@@ -610,7 +610,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         skipped = _relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped
-    where = _place(spec)
+    where = machine.place_of(spec)
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
@@ -624,13 +624,6 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
 def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
     """行を始めた起動の席（`マシン ID:行`）。続きの起動はこの席を使う（`launch_lane` と `_relaunch`）。"""
     return f"{view.lanes[lane_name].machine_id}:{row}"
-
-
-def _place(spec: Mapping[str, Any]) -> machine.PlanPlace:
-    """起動の値から、マシンの計画の索引に書く所在（バージョン 2。保存先と認証情報を除いた接続先を持つ。#4044）。
-
-    耐久ワークフローのプロセスの中で呼ぶので、相対の SQLite の URL は DB を開いたときと同じ作業ディレクトリから解ける。"""
-    return machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_url(spec["url"]))
 
 
 def _retry_without_seat(
@@ -775,7 +768,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     got = go(seated=True)
     if not got.get("no_seat"):
         return got
-    where = _place(spec)
+    where = machine.place_of(spec)
     return _retry_without_seat(own, wrapper, where, False, go)
 
 
