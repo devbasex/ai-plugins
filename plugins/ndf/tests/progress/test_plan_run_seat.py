@@ -46,6 +46,12 @@ def test_a_continuing_launch_takes_the_same_seat_seated(seats, how):
 
 
 @pytest.fixture
+def progress_url(root):
+    """席の値と再試行の指定は DB の種類によらないので、本物の DB で確かめるのは SQLite だけにする（PostgreSQL を起こさない）。"""
+    return store.default_url(root)
+
+
+@pytest.fixture
 def real(opened, progress_url, root, tmp_path, monkeypatch):
     """本物の DB に計画を作り、レーン a の作業 r1 を始める。`replace` は席を記録して `answers` を順に返す。"""
     seen: list[launch.Seat] = []
