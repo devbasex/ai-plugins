@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -10,8 +11,10 @@ from typing import Optional
 
 import pytest
 
+from ndf.contracts import limits as contract_limits
 from ndf.core import places
-from ndf.domains.crossreview import cli, fixgate_decide, migration, repo, store
+from ndf.domains.crossreview import cli, cli_args, fixgate_decide, migration, repo, store
+from ndf.domains.crossreview import settings as crs
 from ndf.domains.crossreview import rounds_decide as rd
 
 from ._repos import Repos, commit, run_cli
@@ -515,6 +518,44 @@ def test_issue_4850_10_pending_record_gets_its_kind_from_the_rounds_before_it(do
     rd.normalize_legacy(rounds, pending, 4)
     assert pending == {"round": done + 1, **want}
     assert all(r["kind"] == "normal" and "last" not in r for r in rounds)
+
+
+@pytest.mark.parametrize(("entry", "design"), [("run", True), ("report", False)])
+def test_issue_5120_migration_keeps_the_legacy_limit_when_the_new_default_is_raised(
+    repos: Repos, tmp_path: Path, monkeypatch, entry: str, design: bool
+) -> None:
+    """旧い設計 PR の第 3 ラウンドの判定待ちは、新規のレビューの既定を上げても、移行用の上限（`run` の設計 PR は設計用、`report` は
+    ほか）で決めた種類と `last` のまま移る（#5120。上げた既定で移すと、旧版で止まった判定待ちが別の種類になる）。"""
+    rounds = [_old_round(1), _old_round(2)]
+    _legacy(repos.main, "g0/cross-review", rounds=rounds, pending_review={"record": {"round": 3}})
+    want_rounds, want = [dict(r) for r in rounds], {"round": 3}
+    legacy = int(contract_limits.value("cross-review.legacy-max-rounds" + (".design" if design else ""), "count"))
+    rd.normalize_legacy(want_rounds, want, legacy)
+    # 新規のレビューの既定（Task 5 で上がる値）を、どれも大きく差し替える
+    real = contract_limits.value
+    raised = {crs.DESIGN_MAX_ROUNDS, crs.MAX_ROUNDS}
+    monkeypatch.setattr(contract_limits, "value", lambda name, key: 99 if name in raised else real(name, key))
+    monkeypatch.setattr(crs, "default_max_rounds", lambda every_section: 99)
+    monkeypatch.setattr(cli, "default_max_rounds", lambda every_section: 99, raising=False)
+    layout = store.layout_for(None, SLUG, repos.main)
+    monkeypatch.setattr(cli, "_layout", lambda *a, **k: layout)
+    argv = ["--pr", str(ORIGIN), "--repo", SLUG]
+    with contextlib.ExitStack() as stack:
+        if entry == "run":
+            wt = tmp_path / "wt"
+            wt.mkdir()
+            monkeypatch.setattr(cli, "_policy", lambda w: cli.Policy(w, None))
+            monkeypatch.setattr(cli, "_sweep", lambda *a: None)
+            argv += ["--worktree", str(wt), "--branch", "b", "--base", "origin/main", "--purpose", "design"]
+            args = cli_args.review_parser(cli.TOOL).parse_args(["run", *argv, "--reviewer", "codex", "--reviewer", "kiro"])
+            ready = cli._ready(args, stack)
+            assert not isinstance(ready, int)
+            data = ready[2].opened.data
+        else:
+            args = cli_args.review_parser(cli.TOOL).parse_args(["report", *argv])
+            data = stack.enter_context(cli._state_session(args, "report")).opened.data
+    assert data[store.PENDING_REVIEW]["record"] == want
+    assert [r["kind"] for r in data["rounds"]] == [r["kind"] for r in want_rounds]
 
 
 # --- 古い保存先の掃除（#4850 の決定 1） ----------------------------------------------------

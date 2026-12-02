@@ -75,7 +75,7 @@ class Slot(NamedTuple):
 
 
 class Counts(NamedTuple):
-    """計画に渡す数。`max_rounds` は `--max-rounds`、`reserve` は上限の設定 `cross-review.extension-rounds` の値、`rejections` は
+    """計画に渡す数。`max_rounds` は `--max-rounds`、`reserve` は予備延長枠の基本の大きさ（`RunConfig.extension_rounds`。#5120）、`rejections` は
     `--gate-rejections` の値（省略は 0）、`recorded_rejections` は状態の `gate_rejections`（無ければ 0）。"""
 
     max_rounds: int

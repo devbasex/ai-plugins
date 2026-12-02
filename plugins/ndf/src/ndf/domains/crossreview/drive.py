@@ -118,8 +118,6 @@ UNKNOWN_PARKED = "帰属を判定できない指摘 {n} 件は直さずに残し
 # ラウンドの記録のテストの修正の並びと CI の読み取りのキー（#4850 の決定 6・7）
 TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
 CI_UNREAD = drive_tests.CI_UNREAD
-# 予備延長枠の基本の大きさの上限の設定（#4850 の決定 4）
-EXTENSION_ROUNDS = settings.EXTENSION_ROUNDS
 # 予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残ったときの注意（#4850 の決定 4）
 CRITICAL_LEFT = (
     "round {n} は最後のラウンドで critical と同じに扱う指摘が残るが、その修正を読む延長ラウンドが残らないので、修正担当を起動せずに止める"
@@ -916,8 +914,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。"""
     recorded = run.data.get(rd.GATE_REJECTIONS)
-    reserve = int(limits.value(EXTENSION_ROUNDS, "count"))
-    counts = rd.Counts(run.cfg.max_rounds, reserve, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
+    # 予備延長枠の基本の大きさは起動の設定の値（設定か契約の既定。#5120）
+    counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))
     except ValueError as exc:

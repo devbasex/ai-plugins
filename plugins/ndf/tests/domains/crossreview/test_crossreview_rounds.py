@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -394,3 +395,17 @@ def test_a_new_gate_rejection_with_no_default_history_starts_normal_without_reus
 def test_no_reserve_detail_for_a_named_pool_does_not_suggest_switching_pools() -> None:
     text = rd.no_reserve_detail(_pooled(_exhausted(), "p"), "p")
     assert "区分 p" in text and "省いて" not in text
+
+
+# --- 予備延長枠の基本の大きさは起動の設定から取る（#5120 の受け入れ条件 5） -----------------------------------
+
+
+@pytest.mark.parametrize(("extension", "rejections"), [(5, 0), (5, 1), (1, 0)])
+def test_issue_5120_5_drive_plan_takes_the_reserve_from_the_run_config(monkeypatch, extension: int, rejections: int) -> None:
+    """`drive._plan` は契約の既定を読まず `RunConfig.extension_rounds` を予備延長枠の基本の大きさにし、既定の区分では変更要求の回数を足す。"""
+    from ndf.domains.crossreview import drive
+
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    cfg = SimpleNamespace(max_rounds=3, extension_rounds=extension, gate_rejections=rejections, round_pool="")
+    got = drive._plan(SimpleNamespace(cfg=cfg, data={}, pool=None))
+    assert (got.normal, got.reserve) == (3, extension + rejections)

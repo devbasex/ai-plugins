@@ -28,11 +28,20 @@ EXTENSION_ROUNDS = "cross-review.extension-rounds"
 # `.ndf/review.json` が秒と費用の上限を書かないときの既定の方針（#2468）
 MAX_SECONDS = "cross-review.max-seconds"
 MAX_USD = "cross-review.max-usd"
+# 11.0.54 までの状態の移行で判定待ちのラウンドの種類を決める上限（旧版の既定。新規のレビューの既定と分ける。#5120）
+LEGACY_MAX_ROUNDS = "cross-review.legacy-max-rounds"
+LEGACY_DESIGN_MAX_ROUNDS = "cross-review.legacy-max-rounds.design"
 
 
 def default_max_rounds(every_section: bool) -> int:
     """`--max-rounds` を省いたときの上限（`every_section` なら設計の PR の値）。"""
     return int(limits.value(DESIGN_MAX_ROUNDS if every_section else MAX_ROUNDS, "count"))
+
+
+def legacy_max_rounds(every_section: bool) -> int:
+    """11.0.54 までの状態の移行に渡す上限（`every_section` なら設計の PR の値）。設定の値も新規のレビューの既定も使わない
+    （既定を上げると、旧版が旧い上限で回した判定待ちが移行で別の種類になる。#5120）。"""
+    return int(limits.value(LEGACY_DESIGN_MAX_ROUNDS if every_section else LEGACY_MAX_ROUNDS, "count"))
 
 
 class DriveStopped(Exception):
@@ -64,6 +73,8 @@ class RunConfig:
     every_section: bool
     reviewers: tuple[str, ...]
     max_rounds: int = field(default_factory=lambda: default_max_rounds(False))
+    # 予備延長枠の基本の大きさ（設定の `limits.extension_rounds`、書かれなければ契約の既定。#5120）
+    extension_rounds: int = field(default_factory=lambda: int(limits.value(EXTENSION_ROUNDS, "count")))
     handed: tuple[fin.Handed, ...] = ()
     fixer: str = participants.FIXER
     # 実行者のメインディレクトリと、そこから同期の前に読んだレビューの設定（認可と同じ解決を使う。PR 3944 の r4-1・r4-4）

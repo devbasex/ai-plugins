@@ -70,7 +70,7 @@ from ndf.domains.crossreview.settings import (
     DriveStopped,
     ReviewSettings,
     RunConfig,
-    default_max_rounds,
+    legacy_max_rounds,
     outside_checkout,
     read_settings,
 )
@@ -353,7 +353,7 @@ def _open_session(layout: store.Layout, pr: int, command: str, max_rounds: int) 
 
 def _state_session(args: argparse.Namespace, command: str) -> ContextManager[Session]:
     """`report`・`merge-fix`・`fix-gate`・`state-file` の始めにロックを取って状態を開く。"""
-    return _open_session(_layout(args), args.pr, command, default_max_rounds(False))
+    return _open_session(_layout(args), args.pr, command, legacy_max_rounds(False))
 
 
 def _state_args(args: argparse.Namespace) -> list[str]:
@@ -562,7 +562,9 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         reviewers=got.seats.names,
         may_fill=got.seats.may_fill,
         prefilled=tuple(scope_decide.Filled(s, None, str(got.seats.reason)) for s in got.seats.added),
-        max_rounds=default_max_rounds(every_section) if args.max_rounds is None else args.max_rounds,
+        max_rounds=_normal_rounds(got.settings, every_section) if args.max_rounds is None else args.max_rounds,
+        # 延長ラウンドは --max-rounds の有無によらず設定の値（書かれなければ既定。#5120）
+        extension_rounds=int(got.settings.limits.extension_rounds),
         handed=_handed(args.findings),
         main=got.policy.main,
         settings=got.settings,
@@ -573,6 +575,11 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         gate_rejections=_gate_rejections(args.gate_rejections),
         round_pool=_round_pool(args.round_pool),
     )
+
+
+def _normal_rounds(given: ReviewSettings, every_section: bool) -> int:
+    """`--max-rounds` を省いたときの通常ラウンドの上限（設計 PR は `design_rounds`、ほかは `code_rounds`。#5120）。"""
+    return int(given.limits.design_rounds if every_section else given.limits.code_rounds)
 
 
 def _gate_rejections(value: int) -> int:
@@ -641,7 +648,9 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     except DriveStopped as exc:
         return _stop(exc.kind, str(exc))
     layout = layout._replace(base=checked.state_dir)
-    session = stack.enter_context(_open_session(layout, args.pr, "run", cfg.max_rounds))
+    # 移行には設定も新規のレビューの既定も含まない旧い上限を渡す（--max-rounds はこれまでどおり。#5120）
+    legacy = legacy_max_rounds(cfg.every_section) if args.max_rounds is None else args.max_rounds
+    session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref
     cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr)
