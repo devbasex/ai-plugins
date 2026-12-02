@@ -1,6 +1,6 @@
 # relay の詳細設計（#5093・#5096）
 
-relay は AI の対話 CLI を子プロセスとして動かし、会話の区切りで再開や引継ぎを行う NDF の中継機能である。レーンは、その中継で名前を付けて管理する 1 本の作業の流れを指す。
+relay は AI の対話 CLI を子プロセスとして動かし、会話の区切りで再開や引継ぎを行う NDF の中継機能である。レーンは、その中継で名前を付けて管理する 1 本の作業の流れを指す。binding（結び付き）は、1 つの起動と確定した会話 ID の対応である。
 
 [設計書](issue-5093-5096-design.md) の決定を、実装するファイルと関数に下ろす。
 新設する関数が2つ以上あり、既存の起動関数の引数も変えるため別ファイルとする。
@@ -9,7 +9,11 @@ relay は AI の対話 CLI を子プロセスとして動かし、会話の区�
 
 この文書は、この設計で実装する変更を書く。地図の種類が「新設」の行はこれから作るもの、「変更」の行は今あるファイルを直すものである。
 
-依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
+依存の向きは次の 2 本にする。
+
+- 入口 → adaptor登録表 → 具体的adaptor → domain契約
+- 共通ラッパー → domain契約
+
 Claude adaptor は既存の認証・観測・更新を再利用する。この設計では、共通ラッパーは具体的CLIを import しない。
 
 | パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
@@ -40,7 +44,7 @@ Claude adaptor は既存の認証・観測・更新を再利用する。この�
 ここでいう能力は、adaptor が対応する操作と、非対応の理由の組（Capability）である。
 継続入力は、会話が next.json に残す「次に行う指示」である。引継ぎは、その指示を新しい会話へ渡す操作で、同じ会話を開き直す再開とは区別する。
 relay-busy は、子の背景作業を記録する既存の hook guard である。入れ子の起動は、管理対象の CLI がさらに別の CLI を起動することを指す。
-これから追加する値や処理はこの文書の実装案であり、現状の定義はソースと地図の種類で見分ける。
+これから追加する値や処理はこの文書の実装案であり、現状の定義はソースと地図の種類で見分ける。以降の関数の表は、この設計で実装する内容を書く。
 
 ## 起動と runtime の契約
 
@@ -56,7 +60,7 @@ relay-busy は、子の背景作業を記録する既存の hook guard である
 | event | `(context: HookContext, ancestry) -> Optional[RuntimeEvent]` | 対象CLIのroot hookだけを共通事象へ翻訳。直接子と起動の証拠を付ける |
 | child | `(ancestry, wrapper_pid, expected_child) -> Optional[int]` | 最寄りの対象CLIがwrapper直接子かを判定。入れ子CLIを越えて探索しない |
 | _run | `(args: Namespace) -> int` | runtime解決→専用parse→同じWrapper経路。端末をfinallyで復元 |
-| wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略は既定のruntime（Claude）の登録IDから解決 |
+| wrapper_settings | `(name, rest, parsed=None, runtime=None) -> Settings` | adaptorを注入。省略したときは既定のruntime（Claude）として登録表から解決 |
 | _hub | `(args: Namespace) -> int` | runtimeをspawn要求へ渡す |
 | _spawn_admitted | 既存引数を保持 | runtimeを登録行へ加える。未指定旧行だけClaudeと読む |
 | restart | 既存引数を保持 | 旧子の終了を確認して登録済み会話を同runtimeで再開 |
@@ -75,9 +79,15 @@ relay-busy は、子の背景作業を記録する既存の hook guard である
 - 任意のhandover_from（runtime/会話ID/起動ID）
 - 継続入力のハッシュ
 
-`LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はlaunch_id・session_id・turn_id・revision・turn_done・backgroundを持ち、未観測はNone。revisionはその起動の事象追記順であり、時刻だけで鮮度を決めない。
-自動切替の前に完了を確認する。確認できるのは、開始した応答のturn_idと最新の完了事象が一致し、その後に新しい入力（hookのUserPromptSubmit）も作業開始も無いときだけである。IDや開始事象が取れないadaptorは完了不明を返す。
-CLIの実行は既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。
+`LaunchSpec` はargv・env・任意のexpected_session・能力を持つ。`Observation` はlaunch_id・session_id・turn_id・revision・turn_done・backgroundを持ち、未観測はNone。
+revisionはその起動の事象追記順であり、時刻だけで鮮度を決めない。
+自動切替の前に完了を確認する。確認できるのは、次の 3 つがそろうときだけである。
+
+- 開始した応答の turn_id と最新の完了事象が一致する
+- その後に新しい入力（hookのUserPromptSubmit）が無い
+- その後に作業開始が無い
+IDや開始事象が取れないadaptorは完了不明を返す。
+この設計では、CLIの実行に既存のspawn_ptyを使う。新しいフレームワーク・自動pluginロードを加えない。
 Codex引数は --no-daemon を強制し、--remote、resume --last、会話選択の曖昧な指定を拒否する。
 CLIに渡すpromptは必ず1引数。引数末尾の -- とハイフン開始のpromptの扱いを実CLIで確かめ、オプションとして読まれない形にする。
 
@@ -113,7 +123,7 @@ Claude互換・Codex profile・不正runtime・非対応能力・終了コード
 | relay_mark.check | 既存Context | Stopの完了と背景の既知/未知を正規化。未知を0にしない |
 | hooks.main.run_entry | 既存引数を保持 | SessionStart/Stop/SessionEndの相関イベントを渡す |
 
-Codex hookの child_pid は入力JSONから推測しない。no-daemon構成（`--no-daemon` を付けたローカル起動）でhookプロセスの祖先を `psutil` で調べる。
+この設計では、Codex hookの child_pid を入力JSONから推測しない。no-daemon構成（`--no-daemon` を付けたローカル起動）でhookプロセスの祖先を `psutil` で調べる。
 最も近い対象CLIがwrapper直下のCLIで、起動IDが一致したrootイベント（入れ子でない最上位の会話の事象）だけを受ける。入れ子の対象CLIを越えて探索しない。
 spawn前に来たイベントは履歴へ置き、親がPIDを確定した後に照合する。イベントの時刻だけで相関を決めない。
 root会話を区別できない構成はbinding未確定として実装の受入を失敗にし、方式を見直す。
