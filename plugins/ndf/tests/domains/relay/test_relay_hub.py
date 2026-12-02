@@ -610,6 +610,9 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, _replace("t1")).ok and len(calls) == 1 and ctx.tmux.has("t1")
+    # held を載せた通常の起動も、旧版のハブが断ったら書き直して対応版のハブで処理する（PR 5137 の r5-2）
+    calls.clear()
+    assert hub.submit(ctx, {"kind": hub.HELD_SPAWN, "name": "t2", "held": []}).ok and len(calls) == 1 and ctx.tmux.has("t2")
 
 
 def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(ctx, monkeypatch):
