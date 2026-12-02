@@ -750,6 +750,17 @@ def _removal_stop(w: Waiting, got: str, why: str) -> Optional[dict]:
     return None
 
 
+def _remove_self(
+    w: Waiting, entry_at: str, records: merge_approval.QueueRecords, reason: str, why: str
+) -> tuple[str, bool, Optional[dict]]:
+    """入れた後の確認で自分の項目を外す。既存の外した記録を確かめ、外し、入れ直しへ進めない結果なら止まる結果を添える。
+
+    外した結果（`github_merge` の定数の値）・外した記録があるか・止まる結果（進めるなら None）を返す。"""
+    written = _removal_written(records, w.bound.approval, entry_at, reason)
+    got, recorded = _self_dequeue(w, entry_at, reason, written)
+    return got, recorded, _removal_stop(w, got, why)
+
+
 def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords) -> AfterCheck:
     """入れた後に前の項目をもう一度読み、設定を変えうる項目があれば自分を外す（入れる前に確かめた後で、先行 PR が入ることがある）。
 
@@ -760,10 +771,8 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
     try:
         found = earlier_entries(w, number, None)
     except GitHubError as exc:
-        written = _removal_written(records, w.bound.approval, entry_at, merge_approval.REMOVED_READ_FAILED)
-        got, _ = _self_dequeue(w, entry_at, merge_approval.REMOVED_READ_FAILED, written)
         why = f"入れた後の先行 PR の確認を読めず（{exc}）、"
-        stop = _removal_stop(w, got, why)
+        got, _, stop = _remove_self(w, entry_at, records, merge_approval.REMOVED_READ_FAILED, why)
         if stop is not None:
             return AfterCheck(stop)
         if got == github_merge.DEQUEUE_MERGED:
@@ -772,10 +781,8 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
         return AfterCheck(_stopped(w, "transient", detail, got))
     if not (found.blocking or found.incomplete):
         return AfterCheck()
-    written = _removal_written(records, w.bound.approval, entry_at, merge_approval.REMOVED_EARLIER)
-    got, recorded = _self_dequeue(w, entry_at, merge_approval.REMOVED_EARLIER, written)
     why = f"入れた後に{_blocker_text(found)}が設定を変えうると分かったので、"
-    stop = _removal_stop(w, got, why)
+    got, recorded, stop = _remove_self(w, entry_at, records, merge_approval.REMOVED_EARLIER, why)
     if stop is not None:
         return AfterCheck(stop)
     if got != github_merge.REMOVED:
