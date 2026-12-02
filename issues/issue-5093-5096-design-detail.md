@@ -1,5 +1,7 @@
 # relay の詳細設計（#5093・#5096）
 
+relay は AI の対話 CLI を子プロセスとして動かし、会話の区切りで再開や引継ぎを行う NDF の中継機能である。レーンは、その中継で名前を付けて管理する 1 本の作業の流れを指す。
+
 [設計書](issue-5093-5096-design.md) の決定を、実装するファイルと関数に下ろす。
 新設する関数が2つ以上あり、既存の起動関数の引数も変えるため別ファイルとする。
 
@@ -10,7 +12,7 @@
 依存は入口→adaptor登録表→具体的adaptor→domain契約、共通ラッパー→domain契約の向きにする。
 Claude adaptor は既存の認証・観測・更新を再利用する。この設計では、共通ラッパーは具体的CLIを import しない。
 
-| パス | 種類 | 担当する決定 | クラス・モジュール | 責務 | 変更する関数 |
+| パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/adapters/relay_runtime_registry.py` | 新設 | 起動 | resolve | adaptor登録表 | resolve(runtime) |
@@ -34,6 +36,11 @@ Claude adaptor は既存の認証・観測・更新を再利用する。この�
 | `plugins/ndf/tests/domains/relay/test_runtime_sessions.py` | 新設 | 相関 | 相関試験 | 競合・再開と安全性を試す | tests |
 | `plugins/ndf/tests/domains/hooks/test_relay_runtime_events.py` | 新設 | 相関 | hook試験 | 実際のイベントの形を通す | tests |
 | `plugins/ndf/skills/development-workflow/references/relay.md` | 変更 | 相関 | 利用手順 | runtime選択と非対応範囲を説明 | 文書 |
+
+ここでいう能力は、adaptor が対応する操作と、非対応の理由の組（Capability）である。
+継続入力は、会話が next.json に残す「次に行う指示」である。引継ぎは、その指示を新しい会話へ渡す操作で、同じ会話を開き直す再開とは区別する。
+relay-busy は、子の背景作業を記録する既存の hook guard である。入れ子の起動は、管理対象の CLI がさらに別の CLI を起動することを指す。
+これから追加する値や処理はこの文書の実装案であり、現状の定義はソースと地図の種類で見分ける。
 
 ## 起動と runtime の契約
 
