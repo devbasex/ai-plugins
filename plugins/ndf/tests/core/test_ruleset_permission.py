@@ -291,5 +291,6 @@ def test_record_scope_skips_ruleset_id_beyond_int_digit_limit():
 
 def test_chat_permission_with_deeply_nested_quote_is_skipped_not_raised():
     h = "a" * 64
-    body = rp.render_permission(_given(h)).replace(rp.render_permission(_given(h)).splitlines()[-1], "回答の原文: " + "[" * 100000)
+    lines = rp.render_permission(_given(h)).splitlines()
+    body = "\n".join([*lines[:-1], "回答の原文: " + "[" * 100000])
     assert rp.trusted_permission([_comment(body)], h, "c1", REPO_SCOPE, _admins("alice")) is None
