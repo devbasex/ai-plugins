@@ -619,6 +619,57 @@ def test_5099_a_mismatched_approved_head_leaves_an_entry_bound_to_the_current_ap
     assert hub.pulls_of[7].queued and hub.dequeued == []
 
 
+def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_bound_to_another_valid_approval(monkeypatch) -> None:
+    """r1-1: NDF だけで照らす経路で投入の直前に止まっても、別の実行が別の有効な承認で入れた項目は PR の ID だけで外さない（`superseded`）。"""
+    import argparse
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    new = _bound(hub, section)
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
+    args = argparse.Namespace(approval=int(new[-1]) - 1, queued_at=None)
+    kept: list[ci_queue.Expiry] = []
+    assert ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.CHECKED, kept) is None
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, kept)
+    assert release is not None
+    assert release(hub.entries[7]).dequeue == "superseded" and hub.pulls_of[7].queued and hub.dequeued == []
+    assert [k.dequeue for k in kept] == ["superseded"]
+
+
+def test_5099_a_stop_just_before_the_self_enqueue_leaves_an_entry_queued_again_after_the_stop(monkeypatch) -> None:
+    """r2-2: 停止を決めた照会で読んだ項目と、読み直した今の項目の追加時刻が違えば（同じ承認で入れ直された）、外さずに `entry_changed`。"""
+    import argparse
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    bound = _bound(hub, section)
+    _bind_entry(hub, bound)
+    args = argparse.Namespace(approval=int(bound[5]), queued_at=None)
+    release = ci_plan.releaser(args, hub, hub.pulls_of[7], merge_method.SELF, [])
+    assert release is not None
+    assert release("2026-01-01T00:00:00Z").dequeue == github_merge.ENTRY_CHANGED and hub.dequeued == []
+    assert release(None).dequeue == github_merge.DEQUEUE_FAILED and hub.dequeued == []  # 追加時刻が分からなければ外さない
+
+
+@pytest.mark.parametrize(
+    ("dequeue", "kind"), [(github_merge.DEQUEUE_FAILED, "transient"), (github_merge.DEQUEUE_MERGED, "ok")], ids=["failed", "merged"]
+)
+def test_5099_a_failed_or_merged_release_before_the_self_enqueue_is_not_a_plain_stale(monkeypatch, dequeue, kind) -> None:
+    """r2-1: 送る直前の停止で外せなければ、外した結果と打ち直しのコマンドを持つ `transient`。外す前にマージ済みなら突き合わせた成功。"""
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    entry_at = hub.entries[7]
+    if dequeue == github_merge.DEQUEUE_MERGED:
+        hub.land_queue(7)
+    w = _waiting(hub, bound)
+    found = ci_queue.released_stop(w, "承認が有効でなくなった", ci_queue.expiry_of(dequeue, entry_at))
+    status = found["cause"]["kind"] if found["status"] == "stopped" else found["status"]
+    assert status == kind
+    if kind == "transient":
+        assert found["outputs"]["dequeue"] == dequeue and "next" in found
+    else:
+        assert found["outputs"]["queue_check"] == "self"
+
+
 def test_5099_a_config_change_while_queued_with_a_failed_dequeue_is_transient(monkeypatch, capsys, last_result) -> None:
     """検査付きキューの待ちで設定が変わったときも、外す要求が失敗したら `transient`（PR はキューに残っている）。"""
     section = _section()
@@ -698,7 +749,8 @@ def test_5099_an_unread_pull_state_does_not_claim_the_pull_is_still_queued() -> 
 @pytest.mark.parametrize("approval", [None, 5])
 @pytest.mark.parametrize("error", [GitHubError("照会に失敗した（偽の失敗）"), release_config.PairMoved("PR が動いた（偽の失敗）")])
 def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route(monkeypatch, approval, error) -> None:
-    """失効の後始末で今の項目を読み直せなければ、旧来の経路（`--approval` なし）でも外す要求を送らず `failed`（打ち直しを案内する）。"""
+    """失効の後始末で今の項目を読み直せなければ、旧来の経路（`--approval` なし）でも外す要求を送らず `failed`。外す項目の追加時刻が
+    分からなければ打ち直しを案内せず（`--queued-at` の無い打ち直しは新しく投入し得る。#5099 r4-4）、`--queued-at` があれば引き継いで案内する。"""
     import argparse
 
     hub, _, _ = _setup(monkeypatch, queued=True)
@@ -708,7 +760,10 @@ def test_5099_an_entry_that_cannot_be_read_again_is_not_dequeued_on_either_route
 
     monkeypatch.setattr(release_config, "read_pair_of", unreadable)
     found = ci_plan.expire_queued(argparse.Namespace(approval=approval), hub, hub.pulls_of[7], "承認した対象が今の PR と違う")
-    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and not found.stale and found.retry
+    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and not found.stale and not found.retry
+    at = hub.entries[7]
+    known = ci_plan.expire_queued(argparse.Namespace(approval=approval, queued_at=at), hub, hub.pulls_of[7], "承認した対象が今の PR と違う")
+    assert known is not None and known.dequeue == github_merge.DEQUEUE_FAILED and known.entry_at == at and known.retry
     assert hub.dequeued == [] and hub.pulls_of[7].queued
 
 

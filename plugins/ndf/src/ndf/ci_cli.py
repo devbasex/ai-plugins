@@ -545,6 +545,9 @@ def _numbered_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
             # マージ済みの PR は承認し直しても戻せないので、approval_stale でなく refused で止まる（#3702）
             detail = f"マージ済みの #{pull.number} の{mismatch}"
             return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number, pull.merge_sha))
+        checked = ci_plan.reconcile_merged(args, hub, pull)
+        if checked is not None:
+            return checked
         summary = f"#{pull.number} は既にマージ済み"
         return result.result(TOOL, result.OK, summary, items=_pr_item_list(pull.number, pull.merge_sha), metrics={"merge": "already"})
     if pull.state != "open":
@@ -841,7 +844,7 @@ def _send_merge(args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: ci
     pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
-        return _queue_merge(args, hub, got, rejudge, expect_head)
+        return _queue_merge(args, hub, got, rejudge, expect_head, plan.route)
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
@@ -867,22 +870,25 @@ class _Reading(NamedTuple):
         return _merged(args, self.target, outcome, rejudge.verdict, rejudge.approved_by)
 
 
-def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str) -> dict:
+def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str, route: str) -> dict:
     """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。"""
     pull, pair = got.pull, got.pair
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
+    kept: list[ci_queue.Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
+    release = ci_plan.releaser(args, hub, pull, route, kept)
+
     def send(before: Any) -> MergeOutcome:
-        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True)
+        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, True, release)
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:
+        if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
+            return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
         return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
 
-    argv = [TOOL, *args.argv]
-    waiting = ci_queue.Waiting(
-        hub, pull, rejudge.held.bound, hub.viewer(), ci_queue.wait_seconds(args), send, finish, argv, expire=ci_plan.expire_entry
-    )
+    bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [TOOL, *args.argv]
+    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=ci_plan.expire_entry)
     return ci_queue.merge_bound(waiting, pair)
 
 

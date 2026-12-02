@@ -78,7 +78,7 @@ def dequeue_matched(hub: GitHub, number: int, basis: int, why: str, entry_at: Op
     """NDF がキューの項目を外す要求を送る唯一の関数（失効の後始末・自己外し・待ちの期限・結び付けの失敗が通る）。`outputs.dequeue` の値。
 
     外す要求は、今の項目の追加時刻 `entry_at` が分かるときだけ送る（外す照会がその時刻と今の項目を突き合わせる）。分からなければ送らずに
-    `failed`（PR はキューに残り得るので、呼び手は打ち直しを案内する）。項目を入れた承認との突き合わせは、呼び手が送る前に済ませる
+    `failed`（PR はキューに残り得る。外す項目を特定できないので、呼び手は打ち直しでなくキューの画面での確かめを案内する。`Expiry.retry`）。項目を入れた承認との突き合わせは、呼び手が送る前に済ませる
     （結び付けの記録か、この実行の投入の応答）。応答の追加時刻が `entry_at` と違えば `entry_changed`。"""
     if entry_at is None:
         return github_merge.DEQUEUE_FAILED
@@ -99,11 +99,20 @@ class Expiry(NamedTuple):
     dequeue: str
     stale: bool
     entry_at: Optional[str] = None
+    # 読み直した状態でマージ済みと分かったときの、マージの時刻とマージのコミット（マージ後の突き合わせが読み直さずに使う。#5099）
+    merged_at: Optional[str] = None
+    merge_sha: str = ""
 
     @property
     def retry(self) -> bool:
         """失効の事実を持つ同じコマンドの打ち直し（外す操作のやり直し）を案内してよいか。外せていない結果だけ。外す前にマージされた結果は、
-        マージ結果の確認が先。項目が入れ替わった結果は、打ち直しても入れ替わった項目を外さないので案内しない。"""
+        マージ結果の確認が先。項目が入れ替わった結果は、打ち直しても入れ替わった項目を外さないので案内しない。外そうとした項目の追加時刻が
+        分からない結果も案内しない（`--queued-at` の無い同じコマンドは、項目がキューを出て設定が承認時の値に戻っていれば新しく投入する。#5099）。"""
+        return self.unsettled and self.entry_at is not None
+
+    @property
+    def unsettled(self) -> bool:
+        """外せていない結果か（PR がキューに残り得る。マージ済み・入れ替わりを除く）。"""
         return not self.stale and self.dequeue not in (github_merge.DEQUEUE_MERGED, github_merge.ENTRY_CHANGED)
 
 
@@ -154,5 +163,16 @@ def expiry_stop(detail: str, found: Expiry) -> tuple[str, str]:
         )
     if found.dequeue == github_merge.DEQUEUE_MERGED:
         return "transient", detail + "。外す前に PR がマージされた。マージの結果を確かめる"
-    again = "。PR はキューに残っている（失効した承認のまま）。同じコマンドを打ち直すと外す操作をやり直す（承認の取り直しは外せてから）"
-    return "transient", detail + again
+    if found.entry_at is None:  # 外す項目を特定できない。打ち直しは新しく投入し得るので案内しない（`Expiry.retry`）
+        return "transient", detail + UNIDENTIFIED
+    return (
+        "transient",
+        detail
+        + "。PR はキューに残っている（失効した承認のまま）。同じコマンドを打ち直すと外す操作をやり直す（承認の取り直しは外せてから）",
+    )
+
+
+UNIDENTIFIED = (
+    "。キューの項目の追加時刻を読めず、外す項目を特定できなかった。PR がキューに残っていれば、失効した承認のままマージされ得る。"
+    "キューの画面で PR を確かめ、外すなら GitHub で外す（同じコマンドの打ち直しはキューへ入れ直し得る）"
+)

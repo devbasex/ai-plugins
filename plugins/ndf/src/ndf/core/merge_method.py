@@ -170,9 +170,6 @@ def queue_checkable(rules: Sequence[dict], actions_app_id: Optional[int], workfl
     return missing
 
 
-def queue_refusal(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> Optional[str]:
-    """照らせない構成なら、キューへ追加せずに止まるときの停止理由（直し方を添える）。照らせれば None。"""
-    missing = queue_checkable(rules, actions_app_id, workflow_text)
-    if not missing:
-        return None
-    return f"merge queue の検査で承認と設定のバージョンを照らせない構成なので、キューへ入れない（直し方: {'、'.join(missing)}）"
+def queue_route(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> str:
+    """キューの承認と設定を照らす経路。キューの検査が照らせる構成（`queue_checkable` が空）なら `CHECKED`、欠けていれば NDF だけで照らす `SELF`（#5099）。"""
+    return SELF if queue_checkable(rules, actions_app_id, workflow_text) else CHECKED
