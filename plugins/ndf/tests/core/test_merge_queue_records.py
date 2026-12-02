@@ -85,6 +85,15 @@ def test_removal_total_counts_both_reasons_of_the_same_approval_only():
     assert ma.removal_total(records, APPROVAL + 2) == 0
 
 
+def test_removal_total_counts_one_item_once_even_when_two_runs_recorded_it():
+    records = _records(
+        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
+        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
+    )
+
+    assert ma.removal_total(records, APPROVAL) == 1
+
+
 def test_counted_enqueues_skips_after_earlier_entry_but_counts_old_records_without_kind():
     records = _records(
         ma.render_enqueue(APPROVAL, 1),  # 種類の無い古い形は数える（安全側）

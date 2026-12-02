@@ -495,6 +495,7 @@ def test_5099_an_entry_without_a_past_ndf_enqueue_is_not_taken_out_by_the_check(
     hub.on_sleep = lambda h: (h.ahead.clear(), h.land_queue(7) if h.pulls_of[7].queued else None)[0]
     found = _run(hub, _waiting(hub, bound))
     assert found["kind"] == "ok" and hub.dequeued == [] and hub.enqueued == [7]
+    assert _marks(hub, merge_approval.ENTRY_MARK) == []  # 投入元を確かめられない項目は結び付けない
 
 
 def test_5099_a_pull_the_user_took_out_during_the_check_is_not_enqueued_again(monkeypatch) -> None:

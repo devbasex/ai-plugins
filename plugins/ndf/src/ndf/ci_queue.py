@@ -419,7 +419,7 @@ def _stale_after_release(w: Waiting, detail: str, got: str) -> dict:
     外せていなければ、失効の事実を持つ同じコマンドを `next` に返す（打ち直すと外す操作をやり直す）。"""
     found = expiry_of(got)
     kind, text = expiry_stop(detail, found)
-    again = None if found.stale or not w.argv else result.command(*w.argv)
+    again = None if found.stale or found.dequeue == github_merge.DEQUEUE_MERGED or not w.argv else result.command(*w.argv)
     return _stopped(w, kind, text, got, again)
 
 
@@ -636,9 +636,11 @@ def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool) -> d
         if bound is not None and bound.approval != w.bound.approval:
             detail = f"#{w.pull.number} のキューの項目は別の承認 {bound.approval} に結び付いている。結び付けも外す操作もせずに止まる"
             return _stopped(w, "refused", detail, github_merge.SUPERSEDED)
-        if bound is None and not _bind(w, entry_at):
-            return _unbound_entry(w, entry_at)
-        traced = _traced(w, records, entry_at)
+        if bound is None:
+            # 投入元を確かめられない項目（利用者が GitHub から入れたもの）は結び付けず、外さず、読み取りだけで見守る
+            traced = _traced(w, records, entry_at)
+            if traced and not _bind(w, entry_at):
+                return _unbound_entry(w, entry_at)
     else:
         if (
             merge_approval.enqueue_kind(records, w.bound.approval, None) == merge_approval.KIND_AFTER_EARLIER
@@ -678,8 +680,17 @@ def _traced(w: Waiting, records: merge_approval.QueueRecords, entry_at: str) -> 
     if at is None:
         return False
     window = float(limits.value(RETRY, "binding_seconds"))
-    posted = (epoch_of(e.created_at) for e in merge_approval.valid_enqueues(records, w.bound.approval))
-    return any(p is not None and at - window <= p <= at for p in posted)
+    taken = [
+        t
+        for t in (epoch_of(e.entry_at) for e in records.entries if e.approval == w.bound.approval and e.entry_at != entry_at)
+        if t is not None
+    ]
+    for e in merge_approval.valid_enqueues(records, w.bound.approval):
+        posted = epoch_of(e.created_at)
+        # 追加の記録が、別の項目に使い済み（その記録の直後の窓に別の項目の結び付けがある）なら、この項目の投入元でない
+        if posted is not None and at - window <= posted <= at and not any(posted <= t <= posted + window for t in taken):
+            return True
+    return False
 
 
 def _removal_written(records: merge_approval.QueueRecords, approval: int, entry_at: str, reason: str) -> bool:
@@ -745,7 +756,15 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
         return AfterCheck(stop)
     if got != github_merge.REMOVED:
         return AfterCheck()  # 外す前にキューがマージした・既にキューに無かった。監視が結果を返し、外した主体は `_left` が照合する
-    total = merge_approval.removal_total(records, w.bound.approval) + (0 if written else 1)  # 書いた記録の分を足す（読み直さない）
+    try:
+        _, after = _queue_records(w)  # 入れ直しの可否は、書いた後の記録（同時実行の記録を含む）で決める
+    except GitHubError as exc:
+        return AfterCheck(
+            _stopped(
+                w, "transient", f"#{number}: {why}自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}", got
+            )
+        )
+    total = merge_approval.removal_total(after, w.bound.approval)
     if total < earlier_removals():
         return AfterCheck(again=True)
     detail = (
