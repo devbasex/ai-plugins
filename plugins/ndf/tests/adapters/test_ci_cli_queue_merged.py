@@ -365,7 +365,7 @@ def test_5099_a_merge_while_taking_out_a_voided_entry_is_reconciled_in_the_comma
     _revoke(hub, section, bound)
     hub.now += 5
     hub.land_queue(7)
-    found = ci_queue._stale_after_release(
+    found = ci_queue.released_stop(
         _waiting(hub, bound), "承認が有効でなくなった", ci_queue.expiry_of(github_merge.DEQUEUE_MERGED, entry_at)
     )
     assert found["status"] == "ok" and found["outputs"]["queue_check"] == "self"
