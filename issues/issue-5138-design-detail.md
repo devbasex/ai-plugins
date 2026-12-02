@@ -25,6 +25,7 @@ plugins/ndf/
 │       ├── account_login.py            # 登録（ログイン・確定・捨てる）
 │       ├── account_register.py         # 登録の確定
 │       ├── account_registry.py         # 設定ディレクトリの文字列・削除
+│       ├── session_env.py              # 子の環境（外す環境変数）
 │       ├── accounts.py                 # 使用率の取得とトークンの更新
 │       ├── cli_account.py              # account remove の結果
 │       └── launch_inputs.py            # 判定のキャッシュ
@@ -51,11 +52,12 @@ plugins/ndf/
 | `domains/relay/account_dir.py` | 変更 | 起動の前に資格情報と設定を確かめる | `account_files` | `account_dir` | `_check_credentials`・`check_account`・`credential_stamps`（新設）・`_probe_stamps`・`_where` |
 | `domains/relay/launch_inputs.py` | 変更 | 起動の前の確かめの結果を使い回す | `account_files`・`account_dir` | `launch_inputs` | `LaunchCache`・`Reader._probe`・`_recheck_due`（新設） |
 | `domains/relay/account_registry.py` | 変更 | 設定ディレクトリの文字列を 1 か所で決め、登録を外す | — | `account_registry` | `child_config_dir`（新設）・`pending_dir`（`account_login` から移す）・`remove_account`・`Removal` |
-| `domains/relay/account_login.py` | 変更 | 登録のログイン・確定の再開・途中の状態を捨てる | `account_files`・`account_register`・`account_registry` | `account_login` | `check_name`・`_start`・`_register`・`_pass_code`・`add`・`discard_pending`・`sweep_pending`・`_discard_expired`・`logout`・`keychain_failure`（新設）・`check_item`（新設）・`purge_item`（新設）・`_resume`（新設）・`_commit_path`（新設） |
+| `domains/relay/account_login.py` | 変更 | 登録のログイン・確定の再開・途中の状態を捨てる | `account_files`・`account_register`・`account_registry` | `account_login` | `check_name`・`_start`・`_register`・`_pass_code`・`add`・`discard_pending`・`sweep_pending`・`_discard_expired`・`logout`・`auth_env`・`keychain_failure`（新設）・`check_item`（新設）・`purge_item`（新設）・`_resume`（新設）・`_commit_path`（新設） |
 | `domains/relay/account_register.py` | 変更 | 登録の確定で設定ディレクトリを置く | `account_files` | `account_register` | `register_held` |
 | `domains/relay/accounts.py` | 変更 | 使用率を取り、トークンを更新する | `account_files` | `accounts` | `_refresh_check`・`_refresh_apply`・`_reread`・`_keep` |
 | `domains/relay/cli_account.py` | 変更 | `account remove` の結果を出す | `account_login` | `cli_account` | `_acc_remove` |
-| `contracts/domains/env.json` | 変更 | 子へ渡さない環境変数の宣言 | — | — | 行 `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す |
+| `contracts/domains/env.json` | 変更 | 子へ渡さない環境変数の宣言 | — | — | 行 `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す（`child: account-only-drop`）。列 `child` の説明に `account-only-drop` を足す |
+| `domains/relay/session_env.py` | 変更 | 子の環境を作る | — | `session_env` | `account_env`（`account-only-drop` の変数も外す）。`metered_env`・`key_env` は変えない |
 | `contracts/limits/relay.keychain*.json` | 新設 | `security` の待ちの上限と読み直しの間隔 | — | — | 3 ファイル |
 
 ## プロセスの情報の読み取り
@@ -422,6 +424,7 @@ plugins/ndf/
 | `discard_pending` | 同上 | 変更 | `(store: Path, name: str) -> None` | macOS では途中の項目を先に消し、消せたときだけディレクトリを消す。消せなければ `LoginError` を投げ、ディレクトリを残す（I18）。途中の `config` のディレクトリが無ければ項目に触れない（`security` を打たない） |
 | `sweep_pending`・`_discard_expired` | 同上 | 変更 | `(store, now) -> set[str]` ほか | 登録の排他の中で、`commit.json` があり本登録の `account.json` の世代が `commit.json` の世代と同じ（確定が済んだ）ディレクトリは期限によらず消す。それ以外の `commit.json` のあるディレクトリは捨てない。項目を消せなければディレクトリを残す |
 | `logout` | 同上 | 変更 | `(store, name, environ) -> bool` | 子の環境へ `child_config_dir(store, name)` を渡す |
+| `auth_env` | 同上 | 変更 | 変更なし | 外す変数に、宣言の `account-only-drop` の変数（`CLAUDE_SECURESTORAGE_CONFIG_DIR`）を足す（設計文書の決定 7） |
 | `keychain_failure` | 同上 | 新設 | `(result: keychain.Result, name: str) -> LoginError` | 決定 8 の表のとおり、結果の種類を原因の種類と `summary` の文へ割り当てる |
 | `check_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目について `check_target` を呼ぶ（`security` を打たない）。通れば None、拒めば (原因の種類, 文) |
 | `purge_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目を消す。成功か項目なしなら None、失敗なら (原因の種類, 文) |
@@ -601,15 +604,17 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | 環境変数の宣言 | `plugins/ndf/contracts/domains/env.json` | `area: accounts`・`set_by: user`・`type: path`・`child: account-drop` |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | 環境変数の宣言 | `plugins/ndf/contracts/domains/env.json` | `area: accounts`・`set_by: user`・`type: path`・`child: account-only-drop` |
+| `account-only-drop` | 列 `child` の値 | 同上 | 登録済みアカウントの子（`session_env.account_env`）と、登録・ログアウトの環境（`account_login.auth_env`）でだけ外す。従量の接続の子と API キーの子には渡す。既存の `account-drop` は、この 3 種類の子のすべてで外す |
 | `relay.keychain` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain.json` | 10 秒（ラッパーが操作なしに打つ経路。`read_by` は `ndf.domains.relay.account_files`） |
 | `relay.keychain-prompt` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-prompt.json` | 120 秒（登録・削除。`read_by` は同上） |
 | `relay.keychain-recheck` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | 60 秒（`read_by` は `ndf.domains.relay.launch_inputs`） |
 
-秒数を持つ同じ事実は 3 つのファイルの 1 か所ずつにだけ置き、コードへ数値を書かない。`session_env`・`auth_env` は `env.json` の宣言から外す変数を引くので、コードは変えない。
+秒数を持つ同じ事実は 3 つのファイルの 1 か所ずつにだけ置き、コードへ数値を書かない。`session_env.account_env` と `account_login.auth_env` は、外す変数を `account-drop` と `account-only-drop` の 2 つの値で宣言から引くように変える。`session_env._without_auth` は `metered_env`・`key_env` と共有しているので変えず、`account_env` の中で `account-only-drop` の変数を外す。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `auth_env`・`session_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても子の環境に入らない | 親に無い場合も入らない | — |
+| `auth_env`・`session_env.account_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても子の環境に入らない | 親に無い場合も入らない | — |
+| `session_env.metered_env`・`session_env.key_env` | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があれば、子の環境に親の値のまま入る | 親に無ければ入らない | — |

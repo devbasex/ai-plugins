@@ -34,7 +34,7 @@ graph TD
 ## 文脈と制約
 
 - この文書の conductor は、ラッパーが起動した子の claude の会話のことである。利用者の作業の全体を進め、Bash の Tool でシェルや `claude -p`（別の会話）を起動する。ラッパーの子の判定とシェルの数は、どちらもこの会話のプロセスを見つける処理である
-- Linux（コンテナを含む）の振る舞いを変えない。コマンド・引数・結果 JSON のキーと停止理由の種類（`refused`・`precondition` など）も変えない（要求仕様の「今の利用者への影響と互換」）。Linux の振る舞いの例外は、子へ渡さない環境変数に `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足すこと（決定 7）だけである
+- Linux（コンテナを含む）の振る舞いを変えない。コマンド・引数・結果 JSON のキーと停止理由の種類（`refused`・`precondition` など）も変えない（要求仕様の「今の利用者への影響と互換」）。Linux の振る舞いの例外は、登録済みアカウントの子と、登録・ログアウトの環境へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡さなくすること（決定 7）だけである。従量の接続と API キーの子には、これまでどおり渡す
 - 起動の前の確かめがアカウントを飛ばすときの理由の符号には、macOS でだけ出る `keychain_unavailable` を足す（決定 8）。停止理由の種類は増やさない
 - CI は Linux だけで動く。macOS の振る舞いは、プロセスの情報と Keychain の読み書きを差し替えた単体テストで確かめ、実機ではリリース後に確かめる
 - psutil 7.2.2 はすでに NDF の依存にある（`plugins/ndf/pyproject.toml`）。新しい依存を足すには設計承認ゲートでの確認が要る（要求仕様の「境界」）
@@ -131,7 +131,7 @@ graph TD
 | 起動の前の確かめ（`account_dir.py`） | 資格情報を保存先の関数で読む。macOS の判定の材料のスタンプ（`stamps`）は下の「macOS の起動の前の確かめのスタンプ」による |
 | 登録（`account_login.py`・`account_register.py`） | macOS で登録を断るのをやめる。ログインの確かめは保存先の関数で項目の有無を見る。確定は「処理の流れ」の順で行い、捨てるときは I18 の順で項目とディレクトリを消す |
 | 削除（`account_registry.py`・`cli_account.py`） | 今の登録を外すとき（`remove_account` の 2 つ目の分岐）だけ、その設定ディレクトリの項目を消す。前の削除の残りだけを消す分岐（1 つ目の分岐）では項目に触れない（決定 6） |
-| 子へ渡さない環境変数（`contracts/domains/env.json`） | `CLAUDE_SECURESTORAGE_CONFIG_DIR` の行を足し、`child` を `account-drop` にする（決定 7） |
+| 子へ渡さない環境変数（`contracts/domains/env.json`・`session_env.py`・`account_login.auth_env`） | `CLAUDE_SECURESTORAGE_CONFIG_DIR` の行を足し、`child` を新しい値 `account-only-drop` にする。この値の変数は、登録済みアカウントの子と、登録・ログアウトの環境でだけ外す（決定 7） |
 | 待ちの上限（`contracts/limits/relay.keychain.json`・`relay.keychain-prompt.json`、新設） | ラッパーが `security` を打つときの待ちの上限。秒数と使い分けは決定 8 |
 | 読み直しの間隔（`contracts/limits/relay.keychain-recheck.json`、新設） | macOS で、起動の前の確かめの判定（成功と `keychain_unavailable`）を使い回してよい上限（60 秒）。「macOS の起動の前の確かめのスタンプ」 |
 
@@ -396,7 +396,9 @@ sequenceDiagram
 | 使用率の取得とトークンの更新（`accounts.py` が `account_files` へ渡す値） | 認証ファイルを記述子で開くので文字列を使わない | `child_config_dir(store, name)` |
 | 削除（`account_login.logout` と項目の削除） | `account_dir(...)` | `child_config_dir(store, name)` |
 
-- **保存先を上書きする変数**: `CLAUDE_SECURESTORAGE_CONFIG_DIR` を `contracts/domains/env.json` に足し、`child` を `account-drop` にする。`auth_env`（登録とログアウト）と登録済みアカウントの子の環境（`session_env`）は、この宣言から外す変数を引くので、どちらからも外れる。これで claude も NDF も、`CLAUDE_CONFIG_DIR` だけから項目の名前を決める。外さないと、利用者がこの変数を設定しているとき、claude がアカウントの専用の項目の外（共有の項目など）へ資格情報を書き、I1 が破れる。Linux でも同じ宣言で外れる。Linux の claude はこの変数で認証ファイルの場所を変える。そのため、これまでこの変数を設定していた利用者では、登録済みアカウントの子が専用のディレクトリの外へ資格情報を書いていた（未確認: 実際に設定している利用者がいるか）。外すと、確定仕様の約束（資格情報をアカウントの設定ディレクトリに置く）どおりになる
+- **保存先を上書きする変数**: `CLAUDE_SECURESTORAGE_CONFIG_DIR` は、アカウントの専用の設定ディレクトリで claude を動かす環境でだけ外す。外すのは、登録とログアウトの環境（`account_login.auth_env`）と、登録済みアカウントの子の環境（`session_env.account_env`）の 2 つである。従量の接続の子（`session_env.metered_env`）と API キーの子（`session_env.key_env`）には、これまでどおり渡す。これらの子は共有の設定ディレクトリで動き、NDF が項目の名前を求めないので、外す理由が無い。
+  - 宣言の形: `contracts/domains/env.json` に行を足し、`child` を新しい値 `account-only-drop` にする。既存の `account-drop` は使わない。`account-drop` の変数は `session_env._without_auth` を通して `account_env`・`metered_env`・`key_env` のすべてで外れるため、従量の接続と API キーの子でも利用者の指定が失われる。`account_env` と `auth_env` は、`account-drop` に加えて `account-only-drop` の変数も外す。`metered_env` と `key_env` は変えない
+  - これで claude も NDF も、アカウントの専用の設定ディレクトリでは `CLAUDE_CONFIG_DIR` だけから項目の名前を決める。外さないと、利用者がこの変数を設定しているとき、claude がアカウントの専用の項目の外（共有の項目など）へ資格情報を書き、I1 が破れる。Linux でも同じ宣言で外れる。Linux の claude はこの変数で認証ファイルの場所を変える。そのため、これまでこの変数を設定していた利用者では、登録済みアカウントの子が専用のディレクトリの外へ資格情報を書いていた（未確認: 実際に設定している利用者がいるか）。外すと、確定仕様の約束（資格情報をアカウントの設定ディレクトリに置く）どおりになる
 - 採らなかった案: 実パスに解いた文字列を使う（macOS の `/var` → `/private/var` のような symlink があると、claude が求める名前と食い違う。claude は受け取った文字列をそのまま正規化して使う）
 - 採らなかった案: `CLAUDE_SECURESTORAGE_CONFIG_DIR` を子へ渡し、NDF もその値で名前を求める（利用者の値が共有の項目を指していると、登録が共有の資格情報を上書きする）
 - **代償**: 保存先（`NDF_ACCOUNTS_DIR`）を別の書き方（symlink 越しなど）へ変えると項目の名前が変わり、再登録が要る
@@ -453,7 +455,7 @@ sequenceDiagram
   - プロセスの情報を `/proc` のファイルで組むテストは、psutil の返りを差し替える形へ書き直す。対象は `test_relay_observe.py`・`test_relay_cli.py`・`test_relay_key_recovery.py` である。書き直した後も、今の受け入れ条件 3・6 の前提の確認のテストが通ることを確かめる
   - 使用率の取得のテスト（`test_relay_usage_fetch.py`）は、読む関数の返りの 2 つ目を書く前に比べるための値として扱う形へ合わせる
   - claude が Keychain の項目の名前の規則か中身の形を変えると、macOS の登録が確定のときに止まる（決定 4 の代償）。実機の確かめ（リリース後テスト）で見る
-  - `CLAUDE_SECURESTORAGE_CONFIG_DIR` を子へ渡さなくなる（決定 7）。Linux でこの変数を設定している利用者では、登録済みアカウントの子の資格情報の保存先が、アカウントの設定ディレクトリへ戻る
+  - 登録済みアカウントの子と、登録・ログアウトの環境へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡さなくなる（決定 7）。Linux でこの変数を設定している利用者では、登録済みアカウントの子の資格情報の保存先が、アカウントの設定ディレクトリへ戻る。従量の接続と API キーの子には、これまでどおり渡る
   - `adapters/training_cache.py` にも Keychain を読む処理がある（学習の設定の確かめ。既定の設定ディレクトリだけを読む）。ラッパーの外の処理なので、この設計では変えない
   - 次の箇所は macOS で働かないと書いているため、実装の中で直す
     - 確定仕様: [ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) ・ [ndf-lane-idle-conductor.md](../docs/specifications/ndf-lane-idle-conductor.md) ・ [ndf-relay-launch-failure.md](../docs/specifications/ndf-relay-launch-failure.md)
@@ -511,7 +513,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | 8（保留） | 更新の API の成功の後、最初の読み直しがロックで失敗すると、書き込みを一度も試さずに新しいトークンが保留に残る。書く直前か書いた後の読み直しが打ち切りやロックで失敗すると、新しいトークンが世代と元の組の `pair_hash` とともに保留に残る。読み直した組が書こうとした新しい組と同じなら保留を書かずに `ok`、元の組と同じなら保留に書いて `ok`、どちらとも違えば保留を書かずに `fresh` か `changed` になる | 読めないことを `changed` として応答を捨てる・書けていた新しい組を別の更新として扱う |
 | 14（開始時刻） | macOS で、別の UID の読めないプロセスの開始時刻が、候補 A の作り手より後で候補 B の作り手より前なら、A だけが残り B は消える。合成の一時ファイルが無く固定用のファイルだけが残る場合も、名前の開始時刻で同じに判定する。開始時刻を読めないプロセスがあれば何も消さない。ファイルの更新時刻を新しくしても判定は変わらない | 別の UID のプロセスを開始時刻によらず外す・最も古い候補で全部を決める・更新時刻と比べる |
 | 起動の前の確かめのスタンプ | macOS で、既定の Keychain のファイルの `stat` が同じで、前の判定から 60 秒以内なら、成功でも `keychain_unavailable` でも `security` を打たずに前の結果を使う。`stat` が変わったか、60 秒を過ぎたら読み直す。既定の Keychain のパスを引けなければ毎回読む。成功の判定を使い回している間に読めなくなっても、起動の直前の用意が読み直して `keychain_unavailable` で止める | スタンプを付けずに毎回読む・Keychain が変わっても前の結果を使う・失敗の判定を 60 秒を過ぎても使い回す |
-| 子へ渡さない環境変数 | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても、登録・ログアウトの `auth_env` と登録済みアカウントの子の環境に入らない | 宣言に足さない |
+| 子へ渡さない環境変数 | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても、登録・ログアウトの `auth_env` と登録済みアカウントの子の環境に入らない。従量の接続の子と API キーの子には、親の値のまま入る | 宣言に足さない・`account-drop` にして従量の接続と API キーの子からも外す |
 
 受け入れ条件 15（実機で次のセッションへ自動で切り替わる）は、受け入れ条件 1 が満たされたうえでの通しの確かめである。リリース後テストで利用者の Mac で確かめる。
 
