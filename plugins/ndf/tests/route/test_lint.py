@@ -441,7 +441,7 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
 def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, capsys, last_result):
     configure(work, [suite("a")])
     Path(work.args.causes_log).write_text('{"key": "x"}\n')
-    (work.logs / "passed.json").mkdir(parents=True)  # ファイルでないので書けない
+    (work.logs / "passed.json.pending").mkdir(parents=True)  # ファイルでないので書けない
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert Path(work.args.causes_log).read_text() == '{"key": "x"}\n'
@@ -462,6 +462,38 @@ def test_a_result_that_cannot_be_saved_removes_the_stamp_and_keeps_the_cause_log
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert not (work.logs / "passed.json").exists() and Path(work.args.causes_log).exists()
     assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
+
+
+def test_the_pass_is_visible_only_after_the_cause_log_is_cleared(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    seen: list[bool] = []
+    cleared = lint.clear_causes
+
+    def clear(path: Path) -> None:
+        seen.append(Path(work.args.result).exists() or (work.logs / "passed.json").exists())
+        cleared(path)
+
+    monkeypatch.setattr(lint, "clear_causes", clear)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code == 0 and seen == [False]
+    assert json.loads(Path(work.args.result).read_text())["status"] == "ok" and (work.logs / "passed.json").exists()
+
+
+def test_a_run_stopped_while_publishing_is_never_reused(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    original = lint.clear_causes
+
+    def stopped(_path: Path) -> None:
+        raise SystemExit(143)  # 後処理の途中で外から止められた
+
+    monkeypatch.setattr(lint, "clear_causes", stopped)
+    with pytest.raises(SystemExit):
+        run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert not Path(work.args.result).exists() and not (work.logs / "passed.json").exists()
+    monkeypatch.setattr(lint, "clear_causes", original)
+    again = Script(Clock(), {})
+    run(work, again, capsys, last_result, lambda _c: "t1")
+    assert again.commands == ["run-a"]
 
 
 def test_a_pass_whose_cause_log_cannot_be_removed_keeps_old_runs_and_leaves_no_stamp(work, capsys, last_result):

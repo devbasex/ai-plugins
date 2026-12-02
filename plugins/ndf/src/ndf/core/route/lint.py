@@ -53,6 +53,8 @@ NOT_FOUND_EXIT = 127
 STAMP_FILE = "passed.json"
 RUNNING_FILE = "running.json"
 RESULT_COPY = "lint.json"
+# 後処理の途中の仮のファイルに足す名前（合格の記録と `--result`）
+PENDING_SUFFIX = ".pending"
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
@@ -239,14 +241,28 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional
     return Reused(run_dir, failed)
 
 
-def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> None:
-    """結果が `ok` の回はキーと回のディレクトリだけを記録へ書く（suite ごとの結果は回の `lint.json` が持つ）。そうでなければ記録を消す。"""
+def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Path]:
+    """結果が `ok` の回は、キーと回のディレクトリだけを仮の記録（`passed.json.pending`）へ書いてそのパスを返す。
+
+    suite ごとの結果は回の `lint.json` が持つ。仮の記録は `passed_before` が読まず、後処理がすべて済んでから
+    `promote_stamp` で `passed.json` にする（途中で止まった回を合格として使わない）。`ok` でなければ記録を消して None。
+    """
     path = log_dir / STAMP_FILE
     if not ok or key is None:
         path.unlink(missing_ok=True)
-        return
+        return None
+    pending = log_dir / (STAMP_FILE + PENDING_SUFFIX)
     body = {"tree": key.tree, "timeout": key.timeout, "suites": [list(s) for s in key.suites], "run_dir": str(run_dir)}
-    path.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
+    pending.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
+    return pending
+
+
+def promote_stamp(pending: Path) -> None:
+    """仮の記録を `passed.json` に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
+    try:
+        os.replace(pending, pending.with_name(STAMP_FILE))
+    except OSError:  # 合格の記録が無くても、次の回が suite を打ち直すだけで結果は変わらない
+        _remove_quietly(pending)
 
 
 def _decoded(value: object) -> str:
@@ -620,23 +636,53 @@ def _names_twice(suites: Sequence[scoped.LintSuite]) -> list[str]:
     return twice
 
 
-def _publish(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path, stamp: Optional[Callable[[], None]] = None) -> None:
-    """合格の記録（`stamp`）・`--result`・同じ原因の記録の削除を、この順に行う。
+def _publish(
+    a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path, stamp: Optional[Callable[[], Optional[Path]]] = None
+) -> None:
+    """結果を確定して公開する。合格の結果と合格の記録は、必須の後処理がすべて済んでから見えるようにする。
 
-    どれかに失敗したら、この回に書いた合格の記録と `--result` を消して例外を送る（呼び手が止まった結果を書く）。
-    同じ原因の記録は最後に消すので、合格の記録か結果を書けなかった回では残る。
+    1. 合格の記録を仮の名前で書き（`stamp`）、結果を `--result` の横の仮のファイルへ書く
+    2. `ok` なら同じ原因の記録を消す（消す前の中身をバックアップする）
+    3. 仮のファイルを `--result` へ差し替える（ここで初めて結果が見える）
+    4. 仮の合格の記録を `passed.json` へ差し替える
+
+    1〜3 のどこかで失敗したら、バックアップした同じ原因の記録を戻し、仮のファイルを消して例外を送る（呼び手が止まった結果を書く）。
+    1〜3 の途中で外から止められても、この回の結果は `--result` に見えず（起動の時に消してある）、この回の合格の記録も使われない。
     """
+    out = Path(a.result)
+    staged = out.with_name(out.name + PENDING_SUFFIX)
+    pending: Optional[Path] = None
+    kept: Optional[bytes] = None
     try:
-        if stamp is not None:
-            stamp()
-        _save_result(a.result, found)
+        pending = stamp() if stamp is not None else None
+        _save_result(str(staged), found)
         if found.get("status") == "ok":
+            kept = _read_quietly(causes_log)
             clear_causes(causes_log)
+        os.replace(staged, out)
     except OSError:
-        written = [Path(a.result)] if stamp is None else [Path(a.log_dir) / STAMP_FILE, Path(a.result)]
-        for path in written:
-            _remove_quietly(path)
+        if kept is not None and not causes_log.exists():
+            _write_quietly(causes_log, kept)
+        for path in (staged, pending):
+            if path is not None:
+                _remove_quietly(path)
         raise
+    if pending is not None:
+        promote_stamp(pending)
+
+
+def _read_quietly(path: Path) -> Optional[bytes]:
+    try:
+        return path.read_bytes()
+    except OSError:  # noqa: NDF401 ファイル: 無いか読めなければ、戻すものは無い
+        return None
+
+
+def _write_quietly(path: Path, data: bytes) -> None:
+    try:
+        path.write_bytes(data)
+    except OSError:  # noqa: S110 ファイル: 戻せなくても、呼び手は止まった結果を出す
+        pass
 
 
 def _emit_lint(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path) -> int:
