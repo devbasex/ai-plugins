@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 import sqlalchemy as sa
 
-from ndf.core import durable
+from ndf.core import durable, durable_locks
 
 
 class UnsupportedUrl(durable.StoreStopped):
@@ -84,7 +84,7 @@ PG_QUERY_KEYS = frozenset(key for _, key, _, _ in PG_PINNED) | frozenset(key for
 
 # 索引から除いても、接続先とサーバーの検証が変わらないクエリのキー（秘密・クライアント側の設定・接続の調整）。
 # これと PG_QUERY_KEYS のどちらにも無いキーを持つ `NDF_PROGRESS_DB` は、検証を弱めないと確かめられないので開かない
-PG_SAFE_DROP = frozenset(
+PG_SAFE_DROP = frozenset(durable_locks.pg_connect_args("")) | frozenset(
     {
         "password",
         "passfile",
@@ -97,15 +97,9 @@ PG_SAFE_DROP = frozenset(
         "scram_client_key",
         "scram_server_key",
         "gssdelegation",
-        "options",
-        "application_name",
         "fallback_application_name",
         "client_encoding",
         "connect_timeout",
-        "keepalives",
-        "keepalives_idle",
-        "keepalives_interval",
-        "keepalives_count",
         "tcp_user_timeout",
         "replication",
     }
@@ -114,7 +108,10 @@ PG_SAFE_DROP = frozenset(
 
 def _multihost(host: Optional[str], query_host: Any) -> bool:
     """ホストが複数か。SQLAlchemy はホストが複数なら `port` を必ず明示して渡すので、libpq は `PGPORT` を読まない。"""
-    return isinstance(query_host, tuple) or "," in str(query_host or host or "")
+    if isinstance(query_host, tuple):
+        return True
+    given = query_host if query_host else host
+    return given is not None and "," in str(given)
 
 
 def _pg_pinned(parsed: sa.engine.URL, environ: Mapping[str, str]) -> Optional[sa.engine.URL]:
