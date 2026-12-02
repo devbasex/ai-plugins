@@ -38,79 +38,114 @@
 テストの観点は、設計書の「テスト設計」の表と、詳細設計書の各節の「単体テストの観点」にある。パスは `plugins/ndf/` からの相対で書く。
 
 ### Task 1: プロセスの情報を OS によらず読む部品を作る
-- **対象ファイル:** `src/ndf/domains/relay/procinfo.py`（新設）、`tests/domains/relay/test_procinfo.py`（新設）
-- **変更内容:** 詳細設計書の「プロセスの情報の読み取り」の関数（`is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep`）を作る。読めないプロセスは、設計書の「読めないプロセスの扱い」の 4 区分で分ける
+- **対象ファイル:**
+  - `src/ndf/domains/relay/procinfo.py`（新設）
+  - `tests/domains/relay/test_procinfo.py`（新設）
+- **変更内容:** 詳細設計書の「プロセスの情報の読み取り」の関数を作る。作る関数は `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep` である。読めないプロセスは、設計書の「読めないプロセスの扱い」の 4 区分で分ける
 - **満たす受け入れ条件:** 6、16
-- **進め方:** 機能追加なので、最初に今の Linux の振る舞いを縛るテスト（受け入れ条件 3・6 の前提の確認のテスト）が通ることを確かめる → psutil の返りを差し替えた失敗するテスト → 通す最小実装 → 整理
+- **進め方:** 機能追加なので、最初に今の Linux の振る舞いを縛るテスト（受け入れ条件 3・6 の前提の確認のテスト）が通ることを確かめる。続けて psutil の返りを差し替えた失敗するテスト → 通す最小実装 → 整理
 
 ### Task 2: ラッパーの子の判定をネイティブインストールの claude で通す
-- **対象ファイル:** `src/ndf/domains/relay/notice.py`、`tests/domains/relay/test_notice.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/notice.py`
+  - `tests/domains/relay/test_notice.py`
 - **変更内容:** `first_claude`・`position` が親のたどりと claude の見分けを `procinfo` に任せる。`_parent_and_name` を削除する
 - **満たす受け入れ条件:** 1、2、3
 - **進め方:** 失敗するテスト（名前が `2.1.332`・実行ファイルが `…/claude/versions/2.1.332` の親）→ 通す最小実装 → 整理
 
 ### Task 3: `/proc` の無い環境でシェルの数を数える
-- **対象ファイル:** `src/ndf/domains/relay/observe.py`、`src/ndf/domains/relay/hub.py`、`tests/domains/relay/test_relay_observe.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/observe.py`
+  - `src/ndf/domains/relay/hub.py`
+  - `tests/domains/relay/test_relay_observe.py`
 - **変更内容:** `live_shells` が子の一覧と起動引数を `procinfo` から得る。conductor の見分けを `_is_conductor`（決定 1 の規則）にする。`hub.py` は呼ぶ先を `procinfo.children_map` へ替える。`/proc` のファイルで組むテストを psutil の返りの差し替えへ書き直す
 - **満たす受け入れ条件:** 4、5、6、16
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。書き直した後も受け入れ条件 6 の前提の確認のテストが通ることを確かめる
 
 ### Task 4: 消えた作業ディレクトリの表示を OS によらず出す
-- **対象ファイル:** `src/ndf/domains/relay/cli.py`、`tests/domains/relay/test_relay_cli.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/cli.py`
+  - `tests/domains/relay/test_relay_cli.py`
 - **変更内容:** `_cwd` が `procinfo.cwd_label` から表示を得る。`PWD`・「（不明）」へ落ちる順は変えない
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 5: macOS で設定の一時ファイルを掃除する
-- **対象ファイル:** `src/ndf/domains/relay/account_choice.py`、`tests/domains/relay/test_relay_key_recovery.py`
-- **変更内容:** `_sweep`・`_cmdlines` が `procinfo.sweep_cmdlines` を使い、macOS では設計書の「macOS の掃除の候補ごとの判定」で候補ごとに判定する（`_blocked` を新設、`_cmdline` を削除）。Linux は今と同じく、読めないプロセスがあれば何も消さない
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_choice.py`
+  - `tests/domains/relay/test_relay_key_recovery.py`
+- **変更内容:** `_sweep`・`_cmdlines` が `procinfo.sweep_cmdlines` を使う。macOS では、設計書の「macOS の掃除の候補ごとの判定」で候補ごとに判定する（`_blocked` を新設、`_cmdline` を削除）。Linux は今と同じく、読めないプロセスがあれば何も消さない
 - **満たす受け入れ条件:** 14、16
 - **進め方:** 失敗するテスト（候補 A だけが残り B が消える場合を含む）→ 通す最小実装 → 整理
 
 ### Task 6: Keychain の項目を読み書きする部品と待ちの上限を作る
-- **対象ファイル:** `src/ndf/adapters/keychain.py`（新設）、`tests/adapters/test_keychain.py`（新設）、`contracts/limits/relay.keychain.json`・`relay.keychain-prompt.json`・`relay.keychain-recheck.json`（新設）
+- **対象ファイル:**
+  - `src/ndf/adapters/keychain.py`（新設）
+  - `tests/adapters/test_keychain.py`（新設）
+  - `contracts/limits/relay.keychain.json`・`relay.keychain-prompt.json`・`relay.keychain-recheck.json`（新設）
 - **変更内容:** 詳細設計書の「Keychain の読み書き」の関数を作る。項目の名前は claude と同じ規則で組み、値は標準入力の 16 進でだけ渡す。終了コードと打ち切りを決定 8 の表の結果へ分ける
 - **満たす受け入れ条件:** 11
 - **進め方:** `security` の実行を差し替えた失敗するテスト（起動引数に値が無いこと・終了コードごとの結果）→ 通す最小実装 → 整理
 
 ### Task 7: 資格情報の保存先を OS で選ぶ
-- **対象ファイル:** `src/ndf/domains/relay/account_files.py`、`src/ndf/domains/relay/account_registry.py`（`child_config_dir`・`pending_dir`・`PENDING_CONFIG`）、`src/ndf/domains/relay/account_login.py`（`pending_dir`・`PENDING_CONFIG` を移す元）、`tests/domains/relay/test_account_dir.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_files.py`
+  - `src/ndf/domains/relay/account_registry.py`（`child_config_dir`・`pending_dir`・`PENDING_CONFIG`）
+  - `src/ndf/domains/relay/account_login.py`（`pending_dir`・`PENDING_CONFIG` を移す元）
+  - `tests/domains/relay/test_account_dir.py`
 - **変更内容:** 詳細設計書の「資格情報の保存先」の関数を作る。Linux は今の認証ファイルの処理のまま、macOS は Keychain の項目だけを読み書きする。共有の設定ディレクトリと保存先の外を `not_account_local` で断る（I1）。名前の重なりを `refused` で止める（I19）。`account_login.py` を触るのは、`child_config_dir` が `account_login` を参照して循環しないよう `pending_dir` を移すためである
 - **満たす受け入れ条件:** 12、16
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 8: 起動の前の確かめで Keychain の資格情報を見る
-- **対象ファイル:** `src/ndf/domains/relay/account_dir.py`、`src/ndf/domains/relay/launch_inputs.py`、`tests/domains/relay/test_account_dir.py`
-- **変更内容:** `_check_credentials`・`check_account` が保存先の関数で読む。macOS のスタンプを既定の Keychain のファイルにし（`credential_stamps`）、`relay.keychain-recheck`（60 秒）を過ぎた判定を読み直す（`LaunchCache`・`Reader._probe`・`_recheck_due`）
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_dir.py`
+  - `src/ndf/domains/relay/launch_inputs.py`
+  - `tests/domains/relay/test_account_dir.py`
+- **変更内容:** `_check_credentials`・`check_account` が保存先の関数で読む。macOS のスタンプを既定の Keychain のファイルにする（`credential_stamps`）。`relay.keychain-recheck`（60 秒）を過ぎた判定を読み直す（`LaunchCache`・`Reader._probe`・`_recheck_due`）
 - **満たす受け入れ条件:** 9、10
 - **進め方:** 失敗するテスト（設計書の「起動の前の確かめのスタンプ」の行）→ 通す最小実装 → 整理
 
 ### Task 9: macOS で登録のログインと確定を通す
-- **対象ファイル:** `src/ndf/domains/relay/account_login.py`（`check_name`・`_start`・`_register`・`_pass_code`・`add`・`_resume`・`_commit_path`・`keychain_failure`）、`src/ndf/domains/relay/account_register.py`、`tests/domains/relay/test_account_registry.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_login.py`（`check_name`・`_start`・`_register`・`_pass_code`・`add`・`_resume`・`_commit_path`・`keychain_failure`）
+  - `src/ndf/domains/relay/account_register.py`
+  - `tests/domains/relay/test_account_registry.py`
 - **変更内容:** macOS で登録を断るのをやめる。ログインは途中の設定ディレクトリで行い、確定のときに設計書の「処理の流れ」の順で項目を移す。`commit.json` があれば止まった時点から確定を続ける（I20）。読めないときは決定 8 の文で止まる
 - **満たす受け入れ条件:** 7、11、12
 - **進め方:** 失敗するテスト（確定の各時点で止めて打ち直す場合を含む）→ 通す最小実装 → 整理
 
 ### Task 10: 登録の途中の状態を捨てる処理とログアウトを macOS に合わせる
-- **対象ファイル:** `src/ndf/domains/relay/account_login.py`（`discard_pending`・`sweep_pending`・`_discard_expired`・`logout`）、`contracts/domains/env.json`、`tests/domains/relay/test_account_registry.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_login.py`（`discard_pending`・`sweep_pending`・`_discard_expired`・`logout`）
+  - `contracts/domains/env.json`
+  - `tests/domains/relay/test_account_registry.py`
 - **変更内容:** 途中の項目を先に消し、消せたときだけディレクトリを消す（I18）。`commit.json` のあるディレクトリは期限を過ぎても捨てない。子へ渡さない環境変数に `CLAUDE_SECURESTORAGE_CONFIG_DIR` を足す（決定 7）
 - **満たす受け入れ条件:** 11
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 11: アカウントの削除で項目を消す
-- **対象ファイル:** `src/ndf/domains/relay/account_login.py`（`purge_item`）、`src/ndf/domains/relay/account_registry.py`（`remove_account`・`Removal`）、`src/ndf/domains/relay/cli_account.py`、`tests/domains/relay/test_account_registry.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/account_login.py`（`purge_item`）
+  - `src/ndf/domains/relay/account_registry.py`（`remove_account`・`Removal`）
+  - `src/ndf/domains/relay/cli_account.py`
+  - `tests/domains/relay/test_account_registry.py`
 - **変更内容:** 今の登録を外す分岐だけで本登録の項目を消す。消せなければ登録を外さずに `Removal.blocked` を返し、`account remove` がロックの解除と打ち直しを案内して止まる
 - **満たす受け入れ条件:** なし（設計書の「テスト設計」の「削除」の行で縛る）
 - **進め方:** 失敗するテスト（前の削除の残りだけを消す打ち直しで項目が残る場合を含む）→ 通す最小実装 → 整理
 
 ### Task 12: 使用率の取得とトークンの更新を Keychain で行う
-- **対象ファイル:** `src/ndf/domains/relay/accounts.py`、`tests/domains/relay/test_relay_usage_fetch.py`
+- **対象ファイル:**
+  - `src/ndf/domains/relay/accounts.py`
+  - `tests/domains/relay/test_relay_usage_fetch.py`
 - **変更内容:** `_refresh_apply`・`_reread`・`_keep` が保存先の関数で読み書きする。書く直前に読み直して組が変わっていれば書かず、書き込みに失敗した新しいトークンは保留の更新に残す
 - **満たす受け入れ条件:** 8、10
 - **進め方:** 失敗するテスト（設計書の「テスト設計」の 8 と 8（保留）の行）→ 通す最小実装 → 整理
 
 ### Task 13: 確定仕様と手順書の「macOS では働かない」を直す
-- **対象ファイル:** `skills/development-workflow/references/relay-accounts.md`（`plugins/ndf/` の下）、`docs/specifications/ndf-relay-account-config-dir.md`・`ndf-lane-idle-conductor.md`・`ndf-relay-launch-failure.md`（リポジトリの根の下）
+- **対象ファイル:**
+  - `skills/development-workflow/references/relay-accounts.md`（`plugins/ndf/` の下）
+  - `docs/specifications/ndf-relay-account-config-dir.md`・`ndf-lane-idle-conductor.md`・`ndf-relay-launch-failure.md`（リポジトリの根の下）
 - **変更内容:** 「macOS では働かない」「Linux だけで使える」の記述を、実装した振る舞いに合わせて直す
 - **満たす受け入れ条件:** なし（設計書の「影響と危険」で直すと決めた箇所）
 - **進め方:** 文書の変更なのでテスト駆動を適用しない。直した後に、直した記述が実装の振る舞いと合うかを読み比べる

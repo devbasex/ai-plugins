@@ -1,6 +1,6 @@
 # #5138 の詳細設計: ラッパーの周りの機能を macOS でも Linux と同じに動かす
 
-設計文書 [issue-5138-design.md](./issue-5138-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにする（新設する関数 31・シグネチャを変える関数 9）。決定の中身は設計文書にあり、ここには書かない。
+設計文書 [issue-5138-design.md](./issue-5138-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにする（新設する関数は 31 個、シグネチャを変える関数は 9 個）。決定の中身は設計文書にあり、ここには書かない。
 
 ## 地図
 
@@ -34,7 +34,7 @@ plugins/ndf/
         └── relay.keychain-recheck.json *
 ```
 
-依存の向き: `notice`・`observe`・`hub`・`cli`・`account_choice` は `procinfo` だけに頼り、`procinfo` は psutil だけに頼る。資格情報は `account_dir`・`accounts`・`account_login`・`account_register`・`launch_inputs` → `account_files` → `adapters/keychain` の一方向で、`keychain` は `security` コマンドと標準ライブラリだけに頼る。`account_files` は今と同じく `account_registry` を使い、`account_registry` は `account_files` を使わない。循環は無い。型の関係の図は設計文書に無く、ここでも描かない。
+依存の向き: `notice`・`observe`・`hub`・`cli`・`account_choice` は `procinfo` だけに頼り、`procinfo` は psutil だけに頼る。資格情報は `account_dir`・`accounts`・`account_login`・`account_register`・`launch_inputs` → `account_files` → `adapters/keychain` の一方向である。`keychain` は `security` コマンドと標準ライブラリだけに頼る。`account_files` は今と同じく `account_registry` を使い、`account_registry` は `account_files` を使わない。循環は無い。型の関係の図は設計文書に無く、ここでも描かない。
 
 | パス | 種類 | 役割 | 依存する先 | モジュール | 新設・変更する関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -76,7 +76,7 @@ plugins/ndf/
 - `parent_and_claude`
   - 事前条件: `pid` は 1 より大きい（呼び手 `first_claude` が確かめる）
   - 事後条件: 実行ファイルを読めない（`AccessDenied`・`ZombieProcess`・空）ときは、実行ファイルが無いものとして名前だけで判定する
-  - 副作用: psutil 経由の OS への問い合わせだけ。キャッシュしない（STD2: 名前と起動引数は変わりうる）
+  - 副作用: psutil 経由の OS への問い合わせだけ。キャッシュしない（設計文書の外部の調査の STD2: 名前と起動引数は変わりうる）
 - `sweep_cmdlines`
   - 事後条件: `blind_since` は外したプロセスの `round(create_time(), 2)` の最大値で、`reg.proc_start` と同じ丸めにする。外したものが無ければ None。Linux では別の UID のプロセスを外さない
   - 副作用: 自分の UID は `os.getuid()` と psutil の `uids().real` を比べる。OS の見分けは `sys.platform == "darwin"` で、この関数と `account_files.keeps_in_keychain` の 2 か所だけが持つ
@@ -108,7 +108,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `is_claude_name` | `claude`、`2.1.332` と `…/claude/versions/2.1.332` | 親が `versions` でも孫が `claude` でないパス・空の実行ファイル | — |
+| `is_claude_name` | `claude`、`2.1.332` と `…/claude/versions/2.1.332` | 親が `versions` でも、その親が `claude` でないパス・空の実行ファイル | — |
 | `parent_and_claude` | 実行ファイルでの判定と名前での判定の両方 | 実行ファイルを読めず名前だけで判定 | プロセスが無い・親を読めない |
 | `children_map` | 親ごとの小さい順の一覧 | 親を読めないプロセスを除く | 列挙の失敗で None |
 | `args` | 起動引数 | 終わったプロセスは空 | `AccessDenied` で None |
@@ -148,7 +148,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `live_shells` | `domains/relay/observe.py` | 変更 | `(wrapper_pid: int, children: Optional[Mapping[int, list[int]]]) -> Optional[int]` | 引数 `proc: Path` を外す。conductor の見分けを `_is_conductor` に任せ、その子のシェルを数える |
+| `live_shells` | `domains/relay/observe.py` | 変更 | `(wrapper_pid: int, children: Optional[Mapping[int, list[int]]]) -> Optional[int]` | 引数 `proc: Path` を外す。conductor（ラッパーが起動した子の claude の会話）の見分けを `_is_conductor` に任せ、その子のシェルを数える |
 | `_is_conductor` | 同上 | 新設 | `(pid: int) -> bool` | `procinfo.is_claude(pid)` が真、または起動引数の先頭の basename が `claude` なら真（決定 1 の OR） |
 | `process_children` | 同上 | 削除 | — | `procinfo.children_map` に替える。`hub.py` は `functools.cache(procinfo.children_map)` を使う |
 
@@ -277,7 +277,7 @@ plugins/ndf/
 | `Target` | `domains/relay/account_files.py` | 新設 | `NamedTuple(store: Path, name: str, environ: Mapping[str, str], pending: bool = False)` と、`config_dir` プロパティ（`child_config_dir(store, name, pending)` の文字列） | 項目の名前を求める元の文字列と、確かめに使う値を 1 つにまとめる |
 | `keeps_in_keychain` | 同上 | 新設 | `() -> bool` | `sys.platform == "darwin"`。呼び手は OS を直に見ない |
 | `check_target` | 同上 | 新設 | `(target: Target) -> Optional[str]` | 対象が登録済みか登録の途中の専用ディレクトリであること、共有の項目と別であること（I1）、ほかのアカウントの項目と重ならないこと（I19）を確かめる。外れれば `not_account_local` か `refused`、通れば None |
-| `read_auth` | 同上 | 変更 | `(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]` | 引数 `target` を足す。返りの 2 つ目 `Seen` は、Linux は `os.stat_result`、macOS は `pair_hash` の値。呼び手は中身を見ない。理由の符号に `keychain_unavailable` を足す |
+| `read_auth` | 同上 | 変更 | `(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]` | 引数 `target` を足す。返りの 2 つ目 `Seen` は、Linux は `os.stat_result`、macOS は `pair_hash`（アクセストークンとリフレッシュトークンの組の SHA-256。以下、組はこの 2 つの組を指す）の値。呼び手は中身を見ない。理由の符号に `keychain_unavailable` を足す |
 | `replace_auth` | 同上 | 変更 | `(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any], body: dict[str, Any]) -> bool` | 引数 `target` を足す。macOS は書く直前に項目を読み直し、`pair_hash` が `seen` と同じときだけ書く |
 | `apply_pending` | 同上 | 変更 | `(generation: str, local: Fixed, target: Target) -> str` | 引数 `target` を足し、`read_auth`・`replace_auth` へ渡す。保留のファイルは Keychain の外にあるので、読むのに `security` を打たない |
 | `item_read` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。対象の項目を読み、`Result` か `check_target` の拒否の符号を返す。上限は `relay.keychain-prompt` |
@@ -288,7 +288,11 @@ plugins/ndf/
 
 - `check_target`
   - 事前条件: macOS でだけ呼ぶ。Linux は既存の `account_dir.check_local` が I1 を守る
-  - 事後条件: 登録済みの `<保存先>/<名前>` は symlink でなく、実パスの親が保存先の実パスであること。登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でなく、`config` の実パスの親の親が保存先の実パスであること。対象の実パスが共有の設定ディレクトリの実パスと違い、対象の項目の名前が `_shared_services` に無いこと。I19 は、`reg.names(store)` と保存先直下の `.pending-*` から求めた同じ保存先のほかの対象の項目の名前と、対象の名前が重ならないこと
+  - 事後条件:
+    - 登録済みの `<保存先>/<名前>` は symlink でなく、実パスの親が保存先の実パスであること
+    - 登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でないこと。`config` の実パスの親の親が保存先の実パスであること
+    - 対象の実パスが共有の設定ディレクトリの実パスと違い、対象の項目の名前が `_shared_services` に無いこと
+    - I19 は、対象の項目の名前が、同じ保存先のほかの対象の項目の名前と重ならないこと。ほかの対象の名前は `reg.names(store)` と保存先直下の `.pending-*` から求める
   - 副作用: `lstat` と `realpath` だけ。項目には触れない
 - `read_auth`（macOS）
   - 事後条件: 本登録の項目だけを読む。設定ディレクトリの認証ファイル（予備の保存先）は読まない。JSON が壊れているか辞書でなければ `no_credentials`。項目が無い（`not_found`）も `no_credentials`。ロック・拒否・打ち切り・起動できない・ほかの失敗は `keychain_unavailable`
@@ -411,10 +415,17 @@ plugins/ndf/
 - `commit.json`
   - 内容: `version`・`name`・`email`・`org_id`・`org_name`・`generation`・`started_at`。トークンの値を持たない
   - 保存先とモード: `<保存先>/.pending-<名前>/commit.json`、0600
-- `keychain_failure` の結果への対応: `locked` → `precondition`、`denied` → `refused`、`not_found` → `refused`（予備のファイルがあれば「claude が Keychain に書けなかった」を添える）、`unavailable`・`timeout`・`failed` → `precondition`
 - `discard_pending`
   - 事前条件: 登録の排他を持つ
   - 事後条件: macOS で項目を消せなかったときは、途中のディレクトリと `commit.json` が残る。同じ名前の新しい登録の 1 回目は、`_start` が `discard_pending` を呼んで失敗するため、ログインを始めない
+- `keychain_failure` の結果への対応:
+
+| 結果の種類 | 原因の種類 |
+| --- | --- |
+| `locked` | `precondition` |
+| `denied` | `refused` |
+| `not_found` | `refused`（予備のファイルがあれば「claude が Keychain に書けなかった」を添える） |
+| `unavailable`・`timeout`・`failed` | `precondition` |
 
 ### 異常系の処理
 
