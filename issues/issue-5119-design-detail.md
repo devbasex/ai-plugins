@@ -23,6 +23,8 @@ plugins/ndf/
     ├── domains/release/
     │   ├── cli.py                     # release-steps assemble・merge
     │   ├── land.py                    # リリースの PR のマージとリリース記録
+    │   ├── route_decide.py            # まとめたリリースの対象の設定とまとめの PR の判定
+    │   ├── version_decide.py          # 版数の読みの比較
     │   ├── assemble.py                # 組み立て
     │   ├── units.py                   # ブランチや PR を入れるマージ
     │   ├── names_decide.py            # ブランチ名の書式
@@ -52,7 +54,9 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/github.pull-heads-per-query.json` | 新設 | `Ports.pull_heads` が 1 回の照会に並べる PR の数の上限（`count`。既定 50） | — | 上限の設定 | — |
 | `plugins/ndf/contracts/schemas/result.schema.json` | 変更 | `release-steps assemble` の結果の `outputs` に `bumped`・`bundled`・`moved` を足す | — | JSON スキーマ | `outputs.properties` |
 | `plugins/ndf/src/ndf/domains/release/cli.py` | 変更 | `--prs` を受けて組み立てへ渡し、結果の出力とマージの記録の要否を決める | `assemble.py`・`names_decide.py` | モジュール | `_pin_arg`（新設）・`_target_args`・`_target`・`cmd_assemble`・`assembled`・`cmd_merge`（変更） |
-| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | まとめの PR をマージの前の検査で拒まず、`--approval` 付きの経路でもリリース記録を書かない | `names_decide.py` | `Lander` | `land`・`_record_release`（変更） |
+| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | 対象の設定のまとめの PR を、版数を変えないことを確かめてからマージし、`--approval` 付きの経路でもリリース記録を書かない | `route_decide.py`・`version_decide.py` | `Lander` | `_bundle_drift`（新設）・`land`・`_record_release`（変更） |
+| `plugins/ndf/src/ndf/domains/release/route_decide.py` | 変更 | 設定がまとめたリリースの対象かと、PR をまとめの PR として扱うかを 1 か所で判定する | `names_decide.py` | モジュール | `bundle_unsupported`・`is_bundle_pull`（新設） |
+| `plugins/ndf/src/ndf/domains/release/version_decide.py` | 変更 | 2 つの時点の版数の読みを比べる | — | モジュール | `version_drift`（新設） |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | 変更 | まとめたスプリントの PR を本番ブランチの先頭へ入れてから計画し、版上げの PR かまとめの PR を作る | `units.py`・`gather.py`・`names_decide.py`・`included_decide.py` | モジュール | `PullPin`・`HeadsMoved`・`branch_unit_name`・`_pull_pins`・`_require_contains`（新設）・`Target`・`Built`・`_select_branch_unit`・`_bumps_of`・`_included`・`open_releases`・`assemble`・`_build`（変更） |
 | `plugins/ndf/src/ndf/domains/release/units.py` | 変更 | 入れる単位ごとに件名を持てるようにする | `included_decide.py` | モジュール | `Pins`・`_merge_unit`・`build`（変更） |
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | まとめの PR のブランチ名を組み、読み分ける | — | モジュール | `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`（新設） |
@@ -257,28 +261,61 @@ plugins/ndf/
 
 まとめの PR をマージできるようにするには、マージの前の検査と、リリース記録を書く 2 つの経路のすべてで、まとめの PR を扱う必要がある。これまでの `Lander.land` は、版上げを行う設定でブランチ名からバージョンを読み（`version_of_branch(pull.head_ref)`）、`release/bundle-*` をマージの前に拒んでいた。リリース記録は、CLI の出力 `outputs.records` を workflow が読んで書く経路と、`--approval` 付きの実行で `Lander._record_release` が直接書く経路の 2 つがある。
 
-まとめの PR かどうかは、`names_decide.bundle_numbers(pull.head_ref)` が None でないことで決める。判定はこの 1 つの式だけにし、3 か所はこれを呼ぶ。
+### まとめの PR として扱う条件
+
+マージの側は、ブランチ名だけでまとめの PR と決めない。CD は組み立てが作った PR だけを受け取るとは限らず、ブランチ名だけで決めると、設計書の「影響と危険」で対象外とした設定（`squash`・`rebase` など）でも記録を省く例外が効くためである。そこで、組み立ての側と同じ適用条件を、マージ先の設定（`branch_strategy`）から判定する。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `bundle_unsupported` | `route_decide.py` | 新設 | `def bundle_unsupported(strategy: Strategy) -> Optional[str]` | 設定がまとめたリリース（未マージの PR を入れて組む）の対象でなければ理由の文、対象なら None。対象は、範囲の種類が `trunk` で、`merge.commit` が `merge` で、バージョン番号を持つ設定である |
+| `is_bundle_pull` | `route_decide.py` | 新設 | `def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool` | `names_decide.bundle_numbers(head_ref)` が None でなく、`bundle_unsupported(strategy)` が None なら真 |
+
+- 組み立ての側（`assemble` の `target.prs` の検査、耐久ワークフローの `_start`・`_reassemble`）も、範囲の種類とマージ方式の確かめに `bundle_unsupported` を呼ぶ。耐久ワークフローは `ports.strategy()` の値を渡す。条件を 2 か所に書かない（Value 11）。`route_decide` は外を呼ばない判断だけの関数なので、`release_assemble.py` が `Ports` を通さずに呼んでよい
+- マージの側の 3 か所（`cmd_merge`・`Lander.land`・`Lander._record_release`）は、どれも `is_bundle_pull` を呼ぶ
+- ブランチ名がまとめの PR の書式で、設定が対象外のときは、`Lander.land` がマージの前に拒む（`refused`）。理由には `bundle_unsupported` の文を載せる。これまでどおり、版上げの PR のブランチ名の検査でも拒まれる
+
+### 版数を変えないことの確かめ
+
+まとめの PR はバージョンを変えない PR である。ただし、それはブランチ名では保証されない。公開（`tagging.publish`）は、ファイルに版数を持つ設定では PR の名前を見ない（`tagging._released_by_files`）。マージのコミットとその第 1 親で版数を比べ、変わっていればタグと GitHub Release を作る。そのため、版数のファイルを変えたまとめの PR が入ると、タグと GitHub Release は公開されるのに、リリース記録は名前で省かれて作られない。
+
+これを防ぐため、この設計では、まとめの PR がバージョンを変えないことを、設定の版数の保存先（`branch_strategy.release.version_store`）で確かめる。確かめは組み立てとマージの 2 か所で行う。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `version_drift` | `version_decide.py` | 新設 | `def version_drift(before: Mapping[str, Optional[str]], after: Mapping[str, Optional[str]]) -> list[str]` | 候補ごとの版数の 2 つの読み（キーは版数の候補）を比べ、違う候補を返す。比べる規則の唯一の保存先 |
+| `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、スプリントの PR を入れた HEAD と本番ブランチの先頭で、保存先の版数を単位ごとに読み、`version_drift` が空でなければ PR を作らずに止める（`AssembleError`） |
+| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | まとめの PR の HEAD と本番ブランチの先頭で、`version_rows` の候補のすべての版数を `_file_at` で読み、`version_drift` が空でなければ `refused` を返す |
+
+- 版数をファイルに持たない保存先（タグだけの保存先）では、PR が版数を変えることが無いので確かめない。公開もブランチ名の書式で版上げを見分ける
+- GitHub の呼び出しは、まとめの PR のマージのときだけ、候補のファイルの数 × 2 回増える。版上げの PR では呼ばない
+- 拒んだときの理由は「まとめの PR が版数を変えている（<候補>）。版数の変更はスプリントの PR から外し、組み立て直す」とする
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cmd_merge` | `cli.py` | 変更 | シグネチャは変えない | `outputs.records` を、まとめの PR では偽にする |
-| `Lander.land` | `land.py` | 変更 | シグネチャは変えない | 版上げを行う設定で head のブランチ名を検査するとき、まとめの PR なら `version_of_branch` を呼ばない。まとめの PR でも版上げの PR でもないブランチは、これまでどおり拒む |
-| `Lander._record_release` | `land.py` | 変更 | シグネチャは変えない | まとめの PR では、記録を書かずに None（書く必要が無い）を返す。注入された `self.record` も呼ばない |
+| `cmd_merge` | `cli.py` | 変更 | シグネチャは変えない | `outputs.records` を、`is_bundle_pull` が真の PR では偽にする |
+| `Lander.land` | `land.py` | 変更 | シグネチャは変えない | `is_bundle_pull` が真なら、版上げを行う設定のブランチ名の検査（`version_of_branch`）を呼ばず、代わりに `_bundle_drift` を通す。ブランチ名がまとめの PR の書式で `is_bundle_pull` が偽なら拒む。どちらの書式でもないブランチは、これまでどおり拒む |
+| `Lander._record_release` | `land.py` | 変更 | シグネチャは変えない | `is_bundle_pull` が真の PR では、記録を書かずに None（書く必要が無い）を返す。注入された `self.record` も呼ばない |
 
-- 承認の検証は変えない。`_already_done`・`_gate`（承認の証跡と HEAD の照合）・token の確かめは、まとめの PR でも版上げの PR と同じに通る
-- `_record_release` が None を返すので、`_finish` はこれまでどおり後処理の完了の記録を書く。まとめの PR ではリリース記録が無いことを、記録の欠けと扱わない
+承認の検証は変えない。まとめの PR も、版上げの PR と同じ次の確かめを通る。
 
-公開（`tagging.publish`）はこれまでも新しいバージョンの無いコミットを飛ばすので、まとめの PR が入っても `tagging.py` は変えない。
+- 本番ブランチ宛てでは、`_gate` が ruleset とマージ方式を検査する。承認の検証はしない
+- 承認が今の HEAD に対するものかは、マージの直前に `_blocker` が `_refusal` を呼んで確かめる。承認の後に HEAD が動いていれば止まる
+- token の確かめと、後処理を終えた先の実行があるかの確かめ（`_already_done`）も、これまでどおり行う
+
+`_record_release` が None を返すので、`_finish` はこれまでどおり後処理の完了の記録を書く。まとめの PR ではリリース記録が無いことを、記録の欠けと扱わない。`tagging.py` は変えない。まとめの PR が版数を変えないことは、上の確かめで保証する。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `cmd_merge` | 版上げの PR では `records` が真、まとめの PR では偽 | — |
-| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR は、これまでの版上げの PR と同じに止まる。どちらの書式でもないブランチは拒まれる |
-| `Lander._record_release`（`test_release_approval.py`） | まとめの PR ではリリース記録を書かず、後処理の完了の記録は書く | — |
+| `bundle_unsupported`・`is_bundle_pull` | `trunk`・`merge`・バージョン番号ありの設定で、まとめの書式のブランチは真 | `squash`・`rebase`・`merge_base_branch`・バージョン番号なしの設定では、まとめの書式でも偽 |
+| `cmd_merge` | 版上げの PR では `records` が真、対象の設定のまとめの PR では偽 | `squash` の設定のまとめの書式の PR で偽にすると落ちる |
+| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる。どちらの書式でもないブランチは拒まれる |
+| `Lander._record_release`（`test_release_approval.py`） | まとめの PR ではリリース記録を書かず、後処理の完了の記録は書く | `squash` の設定のまとめの書式の PR で記録を省くと落ちる |
+| `_build`（`test_release_assemble.py`） | 版数を変えないスプリントの PR だけなら、まとめの PR を作る | 版数のファイルを変えたスプリントの PR を入れると、まとめの PR を作らずに止まる |
+| `version_drift` | 同じ版数なら空 | 1 つの候補だけ違えば、その候補を返す |
 
 ## 耐久ワークフローの組み立てと承認の後（release_assemble.py）
 
@@ -346,7 +383,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_start`・`_reassemble` | 範囲の種類が `trunk` でないか、`merge.commit` が `squash` か `rebase` で、未マージの PR がある | 設計の対象外の設定 | `ports.strategy()` と `bundle_of` の結果 | 止める（起動しない。`prs` を CD へ送らない） | `release_stuck`。理由は「この設定ではスプリントの PR を先にマージしてからまとめる」 | 人が `release_stuck` を閉じると組み立て直す |
+| `_start`・`_reassemble` | 範囲の種類が `trunk` でないか、`merge.commit` が `squash` か `rebase` で、未マージの PR がある | 設計の対象外の設定 | `route_decide.bundle_unsupported(ports.strategy())` と `bundle_of` の結果 | 止める（起動しない。`prs` を CD へ送らない） | `release_stuck`。理由は「この設定ではスプリントの PR を先にマージしてからまとめる」 | 人が `release_stuck` を閉じると組み立て直す |
 | `_start` | `prs` を付けるのに、本番ブランチの workflow が入力 `prs` を持たない | 古いテンプレートの写し | `ports.workflow_inputs()` | 止める（起動しない） | `release_stuck`。理由に `release-workflow.md` の移行の手順へのパス | 写しを置き換えて `release_stuck` を閉じると組み立て直す |
 | `_start`・`_restart` | PR の照会の失敗 | GitHub の一時的な失敗 | `ports.pull` の `PortError` | 呼び出し元へ返す（何も書かない） | 耐久ワークフローの `errors`。続けば `give_up` | 次の観測で打ち直す |
 | `_write_started` | 観測の後に進みか並びが変わった | 別の観測が先に書いた | 排他の中の読み直し | 何も書かずに `stale` を返す（これまでと同じ） | — | 次の観測で読み直す |
