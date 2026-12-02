@@ -82,10 +82,9 @@ def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -
         now = None
     if now is not None:
         # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
-        if now.pull.merged:
-            return ci_queue.expiry_of(github_merge.DEQUEUE_MERGED)
-        if not now.pull.in_queue:
-            return ci_queue.expiry_of(github_merge.NOT_QUEUED)
+        settled = ci_queue.settled_result(now.pull)
+        if settled is not None:
+            return ci_queue.expiry_of(settled)
         held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
     return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
 
@@ -149,7 +148,12 @@ def bound_check(
     if not (pull.queued or pair.pull.in_queue):
         return stale(target, detail)
     mine = args.approval if args.approval is not None else 0
-    held = expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), seen)
+    settled = ci_queue.settled_result(pair.pull)  # 照らした時点でマージ済み・キューの外なら、外す要求を送らずにその状態で止まる
+    held = (
+        ci_queue.expiry_of(settled)
+        if settled is not None
+        else expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), seen)
+    )
     kind, text = ci_queue.expiry_stop(detail, held)
     return {**stale(target, text, kind=kind), **_retry_of(args, held), "outputs": {"dequeue": held.dequeue}}
 

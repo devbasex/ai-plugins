@@ -7,7 +7,7 @@ from typing import NamedTuple, Optional
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, GitHub, GitHubError, Pull, Viewer
-from ndf.core import merge_approval
+from ndf.core import merge_approval, release_config
 
 MERGER = "ndf_ci_merge"
 # 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
@@ -37,6 +37,16 @@ class Held(NamedTuple):
     entry_at: Optional[str] = None
     oid: Optional[str] = None
     unbound_ok: bool = False
+
+
+def settled_result(state: release_config.PullState) -> Optional[str]:
+    """読み直した PR の状態だけで外す結果が決まるなら、その値（失効の経路が共有する）。マージ済みなら `merged`、キューに無ければ
+    `not_queued`。キューにあれば None（項目を確かめて外すかを決める）。マージ済みを先に見る（マージされた PR もキューには無い）。"""
+    if state.merged:
+        return github_merge.DEQUEUE_MERGED
+    if not state.in_queue:
+        return github_merge.NOT_QUEUED
+    return None
 
 
 def release_hold(hub: GitHub, pull: Pull, mine: int, now: Held, why: str, seen: Optional[Sequence[Authored]] = None) -> str:

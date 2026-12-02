@@ -671,3 +671,19 @@ def test_5099_a_pull_that_left_the_queue_before_the_cleanup_is_not_queued(monkey
         argparse.Namespace(approval=None), hub, hub.pulls_of[7]._replace(queued=True), "承認した対象が今の PR と違う"
     )
     assert found is not None and found.dequeue == github_merge.NOT_QUEUED and found.stale and hub.dequeued == []
+
+
+@pytest.mark.parametrize(
+    ("merged", "in_queue", "expected"),
+    [(True, False, github_merge.DEQUEUE_MERGED), (False, False, github_merge.NOT_QUEUED), (False, True, None)],
+)
+def test_5099_the_state_read_again_settles_the_cleanup_before_the_entry(merged, in_queue, expected) -> None:
+    """失効の経路は、読み直した状態でマージ済みなら `merged`、キューの外なら `not_queued` に決め、キューにあるときだけ項目を確かめる。"""
+    state = release_config.PullState(7, "main", "sprint/x", "a" * 40, merged, in_queue, None, None)
+    assert ci_queue.settled_result(state) == expected
+
+
+def test_5099_an_unread_pull_state_does_not_claim_the_pull_is_still_queued() -> None:
+    """PR の状態も読めなかった待ちの期限は、キューに残っていると断定せず、残っていればマージされ得ると知らせる。"""
+    text = ci_queue._unread_outcome(github_merge.ORIGIN_UNKNOWN, state_read=False)
+    assert "キューに残っているかも確かめられていない" in text and "マージされ得る" in text and "結び付けの記録が無く" not in text

@@ -37,12 +37,12 @@ from ndf.core import merge_approval, merge_method, release_config
 from ndf.ci_queue_earlier import RETRY, Earlier, blocker_text as _blocker_text, earlier_entries
 from ndf.ci_queue_expiry import (
     MERGER as MERGER,
-    ORIGIN_NOTE,
     REMAKE as REMAKE,
     Expiry as Expiry,
     Held as Held,
     confirmed_removal,
     expiry_of,
+    settled_result as settled_result,
     expiry_stop,
     release_hold as release_hold,
 )
@@ -832,7 +832,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
         return _stale_after_release(w, f"{exc}（{_REMAKE}）", got)
     pair = look.pair
     if pair is None:
-        return _unread(w, entry_at)
+        return _unread(w, entry_at, state_read=False)
     if pair.pull.merged:
         detail = f"#{w.pull.number} がマージキューでマージされた"
         return result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number), metrics={"merge": "merged"})
@@ -843,7 +843,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
         got = _release_watched(w, pair, entry_at, "マージ先の設定が変わった")
         return _stale_after_release(w, _config_changed(w, pair.base.oid), got)
     if not done and look.unread:
-        return _unread(w, entry_at)
+        return _unread(w, entry_at, state_read=True)
     if not done:
         return _expired(w, entry_at)
     return _left(w, entry_at, requeued, until)
@@ -859,6 +859,9 @@ def _release_watched(w: Waiting, pair: release_config.ConfigPair, entry_at: Opti
     """監視を始めた項目（追加時刻 `entry_at`）だけを外す（`w.expire`。両経路で同じ）。同じ読み取りで項目が別の追加に入れ替わっていると分かれば、
     外さずに `entry_changed`。監視の項目を持たない（`entry_at` が無い）ときだけ、読んだ今の項目の追加時刻を使う。"""
     assert w.expire is not None  # `await_queue` が先に確かめる
+    settled = settled_result(pair.pull)  # 同じ読み取りでキューを出た・マージされたと分かれば、項目を確かめずにその状態で返す
+    if settled is not None:
+        return settled
     if entry_at is None:
         return w.expire(w.hub, w.pull, w.bound.approval, why, Held(pair.pull.enqueued_at, pair.base.oid)).dequeue
     if pair.pull.in_queue and pair.pull.enqueued_at != entry_at:
@@ -866,21 +869,32 @@ def _release_watched(w: Waiting, pair: release_config.ConfigPair, entry_at: Opti
     return w.expire(w.hub, w.pull, w.bound.approval, why, Held(entry_at, pair.base.oid)).dequeue
 
 
-def _unread(w: Waiting, entry_at: Optional[str]) -> dict:
-    """期限までに承認のコメントを読めなかった。監視してきた項目（追加時刻 `entry_at`）だけを外し、外せたかで文を分けて `transient` で止まる。
+def _unread(w: Waiting, entry_at: Optional[str], state_read: bool) -> dict:
+    """期限までに承認のコメント（`state_read` が偽なら PR の状態も）を読めなかった。監視してきた項目（追加時刻 `entry_at`）だけを外し、
+    外せたかと、読めなかったものを書き分けて `transient` で止まる。
 
     コメントを読めないので、別の承認の項目かの確認（`superseded`）は行えない。外す要求が項目の追加時刻を突き合わせるので、入れ替わった項目は外さない。
     利用者が GitHub から入れた項目を見守るだけの待ち（`w.traced` が偽）は、外さずに `origin_unknown` で止まる。"""
     held = Held(entry_at, w.bound.config, unbound_ok=w.traced)  # 読めないので、監視してきた項目が NDF の投入かは呼び手の確かめで決める
     got = release_hold(w.hub, w.pull, w.bound.approval, held, "承認を確かめられなかった", seen=[])
-    detail = f"#{w.pull.number} の承認・設定が今も有効かを期限までに読めなかった"
+    unread = "承認・設定が今も有効か" if state_read else "PR の状態と、承認・設定が今も有効か"
+    detail = f"#{w.pull.number} の{unread}を期限までに読めなかった"
+    return _stopped(w, "transient", detail + _unread_outcome(got, state_read), got)
+
+
+def _unread_outcome(got: str, state_read: bool) -> str:
+    """承認を読めない待ちの期限で外した結果 `got` の文。分からないことは断定せず、キューに残っていればマージされ得ると知らせる。"""
     if got in (github_merge.REMOVED, github_merge.NOT_QUEUED):
-        detail += "（項目はキューから外した）"
-    elif got == github_merge.ORIGIN_UNKNOWN:
-        detail += "。承認を確認できていない。" + ORIGIN_NOTE
-    else:
-        detail += "。PR はキューに残っている。承認を確認できていない"
-    return _stopped(w, "transient", detail, got)
+        return "（項目はキューから外した）"
+    if got == github_merge.DEQUEUE_MERGED:
+        return "。外す前に PR がマージされた。マージの結果を確かめる"
+    where = "PR はキューに残っていて" if state_read else "PR がキューに残っているかも確かめられていない。キューに残っていれば"
+    why = (
+        "コメントを読めないので、キューの項目を NDF が入れたかを確かめられず、外していない"
+        if got == github_merge.ORIGIN_UNKNOWN
+        else "項目を外せていない"
+    )
+    return f"。{why}。{where}、承認を確認しないままマージされ得る。キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す"
 
 
 def _queue_records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
