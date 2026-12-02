@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 from typing import Optional
 
 import pytest
 
-from ndf import ci_setup
+from ndf import ci_setup, ci_setup_apply
 from ndf.adapters.github import GitHubError, Viewer
 from ndf.contracts import causes
 from ndf.core import ruleset_permission as rp
@@ -69,7 +70,7 @@ def test_5099_apply_writes_change_a_only_after_a_trusted_permission_and_records_
     assert _puts(world) == [f"/repos/{REPO}/rulesets/7"] and _grouping(world) == "ALLGREEN"
     (sent,) = world.put_bodies  # 読み取りの応答の ID・時刻は送らない
     assert set(sent) <= {"name", "target", "enforcement", "bypass_actors", "conditions", "rules"} and "rules" in sent
-    (saved,) = tmp_path.glob(f"{change}-before.json")
+    (saved,) = tmp_path.glob(f"{change}-*-before.json")
     assert saved.stat().st_mode & 0o777 == 0o600
     assert json.loads(saved.read_text(encoding="utf-8")) == before
     (intent,) = _bodies(world, rp.INTENT_MARK)
@@ -79,7 +80,7 @@ def test_5099_apply_writes_change_a_only_after_a_trusted_permission_and_records_
     assert "変更前の JSON" in intent  # 非公開のリポジトリのルールセットは、原文を折りたたみで載せる
     # コメントには作業場所の根からの相対パスだけを載せ、手元の絶対パスは結果だけに返す（公開先の伏せ字の検査で止まらない）
     for body in (intent, applied):
-        assert str(tmp_path) not in body and f".ndf/var/queue-setup/o_r/7/{change}-before.json" in body
+        assert str(tmp_path) not in body and f".ndf/var/queue-setup/o_r/7/{saved.name}" in body
     got = out["outputs"]["applied"]
     assert got["change"] == change and got["source"] == rp.APPLIED and got["before"] == str(saved)
     assert "--apply" not in out.get("next", {}).get("argv", [])
@@ -162,7 +163,8 @@ def test_5099_a_write_overlapping_another_change_stops_without_restoring_and_nam
     world.after_put = lambda stored: stored.update(enforcement="disabled")
     code, out = run(world, *apply)
     assert code == causes.exit_code("precondition")
-    assert str(tmp_path / f"{change}-before.json") in out["cause"]["detail"]
+    (saved,) = tmp_path.glob(f"{change}-*-before.json")
+    assert str(saved) in out["cause"]["detail"]
     assert len(_puts(world)) == 1 and _bodies(world, rp.APPLIED_MARK) == []
     # 打ち直しても、規則が同じだけでは適用済みとしない（無効にされたルールセットを、済んだと記録しない）
     code, _ = run(world, *apply)
@@ -351,3 +353,62 @@ def test_5099_applying_change_b_reads_no_visibility_for_the_comments(run, monkey
     code, out = run(world, *apply)
     assert code == 0, out
     assert asked.count([REPO]) == 1
+
+
+def test_5099_a_different_before_json_of_the_same_change_does_not_overwrite_the_earlier_one(tmp_path, monkeypatch) -> None:
+    """識別子は有効かどうか・迂回の設定を含まないので、同じ識別子で原文が違えば別のファイルに置き、前の原文を残す。"""
+    monkeypatch.setattr(ci_setup, "_original_dir", lambda scope: tmp_path)
+    scope = rp.Scope(REPO, None, 7)
+    first = ci_setup_apply._save_before(scope, "c" * 16, {"enforcement": "active", "rules": []}, False)
+    second = ci_setup_apply._save_before(scope, "c" * 16, {"enforcement": "disabled", "rules": []}, False)
+    assert first.path != second.path and first.sha256 != second.sha256
+    assert json.loads(Path(first.path).read_text(encoding="utf-8"))["enforcement"] == "active"
+
+
+def test_5099_a_resume_on_another_clone_does_not_return_a_local_path_it_cannot_confirm(run, tmp_path) -> None:
+    """打ち直した作業場所に、意図のハッシュと同じ原文が無ければ、絶対パスを返さず、相対パスと意図のコメントの URL を示す。"""
+    world, apply, change = _permitted_a(run)
+    world.fail_post = rp.APPLIED_MARK
+    run(world, *apply)
+    world.fail_post = None
+    (saved,) = tmp_path.glob(f"{change}-*-before.json")
+    saved.unlink()  # 別の端末やクローンから打ち直した
+    code, out = run(world, *apply)
+    assert code == 0, out
+    before = out["outputs"]["applied"]["before"]
+    assert before.startswith(".ndf/var/queue-setup/") and str(tmp_path) not in before
+    (intent,) = [c["url"] for c in world.comments[(REPO, 5)] if c["body"].startswith(rp.INTENT_MARK)]
+    assert intent in out["summary"]
+
+
+def test_5099_an_unreadable_repository_permission_is_not_taken_as_a_missing_permission(run) -> None:
+    """リポジトリの管理者かを照会できない（403）ときは、許可を取り直す案内でなく、要る権限を示す。"""
+    world, apply, _ = _permitted_a(run)
+    world.permission_error = GitHubError("Forbidden", status=403)
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("github") and "Metadata: read" in out["cause"]["detail"]
+    assert "取り直す" not in out["cause"]["detail"] and _puts(world) == []
+
+
+def test_5099_a_rate_limited_owner_lookup_is_a_transient_stop_without_a_permission_hint(run) -> None:
+    """組織のオーナーかの照会が API の上限に当たったときは、トークンの権限を変える案内でなく、打ち直しを返す。"""
+    world = _world("ALLGREEN", org=True)
+    _org_admins(world)
+    apply = _permitted_b(run, world)
+    world.routes[("GET", "/orgs/o/memberships/ndf-bot")] = GitHubError("rate limit", status=403, quota="rest")
+    code, out = run(world, *apply)
+    assert code == causes.exit_code("transient") and "Members" not in out["cause"]["detail"]
+    assert out["next"]["argv"][3:] == apply and _puts(world) == []
+
+
+def test_5099_one_apply_reads_the_same_gate_evidence_once(run) -> None:
+    """意図があり今の状態が期待値と違う打ち直しでも、突き合わせと許可の確かめで同じ証跡のコメントを読み直さない。"""
+    world = _world("HEADGREEN")
+    apply = _gate_permission(run, world, f"alice は {REPO} の変更 {{change}} を承認する")
+    world.after_put = lambda stored: stored.update(enforcement="disabled")
+    run(world, *apply)
+    evidence = next(c for c in world.comments[(REPO, 5)] if c["author"].login == "alice")
+    path = f"/repos/{REPO}/issues/comments/{evidence['id']}"
+    world.sent.clear()
+    run(world, *apply)
+    assert world.sent.count(("GET", path)) == 1

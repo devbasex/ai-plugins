@@ -37,8 +37,9 @@ _RECORD_MARKS = (rp.PERMISSION_MARK, rp.INTENT_MARK, rp.APPLIED_MARK)
 
 
 class Saved(NamedTuple):
-    """保存した変更前の JSON。`path` は手元の絶対パス（結果と停止理由に返す）、`ref` はコメントに載せる作業場所の根からの相対パス、
-    `inline` は意図のコメントへ載せる原文（載せないときは空）、`sha256` は原文の SHA-256。"""
+    """保存した変更前の JSON。`path` は手元の絶対パス（結果と停止理由に返す。打ち直しでこの作業場所に原文を確かめられなければ `ref`）、
+    `ref` はコメントに載せる主 worktree のルートからの相対パス、`inline` は意図のコメントへ載せる原文（載せないときは空）、
+    `sha256` は原文の SHA-256。"""
 
     path: str
     ref: str
@@ -48,7 +49,8 @@ class Saved(NamedTuple):
 
 class Run(NamedTuple):
     """1 回の適用の文脈。`on` は記録を書く PR か Issue、`again` は同じ適用を打ち直すコマンド、`pub` は意図と結果のコメントを書く
-    書き手（書き先の公開範囲を 1 回だけ読む）、`admin` は管理者かの判定（同じアカウントは 1 回だけ照会する）。"""
+    書き手（書き先の公開範囲を 1 回だけ読む）、`admin` は管理者かの判定（同じアカウントは 1 回だけ照会する）、`evidence` はゲートの証跡の
+    確かめ（同じ証跡のコメントは 1 回だけ読む）。打ち直しの突き合わせと許可の確かめが、どちらも同じ `admin` と `evidence` を使う。"""
 
     hub: GitHub
     on: int
@@ -58,6 +60,7 @@ class Run(NamedTuple):
     again: dict
     pub: Publisher
     admin: Callable[[str], bool]
+    evidence: Callable[[str, str, str, str, rp.Scope, rp.Answer], bool]
 
 
 def _same_scope(a: Optional[rp.Scope], b: Optional[rp.Scope]) -> bool:
@@ -81,16 +84,22 @@ def _evidence_checker(hub: GitHub) -> Callable[[str, str, str, str, rp.Scope, rp
     """ゲートの回答の証跡を読んで確かめる（`rp.trusted_permission` の `verify_evidence`）。証跡は PR か Issue のコメントの URL で、
     承認者本人（`by`）が書き、回答より前に書かれ、本文に承認者・提示のハッシュか識別子・対象（組織のルールセットは組織、
     リポジトリのルールセットはリポジトリ）を含むものだけを数える。本文に承認者の名前があるだけで、別の人が書いた記録は数えない。
-    読めない・形が違う証跡は数えない。"""
+    読めない・形が違う証跡は数えない。読んだ証跡は覚え、1 回の適用の中で同じコメントを読み直さない。"""
+    seen: dict[tuple[str, int], object] = {}
+
+    def read(repo: str, cid: int) -> object:
+        if (repo.lower(), cid) not in seen:
+            try:
+                seen[(repo.lower(), cid)] = setup._sibling(hub, repo).comment(cid)
+            except GitHubError:  # 読めない証跡は None として覚え、ゲートの回答として数えない
+                seen[(repo.lower(), cid)] = None
+        return seen[(repo.lower(), cid)]
 
     def verify(url: str, by: str, shown_hash: str, change: str, scope: rp.Scope, answer: rp.Answer) -> bool:
         m, comment = setup._ON_URL.match(url.strip()), setup._ON_COMMENT.search(url.strip())
         if m is None or comment is None or int(comment["comment"]) == answer.comment_id or not by:
             return False
-        try:
-            raw = setup._sibling(hub, m["repo"]).comment(int(comment["comment"]))
-        except GitHubError:  # noqa: NDF401 ネットワーク: 読めない証跡はゲートの回答として数えない
-            return False
+        raw = read(m["repo"], int(comment["comment"]))
         if not isinstance(raw, dict) or not isinstance(raw.get("body"), str):
             return False
         user = raw.get("user")
@@ -137,27 +146,33 @@ def _apply_records(hub: GitHub, on: int, since: Optional[str]) -> list[rp.Commen
 
 def _trusted_permission(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[rp.Record]:
     """信用できる許可の記録（`rp.trusted_permission`。書き手と承認者がルールセットの管理者か、ゲートの証跡を読んで確かめる）。
-    組織のオーナーかを照会する権限がトークンに無ければ（403）、許可が無いとは言わず、要る権限を示して `github` で止まる。"""
+    書き手と承認者の権限を照会できなければ、許可が無いとは言わない。API の上限（`quota`）なら `transient` で打ち直しを、
+    トークンに照会の権限が無い（403）なら要る権限を示して `github` で止まる。"""
     try:
-        return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin, _evidence_checker(run.hub))
+        return rp.trusted_permission(rows, run.shown_hash, run.change, run.scope, run.admin, run.evidence)
     except GitHubError as exc:
-        if exc.status == 403 and run.scope.org:
-            need = github_rules.members_need_of(run.scope)
-            detail = f"許可を書いた人と承認者が組織 {run.scope.org} のオーナーかを照会できない（403）。ルールセットは変えていない"
+        who = f"組織 {run.scope.org} のオーナー" if run.scope.org else f"リポジトリ {run.scope.repo} の管理者"
+        if exc.quota is not None:
+            detail = f"GitHub の API の上限に当たり、許可を書いた人と承認者が{who}かを照会できない。ルールセットは変えていない"
+            raise setup.Stop("transient", f"{detail}。時間をおいて同じ --apply を打ち直す", run.again) from None
+        if exc.status == 403:
+            need = github_rules.admin_lookup_need_of(run.scope)
+            detail = f"許可を書いた人と承認者が{who}かを照会できない（403）。ルールセットは変えていない"
             raise setup.Stop("github", f"{detail}。トークンに {need} が要る。権限を整えてから同じ --apply を打ち直す") from None
         raise setup.Stop("github", f"許可を書いた人と承認者の権限を読めない（{exc}）。ルールセットは変えていない") from None
 
 
-def _applied_result(change: str, source: str, url: str, before: str) -> dict:
+def _applied_result(change: str, source: str, url: str, before: str, where: str = "") -> dict:
+    """`where` は、変更前の JSON をこの作業場所で確かめられなかったときの案内（確かめられたら空）。"""
     note = "（書き込みを NDF が確かめた結果ではなく、変更後の状態の観測）" if source == OBSERVED else ""
-    summary = f"変更 {change} をルールセットへ適用した{note}。結果は {url}、変更前の JSON は {before}"
+    summary = f"変更 {change} をルールセットへ適用した{note}。結果は {url}、変更前の JSON は {before}{where}"
     outputs = {"applied": {"change": change, "source": source, "record": url, "before": before}}
     return result.result(TOOL, result.OK, summary, outputs=outputs)
 
 
 def _record_applied(run: Run, perm: rp.Record, saved: Saved, source: str) -> dict:
     """結果のコメントを書き、`outputs.applied` を返す。書けなければ `transient`（打ち直しは書き込みを送らず、結果だけを書く）。
-    コメントには変更前の JSON の相対パスを、`outputs.applied.before` には手元の絶対パスを載せる。"""
+    コメントには変更前の JSON の相対パスを、`outputs.applied.before` には手元の絶対パス（確かめられなければ相対パス）を載せる。"""
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     body = rp.render_applied(rp.Applied(run.scope, run.change, perm.url, perm.raw(rp.ROUTE), saved.ref, at, source))
     try:
@@ -165,7 +180,7 @@ def _record_applied(run: Run, perm: rp.Record, saved: Saved, source: str) -> dic
     except GitHubError as exc:
         detail = f"ルールセットは変えたが、結果のコメントを書けない（{exc}）。同じ --apply で結果だけを書く"
         raise setup.Stop("transient", detail, run.again) from None
-    return _applied_result(run.change, source, made.url, saved.path)
+    return _applied_result(run.change, source, made.url, saved.path, _unverified(saved))
 
 
 def _expected_digest(ruleset: dict) -> str:
@@ -199,13 +214,39 @@ def _already_applied(run: Run, rows: Sequence[rp.CommentEdit]) -> Optional[dict]
             current = _expected_digest(setup._read_scope(run.hub, run.scope))
         if current != intent.raw(rp.EXPECTED):
             continue
-        name = f"{run.change}-before.json"
-        saved = Saved(str(setup._original_dir(run.scope) / name), intent.raw(rp.BEFORE_PATH), "", intent.raw(rp.BEFORE_SHA))
+        saved = _saved_of(run, intent)
         done = rp.trusted_record(rows, rp.APPLIED_MARK, viewer, run.change, run.scope, url)
         if done is not None:
-            return _applied_result(run.change, done.raw(rp.SOURCE), done.url, saved.path)
+            return _applied_result(run.change, done.raw(rp.SOURCE), done.url, saved.path, _unverified(saved))
         return _record_applied(run, perm, saved, OBSERVED)
     return None
+
+
+def _before_name(change: str, sha256: str) -> str:
+    """変更前の JSON の保存名。識別子は有効かどうか・迂回の設定を含まないので、原文の SHA-256 も入れ、別の原文で前の原文を上書きしない。"""
+    return f"{change}-{sha256}-before.json"
+
+
+def _saved_of(run: Run, intent: rp.Record) -> Saved:
+    """打ち直しで、意図が参照する変更前の JSON を、この作業場所で確かめる。意図のハッシュと同じ原文のファイルがあるときだけ、その
+    絶対パスを `path` にする。無い・違う・読めない（別の端末やクローンから打ち直した）ときは、`path` を意図に書いた相対パス、
+    `inline` を意図のコメントの URL にする（`_unverified` が案内に使う）。"""
+    ref, sha = intent.raw(rp.BEFORE_PATH), intent.raw(rp.BEFORE_SHA)
+    if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):  # ファイル名に使う値は SHA-256 の形だけを受ける
+        return Saved(ref, ref, intent.url, sha)
+    try:
+        local = setup._original_dir(run.scope) / _before_name(run.change, sha)
+        found = hashlib.sha256(local.read_bytes()).hexdigest() == sha if local.is_file() else False
+    except (OSError, places.PlaceError):  # 確かめられない原文は、この作業場所に無いものとして案内する
+        found = False
+    return Saved(str(local), ref, "", sha) if found else Saved(ref, ref, intent.url, sha)
+
+
+def _unverified(saved: Saved) -> str:
+    """変更前の JSON をこの作業場所で確かめられなかったときの案内（`_saved_of` が `inline` に意図の URL を入れたとき）。"""
+    if not saved.inline.startswith("https://"):
+        return ""
+    return f"（この作業場所では、意図のハッシュと同じ原文のファイルを確かめられなかった。保存した端末の主 worktree を見る。意図は {saved.inline}）"
 
 
 def _repo_private(run: Run) -> Optional[bool]:
@@ -221,17 +262,18 @@ def _repo_private(run: Run) -> Optional[bool]:
 
 
 def _save_before(scope: rp.Scope, change: str, ruleset: dict, disclosable: bool) -> Saved:
-    """変更前の JSON を本人だけが読めるローカルのファイル（`<識別子>-before.json`）へ保存し、意図のコメントへ載せる形を返す。
+    """変更前の JSON を本人だけが読めるローカルのファイル（`<識別子>-<原文の SHA-256>-before.json`。既にあれば書き換えない）へ保存し、意図のコメントへ載せる形を返す。
     原文を載せるのは、`disclosable`（`rp.before_disclosable`）が真で、上限の文字数に収まるときだけ。保存できなければ `transient`。"""
     text = json.dumps(ruleset, ensure_ascii=False, indent=2, sort_keys=True)
-    name = f"{change}-before.json"
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    name = _before_name(change, sha)
     try:
-        path = setup._private_file(scope, name, text)
+        path = setup._private_file(scope, name, text, keep=True)
     except (OSError, places.PlaceError) as exc:
         raise setup.Stop("transient", f"変更前のルールセットの JSON を保存できない（{exc}）。ルールセットは変えていない") from None
     inline = text if disclosable and len(text) <= _INLINE_LIMIT else ""
     ref = f"{places.relpath(places.VAR)}/{rp.ruleset_store_dir(scope)}/{name}"
-    return Saved(path, ref, inline, hashlib.sha256(text.encode()).hexdigest())
+    return Saved(path, ref, inline, sha)
 
 
 def _intent(run: Run, rows: Sequence[rp.CommentEdit], intent: rp.Intent) -> str:
@@ -324,7 +366,8 @@ def apply(hub: GitHub, args: argparse.Namespace) -> dict:
     rows = _apply_records(hub, int(args.on_number), presented.created_at)
     again = setup._apply_command(args, shown, scope)
     shown_hash = rp.presentation_hash(presented.body)
-    run = Run(hub, int(args.on_number), scope, args.change, shown_hash, again, Publisher(hub), _admin_check(hub, scope))
+    checks = (_admin_check(hub, scope), _evidence_checker(hub))
+    run = Run(hub, int(args.on_number), scope, args.change, shown_hash, again, Publisher(hub), *checks)
     done = _already_applied(run, rows)
     if done is not None:
         return done

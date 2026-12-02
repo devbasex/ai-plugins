@@ -65,6 +65,8 @@ class World:
         self.after_post: Optional[Any] = None
         # 管理者のアカウント（None なら全員）
         self.admins: Optional[set[str]] = None
+        # 書き手の権限の照会（`permission_strict`）を失敗させる例外（None なら `admins` で判定する）
+        self.permission_error: Optional[Exception] = None
         self.put_bodies: list[dict] = []
 
 
@@ -151,6 +153,11 @@ class SetupHub:
 
     def permission(self, login: str) -> str:
         return "admin" if self.api.admins is None or login in self.api.admins else "write"
+
+    def permission_strict(self, login: str) -> str:
+        if self.api.permission_error is not None:
+            raise self.api.permission_error
+        return self.permission(login)
 
 
 def _add_comment(w: World, repo: str, number: int, body: str, author: Viewer = BOT, at: str = "") -> dict:

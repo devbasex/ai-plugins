@@ -152,9 +152,12 @@ def token_need_of(scope: Any, access: str) -> str:
     return f"{where} `Administration: {access}`"
 
 
-def members_need_of(scope: Any) -> str:
-    """組織のオーナーかを照会するトークンに要る権限（`GET /orgs/{org}/memberships/{login}`）。"""
-    return f"組織 {scope.org} の組織の権限 `Members: read`"
+def admin_lookup_need_of(scope: Any) -> str:
+    """書き手が管理者かを照会するトークンに要る権限。組織は `GET /orgs/{org}/memberships/{login}`（組織の権限 `Members: read`）、
+    リポジトリは `GET /repos/{repo}/collaborators/{login}/permission`（リポジトリの権限 `Metadata: read`）を読む。"""
+    if scope.org:
+        return f"組織 {scope.org} の組織の権限 `Members: read`"
+    return f"リポジトリ {scope.repo} のリポジトリの権限 `Metadata: read`"
 
 
 def read_ruleset(hub: Any, scope: Any) -> dict:
@@ -435,16 +438,23 @@ def comment_edits_of(hub: Any, comments: Sequence[dict]) -> list[dict]:
 
 def is_admin(hub: Any, scope: Any, login: str) -> bool:
     """`login` がルールセットを変えられる管理者か。リポジトリのルールセットは対象のリポジトリの admin 権限、組織のルールセットは
-    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。組織に属さない（404）なら偽。トークンに照会の権限が無い
-    （403）ときは、オーナーでないとは言えないので `GitHubError` のまま投げる（呼び手が `members_need_of` の権限を示す）。"""
+    組織のメンバーシップの役割がオーナー（`admin`）で有効（`active`）か。組織に属さない・アカウントが無い（上限でない 404）なら偽。
+    トークンに照会の権限が無い（403）ときと API の上限のときは、管理者でないとは言えないので `GitHubError` のまま投げる
+    （呼び手が、上限なら打ち直しを、403 なら `admin_lookup_need_of` の権限を示す）。リポジトリは照会できないときに `none` へ
+    変えない `permission_strict` で読む。"""
     if not login:
         return False
     if not scope.org:
-        return hub.permission(login) == "admin"
+        try:
+            return hub.permission_strict(login) == "admin"
+        except GitHubError as exc:
+            if exc.status == 404 and exc.quota is None:
+                return False
+            raise
     try:
         got = hub.rest("GET", f"/orgs/{quote(scope.org, safe='')}/memberships/{quote(login, safe='')}")
     except GitHubError as exc:
-        if exc.status == 404:
+        if exc.status == 404 and exc.quota is None:
             return False
         raise
     return isinstance(got, dict) and got.get("role") == "admin" and got.get("state") == "active"
