@@ -93,6 +93,16 @@ def test_reach_follows_resolved_branches_when_conditions_are_symbolic():
     assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH) != rp.change_id(REPO_SCOPE, CURRENT, ADDED, more)
 
 
+def test_reach_accepts_a_repo_whose_branches_were_read_and_none_matched():
+    """組織のルールセットで、読み終えて条件のブランチを持たないリポジトリ（空の一覧）は止めずにハッシュへ入れる（r9-4）。
+    そのリポジトリに当たるブランチができる・リポジトリが外れると別の値になる。"""
+    reach = rp.RulesetReach({"ref_name": {"include": ["refs/heads/x"]}}, {"o/a": ["x"], "o/b": []}, True)
+    base = rp.change_id(ORG_SCOPE, CURRENT, ADDED, reach)
+    assert rp.reach_digest(reach) != rp.reach_digest(reach._replace(branches={"o/a": ["x"], "o/b": ["x"]}))
+    assert base != rp.change_id(ORG_SCOPE, CURRENT, ADDED, reach._replace(branches={"o/a": ["x"]}))
+    rp.render_presentation(_shown(scope=ORG_SCOPE, reach=reach))
+
+
 def test_reach_lists_of_strings_are_order_independent():
     """リポジトリ・ブランチの列挙順が変わっても、適用範囲のハッシュと識別子は同じ。"""
     a = rp.RulesetReach({"ref_name": {"include": ["x", "y"]}}, {"o/a": ["x", "y"], "o/b": ["y"]}, True)
@@ -556,8 +566,8 @@ def test_gate_answer_without_creation_time_is_not_counted():
         rp.RulesetReach({"ref_name": {}}, {}, True),  # 適用先が 0 件（対象のリポジトリすら無い）
         rp.RulesetReach({"ref_name": {}}, {"o/r": ["main"], None: ["main"]}, True),  # 不明な適用先
         rp.RulesetReach({"ref_name": {}}, {"o/r": ["main"], "": ["main"]}, True),
-        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": []}, True),  # 条件を解決したブランチが空
-        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": None}, True),  # 既定ブランチを解決できない
+        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": None}, True),  # ブランチをまだ読んでいない
+        rp.RulesetReach({"ref_name": {"include": ["refs/heads/x"]}}, {"o/r": ["x"], "o/s": []}, False),  # 読んでいる途中
         rp.RulesetReach({"ref_name": {}}, {"o/r": ["main", ""]}, True),  # 不明なブランチ
         rp.RulesetReach({"ref_name": {}}, {"o/r": "main"}, True),  # 一覧でない
     ],

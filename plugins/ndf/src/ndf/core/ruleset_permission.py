@@ -92,7 +92,9 @@ class RulesetReach(NamedTuple):
     """実際の適用範囲。`conditions` はルールセットの適用条件、`branches` は対象になるリポジトリの全件から、そのリポジトリで
     条件を解決したブランチの一覧への対応（`{"o/r": ["<branch>"]}`）。`~DEFAULT_BRANCH` のような条件は、既定ブランチが変わっても
     同じ値のままなので、解決した先を入れて適用範囲の変化をハッシュに表す。
-    `complete` は、呼び手が適用先を最後まで（ページを残さず）取得できたときだけ真にする。"""
+    リポジトリの値は、そのリポジトリのブランチを読み終えたときだけ一覧にする。読み終えて条件に当たるブランチが無ければ
+    空の一覧（`[]`）にする（組織のルールセットで、条件のブランチを持たないリポジトリ）。まだ読んでいなければ `None` にする。
+    `complete` は、呼び手が適用先を最後まで（ページを残さず）取得できたときだけ真にする。読んでいる途中のリポジトリがあれば偽にする。"""
 
     conditions: Any
     branches: Any
@@ -226,14 +228,15 @@ def _as_set(value: Any) -> Any:
 
 def _resolved(reach: Any) -> dict:
     """全部を解決できた適用範囲を、ハッシュに入れる形にする。型が違う・`complete` が偽・条件か適用先が無い・
-    適用先のリポジトリかブランチに空や文字列でない値がある・リポジトリの解決したブランチが空なら `UnresolvedReach`。"""
+    適用先のリポジトリかブランチに空や文字列でない値がある・リポジトリのブランチを読んでいない（`None`）なら `UnresolvedReach`。
+    読み終えて当たるブランチが無いリポジトリ（空の一覧）は受け、ハッシュに入れる（当たるブランチが後でできれば別の値になる）。"""
     if not isinstance(reach, RulesetReach) or reach.complete is not True or not isinstance(reach.conditions, Mapping):
         raise UnresolvedReach("適用範囲を全部は解決できていない")
     branches = reach.branches
     if not isinstance(branches, Mapping) or not branches or not all(isinstance(r, str) and r for r in branches):
         raise UnresolvedReach("適用先のリポジトリを全部は解決できていない")
     for names in branches.values():
-        if not isinstance(names, (list, tuple)) or not names or not all(isinstance(b, str) and b for b in names):
+        if not isinstance(names, (list, tuple)) or not all(isinstance(b, str) and b for b in names):
             raise UnresolvedReach("適用先のブランチを全部は解決できていない")
     return _as_set({"conditions": dict(reach.conditions), "branches": {r: list(b) for r, b in branches.items()}})
 
