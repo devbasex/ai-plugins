@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
-from ndf.adapters import github_merge, merge_queue
+from ndf.adapters import github_merge
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
 from ndf.adapters.github_pulls import PER_PAGE, Pull, previous_name, target_of, text_of
@@ -168,6 +168,42 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
 # 変更ファイルの全体の上限（GitHub の仕様の値。1 ページの件数は `PER_PAGE`）
 FILES_MAX = 3000
 
+
+# entries を 1 ページ（100 件）ずつ読むクエリの外枠（`nodes` の中身は呼び手が選ぶ）
+_QUEUE_QUERY = (
+    "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
+    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
+    " nodes { %s } } } } }"
+)
+
+
+def entry_nodes(hub: GitHub, branch: str, pages: int, fields: str) -> tuple[list[dict], bool]:
+    """ブランチ `branch` のキューの項目の節点（`nodes { fields }`）を先頭から `pages` ページまで読み、（節点, 読み切ったか）を返す。
+    キューが無ければ（`mergeQueue` が null）空で読み切った。"""
+    owner, _, name = hub.repo.partition("/")
+    query = _QUEUE_QUERY % fields
+    nodes: list[dict] = []
+    after = None
+    for _ in range(pages):
+        data = hub.graphql(query, {"owner": owner, "name": name, "branch": branch, "after": after})
+        repo = data.get("repository") if isinstance(data, dict) else None
+        if not isinstance(repo, dict):
+            raise GitHubError(f"{hub.repo} を GraphQL で読めない（repository が null。リポジトリが無いか、権限が無い）")
+        queue = repo.get("mergeQueue")
+        if queue is None:
+            return [], True
+        entries = queue.get("entries") if isinstance(queue, dict) else None
+        page = entries.get("pageInfo") if isinstance(entries, dict) else None
+        got = entries.get("nodes") if isinstance(entries, dict) else None
+        if not isinstance(page, dict) or not isinstance(got, list):
+            raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（entries か nodes が null）")
+        nodes += got
+        if not page["hasNextPage"]:
+            return nodes, True
+        after = page["endCursor"]
+    return nodes, False
+
+
 @dataclass(frozen=True)
 class QueueItem:
     number: int
@@ -194,9 +230,9 @@ class PullFiles:
 def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
     """ブランチ `branch` のキューの項目を 100 件ずつ `pages` ページまで読む。キューが無ければ空で完全。
 
-    項目が読めない（`pullRequest` が null・必須の値が無い）なら `GitHubError`。位置が重複・逆転した（ページの間で並びが
-    崩れた）ときと、`pages` で読み切れないときは不完全。"""
-    nodes, complete = merge_queue.entry_nodes(hub, branch, pages, "position enqueuedAt pullRequest { number headRefOid }")
+    項目が読めない（`pullRequest` が null・必須の値が無い）なら `GitHubError`。位置が連続しない（ページの間で項目が抜け・
+    重なり・入れ替わった）ときと、`pages` で読み切れないときは不完全。"""
+    nodes, complete = entry_nodes(hub, branch, pages, "position enqueuedAt pullRequest { number headRefOid }")
     items: list[QueueItem] = []
     for node in nodes:
         pr = node.get("pullRequest") if isinstance(node, dict) else None
@@ -204,8 +240,8 @@ def queue_items(hub: GitHub, branch: str, pages: int) -> QueueRead:
             raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（pullRequest か position が無い）")
         items.append(QueueItem(pr["number"], target_of(pr)[1], node["position"], text_of(node.get("enqueuedAt"))))
     positions = [i.position for i in items]
-    if any(b <= a for a, b in zip(positions, positions[1:])):
-        complete = False  # ページの間で項目が抜け・入れ替わり、並びが崩れた
+    if any(b != a + 1 for a, b in zip(positions, positions[1:])):
+        complete = False  # ページの間で項目が抜け・重なり・入れ替わり、位置が連続しなくなった
     return QueueRead(tuple(sorted(items, key=lambda i: i.position)), complete)
 
 
@@ -226,8 +262,10 @@ def _read_file_rows(hub: GitHub, pull_path: str) -> list[dict]:
     rows: list[dict] = []
     for page in range(1, FILES_MAX // PER_PAGE + 1):
         got = hub.rest("GET", f"{pull_path}/files", params={"per_page": PER_PAGE, "page": page})
-        if not isinstance(got, list) or not all(isinstance(r, dict) and text_of(r.get("filename")) for r in got):
-            raise GitHubError(f"{pull_path} の変更ファイルの応答の形が違う（配列でない、または filename が無い行がある）")
+        if not isinstance(got, list) or not all(
+            isinstance(r, dict) and text_of(r.get("filename")) and isinstance(r.get("status"), str) for r in got
+        ):
+            raise GitHubError(f"{pull_path} の変更ファイルの応答の形が違う（配列でない、または filename・status が無い行がある）")
         rows += got
         if len(got) < PER_PAGE:
             break
@@ -241,7 +279,7 @@ def _old_and_new_paths(rows: list[dict]) -> tuple[frozenset[str], bool]:
     for row in rows:
         paths.add(text_of(row.get("filename")))
         before = previous_name(row)
-        if before is not None:
+        if before:  # 空の元のパスは欠落として扱う
             paths.add(before)
         elif row.get("status") in ("renamed", "copied"):
             unknown = True
@@ -263,12 +301,14 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
         rows = _read_file_rows(hub, pull_path)
         paths, unknown = _old_and_new_paths(rows)
         last = PullFiles(before[0], before[1], paths, unknown, False)
+        if len(rows) >= FILES_MAX:
+            if total > FILES_MAX:
+                return last  # 3,000 件を超える（読み直しても増えない）
+        elif len(rows) != total:
+            continue  # 件数が合わない。完全と判定できないので判定に使えない一覧のために PR を読まず読み直す
         if _pull_basis(hub.rest("GET", pull_path)) != before:
             continue  # 読む間に根拠が変わった
-        if len(rows) == total if len(rows) < FILES_MAX else total <= FILES_MAX:
-            return PullFiles(before[0], before[1], paths, unknown, True)
-        if len(rows) >= FILES_MAX:
-            return last  # 3,000 件を超える（読み直しても増えない）
+        return PullFiles(before[0], before[1], paths, unknown, True)
     return last
 
 

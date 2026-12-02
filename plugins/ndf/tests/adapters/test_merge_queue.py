@@ -168,3 +168,22 @@ def test_pull_files_rejects_malformed_rows_and_skips_files_without_count() -> No
     hub_, log = _files_hub([_pr(changed=None)], {1: [_f("a")]})
     assert not github_queue.pull_files(hub_, 7, 2).complete
     assert log == ["pr", "pr", "pr"]
+
+
+def test_queue_items_flags_position_gap_and_null_entries() -> None:
+    pages = {None: _qpage([_entry(8, HEAD, 100)], "c1"), "c1": _qpage([_entry(9, OTHER, 102)], None)}
+    assert not github_queue.queue_items(_hub(_queue_handler(pages)), "main", 10).complete
+    for bad in ({"entries": None}, {"entries": {"nodes": None, "pageInfo": {"hasNextPage": False, "endCursor": None}}}):
+        with pytest.raises(github.GitHubError):
+            github_queue.queue_items(_hub(_queue_handler({None: bad})), "main", 10)
+
+
+def test_pull_files_rejects_missing_status_and_empty_previous_and_skips_recheck_on_mismatch() -> None:
+    hub_, _ = _files_hub([_pr(changed=1)], {1: [{"filename": "a"}]})
+    with pytest.raises(github.GitHubError):
+        github_queue.pull_files(hub_, 7, 3)
+    hub_, _ = _files_hub([_pr(changed=1)], {1: [_f("n.json", "renamed", "")]})
+    assert github_queue.pull_files(hub_, 7, 3).unknown_origin
+    hub_, log = _files_hub([_pr(changed=5)], {1: [_f("a")]})
+    assert not github_queue.pull_files(hub_, 7, 1).complete
+    assert log == ["pr", "files1", "pr", "files1"]
