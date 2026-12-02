@@ -401,7 +401,7 @@ def machine_seats(listed: Mapping[str, Mapping[str, Any]], until: Optional[float
     known = {(p.cwd, p.plan) for p in places}
     outside = {f"{cwd}:{plan}" for cwd, plan in discover(listed) if (str(cwd), plan) not in known}
     unreadable = {p.key for p in plans if not p.readable} | outside
-    legacy = sum(1 for p in places if p.store_root is None or p.db is None)
+    legacy = sum(1 for p in places if not p.located)
     return Seated(held_seats(plans, ""), tuple(sorted(unreadable)), legacy)
 
 
