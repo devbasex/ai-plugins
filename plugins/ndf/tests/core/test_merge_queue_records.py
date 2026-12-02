@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Sequence
 
 import pytest
 
@@ -81,7 +81,7 @@ def _removed(entry_at: str, reason: str = ma.REMOVED_EARLIER, approval: int = AP
     return [removal, intent, _comment(ma.render_result(intent.comment_id, outcome, entry_at))]
 
 
-def _total(*groups: list[Authored], also: Optional[str] = None) -> int:
+def _total(*groups: list[Authored], also: Sequence[str] = ()) -> int:
     records = ma.queue_records_of([c for g in groups for c in g], WRITER)
     return ma.removal_total(records, APPROVAL, also)
 
@@ -98,7 +98,8 @@ def test_removal_total_counts_one_item_once_across_reasons_and_runs():
 
 def test_removal_total_does_not_count_an_item_whose_dequeue_failed_but_counts_the_one_just_removed():
     assert _total(_removed(AT_A, outcome="failed")) == 0
-    assert _total(_removed(AT_A, outcome="failed"), also=AT_A) == 1
+    assert _total(_removed(AT_A, outcome="failed"), also=(AT_A,)) == 1
+    assert _total(also=(AT_A, AT_B, AT_A)) == 2  # 同じ実行で外せた項目はすべて数える
 
 
 def test_counted_enqueues_skips_after_earlier_entry_but_counts_old_records_without_kind():
