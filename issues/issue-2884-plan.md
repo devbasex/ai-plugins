@@ -46,13 +46,13 @@
 
 ### Task 3: ストアの読み書きを作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_store.py`、`plugins/ndf/tests/domains/records/test_glossary_store.py`
-- **変更内容:** 詳細設計書の「本体の読み書き」のうち、`read`・`build_tree`・`format_term`・`write_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps` を作る。`read` は止まる条件をすべて集めて 1 つの `StoreError` で返す。書き込みは `tempfile.mkstemp` と `os.replace` で新設する `replace_files` を使う（`relay.signals.replace_text` は一時ファイルの名前が長い語で作れないため使わない）
+- **変更内容:** 詳細設計書の「本体の読み書き」のうち、`read`・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps` を作る。`read` は止まる条件をすべて集めて 1 つの `StoreError` で返す。書き込みは `tempfile.mkstemp` と `os.replace` で新設する `replace_files` を使う（`relay.signals.replace_text` は一時ファイルの名前が長い語で作れないため使わない）
 - **満たす受け入れ条件:** 2884:5
 - **進め方:** `read` の止まる条件の各行（`A.json` と `%41.json`・`API` と `api`・NFC でない `term`・対応するコンテキストの無い語）と、`write_terms` が自分自身を重なりに数えないこと・255 バイトちょうどの名前の語を書けること・NFD の名前の語ファイルをその名前のまま書き直すことの失敗するテスト → 通す最小実装 → 整理
 
 ### Task 4: 旧い形から新しい形へ移す `split` を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary.py`（`legacy_layout`・`doc_dir_items` の新設と、`GlossaryError` を `StoreError` の子にする変更）、`plugins/ndf/src/ndf/domains/records/glossary_decide.py`（定数 `DOC_MARK` の新設だけ）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_split` の新設と `_parser`・`_run`）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`glossary split`）、`plugins/ndf/contracts/schemas/io/records.result.schema.json`（`items` の `terms`・`file`・`detail`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/tests/domains/records/test_glossary_migrate.py`（新設）
-- **変更内容:** 詳細設計書の「用語集の準備と移行」のうち、`split` と手順ごとの関数（`_prepare`・`_read_old`・`_missing_files`・`_write_new`・`_tidy_docs`・`_drop_old`・`_rewrite_config`・`_record`）、`SplitOutcome`・`guide_text` を作る。`split` が使う保存先のマーカーの確かめ（`doc_dir_items` と `DOC_MARK`）と、CLI で `StoreError` を `precondition` と `items` に変える処理（`_run`）、`OSError` を `_glossary_split` で受ける処理も、このタスクで作る。後の Task 5 は、これらを `render` から使うだけにする。読む側（`layout`・`load`・`render`）はまだ旧い形のままなので、このタスクの後もこのリポジトリの CI は旧い形で通る。`records` から `project.write.check_ignored` を呼ぶ向きが `ndf check` の規則に通るかを確かめる
+- **変更内容:** 詳細設計書の「用語集の準備と移行」のうち、`split` と手順ごとの関数（`_prepare`・`_read_old`・`_missing_files`・`_write_new`・`_tidy_docs`・`_drop_old`・`_rewrite_config`・`_record`・`_log`・`_rollback`）、`SplitOutcome`・`guide_text` を作る。`split` が使う保存先のマーカーの確かめ（`doc_dir_items` と `DOC_MARK`）と、CLI で `StoreError` を `precondition` と `items` に変える処理（`_run`）、`OSError` を `_glossary_split` で受ける処理も、このタスクで作る。後の Task 5 は、これらを `render` から使うだけにする。読む側（`layout`・`load`・`render`）はまだ旧い形のままなので、このタスクの後もこのリポジトリの CI は旧い形で通る。`records` から `project.write.check_ignored` を呼ぶ向きが `ndf check` の規則に通るかを確かめる
 - **満たす受け入れ条件:** 2884:4
 - **進め方:** 詳細設計書の `split` の単体テストの観点（重複で何も書かない・`kept_modified`・`exists`・`ignored`・`source_changed`・`missing_source`・`not_generated`・手順 4〜7 の途中からの打ち直し）の失敗するテスト → 通す最小実装 → 整理。旧い形の読み込みの経路（`layout`・`load`・`render`）を変えないまま、このタスクだけで CLI の `ndf records glossary split` の成功と停止を試す。確かめることは次の 3 つである
   - 成功したときは、終了コード 0 と `status` の `ok` を確かめる
@@ -91,6 +91,12 @@
 - **満たす受け入れ条件:** 2884:4（移す手順が文書にある）
 - **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。書いた手順のコマンドを実際に打って通ることを確かめる
 
+### Task 8: 確定仕様化を打ち直したときに、前の実行が書いた語ファイルを拾う
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`（`_glossary`・`finalize`・`commit`）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_spec`）、`plugins/ndf/tests/domains/records/test_spec.py`
+- **変更内容:** 詳細設計書の「確定仕様化の書き戻し」のうち、確定仕様化の記録（`.ndf/glossary-doc/spec.json`）を作る。書き戻しの名前の変更の前に書く先を記録し、打ち直したときに、中身が記録と同じ語ファイルを返すパスに加える。記録の `removed` が違えば `spec_pending` で止まる。Task 5 は、語をまとめて書き戻す形（どの語も書かないか、全部書くか）までを作る。記録を Task 5 から分けたのは、Task 5 の見込みが上限の 1,000 行を超えないようにするためである。Task 5 と Task 8 の間は、名前の変更の途中の失敗・強制終了・設計の削除の失敗のときだけ、打ち直しで語ファイルが返らない
+- **満たす受け入れ条件:** 2884:3
+- **進め方:** 詳細設計書の `_glossary` の単体テストの観点のうち、2 件目の `os.replace` の失敗・設計の削除の失敗の後の打ち直しと、`spec_pending` の失敗するテスト → 通す最小実装 → 整理
+
 ### 見込みの行数の数え方
 
 見込みの行数には、`split` と `render` が作り直す `docs/glossary/**` と `docs/glossary.md` を数えない（約 1,330 の語ファイルとコンテキストのファイルの追加と、旧い本体と旧い文書 31 本の削除）。数え方は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)docs/glossary/**' ':(exclude)docs/glossary.md' ':(exclude)uv.lock'` である。Task 1 の旧い本体の手の修正（約 30 行）は除くパスに含まれるが、見込みには入れた。
@@ -102,11 +108,12 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 重複の統合 | Task 1 | 無し | 30 | 1 | 無し | 1 |  |
 | ストアの名前とパスの規則 | Task 2 | 2884:2 | 350 | 1 | 無し | 2 |  |
-| ストアの読み書き | Task 3 | 2884:5 | 450 | 2 | ストアの名前とパスの規則（読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む） | 3 |  |
-| split による移行 | Task 4 | 2884:4 | 830 | 3 | ストアの読み書き（split が build_tree・read・tree_digest で新しい本体を組んで確かめる） | 4 |  |
+| ストアの読み書き | Task 3 | 2884:5 | 480 | 2 | ストアの名前とパスの規則（読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む） | 3 |  |
+| split による移行 | Task 4 | 2884:4 | 870 | 3 | ストアの読み書き（split が build_tree・read・tree_digest で新しい本体を組んで確かめる） | 4 |  |
 | 読む側の切り替えとこのリポジトリの移行 | Task 5 | 2884:1・2884:2・2884:3・2884:4 | 980 | 4 | split による移行（このリポジトリの用語集を split で移し、読む側がストアの read を使う）、重複の統合（重複が残ると split が duplicate で止まる。同じ旧い本体と旧い文書を触る） | 5 |  |
 | init による新規作成 | Task 6 | 2884:4 | 250 | 5 | 読む側の切り替えとこのリポジトリの移行（init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る） | 6 |  |
 | 手順書と参照の書き換え | Task 7 | 2884:4 | 100 | 5 | 読む側の切り替えとこのリポジトリの移行（手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう） | 7 |  |
+| 確定仕様化の打ち直しの記録 | Task 8 | 2884:3 | 120 | 5 | 読む側の切り替えとこのリポジトリの移行（記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る） | 8 |  |
 
 ## 並列と直列
 （同じく `render` が作る）
@@ -117,13 +124,13 @@
 | 2 | ストアの読み書き | ストアの読み書き: 重複の統合 | ストアの名前とパスの規則 → ストアの読み書き: 読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む |
 | 3 | split による移行 | split による移行: 重複の統合 | ストアの読み書き → split による移行: split が build_tree・read・tree_digest で新しい本体を組んで確かめる |
 | 4 | 読む側の切り替えとこのリポジトリの移行 | 読む側の切り替えとこのリポジトリの移行: 無し | split による移行 → 読む側の切り替えとこのリポジトリの移行: このリポジトリの用語集を split で移し、読む側がストアの read を使う<br>重複の統合 → 読む側の切り替えとこのリポジトリの移行: 重複が残ると split が duplicate で止まる。同じ旧い本体と旧い文書を触る |
-| 5 | init による新規作成、手順書と参照の書き換え | init による新規作成: 手順書と参照の書き換え<br>手順書と参照の書き換え: init による新規作成 | 読む側の切り替えとこのリポジトリの移行 → init による新規作成: init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る<br>読む側の切り替えとこのリポジトリの移行 → 手順書と参照の書き換え: 手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう |
+| 5 | init による新規作成、手順書と参照の書き換え、確定仕様化の打ち直しの記録 | init による新規作成: 手順書と参照の書き換え、確定仕様化の打ち直しの記録<br>手順書と参照の書き換え: init による新規作成、確定仕様化の打ち直しの記録<br>確定仕様化の打ち直しの記録: init による新規作成、手順書と参照の書き換え | 読む側の切り替えとこのリポジトリの移行 → init による新規作成: init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る<br>読む側の切り替えとこのリポジトリの移行 → 手順書と参照の書き換え: 手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう<br>読む側の切り替えとこのリポジトリの移行 → 確定仕様化の打ち直しの記録: 記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る |
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` が 832、`words.py` が 159、`glossary_decide.py` が 172、`spec.py` が 88、`glossary.py` が 78 で、大きいのは `cli.py` だけである。`cli.py` を触るタスクは 7 つのうち 3 つ（Task 4・5・6）で、どれも口の登録と例外の受けだけを足し、処理は新設の `glossary_migrate.py` に置く。覆うテストは `test_glossary.py` が 12 件、`test_spec.py` が 14 件、`test_words.py` が 12 件ある |
+| 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` が 832、`words.py` が 159、`glossary_decide.py` が 172、`spec.py` が 88、`glossary.py` が 78 で、大きいのは `cli.py` だけである。`cli.py` を触るタスクは 8 つのうち 4 つ（Task 4・5・6・8）で、どれも口の登録と例外の受けだけを足し、処理は新設の `glossary_migrate.py` に置く。覆うテストは `test_glossary.py` が 12 件、`test_spec.py` が 14 件、`test_words.py` が 12 件ある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `glossary_store.py` と `glossary_migrate.py` と `glossary.py` のファイルの書き込みとマーカーの確かめ | 3 つの単位（ストアの読み書き・`split`・読む側の切り替え）が、一時ファイル経由の書き込みと、`.ndf/glossary-doc/` のマーカーの確かめを別々に持ちうるため |
 
@@ -131,28 +138,33 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 3 つの単位（ストアの読み書き 450 行・split による移行 830 行・読む側の切り替えとこのリポジトリの移行 980 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
+| 3 つの単位（ストアの読み書き 480 行・split による移行 870 行・読む側の切り替えとこのリポジトリの移行 980 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
 | 移行の単位のマージ時点で、旧い本体を触る未マージの Pull Request が 1 回衝突する | 設計書の「影響と危険」のとおり、マージの時期は並行開発の計画を立てる側が、並行の設計 Pull Request の少ない時点を選ぶ |
 | `records` から `project` を呼ぶ向きが `ndf check` の依存の規則で止まる | Task 4 で確かめ、止まれば詳細設計書の「既存の部品の再利用」の結果を直して、同じ責務の補助を `records` の中に置く |
 | macOS の NFD と `str.casefold` の対応表は確かめていない | 設計書の「未確認のまま残ること」のとおり、Task 5 の Pull Request で macOS の CI か実機で確かめ、HFS Plus の対応表と突き合わせる |
 
 ## 切り戻し手順
-- Task 1〜4・6・7 は、単位の Pull Request を `revert` すれば戻せる
+- Task 1〜4・6・7・8 は、単位の Pull Request を `revert` すれば戻せる
 - Task 5 は、`revert` するだけでは切り戻せない。移行の後には、語の追加だけでなく、既存の語の意味や出所（`source`）の更新、語やコンテキストの削除と改名も起きうる。`revert` だけでは、これらが移行の時点の値に戻り、消した語が旧い用語集に復活する。さらに、Task 5 が足した語ファイルを後から直していると、取り消し側の削除と今の側の編集が衝突し、`revert` が止まる。そこで、今の用語集を退避し、切り戻しの作業ブランチで旧い形を戻してから、退避した用語集の変更を旧い本体へ移し、確かめてからまとめてコミットする
   1. `main` から切り戻しの作業ブランチを作る
-  2. Task 6・7 が入っていれば、マージと逆の順（Task 7、Task 6）に先に `revert` する。どちらも新しい形の設定（`init` が書く設定・`glossary-format.md` の説明）に依存し、旧い形の読み込みと合わないためである
+  2. Task 6・7・8 が入っていれば、マージと逆の順に先に `revert` する。どれも新しい形の設定と書き込み（`init` が書く設定・`glossary-format.md` の説明・確定仕様化の記録）に依存し、旧い形の読み込みと合わないためである
   3. 今の用語集を退避する。新しい本体のディレクトリ（`docs/glossary/contexts`・`docs/glossary/terms`）を作業場所の外へ写す。続けて `git diff --name-status -M <Task 5 のコミット> HEAD -- docs/glossary/contexts docs/glossary/terms` で、移行の後に足した（`A`）・直した（`M`）・消した（`D`）・改名した（`R`）コンテキストと語のファイルを列挙し、写しと一緒に残す
   4. `git revert --no-commit <Task 5 のコミット>` で Task 5 を取り消す（マージのコミットなら `-m 1` を付ける）。旧い形に依存する設定（`.ndf/glossary.json`・`.ndf/project.json`・CI のワークフロー）と手順書も、読み込み側と一緒に旧い形へ戻る
   5. 衝突したら、場所ごとに次のとおり解く。どちらの内容を残すかで迷わないよう、語の内容は手順 3 の退避から手順 6 で移すことにし、ここでは旧い形の状態を作ることだけを考える
      - `docs/glossary/contexts/`・`docs/glossary/terms/` の下のファイル: 旧い形には無いファイルなので、`git rm` で消す（中身は手順 3 で退避済み）
      - それ以外のファイル（設定・手順書・確定仕様）: 移行の後に直した内容が旧い形の読み込みと関係しなければ今の側を、旧い形の設定や旧いパスを指す箇所は取り消し側（旧い形）を残す
-  6. 手順 3 で列挙した変更を、旧い本体 `docs/glossary/glossary.json` へ移す。足した語とコンテキストは足し、直した語は退避したファイルの値で項目を置き換え、消した語とコンテキストは消し、改名した語は元の名前の語を消して新しい名前の語を足す
-  7. 旧い形のまま `ndf records glossary render` を打って旧い文書を作り直し、`render --check`・`meanings`・`ndf check` が通ることと、手順 3 の一覧のすべてが旧い本体に反映されたことを確かめる
-  8. 取り消しと手順 6・7 の変更を、1 つのコミットにまとめて Pull Request にする
+  6. 手順 3 で列挙した変更を、旧い本体 `docs/glossary/glossary.json` へ移す
+     - 足した語とコンテキストは足し、消した語とコンテキストは消す。直した語は、退避したファイルの値で項目を置き換える
+     - 語の改名（同じコンテキストの中でファイルの名前が変わった）は、元の名前の語を消して、新しい名前の語を足す
+     - コンテキストの改名（`contexts/<id>.json` の名前が変わった）は、旧い本体の `contexts` の `id` を新しい id に直し、そのコンテキストに属するすべての語の `context` も新しい id に直す
+     - コンテキストの間を移した語（`terms/<元の id>/` から `terms/<別の id>/` へ移った語）は、その語の `context` を移した先の id に直す
+  7. 旧い形のまま `ndf records glossary render` を打って旧い文書を作り直し、`render --check`・`meanings`・`ndf check` が通ることと、手順 3 の一覧のすべてが旧い本体に反映されたことを確かめる。旧い本体のどの語の `context` も、`contexts` にある id を指すことも確かめる
+  8. 確かめた後、衝突の有無にかかわらず、`docs/glossary/contexts/` と `docs/glossary/terms/` を作業ブランチから丸ごと取り除く（`git rm -r`）。`revert` は Task 5 が足したファイルだけを消すので、Task 5 の後に足した語やコンテキストのファイルは、衝突せずに残る（[Git の `revert` の説明](https://git-scm.com/docs/git-revert#_description)）。残すと、同じ語が新旧どちらの形にもあり、旧い形で意味を直した後にもう一度移行すると `split` が `exists` で止まる。中身は手順 3 で退避し、手順 6 で旧い本体へ移し済みである
+  9. 取り消しと手順 6〜8 の変更を、1 つのコミットにまとめて Pull Request にする
 
 ## 完了の定義
 - [ ] 受け入れ条件 1〜5 をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] Task 2〜6 が変更・追加したテストの CI の結果を、実行する場所ごとに確かめ、チェック名と結論を記録する。`.github/workflows/pytest.yml` は、分けたジョブ（`pytest (n/6)`）の中で、根の pytest（ステップ「根のテスト」）と `plugins/ndf` の pytest（ステップ「NDF のテスト」）を別々のステップで実行する
+- [ ] Task 2〜6・8 が変更・追加したテストの CI の結果を、実行する場所ごとに確かめ、チェック名と結論を記録する。`.github/workflows/pytest.yml` は、分けたジョブ（`pytest (n/6)`）の中で、根の pytest（ステップ「根のテスト」）と `plugins/ndf` の pytest（ステップ「NDF のテスト」）を別々のステップで実行する
   - NDF 側（ステップ「NDF のテスト」）: `test_glossary_store.py`・`test_glossary_migrate.py`・`test_glossary.py`・`test_spec.py`・`test_words.py`
   - 根の側（ステップ「根のテスト」）: `scripts/tests/test_ci_heavy_skip.py`（新しい用語集のパスを文書として数える退行テスト）
 - [ ] CI の `glossary.yml` と `script-structure.yml` のジョブが通る
