@@ -1,7 +1,7 @@
 """`ndf ci queue-setup` の読み取り・提示・許可の回答（#5099 の決定 4。受け入れ条件 3・4）。
 
-偽の GitHub（`SetupHub`）でルールセット・規則・固定先・コメントを返し、ネットワークへ出ない。ルールセットへの書き込みは
-この単位に無いので、どの経路でも PUT が送られないことと、提示・許可のコメントの形を確かめる。
+偽の GitHub（`SetupHub`）でルールセット・規則・固定先・コメントを返し、ネットワークへ出ない。提示と回答では PUT が送られないことと、
+提示・許可のコメントの形を確かめる。適用（`--apply`）は `test_ci_cli_queue_setup_apply.py` が確かめ、この偽物と世界を使う。
 """
 
 from __future__ import annotations
@@ -56,6 +56,14 @@ class World:
         # コメントの一覧が `github.list-pages` ページを超える件数（`pages` がこの件数を超えたら GitHubError。None は上限なし）
         self.cap: Optional[int] = None
         self.config = SimpleNamespace(base_url="https://api.github.com/")
+        # ルールセットの書き込み（PUT）: `put_error` があれば投げ、無ければ GET の応答を書き換える。`after_put` は書き込みの後に
+        # 別の管理者の変更を重ねる。`fail_post` はコメントの書き込みを、本文がその文字列で始まるときに失敗させる
+        self.put_error: Optional[Exception] = None
+        self.after_put: Optional[Any] = None
+        self.fail_post: Optional[str] = None
+        # 管理者のアカウント（None なら全員）
+        self.admins: Optional[set[str]] = None
+        self.put_bodies: list[dict] = []
 
 
 class SetupHub:
@@ -68,6 +76,8 @@ class SetupHub:
         w = self.api
         w.sent.append((method, path))
         if method == "POST" and path.startswith(f"/repos/{self.repo}/issues/") and path.endswith("/comments"):
+            if w.fail_post is not None and payload["body"].startswith(w.fail_post):
+                raise GitHubError(f"{method} {path}: Server Error", status=502)
             number = int(path.split("/")[-2])
             _add_comment(w, self.repo, number, payload["body"])
             return {"id": w.made, "html_url": w.comments[(self.repo, number)][-1]["url"]}
@@ -79,6 +89,15 @@ class SetupHub:
             if found is None:
                 raise GitHubError(f"{method} {path}: Not Found", status=404)
             return found
+        if method == "PUT" and "/rulesets/" in path:
+            if w.put_error is not None:
+                raise w.put_error
+            w.put_bodies.append(copy.deepcopy(payload))
+            stored = w.routes[("GET", path)]
+            stored.update({k: copy.deepcopy(v) for k, v in payload.items()} | {"updated_at": "2026-12-02T03:00:00Z"})
+            if w.after_put is not None:
+                w.after_put(stored)
+            return copy.deepcopy(stored)
         got = w.routes.get((method, path))
         if got is None:
             raise GitHubError(f"{method} {path}: Not Found", status=404)
@@ -126,7 +145,7 @@ class SetupHub:
         return self.api.open.get((self.repo, base), [])
 
     def permission(self, login: str) -> str:
-        return "admin"
+        return "admin" if self.api.admins is None or login in self.api.admins else "write"
 
 
 def _add_comment(w: World, repo: str, number: int, body: str, author: Viewer = BOT, at: str = "") -> dict:
@@ -211,6 +230,11 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
 @pytest.fixture
 def run(monkeypatch, capsys, last_result, tmp_path):
     """`ndf ci queue-setup <argv>` を偽の GitHub で打ち、（終了コード、結果 JSON）を返す関数。"""
+    return make_run(monkeypatch, capsys, last_result, tmp_path)
+
+
+def make_run(monkeypatch, capsys, last_result, tmp_path):
+    """`run` の中身（適用のテストのフィクスチャも使う）。会話の回答の原文と変更前の JSON は `tmp_path` に置く。"""
     monkeypatch.setattr(ci_cli, "GitHub", SetupHub)
     monkeypatch.setattr(ci_setup, "_original_dir", lambda scope: tmp_path)
     holder: dict[str, World] = {}

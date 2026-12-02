@@ -153,6 +153,31 @@ def read_ruleset(hub: Any, scope: Any) -> dict:
     return got
 
 
+def put_ruleset(hub: Any, scope: Any, body: dict) -> dict:
+    """ルールセットを `body` の値で置き換える（`PUT`。規則の配列は全体を置き換える）。`body` は更新が受ける項目だけを持つ形で渡す。
+    失敗は `GitHubError` のまま投げる（呼び手が 403 は要る権限、422 は GitHub の応答を停止理由に書く）。"""
+    got = hub.rest("PUT", ruleset_path(scope), body)
+    return got if isinstance(got, dict) else {}
+
+
+def with_rules(ruleset: dict, added: Sequence[dict], removed: Sequence[dict] = ()) -> dict:
+    """今のルールセット `ruleset` に、足す規則 `added` だけを加えた本体。同じ種類の規則は置き換え（位置は保つ）、ほかの規則と項目は
+    変えない。`removed`（変更 C で外す必須のチェック）は、必須のチェックの規則から同じ項目だけを外す。`ruleset` は書き換えない。"""
+    current = ruleset["rules"] if "rules" in ruleset and isinstance(ruleset["rules"], list) else []
+    rules = [dict(r) for r in current if isinstance(r, dict)]
+    for rule in added:
+        at = next((i for i, r in enumerate(rules) if r.get("type") == rule.get("type")), None)
+        if at is None:
+            rules.append(rule)
+        else:
+            rules[at] = rule
+    for i, r in enumerate(rules):
+        params = r.get("parameters")
+        if removed and r.get("type") == REQUIRED_RULE and isinstance(params, dict) and isinstance(params.get(REQUIRED_RULE), list):
+            rules[i] = {**r, "parameters": {**params, REQUIRED_RULE: [c for c in params[REQUIRED_RULE] if c not in removed]}}
+    return {**ruleset, "rules": rules}
+
+
 def find_rulesets(hub: Any, repo: str, org: Optional[str], branch: str, rules: Optional[Sequence[dict]] = None) -> list[dict]:
     """本番ブランチ `branch` に当たるルールセット（`{"id", "types"}`。ID の昇順）。`org` があればその組織のルールセットだけ、
     無ければリポジトリのルールセットだけを返す。`types` はそのルールセットがブランチに当てる規則の種類。`rules` は読み済みの

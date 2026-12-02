@@ -5,6 +5,8 @@ githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない�
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -351,3 +353,37 @@ def test_5099_workflow_reach_reads_the_sharing_only_for_a_private_repository() -
         ("GET", "/repos/devbasex/ci/actions/permissions/access"): [httpx.Response(200, json={"access_level": "organization"})],
     })  # fmt: skip
     assert github_rules.workflow_reach(hub(REPO, private), "devbasex/ci") == github_rules.Reach("private", "organization")
+
+
+def test_5099_with_rules_adds_only_the_added_rules_and_replaces_the_same_type() -> None:
+    """足す規則だけを加え、同じ種類の規則は置き換え、ほかの規則と項目（条件・適用・除外）は変えない。外すチェックだけを外す。"""
+    queue = {"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREEN", "merge_method": "MERGE"}}
+    checks = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "a"}, {"context": "b", "integration_id": 1}]},
+    }
+    ruleset = {
+        "id": 7,
+        "name": "protect",
+        "enforcement": "active",
+        "conditions": {"ref_name": {}},
+        "rules": [queue, {"type": "deletion"}, checks],
+    }
+    green = {"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN", "merge_method": "MERGE"}}
+    got = github_rules.with_rules(ruleset, [green], [{"context": "b", "integration_id": 1}])
+    assert got["rules"] == [
+        green,
+        {"type": "deletion"},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "a"}]}},
+    ]
+    assert {k: got[k] for k in ("name", "enforcement", "conditions")} == {k: ruleset[k] for k in ("name", "enforcement", "conditions")}
+    assert ruleset["rules"][0] is queue and queue["parameters"]["grouping_strategy"] == "HEADGREEN"  # 元の JSON は変えない
+    workflows = {"type": "workflows", "parameters": {"workflows": []}}
+    assert github_rules.with_rules(ruleset, [workflows])["rules"][-1] == workflows
+
+
+def test_5099_put_ruleset_sends_the_body_to_the_ruleset_path() -> None:
+    body = {"name": "org", "enforcement": "active", "conditions": {}, "rules": []}
+    server = RouteServer({("PUT", "/orgs/o/rulesets/70"): [httpx.Response(200, json={"id": 70})]})
+    assert github_rules.put_ruleset(hub(REPO, server), Scope(REPO, "o", 70), body) == {"id": 70}
+    assert json.loads(server.sent("PUT")[0].content) == body

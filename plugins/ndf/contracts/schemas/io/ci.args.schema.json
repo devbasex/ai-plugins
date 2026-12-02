@@ -243,6 +243,10 @@
           "type": "boolean",
           "description": "--permit と使う。利用者の回答を許可のコメントとして --on に書く"
         },
+        "--apply": {
+          "type": "boolean",
+          "description": "許可した変更をルールセットへ書き込む（許可の next）"
+        },
         "--on": {
           "type": "string",
           "description": "提示・許可を書く PR か Issue の番号（--repo のもの）か URL。--answer は提示のコメントの URL（提示の outputs.presentation.url）を渡せば、コメントの数によらずその提示を直接読む"
