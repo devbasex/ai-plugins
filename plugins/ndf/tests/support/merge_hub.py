@@ -23,6 +23,8 @@ HEAD = "a" * 40
 OTHER = "b" * 40
 # 偽の壁時計の始まり（キューの追加時刻とコメントの作成時刻。`ci_queue.clock` を `MergeHub.now` に差し替えるテストが使う）
 EPOCH = datetime(2026, 11, 29, tzinfo=timezone.utc).timestamp()
+# キューがマージしたコミットと、PR を適用する前のマージ先のコミット（既定は squash の形: 親が 1 つ）
+MERGE_SHA, BEFORE_SHA = "c" * 40, "d" * 40
 # キューの検査の定義を置く別のリポジトリ（`workflows` の規則の `repository_id`）
 FLOWS_REPO_ID, FLOWS_REPO = 99, "o/flows"
 
@@ -120,7 +122,21 @@ class MergeHub:
     changes: dict[int, list[str]] = field(default_factory=dict)
     # 先行項目の読み取りを失敗させるか（キューの一覧・変更ファイルのそれぞれ）
     queue_read_fails: bool = False
+    # マージ後の突き合わせ（#5099）: キューがマージしたコミットと、その親（第 1 親から順）・PR のコミット数・マージの時刻
+    parents_of: dict[str, list[str]] = field(default_factory=lambda: {MERGE_SHA: [BEFORE_SHA]})
+    commit_count: int = 1
+    merged_at: dict[int, str] = field(default_factory=dict)
     files_read_fails: bool = False
+
+    def commit_parents(self, sha: str) -> list[str]:
+        self.calls.append("commit_parents")
+        if sha not in self.parents_of:
+            raise GitHubError(f"コミット {sha[:12]} を読めない（偽の失敗）")
+        return list(self.parents_of[sha])
+
+    def pull_commit_count(self, number: int) -> int:
+        self.calls.append("pull_commit_count")
+        return self.commit_count
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
@@ -184,7 +200,9 @@ class MergeHub:
             number = re.search(r"pullRequest\(number: (\d+)\)", sel)
             expr = re.search(r'object\(expression: "([0-9a-f]{40}):', sel)
             if number and int(number.group(1)) in self.pulls_of:
-                out[key] = _pull_node(self.pulls_of[int(number.group(1))], self.entries.get(int(number.group(1))))
+                out[key] = _pull_node(
+                    self.pulls_of[int(number.group(1))], self.entries.get(int(number.group(1))), self.merged_at.get(int(number.group(1)))
+                )
             elif expr:
                 text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
                 out[key] = {"oid": oid, "text": text} if oid is not None else None
@@ -296,7 +314,8 @@ class MergeHub:
     def land_queue(self, number: int = 7) -> None:
         """キューが PR をマージした。"""
         self.leave_queue(number)
-        self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed")
+        self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed", merge_sha=MERGE_SHA)
+        self.merged_at[number] = iso(self.now)
         self.merged.append(number)
 
     def _queue_only(self, number: int, expect: Optional[MergeExpect]) -> MergeOutcome:
@@ -371,12 +390,12 @@ class ReleaseHub(MergeHub):
     """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。"""
 
 
-def _pull_node(p: Pull, entry_at: Optional[str] = None) -> dict[str, Any]:
-    """`Pull.from_graphql` が読む形の PR の状態。`entry_at` はキューの項目の追加時刻。"""
+def _pull_node(p: Pull, entry_at: Optional[str] = None, merged_at: Optional[str] = None) -> dict[str, Any]:
+    """`Pull.from_graphql` が読む形の PR の状態。`entry_at` はキューの項目の追加時刻、`merged_at` はマージの時刻。"""
     return {
         "number": p.number, "state": p.state.upper(), "merged": p.merged, "headRefOid": p.head_sha, "headRefName": p.head_ref,
         "baseRefName": p.base_ref, "body": p.body, "mergeStateStatus": p.merge_state.upper(), "author": {"login": p.author},
         "authorAssociation": p.association, "mergeCommit": None, "title": "", "isInMergeQueue": p.queued,
-        "isCrossRepository": p.cross_repository, "mergedAt": None,
+        "isCrossRepository": p.cross_repository, "mergedAt": merged_at,
         "mergeQueueEntry": {"enqueuedAt": entry_at} if entry_at is not None and p.queued else None,
     }  # fmt: skip

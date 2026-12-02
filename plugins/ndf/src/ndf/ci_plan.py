@@ -296,7 +296,9 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
 def _queue_plan(
     args: argparse.Namespace, hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str
 ) -> tuple[Plan, Optional[dict]]:
-    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方とキューの検査を照らせる構成かを確かめる。
+    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方を確かめて、承認と設定を照らす経路を選ぶ。
+
+    キューの検査が照らせる構成（`merge_method.CHECKED`）でなければ、キューへ入れずに止めず、NDF だけで照らす経路（`SELF`）で入れる（#5099）。
 
     `--presentation` か `--approval` が無い呼び出しは、承認に結び付けられず、承認を読めないので、規則を読む前に止める（#5099）。"""
     if args.presentation is None or args.approval is None:
@@ -308,10 +310,43 @@ def _queue_plan(
     facts = method_facts_of(rules, pair.strict_protected, pair.protected)
     flow = merge_method.queue_workflow(rules)
     text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
-    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None) or merge_method.queue_refusal(
-        rules, github_queue.actions_app_id(hub), text
+    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None)
+    if why is not None:
+        return Plan(), _refused(pull, why)
+    return Plan(queue=True, route=merge_method.queue_route(rules, github_queue.actions_app_id(hub), text)), None
+
+
+def _never_sent(_before: Any) -> MergeOutcome:
+    raise AssertionError("マージ済みの PR の突き合わせは、キューへの追加を送らない")
+
+
+def _never_finished(_outcome: MergeOutcome) -> dict:
+    raise AssertionError("マージ済みの PR の突き合わせは、マージの結果を組み直さない")
+
+
+def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optional[dict]:
+    """マージ済みの PR（中断の後に `ndf ci merge --pr` を打ち直した）を、投入時の追加の記録で突き合わせた結果。
+
+    `--presentation`・`--approval`・`--approved-config` を受け、同じ書き手の追加の記録のうち経路が `self` のものがあるときだけ返す。無ければ
+    None（呼び手がこれまでの `ok` を返す。キューの検査が照らせる構成で入れた・NDF が入れていない PR は突き合わせない）。突き合わせは、
+    現在の設定でなく記録した方式と承認時の設定を使うので、マージの後に `merge.method` が変わってもチェックが導入されても結果は同じになる。"""
+    if args.presentation is None or args.approval is None or args.approved_config is None:
+        return None
+    merger = route_decide.Merger.NDF_CI_MERGE.value
+    bound = merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, args.approved_config, merger)
+    try:
+        w = ci_queue.Waiting(
+            hub, pull, bound, hub.viewer(), 0.0, _never_sent, _never_finished, route=merge_method.SELF, expire=expire_entry
+        )
+        _, records = ci_queue.queue_records(w)
+        if ci_queue.recorded_method(records, bound.approval) is None:
+            return None
+        merged_at = release_config.read_pair_of(hub, pull).pull.merged_at
+    except github_mod.GitHubError:  # noqa: NDF401 ネットワーク: 記録かマージの時刻を読めなければ、突き合わせずにこれまでの結果を返す
+        return None
+    return ci_queue.merged_result(
+        w, merged_at, f"#{pull.number} は既にマージ済み。マージ時の設定と承認を突き合わせた", "already", pull.merge_sha
     )
-    return (Plan(), _refused(pull, why)) if why is not None else (Plan(queue=True), None)
 
 
 def _refused(pull: Pull, detail: str) -> dict:

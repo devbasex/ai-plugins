@@ -4,6 +4,7 @@
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
 - `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
+- `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
 `GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
 （`github` がこのモジュールを読むので、輪を作らない）。
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
@@ -32,6 +34,9 @@ class GitHub(Protocol):
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
+    def commit_parents(self, sha: str) -> list[str]: ...
+    def pull_commit_count(self, number: int) -> int: ...
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[Any, dict[str, Any], list[Any]]: ...
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
     ) -> Optional[MergeOutcome]: ...
@@ -317,3 +322,54 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
 def may_change(files: PullFiles, path: str) -> bool:
     """`files` が `path` を変えうるか。不完全・改名元が分からない・新旧どちらかが `path` のとき真。"""
     return not files.complete or files.unknown_origin or path in files.paths
+
+
+# マージの方式（追加の記録の「マージの方式:」の値）
+_MERGE, _SQUASH, _REBASE = "merge", "squash", "rebase"
+
+
+def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> Optional[str]:
+    """マージ済みの PR `number` を適用する前のマージ先のコミット。特定できなければ None（呼び手が突き合わせ不能として扱う）。
+
+    `merge_sha` は GitHub が返したマージのコミット、`method` は投入時に追加の記録へ書いた方式（`merge`・`squash`・`rebase`。無ければ空）。
+    - merge commit: 親が 2 つで、第 1 親
+    - squash: 親が 1 つで、その親
+    - rebase: マージのコミットは更新後の最後のコミットで、PR のコミット数 n だけ第 1 親をたどる（複数コミットでは第 1 親が PR 内の別のコミットになるため）。
+      たどる途中のコミットが親を 1 つずつ持たなければ（線形でなければ）特定しない
+    方式が無いときは、PR のコミットが 1 つなら squash と rebase は同じなので親が 1 つのときの第 1 親、2 つ以上なら squash と rebase を
+    区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。"""
+    if not merge_sha:
+        return None
+    parents = hub.commit_parents(merge_sha)
+    if len(parents) == 2:  # 方式が分からないときも、親が 2 つなら merge commit
+        return parents[0] if method in (_MERGE, "") else None
+    if len(parents) != 1 or method == _MERGE:
+        return None
+    if method == _SQUASH:
+        return parents[0]
+    count = hub.pull_commit_count(number)
+    if method == "":
+        return parents[0] if count == 1 else None
+    return _walk_linear(hub, merge_sha, parents, count) if method == _REBASE else None
+
+
+def _walk_linear(hub: GitHub, tip: str, parents: list[str], count: int) -> Optional[str]:
+    """最後のコミット `tip`（親は `parents`）から第 1 親を `count` 回たどったコミット。途中で親が 1 つでなくなれば None。"""
+    if count < 1:
+        return None
+    sha, step = tip, parents
+    for _ in range(count - 1):
+        if len(step) != 1:
+            return None
+        sha = step[0]
+        step = hub.commit_parents(sha)
+    return step[0] if len(step) == 1 else None
+
+
+def config_oid_at(hub: GitHub, base_ref: str, path: str, sha: str) -> Optional[str]:
+    """コミット `sha` の設定ファイル `path` の blob の oid。そのコミットにファイルが無ければ None（読めない失敗は `GitHubError`）。"""
+    selection = {"at": f"object(expression: {json.dumps(f'{sha}:{path}')}) {{ ... on Blob {{ oid }} }}"}
+    _, got, _ = hub.branch_file_with(base_ref, path, selection)
+    found = got.get("at")
+    oid = found.get("oid") if isinstance(found, dict) else None
+    return oid if isinstance(oid, str) and oid else None

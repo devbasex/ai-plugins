@@ -35,6 +35,12 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pul
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
 from ndf.core import merge_approval, merge_method, release_config
+from ndf.ci_queue_merged import (
+    config_drift as config_drift,
+    merged_warnings,
+    recorded_method as recorded_method,
+    revoked_before as revoked_before,
+)
 from ndf.ci_queue_earlier import RETRY, Earlier, blocker_text as _blocker_text, earlier_entries
 from ndf.ci_queue_expiry import (
     MERGER as MERGER,
@@ -365,7 +371,7 @@ def _owned(w: Waiting, entry_at: str, wait: bool) -> bool:
     window = float(limits.value(RETRY, "binding_seconds")) if wait else 0.0
     until = _until_deadline(w, clock() + window)
     found, _ = poll(
-        lambda: merge_approval.entry_binding(_queue_records(w)[1], entry_at),
+        lambda: merge_approval.entry_binding(queue_records(w)[1], entry_at),
         lambda e: e is not None,
         until,
         clock,
@@ -466,15 +472,28 @@ def _wait_clear(w: Waiting, first: Optional[tuple[release_config.ConfigPair, Seq
     if got.void is not None:
         return stale(w, void_detail(w.pull.number, w.bound.approval, got.void), None)
     if got.pair.pull.merged:
-        return result.result(
-            TOOL, result.OK, f"#{w.pull.number} がマージされた", items=pr_items(w.pull.number), metrics={"merge": "merged"}
-        )
+        return merged_result(w, got.pair.pull.merged_at, f"#{w.pull.number} がマージされた")
     if got.pair.base.oid != w.bound.config:
         return stale(w, _config_changed(w, got.pair.base.oid), None)
     if done:
         return None
     detail = f"#{w.pull.number}: {_blocker_text(got.earlier)}が設定を変えうるので、待つ上限（ci_budget）までキューへ入れなかった。承認は有効のまま。先行 PR がキューを出たら同じコマンドを打ち直す"
     return _pending_again(w, detail)
+
+
+def merged_result(w: Waiting, merged_at: Optional[str], detail: str, how: str = "merged", merge_sha: str = "") -> dict:
+    """マージ済みの PR の結果。NDF だけで照らす経路（`w.route` が `SELF`）なら、`outputs.queue_check` と、設定・承認の突き合わせの警告を足す。
+
+    キューの検査の経路（`CHECKED`）は突き合わせず、これまでの結果のまま（`ci_queue_merged.merged_warnings`）。"""
+    plain = result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number, merge_sha), metrics={"merge": how})
+    if w.route != merge_method.SELF:
+        return plain
+    outputs, notes = merged_warnings(w, merged_at)
+    return {
+        **plain,
+        "summary": plain["summary"] + (f"（{'・'.join(notes)}）" if notes else ""),
+        "outputs": {"queue_check": merge_method.SELF, **outputs},
+    }
 
 
 def _queue_method(w: Waiting, pair: release_config.ConfigPair) -> str:
@@ -504,6 +523,10 @@ def merge_self(w: Waiting, pair: release_config.ConfigPair) -> dict:
     通算の期限（`w.deadline`）は最初に決める。既にキューにある項目で再開するときは追加時刻から数える（消費済みの時間を差し引く）。"""
     if w.expire is None:
         return _no_expire(w)
+    if pair.pull.merged:  # 読んでから打つまでの間にマージされていた。入れずに、マージ後の突き合わせだけを行う
+        return merged_result(
+            w, pair.pull.merged_at, f"#{w.pull.number} は読んだ後にマージされていた。マージ時の設定と承認を突き合わせた", "already"
+        )
     started = epoch_of(pair.pull.enqueued_at) if pair.pull.in_queue else None
     w = w._replace(deadline=w.deadline if w.deadline is not None else (started if started is not None else clock()) + w.budget)
     return _tagged(_self_flow(w, pair))
@@ -544,12 +567,12 @@ def _records_retrying(w: Waiting, retry: bool) -> tuple[Sequence[Authored], merg
     """PR のコメントと自分のキューの記録を読む。`retry` なら、打ち直せば通りうる失敗（不達・5xx・上限）の間は、間隔を伸ばして通算の期限まで
     読み直す（読み直し始めを標準エラーへ知らせる）。恒久的な失敗（403 など）と期限までに読めなかった失敗は送出する。"""
     if not retry or w.deadline is None:
-        return _queue_records(w)
+        return queue_records(w)
     failed: list[GitHubError] = []
 
     def read() -> Any:
         try:
-            return _queue_records(w)
+            return queue_records(w)
         except GitHubError as exc:
             if not exc.passing:
                 raise
@@ -645,7 +668,7 @@ def _enter_queue(
     if clock() >= w.deadline:  # 先行項目が消えた最終読み取りが期限の時刻でも、期限後に新しく入れない
         detail = f"#{w.pull.number} の通算の期限（ci_budget）に当たったので、キューへ入れなかった。承認は有効のまま。同じコマンドを打ち直す"
         return AfterEnqueue(None, _pending_again(w, detail))
-    _, records = _queue_records(w)
+    _, records = queue_records(w)
     return _enqueue_self(w, records, pair)
 
 
@@ -827,8 +850,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     if pair is None:
         return _unread(w, entry_at, state_read=False)
     if pair.pull.merged:
-        detail = f"#{w.pull.number} がマージキューでマージされた"
-        return result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number), metrics={"merge": "merged"})
+        return merged_result(w, pair.pull.merged_at, f"#{w.pull.number} がマージキューでマージされた")
     if look.void is not None:
         found = _release_watched(w, pair, entry_at, "承認が有効でなくなった", look.seen)
         return _stale_after_release(w, void_detail(w.pull.number, w.bound.approval, look.void), found)
@@ -912,7 +934,7 @@ def _unread_outcome(got: str, state_read: bool) -> str:
     return f"。{why}。{where}、承認を確認しないままマージされ得る。キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す"
 
 
-def _queue_records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
+def queue_records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
     """PR のコメントを読み、自分のキューの記録を取り出す。"""
     seen = w.hub.comments(w.pull.number)
     return seen, merge_approval.queue_records_of(seen, w.viewer.account_id)
@@ -920,7 +942,7 @@ def _queue_records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.Queue
 
 def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
     """通算の期限に当たった。自分が結び付けた項目だけを外し、外せて再投入の回数が残れば `--requeue` を返す。"""
-    _, records = _queue_records(w)
+    _, records = queue_records(w)
     entry = merge_approval.entry_binding(records, entry_at)
     dequeue: Optional[str] = None
     if entry is not None and entry.approval != w.bound.approval:
@@ -958,11 +980,11 @@ def _requeue_self(w: Waiting, until: float) -> dict:
 
 def _left(w: Waiting, entry_at: Optional[str], requeued: bool, until: float) -> dict:
     """PR がマージされずにキューを出た。ほかのコマンドが自分の項目を外した記録があれば 1 回だけ入れ直す。"""
-    seen, records = _queue_records(w)
+    seen, records = queue_records(w)
     removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)
     if not removed and pending:
         sleep(check_wait_interval())
-        seen, records = _queue_records(w)
+        seen, records = queue_records(w)
         removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)
     # 投入元を確かめられない項目を見守るだけの待ち（`w.traced` が偽）は、入れ直さない（NDF が入れた項目でないものを入れない）
     if removed and not requeued and w.traced and merge_approval.bound_void(seen, w.viewer, w.hub.trusts, w.bound) is None:

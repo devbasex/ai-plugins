@@ -779,7 +779,7 @@ def trail_publisher(hub: merge_hub.MergeHub):  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.parametrize(
-    ("change", "word"),
+    ("change", "missing"),
     [
         (lambda r: r[0]["parameters"].update(grouping_strategy="HEADGREEN"), "ALLGREEN"),
         (lambda r: r[1]["parameters"].update(required_status_checks=[]), "ndf-release-config"),
@@ -791,8 +791,11 @@ def trail_publisher(hub: merge_hub.MergeHub):  # type: ignore[no-untyped-def]
         (lambda r: r.pop(2), "SHA を固定"),
     ],
 )
-def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing(monkeypatch, capsys, last_result, change, word) -> None:
-    """照らせない構成: グループの方式・必須のチェックの発行元・定義の固定のどれかが欠ければ、キューへ追加せずに `refused` と直し方。"""
+def test_5099_a_queue_that_cannot_check_the_approval_is_enqueued_on_the_self_route(
+    monkeypatch, capsys, last_result, change, missing
+) -> None:
+    """照らせない構成（#4795 では `refused`）: グループの方式・必須のチェックの発行元・定義の固定のどれかが欠けても、`ndf ci merge` は
+    止めずに NDF だけで照らす経路で入れ、キューがマージするまで待つ。`outputs.queue_check` は `self`。"""
     import copy
 
     section = _section()
@@ -802,7 +805,8 @@ def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueuein
     change(rules)
     hub.rules_of = {"main": rules}
     found = _run(_merge_cmd(*bound), capsys, last_result)
-    assert found["kind"] == "refused" and word in found["cause"]["detail"] and hub.enqueued == []
+    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self", missing
+    assert hub.enqueued == [7] and hub.merged == [7]
 
 
 def test_5099_a_complete_configuration_does_not_read_the_earlier_entries(monkeypatch, capsys, last_result) -> None:
@@ -824,14 +828,14 @@ def test_5099_approved_config_alone_is_refused_without_reading_the_rules(monkeyp
     assert hub.enqueued == [] and hub.merged == [] and "branch_rules" not in hub.calls
 
 
-def test_4795_a_pinned_definition_that_does_not_run_the_check_is_refused(monkeypatch, capsys, last_result) -> None:
-    """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ照らせない構成として止まる。"""
+def test_5099_a_pinned_definition_that_does_not_run_the_check_takes_the_self_route(monkeypatch, capsys, last_result) -> None:
+    """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ、キューの検査は照らせないので NDF だけで照らす経路に入る。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section)
     bound = _bound(hub, section)
     hub.workflow_files = {FLOW_SHA: _template().replace("ndf ci queue-check", "true")}
-    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "refused"
-    assert hub.enqueued == []
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self" and hub.enqueued == [7]
 
 
 def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monkeypatch, capsys, last_result) -> None:
