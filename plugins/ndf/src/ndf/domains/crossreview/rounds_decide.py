@@ -123,13 +123,9 @@ def _tests_status(row: Mapping[str, Any]) -> Optional[str]:
     return str(tests.get("status")) if isinstance(tests, Mapping) else None
 
 
-def _start(last: Mapping[str, Any], rejected: bool, reusable: bool) -> Start:
-    """記録の最後のラウンドから決める起動の扱い（ラウンドの記録があり、判定待ちのラウンドが無いとき）。"""
+def _start(last: Mapping[str, Any]) -> Start:
+    """記録の最後のラウンドから決める起動の扱い（ラウンドの記録があり、判定待ちのラウンドが無いとき）。変更要求の後の掛け直しと前回の結果の再利用は `plan` が先に決める。"""
     verdict = last.get("verdict")
-    if rejected:
-        return Start.REJECTED
-    if verdict in _REUSABLE and reusable:
-        return Start.REUSE
     if verdict in _ENDED:
         return Start.RERUN
     if LAST not in last and verdict == CHANGES_REQUIRED and last.get("fix"):
@@ -167,7 +163,7 @@ def plan(
     if not mine:
         return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
     last = mine[-1]
-    start = _start(last, False, False)
+    start = _start(last)
     if start is not Start.RESUME:
         return base._replace(start=start)
     extended = last.get(EXTENDED)
