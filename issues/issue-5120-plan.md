@@ -17,7 +17,8 @@
 | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `ProjectLimits` の `rounds` を `design_rounds`・`code_rounds`・`extension_rounds` に置き換え、`project_limits_of` で検証する。定数 `ROUND_KEYS` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | `_with_defaults` が 3 つの値にも既定を入れる。`RunConfig` に `extension_rounds` を足し、定数 `EXTENSION_ROUNDS` を `drive.py` から移す |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `_run_config` が `--max-rounds` か設定の値を `max_rounds` に、設定の値を `extension_rounds` に入れる。`_ready` は移行へ設定を含まない上限を渡す |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `_run_config` が `--max-rounds` か設定の値を `max_rounds` に、設定の値を `extension_rounds` に入れる。`_ready` と `_state_session` は、11.0.54 までの状態の移行へ、設定も新規のレビューの既定も含まない移行用の上限（`settings.legacy_max_rounds`）を渡す |
+| `plugins/ndf/contracts/limits/cross-review.legacy-max-rounds.design.json`、`cross-review.legacy-max-rounds.json`（新設） | 移行用の旧い上限（設計 PR 3・ほか 4）。Task 5 で新規のレビューの既定を上げても変えない（設計書の「設定を変えて再開するとき」の 3 行目） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_plan` が予備延長枠の基本の大きさを `cfg.extension_rounds` から取る。`_rounds_from` が始めに延長枠切れを判定する。`EXTENSION_ROUNDS` を消す |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | `reserve_short` を新設し、`no_reserve_detail` に引数 `ignored` を足して停止の文に次の操作を載せる |
 | `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json` | `limits` のキーを置き換え、`limits.rounds` を消す移行の行を足す |
@@ -47,10 +48,11 @@
 - **進め方:** 失敗するテスト（3 つのキーの受け付け・不正な値で止まる・書かない値が既定になる）→ 通す最小実装 → 整理
 
 ### Task 3: レビューの起動で設定の通常ラウンドと延長ラウンドを使う
-- **対象ファイル:** `settings.py`（`RunConfig`・`EXTENSION_ROUNDS`）、`cli.py`（`_run_config`・`_ready`）、`drive.py`（`_plan`・`EXTENSION_ROUNDS`）、`cross-review.extension-rounds.json`（`read_by`）、`test_crossreview_max_rounds.py`、`test_crossreview_rounds.py`
+- **対象ファイル:** `settings.py`（`RunConfig`・`EXTENSION_ROUNDS`）、`cli.py`（`_run_config`・`_ready`）、`drive.py`（`_plan`・`EXTENSION_ROUNDS`）、`cross-review.extension-rounds.json`（`read_by`）、`settings.py`（`legacy_max_rounds`）、`cli.py`（`_state_session`）、`cross-review.legacy-max-rounds.design.json`・`cross-review.legacy-max-rounds.json`（新設）、`test_crossreview_max_rounds.py`、`test_crossreview_rounds.py`、`test_crossreview_store.py`
+- **変更内容（移行の上限）:** 11.0.54 までの状態の移行で使う上限を、新規のレビューの既定から分ける。移行用の契約のファイル 2 つ（設計 PR 3・ほか 4）を置き、`settings.legacy_max_rounds` で読む。`_ready` は `--max-rounds` か `legacy_max_rounds(cfg.every_section)` を、`_state_session` は `legacy_max_rounds(False)` を移行へ渡す。Task 5 が既定を上げる前に入れるのは、上げた後では旧版で止まった判定待ちが移行で別の種類になるからである。旧い設計 PR の第 3 ラウンドの判定待ちを `run` と `report` の両方から移し、`default_max_rounds` を差し替えて上げても移した結果が変わらないことを `test_crossreview_store.py` で縛る（設計書の「テスト設計」の 11.0.54 までの状態の移行の行）
 - **変更内容:** `_run_config` が、`--max-rounds` があれば引数を、無ければ設計 PR は `design_rounds`・ほかは `code_rounds` を `max_rounds` に入れる。`extension_rounds` は引数の有無によらず設定の値を入れる。`drive._plan` は契約の既定を直接読まず `cfg.extension_rounds` を使う。`drive` が延長ラウンドの既定を読まなくなるので、同じコミットで `cross-review.extension-rounds.json` の `read_by` から `drive` を外す。`_ready` は 11.0.54 までの状態の移行へ、設定を含まない上限を渡す。工程が組むレビューの起動（`launch_scripts.review_command`）が `--max-rounds` を含まないことを縛る。`.ndf` か `review.json` がシンボリックリンクなら既定になり警告が付くことも縛る
 - **満たす受け入れ条件:** 3、4、5、6、9
-- **進め方:** 失敗するテスト（設定の値が `max_rounds`・`extension_rounds`・`_plan` の予備延長枠に入る、移行の上限が変わらない）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（設定の値が `max_rounds`・`extension_rounds`・`_plan` の予備延長枠に入る、移行の上限が設定にも新規のレビューの既定にも左右されない）→ 通す最小実装 → 整理
 
 ### Task 4: 延長枠切れで止まるとき、続けるための設定の値を示す
 - **対象ファイル:** `rounds_decide.py`（`reserve_short`・`no_reserve_detail`）、`drive.py`（`_rounds_from`）、`finish_decide.py`（延長枠切れの欠け）、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py`

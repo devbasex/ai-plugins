@@ -40,8 +40,8 @@ experimental/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | `.ndf/review.json` の `limits` の形と検証 | なし | `ProjectLimits`・モジュール | `project_limits_of`（変更）、`ROUND_KEYS`（新設の定数） |
-| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 設定の読み込みと、書かれない値への既定の補い | `criteria_decide`・`contracts.limits` | `RunConfig`・モジュール | `_with_defaults`（変更）、`RunConfig.extension_rounds`（新設の項目）、`EXTENSION_ROUNDS`（`drive` から移す定数） |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 起動の引数と設定から `RunConfig` を作る | `settings` | モジュール | `_run_config`（変更）、`_ready`（移行へ渡す上限の取り方だけ変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 設定の読み込みと、書かれない値への既定の補い | `criteria_decide`・`contracts.limits` | `RunConfig`・モジュール | `_with_defaults`（変更）、`RunConfig.extension_rounds`（新設の項目）、`EXTENSION_ROUNDS`（`drive` から移す定数）、`legacy_max_rounds`・`LEGACY_MAX_ROUNDS`・`LEGACY_DESIGN_MAX_ROUNDS`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 起動の引数と設定から `RunConfig` を作る | `settings` | モジュール | `_run_config`（変更）、`_ready`・`_state_session`（移行へ渡す上限の取り方だけ変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの計画と駆動 | `settings`・`rounds_decide` | モジュール | `_plan`（変更）、`_rounds_from`（変更）、`EXTENSION_ROUNDS`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | ラウンドの計画と停止の判定（純粋な処理） | なし | モジュール | `reserve_short`（新設）、`no_reserve_detail`（変更） |
 | `plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/src/ndf/progress/run.py` | 変更 | 失敗した工程の結果に、続け方の選択肢を載せる | `invoke`・`route`・`plan_runs`・`recover` | モジュール | `recovery_target`・`recovery_of`・`Restart`・`recovery_reason`（新設）、`_failed_report`（変更） |
@@ -64,6 +64,7 @@ experimental/ndf/
 | `_with_defaults` | `settings.py` | 変更 | `(declared: ProjectLimits) -> ProjectLimits`（同じ） | `None` のキーすべてに `contracts/limits/` の既定を入れる。これまでは秒と費用だけだった |
 | `RunConfig` | `settings.py` | 変更 | 項目 `extension_rounds: int` を足す（既定は `contracts/limits/` の値） | 予備延長枠の基本の大きさを、設定から `drive` へ運ぶ |
 | `_run_config` | `cli.py` | 変更 | `(args: argparse.Namespace) -> RunConfig`（同じ） | `max_rounds` と `extension_rounds` を設定から決める。`--max-rounds` があれば通常ラウンドだけ引数を使う |
+| `legacy_max_rounds` | `settings.py` | 新設 | `(every_section: bool) -> int` | 11.0.54 までの状態の移行で使う上限を、移行用の契約のファイル（`cross-review.legacy-max-rounds.design.json` が 3、`cross-review.legacy-max-rounds.json` が 4）から読む。新規のレビューの既定（`default_max_rounds`）は読まない |
 
 - `project_limits_of`
   - 事前条件: `raw` は `focus_of` が version を確かめた後の中身である
@@ -76,7 +77,7 @@ experimental/ndf/
   - 副作用: なし
   - `_ready` は、11.0.54 までの状態ファイルを新しい保存先へ移す処理（移行。`_open_session`）に上限を渡す。移行に上限が要るのは、移す判定待ちのラウンドが通常か延長か、最後のラウンドか（`last`）を、先に終えたラウンドの数と上限を比べて決めるからである（`rounds_decide.normalize_legacy`）
   - これまでは、この上限に `cfg.max_rounds` を渡していた。今は設定の値が上限に使われないので、`cfg.max_rounds` は `--max-rounds` か契約の既定と同じ値になる
-  - この設計では、渡す上限を変える。`--max-rounds` があればその値、無ければ契約の既定（`default_max_rounds(cfg.every_section)`）を渡し、設定の `design_rounds`・`code_rounds` を含めない。設定を含めない理由は、設計書の「設定を変えて再開するとき」の 3 行目にある
+  - この設計では、渡す上限を変える。`--max-rounds` があればその値、無ければ移行用の上限（`legacy_max_rounds(cfg.every_section)`）を渡す。設定の `design_rounds`・`code_rounds` も、新規のレビューの既定（`default_max_rounds`）も含めない。`report`・`merge-fix`・`fix-gate`・`state-file` が状態を開く `_state_session` も、これまでの `default_max_rounds(False)` に代えて `legacy_max_rounds(False)` を渡す。既定は Task 5 で上がるので、`default_max_rounds` のままでは、旧版が旧い上限で回した判定待ちが移行で別の種類になる。理由は、設計書の「設定を変えて再開するとき」の 3 行目にある
 
 ### 異常系の処理
 
@@ -94,10 +95,13 @@ experimental/ndf/
 | --- | --- | --- | --- |
 | `ROUND_KEYS` | 定数（3 つのキー名の並び） | `criteria_decide.py` | `("design_rounds", "code_rounds", "extension_rounds")`。`project_limits_of` の検証と、スキーマの説明が使う |
 | `MAX_ROUNDS`・`DESIGN_MAX_ROUNDS`・`EXTENSION_ROUNDS`（方針名） | 定数 | `settings.py` | `EXTENSION_ROUNDS` は `drive.py` から移す。数そのものは `contracts/limits/` だけが持つ |
+| `LEGACY_MAX_ROUNDS`・`LEGACY_DESIGN_MAX_ROUNDS`（方針名） | 定数 | `settings.py` | `cross-review.legacy-max-rounds`・`cross-review.legacy-max-rounds.design`。数（4・3）は契約のファイルだけが持ち、`read_by` は `settings` |
 
 ### 既存の部品の再利用
 
-なし（この構成要素では関数を新設しない）。
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `legacy_max_rounds` | `settings.default_max_rounds` | `grep -n "def default_max_rounds" -A3 plugins/ndf/src/ndf/domains/crossreview/settings.py` で読んだ | 使えない。新規のレビューの既定を読む関数で、Task 5 で値が上がる。読み方（`limits.value(<方針名>, "count")`）だけを同じにする |
 
 ### 単体テストの観点
 
@@ -107,6 +111,7 @@ experimental/ndf/
 | `_with_defaults` | 秒と費用だけの設定で、3 つが既定で埋まる。契約の値と比べ、数をテストにリテラルで書かない | 3 つを書いた設定は書いた値のまま | — |
 | `_run_config` | 設計 PR で `design_rounds`、ほかで `code_rounds` が `max_rounds` に入る。`extension_rounds` が設定の値になる | `--max-rounds` ありで通常ラウンドは引数、延長ラウンドは設定 | `.ndf` がリンクのとき既定になり、警告が付く |
 | `_ready`（移行の上限） | `limits.code_rounds` に 2 を書いても、`_open_session` に渡る上限は設定の無いときと同じ | — | — |
+| `_ready`・`_state_session`（移行の結果） | 旧い設計 PR の第 3 ラウンドの判定待ちを持つ 11.0.54 までの状態を、`run`（設計 PR）と `report` の両方から移す。`default_max_rounds` を差し替えて上げても、移した判定待ちの種類と `last` は `legacy_max_rounds` で決めたもののままになる（`run` では最後のラウンド） | `--max-rounds` を渡した `run` は、これまでどおり引数の値で移す | — |
 
 ## ラウンドの計画と延長枠切れの停止（構成要素: `drive`・`rounds_decide`）
 
