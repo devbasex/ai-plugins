@@ -423,7 +423,7 @@ plugins/ndf/
 - `trusted_permission`
   - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手と、回答に書かれた承認者の 2 つのアカウントで判定する）
   - 確かめられない範囲: 承認の文を返したのが実際に人であること。コードは、承認の文の内容（承認者・提示のハッシュ・識別子・対象）と、書き手・承認者の権限、ゲートの証跡の呼び手による確認までを保証する
-  - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない
+  - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない。ゲートの回答は `created_at`（GraphQL の `createdAt`）があるものだけを数える。呼び手（`comment_edits`）は `createdAt` を要求して `created_at` に入れ、取得できなかったときは `None` にする
 
 ### 権限照会の回数（実測）
 
@@ -494,7 +494,7 @@ plugins/ndf/
 | `read_ruleset`・`put_ruleset` | `github_rules.py` | 新設 | `(hub, scope) -> dict`・`(hub, scope, body: dict) -> dict` | ルールセットの読み取りと、規則の配列全体を置き換える更新 |
 | `find_rulesets` | `github_rules.py` | 新設 | `(hub, repo: str, org: Optional[str], branch: str) -> list[dict]` | 本番ブランチに当たるルールセットを探す（対象が 1 つに決まらないとき `--ruleset` を求めるため） |
 | `with_rules` | `github_rules.py` | 新設 | `(ruleset: dict, added: Sequence[dict]) -> dict` | 今のルールセットに、足す規則だけを加えた本体（同じ種類の規則は置き換え、ほかは変えない） |
-| `comment_edits` | `github_rules.py` | 新設 | `(hub: GitHub, number: int) -> list[CommentEdit]` | GraphQL で `lastEditedAt`・`includesCreatedEdit` を含めてコメントを読む |
+| `comment_edits` | `github_rules.py` | 新設 | `(hub: GitHub, number: int) -> list[CommentEdit]` | GraphQL で `lastEditedAt`・`includesCreatedEdit`・`createdAt` を含めてコメントを読む。`createdAt` は `CommentEdit.created_at` に入れる。`createdAt` が返らないコメントは `created_at` を `None` にして渡す（ゲートの回答としては数えられず、会話の回答の判定には影響しない） |
 | `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか |
 | `workflow_reach` | `github_rules.py` | 新設 | `(hub: GitHub, repo: str) -> Reach` | 固定先の公開・非公開と、Actions の共有設定を読む（B4） |
 
@@ -580,7 +580,7 @@ plugins/ndf/
 | `present`・`answer` | 3 つの経路で回答のコメントの形が同じ。`chat` は `--quote` 必須。提示の本文が秘密の検査で変わるとき `comment_unchanged` で止まる | 対象の引き継ぎ: 提示のコメントの URL（リポジトリ付き）か `--repo` を `--on` と一緒に渡して回答・適用ができ、`next` が対象の引数つきで返る。同じ番号が 2 つのリポジトリにあるテスト | 提示と違う対象で `precondition`。`chat` で `--evidence` を渡すと `precondition` |
 | `apply` | 許可があれば書き込む。A を先に B を後に打つ。B の許可で A は書かず、A の許可で B は書かない。`--org` の書き込みに `merge_queue` の規則を含まない | 変更前の JSON がローカルとコメントに保存される（上限を超えるときはハッシュだけ）。書き込み後の差で止まり、復元しない | 許可なし・識別子の違い・編集済み・admin でない・別の組織への流用で書き込みの要求が送られない。403 は `github`、422 は `refused`。適用済みの打ち直しは二重に書き込まない |
 | `with_rules` | 足す規則だけを加える | 同じ種類の規則は置き換える。古い JSON を書き戻さない | — |
-| `comment_edits`・`is_admin` | `lastEditedAt` と `includesCreatedEdit` を読む | 組織のオーナーと一般のメンバーを分ける | 欄が返らない・取得に失敗したとき、証跡として受け付けない |
+| `comment_edits`・`is_admin` | `lastEditedAt`・`includesCreatedEdit`・`createdAt` を読み、`createdAt` が `CommentEdit.created_at` に入る（正規のゲートの回答が `trusted_permission` で数えられる） | 組織のオーナーと一般のメンバーを分ける | `lastEditedAt`・`includesCreatedEdit` が返らない・取得に失敗したとき、証跡として受け付けない。`createdAt` だけが返らないとき、`created_at` が `None` になり、ゲートの回答として数えられない |
 
 ## 手順書（`skills/release/references/release-workflow.md`）
 
