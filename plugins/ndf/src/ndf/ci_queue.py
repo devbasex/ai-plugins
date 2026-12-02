@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -29,13 +28,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
-from ndf.adapters import github_merge, github_queue, http, merge_queue
+from ndf.adapters import github_merge, github_queue, http
 from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
 from ndf.core import merge_approval, merge_method, release_config
-from ndf.core.production_merge import PROJECT_FILE
+from ndf.ci_queue_earlier import RETRY, Earlier, blocker_text as _blocker_text, earlier_entries
 
 # GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
 from ndf.domains.release.dispatch_decide import epoch_of
@@ -45,7 +44,6 @@ TOOL = cli.tool_of("ndf.ci_cli")
 STATUS_URL = "https://www.githubstatus.com/api/v2/components.json"
 ACTIONS_COMPONENT = "Actions"
 OPERATIONAL = "operational"
-RETRY = "release.dispatch-retry"
 # 待ちの時計と眠り（追加時刻は GitHub の壁時計なので壁時計で数える。テストが差し替える）
 clock: Callable[[], float] = time.time
 sleep: Callable[[float], None] = time.sleep
@@ -473,32 +471,6 @@ def _unbound_entry(w: Waiting, entry_at: Optional[str]) -> dict:
 # --- NDF だけで照らす経路（#5099） -------------------------------------------------------------------------------------------
 
 
-class Earlier(NamedTuple):
-    """自分より前に並ぶ項目の確認。`blocking` は設定を変えうる PR の番号、`incomplete` はキューの一覧が不完全か。"""
-
-    blocking: tuple[int, ...] = ()
-    incomplete: bool = False
-
-
-def earlier_entries(w: Waiting, mine: Optional[int], hint: Optional[int]) -> Earlier:
-    """自分より前に並ぶ項目のうち、マージ先の設定を変えうる PR を調べる。
-
-    `mine` が無ければ入れる前で、キューの全項目が前に並ぶ。あれば、その PR 番号の項目より位置が小さい項目だけを調べる。`hint`（前の周期で
-    待つ原因になった PR）を先頭に読み、1 件でも変えうる PR が見つかれば残りを読まない。変更ファイルを読み切れない・項目の HEAD と
-    読んだ HEAD が違う PR は、変えうるものとして数える。読み取りの失敗は `GitHubError` のまま送出する。"""
-    read = github_queue.queue_items(w.hub, w.pull.base_ref, merge_queue.QUEUE_PAGES)
-    position = next((i.position for i in read.items if i.number == mine), None) if mine is not None else None
-    ahead = [i for i in read.items if i.number != w.pull.number and (position is None or i.position < position)]
-    retries = int(limits.value(RETRY, "files_retries"))
-    for item in sorted(ahead, key=lambda i: i.number != hint):
-        files = github_queue.pull_files(w.hub, item.number, retries)
-        if files.head != item.head:
-            files = dataclasses.replace(files, complete=False)
-        if github_queue.may_change(files, PROJECT_FILE):
-            return Earlier((item.number,), not read.complete)
-    return Earlier((), not read.complete)
-
-
 class _Clear(NamedTuple):
     pair: release_config.ConfigPair
     void: Optional[str]
@@ -516,13 +488,6 @@ def _jst(at: float) -> str:
 
 def _config_changed(w: Waiting, oid: Optional[str]) -> str:
     return f"#{w.pull.number} のマージ先の設定がキューで待つ間に承認したバージョンから {config_version(oid)} へ変わった（{_REMAKE}）"
-
-
-def _blocker_text(earlier: Earlier) -> str:
-    """停止理由・進行の出力に書く、待つ原因の言い方。"""
-    if earlier.blocking:
-        return "先行 PR " + "、".join(f"#{n}" for n in earlier.blocking)
-    return "キューの一覧（不完全で、変更ファイルを確かめきれない PR がある）"
 
 
 def _wait_clear(w: Waiting, first: Optional[tuple[release_config.ConfigPair, Sequence[Authored]]] = None) -> Optional[dict]:
@@ -632,30 +597,42 @@ class Removed(NamedTuple):
 
     why: str
     got: str
+    entry_at: str
+
+
+_UNREAD = "unread"  # 読めなかった読み取りの値（続けて同じ値なら `poll` が間隔を伸ばす）
 
 
 def _records_retrying(w: Waiting, retry: bool) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
-    """PR のコメントと自分のキューの記録を読む。`retry` なら、読めない間は通算の期限まで読み直す（期限までに読めなければ送出する）。"""
+    """PR のコメントと自分のキューの記録を読む。`retry` なら、打ち直せば通りうる失敗（不達・5xx・上限）の間は、間隔を伸ばして通算の期限まで
+    読み直す（読み直し始めを標準エラーへ知らせる）。恒久的な失敗（403 など）と期限までに読めなかった失敗は送出する。"""
     if not retry or w.deadline is None:
         return _queue_records(w)
     failed: list[GitHubError] = []
 
-    def read() -> Optional[tuple[Sequence[Authored], merge_approval.QueueRecords]]:
+    def read() -> Any:
         try:
             return _queue_records(w)
         except GitHubError as exc:
+            if not exc.passing:
+                raise
+            if not failed:
+                until = w.deadline or clock()
+                sys.stderr.write(
+                    f"#{w.pull.number}: 自分の項目を外した後のコメントを読めない（{exc}）ので、{_jst(until)} まで読み直して待つ\n"
+                )
             failed.append(exc)
-            return None
+            return _UNREAD
 
-    got, _ = poll(read, lambda found: found is not None, w.deadline, clock, sleep)
-    if got is None:
+    got, _ = poll(read, lambda found: found != _UNREAD, w.deadline, clock, sleep)
+    if got == _UNREAD:
         raise failed[-1]
     return got
 
 
 def _removal_limit(w: Waiting, records: merge_approval.QueueRecords, removed: Removed) -> Optional[dict]:
     """自己外しの通算が上限に当たっていれば、キューの外で `ci_pending`（`next` なし）。続けてよければ None。同時実行の記録を含む今の記録で決める。"""
-    total = merge_approval.removal_total(records, w.bound.approval)
+    total = merge_approval.removal_total(records, w.bound.approval, removed.entry_at)
     if total < earlier_removals():
         return None
     detail = (
@@ -663,6 +640,29 @@ def _removal_limit(w: Waiting, records: merge_approval.QueueRecords, removed: Re
         "承認は有効のまま。先行 PR がキューを出たら同じ ndf ci merge を打ち直す"
     )
     return _pending(w, detail, removed.got)
+
+
+def _unread_records(w: Waiting, exc: GitHubError, removed: Optional[Removed]) -> dict:
+    """コメントを読めずに止まる結果。自己外しの後（`removed`）か、最初の読み取りか（項目には触れていない）を書き分ける。"""
+    number = w.pull.number
+    if removed is None:
+        detail = f"#{number}: コメントを読めない（キューの項目には触れていない。打ち直せる）: {exc}"
+        return result.stopped(
+            TOOL, "transient", detail, instance=w.pull.head_sha, items=pr_items(number), retry_after=exc.retry_after,
+            **({"next": result.command(*w.argv)} if w.argv else {}),
+        )  # fmt: skip
+    detail = f"#{number}: 自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}"
+    return _stopped(w, "transient", detail, removed.got, result.command(*w.argv) if w.argv else None)
+
+
+def _stale_now(w: Waiting, pair: release_config.ConfigPair, seen: Sequence[Authored]) -> Optional[dict]:
+    """読んだコメントで承認が有効でなくなった・読んだ設定が承認時と違うなら、承認の取り直しで止まる結果。有効なら None。"""
+    void = merge_approval.bound_void(seen, w.viewer, w.hub.trusts, w.bound)
+    if void is not None:
+        return stale(w, void_detail(w.pull.number, w.bound.approval, void), None)
+    if pair.base.oid != w.bound.config:
+        return stale(w, _config_changed(w, pair.base.oid), None)
+    return None
 
 
 def _resume_entry(w: Waiting, records: merge_approval.QueueRecords, entry_at: Optional[str]) -> tuple[bool, Optional[dict]]:
@@ -707,12 +707,11 @@ def _self_pass(w: Waiting, pair: release_config.ConfigPair, requeued: bool, remo
     try:
         seen, records = _records_retrying(w, removed is not None)
     except GitHubError as exc:
-        detail = f"#{w.pull.number}: 自分の項目を外したが、外した記録を読めない（入れ直していない。打ち直せる）: {exc}"
-        return _stopped(w, "transient", detail, removed.got if removed else None, result.command(*w.argv) if w.argv else None)
+        return _unread_records(w, exc, removed)
     if removed is not None:
         limit = _removal_limit(w, records, removed)
         if limit is not None:
-            return limit
+            return _stale_now(w, pair, seen) or limit  # 失効していれば、上限より先に承認の取り直しを案内する
     traced = True  # 入れた後の確認で自分の項目を外してよいか（この実行が入れたか、過去の NDF の投入と突き合わせた項目だけ）
     if pair.pull.in_queue:
         entry_at = pair.pull.enqueued_at
@@ -817,7 +816,7 @@ def _after_check(w: Waiting, entry_at: str, records: merge_approval.QueueRecords
         return AfterCheck(stop)
     if got != github_merge.REMOVED:
         return AfterCheck()  # 外す前にキューがマージした・既にキューに無かった。監視が結果を返し、外した主体は `_left` が突き合わせする
-    return AfterCheck(removed=Removed(why, got))  # 通算の上限は、次のループの 1 回の冒頭で読む記録で決める
+    return AfterCheck(removed=Removed(why, got, entry_at))  # 通算の上限は、次のループの 1 回の冒頭で読む記録で決める
 
 
 def _read_pair(w: Waiting) -> release_config.ConfigPair:

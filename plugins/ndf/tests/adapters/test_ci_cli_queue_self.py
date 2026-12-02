@@ -622,3 +622,13 @@ def test_5099_a_config_change_while_queued_with_a_failed_dequeue_is_transient(mo
     found = _run_cli(_merge_cmd(*bound), capsys, last_result)
     assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
     assert found["outputs"]["dequeue"] == "failed" and hub.pulls_of[7].queued and hub.merged == []
+
+
+def test_5099_an_unread_first_comment_list_does_not_claim_the_entry_was_taken_out(monkeypatch) -> None:
+    """最初のコメント取得の失敗は「外した」と言わず、レート制限の待ちの秒を `retry_after` に残す。自己外しの後の失敗だけが「外した」と言う。"""
+    hub, bound, _ = _setup(monkeypatch)
+    w = _waiting(hub, bound)
+    first = ci_queue._unread_records(w, GitHubError("上限", status=429, retry_after=30.0), None)
+    assert first["cause"]["kind"] == "transient" and "外した" not in first["cause"]["detail"] and first["cause"]["retry_after"] == 30.0
+    after = ci_queue._unread_records(w, GitHubError("読めない"), ci_queue.Removed("理由、", "removed", "2026-12-02T01:00:00Z"))
+    assert "自分の項目を外した" in after["cause"]["detail"] and after["outputs"]["dequeue"] == "removed"

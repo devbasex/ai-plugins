@@ -74,33 +74,31 @@ def test_a_removal_record_of_another_writer_or_an_edited_one_is_not_read():
     assert ma.queue_records_of([_comment(body, edited=True)], WRITER).removals == ()
 
 
-def test_removal_total_counts_both_reasons_of_the_same_approval_only():
-    records = _records(
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
-        ma.render_removal(APPROVAL, AT_B, ma.REMOVED_READ_FAILED),
-        ma.render_removal(APPROVAL + 1, AT_B, ma.REMOVED_EARLIER),
-    )
-
-    assert ma.removal_total(records, APPROVAL) == 2
-    assert ma.removal_total(records, APPROVAL + 2) == 0
+def _removed(entry_at: str, reason: str = ma.REMOVED_EARLIER, approval: int = APPROVAL, outcome: str = "removed") -> list[Authored]:
+    """外した記録・除外の意図・結果の記録（1 回分）のコメント。"""
+    removal = _comment(ma.render_removal(approval, entry_at, reason))
+    intent = _comment(ma.render_intent(entry_at, approval, reason))
+    return [removal, intent, _comment(ma.render_result(intent.comment_id, outcome, entry_at))]
 
 
-def test_removal_total_counts_two_reasons_of_one_item_twice():
-    records = _records(
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_READ_FAILED),
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
-    )
-
-    assert ma.removal_total(records, APPROVAL) == 2
+def _total(*groups: list[Authored], also: Optional[str] = None) -> int:
+    records = ma.queue_records_of([c for g in groups for c in g], WRITER)
+    return ma.removal_total(records, APPROVAL, also)
 
 
-def test_removal_total_counts_one_item_once_even_when_two_runs_recorded_it():
-    records = _records(
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
-        ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER),
-    )
+def test_removal_total_counts_removed_items_of_the_same_approval_only():
+    assert _total(_removed(AT_A), _removed(AT_B, ma.REMOVED_READ_FAILED), _removed(AT_B, approval=APPROVAL + 1)) == 2
 
-    assert ma.removal_total(records, APPROVAL) == 1
+
+def test_removal_total_counts_one_item_once_across_reasons_and_runs():
+    # 外す要求が失敗した read-failed の記録と、同じ項目を外せた earlier-entry の記録は、1 つの項目
+    assert _total(_removed(AT_A, ma.REMOVED_READ_FAILED, outcome="failed"), _removed(AT_A)) == 1
+    assert _total(_removed(AT_A), _removed(AT_A)) == 1
+
+
+def test_removal_total_does_not_count_an_item_whose_dequeue_failed_but_counts_the_one_just_removed():
+    assert _total(_removed(AT_A, outcome="failed")) == 0
+    assert _total(_removed(AT_A, outcome="failed"), also=AT_A) == 1
 
 
 def test_counted_enqueues_skips_after_earlier_entry_but_counts_old_records_without_kind():

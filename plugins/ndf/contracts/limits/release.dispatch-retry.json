@@ -10,6 +10,7 @@
   "read_by": [
     "ndf.ci_queue",
     "ndf.ci_queue_check",
+    "ndf.ci_queue_earlier",
     "ndf.domains.release.dispatch"
   ]
 }

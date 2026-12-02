@@ -800,10 +800,15 @@ def counted_enqueues(records: QueueRecords, approval: int) -> int:
     return len(counted_enqueue_records(records, approval))
 
 
-def removal_total(records: QueueRecords, approval: int) -> int:
-    """承認 `approval` の自己外しの通算。同じ追加時刻・同じ理由の記録は、同時実行で何件書かれても 1 回に数え、同じ項目でも理由（`earlier-entry`・
-    `read-failed`）が違えば別に数える。"""
-    return len({(r.entry_at, r.reason) for r in records.removals if r.approval == approval})
+def removal_total(records: QueueRecords, approval: int, also: Optional[str] = None) -> int:
+    """承認 `approval` の自己外しの通算: 外した記録を書いた項目のうち、自己外しの意図（理由 `earlier-entry`・`read-failed`）の `removed` の結果が
+    ある項目の数（追加時刻ごとに 1 回。理由が違う記録が同じ項目に付いても、同時実行で同じ記録が二重に書かれても 1 回）。外す要求が失敗した項目は数えない。
+    `also` は呼び手が今の実行で外せたと確かめた項目の追加時刻（結果の記録を書けなかった場合も数える）。"""
+    reasons = (REMOVED_EARLIER, REMOVED_READ_FAILED)
+    recorded = {r.entry_at for r in records.removals if r.approval == approval}
+    intents = {i.comment_id: i for i in records.intents if i.why in reasons and i.basis == approval}
+    done = {r.entry_at for r in records.results if r.result == REMOVED and r.intent in intents and r.entry_at is not None}
+    return len((recorded & done) | ({also} if also else set()))
 
 
 def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str]) -> str:
