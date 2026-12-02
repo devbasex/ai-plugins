@@ -36,9 +36,9 @@ def _admins(*names):
 
 
 def test_digest_is_stable_and_key_order_free():
-    assert rp.digest({"a": 1, "b": 2}) == rp.digest({"b": 2, "a": 1})
-    assert len(rp.digest("x")) == 16 and len(rp.digest("x", 64)) == 64
-    assert rp.digest("x") != rp.digest("y")
+    assert rp.ruleset_digest({"a": 1, "b": 2}) == rp.ruleset_digest({"b": 2, "a": 1})
+    assert len(rp.ruleset_digest("x")) == 16 and len(rp.ruleset_digest("x", 64)) == 64
+    assert rp.ruleset_digest("x") != rp.ruleset_digest("y")
 
 
 def test_rules_hash_is_full_length_and_follows_content():
@@ -66,7 +66,7 @@ def test_change_id_of_org_ruleset_ignores_target_repo():
 def test_presentation_roundtrip():
     shown = _shown(ORG_SCOPE)._replace(workflow_repo="acme/ci", workflow_path="x/ndf-release-queue-check.yml", workflow_sha="abc")
     body = rp.render_presentation(shown)
-    rec = rp.parse_record(body, rp.PRESENTATION_MARK)
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
     assert rec is not None
     assert rec.fields["変更"] == "c1"
     assert rp.record_scope(rec) == ORG_SCOPE
@@ -76,17 +76,17 @@ def test_presentation_roundtrip():
 
 def test_parse_record_rejects_wrong_marker_missing_field_and_non_leading_marker():
     body = rp.render_presentation(_shown())
-    assert rp.parse_record(body, rp.PERMISSION_MARK) is None
-    assert rp.parse_record(body.replace("変更: c1\n", ""), rp.PRESENTATION_MARK) is None
-    assert rp.parse_record("手で書いた\n" + body, rp.PRESENTATION_MARK) is None
-    assert rp.parse_record("", rp.PRESENTATION_MARK) is None
+    assert rp.parse_ruleset_record(body, rp.PERMISSION_MARK) is None
+    assert rp.parse_ruleset_record(body.replace("変更: c1\n", ""), rp.PRESENTATION_MARK) is None
+    assert rp.parse_ruleset_record("手で書いた\n" + body, rp.PRESENTATION_MARK) is None
+    assert rp.parse_ruleset_record("", rp.PRESENTATION_MARK) is None
 
 
 def test_values_cannot_inject_lines():
     """回答の原文が改行で別の欄を偽造しても、欄は書いた値のまま。"""
     shown_hash = "h" * 64
     given = _given(shown_hash, quote="はい\n識別子: evil\n提示のハッシュ: other")
-    rec = rp.parse_record(rp.render_permission(given), rp.PERMISSION_MARK)
+    rec = rp.parse_ruleset_record(rp.render_permission(given), rp.PERMISSION_MARK)
     assert rec is not None
     assert rec.fields["識別子"] == "c1" and rec.fields["提示のハッシュ"] == shown_hash
     assert "evil" in rec.fields["回答の原文"]
@@ -214,20 +214,20 @@ def _applied(**kw):
 
 
 def test_intent_with_and_without_inline_before():
-    inline = rp.render_intent(_intent(before_json='{"a": 1}'))
+    inline = rp.render_ruleset_intent(_intent(before_json='{"a": 1}'))
     assert "<details>" in inline and '{"a": 1}' in inline
-    assert "<details>" not in rp.render_intent(_intent())
-    rec = rp.parse_record(inline, rp.INTENT_MARK)
+    assert "<details>" not in rp.render_ruleset_intent(_intent())
+    rec = rp.parse_ruleset_record(inline, rp.INTENT_MARK)
     assert rec is not None and rec.fields["期待値のハッシュ"] == rp.rules_hash(ADDED) and rec.fields["許可"] == "https://x/p"
 
 
 def test_applied_roundtrip():
-    rec = rp.parse_record(rp.render_applied(_applied(source="observed")), rp.APPLIED_MARK)
+    rec = rp.parse_ruleset_record(rp.render_applied(_applied(source="observed")), rp.APPLIED_MARK)
     assert rec is not None and rec.fields["結果の種類"] == "observed" and rec.fields["経路"] == "chat"
 
 
 @pytest.mark.parametrize(
-    "mark, render", [(rp.INTENT_MARK, lambda: rp.render_intent(_intent())), (rp.APPLIED_MARK, lambda: rp.render_applied(_applied()))]
+    "mark, render", [(rp.INTENT_MARK, lambda: rp.render_ruleset_intent(_intent())), (rp.APPLIED_MARK, lambda: rp.render_applied(_applied()))]
 )
 def test_trusted_record_accepts_viewer_comment(mark, render):
     c = _comment(render(), author_id=42)
@@ -252,5 +252,5 @@ def test_trusted_record_refuses(case):
         scope = ORG_SCOPE
     elif case == "wrong_mark":
         mark = rp.APPLIED_MARK
-    c = _comment(rp.render_intent(_intent()), author_id=42, **kw)
+    c = _comment(rp.render_ruleset_intent(_intent()), author_id=42, **kw)
     assert rp.trusted_record([c], mark, viewer, change, scope, url) is None

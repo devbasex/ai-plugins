@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.core.release_record import OBSERVED
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PRESENTATION_MARK = f"<!-- {_NS}:ruleset-presentation -->"
@@ -28,7 +29,7 @@ APPLIED_MARK = f"<!-- {_NS}:ruleset-applied -->"
 # 承認の経路。どの経路でも同じ形の回答コメントで記録する
 DESIGN_GATE, RELEASE_GATE, CHAT = "design_gate", "release_gate", "chat"
 ROUTES = (DESIGN_GATE, RELEASE_GATE, CHAT)
-APPLIED, OBSERVED = "applied", "observed"
+APPLIED = "applied"
 
 # 欄の見出し
 CHANGE, KIND, REPO, ORG, RULESET = "変更", "種類", "リポジトリ", "組織", "ルールセット"
@@ -128,7 +129,7 @@ class Applied(NamedTuple):
     source: str
 
 
-def digest(value: Any, chars: int = 16) -> str:
+def ruleset_digest(value: Any, chars: int = 16) -> str:
     """キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁。"""
     text = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:chars]
@@ -136,31 +137,31 @@ def digest(value: Any, chars: int = 16) -> str:
 
 def rules_hash(rules: Sequence[dict]) -> str:
     """規則の配列の SHA-256 の全桁（変更後の規則との期待値の比較用）。"""
-    return digest(list(rules), 64)
+    return ruleset_digest(list(rules), 64)
 
 
-def _target(scope: Scope) -> list:
+def _scope_key(scope: Scope) -> list:
     """同じルールセットを指す値。組織のルールセットは対象のリポジトリによらない。"""
     return ["org", scope.org.lower(), scope.ruleset_id] if scope.org else ["repo", scope.repo.lower(), scope.ruleset_id]
 
 
 def change_id(scope: Scope, current: Sequence[dict], added: Sequence[dict]) -> str:
     """変更の識別子（16 桁）。対象と今の規則のハッシュ・足す規則のハッシュを連結して、もう一度ハッシュを取る。"""
-    return digest(digest([_target(scope), list(current)], 64) + digest(list(added), 64))
+    return ruleset_digest(ruleset_digest([_scope_key(scope), list(current)], 64) + ruleset_digest(list(added), 64))
 
 
 def presentation_hash(body: str) -> str:
     """提示のコメントの本文の SHA-256（全桁）。回答はこれを持つ。"""
-    return digest(body, 64)
+    return ruleset_digest(body, 64)
 
 
-def _one(value: object) -> str:
+def _flat_text(value: object) -> str:
     """値を 1 行にする。改行で別の欄を偽造できないようにする（書く側と読む側の行の区切りを同じにする）。"""
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
 def _scope_lines(scope: Scope) -> list[str]:
-    return [f"{REPO}: {_one(scope.repo)}", f"{ORG}: {_one(scope.org) if scope.org else _NONE}", f"{RULESET}: {int(scope.ruleset_id)}"]
+    return [f"{REPO}: {_flat_text(scope.repo)}", f"{ORG}: {_flat_text(scope.org) if scope.org else _NONE}", f"{RULESET}: {int(scope.ruleset_id)}"]
 
 
 def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
@@ -169,42 +170,42 @@ def _body(mark: str, title: str, lines: Sequence[str], tail: str = "") -> str:
 
 def render_presentation(shown: Shown) -> str:
     """提示のコメントの本文（変更・対象・足す規則・影響・固定先）。"""
-    lines = [f"{CHANGE}: {_one(shown.change)}", f"{KIND}: {_one(shown.kind)}", *_scope_lines(shown.scope), f"{BASE}: {_one(shown.base)}"]
+    lines = [f"{CHANGE}: {_flat_text(shown.change)}", f"{KIND}: {_flat_text(shown.kind)}", *_scope_lines(shown.scope), f"{BASE}: {_flat_text(shown.base)}"]
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
-            f"{PIN_REPO}: {_one(shown.workflow_repo)}",
-            f"{PIN_PATH}: {_one(shown.workflow_path)}",
-            f"{PIN_SHA}: {_one(shown.workflow_sha)}",
+            f"{PIN_REPO}: {_flat_text(shown.workflow_repo)}",
+            f"{PIN_PATH}: {_flat_text(shown.workflow_path)}",
+            f"{PIN_SHA}: {_flat_text(shown.workflow_sha)}",
         ]
-    lines += [f"{IMPACT}: {_one(shown.impact)}", f"{ADDED_RULES}: {json.dumps(list(shown.added), sort_keys=True, ensure_ascii=False)}"]
+    lines += [f"{IMPACT}: {_flat_text(shown.impact)}", f"{ADDED_RULES}: {json.dumps(list(shown.added), sort_keys=True, ensure_ascii=False)}"]
     return _body(PRESENTATION_MARK, "ルールセット変更の提示", lines)
 
 
 def render_permission(given: Given) -> str:
     """回答のコメントの本文。経路に合う証跡の欄（`evidence` か `quote`）を書く。"""
     lines = [
-        f"{SHOWN_HASH}: {_one(given.shown_hash)}",
-        f"{ID}: {_one(given.change)}",
+        f"{SHOWN_HASH}: {_flat_text(given.shown_hash)}",
+        f"{ID}: {_flat_text(given.change)}",
         *_scope_lines(given.scope),
-        f"{ROUTE}: {_one(given.route)}",
-        f"{BY}: {_one(given.by)}",
+        f"{ROUTE}: {_flat_text(given.route)}",
+        f"{BY}: {_flat_text(given.by)}",
     ]
     if given.evidence:
-        lines.append(f"{EVIDENCE}: {_one(given.evidence)}")
+        lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
     if given.quote:
-        lines.append(f"{QUOTE}: {_one(given.quote)}")
+        lines.append(f"{QUOTE}: {_flat_text(given.quote)}")
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 
 
-def render_intent(intent: Intent) -> str:
+def render_ruleset_intent(intent: Intent) -> str:
     """適用の意図のコメントの本文。変更前の JSON は、渡されたときだけ折りたたみで載せる。"""
     lines = [
-        f"{ID}: {_one(intent.change)}",
+        f"{ID}: {_flat_text(intent.change)}",
         *_scope_lines(intent.scope),
-        f"{EXPECTED}: {_one(intent.expected)}",
-        f"{BEFORE_PATH}: {_one(intent.before_path)}",
-        f"{BEFORE_SHA}: {_one(intent.before_sha256)}",
-        f"{PERMISSION}: {_one(intent.permission_url)}",
+        f"{EXPECTED}: {_flat_text(intent.expected)}",
+        f"{BEFORE_PATH}: {_flat_text(intent.before_path)}",
+        f"{BEFORE_SHA}: {_flat_text(intent.before_sha256)}",
+        f"{PERMISSION}: {_flat_text(intent.permission_url)}",
     ]
     tail = (
         f"\n<details>\n<summary>変更前の JSON</summary>\n\n```json\n{intent.before_json}\n```\n\n</details>\n" if intent.before_json else ""
@@ -215,18 +216,18 @@ def render_intent(intent: Intent) -> str:
 def render_applied(applied: Applied) -> str:
     """結果のコメントの本文。"""
     lines = [
-        f"{ID}: {_one(applied.change)}",
+        f"{ID}: {_flat_text(applied.change)}",
         *_scope_lines(applied.scope),
-        f"{PERMISSION}: {_one(applied.permission_url)}",
-        f"{ROUTE}: {_one(applied.route)}",
-        f"{BEFORE_PATH}: {_one(applied.before_path)}",
-        f"{APPLIED_AT}: {_one(applied.applied_at)}",
-        f"{SOURCE}: {_one(applied.source)}",
+        f"{PERMISSION}: {_flat_text(applied.permission_url)}",
+        f"{ROUTE}: {_flat_text(applied.route)}",
+        f"{BEFORE_PATH}: {_flat_text(applied.before_path)}",
+        f"{APPLIED_AT}: {_flat_text(applied.applied_at)}",
+        f"{SOURCE}: {_flat_text(applied.source)}",
     ]
     return _body(APPLIED_MARK, "ルールセット変更の結果", lines)
 
 
-def parse_record(body: str, mark: str) -> Optional[Record]:
+def parse_ruleset_record(body: str, mark: str) -> Optional[Record]:
     """マーカー `mark` で始まる本文を行ごとに読む。先頭がマーカーでない（手で書かれた・他の記録を引用した）・必須の欄が無い・
     値が空なら `None`。同じ見出しは最初の行を使う。"""
     lines = body.splitlines()
@@ -251,16 +252,16 @@ _ALL_HEADS = frozenset(
 def record_scope(record: Record) -> Optional[Scope]:
     """記録の対象。ルールセットの ID が整数でなければ `None`。"""
     f = record.fields
-    rid = f.get(RULESET, "")
+    rid = f[RULESET] if RULESET in f else ""
     if not rid.isdigit():
         return None
-    org = f.get(ORG, _NONE)
-    return Scope(f.get(REPO, ""), None if org == _NONE else org, int(rid))
+    org = f[ORG] if ORG in f else _NONE
+    return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, int(rid))
 
 
 def _same_target(record: Record, scope: Scope) -> bool:
     got = record_scope(record)
-    return got is not None and _target(got) == _target(scope)
+    return got is not None and _scope_key(got) == _scope_key(scope)
 
 
 def _unedited(c: CommentEdit) -> bool:
@@ -290,7 +291,7 @@ def trusted_permission(
     `is_admin` はコメントの書き手のアカウントで判定する（回答の本文の「回答した人」は見ない）。"""
     found = []
     for c in comments:
-        rec = parse_record(c.body, PERMISSION_MARK) if _unedited(c) else None
+        rec = parse_ruleset_record(c.body, PERMISSION_MARK) if _unedited(c) else None
         if rec is None or rec.fields[SHOWN_HASH] != shown_hash or rec.fields[ID] != change:
             continue
         if _same_target(rec, scope) and _evidenced(rec) and is_admin(c.author):
@@ -306,7 +307,7 @@ def trusted_record(
         return None
     found = []
     for c in comments:
-        rec = parse_record(c.body, mark) if c.author_id == viewer_id and _unedited(c) else None
+        rec = parse_ruleset_record(c.body, mark) if c.author_id == viewer_id and _unedited(c) else None
         if rec is not None and rec.fields[ID] == change and rec.fields[PERMISSION] == permission_url and _same_target(rec, scope):
             found.append((c, rec))
     return _newest(found)
