@@ -86,14 +86,14 @@
 
 ## 複数のループを並べる（リレーハブ）
 
-例: 同じコンテナで `l20261031`・`lroot`・`lflow` の 3 本の開発ループを回す。1 本目は端末で `claude` を打ち、前景でラッパーを動かす。
-残りの 2 本は `ndf relay spawn` で、リレーハブに tmux の中の名前つきのラッパーとして起動させる:
+例: 同じコンテナで 2 本の開発ループを回す。1 本目は端末で `claude` を起動し、前景でラッパーを動かす。
+2 本目の `lflow` は、次のコマンドでリレーハブに tmux の中の名前つきのラッパーとして起動させる:
 
 ```bash
 ndf relay spawn --name lflow -- "/goal .ndf/handoff/loop-lflow.md を読んで続ける"
 ```
 
-`ndf relay ls` で 3 本の状態と承認待ちが 1 つの表に出て、`ndf relay stop lroot` で 1 本だけを止められる。
+`ndf relay ls` で 2 本の状態と承認待ちを 1 つの表で確認でき、`ndf relay stop lflow` で `lflow` だけを止められる。
 
 並列開発をまとめて始めるときは、`ndf relay spawn` を並べずに並列開発計画とスプリント実行計画を書き（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)・
 [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)。スプリント実行計画だけでもよい）、`--parallel <計画名>` でオーガナイザーに起動させる（[parallel.md](parallel.md)）。リリースがレーンどうしでぶつからない。
