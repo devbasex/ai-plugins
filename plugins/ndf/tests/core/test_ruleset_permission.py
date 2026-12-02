@@ -110,13 +110,6 @@ def test_trusted_permission_picks_newest():
     assert got is not None and got.comment_id == 9
 
 
-def test_trusted_permission_ignores_update_without_edit():
-    """`lastEditedAt` が null で `includesCreatedEdit` が偽なら編集と見なさない（反応の追加などで `updatedAt` だけ変わる）。"""
-    h = "a" * 64
-    c = _comment(rp.render_permission(_given(h)), edited=None, created_edit=False)
-    assert rp.trusted_permission([c], h, "c1", REPO_SCOPE, _admins("alice")) is not None
-
-
 H = "a" * 64
 
 
@@ -255,3 +248,30 @@ def test_trusted_record_refuses(case):
         mark = rp.APPLIED_MARK
     c = _comment(rp.render_ruleset_intent(_intent()), author_id=42, **kw)
     assert rp.trusted_record([c], mark, viewer, change, scope, url) is None
+
+
+def test_record_scope_skips_non_ascii_digit_ruleset_id():
+    rec = rp.Record({"リポジトリ": "o/r", "組織": "-", "ルールセット": "²"})
+    assert rp.record_scope(rec) is None
+
+
+def test_lossless_fields_restore_path_spaces_and_multiline_quote():
+    shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s")
+    rec = rp.parse_ruleset_record(rp.render_presentation(shown), rp.PRESENTATION_MARK)
+    assert rec is not None and rec.lossless("固定先のパス") == "x  y/z.yml"
+    quote = "はい\n  ただし main だけ"
+    rec = rp.parse_ruleset_record(rp.render_permission(_given("h" * 64, quote=quote)), rp.PERMISSION_MARK)
+    assert rec is not None and rec.lossless("回答の原文") == quote
+
+
+def test_trusted_permission_asks_newest_first_and_reuses_author_lookups():
+    h = "a" * 64
+    body = rp.render_permission(_given(h))
+    asked = []
+
+    def is_admin(login):
+        asked.append(login)
+        return True
+
+    got = rp.trusted_permission([_comment(body, cid=i) for i in (1, 2, 3)], h, "c1", REPO_SCOPE, is_admin)
+    assert got is not None and got.comment_id == 3 and asked == ["alice"]

@@ -11,13 +11,13 @@ GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ル�
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+from ndf.core.canonical_digest import sha256_of
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PRESENTATION_MARK = f"<!-- {_NS}:ruleset-presentation -->"
@@ -77,6 +77,15 @@ class Record(NamedTuple):
     author: str = ""
     url: str = ""
 
+    def lossless(self, head: str) -> str:
+        """`_lossless` で書いた欄（固定先のパス・回答の原文）を原文へ戻す。JSON の文字列でなければ書かれた値のまま返す。"""
+        raw = self.fields.get(head, "")
+        try:
+            val = json.loads(raw)
+        except ValueError:
+            return raw
+        return val if isinstance(val, str) else raw
+
 
 class Shown(NamedTuple):
     """提示に書く欄。`kind` は変更 A・B・C。固定先（B のとき）は 3 つ組で、無ければ空。"""
@@ -130,8 +139,7 @@ class Applied(NamedTuple):
 
 def ruleset_digest(value: Any, chars: int = 16) -> str:
     """キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁。"""
-    text = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:chars]
+    return sha256_of(value, chars)
 
 
 def rules_hash(rules: Sequence[dict]) -> str:
@@ -159,6 +167,11 @@ def _flat_text(value: object) -> str:
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
+def _lossless(value: object) -> str:
+    """値を 1 行のまま可逆に書く（JSON の文字列）。改行・連続する空白を保ち、`Record.lossless` で原文へ戻せる。"""
+    return json.dumps(str(value), ensure_ascii=False)
+
+
 def _scope_lines(scope: Scope) -> list[str]:
     return [
         f"{REPO}: {_flat_text(scope.repo)}",
@@ -182,7 +195,7 @@ def render_presentation(shown: Shown) -> str:
     if shown.workflow_repo or shown.workflow_path or shown.workflow_sha:
         lines += [
             f"{PIN_REPO}: {_flat_text(shown.workflow_repo)}",
-            f"{PIN_PATH}: {_flat_text(shown.workflow_path)}",
+            f"{PIN_PATH}: {_lossless(shown.workflow_path)}",
             f"{PIN_SHA}: {_flat_text(shown.workflow_sha)}",
         ]
     lines += [
@@ -204,7 +217,7 @@ def render_permission(given: Given) -> str:
     if given.evidence:
         lines.append(f"{EVIDENCE}: {_flat_text(given.evidence)}")
     if given.quote:
-        lines.append(f"{QUOTE}: {_flat_text(given.quote)}")
+        lines.append(f"{QUOTE}: {_lossless(given.quote)}")
     return _body(PERMISSION_MARK, "ルールセット変更の許可", lines)
 
 
@@ -264,7 +277,7 @@ def record_scope(record: Record) -> Optional[Scope]:
     """記録の対象。ルールセットの ID が整数でなければ `None`。"""
     f = record.fields
     rid = f[RULESET] if RULESET in f else ""
-    if not rid.isdigit():
+    if not (rid.isascii() and rid.isdigit()):
         return None
     org = f[ORG] if ORG in f else _NONE
     return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, int(rid))
@@ -288,26 +301,36 @@ def _evidenced(record: Record) -> bool:
     return route == CHAT and bool(quote) and not evidence
 
 
+def _record_of(c: CommentEdit, rec: Record) -> Record:
+    return Record(rec.fields, c.comment_id, c.author, c.url)
+
+
 def _newest(found: list[tuple[CommentEdit, Record]]) -> Optional[Record]:
     if not found:
         return None
-    c, rec = max(found, key=lambda pair: pair[0].comment_id)
-    return Record(rec.fields, c.comment_id, c.author, c.url)
+    return _record_of(*max(found, key=lambda pair: pair[0].comment_id))
 
 
 def trusted_permission(
     comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]
 ) -> Optional[Record]:
     """提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの。
-    `is_admin` はコメントの書き手のアカウントで判定する（回答の本文の「回答した人」は見ない）。"""
-    found = []
+    `is_admin` はコメントの書き手のアカウントで判定する（回答の本文の「回答した人」は見ない）。
+    新しい順に判定して最初の有効なもので終える。同じ書き手の判定は使い回す（組織向けの照会は API 呼び出しになるため）。"""
+    candidates = []
     for c in comments:
         rec = parse_ruleset_record(c.body, PERMISSION_MARK) if _unedited(c) else None
         if rec is None or rec.fields[SHOWN_HASH] != shown_hash or rec.fields[ID] != change:
             continue
-        if _same_target(rec, scope) and _evidenced(rec) and is_admin(c.author):
-            found.append((c, rec))
-    return _newest(found)
+        if _same_target(rec, scope) and _evidenced(rec):
+            candidates.append((c, rec))
+    admin: dict[str, bool] = {}
+    for c, rec in sorted(candidates, key=lambda pair: pair[0].comment_id, reverse=True):
+        if c.author not in admin:
+            admin[c.author] = is_admin(c.author)
+        if admin[c.author]:
+            return _record_of(c, rec)
+    return None
 
 
 def trusted_record(

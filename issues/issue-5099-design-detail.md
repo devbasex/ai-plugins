@@ -63,7 +63,7 @@ plugins/ndf/
 | `src/ndf/adapters/github_queue.py` | 変更 | キューの項目・先行 PR の変更ファイル・マージ前のコミットを読む | `github_merge`・`github_pulls` | モジュール | 新設: `queue_items`・`pull_files`・`may_change`・`config_oid_at`・`pre_merge_commit` |
 | `src/ndf/core/merge_approval.py` | 変更 | 追加の記録に種類を持たせ、外した記録を足す | （既存のまま） | モジュール | 新設: `render_removal`・`removal_total`・`enqueue_kind`・`counted_enqueues`。変更: `render_enqueue`・`_record_of`・`QueueEnqueue`・`QueueRecords` |
 | `src/ndf/ci_queue.py` | 変更 | NDF だけで照らす経路でキューへ入れて出し、マージ後に照合する | `merge_approval`・`github_queue`（`ci_plan` から読まれる側で、`ci_plan` は読まない） | `Waiting` | 新設: `merge_self`・`earlier_entries`・`_wait_clear`・`_enqueue_self`・`_after_check`・`_self_dequeue`・`_merged_result`・`config_drift`・`revoked_before`・`_pending_again`。変更: `merge_bound`・`await_queue`・`_Enqueuer`・`requeue_check`・`Waiting` |
-| `src/ndf/core/ruleset_permission.py` | 新設 | ルールセット変更の許可の記録の書式・識別子・信用の判定 | 標準ライブラリだけ | モジュール | `digest`・`change_id`・`rules_hash`・`render_presentation`・`render_permission`・`render_intent`・`render_applied`・`parse_record`・`trusted_permission`・`trusted_record` |
+| `src/ndf/core/ruleset_permission.py` | 新設 | ルールセット変更の許可の記録の書式・識別子・信用の判定 | 標準ライブラリだけ | モジュール | `ruleset_digest`・`change_id`・`rules_hash`・`render_presentation`・`render_permission`・`render_ruleset_intent`・`render_applied`・`parse_ruleset_record`・`trusted_permission`・`trusted_record` |
 | `src/ndf/adapters/github_rules.py` | 変更 | ルールセットの読み書きと、コメントの編集情報・書き手の権限を読む | `ruleset_permission`・`github`（`hub` を引数で受ける） | モジュール | 新設: `ruleset_path`・`read_ruleset`・`find_rulesets`・`put_ruleset`・`with_rules`・`comment_edits`・`is_admin`・`workflow_reach` |
 | `src/ndf/ci_setup.py` | 新設 | `ndf ci queue-setup` の読み取り・提示・回答・適用 | `ruleset_permission`・`github_rules`・`merge_method`・`github_queue` | モジュール | `add_queue_setup`・`queue_setup`・`resolve_target`・`survey`・`change_a`・`change_b`・`b_unmet`・`present`・`answer`・`apply`・`_resume`・`_save_before` |
 | `src/ndf/ci_cli.py` | 変更 | サブコマンドを登録する。失効の経路を `expire_entry` へ寄せ、マージ済みの入口から照合へ進め、経路を `Waiting` へ渡す | `ci_setup`・`ci_plan`・`ci_queue` | モジュール | 変更: `_parser`・`_before_reading`・`_numbered_target`・`_send_merge`・`_queue_merge`。削除: `_dequeue_queued` |
@@ -393,14 +393,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `digest` | `core/ruleset_permission.py` | 新設 | `(value: Any, chars: int = 16) -> str` | キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁 |
+| `ruleset_digest` | `core/ruleset_permission.py` | 新設 | `(value: Any, chars: int = 16) -> str` | キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁 |
 | `rules_hash` | `core/ruleset_permission.py` | 新設 | `(rules: Sequence[dict]) -> str` | 規則の配列の SHA-256 の全桁（期待値の比較用） |
 | `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict]) -> str` | 対象（種類・ID・組織名）の今の規則と、足す規則を合わせた変更の識別子（16 桁） |
 | `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・足す規則・影響・固定先）を組む |
 | `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`・`quote`）を組む |
-| `render_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前の JSON か ハッシュ・許可の URL）を組む |
+| `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前の JSON か ハッシュ・許可の URL）を組む |
 | `render_applied` | `core/ruleset_permission.py` | 新設 | `(applied: Applied) -> str` | 結果のコメント（対象・識別子・許可の URL・`route`・変更前の保存先・時刻・`source`）を組む |
-| `parse_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | マーカー `mark` を含む本文を行ごとに読む。形が違えば `None` |
+| `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | マーカー `mark` を含む本文を行ごとに読む。形が違えば `None` |
 | `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの |
 | `trusted_record` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], mark: str, viewer_id: int, change: str, scope: Scope, permission_url: str) -> Optional[Record]` | 意図・結果のコメントのうち、実行アカウントが書いた・未編集・対象と識別子と許可の URL が一致するもの |
 
@@ -423,7 +423,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `parse_record` | 本文の形が違う | 手で書かれた・編集された | 各行の読み取り | 既定値で続ける（`None`。無いものとして扱う） | 無し（呼び手が `precondition` にする） | 無し |
+| `parse_ruleset_record` | 本文の形が違う | 手で書かれた・編集された | 各行の読み取り | 既定値で続ける（`None`。無いものとして扱う） | 無し（呼び手が `precondition` にする） | 無し |
 | `trusted_permission`・`trusted_record` | 条件を 1 つでも満たさない | 編集・書き手の権限・対象の違い | 各コメント | 既定値で続ける（そのコメントを無いものとして扱う） | 無し | 無し |
 
 ### 内部のデータと定数
@@ -437,8 +437,8 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `digest` | `domains/backlog/model.py` の正規化ハッシュ | `grep -rnE "hashlib.sha256" src/ndf` | 使えない。`core` から `domains` を読めないため、同じ 3 行を新設する（値の保存先は 1 か所に保つ） |
-| `render_*`・`parse_record` | `merge_approval` の `render_enqueue`・`_line`・`_int_line` | `core/merge_approval.py` を読んだ | 書式の形（見出し: 値）は同じにする。関数は別の記録のため新設 |
+| `ruleset_digest` | `core/branch_strategy.py` の `digest_of` | `grep -rnE "hashlib.sha256" src/ndf` | 正規化 JSON の SHA-256 を下位の `core/canonical_digest.py`（`sha256_of`）へ移し、両方がそこを使う。桁数は `chars` で切り出す |
+| `render_*`・`parse_ruleset_record` | `merge_approval` の `render_enqueue`・`_line`・`_int_line` | `core/merge_approval.py` を読んだ | 書式の形（見出し: 値）は同じにする。関数は別の記録のため新設 |
 | `trusted_permission` | `GitHub.trusts`・`Authored.edited` | `grep -rnE "lastEditedAt\|includesCreatedEdit" src/ndf`（0 件） | 使えない。`Authored.edited` は `updated_at` の比較で、反応の追加でも変わるため、`lastEditedAt` を使う新設の型にする |
 
 ### 単体テストの観点
