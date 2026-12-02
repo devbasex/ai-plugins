@@ -590,7 +590,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             first = first_input(conn, spec["plan_id"], act)
             view, rows = lane.read_view(conn, spec["plan_id"])
             own = machine.lanes_of(view, rows)
-            seat = f"{view.lanes[lane_name].machine_id}:{row}"
+            seat = _seat(view, lane_name, row)
             ran = next((r for r in rows[lane_name] if r.key == row), None) if lane_name in rows else None
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
@@ -619,6 +619,11 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not got.get("no_seat"):
         return got
     return _retry_without_seat(own, wrapper, where, act.recovery, lambda held: go(held, chosen=chosen))
+
+
+def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
+    """行を始めた起動の席（`マシン ID:行`）。続きの起動はこの席を使う（`launch_lane` と `_relaunch`）。"""
+    return f"{view.lanes[lane_name].machine_id}:{row}"
 
 
 def _place(spec: Mapping[str, Any]) -> machine.PlanPlace:
