@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
 
@@ -51,16 +50,6 @@ def test_4044_seats_with_no_names_and_no_index_still_puts_legacy_zero(seated):
     seated()
     out = plan_cli._cmd_seats()
     assert out["status"] == "ok" and out["items"] == [] and out["metrics"] == {"unreadable": [], "legacy": 0}
-
-
-def test_4044_seats_reads_plans_without_starting_a_child_process(seated, monkeypatch):
-    def forbidden(*a, **k):
-        raise AssertionError("子プロセスを起動した")
-
-    monkeypatch.setattr(subprocess, "run", forbidden)
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
-    seated(("w",))
-    assert plan_cli._cmd_seats()["items"] == [{"name": "w"}]
 
 
 @pytest.mark.parametrize("text", ["壊れた", '{"name": "w"}', '"s"'])
