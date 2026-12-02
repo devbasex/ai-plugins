@@ -279,7 +279,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `_approval_of` | 同上 | 変更 | `_approval_of(args, hub, pull, target, pair, verdict, outside: bool)` | `outside` を `_approved_by` へ渡す |
 | `ci_plan.method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | 規則の無い `strict` で早送りの `Plan` を返す前に、`args.method` があり設定の `merge.commit` と違えば `refused` の結果を返す。これまでは `args.method` を見ずに `merge.commit` で早送りしていた |
 | `_merge` | 同上 | 変更 | 変えない | 判定の後に `outside` を決めて渡す。`--match-head-commit` は最初に読んだ PR の head の照合に使う。照合に通ったら、送信時の期待 SHA にはその head の完全な SHA を使う |
-| `_Held`（項目 `outside`・`versions`） | 同上 | 変更 | `outside: bool = False`、`versions: Optional[Versions] = None` を足す | 初めの判定で承認を省いたかと、そのとき確かめた設定の版を、送信の直前の確かめへ引き継ぐ |
+| `_Held`（項目 `outside`・`versions`・`confirmed`） | 同上 | 変更 | `outside: bool = False`、`versions: Optional[Versions] = None`、`confirmed: bool = False` を足す | 初めの判定で承認を省いたか、そのとき確かめた設定の版、初めの判定で承認の証跡を確かめたか（`_approval_of` が返した担い手 `approved_by` があるか）を、送信の直前の確かめへ引き継ぐ。`outside` が偽の PR には、証跡を確かめた PR と、初めの判定が `unknown`・`manual`・`not_production` で証跡を探さなかった PR の両方があるので、`confirmed` で分ける |
 | `_Rejudge.__call__` | 同上 | 変更 | `__call__(self, now: FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]`（本文に加えて先端のコミット ID と、確かめの照会に並べて読んだ版の本文を受ける） | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める |
 | `_Rejudge.before_verify` | 同上 | 新設 | `before_verify(self) -> tuple[str, ...]` | 承認を省いた送信でだけ、送信の直前の確かめの照会より前に `versions_since` で履歴の差分を読み、本文を読むコミットを返す。結果を保持し、同じ送信で 2 回目に呼ばれても履歴を読み直さない |
 | `MergeExpect`（項目 `before_verify`） | `adapters/github_merge.py` | 変更 | `before_verify: Callable[[], tuple[str, ...]] = lambda: ()` を足す | 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む |
@@ -288,6 +288,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 - `_merge`
   - 事後条件: `needs_approval(verdict)` が真（`automatic`・`unset`）のときだけ、`is_outside, versions = _outside(hub, pull, pair.base)` と展開する。`outside` は `is_outside` と同じ値にする。`versions` は `_Held.versions` に入れる。`needs_approval(verdict)` が偽（`unknown`・`manual`・`not_production`）なら `_outside` を呼ばない（照会を増やさない）
+  - 事後条件: `_Held.confirmed` は、`_approval_of` が返した担い手 `approved_by` があるとき（初めの判定で承認の証跡を確かめたとき）だけ真にする
   - 事後条件: merge queue のマージ先でも、`outside` が真なら承認を省いてキューへ足す。キューの検査の構成は読まない（設計文書の決定 3）
   - 事後条件: `outside` が真でも、`_approval_of` の `ci_plan.bound_of`・`ci_plan.bound_check`・`trail.cd_now`・`trail.cd_mvv_stale` と、そのための `hub.comments` の読み取りはこれまでどおり行う。省くのは `_approved_by` の中の承認の証跡の探索（`_approval`）だけで、`needs_approval(verdict, outside)` が偽のときに起きる。`_approval_of` は判定の値（`unknown`・`manual`・`not_production` を含む）と `outside` によらず、これまでどおり呼ぶ。承認の後に設定が `manual` へ変わった PR を、古い `--approved-config` でマージさせないためである（`ci_plan.bound_check` が `approval_stale` で止める）
   - 事後条件: `--match-head-commit` は、初めに読んだ PR の head と前方一致で照らすことだけに使う。照らして通ったら、`expect_head` には初めに読んだ完全な SHA（`pull.head_sha`）を使う。短い値を送信時の期待 SHA に使うと、照らした後に同じ短い SHA で始まる別のコミットへ PR が更新されたときに、そのコミットをマージしてしまうためである
@@ -299,8 +300,10 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 - `_Rejudge.__call__`
   - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None なら、見分けは `UNDECIDED` で、承認を求めない（設計文書の決定 5）。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に `extra`（確かめの照会に並べて読んだ本文）を足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。`PROCESS`（工程の PR）に変わったときは、証跡を探さずに送らず、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。証跡の探索（`_approval`）は利用者とコメントの照会を打つので、確かめの照会の後に呼ぶと、その間に PR のマージ先が変わっても確かめないまま送ってしまうためである。打ち直すと、初めの判定が更新された履歴で `PROCESS` になり、これまでどおり証跡を探して、無ければ `--production-gate` の形で終える
   - 事後条件: `needs_approval(again)` が偽（`unknown`・`manual`・`not_production` に変わった）なら、承認を求めない
-  - 事後条件: `self.held.outside` が偽なら、これまでどおり `needs_approval(again)` で決める（初めに証跡を求めた PR は、送信の直前に承認を省く側へ変えない。初めの判定で証跡を確かめているので、`unknown` に変わって承認が要らなくなっても、確かめた証跡のまま送る）
-  - 副作用: 照会しない（履歴は `before_verify` が、本文は確かめの照会が読んだものを使う）
+  - 事後条件: `self.held.outside` が偽で、`self.held.confirmed` が真（初めの判定で証跡を確かめた）なら、これまでどおり `needs_approval(again)` で決める。送信の直前に承認を省く側へは変えない。`needs_approval(again)` が偽（`unknown` などに変わった）なら、確かめた証跡のまま送る。真なら、これまでどおり証跡を探し直し、無ければ `_REJUDGED` で止まる
+  - 事後条件: `self.held.outside` も `self.held.confirmed` も偽（初めの判定が `unknown`・`manual`・`not_production` で、証跡を探さなかった）で、`needs_approval(again)` が真（待つ間に `automatic`・`unset` へ変わった）なら、証跡を探さずに送らず、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。これまでは、この場合も判定し直しの中で証跡を探し、見つかれば送っていた。この設計では、初めの判定でも工程の PR かを見分けていないので、判定からやり直して見分けと証跡の確かめを初めの判定で行う。`needs_approval(again)` が偽なら、これまでどおり承認を求めずに送る
+  - 事後条件: 承認に結び付いたマージ（`self.held.bound` がある）は、上のどの経路でも、判定し直しの前にこれまでどおりコメントの一覧を読み直し（`hub.comments`）、`ci_plan.bound_void_detail` で回答が今も有効かを照らす。取り消された回答なら `approval_stale` で止まる（設計文書の決定 5 の「変えないもの」）。`--approved-config` の本文との照らし合わせも、これまでどおり最初に行う
+  - 副作用: 承認を省いた経路で足す処理（履歴の照合と見分け）は照会しない。履歴は `before_verify` が、本文は確かめの照会が読んだものを使う。次の 2 つの照会は、これまでどおり残す。1 つ目は、承認に結び付いたマージのコメントの一覧の読み直しである。2 つ目は、初めに証跡を確かめた PR が送信の直前にも承認の要る値のときの、証跡の探し直しである。どちらもこれまでの判定し直しが確かめの照会の後に打っていた照会で、承認を省く経路だけが新たに足すものではない
 
 #### 送信の直前に読む履歴
 
@@ -400,7 +403,7 @@ hook が案内する `gh pr merge <ブランチ名>` の短い名前は、同じ
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_merge` | head が `fix/typo` の PR を、`automatic` と `unset` で証跡なしにマージへ進める（受け入れ条件 4）。merge queue のマージ先でも、キューの検査の構成によらず承認を省いてキューへ足す | 短い `--match-head-commit` で照らして通ったときも、送信の期待 SHA は初めに読んだ完全な SHA | `sprint/`・版上げのブランチ・ベースブランチの PR は証跡が無ければ `--production-gate` の形で終える（受け入れ条件 5）。`unknown` と、履歴を読めないときは、証跡なしでマージへ進める（受け入れ条件 3）。`--approved-config` で承認した後にマージ先の設定が `manual` へ変わった PR は、`approval_stale` で止まる（照らし合わせを判定の値で飛ばさない） |
-| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば、証跡を探さずに `TARGET_MOVED` で止まる。`__call__` 自身は照会しない（`_approval` を呼ばない） | 初めに承認を省いた PR は、待つ間に書式が head に合う形へ変われば `TARGET_MOVED` で止まる。待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `TARGET_MOVED` で止まる。初めに証跡を確かめた PR は、これまでどおり `_REJUDGED` で止まる | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
+| `_Rejudge.__call__` | 設定が変わらなければ初めの判定のまま。承認を省く送信では、`before_verify` が読んだ差分のコミットの本文（確かめの照会に並べて読んだもの）を初めの版に足して見分け直す。再判定で工程の PR と分かれば、証跡を探さずに `TARGET_MOVED` で止まる。承認を省いた経路で `__call__` が足す見分けは照会しない（`_approval` を呼ばない） | 初めに承認を省いた PR は、待つ間に書式が head に合う形へ変われば `TARGET_MOVED` で止まる。待つ間に設定が変わって元の内容へ戻り blob が同じでも、通常のマージと `strict` の早送りの両方で判定し直し、その間の版で head が合えば `TARGET_MOVED` で止まる。初めに証跡を確かめた PR は、これまでどおり `_REJUDGED` で止まる。初めの判定が `manual` で証跡を探さなかった PR は、待つ間に設定が `automatic` へ変わると、証跡を探さず（`_approval` を呼ばず）に `TARGET_MOVED` で止まる。承認に結び付いたマージは、承認を省く経路でも、初めの判定の後に回答が取り消されていれば `approval_stale` で止まる（`hub.comments` と `bound_void_detail` を呼ぶ） | 旧書式の `release/v11.2.2` の PR を開いた後に書式を `rel-{version}` へ変えても、初めの判定でも判定し直しでも証跡を求める。判定し直しで履歴を読めなければ、承認を求めずに送る |
 | `_Rejudge.before_verify`・`verify` | 承認を省く送信では、確かめの照会の前に履歴の差分を 1 回読み、差分のコミットの本文を確かめの照会に並べて読む。確かめの照会は 1 回だけ打つ | 承認を省かない送信では、履歴を読まず、確かめの照会に本文を並べない。マージキューのマージ先で確かめの照会を 2 回打つときも、履歴は 1 回だけ読む | 履歴を読んだ後、確かめの照会までにマージ先が更新されれば、送らずに `TARGET_MOVED`。確かめの照会で PR のマージ先が変わっていれば、これまでどおり送らずに `TARGET_MOVED` |
 | `_head_target` | 同じリポジトリの開いた PR が 1 件なら、作業場所の `HEAD` によらずその PR の head でマージする | — | 0 件・2 件以上で止まる。同じリポジトリとフォークに同じ名前のブランチの PR が 1 件ずつあれば止まる。フォークの PR だけが 1 件なら止まる。止まるときの案内が `--repo <所有者>/<リポジトリ> --pr <番号>` の形で、URL を `--pr` に渡す例を示さない |
 | `ci_plan.method_check` | `--method` が設定の `merge.commit` と同じなら早送りへ進む | `--method` が無ければこれまでどおり `merge.commit` で早送りする | 規則の無い `strict` で `--method` が `merge.commit` と違えば `refused` で止まり、早送りしない |
