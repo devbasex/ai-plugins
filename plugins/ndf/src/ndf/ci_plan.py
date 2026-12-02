@@ -93,37 +93,64 @@ def expire_entry(
 
 def _swapped(args: argparse.Namespace, state: release_config.PullState) -> Optional[Expiry]:
     """打ち直し（`--queued-at` に前の実行が外そうとした項目の追加時刻）で、今の項目がその時刻と違えば、外さずに返す `entry_changed`。
-    差し替わった項目は、前の実行が失効を確かめた項目でないので、読み取りだけで状態を返す。違わない・受けていなければ None。"""
+    差し替わった項目は、前の実行が失効を確かめた項目でないので、読み取りだけで状態を返す。キューにあるのに今の項目の追加時刻を読めなければ、
+    差し替わったと確かめられないので、外さずに `failed`（`--queued-at` を保った打ち直しを案内する）。違わない・受けていなければ None。"""
     want = getattr(args, "queued_at", None)
     if want is None or state.enqueued_at == want:
         return None
+    if state.enqueued_at is None:
+        return ci_queue.expiry_of(github_merge.DEQUEUE_FAILED, want)
     return ci_queue.expiry_of(github_merge.ENTRY_CHANGED, want)
 
 
-def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Optional[Expiry]:
+def expire_queued(
+    args: argparse.Namespace, hub: GitHub, pull: Pull, why: str, pair: Optional[release_config.ConfigPair] = None
+) -> Optional[Expiry]:
     """読んだ PR がマージキューに入っていれば、結び付けを確かめて外す（止まると返した後に、GitHub のキューがマージしないようにする）。
 
-    入っていなければ None。読み直した状態でマージ済みなら `merged`、キューを出ていれば `not_queued` を返す。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
+    最初に読んだ PR `pull` も、呼び手が読み済みの設定の組 `pair` の PR の状態も、キューに無ければ None（`pull` の後に入った PR も外す）。
+    読み直した状態でマージ済みなら `merged`、キューを出ていれば `not_queued` を返す。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
     結び付けを書かずにキューへ入れるので、結び付けの無い項目も外す（承認の無い PR を本番へマージさせない）。どちらの経路も、今の項目を
-    読み直せなければ項目を特定できないので外さない（`failed`。打ち直しを案内する）。`--queued-at` の項目から差し替わっていれば外さない。"""
-    if not pull.queued:
+    読み直せなければ項目を特定できないので外さない（`failed`。打ち直しを案内し、`--queued-at` があれば引き継ぐ）。`--queued-at` の項目から差し替わっていれば外さない。"""
+    if not (pull.queued or (pair is not None and pair.pull.in_queue)):
         return None
     legacy = args.approval is None
-    held = ci_queue.Held(unbound_ok=legacy)
     try:
         now = release_config.read_pair_of(hub, pull)
-    except (release_config.PairMoved, github_mod.GitHubError):  # 読めなければ項目を特定しない値で決める（外す要求を送らない）
-        now = None
-    if now is not None:
-        # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
-        settled = ci_queue.settled_result(now.pull)
-        if settled is not None:
-            return ci_queue.expiry_of(settled)
-        swapped = _swapped(args, now.pull)
-        if swapped is not None:
-            return swapped
-        held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
+    except (release_config.PairMoved, github_mod.GitHubError):  # 読めなければ項目を特定できないので外す要求を送らない
+        return ci_queue.expiry_of(github_merge.DEQUEUE_FAILED, getattr(args, "queued_at", None))
+    # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
+    settled = ci_queue.settled_result(now.pull)
+    if settled is not None:
+        return ci_queue.expiry_of(settled)
+    swapped = _swapped(args, now.pull)
+    if swapped is not None:
+        return swapped
+    held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
     return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
+
+
+def queued_retry(
+    args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget, pair: release_config.ConfigPair
+) -> Optional[dict]:
+    """`--queued-at` 付きの呼び出し（外せなかった失効の打ち直し）で、今回は失効を見つけなかったときの結果。`--queued-at` が無ければ None。
+
+    打ち直しは、前の実行が外そうとした項目の状態を確かめ、必要なら外すだけで終える（キューへの新しい投入やマージへ進まない）。
+    同じ項目がキューに残っていれば外し、外せたかで止め方を分ける（1 回目で外せたときと同じ `approval_stale`。外せなければ同じ打ち直し）。
+    マージ済み・キューの外・差し替わった項目は、外さずにその状態で返す。"""
+    want = getattr(args, "queued_at", None)
+    if want is None:
+        return None
+    settled = ci_queue.settled_result(pair.pull)
+    found = ci_queue.expiry_of(settled, want) if settled is not None else _swapped(args, pair.pull)
+    if found is None:
+        held = ci_queue.Held(want, pair.base.oid, args.approval is None)
+        found = expire_entry(hub, pull, args.approval if args.approval is not None else 0, "失効した項目を外す操作の打ち直し", held)
+    detail = (
+        f"#{pull.number} は、前の実行が失効を見つけて外そうとしたキューの項目（追加時刻 {want}）を外す操作の打ち直しなので、"
+        f"キューへ入れず、マージもしない（{ci_queue.REMAKE}）"
+    )
+    return stopped_by_expiry(args, stale(target, detail), found)
 
 
 def unconfirmed_expiry(

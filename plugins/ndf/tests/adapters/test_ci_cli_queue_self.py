@@ -833,3 +833,71 @@ def test_5099_an_old_command_leaves_an_entry_enqueued_by_a_newer_approval_before
     trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(new[-1]), 1, "first", "self"))
     found = _run_cli(_merge_cmd(*old), capsys, last_result)
     assert found["outputs"]["dequeue"] == "origin_unknown" and hub.dequeued == [] and hub.pulls_of[7].queued
+
+
+# --- 外せなかった失効の打ち直し（`--queued-at`）と、待ちの読み取り（#5099 r11） ----------------------------------------------------
+
+QUEUED_AT_OLD = "2026-12-02T01:00:00Z"
+
+
+def test_5099_an_unreadable_retry_keeps_the_entry_time_it_was_given(monkeypatch) -> None:
+    """`--queued-at` 付きの打ち直しで今の項目を読み直せなくても、外そうとした項目の追加時刻を次の `next` へ引き継ぐ。"""
+    import argparse
+
+    hub, _, _ = _setup(monkeypatch, queued=True)
+
+    def unreadable(*_a: Any, **_k: Any) -> Any:
+        raise GitHubError("照会に失敗した（偽の失敗）")
+
+    monkeypatch.setattr(release_config, "read_pair_of", unreadable)
+    args = argparse.Namespace(approval=5, queued_at=QUEUED_AT_OLD)
+    found = ci_plan.expire_queued(args, hub, hub.pulls_of[7], "承認の証跡が無い")
+    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and found.retry
+    assert ci_queue.retry_argv(["merge", "--pr", "7", "--queued-at", QUEUED_AT_OLD], found.entry_at)[-2:] == ["--queued-at", QUEUED_AT_OLD]
+    assert hub.dequeued == []
+
+
+def test_5099_a_queued_entry_without_a_readable_time_is_not_taken_as_swapped() -> None:
+    """キューにあるのに今の項目の追加時刻を読めなければ、差し替わったと決めず `failed` にし、`--queued-at` を保った打ち直しを案内する。"""
+    import argparse
+
+    state = release_config.PullState(7, "main", "sprint/x", "a" * 40, False, True, None, None)
+    found = ci_plan._swapped(argparse.Namespace(queued_at=QUEUED_AT_OLD), state)
+    assert found is not None and found.dequeue == github_merge.DEQUEUE_FAILED and found.retry and found.entry_at == QUEUED_AT_OLD
+
+
+def test_5099_a_pull_that_entered_the_queue_after_the_first_read_is_taken_out(monkeypatch) -> None:
+    """最初に読んだ PR がキューの外でも、呼び手が読み済みの設定の組でキューにあれば、外す（先送りを成功にしない）。"""
+    import argparse
+
+    hub, _, _ = _setup(monkeypatch, queued=True)
+    first = hub.pulls_of[7]._replace(queued=False)
+    pair = release_config.read_pair_of(hub, hub.pulls_of[7])
+    found = ci_plan.expire_queued(argparse.Namespace(approval=None), hub, first, "承認の証跡が無い", pair)
+    assert found is not None and found.dequeue == github_merge.REMOVED and hub.dequeued == [7]
+
+
+def test_5099_a_retry_with_queued_at_neither_enqueues_nor_merges(monkeypatch, capsys, last_result) -> None:
+    """`--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の状態を返すだけで、キューへの投入もマージもしない。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    found = _run_cli([*_merge_cmd(*_bound(hub, section)), "--queued-at", QUEUED_AT_OLD], capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "not_queued"
+    assert hub.enqueued == [] and hub.merged == []
+
+
+def test_5099_comments_unrelated_to_the_approval_do_not_shorten_the_wait_interval() -> None:
+    """待ちの読み取りの比較（`poll` の間隔）は、承認と関係の無いコメントの違いを数えない。"""
+    one = ci_queue._Look(None, None, False, seen=[])
+    other = ci_queue._Look(None, None, False, seen=[object()])  # type: ignore[list-item]
+    assert one == other
+
+
+def test_5099_a_deadline_dequeue_of_another_entry_is_reported_as_transient(monkeypatch) -> None:
+    """待ちの期限に外した応答の項目が監視してきた項目と違えば、`ci_pending` にせず `transient` で取り違えの可能性を知らせる。"""
+    hub, bound, _ = _setup(monkeypatch, queued=True)
+    _bind_entry(hub, bound)
+    monkeypatch.setattr(ci_queue, "dequeue_matched", lambda *_a, **_k: github_merge.ENTRY_CHANGED)
+    found = ci_queue._expired(_waiting(hub, bound), hub.entries[7])
+    assert found["cause"]["kind"] == "transient" and found["outputs"]["dequeue"] == "entry_changed"
+    assert "別の項目を外した可能性" in found["cause"]["detail"] and "next" not in found

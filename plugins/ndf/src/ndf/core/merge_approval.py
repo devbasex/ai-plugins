@@ -827,13 +827,14 @@ def enqueue_kind(records: QueueRecords, approval: int, queued_at: Optional[str])
     """次の追加の種類。`queued_at` は今キューにある項目の追加時刻（無ければ None）。
 
     承認の最新の結び付けの項目を、理由 `earlier-entry` の外した記録と、同じ追加時刻の除外の意図・`removed` の結果の記録の
-    両方が裏付け、その項目が今のキューに無ければ `after-earlier-entry`。そうでなく同じ承認の追加の記録があれば `requeue`、
-    無ければ `first`。"""
+    両方が裏付け、その項目が今のキューに無ければ `after-earlier-entry`。外した記録だけを書けなかった自己外しも、同じ承認・追加時刻・
+    理由の除外の意図と `removed` の結果で裏付けられれば同じ（NDF の記録の失敗だけで通常の再投入の枠を使わない）。そうでなく同じ承認の
+    追加の記録があれば `requeue`、無ければ `first`。"""
     binding = entry_binding(records, _latest_entry_at(records, approval))
     if binding is not None and binding.entry_at != queued_at:
-        removal = _self_removal(records, approval, binding.entry_at)
-        # 外した記録の後に有効な追加の記録があれば、その自己外しは入れ直しに使われ済み（次の打ち直しは通常の再投入）
-        if removal is not None and not any(e.comment_id > removal.comment_id for e in valid_enqueues(records, approval)):
+        since = _self_removal(records, approval, binding.entry_at)
+        # 自己外しの記録の後に有効な追加の記録があれば、その自己外しは入れ直しに使われ済み（次の打ち直しは通常の再投入）
+        if since is not None and not any(e.comment_id > since for e in valid_enqueues(records, approval)):
             return KIND_AFTER_EARLIER
     return KIND_REQUEUE if any(e.approval == approval for e in records.enqueues) else KIND_FIRST
 
@@ -843,23 +844,27 @@ def _latest_entry_at(records: QueueRecords, approval: int) -> Optional[str]:
     return max(mine, key=lambda e: e.comment_id).entry_at if mine else None
 
 
-def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Optional[QueueRemoval]:
-    """追加時刻 `entry_at` の項目を `earlier-entry` で自分が外したと記録から確かめられるとき、その外した記録。
+def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Optional[int]:
+    """追加時刻 `entry_at` の項目を `earlier-entry` で自分が外したと記録から確かめられるとき、その自己外しの記録のコメントの ID。
 
     `earlier-entry` の最も古い外した記録の後に、同じ追加時刻を確かめ理由が `earlier-entry` の意図があり、その意図の `removed` の
-    結果がそろうこと。別の実行が同じ項目を別の理由（待ち期限など）で外した結果は結び付けない。"""
+    結果がそろうこと（ID は外した記録のもの）。外した記録が無いとき（自己外しの記録だけを書けなかった）は、同じ承認を根拠にし、同じ追加時刻を
+    確かめた理由 `earlier-entry` の意図と、その `removed` の結果がそろうこと（ID は最も古いその意図のもの）。別の実行が同じ項目を別の
+    理由（待ち期限など）で外した結果は結び付けない。"""
     removals = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at and r.reason == REMOVED_EARLIER]
-    if not removals:
-        return None
     # 同じ項目の除外を二つの実行が記録したとき、先の実行の意図が後の外した記録より前でも成功の証拠として残すため、最も古い記録を基準にする
-    removal = min(removals, key=lambda r: r.comment_id)
+    after = min(r.comment_id for r in removals) if removals else None
     intents = {
         i.comment_id: i
         for i in records.intents
-        if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id
+        if i.entry_at == entry_at
+        and i.why == REMOVED_EARLIER
+        and (i.comment_id > after if after is not None else i.basis == approval)
     }
-    done = any(r.entry_at == entry_at and _confirms(intents.get(r.intent), r) for r in records.results)
-    return removal if done else None
+    done = sorted(r.intent for r in records.results if r.entry_at == entry_at and _confirms(intents.get(r.intent), r))
+    if not done:
+        return None
+    return after if after is not None else done[0]
 
 
 def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[QueueEntry]:

@@ -24,6 +24,7 @@ import argparse
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
@@ -769,14 +770,17 @@ def _appeared(w: Waiting) -> Optional[str]:
     return pair.pull.enqueued_at if done and pair.pull.in_queue else None
 
 
-class _Look(NamedTuple):
+@dataclass(frozen=True)
+class _Look:
     """`await_queue` の 1 回の読み取り。`void` は承認が有効でない理由（NDF だけで照らす経路だけが読む）、`unread` は承認を読めなかったか、
-    `seen` は承認を照らしたコメントの一覧（失効した項目を外すときに読み直さずに使う）。"""
+    `seen` は承認を照らしたコメントの一覧（失効した項目を外すときに読み直さずに使う）。
+
+    `poll` は続けて読んだ値が同じ間だけ間隔を伸ばすので、`seen` は比較に入れない（承認と関係の無いコメントの追加・編集で間隔を縮めない）。"""
 
     pair: Optional[release_config.ConfigPair]
     void: Optional[str] = None
     unread: bool = False
-    seen: Optional[Sequence[Authored]] = None
+    seen: Optional[Sequence[Authored]] = field(default=None, compare=False)
 
 
 def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: Optional[float] = None) -> dict:
@@ -912,9 +916,12 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
         dequeue = github_merge.SUPERSEDED
     elif entry is not None and w.traced:
         dequeue = dequeue_matched(w.hub, w.pull.number, w.bound.approval, "キューの待ちの期限", entry_at)
+    detail = f"#{w.pull.number} のキューの検査が期限までに終わらなかった（承認は有効。キューの結果: {dequeue or '外していない'}）"
+    if dequeue == github_merge.ENTRY_CHANGED:  # 外した応答の項目が監視してきた項目と違う（決定 6）。入れ直さずに知らせる
+        detail += "。外す要求の応答の項目が、監視してきた項目と違った。別の項目を外した可能性がある。キューの画面で PR の状態を確かめてから、同じコマンドを打ち直す"
+        return _stopped(w, "transient", detail, dequeue)
     left = merge_approval.counted_enqueues(records, w.bound.approval) < 1 + requeue_limit()
     again = dequeue in (github_merge.REMOVED, github_merge.NOT_QUEUED) and left
-    detail = f"#{w.pull.number} のキューの検査が期限までに終わらなかった（承認は有効。キューの結果: {dequeue or '外していない'}）"
     if dequeue == github_merge.DEQUEUE_FAILED:
         detail += "。PR はキューに残っている。キューの画面で PR を外すかを確かめる"
     elif not left:
