@@ -21,7 +21,7 @@
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_plan` が予備延長枠の基本の大きさを `cfg.extension_rounds` から取る。`_rounds_from` が始めに延長枠切れを判定する。`EXTENSION_ROUNDS` を消す |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | `reserve_short` を新設し、`no_reserve_detail` に引数 `ignored` を足して停止の文に次の操作を載せる |
 | `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json` | `limits` のキーを置き換え、`limits.rounds` を消す移行の行を足す |
-| `plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json` | 説明に実績の集計と規則から決めたことを書く（数は変えない）。`cross-review.extension-rounds.json` の `read_by` は、読み手を変えるコードと同じタスクで直す。`settings` が読み始める Task 2 で `settings` を足し、`drive` が読まなくなる Task 3 で `drive` を外す |
+| `plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json` | 数を、設計 PR の通常 3 から 5、ほかの通常 4 から 10、延長 2 から 15 に変える（設計書の決定 1。Task 5）。説明に、集計で規則が値を決められず、多めの初期値を置いて集計で絞ることを書く。`cross-review.extension-rounds.json` の `read_by` は、読み手を変えるコードと同じタスクで直す。`settings` が読み始める Task 2 で `settings` を足し、`drive` が読まなくなる Task 3 で `drive` を外す |
 | `experimental/ndf/cross_review_rounds.py`（新設） | 過去の状態ファイルからラウンド数の分布を数える集計スクリプト（`collect`・`percentile`・`main`） |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | スキーマから `ndf check --write-spec` で生成し直す（Task 2。手で書かない） |
 | `plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/recover.py`（新設）、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/contracts/result.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | `_failed_report` が対象の停止の結果に `metrics.recovery`（続け方の選択肢）を載せる。`ndf progress recover` が回答を記録し、設定を書き換え、工程を動かす。`carry_cwd` が選択肢のコマンドにも `--cwd` を足す。延長枠切れの欠けの名前に要る値を入れ、未解決の指摘の欠けに重要度（`severity`）を載せ、`_well_formed_gaps` がその欄を落とさないようにする |
@@ -58,15 +58,15 @@
 - **満たす受け入れ条件:** 10
 - **進め方:** 失敗するテスト（進行中に `extension_rounds` を下げた再開・修正の無い記録ではテストを再開する・停止の文の要る値・`progress next` が終了コード 2 にならない・プランの最終結果が `incomplete`）→ 通す最小実装 → 整理
 
-### Task 5: 実績の集計スクリプトを置き、既定の値の決め方を契約の説明に書く
-- **対象ファイル:** `experimental/ndf/cross_review_rounds.py`（新設）、`issues/issue-5120-design-evidence.md`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json`
-- **変更内容:** `collect`・`percentile`・`main` を置く。ai-plugins と nd-factory の 2 つの置き場を渡して打ち直し、[実績の集計](./issue-5120-design-evidence.md) の表と比べる。実測値（件数・パーセンタイル）は集計文書だけに置き、設計書の決定 1 はその表の行を参照するだけなので、既定の値が変わらない違いなら集計文書の表だけを直す。値が変わるなら契約を書き換えず設計へ戻す（設計書の「未確認のまま残ること」）。契約の 3 つの説明（`summary`）に、集計と規則から決めたことを書く（`read_by` は Task 2・3 で直し終えている）
+### Task 5: 実績の集計スクリプトを置き、既定の値を初期値へ上げて決め方を契約の説明に書く
+- **対象ファイル:** `experimental/ndf/cross_review_rounds.py`（新設）、`issues/issue-5120-design-evidence.md`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`
+- **変更内容:** `collect`・`percentile`・`main` を置く。ai-plugins と nd-factory の 2 つの置き場を渡して打ち直し、[実績の集計](./issue-5120-design-evidence.md) の表と比べる。実測値（件数・パーセンタイル）は集計文書だけに置き、設計書の決定 1 はその表の行を参照するだけなので、件数が下限に届かないままの違いなら集計文書の表だけを直す。件数が下限に届き、規則が初期値と違う値を出すなら、契約を書き換えず設計へ戻す（設計書の「未確認のまま残ること」）。契約の 3 つの `count` を、設計 PR の通常 5（`cross-review.max-rounds.design.json`）・ほかの通常 10（`cross-review.max-rounds.json`）・延長 15（`cross-review.extension-rounds.json`）に変える。契約の 3 つの説明（`summary`）に、集計で規則が値を決められず、利用者の決定で多めの初期値を置き、集計を取り直して絞ることを書く（`read_by` は Task 2・3 で直し終えている）。既定の数に依る既存のテストは、期待値を新しい値に合わせる。`test_crossreview_max_rounds.py` の `test_default_max_rounds_depends_on_the_purpose` は、`--max-rounds` を省いた行の期待値（設計 3・ほか 4）を文字列リテラルで持つ。この期待値を契約から読んだ値（設計 5・ほか 10）と比べる形に直す（設計書の「テスト設計」の 7 の行）。ほかに既定の数に依って落ちるテストが CI で出たら、同じく契約から読む形か、`RunConfig` に上限を明示する形に直す
 - **満たす受け入れ条件:** 1、2
-- **進め方:** テスト駆動を適用しない。単体テストを持たない実験版で（設計書の決定 5）、詳細設計書の「単体テストの観点」の表を作り物の状態データで手元で打って確かめる
+- **進め方:** 集計スクリプトにはテスト駆動を適用しない。単体テストを持たない実験版で（設計書の決定 5）、詳細設計書の「単体テストの観点」の表を作り物の状態データで手元で打って確かめる。既定の値の変更は、先に既存のテストの期待値を契約から読む形に直し、契約の数を変えても通ることを CI で確かめる
 
 ### Task 6: 手順書・設定の説明・用語集に 3 つのキーと停止の操作を書く
 - **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`
-- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。conductor が停止を受ける 2 つの入口に、結果に `metrics.recovery` があれば `routes` を自分で選ばずに利用者へ問う手順へ進む分岐を書く。`ndf progress next` の失敗は `progress-tracking` の SKILL.md、`ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が扱う。結果に `pending` があれば質問を出さずにそのコマンドを打ち、`ask_source` が空なら問わずに報告して待つ。問う手順（区分・質問の前の読み手役の記録・並列開発のレーンでの回答の受け取りと `recover` の `--by`・`--via`・`--answer-id`・材料・回答が無いときの扱い）は `progress-tracking` の SKILL.md に書き、設計書の「止まった後に利用者へ問う手順」のとおりにする。選択肢と条件は結果の `metrics.recovery` から読み、手順書に写さない。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義に、設定で変えられることを書き足す（設計書の「用語」）
+- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。conductor が停止を受ける 2 つの入口に、結果に `metrics.recovery` があれば `routes` を自分で選ばずに利用者へ問う手順へ進む分岐を書く。`ndf progress next` の失敗は `progress-tracking` の SKILL.md、`ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が扱う。結果に `pending` があれば質問を出さずにそのコマンドを打ち、`ask_source` が空なら問わずに報告して待つ。問う手順（区分・質問の前の読み手役の記録・並列開発のレーンでの回答の受け取りと `recover` の `--by`・`--via`・`--answer-id`・材料・回答が無いときの扱い）は `progress-tracking` の SKILL.md に書き、設計書の「止まった後に利用者へ問う手順」のとおりにする。選択肢と条件は結果の `metrics.recovery` から読み、手順書に写さない。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義の既定の値を「5・10」と「15」に直し、設定で変えられることを書き足す（設計書の「用語」）。手順書の既定の値も同じ値で書き、これまでの上限に戻す設定（`design_rounds: 3`・`code_rounds: 4`・`extension_rounds: 2`）を例として載せる
 - **満たす受け入れ条件:** 12（手順書の側。選択肢と条件は Task 7 が縛る）。ほかは無し（振る舞いは Task 2〜4 が縛る）
 - **進め方:** テスト駆動を適用しない。文書だけの変更で、`.md` の文言を照らすテストは書かない方針のため。書いたコマンドは打って確かめる
 
@@ -84,7 +84,7 @@
 | 起動と延長の計画 | Task 3 | 5120:3・5120:4・5120:5・5120:6・5120:9 | 260 | 2 | 設定のキーと既定（RunConfig へ入れる値を、検証して既定で埋めた設定の 3 つのキーから取る） | 2 |  |
 | 延長枠切れの停止 | Task 4 | 5120:10 | 350 | 3 | 起動と延長の計画（停止の判定が cfg.extension_rounds を使い、drive.py と test_crossreview_rounds.py を同じく触る） | 3 |  |
 | 止まった工程の続け方 | Task 7 | 5120:12 | 390 | 4 | 延長枠切れの停止（no_extension_round の欠けを返す停止の上に選択肢を組み、test_incomplete_report.py を同じく触る） | 4 |  |
-| 集計と文書 | Task 5・6 | 5120:1・5120:2・5120:12 | 400 | 5 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く）、止まった工程の続け方（手順書は結果の metrics.recovery を読む手順を書くので、その形がそろってから書く） | 5 |  |
+| 集計と文書 | Task 5・6 | 5120:1・5120:2・5120:12 | 420 | 5 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く）、止まった工程の続け方（手順書は結果の metrics.recovery を読む手順を書くので、その形がそろってから書く） | 5 |  |
 
 ## 並列と直列
 
@@ -109,7 +109,9 @@
 | リスク | 対処 |
 | --- | --- |
 | `limits.rounds` を書いたプロジェクトがレビューの前に止まる | 改名表の行で `ndf settings migrate` が消せるようにし、止まる文に廃止の理由と、差分を確かめてから適用する移行の手順を載せる（Task 2） |
-| 集計を打ち直すと既定の値が変わる結果になる | 契約を書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す（Task 5） |
+| 集計を打ち直すと、件数が下限に届き、規則が初期値と違う値を出す | 契約を書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す（Task 5） |
+| 既定の値を上げるので、設定を書いていないプロジェクトでレビューの回数と費用が増える | 設計書の決定 1 の代償と「影響と危険」に増分を書く。これまでの上限に戻す設定（`design_rounds: 3`・`code_rounds: 4`・`extension_rounds: 2`）を手順書に書く（Task 6）。集計を取り直して絞る（Task 5 のスクリプト） |
+| 既定の数に依る既存のテストが、値を上げると落ちる | 期待値を契約から読む形に直す（Task 5） |
 | 単位をまたいで `drive.py` と `test_crossreview_rounds.py` が衝突する | 単位の依存で直列にする（「並列と直列」） |
 
 ## 切り戻し手順

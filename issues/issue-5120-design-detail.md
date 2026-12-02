@@ -10,9 +10,9 @@
 plugins/ndf/
 ├── contracts/
 │   ├── data/ndf-settings-renames.json                # 行を足す
-│   ├── limits/cross-review.max-rounds.json           # 説明を直す
-│   ├── limits/cross-review.max-rounds.design.json    # 説明を直す
-│   ├── limits/cross-review.extension-rounds.json     # 説明と read_by を直す
+│   ├── limits/cross-review.max-rounds.json           # 数を 4 から 10 にし、説明を直す
+│   ├── limits/cross-review.max-rounds.design.json    # 数を 3 から 5 にし、説明を直す
+│   ├── limits/cross-review.extension-rounds.json     # 数を 2 から 15 にし、説明と read_by を直す
 │   ├── schemas/ndf-settings/review.schema.json       # limits のキーを置き換える
 │   ├── schemas/result.schema.json                    # 欠けに severity を足す
 │   ├── workflow/progress.json                        # recovery_* の 3 つの事象の行を足す
@@ -49,7 +49,7 @@ experimental/ndf/
 | `plugins/ndf/src/ndf/contracts/result.py` | 変更 | 後続のコマンドへ `--cwd` を足す | なし | モジュール | `carry_cwd`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 延長枠切れの欠け（結果 JSON の `gaps` に載る、レビューが終わらなかった理由の 1 件）の名前に、続けるのに要る値を入れる。未レビューの修正を示す欠けを 1 件足す | `rounds_decide` | モジュール | 欠けを組む箇所（実装計画の Task 4「延長枠切れで止まるとき、続けるための設定の値を示す」） |
 | `experimental/ndf/cross_review_rounds.py` | 新設 | 過去の状態ファイルから総ラウンド数の分布を数える（手で呼ぶ） | `store`・`rounds_decide` | モジュール | `collect`・`percentile`・`main`（新設） |
-| `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`・`plugins/ndf/contracts/data/ndf-settings-renames.json`・`plugins/ndf/contracts/limits/cross-review.*.json` | 変更 | 設定の形・改名表・既定の値 | — | — | 関数なし |
+| `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`・`plugins/ndf/contracts/data/ndf-settings-renames.json`・`plugins/ndf/contracts/limits/cross-review.*.json` | 変更 | 設定の形・改名表・既定の値（設計 PR の通常 5・ほかの通常 10・延長 15。設計書の決定 1） | — | — | 関数なし |
 
 ## 設定の読み込みと既定の補い（構成要素: `criteria_decide`・`settings`・`cli`）
 
