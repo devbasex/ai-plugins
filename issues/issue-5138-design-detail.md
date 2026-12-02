@@ -1,6 +1,6 @@
 # #5138 の詳細設計: ラッパーの周りの機能を macOS でも Linux と同じに動かす
 
-設計文書 [issue-5138-design.md](./issue-5138-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにする（新設する関数は 36 個、シグネチャを変える関数は 9 個）。決定の中身は設計文書にあり、ここには書かない。
+設計文書 [issue-5138-design.md](./issue-5138-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この設計では、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにする（新設する関数は 37 個、シグネチャを変える関数は 9 個）。決定の中身は設計文書にあり、ここには書かない。
 
 この文書の「決定 <数>」は設計文書の「決定の記録」の番号、「I<数>」は設計文書の「不変条件」の番号、「STD<数>」「PRD<数>」「LIB<数>」は設計文書の「外部の調査」の番号である。
 
@@ -47,7 +47,7 @@ plugins/ndf/
 | `domains/relay/hub.py` | 変更 | 子の一覧を読み直しごとに 1 度だけ組む | `procinfo` | `hub` | 呼ぶ先を `procinfo.children_map` へ替えるだけ（関数の仕様に書かない） |
 | `domains/relay/cli.py` | 変更 | 消えた作業ディレクトリの表示を出す | `procinfo` | `cli` | `_cwd`。定数 `PROC_CWD`・`DELETED_SUFFIX` を削除 |
 | `domains/relay/account_choice.py` | 変更 | 一時ファイルの残りを消す | `procinfo` | `account_choice` | `_sweep`・`_cmdlines`・`_blocked`（新設）。`_cmdline` を削除 |
-| `adapters/keychain.py` | 新設 | `security` コマンドで Keychain の項目を読み書きし、結果を種類へ分ける | 標準ライブラリ | `keychain` | `Result`・`service_name`・`account_name`・`default_keychain_path`・`read`・`write`・`delete`・`exists`・`line_fits`・`_run`・`_kind` |
+| `adapters/keychain.py` | 新設 | `security` コマンドで Keychain の項目を読み書きし、結果を種類へ分ける | 標準ライブラリ | `keychain` | `Result`・`service_name`・`account_name`・`default_keychain_path`・`reset_default_keychain_path`・`read`・`write`・`delete`・`exists`・`line_fits`・`_run`・`_kind` |
 | `domains/relay/account_files.py` | 変更 | 資格情報の保存先を OS で選び、読む・置き換える・移す・消す | `keychain`・`account_registry` | `account_files` | `Target`・`keeps_in_keychain`・`check_target`・`read_auth`・`replace_auth`・`apply_pending`・`item_read`・`item_write`・`item_delete`・`item_absent`・`_guard`・`_shared_services` |
 | `domains/relay/account_dir.py` | 変更 | 起動の前に資格情報と設定を確かめる | `account_files` | `account_dir` | `_check_credentials`・`check_account`・`credential_stamps`（新設）・`_probe_stamps`・`_where` |
 | `domains/relay/launch_inputs.py` | 変更 | 起動の前の確かめの結果を使い回す | `account_files`・`account_dir` | `launch_inputs` | `LaunchCache`・`Reader._probe`・`_recheck_due`（新設） |
@@ -232,7 +232,7 @@ plugins/ndf/
 | `Result` | `adapters/keychain.py` | 新設 | `dataclass(frozen)`: `kind: str`、`value: str`（`repr` に出さない）、`code: Optional[int]`、`seconds: float` | `security` の結果。`kind` は `ok`・`locked`・`denied`・`not_found`・`unavailable`・`timeout`・`failed`・`too_long` |
 | `service_name` | 同上 | 新設 | `(config_dir: Optional[str]) -> str` | `Claude Code-credentials` に、`config_dir` があれば `-` と NFC 正規化した文字列の SHA-256 の先頭 8 桁を足す |
 | `account_name` | 同上 | 新設 | `(environ: Mapping[str, str]) -> str` | `USER`。無い・英数字と `._-` 以外を含むときは `claude-code-user` |
-| `default_keychain_path` | 同上 | 新設 | `(seconds: float) -> Optional[Path]` | `security default-keychain -d user` の出力の引用符と空白を外した値。プロセスごとに 1 度だけ引き（`functools.cache`）、引けなければ None |
+| `default_keychain_path` | 同上 | 新設 | `(seconds: float, retry_after: float) -> Optional[Path]` | `security default-keychain -d user` の出力の引用符と空白を外した値。引けた値はプロセスの間持つ。引けなければ None を返し、失敗した時刻（`time.monotonic()`）を持つ。前の失敗から `retry_after` 秒（呼び手が `relay.keychain-recheck` を渡す）を過ぎるまでは、`security` を打たずに None を返す |
 | `read` | 同上 | 新設 | `(config_dir: str, environ, seconds: float) -> Result` | `find-generic-password -a <アカウント名> -s <サービス名> -w` の標準出力を `value` に入れる |
 | `write` | 同上 | 新設 | `(config_dir: str, environ, payload: str, seconds: float) -> Result` | `security -i` の標準入力へ `add-generic-password -U -a "…" -s "…" -X "<16 進>"` の 1 行を渡す。`line_fits` が偽なら `security` を起動せずに `Result("too_long")` を返す |
 | `line_fits` | 同上 | 新設 | `(config_dir: str, environ, payload: str) -> bool` | `write` が渡す 1 行（改行を除く）の UTF-8 のバイト数が定数 `LINE_LIMIT`（4094。設計文書の決定 4）以下なら真。`security` を起動しない |
@@ -246,7 +246,7 @@ plugins/ndf/
   - 事後条件: トークンの値を起動引数に出さない。標準入力にだけ 16 進（`-X`）で渡す（I5）。上限を超える行は、起動引数へ切り替えずに `too_long` を返す。`security` の標準エラーは `Result` へ入れない
   - 副作用: `/usr/bin/security` の起動だけ。ファイルは書かない
 - `read`・`write`・`delete`・`exists`: Keychain を指定しない（claude と同じく既定の検索の範囲）。`read`・`write` は claude と同じ項目を指すようアカウント名を付け、`exists` は `USER` によらず見つけるようサービス名だけで引く
-- `default_keychain_path`: テストが `cache_clear()` で状態を戻せるよう、`functools.cache` のままにする
+- `default_keychain_path`: 失敗を時刻つきで持つため、`functools.cache` は使わず、モジュールの変数に成功の値か失敗の時刻を持つ。テストが状態を戻せるよう、持った値を消す関数 `reset_default_keychain_path()` を置く
 
 ### 異常系の処理
 
@@ -256,7 +256,7 @@ plugins/ndf/
 | `_run` | 上限を越えた | `TimeoutExpired` | `subprocess.run` | プロセスを止め、`Result("timeout", seconds=上限)` | 同上 | 再実行できる |
 | `_run` | 0 以外で終わった | ロック・拒否・項目なし・ほか | 終了コード | `_kind` の種類を `code` つきで返す | 同上 | 再実行できる |
 | `write` | 1 行に収まらない | 認証 JSON が大きい | `line_fits` | `security` を起動せずに `Result("too_long")` を返す | 呼び手が決定 8 の文にする | 同じ中身では再実行しても同じ結果 |
-| `default_keychain_path` | 引けない | `security` の失敗・出力が空 | 関数の中 | None を返し、プロセスの間は同じ結果を使う | 起動の前の確かめを毎回やり直す | 次のラッパーの起動で再度引く |
+| `default_keychain_path` | 引けない | `security` の失敗・出力が空 | 関数の中 | None を返し、失敗した時刻を持つ。`retry_after` 秒を過ぎるまでは `security` を打たずに None を返す | 無し（起動の前の確かめは、スタンプに Keychain のファイルを入れず、60 秒の間隔で読み直す） | `retry_after` 秒を過ぎた後の最初の呼び出しで引き直す |
 
 ### 既存の部品の再利用
 
@@ -272,7 +272,7 @@ plugins/ndf/
 | `service_name` | 既知の設定ディレクトリの文字列から決まった 8 桁（claude 2.1.334 の算出と同じ式） | `None` はハッシュ無し・NFD の文字列も同じ値 | — |
 | `account_name` | `USER` の値 | 使えない文字を含む・無い | — |
 | `read`・`write`・`delete`・`exists` | 起動引数に値が無く、標準入力にだけ 16 進で渡る。`delete` は 1 回目が 44 なら `-a` なしで打ち直し、2 回目も 44 なら `ok`。`exists` は `-a` を付けない | `read` の値の末尾の改行を落とす | 36・128・51・44・起動できない・上限を越えた・ほかの失敗が表のとおりの種類 |
-| `default_keychain_path` | 引いた値を返し、2 回目は `security` を打たない | 出力の引用符を外す | 引けなければ None |
+| `default_keychain_path` | 引いた値を返し、2 回目は `security` を打たない | 出力の引用符を外す。失敗から `retry_after` 秒以内の呼び出しは `security` を打たずに None、過ぎた後は引き直し、引ければ値を返す | 引けなければ None |
 | `line_fits`・`write` | 短い資格情報の行は `security` へ渡る | 改行を除いて 4094 バイトちょうどの行は渡り、4095 バイトの行は `security` を起動せずに `too_long` | — |
 
 ## 資格情報の保存先
@@ -368,7 +368,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `_check_credentials` | `domains/relay/account_dir.py` | 変更 | `(local: Local, target: account_files.Target) -> Optional[str]` | `account_files.read_auth` で資格情報を読み、`no_credentials`・`no_refresh`・`keychain_unavailable` を返す。Linux の `_read_fixed` を `read_auth` に統合する |
 | `check_account` | 同上 | 変更 | `(store, account, registered, shared, shared_file, launch, target: account_files.Target) -> Union[Checked, str]` | 引数 `target` を足す。`own` のスタンプを `credential_stamps` から得る |
-| `credential_stamps` | 同上 | 新設 | `(account: Path) -> dict[str, Optional[tuple]]` | Linux は認証ファイルの `stat_stamp`。macOS は既定の Keychain のファイルの `stat_stamp`。既定の Keychain のパスを引けなければ `{str(account): ("keychain-unknown",)}`。比べる側の `launch_inputs.unchanged` はキーのパスを `stat` し直すので、この値とは決して一致せず、比べるたびに「変わった」と判定される |
+| `credential_stamps` | 同上 | 新設 | `(account: Path) -> dict[str, Optional[tuple]]` | Linux は認証ファイルの `stat_stamp`。macOS は既定の Keychain のファイルの `stat_stamp`。`default_keychain_path` には `retry_after` として `relay.keychain-recheck` を渡す。既定の Keychain のパスを引けなければ空の辞書を返す。比べる項目が無いので `launch_inputs.unchanged` は「変わった」と判定せず、読み直すかは `launch_inputs._recheck_due` の 60 秒の比較だけで決まる |
 | `_probe_stamps` | 同上 | 変更 | `(account: Path) -> dict[str, Optional[tuple]]` | 認証ファイルのスタンプを `credential_stamps` に替える |
 | `_where` | 同上 | 変更 | `(store, name, environ) -> _Where` | `account` を `reg.child_config_dir(store, name)` から得る（I17）。結果は今の `abspath` と同じ文字列 |
 | `ready`・`prepare` | 同上 | 変更 | 変更なし（呼ぶ引数を足すだけ） | `Target` を作って `check_account` へ渡す。`prepare` はキャッシュを使わず毎回読み直す |
@@ -378,14 +378,14 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_check_credentials` | 項目を読めない（macOS） | ロック・拒否・打ち切り | `read_auth` の返り | `keychain_unavailable`。そのアカウントを飛ばす | 「Keychain を読めない（ロック・拒否・応答なし）。ロックを解除して許可すると次の起動で使う」 | 次の見回りか `prepare` で読み直す |
-| `credential_stamps` | 既定の Keychain のパスを引けない | `default_keychain_path` が None | 関数の中 | `stat_stamp` の返りと決して一致しないスタンプ（`("keychain-unknown",)`）を返す。比べるたびに「変わった」と判定され、確かめを毎回やり直す | 無し | 無し |
+| `credential_stamps` | 既定の Keychain のパスを引けない | `default_keychain_path` が None | 関数の中 | 空の辞書を返す。判定（成功でも `keychain_unavailable` でも）は 60 秒の間使い回され、アカウントごとの読み取りは 60 秒に 1 回になる | 無し | パスを引ける次の判定から、Keychain のファイルのスタンプを使う |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_check_credentials` | macOS で項目のあるアカウントが通る | 項目なしが `no_credentials`・リフレッシュトークンなしが `no_refresh` | ロック等が `keychain_unavailable` |
-| `credential_stamps` | macOS で Keychain のファイルの `stat` が同じなら変わらない | パスを引けなければ毎回変わる | — |
+| `credential_stamps` | macOS で Keychain のファイルの `stat` が同じなら変わらない | パスを引けなければ空の辞書で、`Reader._probe` は 60 秒以内なら成功の判定も `keychain_unavailable` の判定も読み直さない | — |
 | `prepare` | 成功の判定を使い回している間に読めなくなると `keychain_unavailable` で止まる | — | — |
 
 ## 判定のキャッシュ
@@ -610,7 +610,7 @@ plugins/ndf/
 | `account-only-drop` | 列 `child` の値 | 同上 | 登録済みアカウントの子（`session_env.account_env`）と、登録・ログアウトの環境（`account_login.auth_env`）でだけ外す。従量の接続の子と API キーの子には渡す。既存の `account-drop` は、この 3 種類の子のすべてで外す |
 | `relay.keychain` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain.json` | 10 秒（ラッパーが操作なしに打つ経路。`read_by` は `ndf.domains.relay.account_files`） |
 | `relay.keychain-prompt` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-prompt.json` | 120 秒（登録・削除。`read_by` は同上） |
-| `relay.keychain-recheck` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | 60 秒（`read_by` は `ndf.domains.relay.launch_inputs`） |
+| `relay.keychain-recheck` | 設定値 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | 60 秒（判定を使い回す上限と、既定の Keychain のパスを引き直すまでの間隔。`read_by` は `ndf.domains.relay.launch_inputs`・`ndf.domains.relay.account_dir`） |
 
 秒数を持つ同じ事実は 3 つのファイルの 1 か所ずつにだけ置き、コードへ数値を書かない。`session_env.account_env` と `account_login.auth_env` は、外す変数を `account-drop` と `account-only-drop` の 2 つの値で宣言から引くように変える。`session_env._without_auth` は `metered_env`・`key_env` と共有しているので変えず、`account_env` の中で `account-only-drop` の変数を外す。
 
