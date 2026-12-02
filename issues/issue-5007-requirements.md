@@ -29,8 +29,9 @@ CI の落ち 9 回のうち少なくとも 5 回は、書式・行数・禁止�
   - 確かめた手段: このリポジトリ（コミット `49c547ed9`、導入済みの ndf 11.2.1）で `ndf route render implement` を打ち、組んだプランのステップが `done-check` → `guard` → `work` → `acceptance` → `base-merge` → `push` → `pr` → … と並び、`push` の前に静的解析のステップが無いことを確かめた（2026-12-02。前に確かめた ndf 11.2.0 でも同じだった）
 - 静的解析の落ちは、push の後に CI の結果を読むステップ（`ci-before-review`・`ci`）で初めて分かる。落ちていれば CI の失敗の改修（`ci-fix`・`ci-fix-lint-before-review`）が直して push し、もう一度 CI を待っていた
 - 手順書の決まりは `development-workflow` の「テストを CI に寄せる（CI テストの設定）」（[plugins/ndf/skills/development-workflow/SKILL.md](../plugins/ndf/skills/development-workflow/SKILL.md)）にある。そこでは、静的解析のコマンドを `ndf route test "<コマンド>"` に自分で渡したときだけ手元で走ると書いており、プランが自分で静的解析を選んで走らせる仕組みは無かった
-- 静的解析の suite は、これまでもリポジトリごとに設定の `test.suites` に書かれていた。2026-12-01 にコミット `06865fe53` で数えたこのリポジトリの設定では、`kind` が `lint` の suite が 11 本（`lint`・`script-structure`・`ndf-contracts`・`markdown-link-check`・`doc-line-limit-check` など）あり、それぞれ `ci_jobs` で CI のジョブと結んでいた。必須のチェック（`ci.required_checks`）のうち、`pytest`・`glossary-check`・`runtime-smoke` などは静的解析の suite に結ばれていなかった
-  - 同じ日のうちに、文書のリンクの検査（`markdown-link-check`）が設定から外れた（ https://github.com/devbasex/ai-plugins/issues/4883 の変更。コミット `34a09830b`）。そのため、設計書（[issue-5007-design.md](./issue-5007-design.md)）が数えたコミット `a2bcf9fff` では 10 本である
+- 静的解析の suite は、これまでもリポジトリごとに設定の `test.suites` に書かれていた。このリポジトリの設定では、設計書（[issue-5007-design.md](./issue-5007-design.md)）が数えたコミット `a2bcf9fff` の時点で、`kind` が `lint` の suite が 10 本（`lint`・`script-structure`・`ndf-contracts`・`doc-line-limit-check` など）あり、それぞれ `ci_jobs` で CI のジョブと結んでいた
+  - 2026-12-01 にコミット `06865fe53` で数えたときは 11 本だった。同じ日のうちに、文書のリンクの検査（`markdown-link-check`）が設定から外れて 10 本になった（ https://github.com/devbasex/ai-plugins/issues/4883 の変更。コミット `34a09830b`）
+  - 必須のチェック（`ci.required_checks`）のうち、`pytest`・`glossary-check`・`runtime-smoke` などは静的解析の suite に結ばれていなかった。この要求で手元で走らせるのは設定の静的解析の suite だけなので（前提 1）、suite に結ばれていない必須のチェックは、この変更の後も手元では走らない
 
 ## 何を足すか・変えるか
 

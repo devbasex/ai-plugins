@@ -1,6 +1,6 @@
 # 実装のプラン: 単位の PR を push する前に設定の静的解析を手元で通す（#5007）
 
-これまで、単位の PR の静的解析の落ち（書式・行数・禁止語・指紋）は push の後の CI で初めて分かり、そのたびに CI を待って直す往復が入っていた。この設計では、実装のプランのすべての push の前に静的解析のステップを置き、リポジトリの設定（`.ndf/project.json` の `test.suites`）のうち `kind` が `lint` の suite を手元で走らせる。落ちたら push せずに直す worker を起動し、同じ原因が上限を超えて続けば止まる。比べた外部の仕組みは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
+これまで、単位の PR の静的解析の落ち（書式・行数・禁止語・指紋）は push の後の CI で初めて分かり、そのたびに CI を待って直す往復が入っていた。この設計では、実装のプランのすべての push の前に静的解析のステップを置き、リポジトリの設定（`.ndf/project.json` の `test.suites`）のうち `kind` が `lint` の suite を手元で走らせる。落ちたら push せずに直す worker を起動し、同じ原因の落ちが上限（2 回）を超えて続けば、3 回目の落ちで止まる。比べた外部の仕組みは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
 
 ## 今の姿
 
@@ -50,7 +50,7 @@ graph LR
 - 設定の `test.suites` の形は変えない（要求の「影響」のデータの行）。suite を手元で走らせないための新しいキーを足さない。suite 1 本ごとの上限を上書きするキーは、suite の中でなく `test` のセクションに置く（決定 4。前例は `test.local_total_minutes`）
 - この設計では、走らせる静的解析を必須のチェック（`ci.required_checks`）から選び直さない（要求の前提 1 で設計に任された点）。必須のチェックの名前は CI のジョブの名前である。suite の `ci_jobs` はワークフローのファイルとジョブを指すが、それを必須のチェックの名前へ突き合わせる一覧は設定に無い。そこで、`kind` が `lint` の suite は、既定ではすべて push を止める検査として走らせる
   - これまで、CI の結果の待ち（`ndf ci watch`）は `--required` に挙げたチェックの落ちだけを失敗としていた。必須でないジョブの静的解析が落ちても、単位の PR は止まらなかった
-  - この違いを残したいリポジトリは、設定の `test.lint_advisory_suites` に suite の名前を挙げる。挙げた suite は走らせて結果を残すが、落ちても push を止めない（決定 7）
+  - この設計では、この違いを残したいリポジトリのために、設定のキー `test.lint_advisory_suites` を新しく足す。リポジトリはそこに suite の名前を挙げる。挙げた suite は走らせて結果を残すが、落ちても push を止めない（決定 7）
 - テストの suite（`kind` が `test`）は、CI テストの設定があるリポジトリでは今と同じく手元で走らせない（受け入れ条件 8）。worker が全体テストを打つと、hook の guard `full-test` が止める。静的解析は止めない
 - 静的解析の suite が 1 本も無いリポジトリでは、組んだプランが今と同じステップの並びになる（受け入れ条件 7）
 - 同じ原因の続きの上限は、今の手元のテストの落ちと同じ `supervise.step-rerun` を使う（要求の前提 2）
@@ -76,11 +76,11 @@ graph LR
 ```
 
 - この設計では、実装のプランの 3 つの push の直前に、静的解析のステップを 1 つずつ置く。`push` の前に `lint`、`push-reviewed` の前に `lint-reviewed`、`push-fixed` の前に `lint-fixed` である
-- 静的解析のステップは新しいサブコマンド `ndf route lint` を打つ。打つ時点の作業場所の設定から `kind` が `lint` で `command` を持つ suite を読み、`command` を 1 本ずつ手元で走らせる
+- この設計では、静的解析のステップは新しく作るサブコマンド `ndf route lint` を打つ。打つ時点の作業場所の設定から `kind` が `lint` で `command` を持つ suite を読み、`command` を 1 本ずつ手元で走らせる
 - この設計では、どれかが落ちると、プランは push せずに同じ原因の続きを数え、直す worker に直させてから、落ちた静的解析のステップへ戻る。数えて直すステップの組は push ごとに 1 組ずつ持つ（決定 1）。そのため、直した後は元の push へ進み、既にある PR の照会とレビューの前の CI を通り直さない。直したコミットは、既にあるレビューの確かめ（`review-head`・`head-reviewed`）がレビューへ戻す
 - この設計では、上限を超えると、落ちた suite の名前を停止理由に載せて止まる。静的解析がすべて通ると原因の記録を消すようにするので、別の push の前に 1 回ずつ落ちても続きとは数えない
 - この設計では、同じ内容（コミットの木）と同じ suite の一覧で既に通っていれば、suite を打たずにその合格を使う（決定 8）。そのため、修正の無いレビューの後の `lint-reviewed` は suite を起動しない
-- この設計では、suite が時間の上限を超えたときは、その suite だけを自動で 1 回打ち直す。打ち直しでも超えたときは、直す worker へ回さずにその回で止めて人へ戻す（決定 4）。ステップ全体の上限（プランの `supervise.run-step` の 3600 秒）より手前で結果を返せるように、`ndf route lint` が残りの時間で suite の上限を縮める。止める suite を先に打ち、止めない suite は残りの時間で打つ
+- この設計では、suite が時間の上限を超えたときは、その suite だけを自動で 1 回打ち直す。打ち直しでも超えたときは、直す worker へ回さずにその回で止めて人へ戻す（決定 4）。ステップ全体の上限（プランの `supervise.run-step` の 3600 秒）より手前で結果を返せるように、`ndf route lint` が残りの時間で suite の上限を縮める。落ちたら push を止める suite（既定ではすべて）を先に打ち、設定で「止めない」と挙げた suite（決定 7）は残りの時間で打つ
 - この設計では、直した後に push へ向かうルートも `lint` へ向かう（`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review`・`ci-local-before-review`）
 - この設計では、設定に静的解析の suite が無いリポジトリでは、プランを組む時点で静的解析のステップを外し、ルートを push へ付け替える。組んだプランは今と同じになる
 
@@ -112,11 +112,11 @@ graph LR
 | --- | --- |
 | 名前 | `ndf route lint --result <結果 JSON のファイル> --log-dir <出力を置くディレクトリ> --causes-log <原因の記録のファイル>` |
 | 入力 | 打った場所（作業場所）から親のディレクトリへたどって見つけた設定 `.ndf/project.json` の `test.suites`。`kind` が `lint` で `command` が文字列の suite だけを、設定の順に使う。`scope_command` は使わない（決定 2） |
-| 出力（通った） | `--causes-log` のファイルを消す（無ければ何もしない）。`ndf route repeat` は記録の末尾から同じキーが続いた数を数えるので、通った時点で続きを切る。`status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "reason"}`。`metrics` に `runs`・`failed_suites`（空）・`skipped_suites`・`advisory_failed_suites`・`seconds`（合計） |
+| 出力（通った） | `--causes-log` のファイルを消す（無ければ何もしない）。`ndf route repeat` は記録の末尾から同じキーが続いた数を数えるので、通った時点で続きを切る。`status: ok`。`items` に suite ごとの `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}`。走らせられなかった suite は `{"kind": "lint_run", "suite", "skipped": true, "skipped_by", "reason"}`。`skipped_by` は、コマンドが見つからない（127）なら `not_found`、全体の期限で打たなかった止めない suite なら `budget`。期限で打たなかった止める suite は件にせず `metrics.unrun_suites` に入れる。`metrics` に `runs`・`failed_suites`（空）・`timed_out_suites`・`skipped_suites`・`advisory_failed_suites`・`unrun_suites`・`seconds`（合計）・`reused`（同じ内容の合格を使ったか） |
 | 出力（落ちた） | `status: stopped`、`cause.kind` が `check_failed`。`summary` に落ちた suite の名前を並べる。`metrics.failed_suites` に落ちた suite の名前、`metrics.failed_tests` は空の並び |
 | 結果 JSON の書き先 | 通った・落ちた・上限を超えたのどれでも、同じ結果 JSON を標準出力と `--result` のファイルの両方へ書く |
 | 打つごとの保存先 | 打つたびに `--log-dir` の下へ番号つきのディレクトリ（`001`・`002`…）を作り、suite ごとの出力と結果 JSON の写し（`lint.json`）をそこへ書く。`--result` のファイルは最後の回の結果で上書きされるが、落ちた回の出力と結果は番号つきのディレクトリに残る |
-| 回のディレクトリの片付け | 1 つのプランに残る回のディレクトリは、落ちている間は新しいものから 3 つまで、通った後は 1 つにする。(1) 新しい回のディレクトリを作るたびに、新しいものから数えて 4 つ目より古い回を消す（印が指す合格の回は残す）。3 つは、同じ原因の続きの上限（`supervise.step-rerun` の `same_cause` = 2）で止まるまでに同じ原因で落ちる回の数（1 回目と続きの 2 回）である。直す worker と人は、落ちている間、直近 3 回の出力を読める。(2) 結果が `ok` になった回（同じ内容の合格を使った回を含む）に、その回と、印が指す合格の回のほかのディレクトリを消す。消せなかったディレクトリは次の回に消し直し、結果は変えない。(3) プランを取り下げて再開も修正もしなくなった後に残る回のディレクトリ（多くて 3 つ）は、プランの保存先の中にあり、プランの保存先と一緒に片付く。プランの保存先を片付ける契機と残す期間は、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5130 ）が決める |
+| 回のディレクトリの片付け | 1 つのプランに残る回のディレクトリは、落ちている間は新しいものから 3 つまで、通った後は 1 つにする。(1) 新しい回のディレクトリを作るたびに、その回を含めて新しいものから 3 つを残し、それより古い回を消す（印が指す合格の回は残す）。3 つは、同じ原因の続きの上限（`supervise.step-rerun` の `same_cause` = 2）で止まるまでに同じ原因で落ちる回の数（1 回目と続きの 2 回）である。直す worker と人は、落ちている間、直近 3 回の出力を読める。(2) 結果が `ok` になった回（同じ内容の合格を使った回を含む）に、その回と、印が指す合格の回のほかのディレクトリを消す。消せなかったディレクトリは次の回に消し直し、結果は変えない。(3) プランを取り下げて再開も修正もしなくなった後に残る回のディレクトリ（多くて 3 つ）は、プランの保存先の中にあり、プランの保存先と一緒に片付く。プランの保存先を片付ける契機と残す期間は、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5130 ）が決める |
 | 進行の記録に残るもの | プランの実行は、ステップの結果 JSON のうち `summary` と停止理由の種類を進行の記録へ残し、`items` と `metrics` は残さない（`ndf.core.plan.steps.outcome_of`）。そのため `summary` の先頭に、その回の番号つきのディレクトリのパスを書き、続けて落ちた suite の名前を書く。通るまでは、進行の記録からそのパスをたどって落ちた回の出力を読める。通った後は回のディレクトリが消えるので、落ちた suite の名前だけが進行の記録に残る |
 | 通った内容の再利用 | 結果が `ok` になった回は、印のファイル（`--log-dir` の下の `passed.json`）を書く。印には照らし合わせる鍵（作業場所の HEAD の木の id（`git rev-parse HEAD^{tree}`）・上限の秒数・suite の名前とコマンドの並び）と、その回のディレクトリだけを入れる。suite ごとの結果は印に写さず、回のディレクトリの結果 JSON（`lint.json`）の `items` から読む。次に打ったとき、次の 4 つがそろえば suite を打たずに `ok` を返す。(1) 作業場所に未コミットの変更が無い（`git status --porcelain` が空）。(2) 鍵が印と同じ。(3) 印の回のディレクトリの `lint.json` を読める。(4) 今の設定で止める suite が、その `items` ですべて「通った」か「コマンドが見つからずに飛ばした（`skipped_by: not_found`）」である。全体の期限で打たなかった suite（`skipped_by: budget`。止める suite なら `metrics.unrun_suites`）、落ちた suite、上限を超えた suite は (4) を満たさない。そのため、止める扱いに戻した suite が前の回で落ちたか、時間切れか、打たれていなければ、打ち直す。使ったときは `metrics.reused` を真にし、`summary` に使った回のディレクトリを書く。止めない suite の落ちと上限超えは、その `items` から `metrics.advisory_failed_suites` と `summary` の両方へ、走った回と同じ形で載せる。原因の記録は消す（決定 8） |
 | 止めない suite | 設定の `test.lint_advisory_suites` に名前のある suite は走らせて `items` に残すが、落ちても `failed_suites` に入れず、`advisory_failed_suites` に入れて `ok` にする。上限を超えたときも同じで、`check_timeout` にせず、打ち直さない。止める suite の 1 回目と打ち直しをすべて終えた後に、残りの時間で打つ。時間が残らなければ打たずに、`skipped`（`skipped_by: budget`）として残す。上限を超えた止めない suite と落ちた止めない suite は、どちらも `metrics.advisory_failed_suites` と `summary` に載せる。そのため、止めない suite が時間を使い切って、止める suite を打てなくなることは無い（決定 7） |
