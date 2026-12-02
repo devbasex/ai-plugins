@@ -672,8 +672,9 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
         _round_pool(args.round_pool)
     except ValueError as exc:
         return _stop("precondition", str(exc))
-    shared = outputs.shared(_output_paths(args))
-    if args.findings and shared is None and outputs.same_file(args.findings, _output_paths(args)):
+    paths = _output_paths(args)
+    shared = outputs.shared(paths)
+    if args.findings and shared is None and outputs.same_file(args.findings, paths):
         # 入力の指摘を読む前に片付けで消してしまう（PR 4638 の C4）
         return _stop("invalid", f"入力 --findings {args.findings} を出力先にも渡している")
     if shared is not None:
@@ -689,7 +690,7 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     except repo.RepoUnresolved as exc:
         return _stop("invalid", str(exc))
     # 出力先をすべて確かめてから、前の起動の出力を片付ける
-    stopped = outputs.settle([Path(p) for p in _output_paths(args)])
+    stopped = outputs.settle([Path(p) for p in paths])
     if stopped is not None:
         return _stop("precondition", stopped)
     if slug is not None:
