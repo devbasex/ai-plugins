@@ -19,7 +19,22 @@ graph TD
     D -->|版上げの PR ができたとき| E[承認の質問]
     E --> F[版上げの PR をマージ<br/>タグと GitHub Release]
     F --> G[待ち 2: レーンへ回答が届き<br/>スプリントの PR をマージ]
+    G -.->|待ち 1 は、待ち 2 で入る<br/>スプリントの PR の変化を要る| D
+    D -.->|待ち 2 は、待ち 1 の先の<br/>承認の回答を要る| G
 ```
+
+点線は待ちの向きである。待ち 1 は、スプリントの PR が main に入った後でないと変化を見つけられない。待ち 2 は、待ち 1 を越えた先の承認の回答が届くまでスプリントの PR をマージしない。
+
+この文書で使う並列開発の語は次のとおりである。
+
+| 語 | 意味 |
+| --- | --- |
+| レーン | 並列開発計画の中で、1 つの課題のスプリントを最後まで進める作業の列。レーンごとにスプリントの PR を 1 本持つ |
+| リリースのリクエスト（`lane-release`） | レーンがリリース承認ゲートに着いたときに計画へ書く依頼。耐久ワークフローがこれを集めて 1 本のリリースにまとめる |
+| 世代 | 耐久ワークフローが 1 回の組み立てでまとめたリクエストの組。開始の記録（`release_assembly_started`）ごとに番号が付く |
+| 範囲の PR | 前の正式版のタグから範囲の終点までに入った PR。承認資料の「含む PR」と変更点はここから組む |
+| `release_branch` 方式 | 選んだスプリントブランチをリリースブランチへ集めて版上げの PR にするリリース方式。このリポジトリは `trunk` 方式で、`release_branch` 方式の部品を一部だけ借りる |
+| cross-review・MVV 判定 | 承認の前に PR の差分へ AI がかけるレビューと、設計がプロジェクトの判断基準（MVV）に合うかの判定 |
 
 設計に要る今の構造は次のとおりである。
 
@@ -29,7 +44,7 @@ graph TD
 | スプリントブランチを集める部品 | `release_branch` 方式だけが使う。本番ブランチの先頭へ、選んだブランチを `--no-ff` で順にマージする（件名 `Merge <ブランチ> into <リリースブランチ>`） | `plugins/ndf/src/ndf/domains/release/units.py` |
 | 耐久ワークフローの組み立て | CD の workflow を `step`・`level` だけで起動する。まとめたリクエストの PR を渡す手を持たない | `plugins/ndf/src/ndf/progress/plan/release_assemble.py` の `_dispatch` |
 | レーンのリリースのリクエスト | 中身はスプリントの PR の番号（`prs`）と課題で、HEAD を持たない | `plugins/ndf/src/ndf/progress/gate/release.py` の `_request_fields` |
-| 承認の後の記録 | 版上げの PR のリリース記録がそろうのを待ち、バージョンとリリース記録の PR をレーンへ返す | `release_assemble.py` の `_settle_seen`・`_recorded_result` |
+| 承認の後の記録 | 版上げの PR が本番ブランチへ入った後、CD の `merge` が版上げの PR に含めた PR のそれぞれへリリース記録（バージョンなどを持つコメントのブロック）を書く。耐久ワークフローは、含めた PR のすべてが記録を持つまで待つ（`records --landed`）。その後、版上げの PR のブランチ名のバージョンと、含めた PR のうち番号が最も小さいもの（リリース記録の PR）を、各リクエストの `release_recorded` に書く。レーンはこの 2 つを文脈の `product_version`・`release_pr` に置き、後の閉じとリリース後テストが `release_pr` からリリース記録を読む | `release_assemble.py` の `_settle_seen`・`_recorded_result`、`release_ports.py` の `landed_record`、`gate/release.py` の `_released` |
 | 公開 | main の first-parent のコミットのうち、新しいバージョンを持つものだけにタグと GitHub Release を作る | `plugins/ndf/src/ndf/domains/release/tagging.py` の `publish` |
 
 根本原因は、組み立てがスプリントの PR のマージを前提にし、そのマージが組み立てた版上げの PR の承認を前提にしていることである（要求仕様の「今の姿」）。記録だけの PR（#5085）でも、コードを変える PR（#5146）でも同じに止まったのはこのためである。
@@ -39,9 +54,10 @@ graph TD
 - 承認は本番ブランチへ入る 1 本の PR の HEAD に結び付く。承認資料の提示と証跡（`ndf/release-approval`）は PR の HEAD を固定する。承認の後に HEAD が動けば入れない（`approval_stale`）。この結び付きは崩さない
 - `main` のマージはマージキューで行い、管理者の迂回を使わない（`.ndf/project.json` の `branch_strategy.merge`）
 - 「バージョンを上げる変化」の判定の規則は変えない（要求仕様の前提 1）
-- 対象は、組み立ての対象になる設定（`release_assemble.assemblable` が、組み立てない理由を返さない設定）だけである。それ以外の設定は今の手順のまま
-- CD の workflow は利用先ごとにある。テンプレートは `plugins/ndf/skills/release/assets/workflows/ndf-release.yml` である。入力を足すと、テンプレートから作った利用先の workflow も直す必要がある
-- 普及の前の段階なので、入力と記録の形を変えても互換の層は置かない（既にある記録の移行もしない）
+- 対象は、組み立ての対象になる設定（`release_assemble.assemblable` が、組み立てない理由を返さない設定）のうち、本番ブランチへのマージがマージコミットを作る設定（`branch_strategy.merge.commit` が `merge`）だけである。この設計は、承認の対象の PR が入った後もスプリントの PR の HEAD が本番ブランチの祖先として残ることに頼る。squash と rebase は PR のコミットを作り直すので、この前提が成り立たない（[GitHub のマージ方式](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges)。[マージキュー](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#managing-a-merge-queue)も squash と rebase を選べる）。マージ方式は設定から読む
+- `merge.commit` が `squash` か `rebase` の設定では、これまでの手順のままにする。まとめる PR に未マージのものがあれば、耐久ワークフローは組み立てを起動せずに `release_stuck` を開く。理由には「この設定ではスプリントの PR を先にマージしてからまとめる」と書く
+- CD の workflow は利用先ごとにある。テンプレートは `plugins/ndf/skills/release/assets/workflows/ndf-release.yml` である。入力を足すと、テンプレートから作った利用先の workflow も直す必要がある（移行は「影響と危険」の「CD の workflow の移行」）
+- 普及の前の段階なので、入力と記録の形を変えても互換の層は置かない。ただし、NDF をこの版へ上げる前から進んでいるまとめたリリースは止めない。扱いは「影響と危険」の「進行中のまとめたリリース」に書く
 
 ## 解き方の全体像
 
@@ -59,7 +75,7 @@ graph TD
 
 この設計では、次のようにする。
 
-- 耐久ワークフローが、まとめたリクエストのスプリントの PR の番号と、レーンがリクエストを出した時点の HEAD を CD の `assemble` へ渡す
+- 耐久ワークフローが、まとめたリクエストのスプリントの PR の番号と、レーンがリクエストを書いた時点に保存した HEAD を CD の `assemble` へ渡す。起動の前に、PR の今の HEAD と保存した HEAD を照らし、違えば起動しない
 - `assemble` は main の先頭へ、まだ main に入っていないスプリントの PR を、GitHub のマージコミットと同じ件名で順に入れる。その後でバージョンを計画し、上げる単位があれば版上げのコミットを足して版上げの PR に、無ければまとめの PR にする
 - 利用者はこの 1 本の PR を 1 回だけ承認する。マージキューがこの PR を入れると、中のスプリントの PR の HEAD が main から辿れるようになる。GitHub はそれらをマージ済みにする（STD1）
 - 承認の後、耐久ワークフローはリクエストごとに結果を記録し、レーンは追加の承認なしにデプロイの工程を終える。バージョンを上げたときだけ、CD の publish がタグと GitHub Release を作る
@@ -87,7 +103,8 @@ graph TD
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
 | I1 | 承認の対象の PR | HEAD は、まとめたスプリントの PR の固定した HEAD をすべて祖先に持つ | PR を作らずに組み立てを失敗させ、`release_stuck` を開く |
-| I2 | まとめたリリースの世代 | 固定する HEAD は、レーンがリクエストを出した時点にスプリントの PR が持っていた HEAD と同じである | 組み立てを起動せずに `release_stuck` を開く（動いた PR と、両方の HEAD を載せる） |
+| I2 | まとめたリリースの世代 | 組み立てに入れる HEAD は、レーンがリクエストを書いた時点に保存した HEAD（`heads`）と同じである。耐久ワークフローが起動の前に、CD の `assemble` が入れる前に、それぞれ照らす | 起動の前なら起動せず、`assemble` なら PR を作らずに、`release_stuck` を開く（動いた PR と、両方の HEAD を載せる） |
+| I6 | まとめたリリースの世代 | 承認の対象の PR のマージを起動するのは、まとめたスプリントの PR の今の HEAD が、どれも `heads` と同じときだけである | マージを起動せず、「影響と危険」の「承認を待つ間か承認の後に HEAD が動いたとき」の手順に移る |
 | I3 | まとめたリリースの世代 | 承認の回答が記録されるまで、承認の対象の PR も中のスプリントの PR も本番ブランチへ入らない | マージを起動しない（これまでの `next_settle` のまま） |
 | I4 | 承認の対象の PR | 版上げのコミットを足すのは、まとめの中にバージョンを上げる変化があるときだけである | 上げる単位が無ければ版上げのコミットを作らず、まとめの PR にする |
 | I5 | まとめたリリースの世代 | まとめるスプリントの PR の宛先は、組み立ての範囲の終点のブランチ（`trunk` は本番ブランチ）である | PR を作らずに組み立てを失敗させ、`release_stuck` を開く |
@@ -97,25 +114,28 @@ graph TD
 | # | イベント | 発生元 | 受け手 |
 | --- | --- | --- | --- |
 | E3 | 耐久ワークフローが、届いたリクエストをまとめて組み立てを始めた | 耐久ワークフローの組み立て | CD の `assemble`（PR の番号と HEAD を受ける） |
-| E4 | まとめたスプリントの PR を入れて、版上げの PR かまとめの PR を組み立てた | CD の `assemble` | 耐久ワークフローの組み立て（`open_bump` で見つける） |
-| E5 | 承認資料と質問を用意し、オーガナイザーが利用者へ承認を求めた | 組み立てのプラン（`lanes-release`） | オーガナイザー |
+| E4 | まとめたスプリントの PR を入れて、承認の対象の PR（版上げの PR かまとめの PR）を組み立てた | CD の `assemble` | 耐久ワークフローの組み立て（`open_bump` で見つける） |
+| E5 | E4 の PR の承認資料と質問を用意し、オーガナイザーが利用者へその PR の承認を求めた | 組み立てのプラン（テンプレート `lanes-release` から作る、資料の用意から提示までの手順。レーンのリクエストの `lane-release` とは別物） | オーガナイザー |
 | E7 | 承認の対象の PR が main に入り、中のスプリントの PR がマージ済みになった | CD の `merge`（マージキュー）と GitHub | 耐久ワークフローの承認の後の手 |
-| E8 | 新しいバージョンのタグと GitHub Release が作られた（版上げの PR のときだけ） | CD の `publish` | 耐久ワークフローの承認の後の手（リリース記録を読む） |
-| E9 | リクエストごとに結果が記録され、各レーンのデプロイの工程が終わった | 耐久ワークフローの承認の後の手 | レーン（`take_reply`） |
+| E8 | 新しいバージョンのタグと GitHub Release が作られ、リリース記録が書かれた（版上げの PR のときだけ。まとめの PR では起きない） | CD の `publish` と `merge` | 耐久ワークフローの承認の後の手（リリース記録を読む） |
+| E9 | リクエストごとに結果が記録され、各レーンのデプロイの工程が終わった。版上げの PR では E8 の後、まとめの PR では E7 の後に起きる | 耐久ワークフローの承認の後の手 | レーン（`take_reply`） |
 
 ## 構成要素
 
 | 要素 | 責務 |
 | --- | --- |
-| CD の workflow の組み立て（`.github/workflows/release-cd.yml` とテンプレート `ndf-release.yml` の `assemble`） | 入力 `prs`（`<番号>@<HEAD>` を空白で並べた文字列）を受け、`release-steps assemble --prs` へ渡す。マージの失敗では要約を `::error::` で残す |
+| CD の workflow の組み立て（`.github/workflows/release-cd.yml` とテンプレート `ndf-release.yml` の `assemble`） | 入力 `prs`（`<番号>@<HEAD>` を空白で並べた文字列）を受け、`release-steps assemble --prs` へ渡す |
 | 組み立て（`release-steps assemble`。`assemble.py`・`cli.py`） | `--prs` の PR を照会して I2・I5 を確かめ、範囲の終点の先頭へ入れてから計画する。上げる単位が無ければまとめの PR を作る。既にある PR の資料（`materials --pr`）は、まとめの PR なら上げる単位の無い資料を返す |
 | スプリントを入れる部品（`units.py`） | 件名を単位ごとに受ける形に広げ、PR を GitHub のマージコミットの件名（`Merge pull request #<番号> from <所有者>/<ブランチ>`）で入れる |
 | ブランチ名の書式と含む PR の数え方（`names_decide.py`・`included_decide.py`・`gather.py`） | まとめの PR のブランチ名（`release/bundle-<番号>-<番号>`）を組み、読み分ける。main の first-parent でまとめの PR のマージに当たったら、中の PR を数える |
 | マージの出力（`cli.py` の `cmd_merge`） | まとめの PR ではリリース記録を書かない（`records` を偽にする） |
-| 耐久ワークフローの組み立てと承認の後（`release_assemble.py`） | まとめたリクエストから PR の番号と HEAD を集めて起動する。まとめの PR では、手引きの書き足しを外してプランを起動し、承認の後はリリース記録を待たずに PR が入ったことで記録する。止まりの中身にスプリントの PR と原因を載せる |
-| 組み立ての外部呼び出し（`release_ports.py`） | 起動の入力に `prs` を足す。まとめの PR のブランチも見つける。本番ブランチの今のバージョンと、失敗した実行の URL と `::error::` の文を読む |
-| レーンのリリースのリクエスト（`gate/release.py`） | リクエストの中身に、提示した HEAD（`heads`）を足す |
+| 耐久ワークフローの組み立てと承認の後（`release_assemble.py`） | まとめたリクエストから PR の番号と HEAD を集め、起動の前に PR を 1 回照会して I2 を確かめる。同じ照会の結果（PR の状態と HEAD）から、既に main に入った PR を `prs` から外す。マージの起動の前にも照会して I6 を確かめる。まとめの PR では、組み立てのプランから手引きの書き足しのステップを外して起動する。承認の後はリリース記録を待たずに PR が入ったことで記録する。止まりの中身にスプリントの PR と原因を載せる |
+| 組み立ての外部呼び出し（`release_ports.py`） | 起動の入力に `prs` を足す。まとめの PR のブランチも見つける。まとめの PR が入ったコミットで代表の単位のバージョンを読む。失敗した実行の URL と、失敗したジョブとステップの名前を読む |
+| レーンのリリースのリクエスト（`gate/release.py`） | リクエストを書くときに、スプリントの PR のその時点の HEAD を `heads` に保存する。リクエストへ耐久ワークフローの `returned` が届いたら、その時点の HEAD を `heads` に保存して出し直す（「影響と危険」の 2 つの表） |
+| リリースの手順書（`plugins/ndf/skills/release/references/release-workflow.md`） | 写し済みのテンプレートに `prs` の入力を足す移行の手順を書き足す |
 | 並列開発の手順書（`plugins/ndf/skills/development-workflow/references/parallel.md`） | 「まとめたリリース」に、スプリントの PR を入れて組むことと、まとめの PR を書き足す |
+
+組み立てのプランは、テンプレート `plugins/ndf/contracts/templates/lanes-release.json` から作る手順の並びで、承認資料の用意から質問の提示までを流す。レーンが計画へ書くリクエストの種類 `lane-release` とは別物である。手引きの書き足しは、そのプランの先頭の 4 つのステップ（`guide-worktree`・`guide`・`guide-head`・`guide-clean`）を指す。設定のリリースの手順が手引き（`release-guide`）を持つとき、worker が手引きに沿って版上げの PR へコミットを足す。まとめの PR はバージョンを変えないので、版上げに伴う書き足しは要らず、4 つとも外す。
 
 ```mermaid
 graph TD
@@ -140,10 +160,10 @@ graph TD
 
 | 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
-| CD の workflow の `workflow_dispatch`（`step=assemble`） | 足す: `prs`（任意の文字列。`<番号>@<40 桁の SHA>` を空白で並べる） | これまでどおり版上げの PR を作る。上げる単位が無くて `prs` があればまとめの PR を作る | 入力の形が違えば実行が失敗する | 古いテンプレートの workflow は `prs` を知らず、GitHub が起動を断る（HTTP 422）。耐久ワークフローは、まとめる PR がすべて main に入っているときは `prs` を付けないので、その場合はこれまでどおり動く |
+| CD の workflow の `workflow_dispatch`（`step=assemble`） | 足す: `prs`（任意の文字列。`<番号>@<40 桁の SHA>` を空白で並べる） | これまでどおり版上げの PR を作る。上げる単位が無くて `prs` があればまとめの PR を作る | 入力の形が違えば実行が失敗する | 古いテンプレートの workflow は `prs` を知らず、GitHub が起動を断る（HTTP 422）。耐久ワークフローは、まとめる PR がすべて main に入っているときは `prs` を付けないので、その場合はこれまでどおり動く。移行は「影響と危険」の「CD の workflow の移行」 |
 | `ndf release-steps assemble` | 足す: `--prs <番号>@<SHA> …` | 結果の `outputs` に、上げたかどうか（`bumped`）と、入れた PR（`bundled`）を足す | PR が開いていない・宛先が範囲の終点でない・HEAD が渡した SHA でない・別のリポジトリの head・衝突は `stopped`（`cause.kind` は `precondition`）。`--prs` の PR がすべて既に入っていて上げる単位も無ければ、これまでどおり `not_applicable` | `--prs` を省けばこれまでと同じ |
-| リリースのリクエスト（`lane-release` の中身） | 足す: `heads`（PR の番号の文字列 → 提示した HEAD） | — | `heads` が無いリクエストは HEAD を確かめられないので、組み立てを起動せずに `release_stuck` | 移行しない（既にある記録は開き直して出し直す） |
-| `release_stuck`・`release_ready` の中身 | 足す: `prs`（まとめたスプリントの PR の番号）・`bumped`（`release_ready` だけ）・`run_url`（止まりの原因の実行。読めたときだけ） | — | — | 足すだけで、読む側の既存のキーは変えない |
+| リリースのリクエスト（`lane-release` の中身） | 足す: `heads`（PR の番号の文字列 → HEAD）。HEAD は、レーンのリリース承認ゲートがリクエストを書く時点にスプリントの PR が持っていたもので、ゲートが照会して保存する。I2・I6 の照合はすべてこの値を正本にする | — | — | `heads` の無いリクエストの扱いは「影響と危険」の「進行中のまとめたリリース」 |
+| `release_stuck`・`release_ready` の中身 | 足す: `prs`（まとめたスプリントの PR の番号）・`bumped`（`release_ready` だけ）・`run_url`（止まりの原因の実行。読めたときだけ）・`failed`（失敗したジョブとステップの名前。読めたときだけ） | — | — | 足すだけで、読む側の既存のキーは変えない |
 
 ## 処理の流れ
 
@@ -153,10 +173,12 @@ sequenceDiagram
     participant CD as CD の workflow
     participant GH as GitHub
     participant L as レーン
+    W->>GH: スプリントの PR を照会<br/>（HEAD が heads と同じか・main に入ったか）
     W->>CD: assemble（prs = 番号@HEAD）
-    CD->>GH: main + スプリントの PR + 版上げ<br/>の PR を作る
+    CD->>GH: HEAD を照らしてから<br/>main + スプリントの PR + 版上げの PR を作る
     W->>W: プランで承認資料と質問を用意
     Note over W: 利用者が 1 回承認
+    W->>GH: スプリントの PR を照会（HEAD が heads と同じか）
     W->>CD: merge（承認の対象の PR）
     CD->>GH: マージキューで main へ
     GH-->>GH: 中のスプリントの PR を<br/>マージ済みにする
@@ -178,7 +200,7 @@ sequenceDiagram
 - **代償**: 承認の対象の PR の差分が、バージョンの変更だけでなくスプリントの PR の変更を含むので、版上げの PR の差分が大きくなる。衝突は承認の前に組み立ての失敗として現れる
 - 作り方: 自前で作る・標準に倣う
 - 比べた候補: STD1 / PRD1 / PRD2 / PRD3
-- 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 7（MVV バージョン 11）。STD1・PRD2
+- 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」（MVV バージョン 11）。STD1・PRD2
 
 ### 決定 2: 含む PR の数え方を変えずに済ませるため、中のマージの件名を GitHub のマージコミットの件名にする
 
@@ -187,15 +209,19 @@ sequenceDiagram
 - 採らなかった案: `release_branch` の件名 `Merge <ブランチ> into <リリースブランチ>` を使う（スプリントの PR 自身の番号を数えず、承認資料にスプリントの PR が載らない。受け入れ条件 2）
 - 採らなかった案: 新しい件名の形を足す（範囲の PR を数える側をすべて直すことになる）
 - **代償**: GitHub が作っていないコミットが GitHub と同じ件名を持つ。件名だけを見て GitHub がマージしたと読む外部のツールは、作った主体を取り違える
-- 根拠: Value 11（MVV バージョン 11）
+- 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）。範囲の PR の数え方を 2 つにしない
 
 ### 決定 3: 承認と HEAD の結び付きを保つため、レーンがリクエストを出した時点の HEAD でスプリントの PR を固定する
 
 - **質問**: 組み立てに入れるスプリントの PR の HEAD を、何で決めるか
-- **選んだ案**: レーンがリクエストを出すときに提示した HEAD をリクエストの中身（`heads`）に残し、耐久ワークフローがその HEAD を CD へ渡す。`assemble` は照会した PR の HEAD が渡した HEAD と違えば組まない
-- 採らなかった案: 組み立ての時点の PR の HEAD を使う（レーンが提示した後に積まれたコミットが、レーンの確かめを通らないまま承認の対象に入る）
+- **選んだ案**: レーンのリリース承認ゲートが、リクエストを書く時点のスプリントの PR の HEAD をリクエストの中身（`heads`）に保存する。この値を正本にして、次の 3 か所で照らす
+    - 起動の前（耐久ワークフロー）: PR を 1 回照会し、HEAD が `heads` と違えば CD を起動せずに `release_stuck` を開く。同じ照会で読んだ PR の状態から、既に main に入った PR を `prs` から外す（受け入れ条件 9）。照会を 2 回に分けない
+    - 組み立ての中（CD の `assemble`）: 入れる直前に PR の HEAD を照らし、違えば PR を作らない。起動の前の照合の後、CD が動くまでの間に積まれたコミットを防ぐ
+    - マージの前（耐久ワークフロー）: 承認の後、マージを起動する前に照らす（I6）
+- 採らなかった案: 組み立ての時点の PR の HEAD を使う（レーンがリクエストを書いた後に積まれたコミットが、レーンの確かめを通らないまま承認の対象に入る）
+- 採らなかった案: CD の中だけで照らす（HEAD が動いたまとめごとに、止めるだけの CD の実行が少なくとも 1 回起動する）
 - **代償**: リクエストの後に PR の HEAD が動くと組み立てが止まり、レーンが出し直すまで進まない
-- 根拠: Value 1・Value 13（MVV バージョン 11）
+- 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 13「確かめたことだけが済んだとされる」（MVV バージョン 11）。承認した HEAD と違うものを出さない
 
 ### 決定 4: バージョンを上げる変化が無いまとめも 1 回の承認で入れるため、版上げのコミットを持たないまとめの PR を作る
 
@@ -204,39 +230,76 @@ sequenceDiagram
 - 採らなかった案: PR を作らず、まとめたスプリントの PR の一覧に承認を求め、承認の後にレーンが自分の PR を入れる（承認資料の提示と証跡は 1 本の PR に結び付くため、提示の仕組みを PR の無い形へ作り直すことになる）
 - 採らなかった案: 次のパッチのバージョンの名前のブランチで、版上げのコミットを持たない PR を作る（承認する人に、出さないバージョンが題とブランチ名で示される）
 - **代償**: 承認の対象の PR のブランチ名の書式が 2 つになり、版上げの PR を見つける側（`open_bump`）と範囲の PR の数え方は両方を読む
-- 根拠: Value 1・Value 3（MVV バージョン 11）
+- 根拠: Value 1・Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
 
 ### 決定 5: レーンのデプロイの工程を変えずに終えるため、まとめの PR の結果には本番ブランチの今のバージョンを返す
 
 - **質問**: バージョンを上げなかったまとめで、レーンへ返す回答のバージョン（文脈の `product_version`）を何にするか
-- **選んだ案**: 結果は `released` とする。バージョンは、まとめの PR が入った後の本番ブランチの代表の単位のバージョンにする（上げていないので前と同じ）。リリース記録の PR は、まとめの PR の番号にする
+- **選んだ案**: 結果は `released` とする。バージョンは次の手順で決め、`release_recorded` の `version` に書く（レーンはこれを `product_version` に置く）。上げていないので、前のリリースと同じ値になる
+    1. 単位とは、バージョンを個別に管理する配布対象である。設定のバージョンの保存先（`branch_strategy.release.version_store`）が単位を並べる。このリポジトリの単位はプラグイン `ndf` の 1 つだけである
+    2. 代表の単位は、版上げの PR のブランチ名のバージョンを決めるのと同じ規則（`assemble.py` の `_select_branch_unit`）で選ぶ。`branch_strategy.release.plugin` があればその単位、無ければ保存先の単位の並びの先頭である。規則を 2 か所に持たないよう、同じ関数を呼ぶ
+    3. まとめの PR が本番ブランチへ入ったコミット（マージキューが作ったマージコミット）で、保存先から代表の単位のバージョンを読む
+- **選んだ案（リリース記録）**: まとめの PR では CD の `merge` がリリース記録を書かない（`cli.py` の `cmd_merge` は、バージョンを上げたときだけ記録を書く）。そのため `release_recorded` の `release`（リリース記録の PR）は書かず、レーンの文脈にも `release_pr` を置かない。後の閉じとリリース後テストは `release_pr` が無いとき、版数を上げないリリースと同じく、リリース記録を探さない（「未確認のまま残ること」で実装の前に確かめる）
 - 採らなかった案: `released` と `rejected` のほかに「入れたがバージョンは上げていない」の結果を足す（レーンの承認ゲートの回答の語と、デプロイの工程の出力の契約を足すことになり、この課題の範囲を超える）
+- 採らなかった案: リリース記録の PR にまとめの PR の番号を書く（記録の無い PR を後の工程が読みに行き、見つからずに止まる）
 - **代償**: レーンの文脈の `product_version` が、そのスプリントの変更を初めて含むバージョンではなく、入った時点の本番ブランチのバージョンを指す
-- 根拠: Value 3（MVV バージョン 11）
+- 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
 
-### 決定 6: 承認の後に入れられなかった原因を人が読めるよう、止まりの中身にスプリントの PR と失敗した実行の文を載せる
+### 決定 6: 承認の後に入れられなかった原因を人がたどれるよう、止まりの中身にスプリントの PR と失敗した実行の場所を載せる
 
 - **質問**: 承認の後に承認の対象の PR を入れられないとき、`release_stuck` に何を載せるか
-- **選んだ案**: 理由に、まとめたスプリントの PR の番号（`prs`）・失敗した CD の実行の URL（`run_url`）・その実行の `::error::` の文を載せる。CD の `merge` は失敗の要約を `::error::` で残す。承認の対象の PR は、中身ごと全部入るか、何も入らないかのどちらかである。そのため、入れられなかったときは、どのスプリントの PR も main に入っておらず、タグも作られない
+- **選んだ案**: 中身に、まとめたスプリントの PR の番号（`prs`）・失敗した CD の実行の URL（`run_url`）・失敗したジョブとステップの名前（`failed`。Actions の API の jobs から読む）だけを載せる。ログの文は載せない。詳しい原因は、実行の URL から、その実行を読める権限で読む。承認の対象の PR は、中身ごと全部入るか、何も入らないかのどちらかである。そのため、入れられなかったときは、どのスプリントの PR も main に入っておらず、タグも作られない
+- 採らなかった案: 実行の `::error::` の文を写して載せる（組み立てた変更や利用先のコマンドが出した任意の文が混ざる。並列開発計画の知らせを読む人が、利用先の CD のログを読める人と同じとは限らないので、非公開のリポジトリの情報が知らせ経由で広がる）
 - 採らなかった案: 入れられなかったスプリントの PR だけを外して残りを入れ直す（1 本の PR として承認したものと違うものを入れることになり、承認をやり直す必要がある）
-- **代償**: CD の workflow の失敗の文の形に、耐久ワークフローの読み取りが依存する。読めなければ URL だけを載せる
+- **代償**: 知らせだけでは原因が分からず、読む人は実行の URL を開く必要がある。ジョブとステップの名前が読めなければ URL だけを載せる
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」（MVV バージョン 11）
 
 ## 影響と危険
 
-- **働く範囲**: 利用先のリポジトリでも働く。変わるのは、まとめたリリースの組み立ての対象になる設定だけである。対象は CD の workflow・バージョン番号・承認ゲートの承認・NDF のマージがそろう設定で、ほかの設定は今の手順のまま
-- **プロジェクトごとに違うもの**: 範囲の終点のブランチとリリースブランチの書式は、設定（`.ndf/project.json` の `branch_strategy`）から読む。CD の workflow の入力 `prs` は、利用先の workflow に足す必要がある（テンプレート `ndf-release.yml` を直す）
-- **当たるモード**: 並列開発計画のレーンが出すリリースだけ（モードを問わない）。単独のスプリントは対象外（#3913）
-- **壊れうる箇所**: 古いテンプレートの CD の workflow は `prs` を受けない。そのため、未マージのスプリントの PR を含むまとめは、起動の失敗で `release_stuck` になる。理由にテンプレートを直すよう書く
+- **働く範囲**: 利用先のリポジトリでも働く。変わるのは、まとめたリリースの組み立ての対象になる設定だけである。対象は CD の workflow・バージョン番号・承認ゲートの承認・NDF のマージ・マージコミットでのマージ（`merge.commit` が `merge`）がそろう設定で、ほかの設定は今の手順のまま
+- **プロジェクトごとに違うもの**: 範囲の終点のブランチ・リリースブランチの書式・マージ方式は、設定（`.ndf/project.json` の `branch_strategy`）から読む。CD の workflow の入力 `prs` は、利用先の workflow に足す必要がある（テンプレート `ndf-release.yml` を直す）
+- **当たる場面**: 並列開発計画のレーンが出すリリースだけである。計画の進め方の設定によらない。並列開発計画の外で 1 つだけ進めるスプリントは対象外（ https://github.com/devbasex/ai-plugins/issues/3913 。版上げの PR で承認を取るリポジトリでも、スプリントの PR へリリース承認ゲートを出す課題）
+- **壊れうる箇所**: 古いテンプレートの CD の workflow は `prs` を受けない。扱いは下の「CD の workflow の移行」
 - **壊れうる箇所**: スプリントの PR どうしが衝突すると、承認の前に組み立てが失敗する。衝突はレーンの側で解き、リクエストを出し直す
-- **壊れうる箇所**: 承認の後にスプリントの PR へコミットが積まれると、そのスプリントの PR は間接マージにならない。レーンの `ndf ci merge` は、承認した HEAD との違いで止まる（`approval_stale`）。レーンが待っている間はコミットを積まない前提で、積まれたら承認をやり直す
+- **壊れうる箇所**: レーンがリクエストを書いた後に、スプリントの PR へコミットが積まれることがある。扱いは下の「承認を待つ間か承認の後に HEAD が動いたとき」
+
+### CD の workflow の移行
+
+利用先の CD の workflow を新しい入力に合わせる手順は、既にある「写し済みのテンプレートを置き換える」手順（[release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の「テンプレートの置き方」）に乗せる。workflow のファイルを書き換えるコマンドは、今の NDF に無い。テンプレートは NDF の再利用可能なワークフローを呼ぶだけの短いファイルで、利用者は NDF の版を上げるたびに参照のタグ（`NDF_TAG`）を書き換える。そのときにテンプレートで置き換えれば、`prs` の入力も入る。
+
+1. この PR で、テンプレート `ndf-release.yml` に入力 `prs` を足し、再利用可能なワークフローへ渡す
+2. この PR で、`release-workflow.md` に「`prs` の入力の無い写しは、今のテンプレートで置き換え、`NDF_TAG`・本番ブランチの名前・秘密の名前を書き直す」手順を足す
+3. 耐久ワークフローは、`prs` を付けて起動するときだけ、起動の前に本番ブランチの先頭の workflow のファイル（`release.cd.workflow`）を読み、`workflow_dispatch` の入力に `prs` があるかを確かめる。無ければ起動せずに `release_stuck` を開き、理由に 2 の手順へのパスを書く。HTTP 422 で断られる実行は作らない
+4. まとめる PR がすべて main に入っているときは `prs` を付けないので、移行の前でもこれまでどおり動く
+
+### 承認を待つ間か承認の後に HEAD が動いたとき
+
+レーンがリクエストを書いた後にスプリントの PR へコミットが積まれたら、どの時点で気づいても、積まれたコミットを含む新しい承認の対象の PR を組み直し、利用者がその PR を 1 回承認する。古い PR への承認は使わない。時点ごとの扱いは次のとおりである。
+
+| 気づく時点 | 気づく部品 | 古い承認の対象の PR | 次の承認の対象 |
+| --- | --- | --- | --- |
+| 起動の前か、組み立ての中 | 耐久ワークフローか CD の `assemble`（I2） | まだ作られていない | 耐久ワークフローがそのリクエストへ `returned`（出し直しの回答。理由に動いた PR と両方の HEAD）を書く。レーンのリリース承認ゲートが新しい HEAD を `heads` に保存してリクエストを出し直し、次の世代の組み立てが組んだ PR |
+| 承認を待つ間か、承認の後でマージの起動の前 | 耐久ワークフロー（I6。承認の回答を読んだ後、マージの起動の前に照らす） | 耐久ワークフローが閉じてブランチを消す（承認しなかったときの片付け `cleanup_bump` と同じ） | 上の行と同じ |
+| マージの起動の後で、承認の対象の PR が main に入った後 | 耐久ワークフローの記録の手（記録の前にスプリントの PR の状態を読む） | 入れ終えている。保存した HEAD までの変更は、そのリリースで出ている | そのスプリントの PR はマージ済みにならず開いたまま残る。耐久ワークフローは、そのリクエストへ `release_recorded` を書かずに `returned` を書き、理由に出したバージョンと残ったコミットを載せる。レーンは出し直し、次の世代では main に無い残りのコミットだけが組まれる |
+
+マージキューが動いている数分の間に積まれた場合だけが 3 行目に当たる。どの行でも、利用者が答えた承認は 1 つの PR の 1 つの HEAD にだけ効き、積まれたコミットは必ず新しい PR で承認を受ける。
+
+### 進行中のまとめたリリース
+
+NDF をこの版へ上げた時点で進んでいるまとめたリリースは、記録を書き換えずに次のように続ける。人が答えた承認は取り直さない。
+
+| 版上げの時点の状態 | 扱い |
+| --- | --- |
+| 承認の回答が記録済みで、マージか記録を待つ世代 | 古い組み立てが作った版上げの PR は、main に入ったスプリントの PR だけを含み、`prs` を持たない。承認の後の手は、世代の開始の記録に `prs` が無ければ I6 の照合をせず、これまでどおり既存の承認の証跡でマージと記録へ進む |
+| 承認の質問が出ていて、回答を待つ世代 | 上の行と同じ。回答が届けば、これまでどおり進む |
+| 組み立てが始まっていない、`heads` の無いリクエスト | まとめる PR がすべて main に入っていれば、`heads` を使わずにこれまでどおり組む。未マージの PR を含むなら、これまでの版では承認の質問まで進めずに止まっていた（この課題の不具合）ので、失う回答は無い。耐久ワークフローがそのリクエストへ `returned` を書き、レーンが `heads` 付きで出し直す |
 - **同じファイルを触る別の変更**: 課題 https://github.com/devbasex/ai-plugins/issues/4157 が `release_assemble.py` を触る。#4157 は、承認の後の組み直しで範囲が壊れた版上げの PR を閉じて組み直す課題である
 
 ### 代表のリポジトリでの振る舞い
 
 | 代表のリポジトリ | 設定の要点 | 直した後に起きること | この種類で扱えなくなること |
 | --- | --- | --- | --- |
-| Web サービス（`trunk` か `merge_base_branch` で、CD の workflow を持つ） | まとめたリリースの組み立ての対象になる設定なら、スプリントの PR を入れて組む | 設計の検査・cross-review・MVV 判定は承認の対象の PR の 1 本を見る。CD の workflow に `prs` を足すまでは、未マージの PR を含むまとめが止まる | 無し |
+| Web サービス（`trunk` か `merge_base_branch` で、CD の workflow を持つ） | まとめたリリースの組み立ての対象になり、`merge.commit` が `merge` の設定なら、スプリントの PR を入れて組む。`squash` か `rebase`（`web-trunk` の既定は `squash`）なら、これまでどおりスプリントの PR を先にマージしてからまとめる | 設計の検査・cross-review・MVV 判定は承認の対象の PR の 1 本を見る。CD の workflow に `prs` を足すまでは、未マージの PR を含むまとめが止まる | 無し |
 | モバイルアプリ（ストアへの提出を CD の workflow で行う） | Web サービスと同じ | Web サービスと同じ | 無し |
 | 業務文書だけ（バージョン番号を持たない） | 組み立ての対象でない（`assemblable` が「バージョン番号を持たない」を返す） | 今の手順のまま。何も変わらない | 無し |
 
@@ -251,7 +314,7 @@ sequenceDiagram
 
 | 用語 | 意味 | 用語集への反映 |
 | --- | --- | --- |
-| 版上げの PR | head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、リリース承認ゲートの承認を受ける本番ブランチ宛ての PR。並列開発のまとめたリリースでは、まだ本番ブランチに入っていないまとめたスプリントの PR も持つ | 意味の変更（`ndf-release`） |
+| 版上げの PR | head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、リリース承認ゲートの承認を受ける本番ブランチ宛ての PR。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる | 意味の変更（`ndf-release`） |
 | まとめの PR | 並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない | 追加（`ndf-release`） |
 
 ## テスト設計
@@ -263,13 +326,15 @@ sequenceDiagram
 | 受け入れ条件 3 | どの PR もバージョンを上げないとき、`assemble` がまとめの PR を作り、承認の後のマージで publish がタグを作らない | 上げる単位が無いときに `NothingToRelease` を投げ続けると落ちる |
 | 受け入れ条件 4 | 上げる PR と上げない PR が混ざると、両方が承認の対象の PR に入り、上げる PR の単位だけバージョンが上がる | 上げない PR を入れずに組むと落ちる |
 | 受け入れ条件 5 | まとめたリリースの承認の質問は `release_ready` の 1 つだけで、レーンの承認ゲートは回答の記録で閉じ、レーンから質問が出ない | 承認の後にレーンへ `approved` 以外の待ちを残すと落ちる |
-| 受け入れ条件 6 | 承認の対象の PR の HEAD が、固定したスプリントの PR の HEAD をすべて祖先に持つ | 1 つの PR を入れずに組むと落ちる |
-| 受け入れ条件 7 | 承認の後、まとめたリクエストのすべてに `release_recorded` が書かれ、まとめの PR では PR が入ったことだけで記録が進む | まとめの PR でリリース記録を待つと `wait` のまま進まずに落ちる |
-| 受け入れ条件 8 | 承認の後のマージの実行が失敗すると、`release_stuck` の中身に `prs` と失敗の文（読めなければ URL）が載る | 中身から `prs` を外すと落ちる |
+| 受け入れ条件 6 | publish がタグを打つコミットは、承認資料を載せた承認の対象の PR が本番ブランチへ入ったマージコミットで、固定したスプリントの PR の HEAD をすべて祖先に持つ（組み立ての時点の祖先の確かめは I1 の行が縛る）。リリースの後は「リリース後の確認」でも確かめる | タグを打つコミットを、承認の対象の PR のマージコミットでなく本番ブランチの別のコミットにすると落ちる |
+| 受け入れ条件 7 | 承認の後、まとめたリクエストのすべてに `release_recorded` が書かれ、まとめの PR では PR が入ったことだけで記録が進む。まとめの PR の `version` は代表の単位のバージョンで、`release` は書かれない | まとめの PR でリリース記録を待つと `wait` のまま進まずに落ちる。別の単位のバージョンを返すと落ちる |
+| 受け入れ条件 8 | 承認の後のマージの実行が失敗すると、`release_stuck` の中身に `prs`・`run_url`・`failed` が載り、実行のログの文は載らない | 中身から `prs` を外すと落ちる。ログの文を写すと落ちる |
 | 受け入れ条件 9 | まとめたスプリントの PR がすべて main に入っていれば、起動の入力に `prs` を付けず、これまでどおり版上げの PR を組む | 入っている PR も `prs` に渡すと、古いテンプレートで起動が断られて落ちる |
 | 受け入れ条件 10 | 承認しなかった回答（rejected）では承認の対象の PR を閉じてブランチを消し、マージを起動しない | 承認しなかったのにマージを起動すると落ちる |
 | I1 | `assemble` が組んだ HEAD に、渡した HEAD のどれかが含まれなければ PR を作らない | 含まれるかの確かめを外すと落ちる |
-| I2 | リクエストの `heads` と照会した PR の HEAD が違えば、組み立てを起動せずに `release_stuck` を開く | HEAD を照らさずに起動すると落ちる |
+| I2 | リクエストの `heads` と照会した PR の HEAD が違えば、耐久ワークフローは CD を起動せずに `release_stuck` を開く。起動の前の照会は 1 回で、同じ結果から main に入った PR を `prs` から外す。CD の `assemble` も、渡した HEAD と PR の HEAD が違えば組まない | 起動の前に照らさずに起動すると落ちる。照会を 2 回すると落ちる |
+| I6 | 承認の後、スプリントの PR の HEAD が `heads` と違えば、マージを起動せずに承認の対象の PR を閉じ、そのリクエストへ `returned` を書く。世代の開始の記録に `prs` が無ければ照らさずに進む | HEAD を照らさずにマージを起動すると落ちる |
+| 移行 | `prs` を付ける起動で、本番ブランチの workflow に `prs` の入力が無ければ、起動せずに `release_stuck` を開く。`merge.commit` が `squash` か `rebase` で未マージの PR があれば、起動せずに `release_stuck` を開く | 入力の確かめを外して起動すると落ちる |
 | I3 | 回答の記録が無い間は、承認の対象の PR のマージを起動しない（これまでのテストを残す） | 回答の前にマージへ進めると落ちる |
 | I4 | 上げる単位があれば版上げのコミットとリリースブランチの書式の名前、無ければまとめの PR のブランチ名になる | 上げる単位が無いのに版上げのコミットを作ると落ちる |
 | I5 | 宛先が範囲の終点のブランチでないスプリントの PR を渡すと、`assemble` が組まずに止まる | 宛先の確かめを外すと落ちる |
@@ -278,13 +343,15 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5119 | 実装する | — | `.github/workflows/release-cd.yml`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/units.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/included_decide.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_release_settle.py`、`plugins/ndf/tests/progress/test_plan_release_ports.py` |
+| #5119 | 実装する | — | `.github/workflows/release-cd.yml`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/units.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/included_decide.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_release_settle.py`、`plugins/ndf/tests/progress/test_plan_release_ports.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
-| マージキュー経由の間接マージ | GitHub の文書は、PR の head のコミットが別の PR のマージで本番ブランチに入ると、その PR をマージ済みにすると書く（STD1）。マージキューが入れた場合も同じかは文書に明記が無い。リリースの後の確認（要求仕様の「リリース後の確認の計画」）で、まとめたスプリントの PR がマージ済みになったかで分かる。ならなかった場合も、レーンの `ndf ci merge` が変更の無いマージコミットで入れるだけで、承認は増えない |
+| マージキュー経由の間接マージ | GitHub の文書は、PR の head のコミットが別の PR のマージで本番ブランチに入ると、その PR をマージ済みにすると書く（STD1）。マージキューが入れた場合も同じかは文書に明記が無い。リリースの後の確認（要求仕様の「リリース後の確認の計画」）で、まとめたスプリントの PR がマージ済みになったことと、各レーンのデプロイの工程が終わったことまで確かめる。ならなかった場合の代わりの経路は、レーンの `ndf ci merge` がマージキューでスプリントの PR を入れることである。この設計は対象を `merge.commit` が `merge` の設定に限るので、HEAD が既に本番ブランチの祖先にある PR はマージコミットで入り、変更は増えない（squash や rebase では新しいコミットを作り直すので、この代わりは成り立たない）。この経路でレーンの承認の証跡の照合（`approval_stale`）が通るかは、実装の時にテストで確かめる。通らなければ、耐久ワークフローの記録の手が、スプリントの PR の HEAD が本番ブランチの祖先にあることを確かめてから記録する形に変える |
+| `release_pr` の無い文脈での後の工程 | 決定 5 は、まとめの PR の結果に `release_pr` を置かない。閉じとリリース後テストが、`product_version` があって `release_pr` が無い文脈で、リリース記録を探さずに進むかは読み切れていない。実装の最初に確かめ、探すならその分岐をこの課題で直す |
+| `returned` での出し直し | 「影響と危険」は、耐久ワークフローの `returned` を受けたレーンのリリース承認ゲートが `heads` 付きで出し直すとした。今のゲートが `returned` で出し直すかは読み切れていない。実装の最初に確かめ、出し直さなければ `gate/release.py` に足す |
 
 ## 外部の調査
 
