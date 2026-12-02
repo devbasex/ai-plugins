@@ -210,13 +210,14 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 
 ### マシンの計画の索引（`<状態の保存先>/parallel/plans/<計画のステートマシンの ID>.json`）
 
-`{"version": 2, "plan_id": <計画のステートマシンの ID>, "cwd": <作業ディレクトリ>, "plan": <計画の名前>, "store_root": <チェックアウトの保存先>, "db": {"url": <接続先>, "exact": <真偽>}}`。同じ中身なら書き直さない。読めないファイルは飛ばす。
+`{"version": 2, "plan_id": <計画のステートマシンの ID>, "cwd": <作業ディレクトリ>, "plan": <計画の名前>, "store_root": <チェックアウトの保存先>, "db": {"url": <接続先>, "exact": <真偽>}}`。`db` には `"schema_pinned": false` が加わることがある（下の表）。同じ中身なら書き直さない。読めないファイルは飛ばす。
 
 | キー | 意味 |
 | --- | --- |
 | `store_root` | 計画を作った Git の作業ディレクトリ（チェックアウト）のパス |
 | `db.url` | 計画が実際に使う DB。SQLite は実ファイルの絶対パスの URL。PostgreSQL は、起動の許可のプロセスの環境で補ったうえで、パスワードと、接続先とサーバーの検証を決めないクエリを除いた接続先 |
 | `db.exact` | 接続先から除いたものが無いか。読む側はまず `db.url` を検査し、SQLite のファイルパスが相対パスの場合と、PostgreSQL のホストまたは DB 名が索引で確定していない場合は開かない。検査を通った URL の扱いは次のとおり。<br>**真のとき**: SQLite はそのまま開く。PostgreSQL は、URL に無い項目（`PGHOSTADDR`・`PGSSLMODE` など、`store_url.py` の `PG_PINNED`・`PG_VERIFY` の環境変数）を読む側の環境変数が補わない場合だけ、そのまま開く。補う場合は、libpq が索引を書いた側と違う接続先・検証で索引のホストの認証情報を使いうるので開かない。<br>**偽のとき**: (1) 読む側の接続先 `NDF_PROGRESS_DB` を読む側の環境変数で補う。(2) 索引と同じ規則で、パスワードと索引に書かないクエリを除く。(3) 除いた URL が `db.url` と一致し、除いたクエリがすべて `PG_SAFE_DROP`（`store_url.py`）に含まれるときだけ、(1) で補った接続先で開く |
+| `db.schema_pinned` | 計画が読むスキーマを索引で確定できないときだけ `false` を書く。PostgreSQL の接続先の URL に `options` があるか、起動の許可のプロセスの環境に `PGOPTIONS` がある場合である。どちらも `search_path` で読むスキーマを変えうるが、索引を読む側の接続はタイムアウトの設定のために `options` を明記するので、`PGOPTIONS` を引き継いでも同じスキーマを読めない。読む側は `exact` によらずこの計画を開かず、`metrics.unreadable` に載せる |
 
 起動の許可はバージョンによらず数える。バージョン 1（`{"version": 1, "plan_id", "cwd", "plan"}`）の索引は `ndf lanes seats` が開かず、次の起動の許可がバージョン 2 に書き直す。
 
@@ -320,6 +321,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 | 索引に載らず、登録簿の役が `conductor` の項目にだけ載る計画 | (a) |
 | バージョン 1 の索引の計画（次の起動の許可で書き直されるまで） | (a) |
 | パスワードつきの接続先の計画で、頼む側に同じ `NDF_PROGRESS_DB` が無い | (a) |
+| 接続先の URL の `options` か、起動の許可の環境の `PGOPTIONS` で読むスキーマを選ぶ計画（`db.schema_pinned` が `false`。`unreadable` に載るので、登録簿にある名前の通常の `spawn` は断られる） | (a) |
 | 起動の許可が、計画の使う DB と別の DB を読むおそれのある計画（ほかの計画の接続先を、許可を実行している自分の計画のプロセスの `NDF_PROGRESS_DB` と、読む計画の作業ディレクトリから決めるため） | (a) |
 | 計画を読んでからハブが判定するまでに、新しい起動の許可で行を始め、すぐラッパーが落ちたレーン | (b) |
 | 読んだ時点でラッパーだけが動き、判定までに conductor が行を始めて、すぐラッパーが落ちたレーン | (b) |

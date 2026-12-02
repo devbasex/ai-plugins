@@ -156,12 +156,18 @@ def index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, An
     `PG_QUERY_KEYS` に無いクエリを除く。自由形式のクエリ（`options` など）は認証情報を持ちうるので書かない（PR 5080 の r3-1）。
     サーバーの検証のキー（`sslmode` など）は秘密でないので残す（r4-2）。残りのクエリはキーの順に並べて組み直す。
     除いたものが無ければ `exact` は真。読めない URL は `UnsupportedUrl`。
+
+    URL の `options` か `environ` の `PGOPTIONS` があれば、`search_path` などで計画が読む先のスキーマが変わりうる。索引を読む側の
+    接続（`bounded_engine`）は `options` をタイムアウトで上書きするので同じスキーマを読めない。`schema_pinned: false` を書き、
+    `indexed_url` に開かせない（PR 5137 の r5-4）。
     """
     path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
     if path is not None:
         return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
     parsed = sa.engine.make_url(url)
     text, exact, _ = _pg_index(_pg_pinned(parsed, environ) or parsed)
+    if "options" in parsed.query or environ.get("PGOPTIONS"):
+        return {"url": text, "exact": False, "schema_pinned": False}
     return {"url": text, "exact": exact}
 
 
@@ -175,7 +181,8 @@ def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[s
     除いたキーがどれも `PG_SAFE_DROP` にある（サーバーの検証を弱めない）ときだけ、補った値（認証情報を含む）を返す。
     """
     url = db.get("url")
-    if not isinstance(url, str):
+    # 書いた側の `options`・`PGOPTIONS` が読む先のスキーマを変えうる接続先は、同じスキーマを読めないので開かない（PR 5137 の r5-4）
+    if not isinstance(url, str) or db.get("schema_pinned") is False:
         return None
     sqlite = sqlite_path(url) is not None
     if sqlite:

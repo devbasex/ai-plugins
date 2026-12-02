@@ -208,9 +208,21 @@ def test_index_url_drops_secrets_from_a_postgresql_url():
 def test_index_url_keeps_only_the_query_that_names_the_db():
     """自由形式のクエリ（`options` など）に入れた認証情報も索引に書かない。接続先を決めるキーだけを残す（PR 5080 の r3-1）。"""
     got = store.index_url("postgresql://u@h:1/db?options=-c%20password%3Dx&application_name=a", {})
-    assert got == {"url": "postgresql://u@h:1/db", "exact": False}
+    assert got == {"url": "postgresql://u@h:1/db", "exact": False, "schema_pinned": False}
     want = {"url": "postgresql:///db?host=h&port=1&user=u", "exact": True}
     assert store.index_url("postgresql:///db?user=u&host=h&port=1", {}) == want
+
+
+@pytest.mark.parametrize(
+    ("url", "environ"),
+    [("postgresql://u@h:1/db", {"PGOPTIONS": "-c search_path=lanes"}), ("postgresql://u@h:1/db?options=-csearch_path%3Dlanes", {})],
+)
+def test_an_index_written_with_options_is_not_opened_by_the_reader(url, environ):
+    """`options`・`PGOPTIONS` で読む先のスキーマを変えうる計画は、索引を読む側が同じスキーマを読めないので開かない（PR 5137 の r5-4）。"""
+    db = store.index_url(url, environ)
+    assert db == {"url": "postgresql://u@h:1/db", "exact": False, "schema_pinned": False}
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u@h:1/db", **environ}) is None
+    assert store.indexed_url(db, {"NDF_PROGRESS_DB": "postgresql://u@h:1/db"}) is None
 
 
 def test_index_url_is_the_same_whatever_the_order_of_the_query():

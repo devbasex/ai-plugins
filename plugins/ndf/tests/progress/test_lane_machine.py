@@ -198,6 +198,16 @@ def test_4044_a_broken_place_in_the_index_is_read_as_none(extra):
     assert got.plan_id == "plan:p" and (got.store_root is None or got.db is None)
 
 
+def test_an_index_whose_schema_is_not_pinned_keeps_the_mark_and_is_not_opened(monkeypatch):
+    """`PGOPTIONS` で読むスキーマを選ぶ計画の印は、索引を読み直しても残り、開かずに読めない計画にする（PR 5137 の r5-4）。"""
+    db = store.index_url("postgresql://u@h:1/db", {"PGOPTIONS": "-c search_path=lanes"})
+    _write_index("p", {"version": 2, "plan_id": "plan:p", "cwd": "/c", "plan": "q1", "store_root": "/x", "db": db})
+    (got,) = machine.indexed()
+    assert got.db == db
+    monkeypatch.setattr(store, "open_existing", lambda *a, **k: pytest.fail("開いた"))
+    assert machine.read_indexed(got, {"NDF_PROGRESS_DB": "postgresql://u@h:1/db"}) == machine.PlanLanes("/c:q1", readable=False)
+
+
 def test_4044_read_indexed_reads_the_db_of_the_index_without_git_or_the_env(other_repo, monkeypatch):
     """頼む側に NDF_PROGRESS_DB が無くても、別の DB を指していても、Git を起動せず索引の DB を読む。待ちの行も実行中に数える。"""
     path, repo, pid = other_repo
