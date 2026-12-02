@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "issues": [5119],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "再現のテストと、未マージのスプリントの PR を入れて版上げの PR を組む",
+      "files": [
+        "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/domains/release/units.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/src/ndf/domains/release/included_decide.py",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/tests/domains/release/test_release_assemble.py"
+      ],
+      "lines": 450,
+      "criteria": ["5119:1", "5119:2", "5119:6"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "上げる変化が無いまとめで、まとめの PR を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/release/names_decide.py",
+        "plugins/ndf/src/ndf/domains/release/included_decide.py",
+        "plugins/ndf/src/ndf/domains/release/gather.py",
+        "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/tests/domains/release/test_release_names.py",
+        "plugins/ndf/tests/domains/release/test_release_materials.py",
+        "plugins/ndf/tests/domains/release/test_release_assemble.py"
+      ],
+      "lines": 380,
+      "criteria": ["5119:3", "5119:4"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "CD の workflow に入力 prs・dispatch を足す",
+      "files": [
+        ".github/workflows/release-cd.yml",
+        ".github/workflows/ndf-release-reusable.yml",
+        "plugins/ndf/skills/release/assets/workflows/ndf-release.yml",
+        "plugins/ndf/tests/domains/release/test_release_cd.py",
+        "plugins/ndf/skills/release/references/release-workflow.md"
+      ],
+      "lines": 130,
+      "criteria": ["5119:8"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T4",
+      "title": "レーンのリクエストに HEAD を保存し、returned で出し直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/release.py",
+        "plugins/ndf/tests/progress/gate/test_gate_release.py"
+      ],
+      "lines": 220,
+      "criteria": ["5119:5"],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "耐久ワークフローが PR と HEAD を渡して組み立てを起動する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py",
+        "plugins/ndf/tests/progress/test_plan_release_assemble.py",
+        "plugins/ndf/tests/progress/test_plan_release_ports.py",
+        "plugins/ndf/skills/development-workflow/references/parallel.md"
+      ],
+      "lines": 480,
+      "criteria": ["5119:1", "5119:9"],
+      "after": ["T2", "T4"]
+    },
+    {
+      "id": "T6",
+      "title": "質問の間とマージの前の HEAD の照合と、リクエストごとの結果の記録",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/tests/progress/test_plan_release_settle.py",
+        "plugins/ndf/tests/progress/test_plan_release_ports.py",
+        "plugins/ndf/tests/progress/test_plan_run_release.py"
+      ],
+      "lines": 400,
+      "criteria": ["5119:5", "5119:6", "5119:7", "5119:10"],
+      "after": ["T5"]
+    },
+    {
+      "id": "T7",
+      "title": "承認の後のマージの打ち直しと、人へ戻すときの止まりの中身",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py",
+        "plugins/ndf/tests/progress/test_plan_release_settle.py",
+        "plugins/ndf/tests/progress/test_plan_release_ports.py"
+      ],
+      "lines": 420,
+      "criteria": ["5119:8"],
+      "after": ["T6", "T3"]
+    }
+  ],
+  "units": [
+    {"name": "組み立てにスプリントの PR を入れる", "tasks": ["T1"], "after": []},
+    {"name": "まとめの PR", "tasks": ["T2"], "after": [
+      {"unit": "組み立てにスプリントの PR を入れる", "reason": "同じ assemble.py・cli.py を触り、まとめの PR は T1 が入れたスプリントの PR の上に作る"}
+    ]},
+    {"name": "CD の workflow の入力", "tasks": ["T3"], "after": [
+      {"unit": "組み立てにスプリントの PR を入れる", "reason": "workflow が渡す release-steps assemble --prs を T1 が作る"}
+    ]},
+    {"name": "レーンのリクエストの HEAD", "tasks": ["T4"], "after": []},
+    {"name": "耐久ワークフローの起動", "tasks": ["T5"], "after": [
+      {"unit": "まとめの PR", "reason": "open_bump がまとめの PR のブランチを names_decide の関数で読む"},
+      {"unit": "レーンのリクエストの HEAD", "reason": "起動の前の照合がリクエストの heads を読む"}
+    ]},
+    {"name": "承認の後の照合と記録", "tasks": ["T6"], "after": [
+      {"unit": "耐久ワークフローの起動", "reason": "同じ release_assemble.py・release_ports.py を触り、世代の開始の記録の prs と Bundle を読む"}
+    ]},
+    {"name": "マージの打ち直し", "tasks": ["T7"], "after": [
+      {"unit": "承認の後の照合と記録", "reason": "同じ next_settle・_settle_seen を触り、打ち直しの前に I6 の照合を使う"},
+      {"unit": "CD の workflow の入力", "reason": "実行の結び付けが release-cd.yml の入力 dispatch と実行の名前を使う"}
+    ]}
+  ]
+}
