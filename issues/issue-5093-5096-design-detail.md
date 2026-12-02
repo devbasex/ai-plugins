@@ -7,6 +7,8 @@ relay は AI の対話 CLI を子プロセスとして動かし、会話の区�
 
 ## 地図
 
+`session_unbound` は、会話 ID が未登録・欠落・競合のときに再開を拒否する理由を表す。例外の型名ではなく、内部の拒否理由である。CLI は既存の結果区分と理由の表示へ変換する。
+
 この文書は、この設計で実装する変更を書く。地図の種類が「新設」の行はこれから作るもの、「変更」の行は今あるファイルを直すものである。
 
 依存の向きは次の 2 本にする。
@@ -18,7 +20,7 @@ Claude adaptor は既存の認証・観測・更新を再利用する。この�
 
 | パス | 種類 | 単位 | クラス・モジュール | 責務 | 変更する関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / LaunchSpec / Observation | 契約と不変の値 | parse / prepare / observe / resume / event / child |
+| `plugins/ndf/src/ndf/domains/relay/runtime.py` | 新設 | 起動 | RelayRuntime / StartRequest / ResumeRequest / LaunchContext / LaunchSpec / ParsedArgs / Observation / RuntimeEvent / Capability | 契約と不変の値 | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/adapters/relay_runtime_registry.py` | 新設 | 起動 | resolve | adaptor登録表 | resolve(runtime) |
 | `plugins/ndf/src/ndf/adapters/relay_claude.py` | 新設 | 起動 | ClaudeRelay | Claude固有の既存処理を包む | parse / prepare / observe / resume / event / child |
 | `plugins/ndf/src/ndf/adapters/relay_codex.py` | 新設 | 起動 | CodexRelay | Codex引数とローカル起動 | parse / prepare / observe / resume / event / child |
@@ -45,6 +47,13 @@ Claude adaptor は既存の認証・観測・更新を再利用する。この�
 継続入力は、会話が next.json に残す「次に行う指示」である。引継ぎは、その指示を新しい会話へ渡す操作で、同じ会話を開き直す再開とは区別する。
 relay-busy は、子の背景作業を記録する既存の hook guard である。入れ子の起動は、管理対象の CLI がさらに別の CLI を起動することを指す。
 これから追加する値や処理はこの文書の実装案であり、現状の定義はソースと地図の種類で見分ける。以降の関数の表は、この設計で実装する内容を書く。
+
+型の定義先は `domains/relay/runtime.py` とする。地図の同ファイル行に挙げた型はすべてここで定義する。
+`SessionBinding` だけは `domains/relay/runtime_sessions.py` に定義する。
+次の関数表の parse/prepare/resume/observe/event/child は、runtime.py の Protocol にシグネチャを置く。
+実装は `adapters/relay_claude.py::ClaudeRelay` と `adapters/relay_codex.py::CodexRelay` に置く。
+resolve は地図の `adapters/relay_runtime_registry.py`、共通の起動関数は地図に名前を挙げた各モジュールに置く。
+`RuntimeError` は Python 標準の例外である。独自の同名型を作らない。
 
 ## 起動と runtime の契約
 
@@ -170,3 +179,19 @@ spawn失敗時は未消費のまま失敗を記録して再試行可能にし、
 新しい秘密読取処理は作らず、認証をCLIへ任せる。
 単体テストでは遅延・重複・同cwdの二レーン・入れ子・背景不明・古いStop・終了後binding保持を固定する。
 認証付きtmux試験では2会話を作り、停止後の明示restartが同じ会話に戻ることを確認する。
+
+## 合否を判断する具体例
+
+要求仕様の条件を追加・変更せず、検証する入出力と判定方法を示す。
+
+| 要求条件 | 入力・観測 | 合格の判定 |
+| --- | --- | --- |
+| #5093:2 | profile名、モデル名、空白と改行を含むプロンプトを渡し、注入したspawnでargvを取得 | profileは -p/--profile の値、モデルは -m/--model の値、プロンプトは1引数で値を保持。Claudeの --session-id をCodexに加えない |
+| #5093:4 | 擬似端末の入力とサイズを変更し、子が0と7で終了する例、実行ファイルが無い例 | 子へ同じ入力とサイズが届く。0と7を保持し、起動不能は127と標準エラーの理由で区別。親の端末状態を復元 |
+| #5093:5 | Codexから非対応の自動更新・アカウント切替・キャッシュ起床を要求 | 操作を実行せずunsupportedと理由を返す。Claude認証・使用率のspyは0回 |
+| #5093:6 | 別モジュールで定義した偽adaptorを登録表へ追加しrun/spawn/ls/stopを呼ぶ | 共通制御のソース変更なしで偽adaptorへ処理が届き、一覧のruntimeと終了コードが一致 |
+| #5093:8 | 実CLIの2つのtmuxレーンで入力、応答、ls、stopを実施 | 応答が見え、一覧のレーンとruntimeが一致し、指定したレーンだけが停止。版・実施結果を記録 |
+| #5096:2・3 | runtime/起動ID/直接子PIDが異なる開始イベント、同じイベントの再送、同一起動の別会話 | 別の起動のbindingを変えない。同じイベントは同じ結果。同一起動の別会話は競合として拒否し最初の対応を維持 |
+| #5096:5 | 同じruntime/会話ID/起動ID/継続入力ハッシュの要求を2回渡す | 新規の引継ぎ起動は1回。同会話のresumeと引継ぎ先の新会話を別のkindで記録 |
+| #5096:6 | 応答中、背景作業あり、未知、完了かつ背景0の観測を順に与える | 先の3状態では自動切替しない。最後だけ切替できる。明示stopの後は子の終了確認が再開に先行 |
+| #5096:9 | 同じcwdの2レーンで別々の実会話を登録してrestart | それぞれの再開後IDがそのレーンの元IDと同じで、もう一方のIDに変わらない |
