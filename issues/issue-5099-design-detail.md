@@ -88,7 +88,22 @@ plugins/ndf/
   - 副作用: 規則の一覧・`workflows` の規則が指す定義・Actions のアプリの ID を読む（これまでと同じ）
 - `expire_entry`
   - 事前条件: `approval` は呼び手が今の有効な承認として持つ回答の ID。型 `Expiry` は `dequeue: str`（`github_merge` の定数の値）と `stale: bool`（`approval_stale` にしてよいか）を持つ
-  - 事後条件: PR がキューに無ければ外さず `not_queued` を返す。ある場合は、外す前に項目の追加時刻に結び付いた承認（`merge_approval.entry_binding`）を読む。結び付いた承認が `approval` と違う（新しい承認で投入された項目）なら、外さず `superseded` を返す。`entry_at` が渡されたとき（`await_queue` の監視経路。監視を始めた項目を指す）は、今の項目の追加時刻が `entry_at` と同じと確かめられた場合に限り外し、違うときは外さず `entry_changed` を返す（別の承認で入れ直された項目を、古い実行が外さないため）。追加時刻を読めても結び付けが無く、どの承認の NDF の追加の記録とも突き合わせできない項目（利用者が GitHub から入れた項目）は、自動で片付けるのは NDF が作ったものだけなので外さず `superseded` を返す（コメントを読めない待ちの期限は、呼び手が NDF の投入と確かめた監視中の項目に限って外す）。`entry_at` が無いとき、NDF の投入と確かめた結び付けの無い項目、または結び付いた承認が同じなら `merge_approval.dequeue_recorded` で外し、その結果を返す。`stale` は `removed`・`not_queued`・`superseded` のとき真で、それ以外（`failed`・`entry_changed`・`merged`）は偽
+  - 事後条件: NDF がキューへ入れたと確かめられる項目だけを外す。自動で片付けるのは NDF が作ったものだけだからである。呼び手は外す前に、今のキューの項目の追加時刻を GitHub から読んで渡す（`await_queue` の監視経路は、監視を始めた項目の追加時刻を渡す）。項目と承認の結び付け（`merge_approval.entry_binding`）は、この追加時刻で引く。結果は上から順に次のとおり決める。
+
+    | 今の項目の状態 | 結果 | 外すか |
+    | --- | --- | --- |
+    | PR がキューに無い | `not_queued` | 外さない |
+    | 追加時刻を読めなかった（照会の失敗、GitHub が追加時刻を返さない） | `failed` | 外さない。結び付けを引けないため |
+    | 結び付いた承認が `approval` と違い、その承認が今も有効（新しい承認で投入された項目） | `superseded` | 外さない |
+    | 結び付けの記録が無い（利用者が GitHub から入れた項目か、NDF が入れた後に結び付けを書く前に止まった項目） | `origin_unknown` | 外さない。投入元を確かめられないため |
+    | 監視を始めた項目と、今の項目の追加時刻が違う | `entry_changed` | 外さない。別の承認で入れ直された項目を、古い実行が外さないため |
+    | 上のどれでもない（`approval` か失効した承認に結び付いた項目） | `merge_approval.dequeue_recorded` の結果 | 外す |
+
+    この設計では、次の 2 つの場合だけ、結び付けの記録が無い項目も外す。
+    - コメントを読めないまま待ちの期限が来た場合で、監視してきた項目を NDF が入れたと確かめ済みのとき（この実行が入れたか、過去の追加の記録と突き合わせた）
+    - 承認に結び付かない旧来の経路（`--approval` の無い `ndf ci merge`）。この経路はこれまで結び付けを書かずにキューへ入れていた。承認の無い PR を本番へマージさせないため、これまでどおり外す。追加時刻を読めなかった場合も、項目を確かめずに外す
+
+    `stale` は `removed`・`not_queued`・`superseded` のとき真で、それ以外（`failed`・`origin_unknown`・`entry_changed`・`merged`）は偽である。`origin_unknown` で止まるときは `transient` にし、PR がキューに残っていて承認の取り直しを待たずにマージされ得ることと、キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す手順を返す
   - 副作用: 外す要求と、既存の意図・結果の記録
 - `bound_check`
   - 事後条件: PR がキューにあって承認が失効していたとき、`expire_entry` の `stale` が真なら `approval_stale`、偽なら `transient`

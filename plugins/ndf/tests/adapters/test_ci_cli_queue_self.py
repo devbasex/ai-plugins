@@ -635,3 +635,10 @@ def test_5099_an_unread_first_comment_list_does_not_claim_the_entry_was_taken_ou
     assert first["cause"]["kind"] == "transient" and "外した" not in first["cause"]["detail"] and first["cause"]["retry_after"] == 30.0
     after = ci_queue._unread_records(w, GitHubError("読めない"), ci_queue.Removed("理由、", "removed", "2026-12-02T01:00:00Z"))
     assert "自分の項目を外した" in after["cause"]["detail"] and after["outputs"]["dequeue"] == "removed"
+
+
+def test_5099_an_entry_that_cannot_be_identified_is_not_dequeued() -> None:
+    """承認に結び付いた経路で今の項目の追加時刻が分からなければ、結び付けを突き合わせできないので外す要求を送らずに `failed`。"""
+    hub = merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)})
+    got = ci_queue.release_hold(hub, hub.pulls_of[7], 1, ci_queue.Held(), "古いマージのコマンド")
+    assert got == github_merge.DEQUEUE_FAILED and hub.dequeued == [] and hub.pulls_of[7].queued

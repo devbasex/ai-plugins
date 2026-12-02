@@ -60,7 +60,7 @@ def expire_entry(
     """承認が失効した PR の項目を、結び付けを確かめて外し、外した結果を返す（失効を見つける 3 つの経路が共有する）。
 
     PR がキューに無ければ外さず `not_queued`。今の項目が今の有効な別の承認に結び付いていれば（新しい承認で投入された項目）外さず
-    `superseded`。`held.entry_at`（監視を始めた項目の追加時刻）があれば、今の項目の追加時刻が同じときだけ外し、違えば `entry_changed`。
+    `superseded`。結び付けの記録が無い項目は、投入元を確かめられないので外さず `origin_unknown`（`held.unbound_ok` なら外す）。`held.entry_at`（監視を始めた項目の追加時刻）があれば、今の項目の追加時刻が同じときだけ外し、違えば `entry_changed`。
     `held.oid` は今のマージ先の設定のバージョン。`stale` は、承認の取り直しへ進んでよい結果（外せた・キューに無い・別の承認の項目）の
     ときだけ真。`seen` は呼び手が読み済みのコメントの一覧（あれば読み直さない。無く、読み直せなければ外さずに `failed`）。"""
     return ci_queue.expiry_of(ci_queue.release_hold(hub, pull, approval, held, why, seen))
@@ -69,15 +69,18 @@ def expire_entry(
 def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Optional[Expiry]:
     """読んだ PR がマージキューに入っていれば、結び付けを確かめて外す（止まると返した後に、GitHub のキューがマージしないようにする）。
 
-    入っていなければ None。今の項目の追加時刻と設定のバージョンを読めれば渡し、読めなければ項目を確かめずに外す。"""
+    入っていなければ None。今の項目の追加時刻と設定のバージョンを読めれば渡す。承認に結び付かない旧来の経路（`--approval` が無い）は、
+    結び付けを書かずにキューへ入れるので、結び付けの無い項目も外し、今の項目を読めなければ確かめずに外す（承認の無い PR を本番へ
+    マージさせない）。承認に結び付いた経路で今の項目を読めなければ、突き合わせできないので外さない（`failed`）。"""
     if not pull.queued:
         return None
-    held = ci_queue.Held()
+    legacy = args.approval is None
+    held = ci_queue.Held(unbound_ok=legacy)
     try:
         now = release_config.read_pair_of(hub, pull)
-        held = ci_queue.Held(now.pull.enqueued_at, now.base.oid)
-    except (release_config.PairMoved, github_mod.GitHubError):
-        held = ci_queue.Held()
+        held = ci_queue.Held(now.pull.enqueued_at, now.base.oid, legacy)
+    except (release_config.PairMoved, github_mod.GitHubError):  # noqa: S110 ネットワーク: 読めなければ項目を特定しない値で決める
+        pass
     return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
 
 

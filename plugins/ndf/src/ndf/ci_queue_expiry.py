@@ -7,10 +7,7 @@ from typing import NamedTuple, Optional
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, GitHub, GitHubError, Pull, Viewer
-from ndf.ci_queue_earlier import RETRY
-from ndf.contracts import limits
 from ndf.core import merge_approval
-from ndf.domains.release.dispatch_decide import epoch_of
 
 MERGER = "ndf_ci_merge"
 # 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
@@ -27,54 +24,37 @@ def _valid_now(
 
 class Held(NamedTuple):
     """外すかを決める今の値: キューの項目の追加時刻と、マージ先の設定の blob の oid（判定に使った照会か待ちの読み取りの値）。
-    `own` は、呼び手が `entry_at` の項目を NDF の投入と確かめ済みか（コメントを読めない待ちの期限で、監視してきた自分の項目を外すため）。"""
+
+    `unbound_ok` は、結び付けの記録が無い項目でも外してよいと呼び手が決めたか。真にするのは次の 2 つだけである。
+    コメントを読めない待ちの期限で、監視してきた項目を NDF の投入と確かめ済みのとき。承認に結び付かない旧来の経路
+    （`--approval` の無い `ndf ci merge`。結び付けを書かずにキューへ入れる）で、承認の無い PR を本番へマージさせないとき。"""
 
     entry_at: Optional[str] = None
     oid: Optional[str] = None
-    own: bool = False
-
-
-def enqueued_by_ndf(records: merge_approval.QueueRecords, approval: int, entry_at: str) -> bool:
-    """キューの項目（追加時刻 `entry_at`）が、承認 `approval` の過去の NDF の投入と突き合わせできるか（追加の記録が、追加時刻の直前の
-    結び付けを待つ上限の秒以内にある）。突き合わせできない項目（利用者が GitHub から入れたもの）は NDF が外す対象にしない。"""
-    at = epoch_of(entry_at)
-    if at is None:
-        return False
-    window = float(limits.value(RETRY, "binding_seconds"))
-    taken = [
-        t for t in (epoch_of(e.entry_at) for e in records.entries if e.approval == approval and e.entry_at != entry_at) if t is not None
-    ]
-    for e in merge_approval.valid_enqueues(records, approval):
-        posted = epoch_of(e.created_at)
-        # 追加の記録が、別の項目に使い済み（その記録の直後の窓に別の項目の結び付けがある）なら、この項目の投入元でない
-        if posted is not None and at - window <= posted <= at and not any(posted <= t <= posted + window for t in taken):
-            return True
-    return False
-
-
-def _placed_by_ndf(records: merge_approval.QueueRecords, entry_at: str) -> bool:
-    """結び付けの無い項目（追加時刻 `entry_at`）が、どれかの承認の NDF の追加の記録と突き合わせできるか（投入から結び付けまでの間に止まった項目）。"""
-    return any(enqueued_by_ndf(records, a, entry_at) for a in {e.approval for e in records.enqueues})
+    unbound_ok: bool = False
 
 
 def release_hold(hub: GitHub, pull: Pull, mine: int, now: Held, why: str, seen: Optional[Sequence[Authored]] = None) -> str:
     """古いコマンドで止まるときにキューから外す（設計の「古いコマンドで止まるときにキューから外す条件」）。`outputs.dequeue` の値。
 
-    今の項目（追加時刻 `entry_at`）が承認 `mine` と別の今の有効な承認に結び付いていれば外さずに `superseded`。追加時刻を読めても、
-    その項目が NDF の結び付けも追加の記録も持たない（利用者が GitHub から入れた項目。`now.own` で呼び手が確かめ済みなら除く）ときも、
-    自動で片付けるのは NDF が作ったものだけなので外さずに `superseded`。ほかは、確かめた項目にだけ外す（`dequeue_recorded`）。コメントの一覧は渡されなければ 1 回読み、読めなければ外す操作を送らず `failed`（除外未確認。
-    PR はキューに残っている）。応答の追加時刻が `now.entry_at` と違えば `entry_changed`（別の項目を外した可能性）。"""
+    外すのは、NDF が入れたと確かめられる項目だけである（自動で片付けるのは NDF が作ったものだけ）。結果は次のとおり。
+    - 今の項目（追加時刻 `now.entry_at`）が、承認 `mine` と別の今の有効な承認に結び付いている: 外さずに `superseded`
+    - 今の項目に結び付けの記録が無い: 投入元を確かめられないので外さずに `origin_unknown`（`now.unbound_ok` なら外す）
+    - 今の項目の追加時刻が分からない: 結び付けを突き合わせできないので外さずに `failed`（`now.unbound_ok` なら確かめずに外す）
+    - ほか: 確かめた項目にだけ外す（`dequeue_recorded`）。応答の追加時刻が `now.entry_at` と違えば `entry_changed`
+    コメントの一覧は渡されなければ 1 回読み、読めなければ外す操作を送らず `failed`（PR はキューに残っている）。"""
+    if now.entry_at is None and not now.unbound_ok:
+        return github_merge.DEQUEUE_FAILED
     viewer = hub.viewer()
     try:
         found = seen if seen is not None else hub.comments(pull.number)
     except GitHubError:
         return github_merge.DEQUEUE_FAILED
-    records = merge_approval.queue_records_of(found, viewer.account_id)
-    entry = merge_approval.entry_binding(records, now.entry_at)
+    entry = merge_approval.entry_binding(merge_approval.queue_records_of(found, viewer.account_id), now.entry_at)
     if entry is not None and entry.approval != mine and _valid_now(hub, found, viewer, pull, now.oid, entry):
         return github_merge.SUPERSEDED
-    if entry is None and now.entry_at is not None and not now.own and not _placed_by_ndf(records, now.entry_at):
-        return github_merge.SUPERSEDED
+    if entry is None and now.entry_at is not None and not now.unbound_ok:
+        return github_merge.ORIGIN_UNKNOWN
     return confirmed_removal(merge_approval.dequeue_recorded(hub, pull.number, mine, why, now.entry_at).dequeued, now.entry_at)
 
 
@@ -117,6 +97,13 @@ def expiry_stop(detail: str, found: Expiry) -> tuple[str, str]:
             "transient",
             detail
             + "。キューの項目が監視していたものから別の追加に入れ替わっている（別の項目を外した可能性がある）。キューの画面で PR の状態を確かめ、同じコマンドを打ち直す",
+        )
+    if found.dequeue == github_merge.ORIGIN_UNKNOWN:
+        return (
+            "transient",
+            detail
+            + "。キューの項目に NDF の結び付けの記録が無く、NDF が入れた項目か確かめられないので外していない。PR はキューに残っていて、"
+            "このままでは承認の取り直しを待たずにマージされ得る。キューの画面で PR を確かめ、外すなら GitHub で外してから同じコマンドを打ち直す",
         )
     if found.dequeue == github_merge.DEQUEUE_MERGED:
         return "transient", detail + "。外す前に PR がマージされた。マージの結果を確かめる"

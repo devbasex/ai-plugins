@@ -170,6 +170,8 @@ class Verified(NamedTuple):
 REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED = (
     "removed", "not_queued", "failed", "merged", "superseded", "entry_changed",
 )  # fmt: skip
+# 失効の後始末（`ci_queue_expiry.release_hold`）だけが返す値。キューの項目に NDF の結び付けの記録が無く、投入元を確かめられないので外さなかった
+ORIGIN_UNKNOWN = "origin_unknown"
 
 
 # 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
