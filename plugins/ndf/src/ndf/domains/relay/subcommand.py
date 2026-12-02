@@ -1,4 +1,4 @@
-"""中継が NDF のサブコマンドを打って結果 JSON を読む（`ndf plan pending`・`ndf lanes question`）。
+"""中継が NDF のサブコマンドを打って結果 JSON を読む（`ndf plan pending`・`ndf lanes question`・`ndf lanes seats`）。
 
 中継はステートマシンの DB を自分では開かず、サブコマンドの結果 JSON の最後の行だけを読む（同じ事実を 2 か所で集めない）。
 サブコマンドが無い・落ちた・読めないときは送出せず、読めなかった理由を返す。
@@ -25,12 +25,20 @@ class Called(NamedTuple):
     note: str
 
 
-def call(plugin_root: Path, args: list[str], timeout: float, runner: Any = subprocess.run, cwd: Optional[Path] = None) -> Called:
-    """`ndf <args>` を打ち、結果 JSON の最後の行を読む。"""
+def call(
+    plugin_root: Path,
+    args: list[str],
+    timeout: float,
+    runner: Any = subprocess.run,
+    cwd: Optional[Path] = None,
+    stdin: Optional[str] = None,
+) -> Called:
+    """`ndf <args>` を打ち、結果 JSON の最後の行を読む。`stdin` があれば標準入力へ渡す（None なら渡さない）。"""
     command = [str(identity.entrypoint(plugin_root)), *args]
     label = "サブコマンド " + " ".join(args[:2])
+    given = {} if stdin is None else {"input": stdin}
     try:
-        done = runner(command, capture_output=True, text=True, timeout=timeout, check=False, cwd=None if cwd is None else str(cwd))
+        done = runner(command, capture_output=True, text=True, timeout=timeout, check=False, cwd=None if cwd is None else str(cwd), **given)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Called(None, f"{label} を打てない: {exc}")
     last = last_json(done.stdout)

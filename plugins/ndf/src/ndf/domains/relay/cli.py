@@ -8,6 +8,8 @@
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
+                                                              # （spawn は --replace なしのとき、restart は常に、実行中の行を
+                                                              # 持つレーンの名前を ndf lanes seats で読んで held に載せる。#4044）
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
     ndf relay context resolve | record | calibrate | report   # 文脈の切り替えの 2 つの値・判定の記録・見込み・作業ごとの集計
     ndf relay cache report [--since <日時>]                   # 起床の記録の集計（#4068）
@@ -34,7 +36,7 @@ import termios
 import time
 import tty
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
@@ -54,6 +56,7 @@ from ndf.domains.relay import (
     pending,
     plugin_update,
     registry,
+    seats,
     session_env,
     signals,
     stop_signal,
@@ -252,10 +255,31 @@ def hub_context(environ: Mapping[str, str]) -> hub.Context:
     )
 
 
-def _outcome(got: hub.Outcome) -> int:
+def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
     if got.ok:
-        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items))
-    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items))
+        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items, warnings=list(warnings)))
+    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items, warnings=list(warnings)))
+
+
+def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], list[str]]:
+    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）と、結果に載せる警告を返す（#4044）。
+
+    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、ハブは動いている
+    ラッパーだけを数える（今の数え方）。読めなかった理由とバージョン 1 の索引の計画を数えていないことは警告にする。
+    """
+    try:
+        listed = hub.listing(ctx)
+    except registry.RegistryError as exc:
+        return None, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
+    got = seats.read(ctx.plugin_root, limits.seconds("relay.seats"), listed)
+    if got.names is None:
+        return None, [got.note]
+    warnings = []
+    if got.legacy is None:
+        warnings.append("サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）")
+    elif got.legacy:
+        warnings.append(f"バージョン 1 の索引の計画 {got.legacy} 件を数えていない（その計画の次の起動の許可で書き直される）")
+    return list(got.names), warnings
 
 
 def _hub(args: argparse.Namespace) -> int:
@@ -274,7 +298,13 @@ def _hub(args: argparse.Namespace) -> int:
         return _stop_all(ctx)
     else:
         req = {"kind": args.action, "name": args.name}
-    return _outcome(hub.submit(ctx, req))
+    warnings: list[str] = []
+    # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
+    if args.action == "restart" or args.action == "spawn" and not args.replace:
+        held, warnings = _lane_seats(ctx)
+        if held is not None:
+            req["held"] = held
+    return _outcome(hub.submit(ctx, req), warnings)
 
 
 def _cap(args: argparse.Namespace) -> int:
