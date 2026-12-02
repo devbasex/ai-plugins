@@ -176,8 +176,24 @@ def test_a_self_removal_already_used_by_a_later_enqueue_is_not_counted_again():
 def test_an_intent_with_another_reason_is_not_linked_to_the_self_removal():
     # 別の実行が待ち期限で同じ項目を外した: 外した記録はあるが、意図の理由が自己外しでない
     first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
-    comments = [_comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)]]
+    comments = [
+        _comment(b) for b in [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)]
+    ]
     comments.append(_comment(ma.render_intent(AT_A, APPROVAL, "待ち期限")))
     comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
 
     assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_REQUEUE
+
+
+def test_a_successful_intent_is_linked_even_when_a_later_run_wrote_its_removal_record_after_it():
+    # 二つの実行が同じ項目の外した記録を書き、先の実行の意図（removed）が後の外した記録より前にある
+    first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
+    bodies = [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)]
+    comments = [_comment(b) for b in bodies]
+    comments.append(_comment(ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)))
+    comments.append(_comment(ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)))
+    comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
+    comments.append(_comment(ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)))
+    comments.append(_comment(ma.render_result(comments[-1].comment_id, "not_queued", None)))
+
+    assert ma.enqueue_kind(ma.queue_records_of(comments, WRITER), APPROVAL, None) == ma.KIND_AFTER_EARLIER

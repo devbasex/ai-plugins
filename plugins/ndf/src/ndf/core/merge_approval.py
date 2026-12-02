@@ -747,7 +747,10 @@ def _queue_result(c: Authored) -> Optional[QueueResult]:
 
 def _queue_intent(c: Authored) -> Optional[QueueIntent]:
     at, basis = _line(c.body, CHECKED_LINE), _int_line(c.body, BASIS_LINE)
-    return QueueIntent(c.comment_id, None if at in (None, UNCHECKED) else at, basis, _line(c.body, WHY_LINE) or "") if basis is not None else None
+    why = _line(c.body, WHY_LINE)
+    return (
+        QueueIntent(c.comment_id, None if at in (None, UNCHECKED) else at, basis, "" if why is None else why) if basis is not None else None
+    )
 
 
 # 記録のマーカー → (`QueueRecords` の欄, 読む関数)。前から順に当てる（`dequeue-result` は `dequeue` を含むので結果が先）
@@ -818,15 +821,16 @@ def _latest_entry_at(records: QueueRecords, approval: int) -> Optional[str]:
 def _self_removal(records: QueueRecords, approval: int, entry_at: str) -> Optional[QueueRemoval]:
     """追加時刻 `entry_at` の項目を `earlier-entry` で自分が外したと記録から確かめられるとき、その外した記録。
 
-    外した記録（最新が `earlier-entry`）の後に、同じ追加時刻を確かめ理由が `earlier-entry` の意図があり、その意図の `removed` の
+    `earlier-entry` の最も古い外した記録の後に、同じ追加時刻を確かめ理由が `earlier-entry` の意図があり、その意図の `removed` の
     結果がそろうこと。別の実行が同じ項目を別の理由（待ち期限など）で外した結果は結び付けない。"""
-    removals = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at]
+    removals = [r for r in records.removals if r.approval == approval and r.entry_at == entry_at and r.reason == REMOVED_EARLIER]
     if not removals:
         return None
-    removal = max(removals, key=lambda r: r.comment_id)
-    if removal.reason != REMOVED_EARLIER:
-        return None
-    intents = {i.comment_id for i in records.intents if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id}
+    # 同じ項目の除外を二つの実行が記録したとき、先の実行の意図が後の外した記録より前でも成功の証拠として残すため、最も古い記録を基準にする
+    removal = min(removals, key=lambda r: r.comment_id)
+    intents = {
+        i.comment_id for i in records.intents if i.entry_at == entry_at and i.why == REMOVED_EARLIER and i.comment_id > removal.comment_id
+    }
     done = any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
     return removal if done else None
 
