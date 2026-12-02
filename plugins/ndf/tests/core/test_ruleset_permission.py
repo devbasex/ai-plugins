@@ -39,8 +39,8 @@ def _given(shown_hash, scope=REPO_SCOPE, change="c1", route="chat", **kw):
 
 
 def _original(shown_hash, change="c1", scope=REPO_SCOPE, by="alice"):
-    """会話の回答の原文。承認の文の前後に、承認者の別の言葉が付いている。"""
-    return f"確認しました。\n{rp.approval_statement(shown_hash, change, scope, by)}\nよろしくお願いします。"
+    """会話の回答の原文。承認の文だけを、前後の空白と改行の折り返しを付けて返したもの。"""
+    return "  " + rp.approval_statement(shown_hash, change, scope, by).replace(" ", "\n", 1) + "\n"
 
 
 def _evidence_ok(url, by, shown_hash, change, scope, answer):
@@ -164,7 +164,9 @@ def test_change_id_of_org_ruleset_ignores_target_repo():
 
 
 def test_presentation_roundtrip():
-    shown = _shown(ORG_SCOPE)._replace(workflow_repo="acme/ci", workflow_path="x/ndf-release-queue-check.yml", workflow_sha="abc")
+    shown = _shown(ORG_SCOPE)._replace(
+        disclose_pin=True, workflow_repo="acme/ci", workflow_path="x/ndf-release-queue-check.yml", workflow_sha="abc"
+    )
     body = rp.render_presentation(shown)
     rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
     assert rec is not None
@@ -361,7 +363,6 @@ def test_chat_posts_only_the_approval_excerpt_and_hash_of_the_original():
     assert rec is not None
     assert rec.lossless("回答の抜粋") == rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "\n" + ANSWERED_AT
     assert rec.fields["原文のハッシュ"] == hashlib.sha256(_original(H).encode()).hexdigest()
-    assert "確認しました" not in body
     assert "回答の原文" not in body
     longer = body.replace("\\n" + ANSWERED_AT, "\\n" + ANSWERED_AT + "\\n機密の相談内容")
     assert longer != body and _trusted([_comment(longer)], H, "c1", REPO_SCOPE, _admins("alice")) is None
@@ -444,7 +445,7 @@ def test_record_scope_skips_non_ascii_digit_ruleset_id():
 
 
 def test_lossless_fields_restore_path_spaces():
-    shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s")
+    shown = _shown()._replace(workflow_repo="a/b", workflow_path="x  y/z.yml", workflow_sha="s", disclose_pin=True)
     rec = rp.parse_ruleset_record(rp.render_presentation(shown), rp.PRESENTATION_MARK)
     assert rec is not None and rec.lossless("固定先のパス") == "x  y/z.yml"
 
@@ -464,7 +465,7 @@ def test_markdown_syntax_in_values_is_shown_literally_and_read_back_unchanged(va
     shown = _shown(
         impact=value, base=value, added=[{"type": "x", "parameters": {"v": value}}], removed=[{"context": value, "integration_id": 1}]
     )
-    shown = shown._replace(kind="C", workflow_repo=value, workflow_path=value, workflow_sha=value)
+    shown = shown._replace(kind="C", workflow_repo=value, workflow_path=value, workflow_sha=value, disclose_pin=True)
     body = rp.render_presentation(shown)
     rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
     assert rec is not None
@@ -475,7 +476,7 @@ def test_markdown_syntax_in_values_is_shown_literally_and_read_back_unchanged(va
     assert rec.data("足す規則") == [{"type": "x", "parameters": {"v": value}}]
     assert rec.data("外すチェック") == [{"context": value, "integration_id": 1}]
     plain = _shown(kind="C", removed=[{"context": "c", "integration_id": 1}])._replace(
-        workflow_repo="r", workflow_path="p", workflow_sha="s"
+        workflow_repo="r", workflow_path="p", workflow_sha="s", disclose_pin=True
     )
     assert len(body.splitlines()) == len(rp.render_presentation(plain).splitlines())  # 値の中の改行が行を増やさない
 
@@ -654,7 +655,7 @@ def test_chat_record_whose_time_line_is_not_the_written_format_is_not_trusted(se
 
 def test_chat_permission_hashes_the_original_it_was_given():
     """原文のハッシュは、渡した原文から作る。呼び手が別に計算した値を書くのではない（r9-1）。"""
-    original = "はい\n" + rp.approval_statement(H, "c1", REPO_SCOPE, "alice")
+    original = "\n" + rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "  "
     rec = rp.parse_ruleset_record(rp.render_permission(_given(H, original=original)), rp.PERMISSION_MARK)
     assert rec is not None and rec.fields["原文のハッシュ"] == hashlib.sha256(original.encode()).hexdigest()
     assert _trusted([_comment(rp.render_permission(_given(H, original=original)))], H, "c1", REPO_SCOPE, _admins("alice")) is not None
@@ -670,9 +671,36 @@ def test_chat_permission_hashes_the_original_it_was_given():
         _original(H, scope=ORG_SCOPE),  # 別の対象への回答
         _original(H, by="bob"),  # 別の人の承認の文
         _original("b" * 64) + "\n" + _original(H),  # 前の提示への承認が混ざっている
+        # 承認の文を引用して拒否した回答（r1-1・r3-3）
+        f"「{rp.approval_statement(H, 'c1', REPO_SCOPE, 'alice')}」とは書きません。許可しません",
+        # 承認の文の後に条件を付けた回答
+        rp.approval_statement(H, "c1", REPO_SCOPE, "alice") + "。ただし本番の適用は来週にしてください",
+        "はい。" + rp.approval_statement(H, "c1", REPO_SCOPE, "alice"),  # 前に別の文がある
     ],
 )
 def test_chat_permission_refuses_an_original_without_the_current_approval(original):
     """会話の回答の原文に、今の提示への承認の文が無ければ記録を作らない。前の提示への回答をうっかり渡しても許可にならない（r9-1）。"""
     with pytest.raises(ValueError):
         rp.render_permission(_given(H, original=original))
+
+
+def test_chat_permission_accepts_only_the_approval_statement_up_to_whitespace():
+    """承認の文だけの回答は、空白（改行を含む）の違いを除いて一致すれば許可になる（r1-1・r3-3）。"""
+    statement = rp.approval_statement(H, "c1", REPO_SCOPE, "alice")
+    for original in (statement, f"\n{statement}\n", statement.replace(" ", "\n  ")):
+        rec = rp.parse_ruleset_record(rp.render_permission(_given(H, original=original)), rp.PERMISSION_MARK)
+        assert rec is not None and rec.lossless("回答の抜粋").split("\n")[0] == statement
+
+
+@pytest.mark.parametrize("disclose", [True, False])
+def test_pinned_workflow_is_shown_only_when_disclosed(disclose):
+    """固定先の完全名・パス・SHA は、呼び手が公開してよいと判定したとき（公開・書き先と同じ）だけ載せる。伏せたときは名前のハッシュも
+    載せず、伏せたことだけを書く（固定先を含む更新の全体は変更の識別子が縛る。r1-5・r5-1）。"""
+    name, path, sha = "acme/secret-ci", "x/ndf-release-queue-check.yml", "f" * 40
+    shown = _shown(ORG_SCOPE)._replace(kind="B", workflow_repo=name, workflow_path=path, workflow_sha=sha, disclose_pin=disclose)
+    body = rp.render_presentation(shown)
+    assert all((secret in body) is disclose for secret in (name, path, sha))
+    assert rp.ruleset_digest(name) not in body and rp.ruleset_digest(name.lower()) not in body
+    rec = rp.parse_ruleset_record(body, rp.PRESENTATION_MARK)
+    assert rec is not None and rp.pin_repo_hidden(rec.lossless(rp.PIN_REPO)) is not disclose
+    assert bool(rec.raw(rp.PIN_PATH)) is disclose and bool(rec.raw(rp.PIN_SHA)) is disclose

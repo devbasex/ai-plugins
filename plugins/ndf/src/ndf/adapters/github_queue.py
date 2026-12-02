@@ -153,19 +153,40 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
     """規則の `workflows` の 1 件が指すリポジトリ（ID）の、SHA `sha` の `path` のファイルの本文。読めなければ None。"""
     try:
         repo = hub.rest("GET", f"/repositories/{int(repository_id)}")
-        name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
-        if not name:
-            return None
-        got = hub.rest("GET", f"/repos/{name}/contents/{quote(path)}", params={"ref": sha})
     except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ照らせない構成として呼び手が止める
+        return None
+    name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
+    return repo_file_text(hub, name, path, sha) if name else None
+
+
+def repo_file_text(hub: GitHub, repo: str, path: str, ref: Optional[str] = None) -> Optional[str]:
+    """リポジトリ `repo` の `path` のファイルの本文（`ref` があればその ref のもの、無ければ既定ブランチのもの）。無い・読めなければ None。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": ref} if ref is not None else None)
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ無いものとして呼び手が止める
         return None
     content = got.get("content") if isinstance(got, dict) else None
     if not isinstance(content, str):
         return None
     try:
         return base64.b64decode(content).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない本文は照らせない構成として呼び手が止める
+    except (ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない本文は無いものとして呼び手が止める
         return None
+
+
+def repo_listing(hub: GitHub, repo: str, path: str) -> list[str]:
+    """リポジトリ `repo` の既定ブランチのディレクトリ `path` にあるファイルのパス。ディレクトリが無ければ空（404）。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}")
+    except GitHubError as exc:
+        if exc.status == 404:
+            return []
+        raise
+    return (
+        [f["path"] for f in got if isinstance(f, dict) and f.get("type") == "file" and isinstance(f.get("path"), str)]
+        if isinstance(got, list)
+        else []
+    )
 
 
 # 変更ファイルの全体の上限（GitHub の仕様の値。1 ページの件数は `PER_PAGE`）

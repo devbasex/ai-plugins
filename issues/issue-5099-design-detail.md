@@ -64,7 +64,7 @@ plugins/ndf/
 | `src/ndf/core/merge_approval.py` | 変更 | 追加の記録に種類を持たせ、外した記録を足す | （既存のまま） | モジュール | 新設: `render_removal`・`removal_total`・`enqueue_kind`・`counted_enqueues`。変更: `render_enqueue`・`_record_of`・`QueueEnqueue`・`QueueRecords` |
 | `src/ndf/ci_queue.py` | 変更 | NDF だけで照らす経路でキューへ入れて出し、マージ後に照合する | `merge_approval`・`github_queue`（`ci_plan` から読まれる側で、`ci_plan` は読まない） | `Waiting` | 新設: `merge_self`・`earlier_entries`・`_wait_clear`・`_enqueue_self`・`_after_check`・`_self_dequeue`・`_merged_result`・`config_drift`・`revoked_before`・`_pending_again`。変更: `merge_bound`・`await_queue`・`_Enqueuer`・`requeue_check`・`Waiting` |
 | `src/ndf/core/ruleset_permission.py` | 新設 | ルールセット変更の許可の記録の書式・識別子・信用の判定 | 標準ライブラリだけ | モジュール | `ruleset_digest`・`change_id`・`rules_hash`・`render_presentation`・`render_permission`・`render_ruleset_intent`・`render_applied`・`parse_ruleset_record`・`trusted_permission`・`trusted_record` |
-| `src/ndf/adapters/github_rules.py` | 変更 | ルールセットの読み書きと、コメントの編集情報・書き手の権限を読む | `ruleset_permission`・`github`（`hub` を引数で受ける） | モジュール | 新設: `ruleset_path`・`read_ruleset`・`find_rulesets`・`ruleset_reach`・`put_ruleset`・`with_rules`・`comment_edits`・`is_admin`・`workflow_reach` |
+| `src/ndf/adapters/github_rules.py` | 変更 | ルールセットの読み書きと、コメントの編集情報・書き手の権限を読む | `ruleset_permission`・`github`（`hub` を引数で受ける） | モジュール | 新設: `ruleset_path`・`read_ruleset`・`find_rulesets`・`ruleset_reach`・`put_ruleset`・`with_rules`・`comments_since`・`comment_edits_of`・`is_admin`・`workflow_reach` |
 | `src/ndf/ci_setup.py` | 新設 | `ndf ci queue-setup` の読み取り・提示・回答・適用 | `ruleset_permission`・`github_rules`・`merge_method`・`github_queue` | モジュール | `add_queue_setup`・`queue_setup`・`resolve_target`・`survey`・`change_a`・`change_b`・`b_unmet`・`present`・`answer`・`apply`・`_resume`・`_save_before` |
 | `src/ndf/ci_cli.py` | 変更 | サブコマンドを登録する。失効の経路を `expire_entry` へ寄せ、マージ済みの入口から照合へ進め、経路を `Waiting` へ渡す | `ci_setup`・`ci_plan`・`ci_queue` | モジュール | 変更: `_parser`・`_before_reading`・`_numbered_target`・`_send_merge`・`_queue_merge`。削除: `_dequeue_queued` |
 
@@ -420,7 +420,7 @@ plugins/ndf/
 | `approval_statement` | `core/ruleset_permission.py` | 新設 | `(shown_hash: str, change: str, scope: Scope, by: str) -> str` | 会話での許可に必要な承認の文（1 行）。承認者・提示のハッシュ・識別子・対象を含む。AI は提示の後にこの文を承認者へ示し、承認者が返した文を回答の抜粋にする |
 | `before_disclosable` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, repo_private: Optional[bool]) -> bool` | 変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリへ書くときだけ真。組織のルールセット・公開・不明は偽 |
 | `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・適用範囲のハッシュ・足す規則・外すチェック・影響・固定先）を組む。外部から得た値（対象の名前・本番ブランチ・影響・固定先・規則）は、コードスパンに入れた JSON（`` `"…"` ``）で書き、Markdown として解釈させない。変更 C は外すチェックの名前と発行元を `外すチェック` に書く（C 以外は空、C は空にできない）。提示のハッシュは本文のハッシュなので、外すチェックと適用範囲のハッシュが許可に入る |
-| `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`）を組む。`chat` は、承認の文と日時（解析して秒までの時差付き ISO 8601 で書く。日時でない・時差の無い値は `ValueError`）の 2 行だけを `回答の抜粋` に載せ、回答の全文は載せずに SHA-256 を `原文のハッシュ` に書く（全文は呼び手がアクセスを制限した保存先に置く）。`Given.original` に会話の回答の原文を渡し、原文に今の提示への承認の文（`approval_statement`）が無い・別の提示や識別子・対象・承認者への承認の文が混ざっていれば `ValueError` で記録を作らない。原文のハッシュは、その原文（UTF-8）から作る（前の提示への回答をうっかり渡しても、新しい提示への許可として記録しない。r9-1）。`Given` の `quote` は `answered_at`・`original`（会話の回答の原文）に変えた |
+| `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`）を組む。`chat` は、承認の文と日時（解析して秒までの時差付き ISO 8601 で書く。日時でない・時差の無い値は `ValueError`）の 2 行だけを `回答の抜粋` に載せ、回答の全文は載せずに SHA-256 を `原文のハッシュ` に書く（全文は呼び手がアクセスを制限した保存先に置く）。`Given.original` に会話の回答の原文を渡す。原文の空白（改行の折り返しと連続する空白）を 1 つの空白にそろえ、前後の空白を除いた文が、今の提示への承認の文（`approval_statement`）と完全に一致するときだけ記録を作る。承認の文に否定・条件・前置きなど別の文言を添えた回答、承認の文を引用して拒否した回答、別の提示や識別子・対象・承認者への承認の文は、一致しないので `ValueError` で記録を作らない。部分一致で受けると、「〜を許可する、とは書かない」のような拒否も許可として記録してしまうからである。原文のハッシュは、その原文（UTF-8）から作る（前の提示への回答をうっかり渡しても、新しい提示への許可として記録しない。r9-1）。`Given` の `quote` は `answered_at`・`original`（会話の回答の原文）に変えた |
 | `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent, may_disclose: bool = False) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前のハッシュ・許可の URL）を組む。変更前の JSON の原文は、`may_disclose`（`before_disclosable` の結果）が真で、渡されたときだけ折りたたみで載せる。既定は載せず、原文は保存先（アクセスを制限したローカル）に残す |
 | `render_applied` | `core/ruleset_permission.py` | 新設 | `(applied: Applied) -> str` | 結果のコメント（対象・識別子・許可の URL・`route`・変更前の保存先・時刻・`source`）を組む |
 | `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | 本文の先頭にあるマーカーを確認し、各欄の値を `Record.fields` に格納する。先頭がマーカーでない・必須の欄が無いときは `None`。外部から得た値は `_code_span` 形式（コードスパンに入れた JSON）で記録するので、呼び手は `Record.lossless`（文字列）・`Record.data`（配列・オブジェクト）で元の値を取り出す（`fields` の値をそのままパスや規則として使わない）。対象の名前（`リポジトリ`・`組織`）も同じ形で、`record_scope` が戻す |
@@ -443,7 +443,7 @@ plugins/ndf/
 - `trusted_permission`
   - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手と、回答に書かれた承認者の 2 つのアカウントで判定する）
   - 確かめられない範囲: 承認の文を返したのが実際に人であること。コードは、承認の文の内容（承認者・提示のハッシュ・識別子・対象）と、書き手・承認者の権限、ゲートの証跡の呼び手による確認までを保証する
-  - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない。ゲートの回答は `created_at`（GraphQL の `createdAt`）があるものだけを数える。呼び手（`comment_edits`）は `createdAt` を要求して `created_at` に入れ、取得できなかったときは `None` にする
+  - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない。ゲートの回答は `created_at`（GraphQL の `createdAt`）があるものだけを数える。呼び手（`comment_edits_of`）は `createdAt` を要求して `created_at` に入れ、取得できなかったときは `None` にする
 
 ### 適用範囲の取得の方法と要求数
 
@@ -469,6 +469,55 @@ plugins/ndf/
 | 条件の字面だけをハッシュに入れ、ブランチを読まない | 0 | `~DEFAULT_BRANCH` は字面が変わらないまま既定ブランチの変更で適用先が変わり、利用者が見ていないブランチへ規則が及ぶ |
 | `~DEFAULT_BRANCH` だけを解決し、`~ALL`・パターンは字面のまま入れる | ブランチの一覧の分が 0 になる | 提示の後にパターンに当たるブランチが作られると、利用者が見ていないブランチへ規則が及んでも識別子が変わらない |
 | GraphQL で複数のリポジトリの `refs` をまとめて読む | リポジトリ数に比例しない（1 回の問い合わせに数リポジトリ） | リポジトリとブランチの 2 重のページ送りになり、読んでいる途中の判定が複雑になる。費用の差を測っていないので、まず REST で作り、対象のリポジトリが多い組織で要求数が問題になったときに測って切り替える |
+
+### 既存のコピーの確かめ（B5）の要求数
+
+B5 では、変更 B が当たるリポジトリごとに、`ndf-release-config` を発行するワークフローが既にあるかを確かめる。`.github/workflows` の一覧を読み、定義を一覧の順に読んで、見つけた時点で残りの定義は読まない。
+
+一覧が空だったリポジトリでは、リポジトリの根（`GET /repos/{owner}/{repo}/contents`）を 1 回だけ読み足す。GitHub は、ディレクトリが無いときも、Contents を読む権限が無いときも 404 を返すためである。根を読めればディレクトリが無いと判断し、読めなければ権限が無いとして変更 B を出さない。
+
+| 読むもの | 要求数 |
+| --- | --- |
+| `.github/workflows` の一覧 | 対象のリポジトリごとに 1 |
+| ワークフローの定義 | 対象のリポジトリごとに、`ndf-release-config` が見つかるまでに読んだ定義の数（見つからなければ定義の数） |
+| リポジトリの根 | 一覧が空だったリポジトリごとに 1 |
+
+採らなかった案:
+
+| 案 | 要求数 | 採らない理由 |
+| --- | --- | --- |
+| 一覧の 404 を「ディレクトリが無い」とみなし、根を読まない | 根の分が 0 になる | ワークフローを読む権限の無いリポジトリでも既存のコピーが無いと判断する。その結果、同じ名前のチェックと重なる変更 B を提示してしまう |
+| 一覧の代わりに、根のツリーを再帰で読む（`GET /repos/{owner}/{repo}/git/trees/{ref}?recursive=1`） | リポジトリごとに 1（一覧と根の 2 回が 1 回になる） | 応答にリポジトリの全ファイルが入るので、大きなリポジトリでは応答が重い。件数の上限を超えると途中で切れる（`truncated`）ため、別の読み方も併せて持つ必要がある |
+| 同じ調査で読んだ Contents の結果を使い回す | 0 | 同じ調査で Contents を読むのは、`--base` を省いたときに対象のリポジトリの `.ndf/project.json` を読む 1 回だけである。ほかのリポジトリには使い回せる結果が無い |
+
+### 提示の打ち直しの確かめの要求数
+
+この設計では、`--permit --present` を同じ入力で打ち直したときに、同じ提示を書き足さずに前の提示の URL を返す。前の提示は、書き込み先の PR か Issue のコメントを GitHub から読んで探す。探すのは、実行アカウントが書いた、編集されていない、同じ本文のコメントである。これは `--answer` が提示として受け付ける条件と同じなので、返した提示への回答が拒まれることは無い。
+
+読むのは、変更の対象のルールセットが最後に更新された時刻（ルールセットの `updated_at`）より後のコメントだけである。提示の本文には変更の識別子が入り、識別子はルールセットの今の規則から作る。そのため、同じ本文の提示は、ルールセットが今の規則になった後にしか書かれない。一覧は REST の `GET /repos/{owner}/{repo}/issues/{number}/comments` に `since` を付けて読み、時刻での絞り込みは GitHub が行う。こうすると、初めての提示でも PR か Issue の古い履歴は読まない。本文と書き手が同じコメントがあったときだけ、編集の有無を GraphQL で読む（REST のコメントは `lastEditedAt` を返さないため）。
+
+読む件数が `github.list-pages` のページ数を超えたときは、前の提示が無いとは言えない。この場合は提示を書かずに `github` で止まる（同じ提示を 2 つ書くのを避けるため）。ルールセットに `updated_at` が無いときは、時刻で絞らずに全部を読み、同じ上限で止まる。
+
+ルールセットを変えてから元の規則に戻した場合は、戻す前の提示がルールセットの更新より前になり、見つからない。この場合は提示をもう 1 つ書く。これは打ち直しではなく、ルールセットが途中で変わった後の新しい提示として扱う。
+
+回答（`--permit --answer`）は、提示が返した URL（`#issuecomment-<ID>` の付いた提示のコメントの URL）を `--on` に受け、そのコメントだけを直接読む。コメントの一覧はさかのぼらないので、上限を超える履歴の PR や Issue でも、提示が返した URL から許可を記録できる。許可の打ち直しの確かめは、提示の作成時刻より後のコメントだけを同じ方法で読む。`--on` に番号を渡したときは一覧を全部読み、上限を超えたら提示のコメントの URL を求めて止まる。
+
+要求数は次のとおりである。C' はルールセットの更新より後のコメント数、M は提示より後のコメント数で、一覧は 1 ページ 100 件で読む。
+
+| 場面 | REST の一覧 | GraphQL |
+| --- | --- | --- |
+| 初めての提示（前の提示が無い） | ⌈C'/100⌉（C' が 100 件未満なら 1） | 0 |
+| 提示の打ち直し（前の提示が見つかる） | ⌈C'/100⌉ | 1 |
+| 回答（提示のコメントの URL） | 提示のコメントの GET が 1、許可の打ち直しの確かめが ⌈M/100⌉ | 1（提示の編集の有無）。前の許可が見つかればさらに 1 |
+
+採らなかった案:
+
+| 案 | 要求数 | 採らない理由 |
+| --- | --- | --- |
+| 最新の 100 件だけを読む | 常に 1 | 提示の後にコメントが 100 件を超えて付くと、前の提示を見つけられずに同じ提示を書き足す |
+| 新しい側から 100 件ずつ、上限のページ数までさかのぼる | 初めての提示で min(P, ⌈C/100⌉)（P は上限のページ数、C は全コメント数） | 初めての提示で履歴の全部を読む。上限で打ち切ると、上限より古い提示を見落として同じ提示を書き足す。回答の側が古い順に全部を読むと、上限を超える履歴では提示が成功しても回答できない |
+| 書いた提示のコメントの ID を手元のファイルに覚え、打ち直しではそのコメントだけを読む | 覚えていれば 1。消えた・変わったときは、さらに一覧の分が増える | 別の作業場所や端末から打ち直すと記録が無く、見つけられない。記録が正本（GitHub のコメント）の外に増え、片付ける経路も要る |
+| コメントの検索（`GET /search/issues` の `in:comments`） | 1 | 返るのは Issue と PR で、コメントは特定できない。検索の索引は書いた直後に反映されないことがあり、直後の打ち直しで見落とす |
 
 ### 権限照会の回数（実測）
 
@@ -509,7 +558,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・条件が同じでも解決したブランチ（既定ブランチ）が違う・外すチェックが違うと別の値。読み終えて当たるブランチが無いリポジトリ（空の一覧）は受け、そのリポジトリに当たるブランチがあるときと別の値 | ブランチをまだ読んでいない（`None`）・`complete` が偽（読んでいる途中）なら `UnresolvedReach`・リポジトリのルールセットで適用先が対象のリポジトリ 1 件でない（別のリポジトリが混ざる・対象でない・同じリポジトリが 2 件）なら `UnresolvedReach` |
 | `render_presentation`・`parse_ruleset_record` | 変更 C の外すチェックと発行元が機械で読め、提示のハッシュに入る | Markdown の構文・改行・連続する空白・行の区切りの文字を含む値が、読み戻して同じ値になる | 変更 C 以外に外すチェックを書く・C で空にするとエラー |
-| `render_permission` | `chat` は原文に今の提示への承認の文があれば記録を作り、原文のハッシュは渡した原文から作る | 承認の文の前後に別の言葉や改行があっても通る | 原文が空・承認の文が無い・前の提示（違うハッシュ）や別の識別子・対象・承認者への承認の文を含むなら `ValueError` |
+| `render_permission` | `chat` は、空白をそろえた原文が今の提示への承認の文と完全に一致すれば記録を作り、原文のハッシュは渡した原文（そろえる前）から作る | 空白の違い（前後の空白・改行での折り返し・連続する空白）だけなら通る | 原文が空・承認の文が無い・承認の文に否定や条件や前置きなど別の文言を添えた回答・承認の文を引用して拒否した回答・前の提示（違うハッシュ）や別の識別子・対象・承認者への承認の文なら `ValueError` |
 | `render_ruleset_intent` | 原文を載せてよいと確かめた書き先で折りたたみに載る | 既定は載せない | 組織のルールセット・公開リポジトリ・公開範囲が不明なら `before_disclosable` が偽 |
 | `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・回答の抜粋に承認文と日時以外の内容が含まれるコメント・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |
 | `trusted_record` | 実行アカウントが書いた未編集の意図が通る | 許可の URL が違う意図は無いものとして扱う | 実行アカウント以外・編集済みは無いものとして扱う |
@@ -541,7 +590,8 @@ plugins/ndf/
 | `find_rulesets` | `github_rules.py` | 新設 | `(hub, repo: str, org: Optional[str], branch: str) -> list[dict]` | 本番ブランチに当たるルールセットを探す（対象が 1 つに決まらないとき `--ruleset` を求めるため） |
 | `ruleset_reach` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, ruleset: dict, repo_info: Optional[dict] = None) -> RulesetReach` | ルールセットの適用条件から、実際の適用範囲を読む。取得の方法と API の要求数は「適用範囲の取得の方法と要求数」のとおり。`repo_info` は、同じ段階で読み済みのリポジトリ情報（`GET /repos/{owner}/{repo}` の応答）で、渡されれば読み直さない。ページを読み切れない・一覧の取得に失敗したリポジトリは `None` にし、`complete` を偽にして返す |
 | `with_rules` | `github_rules.py` | 新設 | `(ruleset: dict, added: Sequence[dict]) -> dict` | 今のルールセットに、足す規則だけを加えた本体（同じ種類の規則は置き換え、ほかは変えない） |
-| `comment_edits` | `github_rules.py` | 新設 | `(hub: GitHub, number: int) -> list[CommentEdit]` | GraphQL で `lastEditedAt`・`includesCreatedEdit`・`createdAt` を含めてコメントを読む。`createdAt` は `CommentEdit.created_at` に入れる。`createdAt` が返らないコメントは `created_at` を `None` にして渡す（ゲートの回答としては数えられず、会話の回答の判定には影響しない） |
+| `comments_since` | `github_rules.py` | 新設 | `(hub: GitHub, number: int, since: str = "") -> list[dict]` | PR か Issue のコメントを REST の形で古い順に読む。`since` を渡せば、その時刻より後に作成か更新されたコメントだけを GitHub が返す。`github.list-pages` のページ数を超えたら `GitHubError`（呼び手は、見つからなかったとは扱わずに止まる）。要求数は「提示の打ち直しの確かめの要求数」のとおり |
+| `comment_edits_of` | `github_rules.py` | 新設 | `(hub: GitHub, comments: Sequence[dict]) -> list[dict]` | REST で読んだコメントの `node_id` で、GraphQL の `nodes` から `lastEditedAt`・`includesCreatedEdit`・`createdAt` を読む（100 件ごとに 1 回。空なら要求しない）。`createdAt` は `CommentEdit.created_at` に入れる。`createdAt` が返らないコメントは `created_at` を `None` にして渡す（ゲートの回答としては数えられず、会話の回答の判定には影響しない） |
 | `is_admin` | `github_rules.py` | 新設 | `(hub: GitHub, scope: Scope, login: str) -> bool` | リポジトリのルールセットは admin 権限（`GitHub.permission`）、組織のルールセットは `GET /orgs/{org}/memberships/{login}` の役割がオーナーか |
 | `workflow_reach` | `github_rules.py` | 新設 | `(hub: GitHub, repo: str) -> Reach` | 固定先の公開・非公開と、Actions の共有設定を読む（B4） |
 
@@ -550,7 +600,7 @@ plugins/ndf/
 | 型 | 項目 |
 | --- | --- |
 | `Target` | `repo`・`base`・`ruleset: Scope`・`org_scope: Optional[Scope]`・`workflow_repo`・`workflow_path`・`workflow_sha` |
-| `Change` | `id`・`kind: "A" or "B" or "C"`・`added: tuple[dict, ...]`・`removed: tuple[dict, ...]`（変更 C で外すチェックと発行元。A・B は空）・`scope: Scope`・`impact` |
+| `Change` | `id`・`kind: "A" or "B" or "C"`・`added: tuple[dict, ...]`・`removed: tuple[dict, ...]`（変更 C で外すチェックと発行元。A・B は空）・`scope: Scope`・`impact`・`shown: tuple[dict, ...]`（提示に載せる、今回足す差分）・`since: str`（対象のルールセットの `updated_at`。提示の打ち直しの確かめで読むコメントの起点） |
 | `Unmet` | `code: "B1"〜"B6" か条件 1〜3`・`reason`・`fix`・`blocked: bool` |
 | `Survey` | — |
 | `TemplateFacts` | 固定先のリポジトリ・パス・SHA・形が同じか・`NDF_TAG` が残っていないか・タグを解決できたか |
@@ -561,7 +611,7 @@ plugins/ndf/
   - 事後条件: 許可の記録があり、識別子が今のルールセットから再計算した値と同じときだけ書き込む。書き込み後に読み直し、足した規則以外が変わっていなければ結果のコメントを書き、`outputs.applied` を返す
   - 副作用: ローカルの `.ndf/queue-setup/<リポジトリまたは組織>/<ルールセット ID>/<識別子>-before.json`、意図・結果のコメント、ルールセットの更新（PUT）
 - `present`
-  - 事後条件: B の条件（B1〜B6）を確かめ、1 つでも欠ければ書かずに `precondition`。提示のコメントに、対象・固定先のリポジトリ・パス・SHA を機械で読める形で載せる
+  - 事後条件: B の条件（B1〜B6）を確かめ、1 つでも欠ければ書かずに `precondition`。提示のコメントに、対象・固定先のリポジトリ・パス・SHA を機械で読める形で載せる。足す規則の欄には今回足す差分だけを載せ、`workflows` の項目は固定先のリポジトリの ID（`repository_id`）を除いてパスと SHA だけにする。提示は公開のリポジトリにも書くので、資源の ID を置かない。固定先が公開か書き先と同じリポジトリのときは「固定先のリポジトリ」の欄に完全名を示す。そうでなければ固定先の名前・パス・SHA（名前のハッシュも）を載せず、伏せたことだけを書く。突き合わせは変更の識別子と提示のハッシュで行い、ID を含む更新の全体は変更の識別子が縛る
 
 ### 処理の手順
 
@@ -614,7 +664,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `read_ruleset`・`put_ruleset`・`find_rulesets` | `GitHub.rest`・`GitHub.branch_rules`・`rule_facts` の個別の GET | `grep -rn "/rulesets" src/ndf` | 読み取りは `rest` と `branch_rules` を使う。書き込み（PUT）と組織のパスは既存に無いので新設 |
 | `is_admin` | `GitHub.permission`・`trusts_strict` | `grep -n "def permission" adapters/github.py` | リポジトリのルールセットには `permission` を使う（`admin` を要求）。組織のオーナーの判定は新設 |
-| `comment_edits` | `GitHub.comments` | `grep -n "def comments" adapters/github.py` | 使えない。REST のコメントは `lastEditedAt` を返さない。GraphQL で読む |
+| `comments_since`・`comment_edits_of` | `GitHub.comments`・`GitHub.pages` | `grep -n "def comments\|def pages" adapters/github.py` | 一覧は `GitHub.pages` に `since` を渡して使う（`GitHub.comments` は絞り込みを受けない）。REST のコメントは `lastEditedAt` を返さないので、編集の情報は候補だけを GraphQL で読む |
 | `present`・`answer`・`apply` の書き込み | `Publisher.comment` | `grep -n "def comment" adapters/publish.py` | 使う（書く前の秘密の検査を通す）。`Publisher.comment` は検査の後に本文を伏せ字へ変えて投稿できるので、提示のハッシュを計算した本文と投稿された本文が一致することを契約にする。投稿の前に、伏せ字で本文が変わるなら `comment_unchanged`（`precondition`）で投稿を止め、内容を確認できる提示を作り直せるようにする。投稿後は、返ったコメントの本文のハッシュが提示のハッシュと同じことを確かめる |
 | `queue_setup` の経路選択 | `merge_method.queue_checkable`・`queue_workflow`・`template_shape`（`workflow_shape`） | `core/merge_method.py` を読んだ。`workflow_shape` はイベント名・ジョブ名・コマンド文字列と `if` の `merge_group` の有無だけを比べ、検査ステップの実行条件と失敗の伝播を判定しない | `queue_checkable` と `queue_workflow` は使う。B3 は `workflow_shape` に頼らず、固定先のコピーが許容するタグの置換を除いて配布テンプレートと同一かを比べる（`template_shape` を同一判定へ強める）。CHECKED 経路の判定（`queue_route`）は変えず、B3 だけを強める |
 
@@ -624,10 +674,10 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `queue_setup`（読み取り） | 足せる変更 A・B が別の識別子で出る。ai-plugins の形（リポジトリのルールセットだけ）で変更が 0 件・`blocked` だけ・`next` なしで完了する | 準備待ち（`pending`）のとき 0 件でも `next` に準備の手順を返す | 空の差分で `--permit`・`--apply` を打つと `precondition`（`nothing_to_change`）。許可・更新は作らない |
 | `survey`・`b_unmet` | B1〜B6 を全部満たすと B を出す | B1〜B6 を 1 つずつ欠く偽の GitHub で B の提示も適用も送られない。組織のルールセットの適用先のうち `--repo` 以外のリポジトリだけに、既存のコピー（B5）や承認済みの PR（B6、マージ先ごと）がある場合も B を出さない。`NDF_TAG` が残る・タグが解決できない。固定先が非公開で対象が公開 | 固定先にコピーが無い・形が違うとき B を出さず、置く PR の手順を `next` に返す。検査ステップの条件を変えた・失敗を握りつぶすコピー（形だけは同じ）は B3 で出さない。既存のルールが対象リポジトリのコピーを必須にしているとき、削除の前に依存を読み、必須設定の取り外しを許可に含める手順を返す |
-| `present`・`answer` | 3 つの経路で回答のコメントの形が同じ。`chat` は `--quote` 必須。提示の本文が秘密の検査で変わるとき `comment_unchanged` で止まる | 対象の引き継ぎ: 提示のコメントの URL（リポジトリ付き）か `--repo` を `--on` と一緒に渡して回答・適用ができ、`next` が対象の引数つきで返る。同じ番号が 2 つのリポジトリにあるテスト | 提示と違う対象で `precondition`。`chat` で `--evidence` を渡すと `precondition` |
+| `present`・`answer` | 3 つの経路で回答のコメントの形が同じ。`chat` は `--quote` 必須。提示の本文が秘密の検査で変わるとき `comment_unchanged` で止まる | 対象の引き継ぎ: 提示のコメントの URL（リポジトリ付き）か `--repo` を `--on` と一緒に渡して回答・適用ができ、`next` が対象の引数つきで返る。同じ番号が 2 つのリポジトリにあるテスト。コメントが上限を超える PR でも、提示が返した URL から許可を記録できる。初めての提示はコメントの一覧 1 回で GraphQL を打たず、打ち直しは一覧 1 回と GraphQL 1 回で前の提示を返す。変更 B の提示に固定先のリポジトリの ID が載らない | 提示と違う対象で `precondition`。`chat` で `--evidence` を渡すと `precondition`。前の提示があるかを上限までに確かめきれなければ、提示を書かずに `github` で止まる |
 | `apply` | 許可があれば書き込む。A を先に B を後に打つ。B の許可で A は書かず、A の許可で B は書かない。`--org` の書き込みに `merge_queue` の規則を含まない | 変更前の JSON がローカルとコメントに保存される（上限を超えるときはハッシュだけ）。書き込み後の差で止まり、復元しない | 許可なし・識別子の違い・編集済み・admin でない・別の組織への流用で書き込みの要求が送られない。403 は `github`、422 は `refused`。適用済みの打ち直しは二重に書き込まない |
 | `with_rules` | 足す規則だけを加える | 同じ種類の規則は置き換える。古い JSON を書き戻さない | — |
-| `comment_edits`・`is_admin` | `lastEditedAt`・`includesCreatedEdit`・`createdAt` を読み、`createdAt` が `CommentEdit.created_at` に入る（正規のゲートの回答が `trusted_permission` で数えられる） | 組織のオーナーと一般のメンバーを分ける | `lastEditedAt`・`includesCreatedEdit` が返らない・取得に失敗したとき、証跡として受け付けない。`createdAt` だけが返らないとき、`created_at` が `None` になり、ゲートの回答として数えられない |
+| `comments_since`・`comment_edits_of`・`is_admin` | 一覧は `since` を付けて読む。`lastEditedAt`・`includesCreatedEdit`・`createdAt` を読み、`createdAt` が `CommentEdit.created_at` に入る（正規のゲートの回答が `trusted_permission` で数えられる） | 組織のオーナーと一般のメンバーを分ける | `lastEditedAt`・`includesCreatedEdit` が返らない・取得に失敗したとき、証跡として受け付けない。`createdAt` だけが返らないとき、`created_at` が `None` になり、ゲートの回答として数えられない |
 
 ## 手順書（`skills/release/references/release-workflow.md`）
 
