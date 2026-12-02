@@ -44,8 +44,8 @@ plugins/ndf/
 | `domains/relay/hub.py` | 変更 | 子の一覧を読み直しごとに 1 度だけ組む | `procinfo` | `hub` | 呼ぶ先を `procinfo.children_map` へ替えるだけ（関数の仕様に書かない） |
 | `domains/relay/cli.py` | 変更 | 消えた作業ディレクトリの表示を出す | `procinfo` | `cli` | `_cwd`。定数 `PROC_CWD`・`DELETED_SUFFIX` を削除 |
 | `domains/relay/account_choice.py` | 変更 | 一時ファイルの残りを消す | `procinfo` | `account_choice` | `_sweep`・`_cmdlines`・`_blocked`（新設）。`_cmdline` を削除 |
-| `adapters/keychain.py` | 新設 | `security` コマンドで Keychain の項目を読み書きし、結果を種類へ分ける | 標準ライブラリ | `keychain` | `Result`・`service_name`・`account_name`・`default_keychain_path`・`read`・`write`・`delete`・`line_fits`・`_run`・`_kind` |
-| `domains/relay/account_files.py` | 変更 | 資格情報の保存先を OS で選び、読む・置き換える・移す・消す | `keychain`・`account_registry` | `account_files` | `Target`・`keeps_in_keychain`・`check_target`・`read_auth`・`replace_auth`・`apply_pending`・`item_read`・`item_write`・`item_delete`・`claim_item`・`release_item`・`_owners_path`・`_guard`・`_shared_services` |
+| `adapters/keychain.py` | 新設 | `security` コマンドで Keychain の項目を読み書きし、結果を種類へ分ける | 標準ライブラリ | `keychain` | `Result`・`service_name`・`account_name`・`default_keychain_path`・`read`・`write`・`delete`・`exists`・`line_fits`・`_run`・`_kind` |
+| `domains/relay/account_files.py` | 変更 | 資格情報の保存先を OS で選び、読む・置き換える・移す・消す | `keychain`・`account_registry` | `account_files` | `Target`・`keeps_in_keychain`・`check_target`・`read_auth`・`replace_auth`・`apply_pending`・`item_read`・`item_write`・`item_delete`・`item_absent`・`_guard`・`_shared_services` |
 | `domains/relay/account_dir.py` | 変更 | 起動の前に資格情報と設定を確かめる | `account_files` | `account_dir` | `_check_credentials`・`check_account`・`credential_stamps`（新設）・`_probe_stamps`・`_where` |
 | `domains/relay/launch_inputs.py` | 変更 | 起動の前の確かめの結果を使い回す | `account_files`・`account_dir` | `launch_inputs` | `LaunchCache`・`Reader._probe`・`_recheck_due`（新設） |
 | `domains/relay/account_registry.py` | 変更 | 設定ディレクトリの文字列を 1 か所で決め、登録を外す | — | `account_registry` | `child_config_dir`（新設）・`pending_dir`（`account_login` から移す）・`remove_account`・`Removal` |
@@ -232,7 +232,8 @@ plugins/ndf/
 | `read` | 同上 | 新設 | `(config_dir: str, environ, seconds: float) -> Result` | `find-generic-password -a <アカウント名> -s <サービス名> -w` の標準出力を `value` に入れる |
 | `write` | 同上 | 新設 | `(config_dir: str, environ, payload: str, seconds: float) -> Result` | `security -i` の標準入力へ `add-generic-password -U -a "…" -s "…" -X "<16 進>"` の 1 行を渡す。`line_fits` が偽なら `security` を起動せずに `Result("too_long")` を返す |
 | `line_fits` | 同上 | 新設 | `(config_dir: str, environ, payload: str) -> bool` | `write` が渡す 1 行（改行を除く）の UTF-8 のバイト数が定数 `LINE_LIMIT`（4094。設計文書の決定 4）以下なら真。`security` を起動しない |
-| `delete` | 同上 | 新設 | `(config_dir: str, environ, seconds: float) -> Result` | `delete-generic-password -a … -s …`。終了コード 44 は `not_found` ではなく `ok` に正規化して返す |
+| `delete` | 同上 | 新設 | `(config_dir: str, environ, seconds: float) -> Result` | `delete-generic-password -a … -s …`。44 なら `-a` を付けずに `-s …` だけでもう 1 回消す（`USER` が登録のときと違う環境で書かれた項目を残さない。設計文書の決定 4）。2 回目も 44 なら `ok` に正規化して返す |
+| `exists` | 同上 | 新設 | `(config_dir: str, environ, seconds: float) -> Result` | `find-generic-password -s <サービス名>`（`-a` も `-w` も付けない。値を読まない）。見つかれば `ok`、44 なら `not_found` |
 | `_run` | 同上 | 新設 | `(args: list[str], stdin: Optional[str], seconds: float) -> Result` | `/usr/bin/security` を `subprocess.run` で打つ。待ちの上限を越えたらプロセスを止めて `timeout` |
 | `_kind` | 同上 | 新設 | `(code: int) -> str` | 終了コードを種類へ割り当てる（36 → `locked`、128・51 → `denied`、44 → `not_found`、ほかの 0 以外 → `failed`） |
 
@@ -240,6 +241,7 @@ plugins/ndf/
   - 事前条件: `payload` は JSON の文字列
   - 事後条件: トークンの値を起動引数に出さない。標準入力にだけ 16 進（`-X`）で渡す（I5）。上限を超える行は、起動引数へ切り替えずに `too_long` を返す。`security` の標準エラーは `Result` へ入れない
   - 副作用: `/usr/bin/security` の起動だけ。ファイルは書かない
+- `read`・`write`・`delete`・`exists`: Keychain を指定しない（claude と同じく既定の検索の範囲）。`read`・`write` は claude と同じ項目を指すようアカウント名を付け、`exists` は `USER` によらず見つけるようサービス名だけで引く
 - `default_keychain_path`: テストが `cache_clear()` で状態を戻せるよう、`functools.cache` のままにする
 
 ### 異常系の処理
@@ -257,7 +259,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `read`・`default_keychain_path` | `adapters/training_cache._keychain_oauth` | `grep -rn "security" plugins/ndf/src/ndf` | 学習の設定の確かめ用で、サービス名の固定・上限の別・結果の種類が無い。ラッパーの外の処理なので変えず、使わない |
-| `write`・`delete`・`line_fits` | 既存に無い | 同じ検索 | 新設する |
+| `write`・`delete`・`line_fits`・`exists` | 既存に無い | 同じ検索 | 新設する |
 
 ### 単体テストの観点
 
@@ -265,7 +267,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `service_name` | 既知の設定ディレクトリの文字列から決まった 8 桁（claude 2.1.334 の算出と同じ式） | `None` はハッシュ無し・NFD の文字列も同じ値 | — |
 | `account_name` | `USER` の値 | 使えない文字を含む・無い | — |
-| `read`・`write`・`delete` | 起動引数に値が無く、標準入力にだけ 16 進で渡る。`delete` の 44 は `ok` | `read` の値の末尾の改行を落とす | 36・128・51・44・起動できない・上限を越えた・ほかの失敗が表のとおりの種類 |
+| `read`・`write`・`delete`・`exists` | 起動引数に値が無く、標準入力にだけ 16 進で渡る。`delete` は 1 回目が 44 なら `-a` なしで打ち直し、2 回目も 44 なら `ok`。`exists` は `-a` を付けない | `read` の値の末尾の改行を落とす | 36・128・51・44・起動できない・上限を越えた・ほかの失敗が表のとおりの種類 |
 | `default_keychain_path` | 引いた値を返し、2 回目は `security` を打たない | 出力の引用符を外す | 引けなければ None |
 | `line_fits`・`write` | 短い資格情報の行は `security` へ渡る | 改行を除いて 4094 バイトちょうどの行は渡り、4095 バイトの行は `security` を起動せずに `too_long` | — |
 
@@ -279,16 +281,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Target` | `domains/relay/account_files.py` | 新設 | `NamedTuple(store: Path, name: str, environ: Mapping[str, str], pending: bool = False)` と、`config_dir` プロパティ（`child_config_dir(store, name, pending)` の文字列） | 項目の名前を求める元の文字列と、確かめに使う値を 1 つにまとめる |
 | `keeps_in_keychain` | 同上 | 新設 | `() -> bool` | `sys.platform == "darwin"`。呼び手は OS を直に見ない |
-| `check_target` | 同上 | 新設 | `(target: Target) -> Optional[str]` | 対象が登録済みか登録の途中の専用ディレクトリであること、共有の項目と別であること（I1）、項目の持ち主の記録の持ち主が対象であること（I19）を確かめる。外れれば `not_account_local` か `refused`、通れば None |
+| `check_target` | 同上 | 新設 | `(target: Target) -> Optional[str]` | 対象が登録済みか登録の途中の専用ディレクトリであること、共有の項目と別であること（I1）を確かめる。外れれば `not_account_local`、通れば None |
 | `read_auth` | 同上 | 変更 | `(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]` | 引数 `target` を足す。返りの 2 つ目 `Seen` は、Linux は `os.stat_result`、macOS は `pair_hash`（アクセストークンとリフレッシュトークンの組の SHA-256。以下、組はこの 2 つの組を指す）の値。呼び手は中身を見ない。理由の符号に `keychain_unavailable` を足す |
 | `replace_auth` | 同上 | 変更 | `(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any], body: dict[str, Any]) -> bool` | 引数 `target` を足す。macOS は書く直前に項目を読み直し、`pair_hash` が `seen` と同じときだけ書く |
 | `apply_pending` | 同上 | 変更 | `(generation: str, local: Fixed, target: Target) -> str` | 引数 `target` を足し、`read_auth`・`replace_auth` へ渡す。保留のファイルは Keychain の外にあるので、読むのに `security` を打たない |
 | `item_read` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。対象の項目を読み、`Result` か `check_target` の拒否の符号を返す。上限は `relay.keychain-prompt` |
 | `item_write` | 同上 | 新設 | `(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]` | 登録用。本登録の項目へ `body` を書く。書く前に `check_target` を通す |
-| `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す。項目が無いのは `ok`。消す前に `check_target` を通す。消せたら `release_item` で記録を外す |
-| `claim_item` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 対象の項目の持ち主として名乗り出る（設計文書の決定 9）。記録の排他の中で、持ち主が自分なら `ok`、別なら `refused`。記録が無ければ `security find-generic-password -a … -s …`（`-w` なし。値を読まない）で有無を見て、無ければ記録して `ok`、あれば `refused`、見られなければその `Result` を返す。先に I1 の確かめ（`_guard`・`_shared_services`）を通す |
-| `release_item` | 同上 | 新設 | `(target: Target) -> None` | 記録の排他の中で、持ち主が対象と同じ記録だけを外す。別の持ち主の記録には触れない |
-| `_owners_path` | 同上 | 新設 | `() -> Path` | `<実のホーム>/Library/Application Support/ndf/relay/keychain-owners.json`。実のホームは `pwd.getpwuid(os.getuid()).pw_dir` で引き、環境変数で変えない。排他のファイルは同じディレクトリの `keychain-owners.lock` |
+| `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す（`keychain.delete`。アカウント名で見つからなければサービス名だけでも消す）。項目が無いのは `ok`。消す前に `check_target` を通す |
+| `item_absent` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 新しく項目を作る前の確かめ（設計文書の決定 9）。`check_target` を通してから `keychain.exists` を呼ぶ。項目が無ければ `ok`、あれば `refused`、見られなければその `Result` を返す。上限は `relay.keychain-prompt` |
 | `_guard` | 同上 | 新設 | `(target: Target) -> Optional[str]` | `check_target` の (1)。登録済みと登録の途中の 2 つの階層を別の規則で見る |
 | `_shared_services` | 同上 | 新設 | `(environ: Mapping[str, str]) -> set[str]` | 共有の設定ディレクトリの項目の名前の集合（ハッシュ無しの名前と、共有の設定ディレクトリの文字列から求めた名前、`CLAUDE_CONFIG_DIR` があればその値から求めた名前） |
 
@@ -298,12 +298,10 @@ plugins/ndf/
     - 登録済みの `<保存先>/<名前>` は symlink でなく、実パスの親が保存先の実パスであること
     - 登録の途中の `<保存先>/.pending-<名前>/config` は、`.pending-<名前>` と `config` のどちらも symlink でないこと。`config` の実パスの親の親が保存先の実パスであること
     - 対象の実パスが共有の設定ディレクトリの実パスと違い、対象の項目の名前が `_shared_services` に無いこと
-    - I19 は、項目の持ち主の記録で、対象の項目の名前の持ち主が `target.config_dir` の文字列と同じこと。記録が無いか持ち主が別なら `refused`。保存先をまたいで 1 つの記録を見るので、別の `NDF_ACCOUNTS_DIR` のアカウントとの重なりも見つかる
-  - 副作用: `lstat`・`realpath` と、記録のファイルの読み取り（記録の排他の中）だけ。項目には触れず、`security` を打たない
-- `claim_item`
+  - 副作用: `lstat` と `realpath` だけ。項目には触れず、`security` を打たない。I19 は、新しく項目を作る呼び手が `item_absent` で守る（設計文書の決定 9）
+- `item_absent`
   - 事前条件: 呼び手が登録の排他（`locked(store, name)`）を持つ
-  - 事後条件: 記録のファイルは `0600`、ディレクトリは `0700` で作る。記録は一時ファイルへ書いてから置き換える。記録に持つのはサービス名と設定ディレクトリの文字列だけで、トークンの値を持たない
-  - 副作用: 記録が無いときだけ `security` を 1 回起動する（上限は `relay.keychain-prompt`）
+  - 副作用: `security` を 1 回起動する。値は読まない
 - `read_auth`（macOS）
   - 事後条件: 本登録の項目だけを読む。設定ディレクトリの認証ファイル（予備の保存先）は読まない。JSON が壊れているか辞書でなければ `no_credentials`。項目が無い（`not_found`）も `no_credentials`。ロック・拒否・打ち切り・起動できない・ほかの失敗は `keychain_unavailable`
 - `replace_auth`（macOS）
@@ -316,9 +314,8 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_target` | 対象が専用のディレクトリでない・共有の項目と同じ | symlink・保存先の外・共有の項目の名前と一致 | `_guard` | `not_account_local` を返す。項目には触れない | 呼び手が `refused` で止める | 設定を直せば再実行できる |
-| `check_target` | 項目の持ち主が対象でない | 別の保存先か同じ保存先のアカウントと名前が重なった・記録が無い | 記録の持ち主の比べ | `refused` を返す。書く・移す・消すをしない | 名前を変えて登録するよう `summary` で案内する | 名前を変えて再実行する |
-| `claim_item` | 別の持ち主がいる・記録が無いのに項目がある | 名前の重なり・記録のファイルを消した | 記録と項目の有無 | `refused` を返し、記録を変えない | 同上 | 名前を変えて再実行する |
-| `claim_item` | 項目の有無を見られない | 決定 8 の各結果 | 返りの `Result` | その `Result` を返し、記録を変えない | 呼び手が `keychain_failure` で文にする | ロックを解除して再実行する |
+| `item_absent` | 同じ名前の項目がある | ハッシュの先頭 8 桁の偶然の一致・利用者が残した項目 | `keychain.exists` の `ok` | `refused` を返す。項目には触れない | 名前を変えて登録するよう `summary` で案内する | 名前を変えて再実行する |
+| `item_absent` | 項目の有無を見られない | 決定 8 の各結果 | 返りの `Result` | その `Result` を返す | 呼び手が `keychain_failure` で文にする | ロックを解除して再実行する |
 | `read_auth` | 項目を読めない | ロック・拒否・打ち切り・起動できない・ほかの失敗 | `keychain.read` の種類 | `keychain_unavailable` を返す | 起動の前の確かめは理由の符号として出す。使用率の取得はその回を失敗として扱う | 次の見回りで再度読む |
 | `replace_auth` | 書けない・組が変わった・直前の読み直しが失敗 | 書き込みの失敗・別の更新・ロック | 関数の中 | 偽を返す。呼び手が保留か `changed` に分ける | 無し | 呼び手の扱いによる（`accounts._reread`） |
 | `item_read`・`item_write`・`item_delete` | `security` の失敗 | 決定 8 の表の各結果 | 返りの `Result` | 呼び手へそのまま返す。項目の値と標準エラーを持たせない | 呼び手が `keychain_failure` で文にする | 登録の表（設計文書「処理の流れ」）のとおり |
@@ -328,7 +325,6 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 登録・削除・使用率の取得のトークンの更新 | 本登録の項目 | 登録の排他（`locked(store, name)`）と更新の排他（`.oauth_refresh.lock`）。今と同じ | 本登録の項目への書き込みは同じ値の上書きで冪等。確定の再開は「登録」の節 |
-| 別の名前・別の保存先の登録（名前が重なる場合） | 同じ名前の Keychain の項目・項目の持ち主の記録 | 記録の排他（`keychain-owners.lock` の `filelock.FileLock`）。名乗り出と記録の読み書きはこの中でだけ行う | 名乗り出は持ち主が自分なら何度でも通る。通るのは 1 つの設定ディレクトリだけ |
 | ラッパーの外の claude と NDF の書き込み | 本登録の項目 | 取れない。読み直しの組の比較（`pair_hash`）で見つける | 読み直しと書き込みの間の書き込みは脅威の範囲の外（設計文書「処理の流れ」） |
 
 ### ログと記録の出力
@@ -344,18 +340,17 @@ plugins/ndf/
 | `check_target` | `account_dir.check_local`・`account_registry._refuse_shared_dir` | `grep -n "def check_local\|def _refuse_shared_dir" plugins/ndf/src/ndf/domains/relay` | 登録済みの階層の確かめを同じ規則で書く。登録の途中の階層は `check_local` が扱わないので、ここで新設する |
 | `_shared_services` | `account_registry.shared_config_dir` | 同じ検索 | 共有の設定ディレクトリの選び方はこの関数を使い、項目の名前の組み方だけを足す |
 | `item_read`・`item_write`・`item_delete` | `read_auth`・`replace_auth` | 同じ検索 | これらは `Local`（確かめた実体）を前提にし、登録の途中では作れない。別の関数にする |
-| `claim_item`・`release_item`・`_owners_path` | `account_registry.locked`・`reg.write`・`adapters/write_gate.py` の記録の置き場 | `grep -rn "def locked\|def write\|FileLock" plugins/ndf/src/ndf` | 記録の書き込みは `reg.write`（一時ファイルから置き換える）を使う。`locked` は保存先と名前ごとの排他で、保存先をまたげないので使わず、同じ `filelock.FileLock` で記録のための排他を作る。置き場を環境変数で変えない形は `write_gate` に倣う |
+| `item_absent` | `item_read` | 同じ検索 | `item_read` は値を読み、アカウント名を付けて引く。有無だけをサービス名で引く確かめは別の関数にする |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_target` | 登録済みと登録の途中の専用のディレクトリで、記録の持ち主が自分なら通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local` | 記録の持ち主が別（同じ保存先・別の保存先）か、記録が無いと `refused` |
+| `check_target` | 登録済みと登録の途中の専用のディレクトリで通る | 共有の設定ディレクトリの 3 通りの選び方・別表記（末尾の `/`・`./`・NFD）・共有を指す symlink・保存先の外はどれも `not_account_local` | — |
 | `read_auth` | macOS で項目から読み、`Seen` が `pair_hash` | 項目なし・壊れた JSON は `no_credentials` | ロック・拒否・打ち切りは `keychain_unavailable`。予備のファイルがあっても読まない |
 | `replace_auth` | 組が同じなら `claudeAiOauth` だけ替えて書く | ほかの欄を残す | 組が変わっていれば書かない・直前の読み直しの失敗で偽 |
-| `item_*` | 書いた項目を読める。消すと読めない。消すと記録が外れる | 項目が無い削除は `ok` | I1・I19 で書かない・消さない |
-| `claim_item` | 記録が無く項目も無ければ記録して `ok`。持ち主が自分なら `security` を打たずに `ok` | 別の `NDF_ACCOUNTS_DIR` の設定ディレクトリが持ち主なら `refused` | 記録が無いのに項目がある・ロックで有無を見られないときは記録を変えない |
-| `release_item` | 自分の記録を外す | 別の持ち主の記録は残す | — |
+| `item_*` | 書いた項目を読める。消すと読めない | 項目が無い削除は `ok`。違う `USER` で書いた項目も消える | I1 で書かない・消さない |
+| `item_absent` | 項目が無ければ `ok` | 違う `USER` で書かれた同じサービス名の項目があっても `refused` | ロックで有無を見られなければその `Result` |
 
 ## 起動の前の確かめ
 
@@ -416,9 +411,9 @@ plugins/ndf/
 | `child_config_dir` | `domains/relay/account_registry.py` | 新設 | `(store: Path, name: str, pending: bool = False) -> Path` | 本登録は `abspath(store)/<名前>`、`pending` は `abspath(store)/.pending-<名前>/config`。symlink を解かない |
 | `pending_dir` | 同上 | 変更 | `(store: Path, name: str) -> Path` | `account_login` から移す。定数 `PENDING_CONFIG` も同じ場所へ移す（`child_config_dir` が `account_login` を参照して循環しないため） |
 | `check_name` | `domains/relay/account_login.py` | 変更 | `(store: Path, name: str) -> None` | macOS を断る分岐を消す |
-| `_start` | 同上 | 変更 | `(store, name, environ, now) -> Added` | 子の環境へ `child_config_dir(pending=True)` を渡す。macOS では登録の排他（`locked(store, name)`）を取り、前の途中の状態を捨て、途中のディレクトリを作ってから、ログインの子を起動する前に `claim_item(途中の Target)` で途中の項目の持ち主として名乗り出る。捨てて項目を消せないか、名乗り出が `ok` でなければ、ログインの子を起動せずに止まる（作った途中のディレクトリは捨てる）。排他はログインの子を起動して認可の URL を読み終えるまで持つ |
+| `_start` | 同上 | 変更 | `(store, name, environ, now) -> Added` | 子の環境へ `child_config_dir(pending=True)` を渡す。macOS では登録の排他（`locked(store, name)`）を取り、前の途中の状態を捨て、途中のディレクトリを作ってから、ログインの子を起動する前に `item_absent(途中の Target)` で同じ名前の項目が無いことを確かめる。捨てて項目を消せないか、確かめが `ok` でなければ、ログインの子を起動せずに止まる（作った途中のディレクトリは捨てる）。排他はログインの子を起動して認可の URL を読み終えるまで持つ |
 | `_register` | 同上 | 変更 | `(store, name, config_dir, environ, now, settle=None) -> Added` | ログインの確かめを、Linux は認証ファイル、macOS は `item_read` の `ok` にする。項目が無い・読めなければ `keychain_failure` の文で止まる。読めた中身が `keychain.line_fits` に収まらなければ、`too_long` として確定を始めずに止まる |
-| `_pass_code` | 同上 | 変更 | 変更なし | macOS では、認可コードを渡す前に `check_target(途中の Target)` を通す（記録を読むだけ）。通らなければ認可コードを渡さずに止まる。`finally` の `discard_pending` は、`commit.json` が無いときだけ呼ぶ（下の「`_pass_code` の後始末の条件」） |
+| `_pass_code` | 同上 | 変更 | 変更なし | `finally` の `discard_pending` は、`commit.json` が無いときだけ呼ぶ（下の「`_pass_code` の後始末の条件」） |
 | `add` | 同上 | 変更 | 変更なし | 途中のディレクトリに `commit.json` があれば `_resume` へ進む |
 | `_resume` | 同上 | 新設 | `(store, name, environ, now, settle) -> Added` | 登録の排他の中で `commit.json` から本人・世代・`stage` を読み、`stage` の続きから確定を続ける（設計文書「確定の途中で止まったときの打ち直し」の表）。途中の項目が無い（44）ときは、下の「処理の手順」のとおり途中の状態を捨てて止まる |
 | `_commit_path` | 同上 | 新設 | `(store: Path, name: str) -> Path` | `<途中のディレクトリ>/commit.json` |
@@ -428,7 +423,7 @@ plugins/ndf/
 | `keychain_failure` | 同上 | 新設 | `(result: keychain.Result, name: str) -> LoginError` | 決定 8 の表のとおり、結果の種類を原因の種類と `summary` の文へ割り当てる |
 | `check_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目について `check_target` を呼ぶ（`security` を打たない）。通れば None、拒めば (原因の種類, 文) |
 | `purge_item` | 同上 | 新設 | `(store: Path, name: str, environ) -> Optional[tuple[str, str]]` | 本登録の項目を消す。成功か項目なしなら None、失敗なら (原因の種類, 文) |
-| `register_held` | `domains/relay/account_register.py` | 変更 | `(store, name, staging, who, now, settle=None) -> str` | macOS では「処理の流れ」の順に、本登録の項目への名乗り出（`claim_item`）・`commit.json`（`stage=started`）・`needs_relogin`・本登録の項目の書き込み・`stage=item_written`・途中の項目の削除・`stage=placing`・設定ディレクトリの設置（`account.json` は最後）・途中のディレクトリの削除を行う。再開のときは `stage` の続きから同じ関数の手順を使う。Linux は今のまま |
+| `register_held` | `domains/relay/account_register.py` | 変更 | `(store, name, staging, who, now, settle=None) -> str` | macOS では「処理の流れ」の順に、今の登録が無い名前なら本登録の項目の有無の確かめ（`item_absent`）・`commit.json`（`stage=started`）・`needs_relogin`・本登録の項目の書き込み・`stage=item_written`・途中の項目の削除・`stage=placing`・設定ディレクトリの設置（`account.json` は最後）・途中のディレクトリの削除を行う。再開のときは `stage` の続きから同じ関数の手順を使う。Linux は今のまま |
 
 - `commit.json`
   - 内容: `version`・`name`・`email`・`org_id`・`org_name`・`generation`・`started_at`・`stage`。トークンの値を持たない
@@ -438,7 +433,7 @@ plugins/ndf/
   - 初めての登録は、今と同じく途中の `config` を本登録の場所へ 1 回の `os.replace` で移す。`account.json` は移す前に途中の `config` へ書くので、移し終えた時点で `account.json` も置かれる
   - 登録し直しは、`REPLACED_ON_RELOGIN` のファイルを 1 つずつ移し、`account.json` を最後に移す。`stage=placing` の再開では、途中の `config` に残っているファイルだけを移し、途中の `config` に無いファイルは既に移ったものとして本登録の側を消さない（今の `_replace_on_relogin` は、途中に無い設定のファイルを本登録の側から消すので、再開ではこの分岐を通さない）
 - `_pass_code` の後始末の条件
-  - `commit.json` が無いまま例外で抜ける（認可コードの誤り・ログインの失敗・本人の確かめの失敗・名乗り出の失敗など、確定を始める前の失敗）: 今と同じく `finally` で `discard_pending` を呼ぶ
+  - `commit.json` が無いまま例外で抜ける（認可コードの誤り・ログインの失敗・本人の確かめの失敗・同じ名前の項目があるなど、確定を始める前の失敗）: 今と同じく `finally` で `discard_pending` を呼ぶ
   - `commit.json` を書いた後に例外で抜ける（本登録の項目へ書けない・途中の項目を消せない・設定ディレクトリを置けないなど）: `discard_pending` を呼ばず、途中の項目・途中のディレクトリ・`commit.json` を残して例外をそのまま伝える。打ち直しが `_resume` で続ける
   - 成功して返る: `register_held` が途中のディレクトリを消し終えているので、`discard_pending` は何もしない
 - `discard_pending`
@@ -458,16 +453,14 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_register` | 途中の項目を読めない・項目なし（`commit.json` なし） | 決定 8 の各結果 | `item_read` の返り | 途中の項目を消し、消せればディレクトリも消して `LoginError` で止まる。登録しない | `summary` に決定 8 の文。原因の種類は表のとおり | 打ち直せる |
-| `_register` | 項目の名前が重なる | I19 | `check_target` の `refused` | 書かずに `refused` で止まる | 名前を変えて登録するよう案内 | 名前を変えて再実行する |
-| `_start` | 途中の項目の持ち主として名乗り出られない | 別の設定ディレクトリが持ち主・記録が無いのに項目がある・ロック | `claim_item` の返り | ログインの子を起動せず、作った途中のディレクトリを捨てて `LoginError` で止まる | `refused` は名前を変えて登録する案内、それ以外は決定 8 の文 | 名前を変えるかロックを解除して再実行する |
-| `_pass_code` | 認可コードを渡す前に途中の項目の持ち主が自分でない | 記録が書き替わった | `check_target` | 認可コードを渡さずに `refused` で止まる。`commit.json` が無いので途中の状態を捨てる | 名前を変えて登録するよう案内 | 名前を変えて再実行する |
+| `_start` | 途中の項目と同じ名前の項目がある・有無を見られない | ハッシュの偶然の一致・利用者が残した項目・ロック | `item_absent` の返り | ログインの子を起動せず、作った途中のディレクトリを捨てて `LoginError` で止まる | `refused` は名前を変えて登録する案内、それ以外は決定 8 の文 | 名前を変えるかロックを解除して再実行する |
 | `_register` | 途中の項目の中身が 1 行に収まらない | 認証 JSON が大きい | `keychain.line_fits` | `commit.json` を書かず、途中の状態を捨てて `LoginError` で止まる | 決定 8 の「1 行に収まらない」の文。原因の種類は `precondition` | 同じ資格情報では再実行しても同じ結果 |
-| `register_held` | 本登録の項目の持ち主として名乗り出られない | I19 | `claim_item` の返り | `commit.json` を書かずに `LoginError` で止まる。`_pass_code` が途中の状態を捨てる | 名前を変えて登録するよう案内 | 名前を変えて再実行する |
+| `register_held` | 今の登録が無い名前で、本登録の項目と同じ名前の項目がある・有無を見られない | I19 | `item_absent` の返り | `commit.json` を書かずに `LoginError` で止まる。`_pass_code` が途中の状態を捨てる | 名前を変えて登録するよう案内 | 名前を変えて再実行する |
 | `register_held` | 本登録の項目へ書けない | 決定 8 の各結果 | `item_write` の返り | `commit.json`（`stage=started`）・途中の項目・途中のディレクトリを残して `LoginError` で止まる | `summary` に決定 8 の文 | 同じ名前の `account add` で確定を続ける |
 | `register_held` | 本登録の項目へ書いた後に途中の項目を消せない | ロックなど | `item_delete` の返り | 設定ディレクトリを移さず、`commit.json`（`stage=item_written`）と途中のディレクトリを残して `LoginError` で止まる | `summary` に決定 8 の文 | 同じ名前の `account add` で消す手順から続ける |
 | `register_held` | `account.json` を置いた後に途中のディレクトリを消せない | ファイルの I/O | `reg.discard` の後の残り | 登録は済んだとして返し、途中のディレクトリを残す | 登録の結果を返す | 打ち直しか次の `sweep_pending` が消す（確定が済んだ記録として期限によらず消す） |
 | `_resume` | 途中の項目を読めない（`stage=started`） | ロック・拒否・打ち切り・起動できない | `item_read` の返り | 途中の項目も `commit.json` も消さずに止まる | `summary` に決定 8 の文 | ロックを解除して打ち直す |
-| `_resume` | 途中の項目が無い（44。`stage=started`） | 項目を消された・名前の食い違い | `item_read` の返り | 「処理の手順」の表のとおり、`commit.json` と途中のディレクトリを捨て、途中の項目の記録を外して止まる | `summary` に「途中の資格情報が無くなっていたので、途中の登録を捨てた。ndf relay account add <名前> の 1 回目からやり直す」。原因の種類は `refused` | 案内どおり打ち直すと 1 回目としてログインを始める |
+| `_resume` | 途中の項目が無い（44。`stage=started`） | 項目を消された・名前の食い違い | `item_read` の返り | 「処理の手順」の表のとおり、`commit.json` と途中のディレクトリを捨てて止まる | `summary` に「途中の資格情報が無くなっていたので、途中の登録を捨てた。ndf relay account add <名前> の 1 回目からやり直す」。原因の種類は `refused` | 案内どおり打ち直すと 1 回目としてログインを始める |
 | `discard_pending` | 途中の項目を消せない | ロックなど | `item_delete` の返り | ディレクトリを残して `LoginError` を投げる | `summary` に決定 8 の文 | 次の掃除か打ち直しが消し直す |
 
 ### 処理の手順
@@ -479,7 +472,7 @@ plugins/ndf/
 | `add` | `commit.json` が無く、`code` がある | `_finish` |
 | `_resume` | `account.json` があり、世代が `commit.json` と同じ | 途中のディレクトリを消し、登録済みとして返す（途中の項目は `stage=placing` の前に消えている） |
 | `_resume` | 世代が違い、`stage=started`、途中の項目を読めた | 本登録の項目へ書く手順から続ける（同じ値の上書き） |
-| `_resume` | 世代が違い、`stage=started`、途中の項目が無い（44） | 続けられない。今の登録が無ければ `item_delete(本登録の Target)` でこの登録のために書いた本登録の項目を消す（無ければ成功。記録も外れる）。今の登録があれば本登録の項目に触れず、`needs_relogin` を立てたまま残す。続けて `commit.json` と途中のディレクトリを消し、途中の項目の記録を外して `LoginError` で止まる。本登録の項目を消せなければ、`commit.json` を残して決定 8 の文で止まる |
+| `_resume` | 世代が違い、`stage=started`、途中の項目が無い（44） | 続けられない。今の登録が無ければ `item_delete(本登録の Target)` でこの登録のために書いた本登録の項目を消す（無ければ成功）。今の登録があれば本登録の項目に触れず、`needs_relogin` を立てたまま残す。続けて `commit.json` と途中のディレクトリを消して `LoginError` で止まる。本登録の項目を消せなければ、`commit.json` を残して決定 8 の文で止まる |
 | `_resume` | 世代が違い、`stage=item_written` | 途中の項目を読まず、途中の項目を消す手順から続ける |
 | `_resume` | 世代が違い、`stage=placing` | 設定ディレクトリを置く手順から続ける（途中の `config` に残ったファイルだけを移す） |
 
@@ -495,7 +488,6 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | `account add` の 1 回目・2 回目・`remove`・使用率の取得 | 本登録の項目・登録の記録 | 登録の排他（`locked(store, name)`）。`_finish` は認可コードを渡す前から持つ。`_resume` と、macOS の `_start` も同じ排他を取る | `commit.json` と `stage` が確定の中断の印。各時点で止まった状態と打ち直しの扱いは設計文書「確定の途中で止まったときの打ち直し」の表 |
-| 別の名前・別の保存先の `account add` の 1 回目 | 名前が重なる途中の項目 | 項目の持ち主の記録の排他（「資格情報の保存先」の節）。登録の排他は名前ごとなので、これだけでは防げない | ログインの子を起動する前に名乗り出るので、子が項目へ書く前に、重なる 2 つ目は止まる |
 
 ### ログと記録の出力
 
@@ -517,9 +509,9 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `child_config_dir` | 相対パスの保存先でも 5 つの呼び手が同じ文字列を使う | symlink を解かない | — |
-| `register_held` | macOS で本登録の項目に資格情報があり、途中の項目が無く、一覧に載る。2 つ目を登録しても 1 つ目の項目は変わらない | 確定の各時点（`commit.json` の後・項目へ書いた後・途中の項目を消した後・登録し直しで設定のファイルを 1 つ移した後・`account.json` の後）で止めて `account add` を打ち直すと登録済みになり、移った設定のファイルが残る。期限を過ぎても `sweep_pending` は確定の途中のディレクトリを捨てず、確定が済んだディレクトリは消す | 名乗り出られない・書けない・消せない |
-| `_start` | 名乗り出が通ればログインの子を起動する | 2 つの名前の途中の項目の名前を重ね、1 回目を続けて打つと、2 つ目はログインの子を起動せずに `refused`。別の `NDF_ACCOUNTS_DIR` の登録と重ねても同じ | ロックで名乗り出られなければログインの子を起動しない |
-| `_pass_code` | 成功で途中の状態が消える | 本人の確かめの失敗（`commit.json` の前）は途中の状態を捨てる | `item_write` の失敗を `_pass_code` の外へ伝えると、途中の項目・途中のディレクトリ・`commit.json` が残る。認可コードを渡す前に記録の持ち主が別なら、認可コードを渡さない |
+| `register_held` | macOS で本登録の項目に資格情報があり、途中の項目が無く、一覧に載る。2 つ目を登録しても 1 つ目の項目は変わらない | 確定の各時点（`commit.json` の後・項目へ書いた後・途中の項目を消した後・登録し直しで設定のファイルを 1 つ移した後・`account.json` の後）で止めて `account add` を打ち直すと登録済みになり、移った設定のファイルが残る。期限を過ぎても `sweep_pending` は確定の途中のディレクトリを捨てず、確定が済んだディレクトリは消す | 同じ名前の項目がある・書けない・消せない。途中の項目を消した直後（`stage=placing` を書く前）で止めた打ち直しは、途中の項目が無くても削除を成功とみなして登録済みになる |
+| `_start` | 同じ名前の項目が無ければログインの子を起動する | 別のアカウントの項目と途中の項目の名前を重ねると、ログインの子を起動せずに `refused` | ロックで有無を見られなければログインの子を起動しない |
+| `_pass_code` | 成功で途中の状態が消える | 本人の確かめの失敗（`commit.json` の前）は途中の状態を捨てる | `item_write` の失敗を `_pass_code` の外へ伝えると、途中の項目・途中のディレクトリ・`commit.json` が残る |
 | `_resume` | `stage` ごとに続きから登録済みになる | `stage=started` で途中の項目が無ければ、`commit.json` と途中のディレクトリが消え、続けて打つ `account add <名前>` が 1 回目としてログインを始める。今の登録があれば `needs_relogin` が残り、無ければ本登録の項目が消える | 読み取りのロックでは何も消さない |
 | `_register` | 項目あり | 予備のファイルだけがあっても登録しない | 36・128・44・起動できない・打ち切りがどれも登録せず、決定 8 の文と原因の種類 |
 | `discard_pending` | 項目を消せればディレクトリも消える | 項目が無ければディレクトリを消す | 消せなければディレクトリが残り、同じ名前の 1 回目はログインを始めない |
@@ -538,21 +530,21 @@ plugins/ndf/
 | `_acc_remove` | `domains/relay/cli_account.py` | 変更 | `(store: Path, a: argparse.Namespace) -> int` | macOS では `guard` に `account_login.check_item`（本登録の `Target` で `check_target` を呼び、`not_account_local`・`refused` を原因の種類と文にする。`security` を打たない）を、`purge` に `account_login.purge_item` を渡す。`blocked` があれば原因の種類と文で止まる。Linux はどちらも渡さない |
 
 - `remove_account`
-  - 事前条件: 登録の排他の中。`release`（`claude auth logout` が項目を消す）より前に、`guard` が `check_target`（I1・I19）を確かめる。`purge` も消す前に同じ確かめを通す
+  - 事前条件: 登録の排他の中。`release`（`claude auth logout` が項目を消す）より前に、`guard` が `check_target`（I1）を確かめる。`purge` も消す前に同じ確かめを通す
   - 事後条件: 前の削除の残りだけを消す分岐（1 つ目）は `guard` も `purge` も呼ばない。項目が無い（44）ときは消せたとみなす。`guard` が拒んだときは、`release` も `purge` も呼ばれず、登録・項目・設定ディレクトリが変わらない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `remove_account` | 対象が専用のディレクトリでない・共有の項目と同じ・項目の持ち主が対象でない | I1・I19 | `guard` の返り | `release` を呼ばず、登録を外さず `Removal.blocked` を返す | `summary` に拒んだ理由（`not_account_local` か `refused`）の文 | 設定を直してから打ち直す |
+| `remove_account` | 対象が専用のディレクトリでない・共有の項目と同じ | I1 | `guard` の返り | `release` を呼ばず、登録を外さず `Removal.blocked` を返す | `summary` に拒んだ理由（`not_account_local`）の文 | 設定を直してから打ち直す |
 | `remove_account` | 項目を消せない | 決定 8 の各結果 | `purge` の返り | 登録を外さず `Removal.blocked` を返す | `summary` に決定 8 の文と、ロックを解除して `ndf relay account remove <名前>` をやり直す案内 | 打ち直すと同じ分岐を通る |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `remove_account` | 今の登録を外すと本登録の項目が消える。`guard` が拒むと `release` が呼ばれない（呼ばれたら落ちる差し替えで確かめる）。共有の項目と同じ名前・別のアカウントが持ち主の名前のどちらでも同じ | 前の削除の残りだけを消す打ち直しでは、同じ名前で登録し直した項目が残る（`.removing` があるときと、残りを片付けて `.removing` も無いときの両方）。項目が既に無い打ち直しも外れる | 消せなければ登録が残り、打ち直すと外れる |
+| `remove_account` | 今の登録を外すと本登録の項目が消える。`guard` が拒むと `release` が呼ばれない（呼ばれたら落ちる差し替えで確かめる）。共有の項目と同じ名前・共有を指す symlink のどちらでも同じ | 前の削除の残りだけを消す打ち直しでは、同じ名前で登録し直した項目が残る（`.removing` があるときと、残りを片付けて `.removing` も無いときの両方）。項目が既に無い打ち直しも外れる。項目を消した直後（登録を外す前）で止めた打ち直しも、項目が無いことを成功とみなして外れる | 消せなければ登録が残り、打ち直すと外れる |
 
 ## 使用率の取得とトークンの更新
 

@@ -95,7 +95,7 @@
   - `src/ndf/domains/relay/account_dir.py`（`read_auth`・`replace_auth`・`apply_pending` の既存の呼び出し元: `_checked`・`prepare`）
   - `src/ndf/domains/relay/accounts.py`（既存の呼び出し元: `_ready`・`_credentials`・`_refresh_check`・`_refresh_apply`・`_reread`・`_keep`）
   - `tests/domains/relay/test_account_dir.py`・`tests/domains/relay/test_relay_usage_fetch.py`
-- **変更内容:** 詳細設計書の「資格情報の保存先」の関数を作る。Linux は今の認証ファイルの処理のまま、macOS は Keychain の項目だけを読み書きする。共有の設定ディレクトリと保存先の外を `not_account_local` で断る（I1）。項目の持ち主の記録（`claim_item`・`release_item`・`_owners_path`。設計書の決定 9）で、別のアカウントと持ち主が重なる項目を `refused` で止める（I19）。`account_login.py` を触るのは、`child_config_dir` が `account_login` を参照して循環しないよう `pending_dir` を移すためである
+- **変更内容:** 詳細設計書の「資格情報の保存先」の関数を作る。Linux は今の認証ファイルの処理のまま、macOS は Keychain の項目だけを読み書きする。共有の設定ディレクトリと保存先の外を `not_account_local` で断る（I1）。新しく項目を作る前に同じ名前の項目が無いことを確かめる関数（`item_absent`。設計書の決定 9）を作る（I19）。`account_login.py` を触るのは、`child_config_dir` が `account_login` を参照して循環しないよう `pending_dir` を移すためである
 - **呼び出し元の移行:** `read_auth`・`replace_auth`・`apply_pending` に必須の引数 `target` を足すので、既存の呼び出し元（`account_dir.py` の `_checked`・`prepare`、`accounts.py` の `_ready`・`_credentials`・`_refresh_check`・`_refresh_apply`・`_reread`・`_keep`）も、この単位の中で `Target` を作って渡す形へ移す。移すのは引数を渡すところまでで、macOS の振る舞いは Task 8・Task 12 で足す。Linux は `target` を使わないので、この単位をマージした時点で既存のテストがそのまま通る。必須の引数を足す単位と呼び出し元を移す単位を分けると、先にマージした時点で起動の前の用意と使用率の取得が引数の不足で落ちるためである
 - **満たす受け入れ条件:** 12、16
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
@@ -114,7 +114,7 @@
   - `src/ndf/domains/relay/account_login.py`（`check_name`・`_start`・`_register`・`_pass_code`・`add`・`_resume`・`_commit_path`・`keychain_failure`）
   - `src/ndf/domains/relay/account_register.py`
   - `tests/domains/relay/test_account_registry.py`
-- **変更内容:** macOS で登録を断るのをやめる。ログインは途中の設定ディレクトリで行い、ログインの子を起動する前に途中の項目の持ち主として名乗り出る（I19）。確定のときに設計書の「処理の流れ」の順で項目を移す。`commit.json` の `stage` があれば、記録した手順の続きから確定を続ける（I20）。途中の項目が無く続けられないときは、途中の状態を捨てて 1 回目からやり直せるようにする。`_pass_code` は `commit.json` を書いた後の失敗では途中の状態を捨てない。読めないときと 1 行に収まらないときは決定 8 の文で止まる
+- **変更内容:** macOS で登録を断るのをやめる。ログインは途中の設定ディレクトリで行い、ログインの子を起動する前に、途中の項目と同じ名前の項目が無いことを確かめる（I19）。確定のときに設計書の「処理の流れ」の順で項目を移す。`commit.json` の `stage` があれば、記録した手順の続きから確定を続ける（I20）。途中の項目が無く続けられないときは、途中の状態を捨てて 1 回目からやり直せるようにする。`_pass_code` は `commit.json` を書いた後の失敗では途中の状態を捨てない。読めないときと 1 行に収まらないときは決定 8 の文で止まる
 - **満たす受け入れ条件:** 7、11、12
 - **進め方:** 失敗するテスト（確定の各時点で止めて打ち直す場合を含む）→ 通す最小実装 → 整理
 
@@ -133,7 +133,7 @@
   - `src/ndf/domains/relay/account_registry.py`（`remove_account`・`Removal`）
   - `src/ndf/domains/relay/cli_account.py`
   - `tests/domains/relay/test_account_registry.py`
-- **変更内容:** 今の登録を外す分岐だけで本登録の項目を消す。対象の確かめ（I1・I19）は `release`（ログアウト）より前に行い、拒めば `release` を呼ばずに止まる。消せなければ登録を外さずに `Removal.blocked` を返し、`account remove` がロックの解除と打ち直しを案内して止まる
+- **変更内容:** 今の登録を外す分岐だけで本登録の項目を消す。対象の確かめ（I1）は `release`（ログアウト）より前に行い、拒めば `release` を呼ばずに止まる。消せなければ登録を外さずに `Removal.blocked` を返し、`account remove` がロックの解除と打ち直しを案内して止まる
 - **満たす受け入れ条件:** なし（設計書の「テスト設計」の「削除」の行で縛る）
 - **進め方:** 失敗するテスト（前の削除の残りだけを消す打ち直しで項目が残る場合と、確かめで拒むと `release` が呼ばれない場合を含む）→ 通す最小実装 → 整理
 
