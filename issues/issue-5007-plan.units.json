@@ -41,6 +41,7 @@
       "title": "ndf route lint で設定の静的解析の suite を打ち、結果 JSON にする",
       "files": [
         "plugins/ndf/src/ndf/core/route/lint.py",
+        "plugins/ndf/src/ndf/testing/slots.py::run_command",
         "plugins/ndf/src/ndf/core/route/__init__.py::_parser",
         "plugins/ndf/contracts/causes/check_timeout.json",
         "plugins/ndf/contracts/limits/supervise.run-step.json",

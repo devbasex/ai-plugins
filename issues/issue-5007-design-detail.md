@@ -38,6 +38,7 @@ plugins/ndf/
 │   ├── progress/units_flow.py
 │   ├── progress/units_invoke.py
 │   ├── testing/means.py
+│   ├── testing/slots.py
 │   └── testing/scoped.py
 └── tests/
     ├── contracts/test_worker_kinds_shape.py
@@ -52,11 +53,12 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits`、`ndf.adapters.git` | モジュール `ndf.core.route.lint`、型 `Ran`・`Key` | 新設: `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`prune_runs`・`verdict`・`clear_causes`・`stop_on_sigterm` |
+| `src/ndf/core/route/lint.py` | 新設 | `ndf route lint` の本体で、設定の静的解析の suite を打ち、合否を結果 JSON にする | `ndf.testing.scoped`・`means`・`slots`・`declared`、`ndf.contracts.result`・`limits`、`ndf.adapters.git` | モジュール `ndf.core.route.lint`、型 `Ran`・`Key`・`Reused` | 新設: `cmd_lint`・`suite_timeout`・`step_budget`・`run_suites`・`run_one`・`next_run_dir`・`log_path`・`tree_state`・`stamp_of`・`passed_before`・`write_stamp`・`prune_runs`・`verdict`・`reused_result`・`clear_causes`・`stop_on_sigterm`・`stop_leftover` |
 | `src/ndf/core/route/__init__.py` | 変更 | プランを組み、`ndf route` のサブコマンドを受ける | `lint`・`ndf.testing.scoped`・`declared` | モジュール `ndf.core.route` | 新設: 定数 `LINT_STEPS`・`RESTART_STEPS`、`_declared_test`（`_declared_ci_only` を置き換える）・`restart_step`。変更: `expanded`・`rendered`・`render`・`kinds_of`・`work_values`・`_write_plan`・`_parser` |
 | `src/ndf/core/route/repeat.py` | 変更 | 同じ原因のキーを作り、続いた回数を数える | `local_tests` | モジュール `ndf.core.route.repeat` | 新設: `_failed_suites`。変更: `cause_key` |
 | `src/ndf/testing/scoped.py` | 変更 | 設定の suite からコマンドを選ぶ | `weight` | モジュール `ndf.testing.scoped`、型 `LintSuite` | 新設: `lint_suites` |
 | `src/ndf/testing/means.py` | 変更 | 設定の値を読む純粋な関数を置く | `scoped`・`weight` | モジュール `ndf.testing.means` | 新設: `lint_suite_seconds`・`lint_advisory_suites` |
+| `src/ndf/testing/slots.py` | 変更 | 重いコマンドをスロットの下で打つ | — | モジュール `ndf.testing.slots` | 変更: `run_command` に省略可の引数 `on_start`（起動した直後の `Popen` を渡して呼ぶ。既定は None） |
 | `src/ndf/contracts/worker_kinds.py` | 変更 | プランを組む値（`values.json`）を読み書きする | `worker_paths` | モジュール `ndf.contracts.worker_kinds` | 新設: 定数 `OPTIONAL_FLAGS`。変更: `write_values`・`values_of`・`plan_values`・`plan_values_error`・`hand_plan_values` |
 | `src/ndf/core/plan/model.py` | 変更 | プランの形と修正の作業の一覧を持つ | — | モジュール `ndf.core.plan.model` | 変更: 定数 `CHECK_FIXES` |
 | `src/ndf/progress/invoke.py` | 変更 | 工程からプランを組んで流す | `ndf.core.route`・`ndf.testing.scoped` | モジュール `ndf.progress.invoke`、型 `PreparedPlan` | 新設: `has_lint_suites`。変更: `PreparedPlan`・`prepare_plan`・`_prepared`・`plan_path`・`plan_argv` |
@@ -107,31 +109,33 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `cmd_lint` | `src/ndf/core/route/lint.py` | 新設 | `cmd_lint(a: argparse.Namespace, *, runner: Runner = slots.run_command, clock: Callable[[], float] = time.monotonic, probe: Probe = tree_state) -> int` | 設定を読み、同じ内容の合格があれば使い、無ければ suite を打つ。結果 JSON を `--result` と打った回のディレクトリへ書いて標準出力へ出し、通れば原因の記録を消して印を残す |
 | `suite_timeout` | `src/ndf/core/route/lint.py` | 新設 | `suite_timeout(project: Mapping[str, Any]) -> float` | suite 1 本の上限の秒数を、設定の上書きか `route.lint` の値から返す |
-| `step_budget` | `src/ndf/core/route/lint.py` | 新設 | `step_budget() -> float` | ステップ全体の上限の秒数（プランと同じ上限の設定 `supervise.run-step`）から、取り置きの秒数を引いて返す。取り置きは、打ち切った suite の回収の猶予（`procs.stop-test` の `seconds`）と、CLI の起動と結果の書き出しの分（`route.lint.json` の `reserve_seconds`）の和である。0 より小さければ 0 |
+| `step_budget` | `src/ndf/core/route/lint.py` | 新設 | `step_budget() -> float` | ステップ全体の上限の秒数（プランと同じ上限の設定 `supervise.run-step`）から、取り置きの秒数を引いて返す。取り置きは、打ち切った suite の回収の猶予（`procs.stop-test` の `seconds`）と、CLI の起動と結果の書き出しの分（`route.lint.json` の `margin`。`limits.value(LINT_POLICY, "margin")` で読む）の和である。0 より小さければ 0 |
 | `run_suites` | `src/ndf/core/route/lint.py` | 新設 | `run_suites(suites: Sequence[scoped.LintSuite], cwd: Path, run_dir: Path, timeout: float, *, deadline: float, clock: Callable[[], float], advisory: frozenset[str], declared: Sequence[Mapping[str, object]], runner: Runner) -> list[Ran]` | 打つ順は 3 段である。(1) 止める suite を設定の順に 1 回ずつ。(2) 上限を超えた止める suite だけを設定の順にもう 1 回。(3) 止めない suite を設定の順に 1 回ずつ（打ち直さない）。suite ごとの最後の結果を設定の順に並べて返す。`deadline`（`clock` の時刻）を過ぎる suite は打たない |
 | `run_one` | `src/ndf/core/route/lint.py` | 新設 | `run_one(suite: scoped.LintSuite, index: int, cwd: Path, run_dir: Path, timeout: float, *, advisory: bool, declared: Sequence[Mapping[str, object]], runner: Runner) -> Ran` | suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す |
 | `next_run_dir` | `src/ndf/core/route/lint.py` | 新設 | `next_run_dir(log_dir: Path) -> Path` | `--log-dir` の下に、既にある番号の最大に 1 を足した 3 桁の番号のディレクトリを作って返す |
 | `log_path` | `src/ndf/core/route/lint.py` | 新設 | `log_path(run_dir: Path, index: int, name: str) -> Path` | 設定の順の番号と suite の名前から出力のファイルのパスを作る |
 | `tree_state` | `src/ndf/core/route/lint.py` | 新設 | `tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]` | 作業場所に未コミットの変更が無ければ HEAD の木の id を返す。変更があるか git を打てなければ None。木の id は `Git.run("rev-parse", "--verify", "HEAD^{tree}")` で得る。`Git.rev_parse` は参照の後ろに `^{commit}` を足してコミットへ解決するので、木には使えない（`HEAD^{tree}^{commit}` は終了コード 1 で失敗する） |
 | `stamp_of` | `src/ndf/core/route/lint.py` | 新設 | `stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float) -> Optional[Key]` | 印と比べる鍵（木の id・上限の秒数・suite の名前とコマンドの並び）を返す。`tree` が None なら None |
-| `passed_before` | `src/ndf/core/route/lint.py` | 新設 | `passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional[Stamp]` | 印のファイル（`<log-dir>/passed.json`）が同じ鍵を持ち、今の設定で止める suite（`advisory` に無い名前）の結果が印ですべて「通った」か「飛ばした」なら、印を返す。無い・鍵が違う・止める suite の結果が落ちたか上限を超えた・読めないなら None |
-| `write_stamp` | `src/ndf/core/route/lint.py` | 新設 | `write_stamp(log_dir: Path, key: Optional[Key], ran: Sequence[Ran], run_dir: Path, *, ok: bool) -> None` | 結果が `ok` の回は、鍵と suite ごとの結果と回のディレクトリを印のファイルへ書く。`key` が None か `ok` でない回では印のファイルを消す |
-| `prune_runs` | `src/ndf/core/route/lint.py` | 新設 | `prune_runs(log_dir: Path, keep: Path) -> None` | `--log-dir` の下の回のディレクトリのうち、`keep` のほかを消す。結果が `ok` の回だけが呼ぶ。消せなかったものは残し、例外を上げない（次に通った回に消し直す） |
-| `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に `run_dir` を書く |
+| `passed_before` | `src/ndf/core/route/lint.py` | 新設 | `passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional[Reused]` | 印のファイル（`<log-dir>/passed.json`）が同じ鍵を持つとき、印が指す回のディレクトリの `lint.json` を読む。今の設定で止める suite（`advisory` に無い名前）が、その `items` ですべて `passed` が真か `skipped_by: not_found` なら、回のディレクトリと止めない suite の落ち・上限超えの名前（`Reused`）を返す。印か `lint.json` が無い・鍵が違う・止める suite に落ちた・上限を超えた・`skipped_by: budget`・`items` に無い（期限で打たなかった）ものがある・読めないなら None |
+| `write_stamp` | `src/ndf/core/route/lint.py` | 新設 | `write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> None` | 結果が `ok` の回は、鍵と回のディレクトリだけを印のファイルへ書く。suite ごとの結果は写さない（正本は回のディレクトリの `lint.json`）。`key` が None か `ok` でない回では印のファイルを消す |
+| `prune_runs` | `src/ndf/core/route/lint.py` | 新設 | `prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> None` | `--log-dir` の下の回のディレクトリを消す。`limit` が None なら `keep` のほかをすべて、数なら新しいものから `limit` 個と `keep` のほかを消す。新しい回のディレクトリを作るたびに `limit=KEEP_RUNS` で、結果が `ok` の回に `limit=None` で呼ぶ。消せなかったものは残し、例外を上げない（次の回に消し直す） |
+| `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に `run_dir` を書く。時間切れの止める suite のうち `Ran.capped` が真のもの（残りに合わせて縮めた上限で時間切れになったもの）と `unrun` は、全体の上限に当たったとして案内する |
+| `reused_result` | `src/ndf/core/route/lint.py` | 新設 | `reused_result(got: Reused, key: Key) -> dict[str, Any]` | 合格を使う回の結果 JSON を組む。止めない suite の落ちと上限超えの名前を `metrics.advisory_failed_suites` と `summary` に、走った回の `verdict` と同じ形で載せる |
 | `clear_causes` | `src/ndf/core/route/lint.py` | 新設 | `clear_causes(path: Path) -> None` | 原因の記録のファイルを消す。無ければ何もしない |
-| `stop_on_sigterm` | `src/ndf/core/route/lint.py` | 新設 | `stop_on_sigterm() -> ContextManager[None]` | 囲んだ間だけ、SIGTERM を受けたら `SystemExit` を上げる。`slots.run_command` は抜けるときに動いている suite のプロセスの組を止めて回収する |
+| `stop_on_sigterm` | `src/ndf/core/route/lint.py` | 新設 | `stop_on_sigterm(log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg) -> ContextManager[Callable[[subprocess.Popen], None]]` | 囲んだ間だけ、SIGTERM を受けたら、`running.json` に書いた動いている suite の組へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる。外側は `procs.stop-tree` の 3 秒で `ndf route lint` を SIGKILL するので、`slots.run_command` が時間切れに使う 10 秒の猶予を待たない。返す関数は、`slots.run_command` の `on_start` に渡し、起動した suite の組の番号を `running.json` へ書く。suite が終わると `running.json` を消す |
+| `stop_leftover` | `src/ndf/core/route/lint.py` | 新設 | `stop_leftover(log_dir: Path, *, stop: Callable[[int], None] = process_group.stop_detached_group) -> None` | 前の回が残した `running.json` の組が生きていれば止めてからファイルを消す。`cmd_lint` の最初に呼ぶ |
 
-この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`）を受ける。テストはこれを差し替え、子のプロセスを起動しない。`clock` も差し替え、実際の時間を待たない。`Probe` は `Callable[[Path], Optional[str]]` の別名で、既定は `tree_state` である。テストは決めた木の id か None を返す関数に差し替え、git を起動しない。`Key` は印と比べる鍵の frozen な dataclass で、形は下の「内部のデータと定数」にある。`passed_before` が返す印は、印のファイルを読んだ辞書である。
+この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`・`on_start`）を受ける。`slots.run_command` には、起動した直後の `Popen` を渡して呼ぶ省略可の引数 `on_start` を足す（既定は None で、ほかの呼び出し元の振る舞いは変えない）。テストはこれを差し替え、子のプロセスを起動しない。`clock` も差し替え、実際の時間を待たない。`Probe` は `Callable[[Path], Optional[str]]` の別名で、既定は `tree_state` である。テストは決めた木の id か None を返す関数に差し替え、git を起動しない。`Key` は印と比べる鍵の frozen な dataclass で、形は下の「内部のデータと定数」にある。`passed_before` が返す印は、印のファイルを読んだ辞書である。
 
 - `cmd_lint`
   - 事前条件: `a.result`・`a.log_dir`・`a.causes_log` がそろっている（`_parser` が 3 つとも必須にする）
   - 事後条件: 結果 JSON が `--result` のファイルと標準出力の両方にある。suite を打った回は、回のディレクトリにも写しがある。`status` が `ok` なら `--causes-log` のファイルは無い
   - 副作用: 設定（`.ndf/project.json`）を読む。git で木の id と未コミットの変更を照会する。suite のコマンドを子のプロセスで起動する。`--log-dir` の下と `--result` へ書く。`--causes-log` を消す
-  - 手順: 設定を読む → `probe` → `stamp_of` → `passed_before` が印を返せば、suite を打たずに `ok`（`metrics.reused` が真、`summary` に印の回のディレクトリ、止めない suite の落ちは印の結果から）を書き、`prune_runs`（印の回を残す）をして終わる → `next_run_dir` → `stop_on_sigterm` の中で `run_suites`（`deadline` は起動の時刻に `step_budget()` を足した時刻） → `verdict` → 書く → `write_stamp` → 結果が `ok` なら `prune_runs`（この回を残す）
+  - 手順: 設定を読む → `stop_leftover` → `probe` → `stamp_of` → `passed_before` が `Reused` を返せば、suite を打たずに `reused_result` を書き、`prune_runs`（印の回を残し、`limit=None`）をして終わる → `next_run_dir` → `prune_runs`（印の回を残し、`limit=KEEP_RUNS`） → `stop_on_sigterm` の中で `run_suites`（`deadline` は起動の時刻に `step_budget()` を足した時刻） → `verdict` → 書く → `write_stamp` → 結果が `ok` なら `prune_runs`（この回を残し、`limit=None`）
 - `run_suites`
-  - 事後条件: 返す並びは設定の suite の順で、suite 1 本に 1 件。上限を超えた止める suite の件は打ち直しの結果で、`retried` が真。`deadline` までの残りが無くて打たなかった止める suite は件に含めず、`cmd_lint` が名前を `unrun` として `verdict` へ渡す。打たなかった止めない suite は `skipped`（理由は全体の上限）の件にする
+  - 事後条件: 返す並びは設定の suite の順で、suite 1 本に 1 件。上限を超えた止める suite の件は打ち直しの結果で、`retried` が真。`deadline` までの残りが無くて打たなかった止める suite は件に含めず、`cmd_lint` が名前を `unrun` として `verdict` へ渡す。打たなかった止めない suite は `skipped`（`skipped_by: budget`）の件にする
   - 止める suite を先に打つので、止めない suite が時間を使い切って止める suite を打てなくなることは無い
-  - 打つ前に、渡す上限を `min(timeout, deadline − clock())` にする。縮めた上限を超えた suite は、打ち直しの残りも無いので打ち直さない
+  - 打つ前に、渡す上限を `min(timeout, deadline − clock())` にする。後者が小さかった回は `Ran.capped` を真にし、`Ran.limit` に渡した秒数を残す。縮めた上限を超えた suite は、打ち直しの残りも無いので打ち直さない
   - 副作用: `run_one` を通じて子のプロセスを起動し、出力のファイルを書く
 - `run_one`
   - 事後条件: `Ran.log` のファイルに、標準出力と標準エラーをこの順で書いてある（上限を超えたときは、捕まえられた分と、上限を超えたことを書いた最後の 1 行）。打ち直しは同じファイルの後ろへ足す
@@ -144,15 +148,15 @@ plugins/ndf/
 | `cmd_lint` | 設定を読めない | `.ndf/project.json` が壊れている | `declared.read_ndf_settings` の `NdfSettingsError` | 止める | `stopped`・`invalid`（「設定 <パス> を読めない」）。終了コードは `invalid` | 何も書かない。設定を直して打ち直せる |
 | `cmd_lint` | 静的解析の suite が無い | 設定が無いか、`kind` が `lint` で `command` を持つ suite が 0 本 | `scoped.lint_suites` の空の並び | 既定値で続ける | `ok`（「静的解析の suite が無い」）。終了コード 0 | 原因の記録を消す。プランを組む側が外すので、通常は打たれない |
 | `cmd_lint` | 待ちを諦めた・メモリで止めた | テストのスロットの `slots.Stopped`。静的解析の suite は重さの判定でスロットを取らないので、suite の `command` が設定のテストの suite のコマンドと同じときだけ起きる | `run_one` から上がる例外 | 止める | `stopped`・停止理由は `Stopped.cause`、`items` は `Stopped.retired`（cross-refactoring の CLI と同じ形）。落ちた suite として数えない | 原因の記録に触れない。プランの停止理由の表の扱いで打ち直す |
-| `cmd_lint` | 外から止められた | プランが外側の上限でステップのプロセスの組へ SIGTERM を送った | `stop_on_sigterm` が上げる `SystemExit` | 止める | 結果 JSON は書かない。プランの実行がステップを `interrupted` にする | `slots.run_command` が動いている suite のプロセスの組を止めて回収してから抜ける。回のディレクトリと出力は残る。印は書かない |
+| `cmd_lint` | 外から止められた | プランが外側の上限でステップのプロセスの組へ SIGTERM を送った（3 秒後に SIGKILL） | `stop_on_sigterm` のシグナルの処理 | 止める | 結果 JSON は書かない。プランの実行がステップを `interrupted` にする | 動いている suite の組へ猶予なしで SIGKILL を送ってから抜ける。それより前に SIGKILL で止められて suite が残れば、次の回の `stop_leftover` が止める。回のディレクトリと出力は残る。印は書かない |
 | `cmd_lint` | 同じ内容の合格を調べられない | git を打てない・印のファイルが壊れている | `tree_state`・`passed_before` の None | 既定値で続ける（suite を打つ） | 出さない | 打った回が通れば印を書き直す |
 | `cmd_lint` | コマンドを起動できない | 作業場所が消えた・プロセスを作れない（`OSError`） | `run_one` から上がる例外 | 止める | `stopped`・`precondition`（suite の名前と `strerror`） | 原因の記録に触れない。環境を直して打ち直せる |
 | `cmd_lint` | 結果・出力のファイルを書けない、原因の記録を消せない | 保存先の権限・空き（`OSError`） | 書き込みと `unlink` | 止める | `stopped`・`precondition`（書けなかったパス） | 消せないまま `ok` にすると、次の落ちを続きとして数えるため止める。打ち直せる |
 | `run_one` | 上限を超えた | 検査が止まった・遅い | `runner` が送る `subprocess.TimeoutExpired` | 呼び出し元へ返す（`timed_out` が真の `Ran`） | 出力のファイルの最後に「上限 <秒> 秒を超えた」 | プロセスグループごと止めるのは `slots.run_command` の責務。`run_suites` が 1 回だけ打ち直す |
-| `run_one` | コマンドが見つからない | 手元に CLI が無い（終了コード 127） | `CompletedProcess.returncode` | 既定値で続ける（`skipped`） | `items` に `skipped: true` と理由 | 判定は CI に任せる（決定 3） |
+| `run_one` | コマンドが見つからない | 手元に CLI が無い（終了コード 127） | `CompletedProcess.returncode` | 既定値で続ける（`skipped`） | `items` に `skipped: true`・`skipped_by: not_found` と理由 | 判定は CI に任せる（決定 3） |
 | `run_one` | 検査が落ちた | 0 と 127 以外の終了コード（シグナルで止まった子の負の値と 128 以上を含む） | `CompletedProcess.returncode` | 呼び出し元へ返す（`passed` が偽） | `items` に終了コードと出力のファイル | 直す worker（`lint-fix`）へ回る。同じ原因が続いた回数の上限（`ndf route repeat`）で止まる |
 | `verdict` | 打ち直しでも上限を超えた | 検査が常に上限より遅い・止まっている | `Ran.timed_out` | 止める | `stopped`・`check_timeout`。`summary` に suite の名前・上限の秒数・上げ方（`test.lint_suite_seconds`） | 直す worker へ回さない。上限を上げるか検査を直して打ち直す（決定 4） |
-| `verdict` | ステップ全体の上限に当たった | suite の上限を上げた設定で、全体の秒数を使い切った | `unrun` が空でない、または縮めた上限を超えた `Ran` | 止める | `stopped`・`check_timeout`。`summary` に全体の上限（`supervise.run-step`）に当たったことと、打たなかった suite の名前 | 直す worker へ回さない。suite の上限か検査を見直して打ち直す（決定 4） |
+| `verdict` | ステップ全体の上限に当たった | suite の上限を上げた設定で、全体の秒数を使い切った | `unrun` が空でない、または `capped` が真で時間切れの止める suite がある（`unrun` が空でも当たる） | 止める | `stopped`・`check_timeout`。`summary` に全体の上限（`supervise.run-step`）に当たったことと、打たなかった suite・縮めた上限で時間切れになった suite の名前。`test.lint_suite_seconds` を上げる案内は書かない | 直す worker へ回さない。suite の数か検査の速さを見直して打ち直す（決定 4） |
 | `verdict` | 落ちた suite がある | 検査の落ち | `Ran.passed` | 止める | `stopped`・`check_failed`。`summary` に落ちた suite の名前 | 原因の記録に触れない（数えるのは `lint-repeat` と、その `-reviewed`・`-fixed` の組） |
 
 ### 処理の手順
@@ -161,7 +165,7 @@ plugins/ndf/
 
 | 止める suite のうち、上限を超えた・打たなかったもの | 止める suite のうち、落ちたもの | 結果 |
 | --- | --- | --- |
-| 1 本以上 | 問わない | `stopped`・`check_timeout`。落ちた suite も `summary` と `metrics.failed_suites` に並べる |
+| 1 本以上 | 問わない | `stopped`・`check_timeout`。落ちた suite も `summary` と `metrics.failed_suites` に並べる。案内は、全体の上限に当たったもの（`unrun` か `capped`）があれば全体の上限、無ければ `test.lint_suite_seconds` |
 | 0 本 | 1 本以上 | `stopped`・`check_failed` |
 | 0 本 | 0 本 | `ok`（飛ばした suite、止めない suite の落ちがあっても `ok`） |
 
@@ -176,22 +180,25 @@ plugins/ndf/
 
 - 繰り返しの終わる条件: 1 回目の打ちは suite の数だけ、打ち直しは上限を超えた suite の数だけで、打ち直しの結果は見直さない。1 本の suite は最大 2 回しか打たない
 - 計算量の注意: 待ちの最大は「上限 × suite の数 × 2」とステップ全体の上限（既定 3600 秒）の小さいほうである。既定（120 秒・このリポジトリの 10 本）では 2400 秒になる。これは検査が止まった異常のときだけ起きる（設計書の「非機能の実現方式」）
-- 同じ内容の合格を使う回は、git の照会 2 回（`rev-parse HEAD^{tree}` と `status --porcelain`）と印のファイルの読みだけで、suite を起動しない（決定 8）。印を書くのは、結果が `ok` になった回だけである。止めない suite の落ちがあっても `ok` なら書き、印には suite ごとの結果を残す。使うかどうかは、使う時の `test.lint_advisory_suites` で止める suite を決め直し、その suite の印の結果で判定する。そのため、止める扱いへ戻した suite が前の回で落ちていれば使わない。飛ばした suite（127）は、走った回の判定と同じく使うことを妨げない
+- 同じ内容の合格を使う回は、git の照会 2 回（`rev-parse HEAD^{tree}` と `status --porcelain`）と、印のファイルと印の回の `lint.json` の読みだけで、suite を起動しない（決定 8）。印を書くのは、結果が `ok` になった回だけである。印には鍵と回のディレクトリだけを書き、suite ごとの結果は `lint.json` から読む。使うかどうかは、使う時の `test.lint_advisory_suites` で止める suite を決め直して判定する。止める suite に、落ちた・上限を超えた・期限で打たれなかった（`skipped_by: budget` か `items` に無い）ものがあれば使わない。コマンドが見つからずに飛ばした suite（`skipped_by: not_found`）は、走った回の判定と同じく使うことを妨げない
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`advisory`・`reason`・`log`・`seconds`・`retried`・`first_seconds` | `src/ndf/core/route/lint.py` | — |
+| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`skipped_by`（`not_found`・`budget`・None）・`advisory`・`reason`・`log`・`seconds`・`limit`（渡した上限の秒数）・`capped`（全体の残りに合わせて縮めたか）・`retried`・`first_seconds` |
+| `Reused` | 型（frozen な dataclass）。`run_dir`・`advisory_failed`（止めない suite の落ちと上限超えの名前の並び） | `src/ndf/core/route/lint.py` | — |
+| `KEEP_RUNS` | 定数（落ちている間に残す回のディレクトリの数。同じ原因の上限 `same_cause` = 2 で止まるまでに同じ原因で落ちる回の数） | `src/ndf/core/route/lint.py` | `3` |
+| `running.json` | 設定値でなく `stop_on_sigterm` が書く | `--log-dir` の下。動いている suite の組の番号（`pgid`）と suite の名前。suite が終わると消す | — | `src/ndf/core/route/lint.py` | — |
 | `LINT_POLICY` | 定数（上限の設定の名前） | `src/ndf/core/route/lint.py` | `"route.lint"` |
 | `STEP_POLICY` | 定数（ステップ全体の上限の設定の名前。`ndf.core.plan.steps.RUN_STEP_LIMIT` と同じ値） | `src/ndf/core/route/lint.py` | `"supervise.run-step"` |
 | `NOT_FOUND_EXIT` | 定数（コマンドが見つからない終了コード） | `src/ndf/core/route/lint.py` | `127` |
 | 上限の秒数 | 設定値 | `contracts/limits/route.lint.json` の `seconds`。設定の `test.lint_suite_seconds` が上書きする | `120` |
-| 回のディレクトリ | 設定値でなく `next_run_dir` が組む | `--log-dir` の下の 3 桁の番号（`001`・`002`…）。中に suite ごとの出力と結果 JSON の写し `lint.json` を置く。落ちた回は、同じプランの静的解析が通るまで残す。結果が `ok` の回に `prune_runs` がその回（合格を使った回では印の回）のほかを消す | — |
+| 回のディレクトリ | 設定値でなく `next_run_dir` が組む | `--log-dir` の下の 3 桁の番号（`001`・`002`…）。中に suite ごとの出力と結果 JSON の写し `lint.json` を置く。落ちている間は新しいものから `KEEP_RUNS` 個を残す。結果が `ok` の回に `prune_runs` がその回（合格を使った回では印の回）のほかを消す。プランを取り下げた後に残る分は、プランの保存先と一緒に片付く（ https://github.com/devbasex/ai-plugins/issues/5130 ） | — |
 | 出力のファイルの名前 | 設定値でなく `log_path` が組む | 回のディレクトリの下の `<設定の順の 2 桁の番号>-<suite の名前>.log`（例: `01-lint.log`）。名前の `/`・`\`・NUL と先頭の `.` は `_` に置き換える。置き換えると同じになる名前（`web/lint` と `web_lint`）も、頭の番号で別のファイルになる | — |
-| 印のファイル | 設定値でなく `write_stamp` が書く | `--log-dir` の下の `passed.json`。`tree`・`timeout`・`suites`（suite ごとの `name`・`command`・`outcome`。`outcome` は `passed`・`skipped`・`failed`・`timed_out`）・`run_dir` | — |
+| 印のファイル | 設定値でなく `write_stamp` が書く | `--log-dir` の下の `passed.json`。`tree`・`timeout`・`suites`（名前とコマンドの組の並び）・`run_dir` だけ。suite ごとの結果は持たない | — |
 | `Key` | 型（frozen な dataclass）。`tree`・`timeout`・`suites`（名前とコマンドの組の並び） | `src/ndf/core/route/lint.py` | — |
-| 取り置きの秒数 | 設定値 | `contracts/limits/route.lint.json` の `reserve_seconds`（CLI の起動と結果の書き出しの分）と、`contracts/limits/procs.stop-test.json` の `seconds`（打ち切った suite の回収の猶予）の和 | `20` と `10` の和の 30 秒 |
+| 取り置きの秒数 | 設定値 | `contracts/limits/route.lint.json` の `margin`（CLI の起動と結果の書き出しの分）と、`contracts/limits/procs.stop-test.json` の `seconds`（打ち切った suite の回収の猶予）の和。`margin` は上限の設定の形（`contracts/schemas/limits.schema.json`・`limits.Policy`）に既にある項目で、形は変えない | `20` と `10` の和の 30 秒 |
 
 結果 JSON の `items` と `metrics`:
 
@@ -200,10 +207,11 @@ plugins/ndf/
 | `items` の 1 件 | `{"kind": "lint_run", "suite", "command", "exit_code", "passed", "log", "seconds"}` |
 | 打ち直した suite の件 | 上の形に `retried`・`first_seconds` を足す |
 | 上限を超えた suite の件 | 上の形から `exit_code` を除き、`timed_out` を足す |
-| 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "reason", "log", "seconds"}` |
+| 飛ばした suite の件 | `{"kind": "lint_run", "suite", "command", "skipped": true, "skipped_by", "reason", "log", "seconds"}`。`skipped_by` は、コマンドが見つからない（127）なら `not_found`、全体の期限で打たなかった止めない suite なら `budget`。期限で打たなかった止める suite は件にせず `metrics.unrun_suites` に入れる |
+| 時間切れの suite の件 | 上の時間切れの形に `limit` を足す。全体の残りに合わせて縮めたときは `capped: true` も足す |
 | 止めない suite の件 | 上のどれかの形に `advisory: true` を足す |
 | `metrics` | `runs`（起動した回数。打ち直しを含む）・`failed_suites`・`timed_out_suites`・`skipped_suites`・`advisory_failed_suites`・`unrun_suites`（全体の上限で打たなかった suite）・`seconds`（`run_suites` の始まりから終わりまでの経過）・`reused`（同じ内容の合格を使ったか） |
-| 同じ内容の合格を使ったとき | `items` は空、`metrics` は `runs: 0`・`reused: true`・`seconds: 0`。`summary` は「<使った回のディレクトリ>: 同じ内容（木 <id>）で通った結果を使った」 |
+| 同じ内容の合格を使ったとき | `items` は空、`metrics` は `runs: 0`・`reused: true`・`seconds: 0`・`failed_suites: []`・`advisory_failed_suites`（印の回の `lint.json` の `items` のうち、止めない suite で落ちたか上限を超えたものの名前）。`summary` は「<使った回のディレクトリ>: 同じ内容（木 <id>）で通った結果を使った」に、止めない suite の落ちがあれば、走った回と同じ形でその名前を続ける |
 | `summary` の形 | 先頭にその回のディレクトリのパスを書き、続けて結果の要約を書く。プランの実行は `summary` を進行の記録へ残すので、記録からそのディレクトリをたどれる |
 | `check_failed`・`check_timeout` で止まったときの `metrics` | 上に `failed_tests: []` を足す。`ndf route repeat` の `cause_key` は `metrics.failed_tests` を読んで原因のキーを作る（無ければ空と読む）。静的解析の落ちは落ちたテストの id を持たないので、同じ欄を空の並びで置き、`ndf route test` の落ちの結果と読む側から見た形をそろえる |
 | テストのスロットで止まったときの `items` | `Stopped.retired` の項目（`retired_from`・`retired_to`）をそのまま並べる。`kind` を持たない（スキーマの必須の条件は下の「結果 JSON のスキーマに足すもの」で緩める） |
@@ -225,6 +233,9 @@ plugins/ndf/
 | `items` の要素 | `skipped` | boolean |
 | `items` の要素 | `advisory` | boolean |
 | `items` の要素 | `reason` | string（飛ばした理由） |
+| `items` の要素 | `skipped_by` | string（enum: `not_found`・`budget`） |
+| `items` の要素 | `limit` | number（渡した上限の秒数） |
+| `items` の要素 | `capped` | boolean |
 | `items` の要素 | `retired_from`・`retired_to` | string（`Stopped.retired` の項目） |
 | `items` の要素の必須 | `required: ["kind"]` を `anyOf: [{"required": ["kind"]}, {"required": ["retired_from", "retired_to"]}]` に置き換える | — |
 | `metrics` | `failed_suites`・`timed_out_suites`・`skipped_suites`・`advisory_failed_suites`・`unrun_suites` | array of string（suite の名前） |
@@ -259,7 +270,7 @@ plugins/ndf/
 | `log_path`・`next_run_dir` | `ndf.testing.records` などの名前の組み立て | `grep -rn "def .*path\b\|replace(\"/\"" src/ndf/testing` | 使えない。suite の名前からファイル名を作る関数と、番号つきのディレクトリを作る関数は無い |
 | `tree_state` | `ndf.adapters.git.Git` の `rev_parse`・`run`・`status_paths` | `src/ndf/adapters/git.py` を読み、この作業場所で `git rev-parse --verify 'HEAD^{tree}^{commit}'`（終了コード 1）と `git rev-parse --verify 'HEAD^{tree}'`（成功）を打った | `rev_parse` は使えない（参照の後ろに `^{commit}` を足すため、木を解決できない）。木の id は `run("rev-parse", "--verify", "HEAD^{tree}")`、未コミットの変更は `status_paths()` が空か |
 | `step_budget` | `limits.seconds`、`ndf.core.plan.steps.RUN_STEP_LIMIT` | `grep -rn "RUN_STEP_LIMIT" src/ndf` | `limits.seconds` を使う。`ndf.core.route` から `ndf.core.plan.steps` を読むと依存の向きが増えるので、上限の設定の名前は定数 `STEP_POLICY` に書き、上限の設定 `supervise.run-step.json` の `read_by` に `ndf.core.route.lint` を足す |
-| `stop_on_sigterm` | `slots.run_command` の `except BaseException` での組の停止 | `src/ndf/testing/slots.py` を読んだ | 停止と回収は `run_command` を使う。SIGTERM を例外に変える部品は無いので、`signal.signal` で書き、抜けるときに元のハンドラへ戻す |
+| `stop_on_sigterm`・`stop_leftover` | `slots.run_command` の `except BaseException` での組の停止、`process_group.stop_detached_group`、`steps.run` の打ち切り（`process_group.stop_group` の既定の猶予 `procs.stop-tree` 3 秒） | `src/ndf/testing/slots.py`・`src/ndf/process_group.py`・`src/ndf/core/plan/steps.py` を読んだ | `run_command` の停止は 10 秒の猶予を待つので、外側の 3 秒の内に終わらない。SIGTERM の処理は自前で書き、組の番号は `run_command` に足す `on_start` で受ける。残った組の停止は `stop_detached_group` を使う |
 | `verdict` | `result.result`・`result.stopped` | `src/ndf/contracts/result.py` を読んだ | 使う。結果 JSON の形の確かめは `result.emit` に任せる |
 | `clear_causes` | `repeat.read_keys`・`append_key` | `src/ndf/core/route/repeat.py` を読んだ | 使えない。記録を消す関数は無い。`Path.unlink(missing_ok=True)` で書く |
 
@@ -272,15 +283,16 @@ plugins/ndf/
 | `cmd_lint` | 2 本の静的解析の suite が通ると `ok` で、`items` が設定の順に 2 件。`kind: test` の suite は打たない（受け入れ条件 2・8）。原因の記録が消える。`summary` の先頭が回のディレクトリ | suite が 0 本で `ok`。suite を 1 本足すと `items` が 1 件増える。通った後に同じ内容で打つと `runner` を呼ばずに `metrics.reused` が真 | 壊れた設定で `invalid`。`slots.Stopped` で停止理由が `Stopped.cause`。`OSError` で `precondition`。原因の記録を消せないと `precondition` |
 | `suite_timeout` | `test.lint_suite_seconds` を書いた設定でその値を、差し替えた `runner` が受ける | 書かない設定で `route.lint.json` の値 | — |
 | `step_budget`・`run_suites` の全体の上限 | 全体の秒数から取り置きを引いた残りが suite の上限より短いと、`runner` が受ける上限がその残りの秒数になる | 残りが無くなった後の止める suite は打たれず `unrun` に入る。縮めた上限を超えた suite は打ち直されない。設定の順で先にある止めない suite は、止める suite と打ち直しの後に打たれ、残りが無ければ `skipped` になる | 全体の秒数が取り置きより短い設定で 0 を返す |
-| `run_suites` | 上限を超えた suite だけが、すべての suite の後にもう 1 回打たれる | 2 回目に通れば `retried: true` で通ったことになる。3 回目は打たれない。超えていない suite は打ち直されない | 2 回とも超えれば `timed_out` |
+| `run_suites` | 止める suite をすべて 1 回ずつ打ち、時間切れの止める suite だけを 1 回打ち直し、その後で止めない suite を打つ（設定の順で止めない suite が先にあっても） | 2 回目に通れば `retried: true` で通ったことになる。3 回目は打たれない。超えていない suite と止めない suite は打ち直されない | 2 回とも超えれば `timed_out` |
 | `run_one` | 終了コード 0 で `passed` | 127 で `skipped`、ほかの suite は続けて打つ | 0 と 127 以外で `passed` が偽。`TimeoutExpired` で `timed_out` |
 | `next_run_dir`・`log_path` | 1 回目が `001`、2 回目が `002` で、1 回目の出力が残る。名前どおりのファイル | `/` や先頭の `.` を含む名前が回のディレクトリの外へ出ない。`web/lint` と `web_lint` が別のファイルになる | — |
-| `stamp_of`・`passed_before`・`write_stamp` | 通った回の後、同じ木・suite・上限で印を返す | 木・suite のコマンド・上限のどれかが違うと None。`probe` が None（未コミットの変更がある）だと `stamp_of` が None。落ちた回の後は印が無い。止めない suite が落ちた `ok` の回の後、その suite を止める扱いへ戻すと None。飛ばした suite だけがある印は返す | 壊れた印のファイルで None |
+| `stamp_of`・`passed_before`・`write_stamp` | 通った回の後、同じ木・suite・上限で `Reused` を返す。印のファイルに suite ごとの結果が無い | 木・suite のコマンド・上限のどれかが違うと None。`probe` が None（未コミットの変更がある）だと `stamp_of` が None。落ちた回の後は印が無い。止めない suite が落ちた `ok` の回の後、その suite を止める扱いへ戻すと None。止めない suite が `skipped_by: budget` だった回の後、その suite を止める扱いへ戻すと None。`skipped_by: not_found` だけがある回では返す | 壊れた印のファイル、印の回の `lint.json` が無いときに None |
+| `reused_result` | 止めない suite が落ちて `ok` になった回の後に合格を使うと、`metrics.advisory_failed_suites` と `summary` に、走った回と同じ名前が載る | 止めない suite が上限を超えた回も同じ | — |
 | `tree_state` | 差し替えた `git_of` が返す偽の `Git` が `run("rev-parse", "--verify", "HEAD^{tree}")` を受け、変更が無ければその値を返す（git を起動しない） | 変更があると None | `GitError` で None |
-| `prune_runs` | `001`・`002`・`003` があり `003` を残すと、`001`・`002` が消える | 印の回を残すと、その回は消えない | 消せないディレクトリがあっても例外を上げない |
-| `verdict` | 落ちた suite の名前が `summary` と `metrics.failed_suites` に載る | 落ちた suite と上限を超えた suite が両方あると `check_timeout` を選ぶ。止めない suite だけが落ちると `ok` で `advisory_failed_suites` に載る。`unrun` があると `check_timeout` | — |
+| `prune_runs` | `001`・`002`・`003` があり `003` を残して `limit=None` で呼ぶと、`001`・`002` が消える | `001`〜`004` があり `limit=3` で呼ぶと `001` だけが消える。印の回は `limit` を超えても残る | 消せないディレクトリがあっても例外を上げない |
+| `verdict` | 落ちた suite の名前が `summary` と `metrics.failed_suites` に載る | 落ちた suite と上限を超えた suite が両方あると `check_timeout` を選ぶ。止めない suite だけが落ちると `ok` で `advisory_failed_suites` に載る。`unrun` があると `check_timeout` | — 。最後の止める suite が `capped` で時間切れになると、`unrun` が空でも `summary` が全体の上限を案内し、`test.lint_suite_seconds` の案内を書かない |
 | `clear_causes` | 記録があれば消える | 記録が無くても例外を上げない | — |
-| `stop_on_sigterm` | 囲んだ間に自分へ SIGTERM を送ると `SystemExit` が上がる（子のプロセスを起動しない） | 抜けた後は元のハンドラに戻る | — |
+| `stop_on_sigterm`・`stop_leftover` | 囲んだ間に `on_start` へ偽の `Popen` を渡してから SIGTERM の処理を呼ぶと、差し替えた `kill` がその組と SIGKILL を受け、`SystemExit` が上がる（子のプロセスを起動しない） | 抜けた後は元のハンドラに戻る。`running.json` が残っていると、`stop_leftover` が差し替えた `stop` にその組を渡してからファイルを消す | 組が既に無ければ何もしない |
 
 ## 静的解析の suite の選び方（`ndf.testing.scoped`）
 
@@ -345,7 +357,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `test.lint_suite_seconds` | 設定値（整数、1 以上、省略可）。説明は「静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）」 | `contracts/schemas/ndf-settings/project.schema.json` の `$defs.Test.properties` と、そのコピーの `skills/development-workflow/schemas/project.schema.json` | 省略（NDF の既定 120 秒） |
 | `test.lint_advisory_suites` | 設定値（文字列の並び、要素は 1 文字以上、重複なし、省略可）。説明は「落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる」 | `project.schema.json` の `$defs.Test.properties` と、そのコピー | 省略（すべての静的解析が push を止める） |
-| `route.lint` | 上限の設定（`summary`・`seconds`・`reserve_seconds`・`read_by: ["ndf.core.route.lint"]`） | `contracts/limits/route.lint.json` | `seconds: 120`・`reserve_seconds: 20` |
+| `route.lint` | 上限の設定（`summary`・`seconds`・`margin`・`read_by: ["ndf.core.route.lint"]`）。どちらの項目も上限の設定の形に既にあり、`contracts/schemas/limits.schema.json` と `limits.Policy` は変えない | `contracts/limits/route.lint.json` | `seconds: 120`・`margin: 20` |
 
 ### 単体テストの観点
 
