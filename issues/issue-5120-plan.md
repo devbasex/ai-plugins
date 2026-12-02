@@ -1,6 +1,6 @@
 # #5120: cross-review のラウンドの上限を、実績から決めた既定とプロジェクトの設定で決める（実装計画）
 
-受け入れ条件のハッシュ値: #5120=bbfdd365ee18
+受け入れ条件のハッシュ値: #5120=a5f8b5cbd691
 
 ## 関連リンク
 - 要求仕様: [issue-5120-requirements.md](./issue-5120-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
@@ -24,7 +24,8 @@
 | `plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json` | 説明に実績の集計と規則から決めたことを書く（数は変えない）。`cross-review.extension-rounds.json` の `read_by` は、読み手を変えるコードと同じタスクで直す。`settings` が読み始める Task 2 で `settings` を足し、`drive` が読まなくなる Task 3 で `drive` を外す |
 | `experimental/ndf/cross_review_rounds.py`（新設） | 過去の状態ファイルからラウンド数の分布を数える集計スクリプト（`collect`・`percentile`・`main`） |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | スキーマから `ndf check --write-spec` で生成し直す（Task 2。手で書かない） |
-| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md` | 設定の 3 つのキーと、延長枠切れの停止で続ける操作を書く。延長枠切れで止まった工程を受けた conductor が、利用者に選択肢を問い、回答に応じた操作を実行して記録する手順を書く |
+| `plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/src/ndf/progress/run.py` | `recovery_of`・`recovery_reason` を新設し、`_failed_report` が対象の停止の結果に `metrics.recovery`（続け方の選択肢）を載せる |
+| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md` | 設定の 3 つのキーと、延長枠切れの停止で続ける操作を書く。`next` と `wait` の失敗を扱う 2 つの入口に、結果に `metrics.recovery` があれば利用者へ問う手順へ進む分岐を書く |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`test_crossreview_max_rounds.py`、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py` | 設計書の「テスト設計」の表のとおりに縛る |
 
 ## タスク分解
@@ -51,7 +52,7 @@
 
 ### Task 4: 延長枠切れで止まるとき、続けるための設定の値を示す
 - **対象ファイル:** `rounds_decide.py`（`reserve_short`・`no_reserve_detail`）、`drive.py`（`_rounds_from`）、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** `reserve_short` を新設する。真になるのは、最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないときだけである。前の修正を読む延長ラウンドで、修正が無くテストだけが止まった記録は偽にし、テストの再開へ進める。`_rounds_from` の始め（テストの再開の前）でそれが真なら、`incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。`no_reserve_detail` に `ignored` を足し、停止の文に、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にする操作と、続け方（工程から始めたレビューは `routes.retry` の後に、同じステートマシン ID を指定した `ndf progress next <machine_id>`、単独のレビューは同じ区分での再実行）と、リンクのときは実体にする操作を載せる。工程からの続け方には、工程のプランがレビューのステップで止まった場合に限ることを添える（設計書の「延長枠切れで止まったときの工程の経路」の最後）。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す。経路のテストは設計の検査への遷移を確かめ、`test_runner.py` では push まで終わったプランが `no_extension_round` の欠けを持つと、工程の最終結果が `incomplete` になる（設計承認ゲートへ進まない）ことを確かめる
+- **変更内容:** `reserve_short` を新設する。真になるのは、最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないときだけである。前の修正を読む延長ラウンドで、修正が無くテストだけが止まった記録は偽にし、テストの再開へ進める。`_rounds_from` の始め（テストの再開の前）でそれが真なら、`incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。`no_reserve_detail` に `ignored` を足し、停止の文に、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にする操作と、続け方（工程から始めたレビューは `routes.retry` の後に、同じステートマシン ID を指定した `ndf progress next <machine_id>`、単独のレビューは同じ区分での再実行）と、リンクのときは実体にする操作を載せる。工程からの続け方には、工程の打ち直しがレビューのステップを通る場合に限ることを添える（設計書の「延長枠切れで止まったときの工程の経路」の最後）。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す。経路のテストは設計の検査への遷移を確かめ、`test_runner.py` では push まで終わったプランが `no_extension_round` の欠けを持つと、工程の最終結果が `incomplete` になる（設計承認ゲートへ進まない）ことを確かめる
 - **満たす受け入れ条件:** 10
 - **進め方:** 失敗するテスト（進行中に `extension_rounds` を下げた再開・修正の無い記録ではテストを再開する・停止の文の要る値・`progress next` が終了コード 2 にならない・プランの最終結果が `incomplete`）→ 通す最小実装 → 整理
 
@@ -62,10 +63,16 @@
 - **進め方:** テスト駆動を適用しない。単体テストを持たない実験版で（設計書の決定 5）、詳細設計書の「単体テストの観点」の表を作り物の状態データで手元で打って確かめる
 
 ### Task 6: 手順書・設定の説明・用語集に 3 つのキーと停止の操作を書く
-- **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`
-- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。`progress-tracking` の SKILL.md には、延長枠切れで止まった工程を受けた conductor の手順を書く。問う時点・質問に載せる材料・4 つの選択肢（載せる条件・実行する操作・推奨にする条件）・記録・回答が無いときの扱いは、設計書の「止まった後に利用者へ問う手順」のとおりにする。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義に、設定で変えられることを書き足す（設計書の「用語」）
-- **満たす受け入れ条件:** 12（止まった後に利用者へ問う手順）。ほかは無し（振る舞いは Task 2〜4 が縛る）
+- **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`
+- **変更内容:** 手順書に、設定の 3 つのキーと既定・`--max-rounds` の優先・延長枠切れで続ける操作を書く。conductor が停止を受ける 2 つの入口に、結果に `metrics.recovery` があれば `routes` を自分で選ばずに利用者へ問う手順へ進む分岐を書く。`ndf progress next` の失敗は `progress-tracking` の SKILL.md、`ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が扱う。問う手順（区分・質問の前の読み手役の記録・並列開発のレーンでの回答の受け取り・材料・推奨の決め方・記録と再開・回答が無いときの扱い）は `progress-tracking` の SKILL.md に書き、設計書の「止まった後に利用者へ問う手順」のとおりにする。選択肢と条件は結果の `metrics.recovery` から読み、手順書に写さない。設定の説明（`docs/contracts/ndf-settings.md`）はスキーマから生成する文書なので、ここでは触らない（Task 2 で生成し直す）。用語集の「通常ラウンド」「予備延長枠」の定義に、設定で変えられることを書き足す（設計書の「用語」）
+- **満たす受け入れ条件:** 12（手順書の側。選択肢と条件は Task 7 が縛る）。ほかは無し（振る舞いは Task 2〜4 が縛る）
 - **進め方:** テスト駆動を適用しない。文書だけの変更で、`.md` の文言を照らすテストは書かない方針のため。書いたコマンドは打って確かめる
+
+### Task 7: 延長枠切れで止まった工程の結果に、続け方の選択肢を載せる
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/run_failed.py`（`recovery_of`・`recovery_reason`）、`plugins/ndf/src/ndf/progress/run.py`（`_failed_report`）、`plugins/ndf/tests/progress/test_incomplete_report.py`
+- **変更内容:** 詳細設計書の「止まった工程の続け方」のとおりにする。対象の停止（`no_extension_round` の欠けか、単位を使わない実装 PR の `resolved` の欠け）で、`_failed_report` が `metrics.recovery` を載せる。再開点は工程のプランの保存先から `invoke.plan_start` と同じ規則で決め、打ち直しがレビューのステップを通るときだけ選択肢 A を載せる。回答の記録の文を `recovery_reason` で組む
+- **満たす受け入れ条件:** 12
+- **進め方:** 失敗するテスト（設計 PR の主な経路と `review-fixed` で A が載る、`fix-push` と実装 PR で A が載らない、実装 PR の説明が未レビューと断定しない、対象外の停止で載らない、`next` と `wait` で同じ）→ 通す最小実装 → 整理。失敗の事象とプランの保存先の記録はメモリ上で組み、子のプロセスを起動しない
 
 ## レビューの単位
 
@@ -74,7 +81,8 @@
 | 設定のキーと既定 | Task 1・2 | 5120:7・5120:8・5120:9・5120:11 | 330 | 1 | 無し | 1 |  |
 | 起動と延長の計画 | Task 3 | 5120:3・5120:4・5120:5・5120:6・5120:9 | 260 | 2 | 設定のキーと既定（RunConfig へ入れる値を、検証して既定で埋めた設定の 3 つのキーから取る） | 2 |  |
 | 延長枠切れの停止 | Task 4 | 5120:10 | 350 | 3 | 起動と延長の計画（停止の判定が cfg.extension_rounds を使い、drive.py と test_crossreview_rounds.py を同じく触る） | 3 |  |
-| 集計と文書 | Task 5・6 | 5120:1・5120:2・5120:12 | 400 | 4 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く） | 4 |  |
+| 止まった工程の続け方 | Task 7 | 5120:12 | 180 | 4 | 延長枠切れの停止（no_extension_round の欠けを返す停止の上に選択肢を組み、test_incomplete_report.py を同じく触る） | 4 |  |
+| 集計と文書 | Task 5・6 | 5120:1・5120:2・5120:12 | 400 | 5 | 起動と延長の計画（同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す）、延長枠切れの停止（手順書が案内する停止の文と続ける操作がそろってから書く）、止まった工程の続け方（手順書は結果の metrics.recovery を読む手順を書くので、その形がそろってから書く） | 5 |  |
 
 ## 並列と直列
 
@@ -83,13 +91,14 @@
 | 1 | 設定のキーと既定 | 設定のキーと既定: 無し | 無し |
 | 2 | 起動と延長の計画 | 起動と延長の計画: 無し | 設定のキーと既定 → 起動と延長の計画: RunConfig へ入れる値を、検証して既定で埋めた設定の 3 つのキーから取る |
 | 3 | 延長枠切れの停止 | 延長枠切れの停止: 無し | 起動と延長の計画 → 延長枠切れの停止: 停止の判定が cfg.extension_rounds を使い、drive.py と test_crossreview_rounds.py を同じく触る |
-| 4 | 集計と文書 | 集計と文書: 無し | 起動と延長の計画 → 集計と文書: 同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す<br>延長枠切れの停止 → 集計と文書: 手順書が案内する停止の文と続ける操作がそろってから書く |
+| 4 | 止まった工程の続け方 | 止まった工程の続け方: 無し | 延長枠切れの停止 → 止まった工程の続け方: no_extension_round の欠けを返す停止の上に選択肢を組み、test_incomplete_report.py を同じく触る |
+| 5 | 集計と文書 | 集計と文書: 無し | 起動と延長の計画 → 集計と文書: 同じ契約のファイルを触る。説明は、延長ラウンドの既定の読み手を settings へ移し終えた形に書き足す<br>延長枠切れの停止 → 集計と文書: 手順書が案内する停止の文と続ける操作がそろってから書く<br>止まった工程の続け方 → 集計と文書: 手順書は結果の metrics.recovery を読む手順を書くので、その形がそろってから書く |
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` 939・`drive.py` 984・`criteria_decide.py` 434・`rounds_decide.py` 289・`settings.py` 183 で、どれも中身の数か所を変えるだけである。同じファイルを触るタスクは `drive.py` と `settings.py` の各 2 タスク（6 タスク中）にとどまる。覆うテストは `test_crossreview_limits.py` 22・`test_crossreview_max_rounds.py` 17・`test_crossreview_rounds.py` 39 で、積む前に整える理由が無い |
+| 実装の前（プレリファクタリング） | しない | 触るファイルの行数は `cli.py` 939・`drive.py` 984・`criteria_decide.py` 434・`rounds_decide.py` 289・`settings.py` 183 で、どれも中身の数か所を変えるだけである。同じファイルを触るタスクは `drive.py` と `settings.py` の各 2 タスク（7 タスク中）にとどまる。覆うテストは `test_crossreview_limits.py` 22・`test_crossreview_max_rounds.py` 17・`test_crossreview_rounds.py` 39 で、積む前に整える理由が無い |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `drive.py` の `_plan` と `_rounds_from` | 2 つの単位（起動と延長の計画・延長枠切れの停止）が同じファイルの予備延長枠の扱いを触る。延長枠の大きさの計算が 2 か所に分かれていないかを見る |
 
@@ -105,9 +114,9 @@
 旧版は `limits` の `design_rounds`・`code_rounds`・`extension_rounds` を知らないキーとして拒み、レビューを `invalid` で止める。そのため、revert の前に利用者の設定から 3 つのキーを外し、単位はマージと逆の順に戻す。
 
 1. 新しい 3 つのキーを書いたプロジェクトでは、worktree を作った元の clone の `.ndf/review.json` の `limits` から `design_rounds`・`code_rounds`・`extension_rounds` を外してコミットする。旧版のプラグインへ戻す利用者も、戻す前に同じことをする。外さずに戻すと、次のレビューが設定の誤りで起動しない
-2. 単位の Pull Request を、マージと逆の順（集計と文書 → 延長枠切れの停止 → 起動と延長の計画 → 設定のキーと既定）に revert する。後の単位は前の単位が足した `RunConfig.extension_rounds` などを使うので、前の単位だけを先に戻すと、後の単位のコードが動かない
+2. 単位の Pull Request を、マージと逆の順（集計と文書 → 止まった工程の続け方 → 延長枠切れの停止 → 起動と延長の計画 → 設定のキーと既定）に revert する。後の単位は前の単位が足した `RunConfig.extension_rounds` などを使うので、前の単位だけを先に戻すと、後の単位のコードが動かない
 3. 状態ファイルの形は変えないので、データの移行は無い。`limits.rounds` を消した利用者の設定は、旧版でも既定の値で動く
 
 ## 完了の定義
-- [ ] 受け入れ条件 1〜11 をすべて満たし、条件ごとに検証手段と結果が対応している。6 は単体テストで起動の組み立てまでを確かめ、実際の工程での確認はリリース後テストで行う
+- [ ] 受け入れ条件 1〜12 をすべて満たし、条件ごとに検証手段と結果が対応している。6 は単体テストで起動の組み立てまでを確かめ、実際の工程での確認はリリース後テストで行う
 - [ ] `standard` の検証の段階（範囲のテスト・全体のテスト・CI）を通す。詳細は `quality-gates`

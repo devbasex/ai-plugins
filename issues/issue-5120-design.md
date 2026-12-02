@@ -172,13 +172,15 @@ classDiagram
 
 `precondition` で止めていたこれまでと比べて増える処理は、経路ごとに次のとおりである。どの経路も、相手役（レビューする AI）は起動しない。push のステップは、試行のたびに先にリモートのブランチの先頭を `git ls-remote` で読み（`probe`）、手元の HEAD と一致していれば `git push` を打たずに済んだと扱う（`core/plan/steps.py` の `_probe`）。`review-fixed` の `ndf cross-review run` は、PR を GitHub から読み、PR のブランチとマージ先を `git fetch` で取得する。
 
+枠切れを返すレビューの起動は、`incomplete` で止まるときも `cli._run_locked` から `_report` を呼ぶ。`cli_report._publish` が、PR の記録のコメントを 1 回書き（`hub.comment`。前の回のコメントがあれば書き換える）、指摘のスレッドを同期する（`threads.sync`。スレッドの読み取りと、状態が変わったスレッドへの書き込み）。`precondition` で止めていたこれまでは、この処理を通らなかった。そのため、どの経路でも、初回の `review` で PR の記録のコメント 1 回とスレッドの同期 1 回が増える。`review-fixed` を起動する経路では、その起動ごとに同じ書き込みがもう 1 回ずつ増える。下の表の「増えるリモートへの書き込み」は、この 2 つを含めて数える。
+
 | 経路 | 増える CLI・プロセスの起動 | 増えるリモートの照会・取得 | 増えるリモートへの書き込み | 増える待ち | 工程の結果の欠け |
 | --- | --- | --- | --- | --- | --- |
-| 検査が通り、push も通る | `ndf records design check` 1 回、`git ls-remote` 1 回、`git push` 0〜1 回 | `git ls-remote` 1 回 | ブランチが同期済みなら 0 回、そうでなければ push 1 回 | 無し | 載る |
+| 検査が通り、push も通る | `ndf records design check` 1 回、`git ls-remote` 1 回、`git push` 0〜1 回 | `git ls-remote` 1 回、初回の `review` のスレッドの読み取り 1 回 | 初回の `review` の PR の記録のコメント 1 回とスレッドの同期 1 回。push はブランチが同期済みなら 0 回、そうでなければ 1 回 | 無し | 載る |
 | 検査が通り、push が 1 回拒まれる | 上に加えて `git ls-remote` 1 回、`git push` 0〜1 回 | `git ls-remote` 1 回を追加 | push 0〜1 回を追加 | 30 秒 | 載る |
 | 検査が通り、push が 2 回拒まれる | 上に加えて worker 1 回、`ndf records design check` 1 回、push の試行（`git ls-remote` と `git push`）1 回以上 | 試行ごとに `git ls-remote` 1 回 | 試行ごとに push 0〜1 回 | 30 秒以上 | 載る |
-| 検査が落ち、直した版をレビューし直す | `ndf records design check` 1 回、`ndf route repeat` 1 回、worker 1 回、`ndf cross-review run` 1 回 | `review-fixed` の起動ごとに、PR の取得（GitHub API）1 回と `git fetch` 1 回 | 無し（プランは push の前に止まる） | 無し | 載る |
-| 検査が落ち、同じ原因の回数が上限に達する | `ndf records design check` 1 回、`ndf route repeat` 1 回（これより前の回の worker・レビューし直しを含むことがある） | 前の回の分だけ | 無し | 無し | 載らない（手順 4） |
+| 検査が落ち、直した版をレビューし直す | `ndf records design check` 1 回、`ndf route repeat` 1 回、worker 1 回、`ndf cross-review run` 1 回 | `review-fixed` の起動ごとに、PR の取得（GitHub API）1 回、`git fetch` 1 回、スレッドの読み取り 1 回 | 初回の `review` と `review-fixed` の起動ごとに、PR の記録のコメント 1 回とスレッドの同期 1 回。push は無し（プランは push の前に止まる） | 無し | 載る |
+| 検査が落ち、同じ原因の回数が上限に達する | `ndf records design check` 1 回、`ndf route repeat` 1 回（これより前の回の worker・レビューし直しを含むことがある） | 初回の `review` のスレッドの読み取り 1 回と、前の回の分 | 初回の `review` の PR の記録のコメント 1 回とスレッドの同期 1 回と、前の回の `review-fixed` の分 | 無し | 載らない（手順 4） |
 
 ##### 実装 PR（`impl`）の経路
 
@@ -197,14 +199,15 @@ classDiagram
 | --- | --- |
 | プランのステップ | 6（`mark-unresolved`・`push-reviewed`・`review-head`・`ci`・`head-reviewed`・`resolved`） |
 | リモートの照会 | `git ls-remote` 1 回（`push-reviewed` の `probe`） |
-| リモートへの書き込み | ブランチが同期済みなら 0 回、そうでなければ push 1 回 |
+| リモートへの書き込み | `review` の PR の記録のコメント 1 回とスレッドの同期 1 回。push はブランチが同期済みなら 0 回、そうでなければ 1 回 |
 | CI の待ち | `ndf ci watch` 1 回。CI が終わるまで、工程の結果は返らない |
 | 工程の結果の欠け | `resolved` の欠けだけが載る。`no_extension_round` と続けるのに要る値は載らない |
 
 この経路には、設計 PR の経路に無い問題が 2 つある。
 
 - 続けるのに要る値は、レビューのステップで決まっている。それでも、CI が終わるまで工程の結果は返らず、返った結果にもその値は載らない
-- プランは必ず `resolved` で止まる。工程の打ち直しは止まったステップから始まるので、`extension_rounds` を上げて `routes.retry` を打っても、レビューを回さずに `resolved` で再び `incomplete` になる。つまり実装 PR では、上限を上げて同じ区分で続ける手段が無い。続けるには、前の工程から開き直して新しい区分で通常ラウンドから回すことになる（下の「止まった後に利用者へ問う手順」の選択肢 C）
+- push と CI を通った場合、プランは `resolved` で止まる。工程の打ち直しは止まったステップから始まるので、`extension_rounds` を上げて `routes.retry` を打っても、レビューを回さずに `resolved` で再び `incomplete` になる。つまり、上限を上げて同じ区分で続ける手段が無い。続けるには、前の工程から開き直して新しい区分で通常ラウンドから回すことになる（下の「止まった後に利用者へ問う手順」の選択肢 C）
+- 枠切れの後に、別の理由でプランが止まることもある。共有の `ci` のステップは、テストの落ちで `repeat-check` へ、マージ先との衝突で `base-sync` へ進み、その先の反復上限などで止まる。この場合の工程の結果は、その停止の理由と欠けになり、最初の枠切れは結果に残らない。この設計では、この停止を利用者へ問う手順の対象にしない（「対象にする停止」）
 
 この処理を枠切れの後に通す必要は、動作の面では無い。CI の結果は、利用者が上限を上げて再開するかどうかの判断に使わないからである。この設計の案でこの経路を残すのは、変える範囲を cross-review の中に収めるためだけである（下の「止め方の案」）。
 
@@ -246,48 +249,95 @@ classDiagram
 - 工程から始めたレビュー: 元の clone の `.ndf/review.json` を直した後、工程の結果の `routes.retry`（`ndf progress retry <machine_id> <工程> --reason <理由>`）を実行する。続けて、そのコマンドと同じステートマシン ID を指定して `ndf progress next <machine_id>` を実行する。失敗した工程の打ち直しは世代も戻し回数も変えないので（`progress/folding.py` の `_started`）、工程は同じ区分の名前でレビューを起動し、使用済みの数を引き継ぐ。`ndf cross-review run` だけを手で打ち直しても、`ndf progress` の上の工程は失敗のままで、設計承認へ進まない
 - 単独で始めたレビュー: 同じ区分を指定して、`ndf cross-review run` を再実行する
 
-工程から始めたレビューの上の操作で続くのは、プランがレビューのステップ（`review` か `review-fixed`）で止まった場合だけである。プランがレビューより後ろのステップ（`fix-push`・`design-check-repeat` など）で止まった場合は、次のとおりである。
+工程から始めたレビューの上の操作で続くのは、打ち直しがレビューのステップ（`review` か `review-fixed`）を通る場合だけである。打ち直しの再開点は `invoke.plan_start` が決め、その判定は下の「結果に載せる続け方」の `passes_review` である。プランがレビューより後ろのステップ（`fix-push`・`design-check-repeat` など）で止まった場合は、次のとおりである。
 
 - 打ち直しは止まったステップから始まり、レビューを回さない。ステップが残した欠けのせいで、工程は再び `incomplete` になる（上の欠点の 4 つ目）
 - この設計の案では、この場合に同じ区分で工程を続ける手段を用意しない。用意するには、打ち直しをレビューのステップから始めるよう、プランの実行器か `ndf progress` を変える必要がある。それは、その場で止める案と同じ変更である
-- そのため、停止の文の続け方は、プランがレビューのステップで止まった場合に限ると明記する。停止の文はレビューのステップが書くので、後ろのステップのどこでプランが止まるかを知らないからである
-- この場合に利用者が選べる操作は、下の「止まった後に利用者へ問う手順」の選択肢 B〜D（そのまま通過とする・前の工程に戻す・中止する）である。実装 PR は必ずこの場合に当たる（「実装 PR（`impl`）の経路」）。同じ区分で続ける手段は、承認資料の選択肢 1 で分ける Issue で決める。承認資料の選択肢 2 が選ばれれば、レビューのステップで止まるので、この場合は起きない
+- そのため、停止の文の続け方は、打ち直しがレビューのステップを通る場合に限ると明記する。停止の文はレビューのステップが書くので、後ろのステップのどこでプランが止まるかを知らないからである
+- この場合に利用者が選べる操作は、下の「止まった後に利用者へ問う手順」の選択肢 C と D（前の工程に戻す・中止する）である。push と CI を通った実装 PR は、この場合に当たる（「実装 PR（`impl`）の経路」）。同じ区分で続ける手段は、承認資料の選択肢 1 で分ける Issue で決める。承認資料の選択肢 2 が選ばれれば、レビューのステップで止まるので、この場合は起きない
 
 #### 止まった後に利用者へ問う手順
 
-これまで、延長枠切れで止まった工程は、欠けと次の操作を工程の結果に載せて止まるだけだった。誰が利用者に判断を求め、回答を受けて何をするかは決まっていなかった。そのため、利用者は停止の文を読んで、復旧の手順を自分で組み立てる必要があった。この設計では、工程の結果を受けた conductor（利用者と対話しているセッション。`development-workflow` の `references/agent-layers.md`）が、AskUserQuestion で利用者に選択肢を問い、回答に応じた操作を実行して記録する。worker と supervisor は人へ問えないので、この手順を持たない。
+これまで、延長枠切れで止まった工程は、欠けと次の操作を工程の結果に載せて止まるだけだった。誰が利用者に判断を求め、回答を受けて何をするかは決まっていなかった。そのため、利用者は停止の文を読んで、復旧の手順を自分で組み立てる必要があった。
 
-この質問は、新しい承認ゲートではない。延長枠切れで止まったときにだけ出す、復旧の判断の質問である。設計承認と本番配布の 2 つの承認ゲートは変わらない。
+この設計では、続け方の選択肢を `ndf progress` が組み、conductor（利用者と対話しているセッション。`development-workflow` の `references/agent-layers.md`）が AskUserQuestion で問う。選択肢と載せる条件をスクリプトで決めるのは、次の 3 つのためである。
 
-**問う時点**: `ndf progress next` か `ndf progress wait` が、工程の結果として `stopped`・`cause.kind: incomplete` を返し、次のどちらかに当たるときに問う。
+- `ndf progress next` と `ndf progress wait` のどちらで停止を受けても、同じ選択肢が出る。2 つは失敗の結果を同じ関数（`progress/run.py` の `_failed_report`）で組むので、そこへ足す
+- 選択肢の条件を、手順書の文ではなく、止まった結果を入力にした単体テストで確かめられる
+- 人へ問えない実行（Factory の `NDF_FACTORY_RUN` など）も、同じ結果 JSON から同じ選択肢を読める。読んだ後に回答を返す経路は、この設計では決めない（「未確認のまま残ること」）
 
-- `gaps` に欠けの種類 `no_extension_round` がある（設計 PR の経路）
-- 実装 PR の工程で、`gaps` が `resolved` のステップの欠けである（レビューが未解決の指摘か未レビューのコミットを残した。延長枠切れもここに含まれる）。この結果は延長枠切れかどうかを区別できず、続けるのに要る値も持たない。ただし実装 PR では選択肢 A を載せないので、問うのに要る値は無い
+worker と supervisor は人へ問えないので、この手順を持たない。この質問は、新しい承認ゲートではない。設計承認と本番配布の 2 つの承認ゲートは変わらない。
 
-設計の検査の反復上限で止まった経路（`fix_limit`。手順 4）では、`no_extension_round` が結果に載らないので、この手順は始まらない。その場合は、これまでどおり失敗した工程として利用者へ報告する（上の欠点の 2 つ目）。
+##### 対象にする停止
 
-**質問に載せる材料**: 判断に要る事実を、質問の本文に先に書く。
+選択肢を組むのは、停止の原因を工程の結果から確かめられる場合だけである。
 
-- 止まった工程と PR（URL を添える）
-- 止まった理由: 予備延長枠を使い切り、最後の修正をレビューする AI が読んでいないこと
-- 使用済みの延長ラウンドの数と、続けるのに要る `extension_rounds` の値（`gaps` の文から写す。実装 PR では結果に載らないので省く）
-- プランが止まったステップ（`ndf progress show <machine_id>` の工程の行の `step`）。選択肢 A が使えるかを決める
-- PR に残る未解決の指摘の件数と重要度（レビューの結果の要約から写す）
+| 停止 | 対象か | 理由 |
+| --- | --- | --- |
+| 設計 PR のドキュメントレビューで、失敗の結果の `gaps` に欠けの種類 `no_extension_round` がある | 対象 | 欠けが延長枠切れを示し、その理由の文に続けるのに要る値がある |
+| 実装 PR の工程（実装単位を使わない）が、`resolved` のステップの欠けで止まった | 対象。ただし延長枠切れとは扱わない | `resolved` は、延長枠切れのときも、レビュー済みの HEAD に未解決の指摘が残ったときも、同じ欠けを返す。どちらかを結果から区別できない |
+| 実装単位を使う実装の工程 | 対象外 | 単位の流れ（`units_invoke._unit_stop_of`・`units_flow.stopped_stage`）が単位の欠けを落とし、`ndf progress` は欠けを `kind: step, name: implement` で補う。結果から停止の原因を確かめられない |
+| 設計の検査の反復上限（`fix_limit`。手順 4） | 対象外 | `no_extension_round` が結果に載らない |
+| 実装 PR で、枠切れの後に CI の落ちやマージ先との衝突など別の理由で止まった | 対象外 | 工程の結果はその停止の理由と欠けになり、最初の枠切れが残らない（「実装 PR（`impl`）の経路」） |
+| 通常ラウンドの上限（`max_rounds`）で未解決の指摘を残した停止 | 対象外 | 延長枠切れとは続け方が違う。同じ区分の掛け直しは延長ラウンドを 1 つ回すので（`rounds_decide.first_extend`）、上げるべき値が `extension_rounds` とは限らない |
 
-**選択肢**: 次の 4 つから、条件を満たすものだけを載せる。推奨する選択肢を 1 番目に置く。
+対象外の停止は、これまでどおり失敗した工程として、理由と `routes` を利用者へ報告する。対象外の停止にも問う手順を広げるかは、設計承認で決める（「未確認のまま残ること」）。
 
-| 選択肢 | 載せる条件 | 回答を受けて conductor が実行する操作 | 推奨にする条件 |
+##### 結果に載せる続け方
+
+対象の停止では、`_failed_report` が結果の `metrics.recovery` に次の値を載せる。
+
+| 値 | 中身 |
+| --- | --- |
+| `cause` | `no_extension_round`（欠けで延長枠切れを確かめた）か `unresolved`（実装 PR。延長枠切れかを区別しない） |
+| `explanation` | 利用者に示す停止の説明。`no_extension_round` のときだけ「予備延長枠を使い切り、最後の修正をレビューする AI が読んでいない」と書く。`unresolved` のときは「レビューが未解決の指摘か、まだ読んでいないコミットを残した」と書き、未レビューだと断定しない |
+| `required_hint` | `no_extension_round` の欠けの理由の文（使用済みの延長の数と、続けるのに要る値を含む）。`unresolved` では空 |
+| `restart` | 工程を打ち直したときにプランが流し始めるステップ。`invoke.plan_start` が工程のプランの保存先から決める値と同じである。前の回の結果が止まって `next` を持てば、その `--from`（止まったステップ）になる。`next` を持たなければ、前の回の開始点になる。前の回の開始点が無ければ空（初めから） |
+| `passes_review` | 打ち直しがレビューのステップを通るか。`restart` が空、テンプレートのステップの並びで `review` 以前のステップ、または `review-fixed` なら真 |
+| `choices` | 下の表の選択肢のうち、条件を満たすもの。それぞれ、表示の文、実行するコマンド（`routes` と同じ形）、推奨の印を持つ |
+| `ask_source` | 質問に付ける区分。下の「問い方」 |
+
+設計 PR の主な経路では、検査と push が通った後、プランは最後まで流れ、残った欠けで最終結果が `incomplete` になる（手順 5）。この結果は `next` を持たないので、`restart` は前の回の開始点になる。初回の起動なら空で、打ち直しはレビューのステップを通る。そのため、この経路では選択肢 A が載る。
+
+##### 選択肢
+
+| 選択肢 | 載せる条件 | 回答を受けて conductor が実行する操作 | 推奨の印 |
 | --- | --- | --- | --- |
-| A. 上限を上げて再開する | プランがレビューのステップ（`review` か `review-fixed`）で止まった。実装 PR と、レビューより後ろのステップで止まった設計 PR では載せない（同じ区分で続ける手段が無い） | 元の clone の `.ndf/review.json` で `limits.extension_rounds` を、利用者が答えた値（既定は続けるのに要る値）に書き換える。続けて `routes.retry` を実行し、同じステートマシン ID で `ndf progress next <machine_id>` を実行する。同じ区分の延長ラウンドから続く | 載せる条件を満たすとき |
-| B. そのまま通過とする | 利用者が、最後の修正をレビューする AI に読ませずに工程を終えてよいと判断する。先に `ndf progress check <machine_id> <工程> --output <出力の JSON>` を打ち、通ったときだけ載せる | `routes.finish`（`ndf progress finish <machine_id> <工程> --output <出力の JSON> --reason <理由>`）を実行する。ドキュメントレビューの工程は回答待ちになり、設計承認ゲートで承認する人に、未レビューの修正が残ることを承認資料で示す（`--reason` に書く）。承認を省かない | 推奨にしない。レビューされていない修正を通すので、利用者が自分で選ぶ |
-| C. 前の工程に戻す | 止まった工程より前に、終了した工程がある。利用者が、上限を上げても収束しないと判断する場合（同じ指摘が繰り返し出る、critical が多く残る）に向く | 利用者が選んだ工程で `ndf progress retry <machine_id> <戻す工程> --reason <理由> --later reopen` を実行し、`ndf progress next <machine_id>` を実行する。開き直しで世代が 1 つ進むので（`progress/folding.py` の `_reopened`）、止まった工程のレビューは新しい区分で通常ラウンドから数える | 選択肢 A を載せないとき |
-| D. 中止する | いつも載せる | `routes.cancel`（`ndf progress cancel <machine_id> --reason <理由>`）を実行する | 推奨にしない |
+| A. 上限を上げて再開する | `cause` が `no_extension_round` で、`passes_review` が真 | 下の「記録と再開」の順に、`routes.retry` の記録、元の clone の `.ndf/review.json` の `limits.extension_rounds` の書き換え（値は利用者が答えた値で、既定は `required_hint` の要る値）、`ndf progress next <machine_id>` を行う。同じ区分の延長ラウンドから続く | 載せるときは付ける |
+| C. 前の工程に戻す | 止まった工程より前に、終了した工程がある | `ndf progress retry <machine_id> <戻す工程> --reason <記録> --later reopen` の後に `ndf progress next <machine_id>` を実行する。表示の文には、開き直す工程（戻す工程と、後ろの進みのある工程）と、止まった工程のレビューが新しい区分で通常ラウンドから数え直すことを書く | スクリプトは付けない。下の「推奨の決め方」 |
+| D. 中止する | いつも載せる | `routes.cancel`（`ndf progress cancel <machine_id> --reason <記録>`）を実行する | 付けない |
 
-**記録**: 実行する操作の `--reason` に、利用者の回答（選んだ選択肢と、添えた言葉）と、判断の材料にした値（使用済みの延長の数・続けるのに要る値・書き換えた `extension_rounds` の値）を書く。`ndf progress show <machine_id>` で、いつ誰の回答で何をしたかを後から読める。選択肢 A で書き換えた `.ndf/review.json` は、元の clone の手元の変更として残る。プロジェクトの設定として残すかは、利用者に同じ質問の中で確かめ、残すなら通常の変更（PR）で入れる。
+利用者の変更要求にあった「そのまま通過とする」（B）は、この設計では載せない。手で工程を終える `ndf progress finish` は、工程の出力をすでにある記録から組む必要があり、延長枠切れの停止ではその記録が無いからである。
 
-**回答が無いとき**: 利用者が回答しない間は、工程は止まったまま待つ。conductor は自分で選択肢を選ばない。止まった工程と質問を、利用者への報告に残す。
+- ドキュメントレビューの工程は、承認の記録（`design_record.build`）に、レビューした HEAD の `reviewed` と同じ HEAD の `design_units` を求める。延長枠切れの起動は `reviewed` を返さず、後ろの `units-check` にも着かない
+- 実装の工程は、`finish` に単位の PR を集めた記録（`gathered`）を求める。集めた事実は、`ndf progress check` の形の検査では確かめられない
+- 欠けた記録を作って渡すと、未レビューの HEAD か未マージの実装単位を、済んだものとして後ろの工程へ渡すことになる
 
-この手順は、conductor の手順書（`progress-tracking` の SKILL.md）に書く。選択肢ごとのコマンドは工程の結果の `routes` と `gaps` から取り、手順書に数やパスを書き写さない。
+通過を選べるようにするには、未レビューの修正と残る指摘を、承認資料の「未確認の点」（`gate.asking.unconfirmed`）が読む形で引き継ぐ変更が要る。これを足すかは、設計承認で決める（「未確認のまま残ること」）。
+
+**推奨の決め方**: A を載せるときは A を推奨にして 1 番目に置く。A を載せないときは、conductor が C を推奨にできるのは、原因を解く作業と戻す工程を説明できるときだけである。例えば、残った critical の指摘が前の工程の成果物の誤りを指していて、その工程で何を直すかを書ける場合である。説明できなければ、推奨の印を付けずに C を 1 番目に置き、推奨が無い理由（同じ条件で開き直すと、同じ原因で再び止まり、通常ラウンドからのレビューの費用を再び払う見込みがあること）を質問の本文に書く。
+
+##### 問い方
+
+- **区分**: A を含む質問は、`.ndf/` の書き換えを含むので、`metadata.source` に `ndf-ask:redline:C7` を付ける（`development-workflow` の `references/asking.md`）。結果の `ask_source` はこの値を持つ
+- **A を含まない質問**: 今の問い合わせの区分のどれにも当たらない。今の規則では、区分の無い質問は出せない（並列開発のレーンでは hook が拒む）。この場合の `ask_source` は空にし、conductor は自分で C か D を選ばず、止まった工程と選択肢を利用者への報告に残して待つ。この場合のための区分を足すかは、設計承認で決める（「未確認のまま残ること」）
+- **質問の前**: 質問の文を読み手役に確かめさせ、`ndf records reading add` で記録する（hook の guard `reading-check` が確かめる）
+- **並列開発のレーン**: hook の guard `ask-forward` が、区分つきの質問をオーガナイザーへの質問のリクエストへ写す。回答の受け取りは、`parallel.md` の質問のリクエストの規約のとおりである
+- **材料**: 質問の本文には、止まった工程と PR の URL、`explanation`、`required_hint`（あれば）、PR に残る未解決の指摘の件数と重要度（レビューの結果の要約から写す）を、選択肢より先に書く
+
+##### 記録と再開
+
+回答は、操作を始める前に進捗の記録へ残す。中断して再開したときに、同じ質問を出し直さず、残りの操作だけを続けるためである。
+
+- 記録の文は、`run_failed` の関数が組む決まった形にする。`recovery: stop=<失敗の事象の番号> choice=<A・C・D> value=<書き換える extension_rounds の値。A のときだけ> answer=<利用者の回答の文>` である。失敗の事象の番号は、`ndf progress show` の履歴にある、止まった工程の失敗の行の番号である
+- A は、次の順に行う。(1) `routes.retry` を、記録の文を `--reason` に付けて打つ。(2) 元の clone の `.ndf/review.json` の `limits.extension_rounds` を、記録した値にする。同じ値を書くだけなので、何度打っても結果は同じである。(3) `ndf progress next <machine_id>` を打つ
+- C と D は、記録の文を `--reason` に付けた 1 つのコマンドで、記録と操作が同時に済む
+- 再開したときは、`ndf progress show` で、止まった工程の最後の事象を見る。`recovery:` で始まる理由の打ち直しの記録があり、その `stop` が今の停止と同じなら、質問を出さない。A で設定の値が記録した値より小さければ (2) から続け、そうでなければ (3) から続ける
+- A で書き換えた `.ndf/review.json` は、元の clone の手元の変更として残る。プロジェクトの設定として残すなら、通常の変更（PR）で入れる。残すかどうかは、同じ質問の選択肢の文に書いて、利用者に知らせる
+
+利用者が回答しない間は、工程は止まったまま待つ。conductor は自分で選択肢を選ばない。
+
+conductor が停止を受ける入口は 2 つある。`ndf progress wait` の失敗を扱う手順（`development-workflow` の `references/approval-answer.md`）と、`ndf progress next` の失敗を扱う手順（`progress-tracking` の SKILL.md）である。どちらも、結果に `metrics.recovery` があれば、`routes` を自分で選んで打たずに、この手順へ進むようにする。
 
 互換の扱い: 新しい 3 つのキーは省いてよいので、書かないプロジェクトはそのまま動く。これまで `limits.rounds` は、読まれていなかったが検証はされていた。この設計の後は、このキーを書いていたプロジェクトは `invalid` で止まる。`ndf settings migrate` がこのキーを消す（決定 2）。
 
@@ -487,7 +537,7 @@ sequenceDiagram
 | 9（引数の優先） | `--max-rounds` を渡すと、設定の値があっても通常ラウンドは引数の値になる。同じ起動で、設定の `extension_rounds` は `RunConfig.extension_rounds` に入る | 設定を優先するように壊す、延長ラウンドの設定を引数なしのときだけ渡すように壊すと落ちる |
 | 10（止まった工程の結果） | 既存の `tests/progress/test_incomplete_report.py` に、ドキュメントレビュー工程の `design-pr-review` ステップの結果として 2 つの例を足す。1 つは最後のラウンドが上限（`max_rounds`）で終わった結果、もう 1 つは延長枠切れの `stopped`・`incomplete`（欠けの種類 `no_extension_round`）の結果である。どちらも `ndf progress next` の結果の組み立てが `gaps` と次の操作を返し、終了コード 2 にならないことを確かめる。結果の JSON を直接渡し、相手役も子のプロセスも起動しない | 欠けの一覧か次の操作を持たない結果を返すと落ちる |
 | 11（秒と費用） | 秒と費用だけを書く設定で、秒と費用の値が今と同じで、ラウンドの 3 つの値が既定になる | 秒と費用の読み方を変えると落ちる |
-| 12（止まった後に利用者へ問う） | 手順書（`progress-tracking` の SKILL.md）が、「止まった後に利用者へ問う手順」の問う時点・材料・選択肢と条件・記録・回答が無いときの扱いを持つことを、レビューする人が読んで確かめる（手動）。選択肢のコマンドは既存の `routes`（`run_failed.failed_routes` の retry・finish・cancel）と `ndf progress retry --later reopen` で、新しいコマンドを足さない。`.md` の文言を照らすテストは書かない | 手順が選択肢の条件か記録を欠けば、レビューが指摘する |
+| 12（止まった後に利用者へ問う） | 既存の `tests/progress/test_incomplete_report.py` で、失敗の事象と工程のプランの保存先の記録を実物の形でメモリ上に組み、`next` と `wait` の結果の組み立て（`_failed_report`）に渡す。対象の停止で `metrics.recovery` が載り、選択肢・推奨・区分・回答後に打つコマンドの引数が「止まった後に利用者へ問う手順」のとおりになる。回答の記録の文（`recovery_reason`）の形も確かめる。対象外の停止では載らない。子のプロセスも本物の時間の待ちも使わない（詳細設計書の「止まった工程の続け方」の単体テストの観点）。conductor が質問を出して回答のコマンドを打つ流れは、手順書に書き、書いたコマンドを打って確かめる | 対象の停止で選択肢が無い、設計 PR の主な経路で A が載らない、`fix-push` で止まった経路や実装 PR で A が載る、実装 PR の説明が未レビューと断定する、対象外の停止に選択肢が載る、`next` と `wait` で選択肢が違うと落ちる |
 | `.ndf` か `review.json` がシンボリックリンク | `limits` を読まず既定を使い、警告が出る（PR が上限を上げられない） | リンクを通した設定のラウンドの値を読むと落ちる |
 | 延長枠切れの停止の文 | `rounds_decide.no_reserve_detail` の文が、既定の区分でも名前付きの区分でも、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にする操作と、続け方（工程から始めたレビューは `routes.retry` と `ndf progress next <machine_id>`、単独のレビューは同じ区分での再実行）を挙げる。要る値は、既定の区分で変更要求の加算 2・延長の使用 3 なら 2、名前付きの区分で延長の使用 3 なら 4 になる。`limits_ignored` の警告が出た起動では、リンクをやめて実体にする操作を挙げる | 次の操作から `extension_rounds`・元の clone・2 つの続け方・リンクの案内のどれかを落とす、要る値に変更要求の加算を入れ忘れる（既定の区分で 4 を求める）と落ちる |
 | 進行中に `extension_rounds` を下げた再開 | 状態の辞書を直接組み、critical を直した最後のラウンドの後で延長を使い切った区分を、小さくした `RunConfig.extension_rounds` で計画する（相手役も子のプロセスも起動しない）。既定の区分と名前付きの区分の両方で確かめる。`incomplete`（`no_extension_round`）で止まり、停止の文に要る値が入り、状態の `rounds` が変わらない。critical を直した最後のラウンドのテストが `not_run` で止まった記録でも、テストの再開（`resume_tests` を差し替えた偽物）が呼ばれない。値を戻した計画では、同じ区分の延長ラウンドが critical の理由で選ばれる。もう 1 つの例として、最後のラウンドが前の修正を読むために始まった延長ラウンドで、自分では直さずテストだけが `not_run` で止まった区分を、延長を使い切った設定で計画する。こちらは止まらず、`resume_tests` が呼ばれる | `precondition` で止まる、レビュー待ちの修正があるのにテストを先に再開する、修正の無い記録でテストを再開せずに止まる、状態を書き換える、値を戻しても続けられないと落ちる |
@@ -495,13 +545,13 @@ sequenceDiagram
 | 延長枠切れの後のプランの経路 | 2 つのテストで、検査への遷移と工程の最終結果を確かめる。1 つは既存の `tests/route/test_templates.py` の `design-pr-review` の `incomplete` の経路のテストで、欠けの種類 `no_extension_round` を持つ結果の例を足し、設計の検査へ進むことを確かめる。もう 1 つは既存の `tests/core/plan/test_runner.py` の `final_result` のテストで、push まで終わったプランの `outputs.gaps` に `no_extension_round` の欠けがあると、最終結果が `incomplete` になり、その欠けを持つことを確かめる。どちらも記録を直接組み、子のプロセスを起動しない | `incomplete` の行き先を変える、欠けを持つプランを `ok` で終える（設計承認ゲートへ進める）と落ちる |
 | 11.0.54 までの状態の移行 | `test_crossreview_max_rounds.py` で、`limits.code_rounds`（または `design_rounds`）に 2 を書いた設定で `run` の起動を組み立てると、移行（`_open_session`）に渡す上限が、設定の無いときと同じ値になる | `cfg.max_rounds` を移行へ渡すと落ちる |
 
-詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は 4 つで、集計スクリプトの 3 つ（`collect`・`percentile`・`main`）と、延長枠切れの事前判定の `rounds_decide.reserve_short` である。シグネチャを変える関数は `rounds_decide.no_reserve_detail`（停止の文へ設定の案内を載せるため、リンクの有無の引数を足す）の 1 つである。新設する関数が 2 つ以上で、シグネチャを変える関数もあるので、詳細設計を別ファイルにする。
+詳細設計は [issue-5120-design-detail.md](./issue-5120-design-detail.md) に書く。新設する関数は 6 つで、集計スクリプトの 3 つ（`collect`・`percentile`・`main`）と、延長枠切れの事前判定の `rounds_decide.reserve_short` と、止まった工程の続け方を組む `run_failed.recovery_of`・`run_failed.recovery_reason` である。シグネチャを変える関数は `rounds_decide.no_reserve_detail`（停止の文へ設定の案内を載せるため、リンクの有無の引数を足す）の 1 つである。新設する関数が 2 つ以上で、シグネチャを変える関数もあるので、詳細設計を別ファイルにする。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py` |
+| #5120 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.extension-rounds.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`experimental/ndf/cross_review_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_limits.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/skills/development-workflow/references/approval-answer.md` |
 
 ## 未確認のまま残ること
 
@@ -509,6 +559,7 @@ sequenceDiagram
 | --- | --- |
 | 規則に当てた実績の偏り | 公開リポジトリ 2 つの記録で、件数はどちらの側も規則の下限に届かない（実測値は [実績の集計](./issue-5120-design-evidence.md) の「見る値」の表の「件数」の行）。実装で集計スクリプトを打ち直した結果が [実績の集計](./issue-5120-design-evidence.md)の表と違うときは、次のように扱う。既定の値が変わらない違い（件数・期間・分布の数）なら、集計した時点と入力の範囲を添えて表だけを直す。規則の結果として既定の値が変わるなら、契約のファイルを書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す |
 | 延長枠切れの止め方 | この設計は、延長枠切れをこれまでの `incomplete` の経路に乗せる。この経路の欠点（push の再試行の待ち、反復上限で欠けが失われること、枠が無いと分かった後の `review-fixed` の起動、レビューより後ろで止まった工程の打ち直しがレビューを回さないこと、実装 PR で CI を待ってから止まり、上限を上げて同じ区分で続けられないこと）は、欠けを保持してその場で止める案で解ける。その案はプランの実行器・`ndf progress`・停止の理由の契約を変える。変える範囲が cross-review の外へ広がるので、この設計はその案を推さない。設計承認の承認資料の選択肢には、この設計の案のまま進めてその案を別の Issue に分けること（推奨）と、この Issue にその案を足すことの 2 つを載せる（「延長枠切れで止まったときの工程の経路」） |
+| 止まった後に利用者へ問う範囲（設計承認で決める） | 利用者の変更要求のうち、この設計で決めきれない点が 4 つある。(1) 対象外にした停止（実装単位を使う実装の工程、設計の検査の反復上限、通常ラウンドの上限、実装 PR で枠切れの後に別の理由で止まったもの）にも問う手順を広げるか。広げるには、単位の流れと工程の結果に停止の原因を保持する変更が要る。(2) 「そのまま通過とする」を選べるようにするか。未レビューの修正と残る指摘を承認資料の「未確認の点」へ引き継ぐ変更が要る。(3) A を含まない質問（C と D だけ）に付ける問い合わせの区分を足すか。今の規則では区分の無い質問を出せない。(4) Factory の実行（`NDF_FACTORY_RUN`）で、結果の `metrics.recovery` を読んだ後の回答の経路をどうするか。どれも、承認資料の選択肢 2（その場で止める案）か、別の Issue に分けることと合わせて決める |
 | 工程から起動したレビューが設定の値を使うこと（受け入れ条件 6） | 単体テストは `_run_config` と起動の組み立てまでを縛る。実際のスプリントの設計 PR のレビューが設定の数で回るかは、nd-factory で設定を書いて確かめる。分かるのはリリースの後 |
 
 ## 外部の調査

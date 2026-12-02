@@ -14,12 +14,15 @@ plugins/ndf/
 │   ├── limits/cross-review.max-rounds.design.json    # 説明を直す
 │   ├── limits/cross-review.extension-rounds.json     # 説明と read_by を直す
 │   └── schemas/ndf-settings/review.schema.json       # limits のキーを置き換える
-└── src/ndf/domains/crossreview/
-    ├── criteria_decide.py                            # ProjectLimits・project_limits_of
-    ├── settings.py                                   # RunConfig・_with_defaults
-    ├── cli.py                                        # _run_config・_ready
-    ├── drive.py                                      # _plan・_rounds_from
-    └── rounds_decide.py                              # reserve_short*・no_reserve_detail
+├── src/ndf/domains/crossreview/
+│   ├── criteria_decide.py                            # ProjectLimits・project_limits_of
+│   ├── settings.py                                   # RunConfig・_with_defaults
+│   ├── cli.py                                        # _run_config・_ready
+│   ├── drive.py                                      # _plan・_rounds_from
+│   └── rounds_decide.py                              # reserve_short*・no_reserve_detail
+└── src/ndf/progress/
+    ├── run_failed.py                                 # recovery_of*・recovery_reason*
+    └── run.py                                        # _failed_report
 experimental/ndf/
 └── cross_review_rounds.py*                           # 集計スクリプト
 ```
@@ -33,6 +36,7 @@ experimental/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 起動の引数と設定から `RunConfig` を作る | `settings` | モジュール | `_run_config`（変更）、`_ready`（移行へ渡す上限の取り方だけ変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの計画と駆動 | `settings`・`rounds_decide` | モジュール | `_plan`（変更）、`_rounds_from`（変更）、`EXTENSION_ROUNDS`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | ラウンドの計画と停止の判定（純粋な処理） | なし | モジュール | `reserve_short`（新設）、`no_reserve_detail`（変更） |
+| `plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/src/ndf/progress/run.py` | 変更 | 失敗した工程の結果に、続け方の選択肢を載せる | `invoke`・`route` | モジュール | `recovery_of`・`recovery_reason`（新設）、`_failed_report`（変更） |
 | `experimental/ndf/cross_review_rounds.py` | 新設 | 過去の状態ファイルから総ラウンド数の分布を数える（手で呼ぶ） | `store`・`rounds_decide` | モジュール | `collect`・`percentile`・`main`（新設） |
 | `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`・`plugins/ndf/contracts/data/ndf-settings-renames.json`・`plugins/ndf/contracts/limits/cross-review.*.json` | 変更 | 設定の形・改名表・既定の値 | — | — | 関数なし |
 
@@ -119,7 +123,7 @@ experimental/ndf/
   - 操作の文は、設定を直した後の続け方を 2 つ書く。1 つ目は、`ndf progress` の工程（設計・ドキュメントレビューなどの工程を順に進める仕組み）から始めたレビューの続け方で、次の 2 つを順に打つ
     1. 止まった工程の結果にある `routes.retry` のコマンド（`ndf progress retry <machine_id> <工程> --reason <理由>`）を実行する。`<machine_id>` は、工程の進み具合を記録するステートマシンの ID である
     2. そのコマンドに含まれる同じステートマシン ID を指定して、`ndf progress next <machine_id>` を打つ。工程は、前と同じ区分の名前でレビューを起動し直す
-  - この続け方は、工程のプランがレビューのステップ（`review` か `review-fixed`）で止まった場合に限ると、文に添える。レビューより後ろのステップで止まった工程は、この 2 つを打っても再び `incomplete` になる（設計書の「延長枠切れで止まったときの工程の経路」の最後）
+  - この続け方は、工程の打ち直しがレビューのステップ（`review` か `review-fixed`）を通る場合に限ると、文に添える。打ち直しがレビューより後ろのステップから始まる工程は、この 2 つを打っても再び `incomplete` になる（設計書の「延長枠切れで止まったときの工程の経路」の最後）
   - 工程から始めたレビューでこの 2 つを打つのは、`ndf cross-review run` だけを手で打ち直すと、レビューが終わっても `ndf progress` の上の工程は失敗のままだからである
   - 2 つ目は、単独で始めたレビューの続け方である。同じ区分（既定の区分なら `--round-pool` を省く、名前付きなら同じ `--round-pool <名前>`）を指定して再実行する。別の区分で起動すると、使用済みの数を引き継がず、止まったレビューの続きにならないからである
   - `ignored` が真なら、元の clone の `.ndf` と `review.json` を実体にしてから再実行する操作を足す（リンクのままでは上げた値が読まれない）
@@ -168,6 +172,42 @@ experimental/ndf/
 | `no_reserve_detail` | 既定の区分で加算 2・使用 3 → 2、名前付きで使用 3 → 4。文が元の clone の `.ndf/review.json` と、工程からの続け方（`routes.retry` と、同じステートマシン ID を指定した `ndf progress next <machine_id>`）と、単独の起動での同じ区分の再実行を挙げる。`ignored` が真ならリンクを実体にする操作が入る | 要る値が 1 より小さくなるとき 1。加算が使用より大きいときも 1 | `ignored` が偽ならリンクの案内を載せない |
 | `_plan` | `cfg.extension_rounds` が予備延長枠の基本の大きさになる | 変更要求の加算が足される | `_plan` が契約の既定を直接読む形に戻ると、設定の値が効かず、このテストが落ちる |
 | `_rounds_from` | 既定の区分と名前付きの区分の両方で `incomplete`・`no_extension_round` で止まり、`rounds` が変わらない。critical を直した後にテストが `not_run` で止まった記録でも、`resume_tests`（差し替えた偽物）が呼ばれない。値を戻した計画では同じ区分の延長ラウンドが選ばれる。前の修正を読む延長ラウンドで修正が無くテストだけが `not_run` で止まった記録は、延長を使い切っていても止まらず、`resume_tests` が呼ばれる | 延長がちょうど 1 つ残る設定では止まらない | `precondition` で止まる・レビュー待ちの修正があるのにテストを先に再開する・修正の無い記録でテストを再開せずに止まる・状態を書き換えると落ちる |
+
+## 止まった工程の続け方（構成要素: `progress/run_failed`・`progress/run`）
+
+満たす決定: 設計書「止まった後に利用者へ問う手順」、受け入れ条件 12
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `recovery_of` | `progress/run_failed.py` | 新設 | `(machine_id: str, stage: str, cause: Mapping[str, Any], gaps: Sequence[Mapping[str, str]], restart: Optional[str], template: str, earlier: Sequence[str], stop_seq: int) -> Optional[dict[str, Any]]` | 対象の停止なら、結果の `metrics.recovery`（`cause`・`explanation`・`required_hint`・`restart`・`passes_review`・`choices`・`ask_source`）を組む。対象外なら `None`。純粋な処理で、入出力を持たない |
+| `recovery_reason` | `progress/run_failed.py` | 新設 | `(stop_seq: int, choice: str, value: Optional[int], answer: str) -> str` | 回答の記録の文（`recovery: stop=… choice=… value=… answer=…`）を組む。`value` は `choice` が `A` のときだけ載せる |
+| `_failed_report` | `progress/run.py` | 変更 | `(v: View, m: Move) -> dict[str, Any]`（同じ） | 失敗の事象の `cause`・`gaps`・`step` と、工程のプランの保存先から `invoke.plan_start` で得た再開点を `recovery_of` に渡し、`None` でなければ `metrics.recovery` に載せる。`routes` はこれまでどおり載せる |
+
+- `recovery_of`
+  - 対象にするのは 2 つの場合だけである。(1) `cause` が `incomplete` で、`gaps` に `kind` が `no_extension_round` の欠けがある。(2) `template` が `impl` で、`gaps` が `resolved` のステップの欠けである。それ以外（実装単位の補った欠け `implement`・`fix_limit`・`max_rounds` の停止を含む）は `None`
+  - `passes_review` は、`restart` が `None`、`template` のステップの並びで `review` 以前のステップ、または `review-fixed` のときに真。並びは `route.templates()` の展開から取り、ステップの名前を文字列リテラルで重ねない
+  - 選択肢 A は (1) で `passes_review` が真のときだけ載せる。A のコマンドは `routes.retry` と同じ形（`ask` に `reason` を持つ）で、続けて打つ `ndf progress next <machine_id>` を添える
+  - 選択肢 C は `earlier`（止まった工程より前の、終了した工程）が空でないときだけ載せ、戻す工程を `ask` で求める。推奨の印は付けない
+  - 選択肢 D はいつも載せる
+  - `ask_source` は、A を載せるとき `ndf-ask:redline:C7`、載せないとき空
+
+### 異常系の処理
+
+| 関数 | 失敗 | 扱い |
+| --- | --- | --- |
+| `_failed_report` | 工程のプランの保存先が無い・読めない | 再開点を分からないものとして扱い、A を載せない（`passes_review` を偽にする）。結果は止めない |
+| `recovery_of` | `no_extension_round` の欠けの理由が空 | `required_hint` を空にし、A は載せる（要る値は利用者の回答で決める） |
+
+### 単体テストの観点
+
+`tests/progress/test_incomplete_report.py` に足す。失敗の事象とプランの保存先の記録を、実物の形でメモリ上に組んで `_failed_report` に渡す。子のプロセスも本物の時間の待ちも使わない。
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_failed_report`・`recovery_of` | `design-pr-review` で push まで終わり `next` の無い結果（前の回の開始点が空）→ A・C・D が載り、A が推奨、`ask_source` が `ndf-ask:redline:C7`。A のコマンドが `routes.retry` と同じ引数。`review-fixed` で止まった結果 → A が載る | `fix-push` で止まった結果 → A が載らず、`ask_source` が空。前に終了した工程が無い → C が載らない | `impl` の `resolved` の欠け → `cause` が `unresolved`、説明が未レビューと断定しない、A が載らない。実装単位の補った欠け（`implement`）・`fix_limit`・`max_rounds` → `metrics.recovery` が無い。`wait` と `next` の結果が同じ `metrics.recovery` を持つ |
+| `recovery_reason` | A で値と回答が文に入る | C・D では `value` が載らない | — |
 
 ## 集計スクリプト（構成要素: `experimental/ndf/cross_review_rounds.py`）
 
