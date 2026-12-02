@@ -26,11 +26,13 @@
         "plugins/ndf/src/ndf/domains/release/gather.py",
         "plugins/ndf/src/ndf/domains/release/assemble.py",
         "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/src/ndf/domains/release/land.py",
         "plugins/ndf/tests/domains/release/test_release_names.py",
         "plugins/ndf/tests/domains/release/test_release_materials.py",
-        "plugins/ndf/tests/domains/release/test_release_assemble.py"
+        "plugins/ndf/tests/domains/release/test_release_assemble.py",
+        "plugins/ndf/tests/domains/release/test_release_approval.py"
       ],
-      "lines": 380,
+      "lines": 440,
       "criteria": ["5119:3", "5119:4"],
       "after": ["T1"]
     },
@@ -69,7 +71,7 @@
         "plugins/ndf/tests/progress/test_plan_release_ports.py",
         "plugins/ndf/skills/development-workflow/references/parallel.md"
       ],
-      "lines": 480,
+      "lines": 520,
       "criteria": ["5119:1", "5119:9"],
       "after": ["T2", "T4"]
     },
@@ -79,13 +81,14 @@
       "files": [
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
         "plugins/ndf/src/ndf/progress/plan/release_ports.py",
+        "plugins/ndf/contracts/limits/github.pull-heads-per-query.json",
         "plugins/ndf/src/ndf/progress/plan/run_acts.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
         "plugins/ndf/tests/progress/test_plan_release_settle.py",
         "plugins/ndf/tests/progress/test_plan_release_ports.py",
         "plugins/ndf/tests/progress/test_plan_run_release.py"
       ],
-      "lines": 400,
+      "lines": 440,
       "criteria": ["5119:5", "5119:6", "5119:7", "5119:10"],
       "after": ["T5"]
     },
@@ -98,7 +101,7 @@
         "plugins/ndf/tests/progress/test_plan_release_settle.py",
         "plugins/ndf/tests/progress/test_plan_release_ports.py"
       ],
-      "lines": 420,
+      "lines": 480,
       "criteria": ["5119:8"],
       "after": ["T6", "T3"]
     }

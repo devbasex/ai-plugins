@@ -19,6 +19,8 @@
 | `plugins/ndf/skills/release/assets/workflows/ndf-release.yml` | 入力 `prs` を再利用可能なワークフローへ渡す |
 | `plugins/ndf/contracts/schemas/result.schema.json` | `release-steps assemble` の結果の `outputs` に `bumped`・`bundled`・`moved` を足す |
 | `plugins/ndf/src/ndf/domains/release/cli.py` | `--prs` を受けて組み立てへ渡し、まとめの PR ではリリース記録を書かない |
+| `plugins/ndf/src/ndf/domains/release/land.py` | まとめの PR をマージの前の検査で拒まず、`--approval` 付きの経路でもリリース記録を書かない |
+| `plugins/ndf/contracts/limits/github.pull-heads-per-query.json` | 新設。まとめた PR の HEAD を読む GraphQL の照会 1 回に並べる PR の数の上限 |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | まとめたスプリントの PR を本番ブランチの先頭へ入れてから計画し、版上げの PR かまとめの PR を作る |
 | `plugins/ndf/src/ndf/domains/release/units.py` | 入れる単位ごとに件名を持てるようにする |
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | まとめの PR のブランチ名を組み、読み分ける |
@@ -49,8 +51,8 @@
 
 ### Task 2: 上げる変化が無いまとめで、まとめの PR を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/names_decide.py`・`plugins/ndf/src/ndf/domains/release/included_decide.py`・`plugins/ndf/src/ndf/domains/release/gather.py`・`plugins/ndf/src/ndf/domains/release/assemble.py`・`plugins/ndf/src/ndf/domains/release/cli.py`・`plugins/ndf/tests/domains/release/test_release_names.py`・`plugins/ndf/tests/domains/release/test_release_materials.py`・`plugins/ndf/tests/domains/release/test_release_assemble.py`
-- **変更内容:** `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`・`BUNDLE_TITLE`・`is_assembled_merge`・`branch_unit_name` を新設する。上げる単位が無くて `--prs` があれば、版上げのコミットを足さずに `release/bundle-<番号>-<番号>` のまとめの PR を作る（I4）。含む PR の数え方はまとめの PR のマージも読む。`materials --pr` はまとめの PR に上げる単位の無い資料を返し、`cmd_merge` はまとめの PR でリリース記録を書かない
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/names_decide.py`・`plugins/ndf/src/ndf/domains/release/included_decide.py`・`plugins/ndf/src/ndf/domains/release/gather.py`・`plugins/ndf/src/ndf/domains/release/assemble.py`・`plugins/ndf/src/ndf/domains/release/cli.py`・`plugins/ndf/src/ndf/domains/release/land.py`・`plugins/ndf/tests/domains/release/test_release_names.py`・`plugins/ndf/tests/domains/release/test_release_materials.py`・`plugins/ndf/tests/domains/release/test_release_assemble.py`・`plugins/ndf/tests/domains/release/test_release_approval.py`
+- **変更内容:** `bundle_branch`・`bundle_numbers`・`NameFormats.is_assembled_branch`・`BUNDLE_TITLE`・`is_assembled_merge`・`branch_unit_name` を新設する。上げる単位が無くて `--prs` があれば、版上げのコミットを足さずに `release/bundle-<番号>-<番号>` のまとめの PR を作る（I4）。`_included` は計画が空なら単位ごとに組まず、範囲に含む PR を承認資料へ載せる。含む PR の数え方はまとめの PR のマージも読む。`materials --pr` はまとめの PR に上げる単位の無い資料を返す。`cmd_merge` と `Lander._record_release` はまとめの PR でリリース記録を書かず、`Lander.land` はまとめの PR をブランチ名の検査で拒まない（承認の検証は変えない）
 - **満たす受け入れ条件:** 5119:3・5119:4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -64,28 +66,28 @@
 ### Task 4: レーンのリクエストに HEAD を保存し、`returned` で出し直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/gate/release.py`・`plugins/ndf/tests/progress/gate/test_gate_release.py`
-- **変更内容:** `_request_fields` が提示した対象の HEAD を `heads` に足す。`_live_request`・`_reissue` を新設し、`take_reply` が `returned` を受けたら承認ゲートへ回答を書かずに、今の提示の HEAD で新しいリクエストを開く。設計書の「未確認のまま残ること」の「`returned` での出し直し」は、このタスクの最初に今のゲートを読んで確かめる
+- **変更内容:** `_request_fields` が提示した対象の HEAD を `heads` に足す。`_live_request`・`_reissue` を新設し、`take_reply` が `returned` を受けたら承認ゲートへ回答を書かずに、今の提示の HEAD で新しいリクエストを開く。発行（`_record_and_send`）と回答の読み（`_organizer_reply`）は、どちらも `_live_request` で今の試行のリクエストを探し、閉じた `returned` を読み直さない。設計書の「未確認のまま残ること」の「`returned` での出し直し」は、このタスクの最初に今のゲートを読んで確かめる
 - **満たす受け入れ条件:** 5119:5
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 5: 耐久ワークフローが PR と HEAD を渡して組み立てを起動する
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/release_assemble.py`・`plugins/ndf/src/ndf/progress/plan/release_ports.py`・`plugins/ndf/tests/progress/test_plan_release_assemble.py`・`plugins/ndf/tests/progress/test_plan_release_ports.py`・`plugins/ndf/skills/development-workflow/references/parallel.md`
-- **変更内容:** `Bundle`・`bundle_of`・`_pulls_of`・`_return_requests`・`_restart` を新設する。起動の前に PR を 1 回照会し、HEAD が `heads` と違うリクエストへ `returned` を書いて外し、main に入った PR を `prs` から外して起動する（I2・受け入れ条件 9）。`prs` を付けるときは本番ブランチの workflow が入力 `prs` を持つかを `workflow_inputs` で確かめ、`merge.commit` が `squash`・`rebase` で未マージの PR があれば起動せずに `release_stuck` を開く。組み立ての実行が PR を作らずに終われば照会し直す。`open_pulls` を新設し、`open_bump` はまとめの PR のブランチも見つける。進行中のまとめたリリース（`heads` の無いリクエスト）は設計書の「進行中のまとめたリリース」の表のとおりに扱う。`parallel.md` の「まとめたリリース」を書き足す
+- **変更内容:** `Bundle`・`bundle_of`・`_pulls_of`・`_return_requests`・`_restart` を新設する。起動の前に PR を 1 回照会し、HEAD が `heads` と違うリクエストへ `returned` を書いて外し、main に入った PR を `prs` から外して起動する（I2・受け入れ条件 9）。`prs` を付けるときは本番ブランチの workflow が入力 `prs` を持つかを `workflow_inputs` で確かめ、範囲の種類が `trunk` でないか、`merge.commit` が `squash`・`rebase` で未マージの PR があれば、`prs` を送らずに `release_stuck` を開く。組み立ての実行が PR を作らずに終われば照会し直す。`_append_generation`・`_reassemble` を新設し、`returned` と次の世代の開始の記録を 1 か所で書く（`_restart` は `_write_started` を呼ばない）。`open_bump` はまとめの PR のブランチも見つける。進行中のまとめたリリース（`heads` の無いリクエストと、`prs` のキーを持たない未起動の世代）は設計書の「進行中のまとめたリリース」の表のとおりに扱う。`parallel.md` の「まとめたリリース」を書き足す
 - **満たす受け入れ条件:** 5119:1・5119:9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 6: 質問の間とマージの前の HEAD の照合と、リクエストごとの結果の記録
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/release_assemble.py`・`plugins/ndf/src/ndf/progress/plan/release_ports.py`・`plugins/ndf/src/ndf/progress/plan/run_acts.py`・`plugins/ndf/src/ndf/progress/plan/run_decide.py`・`plugins/ndf/tests/progress/test_plan_release_settle.py`・`plugins/ndf/tests/progress/test_plan_release_ports.py`・`plugins/ndf/tests/progress/test_plan_run_release.py`
-- **変更内容:** `SETTLE_PHASES` に `ready` を足し、質問の間の観測で開いた PR の一覧を 1 回読んで HEAD を照らす。`_withdraw` を新設し、HEAD が動けば質問を取り下げ、承認の対象の PR を閉じて `returned` を書く（I6）。`verdict_of`・`_recorded_results` を新設して `_recorded_result` を置き換え、反映のコミットから辿れるかでリクエストごとに `released` か `returned` を決める（I7）。まとめの PR では、PR が入ったことで記録し、代表の単位のバージョンを書いて `release` を書かない。`reaches`・`bundle_version` を新設する。設計書の「未確認のまま残ること」の「`release_pr` の無い文脈での後の工程」は、このタスクの最初に確かめる
+- **変更内容:** `SETTLE_PHASES` に `ready` を足し、質問の間の観測で、まとめた PR だけを GraphQL の 1 回の照会（`pull_heads`。上限は `contracts/limits/github.pull-heads-per-query.json`）で読んで HEAD を照らす。`_withdraw` を新設し、HEAD が動けば質問を取り下げ、承認の対象の PR を閉じて `returned` を書く（I6）。`verdict_of`・`_recorded_results` を新設して `_recorded_result` を置き換え、反映のコミットから辿れるかでリクエストごとに `released` か `returned` を決める（I7）。`prs` に無い PR は、マージのコミットが承認した HEAD から辿れるときだけ組み立ての前にマージ済みと扱う。まとめの PR では、PR が入ったことで記録し、代表の単位のバージョンを書いて `release` を書かない。`reaches`・`bundle_version` を新設する。設計書の「未確認のまま残ること」の「`release_pr` の無い文脈での後の工程」は、このタスクの最初に確かめる
 - **満たす受け入れ条件:** 5119:5・5119:6・5119:7・5119:10
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 7: 承認の後のマージの打ち直しと、人へ戻すときの止まりの中身
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/release_assemble.py`・`plugins/ndf/src/ndf/progress/plan/release_ports.py`・`plugins/ndf/tests/progress/test_plan_release_settle.py`・`plugins/ndf/tests/progress/test_plan_release_ports.py`
-- **変更内容:** `merge_run_matches`・`dispatch_state`・`landing` を新設する。マージの起動の前に `release_dispatched` へ `dispatch`・`attempt` を書き、入力 `dispatch` を持つ workflow にだけ渡す。起動の状態と PR の照会から `landed`・`not_landed`・`unknown` を決め、`landed` と `not_landed` は `Policy.attempts` まで打ち直す。`not_landed` の候補の観測でだけ除外のイベント（`dequeued_after`）を読む。上限・`approval_stale`・除外のときだけ `release_stuck` を開き、中身に `prs`・`landed`・`dequeued`・打ち直した回数・結び付けた実行の `run_url` だけを載せる。`in_queue`・`dequeued_after`・`now` を新設し、`cd_runs` が `name`・`html_url` を返すようにする。設計書の「未確認のまま残ること」の「本番へ入った PR での `merge` の打ち直し」と「マージキューの除外のイベント」は、このタスクの最初に確かめる
+- **変更内容:** `merge_run_matches`・`dispatch_state`・`landing` を新設する。マージの起動の前に `release_dispatched` へ `dispatch`・`attempt` を書き、入力 `dispatch` を持つ workflow にだけ渡す。起動の識別子は起動ごとに新しく作り（`new_dispatch`）、排他の中で起動の記録が観測のときと同じときだけ記録して起動する。起動の状態と PR の照会から `landed`・`not_landed`・`unknown` を決め（`strict` の squash で閉じて入った PR は `landed`）、反映とは別に後処理が済んだか（実行の `conclusion`）を判定する。`landed` で後処理が残ったときと `not_landed` は `Policy.attempts` まで打ち直し、上限は実行が終わってから判定する。`not_landed` の候補の観測でだけ除外のイベント（`dequeued_after`）を読む。上限・`approval_stale`・除外のときだけ `release_stuck` を開き、中身に `prs`・`landed`・`dequeued`・打ち直した回数・結び付けた実行の `run_url` だけを載せる。`in_queue`・`dequeued_after`・`now`・`new_dispatch` を新設し、`cd_runs` が `display_title`・`html_url` を返すようにする（実行は `display_title` で照らす）。設計書の「未確認のまま残ること」の「本番へ入った PR での `merge` の打ち直し」と「マージキューの除外のイベント」は、このタスクの最初に確かめる
 - **満たす受け入れ条件:** 5119:8
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -96,12 +98,12 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 組み立てにスプリントの PR を入れる | Task 1 | 5119:1・5119:2・5119:6 | 450 | 1 | 無し | 1 |  |
-| まとめの PR | Task 2 | 5119:3・5119:4 | 380 | 2 | 組み立てにスプリントの PR を入れる（同じ assemble.py・cli.py を触り、まとめの PR は T1 が入れたスプリントの PR の上に作る） | 3 |  |
+| まとめの PR | Task 2 | 5119:3・5119:4 | 440 | 2 | 組み立てにスプリントの PR を入れる（同じ assemble.py・cli.py を触り、まとめの PR は T1 が入れたスプリントの PR の上に作る） | 3 |  |
 | CD の workflow の入力 | Task 3 | 5119:8 | 130 | 2 | 組み立てにスプリントの PR を入れる（workflow が渡す release-steps assemble --prs を T1 が作る） | 4 |  |
 | レーンのリクエストの HEAD | Task 4 | 5119:5 | 220 | 1 | 無し | 2 |  |
-| 耐久ワークフローの起動 | Task 5 | 5119:1・5119:9 | 480 | 3 | まとめの PR（open_bump がまとめの PR のブランチを names_decide の関数で読む）、レーンのリクエストの HEAD（起動の前の照合がリクエストの heads を読む） | 5 |  |
-| 承認の後の照合と記録 | Task 6 | 5119:5・5119:6・5119:7・5119:10 | 400 | 4 | 耐久ワークフローの起動（同じ release_assemble.py・release_ports.py を触り、世代の開始の記録の prs と Bundle を読む） | 6 |  |
-| マージの打ち直し | Task 7 | 5119:8 | 420 | 5 | 承認の後の照合と記録（同じ next_settle・_settle_seen を触り、打ち直しの前に I6 の照合を使う）、CD の workflow の入力（実行の結び付けが release-cd.yml の入力 dispatch と実行の名前を使う） | 7 |  |
+| 耐久ワークフローの起動 | Task 5 | 5119:1・5119:9 | 520 | 3 | まとめの PR（open_bump がまとめの PR のブランチを names_decide の関数で読む）、レーンのリクエストの HEAD（起動の前の照合がリクエストの heads を読む） | 5 |  |
+| 承認の後の照合と記録 | Task 6 | 5119:5・5119:6・5119:7・5119:10 | 440 | 4 | 耐久ワークフローの起動（同じ release_assemble.py・release_ports.py を触り、世代の開始の記録の prs と Bundle を読む） | 6 |  |
+| マージの打ち直し | Task 7 | 5119:8 | 480 | 5 | 承認の後の照合と記録（同じ next_settle・_settle_seen を触り、打ち直しの前に I6 の照合を使う）、CD の workflow の入力（実行の結び付けが release-cd.yml の入力 dispatch と実行の名前を使う） | 7 |  |
 
 ## 並列と直列
 
@@ -121,7 +123,7 @@
 | --- | --- | --- |
 | 実装の前（プレリファクタリング） | しない | 最も集中する `release_assemble.py`（901 行）を触るのは 7 タスク中 3 つで、テストが 77 件ある（`test_plan_release_assemble.py` 55 件・`test_plan_release_settle.py` 22 件）。`assemble.py`（1000 行）と `cli.py`（986 行）は 7 タスク中 2 つで、テストが 47 件ある。触る関数は詳細設計書で名前まで決まっている |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `release_assemble.py` の組み立ての手と承認の後の手の分け方、`release_ports.py` の照会の重なり | 3 つの単位が `release_assemble.py` に関数を足し、1,300 行を超える見込みである。PR の照会（`pull`・`open_pulls`・`reaches`）が組み立てと承認の後の両方に増える |
+| スプリントの終わり（cross-refactoring） | `release_assemble.py` の組み立ての手と承認の後の手の分け方、`release_ports.py` の照会の重なり | 3 つの単位が `release_assemble.py` に関数を足し、1,300 行を超える見込みである。PR の照会（`pull`・`pull_heads`・`reaches`）が組み立てと承認の後の両方に増える |
 
 ## リスクと対処
 
@@ -133,8 +135,28 @@
 
 ## 切り戻し手順
 
-- 単位ごとに revert で戻せる。データの移行は無い。計画の記録に足す値（`heads`・`prs`・`dispatch` など）は足すだけで、戻した版は読まずに無視する
-- 戻した後に `heads` 付きのリクエストが残っても、古い手順は main に入った変化だけで組むので、これまでの振る舞い（未マージの PR を含むまとめは止まる）に戻るだけである
+コードは単位ごとに revert で戻せる。ただし、進行中のまとめたリリースは、戻す前の版でしか処理できないものがある。そのため、戻す前に進行中の世代を片付ける。データの移行は無い。
+
+戻した版で処理できないものは次の 2 つである。
+
+| 戻した版で処理できないもの | 理由 |
+| --- | --- |
+| 開いたまとめの PR（`release/bundle-*`）と、それへの承認の質問・回答 | 戻した版の `open_bump` は `release/bundle-*` を見つけない。`Lander.land` もブランチ名の検査で拒む |
+| 開始の記録が `prs` を持つ世代（未マージのスプリントの PR を入れた版上げの PR） | 戻した版の結果の記録は、リクエストごとの反映の判定（I7）を持たない。入っていない PR にも `released` を書きうる |
+
+切り戻しは次の順に進める。
+
+1. 計画の記録で、結果の無いリクエストを持つ世代を探す。開始の記録が `prs` のキーを持つ世代か、承認の対象がまとめの PR の世代があれば、2 へ進む。無ければ 4 へ進む
+2. その世代が終わるのを待つ。承認されて結果の記録まで進むか、却下されて片付けが終わるまで待つ。待てないときは 3 へ進む
+3. その世代の承認の対象の PR を閉じてブランチを消す（`gh pr close <番号> --delete-branch`）。その後、利用者に元のリリースを取り下げたことを知らせ、`release_ready` への回答を却下として記録してよいか確かめてから記録する。却下の後片付けが終わると、レーンへ `rejected` が届く。レーンは戻した版でリクエストを出し直す
+4. revert を入れる
+
+記録済みの承認を戻した版でそのまま使えるのは、次の 2 つがそろう世代だけである。
+
+- 承認の対象が版上げの PR（`release/v*`）である
+- 開始の記録の `prs` が空である（未マージのスプリントの PR を入れていない）
+
+この世代は、これまでの版が組む版上げの PR と同じ中身なので、戻した版でもマージと記録を続けられる。計画の記録に足した値（`heads`・`dispatch`・`attempt`）は、戻した版が読まずに無視する。`heads` 付きのリクエストが残っても、戻した版は main に入った変化だけで組むので、これまでの振る舞い（未マージの PR を含むまとめは止まる）に戻るだけである。
 
 ## 完了の定義
 
