@@ -291,7 +291,8 @@ def test_5099_a_merge_whose_latest_binding_is_another_approval_is_unknown(monkey
 
 
 def test_5099_a_rejection_of_another_presentation_is_not_reported_as_the_revocation(monkeypatch) -> None:
-    """r1-3: 提示を出し直した後の、別の提示への承認を却下に変えても、マージに使った承認の取り消しとして報告せず `unknown`。"""
+    """r1-3: 別の資料で新しく提示し、その提示への回答を却下にしても、マージに使った承認（前の提示への承認）の取り消しとして報告せず
+    `unknown`。同じ資料の出し直しは最新の提示を返すだけなので、資料を変えて新しい提示を書く。"""
     from ndf.core.approval_words import REJECTED
     from ndf.core.branch_strategy import Strategy
     from ndf.domains.release import trail
@@ -300,9 +301,11 @@ def test_5099_a_rejection_of_another_presentation_is_not_reported_as_the_revocat
 
     hub, bound, section = _setup(monkeypatch)
     w = _waiting(hub, bound)
-    again = _bound(hub, section, reask=True)
+    material = _material("資料を直した")
+    other = trail.present(hub, 7, material, Strategy(section))
+    assert other.presentation != int(bound[3])  # 前の提示と別の提示
     hub.now += 10
-    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(_material()), int(again[3]), int(again[5]))
+    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(material), other.presentation, other.after)
     trail.answer(hub, 7, REJECTED, "user", shown, Strategy(section))
     assert ci_queue.revoked_before(w, merge_hub.iso(hub.now + 5)) == "unknown"
 
