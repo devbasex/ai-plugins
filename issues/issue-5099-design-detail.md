@@ -395,8 +395,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `ruleset_digest` | `core/ruleset_permission.py` | 新設 | `(value: Any, chars: int = 16) -> str` | キーを並べ替えた JSON の SHA-256 の先頭 `chars` 桁 |
 | `rules_hash` | `core/ruleset_permission.py` | 新設 | `(rules: Sequence[dict]) -> str` | 規則の配列の SHA-256 の全桁（期待値の比較用） |
-| `reach_digest` | `core/ruleset_permission.py` | 新設 | `(reach: RulesetReach) -> str` | 実際の適用範囲（ルールセットの適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。全部を解決できていなければ `UnresolvedReach` |
-| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: RulesetReach, removed: Sequence[dict] = ()) -> str` | 対象（種類・ID・組織名）の今の規則・足す規則・実際の適用範囲（`reach`）・外すチェック（変更 C の `removed`）を合わせた変更の識別子（16 桁）。呼び手は提示の時と適用の直前に同じ形の `reach` を読んで再計算する。`reach` は適用先を最後まで取得できたとき（`complete` が真）だけ受け、`None`・途中までの一覧・空や不明な適用先はハッシュにせず `UnresolvedReach` で止まる（書き込みの前に止まる） |
+| `reach_digest` | `core/ruleset_permission.py` | 新設 | `(reach: RulesetReach) -> str` | 実際の適用範囲（ルールセットの適用条件と、リポジトリごとに条件を解決したブランチ）のハッシュ（16 桁）。提示に書く。全部を解決できていなければ `UnresolvedReach` |
+| `change_id` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, current: Sequence[dict], added: Sequence[dict], reach: RulesetReach, removed: Sequence[dict] = ()) -> str` | 対象（種類・ID・組織名）の今の規則・足す規則・実際の適用範囲（`reach`）・外すチェック（変更 C の `removed`）を合わせた変更の識別子（16 桁）。呼び手は提示の時と適用の直前に同じ形の `reach` を読んで再計算する。`reach` は適用先を最後まで取得できたとき（`complete` が真）だけ受け、`None`・途中までの一覧・空や不明な適用先・解決できない（空の）ブランチはハッシュにせず `UnresolvedReach` で止まる（書き込みの前に止まる） |
 | `approval_statement` | `core/ruleset_permission.py` | 新設 | `(shown_hash: str, change: str, scope: Scope, by: str) -> str` | 会話での許可に必要な承認の文（1 行）。承認者・提示のハッシュ・識別子・対象を含む。AI は提示の後にこの文を承認者へ示し、承認者が返した文を回答の抜粋にする |
 | `before_disclosable` | `core/ruleset_permission.py` | 新設 | `(scope: Scope, repo_private: Optional[bool]) -> bool` | 変更前の JSON の原文をコメントへ載せてよいか。リポジトリのルールセットを、非公開と確かめたリポジトリへ書くときだけ真。組織のルールセット・公開・不明は偽 |
 | `render_presentation` | `core/ruleset_permission.py` | 新設 | `(shown: Shown) -> str` | 提示のコメントの本文（変更・対象・適用範囲のハッシュ・足す規則・外すチェック・影響・固定先）を組む。外部から得た値（対象の名前・本番ブランチ・影響・固定先・規則）は、コードスパンに入れた JSON（`` `"…"` ``）で書き、Markdown として解釈させない。変更 C は外すチェックの名前と発行元を `外すチェック` に書く（C 以外は空、C は空にできない）。提示のハッシュは本文のハッシュなので、外すチェックと適用範囲のハッシュが許可に入る |
@@ -414,7 +414,7 @@ plugins/ndf/
 | `Scope` | `repo`・`org: Optional[str]`・`ruleset_id` |
 | `CommentEdit` | `comment_id`・`author`・`author_id`・`body`・`url`・`last_edited_at: Optional[str]`・`includes_created_edit: bool`・`created_at: Optional[str]`（GraphQL の `createdAt`） |
 | `Answer` | `comment_id`・`url`・`created_at`・`route`（`verify_evidence` へ渡す判定中の回答） |
-| `RulesetReach` | `conditions`（適用条件）・`repos`（対象のリポジトリの全件）・`complete: bool`（適用先を最後まで取得できたときだけ真）。解決できていない値は `UnresolvedReach`（`ValueError` の子） |
+| `RulesetReach` | `conditions`（適用条件）・`branches`（対象のリポジトリの全件から、そのリポジトリで条件を解決したブランチの一覧への対応。`~DEFAULT_BRANCH` は条件の字面が変わらなくても既定ブランチの変更で適用先が変わるため、解決した先をハッシュに入れる）・`complete: bool`（適用先を最後まで取得できたときだけ真）。解決できていない値（ブランチの一覧が空・解決できないものを含む）は `UnresolvedReach`（`ValueError` の子） |
 | `Record` | `comment_id`・`author`・`url`・`fields: Mapping[str, str]` |
 | `Shown`・`Given`・`Intent`・`Applied` | それぞれ書く欄を持つ値。`Shown` は `reach`（実際の適用範囲）と `removed`（変更 C で外すチェックと発行元）を持つ。`Shown.impact` はコメントへそのまま載るので、公開してよい要約（対象のリポジトリ数など）だけを渡す |
 
@@ -462,7 +462,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・外すチェックが違うと別の値 | — |
+| `change_id` | 同じ入力で同じ値 | 対象が違う（ID・組織名）・今の規則が違うと別の値。規則が同じでも適用範囲が広がる・条件が同じでも解決したブランチ（既定ブランチ）が違う・外すチェックが違うと別の値。ブランチを解決できない・空なら `UnresolvedReach` | — |
 | `render_presentation`・`parse_ruleset_record` | 変更 C の外すチェックと発行元が機械で読め、提示のハッシュに入る | Markdown の構文・改行・連続する空白・行の区切りの文字を含む値が、読み戻して同じ値になる | 変更 C 以外に外すチェックを書く・C で空にするとエラー |
 | `render_ruleset_intent` | 原文を載せてよいと確かめた書き先で折りたたみに載る | 既定は載せない | 組織のルールセット・公開リポジトリ・公開範囲が不明なら `before_disclosable` が偽 |
 | `trusted_permission` | 3 つの経路（`design_gate`・`release_gate`・`chat`）で同じ形の回答が通る。ゲートは `verify_evidence` が真のとき | `updatedAt` だけが違い `lastEditedAt` が `None` のコメントは編集と見なさない | 編集された・書き手か承認者が管理者でない・組織名が違う・提示のハッシュが違う・空白だけか承認の文でない会話の回答・回答の抜粋に承認文と日時以外の内容が含まれるコメント・原文のハッシュが無い・ゲートの証跡が確認できないコメントは数えない |

@@ -3,7 +3,7 @@
 GitHub へつながない純粋な層である。`ndf ci queue-setup` が、ルールセットを変える前に「利用者が見た変更」と「適用する変更」を
 結び付けるために使う。記録の行の形（`見出し: 値`）は `core.merge_approval` と同じにする。
 
-- 変更の識別子（`change_id`）: 対象のルールセットの今の規則・足す規則・実際の適用範囲（条件と対象のリポジトリ・ブランチ）・
+- 変更の識別子（`change_id`）: 対象のルールセットの今の規則・足す規則・実際の適用範囲（条件と、リポジトリごとに解決したブランチ）・
   外すチェック（変更 C）から作る。どれかが変わると別の値になる（規則が同じでも適用範囲が広がれば、既存の許可は効かない）。
   適用範囲は全部を解決できたもの（`RulesetReach` の `complete` が真）だけを受け、取得漏れがあれば `UnresolvedReach` で止まる
 - 提示のハッシュ（`presentation_hash`）: 提示のコメントの本文の SHA-256。回答がそれを持つので、利用者が見た差分に結び付く
@@ -89,11 +89,13 @@ class Answer(NamedTuple):
 
 
 class RulesetReach(NamedTuple):
-    """実際の適用範囲。`conditions` はルールセットの適用条件、`repos` は対象になるリポジトリの全件。
+    """実際の適用範囲。`conditions` はルールセットの適用条件、`branches` は対象になるリポジトリの全件から、そのリポジトリで
+    条件を解決したブランチの一覧への対応（`{"o/r": ["main"]}`）。`~DEFAULT_BRANCH` のような条件は、既定ブランチが変わっても
+    同じ値のままなので、解決した先を入れて適用範囲の変化をハッシュに表す。
     `complete` は、呼び手が適用先を最後まで（ページを残さず）取得できたときだけ真にする。"""
 
     conditions: Any
-    repos: Any
+    branches: Any
     complete: bool
 
 
@@ -224,17 +226,20 @@ def _as_set(value: Any) -> Any:
 
 def _resolved(reach: Any) -> dict:
     """全部を解決できた適用範囲を、ハッシュに入れる形にする。型が違う・`complete` が偽・条件か適用先が無い・
-    適用先に空や文字列でない値があれば `UnresolvedReach`。"""
+    適用先のリポジトリかブランチに空や文字列でない値がある・リポジトリの解決したブランチが空なら `UnresolvedReach`。"""
     if not isinstance(reach, RulesetReach) or reach.complete is not True or not isinstance(reach.conditions, Mapping):
         raise UnresolvedReach("適用範囲を全部は解決できていない")
-    repos = reach.repos
-    if not isinstance(repos, (list, tuple)) or not repos or not all(isinstance(r, str) and r for r in repos):
+    branches = reach.branches
+    if not isinstance(branches, Mapping) or not branches or not all(isinstance(r, str) and r for r in branches):
         raise UnresolvedReach("適用先のリポジトリを全部は解決できていない")
-    return _as_set({"conditions": dict(reach.conditions), "repos": list(repos)})
+    for names in branches.values():
+        if not isinstance(names, (list, tuple)) or not names or not all(isinstance(b, str) and b for b in names):
+            raise UnresolvedReach("適用先のブランチを全部は解決できていない")
+    return _as_set({"conditions": dict(reach.conditions), "branches": {r: list(b) for r, b in branches.items()}})
 
 
 def reach_digest(reach: Any) -> str:
-    """実際の適用範囲（適用条件と、対象になるリポジトリ・ブランチ）のハッシュ（16 桁）。提示に書く。
+    """実際の適用範囲（適用条件と、リポジトリごとに解決したブランチ）のハッシュ（16 桁）。提示に書く。
     文字列だけの配列は集合として並びをそろえるので、列挙の順が変わっても同じ値になる。解決できていなければ `UnresolvedReach`。"""
     return ruleset_digest(_resolved(reach))
 

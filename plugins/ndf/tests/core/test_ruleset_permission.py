@@ -15,7 +15,7 @@ CURRENT = [{"type": "merge_queue", "parameters": {"grouping_strategy": "HEADGREE
 ADDED = [{"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}}]
 
 
-REACH = rp.RulesetReach(conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, repos=("o/r",), complete=True)
+REACH = rp.RulesetReach(conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, branches={"o/r": ("main",)}, complete=True)
 ANSWERED_AT = "2026-12-02T10:00:00+09:00"
 ORIGINAL_SHA = "e" * 64
 EVIDENCE_URL = "https://github.com/o/r/pull/1#issuecomment-1"
@@ -76,19 +76,30 @@ def test_change_id_same_input_same_value_and_differs_by_each_part():
 def test_change_id_follows_reach_even_when_rules_do_not_change():
     """規則を変えずに適用範囲（条件・対象のリポジトリ）が広がれば、別の識別子になる（既存の許可が効かない）。"""
     base = rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH)
-    wider = REACH._replace(repos=["o/r", "o/other"])
+    wider = REACH._replace(branches={"o/r": ["main"], "o/other": ["main"]})
     assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, wider)
     assert base != rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH._replace(conditions={"ref_name": {"include": ["~ALL"]}}))
-    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, rp.RulesetReach(REACH.conditions, ["o/r"], True))
+    assert base == rp.change_id(REPO_SCOPE, CURRENT, ADDED, rp.RulesetReach(REACH.conditions, {"o/r": ["main"]}, True))
+
+
+def test_reach_follows_resolved_branches_when_conditions_are_symbolic():
+    """`~DEFAULT_BRANCH` のように条件が同じでも、解決したブランチが違えば別の適用範囲・識別子・提示になる（r8-1）。"""
+    renamed = REACH._replace(branches={"o/r": ["trunk"]})
+    assert rp.reach_digest(REACH) != rp.reach_digest(renamed)
+    assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH) != rp.change_id(REPO_SCOPE, CURRENT, ADDED, renamed)
+    shown = rp.render_presentation(_shown())
+    assert rp.presentation_hash(shown) != rp.presentation_hash(rp.render_presentation(_shown(reach=renamed)))
+    more = REACH._replace(branches={"o/r": ["main", "release"]})
+    assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, REACH) != rp.change_id(REPO_SCOPE, CURRENT, ADDED, more)
 
 
 def test_reach_lists_of_strings_are_order_independent():
     """リポジトリ・ブランチの列挙順が変わっても、適用範囲のハッシュと識別子は同じ。"""
-    a = rp.RulesetReach({"ref_name": {"include": ["x", "y"]}}, ["o/a", "o/b"], True)
-    b = rp.RulesetReach({"ref_name": {"include": ["y", "x"]}}, ["o/b", "o/a"], True)
+    a = rp.RulesetReach({"ref_name": {"include": ["x", "y"]}}, {"o/a": ["x", "y"], "o/b": ["y"]}, True)
+    b = rp.RulesetReach({"ref_name": {"include": ["y", "x"]}}, {"o/b": ["y"], "o/a": ["y", "x"]}, True)
     assert rp.reach_digest(a) == rp.reach_digest(b)
     assert rp.change_id(REPO_SCOPE, CURRENT, ADDED, a) == rp.change_id(REPO_SCOPE, CURRENT, ADDED, b)
-    assert rp.reach_digest(a) != rp.reach_digest(a._replace(repos=["o/a"]))
+    assert rp.reach_digest(a) != rp.reach_digest(a._replace(branches={"o/a": ["x", "y"]}))
 
 
 def test_change_id_includes_removed_checks_of_change_c():
@@ -477,7 +488,7 @@ def test_removed_checks_belong_to_change_c_only(kind, removed):
 
 
 def test_presentation_hash_follows_reach_hash():
-    other = _shown(reach=REACH._replace(repos=["o/r", "o/x"]))
+    other = _shown(reach=REACH._replace(branches={"o/r": ["main"], "o/x": ["main"]}))
     assert rp.presentation_hash(rp.render_presentation(_shown())) != rp.presentation_hash(rp.render_presentation(other))
 
 
@@ -538,12 +549,17 @@ def test_gate_answer_without_creation_time_is_not_counted():
     [
         None,
         {"conditions": {}, "repos": ["o/r"]},  # 型が違う（取得が済んだかを表せない）
-        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, ["o/r"], False),  # 途中までの一覧
-        rp.RulesetReach(None, ["o/r"], True),  # 条件を取得できていない
+        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": ["main"]}, False),  # 途中までの一覧
+        rp.RulesetReach(None, {"o/r": ["main"]}, True),  # 条件を取得できていない
         rp.RulesetReach({"ref_name": {}}, None, True),  # 適用先を取得できていない
-        rp.RulesetReach({"ref_name": {}}, [], True),  # 適用先が 0 件（対象のリポジトリすら無い）
-        rp.RulesetReach({"ref_name": {}}, ["o/r", None], True),  # 不明な適用先
-        rp.RulesetReach({"ref_name": {}}, ["o/r", ""], True),
+        rp.RulesetReach({"ref_name": {}}, ["o/r"], True),  # ブランチを解決していない（リポジトリだけの一覧）
+        rp.RulesetReach({"ref_name": {}}, {}, True),  # 適用先が 0 件（対象のリポジトリすら無い）
+        rp.RulesetReach({"ref_name": {}}, {"o/r": ["main"], None: ["main"]}, True),  # 不明な適用先
+        rp.RulesetReach({"ref_name": {}}, {"o/r": ["main"], "": ["main"]}, True),
+        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": []}, True),  # 条件を解決したブランチが空
+        rp.RulesetReach({"ref_name": {"include": ["~DEFAULT_BRANCH"]}}, {"o/r": None}, True),  # 既定ブランチを解決できない
+        rp.RulesetReach({"ref_name": {}}, {"o/r": ["main", ""]}, True),  # 不明なブランチ
+        rp.RulesetReach({"ref_name": {}}, {"o/r": "main"}, True),  # 一覧でない
     ],
 )
 def test_unresolved_reach_stops_before_making_an_id_or_presentation(reach):
