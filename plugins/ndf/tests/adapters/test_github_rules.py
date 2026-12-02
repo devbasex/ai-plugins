@@ -325,16 +325,23 @@ def test_5099_comment_edits_reads_the_edit_fields_and_drops_comments_without_the
     assert got[1]["created_at"] is None
 
 
-def test_5099_recent_comment_edits_reads_the_last_page_in_one_request() -> None:
+def test_5099_newest_comment_pages_walk_back_from_the_newest_and_stop_when_the_caller_stops() -> None:
     node = {
         "comment_id": 11, "body": "b", "url": "u", "last_edited_at": None, "includes_created_edit": False,
         "created_at": "2026-12-02T00:00:00Z", "author": {"login": "alice", "databaseId": 5},
     }  # fmt: skip
-    server = _comments_server([node])
-    got = github_rules.recent_comment_edits(hub(REPO, server), 7)
-    assert [c["comment_id"] for c in got] == [11]
-    (sent,) = server.sent("POST")
-    assert b"comments(last: 100)" in sent.content
+
+    def page(nodes: list, earlier: bool) -> httpx.Response:
+        info = {"hasPreviousPage": earlier, "startCursor": "c" if earlier else None}
+        return httpx.Response(200, json={"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": nodes, "pageInfo": info}}}}})
+
+    server = RouteServer({("POST", "/graphql"): [page([], True), page([node], True), page([], False)]})
+    walk = github_rules.newest_comment_pages(hub(REPO, server), 7)
+    assert next(walk) == [] and [c["comment_id"] for c in next(walk)] == [11]
+    assert len(server.sent("POST")) == 2  # 呼び手がやめれば、さらに古いページは読まない
+    assert b"comments(last: 100, before: $before)" in server.sent("POST")[0].content
+    capped = RouteServer({("POST", "/graphql"): [page([], True)]})
+    assert list(github_rules.newest_comment_pages(hub(REPO, capped), 7, pages=2)) == [[], []]
 
 
 def test_5099_comment_edits_stops_past_the_page_limit_it_is_given() -> None:

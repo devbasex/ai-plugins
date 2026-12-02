@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
@@ -358,11 +358,13 @@ fragment C on IssueCommentConnection {
     comment_id: databaseId body url last_edited_at: lastEditedAt includes_created_edit: includesCreatedEdit created_at: createdAt
     author { login ... on User { databaseId } ... on Bot { databaseId } }
   }
-  pageInfo { hasNextPage endCursor }
+  pageInfo { hasNextPage endCursor hasPreviousPage startCursor }
 }
 """
-# 最新の 100 件だけを 1 回で読む（`recent_comment_edits`）
-RECENT_COMMENT_EDITS = COMMENT_EDITS.replace(", $after: String", "").replace("comments(first: 100, after: $after)", "comments(last: 100)")
+# 新しい側から 100 件ずつさかのぼって読む（`newest_comment_pages`）
+NEWEST_COMMENT_EDITS = COMMENT_EDITS.replace("$after: String", "$before: String").replace(
+    "comments(first: 100, after: $after)", "comments(last: 100, before: $before)"
+)
 # `comment_edits` が返す辞書のキー（`core.ruleset_permission.CommentEdit` の欄と同じ）
 EDIT_KEYS = ("comment_id", "author", "author_id", "body", "url", "last_edited_at", "includes_created_edit", "created_at")
 
@@ -381,15 +383,22 @@ def _comment_edit(node: Any) -> Optional[dict]:
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
 
 
-def recent_comment_edits(hub: Any, number: int) -> list[dict]:
-    """Issue か PR `number` の最新の 100 件のコメント（古い順。形は `comment_edits` と同じ）を 1 回の要求で読む。
-    同じ記録の打ち直しを見分けるためで、コメントの履歴が長くても要求の数は増えず、上限で止まらない。"""
-    repo = hub.repository(RECENT_COMMENT_EDITS, {"number": int(number)})
-    node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
-    conn = node.get("comments") if isinstance(node, dict) else None
-    if not isinstance(conn, dict):
-        raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
-    return [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
+def newest_comment_pages(hub: Any, number: int, pages: Optional[int] = None) -> Iterator[list[dict]]:
+    """Issue か PR `number` のコメントを、新しい側から 100 件ずつさかのぼって 1 ページずつ返す（ページの中は古い順。形は
+    `comment_edits` と同じ）。呼び手がやめれば、後のページは読まない。`pages`（省けば `github.list-pages` の設定の値）ページを
+    読んだら、それより古いコメントは返さずに終える（同じ記録の打ち直しを見分けるためで、見つからなければ書き足すだけなので止めない）。"""
+    before: Optional[str] = None
+    for _ in range(pages if pages is not None else int(limits.value("github.list-pages", "count"))):
+        repo = hub.repository(NEWEST_COMMENT_EDITS, {"number": int(number), "before": before})
+        node = repo.get("issueOrPullRequest") if isinstance(repo, dict) else None
+        conn = node.get("comments") if isinstance(node, dict) else None
+        if not isinstance(conn, dict):
+            raise GitHubError(f"{hub.repo}#{number} のコメントを読めない")
+        yield [c for n in (conn["nodes"] if isinstance(conn.get("nodes"), list) else []) if (c := _comment_edit(n)) is not None]
+        info = conn["pageInfo"] if isinstance(conn.get("pageInfo"), dict) else {}
+        if not info.get("hasPreviousPage") or not isinstance(info.get("startCursor"), str):
+            return
+        before = info["startCursor"]
 
 
 def comment_edits(hub: Any, number: int, pages: Optional[int] = None) -> list[dict]:

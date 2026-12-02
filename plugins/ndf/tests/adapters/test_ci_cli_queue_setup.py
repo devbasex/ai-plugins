@@ -465,14 +465,20 @@ def test_5099_rerunning_present_and_answer_returns_the_same_comment_without_writ
     assert len(world.comments[(REPO, 5)]) == 2
 
 
-def test_5099_rerunning_present_reuses_a_presentation_older_than_the_recent_comments(run, monkeypatch) -> None:
-    """提示の後にコメントが増えて最新の 100 件から外れても、覚えたコメントを読み直して同じ提示を返す。"""
+def test_5099_rerunning_present_finds_an_older_presentation_and_skips_an_edited_one(run, monkeypatch) -> None:
+    """新しい側の 100 件に無い提示も、古いページへさかのぼって見つける。編集された提示は回答の側が受け付けないので使わない。"""
     world, shown, _ = _present_a(run)
-    monkeypatch.setattr(ci_setup.github_rules, "recent_comment_edits", lambda hub, number: [])
+    (first,) = world.comments[(REPO, 5)]
+    pages = [[], [rp.CommentEdit(first["id"], "ndf-bot", 99, first["body"], first["url"], None, False, None)._asdict()]]
+    monkeypatch.setattr(ci_setup.github_rules, "newest_comment_pages", lambda hub, number: iter(pages))
     _, read = run(world, "--repo", REPO)
     _, again = run(world, *read["next"]["argv"][3:], "--on", "5")
     assert again["outputs"]["presentation"] == shown["outputs"]["presentation"]
     assert len(world.comments[(REPO, 5)]) == 1
+    pages[1][0]["last_edited_at"] = "2026-12-02T01:00:00Z"
+    _, fresh = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert fresh["outputs"]["presentation"]["url"] != shown["outputs"]["presentation"]["url"]
+    assert len(world.comments[(REPO, 5)]) == 2
 
 
 def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner(run, tmp_path) -> None:
