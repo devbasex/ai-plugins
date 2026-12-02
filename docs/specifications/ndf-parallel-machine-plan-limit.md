@@ -51,7 +51,7 @@
 | `plugins/ndf/src/ndf/progress/plan/run.py` | 耐久ワークフローの起動の手 `launch_lane`（行を始める起動だけを `admitted` に掛ける）と、耐久ワークフローが終わるときの索引の削除 |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `ndf lanes status` の `machine_waits`（起動の待ちの理由と数・マシンの集計） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py`・`hub_decide.py` | リレーハブの判定。判定のたびに上限を読み（`_max_named`）、本数は起動の種類によらず動いているラッパーと要求の `held` の和集合で数える（続きの起動を除く）。置き換えの起動（`hub_decide.replace`）と再起動は元のラッパーを止める前に本数を判定する。`held` にある名前の通常の起動は断る。続きの起動は席を確かめる（`_seated_ok`）。一覧（`listing`）は錠を持つラッパーをすべて載せる |
-| `plugins/ndf/src/ndf/domains/relay/cli.py` | `ndf relay cap [--named <数> \| --clear]` と、`ndf relay spawn` の `--replace`・`--seat`・`--seated`・`--held`。通常の `spawn`（`--replace` なし）と `restart` は、登録簿の一覧を読んで `seats.read` へ渡し、返った名前を要求の `held` に、読めなかった理由を結果の `warnings` に載せる（`_lane_seats`） |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | `ndf relay cap [--named <数> \| --clear]` と、`ndf relay spawn` の `--replace`・`--seat`・`--seated`・`--held`。通常の `spawn`（`--replace` なし）と `restart` は、登録簿の一覧を読んで `seats.read` へ渡し、返った名前を要求の `held` に、読めなかった理由と読めない計画を結果の `warnings` に載せる（`_lane_seats`）。通常の `spawn` の要求は種別 `spawn-held` で書く |
 | `plugins/ndf/src/ndf/domains/relay/seats.py` | `ndf lanes seats` を 1 回打ち、名前とバージョン 1 の索引の計画の件数を型（`Seats`）にする。リレーは計画のパッケージ（`ndf.progress`）を読み込まないので、計画の側とはこのプロセスでだけつなぐ。子は `bin/ndf` を通さず、今の Python から `ndf.child_command.ndf_command` で打つので、依存の準備（`uv sync`・`uv run`）を繰り返さない。子の出力は UTF-8 で読み、終了コードが 0 でない・文字コードで読めないときは名前を読めなかったものとして扱う |
 | `plugins/ndf/contracts/limits/` | `relay.max-named`（6）・`relay.seats`（30 秒）・`parallel-machine.admit-lock`（10 秒）・`parallel-run.poll`（60 秒） |
 
@@ -141,14 +141,14 @@ flowchart TD
 
 1. バージョンの混在の判定（`hub_decide.mixed`）。`--replace` なら置き換える対象（同じ名前）を除いた動いているラッパーで判定し、対象だけが旧いバージョンなら通す
 2. `--replace` でなく同じ名前が動いていれば断る
-3. `--replace` でなく、名前が要求の `held`（実行中の行を持つレーンの名前）にあれば断る。通常の起動は登録簿の行の席を空にし、そのレーンの次の続きの起動を断らせるためである。頼む側が名前を読めなかった要求（`held_unknown: true`）では、どの名前が実行中の行を持つか分からないので、登録簿に行がある名前を同じく断る（起動引数と席を置き換えない）。登録簿に無い名前は 4 の本数の判定へ進む
+3. `--replace` でなく、名前が要求の `held`（実行中の行を持つレーンの名前）にあれば断る。通常の起動は登録簿の行の席を空にし、そのレーンの次の続きの起動を断らせるためである。頼む側が名前を読めなかったか、読めない計画が残る要求（`held_unknown: true`）では、どの名前が実行中の行を持つか分からないので、登録簿に行がある名前を同じく断る（起動引数と席を置き換えない）。登録簿に無い名前は 4 の本数の判定へ進む
 4. `--seated` なら席を確かめる（`_seated_ok`）。そうでなければ上限を読み、動いているラッパーと要求の `held` の和集合で本数を判定する
 5. `--replace` なら、対象を止める前に導入の入口と作業ディレクトリを確かめる（`_preflight`）
 6. `--replace` で対象が動いていれば止め、止まったのを確かめてから起動する
 
 `ndf relay restart <名前>` は、登録簿の有無・バージョンの混在・本数（動いているラッパーと要求の `held` の和集合から対象を除く）の順に判定し、通ったときだけ対象を止めて起動する。対象は `held` の側からだけ除くので、本数から 1 回だけ引かれる（対象が動いていれば `hub_decide.others_running` が引き、止まっていれば和集合に入らない）。
 
-通常の `spawn` と `restart` の要求の `held` は、頼む側（`ndf relay`）が作る。登録簿の一覧（`hub.listing`）を `ndf lanes seats` の標準入力へ渡し、返った名前を載せる。名前を読めなければ `held` を省き、代わりに `held_unknown: true` を載せる。置き換えの起動は引数の `--held` を載せ、続きの起動・`stop`・`ls` は名前を読まない。
+通常の `spawn` と `restart` の要求の `held` は、頼む側（`ndf relay`）が作る。登録簿の一覧（`hub.listing`）を `ndf lanes seats` の標準入力へ渡し、返った名前を載せる。名前を読めなければ `held` を省き、代わりに `held_unknown: true` を載せる。名前を読めても、結果の `metrics.unreadable`（読めなかった計画。バージョン 1 の索引の計画と、接続先を確かめられず開かなかった計画を含む）が空でないか読めなければ、読めた名前を `held` に載せ、`held_unknown: true` も載せる。読めない計画で作業中だった停止済みのレーンの名前を、通常の `spawn` が上書きしないためである。置き換えの起動は引数の `--held` を載せ、続きの起動・`stop`・`ls` は名前を読まない。
 
 | 要求 | 本数の判定 | 登録簿の行 |
 | --- | --- | --- |
@@ -165,7 +165,7 @@ flowchart TD
 - 耐久ワークフローは、続きの起動をハブが席で断ったら（登録簿の行が `seat: null`・行が無い。登録簿を失った後に席なしの `ndf relay spawn` で起動し直したレーンで起きる）、同じ読み直しの中で、行を始める起動と同じ起動の許可と `--replace --seat <席>`（`--seated` なし）で打ち直す。通れば登録簿に席が書かれ、以後の続きの起動は通る。上限を超えていれば起動の待ち（`machine-lanes`）になり、失敗に数えない（#4836）
 - 本数で断るときは、結果の `cause` を `refused` にし、`items` に `{"refusal": "max-named", "running": <数えた本数>, "cap": <上限>}` を載せる。バージョンの混在の断りには載せない。耐久ワークフローの `launch.read_spawn` はこの項目だけを起動の待ち（`machine-lanes`）として読む
 - `--seat` は `--replace` を、`--seated` は `--replace`・`--seat`・`--name` をすべて、`--held` は `--replace` を要し、`--replace` は `--seat` を要する。欠ければ引数の誤り（名前の採番で新しい名前の続きの起動を作らせない）
-- 置き換えの要求は種別 `replace` で書く。その種別を知らない旧いバージョンのハブが「知らないリクエスト」（`invalid`）で断ったら、頼む側はその回答を捨て、同じ中身を新しい要求 ID で書き直して対応するバージョンのハブが処理するまで待つ。旧いバージョンのハブが通常の起動として席を書かずに処理しないためである
+- 置き換えの要求は種別 `replace` で、通常の `spawn` の要求は種別 `spawn-held` で書く。その種別を知らない旧いバージョンのハブが「知らないリクエスト」（`invalid`）で断ったら、頼む側はその回答を捨て、同じ中身を新しい要求 ID で書き直して対応するバージョンのハブが処理するまで待つ。旧いバージョンのハブは、置き換えを席を書かない通常の起動として処理し、通常の起動では `held`・`held_unknown` を読まずに登録簿の席と起動引数を上書きするためである。ハブは旧いバージョンの頼む側が書く種別 `spawn` も通常の起動として受ける
 - 続きの起動は本数で断られない。動くラッパーの数が上限を超えうるのは、上限を下げた直後と、「上限内を保つ条件」の (a)（計画を読めている）か (b)（読んだ後に新しい行が無い）を欠く場面（「既知の限界」）だけである。超えている間、行を始める起動・通常の `spawn`・`restart` は断られる
 
 ### 上限の値の読み方
@@ -288,6 +288,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 | `ndf lanes status` で上限を読めない | 止めない。待ちを載せず、`metrics.machine.cap` を null・`error` に文を載せる。終了コードは変えない |
 | 続きの起動の席が登録簿に無い・違う | `refused`（起動しない・本数が増えない）。`--seated` を外して上限の判定を受けて打ち直せる |
 | 通常の `spawn` の名前が、実行中の行を持つレーンの名前（要求の `held`）にある | `refused`（起動しない・登録簿の席を変えない）。登録簿に行がある名前は `ndf relay restart <名前>` で起動し直す。行が無い名前は、そのレーンの次の続きの起動が起動の許可を通して起動する |
+| 通常の `spawn`・`restart` の頼む側で、`ndf lanes seats` が名前を返したが、`metrics.unreadable` に計画がある（または `metrics.unreadable` を読めない） | 頼む側は読めた名前を `held` に載せ、`held_unknown: true` も載せて要求を送り、結果の `warnings` に読めない計画を 1 行載せる。ハブは `held` を本数に数え、登録簿にある名前の通常の `spawn` を `refused` で断る |
 | 通常の `spawn`・`restart` の頼む側で、登録簿か実行中の行を持つレーンの名前を読めない（登録簿や、停止したラッパーの状態ファイルを読めない・`ndf lanes seats` が落ちた・0 以外の終了コードで終わった・`relay.seats` の秒の間に返らない・出力を文字コードで読めない・結果を読めない） | 頼む側は `held` を省き `held_unknown: true` を載せて要求を送り、結果の `warnings` に読めなかった理由を 1 行載せる。ハブは登録簿にある名前の通常の `spawn` を `refused` で断り（起動引数と席を置き換えない。`ndf relay restart <名前>` へ案内する）、ほかの名前の起動と `restart` は動いているラッパーだけで本数を判定する。頼む側の一覧（`hub.listing`）は停止したラッパーの状態ファイルも読むが、ハブが本数の判定で読むのは登録簿と、動いている（錠を持つ）ラッパーの状態ファイルだけである。停止したラッパーの状態ファイルを頼む側だけが読めなかった場合も、ハブは動いているラッパーで本数を判定する。ハブが登録簿や、動いている（錠を持つ）ラッパーの状態ファイルを読み取る際にエラーが出れば（壊れた JSON・読み取りの権限が無いなど）、`invalid` で断る。状態ファイルがまだ無い（起動の途中）ラッパーは、エラーにせずバージョン未記録として扱い（`registry.read_state` が None を返す）、記録を短く待ってからバージョンの混在を判定する（`registry.checked_mix`） |
 | `ndf lanes seats` の結果にバージョン 1 の索引の計画がある・その件数を読めない | 読めた名前を `held` に載せて続け、`warnings` に数えていない件数（読めなければ読めないこと）を載せる |
 | 置き換えの起動で導入の入口か作業ディレクトリが無い | `precondition`（対象を止めない） |
@@ -315,7 +316,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 | 上限内を保つ条件を欠く場面 | 欠ける条件 |
 | --- | --- |
 | `ndf lanes seats` を読めない間 | (a) |
-| 旧いバージョンのハブが要求を処理する間（プラグインの更新の直後） | (a) |
+| 旧いバージョンのハブが `restart` の要求を処理する間（プラグインの更新の直後。`restart` の `held` を読まない。通常の `spawn` は種別 `spawn-held` なので旧いバージョンのハブは処理しない） | (a) |
 | 索引に載らず、登録簿の役が `conductor` の項目にだけ載る計画 | (a) |
 | バージョン 1 の索引の計画（次の起動の許可で書き直されるまで） | (a) |
 | パスワードつきの接続先の計画で、頼む側に同じ `NDF_PROGRESS_DB` が無い | (a) |
@@ -343,6 +344,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 - 壊れた `cap.json` で、ハブの `spawn` の要求が `invalid` になり、同じ `drain` の後ろの `stop` の要求も処理されること。引数なしの `ndf relay cap` が `invalid`（終了コード 2）の結果 JSON を出し、耐久ワークフローの起動の手が `final` の失敗を返すこと
 - 上限 N で、実行中の行を持つレーンが N 本あり 1 本のラッパーが止まっているとき、別の名前の通常の `spawn` と、登録簿にあり止まっている別の名前の `restart` が `max-named`（`running: N`）で断られ、止まったレーン自身の `restart` は通ること。続けて止まったレーンの `--seated` を打った後も、動くのが N 本であること（`tests/domains/relay/test_relay_hub_held.py`・`tests/domains/relay/test_relay_cli_seats.py`）
 - `held` にある名前の通常の `spawn` が、空きがあっても断られ、登録簿の席を変えないこと。`held_unknown` の要求では、登録簿にある名前の通常の `spawn` が同じく断られて登録簿の行を変えず、登録簿に無い名前は通ること（`tests/domains/relay/test_relay_hub_held.py`）
+- `ndf lanes seats` が名前と空でない `metrics.unreadable` を返すと、頼む側が読めた名前を `held` に、`held_unknown: true` も載せ、読めない計画を `warnings` に出すこと。通常の `spawn` の要求の種別が `spawn-held` で、旧いバージョンのハブが「知らないリクエスト」で断ると書き直して対応するバージョンのハブが処理すること（`tests/domains/relay/test_relay_cli_seats.py`・`tests/domains/relay/test_relay_hub.py`）
 - 通常の `spawn` と `restart` の頼む側が登録簿の一覧を `ndf lanes seats` へ 1 回渡し、返った名前を `held` に載せること。置き換え・続きの起動・`stop`・`ls` では読まないこと。名前を読めない（落ちた・時間切れ・形の違い）ときは `held` を載せず `held_unknown: true` を載せて要求を書き、成功と停止のどちらの結果にも `warnings` に理由が載ること（`tests/domains/relay/test_relay_cli_seats.py`）
 - `ndf lanes seats` が索引の計画の名前を返し、索引の計画を読む間に子プロセスを起動しないこと。端末・JSON でない・配列でない入力は `invalid` で止まること（`tests/progress/test_plan_seats.py`・`tests/progress/test_lane_machine.py`）
 - テストのスロット（`plugins/ndf/src/ndf/testing/` とそのテスト）が変わらないこと（#4222）

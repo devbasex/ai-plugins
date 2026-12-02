@@ -261,25 +261,35 @@ def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
     return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items, warnings=list(warnings)))
 
 
-def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], list[str]]:
-    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）と、結果に載せる警告を返す（#4044）。
+def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str]]:
+    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）・`held_unknown`・結果に載せる警告を返す（#4044）。
 
-    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、要求に `held_unknown` を
-    載せる。ハブは動いているラッパーだけを数え（今の数え方）、登録簿にある名前への通常の起動を断る。読めなかった理由とバージョン 1 の索引の計画を数えていないことは警告にする。
+    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、`held_unknown` は真。
+    名前を読めても、読めない計画（`metrics.unreadable`。PostgreSQL の接続先を確かめられず開かなかった計画とバージョン 1 の索引の
+    計画を含む）が残るか、その有無を読めなければ、読めた名前を `held` にし、`held_unknown` も真にする（PR 5137 の r5-1）。ハブは `held` を
+    本数に数え、`held_unknown` なら登録簿にある名前への通常の起動を断る。読めなかった理由と読めない計画は警告にする。
     """
     try:
         listed = hub.listing(ctx)
     except (registry.RegistryError, OSError) as exc:  # 停止済みのラッパーの状態ファイルが読めなくても、起動の要求は送る
-        return None, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
+        return None, True, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
     got = seats.read(limits.seconds("relay.seats"), listed)
     if got.names is None:
-        return None, [got.note]
+        return None, True, [got.note]
     warnings = []
     if got.legacy is None:
         warnings.append("サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）")
     elif got.legacy:
         warnings.append(f"バージョン 1 の索引の計画 {got.legacy} 件を数えていない（その計画の次の起動の許可で書き直される）")
-    return list(got.names), warnings
+    if got.unreadable is None:
+        warnings.append(
+            "サブコマンド lanes seats の metrics.unreadable を読めない（読めない計画があるか分からないので、登録簿にある名前の spawn を断る）"
+        )
+    elif got.unreadable:
+        warnings.append(
+            f"読めない計画の実行中の行を持つレーンを数えていない（登録簿にある名前の spawn を断る）: {'・'.join(got.unreadable)}"
+        )
+    return list(got.names), got.unreadable != (), warnings
 
 
 def _hub(args: argparse.Namespace) -> int:
@@ -289,8 +299,10 @@ def _hub(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, f"名前つきのラッパー: {len(rows)} 本", items=rows))
     if args.action == "spawn":
         cwd = str(Path(args.cwd).resolve()) if args.cwd else os.getcwd()
-        # 置き換えは旧版のハブが通常の起動として処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）
-        req = {"kind": hub.REPLACE if args.replace else "spawn", "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
+        # 置き換えと通常の起動は、旧版のハブが処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）。
+        # 通常の起動の `held`・`held_unknown` を読まない旧版が、登録簿にある席と起動引数を上書きしないためである（PR 5137 の r5-2）
+        kind = hub.REPLACE if args.replace else hub.HELD_SPAWN
+        req = {"kind": kind, "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
         req["args"] = args.rest
         if args.replace:
             req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
@@ -301,11 +313,11 @@ def _hub(args: argparse.Namespace) -> int:
     warnings: list[str] = []
     # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
     if args.action == "restart" or args.action == "spawn" and not args.replace:
-        held, warnings = _lane_seats(ctx)
+        held, unknown, warnings = _lane_seats(ctx)
         if held is not None:
             req["held"] = held
-        else:
-            # 名前を読めなかったことを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1）
+        if unknown:
+            # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
             req["held_unknown"] = True
     return _outcome(hub.submit(ctx, req), warnings)
 

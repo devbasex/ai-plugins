@@ -24,15 +24,18 @@ class Seats(NamedTuple):
     """`names` はレーンのラッパーの名前（読めなければ None）、`note` は読めなかった理由。
 
     `legacy` は数えていないバージョン 1 の索引の計画の数。読めないか形が違えば None（`names` が None のときも None）。
+    `unreadable` は読めなかった計画（`metrics.unreadable`。バージョン 1 の索引の計画を含む）。形が違えば None で、読めない計画が
+    あるかも分からない（PR 5137 の r5-1）。
     """
 
     names: Optional[tuple[str, ...]]
     note: str
     legacy: Optional[int]
+    unreadable: Optional[tuple[str, ...]] = ()
 
 
 def read(timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.run) -> Seats:
-    """`ndf lanes seats` を 1 回打ち、名前とバージョン 1 の索引の計画の数を読む。"""
+    """`ndf lanes seats` を 1 回打ち、名前・バージョン 1 の索引の計画の数・読めなかった計画を読む。"""
     got = subcommand.call(ndf_command(), ["lanes", "seats"], timeout, runner, stdin=json.dumps(listed))
     if got.result is None:
         return Seats(None, got.note, None)
@@ -43,4 +46,6 @@ def read(timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.
     metrics = got.result.get("metrics")
     legacy = metrics.get("legacy") if isinstance(metrics, dict) else None
     count = legacy if isinstance(legacy, int) and not isinstance(legacy, bool) and legacy >= 0 else None
-    return Seats(names, "", count)
+    raw = metrics.get("unreadable") if isinstance(metrics, dict) else None
+    unreadable = tuple(str(p) for p in raw) if isinstance(raw, list) else None
+    return Seats(names, "", count, unreadable)

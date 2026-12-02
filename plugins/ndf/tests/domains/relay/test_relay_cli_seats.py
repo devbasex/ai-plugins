@@ -56,10 +56,18 @@ def test_seats_read_gives_no_names_and_a_note_when_it_cannot_read(tmp_path, runn
     assert got.names is None and got.legacy is None and got.note
 
 
-@pytest.mark.parametrize("metrics", [{}, {"legacy": -1}, {"legacy": "1"}, {"legacy": True}, {"legacy": 1.5}])
-def test_seats_read_gives_no_legacy_count_when_it_is_not_a_count(tmp_path, metrics):
-    out = json.dumps({"status": "ok", "items": [{"name": "w-a"}], "metrics": metrics})
+@pytest.mark.parametrize("legacy", [{}, {"legacy": -1}, {"legacy": "1"}, {"legacy": True}, {"legacy": 1.5}])
+def test_seats_read_gives_no_legacy_count_when_it_is_not_a_count(tmp_path, legacy):
+    out = json.dumps({"status": "ok", "items": [{"name": "w-a"}], "metrics": {"unreadable": [], **legacy}})
     assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a",), "", None)
+
+
+@pytest.mark.parametrize(("metrics", "unreadable"), [({"unreadable": ["/w:p1"]}, ("/w:p1",)), ({}, None), ({"unreadable": "x"}, None)])
+def test_seats_read_keeps_the_names_and_reads_the_unreadable_plans(tmp_path, metrics, unreadable):
+    """読めない計画が残っても読めた名前は使い、読めない計画（形が違えば None）を返す（PR 5137 の r5-1）。"""
+    out = json.dumps({"status": "ok", "items": [{"name": "w-a"}], "metrics": {"legacy": 0, **metrics}})
+    got = seats.read(5, [], runner=lambda *a, **k: _Done(out))
+    assert got.names == ("w-a",) and got.unreadable == unreadable
 
 
 def test_seats_read_runs_the_child_from_this_python_and_reads_its_encoding(tmp_path):
@@ -96,19 +104,21 @@ def _fake_seats(monkeypatch, got):
 
 
 @pytest.mark.parametrize(
-    ("got", "held", "warned"),
+    ("got", "held", "unknown", "warned"),
     [
-        (seats.Seats(("w-a",), "", 0), ["w-a"], 0),
-        (seats.Seats((), "", 0), [], 0),
-        (seats.Seats(("w-a",), "", 2), ["w-a"], 1),
-        (seats.Seats(("w-a",), "", None), ["w-a"], 1),
-        (seats.Seats(None, "サブコマンド lanes seats を打てない: x", None), None, 1),
+        (seats.Seats(("w-a",), "", 0), ["w-a"], False, 0),
+        (seats.Seats((), "", 0), [], False, 0),
+        (seats.Seats(("w-a",), "", 2, ("/w:p1", "/w:p2")), ["w-a"], True, 2),
+        (seats.Seats(("w-a",), "", None), ["w-a"], False, 1),
+        (seats.Seats(("w-a",), "", 0, ("/w:p1",)), ["w-a"], True, 1),
+        (seats.Seats(("w-a",), "", 0, None), ["w-a"], True, 1),
+        (seats.Seats(None, "サブコマンド lanes seats を打てない: x", None), None, True, 1),
     ],
 )
-def test_lane_seats_gives_the_held_names_and_the_warnings(monkeypatch, got, held, warned):
+def test_lane_seats_gives_the_held_names_and_the_warnings(monkeypatch, got, held, unknown, warned):
     calls = _fake_seats(monkeypatch, got)
-    names, warnings = cli._lane_seats(cli.hub_context({}))
-    assert names == held and len(warnings) == warned and len(calls) == 1
+    names, unread, warnings = cli._lane_seats(cli.hub_context({}))
+    assert names == held and unread is unknown and len(warnings) == warned and len(calls) == 1
     if got.names is None:
         assert warnings == [got.note]
 
@@ -121,8 +131,8 @@ def test_lane_seats_warns_without_reading_names_when_the_registry_cannot_be_read
         raise error
 
     monkeypatch.setattr(hub, "listing", broken)
-    names, warnings = cli._lane_seats(cli.hub_context({}))
-    assert names is None and len(warnings) == 1 and calls == []
+    names, unknown, warnings = cli._lane_seats(cli.hub_context({}))
+    assert names is None and unknown and len(warnings) == 1 and calls == []
 
 
 def _fake_submit(monkeypatch, outcome=None):
@@ -138,6 +148,17 @@ def test_spawn_and_restart_carry_the_held_names_and_read_them_once(monkeypatch, 
     assert cli.main(argv) == 0
     assert sent[0]["held"] == ["w-a", "w-b"] and len(calls) == 1 and "held_unknown" not in sent[0]
     assert "warnings" not in last_result(capsys.readouterr().out)
+    # 通常の起動は、held を読まない旧版のハブが知らない種別で頼む（PR 5137 の r5-2）
+    assert sent[0]["kind"] == (hub.HELD_SPAWN if argv[0] == "spawn" else "restart")
+
+
+def test_a_partly_unreadable_machine_sends_the_read_names_and_held_unknown(monkeypatch, capsys, last_result):
+    """一部の計画を読めなければ、読めた名前を held に載せ、held_unknown も載せる（PR 5137 の r5-1）。"""
+    _fake_seats(monkeypatch, seats.Seats(("w-a",), "", 0, ("/w:p1",)))
+    sent = _fake_submit(monkeypatch)
+    assert cli.main(["spawn", "--name", "other"]) == 0
+    assert sent[0]["held"] == ["w-a"] and sent[0]["held_unknown"] is True
+    assert "/w:p1" in last_result(capsys.readouterr().out)["warnings"][0]
 
 
 @pytest.mark.parametrize(
