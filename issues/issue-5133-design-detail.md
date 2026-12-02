@@ -9,6 +9,8 @@
 | `--production-gate` の形で終える | 承認が要るのに有効な証跡が無いとき、マージせずに `--production-gate` の値で決まる結果を返して終えること（`stop`: 承認待ちで止まる、`defer`: マージせずに ok、`stale`: `approval_stale` で止まる） |
 | `TARGET_MOVED` で止まる | マージを送らずに、これまでマージ先が変わったときと同じ結果で終えること。結果は `stopped`（`refused`）で、承認に結び付いたマージと `--production-gate stale` では `approval_stale` になる。呼び手が同じコマンドを打ち直すと、初めの判定からやり直す |
 | 設定の版 | 設計文書の用語「PR を開いてからの設定の版」の略。マージ先のブランチが指した各コミットの `.ndf/project.json` の内容を指す。NDF やリリースの版数ではない |
+| 判定の値（`Verdict`） | マージ先と設定から決まる、本番へ自動で届くかの値。`AUTOMATIC`・`MANUAL`・`UNSET`・`UNKNOWN`・`NOT_PRODUCTION` の 5 つで、意味は設計文書の用語「判定の値」にある |
+| 規則の無い `strict` の早送り | 設定 `merge.method` が `strict` で、マージ先のブランチに GitHub の規則（ruleset）も従来のブランチ保護も無いとき、NDF が GitHub のマージを使わずに本番のブランチを PR の head へ早送りする経路（`ci_plan.strict_fast_forward`。`core/merge_method.py` の表） |
 
 ## 地図
 
@@ -300,6 +302,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
   - 事後条件: `self.held.outside` が偽なら、履歴を読まずに空の並びを返す
   - 事後条件: `self.held.outside` が真なら、`versions_since(hub, base_ref, created_at, self.held.versions)` を 1 回だけ呼び、結果（`Since` か None）を保持して `Since.commits` を返す（None なら空の並び）。`self.held.versions` が None（初めの判定で履歴を読めなかった）なら、履歴を読まずに None を保持する。同じ送信で 2 回目に呼ばれたら（マージキューのマージ先で、直接のマージを断られた後に確かめの照会をもう一度打つとき）、保持した結果のコミットを返し、履歴を読み直さない
 - `_Rejudge.__call__`
+  - 下の 4 つの事後条件の `again` は、読み直した設定で判定し直した判定の値である。`needs_approval(again)` は、`outside` を偽として呼んだ結果を指す
   - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None なら、見分けは `UNDECIDED` で、承認を求めない（設計文書の決定 5）。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に `extra`（確かめの照会に並べて読んだ本文）を足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。`PROCESS`（工程の PR）に変わったときは、証跡を探さずに送らず、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。証跡の探索（`_approval`）は利用者とコメントの照会を打つので、確かめの照会の後に呼ぶと、その間に PR のマージ先が変わっても確かめないまま送ってしまうためである。打ち直すと、初めの判定が更新された履歴で `PROCESS` になり、これまでどおり証跡を探して、無ければ `--production-gate` の形で終える
   - 事後条件: `needs_approval(again)` が偽（`unknown`・`manual`・`not_production` に変わった）なら、承認を求めない
   - 事後条件: `self.held.outside` が偽で、`self.held.confirmed` が真（初めの判定で証跡を確かめた）なら、これまでどおり `needs_approval(again)` で決める。送信の直前に承認を省く側へは変えない。`needs_approval(again)` が偽（`unknown` などに変わった）なら、確かめた証跡のまま送る。真なら、これまでどおり証跡を探し直し、無ければ `_REJUDGED` で止まる
@@ -469,7 +472,7 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 | `call.repo` が無く、cd の先が展開・`-`・pushd・popd で、作業ディレクトリを決められない | 止めていた | 通す（None） |
 | `call.repo` が無く、作業ディレクトリがリポジトリでない | 止めていた | 通す（None） |
 | `call.repo` が無く、リモートを読めない（マージ先を決められない） | 止めていた | 通す（None） |
-| 作業ツリーの設定の届け先を読めない（`unknown`） | 止めていた | 通す（None）。利用者の指定 |
+| 作業ツリーの設定の届け先を読めない（`unknown`） | 止めていた | 通す（None）。利用者が設計 PR への変更要求（2026-12-02）で指定した |
 | `manual`・`unset` | 通していた | 変えない |
 | `automatic` | 止めていた | 止める。理由を `_guide` の案内にする |
 
