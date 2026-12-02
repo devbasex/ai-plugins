@@ -31,9 +31,9 @@
 
 ### Task 1: 今の振る舞いを縛る退行テストを固定する
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`
-- **変更内容:** 経路を変える前に、変えない振る舞いを既存のテストで縛る。次の 2 つの振る舞いが、今は通ることを確かめる。1 つ目は、`direct` と規則のある `strict` で `--approved-config` を受けた `ndf ci merge` が `refused` のままになることである（既存の `test_4795_a_bound_command_refuses_a_method_that_cannot_hold_the_approved_base`）。2 つ目は、照らせる構成がそろうときに、キューの検査が先に並んだ PR の設定の変更を失敗にすることである（既存の `test_4795_the_queue_check_fails_when_an_earlier_entry_changed_the_config`）。足りないときは、次の 2 つを縛るテストを足す。`--approved-config` だけで `--presentation`・`--approval` が無い呼び出しの現状と、構成がそろうときに前に並ぶ項目の確認をしないことである
+- **変更内容:** 経路を変える前に、変えない振る舞いを既存のテストで縛る。次の 2 つの振る舞いが、今は通ることを確かめる。1 つ目は、`direct` と規則のある `strict` で `--approved-config` を受けた `ndf ci merge` が `refused` のままになることである（既存の `test_4795_a_bound_command_refuses_a_method_that_cannot_hold_the_approved_base`）。2 つ目は、照らせる構成がそろうときに、キューの検査が先に並んだ PR の設定の変更を失敗にすることである（既存の `test_4795_the_queue_check_fails_when_an_earlier_entry_changed_the_config`）。足りないときは、構成がそろうときに前に並ぶ項目の確認をしないことを縛るテストを足す。`--approved-config` だけを指定した呼び出しは、構成がそろっていると既存の `_queue_plan` が `queue=True` を返し、`_queue_merge` の `bound` のアサーションに達し得る。この呼び出しで `refused` を返すテストは、新しい拒否動作を要求するので、Task 5 の失敗するテストとして足す（Task 1 には入れない）
 - **満たす受け入れ条件:** 5099:7、5099:8
-- **進め方:** 新しい実装を入れる前に、既存のテストと足したテストを `plugins/ndf` で実行し、通ることを確かめる（現状固定のテストなので、先に通る）
+- **進め方:** 新しい実装を入れる前に、既存のテストと足したテストを `plugins/ndf` で実行し、通ることを確かめる（現状固定の既存の退行テストは Task 1 で先に通す。`--approved-config` 単独の `refused` のテストは Task 1 に含めない）
 
 ### Task 2: ルールセット変更の許可の記録を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/core/ruleset_permission.py`（新設）、`plugins/ndf/tests/core/test_ruleset_permission.py`（新設）
@@ -54,22 +54,22 @@
 - **進め方:** 改名（`previous_filename`）、変更ファイルが 3,000 件に達する場合、複数ページの読み取りの間に HEAD が変わる場合、キューの一覧が不完全な場合の失敗するテスト → 通す最小実装 → 整理
 
 ### Task 5: 構成の欠けを NDF だけで照らす経路にし、入れる前に待つ
-- **対象ファイル:** `plugins/ndf/src/ndf/core/merge_method.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`（新設）
-- **変更内容:** 詳細設計書の「経路の選択」と「NDF だけで照らす経路」のうち、次の 4 つを足す。経路の選択（`queue_route`・`_queue_plan`・`Plan`）。入れる前の確認と待ち（`earlier_entries`・`_wait_clear`・`_pending_again`）。投入（`_enqueue_self`）。キューを出るまでの承認の読み直し（`await_queue`）。3 つの条件を 1 つずつ欠いた場合と、すべて欠いた場合で `refused` にせず、`outputs.queue_check` が `self` になる。構成がそろうときは確認を足さない。既存のテストのうち、構成の欠けを `refused` と期待するものがある（`test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing`）。その期待値を、新しい経路に合わせて直す
-- **満たす受け入れ条件:** 5099:1、5099:2、5099:6、5099:7、5099:8
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_check.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`（新設）
+- **変更内容:** 詳細設計書の「経路の選択」と「NDF だけで照らす経路」のうち、次の 4 つの部品を足す。ただし、通常の `ndf ci merge` が新しい経路（`SELF`）に入る変更（`merge_method.queue_route` の追加と `queue_refusal` の削除、`_queue_plan` の `SELF` の選択、`ci_cli._send_merge` と `_queue_merge` が `Plan.route` を `Waiting.route`（既定値は `CHECKED`）へ渡す変更）は、投入後の確認と除外（Task 6）とマージ後の照合（Task 7）がそろう Task 7 に移す。この単位では `Waiting.route` を足し、`merge_self` を直接呼ぶテストで確かめる。部品は、経路を持つ `Plan`（`route` の既定値 `CHECKED`）。入れる前の確認と待ち（`earlier_entries`・`_wait_clear`・`_pending_again`）。投入（`_enqueue_self`）。キューを出るまでの承認の読み直し（`await_queue`）。`merge_self` を直接呼ぶテストで、3 つの条件を 1 つずつ欠いた場合と、すべて欠いた場合に `outputs.queue_check` が `self` になる。構成がそろうときは確認を足さない。`--approved-config` 単独の指定で `refused` を返すテストを、失敗するテストとして足す。既存のテストのうち、構成の欠けを `refused` と期待するものがある（`test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing`）。その期待値を、新しい経路に合わせて直す
+- **満たす受け入れ条件:** 5099:1、5099:2、5099:6（`merge_self` を直接呼ぶテスト）。5099:7、5099:8 は経路を有効にする Task 7 で満たす
 - **進め方:** 条件を欠いた 4 通りの失敗するテスト、前に並ぶ項目が設定を変えるとき入れずに待つテスト、承認の後に設定が変わったとき `approval_stale` で止まるテスト → 通す最小実装 → 整理。偽の GitHub と偽の時計を使い、実際の待ちを入れない
 
 ### Task 6: 入れた後の確認と自己外し、失効した投入済み PR の外し方を直す
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`
-- **変更内容:** 詳細設計書の「NDF だけで照らす経路」のうち、次の 4 つを足す。入れた後の確認（`_after_check`）。外した記録を書いてから自分の項目を外し、外した項目の追加時刻を照合する処理（`_self_dequeue`）。自己外しを再投入の上限に数えない変更（`requeue_check`）。失効した投入済み PR を外せたと確認できたときだけ `approval_stale` を返す変更（`bound_check`）。経路によらず `bound_check` に当たるので、外す要求の失敗を `approval_stale` と期待する既存のテストがあれば期待値を直す
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`
+- **変更内容:** 詳細設計書の「NDF だけで照らす経路」のうち、次の部品を足す。入れた後の確認（`_after_check`）。外した記録を書いてから自分の項目を外し、外した項目の追加時刻を照合する処理（`_self_dequeue`）。自己外しを再投入の上限に数えない変更（`requeue_check`）。失効した投入済み PR の外し方を 1 か所にまとめる変更（`expire_entry` を新設し、`bound_check`・`ci_cli._before_reading`・`await_queue` の失効の分岐が呼ぶ。`_dequeue_queued` は削除）。別のコマンドが外した後の自動再投入（`_left`）を、期限を引き継いだ `merge_self` の確認へ通す変更。外す結果を `approval_stale` と期待する既存のテストがあれば期待値を直す。経路によらず失効の経路に当たるので、外す要求の失敗を `approval_stale` と期待する既存のテストがあれば期待値を直す
 - **満たす受け入れ条件:** 5099:1、5099:2、5099:6
 - **進め方:** 入れる前は空で入れた直後に先行 PR が現れる場合、自己外しの通算が 3 回に当たる場合、外す要求が失敗する場合、応答の追加時刻が合わない場合の失敗するテスト → 通す最小実装 → 整理
 
 ### Task 7: マージ後に設定と承認を照合する
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/tests/adapters/test_github_merge.py`、`plugins/ndf/tests/adapters/test_merge_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`
-- **変更内容:** 詳細設計書の「マージ後の照合」のとおり、次の 5 つを足す。マージ前のコミットの特定（`pre_merge_commit`）。そのコミットの設定の読み取り（`config_oid_at`）。設定の照合（`config_drift`）。承認の取り消しの照合（`revoked_before`）。結果への載せ方（`_merged_result`）。中断の後に既にマージ済みだった入口でも同じ結果にする。構成がそろう経路では照合しない
-- **満たす受け入れ条件:** 5099:6、5099:7
-- **進め方:** 対象 PR 自身が設定を変える場合、後から設定が承認時の値に戻る場合、rebase で複数コミットの場合、方式を特定できない場合の失敗するテスト → 通す最小実装 → 整理
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_queue.py`、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/src/ndf/core/merge_method.py`、`plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/tests/adapters/test_github_merge.py`、`plugins/ndf/tests/adapters/test_merge_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_self.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
+- **変更内容:** 確認の部品がそろったこの単位で、通常の `ndf ci merge` が新しい経路に入る変更を行う。`merge_method.queue_route` を足し `queue_refusal` を削除する。`_queue_plan` が `SELF` を選ぶ。`ci_cli._send_merge` と `_queue_merge` が `Plan.route` を `Waiting.route` へ渡す。`ci_cli._numbered_target` がマージ済みの PR に `ok` を返す前に、追加の記録の経路が `self` なら照合へ進む。あわせて、詳細設計書の「マージ後の照合」のとおり、次の 5 つを足す。マージ前のコミットの特定（`pre_merge_commit`）。そのコミットの設定の読み取り（`config_oid_at`）。設定の照合（`config_drift`）。承認の取り消しの照合（`revoked_before`）。結果への載せ方（`_merged_result`）。中断の後に既にマージ済みだった入口でも同じ結果にする。構成がそろう経路では照合しない
+- **満たす受け入れ条件:** 5099:6、5099:7、5099:8（経路の選択を有効にする）
+- **進め方:** `ndf ci merge --pr` を、マージ後に設定変更・チェック導入・承認取り消しのあとで打ち直すテスト。対象 PR 自身が設定を変える場合、後から設定が承認時の値に戻る場合、rebase で複数コミットの場合、方式を特定できない場合の失敗するテスト → 通す最小実装 → 整理
 
 ### Task 8: ndf ci queue-setup の読み取り・提示・許可の回答を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_setup.py`（新設）、`plugins/ndf/src/ndf/adapters/github_rules.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`（新設）、`plugins/ndf/tests/adapters/test_github_rules.py`
@@ -99,7 +99,7 @@
 | 先行 PR の読み取り | Task 4 | 5099:1・5099:6 | 350 | 1 | 無し | 3 |  |
 | 経路の選択と入れる前の確認 | Task 1・5 | 5099:1・5099:2・5099:6・5099:7・5099:8 | 860 | 2 | 追加の記録の種類（投入が追加の記録の種類と外した記録を使う）、先行 PR の読み取り（入れる前の確認が先行 PR の変更ファイルの読み取りを使う） | 4 |  |
 | 入れた後の確認と自己外し | Task 6 | 5099:1・5099:2・5099:6 | 480 | 3 | 経路の選択と入れる前の確認（NDF だけで照らす経路の投入と待ちに積む。同じ関数と同じテストファイルを触る） | 6 |  |
-| マージ後の照合 | Task 7 | 5099:6・5099:7 | 420 | 4 | 入れた後の確認と自己外し（キューを出るまでの待ち（await_queue）と、マージ済みの入口（merge_self）に照合を足す） | 8 |  |
+| マージ後の照合 | Task 7 | 5099:6・5099:7・5099:8 | 420 | 4 | 入れた後の確認と自己外し（キューを出るまでの待ち（await_queue）と、マージ済みの入口（merge_self）に照合を足す） | 8 |  |
 | queue-setup の提示と許可 | Task 8 | 5099:3・5099:4 | 880 | 2 | 許可の記録（提示と許可の回答が許可の記録の書式と信用の判定を使う） | 5 |  |
 | queue-setup の適用 | Task 9 | 5099:3・5099:4・5099:5 | 600 | 3 | queue-setup の提示と許可（適用が提示と許可の回答を読み、同じファイルに積む） | 7 |  |
 | 手順書と用語集 | Task 10 | 5099:3・5099:9 | 180 | 5 | マージ後の照合（手順書が案内する ndf ci merge の返りと待ちの手順がそろってから書く）、queue-setup の適用（手順書が案内する ndf ci queue-setup のコマンドがそろってから書く） | 9 |  |
@@ -135,10 +135,10 @@
 
 ## 切り戻し手順
 - 単位ごとの Pull Request を `revert` すれば戻せる。データ移行は無い
-- ルールセットへの書き込み（`ndf ci queue-setup --apply`）は、書き込みの前にローカルと許可の意図のコメントへ保存した変更前の JSON から人が戻す。NDF は自動で復元しない（設計書の決定 4）
+- ルールセットへの書き込み（`ndf ci queue-setup --apply`）は、保存結果に示された場所から変更前の JSON を取得して戻す。変更前の JSON がコメントの上限を超えるときは、意図のコメントにハッシュだけが残るので、ローカルのバックアップが必要になる。競合があったときは、現在の規則と比較し、戻す差分を確認してから適用する。NDF は自動で復元しない（設計書の決定 4）
 
 ## 完了の定義
 - [ ] 受け入れ条件 1〜9 をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] `plugins/ndf` で `uv run --frozen --project . --all-extras pytest tests/adapters/test_ci_cli_target.py tests/adapters/test_ci_cli_queue_check.py tests/adapters/test_github_rules.py tests/adapters/test_merge_queue.py tests/adapters/test_ci_cli_queue_setup.py -q` が通る（`test_ci_cli_queue_self.py`・`test_ruleset_permission.py` も含める）
+- [ ] CI の pytest-ndf ジョブで、Task 1〜9 が変更・追加したテストファイルをすべて実行し、チェック名と結論を記録する（`.ndf/project.json` の `test.ci.only: true` に従い、ローカルでは全体の suite を打たない）。対象は `test_ci_cli_target.py`・`test_ci_cli_queue_check.py`・`test_ci_cli_queue_self.py`・`test_ci_cli_queue_setup.py`・`test_github_rules.py`・`test_github_merge.py`・`test_merge_queue.py`・`test_ruleset_permission.py`
 - [ ] リポジトリの根で `bash scripts/check-lint.sh` が通る
 - [ ] 受け入れ条件 9 は、停止理由の文と手順書の該当セクションをレビューで読んで確かめた
