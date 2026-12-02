@@ -136,7 +136,10 @@ erDiagram
 | ハブの登録行と wrapper.json | runtime: string | 省略した旧行だけ claude。未知の値は拒否 |
 | launch.json | launch、runtime、child_pid | 今の起動。child_pid は spawn 完了まで未確定 |
 | session-binding.json | launch、runtime、session_id、child_pid、at | 確定した binding。未取得時はファイルを作らない |
-| runtime-events.jsonl | launch、runtime、session_id、turn_id、revision、event、at、child_pid | 起動単位の事象の履歴。本文と秘密は入れない |
+| runtime-events.jsonl | launch、runtime、session_id、turn_id、revision、event（種別）、at、child_pid、handover_from（元の runtime・会話 ID・起動 ID）、next_hash、reject_reason | 起動単位の事象の履歴。handover_from と next_hash は引継ぎの事象（`handover_requested`・`handover_bound`）だけ、reject_reason は拒否した事象だけに入れる。本文と秘密は入れない |
+| next.json | launch（書いた起動 ID）、session_id、block、at | 会話が残す継続入力。launch は write_next が保存する |
+| pending-handover.json | launch、session_id、next_hash | 停止の前に照合できた引継ぎ要求。停止後と spawn 失敗後の再試行で使い、処理済みの確定後に消す |
+| consumed-next.json | launch、session_id、next_hash、at | 処理済みの継続入力。同じ組の再実行を止める |
 
 C は作成、U は更新、R は参照を表す。
 
@@ -277,7 +280,8 @@ SessionEnd は現在の起動だけを終える。binding した会話 ID は終
 
 | 項目 | 内容 |
 | --- | --- |
-| 保存先 | 継続入力は next.json。処理済みの記録は consumed-next.json。再開と引継ぎの区別は runtime-events.jsonl の `handover_requested` と `handover_bound`（引継ぎ元の runtime・会話 ID・起動 ID を持つ） |
+| 保存先 | 継続入力は next.json。引継ぎ要求の永続化は pending-handover.json。処理済みの記録は consumed-next.json。再開と引継ぎの区別は runtime-events.jsonl の `handover_requested` と `handover_bound`（引継ぎ元の runtime・会話 ID・起動 ID を持つ） |
+| 停止後の扱い | 明示停止の前に照合した要求を pending-handover.json へ永続化する。停止で launch.json の起動 ID が None に戻るため、停止後と spawn 失敗後の再試行はこの要求を使う。遅れた別起動の next.json は、ハッシュが一致しないため拒否する |
 | 一度だけ実行する条件 | next.json の起動 ID と会話 ID が、現在の起動と登録済みの会話に一致する。かつ、起動 ID・会話 ID・内容のハッシュの組が consumed-next.json に無い |
 | 処理済みの確定 | 新しい会話の binding が確定した後に、組を原子的に記録する |
 | 失敗時 | spawn の失敗は未消費のまま記録して再試行できる。起動したか不明なときは自動で再試行せず、二重の引継ぎを防ぐ |
