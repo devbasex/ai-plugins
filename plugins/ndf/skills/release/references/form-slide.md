@@ -172,7 +172,7 @@ node <資料>/slides/build-deck.js <出力>.pptx [<theme.json>]
 1. 下書き先で生成する
 2. 生成物を読み込み、SSOT と内容を検証する（`document-systems` の `import.md`、用途 1）
 3. 描画して版面を見る（`layout-review`）
-4. **制作物承認を得る**（リリース承認ゲート。`AskUserQuestion` の `metadata.source` は `ndf-gate:2`）
+4. **制作物承認を得る**（[リリース承認ゲート](../SKILL.md#公開前の提示と承認) の `ndf-gate:2`）
 5. 本番の提出先へ移す
 6. 公開範囲を設定し、**設定した後に読み直して確かめる**
 7. 索引へ登録する（ドキュメントの設定に `index` があるとき）

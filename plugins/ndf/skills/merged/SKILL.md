@@ -120,10 +120,8 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>...
 
 ### マージから行うとき
 
-**マージの承認を得た後に限り、** CI の待ちからクリーンアップまでを続けて行える。承認ゲート
-（`development-workflow` の Pull Request のマージの承認。`AskUserQuestion` の `metadata.source` は設計 Pull Request なら `ndf-gate:1`、
-本番チャネルへのマージなら `ndf-gate:2`）はこのコマンドの前に置き、これらの
-コマンドを承認の代わりにしない。
+**マージの承認を得た後に限り、** CI の待ちからクリーンアップまでを続けて行える。設計 Pull Request のマージは `ndf-gate:1`、
+本番チャネルへのマージは `ndf-gate:2` の区分を使う。マージの前に [承認ゲートの質問](../development-workflow/references/approval-request.md#承認ゲートの質問) に従う。
 
 `ndf` のコマンドは 1 回の Bash の呼び出しで 1 つずつ打つ（2 つ以上をつなぐと hook が止める）。
 

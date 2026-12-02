@@ -327,6 +327,7 @@ class Launch:
     env: Optional[Mapping[str, Optional[str]]] = None
     verify: Optional[Callable[[], Optional[str]]] = None
     private: bool = False
+    stdin: Optional[Path] = None
 
 
 def adding_env(spec: Launch, changes: Mapping[str, Optional[str]]) -> Launch:
@@ -463,10 +464,9 @@ def _start(spec: Launch) -> subprocess.Popen:
     answer = codex_answer_path(spec.paths.out)
     if str(answer) in spec.argv:  # 回答先に指定した起動だけ消す。codex は失敗すると `-o` の前の中身を残す
         answer.unlink(missing_ok=True)
-    with open(spec.paths.out, "wb") as out, open(spec.paths.err, "wb") as err:
-        return subprocess.Popen(
-            list(spec.argv), cwd=spec.cwd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, env=env, start_new_session=True
-        )
+    incoming = contextlib.nullcontext(subprocess.DEVNULL) if spec.stdin is None else spec.stdin.open("rb")
+    with incoming as stdin, open(spec.paths.out, "wb") as out, open(spec.paths.err, "wb") as err:
+        return subprocess.Popen(list(spec.argv), cwd=spec.cwd, stdout=out, stderr=err, stdin=stdin, env=env, start_new_session=True)
 
 
 def _start_and_watch(spec: Launch, poll: Optional[float]) -> AgentStatus:

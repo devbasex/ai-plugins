@@ -48,9 +48,10 @@
       "version_args": ["--version"],
       "version_pattern": "codex-cli (\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
       "min_version": "0.122.0",
+      "flag_floors": {"--output-schema": "0.162.1"},
       "help": [
         {"args": ["--help"], "flags": ["exec", "login"]},
-        {"args": ["exec", "--help"], "flags": ["--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", "--dangerously-bypass-approvals-and-sandbox"]},
+        {"args": ["exec", "--help"], "flags": ["--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", "--dangerously-bypass-approvals-and-sandbox", "--output-schema", "--ignore-user-config", "--ignore-rules", "--disable"]},
         {"args": ["login", "--help"], "flags": ["status"]}
       ]
     }

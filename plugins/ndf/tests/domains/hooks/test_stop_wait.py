@@ -105,6 +105,37 @@ def test_stop_wait_pushes_back_the_misses_of_4000_by_the_rule_alone(tmp_path, mo
     assert judge.asked == [] and judge.parents == 0
 
 
+@pytest.mark.parametrize("category", ["ndf-gate:1", "ndf-gate:2"])
+def test_stop_wait_accepts_an_explicit_codex_gate_wait(tmp_path, monkeypatch, category):
+    judge = Judge(monkeypatch, kind="wait")
+    monkeypatch.delenv("NDF_FACTORY_RUN", raising=False)
+    reply = f"資料の対象は PR #12 です。マージを承認しますか？\n\n承認待ち: {category}"
+    got = _check(tmp_path, reply, runtime="codex")
+    assert got.kind == "pass"
+    assert judge.asked == [] and judge.parents == 0
+
+
+@pytest.mark.parametrize(
+    ("runtime", "factory", "marker"),
+    [
+        ("claude", False, "承認待ち: ndf-gate:1"),
+        ("codex", True, "承認待ち: ndf-gate:1"),
+        ("codex", False, "承認待ち: ndf-gate:3"),
+        ("codex", False, "> 承認待ち: ndf-gate:1"),
+        ("codex", False, "```text\n承認待ち: ndf-gate:1"),
+        ("codex", False, "承認待ち: ndf-gate:1\n次の工程を起動してよいですか？"),
+    ],
+)
+def test_stop_wait_checks_prose_without_a_codex_gate_wait(tmp_path, monkeypatch, runtime, factory, marker):
+    Judge(monkeypatch, kind="wait")
+    if factory:
+        monkeypatch.setenv("NDF_FACTORY_RUN", "1")
+    else:
+        monkeypatch.delenv("NDF_FACTORY_RUN", raising=False)
+    reply = f"資料の対象は PR #12 です。マージしてよいですか？\n\n{marker}"
+    assert _check(tmp_path, reply, runtime=runtime).kind == "pushback"
+
+
 def test_stop_wait_follows_the_model_when_the_rule_reads_a_report(tmp_path, monkeypatch):
     counter = FakeCounter()
     judge = Judge(monkeypatch, kind="wait")

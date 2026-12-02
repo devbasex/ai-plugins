@@ -33,6 +33,11 @@ BIGQUERY_ACCESS_TOKEN=$(gcloud auth print-access-token) BIGQUERY_PROJECT=<PROJEC
 
 The authenticated GitHub workflow passes only `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
 
+Codex は、導入した NDF プラグインの worktree Skill を読み、隔離した Git リポジトリで
+`ndf --output-format=json worktree list` を実行します。合否は Codex のコマンド実行イベントと
+NDF の結果 JSON で判定します。失敗した段階は `authenticated-smoke.log` に、セッションの記録は
+`codex-ndf-exec.jsonl` と `codex-ndf-exec.stderr` に残ります。
+
 ## CLI の版
 
 像は 2 ランタイムの CLI を、CLI の版の一覧 `tests/runtime-smoke/cli-versions.env` に書いた版で入れる。版を上げるときに書き換えるのはこのファイルだけで、Containerfile は版を持たない（`ARG` に既定値を置かない）。

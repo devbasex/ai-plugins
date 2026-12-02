@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters import claude
+from ndf.adapters.judge_reply import Reply
 from ndf.contracts import internal
 
 log = logging.getLogger(__name__)
@@ -151,7 +152,7 @@ class ChoiceRun:
             self._seen = True
             launch_chooser.observed(self.choice, found[0])
 
-    def fall_back(self, reply: claude.ClaudeReply, ready: Optional[Callable[[], bool]] = None) -> bool:
+    def fall_back(self, reply: claude.ClaudeReply | Reply, ready: Optional[Callable[[], bool]] = None) -> bool:
         """`reply` がモデルを理由にした拒否で、基準の組へ切り替えられたら真。値を替え、`request_try` を 1 増やす。2 回目は切り替えない。
 
         `ready` は切り替える前に呼ぶ（期限と材料の確かめ）。偽を返すか例外を投げれば切り替えず、記録も書かない。その後の
@@ -171,7 +172,7 @@ class ChoiceRun:
         return True
 
     def fall_back_until(
-        self, reply: claude.ClaudeReply, deadline: float, verify: Optional[Callable[[], Optional[str]]] = None
+        self, reply: claude.ClaudeReply | Reply, deadline: float, verify: Optional[Callable[[], Optional[str]]] = None
     ) -> Optional[float]:
         """`fall_back` を期限 `deadline`（`deadline_after`）の中で行い、基準の組で起動し直せる残りの秒を返す。
 

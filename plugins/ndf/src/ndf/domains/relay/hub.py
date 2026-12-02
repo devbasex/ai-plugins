@@ -43,7 +43,8 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf import identity
 from ndf.contracts import limits, named_cap
 from ndf.core import places
-from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
+from ndf.domains.relay import hub_decide, observe, registry, runtime, signals, stop_signal
+from ndf.domains.relay.runtime import spin_of as spin_of
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -56,6 +57,11 @@ RETIRED_KEYS = ("starts",)
 REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
+# 子のランタイムを読めない旧版のハブが、Claude Code として起動しないよう種別を分ける。
+SPAWN_RUNTIME = "spawn-runtime"
+REPLACE_RUNTIME = "replace-runtime"
+RESTART_RUNTIME = "restart-runtime"
+REPLACEMENTS = (REPLACE, REPLACE_RUNTIME)
 UNKNOWN_KIND = "知らないリクエスト"
 
 
@@ -71,24 +77,6 @@ class Outcome(NamedTuple):
 class Wait(NamedTuple):
     seconds: float
     interval: float
-
-
-def spin_of(environ: Mapping[str, str]) -> switch_decide.Spin:
-    """再起動ループの検出の閾値。回数は `relay.spin` の `count`、秒は `NDF_RELAY_SPIN`（無いか空なら `relay.spin` の秒）。
-
-    `limits.from_env` は 0 以下を誤りにするので使わない（0 は検出を切る値）。数でない・負なら `limits.EnvError`。
-    """
-    count = int(limits.value("relay.spin", "count"))
-    raw = environ.get("NDF_RELAY_SPIN")
-    if not raw:
-        return switch_decide.Spin(count, limits.seconds("relay.spin"))
-    try:
-        got = float(raw)
-    except ValueError as exc:
-        raise limits.EnvError(f"NDF_RELAY_SPIN の値が数でない: {raw}") from exc
-    if got < 0 or got != got:  # 負と NaN は誤り
-        raise limits.EnvError(f"NDF_RELAY_SPIN の値は 0 以上にする: {raw}")
-    return switch_decide.Spin(count, got)
 
 
 @dataclass
@@ -161,12 +149,17 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
     """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
-    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    return (
+        kind in (REPLACE, SPAWN_RUNTIME, REPLACE_RUNTIME, RESTART_RUNTIME)
+        and data.get("cause") == "invalid"
+        and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    )
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn") or (request.get("kind") == REPLACE and not request.get("seated"))
+    kind = request.get("kind")
+    return kind in ("restart", "spawn", SPAWN_RUNTIME, RESTART_RUNTIME) or (kind in REPLACEMENTS and not request.get("seated"))
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -231,9 +224,9 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """リクエスト 1 本を処理する。起動・再起動は頼んだ側の導入で行う（`requester`）。"""
     kind = req.get("kind")
     try:
-        if kind in ("spawn", REPLACE):
+        if kind in ("spawn", SPAWN_RUNTIME, *REPLACEMENTS):
             return spawn(requester(ctx, req), req)
-        if kind == "restart":
+        if kind in ("restart", RESTART_RUNTIME):
             return restart(requester(ctx, req), str(req["name"]))
         if kind == "stop":
             return stop(ctx, str(req["name"]))
@@ -277,12 +270,14 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    replacing, seat = req.get("kind") == REPLACE, req.get("seat")
+    replacing, seat = req.get("kind") in REPLACEMENTS, req.get("seat")
     admitted = _spawn_admitted(ctx, req, entries, replacing)
     if isinstance(admitted, Outcome):
         return admitted
     name, target = admitted
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
+    if req.get("kind") in (SPAWN_RUNTIME, REPLACE_RUNTIME):
+        entry["runtime"] = req.get("runtime")
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
     env = _checked_env(ctx, name, entry)
@@ -449,16 +444,14 @@ def restart(ctx: Context, name: str) -> Outcome:
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
-    """後継へ渡す環境。`NDF_RELAY_SPIN` が不正なら precondition の結果（#3864 の決定 13）。
-
-    ラッパーの設定（`wrapper_settings`）で落ちる値を、動いているレーンを止める前に断る。確かめた環境を
-    そのまま `_launch` へ渡し、起動の時に作り直さない（アカウントの選び方を読み直さず、確かめた値と食い違わない）。
-    """
+    """後継へ渡す環境を起動先のアダプターで確かめる。既存レーンは失敗の時点で止めない。"""
+    selected = entry.get("runtime", runtime.DEFAULT_RUNTIME)
+    adapter = runtime.ADAPTERS.get(selected)
+    if adapter is None:
+        return Outcome(False, f"中継が対応していないランタイム: {selected}", "invalid")
     env = spawn_env(ctx.environ, ctx.state_dir, name, entry)
-    try:
-        spin_of(env)
-    except limits.EnvError as exc:
-        return Outcome(False, f"{name} を起動しない: {exc}", "precondition")
+    if (why := adapter.preflight(env, _workdir(ctx, entry))) is not None:
+        return Outcome(False, f"{name} を起動しない: {why}", "precondition")
     return env
 
 
@@ -493,12 +486,24 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
 def stop(ctx: Context, name: str) -> Outcome:
     """tmux のセッションを止め、ラッパーの錠が空くまで待つ。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    if not identity.lock_held(lock) and not ctx.tmux.has(name):
+    has_tmux = ctx.tmux.has(name)
+    if not identity.lock_held(lock) and not has_tmux:
         return Outcome(True, f"{name} は動いていない")
-    killed = ctx.tmux.kill(name)
+    if not has_tmux and stops_on_request(lock.parent):
+        stop_signal.location_stop(lock.parent)
+        detail = "停止シグナルファイル"
+    else:
+        detail = f"tmux: {ctx.tmux.kill(name).detail}"
     if not _wait_until(ctx, ctx.stop_wait, lambda: not identity.lock_held(lock)):
-        return Outcome(False, f"{name} が {ctx.stop_wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
+        return Outcome(False, f"{name} が {ctx.stop_wait.seconds:g} 秒で終わらない（{detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")
+
+
+def stops_on_request(directory: Path) -> bool:
+    """ラッパーが停止シグナルを読んで現在のセッションを止められるか。"""
+    state = registry.read_state(directory)
+    adapter = runtime.ADAPTERS.get((state or {}).get("runtime", runtime.DEFAULT_RUNTIME))
+    return adapter is not None and adapter.stops_on_request
 
 
 def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Mapping[str, Any]) -> dict[str, str]:
@@ -508,7 +513,8 @@ def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Map
     `NDF_RELAY_SPIN` は無くても空文字で入れる。tmux の `new-session` は渡した名前だけを `-e` で上書きするので、
     落とすと既存の tmux サーバーのグローバル環境に残る値を後継が読み、事前の確かめと食い違う（#3864 の決定 13）。
     """
-    env = session_env.child_env(environ, state_dir)
+    adapter = runtime.ADAPTERS[entry.get("runtime", runtime.DEFAULT_RUNTIME)]
+    env = adapter.environment(environ, state_dir)
     extra = {"NDF_RELAY_NAME": name, "NDF_RELAY_SPAWNED": "1", "NDF_RELAY_ROLE": entry.get("role"), "NDF_RELAY_PLAN": entry.get("plan")}
     env.update({k: str(v) for k, v in extra.items() if v})
     spin = environ.get("NDF_RELAY_SPIN")
@@ -530,7 +536,8 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
-    started = ctx.tmux.start(name, cwd, [str(ndf), "relay", "run", "--name", name, "--", *args], env)
+    selection = ["--runtime", str(entry["runtime"])] if "runtime" in entry else []
+    started = ctx.tmux.start(name, cwd, [str(ndf), "relay", "run", "--name", name, *selection, "--", *args], env)
     if not started.ok:
         return Outcome(False, f"{name} の tmux のセッションを作れない: {started.detail}", "precondition")
     return _confirm(ctx, name)
@@ -579,12 +586,15 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
         row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
         listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
+        selected = (state or {}).get("runtime", listed.get("runtime", runtime.DEFAULT_RUNTIME))
+        listed["runtime"] = selected
+        adapter = runtime.ADAPTERS.get(selected)
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)
         paths = {"transcript": (state or {}).get("transcript")}  # noqa: NDF501 ファイル: 状態が無ければ活動を読まない
         seen = (
-            observe.conductor_activity({**session, **paths}, wrapper, look)
-            if look is not None and name in running
+            adapter.activity({**session, **paths}, wrapper, look)
+            if look is not None and name in running and adapter is not None and adapter.activity is not None
             else dict(observe.NO_ACTIVITY)
         )
         out.append({**listed, **session, **seen})

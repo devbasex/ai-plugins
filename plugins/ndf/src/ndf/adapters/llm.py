@@ -3,15 +3,15 @@
 - 選択肢のモード（`choices`）: 回答は `{"decision", "reason", "basis"}` の形に合い、`decision` が選択肢の中にある（IS6a）
 - 任意の JSON のモード（`schema`）: 回答は渡したスキーマだけに合えばよい。`decision` は求めない（IS6b）
 
-質問を `claude -p --json-schema` で渡し、回答を `jsonschema` で確かめ直す。合わなければ 1 回だけ打ち直し、
+選んだランタイムの Adapter に質問とスキーマを渡し、回答を `jsonschema` で確かめ直す。合わなければ 1 回だけ打ち直し、
 なお合わなければ `needs_human` で人へ戻す（docs/specifications/ndf-rebuild-scripted-flow.md の決定 60）。回答の文から近い選択肢を拾わない。
-起動は判断の権限（`claude.Permission.JUDGE`。Tool を使わせない）で行う（#3364）。
+判断用の権限と引数は各 Adapter が設定する（#3364）。
 
 モデルと effort は質問 1 件を単位に差し込まれた処理（`claude_choice.pick_values`）で選び、2 回目は 1 つ上げる（`invalid_answer`）。モデルを理由に
 拒まれたら、打ち直しの回数に数えずに基準の組で 1 回だけ起動し直す。起動ごとに使用量ログへ値と終わり方（`outcome`）の行を渡し、
 割り付けを受けた質問は 1 回目の回答が形に合ったかを効果指標として書く（#2944）。
 
-claude を起動できない・期限を超えた・利用上限・学習の設定のスナップショットが無い・重い起動のスロットが空かないは、打ち直しても直らないので打ち直さず、それぞれの停止理由
+子を起動できない・期限を超えた・利用上限・学習の設定のスナップショットが無い・重い起動のスロットが空かないは、打ち直しても直らないので打ち直さず、それぞれの停止理由
 （表 `claude-failures` の `judge_cause`）で返す（#3394）。どの理由で止まるかと回答の形はこのモジュールが決め、呼び手の LLM に決めさせない。
 """
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +28,8 @@ from typing import Any, Callable, NamedTuple, Optional, Sequence
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from ndf.adapters import claude, claude_choice, run_log
+from ndf.adapters import claude, claude_choice, codex_judge, run_log
+from ndf.adapters.judge_reply import Reply
 from ndf.contracts import causes, facts
 from ndf.contracts.internal import InternalError
 from ndf.values import LastOne
@@ -105,12 +107,12 @@ def _prompt(question: str, material: str, errors: list[str]) -> str:
     return "\n\n".join(parts)
 
 
-def _head(reply: claude.ClaudeReply) -> str:
+def _head(reply: Reply) -> str:
     shown = json.dumps(reply.answer, ensure_ascii=False) if reply.answer is not None else reply.raw
     return shown[:ANSWER_HEAD]
 
 
-def judge_outcome(reply: claude.ClaudeReply, schema: dict) -> tuple[str, list[str]]:
+def judge_outcome(reply: Reply | claude.ClaudeReply, schema: dict) -> tuple[str, list[str]]:
     """判定の起動 1 回の終わり方（`valid`・`invalid`・`timeout`・`unknown`）と回答の誤り（空なら合う）。
 
     `timeout` は起動した後の期限切れ。スキーマの検査は、正常に終わった回答だけに 1 回打つ。
@@ -129,14 +131,14 @@ class _Checks:
     """1 件の質問の回答の検査。同じ回答を使用量ログの行と打ち直しの判断の両方に使い、スキーマの検査を 1 回で済ませる。"""
 
     def __init__(self, schema: dict) -> None:
-        self._memo: LastOne[claude.ClaudeReply, tuple[str, list[str]]] = LastOne(lambda reply: judge_outcome(reply, schema))
+        self._memo: LastOne[Reply | claude.ClaudeReply, tuple[str, list[str]]] = LastOne(lambda reply: judge_outcome(reply, schema))
 
-    def of(self, reply: claude.ClaudeReply) -> tuple[str, list[str]]:
+    def of(self, reply: Reply | claude.ClaudeReply) -> tuple[str, list[str]]:
         return self._memo.of(reply)
 
 
-def _choice(unit: str, retry: Optional[str] = None) -> Any:
-    return claude_choice.pick_values("judge", "ask", cwd=Path.cwd(), unit=unit, retry=retry)
+def _choice(unit: str, retry: Optional[str] = None, runtime: str = "claude") -> Any:
+    return claude_choice.pick_values("judge", "ask", cwd=Path.cwd(), unit=unit, retry=retry, runtime=runtime)
 
 
 @dataclass(frozen=True)
@@ -150,9 +152,10 @@ class _Ask:
     call: Optional[Caller]
     before_retry: Optional[Callable[[], None]]
     checks: _Checks
+    runtime: str
 
 
-def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> claude.ClaudeReply:
+def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> Reply:
     """選んだ値で 1 回起動する。モデルを理由に拒まれ基準へ切り替えられれば、残りの期限で 1 回だけ起動し直す。
 
     期限は起動の前から単調時計で持ち、子の返した秒を引いた方が短ければそちらを使う。切り替えは `ChoiceRun.fall_back_until` が期限の中で
@@ -167,11 +170,12 @@ def _launch_judge(run: claude_choice.ChoiceRun, q: _Ask, prompt: str) -> claude.
     return reply
 
 
-def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> claude.ClaudeReply:
+def _claude_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
     """起動 1 回。子が終わるたびに行を渡す（差し替えた呼び出しは呼び出しの後に 1 行渡す）。"""
     call = claude.ClaudeCall(SYSTEM, claude.Permission.JUDGE, json_schema=q.schema, model=run.model, effort=run.effort)
     argv = claude.claude_args(call)
-    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(r)[0]})
+    normalized = LastOne(_from_claude)
+    log = claude.LaunchLog(run.meta("ask"), lambda r: {"outcome": q.checks.of(normalized.of(r))[0]})
     with run_log.overlay_env(run.env_changes()):
         if q.call is None:
             reply = claude.call_claude(argv, prompt, timeout, None, claude.LaunchOptions(log=log))
@@ -179,7 +183,46 @@ def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: flo
             reply = q.call(argv, prompt, timeout)
             log.report(reply)
     run.seen(reply)
-    return reply
+    return normalized.of(reply)
+
+
+def _from_claude(reply: claude.ClaudeReply) -> Reply:
+    return Reply(reply.answer, reply.raw, reply.cost, reply.error, reply.failure, reply.seconds)
+
+
+_JudgeCall = Callable[[claude_choice.ChoiceRun, _Ask, str, float], Reply]
+
+
+def _codex_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
+    return codex_judge.run_judge(run, q.schema, SYSTEM, prompt, timeout)
+
+
+@dataclass(frozen=True)
+class _JudgeAdapter:
+    launch: _JudgeCall
+    host_markers: tuple[str, ...]
+
+
+_JUDGES = dict(
+    claude=_JudgeAdapter(_claude_once, ("CLAUDECODE",)),
+    codex=_JudgeAdapter(_codex_once, ("CODEX_PLUGIN_ROOT", "CODEX_THREAD_ID")),
+)
+
+
+def _judge_once(run: claude_choice.ChoiceRun, q: _Ask, prompt: str, timeout: float) -> Reply:
+    run_log.record("judge_launch", runtime=q.runtime, model=run.model)
+    return _JUDGES[q.runtime].launch(run, q, prompt, timeout)
+
+
+def _runtime(call: Optional[Caller]) -> str:
+    if call is not None:
+        return "claude"
+    explicit = os.environ.get("NDF_JUDGE_RUNTIME")
+    if explicit is not None:
+        if explicit not in _JUDGES:
+            raise InternalError("precondition", f"NDF_JUDGE_RUNTIME は {', '.join(_JUDGES)} のいずれかを指定する")
+        return explicit
+    return next((key for key, adapter in _JUDGES.items() if any(os.environ.get(marker) for marker in adapter.host_markers)), "claude")
 
 
 def ask(
@@ -190,22 +233,23 @@ def ask(
     call: Optional[Caller] = None,
     before_retry: Optional[Callable[[], None]] = None,
 ) -> JudgeAnswer:
-    """質問と材料を `claude -p --json-schema` で渡し、回答を確かめる。合わなければ 1 回だけ打ち直す。
+    """質問と材料を選んだランタイムへ渡し、回答を確かめる。合わなければ 1 回だけ打ち直す。
 
     `schema` は `answer_schema` の値。2 回とも合わなければ `cause` が `needs_human` で、2 回の回答の先頭を
-    `detail` に持つ。claude が誤りで終えた・出力が JSON でないときは 1 回の外れと数える。起動できない・期限切れ・
+    `detail` に持つ。子が誤りで終えた・出力が JSON でないときは 1 回の外れと数える。起動できない・期限切れ・
     利用上限・基準でも拒まれたモデルはその回で止め、打ち直さない。`before_retry` は打ち直しの起動の直前に呼ぶ（1 回目の回答を待つ間に材料が
     古くなっていないかを呼び手が確かめる）。モデルを理由に拒まれて基準の組で起動し直す前にも呼ぶ。例外を投げれば打ち直さず、例外を
     そのまま外へ出す。値の設定の誤りは起動せずに `precondition`。
     """
     request = uuid.uuid4().hex
     try:
-        run = claude_choice.ChoiceRun(_choice(request), request)
+        runtime = _runtime(call)
+        run = claude_choice.ChoiceRun(_choice(request, runtime=runtime), request)
     except InternalError as exc:
         return JudgeAnswer(False, None, causes.cause(exc.kind, str(exc)), 0, 0.0)
     assigned, ends = run.assign_id, []
     try:
-        return _attempts(run, _Ask(question, material, schema, timeout, call, before_retry, _Checks(schema)), ends)
+        return _attempts(run, _Ask(question, material, schema, timeout, call, before_retry, _Checks(schema), runtime), ends)
     except InternalError as exc:
         return JudgeAnswer(False, None, causes.cause(exc.kind, str(exc)), len(ends), 0.0)
     finally:
@@ -229,7 +273,7 @@ def _attempts(run: claude_choice.ChoiceRun, q: _Ask, ends: list[str]) -> JudgeAn
         if attempt > 1:
             if q.before_retry is not None:
                 q.before_retry()
-            run.choice, run.request_try = _choice(run.request_id, RETRY), run.request_try + 1
+            run.choice, run.request_try = _choice(run.request_id, RETRY, q.runtime), run.request_try + 1
         reply = _launch_judge(run, q, _prompt(q.question, q.material, errors))
         cost += reply.cost
         outcome, errors = q.checks.of(reply)

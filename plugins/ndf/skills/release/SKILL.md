@@ -174,7 +174,9 @@ Pull Request が最後かどうかを判断できない。
 
 **承認を求めるときに提示するものは
 [references/approval-request.md](../development-workflow/references/approval-request.md) が
-定める。** 本番リリース・制作物承認・公開の同意の質問は `AskUserQuestion` の `metadata.source` に `ndf-gate:2` を付ける（区分の SSOT は [asking.md](../development-workflow/references/asking.md)）。ドキュメントレビューの承認と同じ定義を使い、リリースでは対象がバージョンになる分だけ項目が変わる
+定める。** 本番リリース・制作物承認・公開の同意の質問には `ndf-gate:2` を添える。質問と回答待ちの手段は
+[ランタイムごとの扱い](../development-workflow/references/asking.md#ランタイムごとの扱い) に従う。
+ドキュメントレビューの承認と同じ定義を使い、リリースでは対象がバージョンになる分だけ項目が変わる
 （バージョンの比較の URL・リリース対象の差分・**取り消しの手段とその限界**）。
 
 **承認資料の機械で作れる部分は `ndf release-steps materials` が組む。** 打ち方と `status` の読み方は

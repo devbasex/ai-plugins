@@ -5,7 +5,7 @@
 見たうえで軽いモデル（`reply_judge.ask`）へ渡す（#4000 の決定 1・5・6・10・11）。条件は詳細設計の「処理の手順」の
 表の順に見て、最初に当たった 1 つを notes の `judge` に書く。本文は notes に入れない。
 
-別の場所（ほかのセッション・レーン）の待ちを報告しただけの応答と、定型の結び（「引き続きよろしくお願いします。」）の前が
+Codex が明示した承認待ち、別の場所（ほかのセッション・レーン）の待ちの報告、定型の結び（「引き続きよろしくお願いします。」）の前が
 完了の報告だけの応答は、モデルを呼ばずに通す。見出しで承認・選択を明示的に求め、後に本文が続く応答（`heading_wait`）は
 モデルの判定に従い、モデルを使えない Stop（Codex・休み・時間切れ・回答なしなど）ではルールの待ちとして変更を要求する。
 モデルへ渡す本文が字数の上限で切られても、判定を委ねた見出しは先頭に残す。変更要求の上限の後はエントリポイントが
@@ -18,6 +18,7 @@ import os
 import time
 from typing import Optional
 
+from ndf.adapters import approval_input
 from ndf.domains.hooks import budget, reply_judge
 from ndf.domains.hooks.verdict import Verdict, passing
 
@@ -116,6 +117,8 @@ def _ask(svc, text: str, seconds: float) -> tuple[str, bool, Optional[reply_judg
 
 
 def check(ctx, svc) -> Verdict:
+    if approval_input.is_text_gate_wait(ctx.runtime, ctx.last_reply, ctx.env):
+        return _result(None, "skip:gate_wait", False)
     if not ctx.has_reply_prose:
         return _result("none", "skip:empty", False)
     if ctx.asked_this_turn:

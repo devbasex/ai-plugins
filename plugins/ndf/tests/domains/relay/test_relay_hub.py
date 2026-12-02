@@ -994,3 +994,20 @@ def test_4575_launching_without_a_previous_state_file_leaves_no_prev_file(ctx):
     d = registry.wrapper_dir(ctx.state_dir, "t3")
     assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
     assert not (d / registry.PREV_STATE_FILE).exists()
+
+
+def test_codex_spawn_and_restart_keep_the_selected_runtime(ctx, monkeypatch):
+    from ndf.domains.relay import codex_adapter
+
+    monkeypatch.setattr(codex_adapter, "preflight", lambda *_: None)
+    original_args = ["resume", "chosen-session", "--no-alt-screen"]
+    got = hub.submit(ctx, {"kind": hub.SPAWN_RUNTIME, "runtime": "codex", "name": "cx", "cwd": str(ctx.plugin_root), "args": original_args})
+    assert got.ok
+    assert hub.listing(ctx)[0]["runtime"] == "codex"
+    assert hub.submit(ctx, {"kind": "restart", "name": "cx"}).ok
+    assert [command[3:] for command in ctx.tmux.commands] == [
+        ["--name", "cx", "--runtime", "codex", "--", *original_args],
+        ["--name", "cx", "--runtime", "codex", "--", *original_args],
+    ]
+    assert hub.submit(ctx, {"kind": "stop", "name": "cx"}).ok
+    assert not hub.listing(ctx)[0]["running"]

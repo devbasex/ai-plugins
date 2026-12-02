@@ -20,7 +20,7 @@
 3. 利用者が承認したら、返された経路（`--answer approved --by human`）で回答し、証跡を書いてからマージのステップを打ち直す
 
 **設計 Pull Request のマージ先が自動反映の本番チャネルなら、そのマージは本番への反映も起動する。** 設計承認ゲートの承認資料に
-「このマージで本番へ出る」ことを書き、1 回の承認（`AskUserQuestion` の `metadata.source` は `ndf-gate:1`）で両方を通す。承認を得たら conductor が
+「このマージで本番へ出る」ことを書き、1 回の承認（`ndf-gate:1`）で両方を通す。承認を得たら conductor が
 回答を記録し（`ndf answer --by human`。記録の前に証跡を書く）、工程の `design-merge` がその証跡でマージする。1 回のマージに 2 回の承認を求めない。
 
 ## 承認する場所とマージする主体
@@ -66,7 +66,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
    | `present` の結果 | 進む先 |
    | --- | --- |
-   | `gate`（新しく提示した） | 利用者に質問し、手順 2 |
+   | `gate`（新しく提示した） | [ランタイムごとの扱い](asking.md#ランタイムごとの扱い) に従って質問し、回答後に手順 2 |
    | `ok`・`outputs.state` が `approved`・`next` が写しを補うコマンド（`answer --resume`） | 利用者に質問せず、`next` に `--by user` を足して打つ。その結果で手順 3 |
    | `ok`・`outputs.state` が `approved`・ほかの `next` か `next` 無し | 利用者に質問せず、手順 3 |
    | `ok`・`outputs.state` が `rejected` | `next`（却下への `answer --resume`）があれば `--by user` を足して打つ。マージへは進まない |

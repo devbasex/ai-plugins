@@ -19,7 +19,7 @@ conductor へ伝えれば次のフェーズから反映する。
 
 | 層 | 何者か | 人間へ問えるか | 起動する相手 | 持たないもの |
 | --- | --- | --- | --- | --- |
-| conductor | 人間と対話しているセッション。`/ndf:development-workflow` を受ける | **問える**（`AskUserQuestion`） | プラン（キュー）。テンプレートの無いフェーズだけ supervisor。判断の質問の前の読み手役だけ worker | 工程 Skill の実行。**`development-workflow` と `issue-plan-strategy` 以外を起動しない** |
+| conductor | 人間と対話しているセッション。`/ndf:development-workflow` を受ける | **問える**（[ランタイムごとの扱い](asking.md#ランタイムごとの扱い)） | プラン（キュー）。テンプレートの無いフェーズだけ supervisor。判断の質問の前の読み手役だけ worker | 工程 Skill の実行。**`development-workflow` と `issue-plan-strategy` 以外を起動しない** |
 | supervisor | 1 つのフェーズ（連続する工程のグループ）を通す役割。`ndf plan` が主に担い、プランのテンプレートが無いなど対応できないフェーズだけサブエージェント（`ndf:supervisor`）が代行する | 問えない | worker | 人間への質問、設計 Pull Request のマージ、承認のない本番の操作 |
 | worker | 1 つの作業（調査・修正・検証・集計）を行うサブエージェント | 問えない | 起動しない。**別のサブエージェントを起動しない** | 人間への質問、進捗記録、収束の判定、設計の決定 |
 
@@ -343,8 +343,8 @@ supervisor の最後の応答の**末尾**に置く。見出しの後ろに他�
 **conductor が 1 つのフェーズについて読む報告は 1 件である**。worker を 5 つ使っても、conductor が読む量は変わらない。
 
 **プランで流したフェーズの結果は、キューの done の `status` で読む**（[waiting.md](waiting.md) の
-「`ndf plan` の進捗ログ」）。`gate` なら承認資料を添えて承認を取り（`AskUserQuestion` に `ndf-gate:1` か `ndf-gate:2` を付ける）、承認の後に目録（`<out>/sprint.json`）の
-次のステージの `command` を打つ。下の表は supervisor のフェーズレポートにだけ当たる。
+「`ndf plan` の進捗ログ」）。`gate` なら承認資料と区分（`ndf-gate:1` か `ndf-gate:2`）を添えて [承認ゲートの質問](approval-request.md#承認ゲートの質問) に従う。
+承認の回答を [回答の手順](approval-answer.md) で記録し、承認ゲートを通ってから目録（`<out>/sprint.json`）の次のステージの `command` を打つ。下の表は supervisor のフェーズレポートにだけ当たる。
 
 **conductor が見るのは、見出しの有無と `結果` の 2 つである。**
 
@@ -395,7 +395,7 @@ conductor は到達したときと止まったときに、利用者への応答�
 
 **止まるときは、この表を 1 回出す。** 出す時点は 3 つである。
 
-1. `AskUserQuestion` を出す前
+1. 利用者への質問を出す前
 2. 失敗を報告する前
 3. バックグラウンドの待ちを起動して応答を終える前
 
