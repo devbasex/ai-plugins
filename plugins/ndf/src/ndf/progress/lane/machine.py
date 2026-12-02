@@ -9,6 +9,9 @@
 - マシンの計画は、自分の計画・一覧に conductor の役で載る計画・マシンの計画の索引（`<状態の保存先>/parallel/plans/`）の計画の和で、
   1 計画 1 回読む。索引は起動の許可が通ったときに排他の中で書き、耐久ワークフローが終わるときに消す。ラッパーがすべて止まって
   登録簿から消えた計画も、実行中の行を持つ間は索引から見つかる
+- 索引はバージョン 2 で、チェックアウトの保存先と、認証情報を除いた DB の接続先も持つ（#4044）。計画を持たない側（`ndf lanes seats`）は
+  `machine_seats` で索引の計画だけを Git を起動せず読み取り専用で読み、実行中の行を持つレーンの名前を作る。バージョン 1 の索引は
+  起動の許可が今のとおり数え、`machine_seats` は開かずに件数だけを返す。次の起動の許可がバージョン 2 に書き直す
 - ステートマシンを読めない計画は `unreadable` に載せる（そのラッパーは一覧で動いていれば 2 で数える）
 - 数えてから起動するまでを、マシンの起動の排他（`<状態の保存先>/parallel/admit.lock`）の中で行う。起動の排他を
   `parallel-machine.admit-lock` の秒の間に取れなければ、その読み直しでは起動せずに待たせる
@@ -28,9 +31,10 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from concurrent import futures
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, TypeVar
 
 import sqlalchemy as sa
 
@@ -52,7 +56,8 @@ LOCK_PATH = Path("parallel") / "admit.lock"
 LOCK_POLL_SECONDS = 0.2
 # マシンの計画の索引の保存先（状態の保存先からの相対パス。#3989 の決定 3）
 INDEX_PATH = Path("parallel") / "plans"
-INDEX_VERSION = 1
+INDEX_VERSION = 2
+T = TypeVar("T")
 # 待たせた理由: 上限に当たった・起動の排他を取れなかった・ラッパーの一覧を読めなかった
 RULE, LOCK, OBSERVE = launch.MACHINE_LANES, "lock", "observe"
 # 計画のステートマシンを読めないときに飛ばす例外
@@ -89,11 +94,25 @@ class Count:
 
 
 class PlanPlace(NamedTuple):
-    """マシンの計画の索引の 1 件（計画のステートマシンの ID・作業ディレクトリ・計画の名前）。"""
+    """マシンの計画の索引の 1 件（計画のステートマシンの ID・作業ディレクトリ・計画の名前）。
+
+    バージョン 2 の索引は、チェックアウトの保存先 `store_root` と、DB の接続先 `db`（`store.index_url` の `{"url", "exact"}`。
+    認証情報を持たない）も持つ（#4044）。バージョン 1 の索引ではどちらも None。"""
 
     plan_id: str
     cwd: str
     plan: str
+    store_root: Optional[str] = None
+    db: Optional[Mapping[str, Any]] = None
+
+
+class Seated(NamedTuple):
+    """索引の計画から作ったレーンの名前（#4044）。`names` は実行中の行を持つレーンのラッパーの名前、`unreadable` は読めない
+    計画の所在（`<作業ディレクトリ>:<計画の名前>`）、`legacy` はバージョン 1 の索引の計画の件数（開かずに unreadable に載る）。"""
+
+    names: tuple[str, ...]
+    unreadable: tuple[str, ...]
+    legacy: int
 
 
 def entry_key(row: Mapping[str, Any]) -> str:
@@ -210,14 +229,21 @@ def peer_sources(own_id: str, places: Iterable[tuple[str, str]]) -> list[PeerSou
 
 
 def read_peer(source: PeerSource, deadline: float) -> PlanSide:
-    """ほかの計画の畳み込みを締め切りの中で読む。DB を作らず、保存先のロックは読み終えたら放す（#4295）。"""
+    """ほかの計画の畳み込みと、更新を見分ける事象の番号を締め切りの中で読む。DB を作らず、保存先のロックは読み終えたら放す（#4295）。"""
 
     def body(conn: Any) -> PlanSide:
         view, rows = read_view(conn, source.place.plan_id)
         ids = (view.machine_id, *(spec.machine_id for spec in view.lanes.values()))
         return PlanSide(view, rows, seqs={mid: store.last_seq(conn, mid) for mid in ids})
 
-    with store.open_existing(source.url, source.root, deadline=deadline, keep=False) as st:
+    return _read_within(source, deadline, body)
+
+
+def _read_within(source: PeerSource, deadline: float, body: Callable[[Any], T], read_only: bool = False) -> T:
+    """ほかの計画の DB を `keep=False` で開き、`body(conn)` を締め切りの中で動かす（`read_peer` と `read_indexed` の共通の読み）。
+
+    `read_only` なら DB を読み取り専用で開き、書き込み中の接続と戻しの終わりを待たない（索引の計画の読み。#4044）。"""
+    with store.open_existing(source.url, source.root, deadline=deadline, keep=False, read_only=read_only) as st:
         return store.run_within(st, body, deadline)
 
 
@@ -233,7 +259,14 @@ def _index_file(plan_id: str) -> Path:
 def index_plan(where: PlanPlace) -> None:
     """マシンの計画の索引に計画の所在を書く（一時ファイルからの改名。同じ中身なら書かない）。書けなければ OSError。"""
     path = _index_file(where.plan_id)
-    body = {"version": INDEX_VERSION, "plan_id": where.plan_id, "cwd": where.cwd, "plan": where.plan}
+    body = {
+        "version": INDEX_VERSION,
+        "plan_id": where.plan_id,
+        "cwd": where.cwd,
+        "plan": where.plan,
+        "store_root": where.store_root,
+        "db": None if where.db is None else dict(where.db),
+    }
     if _read_index(path) == body:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -249,10 +282,23 @@ def unindex_plan(plan_id: str) -> None:
 
 
 def indexed() -> list[PlanPlace]:
-    """マシンの計画の索引に載る計画の所在。読めないファイルは飛ばす。"""
+    """マシンの計画の索引に載る計画の所在。読めないファイルは飛ばす。バージョン 1 の索引と、形の違う保存先・接続先は None で読む。"""
     root = _index_dir()
     found = [_read_index(path) for path in sorted(root.glob("*.json"))] if root.is_dir() else []
-    return [PlanPlace(str(d["plan_id"]), str(d["cwd"]), str(d["plan"])) for d in found if d is not None]
+    return [_place_of(d) for d in found if d is not None]
+
+
+def _place_of(data: Mapping[str, Any]) -> PlanPlace:
+    store_root = data.get("store_root")
+    db = data.get("db")
+    url, exact = (db.get("url"), db.get("exact")) if isinstance(db, dict) else (None, None)
+    return PlanPlace(
+        str(data["plan_id"]),
+        str(data["cwd"]),
+        str(data["plan"]),
+        store_root if isinstance(store_root, str) else None,
+        {"url": url, "exact": exact} if isinstance(url, str) and isinstance(exact, bool) else None,
+    )
 
 
 def _read_index(path: Path) -> Optional[dict[str, Any]]:
@@ -284,6 +330,56 @@ def machine_plans(own: PlanLanes, listed: Mapping[str, Mapping[str, Any]], place
             seen.add(got.key)
             out.append(got)
     return out
+
+
+def read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ, until: Optional[float] = None) -> PlanLanes:
+    """索引の 1 件の計画を、Git を起動せず、索引の保存先と接続先の DB を読み取り専用で読む（#4044）。
+
+    バージョン 1 の索引（保存先か接続先が無い）と、接続先を解けない計画は開かない。読めなければ `readable` が偽の行で、キーは
+    `read_lanes` と同じ `<作業ディレクトリ>:<計画の名前>`。呼んだ側の `NDF_PROGRESS_DB`（`store.default_url`）は使わない。
+    締め切りは触る場所の判定がほかの計画 1 件に使う予算（`store.budget`）で、呼び出し全体の締め切り `until` があれば早いほう。
+    届けば読めない計画にする。畳み込みだけを読み、更新を見分ける事象の番号（`read_peer` の `seqs`）は読まない。"""
+    key = f"{place.cwd}:{place.plan}"
+    if place.store_root is None or place.db is None:
+        return PlanLanes(key, readable=False)
+    try:
+        url = store.indexed_url(place.db, environ)
+        if url is None:
+            return PlanLanes(key, readable=False)
+        now = time.monotonic()
+        deadline = now + store.budget(url, limits.value(store.TOUCHES, "peer_wait"))
+        if until is not None:
+            deadline = min(deadline, until)
+        if deadline <= now:
+            return PlanLanes(key, readable=False)
+        source = PeerSource(place, url, Path(place.store_root))
+        return _read_within(source, deadline, lambda conn: lanes_of(*read_view(conn, place.plan_id)), read_only=True)
+    except _UNREADABLE:
+        # 読めない計画は呼び手が unreadable に載せる（DB もファイルも作らない）
+        return PlanLanes(key, readable=False)
+
+
+def machine_seats(listed: Mapping[str, Mapping[str, Any]], until: Optional[float] = None) -> Seated:
+    """索引の計画を 1 計画 1 回読み、実行中の行を持つレーンのラッパーの名前を作る（#4044。`ndf lanes seats` が使う）。
+
+    計画どうしの読みは独立なので、`parallel-run.touches` の `count` 件まで同時に読む。接続を待つ計画があっても、ほかの計画の
+    読みは先に進む。`until`（`time.monotonic()` の絶対時刻）があれば、どの計画もそれまでに読み終えなければ読めない計画にする。
+    自分の計画が無いので除く名前は無い。登録簿の conductor の行にだけ載る計画は、計画の ID を解くのに Git が要るので読まずに
+    `unreadable` に載せる。バージョン 1 の索引の計画は開かずに `unreadable` に載せ、`legacy` に数える。"""
+    places = indexed()
+    first: dict[str, PlanPlace] = {}
+    for place in places:
+        first.setdefault(place.plan_id, place)
+    plans: list[PlanLanes] = []
+    if first:
+        width = min(int(limits.value(store.TOUCHES, "count")), len(first))
+        with futures.ThreadPoolExecutor(max_workers=width) as pool:
+            plans = list(pool.map(lambda p: read_indexed(p, os.environ, until), first.values()))
+    known = {(p.cwd, p.plan) for p in places}
+    outside = {f"{cwd}:{plan}" for cwd, plan in discover(listed) if (str(cwd), plan) not in known}
+    unreadable = {p.key for p in plans if not p.readable} | outside
+    legacy = sum(1 for p in places if p.store_root is None or p.db is None)
+    return Seated(held_seats(plans, ""), tuple(sorted(unreadable)), legacy)
 
 
 def machine_count(own: PlanLanes, listed: Mapping[str, Mapping[str, Any]], skip: str) -> Count:

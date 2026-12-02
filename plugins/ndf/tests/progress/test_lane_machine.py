@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import subprocess
+import time
+import types
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -138,6 +141,169 @@ def test_unreadable_index_files_are_skipped(tmp_path):
     root.mkdir(parents=True)
     (root / "broken.json").write_text("{", encoding="utf-8")
     assert machine.indexed() == []
+
+
+# --- #4044: バージョン 2 の索引と、索引の計画からレーンの名前を作る ----------------------------------------
+
+
+def _write_index(name, body):
+    root = identity.load().state_dir / machine.INDEX_PATH
+    root.mkdir(parents=True, exist_ok=True)
+    (root / f"{name}.json").write_text(json.dumps(body), encoding="utf-8")
+
+
+def _v2(pid, path, plan_name="q1"):
+    """別のリポジトリの計画の、バージョン 2 の所在（保存先と接続先を持つ）。"""
+    root = command.store_root_of(path)
+    return machine.PlanPlace(pid, str(path), plan_name, str(root), store.index_url(store.default_url(root)))
+
+
+def test_4044_the_admission_counts_a_plan_of_a_version_1_index(other_repo):
+    """バージョン 1 の索引（保存先と接続先を持たない）の計画も、起動の許可は今のとおり数える（受け入れ条件 5）。"""
+    path, _, pid = other_repo
+    _write_index("v1", {"version": 1, "plan_id": pid, "cwd": str(path), "plan": "q1"})
+    assert machine.indexed() == [machine.PlanPlace(pid, str(path), "q1", None, None)]
+    assert machine.machine_count(OWN, {}, "w-a").total == 1
+
+
+def test_4044_the_index_is_written_as_version_2_and_read_back(other_repo):
+    """索引はバージョン 2 で保存先と接続先を持ち、読み戻せる。同じ中身は書き直さず、バージョン 1 は次の書き込みで 2 になる。"""
+    path, _, pid = other_repo
+    _write_index(pid.replace("/", "_").replace(":", "_"), {"version": 1, "plan_id": pid, "cwd": str(path), "plan": "q1"})
+    where = _v2(pid, path)
+    machine.index_plan(where)
+    file = machine._index_file(pid)
+    body = json.loads(file.read_text(encoding="utf-8"))
+    assert body["version"] == machine.INDEX_VERSION == 2
+    assert (body["store_root"], body["db"]) == (where.store_root, where.db) and body["db"]["exact"] is True
+    assert machine.indexed() == [where]
+    stamp = file.stat().st_mtime_ns
+    machine.index_plan(where)
+    assert file.stat().st_mtime_ns == stamp
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"store_root": 3, "db": {"url": "sqlite:////x", "exact": True}},
+        {"store_root": "/x", "db": {"url": "sqlite:////x"}},
+        {"store_root": "/x", "db": "sqlite:////x"},
+    ],
+)
+def test_4044_a_broken_place_in_the_index_is_read_as_none(extra):
+    """保存先が文字列でない・接続先が url と exact を持たない項目は None にし、計画の所在は読む。"""
+    _write_index("p", {"version": 2, "plan_id": "plan:p", "cwd": "/c", "plan": "q1", **extra})
+    (got,) = machine.indexed()
+    assert got.plan_id == "plan:p" and (got.store_root is None or got.db is None)
+
+
+def test_4044_read_indexed_reads_the_db_of_the_index_without_git_or_the_env(other_repo, monkeypatch):
+    """頼む側に NDF_PROGRESS_DB が無くても、別の DB を指していても、Git を起動せず索引の DB を読む。待ちの行も実行中に数える。"""
+    path, repo, pid = other_repo
+    where = _v2(pid, path)
+    monkeypatch.setattr(command, "store_root_of", lambda *a: pytest.fail("Git を起動した"))
+    monkeypatch.setattr(command, "repo_id", lambda *a: pytest.fail("Git を起動した"))
+    expect = machine.PlanLanes(pid, ((launch.wrapper_name(repo, "q1", "a"), True), (launch.wrapper_name(repo, "q1", "b"), False)))
+    assert machine.read_indexed(where, {}) == expect
+    assert machine.read_indexed(where, {"NDF_PROGRESS_DB": "sqlite:////elsewhere/state.db"}) == expect
+
+
+def test_4044_read_indexed_does_not_open_a_place_it_cannot_resolve(other_repo, monkeypatch, tmp_path):
+    """バージョン 1・解けない接続先は開かずに読めない計画にする。DB の無い保存先は読めない計画で、ファイルを作らない。"""
+    path, _, pid = other_repo
+    opened = []
+    real = store.open_existing
+    monkeypatch.setattr(store, "open_existing", lambda *a, **k: opened.append(a) or real(*a, **k))
+    key = f"{path}:q1"
+    assert machine.read_indexed(machine.PlanPlace(pid, str(path), "q1")) == machine.PlanLanes(key, readable=False)
+    relative = machine.PlanPlace(pid, str(path), "q1", "/x", {"url": "sqlite:///rel/state.db", "exact": True})
+    hidden = machine.PlanPlace(pid, str(path), "q1", "/x", {"url": "postgresql://u@h/db", "exact": False})
+    assert machine.read_indexed(relative, {}) == machine.read_indexed(hidden, {}) == machine.PlanLanes(key, readable=False)
+    assert opened == []
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    gone = machine.PlanPlace(pid, str(path), "q1", str(empty), {"url": f"sqlite:///{empty}/state.db", "exact": True})
+    assert machine.read_indexed(gone, {}) == machine.PlanLanes(key, readable=False)
+    assert list(empty.iterdir()) == [] and len(opened) == 1
+
+
+def test_4044_machine_seats_names_the_same_lanes_as_the_admission(other_repo, monkeypatch):
+    """索引の計画から作る名前は、起動の許可がハブへ渡す名前（held_seats）と同じ。索引は 1 回、計画は 1 回だけ読む。"""
+    path, repo, pid = other_repo
+    machine.index_plan(_v2(pid, path))
+    _write_index("copy", {**json.loads(machine._index_file(pid).read_text(encoding="utf-8"))})
+    calls, reads = [], []
+    real_indexed, real_read = machine.indexed, machine.read_indexed
+    monkeypatch.setattr(machine, "indexed", lambda: calls.append(1) or real_indexed())
+    monkeypatch.setattr(machine, "read_indexed", lambda place, *a: reads.append(place.plan_id) or real_read(place, *a))
+    got = machine.machine_seats({})
+    admission = machine.held_seats(machine.machine_plans(machine.PlanLanes("plan:own"), {}), "")
+    assert got == machine.Seated(admission, (), 0) and got.names == (launch.wrapper_name(repo, "q1", "a"),)
+    assert len(calls) == 2 and reads == [pid]  # machine_seats の 1 回と、比べるための machine_plans の 1 回
+
+
+def test_4044_machine_seats_without_an_index_is_empty():
+    assert machine.machine_seats({}) == machine.Seated((), (), 0)
+
+
+def test_4044_machine_seats_does_not_read_plans_outside_the_index_and_counts_version_1(other_repo):
+    """登録簿の conductor の行にだけある計画は読まずに unreadable に載せ、バージョン 1 の索引は legacy に数えて開かない。"""
+    path, _, pid = other_repo
+    _write_index("v1", {"version": 1, "plan_id": pid, "cwd": str(path), "plan": "q1"})
+    listed = {"c": _row(cwd="/only-listed", plan_name="q9")}
+    got = machine.machine_seats(listed)
+    assert got == machine.Seated((), tuple(sorted(("/only-listed:q9", f"{path}:q1"))), 1)
+
+
+def test_4044_read_indexed_does_not_read_the_event_numbers(other_repo, monkeypatch):
+    """索引の計画は畳み込みだけを読み、更新を見分ける事象の番号（read_peer の seqs）は読まない。"""
+    path, _, pid = other_repo
+    monkeypatch.setattr(store, "last_seq", lambda *a: pytest.fail("事象の番号を読んだ"))
+    assert machine.read_indexed(_v2(pid, path), {}).readable
+
+
+def test_4044_read_indexed_does_not_open_after_the_whole_deadline(other_repo, monkeypatch):
+    """呼び出し全体の締め切りを過ぎていれば、計画ごとの予算が残っていても開かずに読めない計画にする。"""
+    path, _, pid = other_repo
+    monkeypatch.setattr(store, "open_existing", lambda *a, **k: pytest.fail("開いた"))
+    got = machine.read_indexed(_v2(pid, path), {}, until=time.monotonic() - 1)
+    assert got == machine.PlanLanes(f"{path}:q1", readable=False)
+
+
+def test_4044_machine_seats_reads_independent_plans_at_the_same_time(monkeypatch):
+    """計画ごとの読みを 1 つのスレッドのプールへまとめて渡し、計画の数だけ同時に走らせる。全体の締め切りを渡す。
+
+    実際の時間を待たないよう、プールを記録するだけの実行器に差し替えて、渡した幅と読みの投入を確かめる（PR 5080 の r4-7）。"""
+    places = [machine.PlanPlace(f"plan:{n}", f"/c{n}", "q1", "/r", {"url": "sqlite:////r/state.db", "exact": True}) for n in "ab"]
+    monkeypatch.setattr(machine, "indexed", lambda: places)
+    pools = []
+
+    class Pool:
+        def __init__(self, max_workers):
+            self.width, self.submitted = max_workers, []
+            pools.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, fn, items):
+            self.submitted = list(items)  # 結果を受け取る前に、すべての読みを投入する
+            return [fn(item) for item in self.submitted]
+
+    monkeypatch.setattr(machine, "futures", types.SimpleNamespace(ThreadPoolExecutor=Pool))
+    seen = []
+
+    def read(place, environ, until):
+        seen.append(until)
+        return machine.PlanLanes(place.plan_id, ((f"w-{place.plan_id[-1]}", True),))
+
+    monkeypatch.setattr(machine, "read_indexed", read)
+    assert machine.machine_seats({}, until=123.0) == machine.Seated(("w-a", "w-b"), (), 0)
+    assert [(pool.width, pool.submitted) for pool in pools] == [(2, places)]
+    assert seen == [123.0, 123.0]
 
 
 # --- 起動の排他と同時の判定 ---------------------------------------------------------------------------

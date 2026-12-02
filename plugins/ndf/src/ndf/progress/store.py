@@ -22,7 +22,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -38,6 +38,14 @@ from ndf.contracts import limits
 from ndf.core import durable, durable_locks
 from ndf.progress import backup as _backup
 from ndf.progress import model, stages, store_deadline
+
+# URL の読みと索引の接続先は ndf.progress.store_url が持つ。呼び手（lane・plan・テスト）は store から引く
+from ndf.progress.store_url import (  # noqa: F401
+    UnsupportedUrl,
+    index_url,
+    indexed_url,
+    sqlite_path,
+)
 
 # バックアップと戻しの名前は ndf.progress.backup が持つ。呼び手（command・テスト）は store から引く
 from ndf.progress.backup import (  # noqa: F401
@@ -128,12 +136,6 @@ class StoreUnreachable(durable.StoreStopped):
     kind = "store_unreachable"
 
 
-class UnsupportedUrl(durable.StoreStopped):
-    """ステートマシンの DB の URL の形を受けない（SQLite の URL のクエリ・メモリの DB）。何も開いていない。"""
-
-    kind = "invalid"
-
-
 class StoreNotReady(durable.StoreStopped):
     """読むだけで開く経路で、保存先か DB が用意・移行されていない（`open_existing`）。何も変えていない。"""
 
@@ -177,73 +179,10 @@ def retrying_transaction(st: Store, write: Callable[[Any], list[int]]) -> list[i
 # --- 接続先とロック ------------------------------------------------------------------------
 
 
-def sqlite_path(url: str) -> Optional[Path]:
-    """SQLite の URL なら `os.path.realpath` で解いた実ファイルのパス、PostgreSQL の URL なら None。
-
-    URL は SQLAlchemy の解析で読み、接続・検査・ロック・戻しが同じ実ファイルを指すようにする。接続は実ファイルの
-    パスだけで開くため、SQLite の URL のクエリ（`?timeout=30` など）・メモリの DB・ファイルの無い URL は、何かを開く前に
-    `UnsupportedUrl` で断る。
-    """
-    try:
-        parsed = sa.engine.make_url(url)
-    except sa.exc.ArgumentError as exc:
-        # 本文は URL を含みうるので出さない
-        raise UnsupportedUrl("ステートマシンの DB の URL を読めない") from exc
-    if parsed.get_backend_name() != "sqlite":
-        return None
-    shown = parsed.render_as_string(hide_password=True)
-    if parsed.query:
-        raise UnsupportedUrl(f"ステートマシンの DB の SQLite の URL にクエリは書けない（ファイルのパスだけを書く）: {shown}")
-    if not parsed.database or parsed.database == ":memory:":
-        raise UnsupportedUrl(f"ステートマシンの DB の SQLite の URL にファイルのパスが無い: {shown}")
-    return Path(os.path.realpath(parsed.database))
-
-
 def default_url(root: Path) -> str:
     """`NDF_PROGRESS_DB` があればその値、無ければ保存先の既定の SQLite の URL。"""
     given = os.environ.get("NDF_PROGRESS_DB")
     return given if given else f"{durable.SQLITE_PREFIX}{root / DB_NAME}"
-
-
-# 索引に書く接続先から除く、PostgreSQL の URL のクエリのキー（キー名の小文字にどれかを含めば除く）
-SECRET_QUERY_KEYS = ("password", "secret", "token")
-
-
-def index_url(url: str) -> dict[str, Any]:
-    """マシンの計画の索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る（#4044）。
-
-    SQLite は実ファイルの絶対パスの URL で、`exact` は真。PostgreSQL はパスワードと、キー名に `SECRET_QUERY_KEYS` を含む
-    クエリを除き、残りのクエリをキーの順に並べて組み直す。除いたものが無ければ `exact` は真。読めない URL は `UnsupportedUrl`。
-    """
-    path = sqlite_path(url)  # 読めない URL は make_url より先にここで断る（本文に URL を出さない）
-    if path is not None:
-        return {"url": f"{durable.SQLITE_PREFIX}{path}", "exact": True}
-    parsed = sa.engine.make_url(url)
-    query = {k: parsed.query[k] for k in sorted(parsed.query) if not any(s in k.lower() for s in SECRET_QUERY_KEYS)}
-    # URL.set(password=None) はパスワードを除かないので、URL.create で組み直す
-    rebuilt = sa.engine.URL.create(parsed.drivername, parsed.username, None, parsed.host, parsed.port, parsed.database, query)
-    exact = parsed.password is None and len(query) == len(parsed.query)
-    return {"url": rebuilt.render_as_string(hide_password=False), "exact": exact}
-
-
-def indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]:
-    """索引の接続先 `db` から、開いてよい URL を解く。解けなければ None（#4044）。
-
-    相対パスの SQLite は、呼んだ側の作業ディレクトリで解けてしまうので開かない。`exact` が偽なら、`environ` の
-    `NDF_PROGRESS_DB` が同じ接続先を指すときだけ、その値（認証情報を含む）を返す。
-    """
-    url = db.get("url")
-    if not isinstance(url, str):
-        return None
-    # sqlite_path が通れば、SQLite の URL はファイルのパスを持つ
-    if sqlite_path(url) is not None and not os.path.isabs(str(sa.engine.make_url(url).database)):
-        return None
-    if db.get("exact") is True:
-        return url
-    given = environ.get("NDF_PROGRESS_DB")
-    if given and index_url(given)["url"] == url:
-        return given
-    return None
 
 
 def _flock(handle: IO[str], exclusive: bool, path: Path) -> None:
@@ -484,8 +423,12 @@ NOT_READY = "ステートマシンの保存先か DB が無いか、今の NDF �
 
 
 def _try_shared(path: Path) -> IO[str]:
-    """ロックのファイルを共有で待たずに取る。排他で持たれていれば（戻しの最中）閉じて `StoreInUse`。"""
-    handle = durable.open_lock_file(path)
+    """既にあるロックのファイルを読み取りで開き、共有で待たずに取る。ファイルを作らず、無ければ `StoreNotReady`（PR 5080 の
+    r3-5）。排他で持たれていれば（戻しの最中）閉じて `StoreInUse`。"""
+    try:
+        handle = open(path)  # noqa: SIM115 - ロックを持つ間は開いたまま置く
+    except OSError:  # 無い・開けないロックのファイルは、用意されていない保存先として断る
+        raise StoreNotReady(NOT_READY) from None
     if not durable_locks.try_flock(handle, fcntl.LOCK_SH):
         handle.close()
         raise durable.StoreInUse(f"ステートマシンの DB をほかのプロセスが戻している: {path}", (path,))
@@ -529,7 +472,7 @@ def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: 
         if path is None:
             store = Store(url, root, _pg_engine(url, deadline, read_only), None, stack=stack)
         else:
-            store = _sqlite_existing(url, root, path, stack, deadline, keep, read_only)
+            store = _sqlite_existing(url, root, stack, deadline, keep, read_only)
         if deadline is None:
             with _translated(store):
                 found = _read_version(store.engine)
@@ -571,14 +514,15 @@ def _hold_writes(root: Path, keep: bool, wait: bool) -> Any:
         raise StoreBusy(str(exc)) from exc
 
 
-def _sqlite_existing(
-    url: str, root: Path, path: Path, stack: ExitStack, deadline: Optional[float], keep: bool, read_only: bool = False
-) -> Store:
+def _sqlite_existing(url: str, root: Path, stack: ExitStack, deadline: Optional[float], keep: bool, read_only: bool = False) -> Store:
     """既にある SQLite の保存先と実ファイルを確かめ、ロックを `stack` に持たせて `Store` を返す。無ければ `StoreNotReady`。
 
     読み取り専用は、実ファイルを先に確かめ（無ければロックのファイルも作らない）、`state.lock` → `<実ファイル>.lock` を
     共有で待たずに取る。排他で持たれていれば（戻しの最中）`StoreInUse`。"""
-    if read_only and not path.is_file():
+    path = sqlite_path(url)
+    assert path is not None
+    # 読み取り専用は、実ファイルも保存先のロック（state.lock）も無ければ作らずに断る（PR 5080 の r4-5）
+    if read_only and not (path.is_file() and durable_locks.store_lock_path(root).is_file()):
         raise StoreNotReady(NOT_READY)
     held = durable.hold_existing_store(root, keep=keep, wait=False) if read_only else _hold_writes(root, keep, deadline is None)
     if not isinstance(held, bool):
