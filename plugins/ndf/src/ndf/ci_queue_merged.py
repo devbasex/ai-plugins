@@ -60,23 +60,30 @@ def _entry_removed(records: merge_approval.QueueRecords, entry_at: str) -> bool:
     return any(r.entry_at == entry_at and r.result == github_merge.REMOVED for r in records.results)
 
 
-def merged_link(records: merge_approval.QueueRecords, approval: int) -> Optional[Link]:
+def merged_link(records: merge_approval.QueueRecords, approval: int, entry_at: Optional[str] = None) -> Optional[Link]:
     """マージされた項目に結び付いた、承認 `approval` の記録。特定できなければ None。
 
-    初回（キューを出たのを見届けた）と打ち直し（既にマージ済み）で同じ結果になるよう、記録だけから決める。記録の最新の結び付けが、
-    承認 `approval` の最新の追加の記録（経路によらない）より後にあり、外した記録の無い項目のものなら、その結び付けと直前の追加の記録の組。
-    最新の追加の記録の後に結び付けが無ければ（結び付けを書けなかった・投入の要求が届かなかった）、追加の記録だけ（`entry` は None）。
-    結び付けが別の承認のもの・外された項目のもの・前に追加の記録が無いものは特定しない。経路は呼び手が組の追加の記録から判定する。"""
+    `entry_at` はマージされたと見届けた項目の追加時刻（監視した実行だけが知る）。渡されれば、その追加時刻の結び付けだけを使い、無ければ
+    特定しない（GitHub が外した後に画面から入れ直した項目を、前の投入の結び付けで照らさない）。渡されなければ（打ち直し）記録の最新の
+    結び付けを使い、承認 `approval` の最新の追加の記録（経路によらない）より後に結び付けが無ければ（結び付けを書けなかった・投入の
+    要求が届かなかった）、追加の記録だけ（`entry` は None）。結び付けと追加の記録は、コメントの順でなく結び付けの「順番:」で対応させる
+    （結び付けの前に別の実行が書いた追加の記録と組まない）。結び付けが別の承認のもの・外された項目のもの・順番を持たないもの・
+    同じ順番の追加の記録が前に無いものは特定しない。経路は呼び手が組の追加の記録から判定する。"""
     mine = _enqueues(records, approval)
     if not mine:
         return None
-    entry = max(records.entries, key=lambda e: e.comment_id) if records.entries else None
-    if entry is None or entry.comment_id < mine[-1].comment_id:
-        return Link(mine[-1], None)
-    before = [e for e in mine if e.comment_id < entry.comment_id]
-    if entry.approval != approval or not before or _entry_removed(records, entry.entry_at):
+    if entry_at is not None:
+        entry = merge_approval.entry_binding(records, entry_at)
+        if entry is None:
+            return None
+    else:
+        entry = max(records.entries, key=lambda e: e.comment_id) if records.entries else None
+        if entry is None or entry.comment_id < mine[-1].comment_id:
+            return Link(mine[-1], None)
+    if entry.approval != approval or entry.turn is None or _entry_removed(records, entry.entry_at):
         return None
-    return Link(before[-1], entry)
+    paired = [e for e in mine if e.turn == entry.turn and e.comment_id < entry.comment_id]
+    return Link(paired[-1], entry) if paired else None
 
 
 def config_drift(w: Any, number: int, method: Optional[str], merge_sha: Optional[str] = None, config: Optional[str] = None) -> str:
@@ -125,13 +132,17 @@ def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Aut
     """マージされた時刻 `merged_at` の時点で承認が取り消されていたかを、その時点までのコメントから `yes`・`no`・`unknown` で返す。
 
     マージの後の回答（再承認・却下）は判定に入れない。コメントの ID が `anchor`（マージより前に書いた投入の追加の記録）か承認以下のものと、
-    作成の時刻がマージより前のものを、マージの時点にあったとみなす。`anchor` 以下のコメントだけで承認が有効だったかを、投入の時点で
-    有効だったかとする。時刻がマージと同じ・読めないコメントは、入れても入れなくても結果が同じときだけその結果を返し、違えば `unknown`。
+    作成の時刻がマージより前のものを、マージの時点にあったとみなす。承認を書いた時点（承認以下のコメント）か `anchor` の時点の
+    どちらかで承認が有効だったなら、承認が有効だったとする（投入の直前の確かめから追加の記録までの間に却下が入っても、
+    取り消しを `unknown` にしない）。時刻がマージと同じ・読めないコメントは、入れても入れなくても結果が同じときだけその結果を返し、違えば `unknown`。
     `seen` は呼び手が読み済みのコメントの一覧（無ければ読む。読めなければ `GitHubError`）。"""
     found = list(seen) if seen is not None else w.hub.comments(w.pull.number)
     merged = epoch_of(merged_at)
     floor = max(anchor, w.bound.approval)
-    held = merge_approval.bound_void([c for c in found if c.comment_id <= floor], w.viewer, w.hub.trusts, w.bound) is None
+    held = any(
+        merge_approval.bound_void([c for c in found if c.comment_id <= cut], w.viewer, w.hub.trusts, w.bound) is None
+        for cut in sorted({w.bound.approval, floor})
+    )
     sure: set[int] = set()
     unsure: set[int] = set()
     for c in found:
@@ -154,6 +165,8 @@ class Known(NamedTuple):
     merge_sha: str = ""
     seen: Optional[Sequence[Authored]] = None
     unbound: bool = False
+    # マージされたと見届けた項目の追加時刻（監視した実行だけが渡す。その項目の結び付けだけで照らす）
+    entry_at: Optional[str] = None
 
 
 def _unknown_both(outputs: dict[str, Any], notes: list[str], why: str) -> None:
@@ -182,8 +195,9 @@ def merged_warnings(w: Any, merged_at: Optional[str], known: Known = Known()) ->
         notes.append("マージ直前の設定が承認時と同じか確かめられなかった")
         notes.append("承認の取り消しを確かめられなかった（コメントを読めない）")
         return outputs, notes
-    link = merged_link(merge_approval.queue_records_of(comments, w.viewer.account_id), w.bound.approval)
-    if link is not None and link.enqueue.route != merge_method.SELF:
+    link = merged_link(merge_approval.queue_records_of(comments, w.viewer.account_id), w.bound.approval, known.entry_at)
+    # 結び付けで対応を確かめた投入だけを、経路で突き合わせから外す（投入の記録だけでは、その投入がマージされた項目と言えない）
+    if link is not None and link.entry is not None and link.enqueue.route != merge_method.SELF:
         return None
     if link is not None and link.entry is None:
         outputs["entry_unbound"] = True
@@ -222,13 +236,17 @@ def merged_result(w: Any, merged_at: Optional[str], detail: str, how: str = "mer
     }
 
 
-def merged_now(w: Any, detail: str, unbound: bool = False) -> dict:
-    """外す途中でマージが確定した項目を、マージの時刻とマージのコミットを読み直してマージ後の突き合わせへ渡す（NDF だけで照らす経路）。
+def merged_now(w: Any, detail: str, unbound: bool = False, found: Optional[Any] = None) -> dict:
+    """外す途中でマージが確定した項目を、マージ後の突き合わせへ渡す（NDF だけで照らす経路）。`found` は外した結果（`Expiry`）で、外す側が
+    読んだマージの時刻・コミットと、外そうとした項目の追加時刻を持つ。マージのコミットを持たなければ時刻とコミットを読み直す。
     マージは外す前の照会で確かめ済みなので、読めなくても突き合わせへ渡す（時刻が要る承認の判定は `unknown` になり得る）。`unbound` は
-    この実行が結び付けを書けないままマージされたと確かめたか。"""
-    try:
-        state = release_config.read_pair_of(w.hub, w.pull).pull
-        merged_at, merge_sha = state.merged_at, state.merge_sha
-    except (release_config.PairMoved, GitHubError):  # 読めなくても、設定はマージのコミットを読み直して照らせる
-        merged_at, merge_sha = None, ""
-    return merged_result(w, merged_at, detail, known=Known(merge_sha, unbound=unbound))
+    この実行が結び付けを書けないままマージされたと確かめたか（そのときは項目の結び付けで照らさない）。"""
+    merged_at, merge_sha = (found.merged_at, found.merge_sha) if found is not None else (None, "")
+    if not merge_sha:
+        try:
+            state = release_config.read_pair_of(w.hub, w.pull).pull
+            merged_at, merge_sha = state.merged_at, state.merge_sha
+        except (release_config.PairMoved, GitHubError):  # 読めなくても、設定はマージのコミットを読み直して照らせる
+            merged_at, merge_sha = None, ""
+    entry_at = found.entry_at if found is not None and not unbound else None
+    return merged_result(w, merged_at, detail, known=Known(merge_sha, unbound=unbound, entry_at=entry_at))

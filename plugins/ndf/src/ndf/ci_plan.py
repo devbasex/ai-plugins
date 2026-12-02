@@ -150,6 +150,8 @@ def expire_now(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str, entr
         return ci_queue.expiry_of(github_merge.DEQUEUE_FAILED, want)
     # 最初に読んだ後にマージされた・キューを出たなら、今の状態で返す（追加時刻を読めなかった `failed` と分ける）
     settled = ci_queue.settled_result(now.pull)
+    if settled == github_merge.DEQUEUE_MERGED:  # 読んだマージの時刻とコミットを突き合わせへ渡す（読み直さない）
+        return ci_queue.expiry_of(settled, want)._replace(merged_at=now.pull.merged_at, merge_sha=now.pull.merge_sha)
     if settled is not None:
         return ci_queue.expiry_of(settled, want)
     swapped = _swapped(args, now.pull, entry_at)
@@ -367,13 +369,12 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
     bound = merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, args.approved_config, merger)
     try:
         viewer = hub.viewer()
+        if viewer.account_id <= 0:  # 書き手を照らせないと記録を 1 件も数えず、記録が無い場合と区別できない
+            return _unreconciled(pull)
         w = ci_queue.Waiting(hub, pull, bound, viewer, 0.0, _never_sent, _never_finished, route=merge_method.SELF, expire=expire_entry)
         seen, records = ci_queue.queue_records(w)
     except github_mod.GitHubError:  # 実行アカウントか記録を読めなければ経路を決められない。突き合わせできなかったことを載せて返す
-        warn = {"config_drift": ci_queue_merged.UNKNOWN, "approval_revoked": ci_queue_merged.UNKNOWN}
-        detail = f"#{pull.number} は既にマージ済み（投入の記録を読めず、マージ時の設定と承認を突き合わせられなかった）"
-        items = ci_queue.pr_items(pull.number, pull.merge_sha)
-        return result.result(ci_queue.TOOL, result.OK, detail, items=items, metrics={"merge": "already"}, outputs=warn)
+        return _unreconciled(pull)
     if ci_queue.recorded_method(records, bound.approval) is None:
         return None
     try:
@@ -382,6 +383,14 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
         merged_at = None
     detail = f"#{pull.number} は既にマージ済み。マージ時の設定と承認を突き合わせた"
     return ci_queue.merged_result(w, merged_at, detail, "already", ci_queue_merged.Known(pull.merge_sha, seen))
+
+
+def _unreconciled(pull: Pull) -> dict:
+    """マージ済みの PR の、実行アカウントか投入の記録を読めず突き合わせできなかった `ok`（設定と承認のどちらも `unknown`）。"""
+    warn = {"config_drift": ci_queue_merged.UNKNOWN, "approval_revoked": ci_queue_merged.UNKNOWN}
+    detail = f"#{pull.number} は既にマージ済み（投入の記録を読めず、マージ時の設定と承認を突き合わせられなかった）"
+    items = ci_queue.pr_items(pull.number, pull.merge_sha)
+    return result.result(ci_queue.TOOL, result.OK, detail, items=items, metrics={"merge": "already"}, outputs=warn)
 
 
 def _refused(pull: Pull, detail: str) -> dict:

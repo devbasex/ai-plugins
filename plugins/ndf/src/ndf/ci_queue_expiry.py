@@ -99,6 +99,9 @@ class Expiry(NamedTuple):
     dequeue: str
     stale: bool
     entry_at: Optional[str] = None
+    # 読み直した状態でマージ済みと分かったときの、マージの時刻とマージのコミット（マージ後の突き合わせが読み直さずに使う。#5099）
+    merged_at: Optional[str] = None
+    merge_sha: str = ""
 
     @property
     def retry(self) -> bool:
@@ -135,6 +138,10 @@ def retry_argv(argv: Sequence[str], entry_at: Optional[str]) -> list[str]:
     return out + ([QUEUED_AT, entry_at] if entry_at is not None else [])
 
 
+# 外せなかった失効の停止の文の末尾（打ち直しで外す操作をやり直す案内）
+KEPT_AGAIN = "。PR はキューに残っている（失効した承認のまま）。同じコマンドを打ち直すと外す操作をやり直す（承認の取り直しは外せてから）"
+
+
 def expiry_stop(detail: str, found: Expiry) -> tuple[str, str]:
     """承認か設定が失効した投入済みの PR の止め方（停止の種類と文）。外せたときだけ `approval_stale`。ほかは `transient` で、PR がキューに
     残る・別の項目に入れ替わった・マージされたことを書く（失効の事実は `detail` に含める）。"""
@@ -154,5 +161,4 @@ def expiry_stop(detail: str, found: Expiry) -> tuple[str, str]:
         )
     if found.dequeue == github_merge.DEQUEUE_MERGED:
         return "transient", detail + "。外す前に PR がマージされた。マージの結果を確かめる"
-    again = "。PR はキューに残っている（失効した承認のまま）。同じコマンドを打ち直すと外す操作をやり直す（承認の取り直しは外せてから）"
-    return "transient", detail + again
+    return "transient", detail + KEPT_AGAIN

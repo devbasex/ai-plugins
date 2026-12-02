@@ -649,6 +649,8 @@ class QueueEntry(NamedTuple):
     config: Optional[str]
     entry_at: str
     author_id: int
+    # 結び付けた投入の追加の記録の「順番:」（投入を送った実行が書く。無ければ None で、どの追加の記録の投入かを特定しない）
+    turn: Optional[int] = None
 
 
 class QueueIntent(NamedTuple):
@@ -701,10 +703,12 @@ def render_removal(approval: int, entry_at: str, reason: str) -> str:
     return f"{REMOVAL_MARK}\n## キューから自分の項目を外す記録\n\n{APPROVAL_LINE} {int(approval)}\n{ENTRY_LINE} {entry_at}\n{WHY_LINE} {reason}\n"
 
 
-def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str) -> str:
+def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str, turn: Optional[int] = None) -> str:
+    """結び付けの本文。`turn` はこの項目を入れた追加の記録の「順番:」（投入を送った実行だけが渡す。マージ後の突き合わせが記録の対応に使う）。"""
+    order = f"{TURN_LINE} {int(turn)}\n" if turn is not None else ""
     return (
         f"{ENTRY_MARK}\n## キューの項目と承認の結び付け\n\n{APPROVAL_LINE} {int(approval)}\n{PRESENTED_LINE} {int(presentation)}\n"
-        f"{CONFIG_LINE} {config if config is not None else 'None'}\n{ENTRY_LINE} {entry_at}\n"
+        f"{CONFIG_LINE} {config if config is not None else 'None'}\n{ENTRY_LINE} {entry_at}\n{order}"
     )
 
 
@@ -737,7 +741,8 @@ def _queue_entry(c: Authored) -> Optional[QueueEntry]:
     shown, entry_at, config = _int_line(body, PRESENTED_LINE), _line(body, ENTRY_LINE), _line(body, CONFIG_LINE)
     if approval is None or shown is None or not entry_at:
         return None
-    return QueueEntry(c.comment_id, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id)
+    turn = _int_line(body, TURN_LINE)
+    return QueueEntry(c.comment_id, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id, turn)
 
 
 def _queue_result(c: Authored) -> Optional[QueueResult]:
