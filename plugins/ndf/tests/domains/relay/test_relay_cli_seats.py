@@ -29,15 +29,15 @@ def test_seats_read_passes_the_listing_on_stdin_and_reads_the_names(tmp_path):
         calls.append(k)
         return _Done("log\n" + _seats_out(["w-a", "w-b"], legacy=0) + "\n")
 
-    got = seats.read(tmp_path, 5, [{"name": "w-a"}], runner=runner)
+    got = seats.read(5, [{"name": "w-a"}], runner=runner)
     assert got == seats.Seats(("w-a", "w-b"), "", 0)
     assert len(calls) == 1 and json.loads(calls[0]["input"]) == [{"name": "w-a"}]
 
 
 def test_seats_read_keeps_only_objects_with_a_name_and_zero_names_is_an_empty_tuple(tmp_path):
     out = json.dumps({"status": "ok", "items": [{"name": "w-a"}, {"name": ""}, "w-x", {"x": 1}], "metrics": {"legacy": 0}})
-    assert seats.read(tmp_path, 5, [], runner=lambda *a, **k: _Done(out)).names == ("w-a",)
-    assert seats.read(tmp_path, 5, [], runner=lambda *a, **k: _Done(_seats_out([]))) == seats.Seats((), "", 0)
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(out)).names == ("w-a",)
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(_seats_out([]))) == seats.Seats((), "", 0)
 
 
 @pytest.mark.parametrize(
@@ -47,24 +47,36 @@ def test_seats_read_keeps_only_objects_with_a_name_and_zero_names_is_an_empty_tu
         lambda *a, **k: _Done(json.dumps({"status": "stopped", "summary": "壊れた"})),
         lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("ndf", 5)),
         lambda *a, **k: _Done(json.dumps({"status": "ok", "items": {"name": "w-a"}, "metrics": {"legacy": 0}})),
+        lambda *a, **k: _Done(_seats_out(["w-a"]), 1),
+        lambda *a, **k: (_ for _ in ()).throw(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")),
     ],
 )
 def test_seats_read_gives_no_names_and_a_note_when_it_cannot_read(tmp_path, runner):
-    got = seats.read(tmp_path, 5, [], runner=runner)
+    got = seats.read(5, [], runner=runner)
     assert got.names is None and got.legacy is None and got.note
 
 
 @pytest.mark.parametrize("metrics", [{}, {"legacy": -1}, {"legacy": "1"}, {"legacy": True}, {"legacy": 1.5}])
 def test_seats_read_gives_no_legacy_count_when_it_is_not_a_count(tmp_path, metrics):
     out = json.dumps({"status": "ok", "items": [{"name": "w-a"}], "metrics": metrics})
-    assert seats.read(tmp_path, 5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a",), "", None)
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a",), "", None)
+
+
+def test_seats_read_runs_the_child_from_this_python_and_reads_its_encoding(tmp_path):
+    from ndf import cli as top
+
+    seen = []
+    runner = lambda *a, **k: seen.append((a[0], k)) or _Done(_seats_out([]))  # noqa: E731
+    seats.read(5, [], runner=runner)
+    argv, kwargs = seen[0]
+    assert argv == top.ndf_command("lanes", "seats") and kwargs["encoding"] == top.CHILD_ENCODING and "text" not in kwargs
 
 
 def test_subcommand_call_gives_stdin_as_input_only_when_asked(tmp_path):
     seen = []
     runner = lambda *a, **k: seen.append(k) or _Done(_seats_out([]))  # noqa: E731
-    subcommand.call(tmp_path, ["lanes", "seats"], 5, runner, stdin="[]")
-    subcommand.call(tmp_path, ["plan", "pending"], 5, runner)
+    subcommand.call(subcommand.bin_head(tmp_path), ["lanes", "seats"], 5, runner, stdin="[]")
+    subcommand.call(subcommand.bin_head(tmp_path), ["plan", "pending"], 5, runner)
     assert seen[0]["input"] == "[]" and "input" not in seen[1]
 
 
@@ -74,12 +86,12 @@ def test_seats_read_reads_what_lanes_seats_emits(tmp_path, capsys):
 
     contract_result.emit(plan_cli._cmd_seats(io.StringIO("[]")))
     out = capsys.readouterr().out
-    assert seats.read(tmp_path, 5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats((), "", 0)
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats((), "", 0)
 
 
 def _fake_seats(monkeypatch, got):
     calls = []
-    monkeypatch.setattr(seats, "read", lambda root, timeout, listed, *a, **k: calls.append(listed) or got)
+    monkeypatch.setattr(seats, "read", lambda timeout, listed, *a, **k: calls.append(listed) or got)
     return calls
 
 
@@ -101,11 +113,12 @@ def test_lane_seats_gives_the_held_names_and_the_warnings(monkeypatch, got, held
         assert warnings == [got.note]
 
 
-def test_lane_seats_warns_without_reading_names_when_the_registry_cannot_be_read(monkeypatch):
+@pytest.mark.parametrize("error", [registry.RegistryError("登録簿を読めない"), PermissionError("状態ファイルを読めない")])
+def test_lane_seats_warns_without_reading_names_when_the_registry_cannot_be_read(monkeypatch, error):
     calls = _fake_seats(monkeypatch, seats.Seats(("w-a",), "", 0))
 
     def broken(*a, **k):
-        raise registry.RegistryError("登録簿を読めない")
+        raise error
 
     monkeypatch.setattr(hub, "listing", broken)
     names, warnings = cli._lane_seats(cli.hub_context({}))

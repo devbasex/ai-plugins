@@ -34,7 +34,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ndf import contracts, identity
 from ndf.contracts import internal, result
@@ -281,3 +281,10 @@ def child_encoding(argv: list[str]) -> Optional[str]:
     """`argv` の出力を読む文字コード。`ndf_command` の子なら `CHILD_ENCODING`、ほかのコマンドは None（ロケールで読む）。"""
     head = ndf_command()
     return CHILD_ENCODING if argv[: len(head)] == head else None
+
+
+def child_decoding(argv: list[str]) -> dict[str, Any]:
+    """`argv` の出力を読む `subprocess.run` の引数。`ndf_command` の子は `CHILD_ENCODING` で厳密に読み（読めなければ
+    `UnicodeDecodeError`）、ほかのコマンドはロケールで読む（`text=True`）。"""
+    encoding = child_encoding(argv)
+    return {"text": True} if encoding is None else {"encoding": encoding}

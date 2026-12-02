@@ -3,15 +3,20 @@
 名前は計画のサブコマンド `ndf lanes seats` が出す結果 JSON の `items` である。中継は計画の DB を自分では開かず
 （`ndf.domains.relay` は `ndf.progress` を読み込まない）、登録簿の一覧を標準入力に渡して結果を読むだけである。
 サブコマンドが無い・落ちた・読めないときは送出せず、読めなかった理由を返す。打って読むのは `subcommand.call` である。
+
+子は `ndf.cli.ndf_command` で今の Python から直接打つ（`bin/ndf` を通さない）。頼む側は依存を用意した環境で動いているので、
+`bin/ndf` のマニフェストの読み取り・`uv sync`・`uv run` を 1 回の起動ごとに繰り返さない。子の標準出力は
+`ndf.cli.CHILD_ENCODING` に決まり、読む側も同じ文字コードで読む。標準入力へ渡す一覧は `json.dumps` の既定で ASCII だけになり、
+子のロケールの文字コードによらず読める。
 """
 
 from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf.cli import ndf_command
 from ndf.domains.relay import subcommand
 
 
@@ -26,9 +31,9 @@ class Seats(NamedTuple):
     legacy: Optional[int]
 
 
-def read(plugin_root: Path, timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.run) -> Seats:
+def read(timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.run) -> Seats:
     """`ndf lanes seats` を 1 回打ち、名前とバージョン 1 の索引の計画の数を読む。"""
-    got = subcommand.call(plugin_root, ["lanes", "seats"], timeout, runner, stdin=json.dumps(listed))
+    got = subcommand.call(ndf_command(), ["lanes", "seats"], timeout, runner, stdin=json.dumps(listed))
     if got.result is None:
         return Seats(None, got.note, None)
     items = got.result.get("items")

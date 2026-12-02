@@ -269,9 +269,9 @@ def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], list[str]]:
     """
     try:
         listed = hub.listing(ctx)
-    except registry.RegistryError as exc:
+    except (registry.RegistryError, OSError) as exc:  # 停止済みのラッパーの状態ファイルが読めなくても、起動の要求は送る
         return None, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
-    got = seats.read(ctx.plugin_root, limits.seconds("relay.seats"), listed)
+    got = seats.read(limits.seconds("relay.seats"), listed)
     if got.names is None:
         return None, [got.note]
     warnings = []
