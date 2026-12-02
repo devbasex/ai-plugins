@@ -105,6 +105,8 @@ plugins/ndf/
 
 ### 関数の仕様
 
+このセクションの「止める suite」は、落ちたら push を止める suite（設定の `test.lint_advisory_suites` に名前の無い suite）を指す。「止めない suite」は、そこに名前のある suite を指す。どちらも時間切れで止めるという意味ではない。
+
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `cmd_lint` | `src/ndf/core/route/lint.py` | 新設 | `cmd_lint(a: argparse.Namespace, *, runner: Runner = slots.run_command, clock: Callable[[], float] = time.monotonic, probe: Probe = tree_state) -> int` | 設定を読み、同じ内容の合格があれば使い、無ければ suite を打つ。結果 JSON を `--result` と打った回のディレクトリへ書いて標準出力へ出し、通れば原因の記録を消して印を残す |
@@ -122,8 +124,8 @@ plugins/ndf/
 | `verdict` | `src/ndf/core/route/lint.py` | 新設 | `verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]` | suite ごとの結果から、結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に `run_dir` を書く。時間切れの止める suite のうち `Ran.capped` が真のもの（残りに合わせて縮めた上限で時間切れになったもの）と `unrun` は、全体の上限に当たったとして案内する |
 | `reused_result` | `src/ndf/core/route/lint.py` | 新設 | `reused_result(got: Reused, key: Key) -> dict[str, Any]` | 合格を使う回の結果 JSON を組む。止めない suite の落ちと上限超えの名前を `metrics.advisory_failed_suites` と `summary` に、走った回の `verdict` と同じ形で載せる |
 | `clear_causes` | `src/ndf/core/route/lint.py` | 新設 | `clear_causes(path: Path) -> None` | 原因の記録のファイルを消す。無ければ何もしない |
-| `stop_on_sigterm` | `src/ndf/core/route/lint.py` | 新設 | `stop_on_sigterm(log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg) -> ContextManager[Callable[[subprocess.Popen], None]]` | 囲んだ間だけ、SIGTERM を受けたら、`running.json` に書いた動いている suite の組へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる。外側は `procs.stop-tree` の 3 秒で `ndf route lint` を SIGKILL するので、`slots.run_command` が時間切れに使う 10 秒の猶予を待たない。返す関数は、`slots.run_command` の `on_start` に渡し、起動した suite の組の番号を `running.json` へ書く。suite が終わると `running.json` を消す |
-| `stop_leftover` | `src/ndf/core/route/lint.py` | 新設 | `stop_leftover(log_dir: Path, *, stop: Callable[[int], None] = process_group.stop_detached_group) -> None` | 前の回が残した `running.json` の組が生きていれば止めてからファイルを消す。`cmd_lint` の最初に呼ぶ |
+| `stop_on_sigterm` | `src/ndf/core/route/lint.py` | 新設 | `stop_on_sigterm(log_dir: Path, *, kill: Callable[[int, int], None] = os.killpg) -> ContextManager[Callable[[subprocess.Popen], None]]` | 囲んだ間だけ、SIGTERM を受けたら、`running.json` に書いた動いている suite のプロセスグループ（`pgid`）へ猶予なしで SIGKILL を送ってから `SystemExit` を上げる。プランを実行する側は、SIGTERM を送ってから `procs.stop-tree` の 3 秒後に `ndf route lint` を SIGKILL するので、`slots.run_command` が時間切れに使う 10 秒の猶予を待たない。返す関数は、`slots.run_command` の `on_start` に渡し、起動した suite のプロセスグループの番号を `running.json` へ書く。suite が終わると `running.json` を消す |
+| `stop_leftover` | `src/ndf/core/route/lint.py` | 新設 | `stop_leftover(log_dir: Path, *, stop: Callable[[int], None] = process_group.stop_detached_group) -> None` | 前の回が残した `running.json` のプロセスグループが生きていれば止めてからファイルを消す。`cmd_lint` の最初に呼ぶ |
 
 この設計で足す `Runner` は `Callable[..., subprocess.CompletedProcess[str]]` の別名である。`slots.run_command` と同じ引数（`command`・`cwd`・`timeout`・キーワードの `suites`・`on_start`）を受ける。`slots.run_command` には、起動した直後の `Popen` を渡して呼ぶ省略可の引数 `on_start` を足す（既定は None で、ほかの呼び出し元の振る舞いは変えない）。テストはこれを差し替え、子のプロセスを起動しない。`clock` も差し替え、実際の時間を待たない。`Probe` は `Callable[[Path], Optional[str]]` の別名で、既定は `tree_state` である。テストは決めた木の id か None を返す関数に差し替え、git を起動しない。`Key` は印と比べる鍵の frozen な dataclass で、形は下の「内部のデータと定数」にある。`passed_before` が返す印は、印のファイルを読んだ辞書である。
 
@@ -148,7 +150,7 @@ plugins/ndf/
 | `cmd_lint` | 設定を読めない | `.ndf/project.json` が壊れている | `declared.read_ndf_settings` の `NdfSettingsError` | 止める | `stopped`・`invalid`（「設定 <パス> を読めない」）。終了コードは `invalid` | 何も書かない。設定を直して打ち直せる |
 | `cmd_lint` | 静的解析の suite が無い | 設定が無いか、`kind` が `lint` で `command` を持つ suite が 0 本 | `scoped.lint_suites` の空の並び | 既定値で続ける | `ok`（「静的解析の suite が無い」）。終了コード 0 | 原因の記録を消す。プランを組む側が外すので、通常は打たれない |
 | `cmd_lint` | 待ちを諦めた・メモリで止めた | テストのスロットの `slots.Stopped`。静的解析の suite は重さの判定でスロットを取らないので、suite の `command` が設定のテストの suite のコマンドと同じときだけ起きる | `run_one` から上がる例外 | 止める | `stopped`・停止理由は `Stopped.cause`、`items` は `Stopped.retired`（cross-refactoring の CLI と同じ形）。落ちた suite として数えない | 原因の記録に触れない。プランの停止理由の表の扱いで打ち直す |
-| `cmd_lint` | 外から止められた | プランが外側の上限でステップのプロセスの組へ SIGTERM を送った（3 秒後に SIGKILL） | `stop_on_sigterm` のシグナルの処理 | 止める | 結果 JSON は書かない。プランの実行がステップを `interrupted` にする | 動いている suite の組へ猶予なしで SIGKILL を送ってから抜ける。それより前に SIGKILL で止められて suite が残れば、次の回の `stop_leftover` が止める。回のディレクトリと出力は残る。印は書かない |
+| `cmd_lint` | 外から止められた | プランが外側の上限でステップのプロセスの組へ SIGTERM を送った（3 秒後に SIGKILL） | `stop_on_sigterm` のシグナルの処理 | 止める | 結果 JSON は書かない。プランの実行がステップを `interrupted` にする | 動いている suite のプロセスグループへ猶予なしで SIGKILL を送ってから抜ける。それより前に SIGKILL で止められて suite が残れば、次の回の `stop_leftover` が止める。回のディレクトリと出力は残る。印は書かない |
 | `cmd_lint` | 同じ内容の合格を調べられない | git を打てない・印のファイルが壊れている | `tree_state`・`passed_before` の None | 既定値で続ける（suite を打つ） | 出さない | 打った回が通れば印を書き直す |
 | `cmd_lint` | コマンドを起動できない | 作業場所が消えた・プロセスを作れない（`OSError`） | `run_one` から上がる例外 | 止める | `stopped`・`precondition`（suite の名前と `strerror`） | 原因の記録に触れない。環境を直して打ち直せる |
 | `cmd_lint` | 結果・出力のファイルを書けない、原因の記録を消せない | 保存先の権限・空き（`OSError`） | 書き込みと `unlink` | 止める | `stopped`・`precondition`（書けなかったパス） | 消せないまま `ok` にすると、次の落ちを続きとして数えるため止める。打ち直せる |
@@ -186,10 +188,10 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`skipped_by`（`not_found`・`budget`・None）・`advisory`・`reason`・`log`・`seconds`・`limit`（渡した上限の秒数）・`capped`（全体の残りに合わせて縮めたか）・`retried`・`first_seconds` |
+| `Ran` | 型（frozen な dataclass）。`suite`・`command`・`exit_code`（上限を超えたときは None）・`passed`・`timed_out`・`skipped`・`skipped_by`（`not_found`・`budget`・None）・`advisory`・`reason`・`log`・`seconds`・`limit`（渡した上限の秒数）・`capped`（全体の残りに合わせて縮めたか）・`retried`・`first_seconds` | `src/ndf/core/route/lint.py` | — |
 | `Reused` | 型（frozen な dataclass）。`run_dir`・`advisory_failed`（止めない suite の落ちと上限超えの名前の並び） | `src/ndf/core/route/lint.py` | — |
 | `KEEP_RUNS` | 定数（落ちている間に残す回のディレクトリの数。同じ原因の上限 `same_cause` = 2 で止まるまでに同じ原因で落ちる回の数） | `src/ndf/core/route/lint.py` | `3` |
-| `running.json` | 設定値でなく `stop_on_sigterm` が書く | `--log-dir` の下。動いている suite の組の番号（`pgid`）と suite の名前。suite が終わると消す | — | `src/ndf/core/route/lint.py` | — |
+| `running.json` | ファイル（設定値でなく `stop_on_sigterm` が書く。中身は動いている suite のプロセスグループの番号（`pgid`）と suite の名前で、suite が終わると消す） | `--log-dir` の下 | — |
 | `LINT_POLICY` | 定数（上限の設定の名前） | `src/ndf/core/route/lint.py` | `"route.lint"` |
 | `STEP_POLICY` | 定数（ステップ全体の上限の設定の名前。`ndf.core.plan.steps.RUN_STEP_LIMIT` と同じ値） | `src/ndf/core/route/lint.py` | `"supervise.run-step"` |
 | `NOT_FOUND_EXIT` | 定数（コマンドが見つからない終了コード） | `src/ndf/core/route/lint.py` | `127` |
@@ -389,7 +391,7 @@ plugins/ndf/
 | `plan_path` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path` | `render`・`rendered` へ `lint=ready.lint` を渡す |
 | `plan_argv` | `src/ndf/progress/invoke.py` | 変更（シグネチャは変えない） | `plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -> list[str]` | `--from` に渡す始まりを、書いたプランに照らして `route.restart_step` で決める |
 | `write_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | `write_values(state_dir: Path, plan: str, values: Mapping[str, Any], inputs: Mapping[str, Any], local_tests: bool, lint: bool, released: Optional[Recorded] = None) -> None` | `values.json` に `lint`（真偽値）を足して書く |
-| `OPTIONAL_FLAGS`・`values_of`・`plan_values_error` | `src/ndf/contracts/worker_kinds.py` | 新設（定数）・変更（シグネチャは変えない） | `OPTIONAL_FLAGS = {"lint": False}` | `lint` は `VALUES_SHAPE`・`PLAN_SHAPE`（必須の形）に入れず、`OPTIONAL_FLAGS` に無いときの値と一緒に置く。`values_of` は無いキーを既定値で埋めて返し、`plan_values_error` は、あれば真偽値かだけを確かめる。真偽値でなければ形の誤りにする |
+| `OPTIONAL_FLAGS`・`values_of`・`plan_values_error` | `src/ndf/contracts/worker_kinds.py` | 新設（定数）・変更（シグネチャは変えない） | `OPTIONAL_FLAGS = {"lint": False}` | `lint` は、必須のキーを並べた `VALUES_SHAPE`・`PLAN_SHAPE` に入れない。代わりに、キーが無いときの既定値（偽）と組にして `OPTIONAL_FLAGS` に置く。`values_of` は無いキーを既定値で埋めて返し、`plan_values_error` は、あれば真偽値かだけを確かめる。真偽値でなければ形の誤りにする |
 | `plan_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | `plan_values(plan: str, values: Mapping[str, Any], local_tests: bool, lint: bool) -> dict[str, Any]` | 単発のプランに持たせる値に `lint` を足す |
 | `hand_plan_values` | `src/ndf/contracts/worker_kinds.py` | 変更（シグネチャは変えない） | `hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool` | プランが持つ `lint` を `write_values` へ渡す |
 | `resume_of` | `src/ndf/progress/units_flow.py` | 変更 | `resume_of(state: RoundState, head: str) -> Resume` | HEAD が動いた単位を流し直す始まりを、設定を見ずに `test` にする。プランに `test` が無ければ、`plan_argv` が `restart_step` で `lint` か `push` へ合わせる |

@@ -78,7 +78,7 @@ graph LR
 - この設計では、実装のプランの 3 つの push の直前に、静的解析のステップを 1 つずつ置く。`push` の前に `lint`、`push-reviewed` の前に `lint-reviewed`、`push-fixed` の前に `lint-fixed` である
 - 静的解析のステップは新しいサブコマンド `ndf route lint` を打つ。打つ時点の作業場所の設定から `kind` が `lint` で `command` を持つ suite を読み、`command` を 1 本ずつ手元で走らせる
 - この設計では、どれかが落ちると、プランは push せずに同じ原因の続きを数え、直す worker に直させてから、落ちた静的解析のステップへ戻る。数えて直すステップの組は push ごとに 1 組ずつ持つ（決定 1）。そのため、直した後は元の push へ進み、既にある PR の照会とレビューの前の CI を通り直さない。直したコミットは、既にあるレビューの確かめ（`review-head`・`head-reviewed`）がレビューへ戻す
-- 上限を超えると、落ちた suite の名前を停止理由に載せて止まる。静的解析がすべて通ると原因の記録を消すので、別の push の前に 1 回ずつ落ちても続きとは数えない
+- この設計では、上限を超えると、落ちた suite の名前を停止理由に載せて止まる。静的解析がすべて通ると原因の記録を消すようにするので、別の push の前に 1 回ずつ落ちても続きとは数えない
 - この設計では、同じ内容（コミットの木）と同じ suite の一覧で既に通っていれば、suite を打たずにその合格を使う（決定 8）。そのため、修正の無いレビューの後の `lint-reviewed` は suite を起動しない
 - この設計では、suite が時間の上限を超えたときは、その suite だけを自動で 1 回打ち直す。打ち直しでも超えたときは、直す worker へ回さずにその回で止めて人へ戻す（決定 4）。ステップ全体の上限（プランの `supervise.run-step` の 3600 秒）より手前で結果を返せるように、`ndf route lint` が残りの時間で suite の上限を縮める。止める suite を先に打ち、止めない suite は残りの時間で打つ
 - この設計では、直した後に push へ向かうルートも `lint` へ向かう（`fix-push`・`fix-base`・`base-sync`・`ci-fix-lint-before-review`・`ci-local-before-review`）
@@ -209,7 +209,7 @@ sequenceDiagram
 - 採らなかった案: push のステップの中で静的解析を打つ（落ちたときに直す worker へ分ける経路を、プランのルートで表せない）
 - 採らなかった案: 輪を 1 組にし、直した後はどこで落ちても `lint` → `push` へ戻す。`lint-reviewed`・`lint-fixed` で落ちて直すたびに、PR の照会（`pr`）とレビューの前の CI（`ci-before-review`）を通り直す。その後のレビューは、輪を分けても `review-head`・`head-reviewed` が掛けるので減らない。減らないのに、CI の待ちと PR の照会が落ちるたびに 1 回ずつ増える
 - 採らなかった案: `.githooks/pre-push` のような git の hooks で走らせる。AI の worktree で hooks を有効にする課題は #4300 が扱う。また hooks の拒否は `fix-push` が直す経路に入り、落ちた suite の名前を結果 JSON に残せない
-- **代償**: 輪のステップが 2 本から 6 本に増える。共有のステップの定義は 2 つのままで、`impl.json` が `id` と行き先を上書きして 3 回使う。`fix-push` は、これまでどおりすべての push の拒否を受けて `lint` → `push` へ戻すので、`push-reviewed`・`push-fixed` の拒否を直した後は `pr` と `ci-before-review` を通り直す（これまでの `fix-push` と同じ経路）
+- **代償**: 直す輪のステップ（続きを数えるステップと直す worker のステップ）は、輪を 1 組にする案なら 2 本だが、この案では 3 組で 6 本になる。輪の共有のステップの定義（`lint-repeat`・`lint-fix`）は 2 つのままで、静的解析のステップ `lint` と同じく、`impl.json` が `id` と行き先を上書きして 3 回使う。`fix-push` は、これまでどおりすべての push の拒否を受けて `lint` → `push` へ戻すので、`push-reviewed`・`push-fixed` の拒否を直した後は `pr` と `ci-before-review` を通り直す（これまでの `fix-push` と同じ経路）
 - 作り方: 自前で作る
 - 比べた候補: STD1 / PRD1 / LIB1 / LIB2
 - 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」・Value 5「課題を指してから本番へ届くまでの時間が短い」（MVV バージョン 11）。STD1
