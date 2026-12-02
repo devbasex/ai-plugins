@@ -236,7 +236,8 @@ def _codes(out: dict) -> dict[str, str]:
 
 
 def _writes(world: World) -> list[tuple[str, str]]:
-    return [s for s in world.sent if s[0] != "GET"]
+    """書き込みの要求（POST・PUT など）。GET と、コメントの編集の情報の読み取り（GRAPHQL）は数えない。"""
+    return [s for s in world.sent if s[0] not in ("GET", "GRAPHQL")]
 
 
 # --- 読み取り ------------------------------------------------------------------------------------------------------------
