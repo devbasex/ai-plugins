@@ -72,7 +72,10 @@ class SetupHub:
             return {"id": w.made, "html_url": url}
         if method == "GET" and path.startswith(f"/repos/{self.repo}/issues/comments/"):
             cid = int(path.rsplit("/", 1)[-1])
-            return next({"body": c["body"]} for cs in w.comments.values() for c in cs if c["id"] == cid)
+            found = next(({"body": c["body"]} for cs in w.comments.values() for c in cs if c["id"] == cid), None)
+            if found is None:
+                raise GitHubError(f"{method} {path}: Not Found", status=404)
+            return found
         got = w.routes.get((method, path))
         if got is None:
             raise GitHubError(f"{method} {path}: Not Found", status=404)
@@ -460,6 +463,16 @@ def test_5099_rerunning_present_and_answer_returns_the_same_comment_without_writ
     _, present_again = run(world, *read["next"]["argv"][3:], "--on", "5")
     assert present_again["outputs"]["presentation"] == shown["outputs"]["presentation"]
     assert len(world.comments[(REPO, 5)]) == 2
+
+
+def test_5099_rerunning_present_reuses_a_presentation_older_than_the_recent_comments(run, monkeypatch) -> None:
+    """提示の後にコメントが増えて最新の 100 件から外れても、覚えたコメントを読み直して同じ提示を返す。"""
+    world, shown, _ = _present_a(run)
+    monkeypatch.setattr(ci_setup.github_rules, "recent_comment_edits", lambda hub, number: [])
+    _, read = run(world, "--repo", REPO)
+    _, again = run(world, *read["next"]["argv"][3:], "--on", "5")
+    assert again["outputs"]["presentation"] == shown["outputs"]["presentation"]
+    assert len(world.comments[(REPO, 5)]) == 1
 
 
 def test_5099_each_chat_answer_keeps_its_own_original_readable_only_by_the_owner(run, tmp_path) -> None:

@@ -749,23 +749,63 @@ def _post_unchanged(hub: GitHub, number: int, body: str, what: str) -> Any:
     return made
 
 
+def _presented_file(scope: rp.Scope, repo: str, on: int, digest: str) -> Optional[Path]:
+    """提示のコメントの ID を覚えておくファイル（会話の原文と同じ、追跡しない保存先）。保存先を用意できなければ None。"""
+    try:
+        return _original_dir(scope) / f"presented-{repo.replace('/', '_')}-{int(on)}-{digest}.json"
+    except (OSError, places.PlaceError):  # noqa: NDF401 ファイル: 覚えられなければ最新のコメントから探す
+        return None
+
+
+def _recorded_presentation(hub: GitHub, mark: Optional[Path], body: str) -> Optional[str]:
+    """前に書いた提示（`mark` に覚えたコメント）が今も同じ本文で残っていれば、その URL。コメントの数によらず 1 回の読み取りで
+    確かめるので、提示の後にコメントが 100 件を超えて付いても、同じ提示を書き足さない。覚えていない・消えた・変わったなら None。"""
+    try:
+        data = json.loads(mark.read_text(encoding="utf-8")) if mark is not None and mark.exists() else None
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録は無いものとして最新のコメントから探す
+        return None
+    cid, url = (data.get("comment_id"), data.get("url")) if isinstance(data, dict) else (None, None)
+    if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0 or not isinstance(url, str):
+        return None
+    try:
+        got = hub.comment(cid)
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ最新のコメントから探す
+        return None
+    return url if isinstance(got, dict) and got.get("body") == body else None
+
+
+def _note_presentation(mark: Optional[Path], comment_id: int, url: str) -> None:
+    """書いた（か見つけた）提示のコメントを覚える。書けなくても提示は済んでいるので止めない。"""
+    if mark is None or comment_id <= 0:
+        return
+    try:
+        mark.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        mark.write_text(json.dumps({"comment_id": comment_id, "url": url}), encoding="utf-8")
+    except OSError:  # noqa: NDF401 ファイル: 覚えられなければ次の打ち直しは最新のコメントから探す
+        return
+
+
 def present(hub: GitHub, target: Target, change: Change, on: int) -> dict:
     """提示のコメントを `on` に書き、提示のハッシュとリポジトリ付きの URL を返す。B の条件は呼び手（`survey_setup`）が確かめ直している。"""
     assert change.scope is not None
     pin = (target.workflow_repo, target.workflow_path, target.workflow_sha) if change.kind == "B" else ("", "", "")
     shown = rp.Shown(change.scope, change.id, change.kind, change.added, change.impact, target.base, change.reach, change.removed, *pin)
     body = rp.render_presentation(shown)
-    recent = [rp.CommentEdit(**raw) for raw in github_rules.recent_comment_edits(hub, on)]
-    before = _same_comment(recent, hub.viewer().account_id, body)
-    if before is not None:  # 同じ入力の打ち直し: 書き足さずに、前に書いた提示を返す
-        url = before.url
-    else:
-        made = _post_unchanged(hub, on, body, "提示")
-        posted = hub.comment(made.comment_id) if made.comment_id else None
-        if not isinstance(posted, dict) or posted.get("body") != body:
-            raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
-        url = made.url
     digest = rp.presentation_hash(body)
+    mark = _presented_file(change.scope, hub.repo, on, digest)
+    url = _recorded_presentation(hub, mark, body)
+    if url is None:
+        recent = [rp.CommentEdit(**raw) for raw in github_rules.recent_comment_edits(hub, on)]
+        before = _same_comment(recent, hub.viewer().account_id, body)
+        if before is not None:  # 同じ入力の打ち直し: 書き足さずに、前に書いた提示を返す
+            comment_id, url = before.comment_id, before.url
+        else:
+            made = _post_unchanged(hub, on, body, "提示")
+            posted = hub.comment(made.comment_id) if made.comment_id else None
+            if not isinstance(posted, dict) or posted.get("body") != body:
+                raise Stop("precondition", f"書いた提示 {made.url} の本文が、ハッシュを計算した本文と違う。読み取りから打ち直す")
+            comment_id, url = made.comment_id, made.url
+        _note_presentation(mark, comment_id, url)
     argv = ("--permit", "--answer", "--on", url, "--change", change.id, "--presentation", digest)
     nxt = result.command(*SUBCOMMAND, *argv, *target_argv(target, change.kind), ask=("by", "route"))
     summary = (
