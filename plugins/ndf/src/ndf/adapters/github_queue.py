@@ -4,6 +4,7 @@
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
 - `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
+- `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
 `GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
 （`github` がこのモジュールを読むので、輪を作らない）。
@@ -12,9 +13,10 @@
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
 from ndf.adapters import github_merge
@@ -32,6 +34,7 @@ class GitHub(Protocol):
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[Any, dict[str, Any], list[Any]]: ...
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
     ) -> Optional[MergeOutcome]: ...
@@ -317,3 +320,163 @@ def pull_files(hub: GitHub, number: int, retries: int) -> PullFiles:
 def may_change(files: PullFiles, path: str) -> bool:
     """`files` が `path` を変えうるか。不完全・改名元が分からない・新旧どちらかが `path` のとき真。"""
     return not files.complete or files.unknown_origin or path in files.paths
+
+
+# マージの方式（追加の記録の「マージの方式:」の値）
+_MERGE, _SQUASH, _REBASE = "merge", "squash", "rebase"
+
+
+# 適用前のコミットを特定する読み取り（#5099）: PR のコミット数と、マージのコミットからの履歴（各コミットの親の数と SHA）を 1 回で読む。
+# rebase は履歴のページを `after` で続けて読み、コミット数に比例した直列の往復を作らない（`Commit.history` の 1 ページは最大 100 件）
+_HISTORY_PAGE = 100
+HISTORY_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!, $first: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { commitCount: totalCount } }"
+    " object(oid: $sha) { ... on Commit { history(first: $first, after: $after) { pageInfo { hasNextPage endCursor }"
+    " nodes { oid parents(first: 2) { parentCount: totalCount nodes { oid } } } } } } } }"
+)
+
+
+class _Step(NamedTuple):
+    """履歴の 1 コミット: SHA と、親の数・親の SHA（第 1 親から順。最大 2 つ）。"""
+
+    oid: str
+    count: int
+    parents: tuple[str, ...]
+
+
+class _Page(NamedTuple):
+    """履歴の 1 ページ: PR のコミット数（読めなければ None）・コミットの並び・次のページの cursor（無ければ None）。"""
+
+    commits: Optional[int]
+    steps: list[_Step]
+    after: Optional[str]
+
+
+def _commit_step(node: Any) -> Optional[_Step]:
+    """履歴の 1 件を `_Step` にする。形が違えば None。"""
+    parents = node.get("parents") if isinstance(node, dict) else None
+    found = parents.get("nodes") if isinstance(parents, dict) else None
+    count = parents.get("parentCount") if isinstance(parents, dict) else None
+    if not isinstance(node.get("oid"), str) or not isinstance(found, list) or not isinstance(count, int):
+        return None
+    shas = tuple(text_of(p.get("oid")) for p in found if isinstance(p, dict))
+    return _Step(node["oid"], count, shas) if len(shas) == min(count, 2) else None
+
+
+def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optional[str]) -> Optional[_Page]:
+    """マージのコミット `sha` からの履歴の 1 ページ（`HISTORY_QUERY`）。履歴の形が違えば None（特定しない）。"""
+    repo = hub.repository(HISTORY_QUERY, {"number": int(number), "sha": sha, "first": first, "after": after})
+    pull = repo.get("pullRequest")
+    commits = pull.get("commits") if isinstance(pull, dict) else None
+    total = commits.get("commitCount") if isinstance(commits, dict) else None
+    node = repo.get("object")
+    history = node.get("history") if isinstance(node, dict) else None
+    nodes = history.get("nodes") if isinstance(history, dict) else None
+    steps = [_commit_step(n) for n in nodes] if isinstance(nodes, list) else [None]
+    info = history.get("pageInfo") if isinstance(history, dict) else None
+    more = isinstance(info, dict) and info.get("hasNextPage") is True and isinstance(info.get("endCursor"), str)
+    if not steps or any(step is None for step in steps):
+        return None
+    return _Page(
+        total if isinstance(total, int) else None, [step for step in steps if step is not None], info["endCursor"] if more else None
+    )
+
+
+def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> Optional[str]:
+    """マージ済みの PR `number` を適用する前のマージ先のコミット。特定できなければ None（呼び手が突き合わせ不能として扱う）。
+
+    `merge_sha` は GitHub が返したマージのコミット、`method` は投入時に追加の記録へ書いた方式（`merge`・`squash`・`rebase`。無ければ空）。
+    - merge commit: 親が 2 つで、第 1 親
+    - squash: 親が 1 つで、その親
+    - rebase: マージのコミットは更新後の最後のコミットで、PR のコミット数 n だけ第 1 親をたどる（複数コミットでは第 1 親が PR 内の別のコミットになるため）。
+      たどる途中のコミットが親を 1 つずつ持たなければ（線形でなければ）特定しない
+    方式が無いときは、PR のコミットが 1 つなら squash と rebase は同じなので親が 1 つのときの第 1 親、2 つ以上なら squash と rebase を
+    区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。
+
+    PR のコミット数と履歴は GraphQL の 1 回の要求で読む。rebase 以外（方式が空も）はマージのコミットの親と PR のコミット数で決まるので
+    マージのコミットの 1 件だけを読み、rebase は 1 ページ（100 件）を読んで、超えるときだけ続きのページを読む。"""
+    if not merge_sha:
+        return None
+    first = _HISTORY_PAGE if method == _REBASE else 1  # rebase 以外はマージのコミットの 1 件で決まる
+    page = _history_page(hub, number, merge_sha, first, None)
+    if page is None or page.steps[0].oid != merge_sha:
+        return None
+    tip = page.steps[0]
+    if tip.count == 2 or method in (_MERGE, _SQUASH):
+        return _by_parents(tip, method)
+    if tip.count != 1 or page.commits is None or page.commits < 1:
+        return None
+    if method == "":
+        return tip.parents[0] if page.commits == 1 else None
+    return _rebase_base(hub, number, merge_sha, page) if method == _REBASE else None
+
+
+def _by_parents(tip: _Step, method: str) -> Optional[str]:
+    """親の数だけで決まる方式の適用前のコミット: 親が 2 つなら merge commit（方式が `merge` か無いとき）、1 つなら squash（方式が `squash`）。"""
+    if tip.count == 2:  # 方式が分からないときも、親が 2 つなら merge commit
+        return tip.parents[0] if method in (_MERGE, "") else None
+    return tip.parents[0] if tip.count == 1 and method == _SQUASH else None
+
+
+def _rebase_base(hub: GitHub, number: int, merge_sha: str, page: _Page) -> Optional[str]:
+    """rebase の適用前のコミット。PR のコミット数だけの履歴がそろうまで続きのページを読み、`_walk_linear` でたどる。"""
+    assert page.commits is not None  # 呼び手が先に確かめる
+    steps, after = list(page.steps), page.after
+    while len(steps) < page.commits and after is not None:
+        more = _history_page(hub, number, merge_sha, _HISTORY_PAGE, after)
+        if more is None:
+            return None
+        steps, after = steps + more.steps, more.after
+    return _walk_linear(steps, page.commits)
+
+
+def _walk_linear(steps: list[_Step], count: int) -> Optional[str]:
+    """最後のコミットから `count` 個のコミットが、親を 1 つずつ持ち、第 1 親で次のコミットへつながるとき、最後にたどった
+    コミットの親（PR を適用する前のコミット）。足りない・線形でない・つながらなければ None。"""
+    if len(steps) < count:
+        return None
+    for i in range(count):
+        if steps[i].count != 1 or len(steps[i].parents) != 1:
+            return None
+        if i + 1 < count and steps[i].parents[0] != steps[i + 1].oid:
+            return None
+    return steps[count - 1].parents[0]
+
+
+def config_oid_at(hub: GitHub, base_ref: str, path: str, sha: str) -> Optional[str]:
+    """コミット `sha` の設定ファイル `path` の blob の oid。そのコミットにファイルが無ければ None（読めない失敗は `GitHubError`）。"""
+    selection = {"at": f"object(expression: {json.dumps(f'{sha}:{path}')}) {{ ... on Blob {{ oid }} }}"}
+    _, got, _ = hub.branch_file_with(base_ref, path, selection)
+    found = got.get("at")
+    oid = found.get("oid") if isinstance(found, dict) else None
+    return oid if isinstance(oid, str) and oid else None
+
+
+# PR がマージキューから外れた出来事（#5099）。キューでマージされると理由 `merged` の出来事が残り、利用者・NDF・キューの検査が外すと別の理由で
+# 残る（GitHub の実データで確かめた）。新しい順に 100 件まで読む（マージされた項目の追加時刻より後の出来事だけを使うので、古い出来事は要らない）
+_REMOVALS_PAGE = 100
+REMOVALS_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $last: Int!) { repository(owner: $owner, name: $name) {"
+    " pullRequest(number: $number) { timelineItems(last: $last, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {"
+    " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
+)
+MERGED_REASON = "merged"
+
+
+def queue_removals(hub: GitHub, number: int) -> Optional[list[tuple[str, str]]]:
+    """PR `number` がマージキューから外れた出来事の（時刻, 理由を小文字にした値）の並び。形が違えば None（呼び手が特定しない）。
+    読めない失敗は `GitHubError`。"""
+    repo = hub.repository(REMOVALS_QUERY, {"number": int(number), "last": _REMOVALS_PAGE})
+    pull = repo.get("pullRequest")
+    items = pull.get("timelineItems") if isinstance(pull, dict) else None
+    nodes = items.get("nodes") if isinstance(items, dict) else None
+    if not isinstance(nodes, list):
+        return None
+    out: list[tuple[str, str]] = []
+    for node in nodes:
+        at, why = (node.get("removedAt"), node.get("reason")) if isinstance(node, dict) else (None, None)
+        if not isinstance(at, str) or not isinstance(why, str):
+            return None
+        out.append((at, why.lower()))
+    return out
