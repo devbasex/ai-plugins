@@ -205,6 +205,12 @@ class MergeHub:
         self.calls.append("comments")
         return list(self.comments_of.get(number, []))
 
+    def delete_comment(self, comment_id: int) -> None:
+        """コメントを消す（`GitHub.delete_comment` の代わり。送らないと決めた追加の記録を消す）。"""
+        self.calls.append("delete_comment")
+        for number, found in self.comments_of.items():
+            self.comments_of[number] = [c for c in found if c.comment_id != comment_id]
+
     def visibilities(self, repos: Any) -> dict[str, str]:
         return {r: "PRIVATE" for r in repos}
 

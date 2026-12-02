@@ -1,6 +1,7 @@
 """`ndf ci merge` のマージの送り方と、提示に結び付いたマージ（#4795）の照らし合わせ（`ci_cli` から分けた）。
 
 - `bound_check`: `--approved-config`・`--presentation`・`--approval` を今のマージ先の設定と有効な最新の承認に照らす
+- `expire_entry`: 承認か設定が失効した投入済みの PR の項目を、結び付けを確かめて外す（失効を見つける 3 つの経路が共有する。#5099）
 - `method_check`: 本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らし、送り方（`Plan`）を決める
 - `strict_fast_forward`: 規則の無い `strict` の早送り
 """
@@ -34,14 +35,54 @@ class Rejudging(Protocol):
 GATE_NAME = "production-merge"
 
 
-def stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None) -> dict:
-    """承認の取り直しで止まる結果。再試行のコマンドは工程の実行側が組む（状態機械の ID と工程を知らないため）。"""
+def stale(
+    target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None, kind: str = merge_approval.STALE_KIND
+) -> dict:
+    """承認の取り直しで止まる結果（`kind` を渡すと、外せなかったときの `transient` など別の種類）。再試行のコマンドは工程の実行側が組む
+    （状態機械の ID と工程を知らないため）。"""
     metrics: dict[str, Any] = {"gate": GATE_NAME}
     if verdict is not None:
         metrics["verdict"] = verdict.value
-    return result.stopped(
-        ci_queue.TOOL, merge_approval.STALE_KIND, detail, instance=target.head, items=ci_queue.pr_items(target.number), metrics=metrics
+    return result.stopped(ci_queue.TOOL, kind, detail, instance=target.head, items=ci_queue.pr_items(target.number), metrics=metrics)
+
+
+Expiry = ci_queue.Expiry
+
+
+def expire_entry(hub: GitHub, pull: Pull, approval: int, why: str, held: ci_queue.Held = ci_queue.Held()) -> Expiry:
+    """承認が失効した PR の項目を、結び付けを確かめて外し、外した結果を返す（失効を見つける 3 つの経路が共有する）。
+
+    PR がキューに無ければ外さず `not_queued`。今の項目が今の有効な別の承認に結び付いていれば（新しい承認で投入された項目）外さず
+    `superseded`。`held.entry_at`（監視を始めた項目の追加時刻）があれば、今の項目の追加時刻が同じときだけ外し、違えば `entry_changed`。
+    `held.oid` は今のマージ先の設定のバージョン。`stale` は、承認の取り直しへ進んでよい結果（外せた・キューに無い・別の承認の項目）の
+    ときだけ真。"""
+    return ci_queue.expiry_of(ci_queue.release_hold(hub, pull, approval, held, why))
+
+
+def expire_queued(args: argparse.Namespace, hub: GitHub, pull: Pull, why: str) -> Optional[Expiry]:
+    """読んだ PR がマージキューに入っていれば、結び付けを確かめて外す（止まると返した後に、GitHub のキューがマージしないようにする）。
+
+    入っていなければ None。今の項目の追加時刻と設定のバージョンを読めれば渡し、読めなければ項目を確かめずに外す。"""
+    if not pull.queued:
+        return None
+    held = ci_queue.Held()
+    try:
+        now = release_config.read_pair_of(hub, pull)
+        held = ci_queue.Held(now.pull.enqueued_at, now.base.oid)
+    except (release_config.PairMoved, github_mod.GitHubError):
+        held = ci_queue.Held()
+    return expire_entry(hub, pull, args.approval if args.approval is not None else 0, why, held)
+
+
+def stopped_by_expiry(stopped: dict, found: Optional[Expiry]) -> dict:
+    """承認の取り直しで止まる結果 `stopped` を、外した結果 `found` で止め方を分けた結果にする（外せたときだけ `approval_stale`）。"""
+    if found is None or stopped["cause"]["kind"] != merge_approval.STALE_KIND:
+        return stopped
+    kind, detail = ci_queue.expiry_stop(stopped["cause"]["detail"], found)
+    again = result.stopped(
+        ci_queue.TOOL, kind, detail, instance=stopped["cause"]["instance"], items=stopped["items"], metrics=stopped["metrics"]
     )
+    return {**again, "outputs": {"dequeue": found.dequeue}}
 
 
 def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPair) -> Optional[merge_approval.BoundNow]:
@@ -77,11 +118,12 @@ def bound_check(
         detail = bound_void_detail(hub, pull, bound, seen if seen is not None else [])
     if detail is None:
         return None
-    stopped = stale(target, detail)
-    if pull.queued or pair.pull.in_queue:
-        now, mine = ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), args.approval if args.approval is not None else 0
-        stopped["outputs"] = {"dequeue": ci_queue.release_hold(hub, pull, mine, now, "古いマージのコマンド", seen)}
-    return stopped
+    if not (pull.queued or pair.pull.in_queue):
+        return stale(target, detail)
+    mine = args.approval if args.approval is not None else 0
+    held = expire_entry(hub, pull, mine, "古いマージのコマンド", ci_queue.Held(pair.pull.enqueued_at, pair.base.oid))
+    kind, text = ci_queue.expiry_stop(detail, held)
+    return {**stale(target, text, kind=kind), "outputs": {"dequeue": held.dequeue}}
 
 
 class Plan(NamedTuple):

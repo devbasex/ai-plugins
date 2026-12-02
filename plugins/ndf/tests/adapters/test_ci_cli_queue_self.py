@@ -11,7 +11,8 @@ from typing import Any, Optional
 
 import pytest
 
-from ndf import ci_queue
+from ndf import ci_plan, ci_queue
+from ndf.adapters import github_merge
 from ndf.adapters.github import GitHubError, MergeOutcome
 from ndf.adapters.github_merge import MergeExpect
 from ndf.contracts import result
@@ -20,7 +21,8 @@ from ndf.domains.release import route_decide
 
 import merge_hub
 
-from .test_ci_cli_target import QUEUE_RULES, _bound, _bound_hub, _marks, _section, _template
+from .test_ci_cli_target import QUEUE_RULES, _bound, _bound_hub, _marks, _merge_cmd, _section, _template, trail_publisher
+from .test_ci_cli_target import _run as _run_cli
 
 CONFIG = production_merge.PROJECT_FILE
 OTHER_PR = 8
@@ -40,7 +42,9 @@ def _waiting(
     def finish(outcome: MergeOutcome) -> dict:
         return result.stopped(ci_queue.TOOL, "refused", outcome.detail)
 
-    return ci_queue.Waiting(hub, pull, now, hub.viewer(), budget, send, finish, [ci_queue.TOOL, *argv], route=merge_method.SELF)
+    return ci_queue.Waiting(
+        hub, pull, now, hub.viewer(), budget, send, finish, [ci_queue.TOOL, *argv], route=merge_method.SELF, expire=ci_plan.expire_entry
+    )
 
 
 def _run(hub: merge_hub.MergeHub, w: ci_queue.Waiting) -> dict:
@@ -307,7 +311,7 @@ def test_5099_a_swapped_entry_is_not_dequeued_by_the_old_run(monkeypatch) -> Non
 
     hub.on_sleep = swap
     found = _run(hub, _waiting(hub, bound))
-    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "entry_changed" and hub.pulls_of[7].queued
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "entry_changed" and hub.pulls_of[7].queued
 
 
 def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_can_be_retried(monkeypatch) -> None:
@@ -336,3 +340,232 @@ def test_5099_after_earlier_entry_records_do_not_use_up_the_normal_requeue_slots
     )
     assert merge_approval.counted_enqueues(records, 1) == 1
     assert [e.comment_id for e in merge_approval.counted_enqueue_records(records, 1)] == [1]
+
+
+# --- 入れた後の確認と自己外し（#5099 Task 6） ----------------------------------------------------------------------------------
+
+
+def _appears_after_enqueueing(hub: merge_hub.MergeHub, times: Optional[int] = 1, fail_dequeue: bool = False) -> None:
+    """結び付けを書く（入れた直後）たびに、先行 PR が現れる。`times` は現れる回数（None なら毎回）。先行 PR は待つ間に去り、キューは PR をマージする。"""
+    seen: list[bool] = []
+
+    def before_post(h: merge_hub.MergeHub, body: str) -> None:
+        if merge_approval.ENTRY_MARK in body and (times is None or len(seen) < times):
+            seen.append(True)
+            _blocks(h)
+            h.dequeue_fails = fail_dequeue
+
+    def on_sleep(h: merge_hub.MergeHub) -> None:
+        h.ahead.clear()
+        if h.pulls_of[7].queued:
+            h.land_queue(7)
+
+    hub.before_post, hub.on_sleep = before_post, on_sleep
+
+
+def _kinds(hub: merge_hub.MergeHub) -> list[str]:
+    return [
+        line.split(": ", 1)[1]
+        for body in _marks(hub, merge_approval.ENQUEUE_MARK)
+        for line in body.splitlines()
+        if line.startswith("種類: ")
+    ]
+
+
+def test_5099_an_earlier_entry_that_appears_right_after_enqueueing_takes_the_pull_out_and_waits(monkeypatch) -> None:
+    """入れる前は空でも、入れた直後に先行 PR が現れたら、自分の項目を外し、入れる前の待ちへ戻って入れ直す。外した記録を外す前に書き、入れ直しは再投入に数えない。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self"
+    assert hub.enqueued == [7, 7] and hub.dequeued == [7] and hub.merged == [7]
+    assert _kinds(hub) == ["first", "after-earlier-entry"]
+    (removal,) = _marks(hub, merge_approval.REMOVAL_MARK)
+    assert "理由: earlier-entry" in removal
+    records = merge_approval.queue_records_of(hub.comments(7), hub.account_id)
+    assert merge_approval.counted_enqueues(records, int(bound[5])) == 1  # 自己外しの後の入れ直しは、再投入の上限に数えない
+
+
+def test_5099_the_removal_record_is_written_before_the_dequeue_request(monkeypatch) -> None:
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub)
+    order: list[str] = []
+    real, post = hub.dequeue, hub.before_post
+    hub.dequeue = lambda *a, **k: (order.append("dequeue"), real(*a, **k))[1]  # type: ignore[method-assign]
+    hub.before_post = lambda h, body: (order.append("removal") if merge_approval.REMOVAL_MARK in body else None, post(h, body))[1]  # type: ignore[misc]
+    assert _run(hub, _waiting(hub, bound))["kind"] == "ok"
+    assert order == ["removal", "dequeue"]
+
+
+def test_5099_the_third_self_removal_stops_with_ci_pending_and_no_next(monkeypatch) -> None:
+    """自己外しが通算 3 回に当たると、キューの外で `ci_pending`。先行 PR の番号を書き、`next` は無い。承認は有効のまま、再投入の上限は使わない。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub, times=None)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ci_pending" and "next" not in found and f"#{OTHER_PR}" in found["cause"]["detail"]
+    assert hub.enqueued == [7, 7, 7] and hub.merged == [] and not hub.pulls_of[7].queued
+    assert len(_marks(hub, merge_approval.REMOVAL_MARK)) == 3
+    assert found["outputs"]["queue_check"] == "self"
+    records = merge_approval.queue_records_of(hub.comments(7), hub.account_id)
+    assert merge_approval.counted_enqueues(records, int(bound[5])) == 1
+
+
+def test_5099_a_rerun_after_the_limit_enqueues_once_more_and_then_not_at_all(monkeypatch) -> None:
+    """上限に達した後の打ち直しは、先行 PR がいなくなってから入れ、入れた後にまた現れたら外す。投入は 1 つの承認で最大 4 回。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub, times=None)
+    assert _run(hub, _waiting(hub, bound))["kind"] == "ci_pending"
+    again = _run(hub, _waiting(hub, bound))
+    assert again["kind"] == "ci_pending" and hub.enqueued == [7, 7, 7, 7] and len(_marks(hub, merge_approval.REMOVAL_MARK)) == 4
+    last = _run(hub, _waiting(hub, bound))
+    assert last["kind"] == "ci_pending" and "next" not in last and hub.enqueued == [7, 7, 7, 7]
+    assert _kinds(hub) == ["first", "after-earlier-entry", "after-earlier-entry", "after-earlier-entry"]
+
+
+def test_5099_a_failed_dequeue_request_keeps_the_pull_queued_and_the_rerun_takes_it_out_again(monkeypatch) -> None:
+    """外す要求が失敗したら `transient`（PR はキューに残っている）。自動で再投入せず、打ち直しが入れた後の確認から外し直す。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub, fail_dequeue=True)
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
+    assert found["outputs"]["dequeue"] == "failed" and hub.pulls_of[7].queued and hub.enqueued == [7]
+    assert len(_marks(hub, merge_approval.REMOVAL_MARK)) == 1  # 外す要求の前に書いた
+    hub.dequeue_fails = False
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ok" and hub.enqueued == [7, 7] and _kinds(hub) == ["first", "after-earlier-entry"]
+
+
+@pytest.mark.parametrize("answered", ["other", "none"])
+def test_5099_a_dequeue_answer_for_another_entry_stops_without_enqueueing_again(monkeypatch, answered) -> None:
+    """外す要求の応答の追加時刻が結び付けた値と違う（または応答に項目が無い）ときは、別の項目を外した可能性があるので、自動で再投入せず `transient`。"""
+    hub, bound, _ = _setup(monkeypatch)
+    _appears_after_enqueueing(hub)
+    real = hub.dequeue
+
+    def changed(*a: Any, **k: Any) -> github_merge.Dequeued:
+        got = real(*a, **k)
+        return github_merge.Dequeued(got.result, None, "2099-01-01T00:00:00Z" if answered == "other" else None)
+
+    hub.dequeue = changed  # type: ignore[method-assign]
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and "別の項目を外した可能性" in found["cause"]["detail"]
+    assert found["outputs"]["dequeue"] == "entry_changed" and hub.enqueued == [7]
+
+
+def test_5099_a_failed_read_after_enqueueing_takes_the_entry_out_with_a_read_failed_record(monkeypatch) -> None:
+    """入れた後に先行 PR の読み取りが失敗したら、自分の項目を外して `transient`。外した記録の理由は `read-failed` で、次の追加は再投入に数える。"""
+    hub, bound, _ = _setup(monkeypatch)
+    hub.before_post = lambda h, body: setattr(h, "queue_read_fails", True) if merge_approval.ENTRY_MARK in body else None
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+    (removal,) = _marks(hub, merge_approval.REMOVAL_MARK)
+    assert "理由: read-failed" in removal and hub.enqueued == [7]
+    records = merge_approval.queue_records_of(hub.comments(7), hub.account_id)
+    assert merge_approval.enqueue_kind(records, int(bound[5]), None) == "requeue"
+
+
+def test_5099_a_failed_read_after_enqueueing_that_cannot_dequeue_says_the_pull_stays_queued(monkeypatch) -> None:
+    hub, bound, _ = _setup(monkeypatch)
+    hub.dequeue_fails = True
+    hub.before_post = lambda h, body: setattr(h, "queue_read_fails", True) if merge_approval.ENTRY_MARK in body else None
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"] and hub.pulls_of[7].queued
+
+
+def test_5099_an_entry_already_in_the_queue_is_checked_for_earlier_entries_too(monkeypatch) -> None:
+    """既にキューにある項目で再開しても、入れた後の確認を行い、先行 PR がいれば外して待ちへ戻る。"""
+    hub, bound, _ = _setup(monkeypatch)
+    hub.put_in_queue(7)
+    _blocks(hub)
+    hub.on_sleep = lambda h: (h.ahead.clear(), h.land_queue(7) if h.pulls_of[7].queued else None)[0]
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ok" and hub.dequeued == [7]
+    assert hub.enqueued == [7, 7] and _kinds(hub) == ["after-earlier-entry"]
+
+
+def test_5099_a_command_without_the_expire_function_is_stopped_as_a_precondition(monkeypatch) -> None:
+    """失効した項目を外す関数（`Waiting.expire`）が無い呼び出しは、実装の誤りとして `precondition` で止まる。"""
+    hub, bound, _ = _setup(monkeypatch)
+    w = _waiting(hub, bound)._replace(expire=None)
+    assert _run(hub, w)["kind"] == "precondition"
+
+
+def test_5099_a_requeue_after_another_command_removed_the_entry_goes_through_the_earlier_entry_check(monkeypatch) -> None:
+    """別のコマンドが自分の項目を外した後の自動の入れ直しも、入れる前の確認（先行 PR の待ち）と入れた後の確認を通り、追加の種類は `requeue`。"""
+    from ndf.adapters.publish import Publisher
+
+    hub, bound, _ = _setup(monkeypatch)
+    sleeps: list[int] = []
+
+    def on_sleep(h: merge_hub.MergeHub) -> None:
+        sleeps.append(1)
+        if len(sleeps) == 1:  # 別のコマンドが外した（意図と結果の記録は別の承認が根拠）。入れ直しの前に先行 PR が現れる
+            at = h.entries[7]
+            intent = Publisher(h).comment(7, merge_approval.render_intent(at, 999, "別のコマンド")).comment_id
+            Publisher(h).comment(7, merge_approval.render_result(intent, "removed", at))
+            h.leave_queue(7)
+            _blocks(h)
+        elif h.ahead and len(sleeps) == 3:
+            h.ahead.clear()
+        elif h.pulls_of[7].queued:
+            h.land_queue(7)
+
+    hub.on_sleep = on_sleep
+    found = _run(hub, _waiting(hub, bound))
+    assert found["kind"] == "ok" and hub.enqueued == [7, 7] and _kinds(hub) == ["first", "requeue"]
+    assert len(sleeps) >= 3  # 先行 PR がいなくなるまで入れ直さずに待った
+
+
+# --- 失効した投入済みの PR の外し方（検査付きの経路も同じ。#5099 Task 6） ---------------------------------------------------------
+
+
+def test_5099_a_failed_dequeue_of_a_stale_approval_is_transient_and_says_the_pull_stays_queued(monkeypatch, capsys, last_result) -> None:
+    """承認が失効した投入済みの PR を外せなかったら、`approval_stale` でなく `transient`（PR はキューに残っている）。外せたときだけ `approval_stale`。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
+    old = _bound(hub, section)
+    _bound(hub, section, reask=True)
+    found = _run_cli(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
+    assert found["outputs"]["dequeue"] == "failed" and hub.pulls_of[7].queued
+    hub.dequeue_fails = False
+    found = _run_cli(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+
+
+MISMATCH = ["merge", "--pr", "7", "--approved-head", "e" * 40, "--approved-base", "main"]
+
+
+def test_5099_a_mismatched_approved_head_dequeues_and_a_failed_dequeue_is_transient(monkeypatch, capsys, last_result) -> None:
+    """承認した HEAD が今の PR と違うときも、投入済みの PR を外し、外せなかったら `transient`。外せたら `approval_stale`。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True, dequeue_fails=True)
+    found = _run_cli(MISMATCH, capsys, last_result)
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"] and found["outputs"]["dequeue"] == "failed"
+    hub.dequeue_fails = False
+    found = _run_cli(MISMATCH, capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+
+
+def test_5099_a_mismatched_approved_head_leaves_an_entry_bound_to_the_current_approval(monkeypatch, capsys, last_result) -> None:
+    """承認した HEAD が違う古いコマンドも、今の有効な承認に結び付いた項目は外さない（`superseded`）。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    new = _bound(hub, section)
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
+    found = _run_cli(MISMATCH, capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "superseded"
+    assert hub.pulls_of[7].queued and hub.dequeued == []
+
+
+def test_5099_a_config_change_while_queued_with_a_failed_dequeue_is_transient(monkeypatch, capsys, last_result) -> None:
+    """検査付きキューの待ちで設定が変わったときも、外す要求が失敗したら `transient`（PR はキューに残っている）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.on_sleep = lambda h: (h.files.update({"main": (merge_hub.project_text(section), "c2")}), setattr(h, "dequeue_fails", True))
+    found = _run_cli(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "transient" and "キューに残っている" in found["cause"]["detail"]
+    assert found["outputs"]["dequeue"] == "failed" and hub.pulls_of[7].queued and hub.merged == []

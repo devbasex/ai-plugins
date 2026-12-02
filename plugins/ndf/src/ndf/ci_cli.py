@@ -602,12 +602,6 @@ def _held_mismatch(args: argparse.Namespace, pull: Pull, target: merge_approval.
     return None
 
 
-def _dequeue_queued(hub: GitHub, pull: Pull) -> None:
-    """読んだ PR がマージキューに入っていれば外す（止まると返した後に、GitHub のキューがマージしないようにする）。"""
-    if pull.queued:
-        hub.dequeue(pull.number)
-
-
 def _approved_by(
     args: argparse.Namespace,
     hub: GitHub,
@@ -629,7 +623,7 @@ def _approved_by(
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
     if row is not None:
         return row.by, None
-    _dequeue_queued(hub, pull)
+    ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い")  # 止まる結果は外した結果によらず `--production-gate` の形
     return None, unreadable if unreadable is not None else _unapproved(args, target, verdict)
 
 
@@ -761,8 +755,7 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
     落ちれば止まる結果。通れば None。"""
     stopped = _held_mismatch(args, pull, target)
     if stopped is not None:
-        _dequeue_queued(hub, pull)
-        return stopped
+        return ci_plan.stopped_by_expiry(stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
     return _failed_checks(args, hub, pull)
 
 
@@ -883,7 +876,9 @@ def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: 
         return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
 
     argv = [TOOL, *args.argv]
-    waiting = ci_queue.Waiting(hub, pull, rejudge.held.bound, hub.viewer(), ci_queue.wait_seconds(args), send, finish, argv)
+    waiting = ci_queue.Waiting(
+        hub, pull, rejudge.held.bound, hub.viewer(), ci_queue.wait_seconds(args), send, finish, argv, expire=ci_plan.expire_entry
+    )
     return ci_queue.merge_bound(waiting, pair)
 
 
