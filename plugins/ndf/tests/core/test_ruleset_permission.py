@@ -101,13 +101,21 @@ def test_trusted_permission_accepts_every_route(route):
     assert got.fields["経路"] == route
 
 
-def test_trusted_permission_picks_newest():
+def test_trusted_permission_picks_newest_and_asks_each_author_once():
     h = "a" * 64
     body = rp.render_permission(_given(h))
-    got = rp.trusted_permission(
-        [_comment(body, cid=5), _comment(body, cid=9), _comment(body, cid=2)], h, "c1", REPO_SCOPE, _admins("alice")
-    )
-    assert got is not None and got.comment_id == 9
+    asked = []
+
+    def is_admin(login):
+        asked.append(login)
+        return login == "alice"
+
+    comments = [_comment(body, cid=i, author=a) for i, a in [(1, "alice"), (2, "alice"), (5, "bob"), (6, "bob"), (9, "bob"), (3, "alice")]]
+    got = rp.trusted_permission(comments, h, "c1", REPO_SCOPE, is_admin)
+    assert got is not None and got.comment_id == 3 and asked == ["bob", "alice"]
+    asked.clear()
+    got = rp.trusted_permission([_comment(body, cid=i) for i in (5, 9, 2)], h, "c1", REPO_SCOPE, lambda a: asked.append(a) or True)
+    assert got is not None and got.comment_id == 9 and asked == ["alice"]
 
 
 H = "a" * 64
@@ -264,14 +272,18 @@ def test_lossless_fields_restore_path_spaces_and_multiline_quote():
     assert rec is not None and rec.lossless("回答の原文") == quote
 
 
-def test_trusted_permission_asks_newest_first_and_reuses_author_lookups():
+def test_unicode_line_separators_roundtrip():
+    quote = "はい\u2028続き\x85さらに\u2029末尾"
+    rec = rp.parse_ruleset_record(rp.render_permission(_given("h" * 64, quote=quote)), rp.PERMISSION_MARK)
+    assert rec is not None and rec.lossless("回答の原文") == quote
+
+
+def test_chat_permission_with_truncated_quote_is_not_trusted():
     h = "a" * 64
-    body = rp.render_permission(_given(h))
-    asked = []
+    body = rp.render_permission(_given(h)).replace('）"', "）")
+    assert rp.trusted_permission([_comment(body)], h, "c1", REPO_SCOPE, _admins("alice")) is None
 
-    def is_admin(login):
-        asked.append(login)
-        return True
 
-    got = rp.trusted_permission([_comment(body, cid=i) for i in (1, 2, 3)], h, "c1", REPO_SCOPE, is_admin)
-    assert got is not None and got.comment_id == 3 and asked == ["alice"]
+def test_record_scope_skips_ruleset_id_beyond_int_digit_limit():
+    rec = rp.Record({"リポジトリ": "o/r", "組織": "-", "ルールセット": "9" * 5000})
+    assert rp.record_scope(rec) is None

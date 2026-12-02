@@ -400,8 +400,8 @@ plugins/ndf/
 | `render_permission` | `core/ruleset_permission.py` | 新設 | `(given: Given) -> str` | 回答のコメントの本文（提示のハッシュ・識別子・対象・`route`・回答した人・`evidence`・`quote`）を組む |
 | `render_ruleset_intent` | `core/ruleset_permission.py` | 新設 | `(intent: Intent) -> str` | 適用の意図のコメント（識別子・期待値のハッシュ・変更前の JSON か ハッシュ・許可の URL）を組む |
 | `render_applied` | `core/ruleset_permission.py` | 新設 | `(applied: Applied) -> str` | 結果のコメント（対象・識別子・許可の URL・`route`・変更前の保存先・時刻・`source`）を組む |
-| `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | マーカー `mark` を含む本文を行ごとに読む。形が違えば `None` |
-| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの |
+| `parse_ruleset_record` | `core/ruleset_permission.py` | 新設 | `(body: str, mark: str) -> Optional[Record]` | 本文の先頭にあるマーカーを確認し、各欄の値を `Record.fields` に格納する。先頭がマーカーでない・必須の欄が無いときは `None`。固定先のパスと回答原文は JSON 文字列で記録するので、呼び手は `Record.lossless` で元の文字列を取り出す（`fields` の値をそのままパスとして使わない） |
+| `trusted_permission` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], shown_hash: str, change: str, scope: Scope, is_admin: Callable[[str], bool]) -> Optional[Record]` | 提示のハッシュ・識別子・対象が一致し、書き手が管理者で、編集されていない回答のうち最も新しいもの。`chat` の回答は、回答原文を最後まで復号できるものだけを数える。新しい順に権限を判定して最初の有効な回答で終わり、同じ書き手の判定は 1 回の呼び出しの中で使い回す |
 | `trusted_record` | `core/ruleset_permission.py` | 新設 | `(comments: Sequence[CommentEdit], mark: str, viewer_id: int, change: str, scope: Scope, permission_url: str) -> Optional[Record]` | 意図・結果のコメントのうち、実行アカウントが書いた・未編集・対象と識別子と許可の URL が一致するもの |
 
 型（同じファイルに置く）:
@@ -418,6 +418,17 @@ plugins/ndf/
 - `trusted_permission`
   - 事前条件: `is_admin` は、対象がリポジトリのルールセットならリポジトリの admin 権限、組織のルールセットなら組織のオーナーかを返す（コメントの書き手のアカウントで判定する）
   - 事後条件: `last_edited_at` が `None` で `includes_created_edit` が偽のコメントだけを数える。この 2 つの欄を取得できなかったコメント（`CommentEdit` を組めなかったもの）は、呼び手が渡さない
+
+### 権限照会の回数（実測）
+
+組織向けの権限照会はコメントごとの API 呼び出しになるため、`trusted_permission` が `is_admin` を呼ぶ回数を、実装を呼んで数えた（2026-12-02）。入力は、一致する回答が 6 件あり、新しい順に非管理者（bob）が 3 件、管理者（alice）が 3 件並ぶ場合である。
+
+| 実装 | `is_admin` の呼び出し |
+| --- | --- |
+| これまで（一致する候補をすべて判定してから最新を選ぶ） | 6 回 |
+| この設計（新しい順に判定し、書き手ごとに結果を使い回す） | 2 回（bob で 1 回、alice で 1 回） |
+
+最新の回答が有効な場合は、一致する候補の数によらず 1 回で終わる。
 
 ### 異常系の処理
 

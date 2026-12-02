@@ -80,11 +80,17 @@ class Record(NamedTuple):
     def lossless(self, head: str) -> str:
         """`_lossless` で書いた欄（固定先のパス・回答の原文）を原文へ戻す。JSON の文字列でなければ書かれた値のまま返す。"""
         raw = self.fields.get(head, "")
-        try:
-            val = json.loads(raw)
-        except ValueError:
-            return raw
-        return val if isinstance(val, str) else raw
+        val = _decoded(raw)
+        return raw if val is None else val
+
+
+def _decoded(raw: str) -> Optional[str]:
+    """`_lossless` で書いた値を最後まで復号できれば原文、できなければ `None`。"""
+    try:
+        val = json.loads(raw)
+    except ValueError:
+        return None
+    return val if isinstance(val, str) else None
 
 
 class Shown(NamedTuple):
@@ -169,7 +175,9 @@ def _flat_text(value: object) -> str:
 
 def _lossless(value: object) -> str:
     """値を 1 行のまま可逆に書く（JSON の文字列）。改行・連続する空白を保ち、`Record.lossless` で原文へ戻せる。"""
-    return json.dumps(str(value), ensure_ascii=False)
+    text = json.dumps(str(value), ensure_ascii=False)
+    # `splitlines()`（読み手の行境界）が切る文字のうち、JSON が書き換えないもの（U+0085・U+2028・U+2029）も書き換える
+    return re.sub("[\x85\u2028\u2029]", lambda m: f"\\u{ord(m.group()):04x}", text)
 
 
 def _scope_lines(scope: Scope) -> list[str]:
@@ -280,7 +288,11 @@ def record_scope(record: Record) -> Optional[Scope]:
     if not (rid.isascii() and rid.isdigit()):
         return None
     org = f[ORG] if ORG in f else _NONE
-    return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, int(rid))
+    try:
+        number = int(rid)
+    except ValueError:  # 桁数が整数変換の上限を超えた
+        return None
+    return Scope(f[REPO] if REPO in f else "", None if org == _NONE else org, number)
 
 
 def _same_target(record: Record, scope: Scope) -> bool:
@@ -298,7 +310,7 @@ def _evidenced(record: Record) -> bool:
     route, evidence, quote = f.get(ROUTE), f.get(EVIDENCE), f.get(QUOTE)
     if route in (DESIGN_GATE, RELEASE_GATE):
         return bool(evidence) and not quote
-    return route == CHAT and bool(quote) and not evidence
+    return route == CHAT and bool(_decoded(quote or "")) and not evidence
 
 
 def _record_of(c: CommentEdit, rec: Record) -> Record:
