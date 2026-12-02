@@ -190,9 +190,9 @@ def test_a_successful_intent_is_linked_even_when_a_later_run_wrote_its_removal_r
     first = ma.render_enqueue(APPROVAL, 1, ma.KIND_FIRST)
     bodies = [first, ma.render_entry(APPROVAL, 9, "cfg", AT_A), ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)]
     comments = [_comment(b) for b in bodies]
-    comments.append(_comment(ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)))
     comments.append(_comment(ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)))
     comments.append(_comment(ma.render_result(comments[-1].comment_id, "removed", AT_A)))
+    comments.append(_comment(ma.render_removal(APPROVAL, AT_A, ma.REMOVED_EARLIER)))
     comments.append(_comment(ma.render_intent(AT_A, APPROVAL, ma.REMOVED_EARLIER)))
     comments.append(_comment(ma.render_result(comments[-1].comment_id, "not_queued", None)))
 
