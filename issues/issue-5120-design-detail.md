@@ -45,7 +45,7 @@ experimental/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `ProjectLimits` | `criteria_decide.py` | 変更 | `NamedTuple(design_rounds, code_rounds, extension_rounds: Optional[int]; seconds, usd: Optional[float])` | `rounds` をやめ、3 つのラウンドの値に置き換える。書かれないキーは `None` |
-| `project_limits_of` | `criteria_decide.py` | 変更 | `(raw: Mapping[str, Any], where: str) -> ProjectLimits`（シグネチャは同じ） | 3 つのキーを 1 以上の整数値として検証し、`int` にして返す。知らないキー（改名前の `rounds` を含む）は止める |
+| `project_limits_of` | `criteria_decide.py` | 変更 | `(raw: Mapping[str, Any], where: str) -> ProjectLimits`（シグネチャは同じ） | 3 つのキーを 1 以上の整数値として検証し、`int` にして返す。知らないキー（改名前の `rounds` を含む）は止める。`rounds` だけは移行の手順を案内する |
 | `_with_defaults` | `settings.py` | 変更 | `(declared: ProjectLimits) -> ProjectLimits`（同じ） | `None` のキーすべてに `contracts/limits/` の既定を入れる。これまでは秒と費用だけだった |
 | `RunConfig` | `settings.py` | 変更 | 項目 `extension_rounds: int` を足す（既定は `contracts/limits/` の値） | 予備延長枠の基本の大きさを、設定から `drive` へ運ぶ |
 | `_run_config` | `cli.py` | 変更 | `(args: argparse.Namespace) -> RunConfig`（同じ） | `max_rounds` と `extension_rounds` を設定から決める。`--max-rounds` があれば通常ラウンドだけ引数を使う |
@@ -68,9 +68,10 @@ experimental/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `project_limits_of` | 3 つのキーの値が 1 以上の整数値でない（0・負・`4.5`・文字列・真偽値） | `.ndf/review.json` の記述誤り | `project_limits_of` の検証 | 呼び出し元へ返す（`ReviewDeclInvalid`） | `_or_stop` が `stopped`・`invalid` にする（終了コードは `_stop` が返す今までの値）。文はキーの名前と、期待する形だけを載せ、書かれた値は載せない | 相手役を起動する前なので後始末は無い。設定を直して打ち直せる |
-| `project_limits_of` | 知らないキー（`rounds` を含む） | 改名前の設定 | 同じ | 同じ | 同じ。文には許すキーの一覧を載せる。書かれた知らないキーの名前（`rounds` など）は載せない（これまでの文の方針と同じ） | 同じ |
+| `project_limits_of` | 旧版のキー `rounds` | 更新前に書いた設定 | 同じ | 同じ | 同じ。文には、`limits.rounds` を 3 つのキーに置き換えて廃止したことと、移行の手順を載せる。手順は、元の clone で `ndf settings migrate --root <元の clone>` を打ち、示された差分を確かめてから、示された `--apply <差分のハッシュ>` を付けて打ち直すことである。キーの名前は改名表（`ndf-settings-renames.json`）の行から取り、文字列リテラルで持たない。書かれた値は載せない | 移行してから打ち直せる |
+| `project_limits_of` | それ以外の知らないキー | 記述誤り・誤って貼った値 | 同じ | 同じ | 同じ。文には許すキーの一覧を載せる。書かれた知らないキーの名前は載せない（これまでの文の方針と同じ） | 同じ |
 | `_with_defaults` | 既定のファイルが読めない | 契約ファイルの破損 | `limits.value`（`LimitsError`） | 止める | 設計外の誤りなので捕まえない | — |
-| `read_settings`（これまでどおりで、変えない） | `.ndf` か `review.json` がシンボリックリンク | レビューされる PR がリンク先を差し替えて、上限を変える危険 | `read_settings` の `linked` | 設定を読まず、既定の値で続ける | `limits_ignored` の警告（`drive` が `LIMITS_IGNORED` を載せる） | 止まらない |
+| `read_settings`（これまでどおりで、変えない） | `.ndf` か `review.json` がシンボリックリンク | レビューされる PR がリンク先を差し替えて、上限を変える危険 | `read_settings` の `linked` | `limits` だけを読まず、既定の値で続ける。リンク切れ・JSON として読めない・`version`・`focus`・`fixer_sessions` の検査エラーは、リンクでも `ReviewDeclInvalid` で止まる（`participants.setting_present`・`focus_of`・`fixer_sessions_of` は `linked` の判定より前に走る） | `limits_ignored` の警告（`drive` が `LIMITS_IGNORED` を載せる） | `limits` を省いた場合は止まらない |
 
 ### 内部のデータと定数
 
@@ -87,7 +88,7 @@ experimental/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `project_limits_of` | 3 つのキーを書くと `int` で返る。何も書かなければ 3 つとも `None` | `1`・`4.0` を受ける | 0・`-1`・`4.5`・`"3"`・`true` で `invalid`。文にそのキーの名前が入り、書かれた値が入らない。`rounds` でも `invalid` で、文に許すキーの一覧が入り、`rounds` の名前は入らない |
+| `project_limits_of` | 3 つのキーを書くと `int` で返る。何も書かなければ 3 つとも `None` | `1`・`4.0` を受ける | 0・`-1`・`4.5`・`"3"`・`true` で `invalid`。文にそのキーの名前が入り、書かれた値が入らない。`rounds` でも `invalid` で、文に廃止の理由と `ndf settings migrate` の手順が入り、書かれた値は入らない。ほかの知らないキーでは文に許すキーの一覧が入り、そのキーの名前は入らない |
 | `_with_defaults` | 秒と費用だけの設定で、3 つが既定で埋まる。契約の値と比べ、数をテストにリテラルで書かない | 3 つを書いた設定は書いた値のまま | — |
 | `_run_config` | 設計 PR で `design_rounds`、ほかで `code_rounds` が `max_rounds` に入る。`extension_rounds` が設定の値になる | `--max-rounds` ありで通常ラウンドは引数、延長ラウンドは設定 | `.ndf` がリンクのとき既定になり、警告が付く |
 | `_ready`（移行の上限） | `limits.code_rounds` に 2 を書いても、`_open_session` に渡る上限は設定の無いときと同じ | — | — |
@@ -176,25 +177,25 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `collect` | `cross_review_rounds.py` | 新設 | `(root: Path) -> list[Group]`（`Group` はこのファイルの `NamedTuple`: `repo`・`pr`・`pool`・`has_sections`・`normal`・`extension`・`verdict`） | 1 つの置き場の PR ごとの状態ファイルを読み、PR と区分の組ごとの通常ラウンド数・延長ラウンド数・最後の判定を返す |
+| `collect` | `cross_review_rounds.py` | 新設 | `(root: Path) -> Collected`（`Collected` はこのファイルの `NamedTuple`: `groups: list[Group]`・`skipped: int`。`Group` も同じファイルの `NamedTuple`: `repo`・`pr`・`pool`・`has_sections`・`normal`・`extension`・`verdict`） | 1 つの置き場の PR ごとの状態ファイルを読み、PR と区分の組ごとの通常ラウンド数・延長ラウンド数・最後の判定と、読めずに数えなかった PR の件数を返す |
 | `percentile` | 同上 | 新設 | `(values: Sequence[int], q: float) -> int` | 最近順位法（小さい順に並べ、順位 `ceil(q × 件数)` の値）でパーセンタイルを返す |
-| `main` | 同上 | 新設 | `(argv: Sequence[str]) -> int` | 引数で対象リポジトリの置き場を 1 つ以上受け取り、置き場ごとの `collect` の結果を結合してから、設計書の決定 1 の規則に当てて、表を標準出力へ書く |
+| `main` | 同上 | 新設 | `(argv: Sequence[str]) -> int` | 引数で対象リポジトリの置き場を 1 つ以上受け取り、置き場ごとの `collect` の結果を結合してから、設計書の決定 1 の規則に当てて、表を標準出力へ書く。表には、読めずに数えなかった PR の件数の合計も載せる |
 
 - `collect`
   - 事前条件: `root` は 1 つの clone の `.ndf/cross-review` の置き場である。ai-plugins と nd-factory の状態ファイルは、それぞれの clone の別の置き場にあるので、1 回の呼び出しでは片方しか読まない
-  - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
+  - 事後条件: 引き継ぎで複製した記録（名前に `.carried-` を含むディレクトリ）を除く。ラウンドの記録を持たない PR を数えない。状態ファイルが読めない PR は組に入れず、その件数を `skipped` に入れる。`kind` が無いか `normal` のラウンドは通常に数える（`rounds_decide.kind_of`）。区分は `rounds_decide.pool_of`
   - 副作用: 状態ファイルを読むだけで、ロックを取らず書かない
 - `main`
   - 引数: 置き場のパスを 1 つ以上受け取る（例: ai-plugins の clone の `.ndf/cross-review` と nd-factory の clone の `.ndf/cross-review`）
   - 処理: 置き場ごとに `collect` を呼び、すべての結果を 1 つの標本に結合する。パーセンタイルと件数の下限（`MIN_SAMPLES`）は、結合した標本に当てる。置き場ごとに規則を当ててから結果を合わせることはしない。決定 1 の延長ラウンドの規則は、2 つのリポジトリを合わせた件数で下限を判定するからである
-  - 事後条件: 規則の結果を表で出す。表には、設計側・実装側の件数と、延長を使った組の数を載せる。`design_rounds`・`code_rounds`・`extension_rounds` に当たる 3 つの値について、据え置くか動かすかも載せる
+  - 事後条件: 規則の結果を表で出す。表には、設計側・実装側の件数と、延長を使った組の数を載せる。置き場ごとの `skipped` を合算し、「記録が読めず数えなかった PR」の件数として同じ表に載せる（要求仕様書の E1）。`design_rounds`・`code_rounds`・`extension_rounds` に当たる 3 つの値について、据え置くか動かすかも載せる
   - `reviewed_sections` が空でない組を設計側、空の組を実装側として数える。状態ファイルは起動の目的を記録しないので、これは代わりの目安である。そのことを出力の脚注に書く
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `collect` | 状態ファイルが壊れている・辞書でない | 書き込み中の記録・手での編集 | `store.read_object`（`StateBroken`） | その組を数えずに続ける。数えなかった件数は別に数える | 標準エラーへ数えなかった件数とパス。終了コード 0 | 読むだけなので後始末は無い。何度でも打てる |
+| `collect` | 状態ファイルが壊れている・辞書でない | 書き込み中の記録・手での編集 | `store.read_object`（`StateBroken`） | その PR を数えずに続け、件数を `Collected.skipped` に足して返す | `main` が合算した件数を標準出力の表に載せる。どの PR を数えなかったかは、パスを標準エラーへ出す。終了コード 0 | 読むだけなので後始末は無い。何度でも打てる |
 | `main` | 渡した置き場のどれかが無い・置き場が 1 つも渡されない | 引数の誤り | `main` | 止める（ほかの置き場も読まない） | 標準エラーへ無かったパスの文。終了コード 2 | 再実行できる |
 | `percentile` | `values` が空 | 組が 0 件 | `percentile` の入口 | 呼び出し元へ返す（`ValueError`）。`main` が件数 0 を先に判定し、呼ばずに「該当なし」を出す | — | — |
 
@@ -218,6 +219,6 @@ experimental/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `collect` | 設計側・実装側・区分付きの組を、設計書の「数えたもの」の表のとおり数える | `.carried-` の複製を除く。`kind` 無しを通常に数える | 壊れた状態ファイルを数えず、件数を標準エラーへ出す |
+| `collect` | 設計側・実装側・区分付きの組を、設計書の「数えたもの」の表のとおり数える | `.carried-` の複製を除く。`kind` 無しを通常に数える | 壊れた状態ファイルを数えず、`skipped` にその件数が入り、パスが標準エラーへ出る |
 | `percentile` | 設計書の累積の表と同じ値（設計側 90 パーセンタイルが 6） | 件数 1・`q` がちょうど順位の境にある | 空で `ValueError` |
-| `main` | 規則の結果の表が出る。2 つの置き場（作り物の ai-plugins と nd-factory）を渡すと、件数と延長ラウンドの 90 パーセンタイルが、2 つを結合した標本の値になる | 件数が 30 未満の側は据え置きと出る。片方の置き場だけでは 30 未満で、2 つを合わせると 30 以上になる標本で、延長ラウンドの規則が合わせた件数で判定される | 渡した置き場のどれかが無いと終了コード 2 |
+| `main` | 規則の結果の表が出る。2 つの置き場（作り物の ai-plugins と nd-factory）を渡すと、件数と延長ラウンドの 90 パーセンタイルが、2 つを結合した標本の値になる | 件数が 30 未満の側は据え置きと出る。片方の置き場だけでは 30 未満で、2 つを合わせると 30 以上になる標本で、延長ラウンドの規則が合わせた件数で判定される | 渡した置き場のどれかが無いと終了コード 2。2 つの置き場に壊れた状態ファイルを 1 件ずつ置くと、表の「記録が読めず数えなかった PR」が 2 になる |

@@ -39,7 +39,7 @@
 
 ### Task 2: 設定の 3 つのキーを受けて検証し、書かれない値を既定で埋める
 - **対象ファイル:** `criteria_decide.py`（`ProjectLimits`・`project_limits_of`・`ROUND_KEYS`）、`settings.py`（`_with_defaults`）、`review.schema.json`、`ndf-settings-renames.json`、`cross-review.extension-rounds.json`（`read_by`）、`plugins/ndf/docs/contracts/ndf-settings.md`（生成物）、`test_crossreview_limits.py`
-- **変更内容:** `rounds` をやめて 3 つのキーを受け、1 以上の整数値だけを通す（`4.0` は `4` にする）。0・負・`4.5`・文字列・真偽値・知らないキー（`rounds` を含む）は `ReviewDeclInvalid` で止め、文にキーの名前を入れ、書かれた値は入れない。`_with_defaults` は 3 つの値にも `contracts/limits/` の既定を入れる。スキーマと改名表を同じ形にそろえる。スキーマを変えたら、`ndf check --write-spec` で設定の説明（`docs/contracts/ndf-settings.md`）を生成し直し、その差分を同じコミットに含める（`spec-docs` の検査は、スキーマから生成し直した中身との一致を見るため）。`_with_defaults` が延長ラウンドの既定を読み始めるので、`cross-review.extension-rounds.json` の `read_by` に `settings` を足す（この時点では `drive` もまだ読むので残す。`limit-readers` の検査は、宣言と実際の読み手の一致を見るため）
+- **変更内容:** `rounds` をやめて 3 つのキーを受け、1 以上の整数値だけを通す（`4.0` は `4` にする）。0・負・`4.5`・文字列・真偽値・知らないキー（`rounds` を含む）は `ReviewDeclInvalid` で止め、文にキーの名前を入れ、書かれた値は入れない（知らないキーは名前を入れず、許すキーの一覧を入れる）。旧版のキー `rounds` だけは、廃止の理由と `ndf settings migrate` で移す手順（差分を確かめてから `--apply` で適用する）を文に入れる。`_with_defaults` は 3 つの値にも `contracts/limits/` の既定を入れる。スキーマと改名表を同じ形にそろえる。スキーマを変えたら、`ndf check --write-spec` で設定の説明（`docs/contracts/ndf-settings.md`）を生成し直し、その差分を同じコミットに含める（`spec-docs` の検査は、スキーマから生成し直した中身との一致を見るため）。`_with_defaults` が延長ラウンドの既定を読み始めるので、`cross-review.extension-rounds.json` の `read_by` に `settings` を足す（この時点では `drive` もまだ読むので残す。`limit-readers` の検査は、宣言と実際の読み手の一致を見るため）
 - **満たす受け入れ条件:** 7、8、11
 - **進め方:** 失敗するテスト（3 つのキーの受け付け・不正な値で止まる・書かない値が既定になる）→ 通す最小実装 → 整理
 
@@ -97,7 +97,7 @@
 
 | リスク | 対処 |
 | --- | --- |
-| `limits.rounds` を書いたプロジェクトがレビューの前に止まる | 改名表の行で `ndf settings migrate` が消せるようにし、止まる文に許すキーの一覧を載せる（Task 2） |
+| `limits.rounds` を書いたプロジェクトがレビューの前に止まる | 改名表の行で `ndf settings migrate` が消せるようにし、止まる文に廃止の理由と、差分を確かめてから適用する移行の手順を載せる（Task 2） |
 | 集計を打ち直すと既定の値が変わる結果になる | 契約を書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す（Task 5） |
 | 単位をまたいで `drive.py` と `test_crossreview_rounds.py` が衝突する | 単位の依存で直列にする（「並列と直列」） |
 
