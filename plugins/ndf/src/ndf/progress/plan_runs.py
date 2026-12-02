@@ -15,7 +15,6 @@ from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
-from ndf.core.route import launch_scripts
 from ndf.progress import definition, stages
 
 # 変更要求の指摘の本文を作業へ渡す環境変数
@@ -196,18 +195,24 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
     return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
 
 
-def pool_values(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]:
-    """レビューの起動 `{{review}}` の後ろに足す `--round-pool <工程の id>.g<世代>.r<戻し回数>`（ラウンドを数える区分の名前。#5042 の決定 4）。
+def pool_name(run: StageRun) -> str:
+    """ラウンドを数える区分の名前 `<工程の id>.g<世代>.r<戻し回数>`（#5042 の決定 4）。工程から組まない実行（工程の id が空）は空。"""
+    return f"{run.stage_id}.g{run.generation}.r{run.resets}" if run.stage_id else ""
+
+
+def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default: bool) -> dict[str, route.Value]:
+    """既定のレビューの起動 `{{review}}` の後ろに足す `--round-pool <区分の名前>`（`pool_name`）。
 
     工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに名前が変わり、新しい区分は通常ラウンドから数える。`--gate-rejections` は
-    渡さない（世代は区分の名前が持つ）。レビューの起動を持たないプランと、`ndf cross-review run` を持たない起動
-    （`workflow.launch.review` で差し替えたもの）には足さない（この引数を受けると決められず、未知の引数で落ちる）。
-    単位の経路の起動は、包み（`unit_review_launch`）の後ろの並びで見分ける。
+    渡さない（世代は区分の名前が持つ）。足すのは、既定の起動（`by_default`。`route.launch_values` が組んだもの）だけである。
+    設定（`workflow.launch.review`）で差し替えた起動は、起動の並びの形から推測せず触らない（設定に `--round-pool` があれば
+    それが使われる）。単位の経路の起動は `units_invoke` が既定のときに足す。
     """
     review = values.get("review")
-    if not run.stage_id or not isinstance(review, list) or not launch_scripts.runs_cross_review(review):
+    name = pool_name(run)
+    if not by_default or not name or not isinstance(review, list):
         return {}
-    return {"review": [*review, "--round-pool", f"{run.stage_id}.g{run.generation}.r{run.resets}"]}
+    return {"review": [*review, "--round-pool", name]}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------

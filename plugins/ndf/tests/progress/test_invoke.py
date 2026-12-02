@@ -475,44 +475,40 @@ def _round_pool_of(review):
 
 
 @pytest.mark.parametrize("name", ["cross-review", "impl"])
-@pytest.mark.parametrize(("generation", "resets"), [(0, 0), (2, 0), (0, 3), (2, 3)])
-def test_review_gets_the_round_pool_named_by_the_stage_generation_and_resets(tmp_path, monkeypatch, name, generation, resets):
-    # #5042 の決定 2・4: 工程の id・世代・読み手役の戻し回数で区分の名前を作って渡し、--gate-rejections は渡さない
+def test_review_gets_the_round_pool_that_carries_the_resets_of_the_reader_back(tmp_path, monkeypatch, name):
+    # #5042 の決定 2・4: 読み手役の戻し回数が区分の名前に入ってレビューまで届き、--gate-rejections は渡さない
     held = PROJECT["workflow"]
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
-    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=generation, resets=resets, stage_id="stage-x")
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=1, resets=2, stage_id="stage-x")
     review = next(s for s in plan["steps"] if s["id"] == "review")["run"]
-    assert _round_pool_of(review) == f"stage-x.g{generation}.r{resets}"
+    assert _round_pool_of(review) == "stage-x.g1.r2"
     assert "--gate-rejections" not in review
 
 
 @pytest.mark.parametrize(
-    ("review", "added"),
+    ("review", "by_default", "added"),
     [
-        (["my-review"], False),
-        (["ndf", "cross-review", "run", "--only", "codex"], True),
-        (launch_scripts.unit_review_launch("o/r", ["my-review"]), False),
-        (launch_scripts.unit_review_launch("o/r", launch_scripts.review_command("impl", "develop")), True),
+        (["my-review"], False, False),
+        (["ndf", "cross-review", "run", "--round-pool", "mine"], False, False),  # 設定の起動は、並びが同じ形でも触らない
+        (["ndf", "cross-review", "run"], True, True),
     ],
 )
-def test_round_pool_is_added_only_to_a_launch_of_cross_review(review, added):
-    # #5042 の決定 4: 差し替えた起動はこの引数を受けると決められないので足さない
+def test_round_pool_is_added_only_to_the_default_launch(review, by_default, added):
+    # #5042 の決定 4: 起動の並びの形でなく、既定の起動を組んだかで決める
     run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="document-review", generation=2, resets=1)
     expected = {"review": [*review, "--round-pool", "document-review.g2.r1"]} if added else {}
-    assert plan_runs.pool_values(run_, {"review": review}) == expected
+    assert plan_runs.pool_values(run_, {"review": review}, by_default=by_default) == expected
 
 
 def test_the_round_pool_name_changes_with_each_reentry_of_the_stage():
-    # 世代（変更要求・開き直し）と戻し回数（読み手役の戻し）のどちらが増えても新しい区分になり、同じ入りなら同じ名前になる
-    review = ["ndf", "cross-review", "run"]
+    # 世代（変更要求・開き直し）と戻し回数（読み手役の戻し）の全組み合わせで名前が変わり、同じ入りなら同じ名前になる。リポジトリは作らない
     names = {
-        plan_runs.pool_values(invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="d", generation=g, resets=r), {"review": review})[
-            "review"
-        ][-1]
+        plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="d", generation=g, resets=r))
         for g in (0, 1)
         for r in (0, 1)
     }
     assert names == {"d.g0.r0", "d.g0.r1", "d.g1.r0", "d.g1.r1"}
+    assert plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s")) == ""
 
 
 def _code_review_plan(tmp_path, monkeypatch, repo: Path, context: dict) -> dict:
@@ -955,3 +951,14 @@ def test_skill_failures_map_to_causes(failure, kind):
     from ndf.adapters import claude
 
     assert skills._skill_cause(claude.Failure(failure) if failure else None) == kind
+
+
+def test_unit_review_command_gets_the_round_pool_only_when_it_is_the_default():
+    # #5042: 単位の経路も、既定の起動だけに区分の名前を足し、設定（workflow.launch.review）の起動は触らない
+    from ndf.progress import units_invoke
+
+    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="implement", generation=1, resets=0)
+    default = units_invoke._review_command({}, "origin/develop", run_)
+    assert default[-2:] == ("--round-pool", "implement.g1.r0")
+    held = {"workflow": {"launch": {"review": ["ndf", "cross-review", "run"]}}}
+    assert units_invoke._review_command(held, "origin/develop", run_) == ("ndf", "cross-review", "run")

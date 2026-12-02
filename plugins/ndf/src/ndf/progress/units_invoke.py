@@ -44,7 +44,7 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read
+from ndf.progress import issue_values, plan_runs, units_conflict, units_criteria, units_flow, units_queue, units_read
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -461,7 +461,7 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
         raise UnitsStopped("precondition", detail)
     remote = g.remote()
     test = project["test"] if isinstance(project.get("test"), Mapping) else {}
-    review = _review_command(project, f"{remote}/{branch}")
+    review = _review_command(project, f"{remote}/{branch}", run)
     repo = g.remote_repo(remote)
     bodies = found.bodies
     if bodies is None:
@@ -470,14 +470,17 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
     return Context(run, work_dir, root, branch, remote, repo, found.unit_ci, review, not scoped.ci_only(test), found.source, bodies)
 
 
-def _review_command(project: Mapping[str, Any], base: str) -> tuple[str, ...]:
-    """単位の PR のレビューの起動。設定（`workflow.launch.review`）があればそれ、無ければ `--pr` を持たない既定の起動。"""
+def _review_command(project: Mapping[str, Any], base: str, run: StageRun) -> tuple[str, ...]:
+    """単位の PR のレビューの起動。設定（`workflow.launch.review`）があればそれ、無ければ `--pr` を持たない既定の起動。
+
+    既定の起動だけに、区分の名前（`--round-pool`。`plan_runs.pool_name`）を足す。設定の起動は触らない（#5042）。"""
     workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
     launch = workflow["launch"] if isinstance(workflow.get("launch"), Mapping) else {}
     held = launch["review"] if "review" in launch else None
     if isinstance(held, list) and held and all(isinstance(a, str) and a for a in held):
         return tuple(held)
-    return tuple(launch_scripts.review_command("impl", base))
+    name = plan_runs.pool_name(run)
+    return (*launch_scripts.review_command("impl", base), *(("--round-pool", name) if name else ()))
 
 
 def _watching(ctx: Context, ports: Ports, hub: github.GitHub) -> units_queue.Watching:
