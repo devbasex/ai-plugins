@@ -63,8 +63,9 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | 書式との形だけの照合を足す | `branch_strategy` | `ndf.domains.release.names_decide` | `fits_branch_form`（新設）、`_pattern`（変更） |
 | `plugins/ndf/src/ndf/domains/worktree/merged_decide.py` | 変更 | スプリントの接頭辞を進行の表から読む | `progress.model` | `ndf.domains.worktree.merged_decide` | 定数 `SPRINT_PREFIX` |
 | `plugins/ndf/src/ndf/core/production_merge.py` | 変更 | 承認の要否に、工程の外の PR の経路を足し、`unknown` で承認を求めないようにする | `identity` | `ndf.core.production_merge` | `needs_approval`・`reaches_production`（変更） |
-| `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、複数のコミットの 1 ファイルを読む照会の文を持つ | — | `Pull` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILES_AT`（新設） |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を `github.graphql-batch` 件ごとに 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`branch_file_with`・`merge`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、複数のコミットの 1 ファイルを読む照会の文を持つ。エイリアスの照会を分けた単位ごとに送り、読めた分と読めなかった選択を返す処理を 1 か所に置く | `github_limits` | `Pull`・`Unread` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILES_AT`・`read_aliased`（新設）。`Unread` は `github.py` から移す（`github.py` は同じ名前で読み直せる） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を `github.graphql-batch` 件ごとに 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`・`aliased_partial`（新設）、`aliased`・`open_pulls_of_head`・`branch_file_with`・`merge`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_limits.py` | 変更 | GraphQL の応答が誤りと一緒に返した `data` を失敗に載せ、残りの要求を送らない失敗かを見分ける | — | `GitHubError` | `GitHubError`（項目 `partial`・`paths`、属性 `blocks_rest`） |
 | `plugins/ndf/src/ndf/core/release_config.py` | 変更 | マージ先のブランチの更新履歴から、PR を開いてから有効だった設定の版を読む | `GitHub` | `Versions` | `config_versions`・`versions_since`・`effective_commits`（新設）、`read_pair`（変更。本文に出る `read_pair_of` は、`read_pair` を呼ぶ既存の入口） |
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、確かめの照会に履歴の差分のコミットの設定の本文を並べて読む | — | `FileAt`・`MergeExpect`・`Verified` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `before_verify`）、`Verified`（項目 `versions`）、`verified_of`・`verify`（変更） |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`・`_Rejudge.before_verify`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
@@ -196,12 +197,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Pull`（項目 `created_at`） | `adapters/github_pulls.py` | 変更 | `created_at: str = ""`。`PULL_FIELDS` に `createdAt` を足し、`from_rest` は `created_at`、`from_graphql` は `createdAt` を読む | PR の作成時刻を持つ |
 | `FILES_AT` | 同上 | 新設 | GraphQL の文を組む関数（コミットごとに別名を付けた `object(oid:)` の `file(path:)` を 1 つの要求に並べる） | 複数のコミットの 1 ファイルの本文を選ぶ。`GitHub.files_at` の照会と、送信の直前の確かめの照会（`VERIFY_QUERY`・`MERGE_QUEUE_VERIFY_QUERY`・`read_pair` の照会）に足す別名の並びの両方に使う |
-| `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]` | 各コミットの `path` の本文を、渡した順に返す。照会は `github.graphql-batch` 件ごとに 1 回 |
+| `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> tuple[list[Optional[str]], set[str]]` | 各コミットの `path` の本文を渡した順に返し、照会に失敗して読めなかったコミットの集合を添える。照会は `github.graphql-batch` 件ごとに 1 回（`GitHub.aliased_partial`） |
+| `GitHub.aliased_partial` | 同上 | 新設 | `aliased_partial(self, selections: dict[str, str], batch: str = "github.graphql-batch") -> tuple[dict[str, Any], list[Unread]]` | 既存の `aliased` と同じように選択を上限の件数ごとのエイリアスの照会で読む。失敗を送出せず、読めた分と、読めなかった選択（`Unread`）を返す。照会を上限の件数ごとに分ける処理は、`aliased`・`aliased_partial`・`branch_file_with` の後続の要求で共通にする（`github_pulls.read_aliased`） |
+| `GitHubError`（項目 `partial`・`paths`） | `adapters/github_limits.py` | 変更 | `partial: Optional[dict[str, Any]] = None`、`paths: tuple[Optional[tuple[int \| str, ...]], ...] = ()` を足す | GraphQL の応答が誤りと一緒に返した `data` と、`NOT_FOUND` 以外の誤りの `path` を持つ。`GitHub.graphql` はこれまでどおり送出し、`aliased_partial` だけが読めた分に使う |
 | `GitHub.open_pulls_of_head` | 同上 | 変更 | `open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]` | `forks` が真なら、フォークの同じ名前のブランチの PR も候補に数えて返す（`Pull.cross_repository` で見分けられる）。既定の偽では、これまでどおり除く |
 | `FileAt`（項目 `tip`） | `adapters/github_merge.py` | 変更 | `tip: Optional[str] = None` を足す。`branch_file_with` と送信の直前の確かめの照会で、ブランチの `target { oid }` も読む | 設定を読んだ時点のマージ先のブランチの先端のコミット ID を持つ。履歴がこのコミットまでつながるかの照合に使う |
-| `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の先端と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`）。履歴の先端（`tip`）は、ID が `last_id` の項目の更新後のコミット（`after`）である。`tip` と `last_id` は必ず同じ更新の項目を指す。設定を最初に読んだ時点の先端（`FileAt.tip`）とは別の値で、履歴に `FileAt.tip` より新しい更新があれば、その更新の `after` になる |
+| `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int`、`complete: bool = True` | `complete` は、すべての版の本文を照会できたかを表す。偽なら、`texts` は本文を照会できた版だけを古い順に持つ。確かめた設定の版の本文と、履歴の先端と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`）。履歴の先端（`tip`）は、ID が `last_id` の項目の更新後のコミット（`after`）である。`tip` と `last_id` は必ず同じ更新の項目を指す。設定を最初に読んだ時点の先端（`FileAt.tip`）とは別の値で、履歴に `FileAt.tip` より新しい更新があれば、その更新の `after` になる |
 | `effective_commits` | 同上 | 新設 | `effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]` | ブランチの更新（`GitHub.branch_activity` の新しい順の各項目）から、起点の時点でブランチが指していたコミットと、それ以後にブランチが指した各コミットを古い順に返し、読んだ最も新しい項目の ID と、起点の項目を添える。起点は `since` が真を返す最初の項目。特定できなければ None |
-| `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。履歴を読めなければ None。本文の照会が途中で失敗したら、読めた分を `complete=False` で返す |
+| `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。更新履歴を取得できなければ None。履歴を取得でき、本文の照会が失敗した場合は、最初の照会で失敗しても None にせず、取得済みの本文と `complete=False` を返す |
 | `Since` | 同上 | 新設 | `class Since(NamedTuple)`: `texts: list[Optional[str]]`、`commits: list[str]`、`tip: str`、`last_id: int` | 送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）と、本文をまだ読んでいないコミット（`commits`）と、読んだ履歴の最も新しい更新後のコミット（`tip`）と項目の ID を持つ。本文は読まない（送信の直前の確かめの照会に並べて読む） |
 | `versions_since` | 同上 | 新設 | `versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]` | 更新履歴を新しい順に 1 回だけ読み、前回読んだ最も新しい更新（ID が `held.last_id` の項目）に当たれば、`held.texts` とその後のコミットを返す。先に PR の作成時刻より前の更新に当たれば、読んだ範囲のコミットを全件として返す（`texts` は空）。取得したページを読み直さず、設定の本文も照会しない |
 
@@ -218,16 +221,18 @@ plugins/ndf/
     - 添える ID は、読んだ項目のうち最も新しいものの `id` である（起点より新しい項目が無ければ起点の項目の `id`）。起点の項目そのものも添え、呼び手がどちらの条件で起点に当たったかを見分けられるようにする
   - 副作用: 無し（一覧は呼び手が渡す。`branch_activity` は反復子なので、読むのをやめた後のページは取得しない）
 - `GitHub.files_at`
-  - 事後条件: 戻り値の長さは `commits` と同じ。ファイルが無いコミットは None
-  - 副作用: 受け取ったコミットから同じコミットを除き、`github.graphql-batch`（100 件）ずつ GraphQL で 1 回照会する（既存の `GitHub.aliased`）
+  - 事後条件: 1 つ目の値の長さは `commits` と同じ。ファイルが無いコミットは None。照会に失敗して読めなかったコミットも None で、2 つ目の値（読めなかったコミットの集合）に入る。失敗は送出しない
+  - 事後条件: GitHub が同じ応答に読めた結果と誤りを一緒に返したとき（[実行資源の上限](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#other-resource-limits)など）は、読めた結果を残し、誤りの `path` が指すコミットだけを読めなかったとする。誤りが `path` を持たなければ、値の無いコミットを読めなかったとする。読めない番号（`NOT_FOUND`）の誤りは、ファイルが無いとして読めた側に数える
+  - 副作用: 受け取ったコミット全体から同じコミットを除いてから、`github.graphql-batch`（100 件）ずつ GraphQL で 1 回照会する（`GitHub.aliased_partial`）。分ける前に全体で除くので、同じコミットが分ける境界をまたいでも 1 回しか選ばない
+  - 副作用: ある要求が失敗しても、GitHub が要求を受けて中身を断った失敗なら、残りの要求を送る。通信の失敗・5xx・上限・認証の失敗（401 と 403）は残りの要求も同じ理由で読めないので、残りを送らずに読めなかったコミットに数える。失敗した要求は打ち直さない
   - 回数の数え方: `config_versions` が渡すコミットは、PR を開いた時点にブランチが指していたコミット（起点の項目の `after`）と、その後の更新ごとにブランチが指したコミットである。回数は、同じコミットを除いた件数を 100 で割って切り上げた値である。たとえば PR を開いた後に 100 回の更新があり、コミットがすべて異なれば 101 件で 2 回になる。最大は、履歴の上限 `github.list-pages` ページ（5,000 項目。起点の項目を含む）を読んだときの 5,000 件で 50 回である
   - 分ける理由: 全件を 1 回に載せると、GitHub の照会ごとの実行資源の上限に当たり、その照会が失敗して `config_versions` が履歴全体を None にする（承認を求めない側へ倒れる）。2026-12-03 に devbasex/ai-plugins の `.ndf/project.json` で測った値は、100 件が 2.6 秒、500 件が 6.2 秒で成功し、1,000 件は約 11 秒で HTTP 502 で打ち切られた。比べた案は次の 3 つである
     - 全件を 1 回: 照会は最少だが、1,000 件程度から失敗する。採らない
     - 500 件ごと: 照会は最大 10 回だが、測った時間が打ち切りの半分を超え、設定のファイルが大きいリポジトリでは打ち切られ得る。採らない
     - `github.graphql-batch`（100 件）ごと: 打ち切りまで余裕があり、ほかのエイリアスの照会と同じ上限の値を使える。採る
 - `config_versions`
-  - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` か `files_at` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。引数の `tip`（設定を最初に読んだ時点の先端 `FileAt.tip`）は、履歴がそこまでつながるかの照合にだけ使い、戻り値には入れない
-  - 事後条件: ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から、履歴の先端 `head` を決めて `Versions(files_at(commits, PROJECT_FILE), head, last_id)` を返す。`head` は ID が `last_id` の項目の `after` で、`commits` が空でなければその末尾、空なら起点の項目の `after` である。`commits` が空なら本文を照会せず `Versions([], head, last_id)` を返す。引数の `tip` を入れないのは、設定を最初に読んだ後に別の PR がマージされ、その更新も履歴で確かめた場合に、`last_id` と `tip` が別々の更新を指さないようにするためである。別々の更新を指すと、送信の直前に差分が無い経路（`versions_since` が `held.tip` を返す）で、確かめの照会の先端と古い先端を比べて、確かめ済みの更新なのに `TARGET_MOVED` で止まる
+  - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。引数の `tip`（設定を最初に読んだ時点の先端 `FileAt.tip`）は、履歴がそこまでつながるかの照合にだけ使い、戻り値には入れない
+  - 事後条件: ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から、履歴の先端 `head` を決めて `Versions(本文, head, last_id, complete)` を返す。本文は、`commits` の全体を 1 回で `files_at` へ渡して得た本文から、読めなかったコミットの分を除いたものである（古い順）。`complete` は、読めなかったコミットが無ければ真、あれば偽である。最初の照会で失敗してすべての本文が読めなかった場合も None にせず、`Versions([], head, last_id, complete=False)` を返す。None にすると、呼び手が送信の直前の差分の照会（`versions_since`）を省くためである。`head` は ID が `last_id` の項目の `after` で、`commits` が空でなければその末尾、空なら起点の項目の `after` である。`commits` が空なら本文を照会せず `Versions([], head, last_id)` を返す。引数の `tip` を入れないのは、設定を最初に読んだ後に別の PR がマージされ、その更新も履歴で確かめた場合に、`last_id` と `tip` が別々の更新を指さないようにするためである。別々の更新を指すと、送信の直前に差分が無い経路（`versions_since` が `held.tip` を返す）で、確かめの照会の先端と古い先端を比べて、確かめ済みの更新なのに `TARGET_MOVED` で止まる
 - `versions_since`
   - 事後条件: 起点の条件を「ID が `held.last_id` の項目、または時刻が `created_at` より前の項目」にして、`effective_commits` を 1 回だけ呼ぶ。新しい順に読むので、前回の確認位置がまだ一覧にあれば、先にそれに当たる。コミットではなく更新の項目そのもので照らすのは、先端が A → B → A と動いたときに、最後の A への更新を前回の確認位置と取り違えないためである
   - 事後条件: `effective_commits` の `tip` には、読んだ最も新しい項目の `after` を渡す（履歴の中の照合だけを行う）。読んだ履歴がマージ先の今の先端までつながるかは、呼び手が送信の直前の確かめの応答の先端と `Since.tip` を比べて確かめる（`_Rejudge.__call__`）。先端を先に読むと、その照会と送信の直前の確かめの照会が別に要るためである
@@ -240,10 +245,10 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GitHub.files_at` | 照会の失敗 | 通信・権限・GraphQL の誤り | `self.graphql` | 呼び出し元へ返す（`GitHubError`） | — | 再実行できる |
+| `GitHub.files_at` | 照会の失敗 | 通信・権限・GraphQL の誤り（同じ応答に読めた結果と誤りが一緒に返る場合を含む） | `GitHub.aliased_partial` | 送出せず、読めなかったコミットの集合として呼び出し元へ返す。同じ応答で読めた本文は残す | — | 再実行できる |
 | `config_versions` | 更新履歴を読み切れない | `branch_activity` が `github.list-pages` ページを超えた・通信の失敗 | `branch_activity` | 既定値で続ける（None） | 下の行と同じ | — |
-| `config_versions` | 設定の本文の照会が途中で失敗した | 100 件ごとの照会のどれかが失敗した | `_texts_at` | 失敗の前に読めた本文を捨てず、`Versions(…, complete=False)` で返す。読めた分で工程の PR と確定できれば承認を求め、確定できなければ決定 5 を当てる | 読めた旧設定が工程の PR を示していれば、`ndf ci merge` は承認を求める | — |
-| `config_versions`・`versions_since` | 有効だった版を特定できない | 履歴に抜けがある・PR を開いた時点まで遡れない（空の応答を含む）・判定に使ったコミットが履歴に無い（`config_versions` だけ）・作成時刻か先端のコミットが空・上の 2 つ | `effective_commits`・`config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求めない。設計文書の決定 5） | `ndf ci merge` が承認を求めずにマージへ進む | — |
+| `config_versions` | 設定の本文の照会の一部か全部が失敗した | 100 件ごとの照会のどれかが失敗した。または、照会の応答で一部のコミットに誤りが返った | `files_at` が返す読めなかったコミットの集合 | 読めた本文を捨てず、`Versions(…, complete=False)` で返す。最初の照会で失敗しても None にしない。読めた分で工程の PR と確定できれば承認を求め、確定できなければ決定 5 を当てる | 読めた旧設定が工程の PR を示していれば、`ndf ci merge` は承認を求める | — |
+| `config_versions`・`versions_since` | 有効だった版を特定できない | 履歴に抜けがある・PR を開いた時点まで遡れない（空の応答を含む）・判定に使ったコミットが履歴に無い（`config_versions` だけ）・作成時刻か先端のコミットが空・更新履歴の照会が失敗した（`branch_activity` が `GitHubError` を投げた。`github.list-pages` ページを超えた場合を含む） | `effective_commits`・`config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求めない。設計文書の決定 5） | `ndf ci merge` が承認を求めずにマージへ進む | — |
 
 ### 内部のデータと定数
 
@@ -268,8 +273,8 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `Pull.from_rest`・`from_graphql` | 作成時刻を読む | 無ければ空 | — |
 | `effective_commits` | 作成後の更新 2 件と作成前の更新 1 件から、作成時のコミットと更新後の 2 つを古い順に返す。設定を変えたコミットが PR より前に作られ、PR を開いた後に fast-forward で入った履歴でも、作成時のコミット（旧設定）を返す | 作成前の項目があり、その `after` が `tip` で、作成後の更新が無ければ空の並び。作成前の項目に当たったら次のページを読まない。`tip` より新しい更新は版に含める | 空の応答は None（空の並びにしない）。隣り合う項目の `before` と `after` が違えば None。作成前の項目に当たらないまま一覧が終われば None。読んだどの `after` も `tip` でなければ None |
 | `versions_since` | 前回読んだ最も新しい項目の後の更新 1 件だけを読み、`held.texts` とその更新後のコミットを返す。設定の本文は照会しない | 前回の後に更新が無ければ `commits` は空。前回の後に先端が A → B → A と動いたら、`commits` に B と A の両方を返す（最後の A への更新を起点と取り違えない）。前回の項目が一覧から消えていれば、同じ読み取りで作成時刻まで遡ったコミットを全件として返し（`texts` は空）、`branch_activity` を 2 回目に呼ばない | 抜けがあれば、そこで None を返し、`config_versions` を呼ばない |
-| `GitHub.files_at` | 3 つのコミットの本文を渡した順に返す | 同じコミットを 2 回渡しても照会では 1 回選ぶ。ファイルの無いコミットは None | 照会の失敗は `GitHubError` |
-| `config_versions` | 特定したコミットの本文を返す。設定を最初に読んだ先端より新しい更新が履歴にあれば、`Versions.tip` はその最も新しい更新の `after` で、`last_id` と同じ項目を指す | `created_at` か `tip` が空なら照会せず None。作成後の更新が無ければ `files_at` を呼ばず本文の空の並びで、`Versions.tip` は起点の項目の `after` | `branch_activity` が `GitHubError` なら None。`effective_commits` が None なら None |
+| `GitHub.files_at` | 3 つのコミットの本文を渡した順に返す | 同じコミットを 2 回渡しても照会では 1 回選ぶ。分ける境界をまたいで同じコミットがあっても、異なるコミットが 100 件なら照会は 1 回。ファイルの無いコミットは None | 同じ応答で一部のコミットに誤りが返れば、読めた本文を残し、誤りが指すコミットだけを読めなかったとする。応答に `data` が無ければ全件を読めなかったとする。どちらも送出しない |
+| `config_versions` | 特定したコミットの本文を返す。設定を最初に読んだ先端より新しい更新が履歴にあれば、`Versions.tip` はその最も新しい更新の `after` で、`last_id` と同じ項目を指す | `created_at` か `tip` が空なら照会せず None。作成後の更新が無ければ `files_at` を呼ばず本文の空の並びで、`Versions.tip` は起点の項目の `after` | `branch_activity` が `GitHubError` なら None。`effective_commits` が None なら None。`files_at` が読めなかったコミットを返せば、そのコミットを除いた本文と `complete=False` を返す（すべて読めなくても None にしない） |
 
 ## `ndf ci merge`（`ci_cli.py`・`github_merge.py`）
 

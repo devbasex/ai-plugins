@@ -66,11 +66,15 @@ class GitHubError(Exception):
     `quota` は上限に当たったスロット（`rest`・`graphql`。上限でなければ None）。`unreached` は要求が GitHub へ届かなかったマーカーで、
     状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は False。
     `secondary` は二次レート制限か、`hinted` は GitHub が待ちの秒を示したか、`reasons` は拒否の理由の全文（切り詰めない。`of` が書く）。
-    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。"""
+    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。
+    `partial` は GraphQL の応答が誤りと一緒に返した `data`（無ければ None）、`paths` は `NOT_FOUND` 以外の誤りの `path`
+    （GitHub が付けなかった誤りは None）。実行資源の上限に当たると、GitHub は読めた分と誤りを同じ応答で返す（`GitHub.aliased_partial`）。"""
 
     secondary = hinted = recorded = False
     reasons: tuple[str, ...] = ()
     types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`of` が書く）
+    partial: Optional[dict[str, Any]] = None
+    paths: tuple[Optional[tuple[int | str, ...]], ...] = ()
 
     def __init__(
         self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
@@ -90,6 +94,11 @@ class GitHubError(Exception):
     def recoverable(self) -> bool:
         """打ち直せば通りうる失敗（`passing`）か、上限に当たった失敗（`quota` がある。待ちの秒が無い 403 も）か。"""
         return self.passing or self.quota is not None
+
+    @property
+    def blocks_rest(self) -> bool:
+        """分けた残りの要求も同じ理由で読めない失敗（不達・5xx・上限・認証の 401 と 403）か（`GitHub.aliased_partial`）。"""
+        return self.recoverable or self.status in (401, 403)
 
     @classmethod
     def of(cls, failure: Failure) -> GitHubError:

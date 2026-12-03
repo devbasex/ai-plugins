@@ -122,11 +122,9 @@ class _Activity:
             self.read += 1
             yield item
 
-    def files_at(self, commits: list[str], path: str) -> list[Optional[str]]:
+    def files_at(self, commits: list[str], path: str) -> tuple[list[Optional[str]], set[str]]:
         self.files.append((list(commits), path))
-        if self.fail:
-            raise GitHubError("本文の失敗")
-        return [self.texts.get(c) for c in commits]
+        return [self.texts.get(c) for c in commits], set()
 
 
 def _versions(hub: _Activity, tip: Optional[str] = C[3], created_at: str = OPENED):
@@ -183,30 +181,36 @@ def test_5133_config_versions_is_none_without_a_tip_or_a_creation_time(tip, crea
     assert _versions(hub, tip=tip, created_at=created_at) is None
 
 
-def test_5133_config_versions_is_none_when_the_history_or_the_text_fails() -> None:
+def test_5133_config_versions_is_none_when_the_history_fails() -> None:
     assert _versions(_Activity([], fail=True)) is None
+
+
+def test_5133_config_versions_returns_no_text_but_not_none_when_every_text_fails() -> None:
+    """最初の照会で本文が読めなくても None にせず、履歴の HEAD と ID を `complete=False` で返す（送信の直前の差分の照会を省かせない）。"""
     hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[3], "2026-01-11T00:00:00Z")))
-    hub.fail = False
-    hub.files_at = lambda commits, path: (_ for _ in ()).throw(GitHubError("本文の失敗"))  # type: ignore[method-assign]
+    hub.files_at = lambda commits, path: ([None] * len(commits), set(commits))  # type: ignore[method-assign]
     assert _versions(hub) == release_config.Versions([], C[3], 101, complete=False)
 
 
-def test_5133_config_versions_keeps_the_texts_read_before_a_later_batch_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    """本文を 1 件ずつ読む設定で 2 回目の照会が失敗しても、1 回目に読めた旧設定を捨てない（工程の PR の根拠に使える）。"""
-    monkeypatch.setattr(release_config.limits, "value", lambda name, key: 1)
+def test_5133_config_versions_keeps_the_texts_read_beside_an_unread_one() -> None:
+    """一部のコミットの本文が読めなくても、読めた旧設定を古い順のまま捨てない（工程の PR の根拠に使える）。"""
     hub = _Activity(
         _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
-        {C[0]: "旧"},
+        {C[0]: "旧", C[3]: "新"},
     )
     reads = hub.files_at
+    hub.files_at = lambda commits, path: (reads(commits, path)[0], {C[1]})  # type: ignore[method-assign]
+    assert _versions(hub) == release_config.Versions(["旧", "新"], C[3], 102, complete=False)
 
-    def flaky(commits: list[str], path: str) -> list[Optional[str]]:
-        if hub.files:
-            raise GitHubError("本文の失敗")
-        return reads(commits, path)
 
-    hub.files_at = flaky  # type: ignore[method-assign]
-    assert _versions(hub) == release_config.Versions(["旧"], C[3], 102, complete=False)
+def test_5133_config_versions_passes_the_whole_history_to_one_files_at_call() -> None:
+    """同じコミットへ戻る履歴も分けずに 1 回で渡し、重なるコミットの除去を `files_at` に任せる。"""
+    hub = _Activity(
+        _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[0], "2026-01-12T00:00:00Z")),
+        {C[0]: "旧", C[1]: "中"},
+    )
+    assert _versions(hub, tip=C[0]) == release_config.Versions(["旧", "中", "旧"], C[0], 102)
+    assert hub.files == [([C[0], C[1], C[0]], ".ndf/project.json")]
 
 
 def test_5133_effective_commits_returns_the_commits_oldest_first_with_the_origin() -> None:

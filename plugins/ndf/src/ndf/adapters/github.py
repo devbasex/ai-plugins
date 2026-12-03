@@ -45,6 +45,7 @@ from ndf.adapters.github_merge import landed as landed
 
 # `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
 from ndf.adapters.github_pulls import same_repo as same_repo
+from ndf.adapters.github_pulls import Unread as Unread
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
 from ndf.adapters.github_rules import NO_RULES, MethodFacts, RuleFacts, classic_facts_of, merge_facts, method_facts_of, rule_facts_of
 from ndf.contracts import limits
@@ -129,13 +130,6 @@ class Viewer(NamedTuple):
 
     login: str
     account_id: int
-
-
-class Unread(NamedTuple):
-    """`GitHub.branch_file_with` の後続の要求のうち失敗した 1 回。`names` はその要求に載せた選択の名前、`error` は失敗。"""
-
-    names: tuple[str, ...]
-    error: GitHubError
 
 
 def whole_blob_at(rev: str, path: str) -> str:
@@ -240,7 +234,8 @@ class GitHub:
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す。
-        HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。"""
+        HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。
+        誤りと一緒に `data` が返ったら、送出する `GitHubError` の `partial` と `paths` に載せる（`aliased_partial` が読めた分を使う）。"""
         with _translating(GRAPHQL, gate=self.gate):
             resp = self.api.graphql._request(query, variables)  # 誤りの写しへ応答のヘッダー（`Retry-After`）を渡す
             try:
@@ -250,7 +245,10 @@ class GitHub:
                     return exc.response.data
                 messages = "; ".join(e.message for e in exc.response.errors)
                 types = tuple(e.type for e in exc.response.errors if isinstance(e.type, str))
-                raise GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types)) from None
+                error = GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types))
+                error.partial = exc.response.data
+                error.paths = tuple(tuple(e.path) if e.path else None for e in exc.response.errors if e.type != "NOT_FOUND")
+                raise error from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
                 if limited is None:
@@ -280,12 +278,20 @@ class GitHub:
         返す辞書は `selections` のすべての名前をキーに持ち、読めなかった名前の値は None。途中で失敗したら
         `GitHubError` で、一部だけの結果を返さない。リポジトリが null なら `GitHubError`（3394-6）。
         """
-        out: dict[str, Any] = {}
-        for keys in _batches(list(selections), batch):
-            chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(keys)}
-            data = self.repository(github_pulls.aliased_query(chunk))
-            out.update({k: data[alias] if alias in data else None for alias, k in zip(chunk, keys)})
-        return out
+        return self._aliased(selections, batch, keep_going=False)[0]
+
+    def aliased_partial(self, selections: dict[str, str], batch: str = "github.graphql-batch") -> tuple[dict[str, Any], list[Unread]]:
+        """`aliased` と同じ照会で、失敗を送出せず、読めた分（読めない名前も None で持つ辞書）と読めなかった選択（`Unread`）を返す。
+
+        同じ応答で GitHub が読めた分と誤りを返したら（実行資源の上限など）、誤りが指す選択だけを読めなかったとする。失敗の後に
+        残りの要求を送るのは、GitHub が要求を受けて中身を断った失敗のときだけで、残りも同じ理由で読めない失敗（`blocks_rest`）なら
+        残りを送らずに 1 つの `Unread` にまとめる。失敗した要求は打ち直さない。"""
+        return self._aliased(selections, batch, keep_going=True)
+
+    def _aliased(self, selections: dict[str, str], batch: str, keep_going: bool) -> tuple[dict[str, Any], list[Unread]]:
+        """`aliased`（`keep_going` が偽。最初の失敗を送出する）と `aliased_partial`（真）の照会。"""
+        batches = [list(keys) for keys in _batches(list(selections), batch)]
+        return github_pulls.read_aliased(self.repository, selections, batches, keep_going)
 
     def nodes(self, numbers: Iterable[int], node: str, fields: str, batch: str = "github.graphql-batch") -> dict[int, dict]:
         """番号ごとの `node(number: N) { fields }` を上限 `batch` の件数ずつまとめて読む。その種類で無い・無い番号の値は空の辞書。"""
@@ -359,11 +365,14 @@ class GitHub:
             variables["after"] = conn["pageInfo"]["endCursor"]
         raise _too_many_pages(f"ブランチ {branch} の開いた PR の一覧が", pages, "github.list-pages")
 
-    def files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]:
-        """各コミットの `path` の本文を渡した順に返す（重なるコミットは 1 回だけ選ぶ）。`github.graphql-batch` 件ごとに 1 回の照会で読み、
-        全件を 1 回に載せない（1,000 件で GitHub が 502 で打ち切った。設計書の「GitHub から読む値」）。無ければ None。失敗は `GitHubError`。"""
-        got = self.aliased(github_pulls.files_at_selections(list(dict.fromkeys(commits)), path)) if commits else {}
-        return [github_pulls.blob_text(got.get(sha)) for sha in commits]
+    def files_at(self, commits: Sequence[str], path: str) -> tuple[list[Optional[str]], set[str]]:
+        """各コミットの `path` の本文を渡した順に返し、読めなかったコミットを添える（重なるコミットは全体で 1 回だけ選ぶ）。
+        `aliased_partial` で `github.graphql-batch` 件ごとに読む（1,000 件を 1 回に載せると GitHub が 502 で打ち切った）。ファイルが
+        無いコミットと照会が失敗したコミットの本文は None で、後者は 2 つ目の値にも入る。読めた本文を失敗で捨てない（#5133）。"""
+        if not commits:
+            return [], set()
+        got, unread = self.aliased_partial(github_pulls.files_at_selections(list(dict.fromkeys(commits)), path))
+        return [github_pulls.blob_text(got.get(sha)) for sha in commits], {sha for u in unread for sha in u.names}
 
     def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
         """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。
@@ -765,14 +774,9 @@ class GitHub:
         """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
         返すのは `branch_file` の値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
-        後続の要求ごとの `Unread` である。1 回の要求に載せる件数の上限（`github.graphql-batch`）には設定も 1 件と数え、
-        最初の要求は設定と選択を上限−1 件まで、残りの選択は上限の件数ごとに分けて読む。最初の要求の失敗は `GitHubError` を
-        送出する（設定を読めない）。後続の要求の失敗は送出せず、その要求に載せた名前と例外を `Unread` に入れる。
-
-        後続の失敗の後に残りを送るのは、GitHub が要求を受けてその要求の中身を断った失敗（GraphQL の誤りなど）のときだけである。
-        別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる。不達・5xx・上限・認証の失敗
-        （`passing`・`quota`・状態 401 と 403）は残りの要求も同じ理由で読めないので、残りを送らず 1 つの `Unread` にまとめる。
-        このため要求の数は、分けた後続の要求の数を超えず、失敗した要求を打ち直すこともない。
+        選択の `Unread` である。1 回の要求に載せる件数の上限（`github.graphql-batch`）には設定も 1 件と数え、最初の要求は設定と
+        選択を上限−1 件まで載せる。最初の要求の失敗は `GitHubError` を送出する（設定を読めない）。残りの選択は `aliased_partial`
+        で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。
         """
         names = list(selections)
         size = int(limits.value("github.graphql-batch", "count"))
@@ -783,20 +787,8 @@ class GitHub:
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
-        unread: list[Unread] = []
-        batches = list(_batches(names[len(first) :]))
-        for i, keys in enumerate(batches):
-            try:
-                out.update(self.aliased({k: selections[k] for k in keys}))
-            except GitHubError as exc:
-                if exc.recoverable or exc.status in (401, 403):
-                    rest = tuple(k for b in batches[i:] for k in b)
-                    out.update(dict.fromkeys(rest))
-                    unread.append(Unread(rest, exc))
-                    break
-                out.update(dict.fromkeys(keys))
-                unread.append(Unread(tuple(keys), exc))
-        return github_merge.file_at(repo), out, unread
+        rest, unread = self.aliased_partial({k: selections[k] for k in names[len(first) :]})
+        return github_merge.file_at(repo), {**out, **rest}, unread
 
     def _remember_viewer(self, node: Any) -> None:
         if self._viewer:

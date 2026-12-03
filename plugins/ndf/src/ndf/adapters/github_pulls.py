@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import cli_floor
+from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
@@ -371,6 +372,53 @@ def alias(i: int) -> str:
 def aliased_query(aliases: dict[str, str]) -> str:
     body = " ".join(f"{alias}: {selection}" for alias, selection in aliases.items())
     return f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {body} }} }}"
+
+
+class Unread(NamedTuple):
+    """`GitHub.aliased_partial` で読めなかった選択。`names` は読めなかった選択の名前、`error` はその要求の失敗。"""
+
+    names: tuple[str, ...]
+    error: GitHubError
+
+
+def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[str]) -> set[str]:
+    """誤りと一緒に返った `repository` の値 `repo` のうち、`exc` で読めなかったエイリアス。誤りの `path` がエイリアスを指せば
+    そのエイリアスを、指さない誤りがあれば値の無いエイリアスをすべて数える（値のあるエイリアスは GitHub が読めた分なので残す）。"""
+    named = {path[1] for path in exc.paths if path is not None and len(path) > 1 and path[0] == "repository"}
+    loose = any(path is None or len(path) < 2 or path[0] != "repository" for path in exc.paths)
+    return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
+
+
+def read_aliased(
+    read: Callable[[str], dict[str, Any]], selections: dict[str, str], batches: list[list[str]], keep_going: bool
+) -> tuple[dict[str, Any], list[Unread]]:
+    """名前を分けた `batches` ごとに、`selections` をエイリアスのクエリ 1 回で読む（`read` はクエリ → `repository` の値）。
+
+    返す辞書はすべての名前をキーに持ち、読めなかった名前の値は None。`keep_going` が偽なら最初の失敗を送出する。真なら送出せず、
+    同じ応答で GitHub が返した読めた分（`GitHubError.partial`）を残し、読めなかった名前を `Unread` に入れる。残りも同じ理由で
+    読めない失敗（`blocks_rest`）なら残りを送らない。"""
+    out: dict[str, Any] = dict.fromkeys(selections)
+    unread: list[Unread] = []
+    for i, keys in enumerate(batches):
+        chunk = {alias(j): selections[k] for j, k in enumerate(keys)}
+        later = tuple(k for b in batches[i + 1 :] for k in b)
+        try:
+            repo = read(aliased_query(chunk))
+        except GitHubError as exc:
+            if not keep_going:
+                raise
+            got = exc.partial.get("repository") if isinstance(exc.partial, dict) else None
+            got = got if isinstance(got, dict) else {}
+            missed = _missed_aliases(exc, got, chunk) if got else set(chunk)
+            out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
+            names = tuple(k for a, k in zip(chunk, keys) if a in missed)
+            if names or (exc.blocks_rest and later):
+                unread.append(Unread((*names, *later) if exc.blocks_rest else names, exc))
+            if exc.blocks_rest:
+                break
+            continue
+        out.update({k: repo.get(a) for a, k in zip(chunk, keys)})
+    return out, unread
 
 
 def issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:

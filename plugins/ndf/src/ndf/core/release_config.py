@@ -15,7 +15,6 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf.adapters import github_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
-from ndf.contracts import limits
 from ndf.core import production_merge
 
 
@@ -192,8 +191,9 @@ class Versions(NamedTuple):
     """PR を開いてから確かめた設定（`.ndf/project.json`）のバージョンの本文（ファイルが無いものは None、形が違うものは文字列のまま）と、
     履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。
 
-    `complete` が偽なら、本文の照会が途中で失敗し、`texts` は失敗の前に読めた分だけである。呼び手は、読めた分で工程の PR と
-    確定できれば承認を求め、確定できなければ判定できないとき（設計書の決定 5）として扱う。読めた根拠を失敗で捨てない（#5133）。"""
+    `complete` が偽なら、本文の照会の一部が失敗し、`texts` は読めたバージョンだけ（古い順）である。読めた分には、失敗した要求の前の
+    要求で読めた本文と、失敗と同じ応答で GitHub が返した本文の両方を含む。呼び手は、読めた分で工程の PR と確定できれば承認を求め、
+    確定できなければ判定できないとき（設計書の決定 5）として扱う。読めた根拠を失敗で捨てない（#5133）。"""
 
     texts: list[Optional[str]]
     tip: str
@@ -253,9 +253,10 @@ def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], ti
 
 
 def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]:
-    """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。履歴や本文の照会の失敗と、有効だったバージョンを特定できないとき
+    """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。更新履歴の照会の失敗と、有効だったバージョンを特定できないとき
     （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
-    読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。"""
+    読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。本文の照会が失敗したバージョンは
+    除き、`complete` を偽にして返す（最初の要求で失敗しても None にしない）。"""
     if not created_at or not tip:
         return None
     try:
@@ -265,19 +266,10 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
         commits, last_id, origin = found
     except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
-    texts, complete = _texts_at(hub, commits)
-    return Versions(texts, commits[-1] if commits else origin["after"], last_id, complete)
-
-
-def _texts_at(hub: GitHub, commits: list[str]) -> tuple[list[Optional[str]], bool]:
-    """コミットごとの設定の本文を `github.graphql-batch` 件ずつ読む。途中で失敗したら、それまでに読めた分と偽を返す。"""
-    size, texts = int(limits.value("github.graphql-batch", "count")), []
-    for start in range(0, len(commits), size):
-        try:
-            texts += hub.files_at(commits[start : start + size], production_merge.PROJECT_FILE)
-        except GitHubError:  # 失敗の前に読めた本文は捨てず、呼び手が工程の PR の根拠に使う（#5133）
-            return texts, False
-    return texts, True
+    # 全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
+    texts, unread = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else ([], set())
+    read = [text for commit, text in zip(commits, texts) if commit not in unread]
+    return Versions(read, commits[-1] if commits else origin["after"], last_id, not unread)
 
 
 def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]:
