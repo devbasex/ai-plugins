@@ -631,8 +631,11 @@ def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
     実装のプランは、PR の番号の記録の無い保存先を、番号を読むステップから流さない（`_before_pr_number`）。
     """
     record, done = plan_runs.previous(work_dir, pair)
-    if record is None:
-        return None
+    return plan_start_from(work_dir, record, done) if record is not None else None
+
+
+def plan_start_from(work_dir: Path, record: Mapping[str, Any], done: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """読んだ前の回の記録 `record` と前の回の結果 `done` から求める、`plan_start` の開始点（記録を読み直さない呼び手が使う）。"""
     again = plan_runs.from_of(done["next"]) if done is not None and done["status"] == result.STOPPED and "next" in done else None
     start = again if again is not None else record.get("start")
     return _before_pr_number(work_dir, record, start) if isinstance(start, str) else None

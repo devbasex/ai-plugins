@@ -98,7 +98,7 @@ class StageRun:
     def pool_args(self) -> tuple[str, ...]:
         """レビューの起動へ渡す区分の引数列 `("--round-pool", <区分の名前>)`。工程から組まない実行（区分の名前が空）は空。"""
         name = pool_name(self)
-        return ("--round-pool", name) if name else ()
+        return (POOL_FLAG, name) if name else ()
 
     def env(self, extra: Mapping[str, str]) -> dict[str, str]:
         out = {**os.environ, **extra}
@@ -199,6 +199,10 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
         return got
     detail = "設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い"
     return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
+
+
+# レビューの起動へ区分の名前を渡す引数（`StageRun.pool_args`）
+POOL_FLAG = "--round-pool"
 
 
 def pool_name(run: StageRun) -> str:

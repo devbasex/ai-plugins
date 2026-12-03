@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
+from ndf.contracts import review_gaps
 from ndf.contracts.exit_codes import OK, STOPPED
 from ndf.domains.crossreview import criteria_decide, store
 from ndf.domains.records import mvv_decide
@@ -67,14 +68,18 @@ ORIGIN_KINDS = (ORIGIN_FIX, ORIGIN_CHANGE, ORIGIN_EARLIER, ORIGIN_UNKNOWN)
 TEST_PASSED, TEST_FAILURE, TEST_NONE, TEST_UNRUNNABLE, TEST_NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
 TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
 # 欠けの種類
-GAP_UNRESOLVED = "unresolved_finding"
-GAP_UNHANDLED = "unhandled_finding"
+GAP_UNRESOLVED = review_gaps.GAP_UNRESOLVED
+GAP_UNHANDLED = review_gaps.GAP_UNHANDLED
 GAP_NO_REASON = "skip_without_reason"
-GAP_MVV = "mvv_unresolved"
+GAP_MVV = review_gaps.GAP_MVV
 # 人の判断を待つ指摘（`stop_on_hold` のときだけ）
 GAP_HELD = "held_finding"
 # 延長ラウンドが要るのに予備延長枠が残らない（#4850 の決定 4）
-GAP_NO_EXTENSION = "no_extension_round"
+GAP_NO_EXTENSION = review_gaps.GAP_NO_EXTENSION
+# 延長枠切れの停止で、最後のラウンドの修正のコミットを相手役がまだ読んでいない（名前は `last_round`。#5120）
+GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = review_gaps.GAP_UNREVIEWED_FIX, review_gaps.UNREVIEWED_FIX_NAME
+# 要約の延長枠切れの欄（`required`: 続けるのに要る `limits.extension_rounds`、`unreviewed_fix`: 最後の修正が読まれていないか）
+EXTENSION, EXTENSION_REQUIRED = "extension", "required"
 # 承認ゲートの判定に要る MVV の記録の行を書けなかった（#3959）
 RECORD_FAILED = "mvv_record_failed"
 # 必ず人の承認が要る操作に当たる指摘かどうかの欄（ジャーナルと要約の指摘）
@@ -83,9 +88,9 @@ REDLINE = mvv_decide.REVIEW_REDLINE
 BY_NDF = "by_ndf"
 # 根拠の記述を確かめられたかの欄（ラウンドの記録と要約）と、確かめられなかった欠けの名前
 MVV_CHECKED = "mvv_checked"
-CITATION_CHECK = "citation_check"
+CITATION_CHECK = review_gaps.CITATION_CHECK
 # PR に届いていないコミットで見つけた根拠の記述の誤りの欄（要約では件数、状態ファイルでは中身）と、その欠けの名前
-UNSENT_CITATIONS = "unsent_citations"
+UNSENT_CITATIONS = review_gaps.UNSENT_CITATIONS
 
 
 class Finding(NamedTuple):
@@ -123,7 +128,8 @@ class Review(NamedTuple):
     （中身は PR に無いので指摘にしない）。`stop` はラウンドテストを実行できずに止まったときの停止理由（`wait_timeout`・`infra_wait`・
     `deps_missing`）と詳細で、欠けの判定より先に当てる。`incomplete`（延長ラウンドが残らない）と `work_stopped`（最後のラウンドが
     誤りで終わった）の `stop` は、指摘を数えた後に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。
-    `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。"""
+    `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。`extension` は延長枠切れの停止の `required` と
+    `unreviewed_fix`（#5120）。"""
 
     final: str
     rounds: int
@@ -133,6 +139,7 @@ class Review(NamedTuple):
     stop: Optional[tuple[str, str]] = None
     tests: Optional[dict[str, Any]] = None
     signed_off: Optional[dict[str, Any]] = None
+    extension: Optional[dict[str, Any]] = None
 
 
 class Verdict(NamedTuple):
@@ -162,9 +169,16 @@ def _left_open(f: Finding) -> bool:
     return f.outcome == UNRESOLVED and blocking(f) and not f.parked
 
 
+def _open_gap(f: Finding) -> dict[str, str]:
+    """未解決の指摘の欠け。重要度が尺度（表 severities）にあれば `severity` で載せ、無いか尺度に無ければ欄を省く（#5120）。"""
+    gap = _gap(GAP_MVV if f.mvv or f.by_ndf else GAP_UNRESOLVED, f.id, _gap_text(f))
+    severity = criteria_decide.severity_of(f.severity)
+    return {**gap, "severity": severity} if severity is not None else gap
+
+
 def _finding_gaps(findings: Sequence[Finding], *, mvv_checked: bool = True, unsent_citations: int = 0) -> list[dict[str, str]]:
     rest = [f for f in findings if not f.redline]
-    gaps = [_gap(GAP_MVV if f.mvv or f.by_ndf else GAP_UNRESOLVED, f.id, _gap_text(f)) for f in rest if _left_open(f)]
+    gaps = [_open_gap(f) for f in rest if _left_open(f)]
     gaps += [_gap(GAP_NO_REASON, f.id, f"見送った理由が無い: {_gap_text(f)}") for f in rest if f.outcome == SKIPPED and not f.reason]
     if not mvv_checked:
         reason = "PR が足した根拠の記述が承認済みの MVV に合うかを、最後のコミットで確かめられなかった（原因は注意にある）"
@@ -281,7 +295,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
-        gaps.append(_gap(GAP_NO_EXTENSION, "rounds", review.stop[1]))
+        gaps += _extension_gaps(review)
         return Verdict(STOPPED, "incomplete", f"{review.stop[1]}。{counts}", tuple(gaps), tuple(decisions), ())
     if review.final == INCOMPLETE_REVIEWERS:
         summary = f"{review.rounds} ラウンドで {review.final}（相手役が起動し直しても差分を読めなかった。理由は warnings）。{counts}"
@@ -306,6 +320,24 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
         decisions.append(_limit_decision(review))
         warnings = (f"収束ループは {review.final} で終わった（欠けは 0 件）",)
     return Verdict(OK, None, f"{review.rounds} ラウンドで {review.final}。{counts}", (), tuple(decisions), warnings)
+
+
+def extension_record(required: int, unreviewed_fix: bool) -> dict[str, Any]:
+    """延長枠切れの停止の記録（`Review.extension`）。`required` は続けるのに要る `limits.extension_rounds`、`unreviewed_fix` は
+    最後のラウンドの修正を相手役がまだ読んでいないか。キーは読む側の `_extension_gaps` とそろえる（#5120）。"""
+    return {EXTENSION_REQUIRED: required, GAP_UNREVIEWED_FIX: unreviewed_fix}
+
+
+def _extension_gaps(review: Review) -> list[dict[str, str]]:
+    """延長枠切れの欠け。名前は続けるのに要る値（`extension_rounds>=<要る値>`）で、最後のラウンドの修正を相手役がまだ読んでいなければ
+    `last_round` の欠けを足す（#5120）。要る値の無い要約（駆動を通さずに作ったもの）は、これまでの名前 `rounds` のまま。"""
+    ext = review.extension if review.extension is not None else {}
+    required = ext.get(EXTENSION_REQUIRED)
+    name = review_gaps.required_name(required) if type(required) is int else "rounds"
+    gaps = [_gap(GAP_NO_EXTENSION, name, review.stop[1] if review.stop else "")]
+    if ext.get(GAP_UNREVIEWED_FIX):
+        gaps.append(_gap(GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME, "最後のラウンドで直した修正を、レビューする AI がまだ読んでいない"))
+    return gaps
 
 
 def _id_of(item: dict[str, Any], prefix: str, i: int) -> str:
@@ -349,8 +381,12 @@ def as_review(data: Mapping[str, Any]) -> Review:
     stopped = (str(stop[0]), str(stop[1])) if isinstance(stop, list) and len(stop) == 2 else None
     tests, signed = data.get(TESTS), data.get(SIGNED)
     review = Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
+    extension = data.get(EXTENSION)
     return review._replace(
-        stop=stopped, tests=tests if isinstance(tests, dict) else None, signed_off=signed if isinstance(signed, dict) else None
+        stop=stopped,
+        tests=tests if isinstance(tests, dict) else None,
+        signed_off=signed if isinstance(signed, dict) else None,
+        extension=extension if isinstance(extension, dict) else None,
     )
 
 
@@ -366,6 +402,7 @@ def summary_of(review: Review, pr: int) -> dict[str, Any]:
         **({STOP: list(review.stop)} if review.stop is not None else {}),
         **({TESTS: review.tests} if review.tests is not None else {}),
         **({SIGNED: review.signed_off} if review.signed_off is not None else {}),
+        **({EXTENSION: review.extension} if review.extension is not None else {}),
     }
 
 

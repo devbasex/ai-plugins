@@ -1,6 +1,6 @@
 # #5120: cross-review のラウンドの上限を、実績から決めた既定とプロジェクトの設定で決める（実装計画）
 
-受け入れ条件のハッシュ値: #5120=492fd73b8a18
+受け入れ条件のハッシュ値: #5120=53712b82df02
 
 ## 関連リンク
 - 要求仕様: [issue-5120-requirements.md](./issue-5120-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
@@ -56,7 +56,7 @@
 
 ### Task 4: 延長枠切れで止まるとき、続けるための設定の値を示す
 - **対象ファイル:** `rounds_decide.py`（`reserve_short`・`no_reserve_detail`）、`drive.py`（`_rounds_from`）、`finish_decide.py`（延長枠切れの欠け）、`test_crossreview_rounds.py`、`plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** `unreviewed_fix`（最後のラウンドに、相手役がまだ読んでいない修正のコミットが残っているか）と `reserve_short` を新設する。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、`_fixed_critical` でなく `unreviewed_fix` を使い、見送りだけのラウンドではテストの再開へ進める。`reserve_short` が真になるのは、最後のラウンド自身にレビュー待ちの critical の修正のコミットがあり、それを読む延長ラウンドが残らないときだけである。前の修正を読む延長ラウンドで、修正が無くテストだけが止まった記録は偽にし、テストの再開へ進める。`_rounds_from` の始め（テストの再開の前）でそれが真なら、`incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。延長枠切れの欠け（`finish_decide.py`）の名前を `extension_rounds>=<要る値>` にし、区分の最後のラウンドが critical と同じに扱う項目を直し、その修正のコミット（`fix.commit`）がラウンドの読んだ `head` と違って残っていれば（`reserve_short` とは独立に判定する。全件を見送ってコミットが進まなかったラウンドでは足さない）種類 `unreviewed_fix`・名前 `last_round` の欠けを足す（設計書の「延長枠切れの欠けに載せる値」）。`no_reserve_detail` に `ignored` を足し、停止の文に、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にする操作と、続け方（工程から始めたレビューは `routes.retry` の後に、同じステートマシン ID を指定した `ndf progress next <machine_id>`、単独のレビューは同じ区分での再実行）と、リンクのときは実体にする操作を載せる。工程からの続け方には、工程の打ち直しがレビューのステップを通る場合に限ることを添える（設計書の「延長枠切れで止まったときの工程の経路」の最後）。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す。経路のテストは設計の検査への遷移を確かめ、`test_runner.py` では push まで終わったプランが `no_extension_round` の欠けを持つと、工程の最終結果が `incomplete` になる（設計承認ゲートへ進まない）ことを確かめる
+- **変更内容:** `unreviewed_fix`（最後のラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。重要度は見ない）と `reserve_short` を新設する。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、`unreviewed_fix` に critical の印（修正担当を起動する前に付く `critical_like`）の条件を加えた `fixed_critical` を使い、見送りだけのラウンドではテストの再開へ進める。`reserve_short` が真になるのは、判定待ちの再開でなく、区分の最後のラウンドについて `fixed_critical` が真で、それを読む延長ラウンドが残らないときである（詳細設計の `reserve_short`）。前の修正を読む延長ラウンドで、修正が無くテストだけが止まった記録は偽にし、テストの再開へ進める。`_rounds_from` の始め（テストの再開の前）でそれが真なら、`incomplete`・欠けの種類 `no_extension_round` で止め、状態の `rounds` を変えない。延長枠切れの欠け（`finish_decide.py`）の名前を `extension_rounds>=<要る値>` にし、区分の最後のラウンドが責了で終わっておらず、`rounds_decide.unreviewed_fix` が真なら、重要度にかかわらず種類 `unreviewed_fix`・名前 `last_round` の欠けを足す。この判定は `reserve_short` とは独立に行う。未レビューの修正が残っているかは、詳細設計の `unreviewed_fix` の仕様に従って判定する（設計書の「延長枠切れの欠けに載せる値」）。テストの修正の記録にも、修正担当の起動の前後で HEAD が進んだか（`advanced`）を残す。`no_reserve_detail` に `ignored` を足し、停止の文に、元の clone の `.ndf/review.json` で `limits.extension_rounds` を要る値以上にする操作と、続け方（工程から始めたレビューは `routes.retry` の後に、同じステートマシン ID を指定した `ndf progress next <machine_id>`、単独のレビューは同じ区分での再実行）と、リンクのときは実体にする操作を載せる。工程からの続け方には、工程の打ち直しがレビューのステップを通る場合に限ることを添える（設計書の「延長枠切れで止まったときの工程の経路」の最後）。判定待ちのラウンドを変えた上限で再開しても、保存した `kind` と `last` のままになることを縛る。`ndf progress next` の結果の組み立てと `design-pr-review` の `incomplete` の経路に、上限で終わった結果と延長枠切れの結果の例を足す。経路のテストは設計の検査への遷移を確かめ、`test_runner.py` では push まで終わったプランが `no_extension_round` の欠けを持つと、工程の最終結果が `incomplete` になる（設計承認ゲートへ進まない）ことを確かめる
 - **満たす受け入れ条件:** 10
 - **進め方:** 失敗するテスト（進行中に `extension_rounds` を下げた再開・修正の無い記録ではテストを再開する・停止の文の要る値・`progress next` が終了コード 2 にならない・プランの最終結果が `incomplete`）→ 通す最小実装 → 整理
 
@@ -111,7 +111,7 @@
 | リスク | 対処 |
 | --- | --- |
 | `limits.rounds` を書いたプロジェクトがレビューの前に止まる | 改名表の行で `ndf settings migrate` が消せるようにし、止まる文に廃止の理由と、差分を確かめてから適用する移行の手順を載せる（Task 2） |
-| 集計を打ち直すと、件数が下限に届き、規則が初期値と違う値を出す | 契約を書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す（Task 5） |
+| 集計を打ち直すと、件数が下限に届き、規則が初期値と違う値を出す | 契約を書き換えず、新しい集計と値を設計書へ戻して設計承認を取り直す（Task 5）。2026-12-03 に起き、利用者の回答で初期値（5・10・15）を採ると決まった（設計書の「未確認のまま残ること」）。Task 5 の契約の書き換えと Task 6 を、初期値で進める |
 | 既定の値を上げるので、設定を書いていないプロジェクトでレビューの回数と費用が増える | 設計書の決定 1 の代償と「影響と危険」に増分を書く。これまでの上限に戻す設定（`design_rounds: 3`・`code_rounds: 4`・`extension_rounds: 2`）を手順書に書く（Task 6）。集計を取り直して絞る（Task 5 のスクリプト） |
 | 既定の数に依る既存のテストが、値を上げると落ちる | 期待値を契約から読む形に直す（Task 5） |
 | 単位をまたいで `drive.py` と `test_crossreview_rounds.py` が衝突する | 単位の依存で直列にする（「並列と直列」） |

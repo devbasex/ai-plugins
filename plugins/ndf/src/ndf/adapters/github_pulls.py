@@ -26,6 +26,11 @@ def pull_url(repo: str, number: int) -> str:
     return f"{GITHUB_URL}{repo}/pull/{number}"
 
 
+def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
+    """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
+    return pull_url(repo, number) if repo and number else None
+
+
 def same_repo(a: str, b: str) -> bool:
     """2 つのリポジトリ名（`<所有者>/<リポジトリ>`）が同じか。GitHub の名前は大文字小文字を区別しない。"""
     return a.lower() == b.lower()

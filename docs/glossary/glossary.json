@@ -4114,14 +4114,14 @@
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds まで回し、途中で止まった後の再開では残りを続けて回す。--max-rounds を省いたときの数は、プロジェクトの設定（`.ndf/review.json` の `limits.design_rounds`・`limits.code_rounds`）があればその値、無ければ既定（設計の PR は 5、ほかは 10）である。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでで、基本の大きさの既定は 15 である（プロジェクトの設定 `limits.extension_rounds` で変えられる）",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
@@ -4134,7 +4134,7 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ（既定は 15。プロジェクトの設定 `limits.extension_rounds` で変えられる）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
     },

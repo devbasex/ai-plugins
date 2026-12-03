@@ -103,10 +103,16 @@ def command(*args: str, ask: tuple[str, ...] = ()) -> dict[str, Any]:
 
 
 def carry_cwd(out: dict[str, Any], cwd: object, tools: tuple[str, ...]) -> None:
-    """結果の後続コマンド（`next`・`routes`）のうち、サブコマンドが `tools` のものへ `--cwd <cwd>` を足す。"""
+    """結果の後続コマンド（`next`・`routes`、止まった工程の続け方 `metrics.recovery` の `choices` と `pending`）のうち、
+    サブコマンドが `tools` のものへ `--cwd <cwd>` を足す。"""
     routes = list(out["routes"].values()) if "routes" in out else []
     nxt = [out["next"]] if "next" in out else []
-    for cmd in [*nxt, *routes]:
+    metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
+    recovery = metrics["recovery"] if isinstance(metrics.get("recovery"), dict) else {}
+    listed = recovery["choices"] if isinstance(recovery.get("choices"), list) else []
+    chosen = [c["command"] for c in listed if isinstance(c, dict) and "command" in c]
+    pending = [recovery["pending"]] if "pending" in recovery else []
+    for cmd in [*nxt, *routes, *chosen, *pending]:
         if cmd is not None and cmd["argv"][1] in tools:
             cmd["argv"] = [*cmd["argv"], "--cwd", str(cwd)]
 

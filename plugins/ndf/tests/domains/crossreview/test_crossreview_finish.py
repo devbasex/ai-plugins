@@ -596,3 +596,20 @@ def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyP
     record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}
     assert not drive_tests._sign_off(run, record)
     assert fin.SIGNED not in record
+
+
+@pytest.mark.parametrize(
+    ("extension", "names"),
+    [
+        ({"required": 3, "unreviewed_fix": True}, [("no_extension_round", "extension_rounds>=3"), ("unreviewed_fix", "last_round")]),
+        ({"required": 1, "unreviewed_fix": False}, [("no_extension_round", "extension_rounds>=1")]),
+    ],
+)
+def test_issue_5120_extension_gap_carries_the_required_value_and_the_unread_fix(extension: dict, names: list) -> None:
+    """延長枠切れの欠けの名前は続けるのに要る値を持ち、最後の修正が読まれていなければ `last_round` の欠けを足す。要約を通しても変わらない。"""
+    review = fin.Review(fin.MAX_ROUNDS, 0, (), stop=("incomplete", "使い切った"), extension=extension)
+    again = fin.as_review(json.loads(json.dumps(fin.summary_of(review, 7))))
+    for item in (review, again):
+        got = fin.finish(item)
+        assert (got.status, got.kind) == ("stopped", "incomplete")
+        assert [(g["kind"], g["name"]) for g in got.gaps] == names
