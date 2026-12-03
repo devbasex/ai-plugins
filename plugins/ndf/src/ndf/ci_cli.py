@@ -867,7 +867,7 @@ def _queue_merge(
     def finish(outcome: MergeOutcome) -> dict:
         if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
             return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
-        return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
+        return got.merged(args, outcome, rejudge)
 
     bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [TOOL, *args.argv]
     waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=ci_plan.expire_entry)
