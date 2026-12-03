@@ -439,7 +439,7 @@ def test_the_current_try_skips_a_closed_returned_request_but_not_a_closed_releas
     sent = gate.request_release(st, run.read(st, tid), q, {})
     with store.transaction(st) as conn:
         plan.record_release(conn, pid, [sent["request"]], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
-        plan.close_request(conn, pid, sent["request"], "受け取った", run.ACTOR)
+        assert lane.read_plan(conn, pid)[0].requests[sent["request"]].closed is not None  # released の記録で閉じた
         assert asking.release_request_of(conn, q)[2].key == sent["request"]  # 閉じた released は飛ばさない
 
 
