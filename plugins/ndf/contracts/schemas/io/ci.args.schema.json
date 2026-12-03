@@ -97,7 +97,7 @@
         },
         "--method": {
           "type": "string",
-          "description": "マージの方式（squash・merge・rebase）。指定した方式は、マージ先で許可されている必要がある。merge queue に入れる場合、実際のマージにはキューに設定された方式を使う（--require-method で変えられる）。省けば基底のブランチで許された方式の先頭"
+          "description": "マージの方式（squash・merge・rebase）。ほかの値は invalid で止まる。指定した方式は、マージ先で許可されている必要がある。merge queue では、キューに設定済みの方式でマージする。--require-method を併用すると、その方式が --method と一致する場合に限ってキューへ入れる。省けば基底のブランチで許された方式の先頭"
         },
         "--require-method": {
           "type": "boolean",

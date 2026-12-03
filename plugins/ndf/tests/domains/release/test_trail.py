@@ -926,7 +926,7 @@ def _bound_argv(hub: merge_hub.MergeHub, *extra: str) -> list[str]:
     return _merge_argv(*bound, *extra)
 
 
-REQUIRED_ARGS = ("--method", "squash", "--required", "pytest", "--required", "lint", "--budget", "3600")
+REQUIRED_ARGS = ("--method", "squash", "--require-method", "--required", "pytest", "--required", "lint", "--budget", "3600")
 
 
 def test_the_merge_command_carries_the_presented_values_and_the_merge_target_settings(monkeypatch, capsys, last_result, tmp_path) -> None:
@@ -941,7 +941,7 @@ def test_the_merge_command_carries_the_presented_values_and_the_merge_target_set
 def test_the_merge_command_omits_the_checks_and_the_budget_without_required_checks(monkeypatch, capsys, last_result, tmp_path) -> None:
     hub = _release_hub(monkeypatch, files=_settings("merge", ()))
     got = _presented_answer(capsys, last_result, tmp_path)
-    assert got["next"]["argv"] == _bound_argv(hub, "--method", "merge")
+    assert got["next"]["argv"] == _bound_argv(hub, "--method", "merge", "--require-method")
 
 
 def test_the_merge_command_after_a_resumed_copy_carries_the_same_values(monkeypatch, capsys, last_result, tmp_path) -> None:

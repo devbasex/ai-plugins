@@ -41,6 +41,7 @@ from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import merge_rejudge, trail
+from ndf.values import REQUIRE_METHOD_FLAG
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -153,11 +154,12 @@ def _add_merge_options(m: argparse.ArgumentParser) -> None:
     m.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
     m.add_argument(
         "--method",
-        help="マージの方式（squash・merge・rebase）。指定した方式は、マージ先で許可されている必要がある。merge queue に入れる場合、"
-        "実際のマージにはキューに設定された方式を使う（--require-method で変えられる）。省けば基底のブランチで許された方式の先頭",
+        help="マージの方式（squash・merge・rebase）。ほかの値は invalid で止まる。指定した方式は、マージ先で許可されている必要がある。"
+        f"merge queue では、キューに設定済みの方式でマージする。{REQUIRE_METHOD_FLAG} を併用すると、その方式が --method と一致する場合に限って"
+        "キューへ入れる。省けば基底のブランチで許された方式の先頭",
     )
     m.add_argument(
-        "--require-method",
+        REQUIRE_METHOD_FLAG,
         action="store_true",
         help="merge queue に入れる場合も --method の方式でのマージを求める。キューに設定された方式が違う（読めない）ときは、"
         "キューへ入れずに止める。規則の無い strict の早送りでは、--method が設定の merge.commit と同じことも求める。--method と組で渡す",
@@ -715,8 +717,10 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
     if args.verify_merged and (args.pr is None or args.approved_head is None):
         # 番号を渡さない経路は開いている PR しか探さないので、マージ済みの PR を承認の値と照らせない（#3702）
         return result.stopped(TOOL, "invalid", "--verify-merged は --pr・--approved-head・--approved-base と組で渡す")
+    if args.method is not None and args.method not in github_merge.MERGE_METHODS:  # 打ち間違いを、マージの処理に入る前に止める
+        return result.stopped(TOOL, "invalid", f"--method は {'・'.join(github_merge.MERGE_METHODS)} のどれかで渡す（{args.method}）")
     if args.require_method and args.method is None:
-        return result.stopped(TOOL, "invalid", "--require-method は --method と組で渡す")
+        return result.stopped(TOOL, "invalid", f"{REQUIRE_METHOD_FLAG} は --method と組で渡す")
     if args.required and args.budget is None:
         return result.stopped(TOOL, "invalid", "--required を渡すときは --budget も渡す")
     if (args.presentation is None) != (args.approval is None):

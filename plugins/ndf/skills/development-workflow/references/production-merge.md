@@ -261,7 +261,7 @@ hook が直の `gh pr merge` を止めたときは、理由の案内に従う。
   （merge queue が必須でないと確かめたときの REST API のマージ、必須ならキューへ入れる手順）
 - PR は `github.com` にあるが、`GH_HOST` か作業ディレクトリのリモートが別のホストを指す: hook が示す引き継ぐ値（`--repo`・`--pr`・`--match-head-commit`・`--method`）で `ndf ci merge` を打つ
 
-`--method` は、マージ先に規則の無い `strict` の早送りでは設定の `merge.commit` と照らし、違えばマージせずに `refused` で止まる。
+`--method` に `--require-method` を添えると、マージ先に規則の無い `strict` の早送りでは、その方式を設定の `merge.commit` と照らし、違えばマージせずに `refused` で止まる。
 `ndf ci merge` が `refused` になったときは、理由で分ける。
 
 - 方式の食い違いが理由: 設定の `merge.commit` を確かめ、その方式で打ち直す

@@ -633,6 +633,14 @@ def test_4795_a_fast_forward_refuses_a_pull_head_other_than_the_worktree_head(mo
     assert hub.refs == [] and "e" * 12 in last_result(capsys.readouterr().out)["cause"]["detail"]
 
 
+def test_5133_a_mistyped_method_stops_before_the_fast_forward(monkeypatch, capsys, last_result) -> None:
+    """`--require-method` の無い規則の無い `strict` の早送りでも、対応しない方式名は参照を動かさずに `invalid` で止める（r4-4）。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "rebaes"]) == causes.exit_code("invalid")
+    assert hub.refs == [] and "rebaes" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
 @pytest.mark.parametrize(
     ("moved_at", "approved", "kind"), [(1, True, "approval_stale"), (2, True, "approval_stale"), (1, False, "refused")]
 )

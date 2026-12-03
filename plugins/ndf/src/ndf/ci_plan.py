@@ -493,7 +493,11 @@ def _unverified_stop(pull: Pull, error: str, found: Expiry) -> dict:
     """送る直前の確かめの照会が失敗し、キューの項目を外せなかったときの `transient`。承認と設定の有効性を確かめられなかったことと、
     項目の状態と操作を伝える（失効を見つけた停止 `ci_queue.released_stop` と違い、承認の取り直しは案内しない）。"""
     if found.dequeue == github_merge.ENTRY_CHANGED:
-        state = "キューの項目は別の追加に入れ替わっていたので外していない。キューの画面で PR の状態を確かめる"
+        # 外す前に差し替えを見つけた場合と、外した応答が別の項目だった場合（`ci_queue_expiry.confirmed_removal`）のどちらにも当たる案内
+        state = (
+            "キューの項目が、外そうとした項目から別の追加に入れ替わっていた（別の項目を外した可能性がある）。入れ替わった項目はこれ以上外さない。"
+            "キューの画面で PR の状態を確かめる"
+        )
     elif found.dequeue == github_merge.ORIGIN_UNKNOWN:
         state = ci_queue_expiry.ORIGIN_NOTE
     else:

@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import ci_queue, cli
+from ndf.values import REQUIRE_METHOD_FLAG
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish as publish_mod
@@ -252,14 +253,15 @@ def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str]]:
 def merge_command(repo: str, pr: int, approved: Approved) -> dict:
     """主体が `ndf_ci_merge` のときに次に打つ `ndf ci merge`（打つ側は引数を足さない）。承認した HEAD とマージ先を固定し、
     提示を指す利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式と必須のチェックはマージ先の設定の値で、
-    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）を添える。"""
+    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）を添える。設定の方式には `--require-method` を添え、
+    投入の直前のキューの方式が設定と違えばマージせずに止める。"""
     head, base, terms = approved
     argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
     if terms.config is not None:
         argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
     commit, required = _merge_settings(terms.project)
-    if commit is not None:
-        argv += ["--method", commit]
+    if commit is not None:  # 設定の方式は、投入の直前に読んだキューの方式とも照らす（違えば入れずに止める）
+        argv += ["--method", commit, REQUIRE_METHOD_FLAG]
     if required:
         for name in required:
             argv += ["--required", name]
