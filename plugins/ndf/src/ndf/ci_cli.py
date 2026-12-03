@@ -622,13 +622,17 @@ def _worktree_head(args: argparse.Namespace) -> tuple[Optional[str], Optional[di
     return head, None
 
 
+def _by_pull(args: argparse.Namespace) -> bool:
+    """`--pr` か `--pr-head` で PR を指したか。"""
+    return args.pr is not None or args.pr_head is not None
+
+
 def _held_mismatch(args: argparse.Namespace, pull: Pull, target: merge_approval.MergeTarget) -> Optional[dict]:
     """承認した対象（`--approved-head`・`--approved-base`）か、`--pr` のときのレビューを経た HEAD が今の PR と違えば止まる結果。"""
     mismatch = _approved_mismatch(args, pull)
     if mismatch is not None:
         return _stale(target, f"#{pull.number} の{mismatch}（承認ゲートから質問し直す）")
-    by_pull = args.pr is not None or args.pr_head is not None
-    if args.reviewed is not None and by_pull and not git.sha_matches(args.reviewed, pull.head_sha):
+    if args.reviewed is not None and _by_pull(args) and not git.sha_matches(args.reviewed, pull.head_sha):
         detail = f"#{pull.number} の HEAD がレビューを経た HEAD {args.reviewed[:12]} と違う"
         return result.stopped(TOOL, "refused", detail, instance=pull.head_sha)
     return None
@@ -719,11 +723,11 @@ def _invalid_target(args: argparse.Namespace) -> Optional[dict]:
         return result.stopped(TOOL, "invalid", "--pr-head は --branch・--pr と同時に使えない")
     if args.pr_head is not None and ":" in args.pr_head:
         return result.stopped(TOOL, "invalid", f"フォークの PR は {_RETRY_BY_NUMBER}")
-    if args.match_head_commit is not None and args.pr is None and args.pr_head is None:
+    if args.match_head_commit is not None and not _by_pull(args):
         return result.stopped(TOOL, "invalid", "--match-head-commit は --pr か --pr-head と組で渡す")
     if args.match_head_commit is not None and _SHA_FORM.fullmatch(args.match_head_commit) is None:
         return result.stopped(TOOL, "invalid", "--match-head-commit は 7〜40 桁の 16 進で渡す")
-    if args.branch is None and args.pr is None and args.pr_head is None:
+    if args.branch is None and not _by_pull(args):
         return result.stopped(TOOL, "invalid", "--branch か --pr か --pr-head のどれかを渡す")
     return None
 
