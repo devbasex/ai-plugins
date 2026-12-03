@@ -842,7 +842,16 @@ class _Reading(NamedTuple):
         hook = {"before_verify": rejudge.before_verify} if rejudge.held.outside else {}
         hook["release"] = release  # 送る直前の停止で、キューの項目を承認と追加時刻で確かめて外す関数（NDF だけで照らす経路。#5099）
         return MergeExpect(
-            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always, before, queue_only=queue_only, **hook
+            pull=pull,
+            base=pull.base_ref,
+            head=pull.head_sha,
+            config_path=PROJECT_FILE,
+            config_oid=self.pair.base.oid,
+            rejudge=rejudge,
+            always=always,
+            before_enqueue=before,
+            queue_only=queue_only,
+            **hook,
         )
 
     def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "merge_rejudge.Rejudge") -> dict:
