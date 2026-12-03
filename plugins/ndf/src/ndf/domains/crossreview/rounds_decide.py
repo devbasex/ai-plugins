@@ -64,6 +64,14 @@ class PreFix(enum.Enum):
     TEST = "test"  # 修正担当を起動せずにテストへ進む
 
 
+class Change(enum.Enum):
+    """ラウンドに入った変更（ラウンドの終わり方の判定に渡す。#5120）。"""
+
+    NONE = "none"  # 修正のコミットも、相手役が確かめ直すものも無い（全件を見送った・直すものが無かった）
+    RECHECK = "recheck"  # 修正のコミットは無いが、確かめ直すものが残る（未解決の指摘・コミットの無い「直した」・CI の失敗）
+    FIX = "fix"  # 相手役がまだ読んでいない指摘かテストの修正のコミットがある（責了の判定の対象）
+
+
 class Slot(NamedTuple):
     """次に回すラウンド。"""
 
@@ -280,17 +288,18 @@ def pre_fix(slot: Slot, reserve_left_: int, critical: bool, needs_fix: bool) -> 
     return PreFix.TEST
 
 
-def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str, self_review: bool) -> Optional[str]:
-    """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`fixed` は指摘かテストの修正が入ったか、`tests` は
+def ending(slot: Slot, pre: PreFix, critical: bool, change: Change, tests: str, self_review: bool) -> Optional[str]:
+    """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`change` はラウンドに入った変更（`Change`）、`tests` は
     ラウンドテストの `status`、`self_review` は修正担当が自己レビューを書いたか。最後のラウンドで critical の無い修正が入れば責了
-    （`signed_off`）で、自己レビューが無ければ `errored`（設計文書「最後のラウンドと責了」の表。#4850 の決定 3・不変条件 I4）。"""
+    （`signed_off`）で、自己レビューが無ければ `errored`（設計文書「最後のラウンドと責了」の表。#4850 の決定 3・不変条件 I4）。
+    修正のコミットは無いが確かめ直すものが残れば（`Change.RECHECK`）、収束にも責了にもせず次へ進む（#5120）。"""
     if pre is PreFix.STOP:
         return fin.MAX_ROUNDS
     if tests == fin.TEST_FAILURE:
         return fin.TEST_FAILED
-    if not fixed:
+    if change is Change.NONE:
         return fin.CONVERGED
-    if not slot.last or critical:
+    if change is Change.RECHECK or not slot.last or critical:
         return None
     return fin.SIGNED_OFF if self_review else fin.ERROR
 

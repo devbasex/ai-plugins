@@ -346,16 +346,28 @@ def test_critical_like(open_: list, handed: list, want: bool) -> None:
     ],
 )
 def test_ending_rows(last: bool, pre: rd.PreFix, critical: bool, fixed: bool, tests: str, want: Optional[str]) -> None:
-    assert rd.ending(rd.Slot(1, rd.NORMAL, None, last), pre, critical, fixed, tests, True) == want
+    change = rd.Change.FIX if fixed else rd.Change.NONE
+    assert rd.ending(rd.Slot(1, rd.NORMAL, None, last), pre, critical, change, tests, True) == want
+
+
+@pytest.mark.parametrize("last", [False, True])
+@pytest.mark.parametrize("critical", [False, True])
+def test_ending_goes_on_without_signing_off_while_something_is_left_to_recheck(last: bool, critical: bool) -> None:
+    """#5120: 修正のコミットは無いが確かめ直すもの（未解決の指摘・コミットの無い「直した」・CI の失敗）が残れば、最後のラウンドでも
+    収束にも責了（自己レビューが無ければ errored）にもせず次へ進む。残らなければ収束する。"""
+    slot = rd.Slot(4, rd.EXTENSION, rd.CRITICAL_FIXED, last)
+    assert rd.ending(slot, rd.PreFix.FIX, critical, rd.Change.RECHECK, fin.TEST_PASSED, False) is None
+    assert rd.ending(slot, rd.PreFix.FIX, critical, rd.Change.NONE, fin.TEST_PASSED, False) == fin.CONVERGED
+    assert rd.ending(slot, rd.PreFix.FIX, critical, rd.Change.RECHECK, fin.TEST_FAILURE, False) == fin.TEST_FAILED
 
 
 def test_ending_without_a_self_review_is_errored() -> None:
     """不変条件 I4: 責了の条件に当たっても、修正担当が自己レビューを書かなければ `errored`（次の起動は再開）。"""
     slot = rd.Slot(4, rd.NORMAL, None, True)
-    assert rd.ending(slot, rd.PreFix.FIX, False, True, fin.TEST_PASSED, False) == fin.ERROR
+    assert rd.ending(slot, rd.PreFix.FIX, False, rd.Change.FIX, fin.TEST_PASSED, False) == fin.ERROR
     # 責了に当たらない終わり方は自己レビューを問わない
-    assert rd.ending(slot, rd.PreFix.TEST, False, False, fin.TEST_PASSED, False) == fin.CONVERGED
-    assert rd.ending(slot, rd.PreFix.FIX, True, True, fin.TEST_PASSED, False) is None
+    assert rd.ending(slot, rd.PreFix.TEST, False, rd.Change.NONE, fin.TEST_PASSED, False) == fin.CONVERGED
+    assert rd.ending(slot, rd.PreFix.FIX, True, rd.Change.FIX, fin.TEST_PASSED, False) is None
 
 
 def test_a_signed_off_round_is_reused_or_rerun_like_a_converged_one() -> None:

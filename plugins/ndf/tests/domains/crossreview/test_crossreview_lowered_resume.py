@@ -43,7 +43,7 @@ def _rounds(pool: str, last: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def _run(rounds: list[dict[str, Any]], pool: str, extension_rounds: int) -> drive._Run:
+def _run(rounds: list[dict[str, Any]], pool: str, extension_rounds: int, journal: Any = None) -> drive._Run:
     cfg = SimpleNamespace(
         round_pool=pool,
         max_rounds=1,
@@ -52,7 +52,9 @@ def _run(rounds: list[dict[str, Any]], pool: str, extension_rounds: int) -> driv
         handed=(),
         settings=SimpleNamespace(limits_ignored=False),
     )
-    return drive._Run(cfg=cfg, g=None, ref=None, data={"rounds": rounds}, journal=_Journal(), warnings=[], process=[], history=[])  # type: ignore[arg-type]
+    return drive._Run(
+        cfg=cfg, g=None, ref=None, data={"rounds": rounds}, journal=journal or _Journal(), warnings=[], process=[], history=[]
+    )  # type: ignore[arg-type]
 
 
 def _stub_drive(monkeypatch) -> None:
@@ -164,12 +166,17 @@ def test_a_last_round_that_skipped_every_finding_converges_first_time_and_on_res
         ({"commit": "h3", "pushed": "p3", "fixed": ["r3-1"]}, []),  # 報告は head のままだが、送ったコミットがある（r2-1）
         ({"commit": "", "pushed": "p3", "fixed": ["r3-1"]}, []),
         ({"commit": "h3", "fixed": []}, [{"id": "r3-2"}]),  # コミットは進まないが、決めていない指摘が残る
+        ({"commit": "h3", "fixed": ["r3-1"]}, []),  # コミットの無い「直した」の報告（r3-2。相手役が確かめ直すまで済んだとしない）
+        ({"commit": "h3", "fixed": [], "ci": True}, []),  # ラウンドの始めに読んだ CI の失敗が残る（r3-1。解消した根拠が無い）
     ],
 )
 def test_a_round_with_something_left_to_read_goes_on_first_time_and_on_resume(monkeypatch, resume: bool, fix: dict, open_: list) -> None:
-    """r2-1・r2-2: 相手役が読んでいない修正（報告したコミットか送ったコミット）か未解決の指摘が残れば、テストが通っても収束にせず、
-    初回でも再開でも同じく次のラウンドへ進む。"""
-    record = _rounds("", {"fix": fix, "verdict": CR, fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
+    """r2-1・r2-2・r3-1・r3-2・r3-4: 相手役が読んでいない修正（報告したコミットか送ったコミット）か、確かめ直すもの（未解決の指摘・
+    コミットの無い「直した」・CI の失敗）が残れば、テストが通っても収束にせず、初回でも再開でも同じく次のラウンドへ進む。
+    最後の延長ラウンドでも責了の判定（自己レビューが無ければ errored）には入らない。"""
+    fix = dict(fix)
+    ci = {drive_tests.CI_KEY: {"failed": ["lint"]}} if fix.pop("ci", False) else {}
+    record = _rounds("", {"fix": fix, "verdict": CR, fin.TESTS: copy.deepcopy(NOT_RUN), **ci})[-1]
     assert _tested(monkeypatch, record, resume, open_) is None
     assert record["verdict"] == CR
 
@@ -192,3 +199,46 @@ def test_resumed_deferred_round_converges_through_rounds_from(monkeypatch) -> No
     rounds = _rounds("", {**copy.deepcopy(SKIPPED_ALL), fin.TESTS: copy.deepcopy(NOT_RUN)})
     final, stop, extension = drive._rounds_from(_run(rounds, "", 2), lambda *a, **k: None)
     assert (final, stop, extension, rounds[-1]["verdict"]) == (fin.CONVERGED, None, None, fin.CONVERGED)
+
+
+class _OpenJournal(_Journal):
+    """未解決の指摘が 1 件残るジャーナル。"""
+
+    def pending(self, handed: Any) -> tuple[list, list]:
+        return [{"id": "r3-1", "severity": "major"}], []
+
+
+def test_a_major_left_in_the_exhausted_last_round_stops_with_the_required_value_after_the_resumed_tests(monkeypatch) -> None:
+    """r3-4: 最後の延長ラウンドで major が残り、コミットも進まなかった記録のテストを再開して通すと、責了の判定（自己レビューが無いので
+    errored）に入らず、次の延長ラウンドを探して延長枠切れ（`incomplete`・続けるのに要る値 3）で止まる。"""
+    _stub_drive(monkeypatch)
+    monkeypatch.setattr(drive, "_tests_resume", _not_run_last)
+    monkeypatch.setattr(drive, "_round", lambda run, slot, launch: pytest.fail("ラウンドを回さない"))
+    monkeypatch.setattr(drive_tests, "_round_tests", _passed)
+    last = {"fix": {"commit": "h3", "fixed": []}, rd.CRITICAL_KEY: False, fin.TESTS: copy.deepcopy(NOT_RUN)}
+    rounds = _rounds("", last)
+    final, stop, extension = drive._rounds_from(_run(rounds, "", 2, _OpenJournal()), lambda *a, **k: None)
+    assert (stop[0], extension, rounds[-1]["verdict"]) == ("incomplete", {"required": 3, "unreviewed_fix": False}, CR)
+
+
+@pytest.mark.parametrize(("sent", "reopened"), [(None, ["r3-1"]), ("p3", [])])
+def test_a_fixed_report_without_a_commit_goes_back_to_unresolved(monkeypatch, sent: Optional[str], reopened: list) -> None:
+    """r3-2: 修正担当が「直した」と報告しても、コミットも送信も無ければ、相手役が確かめ直すまで未解決に戻す。送ったコミットがあれば戻さない。"""
+    back: list[str] = []
+    fix = {"commit": "h3", "fixed": ["r3-1"]}
+
+    def send(run: Any, round_no: int, head: str, given: dict[str, Any]) -> bool:
+        if sent is not None:
+            given["pushed"] = sent
+        return True
+
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    monkeypatch.setattr(drive.fixer, "run_fixer", lambda *a, **k: fix)
+    monkeypatch.setattr(drive.fixer, "consume", lambda *a, **k: None)
+    monkeypatch.setattr(drive.fixer, "send_fix", send)
+    monkeypatch.setattr(drive.store, "fix_result_path", lambda *a, **k: None)
+    run = _run([], "", 2, SimpleNamespace(reopen=back.extend))
+    run.cfg.state_dir = None
+    record = {"round": 3, "head": "h3", rd.KIND: rd.EXTENSION, rd.LAST: True}
+    assert drive._fix_required(run, 3, "h3", record, ([], []), lambda *a, **k: None) is None
+    assert back == reopened

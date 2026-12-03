@@ -104,27 +104,40 @@ def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, lau
     実行できなければ `errored`。テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる（不変条件 I3）。
     最後のラウンドで critical の無い修正が入れば責了（`_sign_off`）で、責了の条件がそろわなければ `errored`（不変条件 I4）。
     修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。
-    修正が入ったかは、初回も止まったテストの再開も同じ条件（`_fixed`）で決める（#5120）。"""
+    修正のコミットが入ったか（責了の判定に使う）と、コミットは無いが相手役が確かめ直すものが残るか（次のラウンドへ進むだけ）を
+    分けて（`_round_change`）、初回も止まったテストの再開も同じ条件で決める（#5120）。"""
     reviewed = record["verdict"]
     status = _round_tests(run, round_no, record, start, launch)
     if status == fin.ERROR:
         record["verdict"] = fin.ERROR
         return fin.ERROR
     pre = rd.PreFix.FIX if reviewed == CHANGES_REQUIRED else rd.PreFix.TEST
-    critical, fixed = bool(record.get(rd.CRITICAL_KEY)), _fixed(run, record)
-    ended = rd.ending(rd.resumed_slot(record), pre, critical, fixed, status, _self_review(record) is not None)
+    critical = bool(record.get(rd.CRITICAL_KEY))
+    ended = rd.ending(rd.resumed_slot(record), pre, critical, _round_change(run, record), status, _self_review(record) is not None)
     if ended == fin.SIGNED_OFF and not _sign_off(run, record):
         ended = fin.ERROR
     record["verdict"] = CHANGES_REQUIRED if ended is None else ended
     return ended
 
 
-def _fixed(run: Any, record: dict[str, Any]) -> bool:
-    """相手役に次のラウンドで読ませるものがあるか。相手役がまだ読んでいない修正のコミット（報告したものか送ったもの。
-    `rounds_decide.unreviewed_fix`）があるか、修正担当を起動したのに決めていない指摘か足すべき内容が残っていれば真。全件を
-    見送ってコミットが進まず、未解決の指摘も残らなければ偽で、テストが通れば収束にする（同じ HEAD へ延長ラウンドを回さない）。
-    初回のラウンドと止まったテストの再開が同じ条件で決める（#5120）。"""
-    return rd.unreviewed_fix(record) or (bool(record.get("fix")) and any(run.journal.pending(run.cfg.handed)))
+def _round_change(run: Any, record: dict[str, Any]) -> rd.Change:
+    """ラウンドに入った変更。相手役がまだ読んでいない修正のコミット（`rounds_decide.unreviewed_fix`）があれば `FIX`、無くても
+    確かめ直すもの（`_left_to_recheck`）が残れば `RECHECK`、どちらも無ければ `NONE`。"""
+    if rd.unreviewed_fix(record):
+        return rd.Change.FIX
+    return rd.Change.RECHECK if _left_to_recheck(run, record) else rd.Change.NONE
+
+
+def _left_to_recheck(run: Any, record: dict[str, Any]) -> bool:
+    """修正担当を起動したラウンドに、相手役が確かめ直すものが残るか。修正担当がまだ決めていない指摘か足すべき内容、コミットの無い
+    「直した」の報告（相手役が同じ HEAD で解消を確かめるまで済んだとしない）、ラウンドの始めに読んだ CI の失敗（解消した根拠が
+    無い）のどれか。修正担当を起動していないラウンドは偽（全件を見送って何も残らなければ、テストが通れば収束する）。"""
+    fix = record.get("fix")
+    if not fix:
+        return False
+    if store.list_of(fix, "fixed") or round_ci.ci_input(record.get(CI_KEY)).failed:
+        return True
+    return any(run.journal.pending(run.cfg.handed))
 
 
 def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional[str]:
