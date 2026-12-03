@@ -260,8 +260,7 @@ def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
             raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。1 以上の整数を書く")
         if key not in ROUND_KEYS and not _positive_finite(got):
             raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。正の数を書く")
-    declared = ProjectLimits(**value)
-    return declared._replace(**{k: int(v) for k in ROUND_KEYS if (v := getattr(declared, k)) is not None})
+    return ProjectLimits(**{key: int(got) if key in ROUND_KEYS else got for key, got in value.items()})
 
 
 def _unknown_keys(where: str) -> str:
