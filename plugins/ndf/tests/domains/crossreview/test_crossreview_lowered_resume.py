@@ -35,10 +35,11 @@ def _row(n: int, kind: str, pool: str, **extra: Any) -> dict[str, Any]:
 
 
 def _rounds(pool: str, last: dict[str, Any]) -> list[dict[str, Any]]:
-    """通常ラウンド 1 と延長ラウンド 2 つ（どれも critical を直した）。最後のラウンドは `last` で上書きし、誤りで止めた記録にする。"""
+    """通常ラウンド 1 と延長ラウンド 2 つ（どれも critical を直した）。最後のラウンドは誤りで止めた記録にし、`last` で上書きする
+    （`last` に `verdict` があればそれを使う）。"""
     fixed = {"fix": {"commit": "c", "fixed": ["r1-1"]}, rd.CRITICAL_KEY: True}
     rows = [_row(1, rd.NORMAL, pool, **fixed), _row(2, rd.EXTENSION, pool, **fixed), _row(3, rd.EXTENSION, pool, **fixed)]
-    rows[-1].update(verdict=fin.ERROR, **last)
+    rows[-1].update({"verdict": fin.ERROR, **last})
     return rows
 
 
