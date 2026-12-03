@@ -73,6 +73,8 @@ graph TD
 - 4 つの読む箇所は、1 つの読み込み（新設のストア）を通す。本体の保存先が変わっても、読み込みだけが知っていればよい
 - 本体のディレクトリには、固定の案内 `README.md` を置く。語が 1 つも無い用語集でも、本体のディレクトリが Git に残る
 - `split` は、旧い索引のパス（このリポジトリでは `docs/glossary.md`）を固定の短い案内文書に置き換え、これまでの参照先が開ける状態を保つ
+- 文書・PR の本文・Issue を書く AI（supervisor・worker・各 Skill の手順）は、書く前に `render` を打って用語集を読む。新しい作業場所で文書がまだ無くても、`render` が作る。`render` が止まれば、理由を報告して書かずに止まる（決定 11）
+- 変更で足した行と PR の本文に、廃止した語・未登録の語・廃止した識別子が無いかを、新しいコマンド `ndf records glossary lint` が機械で確かめる。CI の `glossary.yml` がすべての PR で打つので、開発の進め方（モード）によらず効く（決定 12）
 
 ## 構成要素
 
@@ -90,6 +92,10 @@ graph TD
 | `ndf records glossary split`（新設） | 単一ファイルの本体を新しい形へ一度だけ移す。手順と再実行の扱いは「`split` の手順と再実行」にある |
 | `plan-to-spec` の Skill（`plugins/ndf/skills/plan-to-spec/SKILL.md`） | 確定仕様の「用語」の章から用語集を指す先を、廃止する `document` から本体の `README.md` へ替える |
 | `scripts/lib/diff_kinds.py` | 文書のみの変更の判定。`source` をディレクトリ配下のパターンとして数える |
+| `ndf records glossary lint`（新設） | 変更で足した文書とコードの行、PR の本文に、廃止した語（`deprecated`・`deprecated_standalone`）・未登録の語（`unregistered`）・廃止した識別子（`deprecated_code`）が無いかを確かめ、見つけた場所と代わりに書く語を返す。これまで書いた AI の自己点検に任せていた 3 つの規則を機械の検査にする |
+| 語の当て方（新設 `glossary_lint_decide.py`） | 廃止した語・識別子の当て方（字種の境界・単独の出現・当てない語）と代わりに書く語を、`lint` と禁止語の検査（`checks/words.py`）の両方に 1 か所で持つ |
+| CI の `glossary.yml` | `render --check`・`meanings` に加えて、すべての PR とマージキューで `lint` を打つ。PR の本文を直したときも打ち直す |
+| 用語集を読む手順（`glossary-format.md` の「書く前に読む・書いた後に確かめる」） | 書く前の `render` と読む先、止まる条件、書いた後の `lint` を 1 か所に書く。`requirements-design`・`design`・`plan-to-spec` の Skill と、supervisor・worker の定義はここを指す |
 
 読み込みの依存の向きは、`checks/words.py` が `ndf.domains.records` のストアを呼ぶ形になる。`checks` から `domains` を呼ぶ前例が `checks/spec_docs.py`（`ndf.domains.settings` を読む）にある。
 
@@ -260,6 +266,7 @@ docs/glossary/                       … 設定の source（本体）
 | `ndf records glossary meanings` | 変えない（読む先だけがストアになる） |
 | `ndf records glossary init [--source <ディレクトリ>]` | 用語集を新しく用意する。欠けたものだけを書き、在るファイルは書き換えない。本体の `README.md` を先に書き、設定（`version: 1`・`format: json-files`・`source`（既定 `docs/glossary`）・`check`（今の glossary-format.md のテンプレートと同じ `paths` と `term_sections`））を最後に書く。本体の `README.md` は、`init` が書いても `split` が書いても、1 行目に同じマーカー（`<!-- ndf records glossary が作る。手で直さない -->`）を持つ。(1) 設定が無く、本体の場所にマーカーの無い `README.md` があれば、上書きせずに `exists` で止まり、そのパスを返す。利用者は `--source` で別の場所を選んで打ち直す。(2) 設定が新しい形で、本体の `README.md` が無ければ、本体のほかのファイルを変えずに `README.md` だけを書いて直す。(3) 設定が旧い形なら、何も書かずに `split` を示して止まる。(4) 設定と `README.md` がそろっていれば、何も書かず `ok` で終わる。(5) 何かを書く前に、本体の `README.md` のパスを `split` の手順 3 と同じく `git check-ignore` に渡し、無視の対象なら何も書かずに `ignored` で止まる。(1) の新規作成も (2) の `README.md` だけを書き直す場合も、この確かめを通す。無視の対象に本体を置くと、新しいクローンには設定だけが届き、本体が無いためである。`requirements-design` の Skill の手順 0（用語集を用意する）は、用語集が無いときにこのコマンドを打つ |
 | `ndf records glossary split [--to <ディレクトリ>]` | 旧い形の本体を新しい形へ移す。下の「`split` の手順と再実行」のとおり |
+| `ndf records glossary lint [--base <参照>] [--body-file <ファイル>]` | `--base` と `HEAD` の分岐点から足した行（追跡していないファイルは全行）と、`--body-file` の本文を確かめる（決定 12）。`--base` を省くと、プロジェクトの宣言（`.ndf/project.json` のブランチの運用）から取り込み先を求める。見つけなければ `ok`。見つければ `check_failed`（終了コード 1）で、`items` に `{path, line, rule, word, detail}` を並べる。`detail` は代わりに書く語（廃止した語・識別子）か、用語集へ足すか言い換えるかの案内（未登録の語）である。PR の本文の場所は `path` を `<PR の本文>` にする。設定が無いプロジェクトでは何も見ずに `ok`。設定か本体が読めなければ `precondition` |
 | `ndf records spec`（確定仕様化） | 変わった語のファイルだけを書き戻す。上限の行数の確かめは、文書を書かずに本文を作って行う。結果の `items[].path` と、コミットの対象のどちらにも、書き戻した語ファイル、確定仕様、削除した設計を入れ、生成した `.ndf/glossary-doc/` の文書は入れない。語ファイルは、すべてを一時ファイルへ書いてからまとめて名前を変えるので、書き込みで止まればどの語ファイルも変わらず、打ち直すとすべての語を書いて返す。名前の変更の途中で止まったとき、語を書いた後に設計の削除で止まったとき、コミットの前にセッションが切れたときのために、書く先のパスと中身の SHA-256 を名前を変える前に `.ndf/glossary-doc/spec.json` に記録し、打ち直したときは中身が記録と同じ語ファイルも返す。返すのはこの実行と前の実行が書いたファイルだけで、同じ確定仕様を指すだけのほかの語ファイルは入れない。確定仕様化は `-m` で返したパスだけをコミットし、コミットが成功したら記録を消す。コミットのメッセージには、前の操作を記録なしで見分けるための固定の形の行（トレーラー）を付ける。操作の id、引数の鍵（確定仕様・消す設計・語の出所の指定）、コミットに入れた `--include` とその本文のハッシュ、ほかのパスの中身のハッシュの 4 行である。中断で残った記録と、成功を受け取れずに打ち直した呼び出しは、このトレーラーで前の操作のコミットを見つけ、同じ操作で、コミットする予定だった中身が今の `HEAD` に残っているかで、前の完了を確かめる（詳細設計書の「完了を伝える前の中断」）。前の実行の後に利用者が編集した語は、利用者が差分を確かめて `--accept-edited` で指定したときだけコミットに含める（詳細設計書の「確定仕様化の書き戻し」）。用語集を設定しているプロジェクトでは `-m` を必須にする。これまでは `render` が書いた文書のパスも返していたが、文書は Git の無視の対象になるので、`git add` に明示して渡すと Git が拒んでコミットが止まるためである |
 
 `render` と `meanings` の終了コードと `tool: "records"` の結果の形は変えない。
@@ -384,7 +391,7 @@ docs/glossary/                       … 設定の source（本体）
   - プラグインの手順書にある本体のパスと、`plan-to-spec` の Skill が確定仕様の「用語」の章から指す先（廃止する `document` から本体の `README.md` へ）
   - 確定仕様化のコミットの対象。`ndf records spec` は、結果の `items[].path` と、`-m` を渡したときのコミットのどちらにも、書き戻した語ファイル、確定仕様、削除した設計を入れ、生成した `.ndf/glossary-doc/` の文書を入れない（「入出力のコントラクト」）。`plan-to-spec` の手順 7 は `items[].path` のすべてを `git add -A` に渡すので、無視の対象の文書が入ると Git が拒んでコミットが止まるためである（[Git の `add` の説明](https://git-scm.com/docs/git-add#_description)）
 - 採らなかった案: 参照の 163 か所をすべて書き換える（案内文書 1 つで足りる）
-- **代償**: 案内文書から語の一覧へは 1 回のコマンドを挟む
+- **代償**: 案内文書から語の一覧へは 1 回のコマンドを挟む。AI が文書を書く前に用語集を読む経路は、案内文書の手動の `render` に頼らず、決定 11 で手順として固定する
 - 根拠: Value 11「文書も正本が 1 か所にあり、写さずに指す」（MVV バージョン 11）
 - 根拠の当てはめ: 確定仕様は語の定義を写さず本体を指し、参照の書き換えも案内文書 1 つで済む方がよい
 
@@ -426,13 +433,46 @@ docs/glossary/                       … 設定の source（本体）
 - 根拠: Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）
 - 根拠の当てはめ: 示す語が、保存の並びで変わらない形がよい
 
+### 決定 11: AI が書く前に用語集を読む経路を、`render` を入口にして手順に固定する
+
+- **質問**: 文書をコミットしないので、新しい作業場所では `render` を打つまで文書が無い。本体は約 1,330 ファイルに分かれる。supervisor・worker・各 Skill が、語を書く前に用語集を確実に読むには、どうするか（2026-12-03、利用者の変更要求）
+- **選んだ案**: 書く前に `ndf records glossary render` を打つことを、読む入口に固定する。`render` は中身の変わったファイルだけを書くので、文書があれば何も書かずに終わり、無ければ作る。続けて、索引 `.ndf/glossary-doc/index.md` と、書く内容に関わるコンテキストの表 `.ndf/glossary-doc/contexts/<id>.md` を読む。`render` が `ok` でなければ（設定や本体の誤り、上限超過）、`summary` と `items` を呼び出し元へ報告し、書かずに止まる。この手順は `glossary-format.md` の新しい節「書く前に読む・書いた後に確かめる」1 か所に書き、次の入口から指す
+  - `requirements-design` の手順 0・3b と `design` の手順 0・書いた後の突き合わせ（今は本体の JSON を読んで照らす自己点検）
+  - `plan-to-spec` の確定仕様を書く手順
+  - supervisor と worker の定義（`plugins/ndf/agents/supervisor.md`・`worker.md`）。文書・PR の本文・Issue を書く作業の前に、この節を行う 1 行を足す。どの Skill を通らない作業（すべてのモードの PR の本文や、`cross-review` の修正担当の直し）も、ここで覆う
+  - 用語集の設定が無いプロジェクトでは、`render` が `precondition` で設定が無いことを示すので、読まずに書いてよい（止まるのは設定があって読めないときだけ）
+- 採らなかった案: 作業場所を用意するとき（`ndf worktree create`）や工程の開始で `render` を自動で打つ（作業場所を `git worktree add` で直接作る経路や、用意の後に本体が変わった場合に古い文書が残る。読む直前に打つ方が、いつも今の本体と一致する）
+- 採らなかった案: 本体の語ファイルを直接引く入口のコマンドを足す（語を指定して意味を返すコマンドは #3696 が足す。決定 2 のとおり、同じ入口を 2 つの課題で作らない）
+- 採らなかった案: 書く前に本体の JSON（約 1,330 ファイル）を AI が直接読む（読む量が大きく、トークンを増やす。照らす作業は決定 12 の `lint` が機械で行うので、AI が読むのは索引と関わるコンテキストの表で足りる）
+- **代償**: AI が書く前に `render` を 1 回打つ。文書があるときは書き込みが無く、読み込みの 15〜17 ms（「非機能の実現方式」の性能）で終わる。読んだかどうか自体は機械で縛らず、書いた結果を決定 12 の `lint` が確かめる
+- 根拠: Value 13「確かめたことだけが済んだとされる」・Value 14「語は業界に流通している語で 1 語 1 意味にそろい」（MVV バージョン 11）
+- 根拠の当てはめ: Value 14 から、書く前に今の用語集を読める経路が要る。Value 13 から、読めないときは黙って進まずに止まって報告する
+
+### 決定 12: 廃止した語・未登録の語・廃止した識別子を、足した行と PR の本文に対して機械で確かめる
+
+- **質問**: これまで機械が確かめるのは `stale_document`（`render --check`）と `deprecated_meaning`（`meanings`）だけで、`deprecated`・`unregistered`・`deprecated_code` は書いた AI の自己点検に任されていた。しかも自己点検の手順は、`design`・`requirements-design` を通る `standard`・`legacy-refactor` のモードにしか無かった。どこで、何に当てるか（2026-12-03、利用者の変更要求）
+- **選んだ案**: 新しいコマンド `ndf records glossary lint` を作り、CI の `glossary.yml` から、すべての PR とマージキューで打つ。すべての変更は PR を通るので、モードによらず効く。当てる範囲と規則は、`glossary-format.md` の「用語チェックの規則」の定義をそのまま使う
+  - 入力: `--base` と `HEAD` の分岐点から足した行（`git diff <base>...HEAD`）と、追跡していないファイルの全行。PR の本文は `--body-file` で渡す。CI では PR の作るマージのコミット（`HEAD`）の 1 つ目の親を `--base` にし、本文はイベントの `pull_request.body` を環境変数から書いたファイルで渡す
+  - 対象と規則: 文書（Markdown のファイルのうち、設定の `check.paths` か `check.banned.paths` に当たり、`check.banned.exclude` に当たらないもの）の足した行に `deprecated`・`deprecated_standalone`、`check.paths` の文書の `term_sections` の表の 1 列目に `unregistered`、コード（`.py`・`.sh`・`.js`・`.ts`。リポジトリのどこでも）の足した行に `deprecated_code`、PR の本文の全文に `deprecated`・`deprecated_standalone` を当てる。PR の本文には「用語」の表が無いので `unregistered` は当てない
+  - 誤検出で止めすぎない扱い: 足した行だけを見るので、これまでの文書の語では止まらない。今の規則の除き方（コードブロックとインラインコード、コードのコメント、生きた語の出現の内側、`deprecated_except`、単独の語の前後の漢字）をそのまま使う。説明のために廃止した語を書くときは、インラインコードで囲むかコメントに書く。ファイルごと外すときは、設定の `check.banned.exclude` に足す。本体（`source` の下）と `.ndf/glossary-doc/` は当てない。当たったときは、場所と代わりに書く語（決定 10 と同じ、当てはまるすべての語）を示す。未登録の語には、用語集へ足すか、示した近い語へ言い換えるかを案内する
+  - PR の本文を直したときも打ち直すよう、`glossary.yml` の `pull_request` に `edited` を足す
+  - 語の当て方は、禁止語の検査（`checks/words.py`）と同じ処理を使う。今の `words.py` の当て方（`pattern`・`_exempt_from` と、決定 10 の `_replacements`・`_choices`）を新しい `glossary_lint_decide.py` へ移し、`words.py` と `lint` の両方がそこから使う
+- 採らなかった案: `ndf check` の規則に足す（`ndf check` はプラグインの下のファイル全体を見る検査で、差分と PR の本文を入力に持たない。`script-structure.yml` は NDF に関わる変更のときだけ打つので、利用先のリポジトリと NDF の外の文書に効かない）
+- 採らなかった案: push の前の hook で確かめる（hook は利用者の環境ごとに登録が要り、登録していない環境と GitHub の画面で直した PR の本文に効かない。決定 1 と同じ理由）
+- 採らなかった案: 文書の全文に当てる（これまでの文書に残る語で、関係の無い PR が止まる）
+- **代償**: すべての PR で `glossary.yml` のジョブに `lint` の 1 ステップが増え、PR の本文を直すたびにジョブが走る。差分は 1 回だけ取り、用語集の読み込みは 1 回である（15〜17 ms）。実装の PR で、ジョブの所要時間を前後で測って PR 本文に書く。`checks/words.py` の当て方を移すので、禁止語の検査の当たる場所と語が変わらないことを、受け入れ条件 3 のテストで確かめる
+- 作り方: 自前で作る
+- 根拠: Value 13「確かめたことだけが済んだとされる」・Value 14「語は業界に流通している語で 1 語 1 意味にそろい」・Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）
+- 根拠の当てはめ: Value 13 と 14 から、自己点検でなく機械の検査で語をそろえる。Value 11 から、語の当て方を禁止語の検査と 1 か所で共有する
+
 ## 影響と危険
 
 この設計を実装すると、次のことが起きる。
 
 - **働く範囲**: NDF のプラグイン（`ndf records glossary`・`ndf records spec`・`ndf check`）と、用語集を持つ利用先のリポジトリ。このリポジトリでは `.ndf/glossary.json`・`.ndf/project.json`・2 つの CI のワークフローも変える
 - **プロジェクトごとに違うもの**: 本体のディレクトリ（設定の `source`）、検査の対象（`check`）、行数の上限（`max_lines`）。文書の保存先は固定にする
-- **影響する開発の進め方**: NDF の開発の進め方（モード）のうち、`standard`（通常の機能開発）と `legacy-refactor`（既存のコードの作り直し）は、今も設計の手順の中で `render --check`（`design` の Skill の手順 0）と `meanings`（語を用語集へ反映した後）を打っている。この設計は手順を足さず、変えない。移行の後は、同じ手順の 2 つのコマンドが新しい形の本体を読む
+- **影響する開発の進め方**: これまで、NDF の開発の進め方（モード）のうち、`standard`（通常の機能開発）と `legacy-refactor`（既存のコードの作り直し）だけが、設計の手順の中で `render --check`（`design` の Skill の手順 0）と `meanings`（語を用語集へ反映した後）を打ち、語の突き合わせを自己点検で行っていた。この設計では、書く前に `render` を打って読む手順（決定 11）を supervisor・worker の定義にも置き、`lint`（決定 12）を CI ですべての PR に当てるので、すべてのモードに効く。`standard`・`legacy-refactor` の自己点検の手順は、`lint` を打つ手順に替える
+- **PR が新しく止まりうる箇所**: 足した行か PR の本文に廃止した語・未登録の語・廃止した識別子があると、`glossary.yml` のジョブが落ちる。これまでの文書に残る語では止まらない。ジョブとワークフローの名前は変えないので、必須のチェックの設定は変えない
 - **移行の PR との衝突**: 移行の PR のマージ時点で、旧い本体を触っている未マージの PR は 1 回だけ衝突する。移行の後は、新しい形で語を足し直す。移行の PR をいつマージするかは、並行開発の計画を立てる側が、並行の設計 PR の少ない時点を選んで決める。この設計はマージの順序を縛らない
 - **参照の書き換え**: 実装の PR で、決定 6 の参照（確定仕様の中の 29 か所と 12 か所、プラグインの手順書の本体のパス、`plan-to-spec` の Skill）を新しいパスへ直す。直さないとリンクが開けなくなる
 - **壊れうる箇所**: コミットした文書が無くなるので、`docs/glossary/<id>.md` を直接開く手順書は、案内文書か本体を経由する形に直す
@@ -486,6 +526,9 @@ NDF は、Web サービス・モバイルアプリ・業務文書だけの 3 種
 | `init` の保全と再開 | 本体の場所にマーカーの無い `README.md` があると、上書きせずに `exists` で止まる。設定だけがあり `README.md` が無い状態で打ち直すと、`README.md` を書いて `render --check` が通る | 在るファイルを上書きするか、設定があるだけで `ok` を返すと落ちる |
 | 条件 5: 形の規則に反する用語集は落ちる | 「読み込みの規則と並び」の止まる条件が、それぞれ読み込みで止まり何も作らない | 検査の 1 つを外すと、その場合のテストが落ちる |
 | 安全: リポジトリの外に出ない | `source`・移行先・旧い文書のパスがリポジトリの外を指すか、シンボリックリンクを含むと、`split` と `render` が何も触らず `outside_repo` で止まる | 実パスの確かめを外すと、リポジトリの外のファイルが変わって落ちる |
+| 条件 6: 書く前に用語集を読む | 用語集の文書が無い新しい作業場所で、`claude -p` に要求仕様書の下書きを書かせ、stream-json の記録で、`render` の実行と索引の読み込みが、文書の書き込みより前にあることを確かめる。設定を壊した作業場所では、書き込みが無く、`render` の `summary` を報告して止まることを確かめる（実装の PR で 1 度。結果を PR 本文に書く。`.md` の文言を縛るテストは書かない） | 手順書と定義から `render` の行を外すと、記録で書き込みが先になって落ちる |
+| 条件 7: 足した行と PR の本文の検査 | 一時リポジトリで、文書に廃止した語を足すと `deprecated`、「用語」の表に用語集に無い語を足すと `unregistered`、`.py` に廃止した識別子を足すと `deprecated_code` で `check_failed` になり、`items` に場所と代わりに書く語が出る。PR の本文のファイルに廃止した語を書くと当たる。ベースにある既存の行の廃止した語・インラインコードやコードのコメントの中の語・`check.banned.exclude` のファイル・本体と `.ndf/glossary-doc/` は当たらない。設定が無いと `ok` | 差分でなく全文に当てると既存の行で落ちる。除き方を外すとインラインコードで落ちる |
+| 条件 3: 当て方の共有 | 当て方を `glossary_lint_decide.py` へ移した後も、`ndf check` の `banned-word` の当たる場所と語が前と同じ | 移すときに当てない語の扱いを落とすと、`banned-word` の結果が変わって落ちる |
 
 詳細設計は別ファイルに書いた（新設する関数が 2 つ以上あるため）: [issue-2884-design-detail.md](./issue-2884-design-detail.md)。新しいモジュール `glossary_migrate.py`（`init` と `split`）は、この詳細設計で足した。
 
@@ -493,7 +536,7 @@ NDF は、Web サービス・モバイルアプリ・業務文書だけの 3 種
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #2884 | 実装する | — | `plugins/ndf/src/ndf/domains/records/glossary_store.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（新設）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/src/ndf/domains/records/glossary.py`、`plugins/ndf/src/ndf/domains/records/glossary_decide.py`、`plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/checks/words.py`、`plugins/ndf/src/ndf/checks/README.md`、`scripts/lib/diff_kinds.py`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/ndf-settings/glossary.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/requirements-design/references/glossary-format.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`（手順 0 で `init` を打つ）、`plugins/ndf/tests/domains/records/test_glossary.py`、`plugins/ndf/tests/domains/records/test_glossary_store.py`（新設）、`plugins/ndf/tests/domains/records/test_glossary_migrate.py`（新設）、`plugins/ndf/tests/domains/records/test_spec.py`、`plugins/ndf/tests/checks/test_words.py`、`scripts/tests/test_ci_heavy_skip.py`、`.ndf/glossary.json`、`.ndf/project.json`、`.github/workflows/glossary.yml`、`.github/workflows/script-structure.yml`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`docs/specifications/`（本体のパスを指す参照の書き換え。ファイルは実装で列挙する）、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/README.md`、`docs/glossary/contexts/`、`docs/glossary/terms/`、`docs/glossary/<id>.md`（旧いコンテキストごとの文書。`split` が消す） |
+| #2884 | 実装する | — | `plugins/ndf/src/ndf/domains/records/glossary_store.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（新設）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/src/ndf/domains/records/glossary.py`、`plugins/ndf/src/ndf/domains/records/glossary_decide.py`、`plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/checks/words.py`、`plugins/ndf/src/ndf/checks/README.md`、`scripts/lib/diff_kinds.py`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/ndf-settings/glossary.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/requirements-design/references/glossary-format.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`（手順 0 で `init` を打つ）、`plugins/ndf/tests/domains/records/test_glossary.py`、`plugins/ndf/tests/domains/records/test_glossary_store.py`（新設）、`plugins/ndf/tests/domains/records/test_glossary_migrate.py`（新設）、`plugins/ndf/tests/domains/records/test_spec.py`、`plugins/ndf/tests/checks/test_words.py`、`scripts/tests/test_ci_heavy_skip.py`、`.ndf/glossary.json`、`.ndf/project.json`、`.github/workflows/glossary.yml`、`.github/workflows/script-structure.yml`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/src/ndf/domains/records/glossary_lint.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_glossary_lint.py`（新設）、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`、`plugins/ndf/agents/supervisor.md`、`plugins/ndf/agents/worker.md`、`docs/specifications/`（本体のパスを指す参照の書き換え。ファイルは実装で列挙する）、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/README.md`、`docs/glossary/contexts/`、`docs/glossary/terms/`、`docs/glossary/<id>.md`（旧いコンテキストごとの文書。`split` が消す） |
 
 ## 未確認のまま残ること
 

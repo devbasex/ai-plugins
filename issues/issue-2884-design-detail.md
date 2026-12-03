@@ -17,14 +17,18 @@ plugins/ndf/src/ndf/
 │   ├── glossary_migrate.py *  … init と split
 │   ├── glossary.py            … 設定の読み・文書の作成・文書の保存先の守り
 │   ├── glossary_decide.py     … 文書の本文を作る・意味の説明に残った廃止した語を見つける
+│   ├── glossary_lint.py *     … 足した行と PR の本文を読み、語の検査を当てる（lint）
+│   ├── glossary_lint_decide.py * … 廃止した語・識別子・未登録の語の当て方と代わりに書く語（I/O を持たない）
 │   ├── spec.py                … 確定仕様化の語の書き戻し
-│   ├── cli.py                 … init・split のサブコマンドと、止まったときの出力
+│   ├── cli.py                 … init・split・lint のサブコマンドと、止まったときの出力
 │   └── __init__.py            … モジュールの一覧の行
-└── checks/words.py            … 禁止語の読み込みと、代わりに書く語
+└── checks/words.py            … 禁止語の読み込み（当て方は glossary_lint_decide から使う）
 scripts/lib/diff_kinds.py      … 文書のみの変更の判定
+plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手順を指す 1 行
+.github/workflows/glossary.yml … lint を打つステップ
 ```
 
-依存の向き: `cli` → `glossary_migrate` → `glossary` → `glossary_store`・`glossary_decide`。`spec` は `glossary`・`glossary_store` を、`checks/words.py` は `glossary_store` だけを呼ぶ。`glossary_decide` は何も呼ばず、`glossary_store` は `jsonfile` と書き込みの補助（下の「既存の部品の再利用」）だけを呼ぶ。`glossary_migrate` は無視の確かめに `project.write.check_ignored` を呼ぶ。上へ戻る向きは無いので循環しない。この設計で足す型は、例外 2 つ（`StoreError`・`ReplaceError`）とデータクラス 1 つ（`SplitOutcome`）である。あわせて、既存の `GlossaryError` を `StoreError` の子にする。型が少なく、設計書にも型の関係の図が無いので、描かない。
+依存の向き: `cli` → `glossary_migrate` → `glossary` → `glossary_store`・`glossary_decide`。`cli` → `glossary_lint` → `glossary`・`glossary_lint_decide`。`spec` は `glossary`・`glossary_store` を、`checks/words.py` は `glossary_store` と `glossary_lint_decide` を呼ぶ。`glossary_lint_decide` は何も呼ばない。`glossary_decide` は何も呼ばず、`glossary_store` は `jsonfile` と書き込みの補助（下の「既存の部品の再利用」）だけを呼ぶ。`glossary_migrate` は無視の確かめに `project.write.check_ignored` を呼ぶ。上へ戻る向きは無いので循環しない。この設計で足す型は、例外 2 つ（`StoreError`・`ReplaceError`）とデータクラス 1 つ（`SplitOutcome`）である。あわせて、既存の `GlossaryError` を `StoreError` の子にする。型が少なく、設計書にも型の関係の図が無いので、描かない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -35,8 +39,12 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 | `plugins/ndf/src/ndf/domains/records/spec.py` | 変更 | 確定仕様化で変わった語のファイルだけを書き戻し、途中で止まっても打ち直しとコミットまで続けられる記録を持つ | `glossary`・`glossary_store`・`spec_decide`・`adapters.git` | — | `_glossary`・`finalize`・`commit`（変更）、`SpecOutcome`・`_check_paths`・`lock`・`_read_record`・`_settle`・`drop_record`・`mark_committing`・`_find_done`・`parse_trailers`・`new_op`・`spec_key`・`contents`（新設） |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `init`・`split` のサブコマンドを足し、止まった理由を `items` へ並べる | `glossary_migrate` ほか | — | `_glossary_init`・`_glossary_split`（新設）、`_glossary_render`・`_spec`・`_run`・`_parser`（変更） |
 | `plugins/ndf/src/ndf/domains/records/__init__.py` | 変更 | モジュールの一覧の行に 3 つのモジュールの名前を足す | — | — | — |
-| `plugins/ndf/src/ndf/checks/words.py` | 変更 | 禁止語を、新しい本体から読み、当てはまるすべての語で代わりを示す | `glossary_store` | `BannedWords` | `banned_words`・`_words_from`・`_standalone_from`（変更）、`_replacements`・`_choices`（新設） |
+| `plugins/ndf/src/ndf/checks/words.py` | 変更 | 禁止語を、新しい本体から読み、当てはまるすべての語で代わりを示す。当て方は `glossary_lint_decide` から使う | `glossary_store`・`glossary_lint_decide` | `BannedWords` | `banned_words`・`_words_from`・`_standalone_from`（変更）。`pattern`・`_exempt_from` は `glossary_lint_decide` へ移す |
 | `scripts/lib/diff_kinds.py` | 変更 | 用語集の本体をディレクトリ配下のパターンとして文書に数える | — | — | `_glossary_decl_files`（変更） |
+| `plugins/ndf/src/ndf/domains/records/glossary_lint.py` | 新設 | 足した行と PR の本文を集め、語の検査を当てて結果を返す | `glossary`・`glossary_lint_decide`・`adapters.git`・`core.branch_strategy` | — | `lint` |
+| `plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py` | 新設 | 廃止した語・識別子・未登録の語の当て方と、代わりに書く語を持つ（I/O を持たない） | なし | `Matcher` | `matcher`・`pattern`・`exempt_from`・`replacements`・`choices`・`code_forms`・`doc_hits`・`code_hits`・`body_hits` |
+| `plugins/ndf/agents/supervisor.md`・`plugins/ndf/agents/worker.md`・`plugins/ndf/skills/design/SKILL.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/plan-to-spec/SKILL.md`・`plugins/ndf/skills/requirements-design/references/glossary-format.md` | 変更 | 書く前に用語集を読み、書いた後に `lint` を打つ手順を 1 か所に書き、ほかはそこを指す | — | — | — |
+| `.github/workflows/glossary.yml` | 変更 | すべての PR とマージキューで `lint` を打ち、PR の本文を直したときも打ち直す | — | — | — |
 | `plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/contracts/schemas/ndf-settings/glossary.schema.json`・`plugins/ndf/docs/contracts/ndf-settings.md`・`plugins/ndf/skills/requirements-design/references/glossary-format.md` | 変更 | 設定の項目を新しい形にそろえる（`format` は `json-files` だけ・`document`、`document_dir` を外す） | — | — | — |
 | `plugins/ndf/contracts/schemas/io/records.args.schema.json`・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/docs/contracts/commands.md` | 変更 | `glossary init`・`glossary split` の引数、`spec finalize` の `--include`、止まったときの `items` の項目（`terms`・`file`・`detail`）を入出力の契約に足す。`commands.md` は `ndf check --write-spec` で作り直す | — | — | — |
 | `plugins/ndf/skills/plan-to-spec/SKILL.md`・`plugins/ndf/skills/plan-to-spec/references/excerpt.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/development-workflow/SKILL.md`・`plugins/ndf/skills/development-workflow/references/glossary.md`・`plugins/ndf/src/ndf/checks/README.md` | 変更 | 手順書の本体のパス・用語集を指す先・`init` を打つ手順を直す。`plan-to-spec` は廃止する `document` の代わりに本体の `README.md` を指し、`development-workflow/SKILL.md` の文書のファイルの判定は `source`・`document` でなく `source` の配下（`<source>/**`）を数える | — | — | — |
@@ -714,15 +722,16 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `banned_words` | `words.py` | 変更 | `banned_words(repo_root: Path, config_name: str) -> BannedWords` | 設定ファイルを読む前に、そのパスを `glossary_store.safe_path` で確かめる。続けて設定を読み、`glossary_store.read` で本体を読む。設定ファイルがリポジトリの外を指すとき・旧い形の設定・読み込みの失敗は `CheckError` にする |
-| `_replacements` | 同上 | 新設 | `_replacements(glossary: Mapping[str, Any], key: str) -> dict[str, list[str]]` | 廃止した語（項目 `key` の語）→ それを持つ語の `term` の一覧を、コンテキストの id の昇順・語の昇順で返す（同じ `term` は 1 回） |
-| `_choices` | 同上 | 新設 | `_choices(terms: Sequence[str]) -> str` | 代わりに書く語を言葉にする。1 つなら `「A」`、2 つなら `「A」か「B」`、3 つ以上なら `「A」、「B」か「C」` |
-| `_words_from` | 同上 | 変更 | `_words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]` | 廃止した語の理由を `廃止した語。{_choices}と書く` にする。設定の禁止語（`check.banned.words`）が上書きする優先順位は変えない |
-| `_standalone_from` | 同上 | 変更 | `_standalone_from(glossary: dict[str, Any]) -> dict[str, str]` | 単独の廃止した語の理由を `廃止した語（単独の出現）。{_choices}と書く` にする |
+| `replacements` | `glossary_lint_decide.py` | 新設 | `replacements(glossary: Mapping[str, Any], key: str) -> dict[str, list[str]]` | 廃止した語（項目 `key` の語）→ それを持つ語の `term` の一覧を、コンテキストの id の昇順・語の昇順で返す（同じ `term` は 1 回）。`lint` も使う |
+| `choices` | 同上 | 新設 | `choices(terms: Sequence[str]) -> str` | 代わりに書く語を言葉にする。1 つなら `「A」`、2 つなら `「A」か「B」`、3 つ以上なら `「A」、「B」か「C」`。`lint` も使う |
+| `_words_from` | `words.py` | 変更 | `_words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]` | 廃止した語の理由を `廃止した語。{choices}と書く` にする。設定の禁止語（`check.banned.words`）が上書きする優先順位は変えない |
+| `_standalone_from` | 同上 | 変更 | `_standalone_from(glossary: dict[str, Any]) -> dict[str, str]` | 単独の廃止した語の理由を `廃止した語（単独の出現）。{choices}と書く` にする |
 
 - `banned_words`
   - これまで: 設定の `source` を 1 つの JSON として読み、`terms` の先に出た語を代わりに書く語として示していた
   - 事後条件: `_exempt_from` は辞書の `terms` だけを見るので変えない。当たる場所と語は、本体の中身が同じなら変わらない
-- `_replacements`: `glossary` は `read` が返した並びの辞書である（`_replacements` は並べ直さない）
+- `replacements`: `glossary` は `read` が返した並びの辞書である（`replacements` は並べ直さない）
+- 当て方の移動: これまで `words.py` にあった `pattern`・`_part`・`_exempt_from`・`_exempted`・`_exempt_hit` を、名前の先頭の `_` を外して `glossary_lint_decide.py` へ移す（`_part`・`_exempted` は内部のまま）。`words.py` はそこから使い、振る舞いは変えない。禁止語の検査と `lint` が、同じ語を同じ規則で当てるためである（設計書の決定 12）
 
 ### 異常系の処理
 
@@ -737,6 +746,103 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | `_words_from`・`_standalone_from` | 1 つの廃止した語を 2 つの語が持つとき `「A」か「B」`、3 つで `「A」、「B」か「C」`。決定 10 の 10 語（`宣言`・`照合`・`行き先`・`控え`・`控える`・`区間`・`台帳`・`枠`・`段`・`印`）の理由が新しい文になる | 同じ語が複数のコンテキストに出る（1 回だけ）・設定の禁止語でもある `配布` の理由が「禁止語」のまま | — |
 | `banned_words` | 新しい形の本体から前と同じ場所の語が当たる。設定が無ければ空 | 当てない語（`_exempt_from`）の結果が前と同じ | 旧い形の設定で `CheckError`。設定ファイルがリポジトリの外を指すシンボリックリンクなら `CheckError`。`banned_words` が設定を読む関数（今の `words._read`）を、呼ばれたら失敗する差し替えに替え、差し替えが 1 回も呼ばれないことで、開く前に拒んだことを確かめる |
 
+## 語の検査（`glossary_lint.py`・`glossary_lint_decide.py`）
+
+満たす決定: 決定 12、受け入れ条件 7
+
+この設計では、これまで書いた AI の自己点検に任せていた 3 つの規則（`deprecated`・`unregistered`・`deprecated_code`）を、`ndf records glossary lint` が機械で確かめる。規則の定義（当たる条件と除き方）は `glossary-format.md` の「用語チェックの規則」にあり、ここでは写さず、どの関数が受け持つかを決める。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Matcher` | `glossary_lint_decide.py` | 新設 | `@dataclass(frozen=True)`。`words: re.Pattern[str] \| None`・`reasons: dict[str, str]`・`exempt: Mapping[str, frozenset[str]]`・`live: frozenset[str]`・`codes: re.Pattern[str] \| None`・`code_reasons: dict[str, str]`・`live_forms: frozenset[str]`・`sections: tuple[str, ...]` | 1 回の `lint` で使う当て方をまとめる |
+| `matcher` | 同上 | 新設 | `matcher(glossary: Mapping[str, Any], config: Mapping[str, Any]) -> Matcher` | 用語集の辞書と設定から `Matcher` を作る。`reasons` は `deprecated` と `deprecated_standalone` の語 → 代わりに書く語（`replacements` と `choices`）。`live` は生きた語の比べるキー。`live_forms` と `code_reasons` は `code` と `deprecated_code` の書き方（`code_forms`）から作る |
+| `pattern`・`exempt_from`・`replacements`・`choices` | 同上 | 移動・新設 | 上の「禁止語の検査」の表のとおり | 禁止語の検査と共有する |
+| `code_forms` | 同上 | 新設 | `code_forms(code: str) -> frozenset[str]` | 識別子の基本形から、`glossary-format.md` の書き方の表の 4 つの形（基本形・PascalCase・大文字・kebab-case）を返す |
+| `doc_hits` | 同上 | 新設 | `doc_hits(m: Matcher, path: str, text: str, added: Set[int] \| None, term_doc: bool) -> list[dict[str, Any]]` | Markdown の全文を行ごとに読み、コードブロックの内外を追いながら、`added` の行（`None` なら全行）にだけ `deprecated`・`deprecated_standalone` を当てる。`term_doc` なら、`sections` の見出しの下の表の 1 列目に `unregistered` も当てる。インラインコードの中は当てない |
+| `code_hits` | 同上 | 新設 | `code_hits(m: Matcher, path: str, text: str, added: Set[int] \| None) -> list[dict[str, Any]]` | コードの全文を読み、拡張子ごとのコメント（`.py`・`.sh` の `#`、`.js`・`.ts` の `//` と `/* */`）を除いた `added` の行に `deprecated_code` を当てる。複数行のコメントを追うため全文を読む |
+| `body_hits` | 同上 | 新設 | `body_hits(m: Matcher, text: str) -> list[dict[str, Any]]` | PR の本文を `doc_hits(m, "<PR の本文>", text, None, False)` で確かめる |
+| `lint` | `glossary_lint.py` | 新設 | `lint(root: Path, base: str \| None, body: Path \| None) -> list[dict[str, Any]]` | 設定と本体を読み、足した行を集め、各ファイルと本文に当てた結果を返す。設定が無ければ空を返す |
+| `_glossary_lint` | `cli.py` | 新設 | `_glossary_lint(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `lint` を呼び、空なら `ok`、当たりがあれば `check_failed` で `items` に並べる |
+
+- 結果の項目: `{path, line, rule, word, detail}`。`rule` は `deprecated`・`unregistered`・`deprecated_code` のどれかで、単独の出現の廃止した語も `deprecated` にする（理由の文で区別する）。`detail` は、廃止した語・識別子では「`「A」か「B」と書く`」の形の代わりに書く語、未登録の語では「用語集へ足すか、用語集の語へ言い換える」の案内である
+- 当たりの並び: パスの昇順、行の昇順。PR の本文は最後に並べる
+
+### 処理の手順
+
+`lint` は次の順に進む。
+
+| 順 | 処理 | 止まる条件 |
+| --- | --- | --- |
+| 1 | `glossary.layout` と `glossary.load` で設定と本体を読み、`matcher` を作る。設定が無ければ空を返す | `StoreError`・`GlossaryError`（`precondition`） |
+| 2 | `--base` が無ければ、`core.branch_strategy` がプロジェクトの宣言から求める取り込み先（`base`）を使う | 宣言が読めなければ `precondition` |
+| 3 | `git --literal-pathspecs diff --no-renames --no-ext-diff -U0 <base>...HEAD` を 1 回打ち、ファイルごとの足した行の番号を集める。続けて `git ls-files --others --exclude-standard -z` を 1 回打ち、追跡していないファイルを全行の対象にする | `GitError` は `precondition` |
+| 4 | 対象のファイルを分ける。本体（`source` の下）と `.ndf/glossary-doc/` の下、`check.banned.exclude` に当たるファイルは外す。Markdown で `check.paths` か `check.banned.paths` に当たるものは `doc_hits`（`check.paths` に当たれば `term_doc`）、拡張子が `.py`・`.sh`・`.js`・`.ts` のものは `code_hits` に渡す。ほかのファイルは見ない | — |
+| 5 | 各ファイルを `safe_path` で確かめてから読み、当てる。消したファイルは読まない | 外を指すファイルは読まずに飛ばす |
+| 6 | `--body-file` があれば読み、`body_hits` に渡す | 読めなければ `precondition` |
+
+Git の起動は 2 回である。用語集の読み込みは 1 回で、定常の読み込みと同じ 15〜17 ms である。
+
+### CI への組み込み
+
+`.github/workflows/glossary.yml` の `glossary-check` のジョブに、次のステップを足す。
+
+- `on.pull_request.types` に、既定の `opened`・`synchronize`・`reopened` に加えて `edited` を足す。PR の本文だけを直したときも打ち直すためである
+- `actions/checkout` に `fetch-depth: 2` を足す。PR のイベントでは、`HEAD` は GitHub が作る取り込みのコミットで、1 つ目の親が取り込み先である。マージキューでも 1 つ目の親が取り込み先である。そこで `--base HEAD^1` を渡す
+- PR のイベントのときだけ、本文を `env` で `PR_BODY: ${{ github.event.pull_request.body }}` として受け、`printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"` で書いてから `--body-file` で渡す。本文を `run` の中へ式で直接埋め込まない。本文に引用符やコマンドの置き換えがあっても、シェルが解釈しないためである（[GitHub Actions のスクリプト インジェクション](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#understanding-the-risk-of-script-injections)）
+- ステップの名前は `Check added lines and the PR body for glossary words`。ジョブの名前は変えないので、必須のチェックの設定は変えない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `lint` | 当たりがある | 足した行か本文に廃止した語・未登録の語・廃止した識別子がある | 手順 4〜6 | 返す | `check_failed`（終了コード 1）。`items` に場所・規則・語・代わりに書く語 | 何も書かない。語を直すか、説明のための語はインラインコードかコメントで囲み、ファイルごと外すなら `check.banned.exclude` に足してから打ち直す |
+| `lint` | 設定か本体が読めない | 旧い形の設定・本体の誤り | 手順 1 | `StoreError` | `precondition`（`items` に理由） | `split` を打つか本体を直す |
+| `lint` | 取り込み先が分からない・差分が取れない | 宣言が無い・`--base` の参照が無い（浅いクローン） | 手順 2・3 | `precondition` | `precondition`（`detail` に Git の誤り） | `--base` を渡すか、取り込み先を取得して打ち直す |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `doc_hits` | 足した行の廃止した語が、代わりに書く語とともに当たる。`check.paths` の文書の「用語」の表の 1 列目の、用語集に無い語が `unregistered` で当たる | 足していない行の廃止した語・インラインコードとコードブロックの中・生きた語の出現の内側（`カートン` の `カート`）・`deprecated_except` の語・前後が漢字の単独の語は当たらない。本文や別の表でだけ使った語は `unregistered` にならない | — |
+| `code_hits` | `.py` の足した行の廃止した識別子が、4 つの書き方のどれでも当たる | `#` のコメントの中・`/* */` が複数行にまたがるコメントの中は当たらない。文字列の中（`"--gate"`）は当たる。生きた識別子の内側（`approval_gate` の `gate`）は当たらない | — |
+| `body_hits` | 本文の廃止した語が `<PR の本文>` の場所で当たる | 本文のインラインコードの中は当たらない | — |
+| `lint` | 一時リポジトリで、ベースから分岐して文書・コードに語を足すと当たる。ベースが先へ進んでも、ほかの変更が足した行は当たらない。追跡していない文書は全行が対象になる。設定が無いと空 | 本体の語ファイルと `.ndf/glossary-doc/`・`check.banned.exclude` のファイルは当たらない。Git の起動が 2 回である（起動を数える差し替えで確かめる） | 旧い形の設定で `precondition`。無い `--base` で `precondition` |
+| `_glossary_lint` | 当たりなしで `ok`、当たりありで `check_failed` と終了コード 1。結果が `records.result.schema.json` を通る | — | — |
+
+## 用語集を読む手順（手順書と定義）
+
+満たす決定: 決定 11、受け入れ条件 6
+
+この設計では、AI が語を書く前に用語集を読み、書いた後に `lint` で確かめる手順を、`glossary-format.md` の新しい節「書く前に読む・書いた後に確かめる」1 か所に書く。ほかの入口は、この節を指すだけにする。
+
+### 節に書くこと
+
+1. 書く前に `ndf records glossary render` を打つ。`ok` なら、`.ndf/glossary-doc/index.md` と、書く内容に関わるコンテキストの表 `.ndf/glossary-doc/contexts/<id>.md` を読む。新しい作業場所で文書が無くても、このコマンドが作る
+2. `render` が `precondition` で、`.ndf/glossary.json` が無いことを示したときは、用語集の無いプロジェクトなので、読まずに書いてよい
+3. それ以外で `ok` でないとき（旧い形の設定・本体の誤り・上限超過）は、書かずに止まり、結果の `summary` と `items` を呼び出し元（supervisor なら conductor、worker なら supervisor）へ報告する。読めないまま書き進めない
+4. 書いた後、push の前に `ndf records glossary lint` を打つ。PR を作る作業では、本文のファイルを `--body-file` で渡す。`check_failed` なら、`items` の `detail` のとおりに直して打ち直す。廃止した語を説明のために書くときは、インラインコードで囲む
+
+### 指す入口
+
+| 入口 | 変える内容 |
+| --- | --- |
+| `requirements-design/SKILL.md` の手順 0 と 3b | 3b の「用語集と照らす」自己点検を、節の 1〜4 に替える。手順 0 の `render --check` は残す |
+| `design/SKILL.md` の手順 0 と「書いた後に語を用語集と突き合わせる」 | 突き合わせの自己点検を、節の 1〜4 に替える |
+| `plan-to-spec/SKILL.md` の確定仕様を書く手順 | 書く前に節の 1〜3、書いた後に 4 を行う |
+| `agents/supervisor.md`・`agents/worker.md` | 「用語集の設定があるプロジェクトで文書・PR の本文・Issue を書く作業では、書く前と書いた後に `glossary-format.md` の『書く前に読む・書いた後に確かめる』を行う」の 1 行を足す。Skill を通らない作業（すべてのモードの PR の本文、`cross-review` の修正担当の直しなど）をここで覆う |
+| `glossary-format.md` の「用語チェックの規則」 | 「機械が確かめるのは `stale_document` と `deprecated_meaning` の 2 つだけ」を、`lint` が `deprecated`・`unregistered`・`deprecated_code` も確かめる形に書き直す |
+
+定義の 1 行は、エージェントを起動するたびに読み込まれる。1 行に留め、手順の本文は節に置いて、読む量を増やさない。
+
+### 確かめ方
+
+`.md` の文言を縛るテストは書かない。実装の PR で、次の 2 つを `claude -p` の stream-json の記録で 1 度ずつ確かめ、結果を PR 本文に書く。
+
+- 用語集の文書が無い新しい作業場所で、要求仕様書の下書きを書かせる。記録で、`render` の実行と索引の読み込みが、文書の書き込みより前にあり、書いた後に `lint` を打っている
+- `.ndf/glossary.json` の `source` を無いディレクトリに変えた作業場所で、同じ指示を与える。書き込みが無く、`render` の `summary` を報告して止まる
+
 ## エントリポイントと契約（`cli.py`・`diff_kinds.py`・設定のスキーマ）
 
 満たす決定: 決定 5・7、受け入れ条件 4
@@ -750,11 +856,11 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | `_glossary_render` | 同上 | 変更 | `_glossary_render(args, root)`（シグネチャは同じ） | `--check` で返すのは、読み込みと上限の結果だけ（コミットした文書と比べないので、違うファイルは常に 0 件）。`StoreError` は `items` つきで返す。`OSError` をこのハンドラーで受け、`precondition` を返す |
 | `_spec` | 同上 | 変更 | `_spec(args, root)`（同上） | `StoreError` を、`ValueError` を受ける節の前で受ける。用語集の設定があれば `-m` を必須にして（`--abandon` のときを除く）`spec.lock` を取り、コミットの前に `spec.mark_committing` を、成功した後で `finalize` が返した `op` で `spec.drop_record` を呼ぶ。`-m` を渡した呼び出しでコミットが失敗したときは、用語集の設定の有無によらず `spec._find_done` を呼ぶ。`--include`・`--accept-edited`・`--abandon` を足す（「確定仕様化の書き戻し」の呼び出しの手順 0・11） |
 | `_run` | 同上 | 変更 | `_run(args)`（同上） | `StoreError` を `precondition` で返し、`items` を付ける。`GlossaryError` は `StoreError` の子にして、同じ節で受ける |
-| `_parser` | 同上 | 変更 | `_parser() -> argparse.ArgumentParser` | `glossary init [--source <ディレクトリ>]` と `glossary split [--to <ディレクトリ>]` を足す |
+| `_parser` | 同上 | 変更 | `_parser() -> argparse.ArgumentParser` | `glossary init [--source <ディレクトリ>]`・`glossary split [--to <ディレクトリ>]`・`glossary lint [--base <参照>] [--body-file <ファイル>]` を足す |
 | `_glossary_decl_files` | `scripts/lib/diff_kinds.py` | 変更 | `_glossary_decl_files(root: Path) -> tuple[str, ...]` | 設定の `source` を、その配下のすべてのファイルに当たるパターンとして返す（`document` は返さない。案内文書は `**/*.md` が数える）。`source` は実際のディレクトリ名なので、パターンの特別な文字（`\`・`*`・`?`・`[`・`]` と、先頭の `!`・`#`）を `\` で打ち消してから、末尾の `/` を除いて `/**` を足す。打ち消さないと、`lib/pathmatch.py`（gitwildmatch の書き方）が `docs/glossary[ja]` の `[ja]` を文字の集合として読み、語ファイルを文書と数えず、`docs/glossaryj/` の下のコードを文書と数えるためである |
 
 - `OSError` を受ける場所: 書き込みと削除を行う 3 つのハンドラー（`_glossary_render`・`_glossary_split`・`_glossary_init`）が、それぞれ `except OSError as exc` で受け、`result.stopped(TOOL, "precondition", <何をしようとして失敗したか>, items=[{"path": <exc.filename をリポジトリの根からの相対にした値>, "reason": "os_error", "detail": str(exc)}])` を返す（`exc.filename` が無ければ `items` は空）。これまでの `_run` は `OSError` を受けないので、ハンドラーで受けないと、容量不足や権限エラーの利用者は結果 JSON を受け取れない。`_spec` は今も `(ValueError, OSError)` を受けているので変えない
-- 入出力のスキーマ: `plugins/ndf/contracts/schemas/io/records.args.schema.json` に、`glossary init`（`--cwd`・`--source`）と `glossary split`（`--cwd`・`--to`）の 2 つの下位の命令を足し、`spec finalize` に `--include`・`--accept-edited`（どちらも文字列の配列）と `--abandon`（真偽値）を足す。`plugins/ndf/contracts/schemas/io/records.result.schema.json` の `items` の要素に、この設計で返す項目のうち今の許可の一覧に無い `terms`（文字列の配列）・`file`（文字列）・`detail`（文字列）を足す（`path`・`reason`・`context`・`term` は既にある）。`plugins/ndf/docs/contracts/commands.md` は `ndf check --write-spec` で作り直す
+- 入出力のスキーマ: `plugins/ndf/contracts/schemas/io/records.args.schema.json` に、`glossary init`（`--cwd`・`--source`）・`glossary split`（`--cwd`・`--to`）・`glossary lint`（`--cwd`・`--base`・`--body-file`）の 3 つの下位の命令を足し、`spec finalize` に `--include`・`--accept-edited`（どちらも文字列の配列）と `--abandon`（真偽値）を足す。`plugins/ndf/contracts/schemas/io/records.result.schema.json` の `items` の要素に、この設計で返す項目のうち今の許可の一覧に無い `terms`（文字列の配列）・`file`（文字列）・`detail`（文字列）・`line`（整数）を足す（`path`・`reason`・`context`・`term`・`rule`・`word` は既にある）。`plugins/ndf/docs/contracts/commands.md` は `ndf check --write-spec` で作り直す
 - `_run`: `StoreError` を `GlossaryError` の親にする（`GlossaryError(StoreError)`、`reason` は `config`、`items` は空）。`glossary.py` の既存の `raise GlossaryError(...)` は変えない。
 - 設定の契約: `ndf-files.json` の `keys` から `document`・`document_dir` を外す。スキーマは `format` の列挙を `json-files` だけにし、必須項目に `format`・`source` を足し、`document`・`document_dir` を消す。旧い形の設定がスキーマに反するようになるので、`ndf check` の設定の検査も `split` を促す。
 - 手順書の直し: `glossary-format.md` の設定のテンプレートと文書の説明を新しい形にする。`requirements-design/SKILL.md` の手順 0 は用語集が無いときに `ndf records glossary init` を打つ。`plan-to-spec/SKILL.md` は、用語集を指す先を本体の `README.md` にする。確定仕様化のコマンドと再開の方法は `plan-to-spec/references/excerpt.md` を正本にして書き、`plan-to-spec/SKILL.md` の手順 7 はそれを指す（「確定仕様化の書き戻し」の「手順書に書くこと」）。

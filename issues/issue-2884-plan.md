@@ -1,6 +1,6 @@
 # #2884: 用語集を 1 語 1 ファイルで保存し、並行の Pull Request が別々の語を足しても衝突しないようにする（実装計画）
 
-受け入れ条件のハッシュ値: #2884=2869da62fe31
+受け入れ条件のハッシュ値: #2884=e27024d8dfbf
 
 ## 関連リンク
 - 要求仕様: [issue-2884-requirements.md](./issue-2884-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/2884 ）。受け入れ条件は番号で指す
@@ -27,6 +27,8 @@
 | `plugins/ndf/skills/plan-to-spec/SKILL.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/development-workflow/SKILL.md`・`plugins/ndf/skills/development-workflow/references/glossary.md`・`plugins/ndf/src/ndf/checks/README.md` | 手順書の本体のパス・用語集を指す先・文書のファイルの判定の説明・`init` を打つ手順を直す |
 | `.ndf/glossary.json`・`.ndf/project.json`・`.github/workflows/glossary.yml`・`.github/workflows/script-structure.yml` | このリポジトリの設定と CI の `source` のパスを直す |
 | `docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/`・`docs/specifications/` | 重複 3 組の統合、`split` による移行、確定仕様の参照の書き換え（設計書の決定 6・8） |
+| `plugins/ndf/src/ndf/domains/records/glossary_lint.py`（新設）・`plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py`（新設）・`.github/workflows/glossary.yml` | 足した行と PR の本文の語の検査（`lint`）と、CI からの呼び出し（設計書の決定 12） |
+| `plugins/ndf/agents/supervisor.md`・`plugins/ndf/agents/worker.md`・`plugins/ndf/skills/design/SKILL.md` | 書く前に用語集を読み、書いた後に `lint` を打つ手順を指す（設計書の決定 11） |
 
 ## タスク分解
 
@@ -118,6 +120,18 @@
   - コミットの後に記録を消す前に止め、リベースしてから同じ引数で打ち直すと、前の実行のコミットが成功として返る。記録を消した後に止め、取り込み先をマージして `HEAD` を進めてから、または別の確定仕様化が同じ索引に行を足した後に、同じ引数で打ち直しても、1 回目と同じコミットとパスが返る。`--include` を省いて打ち直しても、引き継いだ索引を含む同じパスが返る。仕様書に書き足す・変更の無かった確定仕様を替える・`--source-of` を替える・一部を外して `--amend` する・語の出所の変更を後のコミットで取り消すと、前のコミットを成功として返さない
   - 別件でステージした変更と、角括弧のパターンに一致する別の語ファイルが、コミットに入らない
 
+### Task 9: 足した行と PR の本文の語を機械で確かめる `lint` を作る
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary_lint.py`（新設）、`plugins/ndf/src/ndf/checks/words.py`（当て方を移す）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_lint` の新設と `_parser`）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`glossary lint`）、`plugins/ndf/contracts/schemas/io/records.result.schema.json`（`items` の `line`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`.github/workflows/glossary.yml`、`plugins/ndf/tests/domains/records/test_glossary_lint.py`（新設）、`plugins/ndf/tests/checks/test_words.py`
+- **変更内容:** 詳細設計書の「語の検査」を作る。`words.py` の当て方（`pattern`・`_exempt_from` と、Task 5 で足した `_replacements`・`_choices`）を `glossary_lint_decide.py` へ移し、`words.py` はそこから使う。`lint` は足した行（`git diff <base>...HEAD` と追跡していないファイル）と `--body-file` の本文に、`deprecated`・`unregistered`・`deprecated_code` を当てる。`glossary.yml` に `lint` のステップを足し、`pull_request` に `edited` を足して、本文は環境変数からファイルへ書いて渡す。CI のジョブの所要時間を前後で測り、PR 本文に書く
+- **満たす受け入れ条件:** 2884:7、2884:3（当て方を移した後も禁止語の検査の結果が同じ）
+- **進め方:** 詳細設計書の「語の検査」の単体テストの観点の失敗するテスト → 通す最小実装 → 整理。`test_words.py` の既存のテストが、当て方を移した後もそのまま通ることを先に確かめてから移す。PR の本文の検査は、実装の PR で本文に廃止した語を書いた試しの編集をして、ジョブが落ちることを 1 度確かめ、本文を戻す
+
+### Task 10: 書く前に用語集を読み、書いた後に `lint` を打つ手順を入口に置く
+- **対象ファイル:** `plugins/ndf/skills/requirements-design/references/glossary-format.md`（新しい節「書く前に読む・書いた後に確かめる」と「用語チェックの規則」の前置き）、`plugins/ndf/skills/requirements-design/SKILL.md`（手順 3b）、`plugins/ndf/skills/design/SKILL.md`（手順 0 と書いた後の突き合わせ）、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/agents/supervisor.md`、`plugins/ndf/agents/worker.md`
+- **変更内容:** 詳細設計書の「用語集を読む手順」のとおり、手順を `glossary-format.md` の 1 か所に書き、Skill と supervisor・worker の定義はそこを指す 1 行だけにする。自己点検で照らしていた手順は、`lint` を打つ手順に替える
+- **満たす受け入れ条件:** 2884:6、2884:7（すべてのモードの作業が書いた後に `lint` を打つ）
+- **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。詳細設計書の「確かめ方」の 2 つを `claude -p` の stream-json の記録で 1 度ずつ確かめ、結果を PR 本文に書く
+
 ### 見込みの行数の数え方
 
 見込みの行数には、`split` と `render` が作り直す `docs/glossary/**` と `docs/glossary.md` を数えない（約 1,330 の語ファイルとコンテキストのファイルの追加と、旧い本体と旧い文書 31 本の削除）。数え方は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)docs/glossary/**' ':(exclude)docs/glossary.md' ':(exclude)uv.lock'` である。Task 1 の旧い本体の手の修正（約 30 行）は除くパスに含まれるが、見込みには入れた。
@@ -135,6 +149,8 @@
 | init による新規作成 | Task 6 | 2884:4 | 250 | 5 | 読む側の切り替えとこのリポジトリの移行（init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る） | 6 |  |
 | 手順書と参照の書き換え | Task 7 | 2884:4 | 100 | 5 | 読む側の切り替えとこのリポジトリの移行（手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう） | 7 |  |
 | 確定仕様化の打ち直しの記録 | Task 8 | 2884:3 | 750 | 6 | 読む側の切り替えとこのリポジトリの移行（記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る）、init による新規作成（spec finalize の --include を足す records.args.schema.json と、作り直す commands.md を、init の単位から続けて触る） | 8 |  |
+| 語の機械検査 | Task 9 | 2884:3・2884:7 | 650 | 7 | 読む側の切り替えとこのリポジトリの移行（lint は新しい形の本体をストアで読み、words.py の当て方を Task 5 の形から移す）、確定仕様化の打ち直しの記録（cli.py の _parser と、records.args.schema.json・commands.md を続けて触る） | 9 |  |
+| 書く前に読む手順 | Task 10 | 2884:6・2884:7 | 120 | 8 | 語の機械検査（手順が書いた後に打つ lint のコマンドを指す）、手順書と参照の書き換え（同じ glossary-format.md を続けて触る） | 10 |  |
 
 ## 並列と直列
 （同じく `render` が作る）
@@ -145,8 +161,10 @@
 | 2 | ストアの読み書き | ストアの読み書き: 重複の統合 | ストアの名前とパスの規則 → ストアの読み書き: 読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む |
 | 3 | split による移行 | split による移行: 重複の統合 | ストアの読み書き → split による移行: split が build_tree・read・tree_digest で新しい本体を組んで確かめる |
 | 4 | 読む側の切り替えとこのリポジトリの移行 | 読む側の切り替えとこのリポジトリの移行: 無し | split による移行 → 読む側の切り替えとこのリポジトリの移行: このリポジトリの用語集を split で移し、読む側がストアの read を使う<br>重複の統合 → 読む側の切り替えとこのリポジトリの移行: 重複が残ると split が duplicate で止まる。同じ旧い本体と旧い文書を触る |
-| 5 | init による新規作成、手順書と参照の書き換え | init による新規作成: 手順書と参照の書き換え<br>手順書と参照の書き換え: init による新規作成、確定仕様化の打ち直しの記録 | 読む側の切り替えとこのリポジトリの移行 → init による新規作成: init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る<br>読む側の切り替えとこのリポジトリの移行 → 手順書と参照の書き換え: 手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう |
+| 5 | init による新規作成、手順書と参照の書き換え | init による新規作成: 手順書と参照の書き換え<br>手順書と参照の書き換え: init による新規作成、確定仕様化の打ち直しの記録、語の機械検査 | 読む側の切り替えとこのリポジトリの移行 → init による新規作成: init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る<br>読む側の切り替えとこのリポジトリの移行 → 手順書と参照の書き換え: 手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう |
 | 6 | 確定仕様化の打ち直しの記録 | 確定仕様化の打ち直しの記録: 手順書と参照の書き換え | 読む側の切り替えとこのリポジトリの移行 → 確定仕様化の打ち直しの記録: 記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る<br>init による新規作成 → 確定仕様化の打ち直しの記録: spec finalize の --include を足す records.args.schema.json と、作り直す commands.md を、init の単位から続けて触る |
+| 7 | 語の機械検査 | 語の機械検査: 手順書と参照の書き換え | 読む側の切り替えとこのリポジトリの移行 → 語の機械検査: lint は新しい形の本体をストアで読み、words.py の当て方を Task 5 の形から移す<br>確定仕様化の打ち直しの記録 → 語の機械検査: cli.py の _parser と、records.args.schema.json・commands.md を続けて触る |
+| 8 | 書く前に読む手順 | 書く前に読む手順: 無し | 語の機械検査 → 書く前に読む手順: 手順が書いた後に打つ lint のコマンドを指す<br>手順書と参照の書き換え → 書く前に読む手順: 同じ glossary-format.md を続けて触る |
 
 ## リファクタリングの時機
 
@@ -160,13 +178,14 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 4 つの単位（ストアの読み書き 650 行・split による移行 870 行・読む側の切り替えとこのリポジトリの移行 990 行・確定仕様化の打ち直しの記録 750 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 確定仕様化の打ち直しの記録は、ロック・記録の読み書き・済んだ記録の片付け・打ち直しの振り分けが、確定仕様化の 1 つの流れの中で互いの状態を前提にするので、分けると途中の単位で再開が中途半端に動く。ストアの読み書きは、アクセス権を環境ごとにそろえる処理が増えたが、`replace_files` の中に閉じるので分けない。読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
+| 5 つの単位（ストアの読み書き 650 行・split による移行 870 行・読む側の切り替えとこのリポジトリの移行 990 行・確定仕様化の打ち直しの記録 750 行・語の機械検査 650 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 確定仕様化の打ち直しの記録は、ロック・記録の読み書き・済んだ記録の片付け・打ち直しの振り分けが、確定仕様化の 1 つの流れの中で互いの状態を前提にするので、分けると途中の単位で再開が中途半端に動く。ストアの読み書きは、アクセス権を環境ごとにそろえる処理が増えたが、`replace_files` の中に閉じるので分けない。読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。語の機械検査は、当て方の移動と差分の読み取りと CI のステップが、同じ `lint` の結果を前提にするので分けない。書く前に読む手順（Task 10）は手順書だけなので別の単位にした。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
 | 移行の単位のマージ時点で、旧い本体を触る未マージの Pull Request が 1 回衝突する | 設計書の「影響と危険」のとおり、マージの時期は並行開発の計画を立てる側が、並行の設計 Pull Request の少ない時点を選ぶ |
+| `lint` が既存の PR で誤って落ちる（止めすぎる） | 足した行だけを見て、今の規則の除き方をそのまま使う。Task 9 の PR で、直近の main の PR の差分と本文に当てて、当たりが本当の誤りだけかを確かめ、結果を PR 本文に書く。外すべき文書が見つかれば `check.banned.exclude` に足す |
 | `records` から `project` を呼ぶ向きが `ndf check` の依存の規則で止まる | Task 4 で確かめ、止まれば詳細設計書の「既存の部品の再利用」の結果を直して、同じ責務の補助を `records` の中に置く |
 | macOS の NFD と `str.casefold` の対応表は確かめていない | 設計書の「未確認のまま残ること」のとおり、Task 5 の Pull Request で macOS の CI か実機で確かめ、HFS Plus の対応表と突き合わせる |
 
 ## 切り戻し手順
-- Task 1〜4・6・7・8 は、単位の Pull Request を `revert` すれば戻せる
+- Task 1〜4・6・7・8・9・10 は、単位の Pull Request を `revert` すれば戻せる
 - Task 5 は、`revert` するだけでは切り戻せない。移行の後には、語の追加だけでなく、既存の語の意味や出所（`source`）の更新、語やコンテキストの削除と改名も起きうる。`revert` だけでは、これらが移行の時点の値に戻り、消した語が旧い用語集に復活する。さらに、Task 5 が足した語ファイルを後から直していると、取り消し側の削除と今の側の編集が衝突し、`revert` が止まる。そこで、今の用語集を退避し、切り戻しの作業ブランチで旧い形を戻してから、退避した用語集の変更を旧い本体へ移し、確かめてからまとめてコミットする
   1. `main` から切り戻しの作業ブランチを作る
   2. Task 6・7・8 が入っていれば、マージと逆の順に先に `revert` する。どれも新しい形の設定と書き込み（`init` が書く設定・`glossary-format.md` の説明・確定仕様化の記録）に依存し、旧い形の読み込みと合わないためである
@@ -186,9 +205,11 @@
 
 ## 完了の定義
 - [ ] 受け入れ条件 1〜5 をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] Task 2〜6・8 が変更・追加したテストの CI の結果を、実行する場所ごとに確かめ、チェック名と結論を記録する。`.github/workflows/pytest.yml` は、分けたジョブ（`pytest (n/6)`）の中で、根の pytest（ステップ「根のテスト」）と `plugins/ndf` の pytest（ステップ「NDF のテスト」）を別々のステップで実行する
-  - NDF 側（ステップ「NDF のテスト」）: `test_glossary_store.py`・`test_glossary_migrate.py`・`test_glossary.py`・`test_spec.py`・`test_words.py`
+- [ ] Task 2〜6・8・9 が変更・追加したテストの CI の結果を、実行する場所ごとに確かめ、チェック名と結論を記録する。`.github/workflows/pytest.yml` は、分けたジョブ（`pytest (n/6)`）の中で、根の pytest（ステップ「根のテスト」）と `plugins/ndf` の pytest（ステップ「NDF のテスト」）を別々のステップで実行する
+  - NDF 側（ステップ「NDF のテスト」）: `test_glossary_store.py`・`test_glossary_migrate.py`・`test_glossary.py`・`test_spec.py`・`test_words.py`・`test_glossary_lint.py`
   - 根の側（ステップ「根のテスト」）: `scripts/tests/test_ci_heavy_skip.py`（新しい用語集のパスを文書として数える退行テスト）
 - [ ] CI の `glossary.yml` と `script-structure.yml` のジョブが通る
 - [ ] Task 5 の Pull Request 本文に、全コンテキストの 59 組の `git merge-tree` の結果、1 度だけ確かめた組の結果、`glossary.yml` の所要時間の前後を書いた
+- [ ] Task 9 の Pull Request 本文に、`glossary.yml` の所要時間の前後と、直近の PR に当てた結果を書いた
+- [ ] Task 10 の Pull Request 本文に、`claude -p` の記録で書く前の読み込みと止まる振る舞いを確かめた結果を書いた
 - [ ] リポジトリの根で `bash scripts/check-lint.sh` が通る
