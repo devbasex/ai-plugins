@@ -291,6 +291,6 @@ def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) 
         return None
     commits, last_id, origin = found
     if origin["id"] == held.last_id:
-        # 前回に本文を読めなかったコミットも読み直させる（確認位置を進めても未取得の版を落とさない。#5133）
+        # 前回に本文を読めなかったコミットも読み直させる（確認位置を進めても未取得のバージョンを落とさない。#5133）
         return Since(held.texts, [*held.unread, *commits[1:]], first["after"], last_id)
     return Since([], commits, first["after"], last_id)
