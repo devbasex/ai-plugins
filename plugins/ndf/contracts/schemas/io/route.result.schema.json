@@ -147,7 +147,7 @@
           "position": {
             "type": "integer",
             "minimum": 1,
-            "description": "設定の suite の並びの中の位置（1 から）。合格の回の結果と突き合わせる（lint_run）"
+            "description": "push の前に打つ静的解析の suite の一覧の中の位置（1 から）（lint_run）。一覧は `test.suites` から、テストの suite・`name` か `command` が空か形の違う要素・`test.lint_ci_only_suites` に名前のある suite を除き、設定の順に並べたもの（`ndf.testing.scoped.lint_suites`）。`test.suites` 全体の添字ではない。合格の回の結果と突き合わせるのに使う"
           },
           "command": {
             "type": "string",

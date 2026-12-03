@@ -201,9 +201,22 @@ def _is_causes(path: Path) -> bool:
     return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
 
 
+def _no_history(path: Path) -> bool:
+    """`path` がリンクでない通常のファイルで、中身が空か空白だけか（`route repeat` は記録なしとして読む）。"""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        return not path.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録は空と確かめられない
+        return False
+
+
 def clear_causes(path: Path) -> None:
-    """同じ原因の記録を消す。無ければ何もしない。NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。"""
-    if not os.path.lexists(path):
+    """同じ原因の記録を消す。無いか、空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
+
+    NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。
+    """
+    if not os.path.lexists(path) or _no_history(path):
         return
     if not _replaceable(path, _is_causes):
         raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
@@ -269,19 +282,29 @@ def stamp_secret(log_dir: Path) -> Optional[bytes]:
     """合格の記録の識別子の HMAC のキー。`log_dir` の `HMAC_KEY_FILE` を読み、無ければこの利用者だけが読み書きできる形で作る。
 
     使えるキーと確かめられなければ（ほかの利用者も読める・リンク・長さが違う）None で、合格の記録を読みも書きもしない。
+
+    作るときは、NDF 専用の保存先の仮のファイル（`lint_pending.temp_for`、権限 0600）へ書き終えてから、最終名へハードリンクで
+    公開する。最終名に書きかけのキーは現れないので、途中で止まっても次の回は作り直せる。リンクは最終名が既にあれば失敗するので、
+    並んで動く回が先に公開したキーは置き換えず、それを読む。仮のファイルはこの回が消し、止まって残ったものは次の回の始めに
+    `lint_pending.reclaim_stale`（合格の記録と同じ保存先）が消す。
     """
     path = log_dir / HMAC_KEY_FILE
     log_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:  # 既にあるキー（前の回か、並んで動く回が作った）を確かめて使う
+    if os.path.lexists(path):  # 既にあるキー（前の回か、並んで動く回が作った）を確かめて使う
         return _read_secret(path)
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(secrets.token_bytes(HMAC_KEY_BYTES))
-    except BaseException:
-        _remove_quietly(path)
-        raise
+        pending = lint_pending.temp_for(path)
+    except OSError:  # noqa: NDF401 ファイル: 保存先を用意できなければ、合格の記録を使わず suite を打つ
+        return None
+    try:
+        pending.path.write_bytes(secrets.token_bytes(HMAC_KEY_BYTES))
+        os.link(pending.path, path)
+    except FileExistsError:  # 並んで動く回が先に公開した。そのキーを使う
+        pass
+    except OSError:  # noqa: NDF401 ファイル: キーを公開できなければ、合格の記録を使わず suite を打つ
+        return None
+    finally:
+        lint_pending.drop_pending(pending)
     return _read_secret(path)
 
 
@@ -320,8 +343,9 @@ def _failed_in(item: Mapping[str, Any]) -> bool:
 def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional[Reused]:
     """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通ったか `not_found` で飛ばされていれば `Reused`。使えなければ None。
 
-    キーが同じなら suite の並びも同じなので、回の `lint.json` の件は設定の位置（`position`）で突き合わせる。`advisory` は
-    今の設定で止めない suite の位置。
+    キーが同じなら suite の並びも同じなので、回の `lint.json` の件は位置（`position`）で突き合わせる。位置は
+    `scoped.lint_suites` が返す一覧（テストの suite・形の違う要素・`test.lint_ci_only_suites` の suite を除いた後）の
+    1 から数えた番号で、`test.suites` 全体の添字ではない。`advisory` は今の設定で止めない suite の、同じ一覧での位置。
     """
     stamp = _load_mapping(log_dir / STAMP_FILE)
     if stamp is None or _stamp_key(stamp) != key or not isinstance(stamp.get("run_dir"), str):
@@ -954,7 +978,7 @@ def cmd_lint(
         why = f"--result の {out} は ndf route lint の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(as_lint(result.stopped(TOOL, "precondition", why)))
     lint_pending.reclaim_stale(out)  # 公開の途中で止まった前の回の仮の結果
-    lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録
+    lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録と書きかけの HMAC のキー（同じ保存先）
     try:
         out.unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)

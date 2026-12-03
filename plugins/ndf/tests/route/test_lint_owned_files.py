@@ -1,4 +1,4 @@
-"""`ndf route lint` が作成元を確かめられないファイルを消さず、秘密を含みうる値のキーの無いハッシュを書かない（#5007、PR 5158 のレビュー r5-2・r5-4〜r5-6・r6-1・r7-1・r8-1）。"""
+"""`ndf route lint` が作成元を確かめられないファイルを消さず、秘密を含みうる値のキーの無いハッシュを書かない（#5007、PR 5158 のレビュー r5-2・r5-4〜r5-6・r6-1・r7-1・r8-1・r9-6・r9-7）。"""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def test_every_result_lint_writes_is_marked_as_lint_s_and_is_replaced_next_time(
     assert code == 0 and found["metrics"]["lint"] is True and json.loads(Path(work.args.result).read_text())["status"] == "ok"
 
 
-@pytest.mark.parametrize("content", [b"\xe5\x88\xa9\xe7\x94\xa8\xe8\x80\x85\n", b"\xff\xfe\n", b"", b'{"key": 1}\n'])
+@pytest.mark.parametrize("content", [b"\xe5\x88\xa9\xe7\x94\xa8\xe8\x80\x85\n", b"\xff\xfe\n", b'{"key": 1}\n'])
 def test_a_cause_log_that_is_not_ndf_s_is_kept_and_the_pass_is_not_reported(work, capsys, last_result, content):
     """合格でも、NDF の同じ原因の記録と確かめられない `--causes-log`（読めない・形が違う）は消さず、`ok` と言わない（r5-5）。"""
     configure(work, [suite("a")])
@@ -82,6 +82,49 @@ def test_a_cause_log_that_is_not_ndf_s_is_kept_and_the_pass_is_not_reported(work
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition" and log.read_bytes() == content
     assert not (work.logs / "passed.json").exists()
+
+
+@pytest.mark.parametrize("content", [b"", b" \n\n"])
+def test_an_empty_cause_log_is_kept_and_read_as_no_history(work, capsys, last_result, content):
+    """空か空白だけの `--causes-log` は `route repeat` と同じく記録なしとして読み、残したまま合格を出す（r9-7）。"""
+    configure(work, [suite("a")])
+    log = Path(work.args.causes_log)
+    log.write_bytes(content)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code == 0 and found["status"] == "ok" and log.read_bytes() == content
+    assert (work.logs / "passed.json").exists()
+
+
+def test_a_key_half_written_by_a_stopped_run_never_blocks_reuse(work, monkeypatch, capsys, last_result):
+    """キーを書く途中で止まった回の仮のファイルは最終名に見えず、次の回が回収してキーを作り直し、合格を使い回す（r9-6）。"""
+    configure(work, [suite("a")])
+    work.logs.mkdir()
+    staging = lint_pending.staging_of(work.logs / lint.HMAC_KEY_FILE)
+    staging.mkdir(mode=0o700)
+    half = _left_by(work.logs / lint.HMAC_KEY_FILE, 999)
+    monkeypatch.setattr(lint_pending, "owner_running", lambda _pid: False)
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    again = Script(Clock(), {})
+    code, found = run(work, again, capsys, last_result, lambda _c: "t1")
+    assert code == 0 and again.commands == [] and found["metrics"]["reused"] is True
+    assert not half.exists() and len((work.logs / lint.HMAC_KEY_FILE).read_bytes()) == lint.HMAC_KEY_BYTES
+
+
+def test_a_key_published_by_a_concurrent_run_is_not_replaced(work, monkeypatch):
+    """並んで動く回が先にキーを公開していれば、置き換えずにそれを使い、この回の仮のファイルを残さない（r9-6）。"""
+    work.logs.mkdir()
+    key = work.logs / lint.HMAC_KEY_FILE
+    theirs = b"t" * lint.HMAC_KEY_BYTES
+    made = lint_pending.temp_for
+
+    def raced(target: Path) -> lint_pending.Pending:
+        key.write_bytes(theirs)
+        key.chmod(0o600)
+        return made(target)
+
+    monkeypatch.setattr(lint_pending, "temp_for", raced)
+    assert lint.stamp_secret(work.logs) == theirs and key.read_bytes() == theirs
+    assert not lint_pending.staging_of(key).exists()
 
 
 @pytest.mark.parametrize("content", ["利用者のメモ\n", '{"pgid": 42', '{"pgid": "x"}\n', "[1]\n"])
