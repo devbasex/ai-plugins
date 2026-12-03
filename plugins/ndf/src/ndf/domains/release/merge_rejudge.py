@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from typing import NamedTuple, Optional
 
+from ndf import ci_queue
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
@@ -111,6 +112,8 @@ class Rejudge:
         self._since: Optional[release_config.Since] = None
         self._read: Optional[tuple[str, ...]] = None
         self._older: list[Optional[str]] = []
+        # 提示に結び付いたマージで `__call__` が読んだコメントの一覧（キューの項目を残すかの確かめで読み直さない）
+        self._seen: Optional[list[github_mod.Authored]] = None
 
     def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]:
         """承認を省いた送信でだけ、確かめの照会より前に履歴の差分（`versions_since`）を読み、確かめの照会に並べて本文を読むコミットを返す。
@@ -134,19 +137,26 @@ class Rejudge:
         self._read = tuple(recent)
         return self._read
 
-    def _moved(self, detail: str, keep_queue: Optional[Callable[[], bool]] = None) -> MergeOutcome:
+    def _moved(self, detail: str, keep_queue: Optional[Callable[[Optional[str]], bool]] = None) -> MergeOutcome:
         number, head = self._pull.number, self._pull.head_sha
         return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{number} {detail}", head, keep_queue=keep_queue)
 
-    def _approved_entry(self) -> bool:
-        """キューにある項目を残してよいか。今の承認の対象（同じ HEAD・マージ先）への有効な承認の証跡があれば真。
+    def _approved_entry(self, now: github_merge.FileAt) -> Callable[[Optional[str]], bool]:
+        """キューにある項目（追加時刻を受ける）を残してよいかを確かめる関数。項目に結び付いた承認が、今の HEAD・マージ先と、最終確認で読んだ
+        設定のバージョン `now.oid` で有効なら真（`ci_queue.entry_approved`。キューの検査と同じ確かめ方）。
 
         この送信は止めるが、別の実行が承認を得て入れた項目まで取り消すと、順番を失って入れ直すことになるためである。
-        `GitHub.merge` が、PR がキューにあるときだけ呼ぶ（キューに無ければ照会しない）。証跡を読めなければ偽で、これまでどおり外す。"""
-        try:
-            return approval(self._hub, self._target) is not None
-        except (merge_approval.TrailError, GitHubError):  # noqa: NDF401 ネットワーク: 証跡を読めなければ項目を残さず、外す側へ倒す
-            return False
+        `GitHub.merge` が、PR がキューにあるときだけ呼ぶ（キューに無ければ照会しない）。コメントの一覧は、`__call__` が読んでいればそれを使う。
+        結び付けが無い・証跡を読めなければ偽で、これまでどおり外す。"""
+
+        def keep(entry_at: Optional[str]) -> bool:
+            try:
+                seen = self._seen if self._seen is not None else self._hub.comments(self._pull.number)
+                return ci_queue.entry_approved(self._hub, seen, self._pull, now.oid, entry_at)
+            except GitHubError:  # noqa: NDF401 ネットワーク: 証跡を読めなければ項目を残さず、外す側へ倒す
+                return False
+
+        return keep
 
     def _take(self, extra: Sequence[Optional[str]], unread: Collection[int]) -> None:
         """確かめの照会に並べて読んだ本文 `extra` のうち読めた分を、古い側の本文の後ろへ引き継ぐ。読めなかったバージョン（`unread` の位置）の
@@ -161,10 +171,10 @@ class Rejudge:
         工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。
 
         どちらの停止でも、マージキューにある PR は `GitHub.merge` が外す。マージ先が進んだときは、その間のバージョンで工程の PR に変わったかを
-        確かめられないので、承認なしの項目をキューに残さない。ただし、項目に今の対象への有効な承認があれば残す（`_approved_entry`）。
+        確かめられないので、承認なしの項目をキューに残さない。ただし、項目に結び付いた承認が今の対象と設定で有効なら残す（`_approved_entry`）。
         今の設定だけで工程の PR と分かれば、マージ先の HEAD を比べる前にそう返す。"""
         head = self._pull.head_ref
-        keep = self._approved_entry
+        keep = self._approved_entry(now)
         if process_pulls.judge(head, now.text, lambda: None) is process_pulls.Kind.PROCESS:
             return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）", keep)
         since = self._since
@@ -193,7 +203,7 @@ class Rejudge:
             return MergeOutcome(False, merge_approval.STALE_KIND, f"{detail}（{merge_approval.REMAKE}）", self._pull.head_sha)
         seen: Optional[list[github_mod.Authored]] = None
         if self.held.bound is not None:
-            seen = self._hub.comments(self._pull.number)
+            seen = self._seen = self._hub.comments(self._pull.number)
             void = bound_void_detail(self._hub, self._pull, self.held.bound, seen)
             if void is not None:
                 return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)

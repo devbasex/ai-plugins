@@ -87,7 +87,7 @@ def verify_query(body: str = "") -> str:
     """マージの直前の確かめの問い合わせ文。`body` は同じ照会に並べる選択（`versions_body`）。"""
     return (
         "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-        + _verify_fields(" id isInMergeQueue", body)
+        + _verify_fields(" id isInMergeQueue mergeQueueEntry { enqueuedAt }", body)
         + " } }"
     )
 
@@ -238,13 +238,9 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
-    # 送信の直前の確かめで止めたとき、キューにある項目を残してよいかを確かめる関数（真なら外さない）。キューに PR があるときだけ呼ぶ（#5133）
-    keep_queue: Optional[Callable[[], bool]] = None
-
-
-def keeps_queue(stop: "MergeOutcome") -> bool:
-    """止めた結果 `stop` が、キューにある項目を残してよいと確かめたか（`keep_queue` が無ければ偽で、これまでどおり外す）。"""
-    return stop.keep_queue is not None and stop.keep_queue()
+    # 送信の直前の確かめで止めたとき、キューにある項目（引数は確かめの照会で読んだ追加時刻）を残してよいかを確かめる関数（真なら外さない）。
+    # キューに PR があるときだけ呼ぶ（#5133）
+    keep_queue: Optional[Callable[[Optional[str]], bool]] = None
 
 
 class FileAt(NamedTuple):
@@ -299,6 +295,11 @@ def entry_of(node: Any) -> Optional[str]:
     entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
     at = entry.get("enqueuedAt") if isinstance(entry, dict) else None
     return at if isinstance(at, str) and at else None
+
+
+def queued_node(node: Any) -> bool:
+    """確かめの応答の PR の節点が、キューにある PR を指すか（`isInMergeQueue` が真で、外す要求に使うノード ID がある）。"""
+    return isinstance(node, dict) and node.get("isInMergeQueue") is True and bool(node.get("id"))
 
 
 def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:

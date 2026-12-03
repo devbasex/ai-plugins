@@ -141,6 +141,16 @@ def _valid_now(
     return merge_approval.bound_void(seen, viewer, hub.trusts, now) is None
 
 
+def entry_approved(hub: GitHub, seen: Sequence[Authored], pull: Pull, oid: Optional[str], entry_at: Optional[str]) -> bool:
+    """追加時刻 `entry_at` のキューの項目に結び付いた承認が、今の HEAD・マージ先・設定のバージョン `oid` で有効か（#5133）。
+
+    キューの検査（`queue_check`）と同じく、結び付けを書いた信用するアカウント（`_entries_by_any`）を特定し、そのアカウントの提示と
+    回答で照らす（`ndf ci merge` を打ち直したアカウントの証跡だけには絞らない）。結び付けが記録した設定のバージョンも `oid` と比べる
+    （キューの検査がマージ先の設定のバージョンと比べるのと同じ）。結び付けが無ければ偽。"""
+    entry = _entries_by_any(seen, entry_at, hub.trusts)
+    return entry is not None and entry.config == oid and _valid_now(hub, seen, Viewer("", entry.author_id), pull, oid, entry)
+
+
 class Held(NamedTuple):
     """外すかを決める今の値: キューの項目の追加時刻と、マージ先の設定の blob の oid（判定に使った照会か待ちの読み取りの値）。"""
 

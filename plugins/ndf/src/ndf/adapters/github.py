@@ -964,20 +964,20 @@ class GitHub:
 
     def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> dict[str, Any]:
         """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べたバージョンの本文だけに誤りが返り、確認に要る項目が
-        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する。"""
+        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する（`github_queue.verified_or_leave`）。"""
         commits = expect.before_verify()
         try:
             return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True)
         except GitHubError as exc:
-            return github_merge.partial_or_raise(exc, [github_merge.version_alias(i) for i in range(len(commits))], ("pullRequest",))
+            return github_queue.verified_or_leave(self, exc, len(commits))
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない）。項目に有効な承認があると確かめた停止（`keeps_queue`）は外さない。"""
+        マージキューにあれば外す（止めた PR をキューがマージしない。`github_queue.release_stopped`）。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
         node = repo.get("pullRequest")
-        if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True and not github_merge.keeps_queue(stop):
-            self._leave_queue(node["id"])
+        if stop is not None and github_merge.queued_node(node):
+            github_queue.release_stopped(self, number, node, stop)
         return stop
 
     def _leave_queue(self, node_id: Any) -> Optional[str]:

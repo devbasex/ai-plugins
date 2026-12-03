@@ -525,17 +525,53 @@ def test_5133_a_version_whose_file_failed_under_a_returned_node_is_unread() -> N
 def test_5133_a_queued_entry_with_a_valid_approval_is_kept(approved, dequeued) -> None:
     """送信の直前の確かめで止めても、キューにある項目に有効な承認があると確かめられれば（`keep_queue`）外さない。無ければ外す。"""
     wire = Wire(verify=_verify_data(in_queue=True))
-    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=lambda: approved)
+    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=lambda at: approved)
     expect = _expect(lambda now, extra=(), **_: stop)._replace(always=True)
     out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
     assert out.kind == github.github_merge.TARGET_MOVED and wire.dequeued_ids == dequeued
+
+
+def test_5133_an_entry_queued_again_while_the_approval_is_read_is_not_removed() -> None:
+    """項目の承認を読む間に同じ PR が入れ直されたら（追加時刻が違えば）、外さない。照らすのは確かめの照会で読んだ追加時刻である。"""
+    verify = _verify_data(in_queue=True)
+    verify["pullRequest"]["mergeQueueEntry"] = {"enqueuedAt": "2026-06-01T00:00:00Z"}
+    wire = Wire(verify=verify)
+    asked: list[Optional[str]] = []
+
+    def keep(at: Optional[str]) -> bool:
+        asked.append(at)
+        verify["pullRequest"]["mergeQueueEntry"] = {"enqueuedAt": "2026-06-01T00:05:00Z"}
+        return False
+
+    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=keep)
+    _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda now, extra=(), **_: stop)._replace(always=True))
+    assert asked == ["2026-06-01T00:00:00Z"] and wire.dequeued_ids == []
+
+
+def test_5133_a_failed_verification_still_removes_a_queued_pull() -> None:
+    """確かめの照会が今の設定を読めずに失敗しても、同じ応答で PR がキューにあると分かれば外し、外したことを失敗の文面に添える。"""
+    error = GitHubError("config not found")
+    error.paths = (("repository", "config"),)
+    error.partial = {"repository": {"nameWithOwner": REPO, "pullRequest": _verify_data(in_queue=True)["pullRequest"]}}
+    wire = Wire()
+
+    def fail(query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
+        if "dequeuePullRequest" not in query and "pullRequest(number" in query:
+            raise error
+        return Wire.graphql(wire, query, variables, every_error)
+
+    hub = _hub(wire)
+    object.__setattr__(hub, "graphql", fail)
+    with pytest.raises(GitHubError, match="キューにあった PR を外した"):
+        hub.merge(7, expect_head=HEAD, expect=_expect())
+    assert wire.dequeued_ids == ["PR_7"]
 
 
 def test_5133_the_approval_of_an_entry_is_not_checked_outside_the_queue() -> None:
     """PR がキューに無ければ、項目の承認を確かめない（照会を増やさない）。"""
     asked: list[int] = []
 
-    def keep() -> bool:
+    def keep(at: Optional[str]) -> bool:
         asked.append(1)
         return True
 
