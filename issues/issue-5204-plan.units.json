@@ -177,7 +177,8 @@
         "plugins/ndf/src/ndf/progress/stage_inputs.py",
         "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
         "plugins/ndf/tests/progress/gate/test_gate_findings_section.py",
-        "plugins/ndf/tests/progress/gate/test_gate_checks.py"
+        "plugins/ndf/tests/progress/gate/test_gate_checks.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py"
       ],
       "lines": 550,
       "criteria": [
@@ -266,7 +267,7 @@
     },
     {
       "id": "T13",
-      "title": "未解決の実害か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認を断る",
+      "title": "承認対象の PR に、今の head で直ったと確かめていない実害が残るリリース承認ゲートで、承認を断る",
       "files": [
         "plugins/ndf/src/ndf/progress/gate/asking.py",
         "plugins/ndf/src/ndf/progress/gate/answering.py",

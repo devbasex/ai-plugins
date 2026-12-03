@@ -82,11 +82,11 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 見送りの区分を 5 つにし、保留に数える区分を決め直す | — | モジュール | 変更: 定数 `DEFERS`・`_SETTLED_DEFERS`、`defer_holds` |
 | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | 単位のレビューの起動から `--stop-on-hold` を外す | — | モジュール | 変更: 定数 `UNIT_REVIEW` |
 | `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 変更要求を反映できないときの見送りの区分を `gate` にする | — | モジュール | 変更: 定数 `CHANGE_REQUEST` |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を保存済みのプランの結果から読み、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `run_stage`・`_after_units`。新設: `_unit_gate_findings`・`_unit_record`・`_stage_gate_findings` |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を保存済みのプランの結果から読み、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `run_stage`・`_after_units`・`land`（未解決の実害の記録があればマージしない）。新設: `_unit_gate_findings`・`_unit_record`・`_stage_gate_findings` |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `review_decision` のリクエストを開き、その回答に選択肢を許す | `progress.lane` | `Consult`（型） | 新設: `consult_request`。変更: `answerable_request` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes consult` の入口 | `progress.plan` | モジュール | 新設: `_cmd_consult`・`_consult_parser`。変更: `parser`・`COMMANDS` |
-| `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm`・`unreadable` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
-| `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | 未解決の実害の記録か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認の回答を断る | `asking` | モジュール | 変更: `_check_answer` |
+| `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・未解決の `harm`・`unreadable` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
+| `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | 承認対象の PR に、今の head で直ったと確かめていない実害の記録が残るリリース承認ゲートで、承認の回答を断る | `asking` | モジュール | 変更: `_check_answer` |
 | `plugins/ndf/src/ndf/progress/gate/asking.py` | 変更 | 承認資料に欄「承認ゲートで見る指摘」を足す | `progress.run` | モジュール | 変更: `material`・`mvv_lines`。新設: `sprint_gate_findings`・`valid_findings`・`gate_findings_lines`・`blocking_findings` |
 
 ## 振り分け（`journal.py`）
@@ -574,7 +574,7 @@ plugins/ndf/
 | `_stage_gate_findings` | 同上 | 新設 | `(ctx: Context, units: Sequence[Unit], branches: Mapping[str, str], landed: Collection[str]) -> list[dict[str, Any]]` | 単位ごとに `_unit_record`（マージ済みかを `landed` で渡す）を呼び、`_unit_gate_findings` を組んでつなぐ。マージ済みの単位（`landed` にキーがある）は `landed: True`、ほかは `landed: False`。読めなかった単位は、種類 `unreadable` の項目 1 件（単位の名前と理由）にする |
 | `run_stage` の終わり（`_after_units` と、`units_flow.stopped_stage` で止まった結果を組む所） | 同上 | 変更 | 今のまま | 止まった結果（`units_flow.stopped_stage`）と、全単位がマージされた後の結果（`_after_units`）のどちらでも、`_stage_gate_findings` の並びを工程の結果の `outputs.gate_findings` に載せる |
 
-`land` は変えない。プランの結果の `outputs` は、ステップの結果の `outputs` を後のステップの値が勝つ形で重ねたものである（`core/plan/runner.py` の `recorded_outputs`）。cross-review は判断を当てた行を含むジャーナルの全体から `gate_findings` を組むので、最後のレビューの値で足りる。
+`land` は、単位の作業の結果が OK のとき、マージの前に `outputs.gate_findings` を見る。未解決の実害の記録（`kind: harm` で `resolved` が偽）があれば、マージせずに `UnitsStopped`（種類 `harm_unfixed`、理由に `<repo>#<pr>:<id>` の並び）を送出する。今の単位の停止と同じ経路で止まり、止まった回の結果は `landed: False` で集まる（設計文書の「実害が残るときの配布の止め方」）。マージだけを打ち直す経路（`got is None`）では、同じ判定を `_unit_record(unit_dir, landed=False)` の `report` で行う。`unreadable` が返ったときも、実害の有無を確かめられないので、マージせずに同じ種類で止める。プランの結果の `outputs` は、ステップの結果の `outputs` を後のステップの値が勝つ形で重ねたものである（`core/plan/runner.py` の `recorded_outputs`）。cross-review は判断を当てた行を含むジャーナルの全体から `gate_findings` を組むので、最後のレビューの値で足りる。
 
 単位の判定は、新しい記録ファイルを書かずに、プランの実行がその回の保存先にすでに残した結果から読む。新しいファイルを `land` で書くと、プランの結果を保存した後、そのファイルを書く前に中断したときに判定が失われるためである。この中断の後は、`units_flow.resume_of` がレビューした head の一致を見てマージだけを打ち直し、`land` は `got is None` で呼ばれるので、プランの結果を受け取らない。保存済みのプランの結果を読めば、この経路でも同じ判定を集められる。
 
@@ -627,6 +627,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `UNIT_REVIEW` | 起動が `--pr` と `--reviewed-pr-out` を持ち、`--stop-on-hold` を持たない（`tests/route/test_templates.py` の今のテストを直す） | — | — |
 | `_unit_gate_findings` | 項目に `landed_head` と `landed` が付く | 空の並び | 形の違う値は空 |
+| `land` | 未解決の実害の記録が無ければ今のままマージする | 直った実害の記録だけならマージする。マージだけを打ち直す経路でも、保存済みの結果に未解決の実害の記録があれば止まる | 未解決の実害の記録があれば `harm_unfixed` で止まり、マージしない。打ち直しの経路で記録を読めなければ止まる |
 | `_stage_gate_findings` | マージした単位の項目が `landed: True` で工程の結果に載る | 単位が止まった結果にも、その単位の項目が `landed: False` で載る。プランの結果を保存した後、マージの結果を残す前に中断してマージだけを打ち直した単位の項目も、`reviewed-head` を HEAD にして載る | マージされていない単位で、保存したプランの結果が無ければ空。マージ済みの単位で記録が無いか、単位の保存先か結果の置き場でほかの利用者が名前を変えられると、種類 `unreadable` の項目 1 件になる。マージ済みで HEAD が取れない単位の項目は「今の head では確かめていない判定」になる。ほかの利用者が書き込める `run.json`・結果のバックアップ・`stopped-head` のどれかがあると、例外を送出せず、種類 `unreadable` の項目 1 件になる |
 
 ## 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`）
@@ -692,13 +693,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`・`unreadable` の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ |
+| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`（`resolved` が偽のもの）・`unreadable` の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ。直った実害の記録は数えない |
 | `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、件数とテストの名前・見送った理由を含む文を返す |
 | `CHECKS_BY_GATE` | 同上 | 変更 | 定数 | `release` にだけ `check_gate_findings` を足す |
 
 今のコードでは、`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこでこの詳細設計では、有効な項目を工程の側で数えて入力に載せる。
 
-1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`・`unreadable` のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable` のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
 
 今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。
@@ -707,36 +708,39 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_gate_findings` | 有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
+| `check_gate_findings` | 直った実害の記録（`resolved` が真）だけなら None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
 
 ## 実害が残るときの承認の断り（`progress/gate/answering.py`）
 
 満たす決定: 決定 5、設計文書の「実害が残るときの配布の止め方」
 
-この節では、未解決の実害の記録か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認の回答を断る。承認を通す引数は足さない。`ndf answer` の引数（`gate/entry.py`）と `Answer` は変えない。
+この節では、承認対象の PR（スプリントの PR）に、今の head で直ったと確かめていない実害の記録が残るリリース承認ゲートで、承認の回答を断る。取り込んだ単位の PR の記録は読まない。実害の残る単位は、マージの前に `units_invoke.land` が止めるからである（「単位のレビューの起動と単位の結果」）。承認を通す引数は足さないので、`ndf answer` の引数（`gate/entry.py`）と `Answer` は変えない。
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `blocking_findings` | `progress/gate/asking.py` | 新設 | `(v: run.View, q: Question) -> list[str]` | リリース承認ゲートで承認を断る項目を、`<repo>#<pr>:<id>`（読めなかった単位は `<repo>#<pr>:unreadable`）の並びで返す。設計承認ゲートでは空 |
+| `blocking_findings` | `progress/gate/asking.py` | 新設 | `(v: run.View, q: Question) -> list[str]` | リリース承認ゲートで承認を断る実害の記録を、`<repo>#<pr>:<id>` の並びで返す。設計承認ゲートでは空 |
 | `_check_answer` | `progress/gate/answering.py` | 変更 | 今のまま | 承認の回答で `blocking_findings` が空でなければ、回答を書かずに断る（行は待ちのまま残る）。断る理由に並びを載せ、差し戻しなら受けると添える。差し戻しは今のまま受ける |
 | `gate_findings_lines` | `progress/gate/asking.py` | 変更 | 今のまま | 実害の記録の項目を `<repo>#<pr>:<id>` と終わり方（未解決・直った）で示し、`blocking_findings` の並びがあれば「承認できない理由」として欄の先頭に置く |
 
-`blocking_findings` は、承認資料と同じ `sprint_gate_findings` と `valid_findings` を使う。承認資料で見せた項目と、断る判定に使う項目を同じにするためである。
+`blocking_findings` は、承認資料と同じ `sprint_gate_findings` を使う。承認資料で見せた項目と、断る判定に使う項目を同じにするためである。
 
 | 順 | 条件 | 結果 |
 | --- | --- | --- |
 | 1 | 設計承認ゲート | 空（断らない） |
-| 2 | 同じ `(repo, pr, id)` の実害の記録の項目が複数の工程の結果にある | 後の工程の項目だけを使う。後の工程の結果に無い組は、前の工程の項目を使う |
-| 3 | 有効な項目か今の head では確かめていない項目で、`kind: harm` かつ `resolved` が偽 | 並びに入れる |
-| 4 | `kind: harm` かつ `resolved` が真 | 入れない（`head` が今の head と違っても入れない） |
-| 5 | `kind: unreadable` で `landed` が真。ただし、スプリントの済んだステップの結果に、承認対象の PR を今の head（`q.target.head`）でレビューした cross-review の結果（工程の入力 `reviewed` に渡る PR と head）があれば除く | 並びに入れる |
-| 6 | ほか（`landed` が偽の `unreadable`・`tests`・`redline`・`gate`） | 入れない（省かない理由と資料の表示は今の設計のまま） |
+| 2 | 項目の PR が承認対象の PR でない（取り込んだ単位の PR） | 入れない |
+| 3 | 同じ `(repo, pr, id)` の実害の記録の項目が複数の工程の結果にある | 後の工程の項目だけを使う |
+| 4 | `kind: harm` で `resolved` が偽 | 並びに入れる |
+| 5 | `kind: harm` で `resolved` が真、かつ `head` が `q.target.head` と違う（空を含む） | 並びに入れる |
+| 6 | `kind: harm` で `resolved` が真、かつ `head` が `q.target.head` と同じ | 入れない |
+| 7 | ほか（`unreadable`・`tests`・`redline`・`gate`） | 入れない（省かない理由と資料の表示は今の設計のまま） |
+
+順 5 で入れた記録を外すのは、差し戻しの後の cross-review である。`drive` は、閉じた実害の記録の `judged_head` が今のラウンドの head と違えば、その記録を相手役への確かめ直し（`recheck_rows`）に名前で載せる。全員が「直った」と答えれば `stamp_heads` が `judged_head` を今の head に進め、1 人でも「直っていない」と答えれば行を未解決に戻す。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `blocking_findings` | 未解決の実害の記録があれば `<repo>#<pr>:<id>` が入る。後の工程の結果で直った記録になれば空になる | 同じ `harm-1` が 2 つの PR にあれば、2 件を別に返す。直った記録は `head` が今の head と違っても入らない。後の工程の結果に無い組は前の工程の未解決の項目が残る。取り込んだ単位の `unreadable` は入り、承認対象の PR を今の head でレビューした結果があれば外れる | 設計承認ゲートでは空 |
+| `blocking_findings` | 承認対象の PR に未解決の実害の記録があれば `<repo>#<pr>:<id>` が入る。今の head で直った記録になれば空になる | 直った記録でも `head` が今の head と違えば入る。取り込んだ単位の PR の記録と `unreadable` は入らない | 設計承認ゲートでは空 |
 | `_check_answer` | 並びが空なら今のまま承認を受ける | 差し戻しは並びがあっても受ける | 並びがあれば承認を断り、行は待ちのまま残り、理由に並びが載る |
 
 ## 承認資料（`progress/gate/asking.py`）
