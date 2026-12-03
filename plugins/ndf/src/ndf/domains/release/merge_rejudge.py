@@ -21,6 +21,8 @@ from ndf.domains.release import process_pulls
 PROJECT_FILE = production_merge.PROJECT_FILE
 # 直前の確かめで判定をやり直した結果が承認待ちになったことを `GitHub.merge` から受ける種類
 REJUDGED = "production_gate"
+# 送信の直前の判定で承認が要ると分かったときの `TARGET_MOVED` の文面（PR 番号の後ろに続ける）
+NEEDS_APPROVAL_NOW = "は送信の直前の判定で承認が要ると分かった（判定からやり直す）"
 
 
 def verdict_of(hub: GitHub, base: str, text: Optional[str], repo: str) -> Verdict:
@@ -181,7 +183,7 @@ class Rejudge:
         head = self._pull.head_ref
         keep = self._approved_entry(now)
         if process_pulls.judge(head, now.text, lambda: None) is process_pulls.Kind.PROCESS:
-            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）", keep)
+            return self._moved(NEEDS_APPROVAL_NOW, keep)
         since = self._since
         if since is not None and since.tip != now.tip:
             return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）", keep)
@@ -192,7 +194,7 @@ class Rejudge:
             texts = [*since.texts, *self._older, *([None] * len(self._read))]
         kind = process_pulls.judge(head, now.text, lambda: texts)
         if kind is process_pulls.Kind.PROCESS:
-            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）", keep)
+            return self._moved(NEEDS_APPROVAL_NOW, keep)
         return None
 
     def __call__(
@@ -224,7 +226,7 @@ class Rejudge:
             return stop
         if not self.held.confirmed:
             # 初めの判定が `unknown`・`manual`・`not_production` で証跡を探さず、工程の PR かも見分けていない。判定からやり直す
-            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
+            return self._moved(NEEDS_APPROVAL_NOW)
         try:
             row = approval(self._hub, self._target, seen)
         except merge_approval.TrailError as exc:
