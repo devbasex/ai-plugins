@@ -8,6 +8,7 @@ from ndf import ci_cli
 from ndf.contracts import causes
 
 import merge_hub
+import strategy_fixture
 
 from .test_ci_cli_target import _bound, _bound_hub, _marks, _queued_and_bound, _section, trail_publisher
 
@@ -107,9 +108,12 @@ def _queue(grouping: str, ahead_ref: str, more: bool = False, own_commit: str = 
     return {"configuration": {"mergingStrategy": grouping}, "entries": {"nodes": nodes, "pageInfo": page}}
 
 
-def _bundle_text() -> str:
-    """まとめの PR を扱う設定（`merge-queue`・`trunk`・`merge`）の `.ndf/project.json` の本文。"""
-    return merge_hub.project_text(_section())
+def _bundle_text(method: str = "merge-queue") -> str:
+    """`plugin` の種類の設定（`trunk`・`merge`・バージョン番号あり）で、`merge.method` を `method` にした `.ndf/project.json` の本文。
+    `merge-queue` ならまとめの PR を扱い、`strict` なら扱わない（`route_decide.bundle_pull_unsupported`）。"""
+    sec = strategy_fixture.section("plugin")
+    sec["merge"]["method"] = method
+    return merge_hub.project_text(sec)
 
 
 @pytest.mark.parametrize(
@@ -139,8 +143,8 @@ def test_pr_5197_the_queue_check_fails_when_the_entries_ahead_are_unknown(monkey
 
 
 def test_pr_5197_the_queue_check_ignores_bundle_names_where_the_target_does_not_use_bundles(monkeypatch) -> None:
-    """PR 5197 の r5-2: マージ先の設定がまとめの PR を扱わない（`direct`）なら、まとめの書式の名前のブランチが先に並んでも、
+    """PR 5197 の r5-2: マージ先の設定がまとめの PR を扱わない（`strict`）なら、まとめの書式の名前のブランチが先に並んでも、
     後ろの通常の PR を止めない。"""
     hub, _ = _queued_and_bound(monkeypatch)
     hub.merge_queue = _queue("HEADGREEN", "release/bundle-12")
-    assert _queue_check(hub, base_text=merge_hub.project_text(_section(method="direct"))) == 0
+    assert _queue_check(hub, base_text=_bundle_text("strict")) == 0
