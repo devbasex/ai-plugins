@@ -38,6 +38,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import publish as publish_mod
 from ndf.adapters.github import GitHub, GitHubError, text_of
 from ndf.contracts import limits
+from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import forms_decide, included_decide, names_decide, notes_decide, record, version_decide
 from ndf.domains.release import version_store as store_mod
@@ -167,22 +168,41 @@ def _released_by_branch(
     return [version] if version is not None else []
 
 
-def _released_by_files(
-    repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], revision: str
+def versions_changed(
+    repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str
 ) -> list[tuple[store_mod.Unit, str]]:
-    """ファイルを持つ保存先で、そのコミットと第 1 親でバージョンが変わった単位（単位の順）。
+    """2 つのコミット（コミットかツリー）の間で版数が変わった単位と新しい版数（単位の順）。版数の変化を判定する規則の唯一の保存先。
 
-    第 1 親との差分を 1 回読み、バージョンを持つパス（`version_paths`）が変わった単位だけを読む（第 1 親が無ければ全単位）。"""
-    diff = repo_git.attempt("diff", "--name-only", "-z", git_mod.END_OF_OPTIONS, f"{revision}^1", revision)
+    `before`..`after` の差分を 1 回読み、バージョンを持つパス（`version_paths`）が変わった単位だけを `read` で比べる（差分を読めなければ
+    全単位）。新しい側で読めない単位は変わったと数えず、古い側に定義の無い単位（新しく足したもの）は新しい側の版数で返す。"""
+    diff = repo_git.attempt("diff", "--name-only", "-z", git_mod.END_OF_OPTIONS, before, after)
     changed = set(diff.stdout.split("\0")) if diff.returncode == 0 else None
     out = []
     for unit in found:
         if changed is not None and not changed & store.version_paths(unit):
             continue
-        now = store.read(repo_git, revision, unit)
-        if now is not None and now != store.read(repo_git, f"{revision}^1", unit):
+        now = store.read(repo_git, after, unit)
+        if now is not None and now != store.read(repo_git, before, unit):
             out.append((unit, now))
     return out
+
+
+def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
+    """まとめの PR（#5119）が版数を変えているか。`after`（コミットかツリー）の設定の保存先が版数をファイルで持たなければ空、
+    持てば公開と同じ `versions_changed` で `before` と比べて、版数が変わった単位を返す。保存先の単位と設定は `after` の中身から
+    読み、作業場所のファイルを読まない（`Lander._bundle_drift`・キューの検査・組み立てが共有する）。"""
+    strategy = branch_strategy.load_at_commit(repo_git, after)
+    if not store_mod.reads_files(strategy.version_store["kind"]):
+        return []
+    store = store_mod.load(repo_git.cwd if repo_git.cwd is not None else Path("."), strategy, repo_name)
+    return versions_changed(repo_git, store, store.units_at(repo_git, after), before, after)
+
+
+def _released_by_files(
+    repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], revision: str
+) -> list[tuple[store_mod.Unit, str]]:
+    """ファイルを持つ保存先で、そのコミットと第 1 親でバージョンが変わった単位（単位の順。`versions_changed`）。"""
+    return versions_changed(repo_git, store, found, f"{revision}^1", revision)
 
 
 def _released(

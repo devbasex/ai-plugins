@@ -61,6 +61,7 @@ from ndf.domains.release import (
     record_decide,
     route_decide,
     since_decide,
+    tagging,
     trusted_steps,
     units,
     pull_pins,
@@ -171,7 +172,7 @@ class Built:
     """組み立ての結果。"""
 
     branch: str
-    version: str
+    version: Optional[str]  # まとめの PR（上げる単位が無い）では None
     pr: int
     url: str
     facts: materials_decide.Facts
@@ -280,18 +281,24 @@ def _units_errors() -> Iterator[None]:
         raise AssembleError(str(exc)) from None
 
 
+def branch_unit_name(names: Sequence[str], unit_name: Optional[str]) -> str:
+    """リリースブランチの名前のバージョンを決める代表の単位（`unit_name` があればその単位、無ければ並びの先頭）。
+    `release_ports.bundle_version` も同じ規則を呼ぶ。`unit_name` が並びに無ければ `AssembleError`。"""
+    if unit_name is None:
+        return names[0]
+    if unit_name not in names:
+        raise AssembleError(f"{unit_name} はバージョンを上げる対象に無い（上げるもの: {', '.join(names)}）")
+    return unit_name
+
+
 def _select_branch_unit(planned: Sequence[version_decide.Planned], unit_name: Optional[str]) -> version_decide.Planned:
     """リリースブランチの名前のバージョンを決める単位の計画（`unit_name` が None なら単位の順の先頭）。"""
-    if unit_name is None:
-        return planned[0]
-    hit = [p for p in planned if p.plugin == unit_name]
-    if not hit:
-        raise AssembleError(f"{unit_name} はバージョンを上げる対象に無い（上げるもの: {', '.join(p.plugin for p in planned)}）")
-    return hit[0]
+    chosen = branch_unit_name([p.plugin for p in planned], unit_name)
+    return next(p for p in planned if p.plugin == chosen)
 
 
 def open_releases(hub: GitHub, target: Target, formats: names_decide.NameFormats) -> list[int]:
-    """本番ブランチ宛ての開いているリリースの PR（head がリリースブランチの書式に合うかベースブランチ）の番号。
+    """本番ブランチ宛ての開いているリリースの PR（head がリリースブランチかまとめの PR の書式に合うか、ベースブランチ）の番号。
 
     1 ページ（`PER_PAGE` 件）で読み切れなければ、確かめられないとして `AssembleError`。
     """
@@ -300,7 +307,7 @@ def open_releases(hub: GitHub, target: Target, formats: names_decide.NameFormats
     if len(found) >= PER_PAGE:
         raise AssembleError(f"{target.production} 宛ての開いている PR が {PER_PAGE} 件以上あり、リリースの PR の有無を確かめられない")
     heads = [(int(r["number"]), text_of(r["head"]["ref"])) for r in found if isinstance(r, dict)]
-    return sorted(n for n, ref in heads if formats.is_release_branch(ref) or (ref == target.base and target.base != target.production))
+    return sorted(n for n, ref in heads if formats.is_assembled_branch(ref) or (ref == target.base and target.base != target.production))
 
 
 def _write(root: Path, decl: decl_mod.NdfSettings, read: _Read) -> list[str]:
@@ -380,11 +387,23 @@ def _bumps_of(
     shown: str,
     pull: Optional[release_config.PullState],
 ) -> list[version_decide.Planned]:
-    """バージョンを持つ設定の計画（既にある版上げの PR では `_pulled_plan`、ほかは `_plan`）。持たない設定では空。"""
+    """バージョンを持つ設定の計画（既にある版上げの PR では `_pulled_plan`、ほかは `_plan`）。持たない設定では空。
+
+    まとめの PR（上げる単位が無いまとめ。#5119）は空の計画を返す。既にあるまとめの PR（`materials --pr`）は計画せず、
+    スプリントの PR を入れて組むとき（`--prs`）は、上げる単位が無ければ（`NothingToRelease`）空の計画で続ける。"""
     change_list, decl, published = read
     if not run.setting.versioned:
         return []
-    return _pulled_plan(scope, run, change_list, decl, pull) if pull is not None else _plan(scope, run, change_list, decl, published, shown)
+    if pull is not None:
+        if route_decide.is_bundle_pull(run.setting.strategy, pull.head_ref):
+            return []
+        return _pulled_plan(scope, run, change_list, decl, pull)
+    try:
+        return _plan(scope, run, change_list, decl, published, shown)
+    except NothingToRelease:
+        if run.pulled is not None and run.pulled.units:
+            return []
+        raise
 
 
 def _pulled_plan(
@@ -662,7 +681,8 @@ def _included(
     target, setting = run.target, run.setting
     commits_by_since = {s: gather.included_commits(scope.repo_git, s, scope.until, target.production, setting.formats) for s in used}
     by_unit = {p.plugin: frozenset(commits_by_since[scope.since_by_unit[p.plugin]]) for p in planned}
-    composing = setting.versioned and setting.kind != SpanKind.PR  # 版上げの PR を組む設定だけ変更点を組む
+    # 版上げの PR を組む設定だけ変更点を組む。上げる単位が無い（まとめの PR）なら、単位ごとに組まず、範囲の含む PR を載せる
+    composing = setting.versioned and setting.kind != SpanKind.PR and bool(planned)
     representative = _select_branch_unit(planned, target.plugin).plugin if composing else ""
     by_unit = placement_mod.own_pulls(scope, by_unit, commits_by_since, representative) if composing else by_unit
     numbers = {n for got in (by_unit if composing else commits_by_since).values() for n in got}
@@ -745,7 +765,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
         span = _pull_span(repo_git, target, setting.kind, config.pull)
         if setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
-        run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull))
+        run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, setting.strategy))
         with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull).facts
     if setting.kind == SpanKind.UNITS:
@@ -762,7 +782,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
 
 
 def _assembled_settings(
-    repo_git: git_mod.Git, target: Target, until: str, pull: release_config.PullState
+    repo_git: git_mod.Git, target: Target, until: str, pull: release_config.PullState, strategy: Strategy
 ) -> Optional[decl_mod.NdfSettings]:
     """既にある版上げの PR を `--prs` で組んだとき、組み立てで使ったリリースの設定（版上げのコミットの `Ndf-Settings-From` の行が
     指す本番ブランチのコミットの設定）。行が無ければ None で、呼び手は PR の HEAD の設定を読む（PR 5177 の r7-6）。
@@ -770,6 +790,10 @@ def _assembled_settings(
     版上げのコミットは、マージ先の HEAD から PR の HEAD までを first-parent で辿り、「含む PR」の行を持つ最も新しいコミットである
     （組み立ての後に直しのコミットを積んでも読む）。"""
     tip = repo_git.rev_parse(target.ref(pull.base_ref))
+    if route_decide.is_bundle_pull(
+        strategy, pull.head_ref
+    ):  # まとめの PR には版上げのコミットが無い。入れた PR の設定は使わず、本番の設定を読む
+        return decl_mod.load_at(repo_git, tip)
     messages = repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0")
     approved = next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
     sha = record_decide.settings_from_message(approved) if approved is not None else None
@@ -816,8 +840,9 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
             f"リリース方式 {strategy.release_strategy}（承認の対象 {strategy.section['approval']['target']}）はバージョンアップの PR を作らない"
         )
     _require_channel(strategy, target.channel)
-    if target.prs and setting.kind != SpanKind.TRUNK:
-        raise AssembleError("--prs で未マージのスプリントの PR を入れて組むのは、範囲の種類が trunk の設定だけである")
+    unsupported = route_decide.bundle_unsupported(strategy) if target.prs else None
+    if unsupported is not None:
+        raise AssembleError(f"--prs で未マージのスプリントの PR を入れて組めない設定である: {unsupported}")
     repo_git = git_mod.Git(root)
     merge = _merge_of(release_config.read_base(hub, target.pr_base), hub, repo_git)
     pins: Optional[units.Pins] = None
@@ -845,7 +870,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     # 変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）
     publisher.edit_body(number, materials_decide.render(facts), steady=notes_decide.inner_spans)
     bundled = tuple(int(name.lstrip("#")) for name, _, _ in pulled.units) if pulled is not None else ()
-    return Built(branch, version, number, url, facts, bundled=bundled)
+    return Built(branch, version, number, url, facts, bumped=version is not None, bundled=bundled)
 
 
 def _published_facts(
@@ -865,6 +890,58 @@ def _published_facts(
     except (TrailError, branch_strategy.StrategyError, forms_decide.FormUnsupported) as exc:
         raise BodyUnwritten(str(exc), number, refused=True) from None
     return facts._replace(**reached._asdict())
+
+
+def _require_free_branch(repo_git: git_mod.Git, target: Target, branch: str) -> None:
+    """送り先に書けて、`branch` がまだ無いこと（前の組み立ての PR が残っていれば、先に片付けてもらう）。"""
+    _require_push_to(repo_git, target)
+    if repo_git.remote_head(target.remote, branch) is not None:
+        raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
+
+
+def _require_none_open(hub: GitHub, target: Target, formats: names_decide.NameFormats) -> None:
+    """本番ブランチ宛てのリリースの PR が開いていないこと（開いていれば、閉じた後に打ち直す）。"""
+    if target.is_production:
+        opened = open_releases(hub, target, formats)
+        if opened:
+            listed = ", ".join(f"#{n}" for n in opened)
+            raise ReleaseOpen(f"{target.production} 宛てのリリースの PR {listed} が開いている（閉じた後に打ち直す）")
+
+
+def _release_message(run: _Run, read: _Read, title: str) -> str:
+    """版上げのコミットのメッセージ（題・含めた PR・単位・変更点・資料の設定のトレーラー）。"""
+    trailers = (
+        f"{record_decide.included_trailer(p.number for p in read.facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(read.facts.notes)}"
+    )
+    if run.pulled is not None:  # 資料を作り直すときに、変更を同じ設定で分類する（PR 5177 の r7-6）
+        trailers += f"{record_decide.settings_trailer(run.pulled.production)}\n"
+    return f"{title}\n\n{trailers}"
+
+
+def _build_bundle(
+    run: _Run, work: workspace.Work, facts: materials_decide.Facts, repo_git: git_mod.Git
+) -> tuple[str, Optional[str], str, materials_decide.Facts]:
+    """上げる単位が無いとき、版上げのコミットを足さずに、スプリントの PR を入れた最後のマージコミットをまとめのブランチ
+    （`names_decide.bundle_branch`）へ送る。返すのはブランチ名・None（バージョンを上げない）・PR の題・資料の材料。
+
+    まとめの PR は版数を変えない PR である。保存先が版数をファイルで持つなら、送る前に本番ブランチの先頭と比べ（公開と同じ
+    `tagging.versions_changed`）、変わっていれば PR を作らずに止まる（公開はタグを作るのに、リリース記録を書かない PR にしない）。"""
+    target = run.target
+    pulled = run.pulled
+    if pulled is None or not pulled.units:
+        raise AssembleError("バージョンを上げる単位が無く、入れるスプリントの PR も無い（まとめの PR を作れない）")
+    numbers = sorted(int(name.lstrip("#")) for name, _, _ in pulled.units)
+    branch = names_decide.bundle_branch(numbers)
+    title = included_decide.BUNDLE_TITLE.format(numbers=", ".join(f"#{n}" for n in numbers))
+    _require_free_branch(repo_git, target, branch)
+    head = work.git.rev_parse("HEAD")
+    pull_pins.require_contains(work.git, head, pulled)
+    drift = tagging.bundle_drift(work.git, run.hub.repo, pulled.production, head)
+    if drift:
+        changed = ", ".join(f"{unit.name}: {version}" for unit, version in drift)
+        raise AssembleError(f"スプリントの PR が版数を変えている（{changed}）。版数の変更はスプリントの PR から外して打ち直す")
+    repo_git.run("push", "--quiet", "--", target.remote, ":".join((head, f"refs/heads/{branch}")))
+    return branch, None, title, facts._replace(head=head)
 
 
 def _build(
@@ -887,16 +964,12 @@ def _build(
     read = _with_notes(_facts(work.path, run, span, remote_git=repo_git), publisher)
     check_length(materials_decide.render(read.facts), _unit_inputs(read))
     facts = read.facts
-    if target.is_production:
-        opened = open_releases(hub, target, setting.formats)
-        if opened:
-            listed = ", ".join(f"#{n}" for n in opened)
-            raise ReleaseOpen(f"{target.production} 宛てのリリースの PR {listed} が開いている（閉じた後に打ち直す）")
+    _require_none_open(hub, target, setting.formats)
+    if not facts.planned:  # 上げる単位が無い（まとめの PR。I4）
+        return _build_bundle(run, work, facts, repo_git)
     branch_unit = _select_branch_unit(facts.planned, target.plugin)
     branch = setting.formats.branch_of(branch_unit.next)
-    _require_push_to(repo_git, target)
-    if repo_git.remote_head(target.remote, branch) is not None:
-        raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
+    _require_free_branch(repo_git, target, branch)
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す
         facts = facts._replace(head=_build_units(work.git, pins, branch))
     # 手順と commit の hook が今のブランチ名を読めるよう、リリースブランチは手順を流す前に作る。手元に同名のブランチが残って
@@ -909,11 +982,7 @@ def _build(
         trusted = trusted_steps.Trusted(run.pulled.production, run.decl, setting.strategy, hub.repo)
         allowed = trusted_steps.write_pulled(trusted, repo_git, work, branch, (read.facts, read.store))
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
-    trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(facts.notes)}"
-    if run.pulled is not None:  # 資料を作り直すときに、変更を同じ設定で分類する（PR 5177 の r7-6）
-        trailers += f"{record_decide.settings_trailer(run.pulled.production)}\n"
-    message = f"{title}\n\n{trailers}"
-    head = _commit(work.git, message, allowed)
+    head = _commit(work.git, _release_message(run, read, title), allowed)
     if run.pulled is not None:
         pull_pins.require_contains(work.git, head, run.pulled)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）。

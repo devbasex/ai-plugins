@@ -58,6 +58,28 @@ def test_route_without_version_store_is_the_pr_itself() -> None:
     assert r.release_pr and not r.bump and (r.source, r.target) == ("develop", "main")
 
 
+def test_issue_5119_bundle_pull_needs_a_trunk_setting_that_merges_with_merge_commits_and_has_versions() -> None:
+    """まとめの PR として扱うのは、ブランチ名がまとめの書式で、設定がまとめたリリースの対象（trunk・`merge.commit` が `merge`・
+    バージョン番号あり）のときだけ。ブランチ名だけで決めない。"""
+    plugin = Strategy(section("plugin"))
+    assert route_decide.bundle_unsupported(plugin) is None
+    assert route_decide.is_bundle_pull(plugin, "release/bundle-12-13")
+    assert not route_decide.is_bundle_pull(plugin, "release/v1.2.3") and not route_decide.is_bundle_pull(plugin, "feat/12")
+    for change, why in (
+        ({"merge": {"actor": "ndf", "method": "merge-queue", "commit": "squash", "admin": False}}, "merge.commit"),
+        ({"merge": {"actor": "ndf", "method": "merge-queue", "commit": "rebase", "admin": False}}, "merge.commit"),
+        ({"release_strategy": "release_branch"}, "trunk"),
+        (
+            {"release": {**section("plugin")["release"], "version_store": {"kind": "none"}, "tag": None, "github_release": False}},
+            "バージョン番号",
+        ),
+    ):
+        got = Strategy({**section("plugin"), **change})
+        assert why in (route_decide.bundle_unsupported(got) or ""), change
+        assert not route_decide.is_bundle_pull(got, "release/bundle-12-13")
+    assert route_decide.bundle_unsupported(Strategy(section("web-develop"))) is not None  # merge_base_branch
+
+
 def test_admin_only_with_direct() -> None:
     """I6: 迂回は `method: direct` で `admin: true` のときだけ。"""
     assert route_decide.landing_of(strategy("web-develop", admin=True)).admin

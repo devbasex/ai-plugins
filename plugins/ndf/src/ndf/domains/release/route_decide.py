@@ -74,6 +74,27 @@ def landing_of(strategy: Strategy) -> Landing:
     )
 
 
+def bundle_unsupported(strategy: Strategy) -> Optional[str]:
+    """設定がまとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の対象でなければ理由の文、対象なら None。
+
+    対象は、範囲の種類が `trunk`（版上げの PR の起点が本番ブランチ）で、`merge.commit` が `merge` で、バージョン番号を持つ設定である。
+    `squash`・`rebase` は GitHub のマージコミットの件名（含む PR を数える元）を作らず、バージョン番号の無い設定は版上げの PR を作らない。"""
+    route = route_of(strategy)
+    if not route.release_pr or route.collects_units or (route.source == strategy.base and strategy.base != strategy.production):
+        return f"リリース方式 {strategy.release_strategy} は、範囲の種類が trunk でない（未マージのスプリントの PR を入れて組むのは trunk だけ）"
+    if strategy.merge_commit != "merge":
+        return f"merge.commit が {strategy.merge_commit} で、merge でない（スプリントの PR のマージコミットの件名から含む PR を数える）"
+    if not strategy.has_version_number:
+        return "バージョン番号を持たない設定（version_store が none）は、版上げの PR もまとめの PR も作らない"
+    return None
+
+
+def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
+    """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめたリリースの対象のときだけ真。
+    ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""
+    return names_decide.bundle_numbers(head_ref) is not None and bundle_unsupported(strategy) is None
+
+
 # `release.cd.merge_on` の値のうち、承認の後に CD の workflow を `dispatch-merge` で起動するもの
 MERGE_ON_DISPATCH = "dispatch"
 

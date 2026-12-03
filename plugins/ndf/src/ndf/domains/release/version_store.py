@@ -23,7 +23,7 @@ import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import NamedTuple, Optional, Protocol
+from typing import ClassVar, NamedTuple, Optional, Protocol
 
 import semver
 
@@ -59,6 +59,8 @@ class VersionStore(Protocol):
     kind: str
 
     def units(self) -> list[Unit]: ...
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]: ...
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]: ...
 
@@ -119,6 +121,7 @@ class PluginStore:
     root: Path
     files: tuple[dict, ...] = ()
     kind: str = "plugin"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "PluginStore":
@@ -129,6 +132,16 @@ class PluginStore:
 
     def units(self) -> list[Unit]:
         return [Unit(p.name, p.dir) for p in plugins_mod.load(self.root)]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        """`ref`（コミットかツリー）のマーケットプレイスの登録のプラグイン。作業場所の登録は読まず、`git show` を 1 回打つ。"""
+        text = _show(repo_git, ref, plugins_mod.MARKETPLACE.as_posix())
+        if text is None:
+            raise StoreError(f"{ref} に {plugins_mod.MARKETPLACE} が無い")
+        try:
+            return [Unit(p.name, p.dir) for p in plugins_mod.entries(json.loads(text))]
+        except (ValueError, AttributeError, plugins_mod.PluginsError) as exc:
+            raise StoreError(f"{ref} の {plugins_mod.MARKETPLACE} を読めない: {exc}") from None
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return plugins_mod.version_at(repo_git, ref, plugins_mod.Plugin(unit.name, unit.dir))
@@ -163,6 +176,7 @@ class JsonStore:
     pointer: str
     files: tuple[dict, ...] = ()
     kind: str = "json"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "JsonStore":
@@ -171,6 +185,9 @@ class JsonStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # 単位が設定だけで決まるので、git を起動しない
 
     def _value(self, text: str) -> str:
         try:
@@ -213,6 +230,7 @@ class PubspecStore:
     name: str
     path: str
     kind: str = "pubspec"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "PubspecStore":
@@ -220,6 +238,9 @@ class PubspecStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # 単位が設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         text = _show(repo_git, ref, self.path)
@@ -256,6 +277,7 @@ class TagStore:
     name: str
     formats: names_decide.NameFormats
     kind: str = "tag"
+    holds_files: ClassVar[bool] = False
     published: Optional[Callable[[], Collection[str]]] = None
 
     @classmethod
@@ -264,6 +286,9 @@ class TagStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # 単位が設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         tags = tags_at(repo_git, ref)
@@ -292,6 +317,7 @@ class NoneStore:
 
     name: str
     kind: str = "none"
+    holds_files: ClassVar[bool] = False
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "NoneStore":
@@ -299,6 +325,9 @@ class NoneStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # 単位が設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return None
@@ -318,6 +347,14 @@ class NoneStore:
 
 # 種類 → アダプターのクラス（設定のスキーマの `version_store` の `oneOf` の種類と同じ集合。テストが照らす）
 KINDS: dict[str, type] = {cls.kind: cls for cls in (PluginStore, JsonStore, PubspecStore, TagStore, NoneStore)}
+
+
+def reads_files(kind: str) -> bool:
+    """保存先の種類が版数をファイルから読むか（`plugin`・`json`・`pubspec` で真。`tag`・`none` は偽）。アダプターのクラスの属性から決め、
+    ファイルも git も読まない。表に無い種類は `StoreError`。"""
+    if kind not in KINDS:
+        raise StoreError(f"バージョンの保存先の種類 {kind!r} は扱えない。取れる種類: {', '.join(KINDS)}")
+    return bool(KINDS[kind].holds_files)
 
 
 def only_published(store: VersionStore, published: Callable[[], Collection[str]]) -> VersionStore:

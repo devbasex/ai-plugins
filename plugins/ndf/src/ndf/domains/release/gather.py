@@ -142,15 +142,20 @@ def included_commits(repo_git: git_mod.Git, since: str, until: str, production: 
     """範囲の含む PR の番号から、件名にその番号を読んだコミットの SHA への対応。
 
     範囲の first-parent の件名の PR と、リリースの単位のマージ（第 1 親..第 2 親）の中の PR を数える（本番ブランチから戻す PR と
-    リリースブランチからのマージを除く。#3615 の決定 8）。スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。"""
+    リリースブランチからのマージを除く。#3615 の決定 8）。版上げの PR かまとめの PR を本番ブランチへ入れたマージ（#5119）は、
+    それ自体の番号を数えず、中のスプリントの PR の番号を数える（スプリントの PR を 1 本ずつ入れたときと同じ番号の集合）。
+    スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。"""
     rows = _first_parent_rows(repo_git, f"{since}..{until}")
     for _sha, parents, subject in list(rows):
         pair = parents.split()
-        if len(pair) == 2 and included_decide.is_unit_merge(subject, formats.is_release_branch):
+        if len(pair) == 2 and (
+            included_decide.is_unit_merge(subject, formats.is_release_branch)
+            or included_decide.is_assembled_merge(subject, formats.is_assembled_branch)
+        ):
             rows += _first_parent_rows(repo_git, f"{pair[0]}..{pair[1]}")
     out: dict[int, str] = {}
     for sha, _parents, subject in rows:
-        number = included_decide.number_of(subject, (production,), formats.is_release_branch)
+        number = included_decide.number_of(subject, (production,), formats.is_assembled_branch)
         if number is not None and number not in out:
             out[number] = sha
     return out

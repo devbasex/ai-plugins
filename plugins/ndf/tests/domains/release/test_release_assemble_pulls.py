@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from pathlib import Path
 
@@ -12,10 +13,12 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, cli_args, pull_pins
+from ndf.domains.release import assemble, cli_args, materials_decide, names_decide, pull_pins, tagging
+from ndf.domains.release import version_store as store_mod
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import FakeHub, clone, commit_files, init_repo, section
+from ._fakes import pull as fake_pull
 
 TRUNK_PLUGIN = section("plugin")
 
@@ -195,6 +198,106 @@ def test_issue_5119_child_pull_first_still_lists_the_parent(tmp_path: Path) -> N
     assert [p.number for p in built.facts.pulls] == [12, 13]
     subjects = git_sandbox.sh(work, "log", "--first-parent", "--format=%s", "origin/main..origin/release/v1.0.1").split("\n")
     assert "Merge pull request #12 from o/feat/12" in subjects and "Merge pull request #13 from o/feat/13" in subjects
+
+
+def _remote_subjects(work: Path, branch: str) -> list[str]:
+    return git_sandbox.sh(work, "log", "--first-parent", "--format=%s", f"origin/main..origin/{branch}").strip().split("\n")
+
+
+def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: Path) -> None:
+    """受け入れ条件 3・I4: どの PR もバージョンを上げる変化を持たないとき、`NothingToRelease` にせず、版上げのコミットを足さない
+    `release/bundle-<番号>-<番号>` のまとめの PR を作る。PR の HEAD はスプリントの PR を入れた最後のマージコミットで、題は `Bundle: ` で始まる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}, 13: {"docs/b.md": "b\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert (built.branch, built.version, built.pr) == ("release/bundle-12-13", None, 90)
+    assert not built.bumped and built.bundled == (12, 13) and built.facts.planned == ()
+    created = next(p for m, path, p in hub.requests if m == "POST")
+    assert created["head"] == "release/bundle-12-13" and created["title"] == "Bundle: #12, #13"
+    remote_head = git_sandbox.sh(work, "rev-parse", "origin/release/bundle-12-13").strip()
+    assert remote_head == built.facts.head
+    assert _remote_subjects(work, "release/bundle-12-13") == [
+        "Merge pull request #13 from o/feat/13",
+        "Merge pull request #12 from o/feat/12",
+    ]
+    for head in heads.values():
+        git_sandbox.sh(work, "merge-base", "--is-ancestor", head, remote_head)
+    # 版数のファイルは本番ブランチと同じ
+    assert json.loads(git_sandbox.sh(work, "show", "origin/release/bundle-12-13:pa/.claude-plugin/plugin.json"))["version"] == "1.0.0"
+    body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
+    assert "#12" in body and "#13" in body and "バージョンを上げる単位は無い" in body
+
+
+def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(tmp_path: Path) -> None:
+    """`materials --pr`: まとめの PR は版数を上げる計画を持たず、資料にまとめた PR がすべて載る。入れた PR の設定でなく本番の設定を読む。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}, 13: {"docs/b.md": "b\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12-13")
+    target = dataclasses.replace(_trunk_target(), pr=90)
+    facts = assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
+    assert facts.planned == () and facts.head == built.facts.head
+    assert [p.number for p in facts.pulls] == [12, 13]
+    assert "バージョンを上げる単位は無い" in materials_decide.render(facts)
+
+
+def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
+    """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
+    facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]
+    bundle = assemble.Built("release/bundle-12-13", None, 90, "u", facts, bumped=False, bundled=(12, 13))
+    outputs = release_cli.assembled(bundle)["outputs"]
+    assert outputs == {"pr": 90, "branch": "release/bundle-12-13", "bumped": False, "bundled": [12, 13]}
+    bumped = release_cli.assembled(dataclasses.replace(bundle, version="1.0.1", bumped=True))["outputs"]
+    assert bumped["product_version"] == "1.0.1" and bumped["bumped"] is True
+
+
+def test_issue_5119_mixed_pulls_make_a_release_pull_for_the_changed_unit_only(tmp_path: Path) -> None:
+    """受け入れ条件 4: 上げる変化を持つ PR と持たない PR が混ざれば、版上げの PR に両方が入り、上げる PR の単位だけ上がる
+    （まとめの PR にはならない）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"issues/b.md": "b\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert (built.branch, built.version, built.bumped, built.bundled) == ("release/v1.0.1", "1.0.1", True, (12, 13))
+    assert [p.plugin for p in built.facts.planned] == ["a"]
+    assert "Merge pull request #13 from o/feat/13" in _remote_subjects(work, "release/v1.0.1")
+
+
+def test_issue_5119_bundle_pull_stops_when_the_pulls_change_a_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """版数を変えるスプリントの PR だけのまとめは、まとめの PR を作らずに止まる（公開は版数の変化でタグを作るので、リリース記録を
+    書かないまとめの PR にしない）。確かめは公開と同じ `tagging.bundle_drift` で、本番ブランチの先頭と入れた HEAD を比べる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    seen: list[tuple[str, str]] = []
+
+    def drifted(_git: git_mod.Git, _repo: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
+        seen.append((before, after))
+        return [(store_mod.Unit("b", "pb"), "9.9.9")]
+
+    monkeypatch.setattr(tagging, "bundle_drift", drifted)
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*b: 9.9.9"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert seen == [(git_sandbox.sh(work, "rev-parse", "origin/main").strip(), seen[0][1])]
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+    assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/*").strip() == ""
+
+
+def test_issue_5119_open_bundle_pull_counts_as_an_open_release(tmp_path: Path) -> None:
+    """開いているまとめの PR は、開いているリリースの PR と同じに数える（二重に組まない）。"""
+    hub = FakeHub()
+    hub.responses[("GET", "/repos/o/r/pulls")] = [
+        {"number": 90, "head": {"ref": "release/bundle-12-13"}},
+        {"number": 91, "head": {"ref": "feat/14"}},
+        {"number": 92, "head": {"ref": "release/v1.0.1"}},
+    ]
+    formats = names_decide.NameFormats("{plugin}--v{version}")
+    assert assemble.open_releases(hub, _trunk_target(), formats) == [90, 92]
+
+
+def test_issue_5119_branch_unit_name_picks_the_given_unit_or_the_first() -> None:
+    assert assemble.branch_unit_name(["a", "b"], None) == "a"
+    assert assemble.branch_unit_name(["a", "b"], "b") == "b"
+    with pytest.raises(assemble.AssembleError):
+        assemble.branch_unit_name(["a"], "z")
 
 
 def _ref_names(work: Path) -> set[str]:

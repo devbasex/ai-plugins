@@ -28,6 +28,8 @@ LAND_SUBJECT = "Land #{number} from {branch}"
 # リリースの PR の題の形の SSOT（`assemble` が組む）と、本番からベースへ戻す PR の題の形の SSOT（`land` が組む）
 RELEASE_TITLE = "Release: {unit} v{version}"
 SYNC_TITLE = "Sync: {production} を {base} へ戻す"
+# まとめの PR（上げる単位の無いまとめたリリースの承認の対象。`assemble` が組む）の題。`numbers` は `#12, #34` の形。squash で入っても番号を数えない
+BUNDLE_TITLE = "Bundle: {numbers}"
 
 _SQUASH = re.compile(r"\(#(?P<number>\d+)\)\s*$")
 
@@ -45,6 +47,7 @@ _LAND = _pattern(LAND_SUBJECT, {"number": r"(?P<number>\d+)", "branch": r"(?P<br
 _NOT_INCLUDED_TITLES = (
     _pattern(RELEASE_TITLE, {"unit": r"\S+", "version": r"\S+"}),
     _pattern(SYNC_TITLE, {"production": r"\S+", "base": r"\S+"}),
+    _pattern(BUNDLE_TITLE, {"numbers": r".+"}),
 )
 
 
@@ -87,3 +90,9 @@ def is_unit_merge(subject: str, is_release: Callable[[str], bool]) -> bool:
     """件名がリリースの単位のマージ（`Merge <スプリント> into <リリースブランチ>`）か。リリースブランチの部分が書式に合うときだけ真。"""
     m = _UNIT_MERGE.match(subject)
     return m is not None and is_release(m.group("branch"))
+
+
+def is_assembled_merge(subject: str, is_assembled: Callable[[str], bool]) -> bool:
+    """件名が、版上げの PR かまとめの PR（`is_assembled` が合う head のブランチ）を本番ブランチへ入れたマージか。"""
+    branch = merged_branch(subject)
+    return branch is not None and is_assembled(branch)

@@ -214,3 +214,18 @@ def test_issue_3615_unit_merges_are_read_with_the_branch_format(subject: str, wa
 )
 def test_issue_2140_3108_sync_plan(current: str | None, dirty: list[str], incoming: list[str], landed: list[str], want: tuple) -> None:
     assert tuple(sync_decide.plan(current, "develop", dirty, incoming, landed)) == want
+
+
+def test_issue_5119_assembled_merge_is_the_merge_of_a_release_pull_or_a_bundle_pull() -> None:
+    """#5119: 版上げの PR かまとめの PR を本番へ入れたマージは、それ自体の番号を数えない（中のスプリントの PR を数える側が読む）。"""
+    names = names_decide.NameFormats("v{version}")
+    release = "Merge pull request #90 from o/release/v1.0.1"
+    bundle = "Merge pull request #91 from o/release/bundle-12-13"
+    assert included_decide.is_assembled_merge(release, names.is_assembled_branch)
+    assert included_decide.is_assembled_merge(bundle, names.is_assembled_branch)
+    assert not included_decide.is_assembled_merge("Merge pull request #12 from o/feat/12", names.is_assembled_branch)
+    assert not included_decide.is_assembled_merge("直した (#12)", names.is_assembled_branch)
+    assert included_decide.numbers([release, bundle, "Merge pull request #12 from o/feat/12"], ("main",), names.is_assembled_branch) == [12]
+    # squash で入ったまとめの PR の題も番号を数えない
+    title = included_decide.BUNDLE_TITLE.format(numbers="#12, #13")
+    assert included_decide.numbers([f"{title} (#91)"], ("main",), names.is_assembled_branch) == []

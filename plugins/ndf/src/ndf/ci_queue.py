@@ -19,20 +19,31 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import functools
+import json
+import os
 import re
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
+from ndf.adapters import git as git_mod
+from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue, http
 from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
-from ndf.core import merge_approval, release_approval, release_config
+from ndf.core import branch_strategy, merge_approval, release_approval, release_config
 
 # GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
+from ndf.domains.release import names_decide, route_decide, tagging
+from ndf.domains.release import plugins as plugins_mod
+from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.dispatch_decide import epoch_of
 
 TOOL = cli.tool_of("ndf.ci_cli")
@@ -414,7 +425,71 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
         return _fail(number, f"キューのマージ先の設定のバージョン {group.base_oid} が承認した {entry.config} と違う")
     if group.group_oid not in (entry.config, group.head_oid):
         return _fail(number, f"グループのコミットの設定のバージョン {group.group_oid} が承認した組み合わせと違う")
+    drift = bundle_refusal(hub, base, group.pull.head_ref, args.group_head)
+    if drift is not None:
+        return _fail(number, drift)
     return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=pr_items(number))
+
+
+def _server() -> str:
+    """GitHub のサーバーの URL（Actions が `GITHUB_SERVER_URL` で渡す。無ければ取得元を決められない）。"""
+    server = os.environ.get("GITHUB_SERVER_URL", "").rstrip("/")
+    if not server:
+        raise GitHubError("GITHUB_SERVER_URL が無く、キューのグループのコミットの取得元を決められない")
+    return server
+
+
+def _group_source(repo: str) -> str:
+    """キューのグループのコミットを取得する元（`--repo` のリポジトリ。テストが差し替える）。"""
+    return f"{_server()}/{repo}.git"
+
+
+def _group_env() -> Mapping[str, str]:
+    """グループのコミットを取得する git に渡す環境変数。認証はワークフローがすでに渡している `GH_TOKEN` を、引数でなく環境変数で渡す。"""
+    credential = base64.b64encode(f"x-access-token:{github_mod.token()}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{_server()}/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: basic {credential}",
+    }
+
+
+def _base_strategy(hub: GitHub, base: str) -> branch_strategy.Strategy:
+    """マージ先 `base` の設定（照会 1 回）。読めなければ `GitHubError`・`StrategyError`。"""
+    found = release_config.read_base(hub, base).base
+    try:
+        project = json.loads(found.text) if found.text is not None else None
+    except ValueError as exc:
+        raise branch_strategy.StrategyError(f"マージ先 {base} の設定を JSON として読めない: {exc}") from None
+    if not isinstance(project, dict):
+        raise branch_strategy.StrategyError(f"マージ先 {base} に設定のファイルが無い")
+    return branch_strategy.of_project(project)
+
+
+def bundle_refusal(hub: GitHub, base: str, head_ref: str, group_head: str) -> Optional[str]:
+    """まとめの PR（#5119）のグループが、本番ブランチの版数を変えるなら、失敗の理由の文（変えない・まとめの PR でなければ None）。
+
+    まとめの PR かはマージ先の設定で決める（`route_decide.is_bundle_pull`。ブランチ名だけで決めない）。グループのコミットは GitHub が
+    本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、公開と同じ読み方（`tagging.bundle_drift`）で比べる。
+    第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。確かめられなければ失敗にする。
+    まとめの PR でなければ何も取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    if names_decide.bundle_numbers(head_ref) is None:
+        return None
+    try:
+        if not route_decide.is_bundle_pull(_base_strategy(hub, base), head_ref):
+            return None
+        env = dict(_group_env())
+        with tempfile.TemporaryDirectory(prefix="ndf-queue-check-") as tmp:
+            repo_git = git_mod.Git(Path(tmp), functools.partial(git_mod.run_git, env=env), env)
+            repo_git.run("init", "--quiet")
+            repo_git.run("fetch", "--quiet", "--depth=2", "--", _group_source(hub.repo), group_head)
+            drift = tagging.bundle_drift(repo_git, hub.repo, f"{group_head}^1", group_head)
+    except (GitHubError, git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
+        return f"まとめの PR が版数を変えないことを確かめられない: {exc}"
+    if drift:
+        changed = ", ".join(f"{unit.name}: {version}" for unit, version in drift)
+        return f"まとめの PR のグループのコミットが版数を変えている（{changed}）。版数の変更はスプリントの PR から外し、組み立て直す"
+    return None
 
 
 def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:

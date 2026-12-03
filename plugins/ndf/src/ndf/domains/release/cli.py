@@ -45,7 +45,16 @@ from ndf.adapters import publish as publish_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core import (
+    branch_strategy,
+    json_pointer,
+    merge_approval,
+    merge_method,
+    places,
+    release_approval,
+    release_config,
+    requirements_history,
+)
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
@@ -161,13 +170,9 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
 
 def assembled(built: assemble.Built) -> dict:
     """組み立ての結果。URL は要約に載せる（`outputs` はコントラクトの閉じた語彙で、`url` を持たない）。"""
-    outputs = {
-        "pr": built.pr,
-        "branch": built.branch,
-        "product_version": built.version,
-        "bumped": built.bumped,
-        "bundled": list(built.bundled),
-    }
+    outputs: dict[str, Any] = {"pr": built.pr, "branch": built.branch, "bumped": built.bumped, "bundled": list(built.bundled)}
+    if built.version is not None:  # バージョンを上げないまとめの PR（上げる単位が無い）は載せない
+        outputs["product_version"] = built.version
     return result.result(
         TOOL, result.OK, f"{built.branch} の PR #{built.pr} を作った: {built.url}", materials_decide.items(built.facts), outputs=outputs
     )
@@ -443,6 +448,9 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         )
     output = os.environ.get("GITHUB_OUTPUT")
     written = Path(output) if output is not None else None
+    # まとめの PR（#5119）は、マージの前に版数を変えないことを git のオブジェクトで確かめる（`merge-queue` はキューの検査が確かめる）
+    bundle = route_decide.is_bundle_pull(strategy, pull.head_ref)
+    checks = bundle and strategy.merge_method != merge_method.QUEUE
     lander = land.Lander(
         hub,
         strategy,
@@ -452,12 +460,14 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         output=written,
         run=_run_of_env(),
         default_branch=pair.default_branch,
+        repo_git=git_mod.Git(Path(args.root)) if checks else None,
+        remote=_committed_remote(args) if checks else None,
     )
     done = lander.land(args.pr)
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
-    outputs: dict[str, Any] = {"records": route.release_pr and route.bump}
+    outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
     if done.sync_pr is not None:
         outputs["sync_pr"] = done.sync_pr
     if done.production_sha is not None:

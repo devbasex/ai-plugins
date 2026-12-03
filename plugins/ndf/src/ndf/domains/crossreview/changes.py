@@ -20,7 +20,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
+from ndf.adapters import git, git_merge
 from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, settings
 from ndf.domains.records import mvv, mvv_decide
 
@@ -604,20 +604,6 @@ def _without(found: Mapping[str, frozenset[int]], others: Mapping[str, frozenset
     return {path: rows - others[path] if path in others else rows for path, rows in found.items()}
 
 
-def _merged_tree(g: git.Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
-    """`ours` と `theirs` をメモリの上でマージしたツリーと、衝突したファイル。作業場所と index は変えない。終了コード 1 は衝突の
-    ほか解決できない参照でも返るので、ツリーの ID が出たかで見分ける。"""
-    why = "git merge-tree --write-tree でマージ先のマージを差し引けない（git は 2.38 以降が要る）"
-    try:
-        raw = g.run_bytes("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs, codes=(0, 1))
-        tree, *conflicted = git.decode_output(raw).split("\0")
-        if not git.FULL_SHA.match(tree):
-            raise git.GitError(f"{ours} と {theirs} をマージしたツリーが出ない")
-    except git.GitError as exc:
-        raise git.GitError(f"{why}。{g.run('version').strip()}: {exc}") from None
-    return tree, tuple(dict.fromkeys(p for p in conflicted if p))
-
-
 def _hunk_rows(hunk: Hunk) -> range:
     """hunk に載る head の側の行の番号。"""
     return range(hunk.head, hunk.head + sum(x.head is not None for x in hunk.lines))
@@ -633,7 +619,7 @@ def merged_since(g: git.Git, start: str, head: str, base: str, target: Optional[
     target = target or g.merge_base(head, base)
     if target in (start, head) or g.is_ancestor(target, start):
         return MergedDiff(start, head, review_diff(g, start, head))
-    tree, conflicted = _merged_tree(g, start, target)
+    tree, conflicted = git_merge.merged_tree(g, start, target)
     excluded = [f":(top,exclude,literal){path}" for path in conflicted]
     text = g.run_bytes(*_DIFF, tree, head, "--", ":/", *excluded).decode("utf-8", errors="replace")
     rows = _added_rows(_parsed_hunks(text))
