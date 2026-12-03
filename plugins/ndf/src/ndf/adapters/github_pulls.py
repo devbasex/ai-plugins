@@ -347,15 +347,6 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
     return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
 
 
-def files_at_query(commits: Sequence[str], path: str) -> str:
-    """`commits`（重なりの無い並び）の `path` の本文を 1 回で読む問い合わせ文。i 番目のコミットの別名は `alias(i)`。
-
-    `GitHub.aliased` と違い `github.graphql-batch` 件ずつに分けない（詳細設計の本文の照会 1 回）。コミットの数は更新履歴の項目の数
-    （最大 `github.list-pages` ページ）で抑えられ、1 つの選択は節点 1 つなので、GraphQL の節点の上限に届かない。"""
-    selections = files_at_selections(commits, path)
-    return aliased_query({alias(i): selections[sha] for i, sha in enumerate(commits)})
-
-
 def blob_text(node: Any) -> Optional[str]:
     """`files_at_selections` の 1 つのコミットの節点から本文。コミットが無い・ファイルが無い・Blob でないなら None。"""
     found = node.get("file") if isinstance(node, dict) else None

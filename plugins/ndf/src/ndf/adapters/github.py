@@ -360,11 +360,10 @@ class GitHub:
         raise _too_many_pages(f"ブランチ {branch} の開いた PR の一覧が", pages, "github.list-pages")
 
     def files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]:
-        """各コミットの `path` の本文を、渡した順に 1 回の照会（`files_at_query`）で返す（重なるコミットは 1 回だけ選ぶ）。
-        ファイルが無い・Blob でない・コミットが無ければ None。失敗は `GitHubError`。"""
-        wanted = list(dict.fromkeys(commits))
-        data = self.repository(github_pulls.files_at_query(wanted, path)) if wanted else {}
-        return [github_pulls.blob_text(data.get(github_pulls.alias(wanted.index(sha)))) for sha in commits]
+        """各コミットの `path` の本文を渡した順に返す（重なるコミットは 1 回だけ選ぶ）。`github.graphql-batch` 件ごとに 1 回の照会で読み、
+        全件を 1 回に載せない（1,000 件で GitHub が 502 で打ち切った。設計書の「GitHub から読む値」）。無ければ None。失敗は `GitHubError`。"""
+        got = self.aliased(github_pulls.files_at_selections(list(dict.fromkeys(commits)), path)) if commits else {}
+        return [github_pulls.blob_text(got.get(sha)) for sha in commits]
 
     def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
         """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。

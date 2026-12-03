@@ -1,7 +1,8 @@
-"""`GitHub.files_at`（複数のコミットの 1 ファイルの本文を 1 回の照会で読む。#5133）。"""
+"""`GitHub.files_at`（複数のコミットの 1 ファイルの本文を `github.graphql-batch` 件ごとの照会で読む。#5133）。"""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ndf.adapters import github, github_pulls
@@ -51,14 +52,23 @@ def test_files_at_gives_none_for_a_missing_file_or_commit_and_no_query_for_no_co
     assert _hub(empty).files_at([], PATH) == [] and empty.seen == []
 
 
-def test_files_at_reads_more_commits_than_the_graphql_batch_with_one_query(monkeypatch) -> None:
-    """`github.graphql-batch` の件数（既定 100）を超える 101 件でも、本文の照会は 1 回（詳細設計の本文の照会 1 回）。"""
+class _BySha(Wire):
+    """照会に載ったコミットごとに、そのコミットを本文とする応答を返す（分けた照会のどれにどのコミットが載っても応答を返す）。"""
+
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        self.seen.append((query, variables))
+        return {"repository": {a: _file(sha) for a, sha in re.findall(r'(a\d+): object\(oid: "([0-9a-f]+)"\)', query)}}
+
+
+def test_files_at_splits_commits_by_the_graphql_batch_and_returns_every_text(monkeypatch) -> None:
+    """`github.graphql-batch`（100 件）を超える 101 件は 2 回に分けて読み、全件の本文を渡した順に返す。
+    GitHub は 1,000 件を 1 回に載せた照会を 502 で打ち切ったので、全件を 1 回に載せない（#5133）。"""
     original = github.limits.value
     monkeypatch.setattr(github.limits, "value", lambda name, key: 100 if name == "github.graphql-batch" else original(name, key))
     commits = [f"{i:040x}" for i in range(101)]
-    wire = Wire({f"a{i}": _file(str(i)) for i in range(101)})
-    assert _hub(wire).files_at(commits, PATH) == [str(i) for i in range(101)]
-    assert len(wire.seen) == 1 and wire.seen[0][0].count("object(oid:") == 101
+    wire = _BySha({})
+    assert _hub(wire).files_at(commits, PATH) == commits
+    assert [q.count("object(oid:") for q, _ in wire.seen] == [100, 1]
 
 
 def test_files_at_selections_escape_the_path() -> None:

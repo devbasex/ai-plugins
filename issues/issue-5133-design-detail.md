@@ -64,7 +64,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/worktree/merged_decide.py` | 変更 | スプリントの接頭辞を進行の表から読む | `progress.model` | `ndf.domains.worktree.merged_decide` | 定数 `SPRINT_PREFIX` |
 | `plugins/ndf/src/ndf/core/production_merge.py` | 変更 | 承認の要否に、工程の外の PR の経路を足し、`unknown` で承認を求めないようにする | `identity` | `ndf.core.production_merge` | `needs_approval`・`reaches_production`（変更） |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | PR の作成時刻と、複数のコミットの 1 ファイルを読む照会の文を持つ | — | `Pull` | `Pull.from_rest`・`Pull.from_graphql`（変更）、`FILES_AT`（新設） |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`branch_file_with`・`merge`（変更） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 複数のコミットの 1 ファイルの本文を `github.graphql-batch` 件ごとに 1 回の照会で読む。同じ名前の head の開いた PR を、フォークの PR も含めて数えられるようにする | `github_pulls` | `GitHub` | `files_at`（新設）、`open_pulls_of_head`・`branch_file_with`・`merge`（変更） |
 | `plugins/ndf/src/ndf/core/release_config.py` | 変更 | マージ先のブランチの更新履歴から、PR を開いてから有効だった設定の版を読む | `GitHub` | `Versions` | `config_versions`・`versions_since`・`effective_commits`（新設）、`read_pair`（変更。本文に出る `read_pair_of` は、`read_pair` を呼ぶ既存の入口） |
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 設定の読み取りと送信の直前の確かめで、マージ先のブランチの先端のコミット ID も返す。承認を省く送信では、確かめの照会に履歴の差分のコミットの設定の本文を並べて読む | — | `FileAt`・`MergeExpect`・`Verified` | `FileAt`（項目 `tip`）、`MergeExpect`（項目 `before_verify`）、`Verified`（項目 `versions`）、`verified_of`・`verify`（変更） |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない | `process_pulls`、`release_config`、`production_merge` | `ndf.ci_cli`、`_Held`・`_Rejudge` | `_outside`・`_head_target`・`_Rejudge.before_verify`（新設）、`_add_merge`・`_invalid_args`・`_target`・`_held_mismatch`・`_before_reading`・`_approved_by`・`_approval_of`・`_merge`・`_send_merge`・`_Rejudge.__call__`（変更） |
@@ -196,7 +196,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Pull`（項目 `created_at`） | `adapters/github_pulls.py` | 変更 | `created_at: str = ""`。`PULL_FIELDS` に `createdAt` を足し、`from_rest` は `created_at`、`from_graphql` は `createdAt` を読む | PR の作成時刻を持つ |
 | `FILES_AT` | 同上 | 新設 | GraphQL の文を組む関数（コミットごとに別名を付けた `object(oid:)` の `file(path:)` を 1 つの要求に並べる） | 複数のコミットの 1 ファイルの本文を選ぶ。`GitHub.files_at` の照会と、送信の直前の確かめの照会（`VERIFY_QUERY`・`MERGE_QUEUE_VERIFY_QUERY`・`read_pair` の照会）に足す別名の並びの両方に使う |
-| `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]` | 各コミットの `path` の本文を、渡した順に 1 回の照会で返す |
+| `GitHub.files_at` | `adapters/github.py` | 新設 | `files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]` | 各コミットの `path` の本文を、渡した順に返す。照会は `github.graphql-batch` 件ごとに 1 回 |
 | `GitHub.open_pulls_of_head` | 同上 | 変更 | `open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]` | `forks` が真なら、フォークの同じ名前のブランチの PR も候補に数えて返す（`Pull.cross_repository` で見分けられる）。既定の偽では、これまでどおり除く |
 | `FileAt`（項目 `tip`） | `adapters/github_merge.py` | 変更 | `tip: Optional[str] = None` を足す。`branch_file_with` と送信の直前の確かめの照会で、ブランチの `target { oid }` も読む | 設定を読んだ時点のマージ先のブランチの先端のコミット ID を持つ。履歴がこのコミットまでつながるかの照合に使う |
 | `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の先端と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`）。履歴の先端（`tip`）は、ID が `last_id` の項目の更新後のコミット（`after`）である。`tip` と `last_id` は必ず同じ更新の項目を指す。設定を最初に読んだ時点の先端（`FileAt.tip`）とは別の値で、履歴に `FileAt.tip` より新しい更新があれば、その更新の `after` になる |
@@ -219,7 +219,11 @@ plugins/ndf/
   - 副作用: 無し（一覧は呼び手が渡す。`branch_activity` は反復子なので、読むのをやめた後のページは取得しない）
 - `GitHub.files_at`
   - 事後条件: 戻り値の長さは `commits` と同じ。ファイルが無いコミットは None
-  - 副作用: GraphQL の照会 1 回。重なるコミットは 1 回だけ選ぶ
+  - 副作用: GraphQL の照会を、重なりを除いたコミット `github.graphql-batch` 件（100 件）ごとに 1 回（既存の `GitHub.aliased`）。多くは更新が 100 件に届かず 1 回で、最大は履歴の上限 `github.list-pages` ページ（5,000 件）の 50 回
+  - 分ける理由: 全件を 1 回に載せると、GitHub の照会ごとの実行資源の上限に当たり、その照会が失敗して `config_versions` が履歴全体を None にする（承認を求めない側へ倒れる）。2026-12-03 に devbasex/ai-plugins の `.ndf/project.json` で測った値は、100 件が 2.6 秒、500 件が 6.2 秒で成功し、1,000 件は約 11 秒で HTTP 502 で打ち切られた。比べた案は次の 3 つである
+    - 全件を 1 回: 照会は最少だが、1,000 件程度から失敗する。採らない
+    - 500 件ごと: 照会は最大 10 回だが、測った時間が打ち切りの半分を超え、設定のファイルが大きいリポジトリでは打ち切られ得る。採らない
+    - `github.graphql-batch`（100 件）ごと: 打ち切りまで余裕があり、ほかのエイリアスの照会と同じ上限の値を使える。採る
 - `config_versions`
   - 事後条件: `created_at` か `tip` が空、`effective_commits` が None、`branch_activity` か `files_at` が `GitHubError` を投げたら None。起点は時刻が `created_at` より前の最初の項目。引数の `tip`（設定を最初に読んだ時点の先端 `FileAt.tip`）は、履歴がそこまでつながるかの照合にだけ使い、戻り値には入れない
   - 事後条件: ほかは、`effective_commits` が返したコミットの並び `commits` と ID `last_id` から、履歴の先端 `head` を決めて `Versions(files_at(commits, PROJECT_FILE), head, last_id)` を返す。`head` は ID が `last_id` の項目の `after` で、`commits` が空でなければその末尾、空なら起点の項目の `after` である。`commits` が空なら本文を照会せず `Versions([], head, last_id)` を返す。引数の `tip` を入れないのは、設定を最初に読んだ後に別の PR がマージされ、その更新も履歴で確かめた場合に、`last_id` と `tip` が別々の更新を指さないようにするためである。別々の更新を指すと、送信の直前に差分が無い経路（`versions_since` が `held.tip` を返す）で、確かめの照会の先端と古い先端を比べて、確かめ済みの更新なのに `TARGET_MOVED` で止まる
@@ -327,7 +331,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 経路 | 足す照会 | 省ける照会 |
 | --- | --- | --- |
-| 初めの判定 | 更新履歴を 1 ページあたり 1 回（最大 `github.list-pages` 回）。PR を開いてからマージ先が更新されていれば、設定の本文を 1 回（`files_at`）。今の設定だけで工程の PR と決まれば 0 回 | 証跡の探索の、利用者の照会 1 回と、PR のコメント一覧の 1 ページあたり 1 回（`--approved-config` などの照らし合わせで同じ一覧を既に読んでいれば 0 回）と、書き手の権限の照会（マーカーを持つコメントの書き手が `MEMBER`・`COLLABORATOR` のとき 1 人あたり 1 回） |
+| 初めの判定 | 更新履歴を 1 ページあたり 1 回（最大 `github.list-pages` 回）。PR を開いてからマージ先が更新されていれば、設定の本文を更新されたコミット `github.graphql-batch` 件ごとに 1 回（`files_at`。多くは 1 回、最大 50 回）。今の設定だけで工程の PR と決まれば 0 回 | 証跡の探索の、利用者の照会 1 回と、PR のコメント一覧の 1 ページあたり 1 回（`--approved-config` などの照らし合わせで同じ一覧を既に読んでいれば 0 回）と、書き手の権限の照会（マーカーを持つコメントの書き手が `MEMBER`・`COLLABORATOR` のとき 1 人あたり 1 回） |
 | 送信の直前（通常のマージ・マージキューのマージ先へのキューの追加） | 初めの判定の後の更新履歴を 1 ページあたり 1 回（多くは 1 回、最大 `github.list-pages` 回）。設定の本文は既存の確かめの照会に並べるので 0 回 | 無し |
 | 送信の直前（`strict` の早送り） | 同上。設定の本文は既存の読み直しの照会（`read_pair_of`）に並べるので 0 回 | 無し |
 | 承認を省かない送信（工程の PR・`unknown`・`manual`・`not_production`） | 0 回 | 無し |
@@ -345,7 +349,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | 履歴に抜けがある | 抜けを見つけたページまで（`effective_commits` は抜けを見つけた時点で None を返し、後のページを取得しない） | 同上 |
 | PR の作成時刻より前の更新に当たらないまま一覧が終わる・ページの上限に達する | 最大 `github.list-pages` 回（最悪の場合） | 同上 |
 
-2 つ目の経路（取得した履歴に読めない設定の版がある）の照会は、取得できた通常の場合と同じである。初めの判定で Activity API を作成時刻まで遡ったページ数（最大 `github.list-pages` 回）と設定の本文の 1 回（`files_at`）を払う。送信の直前には差分の Activity API を多くは 1 回、最大 `github.list-pages` 回払い、差分の本文は確かめの照会に並べるので 0 回である（上の表の「送信の直前」の行）。
+2 つ目の経路（取得した履歴に読めない設定の版がある）の照会は、取得できた通常の場合と同じである。初めの判定で Activity API を作成時刻まで遡ったページ数（最大 `github.list-pages` 回）と設定の本文の `github.graphql-batch` 件ごとに 1 回（`files_at`）を払う。送信の直前には差分の Activity API を多くは 1 回、最大 `github.list-pages` 回払い、差分の本文は確かめの照会に並べるので 0 回である（上の表の「送信の直前」の行）。
 
 1 つ目の経路の最悪の場合は、PR を開いてからマージ先の更新がページの上限を超えるほど多いか、保存期間を過ぎて作成時刻まで遡れない PR である。この場合、マージを試みるたびに Activity API を最大 `github.list-pages` 回払い、結果は承認を省く（`UNDECIDED`）。費用を抑える案を次のとおり比べた（MVV バージョン 11 の Value 2）。
 
