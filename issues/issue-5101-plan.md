@@ -14,13 +14,13 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/store.py` | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、中ほどの行の `--replace` の前に、旧版の操作を締め出してから版の値だけ書き換える（`SCHEMA_VERSION`・`ensure_schema`・`open_existing`・`raise_version`・`read_version`） |
+| `plugins/ndf/src/ndf/progress/store.py` | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、後ろの行の after を要る書き込みと同じトランザクションで、旧版の操作を締め出してから版の値だけ書き換える（`SCHEMA_VERSION`・`ensure_schema`・`open_existing`・`migrating`・`read_version`・`MigrationNeeded`・`MigrationBusy`） |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 計画が記録した表の版 2 と 3 のどちらも受ける。違反をキーで比べる。`tail_refs`・`Fresh`・`RuleError`・`plan_findings` を公開する（`TABLE_VERSIONS`・`format_check`・`checked_write`・`cancel_row`・`rules` からの取り込みの並び） |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | レーンの設定に後ろの行の after（`tail_after`）を持たせる（`LaneSpec`・`ScopeChange`） |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 後ろの行の after を初期値の空と `lane_changed` の置き換えで畳み込む（`_spec`・`_changed_spec`・`_scope_change`） |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | 待ち・起動の順・輪の検査・I18・I38 で後ろの行の after を読む（`tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings` を新設、`implementation_wait`・`_order_graph`・`_after_errors`・`plan_errors`・`change_errors`・`wakeable_lanes` を変更、`_after_depth` を削除） |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | 待ち・起動の順・輪の検査・I18・I38 で後ろの行の after を読む（`tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings` を新設、`implementation_wait`・`_order_graph`・`_after_errors`・`plan_errors`・`change_errors`・`wakeable_lanes` を変更） |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `--replace` の書き分けと表の版の確かめ、`move` の I39、作業の名前の案内、違反のキーでの比べ、計画に実際の表の版を記録すること（`_replace_afters`・`_add_lane`・`move_row`・`resolve_after`・`_plan_errors`・`_new_errors`・`_errors_now`・`plan_payload`・`create_plan`） |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `lane add --replace` の書き込みの前に移行を試す。通知を待つ間は保存先を開いたままにしない（`_before_lane_add`・`_BEFORE`・`_cmd_wait`） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 書き込みが移行を要したら、締め出したトランザクションの中で走らせ直す。SQLite では通知を待つ間に保存先を開いたままにしない（`_dispatch`・`_cmd_wait`） |
 | `plugins/ndf/src/ndf/progress/plan/run_order.py` | 既定の順序を足すかの判定で、違反をキーで比べる（`_adds_errors`） |
 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | レーンの要素に `tail_after` を載せる（`_lane_items`） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 後ろの行の after の変更も順序の変更として数える（`_compared_pairs`） |
@@ -55,9 +55,9 @@
 ### Task 2: 表の版 3 を足し、版 2 の保存先を書き換えずに使い、移行の部品を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`（`plan_payload`・`create_plan`）、`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_wait`）、`plugins/ndf/tests/progress/test_store.py`、`plugins/ndf/tests/progress/test_plan.py`
-- **変更内容:** 詳細設計書の「保存先の表の版」のとおり。`SCHEMA_VERSION = 3`、`IN_PLACE_FROM = 2` にし、`ensure_schema`・`open_existing` が版 2 と 3 を書き換えずに開くようにする。`raise_version`・`read_version` を新設する。`plan_payload` は保存先の実際の表の版を記録する。`_cmd_wait` は読み取りのたびに保存先を開いて閉じる。`TABLE_VERSIONS` を足し、`format_check` が `table_version` 2 と 3 を受ける。確かめること: 版 2 の保存先を `status` や `start --resume` で使っても版は 2 のまま。`raise_version` は、ほかのハンドルが保存先を開いている間は締め切りで False を返し、閉じた後は版を 3 にする。旧版（`SCHEMA_VERSION` を 2 に差し替えた比べ）は版 3 の保存先で `StoreFormatNewer` で止まる。版 2 の保存先で作った計画は `table_version` 2 を記録する。締め切りは時計と待ちを差し替えて確かめ、本物の時間を待たない
+- **変更内容:** 詳細設計書の「保存先の表の版」のとおり。`SCHEMA_VERSION = 3`、`IN_PLACE_FROM = 2` にし、`ensure_schema`・`open_existing` が版 2 と 3 を書き換えずに開くようにする。`migrating`・`read_version` と、例外 `MigrationNeeded`・`MigrationBusy` を新設する。`plan_payload` は保存先の実際の表の版を記録する。`_cmd_wait` は、SQLite では読み取りのたびに保存先を開いて閉じ、移行の排他に当たった回は読まずに待ちを続ける。PostgreSQL ではこれまでどおり 1 回だけ開く。`TABLE_VERSIONS` を足し、`format_check` が `table_version` 2 と 3 を受ける。確かめること: 版 2 の保存先を `status` や `start --resume` で使っても版は 2 のまま。`migrating` は、ほかのハンドルが保存先を開いている間は締め切りで `MigrationBusy` を上げ、`with` の中が例外で抜けると版の書き換えも戻す。PostgreSQL の試行は、DB の応答を差し替えて、上限に当たったときに先に取ったロックをまとめて放すことを確かめる。移行のログと断りの文に接続 URL（クエリ引数の架空のパスワードを含む）が出ない。旧版（`SCHEMA_VERSION` を 2 に差し替えた比べ）は版 3 の保存先で `StoreFormatNewer` で止まる。版 2 の保存先で作った計画は `table_version` 2 を記録する。締め切りは時計と待ちを差し替えて確かめ、本物の時間を待たない
 - **満たす受け入れ条件:** 無し（要求仕様の「影響」のデータの行と、設計書の「影響と危険」の「版の混ざり」を満たす）
-- **進め方:** 失敗するテスト（開いても版が変わらない・移行は締め出せたときだけ・旧版は版 3 で止まる・計画は実際の表の版を記録する）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（開いても版が変わらない・移行は締め出せたときだけで、例外なら戻る・旧版は版 3 で止まる・計画は実際の表の版を記録する）→ 通す最小実装 → 整理
 
 ### Task 3: 後ろの行の after を保存し、読み戻し、表示する
 
@@ -68,8 +68,8 @@
 
 ### Task 4: 実装の待ちと起動の順で後ろの行の after を読む
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`（`_tail_walk`・`tail_refs`・`implementation_wait`・`_order_graph`・`_row_depth`・`wakeable_lanes`、`_after_depth` の削除）、`plugins/ndf/src/ndf/progress/lane/__init__.py`（`rules` からの取り込みの並びに `tail_refs` を足す）、`plugins/ndf/tests/progress/test_lane_order.py`
-- **変更内容:** `_tail_walk` と `tail_refs` を新設し、`lane/__init__.py` から `tail_refs` を公開する（Task 6・7 が `lane.tail_refs` として呼ぶ）。`implementation_wait` が `after` に続けて効く後ろの行の after を待つ。`_order_graph` の行の辺に後ろの行の after を加え、全行を扱うので `_tail_walk` で 1 回たどる。起動の並びは、`_after_depth`（レーンの深さ）をやめ、Task 5 の `_cycle_graph` の上で行の深さを求める `_row_depth` で決める。`wakeable_lanes` の空き 2 未満の絞り込みは、候補の行に効く値を `tail_refs` で 1 回だけ取り出して見る。テストの計画は `lane_changed` の事象で `tail_after` を直接書いて作る。実装の PR では、詳細設計書の「待ちの判定と起動の順」のとおり、基準の行を調べた回数・張った辺の数・値の並びへのコピーの件数を分けて数え、本文に書く
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`（`_tail_walk`・`tail_refs`・`implementation_wait`・`_order_graph`・`_row_depth`・`wakeable_lanes`）、`plugins/ndf/src/ndf/progress/lane/__init__.py`（`rules` からの取り込みの並びに `tail_refs` を足す）、`plugins/ndf/tests/progress/test_lane_order.py`
+- **変更内容:** `_tail_walk` と `tail_refs` を新設し、`lane/__init__.py` から `tail_refs` を公開する（Task 6・7 が `lane.tail_refs` として呼ぶ）。`implementation_wait` が `after` に続けて効く後ろの行の after を待つ。`_order_graph` の行の辺に後ろの行の after を加え、全行を扱うので `_tail_walk` で 1 回たどる。起動の並びは、どのレーンも後ろの行の after を持たない計画では、これまでどおり `_after_depth`（レーンの深さ）で決める。持つレーンがあれば、Task 5 の `_cycle_graph` の上で行の深さを求める `_row_depth` で決める。`wakeable_lanes` の空き 2 未満の絞り込みは、候補の行に効く値を `tail_refs` で 1 回だけ取り出して見る。テストの計画は `lane_changed` の事象で `tail_after` を直接書いて作る。実装の PR では、詳細設計書の「待ちの判定と起動の順」のとおり、基準の行を調べた回数・張った辺の数・値の並びへのコピーの件数と、`wakeable_lanes` が `_cycle_graph` で調べた行の数と張った辺の数を、中ほどの移動を使わない計画と使う計画で分けて数え、本文に書く
 - **満たす受け入れ条件:** 無し（受け入れ条件 2〜4 の待ちの判定。「受け入れ条件 1 の後」の通しの確かめは Task 7）
 - **進め方:** 失敗するテスト（中ほどの移動が 2 つあり、先行の行が完了した計画で、空き 2 枠のとき移した先の行が先に並ぶ）→ 通す最小実装 → 整理
 
@@ -90,7 +90,7 @@
 ### Task 7: `--replace` で中ほどの行を移すときに後ろの行の after を書く
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/__init__.py`（`_replace_afters`・`_add_lane`）、`plugins/ndf/tests/progress/test_plan_lane_add.py`
-- **変更内容:** `_replace_afters` の戻り値の 2 つ目をレーン → `lane_changed` の中身に変え、元のレーンへの書き方を詳細設計書の 3 つの分岐で分ける。足すレーンの `after` に元のレーンの後ろの行の after を引き継ぐ。別のレーンの後ろの行の after も付け替える。`_add_lane` は中身をそのまま事象にする。`tail_after` を書くときは、同じトランザクションで表の版が 3 と読めたときだけ書き、2 なら何も書かずに断る。Task 1 の中ほどの行で I21 を確かめる既存の場合を、輪になる別の入力へ書き換える。`--replace` の断りの文（足す `lb` の設定ファイルの `after` が輪を作ると「追加するレーンの設定ファイルの after で直す値」を出し、`cancel_row` の検査では断らないこと）を確かめる。`lane add --replace` の前処理 `_before_lane_add` を `_BEFORE` に登録し、`--replace` の前に移行を試す。隣り合う作業を続けて移す場合、先の行が終わった後の 2 回目の移動、移した先をもう一度移す場合、前の版で作った計画での `--replace` を確かめる。更新の前の版が保存先を開いたまま（表の版 2 のまま）のときに中ほどの行の `--replace` が断られて事象が増えず、閉じた後の打ち直しで通ることも確かめる
+- **変更内容:** `_replace_afters` の戻り値の 2 つ目をレーン → `lane_changed` の中身に変え、元のレーンへの書き方を詳細設計書の 3 つの分岐で分ける。足すレーンの `after` に元のレーンの後ろの行の after を引き継ぐ。別のレーンの後ろの行の after も付け替える。`_add_lane` は中身をそのまま事象にする。すべての検査を通った後、`tail_after` を書いていて保存先が版 2 なら `MigrationNeeded` を上げる。`_dispatch` はそれを受けて、`store.migrating` の中で同じコマンドを走らせ直し、移行と移動を一緒に確定する。Task 1 の中ほどの行で I21 を確かめる既存の場合を、輪になる別の入力へ書き換える。`--replace` の断りの文（足す `lb` の設定ファイルの `after` が輪を作ると「追加するレーンの設定ファイルの after で直す値」を出し、`cancel_row` の検査では断らないこと）を確かめる。隣り合う作業を続けて移す場合、先の行が終わった後の 2 回目の移動、移した先をもう一度移す場合、前の版で作った計画での `--replace` を確かめる。更新の前の版が保存先を開いたまま（表の版 2 のまま）のときに中ほどの行の `--replace` が断られて事象が増えず、閉じた後の打ち直しで通ることも確かめる。末尾・先頭の行の `--replace`、実行中の行を指して断られた `--replace`、輪で断られた `--replace` の後は、保存先が版 2 のままであることも確かめる
 - **満たす受け入れ条件:** 1、2、3、4、5、8
 - **進め方:** 失敗するテスト（受け入れ条件 1 の `--replace` が成功する）→ 通す最小実装 → 整理
 
@@ -142,29 +142,30 @@
 | 輪の検査を行の単位に変えると、今まで断っていた入力を通してしまう | Task 1 でレーンの `after` だけの輪を退行テストで縛り、Task 5 でも同じテストが通ることを確かめる |
 | 断りの文の一致で「新しく当たった」かを決める `checked_write`・`_new_errors` が、文の順の揺れで誤判定する | 詳細設計書のとおり節点と辺を `view.lanes` と行の並びの順にたどり、同じ計画を 2 回検査して同じ文になることをテストする |
 | 更新の前の版が後ろの行の after を読み飛ばして実装を始める | Task 2 で表の版を上げ、更新の前の版が `StoreFormatNewer` で止まることをテストで確かめる |
-| 版の検査を通った更新の前の版の操作が、版を上げた後に書き込む | Task 2 の `raise_version` は、旧版の操作を締め出せたときだけ版を上げる。Task 7 で、後ろの行の after は表の版が 3 と読めたときだけ書く。どちらもテストで確かめる。PostgreSQL に残る隙間の扱いは未決（詳細設計書の「保存先の表の版」） |
+| 版の検査を通った更新の前の版の操作が、版を上げた後に書き込む | Task 2 の `migrating` は、旧版の操作を締め出せたときだけ版を上げる。Task 7 で、後ろの行の after を要る書き込みは、移行と同じトランザクションで確定する。どちらもテストで確かめる。PostgreSQL に残る隙間の扱いは未決（詳細設計書の「保存先の表の版」） |
 
 ## 切り戻し手順
 
-コードは単位ごとに revert できる。保存先の扱いは、移行したかどうかで分かれる。中ほどの行の `--replace` を一度も通していない保存先は版 2 のままなので、revert した版（`SCHEMA_VERSION` 2）でそのまま開ける。その保存先で新しい版が作った計画も `table_version` 2 を記録しているので、旧版で次の行を起動できる。
+コードは単位ごとに revert できる。保存先の扱いは、実際の表の版（`ndf_progress_meta` の `schema_version`）で分かれる。版 2 の保存先は、revert した版（`SCHEMA_VERSION` 2）でそのまま開ける。その保存先で新しい版が作った計画も `table_version` 2 を記録しているので、旧版で次の行を起動できる。
 
-移行した保存先（表の版 3）は、revert した版では `StoreFormatNewer` で開けない。`ndf_progress_meta` の `schema_version` を 2 へ書き戻せば開けるが、保存先には旧版で扱えない形が 2 つ残りうる。
+版 3 の保存先は、移行したかどうかを問わず、次の手順で戻す。中ほどの行の `--replace` で移行した保存先だけでなく、新しい版が初めて作った保存先も、移動を使っていなくても版 3 である。版 3 の保存先は、revert した版では `StoreFormatNewer` で開けない。`schema_version` を 2 へ書き戻せば開けるが、保存先には旧版で扱えない形が 2 つ残りうる。
 
 | 残りうる形 | 旧版で起きること |
 | --- | --- |
 | 満たされていない後ろの行の after | 読み飛ばすので、後ろの行が移した作業の完了を待たずに実装へ入る |
-| 移行の後に作った計画（計画が記録した `created.formats.table_version` が 3） | `format_check` が形の番号の完全一致を求めるので `FormatMismatch` になり、移動を一度も使っていなくても次の行を起動できない |
+| 版 3 の保存先で作った計画（計画が記録した `created.formats.table_version` が 3）。新しい版が初めて作った保存先の計画はすべてこれに当たる | `format_check` が形の番号の完全一致を求めるので `FormatMismatch` になり、移動を一度も使っていなくても次の行を起動できない |
 
-確かめた後に新しい版が新しい待ちや計画を書くと、確かめが無駄になる。そのため、確かめる前に保存先への書き込みを止め、旧版への切り替えが済むまで止めたままにする。移行した保存先は、次の順に戻す。
+確かめた後に新しい版が新しい待ちや計画を書くと、確かめが無駄になる。そのため、確かめる前に保存先への書き込みを止め、旧版への切り替えが済むまで止めたままにする。
 
-1. 保存先を使う進行中の計画を、すべて `ndf lanes stop <計画> --reason <理由>` で止める。`ndf lanes status <計画>` で計画が止まったことを確かめる。止まった計画では、見守りプロセスは起き直さない（`keep.ensure` は動いている計画でだけ起動し直す）。ここから手順 4 が済むまで、利用者も AI も、この保存先へ `status` 以外のコマンドを打たない
-2. 止めたまま、保存先にあるすべての計画で次の 2 つを確かめる
+1. 保存先を使う進行中の計画を、すべて `ndf lanes stop <計画> --reason <理由>` で止める。このコマンドは次の行の起動を止めるが、実行中の行は完了まで動かし、その終わりを記録する。`ndf lanes status <計画>` で、どの計画にも実行中の行が無く、計画が止まったことを確かめる。実行中の行が残る間は、終わるまで待つ。止まった計画では、見守りプロセスは起き直さない（`keep.ensure` は動いている計画でだけ起動し直す）
+2. ここから手順 5 が済むまで、利用者も AI も、この保存先へ `status` 以外のコマンドを打たない。手順 3〜5 は、この止めた状態のまま続けて行う
+3. 保存先にあるすべての計画で、次の 2 つを確かめる
    - どのレーンの後ろの行の after も、空か、値がすべて満たされている（指す行が完了か中止）。`ndf lanes status` のレーンの要素の `tail_after` と、指す行の状態で確かめる
-   - 移行の後に `init`・`start`（計画のファイルから作る）で作った計画は、すべての行が完了か中止である
-3. 2 つとも満たせば、`schema_version` を 2 へ書き戻す
-4. revert した版を入れ、止めた計画を `ndf lanes start --resume <計画>` で再開する
+   - `table_version` が 3 の計画（版 3 の保存先で `init`・`start` で作った計画）は、すべての行が完了か中止である
+4. 2 つとも満たせば、`schema_version` を 2 へ書き戻す
+5. revert した版を入れ、止めた計画を `ndf lanes start --resume <計画>` で再開する
 
-手順 2 で満たさない計画があるときは、書き戻さない。止めた計画を新しい版のまま `start --resume` で再開し、移した作業と移行の後に作った計画を終えてから、手順 1 からやり直す。revert した版を先に入れてしまった場合も、保存先は `StoreFormatNewer` で止まるだけで記録は消えない。NDF を新しい版へ上げ直せば、どの計画も止まった所から続く。
+手順 3 で満たさない計画があるときは、書き戻さない。止めた計画を新しい版のまま `start --resume` で再開し、移した作業と版 3 の保存先で作った計画を終えてから、手順 1 からやり直す。revert した版を先に入れてしまった場合も、保存先は `StoreFormatNewer` で止まるだけで記録は消えない。NDF を新しい版へ上げ直せば、どの計画も止まった所から続く。
 
 ## 完了の定義
 
