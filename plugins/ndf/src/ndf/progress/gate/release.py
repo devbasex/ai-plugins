@@ -170,8 +170,14 @@ def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:
         if r.release is None:
             plan.close_request(conn, plan_id, r.key, "待ちの間に承認の対象が変わり、資料を出し直した", run.ACTOR)
         elif r.release.get("result") == plan.RETURNED:
-            why = str(r.release.get("reason") or "耐久ワークフローが出し直しを求めた")
-            plan.close_request(conn, plan_id, r.key, f"出し直す（{why}）", run.ACTOR)
+            _close_returned(conn, plan_id, r)
+
+
+def _close_returned(conn: Any, plan_id: str, r: lane.Request) -> str:
+    """`returned` を受けたリクエストを、出し直しの理由を添えて閉じ、その理由を返す（`_reissue` と `_close_earlier` が共有する）。"""
+    why = str((r.release or {}).get("reason") or "耐久ワークフローが出し直しを求めた")
+    plan.close_request(conn, plan_id, r.key, f"出し直す（{why}）", run.ACTOR)
+    return why
 
 
 def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
@@ -225,8 +231,7 @@ def _reissue(st: store.Store, q: Question, env: Mapping[str, str], observe: Obse
             held = plan_request(view, request_id(q))
             if held is None or held.closed is not None or held.release is None or held.release.get("result") != plan.RETURNED:
                 return None
-            why = str(held.release.get("reason") or "耐久ワークフローが出し直しを求めた")
-            plan.close_request(conn, plan_id, held.key, f"出し直す（{why}）", run.ACTOR)
+            why = _close_returned(conn, plan_id, held)
             # 更新した提示のリクエストが先に開いていれば（同じ ID なら今閉じたもの）、もう 1 本開かない
             live = plan_request(view, ident) if ident != request_id(q) else None
             body = dict(live.body) if live is not None else {**_request_fields(v, now, name), "kind": RELEASE_KIND}
