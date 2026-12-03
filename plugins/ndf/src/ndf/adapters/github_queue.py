@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
-from ndf.adapters import github_merge
+from ndf.adapters import github_merge, github_pulls
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
 from ndf.adapters.github_pulls import Pull, target_of, text_of
@@ -29,6 +29,7 @@ class GitHub(Protocol):
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
+    def pull(self, number: int, timeout: Optional[float] = None) -> Pull: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
@@ -67,6 +68,62 @@ def leave(hub: GitHub, node_id: Any) -> Optional[str]:
     """ノード ID `node_id` の PR をキューから外す変更を打ち、実際に外れた項目の追加時刻（応答に無ければ None）を返す。"""
     data = hub.graphql(github_merge.DEQUEUE_MUTATION, {"id": node_id})
     return github_merge.entry_of(data.get("dequeuePullRequest"))
+
+
+def verified_or_leave(hub: GitHub, exc: GitHubError, count: int) -> dict[str, Any]:
+    """確かめの照会の誤り `exc` のうち、並べた `count` 件のバージョンの本文だけが読めなかった応答（`github_merge.partial_repo`）。
+    使えなければ、PR がキューにあると分かれば外してから（`leave_unverified`）`exc` を送出する（呼び手の `except` の中で呼ぶ）。"""
+    repo = github_merge.partial_repo(exc, [github_merge.version_alias(i) for i in range(count)], ("pullRequest",))
+    if repo is None:
+        leave_unverified(hub, exc)
+        raise exc
+    return repo
+
+
+def leave_unverified(hub: GitHub, exc: GitHubError) -> None:
+    """確かめの照会が失敗して送らないとき、同じ部分応答で PR がキューにあると分かれば外し、外した結果を `exc` の文面に足す（#5133）。
+
+    今の設定を読めず承認の要否を確かめられないので、キューの項目も残さない（止めた PR をキューがマージしない）。"""
+    repo = github_pulls.partial_repository(exc)
+    node = repo.get("pullRequest") if repo is not None else None
+    if not github_merge.queued_node(node):
+        return
+    try:
+        leave(hub, node["id"])
+        note = "キューにあった PR を外した"
+    except GitHubError as failed:  # 外せなかったことを元の失敗の文面に添えて報告する
+        note = f"キューにあった PR を外せなかった（{failed}）"
+    exc.args = (f"{exc}（送信の直前の確かめを読めなかったので送らない。{note}）", *exc.args[1:])
+
+
+def release_stopped(hub: GitHub, number: int, node: dict[str, Any], stop: MergeOutcome) -> None:
+    """止めた送信の、キューにある項目の扱い（#5133）。`stop.keep_queue` が無ければ、読み直しの要求を足さずにノード ID で外す。
+
+    あれば、確かめの照会で読んだ項目の追加時刻を渡して承認を確かめ、残してよければ外さない。外すときは、承認を読む間に入れ直された
+    項目を外さないよう、追加時刻を照らして外す（`dequeue` の `entry_at`）。"""
+    if stop.keep_queue is None:
+        leave(hub, node["id"])
+        return
+    entry_at = github_merge.entry_of(node)
+    if not stop.keep_queue(entry_at):
+        dequeue(hub, number, entry_at)
+
+
+def put_in_queue(
+    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]
+) -> tuple[Optional[MergeOutcome], Optional[str]]:
+    """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
+    変わっていれば外して `github_merge.TARGET_MOVED` で断る。"""
+    data = hub.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+    entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
+    if expect is None:
+        return None, entry_at
+    after = hub.pull(pull.number)
+    if after.base_ref == expect.base:
+        return None, entry_at
+    leave(hub, node_id)
+    detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
+    return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
 
 
 def in_queue(hub: GitHub, number: int) -> bool:

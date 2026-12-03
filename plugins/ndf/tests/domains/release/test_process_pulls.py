@@ -36,6 +36,9 @@ def _text(sec):
         ("fix/typo", [None, _sec()], Kind.UNDECIDED),
         ("fix/typo", [_sec(), None], Kind.UNDECIDED),
         ("release/v1.0.0", [None, _sec()], Kind.PROCESS),
+        # `release.branch` を読めなくても、読める `branches.base` が head と同じなら工程の PR
+        ("develop", [_sec(branch=3)], Kind.PROCESS),
+        ("fix/typo", [_sec(branch=3)], Kind.UNDECIDED),
     ],
 )
 def test_classify(head, sections, want):
@@ -52,6 +55,13 @@ def test_judge_skips_history_when_now_is_process():
 def test_judge_reads_history_when_outside():
     assert pp.judge("fix/x", _text(_sec()), lambda: []) is Kind.OUTSIDE
     assert pp.judge("release/v1.0.0", _text(_sec("rel-{version}")), lambda: [_text(_sec())]) is Kind.PROCESS
+
+
+def test_judge_reads_history_when_now_is_unreadable():
+    """今の設定の書式を読めなくても、履歴の読めたバージョンで工程の名前に合えば工程の PR とする。"""
+    broken = _text(_sec(branch=3))
+    assert pp.judge("release/v1.0.0", broken, lambda: [_text(_sec())]) is Kind.PROCESS
+    assert pp.judge("release/v1.0.0", broken, lambda: None) is Kind.UNDECIDED
 
 
 def test_judge_history_unreadable_is_undecided():

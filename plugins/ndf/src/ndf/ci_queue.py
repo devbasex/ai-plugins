@@ -46,14 +46,10 @@ clock: Callable[[], float] = time.time
 sleep: Callable[[float], None] = time.sleep
 # `before_enqueue` が追加の要求を送らないと決めたときの種類（呼び手へ返す `MergeOutcome.kind`。結果 JSON には出さない）
 _OTHER, _LIMIT, _UNRECORDED = "queue_other", "queue_limit", "queue_unrecorded"
-# 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
-REMAKE = "資料と質問を作り直して提示し直す"
+# 提示に結び付いたマージが止まったときに添える再開の手順と、回答の失効の文（共有する規則は `merge_approval` が持つ）
+REMAKE = merge_approval.REMAKE
 _REMAKE = REMAKE
-
-
-def void_detail(number: int, approval: int, why: str) -> str:
-    """承認した回答が今の有効な回答でなくなったときの文（`ndf ci merge` とキューの待ちで同じ文）。"""
-    return f"#{number} の承認した回答 {approval} が、今の有効な回答ではない（{why}。{_REMAKE}）"
+void_detail = merge_approval.void_detail
 
 
 def config_version(oid: Optional[str]) -> str:
@@ -143,6 +139,16 @@ def _valid_now(
     """項目に結び付いた承認 `entry` が今の有効な承認か（今の HEAD への最新の提示への有効な最新の回答で、4 行が今と同じ）。"""
     now = merge_approval.BoundNow(entry.presentation, entry.approval, pull.head_sha, pull.base_ref, oid, _MERGER)
     return merge_approval.bound_void(seen, viewer, hub.trusts, now) is None
+
+
+def entry_approved(hub: GitHub, seen: Sequence[Authored], pull: Pull, oid: Optional[str], entry_at: Optional[str]) -> bool:
+    """追加時刻 `entry_at` のキューの項目に結び付いた承認が、今の HEAD・マージ先・設定のバージョン `oid` で有効か（#5133）。
+
+    キューの検査（`queue_check`）と同じく、結び付けを書いた信用するアカウント（`_entries_by_any`）を特定し、そのアカウントの提示と
+    回答で照らす（`ndf ci merge` を打ち直したアカウントの証跡だけには絞らない）。結び付けが記録した設定のバージョンも `oid` と比べる
+    （キューの検査がマージ先の設定のバージョンと比べるのと同じ）。結び付けが無ければ偽。"""
+    entry = _entries_by_any(seen, entry_at, hub.trusts)
+    return entry is not None and entry.config == oid and _valid_now(hub, seen, Viewer("", entry.author_id), pull, oid, entry)
 
 
 class Held(NamedTuple):

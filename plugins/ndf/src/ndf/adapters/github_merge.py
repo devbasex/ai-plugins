@@ -16,8 +16,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
-from ndf.adapters.github_pulls import CONFIG_AT_TIP, Pull, merge_commit_of, same_repo, target_of, text_of
+from ndf.adapters import git, github_pulls
+from ndf.adapters.github_pulls import CONFIG_AT_TIP, Pull, blob_text, files_at_selections, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
 # マージの方式 → 「基底に含まれたか」の確かめ方（3378-2）。ancestry は head が基底の祖先か、merged は PR がマージ済み
@@ -77,22 +77,108 @@ MERGE_QUEUE_STATE_QUERY = (
 )
 
 
-# 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）
-def _verify_fields(extra: str) -> str:
-    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} {CONFIG_AT_TIP}"
+# 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）。
+# `body` は確かめの照会に並べる、送信の直前の差分のバージョンの本文の選択（`versions_body`）
+def _verify_fields(extra: str, body: str) -> str:
+    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} {CONFIG_AT_TIP}{(' ' + body) if body else ''}"
 
 
-VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-    + _verify_fields(" id isInMergeQueue")
-    + " } }"
-)
-# キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
-MERGE_QUEUE_VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-    + _verify_fields(" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
-    + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
-)
+def verify_query(body: str = "") -> str:
+    """マージの直前の確かめの問い合わせ文。`body` は同じ照会に並べる選択（`versions_body`）。"""
+    return (
+        "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+        + _verify_fields(" id isInMergeQueue mergeQueueEntry { enqueuedAt }", body)
+        + " } }"
+    )
+
+
+def queue_verify_query(body: str = "") -> str:
+    """キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）。"""
+    return (
+        "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+        + _verify_fields(" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }", body)
+        + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
+    )
+
+
+VERIFY_QUERY = verify_query()
+MERGE_QUEUE_VERIFY_QUERY = queue_verify_query()
+# 確かめの照会に並べるバージョンの本文の別名の接頭辞（`v0`・`v1`…。`GitHubError.paths` が指す別名の見分けに使う）
+VERSION_ALIAS = "v"
+# `partial_repo` が応答に足す、誤りが指した別名の並びのキー（`__` で始まる名前は GraphQL が予約するので、別名とぶつからない）
+UNREAD_KEY = "__unread"
+
+
+def version_alias(i: int) -> str:
+    return f"{VERSION_ALIAS}{i}"
+
+
+def version_selection(sha: str, path: str) -> str:
+    """コミット `sha` の `path` の本文を読む選択（`repository` の下に別名を付けて並べる）。"""
+    return files_at_selections([sha], path)[sha]
+
+
+def versions_body(commits: Sequence[str], path: str) -> str:
+    """コミットごとの `path` の本文を、確かめの照会に並べる選択（別名 `v0`・`v1`…。ファイルが無いコミットは `file` が null）。"""
+    return " ".join(f"{version_alias(i)}: {version_selection(sha, path)}" for i, sha in enumerate(commits))
+
+
+def _config_complete(repo: dict) -> bool:
+    """部分応答 `repo` に、マージ先の HEAD と今の設定がそろっているか。設定のファイルが無い応答（`file` が null）はそろっているとし、
+    項目そのものが欠けた応答（`file` のキーが無い・blob の oid か本文のキーが無い）はそろっていないとする。"""
+    config = repo.get("config")
+    target = config.get("target") if isinstance(config, dict) else None
+    if not isinstance(target, dict) or not isinstance(target.get("oid"), str) or "file" not in target:
+        return False
+    entry = target["file"]
+    if entry is None:
+        return True
+    blob = entry.get("object") if isinstance(entry, dict) else None
+    return isinstance(blob, dict) and isinstance(blob.get("oid"), str) and "text" in blob
+
+
+def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> Optional[dict]:
+    """確かめの照会の誤り `exc` がすべて並べたバージョンの本文の別名 `aliases` だけを指し、確認に要る項目が同じ応答の `data` に
+    そろっていれば、その応答の `repository`。誤りが指したバージョンの本文は null のまま残る（読めないバージョン）。
+    それ以外は None（呼び手は誤りを送出し、確認できないまま送らない）。
+
+    確認に要る項目は、ベースリポジトリ・マージ先の HEAD・今の設定（`_config_complete`）と、呼び手が `required` で渡す `repository` の
+    下のキー（PR など。値が null でもキーがあれば応答に含まれたとみなす）である。"""
+    repo = github_pulls.partial_repository(exc)
+    wanted = tuple(aliases)
+    if repo is None or not github_pulls.points_only_at(exc, wanted):
+        return None
+    if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
+        return None
+    # 誤りが指した選択の別名を残す（節点が返っても、`file` や本文の取得に失敗したバージョンを読めたものと取り違えない）
+    return {**repo, UNREAD_KEY: tuple({p[1] for p in getattr(exc, "paths", ()) if p is not None})}
+
+
+def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
+    """`partial_repo` の応答。使えなければ `exc` をそのまま送出する（呼び手の `except` の中で呼ぶ）。"""
+    repo = partial_repo(exc, aliases, required)
+    if repo is None:
+        raise exc
+    return repo
+
+
+def unread_of(repo: dict, count: int) -> tuple[int, ...]:
+    """確かめの応答 `repo` で、並べた `count` 件のバージョンのうち読めなかった位置。誤りが指した別名（`partial_repo` が残す `UNREAD_KEY`）と、
+    節点が返らなかった別名を数える。誤りの無い `file: null`（ファイルが無いバージョン）は読めたものとする。"""
+    return tuple(i for i in range(count) if _errored(repo, version_alias(i)) or not isinstance(repo.get(version_alias(i)), dict))
+
+
+def _errored(repo: dict, alias: str) -> bool:
+    """`partial_repo` が残した、誤りが指した別名の並びに `alias` があるか。"""
+    found = repo.get(UNREAD_KEY)
+    return isinstance(found, tuple) and alias in found
+
+
+def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
+    """確かめの応答 `repo` から、`versions_body` で並べた `count` 件のバージョンの本文を並べた順に返す。読めない・ファイルが無いバージョンは None。"""
+    return tuple(blob_text(repo.get(version_alias(i))) for i in range(count))
+
+
 # キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる
 IN_MERGE_QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
@@ -152,6 +238,9 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
+    # 送信の直前の確かめで止めたとき、キューにある項目（引数は確かめの照会で読んだ追加時刻）を残してよいかを確かめる関数（真なら外さない）。
+    # キューに PR があるときだけ呼ぶ（#5133）
+    keep_queue: Optional[Callable[[Optional[str]], bool]] = None
 
 
 class FileAt(NamedTuple):
@@ -172,6 +261,10 @@ class Verified(NamedTuple):
     head: str
     repo: str
     config: FileAt
+    # 確かめの照会に並べて読んだバージョンの本文（`MergeExpect.before_verify` が返した順。読めないバージョンは None）
+    versions: tuple[Optional[str], ...] = ()
+    # `versions` のうち誤りで読めなかった位置（節点が null。ファイルが無いバージョンは節点があり `file` が null なので含めない）
+    unread: tuple[int, ...] = ()
 
 
 # キューから外した結果（`GitHub.dequeue`・`outputs.dequeue`。#4795）。`superseded` は外す側の判定が外さないと決めた結果
@@ -202,6 +295,11 @@ def entry_of(node: Any) -> Optional[str]:
     entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
     at = entry.get("enqueuedAt") if isinstance(entry, dict) else None
     return at if isinstance(at, str) and at else None
+
+
+def queued_node(node: Any) -> bool:
+    """確かめの応答の PR の節点が、キューにある PR を指すか（`isInMergeQueue` が真で、外す要求に使うノード ID がある）。"""
+    return isinstance(node, dict) and node.get("isInMergeQueue") is True and bool(node.get("id"))
 
 
 def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:
@@ -299,7 +397,7 @@ _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_
 class MergeExpect(NamedTuple):
     """`ndf ci merge` が判定に使った値（#4409 の決定 8）。`pull` は判定の前に読んだ PR で、先の確認と方式の選択に使う。
 
-    `rejudge` は確かめの応答の設定の本文（無ければ None）で判定をやり直し、送ってよければ None、止めるなら結果を返す。
+    `rejudge` は確かめの応答の設定（`FileAt`）と、並べて読んだバージョンの本文で判定をやり直し、送ってよければ None、止めるなら結果を返す。
     """
 
     pull: "Pull"
@@ -307,13 +405,15 @@ class MergeExpect(NamedTuple):
     head: str
     config_path: str
     config_oid: Optional[str]
-    rejudge: Callable[[Optional[str]], Optional["MergeOutcome"]]
+    rejudge: Callable[..., Optional["MergeOutcome"]]
     # 真なら設定の oid が同じでも `rejudge` を呼ぶ（`--approval` を受けた `ndf ci merge` が送る直前に回答を照らし直す。#4795）
     always: bool = False
     # キューへの追加の要求の直前（確かめの後）に呼ぶ。止めるなら結果を返す（追加の記録を書き、追加を 1 回に確定する。#4795）
     before_enqueue: Optional[Callable[[], Optional["MergeOutcome"]]] = None
     # 真なら REST のマージを送らず、キューへの追加だけを送る（提示に結び付いたマージ。#4795）
     queue_only: bool = False
+    # 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む（承認を省く送信の直前の履歴の差分。#5133）
+    before_verify: Callable[[], tuple[str, ...]] = lambda: ()
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
@@ -391,9 +491,11 @@ def file_in(name: str, node: object) -> FileAt:
     return _blob_at(name, node, None)
 
 
-def verified_of(repo: dict) -> Verified:
+def verified_of(repo: dict, versions: int = 0) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
-    return Verified(*target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo))
+    return Verified(
+        *target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo), versions_of(repo, versions), unread_of(repo, versions)
+    )
 
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
@@ -410,5 +512,8 @@ def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Opti
     if not same_repo(fresh.repo, repo):
         return MergeOutcome(False, "refused", f"#{number} のベースリポジトリ {fresh.repo} が {repo} と違う", fresh.head)
     if fresh.config.oid != expect.config_oid or expect.always:
-        return expect.rejudge(fresh.config.text)
+        # 読めなかったバージョンがあるときだけ位置を渡す（判定し直しが、キューへ切り替えた 2 回目の照会にそのバージョンを並べ直す）
+        if fresh.unread:
+            return expect.rejudge(fresh.config, fresh.versions, unread=fresh.unread)
+        return expect.rejudge(fresh.config, fresh.versions)
     return None

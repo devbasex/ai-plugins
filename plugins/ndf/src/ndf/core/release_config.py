@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from itertools import chain
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import FileAt, GitHub, GitHubError
+from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
+from ndf.adapters import github_pulls
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
 from ndf.core import production_merge
 
@@ -41,6 +42,8 @@ class ConfigPair(NamedTuple):
     strict_protected: bool
     # マージ先に従来のブランチ保護があるか（`merge.method` の確かめで、規則の無い `strict` の早送りと分ける。#4795）
     protected: bool = False
+    # 同じ照会に並べて読んだバージョンの本文（`read_pair` の `extra` の順。読めないバージョンは None。#5133）
+    versions: tuple[Optional[str], ...] = ()
 
 
 class BaseConfig(NamedTuple):
@@ -82,17 +85,33 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
     }
 
 
-def read_pair_of(hub: GitHub, pull: PullRefs) -> ConfigPair:
-    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。"""
-    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+def pair_room() -> int:
+    """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
+    これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
+    return branch_file_room(len(_selections(0, "", "")))
 
 
-def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair:
+def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
+    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。`extra` は同じ照会に並べて本文を読むコミット。
+
+    `every_error` は、送信の直前の最終確認（早送り）が渡す。`NOT_FOUND` も誤りとして扱い、今の設定の取得の誤りで返った `file: null` を
+    ファイルが無い応答と取り違えない（`GitHub.graphql` の `every_error`）。"""
+    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha, extra, every_error)
+
+
+def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
     """PR `number` のマージ先 `base_ref` と HEAD `head_sha` の設定・PR の状態・既定のブランチ・従来の保護の最新化の要否を 1 回で読む。
 
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
     （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。"""
-    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, _selections(number, base_ref, head_sha))
+    selections = _selections(number, base_ref, head_sha)
+    for i, sha in enumerate(extra):
+        selections[github_merge.version_alias(i)] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
+    # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
+    tolerate: dict[str, Any] = {"tolerate": [github_merge.version_alias(i) for i in range(len(extra))]} if extra else {}
+    if every_error:
+        tolerate["every_error"] = True
+    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
     node = got.get("pull")
     if not isinstance(node, dict):
         raise GitHubError(f"#{number} の PR の状態を読めない")
@@ -112,6 +131,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigP
         text_of(default.get("name")) if isinstance(default, dict) else "",
         isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
         isinstance(rule, dict),
+        tuple(github_pulls.blob_text(got.get(github_merge.version_alias(i))) for i in range(len(extra))),
     )
 
 

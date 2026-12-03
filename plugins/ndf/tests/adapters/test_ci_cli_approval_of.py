@@ -84,7 +84,7 @@ def _wire(
 
 
 def _call(args: SimpleNamespace, hub: _Hub, pair: Any = None):
-    return ci_cli._approval_of(args, hub, _pull(), TARGET, pair or _pair(), Verdict.AUTOMATIC)
+    return ci_cli._approval_of(args, hub, ci_cli._Reading(_pull(), TARGET, pair or _pair()), Verdict.AUTOMATIC)
 
 
 def test_a_bound_stop_is_returned_without_the_cd_check_or_the_trail(monkeypatch) -> None:

@@ -107,7 +107,7 @@ plugins/ndf/
     - `sections` が空なら `UNDECIDED`
     - ほかは `OUTSIDE`
 - `judge`
-  - 事後条件: `classify(head, [section_of(now)])` が `OUTSIDE` でなければ、その値を返し `history` を呼ばない。`OUTSIDE` なら `history()` を呼ぶ。戻り値が None なら `UNDECIDED` を返す。並びがあれば `classify(head, [section_of(now), *map(section_of, 並び)])` を返す
+  - 事後条件: `classify(head, [section_of(now)])` が `PROCESS` なら、その値を返し `history` を呼ばない。`OUTSIDE` か `UNDECIDED`（今の設定を読めない）なら `history()` を呼ぶ。戻り値が None なら `UNDECIDED` を返す。並びがあれば `classify(head, [section_of(now), *map(section_of, 並び)])` を返す。今の設定を読めなくても、履歴の読めた版で工程の名前に合えば工程の PR とし、承認を省かないためである
   - 副作用: 無し（`history` の中の通信は呼び手が渡す）
 
 ### 処理の手順
@@ -116,10 +116,13 @@ plugins/ndf/
 
 | 条件 | 結果 |
 | --- | --- |
-| セクションが dict でない、`release` が dict でない、`release.branch` が文字列でない（キーが無いときは既定 `release/v{version}`）、`branches` が dict でない | 読めない版 |
-| `fits_branch_form(release.branch, head)` が真 | 合う |
-| `branches.base` が空でない文字列で、`branches.production` と違い、head と同じ | 合う |
+| セクションが dict でない | 読めない版 |
+| `release` が dict で `release.branch` が文字列（キーが無いときは既定 `release/v{version}`）、かつ `fits_branch_form(release.branch, head)` が真 | 合う |
+| `branches` が dict で、`branches.base` が空でない文字列で、`branches.production` と違い、head と同じ | 合う |
+| 合う条件が無く、`release` が dict でないか、`release.branch` が文字列でないか、`branches` が dict でない | 読めない版 |
 | ほか | 合わない |
+
+2 つの条件は、読める方を先に照らす。`release.branch` だけが不正な型でも、読める `branches.base` が head と同じなら工程の PR として承認を求める。
 
 - 繰り返しの終わる条件: 合う版が見つかった時点で `PROCESS` を返して終える
 - 計算量の注意: 版の数は「PR を開いた後にマージ先のブランチが更新された回数 + 2」（今の設定・作成時の版・更新後の各版）で、照合は版ごとに正規表現 1 回である
@@ -296,11 +299,11 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | `ci_plan.method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | 規則の無い `strict` で早送りの `Plan` を返す前に、`args.method` があり設定の `merge.commit` と違えば `refused` の結果を返す。これまでは `args.method` を見ずに `merge.commit` で早送りしていた |
 | `_merge` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 変えない | 判定の後に `outside` を決めて渡す。`--match-head-commit` は最初に読んだ PR の head の照合に使う。照合に通ったら、送信時の期待 SHA にはその head の完全な SHA を使う |
 | `_Held`（項目 `outside`・`versions`・`confirmed`） | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `outside: bool = False`、`versions: Optional[Versions] = None`、`confirmed: bool = False` を足す | 初めの判定で承認を省いたか、そのとき確かめた設定の版、初めの判定で承認の証跡を確かめたか（`_approval_of` が返した担い手 `approved_by` があるか）を、送信の直前の確かめへ引き継ぐ。`outside` が偽の PR には、証跡を確かめた PR と、初めの判定が `unknown`・`manual`・`not_production` で証跡を探さなかった PR の両方があるので、`confirmed` で分ける |
-| `_Rejudge.__call__` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `__call__(self, now: FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]`（本文に加えて先端のコミット ID と、確かめの照会に並べて読んだ版の本文を受ける） | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める |
+| `_Rejudge.__call__` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `__call__(self, now: FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()) -> Optional[MergeOutcome]`（本文に加えて先端のコミット ID と、確かめの照会に並べて読んだ版の本文を受ける。`unread` は `extra` の中の位置（0 始まり）で、誤りのために読めなかった版を指す。`extra` の値が同じ None でも、`unread` にある位置は照会の失敗、無い位置は設定のファイルが無い版である。`github_merge.verify` は `Verified.unread` が空でないときだけ渡す） | 読み直した設定で見分け直し、`needs_approval(again, outside)` で承認の要否を決める。`unread` の位置の版だけを、次の確かめの照会に並べ直す |
 | `_Rejudge.before_verify` | `plugins/ndf/src/ndf/ci_cli.py` | 新設 | `before_verify(self) -> tuple[str, ...]` | 承認を省いた送信でだけ、送信の直前の確かめの照会より前に `versions_since` で履歴の差分を読み、確かめの照会に並べて本文を読むコミットを返す。返すのは `github.graphql-batch` 件までで、超えた分の本文は確かめの照会より前に `files_at` で読んで保持する。結果を保持し、同じ送信で 2 回目に呼ばれても履歴と本文を読み直さない |
 | `MergeExpect`（項目 `before_verify`） | `adapters/github_merge.py` | 変更 | `before_verify: Callable[[], tuple[str, ...]] = lambda: ()` を足す | 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む |
-| `Verified`（項目 `versions`） | 同上 | 変更 | `versions: tuple[Optional[str], ...] = ()` を足す | 確かめの照会に並べて読んだ版の本文を、`before_verify` が返した順に持つ |
-| `verify` | 同上 | 変更 | 変えない | 設定の blob が違うか `expect.always` が真なら、`expect.rejudge(fresh.config, fresh.versions)` を呼ぶ |
+| `Verified`（項目 `versions`・`unread`） | 同上 | 変更 | `versions: tuple[Optional[str], ...] = ()`、`unread: tuple[int, ...] = ()` を足す | `versions` は確かめの照会に並べて読んだ版の本文を、`before_verify` が返した順に持つ。`unread` は `versions` のうち誤りで読めなかった位置を持つ（`github_merge.unread_of`） |
+| `verify` | 同上 | 変更 | 変えない | 設定の blob が違うか `expect.always` が真なら、判定し直しを呼ぶ。`fresh.unread` が空なら `expect.rejudge(fresh.config, fresh.versions)`、空でなければ `expect.rejudge(fresh.config, fresh.versions, unread=fresh.unread)` を呼ぶ。読めなかった位置を渡さないと、直接のマージを GitHub が 405 で断ってキューへ切り替えたとき、2 回目の確かめの照会にそのバージョンを並べ直せないためである |
 | `verified_of`・`read_pair_of`（確かめの照会の誤りの扱い） | 同上・`core/release_config.py` | 変更 | 変えない | 確かめの照会が `GitHubError` を送出しても、誤りがすべて並べた版の本文（`FILES_AT` の別名）だけを指し、照合に要る項目が応答（`GitHubError.partial`）にそろっていれば、その応答から `Verified`（早送りでは `read_pair_of` の結果）を作る。誤りが指した版の本文は None（読めない版）にする。下の「確かめの照会で版の本文だけが読めないとき」 |
 
 - `_merge`
@@ -315,14 +318,27 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
   - 事後条件: `self.held.outside` が偽なら、履歴を読まずに空の並びを返す
   - 事後条件: `self.held.outside` が真なら、`versions_since(hub, base_ref, created_at, self.held.versions)` を 1 回だけ呼び、結果（`Since` か None）を保持して `Since.commits` を返す（None なら空の並び）。`self.held.versions` が None（初めの判定で履歴を読めなかった）なら、履歴を読まずに None を保持する。同じ送信で 2 回目に呼ばれたら（マージキューのマージ先で、直接のマージを断られた後に確かめの照会をもう一度打つとき）、保持した結果のコミットを返し、履歴と本文を読み直さない
   - 事後条件: 確かめの照会に並べる本文は、`github.graphql-batch`（100 件）までにする。`Since.commits` がこれを超えたら、新しい側の 100 件を返し、残りの古い側の本文は確かめの照会より前に `hub.files_at` で読んで保持する（`files_at` は 100 件ごとに 1 回照会する）。`files_at` が読めなかったコミットの本文は None（読めない版）として保持し、送信の直前には読み直さない。上限を置くのは、初めの判定で本文を読めなかったコミット（`held.unread`）が多いと、`Since.commits` が最大 5,000 件になり、それを 1 回の確かめの照会に並べると、GitHub が照会を打ち切り（2026-12-03 の測定では 1,000 件で約 11 秒後に HTTP 502）、新しい更新が無くても送れなくなるためである（MVV バージョン 11 の Value 2）。コミットの本文はコミットの ID で決まり変わらないので、確かめの照会より前に読んでも判定は変わらない。マージ先・先端・head の照合は、これまでどおり最後の確かめの照会の応答で行う
+  - 事後条件: `strict` の早送りでは、並べる件数を `github.graphql-batch` でなく `release_config.pair_room()`（`branch_file_with` の最初の要求の上限から、設定の 1 件と `read_pair` の既存の選択を除いた数）にする（引数 `room`）。読み直しの照会は設定と既存の選択も同じ要求に載せるので、100 件を並べると超えた分が PR とマージ先を確かめた後の要求へ回るためである
+  - 事後条件: 確かめの照会で並べて読めた本文は、`__call__` が古い側の本文の後ろへ引き継ぐ。以後の `before_verify` は、その照会で誤りのために読めなかったバージョン（`Verified.unread`）のコミットだけを返す。読めなかったバージョンは、誤りの `path` がそのバージョンの別名を指すもの（`v1` だけでなく `v1.file` や `v1.file.object.text` も含む。GraphQL は子の取得に失敗しても親の節点を返すことがあるため）と、節点が null のものである。誤りの `path` は `partial_repo` が応答に残す（`github_merge.UNREAD_KEY`）。直接のマージを GitHub が 405 で断ってキューへ切り替えたとき、2 回目の確かめの照会に読めた本文を並べ直さず、一時的に読めなかったバージョンだけを確かめ直すためである。読めた本文はコミットの ID で決まるので、引き継いでも判定は変わらない。誤りの無い `file: null`（ファイルが無いバージョン）は読めたものとして扱う。2 回目の照会でも読めなかったバージョンは、読めない版として判定に数える。PR とマージ先の照合は、2 回目の確かめの照会の応答でこれまでどおり行う
 - `_Rejudge.__call__`
-  - 下の 4 つの事後条件の `again` は、読み直した設定で判定し直した判定の値である。`needs_approval(again)` は、`outside` を偽として呼んだ結果を指す
-  - 事後条件: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。`before_verify` が保持した `Since` が None（履歴を読めなかった）でも、読み直した設定（`now`）だけで `process_pulls.judge` を呼ぶ（`history` は None を返す）。今の設定で head が工程の名前に合えば `PROCESS` になるので、証跡は探さず、マージも送らずに `TARGET_MOVED` を返す。それ以外は `UNDECIDED` で、承認を求めずに送る（設計文書の決定 5）。履歴を読めなくても、今の設定だけで工程の PR と決まる場合は承認を省かないためである（要求仕様の受け入れ条件 3 の例外 2）。たとえば、初めの判定では工程の外だった PR が、待つ間に設定のリリースブランチの書式が head に合う形へ変わり、送信の直前の履歴だけを読めなかったときに当たる。`Since` があり、`Since.tip` が `now.tip` と違えば、履歴を読んだ後にマージ先が更新されたので、送らずに `TARGET_MOVED`（判定からやり直す）を返す。同じなら、`Since.texts` に、`before_verify` が確かめの照会より前に読んだ本文と `extra`（確かめの照会に並べて読んだ本文）を古い順に足した版の並びで `process_pulls.judge` を呼び、`OUTSIDE` か `UNDECIDED` なら承認を省いて送る。`PROCESS`（工程の PR）に変わったときは、証跡は探さず、マージも送らずに、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。証跡の探索（`_approval`）は利用者とコメントの照会を打つので、確かめの照会の後に呼ぶと、その間に PR のマージ先が変わっても確かめないまま送ってしまうためである。打ち直すと、初めの判定が更新された履歴で `PROCESS` になり、これまでどおり証跡を探して、無ければ `--production-gate` の形で終える
+  - 下の事後条件の `again` は、読み直した設定で判定し直した判定の値である。`needs_approval(again)` は、`outside` を偽として呼んだ結果を指す
+  - 事後条件（今の設定だけでの照合）: `needs_approval(again)` が真で、`self.held.outside` が真なら、送信の直前に `outside` を求め直す。最初に、読み直した設定（`now`）だけで `process_pulls.judge` を呼ぶ（`history` は None を返す）。`before_verify` が保持した `Since` が None（履歴を読めなかった）でも呼ぶ。今の設定で head が工程の名前に合えば `PROCESS` になるので、証跡は探さず、マージも送らずに `TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。履歴を読めなくても、今の設定だけで工程の PR と決まる場合は承認を省かないためである（要求仕様の受け入れ条件 3 の例外 2）。たとえば、初めの判定では工程の外だった PR が、待つ間に設定のリリースブランチの書式が head に合う形へ変わり、送信の直前の履歴だけを読めなかったときに当たる。この照合は、次の先端の照合より先に行う
+  - 事後条件（先端の照合）: 今の設定だけでは工程の PR と決まらず、`Since` があり、`Since.tip` が最終確認で読んだ `now.tip` と違えば、送らずに `TARGET_MOVED`（「マージ先が履歴を読んだ後に更新された。判定からやり直す」）を返す。履歴を読んだ後にマージ先が更新され、その間の版で head が工程の名前に合うようになったかを確かめられないためである
+  - 事後条件（履歴での見分け）: `Since.tip` と最終確認で読んだ `now.tip` が一致したら、読み取った設定の版をつないで工程の PR かを判定する。つなぐ順は、`Since.texts`、`before_verify` が確かめの照会より前に読んだ本文、`extra`（確かめの照会に並べて読んだ本文）である。`unread` の位置の版は読めない版（None）として数える。`Since` が None なら、版の並びも None として判定する。`OUTSIDE` か `UNDECIDED` なら、承認を省いて送る（設計文書の決定 5）。`PROCESS`（工程の PR）に変わったときは、証跡は探さず、マージも送らずに、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。証跡の探索（`_approval`）は利用者とコメントの照会を打つので、確かめの照会の後に呼ぶと、その間に PR のマージ先が変わっても確かめないまま送ってしまうためである。打ち直すと、初めの判定が更新された履歴で `PROCESS` になり、これまでどおり証跡を探して、無ければ `--production-gate` の形で終える
+  - 事後条件（キューにある項目の扱い）: 上の 3 つの事後条件のどの `TARGET_MOVED` でも、`_Rejudge` は停止の結果に、キューの項目を残すかを確かめる関数（`MergeOutcome.keep_queue`。`_Rejudge._approved_entry(now)` が作る）を添える。`GitHub._verify_before_send`（`github_queue.release_stopped`）は、PR がキューにあるときだけ、確かめの照会で読んだ項目の追加時刻（`mergeQueueEntry.enqueuedAt`）を渡して呼ぶ。`keep_queue` が真なら、項目を外さずにこの送信だけを止める。偽か、証跡を読めなければ外す
+    - `keep_queue` が真になるのは、その追加時刻の項目に結び付いた承認が、今の HEAD・マージ先と、最終確認で読んだ設定のバージョン（`now.oid`）で有効なときだけである。照合はキューの検査（`ndf ci queue-check`）と同じ `ci_queue.entry_approved` で行う。結び付けを書いた write 以上のアカウントを特定し、そのアカウントの提示と回答で照らすので、`ndf ci merge` を別のアカウントで打ち直しても結果は変わらない（MVV バージョン 11 の Value 3）。結び付けの無い項目と、以前の設定に対する承認の項目は外す
+    - 別の実行が有効な承認で入れた項目まで取り消すと、すでに消化したキューの待ち時間を失い、入れ直した順番から待ち直すことになるので残す（MVV バージョン 11 の Value 5）
+    - 外すときは、承認を読む間に同じ PR が入れ直されていないかを確かめるため、`github_queue.dequeue` に読んだ追加時刻を渡し、今の項目の追加時刻が同じときだけ外す。`keep_queue` が無い停止は、間に照会を挟まないので、これまでどおりノード ID で外す
+    - コメントの一覧は、提示に結び付いたマージで `__call__` が読み直した一覧があれば、それを使い、読み直さない
   - 事後条件: `needs_approval(again)` が偽（`unknown`・`manual`・`not_production` に変わった）なら、承認を求めない
-  - 事後条件: `self.held.outside` が偽で、`self.held.confirmed` が真（初めの判定で証跡を確かめた）なら、これまでどおり `needs_approval(again)` で決める。送信の直前に承認を省く側へは変えない。`needs_approval(again)` が偽（`unknown` などに変わった）なら、確かめた証跡のまま送る。真なら、これまでどおり証跡を探し直し、無ければ `_REJUDGED` で止まる
+  - 事後条件: `self.held.outside` が偽で、`self.held.confirmed` が真（初めの判定で証跡を確かめた）なら、これまでどおり `needs_approval(again)` で決める。送信の直前に承認を省く側へは変えない。`needs_approval(again)` が偽（`unknown` などに変わった）なら、確かめた証跡のまま送り、`approved_by` には初めに確かめた担い手を残す（だれの承認で進めたかを結果から追えるようにする。MVV バージョン 11 の Value 15）。真なら、これまでどおり証跡を探し直し、無ければ `_REJUDGED` で止まる
   - 事後条件: `self.held.outside` も `self.held.confirmed` も偽（初めの判定が `unknown`・`manual`・`not_production` で、証跡を探さなかった）で、`needs_approval(again)` が真（待つ間に `automatic`・`unset` へ変わった）なら、証跡は探さず、マージも送らずに、`TARGET_MOVED`（「送信の直前の判定で承認が要ると分かった。判定からやり直す」）を返す。これまでは、この場合も判定し直しの中で証跡を探し、見つかれば送っていた。この場合は、初めの判定が `unknown`・`manual`・`not_production` だったので `_outside` を呼んでおらず、工程の PR かをまだ見分けていない。そのため、判定からやり直し、やり直した初めの判定で見分けと証跡の確かめを行う。`needs_approval(again)` が偽なら、これまでどおり承認を求めずに送る
   - 事後条件: 承認に結び付いたマージ（`self.held.bound` がある）は、上のどの経路でも、判定し直しの前にこれまでどおりコメントの一覧を読み直し（`hub.comments`）、`ci_plan.bound_void_detail` で回答が今も有効かを照らす。取り消された回答なら `approval_stale` で止まる（設計文書の決定 5 の「変えないもの」）。`--approved-config` の本文との照らし合わせも、これまでどおり最初に行う
   - 副作用: 承認を省いた経路で足す処理（履歴の照合と見分け）は照会しない。履歴は `before_verify` が、本文は確かめの照会が読んだものを使う。次の 2 つの照会は、これまでどおり残す。1 つ目は、承認に結び付いたマージのコメントの一覧の読み直しである。2 つ目は、初めに証跡を確かめた PR が送信の直前にも承認の要る値のときの、証跡の探し直しである。どちらもこれまでの判定し直しが確かめの照会の後に打っていた照会で、承認を省く経路だけが新たに足すものではない
+  - 副作用（キューにある項目を残すかの確かめ）: PR がキューに無い停止では、照会を増やさない。PR がキューにある停止では、次の照会を足す。コメントの一覧（`hub.comments`）は 1 ページ 100 件で、最大 50 ページ（`github.list-pages`）を読む。提示に結び付いたマージで `__call__` が読んだ一覧があれば、それを使い、この読み取りは打たない。結び付け・提示・回答の書き手のうち、権限をまだ読んでいない書き手 1 人につき、権限の照会を最大 1 回打つ（`hub.trusts`。読んだ権限は `GitHub` が保持して再利用する）
+    - 承認を確かめられた経路: 上の照会だけを打ち、外す要求は送らない。これまでの外す要求（GraphQL の変更 1 回）は減る
+    - 確かめられずに外す経路: 上の照会に加え、追加時刻を照らす照会 1 回と外す要求 1 回を打つ。これまでの外す要求 1 回だけと比べ、コメントの取得が最大 50 回、権限の照会が未確認の書き手 1 人につき最大 1 回、追加時刻を照らす照会が 1 回増える
+    - 費用を足す理由と代わりの案: 証跡を読まずに常に外す（これまでの振る舞い）と、別の実行が有効な承認で入れた項目の順番を失う（MVV バージョン 11 の Value 5）。足すのはキューにある PR の停止だけで、キューに無い PR と送信できた PR の費用は変わらない
 
 #### 送信の直前に読む履歴
 
@@ -340,7 +356,7 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 | 経路 | 足す照会 | 省ける照会 |
 | --- | --- | --- |
-| 初めの判定 | 更新履歴を 1 ページあたり 1 回（最大 `github.list-pages` 回）。PR を開いてからマージ先が更新されていれば、設定の本文の照会を足す（`files_at`。多くは 1 回。回数の数え方は「GitHub から読む値」の `GitHub.files_at`）。今の設定だけで工程の PR と決まれば 0 回 | 証跡の探索の、利用者の照会 1 回と、PR のコメント一覧の 1 ページあたり 1 回（`--approved-config` などの照らし合わせで同じ一覧を既に読んでいれば 0 回）と、書き手の権限の照会（マーカーを持つコメントの書き手が `MEMBER`・`COLLABORATOR` のとき 1 人あたり 1 回） |
+| 初めの判定 | 更新履歴を 1 ページあたり 1 回（最大 `github.list-pages` 回）。PR を開いてからマージ先が更新されていれば、設定の本文の照会を足す（`files_at`。多くは 1 回。回数の数え方は「GitHub から読む値」の `GitHub.files_at`）。今の設定だけで工程の PR と決まれば 0 回 | 証跡の探索の、PR のコメント一覧の 1 ページあたり 1 回（`--approved-config` などの照らし合わせで同じ一覧を既に読んでいれば 0 回）と、書き手の権限の照会（マーカーを持つコメントの書き手が `MEMBER`・`COLLABORATOR` のとき 1 人あたり 1 回） |
 | 送信の直前（通常のマージ・マージキューのマージ先へのキューの追加） | 初めの判定の後の更新履歴を 1 ページあたり 1 回（多くは 1 回、最大 `github.list-pages` 回）。設定の本文は既存の確かめの照会に並べるので 0 回。並べるのは `github.graphql-batch`（100 件）までで、初めの判定で本文を読めなかったコミットが多く 100 件を超えたときだけ、超えた分を `files_at` で 100 件ごとに 1 回読む（最大 5,000 件で 49 回） | 無し |
 | 送信の直前（`strict` の早送り） | 同上。設定の本文は既存の読み直しの照会（`read_pair_of`）に並べるので 0 回（100 件を超えた分は同上） | 無し |
 | 承認を省かない送信（工程の PR・`unknown`・`manual`・`not_production`） | 0 回 | 無し |
@@ -349,6 +365,20 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 
 - 履歴を取得できない（`config_versions` が None を返し、`_Held.versions` が None になる）。送信の直前の `before_verify` は履歴を読まない
 - 履歴は取得できたが、その中に読めない設定の版がある（`config_versions` は `Versions` を返し、`classify` が読めない版のために `UNDECIDED` を返す）。`_Held.versions` は None でないので、送信の直前の `before_verify` は、これまでどおり初めに読んだ最も新しい更新の項目を起点に差分を読む。読めない版があっても、待つ間に足された版で head が決まりに合えば工程の PR に変わるので、この照会は省かない
+
+利用者の照会（`viewer`）は省ける照会に数えない。初めの判定で設定と PR を読む照会（`read_pair`）が同じ要求で `viewer` を読み、証跡の探索はその値を使うので、承認を求める経路でも利用者の照会を別に打たないためである。
+
+PR を開いてからマージ先が更新されていない工程の外の PR では、マージを試みる 1 回あたり、GitHub への要求が差し引き 1 回増える。コメント一覧が 1 ページで、書き手の権限の照会が要らない場合の内訳は次のとおりである。
+
+| 照会 | 承認を求めていたとき | 承認を省くとき |
+| --- | --- | --- |
+| 初めの判定の更新履歴（Activity API） | 0 回 | 1 回 |
+| 初めの判定の設定の本文（`files_at`） | 0 回 | 0 回（PR を開いてからの版が今の設定だけ） |
+| 送信の直前の更新履歴（Activity API） | 0 回 | 1 回 |
+| 証跡の探索のコメント一覧 | 1 回 | 0 回 |
+| 合計 | 1 回 | 2 回 |
+
+増える 1 回は受け入れる。承認を省けるかを決めるには、PR を開いてからの設定の版を確かめる必要がある。送信の直前の 1 回は、先端が A → B → A と動いた場合の途中の版 B を見落とさないために要る（「送信の直前に読む履歴」）。どちらも GraphQL の照会にはまとめられない（MVV バージョン 11 の Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」。代わりの案は下の表で比べた）。
 
 1 つ目の経路で払う照会は、取得できない理由で次のように分かれる。この表は、上の表の「初めの判定」の行のうち、`config_versions` が None を返す場合を分けたものである。
 
@@ -388,6 +418,12 @@ Activity API の `timestamp` と `before`・`after` の形、保存期間を過�
 | --- | --- |
 | 誤りの `path`（`GitHubError.paths`）がすべて並べた版の本文の別名を指し、照合に要る項目（PR のマージ先・head・ベースリポジトリ、マージ先の先端、今の設定の本文と blob。早送りでは `read_pair_of` が読む 2 つの設定と先端）が応答の `data`（`GitHubError.partial`）にそろっている | その `data` から確かめの結果を作り、これまでどおり照合する。誤りが指した版の本文は None（読めない版）にし、ほかの版の本文と合わせて `process_pulls.judge` で判定する。読めた版で工程の PR と分かれば `TARGET_MOVED` で止まる。読めない版のために工程の PR と決められなければ、決定 5 のとおり `UNDECIDED` で承認を求めずに送る |
 | 誤りが `path` を持たない・版の本文の別名以外を指す・照合に要る項目が欠ける・応答に `data` が無い | これまでどおり送出し、送らずに止まる。照合できないまま送らないためである |
+
+今の設定の項目は、「欠けている」と「ファイルが無い」を分ける。応答の `file` が null なら、設定のファイルが無いという値なのでそろっているとする。`file` のキーが無い、または blob の oid か本文のキーが無いなら、項目が欠けているので止める。PR などほかの照合の項目も、値が null でもキーがあれば応答に含まれたとみなし、キーが無ければ止める（`github_merge.partial_repo` の `required`）。欠けた項目を「ファイルが無い」と取り違えると、設定を読めない判定（`unknown`）として承認を求めずに送ってしまうためである。
+
+送信の直前の最終確認では、バージョンを並べるかによらず、`GitHub.graphql` に `every_error` を渡し、`NOT_FOUND` の誤りも送出させて、その位置を `GitHubError.paths` に載せる。最終確認は、通常のマージとキューへの追加の確かめの照会（`_verify_read`）と、早送りの読み直し（`read_pair_of` の `every_error`）である。これまでの `GitHub.graphql` は、`NOT_FOUND` だけの誤りなら応答をそのまま返し、ほかの誤りと混ざると `NOT_FOUND` の位置を捨てていた。そのままでは、今の設定の取得が `NOT_FOUND` になって返った `file: null` を、誤りの無い「ファイルが無い」応答と見分けられない。履歴の差分が空のときや、キューへ切り替えた 2 回目の照会で並べるバージョンが無いときも同じなので、件数で分けない。最終確認でない照会は、これまでどおり `NOT_FOUND` を読めた分として扱う。
+
+最終確認の照会が上の表の 2 行目に当たり送出するときも、同じ部分応答（`GitHubError.partial`）で PR がキューにあると分かれば、キューから外してから送出する（`github_queue.leave_unverified`）。今の設定を読めないと承認の要否を確かめられないので、項目を残すかの確かめ（`keep_queue`）は行わない。外せたか外せなかったかは、送出する誤りの文面に添えて報告する。外さないと、`ndf ci merge` は止まっても、承認を確かめていない項目を GitHub が本番ブランチへマージできるためである。
 
 版の本文を読めなかった場合も、照会を打ち直さない。照合はこの応答の値で行うので、確かめの照会から送信までの間に照会を挟まないことは変わらない。
 

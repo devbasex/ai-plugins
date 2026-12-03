@@ -29,7 +29,7 @@ class Wire:
         self.leave_error = leave_error or GitHubError("外せない（偽の失敗）")
         self.seen: list[str] = []
 
-    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         if "dequeuePullRequest" in query:
             self.seen.append("dequeue")
             if self.leave_fails:

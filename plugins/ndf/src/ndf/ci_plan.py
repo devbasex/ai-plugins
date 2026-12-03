@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Collection, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_queue
@@ -19,15 +20,19 @@ from ndf.adapters.github_rules import method_facts_of
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import land, route_decide
+from ndf.domains.release import land, merge_rejudge, route_decide
 
 
 class Rejudging(Protocol):
-    """マージの直前に読み直した設定で照らし直す関数（`ci_cli._Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
+    """マージの直前に読み直した設定で照らし直す関数（`merge_rejudge.Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
 
     held: Any
 
-    def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]: ...
+    def __call__(
+        self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()
+    ) -> Optional[MergeOutcome]: ...
+
+    def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]: ...
 
 
 # `metrics.gate` の値（`ndf ci merge` の承認待ち・先送りと `ndf ci ask` が共有する）
@@ -52,10 +57,8 @@ def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPa
     return merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, pair.base.oid, merger)
 
 
-def bound_void_detail(hub: GitHub, pull: Pull, bound: merge_approval.BoundNow, seen: list[github_mod.Authored]) -> Optional[str]:
-    """`bound` の承認した回答が今の有効な回答でなければ、停止理由の文面（再開の手順を添える）。有効なら None。"""
-    void = merge_approval.bound_void(seen, hub.viewer(), hub.trusts, bound)
-    return ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+# 回答が今も有効かの照らし合わせ（送信の直前の判定し直しと共有する規則なので、ドメインの `merge_rejudge` が持つ）
+bound_void_detail = merge_rejudge.bound_void_detail
 
 
 def bound_check(
@@ -139,8 +142,15 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if why is not None:
         return Plan(), _refused(pull, why)
     if method == merge_method.STRICT and not facts.present:
-        return Plan(tip, pull.base_ref, commit), None
+        return _fast_forward_plan(args, pull, commit, tip)
     return Plan(), None
+
+
+def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: str) -> tuple[Plan, Optional[dict]]:
+    """規則の無い `strict` の早送り。`--method` が設定の `merge.commit` と違えば `refused`（#5133）。"""
+    if args.method is not None and args.method != commit:
+        return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
+    return Plan(tip, pull.base_ref, commit), None
 
 
 def _queue_plan(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]:
@@ -181,12 +191,15 @@ def strict_fast_forward(
     early = github_merge.preflight(pull, pull.number, expect_head)
     if early is not None:
         return early
+    # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）。並べるのは同じ要求に収まる件数まで
+    extra = rejudge.before_verify(release_config.pair_room()) if rejudge.held.outside else ()
     try:
-        again = release_config.read_pair_of(hub, pull)
+        # 最終確認なので、今の設定の取得の誤り（`NOT_FOUND` を含む）を見落とさない
+        again = release_config.read_pair_of(hub, pull, extra, every_error=True)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
-    if again.base.oid != pair.base.oid or rejudge.held.bound is not None:
-        stop = rejudge(again.base.text)
+    if again.base.oid != pair.base.oid or rejudge.held.bound is not None or rejudge.held.outside:
+        stop = rejudge(again.base, again.versions)
         if stop is not None:
             return stop
     return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))

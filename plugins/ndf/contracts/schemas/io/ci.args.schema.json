@@ -73,11 +73,19 @@
         },
         "--branch": {
           "type": "string",
-          "description": "PR の head のブランチ（作業場所の HEAD を添える）。--branch か --pr は必須"
+          "description": "PR の head のブランチ（作業場所の HEAD を添える）。PR は --branch・--pr・--pr-head のどれかで指定する。--branch は --pr と組で渡せる（番号の PR がこのブランチのものかを確かめる）。--pr-head とは同時に使えない"
         },
         "--pr": {
           "type": "integer",
           "description": "PR の番号。--branch か --base を添えると、まず PR がその指定に合うかを確かめる。head のブランチ名かマージ先が指定と違う PR、フォークからの PR、マージされずに閉じた PR は refused で止まる。--branch と --base を両方省くと、この確かめを省く。確かめを通った後も、省いた後も、次に PR がマージ済みかを調べる。マージ済みの場合はマージ操作を省く。--verify-merged の指定がなければ ok を返す。指定があれば、承認した HEAD とマージ先に PR が合うかを確かめ、違えば refused を返す。作業場所が無いときは、--branch を省き、--pr と --repo を渡す"
+        },
+        "--pr-head": {
+          "type": "string",
+          "description": "PR の head のブランチ名（作業場所の HEAD は添えない）。フォークの同名ブランチの PR も候補に数え、同じリポジトリの開いた PR がちょうど 1 件のときだけ選ぶ。決められなければ `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す。--branch・--pr と同時に使えない"
+        },
+        "--match-head-commit": {
+          "type": "string",
+          "description": "PR の head がこの SHA（7〜40 桁の 16 進）で始まるときだけマージする。--pr か --pr-head と組で渡す"
         },
         "--base": {
           "type": "string",
@@ -93,7 +101,7 @@
         },
         "--reviewed": {
           "type": "string",
-          "description": "レビューを経た HEAD。作業場所の HEAD と違えばマージしない"
+          "description": "レビューを経たコミットの SHA。違えばマージしない。--branch を指定したときは作業場所の HEAD と比べる。開いている PR を --pr か --pr-head で選んだときは PR の HEAD と比べる。マージ済みの PR はこの確かめをせずに ok を返すので、承認時の HEAD とマージ先を確かめるには --verify-merged を使う"
         },
         "--production-gate": {
           "type": "string",
@@ -103,7 +111,7 @@
             "stale"
           ],
           "default": "stop",
-          "description": "自動反映の本番チャネルへ承認の証跡が無いとき: stop は承認待ち、defer はマージせずに ok、stale は approval_stale"
+          "description": "ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は approval_stale で止まる。承認の証跡を探さない PR（工程の外の PR、本番へ自動で届かないマージ先、設定を読めないマージ先）は、証跡が無いことを理由に止まらない。stale を指定すると、CD が扱う PR は、古い MVV の判定が残っていないかも確かめる"
         },
         "--approved-head": {
           "type": "string",

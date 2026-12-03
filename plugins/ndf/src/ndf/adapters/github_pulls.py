@@ -389,6 +389,20 @@ def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[st
     return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
 
 
+def partial_repository(exc: Any) -> Optional[dict[str, Any]]:
+    """誤り `exc`（`GitHubError`）と一緒に返った `repository` の値。無ければ None。"""
+    data = getattr(exc, "partial", None)
+    got = data.get("repository") if isinstance(data, dict) else None
+    return got if isinstance(got, dict) else None
+
+
+def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
+    """誤り `exc` の path がすべて、`repository` の下のエイリアス `aliases` のどれかを指すか（path が無い・`aliases` が空なら偽）。"""
+    wanted = set(aliases)
+    paths = getattr(exc, "paths", ())
+    return bool(paths) and bool(wanted) and all(p is not None and len(p) >= 2 and p[0] == "repository" and p[1] in wanted for p in paths)
+
+
 def read_aliased(
     read: Callable[[str], dict[str, Any]], selections: dict[str, str], batches: list[list[str]], keep_going: bool
 ) -> tuple[dict[str, Any], list[Unread]]:

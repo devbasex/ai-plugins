@@ -472,7 +472,7 @@ def test_answer_raises_when_the_copy_cannot_be_posted() -> None:
 
 # --- #4795 の Task 5: 提示に固定した値で回答を照らす ---------------------------------------------------------------
 
-from ndf import ci_cli  # noqa: E402
+from ndf.domains.release import merge_rejudge  # noqa: E402
 
 
 def _shown(presented: trail.Presented, material: str = MATERIAL) -> trail.Shown:
@@ -491,8 +491,8 @@ def _run(capsys, last_result, command: dict, by: str = "user") -> dict:
 
 
 def _ci_counts(hub: merge_hub.MergeHub, base: str = "main") -> Optional[merge_approval.MergeRow]:
-    """`ndf ci merge` が今の対象への承認と数える証跡（`ci_cli._approval`）。"""
-    return ci_cli._approval(hub, merge_approval.MergeTarget(hub.repo, 7, base, hub.pulls_of[7].head_sha))
+    """`ndf ci merge` が今の対象への承認と数える証跡（`merge_rejudge.approval`）。"""
+    return merge_rejudge.approval(hub, merge_approval.MergeTarget(hub.repo, 7, base, hub.pulls_of[7].head_sha))
 
 
 def _presentations(hub: merge_hub.MergeHub) -> list[release_approval.Presentation]:
