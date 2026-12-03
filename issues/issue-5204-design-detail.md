@@ -1,0 +1,649 @@
+# #5204 の詳細設計: 止まったレビューを、レーンの conductor とオーガナイザーが決めた内容で先へ進める
+
+設計文書 [issue-5204-design.md](./issue-5204-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。地図の表のパスはリポジトリの根から書き、ほかの表のパスは `plugins/ndf/src/ndf/` を起点に書く。
+
+この詳細設計では、設計文書が名前だけを決めた 3 つの点を、今のコードに合わせて次のように具体化する。どれも設計文書の不変条件と振る舞いを変えない。
+
+| 設計文書の記述 | 今のコードの事情 | この詳細設計での形 |
+| --- | --- | --- |
+| 欠けの `occurrence`（発生回。その欠けを開いたラウンドの番号） | 指摘の行は、スレッドを結び付けるための発生の値を、同じ名前の欄 `occurrence`（uuid の 12 字）にすでに持つ（`journal.OCCURRENCE`）。行の `round` は、根拠の記述の誤りを同じラウンドの区分で検出し直すたびに書き換わる（`FindingJournal._cite`） | 指摘の行に新しい欄 `opened_round`（整数）を足し、行を作るときと未解決へ戻すときだけ書く。結果の欠けの `occurrence` はこの値から出す。行の欄 `occurrence` は今のまま残す |
+| I8 の「判定待ちのラウンドの行」（`PENDING` で再開する） | 状態の `pending_review` は、相手役の出力を集め終えて判定を待つ記録で、`reviewing.py` が相手役の出力を持つ形として読む | 状態に新しいキー `decided_slot`（回すと決めた判断で足すラウンドの番号・延長の理由・区分）を置き、当てた判断と同じ 1 回の書き込みで書く。`rounds_decide.plan` はこのキーを判定待ちのラウンドと同じに扱い、`Start.PENDING` で同じ番号のラウンドを再開する。相手役はそのラウンドで新しく起動する |
+| 処理の流れの `DECIDED` の 5（ラウンドを回さずに終えたときのレビュー済み PR の証跡） | `reviewed_pr.read_by_all_this_run` は、今回の起動のラウンドが 0 件だと head を返さない。`reviewed_pr.py` は「設計の結果」の触るファイルに無い | 前回のラウンドから証跡を引き継ぐ読み方を `drive.py` の内部の関数として足し、`reviewed_pr.py` は変えない |
+
+## 地図
+
+パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
+
+```text
+plugins/ndf/
+├── src/ndf/
+│   ├── domains/crossreview/
+│   │   ├── decisions_decide.py *   判断の検査（純粋な関数）
+│   │   ├── decisions.py *          判断の記録の読み書きと `decide` の本体
+│   │   ├── journal.py              振り分け
+│   │   ├── finish_decide.py        終わり方の判定
+│   │   ├── rounds_decide.py        ラウンドの計画
+│   │   ├── drive.py                収束ループの駆動
+│   │   ├── fixer.py                修正担当への指示（見送りの区分）
+│   │   ├── report_decide.py        記録のコメントと結果の outputs
+│   │   ├── outputs.py              出力ファイル（変えない理由は「記録のコメントと結果の出力」）
+│   │   ├── cli.py                  `decide` の入口・`run` の引数の受け渡し
+│   │   └── cli_args.py             `decide` の引数・`--stop-on-hold` の削除
+│   ├── domains/records/mvv_decide.py   見送りの区分
+│   ├── core/route/launch_scripts.py    単位のレビューの起動
+│   └── progress/
+│       ├── plan_runs.py                変更要求の指示の文
+│       ├── units_invoke.py             単位の結果の gate_findings を集める
+│       ├── plan/__init__.py            `review_decision` のリクエスト
+│       ├── plan/cli.py                 `ndf lanes consult`
+│       └── gate/
+│           ├── asking.py               承認資料の欄「承認ゲートで見る指摘」
+│           └── checks.py               リリース承認ゲートの検査
+├── contracts/
+│   ├── limits/cross-review.decided-rounds.json *
+│   ├── limits/cross-review.harm-rounds.json *
+│   ├── data/review-criteria.json
+│   └── schemas/{io,internal}/...       引数・結果・MVV の記録の形
+└── docs/contracts/commands.md
+```
+
+依存の向き: `decisions.py` は `decisions_decide.py`・`finish_decide.py`・`store.py` を呼び、`drive.py` は `decisions.py`（読むだけ）と `decisions_decide.py` を呼ぶ。`decisions_decide.py` は `finish_decide.py` と `rounds_decide.py` の定数と型だけを読み、どちらからも呼ばれない向きの輪を作らない。`progress/plan/` は `domains/crossreview/` を読まない（計画の回答を判断へ翻訳するのはレーンの conductor の手順である）。`progress/gate/` と `progress/units_invoke.py` は、cross-review の結果 JSON の `outputs.gate_findings` を辞書として読むだけで、`domains/crossreview/` を import しない。型の関係は設計文書の「ドメインモデル」の集約の表を指し、ここでは描き直さない。
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py` | 新設 | 判断 1 件が選べるか、当てる判断と回すラウンドを決める | `finish_decide`・`rounds_decide`（定数と型） | `Decision`・`Gap`・`Budget`・`Checked`・`Picked`（型） | 新設: `choices`・`check`・`same`・`pick`・`defer_of`・`rotation` |
+| `plugins/ndf/src/ndf/domains/crossreview/decisions.py` | 新設 | 判断の記録ファイルの追記と読み出し、`decide` の本体 | `decisions_decide`・`finish_decide`・`rounds_decide`・`store`・`contracts.limits`・`records.jsonl` | モジュール | 新設: `path_of`・`read`・`current_gaps`・`budget_of`・`decide` |
+| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 番号の付いた指摘も修正担当へ渡し、判断を行へ当てる | `finish_decide`・`decisions_decide` | `FindingJournal` | 変更: `_blocking`・`_journal_row`・`_revive`・`apply_fix`・`restore_fixed`・`_sorts`・`findings`。新設: `apply_decision`・`add_harm`・`record_tests_skip` |
+| `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 判断で閉じられる欠けを、名前と発生回つきで返す | `records.mvv_decide` | `Finding`・`Review`・`Verdict` | 変更: `finish`・`_finish`・`_finding_gaps`・`_gap`・`_counts`・`as_findings`・`as_review`・`summary_of`。削除: `_held`・`_held_gaps` |
+| `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | 延長ラウンドを 3 種類に分けて数え、`DECIDED` の起動を決める | `finish_decide`・`criteria_decide` | `Start`・`Counts`・`RoundPlan` | 変更: `plan`・`next_slot`・`reserve_left`・`critical_like`・`no_reserve_detail`。新設: `used_by` |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 起動の始めに判断を当て、判断で足すラウンドを回す | `decisions`・`decisions_decide`・`rounds_decide` | `_Run`・`Outcome` | 変更: `_drive_rounds`・`_plan`・`_pending_record`・`_rounds_from`・`_round`・`_judged`・`_summary`。新設: `_decided`・`_carried_head` |
+| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当への指示の見送りの区分を新しい 5 つにする | `records.mvv_decide` | モジュール | 変更: 指示の文の組み立て（区分の並び） |
+| `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 番号・閉じた理由・決めた者を載せ、`outputs.gate_findings` を組む | `finish_decide`・`records.mvv_decide` | モジュール | 変更: `_finding_rows`・`_left_label`・`_count_summary`・`result_outputs`。新設: `gate_findings` |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `decide` の入口と、`run` の結果へ `gate_findings` を渡す | `decisions`・`report_decide` | モジュール | 新設: `cmd_decide`。変更: `_run_locked`・`HANDLERS` |
+| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | 変更 | `decide` の引数を足し、`--stop-on-hold` を消す | — | モジュール | 変更: `review_parser`・`_run_parser`。新設: `_decide_parser` |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 見送りの区分を 5 つにし、保留に数える区分を決め直す | — | モジュール | 変更: 定数 `DEFERS`・`_SETTLED_DEFERS`、`defer_holds` |
+| `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | 単位のレビューの起動から `--stop-on-hold` を外す | — | モジュール | 変更: 定数 `UNIT_REVIEW` |
+| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 変更要求を反映できないときの区分を `gate` にする | — | モジュール | 変更: 定数 `CHANGE_REQUEST` |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `_start_unit`（内側の `land`）・`_after_units`。新設: `_unit_gate_findings` |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `review_decision` のリクエストを開き、その回答に選択肢を許す | `progress.lane` | `Consult`（型） | 新設: `consult_request`。変更: `answerable_request` |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes consult` の入口 | `progress.plan` | モジュール | 新設: `_cmd_consult`・`_consult_parser`。変更: `parser`・`COMMANDS` |
+| `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
+| `plugins/ndf/src/ndf/progress/gate/asking.py` | 変更 | 承認資料に欄「承認ゲートで見る指摘」を足す | `progress.run` | モジュール | 変更: `material`・`mvv_lines`。新設: `sprint_gate_findings`・`valid_findings`・`gate_findings_lines` |
+
+## 振り分け（`journal.py`）
+
+満たす決定: 決定 1・決定 2・決定 5・決定 10、受け入れ条件 1・2・5・13
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_blocking` | `domains/crossreview/journal.py` | 変更 | `(row: dict[str, Any]) -> bool` | 番号の付いた指摘も、重さだけで修正担当へ渡すかを決める（番号の除外を外す） |
+| `_journal_row` | 同上 | 変更 | `(fid: str, round_no: int, text: str, by: Any, key: Optional[str] = None, section: Optional[str] = None) -> dict[str, Any]` | 新しい行に `opened_round = round_no` を書く |
+| `FindingJournal._revive` | 同上 | 変更 | `(self, known, new, section, round_no) -> None` | 未解決へ戻すときに `opened_round = round_no` に書き換え、判断の欄（`decision`・`decided_fix`）を外す |
+| `FindingJournal.apply_fix` | 同上 | 変更 | `(self, items, handed, round_no, *, mvv=None) -> list[dict[str, Any]]` | 番号の付いた指摘への修正担当の結果を、ほかの指摘と同じく終わり方に反映する。番号の付いた指摘の見送りは区分 `gate` に書き換える。実害の記録への結果は終わり方を変えない |
+| `FindingJournal.restore_fixed` | 同上 | 変更 | `(self, fids: Sequence[str]) -> None` | 番号の付いた指摘も、送り直せたら直したへ戻す |
+| `FindingJournal._sorts` | 同上 | 変更 | `(self, fid: str) -> bool` | `decided_fix` を持つ行と実害の記録を、線引き（`parked`）の対象から外す |
+| `FindingJournal.findings` | 同上 | 変更 | `(self) -> tuple[fin.Finding, ...]` | 行の `opened_round` と実害の印を `Finding` へ渡す |
+| `FindingJournal.apply_decision` | 同上 | 新設 | `(self, decision: decisions_decide.Decision) -> None` | 判断 1 件を行へ当てる（選択肢ごとの書き換えは下の判定表） |
+| `FindingJournal.add_harm` | 同上 | 新設 | `(self, source: Mapping[str, Any], reason: str, round_no: int) -> str` | 実害の記録の行 `harm-<番号>` を足し、名前を返す |
+| `FindingJournal.record_tests_skip` | 同上 | 新設 | `(self, decision: decisions_decide.Decision, commands: Sequence[str]) -> None` | テストを見送った行 `tests`（区分 `gate`）を足すか書き換える |
+
+- `FindingJournal.apply_decision`
+  - 事前条件: `decision` は `decisions_decide.pick` が選んだもので、行の `opened_round` が `decision.occurrence` と同じ
+  - 事後条件: 行の `decision` 欄に `{seq, choice, reason, by, at}` がある。`skip`・`gate` なら `outcome` が `deferred` で、`reason` が判断の理由、`defer` が `decisions_decide.defer_of` の値である
+  - 副作用: 無し（行を書き換えるだけ。状態ファイルへの書き込みは `drive._decided` が 1 回で行う）
+- `FindingJournal.add_harm`
+  - 事後条件: 行は `id`・`text`（元の指摘の本文）・`harm_of`（元の指摘の id）・`harm_reason`・`harm: True`・`key: None`・`by: "harm"`・`severity`（元の指摘の重さ。収束を妨げない重さなら `criteria_decide.at_least_blocking` の値）を持ち、未解決で始まる。`key` が None なので、相手役の出し直し（`_raised_again`）は指摘のキーでこの行に当たらない。`by` が NDF でないので、相手役の確かめ直しの対象（`recheck_rows`）に入り、全席が名指して「直った」と答えたときだけ `apply_resolved` が閉じる
+- `FindingJournal.record_tests_skip`
+  - 事後条件: 行 `tests` は `by: "tests"`・`outcome: deferred`・`defer: gate`・`text`（落ちたコマンドの並び）・`opened_round` を持つ。`by` が NDF でなく項目も無いので、MVV の記録では通常の指摘の保留（`mvv_decide._plain_hold`）として書かれる。後のラウンドでテストが通ったら、`drive._judged` がこの行を `fixed` にする
+
+### 処理の手順
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `apply_decision` | `fix` | `decided_fix: True` を書く。`parked` を外す。終わり方は未解決のまま |
+| `apply_decision` | `fix` かつ `harm` | 元の行を `fixed` 扱いにせず、`add_harm` で実害の記録を作る（同じ元の指摘の記録が既にあれば作らない）。元の行は `deferred`・区分 `decided`・理由「実害の記録 `harm-<番号>` で直す」で閉じる |
+| `apply_decision` | `skip`（番号の付いた指摘） | `deferred`・区分 `gate` |
+| `apply_decision` | `skip`（ほか） | `deferred`・区分 `decided` |
+| `apply_decision` | `gate` | `deferred`・区分 `gate` |
+| `apply_decision` | `round` | 終わり方を変えず、`decision` 欄だけを書く |
+| `apply_fix` | 行が NDF の作った指摘・実害の記録 | 終わり方を変えず、修正担当の理由（`fixer_reason`）だけを残す（実害の記録は、相手役の確かめ直しだけが閉じる） |
+| `apply_fix` | 行が番号の付いた指摘で見送り | `deferred`・区分 `gate`（修正担当の付けた区分によらない） |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `apply_decision` | 行が無い | 判断の後に状態ファイルが置き換わった | `rows.get` | 呼び出し元へ返す（`KeyError`） | `drive._decided` が `precondition`（3）で止まる | 何も書かない。`decide` を打ち直してから再実行できる |
+| `add_harm` | 番号の重なり | — | `_free_id` | 次の空いた番号を使う | 無し | 無し |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_blocking` | C1・C4 の番号の付いた major の指摘が真 | 番号の付いた minor は偽（重さだけで決まる） | — |
+| `apply_fix` | 番号の付いた指摘の `fixed` が反映され、見送りは区分 `gate` | 実害の記録への `fixed` は未解決のまま | — |
+| `apply_decision` | 選択肢ごとに上の判定表のとおり | `fix` に `harm` を足した 2 回目で、記録が 1 件のまま | 行が無いと `KeyError` |
+| `_revive` | 未解決へ戻すと `opened_round` が新しいラウンドになり、`decision` が消える | 根拠の記述の誤りを未解決のまま検出し直しても `opened_round` は変わらない（`_cite` の書き換えの経路） | — |
+| `_sorts` | `decided_fix` の行は線引きで残らない | — | — |
+
+## 終わり方の判定（`finish_decide.py`）
+
+満たす決定: 決定 1・決定 2・決定 10、受け入れ条件 1・6・8・12・16・18
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `finish` | `domains/crossreview/finish_decide.py` | 変更 | `(review: Review, handed: Sequence[Handed] = (), record_failed: Optional[Mapping[str, Any]] = None) -> Verdict` | `stop_on_hold` を除く。ほかは今のまま |
+| `_finish` | 同上 | 変更 | `(review: Review, handed: Sequence[Handed]) -> Verdict` | 判断で閉じた疑似の欠けを除き、`harm_unfixed` を先に判定し、停止の文から「人へ戻す」を消す |
+| `_finding_gaps` | 同上 | 変更 | `(findings, *, mvv_checked=True, unsent_citations=0, closed: Mapping[str, Mapping[str, Any]] = {}, occurrence: int = 0) -> list[dict[str, Any]]` | 番号の付いた指摘を除かず、区分 `needs_decision` の見送りを欠け `undecided_finding` にする。閉じた `citation_check`・`unsent_citations` は欠けにしない |
+| `_gap` | 同上 | 変更 | `(kind: str, name: str, reason: str, occurrence: int) -> dict[str, Any]` | 欠けに `occurrence` を足す |
+| `_counts` | 同上 | 変更 | `(findings: Sequence[Finding]) -> str` | 「人の承認を待つ」の数を消し、番号の付いた指摘もほかと同じ終わり方で数える |
+| `as_findings`・`as_review`・`summary_of` | 同上 | 変更 | 今のまま | `Finding` と `Review` に足した欄を読み書きする |
+
+`Finding` に `occurrence: int = 0`（行の `opened_round`。無い行は `round`）と `harm: bool = False` を足す。`Review` に `closed: Mapping[str, Mapping[str, Any]] = {}`（判断で閉じた疑似の欠けの名前 → 当てた判断の `choice`・`reason`・`by`）・`occurrence: int = 0`（疑似の欠けの発生回。最後のラウンドの番号）・`harm_exhausted: bool = False` を足す。`Verdict.gaps` の型は `tuple[dict[str, Any], ...]` に変える。定数 `GAP_HELD` を消し、`GAP_UNDECIDED = "undecided_finding"`・`GAP_HARM = "harm_unfixed"` を足す。
+
+### 処理の手順
+
+`_finish` は次の順に上から当てる（今の順に 1・4・5 を足し、`stop_on_hold` の分岐を消す）。
+
+| 順 | 条件 | 結果 |
+| --- | --- | --- |
+| 1 | `review.harm_exhausted` で、未解決の実害の記録がある | `incomplete`。欠けは実害の記録ごとの `harm_unfixed`。`decide` はこの欠けを受けない |
+| 2 | 予備延長枠の使い切り（`stop` が `incomplete`） | `incomplete`。欠け `no_extension_round`（名前 `rounds`・`occurrence` は最後のラウンドの番号）。文は「`ndf cross-review decide` で欠けごとに判断して打ち直す」 |
+| 3 | `INCOMPLETE_REVIEWERS` | 今のまま |
+| 4 | `TEST_FAILED` で、`closed` に `tests` が無い | `test_failed`。欠け `test_failed`（名前 `tests`） |
+| 5 | `TEST_FAILED` で、`closed` に `tests` がある | 4 を飛ばして 6 以降へ進む。`ok` に着けば、`warnings` と `decisions` にテストのコマンドと理由を載せ、テストを通ったとは書かない |
+| 6 | MVV に関わる欠けが残る | `mvv_unresolved`。文から「人へ戻す」を消す |
+| 7 | ほかの欠けが残る | `incomplete` |
+| 8 | 欠けが無い | 今のまま（`ok`） |
+
+- 根拠の記述の誤り（NDF の作った指摘）を `gate` で閉じた行は欠けにしないが、`warnings` に「根拠の行の確かめを通っていない: <指摘の id>」を載せる
+- `max_rounds` と `drive.CRITICAL_LEFT` の文も、`decide` で判断することと名指す名前を書く文に変える
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `finish` | 番号の付いた未解決の指摘が `unresolved_finding`（`occurrence` 付き）になり、`held_finding` を返さない | 判断の無い 2 件のうち 1 件だけ `closed` でも、残る 1 件が欠けに残る | 知らない終わり方は今のまま `invalid` |
+| `_finish` | `tests` を閉じ、ほかの欠けが無ければ `ok` で、`warnings` にコマンドと理由 | `tests` を閉じても未解決の指摘が残れば `incomplete` | 停止のどの文にも「人へ戻す」が無い |
+| `_finding_gaps` | 区分 `needs_decision` の見送りが `undecided_finding` | 区分 `gate`・`decided` の見送りは欠けにならない | — |
+
+## 判断の検査（`decisions_decide.py`。新設）
+
+満たす決定: 決定 1・決定 4・決定 5・決定 10、受け入れ条件 11・13・15・16、不変条件 I3・I4・I5
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `choices` | `domains/crossreview/decisions_decide.py` | 新設 | `(gap: Gap, budget: Budget) -> tuple[str, ...]` | 欠け 1 件で今選べる選択肢を、設計文書の組の表・critical の注・実害の規則で返す |
+| `check` | 同上 | 新設 | `(sent: Decision, gap: Optional[Gap], applied: Optional[Decision], latest: Optional[Decision], budget: Budget) -> Checked` | 送られた判断を、追記する・追記せずに成功で返す・断るのどれにするかを決める |
+| `same` | 同上 | 新設 | `(a: Decision, b: Decision) -> bool` | 選択肢・理由・決めた者・実害の確認がすべて同じか |
+| `pick` | 同上 | 新設 | `(rows: Sequence[Decision], gaps: Sequence[Gap], applied: Collection[tuple[str, int]]) -> Picked` | 欠けごとに、今の発生回への当てていない最新の判断を 1 件へ絞る |
+| `defer_of` | 同上 | 新設 | `(choice: str, redline: bool) -> str` | 判断で閉じた見送りの区分（`gate` か `decided`）を返す |
+| `rotation` | 同上 | 新設 | `(picked: Picked, open_after: Sequence[Gap]) -> Optional[str]` | 判断で足すラウンドを回すか、回すなら延長の理由（`harm` か `decided`）を返す |
+
+型は次のとおりで、どれも `NamedTuple` にする。
+
+| 型 | 欄 |
+| --- | --- |
+| `Decision` | `finding: str`・`occurrence: int`・`choice: str`・`reason: str`・`by: str`・`harm: bool`・`at: str`・`pool: str`・`seq: int`（記録ファイルの行の番号。1 から） |
+| `Gap` | `kind: str`（欠けの種類）・`name: str`・`occurrence: int`・`critical: bool`・`redline: bool`・`citation: bool`（根拠の行の誤り）・`harm_record: bool` |
+| `Budget` | `decided_left: int`（判断で足すラウンドの残り）・`harm_left: int`（実害を直すラウンドの残り） |
+| `Checked` | `action: str`（`append`・`same`・`invalid`・`precondition`）・`detail: str`・`choices: tuple[str, ...]`・`shown: Optional[Decision]`（`outputs.decision` か `outputs.applied` に返す判断） |
+| `Picked` | `decisions: tuple[Decision, ...]`（当てる判断）・`harm: tuple[Decision, ...]`（実害の記録を作る判断） |
+
+- `check`
+  - 事前条件: `gap` は `decisions.current_gaps` が返した今の欠け（名前の合うものが無ければ None）。`applied` はその指摘の名前と `sent.occurrence` の組に当てた判断（無ければ None）
+  - 事後条件: 設計文書の「判断の打ち直しと当てた後の判断」の表の 1 行と同じ結果になる。`action` が `invalid` のとき `choices` は空、`append` のとき今選べる選択肢を持つ
+
+### 処理の手順
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `choices` | 欠けの種類が `rounds` | `decided_left > 0` なら `("round",)`、0 なら `()` |
+| `choices` | 実害の記録 | `harm_left >= 2` なら `("fix",)`、2 未満なら `()`（`harm_unfixed` になる） |
+| `choices` | `tests` | 上限の内（`decided_left > 0`）なら `("fix", "skip", "round")`、上限に達したら `("skip",)` |
+| `choices` | 根拠の行の誤り | 上限の内なら `("fix", "round")`、上限に達したら `("gate",)` |
+| `choices` | ほかの指摘で critical | `decided_left >= 2` なら `("fix", "skip", "round")`、2 未満なら `("skip", "gate")` |
+| `choices` | ほかの指摘 | 上限の内なら `("fix", "skip", "round")`、上限に達したら `("skip", "gate")` |
+| `check` | `gap` が None で `applied` も None | `precondition` |
+| `check` | `applied` があり `same(sent, applied)` | `same`（`shown` は `applied`） |
+| `check` | `applied` があり、違いが `harm` を足しただけ | `append`（`choices` は `("fix",)`） |
+| `check` | `applied` があり、ほかに違う | `invalid`（`shown` は `applied`） |
+| `check` | `gap` があり `sent.occurrence != gap.occurrence` | `invalid`（`detail` に今の発生回） |
+| `check` | `latest` があり `same(sent, latest)` | `same`（`shown` は `latest`） |
+| `check` | `sent.harm` | `choice` が `fix` で `harm_left >= 2` なら `append`、ほかは `invalid` |
+| `check` | `sent.choice` が `choices(gap, budget)` に無い | `invalid` |
+| `check` | どれでもない | `append` |
+| `rotation` | `picked.harm` があるか、未解決の実害の記録が `open_after` にある | `"harm"` |
+| `rotation` | `fix` があるか、`rounds` 以外の閉じていない欠けへの `round` がある | `"decided"` |
+| `rotation` | `rounds` への `round` しか無い | None（当てた記録だけを残す） |
+
+- `choices` は、上限に達したラウンドの区分でも `rounds` を除くどの欠けの種類にも選択肢を 1 つ以上返す（I4）。critical の判定は `Gap.critical` だけで行い、予備延長枠の残りを見ない
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `CHOICES` | 定数 | `decisions_decide.py` | `("fix", "skip", "round", "gate")` |
+| `BY` | 定数 | 同上 | `("conductor", "organizer")` |
+| `ROUNDS_GAP`・`TESTS_GAP` | 定数 | 同上 | `"rounds"`・`"tests"`（`finish_decide` の欠けの名前を読む） |
+| `cross-review.decided-rounds` の `count` | 設定値 | `plugins/ndf/contracts/limits/cross-review.decided-rounds.json` | 2 |
+| `cross-review.harm-rounds` の `count` | 設定値 | `plugins/ndf/contracts/limits/cross-review.harm-rounds.json` | 4 |
+
+上限の 2 つの値は上限の設定だけが持ち、`decisions_decide.py` は値を持たない（`Budget` で受ける）。上限の設定ファイルは今の `cross-review.extension-rounds.json` と同じ形（`summary`・`count`・`read_by`）で、`read_by` に `ndf.domains.crossreview.decisions` と `ndf.domains.crossreview.drive` を書く。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `choices`・`check` | `finish_decide`・`rounds_decide`・`fixgate_decide` の判定 | 各ファイルの最上位の関数を `grep -nE "^def "` で一覧した | 使えない。選択肢を選ぶ判定は無い |
+| `pick` | `FindingJournal.pending`・`prior_decide` | 同上 | 使えない。判断の記録を指摘へ絞る関数は無い |
+| `rotation` | `rounds_decide.first_extend` | 本文を読んだ | 使えない。前回のラウンドの記録から理由を決めるもので、判断の並びを受けない |
+| `same`・`defer_of` | — | `grep -rn "def same\b\|defer" domains/crossreview/` | 同じ役割の関数は無い |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `choices` | 上限の内の通常の指摘に 3 つ、`tests` に 3 つ | critical で残り 2 は `fix` を含み、残り 1 は `("skip", "gate")`。上限に達した `tests` は `("skip",)`、`rounds` は空 | — |
+| `check` | 当てる前の判断は `append` | 当てた判断と同じ打ち直しは `same`。`harm` を足しただけは `append` | 古い発生回・違う判断は `invalid`。名前が無ければ `precondition` |
+| `pick` | 同じ組の判断が 2 件なら後の 1 件 | 古い発生回への判断は選ばない | — |
+| `rotation` | `fix` があれば `decided` | `rounds` への `round` だけなら None | — |
+
+## 判断の記録（`decisions.py`。新設）と `ndf cross-review decide` の入口
+
+満たす決定: 決定 3・決定 5、受け入れ条件 8・11・16、不変条件 I2・I3・I4
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `path_of` | `domains/crossreview/decisions.py` | 新設 | `(ref: store.StateRef) -> Path` | 判断の記録ファイルのパス（状態ファイルと同じディレクトリの `cross-review-pr<元の番号>-decisions.jsonl`）を返す |
+| `read` | 同上 | 新設 | `(ref: store.StateRef, warnings: list[str]) -> list[decisions_decide.Decision]` | 判断の記録を読み、壊れた行を注意へ足して除く |
+| `current_gaps` | 同上 | 新設 | `(state_dir: Path, data: Mapping[str, Any]) -> list[decisions_decide.Gap]` | 最後の結果の要約（`summary.json`）と状態から、今の判断を受ける欠けを組み直す |
+| `budget_of` | 同上 | 新設 | `(data: Mapping[str, Any], pool: str) -> decisions_decide.Budget` | 状態のラウンドと上限の設定から、区分 `pool` の残りを数える |
+| `decide` | 同上 | 新設 | `(held: store.Held, ref: store.StateRef, sent: decisions_decide.Decision) -> decisions_decide.Checked` | 状態を読んで判断を検査し、`append` なら 1 行足す |
+| `cmd_decide` | `domains/crossreview/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | 引数を `Decision` にし、状態のロックの中で `decisions.decide` を呼んで結果 JSON を出す |
+| `_decide_parser` | `domains/crossreview/cli_args.py` | 新設 | `(add: Callable[..., argparse.ArgumentParser]) -> None` | `decide` の引数（設計文書の入力の表）を定義する |
+| `_run_parser` | 同上 | 変更 | `(add, tool) -> None` | `--stop-on-hold` を消す |
+
+- `decide`
+  - 事前条件: 呼び手が `store.state_lock` を持つ（`run` と同じロック。`run` が動いている間は待ち、上限を過ぎれば `LockTimeout`）
+  - 事後条件: `append` のときだけ記録ファイルの末尾に 1 行あり、その `seq` は前の行数 + 1 である
+  - 副作用: 記録ファイルへの追記（`open(path, "a")`。行は `json.dumps` の 1 行）
+- `current_gaps` は `finish_decide.as_review` で要約を読み、`finish_decide.finish` で欠けを出し直す（`handed` は渡さない。足すべき内容の扱いの欠けは判断を受けないため）。指摘の欠けの `critical`・`redline`・`citation`・`harm_record` は、状態ファイルの指摘の行から読む
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cmd_decide` | 状態の保存先が無い | `run` を打っていない・保存先の誤り | `store.open_state` | 止める | `precondition`（3）。`outputs.choices` は空 | 何も書かない。保存先を直して再実行できる |
+| `cmd_decide` | ロックが取れない | `run` が動いている | `store.state_lock` の `LockTimeout` | 止める | `precondition`（3） | 何も書かない。`run` の後に再実行できる |
+| `decide` | 指摘の名前が状態に無い | 名前の誤り・別の PR | `check` の `precondition` | 止める | `precondition`（3） | 何も書かない |
+| `decide` | 選べない選択肢・古い発生回・当てた後の違う判断 | I3・I4 | `check` の `invalid` | 止める | `invalid`（2）。`outputs.choices`、当てた後なら `outputs.applied`、古い発生回なら `outputs.occurrence` | 追記しない。選び直して再実行できる |
+| `read` | 壊れた行 | 書き込みの途中で止まった | `jsonl.parse_lines` の数 | 既定値で続ける（その行を除く） | `warnings` に件数 | 次の `decide` は正しい行を足せる |
+| `current_gaps` | 要約が無い・読めない | 1 ラウンドも終えていない | `store.read_object` | 止める | `precondition`（3） | 何も書かない |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| `decide` と `run`（同じ PR） | 状態ファイル・判断の記録ファイル | どちらも `store.state_lock`（PR ごと）を取る | 同じ判断の打ち直しは `same` で追記しない |
+| `decide` どうし（同じ PR の別の指摘） | 判断の記録ファイル | 同上 | `seq` は錠の中で数えるので重ならない |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `cmd_decide` | `outputs.decision`・`outputs.choices`（失敗では `outputs.applied`・`outputs.occurrence`） | 結果 JSON | 理由の文は `run_log.redact` で秘密を伏せてから記録ファイルと結果へ書く |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `decide`（追記） | `records.jsonl.append_locked` | 本文を読んだ | 使えない。核の記録の種類（`internal.write_record`）の登録が要り、その形の定義は触るファイルに無い。錠は `store.state_lock` で足りる |
+| `read` | `records.jsonl.parse_lines` | 同上 | 使う |
+| `current_gaps` | `finish_decide.as_review`・`finish` | 同上 | 使う（欠けの組み方を 2 か所に持たない） |
+| `budget_of` | `rounds_decide.in_pool`・`contracts.limits.value` | 同上 | 使う（数え方は `rounds_decide.used_by`） |
+| `cmd_decide` | `cli._state_session`・`cli._ok`・`cli._stop` | 同上 | 使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `decide` | `append` で 1 行足し、`seq` が続く | 同じ判断の打ち直しで行数が変わらない | `invalid`・`precondition` で追記しない |
+| `current_gaps` | 止まった結果の欠けがどれも名前と発生回を持つ | `rounds` の欠けの発生回が最後のラウンドの番号 | 要約が無ければ `precondition` |
+| `cmd_decide` | 結果 JSON が `outputs.decision`・`outputs.choices` を持つ | — | ロックが取れなければ 3 |
+
+## ラウンドの計画（`rounds_decide.py`）
+
+満たす決定: 決定 4・決定 5、受け入れ条件 11・15・17、不変条件 I5・I8
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `plan` | `domains/crossreview/rounds_decide.py` | 変更 | `(rounds, pending, counts: Counts, reusable: bool, pool: str = "", decided: bool = False) -> RoundPlan` | `PENDING` の次・`FIRST` の前で、`decided` が真なら `Start.DECIDED` を返す |
+| `used_by` | 同上 | 新設 | `(rounds: Sequence[Mapping[str, Any]], reasons: Collection[str]) -> int` | 延長の理由が `reasons` の延長ラウンドの数 |
+| `next_slot` | 同上 | 変更 | `(plan_, done, number, extend) -> Optional[Slot]` | 延長の理由が `decided`・`harm` なら、その種類の上限だけで回せるかを決める。ほかは予備延長枠で数え、`decided`・`harm` の延長ラウンドを数えない |
+| `reserve_left` | 同上 | 変更 | `(plan_, done, slot) -> int` | 今のラウンドの種類（`decided`・`harm`・ほか）の枠の残りを返す |
+| `critical_like` | 同上 | 変更 | `(open_, handed) -> bool` | 実害の記録の行（`harm` が真）も critical と同じに扱う |
+| `no_reserve_detail` | 同上 | 変更 | `(plan_, pool) -> str` | 文から「人へ戻す」を消し、`decide` で欠けごとに判断することを書く |
+
+`Start` に `DECIDED = "decided"` を、延長の理由に `DECIDED_ROUND, HARM_ROUND = "decided", "harm"` を足す。`Counts` に `decided: int`・`harm: int`（上限の設定の値）を、`RoundPlan` に `decided: int`・`harm: int`・`decided_used: int`・`harm_used: int` を足す。`extension_used` は予備延長枠で数える延長ラウンドだけを数える。
+
+- `plan`
+  - 事前条件: `pending` は判定待ちのラウンドの記録か、状態の `decided_slot`（どちらも `kind` を持つ）
+  - 事後条件: `decided_slot` があれば `Start.PENDING` で、`decided` の値によらない（I8 の再開）
+
+### 処理の手順
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `next_slot` | `extend` が `decided` で `decided - decided_used(done) > 0` | 延長ラウンド・理由 `decided`・最後のラウンド |
+| `next_slot` | `extend` が `harm` で `harm - harm_used(done) > 0` | 延長ラウンド・理由 `harm`・最後のラウンド |
+| `next_slot` | `extend` が `decided`・`harm` で枠が残らない | None（呼び手は `decide` で先に断られているので、ここに来るのは実装の誤り。`ValueError`） |
+| `next_slot` | ほか | 今のまま（予備延長枠の数え方だけが変わる） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `plan` | 当てていない判断があれば `DECIDED` | `decided_slot` があれば `PENDING`。判断の記録が空なら今と同じ扱い（受け入れ条件 18） | — |
+| `next_slot` | 予備延長枠が 0 でも `decided` は回る（受け入れ条件 15） | `decided` を 2 回使うと 3 回目は回らない | 枠の無い `decided` は `ValueError` |
+| `reserve_left` | `decided` のラウンドは判断で足すラウンドの残りを返す | — | — |
+| `critical_like` | 実害の記録があれば真 | — | — |
+
+承認ゲートの変更要求の後のラウンドの区分の名前（受け入れ条件 17）は `progress/folding.py` が決め、この変更では触らない。今のテストを残す。
+
+## 収束ループの駆動（`drive.py`）
+
+満たす決定: 決定 3・決定 4・決定 5・決定 10、受け入れ条件 11・13・15・16、不変条件 I5・I8
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_drive_rounds` | `domains/crossreview/drive.py` | 変更 | `(run, launch, reader_for) -> Outcome` | `_plan` の後、`DECIDED` なら `_decided` へ進む |
+| `_plan` | 同上 | 変更 | `(run: _Run) -> rd.RoundPlan` | 上限の設定 2 つを `Counts` に、当てていない判断の有無を `decided` に渡す |
+| `_pending_record` | 同上 | 変更 | `(run: _Run) -> Optional[dict[str, Any]]` | 判定待ちのラウンドが無ければ `decided_slot` を返す |
+| `_decided` | 同上 | 新設 | `(run: _Run, launch: Launcher) -> Outcome` | 判断を当て、回すなら `decided_slot` と一緒に保存してから回し、回さないなら終わり方を決め直す |
+| `_carried_head` | 同上 | 新設 | `(run: _Run) -> Optional[str]` | ラウンドを回さずに終えるとき、前回の相手役の全員が読んだラウンドの head を、4 つの条件がそろうときだけ返す |
+| `_rounds_from` | 同上 | 変更 | `(run, launch) -> Outcome` | `decided_slot` から再開し、`decided`・`harm` のラウンドで critical か実害の記録を直した後は同じ理由で読み直すラウンドを続ける |
+| `_round` | 同上 | 変更 | `(run, slot, launch) -> Optional[str]` | ラウンドの記録を足すときに `decided_slot` も消す |
+| `_judged` | 同上 | 変更 | `(run, slot, record, prep, launch) -> Optional[str]` | テストが通ったら行 `tests` を直したにする。`pre_fix` の残りは `rd.reserve_left` の種類別の値を使う |
+| `_summary` | 同上 | 変更 | `(run, final, rounds, reused=False, carried: Optional[str] = None) -> Outcome` | `carried` があれば、それをレビュー済みの head として返す。`Review` に `closed`・`occurrence`・`harm_exhausted` を渡す |
+
+- `_decided`
+  - 事前条件: `run.plan.start` が `DECIDED`。状態のロックを持つ
+  - 事後条件: 当てた判断の組（指摘の名前・発生回・`seq`）が状態の `applied_decisions` にあり、回すなら `decided_slot` もある。2 つは 1 回の `_save` で書く（I8）。回さないなら `decided_slot` は無い
+  - 副作用: 状態ファイルの書き込み。回すときは相手役と修正担当の起動
+- `_carried_head` が見る条件は、設計文書の「処理の流れ」の `DECIDED` の 5 の表（リポジトリと PR・head・比較元・ラウンドの区分）と同じである
+
+### 処理の手順
+
+`_decided` は次の順に進む。
+
+1. `decisions.read` で判断を読み、`decisions.current_gaps` で今の欠けを組み、`decisions_decide.pick` で当てる判断を選ぶ
+2. 指摘の判断を `journal.apply_decision` で、`tests` の `skip` を `journal.record_tests_skip` で、疑似の欠け（`citation_check`・`unsent_citations`・`tests`・`rounds`）の判断を `run.data["closed_gaps"]` へ当てる。`harm` の判断は `journal.add_harm` で実害の記録を作る
+3. `decisions_decide.rotation` で回すかを決める
+4. 回すとき: `decided_slot`（次の番号・延長の理由・区分・`last: True`）を `run.data` に置き、`_save` を 1 回打ってから `_rounds_from` を呼ぶ
+5. 回さないとき: `_save` を 1 回打つ。予備延長枠の使い切りは、未解決の指摘か critical が残るときだけ `run.stop` に置く。`_carried_head` が head を返せば `_summary(run, 前回の終わり方, 0, carried=head)` を返す。返せなければ、延長の理由 `rerun` で延長ラウンドを 1 つ回して読み直す（予備延長枠から使う）
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `_rounds_from` の続き | `decided`・`harm` のラウンドで critical か実害の記録を直した | 次の `extend` を同じ理由にする |
+| `_rounds_from` の続き | `decided` のラウンドで critical でない修正 | 今のまま責了（`ending` が `signed_off`） |
+| `_summary` | `harm` の枠を使い切り、未解決の実害の記録がある | `Review.harm_exhausted` を真にする |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_decided` | 当てる行が無い | 判断の後に状態が変わった | `apply_decision` の `KeyError` | 止める（`DriveStopped("precondition")`） | `precondition`（3） | 何も書かない。`decide` を打ち直してから再実行できる |
+| `_decided` | 書いた直後に止まった | プロセスの終了 | 次の起動の `_plan` | 再開（`decided_slot` で `PENDING`） | 無し | 同じ番号のラウンドを回し、判断で足すラウンドの数は 1 のまま |
+| `_carried_head` | 条件がそろわない | 判断の後のコミット・ベースの移動 | 4 つの条件の比較 | 延長ラウンドを 1 つ回す | 無し | 予備延長枠が残らなければ `no_extension_round` |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| `run` と `decide` | 状態ファイル・判断の記録ファイル | `store.state_lock` | 当てた組は `applied_decisions` にあるので、打ち直しで二重に当てない。`decided_slot` は I8 のとおり再開する |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_decided` | `_rounds_from`・`_save`・`_summary` | 本文を読んだ | 使う（回す部分は今のループに任せる） |
+| `_decided`（判定待ちの記録） | `store.PENDING_REVIEW` と `reviewing.pending` | 同上 | 使えない。相手役の出力を持つ記録で、回す前には書けない。`decided_slot` を足す |
+| `_carried_head` | `reviewed_pr.read_by_all_this_run` | 同上 | 使えない。今回の起動のラウンドが 0 件だと None を返す。状態の最後のラウンドの記録（`scope_decide.reusable_record` が読む欄）を読む |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_decided` | `fix` を記録して打ち直すと、`decided` のラウンドで修正担当へ渡り `fixed` で閉じる（受け入れ条件 13） | 2 件のうち 1 件だけ `skip` なら相手役を起動せず、1 件が欠けに残る（受け入れ条件 16）。`rounds` への `round` だけなら回さない | 書いた直後に止めて打ち直すと `PENDING` で同じ番号を再開し、数は 1 のまま（I8） |
+| `_carried_head` | 4 つがそろえば前回の head を返す | head が変われば None | — |
+| `_rounds_from` | 実害の記録を直した major のラウンドの後に `harm` の読み直すラウンドが回る | — | — |
+
+## 記録のコメントと結果の出力（`report_decide.py`・`outputs.py`）
+
+満たす決定: 決定 1・決定 9・決定 10、受け入れ条件 3・4・14、不変条件 I7
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `gate_findings` | `domains/crossreview/report_decide.py` | 新設 | `(rows: Sequence[Mapping[str, Any]], repo: Optional[str], pr: int, head: Optional[str]) -> list[dict[str, Any]]` | 承認ゲートで見る指摘（番号の付いた指摘・区分 `gate` の見送り・行 `tests`・実害の記録）を、設計文書の `outputs.gate_findings` の形で返す |
+| `result_outputs` | 同上 | 変更 | `(signed_off, tests, gate: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]` | `outputs.gate_findings` を載せる（空でも空の並びを置く） |
+| `_finding_rows` | 同上 | 変更 | `(findings, repo=None) -> list[str]` | 番号の列を全行に載せ、判断で閉じた行に決めた者・理由・日時を載せる |
+| `_left_label` | 同上 | 変更 | `(f, repo) -> str` | 定数 `REDLINE_LABEL`（「人の承認を待つ」）を消し、番号の付いた指摘もほかと同じ終わり方で書く |
+| `_count_summary` | 同上 | 変更 | `(findings) -> str` | 承認ゲートで見る指摘の件数を足す |
+| `_run_locked` | `domains/crossreview/cli.py` | 変更 | `(args, cfg, state_repo, session) -> int` | `fin.finish` から `stop_on_hold` を外し、`report_decide.gate_findings` の結果を `result_outputs` へ渡す。head は `got.reviewed_head`（無ければ起動の HEAD） |
+
+`gate_findings` は区分 `needs_decision` の見送りを載せない。`kind` は `redline`（番号の付いた指摘。終わり方によらず）・`gate`（区分 `gate` の見送り）・`tests`（行 `tests`）・`harm`（実害の記録）の順に決め、1 つの行は 1 つの `kind` だけで載せる。`text` は `run_log.redact` で伏せた後の値にする。
+
+`outputs.py` は出力ファイル（`--reviewed-out`・`--reviewed-pr-out`）の書き込みだけを持つので、`gate_findings` の追加では変えない。設計文書の「設計の結果」の触るファイルには載っているが、結果 JSON の `outputs` を組むのは `report_decide.result_outputs` である。
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `gate_findings` | 番号の付いた指摘の `skip` が `kind: redline` で番号と本文つき（決定 1） | `needs_decision` の見送りは載らない。番号の付いた直した指摘も載る | — |
+| `_finding_rows` | 判断で閉じた行に決めた者・理由・日時（I7） | — | 番号の列を落とすと落ちる |
+
+## 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`・`plan_runs.py`）
+
+満たす決定: 決定 2、受け入れ条件 5・6
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `defer_holds` | `domains/records/mvv_decide.py` | 変更 | `(defer: Any) -> bool` | 保留にしない区分を `filed`・`not_applicable`・`decided` にする（`needs_decision`・`gate`・無い・知らない値は保留） |
+| 修正担当の指示の組み立て | `domains/crossreview/fixer.py` | 変更 | 今のまま | 結果の形の `defer` の並びを `needs_decision|gate|filed|not_applicable` にする（`decided` は判断だけが書く） |
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `DEFER_NEEDS_DECISION`・`DEFER_GATE`・`DEFER_DECIDED` | 定数 | `domains/records/mvv_decide.py` | `"needs_decision"`・`"gate"`・`"decided"`（`DEFER_NEEDS_USER` を消す） |
+| `DEFERS` | 定数 | 同上 | 5 つの区分 |
+| `_SETTLED_DEFERS` | 定数 | 同上 | `filed`・`not_applicable`・`decided` |
+| `defer` の文 | データ | `plugins/ndf/contracts/data/review-criteria.json` | 5 つの区分の意味。`needs_decision` は「呼び出した AI の判断が要る」、`gate` は「承認ゲートで人が見るものに当たる」 |
+| `CHANGE_REQUEST` | 定数 | `progress/plan_runs.py` | 反映できないときは区分 `gate` の見送りにする文 |
+| `defer` の値の並び | スキーマ | `plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | 5 つの区分 |
+
+`needs_user` の古い記録は知らない値として保留のまま残る（`defer_holds` が真を返す）。
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `defer_holds` | `gate`・`needs_decision` は真、`decided` は偽 | `needs_user`・None は真 | — |
+
+## 単位のレビューの起動と単位の結果（`launch_scripts.py`・`units_invoke.py`）
+
+満たす決定: 決定 9・決定 10、受け入れ条件 3
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `UNIT_REVIEW` | `core/route/launch_scripts.py` | 変更 | 定数 | `--stop-on-hold` を消す。`--repo`・`--pr`・`--reviewed-pr-out` は今のまま |
+| `_unit_gate_findings` | `progress/units_invoke.py` | 新設 | `(report: Mapping[str, Any], landed_head: str, landed: bool) -> list[dict[str, Any]]` | 単位の実装のプランの結果の `outputs.gate_findings` に、取り込んだ head と取り込んだかを足して返す |
+| `_start_unit` の内側の `land` | 同上 | 変更 | 今のまま | プランの結果と、マージの前に書く単位の HEAD（`units_flow.STOPPED_HEAD_FILE` と同じ値）から `_unit_gate_findings` を作り、単位の項目に `gate_findings` として載せる。止まった単位は `landed: False` で載せる |
+| `_after_units` | 同上 | 変更 | 今のまま | 単位の項目の `gate_findings` をつなぎ、工程の結果の `outputs.gate_findings` に載せる |
+
+プランの結果の `outputs` は、ステップの結果の `outputs` を後のステップの値が勝つ形で重ねたものである（`core/plan/runner.py` の `recorded_outputs`）。cross-review は判断を当てた行を含むジャーナルの全体から `gate_findings` を組むので、最後のレビューの値で足りる。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_unit_gate_findings` | `outputs.gate_findings` が無いか並びでない | 前の版のプランの結果・レビューの前に止まった | 形の確かめ | 既定値で続ける（空の並び） | 無し | 無し |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_unit_gate_findings` | `core/plan/runner.recorded_outputs`・`units_flow.unit_item` | 本文を読んだ | 使う（読むのはプランの結果の `outputs` だけ） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `UNIT_REVIEW` | 起動が `--pr` と `--reviewed-pr-out` を持ち、`--stop-on-hold` を持たない（`tests/route/test_templates.py` の今のテストを直す） | — | — |
+| `_unit_gate_findings` | 項目に `landed_head` と `landed` が付く | 空の並び | 形の違う値は空 |
+
+## 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`）
+
+満たす決定: 決定 6・決定 7・決定 8、受け入れ条件 9・10・19、不変条件 I6
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `consult_request` | `progress/plan/__init__.py` | 新設 | `(conn: sa.Connection, sprint_id: str, consult: Consult) -> tuple[str, bool]` | 断る条件を確かめ、種類 `review_decision` のリクエストを開くか、同じ組の開いたリクエストを使い直す |
+| `answerable_request` | 同上 | 変更 | `(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request` | 種類 `review_decision` への `--by organizer` は、本文の `choices` のどれかを受ける。ほかの種類は今のまま |
+| `_cmd_consult` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]` | 引数を `Consult` にして `consult_request` を呼び、`outputs.request` を返す |
+| `_consult_parser` | 同上 | 新設 | `(sub: Any) -> None` | `consult` の引数（設計文書の `consult` の入力の表）を定義する |
+| `parser`・`COMMANDS` | 同上 | 変更 | 今のまま | `consult` を登録する |
+
+`Consult` は `dataclass(frozen=True)` で、`pr: int`・`round_pool: str`・`finding: str`・`occurrence: int`・`question: str`・`choices: tuple[str, ...]` を持つ。リクエストの本文は `kind: "review_decision"`・`lane`・`sprint_state`（スプリントの ID。`answered_row` が回答を載せる作業を引く）と `Consult` の欄である。
+
+- `consult_request`
+  - 事後条件: 開いたときは計画に `request_opened` が 1 件ある。使い直したときは何も書かない
+  - 副作用: 計画のステートマシンへの書き込み（`open_request`）
+
+### 処理の手順
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `consult_request` | `lane.sprint_row` が None | `Refused`（レーンの作業が無い） |
+| `consult_request` | 行の状態が `running` でない | `Refused`（行が動いていない。状態の名前を添える） |
+| `consult_request` | 計画の状態が `running` でない | `Refused`（計画が止まっている） |
+| `consult_request` | 同じ PR・区分・指摘・発生回の開いたリクエストがある | そのキーを返す（新しく開かない） |
+| `answerable_request` | 種類 `review_decision`・`--by organizer`・`result` が `choices` にある | 受ける |
+| `answerable_request` | 種類 `review_decision`・`--by organizer`・`result` が `choices` に無い | `Refused` |
+| `answerable_request` | ほかの種類・`--by organizer` | 今のまま（`returned` だけ） |
+
+`review_decision` は、レーンを持ち越すリクエストの並び（`progress/plan/run.py` の `ASKING_KINDS`）にも、利用者へ問う質問の種類にも入れない。オーガナイザーの手順書が、この種類を利用者へ中継せずに回答すると書く。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `consult_request` | 断る条件に当たる | 並列開発計画の外・行か計画が止まっている | 上の判定表 | 止める（`model.Refused`） | `Refused`（4）。レーンの conductor は決められないときの選択を記録する（決定 8） | 計画へ書かない |
+| `answerable_request` | 選択肢の外の回答 | オーガナイザーの打ち間違い | 上の判定表 | 止める | `Refused`（4） | 記録しない。選び直して再実行できる |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `consult_request` | `ask_request`・`open_request`・`lane.sprint_row`・`record_decided` | 本文を読んだ | `open_request` と `lane.sprint_row` を使う。`ask_request` はラッパーの名前でレーンを引く形で、スプリントの ID を受けないので使えない |
+| `_cmd_consult` | `_cmd_decided` | 同上 | 同じ形（スプリントの ID を位置引数で受ける）に揃える |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `consult_request` | 行と計画が `running` なら開く | 同じ組なら使い直す。発生回が違えば別に開く | 断る条件の表のそれぞれで `Refused`、計画へ書かない（決定 8） |
+| `answerable_request` | `review_decision` へ選択肢と理由を記録でき、回答がレーンの作業へ返る（受け入れ条件 10） | — | 承認ゲートの質問（`lane_question`）への `--by organizer` は `returned` 以外を断る（受け入れ条件 19） |
+
+## 承認ゲートを省くかの検査（`progress/gate/checks.py`）
+
+満たす決定: 決定 10、受け入れ条件 3
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 有効な種類 `tests`・`harm` の項目を、省かない理由の文として持つ |
+| `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、件数とテストの名前・見送った理由を含む文を返す |
+| `CHECKS_BY_GATE` | 同上 | 変更 | 定数 | `release` にだけ `check_gate_findings` を足す |
+
+`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこで、有効な項目は工程の側で数えて入力に載せる。
+
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings`（`asking.sprint_gate_findings` と `asking.valid_findings` で有効とした種類 `tests`・`harm` の項目を、テストの名前と見送った理由の文にした並び）を足す。今の `NO_SKIP` と同じ経路である
+2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
+
+（未確認: この 2 つのファイルは設計文書の「設計の結果」の触るファイルに無い。設計の決定 10 を実装するには、どちらかの形で触る必要がある。）
+
+今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載り、#4105 でリリース承認ゲートを省けるようにしたときに、省く判定を止める働きをする。
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `check_gate_findings` | 有効な `tests` が 1 件あれば、MVV 判定が従うでも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（古い判定は工程の側で除いてある） | — |
+
+## 承認資料（`progress/gate/asking.py`）
+
+満たす決定: 決定 9、受け入れ条件 3
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `sprint_gate_findings` | `progress/gate/asking.py` | 新設 | `(v: run.View) -> list[dict[str, Any]]` | スプリントのすべての工程の済んだステップの結果から `outputs.gate_findings` を集める |
+| `valid_findings` | 同上 | 新設 | `(items: Sequence[Mapping[str, Any]], q: Question) -> tuple[list[dict[str, Any]], int]` | 決定 9 の表で有効な項目と、古い判定の件数を返す |
+| `gate_findings_lines` | 同上 | 新設 | `(v: run.View, q: Question, *, private: bool = True) -> list[str]` | 欄「承認ゲートで見る指摘」の行を組む |
+| `material` | 同上 | 変更 | `(v, q, *, private=True) -> str` | 「MVV 判定」の欄の後に新しい欄を置く（設計承認ゲートとリリース承認ゲートの両方） |
+| `mvv_lines` | 同上 | 変更 | `(out, gate, pr, head, *, private=True, shown: Collection[tuple[int, str]] = ()) -> list[str]` | 新しい欄に本文を載せた指摘（PR と id の組）は、保留の欄で件数と参照だけにする |
+
+### 処理の手順
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `valid_findings` | 項目の PR が質問の PR で、`head` が `q.target.head` と同じ | 有効 |
+| `valid_findings` | 項目が単位の PR で、`landed` が真で、`head` が `landed_head` と同じ | 有効 |
+| `valid_findings` | ほか（同じ PR の差し替えの前・取り込まれずに止まった単位） | 古い判定に数える |
+| `gate_findings_lines` | `private` が偽 | 件数と全文の参照先だけを載せ、本文と理由を載せない |
+| `gate_findings_lines` | 有効な項目が無い | 「- （無し）」 |
+
+同じ PR の中で同じ id の項目が複数の工程の結果にあれば、後の工程の項目だけを残す。
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `gate_findings_lines` | 取り込まれた単位の PR の項目が、リリース承認ゲートの資料に番号・操作・理由つきで並ぶ | 差し替えの前の項目と、取り込まれずに止まった単位の項目は「古い判定」の件数に入る | `private` が偽なら理由の文が載らない |
+| `mvv_lines` | 新しい欄と同じ指摘は、保留の欄で件数と参照だけになる（本文は 1 回だけ出る） | — | — |
+
+## 手順書と確定仕様
+
+満たす決定: 決定 6・決定 8、受け入れ条件 7
+
+関数を持たない。変えるファイルと書くことは次のとおりで、どれも人へ戻す手順を消す。
+
+| ファイル | 書くこと |
+| --- | --- |
+| `plugins/ndf/skills/cross-review/SKILL.md`・`docs/01-state-and-review.md`・`docs/02-fix-and-rotation.md`・`docs/03-rounds-and-tests.md` | 止まったときに欠けの名前と発生回で `ndf cross-review decide` を打つ手順、決められないときの選択の規則、延長ラウンドの 3 種類 |
+| `plugins/ndf/skills/development-workflow/references/parallel.md`・`asking.md` | レーンの conductor の `ndf lanes consult`、断られたときの記録、オーガナイザーが `review_decision` を利用者へ中継せずに `ndf lanes answer --by organizer` で答えること |
+| `plugins/ndf/skills/development-workflow/references/project-mvv.md`・`approval-request.md` | 見送りの区分 5 つ、承認資料の欄「承認ゲートで見る指摘」 |
+| `plugins/ndf/docs/contracts/commands.md` と `contracts/schemas/io/` の 4 つ | `decide` と `consult` の引数・結果、`run` の `--stop-on-hold` の削除、欠けの `occurrence`、`outputs.gate_findings` |
+| `docs/specifications/` の 11 本と用語集の 4 つ | 設計文書の「用語」の表と、各確定仕様の人へ戻す記述の書き換え |
