@@ -53,6 +53,7 @@ from ndf.domains.release import (
     approval_decide,
     assemble,
     cleanup,
+    cli_args,
     dispatch,
     forms_decide,
     gather,
@@ -137,7 +138,9 @@ def _hub(args: argparse.Namespace, remote: str | None = None) -> GitHub:
 
 
 def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
-    return assemble.Target(args.channel, args.level, args.base, args.production, remote, args.plugin, tuple(args.units), args.target_pr)
+    return assemble.Target(
+        args.channel, args.level, args.base, args.production, remote, args.plugin, tuple(args.units), args.target_pr, prs=tuple(args.prs)
+    )
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
@@ -149,13 +152,23 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
     target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
     try:
         return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
+    except (
+        assemble.HeadsMoved
+    ) as exc:  # スプリントの PR の HEAD が動いた。PR は作っていない。耐久ワークフローが `returned` を書く（#5119 の I2）
+        return result.stopped(TOOL, "precondition", str(exc), outputs={"moved": exc.moved})
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
         return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
 
 
 def assembled(built: assemble.Built) -> dict:
     """組み立ての結果。URL は要約に載せる（`outputs` はコントラクトの閉じた語彙で、`url` を持たない）。"""
-    outputs = {"pr": built.pr, "branch": built.branch, "product_version": built.version}
+    outputs = {
+        "pr": built.pr,
+        "branch": built.branch,
+        "product_version": built.version,
+        "bumped": built.bumped,
+        "bundled": list(built.bundled),
+    }
     return result.result(
         TOOL, result.OK, f"{built.branch} の PR #{built.pr} を作った: {built.url}", materials_decide.items(built.facts), outputs=outputs
     )
@@ -727,25 +740,6 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば origin")
 
 
-def _branches(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--base", required=True, help="ベースブランチ（設定 project.json の branch_strategy.branches.base）")
-    p.add_argument("--production", required=True, help="本番ブランチ（設定 project.json の branch_strategy.branches.production）")
-
-
-def _target_args(p: argparse.ArgumentParser) -> None:
-    _branches(p)
-    p.add_argument("--channel", choices=version_decide.CHANNELS, required=True)
-    p.add_argument("--level", choices=version_decide.LEVELS, default="patch")
-    p.add_argument("--plugin", help="ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）")
-    p.add_argument("--units", nargs="+", default=(), help="集めるスプリントブランチ（release_branch の設定で必須）")
-    p.add_argument(
-        "--pr",
-        dest="target_pr",
-        type=int,
-        help="既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）",
-    )
-
-
 def _pr(p: argparse.ArgumentParser) -> None:
     p.add_argument("--pr", type=int, required=True)
 
@@ -895,8 +889,8 @@ def _branch_arg(p: argparse.ArgumentParser) -> None:
 
 # サブコマンドのハンドラー → 引数を足す関数（並びは足す順。どのサブコマンドにも先に `_common` を足す）
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
-    cmd_assemble: (_target_args,),
-    cmd_materials: (_target_args, _materials_out),
+    cmd_assemble: (cli_args.target_args,),
+    cmd_materials: (cli_args.target_args, _materials_out),
     cmd_present: (_pr, _material, _reask),
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),

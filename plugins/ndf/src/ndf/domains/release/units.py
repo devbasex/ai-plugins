@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf.adapters import git as git_mod
 from ndf.domains.release import included_decide
@@ -44,11 +44,11 @@ def _resolved_by_rerere(repo_git: git_mod.Git, subject: str) -> bool:
     return repo_git.attempt("commit", "--quiet", "--no-edit", "-m", subject).returncode == 0
 
 
-def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str) -> None:
-    """HEAD へ単位 `unit`（固定した SHA `sha`）を `--no-ff` でマージする。既に入っていれば飛ばし、衝突が残れば取り消して `UnitsError`。"""
+def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str, subject: str) -> None:
+    """HEAD へ単位 `unit`（固定した SHA `sha`）を件名 `subject` で `--no-ff` でマージする。既に入っていれば飛ばし、衝突が残れば取り消して
+    `UnitsError`（文言の `branch` は組むブランチの名前）。"""
     if repo_git.is_ancestor(sha, "HEAD"):
         return
-    subject = merge_subject(unit, branch)
     merged = repo_git.attempt(
         "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true", "merge", "--no-ff", "--no-edit", "-m", subject,
         git_mod.END_OF_OPTIONS, sha,
@@ -59,10 +59,11 @@ def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str) -> None
 
 
 class Pins(NamedTuple):
-    """組む元の SHA: 本番ブランチ（`production`）と、選んだスプリントごと（`units`。選んだ順）。"""
+    """組む元の SHA: 本番ブランチ（`production`）と、入れる単位ごと（`units`。入れる順）の名前・SHA・マージの件名。
+    件名が None ならリリースの単位の件名（`merge_subject`）で入れる。"""
 
     production: str
-    units: tuple[tuple[str, str], ...]
+    units: tuple[tuple[str, str, Optional[str]], ...]
 
 
 def pin(repo_git: git_mod.Git, remote: str, production: str, units: Sequence[str]) -> Pins:
@@ -73,7 +74,7 @@ def pin(repo_git: git_mod.Git, remote: str, production: str, units: Sequence[str
         done = repo_git.fetch_branch(remote, name)
         if done.returncode != 0:
             raise UnitsError(f"{remote} の {name} を取得できない: {done.stderr.strip()}")
-    return Pins(repo_git.rev_parse(f"{remote}/{production}"), tuple((u, repo_git.rev_parse(f"{remote}/{u}")) for u in units))
+    return Pins(repo_git.rev_parse(f"{remote}/{production}"), tuple((u, repo_git.rev_parse(f"{remote}/{u}"), None) for u in units))
 
 
 def build(repo_git: git_mod.Git, pins: Pins, branch: str) -> str:
@@ -81,8 +82,8 @@ def build(repo_git: git_mod.Git, pins: Pins, branch: str) -> str:
     done = repo_git.checkout_detached(pins.production)
     if done.returncode != 0:
         raise UnitsError(f"{pins.production} から {branch} を切れない: {done.stderr.strip()}")
-    for unit, sha in pins.units:
-        _merge_unit(repo_git, unit, sha, branch)
+    for unit, sha, subject in pins.units:
+        _merge_unit(repo_git, unit, sha, branch, subject if subject is not None else merge_subject(unit, branch))
     return repo_git.rev_parse("HEAD")
 
 

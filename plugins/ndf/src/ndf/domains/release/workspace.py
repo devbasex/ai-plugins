@@ -1,0 +1,126 @@
+"""版上げを組む一時の作業場所（git worktree）と、その上のリリースブランチ（`assemble` が使う）。
+
+一時の作業場所は成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（`workspace`）。
+打った作業場所（利用者の作業場所）は読みも書きもしない。
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from ndf.adapters import git as git_mod
+
+
+class AssembleError(Exception):
+    """組み立ての前提が無い（ブランチが既にある・名前の単位が上げる対象に無い・引数が足りない）。"""
+
+
+# 版上げを組む一時の作業場所の名前の頭
+WORK_PREFIX = "ndf-release-assemble-"
+
+
+@dataclass
+class Work:
+    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。"""
+
+    path: Path
+    git: git_mod.Git
+    made: Optional[str] = None
+    added: bool = False
+
+
+@contextmanager
+def workspace(repo_git: git_mod.Git, commit: str) -> Iterator[Work]:
+    """`commit` を detached HEAD で取り出した、今回の組み立て専用の作業場所（PR 4854 の r4-2・r4-5）。
+
+    抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
+    要らない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
+    書いたキャッシュや生成物は次の実行に残らない。片付けは今回のものだけに限り、外せなかったものは消さずに標準エラーへ
+    パスと理由を出す（`_clean_up`）。元の例外は隠さない。
+
+    `worktree add` はサブモジュールを展開しない。`commit` が `.gitmodules` を持つときだけ、打った作業場所で初期化済みの
+    サブモジュール（共有の設定に URL があるもの）を、`commit` が固定したコミットで取り出す（`--init` を付けないので、初期化して
+    いないサブモジュールは取り出さない）。版上げの手順がサブモジュールのツールを使う利用先でも、打った作業場所と同じ
+    ツールで動く（PR 4854 の r5-7）。"""
+    parent = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
+    path = parent / "work"
+    work = Work(path, git_mod.Git(path))
+    try:
+        added = repo_git.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
+        if added.returncode != 0:
+            raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
+        work.added = True
+        if (path / ".gitmodules").is_file():
+            subs = work.git.attempt("submodule", "update", "--quiet", "--recursive")
+            if subs.returncode != 0:
+                raise AssembleError(f"組み立ての一時の作業場所にサブモジュールを取り出せない: {git_mod.mask_urls(subs.stderr.strip())}")
+        yield work
+    finally:
+        for line in _clean_up(repo_git, work, parent):
+            print(line, file=sys.stderr)
+
+
+def _clean_up(repo_git: git_mod.Git, work: Work, parent: Path) -> list[str]:
+    """一時の作業場所と今回作ったリリースブランチを片付け、片付けられずに残したものとその理由を返す（空なら残りは無い）。
+
+    - 作業場所は `worktree remove` でそのパスだけを外す。外せなければディレクトリも登録も残す。`worktree prune` は打たない
+      （パスを選べず、利用者のほかの作業場所の登録まで消しうる。PR 4854 の t4731591592）
+    - ブランチは作業場所を外した後に消す。外す前に読んだ今回の値と比べ（`update-ref -d <参照> <値>`）、値が動いた・別の
+      作業場所が取り出した・作業場所を外せなかったときは残す（PR 4854 の t4731591300・t4731591599）"""
+    ref = f"refs/heads/{work.made}" if work.made is not None else None
+    oid = _branch_value(repo_git, ref) if ref is not None else None
+    if work.added:
+        removed = repo_git.attempt("worktree", "remove", "--force", "--", str(work.path))
+        if removed.returncode != 0:
+            why = git_mod.mask_urls(removed.stderr.strip())
+            left = [f"組み立ての一時の作業場所 {work.path} を外せないので残した（{why}）。`git worktree remove --force {work.path}` で外す"]
+            return left + ([f"{work.made} はその作業場所が取り出しているので残した"] if ref is not None else [])
+    shutil.rmtree(parent, ignore_errors=True)
+    if ref is None:
+        return []
+    if oid is None:
+        return [f"{work.made} の値を読めないので残した"]
+    try:
+        used = any(w.branch == work.made for w in repo_git.worktrees())
+    except git_mod.GitError:  # 使用中か確かめられなければ消さずに残す
+        used = True
+    if used:
+        return [f"{work.made} を別の作業場所が取り出している（か確かめられない）ので残した"]
+    deleted = repo_git.attempt("update-ref", "-d", ref, oid)
+    if deleted.returncode != 0:
+        return [f"{work.made} が今回の値 {oid} から動いたので残した（{git_mod.mask_urls(deleted.stderr.strip())}）"]
+    return []
+
+
+def _branch_value(repo_git: git_mod.Git, ref: str) -> Optional[str]:
+    """参照 `ref` の今の値（読めなければ None）。"""
+    try:
+        return repo_git.commit_or_none(ref)
+    except git_mod.GitError:  # noqa: NDF401 外部コマンド: 値を読めなければ消さずに残す
+        return None
+
+
+def create_branch(work: Work, branch: str) -> None:
+    """作業場所でリリースブランチ `branch` を作って切り替え、作れたら `work.made` に記す。作れなければ `AssembleError`。
+
+    `post-checkout` の hook は切り替えが済んだ後に動き、その終了コードが `switch` の終了コードになる。そこで失敗のときは
+    HEAD がそのブランチを指すかを確かめ、指していれば今回作ったものとして片付けへ回す（PR 4854 の r4-4）。同名のブランチが
+    既にあれば `switch` は切り替えずに失敗し、作業場所は detached HEAD のままなので、既存のブランチは消さない。"""
+    created = work.git.attempt("switch", "--quiet", "--create", branch)
+    if created.returncode == 0:
+        work.made = branch
+        return
+    named = work.git.attempt("symbolic-ref", "--quiet", "--short", "HEAD")
+    if named.returncode == 0 and named.stdout.strip() == branch:
+        work.made = branch
+    raise AssembleError(
+        f"手元に {branch} を作れない（同名のブランチが残っていれば消し、post-checkout の hook が落ちたなら直してから打ち直す）: "
+        f"{git_mod.mask_urls(created.stderr.strip())}"
+    )

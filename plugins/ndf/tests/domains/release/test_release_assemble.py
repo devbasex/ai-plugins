@@ -23,6 +23,7 @@ from ndf.domains.release import (
     materials_decide,
     notes_decide,
     version_decide,
+    workspace,
 )
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
@@ -671,7 +672,7 @@ def test_pr_4854_failed_worktree_removal_leaves_the_path_and_prunes_nothing(
     left = next(
         Path(line.split()[1])
         for line in git_sandbox.sh(work, "worktree", "list", "--porcelain").splitlines()
-        if line.startswith("worktree ") and assemble.WORK_PREFIX in line
+        if line.startswith("worktree ") and workspace.WORK_PREFIX in line
     )
     assert left.name == "work" and left.parent.name in err and "外せない" in err
     assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() != ""
@@ -828,7 +829,15 @@ def test_4795_assemble_leaves_the_body_unwritten_when_the_pull_moved(tmp_path: P
     monkeypatch.setattr(release_cli, "_committed_strategy", lambda args: STRATEGY)
     monkeypatch.setattr(release_cli.assemble, "assemble", lambda *a, **k: (_ for _ in ()).throw(got.value))
     args = argparse.Namespace(
-        root=str(work), channel="production", level="patch", base="develop", production="main", plugin=None, units=(), target_pr=None
+        root=str(work),
+        channel="production",
+        level="patch",
+        base="develop",
+        production="main",
+        plugin=None,
+        units=(),
+        target_pr=None,
+        prs=(),
     )
     out = release_cli.cmd_assemble(args)
     assert out["status"] == "stopped" and out["cause"]["kind"] == "refused" and out["outputs"] == {"pr": 9}

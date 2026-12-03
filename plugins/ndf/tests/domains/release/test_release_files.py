@@ -17,7 +17,7 @@ from ndf.adapters.github import GitHubError
 from ndf.contracts import result as contracts_result
 from ndf.adapters import git as git_mod
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import cleanup, names_decide, notes_decide, tagging
+from ndf.domains.release import cleanup, cli_args, names_decide, notes_decide, tagging
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
@@ -742,6 +742,7 @@ def test_release_steps_parser_current_behavior() -> None:
         opt("--plugin"),
         ("--units", False, (), None, None, "_StoreAction"),
         ("--pr", False, None, None, int, "_StoreAction"),
+        ("--prs", False, [], None, cli_args.pin_arg, "_StoreAction"),
     ]
     pr = req("--pr", int)
     expected = {

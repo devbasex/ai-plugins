@@ -186,6 +186,13 @@
         "--pr": {
           "type": "integer",
           "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
+        },
+        "--prs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "本番ブランチへまだ入っていないスプリントの PR（trunk の設定だけ）。<番号>@<HEAD の SHA> を並べ、本番ブランチの先頭へ入れてから組む"
         }
       },
       "required": [
@@ -394,6 +401,13 @@
         "--pr": {
           "type": "integer",
           "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
+        },
+        "--prs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "本番ブランチへまだ入っていないスプリントの PR（trunk の設定だけ）。<番号>@<HEAD の SHA> を並べ、本番ブランチの先頭へ入れてから組む"
         },
         "--out": {
           "type": "string",
