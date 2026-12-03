@@ -23,7 +23,6 @@ from typing import NamedTuple, Sequence
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "plugins" / "ndf" / "src"))
 
-from ndf.contracts import limits  # noqa: E402
 from ndf.domains.crossreview import rounds_decide, settings, store  # noqa: E402
 
 # 規則の下限（設計書の決定 1）。契約には置かない（読むのはこのスクリプトだけ）
@@ -109,7 +108,7 @@ def main(argv: Sequence[str]) -> int:
 
     ext_move = len(used) >= MIN_SAMPLES
     # 延長を据え置くときは、今の既定の延長枠（契約の値）を通常枠から引く（決定 1: 通常枠 = 総ラウンド数の 90 パーセンタイル − 採る延長枠）
-    ext_value = percentile(used, 0.9) if ext_move else int(limits.value(settings.EXTENSION_ROUNDS, "count"))
+    ext_value = percentile(used, 0.9) if ext_move else settings.default_extension_rounds()
 
     def normal_rule(side: str) -> str:
         values = total[side]

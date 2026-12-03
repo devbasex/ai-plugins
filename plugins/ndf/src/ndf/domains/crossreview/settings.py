@@ -38,6 +38,11 @@ def default_max_rounds(every_section: bool) -> int:
     return int(limits.value(DESIGN_MAX_ROUNDS if every_section else MAX_ROUNDS, "count"))
 
 
+def default_extension_rounds() -> int:
+    """`limits.extension_rounds` を書かないときの予備延長枠の基本の大きさ（#4850 の決定 4・#5120）。"""
+    return int(limits.value(EXTENSION_ROUNDS, "count"))
+
+
 def legacy_max_rounds(every_section: bool) -> int:
     """11.0.54 までの状態の移行に渡す上限（`every_section` なら設計の PR の値）。設定の値も新規のレビューの既定も使わない
     （既定を上げると、旧版が旧い上限で回した判定待ちが移行で別の種類になる。#5120）。"""
@@ -74,7 +79,7 @@ class RunConfig:
     reviewers: tuple[str, ...]
     max_rounds: int = field(default_factory=lambda: default_max_rounds(False))
     # 予備延長枠の基本の大きさ（設定の `limits.extension_rounds`、書かれなければコントラクトの既定。#5120）
-    extension_rounds: int = field(default_factory=lambda: int(limits.value(EXTENSION_ROUNDS, "count")))
+    extension_rounds: int = field(default_factory=default_extension_rounds)
     handed: tuple[fin.Handed, ...] = ()
     fixer: str = participants.FIXER
     # 実行者のメインディレクトリと、そこから同期の前に読んだレビューの設定（認可と同じ解決を使う。PR 3944 の r4-1・r4-4）
@@ -115,9 +120,9 @@ def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.P
     既定のファイルは書かれていない項目の分だけ開く（PR 5156 の r1-5）。"""
     d = declared
     return d._replace(
-        design_rounds=int(limits.value(DESIGN_MAX_ROUNDS, "count")) if d.design_rounds is None else d.design_rounds,
-        code_rounds=int(limits.value(MAX_ROUNDS, "count")) if d.code_rounds is None else d.code_rounds,
-        extension_rounds=int(limits.value(EXTENSION_ROUNDS, "count")) if d.extension_rounds is None else d.extension_rounds,
+        design_rounds=default_max_rounds(True) if d.design_rounds is None else d.design_rounds,
+        code_rounds=default_max_rounds(False) if d.code_rounds is None else d.code_rounds,
+        extension_rounds=default_extension_rounds() if d.extension_rounds is None else d.extension_rounds,
         seconds=limits.value(MAX_SECONDS, "seconds") if d.seconds is None else d.seconds,
         usd=limits.value(MAX_USD, "count") if d.usd is None else d.usd,
     )
