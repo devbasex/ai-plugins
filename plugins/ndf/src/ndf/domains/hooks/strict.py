@@ -31,14 +31,13 @@ import re
 import time
 from pathlib import Path
 from typing import Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
-from urllib.parse import urlsplit
 
 from ndf import identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import git_parse
 from ndf.core import production_merge
 from ndf.domains.hooks import strict_shell, tables
-from ndf.domains.hooks.strict_call import _BODY_PATH_FLAGS, MergeCall, _parse_merge
+from ndf.domains.hooks.strict_call import _BODY_PATH_FLAGS, MergeCall, _parse_merge, _url_host
 from ndf.domains.hooks.strict_guide import _guide, _guide_host, _shown_repo, _target_host
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.testing import weight
@@ -603,10 +602,7 @@ def host_of_url(url: str) -> Optional[str]:
     """git の URL（https・ssh・scp の形）のホスト（小文字）。読めなければ None。"""
     tail = url.strip()
     if "://" in tail:
-        try:
-            return urlsplit(tail).hostname
-        except ValueError:  # noqa: NDF401 利用者の入力: 形の違う URL はホストを読めない
-            return None
+        return _url_host(tail)
     found = re.match(r"(?:[^@/\s]+@)?([^:/\s]+):", tail)
     return found.group(1).lower() if found else None
 
