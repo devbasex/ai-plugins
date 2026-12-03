@@ -16,7 +16,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core import route
-from ndf.core.route import lint, repeat
+from ndf.core.route import lint, lint_pending, repeat
 from ndf.testing import scoped
 
 
@@ -443,14 +443,14 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
 def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")])
     Path(work.args.causes_log).write_text('{"key": "x"}\n')
-    beside = lint._temp_beside
+    beside = lint_pending.temp_beside
 
-    def full(path: Path) -> Path:
+    def full(path: Path, journal: Path) -> lint_pending.Pending:
         if path.name == "passed.json":
             raise OSError(28, "No space left on device", str(path))
-        return beside(path)
+        return beside(path, journal)
 
-    monkeypatch.setattr(lint, "_temp_beside", full)
+    monkeypatch.setattr(lint_pending, "temp_beside", full)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert Path(work.args.causes_log).read_text() == '{"key": "x"}\n'
@@ -911,30 +911,36 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == ["passed.json", "passed.json.pending"]
 
 
+def _made_by(pending: lint_pending.Pending, pid: int) -> Path:
+    """仮のファイルのジャーナルの記録を、PID `pid` の回が書いたことにする。"""
+    pending.entry.rename(pending.entry.with_name(f"{pid}.{pending.entry.name.partition('.')[2]}"))
+    return pending.path
+
+
 def test_temporary_files_left_by_a_run_stopped_while_publishing_are_reclaimed_next_time(tmp_path, monkeypatch):
     out = tmp_path / "result.json"
-    monkeypatch.setattr(lint, "_alive", lambda pid: pid == 4242)
-    owner = lint.PENDING_OWNER
-    dead_empty = tmp_path / f"result.json.{owner}999.x1{lint.PENDING_SUFFIX}"
-    dead_empty.touch()
-    dead_ours = tmp_path / f"result.json.{owner}998.x2{lint.PENDING_SUFFIX}"
+    journal = lint_pending.journal(tmp_path / "logs")
+    monkeypatch.setattr(lint_pending, "owner_running", lambda pid: pid == 4242)
+    dead_empty = _made_by(lint_pending.temp_beside(out, journal), 999)
+    dead_ours = _made_by(lint_pending.temp_beside(out, journal), 998)
     dead_ours.write_text(json.dumps({"tool": lint.TOOL, "status": "ok"}))
-    dead_half = tmp_path / f"result.json.{owner}996.x5{lint.PENDING_SUFFIX}"
+    dead_half = _made_by(lint_pending.temp_beside(out, journal), 996)
     dead_half.write_text('{"tool": "nd')  # 書き込みの途中で強制終了した回の不完全な JSON
-    users = tmp_path / f"result.json.997.x3{lint.PENDING_SUFFIX}"
-    users.write_text("利用者のファイル\n")
-    running = tmp_path / f"result.json.{owner}4242.x4{lint.PENDING_SUFFIX}"
-    running.touch()
-    no_pid = tmp_path / f"result.json{lint.PENDING_SUFFIX}"
-    no_pid.touch()
-    assert lint._pending_owner(lint._temp_beside(out), "result.json") == os.getpid()
+    running = _made_by(lint_pending.temp_beside(out, journal), 4242)
+    users = tmp_path / f"result.json.ndf-997.x3{lint_pending.PENDING_SUFFIX}"  # 仮のファイルと同じ形の名前の利用者のファイル
+    users.write_text("利用者のバックアップ\n")
+    swapped = _made_by(lint_pending.temp_beside(out, journal), 995)  # 記録の後に、利用者が同じ名前の別のファイルへ置き換えた
+    (tmp_path / "user.txt").write_text("利用者のファイル\n")
+    os.replace(tmp_path / "user.txt", swapped)  # 元の inode が残っている間に作るので、inode は記録と違う
+    mine = lint_pending.temp_beside(out, journal).path
 
-    lint.reclaim_pending(out)
+    lint_pending.reclaim_stale(journal)
 
-    left = sorted(p.name for p in tmp_path.iterdir())
-    assert not {dead_empty.name, dead_ours.name, dead_half.name} & set(left)
-    assert {users.name, running.name, no_pid.name} <= set(left)  # 接頭辞の無いもの・動いている回のもの・形の違うものは残す
-    assert len([n for n in left if n.startswith(f"result.json.{owner}{os.getpid()}.")]) == 1  # この回の仮のファイルは残す
+    left = {p.name for p in tmp_path.iterdir()}
+    assert not {dead_empty.name, dead_ours.name, dead_half.name} & left
+    assert {users.name, swapped.name, running.name, mine.name} <= left  # 記録の無いもの・実体の違うもの・動いている回のものは残す
+    assert users.read_text() == "利用者のバックアップ\n" and swapped.read_text() == "利用者のファイル\n"
+    assert sorted(e.name.partition(".")[0] for e in journal.iterdir()) == sorted([str(os.getpid()), "4242"])  # 止まった回の記録は消える
 
 
 def test_a_stamp_file_that_is_not_ndf_s_is_never_replaced_or_removed(work, capsys, last_result):

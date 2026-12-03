@@ -29,7 +29,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -45,7 +44,10 @@ from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
-from ndf.core.route import local_tests
+from ndf.core.route import lint_pending, local_tests
+from ndf.core.route.lint_pending import Pending
+from ndf.core.route.lint_pending import load_mapping as _load_mapping
+from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
 from ndf.testing import declared, means, scoped, slots
 
 TOOL = cli.tool_of(__package__)
@@ -58,9 +60,6 @@ RUNNING_FILE = "running.json"
 RESULT_COPY = "lint.json"
 # NDF が作った回のディレクトリに置くファイル（`prune_runs` はこのファイルのあるディレクトリだけを消す）
 RUN_MARK = ".ndf-lint-run"
-# 後処理の途中の仮のファイルに足す名前（合格の記録と `--result`）
-PENDING_SUFFIX = ".pending"
-PENDING_OWNER = "ndf-"  # 仮のファイルの名前で、NDF が作ったことと作った回の PID を示す接頭辞
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
@@ -243,14 +242,6 @@ def stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: f
     return Key(tree, float(timeout), tuple((suite_id(s.name), command_digest(s.command)) for s in suites))
 
 
-def _load_mapping(path: Path) -> Optional[Mapping[str, Any]]:
-    try:
-        found = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録は無いものとして suite を打つ
-        return None
-    return found if isinstance(found, Mapping) else None
-
-
 def _stamp_key(stamp: Mapping[str, Any]) -> Optional[Key]:
     tree, timeout, suites = stamp.get("tree"), stamp.get("timeout"), stamp.get("suites")
     if not isinstance(tree, str) or isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not isinstance(suites, list):
@@ -315,57 +306,7 @@ def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
     return path.is_file() and not path.is_symlink() and os.access(path, os.W_OK) and ours(path)
 
 
-def _temp_beside(path: Path) -> Path:
-    """`path` の横に、この回だけが使う空の仮のファイルを作って返す（既にある同じ名前のファイルを書き換えない）。
-
-    名前は `<path の名前>.ndf-<この回の PID>.<乱数>.pending`。中身を書く前に、作った回（NDF と PID）を名前で残す。
-    公開の途中で止まった回が残した仮のファイルを、書きかけの中身でも、次の回の `reclaim_pending` が名前で見分けて消す
-    （`os.replace` で差し替えるので、保存先は `path` と同じディレクトリから動かせない）。
-    """
-    fd, name = tempfile.mkstemp(prefix=f"{path.name}.{PENDING_OWNER}{os.getpid()}.", suffix=PENDING_SUFFIX, dir=path.parent)
-    os.close(fd)
-    return Path(name)
-
-
-def _pending_owner(found: Path, base: str) -> Optional[int]:
-    """`_temp_beside(<base>)` の形の名前なら、作った回の PID。違えば None。"""
-    name = found.name
-    if not (name.startswith(base + ".") and name.endswith(PENDING_SUFFIX)):
-        return None
-    owner, sep, _ = name[len(base) + 1 : -len(PENDING_SUFFIX)].partition(".")
-    pid = owner[len(PENDING_OWNER) :] if owner.startswith(PENDING_OWNER) else ""
-    return int(pid) if sep and pid.isdigit() else None
-
-
-def _alive(pid: int) -> bool:
-    """PID のプロセスが動いているか（権限が無く確かめられない PID は、`psutil.pid_exists` が動いているとみなす）。"""
-    return psutil.pid_exists(pid)
-
-
-def reclaim_pending(path: Path) -> None:
-    """前の回が公開の途中で止まって `path` の横に残した仮のファイル（`_temp_beside`）を消す。
-
-    消すのは、NDF が作ったことを示す接頭辞（`ndf-<PID>`）を名前に持ち、作った回がもう動いておらず、リンクでない通常のファイルだけ。
-    接頭辞は中身を書く前に付くので、書きかけで止まった不完全な JSON も消す。動いている回の仮のファイルと、接頭辞の無い
-    利用者のファイルは残す。消せなければ残す。
-    """
-    try:
-        found = list(path.parent.iterdir()) if path.parent.is_dir() else []
-    except OSError:  # noqa: NDF401 ファイル: 保存先を読めなければ回収しない（次の回でまた試す）
-        return
-    for item in found:
-        pid = _pending_owner(item, path.name)
-        if pid is not None and pid != os.getpid() and not _alive(pid):
-            _drop_stale_pending(item)
-
-
-def _drop_stale_pending(item: Path) -> None:
-    """作った回が止まった仮のファイル 1 つを、リンクでない通常のファイルなら、中身によらず消す。"""
-    if not item.is_symlink() and item.is_file():
-        _remove_quietly(item)
-
-
-def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Path]:
+def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Pending]:
     """結果が `ok` の回は、キーと回のディレクトリだけをこの回の仮の記録へ書いてそのパスを返す。ほかは None。
 
     suite ごとの結果は回の `lint.json` が持つ。仮の記録は `passed_before` が読まず、後処理がすべて済んでから
@@ -374,12 +315,12 @@ def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -
     """
     if not ok or key is None or not _replaceable(log_dir / STAMP_FILE, _is_stamp):
         return None
-    pending = _temp_beside(log_dir / STAMP_FILE)
+    pending = lint_pending.temp_beside(log_dir / STAMP_FILE, lint_pending.journal(log_dir))
     body = {"tree": key.tree, "timeout": key.timeout, "suites": [list(s) for s in key.suites], "run_dir": str(run_dir)}
     try:
-        pending.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
+        pending.path.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
     except BaseException:
-        _remove_quietly(pending)
+        lint_pending.drop_pending(pending)
         raise
     return pending
 
@@ -391,15 +332,17 @@ def drop_stamp(log_dir: Path) -> None:
         _remove_quietly(path)
 
 
-def promote_stamp(pending: Path) -> None:
+def promote_stamp(pending: Pending) -> None:
     """仮の記録を `passed.json` に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
-    target = pending.with_name(STAMP_FILE)
+    target = pending.path.with_name(STAMP_FILE)
     try:
         if not _replaceable(target, _is_stamp):
             raise FileExistsError(17, "NDF の合格の記録でないので置き換えない", str(target))
-        os.replace(pending, target)
+        os.replace(pending.path, target)
     except OSError:  # 合格の記録が無くても、次の回が suite を打ち直すだけで結果は変わらない
-        _remove_quietly(pending)
+        lint_pending.drop_pending(pending)
+        return
+    lint_pending.drop_entry(pending)
 
 
 def _decoded(value: object) -> str:
@@ -794,7 +737,7 @@ def _names_twice(suites: Sequence[scoped.LintSuite]) -> list[str]:
 
 
 def _publish(
-    a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path, stamp: Optional[Callable[[], Optional[Path]]] = None
+    a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path, stamp: Optional[Callable[[], Optional[Pending]]] = None
 ) -> None:
     """結果を確定して公開する。合格の結果と合格の記録は、必須の後処理がすべて済んでから見えるようにする。
 
@@ -806,30 +749,31 @@ def _publish(
     1〜3 のどこかで失敗したら、バックアップした同じ原因の記録を戻し、この回に作った仮のファイルだけを消して例外を送る
     （呼び手が止まった結果を書く）。既にある `passed.json` と `--result` には触れない。
     1〜3 の途中で外から止められても、この回の結果は `--result` に見えず（起動の時に消してある）、この回の合格の記録も使われない。
-    そのとき残った仮のファイルは、次の回の始めに `reclaim_pending` が消す。
+    そのとき残った仮のファイルは、次の回の始めに `lint_pending.reclaim_stale` がジャーナルの記録をもとに消す。
     """
     out = Path(a.result)
-    staged: Optional[Path] = None
-    pending: Optional[Path] = None
+    staged: Optional[Pending] = None
+    pending: Optional[Pending] = None
     kept: Optional[bytes] = None
     try:
         pending = stamp() if stamp is not None else None
         out.parent.mkdir(parents=True, exist_ok=True)
-        staged = _temp_beside(out)
-        _save_result(str(staged), found)
+        staged = lint_pending.temp_beside(out, lint_pending.journal(Path(a.log_dir)))
+        _save_result(str(staged.path), found)
         if found.get("status") == "ok":
             kept = _read_quietly(causes_log)
             clear_causes(causes_log)
         if not _replaceable(out, _is_result):
             raise FileExistsError(17, "NDF の結果でないか書き込めないので置き換えない", str(out))
-        os.replace(staged, out)
+        os.replace(staged.path, out)
     except BaseException:
         if kept is not None and not causes_log.exists():
             _write_quietly(causes_log, kept)
-        for path in (staged, pending):
-            if path is not None:
-                _remove_quietly(path)
+        for made in (staged, pending):
+            if made is not None:
+                lint_pending.drop_pending(made)
         raise
+    lint_pending.drop_entry(staged)
     if pending is not None:
         promote_stamp(pending)
 
@@ -870,7 +814,6 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     suites = scoped.lint_suites(test)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    reclaim_pending(log_dir / STAMP_FILE)  # 公開の途中で止まった前の回の仮の合格の記録
     unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
@@ -930,7 +873,7 @@ def cmd_lint(
     if not _replaceable(out, _is_result):
         why = f"--result の {out} は NDF の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(result.stopped(TOOL, "precondition", why))
-    reclaim_pending(out)  # 公開の途中で止まった前の回の仮の結果
+    lint_pending.reclaim_stale(lint_pending.journal(Path(a.log_dir)))  # 公開の途中で止まった前の回の仮の結果と仮の合格の記録
     try:
         out.unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)
@@ -964,11 +907,3 @@ def _emit_stopped(a: argparse.Namespace, found: Mapping[str, Any]) -> int:
     except OSError:
         _remove_quietly(Path(a.result))
     return result.emit(found)
-
-
-def _remove_quietly(path: Path) -> None:
-    """`path` を消す。消せなくても例外を送らない（後始末の中で元の失敗を隠さない）。"""
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:  # noqa: S110 ファイル: 後始末で消せなくても、呼び手は止まった結果を出す
-        pass
