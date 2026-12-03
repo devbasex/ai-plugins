@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.core.route import lint, lint_pending
+from ndf.core.route import lint, lint_pending, lint_secret
 from .test_lint import OWNER, Clock, Script, _left_by, configure, probe_of, run, suite
 
 
@@ -32,7 +32,7 @@ def test_no_unkeyed_hash_of_a_suite_name_or_command_is_written(work, capsys, las
 def test_the_stamp_key_is_private_and_a_stamp_made_with_another_key_is_not_reused(work, capsys, last_result):
     configure(work, [suite("a")])
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
-    key = work.logs / lint.HMAC_KEY_FILE
+    key = work.logs / lint_secret.HMAC_KEY_FILE
     assert key.is_file() and key.stat().st_mode & 0o077 == 0
     key.unlink()
     again = Script(Clock(), {})
@@ -43,13 +43,15 @@ def test_the_stamp_key_is_private_and_a_stamp_made_with_another_key_is_not_reuse
 def test_a_stamp_key_others_can_read_is_not_used(work, capsys, last_result):
     configure(work, [suite("a")])
     work.logs.mkdir()
-    key = work.logs / lint.HMAC_KEY_FILE
-    key.write_bytes(b"k" * lint.HMAC_KEY_BYTES)
+    key = work.logs / lint_secret.HMAC_KEY_FILE
+    key.write_bytes(b"k" * lint_secret.HMAC_KEY_BYTES)
     key.chmod(0o644)
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     again = Script(Clock(), {})
     run(work, again, capsys, last_result, lambda _c: "t1")
-    assert again.commands == ["run-a"] and not (work.logs / "passed.json").exists() and key.read_bytes() == b"k" * lint.HMAC_KEY_BYTES
+    assert (
+        again.commands == ["run-a"] and not (work.logs / "passed.json").exists() and key.read_bytes() == b"k" * lint_secret.HMAC_KEY_BYTES
+    )
 
 
 def test_a_result_of_another_route_subcommand_is_neither_removed_nor_overwritten(work, capsys, last_result):
@@ -99,22 +101,22 @@ def test_a_key_half_written_by_a_stopped_run_never_blocks_reuse(work, monkeypatc
     """キーを書く途中で止まった回の仮のファイルは最終名に見えず、次の回が回収してキーを作り直し、合格を使い回す（r9-6）。"""
     configure(work, [suite("a")])
     work.logs.mkdir()
-    staging = lint_pending.staging_of(work.logs / lint.HMAC_KEY_FILE)
+    staging = lint_pending.staging_of(work.logs / lint_secret.HMAC_KEY_FILE)
     staging.mkdir(mode=0o700)
-    half = _left_by(work.logs / lint.HMAC_KEY_FILE, 999)
+    half = _left_by(work.logs / lint_secret.HMAC_KEY_FILE, 999)
     monkeypatch.setattr(lint_pending, "owner_running", lambda _pid: False)
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     again = Script(Clock(), {})
     code, found = run(work, again, capsys, last_result, lambda _c: "t1")
     assert code == 0 and again.commands == [] and found["metrics"]["reused"] is True
-    assert not half.exists() and len((work.logs / lint.HMAC_KEY_FILE).read_bytes()) == lint.HMAC_KEY_BYTES
+    assert not half.exists() and len((work.logs / lint_secret.HMAC_KEY_FILE).read_bytes()) == lint_secret.HMAC_KEY_BYTES
 
 
 def test_a_key_published_by_a_concurrent_run_is_not_replaced(work, monkeypatch):
     """並んで動く回が先にキーを公開していれば、置き換えずにそれを使い、この回の仮のファイルを残さない（r9-6）。"""
     work.logs.mkdir()
-    key = work.logs / lint.HMAC_KEY_FILE
-    theirs = b"t" * lint.HMAC_KEY_BYTES
+    key = work.logs / lint_secret.HMAC_KEY_FILE
+    theirs = b"t" * lint_secret.HMAC_KEY_BYTES
     made = lint_pending.temp_for
 
     def raced(target: Path) -> lint_pending.Pending:
@@ -123,7 +125,7 @@ def test_a_key_published_by_a_concurrent_run_is_not_replaced(work, monkeypatch):
         return made(target)
 
     monkeypatch.setattr(lint_pending, "temp_for", raced)
-    assert lint.stamp_secret(work.logs) == theirs and key.read_bytes() == theirs
+    assert lint_secret.stamp_secret(work.logs) == theirs and key.read_bytes() == theirs
     assert not lint_pending.staging_of(key).exists()
 
 

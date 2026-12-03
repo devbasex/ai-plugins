@@ -16,7 +16,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core import route
-from ndf.core.route import lint, lint_pending, repeat
+from ndf.core.route import lint, lint_pending, lint_secret, repeat
 from ndf.testing import scoped
 
 
@@ -899,7 +899,9 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     monkeypatch.setattr(lint, "_save_result", saved)
     assert lookalike.read_text() == "利用者のファイル\n"
     assert (work.logs / "passed.json").read_text() == stamp  # 書き込む前に失敗した。前の記録は残る
-    assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == sorted([lint.HMAC_KEY_FILE, "passed.json", "passed.json.pending"])
+    assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == sorted(
+        [lint_secret.HMAC_KEY_FILE, "passed.json", "passed.json.pending"]
+    )
 
 
 def _left_by(out: Path, pid: int, text: str = "") -> Path:

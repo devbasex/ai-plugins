@@ -62,9 +62,14 @@ def test_the_whole_shell_word_of_a_quoted_or_escaped_value_is_hidden(text):
         f"check --token 'ab\n{PLAIN}\nnext line",
         f'GH_TOKEN="ab\\"{PLAIN} run',
         f"check --token ab{PLAIN}\\",
+        f'check --token "ab {PLAIN}\\',
+        f'GH_TOKEN="ab {PLAIN}\\',
+        f"check --token $(printf ab {PLAIN}) --strict",
+        f"check --token ${{X:-ab {PLAIN}}} --strict",
+        f"check --token `printf ab {PLAIN}` --strict",
     ],
 )
 def test_a_value_whose_end_cannot_be_found_hides_everything_after_the_option(text):
-    """引用符が閉じず値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1）。"""
+    """引用符が閉じないか、末尾が単独の `\\` か、展開の途中に空白があり値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1・r9-1）。"""
     got = redact_output(text)
     assert PLAIN not in got and "--strict" not in got and "next line" not in got

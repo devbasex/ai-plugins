@@ -13,7 +13,7 @@
 - SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に、
   ホスト・OS の起動時刻・PID の名前空間・組の先頭の起動時刻で前の回の組と確かめたときだけ止める。確かめられなければ止まる。
 - suite の出力・コマンド・名前は、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録は名前とコマンドの
-  HMAC を持つ。HMAC のキーは `--log-dir` の、この利用者だけが読み書きできるファイル（`HMAC_KEY_FILE`）にだけ置く（キーの無いハッシュは総当たりで戻せる）。
+  HMAC を持つ。HMAC のキーは `--log-dir` の、この利用者だけが読み書きできるファイル（`lint_secret.HMAC_KEY_FILE`）にだけ置く（キーの無いハッシュは総当たりで戻せる）。
 - suite へ渡す環境は `slots.allowed_env` で絞る。追加の変数はリモートの既定ブランチの `test.env_allow` だけが許す。
 - `--result` と `passed.json` は、NDF の書いたファイルで書き込めるときだけ消すか置き換える。`--result` は lint の結果
   （`metrics.lint`）に限る。`--causes-log` と `running.json` も、NDF の記録と確かめられたものだけを消す。
@@ -24,10 +24,8 @@
 from __future__ import annotations
 
 import argparse
-import hmac
 import json
 import os
-import secrets
 import shutil
 import signal
 import socket
@@ -37,7 +35,6 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from stat import S_ISREG
 from typing import Any, Optional
 
 import psutil
@@ -52,6 +49,7 @@ from ndf.core.route import lint_pending, local_tests
 from ndf.core.route.lint_pending import Pending
 from ndf.core.route.lint_pending import load_mapping as _load_mapping
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
+from ndf.core.route.lint_secret import stamp_digest, stamp_secret
 from ndf.testing import declared, means, scoped, slots
 
 TOOL = cli.tool_of(__package__)
@@ -64,9 +62,6 @@ RUNNING_FILE = "running.json"
 RESULT_COPY = "lint.json"
 # NDF が作った回のディレクトリに置くファイル（`prune_runs` はこのファイルのあるディレクトリだけを消す）
 RUN_MARK = ".ndf-lint-run"
-# 合格の記録の識別子（HMAC）のキーのファイルと、キーのバイト数
-HMAC_KEY_FILE = ".ndf-lint-key"
-HMAC_KEY_BYTES = 32
 # lint の結果に付ける `metrics` の項目（`--result` を消す・置き換える前に、ほかのサブコマンドの結果と見分ける）
 LINT_METRIC = "lint"
 
@@ -256,58 +251,6 @@ def default_branch_env_allow(cwd: Path, *, git_of: Callable[[Path], Git] = Git) 
     test = found.get("test") if isinstance(found, Mapping) else None
     raw = test.get("env_allow") if isinstance(test, Mapping) else None
     return tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
-
-
-def stamp_digest(secret: bytes, value: str) -> str:
-    """記録へ書く suite の名前・コマンドの代わりの HMAC-SHA256。
-
-    名前とコマンドは認証情報を含みうる。キーの無いハッシュは短い秘密なら総当たりで戻せるので、外へ出ないキー（`stamp_secret`）で作る。
-    """
-    return hmac.new(secret, value.encode("utf-8"), "sha256").hexdigest()
-
-
-def _read_secret(path: Path) -> Optional[bytes]:
-    """HMAC のキーのファイルの中身。リンクでない通常のファイルで、この回の利用者が持ち、グループとほかの利用者の権限が無く、
-    `HMAC_KEY_BYTES` バイトのときだけ返す。ほかは None。"""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:  # noqa: NDF401 ファイル: 開けないキーは使わない（合格の記録を使わず suite を打つ）
-        return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        data = f.read(HMAC_KEY_BYTES + 1)
-    private = S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
-    return data if private and len(data) == HMAC_KEY_BYTES else None
-
-
-def stamp_secret(log_dir: Path) -> Optional[bytes]:
-    """合格の記録の識別子の HMAC のキー。`log_dir` の `HMAC_KEY_FILE` を読み、無ければこの利用者だけが読み書きできる形で作る。
-
-    使えるキーと確かめられなければ（ほかの利用者も読める・リンク・長さが違う）None で、合格の記録を読みも書きもしない。
-
-    作るときは、NDF 専用の保存先の仮のファイル（`lint_pending.temp_for`、権限 0600）へ書き終えてから、最終名へハードリンクで
-    公開する。最終名に書きかけのキーは現れないので、途中で止まっても次の回は作り直せる。リンクは最終名が既にあれば失敗するので、
-    並んで動く回が先に公開したキーは置き換えず、それを読む。仮のファイルはこの回が消し、止まって残ったものは次の回の始めに
-    `lint_pending.reclaim_stale`（合格の記録と同じ保存先）が消す。
-    """
-    path = log_dir / HMAC_KEY_FILE
-    log_dir.mkdir(parents=True, exist_ok=True)
-    if os.path.lexists(path):  # 既にあるキー（前の回か、並んで動く回が作った）を確かめて使う
-        return _read_secret(path)
-    try:
-        pending = lint_pending.temp_for(path)
-    except OSError:  # noqa: NDF401 ファイル: 保存先を用意できなければ、合格の記録を使わず suite を打つ
-        return None
-    try:
-        pending.path.write_bytes(secrets.token_bytes(HMAC_KEY_BYTES))
-        os.link(pending.path, path)
-    except FileExistsError:  # 並んで動く回が先に公開した。そのキーを使う
-        pass
-    except OSError:  # noqa: NDF401 ファイル: キーを公開できなければ、合格の記録を使わず suite を打つ
-        return None
-    finally:
-        lint_pending.drop_pending(pending)
-    return _read_secret(path)
 
 
 def shown(name: str) -> str:
