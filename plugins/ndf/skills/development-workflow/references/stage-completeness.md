@@ -16,7 +16,7 @@
 | 何を見るか | 誰が見るか | 何をするか |
 | --- | --- | --- |
 | 工程の通過 | スプリントのステートマシン（`ndf progress`） | 工程の終わりを積む。プランが工程を流すと、その工程の記録をステートマシンへ書く |
-| 本番へ届くマージ | hook の guard `merge-production`（`contracts/hooks/guards.json`） | Bash で直に打つ `gh pr merge` を、マージ先のリポジトリの delivery で判定し、自動で本番へ届くなら止める |
+| 本番へ届くマージ | hook の guard `merge-production`（`contracts/hooks/guards.json`） | Bash で直に打つ `gh pr merge` を、マージ先のリポジトリの delivery で判定し、自動で本番へ届くなら止めて `ndf ci merge` を案内する（設定を読めないときは止めない） |
 
 **記録の無い工程は拒否しない。** 記録が無いのは、記録の側が遅れているだけのこともある。
 その状態でマージやリリースが止まると、正当な操作が止まる。
