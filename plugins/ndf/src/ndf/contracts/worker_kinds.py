@@ -291,5 +291,5 @@ def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
     if PLAN_KEY not in raw:
         return False
     held = raw[PLAN_KEY]
-    write_values(state_dir, held["plan"], held["values"], held["inputs"], (held["local_tests"], "lint" in held and bool(held["lint"])))
+    write_values(state_dir, held["plan"], held["values"], held["inputs"], (held["local_tests"], bool({**OPTIONAL_FLAGS, **held}["lint"])))
     return True
