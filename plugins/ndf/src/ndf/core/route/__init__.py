@@ -32,10 +32,10 @@
     ndf route repeat --result <結果 JSON のファイル> --log <記録の JSONL>
         止まった結果の同じ原因のキー（種類と落ちたテストの集まり）を記録へ足し、続いた回数が
         `supervise.step-rerun` の `same_cause` を超えたら `fix_limit` で止まる（人へ戻す）
-    ndf route test [--result <結果 JSON のファイル>] -- <コマンド>
+    ndf route test [--result <結果 JSON のファイル>] [--causes-log <同じ原因の記録>] -- <コマンド>
         手元のテストのコマンドを `ndf test-slot run` で打つ。シグナル（128 以上）を除く 0 以外の終了コードは
         どれも `test_failed` の止まった結果にし（`--result` があればそこへも書く。`ndf route repeat` が数える）、
-        `test-slot` 自身が止まった結果はそのまま返す
+        `test-slot` 自身が止まった結果はそのまま返す。通れば `--causes-log` を消す（落ちの続きを通った所で区切る）
     ndf route test --failed-from <CI の結果 JSON のファイル> [--result <結果 JSON のファイル>]
         CI の修正の後の確かめ（#3188）。CI で落ちたテストのファイルだけを、打った場所の設定（`.ndf/project.json`）の
         テストの suite の `scope_command` の `{paths}` へ入れて打つ。落ちたテストを持つ suite だけを打ち、全体テストは
@@ -971,6 +971,7 @@ def _parser() -> argparse.ArgumentParser:
     tp = sub.add_parser("test", help="手元のテストを打ち、落ちを test_failed にする")
     tp.add_argument("--result")
     tp.add_argument("--failed-from")
+    tp.add_argument("--causes-log")
     tp.add_argument("command", nargs="?")
     tp.set_defaults(fn=local_tests.cmd_test)
     lp = sub.add_parser("lint", help="設定の静的解析の suite を push の前に打ち、落ちを check_failed にする")

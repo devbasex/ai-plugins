@@ -421,7 +421,7 @@ OK_DONE = result.result("plan", result.OK, "通った")
         (_state(OK_DONE, reviewed=HEAD), HEAD, ("merge", False, None)),
         # マージを待つ回でも、HEAD がレビューした HEAD と違えばレビューからやり直す
         (_state(OK_DONE, merge="ci_pending", reviewed=OTHER, stopped_head=OTHER), HEAD, ("run", True, "test")),
-        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, ("run", True, "push")),
+        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, ("run", True, "lint")),
         (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=OTHER), HEAD, ("run", True, "test")),
         (_state(_stopped_at("review"), stopped_head=HEAD), HEAD, ("run", True, "lint")),
         (_state(_stopped_at("review-delta"), stopped_head=None), HEAD, ("run", True, "test")),
@@ -442,7 +442,7 @@ OK_DONE = result.result("plan", result.OK, "通った")
         "基盤の待ちでマージだけ",
         "成功の後の中断でマージだけ",
         "マージの待ちで HEAD が違う",
-        "マージを拒まれ HEAD が同じ",
+        "マージを拒まれ HEAD が同じで合格を突き合わせられない",
         "マージを拒まれ HEAD が違う",
         "レビューで止まり HEAD が同じ",
         "差分のレビューで止まり止まった HEAD が無い",
@@ -461,6 +461,13 @@ def test_resume_of_follows_the_table(state, head, expected):
     got = units_flow.resume_of(state, head)
 
     assert (got.action, got.new_round, got.start) == expected
+
+
+def test_resume_of_a_refused_round_skips_the_lint_only_when_the_pass_matches_the_current_settings():
+    """PR 5191 の指摘 r3-6: マージを断られた回を同じ HEAD で流し直すとき、静的解析の合格の記録が今の設定と HEAD に合うときだけ push から始める。"""
+    state = _state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD)
+    assert units_flow.resume_of(state, HEAD, lambda: True) == ("run", True, "push")
+    assert units_flow.resume_of(state, HEAD, lambda: False) == ("run", True, "lint")
 
 
 # --- 単位のファイルから流す（#3702） --------------------------------------------------------------

@@ -18,6 +18,7 @@ from ndf import cli, contracts, identity
 from ndf.contracts import causes, exit_codes, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
+from ndf.core.route import lint_pending
 from ndf.testing import declared
 from ndf.testing import scoped
 
@@ -212,6 +213,22 @@ def _cmd_failed_from(a: argparse.Namespace) -> int:
     return result.emit(found)
 
 
+def _cleared(causes_log: Optional[str], code: int) -> int:
+    """テストが通ったときに、同じ原因の記録 `causes_log` を消して `code` を返す（無ければ何もしない）。
+
+    通った所で連続の数を区切り、通った後の別の落ちを前の落ちの続きとして数えない（PR 5191 の指摘 r3-4）。NDF の記録と
+    確かめられないか消せなければ、通ったと言わずに `precondition` で止まる（`ndf route lint` の `--causes-log` と同じ扱い）。
+    """
+    if causes_log is None:
+        return code
+    path = Path(causes_log)
+    try:
+        lint_pending.clear_causes(path, path.read_bytes() if path.is_file() else None)
+    except OSError as exc:
+        return result.emit(result.stopped(TOOL, "precondition", f"同じ原因の記録 {path} を消せない: {exc.strerror or exc}"))
+    return code
+
+
 def cmd_test(a: argparse.Namespace) -> int:
     if a.failed_from is not None:
         if a.command is not None:
@@ -220,8 +237,10 @@ def cmd_test(a: argparse.Namespace) -> int:
     if a.command is None:
         return _invalid("打つテストのコマンドが無い（-- <コマンド> か --failed-from を渡す）")
     code, own = _run_passing([*TEST_SLOT, a.command])
+    if code == exit_codes.code_of("ok"):
+        return _cleared(a.causes_log, code)
     # スロット（test-slot）自身が止まった結果は出したまま返す。シグナルで止まった子はテストの落ちと読まない
-    if code == exit_codes.code_of("ok") or _passed_through(code, own):
+    if _passed_through(code, own):
         return code
     metrics = {"exit_code": code, "failed_tests": []}
     found = result.stopped(TOOL, "test_failed", f"テストのコマンドが終了コード {code} で落ちた", metrics=metrics)

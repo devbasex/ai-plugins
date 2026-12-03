@@ -10,7 +10,7 @@ import pytest
 import sprint_fixture
 from sprint_fixture import sprint_repo as _sprint_repo
 
-from ndf.adapters import github
+from ndf.adapters import git_layout, github
 from ndf.contracts import worker_paths
 from ndf.core import route
 from ndf.progress import definition, invoke, issue_values
@@ -433,6 +433,33 @@ def test_declares_lint_uses_the_settings_the_caller_already_read(tmp_path):
     assert route.declares_lint(tmp_path) is True
     assert route.declares_lint(tmp_path, root={"test": {}}) is False
     assert route.declares_lint(tmp_path, known=(path, {"test": {}})) is False
+
+
+def test_declares_lint_finds_the_main_settings_of_a_repository_with_a_separate_git_dir(tmp_path, monkeypatch):
+    """PR 5191 の指摘 r3-7: 共通管理領域を別の場所に置いたリポジトリでも、core.worktree が指すメインディレクトリの設定を読む。"""
+    common = tmp_path / "store.git"
+    (common / "worktrees" / "w").mkdir(parents=True)
+    (common / "worktrees" / "w" / "commondir").write_text("../..\n", encoding="utf-8")
+    main = tmp_path / "main"
+    main.mkdir()
+    (main / ".git").write_text(f"gitdir: {common}\n", encoding="utf-8")
+    _settings(main, LINT_SUITE)
+    linked = main / ".worktrees" / "w"
+    linked.mkdir(parents=True)
+    (linked / ".git").write_text(f"gitdir: {common / 'worktrees' / 'w'}\n", encoding="utf-8")
+    monkeypatch.setattr(git_layout, "configured_main", lambda found: main.resolve() if found == common.resolve() else None)
+    assert route.declares_lint(linked) is True
+
+
+def test_declares_lint_uses_the_known_settings_behind_a_symbolic_link(tmp_path):
+    """PR 5191 の指摘 r3-8: 設定がシンボリックリンクでも、同じファイルを読んでいれば読み直さない。"""
+    (tmp_path / ".git").mkdir()
+    shared = tmp_path / "shared.json"
+    shared.write_text(json.dumps({"test": {"suites": [LINT_SUITE]}}), encoding="utf-8")
+    (tmp_path / ".ndf").mkdir()
+    link = tmp_path / ".ndf" / "project.json"
+    link.symlink_to(shared)
+    assert route.declares_lint(tmp_path / ".", known=(link, {"test": {}})) is False
 
 
 def test_only_the_impl_template_has_lint_steps():

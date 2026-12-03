@@ -551,7 +551,7 @@ def _start_unit(
     if units_flow.resume_of(state, g.rev_parse("HEAD")).action != "merge":
         if not include_sprint(ctx, unit_dir, worktree):
             return _resolving(ctx, unit, worktree, unit_dir, ports)
-        resume = units_flow.resume_of(state, g.rev_parse("HEAD"))
+        resume = units_flow.resume_of(state, g.rev_parse("HEAD"), lambda: units_flow.lint_passed_in(state.round_dir, worktree))
         round_dir = _next_round(state) if resume.new_round else state.round_dir
         planned = unit_run(ctx, unit, worktree, round_dir, resume.start)
 

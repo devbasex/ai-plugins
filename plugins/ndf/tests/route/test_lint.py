@@ -315,6 +315,18 @@ def test_uncommitted_changes_never_reuse_and_never_stamp(work, capsys, last_resu
     assert again.commands == ["run-a"] and not (work.logs / "passed.json").exists()
 
 
+def test_pass_reusable_matches_the_stamp_with_the_current_settings_and_tree(work, tmp_path, capsys, last_result):
+    """PR 5191 の指摘 r3-6: 合格の記録は、今の設定と木のキーに合うときだけ使えると返し、キーの無い保存先にキーを作らない。"""
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert lint.pass_reusable(work.logs, work.root, probe=lambda _c: "t1")
+    assert not lint.pass_reusable(work.logs, work.root, probe=lambda _c: "t2")
+    configure(work, [suite("a", "other")])
+    assert not lint.pass_reusable(work.logs, work.root, probe=lambda _c: "t1")
+    empty = tmp_path / "none"
+    assert not lint.pass_reusable(empty, work.root, probe=lambda _c: "t1") and not empty.exists()
+
+
 def test_a_failed_run_removes_the_stamp(work, capsys, last_result):
     configure(work, [suite("a")])
     run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")

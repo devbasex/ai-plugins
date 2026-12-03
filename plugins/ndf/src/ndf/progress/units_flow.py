@@ -32,6 +32,8 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import github, github_merge, github_pulls
 from ndf.contracts import result, worker_paths
 from ndf.core import route
+from ndf.core.route import launch_scripts
+from ndf.core.route import lint as route_lint
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
 from ndf.core.plan.review_units_decide import Unit, unit_key
@@ -610,11 +612,23 @@ def stopped_step(done: Optional[Mapping[str, Any]]) -> Optional[str]:
     return step if isinstance(step, str) else None
 
 
-def resume_of(state: RoundState, head: str) -> Resume:
+def _never_passed() -> bool:
+    return False
+
+
+def lint_passed_in(round_dir: Path, worktree: Path) -> bool:
+    """回 `round_dir` の静的解析の合格の記録を、作業場所 `worktree` の今の設定と HEAD で使えるか。保存先は実装のプランの `lint` の `--log-dir`。"""
+    run = next(s["run"] for s in route.expanded(route.templates()["impl"])["steps"] if s["id"] == route.LINT_STEPS[0])
+    log_dir = launch_scripts.in_state_dir(str(run[run.index("--log-dir") + 1]), str(round_dir))
+    return route_lint.pass_reusable(Path(log_dir), worktree)
+
+
+def resume_of(state: RoundState, head: str, lint_passed: Callable[[], bool] = _never_passed) -> Resume:
     """打ち直しの扱い（docs/specifications/ndf-implement-stage-review-units.md の「打ち直し」の表。上の行を先に当てる）。`head` は、スプリントブランチをマージした後の単位の作業場所の HEAD。
 
     マージだけを打ち直すのは、マージが CI の待ち（マージキューの待ちを含む）か基盤の待ちで止まった回と、`impl` の成功の後にマージの結果を
     残す前に中断した回である。HEAD が変わった単位を手元のテストから流し直すのは、テストより後のステップで止まった回で、作業・受け入れ条件・テスト・修正で止まった回は含めない。
+    `lint_passed` は、前の回の静的解析の合格の記録が今の設定と HEAD で使えるか（`lint_passed_in`）。成功した回を同じ HEAD で流し直すときだけ呼ぶ。
     """
     # None は `impl` の成功の後、マージの結果を残す前の中断
     merge_only = {None, *WAIT_KINDS}
@@ -629,8 +643,11 @@ def resume_of(state: RoundState, head: str) -> Resume:
     if finished or step in REVIEW_STEPS:
         # レビューで止まった回は、HEAD が同じでもレビューの修正のコミットが静的解析を通っていないことがあるので、push の前の
         # `lint` から流す（静的解析のステップの無いプランは `lint_steps.restart_step` が `push` へ合わせる。PR 5191 の指摘 r1-3）。
-        # 成功した回は最後の push の前に同じ HEAD で静的解析を通っているので、HEAD が同じなら打ち直さない（PR 5191 の指摘 r2-6）
-        return Resume("run", True, retest if moved else ("push" if finished else "lint"))
+        # 成功した回は、最後の push の前の静的解析の合格が今の設定と HEAD で突き合わせて合うときだけ打ち直さない（PR 5191 の指摘 r2-6）。
+        # 静的解析を持たない前のバージョンの回や、設定が変わった回は突き合わせられないので `lint` から流す（PR 5191 の指摘 r3-6）
+        if moved:
+            return Resume("run", True, retest)
+        return Resume("run", True, "push" if finished and lint_passed() else "lint")
     if step is not None and route.stopped_after_test(step) and moved:
         return Resume("run", True, retest)
     return Resume("run", False, None)

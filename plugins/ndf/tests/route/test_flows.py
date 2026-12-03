@@ -722,6 +722,17 @@ def test_a_lint_fix_after_the_ci_fix_that_breaks_the_tests_returns_to_the_fixed_
     assert visited.count("pr") == 1 and visited.count("ci-before-review") == 1 and state.status == OK
 
 
+@pytest.mark.parametrize("suffix", ["reviewed", "fixed"])
+def test_lint_test_failures_after_the_first_push_count_apart_and_resume_from_their_test(suffix):
+    """PR 5191 の指摘 r3-4・r3-5: レビューの後・CI の修正の後のテストの落ちは、最初の push の前の落ちと別の記録で数え、テストが通れば
+    区切る。上限で止まった回は、数えるステップでなく同じテストから流し直す。"""
+    plan = plan_of("implement")
+    test, repeat = step_of(plan, f"lint-test-{suffix}"), step_of(plan, f"lint-test-repeat-{suffix}")
+    log = f"{{state_dir}}/lint-test-{suffix}-causes.jsonl"
+    assert test.run[test.run.index("--causes-log") + 1] == log and repeat.run[repeat.run.index("--log") + 1] == log
+    assert repeat.resume == f"lint-test-{suffix}"
+
+
 def test_a_round_stopped_at_counting_lint_failures_resumes_from_the_lint():
     """PR 5191 の指摘 r2-4: 静的解析の落ちを数えるステップは、打ち直しを対応する静的解析のステップから始める（前の lint.json を数え直さない）。"""
     by_id = {s["id"]: s for s in plan_of("implement")["steps"]}

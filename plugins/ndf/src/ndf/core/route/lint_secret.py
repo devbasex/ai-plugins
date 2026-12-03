@@ -42,6 +42,12 @@ def _read_secret(path: Path) -> Optional[bytes]:
     return data if private and len(data) == HMAC_KEY_BYTES else None
 
 
+def read_secret(log_dir: Path) -> Optional[bytes]:
+    """`log_dir` に既にある HMAC のキー。無いか使えなければ None（`stamp_secret` と違い、キーを作らない）。"""
+    path = log_dir / HMAC_KEY_FILE
+    return _read_secret(path) if os.path.lexists(path) else None
+
+
 def stamp_secret(log_dir: Path) -> Optional[bytes]:
     """合格の記録の識別子の HMAC のキー。`log_dir` の `HMAC_KEY_FILE` を読み、無ければこの利用者だけが読み書きできる形で作る。
 

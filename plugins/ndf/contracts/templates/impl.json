@@ -69,13 +69,13 @@
       {"use": "test", "id": "lint-test", "next": "lint", "on_cause": {"test_failed": "test-repeat"}},
       {"use": "lint-repeat", "id": "lint-repeat-reviewed", "next": "lint-fix-reviewed", "resume": "lint-reviewed"},
       {"use": "lint-fix", "id": "lint-fix-reviewed", "next": "lint-test-reviewed"},
-      {"use": "test", "id": "lint-test-reviewed", "next": "lint-reviewed", "on_cause": {"test_failed": "lint-test-repeat-reviewed"}},
-      {"use": "test-repeat", "id": "lint-test-repeat-reviewed", "next": "lint-test-fix-reviewed"},
+      {"use": "test", "id": "lint-test-reviewed", "run": ["ndf", "route", "test", "--result", "{state_dir}/test.json", "--causes-log", "{state_dir}/lint-test-reviewed-causes.jsonl", "--", "{{test_command}}"], "next": "lint-reviewed", "on_cause": {"test_failed": "lint-test-repeat-reviewed"}},
+      {"use": "test-repeat", "id": "lint-test-repeat-reviewed", "run": ["ndf", "route", "repeat", "--result", "{state_dir}/test.json", "--log", "{state_dir}/lint-test-reviewed-causes.jsonl"], "next": "lint-test-fix-reviewed", "resume": "lint-test-reviewed"},
       {"id": "lint-test-fix-reviewed", "run": ["{{worker}}", "fix"], "next": "lint-test-reviewed"},
       {"use": "lint-repeat", "id": "lint-repeat-fixed", "next": "lint-fix-fixed", "resume": "lint-fixed"},
       {"use": "lint-fix", "id": "lint-fix-fixed", "next": "lint-test-fixed"},
-      {"use": "test", "id": "lint-test-fixed", "next": "lint-fixed", "on_cause": {"test_failed": "lint-test-repeat-fixed"}},
-      {"use": "test-repeat", "id": "lint-test-repeat-fixed", "next": "lint-test-fix-fixed"},
+      {"use": "test", "id": "lint-test-fixed", "run": ["ndf", "route", "test", "--result", "{state_dir}/test.json", "--causes-log", "{state_dir}/lint-test-fixed-causes.jsonl", "--", "{{test_command}}"], "next": "lint-fixed", "on_cause": {"test_failed": "lint-test-repeat-fixed"}},
+      {"use": "test-repeat", "id": "lint-test-repeat-fixed", "run": ["ndf", "route", "repeat", "--result", "{state_dir}/test.json", "--log", "{state_dir}/lint-test-fixed-causes.jsonl"], "next": "lint-test-fix-fixed", "resume": "lint-test-fixed"},
       {"id": "lint-test-fix-fixed", "run": ["{{worker}}", "fix"], "next": "lint-test-fixed"},
       {"id": "mark-unresolved", "run": ["touch", "{state_dir}/unresolved"], "next": "lint-reviewed"}
     ]

@@ -48,8 +48,10 @@ from ndf.core.plan import steps
 from ndf.core.route import lint_pending, lint_steps, local_tests
 from ndf.core.route.lint_pending import Pending
 from ndf.core.route.lint_pending import load_mapping as _load_mapping
+from ndf.core.route.lint_pending import clear_causes
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
-from ndf.core.route.lint_secret import stamp_digest, stamp_secret
+from ndf.core.route.lint_pending import replaceable as _replaceable
+from ndf.core.route.lint_secret import read_secret, stamp_digest, stamp_secret
 from ndf.testing import declared, means, scoped, slots
 
 TOOL = cli.tool_of(__package__)
@@ -187,39 +189,6 @@ def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> 
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _is_causes(data: bytes) -> bool:
-    """`data` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）の中身か。"""
-    try:
-        rows = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
-    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でないか JSON でない行のある記録は、NDF の記録と確かめられない
-        return False
-    return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
-
-
-def _blank(data: bytes) -> bool:
-    """`data` が空か空白だけか（`route repeat` は記録なしとして読む）。UTF-8 でなければ空白だけと確かめられない。"""
-    try:
-        return not data.decode("utf-8").strip()
-    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でない記録は空白だけと確かめられない
-        return False
-
-
-def clear_causes(path: Path, data: Optional[bytes]) -> None:
-    """同じ原因の記録を消す。`data` は呼び手が読んだ記録の中身（読めなければ None）で、判定と検証にはこれを使い読み直さない。
-
-    無いか、リンクでない通常のファイルで空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
-    NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。
-    """
-    if not os.path.lexists(path):
-        return
-    regular = path.is_file() and not path.is_symlink()
-    if regular and data is not None and _blank(data):
-        return
-    if data is None or not _replaceable(path, lambda _p: _is_causes(data)):
-        raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
-    path.unlink()
-
-
 def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]:
     """未コミットの変更が無ければ HEAD の木の id。変更があるか git を打てなければ None。
 
@@ -312,6 +281,37 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional
     return Reused(run_dir, failed)
 
 
+def current_key(
+    project: Mapping[str, Any], suites: Sequence[scoped.LintSuite], tree: Optional[str], secret: Optional[bytes]
+) -> tuple[Optional[Key], frozenset[int]]:
+    """今の設定 `project` と木 `tree` の、合格の記録と比べるキーと、止めない suite の位置（`passed_before` の `advisory`）。"""
+    advisory = means.lint_advisory_suites(project)
+    key = stamp_of(tree, suites, means.lint_suite_limit(project), secret)
+    return key, frozenset(i for i, s in enumerate(suites, 1) if s.name in advisory)
+
+
+def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> bool:
+    """`cwd` で `--log-dir log_dir` の `ndf route lint` を打てば、suite を打たずに合格の記録を使うか（決定 8 と同じ突き合わせ）。
+
+    マージを断られた単位を、静的解析を打ち直さずに push から流し直してよいかを決める（PR 5191 の指摘 r3-6）。キーを作らず、
+    キーか記録が無い・設定を読めない・suite が無いか名前が重なる・未コミットの変更がある・記録が今の設定と木のキーに合わなければ偽。
+    """
+    secret = read_secret(log_dir)
+    if secret is None:
+        return False
+    try:
+        read = lint_steps.read_lint_settings(cwd)
+    except declared.NdfSettingsError:  # noqa: NDF401 ファイル: 読めない設定では突き合わせられないので、静的解析から流し直す
+        return False
+    project = read[1] if read is not None and isinstance(read[1], Mapping) else {}
+    test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
+    suites = scoped.lint_suites(test)
+    if not suites or _names_twice(suites):
+        return False
+    key, soft = current_key(project, suites, probe(cwd), secret)
+    return key is not None and passed_before(log_dir, key, soft) is not None
+
+
 def _is_stamp(path: Path) -> bool:
     """`path` が NDF の書いた合格の記録の形か。"""
     stamp = _load_mapping(path)
@@ -335,16 +335,6 @@ def as_lint(found: Mapping[str, Any]) -> dict[str, Any]:
     """結果に lint の結果だと分かる項目（`metrics.lint`）を足す。"""
     metrics = found.get("metrics")
     return {**found, "metrics": {**(metrics if isinstance(metrics, Mapping) else {}), LINT_METRIC: True}}
-
-
-def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
-    """`path` を消すか置き換えてよいか: 無いか、リンクでない通常のファイルで、書き込めて、NDF の書いた用途のファイル（`ours`）。
-
-    置き換え（`os.replace`）と削除はファイルの書き込みの制限を見ないので、利用者のファイルと読み取り専用のファイルは残す。
-    """
-    if not os.path.lexists(path):
-        return True
-    return path.is_file() and not path.is_symlink() and os.access(path, os.W_OK) and ours(path)
 
 
 def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Pending]:
@@ -874,8 +864,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     advisory = means.lint_advisory_suites(project)
     timeout = means.lint_suite_limit(project)
     tree = tools.probe(cwd)
-    key = stamp_of(tree, suites, timeout, stamp_secret(log_dir) if tree is not None else None)
-    soft = frozenset(i for i, s in enumerate(suites, 1) if s.name in advisory)
+    key, soft = current_key(project, suites, tree, stamp_secret(log_dir) if tree is not None else None)
     reused = passed_before(log_dir, key, soft) if key is not None else None
     if key is not None and reused is not None:
         prune_runs(log_dir, [reused.run_dir], limit=None)

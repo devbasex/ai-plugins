@@ -123,6 +123,17 @@ def test_route_test_reads_any_non_signal_failure_as_test_failed(tmp_path, monkey
         assert json.loads(out.read_text(encoding="utf-8")) == found
 
 
+def test_route_test_clears_the_causes_log_only_when_the_tests_pass(tmp_path, monkeypatch, capsys):
+    """PR 5191 の指摘 r3-4: 通ったテストは同じ原因の記録を消し、落ちの続きを区切る。落ちたときは残す。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (1, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 1 and log.exists()
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (0, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 0 and not log.exists()
+    capsys.readouterr()
+
+
 def test_route_test_passes_signal_and_slot_results_through(tmp_path, monkeypatch, capsys):
     """シグナルで止まった子（128 以上）はテストの落ちと読まず、スロット（test-slot）自身の止まった結果はそのまま返す。"""
     _slot(monkeypatch, tmp_path, "exit 130")

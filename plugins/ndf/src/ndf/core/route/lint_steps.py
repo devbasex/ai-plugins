@@ -56,7 +56,9 @@ def locate_settings(cwd: Path) -> tuple[Optional[Path], bool]:
     """`ndf route lint` が読む設定（`.ndf/project.json`）のパスと、それが `cwd` を含むリポジトリの根にあるか。無ければ `(None, False)`。
 
     `cwd` から根へ向かって探すが、`cwd` を含むリポジトリの外は探さない。`.git` を持つ所（リポジトリか linked worktree の根）で
-    止め、linked worktree ならメインディレクトリ（`git_layout.main_of`。git を起動しない）の設定だけを見る。別のプロジェクトの
+    止め、linked worktree ならメインディレクトリ（`git_layout.main_of`）の設定だけを見る。共通管理領域を別の場所に置いた
+    リポジトリでは、共通管理領域の `core.worktree` が同じ管理領域のメインディレクトリを指すときだけ使う（git の起動 1 回。PR 5191 の
+    指摘 r3-7）。別のプロジェクトの
     配下に置いた独立したリポジトリが、外側のプロジェクトの設定を引き継がないため（PR 5191 の指摘 r2-3）。リポジトリの外では
     `declared.find_setting` と同じく根まで探す。
     """
@@ -67,7 +69,7 @@ def locate_settings(cwd: Path) -> tuple[Optional[Path], bool]:
         if candidate.is_file():
             return candidate, dot_git.exists()
         if dot_git.exists():
-            main = git_layout.main_of(base)
+            main = git_layout.main_of(base, git_layout.configured_main)
             found = main / settings_dir / declared.PROJECT_FILE if main is not None and main != base else None
             return (found, False) if found is not None and found.is_file() else (None, False)
     return None, False
@@ -101,7 +103,7 @@ def declares_lint(location: Path, *, root: Optional[Mapping[str, Any]] = None, k
         return False
     if root is not None and at_root:
         data: Any = root
-    elif known is not None and known[0].resolve() == path:
+    elif known is not None and known[0].resolve() == path.resolve():  # どちらもリンクを解いて比べる（PR 5191 の指摘 r3-8）
         data = known[1]
     else:
         try:
