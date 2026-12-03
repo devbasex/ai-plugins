@@ -401,10 +401,15 @@ class _Stop(Exception):
         self.kind, self.detail = kind, detail
 
 
+def _read_view(conn: Any, machine_id: str) -> View:
+    """接続から記録を読んで組んだ View。"""
+    rev, raw, snap, events = command.read_current(conn, machine_id)
+    return View(machine_id, rev, migrated_order(snap, events), raw, events)
+
+
 def _view_of(st: store.Store, machine_id: str) -> View:
     with store.transaction(st) as conn:
-        rev, raw, snap, events = command.read_current(conn, machine_id)
-    return View(machine_id, rev, migrated_order(snap, events), raw, events)
+        return _read_view(conn, machine_id)
 
 
 def _append(st: store.Store, machine_id: str, kind: str, stage: str, payload: dict[str, Any]) -> None:
@@ -583,11 +588,7 @@ BUSY_READ = "progress.recover-read"
 def _busy_view(st: store.Store, machine_id: str) -> View:
     """書き込みの排他を取らず、締め切りの中で読んだ記録。締め切りに届けば `store.StoreBusy`。"""
 
-    def body(conn: Any) -> View:
-        rev, raw, snap, events = command.read_current(conn, machine_id)
-        return View(machine_id, rev, migrated_order(snap, events), raw, events)
-
-    return store.read_within(st, body, time.monotonic() + limits.seconds(BUSY_READ))
+    return store.read_within(st, lambda conn: _read_view(conn, machine_id), time.monotonic() + limits.seconds(BUSY_READ))
 
 
 def _busy(st: store.Store, a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
