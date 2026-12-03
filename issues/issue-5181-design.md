@@ -22,9 +22,9 @@ graph TD
 
 - **人の判断を待つ指摘**: 次の 2 つを指す。定義は [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」にある
   - 直していないレッドラインの指摘（行の `redline: true`）
-  - 区分が `needs_user`・無い・知らない値の見送り
+  - 見送りの種別が `needs_user`・無い・知らない値である見送り
 - **止まり方**: `--stop-on-hold` のレビューは、その回の結果に人の判断を待つ指摘が残ると `incomplete` で終える。指摘ごとに `held_finding` の欠けを残す（`finish_decide._held`）
-- **レッドラインの指摘の閉じ方**: 修正担当へ渡らず（`journal._blocking`）、修正担当が返した結果も終わり方を変えない。閉じる手段は修正担当の「直した」だけである。そのため、工程の外で直しても未解決のまま残る。指摘の記録は PR ごとの状態ファイルにあり、次の回のレビューへ引き継がれる
+- **レッドラインの指摘の閉じ方**: 修正担当へ渡らない（`journal._blocking`）。修正担当がこの指摘について結果を返しても、終わり方は変わらない。閉じる手段は修正担当の「直した」だけである。そのため、工程の外で直しても未解決のまま残る。指摘の記録は PR ごとの状態ファイルにあり、次の回のレビューへ引き継がれる
 - **ラウンドの区分**（[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) ）: `ndf progress` が `<工程の id>.g<世代>.r<戻し回数>` を `--round-pool` で渡す。単位の PR のレビューも工程と同じ名前を使う（`units_invoke._review_command`）。戻し回数が進むかどうかは次のとおりである
 
   | 戻し回数が進む | 進まない |
@@ -70,8 +70,10 @@ graph TD
     E --> H["回答の無い指摘: これまでどおり<br/>held_finding で止まる"]
 ```
 
-- この設計では、作業を進める AI は、人から受けた回答を指摘ごとに PR のレビューの状態ファイルへ記録する。コマンドは `ndf cross-review answer --pr <単位の PR> --finding <指摘の id> --answer fix|keep …` である。単位のレビューが止まったときの要約に、このコマンドを載せる
-- 次のレビューは、始めに回答を指摘の記録へ当てる。「直す」（`fix`）の指摘は修正担当へ渡る普通の指摘になり、修正担当の「直した」で閉じる。「直さずに残す」（`keep`）の指摘は、回答の日付を理由にした見送りで閉じ、人の判断を待つ指摘から外れる
+この設計では、次のようにする。
+
+- 作業を進める AI は、人から受けた回答を指摘ごとに PR のレビューの状態ファイルへ記録する。コマンドは `ndf cross-review answer --pr <単位の PR> --finding <指摘の id> --answer fix|keep …` である。単位のレビューが止まったときの要約に、このコマンドを載せる
+- 次のレビューは、始めに回答を指摘の記録へ当てる。「直す」（`fix`）の指摘は修正担当へ渡る普通の指摘になり、修正担当の「直した」で閉じる。「直さずに残す」（`keep`）の指摘は、人の回答を根拠にした見送りで閉じ（記録には回答の日付を載せる）、人の判断を待つ指摘から外れる
 - 前の回が `held_finding` で止まった単位の次の回は、その単位だけの新しい区分でレビューする。区分の名前は、工程の区分の名前の後ろに `.h<回の番号>` を足したものである。新しい区分なので、通常ラウンドから数える
 - 回答の無い指摘は、これまでどおり人の判断を待ち、`held_finding` の欠けで止まる
 
@@ -101,7 +103,7 @@ graph TD
 | I2 | PR のレビューの状態 | 回答は追記だけで、前の回答を書き換えない。同じ指摘に複数あれば、最後に記録したものが効く | — |
 | I3 | PR のレビューの状態 | 回答の無い人の判断を待つ指摘は、`--stop-on-hold` のレビューで必ず `held_finding` の欠けになる | テストで縛る（受け入れ条件 4・5） |
 | I4 | 単位の回 | 回の区分の名前は、回の中では変わらない（同じ回の再開は同じ区分で数える） | 回の保存先に書いた名前を読む |
-| I5 | 単位の回 | 区分の名前の後ろの `.h<番号>` は、前の回が `held_finding` で止まったときにだけ新しくなり、それ以外の回は前の回の名前を引き継ぐ（基の区分の名前が変わったときは基の名前に戻る） | テストで縛る（受け入れ条件 1・6・7） |
+| I5 | 単位の回 | 区分の名前の後ろの `.h<番号>` は、前の回が `held_finding` で止まったときにだけ新しくなり、それ以外の回は前の回の名前を引き継ぐ。基の区分の名前（`.h<番号>` を除いた部分）が変わったときは、基の名前に戻る | テストで縛る（受け入れ条件 1・6・7） |
 
 ### ドメインイベント
 
@@ -158,7 +160,7 @@ erDiagram
 | 項目 | 内容 |
 | --- | --- |
 | 名前 | `ndf cross-review answer --pr N [--repo R] [--state-dir D] --finding ID --answer fix\|keep --text TEXT --actor NAME --received-at ISO8601` |
-| 入力 | `--pr`（必須・整数。単位の PR の番号）、`--finding`（必須。`held_finding` の欠けの `name` の指摘の id）、`--answer`（必須。`fix` は直す、`keep` は直さずに残す）、`--text`（必須。人の回答の原文）、`--actor`（必須。回答した人。改行を含まない）、`--received-at`（必須。回答を受けた日時の ISO 8601）。`--repo`・`--state-dir` は `run` と同じ |
+| 入力 | `--pr`（必須・整数。単位の PR の番号）、`--finding`（必須。指摘の id。`held_finding` の欠けの `name` に載る値）、`--answer`（必須。`fix` は直す、`keep` は直さずに残す）、`--text`（必須。人の回答の原文）、`--actor`（必須。回答した人。改行を含まない）、`--received-at`（必須。回答を受けた日時の ISO 8601）。`--repo`・`--state-dir` は `run` と同じ |
 | 出力 | 成功は `status: ok`。`summary` に指摘の id・回答・次の打ち直しで起きること。`items` に記録した回答 1 件 |
 | 失敗の形 | 状態ファイルが無い・PR の番号が違う: `stopped`（`precondition`）。指摘の id が無い・人の判断を待つ指摘でない（I1）・値の形が違う: `stopped`（`invalid`）。どれも記録しない。終了コードは NDF の結果 JSON の規約に従う |
 | 互換性 | 足すだけで、`run` の引数と結果 JSON のキーは変えない。`--stop-on-hold` の結果の `summary` に、回答を記録するコマンドの形を足す |
@@ -194,7 +196,7 @@ sequenceDiagram
 
 | 回答 | 指摘の行に起きること |
 | --- | --- |
-| `fix` | 人の判断を待つフラグ（`redline`）か保留になる見送りの区分を外し、`major` 以上の未解決の普通の指摘として修正担当へ渡す。修正担当への指示に「人が直すと回答した。今のコードで直っていれば直したとして閉じる」を添える |
+| `fix` | 人の判断を待つフラグ（`redline`）か保留になる見送りの種別を外し、`major` 以上の未解決の普通の指摘として修正担当へ渡す。修正担当への指示に「人が直すと回答した。今のコードで直っていれば直したとして閉じる」を添える |
 | `keep` | 見送った（`deferred`）で閉じる。理由は「人の回答（<回答の日付>）を根拠に見送った」。人の判断を待つ指摘から外す |
 | 無い | 変えない（I3） |
 
@@ -252,13 +254,11 @@ sequenceDiagram
   - 同じスプリントの https://github.com/devbasex/ai-plugins/issues/5185 の実装が `journal.py`・`report_decide.py` を触る。実装計画で順序を付ける
   - 実装の中で次の文書を直す
 
-    | 文書 | 直す箇所 |
-    | --- | --- |
-    | [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) | MVV の表とサブコマンドの一覧 |
-    | [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) | — |
-    | [docs/03-rounds-and-tests.md](../plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md) | 区分の説明 |
-    | 確定仕様 [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) | 「人の判断を待つ指摘で止める（決定 14）」と「打ち直し」 |
-    | 確定仕様 [cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) | 「区分の名前の作り方」 |
+    - [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表とサブコマンドの一覧
+    - [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md)
+    - [docs/03-rounds-and-tests.md](../plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md) の区分の説明
+    - 確定仕様 [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」と「打ち直し」
+    - 確定仕様 [cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) の「区分の名前の作り方」
 
 ### 代表のリポジトリでの振る舞い
 
@@ -327,7 +327,7 @@ sequenceDiagram
 
 | 対象 | 試した手段 | 結果と理由 |
 | --- | --- | --- |
-| GitHub の code scanning の通知の更新の API の見送りの理由の値 | 検索「GitHub REST "Update a code scanning alert" dismissed_reason …」 | 検索の結果に該当のページが出なかった。見送りの依頼のページだけで足りるため、取得を続けなかった |
+| GitHub の code scanning で、通知（alert）を更新する API が受け付ける見送りの理由の値 | 検索「GitHub REST "Update a code scanning alert" dismissed_reason …」 | 検索の結果に該当のページが出なかった。見送りの依頼のページだけで足りるため、取得を続けなかった |
 | SonarQube の状態の変更の記録に、変えた人と時刻が残るか | 検索「SonarQube issue "Accept" "False positive" resolution comment who when documentation」 | 検索の結果の範囲では明記が見つからなかった |
 
 調べた量: 候補 2 件・取得の試み 3 回。

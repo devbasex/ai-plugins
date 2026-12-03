@@ -23,7 +23,7 @@ graph TD
   - PR がその操作を承認なしに実行する場合
   - その種類のデータや処理を扱うコードに品質の問題がある場合
 - **番号の判定**（`criteria_decide.redline`）: `mvv` の値が英大文字 1 字と数字の形なら、人の承認が要る操作とみなす。指摘の中身は見ない
-- **ジャーナルの分け方**（`journal._classify`）: 番号が 1 つでもあれば行に `redline: true` と番号の並び（`redline_items`）を書く。この行の扱いは次のとおりで、修正担当が返した結果も終わり方を変えない
+- **ジャーナルの分け方**（`journal._classify`）: 番号が 1 つでもあれば行に `redline: true` と番号の並び（`redline_items`）を書く。この行は次のように扱われる。修正担当がこの行について結果を返しても、終わり方は変わらない
 
   | 渡す先・処理 | 扱い | 箇所 |
   | --- | --- | --- |
@@ -55,7 +55,9 @@ graph TD
     N --> C["記録のコメント<br/>付いていた番号と扱った理由"]
 ```
 
-- この設計では、相手役は基準 5 で表の番号を書くとき、新しい欄 `redline_case` に次のどれかを書く
+この設計では、次のようにする。
+
+- 相手役は基準 5 で表の番号を書くとき、新しい欄 `redline_case` に次のどれかを書く
 
   | 値 | 当たる指摘 |
   | --- | --- |
@@ -76,7 +78,7 @@ graph TD
 | `redline_case` | 文字列 | 許す | 相手役が書いた場合の値（`run`・`fix`・`code`）。空は「番号の付いていない指摘」か「番号はあるが値が無いか知らない値だった」（後者は `redline: true` を持つ） |
 | `noted_redlines` | 文字列の並び | 許す | `code` として普通の指摘に扱った指摘に付いていた番号（MVV の項目の順）。空は「普通の指摘として扱った番号が無い」 |
 
-`code` の行は `redline`・`redline_items`・`mvv` を持たない。`mvv` に入れないのは、未解決のときに `mvv_unresolved` ではなく普通の未解決の欠けにするためである（受け入れ条件 5）。判定した MVV（`judged_mvv`）は書き、MVV が変わったときの判定のやり直しはこれまでと同じに働く。
+`code` の行は `redline`・`redline_items`・`mvv` を持たない。`mvv` に入れないのは、未解決のときに `mvv_unresolved` ではなく普通の未解決の欠けにするためである（受け入れ条件 5）。判定した MVV（`judged_mvv`）は書く。そのため、MVV が変わったときの判定のやり直しはこれまでと同じに働く。
 
 時系列: 前の MVV での判定を外すときは、これまでと同じく履歴の欄（`history`）へ前の値を足す（`journal._unclassify`）。足した 2 つの欄も履歴へコピーする。既存の状態ファイルは移さない。足した欄の無い行は、これまでどおりの分け方のまま読む。
 
@@ -153,12 +155,10 @@ graph TD
   - MVV 判定の記録（`mvv-validation.jsonl` の `mvv-review` の行）に `code` の指摘の `redline` の行は書かない。修正担当が `needs_user` で見送れば、これまでどおり `deferred` の行として承認ゲートの保留になる
   - 実装の中で次の文書を直す
 
-    | 文書 | 直す箇所 |
-    | --- | --- |
-    | [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) | MVV の表 |
-    | [docs/01-state-and-review.md](../plugins/ndf/skills/cross-review/docs/01-state-and-review.md) | — |
-    | [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) | 「修正」 |
-    | 確定仕様 [cross-review-project-mvv.md](../docs/specifications/cross-review-project-mvv.md) | — |
+    - [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表
+    - [docs/01-state-and-review.md](../plugins/ndf/skills/cross-review/docs/01-state-and-review.md)
+    - [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) の「修正」
+    - 確定仕様 [cross-review-project-mvv.md](../docs/specifications/cross-review-project-mvv.md)
   - 同じスプリントの https://github.com/devbasex/ai-plugins/issues/5181 の実装が `journal.py`・`report_decide.py` を触る。実装計画で順序を付ける
 
 ### 代表のリポジトリでの振る舞い
@@ -228,7 +228,7 @@ graph TD
 
 | 対象 | 試した手段 | 結果と理由 |
 | --- | --- | --- |
-| GitHub の code scanning の通知の更新の API の見送りの理由の値 | 検索「GitHub REST "Update a code scanning alert" dismissed_reason …」 | 検索の結果に該当のページが出なかった。見送りの依頼のページだけで足りるため、取得を続けなかった |
+| GitHub の code scanning で、通知（alert）を更新する API が受け付ける見送りの理由の値 | 検索「GitHub REST "Update a code scanning alert" dismissed_reason …」 | 検索の結果に該当のページが出なかった。見送りの依頼のページだけで足りるため、取得を続けなかった |
 | SonarQube の状態の変更の記録に、変えた人と時刻が残るか | 検索「SonarQube issue "Accept" "False positive" resolution comment who when documentation」 | 検索の結果の範囲では明記が見つからなかった |
 
 調べた量: 候補 2 件・取得の試み 3 回。
