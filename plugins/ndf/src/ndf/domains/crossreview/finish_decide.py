@@ -317,7 +317,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
 def _extension_gaps(review: Review) -> list[dict[str, str]]:
     """延長枠切れの欠け。名前は続けるのに要る値（`extension_rounds>=<要る値>`）で、最後のラウンドの修正を相手役がまだ読んでいなければ
     `last_round` の欠けを足す（#5120）。要る値の無い要約（駆動を通さずに作ったもの）は、これまでの名前 `rounds` のまま。"""
-    ext = review.extension or {}
+    ext = review.extension if review.extension is not None else {}
     required = ext.get("required")
     name = f"extension_rounds>={required}" if type(required) is int else "rounds"
     gaps = [_gap(GAP_NO_EXTENSION, name, review.stop[1] if review.stop else "")]

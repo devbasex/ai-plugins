@@ -626,8 +626,8 @@ def test_design_pr_review_fixes_a_failed_design_check_and_reviews_the_fixed_vers
 
 
 def test_design_pr_review_with_the_extension_rounds_used_up_reaches_the_design_check_and_stops_at_the_fixed_review():
-    """#5120: 延長枠切れ（`incomplete`）は設計の検査へ進み、検査が落ちて直した版をレビューし直しても同じ区分で枠が残らないので、
-    `review-fixed` が `incomplete` で終わるとプランはそこで止まる（行き先を持たないので、設計承認ゲートへは進まない）。"""
+    """#5120: 延長ラウンドが残らない停止（`incomplete`）は設計の検査へ進み、検査が落ちて直した後にレビューし直しても同じ区分でラウンドが残らないので、
+    `review-fixed` が `incomplete` で終わるとプランはそこで止まる（ルートを持たないので、設計承認ゲートへは進まない）。"""
     plan = plan_of("design_pr_review", review=["review"])
 
     visited, state = walk(

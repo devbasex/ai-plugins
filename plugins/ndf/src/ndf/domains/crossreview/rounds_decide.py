@@ -196,7 +196,7 @@ def no_reserve_detail(plan_: RoundPlan, pool: str, ignored: bool = False) -> str
     return (
         f"{pool_prefix}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
         f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}。"
-        f"続けるには、worktree を作った元の clone の `.ndf/review.json` で `limits.extension_rounds` を {required_extension(plan_)} 以上にする。{linked}"
+        f"続けるには、worktree を作った元の clone の `.ndf` の `review.json` で `limits.extension_rounds` を {required_extension(plan_)} 以上にする。{linked}"
         f"設定を直した後の続け方: 工程から始めたレビューは、工程の結果の `routes.retry` を実行し、続けて同じステートマシン ID を指定した "
         f"`ndf progress next <machine_id>` を打つ（工程の打ち直しがレビューのステップを通る場合に限る）。単独で始めたレビューは、{again}"
     )

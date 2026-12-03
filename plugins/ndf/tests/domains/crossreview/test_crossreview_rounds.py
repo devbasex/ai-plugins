@@ -251,7 +251,7 @@ def test_reserve_short_is_false_when_the_last_round_only_skipped_the_findings() 
     skipped = {"fix": {"commit": "h0", "fixed": []}, "head": "h0", rd.CRITICAL_KEY: True}
     rounds = _two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, tests={"status": fin.TEST_NOT_RUN}, **skipped))
     assert rd.reserve_short(_plan(rounds), rounds) is False
-    assert _first(rounds) is None  # 枠が無いので、次のラウンドは回さない（誤りの検知にはしない）
+    assert _first(rounds) is None  # 延長ラウンドが残らないので、次のラウンドは回さない（誤りの検知にはしない）
 
 
 def test_reserve_short_is_false_for_an_extension_round_that_read_the_fix_and_only_stopped_in_the_tests() -> None:
@@ -473,7 +473,7 @@ def test_no_reserve_detail_names_the_value_to_set_and_how_to_continue() -> None:
     続け方を載せる。要る値は、使用済みの延長の数に 1 を足し、足された変更要求の回数を引いた値。"""
     rounds = _exhausted()
     text = rd.no_reserve_detail(_plan(rounds), "")
-    assert "延長ラウンド 2" in text and "元の clone" in text and ".ndf/review.json" in text
+    assert "延長ラウンド 2" in text and "元の clone" in text and "`.ndf` の `review.json`" in text
     assert "`limits.extension_rounds` を 3 以上" in text
     assert "`routes.retry`" in text and "`ndf progress next <machine_id>`" in text and "ndf cross-review run" in text
     assert "`limits.extension_rounds` を 1 以上" in rd.no_reserve_detail(_plan(rounds, rejections=2), "")
