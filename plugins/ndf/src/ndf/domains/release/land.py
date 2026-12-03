@@ -619,6 +619,10 @@ class Lander:
         if mismatch:
             return Gate(Landed(False, "refused", "セクションと ruleset が食い違う: " + json.dumps(mismatch, ensure_ascii=False)))
         landing = self.landing
+        if landing.method == merge_method.QUEUE and self._is_bundle(pull) and rules.queue_grouping != merge_method.ALLGREEN:
+            # HEADGREEN は末尾の項目のチェックだけでグループを入れ、版数の確かめに落ちたまとめの PR も後ろの項目と一緒に入る（PR 5197 の r3-3）
+            why = f"本番ブランチの merge queue のグループの方式が {merge_method.ALLGREEN} でない（{rules.queue_grouping}）"
+            return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、{why}。{merge_method.ALLGREEN} にしてから入れる"))
         pr: Optional[dict] = None
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
