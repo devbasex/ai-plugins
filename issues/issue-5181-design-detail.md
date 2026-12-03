@@ -4,7 +4,7 @@
 
 | 指す先 | 中身 |
 | --- | --- |
-| 設計文書 | 決定の理由・不変条件（I1〜I5）・状態ファイルに足す 4 つの並びの欄・始めの区分の決め方の表・回答の当て方と出し直しの表 |
+| 設計文書 | 決定の理由・不変条件（I1〜I5）・状態ファイルに足す 4 つの並びの欄・始めの区分の決め方の表・回答の当て方と出し直しの表・用語（単位・区分・相手役・修正担当・判定役・予備延長枠など） |
 | [要求仕様](./issue-5181-requirements.md) | 受け入れ条件 |
 
 この文書の変更は、[#5185 の詳細設計](./issue-5185-design-detail.md) の次の変更の上に足す。
@@ -14,8 +14,11 @@
 - `skipped_entries`
 - `reviewing._skipped_line`
 
+番号・書き分け・待つ番号・品質の番号は、#5185 の詳細設計の語の表と同じ意味で使う。保護の種類は、指摘が触れる領域の種類（秘密・利用者のデータなど）を相手役が書く欄 `protect` の値である。書き分けは、相手役が番号と一緒に書く `redline_case` の値（`run`・`fix`・`code`。無い・知らない値は `unknown`）である。
+
 | 語 | 意味 |
 | --- | --- |
+| 根拠の記述の確かめ | PR の文書にある MVV の根拠の行（「根拠: Value 3 …」の行）の誤りを、PR に届いた最後の head で確かめること（`drive_mvv._check_final_head`）。結果は `final_check` に持ち、`checked` は確かめ終えたか、`unsent` は PR に届いていない手元のコミットで見つけた誤りの件数である |
 | 回答 | 状態ファイルの `answers` の 1 件（回答の受領） |
 | 指摘の有効な停止 | `findings` にその指摘を含む停止のうち、最後のもの。指摘ごとに決まる（後の停止がほかの指摘だけを示しても変わらない） |
 | 効く回答 | 指摘ごとに、指摘の有効な停止に対する回答のうち `revision` が最も大きいもの |
@@ -338,7 +341,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 最後の head の根拠の記述の確かめの結果は、停止の `final_check` から戻す。今の `reused`（収束の結果を返す）は確かめ終えた head の結果だけを返すので `_FinalCheck(True)` を使うが、保留の停止は確かめ終えていない head でも記録する。停止の `reuse_basis` の `MVV_CHECKED` は最後のラウンドが読んだ head の値で、その後に修正を push した最後の head の結果ではない。`final_check` の `checked` が偽なら、根拠の記述を確かめていないことを示す欠けは、返す結果にもそのまま残る。確かめ直しは、入力が変わって区分を切り替えたラウンドで行う
   - 読んだ PR の確認の結果は、停止の `reviewed` から戻す。元の起動は、ラウンドの途中で送った修正のコミットを `run.pushed` で確かめられるが、打ち直しの起動はそのコミットを送っていないので `reviewed_pr.confirmed` では確かめられない。戻すのは、停止の `reviewed` の `target_repo` と PR の番号が今の起動の対象と同じで、`reviewed_head` が `run_rounds` 件から求めた head と同じときだけである。違えば `reviewed_pr` と `reviewed_base` を None にする（別の PR の確認を出さない）
   - そのため、`outputs.mvv`・`outputs.tests`・`outputs.reviewed`・`outputs.signed_off`・`outputs.gaps`・`items`・`metrics`・`--reviewed-out` と `--reviewed-pr-out` のファイルと、根拠の記述を確かめていない欠けは、停止を記録した起動と同じ値になる。違うのは `summary` に足す「前の保留の結果を返した」と停止の id・コマンドの形だけである
-  - `_summary` の中の `drive_mvv._mvv_results` が MVV の記録の行を書き直す。停止を記録した起動が `mvv_record_failed` で終わっていても、利用者が記録先を直して同じコマンドを打ち直せば、書けなかった行をここで書き直し、`mvv_record_failed` の無い結果を返す。まだ書けなければ、今と同じく `mvv_record_failed` を返す
+  - `_summary` の中の `drive_mvv._mvv_results` は、今も MVV の記録の行を書き直している。この設計では保留の結果を返す経路もこの `_summary` を通すので、ここで行を書き直す。停止を記録した起動が `mvv_record_failed` で終わっていても、利用者が記録先を直して同じコマンドを打ち直せば、書けなかった行をここで書き直し、`mvv_record_failed` の無い結果を返す。まだ書けなければ、今と同じく `mvv_record_failed` を返す
   - 記録のコメントは、今の `reused` と同じく `_reusable_record` が判断する（書き直さずに済めば書き直さない）
   - 停止に返した結果 JSON を保存しない理由: 保存した値を返すと、MVV の記録を書き直す回復の経路と、出力のファイルを書く経路が通らないため
 
@@ -383,7 +386,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `open_stop`・`current_pool`・`switch` | `rounds_decide.pool_of`・`rounds_decide.in_pool` | `grep -n "def pool_of\|def in_pool" rounds_decide.py` | 使えない。ラウンドの記録の区分を読む。切り替えの並びは別の並びなので並べて置く |
 | `returnable` | `rounds_decide.plan` の `reusable` の扱い | `grep -n "reusable" rounds_decide.py drive.py` | 使えない。収束で終わったラウンドを返す判定で、保留の停止の結果には当たらない |
 | `held_reusable` | `scope_decide.reusable_record` | `grep -n "def reusable_record" scope_decide.py` | 使えない（head と収束を求める）。中で `_matches` を使う |
-| `_held_start` | `drive._plan`・`drive._next_slot` | `grep -n "def _plan\|def _next_slot" drive.py` | 使う。今の区分で計画を作って最初のラウンドを始められるかを見るのに、この 2 つを呼ぶ |
+| `_held_start` | `drive._plan`・`drive._next_slot` | `grep -n "def _plan\|def _next_slot" drive.py` | 使う。`drive._plan` で今の区分の計画を作り、`rd.first_extend` で最初のラウンドの種類を決め、`drive._next_slot`（中で `rd.next_slot` を呼ぶ。「地図」の後の `rounds_decide.py` の段落の `first_extend`・`next_slot` はこの呼び方を指す）で最初のラウンドを始められるかを見る |
 | `_input_changed` | `drive._merge_base`・`changes.input_digest` | `grep -n "def _merge_base" drive.py` | 使う |
 | 保留の結果を返す経路 | `drive._summary` の `reused`・`cli._run_locked` | `grep -n "reused" cli.py drive.py` | 使う。収束したラウンドの結果を返す今の経路と同じく、状態ファイルから結果を作り直す。専用の出力の関数は作らない |
 

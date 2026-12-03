@@ -12,7 +12,7 @@
 | --- | --- |
 | 修正担当が指摘を直さなかった | これまで、人の判断を待つ指摘は修正担当へ渡されなかった |
 | AI が工程の外で直しても、指摘が閉じなかった | これまで、指摘は修正担当の結果でしか「直した」にならなかった。直した後のラウンドでも、該当の指摘は未解決のまま残った |
-| ラウンドの上限を広げられなかった | 上限の引数（`--max-rounds`）を上げても、ラウンドを数える区分が使い切りのまま止まった。工程から別の区分へ移す手段も無かった |
+| ラウンドの上限を広げられなかった | 上限の引数（`--max-rounds`）を上げても、ラウンドを数える区分（工程ごとに名前が付く、ラウンドの数え方の区切り。下の「今の姿」）が使い切りのまま止まった。工程から別の区分へ移す手段も無かった |
 | 工程をやり直しても同じだった | `ndf progress retry 実装` の後に `ndf progress next` を打つと、同じ区分のレビューが、延長ラウンドの残りが無い（`no_extension_round`）としてすぐ止まった |
 
 作業を進めていた AI は、別の区分の名前を付けて `ndf cross-review run` を手で打つしかなく、それでも人の判断を待つ指摘は残った。
@@ -23,12 +23,12 @@
 
 ## 今の姿
 
-単位のレビューは、人の判断を待つ指摘がその回の結果に残ると `incomplete` で終え、指摘ごとに種類 `held_finding` の欠けを残して単位をマージしない（確定仕様 [docs/specifications/ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」）。確定仕様は、止まった後について次のように約束している。
+単位のレビューの結果 JSON は、収束しなかった理由の一覧（`gaps`。以下「欠け」）を持つ。単位のレビューは、人の判断を待つ指摘がその回の結果に残ると `incomplete` で終え、指摘ごとに種類 `held_finding` の要素を欠けに残して単位をマージしない（確定仕様 [docs/specifications/ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」）。確定仕様は、止まった後について次のように約束している。
 
 - 単位の承認の仕組みは持たない。利用者は指摘のとおりに直すか、指摘された変更を単位から取り除いてコミットし、`ndf progress next` を打ち直す
 - レビューのステップで止まった単位の打ち直しは、次の回の保存先で、レビューを最初からやり直す（同じ文書の「打ち直し」の表）
 
-人の判断を待つ指摘は、修正担当へ渡さず、直さずに残す（ [plugins/ndf/skills/cross-review/SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表）。レビューのラウンドは、工程が付ける区分の名前ごとに数える（区分の名前は `<工程の id>.g<世代>.r<戻し回数>`、 https://github.com/devbasex/ai-plugins/issues/5042 の決定 4）。
+人の判断を待つ指摘は、修正担当へ渡さず、直さずに残す（ [plugins/ndf/skills/cross-review/SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表）。レビューのラウンドは、工程が付ける区分の名前ごとに数える（区分の名前は `<工程の id>.g<世代>.r<戻し回数>`、 https://github.com/devbasex/ai-plugins/issues/5042 の決定 4）。1 つの区分では、上限（`--max-rounds`）までの通常ラウンドの後に、決まった数（予備延長枠）だけ延長ラウンドを回せる。予備延長枠も使い切った区分は、レビューを始めるとすぐ `no_extension_round` で止まる。
 
 **根本原因:** 約束した打ち直しの経路が、人の判断を待つ指摘については 2 か所で途切れている。
 

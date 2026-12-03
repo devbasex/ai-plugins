@@ -4,15 +4,16 @@
 
 | 指す先 | 中身 |
 | --- | --- |
-| 設計文書 | 決定の理由・欄の意味・同じ行に重なった報告の分け方の表・再掲の扱いの表 |
+| 設計文書 | 決定の理由・欄の意味・同じ行に重なった報告の分け方の表・再掲の扱いの表・用語（相手役・修正担当・判定役・単位・範囲外の後回し・MVV に反する指摘など） |
 | [要求仕様](./issue-5185-requirements.md) | 受け入れ条件 |
 
 同じスプリントの [#5181 の詳細設計](./issue-5181-design-detail.md) と、触るファイルの一部を共有する。共有するのは `journal.py`・`report_decide.py`・`prior_decide.py`・`review-criteria.json`・`reviewing.py` である。この文書の変更を先に入れ、#5181 はその上に足す（見送り済みの一覧の要素に `answered_head` を足すなど）。
 
 | 語 | 意味 |
 | --- | --- |
+| 行 | 指摘のジャーナル（状態ファイルの `findings`）に記録した指摘 1 件。コードの行は「差分で変えた行」と書いて分ける |
 | 番号 | 共通原則かプロジェクト MVV の「必ず人の承認が要る操作」の表の行（`C<番号>`・`P<番号>`）。`criteria_decide.redline` が真になる MVV の項目 |
-| 書き分け | 相手役が番号と一緒に書く `redline_case` の値（`run`・`fix`・`code`） |
+| 書き分け | 相手役（差分を読んで指摘を返す別の AI）が番号と一緒に書く `redline_case` の値。`run` は PR が承認なしにその操作を実行するようになる指摘、`fix` は直すこと自体が承認の要る操作になる指摘、`code` はその種類のデータや処理を扱うコードの品質の指摘（線引きは設計文書の決定 1） |
 | 待つ番号 | 書き分けが `run`・`fix`・無い・知らない値だった番号。行の `redline_items` に入る |
 | 番号ごとの書き分け | 待つ番号を持つ行が、`redline_items` の番号ごとに持つ、観測した書き分けの集合（行の欄 `redline_cases`。`{番号: [書き分け, ...]}`）。書き分けは `run`・`fix`・`code`・`unknown`（無い・知らない値）で、重複を除いてこの決まった順に並べる。同じ番号に報告が重なったら和集合を取るので、報告の到着順によらず同じ値になる（決定 2） |
 | 品質の番号 | 書き分けが `code` だった番号。行の `noted_redlines` に入る |
@@ -62,10 +63,10 @@ docs/specifications/cross-review-project-mvv.md
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `code` の行を、変えた行によらず修正へ進める | `records.mvv_decide` | モジュール | 変更: `proceeds` |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | 記録のコメントの隠しの欄から、書き分けと品質の番号を戻す | `report_decide` | `Carried` | 変更: `Carried`（欄 2 つ）・`_marks_of` |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントの表で `code` の行に番号と理由を添え、隠しの欄に書き分けと品質の番号を残す | `criteria_decide`・`records.mvv_decide` | モジュール | 変更: 定数 `MARKS`・`_finding_rows`。新設: 定数 `REDLINE_CASE`・`NOTED` |
-| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 品質の番号を持つ行を、承認ゲートの保留の読み方で普通の行に数える | 無し | モジュール | 変更: `plain_row`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED` |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 承認ゲートの資料へ載せる保留の指摘を集めるとき（`judged_findings`）、品質の番号を持つ行を、MVV で判定していない普通の行（`plain_row` が真）と同じに数える。人の判断を求めて見送った `code` の行が、保留として承認ゲートへ届く | 無し | モジュール | 変更: `plain_row`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED` |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変更 | 変える関数は無い。`raised_of` の `redline` の引数に、待つ番号かどうかを渡すのは呼び手（`journal.enter`）である | `criteria_decide` | モジュール | 変えない（下の注を参照） |
 
-`raised_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文が無くても重さを下げない今の振る舞いが続く。`code` の行は `_classify` が `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
+`raised_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文（指摘の欄 `impact`）が無くても重さを下げない今の振る舞いが続く。この設計で `_classify` が `code` の行を `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
 
 ## 書き分けの読み取りと基準の文
 
@@ -128,9 +129,9 @@ docs/specifications/cross-review-project-mvv.md
 | `_unclassify` | `journal.py` | 変更 | `(row: dict[str, Any]) -> None` | 履歴へ写す欄と外す欄に `redline_case`・`redline_cases`・`noted_redlines` を足す |
 | `FindingJournal.enter` | `journal.py` | 変更 | `(self, round_no: int, raised: Sequence[dict[str, Any]], items: Sequence[str] = (), mvv: Optional[str] = None, *, head: Optional[str] = None) -> frozenset[str]` | 今の責務に加え、出し直しを読んだラウンドの head `head` を `_raised_again` へ渡す |
 | `FindingJournal._raised_again` | `journal.py` | 変更 | `(self, known: dict[str, Any], item: dict[str, Any], round_no: int, named: Optional[str], mvv: Optional[str], head: Optional[str]) -> None` | `_skip_is_void` に書き分けと head を渡す |
-| `_merged_parking` | `journal.py` | 変更 | `(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]` | 帰属を判定できない指摘のうち、`code` の行も残さない側に数える |
-| `_never_lowered` | `verify_decide.py` | 変更 | `(row: Mapping[str, Any]) -> bool` | 品質の番号を持つ行も、回答によらず下げない |
-| `proceeds` | `leftover_decide.py` | 変更 | `(row: Mapping[str, Any], touched: Touched, *, returned: bool = False, unconfirmed: bool = False) -> bool` | 品質の番号を持つ行も、ほかの条件によらず真（範囲外の後回しにしない） |
+| `_merged_parking` | `journal.py` | 変更 | `(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]` | 出し直された指摘の位置が PR の変更によるものか（帰属）を判定できないとき、今は `redline` の行と保護の種類（指摘が触れる領域の種類。秘密・利用者のデータなどを相手役が欄 `protect` に書く）を持つ行だけを範囲外の後回し（`parked`）にせず修正へ残す。`code` の行もこの残す側に数える |
+| `_never_lowered` | `verify_decide.py` | 変更 | `(row: Mapping[str, Any]) -> bool` | 品質の番号を持つ行も、判定役（重い指摘が実際に起きるかをコードを読んで確かめる AI）の回答によらず、重さを下げない |
+| `proceeds` | `leftover_decide.py` | 変更 | `(row: Mapping[str, Any], touched: Touched, *, returned: bool = False, unconfirmed: bool = False) -> bool` | 品質の番号を持つ行も、ほかの条件によらず真（PR の差分の外を指す指摘を後で起票する処理（範囲外の後回し）へ回さず、このラウンドで修正へ進める） |
 
 `_classify` のシグネチャは変えない。書き分けは今も受け取っている `item` から `criteria_decide.redline_case_of(item.get("redline_case"))` で読む。前の実行から戻すとき（`_restore`・`merge_marks`）は `item` が空なので、戻した行の欄から読む（下の「引き継ぎと記録のコメント」）。
 
@@ -268,7 +269,7 @@ docs/specifications/cross-review-project-mvv.md
 - `_restore`・`merge_marks`
   - 事後条件: 待つ番号を持っていた行は、戻した後も待つ側（決定 2）。`code` の行は、戻した後も `code` の行（受け入れ条件 7）
 - `plain_row`
-  - 事後条件: `judged_findings(holds=True)` が、修正担当が `needs_user`・区分の無い・知らない値で見送った `code` の行を `plain` の保留として返す。`code` の行は `mvv` を持たないので、`judged_findings` の判定済みの枝には入らず、行が 2 回返らない
+  - 事後条件: `judged_findings(holds=True)` が、修正担当が見送りの種別 `needs_user`・種別の無い・知らない値で見送った `code` の行を `plain` の保留として返す。`code` の行は `mvv` を持たないので、`judged_findings` の判定済みの枝には入らず、行が 2 回返らない
 
 ### 内部のデータと定数
 
