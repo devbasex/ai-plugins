@@ -535,7 +535,7 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
 
 
 # 古いテンプレートの写しに `prs` を足す手順の手引き（`prs` の入力を持たない CD の workflow で止めるときの理由に添える）
-WORKFLOW_GUIDE = "plugins/ndf/skills/release/references/release-workflow.md"
+WORKFLOW_GUIDE = "release Skill の release-workflow.md"
 PRS_INPUT = "prs"
 
 
