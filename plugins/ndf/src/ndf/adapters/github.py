@@ -789,7 +789,8 @@ class GitHub:
         で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。"""
         names = list(selections)
         first = names[: branch_file_room(0)]
-        chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
+        aliases = {github_pulls.alias(i): k for i, k in enumerate(first)}  # 別名 → 選択名
+        chunk = {alias: selections[k] for alias, k in aliases.items()}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
         variables = {**self._owner_name(), **github_merge.config_variables(base, path)}
         strict = {"every_error": True} if tolerate or every_error else {}  # 部分応答を使う・最終確認では NOT_FOUND も誤りとして受ける
@@ -797,12 +798,12 @@ class GitHub:
             data = self.graphql(github_pulls.branch_file_query(body), variables, **strict)
         except GitHubError as exc:
             # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
-            told = {github_pulls.alias(i): k in tolerate for i, k in enumerate(first)}
+            told = {alias: k in tolerate for alias, k in aliases.items()}
             repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
             data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
-        out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
+        out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in aliases.items()}
         rest, unread = self.aliased_partial({k: selections[k] for k in names[len(first) :]})
         return github_merge.file_at(repo), {**out, **rest}, unread
 
