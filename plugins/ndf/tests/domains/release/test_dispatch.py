@@ -107,14 +107,16 @@ class ActionsHub(FakeHub):
             page = int(params["page"])
             rows = self.actions_runs[(page - 1) * self.page_size : page * self.page_size]
             return {"workflow_runs": rows, "total_count": len(self.actions_runs)}
-        if path.endswith("/jobs"):
-            return {"jobs": self.jobs.get(int(path.split("/")[-2]), [])}
-        if path.endswith("/annotations"):
-            got = self.notes.get(int(path.split("/")[-2]), [])
-            if isinstance(got, Exception):
-                raise got
-            return [{"message": m} for m in got]
         return super().rest(method, path, payload, params)
+
+    def run_jobs(self, run_id: int) -> list[dict]:
+        return list(self.jobs.get(int(run_id), []))
+
+    def check_annotations(self, check_run_id: int) -> list[str]:
+        got = self.notes.get(int(check_run_id), [])
+        if isinstance(got, Exception):
+            raise got
+        return list(got)
 
     def workflow_run(self, run_id: int) -> dict:
         return next(r for r in self.actions_runs if r["id"] == run_id)

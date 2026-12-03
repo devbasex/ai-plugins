@@ -104,10 +104,8 @@ def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
 def cancel_cause(hub: GitHub, run_id: int) -> str:
     """取り消された実行のジョブと、取り消されたジョブの注記を読み、取り消した主体を決める（読めなければ `unknown`）。"""
     try:
-        jobs = github_actions.run_jobs(hub, run_id)
-        notes = [
-            n for j in jobs if j.get("conclusion") == dd.CANCELLED_CONCLUSION for n in github_actions.check_annotations(hub, int(j["id"]))
-        ]
+        jobs = hub.run_jobs(run_id)
+        notes = [n for j in jobs if j.get("conclusion") == dd.CANCELLED_CONCLUSION for n in hub.check_annotations(int(j["id"]))]
     except (GitHubError, KeyError, TypeError, ValueError):
         return dd.cancel_cause_of(None)
     return dd.cancel_cause_of(notes)

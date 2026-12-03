@@ -722,6 +722,16 @@ class GitHub:
         """ワークフローの実行（`GET /actions/runs/<id>`。`path` が `.github/workflows/<ファイル>@<ref>` の形）の本文。"""
         return self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
 
+    def run_jobs(self, run_id: int) -> list[dict]:
+        """実行 `run_id` のジョブ（`GET /actions/runs/<id>/jobs` の 1 ページ目）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}/jobs", params={"per_page": PER_PAGE})
+        return list(body["jobs"]) if isinstance(body, dict) and isinstance(body.get("jobs"), list) else []
+
+    def check_annotations(self, check_run_id: int) -> list[str]:
+        """check run `check_run_id`（ジョブの ID と同じ）の注記の文（`GET /check-runs/<id>/annotations`）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/check-runs/{int(check_run_id)}/annotations", params={"per_page": PER_PAGE})
+        return [r["message"] for r in (body if isinstance(body, list) else []) if isinstance(r, dict) and isinstance(r.get("message"), str)]
+
     def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         """workflow のファイル名 `workflow` の、ブランチ `branch` のコミット `head_sha` に対する、起動のイベントを問わない実行の
         一覧を読み切る（#4520。push の実行だけを 1 ページ読むのは `workflow_runs`）。"""

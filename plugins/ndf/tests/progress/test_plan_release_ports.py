@@ -168,22 +168,92 @@ def test_5119_a_workflow_without_inputs_has_none_and_a_broken_one_fails():
 def test_5119_sprint_pulls_are_read_in_one_batch_query():
     from ndf.adapters.github_pulls import Pull
 
-    def pull(number, state, merged, head):
+    def pull(number, state, merged, head, merge_sha=""):
         return Pull(
             number=number, state=state, merged=merged, head_sha=head, head_ref="b", base_ref="main", body="", merge_state="",
-            author="", association="",
+            author="", association="", merge_sha=merge_sha,
         )  # fmt: skip
+
+    class _Hub:
+        def __init__(self):
+            self.asked, self.compared = [], []
+
+        def pulls(self, numbers):
+            self.asked.append(tuple(numbers))
+            return {
+                10: pull(10, "open", False, "h1"),
+                11: pull(11, "closed", True, "h2", "m2"),
+                12: None,
+                13: pull(13, "closed", True, "h3", "m3"),
+            }
+
+        def compare_contains(self, base, head):
+            # 本番ブランチ（main）の先頭から辿れるのは #11 のマージコミットだけ
+            self.compared.append((base, head))
+            return base == "m2"
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    real.strategy = type("S", (), {"production": "main"})()
+    got = real.pulls([10, 11, 12, 13])
+    assert real.hub.asked == [(10, 11, 12, 13)] and real.hub.compared == [("m2", "main"), ("m3", "main")]
+    assert got == {
+        10: {"state": "open", "head": "h1"},
+        11: {"state": "merged", "head": "h2", "landed": True},
+        12: None,
+        13: {"state": "merged", "head": "h3", "landed": False},
+    }
+
+
+def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():
+    import json as _json
+
+    from ndf.values import ASSEMBLED_NOTICE
+
+    made = {"pr": 90, "branch": "release/bundle-10", "head": "c0"}
 
     class _Hub:
         def __init__(self):
             self.asked = []
 
-        def pulls(self, numbers):
-            self.asked.append(tuple(numbers))
-            return {10: pull(10, "open", False, "h1"), 11: pull(11, "closed", True, "h2"), 12: None}
+        def run_jobs(self, run_id):
+            self.asked.append(("jobs", run_id))
+            return [{"id": 1, "conclusion": "success"}, {"id": 2, "conclusion": "skipped"}]
+
+        def check_annotations(self, check_run_id):
+            self.asked.append(("notes", check_run_id))
+            return [
+                f"{ASSEMBLED_NOTICE} {_json.dumps(made)}",
+                f"other {_json.dumps({**made, 'pr': 1})}",
+                f"{ASSEMBLED_NOTICE} {_json.dumps({**made, 'pr': '90'})}",
+            ]
 
     real = object.__new__(release_ports._Real)
     real.hub = _Hub()
-    got = real.pulls([10, 11, 12])
-    assert real.hub.asked == [(10, 11, 12)]
-    assert got == {10: {"state": "open", "head": "h1"}, 11: {"state": "merged", "head": "h2"}, 12: None}
+    # 成功したジョブの注記だけを読み、頭と項目の形が合うものだけを作った PR にする
+    assert real.made_by(5) == [made]
+    assert real.hub.asked == [("jobs", 5), ("notes", 1)]
+    with pytest.raises(release_ports.ra.PortError):
+        release_ports.made_of(f"{ASSEMBLED_NOTICE} {{broken")
+
+
+@pytest.mark.parametrize("actions", ["true", None])
+def test_5119_the_notice_the_assembly_prints_is_read_back_as_what_it_made(monkeypatch, capsys, actions):
+    """CD の組み立てが GitHub Actions の中で出す注記は、耐久ワークフローが同じ PR として読み戻せる。外では出さない。"""
+    from types import SimpleNamespace
+
+    from ndf.domains.release import cli as release_cli
+
+    if actions is None:
+        monkeypatch.delenv(release_cli.ACTIONS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(release_cli.ACTIONS_ENV, actions)
+    built = SimpleNamespace(pr=90, branch="release/bundle-10%x", facts=SimpleNamespace(head="c0"))
+    release_cli.notice_made(built)
+    out = capsys.readouterr().out
+    if actions is None:
+        assert out == ""
+        return
+    command, _, message = out.strip().partition("::")[2].partition("::")
+    assert command == "notice"
+    assert release_ports.made_of(message.replace("%25", "%")) == {"pr": 90, "branch": "release/bundle-10%x", "head": "c0"}

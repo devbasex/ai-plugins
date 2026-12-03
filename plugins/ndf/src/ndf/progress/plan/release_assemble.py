@@ -137,13 +137,18 @@ def recorded_head(base: str, pushes: Sequence[tuple[str, str]]) -> str:
     return head
 
 
-def bump_owner(created_at: str, runs: Sequence[Mapping[str, Any]]) -> str:
-    """時刻 `created_at` に作られた版上げの PR が、この世代の開始より後の実行 `runs` の作ったものか（`OWN`・`WAIT`・`FOREIGN`）。
+def bump_owner(found: Mapping[str, Any], runs: Sequence[Mapping[str, Any]], made_by: Callable[[int], Sequence[Mapping[str, Any]]]) -> str:
+    """開いた版上げの PR `found`（`Ports.open_bump` の値）が、この世代の開始より後の実行 `runs` の作ったものか（`OWN`・`WAIT`・`FOREIGN`）。
 
-    `OWN` は、成功した実行の始まりから終わりまでの間に作られた PR だけである。終わっていない実行があれば、決めずに `WAIT`。
+    `OWN` は、成功した実行の始まりから終わりまでの間に作られ、その実行の結果（`made_by(実行の id)`。CD が作った PR の注記）が
+    PR の番号・ブランチ・HEAD のすべてで一致する PR だけである。ブランチ名の書式と作成時刻だけでは、利用者が同じ書式で作った PR と
+    見分けられず、片付けで閉じてブランチを消しうるためである（Value 6・C4）。終わっていない実行があれば、決めずに `WAIT`。
     """
-    if any(r["conclusion"] == RUN_SUCCESS and r["created_at"] <= created_at <= r["updated_at"] for r in runs):
-        return OWN
+    wanted = (int(found["pr"]), str(found["branch"]), str(found["head"]))
+    for r in runs:
+        if r["conclusion"] == RUN_SUCCESS and r["created_at"] <= str(found["created_at"]) <= r["updated_at"]:
+            if any((int(m["pr"]), str(m["branch"]), str(m["head"])) == wanted for m in made_by(int(r["id"]))):
+                return OWN
     return WAIT if any(r["status"] != RUN_COMPLETED for r in runs) else FOREIGN
 
 
@@ -242,8 +247,10 @@ class Ports(NamedTuple):
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
       返す。`inputs` は workflow の入力（組み立ては `step`・`level`、マージは `step`・`pr`。値が None の入力は付けない）
     - `latest_run()`: `workflow_dispatch` で始まった CD の workflow の実行のうち、最新のものの id。無ければ 0
-    - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`status`・`conclusion`・`created_at`・`updated_at`）の並び。
+    - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`id`・`status`・`conclusion`・`created_at`・`updated_at`）の並び。
       手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
+    - `made_by(run)`: CD の実行 `run`（id）が作った PR の `pr`・`branch`・`head` の並び（組み立てが実行の結果に残した注記。
+      `ndf.values.ASSEMBLED_NOTICE`）。無ければ空
     - `overdue(at)`: 起動の記録の時刻 `at`（手元の時計）から、実行が一覧に現れるのを待つ上限の秒を超えたか
     - `open_bump()`: 開いた版上げの PR の `pr`・`branch`・`head`（見つけた時点の PR の HEAD）・`created_at`。無ければ None
     - `start_plan(launch)`: 組み立てのプランを切り離して起動する。`launch` は `generation`・`batch`・`level`（無ければ None）と、
@@ -252,7 +259,8 @@ class Ports(NamedTuple):
       終われば `status`・`step`（止まったステップ）・`summary`・`steps`（ステップ → 出力）・`values`（起動の `pr`・`branch`・`assembled_head`）
     - `parent(commit)`: コミットの親
     - `pull(number)`: PR の `state`（`open`・`closed`・`merged`）と `head`。PR が無ければ None
-    - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。GraphQL の一括照会（`GitHub.nodes`）で
+    - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。マージ済みの PR は、マージコミットが
+      本番ブランチの先頭から辿れるかの `landed` も持つ。GraphQL の一括照会（`GitHub.nodes`）で
       まとめて読む。起動の前と組み直しの前にスプリントの PR を照らすので、PR の数だけ REST を打たない（CD が渡された PR を確かめるときも同じ一括照会を使う）
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
@@ -269,6 +277,7 @@ class Ports(NamedTuple):
     dispatch: Callable[[Mapping[str, Any]], str]
     latest_run: Callable[[], int]
     cd_runs: Callable[[int], Sequence[Mapping[str, Any]]]
+    made_by: Callable[[int], Sequence[Mapping[str, Any]]]
     overdue: Callable[[str], bool]
     open_bump: Callable[[], Optional[Mapping[str, Any]]]
     start_plan: Callable[[Mapping[str, Any]], None]
@@ -310,8 +319,10 @@ def _numbers_of(request: lane.Request) -> list[int]:
 def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls: Mapping[int, Optional[Mapping[str, Any]]]) -> Bundle:
     """照会した PR の状態と HEAD から、出し直させるリクエスト・`prs`・残すリクエストを分ける（I2）。
 
-    マージ済みの PR は `prs` に入れない。未マージの PR を持つリクエストは、保存した HEAD（`heads`）と今の HEAD が同じ PR だけを `prs` に入れ、
-    1 つでも違うか、`heads` を持たなければ、そのリクエストを `returned` にする。
+    本番ブランチへ入ったマージ済みの PR（`landed`。マージコミットが本番ブランチの先頭から辿れる）は `prs` に入れない。マージ済みでも
+    本番ブランチから辿れない PR（本番以外へマージされた）は、組み立てから黙って落とさず、理由を付けてそのリクエストを `returned` にする
+    （CD の `pull_pins.pin_pulls` と同じ判定）。未マージの PR を持つリクエストは、保存した HEAD（`heads`）と今の HEAD が同じ PR だけを
+    `prs` に入れ、1 つでも違うか、`heads` を持たなければ、そのリクエストを `returned` にする。
     """
     prs: list[str] = []
     returned: dict[str, str] = {}
@@ -321,20 +332,28 @@ def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls:
         pins: list[str] = []
         for number in _numbers_of(request):
             got = pulls.get(number)
-            if got is not None and got["state"] == PR_MERGED:
+            if got is not None and got["state"] == PR_MERGED and got.get("landed"):
                 continue
-            saved = heads.get(str(number))
-            if saved is None:
-                returned[key] = "HEAD を保存していないリクエストで、未マージの PR を組めない"
+            why = _unpinnable(number, got, heads.get(str(number)))
+            if why is not None:
+                returned[key] = why
                 break
-            now = None if got is None else got["head"]
-            if got is None or got["state"] != PR_OPEN or now != saved:
-                returned[key] = f"#{number} の HEAD が {saved} から {now} へ動いた"
-                break
-            pins.append(f"{number}@{now}")
+            pins.append(f"{number}@{heads[str(number)]}")
         else:
             prs.extend(p for p in pins if p not in prs)
     return Bundle(tuple(prs), returned, tuple(k for k in batch if k not in returned))
+
+
+def _unpinnable(number: int, got: Optional[Mapping[str, Any]], saved: Optional[str]) -> Optional[str]:
+    """本番ブランチへ入っていない PR `number` を、保存した HEAD `saved` で組めない理由。組めれば None。"""
+    if got is not None and got["state"] == PR_MERGED:
+        return f"#{number} はマージ済みだが、本番ブランチの先頭から辿れない（本番ブランチ以外へマージされた）"
+    if saved is None:
+        return "HEAD を保存していないリクエストで、未マージの PR を組めない"
+    now = None if got is None else got["head"]
+    if got is None or got["state"] != PR_OPEN or now != saved:
+        return f"#{number} の HEAD が {saved} から {now} へ動いた"
+    return None
 
 
 def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:
@@ -847,7 +866,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`・使わない PR `other`）。
     外を読むのは要る分だけ。
 
-    開いた版上げの PR は、開始の記録の `after` より後の実行が作ったもの（`bump_owner`）だけを使う。起動の記録があるのに実行が
+    開いた版上げの PR は、開始の記録の `after` より後の実行が作ったと実行の結果で確かめたもの（`bump_owner`）だけを使う。起動の記録があるのに実行が
     まだ一覧に無ければ、誰が作ったかを決めずに待つ。待ちが上限を超えたら `unlisted` にする。
     """
     got = ports.plan_result(int(started["generation"]))
@@ -856,7 +875,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
     owner = None
     if found is not None:
-        owner = FOREIGN if not _bundle_sent(str(found["branch"]), started) else bump_owner(str(found["created_at"]), runs)
+        owner = FOREIGN if not _bundle_sent(str(found["branch"]), started) else bump_owner(found, runs, ports.made_by)
     foreign = owner == FOREIGN and bool(runs or not dispatched)
     runs_done = bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs)
     # 実行がすべて終わって、版上げの PR もまとめの PR も無いときだけ照会し直す（動いた PR か入らなかった古いリクエストが原因かを見る）

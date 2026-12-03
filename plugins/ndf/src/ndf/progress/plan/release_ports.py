@@ -33,7 +33,7 @@ from ruamel.yaml.error import YAMLError
 from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github, github_queue
-from ndf.adapters.github_pulls import head_in_repo
+from ndf.adapters.github_pulls import Pull, head_in_repo
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
@@ -41,7 +41,7 @@ from ndf.core.plan.files import read_json
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
-from ndf.values import DISPATCH_EVENT
+from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
 
 # 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
 PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
@@ -142,6 +142,23 @@ def workflow_input_names(text: str) -> frozenset[str]:
     return frozenset(str(k) for k in inputs) if isinstance(inputs, dict) else frozenset()
 
 
+def made_of(message: str) -> Optional[dict[str, Any]]:
+    """注記の文 1 件から、組み立てが作った PR の `pr`・`branch`・`head`。頭が `ASSEMBLED_NOTICE` でないか、項目の形が違えば None。
+
+    頭が合うのに JSON として読めなければ `PortError`（CD の成果と確かめられないまま進めない）。"""
+    head, _, body = message.partition(" ")
+    if head != ASSEMBLED_NOTICE:
+        return None
+    try:
+        got = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ra.PortError(f"CD の実行の注記 {ASSEMBLED_NOTICE} の値が JSON でない: {exc}") from None
+    fields = (got.get("pr"), got.get("branch"), got.get("head")) if isinstance(got, dict) else ()
+    if len(fields) != 3 or not isinstance(fields[0], int) or not all(isinstance(f, str) for f in fields[1:]):
+        return None
+    return {"pr": fields[0], "branch": fields[1], "head": fields[2]}
+
+
 def _alive(pid: int) -> bool:
     """プロセスが生きているか（ゾンビは終わったものとして扱う）。"""
     try:
@@ -223,8 +240,17 @@ class _Real:
         return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
 
     def cd_runs(self, after: int) -> list[dict[str, Any]]:
-        kept = ("status", "conclusion", "created_at", "updated_at")
+        kept = ("id", "status", "conclusion", "created_at", "updated_at")
         return [{k: r[k] for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+
+    def made_by(self, run: int) -> list[dict[str, Any]]:
+        """CD の実行 `run` の成功したジョブが注記（`ASSEMBLED_NOTICE`）で残した、作った PR の `pr`・`branch`・`head`。
+
+        ジョブの id はそのジョブのチェックの実行の id で、注記はその実行の結果として GitHub が持つ。"""
+        with _github_failure(f"CD の実行 {run} の結果を読めない"):
+            jobs = [int(j["id"]) for j in self.hub.run_jobs(run) if j.get("conclusion") == ra.RUN_SUCCESS]
+            notes = [n for job in jobs for n in self.hub.check_annotations(job)]
+        return [m for m in (made_of(n) for n in notes) if m is not None]
 
     def overdue(self, at: str) -> bool:
         """起動の記録の時刻 `at` と今を、どちらも手元の時計で比べる（GitHub との時計のずれが効かない）。"""
@@ -348,10 +374,18 @@ class _Real:
         return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
-        """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。"""
+        """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
+
+        マージ済みの PR には、マージコミットが本番ブランチの先頭から辿れるか（`landed`）を、PR ごとに比較の照会 1 回で足す。"""
         with _github_failure("スプリントの PR を読めない"):
             got = self.hub.pulls(numbers)
-        return {n: None if p is None else {"state": ra.PR_MERGED if p.merged else p.state, "head": p.head_sha} for n, p in got.items()}
+            return {n: None if p is None else self._pull_state(p) for n, p in got.items()}
+
+    def _pull_state(self, p: Pull) -> dict[str, Any]:
+        if not p.merged:
+            return {"state": p.state, "head": p.head_sha}
+        landed = bool(p.merge_sha) and self.hub.compare_contains(p.merge_sha, self.strategy.production)
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed}
 
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
@@ -431,6 +465,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         dispatch=real.dispatch,
         latest_run=real.latest_run,
         cd_runs=real.cd_runs,
+        made_by=real.made_by,
         overdue=real.overdue,
         open_bump=real.open_bump,
         start_plan=real.start_plan,

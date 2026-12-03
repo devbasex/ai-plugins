@@ -63,17 +63,3 @@ def dispatched_runs(hub: GitHub, workflow: str, since: Optional[str]) -> list[di
         if not rows or not isinstance(total, int) or len(out) >= total:
             return out
     raise GitHubError(f"{path} の実行が {pages} ページを超える（上限 github.list-pages）")
-
-
-def run_jobs(hub: GitHub, run_id: int) -> list[dict]:
-    """実行 `run_id` のジョブ（`GET /actions/runs/<id>/jobs` の 1 ページ目。取り消しの主体を確かめるだけに使う）。"""
-    body = hub.rest("GET", f"/repos/{hub.repo}/actions/runs/{int(run_id)}/jobs", params={"per_page": PER_PAGE})
-    rows = body.get("jobs") if isinstance(body, dict) else None
-    return list(rows) if isinstance(rows, list) else []
-
-
-def check_annotations(hub: GitHub, check_run_id: int) -> list[str]:
-    """check run `check_run_id`（ジョブの ID と同じ）の注記の文（`GET /check-runs/<id>/annotations`）。"""
-    body = hub.rest("GET", f"/repos/{hub.repo}/check-runs/{int(check_run_id)}/annotations", params={"per_page": PER_PAGE})
-    rows = body if isinstance(body, list) else []
-    return [r["message"] for r in rows if isinstance(r, dict) and isinstance(r.get("message"), str)]

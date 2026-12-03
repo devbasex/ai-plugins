@@ -66,6 +66,8 @@ class FakeReleasePorts:
         self.pull_batches = []
         # `Ports.latest_run` を打った回数
         self.latest_calls = 0
+        # CD の実行の id → その実行が注記で残した、作った PR（`Ports.made_by`）
+        self.made = {OWN_RUN["id"]: [OWN_MADE]}
 
     def ports(self):
         return ra.Ports(
@@ -73,6 +75,7 @@ class FakeReleasePorts:
             # 版上げの PR があり、実行を指定していなければ、その PR を作った実行を返す
             latest_run=self._latest,
             cd_runs=self._runs,
+            made_by=lambda run: self.made.get(run, []),
             overdue=lambda at: self.late,
             open_bump=lambda: self.bump,
             start_plan=self._start,
@@ -135,8 +138,15 @@ class FakeReleasePorts:
         return True
 
 
-# `BUMP` の PR を作った、成功した組み立ての実行
-OWN_RUN = {"status": "completed", "conclusion": "success", "created_at": "2000-01-01T00:00:00Z", "updated_at": "2000-01-01T00:02:00Z"}
+# `BUMP` の PR を作った、成功した組み立ての実行と、その実行が注記で残した作った PR
+OWN_RUN = {
+    "id": 8,
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2000-01-01T00:00:00Z",
+    "updated_at": "2000-01-01T00:02:00Z",
+}
+OWN_MADE = {"pr": 900, "branch": "release/v1.0.1", "head": "c0"}
 RECORD = {"pr": 900, "branch": "release/v1.0.1", "recorded_head": "c1"}
 
 

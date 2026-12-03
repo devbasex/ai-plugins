@@ -35,7 +35,8 @@ H1, H2 = "1" * 40, "2" * 40
 
 
 def _pr(state="open", head=H1):
-    return {"state": state, "head": head}
+    # マージ済みの PR は、本番ブランチの先頭から辿れる（`landed`）ものを既定にする
+    return {"state": state, "head": head, **({"landed": True} if state == "merged" else {})}
 
 
 def _bundled(st, pid, number, head=H1, lane_name="a"):
@@ -104,6 +105,13 @@ def test_5119_start_queries_the_prs_in_one_batch_and_sends_the_pinned_prs(opened
     assert hub.pull_batches == [(10, 11)] and hub.pull_calls == []
     assert hub.dispatched[0]["prs"] == f"10@{H1} 11@{H1}"
     assert read_plan(opened, pid).assemblies[0]["prs"] == [f"10@{H1}", f"11@{H1}"]
+
+
+def test_5119_a_merged_pr_not_in_production_returns_its_request_with_the_reason():
+    reqs = _reqs(("a", {"prs": [1], "heads": {"1": H1}}), ("b", {"prs": [2], "heads": {"2": H1}}))
+    got = ra.bundle_of(reqs, ["a", "b"], {1: {**_pr("merged", H2), "landed": False}, 2: _pr()})
+    assert (got.prs, got.kept) == ((f"2@{H1}",), ("b",))
+    assert "本番ブランチの先頭から辿れない" in got.returned["a"]
 
 
 def test_5119_a_pr_already_in_main_is_not_sent(opened, where):
@@ -260,7 +268,41 @@ def test_5119_a_bundle_pr_of_the_sent_prs_is_launched(opened, where):
     ra.advance_assembly(where, [first], hub.ports())
     hub.bump = {"pr": 90, "branch": "release/bundle-10", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}
     hub.runs = [OWN_RUN]
+    hub.made = {OWN_RUN["id"]: [{"pr": 90, "branch": "release/bundle-10", "head": "c0"}]}
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        [],
+        [{"pr": 91, "branch": "release/bundle-10", "head": "c0"}],
+        [{"pr": 90, "branch": "release/bundle-10", "head": "c9"}],
+    ],
+    ids=["no-notice", "other-pr", "other-head"],
+)
+def test_5119_a_users_bundle_pr_in_the_time_window_is_neither_taken_nor_closed(opened, where, made):
+    """利用者が同じ書式で作ったまとめの PR は、成功した実行の時間帯に作られても、その実行の結果（注記）と番号・HEAD が
+    一致しなければ自分の成果にしない。止まりは PR とブランチを持たないので、組み直しの片付けでも閉じず、ブランチを消さない（r1-7・r2-1・r2-2）。"""
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    ra.advance_assembly(where, [first], hub.ports())
+    users = {"pr": 90, "branch": "release/bundle-10", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}
+    hub.bump, hub.runs, hub.made = dict(users), [OWN_RUN], {OWN_RUN["id"]: made}
+    hub.pulls[90] = {"state": "open", "head": "c0"}
+    hub.branches["release/bundle-10"] = "c0"
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["pr"] is None and stuck.body["branch"] is None
+    assert not [c for c in hub.calls if c[0] == "start"]
+    # 止まりを閉じて組み直しても、利用者の PR を閉じず、ブランチも消さない
+    from release_fakes import close_request
+
+    close_request(opened, pid, got["request"])
+    ra.advance_assembly(where, [first], hub.ports())
+    assert not [c for c in hub.calls if c[0] in ("close", "delete")]
+    assert hub.pulls[90]["state"] == "open" and hub.branches["release/bundle-10"] == "c0"
 
 
 def test_5119_runs_ended_without_a_pr_and_nothing_moved_still_open_stuck(opened, where):
