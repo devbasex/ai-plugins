@@ -89,6 +89,12 @@ def review_path(main: Path) -> Path:
 REVIEW_NAME = Path(places.file_relpath("review")).name
 
 
+def _limits_of(doc: Any) -> Optional[dict[str, Any]]:
+    """設定 `doc` の `limits` の辞書。`doc` か `limits` が辞書でなければ None。"""
+    held = doc.get("limits") if isinstance(doc, dict) else None
+    return held if isinstance(held, dict) else None
+
+
 def _content_state(raw: Optional[bytes]) -> str:
     """設定の中身の状態。無ければ `absent`、`limits` に旧版の `rounds` があれば `legacy`、cross-review が受け付ける形（version 1
     でスキーマに合う）なら `writable`、ほか（読めない・JSON でない・version 2 と 3・形の誤り）は `invalid`。"""
@@ -98,8 +104,8 @@ def _content_state(raw: Optional[bytes]) -> str:
         doc = json.loads(raw)
     except ValueError:
         return INVALID
-    held = doc.get("limits") if isinstance(doc, dict) else None
-    if isinstance(held, dict) and LEGACY_KEY in held:
+    held = _limits_of(doc)
+    if held is not None and LEGACY_KEY in held:
         return LEGACY
     version = doc.get("version") if isinstance(doc, dict) else None
     if isinstance(version, bool) or version != READ_VERSION or contracts.schema_errors(doc, REVIEW_SCHEMA):
@@ -163,7 +169,7 @@ def _settings_doc(raw: Optional[bytes]) -> tuple[dict[str, Any], Optional[int]]:
     doc = json.loads(raw) if raw is not None else dict(NEW_SETTINGS)
     if not isinstance(doc, dict):
         raise ValueError("設定が JSON のオブジェクトでない")
-    held = doc.get("limits") if isinstance(doc.get("limits"), dict) else {}
+    held = _limits_of(doc) or {}
     value = held.get(EXTENSION_KEY)
     if isinstance(value, float) and value.is_integer():
         value = int(value)
@@ -260,7 +266,7 @@ def _replace_in(
         doc, current = _checked_doc(raw)
         if current is not None and current >= value:
             return current, current
-        held = doc["limits"] if isinstance(doc.get("limits"), dict) else {}
+        held = _limits_of(doc) or {}
         tmp: Optional[str] = _temp(dir_fd, {**doc, "limits": {**held, EXTENSION_KEY: value}})
         try:
             if not announced:
