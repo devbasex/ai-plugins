@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import time
@@ -35,13 +36,13 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
-import semver
-
 from ndf.adapters import git as git_mod
+from ndf.adapters import github_queue
 from ndf.adapters import publish as publish_mod
 from ndf.adapters.github import GitHub, GitHubError, text_of
 from ndf.contracts import limits
-from ndf.core import branch_strategy
+from ndf import identity
+from ndf.core import branch_strategy, production_merge
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import forms_decide, included_decide, names_decide, notes_decide, record, version_decide
 from ndf.domains.release import plugins as plugins_mod
@@ -131,24 +132,32 @@ def _makes_latest(hub: GitHub, formats: Sequence[names_decide.NameFormats], unit
 
     Latest のタグは `formats`（公開するコミットの書式と、作業場所の HEAD の今の書式）の順に読み、最初に読めた版数で比べる。
     公開するコミットの書式だけで読むと、タグの書式を変えた後に古いバージョンを公開し直したとき、新しい書式の Latest を同じ単位と
-    識別できずに Latest を古いバージョンへ戻す（PR 5197 の r3-6）。どの書式でも読めなければ、Release の名前（`_release` が書式によらず付ける
-    `<単位> v<バージョン>`）から読む。失敗した古い実行を再実行すると、HEAD も古い書式のままで、新しい書式の Latest を読めないため
-    （PR 5197 の r4-3）。名前は同じ応答にあり、GitHub への照会は増えない。"""
+    識別できずに Latest を古いバージョンへ戻す（PR 5197 の r3-6）。どの書式でも読めなければ、タグが指すコミットの設定の書式で読む
+    （`_tagged_version`）。失敗した古い実行を再実行すると、HEAD も古い書式のままで、新しい書式の Latest を読めないため（PR 5197 の
+    r4-3）。人が編集できる Release の名前は根拠にしない（PR 5197 の r5-6）。"""
     latest = _get(hub, f"/repos/{hub.repo}/releases/latest")
     name = text_of(latest.get("tag_name")) if isinstance(latest, dict) else ""
     found = [f.version_of_tag(unit, name) for f in formats] if name else []
-    current = next((v for v in found if v is not None), None) or _titled_version(latest, unit)
+    current = next((v for v in found if v is not None), None) or (_tagged_version(hub, unit, name) if name else None)
     if current is not None and version_decide.parse(current) > version_decide.parse(version):
         return "false"
     return "true"
 
 
-def _titled_version(release: Any, unit: str) -> Optional[str]:
-    """GitHub Release の名前 `<単位> v<バージョン>`（`_release` の題）から読んだ `unit` のバージョン。形が違えば None。"""
-    title = text_of(release.get("name")) if isinstance(release, dict) else ""
-    prefix = f"{unit} v"
-    version = title[len(prefix) :] if title.startswith(prefix) else ""
-    return version if semver.Version.is_valid(version) else None  # 人が書き換えた名前はバージョンとして読まない
+def _tagged_version(hub: GitHub, unit: str, tag: str) -> Optional[str]:
+    """タグ `tag` が指すコミットの `.ndf/project.json` の `release.tag` の書式で、`tag` を読んだ `unit` のバージョン（Release の名前の
+    元になる SSOT はタグとそのコミットの設定である。PR 5197 の r5-6）。設定のファイルか書式が無い・書式に合わなければ None。
+
+    既知の書式で読めないときだけ、GitHub の内容の API を 1 回打つ。"""
+    text = github_queue.contents_text(hub, hub.repo, production_merge.PROJECT_FILE, f"refs/tags/{tag}")
+    if text is None:
+        return None
+    project = json.loads(text)
+    section = project.get(identity.BRANCH_STRATEGY_SECTION) if isinstance(project, dict) else None
+    release = section.get("release") if isinstance(section, dict) else None
+    if not isinstance(release, dict) or not isinstance(release.get("tag"), str):
+        return None
+    return names_decide.formats_of(release).version_of_tag(unit, tag)
 
 
 def _release(

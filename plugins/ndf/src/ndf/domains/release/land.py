@@ -30,7 +30,6 @@ merge queue があればその方式でキューへの追加だけを送り、�
 
 from __future__ import annotations
 
-import base64
 import json
 import time
 from collections.abc import Callable
@@ -40,7 +39,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.adapters import ci, merge_queue
+from ndf.adapters import ci, github_queue, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
@@ -549,15 +548,7 @@ class Lander:
 
     def _file_at(self, ref: str, path: str) -> Optional[str]:
         """`ref` の時点のファイルの中身（無ければ None）。"""
-        try:
-            got = self.hub.rest("GET", f"/repos/{self.hub.repo}/contents/{quote(path)}", params={"ref": ref})
-        except GitHubError as exc:
-            if exc.status == NOT_FOUND:
-                return None
-            raise
-        if not isinstance(got, dict) or got.get("encoding") != "base64":
-            return None
-        return base64.b64decode(text_of(got["content"])).decode("utf-8", errors="replace")
+        return github_queue.contents_text(self.hub, self.hub.repo, path, ref)
 
     def _version_rows(self, ref: str) -> list[tuple[str, str]]:
         """`ref` の時点の登録から求めた版数の候補（`version_rows`）。"""

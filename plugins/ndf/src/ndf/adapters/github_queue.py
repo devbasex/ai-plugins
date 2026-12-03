@@ -4,6 +4,7 @@
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
 - `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
+- `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
 - `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめとキューの検査が共有する）
 
 `GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -168,6 +170,22 @@ def actions_app_id(hub: GitHub) -> Optional[int]:
         return None
     found = got.get("id") if isinstance(got, dict) else None
     return found if isinstance(found, int) else None
+
+
+def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
+    """リポジトリ `repo` の `ref`（ブランチ・タグ・SHA）の時点の `path` のファイルの本文（GitHub の内容の API）。
+
+    無い（404）・base64 でなければ None。ほかの失敗は `GitHubError`。マージの前の版数の確かめ（`land`）と、Latest のタグの書式の
+    解決（`tagging`）が共有する（PR 5197 の r5-6）。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": ref})
+    except GitHubError as exc:
+        if exc.status != HTTPStatus.NOT_FOUND:
+            raise
+        return None
+    if not isinstance(got, dict) or got.get("encoding") != "base64":
+        return None
+    return base64.b64decode(text_of(got.get("content"))).decode("utf-8", errors="replace")
 
 
 def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> Optional[str]:

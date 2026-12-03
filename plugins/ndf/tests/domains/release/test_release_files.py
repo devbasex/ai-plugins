@@ -774,12 +774,24 @@ def test_pr_5197_publish_keeps_a_newer_latest_across_a_tag_format_change(tmp_pat
     assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")
 
 
-@pytest.mark.parametrize(
-    ("title", "want"), [("kit v1.3.0", "false"), ("kit v1.2.0", "true"), ("kit-extra v9.0.0", "true"), ("手で変えた", "true")]
-)
-def test_pr_5197_publish_reads_the_latest_version_from_its_title_when_no_format_matches(tmp_path: Path, title: str, want: str) -> None:
-    """PR 5197 の r4-3: 失敗した古い実行を再実行すると、公開するコミットも作業場所の HEAD も古いタグの書式で、新しい書式の Latest の
-    タグを読めない。そのときは Release の名前（`<単位> v<バージョン>`）でバージョンを読み、同じ単位のより新しいバージョンなら Latest にしない。"""
+def _tag_setting(hub: FakeHub, tag: str, form: str | None) -> None:
+    """Latest のタグ `tag` が指すコミットの `.ndf/project.json`（`release.tag` が `form`。None ならファイルが無い）の内容の API の応答。"""
+    import base64
+
+    path = "/repos/o/r/contents/.ndf/project.json"
+    if form is None:
+        hub.responses[("GET", path)] = not_found()
+        return
+    sec = section("plugin")
+    sec["release"]["tag"] = form
+    text = json.dumps({"version": 1, "branch_strategy": sec})
+    hub.responses[("GET", path)] = {"content": base64.b64encode(text.encode()).decode(), "encoding": "base64"}
+
+
+def test_pr_5197_publish_reads_the_latest_version_with_the_tag_format_at_its_commit(tmp_path: Path) -> None:
+    """PR 5197 の r4-3・r5-6: 失敗した古い実行を再実行すると、公開するコミットも作業場所の HEAD も古いタグの書式で、新しい書式の
+    Latest のタグを読めない。そのときはタグが指すコミットの設定の書式でタグを読む。人が編集できる Release の名前（ここでは古い
+    バージョンに書き換えた）は根拠にせず、同じ単位のより新しいバージョンなら Latest にしない。"""
     root, _ = _bumped_repo(tmp_path)
     before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
     git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
@@ -788,9 +800,29 @@ def test_pr_5197_publish_reads_the_latest_version_from_its_title_when_no_format_
     hub = FakeHub()
     _bump_pull(hub, bumped, (_block(),))
     _absent(hub, "kit-v1.2.3")
-    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "release-kit-1.3.0", "name": title}
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "release-kit-1.3.0", "name": "kit v1.2.0"}
+    _tag_setting(hub, "release-kit-1.3.0", "release-{plugin}-{version}")
     sec = section("plugin")
     sec["release"].update(old)
     tagging.publish(root, hub, bumped, Strategy(sec), since=before)
     release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
-    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", want)
+    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")
+
+
+@pytest.mark.parametrize(
+    ("tag", "form", "want"),
+    [
+        ("release-kit-1.3.0", "release-{plugin}-{version}", "false"),
+        ("release-kit-1.2.0", "release-{plugin}-{version}", "true"),
+        ("release-kit-extra-9.0.0", "release-{plugin}-{version}", "true"),
+        ("release-kit-1.3.0", None, "true"),
+    ],
+)
+def test_pr_5197_latest_is_judged_by_the_tag_format_at_its_commit(tag: str, form: str | None, want: str) -> None:
+    """PR 5197 の r5-6・r5-10: 既知の書式で読めない Latest のタグは、タグが指すコミットの設定の書式で読む。同じ単位のより新しい
+    バージョンだけ Latest にせず、別の単位・より古いバージョン・設定が無いタグなら Latest にする（Release の名前は読まない）。"""
+    hub = FakeHub()
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": tag, "name": "kit v9.9.9"}
+    _tag_setting(hub, tag, form)
+    formats = names_decide.formats_of({"tag": "{plugin}-v{version}"})
+    assert tagging._makes_latest(hub, (formats,), "kit", "1.2.3") == want
