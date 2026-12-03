@@ -186,7 +186,6 @@
   "plugins/ndf/tests/domains/hooks/test_judge_child.py": 0.3,
   "plugins/ndf/tests/domains/hooks/test_judge_child_read.py": 0.0,
   "plugins/ndf/tests/domains/hooks/test_metrics.py": 0.1,
-  "plugins/ndf/tests/domains/hooks/test_reading_check.py": 0.1,
   "plugins/ndf/tests/domains/hooks/test_registration.py": 0.1,
   "plugins/ndf/tests/domains/hooks/test_relay_busy.py": 0.4,
   "plugins/ndf/tests/domains/hooks/test_relay_busy_kind.py": 0.1,

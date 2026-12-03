@@ -13,8 +13,7 @@ from ndf.domains.relay import signals
 
 from ._hooks import call_entry, deny_reason, records, sample, usage_transcript
 
-# オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので、区分つきの質問で確かめる（リポジトリの外なので
-# reading-check は調べられずに通す）
+# オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので、区分つきの質問で確かめる
 ASK = {
     "tool_name": "AskUserQuestion",
     "tool_input": {"questions": [{"question": "q"}], "metadata": {"source": "ndf-ask:x"}},
