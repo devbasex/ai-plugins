@@ -18,6 +18,15 @@ from ndf.contracts import limits
 from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
 
+# github.com の URL の先頭（PR の URL を組む・本文の URL からリポジトリを読む）
+GITHUB_URL = "https://github.com/"
+
+
+def pull_url(repo: str, number: int) -> str:
+    """リポジトリ（`<所有者>/<リポジトリ>`）の PR の URL。"""
+    return f"{GITHUB_URL}{repo}/pull/{number}"
+
+
 def same_repo(a: str, b: str) -> bool:
     """2 つのリポジトリ名（`<所有者>/<リポジトリ>`）が同じか。GitHub の名前は大文字小文字を区別しない。"""
     return a.lower() == b.lower()
@@ -29,7 +38,7 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
     for m in CLOSING.finditer(body):
         ref = m.group(1)
         where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
-        owner_repo = where.removeprefix("https://github.com/").removeprefix("http://github.com/")
+        owner_repo = where.removeprefix(GITHUB_URL).removeprefix("http://github.com/")
         if owner_repo and not same_repo(owner_repo, repo):
             continue
         if int(number) not in out:
@@ -97,6 +106,12 @@ def account_id_of(raw: Any) -> int:
 def target_of(node: dict) -> tuple[str, str]:
     """GraphQL の PR の節点のマージ先のブランチと head の SHA（無ければ空文字）。"""
     return text_of(node.get("baseRefName")), text_of(node.get("headRefOid"))
+
+
+def previous_name(row: Any) -> Optional[str]:
+    """PR の変更ファイル 1 件の、改名・複製の元のパス（`previous_filename`）。無ければ None。"""
+    got = row.get("previous_filename") if isinstance(row, dict) else None
+    return got if isinstance(got, str) else None
 
 
 def graphql_string(value: str) -> str:
@@ -389,11 +404,15 @@ def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[st
     return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
 
 
-def partial_repository(exc: Any) -> Optional[dict[str, Any]]:
-    """誤り `exc`（`GitHubError`）と一緒に返った `repository` の値。無ければ None。"""
-    data = getattr(exc, "partial", None)
+def repository_of(data: Any) -> Optional[dict[str, Any]]:
+    """GraphQL の応答の `data` の `repository` の値。辞書でなければ None。"""
     got = data.get("repository") if isinstance(data, dict) else None
     return got if isinstance(got, dict) else None
+
+
+def partial_repository(exc: Any) -> Optional[dict[str, Any]]:
+    """誤り `exc`（`GitHubError`）と一緒に返った `repository` の値。無ければ None。"""
+    return repository_of(getattr(exc, "partial", None))
 
 
 def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
@@ -401,6 +420,16 @@ def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
     wanted = set(aliases)
     paths = getattr(exc, "paths", ())
     return bool(paths) and bool(wanted) and all(p is not None and len(p) >= 2 and p[0] == "repository" and p[1] in wanted for p in paths)
+
+
+def _keep_partial(exc: GitHubError, chunk: dict[str, str], keys: list[str], out: dict[str, Any]) -> tuple[str, ...]:
+    """失敗した 1 回の読み取り（エイリアス `chunk`・名前 `keys`）で GitHub が返した読めた分を `out` へ入れ、読めなかった名前を返す。"""
+    got = repository_of(exc.partial)
+    if not got:
+        return tuple(keys)
+    missed = _missed_aliases(exc, got, chunk)
+    out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
+    return tuple(k for a, k in zip(chunk, keys) if a in missed)
 
 
 def read_aliased(
@@ -420,18 +449,12 @@ def read_aliased(
         except GitHubError as exc:
             if not keep_going:
                 raise
-            got = exc.partial.get("repository") if isinstance(exc.partial, dict) else None
-            got = got if isinstance(got, dict) else {}
-            missed = _missed_aliases(exc, got, chunk) if got else set(chunk)
-            out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
-            names = tuple(k for a, k in zip(chunk, keys) if a in missed)
+            names = _keep_partial(exc, chunk, keys, out)
+            later = tuple(k for b in batches[i + 1 :] for k in b) if exc.blocks_rest else ()
+            if names or later:
+                unread.append(Unread((*names, *later), exc))
             if exc.blocks_rest:
-                later = tuple(k for b in batches[i + 1 :] for k in b)
-                if names or later:
-                    unread.append(Unread((*names, *later), exc))
                 break
-            if names:
-                unread.append(Unread(names, exc))
             continue
         out.update({k: repo.get(a) for a, k in zip(chunk, keys)})
     return out, unread

@@ -478,6 +478,8 @@ def test_4795_an_old_command_after_a_rejection_does_not_merge(monkeypatch, capsy
     section = _section(deliveries="manual")
     hub = _bound_hub(monkeypatch, section, queued=queued)
     old = _bound(hub, section)
+    if queued:
+        _bind_entry(hub, old)  # NDF がこの承認で入れた項目（結び付けの無い項目は外さない）
     _bound(hub, section, "rejected", reask=True)
     assert ci_cli.main(_merge_cmd(*old)) == causes.exit_code("approval_stale")
     assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
@@ -499,6 +501,8 @@ def test_4795_a_change_to_no_approval_after_presenting_is_stale_at_first(monkeyp
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=queued)
     bound = _bound(hub, section)
+    if queued:
+        _bind_entry(hub, bound)
     hub.files = {"main": (merge_hub.project_text(_section(deliveries="manual")), "c2")}
     assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("approval_stale")
     assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
@@ -775,7 +779,7 @@ def trail_publisher(hub: merge_hub.MergeHub):  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.parametrize(
-    ("change", "word"),
+    ("change", "missing"),
     [
         (lambda r: r[0]["parameters"].update(grouping_strategy="HEADGREEN"), "ALLGREEN"),
         (lambda r: r[1]["parameters"].update(required_status_checks=[]), "ndf-release-config"),
@@ -787,8 +791,11 @@ def trail_publisher(hub: merge_hub.MergeHub):  # type: ignore[no-untyped-def]
         (lambda r: r.pop(2), "SHA を固定"),
     ],
 )
-def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing(monkeypatch, capsys, last_result, change, word) -> None:
-    """照らせない構成: グループの方式・必須のチェックの発行元・定義の固定のどれかが欠ければ、キューへ追加せずに `refused` と直し方。"""
+def test_5099_a_queue_that_cannot_check_the_approval_is_enqueued_on_the_self_route(
+    monkeypatch, capsys, last_result, change, missing
+) -> None:
+    """照らせない構成（#4795 では `refused`）: グループの方式・必須のチェックの発行元・定義の固定のどれかが欠けても、`ndf ci merge` は
+    止めずに NDF だけで照らす経路で入れ、キューがマージするまで待つ。`outputs.queue_check` は `self`。"""
     import copy
 
     section = _section()
@@ -798,17 +805,37 @@ def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueuein
     change(rules)
     hub.rules_of = {"main": rules}
     found = _run(_merge_cmd(*bound), capsys, last_result)
-    assert found["kind"] == "refused" and word in found["cause"]["detail"] and hub.enqueued == []
+    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self", missing
+    assert hub.enqueued == [7] and hub.merged == [7]
 
 
-def test_4795_a_pinned_definition_that_does_not_run_the_check_is_refused(monkeypatch, capsys, last_result) -> None:
-    """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ照らせない構成として止まる。"""
+def test_5099_a_complete_configuration_does_not_read_the_earlier_entries(monkeypatch, capsys, last_result) -> None:
+    """照らせる構成がそろうとき、キューの検査が照らすので、前に並ぶ項目の確認（キューの項目と変更ファイルの読み取り）を足さない（退行しない）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    hub.ahead, hub.changes = [(8, "b" * 40)], {8: [".ndf/project.json"]}
+    assert _run(_merge_cmd(*_bound(hub, section)), capsys, last_result)["kind"] == "ok"
+    assert hub.enqueued == [7] and "queue_items" not in hub.calls and "pull_files" not in hub.calls
+
+
+def test_5099_approved_config_alone_is_refused_without_reading_the_rules(monkeypatch, capsys, last_result) -> None:
+    """`--approved-config` だけで `--presentation` と `--approval` が無い呼び出しは、承認に結び付けられないので、アサーション違反で異常終了せず
+    `refused` で止まる。停止理由に足りない引数を書く（届け先が手動だけなので承認の判定は通り、方式の確かめまで進む）。"""
+    section = _section(deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    found = _run(_merge_cmd("--approved-config", "c1"), capsys, last_result)
+    assert found["kind"] == "refused" and "--presentation" in found["cause"]["detail"] and "--approval" in found["cause"]["detail"]
+    assert hub.enqueued == [] and hub.merged == [] and "branch_rules" not in hub.calls
+
+
+def test_5099_a_pinned_definition_that_does_not_run_the_check_takes_the_self_route(monkeypatch, capsys, last_result) -> None:
+    """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ、キューの検査は照らせないので NDF だけで照らす経路に入る。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section)
     bound = _bound(hub, section)
     hub.workflow_files = {FLOW_SHA: _template().replace("ndf ci queue-check", "true")}
-    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "refused"
-    assert hub.enqueued == []
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "ok" and found["outputs"]["queue_check"] == "self" and hub.enqueued == [7]
 
 
 def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monkeypatch, capsys, last_result) -> None:
@@ -822,6 +849,20 @@ def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monke
     trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
     found = _run(_merge_cmd(*old), capsys, last_result)
     assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "superseded"
+    assert hub.pulls_of[7].queued and hub.dequeued == []
+
+
+def test_5099_an_old_command_leaves_an_entry_the_user_added_from_github(monkeypatch, capsys, last_result) -> None:
+    """古いコマンドで止まるとき、追加時刻を読めても NDF の結び付けの記録が無い項目（利用者が GitHub から入れた項目かもしれない）は外さず、
+    承認の取り直しでなく `transient` で、PR がキューに残ってマージされ得ることと確かめ方を返す。
+    却下の回答は回答の側が PR を外すので、別の承認で出し直して古いコマンドを失効させる。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    old = _bound(hub, section)
+    _bound(hub, section, reask=True)
+    found = _run(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "origin_unknown"
+    assert "マージされ得る" in found["cause"]["detail"] and "キューの画面" in found["cause"]["detail"]
     assert hub.pulls_of[7].queued and hub.dequeued == []
 
 
@@ -937,60 +978,15 @@ def test_i002_an_unbound_entry_in_the_queue_is_bound_once_and_awaited(monkeypatc
 
 
 def _queued_and_bound(monkeypatch: pytest.MonkeyPatch) -> tuple[merge_hub.MergeHub, list[str]]:
-    from ndf.core import merge_approval
-
     section = _section()
     hub = _bound_hub(monkeypatch, section, queued=True)
     bound = _bound(hub, section)
-    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7]))
+    _bind_entry(hub, bound)
     return hub, bound
 
 
-def test_5133_strict_fast_forward_refuses_a_method_other_than_the_declared_commit(monkeypatch, capsys, last_result) -> None:
-    """規則の無い `strict` の早送りは、`--method` が設定の `merge.commit` と違えば、参照を動かさずに `refused` で止まる。"""
-    section = _section(method="strict", commit="rebase")
-    hub = _bound_hub(monkeypatch, section)
-    args = _bound(hub, section)
-    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
-    detail = last_result(capsys.readouterr().out)["cause"]["detail"]
-    assert "指定した方式 merge" in detail and "rebase" in detail
-    assert hub.refs == [] and "merge" not in hub.calls
+def _bind_entry(hub: merge_hub.MergeHub, bound: list[str]) -> None:
+    """今のキューの項目を、`_bound` が返した承認に結び付ける（NDF がその承認で入れた項目にする）。"""
+    from ndf.core import merge_approval
 
-
-def _outside_fast_forward_hub(monkeypatch):
-    """工程の外の PR（head `fix/typo`）を、規則の無い `strict` の早送りで本番へ入れる偽物。マージ先の更新履歴は PR を開く前の 1 件だけ。"""
-    section = _section(method="strict", commit="rebase")
-    hub = _bound_hub(monkeypatch, section)
-    hub.pulls_of[7] = hub.pulls_of[7]._replace(head_ref="fix/typo", created_at="2026-06-01T00:00:00Z")
-    hub.config_tip = "t1"
-    hub.activity = [{"id": 1, "before": "t0", "after": "t1", "timestamp": "2026-05-01T00:00:00Z"}]
-    hub.texts_at = {"t1": hub.files["main"][0]}
-    return hub
-
-
-def test_5133_an_outside_fast_forward_rejudges_even_when_the_blob_is_unchanged(monkeypatch) -> None:
-    """承認を省く早送りは、読み直した設定の blob が同じでも判定し直し、履歴の差分を確かめてから参照を進める。"""
-    hub = _outside_fast_forward_hub(monkeypatch)
-    assert ci_cli.main(_merge_cmd(method="rebase")) == 0
-    assert hub.refs == [("main", hub.tip, merge_hub.HEAD)] and hub.calls.count("branch_activity") == 2
-
-
-def test_5133_an_outside_fast_forward_stops_when_a_version_in_between_fits_the_process(monkeypatch, capsys, last_result) -> None:
-    """待つ間に設定が変わって元へ戻り blob が同じでも、その間のバージョンで工程の PR に当たれば、参照を動かさずに止まる。"""
-    hub = _outside_fast_forward_hub(monkeypatch)
-    hub.pulls_of[7] = hub.pulls_of[7]._replace(head_ref="develop")
-    real = hub.compare_tip
-
-    def changed_while_checking(*a: object, **k: object):  # type: ignore[no-untyped-def]
-        at = "2026-06-02T00:00:00Z"
-        hub.activity[:0] = [
-            {"id": 3, "before": "tb", "after": "t1", "timestamp": at},
-            {"id": 2, "before": "t1", "after": "tb", "timestamp": at},
-        ]
-        base = {**_section(method="strict", commit="rebase"), "branches": {"base": "develop", "production": "main"}}
-        hub.texts_at["tb"] = merge_hub.project_text(base)
-        return real(*a, **k)  # type: ignore[arg-type]
-
-    hub.compare_tip = changed_while_checking  # type: ignore[method-assign]
-    assert ci_cli.main(_merge_cmd(method="rebase")) == causes.exit_code("refused")
-    assert hub.refs == [] and "判定からやり直す" in last_result(capsys.readouterr().out)["cause"]["detail"]
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7]))

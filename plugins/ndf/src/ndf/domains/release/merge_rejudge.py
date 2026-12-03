@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from typing import NamedTuple, Optional
 
-from ndf import ci_queue
+from ndf import ci_queue_check
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
@@ -143,7 +143,7 @@ class Rejudge:
 
     def _approved_entry(self, now: github_merge.FileAt) -> Callable[[Optional[str]], bool]:
         """キューにある項目（追加時刻を受ける）を残してよいかを確かめる関数。項目に結び付いた承認が、今の HEAD・マージ先と、最終確認で読んだ
-        設定のバージョン `now.oid` で有効なら真（`ci_queue.entry_approved`。キューの検査と同じ確かめ方）。
+        設定のバージョン `now.oid` で有効なら真（`ci_queue_check.entry_approved`。キューの検査と同じ確かめ方）。
 
         この送信は止めるが、別の実行が承認を得て入れた項目まで取り消すと、順番を失って入れ直すことになるためである。
         `GitHub.merge` が、PR がキューにあるときだけ呼ぶ（キューに無ければ照会しない）。コメントの一覧は、`__call__` が読んでいればそれを使う。
@@ -152,7 +152,7 @@ class Rejudge:
         def keep(entry_at: Optional[str]) -> bool:
             try:
                 seen = self._seen if self._seen is not None else self._hub.comments(self._pull.number)
-                return ci_queue.entry_approved(self._hub, seen, self._pull, now.oid, entry_at)
+                return ci_queue_check.entry_approved(self._hub, seen, self._pull, now.oid, entry_at)
             except GitHubError:  # noqa: NDF401 ネットワーク: 証跡を読めなければ項目を残さず、外す側へ倒す
                 return False
 

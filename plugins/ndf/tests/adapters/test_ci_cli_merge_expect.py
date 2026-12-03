@@ -14,7 +14,7 @@ import pytest
 
 from ndf import ci_cli, ci_queue
 from ndf.adapters.github_merge import MergeExpect
-from ndf.core import merge_approval
+from ndf.core import merge_approval, merge_method
 
 TARGET = merge_approval.MergeTarget("o/r", 7, "main", "a" * 40)
 
@@ -78,7 +78,7 @@ def _queue_send(monkeypatch: pytest.MonkeyPatch, outside: bool) -> tuple[_Hub, A
     monkeypatch.setattr(ci_queue, "merge_bound", lambda waiting, pair: captured.setdefault("w", waiting) and "done")
     hub = _Hub()
     args = SimpleNamespace(method="merge", argv=["merge"], budget=1)
-    ci_cli._queue_merge(args, hub, _reading("c3"), _rejudge(outside, bound=object()), "b" * 40)
+    ci_cli._queue_merge(args, hub, _reading("c3"), _rejudge(outside, bound=object()), "b" * 40, merge_method.CHECKED)
     return hub, captured["w"]
 
 
@@ -96,3 +96,4 @@ def test_the_queue_send_builds_a_queue_only_expect_that_always_rejudges(monkeypa
     assert got.before_enqueue is before
     assert got.queue_only is True
     assert (got.before_verify is _verify) is outside
+    assert got.release is None  # キューの検査の経路は PR の ID で外す（#5099）

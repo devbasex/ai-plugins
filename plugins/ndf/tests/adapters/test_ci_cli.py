@@ -496,7 +496,7 @@ def _merge_does_not_count_trails_of_another_login(monkeypatch, capsys, last_resu
 
 def _merge_without_a_login_stops_apart_from_approval_stale(monkeypatch, capsys, last_result):
     """r1-10: token の利用者のアカウント ID を読めなければ、approval_stale でなく precondition で止まり、キューから外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}))
+    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
     _approve(hub)
     hub.login, hub.account_id = "", 0
     assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "stale"]) == causes.exit_code("precondition")
@@ -549,14 +549,14 @@ def _merge_by_pr_with_the_approved_target_merges(monkeypatch, capsys, last_resul
 
 def _merge_dequeues_a_queued_pr_that_now_needs_approval(monkeypatch, capsys, last_result):
     """決定 8: キューの待ちの打ち直しで承認が要るのに証跡が無ければ、キューから外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}))
+    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
     assert ci_cli.main(["merge", "--branch", "sprint/x", "--production-gate", "defer"]) == 0
     assert hub.dequeued == [7]
 
 
 def _merge_dequeues_a_queued_pr_whose_approved_target_moved(monkeypatch, capsys, last_result):
     """承認した HEAD と違って approval_stale で止まるときも、キューに入っている PR は外す。"""
-    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}))
+    hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(queued=True)}, entries={7: merge_hub.QUEUED_AT}))
     args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.OTHER, "--approved-base", "main"]
     assert ci_cli.main(args) == causes.exit_code("approval_stale")
     assert hub.merged == [] and hub.dequeued == [7]

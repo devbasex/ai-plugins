@@ -268,7 +268,7 @@ def test_5133_pr_head_checks_the_reviewed_head_against_the_selected_pull(monkeyp
 def test_5133_a_match_head_commit_mismatch_keeps_the_queue_entry(monkeypatch, capsys, last_result) -> None:
     """`--match-head-commit` だけが合わないときは、マージキューの登録を外さずに止まる。承認した対象との不一致は、これまでどおり外す。"""
     hub = _hub(monkeypatch)
-    hub.pulls_of[7] = hub.pulls_of[7]._replace(queued=True)
+    hub.pulls_of[7], hub.entries[7] = hub.pulls_of[7]._replace(queued=True), merge_hub.QUEUED_AT  # 外す項目は追加時刻で特定する（#5099）
     code, found = _run(capsys, last_result, "--pr", "7", "--match-head-commit", "e" * 7)
     assert code == causes.exit_code("refused") and hub.merged == [] and hub.dequeued == []
     assert "--match-head-commit" in found["cause"]["detail"]
@@ -374,7 +374,7 @@ def test_5133_a_moved_stop_keeps_a_queue_entry_only_with_a_valid_approval(monkey
         asked.append((oid, entry_at))
         return entry_at == "e1"
 
-    monkeypatch.setattr(merge_rejudge.ci_queue, "entry_approved", approved)
+    monkeypatch.setattr(merge_rejudge.ci_queue_check, "entry_approved", approved)
     stop = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
     assert stop is not None and stop.keep_queue is not None
     assert stop.keep_queue("e0") is False and stop.keep_queue("e1") is True

@@ -37,7 +37,7 @@ from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 
 # 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
 from ndf.adapters.github_limits import GitHubError as GitHubError
-from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, FileAt, MergeExpect, MergeOutcome
+from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, Dequeued, FileAt, MergeExpect, MergeOutcome
 
 # 呼び手（`ndf.domains.release.land`・`publish`・`ci_cli`）が github から読む、github_merge の名前
 from ndf.adapters.github_merge import MERGE_COMMIT as MERGE_COMMIT
@@ -236,6 +236,10 @@ class GitHub:
         with _translating(f"{method} {path}", detail_body=True, gate=self.gate):
             resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
+
+    def sending_once(self, before_send: Callable[[], None]) -> GitHub:
+        """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
+        return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
 
     def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す（`every_error` なら `NOT_FOUND` も送出し `paths` に載せる）。
@@ -978,12 +982,8 @@ class GitHub:
         stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and github_merge.queued_node(node):
-            github_queue.release_stopped(self, number, node, stop)
+            github_queue.release_stopped(self, number, node, stop, expect.release)
         return stop
-
-    def _leave_queue(self, node_id: Any) -> Optional[str]:
-        """ノード ID の PR をキューから外し、実際に外れた項目の追加時刻を返す（`github_queue.leave`）。"""
-        return github_queue.leave(self, node_id)
 
     def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
         """ブランチ `branch` を `before` から `after` へ進める（`github_queue.update_ref`。#4795）。"""
@@ -993,9 +993,7 @@ class GitHub:
         """PR `number` が今マージキューに入っているか（キューが外したら偽）。"""
         return github_queue.in_queue(self, number)
 
-    def dequeue(
-        self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None
-    ) -> github_merge.Dequeued:
+    def dequeue(self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None) -> Dequeued:
         """PR `number` をマージキューから外し、結果を返す（`github_queue.dequeue`。#4795）。`keep` があれば、外す前の照会で読んだ
         今のマージ先と HEAD を渡し、真なら外さない（`superseded`）。"""
         return github_queue.dequeue(self, number, entry_at, keep)

@@ -1,6 +1,6 @@
 ---
 name: progress-tracking
-description: "Read where a sprint stands in its state machine and close the sprint's issues after the final stage. Use when checking which stage was reached or closing a sprint（進行を確かめる・工程の記録・どこまで進んだか・スプリントを閉じる）."
+description: "Read where a sprint stands in its state machine, report the lanes of a parallel development plan, and close the sprint's issues after the final stage. Use when checking which stage was reached, asked how the lanes are doing, or closing a sprint（進行を確かめる・工程の記録・どこまで進んだか・スプリントを閉じる）."
 argument-hint: "[ステートマシンの ID | 記録の PR 番号]"
 allowed-tools:
   - Bash
@@ -11,7 +11,7 @@ allowed-tools:
 
 いまどの工程まで終わったかは、スプリントのステートマシン（`ndf progress`）が持つ。**記録を打つ手順は無い。**
 工程を流すプラン（`ndf plan`・`ndf route`）が終わった工程に終了のマーカーを付け、そのマーカーから課題とスプリントの
-Pull Request の本文を書き直す。この Skill が持つのは、記録の読み方と、最終工程の後に 1 度だけ行う「スプリントを閉じる」である。
+Pull Request の本文を書き直す。この Skill が持つのは、記録の読み方・並列開発計画の状況の報告と、最終工程の後に 1 度だけ行う「スプリントを閉じる」である。
 
 **この Skill は順序を持たない。** 工程表には載らず、モードごとの要否も持たない（`out-of-scope` と同じ扱いである）。
 **例外は「スプリントを閉じる」の 1 つだけで、最終工程を出るときに 1 度だけ行う。**
@@ -201,6 +201,50 @@ ndf progress show <ステートマシンの ID>
   後ろの工程へ戻る前に、元の作業場所へベースをマージして残りのコミットを移し、作った作業場所を片付ける。衝突などで止まったら結果の文に従う。
   消せずに残った作業場所とブランチは `warnings` に載る。`git branch -D` は人の承認が要る（共通原則の C4）
 - **断る結果の `summary` は、理由と代わりに打てるコマンドを持つ。** そのコマンドに従う
+
+## 並列開発計画の状況を報告する
+
+**利用者に「各レーンの状況は？」と聞かれたら、オーガナイザーは `ndf lanes report <計画>` を 1 回打ち、その結果で報告する。**
+材料を `ndf lanes status`・`ndf lanes idle show`・`gh` で別々に集めると、読んだ時刻がずれて数が合わない。
+`report` は読むだけで、計画へ何も書かず、見守りプロセスも起動しない。
+
+```bash
+ndf lanes report <計画の名前>
+```
+
+結果の読み方:
+
+| 欲しいもの | 結果の場所 |
+| --- | --- |
+| 計画の状態・グループごとのレーンの数 | `metrics.state`・`metrics.counts`（`running` は生死の判定が alive、`held` は保留、`pending` は未着手、`other` はそのほか） |
+| マシン全体の上限と空き | `metrics.machine`（`cap`・`free`・`lanes`。`idle show` と同じ値） |
+| 利用者の判断を待つリクエスト | `metrics.open_requests`（種類・レーン・理由） |
+| 時刻 | `metrics.generated_at_jst`（報告に書く）。UTC は `metrics.generated_at` |
+| レーンごとの課題・工程・状況・PR | `items`（終わったレーンは載らない）の `issues`・`phase`・`liveness`・`pulls`。保留の待つ先は `waiting`、空き時間の一覧から足したレーンは `from_idle` |
+| リリースの後にマージされた PR | `metrics.unreleased`（最後のリリースのタグ・そのバージョン・PR の並び） |
+
+**`pulls` の `found` は PR の見つけ方である。** `record` はスプリントの記録（PR の番号かブランチ）で見つけた PR、
+`issue_mention` は記録で見つからず、課題の番号を題か本文に含む開いた PR を候補にしたものである。`issue_mention` の PR は
+「候補」と書き、そのレーンの PR と言い切らない。
+
+**`warnings` を読んでから書く。** GitHub や Git を読めなかった欄は、結果を失敗にせず空になり、理由が `warnings` に載る。
+空の欄を「無い」と書かず、「読めなかった（理由）」と書く。リリースのタグを作らない設定のリポジトリでは `metrics.unreleased` が空で、
+その理由も `warnings` に載る。`unreleased` の PR は手元の追跡参照（取得し直さない）から数えるので、古いと思えば `git fetch` の後に打ち直す。
+
+**報告は次の順に書く。**
+
+1. **計画の概況。** 動いているレーンの数とマシンの上限（`動いている 5 / 上限 14`）・止まりの有無・利用者の判断を待つリクエストの有無・時刻（JST）
+2. **動いているレーンの表。** 列はレーン・課題の番号と題・工程・状況・PR の URL
+3. **保留のレーン。** 何を待っているか（`waiting` の待つ先のレーンと工程）
+4. **未着手のレーン。** 空き時間の一覧から自動で足されたもの（`from_idle` がある）はそう書く
+5. **オーガナイザーが気づいている問題。** 触る場所のずれ・変更要求を出す予定など。`report` は持たないので、オーガナイザーが自分で足す
+6. **リリースの見込み。** `unreleased` の PR と、次にどのレーンの版上げに載るか
+
+- **URL は生の URL を省かずに書く。** 課題と PR を番号だけで書かない（番号には題を添える）
+- **報告は質問の形で終えない。** 利用者の判断が要るものは 1 の「判断を待つリクエスト」に挙げる
+- **`open_requests` には、オーガナイザーが閉じるリクエストも載る。** `touches_overlap`（触る場所の重なり）や組み立ての止まりは
+  利用者へ回さず、報告の前に順序を決めて閉じる（[parallel.md](../development-workflow/references/parallel.md) の知らせの表）。
+  `design_files` のある重なりが開いたままだと、両方の行が実装へ入らずに待つ
 
 ## スプリントを閉じる
 

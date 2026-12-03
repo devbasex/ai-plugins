@@ -80,10 +80,10 @@ def test_4795_the_queue_check_without_a_binding_depends_on_the_latest_presentati
 def test_5133_a_queued_entry_is_kept_only_with_its_bound_approval_for_the_current_config(monkeypatch) -> None:
     """`ndf ci merge` が送信の直前に止めたときの項目の保持は、キューの検査と同じく結び付けを書いたアカウントの承認で照らす。
     最終確認で読んだ設定のバージョンが承認と違う・追加時刻が違う項目は残さない（#5133）。"""
-    from ndf import ci_queue
+    from ndf import ci_queue_check
 
     hub, _ = _queued_and_bound(monkeypatch)
     pull, seen, at = hub.pulls_of[7], hub.comments_of[7], hub.entries[7]
-    assert ci_queue.entry_approved(hub, seen, pull, "c1", at)
-    assert not ci_queue.entry_approved(hub, seen, pull, "c2", at)
-    assert not ci_queue.entry_approved(hub, seen, pull, "c1", "2000-01-01T00:00:00Z")
+    assert ci_queue_check.entry_approved(hub, seen, pull, "c1", at)
+    assert not ci_queue_check.entry_approved(hub, seen, pull, "c2", at)
+    assert not ci_queue_check.entry_approved(hub, seen, pull, "c1", "2000-01-01T00:00:00Z")

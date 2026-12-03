@@ -176,6 +176,19 @@ def _a_rejudged_stop_takes_a_queued_pr_out_of_the_queue():
     assert [s for s in wire.seen if s[0] == "GRAPHQL"] == [("GRAPHQL", "verify"), ("GRAPHQL", "dequeue")]
 
 
+def _a_rejudged_stop_with_a_release_hook_leaves_the_entry_to_the_caller():
+    """#5099 r1-1: 呼び手が外し方（`MergeExpect.release`）を渡したら、PR の ID だけで外さず、それを呼ぶ（承認と追加時刻を呼び手が確かめる）。"""
+    called: list[object] = []
+    verify = _verify_data(oid="c2", in_queue=True)
+    verify["pullRequest"]["mergeQueueEntry"] = {"enqueuedAt": "2026-12-01T00:00:00Z"}
+    wire = Wire(verify=verify)
+    expect = _expect(_rejudged)._replace(release=called.append)
+    out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
+    assert (out.merged, out.kind) == (False, "production_gate")
+    # 停止を決めた照会で読んだ項目の追加時刻を渡す（r2-2）
+    assert called == ["2026-12-01T00:00:00Z"] and wire.dequeued_ids == [] and ("GRAPHQL", "dequeue") not in wire.seen
+
+
 def _a_rejudged_stop_in_the_queue_state_takes_the_pr_out_of_the_queue():
     """r1-4: キューの状態の問い合わせで判定をやり直して止めるとき、既にキューにある PR は外す。"""
     queue = _queue_data(oid="c2", in_queue=True)
@@ -305,6 +318,10 @@ def _viewer_after_branch_file_sends_no_request(viewer, want):
         scenes.scene(_changed_config_is_rejudged_from_the_same_response, id="changed_config_is_rejudged_from_the_same_response"),
         scenes.scene(_changed_config_that_still_allows_the_merge_sends_it, id="changed_config_that_still_allows_the_merge_sends_it"),
         scenes.scene(_a_rejudged_stop_takes_a_queued_pr_out_of_the_queue, id="a_rejudged_stop_takes_a_queued_pr_out_of_the_queue"),
+        scenes.scene(
+            _a_rejudged_stop_with_a_release_hook_leaves_the_entry_to_the_caller,
+            id="a_rejudged_stop_with_a_release_hook_leaves_the_entry_to_the_caller",
+        ),
         scenes.scene(
             _a_rejudged_stop_in_the_queue_state_takes_the_pr_out_of_the_queue,
             id="a_rejudged_stop_in_the_queue_state_takes_the_pr_out_of_the_queue",

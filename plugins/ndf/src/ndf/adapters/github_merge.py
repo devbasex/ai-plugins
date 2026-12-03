@@ -271,6 +271,8 @@ class Verified(NamedTuple):
 REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED = (
     "removed", "not_queued", "failed", "merged", "superseded", "entry_changed",
 )  # fmt: skip
+# 失効の後始末（`ci_queue_expiry.release_hold`）だけが返す値。キューの項目に NDF の結び付けの記録が無く、投入元を確かめられないので外さなかった
+ORIGIN_UNKNOWN = "origin_unknown"
 
 
 # 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
@@ -414,6 +416,9 @@ class MergeExpect(NamedTuple):
     queue_only: bool = False
     # 確かめの照会の前に呼び、返ったコミットの設定の本文を同じ照会に並べて読む（承認を省く送信の直前の履歴の差分。#5133）
     before_verify: Callable[[], tuple[str, ...]] = lambda: ()
+    # 送る直前の確かめで止まり、PR がキューにあるときに、停止を決めた照会で読んだ項目の追加時刻（読めなければ None）を渡して呼ぶ
+    # （その項目だけを承認と追加時刻で確かめて外す。NDF だけで照らす経路。#5099）。無ければ PR の ID で外す（キューの検査の経路）
+    release: Optional[Callable[[Optional[str]], Any]] = None
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
