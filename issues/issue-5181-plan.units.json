@@ -72,7 +72,9 @@
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_reusable",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
-        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py"
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py::rejections_grew",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py::plan"
       ],
       "lines": 500,
       "criteria": [
@@ -111,7 +113,10 @@
         "plugins/ndf/src/ndf/domains/crossreview/verify_decide.py::_never_lowered",
         "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py::proceeds",
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_ANSWERED",
-        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py"
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::tree_diff",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.mark_checked",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_mark_checked"
       ],
       "lines": 520,
       "criteria": [
