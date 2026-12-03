@@ -81,6 +81,7 @@ from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
+from ndf.values import ACTIONS_ENV, ASSEMBLED_NOTICE
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -150,13 +151,28 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
     target = dataclasses.replace(_target(args, remote), push_repo=hub.repo, prs=tuple(args.prs))
     try:
-        return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
+        built = assemble.assemble(Path(args.root), hub, target, strategy)
     except (
         pull_pins.HeadsMoved
     ) as exc:  # スプリントの PR の HEAD が動いた。PR は作っていない。耐久ワークフローが `returned` を書く（#5119 の I2）
         return result.stopped(TOOL, "precondition", str(exc), outputs={"moved": exc.moved})
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
         return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
+    notice_made(built)
+    return assembled(built)
+
+
+def notice_made(built: assemble.Built) -> None:
+    """GitHub Actions の中なら、作った PR の番号・ブランチ・HEAD を注記（`ASSEMBLED_NOTICE`）にして、この実行の結果に結び付ける。
+
+    耐久ワークフローは、成功した実行のこの注記と一致する PR だけを自分の成果として使い、片付ける。ブランチ名の書式と作成時刻だけでは、
+    利用者が同じ書式で作った PR と見分けられないためである（#5119）。"""
+    if os.environ.get(ACTIONS_ENV) != "true":
+        return
+    made = json.dumps({"pr": built.pr, "branch": built.branch, "head": built.facts.head}, ensure_ascii=False, separators=(",", ":"))
+    # ワークフローのコマンドの値として、`%`・改行を符号化する（GitHub の決まり）
+    escaped = made.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::notice::{ASSEMBLED_NOTICE} {escaped}", flush=True)
 
 
 def assembled(built: assemble.Built) -> dict:

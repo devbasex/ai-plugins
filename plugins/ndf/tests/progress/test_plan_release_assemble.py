@@ -444,7 +444,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     later = release_request(opened, pid)
     started = read_plan(opened, pid).assemblies
     dispatched = {"step": "assemble", "generation": 1, "at": "t1"}
-    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "dispatched": dispatched},)
+    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "prs": [], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
     running = {**OWN_RUN, "status": "in_progress", "conclusion": None}

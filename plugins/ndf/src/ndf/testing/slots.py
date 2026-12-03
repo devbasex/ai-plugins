@@ -44,6 +44,7 @@ from ndf.contracts import limits as policies
 from ndf.testing import declared
 from ndf.testing import limits as limits_mod
 from ndf.testing import machine, records, weight
+from ndf.values import ACTIONS_ENV
 
 # 記録の結果（FINISHED など）は records の名前を slots からも読めるように再び公開する
 from ndf.testing.records import FINISHED, GAVE_UP, INTERRUPTED, MEMORY_STOPPED
@@ -53,7 +54,7 @@ log = logging.getLogger(__name__)
 # スロットを持つ実行の子孫が受け継ぐ環境変数（入れ子の実行はスロットを取らず待たない。I3）
 HELD_ENV = "NDF_TEST_SLOT_HELD"
 # CI で動いていることを示す環境変数。CI ではスロットを取らない（決定 12）
-CI_ENV = "GITHUB_ACTIONS"
+CI_ENV = ACTIONS_ENV
 # スロットの保存先を別の開発コンテナと共有するときの環境変数（決定 8）
 SLOTS_DIR_ENV = "NDF_TEST_SLOTS_DIR"
 SLOTS_DIR_NAME = "test-slots"

@@ -1,7 +1,8 @@
 """まとめたリリースの組み立てと承認の後の手が外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
 
 - リリース記録は、自分のサブコマンド `ndf release-steps records --landed` で読む（`landed_record`）
-- GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
+- GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST（スプリントの PR はまとめて照会するので GraphQL の
+  一括照会）、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
   打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
 - 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しのステップを
   外す）。世代ごとの保存先（計画の記録の保存先の下の `release-<世代>/`）へ書き、`ndf plan next` を切り離して打つ
@@ -26,10 +27,13 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, github
-from ndf.adapters.github_pulls import head_in_repo
+from ndf.adapters import git, github, github_queue
+from ndf.adapters.github_pulls import Pull, head_in_repo
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
@@ -37,7 +41,7 @@ from ndf.core.plan.files import read_json
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
-from ndf.values import DISPATCH_EVENT
+from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
 
 # 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
 PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
@@ -121,6 +125,40 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
     return re.fullmatch(pattern, ref) is not None
 
 
+def is_assembled_branch(release: Mapping[str, Any], ref: str) -> bool:
+    """組み立てが作る PR のブランチか（版上げの PR のブランチか、まとめの PR のブランチ）。"""
+    return is_bump_branch(release, ref) or branch_strategy.bundle_numbers(ref) is not None
+
+
+def workflow_input_names(text: str) -> frozenset[str]:
+    """CD の workflow の本文から、`workflow_dispatch` の入力の名前を読む。`on` が YAML 1.1 の真偽値（`True` のキー）で読まれても読む。"""
+    try:
+        doc = YAML(typ="safe").load(text)
+    except YAMLError as exc:
+        raise ra.PortError(f"CD の workflow を YAML として読めない: {exc}") from None
+    triggers = (doc["on"] if "on" in doc else doc.get(True)) if isinstance(doc, dict) else None
+    dispatch = triggers.get(DISPATCH_EVENT) if isinstance(triggers, dict) else None
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    return frozenset(str(k) for k in inputs) if isinstance(inputs, dict) else frozenset()
+
+
+def made_of(message: str) -> Optional[dict[str, Any]]:
+    """注記の文 1 件から、組み立てが作った PR の `pr`・`branch`・`head`。頭が `ASSEMBLED_NOTICE` でないか、項目の形が違えば None。
+
+    頭が合うのに JSON として読めなければ `PortError`（CD の成果と確かめられないまま進めない）。"""
+    head, _, body = message.partition(" ")
+    if head != ASSEMBLED_NOTICE:
+        return None
+    try:
+        got = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ra.PortError(f"CD の実行の注記 {ASSEMBLED_NOTICE} の値が JSON でない: {exc}") from None
+    fields = (got.get("pr"), got.get("branch"), got.get("head")) if isinstance(got, dict) else ()
+    if len(fields) != 3 or not isinstance(fields[0], int) or not all(isinstance(f, str) for f in fields[1:]):
+        return None
+    return {"pr": fields[0], "branch": fields[1], "head": fields[2]}
+
+
 def _alive(pid: int) -> bool:
     """プロセスが生きているか（ゾンビは終わったものとして扱う）。"""
     try:
@@ -202,8 +240,17 @@ class _Real:
         return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
 
     def cd_runs(self, after: int) -> list[dict[str, Any]]:
-        kept = ("status", "conclusion", "created_at", "updated_at")
+        kept = ("id", "status", "conclusion", "created_at", "updated_at")
         return [{k: r[k] for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+
+    def made_by(self, run: int) -> list[dict[str, Any]]:
+        """CD の実行 `run` の成功したジョブが注記（`ASSEMBLED_NOTICE`）で残した、作った PR の `pr`・`branch`・`head`。
+
+        ジョブの id はそのジョブのチェックの実行の id で、注記はその実行の結果として GitHub が持つ。"""
+        with _github_failure(f"CD の実行 {run} の結果を読めない"):
+            jobs = [int(j["id"]) for j in self.hub.run_jobs(run) if j.get("conclusion") == ra.RUN_SUCCESS]
+            notes = [n for job in jobs for n in self.hub.check_annotations(job)]
+        return [m for m in (made_of(n) for n in notes) if m is not None]
 
     def overdue(self, at: str) -> bool:
         """起動の記録の時刻 `at` と今を、どちらも手元の時計で比べる（GitHub との時計のずれが効かない）。"""
@@ -213,16 +260,32 @@ class _Real:
     def open_bump(self) -> Optional[dict[str, Any]]:
         with _github_failure("開いた PR を読めない"):
             rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
-        # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）
+        # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）。
+        # まとめの PR（上げる単位が無いまとめ。#5119）のブランチも組み立てが作るものとして見つける
         found = sorted(
             (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]), str(p["created_at"]))
             for p in rows
-            if head_in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
+            if head_in_repo(p["head"], self.hub.repo) and is_assembled_branch(self.release, str(p["head"]["ref"]))
         )
         if not found:
             return None
         number, branch, head, created_at = found[0]
-        return {"pr": number, "branch": branch, "head": head, "created_at": created_at}
+        return {
+            "pr": number,
+            "branch": branch,
+            "head": head,
+            "created_at": created_at,
+            "bumped": is_bump_branch(self.release, branch),
+        }
+
+    def workflow_inputs(self) -> frozenset[str]:
+        """本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前。"""
+        path = str(self.release["cd"]["workflow"])
+        with _github_failure("CD の workflow を読めない"):
+            text = github_queue.contents_text(self.hub, self.hub.repo, path, self.strategy.production)
+        if text is None:
+            raise ra.PortError(f"本番ブランチ {self.strategy.production} に CD の workflow {path} が無い")
+        return workflow_input_names(text)
 
     def start_plan(self, launch: Mapping[str, Any]) -> None:
         where = self.generation_dir(int(launch["generation"]))
@@ -310,6 +373,20 @@ class _Real:
             got = self.hub.pull(number)
         return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
 
+    def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
+        """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
+
+        マージ済みの PR には、マージコミットが本番ブランチの先頭から辿れるか（`landed`）を、PR ごとに比較の照会 1 回で足す。"""
+        with _github_failure("スプリントの PR を読めない"):
+            got = self.hub.pulls(numbers)
+            return {n: None if p is None else self._pull_state(p) for n, p in got.items()}
+
+    def _pull_state(self, p: Pull) -> dict[str, Any]:
+        if not p.merged:
+            return {"state": p.state, "head": p.head_sha}
+        landed = bool(p.merge_sha) and self.hub.compare_contains(p.merge_sha, self.strategy.production)
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed}
+
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
             self.hub.rest("PATCH", f"/repos/{self.hub.repo}/pulls/{number}", {"state": "closed"})
@@ -388,12 +465,14 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         dispatch=real.dispatch,
         latest_run=real.latest_run,
         cd_runs=real.cd_runs,
+        made_by=real.made_by,
         overdue=real.overdue,
         open_bump=real.open_bump,
         start_plan=real.start_plan,
         plan_result=real.plan_result,
         parent=real.parent,
         pull=real.pull,
+        pulls=real.pulls,
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
@@ -401,4 +480,5 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         pushed_head=real.pushed_head,
         release_record=real.release_record,
         strategy=real.current_strategy,
+        workflow_inputs=real.workflow_inputs,
     )

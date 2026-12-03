@@ -18,10 +18,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from jsonschema import Draft202012Validator
 
@@ -342,3 +343,65 @@ def snapshot_diff(snap: dict, now: Strategy) -> list[str]:
         return key not in a or key not in b or canonical_json(a[key]) != canonical_json(b[key])
 
     return sorted(k for k in set(a) | set(b) if differs(k))
+
+
+# まとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の、設定と名前から決める判断。
+# 組み立ての耐久ワークフロー（`progress`）と `domains.release`（組み立て・投入・キューの検査）が同じ規則を読むので、ここに置く。
+# まとめの PR（上げる単位の無いまとめたリリースの承認の対象。#5119）のブランチ名。番号は小さい順に `-` でつなぐ（設定では変えない）
+BUNDLE_BRANCH = "release/bundle-{numbers}"
+_BUNDLE = re.compile(r"release/bundle-(?P<numbers>[1-9][0-9]*(?:-[1-9][0-9]*)*)")
+
+
+class Route(NamedTuple):
+    """版上げの経路。`release_pr` が偽なら版上げの PR を作らない。`bump` が偽なら版数・タグ・Release を作らない。"""
+
+    release_pr: bool
+    bump: bool
+    source: str | None
+    target: str
+    sync: bool
+    collects_units: bool = False
+
+
+def route_of(strategy: Strategy) -> Route:
+    """設定から版上げの経路を決める。"""
+    sec = strategy.section
+    rs = sec["release_strategy"]
+    prod, base = strategy.production, strategy.base
+    versioned = sec["release"]["version_store"]["kind"] != "none"
+    if sec["approval"]["target"] == "production_pr":
+        return Route(False, False, None, prod, False)
+    if rs == "merge_base_branch":
+        return Route(True, versioned, base, prod, True)
+    if rs == "release_branch":
+        return Route(True, True, prod, prod, True, collects_units=True)
+    return Route(True, True, prod, prod, False)
+
+
+def bundle_unsupported(strategy: Strategy) -> Optional[str]:
+    """設定がまとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の対象でなければ理由の文、対象なら None。
+
+    対象は、範囲の種類が `trunk`（版上げの PR の起点が本番ブランチ）で、`merge.commit` が `merge` で、バージョン番号を持つ設定である。
+    `squash`・`rebase` は GitHub のマージコミットの件名（含む PR を数える元）を作らず、バージョン番号の無い設定は版上げの PR を作らない。"""
+    route = route_of(strategy)
+    if not route.release_pr or route.collects_units or (route.source == strategy.base and strategy.base != strategy.production):
+        return f"リリース方式 {strategy.release_strategy} は、範囲の種類が trunk でない（未マージのスプリントの PR を入れて組むのは trunk だけ）"
+    if strategy.merge_commit != "merge":
+        return f"merge.commit が {strategy.merge_commit} で、merge でない（スプリントの PR のマージコミットの件名から含む PR を数える）"
+    if not strategy.has_version_number:
+        return "バージョン番号を持たない設定（version_store が none）は、版上げの PR もまとめの PR も作らない"
+    return None
+
+
+def bundle_branch(numbers: Iterable[int]) -> str:
+    """まとめの PR のブランチ名（番号を小さい順に `-` でつなぐ）。番号が空なら `ValueError`。"""
+    found = sorted(set(numbers))
+    if not found:
+        raise ValueError("まとめの PR のブランチ名には 1 つ以上の PR の番号が要る")
+    return BUNDLE_BRANCH.format(numbers="-".join(str(n) for n in found))
+
+
+def bundle_numbers(name: str) -> Optional[tuple[int, ...]]:
+    """ブランチ名がまとめの PR の書式なら番号の並び、違えば None。"""
+    m = _BUNDLE.fullmatch(name)
+    return tuple(int(n) for n in m.group("numbers").split("-")) if m is not None else None

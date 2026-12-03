@@ -27,9 +27,10 @@ from ndf.domains.release import version_decide
 DEFAULT_BRANCH = branch_strategy.RELEASE_BRANCH_DEFAULT
 # 置き換えの語
 VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
-# まとめの PR（上げる単位の無いまとめたリリースの承認の対象。#5119）のブランチ名。番号は小さい順に `-` でつなぐ（設定では変えない）
-BUNDLE_BRANCH = "release/bundle-{numbers}"
-_BUNDLE = re.compile(r"release/bundle-(?P<numbers>[1-9][0-9]*(?:-[1-9][0-9]*)*)")
+# まとめの PR のブランチ名の書式は `core.branch_strategy` が持つ（`progress` も読む）
+BUNDLE_BRANCH = branch_strategy.BUNDLE_BRANCH
+bundle_branch = branch_strategy.bundle_branch
+bundle_numbers = branch_strategy.bundle_numbers
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 _PLACEHOLDER = re.compile(r"\{(?:version|plugin)\}")
@@ -141,20 +142,6 @@ class NameFormats:
 def formats_of(release: Mapping[str, Any]) -> NameFormats:
     """設定の `release` のセクションの書式（`branch` が無ければ既定）。"""
     return NameFormats(release["tag"], release["branch"] if "branch" in release else DEFAULT_BRANCH)
-
-
-def bundle_branch(numbers: Iterable[int]) -> str:
-    """まとめの PR のブランチ名（番号を小さい順に `-` でつなぐ）。番号が空なら `ValueError`。"""
-    found = sorted(set(numbers))
-    if not found:
-        raise ValueError("まとめの PR のブランチ名には 1 つ以上の PR の番号が要る")
-    return BUNDLE_BRANCH.format(numbers="-".join(str(n) for n in found))
-
-
-def bundle_numbers(name: str) -> Optional[tuple[int, ...]]:
-    """ブランチ名がまとめの PR の書式なら番号の並び、違えば None。"""
-    m = _BUNDLE.fullmatch(name)
-    return tuple(int(n) for n in m.group("numbers").split("-")) if m is not None else None
 
 
 def highest_tag(formats: NameFormats, unit: str, tags: Iterable[str]) -> Optional[tuple[str, str]]:
