@@ -260,6 +260,14 @@ def test_5133_versions_since_without_news_returns_the_held_tip() -> None:
     assert _since(hub, 101, ["旧"], C[1]) == release_config.Since(["旧"], [], C[1], 101)
 
 
+def test_5133_versions_since_without_news_still_returns_the_unread_commits() -> None:
+    """新しい更新が無くても、前回に本文を読めなかったコミットだけは返す（送信の直前に読み直させる）。"""
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z")))
+    held = release_config.Versions([], C[1], 101, (C[1],))
+    got = release_config.versions_since(hub, "main", OPENED, held)  # type: ignore[arg-type]
+    assert got == release_config.Since([], [C[1]], C[1], 101)
+
+
 def test_5133_versions_since_walks_back_to_the_opening_when_the_held_position_is_gone() -> None:
     """前回の項目が一覧から消えていても、`branch_activity` は 1 回だけで、作成時刻まで遡ったバージョンを返す。"""
     hub = _Activity(
