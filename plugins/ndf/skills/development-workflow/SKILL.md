@@ -368,8 +368,8 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 本番チャネル（`branches.production`）宛てで、本番に適用される自動反映の行（`release.deliveries` のうち `kind` が `manual` でなく、`channel` が `production`・省略・`null` の行）がある。
 本番チャネル宛てで `release.deliveries` が無く、`release.cd` が `null`（未設定）かオブジェクトである。いずれか一つに該当し、現在の PR に有効な承認がない場合、Pull Request・ドキュメントレビュー・確定仕様化の工程はマージせずに先へ進む。
 デプロイの工程が承認を得てからマージする。単発のプラン（`fix`・`close`）は、同じ条件で承認待ちで止まる。
-**工程の外で作った Pull Request には承認を求めない。** `ndf ci merge` は、head のブランチ名が工程の付ける名前に合わない PR を承認なしでマージする。
-設定か履歴を読めず承認の要否を判定できないときも、NDF が無いときと同じに、止めず承認も求めない。
+**工程の PR に当たらない Pull Request には承認を求めない。** `ndf ci merge` は、head のブランチ名を今と過去のマージ先の設定に照らし、工程の PR に当たらないと判定した PR を承認なしでマージする。工程の外で作った PR でも、head が工程の付ける名前に合えば承認を求める。
+設定か履歴を読めず承認の要否を判定できないときの扱い（止めない場合と、hook が止める例外）は、下の参照先の「判定できないとき」にある。
 判定の表・止める場所・承認の後の続け方は [references/production-merge.md](references/production-merge.md) にある。
 
 **マージからリリースまでの工程は、ブランチ戦略の設定（`approval.via`・`merge.actor`・`release.cd`）で決まる。** リリース承認を取る
@@ -481,7 +481,7 @@ issue にする**。呼び出し元・3 択の判断・振り返りでの拾い�
 | 仕組み | 何をするか |
 | --- | --- |
 | スプリントのステートマシン（`ndf progress`） | 通過した工程を積む。記録の無い工程は案内するだけで拒否しない |
-| hook の guard `merge-production`（`contracts/hooks/guards.json`） | Bash で直に打つ `gh pr merge` が自動で本番へ届くなら止め、対象を付けた `ndf ci merge` を案内する。設定を読めないときは止めない。工程の外の PR は、案内された `ndf ci merge` が承認を求めずにマージする（[references/production-merge.md](references/production-merge.md)） |
+| hook の guard `merge-production`（`contracts/hooks/guards.json`） | Bash で直に打つ `gh pr merge` が自動で本番へ届くなら止め、対象を付けた `ndf ci merge` を案内する。設定を読めないときは止めない。マージ先を明示し、作業中のリポジトリと同じだと確かめられない呼び出しは例外として止める。案内された `ndf ci merge` は、工程の PR に当たらないと判定した PR を承認なしでマージする（判定と例外は [references/production-merge.md](references/production-merge.md) の「工程の外の PR と、判定できないとき」） |
 
 判定の 2 つ・通過記録の読み方・`fast` の工程の扱いは
 [references/stage-completeness.md](references/stage-completeness.md) にある。
