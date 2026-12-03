@@ -19,6 +19,7 @@ def test_parse_reads_the_plan():
     assert plan.step("a").retry["ci_pending"].attempts == 1
     assert plan.following("a") == "b"
     assert plan.following("b") is None
+    assert plan.step("a").resume is None and model.parse(_raw(resume="b")).step("a").resume == "b"
 
 
 def test_a_plan_without_touches_has_none():
@@ -39,6 +40,8 @@ def test_digest_does_not_depend_on_key_order():
         {"on_answer": {"approved": "retry"}},
         {"on_answer": {"go": "end"}},
         {"next": "nowhere"},
+        {"resume": "nowhere"},
+        {"resume": "end"},
         {"exit_cause": {"1": "no_such_kind"}},
         {"in": "elsewhere"},
         {"retry": {"ci_pending": {"tries": 1}}},

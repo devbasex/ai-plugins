@@ -1,8 +1,9 @@
 """サブコマンド `plan`: プランの実行の回を流す・待つ・待ちの一覧を出す。
 
-ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
+ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--after <回>]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--after` は停止結果の next が添える
+    止まった回の識別子で、前の回がその回のときだけ新しい回を始める（同じ next の再送は、最初の再送で始めた回を続ける）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -88,7 +89,9 @@ def _cmd_next(a: argparse.Namespace) -> int:
     try:
         root = _root()
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
-            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
+            inv = runner.prepare(
+                root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh, a.after)
+            )
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
@@ -504,9 +507,8 @@ _MODE_HELP = (
 )
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
-    sub = p.add_subparsers(dest="cmd", required=True)
+def _add_next(sub: Any) -> None:
+    """サブコマンド `next` の引数。"""
     nx = sub.add_parser("next", help="回を始めるか続ける")
     nx.add_argument("plan")
     nx.add_argument("--from", dest="start")
@@ -517,7 +519,14 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
+    nx.add_argument(runner.AFTER_FLAG, help=runner.AFTER_HELP)
     nx.set_defaults(fn=_cmd_next)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    _add_next(sub)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
     qu.add_argument("--then", action="append", nargs="+")

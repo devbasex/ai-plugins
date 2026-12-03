@@ -978,7 +978,7 @@ def test_a_retry_clears_the_values_of_the_last_try_and_prepares_the_step_it_runs
     assert _labels(st, tid)["設計"] == "failed"
     dirs = [_step_dir(st, tid, "design", step) for step in ("design", "design-review", "design-merge")]
     for d in dirs:
-        invoke.write_values(d, "古い", {}, {}, True)
+        invoke.write_values(d, "古い", {}, {}, (True, False))
     # 課題のコピーも消す。残すと新しい試行が GitHub で直した題・本文を使わない
     copies = [dirs[0] / issue_values.ISSUE_BODY_FILE.format(number=ISSUE), dirs[0] / issue_values.ISSUE_TITLE_FILE.format(number=ISSUE)]
     for c in copies:
