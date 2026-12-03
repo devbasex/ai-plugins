@@ -1,6 +1,6 @@
 # cross-review: 止まったレビューを、レーンの conductor とオーガナイザーが決めた内容で先へ進める（#5204）
 
-これまで、cross-review は番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）や、延長ラウンドの使い切りで止まると判断を利用者へ戻していた。利用者が答えても、その答えをレビューへ戻す経路が無く、単位のレビューが止まり続けた。この設計では、番号の付いた指摘も修正担当へ渡し、止まったときは呼び出した AI（レーンの conductor、決められなければオーガナイザー）が指摘ごとの判断を記録し、打ち直すとその判断で指摘が閉じるか、ラウンドが 1 つ足されて回るようにする。判断で足すラウンドが上限に達したラウンドの区分では、決められない指摘を承認資料に載せて閉じる（テストの失敗は理由を付けて見送る）ので、どの経路でも止まり続けない。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
+これまで、cross-review は番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）や、延長ラウンドの使い切りで止まると判断を利用者へ戻していた。利用者が答えても、その答えをレビューへ戻す経路が無く、単位のレビューが止まり続けた。この設計では、番号の付いた指摘も修正担当へ渡し、止まったときは呼び出した AI（レーンの conductor、決められなければオーガナイザー）が指摘ごとの判断を記録し、打ち直すとその判断で指摘が閉じるか、ラウンドが 1 つ足されて回るようにする。判断で足すラウンドが上限に達したラウンドの区分では、決められない指摘を承認資料に載せて閉じる（テストの失敗は理由を付けて見送る）ので、どの経路でも止まり続けない。例外は、秘密の漏えいなど実害を確かめた不具合で、直るまでレビューを完了にせず、別の上限まで直させ、それでも直らなければ完了にしないまま承認ゲートへ進める。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
 
 省いた文書: スプリント実行計画（課題のまとまり 1）
 
@@ -85,12 +85,12 @@ flowchart TB
 - この設計では、番号の付いた指摘も通常の指摘と同じく修正担当へ渡り、直すか理由を付けて見送るかで閉じる。番号は MVV の記録と、承認資料の新しい欄「承認ゲートで見る指摘」に残る
 - この設計では、cross-review は止まっても人へ戻さず、結果の欠けに「呼び出した AI が判断する指摘」を並べる。呼び出した AI は、指摘ごとに「直す」「直さない（理由）」「ラウンドを足す」「承認ゲートで見る」のどれかを `ndf cross-review decide` で PR の状態の保存先に記録する
 - この設計では、レーンの conductor は、決められない指摘を `ndf lanes consult` でオーガナイザーだけへ送る。オーガナイザーは利用者へ中継せずに選択肢を選び、`ndf lanes answer --by organizer` で記録する
-- この設計では、決められないとき（オーガナイザーも決められない・送れない・並列開発計画の外）に記録する選択を、ラウンドの区分の状態で 1 つに決める。判断で足すラウンドの上限の内なら「ラウンドを足す」を記録する。上限に達したラウンドの区分では、次の「上限に達したときの既定の選択」を記録する
+- この設計では、決められないとき（オーガナイザーも決められない・送れない・並列開発計画の外）に記録する選択を、ラウンドの区分の状態で 1 つに決める。判断で足すラウンドの上限の内なら「ラウンドを足す」を記録する。上限に達したラウンドの区分では、次の「上限に達したときの既定の選択」を記録する。critical の指摘は、直すラウンドと読み直すラウンドの 2 つが要るので、判断で足すラウンドの残りが 2 未満なら上限に達したとみなす
 
 | 残った欠けの種類 | 上限に達したときの既定の選択 | 理由 |
 | --- | --- | --- |
 | 未解決の指摘・判断の要る見送り・MVV に反する指摘・根拠の行の誤り | `gate`（承認ゲートで見る） | 直らないまま進むことを、承認する人が承認資料で見る |
-| 実害を確かめた指摘（判断に `--harm` を付けたもの） | `fix`（上限を当てない） | 秘密・利用者のデータなどへの実害は、効率によらず直す（決定 5） |
+| 実害を確かめた指摘（判断に `--harm` を付けたもの） | `fix`（判断で足すラウンドの上限は当てず、実害を直すラウンドの上限まで） | 秘密・利用者のデータなどへの実害は、効率によらず直す（決定 5） |
 | テストの失敗（`tests`） | `skip`（直さない。理由に「判断で足すラウンドの上限に達した」と書く） | テストは `gate` を受けない（決定 10）。見送ったテストも承認資料に載る |
 | 延長ラウンドの使い切り（`rounds`） | 記録しない | ほかの欠けを閉じれば、次の起動はラウンドを要さずに終わり方を決め直す |
 
@@ -128,8 +128,8 @@ flowchart TB
 | I1 | PR のレビューの状態 | 番号の付いた指摘は、ほかの指摘と同じく修正担当へ渡り、直した・見送った・未解決のどれかで終わる。終わり方によらず、MVV の記録には `redline` の行として書かれる | 記録を書けなければ今と同じく `mvv_record_failed` で止まる |
 | I2 | PR のレビューの状態 | 結果の欠けのうち判断で閉じられるもの（未解決の指摘・判断の要る見送り・MVV に反する指摘・テストの失敗・延長ラウンドの使い切り）は、どれも `ndf cross-review decide` で名指せる名前を持つ。結果の文に「人へ戻す」を含まない | テストで落とす |
 | I3 | 指摘の判断の記録 | 追記だけで持つ。判断は指摘の名前と発生回の組に当て、同じ組への判断が複数あれば、当てる前の最新の 1 件だけが効く。判断を当てた指摘は、後のラウンドで未解決へ戻り新しい発生回になったときだけ、その発生回への新しい判断を受ける | 当てた判断と同じ選択肢・理由・決めた者の打ち直しは、何も足さずに `ok` を返す。当てた後の発生回への中身の違う判断と、今の発生回でない発生回への判断は `invalid`（終了コード 2）で断り、追記しない（`decide` の「判断の打ち直しと当てた後の判断」） |
-| I4 | 指摘の判断の記録 | 「ラウンドを足す」と「直す」は、ラウンドの区分ごとの判断で足すラウンドの上限（`cross-review.decided-rounds`）の内でだけ記録できる。「承認ゲートで見る」は上限に達したラウンドの区分でだけ記録できる。上限に達したラウンドの区分でも、`rounds` を除くどの欠けの種類にも選べる選択肢が 1 つ以上残る（`tests` は `skip`、ほかは `gate`）。例外として、実害を確かめた指摘（`--harm`）は上限を当てずに `fix` だけを受け、critical の指摘への `fix` は残りが 2 以上のときだけ受ける（`decide` の組の表の注） | `decide` が `invalid`（終了コード 2）で断り、選べる選択肢を返す |
-| I5 | PR のレビューの状態 | 判断で足すラウンドは延長ラウンドとして同じラウンドの区分に記録し、ラウンドの区分の名前を変えない | テストで落とす |
+| I4 | 指摘の判断の記録 | 「ラウンドを足す」と「直す」は、ラウンドの区分ごとの判断で足すラウンドの上限（`cross-review.decided-rounds`）の内でだけ記録できる。「承認ゲートで見る」は上限に達したラウンドの区分でだけ記録できる。上限に達したラウンドの区分でも、`rounds` を除くどの欠けの種類にも選べる選択肢が 1 つ以上残る（`tests` は `skip`、ほかは `gate`）。例外として、critical の指摘は判断で足すラウンドの残りが 2 未満で上限に達したとみなし、実害を確かめた指摘（`--harm`）は実害を直すラウンドの上限（`cross-review.harm-rounds`）の内で `fix` だけを受ける（`decide` の組の表の注と「実害を確かめた指摘」） | `decide` が `invalid`（終了コード 2）で断り、選べる選択肢を返す |
+| I5 | PR のレビューの状態 | 判断で足すラウンドと実害を直すラウンドは延長ラウンドとして同じラウンドの区分に記録し、ラウンドの区分の名前を変えない。延長ラウンドは延長の理由で 3 種類に分け、種類ごとに別の上限で数える（「延長ラウンドの 3 種類」） | テストで落とす |
 | I6 | 計画のリクエスト | 種類 `review_decision` のリクエストは、オーガナイザーが選んだ選択肢で回答でき、利用者へ中継しない。ほかの種類への `--by organizer` の回答は、今までどおり `returned` だけである | `answer` が `Refused` で断る |
 | I7 | PR のレビューの状態 | 「直さない」で閉じた指摘は、記録のコメントに決めた者・理由・日時が載る | テストで落とす |
 | I8 | PR のレビューの状態 | 判断を指摘へ当てた記録と、その判断で回す判断で足すラウンド（判定待ちのラウンドの行）は、状態ファイルへの 1 回の書き込みで一緒に書く。どちらか片方だけが残る状態を作らない | 書き込みの途中で止まっても、状態ファイルは前の内容のまま残る（今の `store` の置き換えの書き込み）。書いた後で止まったら、打ち直しは判定待ちのラウンドとして同じラウンドを再開する（`PENDING`）ので、ラウンドを失わず、二重にも数えない |
@@ -162,6 +162,7 @@ flowchart TB
 | 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`） | 見送りの区分を `needs_decision`・`gate`・`decided`・`filed`・`not_applicable` にする。レビューの保留（承認ゲートを省かない保留）は決定 2 のとおりに数える |
 | 単位のレビューの起動（`launch_scripts.py`）と単位の結果（`units_invoke.py`） | `--stop-on-hold` を外す。単位ごとのレビューの `outputs.gate_findings` を工程の結果へ集める（各項目は判定した PR と head を持つ） |
 | 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開く。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
+| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、有効な `outputs.gate_findings` の種類 `tests`・`harm` の項目が 1 件でもあれば省かない検査を足す（決定 10） |
 | 承認資料（`progress/gate/asking.py`） | 欄「承認ゲートで見る指摘」を足し、スプリントの済んだステップの結果の `outputs.gate_findings` を集めて並べる。PR ごとに最後の head と照らして有効な項目（取り込まれた単位の PR の項目を含む）を本文に並べ、保存先の閲覧範囲を限れないときは件数と参照先だけを載せる |
 | 手順書と確定仕様 | 止まったときの判断の順と `ndf cross-review decide`・`ndf lanes consult` の使い方を書き、人へ戻す手順を消す |
 
@@ -218,7 +219,7 @@ flowchart TB
 
 根拠の行の誤りとは、PR が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いた MVV のバージョンが承認済みの今のバージョンでない、または引用した項目がそのバージョンに無いという誤りである。`run` が機械で確かめて作る指摘（`by_ndf`）で、用語集の「根拠の行の確かめ」の誤りと同じものを指す。
 
-選択肢と欠けの種類の組は次のとおりである。`fix` と `round` は判断で足すラウンドの上限の内でだけ、`gate` は上限に達したラウンドの区分でだけ受ける（I4）。例外は 2 つあり、表の後の注に書く。実害を確かめた指摘（`--harm`）は上限によらず `fix` だけを受ける。critical の指摘への `fix` は、判断で足すラウンドの残りが 2 以上のときだけ受ける。
+選択肢と欠けの種類の組は次のとおりである。`fix` と `round` は判断で足すラウンドの上限の内でだけ、`gate` は上限に達したラウンドの区分でだけ受ける（I4）。例外は 2 つある。critical の指摘は、判断で足すラウンドの残りが 2 未満で上限に達したとみなす（表の後の注）。実害を確かめた指摘（`--harm`）は、判断で足すラウンドとは別の枠で `fix` だけを受ける（「実害を確かめた指摘」）。
 
 | 欠けの種類 | `fix` | `skip` | `round` | `gate` |
 | --- | --- | --- | --- | --- |
@@ -228,21 +229,46 @@ flowchart TB
 | 延長ラウンドの使い切り（`rounds`） | 受けない | 受けない | 受ける | 受けない |
 
 - 番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）への `skip` は、見送りの区分 `decided` ではなく `gate` で閉じ、承認資料に載せる。選んでよいのは、指摘の前提が違うと分かったときと、PR が意図して足した承認対象の操作を指したときだけである
-- 秘密の漏えい・利用者のデータの誤った削除など、守る対象に実害が出ると確かめた不具合には、判断に `--harm` を付ける。`--harm` を付けた指摘は、その後のどの発生回でも `fix` だけを受け、`skip`・`round`・`gate` を断る。判断で足すラウンドの上限も当てない（延長の理由 `harm` で、判断で足すラウンドとは別に数える）。直って相手役が読み直し、閉じるまで、結果は `ok` にならない。回し続ける歯止めは、今の費用と時間の上限（`cross-review.max-usd`・`cross-review.max-seconds`）である。上限に当たれば今の費用・時間の停止のまま止まり、欠けは閉じない（決定 5）。実害を確かめたかは AI の判断なので、`--harm` を付ける基準は手順書に書く。機械が守るのは「`--harm` を付けた指摘は直るまで完了にならない」ことである
-- critical の指摘を `fix` で直すには、修正担当が直すラウンドと、直した後を相手役が読むラウンドの 2 つが要る（今の `rounds_decide.pre_fix` は、読み直す枠の残らない最後のラウンドでは critical を修正担当へ渡さずに止める）。そこで、critical の指摘への `fix` は、判断で足すラウンドの残りが 2 以上のときだけ受け、直すラウンドと読み直すラウンドの 2 つをその残りから使う。残りが 1 のときの critical の指摘は、上限に達したものとして `skip` か `gate` を受ける（`--harm` を付けた指摘は上限を当てないので、いつも 2 つを取れる）。判断で足すラウンドの `pre_fix` は、予備延長枠の残りではなく、判断で足すラウンド（`--harm` の指摘では延長の理由 `harm` の枠）の残りで判定する
+- critical の指摘を `fix` で直すには、修正担当が直すラウンドと、直した後を相手役が読むラウンドの 2 つが要る（今の `rounds_decide.pre_fix` は、読み直す枠の残らない最後のラウンドでは critical を修正担当へ渡さずに止める）。そこで critical の指摘では、判断で足すラウンドの残りが 2 未満のときを「上限に達した」とみなす。この判定は `fix` だけでなく、`round`・`gate` の受け付けと、決められないときの既定の選択のすべてに当てる
+  - 残りが 2 以上: `fix` と `round` を受け、`fix` は直すラウンドと読み直すラウンドの 2 つをその残りから使う
+  - 残りが 1 以下: `fix` と `round` を断り、`skip` か `gate`（指摘の種類が受けるもの）だけを受ける。決められないときは、`decide` が返した `outputs.choices` に従って `gate` を記録する
+  - 判断で足すラウンドの `pre_fix` は、予備延長枠の残りではなく、判断で足すラウンドの残りで判定する。実害を確かめた指摘は、下の「実害を確かめた指摘」の枠で判定する
 - 根拠の行の誤りへの `gate` は、誤りを直さないまま承認ゲートへ進める選択である。承認資料の「承認ゲートで見る指摘」に「根拠の行の確かめを通っていない」と載り、MVV の記録の保留も残るので、設計承認ゲートは MVV 判定で省かれない。結果は `ok` だが、`warnings` に誤りの中身を載せ、確かめを通ったとは書かない
 - 上限に達したラウンドの区分の `rounds` は選べる選択肢を持たない。残った指摘をそれぞれ「上限に達したときの既定の選択」（解き方の全体像の表）かほかの選べる選択肢で閉じると、次の起動はラウンドを要さずに終わり方を決め直す
 
+#### 実害を確かめた指摘
+
+秘密の漏えい・利用者のデータの誤った削除など、守る対象に実害が出ると確かめた不具合は、直って相手役が直ったと確かめるまで、レビューを完了にしない。呼び出した AI は、その判断に `--harm` を付ける。
+
+- **実害の記録**: `--harm` を付けた判断を当てると、`run` は状態ファイルに実害の記録（名前 `harm-<番号>`。元の指摘の id・本文・確かめた理由を持つ）を作る。実害の記録は、元の指摘の文面や id、指摘のキー（`oscillation.finding_key`）が後のラウンドで変わっても消えない
+- **閉じ方**: 実害の記録を閉じるのは、相手役がその記録を名前で名指して直ったと確かめたときだけである。実害の記録があるラウンドでは、相手役への指示に記録の名前と本文を載せ、記録ごとに「直った」か「直っていない」を答えさせる。閉じるのは全席が「直った」と答えたときで、今の「未解決の指摘を相手役に確かめ直させ、全席の回答で閉じる」（#4850）と同じ規則を使う。同じ実害を相手役が別の文で出し直しても、記録は閉じない
+- **選べる選択肢**: 実害の記録は `fix` だけを受け、`skip`・`round`・`gate` を断る。一度付けた実害の確認は取り消せない。後の判断で `--harm` を外しても、実害の記録は残る
+- **数え方**: 実害の記録を直すラウンドと読み直すラウンドは、延長の理由 `harm` の延長ラウンドとして、判断で足すラウンドとも予備延長枠とも別に数える（「延長ラウンドの 3 種類」）。上限は上限の設定 `cross-review.harm-rounds`（`contracts/limits/` に新設。値 4。直すラウンドと読み直すラウンドの組 2 回分）で、ラウンドの区分ごとに数える
+- **上限に達したとき**: 実害の記録が閉じないまま `harm` の枠を使い切ったら、結果は欠け `harm_unfixed`（名前は実害の記録の名前）を持つ `incomplete` で止まる。`decide` はこの欠けにどの選択肢も受けない。工程は今の `incomplete` の経路（欠けは承認資料の「未確認の点」になる）で承認ゲートへ進む。レビューを完了とは記録しない。実害の記録は `outputs.gate_findings` に種類 `harm` で載り、レビューの保留にもなるので、承認ゲートは自動で省かれない。実害の確認が誤りだったとき（指摘の前提が違った・修正担当が直せない）も、費用は上限の 4 ラウンドで止まり、承認する人がその理由を承認資料で見る
+
+#### 延長ラウンドの 3 種類
+
+延長ラウンドは、延長の理由で 3 種類に分け、どれもラウンドの区分ごとに別に数える。ある種類の枠を使い切っても、ほかの種類の枠は減らない。
+
+| 種類 | 延長の理由 | 上限 | 使い切ったときの欠け |
+| --- | --- | --- | --- |
+| 予備延長枠で回す延長ラウンド | `rerun`・`rejected`・`resume`・`critical` | 予備延長枠（`cross-review.extension-rounds` に承認ゲートの変更要求の回数を足した数） | `no_extension_round`（名前 `rounds`） |
+| 判断で足すラウンド | `decided` | `cross-review.decided-rounds`（値 2） | 無し（上限に達したら `skip` か `gate` で閉じる） |
+| 実害を直すラウンド | `harm` | `cross-review.harm-rounds`（値 4） | `harm_unfixed`（名前 `harm-<番号>`） |
+
+critical の指摘を `fix` で直すときの「残り 2 以上」は、判断で足すラウンドの残りで数える。実害の記録の修正と読み直しは、`harm` の残りで数える。`no_extension_round` は、予備延長枠で回す延長ラウンドが要るのに残らないときだけ出し、ほかの 2 種類の残りでは出さない。
+
 #### 判断の打ち直しと当てた後の判断
 
-判断は、指摘の名前と発生回の組で受ける。打ち直しかどうかも、この組で見分ける。
+判断は、指摘の名前と発生回の組で受ける。打ち直しかどうかも、この組で見分ける。表の「同じ判断」とは、選択肢・理由・決めた者・実害の確認（`--harm` の有無）がすべて同じ判断を指す。実害の確認だけを足した判断は同じ判断ではない。当てる前なら最新の判断として追記し、当てた後でも実害の記録を作るために受ける（実害の確認は取り消せないので、後の判断で外しても効かない）。
 
 | 送った判断 | 終了コード | 追記 | 出力 |
 | --- | --- | --- | --- |
 | 今の発生回の、当てる前の指摘への判断 | `ok`（0） | する（同じ組の前の判断より後ろに足し、最新の 1 件が効く） | `outputs.decision`・`outputs.choices` |
-| 今の発生回の、当てる前の指摘への、最新の判断と同じ選択肢・理由・決めた者の判断 | `ok`（0） | しない | 最新の判断を `outputs.decision` に返す |
-| 当てた発生回への、当てた判断と同じ選択肢・理由・決めた者の判断（前の回答の打ち直し） | `ok`（0） | しない | 当てた判断を `outputs.decision` に返す |
-| 当てた発生回への、中身の違う判断 | `invalid`（2） | しない | `outputs.applied`（当てた判断）・`outputs.choices` は空 |
+| 今の発生回の、当てる前の指摘への、最新の判断と同じ判断 | `ok`（0） | しない | 最新の判断を `outputs.decision` に返す |
+| 当てた発生回への、当てた判断と同じ判断（前の回答の打ち直し） | `ok`（0） | しない | 当てた判断を `outputs.decision` に返す |
+| 当てた発生回への、当てた判断に実害の確認だけを足した判断 | `ok`（0） | する（実害の記録を作る） | `outputs.decision`・`outputs.choices`（`fix` だけ） |
+| 当てた発生回への、ほかに中身の違う判断 | `invalid`（2） | しない | `outputs.applied`（当てた判断）・`outputs.choices` は空 |
 | 未解決へ戻った指摘の、今の発生回への判断 | `ok`（0） | する（新しい発生回の判断として当てる対象になる） | `outputs.decision`・`outputs.choices` |
 | 今の発生回でも当てた発生回でもない、古い発生回への判断 | `invalid`（2） | しない | `outputs.occurrence`（今の発生回）・`outputs.choices` は空 |
 
@@ -261,13 +287,13 @@ flowchart TB
 | 削る欠けの種類 | `held_finding` |
 | 足す欠けの種類 | `undecided_finding`（見送りの区分 `needs_decision` の見送り） |
 | 欠けに足す項目 | `occurrence`（発生回。その欠けを開いたラウンドの番号）。判断を受ける欠けのすべてに付ける |
-| 足す出力 | `outputs.gate_findings`: 承認ゲートで見る指摘の並び。1 件は `repo`・`pr`・`head`（判定した PR の head）・`id`・`kind`（`redline`・`gate`・`tests`）・`items`（番号の並び。無ければ空）・`text`（指摘の本文。承認対象の操作を述べた文）・`outcome`・`reason`・`by` を持つ |
+| 足す出力 | `outputs.gate_findings`: 承認ゲートで見る指摘の並び。1 件は `repo`・`pr`・`head`（判定した PR の head）・`id`・`kind`（`redline`・`gate`・`tests`・`harm`）・`items`（番号の並び。無ければ空）・`text`（指摘の本文。承認対象の操作を述べた文）・`outcome`・`reason`・`by` を持つ |
 | 変える文 | `no_extension_round`・`max_rounds`・`mvv_unresolved`・`test_failed` の要約と停止の文から「人へ戻す」を消し、`ndf cross-review decide` で判断することと、名指す名前（上の表）を書く。予備延長枠の残らない最後のラウンドで critical が残ったときの停止の文（`drive.CRITICAL_LEFT`）も同じに変える |
 | 互換性 | `--stop-on-hold` を渡す既存の呼び出しは引数の誤りで止まる。呼び出しは `launch_scripts.py` の 1 か所だけで、同じ変更で外す |
 
 ### 判断で足すラウンドの上限の値の読み方
 
-上限は、上限の設定 `contracts/limits/cross-review.decided-rounds.json` の `count`（整数。値 2）だけから読む。予備延長枠の `cross-review.extension-rounds` と同じく、環境変数でもリポジトリの設定でも替えない（今の `cross-review.extension-rounds` も環境変数を読まない）。`decide` と、工程から打ち直した `run` は、同じインストールの `ndf.contracts.limits.value("cross-review.decided-rounds", "count")` を読むので、同じ値になる。
+上限は、上限の設定 `contracts/limits/cross-review.decided-rounds.json` の `count`（整数。値 2）だけから読む。実害を直すラウンドの上限も同じく `contracts/limits/cross-review.harm-rounds.json` の `count`（整数。値 4）だけから読む。予備延長枠の `cross-review.extension-rounds` と同じく、環境変数でもリポジトリの設定でも替えない（今の `cross-review.extension-rounds` も環境変数を読まない）。`decide` と、工程から打ち直した `run` は、同じインストールの `ndf.contracts.limits.value("cross-review.decided-rounds", "count")`（実害を直すラウンドは `"cross-review.harm-rounds"`）を読むので、同じ値になる。
 
 ### `ndf lanes consult`（新設）と `ndf lanes answer` の変更
 
@@ -306,7 +332,7 @@ sequenceDiagram
   else 決められない
     C->>O: ndf lanes consult（指摘 1 件ごと）
     alt 送れない（Refused）
-      Note over C: 上限の内なら round<br>上限に達したら既定の選択（gate・テストは skip）
+      Note over C: 上限の内なら round（critical は残り 2 以上）<br>上限に達したら既定の選択（gate・テストは skip）
       C->>R: decide --by conductor
     else 届いた
       O-->>C: answer --by organizer（選んだ選択肢と理由）
@@ -331,7 +357,7 @@ sequenceDiagram
 
 1. 判断を指摘へ当て、当てた後の欠けを計算し直す
 2. 回すかを決める。ラウンドを回すのは、`fix` を当てた指摘があるか、まだ閉じていない指摘への `round` があるときだけである。`rounds`（予備延長枠の使い切り）への `round` しか残らず、ほかの欠けがすべて閉じたときは回さない（その `round` は当てた記録だけを残し、判断で足すラウンドの数に入れない）
-3. 回すときは、当てた記録と判断で足すラウンド（判定待ちのラウンドの行。延長の理由 `decided`）を、状態ファイルへ 1 回の書き込みで書いてから、相手役と修正担当を起動する（I8）
+3. 回すときは、当てた記録と、回すラウンド（判定待ちのラウンドの行）を、状態ファイルへ 1 回の書き込みで書いてから、相手役と修正担当を起動する（I8）。ラウンドの延長の理由は、実害の記録を直すなら `harm`、それ以外は `decided` である。critical の指摘か実害の記録を直したラウンドの後には、読み直すラウンドを同じ理由で続けて回す
 4. 回さないときは、当てた記録だけを書き、相手役も修正担当も起動せずに終わり方を決め直す。予備延長枠切れの欠け `no_extension_round` は、延長ラウンドで直すものが残るとき（未解決の指摘か critical が残るとき）だけ出す。決め直した後にどちらも残らなければ出さない。これは「延長ラウンドの残りが無いが未解決が 0 件なら責了で進める」今の規則（ https://github.com/devbasex/ai-plugins/pull/5199 ）と同じ考え方である
 5. ラウンドを回さずに `ok` で終えたときは、レビュー済み PR の証跡（`--reviewed-pr-out` に書く PR と head）を次の条件で前回のラウンドから引き継ぐ。今の `reviewed_pr.read_by_all_this_run` は、今回の起動のラウンドが 0 件だと head を返さないので、この経路だけの読み方を足す
 
@@ -392,20 +418,22 @@ sequenceDiagram
 ### 決定 4: 「ラウンドを足す」を 1 ラウンドに抑えるため、判断で足すラウンドは同じラウンドの区分の延長ラウンドとして回す
 
 - **質問**: 判断でラウンドを足すとき、新しいラウンドの区分へ移すか、同じラウンドの区分に延長ラウンドを足すか（要求仕様の「未決」の 2 行目の後半）
-- **選んだ案**: 同じラウンドの区分に、延長の理由 `decided` の延長ラウンドを 1 つ足す。延長ラウンドは 2 種類に分けて数える。延長の理由 `decided` のもの（判断で足すラウンド）は判断で足すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまでで、どちらもラウンドの区分ごとに数える。予備延長枠を使い切ったラウンドの区分でも、判断で足すラウンドは回る。ラウンドの区分の名前は変えない
+- **選んだ案**: 同じラウンドの区分に、延長の理由 `decided` の延長ラウンドを 1 つ足す。延長ラウンドは延長の理由で 3 種類に分けて数える。`decided`（判断で足すラウンド）は判断で足すラウンドの上限まで、`harm`（実害を直すラウンド）は実害を直すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまでで、どれもラウンドの区分ごとに数える（「延長ラウンドの 3 種類」）。予備延長枠を使い切ったラウンドの区分でも、判断で足すラウンドは回る。ラウンドの区分の名前は変えない
 - 採らなかった案: 戻し回数を進めた新しいラウンドの区分へ移す（#5181 の起票者の推定 S11。新しいラウンドの区分は通常ラウンドから始まり、1 回の判断で通常ラウンドの数（実装は 4）まで回る。利用者の方針は「もう 1 ラウンド」である）
 - 採らなかった案: 予備延長枠の大きさへ足す（予備延長枠は相手役の読み直しのための枠で、判断の上限と混ぜると、どちらの上限に当たったかを停止の文で示せない）
-- **代償**: 判断で足すラウンドは最後のラウンドの扱いになり、critical の無い修正は、相手役が読み直さないまま AI の責任で完了とする（責了）。critical の修正だけは、直すラウンドと読み直すラウンドの 2 つを判断で足すラウンドから使う（`decide` の組の表の注）
+- **代償**: 判断で足すラウンドは最後のラウンドの扱いになる。critical の指摘と実害を確かめた指摘は、直した後に相手役が必ず読み直す。critical の修正と読み直しは判断で足すラウンド（`decided`）から、実害を確かめた指摘の修正と読み直しは実害を直すラウンド（`harm`）から使う。それ以外の修正（critical でなく、実害も確かめていないもの）は、相手役が読み直さないまま AI の責任で完了とする（責了）。指摘の重さが major でも、実害を確かめていれば責了にしない
 - 根拠: Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」（MVV バージョン 11）
 
 ### 決定 5: 決められないまま回り続けないため、判断で足すラウンドをラウンドの区分ごとに 2 までとし、上限の後は「承認ゲートで見る」で閉じる
 
 - **質問**: 足したラウンドの後も決められないとき、ラウンドを足し続ける上限と、上限に達したときに何をするか（要求仕様の「未決」の 1 行目）
-- **選んだ案**: 上限の設定 `cross-review.decided-rounds`（`contracts/limits/` に新設。値 2）をラウンドの区分ごとに数える。上限に達したラウンドの区分では `round` と `fix` を断り、`skip` か `gate` を選ばせる。決められないとき（オーガナイザーも決められない・`consult` が断られた）は、解き方の全体像の「上限に達したときの既定の選択」を記録する。テストの失敗は `skip`、ほかの指摘は `gate` である。ただし、実害を確かめた指摘（`--harm`）には上限を当てず、直って相手役が読み直すまで `fix` だけを受ける。`gate` で閉じた指摘は見送りの区分 `gate` の見送りになり、承認ゲートを省かない保留として承認資料の「承認ゲートで見る指摘」に載る
+- **選んだ案**: 上限の設定 `cross-review.decided-rounds`（`contracts/limits/` に新設。値 2）をラウンドの区分ごとに数える。上限に達したラウンドの区分では `round` と `fix` を断り、`skip` か `gate` を選ばせる。決められないとき（オーガナイザーも決められない・`consult` が断られた）は、解き方の全体像の「上限に達したときの既定の選択」を記録する。テストの失敗は `skip`、ほかの指摘は `gate` である。ただし、実害を確かめた指摘（`--harm`）には判断で足すラウンドの上限を当てず、実害を直すラウンドの上限（`cross-review.harm-rounds`。値 4）の内で、相手役が直ったと確かめるまで `fix` だけを受ける。その上限でも直らなければ、完了にしないまま `incomplete` で承認ゲートへ進む（「実害を確かめた指摘」）。`gate` で閉じた指摘は見送りの区分 `gate` の見送りになり、承認ゲートを省かない保留として承認資料の「承認ゲートで見る指摘」に載る
 - 採らなかった案: 上限を置かずにラウンドを足し続ける（収束しない指摘に費用を使い続ける）
 - 採らなかった案: 上限に達したら利用者へ質問する（レビューの途中に承認の工程を足すことになり、利用者の方針に反する）
 - 採らなかった案: 実害を確かめた指摘も、上限の後は `gate` で閉じる（実害のある不具合を直さないまま、レビューを終えたことになる）
-- **代償**: 上限に達した指摘は、レビューでは直らないまま承認ゲートへ進む。承認する人がその件数を承認資料で見る。実害を確かめた指摘は、直るまで費用と時間の上限まで回り続けることがある
+- 採らなかった案: 実害を確かめた指摘には上限を置かず、費用と時間の上限まで回す（実害の確認が誤りだったとき、直せない指摘に費用を使い続ける）
+- 採らなかった案: 理由を付ければ実害の確認を取り消せるようにする（確かめた実害を、後の判断 1 つで直さずに閉じられる）
+- **代償**: 上限に達した指摘は、レビューでは直らないまま承認ゲートへ進む。承認する人がその件数を承認資料で見る。実害を確かめた指摘は、直るまで最大 4 ラウンドを足して回る。それでも直らなければ、工程は `incomplete` のまま承認ゲートへ進む
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」・Value 2「役に立たない繰り返し（同じ指摘の出し直し、指摘の無いレビューの追加）に費用を使わない」・Value 7「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘は、効率に寄与しなくても直される」（MVV バージョン 11）
 
 ### 決定 6: 判断の質問を利用者へ届けないため、レーンの conductor は `AskUserQuestion` を使わず `ndf lanes consult` でオーガナイザーへ送る
@@ -428,7 +456,7 @@ sequenceDiagram
 ### 決定 8: オーガナイザーへ送れないときも止まらないため、送れなければ「決められない」ときの選択を記録する
 
 - **質問**: レーンの conductor がオーガナイザーへ質問を送れないとき（`ndf lanes consult` の断る条件の表の、レーンの作業が無い・行が動いていない・計画が止まっている）、どうするか（要求仕様の「未決」の 3 行目）
-- **選んだ案**: `ndf lanes consult` が断ったら、レーンの conductor は決められないとみなす。解き方の全体像の規則で選ぶ。判断で足すラウンドの上限の内なら `--choice round --by conductor` を記録する。上限に達したラウンドの区分なら、既定の選択（テストの失敗は `skip`、ほかは `gate`）を `--by conductor` で記録する。どちらも記録した後に打ち直す。送れた後の回答待ちは、今の「回答待ちの停止」（作業を保留して別の作業へ進む）のまま
+- **選んだ案**: `ndf lanes consult` が断ったら、レーンの conductor は決められないとみなす。解き方の全体像の規則で選ぶ。判断で足すラウンドの上限の内なら `--choice round --by conductor` を記録する（critical の指摘は残りが 2 以上のとき）。上限に達したラウンドの区分（critical の指摘は残りが 2 未満）なら、既定の選択（テストの失敗は `skip`、ほかは `gate`）を `--by conductor` で記録する。どちらも記録した後に打ち直す。送れた後の回答待ちは、今の「回答待ちの停止」（作業を保留して別の作業へ進む）のまま
 - 採らなかった案: 送れるまで待つ（計画が止まっている間、レビューが進まない）
 - 採らなかった案: 上限に達したラウンドの区分でも `round` を記録する（I4 で `decide` が断るので、レーンが閉じ方を持たないまま止まる）
 - **代償**: オーガナイザーが決めれば閉じた指摘にも、ラウンドを 1 つ使う。上限に達したラウンドの区分では、オーガナイザーが見れば直せた指摘も承認資料へ回る
@@ -464,6 +492,7 @@ sequenceDiagram
   - `warnings` と `decisions` に、テストのコマンドと理由を載せる
   - `outputs.gate_findings` に種類 `tests` の項目として、失敗したテストの名前・コマンド・理由を載せ、承認する人が承認資料で見る
   - MVV の記録に、見送りの区分 `gate` の行（名前 `tests`）を書く。レビューの保留になるので、設計承認ゲートは MVV 判定で省かれない（決定 2）
+  - 単位の実装は設計承認の後に走り、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（#4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な種類 `tests` と `harm` の項目を数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由を載せる
   - 理由には、次のどれに当たるかを書く（手順書で決める）。必須の CI が同じテストを実行する・差分と関係の無い既知の失敗（ベースのブランチでも落ちる）・どちらでもない（CI が無い、または CI がそのテストを実行しない）
   - 必須の CI が同じテストを実行するリポジトリでは、マージは今までどおり CI の結果で決まる。そうでないリポジトリでは、確かめていないことが承認資料に残り、承認する人が見る
 - 採らなかった案: テストの失敗に `gate` を許す（`skip` でも承認資料に載るので、選択肢を 2 つに分ける意味が無い）
@@ -474,7 +503,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: 利用先のリポジトリでも働く。cross-review を使うすべての工程（設計・ドキュメントレビュー・実装の単位・コードレビュー）と、並列開発計画のレーンとオーガナイザー
-- **プロジェクトごとに違うもの**: 無し。判断で足すラウンドの上限は、予備延長枠と同じく NDF 全体で 1 つの値で、上限の設定（`contracts/limits/cross-review.decided-rounds.json` ）だけが持つ。環境変数もリポジトリの設定も足さない（「判断で足すラウンドの上限の値の読み方」）
+- **プロジェクトごとに違うもの**: 無し。判断で足すラウンドの上限と実害を直すラウンドの上限は、予備延長枠と同じく NDF 全体で 1 つの値で、上限の設定（`contracts/limits/cross-review.decided-rounds.json` と `contracts/limits/cross-review.harm-rounds.json` ）だけが持つ。環境変数もリポジトリの設定も足さない（「判断で足すラウンドの上限の値の読み方」）
 - **当たるモード**: `standard`・`legacy-refactor`・`light`・`documentation` で cross-review を通すもの。`operation` は cross-review を通さない
 - **壊れうる箇所**: 承認済みの MVV があるリポジトリでは、番号の付いた指摘を修正担当が直すようになり、MVV の記録の書き込みが増える。直しても `redline` の行が残るので、設計承認ゲートを MVV 判定で省かない件数は変わらない（受け入れ条件 5）
 - **同じファイルを触る別の変更**: リリース承認ゲートで保留を読む #4105 が `progress/gate/asking.py` の MVV 判定の欄を触る。この変更は同じファイルの別の関数（新しい欄）だけを足す
@@ -496,10 +525,11 @@ sequenceDiagram
 | 用語 | 意味 | 用語集への反映 |
 | --- | --- | --- |
 | 指摘の判断 | cross-review が止まったときに、呼び出した AI（レーンの conductor かオーガナイザー）が、残った指摘ごとに「直す」「直さない」「ラウンドを足す」「承認ゲートで見る」のどれかを決めた記録。指摘の名前と発生回（その欠けを開いたラウンドの番号）の組に当てる。`ndf cross-review decide` が PR の状態の保存先へ追記し、次の起動が指摘へ当てる | 追加（`ndf-cross-review`） |
-| 判断で足すラウンドの上限 | 指摘の判断でラウンドを足せる数。ラウンドの区分（`--round-pool`）ごとに数え、予備延長枠とは別に数える。上限に達したラウンドの区分では「直さない」か「承認ゲートで見る」で閉じ、決められなければテストの失敗は「直さない」、ほかは「承認ゲートで見る」を記録する。実害を確かめた指摘には上限を当てず、直るまで「直す」だけを受ける | 追加（`ndf-cross-review`） |
+| 判断で足すラウンドの上限 | 指摘の判断でラウンドを足せる数。ラウンドの区分（`--round-pool`）ごとに数え、予備延長枠とは別に数える。上限に達したラウンドの区分では「直さない」か「承認ゲートで見る」で閉じ、決められなければテストの失敗は「直さない」、ほかは「承認ゲートで見る」を記録する。critical の指摘は残りが 2 未満で上限に達したとみなす。実害を確かめた指摘にはこの上限を当てず、実害を直すラウンドの上限で数える | 追加（`ndf-cross-review`） |
+| 実害を直すラウンドの上限 | 実害を確かめた指摘（判断に `--harm` を付けたもの）を直すラウンドと読み直すラウンドを足せる数（値 4）。ラウンドの区分ごとに、判断で足すラウンドとも予備延長枠とも別に数える。使い切っても実害の記録が閉じなければ、レビューを完了にせず `incomplete` で止める | 追加（`ndf-cross-review`） |
 | MVV に反する指摘 | cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。必ず人の承認が要る操作に当たるものも修正担当へ渡り、番号は MVV の記録と承認資料に残る | 意味の変更（`ndf-cross-review`） |
-| 予備延長枠 | cross-review の 1 つのラウンドの区分で、判断で足すラウンドを除く延長ラウンドを回せる数。使い切った後は、呼び出した AI が指摘の判断で閉じるか、判断で足すラウンドの上限の内でラウンドを足す | 意味の変更（`ndf-cross-review`） |
-| 延長ラウンド | 通常ラウンドの後に 1 つずつ足すラウンド。延長の理由 `decided` のもの（判断で足すラウンド）は判断で足すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまで、ラウンドの区分ごとに別に数える | 意味の変更（`ndf-cross-review`） |
+| 予備延長枠 | cross-review の 1 つのラウンドの区分で、判断で足すラウンドと実害を直すラウンドを除く延長ラウンドを回せる数。使い切った後は、呼び出した AI が指摘の判断で閉じるか、判断で足すラウンドの上限の内でラウンドを足す | 意味の変更（`ndf-cross-review`） |
+| 延長ラウンド | 通常ラウンドの後に 1 つずつ足すラウンド。延長の理由で 3 種類に分け、`decided`（判断で足すラウンド）は判断で足すラウンドの上限まで、`harm`（実害を直すラウンド）は実害を直すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまで、ラウンドの区分ごとに別に数える | 意味の変更（`ndf-cross-review`） |
 | 根拠の行の確かめ | 誤りは直るまで残り、見送れない。判断で足すラウンドの上限に達した後だけ、「承認ゲートで見る」で、確かめを通っていないことを承認資料に載せて先へ進める | 意味の変更（`ndf-cross-review`） |
 | レビューの保留 | 対象の PR の cross-review の記録に残り、1 件でもあれば承認ゲートを MVV 判定で省かないもの。承認資料に載せて人が見るもの（番号の付いた指摘と、見送りの区分 `gate`・無い・知らない値の見送り）と、呼び出した AI の判断を待つもの（見送りの区分 `needs_decision` の見送り。判断で `decided` か `gate` に変わるまでの間だけ）の 2 種類がある | 意味の変更（`ndf-loop`） |
 
@@ -529,13 +559,16 @@ sequenceDiagram
 | 17 | 承認ゲートの変更要求の後のラウンドの区分の名前が `g1.r0` になる（今のテストを残す） | 判断でラウンドの区分の名前を進めると落ちる |
 | 処理の流れの `DECIDED` の 4 | 予備延長枠を使い切って止まった結果の残りの指摘をすべて `skip` か `gate` で閉じて打ち直すと、`no_extension_round` を出さずに `ok` になる。判断の追記なしに打ち直しても、`rounds` だけの欠けで同じ停止を返さない | `no_extension_round` を指摘と別に出し続けると落ちる |
 | 処理の流れの `DECIDED` の 5 | 単位の PR の最後の指摘を `skip` で閉じてラウンドを回さずに終えると、`--reviewed-pr-out` に前回の全員が読んだラウンドの head が書かれる。PR の head か比較元が変わっていれば、延長ラウンドを 1 つ回して読み直す | 証跡を書かない・head が変わったのに古い head を書くと落ちる |
-| 決定 5 | `--harm` を付けた指摘は上限に達した後も `fix` を受け、`skip`・`round`・`gate` を断り、直って閉じるまで結果が `ok` にならない | 上限の後に `gate` を受けると落ちる |
-| `decide` の組の表の注 | 判断で足すラウンドの残りが 1 のとき、critical の指摘への `fix` を断る。残りが 2 なら受け、直すラウンドと読み直すラウンドの 2 つを回し、修正担当が起動される | 予備延長枠の残りで `pre_fix` を判定し、修正担当を起動せずに枠だけ使うと落ちる |
+| 決定 5・「実害を確かめた指摘」 | `--harm` を付けた指摘は判断で足すラウンドの上限に達した後も `fix` を受け、`skip`・`round`・`gate` を断る。実害の記録は、相手役が別の文や別の id で同じ実害を出し直しても閉じず、全席が記録の名前を名指して「直った」と答えたときだけ閉じる。`harm` の枠（4）を使い切ると `harm_unfixed` の `incomplete` になり、`decide` はどの選択肢も受けない | 上限の後に `gate` を受ける・指摘のキーの変化で記録を閉じる・`harm` の枠を判断で足すラウンドか予備延長枠から数えると落ちる |
+| 「判断の打ち直しと当てた後の判断」 | 通常の `fix` を記録した後に、同じ `fix` に `--harm` だけを足した判断を送ると、追記されて実害の記録ができる。後で `--harm` を外した判断を送っても実害の記録は残る | `--harm` の有無を見ずに打ち直しとして捨てると落ちる |
+| 「延長ラウンドの 3 種類」・決定 4 | 予備延長枠を使い切ったラウンドの区分でも、判断で足すラウンドと実害を直すラウンドは回る。重さ major の実害の記録を直したラウンドの後には、責了にせず読み直すラウンドが `harm` で回る | 3 種類を 1 つの枠で数える・major の実害の修正を責了で閉じると落ちる |
+| `decide` の組の表の注 | 判断で足すラウンドの残りが 1 のとき、critical の指摘への `fix` と `round` を断り、`outputs.choices` に `skip`・`gate` を返す。残りが 2 なら `fix` を受け、直すラウンドと読み直すラウンドの 2 つを回し、修正担当が起動される | 予備延長枠の残りで `pre_fix` を判定し、修正担当を起動せずに枠だけ使うと落ちる |
 | I3 | 前の発生回への回答の打ち直しは、未解決へ戻った後の新しい発生回に当たらない（当てた発生回なら `ok` で追記せず、そうでなければ `invalid`） | 発生回を見ずに最新の判断を当てると落ちる |
 | 18 | 判断の記録が無い状態で収束・責了した結果が、今と同じ要約・欠け・判断を返す | 判断の記録が空のときにも `DECIDED` を当てると落ちる |
 | 19 | 承認ゲートの質問（質問の分類が承認ゲートの接頭辞のレーンの質問）を `ndf lanes question` で開くと、種類は `lane_question` のまま、オーガナイザーが利用者へ中継するリクエストの並びに入る。そのリクエストへの `--by organizer` の回答は、今までどおり `returned` 以外を断る | 承認ゲートの質問を `review_decision` と同じに扱い、中継の並びから外すと落ちる |
 | 決定 8 | `consult` が、断る条件の表のそれぞれ（レーンの行に当たらない・行が `pending`・`completed`・`cancelled`・計画が `paused`・`pending`・`completed`・`cancelled`）で `Refused` を返し、計画へ書かない。行と計画がどちらも `running` なら開く | 状態を見ずに行の有無だけで開くと落ちる |
 | 決定 1・`decide` の組の表 | 番号の付いた指摘への `skip` は見送りの区分 `gate` で閉じ、`outputs.gate_findings` に載る | 番号の付いた指摘の `skip` を `decided` にすると落ちる |
+| 決定 10（リリース承認ゲート） | 取り込まれた単位の PR の結果に、有効な種類 `tests` の項目が 1 件あると、MVV 判定が従うと出ても `may_skip` はリリース承認ゲートを省かず、理由にテストの名前と見送った理由が載る。項目が古い判定（無効）なら省く判定を変えない | `release` の検査を足さない・無効な項目でも省かないと落ちる |
 | 決定 10 | テストの失敗だけが残る結果で `tests` に `skip` を記録して打ち直すと `ok` になり、テストの状態は `failed` のまま、`warnings` にテストのコマンドと理由が載り、`outputs.gate_findings` に種類 `tests` でテストの名前と理由が載り、MVV の記録に保留の行が書かれる。判断していない指摘の欠けも残る結果では、`tests` だけが閉じ、結果は残る欠けで止まる | `warnings`・承認資料の項目・保留の行を落とす・テストを通ったと書く・`skip` で全体を `ok` にすると落ちる |
 | 単位のレビューの起動 | 単位のレビューの起動が `--stop-on-hold` を持たず、PR の指定（`--pr`）と結果の返却（`--reviewed-pr-out`）を今までどおり持つ（`tests/route/test_templates.py` の今のテストを直す） | 起動から `--pr` か `--reviewed-pr-out` を落とすと落ちる |
 
@@ -543,13 +576,14 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/outputs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設） |
+| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/outputs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/limits/cross-review.harm-rounds.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_checks.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
 | 工程のやり直しで区分が進まないこと | 要求仕様の根本原因 3 は、コードを読んで推した内容である。`progress/folding.py` の `_retried` は世代も戻し回数も進めないことをコードで読んだが、PR #5158 の工程の記録では実行して確かめていない。この設計はラウンドの区分を進めずに判断で足すラウンドを回すので結論は変わらない。実装の単体テスト（受け入れ条件 15）で、同じ区分のまま打ち直して回ることを確かめる |
+| 実害を直すラウンドの上限 4 が足りるか | 値は、直すラウンドと読み直すラウンドの組を 2 回試せる数である。実害の確認が誤りだったときの費用を抑えるために上限を置いた。リリース後に、`harm_unfixed` で止まった件数と、そのうち実害の確認が誤りだった件数を見る |
 | 判断で足すラウンドの上限 2 が足りるか | 値は利用者の方針（「もう 1 ラウンド」）に、オーガナイザーの判断の後の 1 回を足した数である。リリース後の確かめ（要求仕様の「リリース後の確認の計画」の、上限に達して閉じた指摘の件数の行。受け入れ条件 15 の行ではない）で、上限に達して「承認ゲートで見る」で閉じた件数を見る |
 
 ## 外部の調査
