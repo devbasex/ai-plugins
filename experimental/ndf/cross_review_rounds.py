@@ -75,8 +75,10 @@ def collect(root: Path) -> Collected:
         rows = [r for r in data.get(store.ROUNDS, []) if isinstance(r, dict)]
         sections = bool(data.get(store.REVIEWED))
         pr = int(path.parent.name.removeprefix("pr-"))
-        for pool in dict.fromkeys(rounds_decide.pool_of(r) for r in rows):
-            mine = [r for r in rows if rounds_decide.pool_of(r) == pool]
+        by_pool: dict = {}
+        for r in rows:
+            by_pool.setdefault(rounds_decide.pool_of(r), []).append(r)
+        for pool, mine in by_pool.items():
             extension = sum(1 for r in mine if rounds_decide.kind_of(r) == rounds_decide.EXTENSION)
             groups.append(Group(repo, pr, pool, sections, len(mine) - extension, extension, str(mine[-1].get("verdict"))))
     return Collected(groups, skipped)
