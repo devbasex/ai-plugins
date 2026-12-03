@@ -113,7 +113,7 @@
   - `src/ndf/domains/crossreview/finish_decide.py`
   - `tests/domains/crossreview/test_crossreview_journal.py`
   - `tests/domains/crossreview/test_crossreview_finish.py`
-- **変更内容:** `journal.py` に `apply_decision`・`add_harm`・`record_tests_skip` を足し、`_sorts` が `decided_fix` の行と実害の記録を線引きから外す。`finish_decide.py` の `_finish` に、実害の記録の使い切り（`harm_unfixed`）と、閉じた `tests` の扱い（`warnings` と `decisions` に載せ、テストを通ったとは書かない）を足す。`Finding`・`Review` に `harm`・`closed`・`harm_exhausted` を足す
+- **変更内容:** `journal.py` に `apply_decision`・`add_harm`・`record_tests_skip` を足し、`_sorts` が `decided_fix` の行と実害の記録を線引きから外す。`finish_decide.py` の `_finish` に、実害を直すラウンドの枠を使い切り、未解決の実害の記録が残る場合は `harm_unfixed` を返す判定と、閉じた `tests` の扱い（`warnings` と `decisions` に載せ、テストを通ったとは書かない）を足す。`Finding`・`Review` に `harm`・`closed`・`harm_exhausted` を足す
 - **満たす受け入れ条件:** 14
 - **進め方:** 失敗するテスト（選択肢ごとの判定表、`fix` に `harm` を足した 2 回目で記録が 1 件のまま、閉じた `tests` で `ok` になり `warnings` にコマンドと理由）→ 通す最小実装 → 整理
 
