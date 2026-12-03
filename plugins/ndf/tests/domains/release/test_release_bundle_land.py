@@ -225,16 +225,6 @@ def test_issue_5119_queue_check_fetches_nothing_for_a_regular_entry(tmp_path: Pa
     assert asked == []
 
 
-def test_pr_5197_queue_check_passes_a_bundle_named_entry_where_the_target_does_not_use_bundles(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """マージ先の設定がまとめの PR を扱わないプロジェクトでは、まとめの書式の名前のブランチも通常の PR として、何も取得せずに通す。"""
-    hub, _, group = _group(tmp_path, {"issues/a.md": "a\n"})
-    asked: list[str] = []
-    _source(monkeypatch, tmp_path, asked)
-    assert ci_queue.bundle_refusal(hub, BUNDLE, group, lambda: False) is None and asked == []
-
-
 def test_issue_5119_queue_check_fails_when_the_group_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """確かめられないことは失敗にする（取得できないグループを通さない）。"""
     hub, _, _ = _group(tmp_path, {"issues/a.md": "a\n"})
@@ -248,24 +238,23 @@ def test_pr_5197_queue_check_keeps_the_token_out_of_other_commands_and_of_the_fa
 ) -> None:
     """取得の認証（`GH_TOKEN` と、それを Basic 認証へ変換した値）は取得の 1 回だけに渡し、トレースを伏せる設定を強制する。取得に失敗した
     Git の標準エラーが認証のヘッダーを含んでいても（伏せ字を外した環境のトレース）、結果の文には変換の前後のどちらの値も出ない。"""
-    hub, _, group = _group(tmp_path, {"issues/a.md": "a\n"})
+    hub = FakeHub()
     monkeypatch.setattr(ci_queue, "_group_source", lambda repo: str(tmp_path / "origin.git"))
     monkeypatch.setenv("GH_TOKEN", "ghs_secretvalue123")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.example")
     monkeypatch.setenv("GIT_TRACE_REDACT", "0")
-    real = git_mod.run_git
     fetched: list[dict[str, str]] = []
 
     def run_git(args: list[str], cwd: Any, env: Any = None) -> git_mod.Completed:
-        if args[0] != "fetch":
+        if args[0] != "fetch":  # 一時のリポジトリの初期化も差し替え、実物の Git を起動しない（PR 5197 の r6-14）
             assert not any(k.startswith("GIT_CONFIG_") for k in env or {}), args
-            return real(args, cwd, env=env)
+            return git_mod.Completed(0, "", "")
         fetched.append(dict(env))
         header = env["GIT_CONFIG_VALUE_0"]
         return git_mod.Completed(128, "", f"=> Send header: {header}\nfatal: could not read ghs_secretvalue123")
 
     monkeypatch.setattr(git_mod, "run_git", run_git)
-    got = ci_queue.bundle_refusal(hub, BUNDLE, group)
+    got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40)
     assert got is not None and "確かめられない" in got
     assert len(fetched) == 1 and fetched[0]["GIT_TRACE_REDACT"] == "1"
     encoded = fetched[0]["GIT_CONFIG_VALUE_0"].rsplit(" ", 1)[-1]

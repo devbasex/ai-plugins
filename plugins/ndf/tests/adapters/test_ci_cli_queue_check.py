@@ -6,7 +6,7 @@ from typing import Optional
 
 import pytest
 
-from ndf import ci_cli
+from ndf import ci_cli, ci_queue
 from ndf.contracts import causes
 
 import merge_hub
@@ -170,3 +170,14 @@ def test_pr_5197_the_queue_check_fails_when_an_existing_config_blob_has_no_text(
     if side == "head":
         hub.head_files[merge_hub.HEAD] = (None, "c2")
     assert _queue_check(hub, base_text=None if side == "base" else _bundle_text("strict")) == causes.exit_code("refused")
+
+
+def test_pr_5197_the_queue_check_fetches_nothing_for_a_bundle_name_where_the_target_does_not_use_bundles(monkeypatch) -> None:
+    """PR 5197 の r6-14: マージ先と PR の HEAD の設定がまとめの PR を扱わない（`strict` と `web-trunk`）なら、まとめの書式の名前の
+    項目も通常の PR として、グループのコミットを取得せずに通す。設定は照会の応答から読み、実物の Git のリポジトリを作らない。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(head_ref="release/bundle-12")
+    asked: list[str] = []
+    monkeypatch.setattr(ci_queue, "_group_source", lambda repo: asked.append(repo) or "")
+    assert _queue_check(hub, base_text=_bundle_text("strict")) == 0
+    assert asked == []
