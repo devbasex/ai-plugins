@@ -77,14 +77,15 @@ def judge_outside(hub: GitHub, pull: Pull, now: github_merge.FileAt) -> tuple[bo
 
     今の設定だけで head が工程の名前に合えば、履歴を読まずに工程の PR とする。合わないときだけ PR を開いてからの履歴を読み、
     読めずに決められなければ承認を求めない（#5133 の決定 5）。"""
-    found: list[Optional[release_config.Versions]] = []
+    found: Optional[release_config.Versions] = None
 
     def history() -> Optional[list[Optional[str]]]:
-        found.append(release_config.config_versions(hub, pull.base_ref, pull.created_at, now.tip))
-        return found[0].texts if found[0] is not None else None
+        nonlocal found
+        found = release_config.config_versions(hub, pull.base_ref, pull.created_at, now.tip)
+        return found.texts if found is not None else None
 
     kind = process_pulls.judge(pull.head_ref, now.text, history)
-    return kind is not process_pulls.Kind.PROCESS, found[0] if found else None
+    return kind is not process_pulls.Kind.PROCESS, found
 
 
 class Rejudge:
