@@ -21,6 +21,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 
 from ._judge import answer, holding, is_judge
 from ._repos import BRANCH, Repos, commit, run_cli, sh
@@ -530,7 +531,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     ]
     assert state["pr"] == PR
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
-    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
+    # 修正担当の後に HEAD がラウンドの読んだ head から進んだことを確かめた結果も残す（#5120）
+    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2, rd.ADVANCED: True}
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
     # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
