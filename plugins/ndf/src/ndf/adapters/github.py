@@ -157,9 +157,14 @@ def _next_cursor(resp: Any) -> Optional[str]:
     return httpx.URL(nxt["url"]).params.get("after") if isinstance(nxt, dict) and "url" in nxt else None
 
 
+def graphql_batch_size() -> int:
+    """1 回の GraphQL の要求に載せる件数の上限（`github.graphql-batch` の `count`）。"""
+    return int(limits.value("github.graphql-batch", "count"))
+
+
 def branch_file_room(taken: int) -> int:
     """`GitHub.branch_file_with` の最初の要求に、既存の選択 `taken` 件の後ろへ並べられる件数（超えた分は後の要求へ回る）。"""
-    return max(int(limits.value("github.graphql-batch", "count")) - 1 - taken, 0)
+    return max(graphql_batch_size() - 1 - taken, 0)
 
 
 def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterator[Sequence[T]]:

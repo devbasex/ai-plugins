@@ -13,7 +13,6 @@ from ndf import ci_queue_check
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
-from ndf.contracts import limits
 from ndf.core import branch_strategy, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import process_pulls
@@ -136,7 +135,7 @@ class Rejudge:
         pull = self._pull
         self._since = release_config.versions_since(self._hub, pull.base_ref, pull.created_at, versions) if versions is not None else None
         commits = self._since.commits if self._since is not None else []
-        size = int(limits.value("github.graphql-batch", "count")) if room is None else room
+        size = github_mod.graphql_batch_size() if room is None else room
         cut = max(len(commits) - size, 0)
         older, recent = commits[:cut], commits[cut:]
         self._older = self._hub.files_at(older, PROJECT_FILE)[0] if older else []
