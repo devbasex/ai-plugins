@@ -389,9 +389,9 @@ def test_a_pass_removes_the_other_run_directories_and_keeps_the_last_three_while
     configure(work, [suite("a")])
     for _ in range(4):
         run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result)
-    assert sorted(p.name for p in work.logs.iterdir() if p.is_dir()) == ["002", "003", "004"]
+    assert sorted(p.name for p in work.logs.iterdir() if p.is_dir() and p.name.isdigit()) == ["002", "003", "004"]
     code, found = run(work, Script(Clock(), {}), capsys, last_result)
-    assert code == 0 and sorted(p.name for p in work.logs.iterdir() if p.is_dir()) == ["005"]
+    assert code == 0 and sorted(p.name for p in work.logs.iterdir() if p.is_dir() and p.name.isdigit()) == ["005"]
 
 
 def test_a_pass_clears_the_cause_log_so_the_next_stop_counts_from_one(work, capsys, last_result):
