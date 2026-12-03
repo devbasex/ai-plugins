@@ -38,6 +38,8 @@ CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # 終わった後の掛け直しに当たる、最後のラウンドの判定
 _ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
 # 前回の結果を返せる判定
+# ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
+TEST_FIXES = "test_fixes"
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
 _STOPPED = (fin.ERROR, fin.INCOMPLETE_REVIEWERS)
@@ -218,11 +220,14 @@ def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
 
 
 def unreviewed_fix(row: Mapping[str, Any]) -> bool:
-    """ラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。修正のコミットがラウンドの読んだ `head` と違えば残っている
-    （修正担当が全件を見送ってコミットが進まなかったラウンドは、`fix` の記録を持っても残っていない）。"""
-    fix = row.get("fix")
-    commit = fix.get("commit") if isinstance(fix, Mapping) else None
-    return isinstance(commit, str) and bool(commit) and commit != row.get("head")
+    """ラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。指摘の修正とテストの修正（`test_fixes`）の、修正担当が
+    報告したコミット（`commit`）か実際に送ったコミット（`pushed`）のどれかが、ラウンドの読んだ `head` と違えば残っている。
+    報告が空か `head` のままでも、送ったコミットがあれば残っている。全件を見送ってコミットが進まず、何も送らなかったラウンドは、
+    `fix` の記録を持っても残っていない。延長ラウンドの事前の判定（`reserve_short`）と、ラウンドの終わり方の判定が共有する（#5120）。"""
+    fixes = [row.get("fix"), *(row.get(TEST_FIXES) if isinstance(row.get(TEST_FIXES), list) else ())]
+    head = row.get("head")
+    shas = (fix.get(key) for fix in fixes if isinstance(fix, Mapping) for key in ("commit", "pushed"))
+    return any(isinstance(sha, str) and sha and sha != head for sha in shas)
 
 
 def fixed_critical(row: Mapping[str, Any]) -> bool:

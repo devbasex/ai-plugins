@@ -131,26 +131,54 @@ def _passed(run: Any, round_no: int, record: dict[str, Any], start: str, launch:
     return fin.TEST_PASSED
 
 
-def _resumed(monkeypatch, record: dict[str, Any]) -> Optional[str]:
-    """`record` の止まったテストを、実物の `resume_tests` で再開する。テストの実行だけを差し替え、通ったことにする。"""
-
+def _tested(monkeypatch, record: dict[str, Any], resume: bool, open_: Optional[list] = None) -> Optional[str]:
+    """`record` のラウンドテストを実物の `after_tests` で回す（`resume` なら止まったテストの再開 `resume_tests` から）。テストの実行だけを
+    差し替えて通ったことにする。`open_` はジャーナルに残る未解決の指摘。"""
     monkeypatch.setattr(drive_tests, "_round_tests", _passed)
-    return drive_tests.resume_tests(SimpleNamespace(data={"rounds": [record]}), lambda *a, **k: None, record)
+    journal = SimpleNamespace(pending=lambda handed: (list(open_ or []), []))
+    run = SimpleNamespace(data={"rounds": [record]}, journal=journal, cfg=SimpleNamespace(handed=()))
+    if resume:
+        return drive_tests.resume_tests(run, lambda *a, **k: None, record)
+    return drive_tests.after_tests(run, record["round"], record, "b0", lambda *a, **k: None)
 
 
-def test_resumed_tests_that_pass_after_skipping_every_finding_converge(monkeypatch) -> None:
-    """r1-1: 最後のラウンドで critical を全件見送り（`fix.commit` が `head` と同じ）、止まったテストを再開して通れば収束する。
-    延長ラウンドを求めない（延長枠切れへ進まない）。"""
-    record = _rounds("", {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
-    assert _resumed(monkeypatch, record) == fin.CONVERGED
+SKIPPED_ALL = {"fix": {"commit": "h3", "fixed": []}}
+
+
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("critical", [True, False])
+def test_a_last_round_that_skipped_every_finding_converges_first_time_and_on_resume(monkeypatch, resume: bool, critical: bool) -> None:
+    """r1-1・r2-2・r2-3: 最後のラウンドで全件を理由付きで見送り（`fix.commit` が `head` と同じで何も送っていない）、テストが通れば、
+    初回でも止まったテストの再開でも同じく収束する。同じ HEAD へ延長ラウンドを回さず、延長枠切れにもしない。"""
+    record = _rounds("", {**copy.deepcopy(SKIPPED_ALL), rd.CRITICAL_KEY: critical, "verdict": CR, fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
+    assert _tested(monkeypatch, record, resume) == fin.CONVERGED
     assert record["verdict"] == fin.CONVERGED
 
 
-def test_resumed_tests_after_an_unread_critical_fix_go_on_to_the_next_round(monkeypatch) -> None:
-    """コミットを進めた critical の修正の後で止まったテストは、通っても収束にせず、次のラウンドで相手役に読ませる。"""
-    record = _rounds("", {fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
-    assert _resumed(monkeypatch, record) is None
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize(
+    ("fix", "open_"),
+    [
+        ({"commit": "c3", "fixed": ["r3-1"]}, []),  # コミットを進めた修正
+        ({"commit": "h3", "pushed": "p3", "fixed": ["r3-1"]}, []),  # 報告は head のままだが、送ったコミットがある（r2-1）
+        ({"commit": "", "pushed": "p3", "fixed": ["r3-1"]}, []),
+        ({"commit": "h3", "fixed": []}, [{"id": "r3-2"}]),  # コミットは進まないが、決めていない指摘が残る
+    ],
+)
+def test_a_round_with_something_left_to_read_goes_on_first_time_and_on_resume(monkeypatch, resume: bool, fix: dict, open_: list) -> None:
+    """r2-1・r2-2: 相手役が読んでいない修正（報告したコミットか送ったコミット）か未解決の指摘が残れば、テストが通っても収束にせず、
+    初回でも再開でも同じく次のラウンドへ進む。"""
+    record = _rounds("", {"fix": fix, "verdict": CR, fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
+    assert _tested(monkeypatch, record, resume, open_) is None
     assert record["verdict"] == CR
+
+
+def test_a_sent_fix_with_an_unchanged_report_stops_before_resuming_without_reserve(calls: SimpleNamespace) -> None:
+    """r2-1: 報告したコミットが `head` のままでも、送ったコミットがあれば延長の事前の判定もレビュー待ちとみなし、延長を使い切って
+    いればテストを再開せずに止める（収束の判定と同じ `unreviewed_fix` を使う）。"""
+    rounds = _rounds("", {"fix": {"commit": "h3", "pushed": "p3", "fixed": ["r3-1"]}, fin.TESTS: NOT_RUN})
+    final, stop, extension = drive._rounds_from(_run(rounds, "", 2), lambda *a, **k: None)
+    assert (stop[0], extension, calls.resumed) == ("incomplete", {"required": 3, "unreviewed_fix": True}, [])
 
 
 def test_resumed_deferred_round_converges_through_rounds_from(monkeypatch) -> None:
@@ -159,8 +187,7 @@ def test_resumed_deferred_round_converges_through_rounds_from(monkeypatch) -> No
     _stub_drive(monkeypatch)
     monkeypatch.setattr(drive, "_tests_resume", _not_run_last)
     monkeypatch.setattr(drive, "_round", lambda run, slot, launch: pytest.fail("ラウンドを回さない"))
-    rounds = _rounds("", {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)})
-
     monkeypatch.setattr(drive_tests, "_round_tests", _passed)
+    rounds = _rounds("", {**copy.deepcopy(SKIPPED_ALL), fin.TESTS: copy.deepcopy(NOT_RUN)})
     final, stop, extension = drive._rounds_from(_run(rounds, "", 2), lambda *a, **k: None)
     assert (final, stop, extension, rounds[-1]["verdict"]) == (fin.CONVERGED, None, None, fin.CONVERGED)

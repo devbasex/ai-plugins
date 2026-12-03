@@ -216,6 +216,14 @@ def test_critical_fix_without_reserve_is_an_error() -> None:
         ({"fix": {"fixed": ["r1-1"]}, "head": "h0"}, False),
         ({"head": "h0"}, False),
         ({}, False),
+        # 報告が空か head のままでも、実際に送ったコミットがあれば読まれていない（send_fix は報告によらず HEAD を送る）
+        ({"fix": {"commit": "", "pushed": "p1"}, "head": "h0"}, True),
+        ({"fix": {"commit": "h0", "pushed": "p1"}, "head": "h0"}, True),
+        ({"fix": {"commit": "h0", "pushed": "h0"}, "head": "h0"}, False),
+        # テストの修正のコミットも数える
+        ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": "t1"}], "head": "h0"}, True),
+        ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": None, "pushed": "t1"}], "head": "h0"}, True),
+        ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": "h0"}], "head": "h0"}, False),
     ],
 )
 def test_unreviewed_fix_is_a_fix_commit_that_differs_from_the_head_the_round_read(row: dict, want: bool) -> None:
