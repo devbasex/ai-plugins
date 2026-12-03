@@ -66,7 +66,7 @@ graph LR
   3. 後ろに未着手の行があり、前にも終わっていない行がある（中ほどの行）: 元のレーンがスプリント実行計画を指すときだけ、元のレーンの `after` を変えずに、後ろの行の after へ移した先の行を書く。`input`・`rows` で行を書いたレーンでは、これまでどおり断る
 - 後ろの行の after を書く書き込みと同じトランザクションで、保存先の表の版（計画を保存する表の形式の番号。NDF の版とは別）を 2 から 3 へ上げる。更新の前の版の NDF は、表の版が自分より新しい保存先を開かずに止まる検査を、これまでも持っている。この設計ではこの検査を使うので、更新の前の版の NDF が後ろの行の after を読み飛ばして作業を進めることも、待ちを落とす書き込みをすることもなくなる（「影響と危険」の「版の混ざり」）
 - I21 の検査を、終わっていない行を節点にした 1 つのグラフで輪を探す形に変える。辺は、レーンの中の並び・レーンの `after`・後ろの行の after から張る。完了か中止の行は、待つ側でも待たれる側でも順序を縛らないので、節点に入れない（決定 3）
-- I21 で断るときの文に、輪の辺を作った `after` の値を出す。どのレーンの値か（後ろの行の after なら基準の行も）を添える。行を作業の名前で指すレーンを、`after` に行のキーで書いたときの文には、作業の名前で書くことと、そのレーンで指せる作業の名前を出す
+- I21 で断るときの文に、輪の辺を作った `after` の値を出す。どのレーンの値か（後ろの行の after なら基準の行も）を添える。行を作業の名前で指すレーンを、`after` に作業に無い名前（行のキーを含む）で書いたときの文には、作業の名前で書くことと、そのレーンで指せる作業の名前を出す
 
 ## ドメインモデル
 
@@ -131,8 +131,8 @@ E1・E5 は要求仕様のとおりで、この設計では変えない。
 | `lane_changed` の事象の中身 | `touches`・`after` | `tail_after` を足せるようにする。キーがあれば、そのレーンの後ろの行の after の全体をその値で置き換える（空の object なら全体を空にする）。キーが無ければ、今の値をそのまま残す。`set --after`・`set --touches` が書く事象はキーを持たないので、保存済みの後ろの行の after は消えない |
 | `ndf lanes row cancel`（後ろの行の after だけが指す未着手の行） | 指す値はレーンの `after` だけなので、該当しない | 中止できる。待っていた行は待ちを満たしたとみなす（「不変条件」の下の「移した作業を取りやめる」） |
 | `ndf lanes move`（後ろの行の after が効く行） | 該当しない | 効いている値に満たされていないものがあれば I39 で断る。すべて満たされていれば（移した作業が完了か中止）、これまでどおり移せる |
-| I21 の断りの文（輪） | `after が輪になる（I21）: la → lb → la` | 輪の並びに続けて、輪の辺を作った値を辺の順に出す。値は保存した行のキーに作業の名前を添え、`set --after` で直せる値と直せない値（後ろの行の after）を分けて示す。文の例は下にある |
-| I21 の断りの文（作業の名前で指すレーンの先が無い） | `after の先 la/r3 がレーンの作業に無い（I21）` | `after の先 la/r3 がレーンの作業に無い（I21）。レーン la は作業の名前で指す（行のキーでは指せない）。指せる作業: a2, a3, a4` |
+| I21 の断りの文（輪） | `after が輪になる（I21）: la → lb → la` | 輪の並びに続けて、輪の辺を作った値を辺の順に出す。値は作業の名前で出して保存した行のキーを括弧で添え、`set --after` で直せる値と直せない値（後ろの行の after）を分けて示す。文の例は下にある |
+| I21 の断りの文（作業の名前で指すレーンの先が無い。例は `a3` を移す前の計画で、`after` に `la/r3` と書いたとき） | `after の先 la/r3 がレーンの作業に無い（I21）` | `after の先 la/r3 がレーンの作業に無い（I21）。レーン la は作業の名前で指す（行のキーでは指せない）。指せる作業: a1, a2, a3, a4`（指せる作業は中止していない行の作業） |
 
 `ndf lanes set --after` は今までどおりレーンの `after` だけを書き、後ろの行の after を変えない。
 
@@ -189,13 +189,13 @@ sequenceDiagram
 
 足すレーンの `after` の引き継ぎが要るのは、同じレーンから隣り合う作業を続けて移すときである。例: `a3` を `lb` へ移した後（`la` の後ろの行の after は `{r3: [lb/r1]}`）、`a4` を `lc` へ移す。`a4` は `la` にいたあいだ `lb/r1` を待っていた。`lc` の `after` に、`la` の前の行とレーン全体の `after` しか書かないとする。すると `lc/r1` は `lb/r1` を待たずに実装へ入る。この設計では、基準の行 `r3` が元の行 `r4` より前にあるので、`lb/r1` も `lc` の `after` に書く。
 
-後ろの行の after を書くのは、元のレーンがスプリント実行計画を指すレーン（`LaneSpec.sprint_plan` がある）のときだけにする。`--replace` は移動先にスプリント実行計画を求めるだけで、元のレーンの種類を確かめない。`input`・`rows` で行を書いたレーンの行も元の行にできるが、対象範囲はそれらのレーンの移し方を変えないと決めている。スプリント実行計画を指すレーンにも、`ndf lanes row add` で後から入力だけの行を足せる。その行が後ろの行の after の効く位置にあり、待ちがまだ満たされていないと、`ndf lanes move` で移したときに待ちが落ちるので、I39 で `move` を断る。待ちが満たされた後は、落ちる待ちが無いので `move` を断らない。
+後ろの行の after を書くのは、元のレーンがスプリント実行計画を指すレーン（`LaneSpec.sprint_plan` がある）のときだけにする。これまでの `--replace` は、移動先にスプリント実行計画を求めるだけで、元のレーンの種類を確かめていなかった。この設計では、中ほどの行（分岐 3）のときだけ元のレーンの種類を確かめる。`input`・`rows` で行を書いたレーンの行も元の行にできるが、対象範囲はそれらのレーンの移し方を変えないと決めている。スプリント実行計画を指すレーンにも、`ndf lanes row add` で後から入力だけの行を足せる。その行が後ろの行の after の効く位置にあり、待ちがまだ満たされていないと、`ndf lanes move` で移したときに待ちが落ちるので、I39 で `move` を断る。待ちが満たされた後は、落ちる待ちが無いので `move` を断らない。
 
-待ちの判定（`implementation_wait`）は、レーンの `after` を待つ先に入れる。その行より前に基準の行がある後ろの行の after があれば、その値も待つ先に入れる。
+待ちの判定（`implementation_wait`）は、これまでどおりレーンの `after` を待つ先に入れる。この設計では、その行より前に基準の行がある後ろの行の after があれば、その値も待つ先に入れる。
 
-起動の順も同じ値を読む。`wakeable_lanes` は次の 2 つで、レーンの `after` に加えて後ろの行の after の値を読む。
+起動の順も、この設計では同じ値を読む。`wakeable_lanes` は次の 2 つで、レーンの `after` に加えて後ろの行の after の値を読む。
 
-- 並び: これまでは、レーンの `after` の辺の深さ（`_after_depth`）で決めていた。この設計では、後ろの行の after を持つレーンがある計画に限り、輪の検査と同じ行の単位のグラフで、次に起動する行の深さ（その行が待つ、終わっていない待ちの鎖の長さ）で決める。中ほどの行を移すと、移した先の `lb` は `la` の前の行を待ち、`la` の後ろの行は `lb` を待つので、レーンに縮めたグラフは輪になり、深さで並べられないためである。後ろの行の after が無い計画では、レーンの中で後ろの行が別のレーンの待ち先になることは無く、レーンの深さで並べても、これまでと同じ並びになる。そのため、費用を増やさないよう、これまでどおりレーンの深さで決める
+- 並び: これまでは、レーンの `after` の辺の深さ（`_after_depth`）で決めていた。この設計では、後ろの行の after を持つレーンがある計画に限り、輪の検査と同じ行の単位のグラフで、次に起動する行の深さ（その行が待つ、終わっていない待ちの鎖の長さ）で決める。中ほどの行を移すと、移した先の `lb` は `la` の前の行を待ち、`la` の後ろの行は `lb` を待つので、レーンに縮めたグラフは輪になり、深さで並べられないためである。後ろの行の after が無い計画では、待つ側はいつもレーンの全体なので、I21 を通った計画をレーンに縮めたグラフに輪はできない。レーンの深さで並べても、これまでと同じ並びになる。そのため、費用を増やさないよう、これまでどおりレーンの深さで決める
 - 空きが 2 未満のときの絞り込み: 次に起動する行ごとに、その行に効く値のうち満たされていないものを集める。その値が指す側（待ち先のレーンか行）に未着手の行が残っていれば、その行を起動の候補から外す
 
 この設計では、待ち先のレーン（移した先）が、待つレーン（元のレーン）より前に並ぶ。待つ行は、起動の枠を持ったまま実装の前で止まる。待ち先より先に枠を取ると、待ち先が起動できずに両方が止まるためである。同時に動き得る行の判定（`_order_graph`。I13 と触る場所の重なりの知らせ）も、同じ値を辺として読む。
@@ -291,7 +291,7 @@ sequenceDiagram
 | `implementation_wait` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 行より前に基準の行がある値を、待つ先に入れる |
 | `_order_graph` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 同時に動き得る行の判定（I13）で、同じ値を辺として読む |
 | `_after_errors` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 決定 3 のグラフの辺として読み、I38 の基準の行を確かめる |
-| `_referenced` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 指す行を後ろへ回すことを断る（I18）。中止は断らない |
+| `_tail_referenced`（新設）・`change_errors` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 後ろの行の after が指す行は、後ろへ回すことだけを断る（I18）。中止は通す。レーンの `after` が指す行を見る `_referenced` は変えない |
 | `_replace_afters` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 足すレーンへ引き継ぎ、別のレーンの値を付け替え、元のレーンへ書く |
 | `move_row` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 満たされていない値が効く行の移動を断る（I39） |
 | `_compared_pairs` | `plugins/ndf/src/ndf/progress/plan/touches.py` | 値の変更を順序の変更として数える |
@@ -366,13 +366,13 @@ sequenceDiagram
 | 先の行が終わった後の 2 回目の移動 | `la` に `a1`〜`a5` を置き、`a1`・`a2` が終わる前に `a3` を `lb` へ移す。`a1`・`a2` が完了し、`lb/r1` が終わっていない時点で `a4` を `lc` へ移すと成功し、`la` の `after` に `lc/r1`、`lc` の `after` に `lb/r1` が入る。`implementation_wait(la, r5)` は `lb/r1` と `lc/r1` を含む。続けて `set la --after`（空）で `lc/r1` の待ちを外すと通り、`la/r5` は `lb/r1` だけを待つ | 完了した行も節点にすると、2 回目の移動が I21 で断られて落ちる |
 | 移した先をもう一度移す | `lb/r1` をさらに `--replace` で `lc` へ移すと、`la` の後ろの行の after の `lb/r1` が `lc/r1` へ付け替わる | 付け替えが後ろの行の after を見ないと、`la/r4` が `lc/r1` を待たずに進めて落ちる |
 
-詳細設計（ファイル・関数の粒度）は [issue-5101-design-detail.md](./issue-5101-design-detail.md) にある。新設する関数が 5 つ、シグネチャを変える関数が 1 つ（`_replace_afters`）あるため、別のファイルにした。
+詳細設計（ファイル・関数の粒度）は [issue-5101-design-detail.md](./issue-5101-design-detail.md) にある。新設する関数が 9 つと例外が 2 つ、シグネチャを変える関数が 9 つあるため、別のファイルにした（一覧は詳細設計書の冒頭）。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5101 | 実装する | — | `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/tests/progress/test_plan_lane_add.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_store.py`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/docs/contracts/commands.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md` |
+| #5101 | 実装する | — | `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/tests/progress/test_plan_lane_add.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_store.py`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/docs/contracts/commands.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md` |
 
 ## 外部の調査
 
