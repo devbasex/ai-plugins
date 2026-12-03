@@ -239,11 +239,18 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 
 `check` は PR を 1 回読み、その題で決まった形の質問を作り直して `--questions-out` のファイルへ書き、記録と突き合わせる。リポジトリと質問のキーが一致する最後の行で `reading-checks.jsonl` の行を選び、行の指紋（行の JSON の SHA-256）で完了の行と結び付ける。完了の行の無い記録は使わない。`--head`・`--base`・`--title-sha256`・`--body-sha256` を渡すと、記録を探す前に、渡した値と今の PR を比べる。1 つでも違えば `stopped`（`precondition`）で止まり、違った項目を `items` の `changed` に返す。
 
-**承認を求める担当は、承認ゲートの質問を出す前に、どのランタイムでも `check` を実行する。** 読み手役のステップが書いた `questions.json` は後から更新されないが、回答のコマンドは提示のたびに今の PR から組まれる。HEAD を変えずに PR の題や本文が直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさり、直す前の内容を見た回答が直した後の PR の承認として記録される。`check` はこの組み合わせを提示の前に見つける。工程の承認ゲートでは、回答のコマンドと提示資料の隣の対象のファイルから、HEAD・マージ先・題と本文のハッシュを渡す。
+**承認を求める担当は、PR を対象にする承認ゲートの質問を出す前に、どのランタイムでも `check` を実行する。** 次の 2 つは、この担当が `check` を打たない。
+
+| 場面 | 扱い |
+| --- | --- |
+| 制作物の提出など、PR を使わない承認 | `check` の対象外（`--pr` が要る）。提出先ごとの手順（[form-document.md](../../plugins/ndf/skills/release/references/form-document.md) など）に従って対象を示す。この文書の範囲の外である（「対象範囲」） |
+| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | ワークフロー（[lanes-release.json](../../plugins/ndf/contracts/templates/lanes-release.json)）が `check` の成功の後に `present` まで実行している。知らせを受けたオーガナイザーは、リクエストが指す照合済みの質問と提示を使う。対象が変わったら、並列リリースの手順でリクエストを閉じて組み直す |
+
+読み手役のステップが書いた `questions.json` は後から更新されないが、回答のコマンドは提示のたびに今の PR から組まれる。HEAD を変えずに PR の題や本文が直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさり、直す前の内容を見た回答が直した後の PR の承認として記録される。`check` はこの組み合わせを提示の前に見つける。工程の承認ゲートでは、回答のコマンドと提示資料の隣の対象のファイルから、HEAD・マージ先・題と本文のハッシュを渡す。
 
 **提示してよいのは、原則として `check` が成功したときだけである。** 突き合わせに失敗しても質問のファイルは書かれるので、ファイルがあることは提示してよい根拠にならない。記録の状態を示す語で止まったら、工程の承認ゲートでは `reread` で、工程の外の承認では gate を実行し直して、質問・承認資料・回答のコマンドを作り直す。`changed` で止まったら、資料と回答のコマンドを取り直してから打ち直す。PR を読めない場合と質問を作れない場合は、ファイルを書かないので、質問を出さずに理由を報告する。手順と引数は [approval-request.md の「承認ゲートの質問」](../../plugins/ndf/skills/development-workflow/references/approval-request.md#承認ゲートの質問) にある。
 
-**例外は、`finish` で手で終えて回答待ちにした設計である。** この場面では読み手役のステップが流れず、`reread` も断るので、記録を作り直す経路が無い。そこで、回答のコマンドと提示資料から、HEAD・マージ先・題と本文のハッシュを `--head`・`--base`・`--title-sha256`・`--body-sha256` で渡す。その照合が通り、今回の出力先に質問が書かれた場合に限り、読み手役の記録だけの不一致（`no_record`・`head_moved`・`material_changed`）を許容して、書かれた質問を提示する。照合が通れば、質問と回答のコマンドは同じ PR の同じ版を指している。手順と引数は [approval-answer.md の「手で終えた設計の質問を読み手役の確認に通す」](../../plugins/ndf/skills/development-workflow/references/approval-answer.md#手で終えた設計の質問を読み手役の確認に通す) にある。
+**例外は、`finish` で手で終えて回答待ちにした設計である。** この場面では読み手役のステップが流れず、`reread` も断るので、記録を作り直す経路が無い。そこで、回答のコマンドと提示資料から、HEAD・マージ先・題と本文のハッシュを `--head`・`--base`・`--title-sha256`・`--body-sha256` で渡す。その照合が通り、今回の出力先に質問が書かれた場合に限り、読み手役の記録だけの不一致（`no_record`・`head_moved`・`material_changed`）を許容して、書かれた質問を提示する。照合が通れば、質問と回答のコマンドは同じ PR の同じ状態を指している。手順と引数は [approval-answer.md の「手で終えた設計の質問を読み手役の確認に通す」](../../plugins/ndf/skills/development-workflow/references/approval-answer.md#手で終えた設計の質問を読み手役の確認に通す) にある。
 
 | 返す語 | 条件 |
 | --- | --- |
@@ -321,7 +328,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 
 - 外したのは hook だけである。読み手役のステップ（`design-reading`・`release-reading`）、`ndf document-rebuild gate`、`ndf records reading add`・`check`、`ndf progress reread`、`reading-checks.jsonl` は残る
 - 承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。ステップは、承認資料と質問の文を読み手に通じる文にするためにある。hook を通すための条件ではない
-- 提示の前の `check` は残す。質問・承認資料と回答のコマンドが、今の PR の同じ版を指すかを確かめるためである（上の「突き合わせ」）
+- 提示の前の `check` は残す。質問・承認資料と回答のコマンドが、今の PR の同じ状態を指すかを確かめるためである（上の「突き合わせ」）
 - 区分（`metadata.source` の `ndf-gate:`・`ndf-ask:`）の接頭辞は、guard `ask-forward` の `params` が持つ。区分の無い質問をレーンで拒否する振る舞いは変えない
 - 質問のファイルに、記録の検査の結果（`reading`）は書かない
 

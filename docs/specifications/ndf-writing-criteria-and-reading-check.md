@@ -144,7 +144,7 @@ NDF は、AI が書いた文書（要求仕様書・設計書など）と質問�
 | `add` | `questions`・`prs`・`reads` | 記録を 1 行追記する。GitHub は読まない | `ok`。形が違えば `stopped`（`invalid`）で、追記しない |
 | `check` | `--gate`・`--pr`・`--material`（省ける）・`--questions-out` | 承認の質問の前に、PR から質問を作り直して書き出し、記録と今の PR・承認資料を比べる | `ok`。質問を出せない理由があれば `stopped`（`precondition`）で、`items` に下の表のコードを返す。PR を GitHub から読めなければ `stopped`（`unknown`）。`unknown` のときは質問を出さずに理由を報告し、PR を読めるようになってから `check` を打ち直す |
 
-`check` は、同じリポジトリ・同じ質問の記録のうち、最後の行を使う（以下「使う記録」）。`check` は PR を 1 回読んだ後、使う記録に書かれた PR のブランチを `git fetch` で取り込む。使う記録が無ければ fetch しない。
+`check` は、同じリポジトリ・同じ質問の記録のうち、最後の行を使う（以下「使う記録」）。`check` は PR を 1 回読み、その取得の head を記録の head と比べる。記録に書かれた PR のブランチは `git fetch` しない。以前はリモート追跡ブランチを読む hook のために fetch していたが、その hook は外した（#5132）。
 
 | 質問を出せない理由のコード | 条件 | 出るところ |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ NDF は、AI が書いた文書（要求仕様書・設計書など）と質問�
 - `question_key` は、1 回の `AskUserQuestion` で出すすべての質問の「質問の文・複数選択か・選択肢の名前と説明」を 1 つの JSON にまとめ、全体から 1 つ作った SHA-256 である。JSON のキーの名前と並び、文字列への直し方は、[reading_decide.py](../../plugins/ndf/src/ndf/domains/records/reading_decide.py) の `question_key` が正で、ほかで作り直さずにこの関数を使う。質問の見出し（`header`）と、質問の区分（次の節）は含めない。文字列の前後の空白は除く。質問を 1 つ、選択肢の説明を 1 文字変えただけでも、別の質問になる
 - 記録に期限は無い
 - 配列 `reads` には、質問の文を読ませたことを表す要素（`name` が `question`）が 1 つ以上要る。結果は `passed`（合格）か `remained`（2 回目にも残った）で、`remained` は 2 回目にだけ書ける。どちらの結果でも質問を出せる
-- 壊れた行は無いものとして読む。`prs[].branch` に `*` などのパターンを含む値は、`add` が拒み、書かれていても壊れた行として扱う。取り込むブランチの指定に使うので、複数のブランチに当たる値を受けない
+- 壊れた行は無いものとして読む。`prs[].branch` に `*` などのパターンを含む値は、`add` が拒み、書かれていても壊れた行として扱う。記録の PR を 1 つのブランチに結び付けるため、複数のブランチに当たる値を受けない
 
 ### 質問を止める hook を外した
 
@@ -167,7 +167,7 @@ guard（hook の中で、1 つの条件を調べて止めるか通すかを決�
 
 - **外した理由**: 止められた質問が利用者に届かず、戻せない操作の同意やリリースの承認が出せなかった。バージョンを上げないリリースの承認のように、承認資料を作るコマンドの無い場面では、AI が手で記録を作るまで作業が止まった。利用者は 2026-12-02 に、読み手役を hook で強制する機能の削除を決めた。用語集の整理が進み、質問の文が読み手に通じない問題は hook で止めなくても起きにくくなった
 - **質問の区分**: `AskUserQuestion` の入力の `metadata.source` が `ndf-gate:` で始まれば承認を求める質問、`ndf-ask:` で始まれば判断を求める質問で、どちらでもなければ区分は無い。区分の接頭辞は guard `ask-forward` の `params` が持ち、区分を見分ける関数（`kind_of`）は `ask.py` にある。区分つきの質問は、レーンでも記録を調べずに通し、拒否も数えもしない。区分の無い質問をレーンで拒否する振る舞いは変えない
-- **残るもの**: 読み手役のステップ、記録を作るコマンド（`ndf records reading add`・`check`）、`reading-checks.jsonl`、`ndf progress reread`。承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。出す前に `check` で、質問と回答のコマンドが今の PR の同じ版を指すかを確かめる（[ndf-reading-check-before-approval-gate.md](ndf-reading-check-before-approval-gate.md) の「突き合わせ」）
+- **残るもの**: 読み手役のステップ、記録を作るコマンド（`ndf records reading add`・`check`）、`reading-checks.jsonl`、`ndf progress reread`。承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。出す前に `check` で、質問と回答のコマンドが今の PR の同じ状態を指すかを確かめる（[ndf-reading-check-before-approval-gate.md](ndf-reading-check-before-approval-gate.md) の「突き合わせ」）
 - **代償**: 読み手に通じない質問の文を、hook は検出しなくなる。用語集の整理と、工程の中の読み手役のステップが防ぐ範囲に頼る
 - 環境変数 `NDF_HOOK_OFF` に `reading-check` と書いても、何も起きない
 - 質問のファイルに、記録の検査の結果（`reading`）は書かない。上限の設定 `hook.git-rev-parse`（hook が git を起動する時間）は、読むコードが無くなったので消した
