@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_queue
@@ -28,7 +28,9 @@ class Rejudging(Protocol):
 
     held: Any
 
-    def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]: ...
+    def __call__(
+        self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()
+    ) -> Optional[MergeOutcome]: ...
 
     def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]: ...
 

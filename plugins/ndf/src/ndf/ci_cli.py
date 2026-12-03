@@ -153,15 +153,16 @@ def _add_merge_options(m: argparse.ArgumentParser) -> None:
     m.add_argument("--method", help="マージの方式（squash・merge・rebase）。省けば基底のブランチで許された方式の先頭")
     m.add_argument(
         "--reviewed",
-        help="レビューを経たコミットの SHA。--branch を指定したときは作業場所の HEAD と比べる。--pr か --pr-head で対象を指定したときは"
-        " PR の HEAD と比べる（--branch と --pr を組で渡すと両方と比べる）。違えばマージしない",
+        help="レビューを経たコミットの SHA。違えばマージしない。--branch を指定したときは作業場所の HEAD と比べる。開いている PR を --pr か --pr-head で"
+        "選んだときは PR の HEAD と比べる。マージ済みの PR はこの確かめをせずに ok を返すので、承認時の HEAD とマージ先を確かめるには --verify-merged を使う",
     )
     m.add_argument(
         "--production-gate",
         choices=PRODUCTION_GATES,
         default=production_merge.STOP,
-        help="ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。承認を省く判定（工程の外の PR、本番へ自動で届かないマージ先、"
-        "設定を読めないマージ先）では、この指定によらずマージへ進む。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は approval_stale で止まる",
+        help="ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は "
+        "approval_stale で止まる。承認の証跡を探さない PR（工程の外の PR、本番へ自動で届かないマージ先、設定を読めないマージ先）は、証跡が無いことを"
+        "理由に止まらない。stale を指定すると、CD が扱う PR は、古い MVV の判定が残っていないかも確かめる",
     )
     m.add_argument("--approved-head", help="工程の承認ゲートで承認した HEAD（--approved-base と組で渡す）")
     m.add_argument("--approved-base", help="工程の承認ゲートで承認したマージ先")
@@ -556,7 +557,7 @@ def _foreign(args: argparse.Namespace, pull: Pull) -> Optional[str]:
 def _numbered_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
     """`--pr` の PR。マージ済みなら何もせずに ok を返す（方式の問い合わせ・設定の読み取りをしない。決定 5）。
 
-    マージ先などの確かめは、マージ済みの確かめより先にする。
+    マージ先などの確かめは、マージ済みの確かめより先にする。`--match-head-commit` は、マージ済みの成功を返す前にも照らす。
     """
     pull = hub.pulls([args.pr])[args.pr]
     if pull is None:
@@ -566,7 +567,6 @@ def _numbered_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
         detail = f"#{pull.number} の{foreign}"
         return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
     if pull.merged:
-        # `--match-head-commit` は、マージ済みの成功を返す前にも照らす（違うコミットがマージされたのに成功と返さない）
         unmatched = _match_mismatch(args, pull, pull.merge_sha)
         if unmatched is not None:
             return unmatched

@@ -101,7 +101,7 @@
         },
         "--reviewed": {
           "type": "string",
-          "description": "レビューを経たコミットの SHA。--branch を指定したときは作業場所の HEAD と比べる。--pr か --pr-head で対象を指定したときは PR の HEAD と比べる（--branch と --pr を組で渡すと両方と比べる）。違えばマージしない"
+          "description": "レビューを経たコミットの SHA。違えばマージしない。--branch を指定したときは作業場所の HEAD と比べる。開いている PR を --pr か --pr-head で選んだときは PR の HEAD と比べる。マージ済みの PR はこの確かめをせずに ok を返すので、承認時の HEAD とマージ先を確かめるには --verify-merged を使う"
         },
         "--production-gate": {
           "type": "string",
@@ -111,7 +111,7 @@
             "stale"
           ],
           "default": "stop",
-          "description": "ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。承認を省く判定（工程の外の PR、本番へ自動で届かないマージ先、設定を読めないマージ先）では、この指定によらずマージへ進む。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は approval_stale で止まる"
+          "description": "ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は approval_stale で止まる。承認の証跡を探さない PR（工程の外の PR、本番へ自動で届かないマージ先、設定を読めないマージ先）は、証跡が無いことを理由に止まらない。stale を指定すると、CD が扱う PR は、古い MVV の判定が残っていないかも確かめる"
         },
         "--approved-head": {
           "type": "string",

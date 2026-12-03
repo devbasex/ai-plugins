@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import NamedTuple, Optional
 
 from ndf.adapters import github as github_mod
@@ -117,7 +117,8 @@ class Rejudge:
 
         並べるのは `room` 件まで（新しい側。省けば `github.graphql-batch` 件）で、古い側の本文は先に `files_at` で読んで保持する。
         早送りは、読み直しの照会が設定と既存の選択も同じ要求に載せるので、`release_config.pair_room()` を渡す。
-        2 回目の呼び出しは保持した値を返す。確かめの照会で本文を読んだ後は（`__call__` が引き継ぐ）空を返し、同じ本文を読み直さない。"""
+        2 回目の呼び出しは保持した値を返す。確かめの照会の後は（`__call__` が引き継ぐ）、その照会で読めなかったバージョンのコミットだけを返し、
+        読めた本文は読み直さない。"""
         if not self.held.outside:
             return ()
         if self._read is not None:
@@ -133,33 +134,44 @@ class Rejudge:
         self._read = tuple(recent)
         return self._read
 
-    def _moved(self, detail: str, keep_queue: bool = False) -> MergeOutcome:
-        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha, keep_queue=keep_queue)
+    def _moved(self, detail: str) -> MergeOutcome:
+        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha)
 
-    def _take(self, extra: Sequence[Optional[str]]) -> None:
-        """確かめの照会に並べて読んだ本文 `extra` を、古い側の本文の後ろへ引き継ぐ。本文はコミットで決まり変わらないので、
-        直接のマージを断られてキューへ切り替えたときの 2 回目の確かめの照会には並べない（`before_verify` が空を返す）。"""
+    def _take(self, extra: Sequence[Optional[str]], unread: Collection[int]) -> None:
+        """確かめの照会に並べて読んだ本文 `extra` のうち読めた分を、古い側の本文の後ろへ引き継ぐ。読めなかったバージョン（`unread` の位置）の
+        コミットだけを残し、直接のマージを断られてキューへ切り替えたときの 2 回目の確かめの照会に並べ直す（一時的に読めなかったバージョンを確かめ直す）。
+        読めた本文はコミットで決まり変わらないので並べ直さない。"""
         if self._read:
-            self._older = [*self._older, *extra]
-            self._read = ()
+            self._older = [*self._older, *(t for i, t in enumerate(extra) if i not in unread)]
+            self._read = tuple(c for i, c in enumerate(self._read) if i in unread)
 
     def _now_outside(self, now: github_merge.FileAt) -> Optional[MergeOutcome]:
-        """承認を省いた PR を、読み直した設定 `now` と履歴で見分け直す。工程の PR に変わっていれば（履歴を読めなくても、今の設定だけで
+        """承認を省いた PR を、読み直した設定 `now` と履歴で見分け直す。工程の PR に変われば（履歴を読めなくても、今の設定だけで
         工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。
 
-        マージ先の更新だけで止まるときは、判定し直しが要るだけで承認が要ると分かったわけではないので、別の操作でキューに
-        入れた項目を外さない（`keep_queue`）。"""
+        どちらの停止でも、マージキューにある PR は `GitHub.merge` が外す。マージ先が進んだときは、その間のバージョンで工程の PR に変わったかを
+        確かめられないので、承認なしの項目をキューに残さない。今の設定だけで工程の PR と分かれば、マージ先の HEAD を比べる前にそう返す。"""
+        head = self._pull.head_ref
+        if process_pulls.judge(head, now.text, lambda: None) is process_pulls.Kind.PROCESS:
+            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
         since = self._since
         if since is not None and since.tip != now.tip:
-            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）", keep_queue=True)
-        texts = [*since.texts, *self._older] if since is not None else None
-        kind = process_pulls.judge(self._pull.head_ref, now.text, lambda: texts)
+            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）")
+        texts: Optional[list[Optional[str]]] = None
+        if since is not None:
+            assert self._read is not None  # `before_verify` が `_since` と一緒に決める
+            # 確かめの照会で読めなかったバージョン（`_read` に残したもの）は、読めないバージョンとして数える
+            texts = [*since.texts, *self._older, *([None] * len(self._read))]
+        kind = process_pulls.judge(head, now.text, lambda: texts)
         if kind is process_pulls.Kind.PROCESS:
             return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
         return None
 
-    def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]:
-        self._take(extra)
+    def __call__(
+        self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()
+    ) -> Optional[MergeOutcome]:
+        """`extra` は確かめの照会に並べて読んだバージョンの本文、`unread` はそのうち誤りで読めなかった位置（ファイルが無いバージョンと分ける）。"""
+        self._take(extra, set(unread))
         text = now.text
         if self.held.approved_config is not None and text != self.held.text:
             detail = (

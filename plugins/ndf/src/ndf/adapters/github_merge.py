@@ -158,6 +158,11 @@ def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[st
     return repo
 
 
+def unread_of(repo: dict, count: int) -> tuple[int, ...]:
+    """確かめの応答 `repo` で、並べた `count` 件のバージョンのうち節点が返らなかった（誤りで読めなかった）位置。"""
+    return tuple(i for i in range(count) if not isinstance(repo.get(version_alias(i)), dict))
+
+
 def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
     """確かめの応答 `repo` から、`versions_body` で並べた `count` 件のバージョンの本文を並べた順に返す。読めない・ファイルが無いバージョンは None。"""
     return tuple(blob_text(repo.get(version_alias(i))) for i in range(count))
@@ -222,8 +227,6 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
-    # 真なら、送信の直前の確かめで止めても、別の操作でキューに入れた項目を外さない（判定し直しが要るだけの停止。#5133）
-    keep_queue: bool = False
 
 
 class FileAt(NamedTuple):
@@ -246,6 +249,8 @@ class Verified(NamedTuple):
     config: FileAt
     # 確かめの照会に並べて読んだバージョンの本文（`MergeExpect.before_verify` が返した順。読めないバージョンは None）
     versions: tuple[Optional[str], ...] = ()
+    # `versions` のうち誤りで読めなかった位置（節点が null。ファイルが無いバージョンは節点があり `file` が null なので含めない）
+    unread: tuple[int, ...] = ()
 
 
 # キューから外した結果（`GitHub.dequeue`・`outputs.dequeue`。#4795）。`superseded` は外す側の判定が外さないと決めた結果
@@ -469,7 +474,9 @@ def file_in(name: str, node: object) -> FileAt:
 
 def verified_of(repo: dict, versions: int = 0) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
-    return Verified(*target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo), versions_of(repo, versions))
+    return Verified(
+        *target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo), versions_of(repo, versions), unread_of(repo, versions)
+    )
 
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
@@ -486,5 +493,8 @@ def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Opti
     if not same_repo(fresh.repo, repo):
         return MergeOutcome(False, "refused", f"#{number} のベースリポジトリ {fresh.repo} が {repo} と違う", fresh.head)
     if fresh.config.oid != expect.config_oid or expect.always:
+        # 読めなかったバージョンがあるときだけ位置を渡す（判定し直しが、キューへ切り替えた 2 回目の照会にそのバージョンを並べ直す）
+        if fresh.unread:
+            return expect.rejudge(fresh.config, fresh.versions, unread=fresh.unread)
         return expect.rejudge(fresh.config, fresh.versions)
     return None

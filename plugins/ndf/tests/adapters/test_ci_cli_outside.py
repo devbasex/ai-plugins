@@ -328,21 +328,36 @@ def test_5133_the_fast_forward_lines_up_only_what_fits_in_the_reread(monkeypatch
 
 
 def test_5133_bodies_read_in_the_verification_are_not_lined_up_again(monkeypatch) -> None:
-    """確かめの照会で読んだ本文は引き継ぎ、キューへ切り替えた 2 回目の確かめの照会には並べない（本文はコミットで決まる）。"""
+    """確かめの照会で読めた本文は引き継ぎ、キューへ切り替えた 2 回目の確かめの照会には、読めなかったバージョンだけを並べ直す。"""
     hub = _hub(monkeypatch)
-    hub.activity[:0] = [_item(2, "t1", "tb", AFTER_OPENED)]
+    hub.activity[:0] = [_item(3, "ta", "tb", AFTER_OPENED), _item(2, "t1", "ta", AFTER_OPENED)]
     rejudge = _outside_rejudge(hub)
-    assert rejudge.before_verify() == ("tb",)
+    assert rejudge.before_verify() == ("ta", "tb")
     now = github.FileAt(merge_hub.REPO, AUTO, "c1", "tb")
+    assert rejudge(now, (AUTO, None), unread=(1,)) is None
+    assert rejudge.before_verify() == ("tb",)
     assert rejudge(now, (AUTO,)) is None
     assert rejudge.before_verify() == ()
-    assert rejudge(now, ()) is None
 
 
-def test_5133_a_target_moved_after_the_history_keeps_the_queue_entry(monkeypatch) -> None:
-    """履歴を読んだ後にマージ先が進んだだけの停止は、判定し直しが要るだけなので、キューの項目を外さない値（`keep_queue`）を持つ。"""
-    hub = _hub(monkeypatch)
+def test_5133_a_version_still_unread_in_the_second_verification_counts_as_unreadable(monkeypatch) -> None:
+    """2 回目の照会でも読めなかったバージョンは読めないバージョンとして数え、読めたバージョンで工程の PR と分かれば止まる。"""
+    hub = _hub(monkeypatch, ref="develop")
+    hub.activity[:0] = [_item(3, "ta", "tb", AFTER_OPENED), _item(2, "t1", "ta", AFTER_OPENED)]
     rejudge = _outside_rejudge(hub)
     rejudge.before_verify()
-    stop = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
-    assert stop is not None and stop.kind == ci_cli.github_merge.TARGET_MOVED and stop.keep_queue
+    now = github.FileAt(merge_hub.REPO, AUTO, "c1", "tb")
+    assert rejudge(now, (AUTO, None), unread=(1,)) is None
+    stop = rejudge(now, (AUTO_BASE_DEVELOP,))
+    assert stop is not None and stop.kind == ci_cli.github_merge.TARGET_MOVED
+
+
+def test_5133_a_target_moved_after_the_history_is_checked_against_the_current_settings_first(monkeypatch) -> None:
+    """マージ先が進んだ停止でも、今の設定だけで工程の PR と分かれば、承認が要ると分かった停止として返す。"""
+    hub = _hub(monkeypatch, ref="develop")
+    rejudge = _outside_rejudge(hub)
+    rejudge.before_verify()
+    stop = rejudge(github.FileAt(merge_hub.REPO, AUTO_BASE_DEVELOP, "c2", "t2"))
+    assert stop is not None and "承認が要ると分かった" in stop.detail
+    moved = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
+    assert moved is not None and "更新された" in moved.detail

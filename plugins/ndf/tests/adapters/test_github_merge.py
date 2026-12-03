@@ -38,6 +38,8 @@ class Wire:
     ) -> None:
         self.seen: list[tuple[str, str]] = []
         self.dequeued_ids: list[str] = []
+        # `graphql` が受けた `every_error`（要求ごと）
+        self.every_error: list[bool] = []
         self.verify = verify if verify is not None else _verify_data()
         self.queue = queue
         self.put = put
@@ -61,7 +63,8 @@ class Wire:
             return {"login": "octocat"}
         return METHODS.get((method, path), {})
 
-    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
+        self.every_error.append(every_error)
         name = "enqueue" if "enqueuePullRequest" in query else "dequeue" if "dequeuePullRequest" in query else "query"
         if name == "query" and "isMergeQueueEnabled" in query:
             name = "queue"
@@ -113,7 +116,7 @@ def _client() -> Any:
     return Client("t", http_cache=False, auto_retry=False)
 
 
-def _expect(rejudge: Callable[..., Optional[MergeOutcome]] = lambda now, extra=(): None, base: str = "main") -> MergeExpect:
+def _expect(rejudge: Callable[..., Optional[MergeOutcome]] = lambda now, extra=(), **_: None, base: str = "main") -> MergeExpect:
     return MergeExpect(_pull(), base, HEAD, PATH, "c1", rejudge)
 
 
@@ -148,7 +151,7 @@ def _merge_refuses_when_the_pr_changed_after_the_verdict(verify, kind):
 def _changed_config_is_rejudged_from_the_same_response():
     texts: list[Optional[str]] = []
 
-    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+    def rejudge(now: Any, extra: Any = (), **_: Any) -> Optional[MergeOutcome]:
         texts.append(now.text)
         return MergeOutcome(False, "production_gate", "承認が要る", HEAD)
 
@@ -184,7 +187,7 @@ def _a_rejudged_stop_in_the_queue_state_takes_the_pr_out_of_the_queue():
 
 def _changed_config_that_still_allows_the_merge_sends_it():
     wire = Wire(verify=_verify_data(oid="c2"))
-    assert _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda now, extra=(): None)).merged
+    assert _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda now, extra=(), **_: None)).merged
 
 
 def _queue_refusal() -> GitHubError:
@@ -394,18 +397,19 @@ class _VersionWire(Wire):
         if error is not None:
             error.partial = {"repository": verify}
 
-    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         if "pullRequest" in query and "isMergeQueueEnabled" not in query:
             self.queries.append(query)
             if self.error is not None:
+                self.every_error.append(every_error)
                 raise self.error
-        return super().graphql(query, variables)
+        return super().graphql(query, variables, every_error)
 
 
 def _read_versions(wire: _VersionWire) -> tuple[MergeOutcome, list[tuple[Any, ...]]]:
     got: list[tuple[Any, ...]] = []
 
-    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+    def rejudge(now: Any, extra: Any = (), **_: Any) -> Optional[MergeOutcome]:
         got.append(tuple(extra))
         return None
 
@@ -447,7 +451,7 @@ def test_5133_the_queue_state_query_carries_the_versions_too() -> None:
     got: list[tuple[Any, ...]] = []
     asked: list[int] = []
 
-    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+    def rejudge(now: Any, extra: Any = (), **_: Any) -> Optional[MergeOutcome]:
         got.append(tuple(extra))
         return None
 
@@ -486,11 +490,28 @@ def test_5133_a_partial_answer_for_a_missing_config_file_is_used() -> None:
     assert out.merged and got == [("A", None)]
 
 
-@pytest.mark.parametrize(("keep", "dequeued"), [(True, []), (False, ["PR_7"])])
-def test_5133_a_stop_that_only_needs_a_rejudge_keeps_the_queue_entry(keep, dequeued) -> None:
-    """送信の直前の確かめで止めても、判定し直しが要るだけの停止（`keep_queue`）は、別の操作で入れたキューの項目を外さない。"""
-    wire = Wire(verify=_verify_data(in_queue=True))
-    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=keep)
-    expect = _expect(lambda now, extra=(): stop)._replace(always=True)
-    out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
-    assert out.kind == github.github_merge.TARGET_MOVED and wire.dequeued_ids == dequeued
+def test_5133_lined_up_versions_take_every_error_into_account() -> None:
+    """バージョンを並べた確かめの照会は、`NOT_FOUND` を含むすべての誤りの位置で部分応答を使うかを決める（今の設定の誤りを見落とさない）。"""
+    wire = _VersionWire()
+    _read_versions(wire)
+    assert wire.every_error[-1] is True
+    plain = Wire()
+    _hub(plain).merge(7, expect_head=HEAD, expect=_expect())
+    assert True not in plain.every_error
+
+
+def test_5133_versions_that_could_not_be_read_are_passed_to_the_rejudge() -> None:
+    """誤りで読めなかったバージョン（節点が null）の位置を判定し直しへ渡す。ファイルが無いバージョン（`file` が null）は含めない。"""
+    error = GitHubError("resource limits")
+    error.paths = (("repository", "v1"),)
+    wire = _VersionWire(error)
+    error.partial["repository"]["v0"] = {"file": None}
+    seen: list[Any] = []
+
+    def rejudge(now: Any, extra: Any = (), unread: Any = ()) -> Optional[MergeOutcome]:
+        seen.append((tuple(extra), tuple(unread)))
+        return None
+
+    expect = _expect(rejudge)._replace(always=True, before_verify=lambda: ("c9", "c8"))
+    assert _hub(wire).merge(7, expect_head=HEAD, expect=expect).merged
+    assert seen == [((None, None), (1,))]
