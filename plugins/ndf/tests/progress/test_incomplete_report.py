@@ -60,3 +60,26 @@ def test_other_kinds_do_not_get_gaps():
     draft = _draft(result.stopped("plan", "test_failed", "落ちた"))
     assert "gaps" not in draft.payload
     assert "gaps" not in _failed_report(draft.payload)
+
+
+# 延長枠切れの結果（#5120 の受け入れ条件 10）: 続けるのに要る値を名前に持つ欠けと、最後の修正が読まれていない欠けが、形の検査を通る
+EXTENSION_GAPS = [
+    {"kind": "no_extension_round", "name": "extension_rounds>=3", "reason": "延長ラウンドを使い切った"},
+    {"kind": "unreviewed_fix", "name": "last_round", "reason": "最後のラウンドで直した修正を、レビューする AI がまだ読んでいない"},
+]
+
+
+def test_extension_rounds_used_up_returns_a_valid_result_with_the_required_value_in_the_gaps():
+    """上限を使い切って止まった工程は、`ndf progress next` が終了コード 2（形の誤り）にならず、停止理由・欠けの一覧・次の手を返す。"""
+    draft = _draft(result.stopped("plan", "incomplete", "延長ラウンドを使い切った", gaps=EXTENSION_GAPS))
+    out = _failed_report(draft.payload)
+    assert out["cause"]["kind"] == "incomplete"
+    assert out["gaps"] == EXTENSION_GAPS
+    assert set(out["routes"]) >= {"retry", "cancel"}
+
+
+def test_max_rounds_stop_returns_a_valid_result_with_its_unresolved_finding():
+    """通常ラウンドの上限で終わった結果（欠けは未解決の指摘）も、形の検査を通る。"""
+    gap = {"kind": "unresolved_finding", "name": "r4-1", "reason": "四つ目が消える"}
+    out = _failed_report(_draft(result.stopped("plan", "incomplete", "4 ラウンドで max_rounds", gaps=[gap])).payload)
+    assert (out["cause"]["kind"], out["gaps"]) == ("incomplete", [gap])

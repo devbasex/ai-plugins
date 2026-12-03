@@ -9,6 +9,7 @@
 - `critical_like`・`pre_fix`: 修正の前の判定（critical と同じに扱う項目があり、予備延長枠の残らない最後のラウンドは修正担当を起動しない）
 - `ending`: ラウンドの終わり方
 - `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
+- `unreviewed_fix`・`reserve_short`: 最後のラウンドの修正を相手役がまだ読んでおらず、読む延長ラウンドが残らない状態（#5120）
 - `normalize_legacy`: 11.0.54 までの状態から移すラウンドに種類を書く（決定 13 の「正規化」）
 
 状態もファイルも読まない。
@@ -36,6 +37,10 @@ RERUN, REJECTED_BY_GATE, RESUMED, CRITICAL_FIXED = "rerun", "rejected", "resume"
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # 終わった後の掛け直しに当たる、最後のラウンドの判定
 _ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
+# ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
+TEST_FIXES = "test_fixes"
+# 修正の記録の、修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめた結果（偽なら報告のコミットを信じない。#5120）
+ADVANCED = "advanced"
 # 前回の結果を返せる判定
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
@@ -59,6 +64,14 @@ class PreFix(enum.Enum):
     STOP = "stop"  # 修正担当を起動せずに止まる
     FIX = "fix"  # 修正担当が直す
     TEST = "test"  # 修正担当を起動せずにテストへ進む
+
+
+class Change(enum.Enum):
+    """ラウンドに入った変更（ラウンドの終わり方の判定に渡す。#5120）。"""
+
+    NONE = "none"  # 修正のコミットも、相手役が確かめ直すものも無い（全件を見送った・直すものが無かった）
+    RECHECK = "recheck"  # 修正のコミットは無いが、確かめ直すものが残る（未解決の指摘・コミットの無い「直した」・CI の失敗）
+    FIX = "fix"  # 相手役がまだ読んでいない指摘かテストの修正のコミットがある（責了の判定の対象）
 
 
 class Slot(NamedTuple):
@@ -171,17 +184,33 @@ def plan(
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
 
 
-def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
-    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。"""
+def required_extension(plan_: RoundPlan) -> int:
+    """延長ラウンドを 1 回始めるのに要る `limits.extension_rounds` の値。予備延長枠は設定の値に変更要求の回数を足した大きさなので、
+    使用済みの延長ラウンドの数に 1 を足し、足された変更要求の回数を引く（1 より小さければ 1）。"""
+    return max(1, plan_.extension_used + 1 - plan_.rejections)
+
+
+def no_reserve_detail(plan_: RoundPlan, pool: str, ignored: bool = False) -> str:
+    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。
+    設定を直す操作と続け方を載せる（#5120）。`ignored` は、設定がリンクのため `limits` を読まなかった起動か。"""
     advice = (
         "この区分の上限に達したので止めた。承認ゲートの変更要求の回数は、名前付きの区分の予備延長枠には足さない"
         if pool
         else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
     )
     pool_prefix = f"区分 {pool} の" if pool else "PR を通した"
+    again = "同じ区分を指定して `ndf cross-review run` を再実行する" if pool else "`ndf cross-review run` を再実行する"
+    linked = (
+        "今回は元の clone の `.ndf` か `review.json` がシンボリックリンクのため `limits` を読んでいない。実体にしてから再実行する。"
+        if ignored
+        else ""
+    )
     return (
         f"{pool_prefix}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
-        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}"
+        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}。"
+        f"続けるには、worktree を作った元の clone の `.ndf` の `review.json` で `limits.extension_rounds` を {required_extension(plan_)} 以上にする。{linked}"
+        f"設定を直した後の続け方: 工程から始めたレビューは、工程の結果の `routes.retry` を実行し、続けて同じステートマシン ID を指定した "
+        f"`ndf progress next <machine_id>` を打つ（工程の打ち直しがレビューのステップを通る場合に限る）。単独で始めたレビューは、{again}"
     )
 
 
@@ -195,14 +224,40 @@ def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
         return REJECTED_BY_GATE
     if plan_.start is not Start.RESUME:
         return None
-    if _fixed_critical(last):
+    if fixed_critical(last):
         return CRITICAL_FIXED
     return plan_.stopped_extended if plan_.stopped_kind == EXTENSION else None
 
 
-def _fixed_critical(row: Mapping[str, Any]) -> bool:
-    """ラウンドが critical と同じに扱う項目を修正担当に直させたか。"""
-    return bool(row.get("fix")) and bool(row.get(CRITICAL_KEY))
+def unreviewed_fix(row: Mapping[str, Any]) -> bool:
+    """ラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。指摘の修正とテストの修正（`test_fixes`）の、修正担当が
+    報告したコミット（`commit`）か実際に送ったコミット（`pushed`）のどれかが、ラウンドの読んだ `head` と違えば残っている。
+    報告が空か `head` のままでも、送ったコミットがあれば残っている。HEAD が進まなかったと確かめた修正（`ADVANCED` が偽）は、
+    過去の SHA を報告していても残っていない。全件を見送ってコミットが進まず、何も送らなかったラウンドは、
+    `fix` の記録を持っても残っていない。延長ラウンドの事前の判定（`reserve_short`）と、ラウンドの終わり方の判定が共有する（#5120）。"""
+    fixes = [row.get("fix"), *(row.get(TEST_FIXES) if isinstance(row.get(TEST_FIXES), list) else ())]
+    head = row.get("head")
+    shas = (fix.get(key) for fix in fixes if isinstance(fix, Mapping) for key in _sha_keys(fix))
+    return any(isinstance(sha, str) and sha and sha != head for sha in shas)
+
+
+def _sha_keys(fix: Mapping[str, Any]) -> tuple[str, ...]:
+    """修正の記録のうち、読まれていない修正の根拠にするコミットのキー。HEAD が進まなかったと確かめた記録（`ADVANCED` が偽）は、
+    報告のコミット（`commit`）を使わず、送ったコミット（`pushed`）だけを見る（過去の SHA を報告しただけでは修正にしない）。"""
+    return ("pushed",) if fix.get(ADVANCED) is False else ("commit", "pushed")
+
+
+def fixed_critical(row: Mapping[str, Any]) -> bool:
+    """ラウンドが critical と同じに扱う項目を修正担当に直させ、その修正を相手役がまだ読んでいないか。"""
+    return unreviewed_fix(row) and bool(row.get(CRITICAL_KEY))
+
+
+def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
+    """区分の最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないか。`done` は区分の記録。
+    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開は対象外。"""
+    if plan_.start is Start.PENDING or not done:
+        return False
+    return fixed_critical(done[-1]) and plan_.reserve - _count(done, EXTENSION) <= 0
 
 
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
@@ -215,7 +270,7 @@ def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, 
     if plan_.reserve - _count(done, EXTENSION) > 0:
         return Slot(number, EXTENSION, reason, True)
     last = done[-1] if done else {}
-    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and _fixed_critical(last):
+    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and fixed_critical(last):
         raise ValueError(f"round {number - 1} で critical を直したが、その修正を読む延長ラウンドが残らない")
     return None
 
@@ -242,17 +297,18 @@ def pre_fix(slot: Slot, reserve_left_: int, critical: bool, needs_fix: bool) -> 
     return PreFix.TEST
 
 
-def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str, self_review: bool) -> Optional[str]:
-    """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`fixed` は指摘かテストの修正が入ったか、`tests` は
+def ending(slot: Slot, pre: PreFix, critical: bool, change: Change, tests: str, self_review: bool) -> Optional[str]:
+    """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`change` はラウンドに入った変更（`Change`）、`tests` は
     ラウンドテストの `status`、`self_review` は修正担当が自己レビューを書いたか。最後のラウンドで critical の無い修正が入れば責了
-    （`signed_off`）で、自己レビューが無ければ `errored`（設計文書「最後のラウンドと責了」の表。#4850 の決定 3・不変条件 I4）。"""
+    （`signed_off`）で、自己レビューが無ければ `errored`（設計文書「最後のラウンドと責了」の表。#4850 の決定 3・不変条件 I4）。
+    修正のコミットは無いが確かめ直すものが残れば（`Change.RECHECK`）、収束にも責了にもせず次へ進む（#5120）。"""
     if pre is PreFix.STOP:
         return fin.MAX_ROUNDS
     if tests == fin.TEST_FAILURE:
         return fin.TEST_FAILED
-    if not fixed:
+    if change is Change.NONE:
         return fin.CONVERGED
-    if not slot.last or critical:
+    if change is Change.RECHECK or not slot.last or critical:
         return None
     return fin.SIGNED_OFF if self_review else fin.ERROR
 

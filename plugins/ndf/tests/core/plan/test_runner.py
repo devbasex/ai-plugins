@@ -252,6 +252,18 @@ def test_final_result_ok_with_recorded_gaps_is_incomplete(two_steps):
     assert result.errors(out) == []
 
 
+def test_final_result_after_the_push_keeps_the_extension_gaps_and_is_incomplete(two_steps):
+    """#5120: 延長枠切れの欠けを残したレビューの後に push まで終わっても、プランの最終結果は `incomplete`（設計承認ゲートへ進まない）。"""
+    gaps = [
+        {"kind": "no_extension_round", "name": "extension_rounds>=3", "reason": "延長ラウンドを使い切った"},
+        {"kind": "unreviewed_fix", "name": "last_round", "reason": "最後のラウンドで直した修正をまだ読んでいない"},
+    ]
+    _write_records(two_steps, prs=[5], outputs={"pr": 5, "gaps": gaps})
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert (out["status"], out["cause"]["kind"], out["gaps"]) == ("stopped", "incomplete", gaps)
+    assert result.errors(out) == []
+
+
 def test_final_result_drops_outputs_out_of_the_contract_with_a_warning(two_steps):
     _write_records(two_steps, outputs={"unknown_key": 1})
     out = runner.final_result(two_steps, {"status": "ok", "count": 1}, "SUCCESS")
