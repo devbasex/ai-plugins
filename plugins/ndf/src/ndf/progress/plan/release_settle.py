@@ -93,7 +93,8 @@ def _dispatch_merge(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Port
 
 
 def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.Ports) -> dict[str, Any]:
-    """`released` の結果に載せる値。まとめの PR にはリリース記録の PR（`release`）が無いので載せない。"""
+    """`released` の結果に載せる値。まとめの PR にはリリース記録の PR（`release`）が無いので載せず、代わりにまとめの PR の番号
+    （`bundle`。レーンの文脈の `release_bundle`）を載せる。後の工程はこれでリリース記録を探さずに進む（#5119 の決定 5）。"""
     batch = list(ready.body["batch"])
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
@@ -102,6 +103,8 @@ def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.P
     done = {"result": RELEASED, "version": version, "batch": batch, "store": store_kind}
     if released.get("release") is not None:
         done["release"] = str(released["release"])
+    if released.get("bundle") is not None:
+        done["bundle"] = int(released["bundle"])
     return done if delivery is None else {**done, DELIVERY: delivery}
 
 
@@ -369,7 +372,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
                 # `strict` の squash で本番へ入れた版上げの PR は、マージ済みにならず閉じる。本番へ入ったかは記録の読みが確かめる
                 released = ports.release_record(int(ready.body["pr"]))
             elif got["state"] == ra.PR_MERGED:
-                released = {"version": ports.bundle_version(int(ready.body["pr"])), "release": None}
+                released = {"version": ports.bundle_version(int(ready.body["pr"])), "release": None, "bundle": int(ready.body["pr"])}
     moved: dict[str, str] = {}
     pinned = _pinned_numbers(_started_of(view, ready))
     if pinned and to_record and released is None and dispatched is None and answer in (None, ra.APPROVED):

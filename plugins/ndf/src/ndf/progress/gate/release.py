@@ -37,7 +37,7 @@ from ndf.progress.gate.asking import (
     waiting,
 )
 from ndf.progress.plan import external
-from ndf.progress.run_view import RELEASE_PR
+from ndf.progress.run_view import RELEASE_BUNDLE, RELEASE_PR
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
 
@@ -254,7 +254,7 @@ def _reissue(st: store.Store, q: Question, env: Mapping[str, str], observe: Obse
 
 
 # まとめたリリースの回答のキー → スプリントの文脈のキー（デプロイの出力）
-RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR}
+RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR, "bundle": RELEASE_BUNDLE}
 # 回答に残せるバージョンの保存先の種類（`ndf lanes release` が記録し、外のオーガナイザーは回答のファイルに書ける）
 RELEASE_STORES = STORE_KINDS
 
@@ -278,7 +278,8 @@ def _recorded_where(reply: Mapping[str, Any]) -> tuple[Optional[str], Optional[d
 
 def _released(reply: Mapping[str, Any], row: Optional[dict[str, Any]]) -> dict[str, Any]:
     """承認した回答が持つバージョンとリリース記録の PR（文脈の `product_version`・`release_pr`）。後の工程（閉じ・リリース後テスト）は
-    文脈から読み、リリースの PR を探さない（#2783）。値の無いキーは書かない。承認した回答にだけ呼ぶ（承認しない回答の出力は空で、
+    文脈から読み、リリースの PR を探さない（#2783）。まとめの PR で入った回答は、リリース記録の PR の代わりにまとめの PR の番号
+    （文脈の `release_bundle`）を持つ（#5119）。値の無いキーは書かない。承認した回答にだけ呼ぶ（承認しない回答の出力は空で、
     `take_reply` が決める）。
 
     オーガナイザーがリリース記録に残した届け先 `row`（`_recorded_where` が返したもの）があれば `delivery` として足す（バージョン番号を

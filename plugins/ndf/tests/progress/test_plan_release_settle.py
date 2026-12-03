@@ -684,9 +684,11 @@ def test_5119_a_bundle_pr_is_recorded_when_it_got_in_with_the_version_of_the_mer
     hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m1"}
     hub.reached[("m1", "h10")] = True
     seen = rs._settle_seen(bundle, view, True, hub.ports())
-    assert seen["landed"] and seen["released"] == {"version": "1.0.0", "release": None}
+    assert seen["landed"] and seen["released"] == {"version": "1.0.0", "release": None, "bundle": 900}
     got = rs._recorded_results(bundle, view, seen, hub.ports())
     assert got[first]["result"] == "released" and got[first]["version"] == "1.0.0" and "release" not in got[first]
+    # 後の工程がリリース記録を探さないよう、まとめの PR の番号を結果に残す（決定 5）
+    assert got[first]["bundle"] == 900
 
 
 # --- 判断だけの関数（外を呼ばない。#5119） ---------------------------------------------------------------------

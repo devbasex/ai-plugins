@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from ndf.progress import gate, lane, model, plan, run, store
+from ndf.progress import gate, lane, model, plan, run, run_view, store
 from ndf.progress.gate import answering, asking, release
 from ndf.progress.plan import external
 
@@ -687,3 +687,18 @@ def test_current_an_approval_writes_the_outputs_and_the_store_in_one_recorded_ev
     payload = v.events[-1].draft.payload
     assert payload["release_store"] == "none" and payload["outputs"]["delivery"] == ROW
     assert v.context()["product_version"] == DIST and v.context()["release_pr"] == "https://x/pull/9"
+
+
+def test_5119_a_bundle_approval_writes_the_bundle_pr_without_the_record_pr_into_the_context(st, new_table, flow, tmp_path):
+    """まとめの PR で入った回答は `release_pr` を置かず、まとめの PR の番号を `release_bundle` に置く（決定 5）。"""
+    tid = new_table()
+    q = _now_at_release(st, tid, flow)
+    env = {**ORG_ENV, "NDF_ORGANIZER_DIR": str(tmp_path / "org")}
+    gate.request_release(st, run.read(st, tid), q, env)
+    (tmp_path / "org" / "answers").mkdir()
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "versioned"}
+    (tmp_path / "org" / "answers" / f"{gate.request_id(q)}.json").write_text(json.dumps(reply))
+    assert gate.take_reply(st, tid, env)["status"] == "ok"
+    context = run.read(st, tid).context()
+    assert context["release_bundle"] == "900" and "release_pr" not in context
+    assert run_view.unrecorded_release(context)

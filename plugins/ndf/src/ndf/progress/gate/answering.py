@@ -52,6 +52,7 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     REJECTING_KEY,
+    RELEASE_BUNDLE,
     RELEASE_PR,
     closes_only,
 )
@@ -732,7 +733,7 @@ def reopened_items(names: Sequence[str]) -> list[dict[str, str]]:
 # 承認ゲートの回答だけが文脈へ書くキー（工程の定義の outputs には置かない）。まとめたリリースのリリース記録の PR は
 # オーガナイザーの回答だけが運び、デプロイの作業は返さない。工程の outputs に置くと、工程の終わりの検証が
 # 作業の出力にこのキーを求め、人が回答したデプロイが必ず止まる（#2783）
-ANSWER_OUTPUTS = {RELEASE_GATE: (RELEASE_PR,)}
+ANSWER_OUTPUTS = {RELEASE_GATE: (RELEASE_PR, RELEASE_BUNDLE)}
 
 
 def _outputs(v: run.View, q: Question, a: Answer) -> list[model.EventDraft]:

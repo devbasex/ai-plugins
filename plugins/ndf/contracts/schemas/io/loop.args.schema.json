@@ -336,6 +336,10 @@
         },
         "--retrospective-due": {
           "type": "boolean"
+        },
+        "--bundle": {
+          "type": "boolean",
+          "description": "まとめの PR で入ったリリース（文脈に release_bundle があり release_pr が無い）"
         }
       },
       "required": [

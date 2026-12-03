@@ -160,6 +160,14 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
     assert last_result(capsys.readouterr().out)["status"] == "ok"
 
 
+def test_5119_close_plan_with_bundle_has_no_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]
+) -> None:
+    """--bundle（まとめの PR で入ったリリース）は --record-pr を省いても記録なし（決定 5）。"""
+    loop_cli.main(["--cwd", str(tmp_path), "close-plan", "--pace", "auto", "--route", "promote", "--bundle"])
+    assert last_result(capsys.readouterr().out)["metrics"]["record_pr"] == "0"
+
+
 def test_step_loop_tool_is_the_cli_name() -> None:
     """次の 1 手の既定のサブコマンド（`Step.tool`）は、この CLI のサブコマンドの名前と同じ。"""
     assert ctl.LOOP_TOOL == loop_cli.TOOL

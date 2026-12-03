@@ -11,7 +11,7 @@
     ndf loop lap <名前> --session <S> [--failed] [--failure-key <キー>] [--version <バージョン>...] [--returned] [--unreadable <文>]
     ndf loop stop <名前> --by human|organizer [--reason <文>] [--now]   # 止める要求（#2820）・その場で止める（#2435）
     ndf loop get <名前> [--field <名前>]                      # 読むだけ。次の 1 手を next に返す
-    ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due]
+    ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due] [--bundle]
     ndf loop review-args --purpose design|code --pr <N> --state-dir <D> --base <B>
     ndf loop acceptance record|show|check|new-run --issue <N> --run <値> ...  # 受け入れ条件の確認の区分（#2144・#1682・#4735。`acceptance`）
     ndf loop design-tests (--issue <N>... | --design <パス>...)   # 設計に名前の出るテストが HEAD にあるか（#2118。`design_tests`）
@@ -163,7 +163,7 @@ def _get(a: argparse.Namespace) -> dict[str, Any]:
 
 def _close_plan(a: argparse.Namespace) -> dict[str, Any]:
     paces = [p for name in ("plain_pace", "mvv_pace") for p in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
-    facts = sprint_decide.CloseFacts(a.pace, tuple(a.route), a.mvv, a.record_pr, a.retrospective_due)
+    facts = sprint_decide.CloseFacts(a.pace, tuple(a.route), a.mvv, a.record_pr, a.retrospective_due, a.bundle)
     plan = sprint_decide.close_plan(facts, paces)
     metrics = {"record_pr": plan.record_pr, "verify": plan.verify, "pace": plan.pace}
     return result.result(TOOL, result.OK, f"閉じの手順 {len(plan.steps)} 件", [{"steps": list(plan.steps)}], metrics)
@@ -242,6 +242,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--mvv", action="store_true", help="MVV の判定がある")
     c.add_argument("--record-pr", type=int, default=None, help="リリース記録の PR の番号（0 は記録なし）")
     c.add_argument("--retrospective-due", action="store_true")
+    c.add_argument("--bundle", action="store_true", help="まとめの PR で入ったリリース（文脈に release_bundle があり release_pr が無い）")
     r = sub.add_parser("review-args", help="レビューの起動の引数を組む")
     r.set_defaults(handler=_review_args)
     r.add_argument("--purpose", required=True, choices=("design", "code"), help="cross-review run の --purpose")

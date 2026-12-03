@@ -4,6 +4,8 @@
 マージ → 課題を閉じる、の順で並ぶ。並びと要否はここで決め、組み立てる側は値を写さずにこの結果を使う。
 
 - リリース記録の番号 0 は「リリース記録なし」で、偽として読み捨てない（#2968）
+- まとめの PR で入ったリリース（文脈に `release_bundle` があり `release_pr` が無い）はリリース記録を持たないので、番号を
+  明示しなくても記録なしとする（#5119 の決定 5）
 - 導入の確認（`.ndf/pace.json` の `<進め方>.verify`）を要るのは、進め方が fast・auto で MVV の判定があり、
   本番かマージの経路があるときだけである。進め方 normal では読まない（#2967）
 """
@@ -43,6 +45,7 @@ class CloseFacts:
     mvv: bool = False
     record_pr: Optional[int] = None
     retrospective_due: bool = False
+    bundle: bool = False  # まとめの PR で入ったリリース（`run_view.unrecorded_release` が真の文脈）
 
 
 @dataclass(frozen=True)
@@ -69,9 +72,10 @@ def has_record(record_pr: str) -> bool:
     return record_pr != RECORD_NONE
 
 
-def record_fallback(routes: Sequence[str]) -> str:
-    """明示の番号が無いときの番号。経路がすべて届けない経路なら記録なし、ほかは本番の記録から引く。"""
-    return RECORD_NONE if all(r == NONE for r in routes) else RECORD_FOUND
+def record_fallback(routes: Sequence[str], bundle: bool = False) -> str:
+    """明示の番号が無いときの番号。経路がすべて届けない経路か、まとめの PR で入ったリリース（`bundle`。記録を持たない。#5119）なら
+    記録なし、ほかは本番の記録から引く。"""
+    return RECORD_NONE if bundle or all(r == NONE for r in routes) else RECORD_FOUND
 
 
 def closing_pace(pace: str) -> str:
@@ -96,7 +100,7 @@ def close_plan(facts: CloseFacts, paces: Sequence[str]) -> ClosePlan:
     unknown = [r for r in facts.routes if r not in ROUTE_STAGES]
     if unknown or not facts.routes:
         raise SprintError(f"経路のステップは {'・'.join(ROUTE_STAGES)} から 1 つ以上: {list(facts.routes)}")
-    record = record_pr_of(facts.record_pr, record_fallback(facts.routes))
+    record = record_pr_of(facts.record_pr, record_fallback(facts.routes, facts.bundle))
     verify = verify_needed(facts.pace, facts.mvv, PROMOTE in facts.routes, MERGED_BY_CHECK in facts.routes)
     steps = [SPEC, PR, *([VERIFY] if has_record(record) else []), DEEP_DUE,
              *([RETROSPECTIVE] if facts.retrospective_due else []), BACKLOG, MERGE, CLOSE_ISSUES]  # fmt: skip
