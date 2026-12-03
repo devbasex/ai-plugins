@@ -138,7 +138,11 @@
           },
           "suite": {
             "type": "string",
-            "description": "テストの suite（test_run）"
+            "description": "テストの suite（test_run）。lint_run は認証情報を伏せた名前"
+          },
+          "suite_id": {
+            "type": "string",
+            "description": "suite の名前の SHA-256。合格の記録と突き合わせる（lint_run）"
           },
           "command": {
             "type": "string",

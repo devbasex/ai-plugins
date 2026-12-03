@@ -54,6 +54,19 @@ SECRET_SHAPES = (
     # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`）は値ごと伏せる
     (re.compile(r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
 )
+# 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
+_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
+# トークンの形に当たらない構造化された資格情報（#5007 の r2-2）。名前は残し、値だけを伏せる
+STRUCTURED_SECRETS = (
+    # `--token 値`・`--api-key=値`（引用符で囲んだ値を含む）
+    re.compile(r"(?i)(?<![\w-])(--?[a-z0-9_-]*" + _CRED + r"[a-z0-9_-]*(?:\s*=\s*|\s+))(?!-)(\"[^\"]*\"|'[^']*'|[^\s\"']+)"),
+    # JSON・辞書の `"token": "値"`（引用符で囲んだキーと文字列の値）
+    re.compile(r"(?i)([\"'][^\"'\s]*" + _CRED + r"[^\"'\s]*[\"']\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*')"),
+    # 環境変数の代入 `GH_TOKEN=値`（名前は大文字）
+    re.compile(
+        r"(?<![A-Za-z0-9_])([A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|CREDENTIALS?)[A-Z0-9_]*=)(\"[^\"]*\"|'[^']*'|\S+)"
+    ),
+)
 # 秘密に数えない固定の SSH の利用者名（`ssh://git@github.com/...` の `git@`。群 user の終わりが `@` の後ろ）
 FIXED_SSH_USER = re.compile(r"(?<![A-Za-z0-9+.-])ssh://(?P<user>git@)github\.com(?![A-Za-z0-9.-])")
 # 全文ファイルへ逃がした値の、行に残す先頭の字数
@@ -169,6 +182,9 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
 def redact_output(text: str) -> str:
     """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
 
+    トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
+    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
+
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
     lines = text.split("\n")
@@ -186,7 +202,10 @@ def redact_output(text: str) -> str:
             out.append(secret_lines.MASK)
             continue
         out.append(line)
-    masked = str(redact("\n".join(out)))
+    joined = "\n".join(out)
+    for pattern in STRUCTURED_SECRETS:
+        joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
+    masked = str(redact(joined))
     return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 

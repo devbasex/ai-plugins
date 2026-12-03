@@ -62,6 +62,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (root / ".ndf").mkdir(parents=True)
     monkeypatch.chdir(root)
     monkeypatch.setattr(lint, "step_budget", lambda: 1000.0)
+    monkeypatch.setattr(lint, "default_branch_env_allow", lambda _cwd: ())  # git を起動しない
     args = SimpleNamespace(
         result=str(tmp_path / "out" / "result.json"), log_dir=str(tmp_path / "logs"), causes_log=str(tmp_path / "causes.jsonl")
     )
@@ -431,17 +432,24 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
     configure(work, [suite("a")])
     Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
     Path(work.args.result).parent.mkdir(parents=True)
-    Path(work.args.result).write_text(json.dumps({"status": "ok"}))  # 前の回の結果
+    Path(work.args.result).write_text(json.dumps({"tool": "route", "status": "ok", "summary": "s"}))  # 前の回の結果
     code = lint.cmd_lint(work.args, runner=Script(Clock(), {}), clock=Clock(), probe=lambda _c: None)
     found = last_result(capsys.readouterr().out)
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert json.loads(Path(work.args.result).read_text())["status"] == "stopped"
 
 
-def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, capsys, last_result):
+def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")])
     Path(work.args.causes_log).write_text('{"key": "x"}\n')
-    (work.logs / "passed.json.pending").mkdir(parents=True)  # ファイルでないので書けない
+    beside = lint._temp_beside
+
+    def full(path: Path) -> Path:
+        if path.name == "passed.json":
+            raise OSError(28, "No space left on device", str(path))
+        return beside(path)
+
+    monkeypatch.setattr(lint, "_temp_beside", full)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert Path(work.args.causes_log).read_text() == '{"key": "x"}\n'
@@ -544,13 +552,19 @@ def test_tree_state_asks_git_for_the_tree_id():
     assert lint.tree_state(Path("."), git_of=Broken) is None
 
 
+def made(path: Path) -> None:
+    """NDF が作った回のディレクトリ（`RUN_MARK` つき）を置く。"""
+    path.mkdir(parents=True)
+    (path / lint.RUN_MARK).touch()
+
+
 def test_prune_runs(tmp_path):
     for n in ("001", "002", "003", "004"):
-        (tmp_path / n).mkdir()
+        made(tmp_path / n)
     lint.prune_runs(tmp_path, [tmp_path / "003"], limit=None)
     assert [p.name for p in sorted(tmp_path.iterdir())] == ["003"]
     for n in ("001", "002", "004"):
-        (tmp_path / n).mkdir()
+        made(tmp_path / n)
     lint.prune_runs(tmp_path, [], limit=3)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["002", "003", "004"]
     lint.prune_runs(tmp_path, [tmp_path / "002"], limit=1)
@@ -559,9 +573,10 @@ def test_prune_runs(tmp_path):
 
 def test_prune_runs_ignores_a_directory_it_cannot_remove(tmp_path):
     stuck = tmp_path / "001"
-    (stuck / "inner").mkdir(parents=True)
+    made(stuck)
+    (stuck / "inner").mkdir()
     (stuck / "inner" / "x").write_text("x")
-    (tmp_path / "002").mkdir()
+    made(tmp_path / "002")
     (stuck / "inner").chmod(0o500)  # 中のファイルを消せない
     try:
         lint.prune_runs(tmp_path, [tmp_path / "002"], limit=None)  # 例外を上げない
@@ -738,3 +753,171 @@ def test_a_changed_set_of_failed_suites_counts_again_from_one(tmp_path, capsys, 
         result.write_text(json.dumps(stopped_result(failed_suites=suites)) + "\n")
         assert route.main(["repeat", "--result", str(result), "--log", str(log)]) == 0
     assert last_result(capsys.readouterr().out)["metrics"]["streak"] == 1
+
+
+# --- PR 5158 のレビュー（r1-1・r1-2・r2-1・r2-7・r3-1・r4-1・r4-2） ---
+
+
+def test_prune_runs_leaves_numbered_directories_ndf_did_not_create(tmp_path):
+    mine = lint.next_run_dir(tmp_path)
+    other = tmp_path / "042"  # 利用者の番号だけの名前のディレクトリ
+    (other / "data").mkdir(parents=True)
+    newest = lint.next_run_dir(tmp_path)
+    lint.prune_runs(tmp_path, [newest], limit=None)
+    assert not mine.exists() and (other / "data").exists() and newest.exists()
+
+
+def test_suites_run_with_only_the_allowed_environment(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    monkeypatch.setenv("GH_TOKEN", "parent-secret-value")
+    monkeypatch.setenv("EXTRA_APPROVED", "1")
+    monkeypatch.setenv("EXTRA_UNAPPROVED", "1")
+    script = Script(Clock(), {})
+    lint.cmd_lint(work.args, runner=script, clock=script.clock, probe=lambda _c: None, allow=lambda _c: ("EXTRA_APPROVED",))
+    env = script.calls[0][2]["env"]
+    assert "GH_TOKEN" not in env and "EXTRA_UNAPPROVED" not in env
+    assert env["EXTRA_APPROVED"] == "1" and env["PATH"]
+
+
+def test_the_extra_environment_is_read_from_the_remote_default_branch_not_the_work_tree():
+    shown: list[tuple[str, ...]] = []
+
+    class FakeGit:
+        def __init__(self, cwd: Path) -> None:
+            pass
+
+        def remote(self) -> str:
+            return "up"
+
+        def remote_default_branch(self, remote: str) -> str:
+            return "main"
+
+        def run(self, *args: str) -> str:
+            shown.append(args)
+            return json.dumps({"test": {"env_allow": ["EXTRA", 3, ""]}})
+
+    assert lint.default_branch_env_allow(Path("."), git_of=FakeGit) == ("EXTRA",)
+    assert shown == [("show", "up/main:.ndf/project.json")]
+
+    class NoDefault(FakeGit):
+        def remote_default_branch(self, remote: str) -> None:
+            return None
+
+    assert lint.default_branch_env_allow(Path("."), git_of=NoDefault) == ()
+
+
+def test_a_secret_in_a_suite_name_never_reaches_the_files_or_the_result(work, capsys, last_result):
+    token = "ghp_" + "N" * 36
+    configure(work, [suite(f"lint-{token}"), suite("b")])
+    code, found = run(work, Script(Clock(), {"run-b": [1]}), capsys, last_result, lambda _c: "t1")
+    assert code != 0
+    names = [p.name for p in (work.logs / "001").iterdir()]
+    texts = [json.dumps(found), Path(work.args.result).read_text(), (work.logs / "001" / "lint.json").read_text()]
+    assert all(token not in n for n in names) and all(token not in t for t in texts)
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code == 0 and token not in (work.logs / "passed.json").read_text()
+    code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert found["metrics"]["reused"] is True and token not in json.dumps(found)
+
+
+def test_suites_whose_names_redact_alike_are_still_told_apart_when_reusing(work, capsys, last_result):
+    configure(work, [suite("x-ghp_" + "A" * 36), suite("x-ghp_" + "B" * 36, "run-b")], lint_advisory_suites=[])
+    run(work, Script(Clock(), {"run-b": [1]}), capsys, last_result, lambda _c: "t1")
+    again = Script(Clock(), {"run-b": [1]})
+    code, _ = run(work, again, capsys, last_result, lambda _c: "t1")
+    assert code != 0 and len(again.calls) == 2
+
+
+def test_a_result_file_that_is_not_an_ndf_result_is_neither_removed_nor_overwritten(work, capsys, last_result):
+    configure(work, [suite("a")])
+    out = Path(work.args.result)
+    out.parent.mkdir(parents=True)
+    out.write_text("利用者のメモ\n")
+    script = Script(Clock(), {})
+    code, found = run(work, script, capsys, last_result)
+    assert code != 0 and found["cause"]["kind"] == "precondition" and script.calls == []
+    assert out.read_text() == "利用者のメモ\n"
+
+
+def test_a_read_only_previous_result_is_left_as_it_is(work, capsys, last_result):
+    configure(work, [suite("a")])
+    out = Path(work.args.result)
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps({"tool": "route", "status": "ok", "summary": "s"}))
+    out.chmod(0o444)
+    try:
+        code, found = run(work, Script(Clock(), {}), capsys, last_result)
+        assert code != 0 and found["cause"]["kind"] == "precondition" and json.loads(out.read_text())["status"] == "ok"
+    finally:
+        out.chmod(0o644)
+
+
+def test_a_previous_ndf_result_is_replaced(work, capsys, last_result):
+    configure(work, [suite("a")])
+    out = Path(work.args.result)
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps({"tool": "route", "status": "stopped", "summary": "s"}))
+    code, _ = run(work, Script(Clock(), {}), capsys, last_result)
+    assert code == 0 and json.loads(out.read_text())["status"] == "ok"
+
+
+def test_a_leader_that_cannot_be_read_is_not_stopped():
+    assert lint.leftover_action(4242, OWNER, probe_of(start=lint.UNREADABLE)) == "unknown"
+
+
+def test_leader_start_tells_a_gone_process_from_one_it_cannot_read(tmp_path, monkeypatch):
+    proc = tmp_path / "proc"
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
+    (proc / "self").mkdir()
+    monkeypatch.setattr(lint, "_PROC", proc)
+    assert lint.leader_start(4242) is None  # 無い
+    (proc / "4242").mkdir()
+    (proc / "4242" / "stat").write_text("4242 (x) S " + " ".join(["0"] * 18) + " 777 0\n")
+    assert lint.leader_start(4242) == "777"
+    (proc / "4242" / "stat").chmod(0o000)
+    try:
+        assert lint.leader_start(4242) == lint.UNREADABLE  # 読めない
+    finally:
+        (proc / "4242" / "stat").chmod(0o644)
+    assert lint.process_identity(4243) is None
+
+
+def test_linux_without_a_boot_id_cannot_be_identified(tmp_path, monkeypatch):
+    proc = tmp_path / "proc"
+    (proc / "self" / "ns").mkdir(parents=True)
+    (proc / "self" / "ns" / "pid").symlink_to("pid:[4026531836]")
+    monkeypatch.setattr(lint, "_PROC", proc)
+    assert lint.machine_identity() is None
+    (proc / "sys/kernel/random").mkdir(parents=True)
+    (proc / "sys/kernel/random/boot_id").write_text("b0e1\n")
+    assert lint.machine_identity() == {"host": lint.socket.gethostname(), "boot": "b0e1", "pid_ns": "pid:[4026531836]", "clock": "ticks"}
+
+
+def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch, capsys, last_result):
+    configure(work, [suite("a")])
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    stamp = (work.logs / "passed.json").read_text()
+    lookalike = work.logs / "passed.json.pending"
+    lookalike.write_text("利用者のファイル\n")
+    saved = lint._save_result
+
+    def save(path: str, found: Any) -> None:
+        raise OSError(28, "No space left on device", path)
+
+    monkeypatch.setattr(lint, "_save_result", save)
+    run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t2")
+    monkeypatch.setattr(lint, "_save_result", saved)
+    assert lookalike.read_text() == "利用者のファイル\n"
+    assert (work.logs / "passed.json").read_text() == stamp  # 書き込む前に失敗した。前の記録は残る
+    assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == ["passed.json", "passed.json.pending"]
+
+
+def test_a_stamp_file_that_is_not_ndf_s_is_never_replaced_or_removed(work, capsys, last_result):
+    configure(work, [suite("a")])
+    work.logs.mkdir()
+    (work.logs / "passed.json").write_text("利用者のファイル\n")
+    code, _ = run(work, Script(Clock(), {"run-a": [1]}), capsys, last_result, lambda _c: "t1")
+    assert code != 0 and (work.logs / "passed.json").read_text() == "利用者のファイル\n"
+    code, _ = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
+    assert code == 0 and (work.logs / "passed.json").read_text() == "利用者のファイル\n"
