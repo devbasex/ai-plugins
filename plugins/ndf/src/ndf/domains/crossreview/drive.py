@@ -959,10 +959,10 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
-    pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
+    pooled = _pooled(run)
     if rd.reserve_short(plan, pooled):
         # 最後のラウンドの修正を読む延長ラウンドが残らない（進行中に上限を下げた再開）。テストの再開より前に、何も回さず止める（#5120）
-        return _no_reserve(run, plan, pooled, first, 0)
+        return _no_reserve(run, plan, first, 0)
     if (stopped := _tests_resume(run, plan)) is not None:
         ended, resumed = drive_tests.resume_tests(run, launch, stopped), 1
         _save(run)
@@ -983,15 +983,26 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
             break
         extend, slot = (rd.CRITICAL_FIXED if slot.last else None), None
     if not ran and slot is None:
-        return _no_reserve(run, plan, rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run)), first, resumed)
-    return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
+        return _no_reserve(run, plan, first, resumed)
+    return _summary(run, final, _rounds_done(run, first, resumed))
 
 
-def _no_reserve(run: _Run, plan: rd.RoundPlan, pooled: Sequence[dict[str, Any]], first: int, resumed: int) -> Outcome:
+def _pooled(run: _Run) -> list[Mapping[str, Any]]:
+    """この実行の区分のラウンドの記録。"""
+    return rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
+
+
+def _rounds_done(run: _Run, first: int, resumed: int) -> int:
+    """この実行で終えたラウンドの数（`first` 番目から後に記録したラウンドと、再開したラウンドテストの分）。"""
+    return len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed
+
+
+def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: int) -> Outcome:
     """延長ラウンドが残らないので、相手役も修正担当も起動せずに `incomplete` で人へ戻す。続けるのに要る値と、最後のラウンドの修正が
     読まれていないかを要約へ残す（結果の欠けになる。#5120）。"""
     detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
     run.stop = ("incomplete", detail)
+    pooled = _pooled(run)
     run.extension = {"required": rd.required_extension(plan), "unreviewed_fix": bool(pooled) and rd.fixed_critical(pooled[-1])}
     run.note(first, "plan", "延長ラウンドが残らない", detail)
-    return _summary(run, fin.MAX_ROUNDS, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
+    return _summary(run, fin.MAX_ROUNDS, _rounds_done(run, first, resumed))
