@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from ndf.core.route import lint, lint_pending
-from .test_lint import OWNER, Clock, Script, _left_by, configure, probe_of, run, suite, work  # noqa: F401  （work は fixture として受ける）
+from .test_lint import OWNER, Clock, Script, _left_by, configure, probe_of, run, suite
 
 
 def test_no_unkeyed_hash_of_a_suite_name_or_command_is_written(work, capsys, last_result):
