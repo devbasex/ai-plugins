@@ -12,8 +12,9 @@
 5. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）を作り、そこで書式の名前のリリースブランチを
    作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、設定の手順
    （トークン消費の記録など）を流す。手順はリリースブランチの上で動くので、今のブランチ名を読める。CHANGELOG は書かない（I6）。
-   `--prs` で PR を入れて組むときは、設定を本番ブランチの先頭から読み、手順も本番ブランチの先頭を取り出した別の作業場所で
-   流して、書いた差分を当てる（入れた PR の設定とスクリプトを承認の前に実行しない。`_write_trusted`）
+   `--prs` で PR を入れて組むときは、設定を固定した本番ブランチの先頭のコミットから読み、手順がある段階だけ、本番ブランチの
+   先頭を取り出した別の作業場所で、同じ名前のリリースブランチの上で流して、手順が書いた差分を当てる（入れた PR の設定と
+   スクリプトを承認の前に実行しない。`_write_pulled`）
 6. 1 つのコミット（含む PR・単位ごとの PR・全単位の変更点の SHA-256 の行）にし、そのコミットから資料を組めると確かめてから
    リモートへ送り、リリースの PR（本番は本番ブランチ宛て、開発版はベースブランチ宛て）を作り、変更点のブロックを載せた承認資料を
    PR の本文に書く
@@ -39,7 +40,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
@@ -197,8 +198,8 @@ class _Run:
     setting: _Setting
     merge: _Merge
     pulled: Optional[units.Pins] = None  # 入れたスプリントの PR（`pull_pins.pin_pulls`。組んだ HEAD が全部を含むかを送る前に確かめる。I1）
-    # PR を入れて組むときの、本番ブランチの先頭を取り出した作業場所。設定はここから読み、手順はここで流す（PR 5177 の r1-1・r2-1）
-    trusted: Optional[workspace.Work] = None
+    # PR を入れて組むときの、固定した本番ブランチの先頭の設定（PR 5177 の r1-1・r2-1・r7-7）。入れた PR の設定は使わない
+    decl: Optional[decl_mod.NdfSettings] = None
 
 
 class _Span(NamedTuple):
@@ -327,27 +328,22 @@ def _run_steps(root: Path, decl: decl_mod.NdfSettings, facts: materials_decide.F
     return writes
 
 
-def _write_trusted(run: _Run, trusted: workspace.Work, work: workspace.Work, read: _Read) -> list[str]:
-    """PR を入れて組むときの書き込み（PR 5177 の r1-1・r2-1）。入れた PR のファイルはデータとしてだけ扱い、承認の前に実行しない。
+def _write_pulled(
+    run: _Run, trusted: tuple[str, decl_mod.NdfSettings], repo_git: git_mod.Git, work: workspace.Work, branch: str, read: _Read
+) -> list[str]:
+    """PR を入れて組むときに、リリースブランチ `branch` を作ってバージョンと手順の差分を書く（PR 5177 の r1-1・r2-1）。入れた PR の
+    ファイルはデータとしてだけ扱い、承認の前に実行しない。書き換えてよいパスの前置きを返す。
 
-    バージョンは NDF の保存先のアダプターで `work`（PR を入れた作業場所）へ書く。設定の手順は、本番ブランチの先頭を取り出した
-    作業場所 `trusted`（`run.trusted`）で、そこの設定（本番ブランチの設定）のまま流す。PR が変えた設定・スクリプトは動かない。手順の前に
-    そこへも同じバージョンを書くので、手順は次のバージョンを読める（PR で増えた単位は本番に無いので書かない）。手順が `writes`
-    へ書いた差分を 3-way で `work` へ当て、PR の変更と合わせる。合わせられなければ `AssembleError`。手順が `writes` の外を
-    変えれば、`_commit` と同じく `AssembleError`。手順は detached HEAD の上で動くので、今のブランチ名を読めない。"""
+    `trusted` は固定した本番ブランチの先頭のコミットと、そのコミットの設定（`run.pulled.production`・`run.decl`）である。
+    設定の手順が今の段階にあれば、先に `_pulled_steps` で本番のコードの上で流し、
+    手順が書いた差分だけを受け取る。その後に `work`（PR を入れた作業場所）でリリースブランチを作り、NDF の保存先のアダプターで
+    バージョンを書く。差分は、バージョンの書き込みをインデックスへ載せてから 3-way で当て、PR の変更とバージョンの変更の
+    両方と合わせる（r7-3）。合わせられなければ `AssembleError`。"""
+    patch, writes = _pulled_steps(run, trusted, repo_git, branch, read) if trusted[1].for_stage(read.facts.channel) else (b"", set())
+    workspace.create_branch(work, branch)
     allowed = _write_versions(read.store, read.facts.planned)
-    decl = decl_mod.load(trusted.path)
-    if not decl.for_stage(read.facts.channel):
-        return sorted(allowed)
-    base = trusted.git.rev_parse("HEAD")
-    store = store_mod.load(trusted.path, run.setting.strategy, run.hub.repo)
-    names = {u.name for u in store.units()}
-    wrote = _write_versions(store, [p for p in read.facts.planned if p.plugin in names])
-    writes = _run_steps(trusted.path, decl, read.facts)
-    _require_inside(trusted.git.status_paths(), sorted(wrote | writes))
-    trusted.git.run("add", "--all")
-    patch = trusted.git.run_bytes("diff", "--cached", "--binary", "--no-renames", base, "--", *sorted(writes))
     if patch:
+        work.git.run("add", "--all")  # `--3way` はインデックスと作業ツリーがそろったパスにしか当てられない
         try:
             work.git.run_bytes("apply", "--3way", "--whitespace=nowarn", stdin=patch)
         except git_mod.GitError as exc:
@@ -355,6 +351,32 @@ def _write_trusted(run: _Run, trusted: workspace.Work, work: workspace.Work, rea
                 f"設定の手順が書いたファイルを、入れたスプリントの PR の変更と合わせられない（PR を先にマージしてから組む）: {exc}"
             ) from None
     return sorted(allowed | writes)
+
+
+def _pulled_steps(
+    run: _Run, trusted: tuple[str, decl_mod.NdfSettings], repo_git: git_mod.Git, branch: str, read: _Read
+) -> tuple[bytes, set[str]]:
+    """固定した本番ブランチの先頭（`trusted` のコミット）を取り出した一時の作業場所で設定の手順を流し、手順が書いた差分（バイナリのパッチ）と `writes` を返す。
+
+    - 手順は、その作業場所に作ったリリースブランチ `branch` の上で流す。PR を入れないときと同じく、今のブランチ名を読める（r7-4）。
+      ブランチは作業場所を片付けるときに消えるので、呼び手は抜けた後に PR を入れた作業場所で同じ名前のブランチを作れる
+    - 手順の前に、同じバージョンを本番の保存先へ書き（PR で増えた単位は本番に無いので書かない）、手順は次のバージョンを読める。
+      差分の起点はその書き込みの直後のツリーで、パッチは手順が `writes` へ書いた変化だけを持つ（r7-3）。`writes` が空なら差分を採らない
+    - 手順が `writes` の外を変えれば、`_commit` と同じく `AssembleError`"""
+    production, decl = trusted
+    with workspace.workspace(repo_git, production) as place:
+        workspace.create_branch(place, branch)
+        store = store_mod.load(place.path, run.setting.strategy, run.hub.repo)
+        names = {u.name for u in store.units()}
+        wrote = _write_versions(store, [p for p in read.facts.planned if p.plugin in names])
+        place.git.run("add", "--all")
+        base = place.git.run("write-tree").strip()
+        writes = _run_steps(place.path, decl, read.facts)
+        _require_inside(place.git.status_paths(), sorted(wrote | writes))
+        if not writes:
+            return b"", writes
+        place.git.run("add", "--all")
+        return place.git.run_bytes("diff", "--cached", "--binary", "--no-renames", base, "--", *sorted(writes)), writes
 
 
 def _outside(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
@@ -669,7 +691,7 @@ def _facts(
     repo_git = git_mod.Git(root)
     net_git = remote_git or repo_git
     reached = _reached(_head_section(repo_git, until), run.merge, until, target)
-    decl = decl_mod.load(run.trusted.path if run.trusted is not None else root)  # PR を入れたときは本番ブランチの設定を読む
+    decl = run.decl if run.decl is not None else decl_mod.load(root)  # PR を入れたときは本番ブランチの設定を読む
     published = gather.RemoteTags(net_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
     found = store.units()
@@ -806,6 +828,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
         span = _pull_span(repo_git, target, setting.kind, config.pull)
         if setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
+        run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull))
         with workspace.workspace(repo_git, span.until) as work:
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull).facts
     if setting.kind == SpanKind.UNITS:
@@ -819,6 +842,21 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
     if repo_git.rev_parse("HEAD") != until:
         raise AssembleError(f"worktreeの HEAD が {shown} の HEAD でない（範囲の終点で打つ）")
     return _with_notes(_facts(root, run, _Span(shown, until, fork)), Publisher(hub)).facts
+
+
+def _assembled_settings(
+    repo_git: git_mod.Git, target: Target, until: str, pull: release_config.PullState
+) -> Optional[decl_mod.NdfSettings]:
+    """既にある版上げの PR を `--prs` で組んだとき、組み立てで使ったリリースの設定（版上げのコミットの `Ndf-Settings-From` の行が
+    指す本番ブランチのコミットの設定）。行が無ければ None で、呼び手は PR の HEAD の設定を読む（PR 5177 の r7-6）。
+
+    版上げのコミットは、マージ先の HEAD から PR の HEAD までを first-parent で辿り、「含む PR」の行を持つ最も新しいコミットである
+    （組み立ての後に直しのコミットを積んでも読む）。"""
+    tip = repo_git.rev_parse(target.ref(pull.base_ref))
+    messages = repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0")
+    approved = next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
+    sha = record_decide.settings_from_message(approved) if approved is not None else None
+    return decl_mod.load_at(repo_git, sha) if sha is not None else None
 
 
 def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
@@ -876,13 +914,14 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
         span = _Span(None, pulled.production, None)
     else:
         span = _Span(*_span(repo_git, target, setting.kind))
-    with workspace.workspace(repo_git, span[1]) as work, _trusted(repo_git, pulled) as trusted:
+    decl = decl_mod.load_at(repo_git, pulled.production) if pulled is not None else None  # 入れた PR の設定を使わない
+    with workspace.workspace(repo_git, span[1]) as work:
         if pins is not None:
             span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
         elif pulled is not None:
             span = _Span(None, _build_units(work.git, pulled, _provisional(setting.formats)), None)
         publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
-        run = _Run(hub, target, setting, merge, pulled, trusted)
+        run = _Run(hub, target, setting, merge, pulled, decl)
         branch, version, title, facts = _build(run, work, publisher, span, pins, repo_git)
     number, url = _open_pr(hub, branch, target.pr_base, title)
     facts = _published_facts(hub, target, facts, number, repo_git)
@@ -890,16 +929,6 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     publisher.edit_body(number, materials_decide.render(facts), steady=notes_decide.inner_spans)
     bundled = tuple(int(name.lstrip("#")) for name, _, _ in pulled.units) if pulled is not None else ()
     return Built(branch, version, number, url, facts, bundled=bundled)
-
-
-@contextmanager
-def _trusted(repo_git: git_mod.Git, pulled: Optional[units.Pins]) -> Iterator[Optional[workspace.Work]]:
-    """PR を入れて組むとき（`pulled`）だけ、本番ブランチの先頭を取り出した一時の作業場所。入れないときは None。"""
-    if pulled is None:
-        yield None
-        return
-    with workspace.workspace(repo_git, pulled.production) as work:
-        yield work
 
 
 def _published_facts(
@@ -954,14 +983,17 @@ def _build(
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す
         facts = facts._replace(head=_build_units(work.git, pins, branch))
     # 手順と commit の hook が今のブランチ名を読めるよう、リリースブランチは手順を流す前に作る。手元に同名のブランチが残って
-    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）
-    workspace.create_branch(work, branch)
-    if run.trusted is None:
+    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）。PR を入れたときは `_write_pulled` が、本番側の作業場所で同名の
+    # ブランチを作って手順を流し、その作業場所を片付けた後に、ここの作業場所でリリースブランチを作る（PR 5177 の r7-4）
+    if run.pulled is None or run.decl is None:
+        workspace.create_branch(work, branch)
         allowed = _write(work.path, decl_mod.load(work.path), read)
     else:
-        allowed = _write_trusted(run, run.trusted, work, read)
+        allowed = _write_pulled(run, (run.pulled.production, run.decl), repo_git, work, branch, read)
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
     trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(facts.notes)}"
+    if run.pulled is not None:  # 資料を作り直すときに、変更を同じ設定で分類する（PR 5177 の r7-6）
+        trailers += f"{record_decide.settings_trailer(run.pulled.production)}\n"
     message = f"{title}\n\n{trailers}"
     head = _commit(work.git, message, allowed)
     if run.pulled is not None:
