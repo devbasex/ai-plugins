@@ -246,8 +246,10 @@ class GitHub:
                 messages = "; ".join(e.message for e in exc.response.errors)
                 types = tuple(e.type for e in exc.response.errors if isinstance(e.type, str))
                 error = GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types))
-                error.partial = exc.response.data
-                error.paths = tuple(tuple(e.path) if e.path else None for e in exc.response.errors if e.type != "NOT_FOUND")
+                if exc.response.data is not None:  # 読めた分が無ければ、どの選択の誤りかを見分ける必要が無い
+                    error.partial = exc.response.data
+                    paths = (getattr(e, "path", None) for e in exc.response.errors if e.type != "NOT_FOUND")
+                    error.paths = tuple(tuple(path) if path else None for path in paths)
                 raise error from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
