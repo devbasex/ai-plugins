@@ -100,8 +100,13 @@ def read_lint_settings(cwd: Path) -> Optional[tuple[Path, object]]:
     path = locate_settings(cwd)[0]
     if path is None:
         return None
+    return path, _load_settings(path)
+
+
+def _load_settings(path: Path) -> Any:
+    """`path` の設定を JSON として読んだ値。読めなければ `declared.NdfSettingsError`。"""
     try:
-        return path, json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise declared.NdfSettingsError(path, exc) from exc
 
@@ -127,8 +132,8 @@ def declares_lint(location: Path, *, root: Optional[Mapping[str, Any]] = None, k
         data = known[1]
     else:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない設定は ndf route lint が止めるので、ステップを残して検査を飛ばさない
+            data = _load_settings(path)
+        except declared.NdfSettingsError:  # noqa: NDF401 ファイル: 読めない設定は ndf route lint が止めるので、ステップを残して検査を飛ばさない
             return True
     test = data.get("test") if isinstance(data, dict) else None
     return bool(scoped.lint_suites(test if isinstance(test, dict) else {}))
