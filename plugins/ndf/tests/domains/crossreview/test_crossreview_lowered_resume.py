@@ -1,0 +1,166 @@
+"""進行中に `extension_rounds` を下げた再開（#5120 の Task 4）。状態を辞書で組み、`drive._rounds_from` を直接呼ぶ。
+ラウンドの本体・テストの実行・状態の保存・要約は差し替え、相手役・修正担当・Git を起動しない。"""
+
+from __future__ import annotations
+
+import copy
+import json
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+
+from ndf.domains.crossreview import drive, drive_tests
+from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
+
+CR = rd.CHANGES_REQUIRED
+NOT_RUN = {"status": fin.TEST_NOT_RUN, "head": "h3", "from": "b0"}
+
+
+class _Journal:
+    """未解決の指摘もまだ決めていない足すべき内容も無いジャーナル。"""
+
+    def pending(self, handed: Any) -> tuple[list, list]:
+        return [], []
+
+
+def _row(n: int, kind: str, pool: str, **extra: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {"round": n, "verdict": CR, rd.KIND: kind, rd.LAST: kind == rd.EXTENSION, "head": f"h{n}", **extra}
+    if kind == rd.EXTENSION:
+        row[rd.EXTENDED] = rd.CRITICAL_FIXED
+    if pool:
+        row[rd.POOL] = pool
+    return row
+
+
+def _rounds(pool: str, last: dict[str, Any]) -> list[dict[str, Any]]:
+    """通常ラウンド 1 と延長ラウンド 2 つ（どれも critical を直した）。最後のラウンドは `last` で上書きし、誤りで止めた記録にする。"""
+    fixed = {"fix": {"commit": "c", "fixed": ["r1-1"]}, rd.CRITICAL_KEY: True}
+    rows = [_row(1, rd.NORMAL, pool, **fixed), _row(2, rd.EXTENSION, pool, **fixed), _row(3, rd.EXTENSION, pool, **fixed)]
+    rows[-1].update(verdict=fin.ERROR, **last)
+    return rows
+
+
+def _run(rounds: list[dict[str, Any]], pool: str, extension_rounds: int) -> drive._Run:
+    cfg = SimpleNamespace(
+        round_pool=pool,
+        max_rounds=1,
+        extension_rounds=extension_rounds,
+        gate_rejections=0,
+        handed=(),
+        settings=SimpleNamespace(limits_ignored=False),
+    )
+    return drive._Run(cfg=cfg, g=None, ref=None, data={"rounds": rounds}, journal=_Journal(), warnings=[], process=[], history=[])  # type: ignore[arg-type]
+
+
+def _stub_drive(monkeypatch) -> None:
+    """前回の結果の再利用の判定・状態の保存・要約を差し替える（要約は終わり方・停止・延長枠切れの値を返す）。"""
+    monkeypatch.setattr(drive, "_reusable", lambda run: False)
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    monkeypatch.setattr(drive, "_summary", lambda run, final, n, reused=False: (final, run.stop, run.extension))
+
+
+def _not_run_last(run: drive._Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
+    """止まったテストの再開（`_tests_resume` の代わり）。区分の最後のラウンドが `not_run` で止まっていれば、その記録。"""
+    last = rd.in_pool(run.data["rounds"], drive._run_pool(run))[-1]
+    return last if (last.get(fin.TESTS) or {}).get("status") == fin.TEST_NOT_RUN else None
+
+
+@pytest.fixture
+def calls(monkeypatch) -> SimpleNamespace:
+    """ラウンドの本体とテストの再開も差し替え、呼ばれたラウンドと再開したラウンドの番号を記録する。"""
+    got = SimpleNamespace(rounds=[], resumed=[])
+
+    def resume(run: Any, launch: Any, record: dict[str, Any]) -> Optional[str]:
+        got.resumed.append(record["round"])
+        return fin.CONVERGED
+
+    def round_(run: drive._Run, slot: rd.Slot, launch: Any) -> Optional[str]:
+        got.rounds.append(slot)
+        return fin.CONVERGED
+
+    _stub_drive(monkeypatch)
+    monkeypatch.setattr(drive, "_tests_resume", _not_run_last)
+    monkeypatch.setattr(drive_tests, "resume_tests", resume)
+    monkeypatch.setattr(drive, "_round", round_)
+    return got
+
+
+@pytest.mark.parametrize("pool", ["", "p1"])
+@pytest.mark.parametrize("last", [{}, {fin.TESTS: NOT_RUN}])
+def test_lowered_extension_rounds_stop_before_resuming_the_tests(calls: SimpleNamespace, pool: str, last: dict) -> None:
+    """設定 3 で延長を 2 つ使い、最後のラウンドで critical を直した後に設定を 2 へ下げると、テストの再開もラウンドもせずに
+    `incomplete` で止まり、状態の `rounds` を変えない。続けるのに要る値（3）と、最後の修正が読まれていないことを返す。"""
+    rounds = _rounds(pool, last)
+    before = json.dumps(rounds, sort_keys=True)
+    final, stop, extension = drive._rounds_from(_run(rounds, pool, 2), lambda *a, **k: None)
+    assert (final, stop[0], extension) == (fin.MAX_ROUNDS, "incomplete", {"required": 3, "unreviewed_fix": True})
+    assert "`limits.extension_rounds` を 3 以上" in stop[1]
+    assert (calls.rounds, calls.resumed, json.dumps(rounds, sort_keys=True)) == ([], [], before)
+
+
+@pytest.mark.parametrize("pool", ["", "p1"])
+def test_raising_the_setting_back_continues_with_an_extension_round_of_the_same_pool(calls: SimpleNamespace, pool: str) -> None:
+    """設定を要る値（3）へ戻すと、同じ区分の延長ラウンド（critical を直した修正を読む最後のラウンド）が選ばれる。"""
+    final, stop, _ = drive._rounds_from(_run(_rounds(pool, {}), pool, 3), lambda *a, **k: None)
+    assert (final, stop, calls.rounds) == (fin.CONVERGED, None, [rd.Slot(4, rd.EXTENSION, rd.CRITICAL_FIXED, True)])
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        # 全件を見送ってコミットが進まなかった（修正の記録はあるが、読まれていない修正は無い）
+        {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: NOT_RUN},
+        # 前の修正を読む延長ラウンドで、自分では直さずテストだけが止まった
+        {"fix": None, rd.CRITICAL_KEY: False, fin.TESTS: NOT_RUN},
+    ],
+)
+def test_a_round_without_an_unread_fix_resumes_its_tests_even_without_reserve(calls: SimpleNamespace, last: dict) -> None:
+    """レビュー待ちの修正の無い記録は、延長を使い切っていても止めずにテストを再開する（`precondition` にもしない）。"""
+    rounds = _rounds("", last)
+    if last.get("fix") is None:
+        rounds[-1].pop("fix")
+    final, stop, _ = drive._rounds_from(_run(rounds, "", 2), lambda *a, **k: None)
+    assert (final, stop, calls.resumed, calls.rounds) == (fin.CONVERGED, None, [3], [])
+
+
+def _passed(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Any) -> str:
+    """ラウンドテストの実行の代わり。止まったテストが通ったことにする。"""
+    record[fin.TESTS] = {**record[fin.TESTS], "status": fin.TEST_PASSED}
+    return fin.TEST_PASSED
+
+
+def _resumed(monkeypatch, record: dict[str, Any]) -> Optional[str]:
+    """`record` の止まったテストを、実物の `resume_tests` で再開する。テストの実行だけを差し替え、通ったことにする。"""
+
+    monkeypatch.setattr(drive_tests, "_round_tests", _passed)
+    return drive_tests.resume_tests(SimpleNamespace(data={"rounds": [record]}), lambda *a, **k: None, record)
+
+
+def test_resumed_tests_that_pass_after_skipping_every_finding_converge(monkeypatch) -> None:
+    """r1-1: 最後のラウンドで critical を全件見送り（`fix.commit` が `head` と同じ）、止まったテストを再開して通れば収束する。
+    延長ラウンドを求めない（延長枠切れへ進まない）。"""
+    record = _rounds("", {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
+    assert _resumed(monkeypatch, record) == fin.CONVERGED
+    assert record["verdict"] == fin.CONVERGED
+
+
+def test_resumed_tests_after_an_unread_critical_fix_go_on_to_the_next_round(monkeypatch) -> None:
+    """コミットを進めた critical の修正の後で止まったテストは、通っても収束にせず、次のラウンドで相手役に読ませる。"""
+    record = _rounds("", {fin.TESTS: copy.deepcopy(NOT_RUN)})[-1]
+    assert _resumed(monkeypatch, record) is None
+    assert record["verdict"] == CR
+
+
+def test_resumed_deferred_round_converges_through_rounds_from(monkeypatch) -> None:
+    """r1-1: 全件見送りのラウンドで延長を使い切っていても、実物の `resume_tests` でテストを再開して通れば、`_rounds_from` は
+    延長枠切れにせず収束で返す（ラウンドを足さない）。"""
+    _stub_drive(monkeypatch)
+    monkeypatch.setattr(drive, "_tests_resume", _not_run_last)
+    monkeypatch.setattr(drive, "_round", lambda run, slot, launch: pytest.fail("ラウンドを回さない"))
+    rounds = _rounds("", {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)})
+
+    monkeypatch.setattr(drive_tests, "_round_tests", _passed)
+    final, stop, extension = drive._rounds_from(_run(rounds, "", 2), lambda *a, **k: None)
+    assert (final, stop, extension, rounds[-1]["verdict"]) == (fin.CONVERGED, None, None, fin.CONVERGED)

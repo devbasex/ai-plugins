@@ -17,10 +17,8 @@ from ndf.domains.crossreview import settings as cr_settings
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
-from ndf.domains.crossreview import store
-
 from ._repos import BRANCH, Repos, commit, run_cli, sh
-from .test_crossreview_run import FAIL, IMPACT, PR, Fake, Recording, _run, _state
+from .test_crossreview_run import FAIL, IMPACT, Fake, Recording, _run, _state
 
 CHANGES_REQUIRED = rd.CHANGES_REQUIRED
 
@@ -242,75 +240,6 @@ def test_issue_4850_4_critical_left_without_reserve_goes_back_to_a_person(wt: Pa
     assert _fixes(fake) == 2
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "incomplete")
     assert [g["name"] for g in got["gaps"]] == ["r3-1"]
-
-
-def _cut_rounds(st: Path, keep: int, verdict: str | None = None, **last: object) -> None:
-    """状態ファイルの記録を先頭の `keep` 個にする（中断した記録の再現）。`verdict`・`last` は最後のラウンドの記録を書き換える。"""
-    path = store.state_pr(st, PR).path
-    data = store.read_object(path)
-    data["rounds"] = data["rounds"][:keep]
-    data["findings"] = [f for f in data["findings"] if int(str(f["id"]).split("-")[0][1:]) <= keep]
-    if verdict is not None:
-        data["rounds"][-1].update(verdict=verdict, **last)
-    store.write_object(path, data)
-
-
-def _lowered(wt: Path, repos: Repos, tmp_path: Path, capsys, monkeypatch, tests: dict | None) -> Path:
-    """延長ラウンドの設定 3 で 3 ラウンドとも critical を直した記録を作り、設定を 2 へ下げられる状態にする。最後のラウンドは `tests`（無ければテストの記録を持たない誤り）で止めた記録にする。"""
-    _declare(repos.main, {"extension_rounds": 3})
-    st = tmp_path / "st"
-    said = [[{"text": t, **CRITICAL}] for t in ("一つ目が消える", "二つ目が消える", "三つ目が消える", "四つ目が消える")]
-    _run(capsys, monkeypatch, Fake(st, {"codex": said, "kiro": [[], [], [], []]}), wt, "--max-rounds", "1")
-    assert [k[1:3] for k in _kinds(st)][:3] == [(rd.NORMAL, None), (rd.EXTENSION, rd.CRITICAL_FIXED), (rd.EXTENSION, rd.CRITICAL_FIXED)]
-    _cut_rounds(st, 3, fin.ERROR, **({"tests": tests} if tests else {}))
-    _declare(repos.main, {"extension_rounds": 2})
-    return st
-
-
-@pytest.mark.parametrize("tests", [None, {"status": fin.TEST_NOT_RUN, "head": "a" * 40}])
-def test_issue_5120_4_lowering_extension_rounds_midway_stops_with_the_required_value(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, tests: dict | None
-) -> None:
-    """進行中に `extension_rounds` を 3 から 2 へ下げて再開すると、最後の延長ラウンドが直した修正を読む延長ラウンドが残らない。
-    テストの再開より前に、誰も起動せず状態の `rounds` も変えずに `incomplete` で止め、続けるのに要る値（3）を欠けの名前に載せる。"""
-    st = _lowered(wt, repos, tmp_path, capsys, monkeypatch, tests)
-    before = json.dumps(_state(st)["rounds"], sort_keys=True)
-    idle = Fake(st, {})
-    code, got = _run(capsys, monkeypatch, idle, wt, "--max-rounds", "1")
-    assert (got["status"], got["cause"]["kind"], idle.calls, code != 0) == ("stopped", "incomplete", [], True)
-    assert [(g["kind"], g["name"]) for g in got["gaps"] if g["kind"] != "unresolved_finding"] == [
-        (fin.GAP_NO_EXTENSION, "extension_rounds>=3"),
-        (fin.GAP_UNREVIEWED_FIX, "last_round"),
-    ]
-    assert "`limits.extension_rounds` を 3 以上" in got["cause"]["detail"]
-    assert json.dumps(_state(st)["rounds"], sort_keys=True) == before
-
-
-def test_issue_5120_4_the_recorded_state_continues_after_the_setting_is_raised(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
-) -> None:
-    """止めた後に設定を要る値（3）へ戻すと、同じ記録から延長ラウンドが続き、相手役がその修正を読む。"""
-    st = _lowered(wt, repos, tmp_path, capsys, monkeypatch, None)
-    _run(capsys, monkeypatch, Fake(st, {}), wt, "--max-rounds", "1")
-    _declare(repos.main, {"extension_rounds": 3})
-    code, got = _run(capsys, monkeypatch, Fake(st, {"codex": [[]], "kiro": [[]]}), wt, "--max-rounds", "1")
-    assert (got["status"], got["outputs"]["gaps"], [k[1:3] for k in _kinds(st)][-1]) == ("ok", [], (rd.EXTENSION, rd.CRITICAL_FIXED))
-
-
-def test_issue_5120_4_a_fix_that_changed_nothing_does_not_stop_the_tests_from_resuming(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
-) -> None:
-    """最後のラウンドが全件を見送ってコミットが進まなかった（修正の記録はあるが、読まれていない修正は無い）なら、延長ラウンドが残らなくても
-    欠け `last_round` を足さず、`reserve_short` の停止にもしない。誰も起動せずに止まる（延長枠切れ）のは同じで、修正の記録だけが違う。"""
-    st = _lowered(wt, repos, tmp_path, capsys, monkeypatch, None)
-    path = store.state_pr(st, PR).path
-    data = store.read_object(path)
-    row = data["rounds"][-1]
-    row["fix"]["commit"] = row["head"]
-    store.write_object(path, data)
-    code, got = _run(capsys, monkeypatch, Fake(st, {}), wt, "--max-rounds", "1")
-    assert got["cause"]["kind"] == "incomplete"
-    assert fin.GAP_UNREVIEWED_FIX not in [g["kind"] for g in got["gaps"]]
 
 
 def test_issue_4850_9_rerun_after_an_error_starts_from_the_next_round(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

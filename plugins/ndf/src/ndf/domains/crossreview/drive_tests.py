@@ -99,18 +99,19 @@ def unsigned_stop(final: str, record: dict[str, Any]) -> Optional[tuple[str, str
     )
 
 
-def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> Optional[str]:
+def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Launcher, resumed: bool = False) -> Optional[str]:
     """ラウンドテストを回し、終わり方か、次へ進むなら None を返す（`rounds_decide.ending`）。テストの修正を送れないか、テストを
     実行できなければ `errored`。テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる（不変条件 I3）。
     最後のラウンドで critical の無い修正が入れば責了（`_sign_off`）で、責了の条件がそろわなければ `errored`（不変条件 I4）。
-    修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。"""
+    修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。
+    `resumed`（止まったテストの再開）では、修正の記録があってもコミットが進んでいなければ（全件を見送った）修正なしと数える（#5120）。"""
     reviewed = record["verdict"]
     status = _round_tests(run, round_no, record, start, launch)
     if status == fin.ERROR:
         record["verdict"] = fin.ERROR
         return fin.ERROR
     pre = rd.PreFix.FIX if reviewed == CHANGES_REQUIRED else rd.PreFix.TEST
-    critical, fixed = bool(record.get(rd.CRITICAL_KEY)), bool(record.get("fix"))
+    critical, fixed = bool(record.get(rd.CRITICAL_KEY)), _fixed(record, resumed)
     ended = rd.ending(rd.resumed_slot(record), pre, critical, fixed, status, _self_review(record) is not None)
     if ended == fin.SIGNED_OFF and not _sign_off(run, record):
         ended = fin.ERROR
@@ -118,11 +119,19 @@ def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, lau
     return ended
 
 
+def _fixed(record: dict[str, Any], resumed: bool) -> bool:
+    """ラウンドに相手役へ読ませる修正が入ったか。再開では、コミットを進めた指摘の修正か、この再開で入ったテストの修正があるときだけ真。
+    全件を見送ってコミットが進まなかった修正は、テストが通れば収束にする（延長ラウンドを求めない。#5120）。"""
+    if not resumed:
+        return bool(record.get("fix"))
+    return rd.unreviewed_fix(record) or bool(record.get(TEST_FIXES))
+
+
 def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional[str]:
     """`record`（止まったラウンド）のラウンドテストから続ける。レビューの判定は、指摘の修正の記録があれば修正が要った、無ければ収束だった。"""
     record["verdict"] = CHANGES_REQUIRED if "fix" in record else fin.CONVERGED
     round_no = int(record.get("round") or len(store.list_of(run.data, store.ROUNDS)))
-    return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)
+    return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch, resumed=True)
 
 
 def test_settings(run: Any) -> str:
