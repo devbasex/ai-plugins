@@ -28,10 +28,10 @@ def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
 
 
 def _trunk_origin(
-    tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None, seed: dict[str, str] | None = None
+    tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None, extra: dict[str, str] | None = None
 ) -> tuple[Path, dict[int, str]]:
     """本番（main）に単位 a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
-    `seed` は最初のコミットへ足すファイル。
+    `extra` は最初のコミットへ足すファイル。
 
     各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。`parents`（番号 → 親の PR の番号）に載る PR は、
     親の PR のブランチから切る（親の PR のコミットを含む）。clone は `tmp_path/work`。"""
@@ -45,7 +45,7 @@ def _trunk_origin(
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
             ".ndf/project.json": json.dumps({"version": 1, "branch_strategy": TRUNK_PLUGIN}) + "\n",
-            **(seed or {}),
+            **(extra or {}),
         },
         "init",
     )
@@ -257,7 +257,7 @@ def test_pr_5197_materials_of_a_bundle_pull_checks_what_lands_on_production(tmp_
     """PR 5197 の r2-4: `materials --pr` はまとめの PR を本番ブランチの先頭へ入れた中身で確かめる。分岐の後に本番ブランチが登録した
     プラグインの定義の版数を PR 側で変えたものは、分岐点との比較では見えず、両側を合わせて初めて版数の変化になる。"""
     unregistered = {"pc/.claude-plugin/plugin.json": json.dumps({"name": "c", "version": "1.0.0"})}
-    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}}, seed=unregistered)
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}}, extra=unregistered)
     hub = _trunk_hub(tmp_path, heads)
     built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
