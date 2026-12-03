@@ -240,3 +240,21 @@ def test_a_fixed_report_without_a_commit_goes_back_to_unresolved(monkeypatch, mo
     record = {"round": 3, "head": "h3", rd.KIND: rd.EXTENSION, rd.LAST: True}
     assert drive._fix_required(run, 3, "h3", record, ([], []), lambda *a, **k: None) is None
     assert (back, saved[1], fix[rd.ADVANCED], rd.unreviewed_fix(record)) == (reopened, reopened, unread, unread)
+
+
+@pytest.mark.parametrize(("after", "unread"), [("h3", False), ("t4", True)])
+def test_a_test_fix_records_whether_the_head_moved(monkeypatch, after: str, unread: bool) -> None:
+    """r3-5: テストの修正担当の起動の前後で HEAD が進まなければ、過去の SHA を報告していても未読の修正に数えない（指摘の修正と同じ
+    `advanced` の契約）。進んでいれば数える。"""
+    heads = iter(["h3", after])
+    fix: dict[str, Any] = {"commit": "old0"}  # 過去のコミットの SHA を報告した
+    monkeypatch.setattr(drive_tests.fixer, "run_fixer", lambda *a, **k: fix)
+    monkeypatch.setattr(drive_tests.fixer, "consume", lambda *a, **k: None)
+    monkeypatch.setattr(drive_tests.fixer, "send_fix", lambda *a, **k: True)
+    monkeypatch.setattr(drive_tests.store, "fix_result_path", lambda *a, **k: None)
+    run = SimpleNamespace(
+        g=SimpleNamespace(rev_parse=lambda ref: next(heads)), save=lambda: None, cfg=SimpleNamespace(state_dir=None), ref=None
+    )
+    record: dict[str, Any] = {"round": 3, "head": "h3", rd.KIND: rd.EXTENSION}
+    assert drive_tests._fix_tests(run, 3, record, (), lambda *a, **k: None) is True
+    assert (fix[rd.ADVANCED], rd.unreviewed_fix(record)) == (unread, unread)

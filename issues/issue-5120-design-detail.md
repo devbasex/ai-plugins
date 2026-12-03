@@ -121,19 +121,19 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `unreviewed_fix` | `rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> bool` | ラウンドの記録に、相手役がまだ読んでいない修正が実際に残っているか。重要度は見ない。`fix` と `test_fixes` の記録のうち、報告したコミット（`commit`）か送ったコミット（`pushed`）のどれかが、そのラウンドが読んだ `head` と違えば真（`advanced` が偽の記録は `pushed` だけを見る）。修正担当が全件を見送ってコミットが進まず、何も送らなかったラウンドは偽。延長枠切れの `unreviewed_fix` の欠けは、最後のラウンドが責了で終わっておらず、これが真なら付ける。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、これに critical の条件を加えた `fixed_critical` を使う |
+| `unreviewed_fix` | `rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> bool` | ラウンドの記録に、相手役がまだ読んでいない修正が実際に残っているか。重要度は見ない。判定式はこの行だけに置き、ほかの文書はここを参照する。指摘の修正（`fix`）とテストの修正（`test_fixes` の各要素）の記録ごとに、比べるコミットを選ぶ。`advanced` が偽の記録（修正担当の起動の前後で HEAD が進まなかった）は送ったコミット（`pushed`）だけ、ほかの記録は報告したコミット（`commit`）と `pushed` の両方である。選んだ値のうち、空でない文字列で、そのラウンドが読んだ `head` と違うものが 1 つでもあれば真。空・`None`・文字列でない値は数えない。`advanced` は、指摘の修正では `fixer.check_advanced` が、テストの修正では `drive_tests._fix_tests` が、修正担当の起動の後に書く。修正担当が全件を見送ってコミットが進まず、何も送らなかったラウンドは偽。延長枠切れの `unreviewed_fix` の欠けは、最後のラウンドが責了で終わっておらず、これが真なら付ける。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、これに critical の条件を加えた `fixed_critical` を使う |
 | `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次の 2 つがそろうときに真を返す。(1) 区分（`--round-pool` で分けたラウンドの数え方の単位）の最後のラウンドが、critical と同じに扱う指摘（critical・重要度が無いか尺度に無い指摘・直すか見送るかが決まっていない `--findings` の項目。設計書の失敗の表）を修正担当に直させた。(2) その修正をレビューする AI（相手役）が読むための延長ラウンドが、予備延長枠に残っていない。修正の無いラウンドでテストだけが止まった記録では偽を返す |
 | `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を示した値以上にし、同じ区分を指定して再実行することである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
 | `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する。偽なら、止まったテストの再開を含め、これまでどおりに進む |
 
 - `reserve_short`
-  - 事前条件: `last` は `plan_` の区分の最後のラウンドの記録（無ければ空の辞書）
+  - 事前条件: `done` は `plan_` の区分のラウンドの記録（古い順。無ければ空）
   - 事後条件: 次の 3 つがすべて成り立つときだけ真。純粋な処理で、状態も入出力も触らない
-    - `plan_.start` が `Start.RESUME`（途中で止まったレビューの再開）
-    - `unreviewed_fix(last)` が真。つまり、最後のラウンド自身が critical と同じに扱う指摘を修正担当に直させ、その修正のコミットが残っていて、まだ相手役のレビューを待っている。`_fixed_critical` だけでは判定しない。全件を見送ってコミットが進まなかったラウンドも真になり、レビュー待ちの修正が無いのにテストの再開を止めてしまうからである
-  - `first_extend` が `critical` を返す条件と、`next_slot` の `ValueError` の条件も、`_fixed_critical` から `unreviewed_fix` に変える。見送りだけのラウンドで `reserve_short` が偽になった後に、テストの再開から続く判定がそのラウンドを critical を直したものと扱い、`precondition` で止めないようにするためである
-    - `plan_.reserve − plan_.extension_used` が 0 以下
+    - `plan_.start` が判定待ちのラウンドの再開（`Start.PENDING`）でない。途中で止まった再開（`RESUME`）だけでなく、掛け直し（`RERUN`。最後のラウンドが `test_failed` で終わった区分など）でも真になりうる
+    - 区分の最後のラウンドについて `fixed_critical` が真。`fixed_critical` は、`unreviewed_fix`（上の表）が真で、かつ記録が critical の印（`critical_like`）を持つときに真になる。印は、最後のラウンドで修正担当を起動する前に、`drive._judged` が critical と同じに扱う項目（`critical_like` の 3 つ）を見つけると付ける。指摘を直したか見送ったかは見ないので、critical と同じに扱う指摘をすべて見送り、テストの修正だけを送った記録でも真である。`unreviewed_fix` だけでは判定しない。major の修正だけを送ってテストが中断した記録まで、延長枠が残らないからとテストの再開を止めてしまうからである
+    - `plan_.reserve` から区分の延長ラウンドの数を引いた残りが 0 以下
+  - `first_extend` が `critical` を返す条件と、`next_slot` の `ValueError` の条件も、印だけを見る判定から `fixed_critical` に変える。印だけでは、全件を見送ってコミットが進まなかったラウンドも critical を直したものと扱い、見送りだけのラウンドで `reserve_short` が偽になった後に、テストの再開から続く判定が `precondition` で止まるからである
   - `first_extend(plan_, last)` だけでは判定しない。`first_extend` は、最後のラウンドが前のラウンドの修正を読むために始まった延長ラウンド（`plan_.stopped_extended` が `critical`）のときも `critical` を返すからである。そのラウンドが自分では何も直さず、テストだけが `not_run` で止まっていれば、レビュー待ちの修正は無い。テストを再開して通れば収束するので、止める理由が無い
 - `no_reserve_detail`
   - 事後条件: これまでの文（使い切った数と、変更要求の説明）に続けて、次の操作を載せる。要る値は `max(1, plan_.extension_used + 1 − plan_.rejections)` である。既定の区分の予備延長枠は、設定の値に承認ゲートの変更要求の回数（`plan_.rejections`）を足した大きさなので、設定に要る値はその回数を引いた数になる。名前付きの区分は変更要求の回数を足さない（`plan_.rejections` が 0）ので、要る値は使った数 + 1 になる
@@ -180,13 +180,13 @@ experimental/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | `_fixed_critical` に修正のコミットの有無を足した `unreviewed_fix` を新設して使う（critical を直したかの判定を二重に書かず、見送りだけのラウンドを除く）。`first_extend` は使わない。止まった延長ラウンドの理由（`stopped_extended`）からも `critical` を返し、レビュー待ちの修正が無い記録まで止めてしまうからである。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（critical を直した後にテストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、`Start.RESUME`・`unreviewed_fix`・予備延長枠の残りで決める |
+| `reserve_short` | `rounds_decide.first_extend`・`_fixed_critical`・`next_slot` の `ValueError` の条件 | `rg "ValueError\|first_extend\|_fixed_critical" plugins/ndf/src/ndf/domains/crossreview` で読んだ | 未レビューの修正の判定 `unreviewed_fix` を新設し、印だけを見ていた `_fixed_critical` を、`unreviewed_fix` に critical の印の条件を加えた `fixed_critical` に置き換えて使う（critical を直したかの判定を二重に書かず、見送りだけのラウンドを除く）。`first_extend` は使わない。止まった延長ラウンドの理由（`stopped_extended`）からも `critical` を返し、レビュー待ちの修正が無い記録まで止めてしまうからである。`next_slot` の `ValueError` は条件に `verdict == changes_required` を含むが、止める判定は最後のラウンドの判定を問わない（critical を直した後にテストが `not_run` で止まった記録も止めるため）。そのため `next_slot` の条件とは共有せず、判定待ちの再開でないこと・`fixed_critical`・予備延長枠の残りで決める |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reserve_short` | critical を直した最後の延長ラウンドの後で延長を使い切ると真。critical を直した後にテストが `not_run` で止まった記録でも真 | 延長がちょうど 1 つ残るとき偽。区分が空のとき偽 | 最後のラウンドが critical を直していなければ偽。修正担当が全件を見送り `fix.commit` が `head` と同じで、テストが `not_run`・延長の残りが 0 の記録も偽。前の修正を読むために始まった延長ラウンド（`stopped_extended` が `critical`）で、自分では直さずテストだけが `not_run` で止まった記録は、延長を使い切っていても偽 |
+| `reserve_short` | critical を直した最後の延長ラウンドの後で延長を使い切ると真。critical を直した後にテストが `not_run` で止まった記録でも、`test_failed` で終わった記録の掛け直しでも真。critical の印を持ち、指摘を見送ってテストの修正だけを送った記録でも真 | 延長がちょうど 1 つ残るとき偽。区分が空のとき偽 | 最後のラウンドが critical の印を持たなければ偽（major の修正だけを送った記録も偽）。判定待ちのラウンドの再開では偽。修正担当が全件を見送り `fix.commit` が `head` と同じで、テストが `not_run`・延長の残りが 0 の記録も偽。前の修正を読むために始まった延長ラウンド（`stopped_extended` が `critical`）で、自分では直さずテストだけが `not_run` で止まった記録は、延長を使い切っていても偽 |
 | `no_reserve_detail` | 既定の区分で加算 2・使用 3 → 2、名前付きで使用 3 → 4。文が元の clone の `.ndf/review.json` と、工程からの続け方（`routes.retry` と、同じステートマシン ID を指定した `ndf progress next <machine_id>`）と、単独の起動での同じ区分の再実行を挙げる。`ignored` が真ならリンクを実体にする操作が入る | 要る値が 1 より小さくなるとき 1。加算が使用より大きいときも 1 | `ignored` が偽ならリンクの案内を載せない |
 | `_plan` | `cfg.extension_rounds` が予備延長枠の基本の大きさになる | 変更要求の加算が足される | `_plan` が契約の既定を直接読む形に戻ると、設定の値が効かず、このテストが落ちる |
 | `_rounds_from` | 既定の区分と名前付きの区分の両方で `incomplete`・`no_extension_round` で止まり、`rounds` が変わらない。critical を直した後にテストが `not_run` で止まった記録でも、`resume_tests`（差し替えた偽物）が呼ばれない。下げた `extension_rounds` を元の値に戻して計画すると、同じ区分の延長ラウンドが選ばれる。前の修正を読む延長ラウンドで修正が無くテストだけが `not_run` で止まった記録は、延長を使い切っていても止まらず、`resume_tests` が呼ばれる。critical を見送っただけで `fix.commit` が `head` と同じ記録も、延長を使い切っていても止まらず、`resume_tests` が呼ばれ、`precondition` にならない | 延長がちょうど 1 つ残る設定では止まらない | `precondition` で止まる・レビュー待ちの修正があるのにテストを先に再開する・修正の無い記録でテストを再開せずに止まる・状態を書き換えると落ちる |
