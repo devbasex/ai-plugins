@@ -41,6 +41,18 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
+**`prs` の入力が無い写しは、既存の workflow に入力 `prs` を追加し、`prs` を受けるバージョンの NDF を呼ぶように書き換える。**
+組み立てを起動するときに `prs` にスプリントの PR を指定すると、workflow がその値を `ndf release-steps assemble --prs` に渡す。
+`prs` が無い写しでは、本番ブランチへまだ入っていないスプリントの PR をマージしてリリースを組み立てられない。
+書き換えは次のとおり行う。
+
+1. 写しの `workflow_dispatch` に入力 `prs` を、ジョブの `with` に `prs` を足す（今のテンプレートと同じ定義）
+2. `uses:` の `@` の後と `with.ndf_ref` の両方を、再利用可能なワークフローが `prs` を受けるバージョンの NDF の同じタグに書き換える。
+   古いタグのまま `with.prs` を足すと、呼び出し先に無い入力を渡すことになる。GitHub Actions はその workflow を無効と判定し、
+   組み立て・マージ・公開のどれも動かなくなる
+3. ファイル全体をテンプレートで置き換える場合は、写しに書いてあった本番ブランチの名前（`on.push.branches`）と秘密の名前を
+   引き継ぐ（「テンプレートの置き方」の表）
+
 ## テンプレートの置き方
 
 テンプレートは、NDF のリポジトリにある再利用可能なワークフロー（`.github/workflows/ndf-release-reusable.yml`）を `uses:` で
@@ -60,9 +72,22 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | `step` | すべて | `assemble`・`merge`・`publish` |
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
+| `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へマージするスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空ならマージせずに組む。使える構成は表の後の段落にある |
 | `pr` | `merge` | マージするリリースの PR の番号 |
 | `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
 | `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
+
+**`prs` を使えるのは、本番ブランチの先頭を起点に版上げの PR を作る構成（組み立ての範囲の種類 `trunk`）だけである。**
+ほかの構成では、`prs` に PR が 1 つでもあると、マージ済みの PR だけでも組み立てが止まる。構成ごとに、`prs` の代わりに
+することは次の表のとおりである。
+
+| 構成 | `prs` の扱いと、組み立ての指定 |
+| --- | --- |
+| 承認の対象が本番の PR（`approval.target: production_pr`） | スプリントの PR そのものを本番へ入れる承認に回す。版上げの PR を作らないので `assemble` は実行しない |
+| ベースブランチから組む（`release_strategy: merge_base_branch`） | 対象のスプリントの PR をベースブランチへマージしてから、`prs` を空欄にして組む |
+| スプリントブランチを集めて組む（`release_strategy: release_branch`） | `prs` を空欄にし、`units` に対象のスプリントブランチを指定して組む |
+| 上のどれでもなく（範囲の種類 `trunk`）、マージコミットを作る設定（`branch_strategy.merge.commit: merge`） | 未マージのスプリントの PR を `prs` に指定できる |
+| 上のどれでもなく（範囲の種類 `trunk`）、squash か rebase の設定 | 未マージの PR を指定しない。リリースの PR をマージしても各スプリントの PR の HEAD が本番ブランチの履歴に残らず、元の PR がマージ済みにならない（[GitHub の間接マージ](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges)）。各スプリントの PR を先にマージしてから組む |
 
 ## 要る権限
 
