@@ -89,6 +89,11 @@ def stopped(
     return result(tool, STOPPED, summary if summary is not None else detail, cause=c, **extra)
 
 
+def deps_missing(tool: str, detail: str, **extra: Any) -> dict[str, Any]:
+    """依存の欠け（コマンド・仮想環境が無い）で止まった結果。停止理由 `deps_missing` は人へ戻す。"""
+    return stopped(tool, "deps_missing", detail, **extra)
+
+
 def command(*args: str, ask: tuple[str, ...] = ()) -> dict[str, Any]:
     """`next`・`routes` の値（そのまま打てるコマンド）を組む。`args` はエントリポイントの名前の後ろの引数、`ask` は打つ側が埋めるキー。"""
     out: dict[str, Any] = {"argv": [ENTRY, *args]}

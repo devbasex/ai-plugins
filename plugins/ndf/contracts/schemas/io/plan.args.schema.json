@@ -66,6 +66,10 @@
         },
         "--fresh": {
           "type": "boolean"
+        },
+        "--after": {
+          "type": "string",
+          "description": "止まった回の識別子。停止結果の next が持つ。前の回がこの回なら新しい回を始め、既に新しい回へ進んでいればその回を続ける"
         }
       },
       "required": [

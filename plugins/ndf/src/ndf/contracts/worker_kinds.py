@@ -95,6 +95,9 @@ def kind_gaps(
 VALUES_FILE = "values.json"
 # values.json のキー → 値の型（形が違えば読まなかったものとして扱う）
 VALUES_SHAPE = {"plan": str, "values": dict, "inputs": dict, "local_tests": bool, "at": str}
+# 前のバージョンが書いた値に無くてよいキー → 無いときの値（`VALUES_SHAPE`・`PLAN_SHAPE` に入れない。#5007 の決定 5）。
+# 静的解析のステップを持たない前のバージョンのプランを、止まった所から続けるため、`lint` が無ければ偽として読む
+OPTIONAL_FLAGS: Mapping[str, bool] = MappingProxyType({"lint": False})
 
 
 class Recorded(NamedTuple):
@@ -189,10 +192,10 @@ def write_values(
     plan: str,
     values: Mapping[str, Any],
     inputs: Mapping[str, Any],
-    local_tests: bool,
+    shape: tuple[bool, bool],
     released: Optional[Recorded] = None,
 ) -> None:
-    """プランの名前・差し込みの値・工程の入力・手元のテストを含めるか・書いた時刻を `<保存先>/values.json` へ書く。
+    """プランの名前・差し込みの値・工程の入力・`shape`（手元のテストを含めるか, 静的解析のステップを含めるか）・書いた時刻を `<保存先>/values.json` へ書く。
 
     保存先はあった要素までを祖先のリンクを解きながら確かめ（`worker_paths.resolve_existing`。macOS の `/tmp`・`/var` も通る）、
     無い残りの要素はリンクをたどらずに作って 1 回だけ開く（`worker_paths.open_workdir(create=True)`。解いた時点の観測と開いた
@@ -204,8 +207,9 @@ def write_values(
     書けなければ `OSError`・`worker_paths.EntryError` をそのまま上げる（呼び手の `plan_failure` が precondition にする）。
     `released` が None でなければ記録済みの値（`RELEASED_KEYS`）も同じ書き込みで書く（#4513）。
     """
+    local_tests, lint = shape
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    held = {"plan": plan, "values": dict(values), "inputs": dict(inputs), "local_tests": local_tests, "at": at}
+    held = {**plan_values(plan, values, local_tests, lint), "inputs": dict(inputs), "at": at}
     held.update(_released_fields(released))
     with worker_paths.open_or_create(state_dir) as wd:
         worker_paths.write_file(wd, VALUES_FILE, json.dumps(held, ensure_ascii=False), private=True)
@@ -241,15 +245,17 @@ def values_in(wd: worker_paths.WorkDir) -> Optional[dict[str, Any]]:
 
 
 def _has_shape(held: Any, shape: Mapping[str, type]) -> bool:
-    """辞書で、`shape` のキーをどれもその型で持つか（ほかのキーは見ない）。"""
-    return isinstance(held, dict) and all(isinstance(held.get(k), t) for k, t in shape.items())
+    """辞書で、`shape` のキーをどれもその型で持ち、`OPTIONAL_FLAGS` のキーがあれば真偽値か（ほかのキーは見ない）。"""
+    if not isinstance(held, dict) or not all(isinstance(held.get(k), t) for k, t in shape.items()):
+        return False
+    return all(isinstance(held[k], bool) for k in OPTIONAL_FLAGS if k in held)
 
 
 def values_of(held: Any) -> Optional[dict[str, Any]]:
     """`values.json` の中身を読んだ値。辞書でない・キーか型が `VALUES_SHAPE` と違えば None。工程の入力の旧い名前は今の名前へ移す。"""
     if not _has_shape(held, VALUES_SHAPE):
         return None
-    return {**held, "inputs": internal.stage_values(held["inputs"])}
+    return {**OPTIONAL_FLAGS, **held, "inputs": internal.stage_values(held["inputs"])}
 
 
 # 単発のプラン（`ndf route render・run`）が既定の worker の入力を持つ、プランの最上位のキー（PR 4319 の指摘 r2-2・r2-3）
@@ -258,9 +264,9 @@ PLAN_KEY = "work_values"
 PLAN_SHAPE = {k: t for k, t in VALUES_SHAPE.items() if k != "at"}
 
 
-def plan_values(plan: str, values: Mapping[str, Any], local_tests: bool) -> dict[str, Any]:
+def plan_values(plan: str, values: Mapping[str, Any], local_tests: bool, lint: bool) -> dict[str, Any]:
     """単発のプランに `PLAN_KEY` で持たせる入力（単発のプランは工程の入力を持たないので `inputs` は空）。"""
-    return {"plan": plan, "values": dict(values), "inputs": {}, "local_tests": local_tests}
+    return {"plan": plan, "values": dict(values), "inputs": {}, "local_tests": local_tests, "lint": lint}
 
 
 def plan_values_error(raw: Mapping[str, Any]) -> Optional[str]:
@@ -269,7 +275,7 @@ def plan_values_error(raw: Mapping[str, Any]) -> Optional[str]:
         return None
     if _has_shape(raw[PLAN_KEY], PLAN_SHAPE):
         return None
-    return f"{PLAN_KEY} は {', '.join(PLAN_SHAPE)} を持つ辞書にする"
+    return f"{PLAN_KEY} は {', '.join(PLAN_SHAPE)} を持つ辞書にする（{', '.join(OPTIONAL_FLAGS)} は、あれば真偽値）"
 
 
 def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
@@ -282,5 +288,5 @@ def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
     if PLAN_KEY not in raw:
         return False
     held = raw[PLAN_KEY]
-    write_values(state_dir, held["plan"], held["values"], held["inputs"], held["local_tests"])
+    write_values(state_dir, held["plan"], held["values"], held["inputs"], (held["local_tests"], bool({**OPTIONAL_FLAGS, **held}["lint"])))
     return True

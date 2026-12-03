@@ -202,10 +202,10 @@ def _impl_steps(**given) -> dict[str, dict]:
 def test_impl_reviews_the_unit_pr_between_pr_and_ci_and_checks_the_reviewed_head_after_ci():
     ids = [s["id"] for s in plan_of("implement")["steps"]]
     at = ids.index("pr")
-    assert ids[at - 2 : at] == ["base-merge", "push"]
-    assert ids[at : at + 10] == [
-        "pr", "conflict-check", "ci-before-review", "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed",
-        "resolved",
+    assert ids[at - 3 : at] == ["base-merge", "lint", "push"]
+    assert ids[at : at + 11] == [
+        "pr", "conflict-check", "ci-before-review", "base-fetch", "review", "lint-reviewed", "push-reviewed", "review-head", "ci",
+        "head-reviewed", "resolved",
     ]  # fmt: skip
     steps = _impl_steps()
     assert steps["base-fetch"]["run"] == ["git", "fetch", "<remote>", "<base>"]
@@ -215,7 +215,7 @@ def test_impl_reviews_the_unit_pr_between_pr_and_ci_and_checks_the_reviewed_head
     assert steps["ci"]["next"] == "head-reviewed"
     assert steps["head-reviewed"]["on_cause"] == {"unreviewed": "review"}
     assert (steps["resolved"]["exit_cause"], steps["resolved"]["next"]) == ({"1": "incomplete"}, "end")
-    assert steps["mark-unresolved"]["next"] == "push-reviewed"
+    assert steps["mark-unresolved"]["next"] == "lint-reviewed"
     # 差分のレビューのステップは持たず、掛け直し（延長ラウンド）は同じ review のステップで打つ（#4850 の決定 11）
     assert not {"review-delta", "mark-delta-unresolved"} & set(steps)
 

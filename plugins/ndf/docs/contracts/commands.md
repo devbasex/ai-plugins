@@ -289,7 +289,7 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf plan check` | `plans`（array of string・必須・位置） |
-| `ndf plan next` | `plan`（string・必須・位置）<br>`--from`（string・任意）<br>`--state-dir`（string・任意）<br>`--answer`（string・任意）<br>`--by`（string・任意）: 回答した者（human・conductor・organizer か service:<主体>）。--answer と組で渡す<br>`--waiting`（string・任意）: 回答する待ち（<ステップ>:<待ちの番号>）。返された routes が持つ。今の待ちと違えば記録しない<br>`--presented`（string・任意）: 回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない<br>`--set`（array of string・任意）<br>`--fresh`（boolean・任意） |
+| `ndf plan next` | `plan`（string・必須・位置）<br>`--from`（string・任意）<br>`--state-dir`（string・任意）<br>`--answer`（string・任意）<br>`--by`（string・任意）: 回答した者（human・conductor・organizer か service:<主体>）。--answer と組で渡す<br>`--waiting`（string・任意）: 回答する待ち（<ステップ>:<待ちの番号>）。返された routes が持つ。今の待ちと違えば記録しない<br>`--presented`（string・任意）: 回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない<br>`--set`（array of string・任意）<br>`--fresh`（boolean・任意）<br>`--after`（string・任意）: 止まった回の識別子。停止結果の next が持つ。前の回がこの回なら新しい回を始め、既に新しい回へ進んでいればその回を続ける |
 | `ndf plan pending` | 引数を受けない |
 | `ndf plan queue` | `plans`（array of string・必須・位置）<br>`--then`（array of array of string・任意）<br>`--from`（array of string・任意）<br>`--resume`（boolean・任意）<br>`--fresh`（boolean・任意）<br>`--max`（integer・任意）: 同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）<br>`--queue-dir`（string・任意） |
 | `ndf plan units check` | `--issue`（array of integer・任意）: 課題の番号。省くときは、単位のファイルを位置引数で指定するか、工程の入力 NDF_STAGE_INPUT を渡す<br>`--omitted`（array of integer・任意）: 実装計画を省いた課題の番号<br>`--mode`（string・任意）: 工程のモード。legacy-refactor なら受け入れ条件を課題の本文から数え、ほかは要求仕様書から数える。省けば NDF_STAGE_INPUT の mode<br>`files`（array of string・任意・位置）: 単位のファイルを直に指す（--issue・--omitted と併せて渡さない）<br>`--docs`（boolean・任意）: 実装計画のタスクの集合と 2 つの表も突き合わせる（--design-gate では指定しなくても突き合わせる）<br>`--design-gate`（boolean・任意）: 承認ゲートの前の確かめ。NDF_STAGE_INPUT の issues に、スプリントの全課題の番号を 1 件以上の整数の配列で渡す。ほかに、絶対パスの worktree と、スプリントブランチ名の branch を渡す。設計 PR のレビュー結果から outputs.reviewed を取り出し、reviewed に渡す。既定の起動を使う場合は、ndf cross-review run に --follow-base を付けて実行する。workflow.launch.review で起動を差し替えている場合は、その起動に --follow-base を渡して得た結果を使う。実装計画を省いた課題があれば、その番号を整数の配列（例 [3702]）として plan_omitted に渡す。位置引数、--issue、--omitted は指定しない。作業場所の HEAD が reviewed.head と一致し、そのコミットの検査を通ると outputs.design_units を返す |
@@ -470,13 +470,14 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
+| `ndf route lint` | `--result`（string・必須）<br>`--log-dir`（string・必須）<br>`--causes-log`（string・必須） |
 | `ndf route render` | `purpose`（string・必須・位置）<br>`--out`（string・必須）<br>`--set`（array of string・任意）<br>`--add`（array of string・任意） |
 | `ndf route repeat` | `--result`（string・必須）<br>`--log`（string・必須） |
 | `ndf route run` | `purpose`（string・必須・位置）<br>`--out`（string・必須）<br>`--set`（array of string・任意）<br>`--add`（array of string・任意） |
 | `ndf route templates` | 引数を受けない |
-| `ndf route test` | `--result`（string・任意）<br>`--failed-from`（string・任意）<br>`command`（string・任意・位置） |
+| `ndf route test` | `--result`（string・任意）<br>`--failed-from`（string・任意）<br>`--causes-log`（string・任意）: テストのコマンドを渡すときに、ndf route repeat が書いた同じ原因の記録を渡す。テストが通ると記録を消す。--failed-from とは組まない<br>`command`（string・任意・位置） |
 
-結果の `metrics`: `exit_code`（integer）・`failed_runs`（integer）・`failed_tests`（array of string）・`runs`（integer）・`same_cause`（integer）・`streak`（integer）・`templates`（integer）。`items` の要素: `command`（string）・`exit_code`（integer）・`kind`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`purpose`（string）・`suite`（string）
+結果の `metrics`: `advisory_failed_suites`（array of string）・`exit_code`（integer）・`failed_runs`（integer）・`failed_suites`（array of string）・`failed_tests`（array of string）・`lint`（boolean）・`reused`（boolean）・`runs`（integer）・`same_cause`（integer）・`seconds`（number）・`skipped_suites`（array of string）・`streak`（integer）・`templates`（integer）・`timed_out_suites`（array of string）・`unretried_suites`（array of string）・`unrun_suites`（array of string）。`items` の要素: `advisory`（boolean）・`capped`（boolean）・`command`（string）・`exit_code`（integer）・`first_seconds`（number）・`kind`（string）・`limit`（number）・`log`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`position`（integer）・`purpose`（string）・`reason`（string）・`retired_from`（string）・`retired_to`（string）・`retried`（boolean）・`seconds`（number）・`skipped`（boolean）・`skipped_by`（string）・`suite`（string）・`timed_out`（boolean）
 
 ## `ndf samples`
 

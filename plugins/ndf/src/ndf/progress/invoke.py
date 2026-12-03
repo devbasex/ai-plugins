@@ -52,7 +52,7 @@ from ndf.contracts.worker_kinds import (
     write_values,
 )
 from ndf.core import durable, places, production_merge, route
-from ndf.core.route import launch_scripts
+from ndf.core.route import launch_scripts, lint_steps
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
@@ -79,7 +79,7 @@ from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受�
     TemplateValuesMissing,  # noqa: F401
 )
 from ndf.progress.plan_runs import StageResult, StageRun, bad_report, finished, value_errors  # noqa: F401  呼び手は invoke の名前で受ける
-from ndf.testing import scoped, weight
+from ndf.testing import weight
 
 # 作業種別と、工程の定義の call → 作業種別（plan はサブコマンド `ndf plan` の名前）
 PLAN = plan_cli.TOOL
@@ -301,12 +301,6 @@ def _branch_of(run: StageRun) -> Optional[str]:
     return branch if branch else None  # noqa: NDF501 外部コマンド: git が空のブランチ名を返せば足りない値として扱う
 
 
-def ci_only(project: Mapping[str, Any]) -> bool:
-    """設定（`_project` が読んだもの）がテストを CI に寄せる（`test.ci.only` が真）か（#3473）。"""
-    test = definition.dig(project, "test")
-    return scoped.ci_only(test if isinstance(test, Mapping) else {})
-
-
 def template_values(
     t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool
 ) -> dict[str, route.Value]:
@@ -329,6 +323,8 @@ def template_values(
     組むとき（`local_tests` が偽。テストを CI に寄せる設定 `ci_only` がある）は、そこだけが使う差し込み
     （`test_command` など）は求めない。`project` は呼び手が 1 度だけ読んだ設定（`_project`）で、CI に寄せるかの判定と
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
+    静的解析のステップの有無は差し込みの名前を変えない（静的解析のステップは、ほかのステップも使う `worker`・`test_command`
+    だけを使う）ので、ここでは判定しない（判定は `prepare_plan` の 1 回だけ。PR 5191 の指摘 r1-9）。
     """
     _require_approval_record(t, run)
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
@@ -528,7 +524,7 @@ def _missing(names: Sequence[str], values: Mapping[str, route.Value], sources: M
 
 
 class PreparedPlan(NamedTuple):
-    """組んだ差し込みと描画の条件（手元のテストのステップを含めるか）。
+    """組んだ差し込みと描画の条件（手元のテストと静的解析のステップを含めるか）。
 
     `released` は組んだか読んだ `values.json` が今持つ記録済みの値。`uses_released` は `prepare_plan` が初回に判定した
     「記録済みの値を使うプランか」で、`_prepared` が使い回す回は None（判定していない。#4513）。
@@ -537,6 +533,7 @@ class PreparedPlan(NamedTuple):
     template: route.Template
     values: dict[str, route.Value]
     local_tests: bool
+    lint: bool
     released: Optional[Recorded] = None
     uses_released: Optional[bool] = None
 
@@ -563,11 +560,14 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     if t is None:
         raise model.Refused(f"プランのテンプレート {run.name} が無い")
     work_dir.mkdir(parents=True, exist_ok=True)
-    project = _project(work_location(run, cwd))
-    local_tests = not ci_only(project)
+    location = work_location(run, cwd)
+    project = _project(location)
+    # 手元のテストと静的解析のステップを含めるかは単発のプランと同じ関数で決める（PR 5191 の指摘 r1-2）。静的解析は `ndf route lint` を
+    # 打つ作業場所から設定を探し、根の設定は読んだ `project` を使う（PR 5191 の指摘 r2-7）
+    local_tests, lint = lint_steps.plan_switches(t.plan, project, location, root=project)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
-    kinds = route.kinds_of(t, local_tests)
+    kinds = route.kinds_of(t, local_tests, lint=lint)
     for kind in kinds:
         gaps.update(kind_gaps(kind, values, run.inputs, sources=FILL_SOURCES, covers=route.LAUNCH_SOURCES))
     if gaps:
@@ -575,8 +575,8 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     # 記録済みの値を使うプランだけ、リリース承認ゲートの回答を探して同じ書き込みで残す（#4513。使わないプランは履歴をたどらない）
     uses = uses_released(kinds)
     released = run.released() if uses else None
-    write_values(work_dir, run.name, values, run.inputs, local_tests, released)
-    return PreparedPlan(t, values, local_tests, released, uses)
+    write_values(work_dir, run.name, values, run.inputs, (local_tests, lint), released)
+    return PreparedPlan(t, values, local_tests, lint, released, uses)
 
 
 def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
@@ -586,7 +586,7 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
     """
     t, held = _template_of(run), places.relocated(read_values(work_dir), places.read_pair(cwd))
     if t is not None and held is not None and held["plan"] == run.name:
-        return PreparedPlan(t, held["values"], held["local_tests"], released_of(held))
+        return PreparedPlan(t, held["values"], held["local_tests"], held["lint"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
     assert prepared is not None  # 単位に分けない呼び出し（`invoke` が `plain` にしたもの）だけがここへ来る
     return prepared
@@ -605,19 +605,23 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     たどって別のファイルを上書きしない）。`ndf plan next` はこのパスを開き直すので、返す前に、名前と保存先から根までのどの
     項目もほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`。書いたプランと別のプランを流さない）。
     """
+    return _written_plan(run, work_dir, cwd)[0]
+
+
+def _written_plan(run: StageRun, work_dir: Path, cwd: Path) -> tuple[Path, dict[str, Any]]:
+    """`plan_path` と同じく書いたプランのパスと、書いた中身（呼び手がファイルを読み直さずに使う。PR 5191 の指摘 r1-8）。"""
     ready = _prepared(run, work_dir, cwd)
-    if ready.uses_released is not None:  # 工程の初回: prepare_plan の判定と書き込みをそのまま使う
-        plan = route.render(ready.template, ready.values, local_tests=ready.local_tests)
-    else:  # 保存済みの values.json からの再開: 今のテンプレートで判定し、記録済みの値が変わったときだけ書き直す
-        plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests)
-        if uses_released(kinds) and (now := run.released()) != ready.released:
-            write_released(work_dir, now)
+    plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
+    # 工程の初回は prepare_plan の判定と書き込みをそのまま使う。保存済みの values.json からの再開だけ、今のテンプレートで
+    # 判定し、記録済みの値が変わったときだけ書き直す
+    if ready.uses_released is None and uses_released(kinds) and (now := run.released()) != ready.released:
+        write_released(work_dir, now)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
         plan_runs.write_findings(ready.template.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
-        return wd.path / name
+        return wd.path / name, plan
 
 
 def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
@@ -699,9 +703,9 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
         start = plan_start(work_dir, pair)
         start = start if start is not None else run.start
     attempt = plan_attempt(run, work_dir, pair)
-    argv = ndf_command(
-        PLAN, "next", str(plan_path(run, work_dir, cwd)), *(["--from", start] if start else []), "--state-dir", str(work_dir)
-    )
+    path, plan = _written_plan(run, work_dir, cwd)
+    start = lint_steps.restart_step(plan, start) if start else start
+    argv = ndf_command(PLAN, "next", str(path), *(["--from", start] if start else []), "--state-dir", str(work_dir))
     for key, value in run.inputs.items():
         if key != "worktree":
             argv += ["--set", f"{key}={_set_value(value)}"]
