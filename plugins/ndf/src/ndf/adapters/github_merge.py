@@ -123,11 +123,17 @@ def versions_body(commits: Sequence[str], path: str) -> str:
     return " ".join(f"{version_alias(i)}: {version_selection(sha, path)}" for i, sha in enumerate(commits))
 
 
+def _config_target(repo: dict) -> Optional[dict]:
+    """`CONFIG_AT_TIP` の応答（別名 `config`）の `target`。`config` か `target` が辞書でなければ None。"""
+    config = repo.get("config")
+    target = config.get("target") if isinstance(config, dict) else None
+    return target if isinstance(target, dict) else None
+
+
 def _config_complete(repo: dict) -> bool:
     """部分応答 `repo` に、マージ先の HEAD と今の設定がそろっているか。設定のファイルが無い応答（`file` が null）はそろっているとし、
     項目そのものが欠けた応答（`file` のキーが無い・blob の oid か本文のキーが無い）はそろっていないとする。"""
-    config = repo.get("config")
-    target = config.get("target") if isinstance(config, dict) else None
+    target = _config_target(repo)
     if not isinstance(target, dict) or not isinstance(target.get("oid"), str) or "file" not in target:
         return False
     entry = target["file"]
@@ -471,9 +477,7 @@ def file_at(repo: dict) -> FileAt:
     """`CONFIG_AT_TIP` の応答（別名 `config`）を `FileAt` にする。HEAD と本文は同じ `target` の下から読む。
 
     ブランチが無ければ HEAD も本文も None。ファイルが無い・Blob でないなら本文と oid が None。"""
-    node = repo.get("config")
-    target = node.get("target") if isinstance(node, dict) else None
-    target = target if isinstance(target, dict) else {}
+    target = _config_target(repo) or {}
     oid = target.get("oid")
     entry = target.get("file")
     blob = entry.get("object") if isinstance(entry, dict) else None
