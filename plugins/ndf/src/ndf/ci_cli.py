@@ -421,10 +421,10 @@ def _pr_target(hub: GitHub, pull: Pull) -> merge_approval.MergeTarget:
     return merge_approval.MergeTarget(hub.repo, pull.number, pull.base_ref, pull.head_sha)
 
 
-def _judge_pr(hub: GitHub, pull: Pull) -> tuple[Verdict, Optional[str]]:
-    """PR のベースリポジトリのマージ先から設定を読み（作業場所・リモートを読まない。#4409 の決定 3）、判定と設定の blob の oid を返す。"""
+def _judge_pr(hub: GitHub, pull: Pull) -> Verdict:
+    """PR のベースリポジトリのマージ先から設定を読み（作業場所・リモートを読まない。#4409 の決定 3）、判定を返す。"""
     found = hub.branch_file(pull.base_ref, PROJECT_FILE)
-    return merge_rejudge.verdict_of(hub, pull.base_ref, found.text, found.repo), found.oid
+    return merge_rejudge.verdict_of(hub, pull.base_ref, found.text, found.repo)
 
 
 # 承認の対象のファイルの隣の承認資料のパス（テストと `ndf ci answer` の読み手が使う）
@@ -880,7 +880,7 @@ def _ask_approval(args: argparse.Namespace) -> dict:
     pull = _open_pull(hub, args.branch)
     if pull is None:
         return _no_open_pull(args.branch)
-    verdict, _ = _judge_pr(hub, pull)
+    verdict = _judge_pr(hub, pull)
     target = _pr_target(hub, pull)
     return _asking(target, verdict, args.presented_out, f"#{pull.number} のマージの承認の回答を待つ")
 
@@ -920,7 +920,7 @@ def _unchanged_target(args: argparse.Namespace, hub: GitHub, shown: dict) -> tup
         detail = f"#{pull.number} の承認の対象が質問の後に変わった（今は {now.base} 宛て、HEAD {now.head[:12]}）"
         return None, _refused_answer(detail, pull.number)
     # 本番へ反映されるかも提示から変わっていないかを照らす（工程の承認ゲートと同じ。設定の読み取りは利用者も同じ要求で読む）
-    verdict, _ = _judge_pr(hub, pull)
+    verdict = _judge_pr(hub, pull)
     production = production_merge.reaches_production(verdict)
     if shown.get("production") is not production:
         reach = "反映される" if production else "反映されない"
