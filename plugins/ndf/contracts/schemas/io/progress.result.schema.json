@@ -155,6 +155,7 @@
             "checks",
             "choices",
             "ask_source",
+            "sign_off",
             "pr"
           ],
           "properties": {
@@ -289,6 +290,10 @@
             "ask_source": {
               "type": "string",
               "description": "質問に付ける問い合わせの区分（metadata.source。空なら問わない）"
+            },
+            "sign_off": {
+              "type": "boolean",
+              "description": "未解決の指摘・決まっていない変更要求・未完了の検査が 0 件で、設定を変えずに AI が責了にできるか。真なら、質問より先に CI と読まれていない差分を確かめ、問題が無ければ問わずに責了として工程を終える"
             },
             "pending": {
               "$ref": "../../schemas/result.schema.json#/$defs/command",

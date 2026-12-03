@@ -112,6 +112,10 @@ SETTINGS = "元の clone のレビューの設定（review.json）"
 
 NOT_LEFT = "追加のレビューに使える延長ラウンドが残っていません"
 UNREVIEWED = "最後の修正を、レビューする AI がまだ読んでいません"
+SIGN_OFF = (
+    "PR に残る未解決の指摘も未完了の検査も無いので、CI が通っていれば、読まれていない差分を AI が読み、問題が無ければ設定を変えずに"
+    "責了としてレビューを終えられます"
+)
 CRITICAL_LIKE = "critical の指摘・重要度が無いか尺度に無い指摘・まだ直すか見送るかが決まっていない変更要求"
 
 
@@ -221,12 +225,21 @@ def _choices(s: Stop, required: int, recommended: int) -> list[dict[str, Any]]:
     return out
 
 
+def can_sign_off(findings: Mapping[str, Any], checks: Sequence[Mapping[str, str]]) -> bool:
+    """設定を変えずに AI が責了にできる停止か。PR に残る未解決の指摘（重要度を問わない）も、決まっていない変更要求も、未完了の検査も
+    無いときだけ真。CI と読まれていない差分は、結果を受けた AI が確かめる（cross-review の「延長ラウンド」の責了の手順）。"""
+    return not findings["by_severity"] and not findings["unhandled"] and not checks
+
+
 def recovery_of(s: Stop) -> dict[str, Any]:
     """`recovery_target` が真の停止の `metrics.recovery`。A を載せられないときは `choices` と `ask_source` を空にする（問わない）。
 
+    質問を組む前に、AI が責了にできるか（`sign_off`）を判定して載せる。真なら、結果を受けた AI は質問より先に CI と読まれていない
+    差分を確かめ、問題が無ければ問わずに工程を終える。`choices` は、確かめた結果で責了にできなかったときの質問に使う。
     テンプレートのステップの並びはテンプレートの展開から取る。"""
     required = review_gaps.required_of(s.gaps)
     findings, checks = count_findings(s.gaps)
+    sign_off = can_sign_off(findings, checks)
     steps = [str(x.get("id")) for x in route.expanded(route.templates()[s.template])["steps"] if x.get("id")]
     review = passes_review(s.restart, steps)
     out: dict[str, Any] = {
@@ -239,11 +252,13 @@ def recovery_of(s: Stop) -> dict[str, Any]:
         "checks": checks,
         "choices": [],
         "ask_source": "",
+        "sign_off": sign_off,
     }
     if required is None:
-        return {**out, "explanation": NOT_LEFT}
+        return {**out, "explanation": "。".join([NOT_LEFT, *([SIGN_OFF] if sign_off else [])])}
     recommended = required + 1 if findings["unhandled"] else required
-    out = {**out, "explanation": _explanation(s.gaps, required), "required": required, "recommended": recommended}
+    explanation = "。".join([_explanation(s.gaps, required), *([SIGN_OFF] if sign_off else [])])
+    out = {**out, "explanation": explanation, "required": required, "recommended": recommended}
     if review and s.settings_writable and s.launch_by_default:
         out["choices"] = _choices(s, required, recommended)
         out["ask_source"] = review_gaps.REDLINE_C7

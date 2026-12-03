@@ -351,6 +351,7 @@ worker と supervisor は人へ問えないので、この手順を持たない�
 | `choices` | 下の表の選択肢のうち、条件を満たすもの。各選択肢は、表示の文と、回答を受けて打つ `ndf progress recover` のコマンドを持つ |
 | `ask_source` | 質問に付ける問い合わせの区分（`metadata.source` の値）。A を載せるときは `ndf-ask:redline:C7`（`.ndf/` を書き換えるため。`development-workflow` の `references/asking.md`）。A を載せないときは空で、conductor は問わない |
 | `pending` | この停止への回答が記録済みで、操作が終わっていないとき、続きを打つ `recover` のコマンド。下の「記録と再開」 |
+| `sign_off` | 設定を変えずに AI が責了にできるか。`findings` の未解決の指摘（重要度を問わない）と決まっていない変更要求、`checks` の未完了の検査がすべて 0 件のときだけ真で、`choices` を組む前に判定する。真なら `explanation` に、CI が通っていれば AI が読まれていない差分を読んで責了にできることを足す。conductor は質問より先に、`cross-review` の「延長ラウンド」の手順（CI が通っているか、読まれていない差分に大きな問題が無いか）を確かめ、責了にできれば利用者に問わずに `routes.finish` で工程を終える。責了にできなければ、`choices` で問う。未解決 0 件の上限停止を人へ戻さない規則（`cross-review` の「延長ラウンド」）と、この停止の続け方を一致させるためである |
 
 **再開点の決め方**: `_failed_report` は、`next` と `wait` が使う保存先の根（`Store.root`）から、工程のプランの保存先を求める。そこで前の回の記録を `plan_runs.previous` で読む。
 
@@ -449,7 +450,7 @@ C の表示の文の区分の扱いは、既定の起動についてだけ書け
 
 利用者が回答しない間は、工程は止まったまま待つ。conductor は自分で選択肢を選ばない。
 
-conductor が停止を受ける入口は 2 つある。`ndf progress wait` の失敗を扱う手順（`development-workflow` の `references/approval-answer.md`）と、`ndf progress next` の失敗を扱う手順（`progress-tracking` の SKILL.md）である。どちらも、結果に `metrics.recovery` があれば、`routes` を自分で選んで打たずに、この手順へ進むようにする。`pending` があれば質問を出さずにそのコマンドを打ち、`ask_source` が空なら問わずに報告して待つ。
+conductor が停止を受ける入口は 2 つある。`ndf progress wait` の失敗を扱う手順（`development-workflow` の `references/approval-answer.md`）と、`ndf progress next` の失敗を扱う手順（`progress-tracking` の SKILL.md）である。どちらも、結果に `metrics.recovery` があれば、`routes` を自分で選んで打たずに、この手順へ進むようにする。`pending` があれば質問を出さずにそのコマンドを打ち、`sign_off` が真なら質問より先に責了にできるかを確かめ（責了にできれば `routes.finish` で工程を終える）、`ask_source` が空なら問わずに報告して待つ。
 
 `ndf progress next`・`wait` を `--cwd` 付きで打ったときは、結果の後続のコマンドに `--cwd` を足す処理（`result.carry_cwd`）を、`metrics.recovery` の `choices` と `pending` のコマンドにも当てる。これまでは、直下の `routes` と `next` にだけ足していた。このままでは、別のチェックアウトを操作する利用者が `recover` を打つと、手元のディレクトリで状態を探して失敗する。
 

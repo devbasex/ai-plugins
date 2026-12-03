@@ -184,13 +184,14 @@ ndf progress show <ステートマシンの ID>
 
 ### 延長ラウンドを使い切って止まった工程の続け方
 
-**`ndf progress next` が失敗した工程を返し、結果に `metrics.recovery` があるときは、`routes` の `retry`・`finish`・`cancel` を自分で選んで打たず、この手順で利用者に問う。** `ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が、この手順へ進ませる。`metrics.recovery` が無い失敗は、これまでどおり `routes` から理由に合うものを選ぶ。worker と supervisor は人へ問えないので、この手順を持たない。この質問は新しい承認ゲートではなく、設計承認とリリース承認の 2 つの承認ゲートは変わらない。
+**`ndf progress next` が失敗した工程を返し、結果に `metrics.recovery` があるときは、`routes` の `retry`・`finish`・`cancel` を自分で選んで打たず、この手順に従う。** 利用者に問わずに打ってよいのは、下の表の `sign_off` の行で責了にできた場合の `finish` だけである。 `ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が、この手順へ進ませる。`metrics.recovery` が無い失敗は、これまでどおり `routes` から理由に合うものを選ぶ。worker と supervisor は人へ問えないので、この手順を持たない。この質問は新しい承認ゲートではなく、設計承認とリリース承認の 2 つの承認ゲートは変わらない。
 
 選択肢と条件・推奨の値・質問に載せる材料は、すべて結果の `metrics.recovery` から読む。この手順書へ写さず、レビューの要約の文からも読み取らない。
 
 | 結果の `metrics.recovery` | すること |
 | --- | --- |
 | `pending` がある | 回答が記録済みで、操作が途中で終わっている。質問を出さずに、`pending` のコマンドを打つ |
+| `sign_off` が真 | 未解決の指摘も未完了の検査も無く、設定を変えずに責了にできる停止である。まず問わずに、`cross-review` の [docs/03](../cross-review/docs/03-rounds-and-tests.md) の「延長ラウンド」の手順で責了にできるかを確かめる。PR（`pr`）の CI が通っているかを確かめ、読まれていない差分（最後の修正と、その後に足したコミット）を読む。CI が通り、大きな問題が無ければ、責了として `routes.finish` で工程を終える。`--output` は `show` の行の `outputs` に合わせ、`--reason` には責了にしたことと読んだ差分の範囲を書く（並列開発のレーンでは `ndf lanes decided` でも記録する）。CI が通っていないか、差分に問題があれば、次の行から当てる |
 | `ask_source` が空（`choices` も空） | 問わない。止まった工程と、利用者が取れる手段（前の工程に戻す・中止する）を報告に書いて待つ。自分で選ばない |
 | それ以外 | 下の手順で問う |
 

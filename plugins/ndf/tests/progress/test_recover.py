@@ -147,6 +147,25 @@ def test_only_check_gaps_count_no_findings(st, main):
     assert rec["findings"] == {"by_severity": {}, "unhandled": 0} and len(rec["checks"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("gaps", "sign_off"),
+    [
+        ([NO_EXT], True),
+        ([NO_EXT, UNREVIEWED], True),
+        ([NO_EXT, MAJOR], False),
+        ([NO_EXT, UNRATED], False),
+        ([NO_EXT, UNHANDLED], False),
+        ([NO_EXT, *CHECKS], False),
+    ],
+)
+def test_sign_off_is_decided_before_the_question_from_what_is_left_on_the_pr(st, main, gaps, sign_off):
+    """r1-11: 未解決の指摘・決まっていない変更要求・未完了の検査が 0 件なら、設定を変えずに AI が責了にできる停止として `sign_off` を
+    真にする（質問の選択肢は、責了にできなかったときのために残す）。1 件でも残れば偽。"""
+    tid, _ = _stopped(st, gaps)
+    rec = _recovery(st, tid)
+    assert (rec["sign_off"], bool(rec["choices"])) == (sign_off, True)
+
+
 def test_a_stop_restarting_from_review_fixed_offers_extend(st, main):
     tid, _ = _stopped(st, [NO_EXT], start="review-fixed")
     rec = _recovery(st, tid)
