@@ -78,16 +78,19 @@ MERGE_QUEUE_STATE_QUERY = (
 
 
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）。
-# `body` は確かめの照会に並べる、送信の直前の差分のバージョンの本文の選択（`versions_body`）
-def _verify_fields(extra: str, body: str) -> str:
-    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} {CONFIG_AT_TIP}{(' ' + body) if body else ''}"
+# キューの項目（外す要求に使うノード ID・キューにあるか・追加時刻）も PR の節点へ並べる。
+# `queue_enabled` はキューが有効かも足すか。`body` は確かめの照会に並べる、送信の直前の差分のバージョンの本文の選択（`versions_body`）
+def _verify_fields(body: str, *, queue_enabled: bool = False) -> str:
+    enabled = " isMergeQueueEnabled" if queue_enabled else ""
+    queue = f" id{enabled} isInMergeQueue mergeQueueEntry {{ enqueuedAt }}"
+    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{queue} }} {CONFIG_AT_TIP}{(' ' + body) if body else ''}"
 
 
 def verify_query(body: str = "") -> str:
     """マージの直前の確かめの問い合わせ文。`body` は同じ照会に並べる選択（`versions_body`）。"""
     return (
         "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-        + _verify_fields(" id isInMergeQueue mergeQueueEntry { enqueuedAt }", body)
+        + _verify_fields(body)
         + " } }"
     )
 
@@ -96,7 +99,7 @@ def queue_verify_query(body: str = "") -> str:
     """キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）。"""
     return (
         "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
-        + _verify_fields(" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }", body)
+        + _verify_fields(body, queue_enabled=True)
         + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
     )
 
