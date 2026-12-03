@@ -367,7 +367,7 @@ worker と supervisor は人へ問えないので、この手順を持たない�
 
 | 選択肢 | 載せる条件 | 回答を受けて打つコマンド | 推奨 |
 | --- | --- | --- | --- |
-| A. 上限を上げて再開する | テンプレートが `design-pr-review`、`passes_review` が真、`settings_writable` が真、工程が既定のレビューの起動を使った（`workflow.launch.review` で差し替えていない） | `ndf progress recover <machine_id> <工程> --stop <stop> --choice extend --value <値> --answer <回答の文> --by <回答者> --via <経路> [--answer-id <ID>]`。`<値>` は利用者が答えた整数で、答えなければ推奨の値（`recommended`） | 付けて 1 番目に置く |
+| A. 上限を上げて再開する | テンプレートが `design-pr-review`、`passes_review` が真、`settings_writable` が真、工程が既定のレビューの起動を使った（`workflow.launch.review` で差し替えていない） | `ndf progress recover <machine_id> <工程> --stop <stop> --choice extend --value <値> --answer <回答の文> --by <回答者> --via <経路> [--answer-id <ID>]`。`<値>` は、利用者が最初の質問で A と一緒に選んだ整数（推奨の値 `recommended`・最小の値 `required`・`required` 以上のほかの整数）。質問の本文で、A を選ぶならどの値にするかも答えるよう求める。`--value` を省くと推奨の値が入る | 付けて 1 番目に置く |
 | C. 前の工程に戻す | A を載せる停止で、止まった工程より前に終了した工程がある | 戻せる工程ごとに、コマンドを 1 つずつ持つ。止まった工程を位置引数に、戻す工程を `--to` に入れる。`ndf progress recover <machine_id> <止まった工程> --stop <stop> --choice reopen --to <戻す工程> --answer … --by … --via …`。表示の文に、開き直す工程（戻す工程と、それより後ろで進みが記録された工程）と、開き直すとレビューの区分が新しくなり通常ラウンドから数え直すことを書く | 付けない |
 | D. このスプリント全体を中止する | A を載せる停止で、いつも | `ndf progress recover <machine_id> <工程> --stop <stop> --choice cancel --answer … --by … --via …`。表示の文と質問に、止まった工程だけでなく、ステートマシンの未完了の工程すべてとステートマシン自体を中止すること（`ndf progress cancel` と同じ範囲）と、中止した後は `retry --later reopen` でも開き直せないことを書く | 付けない |
 
