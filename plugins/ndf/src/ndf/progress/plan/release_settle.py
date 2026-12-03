@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator, Mapping, Sequence
-from typing import Any, Optional
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from typing import Any, NamedTuple, Optional
 
 from ndf.contracts.worker_kinds import DELIVERY
+from ndf.core import branch_strategy
 from ndf.progress import lane, model
 from ndf.progress import plan as table
 from ndf.progress.lane.types import RELEASE_STUCK
@@ -91,34 +92,206 @@ def _dispatch_merge(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Port
     return {"ok": True, "step": ra.MERGE}
 
 
-def _recorded_result(ready: lane.Request, released: Optional[Mapping[str, Any]], ports: ra.Ports) -> dict[str, Any]:
-    """`release_recorded` に載せる値。`released` はそろったリリース記録（却下なら None）。"""
+def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.Ports) -> dict[str, Any]:
+    """`released` の結果に載せる値。まとめの PR にはリリース記録の PR（`release`）が無いので載せない。"""
     batch = list(ready.body["batch"])
-    if released is None:
-        return {"result": table.REJECTED, "version": None, "release": None, "batch": batch}
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
         raise ra.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
     store_kind, delivery = table.released_where(ports.strategy())
-    done = {"result": RELEASED, "version": version, "release": str(released["release"]), "batch": batch, "store": store_kind}
+    done = {"result": RELEASED, "version": version, "batch": batch, "store": store_kind}
+    if released.get("release") is not None:
+        done["release"] = str(released["release"])
     return done if delivery is None else {**done, DELIVERY: delivery}
 
 
-def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Any]) -> dict[str, Any]:
-    """結果の無い各リクエストへ `release_recorded` を書き、開いたリクエストはレーンの作業へ回答を載せる（閉じない。I1）。"""
+def moved_heads(
+    requests: Mapping[str, lane.Request],
+    batch: Sequence[str],
+    pinned: Collection[int],
+    pulls: Mapping[int, Optional[Mapping[str, Any]]],
+) -> dict[str, str]:
+    """組み立てに載せた PR（`pinned`）の今の HEAD が、リクエストの保存した `heads` と違うリクエストと理由（I6）。
+
+    `pulls` は番号 → PR の状態（`state`・`head`。無ければ None）。PR が無い・閉じられた・HEAD が違うものを動いたとして数える。
+    マージ済みで HEAD が同じ PR は動いていない（入れた分の結果は記録の前の判定が決める）。組み立てに載せていない PR は照らさない。
+    """
+    moved: dict[str, str] = {}
+    for key in batch:
+        request = requests.get(key)
+        if request is None:
+            continue
+        heads = ra._valued(request.body, "heads", {})
+        for number in ra._numbers_of(request):
+            saved = heads.get(str(number))
+            if number not in pinned or saved is None:
+                continue
+            got = pulls.get(number)
+            now = None if got is None else got["head"]
+            if got is not None and got["state"] == ra.PR_CLOSED:
+                moved[key] = f"#{number} が閉じられた"
+            elif now != saved:
+                moved[key] = ra.head_moved_reason(number, saved, now)
+            if key in moved:
+                break
+    return moved
+
+
+# `verdict_of` の判定の経路: 承認の対象の PR の中に入れた・組み立ての前に入っていた・どちらでもない
+BUNDLED, MERGED_BEFORE, NEITHER = "bundled", "merged_before", "neither"
+NOT_IN_APPROVED = "承認の対象の PR に入っていなかった"
+
+
+def verdict_of(
+    path: str,
+    reach: Mapping[str, Optional[bool]],
+    *,
+    version: Optional[str] = None,
+    saved: Optional[str] = None,
+    current: Optional[str] = None,
+) -> tuple[str, Optional[str]]:
+    """スプリントの PR 1 本の結果（`released`・`returned`）と、`returned` の理由を決める（I7）。
+
+    `reach` は、反映のコミットから `saved`（組み立てで保存した HEAD）と `current`（PR の今の HEAD）に辿れるか（`bundled` だけが読む）。
+    `merged_before` は組み立ての前に入っていたので常に `released`、`neither` は承認の対象に入っていないので `returned`。
+    `version` は承認したリリースのバージョン、`saved`・`current` は理由に載せる。
+    """
+    if path == MERGED_BEFORE:
+        return RELEASED, None
+    if path != BUNDLED or not reach.get("saved"):
+        return table.RETURNED, NOT_IN_APPROVED
+    if reach.get("current"):
+        return RELEASED, None
+    return table.RETURNED, f"承認したリリースのバージョン {version} の後に積まれたコミット {saved}..{current} が入っていない"
+
+
+def _started_of(view: lane.PlanView, ready: lane.Request) -> Optional[Mapping[str, Any]]:
+    """`ready` の世代の開始の記録（`release_assembly_started`）。無ければ None。"""
+    generation = ready.body.get("generation")
+    return next((a for a in view.assemblies if a["generation"] == generation), None)
+
+
+def _pinned_numbers(started: Optional[Mapping[str, Any]]) -> set[int]:
+    """開始の記録の `prs`（`<番号>@<SHA>`）が載せた PR の番号。記録が無いか `prs` のキーが無い世代（この時点より前に書かれた世代）は空。"""
+    if started is None or "prs" not in started:
+        return set()
+    return {int(str(pin).partition("@")[0]) for pin in started["prs"]}
+
+
+def _landing_of(ready: lane.Request, ports: ra.Ports) -> Optional[str]:
+    """承認の対象の PR が本番へ入ったコミット（反映のコミット）。入っていなければ None。"""
+    got = ports.pull(int(ready.body["pr"]))
+    return got["merge_commit"] if got is not None and got.get("merge_commit") else None
+
+
+class _Judged(NamedTuple):
+    """1 つのリクエストの結果を決める材料。`pinned` は組み立てに載せた PR の番号、`approved` は承認した HEAD、`landing` は反映のコミット。"""
+
+    pinned: set[int]
+    approved: Optional[str]
+    landing: Optional[str]
+    version: str
+
+
+def _pull_verdict(
+    number: int, saved: Optional[str], got: Optional[Mapping[str, Any]], j: _Judged, ports: ra.Ports
+) -> tuple[str, Optional[str]]:
+    """スプリントの PR 1 本の結果と理由（`verdict_of` の経路を決めて呼ぶ）。"""
+    current = None if got is None else got["head"]
+    if number in j.pinned:
+        if j.landing is None:
+            raise ra.PortError("承認の対象の PR が入ったコミットを読めない")
+        saved_in = saved is not None and ports.reaches(j.landing, saved)
+        current_in = saved_in and (current == saved or (current is not None and ports.reaches(j.landing, current)))
+        return verdict_of(BUNDLED, {"saved": saved_in, "current": current_in}, version=j.version, saved=saved, current=current)
+    merge = got["merge_commit"] if got is not None and got["state"] == ra.PR_MERGED and got.get("merge_commit") else None
+    before = merge is not None and j.approved is not None and ports.reaches(j.approved, merge)
+    return verdict_of(MERGED_BEFORE if before else NEITHER, {})
+
+
+def _verdicts(
+    ready: lane.Request, view: lane.PlanView, keys: Sequence[str], released: Mapping[str, Any], ports: ra.Ports
+) -> dict[str, tuple[str, Optional[str]]]:
+    """結果の無いリクエストごとの結果（`released`・`returned`）と理由（I7）。
+
+    スプリントの PR を持たないリクエスト（前のバージョンが書いたもの）は `released` のままにする。PR ごとの経路は、開始の記録の `prs` に
+    載せたものが `bundled`（反映のコミットから保存した HEAD と今の HEAD に辿れるかで決める）、載せていない PR は、マージのコミットが
+    承認した HEAD（`recorded_head`）から辿れれば組み立ての前に入っていた `merged_before`、辿れなければ `neither`。基準は組み立ての時点で、
+    承認待ちの間に別途マージされた PR を、承認したリリースの結果にしない。
+    """
+    numbers = sorted({n for key in keys for n in ra._numbers_of(view.requests[key])})
+    if not numbers:
+        return {key: (RELEASED, None) for key in keys}
+    pulls = ports.pulls(numbers)
+    approved = ready.body["recorded_head"] if "recorded_head" in ready.body else None
+    j = _Judged(_pinned_numbers(_started_of(view, ready)), approved, _landing_of(ready, ports), str(released["version"]))
+    out: dict[str, tuple[str, Optional[str]]] = {}
+    for key in keys:
+        heads = ra._valued(view.requests[key].body, "heads", {})
+        verdicts = (_pull_verdict(n, heads.get(str(n)), pulls.get(n), j, ports) for n in ra._numbers_of(view.requests[key]))
+        out[key] = next((v for v in verdicts if v[0] != RELEASED), (RELEASED, None))
+    return out
+
+
+def _recorded_results(ready: lane.Request, view: lane.PlanView, seen: Mapping[str, Any], ports: ra.Ports) -> dict[str, dict[str, Any]]:
+    """結果の無いリクエストごとに、`release_recorded` に載せる値。リクエストごとに結果が違いうる（`returned` は次の世代へ回す）。
+
+    却下なら全リクエストを `rejected` にする（`verdict_of` は呼ばない）。`seen["released"]` はそろった記録の材料（却下なら None）。
+    """
+    batch = list(ready.body["batch"])
+    keys = _without_result(view, batch)
+    released = seen["released"]
+    if released is None:
+        return {key: {"result": table.REJECTED, "version": None, "release": None, "batch": batch} for key in keys}
+    done = _recorded_body(ready, released, ports)
+    verdicts = _verdicts(ready, view, keys, released, ports)
+    return {
+        key: done if result == RELEASED else {"result": table.RETURNED, "reason": reason, "batch": [key]}
+        for key, (result, reason) in verdicts.items()
+    }
+
+
+def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """結果の無い各リクエストへ `release_recorded` を書き、開いたリクエストはレーンの作業へ回答を載せる（閉じない。I1）。
+    リクエストごとに違う中身を書く（`done` はリクエストのキー → 中身）。"""
     with _settling(spec, ready.key) as got:
         if got is None:
             return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
         reason = ready.answer["reason"] if ready.answer is not None else None
-        for key in _without_result(view, done["batch"]):
-            table._append(conn, spec["plan_id"], [model.EventDraft("release_recorded", ra.ACTOR, key, payload=dict(done))])
+        for key in _without_result(view, list(ready.body["batch"])):
+            if key not in done:
+                continue
+            body = dict(done[key])
+            table._append(conn, spec["plan_id"], [model.EventDraft("release_recorded", ra.ACTOR, key, payload=body)])
             request = view.requests[key]
             found = table.answered_row(conn, spec["plan_id"], rows, request) if request.closed is None else None
             if found is not None:
-                lane.record_answer(conn, found[1], {"answer": done["result"], "request": key, "reason": reason}, ra.ACTOR)
+                said = body.get("reason") or reason
+                lane.record_answer(conn, found[1], {"answer": body["result"], "request": key, "reason": said}, ra.ACTOR)
         _close_waiting(conn, spec["plan_id"], view)
-    return {"ok": True, "step": "record", "result": done["result"]}
+    results = {body["result"] for body in done.values()}
+    return {"ok": True, "step": "record", "result": results.pop() if len(results) == 1 else "mixed"}
+
+
+def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: ra.Ports) -> dict[str, Any]:
+    """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じてブランチを消し（承認されなかったときと同じ
+    片付け。消せなければ `release_leftover`）、動いた PR のリクエストへ `returned` を書き、`release_ready` を閉じる。
+    動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。"""
+    done, reason = ra.cleanup_bump(ready.body, ports)
+    with _settling(spec, ready.key) as got:
+        if got is None:
+            return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
+        conn, view, rows = got
+        ra._return_requests(conn, spec["plan_id"], view, rows, moved)
+        _close_waiting(conn, spec["plan_id"], view)
+        out: dict[str, Any] = {"ok": True, "step": "withdraw"}
+        if not done:
+            out["request"] = table.open_request(
+                conn, spec["plan_id"], _leftover_of(ready, reason, ports), f"取り下げたリリースのブランチを削除できない: {reason}", ra.ACTOR
+            )
+        table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
+    return out
 
 
 def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, leftover: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -136,14 +309,23 @@ def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, lef
     return out
 
 
+def _leftover_of(ready: lane.Request, reason: str, ports: ra.Ports) -> dict[str, Any]:
+    """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付けと、質問の取り下げが共有する）。"""
+    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
+    return {
+        "kind": ra.RELEASE_LEFTOVER,
+        "ready": ready.key,
+        "current_head": ports.branch_head(str(ready.body.get("branch"))),
+        "reason": reason,
+        **kept,
+    }
+
+
 def _cleanup_rejected(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Ports) -> dict[str, Any]:
     done, reason = ra.cleanup_bump(ready.body, ports)
     if done:
         return _finish_release(spec, ready, ra.CLEANUP)
-    branch = str(ready.body.get("branch"))
-    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
-    leftover = {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": ports.branch_head(branch), "reason": reason, **kept}
-    return _finish_release(spec, ready, ra.CLEANUP, leftover)
+    return _finish_release(spec, ready, ra.CLEANUP, _leftover_of(ready, reason, ports))
 
 
 def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Ports) -> dict[str, Any]:
@@ -160,9 +342,19 @@ def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Port
     return _finish_release(spec, ready, "close")
 
 
-def _settle_seen(ready: lane.Request, to_record: bool, ports: ra.Ports) -> dict[str, Any]:
-    """承認の後の観測（`ra.next_settle` の `seen`）と、そろったリリース記録 `released`・実行が一覧に現れない `unlisted`。
-    外を読むのは要る分だけで、リリース記録は承認で結果の記録が残る間だけ読む。"""
+def _is_bundle(ready: lane.Request) -> bool:
+    """承認の対象がまとめの PR（上げる単位が無いまとめ）か。ブランチ名で決める。"""
+    return branch_strategy.bundle_numbers(str(ready.body.get("branch"))) is not None
+
+
+def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, ports: ra.Ports) -> dict[str, Any]:
+    """承認の質問の間と承認の後の観測（`ra.next_settle` の `seen`）と、そろった結果の記録の材料 `released`・実行が一覧に現れない
+    `unlisted`。外を読むのは要る分だけで、材料は承認で結果の記録が残る間だけ読む。
+
+    材料は、版上げの PR ではリリース記録、まとめの PR では PR が入ったコミットの代表の単位のバージョン（リリース記録は無い）。
+    `moved` は、結果の記録が残り、本番へ入っておらず、マージを起動していない間だけ、組み立てに載せたスプリントの PR だけを 1 回の
+    一括照会で読んで照らす（I6。世代の開始の記録が `prs` を持たなければ何も読まない）。
+    """
     answer = ready.answer["result"] if ready.answer is not None else None
     dispatched = ready.dispatched
     runs: Sequence[Mapping[str, Any]] = []
@@ -172,9 +364,16 @@ def _settle_seen(ready: lane.Request, to_record: bool, ports: ra.Ports) -> dict[
         if dispatched is not None:
             runs = ports.cd_runs(int(dispatched["after"]))
         got = ports.pull(int(ready.body["pr"]))
-        # `strict` の squash で本番へ入れた版上げの PR は、マージ済みにならず閉じる。本番へ入ったかは記録の読みが確かめる
         if got is not None and got["state"] != ra.PR_OPEN:
-            released = ports.release_record(int(ready.body["pr"]))
+            if not _is_bundle(ready):
+                # `strict` の squash で本番へ入れた版上げの PR は、マージ済みにならず閉じる。本番へ入ったかは記録の読みが確かめる
+                released = ports.release_record(int(ready.body["pr"]))
+            elif got["state"] == ra.PR_MERGED:
+                released = {"version": ports.bundle_version(int(ready.body["pr"])), "release": None}
+    moved: dict[str, str] = {}
+    pinned = _pinned_numbers(_started_of(view, ready))
+    if pinned and to_record and released is None and dispatched is None and answer in (None, ra.APPROVED):
+        moved = moved_heads(view.requests, list(ready.body["batch"]), pinned, ports.pulls(sorted(pinned)))
     return {
         "open": True,
         "answer": answer,
@@ -183,6 +382,7 @@ def _settle_seen(ready: lane.Request, to_record: bool, ports: ra.Ports) -> dict[
         "runs_done": bool(runs) and all(r["status"] == ra.RUN_COMPLETED for r in runs),
         "to_record": to_record,
         "released": released,
+        "moved": moved,
         "unlisted": answer == ra.APPROVED and to_record and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
     }
 
@@ -223,12 +423,14 @@ def advance_settle(spec: Mapping[str, Any], ready: str, ports: ra.Ports) -> dict
     unrecorded = _without_result(view, request.body["batch"])
     step = ra.SETTLE
     try:
-        seen = _settle_seen(request, bool(unrecorded), ports)
+        seen = _settle_seen(request, view, bool(unrecorded), ports)
         step = ra.next_settle(seen)
+        if step == "withdraw":
+            return _withdraw_question(spec, request, seen["moved"], ports)
         if step == ra.MERGE:
             return _dispatch_merge(spec, request, ports)
         if step == "record":
-            return _record(spec, request, _recorded_result(request, seen["released"], ports))
+            return _record(spec, request, _recorded_results(request, view, seen, ports))
         if step == "close":
             return _close_released(spec, request, ports)
         if step == ra.CLEANUP:

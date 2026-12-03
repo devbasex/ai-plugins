@@ -236,6 +236,7 @@ def test_next_assembly_follows_the_table(changes, expected):
 
 # --- next_settle --------------------------------------------------------------------------------------
 
+MOVED = {"request-1": "#10 の HEAD が a から b へ動いた"}
 BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False, "runs_done": False, "to_record": True}
 
 
@@ -254,6 +255,14 @@ BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False
         ({"open": False, "answer": "rejected"}, "done"),
         ({"answer": None}, "wait"),
         ({"answer": None, "landed": True}, "wait"),
+        # I6: 質問の間とマージの起動の前に HEAD が動いたら取り下げる。反映済み・起動済み・却下では取り下げない
+        ({"answer": None, "moved": MOVED}, "withdraw"),
+        ({"moved": MOVED}, "withdraw"),
+        ({"moved": {}}, "merge"),
+        ({"moved": MOVED, "dispatched": True}, "wait"),
+        ({"moved": MOVED, "landed": True}, "record"),
+        ({"moved": MOVED, "answer": "rejected"}, "record"),
+        ({"moved": MOVED, "open": False}, "done"),
     ],
 )
 def test_next_settle_follows_the_table(changes, expected):
@@ -333,7 +342,6 @@ def test_4304_assemble_follows_the_order_and_comes_before_the_launch(now):
     [
         None,
         {"phase": "none", "batch": [], "ready": None},
-        {"phase": "ready", "batch": ["request-1"], "ready": "request-2"},
         {"phase": "stuck", "batch": ["request-1"], "ready": None},
         {"phase": "leftover", "batch": ["request-1"], "ready": "request-2"},
     ],

@@ -174,12 +174,9 @@ def _alive(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
-def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
-    """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
-
-    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた PR など）
-    間は None。サブコマンドの結果が読めない・ほかの理由で `ok` でなければ `PortError`。
-    """
+def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """`ndf release-steps records --landed` の結果の `outputs`。本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた
+    PR など）間は None。結果が読めない・ほかの理由で `ok` でなければ `PortError`。"""
     command_name = top.tool_of("ndf.domains.release.cli")
     argv = [str(lane_launch.entry()), command_name, "records", "--pr", str(number), "--landed", "--root", str(root), "--repo", repo]
     done = _run(argv, root)
@@ -189,11 +186,29 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     if out is None or out.get("status") != result.OK:
         why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
         raise ra.PortError(f"#{number} のリリース記録を読めない: {why}")
-    got = out["outputs"]
+    return dict(out["outputs"])
+
+
+def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
+
+    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。
+    """
+    got = _landed_outputs(root, repo, number)
+    if got is None:
+        return None
     included = got["included"]
     if not included or set(included) - set(got["holders"]):
         return None
     return {"version": got["version"], "release": min(included)}
+
+
+def landed_bundle_version(root: Path, repo: str, number: int) -> str:
+    """マージしたまとめの PR `number` が入ったコミットの、代表の単位のバージョン。入っていなければ `PortError`。"""
+    got = _landed_outputs(root, repo, number)
+    if got is None or not got.get("bundle"):
+        raise ra.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
+    return str(got["version"])
 
 
 def _now() -> str:
@@ -371,7 +386,8 @@ class _Real:
     def pull(self, number: int) -> Optional[dict[str, Any]]:
         with _github_failure(f"PR #{number} を読めない"):
             got = self.hub.pull(number)
-        return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
+        state = {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
+        return {**state, "merge_commit": got.merge_sha} if got.merged else state
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
         """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
@@ -385,7 +401,7 @@ class _Real:
         if not p.merged:
             return {"state": p.state, "head": p.head_sha}
         landed = bool(p.merge_sha) and self.hub.compare_contains(p.merge_sha, self.strategy.production)
-        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed}
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed, "merge_commit": p.merge_sha}
 
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
@@ -442,6 +458,15 @@ class _Real:
     def release_record(self, number: int) -> Optional[dict[str, Any]]:
         return landed_record(self.root, self.hub.repo, number)
 
+    def reaches(self, commit: str, of: str) -> bool:
+        """コミット `commit` からコミット `of` へ辿れるか。GitHub の比較（`of` を起点にした比較の状態が `ahead` か `identical`）。"""
+        with _github_failure(f"コミット {commit} が {of} を含むかを比べられない"):
+            return self.hub.compare_contains(of, commit)
+
+    def bundle_version(self, number: int) -> str:
+        """まとめの PR `number` が本番へ入ったコミットの、代表の単位のバージョン。自分のサブコマンド `records --landed` が読む。"""
+        return landed_bundle_version(self.root, self.hub.repo, number)
+
     def current_strategy(self) -> branch_strategy.Strategy:
         try:
             return command.strategy(self.root)
@@ -481,4 +506,6 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         release_record=real.release_record,
         strategy=real.current_strategy,
         workflow_inputs=real.workflow_inputs,
+        reaches=real.reaches,
+        bundle_version=real.bundle_version,
     )

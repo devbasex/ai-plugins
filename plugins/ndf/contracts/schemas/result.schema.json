@@ -167,6 +167,7 @@
         "admin": {"type": "boolean", "description": "release-steps merge: 管理者の迂回でマージしたか"},
         "admin_record": {"type": "string", "minLength": 1, "description": "release-steps merge: 迂回の記録のコメントの URL"},
         "version": {"type": "string", "minLength": 1, "description": "release-steps records --landed: 版上げの PR のリリースのバージョン"},
+        "bundle": {"type": "boolean", "description": "release-steps records --landed: 本番へ入ったのがまとめの PR（上げる単位が無いまとめ）で、version は入ったコミットの代表の単位の値であり、リリース記録を持たない（#5119）"},
         "holders": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "release-steps records --landed: 含めた PR のうち、リリース記録を持つ PR"},
         "included": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "release-steps record・records --landed: リリース記録に含めた PR"},
         "release": {"type": ["object", "null"], "description": "release-steps records: 最新のリリース記録。--version・--release・--unit などを渡せば閉じる判定に使う代表の記録（無ければ null）。records close-check --records: 反映がそろったか（complete・missing・unconfirmed。#4580）"},

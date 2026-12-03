@@ -64,6 +64,11 @@ class FakeReleasePorts:
         self.dispatched = []
         self.pull_calls = []
         self.pull_batches = []
+        # `Ports.reaches(commit, of)` の回答（(commit, of) → 辿れるか。無い組は辿れない）と、呼んだ組
+        self.reached = {}
+        self.reach_calls = []
+        # まとめの PR の番号 → `Ports.bundle_version` が返す代表の単位のバージョン
+        self.bundle_versions = {}
         # `Ports.latest_run` を打った回数
         self.latest_calls = 0
         # CD の実行の id → その実行が注記で残した、作った PR（`Ports.made_by`）
@@ -89,6 +94,8 @@ class FakeReleasePorts:
             discard_local=self._discard,
             pushed_head=lambda branch: self.pushed,
             release_record=lambda number: self.records.get(number),
+            reaches=self._reaches,
+            bundle_version=lambda number: self.bundle_versions[number],
             strategy=lambda: self.current_strategy,
             workflow_inputs=lambda: self.inputs,
         )
@@ -101,6 +108,10 @@ class FakeReleasePorts:
         """一括照会。1 回の呼び出しを番号の組で `pull_batches` に残す。"""
         self.pull_batches.append(tuple(numbers))
         return {n: self.pulls.get(n) for n in numbers}
+
+    def _reaches(self, commit, of):
+        self.reach_calls.append((commit, of))
+        return self.reached.get((commit, of), False)
 
     def _latest(self):
         self.latest_calls += 1

@@ -896,9 +896,10 @@ def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], p
 
 
 def _release_act(snap: Snapshot) -> list[Assemble | Settle]:
-    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。回答の記録の後（`answered`・`settling`）は、区切りで
-    止めた計画を含む動いている計画で `Settle`。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
-    承認待ち（`ready`）・止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
+    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。承認の質問を出している間と回答の記録の後（`ready`・`answered`・
+    `settling`）は、区切りで止めた計画を含む動いている計画で `Settle`（質問の間は、まとめた PR の HEAD が動いていないかを照らす。
+    #5119 の I6）。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
+    止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
     got = snap.release
     if got is None:
         return []
