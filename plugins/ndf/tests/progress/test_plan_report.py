@@ -302,7 +302,7 @@ def test_report_of_reads_the_plan_and_never_fails_on_github_or_git(opened, monke
     # ほかの計画を探しに行かない（マシンの数は自分の計画だけで数える）
     monkeypatch.setattr(machine, "read_lanes", lambda *_a, **_k: None)
     with store.transaction(opened) as conn:
-        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]])), True)
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), True)
     sid = run_sprint(opened, pid, "a", "r1", "sa", outcome=None)
     with store.transaction(opened) as conn:
         view, rows = lane.read_view(conn, pid)
