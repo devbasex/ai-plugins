@@ -186,10 +186,10 @@ def test_5133_config_versions_is_none_when_the_history_fails() -> None:
 
 
 def test_5133_config_versions_returns_no_text_but_not_none_when_every_text_fails() -> None:
-    """最初の照会で本文が読めなくても None にせず、履歴の HEAD と ID を `complete=False` で返す（送信の直前の差分の照会を省かせない）。"""
+    """最初の照会で本文が読めなくても None にせず、履歴の HEAD と ID を 読めなかったコミットとともに返す（送信の直前の差分の照会を省かせない）。"""
     hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[3], "2026-01-11T00:00:00Z")))
     hub.files_at = lambda commits, path: ([None] * len(commits), set(commits))  # type: ignore[method-assign]
-    assert _versions(hub) == release_config.Versions([], C[3], 101, complete=False)
+    assert _versions(hub) == release_config.Versions([], C[3], 101, (C[0], C[3]))
 
 
 def test_5133_config_versions_keeps_the_texts_read_beside_an_unread_one() -> None:
@@ -200,7 +200,7 @@ def test_5133_config_versions_keeps_the_texts_read_beside_an_unread_one() -> Non
     )
     reads = hub.files_at
     hub.files_at = lambda commits, path: (reads(commits, path)[0], {C[1]})  # type: ignore[method-assign]
-    assert _versions(hub) == release_config.Versions(["旧", "新"], C[3], 102, complete=False)
+    assert _versions(hub) == release_config.Versions(["旧", "新"], C[3], 102, (C[1],))
 
 
 def test_5133_config_versions_passes_the_whole_history_to_one_files_at_call() -> None:
@@ -245,6 +245,14 @@ def test_5133_versions_since_returns_only_the_difference_without_reading_texts()
     got = _since(hub, 101, ["旧", "中"], C[1])
     assert got == release_config.Since(["旧", "中"], [C[2], C[3]], C[3], 103)
     assert hub.activity_calls == ["main"] and hub.files == [] and hub.read == 3
+
+
+def test_5133_versions_since_returns_the_commits_whose_text_was_not_read_before() -> None:
+    """前回に本文を読めなかったコミットを、新しい更新のコミットより前に返す（確認位置を進めても読み直させる）。"""
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[2], "2026-01-12T00:00:00Z")))
+    held = release_config.Versions(["旧"], C[1], 101, (C[1],))
+    got = release_config.versions_since(hub, "main", OPENED, held)  # type: ignore[arg-type]
+    assert got == release_config.Since(["旧"], [C[1], C[2]], C[2], 102)
 
 
 def test_5133_versions_since_without_news_returns_the_held_tip() -> None:

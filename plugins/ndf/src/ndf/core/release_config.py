@@ -191,14 +191,15 @@ class Versions(NamedTuple):
     """PR を開いてから確かめた設定（`.ndf/project.json`）のバージョンの本文（ファイルが無いものは None、形が違うものは文字列のまま）と、
     履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。
 
-    `complete` が偽なら、本文の照会の一部が失敗し、`texts` は読めたバージョンだけ（古い順）である。読めた分には、失敗した要求の前の
+    `unread` が空でなければ、本文の照会の一部が失敗し、`texts` は読めたバージョンだけ（古い順）で、`unread` は本文を読めなかった
+    コミット（古い順）である。送信の直前の差分（`versions_since`）は、`unread` を新しい更新のコミットとともに返して読み直させる。読めた分には、失敗した要求の前の
     要求で読めた本文と、失敗と同じ応答で GitHub が返した本文の両方を含む。呼び手は、読めた分で工程の PR と確定できれば承認を求め、
     確定できなければ判定できないとき（設計書の決定 5）として扱う。読めた根拠を失敗で捨てない（#5133）。"""
 
     texts: list[Optional[str]]
     tip: str
     last_id: int
-    complete: bool = True
+    unread: tuple[str, ...] = ()
 
 
 class Since(NamedTuple):
@@ -256,7 +257,7 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
     """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。更新履歴の照会の失敗と、有効だったバージョンを特定できないとき
     （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
     読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。本文の照会が失敗したバージョンは
-    除き、`complete` を偽にして返す（最初の要求で失敗しても None にしない）。"""
+    除き、そのコミットを `unread` に入れて返す（最初の要求で失敗しても None にしない）。"""
     if not created_at or not tip:
         return None
     try:
@@ -269,7 +270,8 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
     # 全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
     texts, unread = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else ([], set())
     read = [text for commit, text in zip(commits, texts) if commit not in unread]
-    return Versions(read, commits[-1] if commits else origin["after"], last_id, not unread)
+    missed = tuple(dict.fromkeys(commit for commit in commits if commit in unread))
+    return Versions(read, commits[-1] if commits else origin["after"], last_id, missed)
 
 
 def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]:
@@ -289,5 +291,6 @@ def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) 
         return None
     commits, last_id, origin = found
     if origin["id"] == held.last_id:
-        return Since(held.texts, commits[1:], first["after"], last_id)
+        # 前回に本文を読めなかったコミットも読み直させる（確認位置を進めても未取得の版を落とさない。#5133）
+        return Since(held.texts, [*held.unread, *commits[1:]], first["after"], last_id)
     return Since([], commits, first["after"], last_id)
