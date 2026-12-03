@@ -221,7 +221,7 @@ def test_the_working_tree_setting_is_not_applied_to_an_undecided_host(tmp_path, 
     for command in ("gh pr merge -R owner/repo --squash 5085", "GH_REPO=owner/repo gh pr merge --squash 5085"):
         got = _check(repo, command, gh_host=None)
         assert got is not None and "同じだと確かめられず" in got.reason and "ホストを含む Pull Request の URL" in got.reason
-        assert "ndf ci merge --repo" not in got.reason
+        assert "のリポジトリ（owner/repo）" in got.reason and "ndf ci merge --repo" not in got.reason
     assert (_check(repo, "gh pr merge -R github.com/owner/repo --squash 5085", gh_host=None) is None) is (deliveries is MANUAL)
 
 

@@ -582,6 +582,12 @@ def test_5133_a_failed_verification_still_removes_a_queued_pull() -> None:
     with pytest.raises(GitHubError, match="キューにあった PR を外した"):
         hub.merge(7, expect_head=HEAD, expect=_expect())
     assert wire.dequeued_ids == ["PR_7"]
+    # NDF だけで照らす経路（`release`）では、PR の ID で外さず、部分応答の追加時刻を渡して項目と承認の確かめを任せる
+    error.args = ("config not found",)
+    released: list[Optional[str]] = []
+    with pytest.raises(GitHubError, match="承認と追加時刻を確かめて扱った"):
+        hub.merge(7, expect_head=HEAD, expect=_expect()._replace(release=released.append))
+    assert wire.dequeued_ids == ["PR_7"] and released == [github.github_merge.entry_of(error.partial["repository"]["pullRequest"])]
 
 
 def test_5133_the_approval_of_an_entry_is_not_checked_outside_the_queue() -> None:

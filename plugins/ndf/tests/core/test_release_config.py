@@ -213,6 +213,17 @@ def test_5133_config_versions_passes_the_whole_history_to_one_files_at_call() ->
     assert hub.files == [([C[0], C[1], C[0]], ".ndf/project.json")]
 
 
+def test_5133_config_versions_uses_the_known_text_without_selecting_it_again() -> None:
+    """呼び手が読み済みの本文（先端のコミット）は照会に載せず、その本文を履歴に使う。未取得のコミットだけを照会する。"""
+    hub = _Activity(
+        _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
+        {C[0]: "旧", C[1]: "中"},
+    )
+    got = release_config.config_versions(hub, "main", OPENED, C[3], {C[3]: "新"})  # type: ignore[arg-type]
+    assert got == release_config.Versions(["旧", "中", "新"], C[3], 102)
+    assert hub.files == [([C[0], C[1]], ".ndf/project.json")]
+
+
 def test_5133_effective_commits_returns_the_commits_oldest_first_with_the_origin() -> None:
     items = _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[2], "2026-01-12T00:00:00Z"))
     commits, last_id, origin = release_config.effective_commits(items, lambda u: u["id"] == 100, C[2])  # type: ignore[misc]

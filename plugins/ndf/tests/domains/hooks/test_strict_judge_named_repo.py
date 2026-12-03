@@ -72,13 +72,6 @@ def test_named_target_of_another_repository_is_denied_with_the_origin(tmp_path):
     assert "`ndf ci merge --repo other/repo --pr 3 --method squash`" in got.reason
 
 
-def test_named_target_with_an_undecided_host_is_denied_even_when_the_slug_matches(tmp_path):
-    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
-    call = _call(["gh", "pr", "merge", "-R", "OWNER/Repo", "3"])
-    got = strict._judge(repo, call, None)
-    assert got is not None and got.reason == _unconfirmed(call, repo, "owner/repo", None, True)
-
-
 def test_the_remote_host_is_passed_to_the_guide_when_the_slug_differs(tmp_path):
     """リモートが github.com でなければ、マージ先が github.com でも案内はリモートのホストを理由にしてコマンドを示さない。"""
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)

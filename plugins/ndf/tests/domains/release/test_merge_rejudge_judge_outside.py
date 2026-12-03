@@ -28,8 +28,10 @@ def _now(text: Optional[str], tip: str = "t1") -> github.FileAt:
 def _stub(monkeypatch: pytest.MonkeyPatch, result: Optional[release_config.Versions]) -> list[tuple[Any, ...]]:
     calls: list[tuple[Any, ...]] = []
 
-    def fake(hub: Any, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[release_config.Versions]:
-        calls.append((hub, base_ref, created_at, tip))
+    def fake(
+        hub: Any, base_ref: str, created_at: str, tip: Optional[str], known: Optional[dict[str, Optional[str]]] = None
+    ) -> Optional[release_config.Versions]:
+        calls.append((hub, base_ref, created_at, tip, known))
         return result
 
     monkeypatch.setattr(release_config, "config_versions", fake)
@@ -51,8 +53,8 @@ def test_outside_returns_versions_read_once(monkeypatch: pytest.MonkeyPatch) -> 
     outside, found = merge_rejudge.judge_outside(hub, pull, _now(OUTSIDE, tip="t9"))  # type: ignore[arg-type]
     assert outside is True
     assert found is versions
-    # 履歴はマージ先・PR を開いた時刻・今の設定の tip で 1 回だけ読む
-    assert calls == [(hub, "main", pull.created_at, "t9")]
+    # 履歴はマージ先・PR を開いた時刻・今の設定の tip で 1 回だけ読み、tip の本文は読み済みの値を渡す（選び直さない）
+    assert calls == [(hub, "main", pull.created_at, "t9", {"t9": OUTSIDE})]
 
 
 def test_history_turns_into_process(monkeypatch: pytest.MonkeyPatch) -> None:

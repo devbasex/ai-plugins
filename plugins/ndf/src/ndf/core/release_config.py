@@ -276,11 +276,14 @@ def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], ti
     return commits, seen[0]["id"], origin
 
 
-def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]:
+def config_versions(
+    hub: GitHub, base_ref: str, created_at: str, tip: Optional[str], known: Optional[dict[str, Optional[str]]] = None
+) -> Optional[Versions]:
     """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。更新履歴の照会の失敗と、有効だったバージョンを特定できないとき
     （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
     読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。本文の照会が失敗したバージョンは
-    除き、そのコミットを `unread` に入れて返す（最初の要求で失敗しても None にしない）。"""
+    除き、そのコミットを `unread` に入れて返す（最初の要求で失敗しても None にしない）。
+    `known`（コミット → 呼び手が読み済みの設定の本文）にあるコミットは照会せず、その本文を使う（取得済みの本文を選び直さない）。"""
     if not created_at or not tip:
         return None
     try:
@@ -290,9 +293,12 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
         commits, last_id, origin = found
     except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
-    # 全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
-    texts, unread = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else ([], set())
-    read = [text for commit, text in zip(commits, texts) if commit not in unread]
+    # 読み済みでない全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
+    held = known or {}
+    need = [commit for commit in commits if commit not in held]
+    texts, unread = hub.files_at(need, production_merge.PROJECT_FILE) if need else ([], set())
+    by_commit = {**dict(zip(need, texts)), **held}
+    read = [by_commit[commit] for commit in commits if commit not in unread]
     missed = tuple(dict.fromkeys(commit for commit in commits if commit in unread))
     return Versions(read, commits[-1] if commits else origin["after"], last_id, missed)
 

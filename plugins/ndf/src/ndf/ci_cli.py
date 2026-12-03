@@ -717,13 +717,13 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
 def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget) -> Optional[dict]:
     """設定を読む前の確かめ。承認した対象が今の PR と違えば（キューから外して）止まる結果、`--required` のチェックが
     落ちれば止まる結果。通れば None。"""
-    stopped = _held_mismatch(args, pull, target)
-    if stopped is not None:
-        return ci_plan.stopped_by_expiry(args, stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
-    # 別に承認を得て登録済みのマージを、期待 SHA を満たさない操作でキューから外さない
+    # 別に承認を得て登録済みのマージを、期待 SHA を満たさない操作でキューから外さない（承認した対象の照合より先に見る）
     unmatched = _match_mismatch(args, pull)
     if unmatched is not None:
         return unmatched
+    stopped = _held_mismatch(args, pull, target)
+    if stopped is not None:
+        return ci_plan.stopped_by_expiry(args, stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
     return _failed_checks(args, hub, pull)
 
 
@@ -820,7 +820,8 @@ def _send_merge(
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
         expect = got.expect(rejudge, always=rejudge.held.always_rejudge)
-        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
+        # 明示した方式は、REST のマージがキューへの投入へ切り替わっても、キューの方式と照らす（違えば入れずに止める）
+        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method is not None, expect=expect)
     return got.merged(args, outcome, rejudge)
 
 
@@ -871,7 +872,7 @@ def _queue_merge(
 
     def send(before: Any) -> MergeOutcome:
         expect = got.expect(rejudge, True, before, queue_only=True, release=release)
-        return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
+        return hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method is not None, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:
         if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ

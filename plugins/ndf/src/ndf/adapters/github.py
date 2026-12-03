@@ -974,7 +974,7 @@ class GitHub:
         try:
             return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True), count
         except GitHubError as exc:
-            return github_queue.verified_or_leave(self, exc, count), count
+            return github_queue.verified_or_leave(self, exc, count, expect.release), count
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], versions: int, expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo`（並べたバージョンは `versions` 件。`_verify_read` の件数）を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が

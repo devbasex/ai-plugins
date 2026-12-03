@@ -75,23 +75,32 @@ def leave(hub: GitHub, node_id: Any) -> Optional[str]:
     return github_merge.entry_of(data.get("dequeuePullRequest"))
 
 
-def verified_or_leave(hub: GitHub, exc: GitHubError, count: int) -> dict[str, Any]:
+def verified_or_leave(
+    hub: GitHub, exc: GitHubError, count: int, release: Optional[Callable[[Optional[str]], Any]] = None
+) -> dict[str, Any]:
     """確かめの照会の誤り `exc` のうち、並べた `count` 件のバージョンの本文だけが読めなかった応答（`github_merge.partial_repo`）。
-    使えなければ、PR がキューにあると分かれば外してから（`leave_unverified`）`exc` を送出する（呼び手の `except` の中で呼ぶ）。"""
+    使えなければ、PR がキューにあると分かれば外してから（`leave_unverified`）`exc` を送出する（呼び手の `except` の中で呼ぶ）。
+    `release`（`MergeExpect.release`）は `leave_unverified` へ渡す。"""
     repo = github_merge.partial_repo(exc, [github_merge.version_alias(i) for i in range(count)], ("pullRequest",))
     if repo is None:
-        leave_unverified(hub, exc)
+        leave_unverified(hub, exc, release)
         raise exc
     return repo
 
 
-def leave_unverified(hub: GitHub, exc: GitHubError) -> None:
+def leave_unverified(hub: GitHub, exc: GitHubError, release: Optional[Callable[[Optional[str]], Any]] = None) -> None:
     """確かめの照会が失敗して送らないとき、同じ部分応答で PR がキューにあると分かれば外し、外した結果を `exc` の文面に足す（#5133）。
 
-    今の設定を読めず承認の要否を確かめられないので、キューの項目も残さない（止めた PR をキューがマージしない）。"""
+    今の設定を読めず承認の要否を確かめられないので、キューの項目も残さない（止めた PR をキューがマージしない）。
+    `release`（NDF だけで照らす経路）があれば、PR の ID で外さずに、部分応答で読めた項目の追加時刻を渡してそれを呼ぶ
+    （別の実行が別の有効な承認で入れた項目を外さない。承認と追加時刻は呼び手が確かめる。`release_stopped` と同じ。#5099）。"""
     repo = github_pulls.partial_repository(exc)
     node = repo.get("pullRequest") if repo is not None else None
     if not github_merge.queued_node(node):
+        return
+    if release is not None:
+        release(github_merge.entry_of(node))
+        exc.args = (f"{exc}（送信の直前の確かめを読めなかったので送らない。キューの項目は承認と追加時刻を確かめて扱った）", *exc.args[1:])
         return
     try:
         leave(hub, node["id"])

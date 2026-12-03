@@ -272,6 +272,11 @@ def test_5133_a_match_head_commit_mismatch_keeps_the_queue_entry(monkeypatch, ca
     code, found = _run(capsys, last_result, "--pr", "7", "--match-head-commit", "e" * 7)
     assert code == causes.exit_code("refused") and hub.merged == [] and hub.dequeued == []
     assert "--match-head-commit" in found["cause"]["detail"]
+    # 承認した HEAD も合わないときも、`--match-head-commit` の不一致を先に返し、登録を外さない
+    code, found = _run(
+        capsys, last_result, "--pr", "7", "--match-head-commit", "e" * 7, "--approved-head", "f" * 40, "--approved-base", "main"
+    )
+    assert code == causes.exit_code("refused") and hub.dequeued == [] and "--match-head-commit" in found["cause"]["detail"]
     code, _ = _run(capsys, last_result, "--pr", "7", "--approved-head", "e" * 40, "--approved-base", "main")
     assert hub.dequeued == [7]
 
@@ -288,6 +293,22 @@ def test_5133_a_short_match_head_commit_sends_the_full_sha(monkeypatch) -> None:
     hub.merge = merge  # type: ignore[method-assign]
     assert ci_cli.main(["merge", "--pr", "7", "--match-head-commit", merge_hub.HEAD[:7]]) == 0
     assert sent == [merge_hub.HEAD]
+
+
+@pytest.mark.parametrize(("extra", "required"), [(["--method", "merge"], True), ([], False)])
+def test_5133_an_explicit_method_is_required_of_the_queue(monkeypatch, extra, required) -> None:
+    """明示した `--method` は、直接のマージがキューへの投入に切り替わってもキューの方式と照らす（`require_method`）。省けばキューの方式に従う。"""
+    seen: list[bool] = []
+    hub = _hub(monkeypatch)
+    real = hub.merge
+
+    def merge(number, require_method=False, **kw):
+        seen.append(require_method)
+        return real(number, require_method=require_method, **kw)
+
+    hub.merge = merge  # type: ignore[method-assign]
+    ci_cli.main(["merge", "--pr", "7", *extra])
+    assert seen == [required]
 
 
 def test_5133_a_merged_pull_is_checked_against_match_head_commit(monkeypatch, capsys, last_result) -> None:
