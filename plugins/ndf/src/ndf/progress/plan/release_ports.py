@@ -26,14 +26,18 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, github
+from ndf.adapters import git, github, github_queue
 from ndf.adapters.github_pulls import head_in_repo
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
+from ndf.domains.release import names_decide
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
@@ -119,6 +123,23 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
         .replace(re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*")
     )
     return re.fullmatch(pattern, ref) is not None
+
+
+def is_assembled_branch(release: Mapping[str, Any], ref: str) -> bool:
+    """組み立てが作る PR のブランチか（版上げの PR のブランチか、まとめの PR のブランチ）。"""
+    return is_bump_branch(release, ref) or names_decide.bundle_numbers(ref) is not None
+
+
+def workflow_input_names(text: str) -> frozenset[str]:
+    """CD の workflow の本文から、`workflow_dispatch` の入力の名前を読む。`on` が YAML 1.1 の真偽値（`True` のキー）で読まれても読む。"""
+    try:
+        doc = YAML(typ="safe").load(text)
+    except YAMLError as exc:
+        raise ra.PortError(f"CD の workflow を YAML として読めない: {exc}") from None
+    triggers = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+    dispatch = triggers.get("workflow_dispatch") if isinstance(triggers, dict) else None
+    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
+    return frozenset(str(k) for k in inputs) if isinstance(inputs, dict) else frozenset()
 
 
 def _alive(pid: int) -> bool:
@@ -213,16 +234,32 @@ class _Real:
     def open_bump(self) -> Optional[dict[str, Any]]:
         with _github_failure("開いた PR を読めない"):
             rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
-        # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）
+        # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）。
+        # まとめの PR（上げる単位が無いまとめ。#5119）のブランチも組み立てが作るものとして見つける
         found = sorted(
             (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]), str(p["created_at"]))
             for p in rows
-            if head_in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
+            if head_in_repo(p["head"], self.hub.repo) and is_assembled_branch(self.release, str(p["head"]["ref"]))
         )
         if not found:
             return None
         number, branch, head, created_at = found[0]
-        return {"pr": number, "branch": branch, "head": head, "created_at": created_at}
+        return {
+            "pr": number,
+            "branch": branch,
+            "head": head,
+            "created_at": created_at,
+            "bumped": is_bump_branch(self.release, branch),
+        }
+
+    def workflow_inputs(self) -> frozenset[str]:
+        """本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前。"""
+        path = str(self.release["cd"]["workflow"])
+        with _github_failure("CD の workflow を読めない"):
+            text = github_queue.contents_text(self.hub, self.hub.repo, path, self.strategy.production)
+        if text is None:
+            raise ra.PortError(f"本番ブランチ {self.strategy.production} に CD の workflow {path} が無い")
+        return workflow_input_names(text)
 
     def start_plan(self, launch: Mapping[str, Any]) -> None:
         where = self.generation_dir(int(launch["generation"]))
@@ -401,4 +438,5 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         pushed_head=real.pushed_head,
         release_record=real.release_record,
         strategy=real.current_strategy,
+        workflow_inputs=real.workflow_inputs,
     )

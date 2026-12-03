@@ -33,7 +33,7 @@ def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
 
     real = object.__new__(release_ports._Real)
     real.hub, real.release, real.strategy = _Pulls(), {}, type("S", (), {"production": "main"})()
-    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3", "created_at": "2000-01-01T00:00:00Z"}
+    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3", "created_at": "2000-01-01T00:00:00Z", "bumped": True}
 
 
 def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_passes_the_guide_paths(tmp_path):
@@ -129,3 +129,37 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     assert real.pushed_head("release/v1.0.1") is None
     real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
     assert real.discard_local("release/v1.0.1", []) == ""
+
+
+def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():
+    def row(number, ref):
+        head = {"ref": ref, "sha": f"c{number}", "repo": {"full_name": "example/app"}}
+        return {"number": number, "head": head, "created_at": "2000-01-01T00:00:00Z"}
+
+    class _Pulls:
+        repo = "example/app"
+
+        def pages(self, path, query):
+            return [row(9, "release/v1.2.3"), row(4, "release/bundle-3-4"), row(5, "feature/x")]
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.release, real.strategy = _Pulls(), {}, type("S", (), {"production": "main"})()
+    assert real.open_bump() == {
+        "pr": 4,
+        "branch": "release/bundle-3-4",
+        "head": "c4",
+        "created_at": "2000-01-01T00:00:00Z",
+        "bumped": False,
+    }
+
+
+@pytest.mark.parametrize("key", ["on", "'on'", "true"])
+def test_5119_workflow_inputs_are_read_even_when_on_is_read_as_a_boolean(key):
+    text = f"name: x\n{key}:\n  workflow_dispatch:\n    inputs:\n      step: {{}}\n      prs: {{}}\n  push: {{}}\n"
+    assert release_ports.workflow_input_names(text) == {"step", "prs"}
+
+
+def test_5119_a_workflow_without_inputs_has_none_and_a_broken_one_fails():
+    assert release_ports.workflow_input_names("on:\n  push: {}\n") == frozenset()
+    with pytest.raises(release_ports.ra.PortError):
+        release_ports.workflow_input_names("on: [")

@@ -444,7 +444,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     later = release_request(opened, pid)
     started = read_plan(opened, pid).assemblies
     dispatched = {"step": "assemble", "generation": 1, "at": "t1"}
-    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "dispatched": dispatched},)
+    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "prs": [], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
     running = {**OWN_RUN, "status": "in_progress", "conclusion": None}
@@ -797,3 +797,214 @@ def test_4304_an_assemble_whose_ports_cannot_be_made_fails_without_writing(monke
     monkeypatch.setattr(release_ports, "real_ports", broken)
     got = run_assemble.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"], str(tmp_path / "p"))
     assert got == {"ok": False, "step": "assemble", "detail": "リモートの名前を読めない"}
+
+
+# --- #5119: 未マージのスプリントの PR を渡して組み立てる ---------------------------------------------------
+
+H1, H2 = "1" * 40, "2" * 40
+
+
+def _pr(state="open", head=H1):
+    return {"state": state, "head": head}
+
+
+def _bundled(st, pid, number, head=H1, lane_name="a"):
+    """スプリントの PR `number` を HEAD `head` で保存した、リリースのリクエスト。"""
+    body = {"kind": RELEASE_KIND, "lane": lane_name, "prs": [number], "heads": {str(number): head}}
+    from ndf.progress import plan as _plan
+
+    with store.transaction(st) as conn:
+        return _plan.open_request(conn, pid, body, "理由", "organizer")
+
+
+def _bundle_ports(**kw):
+    from strategy_fixture import section
+
+    from ndf.core.branch_strategy import Strategy
+
+    return FakeReleasePorts(strategy=Strategy(section("plugin")), **kw)
+
+
+def _unsupported(**merge):
+    from strategy_fixture import section
+
+    from ndf.core.branch_strategy import Strategy
+
+    got = section("plugin")
+    got["merge"].update(merge)
+    return Strategy(got)
+
+
+def _reqs(*pairs):
+    return {k: _req(k, RELEASE_KIND, body=body) for k, body in pairs}
+
+
+def _kinds(view, kind):
+    return [r for r in view.requests.values() if r.body.get("kind") == kind]
+
+
+def test_5119_bundle_of_splits_by_state_and_head():
+    reqs = _reqs(
+        ("a", {"prs": [1], "heads": {"1": H1}}),
+        ("b", {"prs": [2], "heads": {"2": H1}}),
+        ("c", {"prs": [3], "heads": {"3": H1}}),
+        ("d", {"prs": [4]}),
+        ("e", {"prs": [5], "heads": {"5": H1}}),
+    )
+    pulls = {1: _pr(), 2: _pr(head=H2), 3: _pr("merged", H2), 4: _pr(), 5: None}
+    got = ra.bundle_of(reqs, ["a", "b", "c", "d", "e"], pulls)
+    assert got.prs == (f"1@{H1}",)
+    assert got.kept == ("a", "c")
+    assert set(got.returned) == {"b", "d", "e"}
+    assert f"#2 の HEAD が {H1} から {H2} へ動いた" == got.returned["b"]
+    assert "HEAD を保存していない" in got.returned["d"]
+
+
+def test_5119_bundle_of_leaves_prs_empty_when_every_pr_is_merged():
+    reqs = _reqs(("a", {"prs": [1], "heads": {"1": H1}}), ("b", {"prs": [2]}))
+    got = ra.bundle_of(reqs, ["a", "b"], {1: _pr("merged", H2), 2: _pr("merged", H2)})
+    assert (got.prs, got.returned, got.kept) == ((), {}, ("a", "b"))
+
+
+def test_5119_start_queries_each_pr_once_and_sends_the_pinned_prs(opened, where):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    hub = _bundle_ports(pulls={10: _pr(), 11: _pr(head=H1)})
+    assert ra.advance_assembly(where, [first, second], hub.ports())["step"] == "start"
+    assert sorted(hub.pull_calls) == [10, 11]
+    assert hub.dispatched[0]["prs"] == f"10@{H1} 11@{H1}"
+    assert read_plan(opened, pid).assemblies[0]["prs"] == [f"10@{H1}", f"11@{H1}"]
+
+
+def test_5119_a_pr_already_in_main_is_not_sent(opened, where):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    hub = _bundle_ports(pulls={10: _pr("merged", H2), 11: _pr()})
+    ra.advance_assembly(where, [first, second], hub.ports())
+    assert hub.dispatched[0]["prs"] == f"11@{H1}"
+    assert read_plan(opened, pid).assemblies[0]["batch"] == [first, second]
+
+
+def test_5119_every_pr_in_main_is_assembled_as_before_without_prs(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    # 古い写しで `prs` を受けられなくても、すべて入っていれば起動できる（受け入れ条件 9）
+    hub = FakeReleasePorts(pulls={10: _pr("merged", H2)}, inputs=())
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    assert hub.dispatched[0]["prs"] is None
+    assert read_plan(opened, pid).assemblies[0]["prs"] == []
+
+
+def test_5119_a_moved_pr_returns_its_request_without_stuck_and_the_rest_is_assembled(opened, where):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    hub = _bundle_ports(pulls={10: _pr(head=H2), 11: _pr()})
+    assert ra.advance_assembly(where, [first, second], hub.ports())["step"] == "start"
+    view = read_plan(opened, pid)
+    assert view.requests[first].release["result"] == "returned"
+    assert f"{H1} から {H2}" in view.requests[first].release["reason"]
+    assert view.assemblies[0]["batch"] == [second]
+    assert hub.dispatched[0]["prs"] == f"11@{H1}"
+    assert not _kinds(view, ra.RELEASE_STUCK)
+
+
+def test_5119_every_request_returned_writes_no_generation_and_dispatches_nothing(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr(head=H2)})
+    got = ra.advance_assembly(where, [first], hub.ports())
+    view = read_plan(opened, pid)
+    assert got["returned"] == [first] and view.assemblies == () and hub.dispatched == []
+    assert view.requests[first].release["result"] == "returned"
+    assert ra.phase(view) == {"phase": "none", "batch": [], "ready": None}
+
+
+@pytest.mark.parametrize("merge", [{"commit": "squash"}, {"commit": "rebase"}])
+def test_5119_an_unsupported_setting_with_an_unmerged_pr_opens_stuck_and_sends_nothing(opened, where, merge):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = FakeReleasePorts(pulls={10: _pr()}, strategy=_unsupported(**merge))
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and "先にマージ" in stuck.body["reason"]
+    assert hub.dispatched == []
+
+
+def test_5119_a_workflow_without_the_prs_input_opens_stuck_with_the_guide(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()}, inputs={"step", "level"})
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and ra.WORKFLOW_GUIDE in stuck.body["reason"]
+    assert hub.dispatched == [] and read_plan(opened, pid).assemblies == ()
+
+
+def _ended_without_pr(opened, where, hub, *batch):
+    """開始と起動の後、実行が PR を作らずに終わったところまで進める。"""
+    assert ra.advance_assembly(where, list(batch), hub.ports())["step"] == "start"
+    hub.runs = [OWN_RUN]
+
+
+def test_5119_runs_ended_without_a_pr_restart_with_the_requests_that_did_not_move(opened, where):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    hub = _bundle_ports(pulls={10: _pr(), 11: _pr()})
+    _ended_without_pr(opened, where, hub, first, second)
+    hub.pulls[10] = _pr(head=H2)
+    got = ra.advance_assembly(where, [first, second], hub.ports())
+    view = read_plan(opened, pid)
+    assert got["step"] == "restart" and not _kinds(view, ra.RELEASE_STUCK)
+    assert view.requests[first].release["result"] == "returned"
+    assert [a["generation"] for a in view.assemblies] == [1, 2]
+    assert (view.assemblies[1]["batch"], view.assemblies[1]["prs"]) == ([second], [f"11@{H1}"])
+    assert hub.dispatched[-1]["prs"] == f"11@{H1}"
+
+
+def test_5119_a_restart_with_nothing_left_writes_only_the_returned(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    _ended_without_pr(opened, where, hub, first)
+    hub.pulls[10] = _pr(head=H2)
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "restart"
+    view = read_plan(opened, pid)
+    assert len(view.assemblies) == 1 and len(hub.dispatched) == 1
+    assert ra.phase(view)["phase"] == "none"
+
+
+def test_5119_runs_ended_without_a_pr_and_nothing_moved_still_open_stuck(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    _ended_without_pr(opened, where, hub, first)
+    got = ra.advance_assembly(where, [first], hub.ports())
+    assert read_plan(opened, pid).requests[got["request"]].body["kind"] == ra.RELEASE_STUCK
+
+
+def test_5119_an_unstarted_generation_written_before_prs_existed_is_regenerated(opened, where):
+    from ndf.progress import model, plan as _plan
+
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    with store.transaction(opened) as conn:
+        old = {"generation": 1, "batch": [first], "level": "", "after": 7}
+        _plan._append(conn, pid, [model.EventDraft("release_assembly_started", "workflow", "1", payload=old)])
+    hub = _bundle_ports(pulls={10: _pr()})
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "restart"
+    view = read_plan(opened, pid)
+    assert "prs" not in view.assemblies[0]
+    assert view.assemblies[-1]["generation"] == 2 and view.assemblies[-1]["prs"] == [f"10@{H1}"]
+    assert hub.dispatched[0]["prs"] == f"10@{H1}"
+
+
+def test_5119_reassembling_from_a_generation_that_is_no_longer_the_latest_writes_nothing(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    ra.advance_assembly(where, [first], hub.ports())
+    started = read_plan(opened, pid).assemblies[-1]
+    stale = {**started, "generation": 9}
+    got = ra._reassemble(where, stale, ra.Bundle((), {first: "動いた"}, ()), hub.ports())
+    view = read_plan(opened, pid)
+    assert got["stale"] is True and view.requests[first].release is None and len(view.assemblies) == 1

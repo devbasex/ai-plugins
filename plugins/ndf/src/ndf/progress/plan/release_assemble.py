@@ -20,6 +20,7 @@ from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY
 from ndf.core import approval_words, branch_strategy, merge_approval
+from ndf.domains.release import route_decide
 from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
@@ -97,7 +98,9 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
         return _phase(SETTLING if done else ANSWERED, batch, ready.key)
     if started is not None:
         ended = [r for k in (RELEASE_READY, RELEASE_STUCK) for r in _of_kind(view, k) if r.body.get("generation") == started["generation"]]
-        if not ended:
+        # 並びのリクエストがすべて結果（出し直しの `returned` を含む）を持てば、その世代はもう組み立てるものが無い
+        held = [view.requests[k] for k in batch if k in view.requests]
+        if not ended and not (held and all(r.release is not None for r in held)):
             return _phase(ASSEMBLING, batch)
     return _phase(NONE, targets(view))
 
@@ -148,13 +151,14 @@ def bump_owner(created_at: str, runs: Sequence[Mapping[str, Any]]) -> str:
 
 
 def next_assembly(seen: Mapping[str, Any]) -> str:
-    """組み立ての次の 1 つ（`cleanup`・`start`・`dispatch`・`launch`・`wait`・`ready`・`stuck`）。
+    """組み立ての次の 1 つ（`cleanup`・`start`・`dispatch`・`launch`・`wait`・`restart`・`ready`・`stuck`）。
 
     `seen` の項目: `unsettled`（前の版上げの PR かブランチの記録があり、片付いていない）・`started`（この世代の開始の記録が
     ある）・`plan_started`（この世代の組み立てのプランを起動した）・`bump`（この世代の実行が作った版上げの PR が開いている）・
     `foreign`（開いた版上げの PR が、この世代の実行の作ったものでない）・`dispatched`
     （この世代の組み立ての起動の記録がある）・`runs_done`（起動した組み立ての実行がすべて終わった）・`status`（プランの結果の
-    `status`。流れている間は None）・`presented`（プランのステップ `present` の出力がある）。
+    `status`。流れている間は None）・`presented`（プランのステップ `present` の出力がある）・`moved`（実行が PR を作らずに終わった後、
+    照会し直すと HEAD の動いた PR か入らなかった古いリクエストがある。あれば `restart`）。
 
     起動の記録が無くても、この世代の実行が作った版上げの PR が見つかれば起動し直さない（起動した後、記録を書く前に落ちた場合）。プランは提示の
     `gate` で終わるので、`ok` か `gate` で終わり、提示の出力があるときだけ `ready` にする（#4304 の決定の記録の前提 6）。
@@ -170,7 +174,9 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
             return "stuck"
         if not seen["dispatched"]:
             return "dispatch"
-        return "stuck" if seen["runs_done"] else "wait"
+        if not seen["runs_done"]:
+            return "wait"
+        return "restart" if seen.get("moved") else "stuck"
     if seen["status"] is None:
         return "wait"
     return "ready" if seen["status"] in PRESENTED_STATUSES and seen["presented"] else "stuck"
@@ -256,6 +262,7 @@ class Ports(NamedTuple):
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
+    - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -274,6 +281,58 @@ class Ports(NamedTuple):
     pushed_head: Callable[[str], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
+    workflow_inputs: Callable[[], frozenset[str]]
+
+
+class Bundle(NamedTuple):
+    """起動の前に PR を照会して分けた結果。`prs` は起動の入力に載せる `<番号>@<SHA>`、`returned` は出し直させるリクエストと理由、
+    `kept` は組み立てに残すリクエスト。"""
+
+    prs: tuple[str, ...]
+    returned: dict[str, str]
+    kept: tuple[str, ...]
+
+
+def _numbers_of(request: lane.Request) -> list[int]:
+    """リクエストが持つスプリントの PR の番号（`prs`。`heads` のキーも足す）。"""
+    found = {int(n) for n in request.body.get("prs") or []} | {int(n) for n in (request.body.get("heads") or {})}
+    return sorted(found)
+
+
+def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls: Mapping[int, Optional[Mapping[str, Any]]]) -> Bundle:
+    """照会した PR の状態と HEAD から、出し直させるリクエスト・`prs`・残すリクエストを分ける（I2）。
+
+    マージ済みの PR は `prs` に入れない。未マージの PR を持つリクエストは、保存した HEAD（`heads`）と今の HEAD が同じ PR だけを `prs` に入れ、
+    1 つでも違うか、`heads` を持たなければ、そのリクエストを `returned` にする。
+    """
+    prs: list[str] = []
+    returned: dict[str, str] = {}
+    for key in batch:
+        request = requests[key]
+        heads = request.body.get("heads") or {}
+        pins: list[str] = []
+        for number in _numbers_of(request):
+            got = pulls.get(number)
+            if got is not None and got["state"] == PR_MERGED:
+                continue
+            saved = heads.get(str(number))
+            if saved is None:
+                returned[key] = "HEAD を保存していないリクエストで、未マージの PR を組めない"
+                break
+            now = None if got is None else got["head"]
+            if got is None or got["state"] != PR_OPEN or now != saved:
+                returned[key] = f"#{number} の HEAD が {saved} から {now} へ動いた"
+                break
+            pins.append(f"{number}@{now}")
+        else:
+            prs.extend(p for p in pins if p not in prs)
+    return Bundle(tuple(prs), returned, tuple(k for k in batch if k not in returned))
+
+
+def _pulls_of(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:
+    """まとめたリクエストのスプリントの PR を、PR ごとに 1 回だけ照会する。"""
+    numbers = sorted({n for key in batch for n in _numbers_of(requests[key])})
+    return {n: ports.pull(n) for n in numbers}
 
 
 def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
@@ -407,20 +466,56 @@ def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, bo
         return table.open_request(conn, spec["plan_id"], {**body, "generation": generation}, reason, ACTOR)
 
 
-def _write_started(spec: Mapping[str, Any], batch: list[str], after: int) -> Optional[dict[str, Any]]:
-    """組み立ての開始の記録（`release_assembly_started`）を書き、その中身を返す。観測の後に進みか並びが変わっていれば None。"""
+def _return_requests(conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lanes, returned: Mapping[str, str]) -> None:
+    """リクエストごとに `release_recorded`（`result` が `returned`・`reason`）を書き、開いたリクエストはレーンの作業へ回答 `returned` を載せる。
+
+    結果の無いリクエストにだけ書く（同じ観測の打ち直しで重ねない）。レーンは `returned` を受けて新しい HEAD でリクエストを出し直す。
+    """
+    for key, reason in returned.items():
+        request = view.requests[key]
+        if request.release is not None:
+            continue
+        body = {"result": table.RETURNED, "reason": reason, "batch": [key]}
+        table._append(conn, plan_id, [model.EventDraft("release_recorded", ACTOR, key, payload=body)])
+        found = table.answered_row(conn, plan_id, rows, request) if request.closed is None else None
+        if found is not None:
+            lane.record_answer(conn, found[1], {"answer": table.RETURNED, "request": key, "reason": reason}, ACTOR)
+
+
+def _append_generation(
+    conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lanes, after: int, bundle: Bundle
+) -> Optional[dict[str, Any]]:
+    """排他の中で呼ぶ。`bundle.returned` を書き、`bundle.kept` が空でなければ、次の世代の開始の記録を同じトランザクションで追記して返す。
+
+    開始の記録は並びに `bundle.kept`、中身の `prs` に `bundle.prs`（空でも必ずキーを持つ。キーの無い記録はこの版より前の世代）を持つ。
+    進みと世代の確かめは呼び手が排他の中で済ませる。
+    """
+    _return_requests(conn, plan_id, view, rows, bundle.returned)
+    if not bundle.kept:
+        return None
+    generation = len(view.assemblies) + 1
+    batch = list(bundle.kept)
+    level = level_of(view, batch)
+    body = {"generation": generation, "batch": batch, "level": "" if level is None else level, "after": after, "prs": list(bundle.prs)}
+    table._append(conn, plan_id, [model.EventDraft("release_assembly_started", ACTOR, str(generation), payload=body)])
+    return body
+
+
+class _Wrote(NamedTuple):
+    """排他の中で書き終えた結果。`started` は書いた開始の記録で、並びが空（すべて出し直し）なら None。"""
+
+    started: Optional[dict[str, Any]]
+
+
+def _write_started(spec: Mapping[str, Any], batch: list[str], after: int, bundle: Bundle) -> Optional[_Wrote]:
+    """組み立ての開始の記録（`release_assembly_started`）と出し直しの記録を書く。観測の後に進みか並びが変わっていれば None。"""
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
-        view = lane.read_plan(conn, spec["plan_id"])[0]
+        view, rows = lane.read_view(conn, spec["plan_id"])
         now = phase(view)
         if view.state != lane.RUNNING or now["phase"] != NONE or now["batch"] != batch:
             return None
-        generation = len(view.assemblies) + 1
-        level = level_of(view, batch)
-        body = {"generation": generation, "batch": batch, "level": "" if level is None else level, "after": after}
-        draft = model.EventDraft("release_assembly_started", ACTOR, str(generation), payload=body)
-        table._append(conn, spec["plan_id"], [draft])
-        return body
+        return _Wrote(_append_generation(conn, spec["plan_id"], view, rows, after, bundle))
 
 
 def _level(started: Mapping[str, Any]) -> Optional[str]:
@@ -439,20 +534,97 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
         return True
 
 
-def _dispatch(spec: Mapping[str, Any], started: Mapping[str, Any], ports: Ports, step: str = "dispatch") -> dict[str, Any]:
-    """CD の workflow を `step=assemble` で起動し、起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。"""
+# 古いテンプレートの写しに `prs` を足す手順の手引き（`prs` の入力を持たない CD の workflow で止めるときの理由に添える）
+WORKFLOW_GUIDE = "plugins/ndf/skills/release/references/release-workflow.md"
+PRS_INPUT = "prs"
+
+
+def _blocker(bundle: Bundle, ports: Ports) -> Optional[str]:
+    """`prs` を付けて起動できない理由（付けないなら None）。設定が対象外か、本番ブランチの workflow が入力 `prs` を持たない。"""
+    if not bundle.prs:
+        return None
+    strategy = ports.strategy()
+    why = "ブランチ戦略の設定を読めない" if strategy is None else route_decide.bundle_unsupported(strategy)
+    if why is not None:
+        return f"{why}。この設定ではスプリントの PR を先にマージしてからまとめる"
+    if PRS_INPUT not in ports.workflow_inputs():
+        return (
+            f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
+            "このリクエストを閉じる"
+        )
+    return None
+
+
+def _checked(
+    spec: Mapping[str, Any], bundle: Bundle, batch: Sequence[str], ports: Ports, generation: Optional[int], expect: str
+) -> "Bundle | dict[str, Any]":
+    """`bundle` で `prs` を送れるかを確かめる。送れなければ、何も書かずに `release_stuck` を開いた結果を返す。"""
+    why = _blocker(bundle, ports)
+    return bundle if why is None else _stuck_without_pr(spec, generation, expect, list(batch), why)
+
+
+def _dispatch(
+    spec: Mapping[str, Any],
+    started: Mapping[str, Any],
+    ports: Ports,
+    step: str = "dispatch",
+    requests: Optional[Mapping[str, lane.Request]] = None,
+) -> dict[str, Any]:
+    """CD の workflow を `step=assemble` で起動し、起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。
+
+    開始の記録の `prs` が空でなければ、入力 `prs` に空白でつないで載せる。`prs` のキーを持たない世代（この版より前に書かれ、まだ起動して
+    いない）は、そのまま起動せず、今の PR で分け直して次の世代として書いてから起動する（`requests` を渡されたときだけ）。
+    """
+    if "prs" not in started and requests is not None:
+        return _regenerate(spec, started, ports, requests)
     generation = int(started["generation"])
-    at = ports.dispatch({"step": ASSEMBLE, "level": _level(started)})
+    at = ports.dispatch({"step": ASSEMBLE, "level": _level(started), "prs": " ".join(started.get("prs") or []) or None})
     if not _write_dispatched(spec, generation, at):
         return _moved_on("観測の後に組み立ての進みが変わった")
     return {"ok": True, "step": step, "generation": generation}
 
 
-def _start(spec: Mapping[str, Any], batch: list[str], ports: Ports) -> dict[str, Any]:
-    """開始の記録を書き、その世代の組み立てを CD の workflow で起動する。起動に失敗しても開始の記録は残る（次は `dispatch`）。
+def _regenerate(spec: Mapping[str, Any], started: Mapping[str, Any], ports: Ports, requests: Mapping[str, lane.Request]) -> dict[str, Any]:
+    """`prs` のキーを持たない未起動の世代を、新しい組み立ての始まりと同じ照会と確かめを通して、次の世代として起動する。"""
+    batch = list(started["batch"])
+    bundle = bundle_of(requests, batch, _pulls_of(requests, batch, ports))
+    checked = _checked(spec, bundle, batch, ports, int(started["generation"]), ASSEMBLING)
+    return checked if isinstance(checked, dict) else _reassemble(spec, started, checked, ports)
+
+
+def _reassemble(spec: Mapping[str, Any], started: Mapping[str, Any], bundle: Bundle, ports: Ports) -> dict[str, Any]:
+    """`returned` と次の世代の開始の記録を同じトランザクションで書き、次の世代を起動する。
+
+    進みが組み立て中で、最新の世代が `started` と同じときだけ書く。違えば何も書かずに `stale`。残りが空なら `returned` だけを書く。
+    """
+    after = ports.latest_run()
+    with _plan_conn(spec) as conn:
+        lane.lock_plan(conn, spec["plan_id"])
+        view, rows = lane.read_view(conn, spec["plan_id"])
+        if view.state != lane.RUNNING or phase(view)["phase"] != ASSEMBLING or view.assemblies[-1]["generation"] != started["generation"]:
+            return _moved_on("観測の後に組み立ての進みか世代が変わった")
+        body = _append_generation(conn, spec["plan_id"], view, rows, after, bundle)
+    if body is None:
+        return {"ok": True, "step": "restart", "returned": sorted(bundle.returned)}
+    return _dispatch(spec, body, ports, "restart")
+
+
+def _restart(spec: Mapping[str, Any], started: Mapping[str, Any], bundle: Bundle, ports: Ports) -> dict[str, Any]:
+    """組み立ての実行が PR を作らずに終わった世代を、動いた PR のリクエストへ `returned` を書いて、残りで次の世代として組み直す。
+
+    `bundle` は終わった実行を見つけた観測の照会の結果（`_assembling_seen`。同じ呼び出しの中で照会し直さない）。
+    `_write_started` は呼ばない（進みが `none` でないと次の世代を書かない）。
+    """
+    checked = _checked(spec, bundle, started["batch"], ports, int(started["generation"]), ASSEMBLING)
+    return checked if isinstance(checked, dict) else _reassemble(spec, started, checked, ports)
+
+
+def _start(spec: Mapping[str, Any], batch: list[str], requests: Mapping[str, lane.Request], ports: Ports) -> dict[str, Any]:
+    """PR を照会して分け、開始の記録を書き、その世代の組み立てを CD の workflow で起動する。起動に失敗しても開始の記録は残る（次は `dispatch`）。
 
     起動の前から開いている版上げの PR があれば、始めずに `release_stuck` を開く。この計画が作ったものではないので、
-    採りも片付けもしない（中身に PR とブランチを持たせない）。
+    採りも片付けもしない（中身に PR とブランチを持たせない）。HEAD が動いた PR のリクエストは `returned` にして外し、`release_stuck` は
+    開かない（I2）。照会は PR ごとに 1 回で、同じ結果から main に入った PR を `prs` から外す。
     """
     if (bump := ports.open_bump()) is not None:
         reason = (
@@ -460,11 +632,17 @@ def _start(spec: Mapping[str, Any], batch: list[str], ports: Ports) -> dict[str,
             "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
         )
         return _stuck_without_pr(spec, None, NONE, batch, reason)
+    bundle = bundle_of(requests, batch, _pulls_of(requests, batch, ports))
+    checked = _checked(spec, bundle, batch, ports, None, NONE)
+    if isinstance(checked, dict):
+        return checked
     # この世代の実行は、起動の前の最新の実行より後のものである（前の世代の実行を拾わない）
-    body = _write_started(spec, batch, ports.latest_run())
-    if body is None:
+    wrote = _write_started(spec, batch, ports.latest_run(), checked)
+    if wrote is None:
         return _moved_on("観測の後に組み立ての進みか並びが変わった")
-    return _dispatch(spec, body, ports, "start")
+    if wrote.started is None:
+        return {"ok": True, "step": "start", "returned": sorted(checked.returned)}
+    return _dispatch(spec, wrote.started, ports, "start")
 
 
 def _launch(spec: Mapping[str, Any], started: Mapping[str, Any], bump: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
@@ -608,7 +786,7 @@ def _tell_unlisted(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str
     return _tell_waiting(spec, view, batch, {"step": ASSEMBLE, "detail": detail}, reason)
 
 
-def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
+def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optional[Mapping[str, lane.Request]] = None) -> dict[str, Any]:
     """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`・使わない PR `other`）。
     外を読むのは要る分だけ。
 
@@ -621,6 +799,12 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
     owner = bump_owner(str(found["created_at"]), runs) if found is not None else None
     foreign = owner == FOREIGN and bool(runs or not dispatched)
+    runs_done = bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs)
+    # 実行がすべて終わって、版上げの PR もまとめの PR も無いときだけ照会し直す（動いた PR か入らなかった古いリクエストが原因かを見る）
+    bundle = None
+    if got is None and found is None and runs_done and requests is not None:
+        batch = list(started["batch"])
+        bundle = bundle_of(requests, batch, _pulls_of(requests, batch, ports))
     return {
         "unsettled": False,
         "started": True,
@@ -630,7 +814,9 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]
         "other": found if foreign else None,
         "dispatched": dispatched is not None or owner == WAIT,
         "unlisted": got is None and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
-        "runs_done": bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs),
+        "runs_done": runs_done,
+        "moved": bundle is not None and bool(bundle.returned),
+        "bundle": bundle,
         "status": None if got is None else got.get("status"),
         "presented": got is not None and got["status"] is not None and PRESENT_STEP in got["steps"],
         "got": got,
@@ -663,18 +849,20 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
             if record is not None:
                 # リモートが片付いた後に残った手元（片付けのステップの失敗・人がブランチを消した場合）を消す
                 _discard_local(record, ports)
-            return _start(spec, wanted, ports)
+            return _start(spec, wanted, view.requests, ports)
         started = view.assemblies[-1]
-        seen = _assembling_seen(started, ports)
+        seen = _assembling_seen(started, ports, view.requests)
         step = next_assembly(seen)
         if step == "dispatch":
-            return _dispatch(spec, started, ports)
+            return _dispatch(spec, started, ports, requests=view.requests)
         if step == "launch":
             bump = seen["bump"]
             made = _bump_made(bump["pr"], bump["branch"], bump["head"])
             return _launch(spec, started, seen["bump"], ports)
         if step == "wait":
             return _tell_unlisted(spec, view, wanted) if seen["unlisted"] else {"ok": True, "step": "wait"}
+        if step == "restart":
+            return _restart(spec, started, seen["bundle"], ports)
         if not seen["plan_started"]:
             return _assembled_without_pr(spec, started, seen["other"])
         values = seen["got"]["values"]

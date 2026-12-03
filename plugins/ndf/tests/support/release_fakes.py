@@ -38,7 +38,9 @@ class FakeReleasePorts:
     """差し替えた外への呼び出し（`ra.Ports`）。PR の状態・ブランチの先頭・開いた版上げの PR・CD の実行・プランの結果を持ち、
     呼ばれた順を `calls` に残す。"""
 
-    def __init__(self, pulls=None, branches=None, results=None, refuse_delete=False, bump=None, runs=(), parents=None):
+    def __init__(
+        self, pulls=None, branches=None, results=None, refuse_delete=False, bump=None, runs=(), parents=None, strategy=None, inputs=None
+    ):
         self.pulls = dict(pulls or {})
         self.branches = dict(branches or {})
         self.results = dict(results or {})
@@ -55,6 +57,12 @@ class FakeReleasePorts:
         self.listed_after = []
         # 版上げの PR の番号 → そろったリリース記録（`Ports.release_record`）
         self.records = {}
+        # `Ports.strategy` が返す設定と、`Ports.workflow_inputs` が返す CD の workflow の入力の名前
+        self.current_strategy = strategy
+        self.inputs = frozenset({"step", "level", "pr", "prs"} if inputs is None else inputs)
+        # 起動の入力の全体（`calls` は組み立ての `step` と桁だけを持つ）
+        self.dispatched = []
+        self.pull_calls = []
 
     def ports(self):
         return ra.Ports(
@@ -67,15 +75,20 @@ class FakeReleasePorts:
             start_plan=self._start,
             plan_result=lambda generation: self.results.get(generation),
             parent=lambda commit: self.parents.get(commit),
-            pull=lambda number: self.pulls.get(number),
+            pull=self._pull,
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
             discard_local=self._discard,
             pushed_head=lambda branch: self.pushed,
             release_record=lambda number: self.records.get(number),
-            strategy=lambda: None,
+            strategy=lambda: self.current_strategy,
+            workflow_inputs=lambda: self.inputs,
         )
+
+    def _pull(self, number):
+        self.pull_calls.append(number)
+        return self.pulls.get(number)
 
     def _runs(self, after):
         self.listed_after.append(after)
@@ -87,6 +100,7 @@ class FakeReleasePorts:
 
     def _dispatch(self, inputs):
         # 組み立ての起動は桁、マージの起動は版上げの PR の番号を持つ
+        self.dispatched.append(dict(inputs))
         self.calls.append(("dispatch", inputs["step"], inputs["pr"] if inputs["step"] == "merge" else inputs["level"]))
         return f"t{len(self.calls)}"
 
