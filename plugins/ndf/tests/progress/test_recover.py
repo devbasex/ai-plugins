@@ -95,7 +95,7 @@ def _stopped(st, gaps, *, mode="standard", step="design-pr-review", plan_record=
         work = work_root(st.root, tid) / "document-review" / f"{step}-g0"
         work.mkdir(parents=True)
         (work / "run.json").write_text(json.dumps({"key": "k1", "start": start}), encoding="utf-8")
-        write_values(work, "design-pr-review", {"review": DEFAULT_REVIEW if review is None else review}, {}, False)
+        write_values(work, "design-pr-review", {"review": DEFAULT_REVIEW if review is None else review}, {}, (False, False))
     v = run.read(st, tid)
     return tid, v.events[-1].seq
 
