@@ -336,19 +336,13 @@ def _assemble_run(doc: dict, job: str = "assemble") -> str:
 
 
 def test_the_cd_workflow_takes_prs_and_dispatch_and_names_the_merge_run_by_them() -> None:
-    """`release-cd.yml` は `prs`・`dispatch` を受け、`step` が merge のとき実行の名前に PR・承認の空欄・起動の要求を持つ。"""
+    """`release-cd.yml` は `prs`・`dispatch` を受け、`step` が merge のとき実行の名前に PR・承認の空欄・起動の識別子を `format(` で持つ。"""
     doc = _doc(_CD_WORKFLOW)
     inputs = _on(doc)["workflow_dispatch"]["inputs"]
     assert {"prs", "dispatch"} <= set(inputs)
     name = doc["run-name"]
-    assert "inputs.step == 'merge'" in name and "ndf merge pr={0} approval= dispatch={1}" in name
+    assert "inputs.step == 'merge'" in name and "format('ndf merge pr={0} approval= dispatch={1}'" in name
     assert "inputs.pr" in name and "inputs.dispatch" in name
-
-
-def test_the_cd_merge_run_name_matches_the_form_dispatch_merge_looks_for() -> None:
-    """名前の形は `ndf merge pr=<番号> approval=<ID> dispatch=<数字>` と同じ字の並び（approval は空欄）。"""
-    form = _doc(_CD_WORKFLOW)["run-name"]
-    assert "format('ndf merge pr={0} approval= dispatch={1}'" in form
 
 
 def test_assemble_passes_prs_to_release_steps_in_the_three_workflows() -> None:

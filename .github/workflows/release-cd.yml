@@ -53,16 +53,16 @@ on:
         description: merge するリリースの PR の番号
         required: false
       prs:
-        description: assemble で本番ブランチへ入れてから組むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。#5119）
+        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へ取り込むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る。#5119）
         required: false
         default: ""
       dispatch:
-        description: 起動の要求の記録のコメントの ID（実行の名前にだけ使う。ndf release-steps dispatch-merge が渡す）
+        description: 耐久ワークフローがマージの起動ごとに作って渡す識別子（32 桁の 16 進数。実行の名前にだけ使い、実行を起動に結び付ける）
         required: false
         default: ""
 
-# merge の実行の名前は PR・承認（この workflow は承認の ID を受けないので空欄）・起動の要求を持つ（ndf release-steps dispatch-merge が
-# 同じ承認の実行を見分ける形 `ndf merge pr=<番号> approval=<ID> dispatch=<数字>`。#4795・#5119）
+# merge の実行の名前は PR・承認（この workflow は承認の ID を受けないので空欄）・起動の識別子を持つ。耐久ワークフローは
+# `ndf merge pr=<番号> approval= dispatch=<起動の識別子>` の pr= と dispatch= が合う実行だけを、その起動の実行として読む（#5119）
 run-name: >-
   ${{ (github.event_name == 'workflow_dispatch' && inputs.step == 'merge')
   && format('ndf merge pr={0} approval= dispatch={1}', inputs.pr, inputs.dispatch)
