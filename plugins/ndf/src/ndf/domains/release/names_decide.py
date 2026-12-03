@@ -29,7 +29,7 @@ DEFAULT_BRANCH = branch_strategy.RELEASE_BRANCH_DEFAULT
 VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
-# 書式との形だけの照合（版の妥当性を見ない。工程の PR の見分けが使う）で `{version}` に当てる形
+# 書式に形だけ合うかの判定（バージョンの妥当性を見ない。工程の PR の見分けが使う）で `{version}` に当てる形
 _LOOSE_VERSION_FORM = r".+"
 _PLACEHOLDER = re.compile(r"\{(?:version|plugin)\}")
 
