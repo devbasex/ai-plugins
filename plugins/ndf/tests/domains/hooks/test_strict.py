@@ -158,6 +158,46 @@ def test_heredoc_bodies_are_not_read_as_commands(tmp_path):
     assert _check(repo, "cat <<'EOF'\nx\nEOF\ngh pr merge 3") is not None
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<'E\"F'\nbody\nE\"F\ngh pr merge 3",
+        "cat <<-EOF\n\tbody\n\tEOF\ngh pr merge 3",
+        "cat <<EOF\nbody\nEOF \ngh pr merge 1\nEOF\ngh pr merge 3",
+    ],
+)
+def test_the_heredoc_ends_at_the_line_bash_ends_it(tmp_path, command):
+    """ヒアドキュメントの終わりの行は、Bash と同じく引用を外した終わりの語で照らす（`<<-` は先頭のタブだけを外す）。後ろの文を読み飛ばさない。"""
+    got = _check(make_repo(tmp_path / "r", deliveries=AUTO), command)
+    assert got is not None and "--pr 3" not in got.reason and "自動で本番へ届く" in got.reason
+
+
+def test_a_command_substitution_in_a_redirection_target_is_inspected(tmp_path):
+    """リダイレクトの転送先は引数ではないが、中のコマンド置換は実行されるので検査する。"""
+    repo = make_repo(tmp_path / "r", deliveries=AUTO)
+    assert _check(repo, 'echo ok >"$(gh pr merge 5085 --squash)"') is not None
+    assert _check(repo, 'cd /tmp 2>"$(gh pr merge 5085 --squash)"') is not None
+
+
+def test_a_redirection_right_after_and_and_does_not_hide_the_cd(tmp_path):
+    """`&&>` の 2 つ目の `&` を `&>` と読まず、直前の `cd` を裏で走らせる文と取り違えない。"""
+    session = make_repo(tmp_path / "session", slug="owner/session", deliveries=MANUAL)
+    target = make_repo(tmp_path / "target", slug="owner/target", deliveries=AUTO)
+    assert _check(session, f"cd {target}&&>log gh pr merge 5085 --squash") is not None
+
+
+def test_a_path_with_a_private_use_character_is_read_as_written(tmp_path):
+    """入力の文字を別の文字に置き換えずに読む（私用領域の文字を含むパスへ cd しても、そのパスを調べる）。"""
+    target = make_repo(tmp_path / "t;", deliveries=AUTO)
+    assert _check(make_repo(tmp_path / "s", deliveries=MANUAL), f"cd '{target}' && gh pr merge 5085 --squash") is not None
+
+
+def test_a_multiline_here_string_does_not_stop_the_reading(tmp_path):
+    """リダイレクトの転送先の引用が次の行へ続いても、閉じない引用と取り違えず、後ろの文を読む。"""
+    repo = make_repo(tmp_path / "r", deliveries=MANUAL)
+    assert _check(repo, "cat <<< 'a\nb'; gh pr merge 5085 --squash") is None
+
+
 def test_other_tools_and_events_are_not_judged(tmp_path):
     repo = make_repo(tmp_path / "r", deliveries=AUTO)
     payload = bash(repo, "gh pr merge 1")
@@ -525,6 +565,15 @@ def test_disable_auto_set_to_false_is_not_read_as_disabling(tmp_path):
     assert "マージはせず" not in _auto(tmp_path, "gh pr merge -R owner/repo --squash --disable-auto --disable-auto=false 5085")
 
 
+@pytest.mark.parametrize(
+    "command", ["gh pr merge -R owner/repo --squash=on --squash 5085", "gh pr merge -R owner/repo --disable-auto=yes 5085"]
+)
+def test_a_flag_value_that_github_cli_cannot_read_is_guided_to_neither_operation(tmp_path, command):
+    """GitHub CLI（pflag）が真偽値として読めない値は引数の誤りで、後の指定で上書きされない。マージも解除も勧めない。"""
+    reason = _auto(tmp_path, command)
+    assert "真偽値" in reason and "ndf ci merge --repo" not in reason and "マージはせず" not in reason
+
+
 def test_flags_that_github_cli_rejects_together_are_guided_to_neither_operation(tmp_path):
     """`--auto`・`--disable-auto`・`--admin` を同時に書いた呼び出しは GitHub CLI が拒むので、解除もマージも勧めない。"""
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto --auto 5085")
@@ -536,6 +585,20 @@ def test_another_host_with_a_match_head_commit_keeps_the_head_condition(tmp_path
     command = f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --match-head-commit {SHA}"
     reason = _auto(tmp_path, command)
     assert SHA in reason and "マージボタン" in reason and "そのホストの画面か" not in reason
+    assert "merge_method に squash" in reason
+
+
+@pytest.mark.parametrize(
+    "command, refused",
+    [
+        ("gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --match-head-commit abc1234", "40 桁"),
+        (f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --auto --match-head-commit {SHA}", "--auto"),
+    ],
+)
+def test_another_host_shows_the_rest_api_only_when_the_condition_is_kept(tmp_path, command, refused):
+    """別のホストでも、完全な SHA を先に求め、直接のマージと同じ操作だと確かめられないときは REST API のマージを勧めない。"""
+    reason = _auto(tmp_path, command)
+    assert refused in reason and "REST API" not in reason
 
 
 @pytest.mark.parametrize(
