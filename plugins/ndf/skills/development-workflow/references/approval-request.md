@@ -403,47 +403,46 @@ ndf records mvv cite --gate <design か release> --base <ベースブランチ> 
 
 ## 読み手役の確認
 
-**承認や判断を求める質問は、読み手役が質問の文と文書を読んで確かめてから出す。** 誰が読ませるかは質問の種類で分かれる。MVV 判定で承認ゲートを通し、
-人に尋ねないときは行わない。
+**読み手役の確認は、承認資料と質問の文を読み手に通じる文にするために行う。** hook は、読み手役の確認の記録が無い質問を止めない。
+記録が無くても、質問は利用者へ届く。ただし、承認ゲートの質問は、工程の読み手役のステップ（`design-reading`・`release-reading`）が作って読み手役に読ませた質問を、
+そのまま出す。判断の質問は、質問を出す AI が読み手役に読ませて記録してよい。MVV 判定で承認ゲートを通し、人に尋ねないときは行わない。
 
 | 質問 | 読ませる担当 | 質問を出す AI がすること |
 | --- | --- | --- |
-| 承認ゲート（`ndf-gate:1`・`ndf-gate:2`） | 工程のステップ（`ndf document-rebuild gate`。工程の外の承認は同じコマンドを打つ） | 記録と突き合わせて、記録した質問をそのまま出す。読み手役は自分で起動しない。判断の材料と質問の文も自分で書かない |
-| 判断の質問（`ndf-ask:`） | 質問を出す AI | 質問の文と、その直前に示す材料を読ませて記録する |
+| 承認ゲート（`ndf-gate:1`・`ndf-gate:2`） | 工程のステップ（`ndf document-rebuild gate`。工程の外の承認は同じコマンドを打つ） | 結果の `outputs.questions` が指す質問をそのまま出す。読み手役は自分で起動しない。判断の材料と質問の文も自分で書かない |
+| 判断の質問（`ndf-ask:`） | 質問を出す AI | 記録せずに出してよい。読み手役に読ませて記録するのは任意の確かめ |
 
 ### 承認ゲートの質問
 
 承認資料と質問の文は、工程の承認ゲートの直前のステップ（`design-reading`・`release-reading`）が作り、読み手役に読ませて記録する。
 流れは [document-rebuild の「承認の前の確認」](../../document-rebuild/SKILL.md#承認の前の確認) にある。設計承認の資料は、承認する
-Pull Request のコメントにある（PR の題と本文は書き換えない）。会話のセッションのリリース（[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)を含む）と、
+Pull Request のコメントにある（PR の題と本文は書き換えない）。質問は状態の保存先の `questions.json` に書かれ、そのパスは読み手役のステップの結果の
+`outputs.questions` に返る。会話のセッションのリリース（[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)を含む）と、
 状態を持たない単発の承認では、承認を問う直前に
 `ndf document-rebuild gate --gate <design か release> [--pr <番号>] [--material <承認資料>] --state-dir <保存先> --out <結果のファイル>`
 を打つ（`--material` はリリースだけで、直した資料は結果の `outputs.material` のパスにある）。
 
-1. **記録と突き合わせる。** `ndf records reading check --gate <design か release> --pr <番号> --questions-out <ファイル>` を打つ（会話のセッションの
-   リリースでは `present` に渡す資料を `--material <ファイル>` で足す）。PR を 1 回読み、決まった形の質問を作り直してファイルへ書き、記録と
-   突き合わせる。別のセッションでも同じコマンドで質問を得る。`<ファイル>` には、`mktemp -d` で新しく作ったディレクトリの中の、まだ無いファイルのパスを渡す
-   （既にあるファイルは上書きされる）。質問を出し終えたら、そのディレクトリを消す
-2. **合わなければ確認をやり直す。** `stopped` の `precondition` の語が `no_record`・`head_moved`・`material_changed` なら、読み手役を自分で
-   起動せず、承認の待ち方に合わせてやり直す。やり直した後は、前の質問・承認資料・回答のコマンドを使わず、手順 1 に戻る
+1. **質問を得る。** 工程の承認ゲートでは、読み手役のステップの結果の `outputs.questions` が指す `questions.json` の質問を使う。工程の外の承認では、上の `ndf document-rebuild gate` の結果の
+   `outputs.questions` の質問を使う。記録との突き合わせ（`ndf records reading check`）は打たない
+2. **対象が変わったときだけ作り直す。** 承認ゲートで待っている間に、承認する Pull Request の head や承認資料が変わったら、前の質問・承認資料・回答のコマンドを使わず、
+   承認の待ち方に合わせて作り直す。hook を通すために打つ手順ではない
 
-   | 承認の待ち方 | やり直し方 |
+   | 承認の待ち方 | 作り直し方 |
    | --- | --- |
    | 工程の承認ゲートで待っている（`finish` で手で終えた回答待ちを除く。`reread` が断るので、設計は [approval-answer.md の「手で終えた設計の質問を読み手役の確認に通す」](approval-answer.md#手で終えた設計の質問を読み手役の確認に通す)、デプロイなしは同じファイルの「[デプロイなしで終える承認](approval-answer.md#デプロイなしで終える承認)」に従う） | `ndf progress reread <ステートマシンの ID>`。`ndf document-rebuild gate` は直接打たない。読み手役のステップを打ち直し、承認ゲートの待ちを新しい質問の id と今の対象で出し直す。結果に `metrics.gate` があれば、そこから head と回答のコマンドを読み直す。次の操作が作業の待ち（`wait`）なら、結果の `next` のコマンドを打ち、待った後の結果の `metrics.gate` から読み直す |
-   | 会話のセッションのリリース | 返った語が何でも、先に承認資料に記載されたコミットと今の PR の head を比べる。PR の題と head が一緒に変わると `head_moved` でなく `no_record` が返るので、語では head が動いたかを判断しない。違っていれば、今の head の承認資料を用意する。用意の仕方はリリースの PR の種類で違う（[release-steps.md の「承認資料の対象のコミットを合わせる」](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）。続けて `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果のファイル>` を打ち直し、`outputs.material.path` のファイルで `present` を打ち直す。資料か head が違えば提示し直される |
+   | 会話のセッションのリリース | 先に承認資料に記載されたコミットと今の PR の head を比べる。違っていれば、今の head の承認資料を用意する。用意の仕方はリリースの PR の種類で違う（[release-steps.md の「承認資料の対象のコミットを合わせる」](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）。続けて `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果のファイル>` を打ち直し、`outputs.material.path` のファイルで `present` を打ち直す。資料か head が違えば提示し直される |
 
-   `no_pr`（記録に無い Pull Request を承認しようとしている）は、その Pull Request を指定して `gate` を打つ。`unknown`（GitHub から PR を読めない）なら、
-   理由を報告して、承認を求める手順をそこで止める。PR を読めるようになったら `check` を打ち直し、成功して書き出された質問を使う。
    `ndf document-rebuild gate` が `stopped`（`precondition`。PR の題か本文の直しが要る）を返したら、PR の題か本文を
-   直してから、同じコマンドか工程を打ち直す
+   直してから、同じコマンドか工程を打ち直す。GitHub から PR を読めないなら、理由を報告して、承認を求める手順をそこで止める
 3. **質問を出す。** 出し方はランタイムで違う
-   - **Claude Code**: 手順 1 が書いた `questions` を 1 字も変えずに `AskUserQuestion` へ渡す。`metadata.source` に区分（`ndf-gate:1` か
-     `ndf-gate:2`）を足す（質問のキーは変わらない）。変えると、記録と合わずに hook が質問を止める（[asking.md](asking.md) の「質問の前に調べること」）
-   - **ほかのランタイム**: 手順 1 が書いた質問の文と選択肢を変えずに、区分の名前を先頭に書いて出す（[asking.md](asking.md) の「ランタイムごとの扱い」）
+   - **Claude Code**: 手順 1 の `questions` を 1 字も変えずに `AskUserQuestion` へ渡す。`metadata.source` に区分（`ndf-gate:1` か
+     `ndf-gate:2`）を足す（質問のキーは変わらない）。質問の文を自分で書き換えない。読み手役が確かめた文と、利用者に出る文が食い違うためである
+   - **ほかのランタイム**: 手順 1 の質問の文と選択肢を変えずに、区分の名前を先頭に書いて出す（[asking.md](asking.md) の「ランタイムごとの扱い」）
 
 ### 判断の質問
 
 読み手役・合格の条件・回数・直し方は [document-rebuild の「読み手役に読ませる」](../../document-rebuild/SKILL.md#読み手役に読ませる) にある。
+**この節の手順は任意である。** hook は記録の無い判断の質問を止めないので、質問の文と材料を読み手に通じる文にしたいときに行う。行わなければ、そのまま質問を出す。
 
 1. **読ませる。** 読ませるものは、質問の文と、その直前に示す材料である。1 回目が不合格なら同じ範囲で 2 回目まで直す
    - **起動**: Claude Code では、新しい `ndf:worker` を起動する。ほかのランタイムでは、`external-ai` で別の CLI を呼ぶ。`prompt` は
@@ -454,7 +453,7 @@ Pull Request のコメントにある（PR の題と本文は書き換えない�
      `question` と `material` の 2 行を書く
 2. **2 回目に挙がった「判断や作業を誤らせる文」と、直さなかった「読みにくいだけの文」を材料に書く。** 書き方は document-rebuild の表の
    「2 回目にも残った文」「読みにくいだけの文」のとおり
-3. **記録して出す。** 出す質問と同じ `questions` を JSON ファイルに書き、`ndf records reading add --file <JSON>` を打つ。判断の質問は
+3. **記録して出す。** 記録するときは、出す質問と同じ `questions` を JSON ファイルに書き、`ndf records reading add --file <JSON>` を打つ。判断の質問は
    `prs` を空の配列にする。`result` は、合格なら `passed`、2 回目にも残ったなら `remained`
 
    ```json
@@ -468,13 +467,12 @@ Pull Request のコメントにある（PR の題と本文は書き換えない�
    }
    ```
 
-   Claude Code では記録した `questions` を 1 字も変えずに `AskUserQuestion` へ渡す
+   Claude Code では読ませた `questions` を 1 字も変えずに `AskUserQuestion` へ渡す
 
 ### 読み手役を起動できないとき
 
 判断の質問だけに当てる。書いた担当が読み手の立場で読み直し、起動できなかった理由と読み直したものを材料に書く。「読み手役が確認した」とは
-書かず、記録もしない。Claude Code では `check` を打たずに質問を出し、hook が止めたら同じ質問を出し直す（止めるのは 2 回までで、3 回目は
-注意を付けて出せる）。承認ゲートの確認で読み手役を起動できないときは、`gate` と工程が `stopped` で止まる。原因を直して打ち直し、読まずに
+書かず、記録もしない。そのまま質問を出す。承認ゲートの確認で読み手役を起動できないときは、`gate` と工程が `stopped` で止まる。原因を直して打ち直し、読まずに
 承認を求めない。
 
 ## 止まる手段
@@ -486,7 +484,7 @@ Pull Request のコメントにある（PR の題と本文は書き換えない�
 ほかのランタイムでは [asking.md](asking.md) の「ランタイムごとの扱い」のとおりに質問を出し、利用者の回答が届くまで承認ゲートの先へ進まない。
 
 **質問には承認ゲートの区分を付ける。** `AskUserQuestion` の入力に `"metadata": {"source": "ndf-gate:1"}`（設計 Pull Request のマージ）か
-`"ndf-gate:2"`（本番系へ届く操作・制作物承認）を入れる。区分の無い質問は出さない。読み手役の記録が無い質問は hook が止める。区分の SSOT は [asking.md](asking.md) にある。
+`"ndf-gate:2"`（本番系へ届く操作・制作物承認）を入れる。区分の無い質問は出さない（レーンでは hook が拒否する）。区分の SSOT は [asking.md](asking.md) にある。
 
 **承認ゲートに限らず、判断を求めるときは先に材料を示す**（何を決めるか・分かったこと・根拠の場所・
 選択肢ごとに何が変わるか・推奨とその理由）。形は `decision-request` が定める。この文書の承認資料は、

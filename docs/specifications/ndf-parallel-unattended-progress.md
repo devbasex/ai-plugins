@@ -52,7 +52,7 @@ graph TD
 | `progress/plan/run_order.py`・`progress/lane/rules.py` | 重なりの既定の順序と、触る場所を比較から外す扱い |
 | `progress/plan/release_assemble.py`・`release_ports.py`、`contracts/templates/lanes-release.json` | まとめたリリースの組み立て、承認の後のマージ、記録、片付け |
 | `progress/plan/keep.py`・`keep_decide.py` | 見守りプロセスの本体と判断、起動し直しの環境 |
-| `domains/hooks/guards/ask.py`・`reading_check.py` | レーンの質問の拒否と、拒否の回数 |
+| `domains/hooks/guards/ask.py` | レーンの質問の拒否と、拒否の回数（当時は `reading_check.py` も触った。#5132 で外した） |
 | `domains/relay/wrapper_ask.py`・`wrapper_answer.py`・`wrapper_notice.py`・`cli.py` | 質問の打ち直しと止まり、回答の入力、停止の知らせ、`ndf relay answer`・`denials-reset` |
 | `progress/plan/external.py`・`progress/gate/lane_notice.py` | 外のオーガナイザーとのファイル |
 | `contracts/domains/env.json` の列 `keeper` | 見守りプロセスが残す・数える・取り除く環境変数の一覧 |

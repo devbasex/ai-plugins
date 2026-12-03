@@ -32,7 +32,7 @@
 | 読み手役の worker への指示 | [document-rebuild-gate.md](../../plugins/ndf/contracts/worker/document-rebuild-gate.md) |
 | 読み手役に読ませた記録（`reading-docs.jsonl`）の行のスキーマ | [reading-docs.schema.json](../../plugins/ndf/contracts/schemas/internal/reading-docs.schema.json) |
 
-読み手役の確認の中身と、質問を止める hook `reading-check` は [ndf-writing-criteria-and-reading-check.md](ndf-writing-criteria-and-reading-check.md) が扱う。
+読み手役の確認の中身は [ndf-writing-criteria-and-reading-check.md](ndf-writing-criteria-and-reading-check.md) が扱う。質問を止める hook `reading-check` は外した（#5132）。外した理由と、質問を止めなくなった後の決まりは、この文書の「質問を止める hook を外した」にある。
 
 ## 用語
 
@@ -57,7 +57,7 @@
 
 含む: 設計承認ゲートとリリース承認ゲートの承認資料と質問の文の確認、その記録と突き合わせ、まとめたリリースの承認の経路、会話のセッションのリリースの承認の証跡。
 
-含まない: 判断の質問（`ndf-ask:`）の確認（質問を出す AI が読ませる）、読み手役の合否と回数の決まり、hook の判定の条件、承認ゲートの数と位置、PR を伴わない承認。
+含まない: 判断の質問（`ndf-ask:`）の確認（質問を出す AI が読ませる）、読み手役の合否と回数の決まり、承認ゲートの数と位置、PR を伴わない承認。
 
 ## 仕様
 
@@ -236,9 +236,9 @@ PR の題と本文を誰が直すかは決めていない（工程を進めて�
 ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
 ```
 
-`check` は PR を 1 回読み、その題で決まった形の質問を作り直して `--questions-out` のファイルへ書き、記録と突き合わせる。hook と同じ選び方（リポジトリと質問のキーが一致する最後の行）で `reading-checks.jsonl` の行を選び、行の指紋（行の JSON の SHA-256）で完了の行と結び付ける。完了の行の無い記録は使わない。
+`check` は PR を 1 回読み、その題で決まった形の質問を作り直して `--questions-out` のファイルへ書き、記録と突き合わせる。リポジトリと質問のキーが一致する最後の行で `reading-checks.jsonl` の行を選び、行の指紋（行の JSON の SHA-256）で完了の行と結び付ける。完了の行の無い記録は使わない。
 
-**承認を求める担当は、`check` の結果が `ok` の場合にだけ、`--questions-out` のファイルの質問を提示する。** 突き合わせに失敗しても質問のファイルは書かれるので、ファイルがあることは提示してよい根拠にならない。PR を読めない場合と質問を作れない場合は、ファイルを書かない。
+**承認を求める担当は、`check` が成功したか、記録の状態を示す語（`no_record`・`head_moved`・`material_changed`）だけで止まったときに、`--questions-out` のファイルの質問を提示する。** 質問は PR の題から作り直した決まった形で、記録の有無で変わらないためである。`changed`（承認資料で見た対象が今の PR と違う）で止まったときは、資料と回答のコマンドを取り直してから打ち直す。PR を読めない場合と質問を作れない場合は、ファイルを書かないので、質問を出さずに理由を報告する。
 
 | 返す語 | 条件 |
 | --- | --- |
@@ -247,7 +247,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 | `head_moved` | PR の head が記録と違う |
 | `material_changed` | PR の本文の経路: 記録と同じ中身のコメントが直近の 100 件に無いか、PR の本文が確認の開始時と違う。`--material` の経路: ファイルから求めた 2 つのハッシュ（読ませた本文・ファイル全体）のどちらかが違う |
 
-足りないものがあれば `stopped`（`precondition`）で、`items` の `missing` に上の語を返す。PR を読めなければ `stopped`（`unknown`）である。hook は PR の本文とコメントを比べないので、承認を求める担当は、どのランタイムでも質問の前に `check` を実行する。
+足りないものがあれば `stopped`（`precondition`）で、`items` の `missing` に上の語を返す。PR を読めなければ `stopped`（`unknown`）である。承認を求める担当は、手で終えた回答待ちなど読み手役のステップが質問を作らない場面で、どのランタイムでも質問を得るために `check` を実行する。
 
 ### 回答の固定と待ちの出し直し
 
@@ -273,7 +273,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 - `outputs.review_again` が返れば、設計のレビューから再開する
 - 読み手役のステップの無い定義で始めたスプリントでは、gate を直接実行する
 
-質問を止める hook は、承認ゲートの質問を止めた理由の文で、この `reread` を案内する。hook の判定の条件は、同じ質問の記録の有無と PR の head の一致である。
+承認ゲートで待っている間に承認の対象（PR の head や承認資料）が変わったときは、この `reread` で質問を作り直す。hook は、記録の無い質問を止めないので、hook を通すために打つ手順ではない。
 
 ### まとめたリリース
 
@@ -309,13 +309,23 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 | `approval-state` | `merge` と同じ条件の判定を、何も書かずに読む。`approval.via: review` の設定では、証跡でなく今の head への GitHub のレビューの承認を読む |
 | `pull-checks` | 版上げの PR に含まれる各 PR の最新の CI の結果を取得して出力する。版上げの PR を作った後に対象の PR が増えていれば停止する |
 
+### 質問を止める hook を外した
+
+**読み手役の記録が無い承認・判断の質問を止める hook `reading-check` は外した（#5132）。** 質問は記録の有無によらず利用者へ届く。止められた質問が届かず、
+戻せない操作の同意やリリースの承認が利用者へ出せなかったためである。利用者は 2026-12-02 に、読み手役を hook で強制する機能の削除を決めた。
+
+- 外したのは hook だけである。読み手役のステップ（`design-reading`・`release-reading`）、`ndf document-rebuild gate`、`ndf records reading add`・`check`、`ndf progress reread`、`reading-checks.jsonl` は残る
+- 承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。ステップは、承認資料と質問の文を読み手に通じる文にするためにある。hook を通すための条件ではない
+- 区分（`metadata.source` の `ndf-gate:`・`ndf-ask:`）の接頭辞は、guard `ask-forward` の `params` が持つ。区分の無い質問をレーンで拒否する振る舞いは変えない
+- 質問のファイルに、記録の検査の結果（`reading`）は書かない
+
 ## データ・設定
 
 次の記録と承認資料のコピーは、環境変数 `NDF_MVV_STATE_DIR` のディレクトリ（無ければ NDF の状態の保存先）に置く。gate の作業用のファイル（`material.md`・`questions.json` など）は別で、引数 `--state-dir` の下に置く。承認資料の作業用のファイルとコピー、残った文の引用を持つ `reading-docs.jsonl` は、所有者だけが読める権限（0600）で作る。置き先がシンボリックリンクでも、リンクの先へは書かない。
 
 | ファイル | 中身 | 消す時点 |
 | --- | --- | --- |
-| `reading-checks.jsonl` | 質問のキー・PR の番号とブランチと head・読ませた結果。hook が読む | 消さない |
+| `reading-checks.jsonl` | 質問のキー・PR の番号とブランチと head・読ませた結果。`ndf records reading check` が読む | 消さない |
 | `reading-docs.jsonl` | 読ませた行（対象・中身のハッシュ・立場・回・合否・残った文の引用）、完了の行、再レビュー待ちの行とその解消、変更要求の行 | 消さない |
 | `reading-materials/<リポジトリ>/<ゲート>-<PR の番号>.md` | 最後に読ませた承認資料のコピー（PR ごとに 1 版） | `ndf worktree merged` が、閉じていると確認できた PR（マージ済みを含む）のものを消す。確認の件数には上限がある（「分かっている制約」） |
 
@@ -404,6 +414,6 @@ ndf document-rebuild gate --gate <design|release> [--pr <番号>] [--material <�
 
 - 要求と受け入れ条件: https://github.com/devbasex/ai-plugins/issues/4446
 - 設計の PR: https://github.com/devbasex/ai-plugins/pull/4477 ・実装の PR: https://github.com/devbasex/ai-plugins/pull/4547
-- [ndf-writing-criteria-and-reading-check.md](ndf-writing-criteria-and-reading-check.md) — 書き方の基準、読み手役の合否、質問の直前の hook
+- [ndf-writing-criteria-and-reading-check.md](ndf-writing-criteria-and-reading-check.md) — 書き方の基準、読み手役の合否、質問を止める hook を外した経緯
 - [ndf-document-rebuild-default-launch.md](ndf-document-rebuild-default-launch.md) — 組み直しの既定のコマンドと worker
 - [ndf-release-approval-on-pr.md](ndf-release-approval-on-pr.md) — リリース承認の証跡
