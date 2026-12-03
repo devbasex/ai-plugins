@@ -419,7 +419,7 @@
         },
         "--answer": {
           "type": "string",
-          "description": "回答の文"
+          "description": "回答の文（初めての回答で要る。記録済みの回答を続けるときは省ける）"
         },
         "--by": {
           "type": "string",
@@ -448,7 +448,6 @@
         "stage",
         "--stop",
         "--choice",
-        "--answer",
         "--by",
         "--via"
       ]

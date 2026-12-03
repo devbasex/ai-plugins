@@ -17,13 +17,17 @@ import json
 import os
 import secrets
 import stat
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
+import tenacity
+
 from ndf import contracts
 from ndf.adapters import git_parse
-from ndf.contracts import result, worker_paths
+from ndf.contracts import limits, result, worker_paths
 from ndf.contracts.worker_kinds import read_values
 from ndf.core import durable_locks, places, route
 from ndf.core.route import launch_scripts
@@ -53,8 +57,8 @@ SETTABLE = (ABSENT, WRITABLE)
 # 設定の形（表 ndf-files の行 review のスキーマ）と、書き換えを 1 つずつにするロックのファイル（保存先の根の下）
 REVIEW_SCHEMA = "schemas/ndf-settings/review.schema.json"
 LOCK_NAME = "review-settings.lock"
-# 同じステートマシンへの `recover` を 1 つずつにするロックのファイル（保存先の根の下。`{}` はステートマシンの ID）
-RECOVER_LOCK = "recover-{}.lock"
+# 同じステートマシンへの `recover` を 1 つずつにする、進捗 DB 単位の排他のキー（`store.run_lock`。`{}` はステートマシンの ID）
+RECOVER_LOCK = "{}#recover"
 # 設定が無いときに作る中身。cross-review が読むのは version 1 だけで、version 1 は重点 `focus` を必須にするので空の重点を置く
 NEW_SETTINGS: dict[str, Any] = dict(version=1, focus=[])
 READ_VERSION = NEW_SETTINGS["version"]
@@ -308,11 +312,16 @@ _ARG0, _BASE = "\0arg0", "\0base"
 
 
 def is_default_review(template: str, review: Any) -> bool:
-    """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。"""
+    """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。
+
+    工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前>` が付く（`plan_runs.pool_values`）。"""
     shape = launch_scripts.review_launch(template, _ARG0, _BASE)
-    if not isinstance(review, list) or len(review) != len(shape) or not all(isinstance(x, str) for x in review):
+    if not isinstance(review, list) or not all(isinstance(x, str) for x in review):
         return False
-    return all(got == want or want in (_ARG0, _BASE) for got, want in zip(review, shape))
+    head, rest = review[: len(shape)], review[len(shape) :]
+    if len(head) != len(shape) or not (rest == [] or (len(rest) == 2 and rest[0] == plan_runs.POOL_FLAG)):
+        return False
+    return all(got == want or want in (_ARG0, _BASE) for got, want in zip(head, shape))
 
 
 def launched_by_default(work_dir: Path, template: str) -> bool:
@@ -453,6 +462,8 @@ def _checked_answer(v: View, s: stages.StageDef, a: argparse.Namespace, st: stor
         raise _Stop("invalid", f"工程 {s.name} の停止 {a.stop} の選択肢に {a.choice} は無い")
     if (a.to is not None) != (a.choice == run_failed.REOPEN) or (a.to is not None and a.to not in [c["to"] for c in picked]):
         raise _Stop("invalid", f"--to は reopen で、選択肢に載せた戻し先（{'・'.join(c['to'] for c in picked if 'to' in c)}）から選ぶ")
+    if a.answer is None:
+        raise _Stop("invalid", "--answer が要る（回答の文。記録済みの回答を続けるときだけ省ける）")
     value = None
     if a.choice == run_failed.EXTEND:
         assert rec is not None
@@ -519,6 +530,17 @@ def _reason_of(answered: Mapping[str, Any]) -> str:
     return run_failed.recovery_reason(answered["stop"], answered["choice"], answered.get("value"), answered["by"], answered["via"])
 
 
+def _replayed_warnings(machine_id: str, answered: Mapping[str, Any]) -> list[str]:
+    """操作が前の実行で済んでいた再送の警告。開き直しは追記の後に GitHub の進捗を揃えるので、前の実行がその前に中断していれば
+    揃っていない。操作は打ち直さず、揃え直すコマンドを案内する。"""
+    if answered["choice"] != run_failed.REOPEN:
+        return []
+    return [
+        f"開き直しは前の実行で記録済み。前の実行の結果を受け取れていなければ、ndf progress resync {machine_id} で GitHub の進捗を揃え、"
+        "取り下げられなかった質問のリクエストが残っていないかを確かめる"
+    ]
+
+
 def _moved(v: View, answered: Mapping[str, Any]) -> bool:
     """この停止への回答の操作（工程を動かす事象）が済んでいるか。理由の文で見分ける。"""
     reason = _reason_of(answered)
@@ -530,11 +552,28 @@ def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mappin
 
     同じステートマシンへの `recover` は、確かめから工程を動かすまでをロックで 1 つずつにする。同じ回答を同時に送っても、
     後の呼び出しは先の操作の完了を記録から読んで成功を返し、操作を 2 回行わない。"""
-    with durable_locks.exclusive_lock(st.root / RECOVER_LOCK.format(a.machine_id)):
+    with _recover_lock(st, a.machine_id):
         try:
             return _recover_locked(st, a, cwd, moves)
         except _Stop as stop:
             return result.stopped(TOOL, stop.kind, stop.detail)
+
+
+@contextmanager
+def _recover_lock(st: store.Store, machine_id: str) -> Iterator[None]:
+    """同じステートマシンへの `recover` を、進捗 DB 単位の排他（`store.run_lock`）で 1 つずつにする。共有の DB を使う別の clone の
+    `recover` とも排他になる。先の `recover` が持っていれば、書いている回答の終わりを待つ方針（`store.APPROVAL_WAIT`）で取り直し、
+    上限を越えれば `model.Refused`。"""
+    deadline = time.monotonic() + limits.value(store.APPROVAL_WAIT, "seconds")
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type(model.Refused),
+        stop=lambda _: time.monotonic() >= deadline,
+        wait=tenacity.wait_fixed(limits.value(store.APPROVAL_WAIT, "interval")),
+        reraise=True,
+    )
+    with ExitStack() as stack:
+        retrying(lambda: stack.enter_context(store.run_lock(st, RECOVER_LOCK.format(machine_id))))
+        yield
 
 
 def _recover_locked(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:
@@ -549,7 +588,7 @@ def _recover_locked(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Ma
     _same_answer(rec.answered, a)
     answered = rec.answered
     if _moved(v, answered):
-        return _recovered(a.machine_id, s.name, answered)
+        return _recovered(a.machine_id, s.name, answered, _replayed_warnings(a.machine_id, answered))
     # 記録の後に中断し、ほかの操作で工程が別の停止へ進んでいれば、前の停止への回答を新しい停止へ当てない
     _current_failure(v, s, a.stop)
     if answered["choice"] == run_failed.EXTEND:
@@ -572,7 +611,7 @@ def add_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> No
     )
     p.add_argument("--value", help="extend の limits.extension_rounds（省けば推奨の値）")
     p.add_argument("--to", help="reopen で戻す工程")
-    p.add_argument("--answer", required=True, help="回答の文")
+    p.add_argument("--answer", help="回答の文（初めての回答で要る。記録済みの回答を続けるときは省ける）")
     p.add_argument("--by", required=True, help="回答した人")
     p.add_argument(
         "--via", required=True, choices=run_failed.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"

@@ -292,7 +292,7 @@
             },
             "pending": {
               "$ref": "../../schemas/result.schema.json#/$defs/command",
-              "description": "回答が記録済みで操作が終わっていないとき、続きを打つ ndf progress recover のコマンド（質問を出さずに打つ。回答の文を記録しない進捗 DB では、ask の answer に元の回答の文を埋める）"
+              "description": "回答が記録済みで操作が終わっていないとき、続きを打つ ndf progress recover のコマンド（質問を出さずに、そのまま打つ。続きは記録した選択肢・値・戻し先から進むので、回答の文を記録しない進捗 DB でも回答の文は求めない）"
             }
           }
         }

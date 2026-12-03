@@ -19,7 +19,7 @@ from ndf.contracts import result
 from ndf.contracts.worker_kinds import write_values
 from ndf.core import durable
 from ndf.core.route import launch_scripts
-from ndf.progress import command, definition, model, recover, run, run_failed, stages, store
+from ndf.progress import command, definition, invoke, model, plan_runs, recover, run, run_failed, stages, store
 from ndf.progress.gate import finishing
 from ndf.progress.run_view import RECOVERY_ANSWERED, RECOVERY_APPLIED, RECOVERY_APPLYING, work_root
 
@@ -62,7 +62,10 @@ def _append(st, tid, *drafts):
 
 
 # 止まったプランが保存先に残した、既定のレビューの起動（`values.json` の差し込み `review`）
-DEFAULT_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main")
+# 工程から組むときは、実際の組み立て（`plan_runs.pool_values`）が区分の引数 `--round-pool <区分の名前>` を後ろに足す
+BARE_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main")
+_RUN = plan_runs.StageRun(invoke.PLAN, "design-pr-review", {}, (), "none", "design-pr-review", stage_id="document-review")
+DEFAULT_REVIEW = plan_runs.pool_values(_RUN, {"review": BARE_REVIEW}, by_default=True)["review"]
 
 
 def _stopped(st, gaps, *, mode="standard", step="design-pr-review", plan_record=True, start=None, review=None) -> tuple[str, int]:
@@ -562,8 +565,25 @@ def test_a_store_not_limited_to_the_user_keeps_no_answer_text(st, main, tmp_path
     (ev,) = _kinds(st, tid, RECOVERY_ANSWERED)
     assert ev.draft.payload["answer"] is None and "秘密" not in json.dumps(ev.draft.payload, ensure_ascii=False)
     pending = _recovery(st, tid)["pending"]
-    assert pending["ask"] == ["answer"] and "--answer" not in pending["argv"]
-    assert recover.run_recover(st, _parse(pending, answer="打ち直し"), tmp_path, Moves(st).table())["status"] == "ok"
+    assert "ask" not in pending and "--answer" not in pending["argv"]
+    a = _parse(pending)
+    assert a.answer is None and recover.run_recover(st, a, tmp_path, Moves(st).table())["status"] == "ok"
+
+
+def test_the_first_answer_needs_the_answer_text(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    out = recover.run_recover(st, _args(tid, stop, "cancel", answer=None), tmp_path, Moves(st).table())
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid") and not _kinds(st, tid, RECOVERY_ANSWERED)
+
+
+def test_a_resent_reopen_after_the_move_guides_to_resync(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    to = next(c["to"] for c in _recovery(st, tid)["choices"] if c["choice"] == "reopen")
+    moves = Moves(st)
+    recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, moves.table())
+    again = recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, moves.table())
+    assert again["status"] == "ok" and len(moves.calls) == 1
+    assert any(f"ndf progress resync {tid}" in w for w in again["warnings"])
 
 
 def test_a_second_answer_to_the_same_stop_is_not_appended(st, main):
@@ -601,7 +621,9 @@ def test_the_warnings_of_the_move_are_returned(st, main, tmp_path):
 
 
 def test_is_default_review_matches_only_the_default_launch():
-    assert recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
+    assert DEFAULT_REVIEW[-2] == "--round-pool" and recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
+    assert recover.is_default_review("design-pr-review", BARE_REVIEW)
+    assert not recover.is_default_review("design-pr-review", [*BARE_REVIEW, "--round-pool"])
     assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop"))
     assert not recover.is_default_review("design-pr-review", [*DEFAULT_REVIEW, "--base", "x"])
     assert not recover.is_default_review("design-pr-review", ["my-review", "--pr", "5"])

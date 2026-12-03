@@ -251,9 +251,10 @@ def recovery_of(s: Stop) -> dict[str, Any]:
 
 
 def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) -> dict[str, Any]:
-    """記録した回答（事象 `recovery_answered` の payload）から組む、続きを打つ `recover` のコマンド。
+    """記録した回答（事象 `recovery_answered` の payload）から組む、続きを打つ `recover` のコマンド（回答で埋める値は無い）。
 
-    回答の文を記録しない保存先（閲覧範囲を利用者に限れない進捗 DB）では、回答の文だけを `ask` で求める（再送の確かめには使わない）。"""
+    続きは記録した選択肢・値・戻し先から進むので、回答の文は要らない。回答の文を記録しない保存先（閲覧範囲を利用者に限れない
+    進捗 DB）でも、そのまま打てる。"""
     rest: list[str] = []
     if answered.get("value") is not None:
         rest += ["--value", str(answered["value"])]
@@ -264,4 +265,4 @@ def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) ->
     if answered.get("answer_id"):
         rest += ["--answer-id", str(answered["answer_id"])]
     s = Stop(machine_id, stage, int(answered["stop"]), "", (), Restart(False), False, False, {})
-    return _recover_cmd(s, str(answered["choice"]), *rest, ask=() if held is not None else ("answer",))
+    return _recover_cmd(s, str(answered["choice"]), *rest, ask=())
