@@ -989,12 +989,15 @@ def test_a_flag_without_its_value_is_an_argument_error(tmp_path, command, name):
     [
         ("gh pr merge --repo owner/repo --disable-auto", "対象を省いた"),
         ("gh pr merge -R owner/repo --squash --rebase --disable-auto 5085", "方式を 1 つに"),
-        ("gh pr merge -R owner/repo --disable-auto --help 5085", "ヘルプ"),
-        ("gh pr merge -R owner/repo --disable-auto -h 5085", "ヘルプ"),
+        ("gh pr merge -R owner/repo --disable-auto --body x --body-file msg.md 5085", "本文の指定"),
+        ("gh pr merge -R owner/repo --disable-auto -b x -F msg.md 5085", "本文の指定"),
+        ("gh pr merge -R owner/repo --disable-auto --body-file msg.md 5085", "ファイルを読み"),
+        ("gh pr merge -R owner/repo --disable-auto -F - 5085", "ファイルを読み"),
     ],
 )
 def test_a_call_that_does_not_disable_auto_merge_is_not_guided_to_the_screen(tmp_path, command, said):
-    """引数の誤りかヘルプの表示で終わる呼び出しには、`--disable-auto` があっても画面での解除を案内しない（r8-3）。"""
+    """引数の誤りで終わる呼び出しと、解除の前に読むファイルを確かめられない呼び出しには、`--disable-auto` があっても画面での解除を
+    案内しない（r8-3・r9-3）。"""
     reason = _auto(tmp_path, command)
     assert said in reason and "マージはせず" not in reason and "ndf ci merge --repo" not in reason
 
@@ -1002,6 +1005,37 @@ def test_a_call_that_does_not_disable_auto_merge_is_not_guided_to_the_screen(tmp
 def test_help_set_to_false_is_not_the_help(tmp_path):
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto --help=false 5085")
     assert "マージはせず" in reason and "ヘルプ" not in reason
+    # 空の --body-file はファイルを読まないので、解除の案内を変えない
+    assert "マージはせず" in _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto --body-file= 5085")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge -R owner/repo --disable-auto --help 5085",
+        "gh pr merge -R owner/repo --disable-auto -h 5085",
+        "gh pr merge -R owner/repo --disable-auto -h --help=false 5085",
+        "gh pr merge -R owner/repo --disable-auto -h=false 5085",
+        "gh pr merge -R owner/repo --disable-auto -sh 5085",
+        "gh pr merge --squash 5085 -h --bogus",
+        "gh pr merge --help",
+        "gh pr merge -R other/repo --squash 5085 --help",
+    ],
+)
+def test_a_call_that_only_shows_help_passes(tmp_path, command):
+    """ヘルプを表示するだけで終わる呼び出しは、マージも解除もしないので止めない（r9-5）。`-h` は GitHub CLI に定義が無く、pflag が
+    達した時点でヘルプを表示して読み取りを終えるので、後の `--help=false` や `-h=false` でも取り消されない（r9-1）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    assert _check(repo, command) is None
+
+
+@pytest.mark.parametrize("gh_repo", [None, "owner/repo"])
+def test_a_short_repo_flag_followed_by_an_equal_sign_is_not_an_empty_value(tmp_path, gh_repo):
+    """pflag は `-R=` の値を `=` と読む（空の値として `GH_REPO` へ戻さない）。GitHub CLI がリポジトリの指定の誤りで拒む呼び出しに、
+    `GH_REPO` の PR をマージするコマンドを示さない（r9-2）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got = strict.check(bash(repo, "gh pr merge -R= 5085 --squash"), str(repo), gh_repo, "github.com")
+    assert got is not None and "ndf ci merge --repo" not in got.reason
 
 
 def test_disabling_auto_merge_asks_for_the_host_first(tmp_path):
@@ -1016,6 +1050,12 @@ def test_the_help_guided_for_an_unknown_flag_passes_the_hook(tmp_path):
     assert "gh help pr merge" in reason and "gh pr merge --help" not in reason
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
     assert _check(repo, "gh help pr merge") is None
+
+
+def test_an_undecided_host_without_a_target_asks_for_the_host_and_the_target_at_once(tmp_path):
+    """対象を省いた呼び出しでは、空でない `-R` に対象が要るので、ホストと PR の番号を一度に補う形を求める（r9-4）。"""
+    reason = _auto(tmp_path, "GH_REPO=owner/repo gh pr merge --squash", None)
+    assert "`-R <ホスト>/owner/repo`" in reason and "番号（かブランチ名）を付けて" in reason and "元の対象" not in reason
 
 
 @pytest.mark.parametrize("target", ["fix/typo", "5085"])
