@@ -598,7 +598,7 @@ def _ahead_handles(item: release_config.QueueAhead) -> Optional[bool]:
         return None
     try:
         return _text_handles_bundles(item.text)
-    except (ValueError, branch_strategy.StrategyError):
+    except (ValueError, branch_strategy.StrategyError):  # noqa: NDF401 利用者の入力: 読めない設定は分類できないとして None を返し、呼び手は後の項目を通さない
         return None
 
 

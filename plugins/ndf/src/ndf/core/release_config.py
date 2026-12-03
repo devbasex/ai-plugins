@@ -212,7 +212,8 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
     }
     selections["head"] = blob(pr_head, "oid text")
     config = f"file(path: {json.dumps(production_merge.PROJECT_FILE)}) {{ oid object {{ ... on Blob {{ text }} }} }}"
-    pull = f"number headRefName headRefOid headRef {{ target {{ oid ... on Commit {{ {config} }} }} }}"
+    # 別名（`aheadName`・`aheadSha`）で受け、PR の読み手（`github_pulls`）と同じ名前の値をここで読み直さない
+    pull = f"number aheadName: headRefName aheadSha: headRefOid headRef {{ target {{ oid ... on Commit {{ {config} }} }} }}"
     entries = github_queue.entries_selection(f"position headCommit {{ oid }} pullRequest {{ {pull} }}", "null")
     selections["queue"] = f"mergeQueue(branch: {json.dumps(base_ref)}) {{ configuration {{ mergingStrategy }} {entries} }}"
     _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
@@ -263,9 +264,9 @@ def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str
 
 def _ahead_of(pr: dict[str, Any]) -> QueueAhead:
     """キューの項目の PR の応答から、ブランチ名と、その PR の HEAD の設定の本文（`QueueAhead`）を取る。"""
-    ref, head = text_of(pr.get("headRefName")), pr.get("headRef")
+    ref, head = text_of(pr.get("aheadName")), pr.get("headRef")
     target = head.get("target") if isinstance(head, dict) else None
-    sha = pr.get("headRefOid")
+    sha = pr.get("aheadSha")
     if not isinstance(target, dict) or not isinstance(sha, str) or target.get("oid") != sha or "file" not in target:
         return QueueAhead(ref, None, False)
     found = target["file"]

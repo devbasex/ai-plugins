@@ -107,10 +107,10 @@ def _queue(
     `ahead_head` が偽なら #5 の HEAD の参照が無い（設定を読めない）。"""
     found = None if ahead_text is None else {"oid": "a" * 40, "object": {"text": ahead_text}}
     head = {"target": {"oid": "6" * 40, "file": found}} if ahead_head else None
-    ahead = {"number": 5, "headRefName": ahead_ref, "headRefOid": "6" * 40, "headRef": head}
+    ahead = {"number": 5, "aheadName": ahead_ref, "aheadSha": "6" * 40, "headRef": head}
     nodes = [
         {"position": 1, "headCommit": {"oid": "5" * 40}, "pullRequest": ahead},
-        {"position": 2, "headCommit": {"oid": own_commit}, "pullRequest": {"number": 7, "headRefName": "sprint/x"}},
+        {"position": 2, "headCommit": {"oid": own_commit}, "pullRequest": {"number": 7, "aheadName": "sprint/x"}},
     ]
     page = {"hasNextPage": more, "endCursor": "c" if more else None}
     return {"configuration": {"mergingStrategy": grouping}, "entries": {"nodes": nodes, "pageInfo": page}}
