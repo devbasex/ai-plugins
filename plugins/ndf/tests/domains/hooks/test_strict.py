@@ -15,8 +15,9 @@ from ._hooks import AUTO, MANUAL, bash, call_entry, deny_reason, make_repo
 import scenes
 
 
-def _check(cwd, command):
-    return strict.check(bash(cwd, command), str(cwd))
+def _check(cwd, command, gh_host="github.com"):
+    """`GH_HOST` は既定で github.com（ホストを書かない `-R` のマージ先を github.com と決める）。決められない場面は None を渡す。"""
+    return strict.check(bash(cwd, command), str(cwd), gh_host=gh_host)
 
 
 def test_direct_merge_in_auto_delivery_repo_is_denied(tmp_path):
@@ -420,10 +421,11 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 COMMAND = "ndf ci merge --repo owner/repo"
 
 
-def _auto(tmp_path, command, **kwargs):
-    """自動で本番へ届くworktree（origin は owner/repo）で打った `gh pr merge` を止めた理由。止めなければ失敗する。"""
+def _auto(tmp_path, command, gh_host="github.com", **kwargs):
+    """自動で本番へ届くworktree（origin は owner/repo）で打った `gh pr merge` を止めた理由。止めなければ失敗する。
+    `GH_HOST` は `_check` と同じく既定で github.com。"""
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
-    got = strict.check(bash(repo, command), str(repo), **kwargs)
+    got = strict.check(bash(repo, command), str(repo), gh_host=gh_host, **kwargs)
     assert got is not None and got.kind == "deny", command
     return got.reason
 
@@ -558,9 +560,11 @@ def test_another_host_shows_no_command(tmp_path, command, kwargs):
     assert "ndf ci merge --repo" not in reason and "github.com" in reason
 
 
-def test_unset_gh_host_returns_to_github(tmp_path):
+def test_unset_gh_host_leaves_the_host_undecided(tmp_path):
+    """`GH_HOST` を外すと、ホストを書かない `-R` のマージ先のホストは GitHub CLI の設定しだいで決められず、コマンドを示さない（r7-1）。"""
     reason = _auto(tmp_path, "export GH_HOST=ghe.example.com; unset GH_HOST; gh pr merge -R owner/repo --squash 5085")
-    assert f"`{COMMAND} --pr 5085 --method squash`" in reason
+    assert "ndf ci merge --repo" not in reason and "ホストを含む Pull Request の URL" in reason
+    assert f"`{COMMAND} --pr 5085 --method squash`" in _auto(tmp_path, "GH_HOST=github.com gh pr merge -R owner/repo --squash 5085", None)
 
 
 def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_path):
@@ -599,8 +603,13 @@ def test_another_host_screen_merge_without_a_method_asks_to_choose_one(tmp_path)
     assert "方式（merge・squash・rebase）を選んでいない" in reason and "方式を決めてから" in reason
 
 
-def test_the_host_is_decided_without_reading_the_gh_cli_settings(tmp_path, monkeypatch):
-    """hook は GitHub CLI の設定（資格情報も入る `hosts.yml`）を読まない。ホストを書かない `-R` は GitHub CLI の既定の github.com で照らす（リモートでは補わない）。"""
+@pytest.mark.parametrize(
+    "command",
+    ["gh pr merge -R owner/repo --squash 5085", "GH_REPO=owner/repo gh pr merge --squash 5085", "gh pr merge 5085 --squash"],
+)
+def test_the_host_is_not_guessed_without_reading_the_gh_cli_settings(tmp_path, monkeypatch, command):
+    """hook は GitHub CLI の設定（資格情報も入る `hosts.yml`）を読まない。GitHub CLI は登録したホストが 1 件ならそのホストを既定にする
+    ので、`GH_HOST` が無いだけでは github.com と決めず、github.com 向けのコマンドを示さずにホストを含む URL を求める（r7-1）。"""
     config = tmp_path / "gh"
     config.mkdir()
     (config / "hosts.yml").write_text("ghe.example.com:\n    oauth_token: secret\n", encoding="utf-8")
@@ -608,8 +617,21 @@ def test_the_host_is_decided_without_reading_the_gh_cli_settings(tmp_path, monke
     monkeypatch.delenv("GH_HOST", raising=False)
     monkeypatch.delenv("GH_REPO", raising=False)
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
-    got, _ = strict.judge(bash(repo, "gh pr merge -R owner/repo --squash 5085"), frozenset())
-    assert got is not None and f"`{COMMAND} --pr 5085 --method squash`" in got.reason and "ghe.example.com" not in got.reason
+    got, _ = strict.judge(bash(repo, command), frozenset())
+    assert got is not None and "ndf ci merge --repo" not in got.reason and "ghe.example.com" not in got.reason
+    assert ("ホストを含む Pull Request の URL" if "owner/repo" in command else "URL") in got.reason
+
+
+@pytest.mark.parametrize("deliveries", [MANUAL, AUTO])
+def test_the_working_tree_setting_is_not_applied_to_an_undecided_host(tmp_path, deliveries):
+    """所有者名とリポジトリ名が同じでも、マージ先のホストを決められなければ作業中のリポジトリと同じだと確かめられない。手動の設定を
+    別のホストかもしれない PR に当てて通さず、ホストを含む URL を求める（r7-3）。ホストが決まれば作業中のリポジトリとして照らす。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=deliveries)
+    for command in ("gh pr merge -R owner/repo --squash 5085", "GH_REPO=owner/repo gh pr merge --squash 5085"):
+        got = _check(repo, command, gh_host=None)
+        assert got is not None and "同じだと確かめられず" in got.reason and "ホストを含む Pull Request の URL" in got.reason
+        assert "ndf ci merge --repo" not in got.reason
+    assert (_check(repo, "gh pr merge -R github.com/owner/repo --squash 5085", gh_host=None) is None) is (deliveries is MANUAL)
 
 
 @pytest.mark.parametrize(
@@ -915,6 +937,22 @@ def test_an_unknown_flag_name_is_counted_not_shown(tmp_path):
     assert got is not None and "HIDDENTOKEN" not in got.reason and "1 個" in got.reason
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge -R owner/repo --disable-auto --unknown 5085",
+        "gh pr merge -R owner/repo --squash -x 5085",
+        "gh pr merge -R owner/repo --squash --boddy=true 5085",
+        "gh pr merge -R owner/repo --squash --auto --admin --bogus 5085",
+    ],
+)
+def test_an_unknown_flag_is_an_argument_error_before_any_operation(tmp_path, command):
+    """GitHub CLI は無い指定を見つけた時点で引数の誤りで終えるので、自動マージの解除もマージも勧めず、引数の見直しだけを求める（r7-4）。"""
+    reason = _auto(tmp_path, command)
+    assert "無い指定が" in reason and "引数を見直して" in reason
+    assert "マージはせず" not in reason and "ndf ci merge --repo" not in reason and "--unknown" not in reason and "--bogus" not in reason
+
+
 def test_an_empty_repo_flag_falls_back_to_gh_repo(tmp_path):
     """GitHub CLI は空の `--repo` を指定なしとして `GH_REPO` へ戻す。別のリポジトリの `GH_REPO` なら止める（r6-3）。"""
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
@@ -923,9 +961,10 @@ def test_an_empty_repo_flag_falls_back_to_gh_repo(tmp_path):
 
 
 def test_a_hostless_repo_is_not_completed_with_the_remote_host(tmp_path):
-    """ホストを書かない `-R` は GitHub CLI の既定の github.com で照らし、Enterprise のリモートで補わない（r6-1）。"""
+    """ホストを書かない `-R` のホストを Enterprise のリモートで補わない（r6-1）。`GH_HOST` が無くても github.com でも、通さない。"""
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     config = repo / ".git" / "config"
     config.write_text(config.read_text(encoding="utf-8").replace("git@github.com:", "git@ghe.example.com:"), encoding="utf-8")
-    got = strict.check(bash(repo, "gh pr merge -R owner/repo --squash 5085"), str(repo))
-    assert got is not None and "同じだと確かめられず" in got.reason
+    for gh_host in (None, "github.com"):
+        got = _check(repo, "gh pr merge -R owner/repo --squash 5085", gh_host=gh_host)
+        assert got is not None and "同じだと確かめられず" in got.reason
