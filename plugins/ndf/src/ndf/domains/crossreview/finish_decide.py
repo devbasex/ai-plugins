@@ -79,7 +79,7 @@ GAP_NO_EXTENSION = review_gaps.GAP_NO_EXTENSION
 # 延長枠切れの停止で、最後のラウンドの修正のコミットを相手役がまだ読んでいない（名前は `last_round`。#5120）
 GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = review_gaps.GAP_UNREVIEWED_FIX, review_gaps.UNREVIEWED_FIX_NAME
 # 要約の延長枠切れの欄（`required`: 続けるのに要る `limits.extension_rounds`、`unreviewed_fix`: 最後の修正が読まれていないか）
-EXTENSION = "extension"
+EXTENSION, EXTENSION_REQUIRED = "extension", "required"
 # 承認ゲートの判定に要る MVV の記録の行を書けなかった（#3959）
 RECORD_FAILED = "mvv_record_failed"
 # 必ず人の承認が要る操作に当たる指摘かどうかの欄（ジャーナルと要約の指摘）
@@ -322,11 +322,17 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     return Verdict(OK, None, f"{review.rounds} ラウンドで {review.final}。{counts}", (), tuple(decisions), warnings)
 
 
+def extension_record(required: int, unreviewed_fix: bool) -> dict[str, Any]:
+    """延長枠切れの停止の記録（`Review.extension`）。`required` は続けるのに要る `limits.extension_rounds`、`unreviewed_fix` は
+    最後のラウンドの修正を相手役がまだ読んでいないか。キーは読む側の `_extension_gaps` とそろえる（#5120）。"""
+    return {EXTENSION_REQUIRED: required, GAP_UNREVIEWED_FIX: unreviewed_fix}
+
+
 def _extension_gaps(review: Review) -> list[dict[str, str]]:
     """延長枠切れの欠け。名前は続けるのに要る値（`extension_rounds>=<要る値>`）で、最後のラウンドの修正を相手役がまだ読んでいなければ
     `last_round` の欠けを足す（#5120）。要る値の無い要約（駆動を通さずに作ったもの）は、これまでの名前 `rounds` のまま。"""
     ext = review.extension if review.extension is not None else {}
-    required = ext.get("required")
+    required = ext.get(EXTENSION_REQUIRED)
     name = f"{review_gaps.REQUIRED_PREFIX}{required}" if type(required) is int else "rounds"
     gaps = [_gap(GAP_NO_EXTENSION, name, review.stop[1] if review.stop else "")]
     if ext.get(GAP_UNREVIEWED_FIX):

@@ -1003,6 +1003,6 @@ def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: int) -> Outc
     detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
     run.stop = ("incomplete", detail)
     pooled = _pooled(run)
-    run.extension = {"required": rd.required_extension(plan), "unreviewed_fix": bool(pooled) and rd.fixed_critical(pooled[-1])}
+    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and rd.fixed_critical(pooled[-1]))
     run.note(first, "plan", "延長ラウンドが残らない", detail)
     return _summary(run, fin.MAX_ROUNDS, _rounds_done(run, first, resumed))
