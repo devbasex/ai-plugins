@@ -2,7 +2,7 @@
 
 - 設定のリリースの形を確かめる（扱わない形は止まる。I1）。タグの書式（設定の `release.tag`）が `null` なら何も作らない。
   公開するか・タグの書式・GitHub Release の有無・保存先と単位は、各コミットをそのコミットの設定で決める
-- 出したバージョンは保存先のアダプターから求める。ファイルを持つ保存先（`paths()` が空でない）は、そのコミットと第 1 親で
+- 出したバージョンは保存先のアダプターから求める。ファイルを持つ保存先（種類が `plugin`・`json`・`pubspec`）は、そのコミットと第 1 親で
   バージョンが変わった単位（第 1 親との差分でバージョンを持つパスが変わった単位だけを読む）。ファイルを持たない保存先（`tag`）は、
   そのコミットをマージのコミットとして本番ブランチへ入ったマージ済みの PR か、`strict` の squash で閉じて入れた PR（正規の squash。
   `record.landed_squash` と共有）の head の名前をリリースブランチの書式で読む。`merge.commit` が `rebase` なら、積み直した
@@ -318,7 +318,8 @@ def _released(repo_git: git_mod.Git, held: AtCommit, hub: GitHub, revision: str)
     strategy, store, found = held
     formats = names_decide.formats_of(strategy.section["release"])
     formats.require_unit_names(u.name for u in found)
-    if store.paths():
+    # ファイルを持つかは種類で決める（`PluginStore.paths` は作業場所の登録を読み、HEAD で登録を外すと過去のコミットも止まる。PR 5197 の r3-5）
+    if store_mod.reads_files(store.kind):
         out = _released_by_files(repo_git, store, found, revision)
     else:
         rebased = strategy.merge_commit == "rebase"
