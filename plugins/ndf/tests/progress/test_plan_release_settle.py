@@ -310,7 +310,7 @@ def test_4304_the_gate_takes_the_recorded_result_while_the_request_is_open(opene
     _land(hub)
     ra.advance_settle(where, ready, hub.ports())
     held = read_plan(opened, pid).requests[first]
-    monkeypatch.setattr(release_gate, "_live_request", lambda conn, q: (pid, "a", held))
+    monkeypatch.setattr(release_gate, "release_request_of", lambda conn, q: (pid, "a", held))
     got = release_gate._organizer_reply(opened, None, {})
     assert held.closed is None and (got["result"], got["version"], got["release"]) == ("released", "1.0.1", "11")
 

@@ -27,10 +27,12 @@ from ndf.progress.gate.asking import (
     Question,
     Target,
     material_path,
+    plan_request,
     presented_id,
     read_presented,
     release_request_of,
     request_id,
+    showing,
     sprint_issues,
     waiting,
 )
@@ -83,23 +85,33 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     """
     if q.gate != RELEASE_GATE:
         return None
-    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
-    if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
+    if not _issuable(st, v, q):
         return None
     return _record_and_send(st, v, q, env)
 
 
-def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
-    """出すと決めた後の `request_release`。見た対象を残し、発行を記録してから出し先へ出す。"""
-    seen = _seen_path(st.root, q)
+def _issuable(st: store.Store, v: run.View, q: Question) -> bool:
+    """提示した質問 `q` へリクエストを出してよいか（今の提示へのリクエストで、手で終えた回答待ちでない）。"""
+    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
+    return run.step_progress(v, q.stage).held_finish is None and requests.current_request(v, st.root) == request_id(q)
+
+
+def _keep_seen(root: Path, q: Question) -> None:
+    """リクエストを出したときに見た対象を承認資料の隣に残す（回答を書くときの見た対象。提示ごとに 1 回だけ書く）。"""
+    seen = _seen_path(root, q)
     if not seen.exists():
         seen.parent.mkdir(parents=True, exist_ok=True)
         seen.write_text(json.dumps(q.target.as_dict()) + "\n", encoding="utf-8")
+
+
+def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
+    """出すと決めた後の `request_release`。見た対象を残し、発行を記録してから出し先へ出す。"""
+    _keep_seen(st.root, q)
     root = external.organizer_dir(env)
     if root is not None:
         return _file_request(st, v, q, env, root)
     with store.transaction(st) as conn:
-        found = _live_request(conn, q)
+        found = release_request_of(conn, q)
     if found is None:
         requests.record_issued(st, v, q, requests.Sent("none", _request_fields(v, q, None)))
         return None
@@ -153,28 +165,6 @@ def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:
             plan.close_request(conn, plan_id, r.key, "待ちの間に承認の対象が変わり、資料を出し直した", run.ACTOR)
 
 
-def _closed_as_returned(r: lane.Request) -> bool:
-    """耐久ワークフローの出し直しの回答（`returned`）を受け、レーンが閉じたリクエスト（終わった試行）。"""
-    return r.closed is not None and r.release is not None and r.release.get("result") == plan.RETURNED
-
-
-def _live_request(conn: Any, q: Question) -> Optional[tuple[str, str, Optional[lane.Request]]]:
-    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問の今の試行のリリースのリクエスト（無ければ None）。レーンの外なら None。
-
-    同じ ID のリクエストのうち記録の順で最後のものを選び、閉じた `returned` は飛ばす（#5119）。`asking.release_request_of` は
-    同じ ID の最初のリクエストを返すので、同じ ID で出し直した後の新しいリクエストを見ない。発行と回答の読みはどちらもここで探す。
-    """
-    found = release_request_of(conn, q)
-    if found is None:
-        return None
-    plan_id, name, _ = found
-    view, _ = lane.read_plan(conn, plan_id)
-    ident = request_id(q)
-    tries = [r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident]
-    live = [r for r in tries if not _closed_as_returned(r)]
-    return plan_id, name, (live[-1] if live else None)
-
-
 def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
     """リクエストへの回答（外のオーガナイザーのファイルか、計画のステートマシンのまとめたリリースの回答）。無ければ None。
 
@@ -185,40 +175,61 @@ def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Op
     if root is not None:
         return external.read_answer(root, request_id(q))
     with store.transaction(st) as conn:
-        found = _live_request(conn, q)
+        found = release_request_of(conn, q)
     if found is None:
         return None
     held = found[2]
     return dict(held.release) if held is not None and held.release is not None else None
 
 
-def _reissue(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
-    """`returned` を受けたリクエストを閉じ、今の提示（`q.target`）の HEAD で同じ ID の新しいリクエストを開く（#5119 の I2）。
+def _reissue(st: store.Store, q: Question, env: Mapping[str, str], observe: Observe) -> Optional[dict[str, Any]]:
+    """`returned` を受けたリクエストを閉じ、今の対象で提示を更新してから、その提示のリクエストを開く（#5119 の I2）。
 
-    計画のステートマシンのレーンだけで行う（外のオーガナイザーのファイルは `returned` を書かない）。閉じる記録と開く記録は
-    同じトランザクションで書くので、落ちればどちらも書かれず、次の観測で同じ `returned` を読んで打ち直す。出し直す対象が
-    無ければ None。
+    `returned` は PR の HEAD が動いたときに届くので、保存済みの提示（`q.target`）のまま出し直さない。提示は `present` と同じ
+    `showing`（`observe` で今の対象を読み、承認資料と提示を書き直す）で更新し、更新した提示で発行の条件（`_issuable`）を確かめる。
+    閉じる記録と開く記録は、計画の排他（`lane.lock_plan`）を取ってから今の試行を読み直した同じトランザクションで書く。
+    同じレーンを同時に観測しても、後の観測は閉じた `returned` を読み直さない。落ちればどちらも書かれず、次の観測で打ち直す。
+
+    計画のステートマシンのレーンだけで行う（外のオーガナイザーのファイルは `returned` を書かない）。出し直す対象が無いか、
+    提示の書き換えが回答・開き直し・別の表示と重なったときは何も書かずに None。
     """
     if external.organizer_dir(env) is not None:
         return None
     v = run.read(st, q.machine_id)
-    with store.transaction(st) as conn:
-        found = _live_request(conn, q)
-        if found is None:
+    with showing(st, v, q, observe) as shown:
+        if shown is None:
             return None
-        plan_id, name, held = found
-        if held is None or held.closed is not None or held.release is None or held.release.get("result") != plan.RETURNED:
+        now, _path = shown
+        if not _issuable(st, v, now):
             return None
-        body = {**_request_fields(v, q, name), "kind": RELEASE_KIND}
-        why = str(held.release.get("reason") or "耐久ワークフローが出し直しを求めた")
-        plan.close_request(conn, plan_id, held.key, f"出し直す（{why}）", run.ACTOR)
-        key = plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト（出し直し）", run.ACTOR)
-    requests.record_issued(st, v, q, requests.Sent("plan", body))
+        _keep_seen(st.root, now)
+        ident = request_id(now)
+        with store.transaction(st) as conn:
+            found = lane.sprint_row(conn, q.machine_id)
+            if found is None:
+                return None
+            plan_id, name, _row = found
+            lane.lock_plan(conn, plan_id)
+            view, _ = lane.read_plan(conn, plan_id)
+            held = plan_request(view, request_id(q))
+            if held is None or held.closed is not None or held.release is None or held.release.get("result") != plan.RETURNED:
+                return None
+            why = str(held.release.get("reason") or "耐久ワークフローが出し直しを求めた")
+            plan.close_request(conn, plan_id, held.key, f"出し直す（{why}）", run.ACTOR)
+            # 更新した提示のリクエストが先に開いていれば（同じ ID なら今閉じたもの）、もう 1 本開かない
+            live = plan_request(view, ident) if ident != request_id(q) else None
+            body = dict(live.body) if live is not None else {**_request_fields(v, now, name), "kind": RELEASE_KIND}
+            key = (
+                live.key
+                if live is not None
+                else plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト（出し直し）", run.ACTOR)
+            )
+        requests.record_issued(st, v, now, requests.Sent("plan", body))
     return {
         "status": "ok",
         "summary": f"リリースのリクエスト {held.key} は出し直しを求められた（{why}）。今の提示で {key} を出し直した",
         "kind": "plan",
-        "id": request_id(q),
+        "id": ident,
         "plan": plan_id,
         "request": key,
         "returned": held.key,
@@ -269,7 +280,8 @@ def take_reply(
 
     見た対象はリクエストを出したときの対象で、その後に PR の head が変わっていれば回答は断られる（今の対象との検証は `answer`）。
     読むのは今の提示へのリクエストの回答だけで、資料を出し直す前のリクエストへの回答は読まない。
-    回答が耐久ワークフローの `returned` なら、承認ゲートへ回答を書かずに今の提示でリクエストを出し直す（`_reissue`。#5119）。
+    回答が耐久ワークフローの `returned` なら、承認ゲートへ回答を書かずに、`observe` で提示を今の対象へ更新してリクエストを
+    出し直す（`_reissue`。#5119）。
     """
     q = waiting(run.read(st, machine_id))
     if q is None or q.gate != RELEASE_GATE:
@@ -277,7 +289,7 @@ def take_reply(
     q = _as_presented(st.root, q)
     reply = _organizer_reply(st, q, env)
     if reply is not None and reply.get("result") == plan.RETURNED:
-        return _reissue(st, q, env)
+        return _reissue(st, q, env, observe)
     if reply is None or reply.get("result") not in ORGANIZER_ANSWERS:
         return None
     value = ORGANIZER_ANSWERS[str(reply["result"])]
