@@ -504,9 +504,8 @@ def file_in(name: str, node: object) -> FileAt:
 
 def verified_of(repo: dict, versions: int = 0) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
-    return Verified(
-        *target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo), versions_of(repo, versions), unread_of(repo, versions)
-    )
+    config = file_at(repo)
+    return Verified(*target_of(node), config.repo, config, versions_of(repo, versions), unread_of(repo, versions))
 
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
