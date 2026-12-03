@@ -11,6 +11,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters.github_pulls import pull_url
 from ndf.core import merge_approval
 from ndf.progress import invoke, model, stages
 from ndf.progress.folding import step_progress
@@ -78,7 +79,7 @@ def gate_pr(
 
 def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
     """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
-    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
+    return pull_url(repo, number) if repo and number else None
 
 
 def approval_boundary(rows: Sequence[model.Event], gate_step: str) -> int:

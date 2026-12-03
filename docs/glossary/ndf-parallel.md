@@ -136,7 +136,8 @@
 | 担い手 | — | フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 設計のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 実装のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request） | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| 後ろの行の after | `tail_after` | レーンの行 1 つ（基準の行）を指して持つ `after`。基準の行より後ろに並ぶ行だけが、実装のフェーズの前（開発ループの行では行を始める前）に待つ。基準の行とそれより前の行は待たない。中ほどの行を `lane add --replace` で移したときに、移した行を基準にして書く | — | — | — |
 | 空いた時間にやることの一覧 | — | 計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 割り当て | — | 耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 見守りプロセス | `keep` | 並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
