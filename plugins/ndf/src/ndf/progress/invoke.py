@@ -289,6 +289,16 @@ def _project(location: Path) -> dict[str, Any]:
     return project
 
 
+def review_by_default(location: Path) -> bool:
+    """工程のレビューの起動が既定（`ndf cross-review run`）か。設定 `workflow.launch.review` で差し替えていれば偽。
+
+    設定を読めないか形が違えば偽（差し替えの有無を確かめられない。止まった工程の続け方が A を載せない。#5120）。"""
+    try:
+        return _project_value("review", _project(location)) is None
+    except route.RouteError:  # noqa: NDF401 ファイル: 設定を読めなければ差し替えの有無を確かめられないので、既定とみなさない
+        return False
+
+
 def _branch_of(run: StageRun) -> Optional[str]:
     """入力の作業場所が今いるブランチ。作業場所が入力に無いか、ブランチに居なければ None。"""
     held = run.inputs["worktree"] if "worktree" in run.inputs else None

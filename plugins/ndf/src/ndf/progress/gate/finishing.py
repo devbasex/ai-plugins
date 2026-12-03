@@ -1,4 +1,4 @@
-"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`question`・`request-status`
+"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`recover`・`question`・`request-status`
 （`ndf.progress.command` から分けた）。
 
 引数の形は `command.parser` が持つ。`main` はこれらを受け、ほかのサブコマンドは `command` へ渡す。
@@ -28,10 +28,12 @@ from ndf.progress import (
     design_record,
     invoke,
     model,
+    recover,
     redo,
     reopening,
     requirements_stage,
     run,
+    run_failed,
     stages,
     store,
 )
@@ -620,8 +622,15 @@ def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> d
     return request_status(st, a.machine_id, a.request_id)
 
 
+def _cmd_recover(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    """延長枠切れで止まった工程への続け方の回答（#5120）。工程を動かす操作は、手で打つ `retry`・`cancel` と同じ関数で行う。"""
+    moves = {run_failed.EXTEND: _cmd_retry, run_failed.REOPEN: _cmd_retry, run_failed.CANCEL: command.COMMANDS["cancel"]}
+    return recover.run_recover(st, a, cwd, moves)
+
+
 COMMANDS: dict[str, command.Command] = {
     **command._answer_commands((_cmd_retry, _cmd_finish)),
+    "recover": _cmd_recover,
     "check": _cmd_check,
     "question": _cmd_off_wait,
     "request-status": _cmd_request_status,
@@ -645,6 +654,6 @@ def main(argv: list[str], extra: Iterable[command.AddSubcommands] = ()) -> int:
     サブコマンドを足す関数（`units_cli.add_parsers`。`command.parser` の `extra`）。"""
     if argv and argv[0] in COMMANDS:
         opened = _with_existing_store if argv[0] == "request-status" else command.with_store
-        return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+        return command.run_main(command.parser(extra=(recover.add_parser,)), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
     listing = not argv or argv[0].startswith("-")
-    return command.main(argv, run.add_driving if listing else None, extra)
+    return command.main(argv, run.add_driving if listing else None, (recover.add_parser, *extra))

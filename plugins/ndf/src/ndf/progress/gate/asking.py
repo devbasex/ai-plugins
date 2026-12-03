@@ -150,8 +150,7 @@ def sprint_issues(v: run.View) -> list[int]:
     return sorted(int(n) for n in ctx["issues"]) if isinstance(ctx.get("issues"), list) else []
 
 
-def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
-    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
+pr_url = approval_decide.pr_url  # 外から呼ぶ名前（`answering`）
 
 
 def question(v: run.View, m: run.Move, *, repo: Optional[str] = None, target: Target = Target()) -> Question:

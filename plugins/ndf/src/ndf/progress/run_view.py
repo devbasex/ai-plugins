@@ -46,6 +46,10 @@ FINISH_HELD = _event_kind("finish_held")
 COMPLETION_SYNCED = _event_kind("completion_synced")
 # 失敗した行を待ちへ戻す事象（`ndf progress retry` と同じ種類）
 RETRY_EVENT = _event_kind("retry")
+# 延長枠切れで止まった工程の続け方の回答・設定の書き換えの前・後の記録（`ndf progress recover`。工程の状態を変えない。#5120）
+RECOVERY_ANSWERED = _event_kind("recovery_answered")
+RECOVERY_APPLYING = _event_kind("recovery_applying")
+RECOVERY_APPLIED = _event_kind("recovery_applied")
 # 工程の定義の写しの工程の順を置き換えた事象（このリリースの前に始めた状態機械の移行。#4409 の決定 6）
 DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # デプロイの工程の回答待ちと回答の payload のキー: リリースしないで閉じる用途とその理由、起きたリリースの追認、

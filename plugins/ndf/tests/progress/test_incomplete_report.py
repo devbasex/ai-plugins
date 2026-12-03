@@ -3,7 +3,8 @@
 from types import SimpleNamespace
 
 from ndf.contracts import result
-from ndf.progress import definition, run
+from ndf.domains.crossreview import finish_decide as fin
+from ndf.progress import definition, run, run_failed
 from ndf.progress.invoke import StageResult
 
 GAP = {"kind": "finding", "name": "r6-1", "reason": "直しも見送りも決めていない"}
@@ -83,3 +84,21 @@ def test_max_rounds_stop_returns_a_valid_result_with_its_unresolved_finding():
     gap = {"kind": "unresolved_finding", "name": "r4-1", "reason": "四つ目が消える"}
     out = _failed_report(_draft(result.stopped("plan", "incomplete", "4 ラウンドで max_rounds", gaps=[gap])).payload)
     assert (out["cause"]["kind"], out["gaps"]) == ("incomplete", [gap])
+
+
+def test_unresolved_finding_gaps_keep_their_severity_through_the_failed_event():
+    """未解決の指摘の欠けは重要度を `severity` で持ち、失敗の事象へ写しても残る。尺度に無い重要度は欄ごと省く（#5120）。"""
+    found = [
+        fin.Finding("r5-1", "読みにくい", fin.UNRESOLVED, None, severity="critical"),
+        fin.Finding("r5-2", "重要度が無い", fin.UNRESOLVED, None),
+        fin.Finding("r5-3", "尺度に無い", fin.UNRESOLVED, None, severity="huge"),
+    ]
+    gaps = fin._finding_gaps(found)
+    assert [g.get("severity") for g in gaps] == ["critical", None, None] and "severity" not in gaps[1]
+    draft = _draft(result.stopped("plan", "incomplete", "延長ラウンドを使い切った", gaps=gaps))
+    assert draft.payload["gaps"] == gaps and _failed_report(draft.payload)["gaps"] == gaps
+
+
+def test_an_empty_severity_is_not_copied():
+    gap = {**GAP, "severity": ""}
+    assert run_failed.failed_gaps({"kind": "incomplete", "detail": "d"}, "s", [gap]) == [GAP]
