@@ -60,6 +60,7 @@ RESULT_COPY = "lint.json"
 RUN_MARK = ".ndf-lint-run"
 # 後処理の途中の仮のファイルに足す名前（合格の記録と `--result`）
 PENDING_SUFFIX = ".pending"
+PENDING_OWNER = "ndf-"  # 仮のファイルの名前で、NDF が作ったことと作った回の PID を示す印
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
@@ -317,10 +318,11 @@ def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
 def _temp_beside(path: Path) -> Path:
     """`path` の横に、この回だけが使う空の仮のファイルを作って返す（既にある同じ名前のファイルを書き換えない）。
 
-    名前は `<path の名前>.<この回の PID>.<乱数>.pending`。公開の途中で止まった回が残した仮のファイルを、次の回の
-    `reclaim_pending` が PID で見分けて消す（`os.replace` で差し替えるので、保存先は `path` と同じディレクトリから動かせない）。
+    名前は `<path の名前>.ndf-<この回の PID>.<乱数>.pending`。中身を書く前に、作った回（NDF と PID）を名前で残す。
+    公開の途中で止まった回が残した仮のファイルを、書きかけの中身でも、次の回の `reclaim_pending` が名前で見分けて消す
+    （`os.replace` で差し替えるので、保存先は `path` と同じディレクトリから動かせない）。
     """
-    fd, name = tempfile.mkstemp(prefix=f"{path.name}.{os.getpid()}.", suffix=PENDING_SUFFIX, dir=path.parent)
+    fd, name = tempfile.mkstemp(prefix=f"{path.name}.{PENDING_OWNER}{os.getpid()}.", suffix=PENDING_SUFFIX, dir=path.parent)
     os.close(fd)
     return Path(name)
 
@@ -330,7 +332,8 @@ def _pending_owner(found: Path, base: str) -> Optional[int]:
     name = found.name
     if not (name.startswith(base + ".") and name.endswith(PENDING_SUFFIX)):
         return None
-    pid, sep, _ = name[len(base) + 1 : -len(PENDING_SUFFIX)].partition(".")
+    owner, sep, _ = name[len(base) + 1 : -len(PENDING_SUFFIX)].partition(".")
+    pid = owner[len(PENDING_OWNER) :] if owner.startswith(PENDING_OWNER) else ""
     return int(pid) if sep and pid.isdigit() else None
 
 
@@ -339,11 +342,12 @@ def _alive(pid: int) -> bool:
     return psutil.pid_exists(pid)
 
 
-def reclaim_pending(path: Path, ours: Callable[[Path], bool]) -> None:
+def reclaim_pending(path: Path) -> None:
     """前の回が公開の途中で止まって `path` の横に残した仮のファイル（`_temp_beside`）を消す。
 
-    消すのは、名前の形が合い、作った回がもう動いておらず、リンクでない通常のファイルで、空か NDF の書いた用途の中身
-    （`ours`）のものだけ。動いている回の仮のファイルと利用者のファイルは残す。消せなければ残す。
+    消すのは、NDF が作った印（`ndf-<PID>`）を名前に持ち、作った回がもう動いておらず、リンクでない通常のファイルだけ。
+    印は中身を書く前に付くので、書きかけで止まった不完全な JSON も消す。動いている回の仮のファイルと、印の無い
+    利用者のファイルは残す。消せなければ残す。
     """
     try:
         found = list(path.parent.iterdir()) if path.parent.is_dir() else []
@@ -352,18 +356,12 @@ def reclaim_pending(path: Path, ours: Callable[[Path], bool]) -> None:
     for item in found:
         pid = _pending_owner(item, path.name)
         if pid is not None and pid != os.getpid() and not _alive(pid):
-            _drop_stale_pending(item, ours)
+            _drop_stale_pending(item)
 
 
-def _drop_stale_pending(item: Path, ours: Callable[[Path], bool]) -> None:
-    """作った回が止まった仮のファイル 1 つを、リンクでない通常のファイルで、空か NDF の用途の中身なら消す。"""
-    if item.is_symlink() or not item.is_file():
-        return
-    try:
-        empty = item.stat().st_size == 0
-    except OSError:  # noqa: NDF401 ファイル: 調べられないものは消さない
-        return
-    if empty or ours(item):
+def _drop_stale_pending(item: Path) -> None:
+    """作った回が止まった仮のファイル 1 つを、リンクでない通常のファイルなら、中身によらず消す。"""
+    if not item.is_symlink() and item.is_file():
         _remove_quietly(item)
 
 
@@ -872,7 +870,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     suites = scoped.lint_suites(test)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    reclaim_pending(log_dir / STAMP_FILE, _is_stamp)  # 公開の途中で止まった前の回の仮の合格の記録
+    reclaim_pending(log_dir / STAMP_FILE)  # 公開の途中で止まった前の回の仮の合格の記録
     unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
@@ -932,7 +930,7 @@ def cmd_lint(
     if not _replaceable(out, _is_result):
         why = f"--result の {out} は NDF の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(result.stopped(TOOL, "precondition", why))
-    reclaim_pending(out, _is_result)  # 公開の途中で止まった前の回の仮の結果
+    reclaim_pending(out)  # 公開の途中で止まった前の回の仮の結果
     try:
         out.unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)
