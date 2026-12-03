@@ -62,8 +62,8 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
-| `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh。gh pr merge を止める hook は、GH_HOST が無いとき、ここの hosts.yml から GitHub CLI の既定のホストを求める | 内部（予告なく変えてよい） |
-| `GH_HOST` | user | string | — | GitHub CLI が、指定された PR URL などから接続先を決められないときに使うホスト。hook が ndf ci merge を案内するのは、元の操作の接続先が github.com と確認できた場合 | 内部（予告なく変えてよい） |
+| `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
+| `GH_HOST` | user | string | — | GitHub CLI が、PR の URL などにホストが無いときに接続するホスト。gh pr merge を止める hook は、値が github.com 以外なら ndf ci merge のコマンドを示さない | 内部（予告なく変えてよい） |
 | `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |

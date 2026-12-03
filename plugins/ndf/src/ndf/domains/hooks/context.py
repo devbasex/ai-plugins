@@ -314,22 +314,8 @@ def _is_c_option(word: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and "c" in word
 
 
-# ANSI-C 引用（`$'…'`）の中のエスケープ
-_ANSI_C_ESCAPES = {
-    "\\": "\\",
-    "'": "'",
-    '"': '"',
-    "?": "?",
-    "a": "\a",
-    "b": "\b",
-    "e": "\x1b",
-    "E": "\x1b",
-    "f": "\f",
-    "n": "\n",
-    "r": "\r",
-    "t": "\t",
-    "v": "\v",
-}
+# ANSI-C 引用（`$'…'`）の中のエスケープ（strict の字句の読みと同じ集まり）
+_ANSI_C_ESCAPES = strict_shell.ANSI_C_ESCAPES
 # 二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。guards（`context_limit`）と strict の字句の読みも同じ集まりを使う
 DQUOTE_ESCAPABLE = strict_shell.DQUOTE_ESCAPABLE
 

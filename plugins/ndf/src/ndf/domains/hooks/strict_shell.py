@@ -37,8 +37,8 @@ DQUOTE_ESCAPABLE = frozenset('$`"\\\n')
 _HEREDOC_ESCAPABLE = frozenset("$`\\\n")
 # バッククォートの置換の中で、バックスラッシュが外れる字
 _BACKQUOTE_ESCAPABLE = frozenset("$`\\")
-# ANSI-C 引用（`$'...'`）のエスケープ（8 進・16 進・Unicode の形は元の字のまま残す）
-_ANSI_C = {
+# ANSI-C 引用（`$'...'`）のエスケープ（8 進・16 進・Unicode の形は元の字のまま残す）。hook の context も使う
+ANSI_C_ESCAPES = {
     "a": "\a",
     "b": "\b",
     "e": "\x1b",
@@ -119,35 +119,40 @@ class _Lexer:
         走査の位置は、いつも語の先頭か空白にある。そのため、ここで見る `#` はコメントの始まりである（`fix/tag#42` の `#` は
         語の途中なので `_word` が読む）。`case` の中のパターンの `)` では置換を閉じない。
         """
-        text, n = self.text, self.n
         tokens: List[Tuple[str, str]] = []
         depth = cases = 0
-        while i < n:
-            char = text[i]
-            if char == "\\" and text.startswith("\n", i + 1):
-                i += 2
-            elif char in _BLANKS:
-                i += 1
-            elif char == "\n":
-                if tokens and tokens[-1][0] in (_WORD, _REDIRECT):
-                    tokens.append((_NEWLINE, "\n"))
-                i = self._heredoc_bodies(i + 1)
-            elif char == "#":
-                newline = text.find("\n", i)
-                i = n if newline < 0 else newline
-            elif nested and char == ")" and depth == 0 and cases == 0:
+        while i < self.n:
+            skipped = self._skipped(i, tokens)
+            if skipped is not None:
+                i = skipped
+                continue
+            if nested and self.text[i] == ")" and depth == 0 and cases == 0:
                 return tokens, i
-            else:
-                at_start = not tokens or tokens[-1][0] in (_OPERATOR, _NEWLINE)
-                i = self._next_token(i, tokens)
-                kind, value = tokens[-1]
-                if kind == _OPERATOR and value in ("(", ")"):
-                    depth = depth + 1 if value == "(" else max(depth - 1, 0)
-                elif kind == _WORD and at_start and value in ("case", "esac"):
-                    cases = cases + 1 if value == "case" else max(cases - 1, 0)
+            at_start = not tokens or tokens[-1][0] in (_OPERATOR, _NEWLINE)
+            i = self._next_token(i, tokens)
+            depth, cases = _nesting(tokens[-1], at_start, depth, cases)
         if nested:
             raise ValueError("閉じない置換")
         return tokens, i
+
+    def _skipped(self, i: int, tokens: List[Tuple[str, str]]) -> Optional[int]:
+        """`i` の字が字句でない（行の継続・空白・改行・コメント）なら、読み飛ばした次の位置。字句の始まりなら None。
+
+        改行は、語の後ろなら文の区切りとして `tokens` へ足し、待っているヒアドキュメントの本文を読む。
+        """
+        text, char = self.text, self.text[i]
+        if char == "\\" and text.startswith("\n", i + 1):
+            return i + 2
+        if char in _BLANKS:
+            return i + 1
+        if char == "\n":
+            if tokens and tokens[-1][0] in (_WORD, _REDIRECT):
+                tokens.append((_NEWLINE, "\n"))
+            return self._heredoc_bodies(i + 1)
+        if char == "#":
+            newline = text.find("\n", i)
+            return self.n if newline < 0 else newline
+        return None
 
     def _next_token(self, i: int, tokens: List[Tuple[str, str]]) -> int:
         """`i` から始まる字句 1 つ（リダイレクト・区切りの演算子・語）を読んで足し、終わりの次の位置を返す。"""
@@ -192,30 +197,30 @@ class _Lexer:
                 out.append(plain.group())
                 i = plain.end()
                 continue
-            char = text[i]
-            if char in METACHARS and not (i == start and text.startswith(_PROCESS_SUBSTITUTIONS, i)):
+            if text[i] in METACHARS and not (i == start and text.startswith(_PROCESS_SUBSTITUTIONS, i)):
                 break
-            if char == "'":
-                end = text.find("'", i + 1)
-                if end < 0:
-                    raise ValueError("閉じない引用")
-                out.append(text[i + 1 : end])
-                i = end + 1
-            elif text.startswith("$'", i):
-                i = self._ansi_c_into(i + 2, out)
-            elif char == '"' or text.startswith('$"', i):
-                i = self._double_quoted_into(i + (1 if char == '"' else 2), out, scripts)
-            elif char == "\\":
-                if text.startswith("\n", i + 1):
-                    i += 2
-                else:
-                    out.append(text[i + 1 : i + 2] or "\\")
-                    i += 2
-            elif i == start and text.startswith(_PROCESS_SUBSTITUTIONS, i):
-                i = self._substitution_into(i, out, scripts)
-            else:
-                i = self._expansion_into(i, out, scripts)
+            i = self._piece_into(i, i == start, out, scripts)
         return _word_of(cls, "".join(out), scripts), i
+
+    def _piece_into(self, i: int, at_start: bool, out: List[str], scripts: List[str]) -> int:
+        """語の中の `i` から始まる引用・エスケープ・置換の 1 つを `out`（と `scripts`）へ足し、次の位置を返す。"""
+        text, char = self.text, self.text[i]
+        if char == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                raise ValueError("閉じない引用")
+            out.append(text[i + 1 : end])
+            return end + 1
+        if text.startswith("$'", i):
+            return self._ansi_c_into(i + 2, out)
+        if char == '"' or text.startswith('$"', i):
+            return self._double_quoted_into(i + (1 if char == '"' else 2), out, scripts)
+        if char == "\\":
+            out.append("" if text.startswith("\n", i + 1) else text[i + 1 : i + 2] or "\\")
+            return i + 2
+        if at_start and text.startswith(_PROCESS_SUBSTITUTIONS, i):
+            return self._substitution_into(i, out, scripts)
+        return self._expansion_into(i, out, scripts)
 
     def _expansion_into(self, i: int, out: List[str], scripts: List[str]) -> int:
         """`i` の字が置換の始まりなら、置換を元の字のまま `out` へ、中のスクリプトを `scripts` へ足す。ほかは 1 字を足す。"""
@@ -298,7 +303,8 @@ class _Lexer:
         text, n = self.text, self.n
         while i < n and text[i] != "'":
             if text[i] == "\\" and i + 1 < n:
-                out.append(_ANSI_C.get(text[i + 1], text[i : i + 2]))
+                escaped = text[i + 1]
+                out.append(ANSI_C_ESCAPES[escaped] if escaped in ANSI_C_ESCAPES else text[i : i + 2])
                 i += 2
             else:
                 out.append(text[i])
@@ -337,6 +343,16 @@ class _Lexer:
             following = n if newline < 0 else newline
             line, end = line[:-1] + text[end + 1 : following], following
         return line, end + 1
+
+
+def _nesting(token: Tuple[str, str], at_start: bool, depth: int, cases: int) -> Tuple[int, int]:
+    """字句 1 つを読んだ後の、括弧の深さと `case` の深さ（`case` の中のパターンの `)` で置換を閉じないために数える）。"""
+    kind, value = token
+    if kind == _OPERATOR and value in ("(", ")"):
+        return (depth + 1 if value == "(" else max(depth - 1, 0)), cases
+    if kind == _WORD and at_start and value in ("case", "esac"):
+        return depth, (cases + 1 if value == "case" else max(cases - 1, 0))
+    return depth, cases
 
 
 def _ends_with_continuation(line: str) -> bool:

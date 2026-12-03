@@ -68,12 +68,6 @@ _URL_RE = re.compile(r"^https?://([^/]+)/([^/]+/[^/]+)/pull/[0-9]+")
 _GH_REPO = identity.env_name("gh-repo")
 # gh が対象のホストとして読む環境変数
 _GH_HOST = identity.env_name("gh-host")
-# gh の設定の保存先（`GH_CONFIG_DIR`、無ければ `XDG_CONFIG_HOME` の下の gh、無ければ `~/.config/gh`）と、登録したホストの一覧のファイル
-_GH_CONFIG_DIR = identity.env_name("gh-config-dir")
-_XDG_CONFIG_HOME = identity.env_name("xdg-config-home")
-_GH_HOSTS_FILE = "hosts.yml"
-# hosts.yml の最上位のキー（登録したホスト）の行
-_HOSTS_KEY = re.compile(r"""(["']?)([^\s"':#]+)\1:\s*(?:#.*)?""")
 # 対象が PR の番号か github.com の PR の URL なら、その番号（ASCII の数字だけ。全角の数字は GitHub CLI がブランチ名として読む）
 _PR_NUMBER = re.compile(r"(?:https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/)?([0-9]+)")
 # `ndf ci merge` が扱うホスト
@@ -103,6 +97,8 @@ _LITERAL_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[
 _LITERAL_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?")
 # シェルが展開しうる字（変数・置換・ブレース・ワイルドカード・チルダ）。真偽値の指定の値にあれば、展開後の値を確かめられない
 _EXPANDABLE = re.compile(r"[$`{}*?\[~]")
+# 拒否理由に名前を出せる指定（英数字と `-` だけ）。ほかの形の名前は数だけを出す
+_FLAG_NAME = re.compile(r"--?[A-Za-z0-9][A-Za-z0-9-]*")
 # 元の `--match-head-commit` として引き継げる、完全な SHA
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # hook の入力の、Tool の引数のキー（`context.HookContext.tool_input` も読む）
@@ -126,8 +122,9 @@ class MergeCall(NamedTuple):
     `repo` は Pull Request の URL・`-R`・`--repo`・`GH_REPO` の `owner/repo`（無ければ None）、`host` はそれに書いたホスト、
     `target` は対象（番号・URL・ブランチ名）、`match_head` は `--match-head-commit` の値、`method` はマージの方式
     （`merge`・`squash`・`rebase`）、`unsupported` は `ndf ci merge` で表せない指定の名前、`extra` は対象の後ろに残った
-    引数（GitHub CLI は対象を 1 つしか受けない）、`invalid` は GitHub CLI が真偽値として読めない値を書いた指定（`--squash=on`）、
-    `unexpanded` はシェルが展開する値を書いた真偽値の指定（`--squash=$X`。展開後の値を hook は確かめられない）。
+    引数（GitHub CLI は対象を 1 つしか受けない）、`invalid` は GitHub CLI が真偽値として読めない値を書いた指定の名前（`--squash=on`
+    の `--squash`）、`unexpanded` はシェルが展開する値を書いた真偽値の指定の名前（`--squash=$X`。展開後の値を hook は確かめられない）。
+    値は持たない（拒否理由に利用者の書いた値を写さない）。
     """
 
     repo: Optional[str]
@@ -144,13 +141,12 @@ class MergeCall(NamedTuple):
 class ShellContext(NamedTuple):
     """文を打つシェルの環境。作業ディレクトリ `here`（決められなければ None）とマージ先 `gh_repo`（`GH_REPO` の値、無ければ None）。
     `script` は Bash の Tool に渡したコマンドの全文（ヒアドキュメントの本文を含む。証跡のマーカーを探す）。
-    `gh_host` は環境変数 `GH_HOST` の値（無ければ None）。`gh_config` は GitHub CLI の設定の保存先（無ければ設定が無い）。"""
+    `gh_host` は環境変数 `GH_HOST` の値（無ければ None）。"""
 
     here: Optional[Path]
     gh_repo: Optional[str]
     script: str = ""
     gh_host: Optional[str] = None
-    gh_config: Optional[Path] = None
 
 
 def judge(payload: dict, off: frozenset) -> Tuple[Optional[Verdict], Optional[float]]:
@@ -160,28 +156,18 @@ def judge(payload: dict, off: frozenset) -> Tuple[Optional[Verdict], Optional[fl
     began = time.monotonic()
     gh_repo = os.environ.get(_GH_REPO) or None  # noqa: NDF501 利用者の入力: 空の GH_REPO は未設定と同じ
     gh_host = os.environ.get(_GH_HOST) or None  # noqa: NDF501 利用者の入力: 空の GH_HOST は未設定と同じ
-    verdict = check(payload, str(payload.get("cwd") or os.getcwd()), gh_repo, gh_host, _gh_config_dir())
+    verdict = check(payload, str(payload.get("cwd") or os.getcwd()), gh_repo, gh_host)
     return verdict, round((time.monotonic() - began) * 1000, 3)
 
 
-def _gh_config_dir() -> Path:
-    """GitHub CLI の設定の保存先（go-gh の `config.ConfigDir` と同じ順）。ファイルは読まない。"""
-    explicit = os.environ.get(_GH_CONFIG_DIR)
-    if explicit:
-        return Path(explicit)
-    xdg = os.environ.get(_XDG_CONFIG_HOME)
-    return Path(xdg) / "gh" if xdg else Path(os.path.expanduser("~")) / ".config" / "gh"
+def check(raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None) -> Optional[Verdict]:
+    """止める回答か None。Bash の PreToolUse 以外は None。`gh_repo`・`gh_host` は hook の起動時の環境変数 `GH_REPO`・`GH_HOST`。
 
-
-def check(
-    raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None, gh_config: Optional[Path] = None
-) -> Optional[Verdict]:
-    """止める回答か None。Bash の PreToolUse 以外は None。`gh_repo`・`gh_host` は hook の起動時の環境変数 `GH_REPO`・`GH_HOST`、
-    `gh_config` は GitHub CLI の設定の保存先（None なら設定が無く、既定のホストは github.com）。"""
+    GitHub CLI の設定（資格情報も入る `hosts.yml`）は読まない。"""
     text = _command_text(raw_payload)
     if text is None or not _mentions_merge(text):
         return None
-    return _script_denial(text, ShellContext(Path(root), gh_repo, text, gh_host, gh_config), 0)
+    return _script_denial(text, ShellContext(Path(root), gh_repo, text, gh_host), 0)
 
 
 def _script_denial(text: str, ctx: ShellContext, depth: int) -> Optional[Verdict]:
@@ -355,7 +341,7 @@ def _shell_script(words: List[str]) -> Optional[str]:
 def _call_verdict(ctx: ShellContext, words: List[str]) -> Optional[Verdict]:
     call = _merge_call(words, ctx.gh_repo)
     if call is not None:
-        return _judge(ctx.here, call, ctx.gh_host, ctx.gh_config)
+        return _judge(ctx.here, call, ctx.gh_host)
     return _writes_merge_mark(ctx.here, words, ctx.script)
 
 
@@ -535,10 +521,18 @@ def _merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[Mer
     targets = positional[2:]
     for url in map(_URL_RE.match, targets):
         if url:
-            host, repo = url.group(1).lower(), url.group(2)
+            host, repo = _url_host(url.group(0)) or url.group(1).lower(), url.group(2)
             break
     target = targets[0] if targets else None
     return flagged._replace(repo=repo, host=host, target=target, extra=tuple(targets[1:]))
+
+
+def _url_host(url: str) -> Optional[str]:
+    """PR の URL のホスト（小文字）。ユーザー情報とポートを除く（GitHub CLI も `url.Hostname()` で読む）。読めなければ None。"""
+    try:
+        return urlsplit(url).hostname
+    except ValueError:  # noqa: NDF401 利用者の入力: 形の違う URL はホストを読めない
+        return None
 
 
 def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Optional[str], str]) -> MergeCall:
@@ -558,7 +552,7 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
             valued[name] = None  # 値を取る指定は名前だけ（本文などを案内に写さない）
         elif value is not None and value not in _PFLAG_TRUE | _PFLAG_FALSE:
             # pflag は読めない値で引数の誤りを返し、後の指定で上書きしない。展開する値は、展開後が読めるかを確かめられない
-            (unexpanded if _EXPANDABLE.search(value) else invalid).append(f"{name}={value}")
+            (unexpanded if _EXPANDABLE.search(value) else invalid).append(name)
         else:
             switches[name] = _switch(value)  # pflag と同じく、同じ指定は正しく読めた後の値で上書きする
     method, unsupported = _effective_switches(switches)
@@ -577,25 +571,30 @@ def _effective_switches(switches: Dict[str, Optional[str]]) -> Tuple[Optional[st
     return method, unsupported
 
 
-def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None, gh_config: Optional[Path] = None) -> Optional[Verdict]:
+def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None) -> Optional[Verdict]:
     """worktreeの設定が `automatic` のときと、明示したマージ先が作業ディレクトリのリポジトリと同じだと確かめられないときに止める。
 
     マージ先の設定を読めないほかの場合（`unknown`・マージ先を明示せず作業ディレクトリを決められない・リポジトリでない）は通す
     （#5133 の決定 5）。マージ先を明示した呼び出しは、作業ディレクトリを調べる行より先に照らす（リポジトリの外から `-R` で打っても
-    通さない）。マージ先を明示しない呼び出しは、worktreeの設定だけで決め、リモートの設定は読まない（照らす相手が無く、案内も
+    通さない）。同じかは、所有者名・リポジトリ名と、マージ先のホスト（`_target_host`）とリモートのホストの両方で照らす。
+    マージ先を明示しない呼び出しは、worktreeの設定だけで決め、リモートの設定は読まない（照らす相手が無く、案内も
     リモートを使わない）。設定が `automatic` なら、リモートを読めなくても止める（届け先の設定は利用者の指定なので、NDF がリモートを
     読めないことを理由に承認を省かない）。
     """
     repo_root = None if here is None else _repo_root(here)
-    host = _host(call, gh_host, gh_config) if call.repo else None
+    gh_host = gh_host.lower() if gh_host else None
+    remote_host: Optional[str] = None
     if call.repo:
         url = None if repo_root is None else _remote_url(repo_root)
         origin = slug_of_url(url) if url else None
-        if origin is None or origin.lower() != call.repo.lower() or host is None or _remote_host(url) != host:
+        remote_host = _remote_host(url)
+        target_host = _target_host(call, gh_host, remote_host)
+        if origin is None or origin.lower() != call.repo.lower() or target_host is None or target_host != remote_host:
             return deny(
-                f"マージ先 {call.repo}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ {here or '（決められない）'} のリポジトリ"
-                f"（{origin or '不明'}）と同じだと確かめられず、マージ先の設定を読めないため、直の gh pr merge を止めた。"
-                + _guide(call, call.repo, host)
+                f"マージ先 {_shown_repo(call.repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
+                f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
+                "マージ先の設定を読めないため、直の gh pr merge を止めた。"
+                + _guide(call, call.repo, _guide_host(call, gh_host, remote_host))
             )
     elif repo_root is None:
         return None
@@ -604,7 +603,7 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None,
         return None
     return deny(
         f"{repo_root} は本番チャネルへのマージが自動で本番へ届く（{_DELIVERIES_KEY}）。hook の中では Pull Request のマージ先を"
-        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo, host)
+        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo, _guide_host(call, gh_host, remote_host))
     )
 
 
@@ -615,17 +614,21 @@ def _remote_host(url: Optional[str]) -> Optional[str]:
     return _GITHUB_HOST if git_parse.repo_of_url(url) else host_of_url(url)
 
 
-def _host(call: MergeCall, gh_host: Optional[str], gh_config: Optional[Path]) -> Optional[str]:
-    """マージ先を明示した呼び出しで GitHub CLI が接続するホスト（小文字）。決められなければ None。
+def _target_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
+    """マージ先を明示した呼び出しのマージ先のホスト（小文字）。決められなければ None。
 
-    PR の URL・`-R`・`GH_REPO` に書いたホストを優先する（GitHub CLI も URL のホストを `GH_HOST` より優先する）。無ければ `GH_HOST`、
-    無ければ GitHub CLI の既定のホスト（`_default_host`）。
+    PR の URL・`-R`・`GH_REPO` に書いたホスト、無ければ環境変数 `GH_HOST`、無ければ作業ディレクトリのリモートのホストの順に決める
+    （#5133 の設計の決定 2 の表）。GitHub CLI の設定のファイル（資格情報も入る `hosts.yml`）は読まない。
     """
-    if call.host:
-        return call.host
-    if gh_host:
-        return gh_host.lower()
-    return _default_host(gh_config)
+    return call.host or gh_host or remote_host
+
+
+def _guide_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
+    """案内で照らすマージ先のホスト。URL・`-R`・`GH_REPO` のホスト・`GH_HOST`・リモートのホストのうち、最初の github.com でない
+    もの（#5133 の設計の決定 2 の表の、github.com だと確かめられない条件）。どれも github.com でなければ、マージ先を明示した呼び出しは
+    github.com、明示しない呼び出しは None。"""
+    known = [host for host in (call.host, gh_host, remote_host) if host]
+    return next((host for host in known if host != _GITHUB_HOST), _GITHUB_HOST if call.repo else None)
 
 
 def _switch(value: Optional[str]) -> Optional[str]:
@@ -633,39 +636,33 @@ def _switch(value: Optional[str]) -> Optional[str]:
     return None if value is None or value in _PFLAG_TRUE else value
 
 
-def _default_host(gh_config: Optional[Path]) -> Optional[str]:
-    """`GH_HOST` が無いときに GitHub CLI が使うホスト（go-gh の `auth.DefaultHost`）。登録したホストが 1 つならそれ、ほかは github.com。
+def _shown_repo(repo: str) -> str:
+    """拒否理由に出すマージ先。形を確かめた `<所有者>/<リポジトリ>` だけを出し、ほかの値は写さない（資格情報が混ざりうる）。"""
+    return repo if _LITERAL_REPO.fullmatch(repo) else "（形を確かめられない値）"
 
-    設定が無い（`gh_config` が None・`hosts.yml` が無い）ときは github.com。`hosts.yml` を読めない・最上位のキーを読み切れない
-    ときは決められない（None）。
-    """
-    if gh_config is None:
-        return _GITHUB_HOST
-    try:
-        text = (gh_config / _GH_HOSTS_FILE).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return _GITHUB_HOST
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めなければ GitHub CLI のホストを決められない
-        return None
-    lines = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    if lines in ([], ["{}"]):
-        return _GITHUB_HOST
-    if lines[0][0] in " \t":  # 最上位のキーを字下げした YAML は、どの行が最上位のキーかをここでは確かめられない
-        return None
-    hosts: List[str] = []
-    for line in (line for line in lines if line[0] not in " \t"):
-        found = _HOSTS_KEY.fullmatch(line)
-        if found is None:
-            return None
-        hosts.append(found.group(2).lower())
-    return hosts[0] if len(hosts) == 1 else _GITHUB_HOST
+
+def _shown_host(host: str) -> str:
+    """拒否理由に出すホスト。形を確かめたホスト名だけを出し、ほかの値は写さない。"""
+    return host if _LITERAL_HOST.fullmatch(host) else "（形を確かめられないホスト）"
+
+
+def _shown_flags(items: Tuple[str, ...]) -> str:
+    """拒否理由に出す指定の名前。形を確かめた名前（偽の値 `=false` などは添える）だけを出し、ほかは数だけを出す。"""
+    shown: List[str] = []
+    for item in items:
+        name, _, value = item.partition("=")
+        if _FLAG_NAME.fullmatch(name) and (not value or value in _PFLAG_FALSE):
+            shown.append(item)
+    hidden = len(items) - len(shown)
+    return "・".join([*shown, *([f"名前を示せない指定 {hidden} 個"] if hidden else [])])
 
 
 def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
     """止めた呼び出しの打ち直しの案内。表の上から順に照らし、最初に当たった行の文を返す（#5133 の詳細設計「hook の案内」）。
 
-    コマンドを示すのは、元の呼び出しと同じ PR を同じ条件でマージできると確かめられるときだけ。`host` はマージ先を明示した呼び出しで
-    GitHub CLI が接続するホスト（明示していなければ None）。
+    コマンドを示すのは、元の呼び出しと同じ PR を同じ条件でマージできると確かめられるときだけ。`host` は `_guide_host` の値
+    （github.com でないホストがあればそのホスト）。案内には利用者が書いた値を写さず、形を確かめたホスト名・所有者名・リポジトリ名・
+    番号と指定の名前だけを出す。
     """
     return _host_refusal(call, host) or _call_refusal(call, repo) or _command_guide(call)
 
@@ -678,17 +675,17 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
     """
     if call.invalid:
         return (
-            f" 元の呼び出しの {'・'.join(call.invalid)} は、GitHub CLI が真偽値として読めない値で、元の呼び出しは引数の誤りで終わり、"
-            "何もしない。値を直してから打ち直す。"
+            f" 元の呼び出しの {_shown_flags(call.invalid)} の値は、GitHub CLI が真偽値として読めない値で、元の呼び出しは引数の誤りで"
+            "終わり、何もしない。値を直してから打ち直す。"
         )
     if call.unexpanded:
         return (
-            f" 元の呼び出しの {'・'.join(call.unexpanded)} は、値をシェルが展開するので、hook は GitHub CLI が受け取る値を確かめられない。"
+            f" 元の呼び出しの {_shown_flags(call.unexpanded)} の値は、シェルが展開するので、hook は GitHub CLI が受け取る値を確かめられない。"
             "その指定を、値を付けない形（真のとき）か、外した形（偽のとき）で書いて打ち直す。"
         )
     if call.extra:
         return (
-            f" 対象の後ろに引数（{'・'.join(call.extra)}）が残っている。GitHub CLI は対象を 1 つしか受けず、2 つ以上なら引数の誤りで"
+            f" 対象の後ろに引数が {len(call.extra)} 個残っている。GitHub CLI は対象を 1 つしか受けず、2 つ以上なら引数の誤りで"
             "終わり、何もしない。展開される値なら展開後の数を確かめられない。Pull Request の番号か URL を 1 つだけ書いて打ち直す。"
         )
     exclusive = [name for name in _EXCLUSIVE_FLAGS if name in call.unsupported]
@@ -698,17 +695,15 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
             "終わり、何もしない。どの操作をするかを決めてから打ち直す。"
         )
     if exclusive == ["--disable-auto"]:
-        where = f"{host} の" if host else "マージ先のホストの"
+        where = f"{_shown_host(host)} の" if host else "マージ先のホストの"
         return (
             " 元の呼び出しは自動マージの解除（--disable-auto）で、マージではない。`ndf ci merge` では解除できない。"
             f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
         )
     if host is not None and host != _GITHUB_HOST:
-        return f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host} である。" + _other_host_way(call, host)
-    if call.repo and host is None:
         return (
-            " GitHub CLI が接続するホストを確かめられない（GH_HOST が無く、GitHub CLI の設定の hosts.yml を読めない）。"
-            "ホストを含む Pull Request の URL（https://<ホスト>/<所有者>/<リポジトリ>/pull/<番号>）を対象に書いて打ち直す。"
+            " `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホスト（PR の URL・-R・GH_REPO・GH_HOST・"
+            f"作業ディレクトリのリモート）に {_shown_host(host)} がある。" + _other_host_way(call, host)
         )
     return None
 
@@ -722,13 +717,13 @@ def _other_host_way(call: MergeCall, host: str) -> str:
     """
     if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
         return (
-            f"--match-head-commit {call.match_head} は完全な SHA（40 桁）ではなく、元の呼び出しは head と一致せずマージされない。"
+            "--match-head-commit の値は完全な SHA（40 桁）ではなく、元の呼び出しは head と一致せずマージされない。"
             "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
         )
     if call.unsupported:
         return (
-            f"元の呼び出しの指定（{'・'.join(call.unsupported)}）のため、直接のマージと同じ操作だと確かめられず、代わりの手順は示さない。"
-            "マージするなら、これらの指定を外して打ち直す。"
+            f"元の呼び出しの指定（{_shown_flags(call.unsupported)}）のため、直接のマージと同じ操作だと確かめられず、代わりの手順は"
+            "示さない。マージするなら、これらの指定を外して打ち直す。"
         )
     if call.target is None:
         return "対象を省いた呼び出しは、作業中のブランチの設定が追跡する Pull Request を対象にする。Pull Request の URL を補って打ち直す。"
@@ -754,12 +749,12 @@ def _call_refusal(call: MergeCall, repo: Optional[str]) -> Optional[str]:
     """元の呼び出しの指定を同じ条件で引き継げないときの案内（コマンドを示さない）。引き継げれば None。"""
     if call.unsupported:
         return (
-            f" 元の呼び出しの指定（{'・'.join(call.unsupported)}）は `ndf ci merge` で表せず、同じ条件でマージできない。"
+            f" 元の呼び出しの指定（{_shown_flags(call.unsupported)}）は `ndf ci merge` で表せず、同じ条件でマージできない。"
             "マージするなら、これらの指定を外して打ち直す。"
         )
     if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
         return (
-            f" --match-head-commit {call.match_head} は完全な SHA（40 桁）ではなく、`ndf ci merge` へそのまま引き継ぐと条件が変わる。"
+            " --match-head-commit の値は完全な SHA（40 桁）ではなく、`ndf ci merge` へそのまま引き継ぐと条件が変わる。"
             "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
         )
     if (call.target is not None and not _LITERAL_TARGET.fullmatch(call.target)) or (repo and not _LITERAL_REPO.fullmatch(repo)):

@@ -563,39 +563,67 @@ def test_unset_gh_host_returns_to_github(tmp_path):
     assert f"`{COMMAND} --pr 5085 --method squash`" in reason
 
 
-def test_a_host_written_in_the_call_wins_over_gh_host(tmp_path):
-    """GitHub CLI は PR の URL のホストを `GH_HOST` より優先する。"""
+def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_path):
+    """`GH_HOST` が github.com 以外なら、github.com の PR の URL でもマージ先のホストが github.com だと確かめられず、コマンドを示さない
+    （#5133 の設計の決定 2 の表）。"""
     reason = _auto(tmp_path, "gh pr merge https://github.com/owner/repo/pull/5085 --squash", gh_host="ghe.example.com")
-    assert f"`{COMMAND} --pr 5085 --method squash`" in reason
+    assert "ndf ci merge --repo" not in reason and "ghe.example.com" in reason
+
+
+def test_the_host_is_decided_without_reading_the_gh_cli_settings(tmp_path, monkeypatch):
+    """hook は GitHub CLI の設定（資格情報も入る `hosts.yml`）を読まない。ホストを書かない `-R` は作業ディレクトリのリモートのホストで照らす。"""
+    config = tmp_path / "gh"
+    config.mkdir()
+    (config / "hosts.yml").write_text("ghe.example.com:\n    oauth_token: secret\n", encoding="utf-8")
+    monkeypatch.setenv("GH_CONFIG_DIR", str(config))
+    monkeypatch.delenv("GH_HOST", raising=False)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got, _ = strict.judge(bash(repo, "gh pr merge -R owner/repo --squash 5085"), frozenset())
+    assert got is not None and f"`{COMMAND} --pr 5085 --method squash`" in got.reason and "ghe.example.com" not in got.reason
 
 
 @pytest.mark.parametrize(
-    "hosts, shown",
+    "command, kwargs",
     [
-        ("ghe.example.com:\n    user: me\n", False),
-        ("github.com:\n    user: me\nghe.example.com:\n    user: me\n", True),
-        (None, True),
+        ("gh pr merge -R owner/repo --squash 5085", {"gh_host": "ghe.example.com"}),
+        ("GH_HOST=ghe.example.com gh pr merge -R owner/repo --squash 5085", {}),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash 5085", {}),
     ],
 )
-def test_without_gh_host_the_single_registered_host_is_the_default(tmp_path, hosts, shown):
-    """`GH_HOST` が無ければ、GitHub CLI は登録したホストが 1 つならそのホストを既定にする（go-gh の `auth.DefaultHost`）。"""
-    config = tmp_path / "gh"
-    config.mkdir()
-    if hosts is not None:
-        (config / "hosts.yml").write_text(hosts, encoding="utf-8")
-    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_config=config)
-    assert (f"`{COMMAND} --pr 5085 --method squash`" in reason) is shown
-    assert shown or "ghe.example.com" in reason
+def test_the_same_slug_on_another_host_is_not_the_working_repository(tmp_path, command, kwargs):
+    """マージ先を明示した呼び出しは、所有者名・リポジトリ名に加えてホストも作業中のリポジトリと照らす。手動の設定でも通さない（r1-6）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = strict.check(bash(repo, command), str(repo), **kwargs)
+    assert got is not None and "同じだと確かめられず" in got.reason and "ndf ci merge --repo" not in got.reason
 
 
-@pytest.mark.parametrize("hosts", ["{github.com: {user: me}}\n", "  ghe.example.com:\n    user: me\n"])
-def test_an_unreadable_gh_config_asks_for_the_url_with_the_host(tmp_path, hosts):
-    """`hosts.yml` の形を確かめられない（流れ形式・最上位のキーの字下げ）ときは、ホストを決めずにホスト入りの URL を求める。"""
-    config = tmp_path / "gh"
-    config.mkdir()
-    (config / "hosts.yml").write_text(hosts, encoding="utf-8")
-    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_config=config)
-    assert "ndf ci merge --repo" not in reason and "https://<ホスト>/" in reason
+@pytest.mark.parametrize(
+    "command, secret",
+    [
+        ("gh pr merge -R owner/repo --squash --boddy=HIDDEN-BODY 5085", "HIDDEN-BODY"),
+        ("gh pr merge -R owner/repo --squash=HIDDEN-ON 5085", "HIDDEN-ON"),
+        ("gh pr merge -R owner/repo --squash=$HIDDEN 5085", "$HIDDEN"),
+        ("gh pr merge -R owner/repo --squash 5085 HIDDEN-EXTRA", "HIDDEN-EXTRA"),
+        ("gh pr merge -R owner/repo --squash --match-head-commit HIDDEN-SHA 5085", "HIDDEN-SHA"),
+        ("gh pr merge https://user:HIDDEN-TOKEN@ghe.example.com/owner/repo/pull/5085 --squash", "HIDDEN-TOKEN"),
+        ("gh pr merge -R 'HIDDEN-REPO@x/owner/repo/z' --squash 5085", "HIDDEN-REPO"),
+        ("GH_REPO='https://HIDDEN-ENV@x/y' gh pr merge --squash 5085", "HIDDEN-ENV"),
+        ("GH_HOST='HIDDEN-HOST@x' gh pr merge -R owner/repo --squash 5085", "HIDDEN-HOST"),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash --match-head-commit HIDDEN-SHA 5085", "HIDDEN-SHA"),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash --boddy=HIDDEN-BODY 5085", "HIDDEN-BODY"),
+    ],
+)
+def test_the_reason_does_not_copy_values_the_user_wrote(tmp_path, command, secret):
+    """拒否理由には、形を確かめたホスト名・所有者名・リポジトリ名・番号と指定の名前だけを出し、利用者の書いた値を写さない（C1）。"""
+    reason = _auto(tmp_path, command)
+    assert secret not in reason
+    assert "HIDDEN" not in reason
+
+
+def test_the_reason_names_an_unknown_flag_but_not_its_value(tmp_path):
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash --boddy=HIDDEN-BODY 5085")
+    assert "--boddy" in reason and "HIDDEN" not in reason
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"gh_host": "ghe.example.com"}])

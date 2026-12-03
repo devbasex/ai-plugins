@@ -8,7 +8,7 @@
 - 本文には書き手と `author_association` を添え、write 以上の権限の無い書き手の本文を信用しない区分で返す（#3364）
 - 失敗は `GitHubError`（HTTP の状態・上限の回復までの秒・上限に当たったスロット）で返し、黙って空を返さない。書き込みはマシン全体の
   順番（`write_gate`）を取り、二次レート制限の見分けと待ちの終わりの共有は `github_limits` が持つ（#4016）
-- 認証は環境変数 `GH_TOKEN`・`GITHUB_TOKEN` か `gh auth token` の値を渡す（値はログにも結果にも出さない）
+- 認証は環境変数 `GH_TOKEN`・`GITHUB_TOKEN` か、送信先の github.com を指定した `gh auth token` の値を渡す（値はログにも結果にも出さない）
 
 Issue・コメント・PR の本文を書く操作は、公開範囲を読むエントリポイント（`ndf.adapters.publish.Publisher`）を通す（#3391）。
 テストは githubkit のクライアントへ `httpx.MockTransport` を渡して、ネットワークへ出ずに確かめる。
@@ -32,7 +32,7 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, github_limits, github_merge, github_pulls, github_queue, write_gate
+from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 
 # 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
@@ -90,13 +90,13 @@ class PermissionUnknown(GitHubError):
 
 
 def token() -> str:
-    """認証の値。環境変数を先に読み、無ければ `gh auth token`。得られなければ `GitHubError`。"""
+    """認証の値。環境変数を先に読み、無ければ送信先の github.com の `gh auth token`（`GH_HOST` の別ホストの資格情報を送らない）。"""
     found = next((os.environ[name] for name in TOKEN_ENV if os.environ.get(name)), None)
     if found:
         return found
     try:
         cli_floor.refuse_old("gh", "gh", GitHubError)
-        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=False)
+        done = subprocess.run(["gh", "auth", "token", "--hostname", git_parse.GITHUB_HOST], capture_output=True, text=True, check=False)
     except OSError as exc:
         raise GitHubError(f"gh を起動できない: {exc}") from None
     if done.returncode != 0 or not done.stdout.strip():
