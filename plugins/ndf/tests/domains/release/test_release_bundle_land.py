@@ -250,7 +250,7 @@ def test_pr_5197_queue_check_refuses_a_bundle_entry_that_a_preceding_entry_made_
     hub, work, group = _group(tmp_path, {"issues/a.md": "a\n"})
     _source(monkeypatch, tmp_path, [])
     tip = _base(work, group)
-    after = _queued_after(work, group, "direct")
+    after = _queued_after(work, group, "strict")
     got = ci_queue.bundle_refusal(hub, BUNDLE, after, tip)
     assert got is not None and "対象外になった" in got
     parent = git_sandbox.sh(work, "rev-parse", f"{after}^1").strip()  # 入れたときから対象外の設定
