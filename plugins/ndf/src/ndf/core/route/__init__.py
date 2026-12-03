@@ -74,9 +74,10 @@ from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
-from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, declares_lint, has_lint_steps, plan_workdir
+from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, plan_switches, plan_workdir
+from ndf.core.route.lint_steps import declares_lint, has_lint_steps  # noqa: F401  呼び手は route の名前で受ける
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
-from ndf.testing import declared, scoped
+from ndf.testing import declared
 
 TOOL = cli.tool_of(__name__)
 # テンプレートの保存先（contracts/ の下）と、テンプレートでない決まった名前のファイル
@@ -881,21 +882,13 @@ def _declared_settings(values: Mapping[str, Value]) -> Optional[tuple[Path, obje
         return None
 
 
-def _ci_only_of(found: Optional[tuple[Path, object]]) -> bool:
-    """設定の値（`_declared_settings`）がテストを CI に寄せる（`test.ci.only` が真）か。"""
-    data = found[1] if found is not None else None
-    test = data.get("test") if isinstance(data, dict) else None
-    return scoped.ci_only(test if isinstance(test, dict) else {})
-
-
 def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
     t = choose(a.purpose)
     given, held = _split_worker_only(t, _pairs(a.sets, a.adds))
     values, _ = launched(t, derived(t, given, Path.cwd()))
     _check_worktree(t, given, values)
     found = _declared_settings(values)
-    local = not _ci_only_of(found)
-    lint_on = has_lint_steps(t.plan) and declares_lint(plan_workdir(values), known=found)
+    local, lint_on = plan_switches(t.plan, found[1] if found is not None else None, plan_workdir(values), known=found)
     _check_worker_only(t, given, held, local, lint_on)
     plan = render(t, values, local_tests=local, lint=lint_on)
     work = work_values(t, given, {**values, **held}, local, lint_on)

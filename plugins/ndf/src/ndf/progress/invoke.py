@@ -79,7 +79,7 @@ from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受�
     TemplateValuesMissing,  # noqa: F401
 )
 from ndf.progress.plan_runs import StageResult, StageRun, bad_report, finished, value_errors  # noqa: F401  呼び手は invoke の名前で受ける
-from ndf.testing import scoped, weight
+from ndf.testing import weight
 
 # 作業種別と、工程の定義の call → 作業種別（plan はサブコマンド `ndf plan` の名前）
 PLAN = plan_cli.TOOL
@@ -299,12 +299,6 @@ def _branch_of(run: StageRun) -> Optional[str]:
     except GitError:  # noqa: NDF401 外部コマンド: ブランチに居ない作業場所は、足りない値として名前を挙げる
         return None
     return branch if branch else None  # noqa: NDF501 外部コマンド: git が空のブランチ名を返せば足りない値として扱う
-
-
-def ci_only(project: Mapping[str, Any]) -> bool:
-    """設定（`_project` が読んだもの）がテストを CI に寄せる（`test.ci.only` が真）か（#3473）。"""
-    test = definition.dig(project, "test")
-    return scoped.ci_only(test if isinstance(test, Mapping) else {})
 
 
 def template_values(
@@ -568,10 +562,9 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     work_dir.mkdir(parents=True, exist_ok=True)
     location = work_location(run, cwd)
     project = _project(location)
-    local_tests = not ci_only(project)
-    # 静的解析のステップは、`ndf route lint` を打つ作業場所から同じ読み方で設定を探して決める（単発のプランと同じ。PR 5191 の指摘 r1-2）。
-    # 静的解析のステップを持たないテンプレートは設定を調べず、根の設定は読んだ `project` を使う（PR 5191 の指摘 r2-7）
-    lint = lint_steps.has_lint_steps(t.plan) and lint_steps.declares_lint(location, root=project)
+    # 手元のテストと静的解析のステップを含めるかは単発のプランと同じ関数で決める（PR 5191 の指摘 r1-2）。静的解析は `ndf route lint` を
+    # 打つ作業場所から設定を探し、根の設定は読んだ `project` を使う（PR 5191 の指摘 r2-7）
+    local_tests, lint = lint_steps.plan_switches(t.plan, project, location, root=project)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
     kinds = route.kinds_of(t, local_tests, lint=lint)

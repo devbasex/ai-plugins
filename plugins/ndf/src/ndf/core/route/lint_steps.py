@@ -43,6 +43,26 @@ def has_lint_steps(plan: Mapping[str, Any]) -> bool:
     return any((s["id"] if "id" in s else s["use"]) in LINT_STEPS for s in plan["steps"])
 
 
+def plan_switches(
+    plan: Mapping[str, Any],
+    settings: Any,
+    location: Path,
+    *,
+    root: Optional[Mapping[str, Any]] = None,
+    known: Optional[tuple[Path, Any]] = None,
+) -> tuple[bool, bool]:
+    """プランに（手元のテストのステップ, 静的解析のステップ）を含めるか。
+
+    単発のプラン（`ndf route render・run`）と工程のプラン（`ndf.progress.invoke.prepare_plan`）が同じ判定で組むため、
+    ここで 1 回に求める。手元のテストは、読んだ設定 `settings` がテストを CI に寄せる（`test.ci.only` が真。#3473・PR 3590 の指摘）
+    なら外す。静的解析は、テンプレートのプラン `plan` が静的解析のステップを持ち、ステップを打つ場所 `location` で
+    `ndf route lint` が静的解析の suite を見つけるときだけ含める（`declares_lint`。`root`・`known` はそのまま渡す）。
+    """
+    test = settings.get("test") if isinstance(settings, dict) else None
+    local = not scoped.ci_only(test if isinstance(test, dict) else {})
+    return local, has_lint_steps(plan) and declares_lint(location, root=root, known=known)
+
+
 def plan_workdir(values: Mapping[str, Any]) -> Path:
     """プランのステップを打つ場所（`ndf.core.plan.assemble_decide.workdir_for` と同じ順: 作業場所 → `repo` → 打った場所）。"""
     for name in ("worktree", "repo"):
