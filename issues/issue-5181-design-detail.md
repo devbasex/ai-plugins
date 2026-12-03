@@ -325,7 +325,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `open_stop` | `answers.py` | 新設 | `(data: Mapping[str, Any], round_pool: str) -> Optional[dict[str, Any]]` | `round_pool` の開いた停止 |
 | `current_pool` | `answers.py` | 新設 | `(data: Mapping[str, Any], round_pool: str) -> str` | `round_pool` の最後の切り替え先の区分（無ければ `round_pool`） |
 | `switch` | `answers.py` | 新設 | `(data: dict[str, Any], round_pool: str, reason: str, closes: str, at: str, *, reread: bool = False) -> str` | `pool_switches` に 1 件足し、新しい区分の名前を返す |
-| `returnable` | `answers.py` | 新設 | `(stop: Mapping[str, Any], *, rounds: int, same_conditions: bool, reuse_ok: bool, still_held: Callable[[str], bool]) -> bool` | 設計文書の「保留の結果を返す条件」をすべて満たすか（MVV の記録の書き直しは、返す経路の `_summary` が行うので条件に含めない） |
+| `returnable` | `answers.py` | 新設 | `(stop: Mapping[str, Any], *, rounds: int, same_conditions: bool, reuse_ok: bool, rejections_grew: bool, still_held: Callable[[str], bool]) -> bool` | 設計文書の「保留の結果を返す条件」をすべて満たすか（MVV の記録の書き直しは、返す経路の `_summary` が行うので条件に含めない） |
+| `rejections_grew` | `rounds_decide.py` | 新設（`plan` の中の判定を切り出す） | `(named: bool, counts: Counts) -> bool` | 変更要求の回数が記録より増え、予備延長枠が広がるか（`not named and counts.rejections > counts.recorded_rejections`）。`plan` と `_held_start` の両方がこの関数を使い、条件を 2 か所に書かない |
 | `held_reusable` | `scope_decide.py` | 新設 | `(stored: Mapping[str, Any], basis: Basis, digest: str) -> bool` | 停止の `reuse_basis` が今の起動の値に `_matches` で合い、テストの設定のハッシュが同じか。比較基点（`BASE`）は照らさない（`basis` の `base` を None にして `_matches` を呼ぶ） |
 | `_held_start` | `drive.py` | 新設 | `(run: _Run) -> Optional[Outcome]` | 始めの区分を決め（必要なら切り替え）、保留の結果を返すなら `Outcome` を返す |
 | `_input_changed` | `drive.py` | 新設 | `(run: _Run, stop: Mapping[str, Any]) -> bool` | 今の比較基点が停止のものと違うか、比較基点が同じで head が違い入力の指紋も違うか（指紋は `_digest(run, 基点, head)`） |
@@ -378,6 +379,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 - `same_conditions`: `scope_decide.same_conditions(stop["conditions"], _conditions(run))`。偽なら返さない。`reuse_ok` は、今の相手役が前のラウンドで読んだ相手役の部分集合なら真になる（`_seated_read`）ので、相手役を減らした打ち直しはこの値で見分ける
 - `reuse_ok`: `scope_decide.held_reusable(stop["reuse_basis"], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`。比較基点の SHA は照らさない。比較基点が変わった起動は、先に `_input_changed` が真を返して区分を切り替えるので、`returnable` まで来ないためである（設計文書の「保留の結果を返す条件」）
 - `still_held`: 指摘の id を受けて、`fin.held` で今の行を見る関数
+- `rejections_grew`: `rounds_decide.rejections_grew(answers.current_pool(data, P) != "", counts)`。`counts` は `_plan` と同じ値（`--gate-rejections` と状態の `gate_rejections`）から作る。`_held_start` は `_plan` より前に動くので、`_plan` の結果を待たずに同じ関数で求める。真なら返さない（予備延長枠が広がったので、今の区分でラウンドを回す）
 
 `_input_changed` の比べ方: `run.sent` と `_merge_base(run, run.sent)` の組を、停止の `head`・`base` と比べる。
 
@@ -415,7 +417,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `effective` | 同じ停止の同じ指摘の `revision` 2 が効く | 前の停止への回答は効かない | — |
 | `unapplied` | 適用の記録の無い効く回答を返す | 今の行と根拠が違う回答は返さない | — |
 | `open_stop`・`current_pool` | 切り替えで閉じた停止は開いていない。2 回目の切り替えで `.h2` | `round_pool` が空のとき `h1`。別の `round_pool` の記録は見ない | — |
-| `returnable` | 条件がすべてそろえば真 | ラウンドの件数が違う・指摘が閉じた・再利用の値が違う・`same_conditions` が偽だと偽 | — |
+| `returnable` | 条件がすべてそろえば真 | ラウンドの件数が違う・指摘が閉じた・再利用の値が違う・`same_conditions` が偽・`rejections_grew` が真だと偽 | — |
+| `rejections_grew` | 既定の区分で `--gate-rejections` が記録より大きいと真 | 記録と同じなら偽。切り替えた区分（`named` が真）では偽 | — |
 | `held_reusable` | 同じ比較基点の同じ入力で真 | `reuse_basis` の `BASE` が今と違っても、ほかが同じなら真（比較基点は `_input_changed` が照らす） | 相手役・MVV・単位の指示が違えば偽 |
 | `_input_changed` | 比較基点が同じで、空のコミットを足した head では偽 | 比較基点と head が停止と同じなら偽で、git を起動しない | PR が変えていないファイルだけを直したマージ先へ rebase し、PR の変えたファイルの前後が同じでも真で、git を起動しない |
 | 保留の結果を返す経路 | 返した結果の `outputs.mvv`・`outputs.tests`・`outputs.reviewed`・`items` と `--reviewed-out`・`--reviewed-pr-out` のファイルが、停止を記録した起動と同じ。元の起動がラウンドの途中で送った修正のコミットを読んでから止まったときも、`--reviewed-pr-out` が同じ。最後の head の根拠の記述を確かめられずに止まった起動の保留を返すと、確かめていない欠けが残る。違うのは `summary` の再利用を知らせる文だけ。予備延長枠が無く `no_extension_round` で止まった起動の保留を返すと、その欠けも同じく載る。前の起動で読んだ head は `--reviewed-out` に載らない。比較基点と head が停止と同じなら、返す起動は git を起動しない | `mvv_record_failed` で止まった後に記録先を直して打ち直すと、行を書き直して `mvv_record_failed` の無い結果 | 記録先がまだ書けなければ `mvv_record_failed` |
