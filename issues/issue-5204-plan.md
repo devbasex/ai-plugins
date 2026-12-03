@@ -123,7 +123,7 @@
   - `src/ndf/domains/crossreview/drive.py`
   - `tests/domains/crossreview/test_crossreview_rounds.py`
   - `tests/domains/crossreview/test_crossreview_decide.py`
-- **変更内容:** 詳細設計書の「ラウンドの計画」と「収束ループの駆動」のとおり、`Start.DECIDED`・延長の理由 `decided`・`harm` を足し、`next_slot`・`reserve_left` が 3 種類の枠を別に数える。`drive.py` に `_decided`・`_carried_head` を足し、当てた判断の組と `decided_slot` を 1 回の `_save` で書く（不変条件 I8）
+- **変更内容:** 詳細設計書の「ラウンドの計画」と「収束ループの駆動」のとおり、`Start.DECIDED`・延長の理由 `decided`・`harm` を足し、`next_slot`・`reserve_left` が 3 種類の枠を別に数える。`drive.py` に `_decided`・`_carried_head` を足し、当てた判断の組と `decided_slot` を 1 回の `_save` で書く（不変条件 I8）。実害の記録の確かめ直しでは、今の head で実害が無いと確かめた場合も「直った」と答えるよう、相手役への指示に載せる（設計書の「実害を確かめた指摘」の閉じ方）
 - **満たす受け入れ条件:** 11、13、15、16、17
 - **進め方:** 最初に受け入れ条件 17 の今のテスト（変更要求の後の区分の名前が `g1.r0`）が通ることを確かめる。続けて失敗するテスト（`fix` を記録して打ち直すと修正担当へ渡り `fixed` で閉じる、予備延長枠が 0 でも `round` で回る、書いた直後に止めて打ち直すと同じ番号を再開する）→ 通す最小実装 → 整理
 
@@ -141,7 +141,7 @@
   - `src/ndf/domains/crossreview/cli.py`
   - `contracts/schemas/io/cross-review.result.schema.json`
   - `tests/domains/crossreview/test_crossreview_report.py`
-- **変更内容:** `report_decide.py` に `gate_findings` を足し、`result_outputs` が `outputs.gate_findings` を載せる（空でも空の並び）。`cli.py` の `_run_locked` が `gate_findings` の結果を渡す
+- **変更内容:** `report_decide.py` に `gate_findings` を足し、`result_outputs` が `outputs.gate_findings` を載せる（空でも空の並び）。実害の記録の項目には、終わり方 `resolved` を載せる（直った記録も載せる）。`cli.py` の `_run_locked` が `gate_findings` の結果を渡す
 - **満たす受け入れ条件:** 3
 - **進め方:** 失敗するテスト（番号の付いた指摘の `skip` が `kind: redline` で載り、`needs_decision` の見送りは載らない）→ 通す最小実装 → 整理
 
@@ -193,6 +193,16 @@
 - **満たす受け入れ条件:** 7
 - **進め方:** テスト駆動を適用しない（文書の変更）。受け入れ条件 7 は確定仕様を読んで人へ戻す手順が残っていないことを見る。用語集を変えた後も、AI が用語集を読んで規則を守れることを確かめる
 
+### Task 13: 未解決の実害か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認を断る
+- **対象ファイル:**
+  - `src/ndf/progress/gate/asking.py`
+  - `src/ndf/progress/gate/answering.py`
+  - `tests/progress/gate/test_gate_answer.py`
+  - `tests/progress/gate/test_gate_findings_section.py`
+- **変更内容:** 詳細設計書の「実害が残るときの承認の断り」のとおり、`asking.py` に `blocking_findings` を足し、`gate_findings_lines` が実害の記録を `<repo>#<pr>:<id>` と終わり方で示す。`answering.py` の `_check_answer` は、承認の回答で並びが空でなければ断り、差し戻しは受ける。`ndf answer` の引数（`gate/entry.py`）と `Answer` は変えない
+- **満たす受け入れ条件:** 3
+- **進め方:** 最初に、今の承認と差し戻しの回答のテスト（`test_gate_answer.py`）が通ることを確かめる。続けて失敗するテスト（未解決の実害の記録があると承認を断り行が待ちのまま残る、後の工程の結果で直った記録になると承認を受ける、2 つの PR の `harm-1` を別に数える、取り込んだ単位の `unreadable` で断り、承認対象の PR を今の head でレビューした結果があれば受ける、設計承認ゲートでは断らない）→ 通す最小実装 → 整理
+
 ## レビューの単位
 
 <!-- ndf plan units render が単位のファイルから作る。手で書かない -->
@@ -207,8 +217,9 @@
 | 判断で足すラウンド | Task 6 | 5204:11・5204:13・5204:15・5204:16・5204:17 | 700 | 5 | 準備のリファクタリング（drive.py が上限を超えないよう、分けた後に _decided と _carried_head を足す）、判断の当て方（drive._decided が journal.apply_decision・add_harm・record_tests_skip を呼ぶ） | 7 |  |
 | 記録のコメントと結果の出力 | Task 7・8 | 5204:3・5204:4 | 360 | 5 | 判断の当て方（report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む） | 8 |  |
 | 承認資料と承認ゲート | Task 9 | 5204:3 | 550 | 6 | 記録のコメントと結果の出力（units_invoke.py と asking.py が cross-review の結果の outputs.gate_findings を読む） | 9 |  |
+| 実害が残るときの承認の断り | Task 13 | 5204:3 | 250 | 7 | 承認資料と承認ゲート（asking.py の blocking_findings が sprint_gate_findings と valid_findings を使い、同じ asking.py を触る） | 10 |  |
 | 計画の質問と回答 | Task 10 | 5204:9・5204:10・5204:19 | 450 | 2 | 準備のリファクタリング（progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す） | 4 |  |
-| 手順書とコマンドの説明 | Task 11 | 5204:7・5204:8・5204:12 | 400 | 7 | 判断で足すラウンド（decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる）、承認資料と承認ゲート（承認資料の新しい欄の記述を実装に合わせる）、計画の質問と回答（ndf lanes consult と review_decision の回答の記述を実装に合わせる） | 10 |  |
+| 手順書とコマンドの説明 | Task 11 | 5204:7・5204:8・5204:12 | 400 | 8 | 判断で足すラウンド（decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる）、承認資料と承認ゲート（承認資料の新しい欄の記述を実装に合わせる）、計画の質問と回答（ndf lanes consult と review_decision の回答の記述を実装に合わせる）、実害が残るときの承認の断り（approval-request.md に、未解決の実害の記録で承認を断ることを書く） | 12 |  |
 | 確定仕様と用語集 | Task 12 | 5204:7 | 550 | 7 | 判断で足すラウンド（確定仕様の止まったときの流れを実装に合わせる）、承認資料と承認ゲート（承認資料と MVV の記述を実装に合わせる）、計画の質問と回答（オーガナイザーへの質問と回答の記述を実装に合わせる） | 11 |  |
 
 ## 並列と直列
@@ -217,13 +228,14 @@
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | 準備のリファクタリング、見送りの区分 | 準備のリファクタリング: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、記録のコメントと結果の出力、承認資料と承認ゲート<br>見送りの区分: 準備のリファクタリング、計画の質問と回答 | 無し |
-| 2 | 番号の付いた指摘の振り分け、計画の質問と回答 | 番号の付いた指摘の振り分け: 準備のリファクタリング、計画の質問と回答<br>計画の質問と回答: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、判断で足すラウンド、記録のコメントと結果の出力、承認資料と承認ゲート | 見送りの区分 → 番号の付いた指摘の振り分け: finish_decide.py と journal.py が mvv_decide.py の新しい区分（needs_decision・gate）を読む<br>準備のリファクタリング → 計画の質問と回答: progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す |
+| 1 | 準備のリファクタリング、見送りの区分 | 準備のリファクタリング: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り<br>見送りの区分: 準備のリファクタリング、計画の質問と回答 | 無し |
+| 2 | 番号の付いた指摘の振り分け、計画の質問と回答 | 番号の付いた指摘の振り分け: 準備のリファクタリング、計画の質問と回答<br>計画の質問と回答: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、判断で足すラウンド、記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り | 見送りの区分 → 番号の付いた指摘の振り分け: finish_decide.py と journal.py が mvv_decide.py の新しい区分（needs_decision・gate）を読む<br>準備のリファクタリング → 計画の質問と回答: progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す |
 | 3 | 判断の記録 | 判断の記録: 準備のリファクタリング、計画の質問と回答 | 番号の付いた指摘の振り分け → 判断の記録: decisions.current_gaps が欠けの occurrence を読み、cli.py・cli_args.py・引数のスキーマを同じく触る |
 | 4 | 判断の当て方 | 判断の当て方: 準備のリファクタリング、計画の質問と回答 | 判断の記録 → 判断の当て方: journal.apply_decision が decisions_decide.Decision と defer_of を使う |
-| 5 | 判断で足すラウンド、記録のコメントと結果の出力 | 判断で足すラウンド: 記録のコメントと結果の出力、承認資料と承認ゲート、計画の質問と回答<br>記録のコメントと結果の出力: 準備のリファクタリング、判断で足すラウンド、計画の質問と回答 | 準備のリファクタリング → 判断で足すラウンド: drive.py が上限を超えないよう、分けた後に _decided と _carried_head を足す<br>判断の当て方 → 判断で足すラウンド: drive._decided が journal.apply_decision・add_harm・record_tests_skip を呼ぶ<br>判断の当て方 → 記録のコメントと結果の出力: report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む |
+| 5 | 判断で足すラウンド、記録のコメントと結果の出力 | 判断で足すラウンド: 記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り、計画の質問と回答<br>記録のコメントと結果の出力: 準備のリファクタリング、判断で足すラウンド、計画の質問と回答 | 準備のリファクタリング → 判断で足すラウンド: drive.py が上限を超えないよう、分けた後に _decided と _carried_head を足す<br>判断の当て方 → 判断で足すラウンド: drive._decided が journal.apply_decision・add_harm・record_tests_skip を呼ぶ<br>判断の当て方 → 記録のコメントと結果の出力: report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む |
 | 6 | 承認資料と承認ゲート | 承認資料と承認ゲート: 準備のリファクタリング、判断で足すラウンド、計画の質問と回答 | 記録のコメントと結果の出力 → 承認資料と承認ゲート: units_invoke.py と asking.py が cross-review の結果の outputs.gate_findings を読む |
-| 7 | 手順書とコマンドの説明、確定仕様と用語集 | 手順書とコマンドの説明: 確定仕様と用語集<br>確定仕様と用語集: 手順書とコマンドの説明 | 判断で足すラウンド → 手順書とコマンドの説明: decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる<br>承認資料と承認ゲート → 手順書とコマンドの説明: 承認資料の新しい欄の記述を実装に合わせる<br>計画の質問と回答 → 手順書とコマンドの説明: ndf lanes consult と review_decision の回答の記述を実装に合わせる<br>判断で足すラウンド → 確定仕様と用語集: 確定仕様の止まったときの流れを実装に合わせる<br>承認資料と承認ゲート → 確定仕様と用語集: 承認資料と MVV の記述を実装に合わせる<br>計画の質問と回答 → 確定仕様と用語集: オーガナイザーへの質問と回答の記述を実装に合わせる |
+| 7 | 実害が残るときの承認の断り、確定仕様と用語集 | 実害が残るときの承認の断り: 準備のリファクタリング、判断で足すラウンド、計画の質問と回答、確定仕様と用語集<br>確定仕様と用語集: 実害が残るときの承認の断り、手順書とコマンドの説明 | 承認資料と承認ゲート → 実害が残るときの承認の断り: asking.py の blocking_findings が sprint_gate_findings と valid_findings を使い、同じ asking.py を触る<br>判断で足すラウンド → 確定仕様と用語集: 確定仕様の止まったときの流れを実装に合わせる<br>承認資料と承認ゲート → 確定仕様と用語集: 承認資料と MVV の記述を実装に合わせる<br>計画の質問と回答 → 確定仕様と用語集: オーガナイザーへの質問と回答の記述を実装に合わせる |
+| 8 | 手順書とコマンドの説明 | 手順書とコマンドの説明: 確定仕様と用語集 | 判断で足すラウンド → 手順書とコマンドの説明: decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる<br>承認資料と承認ゲート → 手順書とコマンドの説明: 承認資料の新しい欄の記述を実装に合わせる<br>計画の質問と回答 → 手順書とコマンドの説明: ndf lanes consult と review_decision の回答の記述を実装に合わせる<br>実害が残るときの承認の断り → 手順書とコマンドの説明: approval-request.md に、未解決の実害の記録で承認を断ることを書く |
 
 ## リファクタリングの時機
 

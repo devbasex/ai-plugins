@@ -11,7 +11,7 @@
 | 欠け | 結果の `gaps` の 1 件。終わり方を `ok` にできない理由を種類ごとに示す |
 | ラウンドの区分（pool） | cross-review がラウンドの数を数える単位。`--round-pool` に渡す名前で分かれ、工程から打つときは `<工程の id>.g<世代>.r<戻し回数>` |
 | 延長ラウンドの 3 種類 | 通常ラウンドの後に足すラウンドを、延長の理由で 3 種類に分けて別々に数える。予備延長枠（理由 `rerun`・`rejected`・`resume`・`critical`、上限は `cross-review.extension-rounds` に承認ゲートの変更要求の回数を足した数。相手役の読み直しのため）、判断で足すラウンド（理由 `decided`、上限 `cross-review.decided-rounds` の 2。呼び出した AI の `fix`・`round` の判断を回すため）、実害を直すラウンド（理由 `harm`、上限 `cross-review.harm-rounds` の 4。実害の記録を直して読み直すため）。どれもラウンドの区分ごとに数える |
-| 実害の記録 | 呼び出した AI が、秘密の漏えい・利用者のデータの誤った削除など守る対象に実害が出ると確かめて `--harm` を付けた指摘を、元の指摘とは別の行（名前 `harm-<番号>`）として持つもの。相手役の全員が名指して「直った」と答えたときだけ閉じる。直してから読み直すまでを、実害を直すラウンドの専用の枠で回す（設計文書の「実害を確かめた指摘」） |
+| 実害の記録 | 呼び出した AI が、秘密の漏えい・利用者のデータの誤った削除など守る対象に実害が出ると確かめて `--harm` を付けた指摘を、元の指摘とは別の行（名前 `harm-<番号>`）として持つもの。相手役の全員が名指して「直った」（今の head で実害が無いと確かめた場合を含む）と答えたときだけ閉じる。直してから読み直すまでを、実害を直すラウンドの専用の枠で回す（設計文書の「実害を確かめた指摘」） |
 | MVV に関わる欠け | 承認済みのプロジェクト MVV に反する指摘か、MVV の根拠の行の誤りが残ったことを示す欠け（`mvv_unresolved`） |
 
 この詳細設計では、設計文書が名前だけを決めた 3 つの点を、今のコードに合わせて次のように具体化する。どれも設計文書の不変条件と振る舞いを変えない。
@@ -86,8 +86,8 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `review_decision` のリクエストを開き、その回答に選択肢を許す | `progress.lane` | `Consult`（型） | 新設: `consult_request`。変更: `answerable_request` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes consult` の入口 | `progress.plan` | モジュール | 新設: `_cmd_consult`・`_consult_parser`。変更: `parser`・`COMMANDS` |
 | `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm`・`unreadable` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
-| `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | 実害が残るリリース承認ゲートで、承認の回答を断る。人だけが実害の確認を取り消せる | `asking` | モジュール | 変更: `_check_answer`。新設: `_harm_refusal` |
-| `plugins/ndf/src/ndf/progress/gate/asking.py` | 変更 | 承認資料に欄「承認ゲートで見る指摘」を足す | `progress.run` | モジュール | 変更: `material`・`mvv_lines`。新設: `sprint_gate_findings`・`valid_findings`・`gate_findings_lines` |
+| `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | 未解決の実害の記録か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認の回答を断る | `asking` | モジュール | 変更: `_check_answer` |
+| `plugins/ndf/src/ndf/progress/gate/asking.py` | 変更 | 承認資料に欄「承認ゲートで見る指摘」を足す | `progress.run` | モジュール | 変更: `material`・`mvv_lines`。新設: `sprint_gate_findings`・`valid_findings`・`gate_findings_lines`・`blocking_findings` |
 
 ## 振り分け（`journal.py`）
 
@@ -516,6 +516,8 @@ plugins/ndf/
 | 3 | 実害の記録（`harm: True`） | `harm` |
 | 4 | 見送りの区分 `gate` の見送り | `gate` |
 
+実害の記録の項目（`kind: harm`）には、終わり方を表す `resolved`（行が閉じていれば真、未解決なら偽）を載せる。直った実害の記録も載せるのは、後の工程の結果で前の工程の未解決の項目を置き換え、リリース承認ゲートの断る理由から外すためである（「実害が残るときの承認の断り」）。ほかの種類の項目には載せない。
+
 各項目の `head` には、行の `judged_head`（その行を判定したラウンドで、相手役の全員が読んだ head）を入れる。起動全体のレビュー済みの head（`got.reviewed_head`）は使わない。起動全体の head を全行に付けると、前の head でしか確かめていない行まで、今の head で確かめたように見えるためである。`judged_head` は、後のラウンドで相手役がその行を出し直すか確かめ直したときだけ新しい head に変わる（`stamp_heads`）。`judged_head` の無い行は、`head` を空（None）にする。
 
 ラウンドを回さずに終える起動（`_decided` の 5）では、行の `judged_head` は前の起動のラウンドの head のまま残る。その後に PR の head が動いていれば、項目は今の head と合わない。承認資料はこれらの項目を外さず、「今の head では確かめていない判定」として本文と理由を載せる（「承認資料」の節）。
@@ -711,26 +713,31 @@ plugins/ndf/
 
 満たす決定: 決定 5、設計文書の「実害が残るときの配布の止め方」
 
+この節では、未解決の実害の記録か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認の回答を断る。承認を通す引数は足さない。`ndf answer` の引数（`gate/entry.py`）と `Answer` は変えない。
+
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_harm_refusal` | `progress/gate/answering.py` | 新設 | `(q: Question, a: Answer, findings: Sequence[Mapping[str, Any]]) -> Optional[str]` | リリース承認ゲートへの承認の回答で、有効な項目と今の head では確かめていない項目に種類 `harm` が残り、`--harm-withdrawn` がそのすべてを名指していなければ、断る理由の文を返す |
-| `_check_answer` | 同上 | 変更 | 今のまま | 承認の回答に `_harm_refusal` を当て、理由があれば回答を書かずに断る（行は待ちのまま残る） |
+| `blocking_findings` | `progress/gate/asking.py` | 新設 | `(v: run.View, q: Question) -> list[str]` | リリース承認ゲートで承認を断る項目を、`<repo>#<pr>:<id>`（読めなかった単位は `<repo>#<pr>:unreadable`）の並びで返す。設計承認ゲートでは空 |
+| `_check_answer` | `progress/gate/answering.py` | 変更 | 今のまま | 承認の回答で `blocking_findings` が空でなければ、回答を書かずに断る（行は待ちのまま残る）。断る理由に並びを載せ、差し戻しなら受けると添える。差し戻しは今のまま受ける |
+| `gate_findings_lines` | `progress/gate/asking.py` | 変更 | 今のまま | 実害の記録の項目を `<repo>#<pr>:<id>` と終わり方（未解決・直った）で示し、`blocking_findings` の並びがあれば「承認できない理由」として欄の先頭に置く |
 
-`findings` は、承認資料と同じく `asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目である。承認資料で見せた項目と、断る判定に使う項目を同じにするためである。`--harm-withdrawn` は `--by human` の回答でだけ受け、取り消した名前と `--reason` を回答の記録に残す。
+`blocking_findings` は、承認資料と同じ `sprint_gate_findings` と `valid_findings` を使う。承認資料で見せた項目と、断る判定に使う項目を同じにするためである。
 
-| 条件 | 振る舞い |
-| --- | --- |
-| 設計承認ゲート、または承認でない回答（差し戻し） | 断らない |
-| 種類 `harm` の項目が無い | 断らない |
-| 種類 `harm` の項目があり、`--harm-withdrawn` が無いか一部だけを名指す | 断る。残っている名前を理由に載せる |
-| `--harm-withdrawn` があり、`--by` が `human` でない | 断る |
-| `--by human` で、残っている名前をすべて名指し、`--reason` がある | 受ける。取り消しを回答の記録に残す |
+| 順 | 条件 | 結果 |
+| --- | --- | --- |
+| 1 | 設計承認ゲート | 空（断らない） |
+| 2 | 同じ `(repo, pr, id)` の実害の記録の項目が複数の工程の結果にある | 後の工程の項目だけを使う。後の工程の結果に無い組は、前の工程の項目を使う |
+| 3 | 有効な項目か今の head では確かめていない項目で、`kind: harm` かつ `resolved` が偽 | 並びに入れる |
+| 4 | `kind: harm` かつ `resolved` が真 | 入れない（`head` が今の head と違っても入れない） |
+| 5 | `kind: unreadable` で `landed` が真。ただし、スプリントの済んだステップの結果に、承認対象の PR を今の head（`q.target.head`）でレビューした cross-review の結果（工程の入力 `reviewed` に渡る PR と head）があれば除く | 並びに入れる |
+| 6 | ほか（`landed` が偽の `unreadable`・`tests`・`redline`・`gate`） | 入れない（省かない理由と資料の表示は今の設計のまま） |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_harm_refusal` | 種類 `harm` の項目が無ければ None | 今の head では確かめていない `harm` の項目も断る理由に入る。すべてを名指した `--by human` の取り消しは受ける | 一部だけの取り消し・`--by organizer` の取り消し・理由の無い取り消しは断る |
+| `blocking_findings` | 未解決の実害の記録があれば `<repo>#<pr>:<id>` が入る。後の工程の結果で直った記録になれば空になる | 同じ `harm-1` が 2 つの PR にあれば、2 件を別に返す。直った記録は `head` が今の head と違っても入らない。後の工程の結果に無い組は前の工程の未解決の項目が残る。取り込んだ単位の `unreadable` は入り、承認対象の PR を今の head でレビューした結果があれば外れる | 設計承認ゲートでは空 |
+| `_check_answer` | 並びが空なら今のまま承認を受ける | 差し戻しは並びがあっても受ける | 並びがあれば承認を断り、行は待ちのまま残り、理由に並びが載る |
 
 ## 承認資料（`progress/gate/asking.py`）
 

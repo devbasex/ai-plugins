@@ -263,6 +263,23 @@
         "T9",
         "T10"
       ]
+    },
+    {
+      "id": "T13",
+      "title": "未解決の実害か、取り込んだ単位の読めなかった記録が残るリリース承認ゲートで、承認を断る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/src/ndf/progress/gate/answering.py",
+        "plugins/ndf/tests/progress/gate/test_gate_answer.py",
+        "plugins/ndf/tests/progress/gate/test_gate_findings_section.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5204:3"
+      ],
+      "after": [
+        "T9"
+      ]
     }
   ],
   "units": [
@@ -358,6 +375,18 @@
       ]
     },
     {
+      "name": "実害が残るときの承認の断り",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "承認資料と承認ゲート",
+          "reason": "asking.py の blocking_findings が sprint_gate_findings と valid_findings を使い、同じ asking.py を触る"
+        }
+      ]
+    },
+    {
       "name": "計画の質問と回答",
       "tasks": [
         "T10"
@@ -386,6 +415,10 @@
         {
           "unit": "計画の質問と回答",
           "reason": "ndf lanes consult と review_decision の回答の記述を実装に合わせる"
+        },
+        {
+          "unit": "実害が残るときの承認の断り",
+          "reason": "approval-request.md に、未解決の実害の記録で承認を断ることを書く"
         }
       ]
     },
