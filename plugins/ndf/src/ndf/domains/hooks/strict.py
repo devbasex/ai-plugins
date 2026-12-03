@@ -592,12 +592,6 @@ def _remote_url(repo_root: Path) -> Optional[str]:
     return None
 
 
-def _remote_slug(repo_root: Path) -> Optional[str]:
-    """リモートの URL の `owner/repo`。読めなければ None。"""
-    url = _remote_url(repo_root)
-    return slug_of_url(url) if url else None
-
-
 def host_of_url(url: str) -> Optional[str]:
     """git の URL（https・ssh・scp の形）のホスト（小文字）。読めなければ None。"""
     tail = url.strip()
