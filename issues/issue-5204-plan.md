@@ -31,7 +31,7 @@
 | `plugins/ndf/src/ndf/progress/stage_inputs.py` | リリース承認ゲートの判定のステップの入力に `gate_findings` を足す |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `review_decision` のリクエストを開き（`consult_request`）、その回答に選択肢を許す |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `ndf lanes consult` の入口（`_cmd_consult`・`_consult_parser`） |
-| `plugins/ndf/src/ndf/progress/gate/checks.py` | リリース承認ゲートを、有効な `tests`・`harm` の項目で省かない（`check_gate_findings`） |
+| `plugins/ndf/src/ndf/progress/gate/checks.py` | リリース承認ゲートを、承認対象に入る `tests`・`harm` の項目（今の head では確かめていない項目を含む）で省かない（`check_gate_findings`） |
 | `plugins/ndf/src/ndf/progress/gate/asking.py` | 承認資料に欄「承認ゲートで見る指摘」を足す |
 | `plugins/ndf/contracts/limits/cross-review.decided-rounds.json`・`cross-review.harm-rounds.json`（新設） | 判断で足すラウンドの上限 2 と、実害を直すラウンドの上限 4 |
 | `plugins/ndf/contracts/data/review-criteria.json`・`contracts/schemas/internal/mvv-validation.schema.json` | 見送りの区分 5 つの意味と値の並び |
@@ -154,7 +154,7 @@
   - `src/ndf/domains/records/mvv_gate.py`
   - `tests/progress/gate/test_gate_findings_section.py`（新設）
   - `tests/progress/gate/test_gate_checks.py`
-- **変更内容:** 詳細設計書の「単位のレビューの起動と単位の結果」「承認ゲートを省くかの検査」「承認資料」のとおり、単位ごとの `gate_findings` に取り込んだ head を付けて工程の結果へ集め、承認資料の欄「承認ゲートで見る指摘」を両方の承認ゲートに置き、有効な `tests`・`harm` の項目があればリリース承認ゲートを省かない
+- **変更内容:** 詳細設計書の「単位のレビューの起動と単位の結果」「承認ゲートを省くかの検査」「承認資料」のとおり、単位ごとの `gate_findings` に取り込んだ head を付けて工程の結果へ集め、承認資料の欄「承認ゲートで見る指摘」を両方の承認ゲートに置き、承認対象に入る `tests`・`harm` の項目（今の head では確かめていない項目を含む）があればリリース承認ゲートを省かない
 - **満たす受け入れ条件:** 3
 - **進め方:** 失敗するテスト（取り込まれた単位の PR の項目が資料に並び、差し替えの前と取り込まれずに止まった単位の項目は「古い判定」の件数に入る。`private` が偽なら理由の文が載らない）→ 通す最小実装 → 整理
 
