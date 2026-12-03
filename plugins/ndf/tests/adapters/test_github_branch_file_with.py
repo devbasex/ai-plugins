@@ -19,9 +19,10 @@ from ._github_helpers import offline_client
 REPO = "o/r"
 PATH = ".ndf/project.json"
 VIEWER = {"login": "octocat", "databaseId": 1}
+TIP = "t" * 40
 FIRST_HEAD = (
-    "query($owner: String!, $name: String!, $expr: String!, $ref: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
-    " nameWithOwner object(expression: $expr) { ... on Blob { oid text } } tip: ref(qualifiedName: $ref) { target { oid } }"
+    "query($owner: String!, $name: String!, $ref: String!, $path: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+    " nameWithOwner config: ref(qualifiedName: $ref) { target { oid ... on Commit { file(path: $path) { object { ... on Blob { oid text } } } } } }"
 )
 
 
@@ -60,8 +61,12 @@ def _hub(wire: Wire) -> github.GitHub:
     return hub
 
 
+def _at_tip(blob: Any) -> dict[str, Any]:
+    return {"target": {"oid": TIP, "file": {"object": blob} if blob is not None else None}}
+
+
 def _first(extra: Optional[dict[str, Any]] = None, viewer: Any = VIEWER) -> dict[str, Any]:
-    repo = {"nameWithOwner": REPO, "object": {"oid": "c1", "text": "{}"}, **(extra or {})}
+    repo = {"nameWithOwner": REPO, "config": _at_tip({"oid": "c1", "text": "{}"}), **(extra or {})}
     return {"viewer": viewer, "repository": repo}
 
 
@@ -80,14 +85,14 @@ def batch(monkeypatch) -> Callable[[int], None]:
     return set_size
 
 
-VARS = {"owner": "o", "name": "r", "expr": f"main:{PATH}", "ref": "refs/heads/main"}
+VARS = {"owner": "o", "name": "r", "ref": "refs/heads/main", "path": PATH}
 ALIAS_VARS = {"owner": "o", "name": "r"}
 
 
 def test_without_selections_sends_the_same_query_as_branch_file():
     wire = Wire([_first()])
     got = _hub(wire).branch_file_with("main", PATH, {})
-    assert got == (FileAt(REPO, "{}", "c1"), {}, [])
+    assert got == (FileAt(REPO, "{}", "c1", TIP), {}, [])
     plain = Wire([_first()])
     _hub(plain).branch_file("main", PATH)
     assert wire.seen == plain.seen == [(_flat(github_pulls.BRANCH_FILE), VARS)]
@@ -98,7 +103,7 @@ def test_selections_ride_on_the_first_request_with_aliases(batch):
     batch(5)
     wire = Wire([_first({"a0": {"x": 1}, "a1": None})])
     got = _hub(wire).branch_file_with("main", PATH, {"p": "pullRequest(number: 1) { x }", "q": 'ref(qualifiedName: "q") { y }', "r": "z"})
-    assert got == (FileAt(REPO, "{}", "c1"), {"p": {"x": 1}, "q": None, "r": None}, [])
+    assert got == (FileAt(REPO, "{}", "c1", TIP), {"p": {"x": 1}, "q": None, "r": None}, [])
     assert wire.seen == [(_first_query('a0: pullRequest(number: 1) { x } a1: ref(qualifiedName: "q") { y } a2: z'), VARS)]
 
 
@@ -107,7 +112,7 @@ def test_the_rest_is_split_by_the_batch_size(batch):
     sel = {k: f"s{k}" for k in "abcd"}
     wire = Wire([_first({"a0": "A"}), _later({"a0": "B", "a1": "C"}), _later({"a0": "D"})])
     found, got, unread = _hub(wire).branch_file_with("main", PATH, sel)
-    assert found == FileAt(REPO, "{}", "c1")
+    assert found == FileAt(REPO, "{}", "c1", TIP)
     assert got == {"a": "A", "b": "B", "c": "C", "d": "D"}
     assert unread == []
     assert wire.seen == [
@@ -201,12 +206,13 @@ def test_4795_compare_contains_reads_the_status_once(status: str, contains: bool
     assert seen == [("GET", f"/repos/o/r/compare/main...{_HEAD}", {"per_page": 1})]
 
 
-def test_5133_branch_file_reads_the_tip_of_the_base_branch() -> None:
-    """設定を読んだ時点のマージ先の HEAD のコミットが `FileAt.tip` に入り、読めなければ None（#5133）。"""
-    data = {
-        "viewer": VIEWER,
-        "repository": {"nameWithOwner": REPO, "object": {"oid": "c1", "text": "{}"}, "tip": {"target": {"oid": "t" * 40}}},
-    }
-    assert _hub(Wire([data])).branch_file("main", PATH) == FileAt(REPO, "{}", "c1", "t" * 40)
-    bare = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "object": None}}
-    assert _hub(Wire([bare])).branch_file("main", PATH).tip is None
+def test_5133_branch_file_reads_the_setting_and_the_tip_from_the_same_branch_commit() -> None:
+    """設定の本文と HEAD は、`refs/heads/` 付きのブランチの同じ `target` の下から読む（同名のタグに取り違えず、別々のコミットに分かれない）。
+    ブランチが無ければ HEAD も本文も None、ファイルが無ければ HEAD だけを返す（#5133）。"""
+    wire = Wire([_first()])
+    assert _hub(wire).branch_file("main", PATH) == FileAt(REPO, "{}", "c1", TIP)
+    assert "object(expression" not in wire.seen[0][0] and wire.seen[0][1]["ref"] == "refs/heads/main"
+    no_branch = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "config": None}}
+    assert _hub(Wire([no_branch])).branch_file("main", PATH) == FileAt(REPO, None, None, None)
+    no_file = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "config": _at_tip(None)}}
+    assert _hub(Wire([no_file])).branch_file("main", PATH) == FileAt(REPO, None, None, TIP)

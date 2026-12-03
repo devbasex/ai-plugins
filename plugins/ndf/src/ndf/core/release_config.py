@@ -133,17 +133,11 @@ def _pull_of(node: dict[str, Any]) -> PullState:
 def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
     """マージ先 `base_ref` の `.ndf/project.json` と HEAD のコミットの SHA を 1 回の照会で読む（PR がまだ無い集計で使う）。
 
-    照会の失敗は `GitHubError`、応答に HEAD の SHA が無ければ `GitHubError`。"""
-    ref = json.dumps(f"refs/heads/{base_ref}")
-    base, got, _ = hub.branch_file_with(
-        base_ref, production_merge.PROJECT_FILE, {"tip": f"ref(qualifiedName: {ref}) {{ target {{ oid }} }}"}
-    )
-    tip = got.get("tip")
-    target = tip.get("target") if isinstance(tip, dict) else None
-    oid = target.get("oid") if isinstance(target, dict) else None
-    if not isinstance(oid, str) or not oid:
+    照会の失敗は `GitHubError`、応答に HEAD の SHA が無ければ `GitHubError`。HEAD は設定と同じ照会が読む `FileAt.tip` を使う。"""
+    base, _, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, {})
+    if not base.tip:
         raise GitHubError(f"マージ先 {base_ref} の HEAD のコミットを読めない")
-    return BaseConfig(base, base_ref, oid)
+    return BaseConfig(base, base_ref, base.tip)
 
 
 def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:

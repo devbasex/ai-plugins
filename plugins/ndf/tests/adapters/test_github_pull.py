@@ -129,9 +129,6 @@ def test_from_graphql_empties_null_values_and_allows_missing_optional_keys() -> 
     assert github.Pull.from_graphql(raw)._asdict() == expected
 
 
-def test_5133_created_at_is_the_time_the_pull_was_opened() -> None:
-    """REST の `created_at`・GraphQL の `createdAt` が `Pull.created_at` に入り、無ければ空（設定のバージョンの起点）。"""
-    assert github.Pull.from_rest(_REST).created_at == "2026-01-02T03:04:05Z"
-    assert github.Pull.from_graphql(_GRAPHQL).created_at == "2026-01-02T03:04:05Z"
-    assert github.Pull.from_graphql({k: v for k, v in _GRAPHQL.items() if k != "createdAt"}).created_at == ""
+def test_5133_pull_fields_select_the_created_at() -> None:
+    """GraphQL の PR の選択が `createdAt` を読む（設定のバージョンの起点。値の変換は上の全項目のテストで確かめる）。"""
     assert "createdAt" in github.PULL_FIELDS

@@ -81,18 +81,23 @@ class Wire:
         if name == "viewer":
             return {"viewer": self.viewer}
         if name == "file":
-            return {"viewer": self.viewer or None, "repository": {"nameWithOwner": REPO, "object": {"oid": "c1", "text": "{}"}}}
+            return {"viewer": self.viewer or None, "repository": {"nameWithOwner": REPO, "config": _at_tip("c1", "{}")}}
         return {}
+
+
+def _at_tip(oid: str, text: str) -> dict:
+    """`CONFIG_AT_TIP` の応答（マージ先の HEAD と、そのコミットの設定の blob）。"""
+    return {"target": {"oid": "t" * 40, "file": {"object": {"oid": oid, "text": text}}}}
 
 
 def _verify_data(base: str = "main", head: str = HEAD, oid: str = "c1", text: str = "{}", repo: str = REPO, in_queue: bool = False) -> dict:
     pr = {"baseRefName": base, "headRefOid": head, "id": "PR_7", "isInMergeQueue": in_queue, "merged": False}
-    return {"nameWithOwner": repo, "pullRequest": pr, "config": {"oid": oid, "text": text}}
+    return {"nameWithOwner": repo, "pullRequest": pr, "config": _at_tip(oid, text)}
 
 
 def _queue_data(base: str = "main", oid: str = "c1", in_queue: bool = False) -> dict:
     pr = {"baseRefName": base, "headRefOid": HEAD, "id": "PR_7", "isMergeQueueEnabled": True, "isInMergeQueue": in_queue}
-    return {"nameWithOwner": REPO, "pullRequest": pr, "config": {"oid": oid, "text": "{}"}, "mergeQueue": None}
+    return {"nameWithOwner": REPO, "pullRequest": pr, "config": _at_tip(oid, "{}"), "mergeQueue": None}
 
 
 def _hub(wire: Wire) -> github.GitHub:
@@ -251,7 +256,7 @@ def _dequeue_takes_out_only_a_queued_pr(verify, dequeued):
 def _branch_file_reads_text_and_oid_with_the_repository_name():
     wire = Wire()
     got = _hub(wire).branch_file("main", PATH)
-    assert got == FileAt(REPO, "{}", "c1")
+    assert got == FileAt(REPO, "{}", "c1", "t" * 40)
     assert wire.seen == [("GRAPHQL", "file")]
 
 

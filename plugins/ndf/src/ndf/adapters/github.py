@@ -360,11 +360,11 @@ class GitHub:
         raise _too_many_pages(f"ブランチ {branch} の開いた PR の一覧が", pages, "github.list-pages")
 
     def files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]:
-        """各コミットの `path` の本文を、渡した順に返す（重なるコミットは 1 回だけ選ぶ）。ファイルが無い・Blob でない・コミットが無ければ None。
-        失敗は `GitHubError`。"""
+        """各コミットの `path` の本文を、渡した順に 1 回の照会（`files_at_query`）で返す（重なるコミットは 1 回だけ選ぶ）。
+        ファイルが無い・Blob でない・コミットが無ければ None。失敗は `GitHubError`。"""
         wanted = list(dict.fromkeys(commits))
-        got = self.aliased(github_pulls.files_at_selections(wanted, path)) if wanted else {}
-        return [github_pulls.blob_text(got.get(sha)) for sha in commits]
+        data = self.repository(github_pulls.files_at_query(wanted, path)) if wanted else {}
+        return [github_pulls.blob_text(data.get(github_pulls.alias(wanted.index(sha)))) for sha in commits]
 
     def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
         """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。
@@ -760,7 +760,7 @@ class GitHub:
         """
         data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), **github_merge.config_variables(base, path)})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
-        return github_merge.file_at(self._repository_of(data), "object")
+        return github_merge.file_at(self._repository_of(data))
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Unread]]:
         """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
@@ -797,7 +797,7 @@ class GitHub:
                     break
                 out.update(dict.fromkeys(keys))
                 unread.append(Unread(tuple(keys), exc))
-        return github_merge.file_at(repo, "object"), out, unread
+        return github_merge.file_at(repo), out, unread
 
     def _remember_viewer(self, node: Any) -> None:
         if self._viewer:

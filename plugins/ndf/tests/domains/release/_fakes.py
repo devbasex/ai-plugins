@@ -247,26 +247,24 @@ class FakeHub:
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`GitHub.branch_file_with` の代わり。`origin` のマージ先 `base` のファイルと、選択の `object(expression)`・
-        `pullRequest(number)`・`ref(qualifiedName)` を読む（照会の回数は `file_reads` に残す）。"""
+        `pullRequest(number)` を読み、マージ先の HEAD を `FileAt.tip` に入れる（照会の回数は `file_reads` に残す）。"""
         self.file_reads.append(base)
         if self.origin is None:
             return self._files_with(base, selections)
         found = self._blob(f"refs/heads/{base}:{path}")
+        head = self._git("rev-parse", "--verify", "--quiet", f"refs/heads/{base}")
         out: dict[str, Any] = {}
         for key, sel in selections.items():
             expr = re.search(r'object\(expression: "([^"]+)"\)', sel)
             number = re.search(r"pullRequest\(number: (\d+)\)", sel)
-            ref = re.search(r'ref\(qualifiedName: "([^"]+)"\) \{ target', sel)
             if expr:
                 out[key] = self._blob(expr.group(1))
             elif number:
                 out[key] = self._pull_node(int(number.group(1)))
-            elif ref:
-                tip = self._git("rev-parse", "--verify", "--quiet", ref.group(1))
-                out[key] = {"target": {"oid": tip.stdout.strip()}} if tip.returncode == 0 else None
             else:
                 out[key] = {"name": "main"} if key == "default" else None
-        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None), out, []
+        tip = head.stdout.strip() if head.returncode == 0 else None
+        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None, tip), out, []
 
     def _files_with(self, base: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`files` から設定の照会の応答を返す（PR の状態・HEAD の設定・既定のブランチ。ほかの選択は None）。"""

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
-from ndf.adapters.github_pulls import Pull, merge_commit_of, same_repo, target_of, text_of
+from ndf.adapters.github_pulls import CONFIG_AT_TIP, Pull, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
 # マージの方式 → 「基底に含まれたか」の確かめ方（3378-2）。ancestry は head が基底の祖先か、merged は PR がマージ済み
@@ -75,17 +75,22 @@ MERGE_QUEUE_STATE_QUERY = (
     " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } }"
     " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
-# 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の設定の blob の oid と本文。#4409 の決定 8）
-_VERIFY_FIELDS = "nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} config: object(expression: $expr) {{ ... on Blob {{ oid text }} }} tip: ref(qualifiedName: $ref) {{ target {{ oid }} }}"
+
+
+# 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）
+def _verify_fields(extra: str) -> str:
+    return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} {CONFIG_AT_TIP}"
+
+
 VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $expr: String!, $ref: String!) { repository(owner: $owner, name: $name) { "
-    + _VERIFY_FIELDS.format(extra=" id isInMergeQueue")
+    "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+    + _verify_fields(" id isInMergeQueue")
     + " } }"
 )
 # キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
 MERGE_QUEUE_VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $expr: String!, $ref: String!) { repository(owner: $owner, name: $name) { "
-    + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
+    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+    + _verify_fields(" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
     + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる
@@ -155,8 +160,8 @@ class FileAt(NamedTuple):
     repo: str
     text: Optional[str]
     oid: Optional[str]
-    # 読んだ時点のマージ先のブランチの HEAD のコミット ID（`tip: ref(...) { target { oid } }`）。読まなければ None。設定のバージョンの
-    # 履歴が判定に使ったコミットまでつながるかを確かめるのに使う（#5133）
+    # 本文を読んだマージ先のブランチの HEAD のコミット ID（`CONFIG_AT_TIP` の `target { oid }`。本文と同じコミット）。読まなければ None。
+    # 設定のバージョンの履歴が判定に使ったコミットまでつながるかを確かめるのに使う（#5133）
     tip: Optional[str] = None
 
 
@@ -357,35 +362,38 @@ def refused_by_graphql(exc: Failure) -> bool:
     return exc.status == 0 and not exc.unreached and exc.quota is None
 
 
-def file_at(repo: dict, key: str) -> FileAt:
-    """`object(expression)` の応答（キー `key`）を `FileAt` にする。Blob でない・無いなら本文と oid が None。"""
-    node = repo.get(key)
-    blob = node if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
-    text = blob.get("text") if blob is not None and isinstance(blob.get("text"), str) else None
-    return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None, tip_of(repo))
+def file_at(repo: dict) -> FileAt:
+    """`CONFIG_AT_TIP` の応答（別名 `config`）を `FileAt` にする。HEAD と本文は同じ `target` の下から読む。
+
+    ブランチが無ければ HEAD も本文も None。ファイルが無い・Blob でないなら本文と oid が None。"""
+    node = repo.get("config")
+    target = node.get("target") if isinstance(node, dict) else None
+    target = target if isinstance(target, dict) else {}
+    oid = target.get("oid")
+    entry = target.get("file")
+    blob = entry.get("object") if isinstance(entry, dict) else None
+    return _blob_at(text_of(repo.get("nameWithOwner")), blob, oid if isinstance(oid, str) and oid else None)
 
 
 def config_variables(base: str, path: str) -> dict[str, str]:
-    """マージ先 `base` の設定 `path` の本文（`$expr`）と、ブランチの HEAD（`$ref`）を読む問い合わせの変数。"""
-    return {"expr": f"{base}:{path}", "ref": f"refs/heads/{base}"}
+    """マージ先 `base` の HEAD（`$ref`。`refs/heads/` 付きでタグと取り違えない）と、その設定 `path`（`$path`）を読む問い合わせの変数。"""
+    return {"ref": f"refs/heads/{base}", "path": path}
 
 
-def tip_of(repo: dict) -> Optional[str]:
-    """`tip: ref(qualifiedName: $ref) { target { oid } }` の応答のコミット ID。読めなければ None。"""
-    node = repo.get("tip")
-    target = node.get("target") if isinstance(node, dict) else None
-    oid = target.get("oid") if isinstance(target, dict) else None
-    return oid if isinstance(oid, str) and oid else None
+def _blob_at(name: str, node: object, tip: Optional[str]) -> FileAt:
+    blob = node if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
+    text = blob.get("text") if blob is not None and isinstance(blob.get("text"), str) else None
+    return FileAt(name, text, blob["oid"] if blob is not None else None, tip)
 
 
 def file_in(name: str, node: object) -> FileAt:
-    """リポジトリ `name` の `object(expression)` の応答 `node` を `FileAt` にする。"""
-    return file_at({"nameWithOwner": name, "object": node}, "object")
+    """リポジトリ `name` の `object(expression) { ... on Blob { oid text } }` の応答 `node` を `FileAt` にする（HEAD は None）。"""
+    return _blob_at(name, node, None)
 
 
 def verified_of(repo: dict) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
-    return Verified(*target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo, "config"))
+    return Verified(*target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo))
 
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:

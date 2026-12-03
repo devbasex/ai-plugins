@@ -323,13 +323,21 @@ def default_repo(cwd: Path, error: type[Exception]) -> str:
 
 
 # GraphQL の問い合わせ文と、その応答の読み取り（`ndf.adapters.github.GitHub` が使う。送受信はしない）
+# マージ先のブランチの HEAD のコミット ID と、そのコミットの設定 `$path` の blob の oid と本文（別名 `config`。`github_merge.file_at` が読む）。
+# `$ref` は `refs/heads/` 付きの名前で、同名のタグをブランチと取り違えない（`object(expression:)` の rev-parse 形式はタグを優先する）。
+# 本文は HEAD と同じ `target` の下で読み、照会の途中でブランチが更新されても、HEAD と本文が別々のコミットに由来しないようにする（#5133）
+CONFIG_AT_TIP = (
+    "config: ref(qualifiedName: $ref) { target { oid ... on Commit { file(path: $path) { object { ... on Blob { oid text } } } } } }"
+)
+
+
 # マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
 def branch_file_query(body: str = "") -> str:
     """マージ先の設定を読む問い合わせ文。`body` は `repository` の下へ並べて載せる選択（空なら載せない）。"""
     extra = f" {body}" if body else ""
     return (
-        "query($owner: String!, $name: String!, $expr: String!, $ref: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
-        f" nameWithOwner object(expression: $expr) {{ ... on Blob {{ oid text }} }} tip: ref(qualifiedName: $ref) {{ target {{ oid }} }}{extra} }} }}"
+        "query($owner: String!, $name: String!, $ref: String!, $path: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+        f" nameWithOwner {CONFIG_AT_TIP}{extra} }} }}"
     )
 
 
@@ -337,6 +345,15 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
     """コミットごとの `path` の本文を読む `repository` の下の選択（コミット → 選択。`GitHub.files_at`）。ファイルが無いコミットは `file` が null。"""
     fields = f"... on Commit {{ file(path: {graphql_string(path)}) {{ object {{ ... on Blob {{ text }} }} }} }}"
     return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
+
+
+def files_at_query(commits: Sequence[str], path: str) -> str:
+    """`commits`（重なりの無い並び）の `path` の本文を 1 回で読む問い合わせ文。i 番目のコミットの別名は `alias(i)`。
+
+    `GitHub.aliased` と違い `github.graphql-batch` 件ずつに分けない（詳細設計の本文の照会 1 回）。コミットの数は更新履歴の項目の数
+    （最大 `github.list-pages` ページ）で抑えられ、1 つの選択は節点 1 つなので、GraphQL の節点の上限に届かない。"""
+    selections = files_at_selections(commits, path)
+    return aliased_query({alias(i): selections[sha] for i, sha in enumerate(commits)})
 
 
 def blob_text(node: Any) -> Optional[str]:

@@ -68,16 +68,15 @@ class _BaseHub:
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]):
         self.asked.append((base, path, selections))
-        return FileAt("o/r", "base の本文", "c1"), {"tip": self.tip}, []
+        return FileAt("o/r", "base の本文", "c1", self.tip), {}, []
 
 
 def test_4795_read_base_reads_the_setting_and_the_tip_in_one_request() -> None:
-    """PR を作る前の集計: マージ先の設定と HEAD の SHA を 1 回の照会で読む。HEAD を読めなければ止まる。"""
-    hub = _BaseHub({"target": {"oid": OTHER}})
+    """PR を作る前の集計: マージ先の設定と HEAD の SHA（設定と同じ照会の `FileAt.tip`）を 1 回の照会で読む。HEAD を読めなければ止まる。"""
+    hub = _BaseHub(OTHER)
     got = release_config.read_base(hub, "main")  # type: ignore[arg-type]
-    assert got == release_config.BaseConfig(FileAt("o/r", "base の本文", "c1"), "main", OTHER)
-    assert len(hub.asked) == 1 and hub.asked[0][:2] == ("main", ".ndf/project.json")
-    assert '"refs/heads/main"' in hub.asked[0][2]["tip"]
+    assert got == release_config.BaseConfig(FileAt("o/r", "base の本文", "c1", OTHER), "main", OTHER)
+    assert hub.asked == [("main", ".ndf/project.json", {})]
     with pytest.raises(GitHubError, match="HEAD"):
         release_config.read_base(_BaseHub(None), "main")  # type: ignore[arg-type]
 
