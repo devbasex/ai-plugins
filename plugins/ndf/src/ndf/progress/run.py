@@ -44,6 +44,7 @@ from ndf.progress import (
     invoke,
     issue_values,
     model,
+    recover,
     redo,
     requirements_stage,
     run_failed,
@@ -64,6 +65,7 @@ from ndf.progress.folding import (
     reading_run,
     stage_output,
     start_progress,
+    step_location,
     step_progress,
 )
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
@@ -265,7 +267,8 @@ def _metrics(v: View, m: Move) -> dict[str, Any]:
     return out
 
 
-def _failed_report(v: View, m: Move) -> dict[str, Any]:
+def _failed_report(v: View, m: Move, st: Optional[store.Store] = None) -> dict[str, Any]:
+    """失敗した工程の結果。保存先 `st` があり、延長枠切れで止まった工程なら続け方（`metrics.recovery`。#5120）を載せる。"""
     assert m.stage is not None
     p = event_payload(m.event) if m.event is not None else {}
     cause = p["cause"] if isinstance(p.get("cause"), dict) else {}
@@ -279,18 +282,18 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
         summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
-    return result.stopped(
-        TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name), **extra
-    )
+    rec = recover.recovery_metrics(v, m.stage, m.event, gaps, st) if st is not None and m.event is not None and gaps else None
+    metrics = {**_metrics(v, m), **({"recovery": rec} if rec is not None else {})}
+    return result.stopped(TOOL, kind, detail, summary=summary, metrics=metrics, routes=failed_routes(v.machine_id, m.stage.name), **extra)
 
 
-def report(v: View, m: Move) -> dict[str, Any]:
-    """副作用の無い 1 手の結果（`wait`・`show` と、`next` が流せない手）。"""
+def report(v: View, m: Move, st: Optional[store.Store] = None) -> dict[str, Any]:
+    """副作用の無い 1 手の結果（`wait`・`show` と、`next` が流せない手）。`st` は失敗の続け方を読む保存先（`_failed_report`）。"""
     if m.action == Action.DONE:
         summary, left = f"ステートマシン {v.machine_id} は{model.label(v.whole)}", redo.left_workspaces(v)  # 作業が完了させた分もここで返す
         return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), warnings=left)
     if m.action == Action.FAILED:
-        return _failed_report(v, m)
+        return _failed_report(v, m, st)
     if m.action == Action.COMPLETE:
         summary = "工程はすべて終わり、スプリントの完了が残る。next で完了させる（止まれば next が理由を返す）"
         return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", v.machine_id))
@@ -405,7 +408,7 @@ class Drive:
         return bool(append(self.st, self.machine_id, lambda now: list(drafts) if now.events[-1].seq == seen else []))
 
     def report(self, v: View, m: Move) -> dict[str, Any]:
-        return report(v, m)
+        return report(v, m, self.st)
 
     def proceed(self, v: View, m: Move, summary: str) -> dict[str, Any]:
         return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", self.machine_id))
@@ -596,7 +599,7 @@ _HANDS: dict[Action, Hand] = {
 def play_move(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """1 手を打つ。続けて次の手を決めるなら None。"""
     play = _HANDS.get(m.action)
-    return play(d, v, m) if play is not None else report(v, m)
+    return play(d, v, m) if play is not None else report(v, m, d.st)
 
 
 def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
@@ -676,7 +679,7 @@ def wait(
     v = read(st, machine_id)
     m = decide(v)
     held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
-    return run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m)
+    return run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m, st)
 
 
 # --- answer --------------------------------------------------------------------------------
@@ -801,12 +804,6 @@ def _reading_skipped(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef
     rep = result.result(TOOL, result.OK, f"{why}、読み手役のステップ {step.id} を打たずに済ませた")
     payload = {"step": step.id, "status": FINISHED, "report": rep, "generation": prog.generation, "warnings": []}
     return [step_event(v, s.name, payload)]
-
-
-def step_location(step: str, prog: StepProgress) -> str:
-    """ステップのプランの実行の保存先の名前。変更要求（世代）と未了に戻した記録（#4446）で新しい保存先にする（打ち直しは同じ保存先の新しい回）。"""
-    reset = prog.resets[step] if step in prog.resets else 0
-    return f"{step}-g{prog.generation}" + (f"-r{reset}" if reset else "")
 
 
 def step_dir(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> Path:

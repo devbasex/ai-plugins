@@ -245,7 +245,12 @@
       "description": "欠け 1 件",
       "type": "object",
       "required": ["kind", "name", "reason"],
-      "properties": {"kind": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/text"}, "reason": {"$ref": "#/$defs/text"}}
+      "properties": {
+        "kind": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "severity": {"$ref": "#/$defs/text", "description": "未解決の指摘の欠けの重要度（尺度にある重要度だけ。無ければ省く）"}
+      }
     },
     "process": {
       "description": "過程 1 件",

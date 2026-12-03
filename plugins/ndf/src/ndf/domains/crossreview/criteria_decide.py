@@ -228,16 +228,14 @@ def _setting_name(pointer: str) -> str:
 
 def _legacy_rounds_detail(raw: Mapping[str, Any], where: str) -> Optional[str]:
     """旧版のキー（改名表の `review` の行で消すもの。`limits.rounds`）が残るときの停止の文。無ければ `None`。
-    キーの名前は改名表の行から取る。書かれた値は載せない。`--apply` は `.ndf/` を書き換えるので（共通原則 C7）、
-    差分を利用者に示して承認を得てから打つと案内する（PR #5156 のレビューの r1-4）。"""
+    キーの名前は改名表の行から取る。書かれた値は載せない。移行の手順は `settings_renames.migrate_steps` の共通の文で案内する。"""
     found = settings_renames.legacy_keys("review", raw)
     if not found:
         return None
     keys = "・".join(_setting_name(k.old) for k in found)
     return (
         f"{where} に旧いキー {keys} がある。ラウンドの数は {'・'.join(ROUND_KEYS)} の 3 つに置き換えて廃止した。"
-        "設定を作った元の clone で ndf settings migrate --root <元の clone> を打って差分を利用者に示し、"
-        "利用者が承認してから --apply <差分のハッシュ> を付けて打ち直すと取り除ける。承認を得ずに --apply を打たない"
+        f"{settings_renames.migrate_steps(None)}"
     )
 
 

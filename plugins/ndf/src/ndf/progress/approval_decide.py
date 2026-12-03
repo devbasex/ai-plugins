@@ -76,6 +76,11 @@ def gate_pr(
     return number if isinstance(number, int) else None
 
 
+def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
+    """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
+    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
+
+
 def approval_boundary(rows: Sequence[model.Event], gate_step: str) -> int:
     """工程の事象の列で、承認を数え始める事象の番号（直近の開き直し・手で終えた回答待ち・質問の出し直し。無ければ 0）。"""
     cut = 0

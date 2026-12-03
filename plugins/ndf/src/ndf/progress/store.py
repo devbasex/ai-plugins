@@ -30,6 +30,7 @@ from typing import IO, Any, Optional, TypeVar
 
 import sqlalchemy as sa
 import tenacity
+from filelock import FileLock, Timeout
 from sqlalchemy import event as sa_event
 
 from ndf import process_group
@@ -283,7 +284,8 @@ def _sqlite_engine(path: Path, until: Optional[store_deadline.Until] = None) -> 
 
     @sa_event.listens_for(engine, "begin")
     def _begin(conn: sa.Connection) -> None:
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        # 読むだけの接続（`read_within`）は書き込みの排他を取らない。WAL の読み取りは書き込みを待たない
+        conn.exec_driver_sql("BEGIN" if conn.get_execution_options().get(READ_ONLY) else "BEGIN IMMEDIATE")
 
     return engine
 
@@ -525,6 +527,23 @@ def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float
 
     def work() -> T:
         with store.engine.begin() as conn:
+            conn.info[PRIVATE_KEY] = store.private
+            return body(conn)
+
+    return _within_deadline(store, work, deadline)
+
+
+# 読むだけの接続を示す、接続の実行オプションの名前。SQLite は `BEGIN IMMEDIATE` の代わりに `BEGIN` で始める
+READ_ONLY = "ndf_read_only"
+
+
+def read_within(store: Store, body: Callable[[sa.Connection], T], deadline: float) -> T:
+    """書き込みの排他を取らずに `body(conn)` で読み、戻り値を返す。`deadline` に届けば `StoreBusy`。
+
+    書いている操作と重なっても書き込みを待たない読み取りで、排他を取れなかった呼び出しが、記録だけを見て待たずに返すときに使う。"""
+
+    def work() -> T:
+        with store.engine.connect().execution_options(**{READ_ONLY: True}) as conn, conn.begin():
             conn.info[PRIVATE_KEY] = store.private
             return body(conn)
 
@@ -829,15 +848,22 @@ def _run_lock_path(path: Path, machine_id: str) -> Path:
 
 @contextmanager
 def _file_run_lock(path: Path, machine_id: str) -> Iterator[None]:
-    handle = durable.open_lock_file(_run_lock_path(path, machine_id))
+    """待たずに取る（`filelock`）。ロックのファイルはリンクをたどらずに開くので、外部の SQLite のディレクトリを共有していても、
+    リンク先にファイルを作らない（開けなければ `durable.StoreConfigBroken`）。"""
+    lock_path = _run_lock_path(path, machine_id)
+    lock = FileLock(str(lock_path), timeout=0)
     try:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise model.Refused(f"ステートマシン {machine_id} を変える操作が動いている") from exc
+        lock.acquire()
+    except Timeout as exc:
+        raise model.Refused(f"ステートマシン {machine_id} を変える操作が動いている") from exc
+    except OSError as exc:
+        raise durable.StoreConfigBroken(
+            f"ロックのファイルを開けない（シンボリックリンクはたどらない）: {lock_path}: {exc}", (lock_path,)
+        ) from exc
+    try:
         yield
     finally:
-        handle.close()
+        lock.release()
 
 
 @contextmanager
