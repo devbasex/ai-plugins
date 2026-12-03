@@ -21,7 +21,7 @@
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | `_state_parsers` に `answer` を足し、`--round-pool` の説明に予約した末尾 `.h<数字>` を書く |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | `RunConfig` に `stop_on_hold` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_held_start`・`_input_changed`・`_apply_answers` を新設し、`Outcome`・`_Run`・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` を変える |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`・`digest_of`（比較基点から head までの差分のバイト列の指紋）を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`（比較基点から head までの差分のバイト列の指紋）を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `apply_answers`・`_drop_answer` を新設し、`_raised_again`・`enter`・`carry`・`findings`・`skipped_entries`・`apply_fix`・`_classify`・`_unclassify` を変える |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | `Finding` に `answered` を足し、`_held` を `held` に改名して回答した指摘を偽にする。`_finish`・`_held_gaps` がどの停止の理由でも保留の欠けを出す |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `reuse_basis`・`held_reusable` を新設する |
@@ -62,7 +62,7 @@
   - `src/ndf/domains/crossreview/answers.py`（`stop_entry`・`add_stop`・`command_hint`）
   - `src/ndf/domains/crossreview/finish_decide.py`（`Finding`・`held`・`_held_gaps`・`_finish`）
   - `src/ndf/domains/crossreview/journal.py`（`findings`）
-  - `src/ndf/domains/crossreview/changes.py`（`input_digest`・`digest_of`）
+  - `src/ndf/domains/crossreview/changes.py`（`input_digest`）
   - `src/ndf/domains/crossreview/scope_decide.py`（`reuse_basis`）
   - `src/ndf/domains/crossreview/drive.py`（`Outcome`・`_summary`）
   - `src/ndf/domains/crossreview/cli.py`（`_record_stop`・`_run_locked`）

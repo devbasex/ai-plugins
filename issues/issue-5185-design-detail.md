@@ -14,7 +14,7 @@
 | 番号 | 共通原則かプロジェクト MVV の「必ず人の承認が要る操作」の表の行（`C<番号>`・`P<番号>`）。`criteria_decide.redline` が真になる MVV の項目 |
 | 書き分け | 相手役が番号と一緒に書く `redline_case` の値（`run`・`fix`・`code`） |
 | 待つ番号 | 書き分けが `run`・`fix`・無い・知らない値だった番号。行の `redline_items` に入る |
-| 番号ごとの書き分け | 待つ番号を持つ行が、`redline_items` の番号ごとに持つ書き分け（行の欄 `redline_cases`。`{番号: run・fix・code か None}`）。同じ番号に報告が重なったら後の報告の値にする |
+| 番号ごとの書き分け | 待つ番号を持つ行が、`redline_items` の番号ごとに持つ、観測した書き分けの集合（行の欄 `redline_cases`。`{番号: [書き分け, ...]}`）。書き分けは `run`・`fix`・`code`・`unknown`（無い・知らない値）で、重複を除いてこの決まった順に並べる。同じ番号に報告が重なったら和集合を取るので、報告の到着順によらず同じ値になる（決定 2） |
 | 品質の番号 | 書き分けが `code` だった番号。行の `noted_redlines` に入る |
 | `code` の行 | 待つ番号を持たず、品質の番号を持つ行（`redline` を持たない） |
 
@@ -137,7 +137,7 @@ docs/specifications/cross-review-project-mvv.md
 - `_classify`
   - 事前条件: `named` は `items` にある MVV の項目
   - 事後条件（どれか 1 つが成り立つ）:
-    - 待つ番号が 1 つ以上ある: 行は `redline: true`。`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号。`redline_cases` に、`redline_items` の番号ごとの書き分けを持つ（品質の番号から移した番号は `code`、書き分けの無い番号は None）。`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
+    - 待つ番号が 1 つ以上ある: 行は `redline: true`。`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号。`redline_cases` に、`redline_items` の番号ごとの観測した書き分けの集合を持つ（品質の番号から移した番号は `code` を含み、書き分けの無い報告は `unknown` を足す）。`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
     - 書き分けを番号ごとに残す理由: 行は待つ番号を 1 つでも持てば人の判断待ちになるので、行の扱いを決めるには番号だけで足りる。しかし #5181 は、人が回答した時点の書き分けを回答の対象に写し、同じ C4 が `run` から `fix` に変わったら新しく承認が要る操作として前の回答を外す（[#5181 の詳細設計](./issue-5181-design-detail.md) の `basis_of`・`carries_over`）。行に書き分けが無いと、この違いを見分けられない
     - 待つ番号が無く、品質の番号と Value などの項目がある: `mvv` は Value などの項目の先頭で、`major` 以上に固定。`noted_redlines` は品質の番号、`redline_case` は `code`。`redline`・`redline_items` を持たない
     - 待つ番号が無く、品質の番号だけがある: `mvv` を持たない。`noted_redlines` は品質の番号、`redline_case` は `code`、重さは `major` 以上に固定。固定には `PINNED`・`UNPINNED` を Value の固定と同じに使い、MVV が変わったら `_unclassify` が固定を外す
@@ -177,7 +177,7 @@ docs/specifications/cross-review-project-mvv.md
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_classify` | `C1`・`code` の報告で `code` の行になり `major` 以上に固定。`C1`・`fix` で `redline` の行になり、`redline_cases` が `{"C1": "fix"}` | 同じキーの `code` と `run` の報告を両方の順で入れて同じ `redline` の行。`C1`・`code` と `Value 5` を両方の順で入れて同じ行（`mvv` が `Value 5`、`noted_redlines` が `C1`）。`redline` の行への後のラウンドの `code` の出し直しで `redline` のまま | 書き分けの無い番号で `redline` の行 |
+| `_classify` | `C1`・`code` の報告で `code` の行になり `major` 以上に固定。`C1`・`fix` で `redline` の行になり、`redline_cases` が `{"C1": ["fix"]}` | 同じキーの `code` と `run` の報告を両方の順で入れて同じ `redline` の行になり、`redline_cases` がどちらの順でも `{"C1": ["run", "code"]}`。`C1`・`code` と `Value 5` を両方の順で入れて同じ行（`mvv` が `Value 5`、`noted_redlines` が `C1`）。`redline` の行への後のラウンドの `code` の出し直しで `redline` のまま | 書き分けの無い番号で `redline` の行 |
 | `_unclassify` | `code` の行の MVV が変わると、履歴に `noted_redlines` が残り、行から外れる | — | — |
 | `_never_lowered` | `noted_redlines` を持つ行は真 | `noted_redlines` が空の並びなら偽 | — |
 | `proceeds` | `noted_redlines` を持つ `major` の行は、変えた行の外でも真 | — | — |
@@ -278,7 +278,7 @@ docs/specifications/cross-review-project-mvv.md
 | `REVIEW_NOTED` | 定数（欄の名前） | `records/mvv_decide.py` | `"noted_redlines"` |
 | `REDLINE_CASE`・`NOTED` | 定数（上の 2 つの別名） | `report_decide.py` | `mvv_decide.REVIEW_CASE`・`mvv_decide.REVIEW_NOTED` |
 | `SKIPPED_HEAD` | 定数（欄の名前） | `journal.py` | `"skipped_head"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない） |
-| `REDLINE_CASES` | 定数（欄の名前） | `journal.py` | `"redline_cases"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない。記録のコメントから戻した待つ番号の行は持たず、#5181 の回答の対象では番号ごとの書き分けが None になる） |
+| `REDLINE_CASES` | 定数（欄の名前） | `journal.py` | `"redline_cases"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない。記録のコメントから戻した待つ番号の行は持たず、#5181 の回答の対象では番号ごとの書き分けが `["unknown"]` になる） |
 
 欄の名前は `mvv_decide` が持ち、`report_decide`・`journal` はそれを読む（今の `REVIEW_REDLINE_ITEMS` と同じ向き）。`skipped_head` は記録のコメントへ載せない。今の隠しの欄は未解決の行だけを載せ、見送った行を載せないためである。
 

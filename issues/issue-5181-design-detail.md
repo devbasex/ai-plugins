@@ -23,7 +23,7 @@
 | 停止 | 状態ファイルの `held_stops` の 1 件（保留の停止） |
 | 開いた停止 | `--round-pool` の値ごとの最後の停止のうち、`pool_switches` の `closes` に無いもの |
 | 回答の対象 | 設計文書の「回答の対象」の 3 つの値の組（`basis`）。`{"grounds", "text_sha256", "head"}` の形で持つ |
-| 保留の根拠（`grounds`） | 待つ番号の並びと番号ごとの書き分け（`{"redlines": [...], "cases": {番号: 書き分け}}`）、または見送りの種別と既知の品質の番号（`{"defer": ..., "cases": {番号: "code"}}`）。`cases` の鍵が、回答の時点で既知だった番号である |
+| 保留の根拠（`grounds`） | 待つ番号の並びと、番号ごとに観測した書き分けの集合（`{"redlines": [...], "cases": {番号: [書き分け, ...]}}`）、または見送りの種別と既知の品質の番号（`{"defer": ..., "cases": {番号: ["code"]}}`）。`cases` の鍵が、回答の時点で既知だった番号である |
 
 ## 地図
 
@@ -71,7 +71,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | 変更 | `answer` の引数と、`--round-pool` の説明に予約した末尾を足す | 無し | モジュール | 変更: `_state_parsers`（`answer` を足す）・`run` の `--round-pool` の説明 |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 起動の設定に `--stop-on-hold` を持たせる（設計文書の触るファイルの一覧に無く、詳細設計で足した。始めの区分の決定が要る） | 無し | `RunConfig` | 変更: `RunConfig`（欄 `stop_on_hold`） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 始めの区分を決め、保留の結果を返すかを決め、ラウンドの始めに回答を当て、停止に要る値を結果へ載せる | `answers`・`journal`・`scope_decide`・`rounds_decide`・`changes` | `Outcome`・`_Run` | 新設: `_held_start`・`_input_changed`・`_apply_answers`。変更: `Outcome`（欄 `held_stop`・`hold_basis`）・`_Run`（欄 `applied`）・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 比較基点から head までの差分のバイト列の指紋を返す（設計文書の触るファイルの一覧に無く、詳細設計で足した。差分を作る処理をここに集めているため） | `adapters.git` | モジュール | 新設: `input_digest`・`digest_of` |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 比較基点から head までの差分のバイト列の指紋を返す（設計文書の触るファイルの一覧に無く、詳細設計で足した。差分を作る処理をここに集めているため） | `adapters.git` | モジュール | 新設: `input_digest` |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 回答を行へ当て、出し直しで回答を引き継ぐか外し、回答した行の値を要約へ渡し、見送り済みの一覧へ `answered_head` を足す | `answers`・`finish_decide` | `FindingJournal` | 新設: `FindingJournal.apply_answers`・`_drop_answer`。変更: `FindingJournal._raised_again`・`FindingJournal.enter`・`FindingJournal.carry`・`FindingJournal.findings`・`FindingJournal.skipped_entries`・`FindingJournal.apply_fix`・`_classify`・`_unclassify` |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 保留の欠けをどの停止の理由でも出し、回答した指摘を人の判断待ちに数えない | `records.mvv_decide` | `Finding` | 変更: `Finding`（欄 `answered`）・`_finish`・`_held_gaps`。名前を変える: `_held` → `held` |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | 変更 | 有効な `fix` の回答を持つ行を、判定役の確認で下げない（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `records.mvv_decide` | モジュール | 変更: `_never_lowered` |
@@ -112,8 +112,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
     - `revision` は 1 以上の整数（省けば 1）
 - `basis_of`
   - 事後条件: `text_sha256` は `text_digest(row["text"])`、`head` は引数の値。`grounds` は次のとおり
-    - 行が `redline` を持てば `{"redlines": redline_items, "cases": {番号: 書き分け}}`。書き分けは #5185 の行の欄 `redline_cases` から番号ごとに写す（無い番号は None）
-    - 持たなければ `{"defer": 行の defer か None, "cases": {品質の番号: "code"}}`。品質の番号は行の `noted_redlines`（無ければ `cases` は空）。修正担当が `needs_user` で見送った `code` の行は、ここで既知の番号を残す
+    - 行が `redline` を持てば `{"redlines": redline_items, "cases": {番号: [書き分け, ...]}}`。書き分けの集合は #5185 の行の欄 `redline_cases` から番号ごとに写す（無い番号は `["unknown"]`）。集合は報告の到着順によらない値なので、同じ報告に同じ回答をすれば、回答の対象も同じになる
+    - 持たなければ `{"defer": 行の defer か None, "cases": {品質の番号: ["code"]}}`。品質の番号は行の `noted_redlines`（無ければ `cases` は空）。修正担当が `needs_user` で見送った `code` の行は、ここで既知の番号を残す
 - `record`
   - 事前条件: 呼び手が PR の状態のロックを持ち、対象のリポジトリと PR の番号を照らし終えている。`held` は、呼び手が今の行から作った `Finding` に `fin.held` を当てた値（行が無ければ偽）
   - 事後条件: 足したときは `answers` の末尾に設計文書の欄をそろえた 1 件がある。前の記録は書き換えない。`data` を変えるだけで、状態ファイルへ書くのは呼び手である
@@ -198,14 +198,13 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `_held_gaps` | `finish_decide.py` | 変更 | `(findings: Sequence[Finding], gaps: Sequence[Mapping[str, str]]) -> list[dict[str, str]]` | 重ねる単位を欠けの種類と `name` の組にする |
 | `_finish` | `finish_decide.py` | 変更 | シグネチャは今のまま | `stop_on_hold` のとき、`_finding_gaps` の直後に保留の欠けを足し、後のすべての停止の理由の結果に含める |
 | `FindingJournal.findings` | `journal.py` | 変更 | シグネチャは今のまま | 行の `answered` の回答を `Finding.answered` に渡す |
-| `stop_entry` | `answers.py` | 新設 | `(*, stop_id: str, round_pool: str, pool: str, head: str, base: str, input_sha: str, reuse_basis: Mapping[str, Any], rounds_after: int, findings: Sequence[tuple[str, Mapping[str, Any]]], at: str) -> dict[str, Any]` | 停止の 1 件を設計文書の欄で作る（返した結果 JSON は持たない。下の「区分の切り替えと保留の結果の再利用」） |
+| `stop_entry` | `answers.py` | 新設 | `(*, stop_id: str, round_pool: str, pool: str, head: str, base: str, input_sha: str, reuse_basis: Mapping[str, Any], rounds_after: int, final: str, run_rounds: int, run_stop: Optional[Sequence[str]], findings: Sequence[tuple[str, Mapping[str, Any]]], at: str) -> dict[str, Any]` | 停止の 1 件を設計文書の欄で作る。返した結果 JSON は持たず、結果を作り直すのに要る値（終わり方・その起動のラウンドの件数・その起動の停止の理由）を持つ（下の「区分の切り替えと保留の結果の再利用」） |
 | `add_stop` | `answers.py` | 新設 | `(data: dict[str, Any], entry: Mapping[str, Any]) -> None` | `held_stops` の末尾に足す |
 | `command_hint` | `answers.py` | 新設 | `(pr: int, stop_id: str, finding_ids: Sequence[str], *, repo: str, state_dir: Optional[str]) -> str` | 結果の `summary` に添える `answer` の打ち方の 1 文。`--repo` には状態ファイルの対象（`target_repo`）を必ず書き、`--state-dir` は `run` が明示の値で起動されたときだけその値を書く。値は `shlex.quote` で囲む |
-| `input_digest` | `changes.py` | 新設 | `(g: git.Git, base: str, head: str, review_bytes: Optional[bytes] = None) -> str` | `base...head` の差分の指紋。`review_bytes` を渡せば git を起動せずにそれを使う（下の「入力の指紋の作り方」） |
-| `digest_of` | `changes.py` | 新設 | `(text_diff: bytes) -> Optional[str]` | レビューの差分（`review_diff` と同じ引数のバイト列）にバイナリの変更が無ければその SHA-256、あれば None |
+| `input_digest` | `changes.py` | 新設 | `(g: git.Git, base: str, head: str) -> str` | `base...head` の差分の指紋（下の「入力の指紋の作り方」）。git を 1 回起動する |
 | `_record_stop` | `cli.py` | 新設 | `(args: argparse.Namespace, session: Session, cfg: RunConfig, got: drive.Outcome, verdict: fin.Verdict) -> fin.Verdict` | 保留の欠けがあれば停止を状態ファイルへ追記し、`summary` に停止の id とコマンドの形を足した結果を返す。`got.held_stop` があれば停止を足さず、その停止の id とコマンドの形と「前の保留の結果を返した」を足す |
 | `_run_locked` | `cli.py` | 変更 | シグネチャは今のまま | `--stop-on-hold` の結果に `_record_stop` を当てる。保留の結果を返す起動も、今の `reused` と同じ経路（`fin.finish`・`_write_reviewed`・`_report`・`_with_leftovers`・`_emit_verdict`）を通す |
-| `Outcome` | `drive.py` | 変更 | 欄 `held_stop: Optional[str] = None`・`hold_basis: Optional[dict[str, Any]] = None` を足す | 保留の結果を返した起動ならその停止の id と、停止に要る値（PR に届いた head・比較基点・入力の指紋・再利用の値・ラウンドの件数・区分） |
+| `Outcome` | `drive.py` | 変更 | 欄 `held_stop: Optional[str] = None`・`hold_basis: Optional[dict[str, Any]] = None` を足す | 保留の結果を返した起動ならその停止の id と、停止に要る値（PR に届いた head・比較基点・入力の指紋・再利用の値・ラウンドの件数・終わり方・その起動のラウンドの件数・その起動の停止の理由（`run.stop`）・区分） |
 | `_summary` | `drive.py` | 変更 | シグネチャは今のまま | `hold_basis` を作って `Outcome` に載せる |
 | `reuse_basis` | `scope_decide.py` | 新設 | `(record: Mapping[str, Any], digest: str) -> dict[str, Any]` | ラウンドの記録から `_matches` が読む欄（`BASE`・`REVIEWERS`・`FILLED`・`FOCUS`・`UNIT`・`PR`・`PR_NUMBER`・`MVV`・`MVV_CHECKED`）を写し、テストの設定のハッシュを足す。`PR_NUMBER` は `_same_pr` が巻き直した PR を番号で見分けるのに使うので落とさない |
 
@@ -220,19 +219,30 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 事後条件: `hold_basis` の値は次のとおり
     - head は PR に届いた最後のコミット（`run.sent`）
     - 比較基点は、その head と `--base` の merge-base（`_merge_base`）
-    - 入力の指紋は `changes.input_digest(run.g, 比較基点, head, review_bytes)`。`review_bytes` は、この起動の最後のラウンドが同じ比較基点と head の全差分のファイル（`run.last_target.full_diff`）を書いていればそのバイト列、無ければ None
+    - 入力の指紋は `changes.input_digest(run.g, 比較基点, head)`
+    - 終わり方は `final`、その起動のラウンドの件数は引数の `rounds`、その起動の停止の理由は `run.stop`（`no_extension_round` などで止まった理由。止まっていなければ None）
     - 再利用の値は、最後のラウンドの記録から `scope_decide.reuse_basis` で作る
     - 区分は `_run_pool(run)`
-  - 副作用: 保留の欠けを出しうる起動（`cfg.stop_on_hold`）で、最後のラウンドの人の判断を待つ指摘が 1 件以上あるときだけ指紋を作る。全差分のファイルを使えないときと、バイナリの変更があるときだけ git を起動する（下の「入力の指紋の作り方」）
+  - 副作用: 次の 3 つがそろうときだけ `hold_basis` を作り、git を 1 回起動して指紋を作る。そろわなければ `hold_basis` は None で、git を起動しない
+    - 保留の欠けを出しうる起動（`cfg.stop_on_hold`）である
+    - 人の判断を待つ指摘が 1 件以上ある
+    - 前の保留の結果を返す起動（`reused=True`）でない。返す起動は停止を足さず、停止に保存済みの値を使う
 
 停止の id は `stop-<held_stops の件数 + 1>` にする。状態ファイルの中で一意で、`answer_id` の先頭になる。
 
-入力の指紋の作り方: 同じコミットの組からは、利用者の Git の設定と、どの経路で差分を作ったかによらず、同じ指紋を得る。
+入力の指紋の作り方: 同じコミットの組からは、利用者の Git の設定によらず同じ指紋を得る。指紋はいつも git が出したバイト列から作り、ほかの経路のバイト列を混ぜない。
 
-- 差分は `changes.review_diff` と同じ引数（`changes._DIFF`。接頭辞・`diff.noprefix`・`core.quotePath`・外部の差分ツール・`textconv` などの出力を左右する設定を固定する）で `<base>...<head>` を作る
-- そのバイト列にバイナリの変更（行頭が `Binary files ` の行）が無ければ、その SHA-256 を指紋にする（`digest_of`）。ラウンドが書いた全差分のファイルは同じ引数のバイト列なので、そのまま使い、git を起動しない
-- バイナリの変更があれば、同じ引数に `--binary` を足した差分を作り、その SHA-256 を指紋にする。バイナリの中身の違いを、テキストの差分の「違う」の 1 行だけで見落とさないためである
-- 追加で git を起動するのは、全差分のファイルが無いか比較基点か head が違うときに 1 回と、バイナリの変更があるときにもう 1 回だけである
+- 差分は `git.Git.run_bytes` で `changes._DIFF` の引数に次の引数を足して `<base>...<head>` を作り、出力のバイト列の SHA-256 を指紋にする。`_DIFF` は接頭辞・`diff.noprefix`・`core.quotePath`・外部の差分ツール・`textconv` などを固定している
+
+| 足す引数 | 固定するもの |
+| --- | --- |
+| `--full-index` | `index` 行の blob の名前を常に完全な SHA にする。`core.abbrev` の値と、リポジトリのオブジェクトの数で決まる省略の長さによらない |
+| `--binary` | バイナリの変更の中身を出す。中身だけ違うバイナリの変更を「違う」の 1 行で同じに見ない。テキストだけの差分の出力は変えない |
+| `--diff-algorithm=myers`・`--indent-heuristic` | `diff.algorithm`・`diff.indentHeuristic` の設定による hunk の分け方の違い |
+| `-O/dev/null` | `diff.orderFile` の設定によるファイルの並びの違い |
+
+- ラウンドが書いた全差分のファイル（`run.last_target.full_diff`）は使わない。このファイルは `reviewing.write_diff` が、UTF-8 として読んで置き換えた文字列を書き戻したもので、`index` 行も `core.abbrev` で変わる。UTF-8 でないテキストを含む差分では、git のバイト列と一致しない
+- git を起動するのは、新しい停止を記録する起動の `_summary` で 1 回と、比較基点か head が停止と違うときの `_input_changed` で 1 回だけである。前の保留の結果を返す起動は、停止に保存済みの指紋を使い、指紋を作らない
 
 ### 処理の手順
 
@@ -263,7 +273,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `input_digest`・`digest_of` | `changes.review_diff`・`changes._DIFF`・`git.Git.diff_between`・全差分のファイル（`reviewing.write_diff`） | `grep -n "def review_diff\|_DIFF = \|def diff_between\|def run_bytes" changes.py adapters/git.py` | `_DIFF` の引数を使う（同じ設定の固定）。`review_diff` と `diff_between` は文字列に直して返し、改行の種類を区別できないので使わず、`git.Git.run_bytes` で同じ引数のバイト列を得る。ラウンドが書いた全差分のファイルはそのバイト列なので、あれば読んで使う |
+| `input_digest` | `changes.review_diff`・`changes._DIFF`・`git.Git.diff_between`・全差分のファイル（`reviewing.write_diff`） | `grep -n "def review_diff\|_DIFF = \|def diff_between\|def run_bytes\|def write_diff" changes.py adapters/git.py reviewing.py` | `_DIFF` の引数を使い、指紋に要る引数を足す。`review_diff` と `diff_between` は文字列に直して返し、改行の種類と UTF-8 でない字を区別できないので使わず、`git.Git.run_bytes` でバイト列を得る。全差分のファイルは置き換えた文字列を書き戻したものなので使わない |
 | `stop_entry`・`add_stop` | `store.list_of` | `grep -n "def list_of" store.py` | `list_of` を使って並びを読む |
 | `command_hint` | 無し | `grep -rn "ndf cross-review" src/ndf/domains/crossreview/*.py` | 打ち方の文を作る関数は無い。引数の囲みは標準ライブラリの `shlex.quote` を使う |
 | `reuse_basis` | `scope_decide.reusable_record` | `grep -n "def reusable_record\|def _matches" scope_decide.py` | 照らす側は `_matches` を使う。写す側は新設する（`reusable_record` は収束のラウンドの head を求め、保留の停止には当たらない） |
@@ -275,8 +285,9 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | --- | --- | --- | --- |
 | `_finish` | 保留の指摘だけが残ると `incomplete` で `held_finding` | `mvv_unresolved`・`no_extension_round` の結果にも `held_finding` が入る。同じ指摘に `unresolved_finding` があっても別に入る | `_early` の結果には入らない |
 | `held` | `keep` を当てた行は偽 | `fix` を当てて修正担当が見送った行も偽 | — |
+| `_summary` | 保留の指摘が残る `--stop-on-hold` の起動で `hold_basis` に終わり方・その起動のラウンドの件数・`run.stop` が載る | `reused=True` では `hold_basis` が None で、git を起動しない | — |
 | `_record_stop` | 停止を足し、`summary` に id と打ち方。明示の `--state-dir`・`--repo` がコマンドの形に載る | 保留の欠けが無ければ何も書かない。`held_stop` のある結果は停止を足さない | 差分を作れない・書けないときに注意を足し、コマンドの形を出さない。前の停止が残る PR で書けなかった後の打ち直しが、ラウンドを回して新しい停止を記録する |
-| `input_digest` | 空のコミットを足しても同じ値。全差分のファイルのバイト列を渡した値と、git で作った値が同じ | インデントだけの変更で違う値。`diff.noprefix=true` などの設定を利用者の設定に置いても同じ値。中身だけ違うバイナリの変更で違う値 | 無いコミットで `GitError` |
+| `input_digest` | 空のコミットを足しても同じ値 | インデントだけの変更で違う値。`diff.noprefix=true`・`core.abbrev=7` と `12`・`diff.algorithm=histogram`・`diff.orderFile` を利用者の設定に置いても同じ値。中身だけ違うバイナリの変更で違う値。UTF-8 でないテキストを含む差分で、空のコミットを足す前と後が同じ値 | 無いコミットで `GitError` |
 | `reuse_basis` | `PR_NUMBER` を写す | `state-file --current` で巻き直した PR の同じ入力の打ち直しで `held_reusable` が真 | — |
 
 ## 区分の切り替えと保留の結果の再利用
@@ -296,9 +307,9 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `current_pool` | `answers.py` | 新設 | `(data: Mapping[str, Any], round_pool: str) -> str` | `round_pool` の最後の切り替え先の区分（無ければ `round_pool`） |
 | `switch` | `answers.py` | 新設 | `(data: dict[str, Any], round_pool: str, reason: str, closes: str, at: str) -> str` | `pool_switches` に 1 件足し、新しい区分の名前を返す |
 | `returnable` | `answers.py` | 新設 | `(stop: Mapping[str, Any], *, rounds: int, reuse_ok: bool, still_held: Callable[[str], bool]) -> bool` | 設計文書の「保留の結果を返す条件」をすべて満たすか（MVV の記録の書き直しは、返す経路の `_summary` が行うので条件に含めない） |
-| `held_reusable` | `scope_decide.py` | 新設 | `(stored: Mapping[str, Any], basis: Basis, digest: str) -> bool` | 停止の `reuse_basis` が今の起動の値に `_matches` で合い、テストの設定のハッシュが同じか |
+| `held_reusable` | `scope_decide.py` | 新設 | `(stored: Mapping[str, Any], basis: Basis, digest: str) -> bool` | 停止の `reuse_basis` が今の起動の値に `_matches` で合い、テストの設定のハッシュが同じか。比較基点（`BASE`）は照らさない（`basis` の `base` を None にして `_matches` を呼ぶ） |
 | `_held_start` | `drive.py` | 新設 | `(run: _Run) -> Optional[Outcome]` | 始めの区分を決め（必要なら切り替え）、保留の結果を返すなら `Outcome` を返す |
-| `_input_changed` | `drive.py` | 新設 | `(run: _Run, stop: Mapping[str, Any]) -> bool` | 今の比較基点と head が停止のものと違い、差分の指紋も違うか（指紋は `changes.input_digest(run.g, 基点, head)`。この時点ではラウンドの全差分が無いので git で作る） |
+| `_input_changed` | `drive.py` | 新設 | `(run: _Run, stop: Mapping[str, Any]) -> bool` | 今の比較基点と head が停止のものと違い、差分の指紋も違うか（指紋は `changes.input_digest(run.g, 基点, head)`） |
 | `_run_pool` | `drive.py` | 変更 | シグネチャは今のまま | 判定待ちのラウンドが無ければ `answers.current_pool(data, cfg.round_pool)` を返す |
 | `_reusable` | `drive.py` | 変更 | シグネチャは今のまま | まだ当てていない回答があれば偽 |
 | `_drive_rounds` | `drive.py` | 変更 | シグネチャは今のまま | `carry.restate` の後、`_plan` の前に `_held_start` を呼び、`Outcome` が返れば返す |
@@ -310,7 +321,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 事後条件: 切り替えたときは状態ファイルを書いてから戻る（後で止まっても切り替えが残り、同じ `--round-pool` の次の起動が引き継ぐ）。`run.pool` と `run.plan` を今の区分のものにする
   - 副作用: 入力の比べ方で比較基点と head の組が違うときだけ、差分を作る git を 1 回起動する
 - 保留の結果を返す経路
-  - 事後条件: 返す結果は、今の `reused`（収束したラウンドの結果を返す打ち直し）と同じ経路で、状態ファイルから作り直す。`_held_start` は `_summary(run, 最後のラウンドの終わり方, ラウンドの件数, reused=True)` に `held_stop`（停止の id）を足した `Outcome` を返し、`cli._run_locked` は `fin.finish(..., stop_on_hold=True)`・`_write_reviewed`・`_report`・`_with_leftovers`・`_record_stop`・`_emit_verdict` を通常どおり通す
+  - 事後条件: 返す結果は、今の `reused`（収束したラウンドの結果を返す打ち直し）と同じ経路で、状態ファイルから作り直す。`_held_start` は `run.stop` に停止の `run_stop` を戻し、`_summary(run, 停止の final, 停止の run_rounds, reused=True)` に `held_stop`（停止の id）を足した `Outcome` を返し、`cli._run_locked` は `fin.finish(..., stop_on_hold=True)`・`_write_reviewed`・`_report`・`_with_leftovers`・`_record_stop`・`_emit_verdict` を通常どおり通す
+  - 終わり方・ラウンドの件数・停止の理由を停止に保存した値から取る理由: 最後のラウンドの `verdict` とラウンドの総数から作り直すと、ラウンドを足さずに止まった理由（予備延長枠が無いときの `no_extension_round` は `run.stop` にだけ載る）が消える。また `_summary` は渡された件数で「今回の起動で読んだ head」を求めるので、総数を渡すと、停止した起動が読んでいない前の起動の head が `--reviewed-out` に載る。`returnable` はラウンドの記録の件数が停止の時と同じことを求めるので、末尾の `run_rounds` 件は停止した起動のラウンドそのものである
   - そのため、`outputs.mvv`・`outputs.tests`・`outputs.signed_off`・`outputs.gaps`・`items`・`metrics`・`--reviewed-out` と `--reviewed-pr-out` のファイルは、停止を記録した起動と同じ値になる。違うのは `summary` に足す「前の保留の結果を返した」と停止の id・コマンドの形だけである
   - `_summary` の中の `drive_mvv._mvv_results` が MVV の記録の行を書き直す。停止を記録した起動が `mvv_record_failed` で終わっていても、利用者が記録先を直して同じコマンドを打ち直せば、書けなかった行をここで書き直し、`mvv_record_failed` の無い結果を返す。まだ書けなければ、今と同じく `mvv_record_failed` を返す
   - 記録のコメントは、今の `reused` と同じく `_reusable_record` が判断する（書き直さずに済めば書き直さない）
@@ -333,7 +345,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 `returnable` に渡す値:
 
 - `rounds`: 今のラウンドの記録の件数
-- `reuse_ok`: `scope_decide.held_reusable(stop["reuse_basis"], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`
+- `reuse_ok`: `scope_decide.held_reusable(stop["reuse_basis"], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`。比較基点は照らさない。比較基点が変わっても差分の中身が同じ（マージ先だけの変更を取り込んだ rebase）なら、`_input_changed` が偽を返した時点で入力は同じと決まっているためである（設計文書のテスト設計の I5 の「差分の同じ rebase」）
 - `still_held`: 指摘の id を受けて、`fin.held` で今の行を見る関数
 
 `_input_changed` の比べ方: `run.sent` と `_merge_base(run, run.sent)` の組を、停止の `head`・`base` と比べる。同じなら偽（差分を作らない）。違えば `changes.input_digest` を停止の `input` と比べる。
@@ -369,7 +381,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `unapplied` | 適用の記録の無い効く回答を返す | 今の行と根拠が違う回答は返さない | — |
 | `open_stop`・`current_pool` | 切り替えで閉じた停止は開いていない。2 回目の切り替えで `.h2` | `round_pool` が空のとき `h1`。別の `round_pool` の記録は見ない | — |
 | `returnable` | 3 つの条件がそろえば真 | ラウンドの件数が違う・指摘が閉じた・再利用の値が違うと偽 | — |
-| 保留の結果を返す経路 | 返した結果の `outputs.mvv`・`outputs.tests`・`items` と `--reviewed-out` のファイルが、停止を記録した起動と同じ。違うのは `summary` の再利用を知らせる文だけ | `mvv_record_failed` で止まった後に記録先を直して打ち直すと、行を書き直して `mvv_record_failed` の無い結果 | 記録先がまだ書けなければ `mvv_record_failed` |
+| `held_reusable` | 同じ比較基点の同じ入力で真 | マージ先だけの変更を取り込んで rebase し、比較基点が変わって差分が同じときも真 | 相手役・MVV・単位の指示が違えば偽 |
+| 保留の結果を返す経路 | 返した結果の `outputs.mvv`・`outputs.tests`・`items` と `--reviewed-out` のファイルが、停止を記録した起動と同じ。違うのは `summary` の再利用を知らせる文だけ。予備延長枠が無く `no_extension_round` で止まった起動の保留を返すと、その欠けも同じく載る。前の起動で読んだ head は `--reviewed-out` に載らない。比較基点と head が停止と同じなら、返す起動は git を起動しない | `mvv_record_failed` で止まった後に記録先を直して打ち直すと、行を書き直して `mvv_record_failed` の無い結果 | 記録先がまだ書けなければ `mvv_record_failed` |
 | `_round_pool` | `unit`・`implement.g0.r0` を受け付ける | `unit.h` と `unit.hx` は受け付ける | `unit.h1`・`h2` を拒む |
 | `_held_start` | 設計文書のテスト設計の I5 の行（回答あり・入力の変化・空のコミット・インデント・返さない条件・判定待ち・延長ラウンドだけが尽きた掛け直し・`--stop-on-hold` でない起動） | `round_pool` が変わった起動は前の切り替えを引き継がない | 差分を作れないときに切り替えて注意 |
 
@@ -389,7 +402,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `_classify` | `journal.py` | 変更 | #5185 の形に `*, answered_fix: bool = False` を足す | `answered_fix` が真なら、今回の報告の番号を書き分けによらず品質の番号（`noted_redlines`）へ足し、行を `redline` に戻さない |
 | `FindingJournal.skipped_entries` | `journal.py` | 変更 | シグネチャは #5185 の形のまま | `keep` を当てた行を `skipped_mvv` によらず載せ、`answered_head`（`answered.basis.head`）を足す |
 | `FindingJournal.apply_fix` | `journal.py` | 変更 | シグネチャは #5185 の形のまま | `keep` を当てた行への修正担当の結果は、終わり方を変えずに理由だけを残す（`redline` の行と同じ扱い） |
-| `carries_over` | `answers.py` | 新設 | `(basis: Mapping[str, Any], answer: str, reported: Mapping[str, Optional[str]], head: Optional[str], same: Sequence[object]) -> bool` | 出し直しで前の回答を引き継ぐか（下の表）。`reported` は今回の報告の番号から、その番号の書き分け（`criteria_decide.redline_case_of` の値）への対応 |
+| `carries_over` | `answers.py` | 新設 | `(basis: Mapping[str, Any], answer: str, reported: Mapping[str, frozenset[str]], head: Optional[str], same: Sequence[object]) -> bool` | 出し直しで前の回答を引き継ぐか（下の表）。`reported` は今回の報告の番号から、その番号の書き分けの集合（`criteria_decide.redline_case_of` の値。None は `unknown`）への対応 |
 | `_apply_answers` | `drive.py` | 新設 | `(run: _Run, round_no: int) -> None` | ラウンドの始めに当てる回答を決めて `apply_answers` を呼び、`run.applied` と `answer_applications` に残す |
 | `_round` | `drive.py` | 変更 | シグネチャは今のまま | `_prepare_round` の前に `_apply_answers` を呼ぶ |
 | `_round_record` | `drive.py` | 変更 | シグネチャは今のまま | `run.applied` が空でなければ、ラウンドの記録に `answers`（当てた回答の id の並び）を書く |
@@ -405,7 +418,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 事後条件: 当てた行は下の表のとおりで、`answered` に `{"answer_id", "answer", "received_at", "round", "basis"}` を持つ。`same_grounds` が偽の回答は当てず、id を返さない
 - `_drop_answer`
   - 事後条件: 行の `history` の末尾に `{"answered": 前の値}` があり、行は `answered` を持たない。ほかの欄は根拠で決まる
-    - 根拠が待つ番号: 行は `redline: true`。`redline_items` は根拠の番号と `added`（今回の番号）。`redline_cases` は根拠の `cases` に今回の報告の書き分けを重ねたもの。終わり方は未解決で、`noted_redlines` を持たない
+    - 根拠が待つ番号: 行は `redline: true`。`redline_items` は根拠の番号と `added`（今回の番号）。`redline_cases` は根拠の `cases` と今回の報告の書き分けの和集合。終わり方は未解決で、`noted_redlines` を持たない
     - 根拠が見送りの種別: 終わり方は見送った。`defer` は根拠の値。`noted_redlines` は根拠の `cases` の鍵（空なら持たない）
 - `_apply_answers`
   - 事後条件: 判定待ちのラウンドの再開では、その記録の `answers` の id の回答だけを当てる。ほかでは `answers.unapplied` を当てる。当てた回答ごとに `answer_applications` を 1 件足す（`round`・`pool` は今のラウンドと区分）
@@ -426,18 +439,20 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 
 `keep` を当てた行は、見送り済みの一覧（`skipped_entries`）に `skipped_mvv` によらず載る。回答は MVV が変わっても外さないので（`_unclassify`）、MVV の改訂の後も相手役は `answered_head` を受け取り、`same_as_answered` を書ける。
 
-`carries_over` の判定（行が `answered` を持つときだけ呼ぶ。`reported` は今回の報告の番号から書き分けへの対応で、同じラウンドの報告を合わせたもの。`same` は同じラウンドの報告の `same_as_answered` の値の並び。「既知の番号」は根拠の `cases` の鍵）:
+`carries_over` の判定（行が `answered` を持つときだけ呼ぶ。`reported` は今回の報告の番号から書き分けの集合への対応で、同じラウンドの報告を合わせたもの。`same` は同じラウンドの報告の `same_as_answered` の値の並び。「既知の番号」は根拠の `cases` の鍵）:
 
 | 回答 | 条件 | 結果 |
 | --- | --- | --- |
 | どれでも | `reported` に既知の番号に無い番号がある | 偽（外す） |
-| どれでも | `reported` に、書き分けが `code` 以外（`run`・`fix`・None）で、根拠の `cases` の同じ番号の書き分けと違う番号がある | 偽（外す。たとえば C4 が `run` から `fix` に変わった。人の承認が要る操作が新しく分かったため） |
+| どれでも | `reported` に、書き分けが `code` 以外（`run`・`fix`・`unknown`）で、根拠の `cases` の同じ番号の集合に無い番号がある | 偽（外す。たとえば `run` だけを観測した C4 に `fix` の報告が来た。人の承認が要る操作が新しく分かったため） |
 | `keep` | `head` が根拠の `head` と同じ | 真 |
 | `keep` | `head` が違い、`same` のすべてが `True`（真偽値） | 真 |
 | `keep` | ほか（`same` に無い・`False`・真偽値でない値が 1 つでもある、`head` が None） | 偽（外す） |
 | `fix` | ほか | 真 |
 
-既知の番号を `code` で出し直した報告は、承認が要る操作が増えていないので外さない。修正担当が `needs_user` で見送った `code` の行（品質の番号 C1 を持つ）に人が答えた後、相手役が C1 を `code` で出し直しても、回答は残る。C1 を `run` で出し直したときは、根拠の `code` と違うので外す。
+既知の番号を `code` で出し直した報告は、承認が要る操作が増えていないので外さない。修正担当が `needs_user` で見送った `code` の行（品質の番号 C1 を持つ）に人が答えた後、相手役が C1 を `code` で出し直しても、回答は残る。C1 を `run` で出し直したときは、根拠の集合（`code` だけ）に無いので外す。
+
+照合は集合への所属で決めるので、報告の到着順によらない。`run` と `code` の両方が報告された C4（根拠の集合は `run` と `code`）に答えた後、後のラウンドで C4 が `run` で再掲されても、どちらの順で報告されていても回答は残る。
 
 `fix` の回答は、新しい番号が付いたときと、既知の番号の書き分けが変わったときだけ外す。理由は次のとおりである。
 
@@ -482,7 +497,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `apply_answers` | `fix` で `redline` の行が修正担当へ渡る形になり、`redline_case` を持たない。`keep` で見送った・理由に日付・`skipped_mvv` と `skipped_head` が書かれる | `major` 未満の行は `major` へ上がる | 根拠の違う回答は当てない |
-| `carries_over` | 同じ head の `keep` は真。違う head で `same_as_answered` が `true` は真。`needs_user` で見送った `code` の行（C1）への回答は、C1 の `code` の再掲で真 | 同じラウンドの 2 つの報告の一方だけが `true` なら偽 | 写しに無い番号で偽。C4 の `run` への回答に C4 の `fix` の再掲で偽。C1 の `code` への回答に C1 の `run` の再掲で偽。`"true"`（文字列）で偽 |
+| `carries_over` | 同じ head の `keep` は真。違う head で `same_as_answered` が `true` は真。`needs_user` で見送った `code` の行（C1）への回答は、C1 の `code` の再掲で真 | 同じラウンドの 2 つの報告の一方だけが `true` なら偽。`run` と `code` の C4 に答えた後の `run` の再掲は、最初の報告の順によらず真 | 写しに無い番号で偽。`run` だけの C4 への回答に C4 の `fix` の再掲で偽。C1 の `code` への回答に C1 の `run` の再掲で偽。`"true"`（文字列）で偽 |
 | `enter`・`_classify` | `fix` を当てた `redline` の行に、同じ番号を `run`・`fix` で再掲すると、行は `redline` に戻らず修正担当へ渡る | — | 新しい番号の再掲では回答を外し、`redline` の行に戻る |
 | `_never_lowered`・`proceeds` | 番号も保護の種類も無い `needs_user` の見送りに `fix` を当てた `major` の行で、どちらも真 | 回答を外した後は今の判定に戻る | — |
 | `_drop_answer` | `keep` を外すと `redline` の行が未解決へ戻り、`history` に前の回答 | 見送りの種別の行は見送った・`defer` が戻る | — |

@@ -33,7 +33,6 @@
         "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::_finish",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.findings",
         "plugins/ndf/src/ndf/domains/crossreview/changes.py::input_digest",
-        "plugins/ndf/src/ndf/domains/crossreview/changes.py::digest_of",
         "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::reuse_basis",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::Outcome",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary",
