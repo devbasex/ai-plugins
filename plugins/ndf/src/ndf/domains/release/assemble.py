@@ -310,7 +310,7 @@ def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
 
     書き換えてよいパスの外が変わっていれば、コミットせずに `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。
     送るのは、そのコミットから資料を組めると確かめた後（`assemble`。検査に落ちてリモートにブランチだけを残さない）。"""
-    trusted_steps.require_inside(repo_git.status_paths(), allowed)
+    trusted_steps.require_declared(repo_git.status_paths(), allowed)
     repo_git.run("add", "--all")
     repo_git.run("commit", "--quiet", "--allow-empty", "-m", message)
     return repo_git.rev_parse("HEAD")
@@ -330,7 +330,8 @@ def _since_by_unit(
     fork: Optional[str],
     published: gather.RemoteTags,
 ) -> dict[str, str]:
-    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。タグを取得するので、`repo_git` には打った作業場所を渡す。"""
+    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。起点はタグとリモート追跡の参照（作業場所の間で共有する）から読み、
+    タグを取得するので、`repo_git` には取得と同じ打った作業場所を渡す。"""
     found = store.units()
     production_ref = target.ref(target.production)
     if setting.kind in (SpanKind.TRUNK, SpanKind.UNITS):
@@ -607,21 +608,21 @@ def _facts(
 ) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
-        `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
-        取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`span.shown` は文言に書く終点の名前。
+    `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
+    取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`span.shown` は文言に書く終点の名前。
 
-        変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
-        `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
+    変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
+    `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
 
-        版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
-        合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`placement.place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。
+    版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
+    合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`placement.place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。
 
-        `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
-        渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
-        r5-6）。省けば `root` で打つ。`local_git` は `root` で打つ `Git`（一時の作業場所の `work.git`。承認前の PR を入れた作業場所では
+    `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
+    渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
+    r5-6）。省けば `root` で打つ。`local_git` は `root` で打つ `Git`（一時の作業場所の `work.git`。承認前の PR を入れた作業場所では
     外部の駆動を止めた保護をマージ結果の計算にも引き継ぐ。PR 5197 の r3-1）で、省けば `root` の `Git` を作る。
 
-        「マージ先:」「設定のバージョン:」は `run.merge` から、`pull`（既にある版上げの PR）の計画は `_pulled_plan` で組む（#4795）。"""
+    「マージ先:」「設定のバージョン:」は `run.merge` から、`pull`（既にある版上げの PR）の計画は `_pulled_plan` で組む（#4795）。"""
     hub, target, setting = run.hub, run.target, run.setting
     shown, until, fork = span
     repo_git = local_git if local_git is not None else git_mod.Git(root)
@@ -632,7 +633,6 @@ def _facts(
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
     found = store.units()
     setting.formats.require_unit_names(u.name for u in found)
-    # 起点はタグとリモート追跡の参照（作業場所の間で共有する）から読むので、取得と同じ打った作業場所で読む
     since_by_unit = _since_by_unit(net_git, target, setting, store, fork, published)
     paths_by_since = {s: repo_git.changed_files(s, until) for s in set(since_by_unit.values())}
     change_list = gather.changes(paths_by_since, since_by_unit, found, decl)
@@ -640,14 +640,12 @@ def _facts(
     planned = _bumps_of(scope, run, (change_list, decl, published), shown or until, pull)
     used = sorted({since_by_unit[p.plugin] for p in planned} or set(since_by_unit.values()))
     included = _included(run, scope._replace(repo_git=net_git), published, planned, used)
-    numbers, placement = included.numbers, included.placement
-    paths = sorted({p for s in used for p in paths_by_since[s]})
     facts = materials_decide.Facts(
         target.channel,
         tuple(planned),
-        tuple(included.fetched[n] for n in sorted(included.fetched) if n in numbers or n in placement.outside),
+        tuple(included.fetched[n] for n in sorted(included.fetched) if n in included.numbers or n in included.placement.outside),
         tuple(change_list),
-        tuple(changes_decide.instruction_changes(paths)),
+        tuple(changes_decide.instruction_changes(sorted({p for s in used for p in paths_by_since[s]}))),
         until,
         reached.approval,
         setting.versioned,
@@ -656,10 +654,10 @@ def _facts(
         reached.deliveries,
         before=reached.before,
         representative=included.representative,
-        outside=placement.outside,
-        unplaced=placement.unplaced,
+        outside=included.placement.outside,
+        unplaced=included.placement.unplaced,
     )
-    return _Read(facts, store, included.by_unit, placement.placed)
+    return _Read(facts, store, included.by_unit, included.placement.placed)
 
 
 class _Included(NamedTuple):

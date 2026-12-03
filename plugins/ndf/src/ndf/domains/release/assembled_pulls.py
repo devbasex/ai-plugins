@@ -80,8 +80,8 @@ def pinned_bundle_tip(repo_git: git_mod.Git, ref: str, config: release_config.Co
     if got != config.base_sha:
         shown = config.base_sha[:12] or "読めない"
         raise AssembleError(f"設定の照会で読んだマージ先の先頭（{shown}）と、取得した {ref}（{got[:12]}）が違う。打ち直す")
-    blob = repo_git.attempt("rev-parse", "--verify", "--quiet", f"{got}:{production_merge.PROJECT_FILE}")
-    if (blob.stdout.strip() if blob.returncode == 0 else None) != config.base.oid:
+    blob = next((oid for _, kind, oid, _ in repo_git.tree_entries(got, production_merge.PROJECT_FILE) if kind == "blob"), None)
+    if blob != config.base.oid:
         raise AssembleError(f"設定の照会で読んだ設定が、マージ先の先頭 {got[:12]} の設定と違う（照会の間にマージ先が進んだ）。打ち直す")
     return got
 

@@ -214,7 +214,8 @@ def _queue_order(queue: Any, number: int) -> tuple[Optional[str], tuple[str, ...
         return None, ()
     config = queue.get("configuration")
     grouping = config.get("mergingStrategy") if isinstance(config, dict) else None
-    nodes = queue.get("entries", {}).get("nodes") if isinstance(queue.get("entries"), dict) else None
+    entries = queue.get("entries")
+    nodes = entries.get("nodes") if isinstance(entries, dict) else None
     rows = []
     for n in nodes if isinstance(nodes, list) else []:
         pr = n.get("pullRequest") if isinstance(n, dict) else None

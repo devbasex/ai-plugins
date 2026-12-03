@@ -106,7 +106,7 @@ def test_pr_5197_bundle_branch_name_is_refused_when_the_setting_does_not_bundle(
 
 
 class _PastTheGroupingCheck(Exception):
-    """`_gate` がグループの方式の確かめを過ぎて、本番ブランチの事実を読みに進んだ印。"""
+    """`_gate` がグループの方式の確かめを過ぎて、本番ブランチの事実を読みに進んだ目印。"""
 
 
 @pytest.mark.parametrize(("grouping", "refused"), [("HEADGREEN", True), (None, True), ("ALLGREEN", False)])
