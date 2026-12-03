@@ -75,7 +75,21 @@ CASES = [
             (Verdict.UNSET, True),
             (Verdict.UNKNOWN, True),
         ]
-        for fn in (pm.needs_approval, pm.reaches_production)
+        for fn in (pm.reaches_production,)
+    ],
+    # needs_approval: UNKNOWN は求めない（#5133 の決定 5）。outside が真なら AUTOMATIC・UNSET も求めない
+    *[
+        pytest.param(pm.needs_approval, (verdict, outside), want, id=f"needs_approval-{verdict.value}-outside-{outside}")
+        for verdict, outside, want in [
+            (Verdict.AUTOMATIC, False, True),
+            (Verdict.UNSET, False, True),
+            (Verdict.AUTOMATIC, True, False),
+            (Verdict.UNSET, True, False),
+            (Verdict.UNKNOWN, False, False),
+            (Verdict.UNKNOWN, True, False),
+            (Verdict.MANUAL, False, False),
+            (Verdict.NOT_PRODUCTION, False, False),
+        ]
     ],
 ]
 

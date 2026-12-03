@@ -29,6 +29,8 @@ DEFAULT_BRANCH = branch_strategy.RELEASE_BRANCH_DEFAULT
 VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+# 書式との形だけの照合（版の妥当性を見ない。工程の PR の見分けが使う）で `{version}` に当てる形
+_LOOSE_VERSION_FORM = r".+"
 _PLACEHOLDER = re.compile(r"\{(?:version|plugin)\}")
 
 
@@ -47,9 +49,9 @@ def _plugin_form(unit: Optional[str], again: bool) -> str:
     return "(?P=plugin)" if again else r"(?P<plugin>.+?)"
 
 
-def _pattern(fmt: str, unit: Optional[str]) -> re.Pattern[str]:
+def _pattern(fmt: str, unit: Optional[str], version_form: str = _VERSION_FORM) -> re.Pattern[str]:
     """書式の置き換えの語の外をエスケープし、語を形に置き換えた全体一致の式（名前付きの組 `version` を持つ。`unit` が None なら
-    どの単位の名前にも当たり、名前付きの組 `plugin` を持つ）。"""
+    どの単位の名前にも当たり、名前付きの組 `plugin` を持つ）。`{version}` に当てる形は `version_form` で受ける。"""
     parts: list[str] = []
     named = False
     unit_named = False
@@ -58,7 +60,7 @@ def _pattern(fmt: str, unit: Optional[str]) -> re.Pattern[str]:
         parts.append(re.escape(fmt[at : m.start()]))
         word = m.group(0)
         if word == VERSION:
-            parts.append("(?P=version)" if named else f"(?P<version>{_VERSION_FORM})")
+            parts.append("(?P=version)" if named else f"(?P<version>{version_form})")
             named = True
         else:
             parts.append(_plugin_form(unit, unit_named))
@@ -66,6 +68,11 @@ def _pattern(fmt: str, unit: Optional[str]) -> re.Pattern[str]:
         at = m.end()
     parts.append(re.escape(fmt[at:]))
     return re.compile("".join(parts))
+
+
+def fits_branch_form(fmt: str, name: str) -> bool:
+    """名前がリリースブランチの書式に形だけ合うか（`{version}` は空でない任意の文字列。`{plugin}` は空として照らす）。"""
+    return _pattern(fmt, "", _LOOSE_VERSION_FORM).fullmatch(name) is not None
 
 
 def _read(fmt: str, unit: str, name: str) -> Optional[str]:
