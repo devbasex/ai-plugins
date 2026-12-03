@@ -398,6 +398,21 @@ def test_the_reissue_presents_the_moved_head_and_opens_the_request_for_it(st, la
     assert _release_answers(st, tid) == []
 
 
+def test_after_a_stop_between_the_presentation_and_the_plan_the_next_issue_closes_the_returned_one(st, lane_sprint, flow):
+    """`_reissue` が提示を h2 へ書き換えた後・計画へ書く前に止まっても、次の発行が古い提示の returned を閉じて h2 のリクエストを開く。"""
+    pid, tid = lane_sprint()
+    first = _presented_at(st, tid, _now_at_release(st, tid, flow), "h1")
+    (old,) = _requests(st, pid)
+    _returned(st, pid, old.key)
+    # 止まった後の状態: 提示だけが h2 に変わり、計画には何も書かれていない
+    now = _presented_at(st, tid, first, "h2")
+    assert gate.take_reply(st, tid, {}, observe=lambda _q, **_k: _bound("h2")) is None
+    old, new = _requests(st, pid)
+    assert old.closed is not None and old.release["result"] == plan.RETURNED
+    assert new.body["id"] == gate.request_id(now) != old.body["id"] and new.closed is None and new.body["heads"] == {"8": "h2"}
+    assert _release_answers(st, tid) == []
+
+
 def test_the_organizer_relays_the_release_of_the_reissued_request_to_a_production_merge(st, lane_sprint, flow):
     pid, tid = lane_sprint()
     _first, (_old, new) = _reissued_at_h2(st, pid, tid, flow, production=True)
