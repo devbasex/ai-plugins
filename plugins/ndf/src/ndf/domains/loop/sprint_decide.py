@@ -5,7 +5,7 @@
 
 - リリース記録の番号 0 は「リリース記録なし」で、偽として読み捨てない（#2968）
 - まとめの PR で入ったリリース（文脈に `release_bundle` があり `release_pr` が無い）はリリース記録を持たないので、番号を
-  明示しなくても記録なしとする（#5119 の決定 5）
+  明示しなくても記録なしとする。リリース後テストは並びに残し、結果はまとめの PR（`bundle`）へ置く（#5119 の決定 5）
 - 導入の確認（`.ndf/pace.json` の `<進め方>.verify`）を要るのは、進め方が fast・auto で MVV の判定があり、
   本番かマージの経路があるときだけである。進め方 normal では読まない（#2967）
 """
@@ -45,7 +45,7 @@ class CloseFacts:
     mvv: bool = False
     record_pr: Optional[int] = None
     retrospective_due: bool = False
-    bundle: bool = False  # まとめの PR で入ったリリース（`run_view.unrecorded_release` が真の文脈）
+    bundle: Optional[int] = None  # まとめの PR の番号（`run_view.unrecorded_release` が真の文脈の `release_bundle`）
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,7 @@ class ClosePlan:
     record_pr: str
     verify: bool
     pace: str
+    bundle: Optional[int] = None  # リリース後テストの結果と閉じの根拠を置くまとめの PR（まとめで入ったときだけ）
 
 
 def record_pr_of(given: Optional[int], fallback: str) -> str:
@@ -72,7 +73,7 @@ def has_record(record_pr: str) -> bool:
     return record_pr != RECORD_NONE
 
 
-def record_fallback(routes: Sequence[str], bundle: bool = False) -> str:
+def record_fallback(routes: Sequence[str], bundle: Optional[int] = None) -> str:
     """明示の番号が無いときの番号。経路がすべて届けない経路か、まとめの PR で入ったリリース（`bundle`。記録を持たない。#5119）なら
     記録なし、ほかは本番の記録から引く。"""
     return RECORD_NONE if bundle or all(r == NONE for r in routes) else RECORD_FOUND
@@ -102,6 +103,7 @@ def close_plan(facts: CloseFacts, paces: Sequence[str]) -> ClosePlan:
         raise SprintError(f"経路のステップは {'・'.join(ROUTE_STAGES)} から 1 つ以上: {list(facts.routes)}")
     record = record_pr_of(facts.record_pr, record_fallback(facts.routes, facts.bundle))
     verify = verify_needed(facts.pace, facts.mvv, PROMOTE in facts.routes, MERGED_BY_CHECK in facts.routes)
-    steps = [SPEC, PR, *([VERIFY] if has_record(record) else []), DEEP_DUE,
+    tested = has_record(record) or facts.bundle is not None  # まとめで入ったときは記録が無くてもまとめの PR でテストする
+    steps = [SPEC, PR, *([VERIFY] if tested else []), DEEP_DUE,
              *([RETROSPECTIVE] if facts.retrospective_due else []), BACKLOG, MERGE, CLOSE_ISSUES]  # fmt: skip
-    return ClosePlan(tuple(steps), record, verify, closing_pace(facts.pace))
+    return ClosePlan(tuple(steps), record, verify, closing_pace(facts.pace), facts.bundle)

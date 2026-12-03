@@ -160,12 +160,31 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
     assert last_result(capsys.readouterr().out)["status"] == "ok"
 
 
-def test_5119_close_plan_with_bundle_has_no_record(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]
+@pytest.mark.parametrize(
+    ("context", "extra", "record", "bundle"),
+    [
+        ({"pr": 30, "release_bundle": "900"}, [], "0", 900),  # まとめの PR で入った: 記録なしで、まとめの PR を返す
+        ({"pr": 30, "release_bundle": "900"}, ["--record-pr", "12"], "12", 900),  # 明示の番号が先に効く
+        ({"pr": 30, "release_bundle": "900", "release_pr": "41"}, [], "{queue_record}", None),  # リリースの PR があれば記録を探す
+        ({"pr": 30}, [], "{queue_record}", None),  # まとめでない
+    ],
+)
+def test_5119_close_plan_reads_the_bundle_from_the_context(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, context: dict, extra: list[str], record: str, bundle: Any
 ) -> None:
-    """--bundle（まとめの PR で入ったリリース）は --record-pr を省いても記録なし（決定 5）。"""
-    loop_cli.main(["--cwd", str(tmp_path), "close-plan", "--pace", "auto", "--route", "promote", "--bundle"])
-    assert last_result(capsys.readouterr().out)["metrics"]["record_pr"] == "0"
+    """--machine の文脈から、まとめの PR で入ったリリースかを決める。リリース後テストは並びに残る（決定 5）。"""
+    seen: list[str] = []
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: seen.append(machine_id) or machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1", *extra)
+    assert seen == ["m1"] and got["metrics"]["record_pr"] == record and got["metrics"].get("bundle") == bundle
+    assert "release-verification" in got["items"][0]["steps"]
+
+
+def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:
+    """読めないステートマシンの ID は、まとめかを決めずに止まる（記録を探す並びで黙って進めない）。"""
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "missing")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
 
 
 def test_step_loop_tool_is_the_cli_name() -> None:

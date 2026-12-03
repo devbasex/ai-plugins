@@ -179,6 +179,11 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
 `<番号>` には要求仕様書のある課題を並べる。要求仕様書が無いと返った番号は外して打ち直す。
 課題を閉じる条件は[機械が読むリリース記録を書けない設定](../progress-tracking/SKILL.md#機械が読むリリース記録を書けない設定)にある。
 
+**まとめの PR で入ったスプリント（`ndf loop close-plan --machine <ステートマシンの ID>` の `metrics.bundle` がある。文脈に
+`release_bundle` があり `release_pr` が無い）も、設定によらず上の段落と同じ形で行う。** 「本番の PR」はまとめの PR（`metrics.bundle`
+の番号）に、対象のバージョンは文脈の `product_version`（入った時点の本番のバージョン）に読み替える。まとめの PR は対応の記録も持たないので、
+受け入れ条件は `--release` でなく `--ref <まとめの PR のマージコミット>`（`gh pr view <まとめの PR> --json mergeCommit`）で読む。
+
 検証結果を記録に残す。**置く場所は、そのバージョンのリリース記録を持つ Pull Request の 1 本で、
 そこへコメントで投稿する。** 会話や `issues/` の実装計画のファイルに残すと、別の実行の終わりの
 工程から読めない。
