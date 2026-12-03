@@ -37,7 +37,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import git_parse
 from ndf.core import production_merge
 from ndf.domains.hooks import strict_shell, tables
-from ndf.domains.hooks.strict_call import _BODY_PATH_FLAGS, MergeCall, _parse_merge, _url_host
+from ndf.domains.hooks.strict_call import _BODY_PATH_FLAGS, MergeCall, _parse_merge
 from ndf.domains.hooks.strict_guide import _guide, _guide_host, _shown_repo, _target_host
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.testing import weight
@@ -463,7 +463,7 @@ def _remote_host(url: Optional[str]) -> Optional[str]:
     """リモートの URL のリポジトリのホスト。GitHub の接続先（`ssh.github.com` を含む。`git_parse.repo_of_url` の定義）は github.com。"""
     if not url:
         return None
-    return _GITHUB_HOST if git_parse.repo_of_url(url) else host_of_url(url)
+    return _GITHUB_HOST if git_parse.repo_of_url(url) else git_parse.host_of_url(url)
 
 
 def _repo_root(here: Path) -> Optional[Path]:
@@ -590,15 +590,6 @@ def _remote_url(repo_root: Path) -> Optional[str]:
         if section == header and line.replace(" ", "").startswith("url="):
             return line.split("=", 1)[1].strip()
     return None
-
-
-def host_of_url(url: str) -> Optional[str]:
-    """git の URL（https・ssh・scp の形）のホスト（小文字）。読めなければ None。"""
-    tail = url.strip()
-    if "://" in tail:
-        return _url_host(tail)
-    found = re.match(r"(?:[^@/\s]+@)?([^:/\s]+):", tail)
-    return found.group(1).lower() if found else None
 
 
 def slug_of_url(url: str) -> Optional[str]:

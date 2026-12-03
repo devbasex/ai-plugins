@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ndf.adapters import git_parse
 from ndf.domains.hooks import strict
 
 from ._hooks import AUTO, MANUAL, bash, make_repo
@@ -433,7 +434,7 @@ def test_naming_the_same_slug_on_another_host_is_not_the_working_repository(tmp_
     ],
 )
 def test_host_of_url_reads_https_ssh_and_scp_forms(url, host):
-    assert strict.host_of_url(url) == host
+    assert git_parse.host_of_url(url) == host
 
 
 def test_an_unknown_flag_name_is_counted_not_shown(tmp_path):
