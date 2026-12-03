@@ -689,16 +689,47 @@ def test_impl_plan_does_not_push_until_the_lint_passes():
     assert state.status == OK
 
 
-@pytest.mark.parametrize(("failing", "back"), [("lint", "push"), ("lint-reviewed", "push-reviewed"), ("lint-fixed", "push-fixed")])
-def test_the_lint_fix_commit_passes_the_local_tests_before_its_push(failing: str, back: str):
-    """PR 5191 の指摘 r1-5: 手元のテストを使う設定では、静的解析の修正のコミットを手元のテストで確かめてから、静的解析を通って元の push へ進む。"""
-    plan = plan_of("implement")
-    suffix = failing.removeprefix("lint")
-    assert [_next_of(plan, f"lint-fix{suffix}"), _next_of(plan, f"lint-test{suffix}"), _next_of(plan, failing)] == [
-        f"lint-test{suffix}",
-        failing,
-        back,
+def test_a_lint_fix_after_the_review_that_breaks_the_tests_returns_to_the_reviewed_push():
+    """PR 5191 の指摘 r2-1: レビューの後の静的解析の修正がテストを壊したら、直して同じテストへ戻り、元の push（push-reviewed）へ進む。
+    pr と ci-before-review を通り直さない。"""
+    script = {"lint-reviewed": [stopped("check_failed")], "lint-test-reviewed": [stopped("test_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("lint-test-reviewed")
+    assert visited[i : i + 6] == [
+        "lint-test-reviewed",
+        "lint-test-repeat-reviewed",
+        "lint-test-fix-reviewed",
+        "lint-test-reviewed",
+        "lint-reviewed",
+        "push-reviewed",
     ]
+    assert visited.count("pr") == 1 and visited.count("ci-before-review") == 1 and state.status == OK
+
+
+def test_a_lint_fix_after_the_ci_fix_that_breaks_the_tests_returns_to_the_fixed_push():
+    """PR 5191 の指摘 r2-1: CI の修正の後の静的解析の修正がテストを壊したら、直して同じテストへ戻り、元の push（push-fixed）へ進む。"""
+    script = {"ci": [stopped("test_failed")], "lint-fixed": [stopped("check_failed")], "lint-test-fixed": [stopped("test_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("lint-test-fixed")
+    assert visited[i : i + 6] == [
+        "lint-test-fixed",
+        "lint-test-repeat-fixed",
+        "lint-test-fix-fixed",
+        "lint-test-fixed",
+        "lint-fixed",
+        "push-fixed",
+    ]
+    assert visited.count("pr") == 1 and visited.count("ci-before-review") == 1 and state.status == OK
+
+
+def test_a_round_stopped_at_counting_lint_failures_resumes_from_the_lint():
+    """PR 5191 の指摘 r2-4: 静的解析の落ちを数えるステップは、打ち直しを対応する静的解析のステップから始める（前の lint.json を数え直さない）。"""
+    by_id = {s["id"]: s for s in plan_of("implement")["steps"]}
+    assert {x: by_id[f"lint-repeat{x}"]["resume"] for x in ("", "-reviewed", "-fixed")} == {
+        "": "lint",
+        "-reviewed": "lint-reviewed",
+        "-fixed": "lint-fixed",
+    }
 
 
 def test_a_lint_fix_that_breaks_the_tests_goes_to_the_test_fix_before_the_push():

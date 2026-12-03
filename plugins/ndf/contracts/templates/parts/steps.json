@@ -20,7 +20,8 @@
     "lint-repeat": {
       "id": "lint-repeat",
       "run": ["ndf", "route", "repeat", "--result", "{state_dir}/lint.json", "--log", "{state_dir}/lint-causes.jsonl"],
-      "next": "lint-fix"
+      "next": "lint-fix",
+      "resume": "lint"
     },
     "lint-fix": {
       "id": "lint-fix",

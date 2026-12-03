@@ -73,7 +73,7 @@ from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
-from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, declares_lint
+from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, declares_lint, has_lint_steps, plan_workdir
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared, scoped
 
@@ -94,7 +94,7 @@ LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review", *L
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
 # CI を待つステップ（レビューの前と後。#4850 の決定 14）
 CI_WAIT_STEPS = ("ci-before-review", "ci")
-TARGET_KEYS = ("next", "on_fail")
+TARGET_KEYS = ("next", "on_fail", "resume")
 TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
@@ -866,23 +866,25 @@ def _pairs(sets: Optional[list[str]], adds: Optional[list[str]]) -> dict[str, Va
     return {**values, **lists}
 
 
-def _declared_ci_only(values: Mapping[str, Value]) -> bool:
-    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定がテストを CI に寄せる（`test.ci.only` が真）か。
+def _declared_settings(values: Mapping[str, Value]) -> Optional[tuple[Path, object]]:
+    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定の（パス, 値）。無い・読めなければ None。
 
-    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定があれば手元のテストのステップを外す（PR 3590 の指摘）。
+    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定がテストを CI に寄せれば手元のテストのステップを外す
+    （PR 3590 の指摘）。読んだ値は、静的解析の判定が同じファイルに行き着けば使い回す（PR 5191 の指摘 r2-7）。
     """
     repo = values.get("repo")
     location = Path(repo) if isinstance(repo, str) and repo else Path.cwd()
-    return scoped.ci_only(declared.test_section(location))
+    try:
+        return declared.read_ndf_settings(location)
+    except declared.NdfSettingsError:  # noqa: NDF401 ファイル: 読めない設定はセクションが無いとして扱う（declared.test_section と同じ）
+        return None
 
 
-def _step_location(values: Mapping[str, Value]) -> Path:
-    """プランのステップを打つ場所（`ndf.core.plan.assemble_decide.workdir_for` と同じ順: 作業場所 → `repo` → 打った場所）。"""
-    for name in ("worktree", "repo"):
-        held = values[name] if name in values else None
-        if isinstance(held, str) and held and Path(held).is_dir():
-            return Path(held)
-    return Path.cwd()
+def _ci_only_of(found: Optional[tuple[Path, object]]) -> bool:
+    """設定の値（`_declared_settings`）がテストを CI に寄せる（`test.ci.only` が真）か。"""
+    data = found[1] if found is not None else None
+    test = data.get("test") if isinstance(data, dict) else None
+    return scoped.ci_only(test if isinstance(test, dict) else {})
 
 
 def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
@@ -890,7 +892,9 @@ def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
     given, held = _split_worker_only(t, _pairs(a.sets, a.adds))
     values, _ = launched(t, derived(t, given, Path.cwd()))
     _check_worktree(t, given, values)
-    local, lint_on = not _declared_ci_only(values), declares_lint(_step_location(values))
+    found = _declared_settings(values)
+    local = not _ci_only_of(found)
+    lint_on = has_lint_steps(t.plan) and declares_lint(plan_workdir(values), known=found)
     _check_worker_only(t, given, held, local, lint_on)
     plan = render(t, values, local_tests=local, lint=lint_on)
     work = work_values(t, given, {**values, **held}, local, lint_on)

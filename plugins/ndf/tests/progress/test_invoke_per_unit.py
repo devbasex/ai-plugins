@@ -228,24 +228,9 @@ def test_an_impl_without_the_saved_pr_number_goes_back_to_the_pr_step(tmp_path, 
     # PR の番号を保存する前に始めた実装は、PR を作った後で止まっていても番号を持たない
     work = tmp_path / "w"
     _record(work, "impl-sprint/s1", None if how == "止まった結果" else step, stopped_at=step if how == "止まった結果" else None)
-    # 静的解析の落ちを数えるステップで止まった回は、対応する静的解析のステップから打ち直す（PR 5191 の指摘 r1-4）
-    start = lint_steps.recheck_step(step) if how == "止まった結果" else step
-    assert invoke.plan_start(work) == (start if start in PASSES_PR + NEVER_READS_PR else "pr")
+    assert invoke.plan_start(work) == (step if step in PASSES_PR + NEVER_READS_PR else "pr")
     (work / "pr-number").write_text("7\n", encoding="utf-8")
-    assert invoke.plan_start(work) == start
-
-
-def test_a_round_stopped_at_counting_lint_failures_retries_the_lint_step(tmp_path):
-    """PR 5191 の指摘 r1-4: 上限で止まった数えるステップは、前の lint.json を数え直さずに検査から打ち直す。"""
-    assert {s: lint_steps.recheck_step(s) for s in ("lint-repeat", "lint-repeat-reviewed", "lint-repeat-fixed", "test-repeat")} == {
-        "lint-repeat": "lint",
-        "lint-repeat-reviewed": "lint-reviewed",
-        "lint-repeat-fixed": "lint-fixed",
-        "test-repeat": "test-repeat",
-    }
-    (tmp_path / "pr-number").write_text("7\n", encoding="utf-8")
-    _record(tmp_path, "impl-sprint/s1", None, stopped_at="lint-repeat-reviewed")
-    assert invoke.plan_start(tmp_path) == "lint-reviewed"
+    assert invoke.plan_start(work) == step
 
 
 def test_an_impl_that_started_from_the_beginning_stays_there_without_the_pr_number(tmp_path):
@@ -284,7 +269,9 @@ def test_a_unit_without_waiting_checks_drops_the_fixed_lint_steps_but_keeps_the_
     """#5007 の条件 1・7: 待つチェックが無い単位は、CI の修正の後の静的解析（lint-fixed とその組）を外し、lint と lint-reviewed は残す。"""
     t = route.unit_template(route.templates()["impl"], "o/r", ["done-check", *units_invoke.CI_STEPS])
     ids = {s["id"] for s in route.expanded(t)["steps"]}
-    assert not {"lint-fixed", "lint-repeat-fixed", "lint-fix-fixed", "lint-test-fixed"} & ids
+    assert (
+        not {"lint-fixed", "lint-repeat-fixed", "lint-fix-fixed", "lint-test-fixed", "lint-test-repeat-fixed", "lint-test-fix-fixed"} & ids
+    )
     assert {"lint", "lint-repeat", "lint-fix", "lint-reviewed", "lint-repeat-reviewed", "lint-fix-reviewed"} <= ids
 
 

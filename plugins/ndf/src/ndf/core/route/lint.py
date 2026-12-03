@@ -45,7 +45,7 @@ from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
-from ndf.core.route import lint_pending, local_tests
+from ndf.core.route import lint_pending, lint_steps, local_tests
 from ndf.core.route.lint_pending import Pending
 from ndf.core.route.lint_pending import load_mapping as _load_mapping
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
@@ -926,7 +926,7 @@ def cmd_lint(
     lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録と書きかけの HMAC のキー（同じ保存先）
     try:
         out.unlink(missing_ok=True)
-        read = declared.read_ndf_settings(cwd)
+        read = lint_steps.read_lint_settings(cwd)  # 組む側（`lint_steps.declares_lint`）と同じ範囲で探す（PR 5191 の指摘 r2-3）
     except declared.NdfSettingsError as exc:
         return _emit_stopped(a, result.stopped(TOOL, "invalid", f"設定 {exc.path} を読めない: {exc.cause}"))
     except OSError as exc:

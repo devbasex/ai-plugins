@@ -394,3 +394,47 @@ def test_declares_lint_reads_the_settings_the_lint_command_finds(tmp_path):
     # 読めない設定は ndf route lint が止まるので、検査を飛ばさずにステップを残す
     settings.write_text("{", encoding="utf-8")
     assert route.declares_lint(inner) is True
+
+
+def _settings(where: Path, *suites: dict) -> Path:
+    path = where / ".ndf" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"test": {"suites": list(suites)}}), encoding="utf-8")
+    return path
+
+
+LINT_SUITE = {"name": "l", "kind": "lint", "command": "x"}
+TEST_SUITE = {"name": "t", "command": "x"}
+
+
+def test_declares_lint_does_not_read_the_settings_outside_the_repository(tmp_path):
+    """PR 5191 の指摘 r2-3: 外側のプロジェクトの設定を、配下に置いた独立したリポジトリへ持ち込まない。linked worktree はメインの設定を読む。"""
+    _settings(tmp_path, LINT_SUITE)
+    inner = tmp_path / "inner"
+    (inner / ".git").mkdir(parents=True)
+    (inner / "sub").mkdir()
+    assert route.declares_lint(inner / "sub") is False
+    main = tmp_path / "main"
+    (main / ".git" / "worktrees" / "w").mkdir(parents=True)
+    (main / ".git" / "worktrees" / "w" / "commondir").write_text("../..\n", encoding="utf-8")
+    _settings(main, TEST_SUITE)
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'w'}\n", encoding="utf-8")
+    assert route.declares_lint(linked) is False
+    _settings(linked, LINT_SUITE)
+    assert route.declares_lint(linked) is True
+
+
+def test_declares_lint_uses_the_settings_the_caller_already_read(tmp_path):
+    """PR 5191 の指摘 r2-7: 根の設定（root）か同じパスの設定（known）を読んでいれば、ファイルを読み直さない。"""
+    (tmp_path / ".git").mkdir()
+    path = _settings(tmp_path, LINT_SUITE)
+    assert route.declares_lint(tmp_path) is True
+    assert route.declares_lint(tmp_path, root={"test": {}}) is False
+    assert route.declares_lint(tmp_path, known=(path, {"test": {}})) is False
+
+
+def test_only_the_impl_template_has_lint_steps():
+    """PR 5191 の指摘 r2-7: 静的解析のステップを持たないテンプレートは、静的解析の設定を調べずに組む。"""
+    assert [n for n, t in route.templates().items() if route.has_lint_steps(t.plan)] == ["impl"]

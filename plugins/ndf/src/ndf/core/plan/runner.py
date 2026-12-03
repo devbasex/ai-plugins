@@ -823,6 +823,12 @@ def _finished_result(inv: Invocation, rec: _FinalRecords) -> dict[str, Any]:
     return result.result(TOOL, OK, f"{inv.plan.name} が終わった", rec.items, rec.metrics, **rec.shared)
 
 
+def _resume_of(plan: model.Plan, last: str) -> str:
+    """止まったステップ `last` の打ち直しを始めるステップ（`resume` があればそれ、無ければ `last`。PR 5191 の指摘 r2-4）。"""
+    step = plan.step(last)
+    return step.resume if step is not None and step.resume is not None else last
+
+
 def _result_of(inv: Invocation, final: Optional[dict[str, Any]], status: Optional[str], rec: _FinalRecords) -> dict[str, Any]:
     """終わった回の結果を組む（状態の保存先を読まない）。耐久ワークフローが例外で終わったときは unknown で止まる。"""
     items, metrics, shared = rec.items, rec.metrics, rec.shared
@@ -833,7 +839,7 @@ def _result_of(inv: Invocation, final: Optional[dict[str, Any]], status: Optiona
         return _finished_result(inv, rec)
     if final["status"] == STOPPED:
         items = [{**items[0], "step": final["last"]}, *items[1:]]
-        again = result.command(TOOL, "next", *_with_start(inv.again, final["last"])) if final["last"] else None
+        again = result.command(TOOL, "next", *_with_start(inv.again, _resume_of(inv.plan, final["last"]))) if final["last"] else None
         gaps = _stop_gaps(inv, final, rec)
         detail = final["detail"]
         if final["last"] in rec.step_gaps:

@@ -569,8 +569,9 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     location = work_location(run, cwd)
     project = _project(location)
     local_tests = not ci_only(project)
-    # 静的解析のステップは、`ndf route lint` を打つ作業場所から同じ読み方で設定を探して決める（単発のプランと同じ。PR 5191 の指摘 r1-2）
-    lint = route.declares_lint(location)
+    # 静的解析のステップは、`ndf route lint` を打つ作業場所から同じ読み方で設定を探して決める（単発のプランと同じ。PR 5191 の指摘 r1-2）。
+    # 静的解析のステップを持たないテンプレートは設定を調べず、根の設定は読んだ `project` を使う（PR 5191 の指摘 r2-7）
+    lint = lint_steps.has_lint_steps(t.plan) and lint_steps.declares_lint(location, root=project)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
     kinds = route.kinds_of(t, local_tests, lint=lint)
@@ -635,14 +636,13 @@ def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
     """プランを打ち直す開始点。前の回が止まっていれば、その結果の打ち直し（`next`）の `--from`（止まったステップ）。
 
     止まっていなければ前の回の開始点（承認の回答を渡すときも同じ回に届く）。前の回が無ければ None（初めから）。
-    静的解析の落ちを数えるステップで止まった回は、対応する静的解析のステップから打ち直す（`lint_steps.recheck_step`。PR 5191 の指摘 r1-4）。
     実装のプランは、PR の番号の記録の無い保存先を、番号を読むステップから流さない（`_before_pr_number`）。
     """
     record, done = plan_runs.previous(work_dir, pair)
     if record is None:
         return None
     again = plan_runs.from_of(done["next"]) if done is not None and done["status"] == result.STOPPED and "next" in done else None
-    start = lint_steps.recheck_step(again) if again is not None else record.get("start")
+    start = again if again is not None else record.get("start")
     return _before_pr_number(work_dir, record, start) if isinstance(start, str) else None
 
 

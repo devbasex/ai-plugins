@@ -5,6 +5,8 @@
 ステップは打つコマンド（`run`）と、止まったときのルート（`on_cause`・`on_fail`）・承認の回答のルート（`on_answer`）を持つ。
 外部への操作のステップは、済んだかを相手の状態から確かめるコマンド（`probe`）を持てる（B9）。
 検査のステップは、確かめる修正の作業の名前（`verifies`）を持てる（修正の効果指標に使う。#2944）。
+止まったときに打ち直しを別のステップから始めるステップは、その id（`resume`）を持てる。停止結果の `next` の `--from` になる
+（前の回の結果を数え直すステップを、検査から打ち直させる。PR 5191 の指摘 r2-4）。
 ルートの値はプランのステップの id か `end`・`stop`・`retry` のどれかで、`on_cause` の種類は停止理由の表にある（IS3）。
 `on_answer` の回答は回答の語彙（`contracts/facts/answers.json`。結果 JSON の `routes` のキーになる）にある。
 """
@@ -60,6 +62,7 @@ class Step:
     location: str = IN_WORKTREE
     probe: Optional[tuple[str, ...]] = None
     verifies: tuple[str, ...] = ()
+    resume: Optional[str] = None
 
     @property
     def work(self) -> Optional[str]:
@@ -159,6 +162,7 @@ def _step(raw: Mapping[str, Any]) -> Step:
         location=_opt(raw, "in", IN_WORKTREE),
         probe=probe,
         verifies=() if verifies is None else verifies,
+        resume=raw.get("resume"),
     )
 
 
@@ -167,6 +171,7 @@ def _target_errors(step: Step, ids: set[str]) -> list[str]:
     named = [("next", step.next), ("on_fail", step.on_fail)]
     rows = [
         *((label, target, ANSWER_TARGETS, "知らないステップ") for label, target in named if target is not None),
+        *((("resume", step.resume, (), "知らないステップ"),) if step.resume is not None else ()),
         *((f"on_cause.{kind}", target, PLAN_TARGETS, "知らないルート") for kind, target in step.on_cause.items()),
         *((f"on_answer.{answer}", target, ANSWER_TARGETS, "知らないルート") for answer, target in step.on_answer.items()),
     ]

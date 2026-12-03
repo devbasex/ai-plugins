@@ -67,12 +67,16 @@
       {"use": "lint-repeat"},
       {"use": "lint-fix", "next": "lint-test"},
       {"use": "test", "id": "lint-test", "next": "lint", "on_cause": {"test_failed": "test-repeat"}},
-      {"use": "lint-repeat", "id": "lint-repeat-reviewed", "next": "lint-fix-reviewed"},
+      {"use": "lint-repeat", "id": "lint-repeat-reviewed", "next": "lint-fix-reviewed", "resume": "lint-reviewed"},
       {"use": "lint-fix", "id": "lint-fix-reviewed", "next": "lint-test-reviewed"},
-      {"use": "test", "id": "lint-test-reviewed", "next": "lint-reviewed", "on_cause": {"test_failed": "test-repeat"}},
-      {"use": "lint-repeat", "id": "lint-repeat-fixed", "next": "lint-fix-fixed"},
+      {"use": "test", "id": "lint-test-reviewed", "next": "lint-reviewed", "on_cause": {"test_failed": "lint-test-repeat-reviewed"}},
+      {"use": "test-repeat", "id": "lint-test-repeat-reviewed", "next": "lint-test-fix-reviewed"},
+      {"id": "lint-test-fix-reviewed", "run": ["{{worker}}", "fix"], "next": "lint-test-reviewed"},
+      {"use": "lint-repeat", "id": "lint-repeat-fixed", "next": "lint-fix-fixed", "resume": "lint-fixed"},
       {"use": "lint-fix", "id": "lint-fix-fixed", "next": "lint-test-fixed"},
-      {"use": "test", "id": "lint-test-fixed", "next": "lint-fixed", "on_cause": {"test_failed": "test-repeat"}},
+      {"use": "test", "id": "lint-test-fixed", "next": "lint-fixed", "on_cause": {"test_failed": "lint-test-repeat-fixed"}},
+      {"use": "test-repeat", "id": "lint-test-repeat-fixed", "next": "lint-test-fix-fixed"},
+      {"id": "lint-test-fix-fixed", "run": ["{{worker}}", "fix"], "next": "lint-test-fixed"},
       {"id": "mark-unresolved", "run": ["touch", "{state_dir}/unresolved"], "next": "lint-reviewed"}
     ]
   }

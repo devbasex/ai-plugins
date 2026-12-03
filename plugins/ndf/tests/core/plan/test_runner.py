@@ -268,6 +268,16 @@ def test_final_result_stopped_points_next_at_the_last_step(two_steps):
     assert out["next"] == {"argv": ["ndf", "plan", "next", str(two_steps.plan_path), "--from", "a"]}
 
 
+def test_final_result_stopped_points_next_at_the_resume_step_of_the_stopped_step(two_steps):
+    # PR 5191 の指摘 r2-4: 止まったステップが resume を持てば、打ち直し（next）はそのステップから始める。止まった所は items に残す
+    steps = tuple(dataclasses.replace(s, resume="a") if s.id == "b" else s for s in two_steps.plan.steps)
+    inv = dataclasses.replace(two_steps, plan=dataclasses.replace(two_steps.plan, steps=steps))
+    final = {"status": "stopped", "count": 2, "last": "b", "kind": "fix_limit", "detail": "上限"}
+    out = runner.final_result(inv, final, "SUCCESS")
+    assert out["items"][0]["step"] == "b"
+    assert out["next"] == {"argv": ["ndf", "plan", "next", str(two_steps.plan_path), "--from", "a"]}
+
+
 def test_final_result_incomplete_carries_the_gaps_the_step_left(two_steps):
     # PR 4307 の r8-2: worker が必須の出力を書き忘れて止まった回は、欠けたキーを停止結果の gaps に持つ
     gap = {"kind": "output", "name": "branch", "reason": "作業の結果ファイルの outputs に無い"}
