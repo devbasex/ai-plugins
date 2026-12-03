@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from dataclasses import replace
 
 import pytest
 
 from ndf.progress import gate, lane, model, plan, run, store
 from ndf.progress.gate import answering, release
+from ndf.progress.plan import external
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -286,6 +288,126 @@ def test_current_a_rejection_closes_the_open_plan_request_once(st, lane_sprint, 
     assert key == req.key and req.closed is not None
     with store.transaction(st) as conn:
         assert answering._reject_release(conn, q, _rejection(q)) is None  # 閉じたリクエストは閉じ直さない
+
+
+# --- #5119 の Task 4: リクエストに提示の HEAD を保存し、耐久ワークフローの returned で出し直す ----------------------------
+
+
+def _returned(st, pid, key, reason="#8 の HEAD が h1 から h2 へ動いた"):
+    """耐久ワークフローが書く出し直しの回答（`release_recorded` の `returned`。リクエストは閉じない）。"""
+    payload = {"result": plan.RETURNED, "reason": reason}
+    with store.transaction(st) as conn:
+        plan._append(conn, pid, [model.EventDraft("release_recorded", model.WORKFLOW_ACTOR, key, payload=payload)])
+
+
+def _release_answers(st, tid):
+    return [a for a in gate.answers(run.read(st, tid)) if a["gate"] == "release"]
+
+
+def test_the_plan_request_holds_the_head_of_the_presented_target(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = replace(_now_at_release(st, tid, flow), target=gate.Target(head="h1"))
+    gate.request_release(st, run.read(st, tid), q, {})
+    (req,) = _requests(st, pid)
+    assert req.body["heads"] == {"8": "h1"}
+
+
+def test_the_file_request_does_not_carry_the_heads(st, new_table, flow, tmp_path):
+    tid = new_table()
+    q = replace(_now_at_release(st, tid, flow), target=gate.Target(head="h1"))
+    sent = gate.request_release(st, run.read(st, tid), q, {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), **ORG_ENV})
+    assert "heads" not in json.loads(open(sent["path"], encoding="utf-8").read())
+
+
+def test_a_returned_reply_reissues_the_request_without_answering_the_gate(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    out = gate.take_reply(st, tid, {})
+    assert out is not None and out["status"] == "ok"
+    first, second = _requests(st, pid)
+    assert first.key == sent["request"] and first.closed is not None and first.release["result"] == plan.RETURNED
+    assert second.closed is None and second.release is None and second.body["id"] == gate.request_id(q)
+    assert _release_answers(st, tid) == [] and run.decide(run.read(st, tid)).action == run.Action.GATE
+    # 閉じた returned は読み直さない
+    assert gate.take_reply(st, tid, {}) is None and len(_requests(st, pid)) == 2
+
+
+def test_after_the_reissue_the_release_of_the_new_request_answers_the_gate(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    # 出し直した後の発行は、今の試行のリクエストを返し、もう 1 本開かない
+    again = gate.request_release(st, run.read(st, tid), q, {})
+    _first, second = _requests(st, pid)
+    assert again["request"] == second.key and len(_requests(st, pid)) == 2
+    with store.transaction(st) as conn:
+        plan.record_release(conn, pid, [second.key], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
+    out = gate.take_reply(st, tid, {})
+    assert out is not None
+    (got,) = _release_answers(st, tid)
+    assert got["answer"] == "approved"
+    assert run.read(st, tid).context()["product_version"] == "11.0.0"
+
+
+def test_two_returned_replies_in_a_row_reissue_twice(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    _returned(st, pid, _requests(st, pid)[-1].key)
+    assert gate.take_reply(st, tid, {}) is not None
+    reqs = _requests(st, pid)
+    assert len(reqs) == 3 and [r.closed is None for r in reqs] == [False, False, True]
+    assert _release_answers(st, tid) == []
+
+
+def test_the_reissued_request_holds_the_presented_head(st, lane_sprint, flow, monkeypatch):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    monkeypatch.setattr(release, "read_presented", lambda _root, _q: gate.Target(head="h2"))
+    sent = gate.request_release(st, run.read(st, tid), replace(q, target=gate.Target(head="h2")), {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    assert _requests(st, pid)[-1].body["heads"] == {"8": "h2"}
+
+
+def test_under_an_external_organizer_a_returned_file_is_not_read(st, new_table, flow, tmp_path):
+    tid = new_table()
+    q = _now_at_release(st, tid, flow)
+    env = {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), **ORG_ENV}
+    gate.request_release(st, run.read(st, tid), q, env)
+    (tmp_path / "org" / "answers").mkdir()
+    (tmp_path / "org" / "answers" / f"{gate.request_id(q)}.json").write_text(json.dumps({"result": "returned", "reason": "動いた"}))
+    # 外のオーガナイザーの回答の語は released と rejected だけで、returned は形の違う回答として断る（出し直さない）
+    with pytest.raises(external.ExchangeError, match="result"):
+        gate.take_reply(st, tid, env)
+    assert _release_answers(st, tid) == [] and len(os.listdir(tmp_path / "org" / "requests")) == 1
+
+
+def test_the_live_request_skips_a_closed_returned_request_but_not_a_closed_release(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    with store.transaction(st) as conn:
+        assert release._live_request(conn, q)[2].key == sent["request"]  # 同じ ID のリクエストが 1 つだけ
+        plan.record_release(conn, pid, [sent["request"]], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
+        assert release._live_request(conn, q)[2].key == sent["request"]  # 閉じた released は飛ばさない
+
+
+def test_the_live_request_returns_the_request_after_a_closed_returned_one(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    newest = _requests(st, pid)[-1].key
+    with store.transaction(st) as conn:
+        assert release._live_request(conn, q)[2].key == newest != sent["request"]
 
 
 # --- #4513: バージョン番号を持たないリポジトリで、オーガナイザーの承認と一緒に届け先を記録し、デプロイの工程が worker を起動せずに終える ---

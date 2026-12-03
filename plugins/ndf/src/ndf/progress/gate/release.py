@@ -41,8 +41,10 @@ from ndf.progress.run_view import RELEASE_PR
 
 
 def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[str, Any]:
+    """リクエストの中身。PR と提示した対象の HEAD がそろえば `heads`（PR の番号 → HEAD）を足す（#5119 の I2。
+    耐久ワークフローが組み立ての前に PR の今の HEAD と照らす）。HEAD が無ければ書かない（`heads` の無いリクエストとして扱われる）。"""
     issues = sprint_issues(v)
-    return {
+    fields: dict[str, Any] = {
         "id": request_id(q),
         "lane": lane_name,
         "prs": [q.pr] if q.pr is not None else [],
@@ -50,6 +52,9 @@ def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[
         "sprint_state": v.machine_id,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
+    if q.pr is not None and q.target.head:
+        fields["heads"] = {str(q.pr): q.target.head}
+    return fields
 
 
 def _seen_path(root: Path, q: Question) -> Path:
@@ -94,7 +99,7 @@ def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str
     if root is not None:
         return _file_request(st, v, q, env, root)
     with store.transaction(st) as conn:
-        found = release_request_of(conn, q)
+        found = _live_request(conn, q)
     if found is None:
         requests.record_issued(st, v, q, requests.Sent("none", _request_fields(v, q, None)))
         return None
@@ -110,7 +115,9 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
     version = env["NDF_VERSION"] if env.get("NDF_VERSION") else lane.ndf_version()
     if version is None:
         raise model.Refused("NDF のバージョンが読めず、リリースのリクエストの ndf_version を書けない")
-    body = external.request_body(_request_fields(v, q, env.get("NDF_ORGANIZER_LANE")), version)
+    # 外のオーガナイザーの交換の表に `heads` は無く、ファイルでは returned も受けないので載せない
+    fields = {k: val for k, val in _request_fields(v, q, env.get("NDF_ORGANIZER_LANE")).items() if k != "heads"}
+    body = external.request_body(fields, version)
     sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
     requests.record_issued(st, v, q, sent)
     path, created = external.write_request(root, body)
@@ -146,21 +153,76 @@ def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:
             plan.close_request(conn, plan_id, r.key, "待ちの間に承認の対象が変わり、資料を出し直した", run.ACTOR)
 
 
+def _closed_as_returned(r: lane.Request) -> bool:
+    """耐久ワークフローの出し直しの回答（`returned`）を受け、レーンが閉じたリクエスト（終わった試行）。"""
+    return r.closed is not None and r.release is not None and r.release.get("result") == plan.RETURNED
+
+
+def _live_request(conn: Any, q: Question) -> Optional[tuple[str, str, Optional[lane.Request]]]:
+    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問の今の試行のリリースのリクエスト（無ければ None）。レーンの外なら None。
+
+    同じ ID のリクエストのうち記録の順で最後のものを選び、閉じた `returned` は飛ばす（#5119）。`asking.release_request_of` は
+    同じ ID の最初のリクエストを返すので、同じ ID で出し直した後の新しいリクエストを見ない。発行と回答の読みはどちらもここで探す。
+    """
+    found = release_request_of(conn, q)
+    if found is None:
+        return None
+    plan_id, name, _ = found
+    view, _ = lane.read_plan(conn, plan_id)
+    ident = request_id(q)
+    tries = [r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident]
+    live = [r for r in tries if not _closed_as_returned(r)]
+    return plan_id, name, (live[-1] if live else None)
+
+
 def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
     """リクエストへの回答（外のオーガナイザーのファイルか、計画のステートマシンのまとめたリリースの回答）。無ければ None。
 
     計画の結果の記録（`release_recorded`）は、リクエストが開いたままでも回答として返す。耐久ワークフローはレーンが受け取った
-    記録の後に閉じるためである（#4304 の I1）。
+    記録の後に閉じるためである（#4304 の I1）。結果が `returned`（出し直し）の記録も返す。
     """
     root = external.organizer_dir(env)
     if root is not None:
         return external.read_answer(root, request_id(q))
     with store.transaction(st) as conn:
-        found = release_request_of(conn, q)
+        found = _live_request(conn, q)
     if found is None:
         return None
     held = found[2]
     return dict(held.release) if held is not None and held.release is not None else None
+
+
+def _reissue(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
+    """`returned` を受けたリクエストを閉じ、今の提示（`q.target`）の HEAD で同じ ID の新しいリクエストを開く（#5119 の I2）。
+
+    計画のステートマシンのレーンだけで行う（外のオーガナイザーのファイルは `returned` を書かない）。閉じる記録と開く記録は
+    同じトランザクションで書くので、落ちればどちらも書かれず、次の観測で同じ `returned` を読んで打ち直す。出し直す対象が
+    無ければ None。
+    """
+    if external.organizer_dir(env) is not None:
+        return None
+    v = run.read(st, q.machine_id)
+    with store.transaction(st) as conn:
+        found = _live_request(conn, q)
+        if found is None:
+            return None
+        plan_id, name, held = found
+        if held is None or held.closed is not None or held.release is None or held.release.get("result") != plan.RETURNED:
+            return None
+        body = {**_request_fields(v, q, name), "kind": RELEASE_KIND}
+        why = str(held.release.get("reason") or "耐久ワークフローが出し直しを求めた")
+        plan.close_request(conn, plan_id, held.key, f"出し直す（{why}）", run.ACTOR)
+        key = plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト（出し直し）", run.ACTOR)
+    requests.record_issued(st, v, q, requests.Sent("plan", body))
+    return {
+        "status": "ok",
+        "summary": f"リリースのリクエスト {held.key} は出し直しを求められた（{why}）。今の提示で {key} を出し直した",
+        "kind": "plan",
+        "id": request_id(q),
+        "plan": plan_id,
+        "request": key,
+        "returned": held.key,
+    }
 
 
 # まとめたリリースの回答のキー → スプリントの文脈のキー（デプロイの出力）
@@ -207,12 +269,15 @@ def take_reply(
 
     見た対象はリクエストを出したときの対象で、その後に PR の head が変わっていれば回答は断られる（今の対象との検証は `answer`）。
     読むのは今の提示へのリクエストの回答だけで、資料を出し直す前のリクエストへの回答は読まない。
+    回答が耐久ワークフローの `returned` なら、承認ゲートへ回答を書かずに今の提示でリクエストを出し直す（`_reissue`。#5119）。
     """
     q = waiting(run.read(st, machine_id))
     if q is None or q.gate != RELEASE_GATE:
         return None
     q = _as_presented(st.root, q)
     reply = _organizer_reply(st, q, env)
+    if reply is not None and reply.get("result") == plan.RETURNED:
+        return _reissue(st, q, env)
     if reply is None or reply.get("result") not in ORGANIZER_ANSWERS:
         return None
     value = ORGANIZER_ANSWERS[str(reply["result"])]
