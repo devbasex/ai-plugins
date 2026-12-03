@@ -72,6 +72,8 @@ _GH_HOST = identity.env_name("gh-host")
 _PR_NUMBER = re.compile(r"(?:https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/)?([0-9]+)")
 # `ndf ci merge` が扱うホスト
 _GITHUB_HOST = git_parse.GITHUB_HOST
+# マージの方式（`--merge`・`--squash`・`--rebase`）と、PR の画面のマージボタンでの名前
+_SCREEN_METHODS = {"--merge": "Create a merge commit", "--squash": "Squash and merge", "--rebase": "Rebase and merge"}
 # `gh pr merge` の値を取る引数（`gh help pr merge` の FLAGS。`--flag=値` の形も値つきとして読む）
 _VALUE_FLAGS = frozenset(
     {"-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo"}
@@ -624,9 +626,12 @@ def _target_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[
 
 
 def _guide_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
-    """案内で照らすマージ先のホスト。URL・`-R`・`GH_REPO` のホスト・`GH_HOST`・リモートのホストのうち、最初の github.com でない
-    もの（#5133 の設計の決定 2 の表の、github.com だと確かめられない条件）。どれも github.com でなければ、マージ先を明示した呼び出しは
-    github.com、明示しない呼び出しは None。"""
+    """コマンドを示さない理由に使うホスト。URL・`-R`・`GH_REPO` のホスト・`GH_HOST`・リモートのホストのうち、最初の github.com でない
+    もの（#5133 の設計の決定 2 の表の、github.com だと確かめられない条件）。github.com 以外のホストが一つも見つからない場合は、
+    マージ先を明示していれば github.com、明示していなければ None を返す。
+
+    この値は抑止の根拠にだけ使い、画面や代わりの手順の操作先には使わない（`GH_HOST` は PR の URL のホストより弱い。操作先は
+    `call.host`、つまり URL・`-R`・`GH_REPO` に書いたホストだけ）。"""
     known = [host for host in (call.host, gh_host, remote_host) if host]
     return next((host for host in known if host != _GITHUB_HOST), _GITHUB_HOST if call.repo else None)
 
@@ -661,7 +666,8 @@ def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
     """止めた呼び出しの打ち直しの案内。表の上から順に照らし、最初に当たった行の文を返す（#5133 の詳細設計「hook の案内」）。
 
     コマンドを示すのは、元の呼び出しと同じ PR を同じ条件でマージできると確かめられるときだけ。`host` は `_guide_host` の値
-    （github.com でないホストがあればそのホスト）。案内には利用者が書いた値を写さず、形を確かめたホスト名・所有者名・リポジトリ名・
+    （github.com でないホストがあればそのホスト）で、コマンドを示さない理由にだけ使う。画面や代わりの手順で示す操作先は、
+    URL・`-R`・`GH_REPO` に書いたホスト（`call.host`）だけにする。案内には利用者が書いた値を写さず、形を確かめたホスト名・所有者名・リポジトリ名・
     番号と指定の名前だけを出す。
     """
     return _host_refusal(call, host) or _call_refusal(call, repo) or _command_guide(call)
@@ -695,7 +701,7 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
             "終わり、何もしない。どの操作をするかを決めてから打ち直す。"
         )
     if exclusive == ["--disable-auto"]:
-        where = f"{_shown_host(host)} の" if host else "マージ先のホストの"
+        where = f"マージ先 {_shown_host(call.host)} の" if call.host else "マージ先のホストの"
         return (
             " 元の呼び出しは自動マージの解除（--disable-auto）で、マージではない。`ndf ci merge` では解除できない。"
             f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
@@ -703,13 +709,16 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
     if host is not None and host != _GITHUB_HOST:
         return (
             " `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホスト（PR の URL・-R・GH_REPO・GH_HOST・"
-            f"作業ディレクトリのリモート）に {_shown_host(host)} がある。" + _other_host_way(call, host)
+            f"作業ディレクトリのリモート）に {_shown_host(host)} がある。" + _other_host_way(call)
         )
     return None
 
 
-def _other_host_way(call: MergeCall, host: str) -> str:
-    """別のホストの PR をマージする手順の案内。対象と元の操作が確定したときだけ、代わりの手順を示す。
+def _other_host_way(call: MergeCall) -> str:
+    """別のホストの PR をマージする手順の案内。対象・操作先のホスト・元の操作が確定したときだけ、代わりの手順を示す。
+
+    操作先のホストは URL・`-R`・`GH_REPO` に書いたホスト（`call.host`）だけにする。`GH_HOST` やリモートのホストは、抑止の根拠には
+    なっても、GitHub CLI が PR の URL のホストを優先するので、操作先とは限らない。画面のマージは元の方式を選べるときだけ勧める。
 
     別のホストでは、完全な SHA かを先に照らし、その後に引き継げない指定、対象とマージ先を照らす。`--match-head-commit` が
     あれば、head の一致の条件を保てる手順だけを示す。GitHub CLI はマージ先が merge queue を必須にしていればキューに入れるが、
@@ -728,20 +737,41 @@ def _other_host_way(call: MergeCall, host: str) -> str:
     if call.target is None:
         return "対象を省いた呼び出しは、作業中のブランチの設定が追跡する Pull Request を対象にする。Pull Request の URL を補って打ち直す。"
     target_fixed = _LITERAL_TARGET.fullmatch(call.target) or _LITERAL_URL.fullmatch(call.target)
-    if not (target_fixed and call.repo and _LITERAL_REPO.fullmatch(call.repo) and _LITERAL_HOST.fullmatch(host)):
+    if not (target_fixed and call.repo and _LITERAL_REPO.fullmatch(call.repo)):
         return (
             "対象かマージ先に、変数・ブレース・ワイルドカードなどシェルが展開しうる記号か、案内で扱えない文字・形がある。"
             "Pull Request の URL を、それらを使わずに書いて打ち直す。"
         )
+    host = call.host
+    if host is None or not _LITERAL_HOST.fullmatch(host):
+        return (
+            "マージ先のホストを PR の URL・-R・GH_REPO で確かめられず、どのホストの Pull Request を操作するかを示せない。"
+            "ホストを含む Pull Request の URL を書いて打ち直す。"
+        )
     if call.match_head is None:
-        return "そのホストの画面か、承認を得た手順でマージする。"
+        return _screen_merge_way(call, host)
     method = f"merge_method に {call.method}" if call.method else "merge_method に選んだ方式（元の呼び出しは方式を選んでいない）"
     return (
         f"元の呼び出しは、PR の head が {call.match_head} と一致するときだけマージする。画面のマージボタンはこの条件を確かめないので使わない。"
         "マージ先のブランチが merge queue を必須にしていると、GitHub CLI は直接マージせずにキューへ入れ、方式もキューの設定に従う。"
         "hook はその設定を確かめられないので、REST API の直接のマージを元の呼び出しと同じ操作としては示さない。"
-        "マージ先のブランチの設定で merge queue が必須でないと確かめたときだけ、承認を得たうえで、REST API の Pull Request のマージに、"
+        f"マージ先のブランチの設定で merge queue が必須でないと確かめたときだけ、承認を得たうえで、{host} の REST API の Pull Request のマージに、"
         f"sha に {call.match_head}、{method} を渡してマージする。必須なら、承認を得た手順でキューへ入れる。"
+    )
+
+
+def _screen_merge_way(call: MergeCall, host: str) -> str:
+    """`--match-head-commit` の無い別のホストの呼び出しに、画面でのマージを、元の方式を引き継いで案内する。"""
+    where = f"マージ先 {host} の Pull Request の画面"
+    if call.method is None:
+        return (
+            "元の呼び出しはマージの方式（merge・squash・rebase）を選んでいない。方式を決めてから、"
+            f"{where}でその方式を選ぶか、承認を得た手順でその方式でマージする。"
+        )
+    label = _SCREEN_METHODS[f"--{call.method}"]
+    return (
+        f"{where}で、元の呼び出しと同じ方式（--{call.method}。画面では {label}）を選んでマージするか、承認を得た手順で同じ方式で"
+        "マージする。その方式を選べない（リポジトリの設定で許可されていない）なら、ほかの方式ではマージしない。"
     )
 
 

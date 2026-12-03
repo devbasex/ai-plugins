@@ -568,6 +568,35 @@ def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_pat
     （#5133 の設計の決定 2 の表）。"""
     reason = _auto(tmp_path, "gh pr merge https://github.com/owner/repo/pull/5085 --squash", gh_host="ghe.example.com")
     assert "ndf ci merge --repo" not in reason and "ghe.example.com" in reason
+    # 抑止の根拠の GH_HOST を操作先にしない。GitHub CLI は URL のホスト（github.com）の PR を操作する
+    assert "マージ先 github.com の Pull Request の画面" in reason and "ghe.example.com の Pull Request" not in reason
+
+
+def test_gh_host_is_not_the_place_to_disable_auto_merge_of_a_github_url(tmp_path):
+    """自動マージの解除の画面も、URL のホストで示し、抑止の根拠の `GH_HOST` へ誘導しない。"""
+    command = "gh pr merge https://github.com/owner/repo/pull/5085 --disable-auto"
+    reason = _auto(tmp_path, command, gh_host="ghe.example.com")
+    assert "マージ先 github.com の Pull Request の画面で自動マージを解除" in reason and "ghe.example.com" not in reason
+
+
+def test_another_host_only_from_gh_host_asks_for_the_url(tmp_path):
+    """`-R` にホストが無く、別のホストが `GH_HOST` だけにあるときは、操作先を示さずホストを含む URL を求める。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_host="ghe.example.com")
+    assert "ホストを含む Pull Request の URL" in reason and "の Pull Request の画面" not in reason
+
+
+@pytest.mark.parametrize(
+    "flag, label", [("--squash", "Squash and merge"), ("--rebase", "Rebase and merge"), ("--merge", "Create a merge commit")]
+)
+def test_another_host_screen_merge_keeps_the_method(tmp_path, flag, label):
+    """別のホストの画面のマージは、元の方式を選ぶよう案内し、選べなければほかの方式でマージさせない。"""
+    reason = _auto(tmp_path, f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 {flag}")
+    assert "マージ先 ghe.example.com の Pull Request の画面" in reason and label in reason and "ほかの方式ではマージしない" in reason
+
+
+def test_another_host_screen_merge_without_a_method_asks_to_choose_one(tmp_path):
+    reason = _auto(tmp_path, "gh pr merge https://ghe.example.com/owner/repo/pull/5085")
+    assert "方式（merge・squash・rebase）を選んでいない" in reason and "方式を決めてから" in reason
 
 
 def test_the_host_is_decided_without_reading_the_gh_cli_settings(tmp_path, monkeypatch):
@@ -630,7 +659,7 @@ def test_the_reason_names_an_unknown_flag_but_not_its_value(tmp_path):
 def test_disabling_auto_merge_is_not_guided_to_a_merge(tmp_path, kwargs):
     """自動マージの解除（`--disable-auto`）は、接続先によらずマージを勧めず、PR の画面での解除を案内する。"""
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto 5085", **kwargs)
-    assert "自動マージの解除" in reason and "マージはせず" in reason and "承認を得た手順でマージ" not in reason
+    assert "自動マージの解除" in reason and "マージはせず" in reason and "承認を得た手順で" not in reason
 
 
 def test_disable_auto_set_to_false_is_not_read_as_disabling(tmp_path):
@@ -661,7 +690,7 @@ def test_another_host_with_a_match_head_commit_keeps_the_head_condition(tmp_path
     """別のホストでも、元の `--match-head-commit` の条件を確かめない画面のマージは勧めない。"""
     command = f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --match-head-commit {SHA}"
     reason = _auto(tmp_path, command)
-    assert SHA in reason and "マージボタン" in reason and "そのホストの画面か" not in reason
+    assert SHA in reason and "マージボタン" in reason and "の Pull Request の画面で" not in reason
     assert "merge_method に squash" in reason
 
 
@@ -690,7 +719,7 @@ def test_another_host_shows_the_rest_api_only_when_the_condition_is_kept(tmp_pat
 def test_another_host_shows_no_way_until_the_target_and_the_operation_are_fixed(tmp_path, command, refused):
     """別のホストでも、自動マージの予約・対象の省略・展開する対象・余分な引数では、画面のマージも REST API も勧めない。"""
     reason = _auto(tmp_path, command)
-    assert refused in reason and "REST API の Pull Request のマージに" not in reason and "そのホストの画面か" not in reason
+    assert refused in reason and "REST API の Pull Request のマージに" not in reason and "の Pull Request の画面で" not in reason
 
 
 def test_another_host_shows_the_rest_api_only_for_a_branch_without_a_required_merge_queue(tmp_path):
