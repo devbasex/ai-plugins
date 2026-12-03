@@ -742,11 +742,11 @@ def test_release_steps_parser_current_behavior() -> None:
         opt("--plugin"),
         ("--units", False, (), None, None, "_StoreAction"),
         ("--pr", False, None, None, int, "_StoreAction"),
-        ("--prs", False, [], None, cli_args.pin_arg, "_StoreAction"),
     ]
     pr = req("--pr", int)
     expected = {
-        "assemble": common + target,
+        # `--prs` は PR をマージして組む assemble だけが受ける（materials は受けない。#5119）
+        "assemble": common + target + [("--prs", False, [], None, cli_args.pin_arg, "_StoreAction")],
         "materials": common + target + [opt("--out")],
         "present": common + [pr, opt("--material"), ("--reask", False, False, None, None, "_StoreTrueAction")],
         "answer": common

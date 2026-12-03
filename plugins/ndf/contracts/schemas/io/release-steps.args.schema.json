@@ -192,7 +192,7 @@
           "items": {
             "type": "string"
           },
-          "description": "本番ブランチへまだ入っていないスプリントの PR（trunk の設定だけ）。<番号>@<HEAD の SHA> を並べ、本番ブランチの先頭へ入れてから組む"
+          "description": "スプリントの PR を <番号>@<HEAD の SHA> で指定する（範囲の種類が trunk の設定だけ）。本番ブランチの最新コミットを起点に、一時的な作業場所で指定順にマージし、承認用の版上げ PR を作る（本番ブランチは変えない）"
         }
       },
       "required": [
@@ -401,13 +401,6 @@
         "--pr": {
           "type": "integer",
           "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
-        },
-        "--prs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "本番ブランチへまだ入っていないスプリントの PR（trunk の設定だけ）。<番号>@<HEAD の SHA> を並べ、本番ブランチの先頭へ入れてから組む"
         },
         "--out": {
           "type": "string",

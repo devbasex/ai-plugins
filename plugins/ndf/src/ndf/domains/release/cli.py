@@ -63,6 +63,7 @@ from ndf.domains.release import (
     notes,
     notes_decide,
     notes_report,
+    pull_pins,
     record,
     record_decide,
     record_read,
@@ -138,9 +139,7 @@ def _hub(args: argparse.Namespace, remote: str | None = None) -> GitHub:
 
 
 def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
-    return assemble.Target(
-        args.channel, args.level, args.base, args.production, remote, args.plugin, tuple(args.units), args.target_pr, prs=tuple(args.prs)
-    )
+    return assemble.Target(args.channel, args.level, args.base, args.production, remote, args.plugin, tuple(args.units), args.target_pr)
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
@@ -149,11 +148,11 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
     remote = _committed_remote(args)
     hub = _hub(args, remote)
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
-    target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
+    target = dataclasses.replace(_target(args, remote), push_repo=hub.repo, prs=tuple(args.prs))
     try:
         return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
     except (
-        assemble.HeadsMoved
+        pull_pins.HeadsMoved
     ) as exc:  # スプリントの PR の HEAD が動いた。PR は作っていない。耐久ワークフローが `returned` を書く（#5119 の I2）
         return result.stopped(TOOL, "precondition", str(exc), outputs={"moved": exc.moved})
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
@@ -889,7 +888,7 @@ def _branch_arg(p: argparse.ArgumentParser) -> None:
 
 # サブコマンドのハンドラー → 引数を足す関数（並びは足す順。どのサブコマンドにも先に `_common` を足す）
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
-    cmd_assemble: (cli_args.target_args,),
+    cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
     cmd_materials: (cli_args.target_args, _materials_out),
     cmd_present: (_pr, _material, _reask),
     cmd_answer: (_pr, _answer_args),

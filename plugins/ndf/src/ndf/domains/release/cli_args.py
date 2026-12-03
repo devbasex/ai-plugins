@@ -1,11 +1,11 @@
-"""`release-steps assemble`・`materials` が受ける、組み立ての対象の引数の定義（`cli.py` が使う）。"""
+"""`release-steps assemble`・`materials` が受ける、組み立ての対象の引数の定義（`cli.py` が使う）。`--prs` は `assemble` だけが受ける。"""
 
 from __future__ import annotations
 
 import argparse
 import re
 
-from ndf.domains.release import assemble, version_decide
+from ndf.domains.release import pull_pins, version_decide
 
 
 def branches(p: argparse.ArgumentParser) -> None:
@@ -16,12 +16,12 @@ def branches(p: argparse.ArgumentParser) -> None:
 _PIN = re.compile(r"^(?P<number>[1-9][0-9]*)@(?P<head>[0-9a-f]{40})$")
 
 
-def pin_arg(value: str) -> assemble.PullPin:
+def pin_arg(value: str) -> pull_pins.PullPin:
     """`--prs` の 1 つの値（`<番号>@<40 桁の SHA>`）。形が違えば `argparse.ArgumentTypeError`。"""
     found = _PIN.match(value)
     if found is None:
         raise argparse.ArgumentTypeError(f"{value!r} は <番号>@<40 桁の小文字の SHA> の形でない")
-    return assemble.PullPin(int(found.group("number")), found.group("head"))
+    return pull_pins.PullPin(int(found.group("number")), found.group("head"))
 
 
 def target_args(p: argparse.ArgumentParser) -> None:
@@ -36,11 +36,18 @@ def target_args(p: argparse.ArgumentParser) -> None:
         type=int,
         help="既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）",
     )
+
+
+def prs_arg(p: argparse.ArgumentParser) -> None:
+    """`assemble` だけが受ける `--prs`（承認資料だけを作る `materials` は PR をマージしないので受けない）。"""
     p.add_argument(
         "--prs",
         nargs="+",
         type=pin_arg,
         default=[],
         metavar="番号@SHA",
-        help="本番ブランチへまだ入っていないスプリントの PR（trunk の設定だけ）。<番号>@<HEAD の SHA> を並べ、本番ブランチの先頭へ入れてから組む",
+        help=(
+            "スプリントの PR を <番号>@<HEAD の SHA> で指定する（範囲の種類が trunk の設定だけ）。本番ブランチの最新コミットを起点に、"
+            "一時的な作業場所で指定順にマージし、承認用の版上げ PR を作る（本番ブランチは変えない）"
+        ),
     )

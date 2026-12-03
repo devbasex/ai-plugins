@@ -12,11 +12,10 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, cli_args
+from ndf.domains.release import assemble, cli_args, pull_pins
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import FakeHub, clone, commit_files, init_repo, section
-from ._fakes import pull as _fakes_pull
 
 TRUNK_PLUGIN = section("plugin")
 
@@ -25,10 +24,11 @@ def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
     return assemble.Target("production", "patch", "main", "main", "origin", prs=tuple(pins))
 
 
-def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]]) -> tuple[Path, dict[int, str]]:
+def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None) -> tuple[Path, dict[int, str]]:
     """本番（main）に単位 a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
 
-    各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。clone は `tmp_path/work`。"""
+    各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。`parents`（番号 → 親の PR の番号）に載る PR は、
+    親の PR のブランチから切る（親の PR のコミットを含む）。clone は `tmp_path/work`。"""
     seed = init_repo(tmp_path / "seed")
     git_sandbox.sh(seed, "branch", "-m", "main")
     manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pb"}]}
@@ -46,7 +46,8 @@ def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]]) -> tuple[P
     git_sandbox.sh(seed, "tag", "b--v2.0.0")
     heads: dict[int, str] = {}
     for number, files in sprints.items():
-        git_sandbox.sh(seed, "switch", "-q", "-c", f"feat/{number}", "main")
+        start = f"feat/{(parents or {})[number]}" if number in (parents or {}) else "main"
+        git_sandbox.sh(seed, "switch", "-q", "-c", f"feat/{number}", start)
         heads[number] = commit_files(seed, files, f"change {number}")
         git_sandbox.sh(seed, "switch", "-q", "main")
     origin = tmp_path / "origin.git"
@@ -56,10 +57,25 @@ def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]]) -> tuple[P
     return clone(tmp_path, origin, "work", "main"), heads
 
 
+def _node(number: int, head: str) -> dict:
+    """GraphQL の形の、main 宛てで開いたスプリントの PR（固定の照会 `pull_pins.PIN_FIELDS` と、承認資料の照会が読む項目）。"""
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "commits": {"nodes": []},
+        "state": "OPEN",
+        "merged": False,
+        "headRefOid": head,
+        "headRefName": f"feat/{number}",
+        "baseRefName": "main",
+        "isCrossRepository": False,
+        "mergeCommit": None,
+    }
+
+
 def _trunk_hub(tmp_path: Path, heads: dict[int, str]) -> FakeHub:
-    hub = FakeHub(node_data={n: {"number": n, "title": f"PR {n}", "commits": {"nodes": []}} for n in heads}, origin=tmp_path / "origin.git")
-    for number, head in heads.items():
-        hub.pulls[number] = _fakes_pull(number, head=head, base="main", ref=f"feat/{number}")
+    """PR は照会（`nodes`）だけで読む。1 件ずつの照会（`pull`）は `hub.pulls` が空なので使えば落ちる。"""
+    hub = FakeHub(node_data={n: _node(n, h) for n, h in heads.items()}, origin=tmp_path / "origin.git")
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 90, "html_url": "https://example.invalid/pull/90"}
     hub.responses[("PATCH", "/repos/o/r/issues/90")] = {"html_url": "https://example.invalid/pull/90"}
     return hub
@@ -115,7 +131,7 @@ def test_issue_5119_head_moved_stops_with_moved_before_anything_is_made(tmp_path
     hub = _trunk_hub(tmp_path, heads)
     old = "c" * 40
     pins = (assemble.PullPin(12, old), assemble.PullPin(13, "d" * 40))
-    with pytest.raises(assemble.HeadsMoved) as caught:
+    with pytest.raises(pull_pins.HeadsMoved) as caught:
         assemble.assemble(work, hub, _trunk_target(*pins), Strategy(TRUNK_PLUGIN))
     assert caught.value.moved == [
         {"pr": 12, "expected": old, "actual": heads[12]},
@@ -131,7 +147,7 @@ def test_issue_5119_fetched_head_differs_from_the_query_is_moved(tmp_path: Path)
     hub = _trunk_hub(tmp_path, heads)
     later = commit_files(work, {"pa/z.py": "z\n"}, "積まれたコミット")
     git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/12/head")
-    with pytest.raises(assemble.HeadsMoved) as caught:
+    with pytest.raises(pull_pins.HeadsMoved) as caught:
         assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert caught.value.moved == [{"pr": 12, "expected": heads[12], "actual": later}]
 
@@ -139,17 +155,17 @@ def test_issue_5119_fetched_head_differs_from_the_query_is_moved(tmp_path: Path)
 @pytest.mark.parametrize(
     ("override", "match"),
     [
-        ({"state": "closed"}, "マージされずに閉じた"),
-        ({"base_ref": "develop"}, "宛てでない"),
-        ({"cross_repository": True}, "フォーク"),
-        ({"merged": True, "merge_sha": "e" * 40}, "から辿れない"),
+        ({"state": "CLOSED"}, "マージされずに閉じた"),
+        ({"baseRefName": "develop"}, "宛てでない"),
+        ({"isCrossRepository": True}, "フォーク"),
+        ({"state": "MERGED", "merged": True, "mergeCommit": {"oid": "e" * 40}}, "から辿れない"),
     ],
 )
 def test_issue_5119_unusable_pull_stops_before_anything_is_made(tmp_path: Path, override: dict, match: str) -> None:
     """閉じた PR・マージ先が本番ブランチでない PR（I5）・フォークの PR・本番ブランチへ入っていないマージ済みの PR は、PR を作らずに止まる。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
     hub = _trunk_hub(tmp_path, heads)
-    hub.pulls[12] = hub.pulls[12]._replace(**override)
+    hub.node_data[12].update(override)
     with pytest.raises(assemble.AssembleError, match=match):
         assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert [r for r in hub.requests if r[0] == "POST"] == []
@@ -162,10 +178,55 @@ def test_issue_5119_pull_merged_into_main_before_the_start_is_dropped(tmp_path: 
     merged = git_sandbox.sh(work, "rev-parse", "HEAD").strip()
     git_sandbox.sh(work, "push", "-q", "origin", "main")
     hub = _trunk_hub(tmp_path, heads)
-    hub.pulls[12] = hub.pulls[12]._replace(state="closed", merged=True, merge_sha=merged)
+    hub.node_data[12].update(state="MERGED", merged=True, mergeCommit={"oid": merged})
     built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert built.bundled == (13,)
     assert sorted(p.plugin for p in built.facts.planned) == ["a", "b"]
+
+
+def test_issue_5119_child_pull_first_still_lists_the_parent(tmp_path: Path) -> None:
+    """親の PR のコミットを含む子の PR を先に渡しても、後の親の PR を件名で first-parent の履歴に残し、承認資料に両方を載せる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}}, parents={13: 12})
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(
+        work, hub, _trunk_target(assemble.PullPin(13, heads[13]), assemble.PullPin(12, heads[12])), Strategy(TRUNK_PLUGIN)
+    )
+    assert built.bundled == (13, 12)
+    assert [p.number for p in built.facts.pulls] == [12, 13]
+    subjects = git_sandbox.sh(work, "log", "--first-parent", "--format=%s", "origin/main..origin/release/v1.0.1").split("\n")
+    assert "Merge pull request #12 from o/feat/12" in subjects and "Merge pull request #13 from o/feat/13" in subjects
+
+
+def test_issue_5119_pull_heads_are_fetched_to_refs_of_the_run_and_removed(tmp_path: Path) -> None:
+    """PR の HEAD はこの実行だけの参照へ取得し、終えたら消す。利用者のリモート追跡の参照 `origin/pull/<番号>` は変えない。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    main = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
+    git_sandbox.sh(work, "update-ref", "refs/remotes/origin/pull/12", main)
+    assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert git_sandbox.sh(work, "rev-parse", "refs/remotes/origin/pull/12").strip() == main
+    assert git_sandbox.sh(work, "for-each-ref", pull_pins.REF_PREFIX).strip() == ""
+
+
+def test_issue_5119_pull_merged_into_main_during_the_run_is_dropped(tmp_path: Path) -> None:
+    """本番ブランチを取得した後、照会までの間に PR が main へマージされたら、main を取得し直して並びから外し、更新した main から組む。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}})
+    other = clone(tmp_path, tmp_path / "origin.git", "other", "main")
+    hub = _trunk_hub(tmp_path, heads)
+    read = hub.nodes
+
+    def merge_then_read(*args: object, **kwargs: object) -> dict[int, dict]:
+        git_sandbox.sh(other, "fetch", "-q", "origin", "refs/pull/12/head")
+        git_sandbox.sh(other, "merge", "--no-ff", "-q", heads[12], "-m", "Merge pull request #12 from o/feat/12")
+        git_sandbox.sh(other, "push", "-q", "origin", "main")
+        merged = git_sandbox.sh(other, "rev-parse", "HEAD").strip()
+        hub.node_data[12].update(state="MERGED", merged=True, mergeCommit={"oid": merged})
+        return read(*args, **kwargs)
+
+    hub.nodes = merge_then_read  # type: ignore[method-assign]
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert built.bundled == (13,)
+    merged = git_sandbox.sh(other, "rev-parse", "HEAD").strip()
+    git_sandbox.sh(work, "merge-base", "--is-ancestor", merged, built.facts.head)
 
 
 def test_issue_5119_prs_need_a_trunk_setting(tmp_path: Path) -> None:
@@ -186,9 +247,9 @@ def test_issue_5119_require_contains_refuses_a_head_that_lacks_a_pinned_head(tmp
     repo_git = git_mod.Git(work)
     git_sandbox.sh(work, "fetch", "-q", "origin", "refs/pull/12/head")
     pins = assemble.units.Pins("p", (("#12", heads[12], None),))
-    assemble._require_contains(repo_git, heads[12], pins)
+    pull_pins.require_contains(repo_git, heads[12], pins)
     with pytest.raises(assemble.AssembleError, match="#12"):
-        assemble._require_contains(repo_git, git_sandbox.sh(work, "rev-parse", "origin/main").strip(), pins)
+        pull_pins.require_contains(repo_git, git_sandbox.sh(work, "rev-parse", "origin/main").strip(), pins)
 
 
 def test_issue_5119_cli_parses_prs_and_reports_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,6 +262,7 @@ def test_issue_5119_cli_parses_prs_and_reports_moved(tmp_path: Path, monkeypatch
             cli_args.pin_arg(bad)
     parser = argparse.ArgumentParser()
     cli_args.target_args(parser)
+    cli_args.prs_arg(parser)
     common = ["--base", "develop", "--production", "main", "--channel", "production"]
     assert parser.parse_args([*common, "--prs", f"12@{sha}", f"13@{sha}"]).prs == [
         assemble.PullPin(12, sha),
@@ -210,7 +272,7 @@ def test_issue_5119_cli_parses_prs_and_reports_moved(tmp_path: Path, monkeypatch
     moved = [{"pr": 12, "expected": sha, "actual": "b" * 40}]
 
     def stop(*_a: object, **_k: object) -> assemble.Built:
-        raise assemble.HeadsMoved(moved)
+        raise pull_pins.HeadsMoved(moved)
 
     monkeypatch.setattr(release_cli, "_committed_strategy", lambda args: Strategy(TRUNK_PLUGIN))
     monkeypatch.setattr(release_cli, "_committed_remote", lambda args: "origin")

@@ -20,8 +20,9 @@
 （`--root`）はリモートに触れる操作（取得・照会・送信）と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての
 間に利用者が作ったファイルは消えず、手順を直せば同じ作業場所で打ち直せる。
 
-範囲の種類が `trunk` で `--prs`（`<番号>@<SHA>`）を渡すと、本番ブランチへまだ入っていないスプリントの PR を、本番ブランチの先頭へ GitHub の
-マージコミットの件名で順に入れてから 3 以降を行う（承認の対象の PR がそれらの PR を含む。#5119）。PR の HEAD が渡した SHA と違えば `HeadsMoved`
+範囲の種類が `trunk` で `--prs`（`<番号>@<SHA>`）を渡すと、本番ブランチの最新コミットを起点に、一時の作業場所で本番ブランチへまだ
+入っていないスプリントの PR を GitHub のマージコミットの件名で指定順にマージしてから 3 以降を行う（承認の対象の PR がそれらの PR を含む。
+本番ブランチそのものは変えない。#5119）。照会・取得・含むかの検査は `pull_pins` が行う。PR の HEAD が渡した SHA と違えば `HeadsMoved`
 （I2）、組んだ HEAD が渡した HEAD を含まなければ PR を作らない（I1）。
 
 バージョンアップの PR を作らないリリース方式（`production_pr`・版数を持たない `merge_base_branch`）では組み立てず `NoReleasePr`。
@@ -38,10 +39,10 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Union
+from typing import NamedTuple, Optional, Union
 
 from ndf.adapters import git as git_mod
-from ndf.adapters.github import PER_PAGE, FileAt, GitHub, GitHubError, Pull, text_of
+from ndf.adapters.github import PER_PAGE, FileAt, GitHub, GitHubError, text_of
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, branch_strategy_legacy, release_config
 from ndf.core.branch_strategy import Strategy
@@ -58,6 +59,7 @@ from ndf.domains.release import (
     route_decide,
     since_decide,
     units,
+    pull_pins,
     version_decide,
     workspace,
 )
@@ -65,6 +67,7 @@ from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import placement as placement_mod
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.since_decide import SpanKind
+from ndf.domains.release.pull_pins import PullPin
 from ndf.domains.release.workspace import AssembleError
 
 
@@ -78,15 +81,6 @@ class NoReleasePr(Exception):
 
 class ReleaseOpen(Exception):
     """本番ブランチ宛ての別のリリースの PR が開いている（閉じるまで組まない）。"""
-
-
-class HeadsMoved(AssembleError):
-    """渡したスプリントの PR の HEAD が、PR の今の HEAD と違う（I2）。`moved` は違う PR の並び（`{pr, expected, actual}`。
-    `expected` は渡した SHA、`actual` は照会か取得で読んだ SHA で、取得できなければ空）。"""
-
-    def __init__(self, moved: list[dict[str, Any]]) -> None:
-        super().__init__("スプリントの PR の HEAD が渡した値と違う: " + ", ".join(f"#{m['pr']}" for m in moved))
-        self.moved = moved
 
 
 class TooLong(AssembleError):
@@ -125,13 +119,6 @@ Config = Union[release_config.ConfigPair, release_config.BaseConfig]
 _UNITS_REQUIRED = "release_branch の設定では --units に集めるスプリントブランチを渡す"
 # 承認資料のチャネル → 設定の `channels` の行の名前
 _CHANNEL_NAMES = {version_decide.PRODUCTION: "stable", version_decide.DEV: "dev"}
-
-
-class PullPin(NamedTuple):
-    """まとめるスプリントの PR の番号と、入れる HEAD（レーンがリクエストを書いた時点の HEAD。`--prs <番号>@<SHA>`）。"""
-
-    number: int
-    head: str
 
 
 @dataclass(frozen=True)
@@ -207,7 +194,7 @@ class _Run:
     target: Target
     setting: _Setting
     merge: _Merge
-    pulled: Optional[units.Pins] = None  # 入れたスプリントの PR（`_pull_pins`。組んだ HEAD が全部を含むかを送る前に確かめる。I1）
+    pulled: Optional[units.Pins] = None  # 入れたスプリントの PR（`pull_pins.pin_pulls`。組んだ HEAD が全部を含むかを送る前に確かめる。I1）
 
 
 class _Span(NamedTuple):
@@ -255,14 +242,6 @@ def _span(repo_git: git_mod.Git, target: Target, kind: SpanKind) -> tuple[str, s
     raise AssembleError("本番の PR が承認の対象の設定（production_pr）では --pr に本番の PR の番号を渡す")
 
 
-def _fetch_pull_head(repo_git: git_mod.Git, remote: str, number: int) -> str:
-    """PR の HEAD を `refs/remotes/<remote>/pull/<番号>` へ取得し、取得した SHA を返す。取得できなければ `GitError`。"""
-    done = repo_git.fetch(remote, f"+refs/pull/{number}/head:refs/remotes/{remote}/pull/{number}")
-    if done.returncode != 0:
-        raise git_mod.GitError(f"{remote} の #{number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
-    return repo_git.rev_parse(f"{remote}/pull/{number}")
-
-
 def _pull_span(repo_git: git_mod.Git, target: Target, kind: SpanKind, pull: release_config.PullState) -> _Span:
     """既にある PR（`--pr`）の範囲。終点は、照会で固定した PR の HEAD（`pull.head_sha`）を手元へ取得したコミットである。
 
@@ -276,7 +255,10 @@ def _pull_span(repo_git: git_mod.Git, target: Target, kind: SpanKind, pull: rele
     if pull.base_ref != target.production:
         gather.fetch(repo_git, target.remote, pull.base_ref)
     head = target.ref(f"pull/{pull.number}")
-    sha = _fetch_pull_head(repo_git, target.remote, pull.number)
+    done = repo_git.fetch(target.remote, f"+refs/pull/{pull.number}/head:refs/remotes/{head}")
+    if done.returncode != 0:
+        raise git_mod.GitError(f"{target.remote} の #{pull.number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
+    sha = repo_git.rev_parse(head)
     if sha != pull.head_sha:
         raise TrailError(
             f"#{pull.number} の照会で読んだ HEAD {pull.head_sha[:12]} と、{target.remote} から取得した HEAD {sha[:12]} が違う"
@@ -293,68 +275,6 @@ def _units_errors() -> Iterator[None]:
         yield
     except units.UnitsError as exc:
         raise AssembleError(str(exc)) from None
-
-
-def _is_merged_before(pull: Pull, repo_git: git_mod.Git, target: Target, production: str) -> bool:
-    """PR が既に本番ブランチへ入っていれば真（並びから外す）。入れてはならない PR は `AssembleError`（マージされずに閉じた・
-    本番ブランチ以外へマージ済み・マージ先が本番ブランチでない（I5）・フォーク）。"""
-    if pull.merged:
-        if pull.merge_sha not in repo_git.contained([pull.merge_sha], production):
-            raise AssembleError(f"#{pull.number} は {target.production} 以外へマージ済みで、{target.production} の先頭から辿れない")
-        return True
-    if pull.state != "open":
-        raise AssembleError(f"#{pull.number} はマージされずに閉じた")
-    if pull.base_ref != target.production:
-        raise AssembleError(f"#{pull.number} は {target.production} 宛てでない（{pull.base_ref}）")
-    if pull.cross_repository:
-        raise AssembleError(f"#{pull.number} の head はフォークにあり、入れない")
-    return False
-
-
-def _read_head(pull: Pull, pin: PullPin, repo_git: git_mod.Git, remote: str) -> str:
-    """PR の今の HEAD。照会の値が渡した SHA と同じなら、取得した値（取得できなければ空）を返す（照会と取得の間の動きを見つける）。"""
-    if pull.head_sha != pin.head:
-        return pull.head_sha
-    try:
-        return _fetch_pull_head(repo_git, remote, pin.number)
-    except git_mod.GitError:  # noqa: NDF401 外部コマンド: 取得できなければ HEAD を読めず、動いたものとして `HeadsMoved` にする
-        return ""
-
-
-def _pull_pins(hub: GitHub, repo_git: git_mod.Git, target: Target) -> units.Pins:
-    """`target.prs` の PR を照会して固定する（I2・I5）。本番ブランチと PR の HEAD を取得し、入れる順の件名付きの単位にして返す。
-
-    - 先に本番ブランチへマージされた PR（マージのコミットが取得した本番ブランチの先頭から辿れる）は並びから外す。HEAD は照らさない
-      （本番ブランチに入った変更は、範囲の PR として承認資料に載る）。外した結果が空なら、本番ブランチの先頭だけで組む
-    - 入れてはならない PR は `AssembleError`（`_is_merged_before`）
-    - HEAD が渡した SHA でない（照会の値、取得した値のどちらでも）PR があれば、すべてを照らしてから `HeadsMoved`（I2）
-    - 件名は GitHub のマージコミットと同じ形（`included_decide.PULL_MERGE_SUBJECT`）にする。含む PR の数え方を 1 つに保つため"""
-    gather.fetch(repo_git, target.remote, target.production)
-    production = repo_git.rev_parse(target.ref(target.production))
-    owner = hub.repo.split("/", 1)[0]
-    kept: list[tuple[str, str, Optional[str]]] = []
-    moved: list[dict[str, Any]] = []
-    for pin in target.prs:
-        pull = hub.pull(pin.number)
-        if _is_merged_before(pull, repo_git, target, production):
-            continue
-        actual = _read_head(pull, pin, repo_git, target.remote)
-        if actual != pin.head:
-            moved.append({"pr": pin.number, "expected": pin.head, "actual": actual})
-            continue
-        kept.append(
-            (f"#{pin.number}", pin.head, included_decide.PULL_MERGE_SUBJECT.format(number=pin.number, owner=owner, branch=pull.head_ref))
-        )
-    if moved:
-        raise HeadsMoved(moved)
-    return units.Pins(production, tuple(kept))
-
-
-def _require_contains(repo_git: git_mod.Git, head: str, pins: units.Pins) -> None:
-    """組んだ HEAD `head` が、固定した HEAD をすべて祖先に持つことを確かめる（I1）。持たなければ `AssembleError`。"""
-    lacking = [name for name, sha, _ in pins.units if not repo_git.is_ancestor(sha, head)]
-    if lacking:
-        raise AssembleError(f"組んだ HEAD に {', '.join(lacking)} の HEAD が含まれない（承認の対象の PR を作らない）")
 
 
 def _select_branch_unit(planned: Sequence[version_decide.Planned], unit_name: Optional[str]) -> version_decide.Planned:
@@ -899,22 +819,24 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     merge = _merge_of(release_config.read_base(hub, target.pr_base), hub, repo_git)
     pins: Optional[units.Pins] = None
     pulled: Optional[units.Pins] = None
-    if setting.kind == SpanKind.UNITS:
-        with _units_errors():
-            pins = units.pin(repo_git, target.remote, target.production, target.required_units())
-        span = _Span(None, pins.production, None)
-    elif target.prs:
-        pulled = _pull_pins(hub, repo_git, target)
-        span = _Span(None, pulled.production, None)
-    else:
-        span = _Span(*_span(repo_git, target, setting.kind))
-    with workspace.workspace(repo_git, span[1]) as work:
-        if pins is not None:
-            span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
-        elif pulled is not None:
-            span = _Span(None, _build_units(work.git, pulled, _provisional(setting.formats)), None)
-        publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
-        branch, version, title, facts = _build(_Run(hub, target, setting, merge, pulled), work, publisher, span, pins, repo_git)
+    # PR の HEAD はこの実行だけの参照へ取得し、送り終えたら作った値のままの参照を消す（`pull_pins.pull_refs`）
+    with pull_pins.pull_refs(repo_git, target.remote) as refs:
+        if setting.kind == SpanKind.UNITS:
+            with _units_errors():
+                pins = units.pin(repo_git, target.remote, target.production, target.required_units())
+            span = _Span(None, pins.production, None)
+        elif target.prs:
+            pulled = pull_pins.pin_pulls(hub, repo_git, target, refs)
+            span = _Span(None, pulled.production, None)
+        else:
+            span = _Span(*_span(repo_git, target, setting.kind))
+        with workspace.workspace(repo_git, span[1]) as work:
+            if pins is not None:
+                span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
+            elif pulled is not None:
+                span = _Span(None, _build_units(work.git, pulled, _provisional(setting.formats)), None)
+            publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
+            branch, version, title, facts = _build(_Run(hub, target, setting, merge, pulled), work, publisher, span, pins, repo_git)
     number, url = _open_pr(hub, branch, target.pr_base, title)
     facts = _published_facts(hub, target, facts, number, repo_git)
     # 変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）
@@ -957,7 +879,7 @@ def _build(
     リモートの URL は打った場所を基準に解決されるためである（PR 4854 の r5-6）。作業場所は同じオブジェクトを共有するので、
     送るのは一時の作業場所で作ったコミットの SHA である。
 
-    `run.pulled` は入れたスプリントの PR（`_pull_pins`）で、送る前に、版上げのコミットがその HEAD をすべて祖先に持つことを確かめる（I1）。"""
+    `run.pulled` は入れたスプリントの PR（`pull_pins.pin_pulls`）で、送る前に、版上げのコミットがその HEAD をすべて祖先に持つことを確かめる（I1）。"""
     hub, target, setting = run.hub, run.target, run.setting
     read = _with_notes(_facts(work.path, run, span, remote_git=repo_git), publisher)
     check_length(materials_decide.render(read.facts), _unit_inputs(read))
@@ -983,7 +905,7 @@ def _build(
     message = f"{title}\n\n{trailers}"
     head = _commit(work.git, message, allowed)
     if run.pulled is not None:
-        _require_contains(work.git, head, run.pulled)
+        pull_pins.require_contains(work.git, head, run.pulled)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）。
     # 改名を移動先だけにまとめると、設定のファイルを別名へ移したことを見逃すので、移動元も数える（PR 4854 の r2-1）
     committed = work.git.changed_files(facts.head, head, "--no-renames")
