@@ -874,6 +874,20 @@ def test_4795_materials_with_pr_rebuild_the_existing_release_pull(tmp_path: Path
         assemble.collect(work, hub, dataclasses.replace(_target("production", "patch"), pr=9), STRATEGY)
 
 
+def test_pr_5177_materials_with_pr_keep_the_users_tracking_ref(tmp_path: Path) -> None:
+    """r2-2: `--pr` の資料の PR の取得は参照を作らず、利用者のリモート追跡の参照 `origin/pull/<番号>` を書き換えない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    hub = _hub(tmp_path)
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    mine = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
+    git_sandbox.sh(work, "update-ref", "refs/remotes/origin/pull/9", mine)
+    before = set(git_sandbox.sh(work, "for-each-ref", "--format=%(refname)").split())
+    assert _rebuilt(tmp_path, work, hub, built.facts.head).head == built.facts.head
+    assert git_sandbox.sh(work, "rev-parse", "refs/remotes/origin/pull/9").strip() == mine
+    after = set(git_sandbox.sh(work, "for-each-ref", "--format=%(refname)").split())
+    assert [r for r in after - before if "pull" in r] == []
+
+
 def test_4795_merge_target_without_a_setting_stops(tmp_path: Path) -> None:
     """マージ先に設定のファイルが無ければ、マージを許す規則と設定のバージョンが決まらないので資料を組まずに止まる。"""
     work = _origin_with_change(tmp_path, test_only=False)

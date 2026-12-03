@@ -4,16 +4,12 @@
 渡した SHA のままか（I2）を確かめ、本番ブランチの先頭へ入れる順の単位（`units.Pins`）にする。組んだ HEAD が固定した HEAD を
 すべて含むか（I1）は `require_contains` が 1 回の検査で確かめる。
 
-PR の HEAD は、この組み立ての実行だけが使う参照（`refs/ndf-assemble/<実行ごとの値>/pull/<番号>`）へ取得する。利用者の
-リモート追跡の参照（`refs/remotes/<remote>/...`）とは重ならず、抜けるときに作った値のままの参照だけを消す（`pull_refs`）。
+PR の HEAD は参照を作らずに取得する（`fetch_pull`）。利用者の参照を変えず、抜けるときに消す参照も無い。
 """
 
 from __future__ import annotations
 
-import sys
-import uuid
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git as git_mod
@@ -21,10 +17,6 @@ from ndf.adapters.github import GitHub, Pull
 from ndf.adapters.github_pulls import PIN_FIELDS, pin_pull_of
 from ndf.domains.release import gather, included_decide, units
 from ndf.domains.release.workspace import AssembleError
-
-
-# 組み立ての実行ごとに PR の HEAD を取得する参照の頭（利用者のブランチ・リモート追跡の参照と重ならない）
-REF_PREFIX = "refs/ndf-assemble/"
 
 
 class PullPin(NamedTuple):
@@ -63,87 +55,22 @@ def _queried(number: int, raw: dict) -> Pull:
     return pin_pull_of(raw)
 
 
-class PullRefs:
-    """組み立ての 1 回の実行が PR の HEAD を取得する参照。作った参照と取得した値を `made` に記し、片付けで直接参照のまま値が同じものだけ、参照を辿らずに消す。"""
+def fetch_pull(repo_git: git_mod.Git, remote: str, number: int) -> str:
+    """PR `number` の HEAD を取得し、取得した SHA を返す。参照を作らないので、利用者の参照を変えず、片付けも要らない。
 
-    def __init__(self, repo_git: git_mod.Git, remote: str) -> None:
-        self._repo_git, self._remote = repo_git, remote
-        self._prefix = f"{REF_PREFIX}{uuid.uuid4().hex}/pull/"
-        self.made: dict[str, str] = {}
-
-    def fetch(self, number: int) -> str:
-        """PR `number` の HEAD をこの実行の参照へ取得し、取得した SHA を返す。取得できなければ `GitError`。"""
-        ref = f"{self._prefix}{int(number)}"
-        done = self._repo_git.fetch(self._remote, f"+refs/pull/{int(number)}/head:{ref}")
-        if done.returncode != 0:
-            raise git_mod.GitError(f"{self._remote} の #{number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
-        sha = self._repo_git.rev_parse(ref)
-        self.made[ref] = sha
-        return sha
-
-    def clean_up(self) -> list[str]:
-        """作った参照を、この実行が作った直接参照で、取得した値のままのときだけ消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
-
-        取得の後に別の処理がシンボリック参照へ置き換えた参照は、参照先が取得した値と同じでも NDF が作ったものではないので消さない
-        （Value 6）。値を条件にした削除は参照先の値で照らすので、直接参照とシンボリック参照を区別できない。そこで先に `for-each-ref`
-        の 1 回でこの実行の頭の下の種類を読み、シンボリック参照を外す。`update-ref --stdin` の `symref-verify`（git 2.46〜）は、
-        同じ参照の削除と 1 回の処理にまとめられない（multiple updates）ので使えない。
-
-        削除は、取得した値を条件にし、参照を辿らない（`no-deref`）削除を並べた `update-ref --stdin` の 1 回である。読んだ後に
-        置き換わっても、消えるのはこの実行の名前の参照だけで、参照先のブランチは残る。1 件でも条件に合わなければ git はすべてを
-        戻すので、そのときだけ参照ごとに消し直し、消せなかった参照を名指す。"""
-        if not self.made:
-            return []
-        made = dict(self.made)
-        self.made.clear()
-        left: list[str] = []
-        listed = self._repo_git.ref_rows("%(refname)%00%(symref)", self._prefix)
-        if listed.returncode != 0:  # 種類を読めなければ、別の処理が作った参照を消さないよう、すべて残して名指す
-            why = git_mod.mask_urls(listed.stderr.strip())
-            return [self._left(ref, sha, f"参照の種類を読めない: {why}") for ref, sha in made.items()]
-        for row in listed.stdout.splitlines():
-            ref, _, target = row.partition("\0")
-            if target and ref in made:
-                left.append(self._replaced(ref, made.pop(ref), target))
-        if not made:
-            return left
-        lines = "".join(f"option no-deref\ndelete {ref} {sha}\n" for ref, sha in made.items()).encode("utf-8")
-        try:
-            self._repo_git.run_bytes("update-ref", "--stdin", stdin=lines)
-        except git_mod.GitError:  # まとめた削除が戻されたら、参照ごとに消し直して残りを名指す
-            for ref, sha in made.items():
-                done = self._repo_git.attempt("update-ref", "--no-deref", "-d", ref, sha)
-                if done.returncode != 0:
-                    left.append(self._left(ref, sha, git_mod.mask_urls(done.stderr.strip())))
-        return left
-
-    @staticmethod
-    def _replaced(ref: str, sha: str, target: str) -> str:
-        """シンボリック参照へ置き換わったので残した参照の案内。別の処理が作った参照なので、NDF は消さない。"""
-        return (
-            f"{ref} は取得の後に {target} を指すシンボリック参照へ置き換わったので、NDF が作った参照ではないとみなして残した"
-            f"（取得したときの値は {sha}）。不要なら `git symbolic-ref --delete {ref}` で消す（参照先のブランチは消えない）"
-        )
-
-    @staticmethod
-    def _left(ref: str, sha: str, why: str) -> str:
-        """消せずに残した参照の案内（`why` は伏せ字にした理由）。消すのは、取得した値 `sha` のままのときだけである。"""
-        return (
-            f"{ref} を消せないので残した（{why}）。取得したときの値は {sha} である。"
-            f"`git rev-parse {ref}` が同じ値なら `git update-ref --no-deref -d {ref} {sha}` で消す（参照を辿らないので参照先のブランチは消えない）。"
-            f"違えば別の処理が作り替えた参照なので、`git show {ref}` で中身を確かめてから扱いを決める"
-        )
-
-
-@contextmanager
-def pull_refs(repo_git: git_mod.Git, remote: str) -> Iterator[PullRefs]:
-    """この実行の PR の取得先。抜けるときは成功でも失敗でも作った参照を片付け、残したものは標準エラーへ出す。元の例外は隠さない。"""
-    refs = PullRefs(repo_git, remote)
-    try:
-        yield refs
-    finally:
-        for line in refs.clean_up():
-            print(line, file=sys.stderr)
+    取得先を持たない refspec（`refs/pull/<番号>/head`）を 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む
+    （`FETCH_HEAD` のファイルは読まない。ほかの取得と取り合わない。#3317）。参照を作ると、抜けるときに消す処理が要り、取得の後に
+    別の処理がシンボリック参照へ置き換えると、Git は種類と値の確かめを削除と同じ処理にまとめられない（PR 5177 の r3-1・r4-1・r5-1）。
+    取得したコミットは、組み立てのマージのコミットが参照するまで参照を持たないが、`gc` が消すのは猶予（既定 2 週間）を過ぎたものだけである。
+    取得できない・SHA を読めなければ `GitError`。"""
+    done = repo_git.fetch_reported(remote, f"refs/pull/{int(number)}/head")
+    if done.returncode != 0:
+        raise git_mod.GitError(f"{remote} の #{number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
+    for line in done.stdout.splitlines():
+        parts = line.split(" ")
+        if len(parts) == 4 and parts[3] == "FETCH_HEAD":
+            return parts[2]
+    raise git_mod.GitError(f"{remote} の #{number} の先頭を取得したが、取得した SHA を読めない")
 
 
 def _require_mergeable(got: Pull, production: str) -> None:
@@ -171,7 +98,7 @@ def _production_and_landed(repo_git: git_mod.Git, target: Target, queried: Seque
     return production, landed
 
 
-def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target, refs: PullRefs) -> units.Pins:
+def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target) -> units.Pins:
     """`target.prs` の PR を照会して固定する（I2・I5）。本番ブランチと PR の HEAD を取得し、入れる順の件名付きの単位にして返す。
 
     - 先に本番ブランチへマージされた PR（マージのコミットが本番ブランチの先頭から辿れる）は並びから外す。HEAD は照らさない
@@ -193,7 +120,7 @@ def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target, refs: PullRefs
                 raise AssembleError(f"#{got.number} は {target.production} 以外へマージ済みで、{target.production} の先頭から辿れない")
             continue
         _require_mergeable(got, target.production)
-        actual = got.head_sha if got.head_sha != want.head else _fetched_head(refs, want.number)
+        actual = got.head_sha if got.head_sha != want.head else _fetched_head(repo_git, target.remote, want.number)
         if actual != want.head:
             moved.append({"pr": want.number, "expected": want.head, "actual": actual})
             continue
@@ -204,10 +131,10 @@ def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target, refs: PullRefs
     return units.Pins(production, tuple(kept))
 
 
-def _fetched_head(refs: PullRefs, number: int) -> str:
+def _fetched_head(repo_git: git_mod.Git, remote: str, number: int) -> str:
     """取得した PR の HEAD（照会と取得の間の動きを見つける）。取得できなければ空。"""
     try:
-        return refs.fetch(number)
+        return fetch_pull(repo_git, remote, number)
     except git_mod.GitError:  # noqa: NDF401 外部コマンド: 取得できなければ HEAD を読めず、動いたものとして `HeadsMoved` にする
         return ""
 
