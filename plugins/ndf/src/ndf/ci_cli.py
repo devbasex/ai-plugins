@@ -819,7 +819,7 @@ def _send_merge(
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
-        expect = got.expect(rejudge, always=rejudge.held.bound is not None or rejudge.held.outside)
+        expect = got.expect(rejudge, always=rejudge.held.always_rejudge)
         outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
     return got.merged(args, outcome, rejudge)
 

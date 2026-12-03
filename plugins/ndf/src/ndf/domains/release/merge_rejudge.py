@@ -64,6 +64,12 @@ class Held(NamedTuple):
     versions: Optional[release_config.Versions] = None
     confirmed: bool = False
 
+    @property
+    def always_rejudge(self) -> bool:
+        """マージ先の設定が初めの判定と同じでも、送信の直前に照らし直すか。提示に結び付いたマージ（`bound`）は承認が今も有効かを、
+        承認を省いた PR（`outside`）は工程の PR に変わっていないかを確かめる。"""
+        return self.bound is not None or self.outside
+
 
 def judge_outside(hub: GitHub, pull: Pull, now: github_merge.FileAt) -> tuple[bool, Optional[release_config.Versions]]:
     """PR が工程の PR と決まらないか（承認を省くか。第 1 要素）と、確かめた設定のバージョン（第 2 要素）。呼び手は展開し、承認の要否には第 1 要素だけを使う。

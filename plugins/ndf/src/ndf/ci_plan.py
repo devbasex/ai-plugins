@@ -433,7 +433,7 @@ def strict_fast_forward(
         again = release_config.read_pair_of(hub, pull, extra, every_error=True)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
-    if again.base.oid != pair.base.oid or rejudge.held.bound is not None or rejudge.held.outside:
+    if again.base.oid != pair.base.oid or rejudge.held.always_rejudge:
         stop = rejudge(again.base, again.versions)
         if stop is not None:
             return stop
