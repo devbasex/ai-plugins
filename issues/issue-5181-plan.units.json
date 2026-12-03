@@ -62,6 +62,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::held_reusable",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_held_start",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_input_changed",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_digest",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_run_pool",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_reusable",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds",

@@ -20,8 +20,8 @@
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_answer`・`_record_stop` を新設し、`_run_locked`・`_run_config`・`_round_pool`・`HANDLERS`・冒頭の使い方の表を変える |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | `_state_parsers` に `answer` を足し、`--round-pool` の説明に予約した末尾 `.h<数字>` を書く |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | `RunConfig` に `stop_on_hold` を足す |
-| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_held_start`・`_input_changed`・`_apply_answers` を新設し、`Outcome`・`_Run`・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` を変える |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`（比較基点から head までの差分のバイト列の指紋）を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_held_start`・`_input_changed`・`_digest`・`_apply_answers` を新設し、`Outcome`・`_Run`・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` を変える |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`（比較基点から head までに変わったファイルの一覧の指紋）を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `apply_answers`・`_drop_answer` を新設し、`_raised_again`・`enter`・`carry`・`findings`・`skipped_entries`・`apply_fix`・`_classify`・`_unclassify` を変える |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | `Finding` に `answered` を足し、`_held` を `held` に改名して回答した指摘を偽にする。`_finish`・`_held_gaps` がどの停止の理由でも保留の欠けを出す |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `reuse_basis`・`held_reusable` を新設する |
@@ -78,7 +78,7 @@
   - `src/ndf/domains/crossreview/cli.py`（`_run_config`・`_run_locked`・`_round_pool`）
   - `src/ndf/domains/crossreview/cli_args.py`（`--round-pool` の説明）
   - `src/ndf/domains/crossreview/scope_decide.py`（`held_reusable`）
-  - `src/ndf/domains/crossreview/drive.py`（`_held_start`・`_input_changed`・`_run_pool`・`_reusable`・`_drive_rounds`）
+  - `src/ndf/domains/crossreview/drive.py`（`_held_start`・`_input_changed`・`_digest`・`_run_pool`・`_reusable`・`_drive_rounds`）
   - `tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_answer.py`
 - **変更内容:** 詳細設計書の「区分の切り替えと保留の結果の再利用」の関数を作る。`_held_start` は同じ節の判定表のとおりにし、`rounds_decide.py` は変えない
 - **満たす受け入れ条件:** 1、6、7
