@@ -191,8 +191,8 @@ def _explanation(gaps: Sequence[Mapping[str, Any]], required: int) -> str:
     return "。".join([*lead, once])
 
 
-def _recover_cmd(s: Stop, choice: str, *rest: str, ask: tuple[str, ...]) -> dict[str, Any]:
-    return cmd("recover", s.machine_id, s.stage, "--stop", str(s.stop), "--choice", choice, *rest, ask=ask)
+def _recover_cmd(machine_id: str, stage: str, stop: int, choice: str, *rest: str, ask: tuple[str, ...]) -> dict[str, Any]:
+    return cmd("recover", machine_id, stage, "--stop", str(stop), "--choice", choice, *rest, ask=ask)
 
 
 def _choices(s: Stop, required: int, recommended: int) -> list[dict[str, Any]]:
@@ -205,20 +205,20 @@ def _choices(s: Stop, required: int, recommended: int) -> list[dict[str, Any]]:
             "書き換えた設定は元の clone の手元の変更として残るので、プロジェクトの設定として残すなら通常の変更（PR）で入れます"
         ),
         "recommended": True,
-        "command": _recover_cmd(s, EXTEND, ask=("value", *_ANSWER_ASK)),
+        "command": _recover_cmd(s.machine_id, s.stage, s.stop, EXTEND, ask=("value", *_ANSWER_ASK)),
     }
     out = [extend]
     for to, reopened in s.earlier.items():
         text = (
             f"工程 {to} に戻します。開き直す工程: {'・'.join(reopened)}。開き直すとレビューの区分が新しくなり、通常ラウンドから数え直します"
         )
-        back = _recover_cmd(s, REOPEN, "--to", to, ask=_ANSWER_ASK)
+        back = _recover_cmd(s.machine_id, s.stage, s.stop, REOPEN, "--to", to, ask=_ANSWER_ASK)
         out.append({"choice": REOPEN, "label": f"C. 前の工程（{to}）に戻す", "text": text, "recommended": False, "to": to, "command": back})
     cancel_text = (
         "このスプリント全体を中止します。止まった工程だけでなく、ステートマシンの未完了の工程すべてとステートマシン自体を中止します。"
         "中止した後は retry --later reopen でも開き直せません"
     )
-    cancel = _recover_cmd(s, CANCEL, ask=_ANSWER_ASK)
+    cancel = _recover_cmd(s.machine_id, s.stage, s.stop, CANCEL, ask=_ANSWER_ASK)
     out.append({"choice": CANCEL, "label": "D. このスプリント全体を中止する", "text": cancel_text, "recommended": False, "command": cancel})
     return out
 
@@ -261,5 +261,4 @@ def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) ->
     shown = {"value": answered.get("value"), "to": answered.get("to"), "answer": answered.get("answer"), "by": answered["by"]}
     shown = {**shown, "via": answered["via"], "answer-id": answered.get("answer_id")}
     rest = [f"--{key}={value}" for key, value in shown.items() if value is not None and value != ""]
-    s = Stop(machine_id, stage, int(answered["stop"]), "", (), Restart(False), False, False, {})
-    return _recover_cmd(s, str(answered["choice"]), *rest, ask=())
+    return _recover_cmd(machine_id, stage, int(answered["stop"]), str(answered["choice"]), *rest, ask=())
