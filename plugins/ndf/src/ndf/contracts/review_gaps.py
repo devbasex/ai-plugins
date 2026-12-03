@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from typing import Any, Optional
+
 # 欠けの種類: 未解決の指摘・まだ直すか見送るかが決まっていない変更要求・MVV に反する指摘か根拠の記述の検査の状況
 GAP_UNRESOLVED, GAP_UNHANDLED, GAP_MVV = "unresolved_finding", "unhandled_finding", "mvv_unresolved"
 # 延長ラウンドが要るのに予備延長枠が残らない欠け（#4850 の決定 4）と、その名前の接頭辞（`extension_rounds>=<続けるのに要る値>`）
@@ -16,3 +19,18 @@ GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = "unreviewed_fix", "last_round"
 CITATION_CHECK, UNSENT_CITATIONS = "citation_check", "unsent_citations"
 # `.ndf/` の設定を書き換える承認の質問の区分（AskUserQuestion の `metadata.source`。共通原則の C7）
 REDLINE_C7 = "ndf-ask:redline:C7"
+
+
+def required_name(required: int) -> str:
+    """延長枠切れの欠けの名前（`extension_rounds>=<続けるのに要る値>`）。読む側は `required_of`。"""
+    return f"{REQUIRED_PREFIX}{required}"
+
+
+def required_of(gaps: Sequence[Mapping[str, Any]]) -> Optional[int]:
+    """延長枠切れの欠けの名前 `extension_rounds>=<整数>` の整数。形が違えば None。作る側は `required_name`。"""
+    for g in gaps:
+        name = g.get("name")
+        if g.get("kind") == GAP_NO_EXTENSION and isinstance(name, str) and name.startswith(REQUIRED_PREFIX):
+            digits = name.removeprefix(REQUIRED_PREFIX)
+            return int(digits) if digits.isdigit() and int(digits) >= 1 else None
+    return None

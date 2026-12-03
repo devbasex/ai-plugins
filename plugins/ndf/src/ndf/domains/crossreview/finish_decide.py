@@ -333,7 +333,7 @@ def _extension_gaps(review: Review) -> list[dict[str, str]]:
     `last_round` の欠けを足す（#5120）。要る値の無い要約（駆動を通さずに作ったもの）は、これまでの名前 `rounds` のまま。"""
     ext = review.extension if review.extension is not None else {}
     required = ext.get(EXTENSION_REQUIRED)
-    name = f"{review_gaps.REQUIRED_PREFIX}{required}" if type(required) is int else "rounds"
+    name = review_gaps.required_name(required) if type(required) is int else "rounds"
     gaps = [_gap(GAP_NO_EXTENSION, name, review.stop[1] if review.stop else "")]
     if ext.get(GAP_UNREVIEWED_FIX):
         gaps.append(_gap(GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME, "最後のラウンドで直した修正を、レビューする AI がまだ読んでいない"))

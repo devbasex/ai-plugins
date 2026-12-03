@@ -148,13 +148,8 @@ def recovery_target(template: str, gaps: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def required_of(gaps: Sequence[Mapping[str, Any]]) -> Optional[int]:
-    """延長枠切れの欠けの名前 `extension_rounds>=<整数>` の整数。形が違えば None。"""
-    for g in gaps:
-        name = g.get("name")
-        if g.get("kind") == review_gaps.GAP_NO_EXTENSION and isinstance(name, str) and name.startswith(review_gaps.REQUIRED_PREFIX):
-            digits = name.removeprefix(review_gaps.REQUIRED_PREFIX)
-            return int(digits) if digits.isdigit() and int(digits) >= 1 else None
-    return None
+    """延長枠切れの欠けの名前 `extension_rounds>=<整数>` の整数。形が違えば None（契約の層の `review_gaps.required_of`）。"""
+    return review_gaps.required_of(gaps)
 
 
 def passes_review(restart: Restart, steps: Sequence[str]) -> bool:
