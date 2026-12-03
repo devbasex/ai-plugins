@@ -191,3 +191,10 @@ def test_no_reserve_after_an_errored_major_fix_reports_the_unreviewed_fix(got: S
     rows = _exhausted("", {rd.CRITICAL_KEY: False})
     final, stop, extension = drive._rounds_from(_run(rows, "", 2), _launch)
     assert (final, stop[0], extension["unreviewed_fix"], got.rounds) == (fin.MAX_ROUNDS, "incomplete", True, [])
+
+
+def test_no_reserve_after_a_signed_off_round_reports_no_unreviewed_fix(got: SimpleNamespace) -> None:
+    """責了で終えたラウンドの修正は、直した側の責任でレビュー済みと同じに扱うので、延長枠切れでも読まれていない修正に数えない。"""
+    rows = _exhausted("", {rd.CRITICAL_KEY: False, "verdict": fin.SIGNED_OFF})
+    final, stop, extension = drive._rounds_from(_run(rows, "", 2), _launch)
+    assert (stop[0], extension["unreviewed_fix"], got.rounds) == ("incomplete", False, [])

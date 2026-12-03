@@ -1000,6 +1000,12 @@ def _pooled(run: _Run) -> list[Mapping[str, Any]]:
     return rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
 
 
+def _unread_fix(last: Mapping[str, Any]) -> bool:
+    """区分の最後のラウンドに、相手役がまだ読んでいない修正が残るか。責了（`signed_off`）で終えたラウンドの修正は、直した側の責任で
+    レビュー済みと同じに扱うので数えない。"""
+    return last.get("verdict") != fin.SIGNED_OFF and rd.unreviewed_fix(last)
+
+
 def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: Sequence[Mapping[str, Any]]) -> Outcome:
     """延長ラウンドが残らないので何も起動せずに `incomplete` で止め、続けるのに要る値と最後の修正が読まれたかを要約へ残す（#5120）。
     読まれていない修正は重要度を問わずに判定する（major の修正を送った後に誤りで止まった区分も載せる）。critical の修正を読み直す
@@ -1007,6 +1013,6 @@ def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: Sequence[Map
     detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
     run.stop = ("incomplete", detail)
     pooled = _pooled(run)
-    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and rd.unreviewed_fix(pooled[-1]))
+    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and _unread_fix(pooled[-1]))
     run.note(first, "plan", "延長ラウンドが残らない", detail)
     return _summary(run, fin.MAX_ROUNDS, _this_run(run, first, resumed))
