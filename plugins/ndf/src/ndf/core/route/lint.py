@@ -301,6 +301,17 @@ def current_key(
     return key, frozenset(i for i, s in enumerate(suites, 1) if s.name in bounds.advisory)
 
 
+def _project_of(read: Optional[tuple[Path, object]]) -> Mapping[str, Any]:
+    """`lint_steps.read_lint_settings` が返した設定の中身。設定が無いか中身が辞書でなければ空。"""
+    return read[1] if read is not None and isinstance(read[1], Mapping) else {}
+
+
+def _lint_section(project: Mapping[str, Any]) -> tuple[Mapping[str, Any], list[scoped.LintSuite]]:
+    """設定の `test` の節（辞書でなければ空）と、そこから取り出した静的解析の suite（`scoped.lint_suites`）。"""
+    test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
+    return test, scoped.lint_suites(test)
+
+
 def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> bool:
     """`cwd` で `--log-dir log_dir` の `ndf route lint` を打てば、suite を打たずに合格の記録を使うか（決定 8 と同じ突き合わせ）。
 
@@ -314,9 +325,8 @@ def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> boo
         read = lint_steps.read_lint_settings(cwd)
     except declared.NdfSettingsError:  # noqa: NDF401 ファイル: 読めない設定では突き合わせられないので、静的解析から流し直す
         return False
-    project = read[1] if read is not None and isinstance(read[1], Mapping) else {}
-    test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
-    suites = scoped.lint_suites(test)
+    project = _project_of(read)
+    suites = _lint_section(project)[1]
     if not suites or _names_twice(suites):
         return False
     key, soft = current_key(suites, LintBounds.of(project), probe(cwd), secret)
@@ -863,8 +873,7 @@ class Tools:
 
 def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: Tools) -> int:
     runner, clock, start = tools.runner, tools.clock, tools.start
-    test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
-    suites = scoped.lint_suites(test)
+    test, suites = _lint_section(project)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
     unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
@@ -936,7 +945,7 @@ def cmd_lint(
         return _emit_stopped(a, result.stopped(TOOL, "invalid", f"設定 {exc.path} を読めない: {exc.cause}"))
     except OSError as exc:
         return _emit_stopped(a, _os_failure(exc))
-    project = read[1] if read is not None and isinstance(read[1], Mapping) else {}
+    project = _project_of(read)
     try:
         return _lint(a, cwd, project, Tools(runner, clock, probe, start, allow))
     except slots.Stopped as exc:
