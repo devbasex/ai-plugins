@@ -134,7 +134,10 @@ def settings_state(main: Path) -> str:
 
 
 def blocked_detail(main: Path, state: str) -> str:
-    """書けない設定で A の回答を断る文（記録の前の確かめと、書き換えの再開で同じ文を返す）。"""
+    """書けない設定で A の回答を断る文（記録の前の確かめと、書き換えの再開で同じ文を返す）。
+
+    廃止したキーの案内は、`--apply` が `.ndf/` を書き換えるので（共通原則 C7）、差分を利用者に示して承認を得てから打つと案内する（PR #5168 のレビューの r1-3）。
+    """
     path = review_path(main)
     if state == LINKED:
         return (
@@ -142,8 +145,8 @@ def blocked_detail(main: Path, state: str) -> str:
         )
     if state == LEGACY:
         return (
-            f"{path} の limits.rounds は廃止した。ndf settings migrate --root {main} で示された差分を確かめ、示された --apply <差分のハッシュ> を"
-            "付けて打ち直して適用してから、同じ recover を打ち直す"
+            f"{path} の limits.rounds は廃止した。ndf settings migrate --root {main} を打って差分を利用者に示し、"
+            "利用者が承認してから --apply <差分のハッシュ> を付けて打ち直し、同じ recover を打ち直す。承認を得ずに --apply を打たない"
         )
     if state == READ_ONLY:
         return f"{path.parent} に書き込めず、{path} を置き換えられない。書き込めるようにしてから、同じ recover を打ち直す"
