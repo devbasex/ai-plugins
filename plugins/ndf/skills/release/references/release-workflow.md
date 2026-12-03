@@ -41,6 +41,10 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
+**`prs` の入力が無い写しは、今のテンプレートで置き換える。** `prs` が無いと、まとめたリリースの組み立て（`assemble --prs`）が渡す
+入力を workflow が受けず、本番ブランチへまだ入っていないスプリントの PR を入れて組めない。置き換えるときは `prs` の入力と、ジョブの
+`with.prs` を写す（`NDF_TAG` は書き換えたまま残す）。
+
 ## テンプレートの置き方
 
 テンプレートは、NDF のリポジトリにある再利用可能なワークフロー（`.github/workflows/ndf-release-reusable.yml`）を `uses:` で
@@ -60,6 +64,7 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | `step` | すべて | `assemble`・`merge`・`publish` |
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
+| `prs` | `assemble` | 本番ブランチへ入れてから組むスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る。範囲の種類が `trunk` の設定だけ）。空なら入れずに組む |
 | `pr` | `merge` | マージするリリースの PR の番号 |
 | `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
 | `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |

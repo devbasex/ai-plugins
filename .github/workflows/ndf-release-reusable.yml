@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      prs:
+        description: assemble で本番ブランチへ入れてから組むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。#5119）
+        required: false
+        type: string
+        default: ""
       pr:
         description: merge するリリースの PR の番号
         required: false
@@ -171,6 +176,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           LEVEL: ${{ inputs.level }}
           UNITS: ${{ inputs.units }}
+          PRS: ${{ inputs.prs }}
           BASE: ${{ needs.branches.outputs.base }}
           PRODUCTION: ${{ needs.branches.outputs.production }}
         run: |
@@ -184,6 +190,10 @@ jobs:
           extra=()
           if [ "${#units[@]}" -gt 0 ]; then
             extra=(--units "${units[@]}")
+          fi
+          read -r -d '' -a prs <<< "$PRS" || true
+          if [ "${#prs[@]}" -gt 0 ]; then
+            extra+=(--prs "${prs[@]}")
           fi
           "$NDF" release-steps assemble --root repo --channel "$CHANNEL" --level "$LEVEL" \
             --base "$BASE" --production "$PRODUCTION" "${extra[@]}"
