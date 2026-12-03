@@ -78,7 +78,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 回答を行へ当て、出し直しで回答を引き継ぐか外し、回答した行の値を要約へ渡し、見送り済みの一覧へ `answered_head` を足す | `answers`・`finish_decide` | `FindingJournal` | 新設: `FindingJournal.apply_answers`・`_drop_answer`。変更: `FindingJournal._raised_again`・`FindingJournal.enter`・`FindingJournal.carry`・`FindingJournal.findings`・`FindingJournal.skipped_entries`・`FindingJournal.apply_fix`・`_classify`・`_unclassify` |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 保留の欠けをどの停止の理由でも出し、回答した指摘を人の判断待ちに数えない | `records.mvv_decide` | `Finding` | 変更: `Finding`（欄 `answered`）・`_finish`・`_held_gaps`。名前を変える: `_held` → `held` |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | 変更 | 有効な `fix` の回答を持つ行を、判定役の確認で下げない（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `records.mvv_decide` | モジュール | 変更: `_never_lowered` |
-| `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | 有効な `fix` の回答を持つ行を、変えた行によらず修正へ進める（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `records.mvv_decide` | モジュール | 変更: `proceeds` |
+| `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | 有効な `fix` の回答を持つ指摘の行（ジャーナルの 1 件）を、指摘の位置が PR の差分で変えたコードの行の内か外かによらず、範囲外の後回しにせず修正へ進める（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `records.mvv_decide` | モジュール | 変更: `proceeds` |
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 行の欄の名前 `answered` を持つ（設計文書の触るファイルの一覧に無く、詳細設計で足した） | 無し | モジュール | 新設: 定数 `REVIEW_ANSWERED` |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 変更 | 停止に残す再利用の値を作り、今の起動の値と照らす | 無し | モジュール | 新設: `reuse_basis`・`held_reusable` |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 修正担当へ渡す `fix` の回答の行に添える文を返す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `review-criteria.json` | モジュール | 新設: `fixer_answered` |
@@ -121,7 +121,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 事前条件: 呼び手が PR の状態のロックを持ち、対象のリポジトリと PR の番号を照らし終えている。`held` は、呼び手が今の行から作った `Finding` に `fin.held` を当てた値（行が無ければ偽）
   - 事後条件: 足したときは `answers` の末尾に設計文書の欄をそろえた 1 件がある。前の記録は書き換えない。`data` を変えるだけで、状態ファイルへ書くのは呼び手である
     - `basis` は、`stop` が停止の id なら停止の `findings` の写し
-    - `stop` が `legacy` なら `basis_of(今の行, 最後のラウンドの head)`
+    - `stop` が `legacy` なら `basis_of(今の行, 最後のラウンドの head)`。`legacy` は、保留の停止の記録（`held_stops`）が 1 件も無い状態ファイル、つまりこの変更の前に止まった PR の指摘に回答するときに、作業を進める AI が `answer` の入力の `stop` に渡す値である（設計文書の「入出力のコントラクト」の入力の行）。停止の写しが無いので、回答の対象を今の行から作る
 - `cmd_answer`
   - 副作用: 状態ファイルを書く（`store.write_locked`）。ロックファイルを取って外す
 
@@ -347,7 +347,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 
 ### 処理の手順
 
-`_held_start` の判定（`P` は `cfg.round_pool`。上の行を先に当てる。表は設計文書の「始めの区分の決め方」を関数の値で書き直したもの）:
+`_held_start` の判定（`P` は `cfg.round_pool`。上の行を先に当てる。表は設計文書の「始めの区分の決め方」を関数の値で書き直したもの）。表の「今の区分」は、この起動で `_held_start` が切り替えを決める前の区分で、`answers.current_pool(data, P)` の値（`P` の最後の切り替え先。切り替えが無ければ `P`）である。変える前の実装の区分を指す語ではない:
 
 | 条件 | 結果 |
 | --- | --- |
@@ -355,8 +355,8 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `cfg.stop_on_hold`、`open_stop(P)` があり、`unapplied` が空でない | `switch(P, "answers", 停止の id)` |
 | `cfg.stop_on_hold`、`open_stop(P)` があり、`_input_changed` が真 | `switch(P, "input", 停止の id)` |
 | `cfg.stop_on_hold`、`open_stop(P)` があり、`returnable` が真 | 上の「保留の結果を返す経路」の `Outcome`（`held_stop` に停止の id）を返す。相手役も修正担当も起動しない |
-| `cfg.stop_on_hold`、`open_stop(P)` があり、ほか | 何もしない（今の区分で数える） |
-| `unapplied` が空でなく、今の区分で作った計画で `rd.next_slot(plan, in_pool, n, rd.first_extend(plan, last))` が None | `switch(P, "exhausted", 開いた停止の id か "")` |
+| `cfg.stop_on_hold`、`open_stop(P)` があり、ほか | 何もしない（切り替えず、今の区分のままラウンドを数える） |
+| `unapplied` が空でなく、今の区分で作った計画 `plan`（`drive._plan(run)`）で `drive._next_slot(run, plan, rd.first_extend(plan, last))` が None（`last` は今の区分の最後のラウンドの記録で、無ければ空。`_next_slot` は中で `rd.next_slot(plan, 今の区分のラウンドの記録, ラウンドの記録の総数 + 1, 延長の理由)` を呼ぶ。下の「既存の部品の再利用」の `_held_start` の行と同じ呼び方） | `switch(P, "exhausted", 開いた停止の id か "")` |
 | ほか | 何もしない |
 
 `returnable` に渡す値:
