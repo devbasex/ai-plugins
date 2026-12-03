@@ -37,7 +37,6 @@ from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
-from ndf.domains.release import names_decide
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
@@ -127,7 +126,7 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
 
 def is_assembled_branch(release: Mapping[str, Any], ref: str) -> bool:
     """組み立てが作る PR のブランチか（版上げの PR のブランチか、まとめの PR のブランチ）。"""
-    return is_bump_branch(release, ref) or names_decide.bundle_numbers(ref) is not None
+    return is_bump_branch(release, ref) or branch_strategy.bundle_numbers(ref) is not None
 
 
 def workflow_input_names(text: str) -> frozenset[str]:
@@ -136,8 +135,8 @@ def workflow_input_names(text: str) -> frozenset[str]:
         doc = YAML(typ="safe").load(text)
     except YAMLError as exc:
         raise ra.PortError(f"CD の workflow を YAML として読めない: {exc}") from None
-    triggers = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
-    dispatch = triggers.get("workflow_dispatch") if isinstance(triggers, dict) else None
+    triggers = (doc["on"] if "on" in doc else doc.get(True)) if isinstance(doc, dict) else None
+    dispatch = triggers.get(DISPATCH_EVENT) if isinstance(triggers, dict) else None
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
     return frozenset(str(k) for k in inputs) if isinstance(inputs, dict) else frozenset()
 

@@ -25,20 +25,16 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import NamedTuple, Optional
 
+from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_method import QUEUE
 from ndf.domains.release import names_decide
 
 
-class Route(NamedTuple):
-    """版上げの経路。`release_pr` が偽なら版上げの PR を作らない。`bump` が偽なら版数・タグ・Release を作らない。"""
-
-    release_pr: bool
-    bump: bool
-    source: str | None
-    target: str
-    sync: bool
-    collects_units: bool = False
+# 版上げの経路と、設定がまとめたリリースの対象かの理由は `core.branch_strategy` が持つ（`progress` も読む）
+Route = branch_strategy.Route
+route_of = branch_strategy.route_of
+bundle_unsupported = branch_strategy.bundle_unsupported
 
 
 class Landing(NamedTuple):
@@ -50,21 +46,6 @@ class Landing(NamedTuple):
     admin: bool
 
 
-def route_of(strategy: Strategy) -> Route:
-    """設定から版上げの経路を決める。"""
-    sec = strategy.section
-    rs = sec["release_strategy"]
-    prod, base = strategy.production, strategy.base
-    versioned = sec["release"]["version_store"]["kind"] != "none"
-    if sec["approval"]["target"] == "production_pr":
-        return Route(False, False, None, prod, False)
-    if rs == "merge_base_branch":
-        return Route(True, versioned, base, prod, True)
-    if rs == "release_branch":
-        return Route(True, True, prod, prod, True, collects_units=True)
-    return Route(True, True, prod, prod, False)
-
-
 def landing_of(strategy: Strategy) -> Landing:
     """本番の PR のマージの主体と方式。迂回は `method: direct` で `admin: true` のときだけ（#3672 の I6）。"""
     return Landing(
@@ -73,21 +54,6 @@ def landing_of(strategy: Strategy) -> Landing:
         strategy.merge_commit,
         strategy.merge_admin is True and strategy.merge_method == "direct",
     )
-
-
-def bundle_unsupported(strategy: Strategy) -> Optional[str]:
-    """設定がまとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の対象でなければ理由の文、対象なら None。
-
-    対象は、範囲の種類が `trunk`（版上げの PR の起点が本番ブランチ）で、`merge.commit` が `merge` で、バージョン番号を持つ設定である。
-    `squash`・`rebase` は GitHub のマージコミットの件名（含む PR を数える元）を作らず、バージョン番号の無い設定は版上げの PR を作らない。"""
-    route = route_of(strategy)
-    if not route.release_pr or route.collects_units or (route.source == strategy.base and strategy.base != strategy.production):
-        return f"リリース方式 {strategy.release_strategy} は、範囲の種類が trunk でない（未マージのスプリントの PR を入れて組むのは trunk だけ）"
-    if strategy.merge_commit != "merge":
-        return f"merge.commit が {strategy.merge_commit} で、merge でない（スプリントの PR のマージコミットの件名から含む PR を数える）"
-    if not strategy.has_version_number:
-        return "バージョン番号を持たない設定（version_store が none）は、版上げの PR もまとめの PR も作らない"
-    return None
 
 
 def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:

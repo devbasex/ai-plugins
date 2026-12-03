@@ -11,7 +11,7 @@ from typing import Any
 
 from ndf.adapters.git import GitError
 from ndf.core import durable
-from ndf.progress.plan import release_assemble, release_ports
+from ndf.progress.plan import release_assemble, release_ports, release_settle
 from ndf.progress.plan.run_decide import Assemble, Settle
 
 
@@ -36,19 +36,19 @@ def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, 
 
 @durable.step
 def settle_release(spec: dict[str, Any], ready: str, base: str) -> dict[str, Any]:
-    """承認の後のまとめたリリースを 1 つ進める耐久ステップ（`release_assemble.advance_settle`）。口を用意できないときの扱いは
+    """承認の後のまとめたリリースを 1 つ進める耐久ステップ（`release_settle.advance_settle`）。口を用意できないときの扱いは
     `assemble_release` と同じである。"""
     try:
         found = release_ports.real_ports(spec, Path(base))
     except (release_assemble.PortError, GitError) as exc:
         return {"ok": False, "step": release_assemble.SETTLE, "detail": str(exc)}
-    return release_assemble.advance_settle(spec, ready, found)
+    return release_settle.advance_settle(spec, ready, found)
 
 
 @durable.step
 def give_up_settlement(spec: dict[str, Any], ready: str, failure: dict[str, Any]) -> dict[str, Any]:
-    """失敗が続いた承認の後の手を人へ知らせる耐久ステップ（`release_assemble.give_up_settle`）。"""
-    return release_assemble.give_up_settle(spec, ready, failure)
+    """失敗が続いた承認の後の手を人へ知らせる耐久ステップ（`release_settle.give_up_settle`）。"""
+    return release_settle.give_up_settle(spec, ready, failure)
 
 
 def perform(spec: dict[str, Any], act: Assemble | Settle, base: Path) -> dict[str, Any]:
