@@ -128,7 +128,9 @@ def require_queue_takes_bundle(hub: GitHub, production: str, strategy: Strategy)
     try:
         rules = github_rules.rule_facts_of(hub.branch_rules(production), ())
     except GitHubError as exc:
-        raise AssembleError(f"本番ブランチ {production} の規則を読めず、まとめの PR を merge queue へ入れられるか確かめられない: {exc}") from None
+        raise AssembleError(
+            f"本番ブランチ {production} の規則を読めず、まとめの PR を merge queue へ入れられるか確かめられない: {exc}"
+        ) from None
     if rules.queue_grouping != merge_method.ALLGREEN:
         shown = rules.queue_grouping or "merge queue が無いか方式を読めない"
         raise AssembleError(
