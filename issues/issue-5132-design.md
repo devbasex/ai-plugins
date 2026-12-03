@@ -104,7 +104,7 @@ graph LR
 ### 決定 4: 範囲を hook に絞るため、読み手役のステップと記録のコマンドを残す
 
 - **質問**: 記録を作るコマンドと、手順書の決まりを残すか。コマンドは `ndf document-rebuild gate`・`ndf records reading add`・`ndf records reading check` である
-- **選んだ案**: コマンドとステップは残す。手順書は、質問を出す前に記録を作る・確かめる手順を必須から外す。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く。承認の質問の出し方は次のとおり書き直す
+- **選んだ案**: コマンドとステップは残す。手順書は、hook を通すために記録を作る・確かめる手順を外す。承認ゲートの質問を出す前の `check` は、質問と回答のコマンドが同じ対象を指すかを確かめるために残す。読み手役のステップが何のためにあるかは、承認資料を読み手に通じる文にするため、と書く。承認の質問の出し方は次のとおり書き直す
 
 承認ゲートの質問を作るコマンドは、場面によって違う。
 
@@ -115,8 +115,8 @@ graph LR
 
 | 場面 | これまでの手順書 | この設計での手順書 |
 | --- | --- | --- |
-| 工程の承認ゲートで質問を出す | `ndf records reading check --questions-out` で記録と突き合わせ、返った質問を出す | 読み手役のステップの結果の `outputs.questions` が指す `questions.json` の質問を、1 字も変えずに出す。記録との突き合わせは打たない |
-| 工程の外で承認を求める（会話のセッションのリリースなど） | `ndf document-rebuild gate` を打ち、記録と突き合わせてから出す | `ndf document-rebuild gate` を打ち、`outputs.questions` の質問をそのまま出す |
+| 工程の承認ゲートで質問を出す | `ndf records reading check --questions-out` で記録と突き合わせ、返った質問を出す | `ndf records reading check` に、回答のコマンド（`routes`）と提示資料の隣の対象のファイルから HEAD・マージ先・題と本文のハッシュを渡し、成功したときに書き出された質問を 1 字も変えずに出す。記録との違いで止まれば `ndf progress reread` で作り直す。`questions.json` は後から更新されず、HEAD を変えずに題や本文が直されると、古い質問と新しい回答のコマンドが組み合わさるため（PR #5170 のレビューの指摘で、`check` を打たない案から改めた） |
+| 工程の外で承認を求める（会話のセッションのリリースなど） | `ndf document-rebuild gate` を打ち、記録と突き合わせてから出す | これまでどおり。`ndf document-rebuild gate` を打ち、`ndf records reading check` が成功したときに書き出された質問をそのまま出す |
 | `finish` で手で終えた設計の回答待ち | `ndf records reading check --gate design` で対象と記録を確かめる。記録が無ければ `ndf document-rebuild gate --no-doc-fix` で読み手役に記録させ、`check` を打ち直してから、書き出された質問を出す | 新しい一時ファイルを出力先にして、`ndf records reading check` を 1 回打つ（コマンドは表の下）。結果ごとの扱いは表の下の 2 つ目の表のとおり |
 | `finish` で手で終えたデプロイなしの回答待ち（人が会話している実行） | 質問を出す前に止まり、問えない理由と承認資料のパスを利用者へ報告する | これまでどおり止まって報告する。止まる理由は、hook ではなく、リリースせずに終えてよいかを問う質問を作るコマンドが無いことである（`ndf records reading check --gate release` はリリースを承認する質問を作り、中身が違う）。手順書の理由の文だけを直す |
 | 判断の質問（`ndf-ask:`） | 質問を JSON に書き、`ndf records reading add` で記録してから出す | 記録せずに出す。`ndf records reading add` は任意の確かめとして残す |
