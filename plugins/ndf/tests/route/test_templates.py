@@ -625,6 +625,19 @@ def test_design_pr_review_fixes_a_failed_design_check_and_reviews_the_fixed_vers
     assert check[check.index("--base") + 1] == "sprint/s1"
 
 
+def test_design_pr_review_with_the_extension_rounds_used_up_reaches_the_design_check_and_stops_at_the_fixed_review():
+    """#5120: 延長枠切れ（`incomplete`）は設計の検査へ進み、検査が落ちて直した版をレビューし直しても同じ区分で枠が残らないので、
+    `review-fixed` が `incomplete` で終わるとプランはそこで止まる（行き先を持たないので、設計承認ゲートへは進まない）。"""
+    plan = plan_of("design_pr_review", review=["review"])
+
+    visited, state = walk(
+        plan, {"review": [stopped("incomplete")], "design-check": [stopped("check_failed")], "review-fixed": [stopped("incomplete")]}
+    )
+
+    assert visited == ["review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed"]
+    assert state.status != OK
+
+
 def test_a_single_design_pr_review_hands_no_findings_file():
     # 指摘ファイルを書くのは工程から組む経路だけなので、単発のプランは --findings を渡さない
     given = values("design_pr_review", review=["review"])

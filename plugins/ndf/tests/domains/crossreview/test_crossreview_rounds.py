@@ -12,6 +12,9 @@ from ndf.domains.crossreview import rounds_decide as rd
 
 CR = rd.CHANGES_REQUIRED
 FIX = {"fixed": ["r1-1"]}
+# 相手役がまだ読んでいない修正のコミットを持つラウンドのキー（修正のコミットがラウンドの読んだ head と違う。#5120）
+UNREAD = {"fix": {"commit": "c1", "fixed": ["r1-1"]}, "head": "h0"}
+CRITICAL_UNREAD = {**UNREAD, rd.CRITICAL_KEY: True}
 
 
 def _r(n: int, verdict: str, kind: str = rd.NORMAL, extended: Optional[str] = None, last: Optional[bool] = False, **extra: Any) -> dict:
@@ -147,7 +150,7 @@ def test_error_in_the_fourth_normal_round_resumes_with_an_extension_round() -> N
 
 
 def test_stop_after_a_critical_fix_in_the_last_round_resumes_with_a_critical_extension_round() -> None:
-    rounds = [*_normal(3), _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True})]
+    rounds = [*_normal(3), _r(4, CR, last=True, **CRITICAL_UNREAD)]
     assert _first(rounds) == rd.Slot(5, rd.EXTENSION, rd.CRITICAL_FIXED, True)
 
 
@@ -161,7 +164,7 @@ def test_stop_after_a_fix_without_critical_in_an_exhausted_extension_round_retur
     """予備延長枠を使い切った延長ラウンドで critical の無い修正の後に止まった再開は、ValueError でなく人へ戻す（None）。"""
     rounds = [
         *_normal(3),
-        _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True}),
+        _r(4, CR, last=True, **CRITICAL_UNREAD),
         _r(5, fin.CONVERGED, rd.EXTENSION, rd.CRITICAL_FIXED, True),
         _r(6, CR, rd.EXTENSION, rd.RERUN, True, fix=FIX),
     ]
@@ -180,8 +183,8 @@ def test_inherited_critical_without_reserve_returns_none_and_not_an_error() -> N
     """通常 4・延長 1（critical）・延長 2（critical、errored）の後の再開は、人へ戻す。"""
     rounds = [
         *_normal(3),
-        _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True}),
-        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **{rd.CRITICAL_KEY: True}),
+        _r(4, CR, last=True, **CRITICAL_UNREAD),
+        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD),
         _r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True),
     ]
     assert _first(rounds) is None
@@ -191,14 +194,87 @@ def test_inherited_critical_without_reserve_returns_none_and_not_an_error() -> N
 
 def test_critical_fix_without_reserve_is_an_error() -> None:
     """`pre_fix` を通さずに修正担当を起動した（予備延長枠の残らない最後のラウンドで critical を直した）。"""
-    critical = {rd.CRITICAL_KEY: True}
     rounds = [
         *_normal(4),
-        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **critical),
-        _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **critical),
+        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD),
+        _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD),
     ]
     with pytest.raises(ValueError):
         rd.next_slot(_plan(rounds), rounds, 7, rd.CRITICAL_FIXED)
+
+
+# --- unreviewed_fix・reserve_short（#5120 の Task 4） ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("row", "want"),
+    [
+        ({"fix": {"commit": "c1"}, "head": "h0"}, True),
+        ({"fix": {"commit": "h0"}, "head": "h0"}, False),  # 全件を見送ってコミットが進まなかったラウンド
+        ({"fix": {"commit": None}, "head": "h0"}, False),
+        ({"fix": {"commit": ""}, "head": "h0"}, False),
+        ({"fix": {"fixed": ["r1-1"]}, "head": "h0"}, False),
+        ({"head": "h0"}, False),
+        ({}, False),
+    ],
+)
+def test_unreviewed_fix_is_a_fix_commit_that_differs_from_the_head_the_round_read(row: dict, want: bool) -> None:
+    assert rd.unreviewed_fix(row) is want
+
+
+def _two_extensions(last: dict) -> list[dict]:
+    """通常 4・延長 1（critical）・延長 2（最後は `last`）。設定の値 2 では予備延長枠が残らない。"""
+    return [*_normal(3), _r(4, CR, last=True, **CRITICAL_UNREAD), _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD), last]
+
+
+def test_reserve_short_when_the_last_round_has_an_unread_critical_fix_and_no_extension_round_is_left() -> None:
+    """進行中に延長の上限を 3 から 2 へ下げて再開した。最後の延長ラウンドが critical を直し、その修正を読む延長ラウンドが残らない。"""
+    rounds = [
+        *_two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, tests={"status": fin.TEST_NOT_RUN}, **CRITICAL_UNREAD))
+    ]
+    plan = _plan(rounds)
+    assert (plan.start, plan.extension_used, plan.reserve) == (rd.Start.RESUME, 2, 2)
+    assert rd.reserve_short(plan, rounds) is True
+    assert rd.required_extension(plan) == 3
+
+
+def test_reserve_short_is_false_while_an_extension_round_is_left_or_the_fix_is_not_critical() -> None:
+    one = [*_normal(3), _r(4, CR, last=True, **CRITICAL_UNREAD)]
+    assert rd.reserve_short(_plan(one), one) is False
+    plain = [*_two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **UNREAD))]
+    assert rd.reserve_short(_plan(plain), plain) is False
+    assert rd.reserve_short(_plan([]), []) is False
+
+
+def test_reserve_short_is_false_when_the_last_round_only_skipped_the_findings() -> None:
+    """修正担当が全件を見送ってコミットが進まなかった（`fix` の記録はあるが読まれていない修正は無い）。テストの再開へ進める。"""
+    skipped = {"fix": {"commit": "h0", "fixed": []}, "head": "h0", rd.CRITICAL_KEY: True}
+    rounds = _two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, tests={"status": fin.TEST_NOT_RUN}, **skipped))
+    assert rd.reserve_short(_plan(rounds), rounds) is False
+    assert _first(rounds) is None  # 枠が無いので、次のラウンドは回さない（誤りの検知にはしない）
+
+
+def test_reserve_short_is_false_for_an_extension_round_that_read_the_fix_and_only_stopped_in_the_tests() -> None:
+    """前の修正を読む延長ラウンドで、修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。"""
+    rounds = _two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, tests={"status": fin.TEST_NOT_RUN}, head="h1"))
+    assert rd.reserve_short(_plan(rounds), rounds) is False
+
+
+def test_reserve_short_does_not_apply_to_a_pending_round() -> None:
+    rounds = _two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD))
+    assert rd.reserve_short(_plan(rounds, _r(7, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True)), rounds) is False
+
+
+def test_a_gate_rejection_addition_lowers_the_required_extension_rounds() -> None:
+    """予備延長枠は設定の値に変更要求の回数を足した大きさなので、要る値はその分だけ下がる（設計書の「続けるのに要る値」の例）。"""
+    rounds = _two_extensions(_r(6, fin.CONVERGED, rd.EXTENSION, rd.CRITICAL_FIXED, True))
+    assert rd.required_extension(_plan(rounds)) == 3
+    assert rd.required_extension(_plan(rounds, rejections=2)) == 1
+    named = _pooled(
+        rounds,
+        "p",
+    )
+    assert rd.required_extension(named) == 1  # 区分に記録が無ければ使用済みの延長は 0
 
 
 # --- pre_fix・critical_like・ending ------------------------------------------------------------
@@ -390,6 +466,24 @@ def test_a_new_gate_rejection_with_no_default_history_starts_normal_without_reus
     rounds = [_r(1, fin.CONVERGED, pool="p")]
     got = rd.plan(rounds, None, rd.Counts(4, 2, 1, 0), True, pool="")
     assert got.start is rd.Start.FIRST
+
+
+def test_no_reserve_detail_names_the_value_to_set_and_how_to_continue() -> None:
+    """#5120: 延長枠切れの停止の文は、使用済みの延長の数・元の clone の設定で `limits.extension_rounds` を要る値以上にする操作・
+    続け方を載せる。要る値は、使用済みの延長の数に 1 を足し、足された変更要求の回数を引いた値。"""
+    rounds = _exhausted()
+    text = rd.no_reserve_detail(_plan(rounds), "")
+    assert "延長ラウンド 2" in text and "元の clone" in text and ".ndf/review.json" in text
+    assert "`limits.extension_rounds` を 3 以上" in text
+    assert "`routes.retry`" in text and "`ndf progress next <machine_id>`" in text and "ndf cross-review run" in text
+    assert "`limits.extension_rounds` を 1 以上" in rd.no_reserve_detail(_plan(rounds, rejections=2), "")
+    assert "シンボリックリンク" not in text
+
+
+def test_no_reserve_detail_tells_to_replace_a_linked_settings_with_a_real_file() -> None:
+    plan = _plan(_exhausted())
+    assert "シンボリックリンク" in rd.no_reserve_detail(plan, "", True)
+    assert "同じ区分を指定して" in rd.no_reserve_detail(_pooled(_exhausted(), "p"), "p")
 
 
 def test_no_reserve_detail_for_a_named_pool_does_not_suggest_switching_pools() -> None:

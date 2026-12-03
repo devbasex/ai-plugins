@@ -207,6 +207,8 @@ class _Run:
     local_ok: bool = False
     # ラウンドテストを実行できずに止まったときの停止理由と詳細（#4850 の決定 6）
     stop: Optional[tuple[str, str]] = None
+    # 延長ラウンドが残らない停止の、続けるのに要る値と最後の修正が読まれていないか（欠けに載せる。#5120）
+    extension: Optional[dict[str, Any]] = None
     # CI を読む口を作る（無ければ読まない）と、この起動で読んだ確定した CI の結果（HEAD ごと。#4850 の決定 7）
     ci_for: Optional[Callable[[], Optional[round_ci.CiPort]]] = None
     ci_seen: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -366,7 +368,7 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     review = fin.Review(
         final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop or drive_tests.unsigned_stop(final, last)
     )
-    review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed)
+    review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed, extension=run.extension)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)
     read = reviewed_pr.read_by_all_this_run(run.data, rounds)
@@ -955,6 +957,10 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
+    pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
+    if rd.reserve_short(plan, pooled):
+        # 最後のラウンドの修正を読む延長ラウンドが残らない（進行中に上限を下げた再開）。テストの再開より前に、何も回さず止める（#5120）
+        return _no_reserve(run, plan, pooled, first, 0)
     if (stopped := _tests_resume(run, plan)) is not None:
         ended, resumed = drive_tests.resume_tests(run, launch, stopped), 1
         _save(run)
@@ -965,7 +971,6 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     elif plan.start is rd.Start.PENDING:
         slot, extend = rd.resumed_slot(run.data[store.PENDING_REVIEW]["record"]), None
     else:
-        pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
         extend = rd.first_extend(plan, pooled[-1] if pooled else {})
     ran = False
     while (slot := slot or _next_slot(run, plan, extend)) is not None:
@@ -976,7 +981,15 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
             break
         extend, slot = (rd.CRITICAL_FIXED if slot.last else None), None
     if not ran and slot is None:
-        detail = rd.no_reserve_detail(plan, _run_pool(run))
-        run.stop = ("incomplete", detail)
-        run.note(first, "plan", "延長ラウンドが残らない", detail)
+        return _no_reserve(run, plan, rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run)), first, resumed)
     return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
+
+
+def _no_reserve(run: _Run, plan: rd.RoundPlan, pooled: Sequence[dict[str, Any]], first: int, resumed: int) -> Outcome:
+    """延長ラウンドが残らないので、相手役も修正担当も起動せずに `incomplete` で人へ戻す。続けるのに要る値と、最後のラウンドの修正が
+    読まれていないかを要約へ残す（結果の欠けになる。#5120）。"""
+    detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
+    run.stop = ("incomplete", detail)
+    run.extension = {"required": rd.required_extension(plan), "unreviewed_fix": bool(pooled) and rd.fixed_critical(pooled[-1])}
+    run.note(first, "plan", "延長ラウンドが残らない", detail)
+    return _summary(run, fin.MAX_ROUNDS, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)

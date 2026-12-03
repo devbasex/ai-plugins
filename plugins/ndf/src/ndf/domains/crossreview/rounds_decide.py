@@ -9,6 +9,7 @@
 - `critical_like`・`pre_fix`: 修正の前の判定（critical と同じに扱う項目があり、予備延長枠の残らない最後のラウンドは修正担当を起動しない）
 - `ending`: ラウンドの終わり方
 - `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
+- `unreviewed_fix`・`reserve_short`: 最後のラウンドの修正を相手役がまだ読んでおらず、読む延長ラウンドが残らない状態（#5120）
 - `normalize_legacy`: 11.0.54 までの状態から移すラウンドに種類を書く（決定 13 の「正規化」）
 
 状態もファイルも読まない。
@@ -171,17 +172,33 @@ def plan(
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
 
 
-def no_reserve_detail(plan_: RoundPlan, pool: str) -> str:
-    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。"""
+def required_extension(plan_: RoundPlan) -> int:
+    """延長ラウンドを 1 回始めるのに要る `limits.extension_rounds` の値。予備延長枠は設定の値に変更要求の回数を足した大きさなので、
+    使用済みの延長ラウンドの数に 1 を足し、足された変更要求の回数を引く（1 より小さければ 1）。"""
+    return max(1, plan_.extension_used + 1 - plan_.rejections)
+
+
+def no_reserve_detail(plan_: RoundPlan, pool: str, ignored: bool = False) -> str:
+    """延長ラウンドが要るのに予備延長枠が残らない起動の停止の詳細（#4850 の決定 4）。数は実際に使った区分 `pool` のもの。
+    設定を直す操作と続け方を載せる（#5120）。`ignored` は、設定がリンクのため `limits` を読まなかった起動か。"""
     advice = (
         "この区分の上限に達したので止めた。承認ゲートの変更要求の回数は、名前付きの区分の予備延長枠には足さない"
         if pool
         else "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
     )
     pool_prefix = f"区分 {pool} の" if pool else "PR を通した"
+    again = "同じ区分を指定して `ndf cross-review run` を再実行する" if pool else "`ndf cross-review run` を再実行する"
+    linked = (
+        "今回は元の clone の `.ndf` か `review.json` がシンボリックリンクのため `limits` を読んでいない。実体にしてから再実行する。"
+        if ignored
+        else ""
+    )
     return (
         f"{pool_prefix}通常ラウンド {plan_.normal_used} と延長ラウンド {plan_.extension_used}"
-        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}"
+        f"（予備延長枠 {plan_.reserve}）を使い切ったので、ラウンドを足さずに人へ戻す。{advice}。"
+        f"続けるには、worktree を作った元の clone の `.ndf/review.json` で `limits.extension_rounds` を {required_extension(plan_)} 以上にする。{linked}"
+        f"設定を直した後の続け方: 工程から始めたレビューは、工程の結果の `routes.retry` を実行し、続けて同じステートマシン ID を指定した "
+        f"`ndf progress next <machine_id>` を打つ（工程の打ち直しがレビューのステップを通る場合に限る）。単独で始めたレビューは、{again}"
     )
 
 
@@ -195,14 +212,30 @@ def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
         return REJECTED_BY_GATE
     if plan_.start is not Start.RESUME:
         return None
-    if _fixed_critical(last):
+    if fixed_critical(last):
         return CRITICAL_FIXED
     return plan_.stopped_extended if plan_.stopped_kind == EXTENSION else None
 
 
-def _fixed_critical(row: Mapping[str, Any]) -> bool:
-    """ラウンドが critical と同じに扱う項目を修正担当に直させたか。"""
-    return bool(row.get("fix")) and bool(row.get(CRITICAL_KEY))
+def unreviewed_fix(row: Mapping[str, Any]) -> bool:
+    """ラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。修正のコミットがラウンドの読んだ `head` と違えば残っている
+    （修正担当が全件を見送ってコミットが進まなかったラウンドは、`fix` の記録を持っても残っていない）。"""
+    fix = row.get("fix")
+    commit = fix.get("commit") if isinstance(fix, Mapping) else None
+    return isinstance(commit, str) and bool(commit) and commit != row.get("head")
+
+
+def fixed_critical(row: Mapping[str, Any]) -> bool:
+    """ラウンドが critical と同じに扱う項目を修正担当に直させ、その修正を相手役がまだ読んでいないか。"""
+    return unreviewed_fix(row) and bool(row.get(CRITICAL_KEY))
+
+
+def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
+    """区分の最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないか。`done` は区分の記録。
+    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開は対象外。"""
+    if plan_.start is Start.PENDING or not done:
+        return False
+    return fixed_critical(done[-1]) and plan_.reserve - _count(done, EXTENSION) <= 0
 
 
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
@@ -215,7 +248,7 @@ def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, 
     if plan_.reserve - _count(done, EXTENSION) > 0:
         return Slot(number, EXTENSION, reason, True)
     last = done[-1] if done else {}
-    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and _fixed_critical(last):
+    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and fixed_critical(last):
         raise ValueError(f"round {number - 1} で critical を直したが、その修正を読む延長ラウンドが残らない")
     return None
 

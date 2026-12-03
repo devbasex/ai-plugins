@@ -75,6 +75,10 @@ GAP_MVV = "mvv_unresolved"
 GAP_HELD = "held_finding"
 # 延長ラウンドが要るのに予備延長枠が残らない（#4850 の決定 4）
 GAP_NO_EXTENSION = "no_extension_round"
+# 延長枠切れの停止で、最後のラウンドの修正のコミットを相手役がまだ読んでいない（名前は `last_round`。#5120）
+GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = "unreviewed_fix", "last_round"
+# 要約の延長枠切れの欄（`required`: 続けるのに要る `limits.extension_rounds`、`unreviewed_fix`: 最後の修正が読まれていないか）
+EXTENSION = "extension"
 # 承認ゲートの判定に要る MVV の記録の行を書けなかった（#3959）
 RECORD_FAILED = "mvv_record_failed"
 # 必ず人の承認が要る操作に当たる指摘かどうかの欄（ジャーナルと要約の指摘）
@@ -123,7 +127,8 @@ class Review(NamedTuple):
     （中身は PR に無いので指摘にしない）。`stop` はラウンドテストを実行できずに止まったときの停止理由（`wait_timeout`・`infra_wait`・
     `deps_missing`）と詳細で、欠けの判定より先に当てる。`incomplete`（延長ラウンドが残らない）と `work_stopped`（最後のラウンドが
     誤りで終わった）の `stop` は、指摘を数えた後に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。
-    `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。"""
+    `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。`extension` は延長枠切れの停止の `required` と
+    `unreviewed_fix`（#5120）。"""
 
     final: str
     rounds: int
@@ -133,6 +138,7 @@ class Review(NamedTuple):
     stop: Optional[tuple[str, str]] = None
     tests: Optional[dict[str, Any]] = None
     signed_off: Optional[dict[str, Any]] = None
+    extension: Optional[dict[str, Any]] = None
 
 
 class Verdict(NamedTuple):
@@ -281,7 +287,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
-        gaps.append(_gap(GAP_NO_EXTENSION, "rounds", review.stop[1]))
+        gaps += _extension_gaps(review)
         return Verdict(STOPPED, "incomplete", f"{review.stop[1]}。{counts}", tuple(gaps), tuple(decisions), ())
     if review.final == INCOMPLETE_REVIEWERS:
         summary = f"{review.rounds} ラウンドで {review.final}（相手役が起動し直しても差分を読めなかった。理由は warnings）。{counts}"
@@ -306,6 +312,18 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
         decisions.append(_limit_decision(review))
         warnings = (f"収束ループは {review.final} で終わった（欠けは 0 件）",)
     return Verdict(OK, None, f"{review.rounds} ラウンドで {review.final}。{counts}", (), tuple(decisions), warnings)
+
+
+def _extension_gaps(review: Review) -> list[dict[str, str]]:
+    """延長枠切れの欠け。名前は続けるのに要る値（`extension_rounds>=<要る値>`）で、最後のラウンドの修正を相手役がまだ読んでいなければ
+    `last_round` の欠けを足す（#5120）。要る値の無い要約（駆動を通さずに作ったもの）は、これまでの名前 `rounds` のまま。"""
+    ext = review.extension or {}
+    required = ext.get("required")
+    name = f"extension_rounds>={required}" if type(required) is int else "rounds"
+    gaps = [_gap(GAP_NO_EXTENSION, name, review.stop[1] if review.stop else "")]
+    if ext.get(GAP_UNREVIEWED_FIX):
+        gaps.append(_gap(GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME, "最後のラウンドで直した修正を、レビューする AI がまだ読んでいない"))
+    return gaps
 
 
 def _id_of(item: dict[str, Any], prefix: str, i: int) -> str:
@@ -349,8 +367,12 @@ def as_review(data: Mapping[str, Any]) -> Review:
     stopped = (str(stop[0]), str(stop[1])) if isinstance(stop, list) and len(stop) == 2 else None
     tests, signed = data.get(TESTS), data.get(SIGNED)
     review = Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
+    extension = data.get(EXTENSION)
     return review._replace(
-        stop=stopped, tests=tests if isinstance(tests, dict) else None, signed_off=signed if isinstance(signed, dict) else None
+        stop=stopped,
+        tests=tests if isinstance(tests, dict) else None,
+        signed_off=signed if isinstance(signed, dict) else None,
+        extension=extension if isinstance(extension, dict) else None,
     )
 
 
@@ -366,6 +388,7 @@ def summary_of(review: Review, pr: int) -> dict[str, Any]:
         **({STOP: list(review.stop)} if review.stop is not None else {}),
         **({TESTS: review.tests} if review.tests is not None else {}),
         **({SIGNED: review.signed_off} if review.signed_off is not None else {}),
+        **({EXTENSION: review.extension} if review.extension is not None else {}),
     }
 
 
