@@ -30,7 +30,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Iterator, List, NamedTuple, Optional, Tuple, Union
+from typing import Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
 from urllib.parse import urlsplit
 
 from ndf import identity
@@ -90,12 +90,14 @@ _MERGE_HELP = "NDF のマージの手順（マージ先を確かめ、本番な�
 class ShellContext(NamedTuple):
     """文を打つシェルの環境。作業ディレクトリ `here`（決められなければ None）とマージ先 `gh_repo`（`GH_REPO` の値、無ければ None）。
     `script` は Bash の Tool に渡したコマンドの全文（ヒアドキュメントの本文を含む。証跡のマーカーを探す）。
-    `gh_host` は環境変数 `GH_HOST` の値（無ければ None）。"""
+    `gh_host` は環境変数 `GH_HOST` の値（無ければ None）。`added` は、その文の前に外した包む語に、後ろのコマンドへ引数を足しうる語
+    （`xargs`）があったか（文 1 つだけの値で、後の文へ持ち越さない）。"""
 
     here: Optional[Path]
     gh_repo: Optional[str]
     script: str = ""
     gh_host: Optional[str] = None
+    added: bool = False
 
 
 def judge(payload: dict, off: frozenset) -> Tuple[Optional[Verdict], Optional[float]]:
@@ -164,7 +166,8 @@ def _first_denial(parts: List[Union[List[str], str]], ctx: ShellContext, depth: 
                 ctx = moved
             continue
         # 文の前の一時的な代入（`GH_REPO=x gh ...`）はその文だけの環境にし、後の文へ持ち越さない
-        call_ctx = _assigned_ctx(ctx, raw[: len(raw) - len(words)])
+        prefix = raw[: len(raw) - len(words)]
+        call_ctx = _assigned_ctx(ctx, prefix)._replace(added=_adds_args(prefix))
         verdict = _statement_denial(call_ctx, words, depth)
         if verdict is not None:
             return verdict
@@ -288,7 +291,7 @@ def _shell_script(words: List[str]) -> Optional[str]:
 
 
 def _call_verdict(ctx: ShellContext, words: List[str]) -> Optional[Verdict]:
-    call = _merge_call(words, ctx.gh_repo)
+    call = _merge_call(words, ctx.gh_repo, ctx.added)
     if call is not None:
         return _judge(ctx.here, call, ctx.gh_host)
     return _writes_merge_mark(ctx.here, words, ctx.script)
@@ -396,14 +399,21 @@ def _after_wrapper(words: List[str], start: int) -> int:
     return start
 
 
-def _merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[MergeCall]:
-    """`gh pr merge` の呼び出し。`-R`・`--repo` が無ければ `gh_repo`（環境変数 `GH_REPO`、`[HOST/]OWNER/REPO`）をマージ先にする。"""
+def _merge_call(words: List[str], gh_repo: Optional[str] = None, added: bool = False) -> Optional[MergeCall]:
+    """`gh pr merge` の呼び出し。`-R`・`--repo` が無ければ `gh_repo`（環境変数 `GH_REPO`、`[HOST/]OWNER/REPO`）をマージ先にする。
+
+    `added` は、呼び出し元が先に外した包む語に、引数を足しうる語（`xargs`）があったか。ここで外す包む語も同じく照らす。
+    """
     command = _command_words(words)
     if not command or os.path.basename(command[0]) != "gh":
         return None
     # 引数を足しうる包む語（`xargs`）を外した呼び出しは、GitHub CLI が受け取る引数を確定できない
-    added = any(os.path.basename(word) in _ARG_ADDING_WRAPPERS for word in words[: len(words) - len(command)])
-    return _parse_merge(command[1:], gh_repo, added)
+    return _parse_merge(command[1:], gh_repo, added or _adds_args(words[: len(words) - len(command)]))
+
+
+def _adds_args(prefix: Sequence[object]) -> bool:
+    """コマンドの前に外した語に、後ろのコマンドへ引数を足しうる包む語（`xargs`）があるか。"""
+    return any(isinstance(word, str) and os.path.basename(word) in _ARG_ADDING_WRAPPERS for word in prefix)
 
 
 def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None) -> Optional[Verdict]:
