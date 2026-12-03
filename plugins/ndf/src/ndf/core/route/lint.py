@@ -315,7 +315,7 @@ def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -
     """
     if not ok or key is None or not _replaceable(log_dir / STAMP_FILE, _is_stamp):
         return None
-    pending = lint_pending.temp_beside(log_dir / STAMP_FILE, lint_pending.journal(log_dir))
+    pending = lint_pending.temp_for(log_dir / STAMP_FILE)
     body = {"tree": key.tree, "timeout": key.timeout, "suites": [list(s) for s in key.suites], "run_dir": str(run_dir)}
     try:
         pending.path.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -334,7 +334,7 @@ def drop_stamp(log_dir: Path) -> None:
 
 def promote_stamp(pending: Pending) -> None:
     """仮の記録を `passed.json` に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
-    target = pending.path.with_name(STAMP_FILE)
+    target = pending.target
     try:
         if not _replaceable(target, _is_stamp):
             raise FileExistsError(17, "NDF の合格の記録でないので置き換えない", str(target))
@@ -342,7 +342,7 @@ def promote_stamp(pending: Pending) -> None:
     except OSError:  # 合格の記録が無くても、次の回が suite を打ち直すだけで結果は変わらない
         lint_pending.drop_pending(pending)
         return
-    lint_pending.drop_entry(pending)
+    lint_pending.settled(pending)
 
 
 def _decoded(value: object) -> str:
@@ -741,7 +741,7 @@ def _publish(
 ) -> None:
     """結果を確定して公開する。合格の結果と合格の記録は、必須の後処理がすべて済んでから見えるようにする。
 
-    1. 合格の記録をこの回の仮のファイルへ書き（`stamp`）、結果を `--result` の横のこの回の仮のファイルへ書く
+    1. 合格の記録と結果を、それぞれの差し替え先の下の NDF 専用の保存先に作ったこの回の仮のファイルへ書く（`lint_pending`）
     2. `ok` なら同じ原因の記録を消す（消す前の中身をバックアップする）
     3. 仮のファイルを `--result` へ差し替える（ここで初めて結果が見える）。`--result` が NDF の結果でなければ置き換えない
     4. 仮の合格の記録を `passed.json` へ差し替える
@@ -749,7 +749,7 @@ def _publish(
     1〜3 のどこかで失敗したら、バックアップした同じ原因の記録を戻し、この回に作った仮のファイルだけを消して例外を送る
     （呼び手が止まった結果を書く）。既にある `passed.json` と `--result` には触れない。
     1〜3 の途中で外から止められても、この回の結果は `--result` に見えず（起動の時に消してある）、この回の合格の記録も使われない。
-    そのとき残った仮のファイルは、次の回の始めに `lint_pending.reclaim_stale` がジャーナルの記録をもとに消す。
+    そのとき残った仮のファイルは、次の回の始めに `lint_pending.reclaim_stale` が保存先から消す。
     """
     out = Path(a.result)
     staged: Optional[Pending] = None
@@ -758,7 +758,7 @@ def _publish(
     try:
         pending = stamp() if stamp is not None else None
         out.parent.mkdir(parents=True, exist_ok=True)
-        staged = lint_pending.temp_beside(out, lint_pending.journal(Path(a.log_dir)))
+        staged = lint_pending.temp_for(out)
         _save_result(str(staged.path), found)
         if found.get("status") == "ok":
             kept = _read_quietly(causes_log)
@@ -773,7 +773,7 @@ def _publish(
             if made is not None:
                 lint_pending.drop_pending(made)
         raise
-    lint_pending.drop_entry(staged)
+    lint_pending.settled(staged)
     if pending is not None:
         promote_stamp(pending)
 
@@ -873,7 +873,8 @@ def cmd_lint(
     if not _replaceable(out, _is_result):
         why = f"--result の {out} は NDF の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(result.stopped(TOOL, "precondition", why))
-    lint_pending.reclaim_stale(lint_pending.journal(Path(a.log_dir)))  # 公開の途中で止まった前の回の仮の結果と仮の合格の記録
+    lint_pending.reclaim_stale(out)  # 公開の途中で止まった前の回の仮の結果
+    lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録
     try:
         out.unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)

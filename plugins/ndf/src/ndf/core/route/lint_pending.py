@@ -1,8 +1,16 @@
 """`ndf route lint` の後処理の途中の仮のファイル（合格の記録と `--result`）を作り、止まった回の残りを回収する（#5007）。
 
-仮のファイルは `os.replace` で差し替えるため、差し替え先と同じディレクトリに置く。`--result` のディレクトリには利用者の
-ファイルもあり、名前では作成元を見分けられない。そこで、作った仮のファイルを `--log-dir` の下のジャーナル（NDF だけが書く
-ディレクトリ）へ 1 件 1 ファイルで記録し、回収はジャーナルの記録と実体（デバイスと inode）が合うファイルだけを消す。
+仮のファイルは、差し替え先のディレクトリの下の NDF 専用の保存先（`STAGING_DIR`）に作る。理由は次の 3 つ。
+
+- `os.replace` で差し替えるので、差し替え先と同じファイルシステムに置く必要がある（同じディレクトリの下なら満たす）
+- `--result` のディレクトリには利用者のファイルもあり、名前の形では作成元を見分けられない。保存先は実行している
+  利用者だけが書けるディレクトリ（グループとほかの利用者の権限が無い）なので、中のファイルを他人に差し替えられず、
+  中にある `<PID>.<乱数>.pending` は NDF の回が作ったものと決められる
+- 作成元の PID は `mkstemp` が名前に付けて作るので、中身を書く前（不完全な JSON の間）から回収の対象と分かる。
+  別の記録を書かないので、公開のたびに増える書き込みは無い（保存先の作成と、空になった保存先の削除だけ）
+
+回収は、名前の PID の回がもう動いていない通常のファイルだけを、保存先の記述子を通して消す。消せなかったファイルは
+名前ごと残るので、次の回がまた試す。保存先は空になれば消す（ほかの回の仮のファイルがあれば残る）。
 """
 
 from __future__ import annotations
@@ -12,28 +20,30 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 from typing import Any, Mapping, Optional
 
 import psutil
 
-# 仮のファイルの名前の末尾（名前は作成元を示さない。作成元はジャーナルの記録で決める）
+# 仮のファイルの名前の末尾（名前は `<作った回の PID>.<乱数>.pending`）
 PENDING_SUFFIX = ".pending"
-# `--log-dir` の下の、仮のファイルを記録するジャーナルのディレクトリ
-JOURNAL_DIR = ".ndf-lint-pending"
+# 差し替え先のディレクトリの下の、仮のファイルの保存先
+STAGING_DIR = ".ndf-lint-staging"
+# 保存先を作り直す回数の上限（別の回が空の保存先を消した直後に作る場合）
+_STAGING_TRIES = 3
 
 
 @dataclass(frozen=True)
 class Pending:
-    """この回が作った仮のファイル（`path`）と、それを記録したジャーナルのファイル（`entry`）。"""
+    """この回が保存先に作った仮のファイル（`path`）と、差し替え先（`target`）。"""
 
     path: Path
-    entry: Path
+    target: Path
 
 
-def journal(log_dir: Path) -> Path:
-    """仮のファイルのジャーナルのディレクトリ（`--log-dir` の下）。"""
-    return log_dir / JOURNAL_DIR
+def staging_of(target: Path) -> Path:
+    """`target` の仮のファイルの保存先。"""
+    return target.parent / STAGING_DIR
 
 
 def load_mapping(path: Path) -> Optional[Mapping[str, Any]]:
@@ -53,45 +63,82 @@ def remove_quietly(path: Path) -> None:
         pass
 
 
-def temp_beside(path: Path, journal_dir: Path) -> Pending:
-    """`path` の横に、この回だけが使う空の仮のファイルを作り、ジャーナルに記録して返す（既にある同じ名前のファイルを書き換えない）。
+def _private(st: os.stat_result) -> bool:
+    """リンクでないディレクトリで、この回の利用者が持ち、グループとほかの利用者の権限が無いか。"""
+    return S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
 
-    作った直後に、パス・デバイス・inode をジャーナルへ `<この回の PID>.<乱数>.json` の名前で書く。
-    作ってから記録するまでの間に止まると、仮のファイルは記録されずに残る（利用者のファイルを消すよりよい）。
-    記録できなければ仮のファイルを消して例外を送る。
-    """
-    fd, name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=PENDING_SUFFIX, dir=path.parent)
-    try:
-        made = os.fstat(fd)
-    finally:
+
+def _ensure_staging(staging: Path) -> None:
+    """保存先を作る。既にあれば、NDF の保存先の形（`_private`）でなければ使わずに例外を送る。"""
+    os.makedirs(staging, mode=0o700, exist_ok=True)
+    if not _private(os.lstat(staging)):
+        raise FileExistsError(17, "ほかの利用者も書ける場所なので、仮のファイルの保存先に使わない", str(staging))
+
+
+def temp_for(target: Path) -> Pending:
+    """`target` の保存先に、この回だけが使う空の仮のファイル `<この回の PID>.<乱数>.pending` を作って返す。"""
+    staging = staging_of(target)
+    for _ in range(_STAGING_TRIES):
+        _ensure_staging(staging)
+        try:
+            fd, name = tempfile.mkstemp(prefix=f"{os.getpid()}.", suffix=PENDING_SUFFIX, dir=staging)
+        except FileNotFoundError:  # noqa: S112 ファイル: 別の回が空の保存先を消した直後。作り直す
+            continue
         os.close(fd)
-    temp = Path(name)
+        return Pending(Path(name), target)
+    raise FileNotFoundError(2, "仮のファイルの保存先を用意できない", str(staging))
+
+
+def _open_staging(staging: Path) -> Optional[int]:
+    """保存先をリンクをたどらずに開いた記述子。無いか NDF の保存先の形でなければ None。"""
     try:
-        journal_dir.mkdir(parents=True, exist_ok=True)
-        efd, entry = tempfile.mkstemp(prefix=f"{os.getpid()}.", suffix=".json", dir=journal_dir)
-        with os.fdopen(efd, "w", encoding="utf-8") as f:
-            json.dump({"path": str(temp.absolute()), "dev": made.st_dev, "ino": made.st_ino}, f)
-    except BaseException:
-        remove_quietly(temp)
-        raise
-    return Pending(temp, Path(entry))
+        fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:  # noqa: NDF401 ファイル: 保存先が無いか開けなければ、消すものは無い
+        return None
+    if _private(os.fstat(fd)):
+        return fd
+    os.close(fd)
+    return None
 
 
-def drop_entry(pending: Pending) -> None:
-    """仮のファイルを差し替えたか消した後に、ジャーナルの記録を消す。"""
-    remove_quietly(pending.entry)
+def _unlink_in(fd: int, name: str) -> None:
+    """保存先の記述子 `fd` の中の通常のファイル `name` を消す。消せなければ残す（次の回がまた試す）。"""
+    try:
+        if S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            os.unlink(name, dir_fd=fd)
+    except OSError:  # noqa: S110 ファイル: 消せなかった仮のファイルは名前ごと残り、次の回の回収が試す
+        pass
+
+
+def _tidy(staging: Path) -> None:
+    """保存先が空なら消す。ほかの回の仮のファイルがあれば残す。"""
+    try:
+        os.rmdir(staging)
+    except OSError:  # noqa: S110 ファイル: 空でないか消せない保存先は残す
+        pass
+
+
+def settled(pending: Pending) -> None:
+    """仮のファイルを差し替え先へ移した後に、空になった保存先を片付ける。"""
+    _tidy(pending.path.parent)
 
 
 def drop_pending(pending: Pending) -> None:
-    """この回の仮のファイルと、そのジャーナルの記録を消す。"""
-    remove_quietly(pending.path)
-    drop_entry(pending)
+    """この回の仮のファイルを保存先の記述子を通して消し、空になった保存先を片付ける。"""
+    fd = _open_staging(pending.path.parent)
+    if fd is None:
+        return
+    try:
+        _unlink_in(fd, pending.path.name)
+    finally:
+        os.close(fd)
+    _tidy(pending.path.parent)
 
 
-def _entry_owner(entry: Path) -> Optional[int]:
-    """ジャーナルの記録 `<PID>.<乱数>.json` を書いた回の PID。形が違えば None。"""
-    head, sep, _ = entry.name.partition(".")
-    return int(head) if sep and head.isdigit() and entry.name.endswith(".json") else None
+def _owner_of(name: str) -> Optional[int]:
+    """保存先のファイル名 `<PID>.<乱数>.pending` の PID。形が違えば None。"""
+    head, sep, _ = name.partition(".")
+    return int(head) if sep and head.isdigit() and name.endswith(PENDING_SUFFIX) else None
 
 
 def owner_running(pid: int) -> bool:
@@ -99,34 +146,21 @@ def owner_running(pid: int) -> bool:
     return psutil.pid_exists(pid)
 
 
-def reclaim_stale(journal_dir: Path) -> None:
-    """前の回が公開の途中で止まって残した仮のファイルを、ジャーナルの記録をもとに消す。
+def reclaim_stale(target: Path) -> None:
+    """前の回が公開の途中で止まって `target` の保存先に残した仮のファイルを消す。
 
-    消すのは、記録を書いた回がもう動いておらず、記録のパスにあるリンクでない通常のファイルのデバイスと inode が記録と
-    合うものだけ。記録の無いファイルは、仮のファイルと同じ形の名前でも利用者のものとして残す。書きかけで止まった
-    不完全な JSON も、記録と実体が合えば消す。止まった回の記録は、仮のファイルを消せたかによらず消す。
+    消すのは、名前の PID の回がもう動いていない通常のファイルだけ。書きかけの不完全な JSON も消す。動いている回の
+    ファイルと、名前の形が違うファイルは残す。保存先がほかの利用者も書ける形なら何も消さない。
     """
-    try:
-        entries = list(journal_dir.iterdir()) if journal_dir.is_dir() and not journal_dir.is_symlink() else []
-    except OSError:  # noqa: NDF401 ファイル: ジャーナルを読めなければ回収しない（次の回でまた試す）
-        return
-    for entry in entries:
-        pid = _entry_owner(entry)
-        if pid is None or pid == os.getpid() or owner_running(pid) or entry.is_symlink() or not entry.is_file():
-            continue
-        _drop_recorded(entry)
-        remove_quietly(entry)
-
-
-def _drop_recorded(entry: Path) -> None:
-    """ジャーナルの記録 1 件が指す仮のファイルを、記録とデバイス・inode が合うリンクでない通常のファイルなら、中身によらず消す。"""
-    found = load_mapping(entry)
-    path, dev, ino = (found.get("path"), found.get("dev"), found.get("ino")) if found is not None else (None, None, None)
-    if not isinstance(path, str) or not path or not isinstance(dev, int) or not isinstance(ino, int):
+    staging = staging_of(target)
+    fd = _open_staging(staging)
+    if fd is None:
         return
     try:
-        now = os.lstat(path)
-    except OSError:  # noqa: NDF401 ファイル: 既に無いか確かめられなければ消さない
-        return
-    if S_ISREG(now.st_mode) and (now.st_dev, now.st_ino) == (dev, ino):
-        remove_quietly(Path(path))
+        for name in os.listdir(fd):
+            pid = _owner_of(name)
+            if pid is not None and pid != os.getpid() and not owner_running(pid):
+                _unlink_in(fd, name)
+    finally:
+        os.close(fd)
+    _tidy(staging)

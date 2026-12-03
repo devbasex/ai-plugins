@@ -443,14 +443,14 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
 def test_a_stamp_that_cannot_be_written_keeps_the_cause_log(work, monkeypatch, capsys, last_result):
     configure(work, [suite("a")])
     Path(work.args.causes_log).write_text('{"key": "x"}\n')
-    beside = lint_pending.temp_beside
+    beside = lint_pending.temp_for
 
-    def full(path: Path, journal: Path) -> lint_pending.Pending:
+    def full(path: Path) -> lint_pending.Pending:
         if path.name == "passed.json":
             raise OSError(28, "No space left on device", str(path))
-        return beside(path, journal)
+        return beside(path)
 
-    monkeypatch.setattr(lint_pending, "temp_beside", full)
+    monkeypatch.setattr(lint_pending, "temp_for", full)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
     assert code != 0 and found["cause"]["kind"] == "precondition"
     assert Path(work.args.causes_log).read_text() == '{"key": "x"}\n'
@@ -911,36 +911,52 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == ["passed.json", "passed.json.pending"]
 
 
-def _made_by(pending: lint_pending.Pending, pid: int) -> Path:
-    """仮のファイルのジャーナルの記録を、PID `pid` の回が書いたことにする。"""
-    pending.entry.rename(pending.entry.with_name(f"{pid}.{pending.entry.name.partition('.')[2]}"))
-    return pending.path
+def _left_by(out: Path, pid: int, text: str = "") -> Path:
+    """PID `pid` の回が `out` の保存先に残した仮のファイルを作る。"""
+    path = lint_pending.staging_of(out) / f"{pid}.x{pid}{lint_pending.PENDING_SUFFIX}"
+    path.write_text(text)
+    return path
 
 
 def test_temporary_files_left_by_a_run_stopped_while_publishing_are_reclaimed_next_time(tmp_path, monkeypatch):
     out = tmp_path / "result.json"
-    journal = lint_pending.journal(tmp_path / "logs")
     monkeypatch.setattr(lint_pending, "owner_running", lambda pid: pid == 4242)
-    dead_empty = _made_by(lint_pending.temp_beside(out, journal), 999)
-    dead_ours = _made_by(lint_pending.temp_beside(out, journal), 998)
-    dead_ours.write_text(json.dumps({"tool": lint.TOOL, "status": "ok"}))
-    dead_half = _made_by(lint_pending.temp_beside(out, journal), 996)
-    dead_half.write_text('{"tool": "nd')  # 書き込みの途中で強制終了した回の不完全な JSON
-    running = _made_by(lint_pending.temp_beside(out, journal), 4242)
-    users = tmp_path / f"result.json.ndf-997.x3{lint_pending.PENDING_SUFFIX}"  # 仮のファイルと同じ形の名前の利用者のファイル
+    mine = lint_pending.temp_for(out).path
+    assert mine.parent == lint_pending.staging_of(out) and mine.name.startswith(f"{os.getpid()}.")
+    dead_empty = _left_by(out, 999)  # 中身を書く前に強制終了した回
+    dead_ours = _left_by(out, 998, json.dumps({"tool": lint.TOOL, "status": "ok"}))
+    dead_half = _left_by(out, 996, '{"tool": "nd')  # 書き込みの途中で強制終了した回の不完全な JSON
+    running = _left_by(out, 4242)
+    users = tmp_path / f"999.x3{lint_pending.PENDING_SUFFIX}"  # 保存先の外の、仮のファイルと同じ形の名前の利用者のファイル
     users.write_text("利用者のバックアップ\n")
-    swapped = _made_by(lint_pending.temp_beside(out, journal), 995)  # 記録の後に、利用者が同じ名前の別のファイルへ置き換えた
-    (tmp_path / "user.txt").write_text("利用者のファイル\n")
-    os.replace(tmp_path / "user.txt", swapped)  # 元の inode が残っている間に作るので、inode は記録と違う
-    mine = lint_pending.temp_beside(out, journal).path
 
-    lint_pending.reclaim_stale(journal)
+    lint_pending.reclaim_stale(out)
 
-    left = {p.name for p in tmp_path.iterdir()}
-    assert not {dead_empty.name, dead_ours.name, dead_half.name} & left
-    assert {users.name, swapped.name, running.name, mine.name} <= left  # 記録の無いもの・実体の違うもの・動いている回のものは残す
-    assert users.read_text() == "利用者のバックアップ\n" and swapped.read_text() == "利用者のファイル\n"
-    assert sorted(e.name.partition(".")[0] for e in journal.iterdir()) == sorted([str(os.getpid()), "4242"])  # 止まった回の記録は消える
+    assert not any(p.exists() for p in (dead_empty, dead_ours, dead_half))
+    assert running.exists() and mine.exists() and users.read_text() == "利用者のバックアップ\n"
+
+
+def test_the_staging_directory_is_removed_once_empty(tmp_path):
+    out = tmp_path / "result.json"
+    lint_pending.drop_pending(lint_pending.temp_for(out))
+    assert not lint_pending.staging_of(out).exists()
+    made = lint_pending.temp_for(out)
+    made.path.replace(out)
+    lint_pending.settled(made)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["result.json"]
+
+
+def test_a_staging_directory_others_can_write_is_neither_used_nor_cleaned(tmp_path, monkeypatch):
+    out = tmp_path / "result.json"
+    monkeypatch.setattr(lint_pending, "owner_running", lambda _pid: False)
+    staging = lint_pending.staging_of(out)
+    staging.mkdir()
+    staging.chmod(0o755)
+    kept = _left_by(out, 999, "利用者のファイル\n")
+    lint_pending.reclaim_stale(out)
+    assert kept.read_text() == "利用者のファイル\n"
+    with pytest.raises(FileExistsError):
+        lint_pending.temp_for(out)
 
 
 def test_a_stamp_file_that_is_not_ndf_s_is_never_replaced_or_removed(work, capsys, last_result):
