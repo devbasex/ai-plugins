@@ -225,6 +225,50 @@ def test_pr_5177_fetch_pull_returns_the_head_and_leaves_refs_alone(tmp_path: Pat
         pull_pins.fetch_pull(repo_git, "origin", 99)
 
 
+def test_pr_5177_fetch_pull_ignores_a_configured_tracking_map_for_pulls(tmp_path: Path) -> None:
+    """r7-1: 取得先を省いても、Git は `remote.<名前>.fetch` の追跡の対応を当てて追跡参照を書く。PR 用の対応を設定していても、
+    PR の取得は利用者の参照を作りも変えもしない（`--refmap=`）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    git_sandbox.sh(work, "config", "--add", "remote.origin.fetch", "+refs/pull/*/head:refs/remotes/origin/pr/*")
+    before = git_sandbox.sh(work, "for-each-ref", "--format=%(refname) %(objectname)")
+    assert pull_pins.fetch_pull(git_mod.Git(work), "origin", 12) == heads[12]
+    assert git_sandbox.sh(work, "for-each-ref", "--format=%(refname) %(objectname)") == before
+
+
+_HOOKS = (
+    "post-checkout",
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "pre-merge-commit",
+    "post-merge",
+    "reference-transaction",
+)
+
+
+def test_pr_5177_hooks_added_by_a_pull_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """r7-5・#5187: リポジトリの設定の `core.hooksPath` が作業場所の中（`.githooks`）を指していても、承認前の PR が足したフックは、
+    PR を入れた作業場所の取り出し・マージ・ブランチの作成・コミットのどれでも起動しない。"""
+    work, heads = _trunk_origin(tmp_path, {})
+    marker = tmp_path / "hook-ran"
+    git_sandbox.sh(work, "switch", "-q", "-c", "feat/12")
+    for name in _HOOKS:
+        hook = work / ".githooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\necho {name} >> '{marker}'\n", encoding="utf-8")
+        hook.chmod(0o755)
+    heads[12] = commit_files(work, {"pa/x.py": "x\n"}, "change 12")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{heads[12]}:refs/pull/12/head")
+    git_sandbox.sh(work, "switch", "-q", "main")
+    git_sandbox.sh(work, "config", "core.hooksPath", ".githooks")
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "merge-base", "--is-ancestor", heads[12], built.facts.head)
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+    git_sandbox.sh(work, "switch", "-q", "feat/12")  # 対照: 同じ設定で PR を取り出せばフックは動く
+    assert "post-checkout" in marker.read_text(encoding="utf-8")
+
+
 _RELEASE_JSON = ".ndf/release.json"
 
 

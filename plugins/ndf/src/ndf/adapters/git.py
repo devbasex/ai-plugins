@@ -974,8 +974,9 @@ class Git:
     def fetch_reported(self, remote: str, *refspecs: str) -> Completed:
         """`fetch` と同じ取得を、`-q` の代わりに `--porcelain` で打つ（git 2.41〜）。取得先の無い refspec でも、標準出力に
         `<記号> <旧> <新> FETCH_HEAD` の行が出るので、参照を作らずに取得した SHA を読める（`FETCH_HEAD` のファイルは読まない）。
+        `--refmap=` で設定の `remote.<名前>.fetch` の追跡の対応を当てず、利用者の追跡参照も変えない（PR 5177 の r7-1）。
         2.41 未満の Git は未知のオプションとして終了コード 129 を返すので、呼び手が代わりの経路へ落とす（`pull_pins.fetch_pull`）。"""
-        return self.attempt("fetch", "--porcelain", "--no-tags", "--", remote, *refspecs)
+        return self.attempt("fetch", "--porcelain", "--no-tags", "--refmap=", "--", remote, *refspecs)
 
     def fetch_branch(self, remote: str, name: str) -> Completed:
         """ブランチ 1 本を `refs/remotes/<remote>/<name>` へマージする（`FETCH_HEAD` を読まない。#3317）。結果はそのまま返す。"""

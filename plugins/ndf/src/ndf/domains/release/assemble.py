@@ -14,7 +14,7 @@
    （トークン消費の記録など）を流す。手順はリリースブランチの上で動くので、今のブランチ名を読める。CHANGELOG は書かない（I6）。
    `--prs` で PR を入れて組むときは、設定を固定した本番ブランチの先頭のコミットから読み、手順がある段階だけ、本番ブランチの
    先頭を取り出した別の作業場所で、同じ名前のリリースブランチの上で流して、手順が書いた差分を当てる（入れた PR の設定と
-   スクリプトを承認の前に実行しない。`_write_pulled`）
+   スクリプトを承認の前に実行しない。`trusted_steps.write_pulled`）
 6. 1 つのコミット（含む PR・単位ごとの PR・全単位の変更点の SHA-256 の行）にし、そのコミットから資料を組めると確かめてから
    リモートへ送り、リリースの PR（本番は本番ブランチ宛て、開発版はベースブランチ宛て）を作り、変更点のブロックを載せた承認資料を
    PR の本文に書く
@@ -61,6 +61,7 @@ from ndf.domains.release import (
     record_decide,
     route_decide,
     since_decide,
+    trusted_steps,
     units,
     pull_pins,
     version_decide,
@@ -305,93 +306,9 @@ def open_releases(hub: GitHub, target: Target, formats: names_decide.NameFormats
 def _write(root: Path, decl: decl_mod.NdfSettings, read: _Read) -> list[str]:
     """保存先でバージョンを書き、設定の手順を流す。書き換えてよいパスの前置き（保存先の `paths()`・書いたファイル・流した手順の
     `writes`）を返す。CHANGELOG は書かず、書いてよいパスにも足さない（変更点は PR の本文が持つ。I6）。"""
-    allowed = _write_versions(read.store, read.facts.planned)
-    allowed.update(_run_steps(root, decl, read.facts))
+    allowed = trusted_steps.write_versions(read.store, read.facts.planned)
+    allowed.update(trusted_steps.run_steps(root, decl, read.facts))
     return sorted(allowed)
-
-
-def _write_versions(store: store_mod.VersionStore, planned: Sequence[version_decide.Planned]) -> set[str]:
-    """保存先で `planned` の単位のバージョンを書く。書き換えてよいパス（保存先の `paths()` と書いたファイル）を返す。"""
-    by_name = {u.name: u for u in store.units()}
-    allowed = set(store.paths())
-    for p in planned:
-        allowed.update(store.write(by_name[p.plugin], p.next))
-    return allowed
-
-
-def _run_steps(root: Path, decl: decl_mod.NdfSettings, facts: materials_decide.Facts) -> set[str]:
-    """`root` で設定の手順を流し、手順の `writes` を返す。"""
-    writes: set[str] = set()
-    for step in decl.for_stage(facts.channel):
-        decl_mod.run_step(root, step, facts.planned[0].next)
-        writes.update(step.writes)
-    return writes
-
-
-def _write_pulled(
-    run: _Run, trusted: tuple[str, decl_mod.NdfSettings], repo_git: git_mod.Git, work: workspace.Work, branch: str, read: _Read
-) -> list[str]:
-    """PR を入れて組むときに、リリースブランチ `branch` を作ってバージョンと手順の差分を書く（PR 5177 の r1-1・r2-1）。入れた PR の
-    ファイルはデータとしてだけ扱い、承認の前に実行しない。書き換えてよいパスの前置きを返す。
-
-    `trusted` は固定した本番ブランチの先頭のコミットと、そのコミットの設定（`run.pulled.production`・`run.decl`）である。
-    設定の手順が今の段階にあれば、先に `_pulled_steps` で本番のコードの上で流し、
-    手順が書いた差分だけを受け取る。その後に `work`（PR を入れた作業場所）でリリースブランチを作り、NDF の保存先のアダプターで
-    バージョンを書く。差分は、バージョンの書き込みをインデックスへ載せてから 3-way で当て、PR の変更とバージョンの変更の
-    両方と合わせる（r7-3）。合わせられなければ `AssembleError`。"""
-    patch, writes = _pulled_steps(run, trusted, repo_git, branch, read) if trusted[1].for_stage(read.facts.channel) else (b"", set())
-    workspace.create_branch(work, branch)
-    allowed = _write_versions(read.store, read.facts.planned)
-    if patch:
-        work.git.run("add", "--all")  # `--3way` はインデックスと作業ツリーがそろったパスにしか当てられない
-        try:
-            work.git.run_bytes("apply", "--3way", "--whitespace=nowarn", stdin=patch)
-        except git_mod.GitError as exc:
-            raise AssembleError(
-                f"設定の手順が書いたファイルを、入れたスプリントの PR の変更と合わせられない（PR を先にマージしてから組む）: {exc}"
-            ) from None
-    return sorted(allowed | writes)
-
-
-def _pulled_steps(
-    run: _Run, trusted: tuple[str, decl_mod.NdfSettings], repo_git: git_mod.Git, branch: str, read: _Read
-) -> tuple[bytes, set[str]]:
-    """固定した本番ブランチの先頭（`trusted` のコミット）を取り出した一時の作業場所で設定の手順を流し、手順が書いた差分（バイナリのパッチ）と `writes` を返す。
-
-    - 手順は、その作業場所に作ったリリースブランチ `branch` の上で流す。PR を入れないときと同じく、今のブランチ名を読める（r7-4）。
-      ブランチは作業場所を片付けるときに消えるので、呼び手は抜けた後に PR を入れた作業場所で同じ名前のブランチを作れる
-    - 手順の前に、同じバージョンを本番の保存先へ書き（PR で増えた単位は本番に無いので書かない）、手順は次のバージョンを読める。
-      差分の起点はその書き込みの直後のツリーで、パッチは手順が `writes` へ書いた変化だけを持つ（r7-3）。`writes` が空なら差分を採らない
-    - 手順が `writes` の外を変えれば、`_commit` と同じく `AssembleError`"""
-    production, decl = trusted
-    with workspace.workspace(repo_git, production) as place:
-        workspace.create_branch(place, branch)
-        store = store_mod.load(place.path, run.setting.strategy, run.hub.repo)
-        names = {u.name for u in store.units()}
-        wrote = _write_versions(store, [p for p in read.facts.planned if p.plugin in names])
-        place.git.run("add", "--all")
-        base = place.git.run("write-tree").strip()
-        writes = _run_steps(place.path, decl, read.facts)
-        _require_inside(place.git.status_paths(), sorted(wrote | writes))
-        if not writes:
-            return b"", writes
-        place.git.run("add", "--all")
-        return place.git.run_bytes("diff", "--cached", "--binary", "--no-renames", base, "--", *sorted(writes)), writes
-
-
-def _outside(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
-    """変わったパスのうち、書き換えてよいパス（そのパスか、その下のパス）のどれにも当たらないもの。"""
-    return [c for c in changed if not any(c == a or c.startswith(f"{a.rstrip('/')}/") for a in allowed)]
-
-
-def _require_inside(changed: Sequence[str], allowed: Sequence[str]) -> None:
-    """変わったパス `changed` に書き換えてよいパスの外があれば `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。"""
-    stray = _outside(changed, allowed)
-    if stray:
-        raise AssembleError(
-            f"書き換えてよいパス（保存先・手順の writes）の外が変わった: {', '.join(stray)}"
-            "（リリースの設定の手順の writes に申告するか、手順が書かないようにする）"
-        )
 
 
 def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
@@ -399,7 +316,7 @@ def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
 
     書き換えてよいパスの外が変わっていれば、コミットせずに `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。
     送るのは、そのコミットから資料を組めると確かめた後（`assemble`。検査に落ちてリモートにブランチだけを残さない）。"""
-    _require_inside(repo_git.status_paths(), allowed)
+    trusted_steps.require_inside(repo_git.status_paths(), allowed)
     repo_git.run("add", "--all")
     repo_git.run("commit", "--quiet", "--allow-empty", "-m", message)
     return repo_git.rev_parse("HEAD")
@@ -829,7 +746,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
         if setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
         run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull))
-        with workspace.workspace(repo_git, span.until) as work:
+        with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull).facts
     if setting.kind == SpanKind.UNITS:
         selected = target.required_units()
@@ -915,7 +832,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     else:
         span = _Span(*_span(repo_git, target, setting.kind))
     decl = decl_mod.load_at(repo_git, pulled.production) if pulled is not None else None  # 入れた PR の設定を使わない
-    with workspace.workspace(repo_git, span[1]) as work:
+    with workspace.workspace(repo_git, span[1], hookless=pulled is not None) as work:  # 入れた PR の Git フックを起動しない（#5187）
         if pins is not None:
             span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
         elif pulled is not None:
@@ -978,18 +895,19 @@ def _build(
     branch_unit = _select_branch_unit(facts.planned, target.plugin)
     branch = setting.formats.branch_of(branch_unit.next)
     _require_push_to(repo_git, target)
-    if repo_git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
+    if repo_git.remote_head(target.remote, branch) is not None:
         raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す
         facts = facts._replace(head=_build_units(work.git, pins, branch))
     # 手順と commit の hook が今のブランチ名を読めるよう、リリースブランチは手順を流す前に作る。手元に同名のブランチが残って
-    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）。PR を入れたときは `_write_pulled` が、本番側の作業場所で同名の
+    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）。PR を入れたときは `trusted_steps.write_pulled` が、本番側の作業場所で同名の
     # ブランチを作って手順を流し、その作業場所を片付けた後に、ここの作業場所でリリースブランチを作る（PR 5177 の r7-4）
     if run.pulled is None or run.decl is None:
         workspace.create_branch(work, branch)
         allowed = _write(work.path, decl_mod.load(work.path), read)
     else:
-        allowed = _write_pulled(run, (run.pulled.production, run.decl), repo_git, work, branch, read)
+        trusted = trusted_steps.Trusted(run.pulled.production, run.decl, setting.strategy, hub.repo)
+        allowed = trusted_steps.write_pulled(trusted, repo_git, work, branch, (read.facts, read.store))
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
     trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(facts.notes)}"
     if run.pulled is not None:  # 資料を作り直すときに、変更を同じ設定で分類する（PR 5177 の r7-6）

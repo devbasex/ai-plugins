@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import shutil
 import sys
 import tempfile
@@ -36,8 +37,17 @@ class Work:
     added: bool = False
 
 
+def _without_hooks(git: git_mod.Git, empty: Path) -> git_mod.Git:
+    """`git` と同じ作業場所で、Git フックを 1 つも起動しない `Git`。`attempt`・`run` の起動の頭に `-c core.hooksPath=<empty>`
+    （空のディレクトリ）を付ける。リポジトリの設定の `core.hooksPath` が作業場所の中を指していても、その作業場所のファイルを
+    起動しない（PR 5177 の r7-5・#5187）。フックを起動しうる操作（取り出し・切り替え・マージ・コミット）はどれも `attempt`・`run`
+    で打つ。`run_bytes` で打つ `apply`・`diff`・`cat-file` はフックを起動しない。"""
+    option = ["-c", f"core.hooksPath={empty}"]
+    return dataclasses.replace(git, runner=lambda args, cwd: git.runner([*option, *args], cwd))
+
+
 @contextmanager
-def workspace(repo_git: git_mod.Git, commit: str) -> Iterator[Work]:
+def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Iterator[Work]:
     """`commit` を detached HEAD で取り出した、今回の組み立て専用の作業場所（PR 4854 の r4-2・r4-5）。
 
     抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
@@ -48,12 +58,20 @@ def workspace(repo_git: git_mod.Git, commit: str) -> Iterator[Work]:
     `worktree add` はサブモジュールを展開しない。`commit` が `.gitmodules` を持つときだけ、打った作業場所で初期化済みの
     サブモジュール（共有の設定に URL があるもの）を、`commit` が固定したコミットで取り出す（`--init` を付けないので、初期化して
     いないサブモジュールは取り出さない）。版上げの手順がサブモジュールのツールを使う利用先でも、打った作業場所と同じ
-    ツールで動く（PR 4854 の r5-7）。"""
+    ツールで動く（PR 4854 の r5-7）。
+
+    `hookless` が真なら、取り出し（`worktree add`）とサブモジュールの展開、`work.git` の操作のすべてで Git フックを起動しない
+    （`_without_hooks`）。承認前の PR を入れる作業場所で、その PR が足したフックを動かさないためである（PR 5177 の r7-5・#5187）。"""
     parent = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
     path = parent / "work"
     work = Work(path, git_mod.Git(path))
+    adder = repo_git
     try:
-        added = repo_git.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
+        if hookless:
+            empty = parent / "no-hooks"
+            empty.mkdir()
+            adder, work.git = _without_hooks(repo_git, empty), _without_hooks(work.git, empty)
+        added = adder.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
         work.added = True
