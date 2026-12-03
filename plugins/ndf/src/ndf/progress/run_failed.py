@@ -165,6 +165,7 @@ def count_findings(gaps: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], l
     """PR に残る指摘の件数（重要度別と、決まっていない変更要求）と、指摘に数えない検査の状況の欠け（`checks`）。"""
     rated: Counter[str] = Counter()
     checks: list[dict[str, str]] = []
+    unhandled = 0
     for g in gaps:
         kind, name = g.get("kind"), str(g.get("name"))
         if kind == review_gaps.GAP_MVV and name in (review_gaps.CITATION_CHECK, review_gaps.UNSENT_CITATIONS):
@@ -172,7 +173,8 @@ def count_findings(gaps: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], l
         elif kind in (review_gaps.GAP_UNRESOLVED, review_gaps.GAP_MVV):
             sev = g.get("severity")
             rated[sev if isinstance(sev, str) and sev else UNRATED] += 1
-    unhandled = sum(1 for g in gaps if g.get("kind") == review_gaps.GAP_UNHANDLED)
+        elif kind == review_gaps.GAP_UNHANDLED:
+            unhandled += 1
     return {"by_severity": dict(rated), "unhandled": unhandled}, checks
 
 
