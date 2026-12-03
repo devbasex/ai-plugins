@@ -64,10 +64,15 @@ def test_rejudge_to_no_approval_drops_the_first_approver(monkeypatch, capsys, la
     assert found["metrics"]["verdict"] == "manual" and "approved_by" not in found["metrics"]
 
 
-@pytest.mark.parametrize(("after", "verdict"), [(AUTO, "automatic"), (UNSET, "unset"), (None, "unknown"), ("not json", "unknown")])
+def _revoke(hub: merge_hub.MergeHub) -> None:
+    """初めの判定で証跡を確かめた後、確かめの照会の前に証跡を消す（CI を待つ間の却下に当たる）。"""
+    hub.before_verify = lambda h: h.comments_of.clear()
+
+
+@pytest.mark.parametrize(("after", "verdict"), [(AUTO, "automatic"), (UNSET, "unset")])
 def test_rejudge_merges_when_a_trail_covers_the_target(monkeypatch, capsys, last_result, after, verdict):
-    """判定し直して承認が要っても、今の承認の対象への証跡があればマージし、結果には判定し直した値と証跡の担い手を残す。"""
-    hub = _hub(monkeypatch, MANUAL, after)
+    """初めの判定で証跡を確かめた PR は、判定し直して承認が要っても、今の承認の対象への証跡があればマージし、結果には判定し直した値と担い手を残す。"""
+    hub = _hub(monkeypatch, AUTO, after)
     _approve(hub)
     code, found = _run(capsys, last_result, "--production-gate", "defer")
     assert code == 0 and hub.merged == [7]
@@ -75,14 +80,37 @@ def test_rejudge_merges_when_a_trail_covers_the_target(monkeypatch, capsys, last
     assert "comments" in hub.calls
 
 
-@pytest.mark.parametrize(("after", "verdict"), [(AUTO, "automatic"), (UNSET, "unset"), (None, "unknown"), ("not json", "unknown")])
+@pytest.mark.parametrize("after", [None, "not json"])
+def test_rejudge_to_unknown_needs_no_approval(monkeypatch, capsys, last_result, after):
+    """判定し直して設定を読めなくなったときは、承認を求めずにマージする（#5133 の決定 5）。担い手は残さない。"""
+    hub = _hub(monkeypatch, AUTO, after)
+    _approve(hub)
+    code, found = _run(capsys, last_result, "--production-gate", "defer")
+    assert code == 0 and hub.merged == [7]
+    assert found["metrics"]["verdict"] == "unknown" and "approved_by" not in found["metrics"]
+
+
+@pytest.mark.parametrize(("after", "verdict"), [(AUTO, "automatic"), (UNSET, "unset")])
 def test_rejudge_without_a_trail_defers_with_the_new_verdict(monkeypatch, capsys, last_result, after, verdict):
-    """証跡が無ければマージせず、`--production-gate defer` の形で判定し直した値を返す。"""
-    hub = _hub(monkeypatch, MANUAL, after)
+    """証跡を確かめた後に証跡が無くなれば、マージせず、`--production-gate defer` の形で判定し直した値を返す。"""
+    hub = _hub(monkeypatch, AUTO, after)
+    _approve(hub)
+    _revoke(hub)
     code, found = _run(capsys, last_result, "--production-gate", "defer")
     assert code == 0 and hub.merged == []
     assert found["metrics"]["merge"] == "deferred" and found["metrics"]["verdict"] == verdict
     assert found["items"] == [{"kind": "pr", "number": 7}]
+
+
+@pytest.mark.parametrize("before", [MANUAL, None])
+def test_5133_a_pull_not_checked_at_first_that_needs_approval_later_starts_over(monkeypatch, capsys, last_result, before):
+    """初めの判定が `manual`・`unknown` で証跡も工程の見分けも行わなかった PR は、待つ間に `automatic` へ変われば、証跡を探さず
+    `TARGET_MOVED`（判定からやり直す）で止まる。"""
+    hub = _hub(monkeypatch, before, AUTO)
+    _approve(hub)
+    code, found = _run(capsys, last_result, "--production-gate", "defer")
+    assert code == causes.exit_code("refused") and hub.merged == []
+    assert "判定からやり直す" in found["cause"]["detail"]
 
 
 def test_rejudge_without_a_trail_is_approval_stale_for_the_stale_gate(monkeypatch, capsys, last_result):
@@ -94,7 +122,9 @@ def test_rejudge_without_a_trail_is_approval_stale_for_the_stale_gate(monkeypatc
 
 def test_rejudge_without_a_trail_asks_for_the_ask_gate(monkeypatch, capsys, last_result, tmp_path):
     """`--production-gate` を渡さなければ、判定し直した値で承認を求める（承認の対象のファイルを書く）。"""
-    hub = _hub(monkeypatch, MANUAL, AUTO)
+    hub = _hub(monkeypatch, AUTO, AUTO)
+    _approve(hub)
+    _revoke(hub)
     out_file = tmp_path / "presented-merge.json"
     code, found = _run(capsys, last_result, "--presented-out", str(out_file))
     assert code == 10 and found["status"] == "gate" and hub.merged == []
@@ -102,13 +132,16 @@ def test_rejudge_without_a_trail_asks_for_the_ask_gate(monkeypatch, capsys, last
 
 
 def test_rejudge_stops_with_precondition_when_the_login_is_unreadable(monkeypatch, capsys, last_result):
-    """判定し直して承認が要り、token の利用者を読めなければ approval_stale でなく precondition で止まる。
-    初めの判定では承認が要らないので、外すのは `GitHub.merge` の側（ここでは dequeue しない）。"""
-    hub = _hub(monkeypatch, MANUAL, AUTO, pulls_of={7: merge_hub.pull(queued=True)})
+    """判定し直して承認が要り、token の利用者を読めなければ approval_stale でなく precondition で止まる。"""
+    hub = _hub(monkeypatch, AUTO, AUTO, pulls_of={7: merge_hub.pull(queued=True)})
     _approve(hub)
-    hub.login, hub.account_id = "", 0
+
+    def unreadable(h: merge_hub.MergeHub) -> None:
+        h.login, h.account_id = "", 0
+
+    hub.before_verify = unreadable
     code, found = _run(capsys, last_result, "--production-gate", "stale", *APPROVED)
-    assert code == causes.exit_code("precondition") and hub.merged == [] and hub.dequeued == []
+    assert code == causes.exit_code("precondition") and hub.merged == []
     assert found["cause"]["kind"] == "precondition" and "アカウント ID" in found["cause"]["detail"]
 
 
@@ -120,9 +153,14 @@ def test_rejudge_is_not_called_when_the_config_oid_is_unchanged(monkeypatch, cap
     assert code == 0 and fake.merged == [7]
 
 
+def _at(text):
+    return github.FileAt(merge_hub.REPO, text, "c2")
+
+
 def test_rejudge_reads_the_text_passed_by_the_merge_check(monkeypatch):
-    """`MergeExpect.rejudge` は確かめの応答の本文を受け、承認が要らなければ None、要って証跡が無ければ止まる結果を返す。"""
-    hub = _hub(monkeypatch, MANUAL, MANUAL)
+    """`MergeExpect.rejudge` は確かめの応答の設定を受け、承認が要らなければ None、要って証跡が無ければ止まる結果を返す。"""
+    hub = _hub(monkeypatch, AUTO, AUTO)
+    _approve(hub)
     seen: list[github.MergeExpect] = []
     real = hub.merge
 
@@ -133,12 +171,14 @@ def test_rejudge_reads_the_text_passed_by_the_merge_check(monkeypatch):
     monkeypatch.setattr(hub, "merge", merge)
     assert ci_cli.main(["merge", "--pr", "7", "--production-gate", "defer"]) == 0
     rejudge = seen[0].rejudge
-    assert rejudge(MANUAL) is None
-    stop = rejudge(AUTO)
+    assert rejudge(_at(MANUAL)) is None
+    assert rejudge(_at(AUTO)) is None
+    saved = list(hub.comments_of[7])
+    hub.comments_of.clear()
+    stop = rejudge(_at(AUTO))
     assert stop is not None and not stop.merged
     assert (stop.kind, stop.detail, stop.head_sha) == (ci_cli._REJUDGED, "automatic", merge_hub.HEAD)
-    _approve(hub)
-    assert rejudge(AUTO) is None
+    hub.comments_of[7] = saved
     hub.login, hub.account_id = "", 0
-    stop = rejudge(AUTO)
+    stop = rejudge(_at(AUTO))
     assert stop is not None and (stop.merged, stop.kind, stop.head_sha) == (False, "precondition", merge_hub.HEAD)

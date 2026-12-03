@@ -113,7 +113,7 @@ def _client() -> Any:
     return Client("t", http_cache=False, auto_retry=False)
 
 
-def _expect(rejudge: Callable[[Optional[str]], Optional[MergeOutcome]] = lambda text: None, base: str = "main") -> MergeExpect:
+def _expect(rejudge: Callable[..., Optional[MergeOutcome]] = lambda now, extra=(): None, base: str = "main") -> MergeExpect:
     return MergeExpect(_pull(), base, HEAD, PATH, "c1", rejudge)
 
 
@@ -148,8 +148,8 @@ def _merge_refuses_when_the_pr_changed_after_the_verdict(verify, kind):
 def _changed_config_is_rejudged_from_the_same_response():
     texts: list[Optional[str]] = []
 
-    def rejudge(text: Optional[str]) -> Optional[MergeOutcome]:
-        texts.append(text)
+    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+        texts.append(now.text)
         return MergeOutcome(False, "production_gate", "承認が要る", HEAD)
 
     wire = Wire(verify=_verify_data(oid="c2", text='{"x": 1}'))
@@ -161,7 +161,7 @@ def _changed_config_is_rejudged_from_the_same_response():
     assert ("PUT", f"/repos/{REPO}/pulls/7/merge") not in wire.seen
 
 
-def _rejudged(text: Optional[str]) -> Optional[MergeOutcome]:
+def _rejudged(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
     return MergeOutcome(False, "production_gate", "承認が要る", HEAD)
 
 
@@ -184,7 +184,7 @@ def _a_rejudged_stop_in_the_queue_state_takes_the_pr_out_of_the_queue():
 
 def _changed_config_that_still_allows_the_merge_sends_it():
     wire = Wire(verify=_verify_data(oid="c2"))
-    assert _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda text: None)).merged
+    assert _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda now, extra=(): None)).merged
 
 
 def _queue_refusal() -> GitHubError:
@@ -377,3 +377,85 @@ def _viewer_after_branch_file_sends_no_request(viewer, want):
 def test_merge_verification_scenes(request, scene, values):
     """GitHub.merge の直前の確かめとマージ先の設定の読み取りの場面（#4409 の決定 3・決定 8）。"""
     scenes.play(request, scene, values)
+
+
+# --- 確かめの照会に、承認を省く送信の履歴の差分の版の本文を並べる（#5133） ---
+
+
+class _VersionWire(Wire):
+    """確かめの照会の問い合わせ文を残し、`error` があれば誤りと一緒に `data` を返す（実行資源の上限などに当たった GitHub の応答）。"""
+
+    def __init__(self, error: Optional[GitHubError] = None) -> None:
+        verify = _verify_data()
+        verify.update({"v0": {"file": {"object": {"text": "A"}}}, "v1": None})
+        super().__init__(verify=verify)
+        self.queries: list[str] = []
+        self.error = error
+        if error is not None:
+            error.partial = {"repository": verify}
+
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if "pullRequest" in query and "isMergeQueueEnabled" not in query:
+            self.queries.append(query)
+            if self.error is not None:
+                raise self.error
+        return super().graphql(query, variables)
+
+
+def _read_versions(wire: _VersionWire) -> tuple[MergeOutcome, list[tuple[Any, ...]]]:
+    got: list[tuple[Any, ...]] = []
+
+    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+        got.append(tuple(extra))
+        return None
+
+    expect = _expect(rejudge)._replace(always=True, before_verify=lambda: ("c9", "c8"))
+    return _hub(wire).merge(7, expect_head=HEAD, expect=expect), got
+
+
+def test_5133_versions_are_read_in_the_same_verification_query() -> None:
+    wire = _VersionWire()
+    out, got = _read_versions(wire)
+    assert out.merged and got == [("A", None)]
+    assert len(wire.queries) == 1 and 'v0: object(oid: "c9")' in wire.queries[0] and 'v1: object(oid: "c8")' in wire.queries[0]
+
+
+def test_5133_an_error_on_a_version_only_keeps_the_verification() -> None:
+    """並べた版の本文だけに誤りが返り、照合に要る項目が同じ応答にそろっていれば、その版を読めない版（None）として続ける（打ち直さない）。"""
+    error = GitHubError("resource limits")
+    error.paths = (("repository", "v1", "file"),)
+    wire = _VersionWire(error)
+    out, got = _read_versions(wire)
+    assert out.merged and got == [("A", None)] and len(wire.queries) == 1
+
+
+@pytest.mark.parametrize("paths", [(None,), (("repository", "pullRequest"),), (("repository", "v1"), None), ()])
+def test_5133_other_errors_stop_the_verification(paths) -> None:
+    error = GitHubError("boom")
+    error.paths = paths
+    wire = _VersionWire(error)
+    with pytest.raises(GitHubError):
+        _read_versions(wire)
+    assert ("PUT", f"/repos/{REPO}/pulls/7/merge") not in wire.seen
+
+
+def test_5133_the_queue_state_query_carries_the_versions_too() -> None:
+    """直接のマージを断られて打つキューの状態の照会も、同じ版の本文を並べて読む。履歴は読み直さない（`before_verify` は同じ値を返す）。"""
+    queue = _queue_data()
+    queue["v0"] = {"file": {"object": {"text": "B"}}}
+    wire = Wire(queue=queue, put=GitHubError("merge queue", 405))
+    got: list[tuple[Any, ...]] = []
+    asked: list[int] = []
+
+    def rejudge(now: Any, extra: Any = ()) -> Optional[MergeOutcome]:
+        got.append(tuple(extra))
+        return None
+
+    def before_verify() -> tuple[str, ...]:
+        asked.append(1)
+        return ("c9",)
+
+    expect = _expect(rejudge)._replace(always=True, before_verify=before_verify)
+    out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
+    assert (out.merged, out.kind) == (False, "ci_pending")
+    assert got and all(g == (None,) or g == ("B",) for g in got) and ("B",) in got

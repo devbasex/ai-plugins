@@ -302,3 +302,29 @@ def test_5133_versions_since_does_not_mistake_the_last_a_for_the_held_position()
     ]
     got = _since(_Activity(items), 101, ["旧"], a)
     assert got == release_config.Since(["旧"], [b, a], a, 103)
+
+
+class _VersionHub(_Hub):
+    """`extra` の版の本文の選択に応じる偽物。`tolerate` を受け取った回数も残す。"""
+
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str], tolerate: Any = ()):
+        self.tolerated = list(tolerate)
+        file, got, unread = super().branch_file_with(base, path, selections)
+        got["v0"] = {"file": {"object": {"text": "古い版"}}}
+        got["v1"] = None
+        return file, got, unread
+
+
+def test_5133_read_pair_reads_the_texts_of_the_extra_commits_in_the_same_request() -> None:
+    hub = _VersionHub(_pull())
+    pair = release_config.read_pair(hub, 7, "main", HEAD, ["c9", "c8"])  # type: ignore[arg-type]
+    assert len(hub.asked) == 1 and hub.tolerated == ["v0", "v1"]
+    _, _, selections = hub.asked[0]
+    assert 'object(oid: "c9")' in selections["v0"] and 'object(oid: "c8")' in selections["v1"]
+    assert pair.versions == ("古い版", None)
+
+
+def test_5133_read_pair_without_extra_commits_keeps_the_request() -> None:
+    hub = _Hub(_pull())
+    pair = release_config.read_pair(hub, 7, "main", HEAD)  # type: ignore[arg-type]
+    assert pair.versions == () and set(hub.asked[0][2]) == {"head", "pull", "default", "strict"}

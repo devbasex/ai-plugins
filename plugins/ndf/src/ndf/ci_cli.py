@@ -14,9 +14,11 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import sys
 import uuid
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import ci_plan, ci_queue, cli
@@ -36,10 +38,10 @@ from ndf.adapters.ci import (
     watch_head,
 )
 from ndf.adapters.github import GitHub, MergeExpect, MergeOutcome, Pull
-from ndf.contracts import result
+from ndf.contracts import limits, result
 from ndf.core import actors, approval_words, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import trail
+from ndf.domains.release import process_pulls, trail
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -56,9 +58,13 @@ _REJUDGED = "production_gate"
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
 
 
-def _asks_approval(verdict: Verdict) -> bool:
-    """設定を読めない判定（`UNKNOWN`）は、工程の PR か見分けられないので、これまでどおり承認を求める（#5133 の決定 5。見分けを足すまでの扱い）。"""
-    return production_merge.needs_approval(verdict) or verdict is Verdict.UNKNOWN
+# `--match-head-commit` の形（7〜40 桁の 16 進）
+_SHA_FORM = re.compile(r"[0-9a-fA-F]{7,40}")
+# `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す案内（`--pr` は番号だけを受け、URL は受けない）
+_RETRY_BY_NUMBER = (
+    "`--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す（URL しか分からないときは、URL の所有者・リポジトリ・末尾の番号を使う。"
+    "例: https://github.com/devbasex/ai-plugins/pull/5085 なら `--repo devbasex/ai-plugins --pr 5085`）"
+)
 
 
 def _watch_parser(sub: Any) -> None:
@@ -124,6 +130,14 @@ def _add_merge(sub: argparse._SubParsersAction) -> None:
         "head のブランチ名かマージ先が指定と違う PR、フォークからの PR、マージされずに閉じた PR は refused で止まる。"
         "--branch と --base を両方省くと、この確かめを省く。確かめを通った後も、省いた後も、次に PR がマージ済みかを調べる。マージ済みの場合はマージ操作を省く。--verify-merged の指定がなければ ok を返す。指定があれば、承認した HEAD とマージ先に PR が合うかを確かめ、違えば refused を返す。"
         "作業場所が無いときは、--branch を省き、--pr と --repo を渡す",
+    )
+    m.add_argument(
+        "--pr-head",
+        help="PR の head のブランチ名（作業場所の HEAD は添えない）。フォークの同名ブランチの PR も候補に数え、同じリポジトリの開いた PR が"
+        "ちょうど 1 件のときだけ選ぶ。決められなければ `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す。--branch・--pr と同時に使えない",
+    )
+    m.add_argument(
+        "--match-head-commit", help="PR の head がこの SHA（7〜40 桁の 16 進）で始まるときだけマージする。--pr か --pr-head と組で渡す"
     )
     m.add_argument("--base", help="期待するマージ先。対象の PR のマージ先が違えばマージしない")
     m.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
@@ -577,12 +591,26 @@ def _target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
     """
     if args.pr is not None:
         return _numbered_target(hub, args)
+    if args.pr_head is not None:
+        return _head_target(hub, args)
     if args.base is None:
         pull = _open_pull(hub, args.branch)
         return pull if pull is not None else _no_open_pull(args.branch)
     # 同じリポジトリの head とマージ先が同じ開いた PR は 1 件だけなので、見つかった時点で読み終える
     opened = hub.open_pulls_of_head(args.branch, enough=1, base=args.base)
     return opened[0] if opened else result.stopped(TOOL, "precondition", f"{args.branch} の {args.base} 宛ての開いた PR が無い")
+
+
+def _head_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
+    """`--pr-head` のブランチの開いた PR。フォークの PR も候補に数え、同じリポジトリの PR がちょうど 1 件のときだけ返す。
+    決められなければ、`--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す案内で止まる結果。"""
+    found = hub.open_pulls_of_head(args.pr_head, enough=2, base=args.base, forks=True)
+    if not found:
+        return result.stopped(TOOL, "precondition", f"{args.pr_head} の開いた PR が無い。{_RETRY_BY_NUMBER}")
+    if len(found) == 1 and not found[0].cross_repository:
+        return found[0]
+    reason = "フォークの PR は" if len(found) == 1 else f"{args.pr_head} の開いた PR を 1 つに決められない（フォークの PR を含む）。"
+    return result.stopped(TOOL, "precondition", f"{reason}{_RETRY_BY_NUMBER}")
 
 
 def _worktree_head(args: argparse.Namespace) -> tuple[Optional[str], Optional[dict]]:
@@ -601,10 +629,22 @@ def _held_mismatch(args: argparse.Namespace, pull: Pull, target: merge_approval.
     mismatch = _approved_mismatch(args, pull)
     if mismatch is not None:
         return _stale(target, f"#{pull.number} の{mismatch}（承認ゲートから質問し直す）")
-    if args.reviewed is not None and args.pr is not None and not git.sha_matches(args.reviewed, pull.head_sha):
+    if (
+        args.reviewed is not None
+        and (args.pr is not None or args.pr_head is not None)
+        and not git.sha_matches(args.reviewed, pull.head_sha)
+    ):
         detail = f"#{pull.number} の HEAD がレビューを経た HEAD {args.reviewed[:12]} と違う"
         return result.stopped(TOOL, "refused", detail, instance=pull.head_sha)
     return None
+
+
+def _match_mismatch(args: argparse.Namespace, pull: Pull) -> Optional[dict]:
+    """`--match-head-commit` が PR の head を指さなければ止まる `refused` の結果。"""
+    if args.match_head_commit is None or git.sha_matches(args.match_head_commit, pull.head_sha):
+        return None
+    detail = f"#{pull.number} の HEAD が --match-head-commit {args.match_head_commit[:12]} と違う"
+    return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
 def _dequeue_queued(hub: GitHub, pull: Pull) -> None:
@@ -620,10 +660,11 @@ def _approved_by(
     target: merge_approval.MergeTarget,
     verdict: Verdict,
     seen: Optional[list[github_mod.Authored]] = None,
+    outside: bool = False,
 ) -> tuple[Optional[str], Optional[dict]]:
-    """承認が要る判定なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して `--production-gate` の結果。
-    token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。"""
-    if not _asks_approval(verdict):
+    """承認が要る判定（工程の外と決まらなかった `automatic`・`unset`）なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して
+    `--production-gate` の結果。token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。"""
+    if not production_merge.needs_approval(verdict, outside):
         return None, None
     unreadable: Optional[dict] = None
     try:
@@ -682,11 +723,33 @@ def _moved(args: argparse.Namespace, target: merge_approval.MergeTarget, detail:
 
 class _Held(NamedTuple):
     """`_Rejudge` がマージの直前に照らす、初めの判定で読んだ値。`text` はマージ先の設定の本文、`approved_config` と
-    `bound` は提示に結び付いたマージ（#4795）の `--approved-config` と照らす今の値。"""
+    `bound` は提示に結び付いたマージ（#4795）の `--approved-config` と照らす今の値。
+
+    `outside` は初めの判定で承認を省いたか（`_outside`。#5133）、`versions` はそのとき確かめた設定の版（履歴を読めなければ None）、
+    `confirmed` は初めの判定で承認の証跡を確かめたか。`outside` が偽の PR には、証跡を確かめた PR と、初めの判定が
+    `unknown`・`manual`・`not_production` で証跡を探さなかった PR があるので、`confirmed` で分ける。"""
 
     text: Optional[str] = None
     approved_config: Optional[str] = None
     bound: Optional[merge_approval.BoundNow] = None
+    outside: bool = False
+    versions: Optional[release_config.Versions] = None
+    confirmed: bool = False
+
+
+def _outside(hub: GitHub, pull: Pull, now: github_merge.FileAt) -> tuple[bool, Optional[release_config.Versions]]:
+    """PR が工程の PR と決まらないか（承認を省くか。第 1 要素）と、確かめた設定の版（第 2 要素）。呼び手は展開し、承認の要否には第 1 要素だけを使う。
+
+    今の設定だけで head が工程の名前に合えば、履歴を読まずに工程の PR とする。合わないときだけ PR を開いてからの履歴を読み、
+    読めずに決められなければ承認を求めない（#5133 の決定 5）。"""
+    found: list[Optional[release_config.Versions]] = []
+
+    def history() -> Optional[list[Optional[str]]]:
+        found.append(release_config.config_versions(hub, pull.base_ref, pull.created_at, now.tip))
+        return found[0].texts if found[0] is not None else None
+
+    kind = process_pulls.judge(pull.head_ref, now.text, history)
+    return kind is not process_pulls.Kind.PROCESS, found[0] if found else None
 
 
 class _Rejudge:
@@ -699,6 +762,9 @@ class _Rejudge:
     提示に結び付いたマージ（`held` の `approved_config` と `bound`。#4795）では、判定し直す前に照らす。設定の本文が初めの判定の本文 `held.text` と
     違えば（oid が `--approved-config` と違う）、承認が要らない判定に変わっていても `approval_stale` で止まる。`bound` があれば
     コメントの一覧を読み直し、`--approval` が今も有効な最新の承認かを確かめる（CI を待つ間に記録された却下で止まる）。
+
+    初めの判定で承認を省いた PR（`held.outside`。#5133）は、送信の直前に設定の blob が同じでも判定し直す。履歴は確かめの照会の前に
+    `before_verify` が読み、本文は確かめの照会に並べて読む。工程の PR に変わっていれば、証跡は探さずに `TARGET_MOVED` で止まる。
     """
 
     def __init__(
@@ -713,8 +779,46 @@ class _Rejudge:
         self._hub, self._pull, self._target = hub, pull, target
         self.verdict, self.approved_by = verdict, approved_by
         self.held = held
+        # `before_verify` が読んだ履歴の差分・確かめの照会に並べるコミット・並べきれずに先に読んだ古い側の本文（同じ送信では読み直さない）
+        self._since: Optional[release_config.Since] = None
+        self._read: Optional[tuple[str, ...]] = None
+        self._older: list[Optional[str]] = []
 
-    def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]:
+    def before_verify(self) -> tuple[str, ...]:
+        """承認を省いた送信でだけ、確かめの照会より前に履歴の差分（`versions_since`）を読み、確かめの照会に並べて本文を読むコミットを返す。
+
+        並べるのは `github.graphql-batch` 件まで（新しい側）で、古い側の本文は先に `files_at` で読んで保持する。2 回目の呼び出しは保持した値を返す。"""
+        if not self.held.outside:
+            return ()
+        if self._read is not None:
+            return self._read
+        versions = self.held.versions
+        pull = self._pull
+        self._since = release_config.versions_since(self._hub, pull.base_ref, pull.created_at, versions) if versions is not None else None
+        commits = self._since.commits if self._since is not None else []
+        size = int(limits.value("github.graphql-batch", "count"))
+        older, recent = commits[: max(len(commits) - size, 0)], commits[max(len(commits) - size, 0) :]
+        self._older = self._hub.files_at(older, PROJECT_FILE)[0] if older else []
+        self._read = tuple(recent)
+        return self._read
+
+    def _moved(self, detail: str) -> MergeOutcome:
+        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha)
+
+    def _now_outside(self, now: github_merge.FileAt, extra: Sequence[Optional[str]]) -> Optional[MergeOutcome]:
+        """承認を省いた PR を、読み直した設定 `now` と履歴で見分け直す。工程の PR に変わっていれば（履歴を読めなくても、今の設定だけで
+        工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。"""
+        since = self._since
+        if since is not None and since.tip != now.tip:
+            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）")
+        texts = [*since.texts, *self._older, *extra] if since is not None else None
+        kind = process_pulls.judge(self._pull.head_ref, now.text, lambda: texts)
+        if kind is process_pulls.Kind.PROCESS:
+            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
+        return None
+
+    def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]:
+        text = now.text
         if self.held.approved_config is not None and text != self.held.text:
             detail = (
                 f"#{self._pull.number} のマージ先の設定がマージの直前に承認したバージョン {self.held.approved_config[:12]} から変わった"
@@ -727,10 +831,18 @@ class _Rejudge:
             if void is not None:
                 return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)
         again = _verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
-        if not _asks_approval(again):
+        if not production_merge.needs_approval(again):
             # 承認の要らない経路でマージするので、初めの判定で読んだ担い手を結果に残さない
             self.verdict, self.approved_by = again, None
             return None
+        if self.held.outside:
+            stop = self._now_outside(now, extra)
+            if stop is None:
+                self.verdict, self.approved_by = again, None
+            return stop
+        if not self.held.confirmed:
+            # 初めの判定が `unknown`・`manual`・`not_production` で証跡を探さず、工程の PR かも見分けていない。判定からやり直す
+            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
         try:
             row = _approval(self._hub, self._target, seen)
         except merge_approval.TrailError as exc:
@@ -745,8 +857,16 @@ class _Rejudge:
 
 def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
     """`_merge` の引数の組み合わせを確かめ、足りなければ `invalid` で止まる結果を返す。"""
-    if args.branch is None and args.pr is None:
-        return result.stopped(TOOL, "invalid", "--branch か --pr のどちらかを渡す")
+    if args.pr_head is not None and (args.branch is not None or args.pr is not None):
+        return result.stopped(TOOL, "invalid", "--pr-head は --branch・--pr と同時に使えない")
+    if args.pr_head is not None and ":" in args.pr_head:
+        return result.stopped(TOOL, "invalid", f"フォークの PR は {_RETRY_BY_NUMBER}")
+    if args.match_head_commit is not None and args.pr is None and args.pr_head is None:
+        return result.stopped(TOOL, "invalid", "--match-head-commit は --pr か --pr-head と組で渡す")
+    if args.match_head_commit is not None and _SHA_FORM.fullmatch(args.match_head_commit) is None:
+        return result.stopped(TOOL, "invalid", "--match-head-commit は 7〜40 桁の 16 進で渡す")
+    if args.branch is None and args.pr is None and args.pr_head is None:
+        return result.stopped(TOOL, "invalid", "--branch か --pr か --pr-head のどれかを渡す")
     if (args.approved_head is None) != (args.approved_base is None):
         return result.stopped(TOOL, "invalid", "--approved-head と --approved-base は組で渡す")
     if args.verify_merged and (args.pr is None or args.approved_head is None):
@@ -768,6 +888,10 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
     if stopped is not None:
         _dequeue_queued(hub, pull)
         return stopped
+    # 別に承認を得て登録済みのマージを、期待 SHA を満たさない操作でキューから外さない
+    unmatched = _match_mismatch(args, pull)
+    if unmatched is not None:
+        return unmatched
     return _failed_checks(args, hub, pull)
 
 
@@ -778,6 +902,7 @@ def _approval_of(
     target: merge_approval.MergeTarget,
     pair: release_config.ConfigPair,
     verdict: Verdict,
+    outside: bool = False,
 ) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict]]:
     """提示に結び付いたマージの照らし合わせ（`ci_plan.bound_check`）と、工程の `release-merge`（`--production-gate stale`）の CD の扱う PR の
     照らし合わせ（`trail.cd_mvv_stale`。#4795）と承認の証跡の判定（`_approved_by`）。証跡の担い手・照らす今の値と、止まるときの結果を返す。"""
@@ -792,7 +917,7 @@ def _approval_of(
         old = trail.cd_mvv_stale(hub, pull, cd, seen)
         if old is not None:
             return None, bound, _stale(target, f"#{pull.number} の{old.detail}")
-    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen)
+    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen, outside)
     return approved_by, bound, unapproved
 
 
@@ -834,13 +959,16 @@ def _merge(args: argparse.Namespace) -> dict:
     except release_config.PairMoved as exc:
         return _moved(args, target, str(exc), pull.head_sha)
     verdict = _verdict_of(hub, pull.base_ref, pair.base.text, pair.base.repo)
-    approved_by, bound, unapproved = _approval_of(args, hub, pull, target, pair, verdict)
+    # 承認が要る値のときだけ、工程の PR かを見分ける（`unknown`・`manual`・`not_production` は照会を増やさない）
+    outside, versions = _outside(hub, pull, pair.base) if production_merge.needs_approval(verdict) else (False, None)
+    approved_by, bound, unapproved = _approval_of(args, hub, pull, target, pair, verdict, outside)
     if unapproved is not None:
         return unapproved
     plan, refused = ci_plan.method_check(args, hub, pull, pair)
     if refused is not None:
         return refused
-    rejudge = _Rejudge(hub, pull, target, verdict, approved_by, _Held(pair.base.text, args.approved_config, bound))
+    held = _Held(pair.base.text, args.approved_config, bound, outside, versions, approved_by is not None)
+    rejudge = _Rejudge(hub, pull, target, verdict, approved_by, held)
     return _send_merge(args, hub, _Reading(pull, target, pair), plan, rejudge, head)
 
 
@@ -853,7 +981,7 @@ def _send_merge(args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: ci
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
-        expect = got.expect(rejudge, always=rejudge.held.bound is not None)
+        expect = got.expect(rejudge, always=rejudge.held.bound is not None or rejudge.held.outside)
         outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
     return got.merged(args, outcome, rejudge)
 
@@ -868,7 +996,8 @@ class _Reading(NamedTuple):
     def expect(self, rejudge: "_Rejudge", always: bool) -> MergeExpect:
         """読んだ PR とマージ先の設定の oid から、`GitHub.merge` の直前の確かめの期待値を組む。"""
         pull = self.pull
-        return MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always=always)
+        hook = {"before_verify": rejudge.before_verify} if rejudge.held.outside else {}
+        return MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always=always, **hook)
 
     def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "_Rejudge") -> dict:
         """`GitHub.merge` の結果から、判定し直した値と担い手を引き継いで結果 JSON を組む（`_merged`）。"""
@@ -881,7 +1010,10 @@ def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: 
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
     def send(before: Any) -> MergeOutcome:
-        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True)
+        hook = {"before_verify": rejudge.before_verify} if rejudge.held.outside else {}
+        expect = MergeExpect(
+            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True, **hook
+        )
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:

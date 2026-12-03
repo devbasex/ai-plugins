@@ -21,7 +21,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -772,7 +772,9 @@ class GitHub:
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         return github_merge.file_at(self._repository_of(data))
 
-    def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Unread]]:
+    def branch_file_with(
+        self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = ()
+    ) -> tuple[FileAt, dict[str, Any], list[Unread]]:
         """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
         返すのは `branch_file` の値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
@@ -785,7 +787,16 @@ class GitHub:
         first = names[: max(size - 1, 0)]
         chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
-        data = self.graphql(github_pulls.branch_file_query(body), {**self._owner_name(), **github_merge.config_variables(base, path)})
+        variables = {**self._owner_name(), **github_merge.config_variables(base, path)}
+        try:
+            data = self.graphql(github_pulls.branch_file_query(body), variables)
+        except GitHubError as exc:
+            # `tolerate` の選択だけに誤りが返り、設定が同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
+            tolerated = [github_pulls.alias(i) for i, k in enumerate(first) if k in tolerate]
+            partial = github_merge.partial_repo(exc, tolerated)
+            if partial is None:
+                raise
+            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": partial}
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -891,7 +902,7 @@ class GitHub:
             return github_merge.method_refusal(pull, number, method, allowed)
         if expect is not None:
             variables = {"number": int(number), **github_merge.config_variables(expect.base, expect.config_path)}
-            state = self.repository(github_merge.VERIFY_QUERY, variables)
+            state = self._verify_read(github_merge.verify_query, variables, expect)
             stop = self._verify_before_send(number, state, expect)
             if stop is not None:
                 return stop
@@ -946,12 +957,24 @@ class GitHub:
         if expect is None:
             return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables)
         variables.update(github_merge.config_variables(expect.base, expect.config_path))
-        return self.repository(github_merge.MERGE_QUEUE_VERIFY_QUERY, variables)
+        return self._verify_read(github_merge.queue_verify_query, variables, expect)
+
+    def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> dict[str, Any]:
+        """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べた版の本文だけに誤りが返り、照合に要る項目が
+        同じ応答にそろっていれば、その応答を使う（読めない版は None。打ち直さない）。それ以外の誤りは送出する。"""
+        commits = expect.before_verify()
+        try:
+            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables)
+        except GitHubError as exc:
+            repo = github_merge.partial_repo(exc, (github_merge.version_alias(i) for i in range(len(commits))))
+            if repo is None:
+                raise
+            return repo
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
         マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。"""
-        stop = github_merge.verify(number, github_merge.verified_of(repo), expect, self.repo)
+        stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
             self._leave_queue(node["id"])

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_queue
@@ -27,7 +28,9 @@ class Rejudging(Protocol):
 
     held: Any
 
-    def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]: ...
+    def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]: ...
+
+    def before_verify(self) -> tuple[str, ...]: ...
 
 
 # `metrics.gate` の値（`ndf ci merge` の承認待ち・先送りと `ndf ci ask` が共有する）
@@ -139,6 +142,8 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if why is not None:
         return Plan(), _refused(pull, why)
     if method == merge_method.STRICT and not facts.present:
+        if args.method is not None and args.method != commit:
+            return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
         return Plan(tip, pull.base_ref, commit), None
     return Plan(), None
 
@@ -181,12 +186,14 @@ def strict_fast_forward(
     early = github_merge.preflight(pull, pull.number, expect_head)
     if early is not None:
         return early
+    # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）
+    extra = rejudge.before_verify() if rejudge.held.outside else ()
     try:
-        again = release_config.read_pair_of(hub, pull)
+        again = release_config.read_pair_of(hub, pull, extra)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
-    if again.base.oid != pair.base.oid or rejudge.held.bound is not None:
-        stop = rejudge(again.base.text)
+    if again.base.oid != pair.base.oid or rejudge.held.bound is not None or rejudge.held.outside:
+        stop = rejudge(again.base, again.versions)
         if stop is not None:
             return stop
     return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))
