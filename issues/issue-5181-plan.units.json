@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "issues": [
+    5181
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "人の回答を ndf cross-review answer で記録する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/answers.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::_held",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::held",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::cmd_answer",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::HANDLERS",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::__doc__",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_args.py::_state_parsers",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.findings",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py"
+      ],
+      "lines": 480,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "人の判断を待つ指摘で止まったことを記録し、どの停止の理由でも保留の欠けを出す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/answers.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::Finding",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::held",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::_held_gaps",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::_finish",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.findings",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::input_digest",
+        "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::reuse_basis",
+        "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::review_conditions",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_conditions",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::Outcome",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_record_stop",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_run_locked",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "5181:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "保留の後に変化があれば区分を切り替え、変化が無ければ前の保留の結果を返す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/answers.py",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py::RunConfig",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_run_config",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_run_locked",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_round_pool",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_args.py::_run_parser",
+        "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::held_reusable",
+        "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py::same_conditions",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_ranges",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_record",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_held_start",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_input_changed",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_digest",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_run_pool",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_reusable",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py::rejections_grew",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py::plan",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_plan_of",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_plan"
+      ],
+      "lines": 500,
+      "criteria": [
+        "5181:1",
+        "5181:6",
+        "5181:7"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ラウンドの始めに回答を指摘へ当て、出し直しで回答を引き継ぐか外す",
+      "files": [
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/src/ndf/domains/crossreview/answers.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.apply_answers",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_drop_answer",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_unclassify",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_classify",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal._raised_again",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.enter",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.skipped_entries",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.apply_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_Run",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_apply_answers",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_record",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::fixer_answered",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::answer_shape",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_skipped_line",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_answered_diffs",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::review_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/verify_decide.py::_never_lowered",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py::proceeds",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_ANSWERED",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py::tree_diff",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.mark_checked",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_mark_checked",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.drop_unreadable",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_prepare_round",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::Prepared",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_full_request"
+      ],
+      "lines": 520,
+      "criteria": [
+        "5181:2",
+        "5181:3",
+        "5181:5"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "回答した指摘を記録のコメントに残し、別の保存先の実行へ引き継ぐ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/answers.py",
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py::_listed_findings",
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py::_open_item",
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py::_finding_rows",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py::Carried",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py::_recorded_one",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py::_marks_of",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py::carried",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.carry",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5181:3"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "cross-review の手順書と確定仕様に回答の記録と区分の切り替えを書く",
+      "files": [
+        "plugins/ndf/skills/cross-review/SKILL.md",
+        "plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md",
+        "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+        "docs/specifications/ndf-implement-stage-review-units.md",
+        "docs/specifications/cross-review-round-pools.md"
+      ],
+      "lines": 150,
+      "criteria": [],
+      "after": [
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "回答の記録",
+      "tasks": [
+        "T1"
+      ],
+      "after": [
+        {
+          "unit": "書き分けによる指摘の分け方",
+          "reason": "answers.basis_of が保留の根拠に行の redline_case を写し、mvv_decide の欄の名前を読む",
+          "issue": 5185
+        }
+      ]
+    },
+    {
+      "name": "保留の停止の記録",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "回答の記録",
+          "reason": "answers.py に停止の記録を足し、名前を変えた finish_decide.held に回答した指摘の扱いを足す"
+        }
+      ]
+    },
+    {
+      "name": "区分の切り替え",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "保留の停止の記録",
+          "reason": "_held_start が held_stops と Outcome の hold_basis を読み、cli.py の _run_locked を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "回答の適用と出し直し",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "区分の切り替え",
+          "reason": "_apply_answers が answers.unapplied を使い、切り替えた区分のラウンドで回答を当てる"
+        },
+        {
+          "unit": "見送りの解き方と見送り済みの一覧",
+          "reason": "enter と _raised_again の head の引数、skipped_entries と reviewing._skipped_line の上に answered_head を足す",
+          "issue": 5185
+        }
+      ]
+    },
+    {
+      "name": "回答の引き継ぎと文書",
+      "tasks": [
+        "T5",
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "回答の適用と出し直し",
+          "reason": "記録のコメントに載せる行の answered の欄を回答の適用が作る"
+        },
+        {
+          "unit": "記録のコメントと引き継ぎ",
+          "reason": "report_decide と prior_decide の隠しの欄の変更の上に欄を足す",
+          "issue": 5185
+        },
+        {
+          "unit": "指摘の分け方の手順書と確定仕様",
+          "reason": "cross-review の SKILL.md と docs/02-fix-and-rotation.md を同じく直す",
+          "issue": 5185
+        }
+      ]
+    }
+  ]
+}
