@@ -67,7 +67,8 @@ docs/specifications/cross-review-project-mvv.md
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `code` の行を、指摘の位置が PR の差分で変えたコードの行の内か外かによらず、範囲外の後回しにせず修正へ進める | `records.mvv_decide` | モジュール | 変更: `proceeds` |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | 記録のコメントの隠しの欄から、書き分けと品質の番号を戻す | `report_decide` | `Carried` | 変更: `Carried`（欄 2 つ）・`_marks_of` |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントの表で `code` の行に番号と理由を添え、隠しの欄に書き分け・品質の番号・待つ番号ごとの書き分けを残す | `criteria_decide`・`records.mvv_decide` | モジュール | 変更: 定数 `MARKS`・`_finding_rows`。新設: 定数 `REDLINE_CASE`・`NOTED`・`CASES` |
-| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 承認ゲートの資料へ載せる保留の指摘を集めるとき（`judged_findings`）、品質の番号を持つ行を、MVV で判定していない普通の行（`plain_row` が真）と同じに数える。この変更の後は、修正担当が人の判断を求めて見送った `code` の行が、保留として承認ゲートへ届く（今は `code` の行が無い。判定済みで `mvv` も `redline` も持たない行は、この読み方から落ちる） | 無し | モジュール | 変更: `plain_row`・`defer_holds`・`review_entry`・`_key_hold`・`_user_deferral`・`_plain_hold`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` |
+| `plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | 変更 | MVV 判定の記録の行に、省略できる欄 `noted_redlines` を足す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | — | — | — |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 承認ゲートの資料へ載せる保留の指摘を集めるとき（`judged_findings`）、品質の番号を持つ行を、MVV で判定していない普通の行（`plain_row` が真）と同じに数える。この変更の後は、修正担当が人の判断を求めて見送った `code` の行が、保留として承認ゲートへ届く（今は `code` の行が無い。判定済みで `mvv` も `redline` も持たない行は、この読み方から落ちる） | 無し | モジュール | 変更: `plain_row`・`defer_holds`・`review_entry`・`_key_hold`・`_user_deferral`・`_plain_hold`・定数 `_REVIEW_STATE`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変更 | 変える関数は無い。`raised_of` の `redline` の引数に、待つ番号かどうかを渡すのは呼び手（`journal.enter`）である | `criteria_decide` | モジュール | 変えない（下の注を参照） |
 
 `raised_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文（指摘の欄 `impact`）が無くても重さを下げない今の振る舞いが続く。この設計で `_classify` が `code` の行を `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
@@ -137,6 +138,8 @@ docs/specifications/cross-review-project-mvv.md
 | `_never_lowered` | `verify_decide.py` | 変更 | `(row: Mapping[str, Any]) -> bool` | 品質の番号を持つ行も、判定役（重い指摘が実際に起きるかをコードを読んで確かめる AI）の回答によらず、重さを下げない |
 | `defer_holds` | `records/mvv_decide.py` | 変更 | `(defer: Any, *, noted: bool = False) -> bool` | 見送りの種別が保留になるか。`noted`（行が品質の番号を持つ）が真なら、`filed` も保留になる種別に数える。`not_applicable` は数えない。保留の判定はこの関数の 1 か所にまとめ、呼び手は行が `noted_redlines` を持つかを渡す。呼び手は、ジャーナルの行を読む `finish_decide._held` と `_plain_hold`、MVV 判定の記録の行を読む `_key_hold` と `_user_deferral` である。記録の行は `review_entry` が `noted_redlines` を写すので、記録から読み直しても同じ判定になる |
 | `review_entry` | `records/mvv_decide.py` | 変更 | シグネチャは今のまま | 見送った行が `noted_redlines` を持てば、記録に `noted_redlines`（番号の並び）を書く。番号は自由記述でないので、伏せた記録（`withheld`）にも書く。承認ゲートは MVV 判定の記録を読み直して保留を作るので、`defer: filed` だけでは品質の番号を持つ行の見送りか見分けられないためである |
+| `_REVIEW_STATE` | `records/mvv_decide.py` | 変更（定数） | `("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER, REVIEW_NOTED)` | 同じキーの最後の記録と状態が同じかを比べる欄に、品質の番号を足す。足さないと、この変更の前に書いた同じ head の `defer: filed` の記録がある PR を打ち直したとき、番号だけが違う記録を `review_recorded` が同じとみなして書かず、承認資料から保留が抜ける |
+| `noted_redlines` の欄 | `contracts/schemas/internal/mvv-validation.schema.json` | 変更 | `{"type": "array", "items": {"type": "string", "pattern": "^[CP][0-9]+$"}}` を足す | MVV 判定の記録の契約は未定義の欄を拒み（`additionalProperties: false`）、追記と読み戻しの両方で検証するので、欄を足さないと記録を書けずにレビューが止まる。必須にはしないので、欄の無い既存の記録も通る |
 | `_key_hold`・`_user_deferral`・`_plain_hold` | `records/mvv_decide.py` | 変更 | シグネチャは今のまま | `defer_holds(r.get(REVIEW_DEFER), noted=bool(r.get(REVIEW_NOTED)))` で判定する。`noted_redlines` の無い記録（この変更の前の記録を含む）は今と同じ判定になる |
 | `Finding` | `finish_decide.py` | 変更 | 欄 `noted: bool = False` を足す | 行が品質の番号を持つか。`_held` が `mvv_decide.defer_holds(f.defer, noted=f.noted)` で読む |
 | `FindingJournal.findings` | `journal.py` | 変更 | シグネチャは今のまま | 行の `noted_redlines` が空でなければ `Finding.noted` を真にする |
@@ -193,6 +196,8 @@ docs/specifications/cross-review-project-mvv.md
 | `_never_lowered` | `noted_redlines` を持つ行は真 | `noted_redlines` が空の並びなら偽 | — |
 | `proceeds` | `noted_redlines` を持つ `major` の行は、変えた行の外でも真 | — | — |
 | `defer_holds`・`_held` | `noted_redlines` を持つ行を修正担当が `filed` で見送ると、`held_finding` の欠けに残り、承認ゲートの保留（`judged_findings(holds=True)`）にも載る | `not_applicable` の見送りは欠けにならない。番号の無い行の `filed` は今と同じく欠けにならない | — |
+| スキーマ | `noted_redlines` の無い既存の記録と、`noted_redlines: ["C4"]` を持つ新しい記録が、どちらも追記と読み戻しの検証を通る | `noted_redlines` に番号の形でない文字列があると検証で落ちる | — |
+| `review_recorded` | この変更の前の形で同じキー・同じ head の `defer: filed` の記録（`noted_redlines` 無し）がある PR を、同じ head で打ち直すと、`noted_redlines` 付きの記録が足され、承認資料に保留が載る | `noted_redlines` も含めて同じ記録なら足さない | — |
 | `review_entry`・`_key_hold` | 設計 PR で `noted_redlines`（C4）を持つ行を `filed` で見送った記録を書き、承認ゲートがその記録を読み直すと、`_key_hold` が保留を返し、承認資料に載る。同じキーで後に直した記録を書くと、保留が解ける | 伏せた記録にも `noted_redlines` が書かれる。`noted_redlines` の無い `filed` の記録は保留にならない（今と同じ） | — |
 | `_merged_parking` | 帰属を判定できない `code` の行は None（後回しの理由を返さず、修正へ残す） | — | — |
 

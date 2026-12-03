@@ -35,7 +35,9 @@
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::review_entry",
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::_key_hold",
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::_user_deferral",
-        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::_plain_hold"
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::_plain_hold",
+        "plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::_REVIEW_STATE"
       ],
       "lines": 460,
       "criteria": [

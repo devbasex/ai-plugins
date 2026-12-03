@@ -27,7 +27,8 @@
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | `proceeds` が品質の番号を持つ行を範囲外の後回しにしない |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | `Carried` と `_marks_of` が隠しの欄の `redline_case`・`noted_redlines` を戻す |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | `MARKS` に 2 つの欄を足し、`_finding_rows` が `code` の行に付いていた番号と理由の文を添える |
-| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` を新設し、`plain_row` が品質の番号を持つ行を普通の行に数える。`defer_holds` が品質の番号を持つ行の `filed` も保留に数える。`review_entry` が記録に `noted_redlines` を写し、`_key_hold`・`_user_deferral`・`_plain_hold` がそれを読む |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` を新設し、`plain_row` が品質の番号を持つ行を普通の行に数える。`defer_holds` が品質の番号を持つ行の `filed` も保留に数える。`review_entry` が記録に `noted_redlines` を写し、`_key_hold`・`_user_deferral`・`_plain_hold` がそれを読む。`_REVIEW_STATE` に `noted_redlines` を足す |
+| `plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | MVV 判定の記録の行に、省略できる欄 `noted_redlines` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変えない（詳細設計書の「地図」の注） |
 | `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md` | MVV の表・指摘の記録・修正の説明を新しい分け方に合わせる |
 | `plugins/ndf/tests/domains/crossreview/` の `test_crossreview_mvv.py`・`test_crossreview_report.py`・`test_crossreview_carry.py`・`test_crossreview_verify.py`・`test_crossreview_leftover.py`・`test_crossreview_run.py`、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py` | 設計書の「テスト設計」の表と、詳細設計書の各節の「単体テストの観点」のとおりに足す |
@@ -41,6 +42,7 @@
   - `contracts/data/review-criteria.json`（`mvv.shape`・`mvv_criterion`・`mvv.reviewer` の線引きと例、`mvv.code_reason`）
   - `src/ndf/domains/crossreview/criteria_decide.py`
   - `src/ndf/domains/records/mvv_decide.py`
+  - `contracts/schemas/internal/mvv-validation.schema.json`
   - `src/ndf/domains/crossreview/journal.py`（`_classify`・`_noted`・`_unclassify`・`_merged_parking`・`FindingJournal.findings`）
   - `src/ndf/domains/crossreview/finish_decide.py`（`Finding`・`_held`）
   - `src/ndf/domains/crossreview/verify_decide.py`
