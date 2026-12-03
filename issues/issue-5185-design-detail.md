@@ -202,7 +202,7 @@ docs/specifications/cross-review-project-mvv.md
 | `take_fix` | `fixer.py` | 変更 | シグネチャは今のまま | 最後のラウンドの記録の `head`（修正担当が読んだ head）を `_fix_record` へ渡す |
 | `merge_fix` | `fixer.py` | 変更 | シグネチャは今のまま | 最後のラウンドの記録の `head` を `_fix_record` へ渡す（無ければ None） |
 | `_enter_raised` | `drive.py` | 変更 | シグネチャは今のまま | `journal.enter` に `head=prep.head` を渡す |
-| `review_prompt` | `reviewing.py` | 変更 | シグネチャは今のまま | 見送り済みの一覧の本文を指示の文字列に書かず、`_skipped_file` が書いたファイルのパスと読み方（出し直さない・番号と head の意味）だけを書く |
+| `review_prompt` | `reviewing.py` | 変更 | シグネチャは今のまま | 見送り済みの一覧の本文を指示の文字列に書かず、`_skipped_file` が書いたファイルのパスと読み方だけを書く。読み方は、番号と head の意味と、出し直しの規則である。一覧の指摘は原則として出し直さない。例外は 2 つで、番号の付く指摘は基準 5 の文（`mvv.reviewer`）の再掲の規則に従う。`answered_head` の付いた指摘（人が直さずに残すと回答した指摘）は、#5181 の `answer.reviewer` の規則に従う（承認済みの MVV の有無によらない） |
 | `_skipped_line` | `reviewing.py` | 新設 | `(entry: Mapping[str, Any]) -> str` | 見送り済みの 1 件を「本文・見送った時の番号・見送った時の head」の 1 行にする |
 | `_skipped_file` | `reviewing.py` | 新設 | `(run: ReviewingRun, round_no: int, entries: Sequence[Mapping[str, Any]]) -> Optional[Path]` | 見送り済みの一覧を `_skipped_line` で 1 件 1 行にし、資料のディレクトリのファイル（`run.input_path(round_no, SKIPPED_SUFFIX)`。`round<n>.skipped.txt`）へ書いてパスを返す。一覧が空なら書かずに None |
 
