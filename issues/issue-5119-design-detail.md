@@ -4,6 +4,20 @@
 
 決定・不変条件（I1〜I7）・受け入れ条件の番号は、設計書と要求仕様書（[issue-5119-requirements.md](./issue-5119-requirements.md)）の番号を指す。
 
+この文書で使う語は次のとおりである。
+
+| 語 | 意味 |
+| --- | --- |
+| レーン | 並列開発計画の中で、1 つの課題のスプリントを最後まで進める作業の列。レーンごとにスプリントの PR を 1 本持つ |
+| オーガナイザー | 並列開発で利用者とのやり取りを受け持つ AI |
+| 耐久ワークフロー | 並列開発計画の記録を見守り、次に打つ処理を自動で進める仕組み（`progress/plan/` の `run_decide.py`・`release_assemble.py` など）。止まっても記録から続きを打つ |
+| 観測 | 耐久ワークフローが計画の記録と GitHub を読み、次に打つ処理を決める 1 回 |
+| 世代 | 耐久ワークフローが 1 回の組み立てでまとめたリクエストの組。開始の記録（`release_assembly_started`）を 1 件書くごとに 1 つ増える |
+| 進み | `phase` が返す、まとめたリリースの段階（`none`・`assembling`・`ready`・`answered`・`settling`） |
+| `release_stuck`・`release_waiting` | 耐久ワークフローが計画の記録に開く知らせ。`release_stuck` は人の判断を求める止まりで、人が閉じると耐久ワークフローが続きを打つ |
+
+各節の「単体テストの観点」の表で「〜すると落ちる」は、実装がそう振る舞えばテストが失敗する（テストがその誤りを捕まえる）ことを表す。
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。新設のファイルは上限の設定の 1 つだけ）:
@@ -276,7 +290,7 @@ plugins/ndf/
 
 ### 版数を変えないことの確かめ
 
-まとめの PR はバージョンを変えない PR である。ただし、それはブランチ名では保証されない。公開（`tagging.publish`）は、版数をファイルに持つ保存先では PR の名前を見ない。`tagging._released_by_files` が、マージのコミットとその第 1 親で保存先のすべての単位の版数を比べ、変わっていればタグと GitHub Release を作る。そのため、版数のファイルを変えたまとめの PR が入ると、タグと GitHub Release は公開されるのに、リリース記録は名前で省かれて作られない。
+まとめの PR はバージョンを変えない PR である。ただし、それはブランチ名では保証されない。公開（`tagging.publish`）は、版数をファイルに持つ保存先では PR の名前を見ない。`tagging._released_by_files` が、マージのコミットとその第 1 親で保存先のすべての単位の版数を比べ、変わっていればタグと GitHub Release を作る。そのため、確かめを置かなければ、この設計で足すまとめの PR が版数のファイルを変えたときに、タグと GitHub Release は公開されるのに、リリース記録は作られない（マージの側がブランチ名で記録を省くため）。
 
 これを防ぐため、この設計では、まとめの PR が版数を変えないことを、公開と同じ読み方で確かめる。公開と読み方が違うと、公開がタグを作る変更を確かめが見落とすためである。同じ読み方とは、次の 3 つが公開と同じことを指す。
 
@@ -290,8 +304,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `versions_changed` | `tagging.py` | 新設（`_released_by_files` から切り出す） | `def versions_changed(repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | 2 つのコミットの間で版数が変わった単位と新しい版数を返す。`before`..`after` の差分を 1 回読み、`version_paths` が変わった単位だけを `read` で比べる。版数の変化を判定する規則の唯一の保存先 |
 | `_released_by_files` | `tagging.py` | 変更 | シグネチャは変えない | `versions_changed(repo_git, store, found, f"{revision}^1", revision)` を呼ぶだけにする（公開の振る舞いは変えない） |
-| `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、`store.paths()` が空でなければ、`versions_changed(本番ブランチの先頭, スプリントの PR を入れた HEAD)` を呼ぶ。空でなければ PR を作らずに止める（`AssembleError`） |
-| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | `store.paths()` が空でなければ、本番ブランチの先頭とまとめの PR の HEAD を 1 回の `git fetch` で取得し、`versions_changed(本番ブランチの先頭, PR の HEAD)` を呼ぶ。空でなければ `refused` を返す |
+| `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、`store.paths()` が空でなければ、`versions_changed(本番ブランチの先頭, スプリントの PR を入れた HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば、PR を作らずに止める（`AssembleError`） |
+| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | `store.paths()` が空でなければ、本番ブランチの先頭とまとめの PR の HEAD を 1 回の `git fetch` で取得し、`versions_changed(本番ブランチの先頭, PR の HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば `refused` を返す |
 | `Lander`（コンストラクター） | `land.py` | 変更 | 引数 `repo_git: Optional[git_mod.Git]`・`store: Optional[store_mod.VersionStore]` を足す（既定は None） | `cmd_merge` が CD の作業場所（`args.root`）の `git_mod.Git` と、`version_store.load` の保存先を渡す。`_bundle_drift` だけが使う。まとめの PR でないときは読まない |
 
 - 拒んだときの理由は「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」とする
@@ -429,17 +443,19 @@ C を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い
 | `release_ready` が開いていない | `done` |
 | 次の 4 つをすべて満たす。(1) `answer` が無いか承認。(2) `moved` が空でない。(3) `landed` が `landed` でない。(4) 「起動の記録が無い」か「`landed` が `not_landed`」 | `withdraw` |
 | `answer` が無い | `wait` |
-| 結果の無いリクエストがあり、却下か、`landed` が `landed` で記録の材料がそろい `post_done` が真 | `record` |
+| 次の 2 つをどちらも満たす。(1) 結果の無いリクエストがある。(2) 回答が却下である、または「`landed` が `landed` で、記録の材料がそろい、`post_done` が真」である | `record` |
 | 結果の無いリクエストが無い | 承認なら `close`、却下なら `cleanup` |
 | 起動の記録が無い | `merge` |
 | `run_state` が `running` | `wait`（上限ちょうどの実行が反映した直後で、記録がまだ無い観測もここで待つ） |
 | `landed` が `unknown` | `wait` |
 | `landed` が `not_landed` で `stale` か `dequeued` か `closed` | `stuck` |
 | `attempts` が `limit` 以上 | `stuck`（ここに来るのは、実行が終わり、反映か後処理が残ったときだけである） |
-| `landed` が `not_landed`、または `landed` が `landed` で記録の材料か `post_done` が欠けたまま `run_state` が `done` か `unsent` | `merge`（打ち直し） |
+| 次の 2 つをどちらも満たす。(1) `landed` が `not_landed` である、または「`landed` が `landed` で、記録の材料か `post_done` が欠けている」。(2) `run_state` が `done` か `unsent` である | `merge`（打ち直し） |
 | ほか | `wait` |
 
 「記録の材料がそろった」は、版上げの PR ではリリース記録がそろったこと（これまでの `release_record`）、まとめの PR では PR が入ったコミットのバージョンを読めたことである（決定 5）。
+
+`strict` の squash とは、設定のマージの方式 `branch_strategy.merge.method` が `strict`（マージの前に、PR の head が本番ブランチの先頭を含むことを求める方式）で、`merge.commit` が `squash` の設定である。この設定では、NDF が PR の変更を squash した 1 つのコミット（正規のコミット）を本番ブランチへ入れ、PR はマージ済みにせずに閉じる。この設計のまとめの PR の経路は `merge.commit` が `merge` の設定だけだが、`landing` は版上げの PR にも使うので、この設定も扱う。
 
 `landing` の判定表（反映のコミットは、承認の対象の PR が本番ブランチへ入ったコミット。マージ済みならマージのコミット、`strict` の squash で閉じて入れたならその正規のコミット。設計書の I7）:
 
