@@ -240,6 +240,20 @@ class Pull(NamedTuple):
         )  # fmt: skip
 
 
+# まとめたリリースの組み立てが PR を固定するときに読む項目（状態・HEAD・マージ先・マージコミット・フォークか。`pin_pull_of` が読む。#5119）
+PIN_FIELDS = "number state merged headRefOid headRefName baseRefName isCrossRepository mergeCommit { oid }"
+
+
+def pin_pull_of(raw: dict) -> Pull:
+    """`PIN_FIELDS` の応答の PR。読まない項目（本文・書き手・マージの状態）は空にする。"""
+    return Pull(
+        number=int(raw["number"]), state="open" if text_of(raw.get("state")).lower() == "open" else "closed",
+        merged=raw.get("merged") is True, head_sha=text_of(raw.get("headRefOid")), head_ref=text_of(raw.get("headRefName")),
+        base_ref=text_of(raw.get("baseRefName")), body="", merge_state="", author="", association="",
+        merge_sha=_oid_of(raw.get("mergeCommit")), cross_repository=raw.get("isCrossRepository") is True,
+    )  # fmt: skip
+
+
 class _Reader(Protocol):
     """`merged_pulls` が使う読み取り（`ndf.adapters.github.GitHub` が満たす。import の輪を作らないための形）。"""
 

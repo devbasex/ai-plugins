@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf.adapters import git as git_mod
 from ndf.domains.release import included_decide
@@ -44,11 +44,26 @@ def _resolved_by_rerere(repo_git: git_mod.Git, subject: str) -> bool:
     return repo_git.attempt("commit", "--quiet", "--no-edit", "-m", subject).returncode == 0
 
 
-def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str) -> None:
-    """HEAD へ単位 `unit`（固定した SHA `sha`）を `--no-ff` でマージする。既に入っていれば飛ばし、衝突が残れば取り消して `UnitsError`。"""
+def _record_contained(repo_git: git_mod.Git, sha: str, subject: str) -> None:
+    """既に HEAD に含まれる `sha` を、木を変えないマージコミット（親は HEAD と `sha`、件名 `subject`）として HEAD に足す。
+
+    スプリントの PR は、先に入れた PR が後の PR のコミットを含んでいても、件名で first-parent の履歴に残す。承認資料の含む PR は
+    first-parent の件名から数えるので、入力の順によらず、マージすると決めた PR がすべて載る（#5119）。"""
+    head = repo_git.rev_parse("HEAD")
+    made = repo_git.run("commit-tree", "-p", head, "-p", sha, "-m", subject, f"{head}^{{tree}}").strip()
+    moved = repo_git.attempt("update-ref", "--no-deref", "HEAD", made, head)
+    if moved.returncode != 0:
+        raise UnitsError(f"{subject} のコミットへ HEAD を進められない: {moved.stderr.strip()[-TAIL:]}")
+
+
+def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str, subject: str, record: bool) -> None:
+    """HEAD へ単位 `unit`（固定した SHA `sha`）を件名 `subject` で `--no-ff` でマージする。衝突が残れば取り消して `UnitsError`
+    （文言の `branch` は組むブランチの名前）。既に入っていれば、`record` が偽なら飛ばし、真なら件名だけのマージコミットを足す
+    （`_record_contained`）。"""
     if repo_git.is_ancestor(sha, "HEAD"):
+        if record:
+            _record_contained(repo_git, sha, subject)
         return
-    subject = merge_subject(unit, branch)
     merged = repo_git.attempt(
         "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true", "merge", "--no-ff", "--no-edit", "-m", subject,
         git_mod.END_OF_OPTIONS, sha,
@@ -59,10 +74,12 @@ def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str) -> None
 
 
 class Pins(NamedTuple):
-    """組む元の SHA: 本番ブランチ（`production`）と、選んだスプリントごと（`units`。選んだ順）。"""
+    """組む元の SHA: 本番ブランチ（`production`）と、入れる単位ごと（`units`。入れる順）の名前・SHA・マージの件名。
+    件名が None ならリリースの単位の件名（`merge_subject`）で入れ、既に入っていれば飛ばす。件名があれば（スプリントの PR）、既に
+    入っていても件名だけのマージコミットを足す。"""
 
     production: str
-    units: tuple[tuple[str, str], ...]
+    units: tuple[tuple[str, str, Optional[str]], ...]
 
 
 def pin(repo_git: git_mod.Git, remote: str, production: str, units: Sequence[str]) -> Pins:
@@ -73,7 +90,7 @@ def pin(repo_git: git_mod.Git, remote: str, production: str, units: Sequence[str
         done = repo_git.fetch_branch(remote, name)
         if done.returncode != 0:
             raise UnitsError(f"{remote} の {name} を取得できない: {done.stderr.strip()}")
-    return Pins(repo_git.rev_parse(f"{remote}/{production}"), tuple((u, repo_git.rev_parse(f"{remote}/{u}")) for u in units))
+    return Pins(repo_git.rev_parse(f"{remote}/{production}"), tuple((u, repo_git.rev_parse(f"{remote}/{u}"), None) for u in units))
 
 
 def build(repo_git: git_mod.Git, pins: Pins, branch: str) -> str:
@@ -81,8 +98,9 @@ def build(repo_git: git_mod.Git, pins: Pins, branch: str) -> str:
     done = repo_git.checkout_detached(pins.production)
     if done.returncode != 0:
         raise UnitsError(f"{pins.production} から {branch} を切れない: {done.stderr.strip()}")
-    for unit, sha in pins.units:
-        _merge_unit(repo_git, unit, sha, branch)
+    for unit, sha, subject in pins.units:
+        # 件名を持つ単位（スプリントの PR）は、既に入っていても件名を残す
+        _merge_unit(repo_git, unit, sha, branch, subject if subject is not None else merge_subject(unit, branch), subject is not None)
     return repo_git.rev_parse("HEAD")
 
 

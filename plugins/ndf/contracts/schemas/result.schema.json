@@ -130,6 +130,18 @@
         "writer": {"type": "string", "minLength": 1, "description": "release-steps present: 承認の証跡の書き手"},
         "id": {"$ref": "#/$defs/text", "description": "places path: 返した保存先の名前（保存先の表 locations の id。#4243）"},
         "path": {"$ref": "#/$defs/text", "description": "places path: 保存先の絶対パス（#4243）"},
+        "bumped": {"type": "boolean", "description": "release-steps assemble: 版上げのコミットを足したか（上げる単位があったか。#5119）"},
+        "bundled": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "release-steps assemble: 承認の対象の PR へ入れたスプリントの PR の番号（#5119）"},
+        "moved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pr", "expected", "actual"],
+            "properties": {"pr": {"type": "integer", "minimum": 1}, "expected": {"type": "string"}, "actual": {"type": "string"}}
+          },
+          "description": "release-steps assemble: HEAD が渡した値と違うスプリントの PR（pr、渡した SHA、照会か取得で読んだ SHA。取得できなければ空。#5119）"
+        },
         "excess": {"type": "integer", "minimum": 1, "description": "release-steps assemble・notes: 変更点を載せた承認資料を提示のコメントの形にしたとき、長さの上限を超えた文字数（停止の種類 limit。#4882）"},
         "changed": {"type": "boolean", "description": "release-steps notes: 版上げの PR の本文か版上げのブランチのコミットを変えたか（#4882）"},
         "approval_reset": {"type": "boolean", "description": "release-steps notes: 承認済みの head から変更点の値を変えたか。真なら承認し直してからマージする（#4882）"},

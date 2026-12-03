@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ndf import contracts
+from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.core import places
 from ndf.domains.release import plugins as plugins_mod
@@ -141,6 +142,23 @@ def load(root: Path) -> NdfSettings:
     if not isinstance(raw, dict):
         raise NdfSettingsError(f"{path} が JSON のオブジェクトでない")
     return _parse(raw, root)
+
+
+def load_at(repo_git: git_mod.Git, commit: str) -> NdfSettings:
+    """コミット `commit` の設定を、作業場所へ取り出さずに読む（git の起動は 1 回）。無ければ既定の設定。
+
+    `--prs` で PR を入れて組むときに、固定した本番ブランチの先頭の設定を読むのに使う（PR 5177 の r7-7）。"""
+    rel = places.file_relpath("release")
+    (blob,) = repo_git.blobs(f"{commit}:{rel}")
+    if blob is None:
+        return NdfSettings()
+    try:
+        raw = json.loads(blob.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise NdfSettingsError(f"{commit[:12]} の {rel} を読めない: {exc}") from None
+    if not isinstance(raw, dict):
+        raise NdfSettingsError(f"{commit[:12]} の {rel} が JSON のオブジェクトでない")
+    return _parse(raw, repo_git.workdir())
 
 
 def step_env(environ: Mapping[str, str]) -> dict[str, str]:

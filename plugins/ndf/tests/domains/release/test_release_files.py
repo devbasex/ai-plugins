@@ -17,7 +17,7 @@ from ndf.adapters.github import GitHubError
 from ndf.contracts import result as contracts_result
 from ndf.adapters import git as git_mod
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import cleanup, names_decide, notes_decide, tagging
+from ndf.domains.release import cleanup, cli_args, names_decide, notes_decide, tagging
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
@@ -745,7 +745,8 @@ def test_release_steps_parser_current_behavior() -> None:
     ]
     pr = req("--pr", int)
     expected = {
-        "assemble": common + target,
+        # `--prs` は PR をマージして組む assemble だけが受ける（materials は受けない。#5119）
+        "assemble": common + target + [("--prs", False, [], None, cli_args.pin_arg, "_StoreAction")],
         "materials": common + target + [opt("--out")],
         "present": common + [pr, opt("--material"), ("--reask", False, False, None, None, "_StoreTrueAction")],
         "answer": common
