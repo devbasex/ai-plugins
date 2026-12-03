@@ -448,7 +448,7 @@ plugins/ndf/
 
 `gate_findings` は区分 `needs_decision` の見送りを載せない。`kind` は `redline`（番号の付いた指摘。終わり方によらず）・`gate`（区分 `gate` の見送り）・`tests`（行 `tests`）・`harm`（実害の記録）の順に決め、1 つの行は 1 つの `kind` だけで載せる。`text` は `run_log.redact` で伏せた後の値にする。
 
-`outputs.py` は出力ファイル（`--reviewed-out`・`--reviewed-pr-out`）の書き込みだけを持つので、`gate_findings` の追加では変えない。設計文書の「設計の結果」の触るファイルには載っているが、結果 JSON の `outputs` を組むのは `report_decide.result_outputs` である。
+`outputs.py` は出力ファイル（`--reviewed-out`・`--reviewed-pr-out`）の書き込みだけを持つので、`gate_findings` の追加では変えない。結果 JSON の `outputs` を組むのは `report_decide.result_outputs` なので、設計文書の「設計の結果」の触るファイルからも外した。
 
 ### 単体テストの観点
 
@@ -590,8 +590,6 @@ plugins/ndf/
 
 1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings`（`asking.sprint_gate_findings` と `asking.valid_findings` で有効とした種類 `tests`・`harm` の項目を、テストの名前と見送った理由の文にした並び）を足す。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
-
-（未確認: この 2 つのファイルは設計文書の「設計の結果」の触るファイルに無い。設計の決定 10 を実装するには、どちらかの形で触る必要がある。）
 
 今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載り、#4105 でリリース承認ゲートを省けるようにしたときに、省く判定を止める働きをする。
 
