@@ -16,6 +16,7 @@
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::plain_row",
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_CASE",
         "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_NOTED",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_CASES",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py::_classify",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py::_noted",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py::_unclassify",

@@ -115,7 +115,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
     - `revision` は 1 以上の整数（省けば 1）
 - `basis_of`
   - 事後条件: `text_sha256` は `text_digest(row["text"])`、`head` は引数の値。`grounds` は次のとおり
-    - 行が `redline` を持てば `{"redlines": redline_items, "cases": {番号: [書き分け, ...]}}`。書き分けの集合は #5185 の行の欄 `redline_cases` から番号ごとに写す（無い番号は `["unknown"]`）。集合は報告の到着順によらない値なので、同じ報告に同じ回答をすれば、回答の対象も同じになる
+    - 行が `redline` を持てば `{"redlines": redline_items, "cases": {番号: [書き分け, ...]}}`。書き分けの集合は #5185 の行の欄 `redline_cases` から番号ごとに写す（無い番号は `["unknown"]`。#5185 は記録のコメントからもこの欄を戻すので、状態ファイルを別の保存先で作り直した行でも、元の書き分けが写る）。集合は報告の到着順によらない値なので、同じ報告に同じ回答をすれば、回答の対象も同じになる
     - 持たなければ `{"defer": 行の defer か None, "cases": {品質の番号: ["code"]}}`。品質の番号は行の `noted_redlines`（無ければ `cases` は空）。修正担当が `needs_user` で見送った `code` の行は、ここで既知の番号を残す
 - `record`
   - 事前条件: 呼び手が PR の状態のロックを持ち、対象のリポジトリと PR の番号を照らし終えている。`held` は、呼び手が今の行から作った `Finding` に `fin.held` を当てた値（行が無ければ偽）
