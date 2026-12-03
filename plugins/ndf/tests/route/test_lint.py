@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 from pathlib import Path
@@ -789,19 +790,16 @@ def test_the_extra_environment_is_read_from_the_remote_default_branch_not_the_wo
         def remote(self) -> str:
             return "up"
 
-        def remote_default_branch(self, remote: str) -> str:
-            return "main"
-
         def run(self, *args: str) -> str:
             shown.append(args)
             return json.dumps({"test": {"env_allow": ["EXTRA", 3, ""]}})
 
     assert lint.default_branch_env_allow(Path("."), git_of=FakeGit) == ("EXTRA",)
-    assert shown == [("show", "up/main:.ndf/project.json")]
+    assert shown == [("show", "refs/remotes/up/HEAD:.ndf/project.json")]
 
     class NoDefault(FakeGit):
-        def remote_default_branch(self, remote: str) -> None:
-            return None
+        def run(self, *args: str) -> str:
+            raise lint.GitError("no HEAD")
 
     assert lint.default_branch_env_allow(Path("."), git_of=NoDefault) == ()
 
@@ -911,6 +909,29 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     assert lookalike.read_text() == "利用者のファイル\n"
     assert (work.logs / "passed.json").read_text() == stamp  # 書き込む前に失敗した。前の記録は残る
     assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == ["passed.json", "passed.json.pending"]
+
+
+def test_temporary_files_left_by_a_run_stopped_while_publishing_are_reclaimed_next_time(tmp_path, monkeypatch):
+    out = tmp_path / "result.json"
+    monkeypatch.setattr(lint, "_alive", lambda pid: pid == 4242)
+    dead_empty = tmp_path / f"result.json.999.x1{lint.PENDING_SUFFIX}"
+    dead_empty.touch()
+    dead_ours = tmp_path / f"result.json.998.x2{lint.PENDING_SUFFIX}"
+    dead_ours.write_text(json.dumps({"tool": lint.TOOL, "status": "ok"}))
+    dead_users = tmp_path / f"result.json.997.x3{lint.PENDING_SUFFIX}"
+    dead_users.write_text("利用者のファイル\n")
+    running = tmp_path / f"result.json.4242.x4{lint.PENDING_SUFFIX}"
+    running.touch()
+    no_pid = tmp_path / f"result.json{lint.PENDING_SUFFIX}"
+    no_pid.touch()
+    assert lint._pending_owner(lint._temp_beside(out), "result.json") == os.getpid()
+
+    lint.reclaim_pending(out, lint._is_result)
+
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert dead_empty.name not in left and dead_ours.name not in left
+    assert {dead_users.name, running.name, no_pid.name} <= set(left)  # 利用者のもの・動いている回のもの・形の違うものは残す
+    assert len([n for n in left if n.startswith(f"result.json.{os.getpid()}.")]) == 1  # この回の仮のファイルは残す
 
 
 def test_a_stamp_file_that_is_not_ndf_s_is_never_replaced_or_removed(work, capsys, last_result):

@@ -205,14 +205,14 @@ def default_branch_env_allow(cwd: Path, *, git_of: Callable[[Path], Git] = Git) 
     """子へ渡してよい追加の環境変数の名前: リモートの既定ブランチにコミットされた `.ndf/project.json` の `test.env_allow`。
 
     作業ブランチ（作業場所）の設定は読まない（承認を経ていない変更で秘密の変数を子へ渡させない）。読めなければ空。
+    既定ブランチは取得済みの `refs/remotes/<remote>/HEAD` を git に辿らせ、名前を求める起動と読む起動を 1 回にまとめる
+    （`HEAD` が無ければ `show` が失敗して空）。
     """
     try:
         git = git_of(cwd)
         remote = git.remote()
-        branch = git.remote_default_branch(remote)
-        if not branch:
-            return ()
-        found = json.loads(git.run("show", f"{remote}/{branch}:{identity.FIXED_WORDS['ndf_settings_dir']}/{declared.PROJECT_FILE}"))
+        path = f"{identity.FIXED_WORDS['ndf_settings_dir']}/{declared.PROJECT_FILE}"
+        found = json.loads(git.run("show", f"refs/remotes/{remote}/HEAD:{path}"))
     except (GitError, OSError, ValueError):  # 読めなければ既定の一覧の変数だけを渡す
         return ()
     test = found.get("test") if isinstance(found, Mapping) else None
@@ -315,10 +315,55 @@ def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
 
 
 def _temp_beside(path: Path) -> Path:
-    """`path` の横に、この回だけが使う空の仮のファイルを作って返す（既にある同じ名前のファイルを書き換えない）。"""
-    fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=PENDING_SUFFIX, dir=path.parent)
+    """`path` の横に、この回だけが使う空の仮のファイルを作って返す（既にある同じ名前のファイルを書き換えない）。
+
+    名前は `<path の名前>.<この回の PID>.<乱数>.pending`。公開の途中で止まった回が残した仮のファイルを、次の回の
+    `reclaim_pending` が PID で見分けて消す（`os.replace` で差し替えるので、置き場は `path` と同じディレクトリから動かせない）。
+    """
+    fd, name = tempfile.mkstemp(prefix=f"{path.name}.{os.getpid()}.", suffix=PENDING_SUFFIX, dir=path.parent)
     os.close(fd)
     return Path(name)
+
+
+def _pending_owner(found: Path, base: str) -> Optional[int]:
+    """`_temp_beside(<base>)` の形の名前なら、作った回の PID。違えば None。"""
+    name = found.name
+    if not (name.startswith(base + ".") and name.endswith(PENDING_SUFFIX)):
+        return None
+    pid, sep, _ = name[len(base) + 1 : -len(PENDING_SUFFIX)].partition(".")
+    return int(pid) if sep and pid.isdigit() else None
+
+
+def _alive(pid: int) -> bool:
+    """PID のプロセスが動いているか（確かめられなければ動いているとみなし、消さない）。"""
+    try:
+        return psutil.pid_exists(pid)
+    except (OSError, psutil.Error):  # noqa: NDF401 外部: 確かめられない仮のファイルは残す
+        return True
+
+
+def reclaim_pending(path: Path, ours: Callable[[Path], bool]) -> None:
+    """前の回が公開の途中で止まって `path` の横に残した仮のファイル（`_temp_beside`）を消す。
+
+    消すのは、名前の形が合い、作った回がもう動いておらず、リンクでない通常のファイルで、空か NDF の書いた用途の中身
+    （`ours`）のものだけ。動いている回の仮のファイルと利用者のファイルは残す。消せなければ残す。
+    """
+    try:
+        found = list(path.parent.iterdir()) if path.parent.is_dir() else []
+    except OSError:  # noqa: NDF401 ファイル: 置き場を読めなければ回収しない（次の回でまた試す）
+        return
+    for item in found:
+        pid = _pending_owner(item, path.name)
+        if pid is None or pid == os.getpid() or _alive(pid):
+            continue
+        if item.is_symlink() or not item.is_file():
+            continue
+        try:
+            empty = item.stat().st_size == 0
+        except OSError:  # noqa: NDF401 ファイル: 調べられないものは消さない
+            continue
+        if empty or ours(item):
+            _remove_quietly(item)
 
 
 def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Path]:
@@ -762,6 +807,7 @@ def _publish(
     1〜3 のどこかで失敗したら、バックアップした同じ原因の記録を戻し、この回に作った仮のファイルだけを消して例外を送る
     （呼び手が止まった結果を書く）。既にある `passed.json` と `--result` には触れない。
     1〜3 の途中で外から止められても、この回の結果は `--result` に見えず（起動の時に消してある）、この回の合格の記録も使われない。
+    そのとき残った仮のファイルは、次の回の始めに `reclaim_pending` が消す。
     """
     out = Path(a.result)
     staged: Optional[Path] = None
@@ -825,6 +871,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     suites = scoped.lint_suites(test)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
+    reclaim_pending(log_dir / STAMP_FILE, _is_stamp)  # 公開の途中で止まった前の回の仮の合格の記録
     unsure = stop_leftover(log_dir)  # 検査の対象が無くなっていても、前の回から残った suite を止める
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
@@ -884,6 +931,7 @@ def cmd_lint(
     if not _replaceable(out, _is_result):
         why = f"--result の {out} は NDF の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
         return result.emit(result.stopped(TOOL, "precondition", why))
+    reclaim_pending(out, _is_result)  # 公開の途中で止まった前の回の仮の結果
     try:
         out.unlink(missing_ok=True)
         read = declared.read_ndf_settings(cwd)
