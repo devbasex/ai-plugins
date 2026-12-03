@@ -96,15 +96,15 @@
 - **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。書いた手順のコマンドを実際に打って通ることを確かめる
 
 ### Task 8: 確定仕様化が途中で止まっても、打ち直してコミットまで続けられるようにする
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`（`_glossary`・`finalize`・`commit` の変更、`SpecOutcome`・`_check_paths`・`lock`・`_read_record`・`_settle`・`drop_record` の新設）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_spec`・`_add_spec`）、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`spec finalize` の `--include`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`（確定仕様化の手順の正本）、`plugins/ndf/skills/plan-to-spec/SKILL.md`（手順 7 を抜粋を指す形にする）、`plugins/ndf/tests/domains/records/test_spec.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`（`_glossary`・`finalize`・`commit` の変更、`SpecOutcome`・`_check_paths`・`lock`・`_read_record`・`_settle`・`drop_record`・`mark_committing`・`_head_done` の新設）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_spec`・`_add_spec`）、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`spec finalize` の `--include`・`--accept-edited`・`--abandon`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`（確定仕様化の手順の正本）、`plugins/ndf/skills/plan-to-spec/SKILL.md`（手順 7 を抜粋を指す形にする）、`plugins/ndf/tests/domains/records/test_spec.py`
 - **変更内容:** 詳細設計書の「確定仕様化の書き戻し」のうち、確定仕様化の記録（`.ndf/glossary-doc/spec.json`）とロックを使う部分を作る。確定仕様化の途中で中断しても、同じコマンドで再開できるようにする。用語集を設定しているプロジェクトでは記録を使い、設定していないプロジェクトでは記録を使わずに、消した設計の扱いだけで再開する。作るのは次の 7 つである
   - 確定仕様化を 1 回のコマンドでコミットまで行う形にする。`finalize` に `--include`（索引など一緒にコミットするファイル）を足し、用語集を設定しているプロジェクトでは `-m` を必須にする。コミットするのは返したパスと `--include` のパスだけで、メッセージに操作の id のトレーラー（`NDF-Spec-Op`）を付ける。手順は `excerpt.md` を正本にし、`SKILL.md` の手順 7 はそれを指す
   - 同じ作業場所の確定仕様化が重ならないよう、`_spec` がロックを取る。ロックのファイルは、保存先の `.gitignore` を書いた後に、確かめてから切り詰めずに開く
   - 語ファイルの名前を変える前に、書く予定の語ファイルのパス・語・元の `pending_source`・この操作が見た本文と書こうとする本文の SHA-256 の並び（`known`）を、記録の `terms` に書く。打ち直したときは、前の実行が書いた語を今の確定仕様の本文で確かめ直し、結果の `items[].path` に含める。2 回止まっても前の実行の分が落ちないよう、記録を書き直すときは前の分と今回の分をまとめる
   - 記録には、操作を見分ける鍵として、確定仕様（`specs`）・消す設計（`removed`）・語の出所の指定（`source_of`）を書き、ほかに `--include` のパスも書く。鍵が今回の引数と違えば、設計の有無を確かめる前に `spec_pending` で止まり、取り消してよいパス（`ours`）と利用者の編集を含むパス（`edited`）を分けて示す
-  - 前の実行の後に利用者が編集した語は、計画を立てる前に `spec_edited` で止め、示した本文を記録する。打ち直しで、示した本文から出所の項目だけが変わっていれば、編集を含めて返す
+  - 前の実行の後に利用者が編集・削除・改名した語は、計画を立てる前に `spec_edited` で止め、記録を変えない。利用者が差分を確かめて `--accept-edited` で指定した語だけを、編集を含めて計画に入れ、出所は今の確定仕様の本文と `--source-of` で決め直す。名前を変える直前に語ファイルが保存されていれば、上書きせずに `spec_edited` で止まる。`--abandon` で記録だけを消せる
   - 作業場所に無い設計は、`HEAD` で追跡されていれば前の実行が消したものとして許し、削除をコミットに入れる。設計のパスの書き誤りは、語ファイルも記録も書く前に止める
-  - 中断で残った記録は、次の `finalize` が、トレーラーを持つコミットの有無と `git status` で、コミットまで済んだか、効果が残っていないかを確かめて消す。同じ引数の打ち直しで前の実行のコミットが見つかれば、そのコミットを成功として返す
+  - 中断で残った記録は、次の `finalize` が、コミットまで済んだか、効果が残っていないかを確かめる。済んだかは、コミットを始めた後の記録（`committing_at`）でだけ、その時刻より後のコミットから、トレーラーの値と中身（確定仕様・語の更新・設計の削除）が合うものを探す。効果は `git status --untracked-files=all` で確かめる。同じ引数の打ち直しで前の実行のコミットが見つかれば、そのコミットを成功として返す。記録を消した後で成功を伝える前に止まったときも、`HEAD` を確かめて成功を返す
 
   Task 5 は、すべての語の一時ファイルを書き終えてから、語ファイルを 1 つずつ置き換える形までを作る。一時ファイルの書き込みで失敗すれば、どの語ファイルも変わらない。置き換えの途中で失敗すると、一部の語ファイルだけが新しくなり、その語は `pending_source` が外れているので、打ち直しの計画が選び直さない。Task 8 は、最初の置き換えの前に書く先のパスと本文のハッシュを記録し、打ち直したときに置き換え済みの語のパスも返す。記録を Task 5 から分けたのは、Task 5 の見込みが上限の 1,000 行を超えないようにするためである。Task 5 と Task 8 の間は、置き換えの途中の失敗・強制終了・設計の削除の失敗・コミットの前のセッションの切れ目のときだけ、打ち直しで語ファイルが返らない
 - **満たす受け入れ条件:** 2884:3
@@ -112,7 +112,7 @@
   - 2 件目の `os.replace` の失敗の後と、3 語で 2 回止めた後の打ち直しで、すべての語のパスが返る
   - 2 つの設計のうち 1 つを消した後の打ち直しと、その打ち直しの途中でもう一度止めた後の打ち直しで、止まらずに完了する。用語集の設定が無いプロジェクトでも同じ
   - 前の実行が消した設計を `--remove` に残して鍵を変えた打ち直しで `spec_pending` になり、`items` の `state` が `ours` と `edited` に分かれる
-  - 編集した語で `spec_edited` になり、`source` だけを直した後の 1 回の打ち直しで進み、意味も直した後は再び止まる
+  - 編集した語で `spec_edited` になり、`--accept-edited` を足した打ち直しで編集を含めて進み、付けない打ち直しでは再び止まる
   - 確定仕様の間で語の説明を移した打ち直しで、前の実行が書いた語の出所が書き直される
   - 記録の中の、割り当てと合わない語ファイルのパスで、開かず Git も起動せずに `invalid_file` になる
   - コミットの後に記録を消す前に止め、リベースしてから同じ引数で打ち直すと、前の実行のコミットが成功として返る
