@@ -156,13 +156,15 @@ def test_a_question_with_a_source_passes_outside_a_lane(repo, source):
 OLD_HEAD, MOVED_HEAD = "a" * 40, "b" * 40
 
 
-def _record_then_move_head(tmp_path: Path, monkeypatch) -> None:
-    """読み手役の記録（PR の head は OLD_HEAD）を 1 行書き、外した guard が拒否した入力であることを確かめてから、記録を読む関数を塞ぐ。
+def _record_then_move_head(tmp_path: Path, monkeypatch) -> list[str]:
+    """読み手役の記録（PR の head は OLD_HEAD）を 1 行書き、外した guard が拒否した入力であることを確かめてから、記録を読む関数の
+    呼び出しを数え始める。返すのは、呼ばれた関数の名前の並び。
 
     外した guard `reading-check` は、記録を `rd.light_rows` で読み、`rd.used_row` で行を選び、手元のリモート追跡ブランチの head を
     git（`_refs`）で読んで `rd.missing` に渡していた。git を起動しないため、その境界を「動いた head（MOVED_HEAD）を返す」値に
-    差し替えて同じ判定を通し、`head_moved` で拒否される入力だと確かめる。その後、hook の実行中に記録を読む・照らす関数が
-    呼ばれたら失敗させる（記録の検査を ask-forward などへ戻すと落ちる）。"""
+    差し替えて同じ判定を通し、`head_moved` で拒否される入力だと確かめる。その後、記録を読む・照らす関数を、呼ばれた名前を残す
+    偽物に差し替える。hook のディスパッチは guard の例外を捕まえて通すことがあるので、偽物は例外を上げない。呼び手は hook の
+    実行の後に並びが空であることを確かめる（記録の検査を hook へ戻すと落ちる）。"""
     monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "state"))
     row = {
         "version": 1,
@@ -179,25 +181,34 @@ def _record_then_move_head(tmp_path: Path, monkeypatch) -> None:
     used = rd.used_row(key, "owner/repo", rd.light_rows(path.read_text(encoding="utf-8"), 1))
     assert used is not None and rd.missing(key, "owner/repo", [used], {7: MOVED_HEAD}) == [rd.HEAD_MOVED]
 
-    def unread(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("hook が読み手役の記録を読んだ")
+    called: list[str] = []
+
+    def spy(name: str, real: Any) -> Any:
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            called.append(name)
+            return real(*args, **kwargs)
+
+        return recorded
 
     for name in ("light_rows", "used_row", "missing"):
-        monkeypatch.setattr(rd, name, unread)
-    monkeypatch.setattr(reading, "rows", unread)
+        monkeypatch.setattr(rd, name, spy(name, getattr(rd, name)))
+    monkeypatch.setattr(reading, "rows", spy("rows", reading.rows))
+    return called
 
 
 def test_a_gate_question_passes_after_the_head_moved_since_the_reading_record(repo, tmp_path, monkeypatch):
-    # 受け入れ条件 3: 読み手役の記録の後に承認する PR の head が動いた状態でも、承認ゲートの質問は止めずに通す
-    _record_then_move_head(tmp_path, monkeypatch)
+    # 受け入れ条件 3: 読み手役の記録の後に承認する PR の head が動いた状態でも、承認ゲートの質問は記録を読まずに通す
+    called = _record_then_move_head(tmp_path, monkeypatch)
     assert _ask(repo, GATE) is None
+    assert called == []
 
 
 def test_a_gate_question_is_written_in_a_lane_after_the_head_moved_since_the_reading_record(repo, plan_lane, tmp_path, monkeypatch):
-    # 受け入れ条件 3・4: 計画のレーンでも、記録の後に head が動いた承認ゲートの質問を拒否せず、中継へ書く
-    _record_then_move_head(tmp_path, monkeypatch)
+    # 受け入れ条件 3・4: 計画のレーンでも、記録の後に head が動いた承認ゲートの質問を、記録を読まずに拒否せず中継へ書く
+    called = _record_then_move_head(tmp_path, monkeypatch)
     assert _ask(repo, GATE) is None
     assert signals.read_question(plan_lane)["source"] == GATE and _denied(plan_lane) is None
+    assert called == []
 
 
 def test_the_reason_of_a_denial_does_not_ask_for_a_reading_record(repo, plan_lane):

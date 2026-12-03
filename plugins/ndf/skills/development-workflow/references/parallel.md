@@ -118,9 +118,10 @@ CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR�
 オーガナイザーはこれらを打たない。受けるのは次の 3 つの知らせである。
 
 1. **`release_ready`（承認の質問の用意ができた）。** 中身の `pr`・`head`・`material_file`・`questions_file` を使う
-   1. `ndf release-steps present --pr <番号> --material <material_file>` で routes を得て、`questions_file` の質問を 1 字も変えずに
-      `AskUserQuestion`（`ndf-gate:2`）で利用者へ問う（詳しくは [approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)。
-      判断の材料と質問の文は自分で書かず、読み手役も自分で起動しない）
+   1. `material_file` の承認資料を示し、`questions_file` の質問を 1 字も変えずに `AskUserQuestion`（`ndf-gate:2`）で利用者へ問う。
+      提示は耐久ワークフローが `check` の成功の後に済ませ、提示の値はリクエストに保存されている。`ndf release-steps present` と
+      `ndf records reading check` は打たない。`present` を打ち直すと新しい提示が書かれ、手順 2 の回答が古い提示として断られる。
+      判断の材料と質問の文は自分で書かず、読み手役も自分で起動しない（[approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)）
    2. 回答を `ndf lanes answer p1 <リクエスト> --result <approved か rejected> --reason <理由> --by human` で記録する。このコマンドが
       リリースの承認の証跡を書く（今の `ndf release-steps answer --by user`。見た HEAD と資料の SHA-256 はリクエストの中身から読む）。
       `release_ready` の回答は `approved` か `rejected` だけを受ける

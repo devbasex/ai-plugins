@@ -243,8 +243,8 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 
 | 場面 | 扱い |
 | --- | --- |
-| 制作物の提出など、PR を使わない承認 | `check` の対象外（`--pr` が要る）。提出先ごとの手順（[form-document.md](../../plugins/ndf/skills/release/references/form-document.md) など）に従って対象を示す。この文書の範囲の外である（「対象範囲」） |
-| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | ワークフロー（[lanes-release.json](../../plugins/ndf/contracts/templates/lanes-release.json)）が `check` の成功の後に `present` まで実行している。知らせを受けたオーガナイザーは、リクエストが指す照合済みの質問と提示を使う。対象が変わったら、並列リリースの手順でリクエストを閉じて組み直す |
+| 制作物の提出など、PR を使わない承認 | `check` も、その前に質問と資料を用意する `gate` も対象外（どちらも PR の番号が要る）。質問と資料の用意から、提出先ごとの手順（[form-document.md](../../plugins/ndf/skills/release/references/form-document.md) など）に従って対象を示す。この文書の範囲の外である（「対象範囲」） |
+| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | ワークフロー（[lanes-release.json](../../plugins/ndf/contracts/templates/lanes-release.json)）が `check` の成功の後に `present` まで実行している。提示の値はリクエストに保存されている。知らせを受けたオーガナイザーは、`questions_file` の質問と保存済みの提示を使って質問し、回答を同じリクエストへ記録する。`present` を打ち直すと新しい提示が書かれ、回答が古い提示として断られるので、打ち直さない。対象が変わったら、回答せずにリクエストを閉じて組み直す |
 
 読み手役のステップが書いた `questions.json` は後から更新されないが、回答のコマンドは提示のたびに今の PR から組まれる。HEAD を変えずに PR の題や本文が直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさり、直す前の内容を見た回答が直した後の PR の承認として記録される。`check` はこの組み合わせを提示の前に見つける。工程の承認ゲートでは、回答のコマンドと提示資料の隣の対象のファイルから、HEAD・マージ先・題と本文のハッシュを渡す。
 
