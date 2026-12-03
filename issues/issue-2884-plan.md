@@ -46,9 +46,13 @@
 
 ### Task 3: ストアの読み書きを作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_store.py`、`plugins/ndf/tests/domains/records/test_glossary_store.py`
-- **変更内容:** 詳細設計書の「本体の読み書き」のうち、`read`・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps` を作る。`read` は止まる条件をすべて集めて 1 つの `StoreError` で返す。書き込みは `tempfile.mkstemp` と `os.replace` で新設する `replace_files` を使う（`relay.signals.replace_text` は一時ファイルの名前が長い語で作れないため使わない）。`replace_files` は、既存のファイルを置き換えるとき、モードビット・所有者とグループ・Linux の ACL を元のファイルにそろえ、そろえられなければ、どのファイルの名前も変えずに止まる
+- **変更内容:** 詳細設計書の「本体の読み書き」のうち、`read`・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps` と、内部の `_copy_access`・`_pid_state` を作る。`read` は止まる条件をすべて集めて 1 つの `StoreError` で返す。書き込みは、詳細設計書の `replace_files` のとおりに作る。要点は次の 4 つである（`relay.signals.replace_text` は一時ファイルの名前が長い語で作れないため使わない）
+  - 一時ファイルは `tempfile.mkstemp` でなく `os.open(O_CREAT | O_EXCL | O_WRONLY, mode)` で作り、名前を変えるのは `os.replace` で行う。新しいファイルは `mode=0o666` で作り、ふつうに作ったファイルと同じアクセス権にする
+  - 既存のファイルを置き換えるときは、`mode=0o600` で作り、本文を書く前に、モードビット・所有者とグループ・ACL を元のファイルにそろえる。ACL は Linux・macOS・Windows のそれぞれで写し（`_copy_access`）、元に ACL が無ければ引き継いだ ACL を外す。そろえられなければ、どのファイルの名前も変えずに止まる
+  - `private=True` の書き込み（進行の記録）は、本文を書く前に作成者だけが読めるようにする。Windows では、DACL を作成者だけのものにする
+  - 強制終了の残りの一時ファイルは、`_pid_state` が `dead` を返すときだけ消す。Windows では `os.kill` を使わない
 - **満たす受け入れ条件:** 2884:5
-- **進め方:** `read` の止まる条件の各行（`A.json` と `%41.json`・`API` と `api`・NFC でない `term`・対応するコンテキストの無い語）と、`write_terms` が自分自身を重なりに数えないこと・255 バイトちょうどの名前の語を書けること・NFD の名前の語ファイルをその名前のまま書き直すこと・置き換えた後もグループと ACL が元のままであることの失敗するテスト → 通す最小実装 → 整理
+- **進め方:** `read` の止まる条件の各行（`A.json` と `%41.json`・`API` と `api`・NFC でない `term`・対応するコンテキストの無い語）と、`write_terms` が自分自身を重なりに数えないこと・255 バイトちょうどの名前の語を書けること・NFD の名前の語ファイルをその名前のまま書き直すことの失敗するテスト → 通す最小実装 → 整理。アクセス権は、`_copy_access`・`os.chown`・`os.getxattr` などの差し替えで、本文を書く前に写すこと・元に ACL が無ければ外すこと・写せなければ止まることを、同じプロセスの中で確かめる。Windows の DACL と生存の確かめも差し替えで確かめる。実際の ACL での確かめ（Linux・macOS・Windows で各 1 回）は、子のプロセスを起動するので単体テストに入れず、この PR の手動確認で行い、PR 本文に書く
 
 ### Task 4: 旧い形から新しい形へ移す `split` を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_migrate.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary.py`（`legacy_layout`・`doc_dir_items` の新設と、`GlossaryError` を `StoreError` の子にする変更）、`plugins/ndf/src/ndf/domains/records/glossary_decide.py`（定数 `DOC_MARK` の新設だけ）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_split` の新設と `_parser`・`_run`）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`glossary split`）、`plugins/ndf/contracts/schemas/io/records.result.schema.json`（`items` の `terms`・`file`・`detail`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/tests/domains/records/test_glossary_migrate.py`（新設）
@@ -92,25 +96,27 @@
 - **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。書いた手順のコマンドを実際に打って通ることを確かめる
 
 ### Task 8: 確定仕様化が途中で止まっても、打ち直してコミットまで続けられるようにする
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`（`_glossary`・`finalize` の変更、`_check_paths`・`lock`・`_read_record`・`_settle`・`_check_terms`・`drop_record` の新設）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_spec`・`_add_spec`）、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`spec finalize` の `--include`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/plan-to-spec/SKILL.md`（手順 7）、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`、`plugins/ndf/tests/domains/records/test_spec.py`
-- **変更内容:** 詳細設計書の「確定仕様化の書き戻し」のうち、確定仕様化の記録（`.ndf/glossary-doc/spec.json`）とロックを使う部分を作る。用語集を設定しているプロジェクトでは、確定仕様化の途中で中断しても、同じコマンドで再開できるようにする。用語集を設定していないプロジェクトは記録を作らず、これまでどおり再開を扱わない。作るのは次の 6 つである
-  - 確定仕様化を 1 回のコマンドでコミットまで行う形にする。`finalize` に `--include`（索引など一緒にコミットするファイル）を足し、`plan-to-spec` の手順 7 と worker が受け取る抜粋（`excerpt.md`）の両方を、`-m` と `--include` を渡す同じ手順にする。コミットするのは返したパスと `--include` のパスだけである。記録は、コミットが成功した後に `_spec` が消す
-  - 同じ作業場所の確定仕様化が重ならないよう、`_spec` がロックを取る
-  - 語ファイルの名前を変える前に、書く予定の語ファイルのパス・語・元の `pending_source`・書く前と後の本文の SHA-256 を、記録の `terms` に書く。打ち直したときは、前の実行が書いた語を今の確定仕様の本文で確かめ直し、結果の `items[].path`（`finalize` が返すパス）に含める。2 回止まっても前の実行の分が落ちないよう、記録を書き直すときは前の分と今回の分をまとめる
-  - 記録には、操作を見分ける鍵として、確定仕様（`specs`）、消す設計（`removed`）、語の出所の指定（`source_of`）を書く。鍵が今回の引数と違えば、消す設計の有無を確かめる前に `spec_pending` で止まる。記録の起点のコミットが今の `HEAD` の祖先でなければ、別の履歴の記録として止まる
-  - 前の実行の後に利用者が編集した語は、外さずに `spec_edited` で止め、利用者が確かめた後の 1 回の打ち直しで編集を含めて返す
-  - 設計を消し始める前に、記録の `phase` を `delete` にし、打ち直しでも `write` へ戻さない。打ち直したときは、記録で前の実行が消したと分かる設計が無くても止まらず、残りを消して、消した設計もすべて返す。中断で残った記録は、次の `finalize` が Git の履歴で、コミットまで済んだか、効果が残っていないかを確かめて消す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`（`_glossary`・`finalize`・`commit` の変更、`SpecOutcome`・`_check_paths`・`lock`・`_read_record`・`_settle`・`drop_record` の新設）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_spec`・`_add_spec`）、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`spec finalize` の `--include`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`（確定仕様化の手順の正本）、`plugins/ndf/skills/plan-to-spec/SKILL.md`（手順 7 を抜粋を指す形にする）、`plugins/ndf/tests/domains/records/test_spec.py`
+- **変更内容:** 詳細設計書の「確定仕様化の書き戻し」のうち、確定仕様化の記録（`.ndf/glossary-doc/spec.json`）とロックを使う部分を作る。確定仕様化の途中で中断しても、同じコマンドで再開できるようにする。用語集を設定しているプロジェクトでは記録を使い、設定していないプロジェクトでは記録を使わずに、消した設計の扱いだけで再開する。作るのは次の 7 つである
+  - 確定仕様化を 1 回のコマンドでコミットまで行う形にする。`finalize` に `--include`（索引など一緒にコミットするファイル）を足し、用語集を設定しているプロジェクトでは `-m` を必須にする。コミットするのは返したパスと `--include` のパスだけで、メッセージに操作の id のトレーラー（`NDF-Spec-Op`）を付ける。手順は `excerpt.md` を正本にし、`SKILL.md` の手順 7 はそれを指す
+  - 同じ作業場所の確定仕様化が重ならないよう、`_spec` がロックを取る。ロックのファイルは、保存先の `.gitignore` を書いた後に、確かめてから切り詰めずに開く
+  - 語ファイルの名前を変える前に、書く予定の語ファイルのパス・語・元の `pending_source`・この操作が見た本文と書こうとする本文の SHA-256 の並び（`known`）を、記録の `terms` に書く。打ち直したときは、前の実行が書いた語を今の確定仕様の本文で確かめ直し、結果の `items[].path` に含める。2 回止まっても前の実行の分が落ちないよう、記録を書き直すときは前の分と今回の分をまとめる
+  - 記録には、操作を見分ける鍵として、確定仕様（`specs`）・消す設計（`removed`）・語の出所の指定（`source_of`）を書き、ほかに `--include` のパスも書く。鍵が今回の引数と違えば、設計の有無を確かめる前に `spec_pending` で止まり、取り消してよいパス（`ours`）と利用者の編集を含むパス（`edited`）を分けて示す
+  - 前の実行の後に利用者が編集した語は、計画を立てる前に `spec_edited` で止め、示した本文を記録する。打ち直しで、示した本文から出所の項目だけが変わっていれば、編集を含めて返す
+  - 作業場所に無い設計は、`HEAD` で追跡されていれば前の実行が消したものとして許し、削除をコミットに入れる。設計のパスの書き誤りは、語ファイルも記録も書く前に止める
+  - 中断で残った記録は、次の `finalize` が、トレーラーを持つコミットの有無と `git status` で、コミットまで済んだか、効果が残っていないかを確かめて消す。同じ引数の打ち直しで前の実行のコミットが見つかれば、そのコミットを成功として返す
 
   Task 5 は、すべての語の一時ファイルを書き終えてから、語ファイルを 1 つずつ置き換える形までを作る。一時ファイルの書き込みで失敗すれば、どの語ファイルも変わらない。置き換えの途中で失敗すると、一部の語ファイルだけが新しくなり、その語は `pending_source` が外れているので、打ち直しの計画が選び直さない。Task 8 は、最初の置き換えの前に書く先のパスと本文のハッシュを記録し、打ち直したときに置き換え済みの語のパスも返す。記録を Task 5 から分けたのは、Task 5 の見込みが上限の 1,000 行を超えないようにするためである。Task 5 と Task 8 の間は、置き換えの途中の失敗・強制終了・設計の削除の失敗・コミットの前のセッションの切れ目のときだけ、打ち直しで語ファイルが返らない
 - **満たす受け入れ条件:** 2884:3
 - **進め方:** 詳細設計書の「確定仕様化の書き戻し」の単体テストの観点の失敗するテスト → 通す最小実装 → 整理。テストにする振る舞いは次のとおり
   - 2 件目の `os.replace` の失敗の後と、3 語で 2 回止めた後の打ち直しで、すべての語のパスが返る
-  - 2 つの設計のうち 1 つを消した後の打ち直しと、その打ち直しの途中でもう一度止めた後の打ち直しで、止まらずに完了する
-  - 前の実行が消した設計を `--remove` に残して鍵を変えた打ち直しで `spec_pending`、編集した語で `spec_edited` になり、`source` を直した後の 1 回の打ち直しで進む
+  - 2 つの設計のうち 1 つを消した後の打ち直しと、その打ち直しの途中でもう一度止めた後の打ち直しで、止まらずに完了する。用語集の設定が無いプロジェクトでも同じ
+  - 前の実行が消した設計を `--remove` に残して鍵を変えた打ち直しで `spec_pending` になり、`items` の `state` が `ours` と `edited` に分かれる
+  - 編集した語で `spec_edited` になり、`source` だけを直した後の 1 回の打ち直しで進み、意味も直した後は再び止まる
   - 確定仕様の間で語の説明を移した打ち直しで、前の実行が書いた語の出所が書き直される
-  - 記録の中の、割り当てと合わない語ファイルのパスで、開かずに `invalid_file` になる
-  - `-m` のコミットの後に記録を消す前に止めた状態と、その後に同じ語ファイルを直すコミットを重ねた状態で、次の `finalize` が記録を消して進む
-  - 別件でステージした変更が、`-m` のコミットに入らない
+  - 記録の中の、割り当てと合わない語ファイルのパスで、開かず Git も起動せずに `invalid_file` になる
+  - コミットの後に記録を消す前に止め、リベースしてから同じ引数で打ち直すと、前の実行のコミットが成功として返る
+  - 別件でステージした変更と、角括弧のパターンに一致する別の語ファイルが、コミットに入らない
 
 ### 見込みの行数の数え方
 
@@ -123,12 +129,12 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 重複の統合 | Task 1 | 無し | 30 | 1 | 無し | 1 |  |
 | ストアの名前とパスの規則 | Task 2 | 2884:2 | 350 | 1 | 無し | 2 |  |
-| ストアの読み書き | Task 3 | 2884:5 | 600 | 2 | ストアの名前とパスの規則（読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む） | 3 |  |
+| ストアの読み書き | Task 3 | 2884:5 | 650 | 2 | ストアの名前とパスの規則（読み書きが名前とパスの規則を使い、同じ新設のファイルとテストファイルに積む） | 3 |  |
 | split による移行 | Task 4 | 2884:4 | 870 | 3 | ストアの読み書き（split が build_tree・read・tree_digest で新しい本体を組んで確かめる） | 4 |  |
 | 読む側の切り替えとこのリポジトリの移行 | Task 5 | 2884:1・2884:2・2884:3・2884:4 | 990 | 4 | split による移行（このリポジトリの用語集を split で移し、読む側がストアの read を使う）、重複の統合（重複が残ると split が duplicate で止まる。同じ旧い本体と旧い文書を触る） | 5 |  |
 | init による新規作成 | Task 6 | 2884:4 | 250 | 5 | 読む側の切り替えとこのリポジトリの移行（init が書く新しい形の設定は、読む側を切り替えた後でないと render と ndf check が読めない。cli.py の _parser も split の単位から続けて触る） | 6 |  |
 | 手順書と参照の書き換え | Task 7 | 2884:4 | 100 | 5 | 読む側の切り替えとこのリポジトリの移行（手順書が説明する設定の形と移す手順が、読む側の切り替えの後の形にそろう） | 7 |  |
-| 確定仕様化の打ち直しの記録 | Task 8 | 2884:3 | 700 | 6 | 読む側の切り替えとこのリポジトリの移行（記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る）、init による新規作成（spec finalize の --include を足す records.args.schema.json と、作り直す commands.md を、init の単位から続けて触る） | 8 |  |
+| 確定仕様化の打ち直しの記録 | Task 8 | 2884:3 | 750 | 6 | 読む側の切り替えとこのリポジトリの移行（記録を足す spec.py の書き戻しは、読む側の切り替えで新しい形の書き込み（write_terms）に替わる。同じ spec.py と test_spec.py を続けて触る）、init による新規作成（spec finalize の --include を足す records.args.schema.json と、作り直す commands.md を、init の単位から続けて触る） | 8 |  |
 
 ## 並列と直列
 （同じく `render` が作る）
@@ -154,7 +160,7 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 4 つの単位（ストアの読み書き 600 行・split による移行 870 行・読む側の切り替えとこのリポジトリの移行 990 行・確定仕様化の打ち直しの記録 700 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 確定仕様化の打ち直しの記録は、ロック・記録の読み書き・済んだ記録の片付け・打ち直しの振り分けが、確定仕様化の 1 つの流れの中で互いの状態を前提にするので、分けると途中の単位で再開が中途半端に動く。ストアの読み書きは、アクセス権を環境ごとにそろえる処理が増えたが、`replace_files` の中に閉じるので分けない。読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
+| 4 つの単位（ストアの読み書き 650 行・split による移行 870 行・読む側の切り替えとこのリポジトリの移行 990 行・確定仕様化の打ち直しの記録 750 行）が、レビューの目安の 400 行を超える（上限の 1,000 行は下回る） | 確定仕様化の打ち直しの記録は、ロック・記録の読み書き・済んだ記録の片付け・打ち直しの振り分けが、確定仕様化の 1 つの流れの中で互いの状態を前提にするので、分けると途中の単位で再開が中途半端に動く。ストアの読み書きは、アクセス権を環境ごとにそろえる処理が増えたが、`replace_files` の中に閉じるので分けない。読む側の切り替えは、旧い形を読まない決定（決定 7）のため、このリポジトリの移行と分けると間の単位で CI が落ちる。廃止するキーと消すパスを参照する手順書と確定仕様の参照も、同じ理由で切り替えと同じ Task 5 に置いた。生成するファイルを見込みから除き、`init` は Task 6、設定のテンプレートと移す手順の説明は Task 7 へ分けた。`split` の単位には、`split` が使うマーカーの確かめと CLI の停止の結果の変換を含めたので、単独でレビューと CLI の試しができる。`split` は 7 つの手順と打ち直しの扱いが 1 つの関数の流れにまとまり、分けると単独で動かない。承認の後は分け直さないので、設計 Pull Request のレビューで見込みを確かめ、超えそうなら承認の前に分ける |
 | 移行の単位のマージ時点で、旧い本体を触る未マージの Pull Request が 1 回衝突する | 設計書の「影響と危険」のとおり、マージの時期は並行開発の計画を立てる側が、並行の設計 Pull Request の少ない時点を選ぶ |
 | `records` から `project` を呼ぶ向きが `ndf check` の依存の規則で止まる | Task 4 で確かめ、止まれば詳細設計書の「既存の部品の再利用」の結果を直して、同じ責務の補助を `records` の中に置く |
 | macOS の NFD と `str.casefold` の対応表は確かめていない | 設計書の「未確認のまま残ること」のとおり、Task 5 の Pull Request で macOS の CI か実機で確かめ、HFS Plus の対応表と突き合わせる |

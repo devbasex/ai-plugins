@@ -26,11 +26,11 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/records/glossary_store.py` | 新設 | 本体を読んで辞書にし、語を 1 ファイルずつ書き、名前とパスの規則を持つ | `jsonfile`・標準ライブラリの `os`・`ctypes`（書き込みとアクセス権） | `StoreError`・`ReplaceError` | `is_legacy`・`check_context_id`・`term_key`・`term_filename`・`path_key`・`name_to_term`・`safe_path`・`check_separate`・`read`・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps`、内部の `_copy_access`・`_pid_state` |
+| `plugins/ndf/src/ndf/domains/records/glossary_store.py` | 新設 | 本体を読んで辞書にし、語を 1 ファイルずつ書き、名前とパスの規則を持つ | `jsonfile`・標準ライブラリの `os`・`ctypes`（書き込みとアクセス権） | `StoreError`・`ReplaceError` | `is_legacy`・`check_context_id`・`term_key`・`term_filename`・`path_key`・`name_to_term`・`safe_path`・`check_separate`・`read`・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps`、内部の `_copy_access`・`_make_private`・`_pid_state` |
 | `plugins/ndf/src/ndf/domains/records/glossary_migrate.py` | 新設 | 用語集を新しく用意し（`init`）、旧い形の本体を新しい形へ移す（`split`） | `glossary`・`glossary_store`・`glossary_decide`・`project.write`（`check_ignored`） | `SplitOutcome` | `init`・`split`・`guide_text`、手順ごとの内部の関数 7 つ |
 | `plugins/ndf/src/ndf/domains/records/glossary.py` | 変更 | 設定から保存先を求め、文書を `.ndf/glossary-doc/` へ作る | `glossary_store`・`glossary_decide`・`files` | `GlossaryError` | `layout`（変更）・`legacy_layout`（新設）・`load`（変更）・`doc_dir_items`（新設）・`render`（変更） |
 | `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 変更 | 辞書から文書の本文を作る（保存先を知らない） | なし | `Layout`・`RenderError` | `render_files`（変更）、`DOC_MARK`（新設の定数） |
-| `plugins/ndf/src/ndf/domains/records/spec.py` | 変更 | 確定仕様化で変わった語のファイルだけを書き戻し、途中で止まっても打ち直しとコミットまで続けられる記録を持つ | `glossary`・`glossary_store`・`spec_decide`・`adapters.git` | — | `_glossary`・`finalize`・`commit`（変更）、`_check_paths`・`lock`・`_read_record`・`_settle`・`_check_terms`・`drop_record`（新設） |
+| `plugins/ndf/src/ndf/domains/records/spec.py` | 変更 | 確定仕様化で変わった語のファイルだけを書き戻し、途中で止まっても打ち直しとコミットまで続けられる記録を持つ | `glossary`・`glossary_store`・`spec_decide`・`adapters.git` | — | `_glossary`・`finalize`・`commit`（変更）、`SpecOutcome`・`_check_paths`・`lock`・`_read_record`・`_settle`・`drop_record`（新設） |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `init`・`split` のサブコマンドを足し、止まった理由を `items` へ並べる | `glossary_migrate` ほか | — | `_glossary_init`・`_glossary_split`（新設）、`_glossary_render`・`_spec`・`_run`・`_parser`（変更） |
 | `plugins/ndf/src/ndf/domains/records/__init__.py` | 変更 | モジュールの一覧の行に 3 つのモジュールの名前を足す | — | — | — |
 | `plugins/ndf/src/ndf/checks/words.py` | 変更 | 禁止語を、新しい本体から読み、当てはまるすべての語で代わりを示す | `glossary_store` | `BannedWords` | `banned_words`・`_words_from`・`_standalone_from`（変更）、`_replacements`・`_choices`（新設） |
@@ -67,6 +67,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 | `tree_digest` | 同上 | 新設 | `tree_digest(root: Path, source: str) -> str` | 新しい形の用語集を構成するファイル（`README.md`・`contexts/*.json`・`terms/<id>/*.json`）だけの内容を表す SHA-256 を返す（`split` の進行の記録が使う）。本体のディレクトリにあるほかのファイルは数えない |
 | `is_temp`・`sweep_temps` | 同上 | 新設 | `is_temp(name: str) -> bool`・`sweep_temps(names: Iterable[str], directory: Path) -> None` | `replace_files` が作る一時ファイルの名前（`.tmp-<pid>-<8 文字の乱数>.tmp`）かを判定する。`sweep_temps` は、呼び元が既に読んだディレクトリの名前の一覧（`names`）から、pid のプロセスがもう無いと確かめられた一時ファイル（強制終了の残り）だけを消す。生きているか分からなければ残す。ディレクトリを読み直さない |
 | `_copy_access` | 同上 | 新設 | `_copy_access(src: Path, dst: Path) -> None` | 元のファイルの所有者・グループ・ACL を一時ファイルへ写す。環境（Linux・macOS・Windows）ごとに 1 つずつ持つ。写せなければ `OSError` |
+| `_make_private` | 同上 | 新設 | `_make_private(path: Path) -> None` | 作ったばかりの記録のファイルを、本文を書く前に作成者だけが読み書きできる状態にする（POSIX は引き継いだ ACL を外し、Windows は DACL を作成者だけにして継承を止める）。できなければ `OSError` |
 | `_pid_state` | 同上 | 新設 | `_pid_state(pid: int) -> str` | pid のプロセスが `alive`・`dead`・`unknown` のどれかを返す。Windows でも対象へシグナルやイベントを送らない |
 
 - `StoreError`
@@ -105,7 +106,10 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
       - ACL（Windows）: `ctypes` で advapi32 の `GetNamedSecurityInfoW` と `SetNamedSecurityInfoW` を呼び、元のファイルの DACL と、継承を止めているか（`PROTECTED_DACL_SECURITY_INFORMATION`）を一時ファイルへ写す。所有者とグループも同じ関数で写す
     - そろえられないとき: 上のどれかが失敗したら（関数を読み込めない環境を含む）、どの書く先の名前も変えずに、一時ファイルをすべて消して止まる。そろえる処理は、すべての一時ファイルを書く段階（下の「進め方」）で行うので、1 つでも失敗すれば、どの語ファイルも変わらない。例外は書き込みの失敗と同じく `OSError` で、呼び元のハンドラーが `os_error` の `items`（`detail` に、そろえられなかった属性）にする
     - ACL を写す関数（`_copy_access(src: Path, dst: Path) -> None`）は環境ごとに 1 つずつ持ち、`replace_files` は実行中の環境のものを呼ぶ。単体テストは、この関数と `os.getxattr`・`os.setxattr`・`os.removexattr`・`os.chown` を差し替えて、受け渡しと失敗の分かれ道を同じプロセスの中で確かめる。実際の ACL での確かめ（Linux の `setfacl`、macOS の `chmod +a`、Windows の `icacls`）は、子のプロセスを起動するので単体テストに入れず、実装の PR の手動確認で各環境 1 回ずつ行い、PR 本文に書く
-    - 引数 `private=True` を渡した呼び出し（`split` と `spec` の進行の記録）だけは、新しいファイルでも既存のファイルでも `mode=0o600` で作り、元のアクセス権を写さない。ACL を引き継いでいれば、Linux と macOS では外す。記録は作成者が再開に使うだけで、ほかの利用者に見せる必要が無いためである
+    - 引数 `private=True` を渡した呼び出し（`split` と `spec` の進行の記録）だけは、元のアクセス権を写さず、本文を書く **前に**、作成者だけが読み書きできる状態にする（`_make_private(fd_or_path)`）。記録は作成者が再開に使うだけで、ほかの利用者に見せる必要が無く、`split.log` は旧い文書の本文も持つためである
+      - POSIX: `mode=0o600` で作る。ディレクトリの既定の ACL を引き継いでいれば、Linux では `system.posix_acl_access` を `os.removexattr` で外し、macOS では空の ACL を設定する
+      - Windows: `mode` は読み取り専用の印にしか効かず、作ったファイルはディレクトリから DACL を引き継ぐ。そこで、作った直後、本文を書く前に、`SetNamedSecurityInfoW` で DACL を作成者（今のプロセスのトークンの利用者）だけに読み書きを許すものに替え、継承を止める（`PROTECTED_DACL_SECURITY_INFORMATION`）（[Microsoft のファイルのアクセス権](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)）
+      - どの環境でも、作成者だけにできなければ、本文を書かずにファイルを消して `OSError` で止まる
   - 進め方: まず渡したすべてのファイルの一時ファイルを、書く先と同じディレクトリに作り、上のアクセス権をそろえてから本文を書く。1 つでも失敗すれば、この呼び出しが作った一時ファイルをすべて消して、元の例外を投げ直す（書く先はどれも変わらない）。全部書けたら、`os.replace` で順に名前を変える
   - 名前の変更の途中の失敗: 一時ファイルを作れた後でも、`os.replace` は失敗しうる。たとえば Windows では、書く先のファイルを削除の共有を許さずに開いているプロセスがあると、置き換えが拒まれる（[Microsoft のファイル共有モードの仕様](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew#parameters)）。このときは、残りの名前の変更をやめ、まだ名前を変えていない一時ファイルをすべて消してから、`ReplaceError`（`OSError` の子。属性 `replaced` に名前を変え終えた書く先のパス、`failed` に失敗した書く先のパス）を投げる。名前を変え終えたファイルは新しいまま残す（元へ戻すための置き換えも同じ理由で失敗しうるため、戻さない）。呼び元は、名前を変え終えたファイルを進行の記録で拾えるように、`replace_files` を呼ぶ前に書く先のパスを記録しておく（`spec` と `split` の各節）
   - 強制終了したとき: 名前の変更の途中で殺されたときも、一部のファイルだけが新しくなる。名前を変えていない一時ファイルは残るが、`read` が飛ばし、次の書き込みの `sweep_temps` が消す。利用者に一時ファイルを消させない
@@ -281,7 +285,7 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
   - 副作用: 手順 4〜7 の書き込みと削除。`.ndf/glossary-doc/.gitignore`・`split.json`・`split.log` を書く
 - 進行の記録は 2 つのファイルに分ける（この節と下の表で「記録」と書くときは、`split.json` と `split.log` の両方を指す。記録を消すときは両方を消す）。ファイルごとの操作を 1 つの JSON に積んで毎回書き直すと、移すファイルの数 n に対して書き直す項目の数が n² に比例して増える（このリポジトリの約 1,330 ファイルでは、手順 4 だけで約 1,330 回の書き直しと、累計約 88 万件の項目の書き出しになる）。ファイルごとの操作は 1 行ずつ追記する形にし、追記 1 回あたりの書き出しを 1 件に保つ
   - `split.json`（`_record` が書く。`replace_files(private=True)` で書き直す）: `written_by`（`ndf records glossary split`）・`source`（旧い本体のパス）・`to`・`old_sha256`・`new_digest`（手順 4 の後）・`done`（終えた手順の番号の配列）・`kept_modified`（手順 5 で残した旧い文書のパス）。書き直すのは手順の区切りだけで、1 回の実行で 10 回に満たない
-  - `split.log`（`_log` が追記する。0600 で作る）: JSON Lines。1 行目はマーカー `{"written_by": "ndf records glossary split"}`。2 行目から、ファイルを 1 つ変える **前に** 1 行を追記し、`flush` と `os.fsync` をしてから変える。行は次の 2 種類である
+  - `split.log`（`_log` が追記する。初めて作るときは、1 行目を書く前に `replace_files` の `private=True` と同じ `_make_private` で作成者だけが読める状態にする）: JSON Lines。1 行目はマーカー `{"written_by": "ndf records glossary split"}`。2 行目から、ファイルを 1 つ変える **前に** 1 行を追記し、`flush` と `os.fsync` をしてから変える。行は次の 2 種類である
     - `{"op": "written", "path", "sha256"}`: 手順 4 で移行先へ移すファイル。移す前に書くので、移した直後に止まっても、移したファイルが記録から漏れない
     - `{"op": "tidied", "path", "text"}`: 手順 5 で消すか案内文書に置き換える旧い文書と、変える前の本文。手順 5 の途中で表を消した直後に止まっても、そのパスが記録に残る。打ち直した実行は、表が無いので「済んだもの」として飛ばすが、記録には残っているので戻せる
   - `split.log` の最後の行が途中で切れていれば（追記の途中で止まった）、その行は読まない。行を書き終える前にファイルは変えていないので、読まなくても戻し漏れは無い
@@ -388,202 +392,214 @@ scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 
 満たす決定: 決定 6・9、受け入れ条件 3
 
-この設計では、用語集を設定しているプロジェクトで、確定仕様化の途中で中断しても、同じコマンドを打ち直せば続きから終えられるようにする。そのために、書き戻した語ファイルを確定仕様化の記録 `.ndf/glossary-doc/spec.json` に残す。記録は、確定仕様化のコミットが成功した時点で消す。記録が残るのは、途中で中断したときだけである。用語集を設定していないプロジェクトは記録を作らず、これまでと同じく打ち直しの再開を扱わない（語ファイルが無いので、取りこぼす変更が無い）。
+この設計では、確定仕様化の途中で中断しても、同じコマンドを打ち直せば続きから終えられるようにする。用語集を設定しているプロジェクトでは、書き戻した語ファイルを確定仕様化の記録 `.ndf/glossary-doc/spec.json` に残す。記録は、確定仕様化のコミットが成功した時点で消す。記録が残るのは、途中で中断したときだけである。用語集を設定していないプロジェクトは記録を作らないが、消した設計の扱い（下の手順 6）は同じなので、同じ引数で打ち直せば続きから終えられる。
 
-これまでの `plan-to-spec` の手順 7 は、`finalize` を `-m` なしで打ち、返ったパスを利用者が `git add` と `git commit` に渡していた。この設計では、手順 7 も、worker が受け取る抜粋（`plan-to-spec/references/excerpt.md`）も、`finalize` に `-m` と、索引のように一緒にコミットするファイル（`--include`）を渡し、1 回のコマンドでコミットまで行う。次の 3 つの理由で、コミットを `finalize` の側に寄せる。
+これまでの `plan-to-spec` の手順 7 は、`finalize` を `-m` なしで打ち、返ったパスを利用者が `git add` と `git commit` に渡していた。この設計では、`finalize` に `-m` と、索引のように一緒にコミットするファイル（`--include`）を渡し、1 回のコマンドでコミットまで行う。用語集を設定しているプロジェクトでは、`-m` を必須にする。次の 3 つの理由で、コミットを `finalize` の側に寄せる。
 
 - コミットする対象を、返したパスと `--include` のパスに限れる。利用者が引数なしの `git commit` を打つと、別件でステージしていた変更まで入る（[Git の commit の説明](https://git-scm.com/docs/git-commit)）
-- 記録を消す時機を、コミットの成功に結び付けられる。利用者が後でコミットする形では、記録が次の確定仕様化まで残り、その間の語の変更や main の取り込みと、済んだかどうかの判定がぶつかる
-- 費用が増えない。中断が無ければ、次の確定仕様化は記録を見つけないので、済んだかを確かめる Git の起動が要らない
+- コミットが確定仕様・語ファイル・設計の削除をまとめて 1 つにするので、そのコミットを見つければ、操作が済んだと言える。利用者が別々にコミットできる形では、どのコミットで何が入ったかを確かめる手段が無い
+- 記録を消す時機を、コミットの成功に結び付けられる。中断が無ければ、次の確定仕様化は記録を見つけないので、済んだかを確かめる Git の起動が要らない
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `finalize` | `spec.py` | 変更 | `finalize(root: Path, specs: Sequence[str], removed: Sequence[str], overrides: Mapping[str, str], include: Sequence[str] = ()) -> list[str]` | 下の「呼び出しの手順」の 1〜9 を行い、コミットに入れるパスを返す。記録は消さない（コミットするかどうかを知らないため） |
-| `_glossary` | 同上 | 変更 | `_glossary(root: Path, lay: gd.Layout, g: Mapping[str, Any], removed: set[str], texts: Mapping[str, str], overrides: Mapping[str, str], record: Mapping[str, Any] \| None) -> list[str]` | 手順 6・7。語の `source` を付け替え、変わった語のファイルだけを書き戻して、コミットに入れる語ファイルのパスを返す。`lay`・`g` は `finalize` が読んだものを受け取り、読み直さない |
-| `_check_paths` | 同上 | 新設 | `_check_paths(root: Path, paths: Sequence[str], kind: str) -> list[str]` | 手順 1。引数と記録のパスを `_rel` でそろえた後、`safe_path` で途中のシンボリックリンクとリポジトリの外を拒み、`kind` が `file` なら通常のファイルであることを確かめる |
-| `lock` | 同上 | 新設 | `lock(root: Path) -> ContextManager[str]` | 同じ作業場所で確定仕様化が重ならないよう、ロックを取り、この操作の id を返す |
-| `_read_record` | 同上 | 新設 | `_read_record(root: Path) -> dict[str, Any] \| None` | 手順 2。記録を読み、マーカーと、記録の中のパスの字面と安全を確かめる。記録が無ければ `None` |
-| `_settle` | 同上 | 新設 | `_settle(root: Path, record: Mapping[str, Any]) -> str` | 手順 3。記録の操作が、コミットまで済んだ（`done`）か、効果が何も残っていない（`void`）か、続きがある（`open`）か、別の履歴の記録（`foreign`）かを Git で確かめる |
-| `_check_terms` | 同上 | 新設 | `_check_terms(root: Path, lay: gd.Layout, g: Mapping[str, Any], record: Mapping[str, Any]) -> None` | 手順 5。記録の `terms` が、この操作の割り当てから導いた語ファイルに限られることを確かめる |
+| `SpecOutcome` | `spec.py` | 新設 | `@dataclass(frozen=True)`。`paths: list[str]`・`op: str \| None`・`commit: str \| None` | `finalize` の結果。`paths` はコミットに入れるパス、`op` は記録を作った操作の id（用語集の設定が無ければ `None`）、`commit` は前の実行で済んでいたときのコミット |
+| `finalize` | 同上 | 変更 | `finalize(root: Path, specs: Sequence[str], removed: Sequence[str], overrides: Mapping[str, str], include: Sequence[str], op: str \| None) -> SpecOutcome` | 下の「呼び出しの手順」の 1〜10 を行う。`op` は `lock` が作った id で、記録が無いときにだけ記録の `op` に使う。記録は消さない |
+| `_glossary` | 同上 | 変更 | `_glossary(root: Path, lay: gd.Layout, g: Mapping[str, Any], removed: set[str], texts: Mapping[str, str], overrides: Mapping[str, str], record: dict[str, Any]) -> list[str]` | 手順 7・8。語の `source` を付け替え、変わった語のファイルだけを書き戻して、コミットに入れる語ファイルのパスを返す。`lay`・`g` は `finalize` が読んだものを受け取り、読み直さない |
+| `_check_paths` | 同上 | 新設 | `_check_paths(root: Path, paths: Sequence[str], kind: str) -> list[str]` | 引数と記録のパスを `_rel` でそろえた後、`safe_path` で途中のシンボリックリンクとリポジトリの外を拒み、`kind` が `file` なら、今あるパスが通常のファイルであることを確かめる |
+| `lock` | 同上 | 新設 | `lock(root: Path) -> ContextManager[str]` | 同じ作業場所で確定仕様化が重ならないよう、ロックを取り、新しい操作の id を返す |
+| `_read_record` | 同上 | 新設 | `_read_record(root: Path, lay: gd.Layout, g: Mapping[str, Any]) -> dict[str, Any] \| None` | 手順 2。記録を読み、形と中のパスを確かめる（下の「記録の確かめ」）。記録が無ければ `None` |
+| `_settle` | 同上 | 新設 | `_settle(root: Path, record: Mapping[str, Any]) -> tuple[str, str \| None]` | 手順 3。記録の操作が、コミットまで済んだ（`done` と、そのコミット）か、効果が何も残っていない（`void`）か、続きがある（`open`）かを Git で確かめる |
 | `drop_record` | 同上 | 新設 | `drop_record(root: Path, op: str) -> None` | 記録の `op` が渡した id と同じときだけ記録を消す |
-| `commit` | 同上 | 変更 | `commit(root: Path, paths: Sequence[str], message: str) -> str`（変えない） | 渡したパスだけをコミットする。`git add` と `git commit` に `--literal-pathspecs` を付け、パスをパターンとして展開させない |
-| `_spec` | `cli.py` | 変更 | `_spec(args, root)`（変えない） | 用語集の設定があればロックを取り、その中で `finalize` と、`-m` があれば `commit` を呼ぶ。コミットが成功したら、ロックを持ったまま `drop_record` を呼ぶ |
-| `_add_spec` | 同上 | 変更 | — | `spec finalize` に `--include <パス>`（複数可）を足す。`finalize` が返すパスと一緒にコミットするファイル（確定仕様の索引など）で、用語集の処理には使わない |
+| `commit` | 同上 | 変更 | `commit(root: Path, paths: Sequence[str], message: str, op: str \| None) -> str` | 渡したパスだけをコミットする。`git add` と `git commit` に `--literal-pathspecs` を付け、パスをパターンとして展開させない。`op` があれば、メッセージの末尾にトレーラー `NDF-Spec-Op: <op>` を足す |
+| `_spec` | `cli.py` | 変更 | `_spec(args, root)`（変えない） | 用語集の設定があり `-m` が無ければ、何もせずに `invalid` で止まる。設定があればロックを取り、その中で `finalize` を呼ぶ。結果に `commit` があればそれを成功として返す。無ければ `commit` を呼び、成功したら、ロックを持ったまま、結果の `op` で `drop_record` を呼ぶ |
+| `_add_spec` | 同上 | 変更 | — | `spec finalize` に `--include <パス>`（繰り返して複数）を足す。`finalize` が返すパスと一緒にコミットするファイル（確定仕様の索引など）で、用語集の処理には使わない |
 
-記録を消す時機は、`finalize` ではなく `_spec` の分岐で決める。`finalize` は `-m` の有無を受け取らないので、`finalize` の中で記録を消すと、`-m` のコミットが失敗したときに再開に使う記録が先に消えるためである。`-m` を渡さない打ち方は、コマンドとしては残すが、手順書では使わない。`-m` を渡さないときは記録が残り、次の `finalize` の手順 3 が、コミットが済んだかを確かめて片付ける。
+記録を消す時機は、`finalize` ではなく `_spec` で決める。`finalize` はコミットしないので、`finalize` の中で記録を消すと、コミットが失敗したときに再開に使う記録が先に消えるためである。`drop_record` に渡す id は、`lock` が作った新しい id ではなく、`finalize` が返した `op` である。打ち直した実行は前の記録の `op` を引き継ぐので、新しい id を渡すと一致せず、記録が残ってしまうためである。`-m` を渡さない打ち方は、用語集を設定していないプロジェクトでだけ使える（これまでと同じ）。
 
 ### 記録の項目
 
 | 項目 | 中身 |
 | --- | --- |
 | `written_by` | マーカー。`ndf records spec` |
-| `op` | 記録を作った操作の id（`lock` が作る乱数）。打ち直した実行は、この id を引き継ぐ |
-| `base` | 記録を最初に書いたときの `HEAD` のコミット |
+| `op` | 記録を作った操作の id（`lock` が作る乱数）。打ち直した実行は、この id を引き継ぐ。コミットのトレーラーにも使う |
 | `specs`・`removed` | 渡した確定仕様と消す設計のパス（`_rel` でそろえ、重複を除いて昇順） |
 | `source_of` | `--source-of` で渡した 語 → ファイル の対応（ファイルは `_rel` でそろえる） |
-| `phase` | `write`（語ファイルの名前を変える前）か `delete`（設計を消し始める前）。`delete` から `write` へは戻さない |
-| `terms` | この操作が書いた語の並び。各要素は `{path, context, term, from, before_sha256, sha256}` と、必要なら `notified: true` |
+| `include` | `--include` で渡したパス。打ち直しのたびに、今回の `--include` と合わせて増やす |
+| `terms` | この操作が書いた語の並び。各要素は `{path, context, term, from, known, notified}` |
 
 `terms` の要素の項目は次のとおりである。
 
 - `path`: `prepare_terms` が返した実際のパス（根からの相対）
 - `context`・`term`・`from`: その語のコンテキスト・語・書き戻す前の `pending_source`（消す設計のパス）。記録を、この操作の割り当てに結び付けるために持つ
-- `before_sha256`・`sha256`: 書き戻す前と後の語ファイルの本文の SHA-256。どちらも作業場所のファイルのバイト列から求め、作業場所のファイルとだけ比べる。Git のオブジェクトとは比べない（改行の変換などで、作業場所と Git のバイト列が一致しないため。[Git の属性と改行の変換](https://git-scm.com/docs/gitattributes)）
-- `notified`: `spec_edited` でその語を利用者に示したことの印
+- `known`: この操作が見た、または書こうとした語ファイルの本文の SHA-256 の並び。最初の値は書き戻す前の本文で、書き戻すたびに、名前を変える前に、書こうとする本文の値を足す。どれも作業場所のファイルのバイト列から求め、作業場所のファイルとだけ比べる。Git のオブジェクトとは比べない（改行の変換などで、作業場所と Git のバイト列が一致しないため。[Git の属性と改行の変換](https://git-scm.com/docs/gitattributes)）。今の本文が `known` のどれかと一致すれば、その語はこの操作の外で編集されていない
+- `notified`: `spec_edited` で利用者に示した語の本文（JSON のオブジェクト）。示していなければ `null`
 
-`specs`・`removed`・`source_of` の 3 つを、操作を見分ける鍵と呼ぶ。鍵はパスと上書きの指定だけで、確定仕様の本文は含まない。本文は打ち直しの間に変わりうるので、前の実行が書き戻した語の出所も、打ち直すたびに今の本文で確かめ直す（手順 6 の 2）。
+`specs`・`removed`・`source_of` の 3 つを、操作を見分ける鍵と呼ぶ。鍵は語の割り当てを決める入力で、`include` は含めない。鍵はパスと上書きの指定だけで、確定仕様の本文は含まない。本文は打ち直しの間に変わりうるので、前の実行が書き戻した語の出所も、打ち直すたびに今の本文で確かめ直す（下の「書き戻し」の 3）。
 
 ### 呼び出しの手順
 
-`ndf records spec finalize` を打つと、次の順に進む。用語集の設定が無いプロジェクトでは、ロックと記録を使わず、手順 1 と手順 8〜11 だけを行う。手順 8 は、これまでどおり無い設計があれば止まる。
+`ndf records spec finalize` を打つと、次の順に進む。用語集の設定が無いプロジェクトでは、ロックと記録を使わず、手順 1・6・9・10・11 だけを行う。
 
 | 順 | 処理 | 担う関数 | 止まる条件 |
 | --- | --- | --- | --- |
-| 0 | ロックを取る | `_spec`・`lock` | 取れなければ `spec_busy` |
+| 0 | 用語集の設定があれば、`-m` があることを確かめ、ロックを取る | `_spec`・`lock` | `-m` が無ければ `invalid`。ロックが取れなければ `spec_busy` |
 | 1 | 引数のパス（`--spec`・`--remove`・`--source-of` のファイル・`--include`）を `_check_paths` で確かめ、確定仕様を読む | `finalize`・`_check_paths` | `outside_repo`・`SpecError` |
-| 2 | 本体を読む（`glossary.layout`・`glossary.load`）。続けて記録を読む | `finalize`・`_read_record` | 本体の誤りは `StoreError`。記録の誤りは `invalid_file` |
-| 3 | 記録があれば、`_settle` で状態を確かめる。`done` と `void` なら記録を消し、記録が無いものとして続ける。`foreign` なら止まる | `_settle`・`drop_record` | `spec_pending`（`foreign`） |
-| 4 | 記録が残っていれば、鍵を今回と比べる。違えば止まる | `finalize` | `spec_pending` |
-| 5 | 記録が残っていれば、`terms` を確かめる | `_check_terms` | `invalid_file` |
-| 6 | 書き戻しの計画を立て、前の実行が書いた語を振り分ける（下の「書き戻し」の 1〜4） | `_glossary` | `spec_edited`・`SourceError`・`RenderError` |
-| 7 | 記録を書いてから、語ファイルを書き戻す（下の「書き戻し」の 5〜7） | `_glossary` | `not_generated`・`OSError` |
-| 8 | 消す設計の有無を確かめる。記録の `phase` が `delete` なら、記録の `removed` にあって今は無い設計を、前の実行が消したものとして許す。それ以外で無い設計があれば止まる | `finalize` | `SpecError`（`消す設計が無い`） |
-| 9 | 記録の `phase` が `write` なら `delete` にして書き直し、残っている設計を消す | `finalize` | `OSError` |
-| 10 | コミットに入れるパスを返す。確定仕様、手順 7 の語ファイル、記録の `removed` のすべて（前の実行が消した設計も含む）、`--include` のパス | `finalize` | — |
-| 11 | `-m` があれば `commit` で返したパスをコミットし、成功したら `drop_record(root, op)` で記録を消す | `_spec` | `GitError` は `precondition`（記録は残る） |
-| 12 | ロックを外す | `_spec` | — |
+| 2 | 本体を読む（`glossary.layout`・`glossary.load`）。続けて記録を読み、確かめる | `finalize`・`_read_record` | 本体の誤りは `StoreError`。記録の誤りは `invalid_file` |
+| 3 | 記録があれば、`_settle` で状態を確かめる | `_settle` | — |
+| 4 | `done` のとき、記録の鍵が今回と同じなら、前の実行のコミットと、記録から求めたコミットの対象を成功として返し、記録を消す。鍵が違えば記録を消し、記録が無いものとして手順 6 へ進む。`void` なら記録を消して手順 6 へ進む | `finalize`・`drop_record` | — |
+| 5 | `open` のとき、鍵を今回と比べる。違えば止まる | `finalize` | `spec_pending` |
+| 6 | 消す設計を確かめる。作業場所に無い設計は、`HEAD` で追跡されているときだけ、前の実行が消したものとして許す | `finalize` | `SpecError`（`消す設計が無い`） |
+| 7 | 記録の語を振り分け、書き戻しの計画を立てる（下の「書き戻し」の 1〜4） | `_glossary` | `spec_edited`・`SourceError`・`RenderError` |
+| 8 | 記録を書いてから、語ファイルを書き戻す（下の「書き戻し」の 5〜6） | `_glossary` | `not_generated`・`OSError` |
+| 9 | 残っている設計を消す | `finalize` | `OSError` |
+| 10 | コミットに入れるパスを返す。確定仕様、手順 8 の語ファイル、消す設計のすべて（前の実行が消したものも含む）、今回と記録の `--include` のパス | `finalize` | — |
+| 11 | `commit` で返したパスをコミットし、成功したら `drop_record(root, op)` で記録を消す。ロックを外す | `_spec` | `GitError` は `precondition`（記録は残る） |
 
-手順 4 の鍵の照合を、手順 8 の設計の有無の確かめより前に置く。前の実行が既に消した設計を `--remove` に残したまま、`--source-of` だけを直して打ち直すと、手順 8 を先に置いた場合は `消す設計が無い` だけが返り、利用者は前の操作を終えるための引数を受け取れないためである。
+手順 5 の鍵の照合と手順 6 の設計の確かめを、どちらも手順 8 の書き込みより前に置く。手順 5 を手順 6 より前に置くのは、前の実行が消した設計を `--remove` に残したまま `--source-of` だけを直して打ち直したときに、`消す設計が無い` でなく `spec_pending` を返し、前の操作を終えるための引数を示すためである。手順 6 を書き込みより前に置くのは、`--remove` のパスを書き誤ったときに、語ファイルも記録も書かずに止まるためである。
 
-手順 8 で記録を確かめるのは、手順 9 の途中で止まった実行の打ち直しのためである。これまでの `finalize` は、`--remove` の設計が 1 つでも無いと用語集の処理の前に止まった。そのため、2 つの設計のうち 1 つを消した後で止まると、同じコマンドを打ち直しても先へ進めず、前の実行が書き戻した語ファイルも返らなかった。
+手順 6 で `HEAD` で追跡されている設計を許すのは、設計の削除の後やコミットの失敗の後に打ち直すためである。これまでの `finalize` は、`--remove` の設計が 1 つでも無いと止まった。そのため、2 つの設計のうち 1 つを消した後で止まると、同じコマンドを打ち直しても先へ進めなかった。追跡されていて作業場所に無い設計は、確定仕様化が消したか、利用者が消したかのどちらかで、どちらでも `--remove` に渡した以上は消すことが意図である。そのパスを返すパスに含め、削除をコミットに入れる。追跡の確かめは `git cat-file --batch-check` に `HEAD:<パス>` を渡して 1 回で行い、作業場所に無い設計があるときだけ起動する。追跡されていないパスは書き誤りとして止まる。
 
 ### ロック（手順 0）
 
-同じ作業場所で 2 つの `finalize` が同時に走ると、両方が「記録が無い」と判断した後で同じ記録を上書きし、片方が書き戻した語を追えなくなる。そこで、`_spec` は手順 1 から手順 11 の記録の削除まで、ロックを持ち続ける。
+同じ作業場所で 2 つの `finalize` が同時に走ると、両方が「記録が無い」と判断した後で同じ記録を上書きし、片方が書き戻した語を追えなくなる。そこで、`_spec` は手順 1 から手順 11 の記録の削除まで、ロックを持ち続ける。ロックのファイルを開く前に、次の順で保存先を用意する。
 
-- ロックのファイルは `.ndf/glossary-doc/spec.lock` で、本文はマーカーの 1 行（`ndf records spec`）である。`doc_dir_items` は、このマーカーを持つファイルを数えない
-- ロックは OS のファイルロックで取る。POSIX では `fcntl.flock(LOCK_EX | LOCK_NB)`、Windows では `msvcrt.locking(LK_NBLCK)` を使う。プロセスが終われば OS が外すので、強制終了の後に残ったロックで止まることは無い
+1. `.ndf/glossary-doc/` を `safe_path` で確かめる。無ければ作る
+2. `doc_dir_items` で、マーカーの無いファイルが無いことを確かめる。あれば何も書かずに `not_generated` で止まる。利用者が `.ndf/glossary-doc/.gitignore` や `spec.lock` を手で置いていれば、ここで止まり、そのファイルを書き換えない
+3. `.gitignore` が無ければ書く（`render` と同じ本文）。ロックのファイルと記録を作るより前に書くので、新しいクローンで初めて確定仕様化を打っても、ロックのファイルと記録はコミットにも `git status` にも出ない
+4. ロックのファイル `.ndf/glossary-doc/spec.lock` を `safe_path` で確かめる。既にあれば、シンボリックリンクでない通常のファイルで、1 行目がマーカー（`ndf records spec`）であることを確かめる（2 で確かめ済みだが、2 との間に置き換えられていないかを、開く直前にもう一度見る）
+5. ロックのファイルを、切り詰めずに開く（`os.open(O_RDWR | O_CREAT)`。`O_TRUNC` を付けない。POSIX では `O_NOFOLLOW` も付ける）。開いた後にロックを取る。ロックを取れたら、ファイルが空のとき（今作った）だけ、マーカーの 1 行を書く。ほかのプロセスの書きかけを上書きしないよう、マーカーはロックを持っている間にだけ書く
+
+ロックの取り方は次のとおりである。
+
+- POSIX では、`fcntl.flock(LOCK_EX | LOCK_NB)` でファイル全体をロックする
+- Windows では、ファイルの先頭に移動してから、常に先頭の 1 バイトを `msvcrt.locking(LK_NBLCK, 1)` で待たずにロックする。`msvcrt.locking` は今の位置からロックするので、開いた経路やマーカーを読んだ後の位置からロックすると、2 つの実行が別の範囲をロックしてしまう（[Python の `msvcrt.locking` の説明](https://docs.python.org/3.12/library/msvcrt.html#msvcrt.locking)）。ファイルの終わりより先の範囲もロックできるので、空のファイルでも同じ範囲になる
+- どちらも、プロセスが終われば OS が外すので、強制終了の後に残ったロックで止まることは無い
 - 取れなければ、何も読まずに `StoreError`（`{path: ".ndf/glossary-doc/spec.lock", reason: "spec_busy"}`）で止まる。利用者は、走っている確定仕様化が終わってから打ち直す
-- ロックのファイルは消さずに使い回す。消すと、消した直後に別のプロセスが作り直したファイルとで、2 つのロックが並ぶためである。ファイルは 1 つだけで、増えない
-- `drop_record` は、記録の `op` が自分の id と同じときだけ消す。ロックを持っているので、ほかの操作が間に記録を書き換えることは無いが、前の操作の記録を引き継いでいない実行が誤って消さないよう確かめる
 
-### パスの確かめ（手順 1・2）
+ロックのファイルは消さずに使い回す。消すと、消した直後に別のプロセスが作り直したファイルとで、2 つのロックが並ぶためである。ファイルは 1 つだけで、増えない。マーカーは設計書の「文書の保存先に置くもの」の表に載せる。
 
-これまでの `_rel` は、`normpath` と `relpath` で字面をそろえるだけで、途中のシンボリックリンクを確かめなかった。この設計では、引数から受け取ったパスも記録から読んだパスも、使う前に `_check_paths` で次を確かめる。
+### 記録の確かめ（手順 2）
 
-1. `_rel` でそろえる。リポジトリの外を指せば `SpecError`
-2. `safe_path` で、途中のディレクトリを含めてシンボリックリンクを通らず、実パスがリポジトリの中にあることを確かめる。外れれば `outside_repo`
-3. `--spec`・`--remove` で今あるもの、`--include` は、通常のファイルであることを確かめる。消す設計がシンボリックリンクやディレクトリなら、消さずに止まる
+記録から読んだパスは、Git に渡す前にも、利用者に返す `items` に並べる前にも、次のすべてを通す。どれかに反すれば、何も書かず、Git も起動せずに `StoreError`（`{path: ".ndf/glossary-doc/spec.json", reason: "invalid_file", detail}`）で止まる。壊れた記録のパスを `spec_pending` の `items` に出すと、利用者や worker がそれを取り消しの対象として扱い、確定仕様化と関係の無いファイルに `git restore` をかけるためである。
 
-記録は、`_read_record` が次の順に確かめる。どれかに反すれば、何も書かずに `StoreError`（`{path: ".ndf/glossary-doc/spec.json", reason: "invalid_file", detail}`）で止まる。
+1. 記録のパスを `safe_path` で確かめ、通常のファイルで、JSON のオブジェクトで、`written_by` がマーカーと一致することを確かめる。各項目が上の表の型を持つことを確かめる
+2. `specs`・`include`・`source_of` のファイルを `_check_paths(kind="file")` で確かめる
+3. `removed` を `_check_paths(kind="file")` で確かめる。作業場所に無いパスは、`safe_path` で途中のディレクトリだけを確かめる
+4. `terms` の各要素を確かめる。`context` が本体のコンテキストにあり、`path` が `<lay.source>/terms/<context>/` の下で、名前を NFC にした値が `term_filename(term)` と完全に一致すること。`from` が記録の `removed` のどれかであること。`is_temp` に当たる名前でないこと。最後に `safe_path` で確かめ、通常のファイルであることを確かめる。語ファイルが無ければ（コミットの後に語を改名した場合など）、ここでは止めず、その要素を「無い」として手順 3 に渡す
 
-1. 記録のパスを `safe_path` で確かめ、JSON のオブジェクトで、`written_by` がマーカーと一致し、`op` と `base` が文字列であることを確かめる
-2. `specs`・`removed`・`source_of` のファイル・`terms` の `path` が、`_rel` でそろえた形のまま変わらないこと（リポジトリの外を指さず、`..` を含まない）を確かめる。この段階ではファイルを開かない。手順 3 は、これらのパスを Git に `--literal-pathspecs` で渡すだけである
+### 済んだ記録の片付け（手順 3・4）
 
-### 済んだ記録の片付け（手順 3）
-
-記録が残っているのは、前の確定仕様化が途中で中断したか、`-m` なしで打たれたときである。`_settle` は、Git の起動を最大 4 回使って、記録を次の 4 つに分ける。表の上から順に確かめ、最初に当たった状態にする。中断が無い通常の確定仕様化では、記録が無いので `_settle` を呼ばず、Git も起動しない。
+記録が残っているのは、前の確定仕様化が途中で中断したときである。`_settle` は、Git を最大 2 回起動して、記録を次の 3 つに分ける。表の上から順に確かめ、最初に当たった状態にする。中断が無い通常の確定仕様化では、記録が無いので `_settle` を呼ばず、Git も起動しない。
 
 | 状態 | 確かめ方 | 扱い |
 | --- | --- | --- |
-| `foreign`（別の履歴の記録） | `git merge-base --is-ancestor <base> HEAD` が失敗する（記録の起点が今の `HEAD` の祖先でない。ブランチを切り替えた後など） | 記録を採らずに `spec_pending` で止まる。`detail` に、記録の起点のコミットと鍵を書く。利用者は、記録を作ったブランチへ戻って終えるか、下の「取り消す」で片付ける |
-| `done`（コミットまで済んだ） | `HEAD` が `base` と違い、`git --literal-pathspecs diff --name-only -z <base> HEAD -- <記録の removed> <記録の terms のパス>` に記録の `removed` と `terms` のパスがすべて出て、`git cat-file --batch-check` で記録の `specs` がすべて `HEAD` の木にあり、記録の `removed` がどれも `HEAD` の木に無い | 記録を消す。`-m` のコミットの後、記録を消す前に止まった場合と、`-m` なしで打った後に利用者がコミットした場合がこれに当たる。起点からの差分で確かめるので、その後に同じ語ファイルを直すコミットや main の取り込みが入っても、語を改名しても、判定は変わらない |
+| `done`（コミットまで済んだ） | `git log -1 --format=%H --fixed-strings --grep="NDF-Spec-Op: <op>" HEAD` がコミットを返す | 手順 4 のとおり。`commit` は、確定仕様・語ファイル・設計の削除を 1 つのコミットに入れ、そのメッセージにだけこのトレーラーを付けるので、トレーラーを持つコミットがあれば、操作のすべてがコミットに入っている。メッセージはリベースや `--amend` でも変わらないので、コミットの後に記録を消す前に止まり、その後にリベースしても `done` になる。その後に同じ語ファイルを直すコミットや main の取り込みが入っても、語を改名しても、判定は変わらない |
 | `void`（効果が残っていない） | `git --literal-pathspecs status --porcelain -z -- <記録の terms のパス> <記録の removed>` の出力が空（記録の語ファイルにも設計にも、`HEAD` との差分が無い） | 記録を消す。名前を変える前に止まったか、利用者が前の操作を取り消した。この出力は、インデックスと作業場所の両方を `HEAD` と比べ、Git の改行の変換を通した結果である。ステージだけに変更が残っていても空にならないので、ステージ済みの出所の変更を残したまま記録を消すことは無い |
-| `open`（続きがある） | 上のどれにも当たらない | 記録を残して手順 4 へ進む |
+| `open`（続きがある） | 上のどちらにも当たらない | 記録を残して手順 5 へ進む |
 
-`done` の確かめで確定仕様の中身までは比べない。`-m` の経路では、確定仕様・語ファイル・設計の削除が 1 つのコミットに入るので、語ファイルと設計の削除がコミットに入っていれば確定仕様も入っている。`-m` なしで利用者が語ファイルと設計の削除だけを先にコミットした場合は、確定仕様が `HEAD` に無ければ `open` のまま残る。
+これまでの設計では、記録を最初に書いたときの `HEAD`（起点）を持ち、起点からの差分で済んだかを判定していた。この設計ではトレーラーで判定するので、起点を持たない。起点を取るための `git rev-parse` の起動が要らず、リベースで起点が祖先でなくなって記録が片付かなくなることも無い。別のブランチで作った記録は、鍵が違えば手順 5 の `spec_pending` で止まり、鍵が同じなら同じ操作として続ける。
 
-### 書き戻し（手順 4〜7）
+手順 4 で、`done` の記録の鍵が今回と同じときは、同じ操作を打ち直したものとして扱う。前の実行のコミットを結果の `commit` に、記録の `specs`・語ファイル・`removed`・`include` を `paths` にして成功を返し、記録を消す。何も書かず、何も消さない。同じ操作を打ち直しても、1 回打ったときと同じ成功が返るようにするためである。
 
-1. **鍵の照合（手順 4）**: 記録があり、鍵が今回と違えば、何も書かずに `StoreError`（`spec_pending`）で止まる。`items` には、記録の `terms` の各パスと記録の `removed` の各パスを `{path, reason: "spec_pending"}` で並べ、`detail` に記録の鍵を書く。前の操作が書いた語は前の確定仕様を指しているので、鍵を変えた計画で上書きせず、利用者に次のどちらかを選ばせる
-   - 前の操作を終える: `detail` の鍵と同じ引数で打ち直す
-   - 前の操作を取り消して、引数を変えてやり直す: `items` のパスを `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>` で戻してから、新しい引数で打ち直す。インデックスと作業場所の両方が `HEAD` に戻るので、記録は手順 3 の `void` に当たり、自動で消える。`--literal-pathspecs` を付けるのは、角括弧を含む語ファイルのパスが、同じパターンに一致する別の語の作業中の編集まで戻さないためである
-2. **記録の語の確かめ（手順 5）**: `_check_terms` は、記録の `terms` の各要素が、この操作の割り当てから導いた語ファイルであることを確かめる。`context` が本体のコンテキストにあり、`path` が `<lay.source>/terms/<context>/` の下で、名前を NFC にした値が `term_filename(term)` と完全に一致し、`from` が記録の `removed` のどれかであること。`is_temp` に当たる名前も拒む。最後に `safe_path` で確かめてから、本文を開く。反すれば `invalid_file` で止まる。記録が別の操作のものなら、手順 3 の `foreign` か手順 4 の鍵の照合で先に止まる。この確かめは、同じ鍵でも、記録の語が割り当てと合わないものを採らないための最後の確かめである
-3. **計画（手順 6）**: 記録の語のうち、今の本文が `sha256` と一致するもの（前の実行が書いた後、誰も直していない語）は、`pending_source` を記録の `from` に戻したものとみなして、今回の計画に加える。そのうえで、`plan_glossary(g, removed, texts, overrides)` で計画を立て、`plan.sources` の語を `prepare_terms` に渡して、書く先と本文の並びを得る。前の実行の割り当ても、今の確定仕様の本文で確かめ直すためである。確定仕様の間で語の説明を移した後に打ち直すと、前の実行が書いた語の出所も、説明のある確定仕様へ書き直す。本文が今と同じ語は、書き直さない。上限の確かめは、`render_files(applied, lay, DOC_MARK)` で本文を作るだけで行う（文書は書かない）
-4. **前の実行が書いた語の振り分け（手順 6）**: 記録の `terms` の各要素を、今の本文で次のとおりに分ける
-   - 今の本文が `sha256` と一致する: 3 で計画に加えた。引き継ぐ
-   - 今の本文が `before_sha256` と一致する: 名前を変える前に止まり、元の本文が残っている語である。`pending_source` が残っているので、計画が選び直す
-   - どちらとも違う: 前の実行の後に利用者が編集した語である。`notified` があり、語の `source` が今回の `specs` のどれかで、`pending_source` を持たなければ、利用者が `spec_edited` の案内を見て確かめた後の打ち直しなので、引き継ぐ。編集の内容は問わないので、案内に従って `source` を直した後の 1 回の打ち直しで進める。それ以外は `spec_edited` の対象に集める
-   - 今回の計画に入った語でも、記録にあり、今の本文が `before_sha256` とも `sha256` とも違えば、計画の対象から外して `spec_edited` の対象に集める。利用者が前の実行の後に `pending_source` を戻して意味も直した語を、確認なしに書き換えないためである
-5. **編集された語での停止（手順 6）**: 4 で `spec_edited` の対象があれば、それぞれに `notified: true` を付けて記録を書き直し、語ファイルにも設計にも触れずに `StoreError`（`spec_edited`）で止まる。`items` には `{path, reason: "spec_edited", detail}` を並べ、`detail` に、語の `source` が確定仕様を指しているかを書く。利用者の編集はそのまま残る。利用者は、語の `source` が確定仕様を指していることを確かめ（指していなければ直し）、同じコマンドを打ち直す。黙って外すと、コミットされた用語集でその語が消した設計を指したままになり、黙って含めると、利用者が見ていない編集がコミットに入るためである
-6. **保存先の確かめ（手順 7）**: `doc_dir_items` で `.ndf/glossary-doc/` にマーカーの無いファイルが無いことを確かめる。あれば何も書かずに `not_generated` で止まる。この確かめを、次の `.gitignore` の書き込みより先に行う。利用者が `.ndf/glossary-doc/.gitignore` を手で置いていれば、ここで止まり、そのファイルを書き換えない
-7. **記録を書いてから書き戻す（手順 7）**: 保存先の `.gitignore` が無ければ書く（`split` と同じ本文）。続けて、記録を `replace_files([...], private=True)` で書く。記録が無かったときは、`op` をこの操作の id、`base` を今の `HEAD` にする。`phase` は、前の記録が `delete` なら `delete` のまま、それ以外は `write` にする。`terms` は、4 で引き継いだ要素と、今回の書く先の要素を、パスごとに 1 つにまとめた並びである（同じパスは今回の要素を採り、`before_sha256` は前の要素の値を残す）。前の実行の要素を落とさずにまとめるので、2 回中断してから完了しても、1 回目に書いた語が返るパスから漏れない。最後に `replace_files` で今回の書く先の名前を変え、記録の `terms` のすべてのパスを返す
+### 書き戻し（手順 5・7・8）
+
+1. **鍵の照合（手順 5）**: 記録があり、鍵が今回と違えば、何も書かずに `StoreError`（`spec_pending`）で止まる。`detail` には記録の鍵と `include` を書く。`items` には、手順 2 を通った記録の語ファイルと設計のパスを、今の状態とともに並べる（`{path, reason: "spec_pending", state}`）。`state` は次のどれかである
+   - `ours`: 語ファイルの今の本文が記録の `known` のどれかと一致するか、設計が作業場所に無い。前の操作が変えたままで、ほかの編集は無い
+   - `edited`: 語ファイルの今の本文が `known` のどれとも一致しないか、設計に `HEAD` との差分がある。前の操作の後に誰かが編集した
+
+   利用者は次のどちらかを選ぶ。
+   - 前の操作を終える: `detail` の鍵と `include` と同じ引数で打ち直す
+   - 前の操作を取り消して、引数を変えてやり直す: `state` が `ours` のパスだけを `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>` で戻す。`edited` のパスは、戻すと未コミットの編集がインデックスと作業場所の両方から消えて戻せないので、利用者が内容を見て、退避するか戻すかを決める。AI は `edited` のパスを、利用者の確認なしに戻さない。すべてのパスに `HEAD` との差分が無くなれば、記録は手順 3 の `void` に当たり、自動で消える。`--literal-pathspecs` を付けるのは、角括弧を含む語ファイルのパスが、同じパターンに一致する別の語の作業中の編集まで戻さないためである
+2. **記録の語の振り分け（手順 7）**: 計画を立てる前に、記録の `terms` の各要素を、今の本文で次のとおりに分ける
+   - `known` のどれかと一致する: この操作の外で編集されていない。3 で計画に加える
+   - `known` のどれとも一致せず、`notified` がある: 利用者が `spec_edited` の案内を見た後である。今の本文と `notified` を、`source` と `pending_source` の 2 つの項目を除いて比べる。同じで、今の `source` が今回の `specs` のどれかで、`pending_source` を持たなければ、案内どおりに出所だけを直したものとして引き継ぐ。編集を含めてそのまま返し、書き直さない
+   - それ以外: `spec_edited` の対象に集める。`notified` の後に意味などのほかの項目が変わった語も、ここに入る
+3. **計画（手順 7）**: `spec_edited` の対象があれば、計画を立てずに 4 へ進む。利用者が `pending_source` を戻した語が、どの確定仕様にも無いと、計画（`plan_glossary`）が `SourceError` で止まり、`spec_edited` の案内に届かないためである。対象が無ければ、2 で計画に加える語の `pending_source` を記録の `from` に戻したものとみなして、`plan_glossary(g, removed, texts, overrides)` で計画を立てる。2 で引き継いだ語は、計画に入れない。`plan.sources` の語を `prepare_terms` に渡して、書く先と本文の並びを得る。前の実行が書いた語も今の確定仕様の本文で確かめ直すので、確定仕様の間で語の説明を移した後に打ち直すと、その語の出所も説明のある確定仕様へ書き直す。本文が今と同じ語は、書き直さない。上限の確かめは、`render_files(applied, lay, DOC_MARK)` で本文を作るだけで行う（文書は書かない）
+4. **編集された語での停止（手順 7）**: 2 で `spec_edited` の対象があれば、それぞれの `notified` を今の本文にして記録を書き直し、語ファイルにも設計にも触れずに `StoreError`（`spec_edited`）で止まる。`items` には `{path, reason: "spec_edited", detail}` を並べ、`detail` に、語の `source` が確定仕様を指しているかを書く。利用者の編集はそのまま残る。利用者は、語の `source` が確定仕様を指していることを確かめ、指していなければ `source` だけを直して、同じコマンドを打ち直す。打ち直した実行は 2 の条件で、編集を含めて引き継ぐ。黙って外すと、コミットされた用語集でその語が消した設計を指したままになり、黙って含めると、利用者が見ていない編集がコミットに入るためである。`source` 以外の項目を変えた後に打ち直すと、変わった本文を示して再び止まる
+5. **記録を書く（手順 8）**: 記録を `replace_files([...], private=True)` で書く。記録が無かったときは、`op` を `finalize` が受け取った id にする。`include` には今回の `--include` を足す。`terms` は、記録の要素と今回の書く先の要素を、パスごとに 1 つにまとめた並びである。同じパスの要素は、`known` を合わせ、今回書こうとする本文の値を足す。前の実行の要素を落とさずにまとめるので、2 回中断してから完了しても、1 回目に書いた語が返るパスから漏れない。書き込みの前の本文も、前の打ち直しで書こうとした本文も `known` に残るので、どの時点で中断しても、未編集の語を編集された語と取り違えない
+6. **書き戻す（手順 8）**: `replace_files` で今回の書く先の名前を変え、記録の `terms` のすべてのパスを返す
 
 - これまで: 本体の 1 ファイルを書き直し、`glossary.render` で文書を作り直して、本体のパスと文書のパスを返していた
-- 返すパス: この操作が書いた語ファイル（前の実行の分を含む）だけで、実際の名前である（NFD の名前で保存された語ならその名前）。`source` が今回の確定仕様と同じというだけの語は返さない。以前からその仕様を指している語の作業中の編集を、コミットへ取り込まないためである。結果の `items[].path` にも、`-m` を渡したときのコミットの対象にも `.ndf/glossary-doc/` は入らない
+- 返すパス: この操作が書いた語ファイル（前の実行の分を含む）だけで、実際の名前である（NFD の名前で保存された語ならその名前）。`source` が今回の確定仕様と同じというだけの語は返さない。以前からその仕様を指している語の作業中の編集を、コミットへ取り込まないためである。結果の `items[].path` にも、コミットの対象にも `.ndf/glossary-doc/` は入らない
 - 事前条件: 設定が新しい形
 - 副作用: 変えた語のファイルと記録の書き込み。移す語が無いときは語ファイルを書かず、記録から引き継いだパスだけを返す
 
 ### 費用
 
-中断の無い確定仕様化で増えるのは、記録の書き込み 2 回（手順 7 と手順 9）・削除 1 回・ロックのファイルを開く 1 回で、どれも `.ndf/glossary-doc/` の下の小さなファイルである。Git の起動は増えない。`git add` と `git commit` は、これまで利用者が打っていたものを `commit` が打つので、回数は変わらない。記録が残っているとき（中断の後）だけ、手順 3 で Git を最大 4 回起動する。
+中断の無い確定仕様化で増えるのは、記録の書き込み 1 回（手順 8）・削除 1 回・ロックのファイルを開く 1 回で、どれも `.ndf/glossary-doc/` の下の小さなファイルである。Git の起動は増えない。起点のコミットを持たないので、`HEAD` を読む起動も要らない。`git add` と `git commit` は、これまで利用者が打っていたものを `commit` が打つので、回数は変わらない。中断の後に記録が残っているときだけ、手順 3 で Git を最大 2 回起動する。作業場所に無い設計があるときだけ、手順 6 で 1 回起動する。
 
-比べた代わりの案は次の 2 つである。
+比べた代わりの案は次の 3 つである。
 
 | 案 | 採らない理由 |
 | --- | --- |
-| 記録を持たない | 名前の変更の途中や設計の削除の途中で止まると、`pending_source` が外れた語が打ち直しで返らず、確定仕様化のコミットから漏れる |
-| これまでどおり `-m` なしで打ち、利用者がコミットする | 記録が次の確定仕様化まで残るので、次の確定仕様化のたびに Git の起動が 1〜4 回増える。引数なしの `git commit` が別件のステージを取り込む |
+| 記録を持たない | 名前の変更の途中で止まると、`pending_source` が外れた語が打ち直しで返らず、確定仕様化のコミットから漏れる |
+| これまでどおり `-m` なしで打ち、利用者がコミットする | 記録が次の確定仕様化まで残り、どのコミットで何が入ったかを確かめる手段が無い。引数なしの `git commit` が別件のステージを取り込む |
+| 記録に起点のコミットを持ち、起点からの差分で済んだかを判定する | 起点を取るために、中断の無い確定仕様化にも `git rev-parse` の起動が 1 回増える。リベースや `--amend` で起点が祖先でなくなると、記録が片付かない。確定仕様を以前からある仕様に書き足す場合に、仕様の変更がコミットに入ったかを差分の名前だけでは確かめられない |
 
 ### Git へパスを渡すとき
 
 返す語ファイルのパスは、角括弧を含みうる（ファイル名の規則は `[`・`]` を置き換えない）。Git はパスの引数をパターンとして解釈するので、`--` の後に置いても、`a[bc].json` は `ab.json` や `ac.json` にも一致する。そこで、この節の Git の呼び出しと、手順書が案内する Git のコマンドは、すべて `--literal-pathspecs` を付けて文字どおりに渡す。
 
 - `commit`: `git --literal-pathspecs add -A -- <パス>` と `git --literal-pathspecs commit -q -m <件名> -- <パス>`
-- `_settle`: `git --literal-pathspecs status` と `git --literal-pathspecs diff`。`git cat-file --batch-check` には `HEAD:<パス>` をオブジェクト名として渡すので、パターンとして展開されない
+- `_settle`: `git --literal-pathspecs status`。`git log --grep` はパスを渡さない
+- 手順 6: `git cat-file --batch-check` には `HEAD:<パス>` をオブジェクト名として渡すので、パターンとして展開されない
 - 取り消しの案内: `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>`
 
 ### 手順書に書くこと
 
-確定仕様化の手順は、`plan-to-spec/SKILL.md` の手順 7 と、worker が受け取る `plan-to-spec/references/excerpt.md`（`contracts/worker/kinds.json` が指定する抜粋）の 2 か所にある。2 か所が食い違うと、確定仕様化を worker に任せた場合だけ古い手順で動くので、同じタスクで同じ内容にそろえる。書くのは次のとおりである。
+確定仕様化の手順は、worker が受け取る `plan-to-spec/references/excerpt.md`（`contracts/worker/kinds.json` が指定する抜粋）を正本にする。`plan-to-spec/SKILL.md` の手順 7 は、コマンドと再開の方法を写さず、抜粋の「呼び出し」と「結果の読み方」を指す。2 か所に同じ本文を書くと、再開の条件を直したときに片方だけが古くなり、確定仕様化を worker に任せた場合だけ古い手順で動くためである。抜粋に書くのは次のとおりである。
 
-```bash
-ndf records spec finalize --spec <仕様書>... --remove <元 plan・設計>... [--source-of <語>=<ファイル>] [--include docs/specifications/README.md] -m "Docs: <名前> を確定仕様にする"
-```
+- 仕様書と消す設計は、ファイルごとに `--spec` と `--remove` を繰り返して渡す（1 つのオプションの後に複数のパスを並べない）。仕様書 2 つと設計 2 つを渡す例を載せる
 
+  ```bash
+  ndf records spec finalize --spec docs/specifications/a.md --spec docs/specifications/b.md --remove issues/issue-1-design.md --remove issues/issue-1-plan.md --include docs/specifications/README.md -m "Docs: a と b を確定仕様にする"
+  ```
+
+- `--source-of <語>=<ファイル>` も、語ごとに繰り返す
 - `--include` には、索引を足したときだけ索引を渡す。コミットに入るのは、返したパスと `--include` のパスだけで、ほかにステージしていた変更は入らない
-- 用語集を設定しているプロジェクトでは、途中で中断した（セッションが切れた・コミットが失敗した）ときに、同じ引数で打ち直すと、前の実行の続きから終える。用語集を設定していないプロジェクトでは、消した設計を `--remove` から外して打ち直す
-- `spec_pending` で止まったときは、`detail` の引数で打ち直して前の操作を終えるか、`items` のパスを `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>` で戻してから新しい引数で打ち直す
-- `spec_edited` で止まったときは、`items` の語ファイルの `source` が確定仕様を指していることを確かめ（指していなければ直し）、同じ引数で打ち直す
+- 途中で中断した（セッションが切れた・コミットが失敗した）ときは、同じ引数で打ち直すと、続きから終える。用語集の設定の有無によらない。前の実行が既にコミットしていれば、そのコミットが成功として返る
+- `spec_pending` で止まったときは、`detail` の引数（`--include` を含む）で打ち直して前の操作を終えるか、`items` のうち `state` が `ours` のパスだけを `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>` で戻してから新しい引数で打ち直す。`state` が `edited` のパスは、利用者に内容を見せて確認を取るまで戻さない
+- `spec_edited` で止まったときは、`items` の語ファイルの `source` が確定仕様を指していることを確かめ、指していなければ `source` だけを直して、同じ引数で打ち直す
 - `spec_busy` で止まったときは、同じ作業場所で走っている確定仕様化が終わってから打ち直す
-- 記録は自動で消えるので、手で消さない
+- 記録とロックのファイルは自動で扱うので、手で消さない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `_spec` | `invalid` | 用語集の設定があるのに `-m` が無い | 手順 0 | 何もしない | `invalid` | `-m` を付けて打ち直す |
 | `lock` | `spec_busy` | 同じ作業場所で別の確定仕様化が走っている | 手順 0 | `StoreError` | `precondition` | 何も読まず書かない。走っているほうが終わってから打ち直す |
-| `_check_paths` | `outside_repo` | 引数か記録のパスが、シンボリックリンクを通る・リポジトリの外を指す・通常のファイルでない | 手順 1・2 | `StoreError` | `precondition`（`items` にそのパス） | 何も書かず、何も消さない |
-| `_read_record`・`_check_terms` | `invalid_file` | 記録が読めない・マーカーが無い・記録の語が割り当てと合わない | 手順 2・5 | `StoreError` | `precondition`（`items` に記録のパスと `detail`） | 何も書かない。記録を調べて直すか消してから打ち直す |
-| `_settle` | `spec_pending`（`foreign`） | 記録の起点が今の `HEAD` の祖先でない | 手順 3 | `StoreError` | `precondition`（`detail` に起点と鍵） | 何も書かない。記録を作ったブランチで終えるか、取り消す |
-| `finalize` | `spec_pending` | 鍵の違う前の操作が終わっていない | 手順 4 | `StoreError` | `precondition`（`items` に記録の語ファイルと設計） | 何も書かない。前の操作を終えるか、取り消してから打ち直す |
-| `_glossary` | `spec_edited` | 前の実行の後に編集された語がある | 手順 6 | 記録の `notified` だけを書き直して `StoreError` | `precondition`（`items` にその語ファイル） | 語ファイルも設計も変えない。`source` を確かめて同じ引数で打ち直す |
-| `_glossary` | `not_generated` | `.ndf/glossary-doc/` にマーカーの無いファイルがある | 手順 7 | `StoreError` | `precondition`（`items` に全件） | 何も書かない（`.gitignore` も書かない）。ファイルを動かしてから打ち直す |
+| `lock` | `not_generated`・`outside_repo` | 保存先にマーカーの無いファイルがある・ロックのファイルがシンボリックリンクか通常のファイルでない | 手順 0 | `StoreError` | `precondition`（`items` にそのパス） | 何も書かない。ファイルを動かしてから打ち直す |
+| `_check_paths` | `outside_repo` | 引数のパスが、シンボリックリンクを通る・リポジトリの外を指す・通常のファイルでない | 手順 1 | `StoreError` | `precondition`（`items` にそのパス） | 何も書かず、何も消さない |
+| `_read_record` | `invalid_file` | 記録が読めない・マーカーが無い・形が違う・パスが確かめを通らない・語が割り当てと合わない | 手順 2 | `StoreError` | `precondition`（`items` は記録のパスだけ。記録の中のパスは並べない） | 何も書かず、Git も起動しない。記録を調べて直すか消してから打ち直す |
+| `finalize` | `spec_pending` | 鍵の違う前の操作が終わっていない | 手順 5 | `StoreError` | `precondition`（`items` に記録の語ファイルと設計と `state`） | 何も書かない。前の操作を終えるか、`ours` だけを戻してから打ち直す |
+| `finalize` | 消す設計が無い | `--remove` のパスが作業場所に無く、`HEAD` でも追跡されていない | 手順 6 | `SpecError`（これまでと同じ） | `precondition` | 語ファイルも記録も書かない。パスを直して打ち直す |
+| `_glossary` | `spec_edited` | 前の実行の後に編集された語がある | 手順 7 | 記録の `notified` だけを書き直して `StoreError` | `precondition`（`items` にその語ファイル） | 語ファイルも設計も変えない。`source` を確かめて同じ引数で打ち直す |
 | `_glossary` | `SourceError` | 確定仕様に語が無い・決められない | `plan_glossary`（これまでと同じ） | これまでと同じ（書く前に止まる） | `precondition`（これまでと同じ） | 何も書かない |
 | `_glossary` | `RenderError` | 付け替えた後で上限を超える | 書く前の本文作り | これまでと同じ | `check_failed`（これまでと同じ） | 何も書かない |
 | `_glossary` | `StoreError` | 本体の形の誤り・旧い形の設定・書き込む語の重なり | `load`・`prepare_terms` | `cli._spec` が `ValueError` より先に受けて `items` を並べる | `precondition` | 語ファイルは何も変わらない |
-| `_glossary` | `OSError`（`ReplaceError` を含む） | 容量・権限・書く先を別のプロセスが開いている | 手順 7 | `cli._spec` の既存の `(ValueError, OSError)` の節が受ける | `precondition`（終了コード 3） | 一部の語だけが新しくなっても、記録に書く先があるので、打ち直すとそれらも返す |
-| `finalize` | 設計の削除の失敗・強制終了 | 設計のファイルを消せない・プロセスが殺された | 手順 9 | 記録が `phase: "delete"` で残る | 削除の失敗は `precondition` | 打ち直すと、消した設計を許して残りを消し、すべての語ファイルと設計を返す。打ち直しの途中で再び中断しても `phase` は `delete` のまま残る |
+| `_glossary` | `OSError`（`ReplaceError` を含む） | 容量・権限・書く先を別のプロセスが開いている | 手順 8 | `cli._spec` の既存の `(ValueError, OSError)` の節が受ける | `precondition`（終了コード 3） | 一部の語だけが新しくなっても、記録に書く先があるので、打ち直すとそれらも返す |
+| `finalize` | 設計の削除の失敗・強制終了 | 設計のファイルを消せない・プロセスが殺された | 手順 9 | 記録が残る | 削除の失敗は `precondition` | 打ち直すと、手順 6 が消した設計を許し、残りを消して、すべての語ファイルと設計を返す。打ち直しの途中で再び中断しても同じ |
 | `_spec` | コミットの失敗 | フックの拒否・Git の誤り | 手順 11 | 記録を消さない | `precondition` | 原因を直して同じ引数で打ち直すと、同じパスでコミットする |
-| `_spec` | コミットの後の停止 | コミットの後、`drop_record` の前にプロセスが殺された | 手順 11 | 記録が残る | — | 次の `finalize` の手順 3 が `done` として消す。`spec_pending` で止まらない |
+| `_spec` | コミットの後の停止 | コミットの後、`drop_record` の前にプロセスが殺された | 手順 11 | 記録が残る | — | 同じ引数で打ち直すと、前の実行のコミットが成功として返る。別の確定仕様化を打つと、記録が消えて進む。どちらも、その間のリベースの影響を受けない |
 
 ### 単体テストの観点
 
-Git を使う確かめ（`_settle`・`commit`）は、これまでの `test_spec.py` と同じく一時のリポジトリで行う。
+Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの `test_spec.py` と同じく一時のリポジトリで行う。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_glossary` | `pending_source` を持つ語の `source` が移り、`pending_source` が消える。返るパスが語ファイルだけで、`.ndf/glossary-doc/` を含まない。前後で、移していない語のファイルが変わらない | 移す語が 0 件（何も書かず空）。同じ確定仕様を前から `source` に持つ別の語に作業中の編集があっても、返すパスと `-m` のコミットに入らない。NFD の名前の語ファイルを移すと、返すパスが NFD の名前で、NFC の名前のファイルが増えない | 確定仕様に語が無い（何も書かない）・上限超過（何も書かない）。2 語を移す計画で 2 語目の一時ファイルの書き込みを失敗させると、どちらの語ファイルも変わらず、打ち直すと 2 語のファイルがどちらも返る。2 件目の `os.replace` を失敗させた後に打ち直すと、1 語目（記録から）と 2 語目（選び直し）の両方が返る。3 語を移す計画で、1 回目に 1 語目だけ、2 回目に 2 語目だけ名前を変えて止め、3 回目で完了すると、3 語のパスがすべて返り、`-m` のコミットに 3 語がそろう。`.ndf/glossary-doc/.gitignore` に利用者のファイル（マーカー無し）があると `not_generated` で止まり、その `.gitignore` も語ファイルも記録も変わらない |
-| 出所の確かめ直し | 1 語を書き戻した後に止め、確定仕様 A から B へその語の説明を移してから打ち直すと、語の `source` が B になる | 確定仕様の本文が前と同じなら、前の実行が書いた語を書き直さない | — |
-| 鍵の照合 | 鍵が同じ打ち直しで、前の実行の語を引き継ぐ | 前の実行が消した設計を `--remove` に残したまま、`--source-of` だけを変えて打ち直すと、`消す設計が無い` でなく `spec_pending` で止まり、`detail` に前の鍵が出る。確定仕様だけを変えた打ち直しも `spec_pending`。`items` のパスを `git --literal-pathspecs restore` で戻してから新しい引数で打ち直すと、記録が消えて完了する | — |
-| `_check_terms` | 割り当てから導いた語ファイルだけの記録を通す | — | 記録の `terms` に、語ファイルでないパス（`README.md`・`issues/x.md`・`../x`・シンボリックリンク・一時ファイルの名前）、`from` が `removed` に無い語、`term` から導いた名前とパスが違う語があると、そのファイルを開かずに `invalid_file` で止まる（読む関数を呼ばれたら失敗する差し替えにして確かめる） |
-| 編集された語 | — | 前の実行の後に語の意味を直してから打ち直すと、`spec_edited` で止まり、設計が消えず、編集が残る。そのまま打ち直すと、編集を含めて返り、設計が消える。`spec_edited` の後に語の `source` を確定仕様へ直してから 1 回打ち直すと、止まらずに進む | 前の実行の後に `pending_source` を戻して意味も直した語は、計画に入っても書き換えられず、`spec_edited` で止まる。`spec_edited` の後、語の `source` を消した設計のままにして打ち直すと、再び `spec_edited` で止まる |
-| `finalize` | 2 つの設計を消す操作で、1 つ目を消した直後に止め、同じ引数で打ち直すと、止まらずに 2 つ目を消し、2 つの設計と語ファイルをすべて返す | 1 つ目を消した後の打ち直しで、手順 7 の記録の書き直しの直後にもう一度止め、3 回目を打つと、`phase` が `delete` のまま残っていて完了する。用語集の設定が無いプロジェクトで、記録もロックも作らない | 記録の無いまま設計が 1 つ無いと、これまでどおり `消す設計が無い` で止まる。途中のディレクトリがリポジトリの外へのシンボリックリンクである設計のパスを `--remove` に渡すと、何も消さずに `outside_repo` で止まる |
-| `_settle` | `-m` のコミットの後、記録を消す前に止めた状態で、別の設計の確定仕様化を打つと、記録が消えて進む。`-m` なしで打った後に利用者がコミットし、その後に同じ語ファイルを直すコミットと語の改名のコミットを重ねてから別の確定仕様化を打っても、記録が消えて進む | 名前を変える前に止めた記録は `void` として消え、打ち直しが計画から語を選び直す。改行を変換する属性（`* text=auto`）を持つリポジトリで、CRLF の語ファイルをコミットした後も `done` になる | 語ファイルと設計の削除だけをコミットし、確定仕様をコミットしていない記録は消えない。語ファイルをステージした後で作業場所だけを戻した記録は `void` にならない。ブランチを切り替えて記録の起点が祖先でなくなると `foreign` で止まる。記録が無い確定仕様化では Git を起動しない（起動を数える差し替えで確かめる） |
-| `lock`・`drop_record` | ロックを持つ間に、同じプロセスの中で別にファイルを開いて `lock` を呼ぶと `spec_busy`。最初のロックのファイルを閉じると、次の `lock` が取れる | — | 記録の `op` が自分の id と違うと、`drop_record` は記録を消さない |
-| `_spec` | `-m` でコミットが成功すると、記録が消える。`--include` の索引がコミットに入る | 別件でステージしたファイルが、`-m` のコミットに入らない | コミットを失敗させると記録が残り、打ち直すと同じパスでコミットする |
+| `_glossary` | `pending_source` を持つ語の `source` が移り、`pending_source` が消える。返るパスが語ファイルだけで、`.ndf/glossary-doc/` を含まない。前後で、移していない語のファイルが変わらない | 移す語が 0 件（何も書かず空）。同じ確定仕様を前から `source` に持つ別の語に作業中の編集があっても、返すパスとコミットに入らない。NFD の名前の語ファイルを移すと、返すパスが NFD の名前で、NFC の名前のファイルが増えない | 確定仕様に語が無い（何も書かない）・上限超過（何も書かない）。2 語を移す計画で 2 語目の一時ファイルの書き込みを失敗させると、どちらの語ファイルも変わらず、打ち直すと 2 語のファイルがどちらも返る。2 件目の `os.replace` を失敗させた後に打ち直すと、1 語目（記録から）と 2 語目（選び直し）の両方が返る。3 語を移す計画で、1 回目に 1 語目だけ、2 回目に 2 語目だけ名前を変えて止め、3 回目で完了すると、3 語のパスがすべて返り、コミットに 3 語がそろう |
+| 出所の確かめ直し | 1 語を書き戻した後に止め、確定仕様 A から B へその語の説明を移してから打ち直すと、語の `source` が B になる | 確定仕様の本文が前と同じなら、前の実行が書いた語を書き直さない。出所 A を書いた後に止め、B を予定して記録を書いた直後にもう一度止めてから 3 回目を打つと、語は編集されたと判定されず、`source` が B になる | — |
+| 鍵の照合 | 鍵が同じ打ち直しで、前の実行の語を引き継ぐ。`--include` を省いて打ち直しても、前の実行の `--include` のパスがコミットに入る | 前の実行が消した設計を `--remove` に残したまま、`--source-of` だけを変えて打ち直すと、`消す設計が無い` でなく `spec_pending` で止まり、`detail` に前の鍵と `include` が出る。`items` の `state` が、未編集の語ファイルで `ours`、利用者が直した語ファイルで `edited` になる。`ours` のパスを `git --literal-pathspecs restore` で戻し、`edited` の語の編集を退避してから新しい引数で打ち直すと、記録が消えて完了する | — |
+| `_read_record` | 割り当てから導いた語ファイルだけの記録を通す | コミットの後に語を改名した記録でも、`invalid_file` で止まらず、手順 3 へ進む | 記録の `terms` に、語ファイルでないパス（`README.md`・`issues/x.md`・`../x`・シンボリックリンク・ディレクトリ・一時ファイルの名前）、`from` が `removed` に無い語、`term` から導いた名前とパスが違う語があると、そのファイルを開かず、Git も起動せずに `invalid_file` で止まり、`items` に記録の中のパスが出ない（読む関数と Git の起動を、呼ばれたら失敗する差し替えにして確かめる） |
+| 編集された語 | — | 前の実行の後に語の意味を直してから打ち直すと、`spec_edited` で止まり、設計が消えず、編集が残る。そのまま打ち直すと、編集を含めて返り、設計が消える。`spec_edited` の後に語の `source` だけを確定仕様へ直してから 1 回打ち直すと、止まらずに進む | 前の実行の後に `pending_source` をどの確定仕様にも無い設計に戻して意味も直した語は、`SourceError` でなく `spec_edited` で止まる。`spec_edited` の後に `source` に加えて意味も直してから打ち直すと、再び `spec_edited` で止まる。`spec_edited` の後、語の `source` を消した設計のままにして打ち直すと、再び `spec_edited` で止まる |
+| `finalize` | 2 つの設計を消す操作で、1 つ目を消した直後に止め、同じ引数で打ち直すと、止まらずに 2 つ目を消し、2 つの設計と語ファイルをすべて返す | その打ち直しで記録の書き直しの直後にもう一度止め、3 回目を打っても完了する。用語集の設定が無いプロジェクトでも、1 つ目を消した直後に止めて同じ引数で打ち直すと、2 つの設計の削除がコミットに入る。用語集の設定が無いプロジェクトで、記録もロックも作らない | `--remove` に追跡されていない無いパスを書き誤ると、語ファイルも記録も書かずに `消す設計が無い` で止まる。途中のディレクトリがリポジトリの外へのシンボリックリンクである設計のパスを `--remove` に渡すと、何も消さずに `outside_repo` で止まる |
+| `_settle` | コミットの後、記録を消す前に止めた状態で、同じ引数で打ち直すと、前の実行のコミットが成功として返り、何も書かず、記録が消える。別の確定仕様化を打つと、記録が消えて進む | コミットの後に記録を消す前に止め、そのブランチをリベースしてから打ち直しても `done` になる。改行を変換する属性（`* text=auto`）を持つリポジトリでも `done` になる。名前を変える前に止めた記録は `void` として消え、打ち直しが計画から語を選び直す | 語ファイルをステージした後で作業場所だけを戻した記録は `void` にならない。記録が無い確定仕様化では Git を起動しない（起動を数える差し替えで確かめる） |
+| `lock`・`drop_record` | ロックを持つ間に、同じプロセスの中で別にファイルを開いて `lock` を呼ぶと `spec_busy`。最初のロックのファイルを閉じると、次の `lock` が取れる。新しいクローンで初めて打つと、`.gitignore` がロックのファイルより先にでき、`git status` にロックのファイルが出ない | Windows の経路の差し替えで、`msvcrt.locking` を呼ぶ前の位置が、マーカーを読んだ後でも作った直後でも先頭になる | 保存先に利用者の `spec.lock`（マーカー無し）か、リポジトリの外を指すシンボリックリンクの `spec.lock` があると、そのファイルを開かず書き換えずに止まる。記録の `op` が渡した id と違うと、`drop_record` は記録を消さない。打ち直しでコミットが成功すると、`lock` の新しい id でなく記録の `op` で `drop_record` が呼ばれ、記録が消える |
+| `_spec` | コミットが成功すると、記録が消える。`--include` の索引がコミットに入る。コミットのメッセージの末尾に `NDF-Spec-Op` のトレーラーが付く | 別件でステージしたファイルが、コミットに入らない | 用語集の設定があり `-m` が無いと、何もせずに `invalid` で止まる。コミットを失敗させると記録が残り、打ち直すと同じパスでコミットする |
 | `commit` | 渡したパスだけがコミットに入る | 語の名前に角括弧を含む語ファイル（`a[bc].json`）と、同じパターンに一致する別の作業中の語ファイル（`ab.json`）があるとき、`ab.json` がステージにもコミットにも入らない | — |
 
 `lock` の確かめに子のプロセスは要らない。`fcntl.flock` のロックは開いたファイルごとに持つので、同じプロセスでも別に開いたファイルどうしは競合する（`msvcrt.locking` も開いたファイルごと）。
@@ -631,16 +647,16 @@ Git を使う確かめ（`_settle`・`commit`）は、これまでの `test_spec
 | `_glossary_init` | `cli.py` | 新設 | `_glossary_init(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `init` を呼び、書いたパスを `items` で返す。`OSError` をこのハンドラーで受け、`precondition` を返す |
 | `_glossary_split` | 同上 | 新設 | `_glossary_split(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `split` を呼び、`migrated`・`already` の要約と `kept_modified` の `items` を返す。`OSError` をこのハンドラーで受け、`precondition` を返す |
 | `_glossary_render` | 同上 | 変更 | `_glossary_render(args, root)`（シグネチャは同じ） | `--check` で返すのは、読み込みと上限の結果だけ（コミットした文書と比べないので、違うファイルは常に 0 件）。`StoreError` は `items` つきで返す。`OSError` をこのハンドラーで受け、`precondition` を返す |
-| `_spec` | 同上 | 変更 | `_spec(args, root)`（同上） | `StoreError` を、`ValueError` を受ける節の前で受ける。用語集の設定があれば `spec.lock` を取り、`-m` のコミットが成功した後で `spec.drop_record` を呼ぶ。`--include` を足す（「確定仕様化の書き戻し」の呼び出しの手順 0・11） |
+| `_spec` | 同上 | 変更 | `_spec(args, root)`（同上） | `StoreError` を、`ValueError` を受ける節の前で受ける。用語集の設定があれば `-m` を必須にして `spec.lock` を取り、コミットが成功した後で、`finalize` が返した `op` で `spec.drop_record` を呼ぶ。`--include` を足す（「確定仕様化の書き戻し」の呼び出しの手順 0・11） |
 | `_run` | 同上 | 変更 | `_run(args)`（同上） | `StoreError` を `precondition` で返し、`items` を付ける。`GlossaryError` は `StoreError` の子にして、同じ節で受ける |
 | `_parser` | 同上 | 変更 | `_parser() -> argparse.ArgumentParser` | `glossary init [--source <ディレクトリ>]` と `glossary split [--to <ディレクトリ>]` を足す |
-| `_glossary_decl_files` | `scripts/lib/diff_kinds.py` | 変更 | `_glossary_decl_files(root: Path) -> tuple[str, ...]` | 設定の `source` を `<source>/**` のパターンとして返す（`document` は返さない。案内文書は `**/*.md` が数える） |
+| `_glossary_decl_files` | `scripts/lib/diff_kinds.py` | 変更 | `_glossary_decl_files(root: Path) -> tuple[str, ...]` | 設定の `source` を、その配下のすべてのファイルに当たるパターンとして返す（`document` は返さない。案内文書は `**/*.md` が数える）。`source` は実際のディレクトリ名なので、パターンの特別な文字（`\`・`*`・`?`・`[`・`]` と、先頭の `!`・`#`）を `\` で打ち消してから、末尾の `/` を除いて `/**` を足す。打ち消さないと、`lib/pathmatch.py`（gitwildmatch の書き方）が `docs/glossary[ja]` の `[ja]` を文字の集合として読み、語ファイルを文書と数えず、`docs/glossaryj/` の下のコードを文書と数えるためである |
 
 - `OSError` を受ける場所: 書き込みと削除を行う 3 つのハンドラー（`_glossary_render`・`_glossary_split`・`_glossary_init`）が、それぞれ `except OSError as exc` で受け、`result.stopped(TOOL, "precondition", <何をしようとして失敗したか>, items=[{"path": <exc.filename をリポジトリの根からの相対にした値>, "reason": "os_error", "detail": str(exc)}])` を返す（`exc.filename` が無ければ `items` は空）。これまでの `_run` は `OSError` を受けないので、ハンドラーで受けないと、容量不足や権限エラーの利用者は結果 JSON を受け取れない。`_spec` は今も `(ValueError, OSError)` を受けているので変えない
 - 入出力のスキーマ: `plugins/ndf/contracts/schemas/io/records.args.schema.json` に、`glossary init`（`--cwd`・`--source`）と `glossary split`（`--cwd`・`--to`）の 2 つの下位の命令を足し、`spec finalize` に `--include`（文字列の配列）を足す。`plugins/ndf/contracts/schemas/io/records.result.schema.json` の `items` の要素に、この設計で返す項目のうち今の許可の一覧に無い `terms`（文字列の配列）・`file`（文字列）・`detail`（文字列）を足す（`path`・`reason`・`context`・`term` は既にある）。`plugins/ndf/docs/contracts/commands.md` は `ndf check --write-spec` で作り直す
 - `_run`: `StoreError` を `GlossaryError` の親にする（`GlossaryError(StoreError)`、`reason` は `config`、`items` は空）。`glossary.py` の既存の `raise GlossaryError(...)` は変えない。
 - 設定の契約: `ndf-files.json` の `keys` から `document`・`document_dir` を外す。スキーマは `format` の列挙を `json-files` だけにし、必須項目に `format`・`source` を足し、`document`・`document_dir` を消す。旧い形の設定がスキーマに反するようになるので、`ndf check` の設定の検査も `split` を促す。
-- 手順書の直し: `glossary-format.md` の設定のテンプレートと文書の説明を新しい形にする。`requirements-design/SKILL.md` の手順 0 は用語集が無いときに `ndf records glossary init` を打つ。`plan-to-spec/SKILL.md` は、用語集を指す先を本体の `README.md` にする。`plan-to-spec/SKILL.md` の手順 7 と `plan-to-spec/references/excerpt.md` は、`finalize` に `-m` と `--include` を渡す形と再開の方法を、同じ内容で書く（「確定仕様化の書き戻し」の「手順書に書くこと」）。
+- 手順書の直し: `glossary-format.md` の設定のテンプレートと文書の説明を新しい形にする。`requirements-design/SKILL.md` の手順 0 は用語集が無いときに `ndf records glossary init` を打つ。`plan-to-spec/SKILL.md` は、用語集を指す先を本体の `README.md` にする。確定仕様化のコマンドと再開の方法は `plan-to-spec/references/excerpt.md` を正本にして書き、`plan-to-spec/SKILL.md` の手順 7 はそれを指す（「確定仕様化の書き戻し」の「手順書に書くこと」）。
 
 ### 異常系の処理
 
@@ -658,4 +674,4 @@ Git を使う確かめ（`_settle`・`commit`）は、これまでの `test_spec
 | `_glossary_init`・`_glossary_split` | 設計書の入出力のコントラクトの表どおりの終了コードと `items`。`split` の `kept_modified` が `items` に出る。結果が `records.result.schema.json` を通る | 打ち直して `already`・`ok` | `precondition` の `items` に理由が並び、終了コードが 3。`name_collision`（`terms`・`file`）と `invalid_file`（`detail`）の結果もスキーマを通る。書き込みで `OSError` を起こすと、例外で落ちずに `precondition` の結果 JSON が出る |
 | `records.args.schema.json` | `glossary init --source x`・`glossary split --to x` が通る | 引数の無い `glossary init`・`glossary split` | 知らない引数（`glossary split --source`）が通らない |
 | `_glossary_render` | `--check` が、文書をコミットしていない状態で `ok` を返す | — | 旧い形の設定で `legacy_format`。上限超過で `check_failed` |
-| `_glossary_decl_files` | `source` から `<source>/**` を返す。`docs/glossary/terms/x/y.json` だけの変更が文書のみの変更になる | `source` が末尾に `/` を持つ | 設定が無い・読めない（空） |
+| `_glossary_decl_files` | `source` から `<source>/**` を返す。`docs/glossary/terms/x/y.json` だけの変更が文書のみの変更になる | `source` が末尾に `/` を持つ。`source` が `docs/glossary[ja]` のとき、`docs/glossary[ja]/terms/x/y.json` が文書になり、`docs/glossaryj/a.py` はコードのまま。`source` が `*`・`?`・`!` を含むときも文字どおりに当たる | 設定が無い・読めない（空） |
