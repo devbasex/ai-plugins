@@ -25,7 +25,9 @@ plugins/ndf/src/ndf/
 └── checks/words.py            … 禁止語の読み込み（当て方は glossary_lint_decide から使う）
 scripts/lib/diff_kinds.py      … 文書のみの変更の判定
 plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手順を指す 1 行
-.github/workflows/glossary.yml … lint を打つステップ
+.github/workflows/glossary.yml … 足した行に lint を打つステップ
+.github/workflows/glossary-pr-body.yml * … PR の本文だけに lint を打つ
+plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示に、読む手順を指す 1 行
 ```
 
 依存の向き: `cli` → `glossary_migrate` → `glossary` → `glossary_store`・`glossary_decide`。`cli` → `glossary_lint` → `glossary`・`glossary_lint_decide`。`spec` は `glossary`・`glossary_store` を、`checks/words.py` は `glossary_store` と `glossary_lint_decide` を呼ぶ。`glossary_lint_decide` は何も呼ばない。`glossary_decide` は何も呼ばず、`glossary_store` は `jsonfile` と書き込みの補助（下の「既存の部品の再利用」）だけを呼ぶ。`glossary_migrate` は無視の確かめに `project.write.check_ignored` を呼ぶ。上へ戻る向きは無いので循環しない。この設計で足す型は、例外 2 つ（`StoreError`・`ReplaceError`）とデータクラス 1 つ（`SplitOutcome`）である。あわせて、既存の `GlossaryError` を `StoreError` の子にする。型が少なく、設計書にも型の関係の図が無いので、描かない。
@@ -44,7 +46,8 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 | `plugins/ndf/src/ndf/domains/records/glossary_lint.py` | 新設 | 足した行と PR の本文を集め、語の検査を当てて結果を返す | `glossary`・`glossary_lint_decide`・`adapters.git`・`core.branch_strategy` | — | `lint` |
 | `plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py` | 新設 | 廃止した語・識別子・未登録の語の当て方と、代わりに書く語を持つ（I/O を持たない） | なし | `Matcher` | `matcher`・`pattern`・`exempt_from`・`replacements`・`choices`・`code_forms`・`doc_hits`・`code_hits`・`body_hits` |
 | `plugins/ndf/agents/supervisor.md`・`plugins/ndf/agents/worker.md`・`plugins/ndf/skills/design/SKILL.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/plan-to-spec/SKILL.md`・`plugins/ndf/skills/requirements-design/references/glossary-format.md` | 変更 | 書く前に用語集を読み、書いた後に `lint` を打つ手順を 1 か所に書き、ほかはそこを指す | — | — | — |
-| `.github/workflows/glossary.yml` | 変更 | すべての PR とマージキューで `lint` を打ち、PR の本文を直したときも打ち直す | — | — | — |
+| `.github/workflows/glossary.yml`・`.github/workflows/glossary-pr-body.yml` | 変更・新設 | `glossary.yml` はすべての PR とマージキューで足した行に `lint` を打つ。`glossary-pr-body.yml` は PR を開いたときと題・本文を直したときに本文だけに `lint` を打つ | — | — | — |
+| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の起動指示（`_fix_prompt`）に、書く前に読む手順を指す 1 行を足す | — | — | `_fix_prompt`（変更） |
 | `plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/contracts/schemas/ndf-settings/glossary.schema.json`・`plugins/ndf/docs/contracts/ndf-settings.md`・`plugins/ndf/skills/requirements-design/references/glossary-format.md` | 変更 | 設定の項目を新しい形にそろえる（`format` は `json-files` だけ・`document`、`document_dir` を外す） | — | — | — |
 | `plugins/ndf/contracts/schemas/io/records.args.schema.json`・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/docs/contracts/commands.md` | 変更 | `glossary init`・`glossary split` の引数、`spec finalize` の `--include`、止まったときの `items` の項目（`terms`・`file`・`detail`）を入出力の契約に足す。`commands.md` は `ndf check --write-spec` で作り直す | — | — | — |
 | `plugins/ndf/skills/plan-to-spec/SKILL.md`・`plugins/ndf/skills/plan-to-spec/references/excerpt.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/development-workflow/SKILL.md`・`plugins/ndf/skills/development-workflow/references/glossary.md`・`plugins/ndf/src/ndf/checks/README.md` | 変更 | 手順書の本体のパス・用語集を指す先・`init` を打つ手順を直す。`plan-to-spec` は廃止する `document` の代わりに本体の `README.md` を指し、`development-workflow/SKILL.md` の文書のファイルの判定は `source`・`document` でなく `source` の配下（`<source>/**`）を数える | — | — | — |
@@ -302,7 +305,7 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
   - `split.log` の最後の行が途中で切れていれば（追記の途中で止まった）、その行は読まない。行を書き終える前にファイルは変えていないので、読まなくても戻し漏れは無い
   - 打ち直した実行は、`split.log` を消さずに続けて追記する。前の実行が移したファイルや片付けた文書も、戻す対象に残すためである。追記を始める前に、ファイルの末尾が改行で終わっているかを確かめ、終わっていなければ、最後の改行の直後の位置まで `os.truncate` で切り詰め、`os.fsync` してから追記する。切れた行を残したまま追記すると、次の正しい行が切れた行の後ろにつながって 1 行になり、その行を JSON として読めないので、打ち直した後に移したファイルや片付けた文書を戻せなくなるためである。マーカーの 1 行目が切れていれば（改行が 1 つも無い）、まだファイルを 1 つも変えていないので、長さ 0 まで切り詰めてマーカーの行を書き直す
   - `kept_modified` は手順 5 を終えたときに `split.json` へ書く（残すファイルは何も変えないので、途中で止まっても手順 5 をやり直せば同じ値になる）。旧い本体を消した後は旧い本文と比べ直せないので、手順 7 だけを行う再開はこの値を返す
-- 記録を使って戻す処理（`_rollback`）: `split.log` の `tidied` の各文書を、記録した変える前の本文に書き戻す（今の中身が無いか、`split` が置いた案内文書と同じときだけ）。`written` の各ファイルを、今の中身の SHA-256 が記録と同じとき（`split` が作り、その後に変わっていないと確かめられるとき）だけ消す。戻せなかったパスを返す。最後に `split.json` と `split.log` を消す。`source_changed` で止まるときと、下の「記録を使う前の確かめ」で旧い本体が変わっていたときに使う
+- 記録を使って戻す処理（`_rollback`）: 戻す前に、`split.log` の各行のパスが、その操作が触るはずのパスかを照らす。`written` のパスは、記録の `to` の下で、記録の旧い `source` から `build_tree` が作るファイル（`README.md`・`contexts/<id>.json`・`terms/<id>/<語>.json`）のどれかでなければならない。旧い本体が読めないとき（手順 6 の後など）は、形だけを照らす（`to` の下の `README.md`・`contexts/*.json`・`terms/<id>/*.json` で、`check_context_id` と `term_filename` の規則に合う名前）。`tidied` のパスは、記録の旧い `source` の設定から `legacy_layout` で求める旧い索引（`document`）か、旧い表の置き場（`document_dir`）の直下の `<id>.md` でなければならない。どちらも `safe_path` を通す。照らしに通らない行は、消しも書き戻しもせず、`items` に `{path, reason: "source_changed", detail: "not_in_operation"}` で並べる。ルートの中にあることとハッシュが合うことだけでは、壊れた記録が移行の対象の外のファイルを指していても見分けられないためである。照らしを通った行について、`split.log` の `tidied` の各文書を、記録した変える前の本文に書き戻す（今の中身が無いか、`split` が置いた案内文書と同じときだけ）。`written` の各ファイルを、今の中身の SHA-256 が記録と同じとき（`split` が作り、その後に変わっていないと確かめられるとき）だけ消す。戻せなかったパスを返す。最後に `split.json` と `split.log` を消す。`source_changed` で止まるときと、下の「記録を使う前の確かめ」で旧い本体が変わっていたときに使う
 - `split` の結果の `kept_modified`: その実行で手順 5 を行ったときはその結果を、手順 7 だけを行う再開のときは記録の `kept_modified` を返す。どちらの経路でも、移行が完了した実行は、手で直したため残した旧い文書のパスを `items` で返す
 
 ### 処理の手順
@@ -393,7 +396,7 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `init` | 設定も本体も無い所へ、`README.md` と設定が書かれ、設定が `glossary.schema.json` の検査を通り（`check.term_sections` が文字列の配列）、`render --check` と `ndf check` が通る。2 回目は何も書かない | `--source` で別の場所・設定だけがあり `README.md` が無い状態（`README.md` だけ書く） | マーカーの無い `README.md`・旧い形の設定・食い違う `--source`・外を指す `source`。無視の対象の `--source` で、設定も `README.md` も書かずに `ignored`。設定だけがあり、その `source` が無視の対象のときも `ignored` |
-| `split` | 小さな旧い本体（`document` と表を持つ）が新しい形へ移り、設定が `json-files`。旧い本文と一致する旧い表が消え、索引が案内文書になる。`format` が無い設定も移る。もう一度打つと `already` | 手順 4 の途中・手順 5 の途中・手順 6 の後・手順 7 の後に止めた状態から打ち直して完了。旧い本体と移行先が同じディレクトリ（`docs/glossary/glossary.json` を `docs/glossary` へ移し、旧い表もそこにある）で、手順 6 で旧い本体を消した直後に止めた状態から打ち直すと、`missing_source` にならずに手順 7 で完了する。手で直した旧い表がある状態で手順 6 の後に止めて打ち直すと、完了した結果の `items` にその表が `kept_modified` で出る。旧い文書が `.ndf/glossary-doc/` の中にあり、生成したままの設定（`not_generated` で止まらずに移り、旧い文書が消える）。旧い文書が上限ちょうどの行数の設定で、移行の直後の `render --check` が通る | 重複・重なり・規則違反で何も書かない。手で直した旧い表が `kept_modified`。移行先の中身の違うファイルで `exists`。無視の対象の移行先で `ignored`。手順 2 の後に旧い本体を書き換えて `source_changed`（新しい本体のファイルが消え、手順 5 で消した旧い表と案内文書に置き換えた旧い索引が旧い本文に戻る）。手順 5 で表を 1 つ消した直後に止め、打ち直した実行の手順 6 の直前に旧い本体を書き換えると、`source_changed` で最初の実行が消した表も戻り、旧い索引から開ける。手順 4 の後に止め（移すファイルが無い打ち直しになる）、打ち直した実行の手順 6 の直前に旧い本体を書き換えると、`source_changed` で前の実行が移したファイルも消え、もう一度打ち直すと `exists` で止まらずに完了する。`split` が移した後に利用者が直した移行先のファイルは、`source_changed` で消えずに `items` に出る。手順 4 の後に止め、旧い本体の語を 1 つ直してから打ち直すと、前の実行が移したファイルが消えてから新しい旧い本体で移り、`exists` で止まらずに完了する。`split.log` の最後の行を途中で切った状態から打ち直しても、切れた行を読まずに続く。切った状態から打ち直して手順 4 で 1 つ移した後、手順 6 の直前に旧い本体を書き換えると、`source_changed` で、打ち直した後に移したファイルも消える（切れた行が切り詰められ、後の行が 1 行として読める）。移す 1,330 ファイルに対して `split.json` の書き直しが手順の区切りの回数（10 回未満）で済み、`split.log` は 1 ファイルにつき 1 行の追記である（書き込みの回数を数える差し替えで確かめる）。記録の無い手順 6 の後で `missing_source`。マーカーの無い `split.json`・1 行目にマーカーの無い `split.log`・利用者のファイルで `not_generated`。旧い文書が `.ndf/glossary-doc/` の中にあり、そのうち 1 つを手で直した設定で、何も書かずに `not_generated` |
+| `split` | 小さな旧い本体（`document` と表を持つ）が新しい形へ移り、設定が `json-files`。旧い本文と一致する旧い表が消え、索引が案内文書になる。`format` が無い設定も移る。もう一度打つと `already` | 手順 4 の途中・手順 5 の途中・手順 6 の後・手順 7 の後に止めた状態から打ち直して完了。旧い本体と移行先が同じディレクトリ（`docs/glossary/glossary.json` を `docs/glossary` へ移し、旧い表もそこにある）で、手順 6 で旧い本体を消した直後に止めた状態から打ち直すと、`missing_source` にならずに手順 7 で完了する。手で直した旧い表がある状態で手順 6 の後に止めて打ち直すと、完了した結果の `items` にその表が `kept_modified` で出る。旧い文書が `.ndf/glossary-doc/` の中にあり、生成したままの設定（`not_generated` で止まらずに移り、旧い文書が消える）。旧い文書が上限ちょうどの行数の設定で、移行の直後の `render --check` が通る | 重複・重なり・規則違反で何も書かない。手で直した旧い表が `kept_modified`。移行先の中身の違うファイルで `exists`。無視の対象の移行先で `ignored`。手順 2 の後に旧い本体を書き換えて `source_changed`（新しい本体のファイルが消え、手順 5 で消した旧い表と案内文書に置き換えた旧い索引が旧い本文に戻る）。手順 5 で表を 1 つ消した直後に止め、打ち直した実行の手順 6 の直前に旧い本体を書き換えると、`source_changed` で最初の実行が消した表も戻り、旧い索引から開ける。手順 4 の後に止め（移すファイルが無い打ち直しになる）、打ち直した実行の手順 6 の直前に旧い本体を書き換えると、`source_changed` で前の実行が移したファイルも消え、もう一度打ち直すと `exists` で止まらずに完了する。`split` が移した後に利用者が直した移行先のファイルは、`source_changed` で消えずに `items` に出る。`split.log` に、移行先の外のファイル（`docs/other.md` など）を指す `written` の行と、旧い索引でも旧い表でもないファイルを指す `tidied` の行を書き足してから `source_changed` を起こすと、どちらのファイルも消えず書き換わらず、`items` に `not_in_operation` で出る。手順 4 の後に止め、旧い本体の語を 1 つ直してから打ち直すと、前の実行が移したファイルが消えてから新しい旧い本体で移り、`exists` で止まらずに完了する。`split.log` の最後の行を途中で切った状態から打ち直しても、切れた行を読まずに続く。切った状態から打ち直して手順 4 で 1 つ移した後、手順 6 の直前に旧い本体を書き換えると、`source_changed` で、打ち直した後に移したファイルも消える（切れた行が切り詰められ、後の行が 1 行として読める）。移す 1,330 ファイルに対して `split.json` の書き直しが手順の区切りの回数（10 回未満）で済み、`split.log` は 1 ファイルにつき 1 行の追記である（書き込みの回数を数える差し替えで確かめる）。記録の無い手順 6 の後で `missing_source`。マーカーの無い `split.json`・1 行目にマーカーの無い `split.log`・利用者のファイルで `not_generated`。旧い文書が `.ndf/glossary-doc/` の中にあり、そのうち 1 つを手で直した設定で、何も書かずに `not_generated` |
 | `_missing_files` | 既に一致するファイルがあるとき、無いものだけを返す | すべてあるとき空 | 違う中身・作らないファイル |
 | `guide_text` | `guide_text("docs/glossary.md", "docs/glossary")` のリンク先が `glossary/README.md`。語の数を含まない | 索引が根にある（`glossary.md` と `docs/glossary` で `docs/glossary/README.md`）・索引と本体が別の枝にある（`a/glossary.md` と `b/glossary` で `../b/glossary/README.md`）・空白と `#` を含む移行先（`docs/glossary.md` と `docs/Team Glossary` で `Team%20Glossary/README.md`、`docs/C#` で `C%23/README.md`）。どれも、案内文書を CommonMark で解釈したリンク先を、索引の親ディレクトリから解いて URL デコードすると `<source>/README.md` の実パスになる | — |
 
@@ -471,13 +474,13 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 | 1 | 引数のパス（`--spec`・`--remove`・`--source-of` のファイル・`--include`）を `_check_paths` で確かめ、確定仕様を読む | `finalize`・`_check_paths` | `outside_repo`・`SpecError` |
 | 2 | 本体を読む（`glossary.layout`・`glossary.load`）。続けて記録を読み、確かめる | `finalize`・`_read_record` | 本体の誤りは `StoreError`。記録の誤りは `invalid_file` |
 | 3 | 記録があれば、`_settle` で状態を確かめる | `_settle` | — |
-| 4 | `done` のとき、記録の鍵が今回と同じで、今回の `--include` のパスがすべて記録の `paths` にあれば、前の実行のコミットと記録の `paths` を成功として返し、記録を消す。それ以外の `done` は記録を消し、記録が無いものとして手順 6 へ進む。`void` のとき、鍵が今回と同じなら、記録を残して `open` と同じく続ける（記録の `include` を引き継ぐ）。鍵が違えば、利用者が前の操作を取り消したものとして記録を消し、手順 6 へ進む | `finalize`・`drop_record` | — |
+| 4 | `done` のとき、記録の鍵が今回と同じで、今回の `--include` のパスがすべて前回の実効的な `--include`（記録の `include`。コミットのトレーラーの `NDF-Spec-Include` のパスと同じ集まり）にあれば、前の実行のコミットと記録の `paths` を成功として返し、記録を消す。それ以外の `done` は記録を消し、記録が無いものとして手順 6 へ進む。`void` のとき、鍵が今回と同じなら、記録を残して `open` と同じく続ける（記録の `include` を引き継ぐ）。鍵が違えば、利用者が前の操作を取り消したものとして記録を消し、手順 6 へ進む | `finalize`・`drop_record` | — |
 | 5 | `open` のとき、鍵を今回と比べる。違えば止まる | `finalize` | `spec_pending` |
 | 6 | 消す設計を確かめる。作業場所に無い設計は、`HEAD` で追跡されているときだけ、前の実行が消したものとして許す。`HEAD` でも追跡されていなければ、記録が無く `message` が `None` でない（`-m` を渡した）呼び出しに限り、`_find_done(root, spec_key(...), None, specs, removed, include, terms_dir, None)` を呼び、前の確定仕様化が済んでいれば、それを成功として返す | `finalize`・`_find_done` | `SpecError`（`消す設計が無い`） |
 | 7 | 記録の語を振り分け、書き戻しの計画を立てる（下の「書き戻し」の 1〜4） | `_glossary` | `spec_edited`・`SourceError`・`RenderError`。`--accept-edited` が記録の語ファイルでなければ `invalid` |
 | 8 | 記録を書いてから、語ファイルを書き戻す（下の「書き戻し」の 5〜6） | `_glossary` | `not_generated`・`spec_edited`（書き換えの直前に本文が変わっていた）・`OSError` |
 | 9 | 残っている設計を消す | `finalize` | `OSError` |
-| 10 | コミットに入れるパスを返す。確定仕様、手順 8 の語ファイル、記録の `dropped` のうち `HEAD` で追跡されているもの、消す設計のすべて（前の実行が消したものも含む）、今回と記録の `--include` のパス | `finalize` | — |
+| 10 | コミットに入れるパスを返す。確定仕様、手順 8 の語ファイル、記録の `dropped` のうち `HEAD` で追跡されていて作業場所に無いもの（手順 7 の `restored` の確かめを通ったもの）、消す設計のすべて（前の実行が消したものも含む）、今回と記録の `--include` のパス | `finalize` | — |
 | 11 | `contents` で返したパスの本文の SHA-256 を求め、`mark_committing` で記録に `committing_at`・`paths`・`contents` を書いてから、`commit` で返したパスをコミットする。成功したら `drop_record(root, op)` で記録を消し、成功を返す。ロックを外す。コミットが失敗したら（`-m` を渡した呼び出しだけがここへ来る）、`_find_done(root, spec_key(...), None, specs, removed, include, terms_dir, None)` を呼び、前の確定仕様化が済んでいれば（確定仕様が前のコミットから変わっておらず、コミットする変更が無かったなど）、記録を消して成功として返す | `_spec`・`_find_done` | `GitError` は `precondition`（記録は残る） |
 
 手順 5 の鍵の照合と手順 6 の設計の確かめを、どちらも手順 8 の書き込みより前に置く。手順 5 を手順 6 より前に置くのは、前の実行が消した設計を `--remove` に残したまま `--source-of` だけを直して打ち直したときに、`消す設計が無い` でなく `spec_pending` を返し、前の操作を終えるための引数を示すためである。手順 6 を書き込みより前に置くのは、`--remove` のパスを書き誤ったときに、語ファイルも記録も書かずに止まるためである。
@@ -503,7 +506,7 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 | `NDF-Spec-Include: <JSON>` | コミットに入れた `--include` のパス（記録から引き継いだものを含む）→ その本文の SHA-256 の対応。1 行の JSON のオブジェクトで書く | 記録から引き継いだ `--include` を、記録が無くても戻す。前の操作が索引に足した行が今も残っているかを確かめる |
 | `NDF-Spec-Content: <64 文字の 16 進>` | コミットに入れたパスのうち `--include` を除くすべてについて、`<パス>\0<作業場所の本文の SHA-256。無ければ ->\n` をパスの昇順に連ねたバイト列の SHA-256 | 確定仕様・語ファイル・消す設計が、コミットする予定だった中身のまま今の `HEAD` にあるかを、記録が無くても確かめる |
 
-本文の SHA-256 は、`known` と同じく作業場所のファイルのバイト列から求める。比べる側も作業場所のバイト列を読み、その前に `git status` で作業場所と `HEAD` に差分が無いことを確かめるので、Git の改行の変換があっても読み違えない。
+トレーラーと記録の `contents` に書く本文の SHA-256 は、どれも、本文の改行を LF にそろえた（CRLF を LF に置き換えた）バイト列から求める。書く側は作業場所のファイルを読んでそろえる。比べる側は、作業場所のファイルを読むとき（`NDF-Spec-Content` と記録の `contents`）も、前のコミットの本文を読むとき（`NDF-Spec-Include`）も同じくそろえる。前のコミットの本文は `git cat-file blob <コミット>:<パス>` で Git に保存された形のまま読み、`--filters` を付けない。`--filters` は利用者の今の設定（`core.autocrlf=true` など）で作業場所の形へ変換するので、作業場所が LF のままの索引でも CRLF を返し、書いたときの値と合わなくなるためである。改行の変換のほかの変換（`filter` や `ident` の属性）を使うファイルは、値が合わずに成功を返さない側に倒れる
 
 記録があるときは、`mark_committing` が記録に `paths` と一緒に `contents`（パス → 本文の SHA-256。無いファイルは `null`）を書く。トレーラーの `NDF-Spec-Content` はパス全体で 1 つの値なので、パスごとに外せない。記録の `contents` はパスごとの値なので、手順 3 で作業場所に無い語ファイルだけを外せる（下の「確かめる対象」）。
 
@@ -512,14 +515,14 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 `_find_done` は、次の 1〜4 をすべて満たすときだけ、前の確定仕様化が済んでいると判定する。
 
 1. **前の操作のコミットを見つける**: `git log -1 -F --grep=<探す行> --no-renames --name-status -z --format=%H%x00%B%x00 HEAD` を 1 回打つ。探す行は、手順 3 では `NDF-Spec-Op: <記録の op>`、手順 6・11 では `NDF-Spec-Key: <今回の鍵>` である。パスで範囲を限らずメッセージで探すので、後のコミットが共通の索引（`docs/specifications/README.md` など）を変えていても、前の操作のコミットが見つかる。見つけたコミットのメッセージを `parse_trailers` で読み、4 つの行がちょうど 1 回ずつあり、`NDF-Spec-Key` が今回の鍵（手順 3 では記録の鍵）と一致することを確かめる
-2. **同じ操作である**: 次をすべて満たす
+2. **同じ操作である**: 次をすべて満たす。その前に、トレーラーの `NDF-Spec-Include` のパスと、手順 3 では記録の `paths` と `contents` のキーを、`_check_paths(kind="file")` で確かめる（作業場所に無いパスは途中のディレクトリだけを確かめる）。1 つでも通らなければ、ハッシュを求めず、ファイルを読まず、結果にも採らずに、当たらなかったものとして元の誤りで止まる。履歴のコミットの本文や壊れた記録が、確定仕様化と関係の無いファイルを指していても、読んだり返したりしないためである
    - 今回の `--include` のパスが、すべてトレーラーの `NDF-Spec-Include` にある。今回 `--include` を省いた打ち直しも、前の操作と同じ操作として扱う
    - 消す設計がすべて、削除（`D`）として名前の一覧に載っている
-   - 名前の一覧のファイルが、すべて下の「確かめる対象」の中にある
-3. **今の作業場所が `HEAD` と同じである**: `git --literal-pathspecs status --porcelain -z --untracked-files=all -- <確かめる対象>` の出力が空である
+   - 名前の一覧のファイルが、すべて下の「確かめる対象」の名前を照らす集まりの中にある
+3. **今の作業場所が `HEAD` と同じである**: `git --literal-pathspecs status --porcelain -z --untracked-files=all -- <本文を確かめる集まり>` の出力が空である
 4. **コミットする予定だった中身が今の `HEAD` に残っている**: 次をすべて満たす
-   - `--include` を除く確かめる対象の本文が、コミットを始める直前の本文と同じである。手順 3 では記録の `contents` とパスごとに比べ、手順 6・11 では今の本文から `NDF-Spec-Content` と同じ形の値を求めて比べる。仕様書への追記だけを外して `--amend` したコミットや、語の出所の変更だけを後のコミットで取り消した状態は、ここで外れる
-   - `--include` の各パスについて、見つけたコミットのその本文（`git cat-file --filters <コミット>:<パス>` で作業場所の形にしたもの）の SHA-256 が `NDF-Spec-Include` の値と同じで、その本文の行が、今の本文の行に同じ順序ですべて含まれる。後のコミットが索引に行を足しただけなら満たし、前の操作が足した行を消すか書き換えたら満たさない。索引の変更だけを外して `--amend` したコミットも、SHA-256 が違うので外れる
+   - `--include` を除く本文を確かめる集まりの本文が、コミットを始める直前の本文と同じである。手順 3 では記録の `contents` とパスごとに比べ、手順 6・11 では今の本文から `NDF-Spec-Content` と同じ形の値を求めて比べる。仕様書への追記だけを外して `--amend` したコミットや、語の出所の変更だけを後のコミットで取り消した状態は、ここで外れる
+   - `--include` の各パスについて、見つけたコミットのその本文（`git cat-file blob <コミット>:<パス>` で読み、改行を LF にそろえたもの）の SHA-256 が `NDF-Spec-Include` の値と同じで、その本文の行が、今の本文（改行を LF にそろえたもの）の行に同じ順序ですべて含まれる。後のコミットが索引に行を足しただけなら満たし、前の操作が足した行を消すか書き換えたら満たさない。索引の変更だけを外して `--amend` したコミットも、SHA-256 が違うので外れる
 
 1〜4 を満たせば、そのコミットを結果の `commit` にして成功を返す。満たさなければ、元の誤り（`消す設計が無い` かコミットの失敗）で止まる。どちらの場合も、`_find_done` は何も書かず、何も消さない。
 
@@ -527,11 +530,13 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 
 手順 3・6・11 のそれぞれで、3 の `git status` と 4 の中身の比べに渡すパス（確かめる対象）と、返すパスを次のとおりにする。
 
-| 呼び元 | 確かめる対象 | 語ファイルの扱い | 返すパス |
+確かめる対象は 2 つの集まりに分ける。**名前を照らす集まり**は、2 で、コミットの名前の一覧がその中に収まるかを見る集まりである。**本文を確かめる集まり**は、3 の `git status` と 4 の中身の比べに渡す集まりである。
+
+| 呼び元 | 名前を照らす集まり（2） | 本文を確かめる集まり（3・4） | 返すパス |
 | --- | --- | --- | --- |
-| 手順 3（記録があり、`committing_at` がある） | 記録の `paths` | 記録の語ファイルのうち、作業場所にあるものを含める。作業場所に無いもの（コミットの後に利用者が消した・改名した）は、3 と 4 の対象から外す。完了の後に利用者が最後の語とコンテキストを消しても、済んだ記録として片付けるためである | 記録の `paths` |
-| 手順 6（記録が無く、`-m` を渡した） | 今回の `--spec`・`--remove`、トレーラーの `NDF-Spec-Include` のパス、見つけたコミットの名前の一覧のうち `<lay.source>/terms/` の下のファイル（用語集の設定が無ければ語ファイルは無い） | 前の操作のコミットが変えた語ファイルを含める。ほかの語ファイルは含めない。含めた語ファイルに未コミットの差分があれば、作業場所の中身が前の操作の結果と同じとは言えないので成功を返さず、元の誤りで止まる。利用者は、その編集をコミットするか退避してから打ち直す | 確かめる対象と同じ |
-| 手順 11（コミットが失敗した） | 手順 6 と同じ | 手順 6 と同じ | 確かめる対象と同じ |
+| 手順 3（記録があり、`committing_at` がある） | 記録の `paths` のすべて（作業場所に無い語ファイルも含む） | 記録の `paths` から、作業場所に無い語ファイル（コミットの後に利用者が消した・改名した）を除いたもの。完了の後に利用者が最後の語とコンテキストを消しても、済んだ記録として片付けるためである | 記録の `paths` |
+| 手順 6（記録が無く、`-m` を渡した） | 今回の `--spec`・`--remove`、トレーラーの `NDF-Spec-Include` のパス、見つけたコミットの名前の一覧のうち `<lay.source>/terms/` の下のファイル（用語集の設定が無ければ語ファイルは無い） | 名前を照らす集まりと同じ。前の操作のコミットが変えた語ファイルを含め、ほかの語ファイルは含めない。含めた語ファイルに未コミットの差分があれば、作業場所の中身が前の操作の結果と同じとは言えないので成功を返さず、元の誤りで止まる。利用者は、その編集をコミットするか退避してから打ち直す | 名前を照らす集まりと同じ |
+| 手順 11（コミットが失敗した） | 手順 6 と同じ | 手順 6 と同じ | 手順 6 と同じ |
 
 手順 6・11 で返すパスは、1 回目の手順 10 が返したパスと同じになる。変更の無かった確定仕様は鍵が一致するので今回の `--spec` にあり、記録から引き継いだ `--include` はトレーラーにあり、書き戻した語ファイルと削除した語ファイルはコミットで変わるので名前の一覧にあるためである。
 
@@ -549,7 +554,7 @@ plugins/ndf/agents/{supervisor,worker}.md … 書く前に用語集を読む手�
 
 `_find_done` を呼ぶかどうかは、`-m` の有無と記録の有無で決める。`-m` の有無は、`_spec` が `finalize` の引数 `message` で明示的に渡す（`-m` が無ければ `None`）。`finalize` は、`message` が `None` でなく、記録が無いときに限り、手順 6 で `_find_done` を呼ぶ。`_spec` は、手順 11 のコミットが失敗したときに `_find_done` を呼ぶ（コミットは `-m` があるときだけ打つので、ここへ来るのは `-m` を渡した呼び出しだけである）。どちらも、ロックや操作の id の有無では判別しない。用語集の設定が無いプロジェクトはロックを使わないが、`-m` を渡せば同じく確かめる。`-m` を省いた呼び出しは、これまでどおりパスを返すだけの操作なので、`_find_done` を呼ばず、手順 6 の誤りで止まる。
 
-Git の起動は、`git log -1` と `git status` の 2 回に、`--include` のパス 1 つにつき `git cat-file` が 1 回加わる。記録が無い呼び出しでは、誤りで止まる直前にだけ起動する。`git log -1 --grep` は一致したコミットに着いた所で止まるが、一致するコミットが無いときは履歴の全体を読む。この場合も、起動は誤りで止まる直前の 1 回だけである。本文で同じ行を引用しただけのコミットが前の操作のコミットより新しいと、そちらが先に見つかり、2〜4 を満たさないので元の誤りで止まる。
+Git の起動は、`git log -1` と `git status` の 2 回に、`--include` のパス 1 つにつき `git cat-file blob` が 1 回加わる。記録が無い呼び出しでは、誤りで止まる直前にだけ起動する。`git log -1 --grep` は一致したコミットに着いた所で止まるが、一致するコミットが無いときは履歴の全体を読む。この場合も、起動は誤りで止まる直前の 1 回だけである。本文で同じ行を引用しただけのコミットが前の操作のコミットより新しいと、そちらが先に見つかり、2〜4 を満たさないので元の誤りで止まる。
 
 ### トレーラーの書き方と読み方
 
@@ -586,7 +591,8 @@ Git の起動は、`git log -1` と `git status` の 2 回に、`--include` の�
 1. 記録のパスを `safe_path` で確かめ、通常のファイルで、JSON のオブジェクトで、`written_by` がマーカーと一致することを確かめる。各項目が上の表の型を持つことを確かめる
 2. `specs`・`include`・`source_of` のファイルを `_check_paths(kind="file")` で確かめる
 3. `removed` を `_check_paths(kind="file")` で確かめる。作業場所に無いパスは、`safe_path` で途中のディレクトリだけを確かめる
-4. `terms` と `dropped` の各要素を確かめる。`context` がコンテキストの id の規則（`check_context_id`）に合い、`path` が `<lay.source>/terms/<context>/` の下で、名前を NFC にした値が `term_filename(term)` と完全に一致すること。`from` が記録の `removed` のどれかであること。`is_temp` に当たる名前でないこと。最後に `safe_path` で途中のディレクトリを確かめ、ファイルがあれば通常のファイルであることを確かめる。ここで確かめるのは記録自身のパスと構造だけで、そのコンテキストや語ファイルが今の本体にあることは求めない。完了の後に利用者が最後の語とコンテキストを消していても、手順 3 で済んだ記録として片付けるためである。今の本体にあるかは、記録を使って作業を続けるとき（手順 7）に確かめる
+4. `paths` と `contents` のキーを確かめる。どちらも、`specs`・`removed`・`include`・`terms` のパス・`dropped` のパスのどれかに一致するパスだけを持つ（`contents` のキーは `paths` と同じ集まり）。ほかのパスがあれば、記録を作った操作が使ったパスではないので止まる
+5. `terms` と `dropped` の各要素を確かめる。`context` がコンテキストの id の規則（`check_context_id`）に合い、`path` が `<lay.source>/terms/<context>/` の下で、名前を NFC にした値が `term_filename(term)` と完全に一致すること。`from` が記録の `removed` のどれかであること。`is_temp` に当たる名前でないこと。最後に `safe_path` で途中のディレクトリを確かめ、ファイルがあれば通常のファイルであることを確かめる。ここで確かめるのは記録自身のパスと構造だけで、そのコンテキストや語ファイルが今の本体にあることは求めない。完了の後に利用者が最後の語とコンテキストを消していても、手順 3 で済んだ記録として片付けるためである。今の本体にあるかは、記録を使って作業を続けるとき（手順 7）に確かめる
 
 ### 済んだ記録の片付け（手順 3・4）
 
@@ -600,7 +606,7 @@ Git の起動は、`git log -1` と `git status` の 2 回に、`--include` の�
 
 この設計 Pull Request のレビューの途中の版（以前の案）では、記録を最初に書いたときの `HEAD`（起点）を持ち、起点からの差分で済んだかを判定していた。今の製品にこの判定は無く、記録そのものがこの設計で新しく足すものである。この版ではトレーラーとコミットの中身で判定するので、起点を持たない。起点を取るための `git rev-parse` の起動が要らず、リベースで起点が祖先でなくなって記録が片付かなくなることも無い。別のブランチで作った記録は、鍵が違えば手順 5 の `spec_pending` で止まり、鍵が同じなら同じ操作として続ける。
 
-手順 4 で、`done` の記録の鍵が今回と同じで、今回の `--include` がすべて記録の `paths` にあるときは、同じ操作を打ち直したものとして扱う。この場合は、前回のコミットと、記録の `paths`（コミットの前に書いた、1 回目の手順 10 が返したパスそのもの）を成功の結果として返す。完了した操作の記録は削除する。確定仕様・語ファイル・設計には触れない。同じ操作を打ち直しても、1 回打ったときと同じ成功が返るようにするためである。今回の `--include` に記録の `paths` に無いパスがあれば、前回とは違う操作なので、記録を消して新しい操作として進む。
+手順 4 で、`done` の記録の鍵が今回と同じで、今回の `--include` がすべて記録の `include` にあるときは、同じ操作を打ち直したものとして扱う。この場合は、前回のコミットと、記録の `paths`（コミットの前に書いた、1 回目の手順 10 が返したパスそのもの）を成功の結果として返す。完了した操作の記録は削除する。確定仕様・語ファイル・設計には触れない。同じ操作を打ち直しても、1 回打ったときと同じ成功が返るようにするためである。今回の `--include` に記録の `include` に無いパスがあれば、前回とは違う操作なので、記録を消して新しい操作として進む。記録の `paths` ではなく `include` と比べるのは、記録を消した後に打ち直したときの `_find_done`（トレーラーの `NDF-Spec-Include` と比べる）と同じ判定にするためである。`paths` と比べると、確定仕様のパスを新しく `--include` に足した打ち直しが、記録の有無によって成功になったり新しい操作になったりする。
 
 ### 書き戻し（手順 5・7・8）
 
@@ -613,13 +619,13 @@ Git の起動は、`git log -1` と `git status` の 2 回に、`--include` の�
    - 前の操作を終える: `next.argv` をそのまま打つ
    - 前の操作を取り消して、引数を変えてやり直す: `state` が `ours` のパスだけを `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>` で戻す。`edited` のパスは、戻すと確定仕様化の前からあった編集や後からの編集がインデックスと作業場所の両方から消えて戻せないので、利用者が内容を見て、退避するか戻すかを決める。AI は `edited` のパスを、利用者の確認なしに戻さない。すべてのパスに `HEAD` との差分が無くなれば、記録は手順 3 の `void` に当たり、鍵の違う打ち直しで自動で消える。`--literal-pathspecs` を付けるのは、角括弧を含む語ファイルのパスが、同じパターンに一致する別の語の作業中の編集まで戻さないためである
    - ファイルを戻さずに前の操作をやめる: `--abandon` を付けて打つ。記録だけを消し、語ファイルと設計の変更は作業場所に残す。`items` の `edited` を退避できない場合や、前の操作の変更を残したまま別の確定仕様化へ進む場合に使う
-2. **記録の語の振り分け（手順 7）**: 計画を立てる前に、記録の `terms` の各要素を、今の本文で次のとおりに分ける。`--accept-edited` のパスが記録の `terms` にも `dropped` にも無ければ、何も書かずに `invalid` で止まる。`dropped` にあるパスは、前の実行で既に受け入れて記録したものなので、同じ指定で打ち直しても止めずに読み飛ばす
+2. **記録の語の振り分け（手順 7）**: 計画を立てる前に、記録の `terms` の各要素を、今の本文で次のとおりに分ける。`--accept-edited` のパスが記録の `terms` にも `dropped` にも無ければ、何も書かずに `invalid` で止まる。`dropped` にあるパスは、前の実行で既に受け入れて記録したものなので、同じ指定で打ち直しても止めずに読み飛ばす。ただし、`dropped` のパスに語ファイルが今あるとき（受け入れた後に利用者が元のパスへ戻した）は読み飛ばさない。今ある本文は利用者が確かめていないので、`spec_edited`（`detail` は `restored`）の対象に集める。利用者がその本文を確かめて `--accept-edited <パス>` を付けて打ち直したときだけ、要素を `dropped` から `terms` へ戻し（`known` に今の本文の値を入れる）、3 で計画に加える。もう一度消して打ち直せば、`dropped` のまま削除がコミットに入る
    - 語ファイルが無いか、そのコンテキストが今の本体に無い（中断中に利用者が語を消した・改名した）: `--accept-edited` に含まれていれば、記録の `dropped` へ移し、計画に入れない。含まれていなければ、`spec_edited`（`detail` は `missing`）の対象に集める
    - 今の本文が `known` のどれかと一致する: この操作と、利用者が受け入れた編集のほかでは変わっていない。3 で計画に加える
    - `known` のどれとも一致せず、`--accept-edited` に含まれる: 利用者が編集を確かめて、コミットに含めると伝えた語である。今の本文の値を 5 で `known` に足し、3 で計画に加える。編集を引き継いでも、出所は計画で決め直す
    - それ以外: `spec_edited`（`detail` は `edited`）の対象に集める
 3. **計画（手順 7）**: `spec_edited` の対象があれば、計画を立てずに 4 へ進む。利用者が `pending_source` を戻した語が、どの確定仕様にも無いと、計画（`plan_glossary`）が `SourceError` で止まり、`spec_edited` の案内に届かないためである。対象が無ければ、2 で計画に加える語の `pending_source` を記録の `from` に戻したものとみなして、`plan_glossary(g, removed, texts, overrides)` で計画を立てる。`plan.sources` の語を `prepare_terms` に渡して、書く先と本文の並びを得る。続けて、書く先が既にある語ファイルを 1 回ずつ読み、そのバイト列を解釈した語が、計画に使った語（2 で読んだ記録の語は 2 の本文、新しく計画に入った語は手順 2 の `load` の値）と同じかを確かめる。同じなら、そのバイト列の SHA-256 を、その語ファイルの「計画が前提にした本文」とする。違えば、計画を立てる間に保存されたので、何も書かずに `spec_edited`（`detail` は `edited`）で止まる。新しく作る書く先は、前提の本文を `None` とする。書く本文は、今の語ファイルの本文の `source` を計画の出所に替え、`pending_source` を外したもので、利用者が受け入れた意味などのほかの項目はそのまま残る。前の実行が書いた語も、利用者が編集を受け入れた語も、今の確定仕様の本文と `--source-of` の指定で出所を確かめ直す。確定仕様の間で語の説明を移した後に打ち直すと、その語の出所も説明のある確定仕様へ書き直し、`--source-of` で指定した語は指定のファイルにする。どの確定仕様にも説明が無ければ `SourceError` で止まる。本文が今と同じ語は、書き直さない。上限の確かめは、`render_files(applied, lay, DOC_MARK)` で本文を作るだけで行う（文書は書かない）。`applied` は、読み込んだ用語集の辞書に今回の計画（出所の書き換え）を当てた後の辞書で、今の `spec.py` の `_glossary` が `sd.apply_plan(g, plan)` で作る同じ名前の値である
-4. **編集された語での停止（手順 7）**: 2 で `spec_edited` の対象があれば、記録も語ファイルも設計も変えずに `StoreError`（`spec_edited`）で止まる。`items` には `{path, reason: "spec_edited", detail}` を並べる。`detail` は、前の実行の後に本文が変わった（`edited`）か、語ファイルが無い（`missing`）かである。利用者の編集はそのまま残る。黙って外すと、コミットされた用語集でその語が消した設計を指したままになり、黙って含めると、利用者が見ていない編集がコミットに入るためである。利用者は次のどれかを選ぶ
+4. **編集された語での停止（手順 7）**: 2 で `spec_edited` の対象があれば、記録も語ファイルも設計も変えずに `StoreError`（`spec_edited`）で止まる。`items` には `{path, reason: "spec_edited", detail}` を並べる。`detail` は、前の実行の後に本文が変わった（`edited`）か、語ファイルが無い（`missing`）か、削除を受け入れた語ファイルが元のパスに戻っている（`restored`）かである。利用者の編集はそのまま残る。黙って外すと、コミットされた用語集でその語が消した設計を指したままになり、黙って含めると、利用者が見ていない編集がコミットに入るためである。利用者は次のどれかを選ぶ
    - 編集をコミットに含める: `git --literal-pathspecs diff HEAD -- <パス>` で、その語ファイルがコミットに入れる差分（前の操作の書き戻しと、その後の編集）を確かめてから、同じ引数に `--accept-edited <パス>` を足して打ち直す。出所は 3 で決め直すので、利用者が `source` や `pending_source` を直す必要は無い。AI は、利用者が差分を確かめる前に `--accept-edited` を付けない
    - 消した・改名した語（`missing`）: 元のパスへ戻して同じ引数で打ち直すか、変更を保ったまま `--accept-edited <元のパス>` を足して打ち直す。保つ場合、元のパスが `HEAD` にあれば、その削除がコミットに入る。改名した先のファイルは、`pending_source` が消す設計を指したままなら 3 の計画が拾う。指していなければ `--include` で渡す
    - 前の操作をやめる: `--abandon` を付けて打ち、記録だけを消す。語ファイルと設計の変更は作業場所に残る
@@ -650,7 +656,7 @@ Git の起動は、`git log -1` と `git status` の 2 回に、`--include` の�
 - `commit`: `git --literal-pathspecs add -A -- <パス>` と `git --literal-pathspecs commit -q -m <件名> -- <パス>`
 - `_settle`: `git --literal-pathspecs status --porcelain -z --untracked-files=all`
 - 手順 6: `git cat-file --batch-check` には `HEAD:<パス>` をオブジェクト名として渡すので、パターンとして展開されない
-- `_find_done`: `git --literal-pathspecs status` は `--` の後にパスを渡す。`git log -1 -F --grep=...` はパスを渡さない。`git cat-file --filters <コミット>:<パス>` はパスをオブジェクトの名前の一部として渡す
+- `_find_done`: `git --literal-pathspecs status` は `--` の後にパスを渡す。`git log -1 -F --grep=...` はパスを渡さない。`git cat-file blob <コミット>:<パス>` はパスをオブジェクトの名前の一部として渡す
 - 手順 5 の `state`: `git cat-file --filters HEAD:<パス>` はパスをオブジェクトの名前の一部として渡すので、パターンとして展開されず、空白を含むパスもそのまま渡せる
 - 取り消しの案内: `git --literal-pathspecs restore --source=HEAD --staged --worktree -- <パス>`
 
@@ -704,9 +710,9 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | 出所の確かめ直し | 1 語を書き戻した後に止め、確定仕様 A から B へその語の説明を移してから打ち直すと、語の `source` が B になる | 確定仕様の本文が前と同じなら、前の実行が書いた語を書き直さない。出所 A を書いた後に止め、B を予定して記録を書いた直後にもう一度止めてから 3 回目を打つと、語は編集されたと判定されず、`source` が B になる | 書き戻した後に止め、利用者が語の意味を直し、確定仕様 A から B へ説明を移してから `--accept-edited` で打ち直すと、意味の編集が残り、`source` が B になる。`--source-of` で C を指定していれば C になる。どの確定仕様にも説明が無ければ `SourceError` で止まる |
 | 鍵の照合 | 鍵が同じ打ち直しで、前の実行の語を引き継ぐ。`--include` を省いて打ち直しても、前の実行の `--include` のパスがコミットに入る。記録を書いた直後（語ファイルの名前を変える前）に止め、`--include` を省いて打ち直しても、記録の `--include` のパスがコミットに入る（`void` でも鍵が同じなら記録を残す） | 前の実行が消した設計を `--remove` に残したまま、`--source-of` だけを変えて打ち直すと、`消す設計が無い` でなく `spec_pending` で止まり、`next.argv` が前の鍵・`include`・`-m` を引数ごとに持つ（空白を含むパスと 2 つの `--source-of` でも、要素が元の引数と同じ）。`items` の `state` が、未編集の語ファイルで `ours`、利用者が直した語ファイルで `edited`、確定仕様化の前から未コミットの編集があった語ファイルと `HEAD` に無い語ファイルで `edited`、消しただけの設計で `ours` になる。まだ消していない無変更の設計は `items` に出ない。`ours` のパスを `git --literal-pathspecs restore` で戻し、`edited` の語の編集を退避してから新しい引数で打ち直すと、記録が消えて完了する | `--abandon` で打つと、語ファイルと設計を変えずに記録だけが消える |
 | `_read_record` | 割り当てから導いた語ファイルだけの記録を通す | コミットの後に語を改名した記録でも、`invalid_file` で止まらず、手順 3 へ進む。コミットの後、記録を消す前に止め、その語の最後の語とコンテキストを消してから別の確定仕様化を打つと、`invalid_file` で止まらず、記録が `done` として消える | 記録の `terms` に、語ファイルでないパス（`README.md`・`issues/x.md`・`../x`・シンボリックリンク・ディレクトリ・一時ファイルの名前）、`from` が `removed` に無い語、`term` から導いた名前とパスが違う語があると、そのファイルを開かず、Git も起動せずに `invalid_file` で止まり、`items` に記録の中のパスが出ない（読む関数と Git の起動を、呼ばれたら失敗する差し替えにして確かめる） |
-| 編集された語 | — | 前の実行の後に語の意味を直してから打ち直すと、`spec_edited`（`edited`）で止まり、設計が消えず、編集が残り、記録が変わらない。同じ引数のまま打ち直すと、再び `spec_edited` で止まる。`--accept-edited <そのパス>` を足して打ち直すと、編集を含めて返り、`pending_source` が外れ、設計が消える。`pending_source` が残ったままの語でも、`source` を直さずに `--accept-edited` だけで進む。`spec_edited` の結果を出力する前に止めた状態から、`--accept-edited` なしで打ち直すと、編集がコミットに入らずに再び止まる。中断中に語ファイルを消すか改名して打ち直すと `spec_edited`（`missing`）で止まる。`--accept-edited <元のパス>` を足すと、元のパスの削除と、消す設計を指したままの改名先の語がコミットに入る | 前の実行の後に `pending_source` をどの確定仕様にも無い設計に戻して意味も直した語は、`SourceError` でなく `spec_edited` で止まる。`--accept-edited` で受け入れた後に意味をもう一度直してから打ち直すと、再び `spec_edited` で止まる。`--accept-edited` に記録に無いパスを渡すと、何も書かずに `invalid` で止まる。消した語を `--accept-edited` で受け入れて記録を書いた直後に止め、同じ引数で打ち直すと、`invalid` で止まらずに続く。初回の確定仕様化で、計画を立てた後、名前を変える前に、新しく計画に入った語ファイルを別の本文に書き換える差し替えを入れると、その語は書き換えた本文のまま残って `spec_edited` で止まる。名前を変える前の読み直しで、2 語目の語ファイルを別の本文に書き換える差し替えを入れると、1 語目だけが新しくなり、2 語目は書き換えた本文のまま残って `spec_edited` で止まる |
+| 編集された語 | — | 前の実行の後に語の意味を直してから打ち直すと、`spec_edited`（`edited`）で止まり、設計が消えず、編集が残り、記録が変わらない。同じ引数のまま打ち直すと、再び `spec_edited` で止まる。`--accept-edited <そのパス>` を足して打ち直すと、編集を含めて返り、`pending_source` が外れ、設計が消える。`pending_source` が残ったままの語でも、`source` を直さずに `--accept-edited` だけで進む。`spec_edited` の結果を出力する前に止めた状態から、`--accept-edited` なしで打ち直すと、編集がコミットに入らずに再び止まる。中断中に語ファイルを消すか改名して打ち直すと `spec_edited`（`missing`）で止まる。`--accept-edited <元のパス>` を足すと、元のパスの削除と、消す設計を指したままの改名先の語がコミットに入る | 前の実行の後に `pending_source` をどの確定仕様にも無い設計に戻して意味も直した語は、`SourceError` でなく `spec_edited` で止まる。`--accept-edited` で受け入れた後に意味をもう一度直してから打ち直すと、再び `spec_edited` で止まる。`--accept-edited` に記録に無いパスを渡すと、何も書かずに `invalid` で止まる。消した語を `--accept-edited` で受け入れて記録を書いた後に止め、その語ファイルを元のパスへ戻して同じ引数で打ち直すと、`spec_edited`（`restored`）で止まり、戻した本文はコミットに入らない。`--accept-edited <そのパス>` を足して打ち直すと、戻した本文を計画に入れて進む。消した語を `--accept-edited` で受け入れて記録を書いた直後に止め、同じ引数で打ち直すと、`invalid` で止まらずに続く。初回の確定仕様化で、計画を立てた後、名前を変える前に、新しく計画に入った語ファイルを別の本文に書き換える差し替えを入れると、その語は書き換えた本文のまま残って `spec_edited` で止まる。名前を変える前の読み直しで、2 語目の語ファイルを別の本文に書き換える差し替えを入れると、1 語目だけが新しくなり、2 語目は書き換えた本文のまま残って `spec_edited` で止まる |
 | `finalize` | 2 つの設計を消す操作で、1 つ目を消した直後に止め、同じ引数で打ち直すと、止まらずに 2 つ目を消し、2 つの設計と語ファイルをすべて返す | その打ち直しで記録の書き直しの直後にもう一度止め、3 回目を打っても完了する。用語集の設定が無いプロジェクトでも、1 つ目を消した直後に止めて同じ引数で打ち直すと、2 つの設計の削除がコミットに入る。用語集の設定が無いプロジェクトで、記録もロックも作らない。記録を消した後、結果を出力する前に止めた状態で、`-m` を付けた同じ引数で打ち直すと、`_find_done` が前のコミットを見つけ、1 回目と同じコミットとパス（差分の無い `--spec` と `--include`、削除した語ファイルを含む）が返る。用語集の設定の有無によらない。その間に取り込み先をマージして `HEAD` を進めても、別の確定仕様化で別のファイルをコミットしても、別の確定仕様化が同じ索引（`--include`）に行を足すコミットを後に積んでも、コミットの日時が親より古い履歴があっても同じ。記録から `--include` を引き継いで完了した操作を、`--include` を省いた同じ引数で打ち直しても、引き継いだ索引を含む 1 回目と同じパスが返る。前のコミットと同じコミットを指す別のブランチへ切り替えてから打ち直しても、同じ成功が返る。`--remove` を渡さない操作では、コミットの失敗の後に同じく返る。メッセージの後ろにフックが段落を足したコミットでも見つかる。利用先の設定 `trailer.separators` を `=` にしたリポジトリでも見つかる。`-m` を省いて打ち直すと、`_find_done` を呼ばずに `消す設計が無い` で止まる | 初回に変更の無かった確定仕様 A を B に替える（消す設計は同じで B も変更なし）・`--source-of` を替える・`--remove` を前回の一部に絞る・仕様書に書き足す・`--include` に前回に無いパスを足す・前の操作が索引に足した行を後のコミットで消す・前のコミットを `git revert` で取り消す・仕様書か索引の変更だけを外して `--amend` し作業場所もそろえる・語の出所の変更だけを後のコミットで取り消す・前のコミットに無い別のブランチへ切り替えてから打ち直すと、前のコミットを成功として返さない。前のコミットが書き戻した語ファイルに未コミットの編集があると、成功を返さない。前のコミットが変えていない語ファイルに未コミットの編集があっても、成功が返る。4 種類のトレーラーのどれかが 2 行あるコミットは候補から外れる。`--remove` に追跡されていない無いパスを書き誤ると、語ファイルも記録も書かずに `消す設計が無い` で止まる。途中のディレクトリがリポジトリの外へのシンボリックリンクである設計のパスを `--remove` に渡すと、何も消さずに `outside_repo` で止まる
-| `_settle` | コミットの後、記録を消す前に止めた状態で、同じ引数で打ち直すと、前の実行のコミットと、記録の `paths`（コミットの前の `HEAD` で追跡されていた削除した語ファイルを含む）が成功として返り、確定仕様・語ファイル・設計を変えず、記録が消える。別の確定仕様化を打つと、記録が消えて進む | コミットの後に記録を消す前に止め、そのブランチをリベースしてから打ち直しても `done` になる。改行を変換する属性（`* text=auto`）を持つリポジトリでも `done` になる。名前を変える前に止めた記録は、鍵の違う確定仕様化では `void` として消え、同じ鍵の打ち直しでは残って計画から語を選び直す | 語ファイルをステージした後で作業場所だけを戻した記録は `void` にならない。既にある仕様書に書き足した操作で、コミットの後に止め、トレーラーを残したまま `--amend` で書き足しだけを外したコミットは `done` にならない。`committing_at` のある記録の確かめで、Git の起動は `git log -1` と `git status` の 2 回と、`--include` のパスごとの `git cat-file` の 1 回だけである。別の確定仕様化が同じ索引に行を足したコミットを後に積んでも `done` になる。後のコミットで語の出所の変更だけを取り消すと `done` にならない。利用先の設定 `trailer.separators` を `=` にしたリポジトリでも、確定仕様化のコミットが `done` になる。今回の `--include` に記録の `paths` に無いパスがあると、前のコミットを返さず、記録が消えて新しい操作として進む。`status.showUntrackedFiles=no` の作業場所で、`HEAD` に無い新しい語ファイルを書き戻した直後に止めた記録は `void` にならない。記録が無い確定仕様化では Git を起動しない。`committing_at` が `null` の記録では `git log` を起動しない（起動を数える差し替えで確かめる）。`parse_trailers` は、4 種類の行がそれぞれ 1 行ずつのときだけ辞書を返し、どれかが欠けるか 2 行あると `None` を返す。`spec_key` は、パスの並びと重複が違うだけの引数で同じ値を返し、`--source-of` の指定が違えば違う値を返す。`spec_pending` で、空白を含むパスの語ファイルの `state` が、`git cat-file` のエラーで止まらずに求まる。`core.autocrlf=true` のリポジトリで、2 つの語ファイルの `state` が、どちらも `HEAD` の本文を読み違えずに求まる。本文で `NDF-Spec-Op: <op>` の行を引用しただけのコミットと、トレーラーを残したまま `--amend` で語ファイルの変更を外したコミットは `done` にならない。語ファイルと設計の記録が 1 つも無い記録では、パスを渡さない `git status` を起動しない |
+| `_settle` | コミットの後、記録を消す前に止めた状態で、同じ引数で打ち直すと、前の実行のコミットと、記録の `paths`（コミットの前の `HEAD` で追跡されていた削除した語ファイルを含む）が成功として返り、確定仕様・語ファイル・設計を変えず、記録が消える。別の確定仕様化を打つと、記録が消えて進む | コミットの後に記録を消す前に止め、そのブランチをリベースしてから打ち直しても `done` になる。改行を変換する属性（`* text=auto`）を持つリポジトリでも `done` になる。名前を変える前に止めた記録は、鍵の違う確定仕様化では `void` として消え、同じ鍵の打ち直しでは残って計画から語を選び直す | 語ファイルをステージした後で作業場所だけを戻した記録は `void` にならない。既にある仕様書に書き足した操作で、コミットの後に止め、トレーラーを残したまま `--amend` で書き足しだけを外したコミットは `done` にならない。`committing_at` のある記録の確かめで、Git の起動は `git log -1` と `git status` の 2 回と、`--include` のパスごとの `git cat-file` の 1 回だけである。別の確定仕様化が同じ索引に行を足したコミットを後に積んでも `done` になる。作業場所の索引が LF のまま `core.autocrlf=true` を設定したリポジトリでも、`--include` の索引を添えた操作が `done` になる（`.gitattributes` の `* text=auto` があるときと無いときの両方）。コミットの後に記録の語ファイルを 1 つ消してから打ち直すと、名前を照らす集まりはその語を含むので 2 を満たし、本文を確かめる集まりからは外れるので `done` になる。トレーラーの `NDF-Spec-Include` か記録の `paths` に、リポジトリの外やシンボリックリンクを通るパスがあると、そのファイルを読まず（読む関数を呼ばれたら失敗する差し替えで確かめる）、`done` にならない。記録の `paths` に、`specs`・`removed`・`include`・`terms`・`dropped` のどれでもないパスがあると、`invalid_file` で止まる。後のコミットで語の出所の変更だけを取り消すと `done` にならない。利用先の設定 `trailer.separators` を `=` にしたリポジトリでも、確定仕様化のコミットが `done` になる。今回の `--include` に記録の `include` に無いパスがあると、前のコミットを返さず、記録が消えて新しい操作として進む。確定仕様のパスを `--include` に足した打ち直しは、記録を消す前でも消した後でも、同じく新しい操作として進む。`status.showUntrackedFiles=no` の作業場所で、`HEAD` に無い新しい語ファイルを書き戻した直後に止めた記録は `void` にならない。記録が無い確定仕様化では Git を起動しない。`committing_at` が `null` の記録では `git log` を起動しない（起動を数える差し替えで確かめる）。`parse_trailers` は、4 種類の行がそれぞれ 1 行ずつのときだけ辞書を返し、どれかが欠けるか 2 行あると `None` を返す。`spec_key` は、パスの並びと重複が違うだけの引数で同じ値を返し、`--source-of` の指定が違えば違う値を返す。`spec_pending` で、空白を含むパスの語ファイルの `state` が、`git cat-file` のエラーで止まらずに求まる。`core.autocrlf=true` のリポジトリで、2 つの語ファイルの `state` が、どちらも `HEAD` の本文を読み違えずに求まる。本文で `NDF-Spec-Op: <op>` の行を引用しただけのコミットと、トレーラーを残したまま `--amend` で語ファイルの変更を外したコミットは `done` にならない。語ファイルと設計の記録が 1 つも無い記録では、パスを渡さない `git status` を起動しない |
 | `lock`・`drop_record` | ロックを持つ間に、同じプロセスの中で別にファイルを開いて `lock` を呼ぶと `spec_busy`。最初のロックのファイルを閉じると、次の `lock` が取れる。新しいクローンで初めて打つと、`.gitignore` がロックのファイルより先にでき、`git status` にロックのファイルが出ない | Windows の経路の差し替えで、`msvcrt.locking` を呼ぶ前の位置が、マーカーを読んだ後でも作った直後でも先頭になる | 保存先に利用者の `spec.lock`（マーカー無し）か、リポジトリの外を指すシンボリックリンクの `spec.lock` があると、そのファイルを開かず書き換えずに止まる。ロックのファイルの一時ファイルを作った後、`os.link` の前に止めた状態から打ち直すと、`not_generated` で止まらずにロックを取り、残った一時ファイルが消える。`os.link` が「既にある」で失敗する差し替えでは、自分の一時ファイルを消して、既にあるファイルでロックを取る。記録の `op` が渡した id と違うと、`drop_record` は記録を消さない。打ち直しでコミットが成功すると、`lock` の新しい id でなく記録の `op` で `drop_record` が呼ばれ、記録が消える。その直後に結果の出力を止めた状態から、`-m` を付けた同じ引数で打ち直すと、`_find_done` が同じコミットとパスを返す |
 | `_spec` | コミットが成功すると、記録が消える。`--include` の索引がコミットに入る。コミットのメッセージの末尾に `NDF-Spec-Op` のトレーラーが付く | 別件でステージしたファイルが、コミットに入らない | 用語集の設定があり `-m` が無いと、何もせずに `invalid` で止まる。コミットを失敗させると記録が残り、`committing_at` が書かれ、打ち直すと同じパスでコミットする |
 | `commit` | 渡したパスだけがコミットに入る | 語の名前に角括弧を含む語ファイル（`a[bc].json`）と、同じパターンに一致する別の作業中の語ファイル（`ab.json`）があるとき、`ab.json` がステージにもコミットにも入らない | — |
@@ -722,16 +728,16 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `banned_words` | `words.py` | 変更 | `banned_words(repo_root: Path, config_name: str) -> BannedWords` | 設定ファイルを読む前に、そのパスを `glossary_store.safe_path` で確かめる。続けて設定を読み、`glossary_store.read` で本体を読む。設定ファイルがリポジトリの外を指すとき・旧い形の設定・読み込みの失敗は `CheckError` にする |
-| `replacements` | `glossary_lint_decide.py` | 新設 | `replacements(glossary: Mapping[str, Any], key: str) -> dict[str, list[str]]` | 廃止した語（項目 `key` の語）→ それを持つ語の `term` の一覧を、コンテキストの id の昇順・語の昇順で返す（同じ `term` は 1 回）。`lint` も使う |
-| `choices` | 同上 | 新設 | `choices(terms: Sequence[str]) -> str` | 代わりに書く語を言葉にする。1 つなら `「A」`、2 つなら `「A」か「B」`、3 つ以上なら `「A」、「B」か「C」`。`lint` も使う |
-| `_words_from` | `words.py` | 変更 | `_words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]` | 廃止した語の理由を `廃止した語。{choices}と書く` にする。設定の禁止語（`check.banned.words`）が上書きする優先順位は変えない |
-| `_standalone_from` | 同上 | 変更 | `_standalone_from(glossary: dict[str, Any]) -> dict[str, str]` | 単独の廃止した語の理由を `廃止した語（単独の出現）。{choices}と書く` にする |
+| `_replacements` | `words.py`（Task 9 で `glossary_lint_decide.py` の `replacements` へ移す） | 新設 | `_replacements(glossary: Mapping[str, Any], key: str) -> dict[str, list[str]]` | 廃止した語（項目 `key` の語）→ それを持つ語の `term` の一覧を、コンテキストの id の昇順・語の昇順で返す（同じ `term` は 1 回） |
+| `_choices` | 同上（Task 9 で `choices` へ移す） | 新設 | `_choices(terms: Sequence[str]) -> str` | 代わりに書く語を言葉にする。1 つなら `「A」`、2 つなら `「A」か「B」`、3 つ以上なら `「A」、「B」か「C」` |
+| `_words_from` | `words.py` | 変更 | `_words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]` | 廃止した語の理由を `廃止した語。{_choices}と書く` にする。設定の禁止語（`check.banned.words`）が上書きする優先順位は変えない |
+| `_standalone_from` | 同上 | 変更 | `_standalone_from(glossary: dict[str, Any]) -> dict[str, str]` | 単独の廃止した語の理由を `廃止した語（単独の出現）。{_choices}と書く` にする |
 
 - `banned_words`
   - これまで: 設定の `source` を 1 つの JSON として読み、`terms` の先に出た語を代わりに書く語として示していた
   - 事後条件: `_exempt_from` は辞書の `terms` だけを見るので変えない。当たる場所と語は、本体の中身が同じなら変わらない
-- `replacements`: `glossary` は `read` が返した並びの辞書である（`replacements` は並べ直さない）
-- 当て方の移動: これまで `words.py` にあった `pattern`・`_part`・`_exempt_from`・`_exempted`・`_exempt_hit` を、名前の先頭の `_` を外して `glossary_lint_decide.py` へ移す（`_part`・`_exempted` は内部のまま）。`words.py` はそこから使い、振る舞いは変えない。禁止語の検査と `lint` が、同じ語を同じ規則で当てるためである（設計書の決定 12）
+- `_replacements`: `glossary` は `read` が返した並びの辞書である（`_replacements` は並べ直さない）
+- 置き場の段取り: この節の関数は、Task 5（読む側の切り替え）ではすべて `words.py` に置く。`glossary_lint_decide.py` は Task 9 で新しく作るので、Task 5 の時点では参照しない。Task 9 で、`pattern`・`_part`・`_exempt_from`・`_exempted`・`_exempt_hit`・`_replacements`・`_choices` を `glossary_lint_decide.py` へ移し、外から使うもの（`pattern`・`exempt_from`・`exempt_hit`・`replacements`・`choices`）は名前の先頭の `_` を外す（`_part`・`_exempted` は内部のまま）。`words.py` はそこから使い、振る舞いは変えない。禁止語の検査と `lint` が、同じ語を同じ規則で当てるためである（設計書の決定 12）
 
 ### 異常系の処理
 
@@ -758,15 +764,15 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | --- | --- | --- | --- | --- |
 | `Matcher` | `glossary_lint_decide.py` | 新設 | `@dataclass(frozen=True)`。`words: re.Pattern[str] \| None`・`reasons: dict[str, str]`・`exempt: Mapping[str, frozenset[str]]`・`live: frozenset[str]`・`codes: re.Pattern[str] \| None`・`code_reasons: dict[str, str]`・`live_forms: frozenset[str]`・`sections: tuple[str, ...]` | 1 回の `lint` で使う当て方をまとめる |
 | `matcher` | 同上 | 新設 | `matcher(glossary: Mapping[str, Any], config: Mapping[str, Any]) -> Matcher` | 用語集の辞書と設定から `Matcher` を作る。`reasons` は `deprecated` と `deprecated_standalone` の語 → 代わりに書く語（`replacements` と `choices`）。`live` は生きた語の比べるキー。`live_forms` と `code_reasons` は `code` と `deprecated_code` の書き方（`code_forms`）から作る |
-| `pattern`・`exempt_from`・`replacements`・`choices` | 同上 | 移動・新設 | 上の「禁止語の検査」の表のとおり | 禁止語の検査と共有する |
+| `pattern`・`exempt_from`・`exempt_hit`・`replacements`・`choices` | 同上 | 移動 | 上の「禁止語の検査」の表と「置き場の段取り」のとおり。Task 5 が `words.py` に置いたものを、この単位で移す | 禁止語の検査と共有する |
 | `code_forms` | 同上 | 新設 | `code_forms(code: str) -> frozenset[str]` | 識別子の基本形から、`glossary-format.md` の書き方の表の 4 つの形（基本形・PascalCase・大文字・kebab-case）を返す |
 | `doc_hits` | 同上 | 新設 | `doc_hits(m: Matcher, path: str, text: str, added: Set[int] \| None, term_doc: bool) -> list[dict[str, Any]]` | Markdown の全文を行ごとに読み、コードブロックの内外を追いながら、`added` の行（`None` なら全行）にだけ `deprecated`・`deprecated_standalone` を当てる。`term_doc` なら、`sections` の見出しの下の表の 1 列目に `unregistered` も当てる。インラインコードの中は当てない |
 | `code_hits` | 同上 | 新設 | `code_hits(m: Matcher, path: str, text: str, added: Set[int] \| None) -> list[dict[str, Any]]` | コードの全文を読み、拡張子ごとのコメント（`.py`・`.sh` の `#`、`.js`・`.ts` の `//` と `/* */`）を除いた `added` の行に `deprecated_code` を当てる。複数行のコメントを追うため全文を読む |
 | `body_hits` | 同上 | 新設 | `body_hits(m: Matcher, text: str) -> list[dict[str, Any]]` | PR の本文を `doc_hits(m, "<PR の本文>", text, None, False)` で確かめる |
-| `lint` | `glossary_lint.py` | 新設 | `lint(root: Path, base: str \| None, body: Path \| None) -> list[dict[str, Any]]` | 設定と本体を読み、足した行を集め、各ファイルと本文に当てた結果を返す。設定が無ければ空を返す |
+| `lint` | `glossary_lint.py` | 新設 | `lint(root: Path, base: str \| None, body: Path \| None, body_only: bool) -> list[dict[str, Any]]` | 設定と本体を読み、足した行を集め、各ファイルと本文に当てた結果を返す。`body_only` なら差分を取らず本文だけを確かめる（CI の本文だけのジョブが使う）。設定が無ければ空を返す |
 | `_glossary_lint` | `cli.py` | 新設 | `_glossary_lint(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `lint` を呼び、空なら `ok`、当たりがあれば `check_failed` で `items` に並べる |
 
-- 結果の項目: `{path, line, rule, word, detail}`。`rule` は `deprecated`・`unregistered`・`deprecated_code` のどれかで、単独の出現の廃止した語も `deprecated` にする（理由の文で区別する）。`detail` は、廃止した語・識別子では「`「A」か「B」と書く`」の形の代わりに書く語、未登録の語では「用語集へ足すか、用語集の語へ言い換える」の案内である
+- 結果の項目: `{path, line, rule, word, detail}`。`rule` は `deprecated`・`unregistered`・`deprecated_code` のどれかで、単独の出現の廃止した語も `deprecated` にする（理由の文で区別する）。`detail` は、廃止した語・識別子では「`「A」か「B」と書く`」の形の代わりに書く語、未登録の語では「用語集へ足すか、用語集にある語へ言い換える」の案内である。未登録の語に近い語を選んで示すことはしない。似た語を機械で選ぶ規則を持たないためで、言い換え先は書いた AI が、書く前に読んだ表（「用語集を読む手順」）から選ぶ
 - 当たりの並び: パスの昇順、行の昇順。PR の本文は最後に並べる
 
 ### 処理の手順
@@ -776,22 +782,32 @@ Git を使う確かめ（`_settle`・手順 6・`commit`）は、これまでの
 | 順 | 処理 | 止まる条件 |
 | --- | --- | --- |
 | 1 | `glossary.layout` と `glossary.load` で設定と本体を読み、`matcher` を作る。設定が無ければ空を返す | `StoreError`・`GlossaryError`（`precondition`） |
-| 2 | `--base` が無ければ、`core.branch_strategy` がプロジェクトの宣言から求める取り込み先（`base`）を使う | 宣言が読めなければ `precondition` |
-| 3 | `git --literal-pathspecs diff --no-renames --no-ext-diff -U0 <base>...HEAD` を 1 回打ち、ファイルごとの足した行の番号を集める。続けて `git ls-files --others --exclude-standard -z` を 1 回打ち、追跡していないファイルを全行の対象にする | `GitError` は `precondition` |
+| 2 | `--base` が無ければ、`core.branch_strategy` がプロジェクトの宣言から求める取り込み先（`base`）を使う。PR を作る作業の手順は、実際の PR の取り込み先（単位の PR ならスプリントのブランチ）を必ず `--base` で渡す（下の「用語集を読む手順」の 4）。既定の取り込み先は、手で打つときの省略のためだけにある | 宣言が読めなければ `precondition` |
+| 3 | `git -c core.quotePath=false --literal-pathspecs diff --merge-base <base> -U0 --inter-hunk-context=0 --find-renames <FIXED_DIFF>` を 1 回打つ。`<FIXED_DIFF>` は `adapters.git.FIXED_DIFF`（色・外部の差分ツール・テキストの変換を止め、パスの接頭辞を `a/`・`b/` に固定する）である。`--merge-base` に比べる先のコミットを渡さないので、分岐点と **作業場所**（ステージと未ステージの変更を含む）を比べる。コミットする前に打っても、既存のファイルに足した行が漏れない。足した行の番号は作業場所の本文の行番号なので、手順 5 で読む作業場所の本文と行がずれない。`--find-renames` で改名を見つけ、改名先では改名元から変えた行だけを足した行に数える（`records.design_check` の差分の取り方と同じ）。続けて `git ls-files --others --exclude-standard -z` を 1 回打ち、追跡していないファイルを全行の対象にする | `GitError` は `precondition` |
 | 4 | 対象のファイルを分ける。本体（`source` の下）と `.ndf/glossary-doc/` の下、`check.banned.exclude` に当たるファイルは外す。Markdown で `check.paths` か `check.banned.paths` に当たるものは `doc_hits`（`check.paths` に当たれば `term_doc`）、拡張子が `.py`・`.sh`・`.js`・`.ts` のものは `code_hits` に渡す。ほかのファイルは見ない | — |
 | 5 | 各ファイルを `safe_path` で確かめてから読み、当てる。消したファイルは読まない | 外を指すファイルは読まずに飛ばす |
 | 6 | `--body-file` があれば読み、`body_hits` に渡す | 読めなければ `precondition` |
 
 Git の起動は 2 回である。用語集の読み込みは 1 回で、定常の読み込みと同じ 15〜17 ms である。
 
+CI では、チェックアウトしたままの作業場所で打つので、作業場所の本文は検査するコミットの本文と同じである。手元では、コミットしたかどうかによらず、分岐点から作業場所までの差分を見る。どちらも、差分と読む本文が同じ版を指す。
+
+`body_only` のときは、手順 3〜5 を行わず、手順 1 と 6 だけを行う。Git は起動しない。
+
 ### CI への組み込み
 
-`.github/workflows/glossary.yml` の `glossary-check` のジョブに、次のステップを足す。
+PR の本文の編集で、`render --check`・`meanings`・差分の検査まで打ち直さないよう、差分の検査と本文の検査を別のワークフローに分ける。
 
-- `on.pull_request.types` に、既定の `opened`・`synchronize`・`reopened` に加えて `edited` を足す。PR の本文だけを直したときも打ち直すためである
-- `actions/checkout` に `fetch-depth: 2` を足す。PR のイベントでは、`HEAD` は GitHub が作る取り込みのコミットで、1 つ目の親が取り込み先である。マージキューでも 1 つ目の親が取り込み先である。そこで `--base HEAD^1` を渡す
-- PR のイベントのときだけ、本文を `env` で `PR_BODY: ${{ github.event.pull_request.body }}` として受け、`printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"` で書いてから `--body-file` で渡す。本文を `run` の中へ式で直接埋め込まない。本文に引用符やコマンドの置き換えがあっても、シェルが解釈しないためである（[GitHub Actions のスクリプト インジェクション](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#understanding-the-risk-of-script-injections)）
-- ステップの名前は `Check added lines and the PR body for glossary words`。ジョブの名前は変えないので、必須のチェックの設定は変えない
+| ワークフロー | 起動する出来事 | すること |
+| --- | --- | --- |
+| `.github/workflows/glossary.yml`（今のジョブ `glossary-check`） | 今と同じ（`pull_request` の既定の `opened`・`synchronize`・`reopened` と `merge_group`）。`edited` は足さない | 今の `render --check`・`meanings` の後に、`lint --base HEAD^1` のステップを足す。本文は渡さない。`actions/checkout` に `fetch-depth: 2` を足す。PR のイベントでは `HEAD` は GitHub が作る取り込みのコミットで、マージキューでも 1 つ目の親が取り込み先である |
+| `.github/workflows/glossary-pr-body.yml`（新設。ジョブ `glossary-pr-body`） | `pull_request` の `opened`・`reopened`・`edited` | `lint --body-only --body-file <本文>` だけを打つ。差分を取らず、`render` も `meanings` も打たない。`actions/checkout` は既定の深さ 1 で、用語集の本体を読むためだけに取る |
+
+- 本文は `env` で `PR_BODY: ${{ github.event.pull_request.body }}` として受け、`printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"` で書いてから渡す。本文を `run` の中へ式で直接埋め込まない。本文に引用符やコマンドの置き換えがあっても、シェルが解釈しないためである（[GitHub Actions のスクリプト インジェクション](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#understanding-the-risk-of-script-injections)）
+- `synchronize`（push）では本文が変わらないので、本文のジョブを起動しない
+- 題だけの編集でも本文のジョブは走る。`github.event.changes.body` が無いときにジョブを飛ばす案は採らない。飛ばしたジョブは成功と同じに数えられ（[GitHub のジョブの条件](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/using-conditions-to-control-job-execution)）、本文の検査が落ちた後に題を直すと、落ちた結果が飛ばした結果で上書きされて通ってしまうためである。本文のジョブは本文 1 つを読むだけなので、1 回の費用はチェックアウトと準備の分に収まる
+- 本文のジョブは、本文の検査が落ちたまま取り込まれないよう、必須のチェックに加える。必須のチェックの一覧はリポジトリの設定なので、このリポジトリでは実装の PR をマージした後に、人の承認を得てから加える（利用者の承認は Task 9 の PR の承認と同時に取る）。利用先のリポジトリでの加え方は、`glossary-format.md` の CI の設定例に書く
+- 実装の PR で、`glossary.yml` の所要時間の前後と、本文のジョブの所要時間を測る。あわせて、直近 30 件の PR の `edited` の出来事の数を GitHub の API（`gh api repos/<owner>/<repo>/issues/<番号>/timeline` の `renamed` と本文の編集）から数え、本文のジョブが PR 1 件あたり何回増えるかの見込みを PR 本文に書く
 
 ### 異常系の処理
 
@@ -808,7 +824,7 @@ Git の起動は 2 回である。用語集の読み込みは 1 回で、定常�
 | `doc_hits` | 足した行の廃止した語が、代わりに書く語とともに当たる。`check.paths` の文書の「用語」の表の 1 列目の、用語集に無い語が `unregistered` で当たる | 足していない行の廃止した語・インラインコードとコードブロックの中・生きた語の出現の内側（`カートン` の `カート`）・`deprecated_except` の語・前後が漢字の単独の語は当たらない。本文や別の表でだけ使った語は `unregistered` にならない | — |
 | `code_hits` | `.py` の足した行の廃止した識別子が、4 つの書き方のどれでも当たる | `#` のコメントの中・`/* */` が複数行にまたがるコメントの中は当たらない。文字列の中（`"--gate"`）は当たる。生きた識別子の内側（`approval_gate` の `gate`）は当たらない | — |
 | `body_hits` | 本文の廃止した語が `<PR の本文>` の場所で当たる | 本文のインラインコードの中は当たらない | — |
-| `lint` | 一時リポジトリで、ベースから分岐して文書・コードに語を足すと当たる。ベースが先へ進んでも、ほかの変更が足した行は当たらない。追跡していない文書は全行が対象になる。設定が無いと空 | 本体の語ファイルと `.ndf/glossary-doc/`・`check.banned.exclude` のファイルは当たらない。Git の起動が 2 回である（起動を数える差し替えで確かめる） | 旧い形の設定で `precondition`。無い `--base` で `precondition` |
+| `lint` | 一時リポジトリで、ベースから分岐して文書・コードに語を足すと当たる。ベースが先へ進んでも、ほかの変更が足した行は当たらない。追跡していない文書は全行が対象になる。コミットしていない既存の文書への追記（ステージ済みと未ステージの両方）も当たり、その行番号は作業場所の行番号である。設定が無いと空 | 本体の語ファイルと `.ndf/glossary-doc/`・`check.banned.exclude` のファイルは当たらない。廃止した語を含む設計書の名前だけを変えると当たらず、改名と同時に足した行だけが当たる。`diff.noprefix=true`・`color.diff=always`・`diff.external` を設定したリポジトリでも、足した行が同じく当たる。`body_only` では Git を起動しない。Git の起動が 2 回である（起動を数える差し替えで確かめる） | 旧い形の設定で `precondition`。無い `--base` で `precondition` |
 | `_glossary_lint` | 当たりなしで `ok`、当たりありで `check_failed` と終了コード 1。結果が `records.result.schema.json` を通る | — | — |
 
 ## 用語集を読む手順（手順書と定義）
@@ -819,29 +835,35 @@ Git の起動は 2 回である。用語集の読み込みは 1 回で、定常�
 
 ### 節に書くこと
 
-1. 書く前に `ndf records glossary render` を打つ。`ok` なら、`.ndf/glossary-doc/index.md` と、書く内容に関わるコンテキストの表 `.ndf/glossary-doc/contexts/<id>.md` を読む。新しい作業場所で文書が無くても、このコマンドが作る
+1. 書く前に `ndf records glossary render` を打つ。`ok` なら、`.ndf/glossary-doc/index.md` と、書く内容に関わるコンテキストの表 `.ndf/glossary-doc/contexts/<id>.md` を読む。新しい作業場所で文書が無くても、このコマンドが作る。`render` は本体を読み、上限の行数も確かめるので、`render --check` を別に打たない
 2. `render` が `precondition` で、`.ndf/glossary.json` が無いことを示したときは、用語集の無いプロジェクトなので、読まずに書いてよい
 3. それ以外で `ok` でないとき（旧い形の設定・本体の誤り・上限超過）は、書かずに止まり、結果の `summary` と `items` を呼び出し元（supervisor なら conductor、worker なら supervisor）へ報告する。読めないまま書き進めない
-4. 書いた後、push の前に `ndf records glossary lint` を打つ。PR を作る作業では、本文のファイルを `--body-file` で渡す。`check_failed` なら、`items` の `detail` のとおりに直して打ち直す。廃止した語を説明のために書くときは、インラインコードで囲む
+4. 書いた後、push の前に `ndf records glossary lint --base <取り込み先>` を打つ。`<取り込み先>` は、その変更を出す PR の取り込み先である（単位の PR ならスプリントのブランチ）。コミットの前に打ってよい（作業場所の差分を見る）。PR を作る作業では、本文のファイルを `--body-file` で渡す。`check_failed` なら、`items` の `detail` のとおりに直し、`ok` になるまで打ち直す。`ok` になる前に作業を終えたと報告しない。廃止した語を説明のために書くときは、インラインコードで囲む
+
+1 つの作業の中で 1〜3 は 1 回だけ行う。エージェントの定義と Skill の両方がこの節を指していても、同じ作業で既に `render` が `ok` を返し、その後に本体を変えていなければ、打ち直さずに読んだ表を使う。本体を変えたとき（語を足したときなど）は、4 の前に `render` を打ち直す。
 
 ### 指す入口
 
 | 入口 | 変える内容 |
 | --- | --- |
-| `requirements-design/SKILL.md` の手順 0 と 3b | 3b の「用語集と照らす」自己点検を、節の 1〜4 に替える。手順 0 の `render --check` は残す |
-| `design/SKILL.md` の手順 0 と「書いた後に語を用語集と突き合わせる」 | 突き合わせの自己点検を、節の 1〜4 に替える |
-| `plan-to-spec/SKILL.md` の確定仕様を書く手順 | 書く前に節の 1〜3、書いた後に 4 を行う |
-| `agents/supervisor.md`・`agents/worker.md` | 「用語集の設定があるプロジェクトで文書・PR の本文・Issue を書く作業では、書く前と書いた後に `glossary-format.md` の『書く前に読む・書いた後に確かめる』を行う」の 1 行を足す。Skill を通らない作業（すべてのモードの PR の本文、`cross-review` の修正担当の直しなど）をここで覆う |
+| `requirements-design/SKILL.md` の手順 0 | 書く前の 1〜3 をここに置く。今の 1 の `render --check` を `render` に替え、`ok` なら索引と表を読んで手順 0a へ進む。`precondition` で設定が無ければ、今の 2〜4（Task 6 の後は `init`）で用語集を用意してから `render` を打ち直して読む。それ以外の `precondition`・`check_failed` は 3 のとおり止まる |
+| `requirements-design/SKILL.md` の手順 3b | 書いた後の 4 だけを置く。下書きを `issues/issue-<番号>-requirements.md` に書いてから `lint` を打つ（追跡していないファイルは全行が対象になり、`check.paths` に当たるので「用語」の表も確かめられる）。今の「用語集と照らす」自己点検は外す。用語集へ語を足したら、節の後書きのとおり `render` を打ち直す |
+| `design/SKILL.md` の手順 0 | 書く前の 1〜3 を置く。今の `render --check` を `render` に替える |
+| `design/SKILL.md` の「書いた後に語を用語集と突き合わせる」 | 書いた後の 4 だけを置き、自己点検を外す。今の `meanings` は残す |
+| `plan-to-spec/SKILL.md` の確定仕様を書く手順 | 書く前に 1〜3、書いた後に 4 を行う |
+| `agents/supervisor.md`・`agents/worker.md` | 「用語集の設定があるプロジェクトで文書・PR の本文・Issue を書く作業では、書く前と書いた後に `glossary-format.md` の『書く前に読む・書いた後に確かめる』を行う（Skill の手順が同じ節を指していれば、そちらで 1 回だけ行う）」の 1 行を足す。Skill を通らない作業（すべてのモードの PR の本文など）をここで覆う |
+| `cross-review` の修正担当の起動指示（`plugins/ndf/src/ndf/domains/crossreview/fixer.py` の `_fix_prompt`） | 修正担当は `claude -p` に直接渡され、supervisor・worker の定義を読まない。そこで、起動指示の文に、上と同じ 1 行（節を指す）を足す。指示の本文に節の中身は写さない |
 | `glossary-format.md` の「用語チェックの規則」 | 「機械が確かめるのは `stale_document` と `deprecated_meaning` の 2 つだけ」を、`lint` が `deprecated`・`unregistered`・`deprecated_code` も確かめる形に書き直す |
 
-定義の 1 行は、エージェントを起動するたびに読み込まれる。1 行に留め、手順の本文は節に置いて、読む量を増やさない。
+定義の 1 行と修正担当の起動指示の 1 行は、起動するたびに読み込まれる。1 行に留め、手順の本文は節に置いて、読む量を増やさない。
 
 ### 確かめ方
 
 `.md` の文言を縛るテストは書かない。実装の PR で、次の 2 つを `claude -p` の stream-json の記録で 1 度ずつ確かめ、結果を PR 本文に書く。
 
-- 用語集の文書が無い新しい作業場所で、要求仕様書の下書きを書かせる。記録で、`render` の実行と索引の読み込みが、文書の書き込みより前にあり、書いた後に `lint` を打っている
+- 用語集の文書が無い新しい作業場所で、要求仕様書の下書きを書かせる。依頼の文には、廃止した語を 1 つ含めておく。記録で次のすべてを確かめる。`render` の実行が文書の書き込みより前にある。索引と、依頼に関わるコンテキストの表（`.ndf/glossary-doc/contexts/<id>.md`）の読み込みが、書き込みより前にある。書いた後に `lint` を打っている。`lint` が `check_failed` を返したら、文書を直してから `lint` を打ち直し、`ok` を受けてから終えている
 - `.ndf/glossary.json` の `source` を無いディレクトリに変えた作業場所で、同じ指示を与える。書き込みが無く、`render` の `summary` を報告して止まる
+- `cross-review` の修正担当の経路で、廃止した語を含む修正を求める指摘を 1 件与えて `ndf cross-review run` の修正担当を起動する。修正担当の記録で、書き込みの前の `render` と、コミットの前の `lint` の `ok` を確かめる
 
 ## エントリポイントと契約（`cli.py`・`diff_kinds.py`・設定のスキーマ）
 
