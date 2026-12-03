@@ -247,7 +247,7 @@ def test_other_plans_keep_their_start_without_the_pr_number(tmp_path):
 def test_clear_values_removes_the_values_of_the_units_and_keeps_the_records(tmp_path):
     work = tmp_path / "w"
     round_dir = work / "units" / "sprint" / "s1-u3-abc" / "1"  # 単位のブランチ名の `/` は入れ子のディレクトリになる
-    write_values(round_dir, "impl", {}, {}, True, False)
+    write_values(round_dir, "impl", {}, {}, (True, False))
     gone = [work / "units.json", round_dir / "issue-3-body.md", round_dir / "issue-3-title.json"]
     kept = [round_dir / plan_runner.RUN_FILE, round_dir / "merge.json", round_dir / "pr-number"]
     for path in (*gone, *kept):

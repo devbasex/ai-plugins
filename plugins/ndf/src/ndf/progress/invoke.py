@@ -314,7 +314,7 @@ def has_lint_suites(project: Mapping[str, Any]) -> bool:
 
 
 def template_values(
-    t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool, lint: bool = True
+    t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool
 ) -> dict[str, route.Value]:
     """テンプレートの差し込みの値。工程の入力と出所の表（`FILL_SOURCES`）から埋め（`_fill_from_sources`）→ 打った場所
     （`route.derived_locally`）→ 課題の題と本文（`_fill_from_issue`）→ マージの方式（`route.derived_merge_method`）→
@@ -337,7 +337,7 @@ def template_values(
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
     _require_approval_record(t, run)
-    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests, lint=lint)
+    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests, lint=has_lint_suites(project))
     values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
@@ -573,7 +573,7 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     project = _project(work_location(run, cwd))
     local_tests = not ci_only(project)
     lint = has_lint_suites(project)
-    values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests, lint=lint)
+    values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
     kinds = route.kinds_of(t, local_tests, lint=lint)
     for kind in kinds:
@@ -583,7 +583,7 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     # 記録済みの値を使うプランだけ、リリース承認ゲートの回答を探して同じ書き込みで残す（#4513。使わないプランは履歴をたどらない）
     uses = uses_released(kinds)
     released = run.released() if uses else None
-    write_values(work_dir, run.name, values, run.inputs, local_tests, lint, released)
+    write_values(work_dir, run.name, values, run.inputs, (local_tests, lint), released)
     return PreparedPlan(t, values, local_tests, lint, released, uses)
 
 

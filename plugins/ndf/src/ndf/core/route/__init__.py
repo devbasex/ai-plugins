@@ -91,13 +91,9 @@ BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
 LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review")
 # push の前に静的解析を打つステップと、落ちたときに数えて直すステップの組。設定に静的解析の suite が無いリポジトリのプランからは外す（#5007）
-LINT_STEPS = (
-    "lint", "lint-repeat", "lint-fix",
-    "lint-reviewed", "lint-repeat-reviewed", "lint-fix-reviewed",
-    "lint-fixed", "lint-repeat-fixed", "lint-fix-fixed",
-)  # fmt: skip
+LINT_STEPS = tuple(f"{base}{suffix}" for suffix in ("", "-reviewed", "-fixed") for base in ("lint", "lint-repeat", "lint-fix"))
 # 単位の再開で流し直す始まりの候補（この順。組んだプランにある最初のステップを選ぶ。#5007 の決定 5）
-RESTART_STEPS = ("test", "lint", "push")
+RESTART_STEPS = ("test", *LINT_STEPS[:1], "push")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
 # CI を待つステップ（レビューの前と後。#4850 の決定 14）
 CI_WAIT_STEPS = ("ci-before-review", "ci")
@@ -266,11 +262,7 @@ def without_steps(plan: Mapping[str, Any], ids: Iterable[str]) -> dict[str, Any]
 
 
 def restart_step(plan: Mapping[str, Any], start: str) -> str:
-    """単位を流し直す始まり `start` を、組んだプランにあるステップへ合わせる（#5007 の決定 5）。
-
-    `start` がプランにあればそのまま返す。無く、`start` が `RESTART_STEPS` にあれば、それより後ろでプランにある最初のステップを返す。
-    どちらでもなければ `start` を返す。
-    """
+    """単位を流し直す始まり `start` を、組んだプランにあるステップへ合わせる（#5007 の決定 5）。`RESTART_STEPS` の `start` 以降でプランにある最初のステップを返す。"""
     ids = {str(s["id"]) for s in plan["steps"]}
     if start in ids or start not in RESTART_STEPS:
         return start
@@ -548,9 +540,7 @@ def _check_worker_only(t: Template, given: Collection[str], held: Mapping[str, V
         raise RouteError(f"テンプレート {t.name} に無い差し込み: {', '.join(unknown)}")
 
 
-def work_values(
-    t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool
-) -> Optional[dict[str, Any]]:
+def work_values(t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool) -> Optional[dict[str, Any]]:
     """単発のプランが既定の worker を使うなら、その入力（プランの `worker_kinds.PLAN_KEY` に持たせる値）。使わなければ None。
 
     `values` は差し込みの値に worker にだけ渡す値を足したもの。作業が読む値か作業場所が欠ければ `RouteError`（実行の

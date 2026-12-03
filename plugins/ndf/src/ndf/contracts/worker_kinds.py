@@ -192,11 +192,10 @@ def write_values(
     plan: str,
     values: Mapping[str, Any],
     inputs: Mapping[str, Any],
-    local_tests: bool,
-    lint: bool,
+    shape: tuple[bool, bool],
     released: Optional[Recorded] = None,
 ) -> None:
-    """プランの名前・差し込みの値・工程の入力・手元のテストと静的解析のステップを含めるか・書いた時刻を `<保存先>/values.json` へ書く。
+    """プランの名前・差し込みの値・工程の入力・`shape`（手元のテストを含めるか, 静的解析のステップを含めるか）・書いた時刻を `<保存先>/values.json` へ書く。
 
     保存先はあった要素までを祖先のリンクを解きながら確かめ（`worker_paths.resolve_existing`。macOS の `/tmp`・`/var` も通る）、
     無い残りの要素はリンクをたどらずに作って 1 回だけ開く（`worker_paths.open_workdir(create=True)`。解いた時点の観測と開いた
@@ -208,6 +207,7 @@ def write_values(
     書けなければ `OSError`・`worker_paths.EntryError` をそのまま上げる（呼び手の `plan_failure` が precondition にする）。
     `released` が None でなければ記録済みの値（`RELEASED_KEYS`）も同じ書き込みで書く（#4513）。
     """
+    local_tests, lint = shape
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     held = {"plan": plan, "values": dict(values), "inputs": dict(inputs), "local_tests": local_tests, "lint": lint, "at": at}
     held.update(_released_fields(released))
@@ -291,5 +291,5 @@ def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
     if PLAN_KEY not in raw:
         return False
     held = raw[PLAN_KEY]
-    write_values(state_dir, held["plan"], held["values"], held["inputs"], held["local_tests"], bool(held.get("lint", False)))
+    write_values(state_dir, held["plan"], held["values"], held["inputs"], (held["local_tests"], "lint" in held and bool(held["lint"])))
     return True

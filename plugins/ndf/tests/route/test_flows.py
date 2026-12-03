@@ -713,7 +713,7 @@ def test_the_lint_fix_after_the_ci_fix_returns_to_the_fixed_push():
 
 
 def _next_of(plan: dict, sid: str) -> str:
-    """ステップの通常の行き先（`next`、無ければ並びの次）。"""
+    """ステップの通常のルート（`next`、無ければ並びの次）。"""
     ids = [s["id"] for s in plan["steps"]]
     step = plan["steps"][ids.index(sid)]
     return step["next"] if "next" in step else ids[ids.index(sid) + 1]
@@ -741,8 +741,8 @@ def test_lint_steps_have_no_route_for_a_check_timeout():
 
 
 def test_shared_fix_steps_keep_pushing_for_the_templates_without_lint():
-    """#5007: 共有の base-sync・fix-base・fix-push の行き先は push のまま。静的解析へ向けるのは impl の上書きだけで、
-    静的解析のステップを持たないほかのテンプレート（merge）の行き先は変わらない。"""
+    """#5007: 共有の base-sync・fix-base・fix-push のルートは push のまま。静的解析へ向けるのは impl の上書きだけで、
+    静的解析のステップを持たないほかのテンプレート（merge）のルートは変わらない。"""
     for sid in ("base-sync", "fix-base", "fix-push"):
         assert route.parts()[sid]["next"] == "push"
     plan = plan_of("merge")

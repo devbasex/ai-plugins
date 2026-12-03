@@ -102,8 +102,8 @@ def test_plan_failure_keeps_the_wait_of_a_passing_github_failure_and_leaves_othe
 
 
 def test_read_values_returns_what_was_written_and_the_last_write_wins(tmp_path):
-    invoke.write_values(tmp_path, "design", {"title": "題"}, {"issues": [1]}, True, False)
-    invoke.write_values(tmp_path, "design", {"title": "直した題"}, {"issues": [1]}, False, False)
+    invoke.write_values(tmp_path, "design", {"title": "題"}, {"issues": [1]}, (True, False))
+    invoke.write_values(tmp_path, "design", {"title": "直した題"}, {"issues": [1]}, (False, False))
     got = invoke.read_values(tmp_path)
     assert got is not None and {k: got[k] for k in ("plan", "values", "inputs", "local_tests")} == {
         "plan": "design",
@@ -126,7 +126,7 @@ def test_values_are_written_without_others_write_under_a_group_writable_umask(tm
     # PR 4307 の r6-2・r6-7: umask によらず書き込み権限を外して公開し、同じ工程が作った値を `ndf answer work` が拒まない
     before = os.umask(0o002)
     try:
-        invoke.write_values(tmp_path, "design", {}, {}, True, False)
+        invoke.write_values(tmp_path, "design", {}, {}, (True, False))
     finally:
         os.umask(before)
     assert (tmp_path / invoke.VALUES_FILE).stat().st_mode & 0o022 == 0 and invoke.read_values(tmp_path) is not None
@@ -141,16 +141,16 @@ def test_writing_values_leaves_the_target_of_a_planted_link_alone(tmp_path, plan
     (tmp_path / planted).symlink_to(target)
     if planted == invoke.VALUES_FILE:
         with pytest.raises(worker_paths.EntryUnsafe):  # リンクの名前は置き換えずに止める（`plan_failure` が precondition にする）
-            invoke.write_values(tmp_path, "design", {}, {}, True, False)
+            invoke.write_values(tmp_path, "design", {}, {}, (True, False))
     else:
-        invoke.write_values(tmp_path, "design", {}, {}, True, False)
+        invoke.write_values(tmp_path, "design", {}, {}, (True, False))
         assert invoke.read_values(tmp_path) is not None
     assert target.read_text(encoding="utf-8") == "消さない" and target.stat().st_mode & 0o777 == 0o664
 
 
 def test_values_others_can_write_are_refused_on_the_stage_path_too(tmp_path):
     # PR 4307 の r6-3: 工程の描画（`_prepared` が読む `read_values`）も、ほかの利用者が書き換えられる値を使わない
-    invoke.write_values(tmp_path, "design", {}, {}, True, False)
+    invoke.write_values(tmp_path, "design", {}, {}, (True, False))
     (tmp_path / invoke.VALUES_FILE).chmod(0o666)
     with pytest.raises(worker_paths.EntryUnsafe) as caught:
         invoke.read_values(tmp_path)
@@ -160,7 +160,7 @@ def test_values_others_can_write_are_refused_on_the_stage_path_too(tmp_path):
 
 def test_clear_values_removes_the_file_from_each_dir_and_skips_dirs_without_it(tmp_path):
     held, bare = tmp_path / "a", tmp_path / "b"
-    invoke.write_values(held, "design", {}, {}, True, False)
+    invoke.write_values(held, "design", {}, {}, (True, False))
     issue_values.clear_values([held, bare])
     assert not (held / invoke.VALUES_FILE).exists() and not bare.exists()
 
@@ -173,7 +173,7 @@ def test_clear_values_removes_the_issue_copies_with_or_without_the_values(tmp_pa
         d.mkdir()
         (d / issue_values.ISSUE_BODY_FILE.format(number=7)).write_text("本文", encoding="utf-8")
         (d / issue_values.ISSUE_TITLE_FILE.format(number=7)).write_text("{}", encoding="utf-8")
-    invoke.write_values(done, "close", {}, {}, True, False)
+    invoke.write_values(done, "close", {}, {}, (True, False))
     issue_values.clear_values([done, stopped])
     assert list(done.iterdir()) == [] and list(stopped.iterdir()) == []
 
@@ -219,7 +219,7 @@ def test_plan_path_builds_again_over_the_values_of_another_plan(tmp_path, monkey
     # 工程の定義を書き換えた後の打ち直し: 同じ保存先に別のテンプレートの values.json があれば使わずに組み直す
     _plan_template(monkeypatch)
     work = tmp_path / "w"
-    invoke.write_values(work, "impl", {"title": "別のプラン"}, {}, True, False)
+    invoke.write_values(work, "impl", {"title": "別のプラン"}, {}, (True, False))
     built = _counting(monkeypatch, "template_values")
     invoke.plan_path(_plan_run({"issues": [1]}), work, tmp_path)
     held = invoke.read_values(work)
@@ -318,7 +318,7 @@ def test_plan_path_rewrites_the_recorded_value_left_by_an_earlier_attempt(tmp_pa
     # 前の試行・直す前の NDF（released_version の無い values.json）が残した値を使わず、今の記録で書き直す
     _release_template(monkeypatch)
     work = tmp_path / "w"
-    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, True, False, held)
+    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, (True, False), held)
     invoke.plan_path(_released_run("release-x", lambda: NOW), work, tmp_path)
     assert worker_kinds.released_of(invoke.read_values(work)) == NOW
 
@@ -326,7 +326,7 @@ def test_plan_path_rewrites_the_recorded_value_left_by_an_earlier_attempt(tmp_pa
 def test_plan_path_removes_the_recorded_value_when_there_is_none_now(tmp_path, monkeypatch):
     _release_template(monkeypatch)
     work = tmp_path / "w"
-    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, True, False, NOW)
+    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, (True, False), NOW)
     invoke.plan_path(_released_run("release-x", lambda: None), work, tmp_path)
     assert not set(worker_kinds.RELEASED_KEYS) & set(invoke.read_values(work))
 
@@ -334,7 +334,7 @@ def test_plan_path_removes_the_recorded_value_when_there_is_none_now(tmp_path, m
 def test_plan_path_does_not_write_when_the_recorded_value_is_the_same(tmp_path, monkeypatch):
     _release_template(monkeypatch)
     work = tmp_path / "w"
-    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, True, False, NOW)
+    worker_kinds.write_values(work, "release-x", {}, {"pr": 3}, (True, False), NOW)
     written = _counting(monkeypatch, "write_released")
     invoke.plan_path(_released_run("release-x", lambda: NOW), work, tmp_path)
     assert written == []
@@ -344,7 +344,7 @@ def test_a_plan_without_the_release_work_never_reads_the_recorded_value(tmp_path
     # 今のテンプレートに release が無ければ、values.json に released_version が残っていても書き直さず、履歴もたどらない
     _release_template(monkeypatch, work="fix")
     work = tmp_path / "w"
-    worker_kinds.write_values(work, "release-x", {}, {}, True, False, NOW)
+    worker_kinds.write_values(work, "release-x", {}, {}, (True, False), NOW)
     written = _counting(monkeypatch, "write_released")
     invoke.plan_path(_released_run("release-x", _fail), work, tmp_path)
     assert written == []
