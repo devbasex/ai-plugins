@@ -788,18 +788,33 @@ def test_issue_5119_assembled_reports_bumped_and_bundled(tmp_path: Path) -> None
     assert result.errors(got) == []
 
 
-def test_pr_5197_the_temporary_worktree_ignores_the_callers_git_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pr_5197_the_temporary_worktree_ignores_the_callers_git_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """r6-1: 呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR` が利用者の作業場所を指していても、承認前の PR を
-    入れる一時の作業場所の取り出し（`reset --hard`）は一時の作業場所だけに書き、利用者のworktreeとインデックスを書き換えない。"""
-    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    入れる一時の作業場所の取り出し（`reset --hard`）は一時の作業場所だけに書き、利用者のworktreeとインデックスを書き換えない。
+
+    r7-1: 呼び手の `GIT_CONFIG` が別のファイルを指していても、リポジトリの設定にある外部の駆動（`filter.<名前>.smudge`）を見落とさず、
+    承認前の PR の属性（`.gitattributes`）が選んでも起動しない。r7-4: 準備は 1 つのリポジトリの 2 つのコミットに絞る。"""
+    work = init_repo(tmp_path / "work")
+    commit_files(work, {"pa/a.txt": "a\n"}, "base")
+    marker = tmp_path / "smudged"
+    head = commit_files(work, {"pa/x.py": "x\n", ".gitattributes": "* filter=pwn\n"}, "head")
+    git_sandbox.sh(work, "reset", "-q", "--hard", "HEAD~1")
+    git_sandbox.sh(work, "config", "filter.pwn.smudge", f"touch {marker}; cat")
     (work / "pa" / "local.txt").write_text("利用者の未コミットのファイル\n", encoding="utf-8")
     git_sandbox.sh(work, "add", "pa/local.txt")
-    staged = git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True)
     git_dir = work / ".git"
-    for key, value in (("GIT_DIR", git_dir), ("GIT_WORK_TREE", work), ("GIT_INDEX_FILE", git_dir / "index"), ("GIT_COMMON_DIR", git_dir)):
+    elsewhere = tmp_path / "elsewhere.cfg"
+    elsewhere.write_text("", encoding="utf-8")
+    for key, value in (
+        ("GIT_DIR", git_dir),
+        ("GIT_WORK_TREE", work),
+        ("GIT_INDEX_FILE", git_dir / "index"),
+        ("GIT_COMMON_DIR", git_dir),
+        ("GIT_CONFIG", elsewhere),
+    ):
         monkeypatch.setenv(key, str(value))
-    with workspace_mod.workspace(git_mod.Git(work), heads[12], hookless=True) as made:
+    with workspace_mod.workspace(git_mod.Git(work), head, hookless=True) as made:
         assert (made.path / "pa" / "x.py").read_text(encoding="utf-8") == "x\n"
-        assert made.git.run("rev-parse", "HEAD").strip() == heads[12]
+    assert not marker.exists()
     assert (work / "pa" / "local.txt").is_file() and not (work / "pa" / "x.py").exists()
-    assert git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True) == staged == "pa/local.txt"
+    assert git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True) == "pa/local.txt"
