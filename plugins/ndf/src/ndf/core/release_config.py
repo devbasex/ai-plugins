@@ -167,6 +167,17 @@ def pair_reaches(pair: ConfigPair, repo: str) -> bool:
     )
 
 
+class QueueAhead(NamedTuple):
+    """キューでこの PR より先に並ぶ項目。`text` はその PR の HEAD の `.ndf/project.json` の本文（ファイルが無ければ None）。
+
+    `known` が偽なら、HEAD の設定を読めていない（HEAD の参照が無い・参照の先が PR の HEAD と違う・blob があるのに本文が無い）。
+    まとめの書式の項目を、その項目自身の設定で分類するのに使う（PR 5197 の r7-2）。"""
+
+    head_ref: str
+    text: Optional[str]
+    known: bool
+
+
 class QueueGroup(NamedTuple):
     """キューの検査（`ndf ci queue-check`）が 1 回の照会で読む値。`*_oid` は各コミットの `.ndf/project.json` の blob の oid。"""
 
@@ -174,10 +185,10 @@ class QueueGroup(NamedTuple):
     group_oid: Optional[str]
     base_oid: Optional[str]
     head_oid: Optional[str]
-    # マージ先の merge queue のグループの方式（`ALLGREEN`・`HEADGREEN`。読めなければ None）と、この PR より先に並ぶ項目の head の
-    # ブランチ名（キューの位置の順）。先に並ぶ項目を確定できなければ None（PR 5197 の r4-2・r5-1）
+    # マージ先の merge queue のグループの方式（`ALLGREEN`・`HEADGREEN`。読めなければ None）と、この PR より先に並ぶ項目
+    # （キューの位置の順）。先に並ぶ項目を確定できなければ None（PR 5197 の r4-2・r5-1・r7-2）
     grouping: Optional[str] = None
-    ahead: Optional[tuple[str, ...]] = ()
+    ahead: Optional[tuple[QueueAhead, ...]] = ()
     # `merge_group.base_sha` と PR の HEAD の `.ndf/project.json` の本文（ファイルが無いか、blob があっても本文を読めなければ None。
     # どちらかは `*_oid` で見分ける）。まとめの PR かを分類するのに使う（PR 5197 の r5-2・r6-4・r6-5）
     base_text: Optional[str] = None
@@ -200,7 +211,9 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         "base": blob(group_base, "oid text"),
     }
     selections["head"] = blob(pr_head, "oid text")
-    entries = github_queue.entries_selection("position headCommit { oid } pullRequest { number headRefName }", "null")
+    config = f"file(path: {json.dumps(production_merge.PROJECT_FILE)}) {{ oid object {{ ... on Blob {{ text }} }} }}"
+    pull = f"number headRefName headRefOid headRef {{ target {{ oid ... on Commit {{ {config} }} }} }}"
+    entries = github_queue.entries_selection(f"position headCommit {{ oid }} pullRequest {{ {pull} }}", "null")
     selections["queue"] = f"mergeQueue(branch: {json.dumps(base_ref)}) {{ configuration {{ mergingStrategy }} {entries} }}"
     _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
     node = got.get("pull")
@@ -219,8 +232,8 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
     return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead, text("base"), text("head"))
 
 
-def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str], Optional[tuple[str, ...]]]:
-    """`mergeQueue` の応答から、グループの方式と、PR `number` より先に並ぶ項目の head のブランチ名（位置の順）を取る。
+def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str], Optional[tuple[QueueAhead, ...]]]:
+    """`mergeQueue` の応答から、グループの方式と、PR `number` より先に並ぶ項目（位置の順。`_ahead_of`）を取る。
 
     先に並ぶ項目は、応答がこのグループを覆うと確かめられたときだけ返す。キューが無い・項目の形が違う・1 ページで読み切れない
     （`github_queue.read_page`）・自分の項目が無いか、自分の項目のコミットが検査するグループのコミット `group_head` でない
@@ -241,8 +254,23 @@ def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str
         pr, pos, commit = n.get("pullRequest"), n.get("position"), n.get("headCommit")
         if not isinstance(pr, dict) or not isinstance(pos, int) or not isinstance(pr.get("number"), int):
             return grouping, None
-        rows.append((pos, pr["number"], text_of(pr.get("headRefName")), commit.get("oid") if isinstance(commit, dict) else None))
+        rows.append((pos, pr["number"], _ahead_of(pr), commit.get("oid") if isinstance(commit, dict) else None))
     own = next(((pos, sha) for pos, num, _, sha in rows if num == number), None)
     if own is None or own[1] != group_head:
         return grouping, None
-    return grouping, tuple(ref for pos, _, ref, _ in sorted(rows) if pos < own[0])
+    return grouping, tuple(item for pos, _, item, _ in sorted(rows, key=lambda row: row[0]) if pos < own[0])
+
+
+def _ahead_of(pr: dict[str, Any]) -> QueueAhead:
+    """キューの項目の PR の応答から、ブランチ名と、その PR の HEAD の設定の本文（`QueueAhead`）を取る。"""
+    ref, head = text_of(pr.get("headRefName")), pr.get("headRef")
+    target = head.get("target") if isinstance(head, dict) else None
+    sha = pr.get("headRefOid")
+    if not isinstance(target, dict) or not isinstance(sha, str) or target.get("oid") != sha or "file" not in target:
+        return QueueAhead(ref, None, False)
+    found = target["file"]
+    if found is None:
+        return QueueAhead(ref, None, True)
+    blob = found.get("object") if isinstance(found, dict) else None
+    text = blob.get("text") if isinstance(blob, dict) else None
+    return QueueAhead(ref, text if isinstance(text, str) else None, isinstance(text, str))

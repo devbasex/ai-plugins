@@ -99,11 +99,17 @@ def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeyp
     assert seen and seen[0][1] == "1" * 40
 
 
-def _queue(grouping: str, ahead_ref: str, more: bool = False, own_commit: str = "1" * 40) -> dict:
+def _queue(
+    grouping: str, ahead_ref: str, more: bool = False, own_commit: str = "1" * 40, ahead_text: Optional[str] = None, ahead_head: bool = True
+) -> dict:
     """`mergeQueue` の応答: 先頭に `ahead_ref` の PR #5、その後ろにこの PR #7（グループのコミット `own_commit`）が並ぶ。
-    `more` なら次のページがある（1 ページで読み切れない）。"""
+    `more` なら次のページがある（1 ページで読み切れない）。#5 の PR の HEAD の設定の本文は `ahead_text`（None ならファイルが無い）。
+    `ahead_head` が偽なら #5 の HEAD の参照が無い（設定を読めない）。"""
+    found = None if ahead_text is None else {"oid": "a" * 40, "object": {"text": ahead_text}}
+    head = {"target": {"oid": "6" * 40, "file": found}} if ahead_head else None
+    ahead = {"number": 5, "headRefName": ahead_ref, "headRefOid": "6" * 40, "headRef": head}
     nodes = [
-        {"position": 1, "headCommit": {"oid": "5" * 40}, "pullRequest": {"number": 5, "headRefName": ahead_ref}},
+        {"position": 1, "headCommit": {"oid": "5" * 40}, "pullRequest": ahead},
         {"position": 2, "headCommit": {"oid": own_commit}, "pullRequest": {"number": 7, "headRefName": "sprint/x"}},
     ]
     page = {"hasNextPage": more, "endCursor": "c" if more else None}
@@ -150,6 +156,16 @@ def test_pr_5197_the_queue_check_ignores_bundle_names_where_the_target_does_not_
     hub, _ = _queued_and_bound(monkeypatch)
     hub.merge_queue = _queue("HEADGREEN", "release/bundle-12")
     assert _queue_check(hub, base_text=_bundle_text("strict")) == 0
+
+
+@pytest.mark.parametrize(("ahead_text", "ahead_head", "passes"), [("bundle", True, False), (None, False, False), ("strict", True, True)])
+def test_pr_5197_the_queue_check_classifies_an_entry_ahead_by_its_own_head_config(monkeypatch, ahead_text, ahead_head, passes) -> None:
+    """PR 5197 の r7-2: マージ先とこの PR の HEAD の設定がまとめの PR を扱わなくても、先に並ぶまとめの書式の項目は、その項目自身の
+    PR の HEAD の設定でも分類する。その設定が扱えば通さず、読めなければ分類できないので通さない。扱わなければ通す。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    text = {"bundle": _bundle_text(), "strict": _bundle_text("strict"), None: None}[ahead_text]
+    hub.merge_queue = _queue("HEADGREEN", "release/bundle-12", ahead_text=text, ahead_head=ahead_head)
+    assert (_queue_check(hub, base_text=_bundle_text("strict")) == 0) is passes
 
 
 def test_pr_5197_the_queue_check_classifies_by_the_pull_head_config_too(monkeypatch) -> None:

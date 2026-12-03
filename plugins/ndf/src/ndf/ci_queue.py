@@ -550,33 +550,56 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
 
     `HEADGREEN` は末尾の項目のチェックだけでグループを入れるので、版数の確かめに落ちたまとめの PR も、後ろの項目のチェックが
     通れば一緒に本番へ入る。`Lander` は入れる前に方式を確かめるが、GitHub から人がキューへ入れた項目はそこを通らないので、
-    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式と並びは `read_queue_group` の
-    同じ照会で読み、GitHub への要求を増やさない。
+    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式と並びと、先に並ぶ項目の
+    HEAD の設定は `read_queue_group` の同じ照会で読み、GitHub への要求を増やさない。
 
-    まとめの PR かは、ブランチ名だけでなく、マージ先（`merge_group.base_sha`）とこの PR の HEAD の設定で決める
-    （`_handles_bundles`。`route_decide.is_bundle_pull` と同じ規則）。どちらの設定もまとめの PR を扱わないリポジトリでは、まとめの
-    書式の名前のブランチも通常の PR なので、後ろの項目を止めない（PR 5197 の r5-2・r6-4）。方式が `ALLGREEN` でなく、設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead`
-    が None）、通さない（PR 5197 の r5-1）。設定を読めなければ、扱うかを決められないので通さない。"""
+    まとめの PR かは、ブランチ名だけでなく設定で決める（`route_decide.is_bundle_pull` と同じ規則）。この項目は、マージ先
+    （`merge_group.base_sha`）とこの PR の HEAD の設定のどちらかが扱えば（`_handles_bundles`）まとめの PR とする（PR 5197 の
+    r5-2・r6-4）。先に並ぶまとめの書式の項目は、その 2 つの設定に加えて、その項目自身の PR の HEAD の設定でも分類する。マージ先で
+    まとめの機能を無効にした後も、先の項目の HEAD の設定が扱うなら、その項目は検査でまとめの PR として扱われ、版数の確かめに
+    落ちうるためである。先の項目の設定を読めず分類できなければ、通さない（PR 5197 の r7-2）。マージ先かこの PR の HEAD の
+    設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead` が None）、通さない（PR 5197 の r5-1・r7-3）。
+    マージ先かこの PR の HEAD の設定を読めなければ、扱うかを決められないので通さない。"""
     if group.grouping == merge_method.ALLGREEN:
         return None
     shown = group.grouping or "読めない"
     try:
-        if not _handles_bundles(group):
-            return None
+        handles = _handles_bundles(group)
     except (ValueError, branch_strategy.StrategyError) as exc:
         return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先か PR の HEAD の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
     if group.ahead is None:
+        if not handles:
+            return None
         return (
             f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
             f"先にまとめの PR があると、末尾の項目のチェックだけで一緒に入るので通さない。{merge_method.ALLGREEN} にする"
         )
-    bundles = [ref for ref in (*group.ahead, group.pull.head_ref) if names_decide.bundle_numbers(ref) is not None]
+    named = [item for item in group.ahead if names_decide.bundle_numbers(item.head_ref) is not None]
+    unknown = [] if handles else [item.head_ref for item in named if _ahead_handles(item) is None]
+    if unknown:
+        return (
+            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶまとめの書式の項目（{', '.join(unknown)}）の"
+            f" PR の HEAD の設定を読めず、まとめの PR か決められない。{merge_method.ALLGREEN} にする"
+        )
+    bundles = [item.head_ref for item in named if handles or _ahead_handles(item)]
+    if handles and names_decide.bundle_numbers(group.pull.head_ref) is not None:
+        bundles.append(group.pull.head_ref)
     if not bundles:
         return None
     return (
         f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、まとめの PR（{', '.join(bundles)}）が並んでいる。"
         f"末尾の項目のチェックだけで先のまとめの PR も入るので通さない。{merge_method.ALLGREEN} にする"
     )
+
+
+def _ahead_handles(item: release_config.QueueAhead) -> Optional[bool]:
+    """先に並ぶ項目 `item` の PR の HEAD の設定が、まとめの PR を扱うか（読めない・検査に通らなければ None。PR 5197 の r7-2）。"""
+    if not item.known:
+        return None
+    try:
+        return _text_handles_bundles(item.text)
+    except (ValueError, branch_strategy.StrategyError):
+        return None
 
 
 def _handles_bundles(group: release_config.QueueGroup) -> bool:
