@@ -34,7 +34,14 @@ def _hub(base: str, text: str | None, file_repo: str | None) -> merge_hub.MergeH
 
 @pytest.mark.parametrize(("base", "text", "file_repo", "verdict", "production"), CASES)
 def test_ci_merge_judges_by_the_source_repo_and_the_text(
-    monkeypatch, capsys, last_result, base, text, file_repo, verdict, production
+    monkeypatch,
+    capsys,
+    last_result,
+    base,
+    text,
+    file_repo,
+    verdict,
+    production,  # noqa: ARG001 production は下の承認資料のテストが使う
 ) -> None:
     hub = _hub(base, text, file_repo)
     monkeypatch.setattr(
@@ -45,7 +52,8 @@ def test_ci_merge_judges_by_the_source_repo_and_the_text(
     ci_cli.main(["merge", "--branch", "sprint/x"])
     found = last_result(capsys.readouterr().out)
     assert found["metrics"]["verdict"] == verdict
-    assert (found["status"], hub.merged) == (("gate", []) if production else ("ok", [7]))
+    # 判定できない（`unknown`）ときも承認を求めずにマージへ進む（#5133 の設計の決定 5。承認資料の「反映され得る」は別の値）
+    assert (found["status"], hub.merged) == ("ok", [7])
 
 
 @pytest.mark.parametrize(("base", "text", "file_repo", "verdict", "production"), CASES)
