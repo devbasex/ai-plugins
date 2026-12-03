@@ -861,11 +861,16 @@ class _Reading(NamedTuple):
     target: merge_approval.MergeTarget
     pair: release_config.ConfigPair
 
-    def expect(self, rejudge: "merge_rejudge.Rejudge", always: bool) -> MergeExpect:
-        """読んだ PR とマージ先の設定の oid から、`GitHub.merge` の直前の確かめの期待値を組む。"""
+    def expect(self, rejudge: "merge_rejudge.Rejudge", always: bool, before: Any = None, queue_only: bool = False) -> MergeExpect:
+        """読んだ PR とマージ先の設定の oid から、`GitHub.merge` の直前の確かめの期待値を組む。
+
+        通常のマージとキュー専用のマージ（`before` にキューへの追加の直前の呼び出し・`queue_only` を真）の両方がここで組む。
+        """
         pull = self.pull
         hook = {"before_verify": rejudge.before_verify} if rejudge.held.outside else {}
-        return MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always=always, **hook)
+        return MergeExpect(
+            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always, before, queue_only=queue_only, **hook
+        )
 
     def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "merge_rejudge.Rejudge") -> dict:
         """`GitHub.merge` の結果から、判定し直した値と担い手を引き継いで結果 JSON を組む（`_merged`）。"""
@@ -878,10 +883,7 @@ def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: 
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
     def send(before: Any) -> MergeOutcome:
-        hook = {"before_verify": rejudge.before_verify} if rejudge.held.outside else {}
-        expect = MergeExpect(
-            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True, **hook
-        )
+        expect = got.expect(rejudge, True, before, queue_only=True)
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:
