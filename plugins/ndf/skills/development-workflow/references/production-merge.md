@@ -190,7 +190,7 @@ hook は通信しないので、worktree の設定だけを読む。人の手に
 
 `ndf ci merge` は、PR の head のブランチ名を、PR を開いてからマージ先が持った設定のどれかで、工程の付ける名前の決まりに照らす。
 決まり（`sprint/`・`design/` の接頭辞、リリースブランチの書式、本番と別のベースブランチの名前）と履歴の読み方は、
-リポジトリの確定仕様（ https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-production-merge-approval.md#工程の外の-pr-と判定できないとき ）の「工程の外の PR と判定できないとき」の表だけに書く。
+NDF の確定仕様（本番のマージの承認）の「工程の外の PR と判定できないとき」の表だけに書く。
 ここには写さず、見分けた結果ごとの承認の扱いだけを示す。
 
 | `ndf ci merge` の見分け | 承認 |
@@ -221,8 +221,7 @@ hook は通信しないので、worktree の設定だけを読む。人の手に
 | `ndf ci merge`（初めの判定） | 読めた設定のどれにも head が合わず、履歴に読めないバージョンがあって決められない | 承認を求めない。読めたバージョンのどれかで合えば、工程の PR として承認を求める |
 | `ndf ci merge`（送信の直前の判定し直し） | 設定か履歴を読めない | 読めるときと同じ順で判定し直す。送るか止まるかは、確定仕様の判定し直しの表（下のリンク）だけで決める。止まったときは、下の「hook に止められたときの打ち直し」の後の、`refused` を理由で分ける箇条に従う |
 
-送信の直前の判定し直しの順と、それぞれの場合に送るか止まるかは、リポジトリの確定仕様の表だけに書く。ここには写さない。
-https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-production-merge-approval.md#%E7%9B%B4%E5%89%8D%E3%81%AE%E7%85%A7%E5%90%88
+送信の直前の判定し直しの順と、それぞれの場合に送るか止まるかは、NDF の確定仕様（本番のマージの承認）の「直前の照合」の表だけに書く。ここには写さない。
 
 `ndf ci merge` は、今の設定を読めれば、`sprint/` などの工程の名前に合う head の PR に、履歴を読めなくても承認を求める。
 初めの判定で承認なしに進むのは、今の設定を読めない PR と、読めた設定のどれにも head が合わず、読めない履歴のために工程の PR か決められない PR である。
@@ -230,7 +229,7 @@ https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-product
 **承認済みの対象との突き合わせに失敗した場合は、判定できない場合に当たらない。** `--approved-config` などで承認した後に設定や PR が変わり、
 `approval_stale` で止まったときは、上の「判定できないとき」の扱いで承認なしに進めない。従来の停止の手順（上の「承認からマージまでの手順」の手順 4 の表）に従い、
 資料を作り直して利用者に承認し直してもらう。判定できないときの扱いが変えるのは承認を求めるかだけで、承認した内容と今の PR の突き合わせは変えない
-（リポジトリの確定仕様 https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-production-merge-approval.md#工程の外の-pr-と判定できないとき の「工程の外の PR と判定できないとき」）。
+（NDF の確定仕様（本番のマージの承認）の「工程の外の PR と判定できないとき」）。
 
 ### hook に止められたときの打ち直し
 
