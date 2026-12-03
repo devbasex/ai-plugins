@@ -41,8 +41,9 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
-**`prs` の入力が無い写しは、`prs` を受けるバージョンの NDF を呼ぶように書き換える。** `prs` が無いと、まとめたリリースの組み立て
-（`assemble --prs`）が渡す入力を workflow が受けず、本番ブランチへまだ入っていないスプリントの PR をマージして組めない。
+**`prs` の入力が無い写しは、既存の workflow に入力 `prs` を追加し、`prs` を受けるバージョンの NDF を呼ぶように書き換える。**
+組み立てを起動するときに `prs` にスプリントの PR を指定すると、workflow がその値を `ndf release-steps assemble --prs` に渡す。
+`prs` が無い写しでは、本番ブランチへまだ入っていないスプリントの PR をマージしてリリースを組み立てられない。
 書き換えは次のとおり行う。
 
 1. 写しの `workflow_dispatch` に入力 `prs` を、ジョブの `with` に `prs` を足す（今のテンプレートと同じ定義）
