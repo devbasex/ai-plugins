@@ -209,7 +209,7 @@ def write_values(
     """
     local_tests, lint = shape
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    held = {"plan": plan, "values": dict(values), "inputs": dict(inputs), "local_tests": local_tests, "lint": lint, "at": at}
+    held = {**plan_values(plan, values, local_tests, lint), "inputs": dict(inputs), "at": at}
     held.update(_released_fields(released))
     with worker_paths.open_or_create(state_dir) as wd:
         worker_paths.write_file(wd, VALUES_FILE, json.dumps(held, ensure_ascii=False), private=True)
