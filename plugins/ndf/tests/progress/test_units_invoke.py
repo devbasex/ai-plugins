@@ -413,29 +413,28 @@ OK_DONE = result.result("plan", result.OK, "通った")
 
 
 @pytest.mark.parametrize(
-    ("state", "head", "local_tests", "expected"),
+    ("state", "head", "expected"),
     [
-        (_state(None, ran=False), HEAD, True, ("run", False, None)),
-        (_state(OK_DONE, merge="ci_pending", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("merge", False, None)),
-        (_state(OK_DONE, merge="infra_wait", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("merge", False, None)),
-        (_state(OK_DONE, reviewed=HEAD), HEAD, True, ("merge", False, None)),
+        (_state(None, ran=False), HEAD, ("run", False, None)),
+        (_state(OK_DONE, merge="ci_pending", reviewed=HEAD, stopped_head=HEAD), HEAD, ("merge", False, None)),
+        (_state(OK_DONE, merge="infra_wait", reviewed=HEAD, stopped_head=HEAD), HEAD, ("merge", False, None)),
+        (_state(OK_DONE, reviewed=HEAD), HEAD, ("merge", False, None)),
         # マージを待つ回でも、HEAD がレビューした HEAD と違えばレビューからやり直す
-        (_state(OK_DONE, merge="ci_pending", reviewed=OTHER, stopped_head=OTHER), HEAD, True, ("run", True, "test")),
-        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("run", True, "push")),
-        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=OTHER), HEAD, True, ("run", True, "test")),
-        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=OTHER), HEAD, False, ("run", True, "push")),
-        (_state(_stopped_at("review"), stopped_head=HEAD), HEAD, True, ("run", True, "push")),
-        (_state(_stopped_at("review-delta"), stopped_head=None), HEAD, True, ("run", True, "test")),
-        (_state(_stopped_at("resolved"), stopped_head=OTHER), HEAD, False, ("run", True, "push")),
-        (_state(_stopped_at("ci"), stopped_head=OTHER), HEAD, True, ("run", True, "test")),
-        (_state(_stopped_at("ci"), stopped_head=None), HEAD, False, ("run", True, "push")),
-        (_state(_stopped_at("ci"), stopped_head=HEAD), HEAD, True, ("run", False, None)),
-        (_state(_stopped_at("test"), stopped_head=OTHER), HEAD, True, ("run", False, None)),
-        (_state(_stopped_at("work"), stopped_head=None), HEAD, True, ("run", False, None)),
+        (_state(OK_DONE, merge="ci_pending", reviewed=OTHER, stopped_head=OTHER), HEAD, ("run", True, "test")),
+        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, ("run", True, "push")),
+        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=OTHER), HEAD, ("run", True, "test")),
+        (_state(_stopped_at("review"), stopped_head=HEAD), HEAD, ("run", True, "push")),
+        (_state(_stopped_at("review-delta"), stopped_head=None), HEAD, ("run", True, "test")),
+        (_state(_stopped_at("resolved"), stopped_head=OTHER), HEAD, ("run", True, "test")),
+        (_state(_stopped_at("ci"), stopped_head=OTHER), HEAD, ("run", True, "test")),
+        (_state(_stopped_at("ci"), stopped_head=None), HEAD, ("run", True, "test")),
+        (_state(_stopped_at("ci"), stopped_head=HEAD), HEAD, ("run", False, None)),
+        (_state(_stopped_at("test"), stopped_head=OTHER), HEAD, ("run", False, None)),
+        (_state(_stopped_at("work"), stopped_head=None), HEAD, ("run", False, None)),
         # 実装のプランの確かめで止まった回は、後のステップから始めずに確かめから流し直す（#3702）
-        (_state(_stopped_at("guard"), stopped_head=OTHER), HEAD, True, ("run", False, None)),
-        (_state(None), HEAD, True, ("run", False, None)),
-        (_state(result.result("plan", result.GATE, "待つ")), HEAD, True, ("run", False, None)),
+        (_state(_stopped_at("guard"), stopped_head=OTHER), HEAD, ("run", False, None)),
+        (_state(None), HEAD, ("run", False, None)),
+        (_state(result.result("plan", result.GATE, "待つ")), HEAD, ("run", False, None)),
     ],
     ids=[
         "回が無い",
@@ -445,12 +444,11 @@ OK_DONE = result.result("plan", result.OK, "通った")
         "マージの待ちで HEAD が違う",
         "マージを拒まれ HEAD が同じ",
         "マージを拒まれ HEAD が違う",
-        "マージを拒まれ HEAD が違いテストを外す",
         "レビューで止まり HEAD が同じ",
         "差分のレビューで止まり止まった HEAD が無い",
-        "未解決で止まり HEAD が違いテストを外す",
+        "未解決で止まり HEAD が違う",
         "テストより後で止まり HEAD が違う",
-        "テストより後で止まり止まった HEAD が無くテストを外す",
+        "テストより後で止まり止まった HEAD が無い",
         "テストより後で止まり HEAD が同じ",
         "テストで止まった",
         "作業で止まった",
@@ -459,8 +457,8 @@ OK_DONE = result.result("plan", result.OK, "通った")
         "承認の待ち",
     ],
 )
-def test_resume_of_follows_the_table(state, head, local_tests, expected):
-    got = units_flow.resume_of(state, head, local_tests)
+def test_resume_of_follows_the_table(state, head, expected):
+    got = units_flow.resume_of(state, head)
 
     assert (got.action, got.new_round, got.start) == expected
 

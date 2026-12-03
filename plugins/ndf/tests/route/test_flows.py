@@ -13,7 +13,7 @@ from ndf.core.plan.transition_decide import Outcome
 
 from ndf.domains.crossreview import changes
 
-from ._flow import fake_bin, gate, git, plan_of, repo_with_base, run_step, step_of, stopped, walk
+from ._flow import fake_bin, gate, git, plan_of, repo_with_base, run_step, step_of, stopped, values, walk
 
 import scenes
 from impl_plan_shape import assert_no_local_tests, impl_routes, no_lint_ndf_settings, routes_of
@@ -44,7 +44,7 @@ def test_ci_fix_runs_failed_tests_locally_before_push():
     first_ci = visited.index("ci")
     after = visited[first_ci + 1 :]
     assert after[:6] == ["repeat-check", "ci-fix", "ci-local", "repeat-check", "ci-fix", "ci-local"]
-    assert after[6] == "push-fixed"
+    assert after[6:8] == ["lint-fixed", "push-fixed"]
     assert visited.count("ci") == 2
     assert state.status == OK
 
@@ -60,7 +60,7 @@ def test_push_rejected_twice_goes_to_fix_push():
     """#1653: 打ち直しても断られれば、push 前の検査の指摘を worker が直す（fix-push）へ進む。"""
     visited, _ = walk(plan_of("implement"), {"push": [stopped("push_rejected"), stopped("push_rejected")]})
     i = visited.index("fix-push")
-    assert visited[i - 2 : i + 2] == ["push", "push", "fix-push", "push"]
+    assert visited[i - 2 : i + 3] == ["push", "push", "fix-push", "lint", "push"]
 
 
 def _design_merge_returns_to_base_sync_on_conflict():
@@ -291,7 +291,7 @@ def test_impl_ci_failure_before_the_review_is_fixed_without_reviewing():
     i = visited.index("ci-before-review")
     assert visited[i + 1 : visited.index("review")] == [
         "repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review", "repeat-check-before-review",
-        "ci-fix-before-review", "ci-local-before-review", "push", "pr", "conflict-check", "ci-before-review", "base-fetch",
+        "ci-fix-before-review", "ci-local-before-review", "lint", "push", "pr", "conflict-check", "ci-before-review", "base-fetch",
     ]  # fmt: skip
     assert state.status == OK
 
@@ -302,7 +302,7 @@ def test_impl_check_failure_before_the_review_is_fixed_and_pushed_without_the_lo
     visited, state = walk(plan_of("implement"), {"ci-before-review": [stopped("check_failed")]})
     i = visited.index("ci-before-review")
     assert visited[i + 1 : visited.index("review")] == [
-        "repeat-check-lint-before-review", "ci-fix-lint-before-review", "push", "pr", "conflict-check", "ci-before-review",
+        "repeat-check-lint-before-review", "ci-fix-lint-before-review", "lint", "push", "pr", "conflict-check", "ci-before-review",
         "base-fetch",
     ]  # fmt: skip
     assert state.status == OK
@@ -335,7 +335,7 @@ def test_base_merge_conflict_is_fixed_before_the_first_push(purpose):
     visited, state = walk(plan_of(purpose), {"base-merge": [stopped("base_conflict")]})
     i = visited.index("base-merge")
     between = visited[i + 1 : visited.index("push")]
-    assert between == (["fix-base"] if purpose == "implement" else ["fix-base-merge", "design-check", "base-merge"])
+    assert between == (["fix-base", "lint"] if purpose == "implement" else ["fix-base-merge", "design-check", "base-merge"])
     assert state.status == OK
 
 
@@ -344,7 +344,7 @@ def test_conflicted_pr_before_the_review_is_synced_instead_of_waiting_for_ci():
     for purpose, sync in (("implement", "base-sync"), ("design", "base-merge")):
         visited, state = walk(plan_of(purpose), {"ci-before-review": [stopped("base_conflict")]})
         i = visited.index("ci-before-review")
-        assert visited[i + 1 : i + 3] == [sync, "push"], purpose
+        assert visited[i + 1 : i + 3] == [sync, "lint" if purpose == "implement" else "push"], purpose
         assert visited.index("review") > i and state.status == OK, purpose
 
 
@@ -432,8 +432,8 @@ def test_impl_plan_ends_when_ci_passes_at_the_reviewed_head():
     """#3879 決定 2: 実装のプランは単位の PR をレビューしてから CI を待ち、CI が通った HEAD がレビューした HEAD なら終える。"""
     visited, state = walk(plan_of("implement"), {})
     assert visited == [
-        "done-check", "guard", "work", "acceptance", "test", "base-merge", "push", "pr", "conflict-check", "ci-before-review",
-        "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
+        "done-check", "guard", "work", "acceptance", "test", "base-merge", "lint", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch", "review", "lint-reviewed", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
     ]  # fmt: skip
     assert state.status == OK
 
@@ -444,8 +444,10 @@ def test_impl_plan_reviews_the_commits_after_the_reviewed_head():
     script = {"ci": [stopped("test_failed")], "head-reviewed": [stopped("unreviewed")]}
     visited, state = walk(plan_of("implement"), script)
     first = visited.index("head-reviewed")
-    assert visited[visited.index("ci") + 1 : first] == ["repeat-check", "ci-fix", "ci-local", "push-fixed", "ci"]
-    assert visited[first:] == ["head-reviewed", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved"]
+    assert visited[visited.index("ci") + 1 : first] == ["repeat-check", "ci-fix", "ci-local", "lint-fixed", "push-fixed", "ci"]
+    assert visited[first:] == [
+        "head-reviewed", "review", "lint-reviewed", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved"
+    ]  # fmt: skip
     assert state.status == OK
 
 
@@ -457,8 +459,8 @@ def test_impl_reviews_the_fix_of_the_last_round_before_ci():
     visited, state = walk(plan_of("implement"), script)
     first = visited.index("review")
     assert visited[first:] == [
-        "review", "mark-unresolved", "push-reviewed", "review-head", "review", "push-reviewed", "review-head", "ci",
-        "head-reviewed", "resolved",
+        "review", "mark-unresolved", "lint-reviewed", "push-reviewed", "review-head", "review", "lint-reviewed", "push-reviewed",
+        "review-head", "ci", "head-reviewed", "resolved",
     ]  # fmt: skip
     assert (state.status, state.kind) == (STOPPED, "incomplete")
 
@@ -663,3 +665,96 @@ def test_single_render_of_the_impl_plan_without_lint_suites_keeps_its_steps(tmp_
     assert routes_of(plan) == impl_routes(ci_only)
     if ci_only:
         assert_no_local_tests(plan)
+
+
+# --- push の前の静的解析のステップ（#5007） -----------------------------------------------------
+
+
+def test_impl_plan_does_not_push_until_the_lint_passes():
+    """#5007 の条件 3: 静的解析が落ちると、同じ原因の続きを数えて直す worker を起動し、静的解析を打ち直す。通るまで push を打たない。"""
+    visited, state = walk(plan_of("implement"), {"lint": [stopped("check_failed"), stopped("check_failed")]})
+    i = visited.index("lint")
+    assert visited[i : i + 8] == ["lint", "lint-repeat", "lint-fix", "lint", "lint-repeat", "lint-fix", "lint", "push"]
+    assert state.status == OK
+
+
+def test_impl_plan_stops_when_the_same_lint_failure_goes_past_the_limit():
+    """#5007 の条件 4: 同じ原因の続きが上限を超えたら、直す worker を起動せずに fix_limit で止まる。"""
+    visited, state = walk(plan_of("implement"), {"lint": [stopped("check_failed")], "lint-repeat": [stopped("fix_limit")]})
+    assert visited[-2:] == ["lint", "lint-repeat"] and "push" not in visited
+    assert (state.status, state.kind) == (STOPPED, "fix_limit")
+
+
+def test_the_lint_fix_before_the_reviewed_push_returns_to_the_reviewed_push():
+    """#5007 の条件 3: レビューの後の静的解析の落ちを直したら、元の push（push-reviewed）へ進み、pr と ci-before-review を通り直さない。
+    直したコミットは、レビューした HEAD と違うので review-head がレビューへ戻す。"""
+    script = {"lint-reviewed": [stopped("check_failed")], "review-head": [stopped("unreviewed")]}
+    visited, state = walk(plan_of("implement"), script)
+    first = visited.index("lint-reviewed")
+    assert visited[first : first + 6] == [
+        "lint-reviewed",
+        "lint-repeat-reviewed",
+        "lint-fix-reviewed",
+        "lint-reviewed",
+        "push-reviewed",
+        "review-head",
+    ]
+    assert visited[first + 6] == "review"
+    assert visited.count("pr") == 1 and visited.count("ci-before-review") == 1 and state.status == OK
+
+
+def test_the_lint_fix_after_the_ci_fix_returns_to_the_fixed_push():
+    """#5007 の条件 3: CI の修正の後の静的解析の落ちを直したら、元の push（push-fixed）へ進む。"""
+    script = {"ci": [stopped("test_failed")], "lint-fixed": [stopped("check_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("ci-local")
+    assert visited[i + 1 : i + 6] == ["lint-fixed", "lint-repeat-fixed", "lint-fix-fixed", "lint-fixed", "push-fixed"]
+    assert visited.count("pr") == 1 and state.status == OK
+
+
+def _next_of(plan: dict, sid: str) -> str:
+    """ステップの通常の行き先（`next`、無ければ並びの次）。"""
+    ids = [s["id"] for s in plan["steps"]]
+    step = plan["steps"][ids.index(sid)]
+    return step["next"] if "next" in step else ids[ids.index(sid) + 1]
+
+
+@pytest.mark.parametrize("local_tests", [True, False])
+def test_every_route_toward_a_push_passes_the_lint(local_tests: bool):
+    """#5007 の条件 5: 修正の後に push へ向かうルートは、CI テストの設定がある・無いのどちらでも静的解析を通る。"""
+    plan = route.render(route.choose("implement"), values("implement"), local_tests=local_tests)
+    expected = {
+        "review": "lint-reviewed", "mark-unresolved": "lint-reviewed", "fix-push": "lint", "fix-base": "lint", "base-sync": "lint",
+        "ci-fix-lint-before-review": "lint", "base-merge": "lint",
+        **({"ci-local-before-review": "lint", "ci-local": "lint-fixed"} if local_tests else {"ci-fix-before-review": "lint", "ci-fix": "lint-fixed"}),
+    }  # fmt: skip
+    assert {sid: _next_of(plan, sid) for sid in expected} == expected
+
+
+def test_lint_steps_have_no_route_for_a_check_timeout():
+    """#5007 の条件 6: 静的解析のステップは check_timeout へのルートを持たず、停止理由の定義のとおり人へ戻る。"""
+    plan = plan_of("implement")
+    for step in plan["steps"]:
+        assert "check_timeout" not in json.dumps(step.get("on_cause", {}))
+    visited, state = walk(plan, {"lint": [stopped("check_timeout")]})
+    assert visited[-1] == "lint" and (state.status, state.kind) == (STOPPED, "check_timeout")
+
+
+def test_shared_fix_steps_keep_pushing_for_the_templates_without_lint():
+    """#5007: 共有の base-sync・fix-base・fix-push の行き先は push のまま。静的解析へ向けるのは impl の上書きだけで、
+    静的解析のステップを持たないほかのテンプレート（merge）の行き先は変わらない。"""
+    for sid in ("base-sync", "fix-base", "fix-push"):
+        assert route.parts()[sid]["next"] == "push"
+    plan = plan_of("merge")
+    assert not {s["id"] for s in plan["steps"] if s["id"].startswith("lint")}
+    for sid in ("base-sync", "fix-base", "fix-push"):
+        if sid in {s["id"] for s in plan["steps"]}:
+            assert _next_of(plan, sid) == "push"
+
+
+@pytest.mark.parametrize("local_tests", [True, False])
+def test_the_plan_without_lint_suites_has_no_lint_steps(local_tests: bool):
+    """#5007 の条件 7: 静的解析の suite が無い設定（lint が偽）では、静的解析のステップが無く、Task 1 のプランと一致する。"""
+    plan = route.render(route.choose("implement"), values("implement"), local_tests=local_tests, lint=False)
+    assert routes_of(plan) == impl_routes(not local_tests)
+    assert "lint-fix" not in json.dumps(plan)

@@ -307,8 +307,14 @@ def ci_only(project: Mapping[str, Any]) -> bool:
     return scoped.ci_only(test if isinstance(test, Mapping) else {})
 
 
+def has_lint_suites(project: Mapping[str, Any]) -> bool:
+    """設定（`_project` が読んだもの）に静的解析の suite（`kind: lint`）が 1 本以上あるか（#5007）。"""
+    test = definition.dig(project, "test")
+    return bool(scoped.lint_suites(test if isinstance(test, Mapping) else {}))
+
+
 def template_values(
-    t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool
+    t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool, lint: bool = True
 ) -> dict[str, route.Value]:
     """テンプレートの差し込みの値。工程の入力と出所の表（`FILL_SOURCES`）から埋め（`_fill_from_sources`）→ 打った場所
     （`route.derived_locally`）→ 課題の題と本文（`_fill_from_issue`）→ マージの方式（`route.derived_merge_method`）→
@@ -331,7 +337,7 @@ def template_values(
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
     _require_approval_record(t, run)
-    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
+    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests, lint=lint)
     values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
@@ -391,13 +397,13 @@ def _merge_method_first(
 
 
 def _fill_from_sources(
-    t: route.Template, run: StageRun, *, project: Mapping[str, Any], local_tests: bool
+    t: route.Template, run: StageRun, *, project: Mapping[str, Any], local_tests: bool, lint: bool = True
 ) -> tuple[tuple[str, ...], dict[str, route.Value], dict[str, str]]:
     """工程の入力と呼び出しの上書き（`run.overrides`）、出所の表（`FILL_SOURCES`）のうち課題を除く出所から埋めた値。プランが
     使う差し込みの名前・その値・入力にも上書きにも無く出所の表から求める差し込み → 出所（課題の出所は呼び手が
     `_fill_from_issue` で後から埋める）を返す。"""
     values = {**{k: _param_value(v) for k, v in run.inputs.items() if k in t.params}, **run.overrides}
-    names = route.needed(t, local_tests=local_tests, given=values)
+    names = route.needed(t, local_tests=local_tests, lint=lint, given=values)
     wanted = {n: FILL_SOURCES[n] for n in names if n not in values and n in FILL_SOURCES}
     values = {**values, **_fill_from_project(project, wanted), **_fill_branch(run, wanted), **_fill_gate(wanted)}
     return names, {**values, **_fill_refs(t, values, run)}, wanted
@@ -528,7 +534,7 @@ def _missing(names: Sequence[str], values: Mapping[str, route.Value], sources: M
 
 
 class PreparedPlan(NamedTuple):
-    """組んだ差し込みと描画の条件（手元のテストのステップを含めるか）。
+    """組んだ差し込みと描画の条件（手元のテストと静的解析のステップを含めるか）。
 
     `released` は組んだか読んだ `values.json` が今持つ記録済みの値。`uses_released` は `prepare_plan` が初回に判定した
     「記録済みの値を使うプランか」で、`_prepared` が使い回す回は None（判定していない。#4513）。
@@ -537,6 +543,7 @@ class PreparedPlan(NamedTuple):
     template: route.Template
     values: dict[str, route.Value]
     local_tests: bool
+    lint: bool
     released: Optional[Recorded] = None
     uses_released: Optional[bool] = None
 
@@ -565,9 +572,10 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     work_dir.mkdir(parents=True, exist_ok=True)
     project = _project(work_location(run, cwd))
     local_tests = not ci_only(project)
-    values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
+    lint = has_lint_suites(project)
+    values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests, lint=lint)
     gaps: dict[str, str] = {}
-    kinds = route.kinds_of(t, local_tests)
+    kinds = route.kinds_of(t, local_tests, lint=lint)
     for kind in kinds:
         gaps.update(kind_gaps(kind, values, run.inputs, sources=FILL_SOURCES, covers=route.LAUNCH_SOURCES))
     if gaps:
@@ -575,8 +583,8 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     # 記録済みの値を使うプランだけ、リリース承認ゲートの回答を探して同じ書き込みで残す（#4513。使わないプランは履歴をたどらない）
     uses = uses_released(kinds)
     released = run.released() if uses else None
-    write_values(work_dir, run.name, values, run.inputs, local_tests, released)
-    return PreparedPlan(t, values, local_tests, released, uses)
+    write_values(work_dir, run.name, values, run.inputs, local_tests, lint, released)
+    return PreparedPlan(t, values, local_tests, lint, released, uses)
 
 
 def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
@@ -586,7 +594,7 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
     """
     t, held = _template_of(run), places.relocated(read_values(work_dir), places.read_pair(cwd))
     if t is not None and held is not None and held["plan"] == run.name:
-        return PreparedPlan(t, held["values"], held["local_tests"], released_of(held))
+        return PreparedPlan(t, held["values"], held["local_tests"], held["lint"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
     assert prepared is not None  # 単位に分けない呼び出し（`invoke` が `plain` にしたもの）だけがここへ来る
     return prepared
@@ -607,9 +615,9 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     """
     ready = _prepared(run, work_dir, cwd)
     if ready.uses_released is not None:  # 工程の初回: prepare_plan の判定と書き込みをそのまま使う
-        plan = route.render(ready.template, ready.values, local_tests=ready.local_tests)
+        plan = route.render(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
     else:  # 保存済みの values.json からの再開: 今のテンプレートで判定し、記録済みの値が変わったときだけ書き直す
-        plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests)
+        plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
         if uses_released(kinds) and (now := run.released()) != ready.released:
             write_released(work_dir, now)
     name = f"{run.name}.json"
@@ -696,9 +704,9 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
         start = plan_start(work_dir, pair)
         start = start if start is not None else run.start
     attempt = plan_attempt(run, work_dir, pair)
-    argv = ndf_command(
-        PLAN, "next", str(plan_path(run, work_dir, cwd)), *(["--from", start] if start else []), "--state-dir", str(work_dir)
-    )
+    path = plan_path(run, work_dir, cwd)
+    start = route.restart_step(json.loads(path.read_text(encoding="utf-8")), start) if start else start
+    argv = ndf_command(PLAN, "next", str(path), *(["--from", start] if start else []), "--state-dir", str(work_dir))
     for key, value in run.inputs.items():
         if key != "worktree":
             argv += ["--set", f"{key}={_set_value(value)}"]

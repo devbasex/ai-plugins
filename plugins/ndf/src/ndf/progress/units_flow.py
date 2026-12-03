@@ -610,7 +610,7 @@ def stopped_step(done: Optional[Mapping[str, Any]]) -> Optional[str]:
     return step if isinstance(step, str) else None
 
 
-def resume_of(state: RoundState, head: str, local_tests: bool) -> Resume:
+def resume_of(state: RoundState, head: str) -> Resume:
     """打ち直しの扱い（docs/specifications/ndf-implement-stage-review-units.md の「打ち直し」の表。上の行を先に当てる）。`head` は、スプリントブランチをマージした後の単位の作業場所の HEAD。
 
     マージだけを打ち直すのは、マージが CI の待ち（マージキューの待ちを含む）か基盤の待ちで止まった回と、`impl` の成功の後にマージの結果を
@@ -625,7 +625,7 @@ def resume_of(state: RoundState, head: str, local_tests: bool) -> Resume:
         return Resume("merge", False, None)
     step = stopped_step(state.done)
     moved = state.stopped_head != head
-    retest = "test" if local_tests else "push"
+    retest = "test"  # 組んだプランにあるステップへの合わせは `plan_argv` が `route.restart_step` で行う（#5007 の決定 5）
     if finished or step in REVIEW_STEPS:
         return Resume("run", True, retest if moved else "push")
     if step is not None and route.stopped_after_test(step) and moved:

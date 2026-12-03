@@ -32,7 +32,7 @@ ANSWER_TARGETS = (END, STOP)
 # 作業を worker に起動するステップの引数の始まり（差し込み `{{worker}}` の既定。作業の名前は最後の語）
 WORKER_COMMAND = (result.ENTRY, "answer", "work")
 # テストと CI の失敗を直す作業。入った元の停止理由を引き上げの理由にし、費用を実装の割り付けに手戻りとして負わせる（#2944）
-CHECK_FIXES = frozenset({"fix", "ci-fix"})
+CHECK_FIXES = frozenset({"fix", "ci-fix", "lint-fix"})
 
 
 def retry_cause_env() -> str:

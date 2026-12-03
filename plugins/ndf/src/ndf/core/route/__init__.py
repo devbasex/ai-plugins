@@ -90,6 +90,14 @@ PR_SOURCE = "pr_source"
 BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
 LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review")
+# push の前に静的解析を打つステップと、落ちたときに数えて直すステップの組。設定に静的解析の suite が無いリポジトリのプランからは外す（#5007）
+LINT_STEPS = (
+    "lint", "lint-repeat", "lint-fix",
+    "lint-reviewed", "lint-repeat-reviewed", "lint-fix-reviewed",
+    "lint-fixed", "lint-repeat-fixed", "lint-fix-fixed",
+)  # fmt: skip
+# 単位の再開で流し直す始まりの候補（この順。組んだプランにある最初のステップを選ぶ。#5007 の決定 5）
+RESTART_STEPS = ("test", "lint", "push")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
 # CI を待つステップ（レビューの前と後。#4850 の決定 14）
 CI_WAIT_STEPS = ("ci-before-review", "ci")
@@ -206,11 +214,12 @@ def _splice(step: dict[str, Any]) -> dict[str, Any]:
     return step
 
 
-def expanded(t: Template, *, local_tests: bool = True) -> dict[str, Any]:
-    """`use` を開いたプランの形（差し込みは埋めない）。`local_tests` が偽なら手元のテストのステップを外す。"""
+def expanded(t: Template, *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]:
+    """`use` を開いたプランの形（差し込みは埋めない）。`local_tests` が偽なら手元のテストのステップを、`lint` が偽なら静的解析のステップを外す。"""
     plan = copy.deepcopy(dict(t.plan))
     plan["steps"] = [_expand_step(s) for s in plan["steps"]]
-    return plan if local_tests else without_steps(plan, LOCAL_TEST_STEPS)
+    drop = [*([] if local_tests else LOCAL_TEST_STEPS), *([] if lint else LINT_STEPS)]
+    return without_steps(plan, drop) if drop else plan
 
 
 def _plain_next(found: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -254,6 +263,18 @@ def without_steps(plan: Mapping[str, Any], ids: Iterable[str]) -> dict[str, Any]
     found = list(plan["steps"])
     moved = _successors(found, drop)
     return {**plan, "steps": [_retarget(s, moved) for s in found if s["id"] not in drop]}
+
+
+def restart_step(plan: Mapping[str, Any], start: str) -> str:
+    """単位を流し直す始まり `start` を、組んだプランにあるステップへ合わせる（#5007 の決定 5）。
+
+    `start` がプランにあればそのまま返す。無く、`start` が `RESTART_STEPS` にあれば、それより後ろでプランにある最初のステップを返す。
+    どちらでもなければ `start` を返す。
+    """
+    ids = {str(s["id"]) for s in plan["steps"]}
+    if start in ids or start not in RESTART_STEPS:
+        return start
+    return next((x for x in RESTART_STEPS[RESTART_STEPS.index(start) :] if x in ids), start)
 
 
 def may_read_pr_number(plan: Mapping[str, Any], start: str, writer: str) -> bool:
@@ -359,29 +380,29 @@ def _value_of(name: str, given: Mapping[str, Value], defs: Mapping[str, Param]) 
     return value
 
 
-def _used_by(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> set[str]:
+def _used_by(t: Template, *, local_tests: bool = True, lint: bool = True, given: Collection[str] = ()) -> set[str]:
     """テンプレートのプランが使う差し込みと、補いの元（`LAUNCH_SOURCES`・`REVIEW_SOURCES`）。"""
-    used = acceptance_args.with_sources(used_names(expanded(t, local_tests=local_tests)), given)
+    used = acceptance_args.with_sources(used_names(expanded(t, local_tests=local_tests, lint=lint)), given)
     if t.name not in REVIEW_SOURCES or (REVIEW_FILLED & used) <= set(given):
         return used
     return used.union(REVIEW_SOURCES[t.name])
 
 
-def needed(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> tuple[str, ...]:
+def needed(t: Template, *, local_tests: bool = True, lint: bool = True, given: Collection[str] = ()) -> tuple[str, ...]:
     """組むプランが使う差し込みの名前と補いの元（手元のテストのステップを外せば、そこだけが使う名前は要らない）。
 
     補いの元は、補う差し込みの値を `given` に持たないときだけ求める（`acceptance` を渡した課題を束ねた単位は、単独の
     `issue` を持たなくても組める。PR 3888 の指摘）。
     """
-    used = _used_by(t, local_tests=local_tests, given=given)
+    used = _used_by(t, local_tests=local_tests, lint=lint, given=given)
     return tuple(n for n in t.params if n in used)
 
 
-def resolve(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> dict[str, Value]:
+def resolve(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> dict[str, Value]:
     """差し込みの値を決める（与えた値 → 既定）。テンプレートに無い名前・欠けた値・並びかの食い違いは `RouteError`。"""
     defs = params()
     _check_unknown(t, given)
-    found = {name: _value_of(name, given, defs) for name in needed(t, local_tests=local_tests, given=given)}
+    found = {name: _value_of(name, given, defs) for name in needed(t, local_tests=local_tests, lint=lint, given=given)}
     values = {name: value for name, value in found.items() if value is not None}
     missing = [name for name, value in found.items() if value is None]
     if missing:
@@ -444,19 +465,20 @@ def _by_body_from(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[
     return {**plan, "steps": [{**b, "run": [*s[BODY_FROM], *b["run"]]} if use and BODY_FROM in s else b for s, b in found]}
 
 
-def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> dict[str, Any]:
+def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> dict[str, Any]:
     """テンプレートを埋めたプラン（`model.parse` を通る形）。誤りは `RouteError`。
 
     `local_tests` が偽（CI テストの設定 `test.ci.only` があるリポジトリ）なら、手元でテストを打つステップ
-    （`LOCAL_TEST_STEPS`）を外して組む。テストは CI の結果で確かめる。`{{refactor}}` の起動で経路を組み替える（`_by_refactor_gate`）。
+    （`LOCAL_TEST_STEPS`）を外して組む。テストは CI の結果で確かめる。`lint` が偽（設定に静的解析の suite が無い）なら、
+    静的解析のステップ（`LINT_STEPS`）を外して組む。`{{refactor}}` の起動で経路を組み替える（`_by_refactor_gate`）。
     """
-    return rendered(t, given, local_tests=local_tests)[0]
+    return rendered(t, given, local_tests=local_tests, lint=lint)[0]
 
 
-def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> tuple[dict[str, Any], list[str]]:
+def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = True, lint: bool = True) -> tuple[dict[str, Any], list[str]]:
     """`render` と同じプランと、埋める前の形（`_by_refactor_gate` で組み替えたもの）から取った作業の名前（現れた順。#4513）。"""
-    values = resolve(t, given, local_tests=local_tests)
-    shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values), values)
+    values = resolve(t, given, local_tests=local_tests, lint=lint)
+    shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests, lint=lint), values), values)
     plan = _fill(shape, values)
     _drop_empty_touches(plan)
     try:
@@ -494,23 +516,23 @@ def work_names(plan: Any) -> list[str]:
     return named + [n for v in plan for n in work_names(v)]
 
 
-def _default_worker(t: Template, given: Collection[str], local_tests: bool) -> bool:
+def _default_worker(t: Template, given: Collection[str], local_tests: bool, lint: bool = True) -> bool:
     """プランが既定の worker（`ndf answer work`）で作業を起動するか（`worker` を渡さず、プランが `{{worker}}` を使う）。"""
-    return "worker" not in given and "worker" in needed(t, local_tests=local_tests, given=given)
+    return "worker" not in given and "worker" in needed(t, local_tests=local_tests, lint=lint, given=given)
 
 
-def kinds_of(t: Template, local_tests: bool) -> list[str]:
+def kinds_of(t: Template, local_tests: bool, *, lint: bool = True) -> list[str]:
     """組むプランの作業の名前（現れた順。重なりを除く）。"""
-    return list(dict.fromkeys(work_names(expanded(t, local_tests=local_tests))))
+    return list(dict.fromkeys(work_names(expanded(t, local_tests=local_tests, lint=lint))))
 
 
-def worker_only_names(t: Template, *, local_tests: bool = True) -> set[str]:
+def worker_only_names(t: Template, *, local_tests: bool = True, lint: bool = True) -> set[str]:
     """プランの作業が読む値の名前（作業の定義の `inputs` と `cwd`）のうち、テンプレートの差し込みに無いもの。
 
     要求・設計などの単発のプランは、描画に使わない `issues`・`mode` を worker にだけ渡す（PR 4319 の指摘 r2-1）。
     """
     kinds = worker_kinds.work_kinds()
-    return {n for k in kinds_of(t, local_tests) for n in (*kinds[k]["inputs"], kinds[k]["cwd"])} - set(t.params)
+    return {n for k in kinds_of(t, local_tests, lint=lint) for n in (*kinds[k]["inputs"], kinds[k]["cwd"])} - set(t.params)
 
 
 def _split_worker_only(t: Template, pairs: Mapping[str, Value]) -> tuple[dict[str, Value], dict[str, Value]]:
@@ -518,30 +540,32 @@ def _split_worker_only(t: Template, pairs: Mapping[str, Value]) -> tuple[dict[st
     return {n: v for n, v in pairs.items() if n in t.params}, {n: v for n, v in pairs.items() if n not in t.params}
 
 
-def _check_worker_only(t: Template, given: Collection[str], held: Mapping[str, Value], local_tests: bool) -> None:
+def _check_worker_only(t: Template, given: Collection[str], held: Mapping[str, Value], local_tests: bool, lint: bool) -> None:
     """worker にだけ渡す値が、既定の worker の作業が読む名前に無ければ、テンプレートに無い差し込みとして `RouteError`。"""
-    accepted = worker_only_names(t, local_tests=local_tests) if _default_worker(t, given, local_tests) else set()
+    accepted = worker_only_names(t, local_tests=local_tests, lint=lint) if _default_worker(t, given, local_tests, lint) else set()
     unknown = sorted(set(held) - accepted)
     if unknown:
         raise RouteError(f"テンプレート {t.name} に無い差し込み: {', '.join(unknown)}")
 
 
-def work_values(t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool) -> Optional[dict[str, Any]]:
+def work_values(
+    t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool
+) -> Optional[dict[str, Any]]:
     """単発のプランが既定の worker を使うなら、その入力（プランの `worker_kinds.PLAN_KEY` に持たせる値）。使わなければ None。
 
     `values` は差し込みの値に worker にだけ渡す値を足したもの。作業が読む値か作業場所が欠ければ `RouteError`（実行の
     途中の worker で止まらず、組む時点で `--set`・`--add` を求める）。値はプラン本体に持たせ、`ndf plan next` が実行の
     選んだ保存先の `values.json` へ回ごとに書く（`worker_kinds.hand_plan_values`。PR 4319 の指摘 r2-2・r2-3）。
     """
-    if not _default_worker(t, given, local_tests):
+    if not _default_worker(t, given, local_tests, lint):
         return None
     gaps: dict[str, str] = {}
-    for kind in kinds_of(t, local_tests):
+    for kind in kinds_of(t, local_tests, lint=lint):
         found = worker_kinds.kind_gaps(kind, values, {}, covers=LAUNCH_SOURCES)
         gaps.update({n: f"差し込み {n}（--set か --add で渡す）" for n in found})
     if gaps:
         raise RouteError(f"テンプレート {t.name} の worker が読む値が無い: {', '.join(f'{n}: {s}' for n, s in gaps.items())}")
-    return worker_kinds.plan_values(t.name, values, local_tests)
+    return worker_kinds.plan_values(t.name, values, local_tests, lint)
 
 
 def _publish(out: Path, plan: Mapping[str, Any]) -> None:
@@ -861,14 +885,15 @@ def _pairs(sets: Optional[list[str]], adds: Optional[list[str]]) -> dict[str, Va
     return {**values, **lists}
 
 
-def _declared_ci_only(values: Mapping[str, Value]) -> bool:
-    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定がテストを CI に寄せる（`test.ci.only` が真）か。
+def _declared_test(values: Mapping[str, Value]) -> dict[str, object]:
+    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定の `test` のセクション。
 
-    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定があれば手元のテストのステップを外す（PR 3590 の指摘）。
+    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定から手元のテストの有無（`test.ci.only`。PR 3590 の指摘）と
+    静的解析の suite の有無（#5007）を求める。
     """
     repo = values.get("repo")
     location = Path(repo) if isinstance(repo, str) and repo else Path.cwd()
-    return scoped.ci_only(declared.test_section(location))
+    return declared.test_section(location)
 
 
 def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
@@ -876,10 +901,11 @@ def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
     given, held = _split_worker_only(t, _pairs(a.sets, a.adds))
     values, _ = launched(t, derived(t, given, Path.cwd()))
     _check_worktree(t, given, values)
-    local = not _declared_ci_only(values)
-    _check_worker_only(t, given, held, local)
-    plan = render(t, values, local_tests=local)
-    work = work_values(t, given, {**values, **held}, local)
+    test = _declared_test(values)
+    local, lint_on = not scoped.ci_only(test), bool(scoped.lint_suites(test))
+    _check_worker_only(t, given, held, local, lint_on)
+    plan = render(t, values, local_tests=local, lint=lint_on)
+    work = work_values(t, given, {**values, **held}, local, lint_on)
     if work is not None:
         plan[worker_kinds.PLAN_KEY] = work
     out = Path(a.out)

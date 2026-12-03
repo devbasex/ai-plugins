@@ -407,8 +407,8 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
     assert not {"test", "ci-local"} & set(ids)
     assert not any(s["run"][:3] == ["ndf", "route", "test"] for s in plan["steps"])
     by_id = {s["id"]: s for s in plan["steps"]}
-    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:2] == ["base-merge", "push"]
-    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
+    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:3] == ["base-merge", "lint", "push"]
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
 
 
 @pytest.mark.parametrize("ci_only", [False, True])

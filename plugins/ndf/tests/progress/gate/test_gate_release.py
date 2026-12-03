@@ -383,7 +383,7 @@ def _deploy_env(flow_env_values, capsys, launched, ran):
             return gate_lanes.ok_result(r, flow_env_values)
         work_dir.mkdir(parents=True, exist_ok=True)
         ran.append(r.released())
-        worker_kinds.write_values(work_dir, "release", {"repo": str(cwd)}, r.inputs, True, r.released())
+        worker_kinds.write_values(work_dir, "release", {"repo": str(cwd)}, r.inputs, True, False, r.released())
         code = entry._cmd_work(["--state-dir", str(work_dir), "release"], lambda exe, argv: launched.append(argv))
         out = last_result(capsys.readouterr().out)
         assert code == 0 and out["status"] == "ok", out

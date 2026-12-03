@@ -104,7 +104,7 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
-    work = route.work_values(t, given, {**values, **held}, True)
+    work = route.work_values(t, given, {**values, **held}, True, True)
     if work is not None:
         plan[worker_kinds.PLAN_KEY] = work
     return plan

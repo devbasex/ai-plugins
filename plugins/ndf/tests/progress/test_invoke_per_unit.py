@@ -24,7 +24,7 @@ from ndf.contracts.worker_kinds import read_values, write_values
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import definition, invoke, issue_values, plan_runs
+from ndf.progress import definition, invoke, issue_values, plan_runs, units_invoke
 
 PROJECT = {
     "test": {"suites": [{"name": "pytest", "command": "pytest -q"}]},
@@ -192,7 +192,23 @@ def test_the_start_of_the_run_is_used_only_without_a_start_from_the_record(tmp_p
 
 
 PASSES_PR = [
-    *("done-check", "guard", "work", "acceptance", "test", "fix", "test-repeat", "base-merge", "push", "pr", "fix-push", "base-sync"),
+    *(
+        "done-check",
+        "guard",
+        "work",
+        "acceptance",
+        "test",
+        "fix",
+        "test-repeat",
+        "base-merge",
+        "lint",
+        "lint-repeat",
+        "lint-fix",
+        "push",
+        "pr",
+        "fix-push",
+        "base-sync",
+    ),
     *("repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review", "fix-base"),
     *("repeat-check-lint-before-review", "ci-fix-lint-before-review"),
 ]
@@ -231,7 +247,7 @@ def test_other_plans_keep_their_start_without_the_pr_number(tmp_path):
 def test_clear_values_removes_the_values_of_the_units_and_keeps_the_records(tmp_path):
     work = tmp_path / "w"
     round_dir = work / "units" / "sprint" / "s1-u3-abc" / "1"  # 単位のブランチ名の `/` は入れ子のディレクトリになる
-    write_values(round_dir, "impl", {}, {}, True)
+    write_values(round_dir, "impl", {}, {}, True, False)
     gone = [work / "units.json", round_dir / "issue-3-body.md", round_dir / "issue-3-title.json"]
     kept = [round_dir / plan_runner.RUN_FILE, round_dir / "merge.json", round_dir / "pr-number"]
     for path in (*gone, *kept):
@@ -245,3 +261,26 @@ def test_clear_values_removes_the_values_of_the_units_and_keeps_the_records(tmp_
 def test_the_workflow_settings_take_the_checks_a_unit_waits_for(checks, ok):
     errors = contracts.schema_errors({"unit_required_checks": checks}, invoke.WORKFLOW_SCHEMA)
     assert (errors == []) is ok
+
+
+def test_a_unit_without_waiting_checks_drops_the_fixed_lint_steps_but_keeps_the_others():
+    """#5007 の条件 1・7: 待つチェックが無い単位は、CI の修正の後の静的解析（lint-fixed とその組）を外し、lint と lint-reviewed は残す。"""
+    t = route.unit_template(route.templates()["impl"], "o/r", ["done-check", *units_invoke.CI_STEPS])
+    ids = {s["id"] for s in route.expanded(t)["steps"]}
+    assert not {"lint-fixed", "lint-repeat-fixed", "lint-fix-fixed"} & ids
+    assert {"lint", "lint-repeat", "lint-fix", "lint-reviewed", "lint-repeat-reviewed", "lint-fix-reviewed"} <= ids
+
+
+@pytest.mark.parametrize(
+    ("ids", "start", "expected"),
+    [
+        (["test", "lint", "push"], "test", "test"),
+        (["lint", "push"], "test", "lint"),
+        (["push"], "test", "push"),
+        (["push"], "lint", "push"),
+        (["push", "review"], "review", "review"),
+    ],
+)
+def test_the_restart_step_is_the_first_step_the_built_plan_has(ids, start, expected):
+    """#5007 の決定 5: 流し直しの始まりは、組んだプランにある test・lint・push の順の最初のステップになる。"""
+    assert route.restart_step({"steps": [{"id": i} for i in ids]}, start) == expected
