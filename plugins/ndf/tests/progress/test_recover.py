@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import stat
 from argparse import Namespace
 
@@ -268,7 +269,9 @@ class Moves:
                 self.fail -= 1
                 raise RuntimeError("中断")
             target = STAGE if kind == "cancelled" else a.stage
-            _append(st, a.machine_id, (kind, "conductor", target, None, a.reason))
+            # 本物の開き直しと同じく、返す警告を戻した工程の事象 `reopened` に残す（`finishing._append_reopen`）
+            held = {"warnings": self.warnings} if kind == "reopened" and self.warnings else None
+            _append(st, a.machine_id, (kind, "conductor", target, held, a.reason))
             return result.result("progress", result.OK, "動かした", **({"warnings": self.warnings} if self.warnings else {}))
 
         return move
@@ -576,14 +579,57 @@ def test_the_first_answer_needs_the_answer_text(st, main, tmp_path):
     assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid") and not _kinds(st, tid, RECOVERY_ANSWERED)
 
 
-def test_a_resent_reopen_after_the_move_guides_to_resync(st, main, tmp_path):
+def test_a_resent_reopen_returns_the_first_warnings_and_a_quoted_resync(st, main, tmp_path):
     tid, stop = _stopped(st, [NO_EXT])
     to = next(c["to"] for c in _recovery(st, tid)["choices"] if c["choice"] == "reopen")
-    moves = Moves(st)
-    recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, moves.table())
+    left = ["リクエスト q1（/o/q1.json） は未取り下げ: 中身が出したときと違うので消していない"]
+    moves = Moves(st, warnings=left)
+    first = recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, moves.table())
     again = recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, moves.table())
     assert again["status"] == "ok" and len(moves.calls) == 1
-    assert any(f"ndf progress resync {tid}" in w for w in again["warnings"])
+    assert first["warnings"] == left and again["warnings"][:-1] == left
+    assert run_failed.shell(run_failed.cmd("resync", tid, "--cwd", str(tmp_path))) in again["warnings"][-1]
+
+
+def test_the_shell_text_quotes_each_argument():
+    tid = "sprint:abc:s 1;touch x"
+    assert shlex.split(run_failed.shell(run_failed.cmd("resync", tid))) == ["ndf", "progress", "resync", tid]
+
+
+def test_a_reopen_records_its_warnings_on_the_reopened_stage(st, main):
+    tid, _stop = _stopped(st, [NO_EXT])
+    to = next(c["to"] for c in _recovery(st, tid)["choices"] if c["choice"] == "reopen")
+    a = Namespace(machine_id=tid, stage=to, later="reopen", reason="戻す")
+    planned, _seqs = finishing._append_reopen(a, st, lambda _r: None)
+    (ev,) = [e for e in _kinds(st, tid, "reopened") if e.draft.row_key == to]
+    assert ev.draft.payload["warnings"] == planned.warnings
+
+
+def test_a_busy_recover_returns_at_once_without_writing(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    moves = Moves(st)
+    with recover._recover_lock(st, tid):
+        out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, moves.table())
+    assert out["status"] == "ok" and moves.calls == [] and not _kinds(st, tid, RECOVERY_ANSWERED)
+    assert out["next"]["argv"][:5] == ["ndf", "progress", "recover", tid, STAGE] and _parse(out["next"]).choice == "cancel"
+
+
+def test_a_busy_resend_after_the_move_succeeds(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    moves = Moves(st)
+    first = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, moves.table())
+    with recover._recover_lock(st, tid):
+        again = recover.run_recover(st, _args(tid, stop, "cancel", answer=None), tmp_path, moves.table())
+    assert again == first and len(moves.calls) == 1
+
+
+def test_the_recover_lock_does_not_follow_a_link(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    target = tmp_path / "elsewhere"
+    lock = store._run_lock_path(st.path, recover.RECOVER_LOCK.format(tid))
+    lock.symlink_to(target)
+    out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st).table())
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition") and not target.exists()
 
 
 def test_a_second_answer_to_the_same_stop_is_not_appended(st, main):

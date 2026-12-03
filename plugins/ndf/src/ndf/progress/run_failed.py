@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,12 @@ APPROVAL_STALE = plan_runner.APPROVAL_STALE
 
 def cmd(*args: str, ask: tuple[str, ...] = ()) -> dict[str, Any]:
     return result.command(TOOL, *args, ask=ask)
+
+
+def shell(command: Mapping[str, Any]) -> str:
+    """`cmd` が組んだコマンドを、シェルに貼り付けて打てる文にする。引数は 1 つずつ引用する（ステートマシンの ID はスプリントの
+    名前を含み、空白やシェルの特殊文字を含みうる）。"""
+    return shlex.join(str(x) for x in command["argv"])
 
 
 def failed_routes(machine_id: str, stage: str) -> dict[str, Any]:

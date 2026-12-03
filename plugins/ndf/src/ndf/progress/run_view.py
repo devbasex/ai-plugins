@@ -149,6 +149,17 @@ def event_payload(ev: model.Event) -> dict[str, Any]:
     return ev.draft.payload if ev.draft.payload is not None else {}
 
 
+def reopen_warnings(events: Iterable[model.Event], stage: str, reason: Optional[str] = None) -> list[str]:
+    """工程 `stage` の開き直しの事象（`reason` を渡せば、その理由のもの）に、開き直しの結果で返した警告として残した `warnings`
+    （取り下げなかった質問の ID・ファイルの場所・理由など）。残していなければ空。書くのは `ndf.progress.gate.finishing` の開き直しで、
+    結果を受け取れなかった再送が、初回と同じ警告を返すのに使う。"""
+    for ev in events:
+        if ev.draft.kind == REOPENED and ev.draft.row_key == stage and (reason is None or ev.draft.reason == reason):
+            held = event_payload(ev).get("warnings")
+            return [str(w) for w in held] if isinstance(held, list) else []
+    return []
+
+
 def last_event(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:
     """種類 `kind` の最後の事象。無ければ None。"""
     found = None
