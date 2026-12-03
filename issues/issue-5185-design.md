@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5185-requirements.md](./issue-5185-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5185-requirements.md](./issue-5185-requirements.md) 。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 変える箇所は、相手役へ渡す基準 5 の文と、相手役の指摘を指摘の記録（状態ファイルの指摘のジャーナル）へ入れるときの分け方である。
 
@@ -19,21 +19,30 @@ graph TD
 
 設計に要る、これまでの構造は次のとおりである。
 
-- **基準 5 の文**（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `mvv_criterion` と `mvv.reviewer`）: 「MVV に反する、または必ず人の承認が要る操作に当たる」指摘に、表の番号（`P<番号>`・`C<番号>`）を `mvv` に書かせる。PR がその操作を承認なしに実行する場合と、その種類のデータや処理を扱うコードに品質の問題がある場合を分けていない
+- **基準 5 の文**（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `mvv_criterion` と `mvv.reviewer`）: 「MVV に反する、または必ず人の承認が要る操作に当たる」指摘に、表の番号（`P<番号>`・`C<番号>`）を `mvv` に書かせる。次の 2 つを分けていない
+  - PR がその操作を承認なしに実行する場合
+  - その種類のデータや処理を扱うコードに品質の問題がある場合
 - **番号の判定**（`criteria_decide.redline`）: `mvv` の値が英大文字 1 字と数字の形なら、人の承認が要る操作とみなす。指摘の中身は見ない
-- **ジャーナルの分け方**（`journal._classify`）: 番号が 1 つでもあれば行に `redline: true` と番号の並び（`redline_items`）を書く。この行は修正担当へ渡らず（`_blocking`）、判定役にも渡らず（`verify_decide._never_asked`）、線引きでも残されない（`leftover_decide.proceeds`）。修正担当が返した結果も終わり方を変えない
+- **ジャーナルの分け方**（`journal._classify`）: 番号が 1 つでもあれば行に `redline: true` と番号の並び（`redline_items`）を書く。この行の扱いは次のとおりで、修正担当が返した結果も終わり方を変えない
+
+  | 渡す先・処理 | 扱い | 箇所 |
+  | --- | --- | --- |
+  | 修正担当 | 渡らない | `_blocking` |
+  | 判定役 | 渡らない | `verify_decide._never_asked` |
+  | 線引き | 残されない | `leftover_decide.proceeds` |
+
 - **止める判定**（`finish_decide._held`）: `redline` の行は、直した（`fixed`）でない限り人の判断を待つ指摘になり、`--stop-on-hold` のレビューを `held_finding` の欠けで止める
 
 根本原因は、基準 5 の文と、それに従う番号の判定が「操作の実行」と「その種類を扱うコードの品質」を分けていないことである（要求仕様の「今の姿」）。
 
 ## 文脈と制約
 
-- 共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md)）は、人の承認が要るのは「操作」であり、承認は既存の承認ゲートで取って新しい承認の工程を作らないと定めている。この設計も承認の工程を足さない
+- 共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md) ）は、人の承認が要るのは「操作」であると定めている。承認は既存の承認ゲートで取り、新しい承認の工程を作らない。この設計も承認の工程を足さない
 - 必ず人の承認が要る操作の表（C1〜C8・P1）そのものは変えない（要求仕様の「含まない」）
 - MVV の Mission・Vision・Value に反する指摘の扱い（`major` 以上で修正担当へ渡す・未解決なら `mvv_unresolved` で止まる）は変えない（受け入れ条件 8）
 - 承認済みのプロジェクト MVV が無いリポジトリでは基準 5 が出ないため、振る舞いを変えない（受け入れ条件 9）
 - 相手役は codex・kiro などの別の AI で、指摘の JSON を返す。NDF が中身の意味を機械で読み分けることはできない
-- 指摘の記録は PR ごとの状態ファイルにあり、前の実行の判定は記録のコメントの隠しの欄（`report_decide.MARKS`）からも引き継ぐ（`prior_decide`）。足す欄は両方の経路で引き継ぐ
+- 指摘の記録は PR ごとの状態ファイルにある。前の実行の判定は、記録のコメントの隠しの欄（`report_decide.MARKS`）からも引き継ぐ（`prior_decide`）。足す欄は両方の経路で引き継ぐ
 
 ## 解き方の全体像
 
@@ -46,24 +55,17 @@ graph TD
     N --> C["記録のコメント<br/>付いていた番号と扱った理由"]
 ```
 
-- この設計では、相手役は基準 5 で表の番号を書くとき、新しい欄 `redline_case` に `run`（PR が承認なしにその操作を実行するようになる）・`fix`（指摘を直すこと自体が承認の要る操作になる）・`code`（その種類のデータや処理を扱うコードの品質）のどれかを書く
+- この設計では、相手役は基準 5 で表の番号を書くとき、新しい欄 `redline_case` に次のどれかを書く
+
+  | 値 | 当たる指摘 |
+  | --- | --- |
+  | `run` | PR が承認なしにその操作を実行するようになる |
+  | `fix` | 指摘を直すこと自体が承認の要る操作になる |
+  | `code` | その種類のデータや処理を扱うコードの品質 |
+
 - `run`・`fix` の指摘は、これまでどおり修正担当へ渡さず人の承認を待つ。欄が無い・知らない値・相手役どうしで食い違うときも待つ側に倒す
-- `code` の指摘は、人の承認を待たない普通の指摘になり、重さを `major` 以上に固定して修正担当へ渡す。未解決のまま終われば普通の未解決（`unresolved`）の欠けに載り、`held_finding` にも `mvv_unresolved` にもならない
+- `code` の指摘は、人の承認を待たない普通の指摘になり、重さを `major` 以上に固定して修正担当へ渡す。未解決のまま終われば普通の未解決（`unresolved`）の欠けに載る。`held_finding` にも `mvv_unresolved` にもならない
 - `code` の指摘には、付いていた番号と、普通の指摘として扱った理由が記録のコメントに載る
-
-## 入出力のコントラクト
-
-相手役が返す指摘の JSON に 1 つの欄を足す。置く場所は基準の文のファイル（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `mvv.shape`）で、相手役への指示の文がこの形を示す。
-
-| 項目 | 内容 |
-| --- | --- |
-| 名前 | 指摘の欄 `redline_case` |
-| 入力 | 文字列。`mvv` に表の番号（`P<番号>`・`C<番号>`）を書いた指摘だけに書く。値は `run`・`fix`・`code` の 3 つ |
-| 出力 | 無し（ジャーナルの分け方が変わる） |
-| 失敗の形 | 欄が無い・3 つ以外の値は、人の承認を待つ側に倒す（決定 2）。`mvv` に番号が無い指摘の `redline_case` は読まない |
-| 互換性 | 欄を書かない相手役の出力は、これまでと同じく人の承認を待つ。`ndf cross-review run` の引数と結果 JSON のキーは変えない |
-
-基準 5 の文（`mvv_criterion`・`mvv.reviewer`）は、3 つの値の線引きを例つきで書く。例は要求仕様の受け入れ条件 1〜4 の 4 つ（伏せ字の漏れは `code`、片付けの対象の確かめ方は `code`、秘密の値や ruleset を変えないと直せないものは `fix`、承認の前に利用者の設定を書き換えるようになるものは `run`）である。「必ず人の承認が要る操作の指摘は、見送り済みの一覧にあっても書く」の文は、`run`・`fix` の指摘だけに当てる。
 
 ## データ構造
 
@@ -77,6 +79,29 @@ graph TD
 `code` の行は `redline`・`redline_items`・`mvv` を持たない。`mvv` に入れないのは、未解決のときに `mvv_unresolved` ではなく普通の未解決の欠けにするためである（受け入れ条件 5）。判定した MVV（`judged_mvv`）は書き、MVV が変わったときの判定のやり直しはこれまでと同じに働く。
 
 時系列: 前の MVV での判定を外すときは、これまでと同じく履歴の欄（`history`）へ前の値を足す（`journal._unclassify`）。足した 2 つの欄も履歴へコピーする。既存の状態ファイルは移さない。足した欄の無い行は、これまでどおりの分け方のまま読む。
+
+## 入出力のコントラクト
+
+相手役が返す指摘の JSON に 1 つの欄を足す。形は基準の文のファイル（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `mvv.shape`）に置き、相手役への指示の文がこの形を示す。
+
+| 項目 | 内容 |
+| --- | --- |
+| 名前 | 指摘の欄 `redline_case` |
+| 入力 | 文字列。`mvv` に表の番号（`P<番号>`・`C<番号>`）を書いた指摘だけに書く。値は `run`・`fix`・`code` の 3 つ |
+| 出力 | 無し（ジャーナルの分け方が変わる） |
+| 失敗の形 | 欄が無い・3 つ以外の値は、人の承認を待つ側に倒す（決定 2）。`mvv` に番号が無い指摘の `redline_case` は読まない |
+| 互換性 | 欄を書かない相手役の出力は、これまでと同じく人の承認を待つ。`ndf cross-review run` の引数と結果 JSON のキーは変えない |
+
+基準 5 の文（`mvv_criterion`・`mvv.reviewer`）は、3 つの値の線引きを例つきで書く。例は要求仕様の受け入れ条件 1〜4 の 4 つである。
+
+| 受け入れ条件の例 | 値 |
+| --- | --- |
+| 伏せ字の漏れ | `code` |
+| 片付けの対象の確かめ方 | `code` |
+| 秘密の値や ruleset を変えないと直せないもの | `fix` |
+| 承認の前に利用者の設定を書き換えるようになるもの | `run` |
+
+「必ず人の承認が要る操作の指摘は、見送り済みの一覧にあっても書く」の文は、`run`・`fix` の指摘だけに当てる。
 
 ## 決定の記録
 
@@ -97,7 +122,7 @@ graph TD
 - **質問**: `redline_case` が無い、3 つ以外の値、同じ指摘に相手役ごとに違う値が書かれた場合を、どちらに倒すか
 - **選んだ案**: 人の承認を待つ側に倒す。同じ指摘の出し直しのどれか 1 つでも `run`・`fix`・無い・知らない値なら待つ。待つ側から `code` へは移さない
 - 採らなかった案: 普通の指摘に倒す（共通原則の優先順位は効率より上位の原則と承認を先に置く。値を書かない古い相手役の出力で、承認の要る操作の実行が修正担当へ渡る）
-- **代償**: 相手役が欄を書き忘れると、これまでと同じく単位のレビューが止まる。止まった単位を人の回答で進める経路は https://github.com/devbasex/ai-plugins/issues/5181 の設計（[issue-5181-design.md](./issue-5181-design.md)）が持つ
+- **代償**: 相手役が欄を書き忘れると、これまでと同じく単位のレビューが止まる。止まった単位を人の回答で進める経路は、https://github.com/devbasex/ai-plugins/issues/5181 の設計が持つ（[issue-5181-design.md](./issue-5181-design.md) ）
 - 根拠: Value 1「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘（共通原則の範囲）は、効率に寄与しなくても直す」・Value 2（MVV バージョン 11）
 
 ### 決定 3: 品質の指摘を確実に直させるため、`code` の指摘を保護の種類を持つ指摘と同じに扱う
@@ -126,7 +151,14 @@ graph TD
   - 状態ファイルに足した欄の無い行（この変更の前のレビューの行）は、これまでの分け方のまま待つ側に残る。止まっている単位は、相手役が次の実行で `code` と書いても待つ側から移らない（決定 2）。人の回答で進める
   - 相手役の指示の文が長くなる。基準 5 の文は 1 ラウンドに 1 回読ませる形のまま、値の線引きの例を 4 つ足すだけにする
   - MVV 判定の記録（`mvv-validation.jsonl` の `mvv-review` の行）に `code` の指摘の `redline` の行は書かない。修正担当が `needs_user` で見送れば、これまでどおり `deferred` の行として承認ゲートの保留になる
-  - 実装の中で次の文書を直す: [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表、[docs/01-state-and-review.md](../plugins/ndf/skills/cross-review/docs/01-state-and-review.md)、[docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) の「修正」、確定仕様 [cross-review-project-mvv.md](../docs/specifications/cross-review-project-mvv.md)
+  - 実装の中で次の文書を直す
+
+    | 文書 | 直す箇所 |
+    | --- | --- |
+    | [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) | MVV の表 |
+    | [docs/01-state-and-review.md](../plugins/ndf/skills/cross-review/docs/01-state-and-review.md) | — |
+    | [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) | 「修正」 |
+    | 確定仕様 [cross-review-project-mvv.md](../docs/specifications/cross-review-project-mvv.md) | — |
   - 同じスプリントの https://github.com/devbasex/ai-plugins/issues/5181 の実装が `journal.py`・`report_decide.py` を触る。実装計画で順序を付ける
 
 ### 代表のリポジトリでの振る舞い

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5181-requirements.md](./issue-5181-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5181-requirements.md](./issue-5181-requirements.md) 。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 変える箇所は、止まった単位を打ち直したときに通る 3 か所である。
 
@@ -20,22 +20,42 @@ graph TD
 
 設計に要る、これまでの構造は次のとおりである。
 
-- **人の判断を待つ指摘**（[ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」）: 直していないレッドラインの指摘（行の `redline: true`）と、区分が `needs_user`・無い・知らない値の見送り。`--stop-on-hold` のレビューは、その回の結果にこれらが残ると `incomplete` で終え、指摘ごとに `held_finding` の欠けを残す（`finish_decide._held`）
-- **レッドラインの指摘の閉じ方**: 修正担当へ渡らず（`journal._blocking`）、修正担当が返した結果も終わり方を変えない。閉じる手段は修正担当の「直した」だけなので、工程の外で直しても未解決のまま残る。指摘の記録は PR ごとの状態ファイルにあり、次の回のレビューへ引き継がれる
-- **ラウンドの区分**（[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md)）: `ndf progress` が `<工程の id>.g<世代>.r<戻し回数>` を `--round-pool` で渡す。戻し回数が進むのは承認ゲートの変更要求・開き直し・読み手役の戻しだけで、工程のやり直し（`retry`）と単位の打ち直しでは進まない。単位の PR のレビューも工程と同じ名前を使う（`units_invoke._review_command`）
-- **単位の打ち直し**（`units_flow.resume_of`）: レビューのステップで止まった単位は次の回の保存先で流し直し、確定仕様は「レビューは最初からになる」と書く。単位の PR は回をまたいで同じなので、状態ファイルのラウンドの記録も同じ区分のまま残り、通常ラウンドから数え直されない
-- **回の記録**: 単位の回の保存先（`units/<ブランチ>/<回の番号>/`）に、ステップごとの欠け（`step-gaps.json`）が残る。PR https://github.com/devbasex/ai-plugins/pull/5158 の単位では、回 1〜4 の `review` の欠けが `held_finding`、回 5・6 が `no_extension_round` だった
+- **人の判断を待つ指摘**: 次の 2 つを指す。定義は [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」にある
+  - 直していないレッドラインの指摘（行の `redline: true`）
+  - 区分が `needs_user`・無い・知らない値の見送り
+- **止まり方**: `--stop-on-hold` のレビューは、その回の結果に人の判断を待つ指摘が残ると `incomplete` で終える。指摘ごとに `held_finding` の欠けを残す（`finish_decide._held`）
+- **レッドラインの指摘の閉じ方**: 修正担当へ渡らず（`journal._blocking`）、修正担当が返した結果も終わり方を変えない。閉じる手段は修正担当の「直した」だけである。そのため、工程の外で直しても未解決のまま残る。指摘の記録は PR ごとの状態ファイルにあり、次の回のレビューへ引き継がれる
+- **ラウンドの区分**（[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) ）: `ndf progress` が `<工程の id>.g<世代>.r<戻し回数>` を `--round-pool` で渡す。単位の PR のレビューも工程と同じ名前を使う（`units_invoke._review_command`）。戻し回数が進むかどうかは次のとおりである
 
-根本原因は、約束した打ち直しの経路が 2 か所で途切れていることである（要求仕様の「今の姿」）。1 つは人の判断を待つ指摘を閉じる手段が修正担当の結果しか無いこと、もう 1 つは打ち直しで区分の名前が変わらないことである。人の回答を読む場所が無いことも同じ経路の欠けである。
+  | 戻し回数が進む | 進まない |
+  | --- | --- |
+  | 承認ゲートの変更要求・開き直し・読み手役の戻し | 工程のやり直し（`retry`）・単位の打ち直し |
+
+- **単位の打ち直し**（`units_flow.resume_of`）: レビューのステップで止まった単位は、次の回の保存先で流し直す。確定仕様は「レビューは最初からになる」と書く。しかし単位の PR は回をまたいで同じである。そのため状態ファイルのラウンドの記録も同じ区分のまま残り、通常ラウンドから数え直されない
+- **回の記録**: 単位の回の保存先（`units/<ブランチ>/<回の番号>/`）に、ステップごとの欠け（`step-gaps.json`）が残る。PR https://github.com/devbasex/ai-plugins/pull/5158 の単位では、`review` の欠けは次のとおりだった
+
+  | 回 | `review` の欠け |
+  | --- | --- |
+  | 1〜4 | `held_finding` |
+  | 5・6 | `no_extension_round` |
+
+根本原因は、約束した打ち直しの経路が 2 か所で途切れていることである（要求仕様の「今の姿」）。
+
+| 途切れる箇所 | 何が足りないか |
+| --- | --- |
+| 人の判断を待つ指摘を閉じる手段 | 修正担当の結果しか無い |
+| 打ち直しのときの区分の名前 | 変わらない |
+
+人の回答を読む場所が無いことも、同じ経路の欠けである。
 
 ## 文脈と制約
 
 - 確定仕様は「単位の承認の仕組みは持たない」と定めている。この設計も、単位ごとの承認ゲートを足さない（要求仕様の「含まない」）。回答は承認ではなく、止まった指摘ごとの扱いの指示として記録する
-- 共通原則は、新しい承認の工程を作らないと定めている。回答を記録した指摘も、承認ゲートでの保留の扱い（MVV 判定の記録の `redline`・`deferred` の行）は変えず、リリース承認ゲートで人が PR を見る
+- 共通原則は、新しい承認の工程を作らないと定めている。回答を記録した指摘も、承認ゲートでの保留の扱い（MVV 判定の記録の `redline`・`deferred` の行）は変えない。リリース承認ゲートで人が PR を見る
 - 回答を記録したのが人であることは、作業を進める AI が質問の仕組みで受けた範囲で足りる。AI が人になりすますことは脅威に含めない（要求仕様の前提 2）
 - 承認ゲートの変更要求で工程に入り直したときの区分の名前の進み方は変えない（受け入れ条件 6）
 - 人の判断を待つ指摘が無い単位の打ち直しの扱い（確定仕様の「打ち直し」の表）は変えない（受け入れ条件 7）
-- どの指摘を人の判断を待つ側に回すかは https://github.com/devbasex/ai-plugins/issues/5185 の設計（[issue-5185-design.md](./issue-5185-design.md)）が決める。この設計は、回された後の指摘だけを扱う
+- どの指摘を人の判断を待つ側に回すかは、https://github.com/devbasex/ai-plugins/issues/5185 の設計が決める（[issue-5185-design.md](./issue-5185-design.md) ）。この設計は、回された後の指摘だけを扱う
 
 ## 解き方の全体像
 
@@ -50,9 +70,9 @@ graph TD
     E --> H["回答の無い指摘: これまでどおり<br/>held_finding で止まる"]
 ```
 
-- この設計では、作業を進める AI は、人から受けた回答を指摘ごとに `ndf cross-review answer --pr <単位の PR> --finding <指摘の id> --answer fix|keep …` で PR のレビューの状態ファイルへ記録する。単位のレビューが止まったときの要約に、このコマンドを載せる
+- この設計では、作業を進める AI は、人から受けた回答を指摘ごとに PR のレビューの状態ファイルへ記録する。コマンドは `ndf cross-review answer --pr <単位の PR> --finding <指摘の id> --answer fix|keep …` である。単位のレビューが止まったときの要約に、このコマンドを載せる
 - 次のレビューは、始めに回答を指摘の記録へ当てる。「直す」（`fix`）の指摘は修正担当へ渡る普通の指摘になり、修正担当の「直した」で閉じる。「直さずに残す」（`keep`）の指摘は、回答の日付を理由にした見送りで閉じ、人の判断を待つ指摘から外れる
-- 前の回が `held_finding` で止まった単位の次の回は、工程の区分の名前の後ろに `.h<回の番号>` を足した、その単位だけの新しい区分でレビューする。新しい区分なので、通常ラウンドから数える
+- 前の回が `held_finding` で止まった単位の次の回は、その単位だけの新しい区分でレビューする。区分の名前は、工程の区分の名前の後ろに `.h<回の番号>` を足したものである。新しい区分なので、通常ラウンドから数える
 - 回答の無い指摘は、これまでどおり人の判断を待ち、`held_finding` の欠けで止まる
 
 ## ドメインモデル
@@ -94,20 +114,6 @@ graph TD
 
 E2（質問）と E4（直したコミット）は、作業を進める AI と人が工程の外で行い、NDF は受けない。
 
-## 入出力のコントラクト
-
-`ndf cross-review` にサブコマンド `answer` を足す。仕様の正本は [cli.py](../plugins/ndf/src/ndf/domains/crossreview/cli.py) の冒頭の使い方の表で、実装の中で行を足す。
-
-| 項目 | 内容 |
-| --- | --- |
-| 名前 | `ndf cross-review answer --pr N [--repo R] [--state-dir D] --finding ID --answer fix\|keep --text TEXT --actor NAME --received-at ISO8601` |
-| 入力 | `--pr`（必須・整数。単位の PR の番号）、`--finding`（必須。`held_finding` の欠けの `name` の指摘の id）、`--answer`（必須。`fix` は直す、`keep` は直さずに残す）、`--text`（必須。人の回答の原文）、`--actor`（必須。回答した人。改行を含まない）、`--received-at`（必須。回答を受けた日時の ISO 8601）。`--repo`・`--state-dir` は `run` と同じ |
-| 出力 | 成功は `status: ok`。`summary` に指摘の id・回答・次の打ち直しで起きること。`items` に記録した回答 1 件 |
-| 失敗の形 | 状態ファイルが無い・PR の番号が違う: `stopped`（`precondition`）。指摘の id が無い・人の判断を待つ指摘でない（I1）・値の形が違う: `stopped`（`invalid`）。どれも記録しない。終了コードは NDF の結果 JSON の規約に従う |
-| 互換性 | 足すだけで、`run` の引数と結果 JSON のキーは変えない。`--stop-on-hold` の結果の `summary` に、回答を記録するコマンドの形を足す |
-
-単位を流す処理と cross-review の間の約束（`--round-pool`）は変えない。単位を流す処理が渡す値だけが、前の回が `held_finding` で止まった単位で変わる。
-
 ## データ構造
 
 PR のレビューの状態ファイルに、指摘への人の回答の並び `answers` を足す。単位の回の保存先に、回の区分の名前のファイル `round-pool` を足す。
@@ -144,6 +150,20 @@ erDiagram
 | 単位を流す処理（回を始める） | — | — | C・R（前の回） |
 
 時系列: 回答は事象の記録として追記し、効く回答は最後の 1 件から導く。前の回答を上書きしないのは、人が答えを変えた経緯を後から読めるようにするためである。既存の状態ファイルと回の保存先は移さない。`answers` が無い状態ファイルは回答 0 件として読み、`round-pool` が無い前の回は工程の区分の名前を使ったものとして読む。
+
+## 入出力のコントラクト
+
+`ndf cross-review` にサブコマンド `answer` を足す。仕様の正本は [cli.py](../plugins/ndf/src/ndf/domains/crossreview/cli.py) の冒頭の使い方の表で、実装の中で行を足す。
+
+| 項目 | 内容 |
+| --- | --- |
+| 名前 | `ndf cross-review answer --pr N [--repo R] [--state-dir D] --finding ID --answer fix\|keep --text TEXT --actor NAME --received-at ISO8601` |
+| 入力 | `--pr`（必須・整数。単位の PR の番号）、`--finding`（必須。`held_finding` の欠けの `name` の指摘の id）、`--answer`（必須。`fix` は直す、`keep` は直さずに残す）、`--text`（必須。人の回答の原文）、`--actor`（必須。回答した人。改行を含まない）、`--received-at`（必須。回答を受けた日時の ISO 8601）。`--repo`・`--state-dir` は `run` と同じ |
+| 出力 | 成功は `status: ok`。`summary` に指摘の id・回答・次の打ち直しで起きること。`items` に記録した回答 1 件 |
+| 失敗の形 | 状態ファイルが無い・PR の番号が違う: `stopped`（`precondition`）。指摘の id が無い・人の判断を待つ指摘でない（I1）・値の形が違う: `stopped`（`invalid`）。どれも記録しない。終了コードは NDF の結果 JSON の規約に従う |
+| 互換性 | 足すだけで、`run` の引数と結果 JSON のキーは変えない。`--stop-on-hold` の結果の `summary` に、回答を記録するコマンドの形を足す |
+
+単位を流す処理と cross-review の間の約束（`--round-pool`）は変えない。単位を流す処理が渡す値だけが、前の回が `held_finding` で止まった単位で変わる。
 
 ## 処理の流れ
 
@@ -187,7 +207,7 @@ sequenceDiagram
 - **質問**: 人の回答を、どの形で工程へ渡すか（要求仕様の「未決」の 1 つ目）
 - **選んだ案**: cross-review にサブコマンド `answer` を足し、作業を進める AI が指摘ごとに打つ。回答は PR のレビューの状態ファイル（指摘の記録と同じファイル）へ、PR の状態のロックの中で追記する。保存先はコマンドが決め、AI に選ばせない
 - 採らなかった案: 打ち直しのコマンド（`ndf progress retry`）の引数で渡す（工程の進行から単位を流す処理、レビューの起動まで、回答を通す経路が 3 層要る。打ち直しを別の形で打つと回答が失われる）
-- 採らなかった案: 質問の仕組みの記録（問い合わせの記録 `ask.jsonl`・オーガナイザーへの依頼）を工程が読む（質問と指摘の id を結ぶ記録が無い。質問は `AskUserQuestion` の hook と、並列開発計画のレーンではオーガナイザーへの依頼の 2 つの経路を通り（[ndf-ask-guard.md](../docs/specifications/ndf-ask-guard.md) ）、工程が読む先が 2 つになる）
+- 採らなかった案: 質問の仕組みの記録（問い合わせの記録 `ask.jsonl`・オーガナイザーへの依頼）を工程が読む（質問と指摘の id を結ぶ記録が無い。質問は 2 つの経路を通るため、工程が読む先が 2 つになる。経路は `AskUserQuestion` の hook と、並列開発計画のレーンでのオーガナイザーへの依頼である（[ndf-ask-guard.md](../docs/specifications/ndf-ask-guard.md) ））
 - **代償**: 回答を受けた AI が、指摘ごとにコマンドを打つ手間が残る。状態ファイルを失うと回答も失われ、人へ問い直すことになる
 - 作り方: 自前で作る
 - 比べた候補: PRD1・PRD2
@@ -205,7 +225,7 @@ sequenceDiagram
 ### 決定 3: 人の判断を承認ゲートの扱いと混ぜないため、「直さずに残す」は単位のレビューの欠けだけを外す
 
 - **質問**: 「直さずに残す」と回答された指摘を、どこまで閉じた扱いにするか
-- **選んだ案**: 指摘を回答を根拠にした見送りで閉じ、`held_finding` の欠けにしない。MVV 判定の記録の `redline`・`deferred` の行は変えず、承認ゲートはこれまでどおり人の判断を待つ指摘として資料に載せ、MVV 判定で省かない
+- **選んだ案**: 指摘を回答を根拠にした見送りで閉じ、`held_finding` の欠けにしない。MVV 判定の記録の `redline`・`deferred` の行は変えない。承認ゲートはこれまでどおり人の判断を待つ指摘として資料に載せ、MVV 判定で省かない
 - 採らなかった案: MVV 判定の記録も解いて、承認ゲートの保留から外す（承認ゲートでの回答の扱いは要求仕様の「含まない」。承認ゲートの外の回答で、承認ゲートを AI の承認で通せるようになる）
 - **代償**: 回答した指摘が、リリース承認ゲートの資料に保留として残る。承認する人は、記録のコメントで回答を読める
 - 根拠: Value 2（MVV バージョン 11）
@@ -215,7 +235,7 @@ sequenceDiagram
 - **質問**: 区分を使い切った単位を、どの形で通常ラウンドから数え直させるか
 - **選んだ案**: 単位を流す処理が、前の回の `review` の欠けに `held_finding` があるときだけ、区分の名前に `.h<この回の番号>` を足す。回の保存先へ名前を書き、同じ回の再開と、その後の回は同じ名前を引き継ぐ。単位の PR は単位ごとなので、区分も単位ごとに分かれる
 - 採らなかった案: 工程のやり直し（`retry`）で戻し回数を進める（工程のすべての単位の区分が変わり、人の判断を待つ指摘の無い打ち直しの扱いも変わる。受け入れ条件 7 を満たせない）
-- 採らなかった案: cross-review が、回答が増えたら延長ラウンドを足す（承認ゲートの変更要求で予備延長枠を足す前例はあるが、受け入れ条件 1 は回答の無い打ち直しでも通常ラウンドから回すことを求める。区分ごとに数える仕組みに、別の数え方が加わる）
+- 採らなかった案: cross-review が、回答が増えたら延長ラウンドを足す（承認ゲートの変更要求で予備延長枠を足す前例はある。しかし受け入れ条件 1 は、回答の無い打ち直しでも通常ラウンドから回すことを求める。区分ごとに数える仕組みに、別の数え方が加わる）
 - **代償**: 人の判断を待つ指摘で止まるたびに打ち直せば、ラウンドを何度でも使える。打ち直しは人か作業を進める AI の操作が要るので、自動では回り続けない
 - 根拠: Value 6・Value 2（MVV バージョン 11）
 
@@ -225,11 +245,20 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 無い。設定も引数も足さない（`answer` の入力は回答そのもの）
 - **当たるモード**: `standard`・`legacy-refactor` の工程「実装」（単位のレビュー）。`answer` は cross-review を通すすべてのモード
 - **壊れうる箇所と扱い**:
-  - 設定でレビューの起動を差し替えた（`workflow.launch.review`）リポジトリでは、区分の名前を足さないため、決定 4 が効かない。これまでと同じく、設定に `--round-pool` を持たせる。この扱いは確定仕様に書く
-  - この変更の前に止まった単位（回の保存先に `round-pool` が無い）も、前の回の欠けに `held_finding` があれば新しい区分になる。PR https://github.com/devbasex/ai-plugins/pull/5158 の単位のように最後の回が `no_extension_round` で止まった単位は当たらないため、作業を進める AI が回答を記録した後、別の区分の名前で `ndf cross-review run` を 1 回打つ。この手順は Skill に書かない（要求仕様の「含まない」）
+  - 設定でレビューの起動を差し替えた（`workflow.launch.review`）リポジトリでは、区分の名前を足さない。そのため決定 4 が効かない。これまでと同じく、設定に `--round-pool` を持たせる。この扱いは確定仕様に書く
+  - この変更の前に止まった単位（回の保存先に `round-pool` が無い）も、前の回の欠けに `held_finding` があれば新しい区分になる
+  - 最後の回が `no_extension_round` で止まった単位は、新しい区分にならない（例: PR https://github.com/devbasex/ai-plugins/pull/5158 の単位）。その単位では、作業を進める AI が回答を記録した後、別の区分の名前で `ndf cross-review run` を 1 回打つ。この手順は Skill に書かない（要求仕様の「含まない」）
   - `fix` の回答を当てた指摘は `major` 以上になるので、修正担当が見送ると理由つきの見送りとして閉じる。理由の無い見送りはこれまでどおり欠けになる
   - 同じスプリントの https://github.com/devbasex/ai-plugins/issues/5185 の実装が `journal.py`・`report_decide.py` を触る。実装計画で順序を付ける
-  - 実装の中で次の文書を直す: [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表とサブコマンドの一覧、[docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md)、[docs/03-rounds-and-tests.md](../plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md) の区分の説明、確定仕様 [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の「人の判断を待つ指摘で止める（決定 14）」と「打ち直し」、[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) の「区分の名前の作り方」
+  - 実装の中で次の文書を直す
+
+    | 文書 | 直す箇所 |
+    | --- | --- |
+    | [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) | MVV の表とサブコマンドの一覧 |
+    | [docs/02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) | — |
+    | [docs/03-rounds-and-tests.md](../plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md) | 区分の説明 |
+    | 確定仕様 [ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) | 「人の判断を待つ指摘で止める（決定 14）」と「打ち直し」 |
+    | 確定仕様 [cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) | 「区分の名前の作り方」 |
 
 ### 代表のリポジトリでの振る舞い
 
