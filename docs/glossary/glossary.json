@@ -7923,25 +7923,25 @@
       "term": "NDF だけで照らす経路",
       "context": "ndf-release",
       "meaning": "`ndf ci merge` が merge queue の検査（必須のチェック `ndf-release-config`）を使えない構成のリポジトリで、PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "ルールセット変更の許可",
       "context": "ndf-release",
       "meaning": "ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "固定先",
       "context": "ndf-release",
       "meaning": "組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "自己外し",
       "context": "ndf-release",
       "meaning": "NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "バージョンの保存先",
