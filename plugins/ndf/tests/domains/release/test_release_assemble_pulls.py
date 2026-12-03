@@ -346,6 +346,38 @@ def test_pr_5197_materials_classify_a_bundle_pull_with_the_queried_setting(tmp_p
     assert facts.planned == () and [p.number for p in facts.pulls] == [12]
 
 
+def test_pr_5197_materials_check_the_queried_pair_before_classifying_a_bundle_pull(tmp_path: Path) -> None:
+    """PR 5197 の r5-3: まとめの書式の PR では、照会の設定がまとめの PR の対象外（`strict`）でも、分類の前に照会の組を確かめる。
+    照会の間にマージ方式が移り、設定の本文だけが移行前の値なら、版上げの PR として扱わずに止まる。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    before = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}}
+    text = json.dumps({"version": 1, "branch_strategy": before})
+    stale = config._replace(base=config.base._replace(text=text, oid="0" * 40))
+    with pytest.raises(assemble.AssembleError, match="照会の間にマージ先が進んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), stale)
+
+
+def test_pr_5197_materials_of_a_bundle_pull_use_the_queried_setting_and_tip_when_local_is_production_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 5197 の r5-4・r5-5: 手元の設定が移行の前（`production_pr`）でも、照会で固定したマージ先の設定（`trunk`・`merge-queue`）で
+    まとめの PR と決め、版数の確かめとまとめた PR の一覧の経路を通す。前のリリースを探す履歴も、リモート追跡の参照でなく
+    照会で固定した先頭で読む。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    local = {**TRUNK_PLUGIN, "approval": {**TRUNK_PLUGIN["approval"], "target": "production_pr"}}
+    starts: list[str] = []
+    real = assemble.gather.prev_releases
+    monkeypatch.setattr(assemble.gather, "prev_releases", lambda g, st, f, u, ref, pub: starts.append(ref) or real(g, st, f, u, ref, pub))
+    kept: list[int] = []
+    real_kept = assembled_pulls.require_bundle_kept
+    monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda *a: kept.append(a[-1]) or real_kept(*a))
+    facts = assemble.collect(work, hub, target, Strategy(local), config)
+    assert facts.planned == () and [p.number for p in facts.pulls] == [12]
+    assert kept == [90] and starts == [config.base_sha]
+
+
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
     """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
     facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]

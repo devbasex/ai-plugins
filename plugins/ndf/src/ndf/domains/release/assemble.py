@@ -323,17 +323,14 @@ def _open_pr(hub: GitHub, branch: str, base: str, title: str) -> tuple[int, str]
 
 
 def _since_by_unit(
-    repo_git: git_mod.Git,
-    target: Target,
-    setting: _Setting,
-    store: store_mod.VersionStore,
-    fork: Optional[str],
-    published: gather.RemoteTags,
+    repo_git: git_mod.Git, run: _Run, store: store_mod.VersionStore, fork: Optional[str], published: gather.RemoteTags
 ) -> dict[str, str]:
-    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。起点はタグとリモート追跡の参照（作業場所の間で共有する）から読み、
-    タグを取得するので、`repo_git` には取得と同じ打った作業場所を渡す。"""
+    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。起点はタグと本番ブランチの履歴から読み、タグを取得するので、
+    `repo_git` には取得と同じ打った作業場所を渡す。本番ブランチは、照会で固定した先頭 `run.tip`（まとめの PR の `materials --pr`）
+    があればそれを読む。リモート追跡の参照は別の作業場所の取得でも進み、版数を確かめたコミットと別の履歴を読みうる（PR 5197 の r5-5）。"""
+    target, setting = run.target, run.setting
     found = store.units()
-    production_ref = target.ref(target.production)
+    production_ref = run.tip or target.ref(target.production)
     if setting.kind in (SpanKind.TRUNK, SpanKind.UNITS):
         gather.fetch_tags(repo_git, target.remote)
         return gather.prev_releases(repo_git, store, setting.formats, found, production_ref, published)
@@ -633,7 +630,7 @@ def _facts(
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
     found = store.units()
     setting.formats.require_unit_names(u.name for u in found)
-    since_by_unit = _since_by_unit(net_git, target, setting, store, fork, published)
+    since_by_unit = _since_by_unit(net_git, run, store, fork, published)
     paths_by_since = {s: repo_git.changed_files(s, until) for s in set(since_by_unit.values())}
     change_list = gather.changes(paths_by_since, since_by_unit, found, decl)
     scope = gather.Scope(repo_git, store, found, since_by_unit, until)
@@ -762,9 +759,15 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
     run = _Run(hub, target, setting, _merge_of(config, hub, repo_git))
     if isinstance(config, release_config.ConfigPair):
         span = _pull_span(repo_git, target, setting.kind, config.pull)
-        if setting.kind == SpanKind.PR:
+        # まとめの PR かは範囲と保存先を選ぶ前に照会で固定した設定で決め、以降もその設定と先頭で組む（PR 5197 の r5-4・r5-5）
+        pinned = assembled_pulls.pinned_bundle_tip(repo_git, target.ref(config.pull.base_ref), config)
+        if pinned is None and setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
-        tip = assembled_pulls.pinned_bundle_tip(repo_git, target.ref(config.pull.base_ref), config)
+        tip = pinned.tip if pinned is not None else None
+        if pinned is not None:
+            _require_channel(pinned.strategy, target.channel)
+            merge = run.merge._replace(contains=lambda head: repo_git.is_ancestor(pinned.tip, head))
+            run = replace(run, setting=_setting(pinned.strategy), merge=merge)
         run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, tip), tip=tip)
         with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull, local_git=work.git).facts
