@@ -298,6 +298,15 @@ plugins/ndf/
 - 単位: 保存先の全単位（`VersionStore.units()`）。代表の単位だけにしない。`plugin` の保存先で代表以外のプラグインの版数を変えた場合も見つける
 - 版数の読み: 保存先の `version_paths` と `read` を、git のコミットに対して使う
 
+単位の一覧は、マージの後に公開がタグを作りうる単位をすべて含むように、まとめの PR の HEAD の中身から作る。`plugin` の保存先の `units()` は、保存先を作った作業ツリーのマーケットプレイスの登録（`.claude-plugin/marketplace.json`）を読む。公開はマージの後のチェックアウトから保存先を作るので、まとめの PR が足したプラグインも単位に入る。一方、マージのジョブのチェックアウトはマージの前の本番ブランチなので、そこから作った保存先では、まとめの PR が足したプラグインが単位に入らない。そのまま確かめると、新しいプラグインの登録と初期の版数を足したまとめの PR を通してしまう。マージの後、公開はそのプラグインのタグと GitHub Release を作るが、リリース記録は作られない。
+
+そこで、マージの側の確かめは、まとめの PR の HEAD を一時の作業場所に取り出し（`tagging._checkout`。公開がコミットの中身を読むときと同じ関数）、そこで `version_store.load` を呼んで保存先と単位を作る。PR の HEAD の単位で足りる理由は次のとおりである。
+
+- マージの後に公開がタグを作るのは、マージのコミットとその第 1 親（マージの直前の本番ブランチの先頭）で版数が違う単位だけである
+- 本番ブランチの側にだけある単位は、第 1 親とマージのコミットで版数が同じなので、タグが作られない
+- まとめの PR が登録から外した単位は、マージの後の登録に無いので、公開が読まない
+- したがって、公開がタグを作りうる単位は、すべて PR の HEAD の登録にある。新しく足したプラグインは、本番ブランチの先頭で版数を読めない（`read` が None）ので、版数が変わった単位として返る
+
 確かめない保存先は、公開が版数をファイルで見ない保存先（`store.paths()` が空の `tag`・`none`）だけである。`tag` の公開は版上げの PR のブランチ名で版数を決めるので、まとめの PR のブランチ名ではタグを作らない。`none` は版数を持たない。
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -305,23 +314,32 @@ plugins/ndf/
 | `versions_changed` | `tagging.py` | 新設（`_released_by_files` から切り出す） | `def versions_changed(repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | 2 つのコミットの間で版数が変わった単位と新しい版数を返す。`before`..`after` の差分を 1 回読み、`version_paths` が変わった単位だけを `read` で比べる。版数の変化を判定する規則の唯一の保存先 |
 | `_released_by_files` | `tagging.py` | 変更 | シグネチャは変えない | `versions_changed(repo_git, store, found, f"{revision}^1", revision)` を呼ぶだけにする（公開の振る舞いは変えない） |
 | `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、`store.paths()` が空でなければ、`versions_changed(本番ブランチの先頭, スプリントの PR を入れた HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば、PR を作らずに止める（`AssembleError`） |
-| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | `store.paths()` が空でなければ、本番ブランチの先頭とまとめの PR の HEAD を 1 回の `git fetch` で取得し、`versions_changed(本番ブランチの先頭, PR の HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば `refused` を返す |
-| `Lander`（コンストラクター） | `land.py` | 変更 | 引数 `repo_git: Optional[git_mod.Git]`・`store: Optional[store_mod.VersionStore]` を足す（既定は None） | `cmd_merge` が CD の作業場所（`args.root`）の `git_mod.Git` と、`version_store.load` の保存先を渡す。`_bundle_drift` だけが使う。まとめの PR でないときは読まない |
+| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull) -> Optional[Landed]` | 本番ブランチの先頭とまとめの PR の HEAD を 1 回の `git fetch` で取得する。PR の HEAD を `tagging._checkout` で取り出し、その場所で `version_store.load` を呼んで保存先を作る。`store.paths()` が空でなければ、`versions_changed(repo_git, store, store.units(), 本番ブランチの先頭, PR の HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば `refused` を返す |
+| `Lander`（コンストラクター） | `land.py` | 変更 | 引数 `repo_git: Optional[git_mod.Git]` を足す（既定は None） | `cmd_merge` が CD の作業場所（`args.root`）の `git_mod.Git` を渡す。`_bundle_drift` だけが使う。まとめの PR でないときは読まない。保存先はコンストラクターで受け取らない。CD の作業場所はマージの前の本番ブランチなので、そこで作った保存先の単位は、まとめの PR が足したプラグインを含まないためである |
 
 - 拒んだときの理由は「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」とする
-- `plugin` の保存先の単位の解決（マーケットプレイスの登録）も、`store.units()` が作業場所のファイルから読むので、GitHub の API を呼ばない
+- `plugin` の保存先の単位の解決（マーケットプレイスの登録）も、`store.units()` が取り出した PR の HEAD のファイルから読むので、GitHub の API を呼ばない
+- 保存先を作るときの設定（`Strategy`）は、`Lander` がその PR の検査に使う設定（`land.config_of` の結果）をそのまま使う
 
 #### 読み方の比較（費用と代わりの案）
 
-確かめは、まとめの PR のマージのたびに 1 回だけ走る。版上げの PR では走らない。比べた案は次のとおりである（`n` は保存先の単位の数、`k` は版数のパスのうち PR が変えたものの数）。
+確かめは、まとめの PR のマージのたびに 1 回だけ走る。版上げの PR では走らない。比べた案は次のとおりである。`n` は保存先の単位の数、`k` は版数のパスのうち PR が変えたものの数（版数のパスが変わった単位の数）である。`json` と `pubspec` の保存先は単位が 1 つなので、`n` も `k` も 1 以下になる。
 
-| 案 | まとめの PR のマージ 1 回あたりの追加 | 公開と同じ読み方か | 採否 |
+| 案 | 公開と同じ読み方か | 採否 |
+| --- | --- | --- |
+| A: 候補のファイルを GitHub の API で 1 つずつ取得する（`version_rows` と `_file_at`） | 違う。`version_rows` は `pubspec` で空を返し、`plugin` では代表のプラグインしか返さない | 採らない。`pubspec` と代表以外のプラグインの変更を見落とす |
+| B: GitHub の compare API で変わったファイルを読み、版数のパスに当たるものだけ取得する | 版数の読みを API で別に書くことになり、公開の `read` と 2 か所に分かれる | 採らない。読み方が 2 つになる（Value 11） |
+| C: 2 つのコミットを git で取得し、公開と同じ `versions_changed` で読む（選んだ案） | 同じ（同じ関数を呼ぶ） | 採る |
+
+まとめの PR のマージ 1 回あたりに増える処理の回数は、次の表のとおりである。ネットワークへの要求は GitHub の REST・GraphQL の呼び出しと `git fetch` を数え、ローカルの Git のプロセスは `git` の起動を数える。C の版数の読みは、新しい側（PR の HEAD）で読めなかった単位では古い側を読まないので、表の値は上限である。
+
+| 案 | ネットワークへの要求 | ローカルの Git のプロセス（`json`・`pubspec`） | ローカルの Git のプロセス（`plugin`） |
 | --- | --- | --- | --- |
-| A: 候補のファイルを GitHub の API で 1 つずつ取得する（`version_rows` と `_file_at`） | REST が `2 × n` 回。`plugin` では登録の解決に、さらにマーケットプレイスの登録のファイルの取得が 1 回 | 違う。`version_rows` は `pubspec` で空を返し、`plugin` では代表のプラグインしか返さない | 採らない。`pubspec` と代表以外のプラグインの変更を見落とす |
-| B: GitHub の compare API で変わったファイルを読み、版数のパスに当たるものだけ取得する | REST が `1 + 2 × k` 回。`plugin` では登録の取得が 1 回足される | 版数の読みを API で別に書くことになり、公開の `read` と 2 か所に分かれる | 採らない。読み方が 2 つになる（Value 11） |
-| C: 2 つのコミットを git で取得し、公開と同じ `versions_changed` で読む（選んだ案） | `git fetch` が 1 回。GitHub の REST と GraphQL は 0 回 | 同じ（同じ関数を呼ぶ） | 採る |
+| A | REST が `2 × n` 回。`plugin` では登録のファイルの取得が 1 回足される | 0 | 0 |
+| B | REST が `1 + 2 × k` 回。`plugin` では登録のファイルの取得が 1 回足される | 0 | 0 |
+| C | `git fetch` が 1 回。REST と GraphQL は 0 回 | `git worktree add` と `git worktree remove` が 1 回ずつ（PR の HEAD の取り出し。外せなければ `git worktree prune` が 1 回足される）、`git diff` が 1 回、`git show` が `2 × k` 回。合わせて `3 + 2 × k` 回（`k` は 1 以下なので 5 回以下） | `git worktree add` と `git worktree remove` が 1 回ずつ、`git diff` が 1 回、`git ls-tree` と `git show` がそれぞれ `2 × k` 回。合わせて `3 + 4 × k` 回 |
 
-C を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い違いが起きず、GitHub の API の呼び出しも増やさないことである。代償として、CD の `merge` のジョブに作業場所（チェックアウト）が要る。`release-steps merge` は、再利用可能なワークフローでこれまでも `--root repo` の作業場所で動いているので、新しい要件にはならない。
+C を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い違いが起きず、GitHub の API の呼び出しも増やさないことである。代償として、ローカルの Git のプロセスが上の表の回数だけ増える。また、CD の `merge` のジョブに作業場所（チェックアウト）が要る。`release-steps merge` は、再利用可能なワークフローでこれまでも `--root repo` の作業場所で動いているので、新しい要件にはならない。
 
 ### 関数の仕様
 
@@ -345,10 +363,10 @@ C を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い
 | --- | --- | --- |
 | `bundle_unsupported`・`is_bundle_pull` | `trunk`・`merge`・バージョン番号ありの設定で、まとめの書式のブランチは真 | `squash`・`rebase`・`merge_base_branch`・バージョン番号なしの設定では、まとめの書式でも偽 |
 | `cmd_merge` | 版上げの PR では `records` が真、対象の設定のまとめの PR では偽 | `squash` の設定のまとめの書式の PR で偽にすると落ちる |
-| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる（`json`・`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合の 3 つ）。どちらの書式でもないブランチは拒まれる |
+| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる（`json`・`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合の 3 つ）。マーケットプレイスの登録に新しいプラグインを足し、その初期の版数を持つまとめの PR は拒まれる（CD の作業場所の登録から単位を作ると落ちる）。どちらの書式でもないブランチは拒まれる |
 | `Lander._record_release`（`test_release_approval.py`） | まとめの PR ではリリース記録を書かず、後処理の完了の記録は書く | `squash` の設定のまとめの書式の PR で記録を省くと落ちる |
 | `_build`（`test_release_assemble.py`） | 版数を変えないスプリントの PR だけなら、まとめの PR を作る。`tag` の保存先では確かめない | 版数のファイルを変えたスプリントの PR を入れると、まとめの PR を作らずに止まる（`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合を含む） |
-| `versions_changed`（`test_release_files.py`） | 版数が同じなら空。`_released_by_files` の既存のテストがそのまま通る。代表以外の単位だけ版数が変わっても、その単位を返す | `pubspec` の版数の変化を返さないと落ちる |
+| `versions_changed`（`test_release_files.py`） | 版数が同じなら空。`_released_by_files` の既存のテストがそのまま通る。代表以外の単位だけ版数が変わっても、その単位を返す。古い側に定義の無い単位（新しく足したプラグイン）は、新しい側の版数で返す | `pubspec` の版数の変化を返さないと落ちる |
 
 ## 耐久ワークフローの組み立てと承認の後（release_assemble.py）
 
