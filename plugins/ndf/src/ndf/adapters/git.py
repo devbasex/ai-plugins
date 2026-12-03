@@ -959,6 +959,10 @@ class Git:
         """このリポジトリの worktree の一覧（先頭はメインディレクトリ）。"""
         return parse_worktree_list(self.run("worktree", "list", "--porcelain", "-z"))
 
+    def for_each_ref(self, fmt: str, *patterns: str) -> Completed:
+        """`git for-each-ref --format=<fmt> <patterns>...` を打ち、結果をそのまま返す（失敗を止めるかは呼び手が決める）。"""
+        return self.attempt("for-each-ref", f"--format={fmt}", *patterns)
+
     def fetch(self, remote: str, *refspecs: str) -> Completed:
         """`git fetch -q --no-tags <remote> <refspec>...` を打ち、結果をそのまま返す（失敗を止めるかは呼び手が決める）。
 

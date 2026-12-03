@@ -64,7 +64,7 @@ def _queried(number: int, raw: dict) -> Pull:
 
 
 class PullRefs:
-    """組み立ての 1 回の実行が PR の HEAD を取得する参照。作った参照と取得した値を `made` に記し、片付けで値が同じものだけ消す。"""
+    """組み立ての 1 回の実行が PR の HEAD を取得する参照。作った参照と取得した値を `made` に記し、片付けで直接参照のまま値が同じものだけ消す。"""
 
     def __init__(self, repo_git: git_mod.Git, remote: str) -> None:
         self._repo_git, self._remote = repo_git, remote
@@ -82,35 +82,67 @@ class PullRefs:
         return sha
 
     def clean_up(self) -> list[str]:
-        """作った参照のうち、取得した値のままのものを消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
+        """作った参照のうち、今も直接参照で取得した値のままのものだけを消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
 
-        削除は取得した値を条件にした `update-ref --stdin` の 1 回にまとめる。1 件でも条件に合わなければ git はすべてを戻すので、
-        そのときだけ参照ごとに消し直し、消せなかった参照を名指す（別の処理が更新した参照は消さない）。"""
+        先に `for-each-ref` の 1 回で今の参照を読み、シンボリック参照に置き換わった参照と値が変わった参照は消さない（別の処理が
+        作ったもので、`update-ref -d` はシンボリック参照を辿って参照先のブランチを消すため）。消すのは、取得した値を条件にし、
+        参照を辿らない（`no-deref`）削除を並べた `update-ref --stdin` の 1 回である。1 件でも条件に合わなければ git はすべてを
+        戻すので、そのときだけ参照ごとに消し直し、消せなかった参照を名指す。"""
         if not self.made:
             return []
-        lines = "".join(f"delete {ref} {sha}\n" for ref, sha in self.made.items()).encode("utf-8")
-        left: list[str] = []
+        try:
+            now = self._current()
+        except git_mod.GitError as exc:  # 今の参照を確かめられなければ、どれも消さずに残す
+            left = [self._left(ref, sha, str(exc)) for ref, sha in self.made.items()]
+            self.made.clear()
+            return left
+        left, ours = self._sorted_out(now)
+        self.made.clear()
+        if not ours:
+            return left
+        lines = "".join(f"option no-deref\ndelete {ref} {sha}\n" for ref, sha in ours.items()).encode("utf-8")
         try:
             self._repo_git.run_bytes("update-ref", "--stdin", stdin=lines)
         except git_mod.GitError:  # まとめた削除が戻されたら、参照ごとに消し直して残りを名指す
-            for ref, sha in self.made.items():
-                done = self._delete(ref, sha)
+            for ref, sha in ours.items():
+                done = self._repo_git.attempt("update-ref", "--no-deref", "-d", ref, sha)
                 if done.returncode != 0:
-                    left.append(self._left(ref, sha, done.stderr))
-        self.made.clear()
+                    left.append(self._left(ref, sha, git_mod.mask_urls(done.stderr.strip())))
         return left
 
-    def _delete(self, ref: str, sha: str) -> git_mod.Completed:
-        """参照 `ref` を、値が `sha` のままのときだけ消す。"""
-        return self._repo_git.attempt("update-ref", "-d", ref, sha)
+    def _sorted_out(self, now: dict[str, Optional[str]]) -> tuple[list[str], dict[str, str]]:
+        """作った参照を、残す理由の案内と、消してよい参照（直接参照で取得した値のまま）へ分ける。既に無い参照はどちらにも入れない。"""
+        left: list[str] = []
+        ours: dict[str, str] = {}
+        for ref, sha in self.made.items():
+            if ref not in now:
+                continue
+            if now[ref] is None:
+                left.append(f"{ref} は別の処理がシンボリック参照に置き換えたので、参照とその参照先を残した")
+            elif now[ref] != sha:
+                left.append(self._left(ref, sha, f"値が {now[ref]} に変わった"))
+            else:
+                ours[ref] = sha
+        return left, ours
+
+    def _current(self) -> dict[str, Optional[str]]:
+        """この実行の参照の今の値（シンボリック参照なら None）。読めない参照は載せない。"""
+        done = self._repo_git.for_each_ref("%(refname)%00%(symref)%00%(objectname)", self._prefix.rstrip("/"))
+        if done.returncode != 0:
+            raise git_mod.GitError(f"{self._prefix} の参照を読めない: {done.stderr.strip()}")
+        now: dict[str, Optional[str]] = {}
+        for line in done.stdout.splitlines():
+            ref, symref, sha = line.split("\0")
+            now[ref] = None if symref else sha
+        return now
 
     @staticmethod
-    def _left(ref: str, sha: str, stderr: str) -> str:
-        """消せずに残した参照の案内。消すのは取得した値 `sha` のままのときだけで、値が違えば別の処理が更新したものなので消さない。"""
+    def _left(ref: str, sha: str, why: str) -> str:
+        """消せずに残した参照の案内。消すのは、直接参照で取得した値 `sha` のままのときだけである。"""
         return (
-            f"{ref} を消せないので残した（{git_mod.mask_urls(stderr.strip())}）。取得したときの値は {sha} である。"
-            f"`git rev-parse {ref}` で今の値を確かめ、同じなら `git update-ref -d {ref} {sha}` で消す。"
-            f"違えば別の処理が更新した参照なので、`git show {ref}` で中身を確かめてから扱いを決める"
+            f"{ref} を消せないので残した（{why}）。取得したときの値は {sha} である。"
+            f"`git symbolic-ref -q {ref}` が何も出さず、`git rev-parse {ref}` が同じ値なら `git update-ref --no-deref -d {ref} {sha}` で消す。"
+            f"違えば別の処理が作り替えた参照なので、`git show {ref}` で中身を確かめてから扱いを決める"
         )
 
 

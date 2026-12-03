@@ -217,8 +217,22 @@ def test_issue_5119_moved_pull_ref_is_kept_and_named_with_the_fetched_value(tmp_
     main = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
     git_sandbox.sh(work, "update-ref", moved_ref, main)
     left = refs.clean_up()
-    assert len(left) == 1 and moved_ref in left[0] and f"git update-ref -d {moved_ref} {heads[12]}" in left[0]
+    assert len(left) == 1 and moved_ref in left[0] and f"git update-ref --no-deref -d {moved_ref} {heads[12]}" in left[0]
     assert git_sandbox.sh(work, "for-each-ref", "--format=%(refname) %(objectname)", pull_pins.REF_PREFIX).split() == [moved_ref, main]
+
+
+def test_issue_5119_pull_ref_replaced_by_a_symref_keeps_the_users_branch(tmp_path: Path) -> None:
+    """取得の後に参照がシンボリック参照へ置き換わり、参照先の値が取得した値と同じでも、参照もその参照先のブランチも消さない。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    refs = pull_pins.PullRefs(git_mod.Git(work), "origin")
+    refs.fetch(12)
+    ref = next(iter(refs.made))
+    git_sandbox.sh(work, "branch", "keep", heads[12])
+    git_sandbox.sh(work, "symbolic-ref", ref, "refs/heads/keep")
+    left = refs.clean_up()
+    assert len(left) == 1 and ref in left[0] and "シンボリック参照" in left[0]
+    assert git_sandbox.sh(work, "rev-parse", "refs/heads/keep").strip() == heads[12]
+    assert git_sandbox.sh(work, "symbolic-ref", ref).strip() == "refs/heads/keep"
 
 
 def test_issue_5119_pull_merged_into_main_during_the_run_is_dropped(tmp_path: Path) -> None:
