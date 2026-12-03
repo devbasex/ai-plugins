@@ -226,8 +226,12 @@ def test_issue_4850_4_critical_in_the_extension_round_continues_until_it_is_gone
     assert (got["status"], got["metrics"]["rounds"]) == ("ok", 2)
 
 
-def test_issue_4850_4_critical_left_without_reserve_goes_back_to_a_person(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """決定 4・不変条件 I2: 予備延長枠の残らない最後のラウンドで critical が残れば、修正担当を起動せず incomplete で人へ戻す。"""
+def test_issue_4850_4_critical_left_without_reserve_goes_back_to_a_person(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 4・不変条件 I2: 予備延長枠の残らない最後のラウンドで critical が残れば、修正担当を起動せず incomplete で人へ戻す。
+    予備延長枠の大きさ（2）は設定で書き、既定の値の変更に依らせない。"""
+    _declare(repos.main, {"extension_rounds": 2})
     st = tmp_path / "st"
     said = [[{"text": t, **CRITICAL}] for t in ("一つ目が消える", "二つ目が消える", "三つ目が消える")]
     fake = Fake(st, {"codex": said, "kiro": [[], [], []]})
@@ -252,8 +256,12 @@ def test_issue_4850_9_rerun_after_an_error_starts_from_the_next_round(wt: Path, 
     assert _kinds(st)[2] == (3, rd.NORMAL, None, False, "since", fin.CONVERGED)
 
 
-def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。"""
+def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。
+    予備延長枠の大きさ（2）は設定で書き、既定の値の変更に依らせない。"""
+    _declare(repos.main, {"extension_rounds": 2})
     st = tmp_path / "st"
 
     def add(name: str) -> None:

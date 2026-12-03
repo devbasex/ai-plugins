@@ -13,8 +13,8 @@
 
 | 種類（`rounds[].kind`） | 上限 |
 | --- | --- |
-| 通常ラウンド（`normal`） | `--max-rounds`（省くと設計の PR は 3、ほかは 4） |
-| 延長ラウンド（`extension`） | 予備延長枠。上限は `cross-review.extension-rounds`（既定は 2）。既定の区分だけ、`--gate-rejections` と記録 `gate_rejections` の大きいほうを足す。名前付きの区分には足さない |
+| 通常ラウンド（`normal`） | `--max-rounds`（省くと設定の `limits.design_rounds`（設計の PR）・`limits.code_rounds`（ほか）。設定が無ければ設計の PR は 5、ほかは 10） |
+| 延長ラウンド（`extension`） | 予備延長枠。上限は設定の `limits.extension_rounds`（無ければ `cross-review.extension-rounds` の既定 15）。既定の区分だけ、`--gate-rejections` と記録 `gate_rejections` の大きいほうを足す。名前付きの区分には足さない |
 
 起動で何を回すかは、次の表を上から当てて決める。
 
