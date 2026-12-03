@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「地図」から引き写す。
+詳細設計書の「地図」からコピーする。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -55,7 +55,7 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan.py`
 - **変更内容:** `LaneSpec.tail_after`・`ScopeChange.tail_after` を足す。`_spec` は空、`_changed_spec` はキーがあれば置き換え・無ければ残す、`_scope_change` は積む。`_lane_items` は空でないときだけ載せる。`_compared_pairs` は `tail_after` の変更も順序の変更として数える。`tail_after` を持たない事象だけの計画が今までと同じに畳み込まれることを確かめる
-- **満たす受け入れ条件:** 無し（受け入れ条件 3 の待ちを保存する土台。条件は Task 7 で満たす）
+- **満たす受け入れ条件:** 無し（受け入れ条件 3 の待ちを保存する基盤。条件は Task 7 で満たす）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 4: 実装の待ちと起動の順で後ろの行の after を読む
