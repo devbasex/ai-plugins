@@ -38,8 +38,11 @@ _LITERAL_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[
 _LITERAL_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?")
 # 指定を確かめる手順として案内するヘルプ。無い指定を含む呼び出しの直し方として、マージの呼び出しの形をとらないヘルプを示す
 _HELP_COMMAND = "gh help pr merge"
-# 元の `--match-head-commit` として引き継げる、完全な SHA
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _match_head_not_full_sha(call: MergeCall) -> bool:
+    """`--match-head-commit` があり、その値が完全な SHA（40 桁。大文字も許す）でなければ True。"""
+    return call.match_head is not None and not git_parse.FULL_SHA.fullmatch(call.match_head.lower())
 
 
 def _target_host(call: MergeCall, gh_host: Optional[str]) -> Optional[str]:
@@ -234,7 +237,7 @@ def _other_host_way(call: MergeCall) -> str:
     あれば、head の一致の条件を保てる手順だけを示す。GitHub CLI はマージ先が merge queue を必須にしていればキューに入れるが、
     hook はその設定を確かめられないので、REST API の直接のマージは、キューが必須でないと確かめたときの手順としてだけ示す。
     """
-    if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
+    if _match_head_not_full_sha(call):
         return (
             "--match-head-commit の値は完全な SHA（40 桁）ではなく、元の呼び出しは head と一致せずマージされない。"
             "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
@@ -325,7 +328,7 @@ def _call_refusal(call: MergeCall, repo: Optional[str]) -> Optional[str]:
             f" 元の呼び出しの指定（{_shown_flags(call.unsupported)}）は `ndf ci merge` で表せず、同じ条件でマージできない。"
             "マージするなら、これらの指定を外して打ち直す。"
         )
-    if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
+    if _match_head_not_full_sha(call):
         return (
             " --match-head-commit の値は完全な SHA（40 桁）ではなく、`ndf ci merge` へそのまま引き継ぐと条件が変わる。"
             "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
