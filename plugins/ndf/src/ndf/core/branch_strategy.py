@@ -265,11 +265,27 @@ def load_at_commit(git: Git, commit: str) -> Strategy:
     """コミット `commit` の `.ndf/` の設定を git を 1 回だけ起動して読み（`cat-file --batch`）、`load` と同じ検査をする。
 
     `load_at_ref` と同じく旧いキー・トップレベルの形・スキーマを検査する。ref の有無は確かめないので、解決済みのコミットに使う。"""
-    names = list(legacy.FILES.values())
+    return load_at_commits(git, commit)[0]
+
+
+def config_paths(commit: str) -> list[str]:
+    """コミット（かツリー）`commit` の `.ndf/` の設定のファイルを `cat-file --batch` で読む名前（`legacy.FILES` の順）。"""
+    return [f"{commit}:{DECL_DIR}/{name}" for name in legacy.FILES.values()]
+
+
+def load_at_commits(git: Git, *commits: str) -> list[Strategy]:
+    """複数のコミットの設定を、git を 1 回だけ起動して読む（`load_at_commit` と同じ検査。`commits` の順）。"""
     try:
-        found = dict(zip(names, git.blobs(*(f"{commit}:{DECL_DIR}/{name}" for name in names))))
+        got = git.blobs(*(path for commit in commits for path in config_paths(commit)))
     except GitError as exc:
-        raise StrategyError(f"`{commit}` の設定を読めない（{exc}）", UNREADABLE) from None
+        raise StrategyError(f"`{', '.join(commits)}` の設定を読めない（{exc}）", UNREADABLE) from None
+    width = len(legacy.FILES)
+    return [load_from_blobs(got[i * width : (i + 1) * width], commit, git.cwd) for i, commit in enumerate(commits)]
+
+
+def load_from_blobs(blobs: list[Optional[bytes]], commit: str, cwd: Optional[Path]) -> Strategy:
+    """`config_paths(commit)` の順に読んだ blob（無ければ None）から設定を作り、`load` と同じ検査をする。git を起動しない。"""
+    found = dict(zip(legacy.FILES.values(), blobs))
 
     def read(name: str) -> Optional[str]:
         blob = found[name]
@@ -280,7 +296,7 @@ def load_at_commit(git: Git, commit: str) -> Strategy:
         except UnicodeDecodeError as exc:
             raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read), git.cwd if git.cwd is not None else Path("."))
+    return _check_files(_read_files(read), cwd if cwd is not None else Path("."))
 
 
 def get(strategy: Strategy, pointer: str) -> Any:

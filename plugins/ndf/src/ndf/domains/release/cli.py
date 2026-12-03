@@ -161,13 +161,9 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
 
 def assembled(built: assemble.Built) -> dict:
     """組み立ての結果。URL は要約に載せる（`outputs` はコントラクトの閉じた語彙で、`url` を持たない）。"""
-    outputs = {
-        "pr": built.pr,
-        "branch": built.branch,
-        "product_version": built.version,
-        "bumped": built.bumped,
-        "bundled": list(built.bundled),
-    }
+    outputs: dict[str, Any] = {"pr": built.pr, "branch": built.branch, "bumped": built.bumped, "bundled": list(built.bundled)}
+    if built.version is not None:  # バージョンを上げないまとめの PR（上げる単位が無い）は載せない
+        outputs["product_version"] = built.version
     return result.result(
         TOOL, result.OK, f"{built.branch} の PR #{built.pr} を作った: {built.url}", materials_decide.items(built.facts), outputs=outputs
     )
@@ -457,7 +453,10 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
-    outputs: dict[str, Any] = {"records": route.release_pr and route.bump}
+    # まとめの PR（#5119）は版数を上げないので書かない。入れた後の打ち直しでは入れた時点の設定が今と違いうるので、ブランチ名で
+    # 決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
+    bundle = names_decide.bundle_numbers(pull.head_ref) is not None
+    outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
     if done.sync_pr is not None:
         outputs["sync_pr"] = done.sync_pr
     if done.production_sha is not None:
@@ -678,7 +677,7 @@ def cmd_records(args: argparse.Namespace) -> dict:
 
 def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
-    if not tagging.makes_tags(strategy):
+    if not tagging.makes_tags(strategy) and not args.since:  # 前のコミットはそのコミットの設定で決める（PR 5197 の r2-6）
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
     try:
         made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)

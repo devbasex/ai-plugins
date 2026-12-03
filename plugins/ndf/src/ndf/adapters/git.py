@@ -186,9 +186,9 @@ def _start(
 def _launch(spawn: Callable[..., Any], args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]], **io_options: Any) -> Any:
     """git の起動の共通部分。環境変数は `os.environ`・`NO_PROMPT`・`env` の順に重ね、起動できなければ `GitError`。
 
-    `spawn` は `subprocess.run` か `subprocess.Popen`。標準入出力の扱いは `io_options` で呼ぶ側が決める。
-    """
-    full = {**os.environ, **NO_PROMPT, **(env if env is not None else {})}
+    `spawn` は `subprocess.run` か `subprocess.Popen`。標準入出力の扱いは `io_options` で呼ぶ側が決める。呼び手の `GIT_CONFIG` は外す
+    （`git config` の読む先だけを変えるので、列挙した外部の駆動と、後の操作が起動する駆動が食い違う。PR 5197 の r7-1）。"""
+    full = {**{k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}, **NO_PROMPT, **(env if env is not None else {})}
     try:
         return spawn(["git", *args], cwd=cwd, env=full, **io_options)
     except OSError as exc:

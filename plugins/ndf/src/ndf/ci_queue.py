@@ -19,18 +19,29 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import functools
+import json
+import os
 import re
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import cli, contracts
+from ndf import cli, contracts, identity
+from ndf.adapters import git as git_mod
+from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue, http
 from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
-from ndf.core import merge_approval, release_approval, release_config
+from ndf.core import branch_strategy, merge_approval, merge_method, production_merge, release_approval, release_config
+from ndf.domains.release import names_decide, route_decide, tagging
+from ndf.domains.release import plugins as plugins_mod
+from ndf.domains.release import version_store as store_mod
 
 # GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
 from ndf.domains.release.dispatch_decide import epoch_of
@@ -402,6 +413,12 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
         return result.stopped(TOOL, "invalid", f"--head-ref {args.head_ref} は merge queue のグループのブランチ名でない")
     base, number, head = m["base"], int(m["number"]), m["head"]
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
+    # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
+    # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
+    handles = functools.partial(_handles_bundles, group)
+    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head, handles) or grouping_refusal(group)
+    if drift is not None:
+        return _fail(number, drift)
     entry, seen = _binding(hub, number, group.pull.enqueued_at)
     if entry is None:
         return _unbound(hub, number, head, seen)
@@ -415,6 +432,197 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
     if group.group_oid not in (entry.config, group.head_oid):
         return _fail(number, f"グループのコミットの設定のバージョン {group.group_oid} が承認した組み合わせと違う")
     return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=pr_items(number))
+
+
+def _server() -> str:
+    """GitHub のサーバーの URL（Actions が `GITHUB_SERVER_URL` で渡す。無ければ取得元を決められない）。"""
+    server = os.environ.get("GITHUB_SERVER_URL", "").rstrip("/")
+    if not server:
+        raise GitHubError("GITHUB_SERVER_URL が無く、キューのグループのコミットの取得元を決められない")
+    return server
+
+
+def _group_source(repo: str) -> str:
+    """キューのグループのコミットを取得する元（`--repo` のリポジトリ。テストが差し替える）。"""
+    return f"{_server()}/{repo}.git"
+
+
+def _group_auth() -> tuple[Mapping[str, str], tuple[str, ...]]:
+    """グループのコミットを取得する git（`fetch` の 1 回だけ）に渡す環境変数と、結果の文から伏せる値（`GH_TOKEN` とその変換値）。
+
+    認証はワークフローがすでに渡している `GH_TOKEN` を、引数でなく環境変数で渡す。Git のトレースが認証のヘッダーを出さないよう、
+    呼び手の環境によらず伏せ（`GIT_TRACE_REDACT`）、Trace2 は止める。"""
+    raw = github_mod.token()
+    credential = base64.b64encode(f"x-access-token:{raw}".encode()).decode()
+    header = f"Authorization: basic {credential}"
+    env = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{_server()}/.extraheader",
+        "GIT_CONFIG_VALUE_0": header,
+        "GIT_TRACE_REDACT": "1",
+        # Trace2 は環境変数の記録（`GIT_TRACE2_ENV_VARS`・全体の設定の `trace2.envVars`）で認証の値を書き出し、伏せ字は効かない。
+        # 出力先は呼び手の外にあり標準エラーの置換も届かないので、全体の設定があっても取得の 1 回では Trace2 を止める（PR 5197 の r6-2）
+        "GIT_TRACE2": "0",
+        "GIT_TRACE2_EVENT": "0",
+        "GIT_TRACE2_PERF": "0",
+        "GIT_TRACE2_ENV_VARS": "",
+    }
+    return env, (header, credential, raw)
+
+
+def _fetch_group(scratch: Mapping[str, str], cwd: Path, source: str, group_head: str) -> None:
+    """一時のリポジトリ（環境変数 `scratch`）へ、グループのコミット `group_head` を深さ 2 で取得する。認証は取得のこの 1 回だけに渡し、
+    失敗の文（Git の標準エラーとトレース）から認証の値を伏せてから `GitError` にする。"""
+    auth, secrets = _group_auth()
+    args = ["fetch", "--quiet", "--depth=2", "--", source, group_head]
+    done = git_mod.run_git(args, cwd, env={**scratch, **auth})
+    if done.returncode != 0:
+        detail = done.stderr.strip()
+        for secret in sorted(filter(None, secrets), key=len, reverse=True):
+            detail = detail.replace(secret, "***")
+        raise git_mod.GitError(git_mod.mask_urls(f"git fetch が失敗（終了コード {done.returncode}）: {detail}"))
+
+
+def _scratch_env(git_dir: Path) -> dict[str, str]:
+    """一時のリポジトリ `git_dir` だけを読み書きする git の環境変数（取得の認証は含めない。`_fetch_group` が取得の 1 回だけに渡す）。
+
+    呼び手の `GIT_DIR`・`GIT_OBJECT_DIRECTORY` などを引き継ぐと、`git init` と浅い取得が利用者のリポジトリの取得の情報と浅い履歴の
+    境界を書き換えるので、Git ディレクトリ・オブジェクト・浅い履歴のファイルの保存先をすべてここに固定する（PR 5197 の r1-13）。"""
+    return {
+        "GIT_DIR": str(git_dir),
+        "GIT_COMMON_DIR": str(git_dir),
+        "GIT_OBJECT_DIRECTORY": str(git_dir / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": "",
+        "GIT_INDEX_FILE": str(git_dir / "index"),
+        "GIT_SHALLOW_FILE": str(git_dir / "shallow"),
+        "GIT_WORK_TREE": str(git_dir.parent),
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+
+
+def bundle_refusal(hub: GitHub, head_ref: str, group_head: str, handles: Callable[[], bool] = lambda: True) -> Optional[str]:
+    """まとめの PR（#5119）のグループが、本番ブランチの版数を変えるなら、失敗の理由の文（変えない・まとめの PR でなければ None）。
+
+    グループのコミットは GitHub が本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、`tagging.bundle_drift` で
+    比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。今のマージ先のブランチを読み直さないので、
+    同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
+
+    まとめの PR かは 2 つの設定で決める。マージ先（`merge_group.base_sha`）と PR の HEAD のどちらの設定もまとめの PR を扱わなければ
+    （`handles()` が偽。読めなければ確かめられないとして失敗にする）、まとめの書式の名前のブランチも通常の PR なので、何も取得せずに
+    通す（まとめの機能を使わないプロジェクトの通常の PR を、名前だけで拒まない）。どちらかが扱うなら、ブランチ名がまとめの書式の項目は
+    必ず確かめる。PR の HEAD は組み立てた時の本番ブランチの先頭を含むので、その設定が組み立ての時の分類を PR と HEAD に結び付ける。
+    設定の変更が先に本番へ入って GitHub がグループを作り直し、マージ先の設定がまとめの PR を扱わなくなっても、確かめを省かない
+    （PR 5197 の r6-4）。第 1 親の設定がまとめの PR の対象外（`route_decide.is_bundle_pull` が偽）なら、版数の確かめを省いて通さずに
+    拒む（同じグループの先の項目が設定を変えた場合。`Lander` もこの設定ではまとめの書式の PR を入れない）。第 1 親の設定は git の
+    1 回の起動で読み、`bundle_drift` へ渡して読み直さない。確かめられなければ失敗にする。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    if names_decide.bundle_numbers(head_ref) is None:
+        return None
+    try:
+        if not handles():
+            return None
+        with tempfile.TemporaryDirectory(prefix="ndf-queue-check-") as tmp:
+            env = _scratch_env(Path(tmp) / "repo.git")
+            repo_git = git_mod.Git(Path(tmp), functools.partial(git_mod.run_git, env=env), env)
+            repo_git.run("init", "--quiet")
+            _fetch_group(env, Path(tmp), _group_source(hub.repo), group_head)
+            base = f"{group_head}^1"
+            parent = branch_strategy.load_at_commit(repo_git, base)
+            if not route_decide.is_bundle_pull(parent, head_ref):
+                why = route_decide.bundle_pull_unsupported(parent)
+                return f"まとめの PR の書式の項目が、グループのマージ先の設定ではまとめの PR の対象外（{why}）。組み立て直す"
+            drift = tagging.bundle_drift(repo_git, hub.repo, base, group_head, parent)
+    except (
+        ValueError,
+        GitHubError,
+        git_mod.GitError,
+        branch_strategy.StrategyError,
+        store_mod.StoreError,
+        plugins_mod.PluginsError,
+    ) as exc:
+        return f"まとめの PR が版数を変えないことを確かめられない: {exc}"
+    if drift:
+        return f"まとめの PR のグループのコミットが版数を変えている（{tagging.drift_text(drift)}）。版数の変更はスプリントの PR から外し、組み立て直す"
+    return None
+
+
+def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
+    """キューのグループの方式が `ALLGREEN` でないのに、この項目か先に並ぶ項目がまとめの PR（#5119）なら、失敗の理由の文。
+
+    `HEADGREEN` は末尾の項目のチェックだけでグループを入れるので、版数の確かめに落ちたまとめの PR も、後ろの項目のチェックが
+    通れば一緒に本番へ入る。`Lander` は入れる前に方式を確かめるが、GitHub から人がキューへ入れた項目はそこを通らないので、
+    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式と並びと、先に並ぶ項目の
+    HEAD の設定は `read_queue_group` の同じ照会で読み、GitHub への要求を増やさない。
+
+    まとめの PR かは、ブランチ名だけでなく設定で決める（`route_decide.is_bundle_pull` と同じ規則）。この項目は、マージ先
+    （`merge_group.base_sha`）とこの PR の HEAD の設定のどちらかが扱えば（`_handles_bundles`）まとめの PR とする（PR 5197 の
+    r5-2・r6-4）。先に並ぶまとめの書式の項目は、その 2 つの設定に加えて、その項目自身の PR の HEAD の設定でも分類する。マージ先で
+    まとめの機能を無効にした後も、先の項目の HEAD の設定が扱うなら、その項目は検査でまとめの PR として扱われ、版数の確かめに
+    落ちうるためである。先の項目の設定を読めず分類できなければ、通さない（PR 5197 の r7-2）。マージ先かこの PR の HEAD の
+    設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead` が None）、通さない（PR 5197 の r5-1・r7-3）。
+    マージ先かこの PR の HEAD の設定を読めなければ、扱うかを決められないので通さない。"""
+    if group.grouping == merge_method.ALLGREEN:
+        return None
+    shown = group.grouping or "読めない"
+    try:
+        handles = _handles_bundles(group)
+    except (ValueError, branch_strategy.StrategyError) as exc:
+        return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先か PR の HEAD の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
+    if group.ahead is None:
+        if not handles:
+            return None
+        return (
+            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
+            f"先にまとめの PR があると、末尾の項目のチェックだけで一緒に入るので通さない。{merge_method.ALLGREEN} にする"
+        )
+    named = [item for item in group.ahead if names_decide.bundle_numbers(item.head_ref) is not None]
+    unknown = [] if handles else [item.head_ref for item in named if _ahead_handles(item) is None]
+    if unknown:
+        return (
+            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶまとめの書式の項目（{', '.join(unknown)}）の"
+            f" PR の HEAD の設定を読めず、まとめの PR か決められない。{merge_method.ALLGREEN} にする"
+        )
+    bundles = [item.head_ref for item in named if handles or _ahead_handles(item)]
+    if handles and names_decide.bundle_numbers(group.pull.head_ref) is not None:
+        bundles.append(group.pull.head_ref)
+    if not bundles:
+        return None
+    return (
+        f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、まとめの PR（{', '.join(bundles)}）が並んでいる。"
+        f"末尾の項目のチェックだけで先のまとめの PR も入るので通さない。{merge_method.ALLGREEN} にする"
+    )
+
+
+def _ahead_handles(item: release_config.QueueAhead) -> Optional[bool]:
+    """先に並ぶ項目 `item` の PR の HEAD の設定が、まとめの PR を扱うか（読めない・検査に通らなければ None。PR 5197 の r7-2）。"""
+    if not item.known:
+        return None
+    try:
+        return _text_handles_bundles(item.text)
+    except (ValueError, branch_strategy.StrategyError):  # noqa: NDF401 利用者の入力: 読めない設定は分類できないとして None を返し、呼び手は後の項目を通さない
+        return None
+
+
+def _handles_bundles(group: release_config.QueueGroup) -> bool:
+    """マージ先（`merge_group.base_sha`）か PR の HEAD の設定が、まとめの PR を扱うか（`_text_handles_bundles`。PR 5197 の r6-4）。
+
+    設定の blob があるのに本文を読めなかった応答（`*_oid` があって `*_text` が None）は、ファイルが無いのと分けて `ValueError` に
+    する。本文を読めないまま扱わないと決めると、まとめの PR の版数を確かめずに通すためである（PR 5197 の r6-5）。"""
+    sides = (("マージ先", group.base_oid, group.base_text), ("PR の HEAD", group.head_oid, group.head_text))
+    for side, oid, text in sides:
+        if oid is not None and text is None:
+            raise ValueError(f"{side}の {production_merge.PROJECT_FILE} の本文を読めない（blob {oid}）")
+    return any(_text_handles_bundles(text) for _, _, text in sides)
+
+
+def _text_handles_bundles(text: Optional[str]) -> bool:
+    """`.ndf/project.json` の本文 `text` の設定が、まとめの PR を扱うか（`route_decide.bundle_pull_unsupported`）。
+
+    ファイルか `branch_strategy` のセクションが無ければ扱わない。本文が JSON でなければ `ValueError`、セクションが検査に通らなければ
+    `branch_strategy.StrategyError`。"""
+    project = json.loads(text) if text is not None else None
+    if not isinstance(project, dict) or project.get(identity.BRANCH_STRATEGY_SECTION) is None:
+        return False
+    return route_decide.bundle_pull_unsupported(branch_strategy.of_project(project)) is None
 
 
 def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:

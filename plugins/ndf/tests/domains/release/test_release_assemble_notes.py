@@ -91,6 +91,33 @@ def test_included_commits_without_unit_merges_read_the_first_parent_only(tmp_pat
     assert gather.included_commits(git_mod.Git(repo), shas["root"], "main", "main", FORMATS) == {10: shas["10"]}
 
 
+def _bundled_history(tmp_path: Path, branch: str) -> tuple[Path, dict[str, str]]:
+    """本番（main）へ、スプリントの PR #11・#12 を入れた組み立てのブランチ `branch` を #91 で入れた履歴（#5119）。"""
+    repo = init_repo(tmp_path / "repo")
+    shas = {"root": _commit(repo, {"README.md": "r\n"}, "init")}
+    _sh(repo, "switch", "-q", "-c", "main")
+    for number in (11, 12):
+        _sh(repo, "switch", "-q", "-c", f"feat/{number}", "main")
+        shas[str(number)] = _commit(repo, {f"tools/kit/{number}.py": "x\n"}, f"change {number}")
+    _sh(repo, "switch", "-q", "-c", branch, "main")
+    for number in (11, 12):
+        _sh(repo, "merge", "-q", "--no-ff", f"feat/{number}", "-m", f"Merge pull request #{number} from o/feat/{number}")
+    _sh(repo, "switch", "-q", "main")
+    _sh(repo, "merge", "-q", "--no-ff", branch, "-m", f"Merge pull request #91 from o/{branch}")
+    return repo, shas
+
+
+@pytest.mark.parametrize("branch", ["release/bundle-11-12", "release/v1.2.4"])
+def test_issue_5119_included_commits_count_the_pulls_inside_an_assembled_merge(tmp_path: Path, branch: str) -> None:
+    """まとめの PR・版上げの PR のマージは、自身の番号（#91）を数えず、中のスプリントの PR をスプリントの側のコミットで数える。"""
+    repo, shas = _bundled_history(tmp_path, branch)
+    got = gather.included_commits(git_mod.Git(repo), shas["root"], "main", "main", FORMATS)
+    assert got.keys() == {11, 12}
+    assert gather.included(git_mod.Git(repo), shas["root"], "main", "main", FORMATS) == [11, 12]
+    # 範囲にそのマージが無ければ、これまでと同じ集合（空）
+    assert gather.included_commits(git_mod.Git(repo), "main", "main", "main", FORMATS) == {}
+
+
 def test_changed_by_pull_reads_the_diff_of_the_pull_commit(tmp_path: Path) -> None:
     """PR ごとに、単位のマージ全体ではなくその PR のコミットと第 1 親の差分のファイルを返す。第 1 親が無いコミットはその全体。"""
     repo, shas = _sprint_history(tmp_path)

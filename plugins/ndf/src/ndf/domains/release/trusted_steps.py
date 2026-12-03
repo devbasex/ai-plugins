@@ -47,7 +47,7 @@ def run_steps(root: Path, decl: decl_mod.NdfSettings, facts: materials_decide.Fa
     return writes
 
 
-def require_inside(changed: Sequence[str], allowed: Sequence[str]) -> None:
+def require_declared(changed: Sequence[str], allowed: Sequence[str]) -> None:
     """変わったパス `changed` に書き換えてよいパス（そのパスか、その下のパス）の外があれば `AssembleError`（設定の手順が申告せずに
     書いたファイルを送らない）。"""
     stray = [c for c in changed if not any(c == a or c.startswith(f"{a.rstrip('/')}/") for a in allowed)]
@@ -103,7 +103,7 @@ def _pulled_steps(trusted: Trusted, repo_git: git_mod.Git, branch: str, facts: m
         place.git.run("add", "--all")
         base = place.git.run("write-tree").strip()
         writes = run_steps(place.path, trusted.decl, facts)
-        require_inside(place.git.status_paths(), sorted(wrote | writes))
+        require_declared(place.git.status_paths(), sorted(wrote | writes))
         if not writes:
             return b"", writes
         place.git.run("add", "--all")

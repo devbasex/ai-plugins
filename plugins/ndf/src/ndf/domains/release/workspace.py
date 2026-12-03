@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import functools
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_layout
 
 
 class AssembleError(Exception):
@@ -28,12 +30,17 @@ WORK_PREFIX = "ndf-release-assemble-"
 
 @dataclass
 class Work:
-    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。"""
+    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。
+
+    `guard` は承認前の PR を入れた作業場所（`hookless`）の空のフックのディレクトリ、`shield` は `git` に上書きで渡している設定
+    （`_guard_settings`）。ブランチを作った後に駆動のキーを読み直すのに使う（`create_branch`）。"""
 
     path: Path
     git: git_mod.Git
     made: Optional[str] = None
     added: bool = False
+    guard: Optional[Path] = None
+    shield: tuple[tuple[str, str], ...] = ()
 
 
 # 承認前の PR の worktree の属性（`filter`・`merge`）が選びうる外部の駆動の設定のキー（`git config --get-regexp` の正規表現）
@@ -109,11 +116,20 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
             empty = parent / "no-hooks"
             empty.mkdir()
             settings = _guard_settings(repo_git, empty)
-            adder, work.git = _shielded(repo_git, settings), _shielded(work.git, settings)
-        added = adder.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
+            adder = _shielded(repo_git, settings)
+        added = adder.attempt("worktree", "add", "--quiet", "--detach", *(("--no-checkout",) if hookless else ()), "--", str(path), commit)
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
         work.added = True
+        work.git = _isolated_git(path)
+        if hookless:
+            # 条件付きの設定（`includeIf.gitdir` など）は、一時の作業場所の中で読んだときだけ現れる駆動を持ちうる。取り出す前に
+            # 作業場所の中でも駆動のキーを読み、打った作業場所で読んだものと合わせて空にしてから取り出す（PR 5197）
+            work.guard = empty
+            _reguard(work, settings)
+            filled = work.git.attempt("reset", "--hard", "--quiet")
+            if filled.returncode != 0:
+                raise AssembleError(f"組み立ての一時の作業場所へ取り出せない: {git_mod.mask_urls(filled.stderr.strip())}")
         if (path / ".gitmodules").is_file():
             subs = work.git.attempt("submodule", "update", "--quiet", "--recursive")
             if subs.returncode != 0:
@@ -122,6 +138,36 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
     finally:
         for line in _clean_up(repo_git, work, parent):
             print(line, file=sys.stderr)
+
+
+def _isolated_git(path: Path) -> git_mod.Git:
+    """作業場所 `path` だけを読み書きする `Git`。呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR`・
+    `GIT_OBJECT_DIRECTORY` を引き継ぐと、作業場所を `cwd` にしても Git は別のリポジトリと worktree を選ぶ（`reset --hard` が
+    呼び手の作業場所を書き換えうる。PR 5197 の r6-1）ので、`worktree add` が書いた `.git` の指す先へ固定する。"""
+    found = git_layout.layout_of(path)
+    if found is None:
+        raise AssembleError(f"組み立ての一時の作業場所の Git 管理領域を読めない: {path}")
+    env = {
+        "GIT_DIR": str(found.gitdir),
+        "GIT_WORK_TREE": str(path),
+        "GIT_INDEX_FILE": str(found.gitdir / "index"),
+        "GIT_COMMON_DIR": str(found.common),
+        "GIT_OBJECT_DIRECTORY": str(found.common / "objects"),
+    }
+    return git_mod.Git(path, functools.partial(git_mod.run_git, env=env), env)
+
+
+def _reguard(work: Work, settings: Sequence[tuple[str, str]] = ()) -> None:
+    """承認前の PR を入れた作業場所（`work.guard` がある）で、今の HEAD で読める駆動のキーを読み、これまでの上書き（`work.shield`）と
+    `settings` に足して `work.git` へ当て直す。
+
+    条件付きの設定は、作業場所の中で読んだときだけ（`includeIf.gitdir`）や、ブランチを作った後だけ（`includeIf.onbranch`）現れる
+    駆動を持ちうる。読む時点を取り出しの前とブランチを作った後に置き、どちらの時点の駆動も起動させない（PR 5197 の r6-3）。"""
+    if work.guard is None:
+        return
+    inner = _guard_settings(work.git, work.guard)
+    work.shield = tuple(dict.fromkeys([*work.shield, *settings, *inner]))
+    work.git = _shielded(work.git, list(work.shield))
 
 
 def _clean_up(repo_git: git_mod.Git, work: Work, parent: Path) -> list[str]:
@@ -173,6 +219,7 @@ def create_branch(work: Work, branch: str) -> None:
     created = work.git.attempt("switch", "--quiet", "--create", branch)
     if created.returncode == 0:
         work.made = branch
+        _reguard(work)  # `includeIf.onbranch` の駆動は、ブランチを作った後の `add`・`apply` で初めて読まれる（PR 5197 の r6-3）
         return
     named = work.git.attempt("symbolic-ref", "--quiet", "--short", "HEAD")
     if named.returncode == 0 and named.stdout.strip() == branch:

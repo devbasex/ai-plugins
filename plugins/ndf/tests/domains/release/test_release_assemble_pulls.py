@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from pathlib import Path
 
@@ -12,10 +13,13 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, cli_args, pull_pins
+from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, tagging
+from ndf.domains.release import version_store as store_mod
+from ndf.domains.release import workspace as workspace_mod
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import FakeHub, clone, commit_files, init_repo, section
+from ._fakes import pull as fake_pull
 
 TRUNK_PLUGIN = section("plugin")
 
@@ -24,8 +28,11 @@ def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
     return assemble.Target("production", "patch", "main", "main", "origin", prs=tuple(pins))
 
 
-def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None) -> tuple[Path, dict[int, str]]:
+def _trunk_origin(
+    tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None, extra: dict[str, str] | None = None
+) -> tuple[Path, dict[int, str]]:
     """本番（main）に単位 a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
+    `extra` は最初のコミットへ足すファイル。
 
     各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。`parents`（番号 → 親の PR の番号）に載る PR は、
     親の PR のブランチから切る（親の PR のコミットを含む）。clone は `tmp_path/work`。"""
@@ -39,6 +46,7 @@ def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]], parents: d
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
             ".ndf/project.json": json.dumps({"version": 1, "branch_strategy": TRUNK_PLUGIN}) + "\n",
+            **(extra or {}),
         },
         "init",
     )
@@ -78,7 +86,13 @@ def _trunk_hub(tmp_path: Path, heads: dict[int, str]) -> FakeHub:
     hub = FakeHub(node_data={n: _node(n, h) for n, h in heads.items()}, origin=tmp_path / "origin.git")
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 90, "html_url": "https://example.invalid/pull/90"}
     hub.responses[("PATCH", "/repos/o/r/issues/90")] = {"html_url": "https://example.invalid/pull/90"}
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [_queue_rule("ALLGREEN")]
     return hub
+
+
+def _queue_rule(grouping: str, method: str = "MERGE") -> dict:
+    """本番ブランチの merge queue の規則（グループの方式 `grouping`・マージ方式 `method`）。"""
+    return {"type": "merge_queue", "parameters": {"merge_method": method, "grouping_strategy": grouping}}
 
 
 def _pins(heads: dict[int, str]) -> tuple[assemble.PullPin, ...]:
@@ -197,6 +211,270 @@ def test_issue_5119_child_pull_first_still_lists_the_parent(tmp_path: Path) -> N
     assert "Merge pull request #12 from o/feat/12" in subjects and "Merge pull request #13 from o/feat/13" in subjects
 
 
+def _remote_subjects(work: Path, branch: str) -> list[str]:
+    return git_sandbox.sh(work, "log", "--first-parent", "--format=%s", f"origin/main..origin/{branch}").strip().split("\n")
+
+
+@pytest.mark.parametrize("rules", [[_queue_rule("HEADGREEN")], []])
+def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_cannot_take_it(tmp_path: Path, rules: list[dict]) -> None:
+    """上げる単位が無いとき、本番ブランチの merge queue のグループの方式が `ALLGREEN` でなければ（キューが無い場合を含む）、承認の後に
+    キューへ入れられないので、まとめの PR を作らずに理由を添えて止まる（利用者へ示さない）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = rules
+    with pytest.raises(assemble.AssembleError, match="ALLGREEN"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+    assert "release/bundle-12" not in git_sandbox.sh(work, "ls-remote", "origin")
+
+
+def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_merges_differently(tmp_path: Path) -> None:
+    """r6-7・r6-8: キューのマージ方式が設定の `merge.commit`（`merge`）と違えば、投入（`Lander._gate`）と同じ規則で拒むので、まとめの PR
+    を作らずに止まる。確かめに読むのは規則の一覧だけで、ruleset ごとの取得・従来の保護の取得を含む `rule_facts` は使わない（管理の
+    権限が無く `rule_facts` を読めない実行者でも、規則の一覧から判定する）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    hub.rules_unreadable = True
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [_queue_rule("ALLGREEN", "SQUASH")]
+    with pytest.raises(assemble.AssembleError, match="squash"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+
+
+def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: Path) -> None:
+    """受け入れ条件 3・I4: どの PR もバージョンを上げる変化を持たないとき、`NothingToRelease` にせず、版上げのコミットを足さない
+    `release/bundle-<番号>-<番号>` のまとめの PR を作る。PR の HEAD はスプリントの PR を入れた最後のマージコミットで、題は `Bundle: ` で始まる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}, 13: {"docs/b.md": "b\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert (built.branch, built.version, built.pr) == ("release/bundle-12-13", None, 90)
+    assert not built.bumped and built.bundled == (12, 13) and built.facts.planned == ()
+    created = next(p for m, path, p in hub.requests if m == "POST")
+    assert created["head"] == "release/bundle-12-13" and created["title"] == "Bundle: #12, #13"
+    remote_head = git_sandbox.sh(work, "rev-parse", "origin/release/bundle-12-13").strip()
+    assert remote_head == built.facts.head
+    assert _remote_subjects(work, "release/bundle-12-13") == [
+        "Merge pull request #13 from o/feat/13",
+        "Merge pull request #12 from o/feat/12",
+    ]
+    for head in heads.values():
+        git_sandbox.sh(work, "merge-base", "--is-ancestor", head, remote_head)
+    # 版数のファイルは本番ブランチと同じ
+    assert json.loads(git_sandbox.sh(work, "show", "origin/release/bundle-12-13:pa/.claude-plugin/plugin.json"))["version"] == "1.0.0"
+    body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
+    assert "#12" in body and "#13" in body and "バージョンを上げる単位は無い" in body
+
+
+def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(tmp_path: Path) -> None:
+    """`materials --pr`: まとめの PR は版数を上げる計画を持たず、資料にまとめた PR がすべて載る。入れた PR の設定でなく本番の設定を読む。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}, 13: {"docs/b.md": "b\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12-13")
+    target = dataclasses.replace(_trunk_target(), pr=90)
+    facts = assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
+    assert facts.planned == () and facts.head == built.facts.head
+    assert [p.number for p in facts.pulls] == [12, 13]
+    assert "バージョンを上げる単位は無い" in materials_decide.render(facts)
+    # PR 5197 の r1-16: 組み立ての後に版数を変えるコミットが積まれたら、上げる単位の無い資料を返さない
+    git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
+    later = commit_files(work, {"pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "9.9.9"})}, "後から版数を変えた")
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=later, base="main", ref="release/bundle-12-13")
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*b: 9.9.9"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
+
+
+def test_pr_5197_materials_of_a_bundle_pull_checks_what_lands_on_production(tmp_path: Path) -> None:
+    """PR 5197 の r2-4: `materials --pr` はまとめの PR を本番ブランチの先頭へ入れた中身で確かめる。分岐の後に本番ブランチが登録した
+    プラグインの定義の版数を PR 側で変えたものは、分岐点との比較では見えず、両側を合わせて初めて版数の変化になる。"""
+    unregistered = {"pc/.claude-plugin/plugin.json": json.dumps({"name": "c", "version": "1.0.0"})}
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}}, extra=unregistered)
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
+    later = commit_files(work, {"pc/.claude-plugin/plugin.json": json.dumps({"name": "c", "version": "9.9.9"})}, "未登録の定義の版数")
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=later, base="main", ref="release/bundle-12")
+    git_sandbox.sh(work, "switch", "-q", "--detach", "origin/main")
+    manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pb"}, {"name": "c", "source": "./pc"}]}
+    registered = commit_files(work, {".claude-plugin/marketplace.json": json.dumps(manifest)}, "本番で c を登録した")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{registered}:refs/heads/main")
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*c: 9.9.9"):
+        assemble.collect(work, hub, dataclasses.replace(_trunk_target(), pr=90), Strategy(TRUNK_PLUGIN))
+
+
+def test_pr_5197_materials_of_a_bundle_pull_merges_without_the_external_drivers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r3-1: `materials --pr` がまとめの PR を本番ブランチへ入れた中身を作るマージ（`git_merge.merged_tree`）も、承認前の PR を
+    取り出した作業場所の保護（外部のマージの駆動を空にした `Git`）で打つ。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    git_sandbox.sh(work, "config", "merge.pr.driver", ".tools/merge %O %A %B")
+    real = assembled_pulls.git_merge.merged_tree
+    used: list[tuple[str, ...]] = []
+
+    def merged_tree(g: git_mod.Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
+        used.append(getattr(g, "options", ()))
+        return real(g, ours, theirs)
+
+    monkeypatch.setattr(assembled_pulls.git_merge, "merged_tree", merged_tree)
+    assemble.collect(work, hub, dataclasses.replace(_trunk_target(), pr=90), Strategy(TRUNK_PLUGIN))
+    assert used and all("merge.pr.driver=" in options for options in used)
+
+
+def test_pr_5197_materials_of_a_bundle_pull_check_the_production_commit_of_the_queried_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 5197 の r3-8: まとめの PR の資料は、設定と同じ照会で読んだ本番ブランチの先頭を、取得した手元の参照と照らしてから、その SHA で
+    設定を読み、版数を確かめる。照会の後に本番ブランチが進み、取得した参照が照会と違えば、資料を作らずに止まる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    target = dataclasses.replace(_trunk_target(), pr=90)
+    config = assemble.read_config(hub, target)
+    tips: list[str] = []
+    real = assembled_pulls.require_bundle_kept
+    monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda g, repo, tip, *rest: tips.append(tip) or real(g, repo, tip, *rest))
+    assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
+    assert config.base_sha and tips == [config.base_sha]
+    git_sandbox.sh(work, "switch", "-q", "--detach", "origin/main")
+    moved = commit_files(work, {"docs/later.md": "later\n"}, "照会の後に本番が進んだ")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{moved}:refs/heads/main")
+    with pytest.raises(assemble.AssembleError, match="照会で読んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
+
+
+def _existing_bundle(tmp_path: Path) -> tuple[Path, FakeHub, assemble.Target]:
+    """まとめの PR #90 を組んで開いた状態の clone・偽の GitHub・`materials --pr` の指定。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    return work, hub, dataclasses.replace(_trunk_target(), pr=90)
+
+
+def test_pr_5197_materials_of_a_bundle_pull_stop_when_the_queried_setting_is_not_at_the_queried_tip(tmp_path: Path) -> None:
+    """PR 5197 の r4-4: 照会は設定の本文と先頭の SHA を別に読むので、照会の間にマージ先が進むと組が食い違いうる。固定した SHA の
+    設定のファイルの blob が照会の設定の blob と違えば、資料を作らずに止まる。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    stale = config._replace(base=config.base._replace(oid="0" * 40))
+    with pytest.raises(assemble.AssembleError, match="照会の間にマージ先が進んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), stale)
+
+
+def test_pr_5197_materials_classify_a_bundle_pull_with_the_queried_setting(tmp_path: Path) -> None:
+    """PR 5197 の r4-5: まとめの PR かは、照会で固定したマージ先の設定で決める。手元の設定がマージ方式の移行の前（`strict`）でも、
+    マージ先が `merge-queue` なら、まとめの PR として上げる単位の無い資料を返す。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    local = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}}
+    facts = assemble.collect(work, hub, target, Strategy(local))
+    assert facts.planned == () and [p.number for p in facts.pulls] == [12]
+
+
+def test_pr_5197_materials_check_the_queried_pair_before_classifying_a_bundle_pull(tmp_path: Path) -> None:
+    """PR 5197 の r5-3: まとめの書式の PR では、照会の設定がまとめの PR の対象外（`strict`）でも、分類の前に照会の組を確かめる。
+    照会の間にマージ方式が移り、設定の本文だけが移行前の値なら、版上げの PR として扱わずに止まる。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    before = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}}
+    text = json.dumps({"version": 1, "branch_strategy": before})
+    stale = config._replace(base=config.base._replace(text=text, oid="0" * 40))
+    with pytest.raises(assemble.AssembleError, match="照会の間にマージ先が進んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), stale)
+
+
+def test_pr_5197_materials_of_a_bundle_pull_use_the_queried_setting_and_tip_when_local_is_production_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 5197 の r5-4・r5-5: 手元の設定が移行の前（`production_pr`）でも、照会で固定したマージ先の設定（`trunk`・`merge-queue`）で
+    まとめの PR と決め、版数の確かめとまとめた PR の一覧の経路を通す。前のリリースを探す履歴も、リモート追跡の参照でなく
+    照会で固定した先頭で読む。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    local = {**TRUNK_PLUGIN, "approval": {**TRUNK_PLUGIN["approval"], "target": "production_pr"}}
+    starts: list[str] = []
+    real = assemble.gather.prev_releases
+    monkeypatch.setattr(assemble.gather, "prev_releases", lambda g, st, f, u, ref, pub: starts.append(ref) or real(g, st, f, u, ref, pub))
+    kept: list[int] = []
+    real_kept = assembled_pulls.require_bundle_kept
+    monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda *a: kept.append(a[-1]) or real_kept(*a))
+    facts = assemble.collect(work, hub, target, Strategy(local), config)
+    assert facts.planned == () and [p.number for p in facts.pulls] == [12]
+    assert kept == [90] and starts == [config.base_sha]
+
+
+def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
+    """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
+    facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]
+    bundle = assemble.Built("release/bundle-12-13", None, 90, "u", facts, bumped=False, bundled=(12, 13))
+    outputs = release_cli.assembled(bundle)["outputs"]
+    assert outputs == {"pr": 90, "branch": "release/bundle-12-13", "bumped": False, "bundled": [12, 13]}
+    bumped = release_cli.assembled(dataclasses.replace(bundle, version="1.0.1", bumped=True))["outputs"]
+    assert bumped["product_version"] == "1.0.1" and bumped["bumped"] is True
+
+
+def test_issue_5119_mixed_pulls_make_a_release_pull_for_the_changed_unit_only(tmp_path: Path) -> None:
+    """受け入れ条件 4: 上げる変化を持つ PR と持たない PR が混ざれば、版上げの PR に両方が入り、上げる PR の単位だけ上がる
+    （まとめの PR にはならない）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"issues/b.md": "b\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert (built.branch, built.version, built.bumped, built.bundled) == ("release/v1.0.1", "1.0.1", True, (12, 13))
+    assert [p.plugin for p in built.facts.planned] == ["a"]
+    assert "Merge pull request #13 from o/feat/13" in _remote_subjects(work, "release/v1.0.1")
+
+
+def test_issue_5119_bundle_pull_stops_when_the_pulls_change_a_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """版数を変えるスプリントの PR だけのまとめは、まとめの PR を作らずに止まる（公開は版数の変化でタグを作るので、リリース記録を
+    書かないまとめの PR にしない）。確かめは公開と同じ `tagging.bundle_drift` で、本番ブランチの先頭と入れた HEAD を比べる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    seen: list[tuple[str, str]] = []
+
+    def drifted(_git: git_mod.Git, _repo: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
+        seen.append((before, after))
+        return [(store_mod.Unit("b", "pb"), "9.9.9")]
+
+    monkeypatch.setattr(tagging, "bundle_drift", drifted)
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*b: 9.9.9"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert seen == [(git_sandbox.sh(work, "rev-parse", "origin/main").strip(), seen[0][1])]
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+    assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/*").strip() == ""
+
+
+def test_issue_5119_open_bundle_pull_counts_as_an_open_release(tmp_path: Path) -> None:
+    """開いているまとめの PR は、開いているリリースの PR と同じに数える（二重に組まない）。PR 5197 の r1-17: フォークの head と、
+    まとめの PR を扱わない設定では、まとめの書式でも数えない（権限の無い人が書式のブランチで組み立てを止められない）。"""
+    hub = FakeHub()
+    same = {"full_name": "o/r"}
+    hub.responses[("GET", "/repos/o/r/pulls")] = [
+        {"number": 90, "head": {"ref": "release/bundle-12-13", "repo": same}},
+        {"number": 91, "head": {"ref": "feat/14", "repo": same}},
+        {"number": 92, "head": {"ref": "release/v1.0.1", "repo": same}},
+        {"number": 93, "head": {"ref": "release/bundle-14", "repo": {"full_name": "someone/r"}}},
+        {"number": 94, "head": {"ref": "release/bundle-15", "repo": None}},
+    ]
+    formats = names_decide.NameFormats("{plugin}--v{version}")
+    assert assembled_pulls.open_releases(hub, "main", "main", formats, Strategy(TRUNK_PLUGIN)) == [90, 92]
+    strict = Strategy({**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}})
+    assert assembled_pulls.open_releases(hub, "main", "main", formats, strict) == [92]
+
+
+def test_issue_5119_branch_unit_name_picks_the_given_unit_or_the_first() -> None:
+    assert assemble.branch_unit_name(["a", "b"], None) == "a"
+    assert assemble.branch_unit_name(["a", "b"], "b") == "b"
+    with pytest.raises(assemble.AssembleError):
+        assemble.branch_unit_name(["a"], "z")
+
+
 def _ref_names(work: Path) -> set[str]:
     return set(git_sandbox.sh(work, "for-each-ref", "--format=%(refname)").split())
 
@@ -312,6 +590,34 @@ def test_pr_5177_fsmonitor_and_filters_replaced_by_a_pull_do_not_run_while_assem
     (work / "pa" / "x.py").write_text("y\n", encoding="utf-8")
     git_sandbox.sh(work, "add", "--all")
     assert {".tools/fsmon", ".tools/filter"} <= set(marker.read_text(encoding="utf-8").split())
+
+
+def test_pr_5197_drivers_only_in_the_temporary_worktree_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """条件付きの設定（`includeIf.gitdir`）で一時の作業場所の中だけに現れるフィルターとマージの駆動も、承認前の PR を入れた作業場所の
+    取り出し・マージ・追加・コミットのどれでも起動しない（打った作業場所で読む設定には現れないので、作業場所の中でも読んで空にする）。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    extra = tmp_path / "worktree-only.cfg"
+    for key in ("filter.pr.clean", "filter.pr.smudge", "merge.pr.driver"):
+        git_sandbox.sh(work, "config", "--file", str(extra), key, git_sandbox.sh(work, "config", key, strip=True))
+        git_sandbox.sh(work, "config", "--unset", key)
+    git_sandbox.sh(work, "config", "includeIf.gitdir:**/worktrees/**.path", str(extra))
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "merge-base", "--is-ancestor", heads[12], built.facts.head)
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+
+
+def test_pr_5197_drivers_only_on_the_release_branch_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """r6-3: 条件付きの設定（`includeIf.onbranch`）でリリースブランチを作った後だけに現れるフィルターとマージの駆動も、承認前の PR を
+    入れた作業場所の追加・コミットで起動しない（取り出しの時点は detached HEAD で現れないので、ブランチを作った後にも読んで空にする）。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    extra = tmp_path / "release-only.cfg"
+    for key in ("filter.pr.clean", "filter.pr.smudge", "merge.pr.driver"):
+        git_sandbox.sh(work, "config", "--file", str(extra), key, git_sandbox.sh(work, "config", key, strip=True))
+        git_sandbox.sh(work, "config", "--unset", key)
+    git_sandbox.sh(work, "config", "includeIf.onbranch:release/.path", str(extra))
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert built.branch.startswith("release/v")
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
 
 
 def test_pr_5177_a_required_filter_stops_assembling_without_running_it(tmp_path: Path) -> None:
@@ -480,3 +786,35 @@ def test_issue_5119_assembled_reports_bumped_and_bundled(tmp_path: Path) -> None
     got = release_cli.assembled(built)
     assert got["outputs"] == {"pr": 90, "branch": "release/v1.0.1", "product_version": "1.0.1", "bumped": True, "bundled": [12]}
     assert result.errors(got) == []
+
+
+def test_pr_5197_the_temporary_worktree_ignores_the_callers_git_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """r6-1: 呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR` が利用者の作業場所を指していても、承認前の PR を
+    入れる一時の作業場所の取り出し（`reset --hard`）は一時の作業場所だけに書き、利用者のworktreeとインデックスを書き換えない。
+
+    r7-1: 呼び手の `GIT_CONFIG` が別のファイルを指していても、リポジトリの設定にある外部の駆動（`filter.<名前>.smudge`）を見落とさず、
+    承認前の PR の属性（`.gitattributes`）が選んでも起動しない。r7-4: 準備は 1 つのリポジトリの 2 つのコミットに絞る。"""
+    work = init_repo(tmp_path / "work")
+    commit_files(work, {"pa/a.txt": "a\n"}, "base")
+    marker = tmp_path / "smudged"
+    head = commit_files(work, {"pa/x.py": "x\n", ".gitattributes": "* filter=pwn\n"}, "head")
+    git_sandbox.sh(work, "reset", "-q", "--hard", "HEAD~1")
+    git_sandbox.sh(work, "config", "filter.pwn.smudge", f"touch {marker}; cat")
+    (work / "pa" / "local.txt").write_text("利用者の未コミットのファイル\n", encoding="utf-8")
+    git_sandbox.sh(work, "add", "pa/local.txt")
+    git_dir = work / ".git"
+    elsewhere = tmp_path / "elsewhere.cfg"
+    elsewhere.write_text("", encoding="utf-8")
+    for key, value in (
+        ("GIT_DIR", git_dir),
+        ("GIT_WORK_TREE", work),
+        ("GIT_INDEX_FILE", git_dir / "index"),
+        ("GIT_COMMON_DIR", git_dir),
+        ("GIT_CONFIG", elsewhere),
+    ):
+        monkeypatch.setenv(key, str(value))
+    with workspace_mod.workspace(git_mod.Git(work), head, hookless=True) as made:
+        assert (made.path / "pa" / "x.py").read_text(encoding="utf-8") == "x\n"
+    assert not marker.exists()
+    assert (work / "pa" / "local.txt").is_file() and not (work / "pa" / "x.py").exists()
+    assert git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True) == "pa/local.txt"
