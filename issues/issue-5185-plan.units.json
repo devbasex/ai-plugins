@@ -59,6 +59,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_enter_raised",
         "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::review_prompt",
         "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_skipped_line",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_skipped_file",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_run.py"
       ],

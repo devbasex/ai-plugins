@@ -19,7 +19,7 @@
 | `plugins/ndf/contracts/data/review-criteria.json` | 基準 5 の文（`mvv_criterion`・`mvv.reviewer`）に書き分けの線引きと 4 つの例、見送り済みの再掲の文を足す。指摘の形（`mvv.shape`）に `redline_case` を足す。`code` の理由の文（`mvv.code_reason`）を置く |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `redline_case_of`・`code_reason` と定数 `REDLINE_CASES`・`CASE_CODE` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `_classify` が報告を行へ統合して待つ番号と品質の番号に分ける。`_noted` を新設。`_unclassify`・`_merged_parking`・`_skip_is_void`・`_restore`・`enter`・`_raised_again`・`merge_marks`・`apply_fix`・`_revive` を変える。`skipped_texts` を `skipped_entries` に変え、番号と見送った時の head を返す |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 見送り済みの一覧を `_skipped_line`（新設）で番号と head つきの 1 行にする |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 見送り済みの一覧を `_skipped_line`（新設）で番号と head つきの 1 行にし、`_skipped_file`（新設）で資料のディレクトリのファイルへ書く。`review_prompt` は本文を載せず、ファイルのパスだけを載せる |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_record`・`take_fix`・`merge_fix` が、修正担当が読んだラウンドの head を `apply_fix` へ渡す |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_enter_raised` がラウンドの head を `enter` へ渡す |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | `_never_lowered` が品質の番号を持つ行も下げない |
@@ -58,7 +58,7 @@
   - `src/ndf/domains/crossreview/journal.py`（`_skip_is_void`・`enter`・`_raised_again`・`apply_fix`・`_revive`・`skipped_texts` → `skipped_entries`、定数 `SKIPPED_HEAD`）
   - `src/ndf/domains/crossreview/fixer.py`（`_fix_record`・`take_fix`・`merge_fix`）
   - `src/ndf/domains/crossreview/drive.py`（`_enter_raised`）
-  - `src/ndf/domains/crossreview/reviewing.py`（`review_prompt`・`_skipped_line`）
+  - `src/ndf/domains/crossreview/reviewing.py`（`review_prompt`・`_skipped_line`・`_skipped_file`）
   - `tests/domains/crossreview/test_crossreview_mvv.py`・`test_crossreview_run.py`
 - **変更内容:** 詳細設計書の「見送りの解き方と見送り済みの一覧」の関数を変える。`_skip_is_void` は同じ節の判定表のとおりにする。人の `keep` の回答で見送った行（`answered` を持つ行）は偽を返す枝を置く（欄を作るのは #5181）。`skipped_texts` の呼び手を `skipped_entries` へ移す
 - **満たす受け入れ条件:** 1、2

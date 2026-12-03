@@ -58,7 +58,7 @@ docs/specifications/cross-review-project-mvv.md
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 基準 5 の文に書き分けの線引きと 4 つの例を足し、指摘の形に `redline_case` を足し、`code` の理由の文を置く | 無し | — | 変更: キー `mvv_criterion`・`mvv.reviewer`・`mvv.shape`。新設: キー `mvv.code_reason` |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 書き分けの値を読み、`code` の理由の文を返す | `review-criteria.json` | モジュール | 新設: `redline_case_of`・`code_reason`。定数 `REDLINE_CASES`・`CASE_CODE` |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 報告を行へ統合して待つか品質かを分け、見送りを解く条件を書き分けと head で決め、見送り済みの一覧を番号と head つきで返す | `criteria_decide`・`report_decide`・`records.mvv_decide` | `FindingJournal` | 変更: `_classify`・`_unclassify`・`_skip_is_void`・`_restore`・`_merged_parking`・`FindingJournal.enter`・`FindingJournal._raised_again`・`FindingJournal.merge_marks`・`FindingJournal.apply_fix`・`FindingJournal._revive`。名前とシグネチャを変える: `skipped_texts` → `skipped_entries`。新設: `_noted` |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの一覧を、番号と見送った時の head を添えて相手役への指示に載せる（設計文書の触るファイルの一覧に無く、詳細設計で足した。下の「見送り済みの一覧」） | `journal` | モジュール | 変更: `review_prompt`。新設: `_skipped_line` |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの一覧を、番号と見送った時の head を添えて資料のディレクトリのファイルへ書き、相手役への指示にはそのパスだけを載せる（設計文書の触るファイルの一覧に無く、詳細設計で足した。下の「見送り済みの一覧」） | `journal` | モジュール | 変更: `review_prompt`。新設: `_skipped_line`・`_skipped_file` |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の結果を取り込むときに、そのラウンドの head を渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した。`skipped_head` を書くため） | `journal`・`store` | モジュール | 変更: `_fix_record`・`take_fix`・`merge_fix` |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの head をジャーナルの `enter` へ渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `journal` | モジュール | 変更: `_enter_raised` |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | 変更 | `code` の行を、回答によらず下げない指摘に数える | `records.mvv_decide` | モジュール | 変更: `_never_lowered` |
@@ -202,8 +202,9 @@ docs/specifications/cross-review-project-mvv.md
 | `take_fix` | `fixer.py` | 変更 | シグネチャは今のまま | 最後のラウンドの記録の `head`（修正担当が読んだ head）を `_fix_record` へ渡す |
 | `merge_fix` | `fixer.py` | 変更 | シグネチャは今のまま | 最後のラウンドの記録の `head` を `_fix_record` へ渡す（無ければ None） |
 | `_enter_raised` | `drive.py` | 変更 | シグネチャは今のまま | `journal.enter` に `head=prep.head` を渡す |
-| `review_prompt` | `reviewing.py` | 変更 | シグネチャは今のまま | 見送り済みの一覧を `_skipped_line` で 1 件ずつ書く |
+| `review_prompt` | `reviewing.py` | 変更 | シグネチャは今のまま | 見送り済みの一覧の本文を指示の文字列に書かず、`_skipped_file` が書いたファイルのパスと読み方（出し直さない・番号と head の意味）だけを書く |
 | `_skipped_line` | `reviewing.py` | 新設 | `(entry: Mapping[str, Any]) -> str` | 見送り済みの 1 件を「本文・見送った時の番号・見送った時の head」の 1 行にする |
+| `_skipped_file` | `reviewing.py` | 新設 | `(run: ReviewingRun, round_no: int, entries: Sequence[Mapping[str, Any]]) -> Optional[Path]` | 見送り済みの一覧を `_skipped_line` で 1 件 1 行にし、資料のディレクトリのファイル（`run.input_path(round_no, SKIPPED_SUFFIX)`。`round<n>.skipped.txt`）へ書いてパスを返す。一覧が空なら書かずに None |
 
 `skipped_head` は、修正担当が読んだラウンドの head（ラウンドの記録の `head`）にする。修正担当が自分のコミットで見送りの根拠を変えても、相手役はその head からの差分で確かめられる。修正の後のコミットを `skipped_head` にすると、修正担当のコミットの中身が相手役の確かめる差分から落ちる。
 
@@ -212,8 +213,10 @@ docs/specifications/cross-review-project-mvv.md
 - `FindingJournal.skipped_entries`
   - 事後条件: `redlines` は `noted_redlines`、無ければ `redline_items`、どちらも無ければ空。`skipped_head` は行の値（無ければ空文字列）。並びは行の並びのまま
 - `_skipped_line`
-  - 事後条件: 番号と head は空なら書かない。1 行全体に `run_log.redact` を当て、秘密を伏せる（`_recheck_line` と同じ）
-  - 伏せる理由: 相手役への指示は別のランタイムのプロセスの引数になる。これまでの一覧は、修正担当の見送りで閉じた行の本文だけを載せていた。この変更と #5181 では、`code` の行と、人が `keep` で見送った待つ番号の行の本文も載る。これらの本文に秘密が含まれていても、相手役のプロセスの引数を読める環境へ渡さない
+  - 事後条件: 番号と head は空なら書かない。1 行全体に `run_log.redact` を当てる（`_recheck_line` と同じ）
+- `_skipped_file`
+  - 事後条件: ファイルは、実行ごとに新しく作る資料のディレクトリ（`drive._Run.input_path` が `tempfile.mkdtemp` で作る。作った利用者だけが読める）にある。指示の文字列に入るのはこのパスだけで、本文は入らない
+  - ファイルへ移す理由: 相手役への指示は、別のランタイムのプロセスの引数になる。これまでの一覧は、修正担当の見送りで閉じた行の本文だけを、指示の文字列に載せていた。この変更と #5181 では、`code` の行と、人が `keep` で見送った待つ番号の行の本文も載る。これらの本文には、差分から拾った認証情報や利用者のデータが入りうる。`run_log.redact` が伏せるのは、環境変数にある値と既知の形だけで、それ以外の値は残る。そこで、PR に既にあるコメント（`round<n>.remarks.txt`）と同じく、本文を資料のディレクトリのファイルに置き、プロセスの引数にはパスだけを渡す
 
 ### 処理の手順
 
@@ -242,6 +245,7 @@ docs/specifications/cross-review-project-mvv.md
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `_skipped_line` | `reviewing._recheck_line`・`run_log.redact` | `grep -n "def _recheck_line\|redact" reviewing.py` | `_recheck_line` は確かめ直しの行の形（id と場所）を作るので、行の形には使えない。秘密を伏せる処理は同じ `run_log.redact` を使う |
+| `_skipped_file` | PR のコメントのファイル（`reviewing.py` で `run.input_path(round_no, REMARKS_SUFFIX)` へ書く関数）・`drive._Run.input_path` | `grep -n "REMARKS_SUFFIX\|def input_path" reviewing.py drive.py` | 同じ作り（資料のディレクトリへ書いてパスを返す）にならう。資料のディレクトリは `input_path` が実行ごとに作るものを使う |
 
 ### 単体テストの観点
 
@@ -251,6 +255,7 @@ docs/specifications/cross-review-project-mvv.md
 | `apply_fix` | 見送りで `skipped_head` が書かれ、直したでは書かれない | `head` が None なら書かない | — |
 | `skipped_entries` | 本文・番号・head を返す | 番号の無い普通の見送りは `redlines` が空 | — |
 | `_skipped_line` | 番号と head が 1 行に載る | 番号も head も無いときは本文だけ | 本文に含めた秘密の形の文字列が伏せられる |
+| `_skipped_file`・`review_prompt` | 見送り済みの行が `round<n>.skipped.txt` に入り、指示の文字列にはそのパスが入る | 一覧が空ならファイルを作らず、指示に案内の行も無い | 既知の伏せ字の形に合わない値（例: 任意の文字列の認証情報）を本文に含めた見送りでも、その値が指示の文字列に入らない |
 
 ## 引き継ぎと記録のコメント
 

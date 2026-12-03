@@ -27,12 +27,12 @@
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `reuse_basis`・`held_reusable` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`・`leftover_decide.py` | `_never_lowered`・`proceeds` が、有効な `fix` の回答を持つ行を真にする |
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 行の欄の名前 `REVIEW_ANSWERED` を新設する |
-| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `fixer_answered` を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `fixer_answered`・`answer_shape` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_prompt` が `fix` の回答の添え書きを足す |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | `_skipped_line` が `answered_head` を載せる |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | `_skipped_line` が `answered_head` を載せる。`review_prompt` が、`answered_head` の付いた指摘があれば承認済みの MVV の有無によらず `same_as_answered` の形と指示を載せる |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | `_listed_findings`・`_open_item` が回答した行を終わり方によらず隠しの欄へ載せる。`_finding_rows` が回答した行の根拠に人の回答と日付を示す |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | `Carried`・`_recorded_one`・`_marks_of`・`carried` が終わり方と `answered` を戻す（スレッド付きの指摘を含む） |
-| `plugins/ndf/contracts/data/review-criteria.json` | `mvv.shape` に `same_as_answered` を、`mvv.reviewer` に相手役への指示を足し、`answer.fixer`・`answer.reviewer` を新設する |
+| `plugins/ndf/contracts/data/review-criteria.json` | `answer.fixer`・`answer.reviewer`（`same_as_answered` の書き方の指示）・`answer.shape`（`same_as_answered` の形）を新設する。`mvv.shape`・`mvv.reviewer` には足さない（承認済みの MVV が無いと相手役へ渡らないため） |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変えない（詳細設計書の「地図」の注） |
 | `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`・`03-rounds-and-tests.md`、`docs/specifications/ndf-implement-stage-review-units.md`・`cross-review-round-pools.md` | サブコマンドの一覧・回答の記録・区分の切り替えを書く |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py`（新設）、`plugins/ndf/tests/domains/crossreview/` の `test_crossreview_finish.py`・`test_crossreview_rounds.py`・`test_crossreview_report.py`・`test_crossreview_carry.py` | 設計書の「テスト設計」の表と、詳細設計書の各節の「単体テストの観点」のとおりに足す |
@@ -90,15 +90,15 @@
 
 ### Task 4: ラウンドの始めに回答を指摘へ当て、出し直しで回答を引き継ぐか外す
 - **対象ファイル:**
-  - `contracts/data/review-criteria.json`（`mvv.shape` の `same_as_answered`・`mvv.reviewer`・`answer.fixer`・`answer.reviewer`）
+  - `contracts/data/review-criteria.json`（`answer.fixer`・`answer.reviewer`・`answer.shape`）
   - `src/ndf/domains/crossreview/answers.py`（`carries_over`）
   - `src/ndf/domains/crossreview/journal.py`（`apply_answers`・`_drop_answer`・`_classify`・`_unclassify`・`_raised_again`・`enter`・`skipped_entries`・`apply_fix`）
   - `src/ndf/domains/crossreview/verify_decide.py`（`_never_lowered`）・`leftover_decide.py`（`proceeds`）
   - `src/ndf/domains/records/mvv_decide.py`（`REVIEW_ANSWERED`）
   - `src/ndf/domains/crossreview/drive.py`（`_Run`・`_apply_answers`・`_round`・`_round_record`）
-  - `src/ndf/domains/crossreview/criteria_decide.py`（`fixer_answered`）
+  - `src/ndf/domains/crossreview/criteria_decide.py`（`fixer_answered`・`answer_shape`）
   - `src/ndf/domains/crossreview/fixer.py`（`_fix_prompt`）
-  - `src/ndf/domains/crossreview/reviewing.py`（`_skipped_line`）
+  - `src/ndf/domains/crossreview/reviewing.py`（`_skipped_line`・`review_prompt`）
   - `tests/domains/crossreview/test_crossreview_answer.py`
 - **変更内容:** 詳細設計書の「回答の適用と出し直し」の関数を作る。`apply_answers` と `carries_over` は同じ節の「処理の手順」の 2 つの表のとおりにする。`fix` を当てた行は #5185 の `code` の行と同じ形にする
 - **満たす受け入れ条件:** 2、3、5
