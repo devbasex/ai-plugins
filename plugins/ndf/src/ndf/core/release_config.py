@@ -178,8 +178,10 @@ class QueueGroup(NamedTuple):
     # ブランチ名（キューの位置の順）。先に並ぶ項目を確定できなければ None（PR 5197 の r4-2・r5-1）
     grouping: Optional[str] = None
     ahead: Optional[tuple[str, ...]] = ()
-    # `merge_group.base_sha` の `.ndf/project.json` の本文（ファイルが無ければ None。先に並ぶ項目をまとめの PR と分類するのに使う。r5-2）
+    # `merge_group.base_sha` と PR の HEAD の `.ndf/project.json` の本文（ファイルが無いか、blob があっても本文を読めなければ None。
+    # どちらかは `*_oid` で見分ける）。まとめの PR かを分類するのに使う（PR 5197 の r5-2・r6-4・r6-5）
     base_text: Optional[str] = None
+    head_text: Optional[str] = None
 
 
 def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, group_base: str, pr_head: str) -> QueueGroup:
@@ -197,7 +199,7 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         "group": blob(group_head),
         "base": blob(group_base, "oid text"),
     }
-    selections["head"] = blob(pr_head)
+    selections["head"] = blob(pr_head, "oid text")
     entries = github_queue.entries_selection("position headCommit { oid } pullRequest { number headRefName }", "null")
     selections["queue"] = f"mergeQueue(branch: {json.dumps(base_ref)}) {{ configuration {{ mergingStrategy }} {entries} }}"
     _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
@@ -209,10 +211,12 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         found = got.get(key)
         return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
 
-    base = got.get("base")
-    base_text = base.get("text") if isinstance(base, dict) and isinstance(base.get("text"), str) else None
+    def text(key: str) -> Optional[str]:
+        found = got.get(key)
+        return found.get("text") if isinstance(found, dict) and isinstance(found.get("text"), str) else None
+
     grouping, ahead = _queue_order(got.get("queue"), number, group_head)
-    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead, base_text)
+    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead, text("base"), text("head"))
 
 
 def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str], Optional[tuple[str, ...]]]:

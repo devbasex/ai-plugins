@@ -38,7 +38,7 @@ from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
-from ndf.core import branch_strategy, merge_approval, merge_method, release_approval, release_config
+from ndf.core import branch_strategy, merge_approval, merge_method, production_merge, release_approval, release_config
 from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
@@ -415,7 +415,7 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
     # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
     # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
-    handles = functools.partial(_base_handles_bundles, group.base_text)
+    handles = functools.partial(_handles_bundles, group)
     drift = bundle_refusal(hub, group.pull.head_ref, args.group_head, handles) or grouping_refusal(group)
     if drift is not None:
         return _fail(number, drift)
@@ -501,14 +501,14 @@ def bundle_refusal(hub: GitHub, head_ref: str, group_head: str, handles: Callabl
     比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。今のマージ先のブランチを読み直さないので、
     同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
 
-    まとめの PR かは 2 つの設定で決める。マージ先（`merge_group.base_sha`）の設定がまとめの PR を扱わなければ（`handles()` が偽。
-    読めなければ確かめられないとして失敗にする）、
-    まとめの書式の名前のブランチも通常の PR なので、何も取得せずに通す（まとめの機能を使わないプロジェクトの通常の PR を、名前だけで
-    拒まない）。扱うなら、ブランチ名がまとめの書式の項目は必ず確かめる。第 1 親の設定がまとめの PR の対象外
-    （`route_decide.is_bundle_pull` が偽）なら、版数の確かめを省いて通さずに拒む（同じグループの先の項目が設定を変えた場合。`Lander`
-    もこの設定ではまとめの書式の PR を入れない）。組み立ての時の分類は記録していないので、設定の変更が先に本番へ入って GitHub が
-    グループを作り直し、マージ先の設定もまとめの PR を扱わなくなった項目は、通常の PR として通る。第 1 親の設定は git の 1 回の起動で
-    読み、`bundle_drift` へ渡して読み直さない。確かめられなければ失敗にする。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    まとめの PR かは 2 つの設定で決める。マージ先（`merge_group.base_sha`）と PR の HEAD のどちらの設定もまとめの PR を扱わなければ
+    （`handles()` が偽。読めなければ確かめられないとして失敗にする）、まとめの書式の名前のブランチも通常の PR なので、何も取得せずに
+    通す（まとめの機能を使わないプロジェクトの通常の PR を、名前だけで拒まない）。どちらかが扱うなら、ブランチ名がまとめの書式の項目は
+    必ず確かめる。PR の HEAD は組み立てた時の本番ブランチの先頭を含むので、その設定が組み立ての時の分類を PR と HEAD に結び付ける。
+    設定の変更が先に本番へ入って GitHub がグループを作り直し、マージ先の設定がまとめの PR を扱わなくなっても、確かめを省かない
+    （PR 5197 の r6-4）。第 1 親の設定がまとめの PR の対象外（`route_decide.is_bundle_pull` が偽）なら、版数の確かめを省いて通さずに
+    拒む（同じグループの先の項目が設定を変えた場合。`Lander` もこの設定ではまとめの書式の PR を入れない）。第 1 親の設定は git の
+    1 回の起動で読み、`bundle_drift` へ渡して読み直さない。確かめられなければ失敗にする。一時のリポジトリはこの関数が作った場所だけを消す。"""
     if names_decide.bundle_numbers(head_ref) is None:
         return None
     try:
@@ -547,15 +547,15 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
     キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式と並びは `read_queue_group` の
     同じ照会で読み、GitHub への要求を増やさない。
 
-    まとめの PR かは、ブランチ名だけでなく、マージ先（`merge_group.base_sha`）の設定で決める（`route_decide.is_bundle_pull` と
-    同じ規則）。設定がまとめの PR を扱わないリポジトリでは、まとめの書式の名前のブランチも通常の PR なので、後ろの項目を止めない
-    （PR 5197 の r5-2）。方式が `ALLGREEN` でなく、設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead`
+    まとめの PR かは、ブランチ名だけでなく、マージ先（`merge_group.base_sha`）とこの PR の HEAD の設定で決める
+    （`_handles_bundles`。`route_decide.is_bundle_pull` と同じ規則）。どちらの設定もまとめの PR を扱わないリポジトリでは、まとめの
+    書式の名前のブランチも通常の PR なので、後ろの項目を止めない（PR 5197 の r5-2・r6-4）。方式が `ALLGREEN` でなく、設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead`
     が None）、通さない（PR 5197 の r5-1）。設定を読めなければ、扱うかを決められないので通さない。"""
     if group.grouping == merge_method.ALLGREEN:
         return None
     shown = group.grouping or "読めない"
     try:
-        if not _base_handles_bundles(group.base_text):
+        if not _handles_bundles(group):
             return None
     except (ValueError, branch_strategy.StrategyError) as exc:
         return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
@@ -573,8 +573,20 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
     )
 
 
-def _base_handles_bundles(text: Optional[str]) -> bool:
-    """マージ先の `.ndf/project.json` の本文 `text` の設定が、まとめの PR を扱うか（`route_decide.bundle_pull_unsupported`）。
+def _handles_bundles(group: release_config.QueueGroup) -> bool:
+    """マージ先（`merge_group.base_sha`）か PR の HEAD の設定が、まとめの PR を扱うか（`_text_handles_bundles`。PR 5197 の r6-4）。
+
+    設定の blob があるのに本文を読めなかった応答（`*_oid` があって `*_text` が None）は、ファイルが無いのと分けて `ValueError` に
+    する。本文を読めないまま扱わないと決めると、まとめの PR の版数を確かめずに通すためである（PR 5197 の r6-5）。"""
+    sides = (("マージ先", group.base_oid, group.base_text), ("PR の HEAD", group.head_oid, group.head_text))
+    for side, oid, text in sides:
+        if oid is not None and text is None:
+            raise ValueError(f"{side}の {production_merge.PROJECT_FILE} の本文を読めない（blob {oid}）")
+    return any(_text_handles_bundles(text) for _, _, text in sides)
+
+
+def _text_handles_bundles(text: Optional[str]) -> bool:
+    """`.ndf/project.json` の本文 `text` の設定が、まとめの PR を扱うか（`route_decide.bundle_pull_unsupported`）。
 
     ファイルか `branch_strategy` のセクションが無ければ扱わない。本文が JSON でなければ `ValueError`、セクションが検査に通らなければ
     `branch_strategy.StrategyError`。"""

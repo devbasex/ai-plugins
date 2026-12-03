@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 import pytest
 
 from ndf import ci_cli
@@ -13,7 +15,7 @@ import strategy_fixture
 from .test_ci_cli_target import _bound, _bound_hub, _marks, _queued_and_bound, _section, trail_publisher
 
 
-def _queue_check(hub: merge_hub.MergeHub, base_oid: str = "c1", group_oid: str = "c1", base_text: str = "{}") -> int:
+def _queue_check(hub: merge_hub.MergeHub, base_oid: str = "c1", group_oid: str = "c1", base_text: Optional[str] = "{}") -> int:
     hub.head_files.update({"1" * 40: ("{}", group_oid), "2" * 40: (base_text, base_oid)})
     if hub.merge_queue is None:  # キューの照会の既定は `ALLGREEN`（並びで判定が変わらない）
         hub.merge_queue = {"configuration": {"mergingStrategy": "ALLGREEN"}, "entries": None}
@@ -148,3 +150,23 @@ def test_pr_5197_the_queue_check_ignores_bundle_names_where_the_target_does_not_
     hub, _ = _queued_and_bound(monkeypatch)
     hub.merge_queue = _queue("HEADGREEN", "release/bundle-12")
     assert _queue_check(hub, base_text=_bundle_text("strict")) == 0
+
+
+def test_pr_5197_the_queue_check_classifies_by_the_pull_head_config_too(monkeypatch) -> None:
+    """PR 5197 の r6-4: 先に本番へ入った変更でマージ先の設定がまとめの PR を扱わなくなっても（GitHub がグループを作り直した場合）、
+    組み立てた時の本番ブランチの先頭を含む PR の HEAD の設定が扱うなら、まとめの PR を扱うリポジトリとして分類し、確かめを省かない。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.merge_queue = _queue("HEADGREEN", "release/bundle-12")
+    hub.head_files[merge_hub.HEAD] = (_bundle_text(), "c2")
+    assert _queue_check(hub, base_text=_bundle_text("strict")) == causes.exit_code("refused")
+
+
+@pytest.mark.parametrize("side", ["base", "head"])
+def test_pr_5197_the_queue_check_fails_when_an_existing_config_blob_has_no_text(monkeypatch, side) -> None:
+    """PR 5197 の r6-5: 設定の blob があるのに本文を読めなかった応答は、ファイルが無いのと同じに扱わず、まとめの PR を扱うかを
+    決められないとして通さない。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.merge_queue = _queue("HEADGREEN", "feat/5")
+    if side == "head":
+        hub.head_files[merge_hub.HEAD] = (None, "c2")
+    assert _queue_check(hub, base_text=None if side == "base" else _bundle_text("strict")) == causes.exit_code("refused")
