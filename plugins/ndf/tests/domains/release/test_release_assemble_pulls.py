@@ -13,7 +13,7 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, cli_args, materials_decide, names_decide, pull_pins, tagging
+from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, tagging
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release import cli as release_cli
 
@@ -240,6 +240,13 @@ def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(
     assert facts.planned == () and facts.head == built.facts.head
     assert [p.number for p in facts.pulls] == [12, 13]
     assert "バージョンを上げる単位は無い" in materials_decide.render(facts)
+    # PR 5197 の r1-16: 組み立ての後に版数を変えるコミットが積まれたら、上げる単位の無い資料を返さない
+    git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
+    later = commit_files(work, {"pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "9.9.9"})}, "後から版数を変えた")
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=later, base="main", ref="release/bundle-12-13")
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*b: 9.9.9"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
 
 
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
@@ -282,15 +289,21 @@ def test_issue_5119_bundle_pull_stops_when_the_pulls_change_a_version(tmp_path: 
 
 
 def test_issue_5119_open_bundle_pull_counts_as_an_open_release(tmp_path: Path) -> None:
-    """開いているまとめの PR は、開いているリリースの PR と同じに数える（二重に組まない）。"""
+    """開いているまとめの PR は、開いているリリースの PR と同じに数える（二重に組まない）。PR 5197 の r1-17: フォークの head と、
+    まとめの PR を扱わない設定では、まとめの書式でも数えない（権限の無い人が書式のブランチで組み立てを止められない）。"""
     hub = FakeHub()
+    same = {"full_name": "o/r"}
     hub.responses[("GET", "/repos/o/r/pulls")] = [
-        {"number": 90, "head": {"ref": "release/bundle-12-13"}},
-        {"number": 91, "head": {"ref": "feat/14"}},
-        {"number": 92, "head": {"ref": "release/v1.0.1"}},
+        {"number": 90, "head": {"ref": "release/bundle-12-13", "repo": same}},
+        {"number": 91, "head": {"ref": "feat/14", "repo": same}},
+        {"number": 92, "head": {"ref": "release/v1.0.1", "repo": same}},
+        {"number": 93, "head": {"ref": "release/bundle-14", "repo": {"full_name": "someone/r"}}},
+        {"number": 94, "head": {"ref": "release/bundle-15", "repo": None}},
     ]
     formats = names_decide.NameFormats("{plugin}--v{version}")
-    assert assemble.open_releases(hub, _trunk_target(), formats) == [90, 92]
+    assert assembled_pulls.open_releases(hub, "main", "main", formats, Strategy(TRUNK_PLUGIN)) == [90, 92]
+    strict = Strategy({**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}})
+    assert assembled_pulls.open_releases(hub, "main", "main", formats, strict) == [92]
 
 
 def test_issue_5119_branch_unit_name_picks_the_given_unit_or_the_first() -> None:

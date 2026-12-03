@@ -45,16 +45,7 @@ from ndf.adapters import publish as publish_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import (
-    branch_strategy,
-    json_pointer,
-    merge_approval,
-    merge_method,
-    places,
-    release_approval,
-    release_config,
-    requirements_history,
-)
+from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
@@ -448,9 +439,6 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         )
     output = os.environ.get("GITHUB_OUTPUT")
     written = Path(output) if output is not None else None
-    # まとめの PR（#5119）は、マージの前に版数を変えないことを git のオブジェクトで確かめる（`merge-queue` はキューの検査が確かめる）
-    bundle = route_decide.is_bundle_pull(strategy, pull.head_ref)
-    checks = bundle and strategy.merge_method != merge_method.QUEUE
     lander = land.Lander(
         hub,
         strategy,
@@ -460,13 +448,14 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         output=written,
         run=_run_of_env(),
         default_branch=pair.default_branch,
-        repo_git=git_mod.Git(Path(args.root)) if checks else None,
-        remote=_committed_remote(args) if checks else None,
     )
     done = lander.land(args.pr)
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
+    # まとめの PR（#5119）は版数を上げないので書かない。入れた後の打ち直しでは入れた時点の設定が今と違いうるので、ブランチ名で
+    # 決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
+    bundle = names_decide.bundle_numbers(pull.head_ref) is not None
     outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
     if done.sync_pr is not None:
         outputs["sync_pr"] = done.sync_pr

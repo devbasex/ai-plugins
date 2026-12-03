@@ -75,3 +75,20 @@ def test_4795_the_queue_check_without_a_binding_depends_on_the_latest_presentati
     if ndf_merges:
         _bound(hub, section)
     assert _queue_check(hub) == (causes.exit_code("refused") if ndf_merges else 0)
+
+
+def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeypatch) -> None:
+    """PR 5197 の r1-2: `release-steps merge` の `Lander` がキューへ入れた項目は承認との結び付けを持たないが、まとめの PR の版数の確かめは
+    結び付けの有無によらず走り、変えていれば失敗にする（結び付けの無い項目として照らさずに通さない）。"""
+    from ndf import ci_queue
+
+    hub = _bound_hub(monkeypatch, _section(), queued=True)
+    seen: list[tuple[str, str]] = []
+
+    def refusal(_hub, head_ref: str, group_head: str) -> str:
+        seen.append((head_ref, group_head))
+        return "まとめの PR のグループのコミットが版数を変えている（b: 9.9.9）"
+
+    monkeypatch.setattr(ci_queue, "bundle_refusal", refusal)
+    assert _queue_check(hub) == causes.exit_code("refused")
+    assert seen and seen[0][1] == "1" * 40

@@ -47,7 +47,8 @@ _LAND = _pattern(LAND_SUBJECT, {"number": r"(?P<number>\d+)", "branch": r"(?P<br
 _NOT_INCLUDED_TITLES = (
     _pattern(RELEASE_TITLE, {"unit": r"\S+", "version": r"\S+"}),
     _pattern(SYNC_TITLE, {"production": r"\S+", "base": r"\S+"}),
-    _pattern(BUNDLE_TITLE, {"numbers": r".+"}),
+    # まとめの PR の題は組み立てが作る番号の並びだけに当てる（`Bundle: Update deps (#5)` のような通常の PR を落とさない。PR 5197 の r1-18）
+    re.compile(_pattern(BUNDLE_TITLE, {"numbers": r"#\d+(?:, #\d+)*"}).pattern + r" \(#\d+\)\s*$"),
 )
 
 

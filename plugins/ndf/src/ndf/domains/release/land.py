@@ -41,14 +41,13 @@ from typing import NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters import ci, merge_queue
-from ndf.adapters import git as git_mod
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide, bundle_land, done_read, included_decide, names_decide, plugins, record, route_decide, trail
+from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
 from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
@@ -382,10 +381,6 @@ class Lander:
     record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
     # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
     default_branch: str = ""
-    # まとめの PR（#5119）が版数を変えないことを git のオブジェクトで確かめる作業場所と、設定のリモート（`cmd_merge` が渡す。
-    # まとめの PR でなければ読まない）。保存先は受け取らない: 作業場所はマージの前の本番ブランチなので、マージ結果の設定と登録と違いうる
-    repo_git: Optional[git_mod.Git] = None
-    remote: Optional[str] = None
 
     @property
     def base(self) -> str:
@@ -616,8 +611,7 @@ class Lander:
         return route_decide.is_bundle_pull(self.strategy, pull.head_ref)
 
     def _gate(self, pull: Pull) -> Gate:
-        """本番の PR を入れる前の確かめ（ruleset とセクションの一致・マージの方式ごとの確かめ）。
-        `direct` のまとめの PR は、早送りで入れるので確かめた本番ブランチの先頭が要り、`strict` と同じく読む。"""
+        """本番の PR を入れる前の確かめ（ruleset とセクションの一致・マージの方式ごとの確かめ）。"""
         rules = self.hub.rule_facts(self.production)
         if rules is None:
             return Gate(Landed(False, "refused", f"本番ブランチ {self.production} の ruleset を読めない（比べずに入れない）"))
@@ -626,7 +620,7 @@ class Lander:
             return Gate(Landed(False, "refused", "セクションと ruleset が食い違う: " + json.dumps(mismatch, ensure_ascii=False)))
         landing = self.landing
         pr: Optional[dict] = None
-        if landing.method != "direct" or self._is_bundle(pull):
+        if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
             # 版数を持たない設定（version_store が none）は版上げの PR が無く、キューと開いた PR も読まない
             bumps = landing.method == merge_method.QUEUE and self.strategy.version_store["kind"] != "none"
@@ -847,7 +841,9 @@ class Lander:
         """`--approval` を受けた実行で、本番の PR のマージを確かめた直後（戻す PR より先）に、リリース記録を書く（これまで共通の
         workflow が `release-steps record` で書いたもの）。書けたか要らなければ None、書けなければ理由の文。版上げの PR を作らない
         設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
-        if self.approval is None or self._is_bundle(pull):  # まとめの PR は版数を上げないので、リリース記録を書かない
+        # まとめの PR は版数を上げないので、リリース記録を書かない。入れた後の再開では、入れた時点の設定が今と違いうるので
+        # ブランチ名で決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
+        if self.approval is None or names_decide.bundle_numbers(pull.head_ref) is not None:
             return None
         if self.record is not None:
             return self.record(pull, sha)
@@ -922,36 +918,15 @@ class Lander:
         if route.release_pr and route.bump and not self._is_bundle(pull):
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、
             # 版数を持たない `merge_base_branch`（bump が偽）ではベースブランチから本番への PR そのものを入れる。
-            # まとめの PR（#5119）はブランチ名の検査を通さず、版数を変えないことを `_bundle_drift` で確かめる
+            # まとめの PR（#5119）はブランチ名の検査を通さず、版数を変えないことをキューの検査（`ndf ci queue-check`）が確かめる
             if names_decide.bundle_numbers(pull.head_ref) is not None:  # まとめの書式でも、設定が対象外なら入れない
-                why = route_decide.bundle_unsupported(self.strategy)
+                why = route_decide.bundle_pull_unsupported(self.strategy)
                 return Landed(False, "refused", f"#{pull.number} はまとめの PR のブランチ名だが、この設定ではまとめの PR を入れない: {why}")
             names_decide.formats_of(self.strategy.section["release"]).version_of_branch(pull.head_ref)
         if pull.base_ref != self.production:
             moved = self._moved_away(pull) if self.config_oid is not None else None
             return moved if moved is not None else self._merge(pull, deadline, SYNC_METHOD)
         return self._land_production(pull, deadline)
-
-    def _bundle_drift(self, pull: Pull, tip: Optional[str]) -> Optional[Landed]:
-        """まとめの PR（#5119）が版数を変えないことを、マージの前に確かめる（本体は `bundle_land.drift_refusal`）。変えるか確かめられなければ
-        拒んだ結果、通れば None。`tip` は `_gate` が読んだ本番ブランチの先頭。"""
-        why = bundle_land.drift_refusal(self.hub.repo, self.repo_git, self.remote, self.production, pull, tip)
-        return None if why is None else Landed(False, "refused", f"#{pull.number}: {why}")
-
-    def _bundle_entry(self, pull: Pull, deadline: float, gate: Gate) -> Optional[Landed]:
-        """まとめの PR の確かめと、`direct` の入れ方。通常の入れ方へ進んでよければ None。
-
-        `merge-queue` は確かめない（キューの検査がグループのコミットで確かめる）。`direct` は GitHub のマージの API が PR の HEAD しか
-        確かめず、確かめた先頭から本番ブランチが進んでも止められないので、早送りで入れる（`beforeOid` が先頭を確かめる）。"""
-        if self.landing.method == merge_method.QUEUE:
-            return None
-        tip = gate.pr["tip"] if gate.pr is not None else None
-        refused = self._bundle_drift(pull, tip)
-        if refused is not None or self.landing.method != "direct":
-            return refused
-        if gate.pr is not None and gate.pr.get("contains_tip"):
-            return self._fast_forward(pull, deadline, str(tip))
-        return Landed(False, "refused", f"#{pull.number}: {bundle_land.DIRECT_REFUSAL}。{REAPPROVE}")
 
     def _enter(self, pull: Pull, deadline: float, gate: Gate) -> Landed:
         """通常の入れ方: ruleset の無い `strict` は早送り、ほかは方式の GitHub のマージ（キューなら先頭へ）。"""
@@ -978,8 +953,7 @@ class Lander:
         gate = self._gate(pull)
         if gate.stop is not None:
             return gate.stop
-        entered = self._bundle_entry(pull, deadline, gate) if self._is_bundle(pull) else None
-        done = entered if entered is not None else self._enter(pull, deadline, gate)
+        done = self._enter(pull, deadline, gate)
         if not done.merged:
             return done
         sha = done.production_sha

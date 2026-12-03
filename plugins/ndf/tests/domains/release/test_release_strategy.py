@@ -80,6 +80,17 @@ def test_issue_5119_bundle_pull_needs_a_trunk_setting_that_merges_with_merge_com
     assert route_decide.bundle_unsupported(Strategy(section("web-develop"))) is not None  # merge_base_branch
 
 
+def test_pr_5197_bundle_pull_needs_merge_queue() -> None:
+    """PR 5197 の r1-4・r1-6・r1-21: 版上げの PR を組む対象（`bundle_unsupported` が None）でも、まとめの PR は `merge-queue` の
+    設定だけで扱う。`strict`・`direct` は本番ブランチの先頭と PR の HEAD を入るときに両方固定できない。"""
+    for method in ("strict", "direct"):
+        got = Strategy({**section("plugin"), "merge": {"actor": "ndf", "method": method, "commit": "merge", "admin": False}})
+        assert route_decide.bundle_unsupported(got) is None, method
+        assert "merge-queue" in (route_decide.bundle_pull_unsupported(got) or ""), method
+        assert not route_decide.is_bundle_pull(got, "release/bundle-12-13"), method
+    assert route_decide.bundle_pull_unsupported(Strategy(section("plugin"))) is None
+
+
 def test_admin_only_with_direct() -> None:
     """I6: 迂回は `method: direct` で `admin: true` のときだけ。"""
     assert route_decide.landing_of(strategy("web-develop", admin=True)).admin

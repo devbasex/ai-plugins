@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
-import json
 import os
 import re
 import tempfile
@@ -39,11 +38,11 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pul
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
 from ndf.core import branch_strategy, merge_approval, release_approval, release_config
-
-# GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
 from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
+
+# GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
 from ndf.domains.release.dispatch_decide import epoch_of
 
 TOOL = cli.tool_of("ndf.ci_cli")
@@ -413,6 +412,11 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
         return result.stopped(TOOL, "invalid", f"--head-ref {args.head_ref} は merge queue のグループのブランチ名でない")
     base, number, head = m["base"], int(m["number"]), m["head"]
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
+    # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
+    # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
+    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head)
+    if drift is not None:
+        return _fail(number, drift)
     entry, seen = _binding(hub, number, group.pull.enqueued_at)
     if entry is None:
         return _unbound(hub, number, head, seen)
@@ -425,9 +429,6 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
         return _fail(number, f"キューのマージ先の設定のバージョン {group.base_oid} が承認した {entry.config} と違う")
     if group.group_oid not in (entry.config, group.head_oid):
         return _fail(number, f"グループのコミットの設定のバージョン {group.group_oid} が承認した組み合わせと違う")
-    drift = bundle_refusal(hub, base, group.pull.head_ref, args.group_head)
-    if drift is not None:
-        return _fail(number, drift)
     return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=pr_items(number))
 
 
@@ -454,41 +455,48 @@ def _group_env() -> Mapping[str, str]:
     }
 
 
-def _base_strategy(hub: GitHub, base: str) -> branch_strategy.Strategy:
-    """マージ先 `base` の設定（照会 1 回）。読めなければ `GitHubError`・`StrategyError`。"""
-    found = release_config.read_base(hub, base).base
-    try:
-        project = json.loads(found.text) if found.text is not None else None
-    except ValueError as exc:
-        raise branch_strategy.StrategyError(f"マージ先 {base} の設定を JSON として読めない: {exc}") from None
-    if not isinstance(project, dict):
-        raise branch_strategy.StrategyError(f"マージ先 {base} に設定のファイルが無い")
-    return branch_strategy.of_project(project)
+def _scratch_env(git_dir: Path) -> dict[str, str]:
+    """一時のリポジトリ `git_dir` だけを読み書きする git の環境変数（取得の認証の `_group_env` を含む）。
+
+    呼び手の `GIT_DIR`・`GIT_OBJECT_DIRECTORY` などを引き継ぐと、`git init` と浅い取得が利用者のリポジトリの取得の情報と浅い履歴の
+    境界を書き換えるので、Git ディレクトリ・オブジェクト・浅い履歴のファイルの保存先をすべてここに固定する（PR 5197 の r1-13）。"""
+    return {
+        **_group_env(),
+        "GIT_DIR": str(git_dir),
+        "GIT_COMMON_DIR": str(git_dir),
+        "GIT_OBJECT_DIRECTORY": str(git_dir / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": "",
+        "GIT_INDEX_FILE": str(git_dir / "index"),
+        "GIT_SHALLOW_FILE": str(git_dir / "shallow"),
+        "GIT_WORK_TREE": str(git_dir.parent),
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
 
 
-def bundle_refusal(hub: GitHub, base: str, head_ref: str, group_head: str) -> Optional[str]:
+def bundle_refusal(hub: GitHub, head_ref: str, group_head: str) -> Optional[str]:
     """まとめの PR（#5119）のグループが、本番ブランチの版数を変えるなら、失敗の理由の文（変えない・まとめの PR でなければ None）。
 
-    まとめの PR かはマージ先の設定で決める（`route_decide.is_bundle_pull`。ブランチ名だけで決めない）。グループのコミットは GitHub が
-    本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、公開と同じ読み方（`tagging.bundle_drift`）で比べる。
-    第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。確かめられなければ失敗にする。
-    まとめの PR でなければ何も取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    グループのコミットは GitHub が本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、`tagging.bundle_drift` で
+    比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。まとめの PR かは、ブランチ名と、取得した
+    第 1 親（このグループのマージ先として固定されたコミット）の設定で決める（`route_decide.is_bundle_pull`）。今のマージ先のブランチを
+    読み直さないので、同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
+    確かめられなければ失敗にする。ブランチ名がまとめの書式でなければ何も取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
     if names_decide.bundle_numbers(head_ref) is None:
         return None
     try:
-        if not route_decide.is_bundle_pull(_base_strategy(hub, base), head_ref):
-            return None
-        env = dict(_group_env())
         with tempfile.TemporaryDirectory(prefix="ndf-queue-check-") as tmp:
+            env = _scratch_env(Path(tmp) / "repo.git")
             repo_git = git_mod.Git(Path(tmp), functools.partial(git_mod.run_git, env=env), env)
             repo_git.run("init", "--quiet")
             repo_git.run("fetch", "--quiet", "--depth=2", "--", _group_source(hub.repo), group_head)
-            drift = tagging.bundle_drift(repo_git, hub.repo, f"{group_head}^1", group_head)
+            base = f"{group_head}^1"
+            if not route_decide.is_bundle_pull(branch_strategy.load_at_commit(repo_git, base), head_ref):
+                return None
+            drift = tagging.bundle_drift(repo_git, hub.repo, base, group_head)
     except (GitHubError, git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
         return f"まとめの PR が版数を変えないことを確かめられない: {exc}"
     if drift:
-        changed = ", ".join(f"{unit.name}: {version}" for unit, version in drift)
-        return f"まとめの PR のグループのコミットが版数を変えている（{changed}）。版数の変更はスプリントの PR から外し、組み立て直す"
+        return f"まとめの PR のグループのコミットが版数を変えている（{tagging.drift_text(drift)}）。版数の変更はスプリントの PR から外し、組み立て直す"
     return None
 
 

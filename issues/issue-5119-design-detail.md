@@ -72,7 +72,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/github.pull-heads-per-query.json` | 新設 | `Ports.pull_heads` が 1 回の照会に並べる PR の数の上限（`count`。既定 50） | — | 上限の設定 | — |
 | `plugins/ndf/contracts/schemas/result.schema.json` | 変更 | `release-steps assemble` の結果の `outputs` に `bumped`・`bundled`・`moved` を足す | — | JSON スキーマ | `outputs.properties` |
 | `plugins/ndf/src/ndf/domains/release/cli.py` | 変更 | `--prs` を受けて組み立てへ渡し、結果の出力とマージの記録の要否を決める | `assemble.py`・`names_decide.py` | モジュール | `_pin_arg`（新設）・`_target_args`・`_target`・`cmd_assemble`・`assembled`・`cmd_merge`（変更） |
-| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | 対象の設定のまとめの PR を、マージ結果で版数を変えないことを確かめてからマージし、`--approval` 付きの経路でもリリース記録を書かない | `route_decide.py`・`tagging.py`・`version_store.py`・`adapters/git.py`・`core/branch_strategy.py` | `Lander` | `_bundle_drift`（新設）・`__init__`・`land`・`_land_production`・`_record_release`（変更） |
+| `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | 対象の設定（`merge-queue`）のまとめの PR を、ブランチ名の検査を通さずにキューへ入れ、`--approval` 付きの経路でもリリース記録を書かない | `route_decide.py`・`names_decide.py` | `Lander` | `land`・`_record_release`（変更） |
 | `plugins/ndf/src/ndf/ci_queue.py` | 変更 | merge queue の検査で、まとめの PR のグループのコミットが版数を変えないことを確かめる | `tagging.py`・`route_decide.py` | モジュール | `queue_check`（変更） |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py` | 変更 | 設定がまとめたリリースの対象かと、PR をまとめの PR として扱うかを 1 か所で判定する | `names_decide.py` | モジュール | `bundle_unsupported`・`is_bundle_pull`（新設） |
 | `plugins/ndf/src/ndf/domains/release/version_store.py` | 変更 | コミットかツリーの時点の単位を、作業場所を取り出さずに返す | `plugins.py` | `VersionStore` と 5 つのアダプター | `units_at`・`reads_files`（新設） |
@@ -291,11 +291,13 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `bundle_unsupported` | `route_decide.py` | 新設 | `def bundle_unsupported(strategy: Strategy) -> Optional[str]` | 設定がまとめたリリース（未マージの PR を入れて組む）の対象でなければ理由の文、対象なら None。対象は、範囲の種類が `trunk` で、`merge.commit` が `merge` で、バージョン番号を持つ設定である |
-| `is_bundle_pull` | `route_decide.py` | 新設 | `def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool` | `names_decide.bundle_numbers(head_ref)` が None でなく、`bundle_unsupported(strategy)` が None なら真 |
+| `bundle_pull_unsupported` | `route_decide.py` | 新設（PR 5197） | `def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]` | 設定がまとめの PR（上げる単位が無いまとめ）を作って入れる対象でなければ理由の文、対象なら None。対象は `bundle_unsupported` の対象のうち、`merge.method` が `merge-queue` の設定である。まとめの PR が版数を変えないことは、本番へそのまま進むコミットとその第 1 親で確かめないと外れる。両方を固定できるのはキューの検査だけで、`strict`・`direct` のマージの API は本番ブランチの先頭を固定できず、早送りは PR の HEAD を固定できない |
+| `is_bundle_pull` | `route_decide.py` | 新設 | `def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool` | `names_decide.bundle_numbers(head_ref)` が None でなく、`bundle_pull_unsupported(strategy)` が None なら真 |
 
 - 組み立ての側（`assemble` の `target.prs` の検査、耐久ワークフローの `_start`・`_reassemble`）も、範囲の種類とマージ方式の確かめに `bundle_unsupported` を呼ぶ。耐久ワークフローは `ports.strategy()` の値を渡す。条件を 2 か所に書かない（Value 11）。`route_decide` は外を呼ばない判断だけの関数なので、`release_assemble.py` が `Ports` を通さずに呼んでよい
-- マージの側の 3 か所（`cmd_merge`・`Lander.land`・`Lander._record_release`）は、どれも `is_bundle_pull` を呼ぶ
-- ブランチ名がまとめの PR の書式で、設定が対象外のときは、`Lander.land` がマージの前に拒む（`refused`）。理由には `bundle_unsupported` の文を載せる。これまでどおり、版上げの PR のブランチ名の検査でも拒まれる
+- 組み立ては、上げる単位が無く `bundle_pull_unsupported` が理由を返す設定では、まとめの PR を作らずに「上げる単位が無い」で止まる（理由を添える）。上げる単位がある版上げの PR は、これまでどおり `bundle_unsupported` だけで決める
+- `Lander.land` は `is_bundle_pull` を呼ぶ。`cmd_merge` の `outputs.records` と `Lander._record_release` は、まとめの書式のブランチ名で記録を省く。入れた後の打ち直しでは、入れた時点の設定が今と違いうるためで、まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない（PR 5197 の r1-20）
+- ブランチ名がまとめの PR の書式で、設定が対象外のときは、`Lander.land` がマージの前に拒む（`refused`）。理由には `bundle_pull_unsupported` の文を載せる。これまでどおり、版上げの PR のブランチ名の検査でも拒まれる
 
 ### 版数を変えないことの確かめ
 
@@ -321,16 +323,16 @@ plugins/ndf/
 
 マージ結果が衝突するとき（`git merge-tree` がツリーと衝突したファイルを返すとき）は、まとめの PR はそのままではマージできないので、版数を読まずに拒む。
 
-確かめの結果は、確かめた本番ブランチの先頭から本番ブランチが動かない間だけ正しい。確かめの後に本番ブランチが進むと、実際のマージ結果は確かめたツリーと違う。たとえば、まとめの PR がまだ登録されていないプラグインの定義の版数を変え、確かめの後に本番ブランチでそのプラグインが登録されると、公開は実際のマージ結果でその版数の差を見つけてタグを作る。そこで、マージの方式（`merge.method`）ごとに、確かめを実際に入るコミットとその第 1 親へ結び付ける。
+確かめの結果は、確かめた本番ブランチの先頭から本番ブランチが動かない間だけ正しい。確かめの後に本番ブランチが進むと、実際のマージ結果は確かめたツリーと違う。たとえば、まとめの PR がまだ登録されていないプラグインの定義の版数を変え、確かめの後に本番ブランチでそのプラグインが登録されると、公開は実際のマージ結果でその版数の差を見つけてタグを作る。そこで、確かめを実際に入るコミットとその第 1 親へ結び付ける。
 
-| `merge.method` | 確かめる 2 つ | 確かめの後に本番ブランチが進んだとき |
-| --- | --- | --- |
-| `merge-queue` | キューのグループのコミット（`merge_group.head_sha`。GitHub が本番ブランチへそのまま進めるコミット）とその第 1 親。必須のチェック `ndf-release-config`（`ndf ci queue-check`）が確かめる。`Lander` はマージの前に確かめない | GitHub がグループを作り直し、新しいグループのコミットで必須のチェックがもう一度走る |
-| `strict`（規則か従来の保護がある） | マージ結果のツリーと、`_gate` が読んだ本番ブランチの先頭（`gate.pr["tip"]`）。`strict` は head が先頭を含むことを求めるので、マージ結果のツリーは PR の HEAD のツリーと同じになる | 規則が最新のマージを求めるので、GitHub がマージを拒む |
-| `strict`（規則も保護も無い） | 同上 | 早送り（`merge_method.fast_forward`）が `beforeOid` に確かめた先頭を付けて参照を更新するので、GitHub が拒む |
-| `direct` | 同上。まとめの PR に限り、GitHub のマージの API を使わず、`strict`（規則も保護も無い）と同じ早送りで入れる。head が確かめた先頭を含まないとき、またはマージ先に規則か従来の保護があって早送りで入れられないときは拒む | 早送りなので、GitHub が拒む |
+それができるのは `merge-queue` だけである。キューのグループのコミット（`merge_group.head_sha`）は GitHub が本番ブランチへそのまま進めるコミットで、必須のチェック `ndf-release-config`（`ndf ci queue-check`）がそのコミットとその第 1 親で確かめる。確かめの後に本番ブランチが進めば、GitHub がグループを作り直し、新しいグループのコミットで必須のチェックがもう一度走る。`strict`・`direct` は次の理由で結び付けられないので、まとめの PR を扱わない（`bundle_pull_unsupported`。PR 5197 のレビューで変えた）。
 
-`direct` でまとめの PR を拒んだときの理由は「マージ先が `direct` で、確かめの後に本番ブランチが進んでもマージを止められない。`merge.method` を `strict` か `merge-queue` にするか、組み立て直す」とする。GitHub のマージの API は PR の HEAD（`sha`）しか照合せず、マージ先の先頭を照合できないためである。
+| `merge.method` | 結び付けられない理由 |
+| --- | --- |
+| `strict`（規則か従来の保護がある） | GitHub のマージの API は PR の HEAD（`sha`）しか固定しない。最新化を求める規則は、確かめの後に本番ブランチが PR の HEAD の祖先へ進んだときにはマージを止めない |
+| `strict`（規則も保護も無い）・`direct` | 早送り（`merge_method.fast_forward`）は `beforeOid` で本番ブランチの先頭を固定するが、マージの API が行う PR の HEAD の照合を失う。`direct` で規則があると、参照の更新そのものが拒まれうる |
+
+`ndf ci merge` で入れる構成（CD を宣言しない構成）も、組み立てがまとめの PR を作るのは `merge-queue` だけなので、キューの検査を通る。
 
 確かめない保存先は、公開が版数をファイルで見ない保存先（`tag`・`none`）だけである。`tag` の公開は版上げの PR のブランチ名で版数を決めるので、まとめの PR のブランチ名ではタグを作らない。`none` は版数を持たない。どの保存先かは、マージ結果のツリーの設定の保存先の種類（`version_store.kind`）で決める（`version_store.reads_files`）。`store.paths()` では決めない。`plugin` の `paths()` は保存先を作った作業場所のマーケットプレイスの登録を読むので、まとめの PR が保存先を `json` から `plugin` へ移して登録のファイルを足すと、マージの前の作業場所に登録が無く、版数を読む前に止まるためである。
 
@@ -338,15 +340,15 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `versions_changed` | `tagging.py` | 新設（`_released_by_files` から切り出す） | `def versions_changed(repo_git: git_mod.Git, store: store_mod.VersionStore, found: list[store_mod.Unit], before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | 2 つの版（コミットかツリー）の間で版数が変わった単位と新しい版数を返す。`before`..`after` の差分を 1 回読み、`version_paths` が変わった単位だけを `read` で比べる。版数の変化を判定する規則の唯一の保存先 |
 | `_released_by_files` | `tagging.py` | 変更 | シグネチャは変えない | `versions_changed(repo_git, store, found, f"{revision}^1", revision)` を呼ぶだけにする（公開の振る舞いは変えない） |
-| `merged_tree` | `adapters/git.py` | 移設（`crossreview/changes.py` の `_merged_tree` を移す） | `def merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]` | 2 つのコミットをメモリの上でマージしたツリーと、衝突したファイルを返す。`crossreview` と `land.py` の両方から呼ぶ（Value 11） |
+| `merged_tree` | `adapters/git_merge.py`（`adapters/git.py` の行数の上限のため分けた） | 移設（`crossreview/changes.py` の `_merged_tree` を移す） | `def merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]` | 2 つのコミットをメモリの上でマージしたツリーと、衝突したファイルを返す。`crossreview` が呼ぶ（まとめの PR の確かめは、`merge-queue` に限ったので使わない） |
 | `VersionStore.units_at` | `version_store.py` | 新設（5 つのアダプターに足す） | `def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]` | `ref`（コミットかツリー）の時点の全単位。`plugin` は `ref` のマーケットプレイスの登録を `git show` で 1 回読み、既存の `plugins.entries` に渡す。`json`・`pubspec`・`tag`・`none` は単位が設定だけで決まるので `units()` を返し、git を起動しない |
 | `_build` | `assemble.py` | 変更（「組み立て」の節の変更に足す） | シグネチャは変えない | まとめの PR を作る前に、`store.paths()` が空でなければ、`versions_changed(本番ブランチの先頭, スプリントの PR を入れた HEAD)` を呼ぶ。版数が変わった単位が 1 つでも返れば、PR を作らずに止める（`AssembleError`） |
 | `version_store.reads_files` | `version_store.py` | 新設 | `def reads_files(kind: str) -> bool` | 保存先の種類が版数をファイルから読むか（`plugin`・`json`・`pubspec` で真）。アダプターのクラスの属性から決め、ファイルを読まない |
-| `bundle_drift` | `tagging.py` | 新設 | `def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | `after`（コミットかツリー）の設定を `branch_strategy.load_at_commit` で読み、`reads_files` が偽なら空を返す。真なら `version_store.load` で保存先を作り、`versions_changed(repo_git, store, store.units_at(repo_git, after), before, after)` を返す。`Lander._bundle_drift` とキューの検査の両方が呼ぶ |
-| `Lander._bundle_drift` | `land.py` | 新設 | `def _bundle_drift(self, pull: Pull, tip: str) -> Optional[Landed]` | `merge-queue` 以外の設定で、`_land_production` が `_gate` の後に、`gate.pr["tip"]` を `tip` に渡して呼ぶ（`gate.pr` が無ければ拒む）。次の順に進める。(1) 宣言のリモート（`self.remote`）から、本番ブランチと `refs/pull/<番号>/head` を 1 回の `git fetch` で取得する。(2) 取得した 2 つの SHA を `git rev-parse` 1 回で読み、PR の HEAD が `pull.head_sha` と、本番ブランチの先頭が `tip` と同じことを確かめる。違えば「#<番号> の HEAD か本番ブランチが確かめの間に動いた。打ち直す」で `refused` を返す。(3) `merged_tree(tip, pull.head_sha)` でマージ結果のツリーを作る。衝突すれば `refused` を返す。(4) `bundle_drift(repo_git, repo, tip, ツリー)` が 1 つでも返せば `refused` を返す。マージの API の `expect_head` と早送りの head にも同じ `pull` の `head_sha` を渡し、確かめた SHA とマージする SHA を同じ値にする |
-| `Lander`（コンストラクター） | `land.py` | 変更 | 引数 `repo_git: Optional[git_mod.Git]`・`remote: Optional[str]` を足す（既定は None） | `cmd_merge` が CD の作業場所（`args.root`）の `git_mod.Git` と、組み立てと同じ `_committed_remote(args)` で宣言（`.ndf/worktree.json` の `remote`）から求めたリモート名を渡す。`origin` を決め打ちしない。`_bundle_drift` だけが使う。まとめの PR でないときは読まない。保存先はコンストラクターで受け取らない。CD の作業場所はマージの前の本番ブランチなので、そこの設定と登録はマージ結果と違いうるためである |
-| `Lander._land_production` | `land.py` | 変更 | シグネチャは変えない | まとめの PR では、`_gate` の後に `_bundle_drift` を通す（`merge-queue` を除く）。`direct` のまとめの PR は、上の表のとおり早送りで入れるか拒む |
-| `queue_check` | `ci_queue.py` | 変更 | シグネチャは変えない | 承認との照合を通った後、キューの項目の PR がまとめの PR（マージ先の設定で `is_bundle_pull`）なら、一時の空のリポジトリ（`git init`）へ `merge_group.head_sha` を深さ 2 で 1 回取得し（取得元は `--repo` のリポジトリ、認証はワークフローがすでに渡している `GH_TOKEN`）、`bundle_drift(repo_git, repo, f"{group_head}^1", group_head)` を呼ぶ。返れば失敗にして、GitHub にグループから外させる。まとめの PR でなければ取得しない。一時のリポジトリはこの関数が作った場所だけを消す。配るワークフローのテンプレートは変えない |
+| `bundle_drift` | `tagging.py` | 新設 | `def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]` | 利用者に見える版数を `before` から `after` で変えた単位と新しい版数（無くなったら「版数が無い」）を返す。`before`..`after` の差分を 1 回読み、両側の設定（`.ndf/`）とマーケットプレイスの登録が同じなら、`after` の保存先で版数のパスが変わった単位だけを両側で読む。どちらかが変わっていれば（差分を読めなければも）、両側をそれぞれのコミットの設定と登録で読み、単位の名前ごとに比べる。公開の `versions_changed` と違い、版数のファイルや値を消した単位も数え、設定か登録だけを切り替えて版数を変えたものも数える（PR 5197 の r1-8）。登録から外した単位は数えない。キューの検査・組み立て・承認資料（`materials --pr`）が呼ぶ |
+| `Lander._bundle_drift` | `land.py` | 作らない（PR 5197） | — | `merge-queue` 以外ではまとめの PR を扱わないので、`Lander` はマージの前に確かめない（版数はキューの検査が確かめる） |
+| `Lander`（コンストラクター） | `land.py` | 変えない（PR 5197） | — | 確かめの作業場所とリモートを受け取らない |
+| `Lander._land_production` | `land.py` | 変えない（PR 5197） | — | まとめの PR も、ほかの PR と同じ入れ方（`merge-queue` ではキューへ入れる）で入れる |
+| `queue_check` | `ci_queue.py` | 変更 | シグネチャは変えない | 承認との結び付けを読む前に、キューの項目の PR のブランチ名がまとめの書式なら、一時の空のリポジトリ（`git init`）へ `merge_group.head_sha` を深さ 2 で 1 回取得し（取得元は `--repo` のリポジトリ、認証はワークフローがすでに渡している `GH_TOKEN`）、第 1 親の設定で `is_bundle_pull` を判定して、真なら `bundle_drift(repo_git, repo, f"{group_head}^1", group_head)` を呼ぶ。返れば失敗にして、GitHub にグループから外させる。キューへ入れた主体（`ndf ci merge` か `release-steps merge`）によらず確かめる（`Lander` は結び付けを記録しない。PR 5197 の r1-2）。設定は固定された第 1 親から読み、今のマージ先のブランチを照会し直さない（PR 5197 の r1-10・r1-11）。一時のリポジトリの Git ディレクトリ・オブジェクト・浅い履歴のファイルは環境変数で固定し、呼び手の `GIT_DIR` などを引き継がない（PR 5197 の r1-13）。まとめの書式でなければ取得しない。一時のリポジトリはこの関数が作った場所だけを消す。配るワークフローのテンプレートは変えない |
 
 - 拒んだときの理由は、版数が変わったときは「まとめの PR が版数を変えている（<単位>: <版数>）。版数の変更はスプリントの PR から外し、組み立て直す」、衝突したときは「まとめの PR が本番ブランチと衝突する（<ファイル>）。組み立て直す」とする
 - 一時の作業場所（`git worktree`）を作らないので、後片付けも無い。`git worktree prune` のように、利用者が作った worktree の管理情報に触れる操作もしない（Value 6）。キューの検査の一時のリポジトリは、作った場所だけを消す
@@ -363,7 +365,7 @@ plugins/ndf/
 | C: マージ結果のツリーを一時の作業場所（`git worktree add`）に取り出し、そこで保存先を作って `versions_changed` で読む | 同じ | 採らない。作業ツリー全体の展開が要り、後片付けの失敗で `git worktree prune` を打つ（Value 6） |
 | D: マージ結果のツリーを `git merge-tree` で作り、設定と登録を git のオブジェクトから読んで `versions_changed` で読む（選んだ案） | 同じ（同じ関数を呼ぶ） | 採る |
 
-まとめの PR のマージ 1 回あたりに増える処理の回数は、次の表のとおりである（`merge-queue` 以外の設定で `Lander` が確かめる場合）。ネットワークへの要求は GitHub の REST・GraphQL の呼び出しと `git fetch` を数え、ローカルの Git のプロセスは `git` の起動を数える。`n` は保存先の単位の数、`k` は版数のパスが変わった単位の数である。`json` と `pubspec` の保存先は単位が 1 つなので、`n` も `k` も 1 以下になる。版数の読みは、新しい側で読めなかった単位では古い側を読まないので、C と D の値は上限である。
+PR 5197 のレビューで、`merge-queue` 以外ではまとめの PR を扱わないと決めたので、`Lander` が確かめる D の経路は実装しない（下の比較は、案を選んだ経緯として残す）。まとめの PR のマージ 1 回あたりに増える処理の回数は、次の表のとおりである（`merge-queue` 以外の設定で `Lander` が確かめる場合）。ネットワークへの要求は GitHub の REST・GraphQL の呼び出しと `git fetch` を数え、ローカルの Git のプロセスは `git` の起動を数える。`n` は保存先の単位の数、`k` は版数のパスが変わった単位の数である。`json` と `pubspec` の保存先は単位が 1 つなので、`n` も `k` も 1 以下になる。版数の読みは、新しい側で読めなかった単位では古い側を読まないので、C と D の値は上限である。
 
 | 案 | ネットワークへの要求 | ローカルの Git のプロセス（`json`・`pubspec`） | ローカルの Git のプロセス（`plugin`） |
 | --- | --- | --- | --- |
@@ -389,9 +391,9 @@ D を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cmd_merge` | `cli.py` | 変更 | シグネチャは変えない | `outputs.records` を、`is_bundle_pull` が真の PR では偽にする |
-| `Lander.land` | `land.py` | 変更 | シグネチャは変えない | `is_bundle_pull` が真なら、版上げを行う設定のブランチ名の検査（`version_of_branch`）を呼ばない。版数を変えないことは、`_land_production` の `_bundle_drift`（`merge-queue` ではキューの検査）で確かめる。ブランチ名がまとめの PR の書式で `is_bundle_pull` が偽なら拒む。どちらの書式でもないブランチは、これまでどおり拒む |
-| `Lander._record_release` | `land.py` | 変更 | シグネチャは変えない | `is_bundle_pull` が真の PR では、記録を書かずに None（書く必要が無い）を返す。注入された `self.record` も呼ばない |
+| `cmd_merge` | `cli.py` | 変更 | シグネチャは変えない | `outputs.records` を、head がまとめの書式の PR では偽にする（入れた後の打ち直しで設定が変わっていても同じ。PR 5197 の r1-20） |
+| `Lander.land` | `land.py` | 変更 | シグネチャは変えない | `is_bundle_pull` が真なら、版上げを行う設定のブランチ名の検査（`version_of_branch`）を呼ばない。版数を変えないことは、キューの検査で確かめる。ブランチ名がまとめの PR の書式で `is_bundle_pull` が偽なら、`bundle_pull_unsupported` の理由で拒む。どちらの書式でもないブランチは、これまでどおり拒む |
+| `Lander._record_release` | `land.py` | 変更 | シグネチャは変えない | head がまとめの書式の PR では、記録を書かずに None（書く必要が無い）を返す。注入された `self.record` も呼ばない。入れた後の再開で設定が変わっていても同じ（PR 5197 の r1-20） |
 
 承認の検証は変えない。まとめの PR も、版上げの PR と同じ次の確かめを通る。
 
@@ -407,12 +409,12 @@ D を選んだ理由は、公開と同じ関数を呼ぶので読み方の食い
 | --- | --- | --- |
 | `bundle_unsupported`・`is_bundle_pull` | `trunk`・`merge`・バージョン番号ありの設定で、まとめの書式のブランチは真 | `squash`・`rebase`・`merge_base_branch`・バージョン番号なしの設定では、まとめの書式でも偽 |
 | `cmd_merge` | 版上げの PR では `records` が真、対象の設定のまとめの PR では偽 | `squash` の設定のまとめの書式の PR で偽にすると落ちる |
-| `Lander.land`（`test_release_approval.py`） | 版上げを行う設定で、`--approval` 付きのまとめの PR が承認の検証を通ってマージされる。組み立ての後に本番ブランチだけで版上げが入っても、版数のファイルに触れないまとめの PR はマージされる（PR の HEAD と本番ブランチの先頭を直接比べると落ちる） | 承認の証跡の無いまとめの PR と、承認の後に HEAD が動いたまとめの PR は、`_refusal` で止まる（`_gate` を通るだけで承認済みと扱うと落ちる）。対象外の設定のまとめの書式の PR は拒まれる。版数のファイルを変えたまとめの PR は拒まれる（`json`・`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合の 3 つ）。マーケットプレイスの登録に新しいプラグインを足し、その初期の版数を持つまとめの PR は拒まれる（CD の作業場所の登録から単位を作ると落ちる）。本番ブランチで先に登録したプラグインの定義の版数を、登録に触れないまとめの PR が変えると拒まれる（PR の HEAD の登録だけから単位を作ると落ちる。本番ブランチの登録だけを読む誤りは、直前の新しいプラグインの場合で捕まえる）。保存先を `json` から `plugin` へ移し、登録のファイルを足すまとめの PR は、版数を変えていなければマージされる（`store.paths()` で作業場所の登録を読むと落ちる）。取得した PR の HEAD が `pull.head_sha` と違えば拒まれる。宣言のリモートが `origin` でない設定でも取得できる（`origin` を決め打ちすると落ちる）。`direct` の設定で、確かめた先頭から本番ブランチが進んでいれば、早送りが拒まれてマージされない（マージの API で入れると落ちる）。JSON の版数を読む位置を設定で変え、新しい位置の値だけを変えたまとめの PR は拒まれる（マージ先の設定で読むと落ちる）。本番ブランチと衝突するまとめの PR は拒まれる。どちらの書式でもないブランチは拒まれる |
+| `Lander.land`（`test_release_bundle_land.py`） | `merge-queue` の設定のまとめの PR は、ブランチ名の検査で拒まれずに入れる手順へ進む。`--approval` 付きでもリリース記録を書かない（設定を変えた後の打ち直しでも） | `strict`・`direct`・`squash` の設定のまとめの書式の PR は、入れずに拒まれる（PR 5197） |
 | `Lander._record_release`（`test_release_approval.py`） | まとめの PR ではリリース記録を書かず、後処理の完了の記録は書く | `squash` の設定のまとめの書式の PR で記録を省くと落ちる |
 | `_build`（`test_release_assemble.py`） | 版数を変えないスプリントの PR だけなら、まとめの PR を作る。`tag` の保存先では確かめない | 版数のファイルを変えたスプリントの PR を入れると、まとめの PR を作らずに止まる（`pubspec`、`plugin` で代表以外のプラグインの版数を変えた場合を含む） |
 | `versions_changed`（`test_release_files.py`） | 版数が同じなら空。`_released_by_files` の既存のテストがそのまま通る。代表以外の単位だけ版数が変わっても、その単位を返す。古い側に定義の無い単位（新しく足したプラグイン）は、新しい側の版数で返す。新しい側にツリーの ID を渡しても同じ結果を返す | `pubspec` の版数の変化を返さないと落ちる |
 | `VersionStore.units_at`（`test_release_files.py`） | `plugin` で、指定したコミットかツリーの登録のプラグインをすべて返す。`json`・`pubspec` では `units()` と同じ単位を返し、git を起動しない | 作業場所の登録を読むと落ちる（作業場所と `ref` で登録を変えて確かめる） |
-| `queue_check`（`tests/adapters/test_ci_cli_queue_check.py`） | まとめの PR でない項目では取得しない。版数を変えないまとめの PR のグループは通る | グループのコミットとその第 1 親で版数が変わるまとめの PR のグループは失敗する（第 1 親でなく `merge_group.base_sha` と比べ、同じグループの先の項目の版上げを数えると落ちる） |
+| `queue_check`（`tests/adapters/test_ci_cli_queue_check.py`・`test_release_bundle_land.py`） | まとめの PR でない項目では取得しない。版数を変えないまとめの PR のグループは通り、GitHub へ照会しない。呼び手の `GIT_DIR` のリポジトリを書き換えない | グループのコミットとその第 1 親で版数が変わるまとめの PR のグループは失敗する（第 1 親でなく `merge_group.base_sha` と比べ、同じグループの先の項目の版上げを数えると落ちる）。承認との結び付けが無い項目でも確かめる（PR 5197 の r1-2） |
 | `merged_tree`（既存の `crossreview` のテストを移す） | 衝突の無い 2 つのコミットで、ツリーの ID と空の衝突を返す | 衝突するファイルを返さないと落ちる |
 
 ## 耐久ワークフローの組み立てと承認の後（release_assemble.py）

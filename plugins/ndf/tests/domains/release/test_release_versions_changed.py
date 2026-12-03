@@ -96,9 +96,49 @@ def test_issue_5119_bundle_drift_compares_through_the_tree_config_and_registrati
         assert tagging.bundle_drift(repo_git, "o/r", base, after) == [(store_mod.Unit("mcp-x", "plugins/mcp/x"), "9.9.9")]
     added = _plugin_commit(root, {"late": "0.0.1"}, register=("kit", "mcp-x", "late"), message="late を足した")
     assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", drifted, added)] == [("late", "0.0.1")]
+    # PR 5197 の r1-8: 版数の定義を消した単位も、版数を変えたと数える（公開の `versions_changed` は数えない）
+    git_sandbox.sh(root, "rm", "-q", "plugins/late/.claude-plugin/plugin.json")
+    git_sandbox.sh(root, "commit", "-q", "-m", "late の定義を消した")
+    assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", added, "HEAD")] == [("late", tagging.NO_VERSION)]
+    # 登録だけを別の場所の定義へ切り替えて、利用者に見える版数を変えたものも数える（版数のパスには差分が無い）
+    write_json(root / "plugins" / "other" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": "5.0.0"})
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-q", "-m", "別の定義を置いた")
+    placed = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    manifest = {"plugins": [{"name": "kit", "source": "./plugins/other"}, {"name": "mcp-x", "source": "./plugins/mcp/x"}]}
+    write_json(root / ".claude-plugin" / "marketplace.json", manifest)
+    git_sandbox.sh(root, "commit", "-q", "-am", "登録だけを切り替えた")
+    assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", placed, "HEAD")] == [("kit", "5.0.0")]
+    # 版数をファイルで持たない保存先へ切り替えると、見えていた版数が無くなったと数える
     unversioned = section("web-develop")
     unversioned["release"].update(version_store={"kind": "none"}, tag=None, github_release=False)
     write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": unversioned})
     git_sandbox.sh(root, "add", "-A")
     git_sandbox.sh(root, "commit", "-q", "-m", "版数を持たない設定に移した")
-    assert tagging.bundle_drift(repo_git, "o/r", base, "HEAD") == []
+    assert {u.name for u, _ in tagging.bundle_drift(repo_git, "o/r", base, "HEAD")} == {"kit", "mcp-x"}
+    assert tagging.bundle_drift(repo_git, "o/r", "HEAD", "HEAD") == []
+
+
+def test_pr_5197_publish_reads_each_commit_with_its_own_setting_and_registration(tmp_path: Path) -> None:
+    """PR 5197 の r1-9: 1 回の push の各コミットは、そのコミットの設定と登録で判定する（push の先頭の登録を前のコミットに当てない。
+    キューの検査が各項目のコミットで確かめるのと同じ）。"""
+    root = init_repo(tmp_path / "repo")
+    repo_git = git_mod.Git(root)
+    (root / ".ndf").mkdir()
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": section("plugin")})
+    first = _plugin_commit(root, {"kit": "1.0.0"}, register=("kit",))
+    _plugin_commit(root, {"kit": "1.0.0", "mcp-x": "0.1.0"}, message="後のコミットで登録を足した")
+    given = store_mod.NoneStore("app")  # push の先頭の設定の保存先（コミットに設定があれば使わない）
+    store, found = tagging._store_of(repo_git, root, "o/r", first, given)
+    assert store.kind == "plugin" and [u.name for u in found] == ["kit"]
+    # 設定のファイルをコミットしていないコミットは、渡された保存先で読む
+    git_sandbox.sh(root, "rm", "-q", "-r", ".ndf")
+    git_sandbox.sh(root, "commit", "-q", "-m", "設定を外した")
+    assert tagging._store_of(repo_git, root, "o/r", "HEAD", given) == (given, given.units())
+    # 設定のファイルがあって読めないコミットは、渡された保存先で読まずに止まる
+    (root / ".ndf").mkdir()
+    (root / ".ndf" / "project.json").write_text("{", encoding="utf-8")
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-q", "-m", "壊れた設定")
+    with pytest.raises(tagging.PublishStopped, match="設定か登録を読めない"):
+        tagging._store_of(repo_git, root, "o/r", "HEAD", given)

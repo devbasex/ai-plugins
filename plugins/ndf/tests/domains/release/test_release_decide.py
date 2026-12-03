@@ -229,3 +229,5 @@ def test_issue_5119_assembled_merge_is_the_merge_of_a_release_pull_or_a_bundle_p
     # squash で入ったまとめの PR の題も番号を数えない
     title = included_decide.BUNDLE_TITLE.format(numbers="#12, #13")
     assert included_decide.numbers([f"{title} (#91)"], ("main",), names.is_assembled_branch) == []
+    # PR 5197 の r1-18: 番号の並びでない `Bundle: ` の題の通常の PR は数える
+    assert included_decide.numbers(["Bundle: Update dependencies (#92)", "Bundle: #12 を直した (#93)"], ("main",)) == [92, 93]

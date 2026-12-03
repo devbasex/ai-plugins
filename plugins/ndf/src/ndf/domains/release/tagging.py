@@ -41,6 +41,7 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import forms_decide, included_decide, names_decide, notes_decide, record, version_decide
+from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
 
 # GET で対象が無いときの状態
@@ -187,15 +188,52 @@ def versions_changed(
     return out
 
 
-def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
-    """まとめの PR（#5119）が版数を変えているか。`after`（コミットかツリー）の設定の保存先が版数をファイルで持たなければ空、
-    持てば公開と同じ `versions_changed` で `before` と比べて、版数が変わった単位を返す。保存先の単位と設定は `after` の中身から
-    読み、作業場所のファイルを読まない（`Lander._bundle_drift`・キューの検査・組み立てが共有する）。"""
-    strategy = branch_strategy.load_at_commit(repo_git, after)
+# まとめの PR の確かめで、新しい側に版数が無い単位の表示（版数のファイルか値を消した）
+NO_VERSION = "版数が無い"
+
+
+def _files_store(repo_git: git_mod.Git, repo_name: str, ref: str) -> Optional[store_mod.VersionStore]:
+    """`ref`（コミットかツリー）の設定の保存先。版数をファイルで持たない保存先（`tag`・`none`）なら None。作業場所のファイルを読まない。"""
+    strategy = branch_strategy.load_at_commit(repo_git, ref)
     if not store_mod.reads_files(strategy.version_store["kind"]):
-        return []
-    store = store_mod.load(repo_git.cwd if repo_git.cwd is not None else Path("."), strategy, repo_name)
-    return versions_changed(repo_git, store, store.units_at(repo_git, after), before, after)
+        return None
+    return store_mod.load(repo_git.cwd if repo_git.cwd is not None else Path("."), strategy, repo_name)
+
+
+def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
+    """まとめの PR（#5119）が、利用者に見える版数を `before` から `after`（コミットかツリー）で変えているか。変えた単位と新しい版数
+    （無くなったら `NO_VERSION`）を単位の順に返す。キューの検査・組み立て・承認資料が共有する。
+
+    公開の `versions_changed` と違い、版数のファイルや値を消した単位も変化として数える（公開はタグを作らないが、まとめの PR は版数を
+    保つ PR なので、消すことも許さない）。両側の設定（`.ndf/`）とマーケットプレイスの登録が同じなら、差分の 1 回で版数のパスが
+    変わった単位だけを読む。どちらかが変わっていれば（差分を読めなければも）、両側をそれぞれの設定と登録で読んで単位の名前ごとに
+    比べる（設定か登録だけを切り替えて版数を変えたものを見落とさない。PR 5197 の r1-8）。登録から外した単位は数えない。"""
+    diff = repo_git.attempt("diff", "--name-only", "-z", git_mod.END_OF_OPTIONS, before, after)
+    changed = set(diff.stdout.split("\0")) - {""} if diff.returncode == 0 else None
+    store = _files_store(repo_git, repo_name, after)
+    registry = plugins_mod.MARKETPLACE.as_posix()
+    if changed is not None and not any(p == registry or p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed):
+        if store is None:
+            return []
+        found = [u for u in store.units_at(repo_git, after) if changed & store.version_paths(u)]
+        old = {u.name: store.read(repo_git, before, u) for u in found}
+    else:
+        was = _files_store(repo_git, repo_name, before)
+        old = {u.name: was.read(repo_git, before, u) for u in was.units_at(repo_git, before)} if was is not None else {}
+        if store is None:  # 版数をファイルで持たない保存先へ切り替えた
+            return [(store_mod.Unit(name, ""), NO_VERSION) for name, version in old.items() if version is not None]
+        found = store.units_at(repo_git, after)
+    out = []
+    for unit in found:
+        now = store.read(repo_git, after, unit)
+        if now != old.get(unit.name):
+            out.append((unit, now if now is not None else NO_VERSION))
+    return out
+
+
+def drift_text(drift: Sequence[tuple[store_mod.Unit, str]]) -> str:
+    """`bundle_drift` の結果の表示（`<単位>: <新しい版数>` を `, ` でつなぐ）。"""
+    return ", ".join(f"{unit.name}: {version}" for unit, version in drift)
 
 
 def _released_by_files(
@@ -206,12 +244,16 @@ def _released_by_files(
 
 
 def _released(
-    repo_git: git_mod.Git, store: store_mod.VersionStore, hub: GitHub, strategy: Strategy, revision: str
+    repo_git: git_mod.Git,
+    held: tuple[store_mod.VersionStore, list[store_mod.Unit]],
+    hub: GitHub,
+    strategy: Strategy,
+    revision: str,
 ) -> Optional[list[tuple[store_mod.Unit, str]]]:
     """そのコミットで出したバージョン（単位の順。接尾辞の付いたバージョンを除く）。タグだけの保存先で、そのコミットで本番へ
-    入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。"""
+    入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。`held` はそのコミットの保存先と単位（`_store_of`）。"""
     formats = names_decide.formats_of(strategy.section["release"])
-    found = store.units()
+    store, found = held
     formats.require_unit_names(u.name for u in found)
     if store.paths():
         out = _released_by_files(repo_git, store, found, revision)
@@ -222,6 +264,24 @@ def _released(
             return None
         out = [(unit, version) for version in versions for unit in found]
     return [(u, v) for u, v in out if not version_decide.is_dev(v)]
+
+
+def _store_of(
+    repo_git: git_mod.Git, root: Path, repo_name: str, revision: str, given: store_mod.VersionStore
+) -> tuple[store_mod.VersionStore, list[store_mod.Unit]]:
+    """`revision` のコミットの設定の保存先と、そのコミットの登録の単位。1 回の push で後のコミットが保存先や登録を変えても、各コミットを
+    そのコミットの設定と登録で判定する（キューの検査が各項目のコミットで確かめるのと同じ。PR 5197 の r1-9）。設定のファイルを
+    コミットしていないコミットは、渡された設定の保存先 `given` で読む（登録はそのコミットから読む）。読めなければ `PublishStopped`。"""
+    try:
+        try:
+            store = store_mod.load(root, branch_strategy.load_at_commit(repo_git, revision), repo_name)
+        except branch_strategy.StrategyError:
+            if repo_git.blobs(f"{revision}:{branch_strategy.PROJECT}")[0] is not None:
+                raise
+            store = given
+        return store, store.units_at(repo_git, revision)
+    except (git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
+        raise PublishStopped("precondition", revision, f"コミットの設定か登録を読めない: {exc}") from None
 
 
 def makes_tags(strategy: Strategy) -> bool:
@@ -421,7 +481,8 @@ def publish(
     out: list[Made] = []
     for rev in revisions(repo_git, revision, since):
         try:
-            find = partial(_released, repo_git, store, hub, strategy, rev)
+            held = (store, store.units()) if rev == head else _store_of(repo_git, root, hub.repo, rev, store)
+            find = partial(_released, repo_git, held, hub, strategy, rev)
             released = _released_or_reread(repo_git, rev, formats, find, sleep)
             if not released:
                 continue

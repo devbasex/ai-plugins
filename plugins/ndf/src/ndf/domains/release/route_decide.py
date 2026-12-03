@@ -26,6 +26,7 @@ from enum import StrEnum
 from typing import NamedTuple, Optional
 
 from ndf.core.branch_strategy import Strategy
+from ndf.core.merge_method import QUEUE
 from ndf.domains.release import names_decide
 
 
@@ -89,10 +90,28 @@ def bundle_unsupported(strategy: Strategy) -> Optional[str]:
     return None
 
 
+def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:
+    """設定がまとめの PR（上げる単位が無いまとめ。#5119）を作って入れる対象でなければ理由の文、対象なら None。
+
+    `bundle_unsupported` の対象のうち、`merge.method` が `merge-queue` の設定だけである。まとめの PR が版数を変えないことは、
+    本番へそのまま進むコミットとその第 1 親で確かめないと、確かめの後に本番ブランチが進んだときに外れる。両方を固定できるのは
+    キューの検査（`ndf ci queue-check` がグループのコミットで確かめる）だけで、`strict`・`direct` のマージの API は本番ブランチの
+    先頭を固定できず、早送りは PR の HEAD を固定できない（PR 5197 の r1-4・r1-6・r1-7・r1-21）。"""
+    why = bundle_unsupported(strategy)
+    if why is not None:
+        return why
+    if strategy.merge_method != QUEUE:
+        return (
+            f"merge.method が {strategy.merge_method} で、{QUEUE} でない（まとめの PR が版数を変えないことを、本番へ入るコミットで"
+            "確かめられるのはマージキューの検査だけ）。スプリントの PR を先にマージしてからまとめる"
+        )
+    return None
+
+
 def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
-    """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめたリリースの対象のときだけ真。
+    """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめの PR の対象（`bundle_pull_unsupported`）のときだけ真。
     ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""
-    return names_decide.bundle_numbers(head_ref) is not None and bundle_unsupported(strategy) is None
+    return names_decide.bundle_numbers(head_ref) is not None and bundle_pull_unsupported(strategy) is None
 
 
 # `release.cd.merge_on` の値のうち、承認の後に CD の workflow を `dispatch-merge` で起動するもの
