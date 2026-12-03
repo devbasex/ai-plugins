@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters import git_parse
-from ndf.contracts import limits, result, worker_paths
+from ndf.contracts import limits, result, settings_renames, worker_paths
 from ndf.contracts.worker_kinds import read_values
 from ndf.core import durable_locks, places, route
 from ndf.core.route import launch_scripts
@@ -136,7 +136,8 @@ def settings_state(main: Path) -> str:
 def blocked_detail(main: Path, state: str) -> str:
     """書けない設定で A の回答を断る文（記録の前の確かめと、書き換えの再開で同じ文を返す）。
 
-    廃止したキーの案内は、`--apply` が `.ndf/` を書き換えるので（共通原則 C7）、差分を利用者に示して承認を得てから打つと案内する（PR #5168 のレビューの r1-3）。
+    廃止したキーの移行の手順は、旧いキーで止まるほかのコマンドと同じ `settings_renames.migrate_steps` の文で案内し、ここでは
+    移行の後に recover を打ち直すことだけを足す（PR #5168 のレビューの r5-2）。
     """
     path = review_path(main)
     if state == LINKED:
@@ -144,10 +145,7 @@ def blocked_detail(main: Path, state: str) -> str:
             f"元の clone の {path.parent} か {path} がシンボリックリンクで、書き換えても読まれない。実体にしてから同じ recover を打ち直す"
         )
     if state == LEGACY:
-        return (
-            f"{path} の limits.rounds は廃止した。ndf settings migrate --root {main} を打って差分を利用者に示し、"
-            "利用者が承認してから --apply <差分のハッシュ> を付けて打ち直し、同じ recover を打ち直す。承認を得ずに --apply を打たない"
-        )
+        return f"{path} の limits.rounds は廃止した。{settings_renames.migrate_steps(main)}。移行した後に、同じ recover を打ち直す"
     if state == READ_ONLY:
         return f"{path.parent} に書き込めず、{path} を置き換えられない。書き込めるようにしてから、同じ recover を打ち直す"
     return f"{path} を読めないか形が違う。JSON として読める正しい形に直してから、同じ recover を打ち直す"
