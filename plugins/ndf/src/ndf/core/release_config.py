@@ -272,7 +272,7 @@ def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], ti
     if not any(i["after"] == tip for i in seen):
         return None
     origin = seen[-1]
-    commits = [origin["after"], *(i["after"] for i in reversed(seen[:-1]))] if len(seen) > 1 else []
+    commits = [i["after"] for i in reversed(seen)] if len(seen) > 1 else []
     return commits, seen[0]["id"], origin
 
 
