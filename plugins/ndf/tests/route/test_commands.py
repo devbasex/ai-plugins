@@ -372,13 +372,14 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
             query = json.loads(request.content)["query"]
             # マージ先（develop）の設定は本番チャネル（main）でないので、承認の証跡を求めない（#4409）
             config = {"oid": "c1", "text": json.dumps({"branch_strategy": {"branches": {"base": "develop", "production": "main"}}})}
-            if "config: object" in query:
+            at_tip = {"target": {"oid": "t" * 40, "file": {"object": config}}}
+            if "pullRequest(number: $number)" in query:
                 pr = {"baseRefName": "develop", "headRefOid": head}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": config}}})
-            if "object(expression" in query:
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": at_tip}}})
+            if "config: ref" in query:
                 # `release_config.read_pair` は同じ要求のエイリアスで PR の状態も読む（#4795）
                 pulls = {a: node for a in re.findall(r"(a\d+): pullRequest\(number", query)}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "object": config, **pulls}}})
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "config": at_tip, **pulls}}})
             aliases = re.findall(r"(a\d+): pullRequests", query)
             return httpx.Response(200, json={"data": {"repository": {a: {"nodes": [node]} for a in aliases}}})
         if request.method == "PUT":

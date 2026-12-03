@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import cli_floor
+from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import limits
 from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
@@ -39,9 +40,11 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
 # 一覧の 1 ページの件数（REST と GraphQL の上限。ページ数の上限は contracts/limits/ の github.check-runs・github.list-pages）
 PER_PAGE = 100
 
+CREATED_AT = "createdAt"  # GraphQL の節点の作成時刻の項目（PR・コメント・イベント）
+
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
-    " title isInMergeQueue isCrossRepository mergeable"
+    " title isInMergeQueue isCrossRepository mergeable createdAt"
 )
 
 
@@ -211,6 +214,7 @@ class Pull(NamedTuple):
     title: str = ""  # PR の題（承認の質問の文を作る。#4446）
     cross_repository: bool = False  # head のブランチがフォークにあるか
     mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
+    created_at: str = ""  # PR を開いた時刻（REST の `created_at`・GraphQL の `createdAt`）。設定のバージョンの起点（#5133）。無ければ空
 
     @property
     def authored(self) -> Authored:
@@ -226,6 +230,7 @@ class Pull(NamedTuple):
             merge_state=text_of(raw["mergeable_state"]).lower(), author=_login(raw["user"]),
             association=text_of(raw["author_association"]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
             cross_repository=_from_fork(head, base), mergeable=_mergeable_of(raw.get("mergeable")),
+            created_at=text_of(raw.get("created_at")),
         )  # fmt: skip
 
     @classmethod
@@ -237,6 +242,7 @@ class Pull(NamedTuple):
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
             merge_sha=_oid_of(raw.get("mergeCommit")),
             cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
+            created_at=text_of(raw.get(CREATED_AT)),
         )  # fmt: skip
 
 
@@ -318,14 +324,36 @@ def default_repo(cwd: Path, error: type[Exception]) -> str:
 
 
 # GraphQL の問い合わせ文と、その応答の読み取り（`ndf.adapters.github.GitHub` が使う。送受信はしない）
+# マージ先のブランチの HEAD のコミット ID と、そのコミットの設定 `$path` の blob の oid と本文（別名 `config`。`github_merge.file_at` が読む）。
+# `$ref` は `refs/heads/` 付きの名前で、同名のタグをブランチと取り違えない（`object(expression:)` の rev-parse 形式はタグを優先する）。
+# 本文は HEAD と同じ `target` の下で読み、照会の途中でブランチが更新されても、HEAD と本文が別々のコミットに由来しないようにする（#5133）
+CONFIG_AT_TIP = (
+    "config: ref(qualifiedName: $ref) { target { oid ... on Commit { file(path: $path) { object { ... on Blob { oid text } } } } } }"
+)
+
+
 # マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
 def branch_file_query(body: str = "") -> str:
     """マージ先の設定を読む問い合わせ文。`body` は `repository` の下へ並べて載せる選択（空なら載せない）。"""
     extra = f" {body}" if body else ""
     return (
-        "query($owner: String!, $name: String!, $expr: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
-        f" nameWithOwner object(expression: $expr) {{ ... on Blob {{ oid text }} }}{extra} }} }}"
+        "query($owner: String!, $name: String!, $ref: String!, $path: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+        f" nameWithOwner {CONFIG_AT_TIP}{extra} }} }}"
     )
+
+
+def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
+    """コミットごとの `path` の本文を読む `repository` の下の選択（コミット → 選択。`GitHub.files_at`）。ファイルが無いコミットは `file` が null。"""
+    fields = f"... on Commit {{ file(path: {graphql_string(path)}) {{ object {{ ... on Blob {{ text }} }} }} }}"
+    return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
+
+
+def blob_text(node: Any) -> Optional[str]:
+    """`files_at_selections` の 1 つのコミットの節点から本文。コミットが無い・ファイルが無い・Blob でないなら None。"""
+    found = node.get("file") if isinstance(node, dict) else None
+    blob = found.get("object") if isinstance(found, dict) else None
+    text = blob.get("text") if isinstance(blob, dict) else None
+    return text if isinstance(text, str) else None
 
 
 BRANCH_FILE = branch_file_query()
@@ -344,6 +372,53 @@ def alias(i: int) -> str:
 def aliased_query(aliases: dict[str, str]) -> str:
     body = " ".join(f"{alias}: {selection}" for alias, selection in aliases.items())
     return f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {body} }} }}"
+
+
+class Unread(NamedTuple):
+    """`GitHub.aliased_partial` で読めなかった選択。`names` は読めなかった選択の名前、`error` はその要求の失敗。"""
+
+    names: tuple[str, ...]
+    error: GitHubError
+
+
+def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[str]) -> set[str]:
+    """誤りと一緒に返った `repository` の値 `repo` のうち、`exc` で読めなかったエイリアス。誤りの `path` がエイリアスを指せば
+    そのエイリアスを、指さない誤りがあれば値の無いエイリアスをすべて数える（値のあるエイリアスは GitHub が読めた分なので残す）。"""
+    named = {path[1] for path in exc.paths if path is not None and len(path) > 1 and path[0] == "repository"}
+    loose = any(path is None or len(path) < 2 or path[0] != "repository" for path in exc.paths)
+    return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
+
+
+def read_aliased(
+    read: Callable[[str], dict[str, Any]], selections: dict[str, str], batches: list[list[str]], keep_going: bool
+) -> tuple[dict[str, Any], list[Unread]]:
+    """名前を分けた `batches` ごとに、`selections` をエイリアスのクエリ 1 回で読む（`read` はクエリ → `repository` の値）。
+
+    返す辞書はすべての名前をキーに持ち、読めなかった名前の値は None。`keep_going` が偽なら最初の失敗を送出する。真なら送出せず、
+    同じ応答で GitHub が返した読めた分（`GitHubError.partial`）を残し、読めなかった名前を `Unread` に入れる。残りも同じ理由で
+    読めない失敗（`blocks_rest`）なら残りを送らない。"""
+    out: dict[str, Any] = dict.fromkeys(selections)
+    unread: list[Unread] = []
+    for i, keys in enumerate(batches):
+        chunk = {alias(j): selections[k] for j, k in enumerate(keys)}
+        later = tuple(k for b in batches[i + 1 :] for k in b)
+        try:
+            repo = read(aliased_query(chunk))
+        except GitHubError as exc:
+            if not keep_going:
+                raise
+            got = exc.partial.get("repository") if isinstance(exc.partial, dict) else None
+            got = got if isinstance(got, dict) else {}
+            missed = _missed_aliases(exc, got, chunk) if got else set(chunk)
+            out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
+            names = tuple(k for a, k in zip(chunk, keys) if a in missed)
+            if names or (exc.blocks_rest and later):
+                unread.append(Unread((*names, *later) if exc.blocks_rest else names, exc))
+            if exc.blocks_rest:
+                break
+            continue
+        out.update({k: repo.get(a) for a, k in zip(chunk, keys)})
+    return out, unread
 
 
 def issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:

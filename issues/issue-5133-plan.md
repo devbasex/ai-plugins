@@ -18,7 +18,7 @@
 | `plugins/ndf/src/ndf/domains/worktree/merged_decide.py` | `SPRINT_PREFIX` を進行の表から読む |
 | `plugins/ndf/src/ndf/core/production_merge.py` | `needs_approval` に `outside` を足し、`unknown` では承認を求めないようにする。`reaches_production` は値を変えずに自分の集合を持つ |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | `Pull` に作成時刻を持たせ、複数のコミットの 1 ファイルを読む照会の文 `FILES_AT` を置く |
-| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.files_at` で、複数のコミットの 1 ファイルの本文を 1 回の照会で読む。`open_pulls_of_head` にフォークの PR も数える `forks` を足す。`merge` で、確かめの照会の前に `expect.before_verify` を呼び、返ったコミットの設定の本文を同じ照会に並べて読む |
+| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.files_at` で、複数のコミットの 1 ファイルの本文を `github.graphql-batch` 件ごとに 1 回の照会で読む。`open_pulls_of_head` にフォークの PR も数える `forks` を足す。`merge` で、確かめの照会の前に `expect.before_verify` を呼び、返ったコミットの設定の本文を同じ照会に並べて読む |
 | `plugins/ndf/src/ndf/core/release_config.py` | `effective_commits`・`config_versions`・`versions_since` を新設し、マージ先のブランチの更新履歴から PR を開いてから有効だった設定の版を読む |
 | `plugins/ndf/src/ndf/ci_cli.py` | `ndf ci merge` で見分けを呼び、工程の PR と決まらなければ承認を求めない。`unknown` でも承認を求めない。引数 `--pr-head`・`--match-head-commit` を足す |
 | `plugins/ndf/src/ndf/ci_plan.py` | `strict` の早送りで、承認を省くときは設定の blob が同じでも判定し直す。読み直しの照会（`read_pair_of`）の前に履歴の差分を読み、差分のコミットの設定の本文を同じ照会に並べる |

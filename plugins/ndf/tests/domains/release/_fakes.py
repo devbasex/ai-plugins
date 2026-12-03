@@ -228,6 +228,27 @@ class FakeHub:
             return None
         return {"oid": oid.stdout.strip(), "text": self._git("show", expr).stdout}
 
+    def _config_at(self, base: str, path: str) -> tuple[str | None, dict[str, str] | None]:
+        """マージ先 `base` の HEAD と、その設定 `path` の blob を 1 回の `git cat-file --batch` で読む（無ければ None）。"""
+        assert self.origin is not None, "設定の照会には origin（bare のリポジトリ）を渡す"
+        asked = f"refs/heads/{base}\nrefs/heads/{base}:{path}\n".encode()
+        out = subprocess.run(
+            ["git", "--git-dir", str(self.origin), "cat-file", "--batch"], input=asked, capture_output=True, check=False
+        ).stdout
+        found: list[tuple[str, bytes] | None] = []
+        at = 0
+        while at < len(out):
+            end = out.index(b"\n", at)
+            head, at = out[at:end].split(), end + 1
+            if len(head) != 3:  # `<名前> missing` など
+                found.append(None)
+                continue
+            size = int(head[2])
+            found.append((head[0].decode(), out[at : at + size]))
+            at += size + 1
+        tip, blob = (found + [None, None])[:2]
+        return (tip[0] if tip else None), ({"oid": blob[0], "text": blob[1].decode()} if blob else None)
+
     def _pull_node(self, number: int) -> dict[str, Any] | None:
         merged = False
         if number in self.pulls:
@@ -247,26 +268,22 @@ class FakeHub:
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`GitHub.branch_file_with` の代わり。`origin` のマージ先 `base` のファイルと、選択の `object(expression)`・
-        `pullRequest(number)`・`ref(qualifiedName)` を読む（照会の回数は `file_reads` に残す）。"""
+        `pullRequest(number)` を読み、マージ先の HEAD を `FileAt.tip` に入れる（照会の回数は `file_reads` に残す）。"""
         self.file_reads.append(base)
         if self.origin is None:
             return self._files_with(base, selections)
-        found = self._blob(f"refs/heads/{base}:{path}")
+        tip, found = self._config_at(base, path)
         out: dict[str, Any] = {}
         for key, sel in selections.items():
             expr = re.search(r'object\(expression: "([^"]+)"\)', sel)
             number = re.search(r"pullRequest\(number: (\d+)\)", sel)
-            ref = re.search(r'ref\(qualifiedName: "([^"]+)"\) \{ target', sel)
             if expr:
                 out[key] = self._blob(expr.group(1))
             elif number:
                 out[key] = self._pull_node(int(number.group(1)))
-            elif ref:
-                tip = self._git("rev-parse", "--verify", "--quiet", ref.group(1))
-                out[key] = {"target": {"oid": tip.stdout.strip()}} if tip.returncode == 0 else None
             else:
                 out[key] = {"name": "main"} if key == "default" else None
-        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None), out, []
+        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None, tip), out, []
 
     def _files_with(self, base: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`files` から設定の照会の応答を返す（PR の状態・HEAD の設定・既定のブランチ。ほかの選択は None）。"""

@@ -38,11 +38,18 @@ class Wire:
         if "enqueuePullRequest" in query:
             self.seen.append("enqueue")
             return {"enqueuePullRequest": {"mergeQueueEntry": {"enqueuedAt": AT}}}
-        if "config: object" in query:
+        if "config: ref" in query:
             # マージの直前の確かめ（`VERIFY_QUERY`）とキューの状態の問い合わせ（`MERGE_QUEUE_VERIFY_QUERY`）
             self.seen.append("queue" if "isMergeQueueEnabled" in query else "verify")
             pr = {"baseRefName": "main", "headRefOid": HEAD, "id": "PR_7", "isMergeQueueEnabled": True, "isInMergeQueue": False}
-            return {"repository": {"nameWithOwner": REPO, "pullRequest": pr, "mergeQueue": None, "config": {"oid": "c1", "text": "{}"}}}
+            return {
+                "repository": {
+                    "nameWithOwner": REPO,
+                    "pullRequest": pr,
+                    "mergeQueue": None,
+                    "config": {"target": {"oid": "t" * 40, "file": {"object": {"oid": "c1", "text": "{}"}}}},
+                }
+            }
         self.seen.append("query")
         node = self.nodes.pop(0) if self.nodes else None
         if isinstance(node, Exception):
