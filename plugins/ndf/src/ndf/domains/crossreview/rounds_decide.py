@@ -252,12 +252,17 @@ def fixed_critical(row: Mapping[str, Any]) -> bool:
     return unreviewed_fix(row) and bool(row.get(CRITICAL_KEY))
 
 
+def _extension_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> int:
+    """予備延長枠の残り。`done` の延長ラウンドの数を枠の大きさから引く。"""
+    return plan_.reserve - _count(done, EXTENSION)
+
+
 def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
     """区分の最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないか。`done` は区分の記録。
     前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開は対象外。"""
     if plan_.start is Start.PENDING or not done:
         return False
-    return fixed_critical(done[-1]) and plan_.reserve - _count(done, EXTENSION) <= 0
+    return fixed_critical(done[-1]) and _extension_left(plan_, done) <= 0
 
 
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
@@ -267,7 +272,7 @@ def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, 
     if extend is None and normal_left > 0:
         return Slot(number, NORMAL, None, normal_left == 1)
     reason = RESUMED if extend is None else extend
-    if plan_.reserve - _count(done, EXTENSION) > 0:
+    if _extension_left(plan_, done) > 0:
         return Slot(number, EXTENSION, reason, True)
     last = done[-1] if done else {}
     if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and fixed_critical(last):
@@ -277,7 +282,7 @@ def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, 
 
 def reserve_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], slot: Slot) -> int:
     """この修正を相手役が読む延長ラウンドを、今のラウンドの後にあといくつ回せるか。`done` は今のラウンドを含まない記録。"""
-    return plan_.reserve - _count(done, EXTENSION) - (1 if slot.kind == EXTENSION else 0)
+    return _extension_left(plan_, done) - (1 if slot.kind == EXTENSION else 0)
 
 
 def critical_like(open_: Sequence[Mapping[str, Any]], handed: Sequence[Any]) -> bool:
