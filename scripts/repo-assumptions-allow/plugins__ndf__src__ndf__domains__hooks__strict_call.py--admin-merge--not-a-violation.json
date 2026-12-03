@@ -1,7 +1,7 @@
 {
-  "path": "plugins/ndf/src/ndf/domains/hooks/strict.py",
+  "path": "plugins/ndf/src/ndf/domains/hooks/strict_call.py",
   "name": "admin-merge",
   "kind": "not-a-violation",
   "reason": "hook が直の gh pr merge の引数を読み、GitHub CLI が同時に受けない指定（--auto・--disable-auto・--admin）を見分けるための名前。管理者の迂回を使う・既定にする記述ではない",
-  "count": 2
+  "count": 1
 }
