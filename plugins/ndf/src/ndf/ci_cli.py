@@ -56,6 +56,11 @@ _REJUDGED = "production_gate"
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
 
 
+def _asks_approval(verdict: Verdict) -> bool:
+    """設定を読めない判定（`UNKNOWN`）は、工程の PR か見分けられないので、これまでどおり承認を求める（#5133 の決定 5。見分けを足すまでの扱い）。"""
+    return production_merge.needs_approval(verdict) or verdict is Verdict.UNKNOWN
+
+
 def _watch_parser(sub: Any) -> None:
     w = sub.add_parser("watch", help="PR の HEAD の必須のチェックの結論が出るまで待つ")
     w.add_argument("--pr", type=int, required=True)
@@ -618,7 +623,7 @@ def _approved_by(
 ) -> tuple[Optional[str], Optional[dict]]:
     """承認が要る判定なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して `--production-gate` の結果。
     token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。"""
-    if not production_merge.needs_approval(verdict):
+    if not _asks_approval(verdict):
         return None, None
     unreadable: Optional[dict] = None
     try:
@@ -722,7 +727,7 @@ class _Rejudge:
             if void is not None:
                 return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)
         again = _verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
-        if not production_merge.needs_approval(again):
+        if not _asks_approval(again):
             # 承認の要らない経路でマージするので、初めの判定で読んだ担い手を結果に残さない
             self.verdict, self.approved_by = again, None
             return None
