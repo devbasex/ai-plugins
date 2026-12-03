@@ -55,7 +55,10 @@
   - `src/ndf/domains/crossreview/drive_leftovers.py`（新設）
   - `src/ndf/progress/plan/cli.py`
   - `src/ndf/progress/plan/cli_requests.py`（新設）
-- **変更内容:** `drive.py`（984 行）は Task 6 で `_decided`・`_carried_head` などを足すと、`progress/plan/cli.py`（990 行）は Task 10 で `_cmd_consult`・`_consult_parser` を足すと、`ndf check` の行数の上限（`checks/rules.json` の `structure.max_lines`、1,000 行）を超える。そこで、振る舞いを変えずに責務で分ける。`drive.py` からは、ラウンドの範囲と差分を組む関数（`_Ranges`・`_round_ranges`・`_line_start`・`_round_diffs`・`_reads_full_diff`・`_merge_base`・`_basis`）を `drive_ranges.py` へ、触った範囲と残った指摘の線引きの関数（`_full_diff_file`・`_touched`・`_wants_tracks`・`_commentable`・`_sort_leftovers`・`_park_merged`）を `drive_leftovers.py` へ移す。テストが直に呼ぶ `_prepare_round` は `drive.py` に残す。`progress/plan/cli.py` からは、リクエストの質問・回答・閉じるの本体（`_cmd_request_close`・`_cmd_question`・`_read_question`・`_cmd_request_answer`・`_record_request_answer`・`_evidence_argv`・`_sub_result`・`_cmd_answered`・`_cmd_decided`）を `cli_requests.py` へ移し、`parser` と `COMMANDS` は `cli.py` に残す。テストが直に呼ぶ `_read_delivered` は `cli.py` に残す
+- **変更内容:** 次の 2 つのファイルは、関数を足すと `ndf check` の行数の上限（`checks/rules.json` の `structure.max_lines`、1,000 行）を超える。`drive.py`（984 行）は Task 6 で `_decided`・`_carried_head` などを足すと、`progress/plan/cli.py`（990 行）は Task 10 で `_cmd_consult`・`_consult_parser` を足すと超える。そこで、振る舞いを変えずに責務で分ける
+  - `drive.py` から `drive_ranges.py` へ: ラウンドの範囲と差分を組む関数（`_Ranges`・`_round_ranges`・`_line_start`・`_round_diffs`・`_reads_full_diff`・`_merge_base`・`_basis`）を移す
+  - `drive.py` から `drive_leftovers.py` へ: 触った範囲と残った指摘の線引きの関数（`_full_diff_file`・`_touched`・`_wants_tracks`・`_commentable`・`_sort_leftovers`・`_park_merged`）を移す。テストが直に呼ぶ `_prepare_round` は `drive.py` に残す
+  - `progress/plan/cli.py` から `cli_requests.py` へ: リクエストの質問・回答・閉じるの本体（`_cmd_request_close`・`_cmd_question`・`_read_question`・`_cmd_request_answer`・`_record_request_answer`・`_evidence_argv`・`_sub_result`・`_cmd_answered`・`_cmd_decided`）を移す。`parser` と `COMMANDS`、テストが直に呼ぶ `_read_delivered` は `cli.py` に残す
 - **満たす受け入れ条件:** 無し（準備のリファクタリング）
 - **進め方:** テスト駆動を適用しない。振る舞いを変えない移動なので、移す前と後で `tests/domains/crossreview`・`tests/progress` の範囲テストがテストの差分 0 件のまま通ることと、`ndf check` の構造と輪の規則が通ることで確かめる
 
