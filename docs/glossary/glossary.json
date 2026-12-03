@@ -2052,7 +2052,7 @@
     {
       "term": "レビューの保留",
       "context": "ndf-loop",
-      "meaning": "対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）と、現在のプロジェクト MVV のバージョンで承認ゲートで人が見る区分（needs_decision・gate・無い・知らない値）の見送り。1 件でもあれば承認ゲートを省かない。MVV 判定の出力 holds に載る",
+      "meaning": "対象の PR の cross-review の記録（mvv-validation.jsonl の mvv-review の行）に残る、1 件でもあれば承認ゲートを MVV 判定で省かないもの。現在のプロジェクト MVV のバージョンの記録で、2 種類を数える。承認資料に載せて人が見るものは、番号の付いた指摘（必ず人の承認が要る操作に当たる指摘）と、見送りの区分が gate・無い・知らない値の見送りである。呼び出した AI の判断を待つものは、見送りの区分 needs_decision の見送りで、AI の判断で decided か gate に変わるまでの間だけ保留になり、承認資料の「承認ゲートで見る指摘」には載らない。MVV 判定の出力 holds に載る",
       "source": "plugins/ndf/skills/development-workflow/references/pace.md",
       "pending_source": "issues/issue-5204-design.md"
     },
@@ -2089,8 +2089,9 @@
     {
       "term": "根拠の行の確かめ",
       "context": "ndf-cross-review",
-      "meaning": "Pull Request が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いたバージョンが承認済みの今のバージョンか、項目がそのバージョンにあるかを、ndf cross-review run が機械で確かめること。誤りは直るまで残り、見送れない",
-      "source": "plugins/ndf/skills/cross-review/SKILL.md"
+      "meaning": "Pull Request が足した MVV の根拠の行（指示と結果での呼び名は「根拠の記述」）について、書いたバージョンが承認済みの今のバージョンか、項目がそのバージョンにあるかを、ndf cross-review run が機械で確かめること。誤りは直るまで残り、見送れない。判断で足すラウンドの上限に達したラウンドの区分でだけ、指摘の判断「承認ゲートで見る」で、確かめを通っていないことを承認資料に載せて先へ進める",
+      "source": "plugins/ndf/skills/cross-review/SKILL.md",
+      "pending_source": "issues/issue-5204-design.md"
     },
     {
       "term": "MVV に反する指摘",
@@ -4123,9 +4124,10 @@
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は区分ごとに予備延長枠の大きさまでである",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後、指摘の判断で「直す」か「ラウンドを足す」を記録した後の打ち直しに足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数はラウンドの区分ごとに 2 種類に分けて数える。指摘の判断で足したもの（延長の理由 decided。判断で足すラウンド）は判断で足すラウンドの上限まで、ほかの理由のものは予備延長枠の大きさまでである",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
-      "code": "extension"
+      "code": "extension",
+      "pending_source": "issues/issue-5204-design.md"
     },
     {
       "term": "関連するテスト",
@@ -4136,7 +4138,7 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、呼び出した AI が指摘の判断で閉じるかラウンドを足す",
+      "meaning": "cross-review の 1 つのラウンドの区分で、判断で足すラウンド（延長の理由 decided）を除く延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、呼び出した AI が指摘の判断で閉じるか、判断で足すラウンドの上限の内でラウンドを足す",
       "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds",
       "pending_source": "issues/issue-5204-design.md"
@@ -8934,7 +8936,7 @@
     {
       "term": "判断で足すラウンドの上限",
       "context": "ndf-cross-review",
-      "meaning": "指摘の判断でラウンドを足せる数。区分ごとに数え、予備延長枠とは別に数える。上限に達した区分では「直さない」か「承認ゲートで見る」で閉じる",
+      "meaning": "指摘の判断でラウンドを足せる数。ラウンドの区分（--round-pool）ごとに数え、予備延長枠とは別に数える。上限に達したラウンドの区分では「直さない」か「承認ゲートで見る」で閉じ、決められなければテストの失敗は「直さない」、ほかは「承認ゲートで見る」を記録する",
       "source": "",
       "pending_source": "issues/issue-5204-design.md",
       "code": "cross-review.decided-rounds"
