@@ -99,8 +99,8 @@ _LITERAL_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[
 _LITERAL_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?")
 # シェルが展開しうる字（変数・置換・ブレース・ワイルドカード・チルダ）。真偽値の指定の値にあれば、展開後の値を確かめられない
 _EXPANDABLE = re.compile(r"[$`{}*?\[~]")
-# 拒否理由に名前を出せる指定（英数字と `-` だけ）。ほかの形の名前は数だけを出す
-_FLAG_NAME = re.compile(r"--?[A-Za-z0-9][A-Za-z0-9-]*")
+# 拒否理由に名前を出せる指定（`gh help pr merge` の FLAGS）。ほかの名前は数だけを出す（名前の字にも資格情報が収まる）
+_KNOWN_FLAGS = frozenset({"--admin", "--auto", "--disable-auto", "-d", "--delete-branch", "-m", "-s", "-r"}) | _VALUE_FLAGS | _METHOD_FLAGS
 # 元の `--match-head-commit` として引き継げる、完全な SHA
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # hook の入力の、Tool の引数のキー（`context.HookContext.tool_input` も読む）
@@ -547,7 +547,8 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
     unexpanded: List[str] = []
     for name, value in flags:
         if name in _REPO_FLAGS:
-            host, repo = _split_repo(value)
+            # GitHub CLI は空の `--repo` を指定なしとして `GH_REPO` へ戻す（cmdutil の repo_override）
+            host, repo = _split_repo(value) if value else repo_of_env
         elif name == "--match-head-commit":
             match_head = value
         elif name in _VALUE_FLAGS:
@@ -590,8 +591,8 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
         url = None if repo_root is None else _remote_url(repo_root)
         origin = slug_of_url(url) if url else None
         remote_host = _remote_host(url)
-        target_host = _target_host(call, gh_host, remote_host)
-        if origin is None or origin.lower() != call.repo.lower() or target_host is None or target_host != remote_host:
+        target_host = _target_host(call, gh_host)
+        if origin is None or origin.lower() != call.repo.lower() or target_host != remote_host:
             return deny(
                 f"マージ先 {_shown_repo(call.repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
                 f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
@@ -616,13 +617,14 @@ def _remote_host(url: Optional[str]) -> Optional[str]:
     return _GITHUB_HOST if git_parse.repo_of_url(url) else host_of_url(url)
 
 
-def _target_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
-    """マージ先を明示した呼び出しのマージ先のホスト（小文字）。決められなければ None。
+def _target_host(call: MergeCall, gh_host: Optional[str]) -> str:
+    """マージ先を明示した呼び出しのマージ先のホスト（小文字）。
 
-    PR の URL・`-R`・`GH_REPO` に書いたホスト、無ければ環境変数 `GH_HOST`、無ければ作業ディレクトリのリモートのホストの順に決める
-    （#5133 の設計の決定 2 の表）。GitHub CLI の設定のファイル（資格情報も入る `hosts.yml`）は読まない。
+    PR の URL・`-R`・`GH_REPO` に書いたホスト、無ければ環境変数 `GH_HOST`、無ければ GitHub CLI の既定の github.com の順に決める。
+    作業ディレクトリのリモートのホストでは補わない（GitHub CLI はホストを省いた `-R`・`GH_REPO` をリモートでなく既定のホストで
+    解決する）。GitHub CLI の設定のファイル（資格情報も入る `hosts.yml`）は読まない。
     """
-    return call.host or gh_host or remote_host
+    return call.host or gh_host or _GITHUB_HOST
 
 
 def _guide_host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
@@ -656,7 +658,7 @@ def _shown_flags(items: Tuple[str, ...]) -> str:
     shown: List[str] = []
     for item in items:
         name, _, value = item.partition("=")
-        if _FLAG_NAME.fullmatch(name) and (not value or value in _PFLAG_FALSE):
+        if name in _KNOWN_FLAGS and (not value or value in _PFLAG_FALSE):
             shown.append(item)
     hidden = len(items) - len(shown)
     return "・".join([*shown, *([f"名前を示せない指定 {hidden} 個"] if hidden else [])])

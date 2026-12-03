@@ -600,7 +600,7 @@ def test_another_host_screen_merge_without_a_method_asks_to_choose_one(tmp_path)
 
 
 def test_the_host_is_decided_without_reading_the_gh_cli_settings(tmp_path, monkeypatch):
-    """hook は GitHub CLI の設定（資格情報も入る `hosts.yml`）を読まない。ホストを書かない `-R` は作業ディレクトリのリモートのホストで照らす。"""
+    """hook は GitHub CLI の設定（資格情報も入る `hosts.yml`）を読まない。ホストを書かない `-R` は GitHub CLI の既定の github.com で照らす（リモートでは補わない）。"""
     config = tmp_path / "gh"
     config.mkdir()
     (config / "hosts.yml").write_text("ghe.example.com:\n    oauth_token: secret\n", encoding="utf-8")
@@ -650,9 +650,10 @@ def test_the_reason_does_not_copy_values_the_user_wrote(tmp_path, command, secre
     assert "HIDDEN" not in reason
 
 
-def test_the_reason_names_an_unknown_flag_but_not_its_value(tmp_path):
+def test_the_reason_counts_an_unknown_flag_without_its_name_or_value(tmp_path):
+    """未知の指定は名前も値も写さず数だけを出す（名前の字にも資格情報が収まる。r6-4）。"""
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash --boddy=HIDDEN-BODY 5085")
-    assert "--boddy" in reason and "HIDDEN" not in reason
+    assert "--boddy" not in reason and "HIDDEN" not in reason and "1 個" in reason
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"gh_host": "ghe.example.com"}])
@@ -905,3 +906,26 @@ def _ordinary_comments_pass(tmp_path, command):
 def test_production_merge_guard_scenes(request, scene, values):
     """本番チャネルの判定と、マージの承認の証跡を手で書くコメントを止める場面（#4409）。"""
     scenes.play(request, scene, values)
+
+
+def test_an_unknown_flag_name_is_counted_not_shown(tmp_path):
+    """未知の指定は名前の字にも資格情報が収まるので、名前を写さず数だけを出す（r6-4）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got = strict.check(bash(repo, "gh pr merge -R owner/repo --squash --ghp-HIDDENTOKEN 5085"), str(repo))
+    assert got is not None and "HIDDENTOKEN" not in got.reason and "1 個" in got.reason
+
+
+def test_an_empty_repo_flag_falls_back_to_gh_repo(tmp_path):
+    """GitHub CLI は空の `--repo` を指定なしとして `GH_REPO` へ戻す。別のリポジトリの `GH_REPO` なら止める（r6-3）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = strict.check(bash(repo, "GH_REPO=other/repo gh pr merge --repo= --squash 5085"), str(repo))
+    assert got is not None and "同じだと確かめられず" in got.reason
+
+
+def test_a_hostless_repo_is_not_completed_with_the_remote_host(tmp_path):
+    """ホストを書かない `-R` は GitHub CLI の既定の github.com で照らし、Enterprise のリモートで補わない（r6-1）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    config = repo / ".git" / "config"
+    config.write_text(config.read_text(encoding="utf-8").replace("git@github.com:", "git@ghe.example.com:"), encoding="utf-8")
+    got = strict.check(bash(repo, "gh pr merge -R owner/repo --squash 5085"), str(repo))
+    assert got is not None and "同じだと確かめられず" in got.reason
