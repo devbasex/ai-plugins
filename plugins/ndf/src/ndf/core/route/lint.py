@@ -60,7 +60,7 @@ RESULT_COPY = "lint.json"
 RUN_MARK = ".ndf-lint-run"
 # 後処理の途中の仮のファイルに足す名前（合格の記録と `--result`）
 PENDING_SUFFIX = ".pending"
-PENDING_OWNER = "ndf-"  # 仮のファイルの名前で、NDF が作ったことと作った回の PID を示す印
+PENDING_OWNER = "ndf-"  # 仮のファイルの名前で、NDF が作ったことと作った回の PID を示す接頭辞
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
@@ -345,8 +345,8 @@ def _alive(pid: int) -> bool:
 def reclaim_pending(path: Path) -> None:
     """前の回が公開の途中で止まって `path` の横に残した仮のファイル（`_temp_beside`）を消す。
 
-    消すのは、NDF が作った印（`ndf-<PID>`）を名前に持ち、作った回がもう動いておらず、リンクでない通常のファイルだけ。
-    印は中身を書く前に付くので、書きかけで止まった不完全な JSON も消す。動いている回の仮のファイルと、印の無い
+    消すのは、NDF が作ったことを示す接頭辞（`ndf-<PID>`）を名前に持ち、作った回がもう動いておらず、リンクでない通常のファイルだけ。
+    接頭辞は中身を書く前に付くので、書きかけで止まった不完全な JSON も消す。動いている回の仮のファイルと、接頭辞の無い
     利用者のファイルは残す。消せなければ残す。
     """
     try:

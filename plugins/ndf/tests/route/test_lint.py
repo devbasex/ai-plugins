@@ -933,7 +933,7 @@ def test_temporary_files_left_by_a_run_stopped_while_publishing_are_reclaimed_ne
 
     left = sorted(p.name for p in tmp_path.iterdir())
     assert not {dead_empty.name, dead_ours.name, dead_half.name} & set(left)
-    assert {users.name, running.name, no_pid.name} <= set(left)  # 印の無いもの・動いている回のもの・形の違うものは残す
+    assert {users.name, running.name, no_pid.name} <= set(left)  # 接頭辞の無いもの・動いている回のもの・形の違うものは残す
     assert len([n for n in left if n.startswith(f"result.json.{owner}{os.getpid()}.")]) == 1  # この回の仮のファイルは残す
 
 
