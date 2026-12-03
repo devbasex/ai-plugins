@@ -82,14 +82,36 @@ class PullRefs:
         return sha
 
     def clean_up(self) -> list[str]:
-        """作った参照のうち、取得した値のままのものを消す。消せずに残した参照とその理由を返す（空なら残りは無い）。"""
+        """作った参照のうち、取得した値のままのものを消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
+
+        削除は取得した値を条件にした `update-ref --stdin` の 1 回にまとめる。1 件でも条件に合わなければ git はすべてを戻すので、
+        そのときだけ参照ごとに消し直し、消せなかった参照を名指す（別の処理が更新した参照は消さない）。"""
+        if not self.made:
+            return []
+        lines = "".join(f"delete {ref} {sha}\n" for ref, sha in self.made.items()).encode("utf-8")
         left: list[str] = []
-        for ref, sha in self.made.items():
-            done = self._repo_git.attempt("update-ref", "-d", ref, sha)
-            if done.returncode != 0:
-                left.append(f"{ref} を消せないので残した（{git_mod.mask_urls(done.stderr.strip())}）。`git update-ref -d {ref}` で消す")
+        try:
+            self._repo_git.run_bytes("update-ref", "--stdin", stdin=lines)
+        except git_mod.GitError:  # まとめた削除が戻されたら、参照ごとに消し直して残りを名指す
+            for ref, sha in self.made.items():
+                done = self._delete(ref, sha)
+                if done.returncode != 0:
+                    left.append(self._left(ref, sha, done.stderr))
         self.made.clear()
         return left
+
+    def _delete(self, ref: str, sha: str) -> git_mod.Completed:
+        """参照 `ref` を、値が `sha` のままのときだけ消す。"""
+        return self._repo_git.attempt("update-ref", "-d", ref, sha)
+
+    @staticmethod
+    def _left(ref: str, sha: str, stderr: str) -> str:
+        """消せずに残した参照の案内。消すのは取得した値 `sha` のままのときだけで、値が違えば別の処理が更新したものなので消さない。"""
+        return (
+            f"{ref} を消せないので残した（{git_mod.mask_urls(stderr.strip())}）。取得したときの値は {sha} である。"
+            f"`git rev-parse {ref}` で今の値を確かめ、同じなら `git update-ref -d {ref} {sha}` で消す。"
+            f"違えば別の処理が更新した参照なので、`git show {ref}` で中身を確かめてから扱いを決める"
+        )
 
 
 @contextmanager

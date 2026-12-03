@@ -207,6 +207,20 @@ def test_issue_5119_pull_heads_are_fetched_to_refs_of_the_run_and_removed(tmp_pa
     assert git_sandbox.sh(work, "for-each-ref", pull_pins.REF_PREFIX).strip() == ""
 
 
+def test_issue_5119_moved_pull_ref_is_kept_and_named_with_the_fetched_value(tmp_path: Path) -> None:
+    """取得の後に別の処理が更新した参照は消さずに残し、案内に取得したときの値を載せる。値のままの参照は同じ片付けで消す。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}})
+    refs = pull_pins.PullRefs(git_mod.Git(work), "origin")
+    refs.fetch(12)
+    refs.fetch(13)
+    moved_ref = next(r for r in refs.made if r.endswith("/12"))
+    main = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
+    git_sandbox.sh(work, "update-ref", moved_ref, main)
+    left = refs.clean_up()
+    assert len(left) == 1 and moved_ref in left[0] and f"git update-ref -d {moved_ref} {heads[12]}" in left[0]
+    assert git_sandbox.sh(work, "for-each-ref", "--format=%(refname) %(objectname)", pull_pins.REF_PREFIX).split() == [moved_ref, main]
+
+
 def test_issue_5119_pull_merged_into_main_during_the_run_is_dropped(tmp_path: Path) -> None:
     """本番ブランチを取得した後、照会までの間に PR が main へマージされたら、main を取得し直して並びから外し、更新した main から組む。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}})
