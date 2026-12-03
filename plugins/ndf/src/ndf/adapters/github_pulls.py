@@ -401,10 +401,15 @@ def _names_alias(path: Any) -> bool:
     return path is not None and len(path) >= 2 and path[0] == "repository"
 
 
+def named_aliases(exc: Any) -> set[str]:
+    """誤り `exc`（`GitHubError`）の `path` が指す、`repository` の下の別名（`path[1]`）の集まり。"""
+    return {path[1] for path in getattr(exc, "paths", ()) if _names_alias(path)}
+
+
 def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[str]) -> set[str]:
     """誤りと一緒に返った `repository` の値 `repo` のうち、`exc` で読めなかったエイリアス。誤りの `path` がエイリアスを指せば
     そのエイリアスを、指さない誤りがあれば値の無いエイリアスをすべて数える（値のあるエイリアスは GitHub が読めた分なので残す）。"""
-    named = {path[1] for path in exc.paths if _names_alias(path)}
+    named = named_aliases(exc)
     loose = any(not _names_alias(path) for path in exc.paths)
     return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
 

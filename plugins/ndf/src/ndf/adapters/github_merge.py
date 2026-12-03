@@ -157,7 +157,8 @@ def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] =
     if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
         return None
     # 誤りが指した選択の別名を残す（節点が返っても、`file` や本文の取得に失敗したバージョンを読めたものと取り違えない）
-    return {**repo, UNREAD_KEY: tuple({p[1] for p in getattr(exc, "paths", ()) if p is not None})}
+    # `points_only_at` が真なので、path はすべて `repository` の下の別名を指す（`named_aliases` で漏れが無い）
+    return {**repo, UNREAD_KEY: tuple(github_pulls.named_aliases(exc))}
 
 
 def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
