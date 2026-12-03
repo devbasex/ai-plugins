@@ -1,6 +1,7 @@
 """本番ブランチへ入ったコミットのバージョンで、タグと GitHub Release のうち足りないものを作る（workflow が本番ブランチへのマージの後に打つ）。
 
-- 設定のリリースの形を確かめる（扱わない形は止まる。I1）。タグの書式（設定の `release.tag`）が `null` なら何も作らない
+- 設定のリリースの形を確かめる（扱わない形は止まる。I1）。タグの書式（設定の `release.tag`）が `null` なら何も作らない。
+  公開するか・タグの書式・GitHub Release の有無・保存先と単位は、各コミットをそのコミットの設定で決める
 - 出したバージョンは保存先のアダプターから求める。ファイルを持つ保存先（`paths()` が空でない）は、そのコミットと第 1 親で
   バージョンが変わった単位（第 1 親との差分でバージョンを持つパスが変わった単位だけを読む）。ファイルを持たない保存先（`tag`）は、
   そのコミットをマージのコミットとして本番ブランチへ入ったマージ済みの PR か、`strict` の squash で閉じて入れた PR（正規の squash。
@@ -176,8 +177,25 @@ def versions_changed(
 
     `before`..`after` の差分を 1 回読み、バージョンを持つパス（`version_paths`）が変わった単位だけを `read` で比べる（差分を読めなければ
     全単位）。新しい側で読めない単位は変わったと数えず、古い側に定義の無い単位（新しく足したもの）は新しい側の版数で返す。"""
-    diff = repo_git.attempt("diff", "--name-only", "-z", git_mod.END_OF_OPTIONS, before, after)
-    changed = set(diff.stdout.split("\0")) if diff.returncode == 0 else None
+    return _changed_units(repo_git, store, found, before, after, _changed_paths(repo_git, before, after))
+
+
+def _changed_paths(repo_git: git_mod.Git, before: str, after: str) -> Optional[set[str]]:
+    """`before`..`after` で変わったパス（読めなければ None）。改名を検出しない（`--no-renames`）ので、移したファイルは移動元の削除と
+    移動先の追加の両方で返る。`diff.renames` の設定で結果が変わらない（PR 5197 の r2-1）。"""
+    diff = repo_git.attempt("diff", "--name-only", "--no-renames", "-z", git_mod.END_OF_OPTIONS, before, after)
+    return set(diff.stdout.split("\0")) - {""} if diff.returncode == 0 else None
+
+
+def _changed_units(
+    repo_git: git_mod.Git,
+    store: store_mod.VersionStore,
+    found: list[store_mod.Unit],
+    before: str,
+    after: str,
+    changed: Optional[set[str]],
+) -> list[tuple[store_mod.Unit, str]]:
+    """`versions_changed` の本体（変わったパス `changed` を読み済みのとき）。"""
     out = []
     for unit in found:
         if changed is not None and not changed & store.version_paths(unit):
@@ -192,42 +210,52 @@ def versions_changed(
 NO_VERSION = "版数が無い"
 
 
-def _files_store(repo_git: git_mod.Git, repo_name: str, ref: str) -> Optional[store_mod.VersionStore]:
-    """`ref`（コミットかツリー）の設定の保存先。版数をファイルで持たない保存先（`tag`・`none`）なら None。作業場所のファイルを読まない。"""
-    strategy = branch_strategy.load_at_commit(repo_git, ref)
+def _files_store(repo_git: git_mod.Git, repo_name: str, strategy: Strategy) -> Optional[store_mod.VersionStore]:
+    """設定 `strategy` の保存先。版数をファイルで持たない保存先（`tag`・`none`）なら None。作業場所のファイルを読まない。"""
     if not store_mod.reads_files(strategy.version_store["kind"]):
         return None
     return store_mod.load(repo_git.cwd if repo_git.cwd is not None else Path("."), strategy, repo_name)
 
 
-def bundle_drift(repo_git: git_mod.Git, repo_name: str, before: str, after: str) -> list[tuple[store_mod.Unit, str]]:
+def bundle_drift(
+    repo_git: git_mod.Git, repo_name: str, before: str, after: str, before_strategy: Optional[Strategy] = None
+) -> list[tuple[store_mod.Unit, str]]:
     """まとめの PR（#5119）が、利用者に見える版数を `before` から `after`（コミットかツリー）で変えているか。変えた単位と新しい版数
-    （無くなったら `NO_VERSION`）を単位の順に返す。キューの検査・組み立て・承認資料が共有する。
+    （無くなったら `NO_VERSION`）を単位の順に返す。キューの検査・組み立て・承認資料が共有する。`before_strategy` は呼び手が読み済みの
+    `before` の設定（設定のファイルが変わっていなければ `after` の設定にも使い、読み直さない。PR 5197 の r2-12）。
 
     公開の `versions_changed` と違い、版数のファイルや値を消した単位も変化として数える（公開はタグを作らないが、まとめの PR は版数を
     保つ PR なので、消すことも許さない）。両側の設定（`.ndf/`）とマーケットプレイスの登録が同じなら、差分の 1 回で版数のパスが
     変わった単位だけを読む。どちらかが変わっていれば（差分を読めなければも）、両側をそれぞれの設定と登録で読んで単位の名前ごとに
-    比べる（設定か登録だけを切り替えて版数を変えたものを見落とさない。PR 5197 の r1-8）。登録から外した単位は数えない。"""
-    diff = repo_git.attempt("diff", "--name-only", "-z", git_mod.END_OF_OPTIONS, before, after)
-    changed = set(diff.stdout.split("\0")) - {""} if diff.returncode == 0 else None
-    store = _files_store(repo_git, repo_name, after)
+    比べる（設定か登録だけを切り替えて版数を変えたものを見落とさない。PR 5197 の r1-8）。登録から外した単位は数えない。さらに、
+    公開が両側を変更後の保存先で読んで出す候補（`versions_changed`）も数える（版数を別のファイルへ移し、移動先の値を元の版数へ
+    上げたものは、両側の版数が同じでも公開がタグを作る。PR 5197 の r2-2）。"""
+    changed = _changed_paths(repo_git, before, after)
+    settled = changed is not None and not any(p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed)
+    now_strategy = before_strategy if settled and before_strategy is not None else branch_strategy.load_at_commit(repo_git, after)
+    store = _files_store(repo_git, repo_name, now_strategy)
     registry = plugins_mod.MARKETPLACE.as_posix()
-    if changed is not None and not any(p == registry or p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed):
+    if settled and changed is not None and registry not in changed:
         if store is None:
             return []
         found = [u for u in store.units_at(repo_git, after) if changed & store.version_paths(u)]
         old = {u.name: store.read(repo_git, before, u) for u in found}
+        published: dict[store_mod.Unit, str] = {}
     else:
-        was = _files_store(repo_git, repo_name, before)
+        was_strategy = before_strategy or (now_strategy if settled else branch_strategy.load_at_commit(repo_git, before))
+        was = _files_store(repo_git, repo_name, was_strategy)
         old = {u.name: was.read(repo_git, before, u) for u in was.units_at(repo_git, before)} if was is not None else {}
         if store is None:  # 版数をファイルで持たない保存先へ切り替えた
             return [(store_mod.Unit(name, ""), NO_VERSION) for name, version in old.items() if version is not None]
         found = store.units_at(repo_git, after)
+        published = dict(_changed_units(repo_git, store, found, before, after, changed))
     out = []
     for unit in found:
         now = store.read(repo_git, after, unit)
         if now != old.get(unit.name):
             out.append((unit, now if now is not None else NO_VERSION))
+        elif unit in published:
+            out.append((unit, published[unit]))
     return out
 
 
@@ -243,17 +271,11 @@ def _released_by_files(
     return versions_changed(repo_git, store, found, f"{revision}^1", revision)
 
 
-def _released(
-    repo_git: git_mod.Git,
-    held: tuple[store_mod.VersionStore, list[store_mod.Unit]],
-    hub: GitHub,
-    strategy: Strategy,
-    revision: str,
-) -> Optional[list[tuple[store_mod.Unit, str]]]:
+def _released(repo_git: git_mod.Git, held: AtCommit, hub: GitHub, revision: str) -> Optional[list[tuple[store_mod.Unit, str]]]:
     """そのコミットで出したバージョン（単位の順。接尾辞の付いたバージョンを除く）。タグだけの保存先で、そのコミットで本番へ
-    入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。`held` はそのコミットの保存先と単位（`_store_of`）。"""
+    入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。`held` はそのコミットの設定・保存先・単位（`_Settings`）。"""
+    strategy, store, found = held
     formats = names_decide.formats_of(strategy.section["release"])
-    store, found = held
     formats.require_unit_names(u.name for u in found)
     if store.paths():
         out = _released_by_files(repo_git, store, found, revision)
@@ -266,22 +288,68 @@ def _released(
     return [(u, v) for u, v in out if not version_decide.is_dev(v)]
 
 
-def _store_of(
-    repo_git: git_mod.Git, root: Path, repo_name: str, revision: str, given: store_mod.VersionStore
-) -> tuple[store_mod.VersionStore, list[store_mod.Unit]]:
-    """`revision` のコミットの設定の保存先と、そのコミットの登録の単位。1 回の push で後のコミットが保存先や登録を変えても、各コミットを
-    そのコミットの設定と登録で判定する（キューの検査が各項目のコミットで確かめるのと同じ。PR 5197 の r1-9）。設定のファイルを
-    コミットしていないコミットは、渡された設定の保存先 `given` で読む（登録はそのコミットから読む）。読めなければ `PublishStopped`。"""
-    try:
+class AtCommit(NamedTuple):
+    """1 つのコミットを公開するときに使う、そのコミットの設定・保存先・登録の単位（選択から公開まで同じものを使う。PR 5197 の r2-6）。"""
+
+    strategy: Strategy
+    store: store_mod.VersionStore
+    units: list[store_mod.Unit]
+
+
+class _Settings:
+    """1 回の push のコミットごとの設定と登録。HEAD より前のコミットの設定と登録のファイルは git の 1 回の起動でまとめて読み、
+    同じ中身の設定・登録は作り直さない（PR 5197 の r2-10）。各コミットの判定は、そのコミットの設定と登録で行う（PR 5197 の r1-9）。
+    設定のファイルをコミットしていないコミットは、渡された設定 `given` で読む（登録はそのコミットから読む）。"""
+
+    def __init__(self, repo_git: git_mod.Git, root: Path, repo_name: str, given: AtCommit, others: Sequence[str]) -> None:
+        self.repo_git, self.root, self.repo_name, self.given = repo_git, root, repo_name, given
+        self.width = len(branch_strategy.config_paths(""))
+        self.registry = plugins_mod.MARKETPLACE.as_posix()
+        names = [p for rev in others for p in (*branch_strategy.config_paths(rev), f"{rev}:{self.registry}")]
         try:
-            store = store_mod.load(root, branch_strategy.load_at_commit(repo_git, revision), repo_name)
-        except branch_strategy.StrategyError:
-            if repo_git.blobs(f"{revision}:{branch_strategy.PROJECT}")[0] is not None:
-                raise
-            store = given
-        return store, store.units_at(repo_git, revision)
-    except (git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
-        raise PublishStopped("precondition", revision, f"コミットの設定か登録を読めない: {exc}") from None
+            got = repo_git.blobs(*names) if names else []
+        except git_mod.GitError as exc:
+            raise PublishStopped("precondition", others[0], f"コミットの設定か登録を読めない: {exc}") from None
+        self.blobs = {rev: got[i * (self.width + 1) : (i + 1) * (self.width + 1)] for i, rev in enumerate(others)}
+        self.configs: dict[tuple[Optional[bytes], ...], tuple[Strategy, store_mod.VersionStore]] = {}
+        self.registries: dict[tuple[int, Optional[bytes]], list[store_mod.Unit]] = {}
+
+    def at(self, revision: str) -> AtCommit:
+        """`revision` の設定・保存先・単位（HEAD は渡された `given`）。読めなければ `PublishStopped`。"""
+        if revision not in self.blobs:
+            return self.given
+        *config, registry = self.blobs[revision]
+        try:
+            strategy, store = self._config(revision, tuple(config))
+            return AtCommit(strategy, store, self._units(revision, store, registry))
+        except (
+            git_mod.GitError,
+            branch_strategy.StrategyError,
+            store_mod.StoreError,
+            plugins_mod.PluginsError,
+            UnicodeDecodeError,
+        ) as exc:
+            raise PublishStopped("precondition", revision, f"コミットの設定か登録を読めない: {exc}") from None
+
+    def _config(self, revision: str, config: tuple[Optional[bytes], ...]) -> tuple[Strategy, store_mod.VersionStore]:
+        if config not in self.configs:
+            try:
+                strategy = branch_strategy.load_from_blobs(list(config), revision, self.repo_git.cwd)
+                self.configs[config] = (strategy, store_mod.load(self.root, strategy, self.repo_name))
+            except branch_strategy.StrategyError:
+                if config[branch_strategy.config_paths("").index(f":{branch_strategy.PROJECT}")] is not None:
+                    raise
+                self.configs[config] = (self.given.strategy, self.given.store)
+        return self.configs[config]
+
+    def _units(self, revision: str, store: store_mod.VersionStore, registry: Optional[bytes]) -> list[store_mod.Unit]:
+        if not isinstance(store, store_mod.PluginStore):
+            return store.units_at(self.repo_git, revision)  # 単位が設定だけで決まる（git を起動しない）
+        key = (id(store), registry)
+        if key not in self.registries:
+            text = registry.decode("utf-8") if registry is not None else None
+            self.registries[key] = store.units_of(revision, text)
+        return self.registries[key]
 
 
 def makes_tags(strategy: Strategy) -> bool:
@@ -470,27 +538,38 @@ def publish(
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[Made]:
     """`revision`（`since` を渡せば `since` から `revision` までの first-parent のコミットを古い順に）で足りないタグと
-    GitHub Release を作り、1 件ずつの結果を返す。タグの書式が `null` なら空。出すバージョンの無いコミットは中身を取り出さない。
-    止まったコミットで `PublishStopped`（`made` は前のコミットで作ったもの）。`sleep` は読み直しの間の待ち。"""
-    if not makes_tags(strategy):
+    GitHub Release を作り、1 件ずつの結果を返す。出すバージョンの無いコミットは中身を取り出さない。
+    止まったコミットで `PublishStopped`（`made` は前のコミットで作ったもの）。`sleep` は読み直しの間の待ち。
+
+    公開するか（タグの書式が `null` でないか）・タグの書式・GitHub Release の有無・保存先と単位・公開前の整合性の検査は、どれも
+    そのコミットの設定で決める（1 回の push に設定の切り替えが含まれても、前のコミットへ後の設定を当てない。PR 5197 の r2-6）。
+    作業場所の HEAD のコミットには渡された設定 `strategy` を使う。"""
+    if since is None and not makes_tags(strategy):
         return []
-    formats = names_decide.formats_of(strategy.section["release"])
     repo_git = git_mod.Git(root)
-    store = store_mod.load(root, strategy, hub.repo)
     head = repo_git.rev_parse("HEAD")
+    given_store = store_mod.load(root, strategy, hub.repo)
+    revs = revisions(repo_git, revision, since)
+    settings = _Settings(repo_git, root, hub.repo, AtCommit(strategy, given_store, given_store.units()), [r for r in revs if r != head])
     out: list[Made] = []
-    for rev in revisions(repo_git, revision, since):
+    for rev in revs:
         try:
-            held = (store, store.units()) if rev == head else _store_of(repo_git, root, hub.repo, rev, store)
-            find = partial(_released, repo_git, held, hub, strategy, rev)
+            held = settings.at(rev)
+            try:
+                if not makes_tags(held.strategy):
+                    continue
+            except forms_decide.FormUnsupported as exc:
+                raise PublishStopped("precondition", rev, str(exc)) from None
+            formats = names_decide.formats_of(held.strategy.section["release"])
+            find = partial(_released, repo_git, held, hub, rev)
             released = _released_or_reread(repo_git, rev, formats, find, sleep)
             if not released:
                 continue
-            with_release = strategy.section["release"]["github_release"] is True
-            notes = _release_notes(hub, repo_git, strategy, rev, released, sleep) if with_release else {}
+            with_release = held.strategy.section["release"]["github_release"] is True
+            notes = _release_notes(hub, repo_git, held.strategy, rev, released, sleep) if with_release else {}
         except PublishStopped as exc:
             exc.made = out
             raise
         with _checkout(repo_git, root, head, rev) as here:
-            out += _publish_at(here, hub, strategy, rev, released, notes)
+            out += _publish_at(here, hub, held.strategy, rev, released, notes)
     return out

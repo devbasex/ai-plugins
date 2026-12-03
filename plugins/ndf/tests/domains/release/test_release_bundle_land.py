@@ -16,12 +16,15 @@ import git_sandbox
 import pytest
 
 from ndf import ci_queue
+from ndf.adapters import git as git_mod
 from ndf.adapters.github import Authored
+from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import approval_decide, land, trail
+from ndf.domains.release import approval_decide, land, tagging, trail
 from ndf.domains.release import cli as release_cli
+from ndf.domains.release import version_store as store_mod
 
-from ._fakes import FakeHub, pull
+from ._fakes import FakeHub, commit_files, pull
 from .test_release_assemble_pulls import TRUNK_PLUGIN, _trunk_origin
 
 MAT = trail.material_digest("資料")
@@ -154,6 +157,11 @@ def _group(tmp_path: Path, files: dict[str, str]) -> tuple[_Hub, Path, str]:
     return hub, work, group
 
 
+def _base(work: Path, group: str) -> str:
+    """グループのマージ先（`merge_group.base_sha`）。テストのグループは本番ブランチの先頭へ直に入れるので、第 1 親と同じ。"""
+    return git_sandbox.sh(work, "rev-parse", f"{group}^1").strip()
+
+
 def _source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, asked: list[str]) -> None:
     def source(repo: str) -> str:
         asked.append(repo)
@@ -171,7 +179,7 @@ def test_issue_5119_queue_check_passes_a_bundle_group_that_keeps_the_versions(tm
     _source(monkeypatch, tmp_path, asked)
     monkeypatch.setenv("GIT_DIR", str(work / ".git"))
     before = len(hub.requests)
-    assert ci_queue.bundle_refusal(hub, BUNDLE, group) is None and asked == ["o/r"]
+    assert ci_queue.bundle_refusal(hub, BUNDLE, group, _base(work, group)) is None and asked == ["o/r"]
     assert len(hub.requests) == before and not (work / ".git" / "shallow").exists()
 
 
@@ -179,9 +187,9 @@ def test_issue_5119_queue_check_fails_a_bundle_group_that_changes_a_version(tmp_
     """グループのコミットとその第 1 親で版数が変われば失敗にする（第 1 親でなく `merge_group.base_sha` と比べると、同じグループの先の
     項目の版上げを数えて、版数を変えないまとめの PR も落とす）。"""
     bump = json.dumps({"name": "b", "version": "9.9.9"})
-    hub, _, group = _group(tmp_path, {"pb/.claude-plugin/plugin.json": bump})
+    hub, work, group = _group(tmp_path, {"pb/.claude-plugin/plugin.json": bump})
     _source(monkeypatch, tmp_path, [])
-    got = ci_queue.bundle_refusal(hub, BUNDLE, group)
+    got = ci_queue.bundle_refusal(hub, BUNDLE, group, _base(work, group))
     assert got is not None and "b: 9.9.9" in got
 
 
@@ -190,8 +198,8 @@ def test_issue_5119_queue_check_fetches_nothing_for_a_regular_entry(tmp_path: Pa
     hub, _, group = _group(tmp_path, {"issues/a.md": "a\n"})
     asked: list[str] = []
     _source(monkeypatch, tmp_path, asked)
-    assert ci_queue.bundle_refusal(hub, "release/v1.0.1", group) is None
-    assert ci_queue.bundle_refusal(hub, "feat/12", group) is None
+    assert ci_queue.bundle_refusal(hub, "release/v1.0.1", group, group) is None
+    assert ci_queue.bundle_refusal(hub, "feat/12", group, group) is None
     assert asked == []
 
 
@@ -199,5 +207,56 @@ def test_issue_5119_queue_check_fails_when_the_group_cannot_be_read(tmp_path: Pa
     """確かめられないことは失敗にする（取得できないグループを通さない）。"""
     hub, _, _ = _group(tmp_path, {"issues/a.md": "a\n"})
     _source(monkeypatch, tmp_path, [])
-    got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40)
+    got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40, "e" * 40)
     assert got is not None and "確かめられない" in got
+
+
+def test_pr_5197_queue_check_fails_a_bundle_group_that_publish_would_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r2-2: 版数を別の定義へ移し、移動先の値を元の版数へ上げたまとめの PR は、両側の版数が同じでも、そのまま入れると
+    公開がグループのコミットでタグ（既にある `b--v2.0.0`）を作ろうとするので、キューの検査で拒む。"""
+    manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pc"}]}
+    moved = {
+        ".claude-plugin/marketplace.json": json.dumps(manifest),
+        "pc/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
+    }
+    hub, work, group = _group(tmp_path, moved)
+    _source(monkeypatch, tmp_path, [])
+    store = store_mod.load(work, Strategy(TRUNK_PLUGIN), "o/r")
+    repo_git = git_mod.Git(work)
+    published = tagging._released_by_files(repo_git, store, store.units_at(repo_git, group), group)
+    assert [(u.name, v) for u, v in published] == [("b", "2.0.0")]
+    got = ci_queue.bundle_refusal(hub, BUNDLE, group, _base(work, group))
+    assert got is not None and "b: 2.0.0" in got
+
+
+def _queued_after(work: Path, group: str, method: str) -> str:
+    """キューで先に並ぶ項目（`merge.method` を `method` へ変える）の後ろへ、同じまとめの PR を入れたグループのコミット。"""
+    head = git_sandbox.sh(work, "rev-parse", f"{group}^2").strip()
+    git_sandbox.sh(work, "switch", "-q", "--detach", f"{group}^1")
+    sec = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": method}}
+    commit_files(work, {".ndf/project.json": json.dumps({"version": 1, "branch_strategy": sec}) + "\n"}, "先の項目")
+    git_sandbox.sh(work, "merge", "-q", "--no-ff", head, "-m", "Merge pull request #7 from o/release/bundle-12")
+    after = git_sandbox.sh(work, "rev-parse", "HEAD").strip()
+    git_sandbox.sh(work, "push", "-q", "origin", f"{after}:refs/heads/gh-readonly-queue/main/pr-7-{head}-2")
+    return after
+
+
+def test_pr_5197_queue_check_refuses_a_bundle_entry_that_a_preceding_entry_made_unsupported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 5197 の r2-3: 入れたときのマージ先（`merge_group.base_sha`）の設定でまとめの PR だった項目が、先に並ぶ項目の設定の変更で
+    第 1 親の設定では対象外になったら、版数の確かめを省いて通さずに拒む。入れたときから対象外の項目は、まとめの PR として扱わない。
+    設定は 2 つのコミットの分を git の 1 回の起動で読み、第 1 親の設定を版数の比較で読み直さない（PR 5197 の r2-12）。"""
+    hub, work, group = _group(tmp_path, {"issues/a.md": "a\n"})
+    _source(monkeypatch, tmp_path, [])
+    tip = _base(work, group)
+    after = _queued_after(work, group, "direct")
+    got = ci_queue.bundle_refusal(hub, BUNDLE, after, tip)
+    assert got is not None and "対象外になった" in got
+    parent = git_sandbox.sh(work, "rev-parse", f"{after}^1").strip()  # 入れたときから対象外の設定
+    assert ci_queue.bundle_refusal(hub, BUNDLE, after, parent) is None
+    loads: list[tuple[str, ...]] = []
+    real = branch_strategy.load_at_commits
+    monkeypatch.setattr(branch_strategy, "load_at_commits", lambda g, *c: loads.append(c) or real(g, *c))
+    monkeypatch.setattr(branch_strategy, "load_at_commit", lambda g, c: pytest.fail(f"{c} の設定を読み直した"))
+    assert ci_queue.bundle_refusal(hub, BUNDLE, group, tip) is None and len(loads) == 1

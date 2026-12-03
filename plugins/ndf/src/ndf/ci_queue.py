@@ -414,7 +414,7 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
     # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
     # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
-    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head)
+    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head, args.group_base)
     if drift is not None:
         return _fail(number, drift)
     entry, seen = _binding(hub, number, group.pull.enqueued_at)
@@ -473,14 +473,18 @@ def _scratch_env(git_dir: Path) -> dict[str, str]:
     }
 
 
-def bundle_refusal(hub: GitHub, head_ref: str, group_head: str) -> Optional[str]:
+def bundle_refusal(hub: GitHub, head_ref: str, group_head: str, group_base: str) -> Optional[str]:
     """まとめの PR（#5119）のグループが、本番ブランチの版数を変えるなら、失敗の理由の文（変えない・まとめの PR でなければ None）。
 
     グループのコミットは GitHub が本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、`tagging.bundle_drift` で
-    比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。まとめの PR かは、ブランチ名と、取得した
-    第 1 親（このグループのマージ先として固定されたコミット）の設定で決める（`route_decide.is_bundle_pull`）。今のマージ先のブランチを
-    読み直さないので、同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
-    確かめられなければ失敗にする。ブランチ名がまとめの書式でなければ何も取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。今のマージ先のブランチを読み直さないので、
+    同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
+
+    まとめの PR かは、ブランチ名と、項目を入れたときのマージ先（`merge_group.base_sha` の `group_base`）の設定で決める
+    （`route_decide.is_bundle_pull`）。そこでまとめの PR だった項目が、キューで先に並ぶ項目の設定の変更で第 1 親の設定では対象外に
+    なったら、版数の確かめを省いて通さずに拒む（PR 5197 の r2-3）。両方の設定は git の 1 回の起動で読み、第 1 親の設定は
+    `bundle_drift` へ渡して読み直さない（PR 5197 の r2-12）。確かめられなければ失敗にする。ブランチ名がまとめの書式でなければ何も
+    取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
     if names_decide.bundle_numbers(head_ref) is None:
         return None
     try:
@@ -488,11 +492,15 @@ def bundle_refusal(hub: GitHub, head_ref: str, group_head: str) -> Optional[str]
             env = _scratch_env(Path(tmp) / "repo.git")
             repo_git = git_mod.Git(Path(tmp), functools.partial(git_mod.run_git, env=env), env)
             repo_git.run("init", "--quiet")
-            repo_git.run("fetch", "--quiet", "--depth=2", "--", _group_source(hub.repo), group_head)
+            repo_git.run("fetch", "--quiet", "--depth=2", "--", _group_source(hub.repo), group_head, group_base)
             base = f"{group_head}^1"
-            if not route_decide.is_bundle_pull(branch_strategy.load_at_commit(repo_git, base), head_ref):
+            entered, parent = branch_strategy.load_at_commits(repo_git, group_base, base)
+            if not route_decide.is_bundle_pull(entered, head_ref):
                 return None
-            drift = tagging.bundle_drift(repo_git, hub.repo, base, group_head)
+            if not route_decide.is_bundle_pull(parent, head_ref):
+                why = route_decide.bundle_pull_unsupported(parent)
+                return f"まとめの PR として入れた項目が、先に並ぶ項目の設定の変更でまとめの PR の対象外になった（{why}）。組み立て直す"
+            drift = tagging.bundle_drift(repo_git, hub.repo, base, group_head, parent)
     except (GitHubError, git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
         return f"まとめの PR が版数を変えないことを確かめられない: {exc}"
     if drift:

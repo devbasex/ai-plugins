@@ -135,7 +135,10 @@ class PluginStore:
 
     def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
         """`ref`（コミットかツリー）のマーケットプレイスの登録のプラグイン。作業場所の登録は読まず、`git show` を 1 回打つ。"""
-        text = _show(repo_git, ref, plugins_mod.MARKETPLACE.as_posix())
+        return self.units_of(ref, _show(repo_git, ref, plugins_mod.MARKETPLACE.as_posix()))
+
+    def units_of(self, ref: str, text: Optional[str]) -> list[Unit]:
+        """読み済みの `ref` の登録の本文 `text`（無ければ None）のプラグイン。git を起動しない（公開が複数のコミットを一括で読む）。"""
         if text is None:
             raise StoreError(f"{ref} に {plugins_mod.MARKETPLACE} が無い")
         try:

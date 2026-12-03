@@ -942,3 +942,54 @@ def test_name_formats_current_behavior() -> None:
     assert fixed.branch_of("1.2.3") == "release" and not fixed.is_release_branch("release")
     with pytest.raises(names_decide.FormatMismatch):
         fixed.version_of_branch("release")
+
+
+def _config_commit(root: Path, release: dict[str, Any], message: str) -> str:
+    """`.ndf/project.json` の `release` を差し替えた plugin の設定を書いてコミットし、SHA を返す。"""
+    sec = section("plugin")
+    sec["release"].update(release)
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": sec})
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", message)
+    return git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize(("then", "made_tag"), [({"tag": None}, None), ({"tag": "{plugin}-v{version}"}, "kit-v1.2.3")])
+def test_pr_5197_publish_decides_each_commit_with_its_own_release_setting(
+    tmp_path: Path, then: dict[str, Any], made_tag: str | None
+) -> None:
+    """PR 5197 の r2-6: 1 回の push の前のコミットは、公開するか・タグの書式を、そのコミットの設定で決める。後のコミットで
+    `release.tag` を `null` から有効にしても、前のコミットのタグは作らない。前のコミットと後のコミットで書式が違えば、前のコミットの
+    書式の名前で作る。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, then, "Release: kit v1.2.3")
+    head = _config_commit(root, {}, "公開の設定を既定へ戻した")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit--v1.2.3", "kit-v1.2.3")
+    made = tagging.publish(root, hub, head, strategy("plugin"), since=before)
+    assert {m.name for m in made} == ({made_tag} if made_tag else set())
+    if made_tag:
+        tag = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/git/refs"))
+        assert tag == {"ref": f"refs/tags/{made_tag}", "sha": bumped}
+
+
+def test_pr_5197_publish_reads_the_settings_of_the_pushed_commits_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r2-10: HEAD より前のコミットの設定と登録は、コミットの数によらず git の 1 回の起動でまとめて読み、同じ中身の設定は
+    作り直さない。"""
+    root, _ = _bumped_repo(tmp_path)
+    _config_commit(root, {}, "設定を置いた")
+    before = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    for n in range(3):
+        git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", f"直し {n}")
+    head = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    git_sandbox.sh(root, "checkout", "-q", "--detach", before)  # 作業場所の HEAD より後のコミットも読む
+    batches: list[int] = []
+    loads: list[str] = []
+    real_blobs, real_load = git_mod.Git.blobs, tagging.branch_strategy.load_from_blobs
+    monkeypatch.setattr(git_mod.Git, "blobs", lambda self, *names: batches.append(len(names)) or real_blobs(self, *names))
+    monkeypatch.setattr(tagging.branch_strategy, "load_from_blobs", lambda b, c, cwd: loads.append(c) or real_load(b, c, cwd))
+    assert tagging.publish(root, FakeHub(), head, strategy("plugin"), since=before) == []
+    assert len(batches) == 1 and len(loads) == 1

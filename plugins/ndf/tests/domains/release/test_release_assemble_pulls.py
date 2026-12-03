@@ -27,8 +27,11 @@ def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
     return assemble.Target("production", "patch", "main", "main", "origin", prs=tuple(pins))
 
 
-def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None) -> tuple[Path, dict[int, str]]:
+def _trunk_origin(
+    tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None, seed: dict[str, str] | None = None
+) -> tuple[Path, dict[int, str]]:
     """本番（main）に単位 a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
+    `seed` は最初のコミットへ足すファイル。
 
     各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。`parents`（番号 → 親の PR の番号）に載る PR は、
     親の PR のブランチから切る（親の PR のコミットを含む）。clone は `tmp_path/work`。"""
@@ -42,6 +45,7 @@ def _trunk_origin(tmp_path: Path, sprints: dict[int, dict[str, str]], parents: d
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
             ".ndf/project.json": json.dumps({"version": 1, "branch_strategy": TRUNK_PLUGIN}) + "\n",
+            **(seed or {}),
         },
         "init",
     )
@@ -247,6 +251,25 @@ def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(
     hub.pulls[90] = fake_pull(90, head=later, base="main", ref="release/bundle-12-13")
     with pytest.raises(assemble.AssembleError, match="版数を変えている.*b: 9.9.9"):
         assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
+
+
+def test_pr_5197_materials_of_a_bundle_pull_checks_what_lands_on_production(tmp_path: Path) -> None:
+    """PR 5197 の r2-4: `materials --pr` はまとめの PR を本番ブランチの先頭へ入れた中身で確かめる。分岐の後に本番ブランチが登録した
+    プラグインの定義の版数を PR 側で変えたものは、分岐点との比較では見えず、両側を合わせて初めて版数の変化になる。"""
+    unregistered = {"pc/.claude-plugin/plugin.json": json.dumps({"name": "c", "version": "1.0.0"})}
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}}, seed=unregistered)
+    hub = _trunk_hub(tmp_path, heads)
+    built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
+    later = commit_files(work, {"pc/.claude-plugin/plugin.json": json.dumps({"name": "c", "version": "9.9.9"})}, "未登録の定義の版数")
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/90/head")
+    hub.pulls[90] = fake_pull(90, head=later, base="main", ref="release/bundle-12")
+    git_sandbox.sh(work, "switch", "-q", "--detach", "origin/main")
+    manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pb"}, {"name": "c", "source": "./pc"}]}
+    registered = commit_files(work, {".claude-plugin/marketplace.json": json.dumps(manifest)}, "本番で c を登録した")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{registered}:refs/heads/main")
+    with pytest.raises(assemble.AssembleError, match="版数を変えている.*c: 9.9.9"):
+        assemble.collect(work, hub, dataclasses.replace(_trunk_target(), pr=90), Strategy(TRUNK_PLUGIN))
 
 
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:

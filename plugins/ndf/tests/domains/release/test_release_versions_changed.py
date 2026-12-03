@@ -128,17 +128,56 @@ def test_pr_5197_publish_reads_each_commit_with_its_own_setting_and_registration
     write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": section("plugin")})
     first = _plugin_commit(root, {"kit": "1.0.0"}, register=("kit",))
     _plugin_commit(root, {"kit": "1.0.0", "mcp-x": "0.1.0"}, message="後のコミットで登録を足した")
-    given = store_mod.NoneStore("app")  # push の先頭の設定の保存先（コミットに設定があれば使わない）
-    store, found = tagging._store_of(repo_git, root, "o/r", first, given)
-    assert store.kind == "plugin" and [u.name for u in found] == ["kit"]
-    # 設定のファイルをコミットしていないコミットは、渡された保存先で読む
+    # 設定のファイルをコミットしていないコミットは、渡された設定と保存先で読む
     git_sandbox.sh(root, "rm", "-q", "-r", ".ndf")
     git_sandbox.sh(root, "commit", "-q", "-m", "設定を外した")
-    assert tagging._store_of(repo_git, root, "o/r", "HEAD", given) == (given, given.units())
-    # 設定のファイルがあって読めないコミットは、渡された保存先で読まずに止まる
+    bare = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    # 設定のファイルがあって読めないコミットは、渡された設定で読まずに止まる
     (root / ".ndf").mkdir()
     (root / ".ndf" / "project.json").write_text("{", encoding="utf-8")
     git_sandbox.sh(root, "add", "-A")
     git_sandbox.sh(root, "commit", "-q", "-m", "壊れた設定")
+    broken = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    none = store_mod.NoneStore("app")  # push の先頭の設定の保存先（コミットに設定があれば使わない）
+    given = tagging.AtCommit(Strategy(section("web-develop")), none, none.units())
+    settings = tagging._Settings(repo_git, root, "o/r", given, [first, bare, broken])
+    at_first = settings.at(first)
+    assert at_first.store.kind == "plugin" and [u.name for u in at_first.units] == ["kit"]
+    assert at_first.strategy.section["release"]["tag"] == section("plugin")["release"]["tag"]
+    assert settings.at(bare)[:2] == (given.strategy, none)
     with pytest.raises(tagging.PublishStopped, match="設定か登録を読めない"):
-        tagging._store_of(repo_git, root, "o/r", "HEAD", given)
+        settings.at(broken)
+
+
+@pytest.mark.parametrize("renames", ["true", "copies", "false"])
+def test_pr_5197_bundle_drift_counts_a_moved_version_file_as_removed(tmp_path: Path, renames: str) -> None:
+    """PR 5197 の r2-1: 設定が指す版数のファイルを別名へ移したら、`diff.renames` の設定によらず、移動元を消したと数える
+    （改名を検出すると差分は移動先だけを返し、版数のパスの変化を見落とす）。"""
+    root = init_repo(tmp_path / "repo")
+    git_sandbox.sh(root, "config", "diff.renames", renames)
+    repo_git = git_mod.Git(root)
+    (root / ".ndf").mkdir()
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": section("plugin")})
+    base = _plugin_commit(root, {"kit": "1.0.0", "mcp-x": "0.1.0"})
+    git_sandbox.sh(root, "mv", "plugins/mcp/x/.claude-plugin/plugin.json", "plugins/mcp/x/.claude-plugin/plugin.old.json")
+    git_sandbox.sh(root, "commit", "-q", "-m", "版数のファイルを別名へ移した")
+    assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", base, "HEAD")] == [("mcp-x", tagging.NO_VERSION)]
+
+
+def test_pr_5197_bundle_drift_counts_what_publish_would_tag(tmp_path: Path) -> None:
+    """PR 5197 の r2-2: 版数を別の定義へ移し、移動先の値を元の版数へ上げたまとめは、両側の版数が同じでも、公開（第 1 親と両側を
+    変更後の登録で読む）がタグを作るので、版数を変えたと数える。"""
+    root = init_repo(tmp_path / "repo")
+    repo_git = git_mod.Git(root)
+    (root / ".ndf").mkdir()
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": section("plugin")})
+    write_json(root / "plugins" / "other" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": "0.9.0"})
+    base = _plugin_commit(root, {"kit": "1.0.0", "mcp-x": "0.1.0"})
+    write_json(root / "plugins" / "other" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": "1.0.0"})
+    manifest = {"plugins": [{"name": "kit", "source": "./plugins/other"}, {"name": "mcp-x", "source": "./plugins/mcp/x"}]}
+    write_json(root / ".claude-plugin" / "marketplace.json", manifest)
+    git_sandbox.sh(root, "commit", "-q", "-am", "kit の版数を別の定義へ移した")
+    store = _plugin_store(root)
+    published = tagging._released_by_files(repo_git, store, store.units_at(repo_git, "HEAD"), "HEAD")
+    assert [(u.name, v) for u, v in published] == [("kit", "1.0.0")]
+    assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", base, "HEAD")] == [("kit", "1.0.0")]

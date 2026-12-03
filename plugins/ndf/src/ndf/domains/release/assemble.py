@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, branch_strategy_legacy, release_config
@@ -399,13 +400,22 @@ def _bumps_of(
 
 
 def _require_bundle_kept(scope: gather.Scope, run: _Run, pull: release_config.PullState) -> None:
-    """既にあるまとめの PR の今の HEAD が、本番ブランチとの分岐点から版数を変えていないこと（変えていれば `AssembleError`）。
+    """既にあるまとめの PR の今の HEAD を本番ブランチへ入れても、版数が変わらないこと（変われば `AssembleError`）。
 
-    組み立ての後に積まれたコミットも数える（書式と設定だけで上げる単位が無いと断定しない。PR 5197 の r1-16）。分岐点と比べるので、
-    組み立ての後に本番ブランチだけで進んだ版上げは数えない。"""
+    承認資料が使う本番ブランチの先頭（`_pulled_plan` と同じ `tip`）と PR の HEAD をメモリの上でマージしたツリーを、本番ブランチの先頭と
+    比べる。分岐点と比べると、分岐の後に本番ブランチで登録した単位の定義の版数を PR 側で変えたものを、両側を合わせて初めて現れる
+    変化として見落とす（PR 5197 の r2-4）。組み立ての後に積まれたコミットも数える（PR 5197 の r1-16）。衝突してマージできなければ、
+    確かめられないので止まる。"""
     repo_git, until = scope.repo_git, scope.until
-    fork = repo_git.merge_base(until, repo_git.rev_parse(run.target.ref(pull.base_ref)))
-    assembled_pulls.require_kept(repo_git, run.hub.repo, fork, until, f"まとめの PR #{pull.number} ", "版数の変更を外すか、組み立て直す")
+    tip = repo_git.rev_parse(run.target.ref(pull.base_ref))
+    what = f"まとめの PR #{pull.number} "
+    try:
+        tree, conflicted = git_merge.merged_tree(repo_git, tip, until)
+    except git_mod.GitError as exc:
+        raise AssembleError(f"{what}を本番ブランチへ入れた中身を作れず、版数を変えていないことを確かめられない: {exc}") from None
+    if conflicted:
+        raise AssembleError(f"{what}が本番ブランチと衝突する（{', '.join(conflicted)}）。組み立て直す")
+    assembled_pulls.require_kept(repo_git, run.hub.repo, tip, tree, what, "版数の変更を外すか、組み立て直す")
 
 
 def _pulled_plan(

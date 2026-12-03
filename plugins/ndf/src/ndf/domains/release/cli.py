@@ -677,7 +677,7 @@ def cmd_records(args: argparse.Namespace) -> dict:
 
 def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
-    if not tagging.makes_tags(strategy):
+    if not tagging.makes_tags(strategy) and not args.since:  # 前のコミットはそのコミットの設定で決める（PR 5197 の r2-6）
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
     try:
         made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
