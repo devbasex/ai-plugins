@@ -82,6 +82,11 @@ def classify(head: str, sections: Sequence[object]) -> Kind:
     return Kind.OUTSIDE
 
 
+def classify_with_history(head: str, current: object, texts: Sequence[Optional[str]]) -> Kind:
+    """今の設定のセクション `current` と、PR を開いてからの設定のバージョンの本文 `texts` で head を見分ける 3 値。"""
+    return classify(head, [current, *map(strategy_section, texts)])
+
+
 def judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Optional[str]]]]) -> Kind:
     """今の設定で見分け、工程の PR と決まらないとき（`OUTSIDE` か、今の設定を読めない `UNDECIDED`）だけ `history` を呼んで、
     PR を開いてからのバージョンで見分け直す。今の設定を読めなくても、履歴の読めたバージョンで工程の名前に合えば工程の PR とする。"""
@@ -92,4 +97,4 @@ def judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Opt
     texts = history()
     if texts is None:
         return Kind.UNDECIDED
-    return classify(head, [current, *map(strategy_section, texts)])
+    return classify_with_history(head, current, texts)

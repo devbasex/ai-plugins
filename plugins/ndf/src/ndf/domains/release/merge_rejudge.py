@@ -194,7 +194,7 @@ class Rejudge:
         assert self._read is not None  # `before_verify` が `_since` と一緒に決める
         # 確かめの照会で読めなかったバージョン（`_read` に残したもの）は、読めないバージョンとして数える
         texts = [*since.texts, *self._older, *([None] * len(self._read))]
-        if process_pulls.classify(head, [current, *map(process_pulls.strategy_section, texts)]) is process_pulls.Kind.PROCESS:
+        if process_pulls.classify_with_history(head, current, texts) is process_pulls.Kind.PROCESS:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         return None
 
