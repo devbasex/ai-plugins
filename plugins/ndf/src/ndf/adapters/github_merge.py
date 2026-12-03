@@ -134,7 +134,7 @@ def _config_complete(repo: dict) -> bool:
     """部分応答 `repo` に、マージ先の HEAD と今の設定がそろっているか。設定のファイルが無い応答（`file` が null）はそろっているとし、
     項目そのものが欠けた応答（`file` のキーが無い・blob の oid か本文のキーが無い）はそろっていないとする。"""
     target = _config_target(repo)
-    if not isinstance(target, dict) or not isinstance(target.get("oid"), str) or "file" not in target:
+    if target is None or not isinstance(target.get("oid"), str) or "file" not in target:
         return False
     entry = target["file"]
     if entry is None:
