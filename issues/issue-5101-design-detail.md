@@ -1,6 +1,6 @@
 # #5101 の詳細設計: レーンの中ほどにある未着手の作業を、1 回の `lane add --replace` で別のレーンへ移す
 
-設計書 [issue-5101-design.md](./issue-5101-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 7 つ、シグネチャを変える関数が 5 つあるため、設計書から分けた。新設するのは `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_raise_version`・`read_version` である。シグネチャを変えるのは `_replace_afters`・`plan_errors`・`_after_errors`・`_plan_errors`・`_new_errors` で、後ろの 4 つは既定値のある引数を足すだけなので、今の呼び出しは変えなくてよい。読み手は実装する人とコードレビューをする人で、構成要素ごとに引いて読む。
+設計書 [issue-5101-design.md](./issue-5101-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 10、シグネチャを変える関数が 8 つあるため、設計書から分けた。新設するのは `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings`・`raise_version`・`read_version`・`_before_lane_add` である。シグネチャを変えるのは、戻り値か引数の並びを変える `_replace_afters`・`_after_errors`・`plan_payload` と、既定値のある引数を足すだけの `plan_errors`・`checked_write`・`cancel_row`・`_plan_errors`・`_new_errors` である。後ろの 5 つは、今の呼び出しを変えなくてよい。読み手は実装する人とコードレビューをする人で、構成要素ごとに引いて読む。
 
 この文書の「後ろの行の after」は設計書の「用語」の表のとおりで、コード上の名前は `tail_after` である。レーンが持つ待ちの値のうち、そのレーンの行の 1 つ（基準の行）に結び付けたものである。基準の行より後ろに並ぶ行だけが、値の指す行が終わるのを待つ。値の例（`la`・`lb`・`a3` など）は設計書の例と同じ計画を指す。
 
@@ -36,23 +36,25 @@ docs/
 └── glossary.md
 ```
 
-依存の向き: `plan/*` → `lane/rules.py` → `lane/types.py` の一方向である。`lane/fold.py` は `lane/types.py` を読み、`lane/rules.py` を読まない。`lane/__init__.py` は `store.py` の `SCHEMA_VERSION` を読み、`store.py` は `lane` を読まない。この設計で足す関数も、この向きを変えない。`tail_refs` は `rules.py` に置く。`lane/__init__.py` は `rules.py` の関数を名前を挙げて取り込んで公開しているので、`from ndf.progress.lane.rules import (...)` の並びに `tail_refs as tail_refs` と `Fresh as Fresh` を足す。`plan/__init__.py` はこれらを `lane.tail_refs`・`lane.Fresh` として使う。輪は無い。
+依存の向き: `plan/*` → `lane/rules.py` → `lane/types.py` の一方向である。`lane/fold.py` は `lane/types.py` を読み、`lane/rules.py` を読まない。`lane/__init__.py` は `store.py` の `SCHEMA_VERSION` を読み、`store.py` は `lane` を読まない。この設計で足す関数も、この向きを変えない。`tail_refs` は `rules.py` に置く。`lane/__init__.py` は `rules.py` の関数を名前を挙げて取り込んで公開しているので、`from ndf.progress.lane.rules import (...)` の並びに `tail_refs as tail_refs` と `Fresh as Fresh` を足す。`plan/__init__.py` はこれらを `lane.tail_refs`・`lane.Fresh` として使う。`RuleError` と `plan_findings` も同じ並びに足して公開する。輪は無い。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 表の版を 3 にし、更新の前の版が保存先を開いていないときだけ、版 2 の保存先を版の値だけ書き換える。読むだけの経路は版 2 の保存先も読む | `durable`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`open_store`・`ensure_schema`・`open_existing`（変更）、`_raise_version`・`read_version`（新設） |
-| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画が記録した表の版 2 と 3 のどちらも受ける。`tail_refs` と `Fresh` を公開する | `store`・`lane/rules.py` | モジュール `lane` | `TABLE_VERSIONS`（新設の定数）、`format_check`（変更）、`rules` からの取り込みの並び（`tail_refs`・`Fresh` を足す） |
+| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、中ほどの行の `--replace` の前に、旧版の操作を締め出してから版の値だけ書き換える | `durable`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`ensure_schema`・`open_existing`（変更）、`raise_version`・`read_version`（新設） |
+| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画が記録した表の版 2 と 3 のどちらも受ける。違反をキーで比べる。`tail_refs`・`Fresh`・`RuleError`・`plan_findings` を公開する | `store`・`lane/rules.py` | モジュール `lane` | `TABLE_VERSIONS`（新設の定数）、`format_check`・`checked_write`・`cancel_row`（変更）、`rules` からの取り込みの並び（4 つの名前を足す） |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | レーンの設定に後ろの行の after を持たせる | 無し | `LaneSpec`・`ScopeChange` | フィールド `tail_after`（新設） |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 後ろの行の after を初期値の空と `lane_changed` の置き換えで畳み込む | `lane/types.py` | モジュール `fold` | `_spec`・`_changed_spec`・`_scope_change`（変更） |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | 待ち・起動の順・輪の検査・I18・I38 で後ろの行の after を読む | `lane/types.py`・`model`・`graphlib` | モジュール `rules` | `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`（新設）、`implementation_wait`・`_order_graph`・`_after_errors`・`plan_errors`・`change_errors`・`_after_depth`・`wakeable_lanes`（変更） |
-| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `--replace` の書き分け、`move` の I39、作業の名前の案内、輪の断りの文に渡す「このコマンドで足すレーン」 | `lane`・`store` | モジュール `plan` | `_replace_afters`・`_add_lane`・`move_row`・`resolve_after`・`_plan_errors`・`_new_errors`（変更） |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | 待ち・起動の順・輪の検査・I18・I38 で後ろの行の after を読む | `lane/types.py`・`model`・`graphlib` | モジュール `rules` | `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings`（新設）、`implementation_wait`・`_order_graph`・`_after_errors`・`plan_errors`・`change_errors`・`wakeable_lanes`（変更）、`_after_depth`（削除） |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `--replace` の書き分けと表の版の確かめ、`move` の I39、作業の名前の案内、違反のキーでの比べ、計画に実際の表の版を記録すること | `lane`・`store` | モジュール `plan` | `_replace_afters`・`_add_lane`・`move_row`・`resolve_after`・`_plan_errors`・`_new_errors`・`_errors_now`・`plan_payload`・`create_plan`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `lane add --replace` の書き込みの前に移行を試す。通知を待つ間は保存先を開いたままにしない | `store`・`plan` | モジュール `cli` | `_before_lane_add`（新設）、`_BEFORE`・`_cmd_wait`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/run_order.py` | 変更 | 既定の順序を足すかの判定で、違反をキーで比べる | `lane` | モジュール `run_order` | `_adds_errors`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | 変更 | レーンの要素に `tail_after` を載せる | `lane` | モジュール `status_view` | `_lane_items`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 後ろの行の after の変更も順序の変更として数える | `lane` | モジュール `touches` | `_compared_pairs`（変更） |
 | `plugins/ndf/tests/progress/test_plan_lane_add.py` | 変更 | `--replace` の受け入れ条件 1〜8 と、隣り合う作業・移した先をもう一度移す場合 | `plan` | テスト | 中ほどの行で I21 を確かめる既存の場合を、輪になる別の入力へ書き換える |
-| `plugins/ndf/tests/progress/test_plan.py` | 変更 | `move` の I39、入口ごとの輪の断りの文、`status` の表示、比べ直し、表の版 2 の保存先からの `start --resume` | `plan` | テスト | — |
+| `plugins/ndf/tests/progress/test_plan.py` | 変更 | `move` の I39、入口ごとの輪の断りの文、`status` の表示と版を書き換えないこと、比べ直し、表の版 2 の保存先からの `start --resume`、計画に記録する表の版、通知を待つ間のロック | `plan` | テスト | — |
 | `plugins/ndf/tests/progress/test_lane.py` | 変更 | 輪の検査（辺の数・終わりの節点・終わった行の除外）、I18・I38、畳み込み | `lane` | テスト | — |
 | `plugins/ndf/tests/progress/test_lane_order.py` | 変更 | 待ちの判定と起動の並び | `lane.rules` | テスト | — |
-| `plugins/ndf/tests/progress/test_store.py` | 変更 | 表の版の書き換え、更新の前の版の締め出し、読むだけの経路での版 2 | `store` | テスト | — |
+| `plugins/ndf/tests/progress/test_store.py` | 変更 | 開いても版を書き換えないこと、移行と旧版の締め出し、読むだけの経路での版 2 | `store` | テスト | — |
 | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` | 変更 | 決まり I18・I21・I38・I39 と後ろの行の after の説明 | — | 手順書 | — |
 | `plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md` | 変更 | `--replace` で中ほどの作業を移せること | — | 手順書 | — |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 変更 | 実装の待ちが後ろの行の after も待つこと | — | 手順書 | — |
@@ -112,11 +114,11 @@ docs/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_tail_walk` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 新設 | `_tail_walk(spec: LaneSpec, rows: list[LaneRow]) -> Iterator[tuple[str, tuple[str, ...]]]` | レーンの行を並び順に 1 回たどり、行のキーと、その行に効く後ろの行の after の値（それまでに通った基準の行の値を書いた順に積み、重複を除いたもの）の組を返す。値の並びは、新しい基準の行を通ったときだけ作り直し、ほかの行では前の行の並びをそのまま渡す |
-| `tail_refs` | 同上 | 新設 | `tail_refs(spec: LaneSpec, rows: list[LaneRow], key: str) -> list[str]` | 行 `key` に効く後ろの行の after の値（基準の行が `key` より前にある値）を、基準の行の並び順・値の書いた順で、重複を除いて返す。`_tail_walk` を `key` の行まで進めて得る。1 行だけを問う呼び手（`implementation_wait`・`move_row`・`_replace_afters`）が使う |
+| `tail_refs` | 同上 | 新設 | `tail_refs(spec: LaneSpec, rows: list[LaneRow], key: str) -> list[str]` | 行 `key` に効く後ろの行の after の値（基準の行が `key` より前にある値）を、基準の行の並び順・値の書いた順で、重複を除いて返す。`key` の行まで並びを 1 回たどり、通った基準の行の値を 1 つの並びに足していき、`key` の行で 1 回だけ取り出す。`_tail_walk` と違い、基準の行ごとに並びを作り直さない。1 行だけを問う呼び手（`implementation_wait`・`move_row`・`_replace_afters`・`wakeable_lanes`）が使う |
 | `implementation_wait` | 同上 | 変更 | 変えない | 待つ先を `(*spec.after, *tail_refs(...))` の満たしていない値（重複を除く）にし、後ろに `touches_wait` を足す |
 | `_order_graph` | 同上 | 変更 | 変えない | 行ごとの `after` の辺に、その行に効く後ろの行の after の値も加える。レーンの全行を扱うので、行ごとに `tail_refs` を呼ばず、`_tail_walk` でレーンを 1 回たどって得る |
-| `_after_depth` | 同上 | 変更 | 変えない | レーンの深さの辺に、レーンの `after` に加えて `tail_after` のすべての値の指すレーンを使う |
-| `wakeable_lanes` | 同上 | 変更 | 変えない | 空きが 2 未満のときの絞り込みで、返す行に効く `after` と後ろの行の after の値を合わせて見る。そのどれかの起点に未着手の行が残るかを見る。後ろの行の after の値は `_tail_walk` で得る |
+| `_row_depth` | 同上 | 新設（`_after_depth` を置き換える） | `_row_depth(graph: _CycleGraph) -> dict[_Node, int]` | 輪の検査と同じ行の単位のグラフ（`_cycle_graph`）で、各節点の前に並ぶ、終わっていない待ちの鎖の長さ（深さ）を返す。待つ先の無い節点が 0 |
+| `wakeable_lanes` | 同上 | 変更 | 変えない | 各レーンの次に起動する行を、その行の節点の深さ（`_row_depth`）の小さい順に並べる。同じ深さは計画の並び。空きが 2 未満のときの絞り込みでは、その行に効く `after` と後ろの行の after（`tail_refs`）の満たされていない値を見て、そのどれかの起点に未着手の行が残る行を外す |
 
 - `tail_refs`
   - 事前条件: `rows` は `spec.name` のレーンの行（`_rows_of(lanes, spec.name)`）
@@ -133,6 +135,11 @@ docs/
 | `tail_refs` | 基準の行の後ろに `row add` で足した行（受け入れ条件 3 の「末尾に行を足しても」） | 足した行も基準の行より後ろなので返す |
 | `wakeable_lanes` | `free` が None か 2 以上 | 絞らない（これまでどおり） |
 | `wakeable_lanes` | `free` が 2 未満で、返す行に効く値のどれかの起点に未着手の行が残る | その行を外す |
+| `_row_depth` | グラフに輪がある（書き込みの検査より前からある違反） | 深さを求めず、すべて 0 とみなす（並びは計画の並びになる。今の `_after_depth` が輪でも止まるのと同じ扱い） |
+
+起動の並びを、レーンの `after` のグラフの深さから、行の単位のグラフの深さへ変える。中ほどの行を移すと、レーンの単位では輪になるためである。移した先の `lb` は元の `la` の前の行を待ち、`la` の後ろの行は `lb` を待つ。行の順序は正しくても、レーンに縮めると `la → lb → la` になる。今の `_after_depth` は輪の所で止まるので、辺を足しても `la` が `lb` より先に並びうる。例えば、`la`・`lc` の中ほどから `lb`・`ld` へ移し、`la/r2`・`lc/r2` が完了した後を考える。`la`・`lc` の次の行は、移した先の `lb/r1`・`ld/r1` を待っている。空き 2 枠を `la`・`lc` の次の行が使うと、その 2 行は実装へ入れずに待ち、待たれている `lb/r1`・`ld/r1` は起動できない。行の単位の深さでは、`lb/r1`・`ld/r1` の深さが `la`・`lc` の次の行より小さいので、先に並ぶ。
+
+`_row_depth` は、`wakeable_lanes` を呼ぶたびに `_cycle_graph` を 1 回作って使う。節点と辺は行と値の数に比例し、今の `_after_depth`（レーンの数に比例）より大きい。ただし、`wakeable_lanes` は、すでに各レーンの次の行を `next_row` で求めて、行の全体を読んでいる。所要の測り方は、下の計算量の段落と同じく実装の PR で示す。
 
 計算量は、レーンの全行の待ちを求める処理（`_order_graph`・`wakeable_lanes`）で、基準の行をどう調べるかによって決まる。同じレーンの中ほどの行を繰り返し移せるので、基準の行は 1 つとは限らない。先頭と末尾を残して中ほどの行を順に移すと、元の行の数 N に対して基準の行は N−2 まで増える。そのため、次の 2 つの方式を比べ、後者を採る。
 
@@ -141,7 +148,17 @@ docs/
 | 行ごとに `tail_refs` を呼び、すべての基準の行を調べる | 行の数 × 基準の行の数。最大で N×(N−2) | 採らない。未変更の計画に比べ、`_order_graph` を 1 回作るたびに、待ちの出力とは関係の無い確認が最大 N×(N−2) 回増える |
 | `_tail_walk` で並びを 1 回たどり、基準の行を通ったときだけ効く値の並びを作り直す | 行の数 ＋ 基準の行の値の数 | 採る |
 
-待ちの出力そのもの（行ごとに効く値を辺として張る数）は、どちらの方式でも同じで、「基準の行より後ろの行の数 × 効く値の数」の和である。これは待ちを表すのに必要な量なので減らせない。減らすのは、出力の外の走査（基準の行を調べる回数）である。実装の PR では、この 2 つを分けて数えて示す。数える計画は、N 行のレーンで中ほどの N−2 行を順に移したもので、N は 10 と 50 とする。数えるのは、`_order_graph` を 1 回作るときの、基準の行を調べた回数と張った辺の数である。数えた結果は PR の本文に書き、時間を測るテストや回数を固定するテストは足さない。
+待ちの出力そのもの（行ごとに効く値を辺として張る数）は、どちらの方式でも同じで、「基準の行より後ろの行の数 × 効く値の数」の和である。これは待ちを表すのに必要な量なので減らせない。減らすのは、出力の外の走査（基準の行を調べる回数）と、値の並びのコピーである。
+
+`_tail_walk` は、基準の行を通るたびに、効く値の並びを作り直す（それまでの値をコピーする）。全行に辺を張る `_order_graph` では、作り直した並びを後ろの行が使うので、コピーは出力に見合う。1 行だけを問う入口（`wakeable_lanes` の絞り込みなど）で `_tail_walk` を使うと、途中の基準の行で作り直した並びは使われない。中ほどの移動が M 回あるレーンの末尾の行を調べるたびに、コピーが最大 M×(M+1)/2 件増える。そのため、1 行だけを問う入口は `tail_refs` を使い、値を 1 つの並びに足していって、候補の行の位置で 1 回だけ取り出す。
+
+実装の PR では、次の 3 つを分けて数えて示す。数える計画は、N 行のレーンで中ほどの N−2 行を順に移したもので、N は 10 と 50 とする。数えた結果は PR の本文に書き、時間を測るテストや回数を固定するテストは足さない。
+
+| 数えるもの | 入口 |
+| --- | --- |
+| 基準の行を調べた回数 | `_order_graph` を 1 回作るとき、`wakeable_lanes` を空き 1 枠で 1 回呼ぶとき |
+| 張った辺の数 | `_order_graph` を 1 回作るとき |
+| 値の並びへのコピーの件数 | 同上の 2 つの入口 |
 
 ### 既存の部品の再利用
 
@@ -157,7 +174,7 @@ docs/
 | `_tail_walk` | 基準の行が 2 つ（`{r2: [lb/r1], r4: [lc/r1]}`）のレーンで、`r3` に `lb/r1`、`r5` に `lb/r1`・`lc/r1` を返し、どの行についても `tail_refs` と同じ値を返す | 基準の行を持たないレーンでは、どの行にも空を返す | — |
 | `implementation_wait` | 受け入れ条件 1 の後、`(la, r4)` が `lb/r1` を含み、`lb/r1` の完了か中止で外れる | `(lb, r1)` は `la/r2` の完了まで空にならない | — |
 | `_order_graph` | `la/r4` と `lb/r1` の間に辺があり、I13 が同時に動き得る組として扱わない | — | — |
-| `_after_depth`・`wakeable_lanes` | 中ほどの作業を移した計画で、空き 2 枠のとき `lb`・`ld` の行が `la`・`lc` の待つ行より前に並ぶ | 空き 1 枠で、起点に未着手の行が残る待つ行を外す | — |
+| `_row_depth`・`wakeable_lanes` | `la`・`lc` の中ほどから `lb`・`ld` へ移し、計画の先頭に移した元の各作業を参照する別のレーンを置く。`la/r2`・`lc/r2` が完了した後、空き 2 枠のとき `lb/r1`・`ld/r1` が `la`・`lc` の次の行より前に並ぶ | 空き 1 枠で、起点に未着手の行が残る待つ行を外す。輪のある計画でも止まらずに計画の並びで返す | — |
 
 ## 輪の検査と断りの文
 
@@ -169,15 +186,22 @@ docs/
 | --- | --- | --- | --- | --- |
 | `_cycle_graph` | `plugins/ndf/src/ndf/progress/lane/rules.py` | 新設 | `_cycle_graph(view: PlanView, lanes: Lanes) -> _CycleGraph` | 決定 3 の表のとおり、終わっていない行とレーンの終わりを節点にした辺と、レーンをまたぐ辺ごとの出どころを作る |
 | `_cycle_text` | 同上 | 新設 | `_cycle_text(view: PlanView, lanes: Lanes, cycle: Sequence[_Node], graph: _CycleGraph, fresh: Optional[Fresh]) -> str` | `graphlib` が返した輪の節点の並びから、設計書の「入出力のコントラクト」の形の断りの文を作る。レーンの `after` の値は、持つレーンが `fresh` にあるかで直し方の案内を分ける |
-| `_after_errors` | 同上 | 変更 | 前: `(view, lanes) -> list[str]`。後: `(view: PlanView, lanes: Lanes, fresh: Optional[Fresh] = None) -> list[str]` | `after` と `tail_after` の値の先の確かめ、I38 の確かめ、`_cycle_graph` の輪の検査をまとめて返す。`fresh` を `_cycle_text` へ渡す |
-| `plan_errors` | 同上 | 変更 | 前: `(view, lanes) -> list[str]`。後: `(view: PlanView, lanes: Lanes, fresh: Optional[Fresh] = None) -> list[str]` | `fresh` を `_after_errors` へ渡す。ほかの決まりの検査は変えない |
-| `_plan_errors`・`_new_errors` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 末尾に `fresh: Optional[lane.Fresh] = None` を足す | `fresh` を `lane.plan_errors` へ渡す。計画を作る経路（`init`・`start`）は計画のファイルの全レーンを、`lane add`（`--replace` を含む）は足すレーンを渡す。書く前の文（`before`・`_errors_now`）は `fresh` を渡さずに作る |
+| `_after_errors` | 同上 | 変更 | 前: `(view, lanes) -> list[str]`。後: `(view: PlanView, lanes: Lanes, fresh: Optional[Fresh] = None) -> list[RuleError]` | `after` と `tail_after` の値の先の確かめ、I38 の確かめ、`_cycle_graph` の輪の検査をまとめて返す。`fresh` を `_cycle_text` へ渡す |
+| `plan_findings` | 同上 | 新設 | `plan_findings(view: PlanView, lanes: Lanes, fresh: Optional[Fresh] = None) -> list[RuleError]` | 計画の決まりの違反を、同じ違反かを比べるキーと、利用者に見せる文の組で返す。今の `plan_errors` の本体をここへ移す |
+| `plan_errors` | 同上 | 変更 | 前: `(view, lanes) -> list[str]`。後: `(view: PlanView, lanes: Lanes, fresh: Optional[Fresh] = None) -> list[str]` | `plan_findings` の文だけを返す。文を表示するだけの呼び手のために残す |
+| `checked_write` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 末尾に `fresh: Optional[Fresh] = None` を足す | 書く前と書いた後の違反を、文ではなく `plan_findings` のキーで比べる。新しく当たった違反の文は `fresh` を渡して作る |
+| `cancel_row` | 同上 | 変更 | 末尾に `fresh: Optional[Fresh] = None` を足す | `fresh` を `checked_write` へ渡す |
+| `_plan_errors`・`_new_errors`・`_errors_now` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `_plan_errors`・`_new_errors` の末尾に `fresh: Optional[lane.Fresh] = None` を足す。`_errors_now` と `_new_errors` の `before` は、文の集合からキーの集合に変える | 違反をキーで比べ、新しく当たった違反の文を `fresh` を渡して作る。計画を作る経路（`create_plan`。`init`・`start`）は計画のファイルの全レーンを、`lane add`（`--replace` を含む）は足すレーンを渡す |
+| `_adds_errors` | `plugins/ndf/src/ndf/progress/plan/run_order.py` | 変更 | 変えない | 既定の順序を足す前と後の違反を、文ではなくキーで比べる |
 | `resolve_after` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 変えない | 作業の名前で指すレーンを作業に無い名前で書いた断りに、作業の名前で書くことと指せる作業の名前を添える |
 
 - `_after_errors`
   - 事後条件: レーンの `after` だけを持ち、どの行もまだ終わっていない計画では、これまでと同じ入力で輪を断る（文の形は変わる）
-  - 事後条件: 同じ計画を同じ `fresh` で 2 回検査すると同じ文を返す。`checked_write` と `_new_errors` は、文の一致で「新しく当たった」かを決める。そのため、節点と辺は `view.lanes` と行の並びの順にたどり、集合の順に頼らない
-  - 書く前の文を `fresh` 無しで作っても、「新しく当たった」かの判定はずれない。`fresh` のレーンは書く前の計画に無いので、書く前からある輪は `fresh` のレーンを通らず、同じ文になるためである
+  - 事後条件: 同じ計画を 2 回検査すると同じキーを返す。節点と辺は `view.lanes` と行の並びの順にたどり、集合の順に頼らない
+- `plan_findings`
+  - 事後条件: 輪（I21）の違反のキーは、`I21:` に、輪の中でレーンをまたぐ辺の出どころ（値を持つレーン・基準の行・保存した値）を並べ替えて続けたものである。行の状態の表示名と、直し方の案内（`fresh` で変わる部分）はキーに入れない。ほかの違反のキーは、これまでの文のままである
+
+違反を文ではなくキーで比べるのは、同じ違反の文が書き込みの途中で変わるためである。これまで `checked_write` と `_new_errors` は、書く前と後の文の一致で「新しく当たった」かを決めていた。`_add_lane` は、後ろの行の after を書いた後で `cancel_row` を呼び、元の行を中止にする。このとき、設計書の例の基準の行 `la/r3` の表示は「未着手」から「中止」に変わる。文で比べると、書く前からある同じ輪が、新しい違反として見つかる。その結果、最後の `_new_errors` に届く前に `checked_write` が断り、足そうとした `lb` を `set --after` で直すよう案内してしまう。キーで比べれば、`cancel_row` の検査では同じ輪とみなして通し、最後の `_new_errors` が、足すレーンを `fresh` に入れた文で断る。`checked_write` が先に断る場合に備えて、`cancel_row` にも同じ `fresh` を渡す。
 - `_cycle_graph`
   - 事後条件: 辺の数は「終わっていない行の数 ＋ 終わっていない先を指す値の数」以下である（レーンの中の並びの辺は、終わっていない行 1 つにつき 1 本）。`edges` は集合なので、始点と終点が同じ値は 1 本の辺にまとまる。例えば、最初の終わっていない行が基準の行より後ろにあるレーンで、レーンの `after` と後ろの行の after が同じ行を指すと、どちらも同じ始点から同じ終点へ張るので、辺は 1 本になる
   - 事後条件: 1 本の辺にまとまった値の出どころは、`sources` にすべて残す。上の例では、その辺の出どころはレーンの `after` と後ろの行の after の 2 件である。断りの文で、利用者が `set --after` で直せるレーンの `after` を落とさないためである
@@ -226,7 +250,7 @@ docs/
 
 例: `la` の中ほどの作業 `a3` を、`after` に `la/a4` を書いた新しいレーン `lb` の設定で移すと、輪の出どころは `lb` の `after` の `la/a4` と、`la` の後ろの行の after になる。`lb` は書き込みごと戻るので、末尾は `。追加するレーンの設定ファイルの after で直す値: レーン lb の after の la/a4` になる。
 
-`Fresh` は `NamedTuple`（`lanes: frozenset[str]`・`entry: Literal["lane_add", "create"]`）で、`lane/rules.py` に置き、`lane/__init__.py` が同じ名前で公開する。`fresh` が None なら、どのレーンも保存済みとして扱う（`set`・行の組み換え・`checked_write` の経路）。
+`Fresh` は `NamedTuple`（`lanes: frozenset[str]`・`entry: Literal["lane_add", "create"]`）で、`lane/rules.py` に置き、`lane/__init__.py` が同じ名前で公開する。`fresh` が None なら、どのレーンも保存済みとして扱う（`set` と行の組み換えの経路）。`lane add` は、`--replace` の有無によらず、足すレーンを `Fresh` に入れて `cancel_row` と `_new_errors` に渡す。
 
 `resolve_after` の文は、作業の名前で指すレーン（`works` にあるレーン）に作業に無い名前を書いたときだけ変える。
 
@@ -247,6 +271,7 @@ docs/
 | `_EdgeSource` | 型（`NamedTuple`: `holder: str`・`base: Optional[str]`・`value: str`。`base` が None ならレーンの `after`、あれば後ろの行の after の基準の行） | 同上 | — |
 | `_CycleGraph` | 型（`NamedTuple`: `edges: dict[_Node, set[_Node]]`・`sources: dict[tuple[_Node, _Node], list[_EdgeSource]]`） | 同上 | — |
 | `Fresh` | 型（`NamedTuple`: `lanes: frozenset[str]`・`entry: Literal["lane_add", "create"]`。このコマンドで足すレーンと入口） | 同上（`lane/__init__.py` が公開する） | — |
+| `RuleError` | 型（`NamedTuple`: `key: str`・`text: str`。違反を比べるキーと、利用者に見せる文） | 同上（`lane/__init__.py` が公開する） | — |
 
 `graphlib` には先に終わるものの集まり（predecessors）を渡すので、`edges` を待つ側から引ける形に裏返して渡す。`CycleError.args[1]` の並びは「各節点が次の節点の直前」なので、隣り合う組 `(u, v)` がそのまま `sources` のキーになる。
 
@@ -254,7 +279,7 @@ docs/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_after_errors` | 輪がある | 書き込みが待ちの輪を作った | `graphlib.CycleError` | 呼び出し元へ返す（文の一覧に足す） | 呼び手の `Refused` が `_cycle_text` の文を出し、終了コード 1 | トランザクションごと戻る。値を直して再実行できる |
+| `_after_errors` | 輪がある | 書き込みが待ちの輪を作った | `graphlib.CycleError` | 呼び出し元へ返す（違反の一覧に足す） | 呼び手の `Refused` が `_cycle_text` の文を出し、終了コード 1 | トランザクションごと戻る。値を直して再実行できる |
 | `_after_errors` | 後ろの行の after の基準の行がレーンに無い（I38） | `--replace` 以外の書き込みか事象の改ざん | 基準の行のキーと `_rows_of` の照合 | 呼び出し元へ返す | `レーン <レーン> の後ろの行の after の基準 <行> がレーンの行に無い（I38）`、終了コード 1 | 同上 |
 | `_after_errors` | 後ろの行の after の値の先が計画に無い | 同上 | レーンの `after` と同じ照合 | 呼び出し元へ返す | `レーン <レーン> の行 <基準の行> より後ろの待ちの先 <値> が計画に無い`（行が無ければ「レーンの順番表に無い」）、終了コード 1 | 同上 |
 | `resolve_after` | 作業の名前で指すレーンに無い名前を書いた | 行のキーか誤った作業の名前を書いた | `works[name].get(rest)` | 呼び出し元へ返す（`_refuse_if`） | 上の表の文、終了コード 1 | 何も書かない。作業の名前で書き直して再実行できる |
@@ -275,6 +300,7 @@ docs/
 | `_cycle_graph` | レーン 3 本（1 本は行なし）・行 5 行・`after` の値 2 件・後ろの行の after の値 1 件（どれも別の辺になる値）で、辺が「行の数＋値の数」 | 行がすべて終わったレーンを指す値・終わった行を指す値では辺を張らない。行を持たないレーンを参照する側と参照される側に置いた輪を見つける。基準の行より後ろの行がすべて終わったレーンの後ろの行の after では辺を張らない。最初の終わっていない行が基準の行より後ろにあるレーンで、レーンの `after` と後ろの行の after が同じ行を指すと、辺は 1 本で、その辺の `sources` に 2 件とも残る | — |
 | `_after_errors` | 受け入れ条件 1 の後の計画で空。設計書の決定 3 の例（`a1`〜`a5`、2 回目の移動）で空。`la/r3` を `lb` へ移し、`la/r2` を未着手のまま最後の `la/r4` を中止した後、`lb` の `after` に `la` を書いても空 | レーンの `after` だけの既存の輪の入力（`test_lane.py`・`test_plan.py` の既存の場合）を今も断る。上の中止の後に `la` の末尾へ `row add` した行が輪を作るなら、`row add` を I21 で断る | I38 の基準の行が無いと知らせる。後ろの行の after の先が無いと知らせる |
 | `_cycle_text` | 設計書の例の `set lb --after la/a1 la/a2 la/a4` の断りの文が、`la/a4（行 la/r4）`・`lb/a3（行 lb/r1。…set では変えられない）`・`set --after で直せる値` の `la/a4` を含む | 輪にレーンの `after` が無いとき、直せる値の代わりに「移す行か順序を見直す」を出す。同じ辺にまとまったレーンの `after` と後ろの行の after を、どちらも出どころに出す | `lane add --replace` で、足すレーンの設定の `after` が輪を作ると、`set --after` ではなく「追加するレーンの設定ファイルの after で直す値」を出す。`init` で計画のファイルの `after` が輪を作ると「計画のファイルの after で直す値」を出す |
+| `plan_findings`・`checked_write` | 基準の行 `la/r3` を未着手から中止にしても、同じ輪のキーは変わらず、`cancel_row` の検査は新しい違反とみなさない | `fresh` を変えても、同じ輪のキーは変わらない | 設計書の例どおり、`lb` の設定ファイルの `after` に `la/a4` を書いて `a3` を移すと、`cancel_row` の検査は通り、最後の `_new_errors` が「追加するレーンの設定ファイルの after で直す値」の文で断る。計画は変わらない |
 | `resolve_after` | `la/r3` を書くと「作業の名前で指す」と指せる作業の名前を出す | 中止した行の作業の名前を出さない。指せる作業が無いときの文 | 中止した行の作業の名前は、これまでの案内のまま |
 
 ## 行の中止・移動の決まり
@@ -342,7 +368,7 @@ docs/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_replace_afters` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 前: `(view, rows, src, dest) -> tuple[list[str], dict[str, list[str]]]`。後: `(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str], dest: str) -> tuple[list[str], dict[str, dict[str, Any]]]` | 足すレーンの `after` に加える値と、レーン → `lane_changed` の中身（`after` と `tail_after` のどちらか、または両方）を返す |
-| `_add_lane` | 同上 | 変更 | 変えない | `_replace_afters` が返した中身をそのまま `lane_changed` の `payload` にする。書いた後の検査（`_new_errors`）に、足すレーンを `Fresh(frozenset({足すレーン}), "lane_add")` として渡す。`tail_after` を書くときは、表の版を確かめてから書く（「保存先の表の版」の節） |
+| `_add_lane` | 同上 | 変更 | 変えない | `_replace_afters` が返した中身をそのまま `lane_changed` の `payload` にする。元の行を中止にする `cancel_row` と、書いた後の検査（`_new_errors`）の両方に、足すレーンを `Fresh(frozenset({足すレーン}), "lane_add")` として渡す。`tail_after` を書くときは、表の版を確かめてから書く（「保存先の表の版」の節） |
 
 戻り値の 2 つ目は、`after` の並びから事象の中身へ変える。元のレーンへは `tail_after` だけを書き、別のレーンへは `after` と `tail_after` の両方を書くことがあるためである。並びのままだと、`_add_lane` が「どのキーへ書くか」を分岐し直すことになる。
 
@@ -399,60 +425,75 @@ docs/
 
 満たす決定: 設計書の「影響と危険」の「版の混ざり」、受け入れ条件 3
 
-後ろの行の after を書いてよいのは、表の版が 3 で、版を 3 へ上げた時点で更新の前の版の操作が保存先を使っていなかった場合だけである。更新の前の版は、保存先を開くときに表の版を 1 回だけ確かめ、その後のトランザクションでは確かめ直さない。そのため、表の版を上げるだけでは足りない。例えば、更新の前の版の `move` が保存先を開いて版の検査を通った直後に、新しい版が版を上げて `--replace` を確定したとする。`move` はその後でトランザクションに入り、I39 を知らずに後ろの行を移す。保存済みの後ろの行は、移した作業の完了を待たずに実装へ進める。この節では、版を上げる前に更新の前の版の操作を締め出す手順と、締め出せないときに後ろの行の after を書かない手順を決める。
+この設計では、表の版を 2 から 3 へ上げるのを、後ろの行の after を書く `lane add --replace` の直前だけにする（以下「移行」）。保存先を開く処理（`open_store`・`ensure_schema`・`open_existing`）は、版 2 も版 3 も書き換えずに開く。移行の後に、後ろの行の after を書く。移行の前は、旧版でも読める記録だけを書く。
 
-| 保存先 | 更新の前の版が版の検査から閉じるまで持つもの | 新しい版が版を上げる前に取るもの | 締め出せる範囲 |
+移行を保存先を開くたびに行わない理由は 3 つある。
+
+- 移行後の形を要らない操作まで移行を始めてしまう。`ndf lanes status` は `_where`・`_cmd_status`・`_ensure_keeper` で `open_store` を通る。旧版の見守りプロセスも、版の確認のためにこのコマンドを呼ぶ。開くたびに移行すると、その呼び出しで保存先が版 3 になり、見守りプロセス自身の次の DB の操作が失敗する
+- PostgreSQL の移行は、表のロックを取って、ほかのトランザクションの終わりを待つ。開くたびに移行すると、同じ表を使う別の計画のトランザクションまで、どのコマンドも待つ
+- 移行は、旧版の操作を締め出せたときにしかできない。締め出せない間も、版 2 で扱える操作は続けられる必要がある
+
+### 移行の手順
+
+移行で守る条件は、版を上げた後に、版 2 の検査を通った旧版の操作が書き込まないことである。旧版は、保存先を開くときに表の版を 1 回だけ確かめ、その後のトランザクションでは確かめ直さない。そのため、版の値を書き換えるだけでは足りない。例えば、旧版の `move` が版の検査を通った直後に移行と `--replace` が確定すると、`move` はその後で書き込み、I39 を知らずに後ろの行を移す。保存済みの後ろの行は、移した作業の完了を待たずに実装へ進める。
+
+| 保存先 | 旧版が版の検査から閉じるまで持つもの | 移行が取るもの | 取れないとき |
 | --- | --- | --- | --- |
-| SQLite（既定の保存先） | `<実ファイル>.lock` の共有のロック。`open_store` も `open_existing` も、版を読む前に取り、保存先を閉じるまで持つ | 同じロックの排他。待たずに試す（`db_lock(path, exclusive=True)`）。取れなければ版を上げず、版 2 のまま開く | すべて。排他が取れたなら、版の検査を通ってまだ閉じていない操作は無い |
-| PostgreSQL | 無い（版の検査とトランザクションは別の接続） | 表を作るときと同じ advisory lock に加え、`LOCK TABLE ndf_progress_events IN ACCESS EXCLUSIVE MODE`。事象の表を読み書きしているトランザクションが終わるまで待つ | 事象の表に触れたトランザクションまで。版の検査を通ってから最初の文を打つまでの操作は締め出せない |
+| SQLite（既定の保存先） | `<実ファイル>.lock` の共有のロック。`open_store` も `open_existing` も、版を読む前に取り、保存先を閉じるまで持つ | 同じロックの排他。`db_lock(path, exclusive=True)` を待たずに試し、締め切りまで間を空けて試し直す | 締め切りまでに取れなければ、版 2 のまま `--replace` を断る |
+| PostgreSQL | 無い（版の検査とトランザクションは別の接続） | 1 つのトランザクションで、表を作るときと同じ advisory lock と、保存先のすべての表（`ndf_progress_*`）の `ACCESS EXCLUSIVE` のロック。`SET LOCAL lock_timeout` で待ちに上限を付ける | 上限に当たればトランザクションを戻し、締め切りまで試し直す。届けば版 2 のまま `--replace` を断る |
 
-SQLite で排他が取れないのは、ほかのプロセスが保存先を開いている間だけである。NDF のコマンドと見守りプロセス（`plan/keep.py`）は、操作ごとに保存先を開いて閉じるので、ロックを持ち続けるプロセスは無い。更新の前の版の操作が終われば、次に開いた新しい版のプロセスが版を上げる。
-
-PostgreSQL に残る隙間は、更新の前の版のコードを変えずには閉じられない。更新の前の版の 1 つの操作の中で、`open_store` が返ってからトランザクションの最初の文を打つまでの間である。この隙間に入った操作だけが、版を上げた後に書き込みうる。設計書の「影響と危険」の「版の混ざり」の代償に、この隙間を書く。PostgreSQL を使う利用者には、変更履歴で「NDF を上げるときは、同じ保存先を使う更新の前の版の操作を止めてから上げる」と案内する。
+- SQLite: 排他が取れたなら、版の検査を通ってまだ閉じていない操作は無い。旧版も新しい版も、保存先を開いている間は共有のロックを持つためである
+- PostgreSQL: すべての表をロックするのは、旧版の操作が最初に読む表が事象の表とは限らないためである。例えば、旧版の `move` は `read_machine` でステートマシンの表を読んでから `read_events` に進む。どれか 1 つの表に触れたトランザクションは、終わるまでその表のロックを持つ。そのため、すべての表のロックが取れたなら、SQL を 1 つでも打った旧版のトランザクションは残っていない
+- PostgreSQL の `lock_timeout` は、締め切りの残りではなく短い一定の値にする。`ACCESS EXCLUSIVE` のロックを待っている間は、後から来たほかのトランザクションも、その表を読めずに待つ。待ちを短く区切って試し直せば、別の計画のトランザクションを長く止めない
+- 移行を断っても、版 2 で扱える操作（末尾・先頭の行の `--replace`、`set`、`move`、行の起動など）は、これまでどおり続けられる。断るのは、後ろの行の after を書く中ほどの行の `--replace` だけである
+- （未決: PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。この隙間を残して変更履歴で案内するか、PostgreSQL では旧版を止めたことを人が確かめてから移行のコマンドを打つ形にするかは、利用者の判断を待つ）
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `SCHEMA_VERSION` | `plugins/ndf/src/ndf/progress/store.py` | 変更（定数） | `SCHEMA_VERSION = 3` | 表の版。更新の前の版（2）は、版 3 の保存先を開くと `StoreFormatNewer` で止まる |
-| `open_store` | 同上 | 変更 | 変えない | SQLite で表の版が `IN_PLACE_FROM` のとき、共有のロックを放してから排他を待たずに試す。取れたら `_raise_version` を呼んで排他を放し、共有を取り直して版を読み直す。取れなければ共有を取り直し、版 2 のまま開く |
-| `ensure_schema` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` のとき、PostgreSQL なら `_raise_version` を呼んで続ける。SQLite では書き換えずに返し、`open_store` に任せる。それ以外の古い版は、これまでどおり作り直しの手順を示して止まる |
-| `_raise_version` | 同上 | 新設 | `_raise_version(engine: sa.Engine) -> None` | 表の版が `IN_PLACE_FROM` のときだけ、値を `SCHEMA_VERSION` へ書き換える。PostgreSQL では、上の表の 2 つのロックを同じトランザクションで取ってから書き換える。SQLite では、呼び手が排他のロックを持っていることを前提にする |
-| `open_existing` | 同上 | 変更 | 変えない | 表の版が `SCHEMA_VERSION` か `IN_PLACE_FROM` なら開いて返す。版 2 でも書き換えない。版 2 の保存先は後ろの行の after を持たない（下の `read_version` の確かめがあるため）ので、読むだけの呼び手はこれまでどおり読める |
+| `SCHEMA_VERSION` | `plugins/ndf/src/ndf/progress/store.py` | 変更（定数） | `SCHEMA_VERSION = 3` | 新しく作る保存先の表の版。旧版（2）は、版 3 の保存先を開くと `StoreFormatNewer` で止まる |
+| `ensure_schema` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに返す。表が無ければ版 3 で作る。版 1 はこれまでどおり作り直しの手順を示して止まる |
+| `open_existing` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに開いて返す |
+| `raise_version` | 同上 | 新設 | `raise_version(url: str, root: Path, deadline: float) -> bool` | 上の表の手順で旧版の操作を締め出し、表の版が `IN_PLACE_FROM` のときだけ値を `SCHEMA_VERSION` へ書き換える。版が 3 になっていれば True、締め切りまでに締め出せなければ何も書かずに False を返す。SQLite の排他のロックはこの関数の中だけで取り、終える前に放す。呼び手は、この保存先を開いたまま呼ばない（自分の共有のロックと取り合って取れなくなるため） |
 | `read_version` | 同上 | 新設 | `read_version(conn: sa.Connection) -> Optional[int]` | 開いたトランザクションの中で表の版を読む。`_read_version` と同じ問い合わせを、渡された接続で打つ |
 | `format_check` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 変えない | `table_version` だけは `TABLE_VERSIONS` のどれかなら一致とみなし、ほかのキーはこれまでどおり完全一致で比べる |
+| `plan_payload` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 前: `(doc, source=None)`。後: `(doc: Mapping[str, Any], table_version: int, source: Optional[Mapping[str, Any]] = None)` | 計画の `created.formats` の `table_version` に、`lane.current_formats()` の値ではなく、渡された保存先の実際の表の版を記録する。呼び手は計画を書くトランザクションで `store.read_version` を読んで渡す |
+| `_before_lane_add` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `_before_lane_add(a: argparse.Namespace, cwd: Path) -> None` | 書き込みのために保存先を開く前に走る前処理の表 `_BEFORE` に、`lane add` の分として登録する。`--replace` があれば `store.raise_version` を呼ぶ。False でも止めずに書き込みへ進む（後ろの行の after が要らない移動なら、版 2 のまま通るため） |
 | `_add_lane` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 変えない | `_replace_afters` が `tail_after` を返したときは、事象を書く前に同じトランザクションで `store.read_version` を読む。`SCHEMA_VERSION` でなければ何も書かずに断る |
+| `_cmd_wait` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 変えない | 通知を待つループの全体で保存先を開いたままにせず、読み取りのたびに `open_existing(..., keep=False, read_only=True)` で開いて閉じる。待つ間は共有のロックを持たないので、移行の排他を妨げない |
 
-- `_raise_version`
-  - 事後条件: 表の版は `SCHEMA_VERSION`。表の列と行は変わらない
+- `raise_version`
+  - 事後条件: True を返したとき、表の版は `SCHEMA_VERSION` で、版を書き換えた時点で版 2 の検査を通った旧版の操作は残っていない（PostgreSQL の未決の隙間を除く）。表の列と行は変わらない
   - 副作用: `ndf_progress_meta` の 1 行を書き換える
-- `open_store`
-  - 事後条件: 返したとき、表の版は 2 か 3。2 のまま返すのは、SQLite でほかのプロセスが保存先を開いていたときだけである
 - `_add_lane`
-  - 事後条件: 後ろの行の after を持つ事象を書くのは、同じトランザクションで表の版が 3 と読めたときだけである。そのため、後ろの行の after を持つ保存先の表の版はいつも 3 で、版を 3 へ上げた時点で更新の前の版の操作は締め出してある（PostgreSQL の隙間を除く）
+  - 事後条件: 後ろの行の after を持つ事象を書くのは、同じトランザクションで表の版が 3 と読めたときだけである
+- `plan_payload`
+  - 事後条件: 版 2 の保存先で作った計画は `table_version` 2 を記録する。旧版のワーカーがその計画の行を起動しても、`format_check` は通る
+
+この設計で、版 2 の保存先へ新しい版が書く記録は、旧版でも読めるものに限る。旧版は `lane_changed` の知らないキーを読み飛ばすが、後ろの行の after は版 3 でしか書かない。計画の作成は、上の `plan_payload` で実際の表の版を記録する。
+
+保存先を開いたまま待つ経路は、`_cmd_wait` のほかにもありうる。実装の PR では、`open_store` と `open_existing` の呼び出しを 1 つずつ確かめ、待つ間に開いたままのものを同じ形に直して、確かめた結果を本文に書く。
 
 ### 処理の手順
 
 | 関数 | 読んだ表の版 | 結果 |
 | --- | --- | --- |
-| `ensure_schema` | 無い（表が無い） | `_write_schema` で表を作る（これまでどおり） |
-| `ensure_schema` | `SCHEMA_VERSION`（3） | 何もしない |
-| `ensure_schema`（PostgreSQL） | `IN_PLACE_FROM`（2） | `_raise_version` で 3 へ書き換える。事象の表を使うトランザクションが終わるまで待つ |
-| `ensure_schema`（SQLite） | `IN_PLACE_FROM`（2） | 書き換えずに返す |
-| `open_store`（SQLite） | 2。排他のロックが取れた | `_raise_version` で 3 へ書き換え、共有を取り直す |
-| `open_store`（SQLite） | 2。排他のロックが取れない（ほかのプロセスが開いている） | 版 2 のまま開く。次に開いたときにまた試す |
+| `ensure_schema` | 無い（表が無い） | `_write_schema` で版 3 の表を作る |
+| `ensure_schema`・`open_existing` | 2 か 3 | 書き換えずに開く |
 | `ensure_schema` | 1 | `StoreBroken`（作り直しの手順。これまでどおり） |
-| `ensure_schema` | 4 以上 | `StoreFormatNewer`（これまでどおり） |
-| `open_existing` | 2 か 3 | 書き換えずに開いて返す |
 | `open_existing` | 表が無い・1 | `StoreNotReady`（これまでどおり） |
-| `open_existing` | 4 以上 | `StoreFormatNewer`（これまでどおり） |
-| 更新の前の版の `ensure_schema` | 3 | `StoreFormatNewer` で止まる（更新の前の版のコードのまま） |
+| `ensure_schema`・`open_existing` | 4 以上 | `StoreFormatNewer`（これまでどおり） |
+| `raise_version` | 3 | 何もせずに True |
+| `raise_version` | 2。締め切りまでに締め出せた | 3 へ書き換えて True |
+| `raise_version` | 2。締め切りまでに締め出せない | 何も書かずに False |
+| 旧版の `ensure_schema` | 3 | `StoreFormatNewer` で止まる（旧版のコードのまま） |
 | `_add_lane` | `tail_after` を書く書き込みで 2 | 断る。何も書かない |
 | `_add_lane` | `tail_after` を書かない書き込み（末尾・先頭の行の移動など） | 版によらず、これまでどおり書く |
 | `format_check` | 計画の `table_version` が 2 か 3 | 一致とみなす |
 | `format_check` | 計画の `table_version` がそれ以外 | `FormatMismatch`（これまでどおり） |
 
-利用者が使う `ndf lanes start --resume` は、移行を行う `open_store` より先に、計画があるかを `open_existing` で読む（`plan/cli.py` の `_check_start`）。`open_existing` が版 2 を受けるので、表の版 2 の保存先でも、更新後の最初の `start --resume` は止まらずに計画を見つける。その後の `open_store` が版を上げ、書き込みはそれからになる。利用者が先に別のコマンドで保存先を移行する操作は要らない。`status` などの読むだけのコマンドも、版 2 のまま読める。
+`ndf lanes status` と、その中で呼ばれる `_where`・`_cmd_status`・`_ensure_keeper` は、どれも保存先を開くだけで、表の版を書き換えない。旧版の見守りプロセスが新しい版の `status` を呼んでも、保存先は版 2 のままである。`ndf lanes start --resume` も同じで、事前の確かめ（`_check_start` の `open_existing`）と、再開の書き込み（`open_store`）のどちらでも版 2 のまま進む。利用者が先に別のコマンドで保存先を移行する操作は要らない。
 
 ### 内部のデータと定数
 
@@ -460,50 +501,56 @@ PostgreSQL に残る隙間は、更新の前の版のコードを変えずには
 | --- | --- | --- | --- |
 | `IN_PLACE_FROM` | 定数（版の値だけを書き換えて使う、1 つ前の表の版） | `plugins/ndf/src/ndf/progress/store.py` | `2` |
 | `TABLE_VERSIONS` | 定数（計画が記録した `table_version` として受ける値） | `plugins/ndf/src/ndf/progress/lane/__init__.py` | `(store.IN_PLACE_FROM, store.SCHEMA_VERSION)`。値を `store.py` の 2 つの定数から作り、同じ数を 2 か所に書かない |
+| 移行の締め切り | `raise_version` の `deadline` の長さ | `plugins/ndf/src/ndf/progress/store.py`（`limits` の既存の値を使う） | SQLite の `BUSY_TIMEOUT` と同じ長さ。新しい設定は足さない |
+| PostgreSQL の 1 回のロックの待ち | `SET LOCAL lock_timeout` の値 | 同上 | 1 秒。締め切りの中で試し直す |
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 新しい版の複数のプロセスが、同じ版 2 の保存先を同時に開く | `ndf_progress_meta` の `schema_version` の行 | SQLite: `<実ファイル>.lock` の排他を待たずに試す。取れなかったプロセスは版 2 のまま開く。PostgreSQL: `_write_schema` と同じ advisory lock | 書き換えは `value = 2` の行だけを対象にする更新なので、2 回目は何も変えない。途中で止まってもトランザクションごと戻り、次に開いたときにやり直す |
-| 更新の前の版の操作が、版の検査を通った後で、新しい版が版を上げる | 保存先全体 | SQLite: 更新の前の版が共有のロックを持つ間は排他が取れないので、版は 2 のまま。新しい版の `--replace` は後ろの行の after を書かずに断る。PostgreSQL: `LOCK TABLE` が、事象の表を使っている更新の前の版のトランザクションの終わりを待つ（隙間は上の表のとおり） | 断れば何も書かないので、更新の前の版の操作が終わってから打ち直せる |
-| 新しい版が版を上げた後に、更新の前の版が保存先を開く | 保存先全体 | 取らない。更新の前の版は版の検査で `StoreFormatNewer` で止まる | 更新の前の版は止まった操作の記録を書かないので、元の行と待ちは残る。新しい版で開き直せば続く |
+| 新しい版の複数の `--replace` が、同時に移行する | `ndf_progress_meta` の `schema_version` の行 | SQLite: `<実ファイル>.lock` の排他。PostgreSQL: advisory lock と表のロック | 書き換えは `value = 2` の行だけを対象にする更新なので、2 回目は何も変えない。途中で止まってもトランザクションごと戻る |
+| 旧版の操作が版の検査を通った後に、移行する | 保存先全体 | 上の「移行の手順」の表。締め出せなければ移行せず、中ほどの行の `--replace` を断る | 断れば何も書かないので、旧版の操作が終わってから打ち直せる |
+| 新しい版の `ndf lanes wait` が通知を待っている間に、移行する | `<実ファイル>.lock` | `_cmd_wait` は読み取りのたびに開いて閉じるので、読み取りの間に排他が取れる | 移行は締め切りの中で試し直すので、利用者が打ち直す必要は無い |
+| 移行の後に、旧版が保存先を開く | 保存先全体 | 取らない。旧版は版の検査で `StoreFormatNewer` で止まる | 旧版は止まった操作の記録を書かないので、元の行と待ちは残る。新しい版で開き直せば続く |
 
 ### ログと記録の出力
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_raise_version` | 表の版を 2 から 3 へ書き換えたこと（書き換えたときだけ） | ログの INFO | 接続 URL のパスワード（出すなら `render_as_string(hide_password=True)`） |
-| `open_store` | SQLite でほかのプロセスが開いていて、版を上げなかったこと | ログの DEBUG | 同上 |
+| `raise_version` | 表の版を 2 から 3 へ書き換えたこと（書き換えたときだけ）。締め出せずに諦めたこと | ログの INFO | 接続 URL のパスワード（出すなら `render_as_string(hide_password=True)`） |
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_raise_version` | 書き換えの取り合い・接続の失敗 | 同時に開いた別のプロセス、DB の不調 | `_translated` が SQLAlchemy の例外を訳す（今の `ensure_schema` と同じ） | 止める（`StoreBusy`・`StoreUnreachable` など） | 今の `open_store` の失敗と同じ出力 | トランザクションが戻るので、打ち直せる |
-| `_add_lane` | 後ろの行の after を書く `--replace` で、表の版が 2 | SQLite でほかのプロセス（更新の前の版を含む）が保存先を開いていて、版を上げられなかった | 同じトランザクションの `store.read_version` | 止める（`model.Refused`） | `ステートマシンの保存先の版を 3 へ上げられていないので、中ほどの行を移せない。保存先を開いているほかのプロセス（更新の前の版の NDF を含む）が終わってから打ち直す`、終了コード 1 | 何も書かない。ほかのプロセスが閉じた後に打ち直すと、`open_store` が版を上げて通る |
-| 更新の前の版の `ensure_schema` | 表の版が新しい | 保存先を新しい版が使った | 更新の前の版の `found > SCHEMA_VERSION` | 止める（`StoreFormatNewer`） | `ステートマシンの表のバージョン 3 が自分の 2 より新しい: …`。終了コードは更新の前の版の扱いのまま | 記録は消えない。NDF を新しい版へ上げて打ち直す |
+| `raise_version` | 接続の失敗 | DB の不調 | `_translated` が SQLAlchemy の例外を訳す（今の `ensure_schema` と同じ） | 止める（`StoreUnreachable` など） | 今の `open_store` の失敗と同じ出力 | トランザクションが戻るので、打ち直せる |
+| `_add_lane` | 後ろの行の after を書く `--replace` で、表の版が 2 | 締め切りの間ずっと、ほかのプロセス（旧版の NDF を含む）が保存先を使っていて移行できなかった | 同じトランザクションの `store.read_version` | 止める（`model.Refused`） | `ステートマシンの保存先の版を 3 へ上げられなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧版を含む）がある`、終了コード 1 | 何も書かない。そのプロセスが終われば、打ち直しで通る |
+| 旧版の `ensure_schema` | 表の版が新しい | 新しい版が移行した | 旧版の `found > SCHEMA_VERSION` | 止める（`StoreFormatNewer`） | `ステートマシンの表のバージョン 3 が自分の 2 より新しい: …`。終了コードは旧版の扱いのまま | 記録は消えない。NDF を新しい版へ上げて打ち直す |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_raise_version` | `_write_schema`（表を作り、版を書く） | `sed -n 308,316p plugins/ndf/src/ndf/progress/store.py` | 使えない。表の作成（`create_all`）と版の書き込みを 1 つにした関数で、版だけを書き換える形を持たない。advisory lock の取り方は同じものを使う |
-| `_raise_version` | `db_lock`（`<実ファイル>.lock`） | `sed -n 198,215p plugins/ndf/src/ndf/progress/store.py` | 使う。排他は待たずに試し、取れなければ `StoreInUse` を上げるので、`open_store` はそれを受けて版 2 のまま開く |
+| `raise_version` | `_write_schema`（表を作り、版を書く） | `sed -n 308,316p plugins/ndf/src/ndf/progress/store.py` | 使えない。表の作成（`create_all`）と版の書き込みを 1 つにした関数で、版だけを書き換える形を持たない。advisory lock の取り方は同じものを使う |
+| `raise_version` | `db_lock`（`<実ファイル>.lock`） | `sed -n 198,215p plugins/ndf/src/ndf/progress/store.py` | 使う。`raise_version` の中で `exclusive=True` で呼ぶ。待たずに試し、取れなければ `StoreInUse` を上げるので、それを受けて間を空けて試し直す。ほかの関数（`open_store` など）は移行のために排他を取らない |
 | `read_version` | `_read_version`（Engine から版を読む） | `sed -n 300,305p plugins/ndf/src/ndf/progress/store.py` | 使えない。自分で接続を開くので、書き込みのトランザクションの中で読めない。問い合わせの文は同じものを使い、`_read_version` は `read_version` を呼ぶ形にする |
 
 ### 単体テストの観点
 
+締め切りと試し直しの間隔は、テストでは時計と待ちを差し替えて、本物の時間を待たない。
+
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `open_store`・`ensure_schema`・`_raise_version` | ほかに開いているプロセスが無い版 2 の保存先を開くと、版が 3 になり、表の列と事象は変わらない | 版 3 の保存先を開いても何も書かない。2 回続けて開いても版は 3 のまま。ほかのハンドルが `<実ファイル>.lock` を共有で持っている間は、版 2 のまま開く | 版 1 はこれまでどおり作り直しの手順で止まる |
-| 版の検査を通った更新の前の版の締め出し | `SCHEMA_VERSION` を 2 に差し替えて保存先を開いたままにする（更新の前の版が版の検査を通った状態）。その間に新しい版で開くと版は 2 のままで、中ほどの行の `--replace` は断られ、事象が増えない。更新の前の版の側の `move` はそのまま通り、待ちは食い違わない。更新の前の版が閉じた後に打ち直すと、版が 3 になり `--replace` が通る | 末尾の行の `--replace`（後ろの行の after を書かない）は、版 2 のままでも通る | — |
-| 更新の前の版を止める | 版 3 の保存先を、`SCHEMA_VERSION` を 2 に差し替えて開くと `StoreFormatNewer` で止まり、`lane add --replace`・`move`・`begin_implementation` のどれも事象を書かない | — | — |
-| `open_existing` | 版 2 の保存先を開いて計画を読め、版は 2 のまま変わらない | 版 3 の保存先もこれまでどおり読める | 表が無い・版 1 は `StoreNotReady`、版 4 は `StoreFormatNewer` |
-| `ndf lanes start --resume`（`_check_start` を通る CLI の入口） | 表の版 2 の保存先と `table_version` が 2 の計画で、`start --resume` が止まらずに計画を再開し、表の版が 3 になる。続けて中ほどの行の `--replace` が成功する | — | — |
+| `ensure_schema`・`open_existing`・`ndf lanes status` | 版 2 の保存先を開いても、`status` を打っても、版は 2 のまま | 表が無い保存先は版 3 で作る | 版 1 はこれまでどおり止まる |
+| `raise_version` | ほかに開いているプロセスが無い版 2 の保存先で、版が 3 になり、表の列と事象は変わらない | 版 3 なら何もせずに True。2 回続けて呼んでも版は 3 のまま | ほかのハンドルが `<実ファイル>.lock` を共有で持ち続けると、締め切りで False を返し、版は 2 のまま |
+| 版の検査を通った旧版の締め出し | `SCHEMA_VERSION` を 2 に差し替えて保存先を開いたままにする（旧版が版の検査を通った状態）。その間の中ほどの行の `--replace` は断られ、事象が増えない。旧版の側の `move` はそのまま通り、待ちは食い違わない。旧版が閉じた後の `--replace` は移行して通る | 末尾の行の `--replace`（後ろの行の after を書かない）は、版 2 のままでも通る | — |
+| `_cmd_wait` | 通知を待っている間（読み取りの間）に、`raise_version` が排他を取れる | — | — |
+| 旧版を止める | 版 3 の保存先を、`SCHEMA_VERSION` を 2 に差し替えて開くと `StoreFormatNewer` で止まり、`lane add --replace`・`move`・`begin_implementation` のどれも事象を書かない | — | — |
+| `plan_payload` | 版 2 の保存先で `init` した計画は `table_version` 2 を記録し、`SCHEMA_VERSION` を 2 に差し替えた `format_check` を通る | 版 3 の保存先では 3 を記録する | — |
+| `ndf lanes start --resume`（`_check_start` を通る CLI の入口） | 表の版 2 の保存先と `table_version` が 2 の計画で、`start --resume` が止まらずに計画を再開し、表の版は 2 のまま。続けて中ほどの行の `--replace` が移行して成功する | — | — |
 | `format_check` | `table_version` が 2 の計画を新しい版で再開できる | `table_version` が 3 の計画も通る | `table_version` が 1 の計画は `FormatMismatch` |
 
-PostgreSQL の経路（`LOCK TABLE` と advisory lock）は、手元のテストに PostgreSQL の環境が無いので、実装の PR のレビューで手順を読んで確かめる。
+PostgreSQL の経路（表のロックと `lock_timeout`）は、手元のテストに PostgreSQL の環境が無いので、実装の PR のレビューで手順を読んで確かめる。
 
 ## 手順書と用語集
 
