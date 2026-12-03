@@ -174,6 +174,10 @@ class QueueGroup(NamedTuple):
     group_oid: Optional[str]
     base_oid: Optional[str]
     head_oid: Optional[str]
+    # マージ先の merge queue のグループの方式（`ALLGREEN`・`HEADGREEN`。読めなければ None）と、この PR より先に並ぶ項目の head の
+    # ブランチ名（キューの位置の順。自分の位置を読めなければ自分以外のすべて）。PR 5197 の r4-2
+    grouping: Optional[str] = None
+    ahead: tuple[str, ...] = ()
 
 
 def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, group_base: str, pr_head: str) -> QueueGroup:
@@ -185,6 +189,8 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
 
     selections = {"pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}", "group": blob(group_head), "base": blob(group_base)}
     selections["head"] = blob(pr_head)
+    entries = f"entries(first: {QUEUE_ENTRIES}) {{ nodes {{ position pullRequest {{ number headRefName }} }} }}"
+    selections["queue"] = f"mergeQueue(branch: {json.dumps(base_ref)}) {{ configuration {{ mergingStrategy }} {entries} }}"
     _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
     node = got.get("pull")
     if not isinstance(node, dict):
@@ -194,4 +200,26 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         found = got.get(key)
         return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
 
-    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"))
+    grouping, ahead = _queue_order(got.get("queue"), number)
+    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead)
+
+
+# キューの検査が 1 回の照会で読むキューの項目の数（GitHub の 1 ページの上限）
+QUEUE_ENTRIES = 100
+
+
+def _queue_order(queue: Any, number: int) -> tuple[Optional[str], tuple[str, ...]]:
+    """`mergeQueue` の応答から、グループの方式と、PR `number` より先に並ぶ項目の head のブランチ名（位置の順）を取る。"""
+    if not isinstance(queue, dict):
+        return None, ()
+    config = queue.get("configuration")
+    grouping = config.get("mergingStrategy") if isinstance(config, dict) else None
+    nodes = queue.get("entries", {}).get("nodes") if isinstance(queue.get("entries"), dict) else None
+    rows = []
+    for n in nodes if isinstance(nodes, list) else []:
+        pr = n.get("pullRequest") if isinstance(n, dict) else None
+        if isinstance(pr, dict) and isinstance(n.get("position"), int):
+            rows.append((n["position"], pr.get("number"), text_of(pr.get("headRefName"))))
+    own = next((pos for pos, num, _ in rows if num == number), None)
+    ahead = tuple(ref for pos, num, ref in sorted(rows) if num != number and (own is None or pos < own))
+    return (grouping if isinstance(grouping, str) else None), ahead

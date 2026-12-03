@@ -37,7 +37,7 @@ from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
-from ndf.core import branch_strategy, merge_approval, release_approval, release_config
+from ndf.core import branch_strategy, merge_approval, merge_method, release_approval, release_config
 from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
@@ -414,7 +414,7 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
     # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
     # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
-    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head)
+    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head) or grouping_refusal(group)
     if drift is not None:
         return _fail(number, drift)
     entry, seen = _binding(hub, number, group.pull.enqueued_at)
@@ -505,6 +505,23 @@ def bundle_refusal(hub: GitHub, head_ref: str, group_head: str) -> Optional[str]
     if drift:
         return f"まとめの PR のグループのコミットが版数を変えている（{tagging.drift_text(drift)}）。版数の変更はスプリントの PR から外し、組み立て直す"
     return None
+
+
+def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
+    """キューのグループの方式が `ALLGREEN` でないのに、この項目か先に並ぶ項目がまとめの PR（#5119）なら、失敗の理由の文。
+
+    `HEADGREEN` は末尾の項目のチェックだけでグループを入れるので、版数の確かめに落ちたまとめの PR も、後ろの項目のチェックが
+    通れば一緒に本番へ入る。`Lander` は入れる前に方式を確かめるが、GitHub から人がキューへ入れた項目はそこを通らないので、
+    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式を読めないときは、この項目が
+    まとめの PR なら通さない。方式と並びは `read_queue_group` の同じ照会で読み、GitHub への要求を増やさない。"""
+    bundles = [ref for ref in (*group.ahead, group.pull.head_ref) if names_decide.bundle_numbers(ref) is not None]
+    if not bundles or group.grouping == merge_method.ALLGREEN:
+        return None
+    shown = group.grouping or "読めない"
+    return (
+        f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、まとめの PR（{', '.join(bundles)}）が並んでいる。"
+        f"末尾の項目のチェックだけで先のまとめの PR も入るので通さない。{merge_method.ALLGREEN} にする"
+    )
 
 
 def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:

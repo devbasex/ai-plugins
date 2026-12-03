@@ -92,3 +92,25 @@ def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeyp
     monkeypatch.setattr(ci_queue, "bundle_refusal", refusal)
     assert _queue_check(hub) == causes.exit_code("refused")
     assert seen and seen[0][1] == "1" * 40
+
+
+def _queue(grouping: str, ahead_ref: str) -> dict:
+    """`mergeQueue` の応答: 先頭に `ahead_ref` の PR #5、その後ろにこの PR #7 が並ぶ。"""
+    nodes = [
+        {"position": 1, "pullRequest": {"number": 5, "headRefName": ahead_ref}},
+        {"position": 2, "pullRequest": {"number": 7, "headRefName": "sprint/x"}},
+    ]
+    return {"configuration": {"mergingStrategy": grouping}, "entries": {"nodes": nodes}}
+
+
+@pytest.mark.parametrize(
+    ("grouping", "ahead_ref", "passes"),
+    [("HEADGREEN", "release/bundle-12", False), ("ALLGREEN", "release/bundle-12", True), ("HEADGREEN", "feat/5", True)],
+)
+def test_pr_5197_the_queue_check_fails_behind_a_bundle_pull_in_a_headgreen_queue(monkeypatch, grouping, ahead_ref, passes) -> None:
+    """PR 5197 の r4-2: グループの方式が `ALLGREEN` でないキューで、先にまとめの PR が並んでいれば、後ろの項目も通さない（末尾の項目の
+    チェックだけでグループが入り、人が GitHub からキューへ入れて版数の確かめに落ちたまとめの PR も一緒に本番へ入るため）。
+    `ALLGREEN` か、先にまとめの PR が無ければ通す。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.merge_queue = _queue(grouping, ahead_ref)
+    assert (_queue_check(hub) == 0) is passes
