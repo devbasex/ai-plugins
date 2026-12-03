@@ -4,7 +4,9 @@
 - ファイルは suite の `paths`（ファイルかディレクトリの並び。省けば作業場所の全体）の中のものだけを当てる
 - CI の落ちたテストの id（pytest の node id の `<ファイル>::<名前>` など）は、ファイルの部分へ戻して当てる
 
-コマンドを打たない（組むだけ）。打つのは呼び出し元（`ndf route test`・cross-refactoring の検証）である。
+静的解析の suite（`kind: lint`）は範囲に絞らず `command` をそのまま打つ。選ぶのは `lint_suites`（#5007）。
+
+コマンドを打たない（組むだけ）。打つのは呼び出し元（`ndf route test`・cross-refactoring の検証など）である。
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from ndf.testing import weight
 
 PATHS_SLOT = "{paths}"
 SCOPE_KEY = "scope_command"
+# push の前に打たず CI に任せる静的解析の suite の名前の並び（`test` のセクションのキー。#5007 の決定 9）
+LINT_CI_ONLY_KEY = "lint_ci_only_suites"
 # テストの id のうち、ファイルと名前を分ける区切り（pytest の node id）
 NODE_SEPARATOR = "::"
 
@@ -39,6 +43,37 @@ class ScopedRun:
     suite: str
     command: str
     files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LintSuite:
+    """静的解析の suite 1 件: 名前と `command`。"""
+
+    name: str
+    command: str
+
+
+def names_in(value: Any) -> frozenset[str]:
+    """設定の suite の名前の並びのうち、空でない文字列の集まり。並びでなければ空。"""
+    return frozenset(v for v in value if isinstance(v, str) and v) if isinstance(value, list) else frozenset()
+
+
+def lint_suites(test: Mapping[str, Any]) -> list[LintSuite]:
+    """設定の `test` のセクションから、push の前に打つ静的解析の suite を設定の順に返す（#5007）。
+
+    `kind` が `lint` で `name` と `command` が空でない文字列のもの。`scope_command` は読まず、`lint_ci_only_suites` に
+    名前のある suite は返さない。形の違う要素は読まない。
+    """
+    raw = test.get("suites")
+    left_to_ci = names_in(test.get(LINT_CI_ONLY_KEY))
+    found = []
+    for s in raw if isinstance(raw, list) else []:
+        if not isinstance(s, Mapping) or weight.is_test_suite(s):
+            continue
+        name, command = s.get("name"), s.get("command")
+        if isinstance(name, str) and name and isinstance(command, str) and command and name not in left_to_ci:
+            found.append(LintSuite(name, command))
+    return found
 
 
 def ci_only(test: Mapping[str, Any]) -> bool:

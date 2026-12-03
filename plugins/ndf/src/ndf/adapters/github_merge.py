@@ -477,7 +477,9 @@ def file_at(repo: dict) -> FileAt:
     """`CONFIG_AT_TIP` の応答（別名 `config`）を `FileAt` にする。HEAD と本文は同じ `target` の下から読む。
 
     ブランチが無ければ HEAD も本文も None。ファイルが無い・Blob でないなら本文と oid が None。"""
-    target = _config_target(repo) or {}
+    target = _config_target(repo)
+    if target is None:
+        return _blob_at(text_of(repo.get("nameWithOwner")), None, None)
     oid = target.get("oid")
     entry = target.get("file")
     blob = entry.get("object") if isinstance(entry, dict) else None

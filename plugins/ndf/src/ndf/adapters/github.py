@@ -38,11 +38,9 @@ from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 # 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, Dequeued, FileAt, MergeExpect, MergeOutcome
-
 # 呼び手（`ndf.domains.release.land`・`publish`・`ci_cli`）が github から読む、github_merge の名前
 from ndf.adapters.github_merge import MERGE_COMMIT as MERGE_COMMIT
 from ndf.adapters.github_merge import landed as landed
-
 # `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import Unread as Unread

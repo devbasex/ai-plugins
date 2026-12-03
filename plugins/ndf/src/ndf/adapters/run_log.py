@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Optional
 
 from ndf import identity
+from ndf.adapters import secret_lines
 from ndf.contracts import causes, facts, limits, result
 from ndf.values import CLAUDE_COST_KEY
 
@@ -39,6 +40,8 @@ RUNS_DIR = "runs"
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY", re.IGNORECASE)
 SECRET_MIN = 8
 MASK = "[REDACTED]"
+_KEY_BEGIN = re.compile(r"-----BEGIN[^\n]*PRIVATE KEY")
+_KEY_END = re.compile(r"-----END[^\n]*PRIVATE KEY")
 # 環境変数に無い秘密も、トークンの形で伏せる（I5）。規則は plugins/ndf/scripts/lib/secret_redact.py の _PATTERNS と同じ
 # （ndf-next は ndf のスクリプトを読み込めないため写す）
 SECRET_SHAPES = (
@@ -50,6 +53,28 @@ SECRET_SHAPES = (
     (re.compile(r"(?<=x-access-token:)[^\s@]+"), MASK),
     # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`）は値ごと伏せる
     (re.compile(r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
+)
+# 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
+_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
+# シェルの 1 語の値（#5007 の r5-1）: 二重引用符の中（`\` のエスケープを含む）・単引用符の中・引用符の外のエスケープ（`\ ` など）・
+# 引用符の外の字をつなげたもの。閉じない引用符・末尾の単独の `\`・`$(`・`${`・バッククォートのように値の終わりを
+# 決められなければ、文字列の終わりまでを値にする（r9-1。展開の中の空白で値を打ち切らない）
+_SHELL_WORD = (
+    r"(?s:(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|\\.|(?!\$[({])[^\s\"'\\`])*"
+    r"(?:[\"'\\`$].*)?)"
+)
+# トークンの形に当たらない構造化された資格情報（#5007 の r2-2）。名前は残し、値だけを伏せる
+STRUCTURED_SECRETS = (
+    # `--token 値`・`--api-key=値`（引用符とエスケープを含むシェルの 1 語の値）
+    re.compile(r"(?i)(?<![\w-])(--?[a-z0-9_-]*" + _CRED + r"[a-z0-9_-]*(?:\s*=\s*|\s+))(?!-)(?=\S)(" + _SHELL_WORD + ")"),
+    # JSON・辞書の `"token": "値"`（引用符で囲んだキーと文字列の値）
+    re.compile(r"(?i)([\"'][^\"'\s]*" + _CRED + r"[^\"'\s]*[\"']\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*')"),
+    # 環境変数の代入 `GH_TOKEN=値`（名前は大文字）
+    re.compile(
+        r"(?<![A-Za-z0-9_])([A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|CREDENTIALS?)[A-Z0-9_]*=)(?=\S)("
+        + _SHELL_WORD
+        + ")"
+    ),
 )
 # 秘密に数えない固定の SSH の利用者名（`ssh://git@github.com/...` の `git@`。群 user の終わりが `@` の後ろ）
 FIXED_SSH_USER = re.compile(r"(?<![A-Za-z0-9+.-])ssh://(?P<user>git@)github\.com(?![A-Za-z0-9.-])")
@@ -161,6 +186,36 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return _mask(bytes(value).decode("utf-8", errors="replace"), secrets)
     return _mask(value if isinstance(value, str) else str(value), secrets)
+
+
+def redact_output(text: str) -> str:
+    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
+
+    トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
+    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
+
+    cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    inside = False
+    for line in lines:
+        begin = None if inside else _KEY_BEGIN.search(line)
+        if begin is not None:
+            inside = not _KEY_END.search(line[begin.end() :])
+            out.append(secret_lines.MASK)
+            continue
+        if inside:
+            if _KEY_END.search(line):
+                inside = False
+            out.append(secret_lines.MASK)
+            continue
+        out.append(line)
+    joined = "\n".join(out)
+    for pattern in STRUCTURED_SECRETS:
+        joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
+    masked = str(redact(joined))
+    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
 def _string_slots(value: Any) -> list[tuple[Any, Any]]:

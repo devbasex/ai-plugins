@@ -106,8 +106,8 @@ def test_ci_only_plans_drop_local_test_steps_and_follow_on():
     assert "test_command" not in route.needed(route.choose("implement"), local_tests=False)
     impl = route.render(route.choose("implement"), {k: v for k, v in values("implement").items() if k != "test_command"}, local_tests=False)
     by_id = {s["id"]: s for s in impl["steps"]}
-    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
-    assert by_id["ci-fix-before-review"]["next"] == "push"
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
+    assert by_id["ci-fix-before-review"]["next"] == "lint"
     check = route.render(route.choose("check"), values("check"), local_tests=False)
     assert {s["id"]: s for s in check["steps"]}["fix"]["next"] == "refactor"
 
@@ -121,6 +121,25 @@ def test_route_test_reads_any_non_signal_failure_as_test_failed(tmp_path, monkey
         found = last_result(capsys.readouterr().out)
         assert (found["cause"]["kind"], found["metrics"]["exit_code"]) == ("test_failed", code)
         assert json.loads(out.read_text(encoding="utf-8")) == found
+
+
+def test_route_test_clears_the_causes_log_only_when_the_tests_pass(tmp_path, monkeypatch, capsys):
+    """PR 5191 の指摘 r3-4: 通ったテストは同じ原因の記録を消し、落ちの続きを区切る。落ちたときは残す。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (1, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 1 and log.exists()
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (0, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 0 and not log.exists()
+    capsys.readouterr()
+
+
+def test_route_test_refuses_the_causes_log_with_failed_from(tmp_path, capsys, last_result):
+    """PR 5191 の指摘 r4-7: --failed-from の打ち方では記録を消さないので、--causes-log と組めば打たずに invalid で止まる。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    route.main(["test", "--failed-from", str(tmp_path / "ci.json"), "--causes-log", str(log)])
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid" and log.exists()
 
 
 def test_route_test_passes_signal_and_slot_results_through(tmp_path, monkeypatch, capsys):

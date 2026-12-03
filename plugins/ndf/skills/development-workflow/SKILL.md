@@ -258,7 +258,7 @@ Issue の報告と要求仕様書から触るファイルと関数を読み、4 
 CI でテストが走るリポジトリでは、手元でテストを走らせず、合否を PR の CI の結果で決める。
 
 1. **定義する。** 手順 0 の解析（設定の書き出し）は、テストの suite（`kind` が `test`）の `ci_jobs` のワークフローのファイルがリポジトリにあれば、`.ndf/project.json` に `test.ci.only: true` を書く。条件を満たさなくなれば解析が書いた値を消す。人が書いた値（`false` を含む）は書き換えない
-2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。`ndf route test` は設定から静的解析を選ばないため、静的解析の suite のコマンドを `ndf route test "<静的解析のコマンド>"` の形（コマンドを 1 つの引数として引用符で囲む）で自分で渡す（渡したコマンドはそのまま走るので、テストの suite のコマンドを渡さない）。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は手元で走らせる
+2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は、実装のプランが単位の PR の 3 つの push（`push`・`push-reviewed`・`push-fixed`）の前に、設定の `kind: lint` の suite を `ndf route lint` で手元で走らせる。落ちると `lint-fix` の worker が直してから同じ push へ進み、同じ原因の続きが上限を超えるか、suite が時間の上限を 2 回超えると止めて人へ戻す。suite 1 本の上限は `test.lint_suite_seconds`（既定 120 秒）で上げられる。静的解析のコマンドを起動指示や `ndf route test` へ自分で渡さない
 3. **CI の結果を待たずに監視して直す。** プランは `pr` の後・`doc-lint` の後・マージが落ちた後に `ndf ci watch` で CI のテストのチェックを読む。落ちていれば `ci-fix` が直して push し、同じ原因の続きが上限（`contracts/limits/supervise.step-rerun.json`）に当たれば止めて人へ戻す。マージはテストのチェックがすべて現れて通ったときだけ行う
 4. **PR を早く出す。** 設定のあるリポジトリの実装のプランは、実装の直後に Draft の PR を出す（`pr-draft`）。以後の push のたびに CI が走る
 

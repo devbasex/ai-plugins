@@ -432,7 +432,7 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
     gh_host = gh_host.lower() if gh_host else None
     remote_host: Optional[str] = None
     if call.repo:
-        denial, remote_host = _unconfirmed_repo_denial(here, repo_root, call, gh_host)
+        denial, remote_host = _unconfirmed_repo_denial(here, repo_root, call, call.repo, gh_host)
         if denial is not None:
             return denial
     elif repo_root is None:
@@ -448,13 +448,12 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
 
 
 def _unconfirmed_repo_denial(
-    here: Optional[Path], repo_root: Optional[Path], call: MergeCall, gh_host: Optional[str]
+    here: Optional[Path], repo_root: Optional[Path], call: MergeCall, repo: str, gh_host: Optional[str]
 ) -> Tuple[Optional[Verdict], Optional[str]]:
     """明示したマージ先（`call.repo`）が作業ディレクトリのリポジトリと同じだと確かめられなければ止める deny と、リモートのホスト。
 
-    同じだと確かめられれば deny は None。`gh_host` は小文字にした値を受ける。
+    同じだと確かめられれば deny は None。`repo` は `call.repo`（空でない）、`gh_host` は小文字にした値を受ける。
     """
-    repo = call.repo or ""  # 呼び出し元は call.repo がある時だけ呼ぶ
     target_host = _target_host(call, gh_host)
     undecided = target_host is None
     url = None if repo_root is None else _remote_url(repo_root)

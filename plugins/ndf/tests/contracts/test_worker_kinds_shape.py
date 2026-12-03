@@ -8,7 +8,7 @@ import pytest
 
 from ndf.contracts import worker_kinds as wk
 
-PLAN_ERROR = "work_values は plan, values, inputs, local_tests を持つ辞書にする"
+PLAN_ERROR = "work_values は plan, values, inputs, local_tests を持つ辞書にする（lint は、あれば真偽値）"
 
 
 def _held(**over: Any) -> dict[str, Any]:
@@ -24,7 +24,7 @@ def _plan(**over: Any) -> dict[str, Any]:
 
 
 def test_values_of_returns_the_held_values_when_the_shape_matches():
-    held = _held()
+    held = _held(lint=False)
     assert wk.values_of(held) == held
 
 
@@ -35,8 +35,25 @@ def test_values_of_moves_the_product_version_held_before_the_rename():
     assert wk.kind_gaps("layout-review", got["values"], got["inputs"]) == {}
 
 
+def test_values_of_reads_a_missing_lint_as_false():
+    """#5007 の決定 5: `lint` の無い前のバージョンの値は、静的解析のステップの無いプランとして偽で読む。"""
+    assert wk.values_of(_held())["lint"] is False
+    assert wk.values_of(_held(lint=True))["lint"] is True
+
+
+@pytest.mark.parametrize("lint", [0, 1, "true", None])
+def test_values_of_refuses_a_lint_that_is_not_a_boolean(lint):
+    assert wk.values_of(_held(lint=lint)) is None
+
+
+def test_plan_values_error_accepts_a_missing_lint_and_refuses_a_wrong_one():
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan()}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan(lint=True)}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan(lint="x")}) == PLAN_ERROR
+
+
 def test_values_of_keeps_extra_keys():
-    held = _held(extra=1)
+    held = _held(extra=1, lint=False)
     assert wk.values_of(held) == held
 
 
@@ -67,7 +84,7 @@ def test_plan_values_error_none_without_the_key():
 
 def test_plan_values_error_none_for_the_matching_shape_without_at():
     assert wk.plan_values_error({wk.PLAN_KEY: _plan()}) is None
-    assert wk.plan_values_error({wk.PLAN_KEY: wk.plan_values("p", {"a": 1}, True)}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: wk.plan_values("p", {"a": 1}, True, False)}) is None
 
 
 def test_plan_values_error_ignores_at_and_extra_keys():
@@ -115,7 +132,7 @@ def test_released_of_drops_a_delivery_that_is_not_an_object_and_an_unknown_store
 
 
 def test_write_released_changes_only_the_recorded_keys(tmp_path):
-    wk.write_values(tmp_path, "release", {"repo": "/r"}, {"pr": 3}, True)
+    wk.write_values(tmp_path, "release", {"repo": "/r"}, {"pr": 3}, (True, False))
     before = wk.read_values(tmp_path)
     wk.write_released(tmp_path, wk.Recorded("main abc1234", ROW, "none"))
     after = wk.read_values(tmp_path)
@@ -132,7 +149,7 @@ def test_write_released_without_values_raises(tmp_path):
         wk.write_released(tmp_path, wk.Recorded("x", None, None))
 
 
-UNIT_KINDS = ("impl", "fix", "ci-fix", "fix-push", "fix-base")
+UNIT_KINDS = ("impl", "fix", "ci-fix", "lint-fix", "fix-push", "fix-base")
 
 
 @pytest.mark.parametrize("kind", UNIT_KINDS)

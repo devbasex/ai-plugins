@@ -49,7 +49,6 @@ from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
 from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopped
-from ndf.testing import scoped
 
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
@@ -63,7 +62,18 @@ CI_STEPS = (
     *route.CI_WAIT_STEPS,
     *("repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review"),
     *("repeat-check-lint-before-review", "ci-fix-lint-before-review"),
-    *("repeat-check", "ci-fix", "ci-local", "push-fixed"),
+    *(
+        "repeat-check",
+        "ci-fix",
+        "ci-local",
+        "lint-fixed",
+        "lint-repeat-fixed",
+        "lint-fix-fixed",
+        "lint-test-fixed",
+        "lint-test-repeat-fixed",
+        "lint-test-fix-fixed",
+        "push-fixed",
+    ),
 )
 # スプリントの PR を開くプランの保存先（工程の保存先の下）と、そのプランから外すステップ（単位の変更はマージで送り済み）
 SPRINT_PR_DIR = "sprint-pr"
@@ -106,7 +116,7 @@ class Ports(NamedTuple):
 
 class Context(NamedTuple):
     """単位を流す間に変わらない値。`sprint` はスプリントの作業場所、`branch` はスプリントブランチ、`repo` は選んだリモートの
-    `<所有者>/<リポジトリ>`、`review` は単位の PR のレビューの起動（`--pr` を持たない）、`local_tests` は手元のテストを打つか、
+    `<所有者>/<リポジトリ>`、`review` は単位の PR のレビューの起動（`--pr` を持たない）、
     `source` は担当タスクの本文を読むコミット（`Lineup.source`）、`bodies` はそのコミットの単位のキーごとの本文。"""
 
     run: StageRun
@@ -117,7 +127,6 @@ class Context(NamedTuple):
     repo: str
     unit_ci: dict[str, Any]
     review: tuple[str, ...]
-    local_tests: bool
     source: str = ""
     bodies: Mapping[str, Sequence[str]] = MappingProxyType({})
 
@@ -460,14 +469,13 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
         detail = f"スプリントに登録されたブランチ {branch} が、単位の PR のマージ先 {found.unit_ci['base']}（{UNITS_FILE}）と違う"
         raise UnitsStopped("precondition", detail)
     remote = g.remote()
-    test = project["test"] if isinstance(project.get("test"), Mapping) else {}
     review = _review_command(project, f"{remote}/{branch}", run)
     repo = g.remote_repo(remote)
     bodies = found.bodies
     if bodies is None:
         # `units.json` から読み直した並びは本文を持たないので、保存したコミットから読み直す
         bodies = _task_texts(root, found.source, found.units) if found.source else {}
-    return Context(run, work_dir, root, branch, remote, repo, found.unit_ci, review, not scoped.ci_only(test), found.source, bodies)
+    return Context(run, work_dir, root, branch, remote, repo, found.unit_ci, review, found.source, bodies)
 
 
 def _review_command(project: Mapping[str, Any], base: str, run: StageRun) -> tuple[str, ...]:
@@ -540,10 +548,10 @@ def _start_unit(
     round_dir = state.round_dir
     if units_conflict.interrupted(worktree, unit_dir, ctx.remote, ctx.branch):
         return _resolving(ctx, unit, worktree, unit_dir, ports, resume=True)
-    if units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests).action != "merge":
+    if units_flow.resume_of(state, g.rev_parse("HEAD")).action != "merge":
         if not include_sprint(ctx, unit_dir, worktree):
             return _resolving(ctx, unit, worktree, unit_dir, ports)
-        resume = units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests)
+        resume = units_flow.resume_of(state, g.rev_parse("HEAD"), lambda: units_flow.lint_passed_in(state.round_dir, worktree))
         round_dir = _next_round(state) if resume.new_round else state.round_dir
         planned = unit_run(ctx, unit, worktree, round_dir, resume.start)
 
