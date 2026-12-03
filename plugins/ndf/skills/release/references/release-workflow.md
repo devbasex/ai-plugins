@@ -71,7 +71,7 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | `step` | すべて | `assemble`・`merge`・`publish` |
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
-| `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へ取り込むスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る。範囲の種類が `trunk` の設定だけ）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空なら取り込まずに組む |
+| `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へ取り込むスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空なら取り込まずに組む。未マージの PR を指定できるのは、範囲の種類が `trunk` で、マージコミットを作る設定（`branch_strategy.merge.commit: merge`）の場合だけである。squash か rebase の設定では、リリースの PR をマージしても各スプリントの PR の HEAD が本番ブランチの履歴に残らず、元の PR がマージ済みにならない（[GitHub の間接マージ](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges)）。その場合は各スプリントの PR を先にマージしてから組む |
 | `pr` | `merge` | マージするリリースの PR の番号 |
 | `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
 | `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
