@@ -77,14 +77,16 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
 
 **`prs` を使えるのは、本番ブランチの先頭を起点に版上げの PR を作る構成（組み立ての範囲の種類 `trunk`）だけである。**
-`release_branch` の設定のようにスプリントブランチを集めて組む構成や、ベースブランチから組む構成では、`prs` に PR が 1 つでも
-あると、マージ済みの PR だけでも組み立てが止まる。
+ほかの構成では、`prs` に PR が 1 つでもあると、マージ済みの PR だけでも組み立てが止まる。構成ごとに、`prs` の代わりに
+することは次の表のとおりである。
 
-| 構成 | `prs` の扱い |
+| 構成 | `prs` の扱いと、組み立ての指定 |
 | --- | --- |
-| 範囲の種類が `trunk` で、マージコミットを作る設定（`branch_strategy.merge.commit: merge`） | 未マージのスプリントの PR を指定できる |
-| 範囲の種類が `trunk` で、squash か rebase の設定 | 未マージの PR を指定しない。リリースの PR をマージしても各スプリントの PR の HEAD が本番ブランチの履歴に残らず、元の PR がマージ済みにならない（[GitHub の間接マージ](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges)）。各スプリントの PR を先にマージしてから組む |
-| 範囲の種類が `trunk` でない | スプリントの PR を先にマージし、`prs` を空欄にして組む |
+| 承認の対象が本番の PR（`approval.target: production_pr`） | スプリントの PR そのものを本番へ入れる承認に回す。版上げの PR を作らないので `assemble` は実行しない |
+| ベースブランチから組む（`release_strategy: merge_base_branch`） | 対象のスプリントの PR をベースブランチへマージしてから、`prs` を空欄にして組む |
+| スプリントブランチを集めて組む（`release_strategy: release_branch`） | `prs` を空欄にし、`units` に対象のスプリントブランチを指定して組む |
+| 上のどれでもなく（範囲の種類 `trunk`）、マージコミットを作る設定（`branch_strategy.merge.commit: merge`） | 未マージのスプリントの PR を `prs` に指定できる |
+| 上のどれでもなく（範囲の種類 `trunk`）、squash か rebase の設定 | 未マージの PR を指定しない。リリースの PR をマージしても各スプリントの PR の HEAD が本番ブランチの履歴に残らず、元の PR がマージ済みにならない（[GitHub の間接マージ](https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges)）。各スプリントの PR を先にマージしてから組む |
 
 ## 要る権限
 
