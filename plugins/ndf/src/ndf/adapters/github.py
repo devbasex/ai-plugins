@@ -12,6 +12,7 @@
 
 Issue・コメント・PR の本文を書く操作は、公開範囲を読むエントリポイント（`ndf.adapters.publish.Publisher`）を通す（#3391）。
 テストは githubkit のクライアントへ `httpx.MockTransport` を渡して、ネットワークへ出ずに確かめる。
+`X as X` で読み込む名前（失敗の型・github_merge と github_pulls の名前）は、呼び手が github から読む再公開の名前である。
 """
 
 from __future__ import annotations
@@ -34,14 +35,10 @@ from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLim
 
 from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
-
-# 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, Dequeued, FileAt, MergeExpect, MergeOutcome
-# 呼び手（`ndf.domains.release.land`・`publish`・`ci_cli`）が github から読む、github_merge の名前
 from ndf.adapters.github_merge import MERGE_COMMIT as MERGE_COMMIT
 from ndf.adapters.github_merge import landed as landed
-# `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import Unread as Unread
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
