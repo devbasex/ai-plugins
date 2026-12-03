@@ -422,14 +422,14 @@ def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
     return bool(paths) and bool(wanted) and all(p is not None and len(p) >= 2 and p[0] == "repository" and p[1] in wanted for p in paths)
 
 
-def _keep_partial(exc: GitHubError, chunk: dict[str, str], keys: list[str], out: dict[str, Any]) -> tuple[str, ...]:
-    """失敗した 1 回の読み取り（エイリアス `chunk`・名前 `keys`）で GitHub が返した読めた分を `out` へ入れ、読めなかった名前を返す。"""
+def _keep_partial(exc: GitHubError, names: dict[str, str], out: dict[str, Any]) -> tuple[str, ...]:
+    """失敗した 1 回の読み取り（エイリアス → 名前の `names`）で GitHub が返した読めた分を `out` へ入れ、読めなかった名前を返す。"""
     got = repository_of(exc.partial)
     if not got:
-        return tuple(keys)
-    missed = _missed_aliases(exc, got, chunk)
-    out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
-    return tuple(k for a, k in zip(chunk, keys) if a in missed)
+        return tuple(names.values())
+    missed = _missed_aliases(exc, got, names)
+    out.update({k: got.get(a) for a, k in names.items() if a not in missed})
+    return tuple(k for a, k in names.items() if a in missed)
 
 
 def read_aliased(
@@ -443,20 +443,20 @@ def read_aliased(
     out: dict[str, Any] = dict.fromkeys(selections)
     unread: list[Unread] = []
     for i, keys in enumerate(batches):
-        chunk = {alias(j): selections[k] for j, k in enumerate(keys)}
+        names = {alias(j): k for j, k in enumerate(keys)}
         try:
-            repo = read(aliased_query(chunk))
+            repo = read(aliased_query({a: selections[k] for a, k in names.items()}))
         except GitHubError as exc:
             if not keep_going:
                 raise
-            names = _keep_partial(exc, chunk, keys, out)
+            missed = _keep_partial(exc, names, out)
             later = tuple(k for b in batches[i + 1 :] for k in b) if exc.blocks_rest else ()
-            if names or later:
-                unread.append(Unread((*names, *later), exc))
+            if missed or later:
+                unread.append(Unread((*missed, *later), exc))
             if exc.blocks_rest:
                 break
             continue
-        out.update({k: repo.get(a) for a, k in zip(chunk, keys)})
+        out.update({k: repo.get(a) for a, k in names.items()})
     return out, unread
 
 
