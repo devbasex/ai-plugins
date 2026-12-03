@@ -27,8 +27,8 @@ from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES
 
 # スナップショットの `release.phase` の語
 NONE, ASSEMBLING = ASSEMBLE_PHASES
-ANSWERED, SETTLING = SETTLE_PHASES
-READY, STUCK, LEFTOVER = "ready", "stuck", "leftover"
+READY, ANSWERED, SETTLING = SETTLE_PHASES
+STUCK, LEFTOVER = "stuck", "leftover"
 PHASES = (NONE, ASSEMBLING, READY, ANSWERED, SETTLING, STUCK, LEFTOVER)
 # 組み立てのプランのテンプレート（`contracts/templates/lanes-release.json`）
 TEMPLATE = "lanes-release"
@@ -185,16 +185,21 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
 
 
 def next_settle(seen: Mapping[str, Any]) -> str:
-    """承認の後の次の 1 つ（`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
+    """承認の質問の間と承認の後の次の 1 つ（`withdraw`・`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
 
     `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
-    （有効な `release_dispatched` がある）・`landed`（版上げの PR が本番へ入り、リリース記録がそろった）・`runs_done`
-    （起動した実行が一覧にあり、すべて終わった）・`to_record`（`release_recorded` の無いリクエストがある）。
-    回答の記録が無い間は、マージへも記録へも進まない（I10）。
+    （有効な `release_dispatched` がある）・`landed`（承認の対象の PR が本番へ入り、結果の記録の材料がそろった。版上げの PR ではリリース
+    記録がそろったこと、まとめの PR では PR が入ったこと）・`runs_done`（起動した実行が一覧にあり、すべて終わった）・`to_record`
+    （`release_recorded` の無いリクエストがある）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
+    無ければ空）。
+    HEAD が動いたときは、質問の間と、マージを起動する前の承認の後だけ質問を取り下げる（I6）。マージを起動した後と、本番へ入った後は
+    取り下げない（入れた分の結果は記録の前の判定が決める）。回答の記録が無い間は、マージへも記録へも進まない（I10）。
     """
     if not seen["open"]:
         return "done"
     answer = seen["answer"]
+    if seen.get("moved") and answer in (None, APPROVED) and not seen["dispatched"] and not seen["landed"]:
+        return "withdraw"
     if answer not in (APPROVED, REJECTED):
         return "wait"
     if seen["to_record"]:
@@ -226,7 +231,7 @@ CLEANUP, ASSEMBLE = "cleanup", DISPATCH_ASSEMBLE
 # 承認の後のマージの起動の語（CD の workflow の入力 `step` と起動の記録の `step`）と、承認の後の手が失敗を返すときの `step` の語
 MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
-PR_OPEN, PR_MERGED = "open", "merged"
+PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
 # 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
 DISPATCHED = "dispatched"
@@ -272,6 +277,10 @@ class Ports(NamedTuple):
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
+    - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
+      スプリントの PR の HEAD に辿れるかの判定（I7）に使う
+    - `bundle_version(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン（版上げの PR と違い、
+      リリース記録を持たないので、保存先から読む）
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -293,6 +302,8 @@ class Ports(NamedTuple):
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
+    reaches: Callable[[str, str], bool]
+    bundle_version: Callable[[int], str]
 
 
 class Bundle(NamedTuple):
@@ -352,8 +363,13 @@ def _unpinnable(number: int, got: Optional[Mapping[str, Any]], saved: Optional[s
         return "HEAD を保存していないリクエストで、未マージの PR を組めない"
     now = None if got is None else got["head"]
     if got is None or got["state"] != PR_OPEN or now != saved:
-        return f"#{number} の HEAD が {saved} から {now} へ動いた"
+        return head_moved_reason(number, saved, now)
     return None
+
+
+def head_moved_reason(number: int, saved: Optional[str], now: Optional[str]) -> str:
+    """スプリントの PR `number` の HEAD が、保存した `saved` から `now` へ動いた理由の文（動いたリクエストを `returned` にするときの理由）。"""
+    return f"#{number} の HEAD が {saved} から {now} へ動いた"
 
 
 def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:

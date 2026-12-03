@@ -277,7 +277,7 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
     if not got.ok:
         raise model.Refused(f"工程 {a.stage} を終えられない: {got.why}（読んだ PR #{record_pr}。別の PR は --record-pr <番号>）")
-    facts: dict[str, Any] = {RECORD_PR: record_pr}
+    facts: dict[str, Any] = {} if record_pr is None else {RECORD_PR: record_pr}
     if a.no_release:
         facts.update({NO_RELEASE: True, NO_RELEASE_REASON: got.no_release_reason})
     if got.cd_result is not None:

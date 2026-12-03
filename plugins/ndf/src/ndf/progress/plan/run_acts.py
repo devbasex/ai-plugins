@@ -219,9 +219,10 @@ class Assemble:
     failure: Optional[dict[str, Any]] = None
 
 
-# まとめたリリースの進みのうち、承認の後の手を進める語（回答の後で結果の記録の前・記録の後でクローズか片付けの前）
-PHASE_ANSWERED, PHASE_SETTLING = "answered", "settling"
-SETTLE_PHASES = (PHASE_ANSWERED, PHASE_SETTLING)
+# まとめたリリースの進みのうち、承認の質問と承認の後の手を進める語（質問を出している間・回答の後で結果の記録の前・記録の後でクローズか
+# 片付けの前）。質問の間も観測のたびに、まとめたスプリントの PR の HEAD を照らす（#5119 の I6）
+PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING = "ready", "answered", "settling"
+SETTLE_PHASES = (PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING)
 
 
 @dataclass(frozen=True)

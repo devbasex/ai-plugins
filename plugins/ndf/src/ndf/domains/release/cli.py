@@ -52,6 +52,7 @@ from ndf.domains.release import (
     acceptance_record_decide,
     approval_decide,
     assemble,
+    bundle_landed,
     cleanup,
     cli_args,
     dispatch,
@@ -656,10 +657,13 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
 
 
 def _records_landed(args: argparse.Namespace) -> dict:
-    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。まとめの PR（#5119）はバージョンだけ（`bundle`）。"""
     strategy = _strategy(args)
+    pull = (hub := _hub(args)).pull(args.pr)
+    if branch_strategy.bundle_numbers(pull.head_ref) is not None:
+        return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub.repo, pull, "not_applicable")
     formats = names_decide.formats_of(strategy.section["release"])
-    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
+    version, included, holders = record.release_holders(hub, args.pr, strategy.production, formats)
     outputs = {"version": version, "included": list(included), "holders": list(holders)}
     detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
     return result.result(TOOL, result.OK, detail, outputs=outputs)

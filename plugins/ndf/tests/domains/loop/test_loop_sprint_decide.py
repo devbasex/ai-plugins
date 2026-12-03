@@ -45,3 +45,15 @@ def test_close_plan_rejects_unknown_values(facts: sd.CloseFacts) -> None:
 def test_prod_version_strips_the_dev_suffix() -> None:
     assert sd.prod_version("1.3.0-dev.2") == "1.3.0"
     assert sd.prod_version(None) is None
+
+
+def test_5119_a_bundle_release_closes_without_searching_the_record() -> None:
+    """まとめの PR で入ったリリースは記録を持たないので、--record-pr 0 を明示しなくても記録なしとして組む（決定 5）。"""
+    plan = sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), mvv=True, bundle=900), PACES)
+    # 記録は無いが、リリース後テストはまとめの PR で行うので並びに残す
+    assert plan.record_pr == sd.RECORD_NONE and sd.VERIFY in plan.steps and plan.bundle == 900
+    # まとめの PR でなければこれまでどおり本番の記録から引き、明示の番号はまとめの PR の判定より先に使う
+    assert sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), mvv=True), PACES).record_pr == sd.RECORD_FOUND
+    assert sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), record_pr=12, bundle=900), PACES).record_pr == "12"
+    # まとめでなく記録なしなら、これまでどおりリリース後テストを並べない
+    assert sd.VERIFY not in sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), record_pr=0), PACES).steps

@@ -199,10 +199,47 @@ def test_5119_sprint_pulls_are_read_in_one_batch_query():
     assert real.hub.asked == [(10, 11, 12, 13)] and real.hub.compared == [("m2", "main"), ("m3", "main")]
     assert got == {
         10: {"state": "open", "head": "h1"},
-        11: {"state": "merged", "head": "h2", "landed": True},
+        11: {"state": "merged", "head": "h2", "landed": True, "merge_commit": "m2"},
         12: None,
-        13: {"state": "merged", "head": "h3", "landed": False},
+        13: {"state": "merged", "head": "h3", "landed": False, "merge_commit": "m3"},
     }
+
+
+def test_5119_reaches_asks_whether_the_commit_contains_the_other():
+    class _Hub:
+        def __init__(self):
+            self.compared = []
+
+        def compare_contains(self, base, head):
+            self.compared.append((base, head))
+            return True
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    # 「`commit` から `of` へ辿れる」は、`of` を起点にした比較で `commit` が先にある（ahead か identical）こと
+    assert real.reaches("merge-commit", "saved-head") is True
+    assert real.hub.compared == [("saved-head", "merge-commit")]
+
+
+def test_5119_the_version_of_a_landed_bundle_pr_is_read_from_the_landed_outputs(monkeypatch):
+    real = object.__new__(release_ports._Real)
+    real.root = "/r"
+
+    class _Hub:
+        repo = "o/r"
+
+    real.hub = _Hub()
+    monkeypatch.setattr(
+        release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
+    )
+    assert real.bundle_version(901) == "1.2.3"
+    # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [5], "holders": [5]})
+    with pytest.raises(release_ports.ra.PortError):
+        real.bundle_version(901)
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: None)
+    with pytest.raises(release_ports.ra.PortError):
+        real.bundle_version(901)
 
 
 def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():

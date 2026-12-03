@@ -54,6 +54,19 @@ NO_RELEASE, NO_RELEASE_REASON = "no_release", "no_release_reason"
 AFTER_RELEASE, RECORD_PR = model.AFTER_RELEASE, "record_pr"
 # 文脈のリリースの PR の番号のキー（承認ゲートの回答が書き、手で終えるデプロイの工程の確かめが読む）
 RELEASE_PR = "release_pr"
+# 文脈のまとめの PR（上げる単位が無いまとめ）の番号のキー。まとめの PR はリリース記録を持たないので、`release_pr` の代わりに
+# 承認ゲートの回答が書く（#5119 の決定 5）
+RELEASE_BUNDLE = "release_bundle"
+
+
+def unrecorded_release(context: Mapping[str, Any]) -> bool:
+    """まとめの PR で入り、リリース記録の無いリリースか（文脈に `release_bundle` があり `release_pr` が無い。#5119 の決定 5）。
+
+    後の工程（デプロイの工程を手で終える確かめ）は、このときリリース記録を探さずに進む。`release_pr` を書き忘れた別の経路の
+    古い文脈は `release_bundle` も持たないので、これまでどおり記録を探す。"""
+    return bool(context.get(RELEASE_BUNDLE)) and not context.get(RELEASE_PR)
+
+
 # 出したリリースのリクエストの記録（ステートマシン全体の事象。`gate.requests`）
 REQUEST_ISSUED = _event_kind("request_issued")
 # 工程を無効にする事象の種類

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 
 import pytest
 from plan_decls import REPO
@@ -60,11 +61,17 @@ def test_4304_settle_follows_the_answer_once_per_read(now, plan_state):
     assert not isinstance(act, run_decide.Settle)
 
 
-def test_4304_no_settle_without_an_answer_or_in_a_cancelled_plan():
+def test_5119_settle_also_watches_the_question_while_it_waits_for_the_answer():
+    # 質問の間も、まとめた PR の HEAD が動いていないかを観測のたびに照らす（I6）
     waiting = {"phase": "ready", "batch": ["request-1"], "ready": "request-2"}
-    for snap in (snapshot_with_release(waiting), snapshot_with_release(_answered_release(), state="cancelled")):
-        act, _ = decide_release(run_decide.RunState(), Done(Observe(), snap))
-        assert not isinstance(act, run_decide.Settle)
+    act, _ = decide_release(run_decide.RunState(), Done(Observe(), snapshot_with_release(waiting)))
+    assert act == run_decide.Settle("request-2")
+
+
+def test_4304_no_settle_in_a_cancelled_plan():
+    snap = snapshot_with_release(_answered_release(), state="cancelled")
+    act, _ = decide_release(run_decide.RunState(), Done(Observe(), snap))
+    assert not isinstance(act, run_decide.Settle)
 
 
 def test_4304_settle_failures_in_a_row_end_in_telling():
@@ -90,20 +97,21 @@ def test_4304_perform_hands_the_settle_act_to_the_durable_step(monkeypatch, tmp_
 # --- advance_settle（承認の後のマージの起動・結果の記録・片付け） -----------------------------------------------
 
 
-def _sprint_lane(st, pid):
-    """レーン a の最初の行を実行中にして、そのスプリントを指すレーンのリリースのリクエストを開く。（リクエスト, スプリントの ID）。"""
+def _sprint_lane(st, pid, extra=None):
+    """レーン a の最初の行を実行中にして、そのスプリントを指すレーンのリリースのリクエストを開く。（リクエスト, スプリントの ID）。
+    `extra` はリクエストの中身へ足す値（`prs`・`heads`）。"""
     with store.transaction(st) as conn:
         view, rows = lane.read_view(conn, pid)
         sid = store.create_machine(conn, ("sprint", REPO, "a-1"), view.lanes["a"].machine_id, None, [])
         lane.start_row(conn, pid, "a", rows["a"][0].key, sid)
-    body = {"kind": RELEASE_KIND, "lane": "a", "pr": 10, "id": "lane-release-1", "sprint_state": sid}
+    body = {"kind": RELEASE_KIND, "lane": "a", "pr": 10, "id": "lane-release-1", "sprint_state": sid, **(extra or {})}
     return open_request(st, pid, body, "organizer"), sid
 
 
-def _answered(st, where, hub, result="approved", level=None):
+def _answered(st, where, hub, result="approved", level=None, extra=None):
     """組み立てて承認の質問を開き、回答を記録したところまで進める。（リクエスト, `release_ready`, スプリントの ID）。"""
     pid = where["plan_id"]
-    first, sid = _sprint_lane(st, pid)
+    first, sid = _sprint_lane(st, pid, extra)
     ready = ready_to_ask(st, where, hub, first)
     with store.transaction(st) as conn:
         plan.answer_request(conn, pid, ready, plan.RequestAnswer(result, "利用者の回答", "human"))
@@ -294,14 +302,15 @@ def test_4304_a_dispatched_merge_that_stays_unlisted_is_told(opened, where):
     assert ra.phase(read_plan(opened, pid))["phase"] == "answered"
 
 
-def test_4304_no_settle_before_the_answer(opened, where):
+def test_4304_nothing_is_done_before_the_answer(opened, where):
     pid = where["plan_id"]
     hub = _settle_hub()
     first = release_request(opened, pid)
     ready = ready_to_ask(opened, where, hub, first)
     hub.calls.clear()
-    assert rs.advance_settle(where, ready, hub.ports())["stale"] is True
-    assert hub.calls == []
+    # 質問の間も手は出る（HEAD の確かめ）が、回答の前はマージも記録もしない。照らす PR が無ければ何も読まない
+    assert rs.advance_settle(where, ready, hub.ports()) == {"ok": True, "step": "wait"}
+    assert hub.calls == [] and hub.pull_batches == [] and read_plan(opened, pid).requests[first].release is None
 
 
 def test_4304_the_gate_takes_the_recorded_result_while_the_request_is_open(opened, where, monkeypatch):
@@ -514,3 +523,214 @@ def test_4304_a_notice_after_the_plan_moved_on_is_stale_and_opens_nothing(opened
     got = tell(opened, where, monkeypatch, stop)
     assert got == {"ok": False, "stale": True, "detail": moved}
     assert set(read_plan(opened, pid).requests) == before[0]
+
+
+# --- まとめたスプリントの PR の HEAD の確かめ（I6）と、リクエストごとの結果（I7。#5119） --------------------------------------
+
+PINNED = {"prs": [10], "heads": {"10": "h10"}}
+
+
+def _pinned_hub():
+    """まとめたスプリントの PR #10（HEAD は h10）を未マージで持つ設定（`merge.commit` が `merge`）。"""
+    from strategy_fixture import section
+
+    from ndf.core.branch_strategy import Strategy
+
+    hub = FakeReleasePorts(
+        pulls={900: {"state": "open", "head": "c1"}, 10: {"state": "open", "head": "h10"}},
+        branches={"release/v1.0.1": "c1"},
+        strategy=Strategy(section("plugin")),
+    )
+    return hub
+
+
+def _asked(st, where, hub, extra=PINNED):
+    """未マージのスプリントの PR（#10。HEAD は h10）を組んで承認の質問を開いたところ。（リクエスト, `release_ready`）。"""
+    first, _sid = _sprint_lane(st, where["plan_id"], extra)
+    ready = ready_to_ask(st, where, hub, first)
+    hub.calls.clear()
+    hub.pull_batches.clear()
+    return first, ready
+
+
+def _answer(st, where, ready, result="approved"):
+    with store.transaction(st) as conn:
+        plan.answer_request(conn, where["plan_id"], ready, plan.RequestAnswer(result, "利用者の回答", "human"))
+
+
+def test_5119_the_question_is_checked_against_the_pinned_heads_in_one_batch_query(opened, where):
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    assert rs.advance_settle(where, ready, hub.ports()) == {"ok": True, "step": "wait"}
+    # まとめた PR だけを 1 回の照会で読む。書き込みは無い
+    assert hub.pull_batches == [(10,)] and hub.calls == []
+    assert read_plan(opened, where["plan_id"]).requests[first].release is None
+
+
+def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "withdraw"
+    view = read_plan(opened, pid)
+    reason = "#10 の HEAD が h10 から h11 へ動いた"
+    assert view.requests[first].release == {"result": "returned", "reason": reason, "batch": [first]}
+    assert view.requests[ready].closed is not None and ra.phase(view)["phase"] == "none"
+    # 承認の対象の PR を閉じてブランチを消す（承認されなかったときと同じ片付け）。マージの起動はしない
+    assert ("close", 900) in hub.calls and ("delete", "release/v1.0.1", "c1") in hub.calls
+    assert not any(c[0] == "dispatch" for c in hub.calls) and hub.branches == {}
+    assert _row_a(opened, pid).answered_seq > 0
+
+
+def test_5119_the_approved_question_is_checked_again_just_before_the_merge_is_dispatched(opened, where):
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "withdraw"
+    assert not any(c[0] == "dispatch" for c in hub.calls)
+    assert read_plan(opened, where["plan_id"]).requests[first].release["result"] == "returned"
+
+
+def test_5119_after_the_merge_is_dispatched_the_heads_are_not_checked_again(opened, where):
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    hub.bump = None
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    hub.pull_batches.clear()
+    hub.runs = [{**OWN_RUN, "status": "in_progress", "conclusion": None}]
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    assert hub.pull_batches == [] and read_plan(opened, where["plan_id"]).requests[first].release is None
+
+
+def test_5119_a_generation_without_prs_is_not_checked(opened, where):
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub, {"pr": 10})
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    assert hub.pull_batches == [] and read_plan(opened, where["plan_id"]).requests[first].release is None
+
+
+def _bundled(opened, where, hub):
+    """承認を記録し、マージの起動も済ませ、PR #900 が入ったところまで進める。"""
+    first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m1"}
+    hub.records[900] = {"version": "1.0.1", "release": 11}
+    return first, ready
+
+
+def test_5119_a_pr_in_the_approved_pr_is_released(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _bundled(opened, where, hub)
+    hub.reached[("m1", "h10")] = True
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+    done = read_plan(opened, pid).requests[first].release
+    assert (done["result"], done["version"], done["release"]) == ("released", "1.0.1", "11")
+
+
+def test_5119_a_commit_pushed_after_the_approval_is_returned_with_the_range(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _bundled(opened, where, hub)
+    # 承認した HEAD（h10）は入ったが、承認の後に PR へ積まれた h12 は入っていない
+    hub.pulls[10] = {"state": "open", "head": "h12"}
+    hub.reached[("m1", "h10")] = True
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+    done = read_plan(opened, pid).requests[first].release
+    assert done["result"] == "returned" and "1.0.1" in done["reason"] and "h10..h12" in done["reason"]
+    assert "release" not in done and _row_a(opened, pid).answered_seq > 0
+
+
+def test_5119_a_pr_that_did_not_get_into_the_approved_pr_is_returned(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _bundled(opened, where, hub)
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+    done = read_plan(opened, pid).requests[first].release
+    assert done == {"result": "returned", "reason": "承認の対象の PR に入っていなかった", "batch": [first]}
+
+
+def test_5119_a_pr_merged_before_the_assembly_is_released_when_it_is_under_the_approved_head(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    hub.pulls[10] = {"state": "merged", "head": "h10", "landed": True, "merge_commit": "m0"}
+    first, ready = _asked(opened, where, hub)
+    assert read_plan(opened, pid).assemblies[-1]["prs"] == []
+    _answer(opened, where, ready)
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert hub.pull_batches == []
+    hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m1"}
+    hub.records[900] = {"version": "1.0.1", "release": 11}
+    hub.reached[("c1", "m0")] = True
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+    assert read_plan(opened, pid).requests[first].release["result"] == "released"
+
+
+def test_5119_a_bundle_pr_is_recorded_when_it_got_in_with_the_version_of_the_merge_commit_and_no_release(opened, where):
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    view = read_plan(opened, pid)
+    bundle = replace(view.requests[ready], body={**view.requests[ready].body, "branch": "release/bundle-10"})
+    hub.bundle_versions[900] = "1.0.0"
+    # 版上げの PR と違い、リリース記録を待たず、PR が入ったことで記録する
+    assert ra.next_settle(rs._settle_seen(bundle, view, True, hub.ports()) | {"dispatched": True}) == "wait"
+    hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m1"}
+    hub.reached[("m1", "h10")] = True
+    seen = rs._settle_seen(bundle, view, True, hub.ports())
+    assert seen["landed"] and seen["released"] == {"version": "1.0.0", "release": None, "bundle": 900}
+    got = rs._recorded_results(bundle, view, seen, hub.ports())
+    assert got[first]["result"] == "released" and got[first]["version"] == "1.0.0" and "release" not in got[first]
+    # 後の工程がリリース記録を探さないよう、まとめの PR の番号を結果に残す（決定 5）
+    assert got[first]["bundle"] == 900
+
+
+# --- 判断だけの関数（外を呼ばない。#5119） ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "reach", "expected"),
+    [
+        ("bundled", {"saved": True, "current": True}, ("released", None)),
+        (
+            "bundled",
+            {"saved": True, "current": False},
+            ("returned", "承認したリリースのバージョン 1.2.3 の後に積まれたコミット a..b が入っていない"),
+        ),
+        ("bundled", {"saved": False, "current": False}, ("returned", "承認の対象の PR に入っていなかった")),
+        ("merged_before", {}, ("released", None)),
+        ("neither", {}, ("returned", "承認の対象の PR に入っていなかった")),
+    ],
+)
+def test_5119_verdict_of_follows_the_two_tables(path, reach, expected):
+    assert rs.verdict_of(path, reach, version="1.2.3", saved="a", current="b") == expected
+
+
+def _lane_request(key, heads, prs=None):
+    body = {"kind": RELEASE_KIND, "heads": heads, "prs": list(prs if prs is not None else [int(n) for n in heads])}
+    return lane.Request(key, "a", body, None)
+
+
+def test_5119_moved_heads_names_the_requests_whose_pinned_pr_changed():
+    requests = {"request-1": _lane_request("request-1", {"10": "a"}), "request-2": _lane_request("request-2", {"11": "c", "12": "d"})}
+    pulls = {
+        10: {"state": "open", "head": "b"},
+        11: {"state": "open", "head": "c"},
+        12: {"state": "merged", "head": "d", "landed": True},
+    }
+    got = rs.moved_heads(requests, ["request-1", "request-2"], {10, 11, 12}, pulls)
+    assert got == {"request-1": "#10 の HEAD が a から b へ動いた"}
+
+
+def test_5119_moved_heads_reads_only_the_pinned_prs_and_treats_a_closed_or_missing_pr_as_moved():
+    requests = {"request-1": _lane_request("request-1", {"10": "a"}), "request-2": _lane_request("request-2", {"11": "c"})}
+    # 10 は組み立てに載せていない（照らさない）。11 は閉じられた
+    got = rs.moved_heads(requests, ["request-1", "request-2"], {11}, {11: {"state": "closed", "head": "c"}})
+    assert list(got) == ["request-2"] and "#11" in got["request-2"]
+    assert list(rs.moved_heads(requests, ["request-1"], {10}, {10: None})) == ["request-1"]
