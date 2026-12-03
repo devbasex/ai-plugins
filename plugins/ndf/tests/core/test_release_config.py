@@ -88,7 +88,7 @@ def test_4795_release_differs_compares_only_the_release_section() -> None:
     assert release_config.release_differs(base, {**base, "release": {"form": "package-plugin", "tag": "v{version}"}})
 
 
-# --- 設定の版の読み取り（#5133） ---
+# --- 設定のバージョンの読み取り（#5133） ---
 
 OPENED = "2026-01-10T00:00:00Z"
 C = [f"{i:040x}" for i in range(1, 8)]  # C[0] が最も古いコミット
@@ -153,7 +153,7 @@ def test_5133_config_versions_without_updates_since_the_pull_opened_reads_no_tex
 
 
 def test_5133_config_versions_returns_the_unreadable_versions_instead_of_none() -> None:
-    """ファイルが無い版は None の要素、形が違う本文は文字列のまま入る。履歴ごと捨てない。"""
+    """ファイルが無いバージョンは None の要素、形が違う本文は文字列のまま入る。履歴ごと捨てない。"""
     hub = _Activity(
         _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
         {C[0]: None, C[1]: "[1]", C[3]: "{}"},
@@ -199,7 +199,7 @@ def test_5133_effective_commits_returns_the_commits_oldest_first_with_the_origin
 
 
 def test_5133_effective_commits_keeps_the_middle_commit_when_the_tip_goes_a_b_a() -> None:
-    """先端が A → B → A と動いても、途中の B のコミットを返す。"""
+    """HEAD が A → B → A と動いても、途中の B のコミットを返す。"""
     a, b = C[0], C[1]
     items = [
         _update(3, b, a, "2026-01-13T00:00:00Z"),
@@ -232,7 +232,7 @@ def test_5133_versions_since_without_news_returns_the_held_tip() -> None:
 
 
 def test_5133_versions_since_walks_back_to_the_opening_when_the_held_position_is_gone() -> None:
-    """前回の項目が一覧から消えていても、`branch_activity` は 1 回だけで、作成時刻まで遡った版を返す。"""
+    """前回の項目が一覧から消えていても、`branch_activity` は 1 回だけで、作成時刻まで遡ったバージョンを返す。"""
     hub = _Activity(
         _history(
             (C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-09T00:00:00Z"), (C[2], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")
@@ -256,7 +256,7 @@ def test_5133_versions_since_is_none_for_an_empty_response_or_a_failure() -> Non
 
 
 def test_5133_versions_since_does_not_mistake_the_last_a_for_the_held_position() -> None:
-    """先端が A → B → A と動いたとき、最後の A への更新（新しい ID）を前回の確認位置と取り違えず、B のコミットも返す。"""
+    """HEAD が A → B → A と動いたとき、最後の A への更新（新しい ID）を前回の確認位置と取り違えず、B のコミットも返す。"""
     a, b = C[0], C[1]
     items = [
         _update(3, b, a, "2026-01-13T00:00:00Z"),

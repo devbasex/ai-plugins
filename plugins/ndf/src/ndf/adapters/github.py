@@ -758,7 +758,7 @@ class GitHub:
         同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
         （読めなかった結果を同じ実行の中で読み直さない）。
         """
-        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}", "ref": f"refs/heads/{base}"})
+        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), **github_merge.config_variables(base, path)})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         return github_merge.file_at(self._repository_of(data), "object")
 
@@ -780,9 +780,7 @@ class GitHub:
         first = names[: max(size - 1, 0)]
         chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
-        data = self.graphql(
-            github_pulls.branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}", "ref": f"refs/heads/{base}"}
-        )
+        data = self.graphql(github_pulls.branch_file_query(body), {**self._owner_name(), **github_merge.config_variables(base, path)})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -899,10 +897,8 @@ class GitHub:
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)
         if expect is not None:
-            state = self.repository(
-                github_merge.VERIFY_QUERY,
-                {"number": int(number), "expr": f"{expect.base}:{expect.config_path}", "ref": f"refs/heads/{expect.base}"},
-            )
+            variables = {"number": int(number), **github_merge.config_variables(expect.base, expect.config_path)}
+            state = self.repository(github_merge.VERIFY_QUERY, variables)
             stop = self._verify_before_send(number, state, expect)
             if stop is not None:
                 return stop
@@ -956,10 +952,8 @@ class GitHub:
         variables: dict[str, Any] = {"number": int(pull.number), "branch": pull.base_ref}
         if expect is None:
             return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables)
-        return self.repository(
-            github_merge.MERGE_QUEUE_VERIFY_QUERY,
-            {**variables, "expr": f"{expect.base}:{expect.config_path}", "ref": f"refs/heads/{expect.base}"},
-        )
+        variables.update(github_merge.config_variables(expect.base, expect.config_path))
+        return self.repository(github_merge.MERGE_QUEUE_VERIFY_QUERY, variables)
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が

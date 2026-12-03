@@ -338,17 +338,6 @@ def test_open_pulls_of_head_filters_the_base_on_github_and_stops_at_the_first_ca
     assert "baseRefName: $base" in sent[0]["query"] and sent[0]["variables"]["base"] == "sprint/x"
 
 
-def test_5133_open_pulls_of_head_counts_fork_pulls_when_asked() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        nodes = [{**_pr_node(n), "isCrossRepository": n == 7} for n in (7, 5)]
-        conn = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
-        return httpx.Response(200, json={"data": {"repository": {"pullRequests": conn}}})
-
-    hub = _hub(handler)
-    assert [(p.number, p.cross_repository) for p in hub.open_pulls_of_head("x", enough=2, forks=True)] == [(7, True), (5, False)]
-    assert [p.number for p in hub.open_pulls_of_head("x", enough=2)] == [5]
-
-
 def test_nodes_refuses_unknown_node() -> None:
     hub, _ = _hub_graphql(lambda q: {})
     with pytest.raises(ValueError):

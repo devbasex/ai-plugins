@@ -155,8 +155,8 @@ class FileAt(NamedTuple):
     repo: str
     text: Optional[str]
     oid: Optional[str]
-    # 読んだ時点のマージ先のブランチの先端のコミット ID（`tip: ref(...) { target { oid } }`）。読まなければ None。設定の版の履歴が
-    # 判定に使ったコミットまでつながるかの照合に使う（#5133）
+    # 読んだ時点のマージ先のブランチの HEAD のコミット ID（`tip: ref(...) { target { oid } }`）。読まなければ None。設定のバージョンの
+    # 履歴が判定に使ったコミットまでつながるかを確かめるのに使う（#5133）
     tip: Optional[str] = None
 
 
@@ -363,6 +363,11 @@ def file_at(repo: dict, key: str) -> FileAt:
     blob = node if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
     text = blob.get("text") if blob is not None and isinstance(blob.get("text"), str) else None
     return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None, tip_of(repo))
+
+
+def config_variables(base: str, path: str) -> dict[str, str]:
+    """マージ先 `base` の設定 `path` の本文（`$expr`）と、ブランチの HEAD（`$ref`）を読む問い合わせの変数。"""
+    return {"expr": f"{base}:{path}", "ref": f"refs/heads/{base}"}
 
 
 def tip_of(repo: dict) -> Optional[str]:

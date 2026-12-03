@@ -39,6 +39,8 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
 # 一覧の 1 ページの件数（REST と GraphQL の上限。ページ数の上限は contracts/limits/ の github.check-runs・github.list-pages）
 PER_PAGE = 100
 
+CREATED_AT = "createdAt"  # GraphQL の節点の作成時刻の項目（PR・コメント・イベント）
+
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
     " title isInMergeQueue isCrossRepository mergeable createdAt"
@@ -211,7 +213,7 @@ class Pull(NamedTuple):
     title: str = ""  # PR の題（承認の質問の文を作る。#4446）
     cross_repository: bool = False  # head のブランチがフォークにあるか
     mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
-    created_at: str = ""  # PR を開いた時刻（REST の `created_at`・GraphQL の `createdAt`）。設定の版を特定する起点（#5133）。読めなければ空
+    created_at: str = ""  # PR を開いた時刻（REST の `created_at`・GraphQL の `createdAt`）。設定のバージョンの起点（#5133）。無ければ空
 
     @property
     def authored(self) -> Authored:
@@ -239,7 +241,7 @@ class Pull(NamedTuple):
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
             merge_sha=_oid_of(raw.get("mergeCommit")),
             cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
-            created_at=text_of(raw.get("createdAt")),
+            created_at=text_of(raw.get(CREATED_AT)),
         )  # fmt: skip
 
 

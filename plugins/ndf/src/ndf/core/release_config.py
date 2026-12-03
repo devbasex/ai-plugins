@@ -194,8 +194,8 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
 
 
 class Versions(NamedTuple):
-    """PR を開いてから確かめた設定（`.ndf/project.json`）の版の本文（ファイルが無い版は None、形が違う版は文字列のまま）と、
-    履歴の先端（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。"""
+    """PR を開いてから確かめた設定（`.ndf/project.json`）のバージョンの本文（ファイルが無いものは None、形が違うものは文字列のまま）と、
+    履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。"""
 
     texts: list[Optional[str]]
     tip: str
@@ -203,7 +203,7 @@ class Versions(NamedTuple):
 
 
 class Since(NamedTuple):
-    """送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）、本文をまだ読んでいないコミット（`commits`）、
+    """送信の直前に履歴の差分を読んだ結果。本文を確かめ済みのバージョン（`texts`）、本文をまだ読んでいないコミット（`commits`）、
     読んだ履歴の最も新しい更新後のコミット（`tip`）とその項目の ID。"""
 
     texts: list[Optional[str]]
@@ -216,7 +216,7 @@ def _time(value: Any) -> Optional[datetime]:
     """ISO 8601 の時刻（`...Z` を含む）を読む。形が違えば None。"""
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
-    except ValueError:
+    except ValueError:  # noqa: NDF401 ネットワーク: GitHub が返した時刻の形が違えば None で返し、その項目を起点にしない
         return None
 
 
@@ -254,9 +254,9 @@ def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], ti
 
 
 def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]:
-    """PR を開いてからマージ先 `base_ref` で有効だった設定の版を返す。履歴や本文の照会の失敗と、有効だった版を特定できないとき
+    """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。履歴や本文の照会の失敗と、有効だったバージョンを特定できないとき
     （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
-    読めない版（ファイルが無い・形が違う）を含んでも None にせず、その版も含めて返す。"""
+    読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。"""
     if not created_at or not tip:
         return None
     try:
@@ -265,7 +265,7 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
             return None
         commits, last_id, origin = found
         texts = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else []
-    except GitHubError:
+    except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
     return Versions(texts, commits[-1] if commits else origin["after"], last_id)
 
@@ -281,7 +281,7 @@ def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) 
         found = effective_commits(
             chain([first], updates), lambda u: u.get("id") == held.last_id or _opened_before(u, created_at), first["after"]
         )
-    except GitHubError:
+    except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
     if found is None:
         return None

@@ -202,7 +202,7 @@ def test_4795_compare_contains_reads_the_status_once(status: str, contains: bool
 
 
 def test_5133_branch_file_reads_the_tip_of_the_base_branch() -> None:
-    """設定を読んだ時点のマージ先の先端のコミットが `FileAt.tip` に入り、読めなければ None（#5133）。"""
+    """設定を読んだ時点のマージ先の HEAD のコミットが `FileAt.tip` に入り、読めなければ None（#5133）。"""
     data = {
         "viewer": VIEWER,
         "repository": {"nameWithOwner": REPO, "object": {"oid": "c1", "text": "{}"}, "tip": {"target": {"oid": "t" * 40}}},
