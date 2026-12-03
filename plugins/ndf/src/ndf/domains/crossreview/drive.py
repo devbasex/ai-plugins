@@ -558,7 +558,7 @@ def _wants_tracks(run: _Run, touched: Optional[leftover_decide.Touched]) -> bool
         return False
     rows = run.journal.rows
     return any(
-        rows[fid].get(md.REVIEW_ITEM) and drive_heavy.is_heavy(rows[fid].get("severity")) and not run.journal.passed(fid, touched)
+        rows[fid].get(md.REVIEW_ITEM) and drive_heavy.heavy_severity(rows[fid].get("severity")) and not run.journal.passed(fid, touched)
         for fid in run.journal.fresh
     )
 
