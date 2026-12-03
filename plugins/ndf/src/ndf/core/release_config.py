@@ -275,7 +275,7 @@ def _texts_at(hub: GitHub, commits: list[str]) -> tuple[list[Optional[str]], boo
     for start in range(0, len(commits), size):
         try:
             texts += hub.files_at(commits[start : start + size], production_merge.PROJECT_FILE)
-        except GitHubError:  # noqa: NDF401 ネットワーク: 失敗の前に読めた本文は捨てず、呼び手が工程の PR の根拠に使う（#5133）
+        except GitHubError:  # 失敗の前に読めた本文は捨てず、呼び手が工程の PR の根拠に使う（#5133）
             return texts, False
     return texts, True
 
