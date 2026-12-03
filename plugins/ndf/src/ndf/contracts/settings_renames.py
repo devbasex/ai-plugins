@@ -182,7 +182,7 @@ def legacy_keys(file: str, data: Mapping[str, Any]) -> list[LegacyKey]:
     return found
 
 
-# 元の clone のパスが分からないときに `--root` へ書く置き場所の印
+# 元の clone のパスが分からないときに `--root` へ書く仮の値
 ROOT_PLACEHOLDER = "<元の clone>"
 
 
