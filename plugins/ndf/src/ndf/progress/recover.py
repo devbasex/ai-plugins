@@ -12,17 +12,21 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
-import tempfile
+import secrets
+import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters import git_parse
-from ndf.contracts import result
+from ndf.contracts import result, worker_paths
+from ndf.contracts.worker_kinds import read_values
 from ndf.core import durable_locks, places, route
+from ndf.core.route import launch_scripts
 from ndf.progress import approval_decide, command, invoke, model, plan_runs, run_failed, stages, store
 from ndf.progress.folding import Recovery, recovery_records, step_location, step_progress
 from ndf.progress.run_view import (
@@ -43,19 +47,31 @@ from ndf.progress.run_view import (
 TOOL = run_failed.TOOL
 # 開き直しで進みが記録されていない工程の状態
 PENDING = model.rules()[("sprint", "created")].state
-# 元の clone の `.ndf/review.json` の状態（`settings_state`）。書けるのは無いか有効なときだけ
-ABSENT, WRITABLE, LINKED, LEGACY, INVALID = "absent", "writable", "linked", "legacy", "invalid"
+# 元の clone の `.ndf/review.json` の状態（`settings_state`）。書けるのは無いか有効で、置くディレクトリに書き込めるときだけ
+ABSENT, WRITABLE, LINKED, LEGACY, INVALID, READ_ONLY = "absent", "writable", "linked", "legacy", "invalid", "read_only"
 SETTABLE = (ABSENT, WRITABLE)
 # 設定の形（表 ndf-files の行 review のスキーマ）と、書き換えを 1 つずつにするロックのファイル（保存先の根の下）
 REVIEW_SCHEMA = "schemas/ndf-settings/review.schema.json"
 LOCK_NAME = "review-settings.lock"
-# 設定が無いときに作る中身（version 1 は重点 `focus` を必須にするので、空の重点を置く）
+# 同じステートマシンへの `recover` を 1 つずつにするロックのファイル（保存先の根の下。`{}` はステートマシンの ID）
+RECOVER_LOCK = "recover-{}.lock"
+# 設定が無いときに作る中身。cross-review が読むのは version 1 だけで、version 1 は重点 `focus` を必須にするので空の重点を置く
 NEW_SETTINGS: dict[str, Any] = dict(version=1, focus=[])
+READ_VERSION = NEW_SETTINGS["version"]
 # 予備延長枠の基本の大きさのキー（`limits` の下）と、旧版のキー
 EXTENSION_KEY, LEGACY_KEY = "extension_rounds", "rounds"
 # 工程を動かす操作（`argparse.Namespace`・打った場所・保存先 → 結果 JSON）
 Move = Callable[[argparse.Namespace, Path, store.Store], dict[str, Any]]
-Read = Callable[[Path], Optional[bytes]]
+# 設定のディレクトリの記述子から `review.json` の中身を読む（無ければ None）
+Read = Callable[[int], Optional[bytes]]
+
+
+class Blocked(Exception):
+    """書き換えの直前に、設定が書けない状態（`settings_state` の値）だった。"""
+
+    def __init__(self, state: str) -> None:
+        super().__init__(state)
+        self.state = state
 
 
 # --- 元の clone の設定 ----------------------------------------------------------------------------
@@ -66,25 +82,52 @@ def review_path(main: Path) -> Path:
     return main / places.file_relpath("review")
 
 
+# 設定のファイルの名前（`.ndf` の下）
+REVIEW_NAME = Path(places.file_relpath("review")).name
+
+
+def _content_state(raw: Optional[bytes]) -> str:
+    """設定の中身の状態。無ければ `absent`、`limits` に旧版の `rounds` があれば `legacy`、cross-review が受け付ける形（version 1
+    でスキーマに合う）なら `writable`、ほか（読めない・JSON でない・version 2 と 3・形の誤り）は `invalid`。"""
+    if raw is None:
+        return ABSENT
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return INVALID
+    held = doc.get("limits") if isinstance(doc, dict) else None
+    if isinstance(held, dict) and LEGACY_KEY in held:
+        return LEGACY
+    version = doc.get("version") if isinstance(doc, dict) else None
+    if isinstance(version, bool) or version != READ_VERSION or contracts.schema_errors(doc, REVIEW_SCHEMA):
+        return INVALID
+    return WRITABLE
+
+
+def _writable_dir(path: Path) -> bool:
+    """`path`（無ければ、あるうちで最も近い祖先）に、ファイルを作って置き換えられるか。"""
+    here = path
+    while not here.exists() and here != here.parent:
+        here = here.parent
+    return os.access(here, os.W_OK | os.X_OK)
+
+
 def settings_state(main: Path) -> str:
-    """元の clone の `.ndf/review.json` の状態。`linked`（`.ndf` か `review.json` がリンク）・`absent`・`legacy`（`limits` に旧版の
-    `rounds`）・`invalid`（読めない・JSON でない・ほかの形の誤り）・`writable` のどれか。
+    """元の clone の `.ndf/review.json` の状態。`linked`（`.ndf` か `review.json` がリンク）・`legacy`・`invalid`（`_content_state`）・
+    `read_only`（置くディレクトリに書き込めない）・`absent`・`writable` のどれか。
 
     `legacy` と `invalid` を分けるのは、`ndf settings migrate` が効くのが `legacy` だけだからである（JSON として読めない設定では
     移行のコマンドも止まる）。"""
     path = review_path(main)
     if path.parent.is_symlink() or path.is_symlink():
         return LINKED
-    if not path.exists():
-        return ABSENT
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        state = _content_state(_raw(path))
+    except OSError:
         return INVALID
-    held = doc.get("limits") if isinstance(doc, dict) else None
-    if isinstance(held, dict) and LEGACY_KEY in held:
-        return LEGACY
-    return INVALID if contracts.schema_errors(doc, REVIEW_SCHEMA) else WRITABLE
+    if state in SETTABLE and not _writable_dir(path.parent):
+        return READ_ONLY
+    return state
 
 
 def blocked_detail(main: Path, state: str) -> str:
@@ -99,6 +142,8 @@ def blocked_detail(main: Path, state: str) -> str:
             f"{path} の limits.rounds は廃止した。ndf settings migrate --root {main} で示された差分を確かめ、示された --apply <差分のハッシュ> を"
             "付けて打ち直して適用してから、同じ recover を打ち直す"
         )
+    if state == READ_ONLY:
+        return f"{path.parent} に書き込めず、{path} を置き換えられない。書き込めるようにしてから、同じ recover を打ち直す"
     return f"{path} を読めないか形が違う。JSON として読める正しい形に直してから、同じ recover を打ち直す"
 
 
@@ -121,11 +166,59 @@ def _settings_doc(raw: Optional[bytes]) -> tuple[dict[str, Any], Optional[int]]:
     return doc, value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _temp(path: Path, doc: Mapping[str, Any]) -> Path:
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
-    return Path(name)
+def _open_dir(folder: Path) -> int:
+    """設定のディレクトリ（無ければ作る）を、リンクをたどらずに開いた記述子。リンクなら `Blocked`（`linked`）。
+
+    以後の読み取り・一時ファイル・置き換えはこの記述子を基準に行う。ロックを待つ間に `.ndf` がリンクへ変わっても、検証した
+    ディレクトリの外を書き換えないためである。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise Blocked(LINKED) from None
+        raise
+
+
+def _read_at(dir_fd: int) -> Optional[bytes]:
+    """記述子 `dir_fd` のディレクトリの `review.json`（無ければ None）。リンクなら `Blocked`（`linked`）。"""
+    try:
+        fd = os.open(REVIEW_NAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 設定が無いことを None で返し、書き換えが空の重点の設定を作る
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise Blocked(LINKED) from None
+        raise
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
+
+
+def _temp(dir_fd: int, doc: Mapping[str, Any]) -> str:
+    """記述子 `dir_fd` のディレクトリに書いた一時ファイルの名前。今の `review.json` があれば、そのアクセス権を写す。"""
+    try:
+        mode: Optional[int] = stat.S_IMODE(os.stat(REVIEW_NAME, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        mode = None
+    name = f".{REVIEW_NAME}.{secrets.token_hex(8)}"
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=dir_fd)
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+    except BaseException:
+        os.unlink(name, dir_fd=dir_fd)
+        raise
+    return name
+
+
+def _checked_doc(raw: Optional[bytes]) -> tuple[dict[str, Any], Optional[int]]:
+    """ロックの中で読んだ中身を確かめ、書ける形でなければ `Blocked`。書けるなら `_settings_doc` の値。"""
+    state = _content_state(raw)
+    if state not in SETTABLE:
+        raise Blocked(state)
+    return _settings_doc(raw)
 
 
 def write_extension_rounds(
@@ -134,44 +227,63 @@ def write_extension_rounds(
     lock: Path,
     *,
     on_replace: Optional[Callable[[Optional[int], int], None]] = None,
-    read: Read = _raw,
+    read: Read = _read_at,
 ) -> tuple[Optional[int], int]:
     """元の clone の `limits.extension_rounds` を、今の値より大きいときだけ `value` にし、（前の値, 後の値）を返す。
 
     書かなかったときは読んだ値を前と後の両方に入れる。ファイルが無ければ `NEW_SETTINGS` で作り、`limits` の外の設定項目と `limits` の
-    ほかのキーを保つ。`recover` どうしは `lock` の排他で読み取りから置き換えまでを 1 つずつにする。手での編集はロックを取らない
-    ので、一時ファイルを書いた後、置き換えの直前に読み直し、変わっていれば最新の内容で判定し直す。`on_replace` は置き換えの直前に
-    （前の値, 後の値）で呼ぶ（事象 `recovery_applying` を書く口）。"""
-    path = review_path(main)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ほかのキーと、今のファイルのアクセス権を保つ。`recover` どうしは `lock` の排他で読み取りから置き換えまでを 1 つずつにし、
+    リンク・version・形はロックの中で、置き換える対象のディレクトリを開いて確かめる（書けなければ `Blocked`）。
+
+    `on_replace` は一時ファイルを書いた後に 1 回だけ（前の値, 後の値）で呼ぶ（事象 `recovery_applying` を書く口）。手での編集は
+    ロックを取らないので、`on_replace` の後、置き換えの直前に読み直し、変わっていれば一時ファイルを捨てて最新の内容から組み直す。
+    一時ファイルは、置き換えなかったときは失敗や中断でも消す。"""
     with durable_locks.exclusive_lock(lock):
-        raw = read(path)
-        while True:
-            doc, current = _settings_doc(raw)
-            if current is not None and current >= value:
-                return current, current
-            held = doc["limits"] if isinstance(doc.get("limits"), dict) else {}
-            tmp = _temp(path, {**doc, "limits": {**held, EXTENSION_KEY: value}})
-            latest = read(path)
+        dir_fd = _open_dir(review_path(main).parent)
+        try:
+            return _replace_in(dir_fd, value, on_replace, read)
+        finally:
+            os.close(dir_fd)
+
+
+def _replace_in(
+    dir_fd: int, value: int, on_replace: Optional[Callable[[Optional[int], int], None]], read: Read
+) -> tuple[Optional[int], int]:
+    raw = read(dir_fd)
+    announced = on_replace is None
+    while True:
+        doc, current = _checked_doc(raw)
+        if current is not None and current >= value:
+            return current, current
+        held = doc["limits"] if isinstance(doc.get("limits"), dict) else {}
+        tmp: Optional[str] = _temp(dir_fd, {**doc, "limits": {**held, EXTENSION_KEY: value}})
+        try:
+            if not announced:
+                assert on_replace is not None
+                on_replace(current, value)
+                announced = True
+            latest = read(dir_fd)
             if latest != raw:
-                tmp.unlink()
                 raw = latest
                 continue
-            if on_replace is not None:
-                on_replace(current, value)
-            os.replace(tmp, path)
+            os.replace(tmp, REVIEW_NAME, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            tmp = None
             return current, value
+        finally:
+            if tmp is not None:
+                os.unlink(tmp, dir_fd=dir_fd)
 
 
 # --- 止まった工程の結果に載せる続け方 ----------------------------------------------------------------
 
 
 def clone_root(root: Path) -> Optional[Path]:
-    """保存先の根から求めた元の clone（主 worktree）。求められなければ None。"""
-    try:
-        return places.main_dir(root)
-    except places.PlaceError:  # noqa: NDF401 外部コマンド: git で主 worktree を求められなければ、設定を書けないものとして A を載せない
+    """保存先の根 `root` から求めた元の clone（主 worktree）。保存先の根は、コマンドの開始で主 worktree の下（表 locations の行
+    `ndf-state`）に求めた場所なので、その相対パスを外して得る（git を打ち直さない）。形が合わなければ None（A を載せない）。"""
+    rel = Path(places.relpath(places.STATE)).parts
+    if root.parts[-len(rel) :] != rel:
         return None
+    return root.parents[len(rel) - 1]
 
 
 def machine_repo(st: store.Store, machine_id: str) -> Optional[str]:
@@ -182,12 +294,34 @@ def machine_repo(st: store.Store, machine_id: str) -> Optional[str]:
 
 
 def restart_of(work_dir: Path) -> run_failed.Restart:
-    """打ち直しの再開点（`invoke.plan_start` と同じ規則）。前の回の記録が無いか読めなければ `known` が偽。"""
+    """打ち直しの再開点（`invoke.plan_start` と同じ規則）。前の回の記録が無いか読めなければ `known` が偽。記録は 1 回だけ読む。"""
     try:
-        record, _ = plan_runs.previous(work_dir)
-        return run_failed.Restart(True, invoke.plan_start(work_dir)) if record is not None else run_failed.Restart(False)
+        record, done = plan_runs.previous(work_dir)
+        return run_failed.Restart(True, invoke.plan_start_from(work_dir, record, done)) if record is not None else run_failed.Restart(False)
     except (OSError, ValueError, KeyError, contracts.ContractError, route.RouteError):
         return run_failed.Restart(False)
+
+
+# 既定のレビューの起動の並び（`launch_scripts.review_launch`）のうち、組む時点で決まる 2 つの値の目印
+_ARG0, _BASE = "\0arg0", "\0base"
+
+
+def is_default_review(template: str, review: Any) -> bool:
+    """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。"""
+    shape = launch_scripts.review_launch(template, _ARG0, _BASE)
+    if not isinstance(review, list) or len(review) != len(shape) or not all(isinstance(x, str) for x in review):
+        return False
+    return all(got == want or want in (_ARG0, _BASE) for got, want in zip(review, shape))
+
+
+def launched_by_default(work_dir: Path, template: str) -> bool:
+    """止まったプランが既定のレビューの起動を使ったか。打ち直しは保存先の `values.json` の差し込みをそのまま使うので
+    （`invoke._prepared`）、工程の作業場所の設定を組み込んだその値で決める。値が無いか読めなければ偽。"""
+    try:
+        held = read_values(work_dir)
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 起動の値を読めなければ既定とは確かめられないので、A を載せない
+        return False
+    return held is not None and held["plan"] == template and is_default_review(template, held["values"].get("review"))
 
 
 def _plan_step(s: stages.StageDef, step: Any) -> Optional[stages.StepDef]:
@@ -215,20 +349,29 @@ def review_pr_url(v: View, s: stages.StageDef, repo: Optional[str]) -> str:
 
 
 def recovery_metrics(
-    v: View, s: stages.StageDef, ev: model.Event, gaps: list[dict[str, str]], st: store.Store, *, writable: Optional[bool] = None
+    v: View,
+    s: stages.StageDef,
+    ev: model.Event,
+    gaps: list[dict[str, str]],
+    st: store.Store,
+    *,
+    writable: Optional[bool] = None,
 ) -> Optional[dict[str, Any]]:
     """失敗の事象 `ev` で止まった工程 `s` の `metrics.recovery`。対象の停止でなければ None（何も読まない）。
 
-    `writable` を渡すと、元の clone の設定を読まずにその値を `settings_writable` にする（`recover` が組み直すとき）。"""
+    `writable` を渡すと、元の clone の設定を読まずにその値を `settings_writable` にする
+    （`recover` が組み直すとき）。"""
     step = _plan_step(s, event_payload(ev).get("step"))
     if step is None or not run_failed.recovery_target(step.args["plan"], gaps):
         return None
+    template = step.args["plan"]
     work_dir = work_root(st.root, v.machine_id) / s.id / step_location(step.id, step_progress(v, s.name))
-    main = clone_root(st.root)
-    settable = writable if writable is not None else main is not None and settings_state(main) in SETTABLE
-    by_default = main is not None and invoke.review_by_default(main)
+    if writable is None:
+        main = clone_root(st.root)
+        writable = main is not None and settings_state(main) in SETTABLE
+    by_default = launched_by_default(work_dir, template)
     earlier = earlier_stages(v, s)
-    stop = run_failed.Stop(v.machine_id, s.name, ev.seq, step.args["plan"], gaps, restart_of(work_dir), settable, by_default, earlier)
+    stop = run_failed.Stop(v.machine_id, s.name, ev.seq, template, gaps, restart_of(work_dir), writable, by_default, earlier)
     out = run_failed.recovery_of(stop)
     out["pr"] = review_pr_url(v, s, machine_repo(st, v.machine_id))
     answered = recovery_records(v.stage_events(s.name), ev.seq).answered
@@ -258,6 +401,18 @@ def _append(st: store.Store, machine_id: str, kind: str, stage: str, payload: di
     command._append(st, machine_id, lambda rev, _snap, _events: [model.EventDraft(kind, CONDUCTOR, stage, payload=payload, rev=rev)])
 
 
+def _append_answer(st: store.Store, machine_id: str, stage: str, answered: dict[str, Any]) -> None:
+    """回答を記録する。同じ停止の回答が既にあれば書かない（確かめと追記を同じトランザクションで行い、停止ごとに回答を 1 つにする）。"""
+
+    def build(rev: int, _snap: stages.Snapshot, events: list[model.Event]) -> list[model.EventDraft]:
+        mine = [e for e in events if e.draft.row_key == stage]
+        if recovery_records(mine, answered["stop"]).answered is not None:
+            return []
+        return [model.EventDraft(RECOVERY_ANSWERED, CONDUCTOR, stage, payload=answered, rev=rev)]
+
+    command._append(st, machine_id, build)
+
+
 def _int_value(text: Optional[str]) -> Optional[int]:
     return int(text) if text is not None and text.isdigit() else None
 
@@ -274,12 +429,21 @@ def _same_answer(answered: Mapping[str, Any], a: argparse.Namespace) -> None:
         raise _Stop("precondition", f"停止 {a.stop} には回答が記録済み（{_answer_text(answered)}）。違う回答は受けない")
 
 
-def _checked_answer(v: View, s: stages.StageDef, a: argparse.Namespace, st: store.Store) -> dict[str, Any]:
-    """記録の無い停止への回答を確かめ、記録する中身を返す。満たさなければ何も書かずに `_Stop`。"""
+def _current_failure(v: View, s: stages.StageDef, stop: int) -> model.Event:
+    """工程 `s` の今の停止（失敗の事象）。`stop` と違えば、何も書かずに `_Stop`。"""
     ev = last_event(v.row_events(s.name), FAILED)
-    if s.name not in v.rows or v.rows[s.name].state != "failed" or ev is None or ev.seq != a.stop:
-        now = f"（今の停止は事象 {ev.seq}）" if ev is not None and s.name in v.rows and v.rows[s.name].state == "failed" else ""
-        raise _Stop("precondition", f"--stop {a.stop} は工程 {s.name} の今の停止でない{now}")
+    failed = s.name in v.rows and v.rows[s.name].state == "failed"
+    if not failed or ev is None or ev.seq != stop:
+        now = f"（今の停止は事象 {ev.seq}）" if ev is not None and failed else ""
+        raise _Stop("precondition", f"--stop {stop} は工程 {s.name} の今の停止でない{now}")
+    return ev
+
+
+def _checked_answer(v: View, s: stages.StageDef, a: argparse.Namespace, st: store.Store) -> dict[str, Any]:
+    """記録の無い停止への回答を確かめ、記録する中身を返す。満たさなければ何も書かずに `_Stop`。
+
+    閲覧範囲を利用者に限れない保存先（`Store.private` が偽）には回答の文を残さない。再送に要るのは選択肢・値・戻し先だけだからである。"""
+    ev = _current_failure(v, s, a.stop)
     p = event_payload(ev)
     gaps = run_failed.failed_gaps(p["cause"] if isinstance(p.get("cause"), dict) else {}, p.get("step"), p.get("gaps"))
     rec = recovery_metrics(v, s, ev, gaps, st, writable=True)
@@ -297,7 +461,7 @@ def _checked_answer(v: View, s: stages.StageDef, a: argparse.Namespace, st: stor
         _require_settable(st)
     elif a.value is not None:
         raise _Stop("invalid", "--value は extend だけが受ける")
-    keys = {"answer": a.answer, "by": a.by, "via": a.via, "answer_id": a.answer_id}
+    keys = {"answer": a.answer if st.private else None, "by": a.by, "via": a.via, "answer_id": a.answer_id}
     return {"stop": a.stop, "choice": a.choice, "value": value, "to": a.to, **keys}
 
 
@@ -324,6 +488,8 @@ def _apply(st: store.Store, machine_id: str, stage: str, answered: Mapping[str, 
 
     try:
         before, after = write_extension_rounds(main, value, lock, on_replace=None if rec.applying is not None else applying)
+    except Blocked as exc:
+        raise _Stop("invalid", blocked_detail(main, exc.state)) from None
     except (OSError, ValueError) as exc:
         raise _Stop("precondition", f"{path} を書き換えられない（打ち直すと書き換えから続く）: {exc}") from None
     applied: dict[str, Any] = {"stop": stop, "path": path, "before": before, "after": after, "confirmed": before != after}
@@ -339,35 +505,58 @@ def _move_args(machine_id: str, stage: str, answered: Mapping[str, Any], reason:
     return argparse.Namespace(machine_id=machine_id, stage=target, reason=reason, later=later, carry=False)
 
 
-def _recovered(machine_id: str, stage: str, answered: Mapping[str, Any]) -> dict[str, Any]:
+def _recovered(machine_id: str, stage: str, answered: Mapping[str, Any], warnings: Any = None) -> dict[str, Any]:
+    """成功の結果。工程を動かした操作の警告（質問の取り下げ・GitHub の進捗の同期など）を引き継ぐ。"""
     summary = f"工程 {stage} の停止 {answered['stop']} への回答（{_answer_text(answered)}）を記録して実行した。続きは next で流す"
-    return result.result(
+    out = result.result(
         TOOL, result.OK, summary, metrics={"machine_id": machine_id, "stage": stage}, next=run_failed.cmd("next", machine_id)
     )
+    return command.with_warnings(out, after=[str(w) for w in warnings] if isinstance(warnings, list) else [])
+
+
+def _reason_of(answered: Mapping[str, Any]) -> str:
+    return run_failed.recovery_reason(answered["stop"], answered["choice"], answered.get("value"), answered["by"], answered["via"])
+
+
+def _moved(v: View, answered: Mapping[str, Any]) -> bool:
+    """この停止への回答の操作（工程を動かす事象）が済んでいるか。理由の文で見分ける。"""
+    reason = _reason_of(answered)
+    return any(ev.draft.reason == reason for ev in v.events)
 
 
 def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:
-    """`ndf progress recover`。済んだ処理は事象から読んで飛ばし、同じ回答の再送には 1 回目と同じ成功の結果を返す。"""
-    try:
+    """`ndf progress recover`。済んだ処理は事象から読んで飛ばし、同じ回答の再送には成功の結果を返す。
+
+    同じステートマシンへの `recover` は、確かめから工程を動かすまでをロックで 1 つずつにする。同じ回答を同時に送っても、
+    後の呼び出しは先の操作の完了を記録から読んで成功を返し、操作を 2 回行わない。"""
+    with durable_locks.exclusive_lock(st.root / RECOVER_LOCK.format(a.machine_id)):
+        try:
+            return _recover_locked(st, a, cwd, moves)
+        except _Stop as stop:
+            return result.stopped(TOOL, stop.kind, stop.detail)
+
+
+def _recover_locked(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:
+    v = _view_of(st, a.machine_id)
+    s = v.snap.stage(a.stage)
+    rec = recovery_records(v.stage_events(s.name), a.stop)
+    if rec.answered is None:
+        _append_answer(st, a.machine_id, s.name, _checked_answer(v, s, a, st))
         v = _view_of(st, a.machine_id)
-        s = v.snap.stage(a.stage)
         rec = recovery_records(v.stage_events(s.name), a.stop)
-        if rec.answered is not None:
-            _same_answer(rec.answered, a)
-            answered = rec.answered
-        else:
-            answered = _checked_answer(v, s, a, st)
-            _append(st, a.machine_id, RECOVERY_ANSWERED, s.name, answered)
-        if answered["choice"] == run_failed.EXTEND:
-            _apply(st, a.machine_id, s.name, answered, rec)
-    except _Stop as stop:
-        return result.stopped(TOOL, stop.kind, stop.detail)
-    reason = run_failed.recovery_reason(answered["stop"], answered["choice"], answered.get("value"), answered["by"], answered["via"])
-    if not any(ev.draft.reason == reason for ev in _view_of(st, a.machine_id).events):
-        moved = moves[answered["choice"]](_move_args(a.machine_id, s.name, answered, reason), cwd, st)
-        if moved.get("status") != result.OK:
-            return moved
-    return _recovered(a.machine_id, s.name, answered)
+        assert rec.answered is not None
+    _same_answer(rec.answered, a)
+    answered = rec.answered
+    if _moved(v, answered):
+        return _recovered(a.machine_id, s.name, answered)
+    # 記録の後に中断し、ほかの操作で工程が別の停止へ進んでいれば、前の停止への回答を新しい停止へ当てない
+    _current_failure(v, s, a.stop)
+    if answered["choice"] == run_failed.EXTEND:
+        _apply(st, a.machine_id, s.name, answered, rec)
+    moved = moves[answered["choice"]](_move_args(a.machine_id, s.name, answered, _reason_of(answered)), cwd, st)
+    if moved.get("status") != result.OK:
+        return moved
+    return _recovered(a.machine_id, s.name, answered, moved.get("warnings"))
 
 
 def add_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:

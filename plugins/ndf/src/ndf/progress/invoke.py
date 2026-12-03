@@ -289,16 +289,6 @@ def _project(location: Path) -> dict[str, Any]:
     return project
 
 
-def review_by_default(location: Path) -> bool:
-    """工程のレビューの起動が既定（`ndf cross-review run`）か。設定 `workflow.launch.review` で差し替えていれば偽。
-
-    設定を読めないか形が違えば偽（差し替えの有無を確かめられない。止まった工程の続け方が A を載せない。#5120）。"""
-    try:
-        return _project_value("review", _project(location)) is None
-    except route.RouteError:  # noqa: NDF401 ファイル: 設定を読めなければ差し替えの有無を確かめられないので、既定とみなさない
-        return False
-
-
 def _branch_of(run: StageRun) -> Optional[str]:
     """入力の作業場所が今いるブランチ。作業場所が入力に無いか、ブランチに居なければ None。"""
     held = run.inputs["worktree"] if "worktree" in run.inputs else None
@@ -637,8 +627,11 @@ def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
     実装のプランは、PR の番号の記録の無い保存先を、番号を読むステップから流さない（`_before_pr_number`）。
     """
     record, done = plan_runs.previous(work_dir, pair)
-    if record is None:
-        return None
+    return plan_start_from(work_dir, record, done) if record is not None else None
+
+
+def plan_start_from(work_dir: Path, record: Mapping[str, Any], done: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """読んだ前の回の記録 `record` と前の回の結果 `done` から求める、`plan_start` の開始点（記録を読み直さない呼び手が使う）。"""
     again = plan_runs.from_of(done["next"]) if done is not None and done["status"] == result.STOPPED and "next" in done else None
     start = again if again is not None else record.get("start")
     return _before_pr_number(work_dir, record, start) if isinstance(start, str) else None

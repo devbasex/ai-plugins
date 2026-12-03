@@ -1,12 +1,14 @@
 """延長枠切れで止まった工程の続け方（#5120 の受け入れ条件 12）。
 
-失敗の事象・工程のプランの保存先の記録・元の clone の設定を、一時ディレクトリの本物の SQLite の DB とファイルで組む。git も GitHub も
-子のプロセスも使わない（元の clone と既定の起動の判定は差し替える）。
+失敗の事象・工程のプランの保存先の記録（`run.json`・`values.json`）・元の clone の設定を、一時ディレクトリの本物の SQLite の DB と
+ファイルで組む。git も GitHub も子のプロセスも使わない（元の clone の求め方は差し替える）。
 """
 
 from __future__ import annotations
 
 import json
+import os
+import stat
 from argparse import Namespace
 
 import pytest
@@ -14,8 +16,10 @@ from result_json import last_result
 
 from ndf.checks import spec_model
 from ndf.contracts import result
+from ndf.contracts.worker_kinds import write_values
 from ndf.core import durable
-from ndf.progress import command, definition, invoke, model, recover, run, run_failed, stages, store
+from ndf.core.route import launch_scripts
+from ndf.progress import command, definition, model, recover, run, run_failed, stages, store
 from ndf.progress.gate import finishing
 from ndf.progress.run_view import RECOVERY_ANSWERED, RECOVERY_APPLIED, RECOVERY_APPLYING, work_root
 
@@ -44,11 +48,10 @@ def st(tmp_path, monkeypatch):
 
 @pytest.fixture
 def main(tmp_path, monkeypatch):
-    """元の clone（設定を置く主 worktree）。既定のレビューの起動を使う工程にする。"""
+    """元の clone（設定を置く主 worktree）。"""
     path = tmp_path / "clone"
     path.mkdir()
     monkeypatch.setattr(recover, "clone_root", lambda _root: path)
-    monkeypatch.setattr(invoke, "review_by_default", lambda _loc: True)
     return path
 
 
@@ -58,8 +61,14 @@ def _append(st, tid, *drafts):
     )
 
 
-def _stopped(st, gaps, *, mode="standard", step="design-pr-review", plan_record=True, start=None) -> tuple[str, int]:
-    """ドキュメントレビューが `gaps` で止まったステートマシン（前の工程は終了）。（ID, 失敗の事象の番号）を返す。"""
+# 止まったプランが保存先に残した、既定のレビューの起動（`values.json` の差し込み `review`）
+DEFAULT_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main")
+
+
+def _stopped(st, gaps, *, mode="standard", step="design-pr-review", plan_record=True, start=None, review=None) -> tuple[str, int]:
+    """ドキュメントレビューが `gaps` で止まったステートマシン（前の工程は終了）。（ID, 失敗の事象の番号）を返す。
+
+    `plan_record` が真なら、プランの保存先に前の回の記録と、レビューの起動 `review`（省けば既定の起動）の `values.json` を置く。"""
     snap = definition.load_definition(mode)
     enabled = stages.resolve_enabled(snap, None, {}, {})
     ctx = {"issues": [5120], "mode": mode, "pace": "normal", "mvv_ref": None, "run": "9ecbd71b6622", "design_pr": DESIGN_PR}
@@ -81,6 +90,7 @@ def _stopped(st, gaps, *, mode="standard", step="design-pr-review", plan_record=
         work = work_root(st.root, tid) / "document-review" / f"{step}-g0"
         work.mkdir(parents=True)
         (work / "run.json").write_text(json.dumps({"key": "k1", "start": start}), encoding="utf-8")
+        write_values(work, "design-pr-review", {"review": DEFAULT_REVIEW if review is None else review}, {}, False)
     v = run.read(st, tid)
     return tid, v.events[-1].seq
 
@@ -142,9 +152,8 @@ def test_a_stop_restarting_from_review_fixed_offers_extend(st, main):
 def test_stops_without_extend_are_reported_without_asking(st, main, monkeypatch, case):
     if case == "linked":
         (main / ".ndf").symlink_to(main.parent)
-    if case == "replaced_launch":
-        monkeypatch.setattr(invoke, "review_by_default", lambda _loc: False)
-    tid, _ = _stopped(st, [NO_EXT], plan_record=case != "no_record", start="fix-push" if case == "fix-push" else None)
+    review = [*DEFAULT_REVIEW, "--base", "x"] if case == "replaced_launch" else None
+    tid, _ = _stopped(st, [NO_EXT], plan_record=case != "no_record", start="fix-push" if case == "fix-push" else None, review=review)
     rec = _recovery(st, tid)
     assert (rec["choices"], rec["ask_source"]) == ([], "")
 
@@ -161,9 +170,8 @@ def test_other_stops_carry_no_recovery_and_read_nothing(st, main, monkeypatch, s
     def refuse(*_a, **_k):
         raise AssertionError("対象外の停止で読んだ")
 
-    for name in ("restart_of", "clone_root", "settings_state", "machine_repo"):
+    for name in ("restart_of", "clone_root", "settings_state", "machine_repo", "launched_by_default"):
         monkeypatch.setattr(recover, name, refuse)
-    monkeypatch.setattr(invoke, "review_by_default", refuse)
     tid, _ = _stopped(st, gaps, step=step)
     assert "recovery" not in _failed(st, tid)["metrics"]
 
@@ -247,8 +255,8 @@ def _args(tid, stop, choice, **kw) -> Namespace:
 class Moves:
     """工程を動かす操作の記録係（本物の `retry`・`cancel` の代わりに、理由を持つ事象 `retry` か `cancelled` を書く）。"""
 
-    def __init__(self, st, fail: int = 0):
-        self.st, self.fail, self.calls = st, fail, []
+    def __init__(self, st, fail: int = 0, warnings=()):
+        self.st, self.fail, self.calls, self.warnings = st, fail, [], list(warnings)
 
     def _move(self, kind):
         def move(a, _cwd, st):
@@ -258,7 +266,7 @@ class Moves:
                 raise RuntimeError("中断")
             target = STAGE if kind == "cancelled" else a.stage
             _append(st, a.machine_id, (kind, "conductor", target, None, a.reason))
-            return result.result("progress", result.OK, "動かした")
+            return result.result("progress", result.OK, "動かした", **({"warnings": self.warnings} if self.warnings else {}))
 
         return move
 
@@ -377,13 +385,15 @@ def test_an_interrupted_record_continues_from_the_settings(st, main, tmp_path, m
 
 
 def _interrupt_after_applying(st, tid, stop, tmp_path, monkeypatch):
-    def broken(_src, _dst):
+    def broken(*_a, **_k):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(recover.os, "replace", broken)
     with pytest.raises(KeyboardInterrupt):
         recover.run_recover(st, _args(tid, stop, "extend", value="4"), tmp_path, Moves(st).table())
     monkeypatch.undo()
+    # 置き換えの前に中断しても、一時ファイルは残らない
+    assert [n for n in os.listdir(tmp_path / "clone" / ".ndf") if n != "review.json"] == []
 
 
 def test_a_resume_after_applying_replaces_from_the_value_read_again(st, main, tmp_path, monkeypatch):
@@ -392,7 +402,6 @@ def test_a_resume_after_applying_replaces_from_the_value_read_again(st, main, tm
     tid, stop = _stopped(st, [NO_EXT])
     _interrupt_after_applying(st, tid, stop, tmp_path, monkeypatch)
     monkeypatch.setattr(recover, "clone_root", lambda _root: main)
-    monkeypatch.setattr(invoke, "review_by_default", lambda _loc: True)
     (applying,) = _kinds(st, tid, RECOVERY_APPLYING)
     assert (applying.draft.payload["before"], applying.draft.payload["after"]) == (2, 4)
     (main / ".ndf" / "review.json").write_text(json.dumps({"version": 1, "focus": [], "limits": {"extension_rounds": 3}}), encoding="utf-8")
@@ -406,7 +415,6 @@ def test_a_resume_after_applying_finding_the_target_does_not_claim_the_write(st,
     tid, stop = _stopped(st, [NO_EXT])
     _interrupt_after_applying(st, tid, stop, tmp_path, monkeypatch)
     monkeypatch.setattr(recover, "clone_root", lambda _root: main)
-    monkeypatch.setattr(invoke, "review_by_default", lambda _loc: True)
     # 別のレーンが同じ内容を書いた
     (main / ".ndf" / "review.json").write_text(json.dumps({"version": 1, "focus": [], "limits": {"extension_rounds": 4}}), encoding="utf-8")
     recover.run_recover(st, _args(tid, stop, "extend", value="4"), tmp_path, Moves(st).table())
@@ -499,13 +507,13 @@ def test_write_extension_rounds_keeps_other_settings(main, tmp_path, doc, want):
 
 
 def test_a_larger_value_is_not_lowered(main, tmp_path):
-    _write(main, {"version": 1, "limits": {"extension_rounds": 6}})
+    _write(main, {"version": 1, "focus": [], "limits": {"extension_rounds": 6}})
     assert recover.write_extension_rounds(main, 4, tmp_path / "lock") == (6, 6)
     assert _review(main)["limits"]["extension_rounds"] == 6
 
 
 def test_a_change_after_the_temp_file_is_written_is_kept(main, tmp_path):
-    _write(main, {"version": 1, "limits": {"extension_rounds": 2}})
+    _write(main, {"version": 1, "focus": [], "limits": {"extension_rounds": 2}})
     path = main / ".ndf" / "review.json"
     edited = json.dumps({"version": 1, "focus": ["速さ"], "limits": {"extension_rounds": 2}}).encode()
     reads = iter([path.read_bytes(), edited, edited])
@@ -525,6 +533,8 @@ def test_a_change_after_the_temp_file_is_written_is_kept(main, tmp_path):
         (lambda m: (m / ".ndf").symlink_to(m.parent), "linked"),
         (lambda m: _write(m, {"version": 1, "limits": {"rounds": 3}}), "legacy"),
         (lambda m: (m / ".ndf").mkdir() or (m / ".ndf" / "review.json").write_text("{", encoding="utf-8"), "invalid"),
+        (lambda m: _write(m, {"version": 2, "profile": "p"}), "invalid"),
+        (lambda m: _write(m, {"version": 3, "profiles": {}}), "invalid"),
     ],
 )
 def test_settings_state(main, setup, state):
@@ -539,3 +549,99 @@ def test_recovery_reason_has_the_value_only_for_extend():
 
 def test_the_main_clone_path_is_used_for_the_settings(main):
     assert recover.review_path(main) == main / ".ndf" / "review.json"
+
+
+# --- 見直しで足した確かめ（回答の扱い・今の停止の確かめ・設定の書き換え） ---------------------------------------------------
+
+
+def test_a_store_not_limited_to_the_user_keeps_no_answer_text(st, main, tmp_path, monkeypatch):
+    monkeypatch.setattr(st, "private", False)
+    tid, stop = _stopped(st, [NO_EXT])
+    with pytest.raises(RuntimeError):
+        recover.run_recover(st, _args(tid, stop, "cancel", answer="秘密を含む回答"), tmp_path, Moves(st, fail=1).table())
+    (ev,) = _kinds(st, tid, RECOVERY_ANSWERED)
+    assert ev.draft.payload["answer"] is None and "秘密" not in json.dumps(ev.draft.payload, ensure_ascii=False)
+    pending = _recovery(st, tid)["pending"]
+    assert pending["ask"] == ["answer"] and "--answer" not in pending["argv"]
+    assert recover.run_recover(st, _parse(pending, answer="打ち直し"), tmp_path, Moves(st).table())["status"] == "ok"
+
+
+def test_a_second_answer_to_the_same_stop_is_not_appended(st, main):
+    tid, stop = _stopped(st, [NO_EXT])
+    first = {"stop": stop, "choice": "extend", "value": 3, "to": None, "answer": "a", "by": "u", "via": "chat", "answer_id": None}
+    recover._append_answer(st, tid, STAGE, first)
+    recover._append_answer(st, tid, STAGE, {**first, "choice": "cancel", "value": None})
+    (ev,) = _kinds(st, tid, RECOVERY_ANSWERED)
+    assert ev.draft.payload["choice"] == "extend"
+
+
+def test_a_resent_answer_is_not_applied_to_a_later_stop(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    with pytest.raises(RuntimeError):
+        recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st, fail=1).table())
+    cause = {"kind": "incomplete", "detail": "別の失敗"}
+    _append(
+        st,
+        tid,
+        ("retry", "conductor", STAGE, None, "手で打ち直した"),
+        ("started", "workflow", STAGE, None, None),
+        ("failed", "workflow", STAGE, {"cause": cause, "step": "design-pr-review", "gaps": [NO_EXT]}, None),
+    )
+    moves = Moves(st)
+    out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, moves.table())
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition") and moves.calls == []
+
+
+def test_the_warnings_of_the_move_are_returned(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    to = next(c["to"] for c in _recovery(st, tid)["choices"] if c["choice"] == "reopen")
+    warned = Moves(st, warnings=["GitHub の進捗を同期できない（ndf progress resync で揃える）"])
+    out = recover.run_recover(st, _args(tid, stop, "reopen", to=to), tmp_path, warned.table())
+    assert out["status"] == "ok" and out["warnings"] == warned.warnings
+
+
+def test_is_default_review_matches_only_the_default_launch():
+    assert recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
+    assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop"))
+    assert not recover.is_default_review("design-pr-review", [*DEFAULT_REVIEW, "--base", "x"])
+    assert not recover.is_default_review("design-pr-review", ["my-review", "--pr", "5"])
+    assert not recover.is_default_review("design-pr-review", None)
+
+
+def test_an_edit_while_recording_applying_is_kept(main, tmp_path):
+    _write(main, {"version": 1, "focus": [], "limits": {"extension_rounds": 2}})
+
+    def edit(_before, _after):
+        _write(main, {"version": 1, "focus": ["速さ"], "limits": {"extension_rounds": 2}})
+
+    assert recover.write_extension_rounds(main, 4, tmp_path / "lock", on_replace=edit) == (2, 4)
+    assert _review(main) == {"version": 1, "focus": ["速さ"], "limits": {"extension_rounds": 4}}
+    assert os.listdir(main / ".ndf") == ["review.json"]
+
+
+def test_the_checks_under_the_lock_refuse_a_link_and_another_version(main, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (main / ".ndf").symlink_to(other)
+    with pytest.raises(recover.Blocked) as linked:
+        recover.write_extension_rounds(main, 4, tmp_path / "lock")
+    assert linked.value.state == "linked" and os.listdir(other) == []
+    (main / ".ndf").unlink()
+    _write(main, {"version": 2, "profile": "p"})
+    with pytest.raises(recover.Blocked) as versioned:
+        recover.write_extension_rounds(main, 4, tmp_path / "lock")
+    assert versioned.value.state == "invalid" and _review(main) == {"version": 2, "profile": "p"}
+
+
+def test_the_mode_of_the_settings_is_kept(main, tmp_path):
+    _write(main, {"version": 1, "focus": []})
+    path = main / ".ndf" / "review.json"
+    path.chmod(0o640)
+    recover.write_extension_rounds(main, 4, tmp_path / "lock")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_a_directory_that_cannot_be_written_is_read_only(main, monkeypatch):
+    monkeypatch.setattr(recover.os, "access", lambda *_a, **_k: False)
+    assert recover.settings_state(main) == "read_only"
+    assert "書き込めず" in recover.blocked_detail(main, "read_only")
