@@ -408,12 +408,13 @@ ndf records mvv cite --gate <design か release> --base <ベースブランチ> 
 | 質問 | 読ませる担当 | 質問を出す AI がすること |
 | --- | --- | --- |
 | PR を対象にする承認ゲート（`ndf-gate:1`・`ndf-gate:2`） | 工程のステップ（`ndf document-rebuild gate`。工程の外の承認では、質問を出す AI が同じコマンドを打つ） | `ndf records reading check` で、読み手役が読んだ質問と承認資料が、今の PR と回答のコマンドと同じ対象を指すかを確かめ、書き出された質問をそのまま出す（下の「承認ゲートの質問」）。読み手役は自分で起動しない。判断の材料と質問の文も自分で書かない |
+| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ。`ndf-gate:2`） | 耐久ワークフロー（資料の用意・読み手役の確認・`check`・提示まで済ませる） | `ndf document-rebuild gate`・`check`・`present` を打ち直さない。下の「承認ゲートの質問」は使わず、[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)の知らせを受けた後の手順へ進む |
 | 制作物の提出など、PR を使わない承認ゲート（`ndf-gate:2`） | 提出先ごとの手順（[form-document.md](../../release/references/form-document.md) など） | `ndf document-rebuild gate` と `check` はどちらも PR の番号が要るので打たない。質問と資料の用意から、提出先ごとの手順に従う |
 | 判断の質問（`ndf-ask:`） | 質問を出す AI | 記録せずに出してよい。読み手役に読ませて記録するのは任意の確かめ |
 
 ### 承認ゲートの質問
 
-**このセクションの手順は、PR を対象にする承認ゲートに当てる。** 制作物の提出など PR を使わない承認は、上の表のとおり提出先ごとの手順に従う。承認資料と質問の文は、工程の承認ゲートの直前のステップ（`design-reading`・`release-reading`）が作り、読み手役に読ませて記録する。流れは [document-rebuild の「承認の前の確認」](../../document-rebuild/SKILL.md#承認の前の確認) にある。設計承認の資料は、承認する Pull Request のコメントにある（PR の題と本文は書き換えない）。質問は状態の保存先の `questions.json` に書かれ、そのパスは読み手役のステップの結果の `outputs.questions` に返る。会話のセッションのリリース（[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)を含む）と、状態を持たない単発の承認では、承認を問う直前に `ndf document-rebuild gate --gate <design か release> [--pr <番号>] [--material <承認資料>] --state-dir <保存先> --out <結果のファイル>` を打つ（`--material` はリリースだけで、直した資料は結果の `outputs.material` のパスにある）。
+**このセクションの手順は、通常の PR の承認ゲートと、オーガナイザーが手で組み立てるまとめたリリースに当てる。** `release_ready` の知らせを受けたら、この手順は使わず、[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)の知らせを受けた後の手順へ進む。資料の用意・読み手役の確認・`check`・提示は、耐久ワークフローが済ませているためである。制作物の提出など PR を使わない承認は、上の表のとおり提出先ごとの手順に従う。承認資料と質問の文は、工程の承認ゲートの直前のステップ（`design-reading`・`release-reading`）が作り、読み手役に読ませて記録する。流れは [document-rebuild の「承認の前の確認」](../../document-rebuild/SKILL.md#承認の前の確認) にある。設計承認の資料は、承認する Pull Request のコメントにある（PR の題と本文は書き換えない）。質問は状態の保存先の `questions.json` に書かれ、そのパスは読み手役のステップの結果の `outputs.questions` に返る。会話のセッションのリリース（オーガナイザーが手で組み立てるまとめたリリース。[parallel.md の「組み立ての対象でない設定」](parallel.md#組み立ての対象でない設定)を含む）と、状態を持たない単発の承認では、承認を問う直前に `ndf document-rebuild gate --gate <design か release> [--pr <番号>] [--material <承認資料>] --state-dir <保存先> --out <結果のファイル>` を打つ（`--material` はリリースだけで、直した資料は結果の `outputs.material` のパスにある）。
 
 **PR を対象にする承認ゲートでは、質問を出す前に、質問・承認資料・回答のコマンドが、今の PR の同じ状態を指しているかを確かめる。** 読み手役のステップが書いた `questions.json` は、その時点の PR の題から作られ、後から更新されない。一方、`ndf progress next` は、承認ゲートを示すたびに今の PR を読んで回答のコマンド（`routes`）を組む。そのため、HEAD を変えずに PR の題や本文だけが直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさる。そのまま問うと、利用者が直す前の内容を見てした回答が、直した後の PR の承認として記録される。この確かめは、承認の対象を取り違えないために行う。hook を通すためではない。`outputs.questions` のファイルを直接は出さず、確かめのコマンドが書き出した質問を出す。
 
@@ -423,7 +424,6 @@ ndf records mvv cite --gate <design か release> --base <ベースブランチ> 
    | --- | --- |
    | 工程の承認ゲートで待っている（`finish` で手で終えた回答待ちを除く） | `ndf records reading check --gate <design か release> --pr <番号> --questions-out <ファイル> --head <HEAD> --base <マージ先> --title-sha256 <題の sha256> --body-sha256 <本文の sha256>`。HEAD・題・本文の値は、利用者に示す `routes` のコマンドの同名の引数から写す。マージ先は、承認資料（結果の `presentation_path`）と同じディレクトリの `<質問の id>.target.json` の `base` から写す。どれかが無ければ、`ndf progress next <ステートマシンの ID>` を打ち直して資料と `routes` を取り直す。取り直しても無ければ、確かめられない理由と承認資料のパスを報告して止まる |
    | 会話のセッションのリリースと、状態を持たない単発の承認 | `ndf records reading check --gate <design か release> --pr <番号> --questions-out <ファイル>`。リリースでは `--material <outputs.material.path>` を足す。承認資料と head は `present` が提示のときに照らすので、対象の値は渡さない |
-   | 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | 打たない。耐久ワークフローが `check` の成功を確かめてから提示（`present`）まで済ませ、提示の値をリクエストに保存している。`release_ready` の `questions_file` の質問と保存済みの提示を使って質問し、回答は同じリクエストへ `ndf lanes answer` で記録する。`present` は打ち直さない（新しい提示が書かれ、回答が古い提示として断られる）。対象が変わったら、回答せずにリクエストを閉じて組み直す（[parallel.md の「まとめたリリース」](parallel.md#まとめたリリース)） |
    | `finish` で手で終えた回答待ち | `reread` が断るので、この手順は使わない。設計は [approval-answer.md の「手で終えた設計の質問を読み手役の確認に通す」](approval-answer.md#手で終えた設計の質問を読み手役の確認に通す)、デプロイなしは同じファイルの「[デプロイなしで終える承認](approval-answer.md#デプロイなしで終える承認)」に従う |
 
    `check` は PR を GitHub から 1 回読み、今の PR の題で決まった形の質問を作り直して `<ファイル>` へ書く。続けて、渡した対象の値と、読み手役の記録の両方を今の PR と照らす。PR の題が変わると質問の文も変わるので、読み手役の記録と合わなくなる。結果ごとに次のとおり扱う

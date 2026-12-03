@@ -244,7 +244,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 | 場面 | 扱い |
 | --- | --- |
 | 制作物の提出など、PR を使わない承認 | `check` も、その前に質問と資料を用意する `gate` も対象外（どちらも PR の番号が要る）。質問と資料の用意から、提出先ごとの手順（[form-document.md](../../plugins/ndf/skills/release/references/form-document.md) など）に従って対象を示す。この文書の範囲の外である（「対象範囲」） |
-| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | ワークフロー（[lanes-release.json](../../plugins/ndf/contracts/templates/lanes-release.json)）が `check` の成功の後に `present` まで実行している。提示の値はリクエストに保存されている。知らせを受けたオーガナイザーは、`questions_file` の質問と保存済みの提示を使って質問し、回答を同じリクエストへ記録する。`present` を打ち直すと新しい提示が書かれ、回答が古い提示として断られるので、打ち直さない。対象が変わったら、回答せずにリクエストを閉じて組み直す |
+| 耐久ワークフローが組み立てたまとめたリリース（`release_ready` の知らせ） | 耐久ワークフローが `check` の成功の後に提示まで済ませている。オーガナイザーは `gate`・`check`・`present` を打ち直さず、下の「まとめたリリース」の表の経路で、[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md#まとめたリリース) の知らせを受けた後の手順に従う |
 
 読み手役のステップが書いた `questions.json` は後から更新されないが、回答のコマンドは提示のたびに今の PR から組まれる。HEAD を変えずに PR の題や本文が直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさり、直す前の内容を見た回答が直した後の PR の承認として記録される。`check` はこの組み合わせを提示の前に見つける。工程の承認ゲートでは、回答のコマンドと提示資料の隣の対象のファイルから、HEAD・マージ先・題と本文のハッシュを渡す。
 
@@ -289,15 +289,14 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 
 ### まとめたリリース
 
-**まとめたリリース（複数のレーンのリリースを 1 本の版上げの PR にまとめて出すこと）は、会話のセッションのリリースと同じ経路で承認を取る。** まとめるリリースが 1 本だけでも同じである。
+**まとめたリリース（複数のレーンのリリースを 1 本の版上げの PR にまとめて出すこと）は、誰が組み立てるかで承認の取り方が 2 つに分かれる。** まとめるリリースが 1 本だけでも同じである。各レーンのスプリントがリリース承認ゲートに着くと、並列開発計画にリリースのリクエスト（承認を求める 1 件のメッセージ）が書かれ、レーンのスプリントは個別の `release-reading` を省略する。
 
-1. 各レーンのスプリントがリリース承認ゲートに着くと、並列開発計画にリリースのリクエスト（承認を求める 1 件のメッセージ）が書かれる。レーンのスプリントは個別の `release-reading` を省略する
-2. オーガナイザーが、版上げの PR（workflow の `assemble` が作る）と承認資料を用意する
-3. 承認を問う直前に `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料>` を実行する。この中で読み手役が起動され、質問と資料が記録される
-4. `ndf records reading check` で突き合わせ、`ndf release-steps present` で提示し、記録した質問をそのまま尋ねる。回答は `ndf release-steps answer` で記録する
-5. 結果を `ndf lanes release` と `ndf lanes answered` で各レーンへ届ける
+| 経路 | 当たる設定 | 承認資料の用意・読み手役の確認・`check`・提示 | 回答の記録 |
+| --- | --- | --- | --- |
+| 耐久ワークフローが組み立てる（`release_ready` の知らせ） | `parallel.md` の「組み立ての対象」の条件にすべて当たる設定 | 耐久ワークフロー（[lanes-release.json](../../plugins/ndf/contracts/templates/lanes-release.json)）がすべて済ませ、提示の値と資料の SHA-256 をリクエストに保存する。オーガナイザーは打ち直さない | 保存済みの提示に対して、同じリクエストへ `ndf lanes answer` |
+| オーガナイザーが手で組み立てる | 上の条件のどれかに当たらない設定 | オーガナイザーが、会話のセッションのリリースと同じ経路で、`gate`・`check`・`present` を順に打つ | `ndf release-steps answer` |
 
-打つコマンドと引数は [parallel.md の「まとめたリリース」](../../plugins/ndf/skills/development-workflow/references/parallel.md#まとめたリリース) にある。
+どちらの経路でも、結果は `ndf lanes release` と `ndf lanes answered` で各レーンへ届ける。打つコマンド・引数・順序の正本は [parallel.md の「まとめたリリース」](../../plugins/ndf/skills/development-workflow/references/parallel.md#まとめたリリース) にあり、この文書には写さない。
 
 要求の受け入れ条件 4（リリース承認の資料と質問の文を工程のステップで読ませ、承認を問う直前には読み手役を起動しない）は、まとめたリリースでは満たさない。読み手役は承認を問う直前に起動される。版上げの PR・承認資料・質問を工程で自動で用意する手順は作っていない。https://github.com/devbasex/ai-plugins/issues/4564 で作る。
 
