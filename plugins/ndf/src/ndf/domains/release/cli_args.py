@@ -7,6 +7,7 @@ import re
 
 from ndf.domains.release import assemble, version_decide
 
+
 def branches(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", required=True, help="ベースブランチ（設定 project.json の branch_strategy.branches.base）")
     p.add_argument("--production", required=True, help="本番ブランチ（設定 project.json の branch_strategy.branches.production）")
