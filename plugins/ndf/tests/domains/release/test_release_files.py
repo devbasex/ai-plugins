@@ -1028,3 +1028,25 @@ def test_pr_5197_publish_keeps_a_newer_latest_across_a_tag_format_change(tmp_pat
     tagging.publish(root, hub, head, strategy("plugin"), since=before)
     release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
     assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")
+
+
+@pytest.mark.parametrize(
+    ("title", "want"), [("kit v1.3.0", "false"), ("kit v1.2.0", "true"), ("kit-extra v9.0.0", "true"), ("手で変えた", "true")]
+)
+def test_pr_5197_publish_reads_the_latest_version_from_its_title_when_no_format_matches(tmp_path: Path, title: str, want: str) -> None:
+    """PR 5197 の r4-3: 失敗した古い実行を再実行すると、公開するコミットも作業場所の HEAD も古いタグの書式で、新しい書式の Latest の
+    タグを読めない。そのときは Release の名前（`<単位> v<版>`）で版を読み、同じ単位のより新しい版なら Latest にしない。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    old = {"tag": "{plugin}-v{version}"}
+    bumped = _config_commit(root, old, "Release: kit v1.2.3")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit-v1.2.3")
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "release-kit-1.3.0", "name": title}
+    sec = section("plugin")
+    sec["release"].update(old)
+    tagging.publish(root, hub, bumped, Strategy(sec), since=before)
+    release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
+    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", want)

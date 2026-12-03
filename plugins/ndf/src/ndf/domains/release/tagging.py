@@ -35,6 +35,8 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
+import semver
+
 from ndf.adapters import git as git_mod
 from ndf.adapters import publish as publish_mod
 from ndf.adapters.github import GitHub, GitHubError, text_of
@@ -129,14 +131,24 @@ def _makes_latest(hub: GitHub, formats: Sequence[names_decide.NameFormats], unit
 
     Latest のタグは `formats`（公開するコミットの書式と、作業場所の HEAD の今の書式）の順に読み、最初に読めた版数で比べる。
     公開するコミットの書式だけで読むと、タグの書式を変えた後に古い版を公開し直したとき、新しい書式の Latest を同じ単位と
-    識別できずに Latest を古い版へ戻す（PR 5197 の r3-6）。"""
+    識別できずに Latest を古い版へ戻す（PR 5197 の r3-6）。どの書式でも読めなければ、Release の名前（`_release` が書式によらず付ける
+    `<単位> v<版>`）から読む。失敗した古い実行を再実行すると、HEAD も古い書式のままで、新しい書式の Latest を読めないため
+    （PR 5197 の r4-3）。名前は同じ応答にあり、GitHub への照会は増えない。"""
     latest = _get(hub, f"/repos/{hub.repo}/releases/latest")
     name = text_of(latest.get("tag_name")) if isinstance(latest, dict) else ""
     found = [f.version_of_tag(unit, name) for f in formats] if name else []
-    current = next((v for v in found if v is not None), None)
+    current = next((v for v in found if v is not None), None) or _titled_version(latest, unit)
     if current is not None and version_decide.parse(current) > version_decide.parse(version):
         return "false"
     return "true"
+
+
+def _titled_version(release: Any, unit: str) -> Optional[str]:
+    """GitHub Release の名前 `<単位> v<版>`（`_release` の題）から読んだ `unit` の版。形が違えば None。"""
+    title = text_of(release.get("name")) if isinstance(release, dict) else ""
+    prefix = f"{unit} v"
+    version = title[len(prefix) :] if title.startswith(prefix) else ""
+    return version if semver.Version.is_valid(version) else None  # 人が書き換えた名前は版として読まない
 
 
 def _release(
