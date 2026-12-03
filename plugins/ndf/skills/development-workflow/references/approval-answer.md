@@ -146,7 +146,7 @@ Claude Code では `run_in_background: true` で起動して完了通知を受�
 | --- | --- |
 | `stopped`（`wait_timeout`。作業はまだ動いている） | 結果の `next` に載った `wait` を、同じ待ち方でもう一度起動する |
 | `gate`（承認ゲートで回答を待つ） | 利用者へ問う前に `ndf progress next <ステートマシン>` を 1 回打ち、[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)の表で分ける。`wait` は状態を読むだけで、有効な先の承認を使うことも MVV 判定の承認を書くこともしない。`wait` の `routes` の回答コマンドも、提示した承認資料に結び付いていない。そのため `wait` の結果のまま問うと、問わずに進められる承認ゲートでも利用者に判断を求めてしまう。`next` も `gate` を返したときだけ、上の表の承認ゲートの手順へ進む |
-| `stopped`（`wait_timeout` 以外。工程の失敗など） | まず結果の理由と文を読む。通常の工程の失敗は結果に `next` を持たず、`routes` に流し直す（`retry`）・手で終える（`finish`）・中止する（`cancel`）の 3 つを返すので、理由に合うものを選んで打つ。承認の後に対象が変わった停止（`approval_stale`）は `routes` と `next` の両方を返すので、文のとおり `routes` の `retry` を打ってから `next` を打つ。ほかの形で `next` だけがあれば、そのコマンドに従う |
+| `stopped`（`wait_timeout` 以外。工程の失敗など） | 結果に `metrics.recovery` があれば、`routes` を自分で選んで打たず、[progress-tracking の「延長ラウンドを使い切って止まった工程の続け方」](../../progress-tracking/SKILL.md#延長ラウンドを使い切って止まった工程の続け方)へ進む（`pending` があれば質問を出さずにそのコマンドを打ち、`ask_source` が空なら問わずに報告して待つ）。無ければ、まず結果の理由と文を読む。通常の工程の失敗は結果に `next` を持たず、`routes` に流し直す（`retry`）・手で終える（`finish`）・中止する（`cancel`）の 3 つを返すので、理由に合うものを選んで打つ。承認の後に対象が変わった停止（`approval_stale`）は `routes` と `next` の両方を返すので、文のとおり `routes` の `retry` を打ってから `next` を打つ。ほかの形で `next` だけがあれば、そのコマンドに従う |
 | `ok` | 結果の `next` にコマンドがあればそれを打ち、無ければ工程の流れは終わっている。[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)のとおりに進む |
 
 **設計の `finish` の結果は、次の表のどれに当たるかを結果の文と `next` の有無で見分ける。** `ndf progress show` は打たない。

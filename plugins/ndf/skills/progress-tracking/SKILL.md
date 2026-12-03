@@ -69,6 +69,7 @@ ndf progress show <ステートマシンの ID>
 | --- | --- |
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
 | 失敗した工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
+| 延長ラウンドを使い切って止まった工程の続け方を、利用者の回答に合わせて実行する | `ndf progress recover <ID> <工程> --stop <停止> --choice <extend\|reopen\|cancel> ...`。コマンドは結果の `metrics.recovery` が返す。打つ場面と問い方は下の「[延長ラウンドを使い切って止まった工程の続け方](#延長ラウンドを使い切って止まった工程の続け方)」 |
 | 終了した工程・手で終えて承認を待つ工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>" --later reopen`（`--later keep` は後ろの工程を残す。下の「[工程を開き直す](#工程を開き直す)」） |
 | プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。要求と受け入れ条件の工程の `requirements_docs` だけは要求仕様書のパスの文字列の並びで書き、SHA-256 は書かない（形は [stage-io.schema.json](../../contracts/workflow/stage-io.schema.json) の `requirements-given`）。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
 | 回答を待っていない承認ゲートの工程の質問を作る | `ndf progress question <ID> <工程> [--pr <番号>]`。結果（`gate`）が承認資料と回答ごとの `ndf answer` を返す。打つ場面と回答の記録は `development-workflow` の `references/approval-answer.md` |
@@ -180,6 +181,29 @@ ndf progress show <ステートマシンの ID>
   `--record-pr <番号>` で指定し、省けば文脈の `release_pr`、無ければ `pr` を読む。リリースしないで終えるときは `--no-release` を付ける。
   記録と CD の条件は `release` の `references/release-steps.md` の「[手で終えるデプロイの工程](../release/references/release-steps.md#手で終えるデプロイの工程)」にある
 - `check` も `--no-release` を受ける。`check` が確かめるのは出力の形だけで、承認・リリース記録・CD は見ない
+
+### 延長ラウンドを使い切って止まった工程の続け方
+
+**`ndf progress next` が失敗した工程を返し、結果に `metrics.recovery` があるときは、`routes` の `retry`・`finish`・`cancel` を自分で選んで打たず、この手順で利用者に問う。** `ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が、この手順へ進ませる。`metrics.recovery` が無い失敗は、これまでどおり `routes` から理由に合うものを選ぶ。worker と supervisor は人へ問えないので、この手順を持たない。この質問は新しい承認ゲートではなく、設計承認と本番配布の 2 つの承認ゲートは変わらない。
+
+選択肢と条件・推奨の値・質問に載せる材料は、すべて結果の `metrics.recovery` から読む。この手順書へ写さず、レビューの要約の文からも読み取らない。
+
+| 結果の `metrics.recovery` | すること |
+| --- | --- |
+| `pending` がある | 回答が記録済みで、操作が途中で終わっている。質問を出さずに、`pending` のコマンドを打つ |
+| `ask_source` が空（`choices` も空） | 問わない。止まった工程と、利用者が取れる手段（前の工程に戻す・中止する）を報告に書いて待つ。自分で選ばない |
+| それ以外 | 下の手順で問う |
+
+**問う手順**
+
+1. 質問の本文に、止まった工程・PR の URL（`pr`）・説明（`explanation`）・続けるのに要る値（`required`）・PR に残る未解決の指摘の重要度別の件数（`findings`）・未完了の検査（`checks`）を、選択肢より先に書く。選択肢は `choices` の各項目の文で、推奨の選択肢を 1 番目に置く
+2. `AskUserQuestion` の `metadata.source` に結果の `ask_source` を付ける
+3. 質問の文を読み手役に確かめさせ、`ndf records reading add` で記録する（質問の直前に hook の guard `reading-check` が確かめる。`development-workflow` の `references/asking.md` の「質問の前に調べること」）
+4. 並列開発のレーンでは、hook の guard `ask-forward` が質問をオーガナイザーへの質問のリクエストへ写す。回答はオーガナイザーが返すので、`development-workflow` の `references/parallel.md` の質問のリクエストの規約で受け取る
+5. 回答を受けたら、選んだ選択肢のコマンド（`choices` の項目）に回答の値を入れて打つ。`--answer` は回答の文、`--by` は回答者、`--via` は会話で受けたなら `chat`、レーンの質問のリクエストで受けたなら `lane` にする。`lane` のときは、質問のリクエストの ID を `--answer-id` に、回答の記録の回答者を `--by` に渡す。`extend` の `--value` は利用者が答えた整数で、答えが無ければ省く（推奨の値が入る）
+6. 打った後は、結果の `next` に従う。`recover` は回答の検証・記録・設定の書き換え・打ち直しを 1 つのコマンドで行い、断られたら（値が `required` に足りない・選択肢に無い戻し先など）何も記録されないので、文を読んで問い直す。途中で中断しても、次に `next`・`wait` を打つと `pending` が返るので、同じコマンドを打ち直すと残りから続く
+
+**回答が無い間は、止まったまま待つ。** 自分で選択肢を選ばない。書き換えた `.ndf/review.json` は元の clone の手元の変更として残るので、プロジェクトの設定として残すなら通常の変更（PR）で入れる。
 
 ### 工程を開き直す
 
