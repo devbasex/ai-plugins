@@ -26,7 +26,12 @@
         "plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py",
-        "plugins/ndf/tests/domains/records/test_mvv_review_holds.py"
+        "plugins/ndf/tests/domains/records/test_mvv_review_holds.py",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::defer_holds",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::fixer_impact",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::Finding",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py::_held",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.findings"
       ],
       "lines": 460,
       "criteria": [

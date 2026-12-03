@@ -74,6 +74,7 @@ graph TD
 
 - `run`・`fix` の指摘は、これまでどおり修正担当へ渡さず人の承認を待つ。欄が無い・知らない値・相手役どうしで食い違うときも待つ側に倒す
 - `code` の指摘は、人の承認を待たない普通の指摘になり、重さを `major` 以上に固定して修正担当へ渡す。判定役（重い指摘が実際に起きるかをコードを読んで確かめる AI）の確認で重さを下げず、PR の変更の外を指していても範囲外の後回しにしない。この 2 つは、今の保護の種類（`protect`。秘密・利用者のデータなど、指摘が触れる領域の種類を相手役が書く欄）を持つ指摘の扱いと同じである（決定 3）。未解決のまま終われば普通の未解決（`unresolved`）の欠けに載る。`held_finding` にも `mvv_unresolved` にもならない
+- 修正担当が `code` の指摘を `filed`（範囲外として起票した）で見送っても閉じず、`needs_user` の見送りと同じく人の判断を待つ指摘にする。番号の無い普通の指摘では、これまでどおり `filed` の見送りで閉じる。`code` の指摘は秘密・利用者のデータ・戻せない操作に関わる実在の不具合なので、起票しただけで単位のレビューを通さないためである（決定 3）。`not_applicable`（指摘の前提が違う）の見送りは、不具合が実在しない場合なので閉じる
 - `code` の指摘には、付いていた番号と、普通の指摘として扱った理由が記録のコメントに載る
 
 ## データ構造
@@ -96,7 +97,7 @@ graph TD
 | 番号の報告がすべて `code` で、Value などの項目の報告もある | `mvv` に Value などの項目を残し、`major` 以上で固定する（Value の指摘としての扱いは変えない。未解決なら `mvv_unresolved`）。番号は `noted_redlines` に残す |
 | 番号の報告がすべて `code` で、ほかの項目は無い | `mvv` を持たない `code` の行 |
 
-**承認ゲートへの届け方**: `code` の行は判定済みで `mvv` を持たないので、これまでの `mvv_decide.judged_findings` からは落ちる。この設計では、`noted_redlines` を持つ行を、保留の読み方では普通の行（`plain_row` が真）と同じに扱う。そのため、修正担当が見送るときに返す見送りの種別が `needs_user`（人の判断を求める）・種別の無い・知らない値で見送った `code` の行は、MVV 判定の記録に `deferred` の行として書かれ、承認ゲートの保留になる。MVV が変わったときの判定のやり直しには、これまでどおり `judged_mvv` を使う。
+**承認ゲートへの届け方**: `code` の行は判定済みで `mvv` を持たないので、これまでの `mvv_decide.judged_findings` からは落ちる。この設計では、`noted_redlines` を持つ行を、保留の読み方では普通の行（`plain_row` が真）と同じに扱う。そのため、修正担当が見送るときに返す見送りの種別が `needs_user`（人の判断を求める）・種別の無い・知らない値・`filed`（範囲外として起票した）で見送った `code` の行は、MVV 判定の記録に `deferred` の行として書かれ、承認ゲートの保留になる。MVV が変わったときの判定のやり直しには、これまでどおり `judged_mvv` を使う。
 
 時系列: 前の MVV での判定を外すときは、これまでと同じく履歴の欄（`history`）へ前の値を足す（`journal._unclassify`）。足した 2 つの欄も履歴へコピーする。既存の状態ファイルは移さない。足した欄の無い行は、これまでどおりの分け方のまま読む。
 
@@ -157,10 +158,11 @@ graph TD
 ### 決定 3: 品質の指摘を確実に直させるため、`code` の指摘を `major` 以上に固定し、判定役の確認と範囲外の後回しでは今の保護の種類（秘密・利用者のデータなど）を持つ指摘と同じに扱う
 
 - **質問**: `code` の指摘を、普通の指摘のどの扱いに合わせるか（重さ・判定役の確認・範囲外の後回し・MVV の欄・承認ゲートの保留）
-- **選んだ案**: 重さを `major` 以上に固定して修正担当へ渡す。判定役の確認で下げず、PR の変更の外を指していても範囲外の後回し（`parked`）にしない（保護の種類を持つ指摘と同じ）。番号は `mvv` に入れず `noted_redlines` に残す。修正担当が人の判断を求めて見送った `code` の指摘は、普通の行と同じく承認ゲートの保留にする（「データ構造」の「承認ゲートへの届け方」）
+- **選んだ案**: 重さを `major` 以上に固定して修正担当へ渡す。判定役の確認で下げず、PR の変更の外を指していても範囲外の後回し（`parked`）にしない（保護の種類を持つ指摘と同じ）。番号は `mvv` に入れず `noted_redlines` に残す。修正担当が人の判断を求めて見送った `code` の指摘は、普通の行と同じく承認ゲートの保留にする（「データ構造」の「承認ゲートへの届け方」）。`filed` で見送った `code` の指摘も、人の判断を求めた見送りと同じく保留にする
+- 採らなかった案: `code` の指摘も普通の指摘と同じく `filed` の見送りで閉じる（範囲外の後回しを禁じても、修正担当が起票すれば同じく閉じる。利用者のファイルを消しうる処理が、起票だけで単位のレビューを通る）
 - 採らなかった案: 相手役が書いた重さのまま扱う（`minor` と書かれると修正担当へ渡らず、受け入れ条件 1・2 の「修正担当へ渡る」を満たせない）
 - 採らなかった案: `mvv` に番号を入れ、MVV に反する指摘として扱う（未解決のとき `mvv_unresolved` で止まり、受け入れ条件 5 の「普通の未解決として欠けに載る」を満たせない）
-- **代償**: `code` の指摘は判定役で下げられないため、成り立たない指摘でも修正担当が直すか理由を添えて見送るまで残る
+- **代償**: `code` の指摘は判定役で下げられないため、成り立たない指摘でも修正担当が直すか理由を添えて見送るまで残る。直さずに後へ回したい `code` の指摘は、起票しても単位のレビューが止まり、人の回答（#5181）を待つ
 - 根拠: Value 7「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘は、効率に寄与しなくても直される」（MVV バージョン 11）
 
 ### 決定 4: 扱いの根拠を後から確かめられるよう、理由の文を値ごとに NDF が決めて記録のコメントに載せる
@@ -246,7 +248,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5185 | 実装する | — | `plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py` |
+| #5185 | 実装する | — | `plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py` |
 
 ## 未確認のまま残ること
 

@@ -30,17 +30,18 @@ plugins/ndf/
 ├── contracts/data/review-criteria.json        基準 5 の文・指摘の形・code の理由の文
 ├── src/ndf/domains/
 │   ├── crossreview/
-│   │   ├── criteria_decide.py   書き分けの読み取りと理由の文
+│   │   ├── criteria_decide.py   書き分けの読み取りと理由の文・code の行の修正担当への指示
 │   │   ├── raised_decide.py     （変えない関数だけ。下の表を参照）
 │   │   ├── journal.py           行の分け方・見送りの解き方・見送り済みの一覧
 │   │   ├── reviewing.py         見送り済みの一覧を相手役への指示に載せる
 │   │   ├── fixer.py             見送った時の head を渡す
 │   │   ├── drive.py             ラウンドの head をジャーナルへ渡す
+│   │   ├── finish_decide.py     filed で見送った code の行を人の判断を待つ指摘に数える
 │   │   ├── verify_decide.py     code の行を判定役の確認で下げない
 │   │   ├── leftover_decide.py   code の行を範囲外の後回しにしない
 │   │   ├── prior_decide.py      記録のコメントから書き分けと品質の番号を戻す
 │   │   └── report_decide.py     記録のコメントに番号と理由を載せ、隠しの欄に残す
-│   └── records/mvv_decide.py    code の行を承認ゲートの保留の読み方で普通の行に数える
+│   └── records/mvv_decide.py    code の行を承認ゲートの保留の読み方で普通の行に数え、filed の見送りも保留にする
 ├── skills/cross-review/ SKILL.md, docs/01-state-and-review.md, docs/02-fix-and-rotation.md
 └── tests/domains/ crossreview/test_crossreview_*.py, records/test_mvv_review_holds.py
 docs/specifications/cross-review-project-mvv.md
@@ -56,16 +57,17 @@ docs/specifications/cross-review-project-mvv.md
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 基準 5 の文に書き分けの線引きと 4 つの例を足し、指摘の形に `redline_case` を足し、`code` の理由の文を置く | 無し | — | 変更: キー `mvv_criterion`・`mvv.reviewer`・`mvv.shape`。新設: キー `mvv.code_reason` |
-| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 書き分けの値を読み、`code` の理由の文を返す | `review-criteria.json` | モジュール | 新設: `redline_case_of`・`code_reason`。定数 `REDLINE_CASES`・`CASE_CODE` |
-| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 報告を行へ統合して待つか品質かを分け、見送りを解く条件を書き分けと head で決め、見送り済みの一覧を番号と head つきで返す | `criteria_decide`・`report_decide`・`records.mvv_decide` | `FindingJournal` | 変更: `_classify`・`_unclassify`・`_skip_is_void`・`_restore`・`_merged_parking`・`FindingJournal.enter`・`FindingJournal._raised_again`・`FindingJournal.merge_marks`・`FindingJournal.apply_fix`・`FindingJournal._revive`。名前とシグネチャを変える: `skipped_texts` → `skipped_entries`。新設: `_noted` |
+| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 書き分けの値を読み、`code` の理由の文を返す | `review-criteria.json` | モジュール | 新設: `redline_case_of`・`code_reason`。定数 `REDLINE_CASES`・`CASE_CODE`。変更: `fixer_impact` |
+| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 報告を行へ統合して待つか品質かを分け、見送りを解く条件を書き分けと head で決め、見送り済みの一覧を番号と head つきで返す | `criteria_decide`・`report_decide`・`records.mvv_decide` | `FindingJournal` | 変更: `_classify`・`_unclassify`・`_skip_is_void`・`_restore`・`_merged_parking`・`FindingJournal.enter`・`FindingJournal._raised_again`・`FindingJournal.merge_marks`・`FindingJournal.apply_fix`・`FindingJournal._revive`・`FindingJournal.findings`。名前とシグネチャを変える: `skipped_texts` → `skipped_entries`。新設: `_noted` |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの一覧を、番号と見送った時の head を添えて資料のディレクトリのファイルへ書き、相手役への指示にはそのパスだけを載せる（設計文書の触るファイルの一覧に無く、詳細設計で足した。下の「見送り済みの一覧」） | `journal` | モジュール | 変更: `review_prompt`。新設: `_skipped_line`・`_skipped_file` |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の結果を取り込むときに、そのラウンドの head を渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した。`skipped_head` を書くため） | `journal`・`store` | モジュール | 変更: `_fix_record`・`take_fix`・`merge_fix` |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの head をジャーナルの `enter` へ渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `journal` | モジュール | 変更: `_enter_raised` |
+| `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 品質の番号を持つ行を `filed` で見送ったときも、人の判断を待つ指摘に数える（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `records.mvv_decide` | `Finding` | 変更: `Finding`（欄 `noted`）・`_held` |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | 変更 | `code` の行を、回答によらず下げない指摘に数える | `records.mvv_decide` | モジュール | 変更: `_never_lowered` |
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `code` の行を、指摘の位置が PR の差分で変えたコードの行の内か外かによらず、範囲外の後回しにせず修正へ進める | `records.mvv_decide` | モジュール | 変更: `proceeds` |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | 記録のコメントの隠しの欄から、書き分けと品質の番号を戻す | `report_decide` | `Carried` | 変更: `Carried`（欄 2 つ）・`_marks_of` |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントの表で `code` の行に番号と理由を添え、隠しの欄に書き分け・品質の番号・待つ番号ごとの書き分けを残す | `criteria_decide`・`records.mvv_decide` | モジュール | 変更: 定数 `MARKS`・`_finding_rows`。新設: 定数 `REDLINE_CASE`・`NOTED`・`CASES` |
-| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 承認ゲートの資料へ載せる保留の指摘を集めるとき（`judged_findings`）、品質の番号を持つ行を、MVV で判定していない普通の行（`plain_row` が真）と同じに数える。この変更の後は、修正担当が人の判断を求めて見送った `code` の行が、保留として承認ゲートへ届く（今は `code` の行が無い。判定済みで `mvv` も `redline` も持たない行は、この読み方から落ちる） | 無し | モジュール | 変更: `plain_row`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED` |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 承認ゲートの資料へ載せる保留の指摘を集めるとき（`judged_findings`）、品質の番号を持つ行を、MVV で判定していない普通の行（`plain_row` が真）と同じに数える。この変更の後は、修正担当が人の判断を求めて見送った `code` の行が、保留として承認ゲートへ届く（今は `code` の行が無い。判定済みで `mvv` も `redline` も持たない行は、この読み方から落ちる） | 無し | モジュール | 変更: `plain_row`・`defer_holds`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変更 | 変える関数は無い。`raised_of` の `redline` の引数に、待つ番号かどうかを渡すのは呼び手（`journal.enter`）である | `criteria_decide` | モジュール | 変えない（下の注を参照） |
 
 `raised_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文（指摘の欄 `impact`）が無くても重さを下げない今の振る舞いが続く。この設計で `_classify` が `code` の行を `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
@@ -133,6 +135,10 @@ docs/specifications/cross-review-project-mvv.md
 | `FindingJournal._raised_again` | `journal.py` | 変更 | `(self, known: dict[str, Any], item: dict[str, Any], round_no: int, named: Optional[str], mvv: Optional[str], head: Optional[str]) -> None` | `_skip_is_void` に書き分けと head を渡す |
 | `_merged_parking` | `journal.py` | 変更 | `(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]` | 出し直された指摘の位置が PR の変更によるものか（帰属）を判定できないとき、今は `redline` の行と保護の種類（指摘が触れる領域の種類。秘密・利用者のデータなどを相手役が欄 `protect` に書く）を持つ行だけを範囲外の後回し（`parked`）にせず修正へ残す。この変更の後は `code` の行も修正へ残す側に数える。戻り値は後回しの理由で、修正へ残す行には None を返す |
 | `_never_lowered` | `verify_decide.py` | 変更 | `(row: Mapping[str, Any]) -> bool` | 品質の番号を持つ行も、判定役（重い指摘が実際に起きるかをコードを読んで確かめる AI）の回答によらず、重さを下げない |
+| `defer_holds` | `records/mvv_decide.py` | 変更 | `(defer: Any, *, noted: bool = False) -> bool` | 見送りの種別が保留になるか。`noted`（行が品質の番号を持つ）が真なら、`filed` も保留になる種別に数える。`not_applicable` は数えない。保留の判定はこの関数の 1 か所にまとめ、呼び手は行が `noted_redlines` を持つかを渡す（`mvv_decide` の行の判定 3 か所と `finish_decide.held`） |
+| `Finding` | `finish_decide.py` | 変更 | 欄 `noted: bool = False` を足す | 行が品質の番号を持つか。`_held` が `mvv_decide.defer_holds(f.defer, noted=f.noted)` で読む |
+| `FindingJournal.findings` | `journal.py` | 変更 | シグネチャは今のまま | 行の `noted_redlines` が空でなければ `Finding.noted` を真にする |
+| `fixer_impact` | `criteria_decide.py` | 変更 | シグネチャは今のまま | 品質の番号を持つ行の修正担当への指示に「範囲外として起票しても閉じない。直すか、指摘の前提が違えば `not_applicable` で見送る。直すのに人の判断が要れば `needs_user` で見送る」を添える（文は基準の文のファイルに置く） |
 | `proceeds` | `leftover_decide.py` | 変更 | `(row: Mapping[str, Any], touched: Touched, *, returned: bool = False, unconfirmed: bool = False) -> bool` | 品質の番号を持つ行も、ほかの条件によらず真（PR の差分の外を指す指摘を後で起票する処理（範囲外の後回し）へ回さず、このラウンドで修正へ進める） |
 
 `_classify` のシグネチャは変えない。書き分けは今も受け取っている `item` から `criteria_decide.redline_case_of(item.get("redline_case"))` で読む。前の実行から戻すとき（`_restore`・`merge_marks`）は `item` が空なので、戻した行の欄から読む（下の「引き継ぎと記録のコメント」）。
@@ -184,6 +190,7 @@ docs/specifications/cross-review-project-mvv.md
 | `_unclassify` | `code` の行の MVV が変わると、履歴に `noted_redlines` が残り、行から外れる | — | — |
 | `_never_lowered` | `noted_redlines` を持つ行は真 | `noted_redlines` が空の並びなら偽 | — |
 | `proceeds` | `noted_redlines` を持つ `major` の行は、変えた行の外でも真 | — | — |
+| `defer_holds`・`_held` | `noted_redlines` を持つ行を修正担当が `filed` で見送ると、`held_finding` の欠けに残り、承認ゲートの保留（`judged_findings(holds=True)`）にも載る | `not_applicable` の見送りは欠けにならない。番号の無い行の `filed` は今と同じく欠けにならない | — |
 | `_merged_parking` | 帰属を判定できない `code` の行は None（後回しの理由を返さず、修正へ残す） | — | — |
 
 ## 見送りの解き方と見送り済みの一覧

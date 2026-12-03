@@ -419,7 +419,7 @@ sequenceDiagram
 - **壊れうる箇所と扱い**:
   - 設定でレビューの起動を差し替えた（`workflow.launch.review`）リポジトリでも、差し替えた起動が `ndf cross-review run` を同じ `--round-pool`（または渡さない）で打つ限り、区分の切り替えは cross-review の中で起きる。利用者が `--round-pool` を足す必要は無い。起動のたびに別の `--round-pool` を渡す差し替えでは、その値ごとに記録を見る。この扱いは確定仕様に書く
   - この変更の前に止まった PR（状態ファイルに `held_stops` が無い）は、まだ当てていない回答を記録すれば、次の `run` で区分が切り替わる。例: PR https://github.com/devbasex/ai-plugins/pull/5158 の単位（回 5・6 が `no_extension_round`）
-  - `fix` の回答を当てた指摘は `major` 以上で修正担当へ渡す。修正担当が保留にならない種別（`filed`・`not_applicable`）で見送ると、理由つきの見送りとして閉じる。保留になる種別（`needs_user`・無い・知らない値）で見送ると、修正担当が新しい判断を人に求めたので、前の回答を履歴へ移して外し、`held_finding` の欠けで止まる。利用者はその停止に改めて回答する
+  - `fix` の回答を当てた指摘は `major` 以上で修正担当へ渡す。修正担当が保留にならない種別（`not_applicable`。番号の付いていない行では `filed` も）で見送ると、理由つきの見送りとして閉じる。保留になる種別（`needs_user`・無い・知らない値。#5185 の設計により、番号の付いていた行（`noted_redlines` を持つ行）では `filed` も）で見送ると、修正担当が新しい判断を人に求めたので、前の回答を履歴へ移して外し、`held_finding` の欠けで止まる。利用者はその停止に改めて回答する
   - 変化の無い打ち直しは、前の保留の結果を返す。相手役の起動の費用は掛からない
   - 同じスプリントの https://github.com/devbasex/ai-plugins/issues/5185 の実装が `journal.py`・`report_decide.py` を触る。実装計画で順序を付ける
   - 実装の中で次の文書を直す

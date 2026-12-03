@@ -17,7 +17,8 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/contracts/data/review-criteria.json` | 基準 5 の文（`mvv_criterion`・`mvv.reviewer`）に書き分けの線引きと 4 つの例、見送り済みの再掲の文を足す。指摘の形（`mvv.shape`）に `redline_case` を足す。`code` の理由の文（`mvv.code_reason`）を置く |
-| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `redline_case_of`・`code_reason` と定数 `REDLINE_CASES`・`CASE_CODE` を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `redline_case_of`・`code_reason` と定数 `REDLINE_CASES`・`CASE_CODE` を新設する。`fixer_impact` が品質の番号を持つ行の修正担当への指示に、起票では閉じないことを添える |
+| `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | `Finding` に `noted` を足し、`_held` が品質の番号を持つ行の `filed` の見送りも人の判断を待つ指摘に数える |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `_classify` が報告を行へ統合して待つ番号と品質の番号に分ける。`_noted` を新設。`_unclassify`・`_merged_parking`・`_skip_is_void`・`_restore`・`enter`・`_raised_again`・`merge_marks`・`apply_fix`・`_revive` を変える。`skipped_texts` を `skipped_entries` に変え、番号と見送った時の head を返す |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 見送り済みの一覧を `_skipped_line`（新設）で番号と head つきの 1 行にし、`_skipped_file`（新設）で資料のディレクトリのファイルへ書く。`review_prompt` は本文を載せず、ファイルのパスだけを載せる |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_record`・`take_fix`・`merge_fix` が、修正担当が読んだラウンドの head を `apply_fix` へ渡す |
@@ -26,7 +27,7 @@
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | `proceeds` が品質の番号を持つ行を範囲外の後回しにしない |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | `Carried` と `_marks_of` が隠しの欄の `redline_case`・`noted_redlines` を戻す |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | `MARKS` に 2 つの欄を足し、`_finding_rows` が `code` の行に付いていた番号と理由の文を添える |
-| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` を新設し、`plain_row` が品質の番号を持つ行を普通の行に数える |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 定数 `REVIEW_CASE`・`REVIEW_NOTED`・`REVIEW_CASES` を新設し、`plain_row` が品質の番号を持つ行を普通の行に数える。`defer_holds` が品質の番号を持つ行の `filed` も保留に数える |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変えない（詳細設計書の「地図」の注） |
 | `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md` | MVV の表・指摘の記録・修正の説明を新しい分け方に合わせる |
 | `plugins/ndf/tests/domains/crossreview/` の `test_crossreview_mvv.py`・`test_crossreview_report.py`・`test_crossreview_carry.py`・`test_crossreview_verify.py`・`test_crossreview_leftover.py`・`test_crossreview_run.py`、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py` | 設計書の「テスト設計」の表と、詳細設計書の各節の「単体テストの観点」のとおりに足す |
@@ -40,11 +41,12 @@
   - `contracts/data/review-criteria.json`（`mvv.shape`・`mvv_criterion`・`mvv.reviewer` の線引きと例、`mvv.code_reason`）
   - `src/ndf/domains/crossreview/criteria_decide.py`
   - `src/ndf/domains/records/mvv_decide.py`
-  - `src/ndf/domains/crossreview/journal.py`（`_classify`・`_noted`・`_unclassify`・`_merged_parking`）
+  - `src/ndf/domains/crossreview/journal.py`（`_classify`・`_noted`・`_unclassify`・`_merged_parking`・`FindingJournal.findings`）
+  - `src/ndf/domains/crossreview/finish_decide.py`（`Finding`・`_held`）
   - `src/ndf/domains/crossreview/verify_decide.py`
   - `src/ndf/domains/crossreview/leftover_decide.py`
   - `tests/domains/crossreview/test_crossreview_mvv.py`・`test_crossreview_verify.py`・`test_crossreview_leftover.py`、`tests/domains/records/test_mvv_review_holds.py`
-- **変更内容:** 詳細設計書の「書き分けの読み取りと基準の文」と「行の分け方」の関数を作る。`_classify` は詳細設計書の「処理の手順」の表のとおり、行の今の値と今回の報告を到着の順によらず統合する。`plain_row` は、修正担当が人の判断を求めて見送った `code` の行を承認ゲートの保留として返す
+- **変更内容:** 詳細設計書の「書き分けの読み取りと基準の文」と「行の分け方」の関数を作る。`_classify` は詳細設計書の「処理の手順」の表のとおり、行の今の値と今回の報告を到着の順によらず統合する。`plain_row` は、修正担当が人の判断を求めて見送った `code` の行を承認ゲートの保留として返す。`code` の行を `filed` で見送ったときも、`defer_holds` で保留に数え、`held_finding` の欠けと承認ゲートの保留に残す
 - **満たす受け入れ条件:** 1、2、3、4、5、6、8、9
 - **進め方:** 不具合なので、次の順に進める
   1. 再現のテストを置く。`C1`・`code` の指摘が `redline` の行になり、修正担当へ渡らない（今は落ちる）
