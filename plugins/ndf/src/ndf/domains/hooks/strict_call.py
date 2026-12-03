@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import re
 from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
-from urllib.parse import urlsplit
+
+from ndf.adapters import git_parse
 
 _URL_RE = re.compile(r"^https?://([^/]+)/([^/]+/[^/]+)/pull/[0-9]+")
 # `gh pr merge` の値を取る引数（`gh help pr merge` の FLAGS。`--flag=値` の形も値つきとして読む）
@@ -148,14 +149,6 @@ def _split_args(args: List[str]) -> Tuple[List[str], List[Tuple[str, Optional[st
     return positional, flags
 
 
-def _url_host(url: str) -> Optional[str]:
-    """PR の URL のホスト（小文字）。ユーザー情報とポートを除く（GitHub CLI も `url.Hostname()` で読む）。読めなければ None。"""
-    try:
-        return urlsplit(url).hostname
-    except ValueError:  # noqa: NDF401 利用者の入力: 形の違う URL はホストを読めない
-        return None
-
-
 class _FlagReading:
     """`gh pr merge` の指定を前から順に読む途中の値（`_merge_flags` が使う）。"""
 
@@ -263,7 +256,7 @@ def _parse_merge(args: List[str], gh_repo: Optional[str], added: bool) -> Option
     targets = positional[2:]
     for url in map(_URL_RE.match, targets):
         if url:
-            host, repo = _url_host(url.group(0)) or url.group(1).lower(), url.group(2)
+            host, repo = git_parse.host_of_url(url.group(0)) or url.group(1).lower(), url.group(2)
             break
     target = targets[0] if targets else None
     fixed = not added and not any(_EXPANDABLE.search(word) for word in args)
