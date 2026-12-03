@@ -258,6 +258,13 @@ def _other_host_way(call: MergeCall) -> str:
             "マージ先のホストを PR の URL・-R・GH_REPO で確かめられず、どのホストの Pull Request を操作するかを示せない。"
             "ホストを含む Pull Request の URL を書いて打ち直す。"
         )
+    if host == _GITHUB_HOST:
+        # github.com の PR は工程の PR でありうる。画面や API のマージを勧めると NDF の承認を経ない経路になるので、NDF の手順へ戻す（r8-1）
+        return (
+            f"Pull Request は {_GITHUB_HOST} にあるが、GH_HOST か作業ディレクトリのリモートが別のホストを指す。"
+            f"画面や API でマージせず、GH_HOST を外すか {_GITHUB_HOST} のリポジトリの作業ディレクトリへ移ってから、"
+            "NDF のマージの手順（`ndf ci merge`。工程の PR なら承認を求める）で打ち直す。"
+        )
     if call.match_head is None:
         return _screen_merge_way(call, host)
     method = f"merge_method に {call.method}" if call.method else "merge_method に選んだ方式（元の呼び出しは方式を選んでいない）"

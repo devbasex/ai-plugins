@@ -157,8 +157,8 @@ def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_pat
     （#5133 の設計の決定 2 の表）。"""
     reason = _auto(tmp_path, "gh pr merge https://github.com/owner/repo/pull/5085 --squash", gh_host="ghe.example.com")
     assert "ndf ci merge --repo" not in reason and "ghe.example.com" in reason
-    # 抑止の根拠の GH_HOST を操作先にしない。GitHub CLI は URL のホスト（github.com）の PR を操作する
-    assert "マージ先 github.com の Pull Request の画面" in reason and "ghe.example.com の Pull Request" not in reason
+    # github.com の PR は工程の PR でありうるので、画面のマージを勧めず NDF の手順へ戻す（r8-1）
+    assert "の Pull Request の画面" not in reason and "GH_HOST を外す" in reason and "`ndf ci merge`" in reason
 
 
 def test_gh_host_is_not_the_place_to_disable_auto_merge_of_a_github_url(tmp_path):
