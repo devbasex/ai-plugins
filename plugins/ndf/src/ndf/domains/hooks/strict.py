@@ -2,14 +2,16 @@
 
 AI が Bash で直に打つ `gh pr merge` を、マージ先のリポジトリの設定（`.ndf/project.json` の `branch_strategy` の
 `release.deliveries`）で判定する。
-自動で本番へ届く設定のリポジトリでは止め、マージ先を確かめる NDF のマージの手順へ回す。hook の中では通信しないため
-Pull Request のマージ先のブランチを確かめられない。
+自動で本番へ届く設定のリポジトリでは止め、マージ先とマージの方式を引き継いだ `ndf ci merge` のコマンドを案内する
+（#5133 の決定 2・5）。hook の中では通信しないため Pull Request のマージ先のブランチを確かめられず、承認を省く判定はしない。
 
-- マージ先のリポジトリは、`cd` で移った先の作業ディレクトリと `-R`・`--repo`・環境変数 `GH_REPO` で決める（#2446・#2838）。
-  マージ先が作業ディレクトリの `origin` と違えば、マージ先の設定を読めないので止め、マージ先の clone へ `cd` して打つよう案内する
-- `cd` の先が展開（`$`・`` ` ``）や `-` を含むとき、`pushd`・`popd` のときは、移った先を決められないので後のマージを止める
+- 止めるのは、worktreeの設定が `automatic` のときと、マージ先（`-R`・`--repo`・`GH_REPO`・PR の URL）を明示し、それが作業
+  ディレクトリのリポジトリと同じだと確かめられないときだけ。ほかのマージ先の設定を読めないとき（`unknown`・マージ先を明示せず
+  作業ディレクトリを決められない・リポジトリでない・リモートを読めない）は、NDF が無いときと同じく通す
+- マージ先のリポジトリは、`cd` で移った先の作業ディレクトリと `-R`・`--repo`・環境変数 `GH_REPO` で決める（#2446・#2838）
+- `cd` の先が展開（`$`・`` ` ``）や `-` を含むとき、`pushd`・`popd` のときは、移った先を決められない（マージ先を明示した呼び出しは止める）
 - サブシェル（`(`…`)`）の中の `cd`・`export` は閉じた後に戻し、パイプラインと裏で走らせる（`&`）コマンドの `cd`・`export` は
-  後の文へ持ち越さない（どれも別のシェルで走る）。対にならない `)` の後は作業ディレクトリを決められないので止める
+  後の文へ持ち越さない（どれも別のシェルで走る）。対にならない `)` の後は作業ディレクトリを決められない
 - マージ先の初期値は hook の起動時の環境変数 `GH_REPO`（Bash の Tool と同じセッションの環境）
 - シェルの字句は `shlex` で読む。読めない・設定を読めないときは止める（自分の失敗で止める側へ倒す）
 - マージ先は Pull Request の URL（`gh pr merge https://github.com/<owner>/<repo>/pull/<番号>`）からも決める
@@ -25,12 +27,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import time
 from pathlib import Path
-from typing import Iterator, List, NamedTuple, Optional, Tuple, Union
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
+from urllib.parse import urlsplit
 
 from ndf import identity
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_parse
 from ndf.core import production_merge
 from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.verdict import Verdict, deny
@@ -57,9 +62,29 @@ _KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!"
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 # 中のスクリプトを読み直す深さの上限（超えたら止める）
 _MAX_DEPTH = 8
-_URL_RE = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/\d+")
+_URL_RE = re.compile(r"^https?://([^/]+)/([^/]+/[^/]+)/pull/\d+")
 # gh が `-R` の代わりに対象のリポジトリとして読む環境変数（https://cli.github.com/manual/gh_help_environment）
 _GH_REPO = identity.env_name("gh-repo")
+# gh が対象のホストとして読む環境変数
+_GH_HOST = identity.env_name("gh-host")
+# `ndf ci merge` が扱うホスト
+_GITHUB_HOST = git_parse.GITHUB_HOST
+# `gh pr merge` の値を取る引数（`gh help pr merge` の FLAGS。`--flag=値` の形も値つきとして読む）
+_VALUE_FLAGS = frozenset(
+    {"-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo"}
+)
+# マージの方式を選ぶ引数
+_METHOD_FLAGS = frozenset({"--merge", "--squash", "--rebase"})
+_SHORT_METHOD_FLAGS = {"-m": "--merge", "-s": "--squash", "-r": "--rebase"}
+# `-R`・`--repo`
+_REPO_FLAGS = frozenset({"-R", "--repo"})
+# シェルの展開なしに 1 つに決まる対象（番号・github.com の PR の URL・`<所有者>:<ブランチ>`・ブランチ名）とマージ先
+_LITERAL_TARGET = re.compile(
+    r"\d+|https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/\d+|(?:[A-Za-z0-9._-]+:(?!/))?[A-Za-z0-9._/][A-Za-z0-9._/-]*"
+)
+_LITERAL_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+# 元の `--match-head-commit` として引き継げる、完全な SHA
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # hook の入力の、Tool の引数のキー（`context.HookContext.tool_input` も読む）
 TOOL_INPUT = "tool_input"
 # 作業ディレクトリを移す語のうち、移った先を字句から決められないもの
@@ -76,18 +101,30 @@ _MERGE_HELP = "NDF のマージの手順（マージ先を確かめ、本番な�
 
 
 class MergeCall(NamedTuple):
-    """`gh pr merge` の呼び出し。`repo` は Pull Request の URL・`-R`・`--repo`・`GH_REPO` の `owner/repo`（無ければ None）。"""
+    """`gh pr merge` の呼び出し。
+
+    `repo` は Pull Request の URL・`-R`・`--repo`・`GH_REPO` の `owner/repo`（無ければ None）、`host` はそれに書いたホスト、
+    `target` は対象（番号・URL・ブランチ名）、`match_head` は `--match-head-commit` の値、`method` はマージの方式
+    （`merge`・`squash`・`rebase`）、`unsupported` は `ndf ci merge` で表せない指定の名前。
+    """
 
     repo: Optional[str]
+    host: Optional[str] = None
+    target: Optional[str] = None
+    match_head: Optional[str] = None
+    method: Optional[str] = None
+    unsupported: Tuple[str, ...] = ()
 
 
 class ShellContext(NamedTuple):
     """文を打つシェルの環境。作業ディレクトリ `here`（決められなければ None）とマージ先 `gh_repo`（`GH_REPO` の値、無ければ None）。
-    `script` は Bash の Tool に渡したコマンドの全文（ヒアドキュメントの本文を含む。証跡のマーカーを探す）。"""
+    `script` は Bash の Tool に渡したコマンドの全文（ヒアドキュメントの本文を含む。証跡のマーカーを探す）。
+    `gh_host` は環境変数 `GH_HOST` の値（無ければ None）。"""
 
     here: Optional[Path]
     gh_repo: Optional[str]
     script: str = ""
+    gh_host: Optional[str] = None
 
 
 def judge(payload: dict, off: frozenset) -> Tuple[Optional[Verdict], Optional[float]]:
@@ -95,16 +132,18 @@ def judge(payload: dict, off: frozenset) -> Tuple[Optional[Verdict], Optional[fl
     if tables.is_off(GUARD_NAME, off):
         return None, None
     began = time.monotonic()
-    verdict = check(payload, str(payload.get("cwd") or os.getcwd()), os.environ.get(_GH_REPO) or None)  # noqa: NDF501 利用者の入力: 空の GH_REPO は未設定と同じ
+    gh_repo = os.environ.get(_GH_REPO) or None  # noqa: NDF501 利用者の入力: 空の GH_REPO は未設定と同じ
+    gh_host = os.environ.get(_GH_HOST) or None  # noqa: NDF501 利用者の入力: 空の GH_HOST は未設定と同じ
+    verdict = check(payload, str(payload.get("cwd") or os.getcwd()), gh_repo, gh_host)
     return verdict, round((time.monotonic() - began) * 1000, 3)
 
 
-def check(raw_payload: object, root: str, gh_repo: Optional[str] = None) -> Optional[Verdict]:
-    """止める回答か None。Bash の PreToolUse 以外は None。`gh_repo` は hook の起動時の環境変数 `GH_REPO`。"""
+def check(raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None) -> Optional[Verdict]:
+    """止める回答か None。Bash の PreToolUse 以外は None。`gh_repo`・`gh_host` は hook の起動時の環境変数 `GH_REPO`・`GH_HOST`。"""
     text = _command_text(raw_payload)
     if text is None or not _mentions_merge(text):
         return None
-    return _script_denial(text, ShellContext(Path(root), gh_repo, text), 0)
+    return _script_denial(text, ShellContext(Path(root), gh_repo, text, gh_host), 0)
 
 
 def _script_denial(text: str, ctx: ShellContext, depth: int) -> Optional[Verdict]:
@@ -140,7 +179,7 @@ def _first_denial(parts: List[Union[List[str], str]], ctx: ShellContext, depth: 
                 ctx = moved
             continue
         # 文の前の一時的な代入（`GH_REPO=x gh ...`）はその文だけの環境にし、後の文へ持ち越さない
-        call_ctx = ctx._replace(gh_repo=_assigned_gh_repo(raw[: len(raw) - len(words)], ctx.gh_repo))
+        call_ctx = _assigned_ctx(ctx, raw[: len(raw) - len(words)])
         verdict = _statement_denial(call_ctx, raw, words, depth)
         if verdict is not None:
             return verdict
@@ -162,14 +201,14 @@ def _statement_denial(ctx: ShellContext, raw: List[str], words: List[str], depth
 
 
 def _moved(ctx: ShellContext, raw: List[str], words: List[str]) -> Optional[ShellContext]:
-    """作業ディレクトリかマージ先を移す文（`cd`・`pushd`・`popd`・代入だけ・`export`・`unset GH_REPO`）なら移った後の値。ほかは None。"""
+    """作業ディレクトリかマージ先を移す文（`cd`・`pushd`・`popd`・代入だけ・`export`・`unset GH_REPO`・`unset GH_HOST`）なら移った後の値。ほかは None。"""
     head = words[:1]
     if head == ["cd"] or head and head[0] in _UNKNOWN_DIR_COMMANDS:
         return ctx._replace(here=_cd(ctx.here, words))
     if not words or head == ["export"]:
-        return ctx._replace(gh_repo=_assigned_gh_repo(raw, ctx.gh_repo))
-    if head == ["unset"] and _GH_REPO in words[1:]:
-        return ctx._replace(gh_repo=None)
+        return _assigned_ctx(ctx, raw)
+    if head == ["unset"] and (_GH_REPO in words[1:] or _GH_HOST in words[1:]):
+        return ctx._replace(gh_repo=None if _GH_REPO in words[1:] else ctx.gh_repo, gh_host=None if _GH_HOST in words[1:] else ctx.gh_host)
     return None
 
 
@@ -183,11 +222,16 @@ def _in_own_shell(parts: List[Union[List[str], str]], i: int) -> bool:
     return before in strict_shell.PIPES or after in strict_shell.PIPES or after == strict_shell.BACKGROUND
 
 
-def _assigned_gh_repo(words: List[str], current: Optional[str]) -> Optional[str]:
-    """語の並びの中の `GH_REPO=<値>` の最後の値（無ければ `current`）。"""
+def _assigned_ctx(ctx: ShellContext, words: List[str]) -> ShellContext:
+    """語の並びの中の `GH_REPO=<値>`・`GH_HOST=<値>` を移した環境。"""
+    return ctx._replace(gh_repo=_assigned_value(words, _GH_REPO, ctx.gh_repo), gh_host=_assigned_value(words, _GH_HOST, ctx.gh_host))
+
+
+def _assigned_value(words: List[str], name: str, current: Optional[str]) -> Optional[str]:
+    """語の並びの中の `<name>=<値>` の最後の値（無ければ `current`）。空の値は外す。"""
     for word in words:
-        if word.startswith(f"{_GH_REPO}="):
-            current = word[len(_GH_REPO) + 1 :] or None  # noqa: NDF501 利用者の入力: 空の GH_REPO= はマージ先を外す
+        if word.startswith(f"{name}="):
+            current = word[len(name) + 1 :] or None  # noqa: NDF501 利用者の入力: 空の GH_REPO=・GH_HOST= は指定を外す
     return current
 
 
@@ -286,7 +330,7 @@ def _shell_script(words: List[str]) -> Optional[str]:
 def _call_verdict(ctx: ShellContext, words: List[str]) -> Optional[Verdict]:
     call = _merge_call(words, ctx.gh_repo)
     if call is not None:
-        return _judge(ctx.here, call)
+        return _judge(ctx.here, call, ctx.gh_host)
     return _writes_merge_mark(ctx.here, words, ctx.script)
 
 
@@ -392,54 +436,176 @@ def _after_wrapper(words: List[str], start: int) -> int:
     return start
 
 
+def _split_repo(value: Optional[str]) -> Tuple[Optional[str], str]:
+    """`[HOST/]OWNER/REPO` のホスト（小文字）と `OWNER/REPO`。ほかの形は、ホストなしで値のまま返す（作業ディレクトリのリポジトリと一致しない）。"""
+    if not value:
+        return None, ""
+    parts = value.rstrip("/").split("/")
+    return (parts[0].lower(), "/".join(parts[1:])) if len(parts) == 3 and all(parts) else (None, value)
+
+
+def _long_flag(word: str, rest: Iterator[str]) -> Tuple[str, Optional[str]]:
+    """`--name`・`--name=値` の指定。値を取る引数（`_VALUE_FLAGS`）は、`=` が無ければ次の語を値にする。"""
+    name, has_value, value = word.partition("=")
+    if has_value:
+        return name, value
+    return name, next(rest, "") if name in _VALUE_FLAGS else None
+
+
+def _short_flags(word: str, rest: Iterator[str]) -> List[Tuple[str, Optional[str]]]:
+    """`-sd` のような短い引数の連なり。値を取る引数（`-R`）はその後ろ（`-Rowner/repo`・`-R=x`）か次の語を値にする。
+    方式の短い引数は長い名前（`-s` は `--squash`）で返す。"""
+    flags: List[Tuple[str, Optional[str]]] = []
+    for i, char in enumerate(word[1:], start=1):
+        short = f"-{char}"
+        name = _SHORT_METHOD_FLAGS[short] if short in _SHORT_METHOD_FLAGS else short
+        if name not in _VALUE_FLAGS:
+            flags.append((name, None))
+            continue
+        attached = word[i + 1 :]
+        flags.append((name, attached.removeprefix("=") if attached else next(rest, "")))
+        break
+    return flags
+
+
+def _split_args(args: List[str]) -> Tuple[List[str], List[Tuple[str, Optional[str]]]]:
+    """`gh pr merge` の引数を、引数でない語と、指定（名前と値。値を取らない指定の値は None）に分ける。
+
+    値を取る引数（`_VALUE_FLAGS`）の値を、対象と取り違えない。
+    """
+    positional: List[str] = []
+    flags: List[Tuple[str, Optional[str]]] = []
+    it = iter(args)
+    for word in it:
+        if word == "--":
+            positional.extend(it)
+        elif word.startswith("--"):
+            flags.append(_long_flag(word, it))
+        elif word.startswith("-") and len(word) > 1:
+            flags.extend(_short_flags(word, it))
+        else:
+            positional.append(word)
+    return positional, flags
+
+
 def _merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[MergeCall]:
     """`gh pr merge` の呼び出し。`-R`・`--repo` が無ければ `gh_repo`（環境変数 `GH_REPO`、`[HOST/]OWNER/REPO`）をマージ先にする。"""
     words = _command_words(words)
     if not words or os.path.basename(words[0]) != "gh":
         return None
-    repo: Optional[str] = "/".join(gh_repo.rstrip("/").split("/")[-2:]) if gh_repo else None
-    positional: List[str] = []
-    it = iter(words[1:])
-    for word in it:
-        if word in ("-R", "--repo"):
-            repo = next(it, "")
-        elif word.startswith("--repo="):
-            repo = word[len("--repo=") :]
-        elif word.startswith("-R") and len(word) > 2:
-            repo = word[2:].lstrip("=")
-        elif not word.startswith("-"):
-            positional.append(word)
+    positional, flags = _split_args(words[1:])
     if positional[:2] != ["pr", "merge"]:
         return None
-    urls = [m.group(1) for m in map(_URL_RE.match, positional[2:]) if m]
-    return MergeCall(urls[0] if urls else repo)
+    host, repo = _split_repo(gh_repo)
+    match_head: Optional[str] = None
+    method: Optional[str] = None
+    unsupported: Dict[str, None] = {}
+    for name, value in flags:
+        if name in _REPO_FLAGS:
+            host, repo = _split_repo(value)
+        elif name == "--match-head-commit":
+            match_head = value
+        elif name in _METHOD_FLAGS and value in (None, "true") and method in (None, name[2:]):
+            method = name[2:]
+        else:
+            unsupported[f"{name}={value}" if name in _METHOD_FLAGS and value is not None else name] = None
+    for url in map(_URL_RE.match, positional[2:]):
+        if url:
+            host, repo = url.group(1).lower(), url.group(2)
+            break
+    return MergeCall(repo, host, positional[2] if len(positional) > 2 else None, match_head, method, tuple(unsupported))
 
 
-def _judge(here: Optional[Path], call: MergeCall) -> Optional[Verdict]:
-    if here is None:
-        return deny(
-            f"cd の先が展開・`-`・pushd・popd で、マージ先のリポジトリを決められない。"
-            f"マージ先の clone の絶対パスへ cd してから打つか、{_MERGE_HELP}"
-        )
-    repo_root = _repo_root(here)
-    if repo_root is None:
-        return deny(f"マージ先のリポジトリを {here} から決められない。マージ先の clone へ cd してから打つか、{_MERGE_HELP}")
+def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None) -> Optional[Verdict]:
+    """worktreeの設定が `automatic` のときと、明示したマージ先が作業ディレクトリのリポジトリと同じだと確かめられないときに止める。
+
+    マージ先の設定を読めないほかの場合（`unknown`・マージ先を明示せず作業ディレクトリかリモートを決められない）は通す（#5133 の決定 5）。
+    マージ先を明示した呼び出しは、作業ディレクトリを調べる行より先に照らす（リポジトリの外から `-R` で打っても通さない）。
+    """
+    repo_root = None if here is None else _repo_root(here)
+    url = None if repo_root is None else _remote_url(repo_root)
+    origin = slug_of_url(url) if url else None
+    remote_host = host_of_url(url) if url else None
     if call.repo:
-        origin = _remote_slug(repo_root)
-        if origin is None or origin.lower() != call.repo.lower():
+        if origin is None or origin.lower() != call.repo.lower() or call.host and remote_host != call.host:
             return deny(
-                f"マージ先 {call.repo}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ {repo_root} のリポジトリ（{origin or '不明'}）と違い、"
-                f"マージ先の設定を読めない。`cd <{call.repo} の clone> && gh pr merge ...` で打つか、{_MERGE_HELP}"
+                f"マージ先 {call.repo}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ {here or '（決められない）'} のリポジトリ"
+                f"（{origin or '不明'}）と同じだと確かめられず、マージ先の設定を読めないため、直の gh pr merge を止めた。"
+                + _guide(call, call.repo, _host(call, gh_host, remote_host))
             )
+    elif repo_root is None or origin is None:
+        return None
     verdict = production_merge.automatic_rows(_deliveries(repo_root))
-    if verdict is production_merge.Verdict.UNKNOWN:
-        return deny(f"{repo_root} の {_PROJECT_FILE} の {_DELIVERIES_KEY} を読めず、本番へ届くかを決められない。{_MERGE_HELP}")
     if verdict is not production_merge.Verdict.AUTOMATIC:
         return None
     return deny(
         f"{repo_root} は本番チャネルへのマージが自動で本番へ届く（{_DELIVERIES_KEY}）。hook の中では Pull Request のマージ先を"
-        f"確かめられないため、直の gh pr merge を止めた。{_MERGE_HELP}"
+        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo or origin, _host(call, gh_host, remote_host))
     )
+
+
+def _host(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str]) -> Optional[str]:
+    """マージ先のホスト。`GH_HOST` が github.com 以外なら、元の呼び出しが別のホストを指しうるのでそれを返す。
+    無ければ、`call` に書いたホスト・`GH_HOST`・リモートの URL のホスト（マージ先を書いていれば gh の既定の github.com）の順。"""
+    if gh_host and gh_host.lower() != _GITHUB_HOST:
+        return gh_host
+    return call.host or gh_host or remote_host or (_GITHUB_HOST if call.repo else None)
+
+
+def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
+    """止めた呼び出しの打ち直しの案内。表の上から順に照らし、最初に当たった行の文を返す（#5133 の詳細設計「hook の案内」）。
+
+    コマンドを示すのは、元の呼び出しと同じ PR を同じ条件でマージできると確かめられるときだけ。`call.repo` が無ければ、リモートの
+    `repo` はホストと形の確かめにだけ使い、コマンドには入れない。
+    """
+    if host is None or host.lower() != _GITHUB_HOST:
+        return (
+            f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host or '不明'} なので、"
+            "そのホストの画面か、承認を得た手順でマージする。"
+        )
+    if call.unsupported:
+        return (
+            f" 元の呼び出しの指定（{'・'.join(call.unsupported)}）は `ndf ci merge` で表せず、同じ条件でマージできない。"
+            "マージするなら、これらの指定を外して打ち直す。"
+        )
+    if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
+        return (
+            f" --match-head-commit {call.match_head} は完全な SHA（40 桁）ではなく、`ndf ci merge` へそのまま引き継ぐと条件が変わる。"
+            "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
+        )
+    if (call.target is not None and not _LITERAL_TARGET.fullmatch(call.target)) or not (repo and _LITERAL_REPO.fullmatch(repo)):
+        return (
+            " 対象かマージ先に変数・ブレース・ワイルドカードなど、シェルが展開しうる記号がある。展開後の値を確かめられないので、"
+            "Pull Request の番号か URL を、それらを使わずに書いて打ち直す。"
+        )
+    if call.target is None:
+        return (
+            " 対象を省いた呼び出しは、作業中のブランチの設定が追跡する Pull Request を対象にし、ブランチ名からは決められない。"
+            "Pull Request の番号か URL を補って打ち直す。"
+        )
+    if not call.repo:
+        return (
+            " マージ先を書いていないので、同じ Pull Request を指すと確かめられない。Pull Request の URL か、"
+            "`-R <所有者>/<リポジトリ>` と番号（またはブランチ名）を付けて打ち直す。"
+        )
+    number = re.search(r"/pull/(\d+)$", call.target) or re.fullmatch(r"()\d+", call.target)
+    if ":" in call.target and not number:
+        return " 対象が <所有者>:<ブランチ> の形なので、Pull Request の番号か URL を付けて打ち直す。"
+    target = ["--pr", number.group(1) or call.target] if number else ["--pr-head", call.target]
+    command = [identity.FIXED_WORDS["entrypoint"], "ci", "merge", "--repo", call.repo, *target]
+    if call.match_head is not None:
+        command += ["--match-head-commit", call.match_head]
+    if call.method is None:
+        return (
+            " マージの方式がまだ選ばれていない。選んだ方式（merge・squash・rebase）を末尾の --method の後ろに足して打つ"
+            f"（書式: `{_command_text_of(command)} --method`）。"
+        )
+    return f" 次のコマンドで打つ: `{_command_text_of(command)} --method {shlex.quote(call.method)}`"
+
+
+def _command_text_of(words: List[str]) -> str:
+    """`ndf ci merge` の語を、シェルの引数 1 つずつに引用してつないだコマンド。"""
+    return " ".join(shlex.quote(word) for word in words)
 
 
 def _repo_root(here: Path) -> Optional[Path]:
@@ -548,8 +714,8 @@ def main_dir_of(root: Path) -> Optional[Path]:
     return candidate if found.is_file() and _linked_git_dir(found) == common else None
 
 
-def _remote_slug(repo_root: Path) -> Optional[str]:
-    """リモート名（メインディレクトリの `.ndf/worktree.json` の `remote`、無ければ既定）の URL の `owner/repo`。読めなければ None。
+def _remote_url(repo_root: Path) -> Optional[str]:
+    """リモート名（メインディレクトリの `.ndf/worktree.json` の `remote`、無ければ既定）の URL。読めなければ None。
 
     linked worktree からもメインディレクトリ（`main_dir_of`）の設定を読む（`Git.remote()` と同じ設定）。
     """
@@ -564,8 +730,26 @@ def _remote_slug(repo_root: Path) -> Optional[str]:
         return None
     for section, line in _config_lines(text):
         if section == header and line.replace(" ", "").startswith("url="):
-            return slug_of_url(line.split("=", 1)[1].strip())
+            return line.split("=", 1)[1].strip()
     return None
+
+
+def _remote_slug(repo_root: Path) -> Optional[str]:
+    """リモートの URL の `owner/repo`。読めなければ None。"""
+    url = _remote_url(repo_root)
+    return slug_of_url(url) if url else None
+
+
+def host_of_url(url: str) -> Optional[str]:
+    """git の URL（https・ssh・scp の形）のホスト（小文字）。読めなければ None。"""
+    tail = url.strip()
+    if "://" in tail:
+        try:
+            return urlsplit(tail).hostname
+        except ValueError:  # noqa: NDF401 利用者の入力: 形の違う URL はホストを読めない
+            return None
+    found = re.match(r"(?:[^@/\s]+@)?([^:/\s]+):", tail)
+    return found.group(1).lower() if found else None
 
 
 def slug_of_url(url: str) -> Optional[str]:

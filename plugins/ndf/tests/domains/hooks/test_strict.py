@@ -31,17 +31,16 @@ def test_merge_in_manual_delivery_repo_passes(tmp_path):
 
 
 def test_old_top_level_delivery_is_not_read(tmp_path):
-    """#3672 の I4: 旧い保存先（`.ndf/project.json` の最上位の delivery）だけでは届け先を読まず、止める。"""
+    """#3672 の I4: 旧い保存先（`.ndf/project.json` の最上位の delivery）だけでは届け先を読めない（`unknown`）。#5133 の決定 5 で、読めないときは止めない。"""
     repo = make_repo(tmp_path / "r")
     (repo / ".ndf").mkdir()
     (repo / ".ndf" / "project.json").write_text(json.dumps({"version": 1, "delivery": MANUAL}), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny" and "branch_strategy.release.deliveries" in got.reason
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
-def test_ndf_settings_without_deliveries_passes_but_a_broken_one_is_denied(tmp_path):
+def test_ndf_settings_without_deliveries_passes_but_a_cd_one_is_denied(tmp_path):
     """ブランチ戦略のプリセット（`deliveries` を書かない）で作った設定は、`release.cd` が無ければ自動で本番へ届く
-    届け先が無いとして通し、`release.cd` があれば自動で本番へ届くとして止める。`deliveries` が配列でない設定は読めないとして止める。"""
+    届け先が無いとして通し、`release.cd` があれば自動で本番へ届くとして止める。`deliveries` が配列でない設定は読めない（`unknown`）ので通す。"""
     repo = make_repo(tmp_path / "r", deliveries=[])
     decl = repo / ".ndf" / "project.json"
     data = json.loads(decl.read_text(encoding="utf-8"))
@@ -55,8 +54,7 @@ def test_ndf_settings_without_deliveries_passes_but_a_broken_one_is_denied(tmp_p
     assert got is not None and got.kind == "deny" and "自動で本番へ届く" in got.reason
     data["branch_strategy"]["release"]["deliveries"] = "auto"
     decl.write_text(json.dumps(data), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny" and "branch_strategy.release.deliveries" in got.reason
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
 @pytest.mark.parametrize("flag", ["-R other/repo", "--repo other/repo", "--repo=other/repo", "-Rother/repo"])
@@ -64,7 +62,7 @@ def test_repo_flag_naming_another_repository_is_judged_by_that_repository(tmp_pa
     # 作業ディレクトリ（手動の設定）の設定で別のリポジトリのマージ先を判定しない（#2446）
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     got = _check(repo, f"gh {flag} pr merge 3")
-    assert got is not None and "other/repo" in got.reason and "clone" in got.reason
+    assert got is not None and "other/repo" in got.reason and "`ndf ci merge --repo other/repo --pr 3 --method`" in got.reason
 
 
 def test_cd_into_the_target_clone_uses_its_ndf_settings(tmp_path):
@@ -82,19 +80,21 @@ def test_matching_repo_flag_reads_the_ndf_settings(tmp_path):
     assert _check(repo2, "GH_DEBUG=1 command gh -R owner/m pr merge 3") is None
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        ("decl", "gh pr merge 1"),  # 設定が無い
-        ("quote", "gh pr merge 1 --body 'x"),  # 閉じない引用
-        ("norepo", "gh pr merge 1"),  # リポジトリの外
-    ],
-)
-def test_failures_of_the_strict_guard_deny(tmp_path, case):
-    kind, command = case
-    cwd = tmp_path if kind == "norepo" else make_repo(tmp_path / "r", deliveries=None if kind == "decl" else AUTO)
-    got = _check(cwd, command)
+def test_unreadable_shell_denies(tmp_path):
+    got = _check(make_repo(tmp_path / "r", deliveries=AUTO), "gh pr merge 1 --body 'x")  # 閉じない引用
     assert got is not None and got.kind == "deny"
+
+
+@pytest.mark.parametrize("kind", ["no-settings", "outside-repo", "no-remote"])
+def test_target_not_named_and_settings_unreadable_passes(tmp_path, kind):
+    """#5133 の決定 5: マージ先を明示せず、worktreeの設定・作業ディレクトリのリポジトリ・リモートを読めなければ通す。"""
+    if kind == "outside-repo":
+        assert _check(tmp_path, "gh pr merge 1") is None
+        return
+    repo = make_repo(tmp_path / "r", deliveries=None if kind == "no-settings" else AUTO)
+    if kind == "no-remote":
+        (repo / ".git" / "config").write_text("[core]\n\tbare = false\n", encoding="utf-8")
+    assert _check(repo, "gh pr merge 1") is None
 
 
 @pytest.mark.parametrize(
@@ -243,16 +243,19 @@ def test_cd_inside_a_subshell_applies_to_its_own_merge(tmp_path):
     session = make_repo(tmp_path / "session", slug="owner/session", deliveries=AUTO)
     manual = make_repo(tmp_path / "manual", slug="owner/manual", deliveries=MANUAL)
     assert _check(session, f"(cd {manual} && gh pr merge 1 --merge)") is None
-    got = _check(session, f"cd {manual}; ) gh pr merge 1")
-    assert got is not None and "決められない" in got.reason
+    assert _check(session, f"cd {manual}; ) gh pr merge 1") is None  # 作業ディレクトリを決められず、マージ先も明示しなければ通す
+    got = _check(session, f"cd {manual}; ) gh pr merge -R owner/session 1 --merge")
+    assert got is not None and "`ndf ci merge --repo owner/session --pr 1 --method merge`" in got.reason
 
 
 @pytest.mark.parametrize("cd", ['cd "$WT"', "cd `pwd`", "cd -", "pushd /tmp", "cd -P x"])
-def test_cd_whose_target_is_not_literal_denies_the_merge(tmp_path, cd):
-    # 移った先を字句から決められなければ、元の作業ディレクトリの設定で判定しない
+def test_cd_whose_target_is_not_literal_passes_unless_the_target_is_named(tmp_path, cd):
+    # 移った先を字句から決められなければ、元の作業ディレクトリの設定で判定しない。マージ先を明示していなければ通し、
+    # 明示していれば作業ディレクトリのリポジトリと同じだと確かめられないので止める（#5133 の決定 5）
     repo = make_repo(tmp_path / "r", deliveries=MANUAL)
-    got = _check(repo, f"{cd} && gh pr merge 1 --merge")
-    assert got is not None and "決められない" in got.reason
+    assert _check(repo, f"{cd} && gh pr merge 1 --merge") is None
+    got = _check(repo, f"{cd} && gh pr merge -R owner/repo 1 --merge")
+    assert got is not None and "`ndf ci merge --repo owner/repo --pr 1 --method merge`" in got.reason
 
 
 def test_cd_to_an_absolute_path_after_an_unknown_cd_reads_that_path(tmp_path):
@@ -293,16 +296,15 @@ def test_gh_repo_in_the_hook_environment_is_the_initial_target(tmp_path, monkeyp
     assert call_entry("claude", "PreToolUse", bash(repo, "unset GH_REPO; gh pr merge 1 --merge")) is None
 
 
-def _cd_key_missing_is_denied_like_an_unreadable_setting(tmp_path):
-    """#4409 の決定 2: `deliveries` も `cd` のキーも無い設定はスキーマに合わず、判定の部品が `unknown` を返して止める。"""
+def _cd_key_missing_is_unknown_and_passes(tmp_path):
+    """#4409 の決定 2: `deliveries` も `cd` のキーも無い設定はスキーマに合わず、判定の部品が `unknown` を返す。#5133 の決定 5 で、`unknown` は止めない。"""
     repo = make_repo(tmp_path / "r", deliveries=[])
     decl = repo / ".ndf" / "project.json"
     data = json.loads(decl.read_text(encoding="utf-8"))
     del data["branch_strategy"]["release"]["deliveries"]
     data["branch_strategy"]["release"].pop("cd", None)
     decl.write_text(json.dumps(data), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny"
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
 def _hook_follows_the_shared_verdict(tmp_path, monkeypatch, value, denied):
@@ -313,6 +315,211 @@ def _hook_follows_the_shared_verdict(tmp_path, monkeypatch, value, denied):
     monkeypatch.setattr(production_merge, "automatic_rows", lambda section: production_merge.Verdict(value))
     got = _check(repo, "gh pr merge 12 --merge")
     assert (got is not None and got.kind == "deny") is denied
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+COMMAND = "ndf ci merge --repo owner/repo"
+
+
+def _auto(tmp_path, command, **kwargs):
+    """自動で本番へ届くworktree（origin は owner/repo）で打った `gh pr merge` を止めた理由。止めなければ失敗する。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got = strict.check(bash(repo, command), str(repo), **kwargs)
+    assert got is not None and got.kind == "deny", command
+    return got.reason
+
+
+@pytest.mark.parametrize(
+    "command, shown",
+    [
+        ("gh pr merge -R owner/repo --squash 5085", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash", f"{COMMAND} --pr 5085 --method squash"),
+        ("GH_REPO=owner/repo gh pr merge 5085 --rebase", f"{COMMAND} --pr 5085 --method rebase"),
+        ("gh pr merge --repo=owner/repo -m 5085", f"{COMMAND} --pr 5085 --method merge"),
+        ("gh pr merge -R owner/repo --merge fix/typo", f"{COMMAND} --pr-head fix/typo --method merge"),
+        ("gh pr merge -R owner/repo --squash fix/typo-2.x_y", f"{COMMAND} --pr-head fix/typo-2.x_y --method squash"),
+        (
+            f"gh pr merge -R owner/repo --squash 5085 --match-head-commit {SHA}",
+            f"{COMMAND} --pr 5085 --match-head-commit {SHA} --method squash",
+        ),
+        ("gh pr merge -sR owner/repo 5085", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo --squash=true 5085", f"{COMMAND} --pr 5085 --method squash"),
+    ],
+)
+def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, command, shown):
+    """受け入れ条件 1: 止めるときは、マージ先・対象・方式を引き継いだ `ndf ci merge` を案内する。"""
+    reason = _auto(tmp_path, command)
+    assert f"`{shown}`" in reason and "自動で本番へ届く" in reason
+
+
+@pytest.mark.parametrize(
+    "command, shown",
+    [
+        ("gh pr merge -R owner/repo 5085", f"{COMMAND} --pr 5085 --method"),
+        ("gh pr merge -R owner/repo fix/typo", f"{COMMAND} --pr-head fix/typo --method"),
+        (f"gh pr merge -R owner/repo 5085 --match-head-commit={SHA}", f"{COMMAND} --pr 5085 --match-head-commit {SHA} --method"),
+    ],
+)
+def test_without_a_method_the_format_ends_at_the_method_flag(tmp_path, command, shown):
+    """方式を書いていない呼び出しは、方式が選ばれていないことを伝え、`--method` の値だけを空けた書式を示す。"""
+    reason = _auto(tmp_path, command)
+    assert f"`{shown}`" in reason and "方式" in reason
+    assert not any(f"--method {m}" in reason for m in ("merge", "squash", "rebase"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge -R owner/repo --squash --match-head-commit abc1234 5085",
+        "gh pr merge -R owner/repo --squash --match-head-commit $SHA 5085",
+        f"gh pr merge -R owner/repo --squash --match-head-commit {SHA}0 5085",
+    ],
+)
+def test_a_match_head_commit_that_is_not_a_full_sha_shows_no_command(tmp_path, command):
+    reason = _auto(tmp_path, command)
+    assert "ndf ci merge --repo" not in reason and "40 桁" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge -R owner/repo --squash",
+        "gh pr merge --squash",
+        "gh pr merge -R owner/repo",
+    ],
+)
+def test_a_call_without_a_target_shows_no_command_even_with_a_working_branch(tmp_path, command):
+    """対象を省いた呼び出しは作業中のブランチを対象にするが、名前から PR を決められないので、PR の番号か URL を求める。"""
+    reason = _auto(tmp_path, command)
+    assert "ndf ci merge --repo" not in reason and "番号か URL" in reason
+
+
+@pytest.mark.parametrize("command", ["gh pr merge 5085 --squash", "gh pr merge --squash fix/typo"])
+def test_a_call_without_the_target_repository_shows_no_command(tmp_path, command):
+    """マージ先を書いていない呼び出しは、GitHub CLI の既定のリポジトリが origin と同じだと確かめられないのでコマンドを示さない。"""
+    reason = _auto(tmp_path, command)
+    assert "ndf ci merge --repo" not in reason and "-R" in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh pr merge -R owner/repo --squash "$PR"',
+        "gh pr merge -R owner/repo --squash `cat pr`",
+        "gh pr merge -R owner/repo --squash fix/{a,b}",
+        "gh pr merge -R owner/repo --squash 'fix/*'",
+        "gh pr merge -R owner/repo --squash fix/?",
+        "gh pr merge -R owner/repo --squash a'b;c",
+        'gh pr merge -R "$REPO" --squash 5085',
+        "gh pr merge -R owner/{a,b} --squash 5085",
+        "gh pr merge -R owner/repo --squash fix/typo:x",
+        "gh pr merge -R owner/repo --squash https://github.com/owner/repo/pull/5085/files",
+    ],
+)
+def test_a_target_or_repository_that_the_shell_may_expand_shows_no_command(tmp_path, command):
+    """シェルの展開で別の値や複数の対象になりうる値は、1 つに決まると確かめられないので、コマンドを示さない。"""
+    reason = _auto(tmp_path, command)
+    assert "ndf ci merge --repo" not in reason
+
+
+def test_an_owner_branch_target_shows_no_command_and_asks_for_the_number(tmp_path):
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash fork:fix/typo")
+    assert "ndf ci merge --repo" not in reason and "<所有者>:<ブランチ>" in reason
+
+
+@pytest.mark.parametrize(
+    "command, kwargs",
+    [
+        ("gh pr merge -R owner/repo --squash 5085", {"gh_host": "ghe.example.com"}),
+        ("GH_HOST=ghe.example.com gh pr merge -R owner/repo --squash 5085", {}),
+        ("export GH_HOST=ghe.example.com; gh pr merge -R owner/repo --squash 5085", {}),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash 5085", {}),
+        ("gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash", {}),
+        ("GH_REPO=ghe.example.com/owner/repo gh pr merge --squash 5085", {}),
+    ],
+)
+def test_another_host_shows_no_command(tmp_path, command, kwargs):
+    """`ndf ci merge` は github.com の PR だけを扱う。別のホストにはコマンドを示さず、そのホストでマージするよう案内する。"""
+    reason = _auto(tmp_path, command, **kwargs)
+    assert "ndf ci merge --repo" not in reason and "github.com" in reason
+
+
+def test_unset_gh_host_returns_to_github(tmp_path):
+    reason = _auto(tmp_path, "export GH_HOST=ghe.example.com; unset GH_HOST; gh pr merge -R owner/repo --squash 5085")
+    assert f"`{COMMAND} --pr 5085 --method squash`" in reason
+
+
+@pytest.mark.parametrize(
+    "command, name",
+    [
+        ("gh pr merge -R owner/repo --disable-auto 5085", "--disable-auto"),
+        ("gh pr merge -R owner/repo --squash --auto 5085", "--auto"),
+        ("gh pr merge -R owner/repo --squash --admin 5085", "--admin"),
+        ("gh pr merge -R owner/repo --squash --delete-branch 5085", "--delete-branch"),
+        ("gh pr merge -R owner/repo -sd 5085", "-d"),
+        ("gh pr merge -R owner/repo --squash --rebase 5085", "--rebase"),
+        ("gh pr merge -R owner/repo --squash=false 5085", "--squash=false"),
+        ("gh pr merge -R owner/repo --squash --subject fix/typo 5085", "--subject"),
+        ("gh pr merge -R owner/repo --squash -b 'x' 5085", "-b"),
+        ("gh pr merge -R owner/repo --squash --body-file=msg.md 5085", "--body-file"),
+        ("gh pr merge -R owner/repo --squash -A a@example.com 5085", "-A"),
+    ],
+)
+def test_a_flag_that_ndf_ci_merge_cannot_express_shows_no_command_and_its_name(tmp_path, command, name):
+    """`ndf ci merge` で表せない指定は、同じ操作として案内せず（`--disable-auto` をマージに置き換えない）、指定の名前を示す。"""
+    reason = _auto(tmp_path, command)
+    assert "ndf ci merge --repo" not in reason and name in reason
+
+
+@pytest.mark.parametrize("head", ["fix/typo", "sprint/5133-x", "release/v11.2.2"])
+def test_the_hook_stops_by_the_working_tree_setting_whatever_the_head_is(tmp_path, head):
+    """受け入れ条件 2: hook は PR の head を見ず、worktreeの設定が `automatic` なら止める。"""
+    assert f"`{COMMAND} --pr-head {head} --method squash`" in _auto(tmp_path, f"gh pr merge -R owner/repo --squash {head}")
+
+
+@pytest.mark.parametrize("deliveries", [MANUAL, []])
+def test_the_hook_does_not_stop_when_the_working_tree_does_not_deliver_automatically(tmp_path, deliveries):
+    """受け入れ条件 6: 届け先が手動だけ（か無い）の設定では止めない。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=deliveries)
+    assert _check(repo, "gh pr merge -R owner/repo --squash 5085") is None
+    assert _check(repo, "gh pr merge 5085 --squash") is None
+
+
+@pytest.mark.parametrize("where", ["manual-repo", "outside-repo", "unknown-cd", "no-settings"])
+def test_naming_a_repository_that_is_not_the_working_one_stops_with_that_repository(tmp_path, where):
+    """マージ先を明示し、作業中のリポジトリと同じだと確かめられない呼び出しは、利用者が決めるまで止め、そのリポジトリを `--repo` に入れる（決定 5）。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=None if where == "no-settings" else MANUAL)
+    cwd, prefix = (tmp_path, "") if where == "outside-repo" else (repo, 'cd "$WT" && ' if where == "unknown-cd" else "")
+    for flag in ("-R other/repo", "--repo=other/repo"):
+        got = _check(cwd, f"{prefix}gh pr merge {flag} --squash 5085")
+        assert got is not None and "`ndf ci merge --repo other/repo --pr 5085 --method squash`" in got.reason
+
+
+def test_naming_the_working_repository_reads_the_working_tree_setting(tmp_path):
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    assert _check(repo, "gh pr merge -R owner/repo --squash 5085") is None
+    assert _check(repo, "gh pr merge https://github.com/OWNER/repo/pull/5085 --squash") is None
+
+
+def test_naming_the_same_slug_on_another_host_is_not_the_working_repository(tmp_path):
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = _check(repo, "gh pr merge -R ghe.example.com/owner/repo --squash 5085")
+    assert got is not None and "ndf ci merge --repo" not in got.reason
+
+
+@pytest.mark.parametrize(
+    "url, host",
+    [
+        ("https://github.com/owner/repo.git", "github.com"),
+        ("https://user:token@GHE.example.com/owner/repo", "ghe.example.com"),
+        ("git@github.com:owner/repo.git", "github.com"),
+        ("ssh://git@ghe.example.com:2222/owner/repo.git", "ghe.example.com"),
+        ("not a url", None),
+        ("", None),
+    ],
+)
+def test_host_of_url_reads_https_ssh_and_scp_forms(url, host):
+    assert strict.host_of_url(url) == host
 
 
 MARK = "<!-- ndf:merge-approval -->"
@@ -343,14 +550,14 @@ def _ordinary_comments_pass(tmp_path, command):
 @pytest.mark.parametrize(
     scenes.ARGS,
     [
-        scenes.scene(_cd_key_missing_is_denied_like_an_unreadable_setting, id="cd_key_missing_is_denied_like_an_unreadable_setting"),
+        scenes.scene(_cd_key_missing_is_unknown_and_passes, id="cd_key_missing_is_unknown_and_passes"),
         *[
             scenes.scene(
                 _hook_follows_the_shared_verdict,
                 id=scenes.label("hook_follows_the_shared_verdict", i, v),
                 **dict(zip(("value", "denied"), v)),
             )
-            for i, v in enumerate([("automatic", True), ("unknown", True), ("manual", False), ("unset", False)])
+            for i, v in enumerate([("automatic", True), ("unknown", False), ("manual", False), ("unset", False)])
         ],
         *[
             scenes.scene(
