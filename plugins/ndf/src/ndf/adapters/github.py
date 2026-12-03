@@ -778,9 +778,7 @@ class GitHub:
         同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
         （読めなかった結果を同じ実行の中で読み直さない）。
         """
-        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), **github_merge.config_variables(base, path)})
-        self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
-        return github_merge.file_at(self._repository_of(data))
+        return self.branch_file_with(base, path, {})[0]
 
     def branch_file_with(
         self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = (), every_error: bool = False
