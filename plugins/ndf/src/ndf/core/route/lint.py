@@ -192,33 +192,35 @@ def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> 
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _is_causes(path: Path) -> bool:
-    """`path` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）か。"""
+def _is_causes(data: bytes) -> bool:
+    """`data` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）の中身か。"""
     try:
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めないか JSON でない行のある記録は、NDF の記録と確かめられない
+        rows = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でないか JSON でない行のある記録は、NDF の記録と確かめられない
         return False
     return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
 
 
-def _no_history(path: Path) -> bool:
-    """`path` がリンクでない通常のファイルで、中身が空か空白だけか（`route repeat` は記録なしとして読む）。"""
-    if path.is_symlink() or not path.is_file():
-        return False
+def _blank(data: bytes) -> bool:
+    """`data` が空か空白だけか（`route repeat` は記録なしとして読む）。UTF-8 でなければ空白だけと確かめられない。"""
     try:
-        return not path.read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録は空と確かめられない
+        return not data.decode("utf-8").strip()
+    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でない記録は空白だけと確かめられない
         return False
 
 
-def clear_causes(path: Path) -> None:
-    """同じ原因の記録を消す。無いか、空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
+def clear_causes(path: Path, data: Optional[bytes]) -> None:
+    """同じ原因の記録を消す。`data` は呼び手が読んだ記録の中身（読めなければ None）で、判定と検証にはこれを使い読み直さない。
 
+    無いか、リンクでない通常のファイルで空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
     NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。
     """
-    if not os.path.lexists(path) or _no_history(path):
+    if not os.path.lexists(path):
         return
-    if not _replaceable(path, _is_causes):
+    regular = path.is_file() and not path.is_symlink()
+    if regular and data is not None and _blank(data):
+        return
+    if data is None or not _replaceable(path, lambda _p: _is_causes(data)):
         raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
     path.unlink()
 
@@ -862,8 +864,8 @@ def _publish(
         staged = lint_pending.temp_for(out)
         _save_result(str(staged.path), found)
         if found.get("status") == "ok":
-            kept = _read_quietly(causes_log)
-            clear_causes(causes_log)
+            kept = _read_quietly(causes_log)  # 判定・検証・失敗したときの復元に、この 1 回の読み込みを使う
+            clear_causes(causes_log, kept)
         if not _replaceable(out, _is_result):
             raise FileExistsError(17, "NDF の結果でないか書き込めないので置き換えない", str(out))
         os.replace(staged.path, out)

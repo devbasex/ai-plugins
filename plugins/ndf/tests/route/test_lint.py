@@ -469,9 +469,9 @@ def test_the_pass_is_visible_only_after_the_cause_log_is_cleared(work, monkeypat
     seen: list[bool] = []
     cleared = lint.clear_causes
 
-    def clear(path: Path) -> None:
+    def clear(path: Path, data: Optional[bytes]) -> None:
         seen.append(Path(work.args.result).exists() or (work.logs / "passed.json").exists())
-        cleared(path)
+        cleared(path, data)
 
     monkeypatch.setattr(lint, "clear_causes", clear)
     code, found = run(work, Script(Clock(), {}), capsys, last_result, lambda _c: "t1")
@@ -483,7 +483,7 @@ def test_a_run_stopped_while_publishing_is_never_reused(work, monkeypatch, capsy
     configure(work, [suite("a")])
     original = lint.clear_causes
 
-    def stopped(_path: Path) -> None:
+    def stopped(_path: Path, _data: Optional[bytes]) -> None:
         raise SystemExit(143)  # 後処理の途中で外から止められた
 
     monkeypatch.setattr(lint, "clear_causes", stopped)
