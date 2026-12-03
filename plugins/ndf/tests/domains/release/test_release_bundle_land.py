@@ -243,6 +243,9 @@ def test_pr_5197_queue_check_keeps_the_token_out_of_other_commands_and_of_the_fa
     monkeypatch.setenv("GH_TOKEN", "ghs_secretvalue123")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.example")
     monkeypatch.setenv("GIT_TRACE_REDACT", "0")
+    # 呼び手が Trace2 で環境変数を記録させていても、取得の 1 回では Trace2 を止める（PR 5197 の r6-2）
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(tmp_path / "trace2.json"))
+    monkeypatch.setenv("GIT_TRACE2_ENV_VARS", "GIT_CONFIG_VALUE_0")
     fetched: list[dict[str, str]] = []
 
     def run_git(args: list[str], cwd: Any, env: Any = None) -> git_mod.Completed:
@@ -257,6 +260,12 @@ def test_pr_5197_queue_check_keeps_the_token_out_of_other_commands_and_of_the_fa
     got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40)
     assert got is not None and "確かめられない" in got
     assert len(fetched) == 1 and fetched[0]["GIT_TRACE_REDACT"] == "1"
+    assert {k: fetched[0][k] for k in ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_TRACE2_ENV_VARS")} == {
+        "GIT_TRACE2": "0",
+        "GIT_TRACE2_EVENT": "0",
+        "GIT_TRACE2_PERF": "0",
+        "GIT_TRACE2_ENV_VARS": "",
+    }
     encoded = fetched[0]["GIT_CONFIG_VALUE_0"].rsplit(" ", 1)[-1]
     assert "ghs_secretvalue123" not in got and encoded not in got
 

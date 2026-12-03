@@ -15,6 +15,7 @@ from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, tagging
 from ndf.domains.release import version_store as store_mod
+from ndf.domains.release import workspace as workspace_mod
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import FakeHub, clone, commit_files, init_repo, section
@@ -785,3 +786,20 @@ def test_issue_5119_assembled_reports_bumped_and_bundled(tmp_path: Path) -> None
     got = release_cli.assembled(built)
     assert got["outputs"] == {"pr": 90, "branch": "release/v1.0.1", "product_version": "1.0.1", "bumped": True, "bundled": [12]}
     assert result.errors(got) == []
+
+
+def test_pr_5197_the_temporary_worktree_ignores_the_callers_git_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """r6-1: 呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR` が利用者の作業場所を指していても、承認前の PR を
+    入れる一時の作業場所の取り出し（`reset --hard`）は一時の作業場所だけに書き、利用者のworktreeとインデックスを書き換えない。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    (work / "pa" / "local.txt").write_text("利用者の未コミットのファイル\n", encoding="utf-8")
+    git_sandbox.sh(work, "add", "pa/local.txt")
+    staged = git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True)
+    git_dir = work / ".git"
+    for key, value in (("GIT_DIR", git_dir), ("GIT_WORK_TREE", work), ("GIT_INDEX_FILE", git_dir / "index"), ("GIT_COMMON_DIR", git_dir)):
+        monkeypatch.setenv(key, str(value))
+    with workspace_mod.workspace(git_mod.Git(work), heads[12], hookless=True) as made:
+        assert (made.path / "pa" / "x.py").read_text(encoding="utf-8") == "x\n"
+        assert made.git.run("rev-parse", "HEAD").strip() == heads[12]
+    assert (work / "pa" / "local.txt").is_file() and not (work / "pa" / "x.py").exists()
+    assert git_sandbox.sh(work, "diff", "--cached", "--name-only", strip=True) == staged == "pa/local.txt"

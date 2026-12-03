@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import functools
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_layout
 
 
 class AssembleError(Exception):
@@ -119,6 +121,7 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
         work.added = True
+        work.git = _isolated_git(path)
         if hookless:
             # 条件付きの設定（`includeIf.gitdir` など）は、一時の作業場所の中で読んだときだけ現れる駆動を持ちうる。取り出す前に
             # 作業場所の中でも駆動のキーを読み、打った作業場所で読んだものと合わせて空にしてから取り出す（PR 5197）
@@ -135,6 +138,23 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
     finally:
         for line in _clean_up(repo_git, work, parent):
             print(line, file=sys.stderr)
+
+
+def _isolated_git(path: Path) -> git_mod.Git:
+    """作業場所 `path` だけを読み書きする `Git`。呼び手の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE`・`GIT_COMMON_DIR`・
+    `GIT_OBJECT_DIRECTORY` を引き継ぐと、作業場所を `cwd` にしても Git は別のリポジトリと worktree を選ぶ（`reset --hard` が
+    呼び手の作業場所を書き換えうる。PR 5197 の r6-1）ので、`worktree add` が書いた `.git` の指す先へ固定する。"""
+    found = git_layout.layout_of(path)
+    if found is None:
+        raise AssembleError(f"組み立ての一時の作業場所の Git 管理領域を読めない: {path}")
+    env = {
+        "GIT_DIR": str(found.gitdir),
+        "GIT_WORK_TREE": str(path),
+        "GIT_INDEX_FILE": str(found.gitdir / "index"),
+        "GIT_COMMON_DIR": str(found.common),
+        "GIT_OBJECT_DIRECTORY": str(found.common / "objects"),
+    }
+    return git_mod.Git(path, functools.partial(git_mod.run_git, env=env), env)
 
 
 def _reguard(work: Work, settings: Sequence[tuple[str, str]] = ()) -> None:

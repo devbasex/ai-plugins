@@ -451,7 +451,7 @@ def _group_auth() -> tuple[Mapping[str, str], tuple[str, ...]]:
     """グループのコミットを取得する git（`fetch` の 1 回だけ）に渡す環境変数と、結果の文から伏せる値（`GH_TOKEN` とその変換値）。
 
     認証はワークフローがすでに渡している `GH_TOKEN` を、引数でなく環境変数で渡す。Git のトレースが認証のヘッダーを出さないよう、
-    呼び手の環境によらず伏せる（`GIT_TRACE_REDACT`）。"""
+    呼び手の環境によらず伏せ（`GIT_TRACE_REDACT`）、Trace2 は止める。"""
     raw = github_mod.token()
     credential = base64.b64encode(f"x-access-token:{raw}".encode()).decode()
     header = f"Authorization: basic {credential}"
@@ -460,6 +460,12 @@ def _group_auth() -> tuple[Mapping[str, str], tuple[str, ...]]:
         "GIT_CONFIG_KEY_0": f"http.{_server()}/.extraheader",
         "GIT_CONFIG_VALUE_0": header,
         "GIT_TRACE_REDACT": "1",
+        # Trace2 は環境変数の記録（`GIT_TRACE2_ENV_VARS`・全体の設定の `trace2.envVars`）で認証の値を書き出し、伏せ字は効かない。
+        # 出力先は呼び手の外にあり標準エラーの置換も届かないので、全体の設定があっても取得の 1 回では Trace2 を止める（PR 5197 の r6-2）
+        "GIT_TRACE2": "0",
+        "GIT_TRACE2_EVENT": "0",
+        "GIT_TRACE2_PERF": "0",
+        "GIT_TRACE2_ENV_VARS": "",
     }
     return env, (header, credential, raw)
 
