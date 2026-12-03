@@ -583,6 +583,28 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     assert _row_a(opened, pid).answered_seq > 0
 
 
+def test_5119_a_rejection_recorded_after_the_observation_is_not_overwritten_by_the_withdrawal(opened, where):
+    """観測の後・取り下げの前に利用者の却下が記録されたら、PR を閉じず何も書かない。次の観測が却下で進める（r1-3）。"""
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    observed = hub._pulls
+
+    def rejected_meanwhile(numbers):
+        got = observed(numbers)
+        _answer(opened, where, ready, "rejected")
+        return got
+
+    hub._pulls = rejected_meanwhile
+    assert rs.advance_settle(where, ready, hub.ports())["stale"] is True
+    view = read_plan(opened, pid)
+    assert ("close", 900) not in hub.calls and view.requests[first].release is None and view.requests[ready].closed is None
+    hub._pulls = observed
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+    assert read_plan(opened, pid).requests[first].release["result"] == "rejected"
+
+
 def test_5119_the_approved_question_is_checked_again_just_before_the_merge_is_dispatched(opened, where):
     hub = _pinned_hub()
     first, ready = _asked(opened, where, hub)

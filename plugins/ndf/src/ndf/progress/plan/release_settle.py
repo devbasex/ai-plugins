@@ -280,12 +280,17 @@ def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Map
 def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: ra.Ports) -> dict[str, Any]:
     """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じてブランチを消し（承認されなかったときと同じ
     片付け。消せなければ `release_leftover`）、動いた PR のリクエストへ `returned` を書き、`release_ready` を閉じる。
-    動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。"""
-    done, reason = ra.cleanup_bump(ready.body, ports)
+    動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
+
+    回答の記録（`plan.answer_request`）も計画の排他を取るので、片付けは排他の中で、観測の後に回答と起動の記録が変わっていない
+    ことを確かめてから行う。観測と重なった却下や起動を、取り下げで上書きしない（次の観測が、記録された回答で進める）。"""
     with _settling(spec, ready.key) as got:
         if got is None:
             return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
+        if _answer_word(view.requests[ready.key]) != _answer_word(ready) or view.requests[ready.key].dispatched is not None:
+            return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
+        done, reason = ra.cleanup_bump(ready.body, ports)
         ra._return_requests(conn, spec["plan_id"], view, rows, moved)
         _close_waiting(conn, spec["plan_id"], view)
         out: dict[str, Any] = {"ok": True, "step": "withdraw"}
@@ -295,6 +300,11 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
             )
         table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
     return out
+
+
+def _answer_word(request: lane.Request) -> Optional[str]:
+    """リクエストに記録した回答の語。記録が無ければ None。"""
+    return request.answer["result"] if request.answer is not None else None
 
 
 def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, leftover: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -358,7 +368,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     `moved` は、結果の記録が残り、本番へ入っておらず、マージを起動していない間だけ、組み立てに載せたスプリントの PR だけを 1 回の
     一括照会で読んで照らす（I6。世代の開始の記録が `prs` を持たなければ何も読まない）。
     """
-    answer = ready.answer["result"] if ready.answer is not None else None
+    answer = _answer_word(ready)
     dispatched = ready.dispatched
     runs: Sequence[Mapping[str, Any]] = []
     released: Optional[Mapping[str, Any]] = None
