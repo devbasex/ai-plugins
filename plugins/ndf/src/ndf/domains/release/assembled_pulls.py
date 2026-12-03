@@ -2,11 +2,13 @@
 
 - `open_releases`: 本番ブランチ宛てに開いている、組み立てが作った PR（二重に組まない）
 - `require_kept`: まとめの PR が版数を変えていないこと（公開と同じ読み方の `tagging.bundle_drift`）
+- `require_bundle_kept`: 既にあるまとめの PR の今の HEAD を本番ブランチへ入れても版数が変わらないこと
 """
 
 from __future__ import annotations
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_merge
 from ndf.adapters import github_pulls
 from ndf.adapters.github import PER_PAGE, GitHub, text_of
 from ndf.core import branch_strategy
@@ -48,3 +50,21 @@ def require_kept(repo_git: git_mod.Git, repo_name: str, before: str, after: str,
         raise AssembleError(f"{what}が版数を変えていないことを確かめられない: {exc}") from None
     if drift:
         raise AssembleError(f"{what}が版数を変えている（{tagging.drift_text(drift)}）。{hint}")
+
+
+def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, until: str, number: int) -> None:
+    """既にあるまとめの PR #`number` の今の HEAD `until` を本番ブランチ `tip_ref` へ入れても、版数が変わらないこと（変われば `AssembleError`）。
+
+    承認資料が使う本番ブランチの先頭（`tip_ref` を解決したコミット）と PR の HEAD をメモリの上でマージしたツリーを、本番ブランチの先頭と
+    比べる。分岐点と比べると、分岐の後に本番ブランチで登録した単位の定義の版数を PR 側で変えたものを、両側を合わせて初めて現れる
+    変化として見落とす（PR 5197 の r2-4）。組み立ての後に積まれたコミットも数える（PR 5197 の r1-16）。衝突してマージできなければ、
+    確かめられないので止まる。"""
+    tip = repo_git.rev_parse(tip_ref)
+    what = f"まとめの PR #{number} "
+    try:
+        tree, conflicted = git_merge.merged_tree(repo_git, tip, until)
+    except git_mod.GitError as exc:
+        raise AssembleError(f"{what}を本番ブランチへ入れた中身を作れず、版数を変えていないことを確かめられない: {exc}") from None
+    if conflicted:
+        raise AssembleError(f"{what}が本番ブランチと衝突する（{', '.join(conflicted)}）。組み立て直す")
+    require_kept(repo_git, repo_name, tip, tree, what, "版数の変更を外すか、組み立て直す")

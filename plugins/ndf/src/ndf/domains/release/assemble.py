@@ -9,12 +9,11 @@
    単位と次のバージョンを決める。上げるものが無ければ何もせずに `not_applicable`
 4. 含む PR の本文・コミット・変えたファイルを読み、PR を単位ごとに振り分けて変更点のブロックを組み（`notes_decide`）、伏せ字の
    検査に通す。本文を読めなければ `GitHubError`、提示のコメントの形が上限を超えれば `TooLong` で、何も書かずに止まる（I2）
-5. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）を作り、そこで書式の名前のリリースブランチを
-   作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、設定の手順
-   （トークン消費の記録など）を流す。手順はリリースブランチの上で動くので、今のブランチ名を読める。CHANGELOG は書かない（I6）。
-   `--prs` で PR を入れて組むときは、設定を固定した本番ブランチの先頭のコミットから読み、手順がある段階だけ、本番ブランチの
-   先頭を取り出した別の作業場所で、同じ名前のリリースブランチの上で流して、手順が書いた差分を当てる（入れた PR の設定と
-   スクリプトを承認の前に実行しない。`trusted_steps.write_pulled`）
+5. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）で、書式の名前のリリースブランチを作り
+   （同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、設定の手順
+   （トークン消費の記録など）を流す。手順はリリースブランチの上で動く。CHANGELOG は書かない（I6）。`--prs` で PR を入れて
+   組むときは、設定を固定した本番ブランチの先頭のコミットから読み、手順がある段階だけ、本番ブランチの先頭を取り出した別の
+   作業場所で流して、手順が書いた差分を当てる（入れた PR の設定とスクリプトを承認の前に実行しない。`trusted_steps.write_pulled`）
 6. 1 つのコミット（含む PR・単位ごとの PR・全単位の変更点の SHA-256 の行）にし、そのコミットから資料を組めると確かめてから
    リモートへ送り、リリースの PR（本番は本番ブランチ宛て、開発版はベースブランチ宛て）を作り、変更点のブロックを載せた承認資料を
    PR の本文に書く
@@ -23,10 +22,10 @@
 （`--root`）はリモートに触れる操作（取得・照会・送信）と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての
 間に利用者が作ったファイルは消えず、手順を直せば同じ作業場所で打ち直せる。
 
-範囲の種類が `trunk` で `--prs`（`<番号>@<SHA>`）を渡すと、本番ブランチの最新コミットを起点に、一時の作業場所で本番ブランチへまだ
-入っていないスプリントの PR を GitHub のマージコミットの件名で指定順にマージしてから 3 以降を行う（承認の対象の PR がそれらの PR を含む。
-本番ブランチそのものは変えない。#5119）。照会・取得・含むかの検査は `pull_pins` が行う。PR の HEAD が渡した SHA と違えば `HeadsMoved`
-（I2）、組んだ HEAD が渡した HEAD を含まなければ PR を作らない（I1）。
+範囲の種類が `trunk` で `--prs`（`<番号>@<SHA>`）を渡すと、本番ブランチの最新コミットを起点に、一時の作業場所で本番ブランチへ
+まだ入っていないスプリントの PR を指定順にマージしてから 3 以降を行う（本番ブランチそのものは変えない。#5119）。照会・取得・
+含むかの検査は `pull_pins` が行う。PR の HEAD が渡した SHA と違えば `HeadsMoved`（I2）、組んだ HEAD が渡した HEAD を含まなければ
+PR を作らない（I1）。
 
 バージョンアップの PR を作らないリリース方式（`production_pr`・版数を持たない `merge_base_branch`）では組み立てず `NoReleasePr`。
 ブランチの名前のバージョンは、バージョンを上げる単位のうち `--plugin` で渡したもの（省けば単位の順の先頭）のバージョンである。
@@ -45,7 +44,6 @@ from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
 from ndf.adapters import git as git_mod
-from ndf.adapters import git_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, branch_strategy_legacy, release_config
@@ -378,14 +376,14 @@ def _bumps_of(
     """バージョンを持つ設定の計画（既にある版上げの PR では `_pulled_plan`、ほかは `_plan`）。持たない設定では空。
 
     まとめの PR（上げる単位が無いまとめ。#5119）は空の計画を返す。既にあるまとめの PR（`materials --pr`）は計画せず、今の HEAD が
-    版数を変えていないことを確かめる（`_require_bundle_kept`）。スプリントの PR を入れて組むとき（`--prs`）は、上げる単位が無く
+    版数を変えていないことを確かめる（`assembled_pulls.require_bundle_kept`）。スプリントの PR を入れて組むとき（`--prs`）は、上げる単位が無く
     （`NothingToRelease`）、設定がまとめの PR の対象（`route_decide.bundle_pull_unsupported`）なら空の計画で続ける。"""
     change_list, decl, published = read
     if not run.setting.versioned:
         return []
     if pull is not None:
         if route_decide.is_bundle_pull(run.setting.strategy, pull.head_ref):
-            _require_bundle_kept(scope, run, pull)
+            assembled_pulls.require_bundle_kept(scope.repo_git, run.hub.repo, run.target.ref(pull.base_ref), scope.until, pull.number)
             return []
         return _pulled_plan(scope, run, change_list, decl, pull)
     try:
@@ -397,25 +395,6 @@ def _bumps_of(
         if why is not None:
             raise NothingToRelease(f"{exc}（上げる単位の無いまとめの PR も作れない: {why}）") from None
         return []
-
-
-def _require_bundle_kept(scope: gather.Scope, run: _Run, pull: release_config.PullState) -> None:
-    """既にあるまとめの PR の今の HEAD を本番ブランチへ入れても、版数が変わらないこと（変われば `AssembleError`）。
-
-    承認資料が使う本番ブランチの先頭（`_pulled_plan` と同じ `tip`）と PR の HEAD をメモリの上でマージしたツリーを、本番ブランチの先頭と
-    比べる。分岐点と比べると、分岐の後に本番ブランチで登録した単位の定義の版数を PR 側で変えたものを、両側を合わせて初めて現れる
-    変化として見落とす（PR 5197 の r2-4）。組み立ての後に積まれたコミットも数える（PR 5197 の r1-16）。衝突してマージできなければ、
-    確かめられないので止まる。"""
-    repo_git, until = scope.repo_git, scope.until
-    tip = repo_git.rev_parse(run.target.ref(pull.base_ref))
-    what = f"まとめの PR #{pull.number} "
-    try:
-        tree, conflicted = git_merge.merged_tree(repo_git, tip, until)
-    except git_mod.GitError as exc:
-        raise AssembleError(f"{what}を本番ブランチへ入れた中身を作れず、版数を変えていないことを確かめられない: {exc}") from None
-    if conflicted:
-        raise AssembleError(f"{what}が本番ブランチと衝突する（{', '.join(conflicted)}）。組み立て直す")
-    assembled_pulls.require_kept(repo_git, run.hub.repo, tip, tree, what, "版数の変更を外すか、組み立て直す")
 
 
 def _pulled_plan(

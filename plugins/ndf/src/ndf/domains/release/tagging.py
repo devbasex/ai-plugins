@@ -528,6 +528,31 @@ def _publish_at(
     return out
 
 
+class _RevPlan(NamedTuple):
+    held: AtCommit
+    released: list[tuple[store_mod.Unit, str]]
+    notes: dict[str, str]
+
+
+def _plan_at(
+    repo_git: git_mod.Git, hub: GitHub, held: AtCommit, rev: str, sleep: Callable[[float], None]
+) -> Optional[_RevPlan]:
+    """`rev` のコミットの設定で、出すバージョンとリリースノートを決める。出すものが無ければ `None`。"""
+    try:
+        if not makes_tags(held.strategy):
+            return None
+    except forms_decide.FormUnsupported as exc:
+        raise PublishStopped("precondition", rev, str(exc)) from None
+    formats = names_decide.formats_of(held.strategy.section["release"])
+    find = partial(_released, repo_git, held, hub, rev)
+    released = _released_or_reread(repo_git, rev, formats, find, sleep)
+    if not released:
+        return None
+    with_release = held.strategy.section["release"]["github_release"] is True
+    notes = _release_notes(hub, repo_git, held.strategy, rev, released, sleep) if with_release else {}
+    return _RevPlan(held, released, notes)
+
+
 def publish(
     root: Path,
     hub: GitHub,
@@ -554,22 +579,12 @@ def publish(
     out: list[Made] = []
     for rev in revs:
         try:
-            held = settings.at(rev)
-            try:
-                if not makes_tags(held.strategy):
-                    continue
-            except forms_decide.FormUnsupported as exc:
-                raise PublishStopped("precondition", rev, str(exc)) from None
-            formats = names_decide.formats_of(held.strategy.section["release"])
-            find = partial(_released, repo_git, held, hub, rev)
-            released = _released_or_reread(repo_git, rev, formats, find, sleep)
-            if not released:
-                continue
-            with_release = held.strategy.section["release"]["github_release"] is True
-            notes = _release_notes(hub, repo_git, held.strategy, rev, released, sleep) if with_release else {}
+            plan = _plan_at(repo_git, hub, settings.at(rev), rev, sleep)
         except PublishStopped as exc:
             exc.made = out
             raise
+        if plan is None:
+            continue
         with _checkout(repo_git, root, head, rev) as here:
-            out += _publish_at(here, hub, held.strategy, rev, released, notes)
+            out += _publish_at(here, hub, plan.held.strategy, rev, plan.released, plan.notes)
     return out
