@@ -119,7 +119,10 @@
         "plugins/ndf/src/ndf/domains/crossreview/changes.py::tree_diff",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.mark_checked",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_mark_checked",
-        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.drop_unreadable"
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.drop_unreadable",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_prepare_round",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::Prepared",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_full_request"
       ],
       "lines": 520,
       "criteria": [

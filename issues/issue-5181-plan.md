@@ -97,10 +97,10 @@
   - `src/ndf/domains/crossreview/changes.py`（`tree_diff`）
   - `src/ndf/domains/crossreview/verify_decide.py`（`_never_lowered`）・`leftover_decide.py`（`proceeds`）
   - `src/ndf/domains/records/mvv_decide.py`（`REVIEW_ANSWERED`）
-  - `src/ndf/domains/crossreview/drive.py`（`_Run`・`_apply_answers`・`_mark_checked`・`_round`・`_round_record`）
+  - `src/ndf/domains/crossreview/drive.py`（`_Run`・`_apply_answers`・`_mark_checked`・`_prepare_round`・`_round`・`_round_record`）
   - `src/ndf/domains/crossreview/criteria_decide.py`（`fixer_answered`・`answer_shape`）
   - `src/ndf/domains/crossreview/fixer.py`（`_fix_prompt`）
-  - `src/ndf/domains/crossreview/reviewing.py`（`_skipped_line`・`review_prompt`・`_answered_diffs`）
+  - `src/ndf/domains/crossreview/reviewing.py`（`_skipped_line`・`review_prompt`・`_answered_diffs`・`Prepared`・`_full_request`）
   - `tests/domains/crossreview/test_crossreview_answer.py`
 - **変更内容:** 詳細設計書の「回答の適用と出し直し」の関数を作る。`apply_answers` と `carries_over` は同じ節の「処理の手順」の 2 つの表のとおりにする。`fix` を当てた行は #5185 の `code` の行と同じ形にする
 - **満たす受け入れ条件:** 2、3、5
