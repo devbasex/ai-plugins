@@ -4,7 +4,9 @@
 過去の状態ファイルから PR と区分の組ごとの総ラウンド数を数え、設計書の決定 1 の規則に当てて、
 `design_rounds`・`code_rounds`・`extension_rounds` を据え置くか動かすかを表で出す。単体テストは持たず、手元で打って確かめる。
 
-    uv run --frozen --project . python experimental/ndf/cross_review_rounds.py <clone>/.ndf/cross-review [<clone>/.ndf/cross-review ...]
+    uv run --frozen --project . --all-extras python experimental/ndf/cross_review_rounds.py /tmp/ndf-rounds-example/.ndf/cross-review
+
+リポジトリのルートで打つ。最後のパスは、状態ファイルを置いた場所に合わせて変える（置き場は空白で区切って 1 つ以上渡せる）。
 
 置き場は `<owner>/<repo>/pr-<番号>/cross-review-pr<番号>-state.json` を持つディレクトリ。複数渡すと 1 つの標本に結合して規則を当てる。
 状態ファイルを読むだけで、ロックを取らず書かない。
@@ -21,7 +23,8 @@ from typing import NamedTuple, Sequence
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "plugins" / "ndf" / "src"))
 
-from ndf.domains.crossreview import rounds_decide, store  # noqa: E402
+from ndf.contracts import limits  # noqa: E402
+from ndf.domains.crossreview import rounds_decide, settings, store  # noqa: E402
 
 # 規則の下限（設計書の決定 1）。契約には置かない（読むのはこのスクリプトだけ）
 MIN_SAMPLES = 30
@@ -105,14 +108,14 @@ def main(argv: Sequence[str]) -> int:
     total = {"設計側": [g.normal + g.extension for g in design], "実装側": [g.normal + g.extension for g in code]}
 
     ext_move = len(used) >= MIN_SAMPLES
-    ext_value = percentile(used, 0.9) if used else 0
+    # 延長を据え置くときは、今の既定の延長枠（契約の値）を通常枠から引く（決定 1: 通常枠 = 総ラウンド数の 90 パーセンタイル − 採る延長枠）
+    ext_value = percentile(used, 0.9) if ext_move else int(limits.value(settings.EXTENSION_ROUNDS, "count"))
 
     def normal_rule(side: str) -> str:
         values = total[side]
         if len(values) < MIN_SAMPLES:
             return f"据え置く（件数 {len(values)} が下限 {MIN_SAMPLES} 未満）"
-        # 延長を据え置くときの値は規則では決まらないので、動かす場合だけ引く
-        return f"動かす → {max(1, percentile(values, 0.9) - (ext_value if ext_move else 0))}"
+        return f"動かす → {max(1, percentile(values, 0.9) - ext_value)}"
 
     print("| 見る値 | 設計側 | 実装側 |")
     print("| --- | --- | --- |")
@@ -125,7 +128,9 @@ def main(argv: Sequence[str]) -> int:
     print("| --- | --- |")
     print(f"| 延長を使った組の数 | {len(used)} |")
     print(f"| 延長ラウンド数の 90 パーセンタイル | {_p90(used)} |")
-    ext_rule = f"動かす → {ext_value}" if ext_move else f"据え置く（延長を使った組 {len(used)} が下限 {MIN_SAMPLES} 未満）"
+    ext_rule = (
+        f"動かす → {ext_value}" if ext_move else f"据え置く → {ext_value}（延長を使った組 {len(used)} が下限 {MIN_SAMPLES} 未満。今の既定）"
+    )
     print(f"| 延長ラウンド（`extension_rounds`）の規則 | {ext_rule} |")
     print(f"| 記録が読めず数えなかった PR | {skipped} |")
     print()
