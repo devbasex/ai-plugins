@@ -16,6 +16,8 @@ BACKGROUND = "&"
 # 区切りでない演算子の字句（リダイレクト）。続けて書かれた演算子を分けるときに区切りと並べて長い順に当てる
 _REDIRECTIONS = frozenset({"<", ">", "<<", ">>", "<<<", "<&", ">&", "&>", "&>>", ">|", "<>"})
 _OPERATORS = sorted(_SEPARATORS | _REDIRECTIONS, key=len, reverse=True)
+# 引用の外で語を区切る字（Bash のメタ文字）。この後の `#` は語の先頭なのでコメントになる
+METACHARS = frozenset(" \t\n;&|()<>")
 
 
 def parts(text: str) -> Iterator[Union[List[str], str]]:
@@ -46,10 +48,39 @@ def parts(text: str) -> Iterator[Union[List[str], str]]:
 
 
 def _tokens(line: str) -> List[str]:
-    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex = shlex.shlex(_without_comments(line), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
-    lex.commenters = "#"
+    lex.commenters = ""
     return [piece for token in lex for piece in _operators(token)]
+
+
+def _without_comments(text: str) -> str:
+    """Bash と同じく、語の先頭（引用・エスケープの外）の `#` から行末までを除いた文。
+
+    `shlex` の `commenters` は語の途中の `#`（`fix/tag#42`）でもコメントを始めるので使わない。閉じない引用は残し、`shlex` が読めずに止める。
+    """
+    out: List[str] = []
+    start = True  # 次の字が語の先頭か（文の先頭か、直前の字が引用・エスケープの外のメタ文字）
+    i, n = 0, len(text)
+    while i < n:
+        char = text[i]
+        if char == "#" and start:
+            newline = text.find("\n", i)
+            i = n if newline < 0 else newline
+            continue
+        step = _quoted_end(text, i) if char in "'\"" else i + (2 if char == "\\" else 1)
+        out.append(text[i:step])
+        start = step == i + 1 and char in METACHARS
+        i = step
+    return "".join(out)
+
+
+def _quoted_end(text: str, i: int) -> int:
+    """`i` の引用符で始まる引用の終わりの次の位置（閉じなければ文の終わり）。二重引用符の中は `\\` の次の字を飛ばす。"""
+    quote, j = text[i], i + 1
+    while j < len(text) and text[j] != quote:
+        j += 2 if quote == '"' and text[j] == "\\" else 1
+    return min(j + 1, len(text))
 
 
 def _operators(token: str) -> List[str]:

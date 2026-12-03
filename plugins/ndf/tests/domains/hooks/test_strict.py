@@ -85,16 +85,26 @@ def test_unreadable_shell_denies(tmp_path):
     assert got is not None and got.kind == "deny"
 
 
-@pytest.mark.parametrize("kind", ["no-settings", "outside-repo", "no-remote"])
+@pytest.mark.parametrize("kind", ["no-settings", "outside-repo"])
 def test_target_not_named_and_settings_unreadable_passes(tmp_path, kind):
-    """#5133 の決定 5: マージ先を明示せず、worktreeの設定・作業ディレクトリのリポジトリ・リモートを読めなければ通す。"""
+    """#5133 の決定 5: マージ先を明示せず、worktreeの設定か作業ディレクトリのリポジトリを読めなければ通す。"""
     if kind == "outside-repo":
         assert _check(tmp_path, "gh pr merge 1") is None
         return
-    repo = make_repo(tmp_path / "r", deliveries=None if kind == "no-settings" else AUTO)
-    if kind == "no-remote":
-        (repo / ".git" / "config").write_text("[core]\n\tbare = false\n", encoding="utf-8")
+    repo = make_repo(tmp_path / "r", deliveries=None)
     assert _check(repo, "gh pr merge 1") is None
+
+
+def test_target_not_named_is_judged_by_the_setting_without_reading_the_remote(tmp_path, monkeypatch):
+    """マージ先を明示しない呼び出しはリモートを読まずに設定だけで決め、`automatic` ならリモートを読めなくても止める。"""
+
+    def unread(_root):
+        raise AssertionError("リモートを読んだ")
+
+    monkeypatch.setattr(strict, "_remote_url", unread)
+    assert _check(make_repo(tmp_path / "m", deliveries=MANUAL), "gh pr merge 1 --squash") is None
+    got = _check(make_repo(tmp_path / "a", deliveries=AUTO), "gh pr merge 1 --squash")
+    assert got is not None and "ndf ci merge --repo" not in got.reason and "-R" in got.reason
 
 
 @pytest.mark.parametrize(
@@ -344,6 +354,10 @@ def _auto(tmp_path, command, **kwargs):
         ),
         ("gh pr merge -sR owner/repo 5085", f"{COMMAND} --pr 5085 --method squash"),
         ("gh pr merge -R owner/repo --squash=true 5085", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo -s=true 5085", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo --squash fix/pull/5085", f"{COMMAND} --pr-head fix/pull/5085 --method squash"),
+        ("gh pr merge -R owner/repo --squash 2>/dev/null 5085", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo 5085 --squash >out 2>&1  # 記録を残す", f"{COMMAND} --pr 5085 --method squash"),
     ],
 )
 def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, command, shown):
@@ -414,6 +428,11 @@ def test_a_call_without_the_target_repository_shows_no_command(tmp_path, command
         "gh pr merge -R owner/{a,b} --squash 5085",
         "gh pr merge -R owner/repo --squash fix/typo:x",
         "gh pr merge -R owner/repo --squash https://github.com/owner/repo/pull/5085/files",
+        "gh pr merge -R owner/repo --squash fix/tag#42",
+        "gh pr merge -R owner/repo --squash 5085 $EXTRA",
+        "gh pr merge -R owner/repo --squash 5085 6000",
+        "gh pr merge -R owner/repo/ --squash 5085",
+        "gh pr merge -R github.com/owner/repo/ --squash 5085",
     ],
 )
 def test_a_target_or_repository_that_the_shell_may_expand_shows_no_command(tmp_path, command):
@@ -449,6 +468,46 @@ def test_unset_gh_host_returns_to_github(tmp_path):
     assert f"`{COMMAND} --pr 5085 --method squash`" in reason
 
 
+def test_a_host_written_in_the_call_wins_over_gh_host(tmp_path):
+    """GitHub CLI は PR の URL のホストを `GH_HOST` より優先する。"""
+    reason = _auto(tmp_path, "gh pr merge https://github.com/owner/repo/pull/5085 --squash", gh_host="ghe.example.com")
+    assert f"`{COMMAND} --pr 5085 --method squash`" in reason
+
+
+@pytest.mark.parametrize(
+    "hosts, shown",
+    [
+        ("ghe.example.com:\n    user: me\n", False),
+        ("github.com:\n    user: me\nghe.example.com:\n    user: me\n", True),
+        (None, True),
+    ],
+)
+def test_without_gh_host_the_single_registered_host_is_the_default(tmp_path, hosts, shown):
+    """`GH_HOST` が無ければ、GitHub CLI は登録したホストが 1 つならそのホストを既定にする（go-gh の `auth.DefaultHost`）。"""
+    config = tmp_path / "gh"
+    config.mkdir()
+    if hosts is not None:
+        (config / "hosts.yml").write_text(hosts, encoding="utf-8")
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_config=config)
+    assert (f"`{COMMAND} --pr 5085 --method squash`" in reason) is shown
+    assert shown or "ghe.example.com" in reason
+
+
+def test_an_unreadable_gh_config_asks_for_the_url_with_the_host(tmp_path):
+    config = tmp_path / "gh"
+    config.mkdir()
+    (config / "hosts.yml").write_text("{github.com: {user: me}}\n", encoding="utf-8")
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_config=config)
+    assert "ndf ci merge --repo" not in reason and "https://<ホスト>/" in reason
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"gh_host": "ghe.example.com"}])
+def test_disabling_auto_merge_is_not_guided_to_a_merge(tmp_path, kwargs):
+    """自動マージの解除（`--disable-auto`）は、接続先によらずマージを勧めず、PR の画面での解除を案内する。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto 5085", **kwargs)
+    assert "自動マージの解除" in reason and "マージはせず" in reason and "承認を得た手順でマージ" not in reason
+
+
 @pytest.mark.parametrize(
     "command, name",
     [
@@ -459,6 +518,7 @@ def test_unset_gh_host_returns_to_github(tmp_path):
         ("gh pr merge -R owner/repo -sd 5085", "-d"),
         ("gh pr merge -R owner/repo --squash --rebase 5085", "--rebase"),
         ("gh pr merge -R owner/repo --squash=false 5085", "--squash=false"),
+        ("gh pr merge -R owner/repo -s=false 5085", "--squash=false"),
         ("gh pr merge -R owner/repo --squash --subject fix/typo 5085", "--subject"),
         ("gh pr merge -R owner/repo --squash -b 'x' 5085", "-b"),
         ("gh pr merge -R owner/repo --squash --body-file=msg.md 5085", "--body-file"),
@@ -499,6 +559,14 @@ def test_naming_the_working_repository_reads_the_working_tree_setting(tmp_path):
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     assert _check(repo, "gh pr merge -R owner/repo --squash 5085") is None
     assert _check(repo, "gh pr merge https://github.com/OWNER/repo/pull/5085 --squash") is None
+
+
+def test_a_remote_fetched_over_ssh_on_port_443_is_the_github_repository(tmp_path):
+    """`ssh.github.com`（SSH を 443 番で使う GitHub の接続先）のリモートは、github.com の同じリポジトリとして照らす。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    config = '[remote "origin"]\n\turl = ssh://git@ssh.github.com:443/owner/repo.git\n'
+    (repo / ".git" / "config").write_text(config, encoding="utf-8")
+    assert _check(repo, "gh pr merge https://github.com/owner/repo/pull/5085 --squash") is None
 
 
 def test_naming_the_same_slug_on_another_host_is_not_the_working_repository(tmp_path):
