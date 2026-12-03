@@ -222,7 +222,7 @@ graph TD
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | `mvv` が `C1`・`redline_case` が `code` の指摘は、`redline` を持たず、`major` 以上で修正担当へ渡る指摘の一覧に入る。修正担当が直したか見送ったで閉じ、要約の「人の承認を待つ」の件数に入らない | `code` を無視して番号だけで待つ側にする |
+| 1 | `mvv` が `C1`・`redline_case` が `code` の指摘は、`redline` を持たず、`major` 以上で修正担当へ渡る指摘の一覧に入る。修正担当が直したか `not_applicable` で見送ったで閉じ、要約の「人の承認を待つ」の件数に入らない | `code` を無視して番号だけで待つ側にする |
 | 2 | `C4`・`code` の指摘も 1 と同じ。相手役が `minor` と書いても `major` 以上で渡る | 相手役の重さのまま扱う |
 | 3 | `C1`・`fix` の指摘は、これまでと同じく `redline` を持ち、修正担当へ渡らない | `fix` を `code` と同じに扱う |
 | 4 | `C7`・`run` の指摘は 3 と同じ | `run` を `code` と同じに扱う |
@@ -233,6 +233,7 @@ graph TD
 | 承認ゲートの保留 | 修正担当が `code` の指摘を `needs_user` で見送ると、`mvv_decide.judged_findings(holds=True)` がその行を返し、MVV 判定の記録に `deferred` の行が書かれ、承認ゲートが保留として読む | `judged_findings` が `code` の行を落とす |
 | 5 | `code` の指摘が未解決のまま終わると、欠けの種類が `unresolved`（`held_finding`・`mvv` ではない） | `mvv` に番号を入れて `mvv_unresolved` にする |
 | 6 | `--stop-on-hold` で、`code` の指摘だけが残り修正担当が直したとき、`held_finding` の欠けが 0 件で `ok` | `_held` が `noted_redlines` を見て待つ |
+| 6（起票だけの見送り） | `--stop-on-hold` で、`C4`・`code` の指摘を修正担当が `filed` で見送ると、`held_finding` の欠けに残り、MVV 判定の記録の `deferred` の行（承認ゲートの保留）にもなる。`not_applicable` で見送ると欠けにならない。番号の無い指摘の `filed` は今と同じく欠けにならない | `code` の指摘を `filed` で閉じる・番号の無い指摘の `filed` まで止める |
 | 7 | 記録のコメントの `code` の指摘に、付いていた番号と決定 4 の理由の文が載る。次の実行が記録のコメントから引き継いでも `code` のまま | 番号を記録から落とす・引き継ぎで `redline_case` を落として待つ側に戻す |
 | 8 | `Value 5` の指摘はこれまでどおり `major` 以上で修正担当へ渡り、未解決なら `mvv_unresolved` | 基準 5 の分け方を Value の行にも当てる |
 | 9 | 承認済みの MVV が無いとき、相手役への指示に `redline_case` の欄が出ず、指摘の扱いが変わらない | MVV の無いときも欄を指示する |
