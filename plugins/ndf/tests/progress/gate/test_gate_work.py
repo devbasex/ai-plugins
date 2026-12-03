@@ -272,12 +272,14 @@ def _worker_names(value) -> set[str]:
 
 
 def _kinds_in_templates() -> dict[str, set[str]]:
-    """作業の名前 → それを使うテンプレートの名前（手元のテストと静的解析のステップを含めても外しても）。"""
+    """作業の名前 → それを使うテンプレートの名前。
+
+    手元のテストと静的解析のステップは外すだけで作業を足さないので、すべてを含めた形だけを走査する（PR 5191 の指摘 r1-10）。
+    """
     out: dict[str, set[str]] = {}
     for name, t in route.templates().items():
-        for local_tests, lint in ((True, True), (False, True), (True, False), (False, False)):
-            for kind in _worker_names(route.expanded(t, local_tests=local_tests, lint=lint)):
-                out.setdefault(kind, set()).add(name)
+        for kind in _worker_names(route.expanded(t)):
+            out.setdefault(kind, set()).add(name)
     return out
 
 

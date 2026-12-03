@@ -52,7 +52,7 @@ from ndf.contracts.worker_kinds import (
     write_values,
 )
 from ndf.core import durable, places, production_merge, route
-from ndf.core.route import launch_scripts
+from ndf.core.route import launch_scripts, lint_steps
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
@@ -307,12 +307,6 @@ def ci_only(project: Mapping[str, Any]) -> bool:
     return scoped.ci_only(test if isinstance(test, Mapping) else {})
 
 
-def has_lint_suites(project: Mapping[str, Any]) -> bool:
-    """設定（`_project` が読んだもの）に静的解析の suite（`kind: lint`）が 1 本以上あるか（#5007）。"""
-    test = definition.dig(project, "test")
-    return bool(scoped.lint_suites(test if isinstance(test, Mapping) else {}))
-
-
 def template_values(
     t: route.Template, run: StageRun, work_dir: Path, cwd: Path, *, project: Mapping[str, Any], local_tests: bool
 ) -> dict[str, route.Value]:
@@ -335,9 +329,11 @@ def template_values(
     組むとき（`local_tests` が偽。テストを CI に寄せる設定 `ci_only` がある）は、そこだけが使う差し込み
     （`test_command` など）は求めない。`project` は呼び手が 1 度だけ読んだ設定（`_project`）で、CI に寄せるかの判定と
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
+    静的解析のステップの有無は差し込みの名前を変えない（静的解析のステップは、ほかのステップも使う `worker`・`test_command`
+    だけを使う）ので、ここでは判定しない（判定は `prepare_plan` の 1 回だけ。PR 5191 の指摘 r1-9）。
     """
     _require_approval_record(t, run)
-    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests, lint=has_lint_suites(project))
+    names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
     values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
@@ -397,13 +393,13 @@ def _merge_method_first(
 
 
 def _fill_from_sources(
-    t: route.Template, run: StageRun, *, project: Mapping[str, Any], local_tests: bool, lint: bool = True
+    t: route.Template, run: StageRun, *, project: Mapping[str, Any], local_tests: bool
 ) -> tuple[tuple[str, ...], dict[str, route.Value], dict[str, str]]:
     """工程の入力と呼び出しの上書き（`run.overrides`）、出所の表（`FILL_SOURCES`）のうち課題を除く出所から埋めた値。プランが
     使う差し込みの名前・その値・入力にも上書きにも無く出所の表から求める差し込み → 出所（課題の出所は呼び手が
     `_fill_from_issue` で後から埋める）を返す。"""
     values = {**{k: _param_value(v) for k, v in run.inputs.items() if k in t.params}, **run.overrides}
-    names = route.needed(t, local_tests=local_tests, lint=lint, given=values)
+    names = route.needed(t, local_tests=local_tests, given=values)
     wanted = {n: FILL_SOURCES[n] for n in names if n not in values and n in FILL_SOURCES}
     values = {**values, **_fill_from_project(project, wanted), **_fill_branch(run, wanted), **_fill_gate(wanted)}
     return names, {**values, **_fill_refs(t, values, run)}, wanted
@@ -570,9 +566,11 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     if t is None:
         raise model.Refused(f"プランのテンプレート {run.name} が無い")
     work_dir.mkdir(parents=True, exist_ok=True)
-    project = _project(work_location(run, cwd))
+    location = work_location(run, cwd)
+    project = _project(location)
     local_tests = not ci_only(project)
-    lint = has_lint_suites(project)
+    # 静的解析のステップは、`ndf route lint` を打つ作業場所から同じ読み方で設定を探して決める（単発のプランと同じ。PR 5191 の指摘 r1-2）
+    lint = route.declares_lint(location)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
     kinds = route.kinds_of(t, local_tests, lint=lint)
@@ -613,6 +611,11 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     たどって別のファイルを上書きしない）。`ndf plan next` はこのパスを開き直すので、返す前に、名前と保存先から根までのどの
     項目もほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`。書いたプランと別のプランを流さない）。
     """
+    return _written_plan(run, work_dir, cwd)[0]
+
+
+def _written_plan(run: StageRun, work_dir: Path, cwd: Path) -> tuple[Path, dict[str, Any]]:
+    """`plan_path` と同じく書いたプランのパスと、書いた中身（呼び手がファイルを読み直さずに使う。PR 5191 の指摘 r1-8）。"""
     ready = _prepared(run, work_dir, cwd)
     if ready.uses_released is not None:  # 工程の初回: prepare_plan の判定と書き込みをそのまま使う
         plan = route.render(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
@@ -625,20 +628,21 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
         plan_runs.write_findings(ready.template.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
-        return wd.path / name
+        return wd.path / name, plan
 
 
 def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
     """プランを打ち直す開始点。前の回が止まっていれば、その結果の打ち直し（`next`）の `--from`（止まったステップ）。
 
     止まっていなければ前の回の開始点（承認の回答を渡すときも同じ回に届く）。前の回が無ければ None（初めから）。
+    静的解析の落ちを数えるステップで止まった回は、対応する静的解析のステップから打ち直す（`lint_steps.recheck_step`。PR 5191 の指摘 r1-4）。
     実装のプランは、PR の番号の記録の無い保存先を、番号を読むステップから流さない（`_before_pr_number`）。
     """
     record, done = plan_runs.previous(work_dir, pair)
     if record is None:
         return None
     again = plan_runs.from_of(done["next"]) if done is not None and done["status"] == result.STOPPED and "next" in done else None
-    start = again if again is not None else record.get("start")
+    start = lint_steps.recheck_step(again) if again is not None else record.get("start")
     return _before_pr_number(work_dir, record, start) if isinstance(start, str) else None
 
 
@@ -704,8 +708,8 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
         start = plan_start(work_dir, pair)
         start = start if start is not None else run.start
     attempt = plan_attempt(run, work_dir, pair)
-    path = plan_path(run, work_dir, cwd)
-    start = route.restart_step(json.loads(path.read_text(encoding="utf-8")), start) if start else start
+    path, plan = _written_plan(run, work_dir, cwd)
+    start = lint_steps.restart_step(plan, start) if start else start
     argv = ndf_command(PLAN, "next", str(path), *(["--from", start] if start else []), "--state-dir", str(work_dir))
     for key, value in run.inputs.items():
         if key != "worktree":

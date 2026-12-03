@@ -65,11 +65,14 @@
       {"use": "base-sync", "next": "lint"},
       {"use": "fix-base", "next": "lint"},
       {"use": "lint-repeat"},
-      {"use": "lint-fix"},
+      {"use": "lint-fix", "next": "lint-test"},
+      {"use": "test", "id": "lint-test", "next": "lint", "on_cause": {"test_failed": "test-repeat"}},
       {"use": "lint-repeat", "id": "lint-repeat-reviewed", "next": "lint-fix-reviewed"},
-      {"use": "lint-fix", "id": "lint-fix-reviewed", "next": "lint-reviewed"},
+      {"use": "lint-fix", "id": "lint-fix-reviewed", "next": "lint-test-reviewed"},
+      {"use": "test", "id": "lint-test-reviewed", "next": "lint-reviewed", "on_cause": {"test_failed": "test-repeat"}},
       {"use": "lint-repeat", "id": "lint-repeat-fixed", "next": "lint-fix-fixed"},
-      {"use": "lint-fix", "id": "lint-fix-fixed", "next": "lint-fixed"},
+      {"use": "lint-fix", "id": "lint-fix-fixed", "next": "lint-test-fixed"},
+      {"use": "test", "id": "lint-test-fixed", "next": "lint-fixed", "on_cause": {"test_failed": "test-repeat"}},
       {"id": "mark-unresolved", "run": ["touch", "{state_dir}/unresolved"], "next": "lint-reviewed"}
     ]
   }

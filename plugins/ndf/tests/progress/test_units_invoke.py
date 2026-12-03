@@ -421,9 +421,9 @@ OK_DONE = result.result("plan", result.OK, "通った")
         (_state(OK_DONE, reviewed=HEAD), HEAD, ("merge", False, None)),
         # マージを待つ回でも、HEAD がレビューした HEAD と違えばレビューからやり直す
         (_state(OK_DONE, merge="ci_pending", reviewed=OTHER, stopped_head=OTHER), HEAD, ("run", True, "test")),
-        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, ("run", True, "push")),
+        (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, ("run", True, "lint")),
         (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=OTHER), HEAD, ("run", True, "test")),
-        (_state(_stopped_at("review"), stopped_head=HEAD), HEAD, ("run", True, "push")),
+        (_state(_stopped_at("review"), stopped_head=HEAD), HEAD, ("run", True, "lint")),
         (_state(_stopped_at("review-delta"), stopped_head=None), HEAD, ("run", True, "test")),
         (_state(_stopped_at("resolved"), stopped_head=OTHER), HEAD, ("run", True, "test")),
         (_state(_stopped_at("ci"), stopped_head=OTHER), HEAD, ("run", True, "test")),

@@ -674,8 +674,47 @@ def test_impl_plan_does_not_push_until_the_lint_passes():
     """#5007 の条件 3: 静的解析が落ちると、同じ原因の続きを数えて直す worker を起動し、静的解析を打ち直す。通るまで push を打たない。"""
     visited, state = walk(plan_of("implement"), {"lint": [stopped("check_failed"), stopped("check_failed")]})
     i = visited.index("lint")
-    assert visited[i : i + 8] == ["lint", "lint-repeat", "lint-fix", "lint", "lint-repeat", "lint-fix", "lint", "push"]
+    assert visited[i : i + 10] == [
+        "lint",
+        "lint-repeat",
+        "lint-fix",
+        "lint-test",
+        "lint",
+        "lint-repeat",
+        "lint-fix",
+        "lint-test",
+        "lint",
+        "push",
+    ]
     assert state.status == OK
+
+
+@pytest.mark.parametrize(("failing", "back"), [("lint", "push"), ("lint-reviewed", "push-reviewed"), ("lint-fixed", "push-fixed")])
+def test_the_lint_fix_commit_passes_the_local_tests_before_its_push(failing: str, back: str):
+    """PR 5191 の指摘 r1-5: 手元のテストを使う設定では、静的解析の修正のコミットを手元のテストで確かめてから、静的解析を通って元の push へ進む。"""
+    plan = plan_of("implement")
+    suffix = failing.removeprefix("lint")
+    assert [_next_of(plan, f"lint-fix{suffix}"), _next_of(plan, f"lint-test{suffix}"), _next_of(plan, failing)] == [
+        f"lint-test{suffix}",
+        failing,
+        back,
+    ]
+
+
+def test_a_lint_fix_that_breaks_the_tests_goes_to_the_test_fix_before_the_push():
+    """PR 5191 の指摘 r1-5: 静的解析の修正がテストを壊したら、手元のテストの修正へ進み、テストが通るまで push を打たない。"""
+    script = {"lint": [stopped("check_failed")], "lint-test": [stopped("test_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("lint-test")
+    assert visited[i : i + 7] == ["lint-test", "test-repeat", "fix", "test", "base-merge", "lint", "push"]
+    assert state.status == OK
+
+
+def test_the_ci_only_plan_goes_from_the_lint_fix_straight_to_the_lint():
+    """PR 5191 の指摘 r1-5: CI テストの設定がある（手元のテストを外す）プランでは、静的解析の修正の後に手元のテストを打たない。"""
+    plan = route.render(route.choose("implement"), values("implement"), local_tests=False)
+    assert not {s["id"] for s in plan["steps"]} & set(route.LINT_TEST_STEPS)
+    assert [_next_of(plan, f"lint-fix{x}") for x in ("", "-reviewed", "-fixed")] == ["lint", "lint-reviewed", "lint-fixed"]
 
 
 def test_impl_plan_stops_when_the_same_lint_failure_goes_past_the_limit():
@@ -691,15 +730,16 @@ def test_the_lint_fix_before_the_reviewed_push_returns_to_the_reviewed_push():
     script = {"lint-reviewed": [stopped("check_failed")], "review-head": [stopped("unreviewed")]}
     visited, state = walk(plan_of("implement"), script)
     first = visited.index("lint-reviewed")
-    assert visited[first : first + 6] == [
+    assert visited[first : first + 7] == [
         "lint-reviewed",
         "lint-repeat-reviewed",
         "lint-fix-reviewed",
+        "lint-test-reviewed",
         "lint-reviewed",
         "push-reviewed",
         "review-head",
     ]
-    assert visited[first + 6] == "review"
+    assert visited[first + 7] == "review"
     assert visited.count("pr") == 1 and visited.count("ci-before-review") == 1 and state.status == OK
 
 
@@ -708,7 +748,7 @@ def test_the_lint_fix_after_the_ci_fix_returns_to_the_fixed_push():
     script = {"ci": [stopped("test_failed")], "lint-fixed": [stopped("check_failed")]}
     visited, state = walk(plan_of("implement"), script)
     i = visited.index("ci-local")
-    assert visited[i + 1 : i + 6] == ["lint-fixed", "lint-repeat-fixed", "lint-fix-fixed", "lint-fixed", "push-fixed"]
+    assert visited[i + 1 : i + 7] == ["lint-fixed", "lint-repeat-fixed", "lint-fix-fixed", "lint-test-fixed", "lint-fixed", "push-fixed"]
     assert visited.count("pr") == 1 and state.status == OK
 
 

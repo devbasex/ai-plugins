@@ -73,6 +73,7 @@ from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
+from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, declares_lint
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared, scoped
 
@@ -89,11 +90,7 @@ PR_SOURCE = "pr_source"
 # PR を作るステップの run の前に置くコマンド（要求仕様書から PR の本文を作り直す。`_by_body_from` が付け外す。#4735 の決定 9）
 BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
-LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review")
-# push の前に静的解析を打つステップと、落ちたときに数えて直すステップの組。設定に静的解析の suite が無いリポジトリのプランからは外す（#5007）
-LINT_STEPS = tuple(f"{base}{suffix}" for suffix in ("", "-reviewed", "-fixed") for base in ("lint", "lint-repeat", "lint-fix"))
-# 単位の再開で流し直す始まりの候補（この順。組んだプランにある最初のステップを選ぶ。#5007 の決定 5）
-RESTART_STEPS = ("test", *LINT_STEPS[:1], "push")
+LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review", *LINT_TEST_STEPS)
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
 # CI を待つステップ（レビューの前と後。#4850 の決定 14）
 CI_WAIT_STEPS = ("ci-before-review", "ci")
@@ -259,14 +256,6 @@ def without_steps(plan: Mapping[str, Any], ids: Iterable[str]) -> dict[str, Any]
     found = list(plan["steps"])
     moved = _successors(found, drop)
     return {**plan, "steps": [_retarget(s, moved) for s in found if s["id"] not in drop]}
-
-
-def restart_step(plan: Mapping[str, Any], start: str) -> str:
-    """単位を流し直す始まり `start` を、組んだプランにあるステップへ合わせる（#5007 の決定 5）。`RESTART_STEPS` の `start` 以降でプランにある最初のステップを返す。"""
-    ids = {str(s["id"]) for s in plan["steps"]}
-    if start in ids or start not in RESTART_STEPS:
-        return start
-    return next((x for x in RESTART_STEPS[RESTART_STEPS.index(start) :] if x in ids), start)
 
 
 def may_read_pr_number(plan: Mapping[str, Any], start: str, writer: str) -> bool:
@@ -877,15 +866,23 @@ def _pairs(sets: Optional[list[str]], adds: Optional[list[str]]) -> dict[str, Va
     return {**values, **lists}
 
 
-def _declared_test(values: Mapping[str, Value]) -> dict[str, object]:
-    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定の `test` のセクション。
+def _declared_ci_only(values: Mapping[str, Value]) -> bool:
+    """埋める先のリポジトリ（`repo`、無ければ打った場所）の設定がテストを CI に寄せる（`test.ci.only` が真）か。
 
-    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定から手元のテストの有無（`test.ci.only`。PR 3590 の指摘）と
-    静的解析の suite の有無（#5007）を求める。
+    工程から組むプラン（`ndf.progress.invoke.plan_path`）と同じく、設定があれば手元のテストのステップを外す（PR 3590 の指摘）。
     """
     repo = values.get("repo")
     location = Path(repo) if isinstance(repo, str) and repo else Path.cwd()
-    return declared.test_section(location)
+    return scoped.ci_only(declared.test_section(location))
+
+
+def _step_location(values: Mapping[str, Value]) -> Path:
+    """プランのステップを打つ場所（`ndf.core.plan.assemble_decide.workdir_for` と同じ順: 作業場所 → `repo` → 打った場所）。"""
+    for name in ("worktree", "repo"):
+        held = values[name] if name in values else None
+        if isinstance(held, str) and held and Path(held).is_dir():
+            return Path(held)
+    return Path.cwd()
 
 
 def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
@@ -893,8 +890,7 @@ def _write_plan(a: argparse.Namespace) -> tuple[Template, Path]:
     given, held = _split_worker_only(t, _pairs(a.sets, a.adds))
     values, _ = launched(t, derived(t, given, Path.cwd()))
     _check_worktree(t, given, values)
-    test = _declared_test(values)
-    local, lint_on = not scoped.ci_only(test), bool(scoped.lint_suites(test))
+    local, lint_on = not _declared_ci_only(values), declares_lint(_step_location(values))
     _check_worker_only(t, given, held, local, lint_on)
     plan = render(t, values, local_tests=local, lint=lint_on)
     work = work_values(t, given, {**values, **held}, local, lint_on)

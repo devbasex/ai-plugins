@@ -381,7 +381,16 @@ def test_prepare_plan_records_whether_the_settings_have_lint_suites(tmp_path, mo
     assert again.lint is True
 
 
-def test_has_lint_suites_reads_the_test_section_only():
-    assert invoke.has_lint_suites({"test": {"suites": [{"name": "l", "kind": "lint", "command": "x"}]}}) is True
-    assert invoke.has_lint_suites({"test": {"suites": [{"name": "t", "command": "x"}]}}) is False
-    assert invoke.has_lint_suites({"test": "x"}) is False and invoke.has_lint_suites({}) is False
+def test_declares_lint_reads_the_settings_the_lint_command_finds(tmp_path):
+    """PR 5191 の指摘 r1-2: `ndf route lint` と同じく、打つ場所から根へ探した設定で静的解析のステップの有無を決める。"""
+    settings = tmp_path / ".ndf" / "project.json"
+    settings.parent.mkdir()
+    inner = tmp_path / "a" / "b"
+    inner.mkdir(parents=True)
+    settings.write_text(json.dumps({"test": {"suites": [{"name": "l", "kind": "lint", "command": "x"}]}}), encoding="utf-8")
+    assert route.declares_lint(inner) is True
+    settings.write_text(json.dumps({"test": {"suites": [{"name": "t", "command": "x"}]}}), encoding="utf-8")
+    assert route.declares_lint(inner) is False
+    # 読めない設定は ndf route lint が止まるので、検査を飛ばさずにステップを残す
+    settings.write_text("{", encoding="utf-8")
+    assert route.declares_lint(inner) is True

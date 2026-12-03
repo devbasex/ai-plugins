@@ -625,9 +625,11 @@ def resume_of(state: RoundState, head: str) -> Resume:
         return Resume("merge", False, None)
     step = stopped_step(state.done)
     moved = state.stopped_head != head
-    retest = "test"  # 組んだプランにあるステップへの合わせは `plan_argv` が `route.restart_step` で行う（#5007 の決定 5）
+    retest = "test"  # 組んだプランにあるステップへの合わせは `plan_argv` が `lint_steps.restart_step` で行う（#5007 の決定 5）
     if finished or step in REVIEW_STEPS:
-        return Resume("run", True, retest if moved else "push")
+        # HEAD が同じでも、レビューの修正のコミットは静的解析を通っていないことがあるので、push の前の `lint` から流す
+        # （静的解析のステップの無いプランは `lint_steps.restart_step` が `push` へ合わせる。PR 5191 の指摘 r1-3）
+        return Resume("run", True, retest if moved else "lint")
     if step is not None and route.stopped_after_test(step) and moved:
         return Resume("run", True, retest)
     return Resume("run", False, None)
