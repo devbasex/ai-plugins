@@ -611,12 +611,11 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
 def _written_plan(run: StageRun, work_dir: Path, cwd: Path) -> tuple[Path, dict[str, Any]]:
     """`plan_path` と同じく書いたプランのパスと、書いた中身（呼び手がファイルを読み直さずに使う。PR 5191 の指摘 r1-8）。"""
     ready = _prepared(run, work_dir, cwd)
-    if ready.uses_released is not None:  # 工程の初回: prepare_plan の判定と書き込みをそのまま使う
-        plan = route.render(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
-    else:  # 保存済みの values.json からの再開: 今のテンプレートで判定し、記録済みの値が変わったときだけ書き直す
-        plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
-        if uses_released(kinds) and (now := run.released()) != ready.released:
-            write_released(work_dir, now)
+    plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests, lint=ready.lint)
+    # 工程の初回は prepare_plan の判定と書き込みをそのまま使う。保存済みの values.json からの再開だけ、今のテンプレートで
+    # 判定し、記録済みの値が変わったときだけ書き直す
+    if ready.uses_released is None and uses_released(kinds) and (now := run.released()) != ready.released:
+        write_released(work_dir, now)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
         plan_runs.write_findings(ready.template.name, run, wd)
