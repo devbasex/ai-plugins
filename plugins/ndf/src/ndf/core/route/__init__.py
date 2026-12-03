@@ -42,6 +42,10 @@
         打たない。落ちたテストが無い・どの suite にも当たらないファイルがあれば打たずに `precondition`、
         CI の結果や設定を読めなければ `invalid`。通ったときも落ちたときも、打ったコマンドと合否を結果 JSON の
         `items` に並べる（`--result` があればそこへも書く）
+    ndf route lint --result <結果 JSON のファイル> --log-dir <回のディレクトリの保存先> --causes-log <同じ原因の記録>
+        設定（`.ndf/project.json`）の `kind: lint` の suite を push の前に手元で打つ（#5007）。落ちは `check_failed`、
+        上限（suite 1 本ごとか、ステップ全体）を打ち直しても超えれば `check_timeout`。通れば `--causes-log` を消す。
+        打ち方・記録・同じ内容の合格の使い方は `ndf.core.route.lint` にある
 
 結果 JSON を標準出力へ 1 行で出す。
 """
@@ -68,7 +72,7 @@ from ndf.core import branch_strategy, places
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
-from ndf.core.route import acceptance_args, launch_scripts, local_tests
+from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared, scoped
 
@@ -951,6 +955,11 @@ def _parser() -> argparse.ArgumentParser:
     tp.add_argument("--failed-from")
     tp.add_argument("command", nargs="?")
     tp.set_defaults(fn=local_tests.cmd_test)
+    lp = sub.add_parser("lint", help="設定の静的解析の suite を push の前に打ち、落ちを check_failed にする")
+    lp.add_argument("--result", required=True)
+    lp.add_argument("--log-dir", required=True)
+    lp.add_argument("--causes-log", required=True)
+    lp.set_defaults(fn=lint.cmd_lint)
     return p
 
 

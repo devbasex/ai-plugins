@@ -466,13 +466,14 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
+| `ndf route lint` | `--result`（string・必須）<br>`--log-dir`（string・必須）<br>`--causes-log`（string・必須） |
 | `ndf route render` | `purpose`（string・必須・位置）<br>`--out`（string・必須）<br>`--set`（array of string・任意）<br>`--add`（array of string・任意） |
 | `ndf route repeat` | `--result`（string・必須）<br>`--log`（string・必須） |
 | `ndf route run` | `purpose`（string・必須・位置）<br>`--out`（string・必須）<br>`--set`（array of string・任意）<br>`--add`（array of string・任意） |
 | `ndf route templates` | 引数を受けない |
 | `ndf route test` | `--result`（string・任意）<br>`--failed-from`（string・任意）<br>`command`（string・任意・位置） |
 
-結果の `metrics`: `exit_code`（integer）・`failed_runs`（integer）・`failed_tests`（array of string）・`runs`（integer）・`same_cause`（integer）・`streak`（integer）・`templates`（integer）。`items` の要素: `command`（string）・`exit_code`（integer）・`kind`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`purpose`（string）・`suite`（string）
+結果の `metrics`: `advisory_failed_suites`（array of string）・`exit_code`（integer）・`failed_runs`（integer）・`failed_suites`（array of string）・`failed_tests`（array of string）・`lint`（boolean）・`reused`（boolean）・`runs`（integer）・`same_cause`（integer）・`seconds`（number）・`skipped_suites`（array of string）・`streak`（integer）・`templates`（integer）・`timed_out_suites`（array of string）・`unretried_suites`（array of string）・`unrun_suites`（array of string）。`items` の要素: `advisory`（boolean）・`capped`（boolean）・`command`（string）・`exit_code`（integer）・`first_seconds`（number）・`kind`（string）・`limit`（number）・`log`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`position`（integer）・`purpose`（string）・`reason`（string）・`retired_from`（string）・`retired_to`（string）・`retried`（boolean）・`seconds`（number）・`skipped`（boolean）・`skipped_by`（string）・`suite`（string）・`timed_out`（boolean）
 
 ## `ndf samples`
 
