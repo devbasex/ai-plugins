@@ -198,23 +198,31 @@ class Rejudge:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         return None
 
+    def _stale_stop(self, text: str) -> tuple[Optional[MergeOutcome], Optional[list[github_mod.Authored]]]:
+        """提示に結び付いたマージの確かめ。設定の本文 `text` が承認したバージョンから変わった、または結び付けた承認が失効していれば
+        `approval_stale` の結果を返す。2 つ目の値は結び付けがあるときに読んだコメントの一覧（無ければ None）。"""
+        if self.held.approved_config is not None and text != self.held.text:
+            detail = (
+                f"#{self._pull.number} のマージ先の設定がマージの直前に承認したバージョン {self.held.approved_config[:12]} から変わった"
+            )
+            return MergeOutcome(False, merge_approval.STALE_KIND, f"{detail}（{merge_approval.REMAKE}）", self._pull.head_sha), None
+        seen: Optional[list[github_mod.Authored]] = None
+        if self.held.bound is not None:
+            seen = self._seen = self._hub.comments(self._pull.number)
+            void = bound_void_detail(self._hub, self._pull, self.held.bound, seen)
+            if void is not None:
+                return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha), seen
+        return None, seen
+
     def __call__(
         self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()
     ) -> Optional[MergeOutcome]:
         """`extra` は確かめの照会に並べて読んだバージョンの本文、`unread` はそのうち誤りで読めなかった位置（ファイルが無いバージョンと分ける）。"""
         self._take(extra, set(unread))
         text = now.text
-        if self.held.approved_config is not None and text != self.held.text:
-            detail = (
-                f"#{self._pull.number} のマージ先の設定がマージの直前に承認したバージョン {self.held.approved_config[:12]} から変わった"
-            )
-            return MergeOutcome(False, merge_approval.STALE_KIND, f"{detail}（{merge_approval.REMAKE}）", self._pull.head_sha)
-        seen: Optional[list[github_mod.Authored]] = None
-        if self.held.bound is not None:
-            seen = self._seen = self._hub.comments(self._pull.number)
-            void = bound_void_detail(self._hub, self._pull, self.held.bound, seen)
-            if void is not None:
-                return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)
+        stale, seen = self._stale_stop(text)
+        if stale is not None:
+            return stale
         again = verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
         if not production_merge.needs_approval(again):
             # 承認の要らない経路でマージする。初めに確かめた証跡の担い手は残す（承認を省いた PR は初めから担い手が無い）
