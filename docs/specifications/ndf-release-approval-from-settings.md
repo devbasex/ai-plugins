@@ -282,7 +282,7 @@ ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-
 | `direct` | 本番のブランチに merge queue が無い | `--method` の方式でマージ | 送らずに `refused`（確定の時点でマージ先の進みを強制できない） |
 | `strict`（規則がある） | 最新のマージが求められ、head が本番の HEAD を含む（比較の GET 1 回） | `--method` の方式でマージ | 送らずに `refused`（マージ先のブランチ名を固定できない） |
 | `strict`（規則が無い） | head が本番の HEAD を含む | 早送り（`merge_method.fast_forward`。提示が固定した本番のブランチを、照合した HEAD から進んでいないときだけ動かす） | 同じ |
-| `merge-queue` | merge queue があり、キューの方式が `merge.commit` と同じ | REST のマージを送らず、キューへの追加（`enqueuePullRequest`）だけを送る（`github_queue.enqueue_only`） | 下の「照らせる構成」でないと送らずに `refused` |
+| `merge-queue` | merge queue があり、キューの方式が `merge.commit` と同じ | REST のマージを送らず、キューへの追加（`enqueuePullRequest`）だけを送る（`github_queue.enqueue_only`） | 下の「照らせる構成」ならキューの検査でも照らし、でなければ NDF だけで照らす経路で入れる（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)） |
 
 `--approved-config` を受けた `merge-queue` のマージは、キューへ追加した後も終わらず、PR がキューを出るまで待って照らし続ける（`ci_queue.merge_bound`・`await_queue`）。
 
@@ -293,7 +293,7 @@ ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-
 - 照合を通した後（追加したとき、または既にキューにあったとき）に、結び付けのコメント（`ndf:merge-queue-entry`）を 1 件書く。中身は `--approval`・`--presentation`・`--approved-config` と、GitHub が受理した追加の応答の `enqueuedAt` である。項目が結び付いた承認は、今の項目の追加時刻を持つ最も新しい結び付けが指す承認とする。新しい承認が記録されただけでは、古い承認で入った項目を残す理由にならない
 - 自分が結び付けた項目が消えて PR が未マージのとき、結果の記録が `removed` で実際に外れた項目の追加時刻が自分の項目と同じで、根拠の回答が自分と別なら、ほかのコマンドが外したとみなし、自分の承認が今も有効なときだけ 1 回入れ直す
 
-**照らせる構成**（`merge_method.queue_checkable`）: キューでマージを確定するのは必須のチェックなので、最後の読み取りからキューの完了までの間に設定が変わっても止められるよう、キューの検査で設定のバージョンと承認を照らせる構成だけで、この経路から PR をキューへ入れる。次の 3 つを規則の一覧から確かめ、1 つでも満たさないか確かめられなければ `refused` で止まり、直し方を返す。
+**照らせる構成**（`merge_method.queue_checkable`）: キューでマージを確定するのは必須のチェックなので、最後の読み取りからキューの完了までの間に設定が変わっても止められるよう、キューの検査で設定のバージョンと承認を照らせる構成かを、次の 3 つを規則の一覧から確かめて判定する。3 つがそろえばキューの検査で照らす経路（`outputs.queue_check` が `checked`）で入れる。1 つでも満たさないか確かめられなければ、止まらずに NDF だけで照らす経路（`self`）で入れる。その経路と、構成を整える `ndf ci queue-setup` は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) が正である。
 
 1. merge queue の `grouping_strategy` が `ALLGREEN`。`HEADGREEN` ではグループの末尾の検査だけで先の PR もマージされる
 2. 必須のチェック `ndf-release-config` の `integration_id` が GitHub Actions のアプリ（github.com では `15368`、GHES は `GET /apps/github-actions` で読む）。名前だけでは別の連携の成功でも満たされる
@@ -461,14 +461,14 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - 権限の無い人の書き込みは、数える証跡の条件（token と同じアカウント・編集されていない）で防ぐ
 - `workflow_dispatch` の入力は書き込み権限を持つ人なら任意の文字列で送れるので、`run:` の中へ式で展開しない
 - キューの検査の定義は、ルールセットの `workflows` の規則で固定した SHA で動かす。規則を変えられるのはルールセットを編集できる管理者だけで、管理者の操作は承認者が確かめた範囲の外として扱わない
-- この設計が保証しないこと: 照らせる構成でないキューで、外す側か追加する側の読み直しより先にキューがマージを終えた後の却下は効かない
+- この設計が保証しないこと: 照らせる構成でないキューで、外す側か追加する側の読み直しより先にキューがマージを終えた後の却下は効かない。NDF だけで照らす経路で止められない場合（R1〜R4）とマージ後の知らせ方は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) にある
 - 会話の回答の原文と実在のアカウントの login・ID は PR のコメントに書かない
 
 ## 運用
 
 - **従来のテンプレートからの移行**: コピー済みの CD の workflow には `approval` の入力が無い。`merge_on: dispatch` へ移るときは、(1) テンプレートで置き換え（`approval`・`dispatch` の入力・`run-name`・呼び出すジョブの `actions: read`）、`uses:` の参照を承認ごとの `concurrency` を持つ NDF のタグへ上げる、(2) `.ndf/project.json` に `merge_on: dispatch` を書く、の順に行う。逆にすると (1) までの間 `dispatch-merge` が拒まれる
 - **ai-plugins の `merge_on`**: ai-plugins の設定には `merge_on` をまだ書いていない。リリースの前の NDF の設定のスキーマは `merge_on` を知らず、読んだ時点で止まるためである。書き足すのは https://github.com/devbasex/ai-plugins/issues/4914 で行う。それまでの ai-plugins の版上げ PR は、主体が `workflow_dispatch` で `next` を返さない（従来どおり）
-- **merge queue を使う利用先**: `ndf ci merge` の承認の経路でキューへ入れるには、キューの検査のテンプレートを起動の対象にならない場所に置き、ルールセットの `workflows` の規則でその SHA を固定し、必須のチェック `ndf-release-config` の発行元を GitHub Actions にし、グループの方式を `ALLGREEN` にする。merge queue を使わない利用先には workflow を持ち込まない
+- **merge queue を使う利用先**: 構成を整えなくても、`ndf ci merge` は NDF だけで照らす経路でキューへ入れる。キューの検査でも照らすには、`ndf ci queue-setup` で、グループの方式を `ALLGREEN` にし、組織のルールセットの `workflows` の規則で固定先のテンプレートの SHA を固定し、必須のチェック `ndf-release-config` の発行元を GitHub Actions にする（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)）。merge queue を使わない利用先には workflow を持ち込まない
 - **未確認のまま残ること**:
   - ルールセットの `workflows` の規則が固定した SHA で `merge_group` の検査を動かすこと、個人のアカウントのリポジトリで使えること、この規則だけでキューのマージを止められるか（止められるなら必須のチェックと `pull_request` の起動は要らない）は、公式の文書でしか確かめていない。検証用のリポジトリでの確認は行っていない
   - 人の取り消し・ジョブの時間の上限・ランナーの停止で GitHub が付ける注記の文言は公開の契約ではなく、実物を確かめていない。どの形にも合わない注記は人が止めた場合と同じに扱うので、人が止めたマージを起動し直すことはない
