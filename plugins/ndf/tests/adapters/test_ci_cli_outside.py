@@ -295,10 +295,12 @@ def test_5133_a_short_match_head_commit_sends_the_full_sha(monkeypatch) -> None:
     assert sent == [merge_hub.HEAD]
 
 
-@pytest.mark.parametrize(("extra", "required"), [(["--method", "merge"], True), (["--default-method", "merge"], False), ([], False)])
-def test_5133_an_explicit_method_is_required_of_the_queue(monkeypatch, extra, required) -> None:
-    """利用者が指定した `--method` は、直接のマージが merge queue への追加に切り替わってもキューの方式と照らす（`require_method`）。
-    `ndf route` が補った `--default-method` と、省いたときは、キューの方式に従う。どちらも方式の値は同じく送る。"""
+@pytest.mark.parametrize(
+    ("extra", "required"), [(["--method", "merge", "--require-method"], True), (["--method", "merge"], False), ([], False)]
+)
+def test_5133_a_required_method_is_checked_against_the_queue(monkeypatch, extra, required) -> None:
+    """`--require-method` を付けた `--method` は、直接のマージが merge queue への追加に切り替わってもキューの方式と照らす（`require_method`）。
+    付けない `--method`（`ndf route` が補った方式・更新前に作ったプランの方式）と、省いたときは、これまでどおりキューの方式に従う。"""
     seen: list[tuple[Optional[str], bool]] = []
     hub = _hub(monkeypatch)
     real = hub.merge
@@ -312,9 +314,9 @@ def test_5133_an_explicit_method_is_required_of_the_queue(monkeypatch, extra, re
     assert seen == [(extra[1] if extra else None, required)]
 
 
-def test_5133_method_and_default_method_are_not_given_together(monkeypatch, capsys, last_result) -> None:
+def test_5133_require_method_needs_a_method(monkeypatch, capsys, last_result) -> None:
     hub = _hub(monkeypatch)
-    code, _ = _run(capsys, last_result, "--pr", "7", "--method", "merge", "--default-method", "squash")
+    code, _ = _run(capsys, last_result, "--pr", "7", "--require-method")
     assert code == causes.exit_code("invalid") and hub.merged == []
 
 

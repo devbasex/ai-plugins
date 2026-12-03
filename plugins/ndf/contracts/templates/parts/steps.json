@@ -143,7 +143,7 @@
     },
     "merge": {
       "id": "merge",
-      "run": ["ndf", "ci", "merge", "--branch", "{{branch}}", "--default-method", "{{merge_method}}", "--production-gate", "{{production_gate}}", "--presented-out", "{state_dir}/presented-merge.json"],
+      "run": ["ndf", "ci", "merge", "--branch", "{{branch}}", "--method", "{{merge_method}}", "{{merge_method_require}}", "--production-gate", "{{production_gate}}", "--presented-out", "{state_dir}/presented-merge.json"],
       "probe": ["sh", "-c", "test \"$(gh pr view \"$0\" --json state --jq .state)\" = MERGED", "{{branch}}"],
       "on_answer": {"approved": "approve-merge", "rejected": "reject-merge"}
     },

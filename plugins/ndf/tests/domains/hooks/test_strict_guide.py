@@ -19,24 +19,24 @@ COMMAND = "ndf ci merge --repo owner/repo"
 @pytest.mark.parametrize(
     "command, shown",
     [
-        ("gh pr merge -R owner/repo --squash 5085", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash", f"{COMMAND} --pr 5085 --method squash"),
-        ("GH_REPO=owner/repo gh pr merge 5085 --rebase", f"{COMMAND} --pr 5085 --method rebase"),
-        ("gh pr merge --repo=owner/repo -m 5085", f"{COMMAND} --pr 5085 --method merge"),
-        ("gh pr merge -R owner/repo --merge fix/typo", f"{COMMAND} --pr-head fix/typo --method merge"),
-        ("gh pr merge -R owner/repo --squash fix/typo-2.x_y", f"{COMMAND} --pr-head fix/typo-2.x_y --method squash"),
+        ("gh pr merge -R owner/repo --squash 5085", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("GH_REPO=owner/repo gh pr merge 5085 --rebase", f"{COMMAND} --pr 5085 --require-method --method rebase"),
+        ("gh pr merge --repo=owner/repo -m 5085", f"{COMMAND} --pr 5085 --require-method --method merge"),
+        ("gh pr merge -R owner/repo --merge fix/typo", f"{COMMAND} --pr-head fix/typo --require-method --method merge"),
+        ("gh pr merge -R owner/repo --squash fix/typo-2.x_y", f"{COMMAND} --pr-head fix/typo-2.x_y --require-method --method squash"),
         (
             f"gh pr merge -R owner/repo --squash 5085 --match-head-commit {SHA}",
-            f"{COMMAND} --pr 5085 --match-head-commit {SHA} --method squash",
+            f"{COMMAND} --pr 5085 --match-head-commit {SHA} --require-method --method squash",
         ),
-        ("gh pr merge -sR owner/repo 5085", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo --squash=true 5085", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo -s=true 5085", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo --squash fix/pull/5085", f"{COMMAND} --pr-head fix/pull/5085 --method squash"),
-        ("gh pr merge -R owner/repo --squash 2>/dev/null 5085", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo 5085 --squash >out 2>&1  # 記録を残す", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo --squash 5085 >/dev/null", f"{COMMAND} --pr 5085 --method squash"),
-        ("gh pr merge -R owner/repo --squash 5085 2>&1>/dev/null", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -sR owner/repo 5085", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo --squash=true 5085", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo -s=true 5085", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo --squash fix/pull/5085", f"{COMMAND} --pr-head fix/pull/5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo --squash 2>/dev/null 5085", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo 5085 --squash >out 2>&1  # 記録を残す", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo --squash 5085 >/dev/null", f"{COMMAND} --pr 5085 --require-method --method squash"),
+        ("gh pr merge -R owner/repo --squash 5085 2>&1>/dev/null", f"{COMMAND} --pr 5085 --require-method --method squash"),
     ],
 )
 def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, command, shown):
@@ -48,9 +48,12 @@ def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, comman
 @pytest.mark.parametrize(
     "command, shown",
     [
-        ("gh pr merge -R owner/repo 5085", f"{COMMAND} --pr 5085 --method"),
-        ("gh pr merge -R owner/repo fix/typo", f"{COMMAND} --pr-head fix/typo --method"),
-        (f"gh pr merge -R owner/repo 5085 --match-head-commit={SHA}", f"{COMMAND} --pr 5085 --match-head-commit {SHA} --method"),
+        ("gh pr merge -R owner/repo 5085", f"{COMMAND} --pr 5085 --require-method --method"),
+        ("gh pr merge -R owner/repo fix/typo", f"{COMMAND} --pr-head fix/typo --require-method --method"),
+        (
+            f"gh pr merge -R owner/repo 5085 --match-head-commit={SHA}",
+            f"{COMMAND} --pr 5085 --match-head-commit {SHA} --require-method --method",
+        ),
     ],
 )
 def test_without_a_method_the_format_ends_at_the_method_flag(tmp_path, command, shown):
@@ -150,7 +153,9 @@ def test_unset_gh_host_leaves_the_host_undecided(tmp_path):
     """`GH_HOST` を外すと、ホストを書かない `-R` のマージ先のホストは GitHub CLI の設定しだいで決められず、コマンドを示さない（r7-1）。"""
     reason = _auto(tmp_path, "export GH_HOST=ghe.example.com; unset GH_HOST; gh pr merge -R owner/repo --squash 5085")
     assert "ndf ci merge --repo" not in reason and "ホストを含む Pull Request の URL" in reason
-    assert f"`{COMMAND} --pr 5085 --method squash`" in _auto(tmp_path, "GH_HOST=github.com gh pr merge -R owner/repo --squash 5085", None)
+    assert f"`{COMMAND} --pr 5085 --require-method --method squash`" in _auto(
+        tmp_path, "GH_HOST=github.com gh pr merge -R owner/repo --squash 5085", None
+    )
 
 
 def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_path):
@@ -161,7 +166,7 @@ def test_gh_host_on_another_host_shows_no_command_even_with_a_github_url(tmp_pat
     # github.com の PR は工程の PR でありうるので、画面のマージを勧めず NDF の手順へ戻す（r8-1）。GH_HOST の解除や移動は求めず、
     # マージ先・対象・方式を引き継ぐ（r11-1・r11-3）
     assert "の Pull Request の画面" not in reason and "GH_HOST を外す" not in reason and "`ndf ci merge`" in reason
-    assert "--repo owner/repo、--pr 5085、--method squash" in reason
+    assert "--repo owner/repo、--pr 5085、--require-method --method squash" in reason
     sha = "a" * 40
     unchosen = _auto(tmp_path, f"gh pr merge https://github.com/owner/repo/pull/5085 --match-head-commit {sha}", gh_host="ghe.example.com")
     assert f"--match-head-commit {sha}" in unchosen and "選んでから実行する" in unchosen
@@ -381,7 +386,7 @@ def test_a_flag_that_ndf_ci_merge_cannot_express_shows_no_command_and_its_name(t
 @pytest.mark.parametrize("head", ["fix/typo", "sprint/5133-x", "release/v11.2.2"])
 def test_the_hook_stops_by_the_working_tree_setting_whatever_the_head_is(tmp_path, head):
     """受け入れ条件 2: hook は PR の head を見ず、worktreeの設定が `automatic` なら止める。"""
-    assert f"`{COMMAND} --pr-head {head} --method squash`" in _auto(tmp_path, f"gh pr merge -R owner/repo --squash {head}")
+    assert f"`{COMMAND} --pr-head {head} --require-method --method squash`" in _auto(tmp_path, f"gh pr merge -R owner/repo --squash {head}")
 
 
 @pytest.mark.parametrize("deliveries", [MANUAL, []])
@@ -399,7 +404,7 @@ def test_naming_a_repository_that_is_not_the_working_one_stops_with_that_reposit
     cwd, prefix = (tmp_path, "") if where == "outside-repo" else (repo, 'cd "$WT" && ' if where == "unknown-cd" else "")
     for flag in ("-R other/repo", "--repo=other/repo"):
         got = _check(cwd, f"{prefix}gh pr merge {flag} --squash 5085")
-        assert got is not None and "`ndf ci merge --repo other/repo --pr 5085 --method squash`" in got.reason
+        assert got is not None and "`ndf ci merge --repo other/repo --pr 5085 --require-method --method squash`" in got.reason
 
 
 def test_naming_the_working_repository_reads_the_working_tree_setting(tmp_path):

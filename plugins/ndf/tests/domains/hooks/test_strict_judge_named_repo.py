@@ -69,7 +69,7 @@ def test_named_target_of_another_repository_is_denied_with_the_origin(tmp_path):
     call = _call(["gh", "pr", "merge", "-R", "other/repo", "3", "--squash"])
     got = strict._judge(repo, call, "GitHub.com")  # GH_HOST は小文字にして照らす
     assert got is not None and got.reason == _unconfirmed(call, repo, "owner/repo", "github.com", False)
-    assert "`ndf ci merge --repo other/repo --pr 3 --method squash`" in got.reason
+    assert "`ndf ci merge --repo other/repo --pr 3 --require-method --method squash`" in got.reason
 
 
 def test_the_remote_host_is_passed_to_the_guide_when_the_slug_differs(tmp_path):

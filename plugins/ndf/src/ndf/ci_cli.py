@@ -153,13 +153,14 @@ def _add_merge_options(m: argparse.ArgumentParser) -> None:
     m.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
     m.add_argument(
         "--method",
-        help="マージの方式（squash・merge・rebase）。マージ先に merge queue があれば、キューの方式が同じときだけ入れる。"
-        "省けば基底のブランチで許された方式の先頭",
+        help="マージの方式（squash・merge・rebase）。指定した方式は、マージ先で許可されている必要がある。merge queue に入れる場合、"
+        "実際のマージにはキューに設定された方式を使う（--require-method で変えられる）。省けば基底のブランチで許された方式の先頭",
     )
     m.add_argument(
-        "--default-method",
-        help="既定のマージの方式（squash・merge・rebase。ndf route が補った値）。--method と同じに使うが、merge queue ではキューの方式に従う。"
-        "--method とは同時に使えない",
+        "--require-method",
+        action="store_true",
+        help="merge queue に入れる場合も --method の方式でのマージを求める。キューに設定された方式が違う（読めない）ときは、"
+        "キューへ入れずに止める。規則の無い strict の早送りでは、--method が設定の merge.commit と同じことも求める。--method と組で渡す",
     )
     m.add_argument(
         "--reviewed",
@@ -714,8 +715,8 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
     if args.verify_merged and (args.pr is None or args.approved_head is None):
         # 番号を渡さない経路は開いている PR しか探さないので、マージ済みの PR を承認の値と照らせない（#3702）
         return result.stopped(TOOL, "invalid", "--verify-merged は --pr・--approved-head・--approved-base と組で渡す")
-    if args.method_required and args.default_method is not None:
-        return result.stopped(TOOL, "invalid", "--method と --default-method は同時に使えない")
+    if args.require_method and args.method is None:
+        return result.stopped(TOOL, "invalid", "--require-method は --method と組で渡す")
     if args.required and args.budget is None:
         return result.stopped(TOOL, "invalid", "--required を渡すときは --budget も渡す")
     if (args.presentation is None) != (args.approval is None):
@@ -831,8 +832,8 @@ def _send_merge(
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
         expect = got.expect(rejudge, always=rejudge.held.always_rejudge)
-        # 利用者が指定した方式は、REST のマージが merge queue への追加へ切り替わっても、キューの方式と照らす（違えば入れずに止める）
-        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method_required, expect=expect)
+        # `--require-method` の方式は、REST のマージが merge queue への追加へ切り替わっても、キューの方式と照らす（違えば入れずに止める）
+        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.require_method, expect=expect)
     return got.merged(args, outcome, rejudge)
 
 
@@ -964,19 +965,8 @@ def _github_stopped(exc: github_mod.GitHubError) -> dict:
     return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
 
 
-def _settle_method(args: argparse.Namespace) -> None:
-    """`merge` の方式を 1 つに決める。`--method` は利用者が指定した方式で、merge queue の方式とも照らす（`method_required`）。
-    `--default-method`（`ndf route` が補った既定値）は同じ方式で送るが、キューではキューの方式に従う。両方を受けたら `_invalid_args` が止める。"""
-    if not hasattr(args, "default_method"):
-        return
-    args.method_required = args.method is not None
-    if args.method is None:
-        args.method = args.default_method
-
-
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
-    _settle_method(args)
     # 同じ照らし合わせで打ち直すコマンド（キューの待ちの期限の後の `--requeue`）は、受けた引数をそのまま使う
     args.argv = list(argv)
     try:

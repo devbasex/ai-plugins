@@ -60,7 +60,9 @@ def test_repo_flag_naming_another_repository_is_judged_by_that_repository(tmp_pa
     # 作業ディレクトリ（手動の設定）の設定で別のリポジトリのマージ先を判定しない（#2446）
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     got = _check(repo, f"gh {flag} pr merge 3")
-    assert got is not None and "other/repo" in got.reason and "`ndf ci merge --repo other/repo --pr 3 --method`" in got.reason
+    assert (
+        got is not None and "other/repo" in got.reason and "`ndf ci merge --repo other/repo --pr 3 --require-method --method`" in got.reason
+    )
 
 
 def test_cd_into_the_target_clone_uses_its_ndf_settings(tmp_path):
@@ -207,7 +209,7 @@ def test_a_backquoted_substitution_in_a_redirection_target_is_inspected_as_a_who
     """引用しない転送先のバッククォートの置換は、空白で切らずに全体を中のスクリプトとして検査する。"""
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     got = _check(repo, "echo ok >`gh pr merge -R other/x 1 --squash`")
-    assert got is not None and "`ndf ci merge --repo other/x --pr 1 --method squash`" in got.reason
+    assert got is not None and "`ndf ci merge --repo other/x --pr 1 --require-method --method squash`" in got.reason
 
 
 @pytest.mark.parametrize("command", ["cat <<< 'echo $(gh pr merge 5)'", "echo '`gh pr merge 5`' >out", "echo \\$\\(gh pr merge 5\\) >out"])
@@ -342,7 +344,7 @@ def test_cd_inside_a_subshell_applies_to_its_own_merge(tmp_path):
     assert _check(session, f"(cd {manual} && gh pr merge 1 --merge)") is None
     assert _check(session, f"cd {manual}; ) gh pr merge 1") is None  # 作業ディレクトリを決められず、マージ先も明示しなければ通す
     got = _check(session, f"cd {manual}; ) gh pr merge -R owner/session 1 --merge")
-    assert got is not None and "`ndf ci merge --repo owner/session --pr 1 --method merge`" in got.reason
+    assert got is not None and "`ndf ci merge --repo owner/session --pr 1 --require-method --method merge`" in got.reason
 
 
 @pytest.mark.parametrize("cd", ['cd "$WT"', "cd `pwd`", "cd -", "pushd /tmp", "cd -P x"])
@@ -352,7 +354,7 @@ def test_cd_whose_target_is_not_literal_passes_unless_the_target_is_named(tmp_pa
     repo = make_repo(tmp_path / "r", deliveries=MANUAL)
     assert _check(repo, f"{cd} && gh pr merge 1 --merge") is None
     got = _check(repo, f"{cd} && gh pr merge -R owner/repo 1 --merge")
-    assert got is not None and "`ndf ci merge --repo owner/repo --pr 1 --method merge`" in got.reason
+    assert got is not None and "`ndf ci merge --repo owner/repo --pr 1 --require-method --method merge`" in got.reason
 
 
 def test_cd_to_an_absolute_path_after_an_unknown_cd_reads_that_path(tmp_path):

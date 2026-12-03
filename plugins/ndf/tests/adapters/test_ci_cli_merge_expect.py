@@ -77,7 +77,7 @@ def _queue_send(monkeypatch: pytest.MonkeyPatch, outside: bool) -> tuple[_Hub, A
     captured: dict[str, Any] = {}
     monkeypatch.setattr(ci_queue, "merge_bound", lambda waiting, pair: captured.setdefault("w", waiting) and "done")
     hub = _Hub()
-    args = SimpleNamespace(method="merge", method_required=True, argv=["merge"], budget=1)
+    args = SimpleNamespace(method="merge", require_method=True, argv=["merge"], budget=1)
     ci_plan.queue_merge(args, hub, _reading("c3"), _rejudge(outside, bound=object()), "b" * 40, merge_method.CHECKED)
     return hub, captured["w"]
 

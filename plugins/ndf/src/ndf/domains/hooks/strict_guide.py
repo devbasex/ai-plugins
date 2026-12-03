@@ -12,6 +12,7 @@ from typing import List, Optional, Tuple
 
 from ndf import identity
 from ndf.adapters import git_parse
+from ndf.values import REQUIRE_METHOD_FLAG as REQUIRE_METHOD  # 選んだ方式を merge queue でも求める `ndf ci merge` のフラグ
 from ndf.domains.hooks.strict_call import (
     _EMPTY_WORDS,
     _EXCLUSIVE_FLAGS,
@@ -295,9 +296,9 @@ def _github_handoff(call: MergeCall) -> str:
     if call.match_head is not None:
         values.append(f"--match-head-commit {shlex.quote(call.match_head)}")
     values.append(
-        f"--method {shlex.quote(call.method)}"
+        f"{REQUIRE_METHOD} --method {shlex.quote(call.method)}"
         if call.method
-        else "--method に選んだ方式（merge・squash・rebase。元の呼び出しは方式を選んでいないので、選んでから実行する）"
+        else f"{REQUIRE_METHOD} --method に選んだ方式（merge・squash・rebase。元の呼び出しは方式を選んでいないので、選んでから実行する）"
     )
     return (
         f"Pull Request は {_GITHUB_HOST} にあるが、GH_HOST か作業ディレクトリのリモートが別のホストを指す。"
@@ -363,6 +364,8 @@ def _command_guide(call: MergeCall) -> str:
     command = [identity.FIXED_WORDS["entrypoint"], "ci", "merge", "--repo", call.repo, *target]
     if call.match_head is not None:
         command += ["--match-head-commit", call.match_head]
+    # 選んだ方式は、merge queue でもその方式でのマージを求める（キューの方式が違えば入れずに止める）
+    command.append(REQUIRE_METHOD)
     if call.method is None:
         return (
             " マージの方式がまだ選ばれていない。選んだ方式（merge・squash・rebase）を末尾の --method の後ろに足して打つ"

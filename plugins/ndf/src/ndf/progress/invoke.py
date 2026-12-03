@@ -377,7 +377,8 @@ def _merge_method_first(
         return dict(values)
     held = merge_pending.held_method(mark, values)
     if held is not None and "merge_method" in t.params and "merge_method" not in values:
-        return {**values, "merge_method": held}
+        # 記録した方式は前の試行が補った値なので、利用者が選んだ方式として扱わない（キューの方式に従う）
+        return {**values, "merge_method": held, route.METHOD_REQUIRE: []}
     out = merge_pending.ask(t, values, pending)
     missing = _missing(names, out, FILL_SOURCES)
     if "merge_method" in missing:

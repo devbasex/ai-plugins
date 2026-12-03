@@ -2,7 +2,7 @@
 
 - マージの方式の唯一の定義（`_MERGE_METHOD_SPECS`）と、規則・リポジトリの設定・マージキューが許す方式の選び方
 - マージの要求・確かめ・マージキューの GraphQL の形と、マージの結果の値（`MergeOutcome`・`FileAt`・`Verified`）
-- 要求を送らずに返すマージの結果（`preflight`・`method_refusal`・`queue_method_refusal`）
+- 要求を送らずに返すマージの結果（`preflight`・`method_refusal`・`queue_method_refusal`）と、キューの方式の判定（`queue_method_mismatch`）
 - 送る直前の確かめの応答の読み方（`verified_of`・`verify`）、断りの種類（`refusal_kind`）と、基底に含まれたかの確かめ（`landed`）
 
 GitHub への読み書きは `ndf.adapters.github.GitHub` が持ち、ここは送る形と、応答の値から方式を決める規則だけを持つ。
@@ -391,15 +391,22 @@ def method_refusal(pull: PullFacts, number: int, method: Optional[str], allowed:
     return MergeOutcome(False, METHOD_REFUSED, detail, pull.head_sha)
 
 
-def queue_method_refusal(pull: PullFacts, method: str, queue_method: Optional[str]) -> Optional[MergeOutcome]:
-    """キューのマージの方式 `queue_method` が求めた方式 `method` と違う（読めないときも）ときの、キューへ入れずに返す断り。"""
-    if queue_method == method:
+def queue_method_mismatch(pull: PullFacts, method: str, queue_method: Optional[str]) -> Optional[str]:
+    """キューのマージの方式 `queue_method`（大文字・小文字を問わない）が求めた方式 `method` と違う（読めないときも）ときの停止理由。
+    同じなら None。送る直前の確かめ（`queue_method_refusal`）と、キューにある PR の再開の確かめ（`ci_plan`）が同じ判定と文を使う。"""
+    queued = queue_method.lower() if queue_method else None
+    if queued == method:
         return None
-    detail = (
-        f"#{pull.number} の基底 {pull.base_ref} のマージキューは {queue_method or '（読めない）'} でマージし、"
-        f"求めた {method} と違う。キューへ入れずに止める（キューのマージの方式を {method} にする）"
+    return (
+        f"#{pull.number} の基底 {pull.base_ref} のマージキューは {queued or '（読めない）'} でマージし、"
+        f"求めた {method} と違う。キューへ入れず、キューにある項目にも手を加えずに止める（キューのマージの方式を {method} にする）"
     )
-    return MergeOutcome(False, "refused", detail, pull.head_sha)
+
+
+def queue_method_refusal(pull: PullFacts, method: str, queue_method: Optional[str]) -> Optional[MergeOutcome]:
+    """キューのマージの方式が求めた方式と違う（読めないときも）ときの、キューへ入れずに返す断り（`queue_method_mismatch`）。"""
+    detail = queue_method_mismatch(pull, method, queue_method)
+    return MergeOutcome(False, "refused", detail, pull.head_sha) if detail is not None else None
 
 
 # マージの拒否を、拒否の後に読み直した `mergeStateStatus` で種類へ分ける（SF4）。標準エラーの文は読まない
