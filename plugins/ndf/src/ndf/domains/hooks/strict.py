@@ -80,7 +80,8 @@ _VALUE_FLAGS = frozenset(
 )
 # マージの方式を選ぶ引数
 _METHOD_FLAGS = frozenset({"--merge", "--squash", "--rebase"})
-_SHORT_METHOD_FLAGS = {"-m": "--merge", "-s": "--squash", "-r": "--rebase"}
+# 短い名前を長い名前に変える指定（方式と、cobra が足すヘルプ。同じ指定の後の値を有効にするため、名前を 1 つにそろえる）
+_SHORT_ALIASES = {"-m": "--merge", "-s": "--squash", "-r": "--rebase", "-h": "--help"}
 # pflag の真偽値の引数が真と読む値（`strconv.ParseBool`。`--flag=値` の値）
 _PFLAG_TRUE = frozenset({"1", "t", "T", "true", "TRUE", "True"})
 # pflag の真偽値の引数が偽と読む値。真とも偽とも読めない値は、GitHub CLI が引数の誤りで止める
@@ -99,10 +100,12 @@ _LITERAL_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[
 _LITERAL_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?")
 # シェルが展開しうる字（変数・置換・ブレース・ワイルドカード・チルダ）。真偽値の指定の値にあれば、展開後の値を確かめられない
 _EXPANDABLE = re.compile(r"[$`{}*?\[~]")
-# `gh pr merge` が受ける指定（`gh help pr merge` の FLAGS と、継承した `-h`・`--help`）。ほかの名前は GitHub CLI が引数の誤りで終える。
-# 拒否理由にはこの名前だけを出し、ほかは数だけを出す（名前の字にも資格情報が収まる）。方式の短い名前（`-m`・`-s`・`-r`）は解析で
+# `gh pr merge` が受ける指定（`gh help pr merge` の FLAGS と、継承した `--help`）。ほかの名前は GitHub CLI が引数の誤りで終える。
+# 拒否理由にはこの名前だけを出し、ほかは数だけを出す（名前の字にも資格情報が収まる）。`_SHORT_ALIASES` の短い名前は解析で
 # 長い名前に変えるので入れない
-_KNOWN_FLAGS = frozenset({*_EXCLUSIVE_FLAGS, "-d", "--delete-branch", "-h", "--help"}) | _VALUE_FLAGS | _METHOD_FLAGS
+_KNOWN_FLAGS = frozenset({*_EXCLUSIVE_FLAGS, "-d", "--delete-branch", "--help"}) | _VALUE_FLAGS | _METHOD_FLAGS
+# 指定を確かめる手順として案内するヘルプ。`gh pr merge --help` は同じ hook が止めるので、マージの呼び出しにならない形にする
+_HELP_COMMAND = "gh help pr merge"
 # 元の `--match-head-commit` として引き継げる、完全な SHA
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # hook の入力の、Tool の引数のキー（`context.HookContext.tool_input` も読む）
@@ -128,7 +131,9 @@ class MergeCall(NamedTuple):
     （`merge`・`squash`・`rebase`）、`unsupported` は `ndf ci merge` で表せない指定の名前、`extra` は対象の後ろに残った
     引数（GitHub CLI は対象を 1 つしか受けない）、`invalid` は GitHub CLI が真偽値として読めない値を書いた指定の名前（`--squash=on`
     の `--squash`）、`unexpanded` はシェルが展開する値を書いた真偽値の指定の名前（`--squash=$X`。展開後の値を hook は確かめられない）、
-    `unknown` は `gh pr merge` に無い指定の数（名前は持たない。GitHub CLI は引数の誤りで終える）。
+    `unknown` は `gh pr merge` に無い指定の数（名前は持たない。GitHub CLI は引数の誤りで終える）、`missing` は値が要るのに
+    値の無い指定の名前（末尾の `-R`。明示した空の値 `--repo=` とは分ける）、`repo_flag` は `-R`・`--repo` に空でない値を書いたか
+    （GitHub CLI は対象の無い呼び出しを引数の誤りで終える。`GH_REPO` は数えない）。
     値は持たない（拒否理由に利用者の書いた値を写さない）。
     """
 
@@ -142,6 +147,8 @@ class MergeCall(NamedTuple):
     invalid: Tuple[str, ...] = ()
     unexpanded: Tuple[str, ...] = ()
     unknown: int = 0
+    missing: Tuple[str, ...] = ()
+    repo_flag: bool = False
 
 
 class ShellContext(NamedTuple):
@@ -470,17 +477,18 @@ def _long_flag(word: str, rest: Iterator[str]) -> Tuple[str, Optional[str]]:
     name, has_value, value = word.partition("=")
     if has_value:
         return name, value
-    return name, next(rest, "") if name in _VALUE_FLAGS else None
+    # 値の要る指定が末尾にあれば値は None（pflag は値の欠落を引数の誤りにする。明示した空の値 `--repo=` の "" とは分ける）
+    return name, next(rest, None) if name in _VALUE_FLAGS else None
 
 
 def _short_flags(word: str, rest: Iterator[str]) -> List[Tuple[str, Optional[str]]]:
     """`-sd` のような短い引数の連なり。値を取る引数（`-R`）はその後ろ（`-Rowner/repo`・`-R=x`）か次の語を値にする。
     どの短い引数も、直後の `=` から後ろを 1 つの値にする（`-s=true`。pflag の `parseSingleShortArg` と同じ）。
-    方式の短い引数は長い名前（`-s` は `--squash`）で返す。"""
+    `_SHORT_ALIASES` の短い引数は長い名前（`-s` は `--squash`）で返す。値の要る引数が末尾にあり値が無ければ、値を None にする。"""
     flags: List[Tuple[str, Optional[str]]] = []
     for i, char in enumerate(word[1:], start=1):
         short = f"-{char}"
-        name = _SHORT_METHOD_FLAGS[short] if short in _SHORT_METHOD_FLAGS else short
+        name = _SHORT_ALIASES.get(short, short)
         attached = word[i + 1 :]
         if attached.startswith("="):
             flags.append((name, attached[1:]))
@@ -488,7 +496,7 @@ def _short_flags(word: str, rest: Iterator[str]) -> List[Tuple[str, Optional[str
         if name not in _VALUE_FLAGS:
             flags.append((name, None))
             continue
-        flags.append((name, attached or next(rest, "")))
+        flags.append((name, attached or next(rest, None)))
         break
     return flags
 
@@ -550,12 +558,17 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
     invalid: List[str] = []
     unexpanded: List[str] = []
     unknown = 0
+    missing: List[str] = []
+    repo_flag = False
     for name, value in flags:
         if name not in _KNOWN_FLAGS:
             unknown += 1  # GitHub CLI（pflag）は未知の指定で引数の誤りを返す。名前は資格情報が収まりうるので数だけ
+        elif name in _VALUE_FLAGS and value is None:
+            missing.append(name)  # 値の要る指定の値が無い（pflag の引数の誤り）
         elif name in _REPO_FLAGS:
             # GitHub CLI は空の `--repo` を指定なしとして `GH_REPO` へ戻す（cmdutil の repo_override）
             host, repo = _split_repo(value) if value else repo_of_env
+            repo_flag = bool(value)
         elif name == "--match-head-commit":
             match_head = value
         elif name in _VALUE_FLAGS:
@@ -566,7 +579,18 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
         else:
             switches[name] = _switch(value)  # pflag と同じく、同じ指定は正しく読めた後の値で上書きする
     method, unsupported = _effective_switches(switches)
-    return MergeCall(repo, host, None, match_head, method, (*valued, *unsupported), (), tuple(invalid), tuple(unexpanded), unknown)
+    return MergeCall(
+        repo,
+        host,
+        match_head=match_head,
+        method=method,
+        unsupported=(*valued, *unsupported),
+        invalid=tuple(invalid),
+        unexpanded=tuple(unexpanded),
+        unknown=unknown,
+        missing=tuple(missing),
+        repo_flag=repo_flag,
+    )
 
 
 def _effective_switches(switches: Dict[str, Optional[str]]) -> Tuple[Optional[str], List[str]]:
@@ -595,17 +619,18 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
     repo_root = None if here is None else _repo_root(here)
     gh_host = gh_host.lower() if gh_host else None
     remote_host: Optional[str] = None
+    target_host = _target_host(call, gh_host)
+    undecided = bool(call.repo) and target_host is None
     if call.repo:
         url = None if repo_root is None else _remote_url(repo_root)
         origin = slug_of_url(url) if url else None
         remote_host = _remote_host(url)
-        target_host = _target_host(call, gh_host)
-        if origin is None or origin.lower() != call.repo.lower() or target_host is None or target_host != remote_host:
+        if origin is None or origin.lower() != call.repo.lower() or undecided or target_host != remote_host:
             return deny(
                 f"マージ先 {_shown_repo(call.repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
                 f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
                 "マージ先の設定を読めないため、直の gh pr merge を止めた。"
-                + _guide(call, call.repo, _guide_host(call, gh_host, remote_host))
+                + _guide(call, call.repo, _guide_host(call, gh_host, remote_host), undecided)
             )
     elif repo_root is None:
         return None
@@ -614,7 +639,7 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
         return None
     return deny(
         f"{repo_root} は本番チャネルへのマージが自動で本番へ届く（{_DELIVERIES_KEY}）。hook の中では Pull Request のマージ先を"
-        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo, _guide_host(call, gh_host, remote_host))
+        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo, _guide_host(call, gh_host, remote_host), undecided)
     )
 
 
@@ -673,28 +698,58 @@ def _shown_flags(items: Tuple[str, ...]) -> str:
     return "・".join([*shown, *([f"名前を示せない指定 {hidden} 個"] if hidden else [])])
 
 
-def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
+def _guide(call: MergeCall, repo: Optional[str], host: Optional[str], undecided: bool = False) -> str:
     """止めた呼び出しの打ち直しの案内。表の上から順に照らし、最初に当たった行の文を返す（#5133 の詳細設計「hook の案内」）。
 
     コマンドを示すのは、元の呼び出しと同じ PR を同じ条件でマージできると確かめられるときだけ。`host` は `_guide_host` の値
     （github.com でないホストがあればそのホスト）で、コマンドを示さない理由にだけ使う。画面や代わりの手順で示す操作先は、
     URL・`-R`・`GH_REPO` に書いたホスト（`call.host`）だけにする。案内には利用者が書いた値を写さず、形を確かめたホスト名・所有者名・リポジトリ名・
-    番号と指定の名前だけを出す。
+    番号と指定の名前だけを出す。`undecided` は、マージ先を明示したのにホストを決められない（`_target_host` が None）こと。
     """
-    return _host_refusal(call, host) or _call_refusal(call, repo) or _command_guide(call)
+    return _host_refusal(call, host, undecided) or _call_refusal(call, repo) or _command_guide(call)
 
 
-def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
-    """GitHub CLI が引数の誤りで終える呼び出しと、操作か接続先のために `ndf ci merge` を示せない呼び出しの案内。無ければ None。
+def _host_refusal(call: MergeCall, host: Optional[str], undecided: bool = False) -> Optional[str]:
+    """GitHub CLI が何もしない呼び出しと、操作か接続先のために `ndf ci merge` を示せない呼び出しの案内。無ければ None。
 
-    GitHub CLI と同じ順に照らす。指定の読み取り（pflag。未知の指定と読めない値）、位置引数の数（cobra の `Args`）、同時に受けない
-    指定の順で引数の誤りを見てから、自動マージの解除と接続先を見る。引数の誤りで何もしない呼び出しには、解除もマージも勧めない。
-    マージ先を明示したのにホストを決められない呼び出し（`host` が None）は、どのホストの PR かを示せないので、ホストを含む URL を求める。
+    先に `_argument_refusal`（引数の誤りとヘルプの表示）を照らし、何もしない呼び出しには解除もマージも勧めない。次に、マージ先を
+    明示したのにホストを決められない呼び出し（`undecided`）に、ホストを補う形を求める。自動マージの解除の画面も、どのホストの
+    PR かを決めてから案内する。最後に自動マージの解除と、github.com でない接続先を見る。
+    """
+    refusal = _argument_refusal(call)
+    if refusal:
+        return refusal
+    if undecided:
+        return _undecided_host_way(call)
+    if [name for name in _EXCLUSIVE_FLAGS if name in call.unsupported] == ["--disable-auto"]:
+        where = f"マージ先 {_shown_host(call.host)} の" if call.host else "マージ先のホストの"
+        return (
+            " 元の呼び出しは自動マージの解除（--disable-auto）で、マージではない。`ndf ci merge` では解除できない。"
+            f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
+        )
+    if host is not None and host != _GITHUB_HOST:
+        return (
+            " `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホスト（PR の URL・-R・GH_REPO・GH_HOST・"
+            f"作業ディレクトリのリモート）に {_shown_host(host)} がある。" + _other_host_way(call)
+        )
+    return None
+
+
+def _argument_refusal(call: MergeCall) -> Optional[str]:
+    """GitHub CLI が引数の誤りで終えるか、ヘルプを表示するだけの呼び出しの案内。無ければ None。
+
+    GitHub CLI と同じ順に照らす。指定の読み取り（pflag。無い指定・値の欠落・読めない値）、ヘルプ（cobra は引数の検査の前に表示して
+    終える）、位置引数の数（cobra の `Args`）、`--repo` と対象の組み合わせ・方式の重複・同時に受けない指定（`gh pr merge` の RunE）。
     """
     if call.unknown:
         return (
             f" 元の呼び出しには、gh pr merge に無い指定が {call.unknown} 個ある。GitHub CLI は無い指定を見つけた時点で引数の誤りで"
-            "終わり、何もしない。指定の名前と綴りを gh pr merge --help で確かめ、引数を見直してから打ち直す。"
+            f"終わり、何もしない。指定の名前と綴りを {_HELP_COMMAND} で確かめ、引数を見直してから打ち直す。"
+        )
+    if call.missing:
+        return (
+            f" 元の呼び出しの {_shown_flags(call.missing)} に値が無い。GitHub CLI は値の無い指定を引数の誤りとして終わり、何もしない。"
+            "値を書いて打ち直す。"
         )
     if call.invalid:
         return (
@@ -706,10 +761,31 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
             f" 元の呼び出しの {_shown_flags(call.unexpanded)} の値は、シェルが展開するので、hook は GitHub CLI が受け取る値を確かめられない。"
             "その指定を、値を付けない形（真のとき）か、外した形（偽のとき）で書いて打ち直す。"
         )
+    if "--help" in call.unsupported:
+        return (
+            " 元の呼び出しはヘルプ（--help）を表示するだけで、マージも自動マージの解除もしない。"
+            f"指定を確かめるなら {_HELP_COMMAND} を使う。"
+        )
+    return _count_refusal(call)
+
+
+def _count_refusal(call: MergeCall) -> Optional[str]:
+    """位置引数の数と、`gh pr merge` が 1 つしか受けない指定の誤り（`_argument_refusal` の後半）。無ければ None。"""
     if call.extra:
         return (
             f" 対象の後ろに引数が {len(call.extra)} 個残っている。GitHub CLI は対象を 1 つしか受けず、2 つ以上なら引数の誤りで"
             "終わり、何もしない。展開される値なら展開後の数を確かめられない。Pull Request の番号か URL を 1 つだけ書いて打ち直す。"
+        )
+    if call.repo_flag and call.target is None:
+        return (
+            " 対象を省いた呼び出しに -R・--repo を付けると、GitHub CLI は引数の誤りで終わり、何もしない。"
+            "Pull Request の番号か URL を付けて打ち直す。"
+        )
+    methods = [name for name in sorted(_METHOD_FLAGS) if name in call.unsupported]
+    if len(methods) > 1:
+        return (
+            f" GitHub CLI は {'・'.join(sorted(_METHOD_FLAGS))} を 1 つしか受けず、元の呼び出し（{'・'.join(methods)}）は引数の誤りで"
+            "終わり、何もしない。方式を 1 つに決めてから打ち直す。"
         )
     exclusive = [name for name in _EXCLUSIVE_FLAGS if name in call.unsupported]
     if len(exclusive) > 1:
@@ -717,24 +793,22 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
             f" GitHub CLI は {'・'.join(_EXCLUSIVE_FLAGS)} を 1 つしか受けず、元の呼び出し（{'・'.join(exclusive)}）は引数の誤りで"
             "終わり、何もしない。どの操作をするかを決めてから打ち直す。"
         )
-    if exclusive == ["--disable-auto"]:
-        where = f"マージ先 {_shown_host(call.host)} の" if call.host else "マージ先のホストの"
-        return (
-            " 元の呼び出しは自動マージの解除（--disable-auto）で、マージではない。`ndf ci merge` では解除できない。"
-            f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
-        )
-    if host is not None and host != _GITHUB_HOST:
-        return (
-            " `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホスト（PR の URL・-R・GH_REPO・GH_HOST・"
-            f"作業ディレクトリのリモート）に {_shown_host(host)} がある。" + _other_host_way(call)
-        )
-    if host is None and call.repo:
-        return (
-            " マージ先のホストが -R・GH_REPO・GH_HOST に無い。GitHub CLI はホストを設定から選ぶ（登録したホストが 1 件ならそのホスト）ので、"
-            "github.com の Pull Request だと確かめられない。hook は資格情報の入る GitHub CLI の設定のファイルを読まない。"
-            "ホストを含む Pull Request の URL（https://<ホスト>/<所有者>/<リポジトリ>/pull/<番号>）を書いて打ち直す。"
-        )
     return None
+
+
+def _undecided_host_way(call: MergeCall) -> str:
+    """マージ先を明示したのにホストを決められない呼び出しに、ホストを補う形を求める。
+
+    PR の URL のほか、`-R` にホストを足して元の対象（番号・ブランチ名）のまま打ち直す形も示す（ブランチ名で指定した利用者に、
+    PR の URL を調べる手順を増やさない）。所有者名・リポジトリ名は、形を確かめた値だけを出す。
+    """
+    repo = call.repo if call.repo and _LITERAL_REPO.fullmatch(call.repo) else "<所有者>/<リポジトリ>"
+    return (
+        " マージ先のホストが -R・GH_REPO・GH_HOST に無い。GitHub CLI はホストを設定から選ぶ（登録したホストが 1 件ならそのホスト）ので、"
+        "どのホストの Pull Request か確かめられない。hook は資格情報の入る GitHub CLI の設定のファイルを読まない。"
+        "ホストを含む Pull Request の URL（https://<ホスト>/<所有者>/<リポジトリ>/pull/<番号>）を書くか、"
+        f"`-R <ホスト>/{repo}` のように -R にホストを足し、元の対象（番号かブランチ名）のまま打ち直す。"
+    )
 
 
 def _other_host_way(call: MergeCall) -> str:

@@ -968,3 +968,70 @@ def test_a_hostless_repo_is_not_completed_with_the_remote_host(tmp_path):
     for gh_host in (None, "github.com"):
         got = _check(repo, "gh pr merge -R owner/repo --squash 5085", gh_host=gh_host)
         assert got is not None and "同じだと確かめられず" in got.reason
+
+
+@pytest.mark.parametrize(
+    "command, name",
+    [
+        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash -R", "-R"),
+        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash --repo", "--repo"),
+        ("gh pr merge https://github.com/owner/repo/pull/5085 --squash --match-head-commit", "--match-head-commit"),
+    ],
+)
+def test_a_flag_without_its_value_is_an_argument_error(tmp_path, command, name):
+    """末尾の値の無い指定は、明示した空の値（`--repo=`）と分け、GitHub CLI と同じく引数の誤りとして案内する（r8-2）。"""
+    reason = _auto(tmp_path, command)
+    assert "値が無い" in reason and name in reason and "ndf ci merge --repo" not in reason
+
+
+@pytest.mark.parametrize(
+    "command, said",
+    [
+        ("gh pr merge --repo owner/repo --disable-auto", "対象を省いた"),
+        ("gh pr merge -R owner/repo --squash --rebase --disable-auto 5085", "方式を 1 つに"),
+        ("gh pr merge -R owner/repo --disable-auto --help 5085", "ヘルプ"),
+        ("gh pr merge -R owner/repo --disable-auto -h 5085", "ヘルプ"),
+    ],
+)
+def test_a_call_that_does_not_disable_auto_merge_is_not_guided_to_the_screen(tmp_path, command, said):
+    """引数の誤りかヘルプの表示で終わる呼び出しには、`--disable-auto` があっても画面での解除を案内しない（r8-3）。"""
+    reason = _auto(tmp_path, command)
+    assert said in reason and "マージはせず" not in reason and "ndf ci merge --repo" not in reason
+
+
+def test_help_set_to_false_is_not_the_help(tmp_path):
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto --help=false 5085")
+    assert "マージはせず" in reason and "ヘルプ" not in reason
+
+
+def test_disabling_auto_merge_asks_for_the_host_first(tmp_path):
+    """ホストを決められない `-R` の解除は、どのホストの画面かを示せないので、画面での解除より先にホストを求める（r8-4）。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto 5085", None)
+    assert "ホストを含む Pull Request の URL" in reason and "マージはせず" not in reason
+
+
+def test_the_help_guided_for_an_unknown_flag_passes_the_hook(tmp_path):
+    """無い指定に案内するヘルプは、同じ hook に止められない `gh help pr merge` にする（r8-5）。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash --bogus 5085")
+    assert "gh help pr merge" in reason and "gh pr merge --help" not in reason
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    assert _check(repo, "gh help pr merge") is None
+
+
+@pytest.mark.parametrize("target", ["fix/typo", "5085"])
+def test_an_undecided_host_can_be_added_to_the_repo_flag(tmp_path, target):
+    """ホストだけを決められないときは、URL のほか、`-R` にホストを足して元の対象のまま打ち直す形も示す（r8-7）。"""
+    reason = _auto(tmp_path, f"gh pr merge -R owner/repo --squash {target}", None)
+    assert "ホストを含む Pull Request の URL" in reason and "`-R <ホスト>/owner/repo`" in reason and "元の対象" in reason
+
+
+def test_a_hostless_repo_in_the_default_environment_stops_until_the_design_gate(tmp_path, monkeypatch):
+    """`GH_HOST` も `GH_REPO` も無い既定の環境で、手動の設定の作業中のリポジトリを `-R owner/repo` で指しても、ホストを決められず
+    同じリポジトリだと確かめられないので止める。通すかは設計承認ゲートで利用者が決める（決定 5 の「作業場所による差」。r8-8）。"""
+    monkeypatch.delenv("GH_HOST", raising=False)
+    monkeypatch.delenv("GH_REPO", raising=False)
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got, _ = strict.judge(bash(repo, "gh pr merge -R owner/repo --squash 5085"), frozenset())
+    assert got is not None and "同じだと確かめられず" in got.reason and "`-R <ホスト>/owner/repo`" in got.reason
+    assert strict.judge(bash(repo, "gh pr merge -R github.com/owner/repo --squash 5085"), frozenset())[0] is None
+    assert strict.judge(bash(repo, "gh pr merge 5085 --squash"), frozenset())[0] is None
