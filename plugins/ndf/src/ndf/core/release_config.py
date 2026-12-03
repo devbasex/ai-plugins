@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import github_merge
+from ndf.adapters import github_merge, github_queue
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
 from ndf.core import production_merge
@@ -175,21 +175,30 @@ class QueueGroup(NamedTuple):
     base_oid: Optional[str]
     head_oid: Optional[str]
     # マージ先の merge queue のグループの方式（`ALLGREEN`・`HEADGREEN`。読めなければ None）と、この PR より先に並ぶ項目の head の
-    # ブランチ名（キューの位置の順。自分の位置を読めなければ自分以外のすべて）。PR 5197 の r4-2
+    # ブランチ名（キューの位置の順）。先に並ぶ項目を確定できなければ None（PR 5197 の r4-2・r5-1）
     grouping: Optional[str] = None
-    ahead: tuple[str, ...] = ()
+    ahead: Optional[tuple[str, ...]] = ()
+    # `merge_group.base_sha` の `.ndf/project.json` の本文（ファイルが無ければ None。先に並ぶ項目をまとめの PR と分類するのに使う。r5-2）
+    base_text: Optional[str] = None
 
 
 def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, group_base: str, pr_head: str) -> QueueGroup:
     """PR `number` の状態（キューの項目の追加時刻を含む）と、グループのコミット・`merge_group.base_sha`・PR の HEAD の設定の oid を
-    1 回の照会で読む（#4795）。照会の失敗・PR が無ければ `GitHubError`。"""
+    1 回の照会で読む（#4795）。照会の失敗・PR が無ければ `GitHubError`。
 
-    def blob(sha: str) -> str:
-        return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ oid }} }}"
+    キューの方式と並びも同じ照会で読む。並びは `ALLGREEN` でないキューでだけ使うが、方式が分かる前に読む別の照会を足すより、
+    1 ページ（`github_queue.QUEUE_ENTRIES_PER_PAGE` 件）を同じ要求に含めるほうが、GitHub への要求の回数も待ち時間も増えない（PR 5197 の r5-8）。"""
 
-    selections = {"pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}", "group": blob(group_head), "base": blob(group_base)}
+    def blob(sha: str, fields: str = "oid") -> str:
+        return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ {fields} }} }}"
+
+    selections = {
+        "pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}",
+        "group": blob(group_head),
+        "base": blob(group_base, "oid text"),
+    }
     selections["head"] = blob(pr_head)
-    entries = f"entries(first: {QUEUE_ENTRIES}) {{ nodes {{ position pullRequest {{ number headRefName }} }} }}"
+    entries = github_queue.entries_selection("position headCommit { oid } pullRequest { number headRefName }", "null")
     selections["queue"] = f"mergeQueue(branch: {json.dumps(base_ref)}) {{ configuration {{ mergingStrategy }} {entries} }}"
     _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
     node = got.get("pull")
@@ -200,27 +209,36 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         found = got.get(key)
         return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
 
-    grouping, ahead = _queue_order(got.get("queue"), number)
-    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead)
+    base = got.get("base")
+    base_text = base.get("text") if isinstance(base, dict) and isinstance(base.get("text"), str) else None
+    grouping, ahead = _queue_order(got.get("queue"), number, group_head)
+    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"), grouping, ahead, base_text)
 
 
-# キューの検査が 1 回の照会で読むキューの項目の数（GitHub の 1 ページの上限）
-QUEUE_ENTRIES = 100
+def _queue_order(queue: Any, number: int, group_head: str) -> tuple[Optional[str], Optional[tuple[str, ...]]]:
+    """`mergeQueue` の応答から、グループの方式と、PR `number` より先に並ぶ項目の head のブランチ名（位置の順）を取る。
 
-
-def _queue_order(queue: Any, number: int) -> tuple[Optional[str], tuple[str, ...]]:
-    """`mergeQueue` の応答から、グループの方式と、PR `number` より先に並ぶ項目の head のブランチ名（位置の順）を取る。"""
+    先に並ぶ項目は、応答がこのグループを覆うと確かめられたときだけ返す。キューが無い・項目の形が違う・1 ページで読み切れない
+    （`github_queue.read_page`）・自分の項目が無いか、自分の項目のコミットが検査するグループのコミット `group_head` でない
+    （照会の前にキューが組み直された）なら None（先に並ぶ項目を確定できない。PR 5197 の r5-1）。"""
     if not isinstance(queue, dict):
-        return None, ()
+        return None, None
     config = queue.get("configuration")
-    grouping = config.get("mergingStrategy") if isinstance(config, dict) else None
-    entries = queue.get("entries")
-    nodes = entries.get("nodes") if isinstance(entries, dict) else None
+    found = config.get("mergingStrategy") if isinstance(config, dict) else None
+    grouping = found if isinstance(found, str) else None
+    try:
+        nodes, after = github_queue.read_page(queue.get("entries"))
+    except GitHubError:
+        return grouping, None
+    if after is not None:
+        return grouping, None
     rows = []
-    for n in nodes if isinstance(nodes, list) else []:
-        pr = n.get("pullRequest") if isinstance(n, dict) else None
-        if isinstance(pr, dict) and isinstance(n.get("position"), int):
-            rows.append((n["position"], pr.get("number"), text_of(pr.get("headRefName"))))
-    own = next((pos for pos, num, _ in rows if num == number), None)
-    ahead = tuple(ref for pos, num, ref in sorted(rows) if num != number and (own is None or pos < own))
-    return (grouping if isinstance(grouping, str) else None), ahead
+    for n in nodes:
+        pr, pos, commit = n.get("pullRequest"), n.get("position"), n.get("headCommit")
+        if not isinstance(pr, dict) or not isinstance(pos, int) or not isinstance(pr.get("number"), int):
+            return grouping, None
+        rows.append((pos, pr["number"], text_of(pr.get("headRefName")), commit.get("oid") if isinstance(commit, dict) else None))
+    own = next(((pos, sha) for pos, num, _, sha in rows if num == number), None)
+    if own is None or own[1] != group_head:
+        return grouping, None
+    return grouping, tuple(ref for pos, _, ref, _ in sorted(rows) if pos < own[0])

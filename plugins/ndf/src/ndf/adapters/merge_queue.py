@@ -1,6 +1,8 @@
 """ブランチの merge queue に入っている PR を GitHub の GraphQL で読む（版上げの衝突の確かめが使う）。
 
-通信の形（クエリ・ページの上限・`entries` と `pageInfo` の解釈）はここだけが持ち、呼び手は PR の番号と head の SHA の組を受ける。
+通信の形（クエリ・ページの上限）はここが持ち、呼び手は PR の番号と head の SHA の組を受ける。1 ページの件数と `entries` と
+`pageInfo` の解釈は、キューの検査（`release_config.read_queue_group`）と共有する `github_queue` の `entries_selection`・`read_page`
+を使う（PR 5197 の r5-9）。
 """
 
 from __future__ import annotations
@@ -8,14 +10,15 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from ndf.adapters.github import GitHubError, text_of
+from ndf.adapters.github_queue import entries_selection, read_page
 
-# entries を 1 ページ（100 件）ずつ読むクエリと、読むページの上限
+# 読むページの上限
+QUEUE_PAGES = 10
+
 _QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { pullRequest { number headRefOid } } } } } }"
+    f" mergeQueue(branch: $branch) {{ {entries_selection('pullRequest { number headRefOid }')} }} }} }}"
 )
-QUEUE_PAGES = 10
 
 
 class GraphQLHub(Protocol):
@@ -39,10 +42,8 @@ def heads(hub: GraphQLHub, branch: str) -> list[tuple[int, str]]:
         queue = data["repository"]["mergeQueue"]
         if queue is None:
             return []
-        entries = queue["entries"]
-        nodes += entries["nodes"]
-        page = entries["pageInfo"]
-        if not page["hasNextPage"]:
+        got, after = read_page(queue["entries"])
+        nodes += got
+        if after is None:
             return [(int(n["pullRequest"]["number"]), text_of(n["pullRequest"]["headRefOid"])) for n in nodes]
-        after = page["endCursor"]
     raise GitHubError(f"本番ブランチ {branch} の merge queue を {QUEUE_PAGES} ページで読み切れない")

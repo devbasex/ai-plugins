@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
+import json
 import os
 import re
 import tempfile
@@ -29,7 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import cli, contracts
+from ndf import cli, contracts, identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue, http
@@ -512,16 +513,44 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
 
     `HEADGREEN` は末尾の項目のチェックだけでグループを入れるので、版数の確かめに落ちたまとめの PR も、後ろの項目のチェックが
     通れば一緒に本番へ入る。`Lander` は入れる前に方式を確かめるが、GitHub から人がキューへ入れた項目はそこを通らないので、
-    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式を読めないときは、この項目が
-    まとめの PR なら通さない。方式と並びは `read_queue_group` の同じ照会で読み、GitHub への要求を増やさない。"""
-    bundles = [ref for ref in (*group.ahead, group.pull.head_ref) if names_decide.bundle_numbers(ref) is not None]
-    if not bundles or group.grouping == merge_method.ALLGREEN:
+    キューの検査で、先に並ぶまとめの PR があれば後ろの項目も通さない（PR 5197 の r3-3・r4-2）。方式と並びは `read_queue_group` の
+    同じ照会で読み、GitHub への要求を増やさない。
+
+    まとめの PR かは、ブランチ名だけでなく、マージ先（`merge_group.base_sha`）の設定で決める（`route_decide.is_bundle_pull` と
+    同じ規則）。設定がまとめの PR を扱わないリポジトリでは、まとめの書式の名前のブランチも通常の PR なので、後ろの項目を止めない
+    （PR 5197 の r5-2）。方式が `ALLGREEN` でなく、設定がまとめの PR を扱い、先に並ぶ項目を確定できなければ（`QueueGroup.ahead`
+    が None）、通さない（PR 5197 の r5-1）。設定を読めなければ、扱うかを決められないので通さない。"""
+    if group.grouping == merge_method.ALLGREEN:
         return None
     shown = group.grouping or "読めない"
+    try:
+        if not _base_handles_bundles(group.base_text):
+            return None
+    except (ValueError, branch_strategy.StrategyError) as exc:
+        return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
+    if group.ahead is None:
+        return (
+            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
+            f"先にまとめの PR があると、末尾の項目のチェックだけで一緒に入るので通さない。{merge_method.ALLGREEN} にする"
+        )
+    bundles = [ref for ref in (*group.ahead, group.pull.head_ref) if names_decide.bundle_numbers(ref) is not None]
+    if not bundles:
+        return None
     return (
         f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、まとめの PR（{', '.join(bundles)}）が並んでいる。"
         f"末尾の項目のチェックだけで先のまとめの PR も入るので通さない。{merge_method.ALLGREEN} にする"
     )
+
+
+def _base_handles_bundles(text: Optional[str]) -> bool:
+    """マージ先の `.ndf/project.json` の本文 `text` の設定が、まとめの PR を扱うか（`route_decide.bundle_pull_unsupported`）。
+
+    ファイルか `branch_strategy` のセクションが無ければ扱わない。本文が JSON でなければ `ValueError`、セクションが検査に通らなければ
+    `branch_strategy.StrategyError`。"""
+    project = json.loads(text) if text is not None else None
+    if not isinstance(project, dict) or project.get(identity.BRANCH_STRATEGY_SECTION) is None:
+        return False
+    return route_decide.bundle_pull_unsupported(branch_strategy.of_project(project)) is None
 
 
 def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:

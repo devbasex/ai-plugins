@@ -12,8 +12,10 @@ import merge_hub
 from .test_ci_cli_target import _bound, _bound_hub, _marks, _queued_and_bound, _section, trail_publisher
 
 
-def _queue_check(hub: merge_hub.MergeHub, base_oid: str = "c1", group_oid: str = "c1") -> int:
-    hub.head_files.update({"1" * 40: ("{}", group_oid), "2" * 40: ("{}", base_oid)})
+def _queue_check(hub: merge_hub.MergeHub, base_oid: str = "c1", group_oid: str = "c1", base_text: str = "{}") -> int:
+    hub.head_files.update({"1" * 40: ("{}", group_oid), "2" * 40: (base_text, base_oid)})
+    if hub.merge_queue is None:  # キューの照会の既定は `ALLGREEN`（並びで判定が変わらない）
+        hub.merge_queue = {"configuration": {"mergingStrategy": "ALLGREEN"}, "entries": None}
     ref = f"refs/heads/gh-readonly-queue/main/pr-7-{merge_hub.HEAD}"
     return ci_cli.main(["queue-check", "--repo", merge_hub.REPO, "--group-head", "1" * 40, "--group-base", "2" * 40, "--head-ref", ref])
 
@@ -94,13 +96,20 @@ def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeyp
     assert seen and seen[0][1] == "1" * 40
 
 
-def _queue(grouping: str, ahead_ref: str) -> dict:
-    """`mergeQueue` の応答: 先頭に `ahead_ref` の PR #5、その後ろにこの PR #7 が並ぶ。"""
+def _queue(grouping: str, ahead_ref: str, more: bool = False, own_commit: str = "1" * 40) -> dict:
+    """`mergeQueue` の応答: 先頭に `ahead_ref` の PR #5、その後ろにこの PR #7（グループのコミット `own_commit`）が並ぶ。
+    `more` なら次のページがある（1 ページで読み切れない）。"""
     nodes = [
-        {"position": 1, "pullRequest": {"number": 5, "headRefName": ahead_ref}},
-        {"position": 2, "pullRequest": {"number": 7, "headRefName": "sprint/x"}},
+        {"position": 1, "headCommit": {"oid": "5" * 40}, "pullRequest": {"number": 5, "headRefName": ahead_ref}},
+        {"position": 2, "headCommit": {"oid": own_commit}, "pullRequest": {"number": 7, "headRefName": "sprint/x"}},
     ]
-    return {"configuration": {"mergingStrategy": grouping}, "entries": {"nodes": nodes}}
+    page = {"hasNextPage": more, "endCursor": "c" if more else None}
+    return {"configuration": {"mergingStrategy": grouping}, "entries": {"nodes": nodes, "pageInfo": page}}
+
+
+def _bundle_text() -> str:
+    """まとめの PR を扱う設定（`merge-queue`・`trunk`・`merge`）の `.ndf/project.json` の本文。"""
+    return merge_hub.project_text(_section())
 
 
 @pytest.mark.parametrize(
@@ -113,4 +122,25 @@ def test_pr_5197_the_queue_check_fails_behind_a_bundle_pull_in_a_headgreen_queue
     `ALLGREEN` か、先にまとめの PR が無ければ通す。"""
     hub, _ = _queued_and_bound(monkeypatch)
     hub.merge_queue = _queue(grouping, ahead_ref)
-    assert (_queue_check(hub) == 0) is passes
+    assert (_queue_check(hub, base_text=_bundle_text()) == 0) is passes
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [{}, {"configuration": {"mergingStrategy": "HEADGREEN"}, "entries": None}, "more", "rebuilt"],
+)
+def test_pr_5197_the_queue_check_fails_when_the_entries_ahead_are_unknown(monkeypatch, queue) -> None:
+    """PR 5197 の r5-1: `ALLGREEN` と確かめられず、先に並ぶ項目も確定できない（キューを読めない・項目が無い・1 ページで読み切れない・
+    自分の項目のコミットが検査するグループのコミットでない）なら、まとめの PR を扱う設定では通さない。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    shapes = {"more": _queue("HEADGREEN", "feat/5", more=True), "rebuilt": _queue("HEADGREEN", "feat/5", own_commit="9" * 40)}
+    hub.merge_queue = shapes[queue] if isinstance(queue, str) else queue  # `{}` は方式も項目も読めない応答
+    assert _queue_check(hub, base_text=_bundle_text()) == causes.exit_code("refused")
+
+
+def test_pr_5197_the_queue_check_ignores_bundle_names_where_the_target_does_not_use_bundles(monkeypatch) -> None:
+    """PR 5197 の r5-2: マージ先の設定がまとめの PR を扱わない（`direct`）なら、まとめの書式の名前のブランチが先に並んでも、
+    後ろの通常の PR を止めない。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.merge_queue = _queue("HEADGREEN", "release/bundle-12")
+    assert _queue_check(hub, base_text=merge_hub.project_text(_section(method="direct"))) == 0
