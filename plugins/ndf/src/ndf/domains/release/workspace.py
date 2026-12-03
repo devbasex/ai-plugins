@@ -28,12 +28,17 @@ WORK_PREFIX = "ndf-release-assemble-"
 
 @dataclass
 class Work:
-    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。"""
+    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。
+
+    `guard` は承認前の PR を入れた作業場所（`hookless`）の空のフックのディレクトリ、`shield` は `git` に上書きで渡している設定
+    （`_guard_settings`）。ブランチを作った後に駆動のキーを読み直すのに使う（`create_branch`）。"""
 
     path: Path
     git: git_mod.Git
     made: Optional[str] = None
     added: bool = False
+    guard: Optional[Path] = None
+    shield: tuple[tuple[str, str], ...] = ()
 
 
 # 承認前の PR の worktree の属性（`filter`・`merge`）が選びうる外部の駆動の設定のキー（`git config --get-regexp` の正規表現）
@@ -117,8 +122,8 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
         if hookless:
             # 条件付きの設定（`includeIf.gitdir` など）は、一時の作業場所の中で読んだときだけ現れる駆動を持ちうる。取り出す前に
             # 作業場所の中でも駆動のキーを読み、打った作業場所で読んだものと合わせて空にしてから取り出す（PR 5197）
-            inner = _guard_settings(work.git, empty)
-            work.git = _shielded(work.git, list(dict.fromkeys([*settings, *inner])))
+            work.guard = empty
+            _reguard(work, settings)
             filled = work.git.attempt("reset", "--hard", "--quiet")
             if filled.returncode != 0:
                 raise AssembleError(f"組み立ての一時の作業場所へ取り出せない: {git_mod.mask_urls(filled.stderr.strip())}")
@@ -130,6 +135,19 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
     finally:
         for line in _clean_up(repo_git, work, parent):
             print(line, file=sys.stderr)
+
+
+def _reguard(work: Work, settings: Sequence[tuple[str, str]] = ()) -> None:
+    """承認前の PR を入れた作業場所（`work.guard` がある）で、今の HEAD で読める駆動のキーを読み、これまでの上書き（`work.shield`）と
+    `settings` に足して `work.git` へ当て直す。
+
+    条件付きの設定は、作業場所の中で読んだときだけ（`includeIf.gitdir`）や、ブランチを作った後だけ（`includeIf.onbranch`）現れる
+    駆動を持ちうる。読む時点を取り出しの前とブランチを作った後に置き、どちらの時点の駆動も起動させない（PR 5197 の r6-3）。"""
+    if work.guard is None:
+        return
+    inner = _guard_settings(work.git, work.guard)
+    work.shield = tuple(dict.fromkeys([*work.shield, *settings, *inner]))
+    work.git = _shielded(work.git, list(work.shield))
 
 
 def _clean_up(repo_git: git_mod.Git, work: Work, parent: Path) -> list[str]:
@@ -181,6 +199,7 @@ def create_branch(work: Work, branch: str) -> None:
     created = work.git.attempt("switch", "--quiet", "--create", branch)
     if created.returncode == 0:
         work.made = branch
+        _reguard(work)  # `includeIf.onbranch` の駆動は、ブランチを作った後の `add`・`apply` で初めて読まれる（PR 5197 の r6-3）
         return
     named = work.git.attempt("symbolic-ref", "--quiet", "--short", "HEAD")
     if named.returncode == 0 and named.stdout.strip() == branch:

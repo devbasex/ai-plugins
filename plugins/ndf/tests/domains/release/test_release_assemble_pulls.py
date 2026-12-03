@@ -592,6 +592,20 @@ def test_pr_5197_drivers_only_in_the_temporary_worktree_do_not_run_while_assembl
     assert not marker.exists(), marker.read_text(encoding="utf-8")
 
 
+def test_pr_5197_drivers_only_on_the_release_branch_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """r6-3: 条件付きの設定（`includeIf.onbranch`）でリリースブランチを作った後だけに現れるフィルターとマージの駆動も、承認前の PR を
+    入れた作業場所の追加・コミットで起動しない（取り出しの時点は detached HEAD で現れないので、ブランチを作った後にも読んで空にする）。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    extra = tmp_path / "release-only.cfg"
+    for key in ("filter.pr.clean", "filter.pr.smudge", "merge.pr.driver"):
+        git_sandbox.sh(work, "config", "--file", str(extra), key, git_sandbox.sh(work, "config", key, strip=True))
+        git_sandbox.sh(work, "config", "--unset", key)
+    git_sandbox.sh(work, "config", "includeIf.onbranch:release/.path", str(extra))
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert built.branch.startswith("release/v")
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+
+
 def test_pr_5177_a_required_filter_stops_assembling_without_running_it(tmp_path: Path) -> None:
     """r8-2: 必須のフィルター（`filter.<名前>.required`）は無効にすると変換を再現できないので、駆動を起動せずに組み立てを止め、
     PR を作らない。"""
