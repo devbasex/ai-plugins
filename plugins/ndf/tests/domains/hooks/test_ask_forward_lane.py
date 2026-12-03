@@ -15,6 +15,8 @@ import pytest
 
 from ndf.domains.hooks import tables
 from ndf.domains.hooks.guards import ask
+from ndf.domains.records import reading
+from ndf.domains.records import reading_decide as rd
 from ndf.domains.relay import signals
 
 from ._hooks import LAUNCH, call_entry, deny_reason, make_repo, records, sample
@@ -147,8 +149,46 @@ def test_a_question_with_a_source_goes_only_to_the_organizer_in_an_organizer_lan
 
 @pytest.mark.parametrize("source", [GATE, ASK], ids=["gate", "ask"])
 def test_a_question_with_a_source_passes_outside_a_lane(repo, source):
-    # 受け入れ条件 1・2・3: レーンの外で、読み手役の記録が無い区分つきの質問は止めずに通す
+    # 受け入れ条件 1・2: レーンの外で、読み手役の記録が無い区分つきの質問は止めずに通す
     assert _ask(repo, source) is None
+
+
+OLD_HEAD, MOVED_HEAD = "a" * 40, "b" * 40
+
+
+def _record_then_move_head(repo: Path, tmp_path: Path, monkeypatch) -> None:
+    """読み手役の記録（PR の head は OLD_HEAD）を 1 行書き、記録の後に PR の head が動いた状態を作る。
+
+    外した guard が見ていた 2 つ（記録の行の `prs` の head と、手元のリモート追跡ブランチ）を、git を起動せずにファイルで置く。"""
+    monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "state"))
+    row = {
+        "version": 1,
+        "at": "2026-12-02T00:00:00+00:00",
+        "repo": "owner/repo",
+        "question_key": rd.question_key(QUESTIONS),
+        "prs": [{"number": 7, "branch": "design/x", "head": OLD_HEAD}],
+        "reads": [{"name": "question", "reader": "承認する人", "round": 1, "result": "passed"}],
+    }
+    path = reading.checks_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    ref = repo / ".git" / "refs" / "remotes" / "origin" / "design" / "x"
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    ref.write_text(MOVED_HEAD + "\n", encoding="utf-8")
+    assert rd.missing(rd.question_key(QUESTIONS), "owner/repo", [row], {7: MOVED_HEAD}) == [rd.HEAD_MOVED]
+
+
+def test_a_gate_question_passes_after_the_head_moved_since_the_reading_record(repo, tmp_path, monkeypatch):
+    # 受け入れ条件 3: 読み手役の記録の後に承認する PR の head が動いた状態でも、承認ゲートの質問は止めずに通す
+    _record_then_move_head(repo, tmp_path, monkeypatch)
+    assert _ask(repo, GATE) is None
+
+
+def test_a_gate_question_is_written_in_a_lane_after_the_head_moved_since_the_reading_record(repo, plan_lane, tmp_path, monkeypatch):
+    # 受け入れ条件 3・4: 計画のレーンでも、記録の後に head が動いた承認ゲートの質問を拒否せず、中継へ書く
+    _record_then_move_head(repo, tmp_path, monkeypatch)
+    assert _ask(repo, GATE) is None
+    assert signals.read_question(plan_lane)["source"] == GATE and _denied(plan_lane) is None
 
 
 def test_the_reason_of_a_denial_does_not_ask_for_a_reading_record(repo, plan_lane):

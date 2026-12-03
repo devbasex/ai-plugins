@@ -233,12 +233,17 @@ PR の題と本文を誰が直すかは決めていない（工程を進めて�
 ### 突き合わせ（`ndf records reading check`）
 
 ```text
-ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
+ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル> \
+  [--head <HEAD> --base <マージ先> --title-sha256 <題の sha256> --body-sha256 <本文の sha256>]
 ```
 
-`check` は PR を 1 回読み、その題で決まった形の質問を作り直して `--questions-out` のファイルへ書き、記録と突き合わせる。リポジトリと質問のキーが一致する最後の行で `reading-checks.jsonl` の行を選び、行の指紋（行の JSON の SHA-256）で完了の行と結び付ける。完了の行の無い記録は使わない。
+`check` は PR を 1 回読み、その題で決まった形の質問を作り直して `--questions-out` のファイルへ書き、記録と突き合わせる。リポジトリと質問のキーが一致する最後の行で `reading-checks.jsonl` の行を選び、行の指紋（行の JSON の SHA-256）で完了の行と結び付ける。完了の行の無い記録は使わない。`--head`・`--base`・`--title-sha256`・`--body-sha256` を渡すと、記録を探す前に、渡した値と今の PR を比べる。1 つでも違えば `stopped`（`precondition`）で止まり、違った項目を `items` の `changed` に返す。
 
-**承認を求める担当は、`check` が成功したか、記録の状態を示す語（`no_record`・`head_moved`・`material_changed`）だけで止まったときに、`--questions-out` のファイルの質問を提示する。** 質問は PR の題から作り直した決まった形で、記録の有無で変わらないためである。`changed`（承認資料で見た対象が今の PR と違う）で止まったときは、資料と回答のコマンドを取り直してから打ち直す。PR を読めない場合と質問を作れない場合は、ファイルを書かないので、質問を出さずに理由を報告する。
+**承認を求める担当は、承認ゲートの質問を出す前に、どのランタイムでも `check` を実行する。** 読み手役のステップが書いた `questions.json` は後から更新されないが、回答のコマンドは提示のたびに今の PR から組まれる。HEAD を変えずに PR の題や本文が直されると、直す前の質問・承認資料と、直した後の PR に対する回答のコマンドが組み合わさり、直す前の内容を見た回答が直した後の PR の承認として記録される。`check` はこの組み合わせを提示の前に見つける。工程の承認ゲートでは、回答のコマンドと提示資料の隣の対象のファイルから、HEAD・マージ先・題と本文のハッシュを渡す。
+
+**提示してよいのは、原則として `check` が成功したときだけである。** 突き合わせに失敗しても質問のファイルは書かれるので、ファイルがあることは提示してよい根拠にならない。記録の状態を示す語で止まったら、工程の承認ゲートでは `reread` で、工程の外の承認では gate を実行し直して、質問・承認資料・回答のコマンドを作り直す。`changed` で止まったら、資料と回答のコマンドを取り直してから打ち直す。PR を読めない場合と質問を作れない場合は、ファイルを書かないので、質問を出さずに理由を報告する。手順と引数は [approval-request.md の「承認ゲートの質問」](../../plugins/ndf/skills/development-workflow/references/approval-request.md#承認ゲートの質問) にある。
+
+**例外は、`finish` で手で終えて回答待ちにした設計である。** この場面では読み手役のステップが流れず、`reread` も断るので、記録を作り直す経路が無い。そこで、回答のコマンドと提示資料から、HEAD・マージ先・題と本文のハッシュを `--head`・`--base`・`--title-sha256`・`--body-sha256` で渡す。その照合が通り、今回の出力先に質問が書かれた場合に限り、読み手役の記録だけの不一致（`no_record`・`head_moved`・`material_changed`）を許容して、書かれた質問を提示する。照合が通れば、質問と回答のコマンドは同じ PR の同じ版を指している。手順と引数は [approval-answer.md の「手で終えた設計の質問を読み手役の確認に通す」](../../plugins/ndf/skills/development-workflow/references/approval-answer.md#手で終えた設計の質問を読み手役の確認に通す) にある。
 
 | 返す語 | 条件 |
 | --- | --- |
@@ -247,7 +252,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 | `head_moved` | PR の head が記録と違う |
 | `material_changed` | PR の本文の経路: 記録と同じ中身のコメントが直近の 100 件に無いか、PR の本文が確認の開始時と違う。`--material` の経路: ファイルから求めた 2 つのハッシュ（読ませた本文・ファイル全体）のどちらかが違う |
 
-足りないものがあれば `stopped`（`precondition`）で、`items` の `missing` に上の語を返す。PR を読めなければ `stopped`（`unknown`）である。承認を求める担当は、手で終えた回答待ちなど読み手役のステップが質問を作らない場面で、どのランタイムでも質問を得るために `check` を実行する。
+足りないものがあれば `stopped`（`precondition`）で、`items` の `missing` に上の語を返す。PR を読めなければ `stopped`（`unknown`）である。
 
 ### 回答の固定と待ちの出し直し
 
@@ -271,9 +276,9 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 2. 読み手役のステップを実行し直し、今の対象の待ちの知らせを返す。1 より後は、古い質問の id への回答は断られる
 
 - `outputs.review_again` が返れば、設計のレビューから再開する
-- 読み手役のステップの無い定義で始めたスプリントでは、gate を直接実行する
+- 読み手役のステップの無い定義で始めたスプリントでは、gate を直接実行する。どちらの定義でも、`reread` の後に提示する質問は、取り直した回答のコマンドの値を渡した `check` が書き出したものである（gate の結果の `outputs.questions` は直接は使わない）
 
-承認ゲートで待っている間に承認の対象（PR の head や承認資料）が変わったときは、この `reread` で質問を作り直す。hook は、記録の無い質問を止めないので、hook を通すために打つ手順ではない。
+提示の前の `check` が記録との違い（承認ゲートで待っている間に PR の題・本文・head や承認資料が変わったこと）で止まったときは、この `reread` で質問を作り直す。hook は、記録の無い質問を止めないので、hook を通すために打つ手順ではない。
 
 ### まとめたリリース
 
@@ -316,6 +321,7 @@ ndf records reading check --gate <design|release> --pr <番号> [--material <フ
 
 - 外したのは hook だけである。読み手役のステップ（`design-reading`・`release-reading`）、`ndf document-rebuild gate`、`ndf records reading add`・`check`、`ndf progress reread`、`reading-checks.jsonl` は残る
 - 承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。ステップは、承認資料と質問の文を読み手に通じる文にするためにある。hook を通すための条件ではない
+- 提示の前の `check` は残す。質問・承認資料と回答のコマンドが、今の PR の同じ版を指すかを確かめるためである（上の「突き合わせ」）
 - 区分（`metadata.source` の `ndf-gate:`・`ndf-ask:`）の接頭辞は、guard `ask-forward` の `params` が持つ。区分の無い質問をレーンで拒否する振る舞いは変えない
 - 質問のファイルに、記録の検査の結果（`reading`）は書かない
 

@@ -167,7 +167,7 @@ guard（hook の中で、1 つの条件を調べて止めるか通すかを決�
 
 - **外した理由**: 止められた質問が利用者に届かず、戻せない操作の同意やリリースの承認が出せなかった。バージョンを上げないリリースの承認のように、承認資料を作るコマンドの無い場面では、AI が手で記録を作るまで作業が止まった。利用者は 2026-12-02 に、読み手役を hook で強制する機能の削除を決めた。用語集の整理が進み、質問の文が読み手に通じない問題は hook で止めなくても起きにくくなった
 - **質問の区分**: `AskUserQuestion` の入力の `metadata.source` が `ndf-gate:` で始まれば承認を求める質問、`ndf-ask:` で始まれば判断を求める質問で、どちらでもなければ区分は無い。区分の接頭辞は guard `ask-forward` の `params` が持ち、区分を見分ける関数（`kind_of`）は `ask.py` にある。区分つきの質問は、レーンでも記録を調べずに通し、拒否も数えもしない。区分の無い質問をレーンで拒否する振る舞いは変えない
-- **残るもの**: 読み手役のステップ、記録を作るコマンド（`ndf records reading add`・`check`）、`reading-checks.jsonl`、`ndf progress reread`。承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す
+- **残るもの**: 読み手役のステップ、記録を作るコマンド（`ndf records reading add`・`check`）、`reading-checks.jsonl`、`ndf progress reread`。承認ゲートの質問は、これまでどおり読み手役のステップが作った質問をそのまま出す。出す前に `check` で、質問と回答のコマンドが今の PR の同じ版を指すかを確かめる（[ndf-reading-check-before-approval-gate.md](ndf-reading-check-before-approval-gate.md) の「突き合わせ」）
 - **代償**: 読み手に通じない質問の文を、hook は検出しなくなる。用語集の整理と、工程の中の読み手役のステップが防ぐ範囲に頼る
 - 環境変数 `NDF_HOOK_OFF` に `reading-check` と書いても、何も起きない
 - 質問のファイルに、記録の検査の結果（`reading`）は書かない。上限の設定 `hook.git-rev-parse`（hook が git を起動する時間）は、読むコードが無くなったので消した
