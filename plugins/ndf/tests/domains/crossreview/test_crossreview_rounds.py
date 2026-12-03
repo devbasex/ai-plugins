@@ -224,6 +224,10 @@ def test_critical_fix_without_reserve_is_an_error() -> None:
         ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": "t1"}], "head": "h0"}, True),
         ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": None, "pushed": "t1"}], "head": "h0"}, True),
         ({"fix": {"commit": "h0"}, rd.TEST_FIXES: [{"commit": "h0"}], "head": "h0"}, False),
+        # HEAD が進まなかったと確かめた修正は、過去の SHA を報告していても読まれていない修正にしない（送ったコミットだけを見る）
+        ({"fix": {"commit": "old0", rd.ADVANCED: False}, "head": "h0"}, False),
+        ({"fix": {"commit": "old0", "pushed": "p1", rd.ADVANCED: False}, "head": "h0"}, True),
+        ({"fix": {"commit": "c1", rd.ADVANCED: True}, "head": "h0"}, True),
     ],
 )
 def test_unreviewed_fix_is_a_fix_commit_that_differs_from_the_head_the_round_read(row: dict, want: bool) -> None:

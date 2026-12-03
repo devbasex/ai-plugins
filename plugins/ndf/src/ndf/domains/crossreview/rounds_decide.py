@@ -37,9 +37,11 @@ RERUN, REJECTED_BY_GATE, RESUMED, CRITICAL_FIXED = "rerun", "rejected", "resume"
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # 終わった後の掛け直しに当たる、最後のラウンドの判定
 _ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
-# 前回の結果を返せる判定
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
 TEST_FIXES = "test_fixes"
+# 修正の記録の、修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめた結果（偽なら報告のコミットを信じない。#5120）
+ADVANCED = "advanced"
+# 前回の結果を返せる判定
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
 _STOPPED = (fin.ERROR, fin.INCOMPLETE_REVIEWERS)
@@ -230,12 +232,19 @@ def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
 def unreviewed_fix(row: Mapping[str, Any]) -> bool:
     """ラウンドに、相手役がまだ読んでいない修正のコミットが残っているか。指摘の修正とテストの修正（`test_fixes`）の、修正担当が
     報告したコミット（`commit`）か実際に送ったコミット（`pushed`）のどれかが、ラウンドの読んだ `head` と違えば残っている。
-    報告が空か `head` のままでも、送ったコミットがあれば残っている。全件を見送ってコミットが進まず、何も送らなかったラウンドは、
+    報告が空か `head` のままでも、送ったコミットがあれば残っている。HEAD が進まなかったと確かめた修正（`ADVANCED` が偽）は、
+    過去の SHA を報告していても残っていない。全件を見送ってコミットが進まず、何も送らなかったラウンドは、
     `fix` の記録を持っても残っていない。延長ラウンドの事前の判定（`reserve_short`）と、ラウンドの終わり方の判定が共有する（#5120）。"""
     fixes = [row.get("fix"), *(row.get(TEST_FIXES) if isinstance(row.get(TEST_FIXES), list) else ())]
     head = row.get("head")
-    shas = (fix.get(key) for fix in fixes if isinstance(fix, Mapping) for key in ("commit", "pushed"))
+    shas = (fix.get(key) for fix in fixes if isinstance(fix, Mapping) for key in _sha_keys(fix))
     return any(isinstance(sha, str) and sha and sha != head for sha in shas)
+
+
+def _sha_keys(fix: Mapping[str, Any]) -> tuple[str, ...]:
+    """修正の記録のうち、読まれていない修正の根拠にするコミットのキー。HEAD が進まなかったと確かめた記録（`ADVANCED` が偽）は、
+    報告のコミット（`commit`）を使わず、送ったコミット（`pushed`）だけを見る（過去の SHA を報告しただけでは修正にしない）。"""
+    return ("pushed",) if fix.get(ADVANCED) is False else ("commit", "pushed")
 
 
 def fixed_critical(row: Mapping[str, Any]) -> bool:

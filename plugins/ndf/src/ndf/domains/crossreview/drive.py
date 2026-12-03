@@ -262,6 +262,7 @@ def _ingest_pending(run: _Run) -> None:
             last["fix"] = fixer.take_fix(run, pending, len(rounds))
         except store.FixResultMismatch as exc:
             raise DriveStopped("invalid", f"前の起動が残した修正の結果を読み込めない: {exc}") from exc
+        fixer.check_advanced(run, last)
         _save(run)
         fixer.consume(pending, len(rounds))
 
@@ -809,6 +810,7 @@ def _fix_required(
         record["verdict"] = fin.ERROR
         return fin.ERROR
     record["fix"] = fix
+    fixer.check_advanced(run, record)
     _save(run)
     fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no)
     if not fixer.send_fix(run, round_no, head, fix):
@@ -817,9 +819,6 @@ def _fix_required(
         return fin.ERROR
     if "pushed" in fix:
         run.pushed.add(run.sent)
-    if not rd.unreviewed_fix(record):
-        # コミットも送信も無い「直した」の報告は PR に届いた根拠が無い。相手役が同じ HEAD で解消を確かめ直すまで未解決に戻す（#5120）
-        run.journal.reopen(store.list_of(fix, "fixed"))
     return None
 
 

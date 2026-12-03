@@ -18,6 +18,7 @@ from ndf.contracts import limits, writing
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig
 from ndf.domains.records import mvv as mvv_records
@@ -302,6 +303,18 @@ def _record_fixes(run: FixRun, before: str, head: str) -> None:
     record = store.last_round(run.data)
     commits = run.g.run("rev-list", "--first-parent", f"{before}..{head}").split()
     record[fin.FIXES] = list(dict.fromkeys([*store.list_of(record, fin.FIXES), *commits]))
+
+
+def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
+    """修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめ、修正の記録へ残す（`rd.ADVANCED`）。進んでいなければ、報告の
+    コミット（過去の SHA のことがある）を修正の根拠にせず、「直した」の報告を未解決に戻す。PR に届いた根拠が無いので、相手役が同じ HEAD
+    で解消を確かめ直すまで済んだとしない。修正の記録と同じ保存で書くので、中断して再開しても戻した状態から続く（#5120）。"""
+    fix = record.get("fix")
+    if not isinstance(fix, dict):
+        return
+    fix[rd.ADVANCED] = run.g.rev_parse("HEAD") != record.get("head")
+    if not fix[rd.ADVANCED]:
+        run.journal.reopen(store.list_of(fix, "fixed"))
 
 
 def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True) -> bool:

@@ -221,24 +221,22 @@ def test_a_major_left_in_the_exhausted_last_round_stops_with_the_required_value_
     assert (stop[0], extension, rounds[-1]["verdict"]) == ("incomplete", {"required": 3, "unreviewed_fix": False}, CR)
 
 
-@pytest.mark.parametrize(("sent", "reopened"), [(None, ["r3-1"]), ("p3", [])])
-def test_a_fixed_report_without_a_commit_goes_back_to_unresolved(monkeypatch, sent: Optional[str], reopened: list) -> None:
-    """r3-2: 修正担当が「直した」と報告しても、コミットも送信も無ければ、相手役が確かめ直すまで未解決に戻す。送ったコミットがあれば戻さない。"""
+@pytest.mark.parametrize(("moved_to", "reopened", "unread"), [("h3", ["r3-1"], False), ("c4", [], True)])
+def test_a_fixed_report_without_a_commit_goes_back_to_unresolved(monkeypatch, moved_to: str, reopened: list, unread: bool) -> None:
+    """r3-2・r4-5・r4-6: 修正担当の後に HEAD がラウンドの読んだ head から進まなければ、過去の SHA を報告していても修正にせず、
+    「直した」の報告を未解決に戻す。戻した状態は修正の記録と同じ保存で書く（送信の前に中断して再開しても、未解決のまま続く）。
+    HEAD が進んでいれば戻さない。"""
     back: list[str] = []
-    fix = {"commit": "h3", "fixed": ["r3-1"]}
-
-    def send(run: Any, round_no: int, head: str, given: dict[str, Any]) -> bool:
-        if sent is not None:
-            given["pushed"] = sent
-        return True
-
-    monkeypatch.setattr(drive, "_save", lambda run: None)
+    saved: list[list[str]] = []
+    fix = {"commit": "old0", "fixed": ["r3-1"]}  # 過去のコミットの SHA を報告した
+    monkeypatch.setattr(drive, "_save", lambda run: saved.append(list(back)))
     monkeypatch.setattr(drive.fixer, "run_fixer", lambda *a, **k: fix)
     monkeypatch.setattr(drive.fixer, "consume", lambda *a, **k: None)
-    monkeypatch.setattr(drive.fixer, "send_fix", send)
+    monkeypatch.setattr(drive.fixer, "send_fix", lambda *a, **k: True)
     monkeypatch.setattr(drive.store, "fix_result_path", lambda *a, **k: None)
     run = _run([], "", 2, SimpleNamespace(reopen=back.extend))
+    run.g = SimpleNamespace(rev_parse=lambda ref: moved_to)
     run.cfg.state_dir = None
     record = {"round": 3, "head": "h3", rd.KIND: rd.EXTENSION, rd.LAST: True}
     assert drive._fix_required(run, 3, "h3", record, ([], []), lambda *a, **k: None) is None
-    assert back == reopened
+    assert (back, saved[1], fix[rd.ADVANCED], rd.unreviewed_fix(record)) == (reopened, reopened, unread, unread)
