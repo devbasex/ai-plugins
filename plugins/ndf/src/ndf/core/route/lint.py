@@ -255,7 +255,7 @@ def _failed_in(item: Mapping[str, Any]) -> bool:
 
 
 def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional[Reused]:
-    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通ったか `not_found` で飛ばされていれば `Reused`。使えなければ None。
+    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通っていれば `Reused`。使えなければ None。
 
     キーが同じなら suite の並びも同じなので、回の `lint.json` の件は位置（`position`）で突き合わせる。位置は
     `scoped.lint_suites` が返す一覧（テストの suite・形の違う要素・`test.lint_ci_only_suites` の suite を除いた後）の
@@ -275,7 +275,7 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional
         if position in advisory:
             continue
         item = by_position.get(position)
-        if item is None or not (item.get("passed") is True or item.get("skipped_by") == "not_found"):
+        if item is None or item.get("passed") is not True:
             return None
     failed = tuple(str(by_position[p].get("suite")) for p in positions if p in by_position and _failed_in(by_position[p]))
     return Reused(run_dir, failed)
@@ -415,7 +415,7 @@ def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)
     if code == NOT_FOUND_EXIT:
-        reason = f"コマンドが見つからない（終了コード {NOT_FOUND_EXIT}）。判定は CI に任せる"
+        reason = f"コマンドが見つからない（終了コード {NOT_FOUND_EXIT}）。コマンドを入れるか、設定（test.suites）のコマンドを直す"
         return replace(base, skipped=True, skipped_by="not_found", reason=reason, seconds=seconds)
     return replace(base, exit_code=code, seconds=seconds)
 
@@ -499,7 +499,7 @@ def _advisory_note(names: Sequence[str]) -> str:
 
 
 def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]:
-    """suite ごとの結果から結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に回のディレクトリを書く。"""
+    """suite ごとの結果から結果 JSON（`ok`・`check_failed`・`check_timeout`・`deps_missing`）を組む。`summary` の先頭に回のディレクトリを書く。"""
     hard = [r for r in ran if not r.advisory]
     failed = _names_where(hard, _failed_run)
     over = [r for r in hard if r.timed_out]
@@ -534,6 +534,11 @@ def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *
         metrics[local_tests.FAILED_TESTS_KEY] = []
         text = f"{head}静的解析が落ちた: {', '.join(failed)}（出力は {run_dir} の下にある）"
         return result.stopped(TOOL, "check_failed", text, items=items, metrics=metrics)
+    missing = _names_where(hard, lambda r: r.skipped_by == "not_found")
+    if missing:  # 見つからない検査を飛ばして通ったように見せない（PR 5191 のレビュー r1-6）。CI の必須チェックが無いと誰も解析しない
+        metrics[local_tests.FAILED_TESTS_KEY] = []
+        text = f"{head}静的解析のコマンドが見つからない: {', '.join(missing)}。コマンドを入れるか、設定（test.suites）のコマンドを直す"
+        return result.deps_missing(TOOL, text, items=items, metrics=metrics)
     skipped = metrics["skipped_suites"]
     text = f"{head}静的解析の suite {len(ran)} 本を打ち、止める suite はすべて通った"
     text += f"（飛ばした: {', '.join(skipped)}）" if skipped else ""

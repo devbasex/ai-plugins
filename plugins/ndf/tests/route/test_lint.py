@@ -122,13 +122,21 @@ def test_a_failed_suite_stops_with_check_failed_and_keeps_its_output(work, capsy
     assert (work.logs / "001" / "01-a.log").exists() and (work.logs / "002" / "01-a.log").exists()
 
 
-def test_exit_127_is_skipped_and_the_rest_still_run(work, capsys, last_result):
+def test_exit_127_stops_as_missing_after_the_rest_still_run(work, capsys, last_result):
+    """見つからないコマンドを飛ばして通ったことにしない（r1-6）。ほかの suite は打ち、名前を添えて止める。"""
     configure(work, [suite("a"), suite("b")])
     script = Script(Clock(), {"run-a": [127]})
     code, found = run(work, script, capsys, last_result)
-    assert code == 0 and found["status"] == "ok" and script.commands == ["run-a", "run-b"]
+    assert code != 0 and found["status"] == "stopped" and found["cause"]["kind"] == "deps_missing"
+    assert script.commands == ["run-a", "run-b"] and "a" in found["summary"]
     first = found["items"][0]
     assert first["skipped"] is True and first["skipped_by"] == "not_found" and found["metrics"]["skipped_suites"] == ["a"]
+
+
+def test_exit_127_of_an_advisory_suite_does_not_stop(work, capsys, last_result):
+    configure(work, [suite("a"), suite("adv")], lint_advisory_suites=["adv"])
+    code, found = run(work, Script(Clock(), {"run-adv": [127]}), capsys, last_result)
+    assert code == 0 and found["status"] == "ok"
 
 
 def test_a_timeout_is_retried_once_and_a_pass_on_retry_is_marked(work, capsys, last_result):
@@ -353,13 +361,13 @@ def test_a_suite_moved_back_to_blocking_is_not_reused_when_it_failed_or_was_neve
     assert "run-adv" in third.commands
 
 
-def test_a_suite_skipped_for_not_found_does_not_block_reuse(work, capsys, last_result):
+def test_a_run_with_a_missing_command_is_not_reused(work, capsys, last_result):
     configure(work, [suite("a"), suite("b")])
     probe = lambda _c: "t1"  # noqa: E731
     run(work, Script(Clock(), {"run-a": [127]}), capsys, last_result, probe)
     again = Script(Clock(), {})
     code, found = run(work, again, capsys, last_result, probe)
-    assert again.calls == [] and found["metrics"]["reused"] is True
+    assert again.commands == ["run-a", "run-b"] and found["metrics"]["reused"] is False
 
 
 def test_a_reused_pass_still_lists_the_advisory_failures_of_the_run_it_points_at(work, capsys, last_result):
