@@ -317,6 +317,35 @@ def test_pr_5197_materials_of_a_bundle_pull_check_the_production_commit_of_the_q
         assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
 
 
+def _existing_bundle(tmp_path: Path) -> tuple[Path, FakeHub, assemble.Target]:
+    """まとめの PR #90 を組んで開いた状態の clone・偽の GitHub・`materials --pr` の指定。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    return work, hub, dataclasses.replace(_trunk_target(), pr=90)
+
+
+def test_pr_5197_materials_of_a_bundle_pull_stop_when_the_queried_setting_is_not_at_the_queried_tip(tmp_path: Path) -> None:
+    """PR 5197 の r4-4: 照会は設定の本文と先頭の SHA を別に読むので、照会の間にマージ先が進むと組が食い違いうる。固定した SHA の
+    設定のファイルの blob が照会の設定の blob と違えば、資料を作らずに止まる。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    config = assemble.read_config(hub, target)
+    stale = config._replace(base=config.base._replace(oid="0" * 40))
+    with pytest.raises(assemble.AssembleError, match="照会の間にマージ先が進んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), stale)
+
+
+def test_pr_5197_materials_classify_a_bundle_pull_with_the_queried_setting(tmp_path: Path) -> None:
+    """PR 5197 の r4-5: まとめの PR かは、照会で固定したマージ先の設定で決める。手元の設定がマージ方式の移行の前（`strict`）でも、
+    マージ先が `merge-queue` なら、まとめの PR として上げる単位の無い資料を返す。"""
+    work, hub, target = _existing_bundle(tmp_path)
+    local = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}}
+    facts = assemble.collect(work, hub, target, Strategy(local))
+    assert facts.planned == () and [p.number for p in facts.pulls] == [12]
+
+
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
     """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
     facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]

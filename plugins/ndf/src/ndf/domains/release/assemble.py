@@ -201,7 +201,7 @@ class _Run:
     pulled: Optional[units.Pins] = None  # 入れたスプリントの PR（`pull_pins.pin_pulls`。組んだ HEAD が全部を含むかを送る前に確かめる。I1）
     # PR を入れて組むときの、固定した本番ブランチの先頭の設定（PR 5177 の r1-1・r2-1・r7-7）。入れた PR の設定は使わない
     decl: Optional[decl_mod.NdfSettings] = None
-    tip: Optional[str] = None  # まとめの PR（`--pr`）の、照会と照らした本番ブランチの先頭（`assembled_pulls.pinned_tip`）
+    tip: Optional[str] = None  # まとめの PR（`--pr`）の、照会と照らした本番ブランチの先頭（`assembled_pulls.pinned_bundle_tip`）
 
 
 class _Span(NamedTuple):
@@ -383,7 +383,7 @@ def _bumps_of(
     if not run.setting.versioned:
         return []
     if pull is not None:
-        if route_decide.is_bundle_pull(run.setting.strategy, pull.head_ref):
+        if run.tip is not None:  # 照会で固定したマージ先の設定でまとめの PR（`assembled_pulls.pinned_bundle_tip`）
             assembled_pulls.require_bundle_kept(
                 scope.repo_git, run.hub.repo, run.tip or run.target.ref(pull.base_ref), scope.until, pull.number
             )
@@ -766,8 +766,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
         span = _pull_span(repo_git, target, setting.kind, config.pull)
         if setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
-        bundle = route_decide.is_bundle_pull(setting.strategy, config.pull.head_ref)
-        tip = assembled_pulls.pinned_tip(repo_git, target.ref(config.pull.base_ref), config.base_sha) if bundle else None
+        tip = assembled_pulls.pinned_bundle_tip(repo_git, target.ref(config.pull.base_ref), config)
         run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, tip), tip=tip)
         with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull, local_git=work.git).facts

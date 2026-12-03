@@ -3,7 +3,7 @@
 - `open_releases`: 本番ブランチ宛てに開いている、組み立てが作った PR（二重に組まない）
 - `require_kept`: まとめの PR が版数を変えていないこと（公開と同じ読み方の `tagging.bundle_drift`）
 - `require_bundle_kept`: 既にあるまとめの PR の今の HEAD を本番ブランチへ入れても版数が変わらないこと
-- `pinned_tip`: 承認資料の設定と同じ照会で読んだ本番ブランチの先頭を、取得した手元のコミットと照らす
+- `pinned_bundle_tip`: 照会で固定したマージ先の設定でまとめの PR かを決め、まとめの PR なら照会と照らした本番ブランチの先頭を返す
 """
 
 from __future__ import annotations
@@ -12,7 +12,10 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import git_merge
 from ndf.adapters import github_pulls
 from ndf.adapters.github import PER_PAGE, GitHub, text_of
-from ndf.core import branch_strategy
+import json
+from typing import Optional
+
+from ndf.core import branch_strategy, production_merge, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
@@ -53,15 +56,33 @@ def require_kept(repo_git: git_mod.Git, repo_name: str, before: str, after: str,
         raise AssembleError(f"{what}が版数を変えている（{tagging.drift_text(drift)}）。{hint}")
 
 
-def pinned_tip(repo_git: git_mod.Git, ref: str, queried: str) -> str:
-    """承認資料の設定と同じ照会で読んだマージ先の先頭 `queried` を、取得した手元の参照 `ref` と照らした SHA（PR 5197 の r3-8）。
+def pinned_bundle_tip(repo_git: git_mod.Git, ref: str, config: release_config.ConfigPair) -> Optional[str]:
+    """既にある PR（`materials --pr`）がまとめの PR なら、照会で読んだマージ先の先頭を、取得した手元の参照 `ref` と照らした SHA。
+    まとめの PR でなければ None。
 
-    資料に載せる設定と、資料を作る・版数を確かめる本番ブランチのコミットを同じにする。参照を後から引き直すと、その間に別の
-    作業場所の取得で参照が進み、承認者に示した設定と別のコミットで確かめうる。照会で読めない・違えば `AssembleError`（打ち直す）。"""
+    まとめの PR かは、照会で固定したマージ先の設定（`config.base`）で決める。手元のメインディレクトリの設定で決めると、手元が
+    マージ方式の移行の前にあるとき、正規のまとめの PR を版上げの PR として扱う（PR 5197 の r4-5）。
+
+    資料に載せる設定と、資料を作る・版数を確かめる本番ブランチのコミットを同じにする（PR 5197 の r3-8）。参照を後から引き直すと、
+    その間に別の作業場所の取得で参照が進み、承認者に示した設定と別のコミットで確かめうる。照会は設定の本文と先頭の SHA を別の
+    フィールドで読むので、照会の間にマージ先が進むと組が食い違いうる。固定した SHA の設定のファイルの blob が照会の設定の blob と
+    同じことも確かめる（PR 5197 の r4-4）。どちらかが違う・読めなければ `AssembleError`（打ち直す）。"""
+    text = config.base.text
+    if names_decide.bundle_numbers(config.pull.head_ref) is None or text is None:
+        return None
+    try:
+        project = json.loads(text)
+    except ValueError as exc:
+        raise AssembleError(f"照会で読んだマージ先の設定を読めない: {exc}") from None
+    if not route_decide.is_bundle_pull(branch_strategy.of_project(project), config.pull.head_ref):
+        return None
     got = repo_git.rev_parse(ref)
-    if got != queried:
-        shown = queried[:12] or "読めない"
+    if got != config.base_sha:
+        shown = config.base_sha[:12] or "読めない"
         raise AssembleError(f"設定の照会で読んだマージ先の先頭（{shown}）と、取得した {ref}（{got[:12]}）が違う。打ち直す")
+    blob = repo_git.attempt("rev-parse", "--verify", "--quiet", f"{got}:{production_merge.PROJECT_FILE}")
+    if (blob.stdout.strip() if blob.returncode == 0 else None) != config.base.oid:
+        raise AssembleError(f"設定の照会で読んだ設定が、マージ先の先頭 {got[:12]} の設定と違う（照会の間にマージ先が進んだ）。打ち直す")
     return got
 
 
