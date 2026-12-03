@@ -64,7 +64,7 @@ def _queried(number: int, raw: dict) -> Pull:
 
 
 class PullRefs:
-    """組み立ての 1 回の実行が PR の HEAD を取得する参照。作った参照と取得した値を `made` に記し、片付けで値が同じものだけ、参照を辿らずに消す。"""
+    """組み立ての 1 回の実行が PR の HEAD を取得する参照。作った参照と取得した値を `made` に記し、片付けで直接参照のまま値が同じものだけ、参照を辿らずに消す。"""
 
     def __init__(self, repo_git: git_mod.Git, remote: str) -> None:
         self._repo_git, self._remote = repo_git, remote
@@ -82,21 +82,32 @@ class PullRefs:
         return sha
 
     def clean_up(self) -> list[str]:
-        """作った参照を、取得した値のままのときだけ消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
+        """作った参照を、この実行が作った直接参照で、取得した値のままのときだけ消す。消せずに残した参照とその理由を返す（空なら残りは無い）。
 
-        削除は、取得した値を条件にし、参照を辿らない（`no-deref`）削除を並べた `update-ref --stdin` の 1 回である。参照を辿らない
-        ので、取得の後に参照がシンボリック参照へ置き換わっても、消えるのはこの実行の名前の参照だけで、参照先のブランチは残る
-        （辿る `update-ref -d` は参照先のブランチを消す）。1 件でも条件に合わなければ git はすべてを戻すので、そのときだけ参照ごとに
-        消し直し、消せなかった参照を名指す。
+        取得の後に別の処理がシンボリック参照へ置き換えた参照は、参照先が取得した値と同じでも NDF が作ったものではないので消さない
+        （Value 6）。値を条件にした削除は参照先の値で照らすので、直接参照とシンボリック参照を区別できない。そこで先に `for-each-ref`
+        の 1 回でこの実行の頭の下の種類を読み、シンボリック参照を外す。`update-ref --stdin` の `symref-verify`（git 2.46〜）は、
+        同じ参照の削除と 1 回の処理にまとめられない（multiple updates）ので使えない。
 
-        削除の前に `for-each-ref` で種類を確かめる案は採らない。git の起動が 1 回増え、確かめた後に置き換わる場合は防げない。
-        `update-ref --stdin` の `symref-verify`（git 2.46〜）は、同じ参照の削除と 1 回の処理にまとめられない。"""
+        削除は、取得した値を条件にし、参照を辿らない（`no-deref`）削除を並べた `update-ref --stdin` の 1 回である。読んだ後に
+        置き換わっても、消えるのはこの実行の名前の参照だけで、参照先のブランチは残る。1 件でも条件に合わなければ git はすべてを
+        戻すので、そのときだけ参照ごとに消し直し、消せなかった参照を名指す。"""
         if not self.made:
             return []
         made = dict(self.made)
         self.made.clear()
-        lines = "".join(f"option no-deref\ndelete {ref} {sha}\n" for ref, sha in made.items()).encode("utf-8")
         left: list[str] = []
+        listed = self._repo_git.attempt("for-each-ref", "--format=%(refname)%00%(symref)", self._prefix)
+        if listed.returncode != 0:  # 種類を読めなければ、別の処理が作った参照を消さないよう、すべて残して名指す
+            why = git_mod.mask_urls(listed.stderr.strip())
+            return [self._left(ref, sha, f"参照の種類を読めない: {why}") for ref, sha in made.items()]
+        for row in listed.stdout.splitlines():
+            ref, _, target = row.partition("\0")
+            if target and ref in made:
+                left.append(self._replaced(ref, made.pop(ref), target))
+        if not made:
+            return left
+        lines = "".join(f"option no-deref\ndelete {ref} {sha}\n" for ref, sha in made.items()).encode("utf-8")
         try:
             self._repo_git.run_bytes("update-ref", "--stdin", stdin=lines)
         except git_mod.GitError:  # まとめた削除が戻されたら、参照ごとに消し直して残りを名指す
@@ -105,6 +116,14 @@ class PullRefs:
                 if done.returncode != 0:
                     left.append(self._left(ref, sha, git_mod.mask_urls(done.stderr.strip())))
         return left
+
+    @staticmethod
+    def _replaced(ref: str, sha: str, target: str) -> str:
+        """シンボリック参照へ置き換わったので残した参照の案内。別の処理が作った参照なので、NDF は消さない。"""
+        return (
+            f"{ref} は取得の後に {target} を指すシンボリック参照へ置き換わったので、NDF が作った参照ではないとみなして残した"
+            f"（取得したときの値は {sha}）。不要なら `git symbolic-ref --delete {ref}` で消す（参照先のブランチは消えない）"
+        )
 
     @staticmethod
     def _left(ref: str, sha: str, why: str) -> str:

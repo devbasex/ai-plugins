@@ -222,16 +222,20 @@ def test_issue_5119_moved_pull_ref_is_kept_and_named_with_the_fetched_value(tmp_
 
 
 def test_issue_5119_pull_ref_replaced_by_a_symref_keeps_the_users_branch(tmp_path: Path) -> None:
-    """取得の後に参照がシンボリック参照へ置き換わり、参照先の値が取得した値と同じでも、参照を辿らずに消すので参照先のブランチは残る。"""
-    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
+    """取得の後に別の処理が参照をシンボリック参照へ置き換えたら、参照先の値が取得した値と同じでも NDF が作ったものではないので
+    消さない。参照先のブランチとシンボリック参照の両方が残り、案内に名指す。値のままの直接参照は同じ片付けで消す。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}})
     refs = pull_pins.PullRefs(git_mod.Git(work), "origin")
     refs.fetch(12)
-    ref = next(iter(refs.made))
+    refs.fetch(13)
+    ref = next(r for r in refs.made if r.endswith("/12"))
     git_sandbox.sh(work, "branch", "keep", heads[12])
     git_sandbox.sh(work, "symbolic-ref", ref, "refs/heads/keep")
-    assert refs.clean_up() == []
+    left = refs.clean_up()
+    assert len(left) == 1 and ref in left[0] and "refs/heads/keep" in left[0]
     assert git_sandbox.sh(work, "rev-parse", "refs/heads/keep").strip() == heads[12]
-    assert git_sandbox.sh(work, "for-each-ref", pull_pins.REF_PREFIX).strip() == ""
+    assert git_sandbox.sh(work, "symbolic-ref", ref).strip() == "refs/heads/keep"
+    assert git_sandbox.sh(work, "for-each-ref", "--format=%(refname)", pull_pins.REF_PREFIX).split() == [ref]
 
 
 def test_issue_5119_pull_merged_into_main_during_the_run_is_dropped(tmp_path: Path) -> None:
