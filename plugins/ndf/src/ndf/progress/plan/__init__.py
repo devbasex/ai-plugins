@@ -685,7 +685,7 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
     held = next((r for r in view.open_requests() if _same_question(r, name, question)), None)
     if held is not None:
         return held.key, False
-    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source", "reading")
+    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source")
     body = {"kind": QUESTION_KIND, "lane": name, "wrapper": wrapper, **{k: question.get(k) for k in fields}}
     return open_request(conn, pid, body, f"レーン {name} の質問（AskUserQuestion）", model.WORKFLOW_ACTOR), True
 
@@ -752,7 +752,7 @@ class RequestAnswer:
 
 
 def gate_question(request: lane.Request) -> bool:
-    """承認ゲートの質問か。区分の接頭辞は guard `reading-check` の `params`（`contracts/hooks/guards.json`）が持つ。"""
+    """承認ゲートの質問か。区分の接頭辞は guard `ask-forward` の `params`（`contracts/hooks/guards.json`）が持つ。"""
     guards = contracts.load_json("hooks/guards.json")["guards"]
     prefix = next(g["params"]["gate_prefix"] for g in guards if "gate_prefix" in g["params"])
     source = request.body.get("source")
