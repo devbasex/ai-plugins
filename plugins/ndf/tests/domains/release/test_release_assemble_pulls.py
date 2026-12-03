@@ -89,9 +89,9 @@ def _trunk_hub(tmp_path: Path, heads: dict[int, str]) -> FakeHub:
     return hub
 
 
-def _queue_rule(grouping: str) -> dict:
-    """本番ブランチの merge queue の規則（グループの方式 `grouping`）。"""
-    return {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": grouping}}
+def _queue_rule(grouping: str, method: str = "MERGE") -> dict:
+    """本番ブランチの merge queue の規則（グループの方式 `grouping`・マージ方式 `method`）。"""
+    return {"type": "merge_queue", "parameters": {"merge_method": method, "grouping_strategy": grouping}}
 
 
 def _pins(heads: dict[int, str]) -> tuple[assemble.PullPin, ...]:
@@ -225,6 +225,19 @@ def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_cannot_take_it(tmp_pa
         assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert [r for r in hub.requests if r[0] == "POST"] == []
     assert "release/bundle-12" not in git_sandbox.sh(work, "ls-remote", "origin")
+
+
+def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_merges_differently(tmp_path: Path) -> None:
+    """r6-7・r6-8: キューのマージ方式が設定の `merge.commit`（`merge`）と違えば、投入（`Lander._gate`）と同じ規則で拒むので、まとめの PR
+    を作らずに止まる。確かめに読むのは規則の一覧だけで、ruleset ごとの取得・従来の保護の取得を含む `rule_facts` は使わない（管理の
+    権限が無く `rule_facts` を読めない実行者でも、規則の一覧から判定する）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    hub.rules_unreadable = True
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [_queue_rule("ALLGREEN", "SQUASH")]
+    with pytest.raises(assemble.AssembleError, match="squash"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert [r for r in hub.requests if r[0] == "POST"] == []
 
 
 def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: Path) -> None:

@@ -108,6 +108,19 @@ def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:
     return None
 
 
+def queue_commit_mismatch(strategy: Strategy, queue_method: Optional[str]) -> Optional[str]:
+    """`merge-queue` の設定で、キューのマージ方式 `queue_method`（規則の `merge_method`。`MERGE` など）が `merge.commit` と違えば、
+    キューの方式（小文字）。同じ・読めない・`merge-queue` でなければ None。
+
+    キューは自分のマージ方式でマージするので、設定の履歴の作り方と違えば投入の前に止める。投入（`land.ruleset_mismatch`）と
+    組み立て（`assembled_pulls.require_queue_takes_bundle`）が同じ規則で照らし、組み立ての時に通った PR が投入で拒まれないようにする
+    （PR 5197 の r6-7）。"""
+    if strategy.merge_method != QUEUE or not queue_method:
+        return None
+    got = queue_method.lower()
+    return got if got != strategy.merge_commit else None
+
+
 def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
     """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめの PR の対象（`bundle_pull_unsupported`）のときだけ真。
     ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""

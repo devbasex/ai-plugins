@@ -112,9 +112,8 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
         return out
     if (method == merge_method.QUEUE) != facts.queue:
         out.append({"key": "merge.method", "declared": method, "ruleset": "merge queue あり" if facts.queue else "merge queue なし"})
-    queue_commit = facts.queue_merge_method.lower() if facts.queue_merge_method else None
-    if method == merge_method.QUEUE and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
-        # キューは自分の merge_method でマージする。設定の履歴の作り方（merge.commit）と違えば投入前に止める
+    queue_commit = route_decide.queue_commit_mismatch(strategy, facts.queue_merge_method) if facts.queue else None
+    if queue_commit is not None:
         out.append({"key": "merge.commit", "declared": sec["merge"]["commit"], "ruleset": f"merge queue のマージ方式 {queue_commit}"})
     if method == "strict" and not facts.up_to_date:
         out.append({"key": "merge.method", "declared": method, "ruleset": "最新のマージを求めない"})

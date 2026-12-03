@@ -367,7 +367,7 @@ plugins/ndf/
 
 | 段階 | 保証のしかた |
 | --- | --- |
-| 組み立て（`assemble`） | 上げる単位が無くまとめの PR を作るときは、PR を作って利用者へ示す前に、本番ブランチの規則の `grouping_strategy` が `ALLGREEN` かを確かめる（`_require_queue_takes_bundle`）。違えば、承認の後にキューへ入れられないので、理由を添えて PR を作らずに止まる。承認の手間を無駄にしないためである |
+| 組み立て（`assemble`） | 上げる単位が無くまとめの PR を作るときは、PR を作って利用者へ示す前に、本番ブランチの規則の `grouping_strategy` が `ALLGREEN` かと、キューのマージ方式（`merge_method`）が設定の `merge.commit` と同じかを確かめる（`assembled_pulls.require_queue_takes_bundle`）。マージ方式は、投入の `Lander._gate`（`land.ruleset_mismatch`）と同じ関数（`route_decide.queue_commit_mismatch`）で照らす。どちらかが違えば、承認の後にキューへ入れられないので、理由を添えて PR を作らずに止まる。承認の手間を無駄にしないためである。読むのはブランチに当たる規則の一覧（`hub.branch_rules`。REST の取得 1 回）だけで、`hub.rule_facts` は使わない。`rule_facts` は ruleset ごとの取得とブランチの取得を足し、従来の保護があれば管理の権限（`Administration: read`）が要る詳細も取得するので、判定に使わない値のために要求が増え、管理の権限の無い実行者では組み立てが止まるためである（PR 5197 の r6-7・r6-8） |
 | NDF がキューへ入れるとき | `Lander`（`release-steps merge`）は、まとめの PR をキューへ入れる前に、本番ブランチの規則の `grouping_strategy` が `ALLGREEN` かを確かめ、違えば入れない（`RuleFacts.queue_grouping`。規則はすでに読んでいる値を使う）。`ndf ci merge` は前から `queue_refusal` で確かめている |
 | 人が GitHub からキューへ入れた項目 | NDF がキューへ入れるときの確かめを通らないので、キューの検査（`ndf ci queue-check`）が、どの項目でも確かめる。方式が `ALLGREEN` でないのに、その項目か先に並ぶ項目がまとめの PR なら失敗にする（`grouping_refusal`）。まとめの PR かは、ブランチ名に加えて、マージ先（`merge_group.base_sha`）かこの PR の HEAD の設定がまとめの PR を扱うか（`route_decide.bundle_pull_unsupported`）で決める。どちらも扱わない設定のリポジトリでは、`release/bundle-12` のような名前のブランチも通常の PR なので、後ろの項目を止めない。方式が `ALLGREEN` でないときに設定を読めなければ、まとめの PR を扱うか決められないので失敗にする。方式が `ALLGREEN` と確かめられず、先に並ぶ項目も確定できないときも失敗にする。確定できないのは、キューを読めない・項目の形が違う・1 ページで読み切れない・自分の項目のコミットが検査するグループのコミットと違う（照会の前にキューが組み直された）場合である |
 

@@ -935,7 +935,7 @@ def _build_bundle(
     numbers = sorted(int(name.lstrip("#")) for name, _, _ in pulled.units)
     branch = names_decide.bundle_branch(numbers)
     title = included_decide.BUNDLE_TITLE.format(numbers=", ".join(f"#{n}" for n in numbers))
-    assembled_pulls.require_queue_takes_bundle(run.hub, target.production)
+    assembled_pulls.require_queue_takes_bundle(run.hub, target.production, run.setting.strategy)
     _require_free_branch(repo_git, target, branch)
     head = work.git.rev_parse("HEAD")
     pull_pins.require_contains(work.git, head, pulled)

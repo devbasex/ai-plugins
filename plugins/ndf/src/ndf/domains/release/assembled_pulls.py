@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from ndf.adapters import git as git_mod
 from ndf.adapters import git_merge
-from ndf.adapters import github_pulls
-from ndf.adapters.github import PER_PAGE, GitHub, text_of
+from ndf.adapters import github_pulls, github_rules
+from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, text_of
 import json
 from typing import NamedTuple, Optional
 
@@ -114,15 +114,30 @@ def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, unt
     require_kept(repo_git, repo_name, tip, tree, what, "版数の変更を外すか、組み立て直す")
 
 
-def require_queue_takes_bundle(hub: GitHub, production: str) -> None:
+def require_queue_takes_bundle(hub: GitHub, production: str, strategy: Strategy) -> None:
     """まとめの PR を本番ブランチの merge queue へ入れられること（入れられなければ `AssembleError`）。PR を作って利用者へ示す前に
-    確かめる。グループの方式が `ALLGREEN` でないと、承認した後の投入で `Lander` が拒むので、承認の手間が無駄になる。"""
-    rules = hub.rule_facts(production)
-    if rules is None:
-        raise AssembleError(f"本番ブランチ {production} の ruleset を読めず、まとめの PR を merge queue へ入れられるか確かめられない")
+    確かめる。投入（`Lander._gate`）が拒む構成のまま PR を作ると、承認の手間が無駄になるためである。
+
+    - グループの方式が `ALLGREEN` でない（キューが無い・読めない場合を含む）と、`Lander` が拒む
+    - キューのマージ方式が設定（`strategy` の `merge.commit`）と違うと、`Lander` が拒む。照らす規則は投入と同じ
+      `route_decide.queue_commit_mismatch` である（PR 5197 の r6-7）
+
+    読むのはブランチに当たる規則の一覧（`hub.branch_rules`）だけで、ruleset ごとの取得・ブランチの取得・従来の保護の詳細の取得は
+    打たない。キューの方式とマージ方式は一覧の `merge_queue` の規則に載っており、迂回の可否と従来の保護はここでは使わない。従来の保護の
+    詳細は管理の権限が要るので、読めない実行者でも組み立てを止めない（PR 5197 の r6-8）。"""
+    try:
+        rules = github_rules.rule_facts_of(hub.branch_rules(production), ())
+    except GitHubError as exc:
+        raise AssembleError(f"本番ブランチ {production} の規則を読めず、まとめの PR を merge queue へ入れられるか確かめられない: {exc}") from None
     if rules.queue_grouping != merge_method.ALLGREEN:
         shown = rules.queue_grouping or "merge queue が無いか方式を読めない"
         raise AssembleError(
             f"まとめの PR を作らない: 本番ブランチ {production} の merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）。"
             f"このままでは承認の後にキューへ入れられない。{merge_method.ALLGREEN} にしてから組み立て直す"
+        )
+    differs = route_decide.queue_commit_mismatch(strategy, rules.queue_merge_method)
+    if differs is not None:
+        raise AssembleError(
+            f"まとめの PR を作らない: 本番ブランチ {production} の merge queue のマージ方式 {differs} が、設定の merge.commit "
+            f"（{strategy.merge_commit}）と違う。このままでは承認の後にキューへ入れられない。どちらかを合わせてから組み立て直す"
         )
