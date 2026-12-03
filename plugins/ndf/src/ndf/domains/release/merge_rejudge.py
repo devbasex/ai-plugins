@@ -182,18 +182,18 @@ class Rejudge:
         今の設定だけで工程の PR と分かれば、マージ先の HEAD を比べる前にそう返す。"""
         head = self._pull.head_ref
         keep = self._approved_entry(now)
-        if process_pulls.judge(head, now.text, lambda: None) is process_pulls.Kind.PROCESS:
+        current = process_pulls.strategy_section(now.text)
+        if process_pulls.classify(head, [current]) is process_pulls.Kind.PROCESS:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         since = self._since
-        if since is not None and since.tip != now.tip:
+        if since is None:
+            return None
+        if since.tip != now.tip:
             return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）", keep)
-        texts: Optional[list[Optional[str]]] = None
-        if since is not None:
-            assert self._read is not None  # `before_verify` が `_since` と一緒に決める
-            # 確かめの照会で読めなかったバージョン（`_read` に残したもの）は、読めないバージョンとして数える
-            texts = [*since.texts, *self._older, *([None] * len(self._read))]
-        kind = process_pulls.judge(head, now.text, lambda: texts)
-        if kind is process_pulls.Kind.PROCESS:
+        assert self._read is not None  # `before_verify` が `_since` と一緒に決める
+        # 確かめの照会で読めなかったバージョン（`_read` に残したもの）は、読めないバージョンとして数える
+        texts = [*since.texts, *self._older, *([None] * len(self._read))]
+        if process_pulls.classify(head, [current, *map(process_pulls.strategy_section, texts)]) is process_pulls.Kind.PROCESS:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         return None
 
