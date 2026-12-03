@@ -432,7 +432,9 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
     gh_host = gh_host.lower() if gh_host else None
     remote_host: Optional[str] = None
     if call.repo:
-        denial, remote_host = _unconfirmed_repo_denial(here, repo_root, call, call.repo, gh_host)
+        url = None if repo_root is None else _remote_url(repo_root)
+        remote_host = _remote_host(url)
+        denial = _unconfirmed_repo_denial(here, call, call.repo, gh_host, url, remote_host)
         if denial is not None:
             return denial
     elif repo_root is None:
@@ -448,27 +450,28 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
 
 
 def _unconfirmed_repo_denial(
-    here: Optional[Path], repo_root: Optional[Path], call: MergeCall, repo: str, gh_host: Optional[str]
-) -> Tuple[Optional[Verdict], Optional[str]]:
-    """明示したマージ先（`call.repo`）が作業ディレクトリのリポジトリと同じだと確かめられなければ止める deny と、リモートのホスト。
+    here: Optional[Path],
+    call: MergeCall,
+    repo: str,
+    gh_host: Optional[str],
+    url: Optional[str],
+    remote_host: Optional[str],
+) -> Optional[Verdict]:
+    """明示したマージ先（`call.repo`）が作業ディレクトリのリポジトリと同じだと確かめられなければ止める deny。
 
-    同じだと確かめられれば deny は None。`repo` は `call.repo`（空でない）、`gh_host` は小文字にした値を受ける。
+    同じだと確かめられれば None。`repo` は `call.repo`（空でない）、`gh_host` は小文字にした値、`url` は作業ディレクトリの
+    リモートの URL（読めなければ None）、`remote_host` はその URL のホスト（`_remote_host`）を受ける。
     """
     target_host = _target_host(call, gh_host)
     undecided = target_host is None
-    url = None if repo_root is None else _remote_url(repo_root)
     origin = slug_of_url(url) if url else None
-    remote_host = _remote_host(url)
     if origin is None or origin.lower() != repo.lower() or undecided or target_host != remote_host:
-        return (
-            deny(
-                f"マージ先 {_shown_repo(repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
-                f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
-                "マージ先の設定を読めないため、直の gh pr merge を止めた。" + _deny_guide(call, gh_host, remote_host, undecided)
-            ),
-            remote_host,
+        return deny(
+            f"マージ先 {_shown_repo(repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
+            f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
+            "マージ先の設定を読めないため、直の gh pr merge を止めた。" + _deny_guide(call, gh_host, remote_host, undecided)
         )
-    return None, remote_host
+    return None
 
 
 def _deny_guide(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str], undecided: bool) -> str:
