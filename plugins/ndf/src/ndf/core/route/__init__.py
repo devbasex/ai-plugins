@@ -540,7 +540,9 @@ def _check_worker_only(t: Template, given: Collection[str], held: Mapping[str, V
         raise RouteError(f"テンプレート {t.name} に無い差し込み: {', '.join(unknown)}")
 
 
-def work_values(t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool) -> Optional[dict[str, Any]]:
+def work_values(
+    t: Template, given: Collection[str], values: Mapping[str, Value], local_tests: bool, lint: bool
+) -> Optional[dict[str, Any]]:
     """単発のプランが既定の worker を使うなら、その入力（プランの `worker_kinds.PLAN_KEY` に持たせる値）。使わなければ None。
 
     `values` は差し込みの値に worker にだけ渡す値を足したもの。作業が読む値か作業場所が欠ければ `RouteError`（実行の
