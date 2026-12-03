@@ -388,7 +388,7 @@ class GitHub:
         無いコミットと照会が失敗したコミットの本文は None で、後者は 2 つ目の値にも入る。読めた本文を失敗で捨てない（#5133）。"""
         if not commits:
             return [], set()
-        got, unread = self.aliased_partial(github_pulls.files_at_selections(list(dict.fromkeys(commits)), path))
+        got, unread = self.aliased_partial(github_pulls.files_at_selections(commits, path))
         return [github_pulls.blob_text(got.get(sha)) for sha in commits], {sha for u in unread for sha in u.names}
 
     def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
