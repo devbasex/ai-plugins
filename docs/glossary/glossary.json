@@ -3970,9 +3970,15 @@
     {
       "term": "版上げの PR",
       "context": "ndf-release",
-      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数（と設定の手順が書くファイル）だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
+      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-3672-design.md"
+      "pending_source": "issues/issue-5119-design.md"
+    },
+    {
+      "term": "まとめの PR",
+      "context": "ndf-release",
+      "meaning": "並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない",
+      "pending_source": "issues/issue-5119-design.md"
     },
     {
       "term": "条件の Skill",
@@ -7923,6 +7929,18 @@
       "term": "ルールセット変更の許可",
       "context": "ndf-release",
       "meaning": "ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
+      "term": "固定先",
+      "context": "ndf-release",
+      "meaning": "組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
+      "term": "自己外し",
+      "context": "ndf-release",
+      "meaning": "NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある",
       "pending_source": "issues/issue-5099-design.md"
     },
     {

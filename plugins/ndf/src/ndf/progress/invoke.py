@@ -38,7 +38,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import claude, git, github
 from ndf.adapters.git import GitError
-from ndf.cli import PACKAGE, child_encoding, ndf_command
+from ndf.child_command import PACKAGE, child_encoding, ndf_command
 from ndf.contracts import causes, facts, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     PRODUCT_VERSION,

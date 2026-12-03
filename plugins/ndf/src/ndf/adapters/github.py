@@ -238,6 +238,10 @@ class GitHub:
             resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
 
+    def sending_once(self, before_send: Callable[[], None]) -> GitHub:
+        """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
+        return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
+
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。"""
@@ -947,11 +951,15 @@ class GitHub:
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。"""
+        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。`expect.release` があれば、PR の ID で
+        外さずにそれを呼ぶ（項目の承認と追加時刻を確かめて外す）。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
-            self._leave_queue(node["id"])
+            if expect.release is not None:  # 別の承認で入った項目を PR の ID だけで外さない（承認と追加時刻を呼び手が確かめる。#5099）
+                expect.release(github_merge.entry_of(node))
+            else:
+                self._leave_queue(node["id"])
         return stop
 
     def _leave_queue(self, node_id: Any) -> Optional[str]:

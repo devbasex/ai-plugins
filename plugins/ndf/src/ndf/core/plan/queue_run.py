@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import run_log
-from ndf.cli import CHILD_ENCODING, ndf_command
+from ndf.child_command import CHILD_ENCODING, ndf_command
 from ndf.contracts import result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import places

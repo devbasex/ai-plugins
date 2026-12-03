@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from ndf.contracts import causes, result, review_gaps
 from ndf.core import route
+from ndf.core.ruleset_permission import CHAT
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import carry
 
@@ -102,8 +103,8 @@ UNRATED = "unrated"
 # 選択肢（`ndf progress recover --choice`）
 EXTEND, REOPEN, CANCEL = "extend", "reopen", "cancel"
 CHOICES = (EXTEND, REOPEN, CANCEL)
-# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト）
-VIAS = ("chat", "lane")
+# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト）。会話の値は承認の経路の `CHAT` と同じ
+VIAS = (CHAT, "lane")
 # 回答で埋める値（選択肢のコマンドの `ask`）
 _ANSWER_ASK = ("answer", "by", "via", "answer-id")
 # 元の clone のレビューの設定（表 ndf-files の行 review）を指す語
@@ -145,11 +146,6 @@ def recovery_target(template: str, gaps: Sequence[Mapping[str, Any]]) -> bool:
     実装 PR（`impl`）の `resolved` の欠けは延長枠切れと未解決の指摘の残りを区別できず、ほかのテンプレートは打ち直しの経路を
     確かめていないので当たらない（設計書の「対象にする停止」）。"""
     return template in RECOVERY_TEMPLATES and any(g.get("kind") == review_gaps.GAP_NO_EXTENSION for g in gaps)
-
-
-def required_of(gaps: Sequence[Mapping[str, Any]]) -> Optional[int]:
-    """延長枠切れの欠けの名前 `extension_rounds>=<整数>` の整数。形が違えば None（契約の層の `review_gaps.required_of`）。"""
-    return review_gaps.required_of(gaps)
 
 
 def passes_review(restart: Restart, steps: Sequence[str]) -> bool:
@@ -229,7 +225,7 @@ def recovery_of(s: Stop) -> dict[str, Any]:
     """`recovery_target` が真の停止の `metrics.recovery`。A を載せられないときは `choices` と `ask_source` を空にする（問わない）。
 
     テンプレートのステップの並びはテンプレートの展開から取る。"""
-    required = required_of(s.gaps)
+    required = review_gaps.required_of(s.gaps)
     findings, checks = count_findings(s.gaps)
     steps = [str(x.get("id")) for x in route.expanded(route.templates()[s.template])["steps"] if x.get("id")]
     review = passes_review(s.restart, steps)

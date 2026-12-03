@@ -384,7 +384,8 @@ class Recovery(NamedTuple):
 
 
 # 続け方の記録の事象の種類 → `Recovery` の欄
-_RECOVERY_FIELDS = {RECOVERY_ANSWERED: "answered", RECOVERY_APPLYING: "applying", RECOVERY_APPLIED: "applied"}
+# 続け方の記録の事象の種類。`Recovery` の欄は種類から接頭辞 `recovery_` を除いた名前
+_RECOVERY_KINDS = (RECOVERY_ANSWERED, RECOVERY_APPLYING, RECOVERY_APPLIED)
 
 
 def recovery_records(events: Iterable[model.Event], stop: int) -> Recovery:
@@ -393,7 +394,8 @@ def recovery_records(events: Iterable[model.Event], stop: int) -> Recovery:
     同じ種類が 2 回あれば先の記録を使う（`recover` は済んだ処理を書き直さない）。"""
     found: dict[str, dict[str, Any]] = {}
     for ev in events:
-        name = _RECOVERY_FIELDS.get(ev.draft.kind)
+        kind = ev.draft.kind
+        name = kind.removeprefix("recovery_") if kind in _RECOVERY_KINDS else None
         p = event_payload(ev) if name is not None else {}
         if name is not None and name not in found and p.get("stop") == stop:
             found[name] = p

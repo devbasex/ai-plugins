@@ -79,7 +79,7 @@ MERGE_QUEUE_STATE_QUERY = (
 _VERIFY_FIELDS = "nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} config: object(expression: $expr) {{ ... on Blob {{ oid text }} }}"
 VERIFY_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $expr: String!) { repository(owner: $owner, name: $name) { "
-    + _VERIFY_FIELDS.format(extra=" id isInMergeQueue")
+    + _VERIFY_FIELDS.format(extra=" id isInMergeQueue mergeQueueEntry { enqueuedAt }")
     + " } }"
 )
 # キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
@@ -170,6 +170,8 @@ class Verified(NamedTuple):
 REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED = (
     "removed", "not_queued", "failed", "merged", "superseded", "entry_changed",
 )  # fmt: skip
+# 失効の後始末（`ci_queue_expiry.release_hold`）だけが返す値。キューの項目に NDF の結び付けの記録が無く、投入元を確かめられないので外さなかった
+ORIGIN_UNKNOWN = "origin_unknown"
 
 
 # 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
@@ -306,6 +308,9 @@ class MergeExpect(NamedTuple):
     before_enqueue: Optional[Callable[[], Optional["MergeOutcome"]]] = None
     # 真なら REST のマージを送らず、キューへの追加だけを送る（提示に結び付いたマージ。#4795）
     queue_only: bool = False
+    # 送る直前の確かめで止まり、PR がキューにあるときに、停止を決めた照会で読んだ項目の追加時刻（読めなければ None）を渡して呼ぶ
+    # （その項目だけを承認と追加時刻で確かめて外す。NDF だけで照らす経路。#5099）。無ければ PR の ID で外す（キューの検査の経路）
+    release: Optional[Callable[[Optional[str]], Any]] = None
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:

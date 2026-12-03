@@ -253,7 +253,7 @@ def fixed_critical(row: Mapping[str, Any]) -> bool:
 
 
 def _extension_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> int:
-    """予備延長枠の残り。`done` の延長ラウンドの数を枠の大きさから引く。"""
+    """予備延長枠の残り。`done` の延長ラウンドの数を予備延長枠の大きさから引く。"""
     return plan_.reserve - _count(done, EXTENSION)
 
 

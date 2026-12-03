@@ -918,7 +918,6 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。"""
     recorded = run.data.get(rd.GATE_REJECTIONS)
-    # 予備延長枠の基本の大きさは起動の設定の値（設定かコントラクトの既定。#5120）
     counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))
@@ -959,8 +958,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
-    pooled = _pooled(run)
-    if rd.reserve_short(plan, pooled):
+    if rd.reserve_short(plan, pooled := _pooled(run)):
         # 最後のラウンドの修正を読む延長ラウンドが残らない（進行中に上限を下げた再開）。テストの再開より前に、何も回さず止める（#5120）
         return _no_reserve(run, plan, first, 0)
     if (stopped := _tests_resume(run, plan)) is not None:
@@ -984,7 +982,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
         extend, slot = (rd.CRITICAL_FIXED if slot.last else None), None
     if not ran and slot is None:
         return _no_reserve(run, plan, first, resumed)
-    return _summary(run, final, _rounds_done(run, first, resumed))
+    return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
 
 
 def _pooled(run: _Run) -> list[Mapping[str, Any]]:
@@ -992,17 +990,11 @@ def _pooled(run: _Run) -> list[Mapping[str, Any]]:
     return rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
 
 
-def _rounds_done(run: _Run, first: int, resumed: int) -> int:
-    """この実行で終えたラウンドの数（`first` 番目から後に記録したラウンドと、再開したラウンドテストの分）。"""
-    return len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed
-
-
 def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: int) -> Outcome:
-    """延長ラウンドが残らないので、相手役も修正担当も起動せずに `incomplete` で人へ戻す。続けるのに要る値と、最後のラウンドの修正が
-    読まれていないかを要約へ残す（結果の欠けになる。#5120）。"""
+    """延長ラウンドが残らないので何も起動せずに `incomplete` で止め、続けるのに要る値と最後の修正が読まれたかを要約へ残す（#5120）。"""
     detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
     run.stop = ("incomplete", detail)
     pooled = _pooled(run)
     run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and rd.fixed_critical(pooled[-1]))
     run.note(first, "plan", "延長ラウンドが残らない", detail)
-    return _summary(run, fin.MAX_ROUNDS, _rounds_done(run, first, resumed))
+    return _summary(run, fin.MAX_ROUNDS, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)

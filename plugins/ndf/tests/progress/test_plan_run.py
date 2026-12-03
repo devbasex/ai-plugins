@@ -916,6 +916,23 @@ def test_4575_a_continuing_start_without_a_seat_waits_at_the_cap_without_failing
     assert len(seen["replace"]) == 1 and seen["entry"] == 1
 
 
+def test_4044_a_start_and_a_retry_without_a_seat_write_the_same_version_2_index(lane_launch, tmp_path):
+    """行を始める起動と、シートが無い続きの起動の打ち直しは、同じ形のバージョン 2 の索引（保存先と接続先）を書く（_place）。"""
+    launch_with, _, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    (first,) = machine.indexed()
+    machine.unindex_plan("plan:own")
+    assert launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})["ok"]
+    (again,) = machine.indexed()
+    assert (
+        first
+        == again
+        == machine.PlanPlace(
+            "plan:own", str(tmp_path), "p6", str(tmp_path / "store"), {"url": f"sqlite:///{tmp_path}/state.db", "exact": True}
+        )
+    )
+
+
 def test_4575_other_refusals_of_a_continuing_start_are_returned_as_they_are(lane_launch):
     launch_with, seen, _ = lane_launch
     assert launch_with(3, {"ok": False, "detail": "席が違う"}) == {"ok": False, "detail": "席が違う"}
