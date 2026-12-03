@@ -534,9 +534,7 @@ class _RevPlan(NamedTuple):
     notes: dict[str, str]
 
 
-def _plan_at(
-    repo_git: git_mod.Git, hub: GitHub, held: AtCommit, rev: str, sleep: Callable[[float], None]
-) -> Optional[_RevPlan]:
+def _plan_at(repo_git: git_mod.Git, hub: GitHub, held: AtCommit, rev: str, sleep: Callable[[float], None]) -> Optional[_RevPlan]:
     """`rev` のコミットの設定で、出すバージョンとリリースノートを決める。出すものが無ければ `None`。"""
     try:
         if not makes_tags(held.strategy):
