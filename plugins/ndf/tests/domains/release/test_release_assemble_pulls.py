@@ -293,6 +293,30 @@ def test_pr_5197_materials_of_a_bundle_pull_merges_without_the_external_drivers(
     assert used and all("merge.pr.driver=" in options for options in used)
 
 
+def test_pr_5197_materials_of_a_bundle_pull_check_the_production_commit_of_the_queried_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 5197 の r3-8: まとめの PR の資料は、設定と同じ照会で読んだ本番ブランチの先頭を、取得した手元の参照と照らしてから、その SHA で
+    設定を読み、版数を確かめる。照会の後に本番ブランチが進み、取得した参照が照会と違えば、資料を作らずに止まる。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    target = dataclasses.replace(_trunk_target(), pr=90)
+    config = assemble.read_config(hub, target)
+    tips: list[str] = []
+    real = assembled_pulls.require_bundle_kept
+    monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda g, repo, tip, *rest: tips.append(tip) or real(g, repo, tip, *rest))
+    assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
+    assert config.base_sha and tips == [config.base_sha]
+    git_sandbox.sh(work, "switch", "-q", "--detach", "origin/main")
+    moved = commit_files(work, {"docs/later.md": "later\n"}, "照会の後に本番が進んだ")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{moved}:refs/heads/main")
+    with pytest.raises(assemble.AssembleError, match="照会で読んだ"):
+        assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
+
+
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
     """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
     facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]

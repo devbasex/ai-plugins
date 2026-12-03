@@ -3,6 +3,7 @@
 - `open_releases`: 本番ブランチ宛てに開いている、組み立てが作った PR（二重に組まない）
 - `require_kept`: まとめの PR が版数を変えていないこと（公開と同じ読み方の `tagging.bundle_drift`）
 - `require_bundle_kept`: 既にあるまとめの PR の今の HEAD を本番ブランチへ入れても版数が変わらないこと
+- `pinned_tip`: 承認資料の設定と同じ照会で読んだ本番ブランチの先頭を、取得した手元のコミットと照らす
 """
 
 from __future__ import annotations
@@ -50,6 +51,18 @@ def require_kept(repo_git: git_mod.Git, repo_name: str, before: str, after: str,
         raise AssembleError(f"{what}が版数を変えていないことを確かめられない: {exc}") from None
     if drift:
         raise AssembleError(f"{what}が版数を変えている（{tagging.drift_text(drift)}）。{hint}")
+
+
+def pinned_tip(repo_git: git_mod.Git, ref: str, queried: str) -> str:
+    """承認資料の設定と同じ照会で読んだマージ先の先頭 `queried` を、取得した手元の参照 `ref` と照らした SHA（PR 5197 の r3-8）。
+
+    資料に載せる設定と、資料を作る・版数を確かめる本番ブランチのコミットを同じにする。参照を後から引き直すと、その間に別の
+    作業場所の取得で参照が進み、承認者に示した設定と別のコミットで確かめうる。照会で読めない・違えば `AssembleError`（打ち直す）。"""
+    got = repo_git.rev_parse(ref)
+    if got != queried:
+        shown = queried[:12] or "読めない"
+        raise AssembleError(f"設定の照会で読んだマージ先の先頭（{shown}）と、取得した {ref}（{got[:12]}）が違う。打ち直す")
+    return got
 
 
 def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, until: str, number: int) -> None:

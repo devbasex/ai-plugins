@@ -39,6 +39,8 @@ class ConfigPair(NamedTuple):
     strict_protected: bool
     # マージ先に従来のブランチ保護があるか（`merge.method` の確かめで、規則の無い `strict` の早送りと分ける。#4795）
     protected: bool = False
+    # 同じ応答で読んだマージ先の先頭のコミットの SHA（読めなければ空。承認資料の設定と同じコミットで確かめる。PR 5197 の r3-8）
+    base_sha: str = ""
 
 
 class BaseConfig(NamedTuple):
@@ -77,6 +79,7 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
         "pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}",
         "default": "defaultBranchRef { name }",
         "strict": f"ref(qualifiedName: {ref}) {{ branchProtectionRule {{ requiresStrictStatusChecks }} }}",
+        "tip": f"ref(qualifiedName: {ref}) {{ target {{ oid }} }}",
     }
 
 
@@ -103,6 +106,8 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigP
     default = got.get("default")
     strict = got.get("strict")
     rule = strict.get("branchProtectionRule") if isinstance(strict, dict) else None
+    tip = got.get("tip")
+    target = tip.get("target") if isinstance(tip, dict) else None
     return ConfigPair(
         base,
         github_merge.file_in(base.repo, got.get("head")),
@@ -110,6 +115,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigP
         text_of(default.get("name")) if isinstance(default, dict) else "",
         isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
         isinstance(rule, dict),
+        text_of(target.get("oid")) if isinstance(target, dict) else "",
     )
 
 

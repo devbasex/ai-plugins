@@ -201,6 +201,7 @@ class _Run:
     pulled: Optional[units.Pins] = None  # 入れたスプリントの PR（`pull_pins.pin_pulls`。組んだ HEAD が全部を含むかを送る前に確かめる。I1）
     # PR を入れて組むときの、固定した本番ブランチの先頭の設定（PR 5177 の r1-1・r2-1・r7-7）。入れた PR の設定は使わない
     decl: Optional[decl_mod.NdfSettings] = None
+    tip: Optional[str] = None  # まとめの PR（`--pr`）の、照会と照らした本番ブランチの先頭（`assembled_pulls.pinned_tip`）
 
 
 class _Span(NamedTuple):
@@ -383,7 +384,9 @@ def _bumps_of(
         return []
     if pull is not None:
         if route_decide.is_bundle_pull(run.setting.strategy, pull.head_ref):
-            assembled_pulls.require_bundle_kept(scope.repo_git, run.hub.repo, run.target.ref(pull.base_ref), scope.until, pull.number)
+            assembled_pulls.require_bundle_kept(
+                scope.repo_git, run.hub.repo, run.tip or run.target.ref(pull.base_ref), scope.until, pull.number
+            )
             return []
         return _pulled_plan(scope, run, change_list, decl, pull)
     try:
@@ -763,7 +766,9 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
         span = _pull_span(repo_git, target, setting.kind, config.pull)
         if setting.kind == SpanKind.PR:
             return _facts(root, run, span).facts
-        run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, setting.strategy))
+        bundle = route_decide.is_bundle_pull(setting.strategy, config.pull.head_ref)
+        tip = assembled_pulls.pinned_tip(repo_git, target.ref(config.pull.base_ref), config.base_sha) if bundle else None
+        run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, tip), tip=tip)
         with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
             return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull, local_git=work.git).facts
     if setting.kind == SpanKind.UNITS:
@@ -780,18 +785,17 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
 
 
 def _assembled_settings(
-    repo_git: git_mod.Git, target: Target, until: str, pull: release_config.PullState, strategy: Strategy
+    repo_git: git_mod.Git, target: Target, until: str, pull: release_config.PullState, pinned: Optional[str]
 ) -> Optional[decl_mod.NdfSettings]:
     """既にある版上げの PR を `--prs` で組んだとき、組み立てで使ったリリースの設定（版上げのコミットの `Ndf-Settings-From` の行が
     指す本番ブランチのコミットの設定）。行が無ければ None で、呼び手は PR の HEAD の設定を読む（PR 5177 の r7-6）。
 
     版上げのコミットは、マージ先の HEAD から PR の HEAD までを first-parent で辿り、「含む PR」の行を持つ最も新しいコミットである
-    （組み立ての後に直しのコミットを積んでも読む）。"""
+    （組み立ての後に直しのコミットを積んでも読む）。まとめの PR には版上げのコミットが無いので、入れた PR の設定は使わず、照会と
+    照らした本番ブランチの先頭 `pinned` の設定を読む（PR 5197 の r3-8）。"""
+    if pinned is not None:
+        return decl_mod.load_at(repo_git, pinned)
     tip = repo_git.rev_parse(target.ref(pull.base_ref))
-    if route_decide.is_bundle_pull(
-        strategy, pull.head_ref
-    ):  # まとめの PR には版上げのコミットが無い。入れた PR の設定は使わず、本番の設定を読む
-        return decl_mod.load_at(repo_git, tip)
     messages = repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0")
     approved = next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
     sha = record_decide.settings_from_message(approved) if approved is not None else None
