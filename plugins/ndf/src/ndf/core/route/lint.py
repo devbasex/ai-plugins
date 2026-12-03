@@ -307,7 +307,7 @@ def _project_of(read: Optional[tuple[Path, object]]) -> Mapping[str, Any]:
 
 
 def _lint_section(project: Mapping[str, Any]) -> tuple[Mapping[str, Any], list[scoped.LintSuite]]:
-    """設定の `test` の節（辞書でなければ空）と、そこから取り出した静的解析の suite（`scoped.lint_suites`）。"""
+    """設定の `test` のセクション（辞書でなければ空）と、そこから取り出した静的解析の suite（`scoped.lint_suites`）。"""
     test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
     return test, scoped.lint_suites(test)
 
@@ -397,7 +397,7 @@ def promote_stamp(pending: Pending) -> None:
     lint_pending.settled(pending)
 
 
-def _decoded(value: object) -> str:
+def _output_text(value: object) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", "replace")
     return value if isinstance(value, str) else ""
@@ -416,11 +416,11 @@ def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *
     try:
         done = box.runner(suite.command, box.cwd, timeout, suites=box.declared, env=box.env)
     except subprocess.TimeoutExpired as exc:
-        out = redact_output(_decoded(exc.stdout) + _decoded(exc.stderr))
+        out = redact_output(_output_text(exc.stdout) + _output_text(exc.stderr))
         _write_log(log, f"{out}上限 {timeout:g} 秒を超えた\n", append)
         return replace(base, timed_out=True, limit=timeout, seconds=box.clock() - started)
     seconds = box.clock() - started
-    _write_log(log, redact_output(_decoded(done.stdout) + _decoded(done.stderr)), append)
+    _write_log(log, redact_output(_output_text(done.stdout) + _output_text(done.stderr)), append)
     code = done.returncode
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)

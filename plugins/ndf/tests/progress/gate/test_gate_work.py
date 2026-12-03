@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf import cli, contracts, identity
+from ndf import child_command, contracts, identity
 from ndf.contracts import causes, result, worker_kinds, worker_paths
 from ndf.core import route, worker
 from ndf.progress import command, definition, gate, invoke, model
@@ -195,7 +195,7 @@ def test_ndf_answer_work_writes_the_prompt_then_hands_the_arguments_to_worker_ru
     st = state.stat()
     # #4029: src は置き換えた先の argv（sys.path）で渡す。PYTHONPATH には入れない。標準出力の文字コードは今のものを写す
     want = gate.work_argv("fix", state, Path("/w"), prompt_file=held, result_dir_id=(st.st_dev, st.st_ino))
-    assert code == 0 and held.startswith("/dev/fd/") and argv == cli.ndf_command("worker", *want, keep_streams=True)
+    assert code == 0 and held.startswith("/dev/fd/") and argv == child_command.ndf_command("worker", *want, keep_streams=True)
     assert "\n- 作業場所: /w\n" in handed and "別の指示" not in handed
 
 

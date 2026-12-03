@@ -40,6 +40,11 @@
     {"version": 36, "sha256": "25c15ad41ba61fbd86dd620b0f41230de9deb319f582164731e304b7cc620a63"},
     {"version": 37, "sha256": "48d7d00e8712de0bf3eab74190c43990fb3ee7f56781588a8d20763cbb67f4b9"},
     {"version": 38, "sha256": "0cbdf78b0a6b7ce45c3085e9b1ae7a7e4fcfa9bde0dde14ba10f50e2e898790d"},
-    {"version": 39, "sha256": "b7c369e3b96df9100df446e30fb8a7fb342a9ef292094468156186583e30208a"}
+    {"version": 39, "sha256": "9a41c90d40ba2a6786989f0cf5faee0438adeecbc022c19e21f6ba7800f9d080"},
+    {"version": 40, "sha256": "bab4cf738bebb14cb25eaa68ad7b97fe68f9ccc77ea049b1f1516c44412eb13a"},
+    {"version": 41, "sha256": "edc76cef48606ad4e2e35254b82d5e0a4750bafcacf40deb08ee983d491abd5e"},
+    {"version": 42, "sha256": "32d14842e99114ab6e224bde068daca51b22c7df4267c74e6491cf9d29eb88d1"},
+    {"version": 43, "sha256": "86b0fe9c3c3d8136fcfc8e7d7c20b358f9e3cca7290dfcdd333b9baca139f628"},
+    {"version": 44, "sha256": "5b16791530433470607cce64fb08e3ae04d1ff3319b990609df4387f387e6315"}
   ]
 }

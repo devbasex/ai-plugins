@@ -3970,9 +3970,15 @@
     {
       "term": "版上げの PR",
       "context": "ndf-release",
-      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数（と設定の手順が書くファイル）だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
+      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-3672-design.md"
+      "pending_source": "issues/issue-5119-design.md"
+    },
+    {
+      "term": "まとめの PR",
+      "context": "ndf-release",
+      "meaning": "並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない",
+      "pending_source": "issues/issue-5119-design.md"
     },
     {
       "term": "条件の Skill",
@@ -7926,6 +7932,18 @@
       "pending_source": "issues/issue-5099-design.md"
     },
     {
+      "term": "固定先",
+      "context": "ndf-release",
+      "meaning": "組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
+      "term": "自己外し",
+      "context": "ndf-release",
+      "meaning": "NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
       "term": "バージョンの保存先",
       "context": "ndf-release",
       "meaning": "リリースの単位のバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ",
@@ -8792,8 +8810,16 @@
     {
       "term": "実装の待ち",
       "context": "ndf-parallel",
-      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
+      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態",
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
+      "pending_source": "issues/issue-5101-design.md"
+    },
+    {
+      "term": "後ろの行の after",
+      "context": "ndf-parallel",
+      "meaning": "レーンの行 1 つ（基準の行）を指して持つ `after`。基準の行より後ろに並ぶ行だけが、実装のフェーズの前（開発ループの行では行を始める前）に待つ。基準の行とそれより前の行は待たない。中ほどの行を `lane add --replace` で移したときに、移した行を基準にして書く",
+      "code": "tail_after",
+      "pending_source": "issues/issue-5101-design.md"
     },
     {
       "term": "空いた時間にやることの一覧",

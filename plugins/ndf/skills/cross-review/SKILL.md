@@ -97,7 +97,7 @@ PR を**読むだけの相手役（既定は codex と kiro）**にレビュー�
 次のときは打ち直さずに異常終了とする。
 
 - `work_stopped`・`test_failed`・`deps_missing`・`mvv_unresolved`・`mvv_record_failed`・`precondition`・`invalid` で止まった
-- `incomplete` で、予備延長枠を使い切った（欠けの種類 `no_extension_round`）
+- `incomplete` で、予備延長枠を使い切り（欠けの種類 `no_extension_round`）、未解決の指摘か `critical` が残る。未解決が 0 件・`critical` が無く CI が通るなら、呼び出した AI が読まれていない差分を読んで責了とし、人へ戻さない（[docs/03](docs/03-rounds-and-tests.md) の「延長ラウンド」）
 
 詳細は `docs/` 配下に分割している。収束ループは `ndf cross-review run` が回す:
 
@@ -181,7 +181,7 @@ ndf cross-review run --pr <PR> --base <マージ先のブランチ> [--worktree 
 | --- | --- | --- |
 | `ok` | 終わり方に欠けが無い（収束・責了、または上限・振動・誤りで終わったが欠け 0 件。理由は `decisions`） | `items`・`metrics`・`decisions`・`outputs` を「作業完了報告」へ写す |
 | `stopped`・`incomplete` | 未解決の指摘・扱わなかった足すべき内容・理由の無い見送りが残る（`gaps`） | `gaps` を報告する。続けるなら同じコマンドを打ち直す（延長ラウンドが 1 つ回る） |
-| `stopped`・`incomplete`（`gaps` に `no_extension_round`） | 延長ラウンドが要るのに予備延長枠が残らない。相手役も修正担当も起動していない | 打ち直さずに人へ戻す。既定の区分で承認ゲートの変更要求の後なら `--gate-rejections` を渡して打ち直す。名前付きの区分には足せない（延長枠は `cross-review.extension-rounds` だけ） |
+| `stopped`・`incomplete`（`gaps` に `no_extension_round`） | 延長ラウンドが要るのに予備延長枠が残らない。相手役も修正担当も起動していない | 打ち直さない。未解決が 0 件・`critical` が無く CI が通るなら、読まれていない差分（最後の修正と後のコミット）を呼び出した AI が読み、責了として次へ進む（レーンでは `ndf lanes decided` で記録し、利用者へ問わない）。未解決か `critical` が残れば人へ戻す。既定の区分で承認ゲートの変更要求の後なら `--gate-rejections` を渡して打ち直す。名前付きの区分には足せない（延長枠は `cross-review.extension-rounds` だけ） |
 | `stopped`・`test_failed` | 修正担当に直させても関連するテストが失敗する（コマンドは `items` の `kind: test`） | 直すものを人へ戻す。直してコミットし、head ブランチへ push してから、同じコマンドを打ち直す（`run` は人が足したコミットを送らないことがある） |
 | `stopped`・`wait_timeout` / `infra_wait` | テストのスロットの空きを待ちきれない・メモリの見張りがテストを止めた | 同じ HEAD で打ち直すと、そのラウンドテストから続く |
 | `stopped`・`deps_missing` | テストのコマンドを起動できない（実行ファイルが無い・終了コード 126 か 127） | 依存を用意して打ち直す。手元で実行できないリポジトリは、マージ先の設定から `scope_command` を外す |
