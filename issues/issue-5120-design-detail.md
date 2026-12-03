@@ -121,7 +121,7 @@ experimental/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `unreviewed_fix` | `rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> bool` | ラウンドの記録に、相手役がまだ読んでいない修正が実際に残っているか。`_fixed_critical(row)` が真で、かつ `fix.commit` が空でなく、そのラウンドが読んだ `head` と違うときだけ真。修正担当が全件を見送ってコミットが進まなかったラウンドは偽。`reserve_short`・`first_extend`・`next_slot` の誤りの検知と、`finish_decide` の `unreviewed_fix` の欠けが共有する |
+| `unreviewed_fix` | `rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> bool` | ラウンドの記録に、相手役がまだ読んでいない修正が実際に残っているか。重要度は見ない。`fix` と `test_fixes` の記録のうち、報告したコミット（`commit`）か送ったコミット（`pushed`）のどれかが、そのラウンドが読んだ `head` と違えば真（`advanced` が偽の記録は `pushed` だけを見る）。修正担当が全件を見送ってコミットが進まず、何も送らなかったラウンドは偽。延長枠切れの `unreviewed_fix` の欠けは、最後のラウンドが責了で終わっておらず、これが真なら付ける。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、これに critical の条件を加えた `fixed_critical` を使う |
 | `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次の 2 つがそろうときに真を返す。(1) 区分（`--round-pool` で分けたラウンドの数え方の単位）の最後のラウンドが、critical と同じに扱う指摘（critical・重要度が無いか尺度に無い指摘・直すか見送るかが決まっていない `--findings` の項目。設計書の失敗の表）を修正担当に直させた。(2) その修正をレビューする AI（相手役）が読むための延長ラウンドが、予備延長枠に残っていない。修正の無いラウンドでテストだけが止まった記録では偽を返す |
 | `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を示した値以上にし、同じ区分を指定して再実行することである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
