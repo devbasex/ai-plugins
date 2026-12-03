@@ -14,7 +14,6 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
-from ndf.adapters import github_pulls
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
 from ndf.core import production_merge
 
@@ -105,10 +104,11 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
     （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。"""
     selections = _selections(number, base_ref, head_sha)
-    for i, sha in enumerate(extra):
-        selections[github_merge.version_alias(i)] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
+    aliases = [github_merge.version_alias(i) for i in range(len(extra))]
+    for alias, sha in zip(aliases, extra):
+        selections[alias] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
     # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
-    tolerate: dict[str, Any] = {"tolerate": [github_merge.version_alias(i) for i in range(len(extra))]} if extra else {}
+    tolerate: dict[str, Any] = {"tolerate": aliases} if extra else {}
     if every_error:
         tolerate["every_error"] = True
     base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
@@ -131,7 +131,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
         text_of(default.get("name")) if isinstance(default, dict) else "",
         isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
         isinstance(rule, dict),
-        tuple(github_pulls.blob_text(got.get(github_merge.version_alias(i))) for i in range(len(extra))),
+        github_merge.versions_of(got, len(extra)),
     )
 
 
