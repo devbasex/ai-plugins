@@ -593,9 +593,12 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
 
 
 def _stuck_returning(spec: Mapping[str, Any], bundle: Bundle, generation: Optional[int], expect: str, why: str) -> dict[str, Any]:
-    """残りの起動を止める `release_stuck`（並びは残すリクエスト）を開き、同じ排他の中で出し直しも書く。"""
+    """残りの起動を止める `release_stuck`（並びは残すリクエスト）を開き、同じ排他の中で出し直しも書く。
+
+    出し直しがあるときだけ、結果に `returned`（書いたリクエストのキー）を足す。無ければ、ほかの止まりと同じ形のまま返す。
+    """
     got = _stuck_without_pr(spec, generation, expect, list(bundle.kept), why, bundle.returned)
-    return {**got, table.RETURNED: sorted(bundle.returned)} if got.get("ok") else got
+    return {**got, table.RETURNED: sorted(bundle.returned)} if got.get("ok") and bundle.returned else got
 
 
 def _dispatch(
