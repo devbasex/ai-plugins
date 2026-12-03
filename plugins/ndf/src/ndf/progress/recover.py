@@ -175,7 +175,8 @@ def _open_dir(folder: Path) -> int:
     try:
         return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        # リンクは O_NOFOLLOW で ELOOP になるが、O_DIRECTORY と組むと Linux は ENOTDIR を返す
+        if exc.errno == errno.ELOOP or (exc.errno == errno.ENOTDIR and folder.is_symlink()):
             raise Blocked(LINKED) from None
         raise
 
