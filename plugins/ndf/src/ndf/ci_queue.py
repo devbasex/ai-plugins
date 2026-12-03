@@ -415,7 +415,8 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
     group = release_config.read_queue_group(hub, number, base, args.group_head, args.group_base, head)
     # まとめの PR の版数は、キューへ入れた主体によらず確かめる（`release-steps merge` の `Lander` は承認との結び付けを記録せず、
     # 結び付けの無い項目は下の `_unbound` で照らさずに通るため。PR 5197 の r1-2）
-    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head) or grouping_refusal(group)
+    handles = functools.partial(_base_handles_bundles, group.base_text)
+    drift = bundle_refusal(hub, group.pull.head_ref, args.group_head, handles) or grouping_refusal(group)
     if drift is not None:
         return _fail(number, drift)
     entry, seen = _binding(hub, number, group.pull.enqueued_at)
@@ -446,23 +447,42 @@ def _group_source(repo: str) -> str:
     return f"{_server()}/{repo}.git"
 
 
-def _group_env() -> Mapping[str, str]:
-    """グループのコミットを取得する git に渡す環境変数。認証はワークフローがすでに渡している `GH_TOKEN` を、引数でなく環境変数で渡す。"""
-    credential = base64.b64encode(f"x-access-token:{github_mod.token()}".encode()).decode()
-    return {
+def _group_auth() -> tuple[Mapping[str, str], tuple[str, ...]]:
+    """グループのコミットを取得する git（`fetch` の 1 回だけ）に渡す環境変数と、結果の文から伏せる値（`GH_TOKEN` とその変換値）。
+
+    認証はワークフローがすでに渡している `GH_TOKEN` を、引数でなく環境変数で渡す。Git のトレースが認証のヘッダーを出さないよう、
+    呼び手の環境によらず伏せる（`GIT_TRACE_REDACT`）。"""
+    raw = github_mod.token()
+    credential = base64.b64encode(f"x-access-token:{raw}".encode()).decode()
+    header = f"Authorization: basic {credential}"
+    env = {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"http.{_server()}/.extraheader",
-        "GIT_CONFIG_VALUE_0": f"Authorization: basic {credential}",
+        "GIT_CONFIG_VALUE_0": header,
+        "GIT_TRACE_REDACT": "1",
     }
+    return env, (header, credential, raw)
+
+
+def _fetch_group(scratch: Mapping[str, str], cwd: Path, source: str, group_head: str) -> None:
+    """一時のリポジトリ（環境変数 `scratch`）へ、グループのコミット `group_head` を深さ 2 で取得する。認証は取得のこの 1 回だけに渡し、
+    失敗の文（Git の標準エラーとトレース）から認証の値を伏せてから `GitError` にする。"""
+    auth, secrets = _group_auth()
+    args = ["fetch", "--quiet", "--depth=2", "--", source, group_head]
+    done = git_mod.run_git(args, cwd, env={**scratch, **auth})
+    if done.returncode != 0:
+        detail = done.stderr.strip()
+        for secret in sorted(filter(None, secrets), key=len, reverse=True):
+            detail = detail.replace(secret, "***")
+        raise git_mod.GitError(git_mod.mask_urls(f"git fetch が失敗（終了コード {done.returncode}）: {detail}"))
 
 
 def _scratch_env(git_dir: Path) -> dict[str, str]:
-    """一時のリポジトリ `git_dir` だけを読み書きする git の環境変数（取得の認証の `_group_env` を含む）。
+    """一時のリポジトリ `git_dir` だけを読み書きする git の環境変数（取得の認証は含めない。`_fetch_group` が取得の 1 回だけに渡す）。
 
     呼び手の `GIT_DIR`・`GIT_OBJECT_DIRECTORY` などを引き継ぐと、`git init` と浅い取得が利用者のリポジトリの取得の情報と浅い履歴の
     境界を書き換えるので、Git ディレクトリ・オブジェクト・浅い履歴のファイルの保存先をすべてここに固定する（PR 5197 の r1-13）。"""
     return {
-        **_group_env(),
         "GIT_DIR": str(git_dir),
         "GIT_COMMON_DIR": str(git_dir),
         "GIT_OBJECT_DIRECTORY": str(git_dir / "objects"),
@@ -474,34 +494,45 @@ def _scratch_env(git_dir: Path) -> dict[str, str]:
     }
 
 
-def bundle_refusal(hub: GitHub, head_ref: str, group_head: str) -> Optional[str]:
+def bundle_refusal(hub: GitHub, head_ref: str, group_head: str, handles: Callable[[], bool] = lambda: True) -> Optional[str]:
     """まとめの PR（#5119）のグループが、本番ブランチの版数を変えるなら、失敗の理由の文（変えない・まとめの PR でなければ None）。
 
     グループのコミットは GitHub が本番ブランチへそのまま進めるコミットなので、そのコミットとその第 1 親を、`tagging.bundle_drift` で
     比べる。第 1 親は同じグループの先の項目を含むので、`merge_group.base_sha` とは比べない。今のマージ先のブランチを読み直さないので、
     同じ項目を検査し直しても同じ結果になり、GitHub への照会も増えない（PR 5197 の r1-10・r1-11）。
 
-    ブランチ名がまとめの書式なら、設定によらず必ず確かめる。第 1 親の設定がまとめの PR の対象外（`route_decide.is_bundle_pull` が偽）
-    なら、版数の確かめを省いて通さずに拒む（`Lander` もこの設定ではまとめの書式の PR を入れない）。分類を `merge_group.base_sha` の
-    設定で決めると、GitHub がグループを作り直したときに最新のマージ先を使うので、投入の後に設定を変える項目が先に本番へ入ると、
-    まとめの PR として承認された項目が確かめを省かれる（PR 5197 の r2-3・r3-2）。第 1 親の設定は git の 1 回の起動で読み、
-    `bundle_drift` へ渡して読み直さない（PR 5197 の r2-12）。確かめられなければ失敗にする。ブランチ名がまとめの書式でなければ何も
-    取得しない。一時のリポジトリはこの関数が作った場所だけを消す。"""
+    まとめの PR かは 2 つの設定で決める。マージ先（`merge_group.base_sha`）の設定がまとめの PR を扱わなければ（`handles()` が偽。
+    読めなければ確かめられないとして失敗にする）、
+    まとめの書式の名前のブランチも通常の PR なので、何も取得せずに通す（まとめの機能を使わないプロジェクトの通常の PR を、名前だけで
+    拒まない）。扱うなら、ブランチ名がまとめの書式の項目は必ず確かめる。第 1 親の設定がまとめの PR の対象外
+    （`route_decide.is_bundle_pull` が偽）なら、版数の確かめを省いて通さずに拒む（同じグループの先の項目が設定を変えた場合。`Lander`
+    もこの設定ではまとめの書式の PR を入れない）。組み立ての時の分類は記録していないので、設定の変更が先に本番へ入って GitHub が
+    グループを作り直し、マージ先の設定もまとめの PR を扱わなくなった項目は、通常の PR として通る。第 1 親の設定は git の 1 回の起動で
+    読み、`bundle_drift` へ渡して読み直さない。確かめられなければ失敗にする。一時のリポジトリはこの関数が作った場所だけを消す。"""
     if names_decide.bundle_numbers(head_ref) is None:
         return None
     try:
+        if not handles():
+            return None
         with tempfile.TemporaryDirectory(prefix="ndf-queue-check-") as tmp:
             env = _scratch_env(Path(tmp) / "repo.git")
             repo_git = git_mod.Git(Path(tmp), functools.partial(git_mod.run_git, env=env), env)
             repo_git.run("init", "--quiet")
-            repo_git.run("fetch", "--quiet", "--depth=2", "--", _group_source(hub.repo), group_head)
+            _fetch_group(env, Path(tmp), _group_source(hub.repo), group_head)
             base = f"{group_head}^1"
             parent = branch_strategy.load_at_commit(repo_git, base)
             if not route_decide.is_bundle_pull(parent, head_ref):
                 why = route_decide.bundle_pull_unsupported(parent)
                 return f"まとめの PR の書式の項目が、グループのマージ先の設定ではまとめの PR の対象外（{why}）。組み立て直す"
             drift = tagging.bundle_drift(repo_git, hub.repo, base, group_head, parent)
-    except (GitHubError, git_mod.GitError, branch_strategy.StrategyError, store_mod.StoreError, plugins_mod.PluginsError) as exc:
+    except (
+        ValueError,
+        GitHubError,
+        git_mod.GitError,
+        branch_strategy.StrategyError,
+        store_mod.StoreError,
+        plugins_mod.PluginsError,
+    ) as exc:
         return f"まとめの PR が版数を変えないことを確かめられない: {exc}"
     if drift:
         return f"まとめの PR のグループのコミットが版数を変えている（{tagging.drift_text(drift)}）。版数の変更はスプリントの PR から外し、組み立て直す"

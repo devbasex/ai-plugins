@@ -132,12 +132,14 @@ def unhandled_reason(strategy: Strategy, production: str, base_ref: str, head_re
     """CD の workflow が PR（マージ先 `base_ref`・head `head_ref`）を扱わない理由（`release-steps approval-check` と同じ規則）。
     扱うなら None。`production` は本番ブランチ（`approval-check` は workflow が渡す値、`cd_handles` は設定の値）。
 
-    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）だけである（#3672）。"""
+    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）と、まとめの PR
+    （`is_bundle_pull`。#5119）だけである（#3672）。まとめの PR も承認の対象なので、`approval-check` と主体の決定（`merger_of`）が
+    同じ規則で扱い、承認のコメントで CD が起動する設定ではまとめの PR も CD が入れる。"""
     if base_ref != production:
         return f"本番ブランチ {production} 宛てでない（{base_ref}）"
     formats = names_decide.formats_of(strategy.section["release"])
-    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref):
-        return f"版上げの PR でない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
+    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref) and not is_bundle_pull(strategy, head_ref):
+        return f"版上げの PR でもまとめの PR でもない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
     return None
 
 

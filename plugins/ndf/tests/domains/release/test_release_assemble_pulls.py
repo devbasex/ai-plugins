@@ -85,7 +85,13 @@ def _trunk_hub(tmp_path: Path, heads: dict[int, str]) -> FakeHub:
     hub = FakeHub(node_data={n: _node(n, h) for n, h in heads.items()}, origin=tmp_path / "origin.git")
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 90, "html_url": "https://example.invalid/pull/90"}
     hub.responses[("PATCH", "/repos/o/r/issues/90")] = {"html_url": "https://example.invalid/pull/90"}
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [_queue_rule("ALLGREEN")]
     return hub
+
+
+def _queue_rule(grouping: str) -> dict:
+    """本番ブランチの merge queue の規則（グループの方式 `grouping`）。"""
+    return {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": grouping}}
 
 
 def _pins(heads: dict[int, str]) -> tuple[assemble.PullPin, ...]:
@@ -206,6 +212,19 @@ def test_issue_5119_child_pull_first_still_lists_the_parent(tmp_path: Path) -> N
 
 def _remote_subjects(work: Path, branch: str) -> list[str]:
     return git_sandbox.sh(work, "log", "--first-parent", "--format=%s", f"origin/main..origin/{branch}").strip().split("\n")
+
+
+@pytest.mark.parametrize("rules", [[_queue_rule("HEADGREEN")], []])
+def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_cannot_take_it(tmp_path: Path, rules: list[dict]) -> None:
+    """上げる単位が無いとき、本番ブランチの merge queue のグループの方式が `ALLGREEN` でなければ（キューが無い場合を含む）、承認の後に
+    キューへ入れられないので、まとめの PR を作らずに理由を添えて止まる（利用者へ示さない）。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    hub = _trunk_hub(tmp_path, heads)
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = rules
+    with pytest.raises(assemble.AssembleError, match="ALLGREEN"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+    assert "release/bundle-12" not in git_sandbox.sh(work, "ls-remote", "origin")
 
 
 def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: Path) -> None:
@@ -557,6 +576,20 @@ def test_pr_5177_fsmonitor_and_filters_replaced_by_a_pull_do_not_run_while_assem
     (work / "pa" / "x.py").write_text("y\n", encoding="utf-8")
     git_sandbox.sh(work, "add", "--all")
     assert {".tools/fsmon", ".tools/filter"} <= set(marker.read_text(encoding="utf-8").split())
+
+
+def test_pr_5197_drivers_only_in_the_temporary_worktree_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """条件付きの設定（`includeIf.gitdir`）で一時の作業場所の中だけに現れるフィルターとマージの駆動も、承認前の PR を入れた作業場所の
+    取り出し・マージ・追加・コミットのどれでも起動しない（打った作業場所で読む設定には現れないので、作業場所の中でも読んで空にする）。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    extra = tmp_path / "worktree-only.cfg"
+    for key in ("filter.pr.clean", "filter.pr.smudge", "merge.pr.driver"):
+        git_sandbox.sh(work, "config", "--file", str(extra), key, git_sandbox.sh(work, "config", key, strip=True))
+        git_sandbox.sh(work, "config", "--unset", key)
+    git_sandbox.sh(work, "config", "includeIf.gitdir:**/worktrees/**.path", str(extra))
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "merge-base", "--is-ancestor", heads[12], built.facts.head)
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
 
 
 def test_pr_5177_a_required_filter_stops_assembling_without_running_it(tmp_path: Path) -> None:

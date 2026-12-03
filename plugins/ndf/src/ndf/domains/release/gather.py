@@ -35,6 +35,8 @@ PULL_SELECTION = (
 UNREAD_CHECKS = "100 件を超えて読めていないチェック"
 # first-parent の各コミットを読む形（SHA・親・件名を NUL で区切る）
 _LOG_FORMAT = "--format=%H%x00%P%x00%s"
+# マージの内側（`<第 1 親>..<第 2 親>`）ごとに読んだ first-parent の行（`included_commits` の `inner`）
+Inner = dict[str, list[list[str]]]
 
 
 class OutsideSpan(NamedTuple):
@@ -144,7 +146,7 @@ def included_commits(
     until: str,
     production: str,
     formats: names_decide.NameFormats,
-    inner: Optional[dict[str, list[list[str]]]] = None,
+    inner: Optional[Inner] = None,
 ) -> dict[int, str]:
     """範囲の含む PR の番号から、件名にその番号を読んだコミットの SHA への対応。
 

@@ -581,17 +581,17 @@ def _reached(head_section: Mapping, merge: _Merge, head: str, target: Target) ->
 
 
 def _eligible_outside(
-    scope: gather.Scope, run: _Run, published: gather.RemoteTags, commits_by_since: Mapping[str, dict[int, str]], representative: str
+    scope: gather.Scope, run: _Run, published: gather.RemoteTags, by_since: Mapping[str, dict[int, str]], unit: str, inner: gather.Inner
 ) -> dict[int, str]:
     """単位の外の PR を集める範囲（`gather.outside_span`）の PR の番号からコミットの SHA への対応（除く番号を外したもの）。
 
-    範囲の起点が `commits_by_since` にあれば、読んだコミットをそのまま使う。"""
+    範囲の起点が `by_since` にあれば読んだコミットを使い、無ければ `_included` と同じ `inner` を渡して重なるマージの内側を読み直さない。"""
     hub, target, setting = run.hub, run.target, run.setting
     lookup = gather.BumpLookup(setting.formats, target.remote, target.production, setting.strategy.section["merge"], published)
-    span = gather.outside_span(scope, hub, setting.kind, lookup, scope.since_by_unit[representative])
-    reached = commits_by_since.get(span.start)
+    span = gather.outside_span(scope, hub, setting.kind, lookup, scope.since_by_unit[unit])
+    reached = by_since.get(span.start)
     if reached is None:
-        reached = gather.included_commits(scope.repo_git, span.start, scope.until, target.production, setting.formats)
+        reached = gather.included_commits(scope.repo_git, span.start, scope.until, target.production, setting.formats, inner)
     return {n: sha for n, sha in reached.items() if n not in span.excluded}
 
 
@@ -674,7 +674,7 @@ def _included(
 
     `scope.repo_git` はリモートに触れられる打った作業場所である（直前の終点の取得が相対パスのリモートを解決する）。"""
     target, setting = run.target, run.setting
-    inner: dict[str, list[list[str]]] = {}  # 起点ごとの範囲で、同じマージの内側を読み直さない
+    inner: gather.Inner = {}  # 起点ごとの範囲で、同じマージの内側を読み直さない
     commits_by_since = {s: gather.included_commits(scope.repo_git, s, scope.until, target.production, setting.formats, inner) for s in used}
     by_unit = {p.plugin: frozenset(commits_by_since[scope.since_by_unit[p.plugin]]) for p in planned}
     # 版上げの PR を組む設定だけ変更点を組む。上げる単位が無い（まとめの PR）なら、単位ごとに組まず、範囲の含む PR を載せる
@@ -684,7 +684,7 @@ def _included(
     numbers = {n for got in (by_unit if composing else commits_by_since).values() for n in got}
     if setting.kind == SpanKind.PR and target.pr is not None:
         numbers.add(target.pr)
-    eligible = _eligible_outside(scope, run, published, commits_by_since, representative) if composing else {}
+    eligible = _eligible_outside(scope, run, published, commits_by_since, representative, inner) if composing else {}
     fetched = {f.number: f for f in gather.pull_facts(run.hub, sorted(numbers | set(eligible)))}
     placement = placement_mod.Placement({}, (), ())
     if composing:
@@ -926,8 +926,8 @@ def _build_bundle(
     """上げる単位が無いとき、版上げのコミットを足さずに、スプリントの PR を入れた最後のマージコミットをまとめのブランチ
     （`names_decide.bundle_branch`）へ送る。返すのはブランチ名・None（バージョンを上げない）・PR の題・資料の材料。
 
-    まとめの PR は版数を変えない PR である。保存先が版数をファイルで持つなら、送る前に本番ブランチの先頭と比べ（公開と同じ
-    `tagging.versions_changed`）、変わっていれば PR を作らずに止まる（公開はタグを作るのに、リリース記録を書かない PR にしない）。"""
+    まとめの PR は版数を変えない PR である。送る前に本番ブランチの先頭と比べ（`assembled_pulls.require_kept` が `tagging.bundle_drift`
+    を呼ぶ）、変わっていれば PR を作らずに止まる（公開はタグを作るのに、リリース記録を書かない PR にしない）。キューへ入れられない構成でも止まる。"""
     target = run.target
     pulled = run.pulled
     if pulled is None or not pulled.units:
@@ -935,6 +935,7 @@ def _build_bundle(
     numbers = sorted(int(name.lstrip("#")) for name, _, _ in pulled.units)
     branch = names_decide.bundle_branch(numbers)
     title = included_decide.BUNDLE_TITLE.format(numbers=", ".join(f"#{n}" for n in numbers))
+    assembled_pulls.require_queue_takes_bundle(run.hub, target.production)
     _require_free_branch(repo_git, target, branch)
     head = work.git.rev_parse("HEAD")
     pull_pins.require_contains(work.git, head, pulled)

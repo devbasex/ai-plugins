@@ -109,11 +109,19 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
             empty = parent / "no-hooks"
             empty.mkdir()
             settings = _guard_settings(repo_git, empty)
-            adder, work.git = _shielded(repo_git, settings), _shielded(work.git, settings)
-        added = adder.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
+            adder = _shielded(repo_git, settings)
+        added = adder.attempt("worktree", "add", "--quiet", "--detach", *(("--no-checkout",) if hookless else ()), "--", str(path), commit)
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
         work.added = True
+        if hookless:
+            # 条件付きの設定（`includeIf.gitdir` など）は、一時の作業場所の中で読んだときだけ現れる駆動を持ちうる。取り出す前に
+            # 作業場所の中でも駆動のキーを読み、打った作業場所で読んだものと合わせて空にしてから取り出す（PR 5197）
+            inner = _guard_settings(work.git, empty)
+            work.git = _shielded(work.git, list(dict.fromkeys([*settings, *inner])))
+            filled = work.git.attempt("reset", "--hard", "--quiet")
+            if filled.returncode != 0:
+                raise AssembleError(f"組み立ての一時の作業場所へ取り出せない: {git_mod.mask_urls(filled.stderr.strip())}")
         if (path / ".gitmodules").is_file():
             subs = work.git.attempt("submodule", "update", "--quiet", "--recursive")
             if subs.returncode != 0:

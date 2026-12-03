@@ -15,7 +15,7 @@ from ndf.adapters.github import PER_PAGE, GitHub, text_of
 import json
 from typing import NamedTuple, Optional
 
-from ndf.core import branch_strategy, production_merge, release_config
+from ndf.core import branch_strategy, merge_method, production_merge, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import names_decide, route_decide, tagging
 from ndf.domains.release import plugins as plugins_mod
@@ -112,3 +112,17 @@ def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, unt
     if conflicted:
         raise AssembleError(f"{what}が本番ブランチと衝突する（{', '.join(conflicted)}）。組み立て直す")
     require_kept(repo_git, repo_name, tip, tree, what, "版数の変更を外すか、組み立て直す")
+
+
+def require_queue_takes_bundle(hub: GitHub, production: str) -> None:
+    """まとめの PR を本番ブランチの merge queue へ入れられること（入れられなければ `AssembleError`）。PR を作って利用者へ示す前に
+    確かめる。グループの方式が `ALLGREEN` でないと、承認した後の投入で `Lander` が拒むので、承認の手間が無駄になる。"""
+    rules = hub.rule_facts(production)
+    if rules is None:
+        raise AssembleError(f"本番ブランチ {production} の ruleset を読めず、まとめの PR を merge queue へ入れられるか確かめられない")
+    if rules.queue_grouping != merge_method.ALLGREEN:
+        shown = rules.queue_grouping or "merge queue が無いか方式を読めない"
+        raise AssembleError(
+            f"まとめの PR を作らない: 本番ブランチ {production} の merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）。"
+            f"このままでは承認の後にキューへ入れられない。{merge_method.ALLGREEN} にしてから組み立て直す"
+        )
