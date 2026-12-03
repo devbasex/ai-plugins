@@ -163,3 +163,27 @@ def test_5119_a_workflow_without_inputs_has_none_and_a_broken_one_fails():
     assert release_ports.workflow_input_names("on:\n  push: {}\n") == frozenset()
     with pytest.raises(release_ports.ra.PortError):
         release_ports.workflow_input_names("on: [")
+
+
+def test_5119_sprint_pulls_are_read_in_one_batch_query():
+    from ndf.adapters.github_pulls import Pull
+
+    def pull(number, state, merged, head):
+        return Pull(
+            number=number, state=state, merged=merged, head_sha=head, head_ref="b", base_ref="main", body="", merge_state="",
+            author="", association="",
+        )  # fmt: skip
+
+    class _Hub:
+        def __init__(self):
+            self.asked = []
+
+        def pulls(self, numbers):
+            self.asked.append(tuple(numbers))
+            return {10: pull(10, "open", False, "h1"), 11: pull(11, "closed", True, "h2"), 12: None}
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    got = real.pulls([10, 11, 12])
+    assert real.hub.asked == [(10, 11, 12)]
+    assert got == {10: {"state": "open", "head": "h1"}, 11: {"state": "merged", "head": "h2"}, 12: None}

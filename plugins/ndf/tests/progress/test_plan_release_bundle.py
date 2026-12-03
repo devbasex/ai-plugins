@@ -96,12 +96,12 @@ def test_5119_bundle_of_leaves_prs_empty_when_every_pr_is_merged():
     assert (got.prs, got.returned, got.kept) == ((), {}, ("a", "b"))
 
 
-def test_5119_start_queries_each_pr_once_and_sends_the_pinned_prs(opened, where):
+def test_5119_start_queries_the_prs_in_one_batch_and_sends_the_pinned_prs(opened, where):
     pid = where["plan_id"]
     first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
     hub = _bundle_ports(pulls={10: _pr(), 11: _pr(head=H1)})
     assert ra.advance_assembly(where, [first, second], hub.ports())["step"] == "start"
-    assert sorted(hub.pull_calls) == [10, 11]
+    assert hub.pull_batches == [(10, 11)] and hub.pull_calls == []
     assert hub.dispatched[0]["prs"] == f"10@{H1} 11@{H1}"
     assert read_plan(opened, pid).assemblies[0]["prs"] == [f"10@{H1}", f"11@{H1}"]
 
@@ -147,6 +147,27 @@ def test_5119_every_request_returned_writes_no_generation_and_dispatches_nothing
     assert got["returned"] == [first] and view.assemblies == () and hub.dispatched == []
     assert view.requests[first].release["result"] == "returned"
     assert ra.phase(view) == {"phase": "none", "batch": [], "ready": None}
+    # 起動しないので、CD の実行の一覧も開いた PR も読まない
+    assert hub.latest_calls == 0 and hub.calls == []
+
+
+@pytest.mark.parametrize("blocked", ["setting", "workflow", "bump"])
+def test_5119_a_blocked_rest_still_returns_the_moved_request_in_the_same_write(opened, where, blocked):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    pulls = {10: _pr(head=H2), 11: _pr()}
+    if blocked == "setting":
+        hub = FakeReleasePorts(pulls=pulls, strategy=_unsupported(commit="squash"))
+    elif blocked == "workflow":
+        hub = _bundle_ports(pulls=pulls, inputs={"step", "level"})
+    else:
+        hub = _bundle_ports(pulls=pulls, bump={"pr": 77, "branch": "release/v9.9.9", "head": "c9", "created_at": "t"})
+    got = ra.advance_assembly(where, [first, second], hub.ports())
+    view = read_plan(opened, pid)
+    assert got["returned"] == [first] and view.requests[first].release["result"] == "returned"
+    stuck = view.requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["batch"] == [second]
+    assert view.requests[second].release is None and hub.dispatched == []
 
 
 @pytest.mark.parametrize("merge", [{"commit": "squash"}, {"commit": "rebase"}])
@@ -197,10 +218,49 @@ def test_5119_a_restart_with_nothing_left_writes_only_the_returned(opened, where
     hub = _bundle_ports(pulls={10: _pr()})
     _ended_without_pr(opened, where, hub, first)
     hub.pulls[10] = _pr(head=H2)
+    latest = hub.latest_calls
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "restart"
     view = read_plan(opened, pid)
     assert len(view.assemblies) == 1 and len(hub.dispatched) == 1
     assert ra.phase(view)["phase"] == "none"
+    assert hub.latest_calls == latest
+
+
+def test_5119_a_restart_blocked_by_the_workflow_still_returns_the_moved_request(opened, where):
+    pid = where["plan_id"]
+    first, second = _bundled(opened, pid, 10), _bundled(opened, pid, 11, lane_name="b")
+    hub = _bundle_ports(pulls={10: _pr(), 11: _pr()})
+    _ended_without_pr(opened, where, hub, first, second)
+    hub.pulls[10] = _pr(head=H2)
+    hub.inputs = frozenset({"step", "level"})
+    got = ra.advance_assembly(where, [first, second], hub.ports())
+    view = read_plan(opened, pid)
+    assert view.requests[first].release["result"] == "returned"
+    assert view.requests[got["request"]].body["batch"] == [second] and len(hub.dispatched) == 1
+
+
+@pytest.mark.parametrize("branch", ["release/bundle-11", "release/bundle-10-12"])
+def test_5119_a_bundle_pr_whose_numbers_were_not_sent_is_not_taken_as_this_assembly(opened, where, branch):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    hub.bump = {"pr": 90, "branch": branch, "head": "c0", "created_at": OWN_RUN["created_at"]}
+    hub.runs = [OWN_RUN]
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["pr"] is None and stuck.body["branch"] is None
+    assert not [c for c in hub.calls if c[0] == "start"]
+
+
+def test_5119_a_bundle_pr_of_the_sent_prs_is_launched(opened, where):
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()})
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.bump = {"pr": 90, "branch": "release/bundle-10", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}
+    hub.runs = [OWN_RUN]
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
 
 
 def test_5119_runs_ended_without_a_pr_and_nothing_moved_still_open_stuck(opened, where):

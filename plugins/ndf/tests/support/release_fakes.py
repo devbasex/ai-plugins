@@ -63,12 +63,15 @@ class FakeReleasePorts:
         # 起動の入力の全体（`calls` は組み立ての `step` と桁だけを持つ）
         self.dispatched = []
         self.pull_calls = []
+        self.pull_batches = []
+        # `Ports.latest_run` を打った回数
+        self.latest_calls = 0
 
     def ports(self):
         return ra.Ports(
             dispatch=self._dispatch,
             # 版上げの PR があり、実行を指定していなければ、その PR を作った実行を返す
-            latest_run=lambda: self.latest,
+            latest_run=self._latest,
             cd_runs=self._runs,
             overdue=lambda at: self.late,
             open_bump=lambda: self.bump,
@@ -76,6 +79,7 @@ class FakeReleasePorts:
             plan_result=lambda generation: self.results.get(generation),
             parent=lambda commit: self.parents.get(commit),
             pull=self._pull,
+            pulls=self._pulls,
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
@@ -89,6 +93,15 @@ class FakeReleasePorts:
     def _pull(self, number):
         self.pull_calls.append(number)
         return self.pulls.get(number)
+
+    def _pulls(self, numbers):
+        """一括照会。1 回の呼び出しを番号の組で `pull_batches` に残す。"""
+        self.pull_batches.append(tuple(numbers))
+        return {n: self.pulls.get(n) for n in numbers}
+
+    def _latest(self):
+        self.latest_calls += 1
+        return self.latest
 
     def _runs(self, after):
         self.listed_after.append(after)

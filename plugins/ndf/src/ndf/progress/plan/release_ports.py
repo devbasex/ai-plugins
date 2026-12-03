@@ -1,7 +1,8 @@
 """まとめたリリースの組み立てと承認の後の手が外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
 
 - リリース記録は、自分のサブコマンド `ndf release-steps records --landed` で読む（`landed_record`）
-- GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
+- GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST（スプリントの PR はまとめて照会するので GraphQL の
+  一括照会）、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
   打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
 - 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しのステップを
   外す）。世代ごとの保存先（計画の記録の保存先の下の `release-<世代>/`）へ書き、`ndf plan next` を切り離して打つ
@@ -346,6 +347,12 @@ class _Real:
             got = self.hub.pull(number)
         return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
 
+    def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
+        """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。"""
+        with _github_failure("スプリントの PR を読めない"):
+            got = self.hub.pulls(numbers)
+        return {n: None if p is None else {"state": ra.PR_MERGED if p.merged else p.state, "head": p.head_sha} for n, p in got.items()}
+
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
             self.hub.rest("PATCH", f"/repos/{self.hub.repo}/pulls/{number}", {"state": "closed"})
@@ -430,6 +437,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         plan_result=real.plan_result,
         parent=real.parent,
         pull=real.pull,
+        pulls=real.pulls,
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,

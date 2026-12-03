@@ -252,6 +252,8 @@ class Ports(NamedTuple):
       終われば `status`・`step`（止まったステップ）・`summary`・`steps`（ステップ → 出力）・`values`（起動の `pr`・`branch`・`assembled_head`）
     - `parent(commit)`: コミットの親
     - `pull(number)`: PR の `state`（`open`・`closed`・`merged`）と `head`。PR が無ければ None
+    - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。GraphQL の一括照会（`GitHub.nodes`）で
+      まとめて読む。起動の前と組み直しの前にスプリントの PR を照らすので、PR の数だけ REST を打たない（CD が渡された PR を確かめるときも同じ一括照会を使う）
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
@@ -273,6 +275,7 @@ class Ports(NamedTuple):
     plan_result: Callable[[int], Optional[Mapping[str, Any]]]
     parent: Callable[[str], Optional[str]]
     pull: Callable[[int], Optional[Mapping[str, Any]]]
+    pulls: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
@@ -335,9 +338,12 @@ def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls:
 
 
 def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:
-    """まとめたリクエストのスプリントの PR を、PR ごとに 1 回だけ照会する。"""
+    """まとめたリクエストのスプリントの PR を、1 回の一括照会（`Ports.pulls`）で読む。PR が無ければ照会しない。"""
     numbers = sorted({n for key in batch for n in _numbers_of(requests[key])})
-    return {n: ports.pull(n) for n in numbers}
+    if not numbers:
+        return {}
+    got = ports.pulls(numbers)
+    return {n: got.get(n) for n in numbers}
 
 
 def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
@@ -455,17 +461,28 @@ def _made_by_plan(got: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
     return {"pr": values.get("pr"), "branch": values.get("branch"), "recorded_head": _head_of(got, ports)}
 
 
-def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, body: dict[str, Any], reason: str) -> Optional[str]:
+def _open_in(
+    spec: Mapping[str, Any],
+    generation: Optional[int],
+    expect: str,
+    body: dict[str, Any],
+    reason: str,
+    returned: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
     """進みが `expect` のままならリクエストを開いてキーを返す。観測の後に進みが変わっていれば書かずに None。
 
-    ほかの種類を開くときは組み立てが進んだので、開いたままの `release_waiting` を閉じる。
+    ほかの種類を開くときは組み立てが進んだので、開いたままの `release_waiting` を閉じる。`returned`（出し直させるリクエストと理由）が
+    あれば、同じ排他の中で先に書く。残りの起動を止めても、HEAD が動いたレーンの出し直しは止めないためである。
     """
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
-        view = lane.read_plan(conn, spec["plan_id"])[0]
+        # レーンの順番表の行は、出し直しの回答を載せるときだけ読む
+        view, rows = lane.read_view(conn, spec["plan_id"]) if returned else (lane.read_plan(conn, spec["plan_id"])[0], {})
         started = view.assemblies[-1]["generation"] if view.assemblies else None
         if view.state != lane.RUNNING or phase(view)["phase"] != expect or (generation is not None and started != generation):
             return None
+        if returned:
+            _return_requests(conn, spec["plan_id"], view, rows, returned)
         if body["kind"] != RELEASE_WAITING and (waiting := _open_of(view, RELEASE_WAITING)) is not None:
             table.close_request(conn, spec["plan_id"], waiting.key, "組み立てが進んだ", actor=ACTOR)
         return table.open_request(conn, spec["plan_id"], {**body, "generation": generation}, reason, ACTOR)
@@ -544,14 +561,29 @@ WORKFLOW_GUIDE = "release Skill の release-workflow.md"
 PRS_INPUT = "prs"
 
 
-def _blocker(bundle: Bundle, ports: Ports) -> Optional[str]:
-    """`prs` を付けて起動できない理由（付けないなら None）。設定が対象外か、本番ブランチの workflow が入力 `prs` を持たない。"""
+def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
+    """残すリクエスト（`bundle.kept`）で組み立てを起動できない理由（起動できるか、残りが無ければ None）。
+
+    起動の条件は残りの起動だけに課し、出し直し（`bundle.returned`）には課さない。呼び手は理由があっても `returned` を書く。
+    残りが無ければ起動しないので、外を読まない。`before_start` なら、起動の前から開いている版上げの PR も確かめる。
+    `prs` を付けるときは、設定が対象外か、本番ブランチの workflow が入力 `prs` を持たなければ止める。
+    """
+    if not bundle.kept:
+        return None
+    if before_start and (bump := ports.open_bump()) is not None:
+        return (
+            f"組み立ての起動の前から版上げの PR #{bump['pr']}（ブランチ {bump['branch']}）が開いている。"
+            "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
+        )
     if not bundle.prs:
         return None
     strategy = ports.strategy()
     why = "ブランチ戦略の設定を読めない" if strategy is None else branch_strategy.bundle_unsupported(strategy)
     if why is not None:
-        return f"{why}。この設定ではスプリントの PR を先にマージしてからまとめる"
+        return (
+            f"{why}。この設定では、スプリントの PR をプロジェクトで定めた承認とマージの手順で先にマージしてから、このリクエストを閉じる"
+            "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
+        )
     if PRS_INPUT not in ports.workflow_inputs():
         return (
             f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
@@ -560,12 +592,10 @@ def _blocker(bundle: Bundle, ports: Ports) -> Optional[str]:
     return None
 
 
-def _sendable(
-    spec: Mapping[str, Any], bundle: Bundle, batch: Sequence[str], ports: Ports, generation: Optional[int], expect: str
-) -> "Bundle | dict[str, Any]":
-    """`bundle` で `prs` を送れるかを確かめる。送れなければ、何も書かずに `release_stuck` を開いた結果を返す。"""
-    why = _blocker(bundle, ports)
-    return bundle if why is None else _stuck_without_pr(spec, generation, expect, list(batch), why)
+def _stuck_returning(spec: Mapping[str, Any], bundle: Bundle, generation: Optional[int], expect: str, why: str) -> dict[str, Any]:
+    """残りの起動を止める `release_stuck`（並びは残すリクエスト）を開き、同じ排他の中で出し直しも書く。"""
+    got = _stuck_without_pr(spec, generation, expect, list(bundle.kept), why, bundle.returned)
+    return {**got, table.RETURNED: sorted(bundle.returned)} if got.get("ok") else got
 
 
 def _dispatch(
@@ -594,16 +624,16 @@ def _regenerate(spec: Mapping[str, Any], started: Mapping[str, Any], ports: Port
     """`prs` のキーを持たない未起動の世代を、新しい組み立ての始まりと同じ照会と確かめを通して、次の世代として起動する。"""
     batch = list(started["batch"])
     bundle = bundle_of(requests, batch, _sprint_pulls(requests, batch, ports))
-    checked = _sendable(spec, bundle, batch, ports, int(started["generation"]), ASSEMBLING)
-    return checked if isinstance(checked, dict) else _reassemble(spec, started, checked, ports)
+    return _rebuild_ended(spec, started, bundle, ports)
 
 
 def _reassemble(spec: Mapping[str, Any], started: Mapping[str, Any], bundle: Bundle, ports: Ports) -> dict[str, Any]:
     """`returned` と次の世代の開始の記録を同じトランザクションで書き、次の世代を起動する。
 
-    進みが組み立て中で、最新の世代が `started` と同じときだけ書く。違えば何も書かずに `stale`。残りが空なら `returned` だけを書く。
+    進みが組み立て中で、最新の世代が `started` と同じときだけ書く。違えば何も書かずに `stale`。残りが空なら `returned` だけを書き、
+    起動しないので CD の実行の一覧（`latest_run`）も読まない。
     """
-    after = ports.latest_run()
+    after = ports.latest_run() if bundle.kept else 0
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
         view, rows = lane.read_view(conn, spec["plan_id"])
@@ -621,33 +651,30 @@ def _rebuild_ended(spec: Mapping[str, Any], started: Mapping[str, Any], bundle: 
     `bundle` は終わった実行を見つけた観測の照会の結果（`_assembling_seen`。同じ呼び出しの中で照会し直さない）。
     `_write_started` は呼ばない（進みが `none` でないと次の世代を書かない）。
     """
-    checked = _sendable(spec, bundle, started["batch"], ports, int(started["generation"]), ASSEMBLING)
-    return checked if isinstance(checked, dict) else _reassemble(spec, started, checked, ports)
+    why = _blocker(bundle, ports, before_start=False)
+    if why is not None:
+        return _stuck_returning(spec, bundle, int(started["generation"]), ASSEMBLING, why)
+    return _reassemble(spec, started, bundle, ports)
 
 
 def _start(spec: Mapping[str, Any], batch: list[str], requests: Mapping[str, lane.Request], ports: Ports) -> dict[str, Any]:
     """PR を照会して分け、開始の記録を書き、その世代の組み立てを CD の workflow で起動する。起動に失敗しても開始の記録は残る（次は `dispatch`）。
 
-    起動の前から開いている版上げの PR があれば、始めずに `release_stuck` を開く。この計画が作ったものではないので、
-    採りも片付けもしない（中身に PR とブランチを持たせない）。HEAD が動いた PR のリクエストは `returned` にして外し、`release_stuck` は
-    開かない（I2）。照会は PR ごとに 1 回で、同じ結果から main に入った PR を `prs` から外す。
+    HEAD が動いた PR のリクエストは `returned` にして外し、それだけでは `release_stuck` を開かない（I2）。照会は一括で 1 回で、同じ結果から
+    main に入った PR を `prs` から外す。残りを起動できない（`_blocker`。起動の前から開いている版上げの PR・`prs` を送れない設定や
+    workflow）ときは、`returned` を書いたうえで残りの `release_stuck` を開く。開いている PR はこの計画が作ったものではないので、
+    採りも片付けもしない（中身に PR とブランチを持たせない）。残りが無ければ、`returned` だけを書き、外を読まない。
     """
-    if (bump := ports.open_bump()) is not None:
-        reason = (
-            f"組み立ての起動の前から版上げの PR #{bump['pr']}（ブランチ {bump['branch']}）が開いている。"
-            "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
-        )
-        return _stuck_without_pr(spec, None, NONE, batch, reason)
     bundle = bundle_of(requests, batch, _sprint_pulls(requests, batch, ports))
-    checked = _sendable(spec, bundle, batch, ports, None, NONE)
-    if isinstance(checked, dict):
-        return checked
-    # この世代の実行は、起動の前の最新の実行より後のものである（前の世代の実行を拾わない）
-    wrote = _write_started(spec, batch, ports.latest_run(), checked)
+    why = _blocker(bundle, ports, before_start=True)
+    if why is not None:
+        return _stuck_returning(spec, bundle, None, NONE, why)
+    # この世代の実行は、起動の前の最新の実行より後のものである（前の世代の実行を拾わない）。起動しないなら一覧を読まない
+    wrote = _write_started(spec, batch, ports.latest_run() if bundle.kept else 0, bundle)
     if wrote is None:
         return _moved_on("観測の後に組み立ての進みか並びが変わった")
     if wrote.started is None:
-        return {"ok": True, "step": "start", table.RETURNED: sorted(checked.returned)}
+        return {"ok": True, "step": "start", table.RETURNED: sorted(bundle.returned)}
     return _dispatch(spec, wrote.started, ports, "start")
 
 
@@ -703,10 +730,17 @@ def _cleanup_step(spec: Mapping[str, Any], record: Mapping[str, Any], batch: lis
 _NOTHING_MADE: Mapping[str, Any] = {"pr": None, "branch": None, "recorded_head": None}
 
 
-def _stuck_without_pr(spec: Mapping[str, Any], generation: Optional[int], expect: str, batch: list[str], reason: str) -> dict[str, Any]:
-    """作った PR とブランチを持たない、組み立ての `release_stuck` を開く。"""
+def _stuck_without_pr(
+    spec: Mapping[str, Any],
+    generation: Optional[int],
+    expect: str,
+    batch: list[str],
+    reason: str,
+    returned: Optional[Mapping[str, str]] = None,
+) -> dict[str, Any]:
+    """作った PR とブランチを持たない、組み立ての `release_stuck` を開く。`returned` は同じ排他の中で書く出し直し。"""
     body = {"kind": RELEASE_STUCK, "batch": batch, "step": ASSEMBLE, "reason": reason, **_NOTHING_MADE}
-    key = _open_in(spec, generation, expect, body, "まとめたリリースの組み立てが止まった（assemble）")
+    key = _open_in(spec, generation, expect, body, "まとめたリリースの組み立てが止まった（assemble）", returned)
     return _told("stuck", key, _ASSEMBLY_MOVED)
 
 
@@ -792,6 +826,20 @@ def _tell_unlisted(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str
     return _tell_waiting(spec, view, batch, {"step": ASSEMBLE, "detail": detail}, reason)
 
 
+def _bundle_sent(branch: str, started: Mapping[str, Any]) -> bool:
+    """まとめの PR のブランチなら、その番号がこの世代の起動で渡した PR（開始の記録の `prs`）にすべて含まれるか。版上げの PR のブランチは真。
+
+    CD はまとめの PR のブランチ名を、渡された PR のうち入れたものの番号から決め、同じ名前のブランチが既にあれば作らずに止まる。
+    番号が渡した PR に収まらないブランチは、ブランチ名の書式と作成時刻が合っても CD の成果と確かめられないので、利用者の作業として
+    採らず、片付けもしない（`release_stuck` で人へ知らせる）。
+    """
+    numbers = branch_strategy.bundle_numbers(branch)
+    if numbers is None:
+        return True
+    sent = {int(str(p).split("@", 1)[0]) for p in _valued(started, "prs", [])}
+    return set(numbers) <= sent
+
+
 def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optional[Mapping[str, lane.Request]] = None) -> dict[str, Any]:
     """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`・使わない PR `other`）。
     外を読むのは要る分だけ。
@@ -803,7 +851,9 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     dispatched = started.get("dispatched")
     found = ports.open_bump() if got is None else None
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
-    owner = bump_owner(str(found["created_at"]), runs) if found is not None else None
+    owner = None
+    if found is not None:
+        owner = FOREIGN if not _bundle_sent(str(found["branch"]), started) else bump_owner(str(found["created_at"]), runs)
     foreign = owner == FOREIGN and bool(runs or not dispatched)
     runs_done = bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs)
     # 実行がすべて終わって、版上げの PR もまとめの PR も無いときだけ照会し直す（動いた PR か入らなかった古いリクエストが原因かを見る）
