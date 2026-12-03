@@ -396,11 +396,16 @@ class Unread(NamedTuple):
     error: GitHubError
 
 
+def _names_alias(path: Any) -> bool:
+    """誤りの `path` が `repository` の下の別名（`path[1]`）を指すか。"""
+    return path is not None and len(path) >= 2 and path[0] == "repository"
+
+
 def _missed_aliases(exc: GitHubError, repo: dict[str, Any], aliases: Iterable[str]) -> set[str]:
     """誤りと一緒に返った `repository` の値 `repo` のうち、`exc` で読めなかったエイリアス。誤りの `path` がエイリアスを指せば
     そのエイリアスを、指さない誤りがあれば値の無いエイリアスをすべて数える（値のあるエイリアスは GitHub が読めた分なので残す）。"""
-    named = {path[1] for path in exc.paths if path is not None and len(path) > 1 and path[0] == "repository"}
-    loose = any(path is None or len(path) < 2 or path[0] != "repository" for path in exc.paths)
+    named = {path[1] for path in exc.paths if _names_alias(path)}
+    loose = any(not _names_alias(path) for path in exc.paths)
     return {a for a in aliases if a in named or (loose and repo.get(a) is None)}
 
 
@@ -419,7 +424,7 @@ def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
     """誤り `exc` の path がすべて、`repository` の下のエイリアス `aliases` のどれかを指すか（path が無い・`aliases` が空なら偽）。"""
     wanted = set(aliases)
     paths = getattr(exc, "paths", ())
-    return bool(paths) and bool(wanted) and all(p is not None and len(p) >= 2 and p[0] == "repository" and p[1] in wanted for p in paths)
+    return bool(paths) and bool(wanted) and all(_names_alias(p) and p[1] in wanted for p in paths)
 
 
 def _keep_partial(exc: GitHubError, names: dict[str, str], out: dict[str, Any]) -> tuple[str, ...]:
