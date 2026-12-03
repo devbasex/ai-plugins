@@ -911,8 +911,8 @@ class GitHub:
             return github_merge.method_refusal(pull, number, method, allowed)
         if expect is not None:
             variables = {"number": int(number), **github_merge.config_variables(expect.base, expect.config_path)}
-            state = self._verify_read(github_merge.verify_query, variables, expect)
-            stop = self._verify_before_send(number, state, expect)
+            state, versions = self._verify_read(github_merge.verify_query, variables, expect)
+            stop = self._verify_before_send(number, state, versions, expect)
             if stop is not None:
                 return stop
         if route.queue_only:
@@ -944,11 +944,11 @@ class GitHub:
         要求には読んだHEAD（`expectedHeadOid`）を添え、承認の後にHEADが動いていれば GitHub が断る。
         `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。
         """
-        repo = self._queue_state(pull, expect)
+        repo, versions = self._queue_state(pull, expect)
         node = repo["pullRequest"]
         if not isinstance(node, dict) or not node["isMergeQueueEnabled"]:
             return None
-        stop = self._verify_before_send(pull.number, repo, expect) if expect is not None else None
+        stop = self._verify_before_send(pull.number, repo, versions, expect) if expect is not None else None
         if stop is None and method is not None:
             stop = github_merge.queue_method_refusal(pull, method, github_merge.queue_merge_method(repo.get("mergeQueue")))
         entry_at = github_merge.entry_of(node)
@@ -960,27 +960,29 @@ class GitHub:
         detail = f"#{pull.number} をマージキューへ入れた（マージキューの待ち）"
         return MergeOutcome(False, MERGE_QUEUE_PENDING, detail, pull.head_sha, entry_at=entry_at)
 
-    def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> dict[str, Any]:
-        """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。"""
+    def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> tuple[dict[str, Any], int]:
+        """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。並べたバージョンの件数を添えて返す（無ければ 0）。"""
         variables: dict[str, Any] = {"number": int(pull.number), "branch": pull.base_ref}
         if expect is None:
-            return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables)
+            return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables), 0
         variables.update(github_merge.config_variables(expect.base, expect.config_path))
         return self._verify_read(github_merge.queue_verify_query, variables, expect)
 
-    def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> dict[str, Any]:
+    def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int]:
         """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べたバージョンの本文だけに誤りが返り、確認に要る項目が
-        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する（`github_queue.verified_or_leave`）。"""
+        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する（`github_queue.verified_or_leave`）。
+        応答と並べたバージョンの件数を返す（`_verify_before_send` が同じ件数で照らす）。"""
         commits = expect.before_verify()
+        count = len(commits)
         try:
-            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True)
+            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True), count
         except GitHubError as exc:
-            return github_queue.verified_or_leave(self, exc, len(commits))
+            return github_queue.verified_or_leave(self, exc, count), count
 
-    def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
-        """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
+    def _verify_before_send(self, number: int, repo: dict[str, Any], versions: int, expect: MergeExpect) -> Optional[MergeOutcome]:
+        """確かめの応答 `repo`（並べたバージョンは `versions` 件。`_verify_read` の件数）を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
         マージキューにあれば外す（止めた PR をキューがマージしない。`github_queue.release_stopped`）。"""
-        stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
+        stop = github_merge.verify(number, github_merge.verified_of(repo, versions), expect, self.repo)
         node = repo.get("pullRequest")
         if stop is not None and github_merge.queued_node(node):
             github_queue.release_stopped(self, number, node, stop, expect.release)
