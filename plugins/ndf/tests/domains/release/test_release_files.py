@@ -993,3 +993,38 @@ def test_pr_5197_publish_reads_the_settings_of_the_pushed_commits_at_once(tmp_pa
     monkeypatch.setattr(tagging.branch_strategy, "load_from_blobs", lambda b, c, cwd: loads.append(c) or real_load(b, c, cwd))
     assert tagging.publish(root, FakeHub(), head, strategy("plugin"), since=before) == []
     assert len(batches) == 1 and len(loads) == 1
+
+
+def test_pr_5197_publish_reads_no_registration_of_a_commit_that_makes_no_tag(tmp_path: Path) -> None:
+    """PR 5197 の r3-5: 公開するかを設定で決めてから登録を読む。タグを作らない設定の作業場所の HEAD でマーケットプレイスの登録を
+    外しても、同じ push の前のコミット（タグを作る設定の版上げ）のタグを作る。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, {}, "Release: kit v1.2.3")
+    (root / ".claude-plugin" / "marketplace.json").unlink()
+    head = _config_commit(root, {"tag": None}, "タグを止めて登録を外した")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit--v1.2.3")
+    off = section("plugin")
+    off["release"]["tag"] = None
+    made = tagging.publish(root, hub, head, Strategy(off), since=before)
+    assert [m.name for m in made if m.kind == "tag"] == ["kit--v1.2.3"]
+
+
+def test_pr_5197_publish_keeps_a_newer_latest_across_a_tag_format_change(tmp_path: Path) -> None:
+    """PR 5197 の r3-6: タグの書式を変えた後に、古い書式のコミットの版を公開し直しても、今の書式で読んだ Latest が同じ単位のより
+    新しい版なら Latest にしない。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, {"tag": "{plugin}-v{version}"}, "Release: kit v1.2.3")
+    head = _config_commit(root, {}, "タグの書式を変えた")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit-v1.2.3")
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "kit--v1.3.0"}
+    tagging.publish(root, hub, head, strategy("plugin"), since=before)
+    release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
+    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")

@@ -123,23 +123,31 @@ def _tag(hub: GitHub, tag: str, revision: str) -> Made:
     return Made(TAG, tag, EXISTS)
 
 
-def _makes_latest(hub: GitHub, formats: names_decide.NameFormats, unit: str, version: str) -> str:
+def _makes_latest(hub: GitHub, formats: Sequence[names_decide.NameFormats], unit: str, version: str) -> str:
     """GitHub Release の `make_latest` の値。今の Latest が同じ単位のより新しいバージョンなら `"false"`（古いバージョンを後から公開・
-    打ち直しても Latest を逆戻りさせない）。Latest が無い・別の単位のタグ・より古いバージョンなら `"true"`。"""
+    打ち直しても Latest を逆戻りさせない）。Latest が無い・別の単位のタグ・より古いバージョンなら `"true"`。
+
+    Latest のタグは `formats`（公開するコミットの書式と、作業場所の HEAD の今の書式）の順に読み、最初に読めた版数で比べる。
+    公開するコミットの書式だけで読むと、タグの書式を変えた後に古い版を公開し直したとき、新しい書式の Latest を同じ単位と
+    識別できずに Latest を古い版へ戻す（PR 5197 の r3-6）。"""
     latest = _get(hub, f"/repos/{hub.repo}/releases/latest")
     name = text_of(latest.get("tag_name")) if isinstance(latest, dict) else ""
-    current = formats.version_of_tag(unit, name) if name else None
+    found = [f.version_of_tag(unit, name) for f in formats] if name else []
+    current = next((v for v in found if v is not None), None)
     if current is not None and version_decide.parse(current) > version_decide.parse(version):
         return "false"
     return "true"
 
 
-def _release(hub: GitHub, formats: names_decide.NameFormats, unit: str, version: str, notes: str) -> Made:
+def _release(
+    hub: GitHub, formats: names_decide.NameFormats, unit: str, version: str, notes: str, current: names_decide.NameFormats
+) -> Made:
+    """`unit` の `version` の GitHub Release を作る（あれば作らない）。`current` は作業場所の HEAD の今のタグの書式（`_makes_latest`）。"""
     tag = formats.tag_of(unit, version)
     title = f"{unit} v{version}"
     if _get(hub, f"/repos/{hub.repo}/releases/tags/{tag}") is not None:
         return Made(RELEASE, tag, EXISTS)
-    latest = _makes_latest(hub, formats, unit, version)
+    latest = _makes_latest(hub, (formats, current), unit, version)
     hub.rest("POST", f"/repos/{hub.repo}/releases", {"tag_name": tag, "name": title, "body": notes, "make_latest": latest})
     return Made(RELEASE, tag, CREATED)
 
@@ -187,6 +195,26 @@ def _changed_paths(repo_git: git_mod.Git, before: str, after: str) -> Optional[s
     return set(diff.stdout.split("\0")) - {""} if diff.returncode == 0 else None
 
 
+# 保存先 `store` のコミット `rev` の単位 `unit` の版数を読む関数（`_Reads.read` か `store.read` を包んだもの）
+_Read = Callable[[store_mod.VersionStore, str, store_mod.Unit], Optional[str]]
+
+
+class _Reads:
+    """版数の読み取りを、同じコミット・同じ版数のパス・同じ読み方なら 1 回にまとめる（PR 5197 の r3-9）。読み方は保存先の種類と
+    JSON の位置で、プラグインは定義の名前と場所も含める（`PluginStore.read` が単位ごとに読む）。"""
+
+    def __init__(self, repo_git: git_mod.Git) -> None:
+        self.repo_git = repo_git
+        self.got: dict[tuple[object, ...], Optional[str]] = {}
+
+    def read(self, store: store_mod.VersionStore, rev: str, unit: store_mod.Unit) -> Optional[str]:
+        own = unit if isinstance(store, store_mod.PluginStore) else None
+        key = (rev, store.kind, getattr(store, "pointer", None), tuple(sorted(store.version_paths(unit))), own)
+        if key not in self.got:
+            self.got[key] = store.read(self.repo_git, rev, unit)
+        return self.got[key]
+
+
 def _changed_units(
     repo_git: git_mod.Git,
     store: store_mod.VersionStore,
@@ -194,16 +222,23 @@ def _changed_units(
     before: str,
     after: str,
     changed: Optional[set[str]],
+    read: Optional[_Read] = None,
 ) -> list[tuple[store_mod.Unit, str]]:
-    """`versions_changed` の本体（変わったパス `changed` を読み済みのとき）。"""
+    """`versions_changed` の本体（変わったパス `changed` を読み済みのとき）。`read` は読み取りを共有する呼び手が渡す（`_Reads.read`）。"""
+    got: _Read = read or (lambda st, rev, unit: st.read(repo_git, rev, unit))
     out = []
     for unit in found:
         if changed is not None and not changed & store.version_paths(unit):
             continue
-        now = store.read(repo_git, after, unit)
-        if now is not None and now != store.read(repo_git, before, unit):
+        now = got(store, after, unit)
+        if now is not None and now != got(store, before, unit):
             out.append((unit, now))
     return out
+
+
+def _tags_of(strategy: Strategy) -> bool:
+    """設定 `strategy` で公開がタグを作るか（タグの書式 `release.tag` が `null` でない）。形を確かめない（`makes_tags` と違い止まらない）。"""
+    return names_decide.formats_of(strategy.section["release"]).tag is not None
 
 
 # まとめの PR の確かめで、新しい側に版数が無い単位の表示（版数のファイルか値を消した）
@@ -229,7 +264,9 @@ def bundle_drift(
     変わった単位だけを読む。どちらかが変わっていれば（差分を読めなければも）、両側をそれぞれの設定と登録で読んで単位の名前ごとに
     比べる（設定か登録だけを切り替えて版数を変えたものを見落とさない。PR 5197 の r1-8）。登録から外した単位は数えない。さらに、
     公開が両側を変更後の保存先で読んで出す候補（`versions_changed`）も数える（版数を別のファイルへ移し、移動先の値を元の版数へ
-    上げたものは、両側の版数が同じでも公開がタグを作る。PR 5197 の r2-2）。"""
+    上げたものは、両側の版数が同じでも公開がタグを作る。PR 5197 の r2-2）。この候補は公開と同じ条件で絞り、変更後の設定がタグを
+    作らないときと接尾辞の付いた版数（開発版）は数えない（PR 5197 の r3-7）。同じコミット・版数のパス・読み方の読み取りは 1 回に
+    まとめる（`_Reads`。PR 5197 の r3-9）。"""
     changed = _changed_paths(repo_git, before, after)
     settled = changed is not None and not any(p.startswith(f"{branch_strategy.DECL_DIR}/") for p in changed)
     now_strategy = before_strategy if settled and before_strategy is not None else branch_strategy.load_at_commit(repo_git, after)
@@ -241,17 +278,21 @@ def bundle_drift(
         found = [u for u in store.units_at(repo_git, after) if changed & store.version_paths(u)]
         old = {u.name: store.read(repo_git, before, u) for u in found}
         published: dict[store_mod.Unit, str] = {}
+        read: _Read = lambda st, rev, unit: st.read(repo_git, rev, unit)  # noqa: E731
     else:
+        reads = _Reads(repo_git)
         was_strategy = before_strategy or (now_strategy if settled else branch_strategy.load_at_commit(repo_git, before))
         was = _files_store(repo_git, repo_name, was_strategy)
-        old = {u.name: was.read(repo_git, before, u) for u in was.units_at(repo_git, before)} if was is not None else {}
+        old = {u.name: reads.read(was, before, u) for u in was.units_at(repo_git, before)} if was is not None else {}
         if store is None:  # 版数をファイルで持たない保存先へ切り替えた
             return [(store_mod.Unit(name, ""), NO_VERSION) for name, version in old.items() if version is not None]
         found = store.units_at(repo_git, after)
-        published = dict(_changed_units(repo_git, store, found, before, after, changed))
+        candidates = _changed_units(repo_git, store, found, before, after, changed, reads.read) if _tags_of(now_strategy) else []
+        published = {u: v for u, v in candidates if not version_decide.is_dev(v)}  # 公開と同じ条件（`_released`）
+        read = reads.read
     out = []
     for unit in found:
-        now = store.read(repo_git, after, unit)
+        now = read(store, after, unit)
         if now != old.get(unit.name):
             out.append((unit, now if now is not None else NO_VERSION))
         elif unit in published:
@@ -296,13 +337,40 @@ class AtCommit(NamedTuple):
     units: list[store_mod.Unit]
 
 
+@contextmanager
+def _unreadable(revision: str) -> Iterator[None]:
+    """コミット `revision` の設定か登録を読めない失敗を `PublishStopped`（`precondition`）にする。"""
+    try:
+        yield
+    except (
+        git_mod.GitError,
+        branch_strategy.StrategyError,
+        store_mod.StoreError,
+        plugins_mod.PluginsError,
+        UnicodeDecodeError,
+    ) as exc:
+        raise PublishStopped("precondition", revision, f"コミットの設定か登録を読めない: {exc}") from None
+
+
 class _Settings:
     """1 回の push のコミットごとの設定と登録。HEAD より前のコミットの設定と登録のファイルは git の 1 回の起動でまとめて読み、
     同じ中身の設定・登録は作り直さない（PR 5197 の r2-10）。各コミットの判定は、そのコミットの設定と登録で行う（PR 5197 の r1-9）。
-    設定のファイルをコミットしていないコミットは、渡された設定 `given` で読む（登録はそのコミットから読む）。"""
+    設定のファイルをコミットしていないコミットは、渡された設定 `given`（設定と保存先）で読む（登録はそのコミットから読む）。
 
-    def __init__(self, repo_git: git_mod.Git, root: Path, repo_name: str, given: AtCommit, others: Sequence[str]) -> None:
+    設定（`strategy_at`）と登録（`at`）は分けて読む。呼び手は設定で公開するかを決めてから登録を読むので、公開しないコミット
+    （タグを作らない設定や、対象外の作業場所の HEAD）の登録が壊れていても止まらない（PR 5197 の r3-5）。作業場所の HEAD の登録は
+    初めて要るときに 1 回だけ読む。"""
+
+    def __init__(
+        self,
+        repo_git: git_mod.Git,
+        root: Path,
+        repo_name: str,
+        given: tuple[Strategy, store_mod.VersionStore],
+        others: Sequence[str],
+    ) -> None:
         self.repo_git, self.root, self.repo_name, self.given = repo_git, root, repo_name, given
+        self.given_units: Optional[list[store_mod.Unit]] = None
         self.width = len(branch_strategy.config_paths(""))
         self.registry = plugins_mod.MARKETPLACE.as_posix()
         names = [p for rev in others for p in (*branch_strategy.config_paths(rev), f"{rev}:{self.registry}")]
@@ -314,22 +382,24 @@ class _Settings:
         self.configs: dict[tuple[Optional[bytes], ...], tuple[Strategy, store_mod.VersionStore]] = {}
         self.registries: dict[tuple[int, Optional[bytes]], list[store_mod.Unit]] = {}
 
-    def at(self, revision: str) -> AtCommit:
-        """`revision` の設定・保存先・単位（HEAD は渡された `given`）。読めなければ `PublishStopped`。"""
+    def strategy_at(self, revision: str) -> Strategy:
+        """`revision` の設定（HEAD は渡された `given`）。登録は読まない。読めなければ `PublishStopped`。"""
         if revision not in self.blobs:
-            return self.given
+            return self.given[0]
+        *config, _ = self.blobs[revision]
+        with _unreadable(revision):
+            return self._config(revision, tuple(config))[0]
+
+    def at(self, revision: str) -> AtCommit:
+        """`revision` の設定・保存先・単位（HEAD は渡された `given` と作業場所の登録）。読めなければ `PublishStopped`。"""
+        if revision not in self.blobs:
+            if self.given_units is None:
+                self.given_units = self.given[1].units()
+            return AtCommit(*self.given, self.given_units)
         *config, registry = self.blobs[revision]
-        try:
+        with _unreadable(revision):
             strategy, store = self._config(revision, tuple(config))
             return AtCommit(strategy, store, self._units(revision, store, registry))
-        except (
-            git_mod.GitError,
-            branch_strategy.StrategyError,
-            store_mod.StoreError,
-            plugins_mod.PluginsError,
-            UnicodeDecodeError,
-        ) as exc:
-            raise PublishStopped("precondition", revision, f"コミットの設定か登録を読めない: {exc}") from None
 
     def _config(self, revision: str, config: tuple[Optional[bytes], ...]) -> tuple[Strategy, store_mod.VersionStore]:
         if config not in self.configs:
@@ -339,7 +409,7 @@ class _Settings:
             except branch_strategy.StrategyError:
                 if config[branch_strategy.config_paths("").index(f":{branch_strategy.PROJECT}")] is not None:
                     raise
-                self.configs[config] = (self.given.strategy, self.given.store)
+                self.configs[config] = self.given
         return self.configs[config]
 
     def _units(self, revision: str, store: store_mod.VersionStore, registry: Optional[bytes]) -> list[store_mod.Unit]:
@@ -508,8 +578,10 @@ def _publish_at(
     revision: str,
     released: list[tuple[store_mod.Unit, str]],
     notes: Mapping[str, str],
+    current: names_decide.NameFormats,
 ) -> list[Made]:
     """`revision` の中身を取り出した `here` の保存先で、出したバージョンのタグと GitHub Release（本文は `notes`）を作る。
+    `current` は作業場所の HEAD の今のタグの書式（Latest の比較に使う）。
 
     単位のバージョンを持つ定義どうしがそろわなければ、1 件も作らずに `StoreError`。"""
     release = strategy.section["release"]
@@ -524,7 +596,7 @@ def _publish_at(
             continue
         out.append(_tag(hub, tag, revision))
         if release["github_release"] is True:
-            out.append(_release(hub, formats, unit.name, ver, notes[unit.name]))
+            out.append(_release(hub, formats, unit.name, ver, notes[unit.name], current))
     return out
 
 
@@ -534,13 +606,16 @@ class _RevPlan(NamedTuple):
     notes: dict[str, str]
 
 
-def _plan_at(repo_git: git_mod.Git, hub: GitHub, held: AtCommit, rev: str, sleep: Callable[[float], None]) -> Optional[_RevPlan]:
-    """`rev` のコミットの設定で、出すバージョンとリリースノートを決める。出すものが無ければ `None`。"""
+def _plan_at(repo_git: git_mod.Git, hub: GitHub, settings: _Settings, rev: str, sleep: Callable[[float], None]) -> Optional[_RevPlan]:
+    """`rev` のコミットの設定で、出すバージョンとリリースノートを決める。出すものが無ければ `None`。
+
+    公開するか（`makes_tags`）を設定だけで決め、公開するときだけ登録を読む（PR 5197 の r3-5）。"""
     try:
-        if not makes_tags(held.strategy):
+        if not makes_tags(settings.strategy_at(rev)):
             return None
     except forms_decide.FormUnsupported as exc:
         raise PublishStopped("precondition", rev, str(exc)) from None
+    held = settings.at(rev)
     formats = names_decide.formats_of(held.strategy.section["release"])
     find = partial(_released, repo_git, held, hub, rev)
     released = _released_or_reread(repo_git, rev, formats, find, sleep)
@@ -566,23 +641,24 @@ def publish(
 
     公開するか（タグの書式が `null` でないか）・タグの書式・GitHub Release の有無・保存先と単位・公開前の整合性の検査は、どれも
     そのコミットの設定で決める（1 回の push に設定の切り替えが含まれても、前のコミットへ後の設定を当てない。PR 5197 の r2-6）。
-    作業場所の HEAD のコミットには渡された設定 `strategy` を使う。"""
+    作業場所の HEAD のコミットには渡された設定 `strategy` を使う。登録は公開すると決めたコミットだけ読む（PR 5197 の r3-5）。
+    GitHub Release の Latest の比較には、作業場所の HEAD の今のタグの書式も使う（PR 5197 の r3-6）。"""
     if since is None and not makes_tags(strategy):
         return []
     repo_git = git_mod.Git(root)
     head = repo_git.rev_parse("HEAD")
-    given_store = store_mod.load(root, strategy, hub.repo)
+    current = names_decide.formats_of(strategy.section["release"])
     revs = revisions(repo_git, revision, since)
-    settings = _Settings(repo_git, root, hub.repo, AtCommit(strategy, given_store, given_store.units()), [r for r in revs if r != head])
+    settings = _Settings(repo_git, root, hub.repo, (strategy, store_mod.load(root, strategy, hub.repo)), [r for r in revs if r != head])
     out: list[Made] = []
     for rev in revs:
         try:
-            plan = _plan_at(repo_git, hub, settings.at(rev), rev, sleep)
+            plan = _plan_at(repo_git, hub, settings, rev, sleep)
         except PublishStopped as exc:
             exc.made = out
             raise
         if plan is None:
             continue
         with _checkout(repo_git, root, head, rev) as here:
-            out += _publish_at(here, hub, plan.held.strategy, rev, plan.released, plan.notes)
+            out += _publish_at(here, hub, plan.held.strategy, rev, plan.released, plan.notes, current)
     return out

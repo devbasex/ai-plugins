@@ -139,12 +139,12 @@ def test_pr_5197_publish_reads_each_commit_with_its_own_setting_and_registration
     git_sandbox.sh(root, "commit", "-q", "-m", "壊れた設定")
     broken = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
     none = store_mod.NoneStore("app")  # push の先頭の設定の保存先（コミットに設定があれば使わない）
-    given = tagging.AtCommit(Strategy(section("web-develop")), none, none.units())
+    given = (Strategy(section("web-develop")), none)
     settings = tagging._Settings(repo_git, root, "o/r", given, [first, bare, broken])
     at_first = settings.at(first)
     assert at_first.store.kind == "plugin" and [u.name for u in at_first.units] == ["kit"]
     assert at_first.strategy.section["release"]["tag"] == section("plugin")["release"]["tag"]
-    assert settings.at(bare)[:2] == (given.strategy, none)
+    assert settings.at(bare)[:2] == given
     with pytest.raises(tagging.PublishStopped, match="設定か登録を読めない"):
         settings.at(broken)
 
@@ -181,3 +181,40 @@ def test_pr_5197_bundle_drift_counts_what_publish_would_tag(tmp_path: Path) -> N
     published = tagging._released_by_files(repo_git, store, store.units_at(repo_git, "HEAD"), "HEAD")
     assert [(u.name, v) for u, v in published] == [("kit", "1.0.0")]
     assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", base, "HEAD")] == [("kit", "1.0.0")]
+
+
+def _moved_kit(root: Path, release: dict, version: str) -> str:
+    """kit の版数 `version` を別の定義（`plugins/other`）へ移し、移動先の値を元の版数へそろえたまとめ。設定の `release` を差し替える。
+    返すのは移す前のコミット。"""
+    sec = section("plugin")
+    sec["release"].update(release)
+    (root / ".ndf").mkdir()
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": sec})
+    write_json(root / "plugins" / "other" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": "0.9.0"})
+    base = _plugin_commit(root, {"kit": version, "mcp-x": "0.1.0"})
+    write_json(root / "plugins" / "other" / ".claude-plugin" / "plugin.json", {"name": "kit", "version": version})
+    manifest = {"plugins": [{"name": "kit", "source": "./plugins/other"}, {"name": "mcp-x", "source": "./plugins/mcp/x"}]}
+    write_json(root / ".claude-plugin" / "marketplace.json", manifest)
+    git_sandbox.sh(root, "commit", "-q", "-am", "kit の版数を別の定義へ移した")
+    return base
+
+
+@pytest.mark.parametrize(("release", "version"), [({"tag": None}, "1.0.0"), ({}, "1.0.0-dev.1")])
+def test_pr_5197_bundle_drift_counts_publish_candidates_only_when_publish_tags_them(tmp_path: Path, release: dict, version: str) -> None:
+    """PR 5197 の r3-7: 版数を別の定義へ移しただけ（利用者に見える版数は同じ）のまとめは、公開がタグを作らないとき（タグの書式が
+    `null`・接尾辞の付いた開発版）には版数の変更として拒まない。"""
+    root = init_repo(tmp_path / "repo")
+    base = _moved_kit(root, release, version)
+    assert tagging.bundle_drift(git_mod.Git(root), "o/r", base, "HEAD") == []
+
+
+def test_pr_5197_bundle_drift_reads_each_version_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r3-9: 設定か登録が変わるまとめでも、同じコミット・同じ定義の版数は 1 回だけ読む（公開の候補と、両側の比較で共有する）。"""
+    root = init_repo(tmp_path / "repo")
+    base = _moved_kit(root, {}, "1.0.0")
+    reads: list[tuple[str, store_mod.Unit]] = []
+    real = store_mod.PluginStore.read
+    monkeypatch.setattr(store_mod.PluginStore, "read", lambda self, g, ref, unit: reads.append((ref, unit)) or real(self, g, ref, unit))
+    drift = tagging.bundle_drift(git_mod.Git(root), "o/r", base, "HEAD")
+    assert [(u.name, v) for u, v in drift] == [("kit", "1.0.0")]
+    assert reads and len(reads) == len(set(reads))
