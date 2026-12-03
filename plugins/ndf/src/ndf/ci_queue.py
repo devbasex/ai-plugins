@@ -558,7 +558,7 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
         if not _handles_bundles(group):
             return None
     except (ValueError, branch_strategy.StrategyError) as exc:
-        return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
+        return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先か PR の HEAD の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
     if group.ahead is None:
         return (
             f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
