@@ -5,7 +5,7 @@
   "guards": [
     {
       "name": "merge-production",
-      "summary": "Bash で直に打つ gh pr merge を、マージ先のリポジトリの delivery で判定し、自動で本番へ届くなら止める（docs/specifications/ndf-rebuild.md の決定 91）",
+      "summary": "Bash で直に打つ gh pr merge を、worktreeの設定の届け先で判定し、自動で本番へ届くなら止めて、対象を付けた ndf ci merge を案内する（docs/specifications/ndf-rebuild.md の決定 91。#5133）",
       "module": "ndf.domains.hooks.strict",
       "events": ["PreToolUse"],
       "tools": ["Bash"],

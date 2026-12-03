@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf import identity
-from ndf.domains.hooks import tables
+from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
 from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.strict import _repo_root, main_dir_of
@@ -52,8 +52,8 @@ MEMO_KEEP = 16
 _SAFE_REDIRECT = re.compile(r"[<>]& (?:-|[0-9]+)|&?>>? /dev/null")
 # Bash が引用の外で語を区切る空白（字句の blank。ほかの Unicode の空白は語の一部になる）
 _BLANKS = frozenset(" \t")
-# 引用の外で語を区切る字（Bash のメタ文字）。この後の `#` は語の先頭なのでコメントになる
-_METACHARS = frozenset(" \t\n;&|()<>")
+# 引用の外で語を区切る字（Bash のメタ文字）。strict の字句の読みと同じ値
+_METACHARS = strict_shell.METACHARS
 
 
 def _main(cwd: str) -> Optional[str]:
