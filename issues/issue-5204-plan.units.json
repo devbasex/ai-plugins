@@ -281,6 +281,40 @@
       "after": [
         "T9"
       ]
+    },
+    {
+      "id": "T14",
+      "title": "#5198 の工程の続け方を、利用者へ問わずに呼び出した AI の判断で進める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run_failed.py",
+        "plugins/ndf/src/ndf/progress/recover.py",
+        "plugins/ndf/src/ndf/contracts/review_gaps.py",
+        "plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py::BY",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::Consult",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_request",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_consult_parser",
+        "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/approval-answer.md",
+        "plugins/ndf/tests/progress/test_recover.py",
+        "plugins/ndf/tests/progress/test_plan_consult.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5204:7",
+        "5204:20",
+        "5204:21",
+        "5204:22",
+        "5204:23",
+        "5204:24"
+      ],
+      "after": [
+        "T6",
+        "T10"
+      ]
     }
   ],
   "units": [
@@ -440,6 +474,22 @@
         {
           "unit": "計画の質問と回答",
           "reason": "オーガナイザーへの質問と回答の記述を実装に合わせる"
+        }
+      ]
+    },
+    {
+      "name": "工程の続け方",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "判断で足すラウンド",
+          "reason": "round の打ち直しが、延長枠切れの欠けへの decide と判断で足すラウンドで回る"
+        },
+        {
+          "unit": "計画の質問と回答",
+          "reason": "consult の工程の続け方の形が Consult・consult_request と review_decision の回答の受け付けを広げる"
         }
       ]
     }
