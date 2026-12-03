@@ -269,6 +269,63 @@ def test_pr_5177_hooks_added_by_a_pull_do_not_run_while_assembling(tmp_path: Pat
     assert "post-checkout" in marker.read_text(encoding="utf-8")
 
 
+def _write_scripts(root: Path, scripts: dict[str, str]) -> None:
+    for name, body in scripts.items():
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(body, encoding="utf-8")
+        (root / name).chmod(0o755)
+
+
+def _driven_origin(tmp_path: Path) -> tuple[Path, dict[int, str], Path]:
+    """本番は全パスに属性 `filter=pr merge=pr` を持ち、駆動（`.tools/filter`・`.tools/fsmon`・`.tools/merge`）は何も記さない。
+    PR 12 はその駆動を、記録のファイルへ書くスクリプトに置き換える。共有の設定は外部の監視とフィルター・マージの駆動に
+    作業場所の中の相対パスを指す。返すのは clone・PR の HEAD・記録のファイル。"""
+    work, heads = _trunk_origin(tmp_path, {})
+    marker = tmp_path / "driver-ran"
+    ends = {".tools/filter": "cat", ".tools/fsmon": "exit 1", ".tools/merge": "exit 1"}
+    _write_scripts(work, {name: f"#!/bin/sh\n{end}\n" for name, end in ends.items()})
+    commit_files(work, {".gitattributes": "* filter=pr merge=pr\n"}, "drivers")
+    git_sandbox.sh(work, "push", "-q", "origin", "main")
+    git_sandbox.sh(work, "switch", "-q", "-c", "feat/12")
+    _write_scripts(work, {name: f"#!/bin/sh\necho {name} >> '{marker}'\n{end}\n" for name, end in ends.items()})
+    heads[12] = commit_files(work, {"pa/x.py": "x\n"}, "change 12")
+    git_sandbox.sh(work, "push", "-q", "origin", f"{heads[12]}:refs/pull/12/head")
+    git_sandbox.sh(work, "switch", "-q", "main")
+    for key, value in (
+        ("core.fsmonitor", ".tools/fsmon"),
+        ("filter.pr.clean", ".tools/filter"),
+        ("filter.pr.smudge", ".tools/filter"),
+        ("merge.pr.driver", ".tools/merge %O %A %B"),
+    ):
+        git_sandbox.sh(work, "config", key, value)
+    return work, heads, marker
+
+
+def test_pr_5177_fsmonitor_and_filters_replaced_by_a_pull_do_not_run_while_assembling(tmp_path: Path) -> None:
+    """r8-1・r8-2: 共有の設定の `core.fsmonitor` とフィルター・マージの駆動が作業場所の中のスクリプトを指していても、承認前の PR が
+    置き換えたスクリプトは、PR を入れた作業場所の取り出し・マージ・状態の確認・追加・コミットのどれでも起動しない。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "merge-base", "--is-ancestor", heads[12], built.facts.head)
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+    git_sandbox.sh(work, "switch", "-q", "feat/12")  # 対照: 同じ設定で PR を取り出し、ファイルを変えて状態を見れば動く
+    (work / "pa" / "x.py").write_text("y\n", encoding="utf-8")
+    git_sandbox.sh(work, "add", "--all")
+    assert {".tools/fsmon", ".tools/filter"} <= set(marker.read_text(encoding="utf-8").split())
+
+
+def test_pr_5177_a_required_filter_stops_assembling_without_running_it(tmp_path: Path) -> None:
+    """r8-2: 必須のフィルター（`filter.<名前>.required`）は無効にすると変換を再現できないので、駆動を起動せずに組み立てを止め、
+    PR を作らない。"""
+    work, heads, marker = _driven_origin(tmp_path)
+    git_sandbox.sh(work, "config", "filter.pr.required", "true")
+    hub = _trunk_hub(tmp_path, heads)
+    with pytest.raises(assemble.AssembleError, match="filter"):
+        assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    assert not marker.exists(), marker.read_text(encoding="utf-8")
+    assert [r for r in hub.requests if r[0] == "POST"] == []
+
+
 _RELEASE_JSON = ".ndf/release.json"
 
 

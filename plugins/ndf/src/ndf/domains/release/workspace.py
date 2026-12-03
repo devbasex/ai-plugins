@@ -6,11 +6,10 @@
 
 from __future__ import annotations
 
-import dataclasses
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,13 +36,51 @@ class Work:
     added: bool = False
 
 
-def _without_hooks(git: git_mod.Git, empty: Path) -> git_mod.Git:
-    """`git` と同じ作業場所で、Git フックを 1 つも起動しない `Git`。`attempt`・`run` の起動の頭に `-c core.hooksPath=<empty>`
-    （空のディレクトリ）を付ける。リポジトリの設定の `core.hooksPath` が作業場所の中を指していても、その作業場所のファイルを
-    起動しない（PR 5177 の r7-5・#5187）。フックを起動しうる操作（取り出し・切り替え・マージ・コミット）はどれも `attempt`・`run`
-    で打つ。`run_bytes` で打つ `apply`・`diff`・`cat-file` はフックを起動しない。"""
-    option = ["-c", f"core.hooksPath={empty}"]
-    return dataclasses.replace(git, runner=lambda args, cwd: git.runner([*option, *args], cwd))
+# 承認前の PR の worktree の属性（`filter`・`merge`）が選びうる外部の駆動の設定のキー（`git config --get-regexp` の正規表現）
+_DRIVERS = r"^(filter\..+\.(clean|smudge|process)|merge\..+\.driver)$"
+
+
+def _guard_settings(repo_git: git_mod.Git, empty: Path) -> list[tuple[str, str]]:
+    """承認前の PR を入れた作業場所の Git の操作に上書きで渡す設定（キーと値）。どれも作業場所の中のファイルを起動させない。
+
+    - `core.hooksPath` を空のディレクトリにし、Git フックを起動しない（PR 5177 の r7-5・#5187）
+    - `core.fsmonitor` を偽にし、外部の監視の起動をやめる（`status`・`add`・`apply` などが起動する。r8-1）
+    - 共有の設定にある外部の駆動（`filter.<名前>.clean`・`smudge`・`process` と `merge.<名前>.driver`）をすべて空にする（r8-2）。
+      空の駆動は起動されず、フィルターは変換せずにそのまま通す。必須のフィルター（`filter.<名前>.required`）は上書きしないので、
+      変換を再現できない取り出し・追加は Git が `smudge filter <名前> failed` で止める。マージの駆動が要るパスは衝突として止まる
+
+    名前に `=` を含むキーは `-c` で上書きできないので `AssembleError`。設定を読めなくても `AssembleError`。"""
+    found = repo_git.attempt("config", "--name-only", "-z", "--get-regexp", _DRIVERS)
+    if found.returncode not in (0, 1):  # 1 は該当するキーが無い
+        raise AssembleError(f"外部の駆動の設定を読めない: {git_mod.mask_urls(found.stderr.strip())}")
+    keys = [k for k in found.stdout.split("\0") if k] if found.returncode == 0 else []
+    odd = [k for k in keys if "=" in k]
+    if odd:
+        raise AssembleError(f"名前に = を含む外部の駆動は無効にできないので組まない: {', '.join(odd)}")
+    return [("core.hooksPath", str(empty)), ("core.fsmonitor", "false"), *((k, "") for k in keys)]
+
+
+@dataclass(frozen=True)
+class _Shielded(git_mod.Git):
+    """`options`（`-c <キー>=<値>` の並び）を、`attempt`・`run`・`run_bytes` のすべての起動の頭に付ける `Git`。`run_bytes` で打つ
+    `apply --3way` も外部の監視とマージの駆動を起動しうるので、同じ上書きを当てる（PR 5177 の r8-1・r8-2）。"""
+
+    options: tuple[str, ...] = ()
+
+    def attempt(self, *args: str) -> git_mod.Completed:
+        return super().attempt(*self.options, *args)
+
+    def run_bytes(self, *args: str, stdin: Optional[bytes] = None, codes: Sequence[int] = (0,)) -> bytes:
+        try:
+            return super().run_bytes(*self.options, *args, stdin=stdin, codes=codes)
+        except git_mod.GitError as exc:  # 文言には上書きを出さない（`run` の失敗と同じ形にする）
+            raise git_mod.GitError(str(exc).replace(f"{' '.join(self.options)} ", "", 1)) from None
+
+
+def _shielded(git: git_mod.Git, settings: list[tuple[str, str]]) -> git_mod.Git:
+    """`git` と同じ作業場所で、`settings` を上書きした `Git`（`_Shielded`）。"""
+    options = tuple(a for key, value in settings for a in ("-c", f"{key}={value}"))
+    return _Shielded(git.cwd, git.runner, git.env, git.deadline, options)
 
 
 @contextmanager
@@ -60,8 +97,9 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
     いないサブモジュールは取り出さない）。版上げの手順がサブモジュールのツールを使う利用先でも、打った作業場所と同じ
     ツールで動く（PR 4854 の r5-7）。
 
-    `hookless` が真なら、取り出し（`worktree add`）とサブモジュールの展開、`work.git` の操作のすべてで Git フックを起動しない
-    （`_without_hooks`）。承認前の PR を入れる作業場所で、その PR が足したフックを動かさないためである（PR 5177 の r7-5・#5187）。"""
+    `hookless` が真なら、取り出し（`worktree add`）とサブモジュールの展開、`work.git` の操作のすべてで、Git フック・外部の監視
+    （`core.fsmonitor`）・外部のフィルターとマージの駆動を起動しない（`_guard_settings`）。承認前の PR を入れる作業場所で、
+    その PR が足したり置き換えたりしたファイルを動かさないためである（PR 5177 の r7-5・r8-1・r8-2・#5187）。"""
     parent = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
     path = parent / "work"
     work = Work(path, git_mod.Git(path))
@@ -70,7 +108,8 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
         if hookless:
             empty = parent / "no-hooks"
             empty.mkdir()
-            adder, work.git = _without_hooks(repo_git, empty), _without_hooks(work.git, empty)
+            settings = _guard_settings(repo_git, empty)
+            adder, work.git = _shielded(repo_git, settings), _shielded(work.git, settings)
         added = adder.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
