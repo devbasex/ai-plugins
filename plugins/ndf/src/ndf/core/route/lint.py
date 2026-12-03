@@ -318,7 +318,7 @@ def _temp_beside(path: Path) -> Path:
     """`path` の横に、この回だけが使う空の仮のファイルを作って返す（既にある同じ名前のファイルを書き換えない）。
 
     名前は `<path の名前>.<この回の PID>.<乱数>.pending`。公開の途中で止まった回が残した仮のファイルを、次の回の
-    `reclaim_pending` が PID で見分けて消す（`os.replace` で差し替えるので、置き場は `path` と同じディレクトリから動かせない）。
+    `reclaim_pending` が PID で見分けて消す（`os.replace` で差し替えるので、保存先は `path` と同じディレクトリから動かせない）。
     """
     fd, name = tempfile.mkstemp(prefix=f"{path.name}.{os.getpid()}.", suffix=PENDING_SUFFIX, dir=path.parent)
     os.close(fd)
@@ -335,11 +335,8 @@ def _pending_owner(found: Path, base: str) -> Optional[int]:
 
 
 def _alive(pid: int) -> bool:
-    """PID のプロセスが動いているか（確かめられなければ動いているとみなし、消さない）。"""
-    try:
-        return psutil.pid_exists(pid)
-    except (OSError, psutil.Error):  # noqa: NDF401 外部: 確かめられない仮のファイルは残す
-        return True
+    """PID のプロセスが動いているか（権限が無く確かめられない PID は、`psutil.pid_exists` が動いているとみなす）。"""
+    return psutil.pid_exists(pid)
 
 
 def reclaim_pending(path: Path, ours: Callable[[Path], bool]) -> None:
@@ -350,20 +347,24 @@ def reclaim_pending(path: Path, ours: Callable[[Path], bool]) -> None:
     """
     try:
         found = list(path.parent.iterdir()) if path.parent.is_dir() else []
-    except OSError:  # noqa: NDF401 ファイル: 置き場を読めなければ回収しない（次の回でまた試す）
+    except OSError:  # noqa: NDF401 ファイル: 保存先を読めなければ回収しない（次の回でまた試す）
         return
     for item in found:
         pid = _pending_owner(item, path.name)
-        if pid is None or pid == os.getpid() or _alive(pid):
-            continue
-        if item.is_symlink() or not item.is_file():
-            continue
-        try:
-            empty = item.stat().st_size == 0
-        except OSError:  # noqa: NDF401 ファイル: 調べられないものは消さない
-            continue
-        if empty or ours(item):
-            _remove_quietly(item)
+        if pid is not None and pid != os.getpid() and not _alive(pid):
+            _drop_stale_pending(item, ours)
+
+
+def _drop_stale_pending(item: Path, ours: Callable[[Path], bool]) -> None:
+    """作った回が止まった仮のファイル 1 つを、リンクでない通常のファイルで、空か NDF の用途の中身なら消す。"""
+    if item.is_symlink() or not item.is_file():
+        return
+    try:
+        empty = item.stat().st_size == 0
+    except OSError:  # noqa: NDF401 ファイル: 調べられないものは消さない
+        return
+    if empty or ours(item):
+        _remove_quietly(item)
 
 
 def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Path]:
