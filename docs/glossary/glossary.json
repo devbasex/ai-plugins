@@ -7932,6 +7932,18 @@
       "pending_source": "issues/issue-5099-design.md"
     },
     {
+      "term": "固定先",
+      "context": "ndf-release",
+      "meaning": "組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
+      "term": "自己外し",
+      "context": "ndf-release",
+      "meaning": "NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある",
+      "pending_source": "issues/issue-5099-design.md"
+    },
+    {
       "term": "バージョンの保存先",
       "context": "ndf-release",
       "meaning": "リリースの単位のバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ",

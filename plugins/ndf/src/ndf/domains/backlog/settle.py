@@ -32,7 +32,7 @@ def file_text(gh: GitHub, path: str, ref: str) -> Optional[str]:
     return base64.b64decode(text_of(raw["content"])).decode("utf-8", errors="replace")
 
 
-def pull_files(gh: GitHub, pr: int) -> dict[str, str]:
+def pull_patches(gh: GitHub, pr: int) -> dict[str, str]:
     """PR の変更ファイル → 差分（`github.list-pages` ページまで）。"""
     pages = int(limits.value("github.list-pages", "count"))
     out: dict[str, str] = {}
@@ -66,7 +66,7 @@ def check_improved(gh: GitHub, ev: dict[str, Any], base: str) -> Optional[str]:
         return why
     if _base_ref(raw) != base:
         return f"PR #{ev['pr']} のマージ先 {_base_ref(raw)} が基底のブランチ {base} でない"
-    files = pull_files(gh, ev["pr"])
+    files = pull_patches(gh, ev["pr"])
     if path not in files:
         return f"PR #{ev['pr']} の変更ファイルにテストのファイル {path} が無い"
     if not sd.adds_def(files[path], func):
