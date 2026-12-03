@@ -202,9 +202,11 @@ def _round_tests(run: Any, round_no: int, record: dict[str, Any], start: str, la
 
 
 def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence[round_tests.Executed], launch: Launcher) -> Optional[bool]:
-    """落ちたテストを修正担当に直させて送る。直した結果を書かなければ偽、送れなければ None（呼び手は `errored` で終える）。
+    """落ちたテストを修正担当に直させて送る。直した結果を書かない、または HEAD を進めなければ偽、送れなければ None（呼び手は
+    `errored` で終える）。HEAD を進めない修正（作業ツリーだけの変更・過去の SHA の報告）は PR に届かないので、作業ツリーで
+    テストを掛け直して PR の HEAD の成功と記録しない（`failed` で終える）。
     修正の記録には、修正担当の起動の前後で HEAD が進んだか（`rd.ADVANCED`）を残す。修正の記録は `record["test_fixes"]` に足し、指摘の修正の無いラウンドでは `record["fix"]` にも置く（次の起動が修正の記録の
-    欠けで止まらず、送れなかったコミットを送り直せる）。"""
+    欠けで止まらず、送れなかったコミットを送り直せる）。修正担当の後の HEAD は 1 回だけ読み、送るかの判定にも使う。"""
     before = run.g.rev_parse("HEAD")
     run.save()
     extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True, self_review=wants_self_review(record))
@@ -213,12 +215,16 @@ def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence
         return False
     # 修正担当の起動の前後で HEAD が進んだか。進んでいなければ、報告したコミット（過去の SHA のことがある）を未読の修正の根拠に
     # しない（`rd.unreviewed_fix`。指摘の修正の `fixer.check_advanced` と同じ契約。#5120）
-    fix[rd.ADVANCED] = run.g.rev_parse("HEAD") != before
+    after = run.g.rev_parse("HEAD")
+    fix[rd.ADVANCED] = after != before
     record.setdefault(TEST_FIXES, []).append(fix)
     record.setdefault("fix", fix)
     run.save()
     fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no, f"tests{len(record[TEST_FIXES])}-round")
-    if not fixer.send_fix(run, round_no, before, fix):
+    if not fix[rd.ADVANCED]:
+        # 送るコミットが無い。作業ツリーで掛け直して通っても PR の HEAD の成功ではない（Value 13）
+        return False
+    if not fixer.send_fix(run, round_no, before, fix, head=after):
         return None
     if "pushed" in fix:
         run.pushed.add(run.sent)

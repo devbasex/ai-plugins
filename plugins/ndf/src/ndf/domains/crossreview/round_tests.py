@@ -375,8 +375,8 @@ def run_round_tests(
     previous: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """選ぶ → 実行する → 落ちれば `fix` で直させて選び直す、を `cross-review.test-fix-attempts` まで回し、`rounds[].tests` の
-    記録を返す。`fix` が偽を返せば（修正担当が結果を書かない・送れない）その回も数えて `failed` で返す。実行できなければ
-    `not_run` の記録を付けた `NotRun` を送る。`previous` は同じ PR の前のテストの記録（成功の再利用に使う）。
+    記録を返す。`fix` が偽を返せば（修正担当が結果を書かない・HEAD を進めない・送れない）その回も数えて `failed` で返す。
+    実行できなければ `not_run` の記録を付けた `NotRun` を送る。`previous` は同じ PR の前のテストの記録（成功の再利用に使う）。
     """
     digest = settings_hash(run.suites, run.env_allow)
     limit = int(limits.value(FIX_ATTEMPTS, "count"))

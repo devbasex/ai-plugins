@@ -122,7 +122,7 @@ experimental/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `unreviewed_fix` | `rounds_decide.py` | 新設 | `(row: Mapping[str, Any]) -> bool` | ラウンドの記録に、相手役がまだ読んでいない修正が実際に残っているか。重要度は見ない。判定式はこの行だけに置き、ほかの文書はここを参照する。指摘の修正（`fix`）とテストの修正（`test_fixes` の各要素）の記録ごとに、比べるコミットを選ぶ。`advanced` が偽の記録（修正担当の起動の前後で HEAD が進まなかった）は送ったコミット（`pushed`）だけ、ほかの記録は報告したコミット（`commit`）と `pushed` の両方である。選んだ値のうち、空でない文字列で、そのラウンドが読んだ `head` と違うものが 1 つでもあれば真。空・`None`・文字列でない値は数えない。`advanced` は、指摘の修正では `fixer.check_advanced` が、テストの修正では `drive_tests._fix_tests` が、修正担当の起動の後に書く。修正担当が全件を見送ってコミットが進まず、何も送らなかったラウンドは偽。延長枠切れの `unreviewed_fix` の欠けは、最後のラウンドが責了で終わっておらず、これが真なら付ける。`reserve_short`・`first_extend`・`next_slot` の誤りの検知は、これに critical の条件を加えた `fixed_critical` を使う |
-| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, last: Mapping[str, Any]) -> bool` | 次の 2 つがそろうときに真を返す。(1) 区分（`--round-pool` で分けたラウンドの数え方の単位）の最後のラウンドが、critical と同じに扱う指摘（critical・重要度が無いか尺度に無い指摘・直すか見送るかが決まっていない `--findings` の項目。設計書の失敗の表）を修正担当に直させた。(2) その修正をレビューする AI（相手役）が読むための延長ラウンドが、予備延長枠に残っていない。修正の無いラウンドでテストだけが止まった記録では偽を返す |
+| `reserve_short` | `rounds_decide.py` | 新設 | `(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool` | 区分（`--round-pool` で分けたラウンドの数え方の単位）のラウンドの記録を受け取り、最後のラウンドの修正をレビューする AI（相手役）が読む延長ラウンドを回せないまま進むと誤るときに真を返す。真になる条件は、下の `reserve_short` の事後条件の 3 つだけに置く。判定待ちのラウンドの再開では偽、critical と同じに扱う指摘（critical・重要度が無いか尺度に無い指摘・直すか見送るかが決まっていない `--findings` の項目。設計書の失敗の表）をすべて見送ってテストの修正だけを送った記録では真になりうる、修正の無いラウンドでテストだけが止まった記録では偽になる。延長ラウンドの残りを数えるために、最後の 1 件でなく区分の記録の全体を受け取る |
 | `no_reserve_detail` | `rounds_decide.py` | 変更 | `(plan_: RoundPlan, pool: str, ignored: bool) -> str`（引数 `ignored` を足す） | 延長枠切れの停止の文に、続ける操作を載せる。操作は、worktree を作った元の clone（メインディレクトリ）の `.ndf/review.json` で `limits.extension_rounds` を示した値以上にし、同じ区分を指定して再実行することである |
 | `_plan` | `drive.py` | 変更 | `(run: _Run) -> rd.RoundPlan`（同じ） | 予備延長枠の基本の大きさを、契約の既定でなく `run.cfg.extension_rounds` から取る |
 | `_rounds_from` | `drive.py` | 変更 | `(run: _Run, launch: Launcher) -> Outcome`（同じ） | 始めに `reserve_short` を判定し、真なら、テストを再開せず、ラウンドも回さずに停止する。偽なら、止まったテストの再開を含め、これまでどおりに進む |
@@ -165,7 +165,7 @@ experimental/ndf/
 
 | 条件 | 結果 |
 | --- | --- |
-| `reserve_short(plan, 区分の最後のラウンド)` が真（最後のラウンドにレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らない） | `incomplete` で止める。テストの再開に進まない |
+| `reserve_short(plan, 区分のラウンドの記録)` が真（判定待ちのラウンドの再開でなく、区分の最後のラウンドに critical の印と未レビューの修正がそろい、それを読む延長ラウンドが残らない。条件は `reserve_short` の事後条件） | `incomplete` で止める。テストの再開に進まない |
 | 偽で、`_tests_resume` が記録を返す | これまでどおり、テストを再開する。前の修正を読むための延長ラウンドで、修正が無くテストだけが止まった記録もここに来る |
 | 偽で、判定待ちのラウンドがある（`Start.PENDING`） | これまでどおり、`resumed_slot` が返す保存した種類と `last` のまま、そのラウンドを判定する。再開の前に通常ラウンドの値を変えても、種類と `last` を書き換えない |
 | ほか | これまでどおり、`first_extend` の理由で `next_slot` へ進む |
