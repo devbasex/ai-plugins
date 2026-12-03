@@ -70,7 +70,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 見送りの区分を 5 つにし、保留に数える区分を決め直す | — | モジュール | 変更: 定数 `DEFERS`・`_SETTLED_DEFERS`、`defer_holds` |
 | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | 単位のレビューの起動から `--stop-on-hold` を外す | — | モジュール | 変更: 定数 `UNIT_REVIEW` |
 | `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 変更要求を反映できないときの見送りの区分を `gate` にする | — | モジュール | 変更: 定数 `CHANGE_REQUEST` |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を保存済みのプランの結果から読み、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `run_stage`・`_after_units`。新設: `_unit_gate_findings`・`_unit_landed_head`・`_stage_gate_findings` |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を保存済みのプランの結果から読み、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `run_stage`・`_after_units`。新設: `_unit_gate_findings`・`_unit_record`・`_stage_gate_findings` |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `review_decision` のリクエストを開き、その回答に選択肢を許す | `progress.lane` | `Consult`（型） | 新設: `consult_request`。変更: `answerable_request` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes consult` の入口 | `progress.plan` | モジュール | 新設: `_cmd_consult`・`_consult_parser`。変更: `parser`・`COMMANDS` |
 | `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
@@ -93,8 +93,8 @@ plugins/ndf/
 | `FindingJournal.findings` | 同上 | 変更 | `(self) -> tuple[fin.Finding, ...]` | 行の `opened_round` と実害の印を `Finding` へ渡す |
 | `FindingJournal.apply_decision` | 同上 | 新設 | `(self, decision: decisions_decide.Decision) -> None` | 判断 1 件を行へ当てる（選択肢ごとの書き換えは下の判定表） |
 | `FindingJournal.add_harm` | 同上 | 新設 | `(self, source: Mapping[str, Any], reason: str, round_no: int) -> str` | 実害の記録の行 `harm-<番号>` を足し、名前を返す |
-| `FindingJournal.record_tests_skip` | 同上 | 新設 | `(self, decision: decisions_decide.Decision, commands: Sequence[str], head: Optional[str]) -> None` | テストを見送った行 `tests`（見送りの区分 `gate`）を足すか書き換える。`judged_head` には、テストが落ちたラウンドの記録の head（`head`）を書く |
-| `FindingJournal.stamp_heads` | 同上 | 新設 | `(self, fids: Collection[str], head: str) -> None` | 相手役の全員が `head` を読んだラウンドで出した・出し直した・確かめ直した行に、`judged_head = head` を書く |
+| `FindingJournal.record_tests_skip` | 同上 | 新設 | `(self, decision: decisions_decide.Decision, commands: Sequence[str], head: Optional[str]) -> None` | テストを見送った行 `tests`（見送りの区分 `gate`）を足すか書き換える。`judged_head` には、テストを実行した head（`head`。ラウンドの記録の `record["tests"]["head"]`）を書く。ラウンドの記録の直下の `record["head"]` は相手役が読んだ修正の前の head で、テストは修正担当のコミットの後に走るので使わない |
+| `FindingJournal.stamp_heads` | 同上 | 新設 | `(self, fids: Collection[str], head: str) -> None` | 相手役の全員が `head` を読んだラウンドで、新しく出した行・出し直した行・名指しで判定し直した行に、`judged_head = head` を書く |
 
 - `FindingJournal.apply_decision`
   - 事前条件: `decision` は `decisions_decide.pick` が選んだもので、行の `opened_round` が `decision.occurrence` と同じ
@@ -103,7 +103,8 @@ plugins/ndf/
 - `FindingJournal.add_harm`
   - 事後条件: 行は `id`・`text`（元の指摘の本文）・`harm_of`（元の指摘の id）・`harm_reason`・`harm: True`・`key: None`・`by: "harm"`・`severity`（元の指摘の重さ。収束を妨げない重さなら `criteria_decide.at_least_blocking` の値）を持ち、未解決で始まる。`key` が None なので、相手役の出し直し（`_raised_again`）は指摘のキーでこの行に当たらない。`by` が NDF でないので、相手役の確かめ直しの対象（`recheck_rows`）に入り、相手役の全員がこの行を名指して「直った」と答えたときだけ `apply_resolved` が閉じる
 - `FindingJournal.stamp_heads`
-  - 事前条件: `drive._judged` が、相手役の全員が読んだラウンドの後にだけ呼ぶ。`fids` は、そのラウンドで新しく作った行、相手役が出し直した行（`_raised_again`・`_revive`）、確かめ直しを頼んだ行（`recheck_rows`）である
+  - 事前条件: `drive._judged` が、相手役の全員が読んだラウンドの後にだけ呼ぶ。`fids` は次の 3 つだけである。そのラウンドで新しく作った行。相手役が出し直した行（`_raised_again`・`_revive`）。確かめ直しで相手役の全員が名指しで「直った」と答え、`apply_resolved` が閉じた行（`apply_resolved` の戻り値）
+  - 確かめ直しを頼んだだけの行（`recheck_rows` に入ったが、全員の「直った」がそろわず閉じなかった行）は入れない。相手役の回答があっても、その行を個別に判定した証拠にならないためである。その行の `judged_head` は前の値のまま残り、承認資料では「今の head では確かめていない判定」になる
   - 事後条件: `fids` の行だけ `judged_head` が `head` になる。ほかの行の `judged_head` は変わらない。判断を当てるだけの処理（`apply_decision`）と修正担当の結果（`apply_fix`）は `judged_head` を変えない。相手役が読んでいない head を、判定の根拠にしないためである
 - `FindingJournal.record_tests_skip`
   - 事後条件: 行 `tests` は `by: "tests"`・`outcome: deferred`・`defer: gate`・`text`（落ちたコマンドの並び）・`opened_round` を持つ。`by` が NDF でなく項目も無いので、MVV の記録では通常の指摘の保留（`mvv_decide._plain_hold`）として書かれる。後のラウンドでテストが通ったら、`drive._judged` がこの行を `fixed` にする
@@ -136,6 +137,8 @@ plugins/ndf/
 | `_blocking` | C1・C4 の番号の付いた major の指摘が真 | 番号の付いた minor は偽（重さだけで決まる） | — |
 | `apply_fix` | 番号の付いた指摘の `fixed` が反映され、見送りは見送りの区分 `gate` | 実害の記録への `fixed` は未解決のまま | — |
 | `apply_decision` | 選択肢ごとに上の判定表のとおり。見送りの区分 `needs_decision` の行へ `fix` を当てると未解決に戻り、`handable()` に入る | `fix` に `harm` を足した 2 回目で、記録が 1 件のまま | 行が無いと `KeyError` |
+| `stamp_heads` | 新しく出した行・出し直した行・`apply_resolved` が閉じた行の `judged_head` がラウンドの head になる | 確かめ直しを頼んだが閉じなかった行の `judged_head` は前の値のまま | — |
+| `record_tests_skip` | `judged_head` がテストを実行した head（`record["tests"]["head"]`）になる | ラウンドの記録の `head`（修正の前）とテストの `head`（修正の後）が違うとき、テストの `head` が使われる | — |
 | `_revive` | 未解決へ戻すと `opened_round` が新しいラウンドになり、`decision` が消える | 根拠の記述の誤りを未解決のまま検出し直しても `opened_round` は変わらない（`_cite` の書き換えの経路） | — |
 | `_sorts` | `decided_fix` の行は線引きで残らない | — | — |
 
@@ -354,7 +357,7 @@ plugins/ndf/
 | `used_by` | 同上 | 新設 | `(rounds: Sequence[Mapping[str, Any]], reasons: Collection[str]) -> int` | 延長の理由が `reasons` の延長ラウンドの数 |
 | `next_slot` | 同上 | 変更 | `(plan_, done, number, extend) -> Optional[Slot]` | 延長の理由が `decided`・`harm` なら、その種類の上限だけで回せるかを決める。ほかは予備延長枠で数え、`decided`・`harm` の延長ラウンドを数えない |
 | `reserve_left` | 同上 | 変更 | `(plan_, done, slot) -> int` | 今のラウンドの種類（`decided`・`harm`・ほか）の枠の残りを返す |
-| `critical_like` | 同上 | 変更 | `(open_, handed) -> bool` | 実害の記録の行（`harm` が真）も critical と同じに扱う |
+| `critical_like` | 同上 | 変更 | `(open_, handed) -> bool` | 実害の記録の行（`harm` が真）も critical と同じに扱う。呼び手は `open_` に、そのラウンドで修正担当へ渡す行だけを渡す（「収束ループの駆動」のラウンドの種類ごとに渡す行の表） |
 | `no_reserve_detail` | 同上 | 変更 | `(plan_, pool) -> str` | 文から「人へ戻す」を消し、`decide` で欠けごとに判断することを書く |
 
 `Start` に `DECIDED = "decided"` を、延長の理由に `DECIDED_ROUND, HARM_ROUND = "decided", "harm"` を足す。`Counts` に `decided: int`・`harm: int`（上限の設定の値）を、`RoundPlan` に `decided: int`・`harm: int`・`decided_used: int`・`harm_used: int` を足す。`extension_used` は予備延長枠で数える延長ラウンドだけを数える。
@@ -397,7 +400,7 @@ plugins/ndf/
 | `_decided` | 同上 | 新設 | `(run: _Run, launch: Launcher) -> Outcome` | 判断を当て、回すなら `decided_slot` と一緒に保存してから回し、回さないなら終わり方を決め直す |
 | `_carried_head` | 同上 | 新設 | `(run: _Run) -> Optional[str]` | ラウンドを回さずに終えるとき、前回の相手役の全員が読んだラウンドの head を、4 つの条件がそろうときだけ返す |
 | `_rounds_from` | 同上 | 変更 | `(run, launch) -> Outcome` | `decided_slot` から再開し、`decided`・`harm` のラウンドで critical か実害の記録を直した後は同じ理由で読み直すラウンドを続ける |
-| `_round` | 同上 | 変更 | `(run, slot, launch) -> Optional[str]` | ラウンドの記録を足すときに `decided_slot` も消す |
+| `_round` | 同上 | 変更 | `(run, slot, launch) -> Optional[str]` | ラウンドの記録を足す 1 回の `_save` で、今の `decided_slot` を消し、下の「続ける規則」で次の `extend` が `harm` か `decided` に決まったときはその `decided_slot` を書く |
 | `_judged` | 同上 | 変更 | `(run, slot, record, prep, launch) -> Optional[str]` | テストが通ったら行 `tests` を直したにする。`pre_fix` の残りは `rd.reserve_left` の種類別の値を使う。相手役の全員がラウンドの head を読んだときだけ、`journal.stamp_heads` でそのラウンドで判定した行に head を書く |
 | `_summary` | 同上 | 変更 | `(run, final, rounds, reused=False, carried: Optional[str] = None) -> Outcome` | `carried` があれば、それをレビュー済みの head として返す。`Review` に `closed`・`occurrence`・`harm_exhausted` を渡す。終わり方を決めたら、状態の `last_finish`（ラウンドの区分・最後のラウンドの番号・欠けの並び）を書き、`decided_finish` を消して、1 回の `_save` で保存する |
 
@@ -412,7 +415,7 @@ plugins/ndf/
 `_decided` は次の順に進む。
 
 1. `decisions.read` で判断を読み、`decisions.current_gaps` で今の欠けを組み、`decisions_decide.pick` で当てる判断を選ぶ。状態に `decided_finish` だけが残り、当てる判断が無いとき（前の起動が 5 の途中で止まったとき）は、2 から 4 を飛ばして 5 の判定から進む
-2. 指摘の判断を `journal.apply_decision` で、`tests` の `skip` を `journal.record_tests_skip` で、疑似の欠け（`citation_check`・`unsent_citations`・`tests`・`rounds`）の判断を `run.data["closed_gaps"]` へ当てる。`Picked.harm` の判断は、今の欠けへの判断も、当てた判断へ実害の確認だけを足した判断も、`journal.add_harm` で実害の記録を作る。後者は `applied_decisions` のその組の `seq` を新しい行の `seq` に進める
+2. 指摘の判断を `journal.apply_decision` で、`tests` の `skip` を `journal.record_tests_skip` で（head は最後のラウンドの記録の `record["tests"]["head"]`）、疑似の欠け（`citation_check`・`unsent_citations`・`tests`・`rounds`）の判断を `run.data["closed_gaps"]` へ当てる。`Picked.harm` の判断は、今の欠けへの判断も、当てた判断へ実害の確認だけを足した判断も、`journal.add_harm` で実害の記録を作る。後者は `applied_decisions` のその組の `seq` を新しい行の `seq` に進める
 3. `decisions_decide.rotation` で回すかを決める
 4. 回すとき: `decided_slot`（次の番号・延長の理由・ラウンドの区分・`last: True`）を `run.data` に置き、`_save` を 1 回打ってから `_rounds_from` を呼ぶ
 5. 回さないとき: 先に `_carried_head` を呼び、その結果で次の 3 つに分ける。どれも、当てた判断と次の印を 1 回の `_save` で書いてから進む
@@ -422,6 +425,16 @@ plugins/ndf/
    - `_summary` は `last_finish` を書き、`decided_finish` を消して保存する。`_summary` の前に止まっても、次の起動の `_plan` が `decided_finish` を見て `DECIDED` に入り、同じ状態から同じ終わり方を出す
 
 実害の記録と通常の `fix` の判断が同時にあるときは、実害の記録を先に `harm` のラウンドで直す。`harm` のラウンドで修正担当へ渡すのは実害の記録だけである（`handable` の結果を実害の記録に絞る）。`decided_fix` を持つ通常の行は、実害の記録がすべて閉じるか `harm` の枠を使い切るまで修正担当へ渡さずに持ち越し、その後の `decided` のラウンドで渡す。通常の修正を `harm` の枠に数えないためである。
+
+ラウンドの種類ごとに、修正担当へ渡す行と、修正の前の判定（`pre_fix`）に使う行は次のとおりである。`pre_fix` の critical の判定（`critical_like`）には、そのラウンドで渡す行だけを渡す。渡さない行を含めると、`harm` の枠を使い切って未解決のまま残った実害の記録が critical として数えられ、残り 1 枠の `decided` のラウンドで通常の major の修正を始める前に止まるためである。渡さない行は、終わり方の判定（`_finish`）では今までどおり数え、未解決の実害の記録は `harm_unfixed` の欠けになる。
+
+| ラウンドの延長の理由 | 修正担当へ渡す行と、`pre_fix` に使う行 | 残りの枠 |
+| --- | --- | --- |
+| `harm` | 未解決の実害の記録だけ | `harm` の残り |
+| `decided` | 未解決の行のうち、実害の記録を除いたもの（`decided_fix` を持つ行を含む） | 判断で足すラウンドの残り |
+| ほか | 今のまま（`handable` の全部） | 予備延長枠の残り |
+
+次の `extend` を決める「続ける規則」は、ラウンドを判定し終えた時点で下の表から決め、そのラウンドの記録と同じ 1 回の `_save` で `decided_slot` として書く（`_round`）。ラウンドの記録だけを保存した直後に止まると、当てた判断は次の起動で選び直されず、通常の修正を続ける手がかりが状態に残らないためである。次の起動は `decided_slot` から `PENDING` で続ける。
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
@@ -463,6 +476,7 @@ plugins/ndf/
 | `_decided` | `fix` を記録して打ち直すと、`decided` のラウンドで修正担当へ渡り `fixed` で閉じる（受け入れ条件 13）。修正担当が見送りの区分 `needs_decision` で見送った指摘に `fix` を記録して打ち直しても、同じく修正担当へ渡る。`fix` を当てて閉じた指摘へ `--harm` だけを足して打ち直すと、実害の記録ができ、`harm` のラウンドが回る | 2 件のうち 1 件だけ `skip` なら相手役を起動せず、1 件が欠けに残る（受け入れ条件 16）。`rounds` への `round` だけで head が変わっていなければ回さない。予備延長枠を使い切った後に `rounds` へ `round` を記録し、head が動いてから打ち直すと、`decided` のラウンドで読み直し、`no_extension_round` に戻らない | 書いた直後に止めて打ち直すと `PENDING` で同じ番号を再開し、数は 1 のまま（I8）。回さない経路で保存の直後に止めて打ち直すと、止めずに走らせたときと同じ終わり方と `last_finish` になる |
 | `_carried_head` | 4 つがそろえば前回の head を返す | head が変われば None | — |
 | `_plan` | 最後の終わり方と同じ区分に当てていない判断があれば `decided` が真 | 前の区分に当てていない判断と `last_finish` が残ったまま、変更要求で別の区分の `run` を打つと、`decided` は偽で、新しい区分の今までの始め方になる（`precondition` で止まらない） | — |
+| `_round` | 最後の `harm` のラウンドの記録を保存した直後に止めて打ち直すと、同じ書き込みで保存した `decided` の `decided_slot` から再開し、持ち越した通常の `fix` が修正担当へ渡る | `harm` の枠を使い切り、未解決の実害の記録が残る状態で、判断で足すラウンドが残り 1 のとき、通常の major の `fix` だけを渡すラウンドは `pre_fix` で止まらず修正担当を起動する。終わり方は `harm_unfixed` の `incomplete` | — |
 | `_rounds_from` | 実害の記録を直した major のラウンドの後に `harm` の読み直すラウンドが回る。実害の記録が未解決のまま `harm` の枠を使い切り、通常の `fix` が残り、判断で足すラウンドも残るときは、`decided` のラウンドが回って通常の `fix` が修正担当へ渡り、最後の結果は `harm_unfixed` の `incomplete` になる。実害の記録と通常の `fix` が同時にあると、`harm` のラウンドでは実害の記録だけを修正担当へ渡し、通常の `fix` は後の `decided` のラウンドで渡す（`decided` の数は `harm` のラウンドで減らない） | 読み直しで実害の記録が直っていないと分かり、`harm` の残りが 2 以上なら、次の `harm` のラウンドで修正担当へ再び渡す | — |
 
 ## 記録のコメントと結果の出力（`report_decide.py`・`outputs.py`）
@@ -541,21 +555,35 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `UNIT_REVIEW` | `core/route/launch_scripts.py` | 変更 | 定数 | `--stop-on-hold` を消す。`--repo`・`--pr`・`--reviewed-pr-out` は今のまま |
 | `_unit_gate_findings` | `progress/units_invoke.py` | 新設 | `(report: Optional[Mapping[str, Any]], landed_head: Optional[str], landed: bool) -> list[dict[str, Any]]` | 単位の実装のプランの結果の `outputs.gate_findings` に、単位の HEAD（`landed_head`）と取り込んだか（`landed`）を足して返す |
-| `_unit_landed_head` | 同上 | 新設 | `(round_dir: Path, state: units_flow.RoundState) -> Optional[str]` | 単位の HEAD を返す。`state.stopped_head`（`_own_records` が所有者を確かめて読んだ値）を使い、無ければ `reviewed-head` を `worker_paths.read_file(..., owned=True)` で読む。どちらも無いか、所有者の確かめを通らなければ None |
-| `_stage_gate_findings` | 同上 | 新設 | `(ctx: Context, units: Sequence[Unit], branches: Mapping[str, str], landed: Collection[str]) -> list[dict[str, Any]]` | 単位ごとに `units_flow.round_state` で最新の回を読み、その回に保存したプランの結果（`state.done`）と `_unit_landed_head` から `_unit_gate_findings` を組んでつなぐ。マージ済みの単位（`landed` にキーがある）は `landed: True`、ほかは `landed: False` |
+| `_unit_record` | 同上 | 新設 | `(unit_dir: Path) -> UnitRecord` | 承認資料のためだけに、単位の最新の回の記録を所有者を確かめて読む。`units_flow.round_state` は呼ばない。`UnitRecord` は `report`（保存したプランの結果）・`head`（単位の HEAD）・`unreadable`（読めなかった理由。読めたら None）を持つ `NamedTuple` |
+| `_stage_gate_findings` | 同上 | 新設 | `(ctx: Context, units: Sequence[Unit], branches: Mapping[str, str], landed: Collection[str]) -> list[dict[str, Any]]` | 単位ごとに `_unit_record` を呼び、`_unit_gate_findings` を組んでつなぐ。マージ済みの単位（`landed` にキーがある）は `landed: True`、ほかは `landed: False`。読めなかった単位は、種類 `unreadable` の項目 1 件（単位の名前と理由）にする |
 | `run_stage` の終わり（`_after_units` と、`units_flow.stopped_stage` で止まった結果を組む所） | 同上 | 変更 | 今のまま | 止まった結果（`units_flow.stopped_stage`）と、全単位がマージされた後の結果（`_after_units`）のどちらでも、`_stage_gate_findings` の並びを工程の結果の `outputs.gate_findings` に載せる |
 
 `land` は変えない。プランの結果の `outputs` は、ステップの結果の `outputs` を後のステップの値が勝つ形で重ねたものである（`core/plan/runner.py` の `recorded_outputs`）。cross-review は判断を当てた行を含むジャーナルの全体から `gate_findings` を組むので、最後のレビューの値で足りる。
 
-単位の判定は、新しい記録ファイルを書かずに、プランの実行がその回の保存先にすでに残した結果（`run.json` と結果のバックアップ。`units_flow.round_state` の `done`）から読む。理由は 2 つある。
+単位の判定は、新しい記録ファイルを書かずに、プランの実行がその回の保存先にすでに残した結果から読む。新しいファイルを `land` で書くと、プランの結果を保存した後、そのファイルを書く前に中断したときに判定が失われるためである。この中断の後は、`units_flow.resume_of` がレビューした head の一致を見てマージだけを打ち直し、`land` は `got is None` で呼ばれるので、プランの結果を受け取らない。保存済みのプランの結果を読めば、この経路でも同じ判定を集められる。
 
-- 新しいファイルを `land` で書くと、プランの結果を保存した後、そのファイルを書く前に中断したときに判定が失われる。この中断の後は、`units_flow.resume_of` がレビューした head の一致を見てマージだけを打ち直し、`land` は `got is None` で呼ばれるので、プランの結果を受け取らない。保存済みのプランの結果を読めば、この経路でも同じ判定を集められる
-- 読む値は、マージだけを打ち直すかを決めるのに今使っている記録と同じである。承認資料に載る判定のために、ほかの利用者が書き換えられる新しい読み先を増やさない。単位の HEAD を読む `stopped-head` と `reviewed-head` は、`_own_records` と同じく、呼んだ利用者が持ち、ほかが書き込めないファイルだけを読む（`owned=True`）。確かめを通らないときは HEAD を None にし、`asking.valid_findings` がその単位の項目を古い判定に数える
+承認資料と承認ゲートを省くかの判定に使う値は、どれも所有者を確かめて読む。今の `plan_runs.previous` は `run.json` と結果のバックアップを普通の JSON の読み込みで読み、所有者もほかの利用者の書き込み権限も確かめない。HEAD のファイルだけを確かめても、共有の保存先でほかの利用者が結果の本文を書き換えれば、承認する人に見せる指摘や見送りの理由を足したり消したりできる。そこで `_unit_record` は次のように読む。
+
+1. 単位の保存先から、`run.json` を持つ番号の最も大きい回を選ぶ（`units_flow.round_state` と同じ選び方）
+2. その回の保存先と結果のバックアップの置き場（`plan_runner.RESULTS_DIR`）を `worker_paths.open_or_create` で開き、`run.json`、結果のバックアップ（`run.json` の `key` から `durable.run_name` で求めた名前）、`stopped-head`、`reviewed-head` を、どれも `worker_paths.read_file(..., owned=True)` で読む。呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読む
+3. 単位の HEAD は `stopped-head` を使い、無ければ `reviewed-head` を使う。マージだけを打ち直した経路では `stopped-head` が無いことがあるが、`reviewed-head` は打ち直しの条件で今の HEAD と一致している
+
+`worker_paths.EntryError`（`EntryUnsafe`・`EntryUnreadable` など）と JSON の形の誤りは、`_unit_record` の中で受け、`unreadable` に理由を入れて返す。外へは送出しない。承認資料を作る処理を止めず、読めなかったことを承認する人に見せるためである。今の `units_flow.round_state` は `_own_records` で同じファイルを `owned=True` で読み、確かめを通らなければ `EntryUnsafe` を送出する。承認資料の読み出しはこの関数を通らないので、この例外で止まらない。
+
+単位の項目が承認資料のどこに出るかは、次のとおりである（`asking.valid_findings` の表と同じ）。
+
+| 単位の状態 | 承認資料での扱い |
+| --- | --- |
+| マージ済みで、項目の `head` が単位の HEAD と一致する | 有効な項目 |
+| マージ済みで、単位の HEAD が取れないか、項目の `head` と違う | 今の head では確かめていない判定（本文と理由を載せる） |
+| マージされずに止まった | 古い判定（件数だけ） |
+| 記録を読めなかった（種類 `unreadable`） | マージ済みかによらず、今の head では確かめていない判定に、単位の名前と読めなかった理由を載せる。リリース承認ゲートを省かない理由にも数える |
 
 | 経路 | 今のコードの振る舞い | この詳細設計での集め方 |
 | --- | --- | --- |
 | 単位が止まった | `land` は `_unit_stop_of` の例外を送出し、単位の項目を返さない。工程の結果は `units_flow.stopped_stage` が組む | 止まった回に保存したプランの結果から、`landed: False` で集める |
-| プランの結果を保存した後、マージの結果を残す前に中断し、マージだけを打ち直した | `land` は `got is None` で呼ばれ、プランの結果を受け取らない。`stopped-head` が無いことがある | 保存済みのプランの結果から集め、HEAD は `reviewed-head`（マージだけを打ち直す条件で、今の HEAD と一致している）を使う |
+| プランの結果を保存した後、マージの結果を残す前に中断し、マージだけを打ち直した | `land` は `got is None` で呼ばれ、プランの結果を受け取らない。`stopped-head` が無いことがある | 保存済みのプランの結果から集め、HEAD は `reviewed-head` を使う |
 | マージ待ちから再開した | 同上 | 同じく保存済みのプランの結果と `stopped-head` から集める |
 | 前の起動でマージ済み（`already_merged`） | 今回の起動では `land` を呼ばない | 最新の回の保存済みのプランの結果から、`landed: True` で集める |
 | 全単位がマージされた | `_after_units` がスプリントの PR を開く | `_stage_gate_findings` の並びを、PR を開けたときも開けずに止まったときも載せる |
@@ -564,8 +592,9 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_unit_gate_findings` | 保存したプランの結果が無いか、`outputs.gate_findings` が無いか並びでない | 前の版のプランの結果・レビューの前に止まった・プランを呼ぶ前に止まった | 形の確かめ | 既定値で続ける（空の並び） | 無し | 無し |
-| `_unit_landed_head` | HEAD のファイルの所有者かほかの利用者の書き込み権限の確かめを通らない | 共有の保存先でほかの利用者が書いた | `worker_paths.read_file` の `EntryUnsafe` | 既定値で続ける（HEAD は None） | 無し（項目は承認資料の古い判定に数えられる） | 無し |
+| `_unit_gate_findings` | 保存したプランの結果に `outputs.gate_findings` が無いか並びでない | 前の版のプランの結果・レビューの前に止まった | 形の確かめ | 既定値で続ける（空の並び） | 無し | 無し |
+| `_unit_record` | 回が無い・保存したプランの結果が無い | プランを呼ぶ前に止まった・結果を保存する前に止まった | `run.json` と結果のバックアップの有無 | 既定値で続ける（`report` は None で、項目は空） | 無し | 無し |
+| `_unit_record` | `run.json`・結果のバックアップ・HEAD のファイルが所有者かほかの利用者の書き込み権限の確かめを通らない、または読めない | 共有の保存先でほかの利用者が書いた・壊れた | `worker_paths.read_file` の `EntryError`、JSON の読み込み | 受けて `unreadable` に理由を入れる（送出しない） | 承認資料の「今の head では確かめていない判定」に単位の名前と理由。リリース承認ゲートを省かない | 無し |
 
 ### 既存の部品の再利用
 
@@ -579,7 +608,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `UNIT_REVIEW` | 起動が `--pr` と `--reviewed-pr-out` を持ち、`--stop-on-hold` を持たない（`tests/route/test_templates.py` の今のテストを直す） | — | — |
 | `_unit_gate_findings` | 項目に `landed_head` と `landed` が付く | 空の並び | 形の違う値は空 |
-| `_stage_gate_findings` | マージした単位の項目が `landed: True` で工程の結果に載る | 単位が止まった結果にも、その単位の項目が `landed: False` で載る。プランの結果を保存した後、マージの結果を残す前に中断してマージだけを打ち直した単位の項目も、`reviewed-head` を HEAD にして載る | 保存したプランの結果が無い単位は空。ほかの利用者が書き込める `stopped-head` は読まず、HEAD が None になる |
+| `_stage_gate_findings` | マージした単位の項目が `landed: True` で工程の結果に載る | 単位が止まった結果にも、その単位の項目が `landed: False` で載る。プランの結果を保存した後、マージの結果を残す前に中断してマージだけを打ち直した単位の項目も、`reviewed-head` を HEAD にして載る | 保存したプランの結果が無い単位は空。マージ済みで HEAD が取れない単位の項目は「今の head では確かめていない判定」になる。ほかの利用者が書き込める `run.json`・結果のバックアップ・`stopped-head` のどれかがあると、例外を送出せず、種類 `unreadable` の項目 1 件になる |
 
 ## 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`）
 
@@ -644,13 +673,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm` の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ |
+| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`・`unreadable` の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ |
 | `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、件数とテストの名前・見送った理由を含む文を返す |
 | `CHECKS_BY_GATE` | 同上 | 変更 | 定数 | `release` にだけ `check_gate_findings` を足す |
 
 今のコードでは、`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこでこの詳細設計では、有効な項目を工程の側で数えて入力に載せる。
 
-1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm` のものを、テストの名前と見送った理由の文にした並びである。今の head で確かめていない見送りは、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`・`unreadable` のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
 
 今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。
@@ -681,6 +710,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `valid_findings` | 項目の PR が質問の PR で、`head` が `q.target.head` と同じ | 有効 |
 | `valid_findings` | 項目が単位の PR で、`landed` が真で、`head` が `landed_head` と同じ | 有効 |
+| `valid_findings` | 項目の種類が `unreadable`（単位の記録を読めなかった） | 今の head では確かめていない項目（単位の名前と読めなかった理由を載せる） |
 | `valid_findings` | 項目が単位の PR で、`landed` が偽（取り込まれずに止まった単位） | 古い判定に数える（承認対象に入らないので件数だけ） |
 | `valid_findings` | ほか（質問の PR か取り込まれた単位の PR で、`head` が空か、照らす head と違う） | 今の head では確かめていない項目 |
 | `gate_findings_lines` | 今の head では確かめていない項目がある | 有効な項目の後に小見出し「今の head では確かめていない判定」を置き、有効な項目と同じく番号・本文・閉じ方・理由・決めた者を並べる。判定した head と、照らした head も添える |
