@@ -379,7 +379,7 @@ def test_merge_verification_scenes(request, scene, values):
     scenes.play(request, scene, values)
 
 
-# --- 確かめの照会に、承認を省く送信の履歴の差分の版の本文を並べる（#5133） ---
+# --- 確かめの照会に、承認を省く送信の履歴の差分のバージョンの本文を並べる（#5133） ---
 
 
 class _VersionWire(Wire):
@@ -421,7 +421,7 @@ def test_5133_versions_are_read_in_the_same_verification_query() -> None:
 
 
 def test_5133_an_error_on_a_version_only_keeps_the_verification() -> None:
-    """並べた版の本文だけに誤りが返り、照合に要る項目が同じ応答にそろっていれば、その版を読めない版（None）として続ける（打ち直さない）。"""
+    """並べたバージョンの本文だけに誤りが返り、確認に要る項目が同じ応答にそろっていれば、そのバージョンを読めないバージョン（None）として続ける（打ち直さない）。"""
     error = GitHubError("resource limits")
     error.paths = (("repository", "v1", "file"),)
     wire = _VersionWire(error)
@@ -440,7 +440,7 @@ def test_5133_other_errors_stop_the_verification(paths) -> None:
 
 
 def test_5133_the_queue_state_query_carries_the_versions_too() -> None:
-    """直接のマージを断られて打つキューの状態の照会も、同じ版の本文を並べて読む。履歴は読み直さない（`before_verify` は同じ値を返す）。"""
+    """直接のマージを断られて打つキューの状態の照会も、同じバージョンの本文を並べて読む。履歴は読み直さない（`before_verify` は同じ値を返す）。"""
     queue = _queue_data()
     queue["v0"] = {"file": {"object": {"text": "B"}}}
     wire = Wire(queue=queue, put=GitHubError("merge queue", 405))

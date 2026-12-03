@@ -24,7 +24,7 @@ from ndf.domains.release import land, route_decide
 
 
 class Rejudging(Protocol):
-    """マージの直前に読み直した設定で照らし直す関数（`ci_cli._Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
+    """マージの直前に読み直した設定で照らし直す関数（`merge_rejudge.Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
 
     held: Any
 
@@ -142,10 +142,15 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if why is not None:
         return Plan(), _refused(pull, why)
     if method == merge_method.STRICT and not facts.present:
-        if args.method is not None and args.method != commit:
-            return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
-        return Plan(tip, pull.base_ref, commit), None
+        return _fast_forward_plan(args, pull, commit, tip)
     return Plan(), None
+
+
+def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: str) -> tuple[Plan, Optional[dict]]:
+    """規則の無い `strict` の早送り。`--method` が設定の `merge.commit` と違えば `refused`（#5133）。"""
+    if args.method is not None and args.method != commit:
+        return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
+    return Plan(tip, pull.base_ref, commit), None
 
 
 def _queue_plan(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]:

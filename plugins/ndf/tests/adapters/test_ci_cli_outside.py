@@ -1,7 +1,7 @@
 """`ndf ci merge` が、工程の外の PR の承認を省く振る舞い（#5133 の決定 1〜5）。
 
 初めの判定で今の設定だけで head が工程の名前に合えば工程の PR として証跡を求め、合わないときだけ PR を開いてからの履歴で見分ける。
-送信の直前には、履歴の差分と確かめの照会に並べた版の本文で見分け直し、工程の PR に変わっていれば証跡を探さずに止まる。
+送信の直前には、履歴の差分と確かめの照会に並べたバージョンの本文で見分け直し、工程の PR に変わっていれば証跡を探さずに止まる。
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf import ci_cli
+from ndf.domains.release import merge_rejudge
 from ndf.adapters import github
 from ndf.contracts import causes
 from ndf.core import merge_approval
@@ -32,7 +33,7 @@ def _item(ident: int, before: str, after: str, at: str) -> dict[str, Any]:
 
 
 def _hub(monkeypatch: pytest.MonkeyPatch, ref: str = "fix/typo", text: str = AUTO, **kwargs: Any) -> merge_hub.MergeHub:
-    """PR #7（head `ref`）が、PR を開く前の更新 1 件だけの履歴を持つマージ先 `main`（先端 `t1`）へ向かう偽物。"""
+    """PR #7（head `ref`）が、PR を開く前の更新 1 件だけの履歴を持つマージ先 `main`（HEAD `t1`）へ向かう偽物。"""
     pull = merge_hub.pull(ref=ref)._replace(created_at=OPENED)
     hub = merge_hub.MergeHub(
         pulls_of={7: pull},
@@ -110,7 +111,7 @@ def test_5133_an_unreadable_config_does_not_ask_for_a_trail(monkeypatch, capsys,
 def test_5133_a_pull_that_became_a_process_pull_while_waiting_stops_without_a_trail_search(
     monkeypatch, capsys, last_result, same_blob
 ) -> None:
-    """初めは工程の外だった PR が、待つ間の設定の版（元へ戻って blob が同じでもよい）で工程の PR に当たれば、証跡を探さずに止まる。"""
+    """初めは工程の外だった PR が、待つ間の設定のバージョン（元へ戻って blob が同じでもよい）で工程の PR に当たれば、証跡を探さずに止まる。"""
     hub = _hub(monkeypatch, ref="develop")
     _approve(hub)
     middle = _item(2, "t1", "tb", AFTER_OPENED)
@@ -146,7 +147,7 @@ def test_5133_a_process_pull_found_with_unreadable_history_still_stops(monkeypat
 
 
 def test_5133_a_target_updated_after_reading_the_history_stops(monkeypatch, capsys, last_result) -> None:
-    """履歴を読んだ後にマージ先が更新された（確かめの照会の先端が履歴の最も新しい更新後と違う）なら、送らずに止まる。"""
+    """履歴を読んだ後にマージ先が更新された（確かめの照会のHEADが履歴の最も新しい更新後と違う）なら、送らずに止まる。"""
     hub = _hub(monkeypatch)
     hub.before_verify = lambda h: setattr(h, "config_tip", "t2")
     code, found = _run(capsys, last_result, "--pr", "7")
@@ -169,8 +170,8 @@ def test_5133_the_same_send_reads_the_history_once(monkeypatch) -> None:
     hub = _hub(monkeypatch)
     pull = hub.pulls_of[7]
     versions = ci_cli.release_config.Versions([], "t1", 1)
-    held = ci_cli._Held(AUTO, None, None, True, versions)
-    rejudge = ci_cli._Rejudge(
+    held = merge_rejudge.Held(AUTO, None, None, True, versions)
+    rejudge = merge_rejudge.Rejudge(
         hub, pull, merge_approval.MergeTarget(hub.repo, 7, "main", pull.head_sha), ci_cli.Verdict.AUTOMATIC, None, held
     )
     assert rejudge.before_verify() == () and rejudge.before_verify() == ()
@@ -189,8 +190,8 @@ def test_5133_versions_beyond_the_batch_are_read_before_the_verification(monkeyp
     hub.config_tip = names[-1]
     pull = hub.pulls_of[7]
     versions = ci_cli.release_config.Versions([], "t1", 1)
-    held = ci_cli._Held(AUTO, None, None, True, versions)
-    rejudge = ci_cli._Rejudge(
+    held = merge_rejudge.Held(AUTO, None, None, True, versions)
+    rejudge = merge_rejudge.Rejudge(
         hub, pull, merge_approval.MergeTarget(hub.repo, 7, "main", pull.head_sha), ci_cli.Verdict.AUTOMATIC, None, held
     )
     assert rejudge.before_verify() == tuple(names[-size:])

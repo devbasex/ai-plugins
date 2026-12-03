@@ -976,7 +976,7 @@ def test_5133_an_outside_fast_forward_rejudges_even_when_the_blob_is_unchanged(m
 
 
 def test_5133_an_outside_fast_forward_stops_when_a_version_in_between_fits_the_process(monkeypatch, capsys, last_result) -> None:
-    """待つ間に設定が変わって元へ戻り blob が同じでも、その間の版で工程の PR に当たれば、参照を動かさずに止まる。"""
+    """待つ間に設定が変わって元へ戻り blob が同じでも、その間のバージョンで工程の PR に当たれば、参照を動かさずに止まる。"""
     hub = _outside_fast_forward_hub(monkeypatch)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(head_ref="develop")
     real = hub.compare_tip

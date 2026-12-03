@@ -117,13 +117,13 @@ class MergeHub:
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     # マージ先の HEAD のコミット（`FileAt.tip`）。None なら読めない（履歴を読まず、工程の外と決められない）
     config_tip: Optional[str] = None
-    # マージ先の更新履歴（Activity API。新しい順。`branch_activity`）と、コミット → 設定の本文（`files_at`・確かめの照会に並べる版）
+    # マージ先の更新履歴（Activity API。新しい順。`branch_activity`）と、コミット → 設定の本文（`files_at`・確かめの照会に並べるバージョン）
     activity: list[dict] = field(default_factory=list)
     texts_at: dict[str, Optional[str]] = field(default_factory=dict)
     # 本文を読めないコミット（`files_at` の失敗）と、履歴の読み取りを失敗させるか
     unreadable: set[str] = field(default_factory=set)
     activity_fails: bool = False
-    # 確かめの照会に並べた版の本文を数える（確かめの照会ごとの `before_verify` の返り値）
+    # 確かめの照会に並べたバージョンの本文を数える（確かめの照会ごとの `before_verify` の返り値）
     verified_commits: list[tuple[str, ...]] = field(default_factory=list)
 
     def compare_commits(self, base: str, head: str) -> list[dict]:

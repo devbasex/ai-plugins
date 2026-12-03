@@ -12,6 +12,7 @@ from typing import Optional
 import pytest
 
 from ndf import ci_cli
+from ndf.domains.release import merge_rejudge
 from ndf.adapters import github
 from ndf.contracts import causes
 from ndf.core import merge_approval
@@ -177,7 +178,7 @@ def test_rejudge_reads_the_text_passed_by_the_merge_check(monkeypatch):
     hub.comments_of.clear()
     stop = rejudge(_at(AUTO))
     assert stop is not None and not stop.merged
-    assert (stop.kind, stop.detail, stop.head_sha) == (ci_cli._REJUDGED, "automatic", merge_hub.HEAD)
+    assert (stop.kind, stop.detail, stop.head_sha) == (merge_rejudge.REJUDGED, "automatic", merge_hub.HEAD)
     hub.comments_of[7] = saved
     hub.login, hub.account_id = "", 0
     stop = rejudge(_at(AUTO))

@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
+from ndf.adapters import git, github_pulls
 from ndf.adapters.github_pulls import CONFIG_AT_TIP, Pull, blob_text, files_at_selections, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
@@ -78,7 +78,7 @@ MERGE_QUEUE_STATE_QUERY = (
 
 
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の HEAD と設定の blob の oid と本文。#4409 の決定 8・#5133）。
-# `body` は確かめの照会に並べる、送信の直前の差分の版の本文の選択（`versions_body`）
+# `body` は確かめの照会に並べる、送信の直前の差分のバージョンの本文の選択（`versions_body`）
 def _verify_fields(extra: str, body: str) -> str:
     return f"nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} {CONFIG_AT_TIP}{(' ' + body) if body else ''}"
 
@@ -103,7 +103,7 @@ def queue_verify_query(body: str = "") -> str:
 
 VERIFY_QUERY = verify_query()
 MERGE_QUEUE_VERIFY_QUERY = queue_verify_query()
-# 確かめの照会に並べる版の本文の別名の接頭辞（`v0`・`v1`…。`GitHubError.paths` が指す別名の見分けに使う）
+# 確かめの照会に並べるバージョンの本文の別名の接頭辞（`v0`・`v1`…。`GitHubError.paths` が指す別名の見分けに使う）
 VERSION_ALIAS = "v"
 
 
@@ -122,16 +122,11 @@ def versions_body(commits: Sequence[str], path: str) -> str:
 
 
 def partial_repo(exc: Failure, aliases: Iterable[str]) -> Optional[dict]:
-    """確かめの照会の誤り `exc` がすべて並べた版の本文の別名 `aliases` だけを指し、照合に要る項目（ベースリポジトリ・マージ先の先端と設定）が
-    同じ応答の `data` にそろっていれば、その応答の `repository`。誤りが指した版の本文は null のまま残る（読めない版）。
-    それ以外は None（呼び手は誤りを送出し、照合できないまま送らない）。"""
-    data = getattr(exc, "partial", None)
-    repo = data.get("repository") if isinstance(data, dict) else None
-    paths = getattr(exc, "paths", ())
-    wanted = set(aliases)
-    if not isinstance(repo, dict) or not paths or not wanted:
-        return None
-    if any(p is None or len(p) < 2 or p[0] != "repository" or p[1] not in wanted for p in paths):
+    """確かめの照会の誤り `exc` がすべて並べたバージョンの本文の別名 `aliases` だけを指し、確認に要る項目（ベースリポジトリ・マージ先のHEADと設定）が
+    同じ応答の `data` にそろっていれば、その応答の `repository`。誤りが指したバージョンの本文は null のまま残る（読めないバージョン）。
+    それ以外は None（呼び手は誤りを送出し、確認できないまま送らない）。"""
+    repo = github_pulls.partial_repository(exc)
+    if repo is None or not github_pulls.points_only_at(exc, aliases):
         return None
     config = repo.get("config")
     target = config.get("target") if isinstance(config, dict) else None
@@ -140,8 +135,16 @@ def partial_repo(exc: Failure, aliases: Iterable[str]) -> Optional[dict]:
     return repo
 
 
+def partial_or_raise(exc: Failure, aliases: Iterable[str]) -> dict:
+    """`partial_repo` の応答。使えなければ `exc` をそのまま送出する（呼び手の `except` の中で呼ぶ）。"""
+    repo = partial_repo(exc, aliases)
+    if repo is None:
+        raise exc
+    return repo
+
+
 def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
-    """確かめの応答 `repo` から、`versions_body` で並べた `count` 件の版の本文を並べた順に返す。読めない・ファイルが無い版は None。"""
+    """確かめの応答 `repo` から、`versions_body` で並べた `count` 件のバージョンの本文を並べた順に返す。読めない・ファイルが無いバージョンは None。"""
     return tuple(blob_text(repo.get(version_alias(i))) for i in range(count))
 
 
@@ -224,7 +227,7 @@ class Verified(NamedTuple):
     head: str
     repo: str
     config: FileAt
-    # 確かめの照会に並べて読んだ版の本文（`MergeExpect.before_verify` が返した順。読めない版は None）
+    # 確かめの照会に並べて読んだバージョンの本文（`MergeExpect.before_verify` が返した順。読めないバージョンは None）
     versions: tuple[Optional[str], ...] = ()
 
 
@@ -353,7 +356,7 @@ _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_
 class MergeExpect(NamedTuple):
     """`ndf ci merge` が判定に使った値（#4409 の決定 8）。`pull` は判定の前に読んだ PR で、先の確認と方式の選択に使う。
 
-    `rejudge` は確かめの応答の設定（`FileAt`）と、並べて読んだ版の本文で判定をやり直し、送ってよければ None、止めるなら結果を返す。
+    `rejudge` は確かめの応答の設定（`FileAt`）と、並べて読んだバージョンの本文で判定をやり直し、送ってよければ None、止めるなら結果を返す。
     """
 
     pull: "Pull"

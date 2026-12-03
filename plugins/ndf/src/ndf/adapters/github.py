@@ -793,10 +793,7 @@ class GitHub:
         except GitHubError as exc:
             # `tolerate` の選択だけに誤りが返り、設定が同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
             tolerated = [github_pulls.alias(i) for i, k in enumerate(first) if k in tolerate]
-            partial = github_merge.partial_repo(exc, tolerated)
-            if partial is None:
-                raise
-            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": partial}
+            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": github_merge.partial_or_raise(exc, tolerated)}
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -945,7 +942,7 @@ class GitHub:
         entry_at = github_merge.entry_of(node)
         if stop is None and not node["isInMergeQueue"]:
             stop = expect.before_enqueue() if expect is not None and expect.before_enqueue is not None else None
-            stop, entry_at = self._put_in_queue(pull, node["id"], jump, expect) if stop is None else (stop, None)
+            stop, entry_at = github_queue.put_in_queue(self, pull, node["id"], jump, expect) if stop is None else (stop, None)
         if stop is not None:
             return stop
         detail = f"#{pull.number} をマージキューへ入れた（マージキューの待ち）"
@@ -960,16 +957,13 @@ class GitHub:
         return self._verify_read(github_merge.queue_verify_query, variables, expect)
 
     def _verify_read(self, query_of: Callable[[str], str], variables: dict[str, Any], expect: MergeExpect) -> dict[str, Any]:
-        """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べた版の本文だけに誤りが返り、照合に要る項目が
-        同じ応答にそろっていれば、その応答を使う（読めない版は None。打ち直さない）。それ以外の誤りは送出する。"""
+        """確かめの照会。`expect.before_verify` が返したコミットの設定の本文を同じ照会に並べる。並べたバージョンの本文だけに誤りが返り、確認に要る項目が
+        同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する。"""
         commits = expect.before_verify()
         try:
             return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables)
         except GitHubError as exc:
-            repo = github_merge.partial_repo(exc, (github_merge.version_alias(i) for i in range(len(commits))))
-            if repo is None:
-                raise
-            return repo
+            return github_merge.partial_or_raise(exc, (github_merge.version_alias(i) for i in range(len(commits))))
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
@@ -983,22 +977,6 @@ class GitHub:
     def _leave_queue(self, node_id: Any) -> Optional[str]:
         """ノード ID の PR をキューから外し、実際に外れた項目の追加時刻を返す（`github_queue.leave`）。"""
         return github_queue.leave(self, node_id)
-
-    def _put_in_queue(
-        self, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]
-    ) -> tuple[Optional[MergeOutcome], Optional[str]]:
-        """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
-        変わっていれば外して `github_merge.TARGET_MOVED` で断る。"""
-        data = self.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
-        entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
-        if expect is None:
-            return None, entry_at
-        after = self.pull(pull.number)
-        if after.base_ref == expect.base:
-            return None, entry_at
-        self._leave_queue(node_id)
-        detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
-        return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
 
     def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
         """ブランチ `branch` を `before` から `after` へ進める（`github_queue.update_ref`。#4795）。"""

@@ -29,6 +29,7 @@ class GitHub(Protocol):
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
+    def pull(self, number: int, timeout: Optional[float] = None) -> Pull: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
     def _enqueue(
         self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
@@ -67,6 +68,23 @@ def leave(hub: GitHub, node_id: Any) -> Optional[str]:
     """ノード ID `node_id` の PR をキューから外す変更を打ち、実際に外れた項目の追加時刻（応答に無ければ None）を返す。"""
     data = hub.graphql(github_merge.DEQUEUE_MUTATION, {"id": node_id})
     return github_merge.entry_of(data.get("dequeuePullRequest"))
+
+
+def put_in_queue(
+    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]
+) -> tuple[Optional[MergeOutcome], Optional[str]]:
+    """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
+    変わっていれば外して `github_merge.TARGET_MOVED` で断る。"""
+    data = hub.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+    entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
+    if expect is None:
+        return None, entry_at
+    after = hub.pull(pull.number)
+    if after.base_ref == expect.base:
+        return None, entry_at
+    leave(hub, node_id)
+    detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
+    return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
 
 
 def in_queue(hub: GitHub, number: int) -> bool:

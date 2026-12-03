@@ -16,11 +16,10 @@ from ndf.adapters import github
 from ndf.contracts import causes
 
 import merge_hub
+import scenes
 
 from ._ci_helpers import LOG, run
 from ._github_helpers import offline_client
-
-import scenes
 
 HEAD = "2bb66a6c14a618cbac108b61737ad49cfb1ac48b"
 REPO = "devbasex/ai-plugins"

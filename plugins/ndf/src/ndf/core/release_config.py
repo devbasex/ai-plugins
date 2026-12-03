@@ -42,7 +42,7 @@ class ConfigPair(NamedTuple):
     strict_protected: bool
     # マージ先に従来のブランチ保護があるか（`merge.method` の確かめで、規則の無い `strict` の早送りと分ける。#4795）
     protected: bool = False
-    # 同じ照会に並べて読んだ版の本文（`read_pair` の `extra` の順。読めない版は None。#5133）
+    # 同じ照会に並べて読んだバージョンの本文（`read_pair` の `extra` の順。読めないバージョンは None。#5133）
     versions: tuple[Optional[str], ...] = ()
 
 
@@ -98,7 +98,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
     selections = _selections(number, base_ref, head_sha)
     for i, sha in enumerate(extra):
         selections[github_merge.version_alias(i)] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
-    # 並べた版の本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めない版は None）
+    # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
     tolerate = {"tolerate": [github_merge.version_alias(i) for i in range(len(extra))]} if extra else {}
     base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
     node = got.get("pull")
