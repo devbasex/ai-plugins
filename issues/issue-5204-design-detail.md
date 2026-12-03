@@ -1,6 +1,18 @@
 # #5204 の詳細設計: 止まったレビューを、レーンの conductor とオーガナイザーが決めた内容で先へ進める
 
-設計文書 [issue-5204-design.md](./issue-5204-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。この文書の「番号の付いた指摘」は、設計文書と同じく、必ず人の承認が要る操作（C1 などの番号を持つ）に当たる指摘を指す。地図の表のパスはリポジトリのルートから書き、ほかの表のパスは `plugins/ndf/src/ndf/` を起点に書く。
+設計文書 [issue-5204-design.md](./issue-5204-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。この文書の「番号の付いた指摘」は、設計文書と同じく、必ず人の承認が要る操作（C1 などの番号を持つ）に当たる指摘を指す。地図の表と最後の「手順書と確定仕様」の表のパスはリポジトリのルートから書き、関数の仕様の表の保存先は `plugins/ndf/src/ndf/` を起点に書く。
+
+これまで、cross-review は番号の付いた指摘や延長ラウンドの使い切りで止まると、停止の文で判断を人へ戻していた。この設計では、その判断を AI が `ndf cross-review decide` で記録して先へ進める。この文書で使う呼び名は次のとおりである（意味の正は設計文書の「用語」の表）。
+
+| 呼び名 | 意味 |
+| --- | --- |
+| レーンの conductor・オーガナイザー | どちらも人ではなく AI である。レーンの conductor は並列開発計画の 1 本のスプリントを進める AI、オーガナイザーは計画全体をまとめる AI。この設計では、止まったレビューの判断をこの 2 者が決め、人へは戻さない |
+| 相手役・修正担当 | 相手役は差分を読んで指摘を返す AI（codex・kiro など）、修正担当は指摘を直す AI |
+| 欠け | 結果の `gaps` の 1 件。終わり方を `ok` にできない理由を種類ごとに示す |
+| ラウンドの区分（pool） | cross-review がラウンドの数を数える単位。`--round-pool` に渡す名前で分かれ、工程から打つときは `<工程の id>.g<世代>.r<戻し回数>` |
+| 延長ラウンドの 3 種類 | 通常ラウンドの後に足すラウンドを、延長の理由で 3 種類に分けて別々に数える。予備延長枠（理由 `rerun`・`rejected`・`resume`・`critical`、上限は `cross-review.extension-rounds` に承認ゲートの変更要求の回数を足した数。相手役の読み直しのため）、判断で足すラウンド（理由 `decided`、上限 `cross-review.decided-rounds` の 2。呼び出した AI の `fix`・`round` の判断を回すため）、実害を直すラウンド（理由 `harm`、上限 `cross-review.harm-rounds` の 4。実害の記録を直して読み直すため）。どれもラウンドの区分ごとに数える |
+| 実害の記録 | 呼び出した AI が、秘密の漏えい・利用者のデータの誤った削除など守る対象に実害が出ると確かめて `--harm` を付けた指摘を、元の指摘とは別の行（名前 `harm-<番号>`）として持つもの。相手役の全員が名指して「直った」と答えたときだけ閉じる。直してから読み直すまでを、実害を直すラウンドの専用の枠で回す（設計文書の「実害を確かめた指摘」） |
+| MVV に関わる欠け | 承認済みのプロジェクト MVV に反する指摘か、MVV の根拠の行の誤りが残ったことを示す欠け（`mvv_unresolved`） |
 
 この詳細設計では、設計文書が名前だけを決めた 3 つの点を、今のコードに合わせて次のように具体化する。どれも設計文書の不変条件と振る舞いを変えない。
 
@@ -360,7 +372,7 @@ plugins/ndf/
 | `critical_like` | 同上 | 変更 | `(open_, handed) -> bool` | 実害の記録の行（`harm` が真）も critical と同じに扱う。呼び手は `open_` に、そのラウンドで修正担当へ渡す行だけを渡す（「収束ループの駆動」のラウンドの種類ごとに渡す行の表） |
 | `no_reserve_detail` | 同上 | 変更 | `(plan_, pool) -> str` | 文から「人へ戻す」を消し、`decide` で欠けごとに判断することを書く |
 
-`Start` に `DECIDED = "decided"` を、延長の理由に `DECIDED_ROUND, HARM_ROUND = "decided", "harm"` を足す。`Counts` に `decided: int`・`harm: int`（上限の設定の値）を、`RoundPlan` に `decided: int`・`harm: int`・`decided_used: int`・`harm_used: int` を足す。`extension_used` は予備延長枠で数える延長ラウンドだけを数える。
+`Start` に `DECIDED = "decided"` を、延長の理由に `DECIDED_ROUND, HARM_ROUND = "decided", "harm"` を足す。`Counts` に `decided: int`・`harm: int`（上限の設定の値）を、`RoundPlan` に `decided: int`・`harm: int`・`decided_used: int`・`harm_used: int` を足す。この変更の後、`extension_used` は予備延長枠で数える延長ラウンドだけを数える（`decided`・`harm` の延長ラウンドは数えない）。今はすべての延長ラウンドを数えている。
 
 - `plan`
   - 事前条件: `pending` は判定待ちのラウンドの記録か、状態の `decided_slot`（どちらも `kind` を持つ）
@@ -563,7 +575,7 @@ plugins/ndf/
 
 単位の判定は、新しい記録ファイルを書かずに、プランの実行がその回の保存先にすでに残した結果から読む。新しいファイルを `land` で書くと、プランの結果を保存した後、そのファイルを書く前に中断したときに判定が失われるためである。この中断の後は、`units_flow.resume_of` がレビューした head の一致を見てマージだけを打ち直し、`land` は `got is None` で呼ばれるので、プランの結果を受け取らない。保存済みのプランの結果を読めば、この経路でも同じ判定を集められる。
 
-承認資料と承認ゲートを省くかの判定に使う値は、どれも所有者を確かめて読む。今の `plan_runs.previous` は `run.json` と結果のバックアップを普通の JSON の読み込みで読み、所有者もほかの利用者の書き込み権限も確かめない。HEAD のファイルだけを確かめても、共有の保存先でほかの利用者が結果の本文を書き換えれば、承認する人に見せる指摘や見送りの理由を足したり消したりできる。そこで `_unit_record` は次のように読む。
+この設計では、承認資料と、承認ゲートを省くかの判定に使う値を、どれも所有者を確かめてから読むようにする。今の `plan_runs.previous` は `run.json` と結果のバックアップを普通の JSON の読み込みで読み、所有者もほかの利用者の書き込み権限も確かめない。HEAD のファイルだけを確かめても、共有の保存先でほかの利用者が結果の本文を書き換えれば、承認する人に見せる指摘や見送りの理由を足したり消したりできる。そこで `_unit_record` は次のように読む。
 
 1. 単位の保存先から、`run.json` を持つ番号の最も大きい回を選ぶ（`units_flow.round_state` と同じ選び方）
 2. その回の保存先と結果のバックアップの置き場（`plan_runner.RESULTS_DIR`）を `worker_paths.open_or_create` で開き、`run.json`、結果のバックアップ（`run.json` の `key` から `durable.run_name` で求めた名前）、`stopped-head`、`reviewed-head` を、どれも `worker_paths.read_file(..., owned=True)` で読む。呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読む
@@ -734,8 +746,8 @@ plugins/ndf/
 
 | ファイル | 書くこと |
 | --- | --- |
-| `plugins/ndf/skills/cross-review/SKILL.md`・`docs/01-state-and-review.md`・`docs/02-fix-and-rotation.md`・`docs/03-rounds-and-tests.md` | 止まったときに欠けの名前と発生回で `ndf cross-review decide` を打つ手順、決められないときの選択の規則、延長ラウンドの 3 種類 |
+| `plugins/ndf/skills/cross-review/SKILL.md`・`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`・`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` | 止まったときに欠けの名前と発生回で `ndf cross-review decide` を打つ手順、決められないときの選択の規則、延長ラウンドの 3 種類 |
 | `plugins/ndf/skills/development-workflow/references/parallel.md`・`asking.md` | レーンの conductor の `ndf lanes consult`、断られたときの記録、オーガナイザーが `review_decision` を利用者へ中継せずに `ndf lanes answer --by organizer` で答えること |
 | `plugins/ndf/skills/development-workflow/references/project-mvv.md`・`approval-request.md` | 見送りの区分 5 つ、承認資料の欄「承認ゲートで見る指摘」 |
-| `plugins/ndf/docs/contracts/commands.md` と `contracts/schemas/io/` の 4 つ | `decide` と `consult` の引数・結果、`run` の `--stop-on-hold` の削除、欠けの `occurrence`、`outputs.gate_findings` |
+| `plugins/ndf/docs/contracts/commands.md` と `plugins/ndf/contracts/schemas/io/` の 4 つ | `decide` と `consult` の引数・結果、`run` の `--stop-on-hold` の削除、欠けの `occurrence`、`outputs.gate_findings` |
 | `docs/specifications/` の 11 本と用語集の 4 つ | 設計文書の「用語」の表と、各確定仕様の人へ戻す記述の書き換え |
