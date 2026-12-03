@@ -29,7 +29,13 @@ graph TD
   | --- | --- | --- |
   | 修正担当 | 渡らない | `_blocking` |
   | 判定役 | 渡らない | `verify_decide._never_asked` |
-  | 線引き | 残されない | `leftover_decide.proceeds` |
+  | 範囲外の後回し | 後回しにしない | `leftover_decide.proceeds` |
+
+  範囲外の後回しは、PR の変更の外を指す指摘に `parked` を付け、この PR では直さずに後で起票する処理である。指摘を捨てる処理ではない。
+
+- **同じ指摘の見分け方**（`journal.Journal.enter`）: 相手役の報告は、本文を正規化した先頭の部分から作るキー（`_body_key`）で既存の行と照合する。キーが同じ報告は、同じラウンドの別の相手役のものも、後のラウンドの出し直しも、PR の記録から引き継いだ行への出し直しも、同じ行（同じ指摘の id）に重ねる。番号と Value の項目が同じ行に重なったときは、`_classify` が番号を優先して `redline` にし、Value の項目は `mvv` に残らない
+- **見送り済みの指摘の出し直し**（`journal._skip_is_void`）: 見送った指摘が出し直されると、これまでは判定し直さなかった。ただし、番号が今回初めて付いた出し直しは見送りを解き、判定し直していた。基準 5 の `mvv.reviewer` の文も、「必ず人の承認が要る操作の指摘は、見送り済みの一覧にあっても書く」と、番号の付くすべての指摘に再掲を求めていた
+- **承認ゲートの保留の読み方**（`mvv_decide.judged_findings`）: 承認ゲートと記録のコメントは、MVV の項目（`mvv`）か `redline` を持つ判定済みの行と、MVV で判定していない普通の行（`plain_row`）の保留だけを読む。判定済み（`judged_mvv` あり）で `mvv` も `redline` も無い行は、どちらにも入らない
 
 - **止める判定**（`finish_decide._held`）: `redline` の行は、直した（`fixed`）でない限り人の判断を待つ指摘になり、`--stop-on-hold` のレビューを `held_finding` の欠けで止める
 
@@ -78,7 +84,17 @@ graph TD
 | `redline_case` | 文字列 | 許す | 相手役が書いた場合の値（`run`・`fix`・`code`）。空は「番号の付いていない指摘」か「番号はあるが値が無いか知らない値だった」（後者は `redline: true` を持つ） |
 | `noted_redlines` | 文字列の並び | 許す | `code` として普通の指摘に扱った指摘に付いていた番号（MVV の項目の順）。空は「普通の指摘として扱った番号が無い」 |
 
-`code` の行は `redline`・`redline_items`・`mvv` を持たない。`mvv` に入れないのは、未解決のときに `mvv_unresolved` ではなく普通の未解決の欠けにするためである（受け入れ条件 5）。判定した MVV（`judged_mvv`）は書く。そのため、MVV が変わったときの判定のやり直しはこれまでと同じに働く。
+`code` の行は `redline`・`redline_items` を持たない。番号を `mvv` に入れないのは、未解決のときに `mvv_unresolved` ではなく普通の未解決の欠けにするためである（受け入れ条件 5）。判定した MVV（`judged_mvv`）は書く。そのため、MVV が変わったときの判定のやり直しはこれまでと同じに働く。
+
+**同じ行に重なった報告の分け方**: 同じキーの報告（上の「同じ指摘の見分け方」）は、到着の順によらず、同じ MVV で保存された前の判定と合わせて 1 つの行に統合する。統合した結果で次のとおりに分ける。
+
+| 行に重なった報告 | 行の扱い |
+| --- | --- |
+| 番号の報告に `run`・`fix`・無い・知らない値が 1 つでもある | 人の承認を待つ（`redline: true`）。これまでどおり番号を Value より優先する |
+| 番号の報告がすべて `code` で、Value などの項目の報告もある | `mvv` に Value などの項目を残し、`major` 以上で固定する（Value の指摘としての扱いは変えない。未解決なら `mvv_unresolved`）。番号は `noted_redlines` に残す |
+| 番号の報告がすべて `code` で、ほかの項目は無い | `mvv` を持たない `code` の行 |
+
+**承認ゲートへの届け方**: `code` の行は判定済みで `mvv` を持たないので、これまでの `mvv_decide.judged_findings` からは落ちる。この設計では、`noted_redlines` を持つ行を、保留の読み方では普通の行（`plain_row` が真）と同じに扱う。そのため、修正担当が `needs_user`・区分の無い・知らない値で見送った `code` の行は、MVV 判定の記録に `deferred` の行として書かれ、承認ゲートの保留になる。MVV が変わったときの判定のやり直しには、これまでどおり `judged_mvv` を使う。
 
 時系列: 前の MVV での判定を外すときは、これまでと同じく履歴の欄（`history`）へ前の値を足す（`journal._unclassify`）。足した 2 つの欄も履歴へコピーする。既存の状態ファイルは移さない。足した欄の無い行は、これまでどおりの分け方のまま読む。
 
@@ -103,7 +119,12 @@ graph TD
 | 秘密の値や ruleset を変えないと直せないもの | `fix` |
 | 承認の前に利用者の設定を書き換えるようになるもの | `run` |
 
-「必ず人の承認が要る操作の指摘は、見送り済みの一覧にあっても書く」の文は、`run`・`fix` の指摘だけに当てる。
+見送り済みの指摘の再掲は、相手役への指示と機械の判定の両方を次のように変える。
+
+| 箇所 | これまで | この設計 |
+| --- | --- | --- |
+| `mvv.reviewer` の文「必ず人の承認が要る操作の指摘は、見送り済みの一覧にあっても書く」 | 番号の付くすべての指摘に再掲を求めた | `run`・`fix` の指摘だけに再掲を求める。`code` の指摘は、見送り済みの一覧にあれば再掲しない |
+| `journal._skip_is_void` | 番号が今回初めて付いた出し直しは、見送りを解いて判定し直した | `run`・`fix`・無い・知らない値の番号だけで解く。`code` の番号の出し直しは、同じ MVV での見送りを解かない |
 
 ## 決定の記録
 
@@ -111,30 +132,31 @@ graph TD
 
 - **質問**: 番号の付いた指摘を「人の承認待ちにする」と「修正担当へ渡す」に分ける判断を、誰が行うか
 - **選んだ案**: 相手役が、番号に加えて `redline_case` に `run`・`fix`・`code` のどれかを書く。NDF はこの値で分ける。相手役は差分を読んで指摘を書いた本人であり、指摘を書く時点で操作の実行かコードの品質かを判断できる
-- 採らなかった案: NDF が指摘の本文や保護の種類（`protect`）から機械で決める（受け入れ条件 1 と 4 はどちらも秘密や設定に関わる語を含み、語や種類では分けられない）
+- 採らなかった案: NDF が指摘の本文や保護の種類（`protect`。秘密・利用者のデータなど、指摘が触れる領域の種類を相手役が書く欄）から機械で決める（受け入れ条件 1 と 4 はどちらも秘密や設定に関わる語を含み、語や種類では分けられない）
 - 採らなかった案: 番号の付いた指摘をすべて修正担当へ渡し、承認の要る操作が要るときだけ修正担当が `needs_user` で見送る（受け入れ条件 4 の「修正担当へ渡らない」を満たせない。修正担当が承認なしの実行を消すことで、人が見るべき設計の意図が変わりうる）
 - 採らなかった案: 判定役（重い指摘が実際に起きるかを確かめる読むだけの AI）に分けさせる（指摘ごとに AI の起動が 1 回増える。判定役はレッドラインの指摘を読まない作りで、役割が変わる）
 - **代償**: 相手役が線引きを誤ると、品質の指摘が待つ側に残るか、操作の実行が普通の指摘になる。後者は修正担当が直すか見送るかを決め、承認ゲートで人が PR を見る
 - 作り方: 自前で作る
 - 比べた候補: PRD1・PRD2
-- 根拠: Value 2・Value 4「判断と中身は AI に」・Value 6（MVV バージョン 11）。PRD1
+- 根拠: Value 3「AI の力は、判断と中身（設計・コード）に使われる」・Value 2「利用者が払う費用（LLM の token・API の利用料・CI の時間・マシンの資源）が小さい」（判定役の案は指摘ごとに起動が増える）（MVV バージョン 11）。PRD1
 
 ### 決定 2: レッドラインを取りこぼさないため、書き分けが無い・知らない値・食い違いは人の承認待ちの側に倒す
 
 - **質問**: `redline_case` が無い、3 つ以外の値、同じ指摘に相手役ごとに違う値が書かれた場合を、どちらに倒すか
-- **選んだ案**: 人の承認待ちの側に倒す。同じ指摘の出し直しのどれか 1 つでも `run`・`fix`・無い・知らない値なら待つ。待つ側から `code` へは移さない
+- **選んだ案**: 人の承認待ちの側に倒す。同じ指摘は、ジャーナルが正規化した本文の先頭から作るキーで照合する。同じラウンドの複数の相手役の報告と、同じ MVV で保存された前の判定（後のラウンドの出し直しと、PR の記録から引き継いだ判定を含む）を、到着の順によらず統合する。統合した報告のどれか 1 つでも `run`・`fix`・無い・知らない値なら待つ。待つ側から `code` へは移さない
 - 採らなかった案: 普通の指摘に倒す（共通原則の優先順位は効率より上位の原則と承認を先に置く。値を書かない古い相手役の出力で、承認の要る操作の実行が修正担当へ渡る）
+- 採らなかった案: 報告ごとに判定し、最後に届いた報告の値で行を上書きする（相手役の終わる順で結果が変わり、`run` の報告の後に `code` の報告が届くと承認待ちが外れる）
 - **代償**: 相手役が欄を書き忘れると、これまでと同じく単位のレビューが止まる。止まった単位を人の回答で進める経路は、https://github.com/devbasex/ai-plugins/issues/5181 の設計が持つ（[issue-5181-design.md](./issue-5181-design.md) ）
-- 根拠: Value 1「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘（共通原則の範囲）は、効率に寄与しなくても直す」・Value 2（MVV バージョン 11）
+- 根拠: Value 1「承認をどこまで AI に任せるかは利用者が決められ、任せても『必ず人の承認が要る操作』は人の手に残る」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）
 
 ### 決定 3: 品質の指摘を確実に直させるため、`code` の指摘を保護の種類を持つ指摘と同じに扱う
 
-- **質問**: `code` の指摘を、普通の指摘のどの扱いに合わせるか（重さ・判定役の確認・線引き・MVV の欄）
-- **選んだ案**: 重さを `major` 以上に固定して修正担当へ渡す。判定役の確認で下げず、PR の変更の外を指していても線引きで残さない（保護の種類を持つ指摘と同じ）。`mvv` には入れず、番号は `noted_redlines` に残す
+- **質問**: `code` の指摘を、普通の指摘のどの扱いに合わせるか（重さ・判定役の確認・範囲外の後回し・MVV の欄・承認ゲートの保留）
+- **選んだ案**: 重さを `major` 以上に固定して修正担当へ渡す。判定役の確認で下げず、PR の変更の外を指していても範囲外の後回し（`parked`）にしない（保護の種類を持つ指摘と同じ）。番号は `mvv` に入れず `noted_redlines` に残す。修正担当が人の判断を求めて見送った `code` の指摘は、普通の行と同じく承認ゲートの保留にする（「データ構造」の「承認ゲートへの届け方」）
 - 採らなかった案: 相手役が書いた重さのまま扱う（`minor` と書かれると修正担当へ渡らず、受け入れ条件 1・2 の「修正担当へ渡る」を満たせない）
 - 採らなかった案: `mvv` に番号を入れ、MVV に反する指摘として扱う（未解決のとき `mvv_unresolved` で止まり、受け入れ条件 5 の「普通の未解決として欠けに載る」を満たせない）
 - **代償**: `code` の指摘は判定役で下げられないため、成り立たない指摘でも修正担当が直すか理由を添えて見送るまで残る
-- 根拠: Value 1「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘（共通原則の範囲）は、効率に寄与しなくても直す」（MVV バージョン 11）
+- 根拠: Value 7「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘は、効率に寄与しなくても直される」（MVV バージョン 11）
 
 ### 決定 4: 扱いの根拠を後から確かめられるよう、理由の文を値ごとに NDF が決めて記録のコメントに載せる
 
@@ -142,7 +164,7 @@ graph TD
 - **選んだ案**: 基準の文のファイルに、`code` の理由の文（「直すのに人の承認が要る操作は要らず、PR がその操作を承認なしに実行するものでもないと相手役が判断した」）を置く。記録のコメントでは、指摘の本文の後ろに、付いていた番号とこの文を載せる
 - 採らなかった案: 相手役に理由の欄を書かせる（欄が 2 つ増え、書き忘れたときの扱いがもう 1 つ要る。理由は値で決まり、指摘ごとの事情は本文と `impact` が既に持つ）
 - **代償**: 理由の文は値ごとに同じで、指摘ごとの事情は本文と起きることの 1 文（`impact`）から読む
-- 根拠: Value 7「判断の理由を残す」（MVV バージョン 11）
+- 根拠: Value 14「『何を決め、なぜそう決めたか』と採らなかった案が、変更点の列挙とは別に設計文書と振り返りに残り、後から読める」（MVV バージョン 11）
 
 ## 影響と危険
 
@@ -152,7 +174,7 @@ graph TD
 - **壊れうる箇所と扱い**:
   - 状態ファイルに足した欄の無い行（この変更の前のレビューの行）は、これまでの分け方のまま待つ側に残る。止まっている単位は、相手役が次の実行で `code` と書いても待つ側から移らない（決定 2）。人の回答で進める
   - 相手役の指示の文が長くなる。基準 5 の文は 1 ラウンドに 1 回読ませる形のまま、値の線引きの例を 4 つ足すだけにする
-  - MVV 判定の記録（`mvv-validation.jsonl` の `mvv-review` の行）に `code` の指摘の `redline` の行は書かない。修正担当が `needs_user` で見送れば、これまでどおり `deferred` の行として承認ゲートの保留になる
+  - MVV 判定の記録（`mvv-validation.jsonl` の `mvv-review` の行）に `code` の指摘の `redline` の行は書かない。修正担当が `needs_user`・区分の無い・知らない値で見送れば、`deferred` の行として承認ゲートの保留になる。そのために `mvv_decide.judged_findings` の保留の読み方を変える（「データ構造」の「承認ゲートへの届け方」）。変えないと、修正担当が人の判断を求めた指摘が承認資料に届かない
   - 実装の中で次の文書を直す
 
     - [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) の MVV の表
@@ -177,6 +199,14 @@ graph TD
 
 | 用語 | 意味 | 用語集への反映 |
 | --- | --- | --- |
+| 相手役 | 差分を読んで指摘を返す、別の AI（codex・kiro など） | 無し（既存） |
+| 修正担当 | 指摘を受けてコードを直し、指摘ごとに「直した」か「見送った」を返す AI | 無し（既存） |
+| 判定役 | 重い指摘が実際に起きるかを、コードを読むだけで確かめる AI。成り立たない指摘の重さを下げる | 無し（既存） |
+| 単位 | 工程「実装」で、実装計画が分けた小さな PR。単位ごとに cross-review を `--stop-on-hold` で通す | 無し（既存） |
+| 欠け（gap） | 結果 JSON の `gaps` の要素。収束しなかった理由を、種類（`held_finding`・`unresolved` など）と `name`（指摘の id など）で 1 つずつ示す | 無し（既存） |
+| レッドライン | 共通原則かプロジェクト MVV が「必ず人の承認が要る操作」として挙げる表の行（`C<番号>`・`P<番号>`）。相手役がこの番号を付けた指摘の行は `redline: true` を持つ | 無し（既存） |
+| MVV 判定 | 承認ゲートの前に、変更がプロジェクト MVV に合うかを AI が判定する仕組み。判定の記録の保留は承認ゲートの資料に載る | 無し（既存） |
+| 範囲外の後回し | PR の変更の外を指す指摘に `parked` を付け、この PR では直さずに後で起票する処理（`leftover_decide`） | 無し（既存） |
 | MVV に反する指摘 | cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。Mission・Vision・Value に反するものは修正担当へ渡る。必ず人の承認が要る操作に当たるものは、PR が承認なしにその操作を実行するようになる場合と、直すこと自体がその操作になる場合だけ、渡さずに人の承認を待つ。その種類のデータや処理を扱うコードの品質の指摘は、付いた番号を記録に残して修正担当へ渡る | 意味の変更 |
 
 ## テスト設計
@@ -189,19 +219,22 @@ graph TD
 | 2 | `C4`・`code` の指摘も 1 と同じ。相手役が `minor` と書いても `major` 以上で渡る | 相手役の重さのまま扱う |
 | 3 | `C1`・`fix` の指摘は、これまでと同じく `redline` を持ち、修正担当へ渡らない | `fix` を `code` と同じに扱う |
 | 4 | `C7`・`run` の指摘は 3 と同じ | `run` を `code` と同じに扱う |
-| 決定 2 | `redline_case` が無い・知らない値の番号つきの指摘は待つ側。同じ本文の出し直しの一方が `code`、もう一方が `run` なら待つ側。待つ側の行に後から `code` の出し直しが来ても待つ側のまま | 無い値を `code` に倒す・後の出し直しで上書きする |
+| 決定 2 | `redline_case` が無い・知らない値の番号つきの指摘は待つ側。同じキーの報告の一方が `code`、もう一方が `run` なら待つ側で、同じラウンドの報告の順を逆にしても同じ結果。待つ側の行に後のラウンドで `code` の出し直しが来ても、記録のコメントから引き継いだ行に来ても待つ側のまま | 無い値を `code` に倒す・後の報告で上書きする・到着の順で結果が変わる |
+| 同じ行の Value | 同じキーで、一方の相手役が `C1`・`code`、もう一方が `Value 5` を付けると、行は `mvv` に `Value 5` を持ち `major` 以上で固定され、`noted_redlines` に `C1` が残る。未解決なら `mvv_unresolved`。報告の順を逆にしても同じ | `code` の登録で `mvv` を消す・順で結果が変わる |
+| 見送りの再掲 | `code` の指摘を修正担当が見送った後、相手役が `C1`・`code` で出し直しても、同じ MVV なら見送りのまま判定し直さない。`run` の出し直しは見送りを解く。`code` の指摘には相手役への再掲の指示が出ない | `_skip_is_void` が番号だけで見送りを解く |
+| 承認ゲートの保留 | 修正担当が `code` の指摘を `needs_user` で見送ると、`mvv_decide.judged_findings(holds=True)` がその行を返し、MVV 判定の記録に `deferred` の行が書かれ、承認ゲートが保留として読む | `judged_findings` が `code` の行を落とす |
 | 5 | `code` の指摘が未解決のまま終わると、欠けの種類が `unresolved`（`held_finding`・`mvv` ではない） | `mvv` に番号を入れて `mvv_unresolved` にする |
 | 6 | `--stop-on-hold` で、`code` の指摘だけが残り修正担当が直したとき、`held_finding` の欠けが 0 件で `ok` | `_held` が `noted_redlines` を見て待つ |
 | 7 | 記録のコメントの `code` の指摘に、付いていた番号と決定 4 の理由の文が載る。次の実行が記録のコメントから引き継いでも `code` のまま | 番号を記録から落とす・引き継ぎで `redline_case` を落として待つ側に戻す |
 | 8 | `Value 5` の指摘はこれまでどおり `major` 以上で修正担当へ渡り、未解決なら `mvv_unresolved` | 基準 5 の分け方を Value の行にも当てる |
 | 9 | 承認済みの MVV が無いとき、相手役への指示に `redline_case` の欄が出ず、指摘の扱いが変わらない | MVV の無いときも欄を指示する |
-| 決定 3 | `code` の指摘は判定役の確認で下げられず、PR の変更の外を指していても線引きで残されない | 判定役へ渡して `minor` に下げる・`parked` を付ける |
+| 決定 3 | `code` の指摘は判定役の確認で下げられず、PR の変更の外を指していても範囲外の後回し（`parked`）にならない | 判定役へ渡して `minor` に下げる・`parked` を付ける |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5185 | 実装する | — | `plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py` |
+| #5185 | 実装する | — | `plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`docs/specifications/cross-review-project-mvv.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py` |
 
 ## 未確認のまま残ること
 
