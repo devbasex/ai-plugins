@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "issues": [
+    5185
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "番号の付いた指摘を書き分けで分け、品質の指摘を修正担当へ渡す",
+      "files": [
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::redline_case_of",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::code_reason",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::REDLINE_CASES",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::CASE_CODE",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::plain_row",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_CASE",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py::REVIEW_NOTED",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_classify",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_noted",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_unclassify",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_merged_parking",
+        "plugins/ndf/src/ndf/domains/crossreview/verify_decide.py::_never_lowered",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py::proceeds",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_leftover.py",
+        "plugins/ndf/tests/domains/records/test_mvv_review_holds.py"
+      ],
+      "lines": 460,
+      "criteria": [
+        "5185:1",
+        "5185:2",
+        "5185:3",
+        "5185:4",
+        "5185:5",
+        "5185:6",
+        "5185:8",
+        "5185:9"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "見送った指摘の出し直しを書き分けと見送った時の head で判定し直す",
+      "files": [
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_skip_is_void",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::SKIPPED_HEAD",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.enter",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal._raised_again",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.apply_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal._revive",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.skipped_texts",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.skipped_entries",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_record",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::take_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::merge_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_enter_raised",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::review_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::_skipped_line",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_run.py"
+      ],
+      "lines": 340,
+      "criteria": [
+        "5185:1",
+        "5185:2"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "記録のコメントに付いていた番号と理由を載せ、次の実行へ引き継ぐ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::_restore",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.merge_marks",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5185:7"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "cross-review の手順書と確定仕様を新しい分け方に合わせる",
+      "files": [
+        "plugins/ndf/skills/cross-review/SKILL.md",
+        "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
+        "plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md",
+        "docs/specifications/cross-review-project-mvv.md"
+      ],
+      "lines": 120,
+      "criteria": [],
+      "after": [
+        "T2",
+        "T3"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "書き分けによる指摘の分け方",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "見送りの解き方と見送り済みの一覧",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "書き分けによる指摘の分け方",
+          "reason": "_skip_is_void と skipped_entries が redline_case_of と行の noted_redlines を読み、review-criteria.json と test_crossreview_mvv.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "記録のコメントと引き継ぎ",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "書き分けによる指摘の分け方",
+          "reason": "report_decide と prior_decide が mvv_decide の REVIEW_CASE・REVIEW_NOTED と criteria_decide の code_reason を使い、_restore が _classify の code の枝を通す"
+        }
+      ]
+    },
+    {
+      "name": "指摘の分け方の手順書と確定仕様",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "見送りの解き方と見送り済みの一覧",
+          "reason": "見送り済みの一覧と再掲の記述を実装に合わせる"
+        },
+        {
+          "unit": "記録のコメントと引き継ぎ",
+          "reason": "記録のコメントの番号と理由の記述を実装に合わせる"
+        }
+      ]
+    }
+  ]
+}
