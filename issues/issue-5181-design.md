@@ -120,14 +120,15 @@ graph TD
 
 回答の対象は 2 回照合する。`answer` は、今の行の保留の根拠と本文の指紋が写しと違えば記録しない（質問の後に指摘が変わったので問い直す）。ラウンドで初めて当てるときも同じ照合をし、違えば当てずに人の判断を待つ側へ戻す。
 
-`keep` を当てた後に回答を引き継ぐかは、操作と対象が変わったかで決める。参照先の処理や設定まで機械で追えないので、変わったかの見極めは相手役に任せる。
+`keep` を当てた後は、指摘が出し直される条件と、前の回答を外す条件を分ける。#5185 の設計（[issue-5185-design.md](./issue-5185-design.md) ）では、`run`・`fix` の指摘は見送り済みでも毎回出し直される。そのため、出し直されたことだけでは回答を外さない。回答を外すかは、回答の対象の head から操作と対象（呼び出す処理と設定を含む）が変わったかで決める。参照先の処理や設定まで機械で追えないので、変わったかの見極めは相手役に任せ、変わっていないことは相手役に明示させる。
 
-- 相手役へ渡す見送り済みの一覧に、`keep` の指摘の本文と回答の対象の head を載せる。相手役への指示は「その head の後の変更で、指摘の操作か対象（呼び出す処理と設定を含む）が変わったか、変わっていないと確かめられなければ出し直す」である
-- 相手役が出し直さなければ、`keep` を引き継ぐ
-- 回答の対象の head と違う head で出し直されたら、変わったと見て人の判断を待つ側へ戻す
-- 同じ head での出し直しは、保留の根拠が写しに含まれる限り引き継ぐ
+- 相手役へ渡す見送り済みの一覧で、`keep` の指摘には回答の対象の head（`answered_head`）を載せる
+- 相手役への指示は次のとおりである。`keep` の指摘を出し直すときは、`answered_head` から今の head までの差分を読む。指摘の操作と対象が変わっていないと差分で確かめられたときだけ、指摘の欄 `same_as_answered` に `true` を書く。変わったときと、変わっていないと確かめられないときは、欄を書かないか `false` を書く
+- 前の回答（`keep`）を引き継ぐのは、保留の根拠が写しに含まれる出し直しのうち、次のどれかに当たるときである。(1) 回答の対象と同じ head での出し直し。(2) 違う head での出し直しで、`same_as_answered` が `true`。相手役が出し直さないときも引き継ぐ
+- 違う head での出し直しで `same_as_answered` が `true` でない（欄が無い・`false`・真偽値でない）ときと、写しに無い番号が付いた出し直しは、回答を外して人の判断を待つ側へ戻す
+- 引き継いだ出し直しは見送りのままで、`held_finding` の欠けにも修正担当への指摘にもならない。そのため、その出し直しだけでは保留の停止も区分の切り替えも起きない
 
-後のコミットが足した別の操作を、同じ文面の指摘だからという理由で前の回答で通さないためである。
+この分け方により、別の指摘を直して head が変わっても、同じ操作への回答を人に求め直さない。後のコミットが足した別の操作は、相手役が変わっていないと確かめられないので、同じ文面の指摘でも前の回答では通らない。
 
 ### ドメインイベント
 
@@ -235,6 +236,16 @@ erDiagram
 | 失敗の形 | 状態ファイルが無い・`target_repo` が無いか要求先と違う・PR の番号が違う: `stopped`（`precondition`）。指摘の id が無い・I1 に当たらない・`stop` が最新の保留の停止でない・今の行が回答の対象の写しと違う・値の形が違う: `stopped`（`invalid`）。どれも記録しない。終了コードは NDF の結果 JSON の規約に従う |
 | 互換性 | 足すだけで、`run` の引数と結果 JSON のキーは変えない。`--stop-on-hold` の結果の `summary` に、回答を記録するコマンドの形を足す。変化の無い起動が前の保留の結果を返すときは、`summary` にそのことを書く |
 
+相手役が返す指摘の JSON に、1 つの欄を足す。形は、#5185 の設計が `redline_case` を置く基準の文のファイル（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `mvv.shape`）に並べて置く。
+
+| 項目 | 内容 |
+| --- | --- |
+| 名前 | 指摘の欄 `same_as_answered` |
+| 入力 | 真偽値。見送り済みの一覧で `answered_head` の付いた指摘を出し直すときだけ書く。`true` は「`answered_head` から今の head までの差分を読み、指摘の操作と対象（呼び出す処理と設定を含む）が変わっていないと確かめた」ことを表す |
+| 出力 | 無し（回答を引き継ぐか外すかが決まる。「回答の対象」の節） |
+| 失敗の形 | 欄が無い・`false`・真偽値でない値は、違う head での出し直しなら回答を外して人の判断を待つ側へ戻す。`answered_head` の無い指摘に書かれた値は読まない |
+| 互換性 | 欄を書かない相手役の出力では、違う head での出し直しのたびに人へ問い直す（この変更の前と同じ側に倒れる）。`ndf cross-review run` の引数と結果 JSON のキーは変えない |
+
 単位を流す処理と cross-review の間の約束（`--round-pool`）は変えない。単位を流す処理は、これまでと同じ区分の名前を渡し続ける。
 
 ## 処理の流れ
@@ -289,7 +300,7 @@ sequenceDiagram
 
 | 当てた回答 | 出し直しが回答の対象と同じ（I4） | 回答の対象と違う |
 | --- | --- | --- |
-| `keep` | 見送り（`deferred`）と回答の日付を保つ。修正担当へ渡さない（同じ head で、保留の根拠が写しに含まれる出し直し） | `answered` を履歴へ移し、人の判断を待つ側へ戻す。止まったときの要約に前の回答と日付を添える（回答の対象と違う head での出し直し、または写しに無い番号の出し直し） |
+| `keep` | 見送り（`deferred`）と回答の日付を保つ。修正担当へ渡さず、保留の停止にも区分の切り替えにもならない（保留の根拠が写しに含まれ、同じ head か、違う head で `same_as_answered` が `true` の出し直し） | `answered` を履歴へ移し、人の判断を待つ側へ戻す。止まったときの要約に前の回答と日付を添える（違う head で `same_as_answered` が `true` でない出し直し、または写しに無い番号の出し直し） |
 | `fix`（まだ直していない） | 普通の未解決のまま、修正担当へ渡す | 同じく人の判断を待つ側へ戻す |
 | `fix`（直した後） | 普通の指摘と同じく未解決へ戻り、修正担当へ渡る | 同じく人の判断を待つ側へ戻す |
 
@@ -339,14 +350,16 @@ sequenceDiagram
 ### 決定 5: 後のコミットが足した操作を前の回答で通さないため、回答は対象が同じ出し直しにだけ引き継ぐ
 
 - **質問**: 回答を当てた指摘が出し直されたとき、前の回答をどこまで引き継ぐか
-- **選んだ案**: 人に示した保留の根拠・本文の指紋・head を、保留の停止の時に回答の対象として写す。回答の記録と初めて当てる時に、今の行と照合する。`keep` の後は、操作と対象（呼び出す処理と設定を含む）が変わったかを相手役に見極めさせる。違う head で出し直されたら人の判断待ちへ戻し、出し直されなければ引き継ぐ
+- **選んだ案**: 人に示した保留の根拠・本文の指紋・head を、保留の停止の時に回答の対象として写す。回答の記録と初めて当てる時に、今の行と照合する。`keep` の後は、指摘が出し直される条件と、前の回答を外す条件を分ける。出し直しは #5185 の規則のまま（`run`・`fix` は毎回）とし、出し直されたことだけでは回答を外さない。違う head での出し直しでは、操作と対象（呼び出す処理と設定を含む）が回答の対象の head から変わっていないと相手役が差分で確かめ、`same_as_answered` に `true` を書いたときだけ引き継ぐ。変わったとき・確かめられないとき（欄が無いときを含む）は人の判断待ちへ戻す
 - 採らなかった案: 指摘の id（本文の先頭から作るキー）が同じなら引き継ぐ（キーは本文の先頭の部分だけで作る。後のコミットが足した別の設定の書き換えが同じキーになると、人が見ないまま通る）
 - 採らなかった案: head が変わったら必ず人の判断待ちへ戻す（修正担当がほかのファイルの指摘を直すたびに head が変わるので、`keep` の指摘がラウンドごとに戻り、単位が先へ進まない）
 - 採らなかった案: 本文の指紋が同じなら head が変わっても引き継ぐ（後のコミットが同じファイルに同じ種類の操作を足し、相手役が同じ文面で指摘すると、人が見ないまま通る）
 - 採らなかった案: 本文に書かれたファイルが変わっていなければ引き継ぐ（呼び出す処理や設定が別のファイルで変わると、同じ文面のまま操作の対象が変わる。参照先を機械で追い切れない）
 - 採らなかった案: `answer` を受けた時の行から回答の対象を作る（質問の後に同じ行へ別の操作が重なると、人に示していない対象を回答の対象にしてしまう）
-- **代償**: 相手役が変わったと見て出し直すたびに、同じ操作でも人に問い直す。問い直しの要約に前の回答と日付を添えて、判断の手間を小さくする。相手役が変化を見落とすと前の回答が効くが、リリース承認ゲートの資料には保留として残る（決定 3）
-- 根拠: Value 1「任せても『必ず人の承認が要る操作』は人の手に残る」（MVV バージョン 11）
+- 採らなかった案: 違う head で出し直されたら人の判断待ちへ戻す（#5185 の設計では `run`・`fix` の指摘が見送り済みでも毎回出し直されるので、head が変わればいつも戻る。「head が変わったら必ず戻す」案と同じく、別の指摘を直すたびに同じ操作を人に問い直し、その回答を当てるためのラウンドが増える）
+- 採らなかった案: `keep` の指摘だけ #5185 の再掲の規則から外し、変わったときだけ出し直させる（出し直さないことが「変わっていないと確かめた」のか「読み落とした」のかを見分けられない。同じだと確かめた根拠が記録に残らない）
+- **代償**: 相手役が同じだと確かめて出し直す指摘ごとに、`same_as_answered` を書く分の出力が増える。相手役が欄を書き忘れると、同じ操作でも人に問い直す。問い直しの要約に前の回答と日付を添えて、判断の手間を小さくする。相手役が変化を見落として `true` を書くと前の回答が効くが、リリース承認ゲートの資料には保留として残る（決定 3）
+- 根拠: Value 1「任せても『必ず人の承認が要る操作』は人の手に残る」「人の判断を、読み切れる量の大事な所だけにする」・Value 2「役に立たない繰り返し（同じ指摘の出し直し、指摘の無いレビューの追加）に費用を使わない」（MVV バージョン 11）
 
 ## 影響と危険
 
@@ -426,21 +439,21 @@ sequenceDiagram
 | 引き継ぎ | `keep` で見送った行が記録のコメントの一覧に載る。回答を当てた後に、別の `--state-dir` で同じ PR の `run` を打つと、記録のコメントから行の終わり方と `answered` を `basis` ごと引き継ぎ、`keep` の指摘は見送りのまま。`basis` の無い `answered` は引き継がず、人の判断を待つ側に戻す | 記録のコメントに `basis` を載せない・今の指摘の値から `basis` を作り直す |
 | 回答の識別子 | 1 つの問い合わせで 2 つの指摘に答え、同じ `stop` で指摘ごとに打つと、2 件とも記録される。同じ打ち方を再送しても増えない。同じ文面の問い合わせを 2 回出しても、`stop` と指摘の id で区別される。質問のガードを `off` にした設定でも記録できる | 問い合わせの記録の id で作る・ガードの記録が無いと打てない |
 | 回答の対象の照合 | 保留の停止の後、回答の前に同じ行へ別の番号が重なると、`answer` は記録せずに `stopped`（`invalid`）。回答の記録の後、初めて当てる前に重なったときは当てずに人の判断を待つ側へ戻す | 受けた時の行から `basis` を作る・当てる時に照合しない |
-| 出し直し（`keep`・I4） | `keep` を当てた指摘を、相手役が同じ本文で出し直すと、見送り（`deferred`）と回答の日付が保たれ、修正担当へ渡らず、`held_finding` にもならない。回答の対象と違う head での出し直しは、本文が同じでも人の判断を待つ側へ戻る。相手役が出し直さなければ見送りのまま。相手役へ渡す見送り済みの一覧に、`keep` の指摘と回答の対象の head が載る。保留の根拠に無い番号が足された出し直しも戻る | `keep` を普通の未解決へ戻す・指摘の id だけで引き継ぐ |
+| 出し直し（`keep`・I4） | `keep` を当てた指摘を、相手役が同じ head・同じ本文で出し直すと、見送り（`deferred`）と回答の日付が保たれ、修正担当へ渡らず、`held_finding` にもならない。別の指摘を直して head が変わった後の出し直しで、`same_as_answered` が `true` なら同じく見送りのままで、保留の停止も区分の切り替えも記録されない。違う head での出し直しで `same_as_answered` が無いか `false` なら、本文が同じでも人の判断を待つ側へ戻る。相手役が出し直さなければ見送りのまま。相手役へ渡す見送り済みの一覧に、`keep` の指摘と `answered_head` が載る。保留の根拠に無い番号が足された出し直しは、`same_as_answered` が `true` でも戻る | `keep` を普通の未解決へ戻す・指摘の id だけで引き継ぐ・出し直しがあれば head の違いだけで戻す・欄が無いのに引き継ぐ |
 | 出し直し（`fix`・I4） | `fix` を当てて直した指摘を同じ本文で出し直すと、普通の未解決へ戻り修正担当へ渡る。保留の根拠に無い番号が足された出し直しは、人の判断を待つ側へ戻る | 出し直しで `redline` を付け直す・新しい番号を前の回答で通す |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5181 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/answers.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/scope_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/cross-review-round-pools.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py`（新設）、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py` |
+| #5181 | 実装する | — | `plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/answers.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/scope_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/cross-review-round-pools.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_answer.py`（新設）、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_carry.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
 | 修正担当が「工程の外で直した」指摘を直したと返すか | 回答を添えた指示で、修正担当が今のコードを確かめて「直した」と返すかは、実際のレビューで確かめていない。見送りで返すと受け入れ条件 2 の `fixed` にならない。リリース後の確認（要求仕様の「リリース後の確認の計画」の条件 2）で分かる |
-| 相手役の変化の見極め | `keep` の指摘について、相手役が呼び出す処理や設定の変化まで読んで出し直すかは、実際のレビューで確かめていない |
+| 相手役の変化の見極め | `keep` の指摘について、相手役が呼び出す処理や設定の変化まで読んで `same_as_answered` を書き分けるかは、実際のレビューで確かめていない |
 
 ## 外部の調査
 
