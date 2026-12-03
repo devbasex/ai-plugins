@@ -14,6 +14,7 @@
 | 番号 | 共通原則かプロジェクト MVV の「必ず人の承認が要る操作」の表の行（`C<番号>`・`P<番号>`）。`criteria_decide.redline` が真になる MVV の項目 |
 | 書き分け | 相手役が番号と一緒に書く `redline_case` の値（`run`・`fix`・`code`） |
 | 待つ番号 | 書き分けが `run`・`fix`・無い・知らない値だった番号。行の `redline_items` に入る |
+| 番号ごとの書き分け | 待つ番号を持つ行が、`redline_items` の番号ごとに持つ書き分け（行の欄 `redline_cases`。`{番号: run・fix・code か None}`）。同じ番号に報告が重なったら後の報告の値にする |
 | 品質の番号 | 書き分けが `code` だった番号。行の `noted_redlines` に入る |
 | `code` の行 | 待つ番号を持たず、品質の番号を持つ行（`redline` を持たない） |
 
@@ -124,7 +125,7 @@ docs/specifications/cross-review-project-mvv.md
 | --- | --- | --- | --- | --- |
 | `_classify` | `journal.py` | 変更 | `(row: dict[str, Any], item: dict[str, Any], named: str, items: Sequence[str], mvv: Optional[str]) -> None` | 行が持つ待つ番号・品質の番号・MVV の項目と、今回の報告の番号と書き分けを統合し、設計文書の「同じ行に重なった報告の分け方」の表のとおりに行を分ける |
 | `_noted` | `journal.py` | 新設 | `(row: Mapping[str, Any]) -> list[str]` | 行の品質の番号（`noted_redlines`。文字列でない要素は除く） |
-| `_unclassify` | `journal.py` | 変更 | `(row: dict[str, Any]) -> None` | 履歴へ写す欄と外す欄に `redline_case`・`noted_redlines` を足す |
+| `_unclassify` | `journal.py` | 変更 | `(row: dict[str, Any]) -> None` | 履歴へ写す欄と外す欄に `redline_case`・`redline_cases`・`noted_redlines` を足す |
 | `FindingJournal.enter` | `journal.py` | 変更 | `(self, round_no: int, raised: Sequence[dict[str, Any]], items: Sequence[str] = (), mvv: Optional[str] = None, *, head: Optional[str] = None) -> frozenset[str]` | 今の責務に加え、出し直しを読んだラウンドの head `head` を `_raised_again` へ渡す |
 | `FindingJournal._raised_again` | `journal.py` | 変更 | `(self, known: dict[str, Any], item: dict[str, Any], round_no: int, named: Optional[str], mvv: Optional[str], head: Optional[str]) -> None` | `_skip_is_void` に書き分けと head を渡す |
 | `_merged_parking` | `journal.py` | 変更 | `(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]` | 帰属を判定できない指摘のうち、`code` の行も残さない側に数える |
@@ -136,7 +137,8 @@ docs/specifications/cross-review-project-mvv.md
 - `_classify`
   - 事前条件: `named` は `items` にある MVV の項目
   - 事後条件（どれか 1 つが成り立つ）:
-    - 待つ番号が 1 つ以上ある: 行は `redline: true`。`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号。`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
+    - 待つ番号が 1 つ以上ある: 行は `redline: true`。`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号。`redline_cases` に、`redline_items` の番号ごとの書き分けを持つ（品質の番号から移した番号は `code`、書き分けの無い番号は None）。`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
+    - 書き分けを番号ごとに残す理由: 行は待つ番号を 1 つでも持てば人の判断待ちになるので、行の扱いを決めるには番号だけで足りる。しかし #5181 は、人が回答した時点の書き分けを回答の対象に写し、同じ C4 が `run` から `fix` に変わったら新しく承認が要る操作として前の回答を外す（[#5181 の詳細設計](./issue-5181-design-detail.md) の `basis_of`・`carries_over`）。行に書き分けが無いと、この違いを見分けられない
     - 待つ番号が無く、品質の番号と Value などの項目がある: `mvv` は Value などの項目の先頭で、`major` 以上に固定。`noted_redlines` は品質の番号、`redline_case` は `code`。`redline`・`redline_items` を持たない
     - 待つ番号が無く、品質の番号だけがある: `mvv` を持たない。`noted_redlines` は品質の番号、`redline_case` は `code`、重さは `major` 以上に固定。固定には `PINNED`・`UNPINNED` を Value の固定と同じに使い、MVV が変わったら `_unclassify` が固定を外す
     - 番号が無い: 今と同じ（Value などの項目で固定）
@@ -175,7 +177,7 @@ docs/specifications/cross-review-project-mvv.md
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_classify` | `C1`・`code` の報告で `code` の行になり `major` 以上に固定。`C1`・`fix` で `redline` の行 | 同じキーの `code` と `run` の報告を両方の順で入れて同じ `redline` の行。`C1`・`code` と `Value 5` を両方の順で入れて同じ行（`mvv` が `Value 5`、`noted_redlines` が `C1`）。`redline` の行への後のラウンドの `code` の出し直しで `redline` のまま | 書き分けの無い番号で `redline` の行 |
+| `_classify` | `C1`・`code` の報告で `code` の行になり `major` 以上に固定。`C1`・`fix` で `redline` の行になり、`redline_cases` が `{"C1": "fix"}` | 同じキーの `code` と `run` の報告を両方の順で入れて同じ `redline` の行。`C1`・`code` と `Value 5` を両方の順で入れて同じ行（`mvv` が `Value 5`、`noted_redlines` が `C1`）。`redline` の行への後のラウンドの `code` の出し直しで `redline` のまま | 書き分けの無い番号で `redline` の行 |
 | `_unclassify` | `code` の行の MVV が変わると、履歴に `noted_redlines` が残り、行から外れる | — | — |
 | `_never_lowered` | `noted_redlines` を持つ行は真 | `noted_redlines` が空の並びなら偽 | — |
 | `proceeds` | `noted_redlines` を持つ `major` の行は、変えた行の外でも真 | — | — |
@@ -207,7 +209,8 @@ docs/specifications/cross-review-project-mvv.md
 - `FindingJournal.skipped_entries`
   - 事後条件: `redlines` は `noted_redlines`、無ければ `redline_items`、どちらも無ければ空。`skipped_head` は行の値（無ければ空文字列）。並びは行の並びのまま
 - `_skipped_line`
-  - 事後条件: 本文は今の一覧と同じくそのまま載せる（伏せ字は今の一覧と同じく掛けない）。番号と head は空なら書かない
+  - 事後条件: 番号と head は空なら書かない。1 行全体に `run_log.redact` を当て、秘密を伏せる（`_recheck_line` と同じ）
+  - 伏せる理由: 相手役への指示は別のランタイムのプロセスの引数になる。これまでの一覧は、修正担当の見送りで閉じた行の本文だけを載せていた。この変更と #5181 では、`code` の行と、人が `keep` で見送った待つ番号の行の本文も載る。これらの本文に秘密が含まれていても、相手役のプロセスの引数を読める環境へ渡さない
 
 ### 処理の手順
 
@@ -235,7 +238,7 @@ docs/specifications/cross-review-project-mvv.md
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_skipped_line` | `reviewing._recheck_line` | `grep -n "def _recheck_line" reviewing.py` | 使えない。確かめ直しの行は番号と場所を書き、秘密を伏せる。見送り済みの一覧は今と同じく本文をそのまま載せるので、別の関数として並べる |
+| `_skipped_line` | `reviewing._recheck_line`・`run_log.redact` | `grep -n "def _recheck_line\|redact" reviewing.py` | `_recheck_line` は確かめ直しの行の形（id と場所）を作るので、行の形には使えない。秘密を伏せる処理は同じ `run_log.redact` を使う |
 
 ### 単体テストの観点
 
@@ -244,7 +247,7 @@ docs/specifications/cross-review-project-mvv.md
 | `_skip_is_void` | 同じ head・同じ番号の `code` の出し直しは偽。違う head は真。`run` の出し直しは真 | `redlines` に無い番号の `code` の出し直しは真。番号の無い普通の見送りへの `C1`・`code` は真。`answered` を持つ行は偽 | `skipped_head` の無い行への `code` の出し直しは真 |
 | `apply_fix` | 見送りで `skipped_head` が書かれ、直したでは書かれない | `head` が None なら書かない | — |
 | `skipped_entries` | 本文・番号・head を返す | 番号の無い普通の見送りは `redlines` が空 | — |
-| `_skipped_line` | 番号と head が 1 行に載る | 番号も head も無いときは本文だけ | — |
+| `_skipped_line` | 番号と head が 1 行に載る | 番号も head も無いときは本文だけ | 本文に含めた秘密の形の文字列が伏せられる |
 
 ## 引き継ぎと記録のコメント
 
@@ -259,7 +262,7 @@ docs/specifications/cross-review-project-mvv.md
 | `_restore` | `journal.py` | 変更 | シグネチャは今のまま | 戻した行が品質の番号を持てば、`item` に `{"redline_case": "code"}` を与えて `_classify` へ渡す。品質の番号と待つ番号のどちらも `items` に無ければ、今と同じく判定を外して偽 |
 | `FindingJournal.merge_marks` | `journal.py` | 変更 | シグネチャは今のまま | 前の判定の品質の番号も重ね、`_classify` へ書き分けを渡す。閉じた行を未解決へ戻すのは、今と同じく待つ番号が今回初めて分かったときだけ（品質の番号では戻さない） |
 | `MARKS` | `report_decide.py` | 変更 | `(MVV, PINNED, REDLINE_ITEMS, JUDGED, UNPINNED, REDLINE_CASE, NOTED)` | 隠しの欄に残す判定の欄 |
-| `_finding_rows` | `report_decide.py` | 変更 | シグネチャは今のまま | `noted_redlines` を持つ行の「指摘」のセルに、本文の後ろへ「（付いていた番号: C1・C4。<code_reason>）」を添える |
+| `_finding_rows` | `report_decide.py` | 変更 | シグネチャは今のまま | `redline_case` が `code` の行の「指摘」のセルに、本文の後ろへ「（付いていた番号: C1・C4。<code_reason>）」を添える。`noted_redlines` を持っても `redline_case` が `code` でない行（#5181 で人が `fix` と回答した行）には、この理由の文を添えない（#5181 が人の回答と日付を根拠として添える） |
 | `plain_row` | `mvv_decide.py` | 変更 | シグネチャは今のまま | `noted_redlines` を持ち、`mvv`・`redline` を持たず、NDF が作った指摘でない行も真 |
 
 - `_restore`・`merge_marks`
@@ -275,6 +278,7 @@ docs/specifications/cross-review-project-mvv.md
 | `REVIEW_NOTED` | 定数（欄の名前） | `records/mvv_decide.py` | `"noted_redlines"` |
 | `REDLINE_CASE`・`NOTED` | 定数（上の 2 つの別名） | `report_decide.py` | `mvv_decide.REVIEW_CASE`・`mvv_decide.REVIEW_NOTED` |
 | `SKIPPED_HEAD` | 定数（欄の名前） | `journal.py` | `"skipped_head"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない） |
+| `REDLINE_CASES` | 定数（欄の名前） | `journal.py` | `"redline_cases"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない。記録のコメントから戻した待つ番号の行は持たず、#5181 の回答の対象では番号ごとの書き分けが None になる） |
 
 欄の名前は `mvv_decide` が持ち、`report_decide`・`journal` はそれを読む（今の `REVIEW_REDLINE_ITEMS` と同じ向き）。`skipped_head` は記録のコメントへ載せない。今の隠しの欄は未解決の行だけを載せ、見送った行を載せないためである。
 
@@ -291,5 +295,5 @@ docs/specifications/cross-review-project-mvv.md
 | --- | --- | --- | --- |
 | `_marks_of` | 隠しの欄の `redline_case: "code"` と `noted_redlines: ["C1"]` を返す | — | 知らない値の `redline_case` は None、並びでない `noted_redlines` は None |
 | `_restore` | 記録のコメントから戻した `code` の行が `code` のまま | 戻した `redline` の行に後で `code` の出し直しが来ても `redline` | 品質の番号が今の MVV の項目に無ければ判定を外して注意 |
-| `_finding_rows` | `code` の行の指摘のセルに番号と理由の文 | 品質の番号の無い行は今と同じ | — |
+| `_finding_rows` | `code` の行の指摘のセルに番号と理由の文 | 品質の番号の無い行は今と同じ。`noted_redlines` を持ち `redline_case` の無い行には理由の文を添えない | — |
 | `plain_row` | `needs_user` で見送った `code` の行で真 | `mvv` に `Value 5` を持つ品質の番号つきの行は偽（判定済みの枝で返る） | — |

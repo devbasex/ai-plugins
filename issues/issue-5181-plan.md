@@ -17,19 +17,21 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossreview/answers.py`（新設） | 回答・保留の停止・区分の切り替えを状態ファイルの中身へ追記し、効く回答・開いた停止・今の区分・保留の結果を返せるか・出し直しで回答を引き継ぐかを決める。git・GitHub・状態ファイルのパスを読まない |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_answer`・`_record_stop`・`_emit_held` を新設し、`_run_locked`・`_run_config`・`HANDLERS`・冒頭の使い方の表を変える |
-| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | `_state_parsers` に `answer` を足す |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_answer`・`_record_stop` を新設し、`_run_locked`・`_run_config`・`_round_pool`・`HANDLERS`・冒頭の使い方の表を変える |
+| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | `_state_parsers` に `answer` を足し、`--round-pool` の説明に予約した末尾 `.h<数字>` を書く |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | `RunConfig` に `stop_on_hold` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_held_start`・`_input_changed`・`_apply_answers` を新設し、`Outcome`・`_Run`・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` を変える |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`（比較基点から head までの差分のバイト列の指紋）を新設する |
-| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `apply_answers`・`_drop_answer` を新設し、`_raised_again`・`enter`・`carry`・`findings`・`skipped_entries`・`apply_fix`・`_unclassify` を変える |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `input_digest`・`digest_of`（比較基点から head までの差分のバイト列の指紋）を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `apply_answers`・`_drop_answer` を新設し、`_raised_again`・`enter`・`carry`・`findings`・`skipped_entries`・`apply_fix`・`_classify`・`_unclassify` を変える |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | `Finding` に `answered` を足し、`_held` を `held` に改名して回答した指摘を偽にする。`_finish`・`_held_gaps` がどの停止の理由でも保留の欠けを出す |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `reuse_basis`・`held_reusable` を新設する |
+| `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`・`leftover_decide.py` | `_never_lowered`・`proceeds` が、有効な `fix` の回答を持つ行を真にする |
+| `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 行の欄の名前 `REVIEW_ANSWERED` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | `fixer_answered` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_prompt` が `fix` の回答の添え書きを足す |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | `_skipped_line` が `answered_head` を載せる |
-| `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | `_listed_findings`・`_open_item` が回答した行を終わり方によらず隠しの欄へ載せる |
-| `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | `Carried`・`_recorded_one` が終わり方と `answered` を戻す |
+| `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | `_listed_findings`・`_open_item` が回答した行を終わり方によらず隠しの欄へ載せる。`_finding_rows` が回答した行の根拠に人の回答と日付を示す |
+| `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | `Carried`・`_recorded_one`・`_marks_of`・`carried` が終わり方と `answered` を戻す（スレッド付きの指摘を含む） |
 | `plugins/ndf/contracts/data/review-criteria.json` | `mvv.shape` に `same_as_answered` を、`mvv.reviewer` に相手役への指示を足し、`answer.fixer`・`answer.reviewer` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変えない（詳細設計書の「地図」の注） |
 | `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`・`03-rounds-and-tests.md`、`docs/specifications/ndf-implement-stage-review-units.md`・`cross-review-round-pools.md` | サブコマンドの一覧・回答の記録・区分の切り替えを書く |
@@ -45,6 +47,7 @@
   - `src/ndf/domains/crossreview/finish_decide.py`（`_held` → `held` の改名だけ）
   - `src/ndf/domains/crossreview/cli.py`（`cmd_answer`・`HANDLERS`・冒頭の使い方の表）
   - `src/ndf/domains/crossreview/cli_args.py`
+  - `src/ndf/domains/crossreview/journal.py`（読むだけ。`cmd_answer` が `FindingJournal.findings` で `Finding` を作る）
   - `tests/domains/crossreview/test_crossreview_answer.py`（新設）
 - **変更内容:** 詳細設計書の「回答の記録」の関数を作る。`record` は同じ節の判定表のとおりにし、保留の停止が 0 件の状態ファイルでは `stop: legacy` を受ける。`actor` は結果 JSON に出さない
 - **満たす受け入れ条件:** なし（不変条件 I1・I2 と設計書の「入出力のコントラクト」。受け入れ条件 2・3・5 は Task 4 で回答を当てて満たす）
@@ -59,7 +62,7 @@
   - `src/ndf/domains/crossreview/answers.py`（`stop_entry`・`add_stop`・`command_hint`）
   - `src/ndf/domains/crossreview/finish_decide.py`（`Finding`・`held`・`_held_gaps`・`_finish`）
   - `src/ndf/domains/crossreview/journal.py`（`findings`）
-  - `src/ndf/domains/crossreview/changes.py`（`input_digest`）
+  - `src/ndf/domains/crossreview/changes.py`（`input_digest`・`digest_of`）
   - `src/ndf/domains/crossreview/scope_decide.py`（`reuse_basis`）
   - `src/ndf/domains/crossreview/drive.py`（`Outcome`・`_summary`）
   - `src/ndf/domains/crossreview/cli.py`（`_record_stop`・`_run_locked`）
@@ -72,7 +75,8 @@
 - **対象ファイル:**
   - `src/ndf/domains/crossreview/answers.py`（`effective`・`unapplied`・`open_stop`・`current_pool`・`switch`・`returnable`）
   - `src/ndf/domains/crossreview/settings.py`（`RunConfig`）
-  - `src/ndf/domains/crossreview/cli.py`（`_run_config`・`_run_locked`・`_emit_held`）
+  - `src/ndf/domains/crossreview/cli.py`（`_run_config`・`_run_locked`・`_round_pool`）
+  - `src/ndf/domains/crossreview/cli_args.py`（`--round-pool` の説明）
   - `src/ndf/domains/crossreview/scope_decide.py`（`held_reusable`）
   - `src/ndf/domains/crossreview/drive.py`（`_held_start`・`_input_changed`・`_run_pool`・`_reusable`・`_drive_rounds`）
   - `tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_answer.py`
@@ -88,7 +92,9 @@
 - **対象ファイル:**
   - `contracts/data/review-criteria.json`（`mvv.shape` の `same_as_answered`・`mvv.reviewer`・`answer.fixer`・`answer.reviewer`）
   - `src/ndf/domains/crossreview/answers.py`（`carries_over`）
-  - `src/ndf/domains/crossreview/journal.py`（`apply_answers`・`_drop_answer`・`_unclassify`・`_raised_again`・`enter`・`skipped_entries`・`apply_fix`）
+  - `src/ndf/domains/crossreview/journal.py`（`apply_answers`・`_drop_answer`・`_classify`・`_unclassify`・`_raised_again`・`enter`・`skipped_entries`・`apply_fix`）
+  - `src/ndf/domains/crossreview/verify_decide.py`（`_never_lowered`）・`leftover_decide.py`（`proceeds`）
+  - `src/ndf/domains/records/mvv_decide.py`（`REVIEW_ANSWERED`）
   - `src/ndf/domains/crossreview/drive.py`（`_Run`・`_apply_answers`・`_round`・`_round_record`）
   - `src/ndf/domains/crossreview/criteria_decide.py`（`fixer_answered`）
   - `src/ndf/domains/crossreview/fixer.py`（`_fix_prompt`）
@@ -101,8 +107,8 @@
 ### Task 5: 回答した指摘を記録のコメントに残し、別の保存先の実行へ引き継ぐ
 - **対象ファイル:**
   - `src/ndf/domains/crossreview/answers.py`（`valid_answered`）
-  - `src/ndf/domains/crossreview/report_decide.py`（`_listed_findings`・`_open_item`）
-  - `src/ndf/domains/crossreview/prior_decide.py`（`Carried`・`_recorded_one`）
+  - `src/ndf/domains/crossreview/report_decide.py`（`_listed_findings`・`_open_item`・`_finding_rows`）
+  - `src/ndf/domains/crossreview/prior_decide.py`（`Carried`・`_recorded_one`・`_marks_of`・`carried`）
   - `src/ndf/domains/crossreview/journal.py`（`carry`）
   - `tests/domains/crossreview/test_crossreview_report.py`・`test_crossreview_carry.py`
 - **変更内容:** 詳細設計書の「引き継ぎ（記録のコメント）」の関数を変える。`basis` の無い `answered` は引き継がず、人の判断を待つ側に戻す
