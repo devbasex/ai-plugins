@@ -97,7 +97,7 @@ class PullRefs:
         made = dict(self.made)
         self.made.clear()
         left: list[str] = []
-        listed = self._repo_git.attempt("for-each-ref", "--format=%(refname)%00%(symref)", self._prefix)
+        listed = self._repo_git.ref_rows("%(refname)%00%(symref)", self._prefix)
         if listed.returncode != 0:  # 種類を読めなければ、別の処理が作った参照を消さないよう、すべて残して名指す
             why = git_mod.mask_urls(listed.stderr.strip())
             return [self._left(ref, sha, f"参照の種類を読めない: {why}") for ref, sha in made.items()]

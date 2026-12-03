@@ -533,6 +533,10 @@ class Git:
         proc = _start(list(args), self.cwd, text=True, env=self.env, deadline=self.deadline)
         return Completed(proc.returncode, proc.stdout, proc.stderr)
 
+    def ref_rows(self, fmt: str, *patterns: str) -> Completed:
+        """`patterns` の下の参照を 1 件 1 行の `fmt`（`for-each-ref` の書式）で読んだ結果（失敗でも例外にしない。`attempt` と同じ）。"""
+        return self.attempt("for-each-ref", f"--format={fmt}", *patterns)
+
     def run(self, *args: str) -> str:
         """git を起動して標準出力を返す。終了コードが 0 でなければ `GitError`。"""
         done = self.attempt(*args)
