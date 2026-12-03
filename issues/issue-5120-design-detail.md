@@ -257,7 +257,7 @@ experimental/ndf/
 
 ### 単体テストの観点
 
-`tests/progress/test_incomplete_report.py` と、新しい `tests/progress/test_recover.py` に置く。失敗の事象・プランの保存先の記録・元の clone の設定を、メモリ上か一時ディレクトリに組む。子のプロセスも本物の時間の待ちも使わない。
+`plugins/ndf/tests/progress/test_incomplete_report.py` と、新しい `plugins/ndf/tests/progress/test_recover.py` に置く。失敗の事象・プランの保存先の記録・元の clone の設定を、メモリ上か一時ディレクトリに組む。子のプロセスも本物の時間の待ちも使わない。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
