@@ -418,7 +418,7 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
 def _merge_step(monkeypatch, tmp_path, body: str) -> tuple[int, list[dict], str]:
     """テンプレートの merge のステップの run を、feat/x の作業場所で打つ（GitHub は `_serve_pull` が回答する）。"""
     # `merge_method_require` は `ndf route` が必ず埋める差し込み。見本の文字列のままだと `ndf ci merge` が知らない引数で止まるので、
-    # 方式を補ったときと同じ空の並びを渡す（このテストが確かめるのは残リスクの行で、方式の照合ではない）
+    # 方式を補ったときと同じ空の並びを渡す（このテストが確かめるのは残リスクの行で、方式が一致するかではない）
     plan = plan_of("immediate_fix", branch="feat/x", merge_method="merge", merge_method_require=[], production_gate="stop")
     step = step_of(plan, "merge")
     assert list(step.run[:3]) == ["ndf", "ci", "merge"]
