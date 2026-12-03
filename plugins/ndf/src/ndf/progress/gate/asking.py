@@ -20,6 +20,7 @@ from typing import Any, Optional
 from filelock import FileLock
 
 from ndf import cli
+from ndf.adapters.github_pulls import pr_url
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
 from ndf.core.plan import units_files
@@ -148,9 +149,6 @@ def sprint_issues(v: run.View) -> list[int]:
     """スプリントの文脈の課題の番号（整数の昇順）。文脈に並びが無ければ空。"""
     ctx = v.context()
     return sorted(int(n) for n in ctx["issues"]) if isinstance(ctx.get("issues"), list) else []
-
-
-pr_url = approval_decide.pr_url  # 外から呼ぶ名前（`answering`）
 
 
 def question(v: run.View, m: run.Move, *, repo: Optional[str] = None, target: Target = Target()) -> Question:

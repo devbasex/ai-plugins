@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.adapters import git_parse
+from ndf.adapters.github_pulls import pr_url
 from ndf.contracts import limits, result, settings_renames, worker_paths
 from ndf.contracts.worker_kinds import read_values
 from ndf.core import durable_locks, places, route
@@ -359,7 +360,7 @@ def earlier_stages(v: View, s: stages.StageDef) -> dict[str, list[str]]:
 def review_pr_url(v: View, s: stages.StageDef, repo: Optional[str]) -> str:
     """レビューの対象の PR の URL。番号は設計承認ゲートの対象の PR と同じ規則（`approval_decide.gate_pr`）で取る。"""
     number = approval_decide.gate_pr(v.context(), s, step_progress(v, s.name).done, approval_decide.DESIGN_GATE, by_hand=False)
-    url = approval_decide.pr_url(git_parse.repo_of_url(repo) if repo else None, number)
+    url = pr_url(git_parse.repo_of_url(repo) if repo else None, number)
     return url if url is not None else ""
 
 

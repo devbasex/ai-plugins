@@ -245,7 +245,7 @@ def test_a_fixed_report_without_a_commit_goes_back_to_unresolved(monkeypatch, mo
 @pytest.mark.parametrize(("after", "unread"), [("h3", False), ("t4", True)])
 def test_a_test_fix_records_whether_the_head_moved(monkeypatch, after: str, unread: bool) -> None:
     """r3-5・r4-1・r4-3: テストの修正担当の起動の前後で HEAD が進まなければ、過去の SHA を報告していても未読の修正に数えず、送らずに
-    偽を返す（作業ツリーで掛け直した成功を PR の HEAD の成功にしない）。進んでいれば数え、読んだ HEAD を送信の判定に渡す
+    偽を返す（worktree で掛け直した成功を PR の HEAD の成功にしない）。進んでいれば数え、読んだ HEAD を送信の判定に渡す
     （HEAD を読む Git の起動は前後の 2 回）。"""
     heads = iter(["h3", after])
     fix: dict[str, Any] = {"commit": "old0"}  # 過去のコミットの SHA を報告した

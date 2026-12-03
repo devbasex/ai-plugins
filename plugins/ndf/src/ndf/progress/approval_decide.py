@@ -11,7 +11,6 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.github_pulls import pull_url
 from ndf.core import merge_approval
 from ndf.progress import invoke, model, stages
 from ndf.progress.folding import step_progress
@@ -75,11 +74,6 @@ def gate_pr(
     key = stages.DESIGN_PR if gate == DESIGN_GATE else "pr"
     number = merged.get(key)
     return number if isinstance(number, int) else None
-
-
-def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
-    """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
-    return pull_url(repo, number) if repo and number else None
 
 
 def approval_boundary(rows: Sequence[model.Event], gate_step: str) -> int:
