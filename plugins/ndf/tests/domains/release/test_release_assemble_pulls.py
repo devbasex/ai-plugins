@@ -272,6 +272,27 @@ def test_pr_5197_materials_of_a_bundle_pull_checks_what_lands_on_production(tmp_
         assemble.collect(work, hub, dataclasses.replace(_trunk_target(), pr=90), Strategy(TRUNK_PLUGIN))
 
 
+def test_pr_5197_materials_of_a_bundle_pull_merges_without_the_external_drivers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r3-1: `materials --pr` がまとめの PR を本番ブランチへ入れた中身を作るマージ（`git_merge.merged_tree`）も、承認前の PR を
+    取り出した作業場所の保護（外部のマージの駆動を空にした `Git`）で打つ。"""
+    work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
+    built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _trunk_hub(tmp_path, heads)
+    hub.pulls[90] = fake_pull(90, head=built.facts.head, base="main", ref="release/bundle-12")
+    git_sandbox.sh(work, "config", "merge.pr.driver", ".tools/merge %O %A %B")
+    real = assembled_pulls.git_merge.merged_tree
+    used: list[tuple[str, ...]] = []
+
+    def merged_tree(g: git_mod.Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
+        used.append(getattr(g, "options", ()))
+        return real(g, ours, theirs)
+
+    monkeypatch.setattr(assembled_pulls.git_merge, "merged_tree", merged_tree)
+    assemble.collect(work, hub, dataclasses.replace(_trunk_target(), pr=90), Strategy(TRUNK_PLUGIN))
+    assert used and all("merge.pr.driver=" in options for options in used)
+
+
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
     """まとめの PR の結果は `bumped` が偽で、`product_version` を載せない（上げたときだけ載せる）。"""
     facts = materials_decide.Facts("production", (), (), (), (), "c" * 40, None, True, "main", "e" * 40)  # type: ignore[arg-type]

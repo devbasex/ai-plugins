@@ -595,27 +595,33 @@ def _eligible_outside(
 
 
 def _facts(
-    root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git] = None, pull: Optional[release_config.PullState] = None
+    root: Path,
+    run: _Run,
+    span: _Span,
+    remote_git: Optional[git_mod.Git] = None,
+    pull: Optional[release_config.PullState] = None,
+    local_git: Optional[git_mod.Git] = None,
 ) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
-    `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
-    取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`span.shown` は文言に書く終点の名前。
+        `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
+        取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`span.shown` は文言に書く終点の名前。
 
-    変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
-    `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
+        変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
+        `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
 
-    版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
-    合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`placement.place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。
+        版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
+        合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`placement.place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。
 
-    `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
-    渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
-    r5-6）。省けば `root` で打つ。
+        `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
+        渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
+        r5-6）。省けば `root` で打つ。`local_git` は `root` で打つ `Git`（一時の作業場所の `work.git`。承認前の PR を入れた作業場所では
+    外部の駆動を止めた保護をマージ結果の計算にも引き継ぐ。PR 5197 の r3-1）で、省けば `root` の `Git` を作る。
 
-    「マージ先:」「設定のバージョン:」は `run.merge` から、`pull`（既にある版上げの PR）の計画は `_pulled_plan` で組む（#4795）。"""
+        「マージ先:」「設定のバージョン:」は `run.merge` から、`pull`（既にある版上げの PR）の計画は `_pulled_plan` で組む（#4795）。"""
     hub, target, setting = run.hub, run.target, run.setting
     shown, until, fork = span
-    repo_git = git_mod.Git(root)
+    repo_git = local_git if local_git is not None else git_mod.Git(root)
     net_git = remote_git or repo_git
     reached = _reached(_head_section(repo_git, until), run.merge, until, target)
     decl = run.decl if run.decl is not None else decl_mod.load(root)  # PR を入れたときは本番ブランチの設定を読む
@@ -759,7 +765,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config:
             return _facts(root, run, span).facts
         run = replace(run, decl=_assembled_settings(repo_git, run.target, span.until, config.pull, setting.strategy))
         with workspace.workspace(repo_git, span.until, hookless=True) as work:  # 承認前の PR の Git フックを起動しない（#5187）
-            return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull).facts
+            return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull, local_git=work.git).facts
     if setting.kind == SpanKind.UNITS:
         selected = target.required_units()
         with (
@@ -951,7 +957,7 @@ def _build(
 
     `run.pulled` は入れたスプリントの PR（`pull_pins.pin_pulls`）で、送る前に、版上げのコミットがその HEAD をすべて祖先に持つことを確かめる（I1）。"""
     hub, target, setting = run.hub, run.target, run.setting
-    read = _with_notes(_facts(work.path, run, span, remote_git=repo_git), publisher)
+    read = _with_notes(_facts(work.path, run, span, remote_git=repo_git, local_git=work.git), publisher)
     check_length(materials_decide.render(read.facts), _unit_inputs(read))
     facts = read.facts
     _require_none_open(hub, target, setting)
