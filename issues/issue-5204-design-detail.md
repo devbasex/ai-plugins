@@ -85,7 +85,8 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位ごとの `gate_findings` を保存済みのプランの結果から読み、取り込んだ head つきで工程の結果へ集める | `units_flow` | モジュール | 変更: `run_stage`・`_after_units`。新設: `_unit_gate_findings`・`_unit_record`・`_stage_gate_findings` |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `review_decision` のリクエストを開き、その回答に選択肢を許す | `progress.lane` | `Consult`（型） | 新設: `consult_request`。変更: `answerable_request` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes consult` の入口 | `progress.plan` | モジュール | 新設: `_cmd_consult`・`_consult_parser`。変更: `parser`・`COMMANDS` |
-| `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
+| `plugins/ndf/src/ndf/progress/gate/checks.py` | 変更 | リリース承認ゲートを、有効な `tests`・`harm`・`unreadable` の項目で省かない | — | `MvvFacts` | 変更: `MvvFacts`（欄を足す）・`CHECKS_BY_GATE`。新設: `check_gate_findings` |
+| `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | 実害が残るリリース承認ゲートで、承認の回答を断る。人だけが実害の確認を取り消せる | `asking` | モジュール | 変更: `_check_answer`。新設: `_harm_refusal` |
 | `plugins/ndf/src/ndf/progress/gate/asking.py` | 変更 | 承認資料に欄「承認ゲートで見る指摘」を足す | `progress.run` | モジュール | 変更: `material`・`mvv_lines`。新設: `sprint_gate_findings`・`valid_findings`・`gate_findings_lines` |
 
 ## 振り分け（`journal.py`）
@@ -567,8 +568,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `UNIT_REVIEW` | `core/route/launch_scripts.py` | 変更 | 定数 | `--stop-on-hold` を消す。`--repo`・`--pr`・`--reviewed-pr-out` は今のまま |
 | `_unit_gate_findings` | `progress/units_invoke.py` | 新設 | `(report: Optional[Mapping[str, Any]], landed_head: Optional[str], landed: bool) -> list[dict[str, Any]]` | 単位の実装のプランの結果の `outputs.gate_findings` に、単位の HEAD（`landed_head`）と取り込んだか（`landed`）を足して返す |
-| `_unit_record` | 同上 | 新設 | `(unit_dir: Path) -> UnitRecord` | 承認資料のためだけに、単位の最新の回の記録を所有者を確かめて読む。`units_flow.round_state` は呼ばない。`UnitRecord` は `report`（保存したプランの結果）・`head`（単位の HEAD）・`unreadable`（読めなかった理由。読めたら None）を持つ `NamedTuple` |
-| `_stage_gate_findings` | 同上 | 新設 | `(ctx: Context, units: Sequence[Unit], branches: Mapping[str, str], landed: Collection[str]) -> list[dict[str, Any]]` | 単位ごとに `_unit_record` を呼び、`_unit_gate_findings` を組んでつなぐ。マージ済みの単位（`landed` にキーがある）は `landed: True`、ほかは `landed: False`。読めなかった単位は、種類 `unreadable` の項目 1 件（単位の名前と理由）にする |
+| `_unit_record` | 同上 | 新設 | `(unit_dir: Path, landed: bool) -> UnitRecord` | 承認資料のためだけに、単位の最新の回の記録を、回を選ぶ親・結果の置き場・ファイルの所有者を確かめて読む。マージ済み（`landed` が真）なのに期待する記録が無ければ、読めなかったとする。`units_flow.round_state` は呼ばない。`UnitRecord` は `report`（保存したプランの結果）・`head`（単位の HEAD）・`unreadable`（読めなかった理由。読めたら None）を持つ `NamedTuple` |
+| `_stage_gate_findings` | 同上 | 新設 | `(ctx: Context, units: Sequence[Unit], branches: Mapping[str, str], landed: Collection[str]) -> list[dict[str, Any]]` | 単位ごとに `_unit_record`（マージ済みかを `landed` で渡す）を呼び、`_unit_gate_findings` を組んでつなぐ。マージ済みの単位（`landed` にキーがある）は `landed: True`、ほかは `landed: False`。読めなかった単位は、種類 `unreadable` の項目 1 件（単位の名前と理由）にする |
 | `run_stage` の終わり（`_after_units` と、`units_flow.stopped_stage` で止まった結果を組む所） | 同上 | 変更 | 今のまま | 止まった結果（`units_flow.stopped_stage`）と、全単位がマージされた後の結果（`_after_units`）のどちらでも、`_stage_gate_findings` の並びを工程の結果の `outputs.gate_findings` に載せる |
 
 `land` は変えない。プランの結果の `outputs` は、ステップの結果の `outputs` を後のステップの値が勝つ形で重ねたものである（`core/plan/runner.py` の `recorded_outputs`）。cross-review は判断を当てた行を含むジャーナルの全体から `gate_findings` を組むので、最後のレビューの値で足りる。
@@ -577,9 +578,11 @@ plugins/ndf/
 
 この設計では、承認資料と、承認ゲートを省くかの判定に使う値を、どれも所有者を確かめてから読むようにする。今の `plan_runs.previous` は `run.json` と結果のバックアップを普通の JSON の読み込みで読み、所有者もほかの利用者の書き込み権限も確かめない。HEAD のファイルだけを確かめても、共有の保存先でほかの利用者が結果の本文を書き換えれば、承認する人に見せる指摘や見送りの理由を足したり消したりできる。そこで `_unit_record` は次のように読む。
 
-1. 単位の保存先から、`run.json` を持つ番号の最も大きい回を選ぶ（`units_flow.round_state` と同じ選び方）
-2. その回の保存先と結果のバックアップの置き場（`plan_runner.RESULTS_DIR`）を `worker_paths.open_or_create` で開き、`run.json`、結果のバックアップ（`run.json` の `key` から `durable.run_name` で求めた名前）、`stopped-head`、`reviewed-head` を、どれも `worker_paths.read_file(..., owned=True)` で読む。呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読む
+1. 単位の保存先と結果のバックアップの置き場（`plan_runner.RESULTS_DIR`）を、作らずに `worker_paths.open_workdir` で開き、どちらにも `worker_paths.check_unshared(wd)` を当てる。ほかの利用者がこの 2 つのディレクトリの中の名前を作る・変える・消すことができれば、`EntryUnsafe`（`shared`）になる。ファイルの中身を確かめるだけでは、ほかの利用者が新しい回やバックアップの名前を退避させて、古い回か「記録が無い」を選ばせることを防げないためである
+2. 開いた単位の保存先から、`run.json` を持つ番号の最も大きい回を選ぶ（`units_flow.round_state` と同じ選び方）。選んだ回のディレクトリにも `worker_paths.check_owned` を当てる。その回の保存先を開き、`run.json`、結果のバックアップ（`run.json` の `key` から `durable.run_name` で求めた名前）、`stopped-head`、`reviewed-head` を、どれも `worker_paths.read_file(..., owned=True)` で読む。呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読む
 3. 単位の HEAD は `stopped-head` を使い、無ければ `reviewed-head` を使う。マージだけを打ち直した経路では `stopped-head` が無いことがあるが、`reviewed-head` は打ち直しの条件で今の HEAD と一致している
+
+4. マージ済みの単位（`landed` が真）で、`run.json` を持つ回か結果のバックアップが無ければ、空の結果にせず `unreadable`（理由「マージ済みの単位の記録が無い」）を返す。マージ済みの単位は、プランの結果を保存してからマージするので、記録があるはずである。記録が無いことを空の判定として扱うと、記録を消すだけで承認対象の操作を承認資料から外せる。マージされていない単位で記録が無いときは、今のまま空の結果にする（プランを呼ぶ前に止まった単位がある）
 
 `worker_paths.EntryError`（`EntryUnsafe`・`EntryUnreadable` など）と JSON の形の誤りは、`_unit_record` の中で受け、`unreadable` に理由を入れて返す。外へは送出しない。承認資料を作る処理を止めず、読めなかったことを承認する人に見せるためである。今の `units_flow.round_state` は `_own_records` で同じファイルを `owned=True` で読み、確かめを通らなければ `EntryUnsafe` を送出する。承認資料の読み出しはこの関数を通らないので、この例外で止まらない。
 
@@ -605,8 +608,10 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_unit_gate_findings` | 保存したプランの結果に `outputs.gate_findings` が無いか並びでない | 前の版のプランの結果・レビューの前に止まった | 形の確かめ | 既定値で続ける（空の並び） | 無し | 無し |
-| `_unit_record` | 回が無い・保存したプランの結果が無い | プランを呼ぶ前に止まった・結果を保存する前に止まった | `run.json` と結果のバックアップの有無 | 既定値で続ける（`report` は None で、項目は空） | 無し | 無し |
-| `_unit_record` | `run.json`・結果のバックアップ・HEAD のファイルが所有者かほかの利用者の書き込み権限の確かめを通らない、または読めない | 共有の保存先でほかの利用者が書いた・壊れた | `worker_paths.read_file` の `EntryError`、JSON の読み込み | 受けて `unreadable` に理由を入れる（送出しない） | 承認資料の「今の head では確かめていない判定」に単位の名前と理由。リリース承認ゲートを省かない | 無し |
+| `_unit_record` | マージされていない単位で、回が無い・保存したプランの結果が無い | プランを呼ぶ前に止まった・結果を保存する前に止まった | `run.json` と結果のバックアップの有無 | 既定値で続ける（`report` は None で、項目は空） | 無し | 無し |
+| `_unit_record` | マージ済みの単位で、回が無い・保存したプランの結果が無い | 記録を消された・名前を変えられた | `run.json` と結果のバックアップの有無と `landed` | 受けて `unreadable` に理由「マージ済みの単位の記録が無い」を入れる（送出しない） | 承認資料の「今の head では確かめていない判定」に単位の名前と理由。リリース承認ゲートを省かない | 無し |
+| `_unit_record` | 単位の保存先か結果のバックアップの置き場で、ほかの利用者が名前を作る・変える・消すことができる | 共有の保存先の権限 | `worker_paths.check_unshared` の `EntryUnsafe`（`shared`） | 受けて `unreadable` に理由を入れる（送出しない） | 同上 | 無し |
+| `_unit_record` | 選んだ回のディレクトリ・`run.json`・結果のバックアップ・HEAD のファイルが所有者かほかの利用者の書き込み権限の確かめを通らない、または読めない | 共有の保存先でほかの利用者が書いた・壊れた | `worker_paths.read_file` の `EntryError`、JSON の読み込み | 受けて `unreadable` に理由を入れる（送出しない） | 承認資料の「今の head では確かめていない判定」に単位の名前と理由。リリース承認ゲートを省かない | 無し |
 
 ### 既存の部品の再利用
 
@@ -620,7 +625,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `UNIT_REVIEW` | 起動が `--pr` と `--reviewed-pr-out` を持ち、`--stop-on-hold` を持たない（`tests/route/test_templates.py` の今のテストを直す） | — | — |
 | `_unit_gate_findings` | 項目に `landed_head` と `landed` が付く | 空の並び | 形の違う値は空 |
-| `_stage_gate_findings` | マージした単位の項目が `landed: True` で工程の結果に載る | 単位が止まった結果にも、その単位の項目が `landed: False` で載る。プランの結果を保存した後、マージの結果を残す前に中断してマージだけを打ち直した単位の項目も、`reviewed-head` を HEAD にして載る | 保存したプランの結果が無い単位は空。マージ済みで HEAD が取れない単位の項目は「今の head では確かめていない判定」になる。ほかの利用者が書き込める `run.json`・結果のバックアップ・`stopped-head` のどれかがあると、例外を送出せず、種類 `unreadable` の項目 1 件になる |
+| `_stage_gate_findings` | マージした単位の項目が `landed: True` で工程の結果に載る | 単位が止まった結果にも、その単位の項目が `landed: False` で載る。プランの結果を保存した後、マージの結果を残す前に中断してマージだけを打ち直した単位の項目も、`reviewed-head` を HEAD にして載る | マージされていない単位で、保存したプランの結果が無ければ空。マージ済みの単位で記録が無いか、単位の保存先か結果の置き場でほかの利用者が名前を変えられると、種類 `unreadable` の項目 1 件になる。マージ済みで HEAD が取れない単位の項目は「今の head では確かめていない判定」になる。ほかの利用者が書き込める `run.json`・結果のバックアップ・`stopped-head` のどれかがあると、例外を送出せず、種類 `unreadable` の項目 1 件になる |
 
 ## 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`）
 
@@ -701,6 +706,31 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `check_gate_findings` | 有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
+
+## 実害が残るときの承認の断り（`progress/gate/answering.py`）
+
+満たす決定: 決定 5、設計文書の「実害が残るときの配布の止め方」
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_harm_refusal` | `progress/gate/answering.py` | 新設 | `(q: Question, a: Answer, findings: Sequence[Mapping[str, Any]]) -> Optional[str]` | リリース承認ゲートへの承認の回答で、有効な項目と今の head では確かめていない項目に種類 `harm` が残り、`--harm-withdrawn` がそのすべてを名指していなければ、断る理由の文を返す |
+| `_check_answer` | 同上 | 変更 | 今のまま | 承認の回答に `_harm_refusal` を当て、理由があれば回答を書かずに断る（行は待ちのまま残る） |
+
+`findings` は、承認資料と同じく `asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目である。承認資料で見せた項目と、断る判定に使う項目を同じにするためである。`--harm-withdrawn` は `--by human` の回答でだけ受け、取り消した名前と `--reason` を回答の記録に残す。
+
+| 条件 | 振る舞い |
+| --- | --- |
+| 設計承認ゲート、または承認でない回答（差し戻し） | 断らない |
+| 種類 `harm` の項目が無い | 断らない |
+| 種類 `harm` の項目があり、`--harm-withdrawn` が無いか一部だけを名指す | 断る。残っている名前を理由に載せる |
+| `--harm-withdrawn` があり、`--by` が `human` でない | 断る |
+| `--by human` で、残っている名前をすべて名指し、`--reason` がある | 受ける。取り消しを回答の記録に残す |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_harm_refusal` | 種類 `harm` の項目が無ければ None | 今の head では確かめていない `harm` の項目も断る理由に入る。すべてを名指した `--by human` の取り消しは受ける | 一部だけの取り消し・`--by organizer` の取り消し・理由の無い取り消しは断る |
 
 ## 承認資料（`progress/gate/asking.py`）
 
