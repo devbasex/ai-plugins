@@ -1,6 +1,6 @@
 # #5101 の詳細設計: レーンの中ほどにある未着手の作業を、1 回の `lane add --replace` で別のレーンへ移す
 
-設計書 [issue-5101-design.md](./issue-5101-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 10 個と例外が 2 つ、シグネチャを変える関数が 9 つあるため、設計書から分けた。新設するのは `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings`・`migrating`・`read_version`・`reading` と、例外 `MigrationNeeded`・`MigrationBusy` である。シグネチャを変えるのは次の 9 つである。戻り値か引数の並びを変えるのは `_replace_afters`・`_after_errors`・`plan_payload` で、呼び出し側も直す。既定値のある引数を足すだけなのは `plan_errors`・`checked_write`・`cancel_row`・`_plan_errors` で、今の呼び出しを変えなくてよい。`_errors_now` は戻り値を、`_new_errors` は引数 `before` を、文の集合から違反のキーの集合へ変える（`_new_errors` には既定値のある引数も足す）。`_new_errors` の `before` には `_errors_now` の戻り値か空の集合を渡しているので、この 2 つも今の呼び出しの書き方は変えなくてよい。読み手は実装する人とコードレビューをする人で、構成要素ごとに引いて読む。
+設計書 [issue-5101-design.md](./issue-5101-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 12 個と例外が 2 つ、シグネチャを変える関数が 10 個あるため、設計書から分けた。新設するのは `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings`・`migrating`・`read_version`・`reading`・`plan_lock_key`・`_lane_add_input` と、例外 `MigrationNeeded`・`MigrationBusy` である。シグネチャを変えるのは次の 10 個である。戻り値か引数の並びを変えるのは `_replace_afters`・`_after_errors`・`plan_payload`・`_cmd_lane_add` で、呼び出し側も直す。既定値のある引数を足すだけなのは `plan_errors`・`checked_write`・`cancel_row`・`_plan_errors` で、今の呼び出しを変えなくてよい。`_errors_now` は戻り値を、`_new_errors` は引数 `before` を、文の集合から違反のキーの集合へ変える（`_new_errors` には既定値のある引数も足す）。`_new_errors` の `before` には `_errors_now` の戻り値か空の集合を渡しているので、この 2 つも今の呼び出しの書き方は変えなくてよい。読み手は実装する人とコードレビューをする人で、構成要素ごとに引いて読む。
 
 この設計では、レーンに新しい値「後ろの行の after」を足す。意味は設計書の「用語」の表のとおりで、コード上の名前は `tail_after` である。レーンが持つ待ちの値のうち、そのレーンの行の 1 つ（基準の行）に結び付けたものである。基準の行より後ろに並ぶ行だけが、値の指す行が終わるのを待つ。値の例（`la`・`lb`・`a3` など）は設計書の例と同じ計画を指す。
 
@@ -51,13 +51,13 @@ docs/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、後ろの行の after を要る書き込みと同じトランザクションで、旧版の操作を締め出してから版の値だけ書き換える | `durable`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`ensure_schema`・`open_existing`（変更）、`migrating`・`read_version`・`reading`・`MigrationNeeded`・`MigrationBusy`（新設） |
-| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画が記録した表の版 2 と 3 のどちらも受ける。違反をキーで比べる。`tail_refs`・`Fresh`・`RuleError`・`plan_findings` を公開する | `store`・`lane/rules.py` | モジュール `lane` | `TABLE_VERSIONS`（新設の定数）、`format_check`・`checked_write`・`cancel_row`（変更）、`rules` からの取り込みの並び（4 つの名前を足す） |
+| `plugins/ndf/src/ndf/progress/store.py` | 変更 | 新しく作る表の版を 3 にする。版 2 の保存先は開いても書き換えず、後ろの行の after を要る書き込みと同じトランザクションで、旧版の操作を締め出してから版の値だけ書き換える | `durable`・`store_deadline`・SQLAlchemy | モジュール `store` | `SCHEMA_VERSION`（変更）、`ensure_schema`・`open_existing`（変更）、`migrating`・`read_version`・`reading`・`MigrationNeeded`・`MigrationBusy`（新設） |
+| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画が記録した表の版 2 と 3 のどちらも受ける。違反をキーで比べる。`tail_refs`・`Fresh`・`RuleError`・`plan_findings` を公開する | `store`・`lane/rules.py` | モジュール `lane` | `TABLE_VERSIONS`（新設の定数）、`plan_lock_key`（新設）、`format_check`・`checked_write`・`cancel_row`・`lock_plan`（変更）、`rules` からの取り込みの並び（4 つの名前を足す） |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | レーンの設定に後ろの行の after を持たせる | 無し | `LaneSpec`・`ScopeChange` | フィールド `tail_after`（新設） |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 後ろの行の after を初期値の空と `lane_changed` の置き換えで畳み込む | `lane/types.py` | モジュール `fold` | `_spec`・`_changed_spec`・`_scope_change`（変更） |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | 待ち・起動の順・輪の検査・I18・I38 で後ろの行の after を読む | `lane/types.py`・`model`・`graphlib` | モジュール `rules` | `tail_refs`・`_tail_walk`・`_tail_referenced`・`_cycle_graph`・`_cycle_text`・`_row_depth`・`plan_findings`（新設）、`implementation_wait`・`_order_graph`・`_after_errors`・`plan_errors`・`change_errors`・`wakeable_lanes`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `--replace` の書き分けと表の版の確かめ、`move` の I39、作業の名前の案内、違反のキーでの比べ、計画に実際の表の版を記録すること | `lane`・`store` | モジュール `plan` | `_replace_afters`・`_add_lane`・`move_row`・`resolve_after`・`_plan_errors`・`_new_errors`・`_errors_now`・`plan_payload`・`create_plan`（変更） |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 書き込みが移行を要したら、締め出したトランザクションの中で走らせ直す。SQLite では通知を待つ間に保存先を開いたままにしない | `store`・`plan` | モジュール `cli` | `_dispatch`・`_cmd_wait`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `lane add` の入力ファイルを保存先を開く前に 1 回だけ読む。書き込みが移行を要したら、締め出したトランザクションの中で書き込みだけを走らせ直す。SQLite では通知を待つ間に保存先を開いたままにしない | `store`・`plan` | モジュール `cli` | `_lane_add_input`（新設）、`_dispatch`・`_cmd_lane_add`・`_cmd_wait`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/run_order.py` | 変更 | 既定の順序を足すかの判定で、違反をキーで比べる | `lane` | モジュール `run_order` | `_adds_errors`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | 変更 | レーンの要素に `tail_after` を載せる | `lane` | モジュール `status_view` | `_lane_items`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 後ろの行の after の変更も順序の変更として数える | `lane` | モジュール `touches` | `_compared_pairs`（変更） |
@@ -457,24 +457,46 @@ docs/
 
 `lane add --replace` は、次の順に進む。
 
-1. いつもどおり保存先を開き、書き込みのトランザクションで `_add_lane` を最後まで走らせる。すべての検査（I13・I19・I21・I34・I18 など）を通った後、後ろの行の after を書いていて、`store.read_version` が 2 なら、`MigrationNeeded` を上げる。トランザクションは戻り、何も残らない。検査で断られたら、ここで `Refused` になり、移行は始まらない。後ろの行の after を書かない移動は、版 2 のまま確定する
-2. CLI の入口（`_dispatch`）は `MigrationNeeded` を受けたら、保存先を閉じる。そのうえで `store.migrating` を開き、旧版の操作を締め出したトランザクションの中で、版の値を 3 へ書き換えてから、同じコマンドをもう一度走らせる
-3. 2 回目の `_add_lane` が通れば、移行と移動を一緒に確定する。断られれば、移行ごと戻り、保存先は版 2 のままである。1 回目と 2 回目の間に別の書き込みが計画を変えていれば、2 回目の検査がそれを見て断る
-4. 締め切りまでに締め出せなければ、何も書かずに断る
+1. CLI の入口（`_dispatch`）は、保存先を開く前に、レーンの設定ファイルとスプリント実行計画のファイルを読んで確かめる（`_lane_add_input`）。ファイルの読み込みと形の検証は、この 1 回だけにする
+2. いつもどおり保存先を開き、書き込みのトランザクションで `_add_lane` を最後まで走らせる。すべての検査（I13・I19・I21・I34・I18 など）を通った後、後ろの行の after を書いていて、`store.read_version` が 2 なら、`MigrationNeeded` を上げる。トランザクションは戻り、何も残らない。検査で断られたら、ここで `Refused` になり、移行は始まらない。後ろの行の after を書かない移動は、版 2 のまま確定する
+3. `_dispatch` は `MigrationNeeded` を受けたら、保存先を閉じる。そのうえで `store.migrating` に、手順 1 で読んだ入力で `_add_lane` だけを走らせる関数を渡す。`migrating` は、旧版の操作を締め出したトランザクションの中で、版の値を 3 へ書き換えてから、その関数を呼ぶ。排他の中では、ファイルを読み直さない
+4. 2 回目の `_add_lane` が通れば、移行と移動を一緒に確定する。断られれば、移行ごと戻り、保存先は版 2 のままである。1 回目と 2 回目の間に別の書き込みが計画を変えていれば、2 回目の検査がそれを見て断る
+5. 締め切りまでに締め出せなければ、何も書かずに断る。PostgreSQL では、排他を取った後の再検査と書き込みとコミットも、同じ締め切りまでに終わらなければ取り消す
 
 | 保存先 | 旧版が版の検査から閉じるまで持つもの | `store.migrating` が取るもの | 1 回の試行の打ち切り |
 | --- | --- | --- | --- |
 | SQLite（既定の保存先） | `<実ファイル>.lock` の共有のロック。`open_store` も `open_existing` も、版を読む前に取り、保存先を閉じるまで持つ | 同じロックの排他。`db_lock(path, exclusive=True)` を待たずに試す。取れたら、そのまま DB の書き込みのトランザクションを始める | 待たずに試すので、試行は即座に終わる |
-| PostgreSQL | 無い（版の検査とトランザクションは別の接続） | 1 つのトランザクションで、表を作るときと同じキーの advisory lock と、保存先のすべての表（`ndf_progress_*`）の `ACCESS EXCLUSIVE` のロック。advisory lock は待たない `pg_try_advisory_xact_lock` で取り、すべての表は 1 つの `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` の文で取る | 3 つの待ちをすべて区切る。(1) 接続は、締め切りの残りを接続の待ちの上限（`connect_timeout`）にして張る。(2) advisory lock は待たずに試し、取れなければその試行を失敗にする。(3) 表のロックの文の前に `SET LOCAL statement_timeout` で上限（1 秒）を置く。上限に当たれば文が失敗する。どの失敗でもトランザクションを戻し、それまでに取ったロックをまとめて放す |
+| PostgreSQL | 無い（版の検査とトランザクションは別の接続） | 1 つのトランザクションで、次の順に取る。(1) 表を作るときと同じキーの advisory lock を、待たない `pg_try_advisory_xact_lock` で取る。(2) 保存先のすべての表（`ndf_progress_*`）の `ACCESS EXCLUSIVE` のロックを、1 つの `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` の文で取る。(3) 移す計画のロック（`lane.lock_plan` と同じキー）を、待たない `pg_try_advisory_xact_lock` で取る | 待つのは (2) の表のロックだけで、その文の上限を 1 秒にする。(1) と (3) は待たずに試し、取れなければその試行を失敗にする。どの失敗でもトランザクションを戻し、取ったロックをまとめて放す。試行の外側の上限は下の「締め切りの守り方」にある |
+
+PostgreSQL の締め切りの守り方は次のとおりである。`migrating` の全体（接続、試し直し、排他の取得、版の書き換え、`_add_lane` の走らせ直し、コミット）を、既存の `store_deadline.run` で 1 つの絶対の締め切りの中で動かす。接続には既存の `store_deadline.bounded_engine` を使う。これは、`open_existing` に締め切りを渡したときと同じ仕組みである。
+
+| 区切る待ち | 区切り方 |
+| --- | --- |
+| 接続（複数のホストを並べた URL を含む） | 呼び出し元のスレッドが締め切りまでしか待たない（`store_deadline.run`）。`connect_timeout` はホストごとに効き、psycopg の下限は 2 秒なので、接続の引数だけでは全体の上限を守れないためである（[PostgreSQL の接続パラメーター](https://www.postgresql.org/docs/17/libpq-connect.html#LIBPQ-CONNECT-CONNECT-TIMEOUT) ） |
+| 試行の前 | 接続を張った後と、各試行の前に、締め切りの残りを確かめる。残りが 1 回の試行の上限（1 秒）より短ければ、試さずに断る |
+| 表のロックの文 | `statement_timeout` を 1 秒にして打つ |
+| 排他を取った後の再検査・書き込み・コミット | `statement_timeout` を締め切りの残りに置き直す。各文とコミットの前にも残り時間を確かめる（`store_deadline.guard_statements`）。Python の処理で止まっても、接続に置いた `idle_in_transaction_session_timeout` でサーバーが接続を切り、ロックを放す |
+
+締め切りに届いたら、呼び出し元は待たずに断る。置き去りにした操作の取り消しと接続の終了は、既存の `store_deadline` の後始末に任せる。締め切りの後はコミットを送らないので、断った移行が後から確定することは無い。
 
 - SQLite: 排他が取れたなら、版の検査を通ってまだ閉じていない操作は無い。旧版も新しい版も、保存先を開いている間は共有のロックを持つためである
 - PostgreSQL: すべての表をロックするのは、旧版の操作が最初に読む表が事象の表とは限らないためである。例えば、旧版の `move` は `read_machine` でステートマシンの表を読んでから `read_events` に進む。どれか 1 つの表に触れたトランザクションは、終わるまでその表のロックを持つ。そのため、すべての表のロックが取れたなら、SQL を 1 つでも打った旧版のトランザクションは残っていない
 - PostgreSQL で `lock_timeout` ではなく `statement_timeout` を使うのは、`lock_timeout` が表ごとのロックの待ちに別々に効くためである（[PostgreSQL の lock_timeout](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LOCK-TIMEOUT) ）。`lock_timeout` では、後の表を待つ間も、先に取った表の排他のロックが残り、別の計画の読み書きが表ごとに待たされる。`statement_timeout` はロックの文全体に 1 つの上限を置くので、1 回の試行で別の計画を待たせる時間は、上限の 1 秒までに収まる。`ACCESS EXCLUSIVE` のロックを待っている間は、後から来たほかのトランザクションもその表を待つので、上限は短くする
-- PostgreSQL で接続と advisory lock も区切るのは、そこで止まると表のロックの文まで進めず、`statement_timeout` が効かないためである。表を作る処理（`_write_schema`）は同じキーを待つ形（`pg_advisory_xact_lock`）で取るが、移行で同じ形を使うと、ほかの `--replace` が移行のトランザクションを持っている間、後から来た `--replace` が締め切りを超えて待ち続ける。そこで移行では待たない形で試し、取れなければ 1 秒空けて試し直す
-- PostgreSQL の表のロックの上限は、ロックを取れたら元の値へ戻す。`SET LOCAL` の値はトランザクションの終わりまで残るので、戻さないと、同じトランザクションで走らせ直す `_add_lane` の検査と書き込みにも 1 秒の上限が掛かり、1 秒を超える SQL が 1 つでもあると移行ごと取り消されるためである（[PostgreSQL の SET LOCAL](https://www.postgresql.org/docs/17/sql-set.html) ）。ロックの文の前に `SELECT current_setting('statement_timeout')` で今の値を読み、ロックの文が通ったら `SELECT set_config('statement_timeout', <読んだ値>, true)` で戻す
-- 試行が失敗したら、締め切りの残りがある間、1 秒空けて試し直す。試し直しの間は、ロックを何も持たない
+- PostgreSQL で advisory lock を待たない形で取るのは、待つ形だと `statement_timeout` を置いた表のロックの文まで進めないためである。表を作る処理（`_write_schema`）は同じキーを待つ形（`pg_advisory_xact_lock`）で取るが、移行で同じ形を使うと、ほかの `--replace` が移行のトランザクションを持っている間、後から来た `--replace` が待ち続ける
+- PostgreSQL で移す計画のロックを表の排他の後に、待たずに取るのは、通常の書き込みとのデッドロックを避けるためである。通常の書き込み（例: 耐久ワークフローの `write_assign`）は、計画のロックを待ってから表を読む。移行が表の排他を持ったまま計画のロックを待つと、互いが持つロックを待つ形になる。この設計では、移行が待つのは表のロックだけで、待つ間は計画のロックを持たない。表の排他を取った後は、計画のロックを待たずに試すだけなので、互いを待つ形はできない。走らせ直す `_add_lane` の `lane.lock_plan` は、同じトランザクションが既に持つロックなので待たない
+- PostgreSQL の `statement_timeout` の置き方は、`SET LOCAL` の値がトランザクションの終わりまで残ることに合わせる（[PostgreSQL の SET LOCAL](https://www.postgresql.org/docs/17/sql-set.html) ）。表のロックの文の前に 1 秒へ置き、ロックを取れたら締め切りの残りへ置き直す。1 秒のまま残すと、走らせ直す `_add_lane` の検査と書き込みで 1 秒を超える SQL が 1 つでもあると移行ごと取り消される。上限を外すと、全表の排他を締め切りの後も持ち続けうる。どちらの置き方も、advisory lock を試す `SELECT` の中で `set_config('statement_timeout', <ミリ秒>, true)` として打ち、文を増やさない
+- 試行が失敗したら、締め切りの残りがある間、1 秒空けて試し直す。試し直しの間は、ロックを何も持たない。接続は張ったまま保ち、トランザクションだけを開き直す
 - 移行が要らない操作（末尾・先頭の行の `--replace`、`set`、`move`、行の起動、`status` など）は、移行を試さず、版 2 のまま続けられる
 - （未決: PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。この隙間を残して変更履歴で案内するか、PostgreSQL では管理者が同じ保存先を使う旧版の停止を確認した後に `--replace` を実行する形にするかは、利用者の判断を待つ。後者でも、版だけを上げる専用のコマンドは作らず、検査を通った移動と版上げを同じトランザクションで確定する）
+
+PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べて決めた。数は試行 1 回あたりで、`BEGIN` と `ROLLBACK`・`COMMIT` は数えない。
+
+| 案 | 接続 | 表のロックで失敗した試行の SQL | 成功した試行の SQL | 採否 |
+| --- | --- | --- | --- | --- |
+| 試行ごとに接続を張り直す | 試行ごとに 1 本 | 2（表を作るときのキーを試して上限を 1 秒に置く `SELECT`、`LOCK TABLE`） | 3（上の 2 つ、計画のキーを試して上限を残りへ置き直す `SELECT`） | 採らない。取り合いが続くと、1 秒ごとに接続が 1 本増える |
+| 接続を保ち、トランザクションだけ開き直す | 移行 1 回で 1 本 | 2（同上） | 3（同上） | 採る |
+
+advisory lock で失敗した試行の SQL は 1 つである。採る案では、advisory lock を待つ形で 1 回取っていたときと比べて、成功した試行の SQL は増えない。待つ形でも、advisory lock・上限の設定・表のロックの 3 つを打つためである。上限の読み取りと戻しのために SQL を別に打つことはしない。
 
 ### 関数の仕様
 
@@ -483,16 +505,19 @@ docs/
 | `SCHEMA_VERSION` | `plugins/ndf/src/ndf/progress/store.py` | 変更（定数） | `SCHEMA_VERSION = 3` | 新しく作る保存先の表の版。旧版（2）は、版 3 の保存先を開くと `StoreFormatNewer` で止まる |
 | `ensure_schema` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに返す。表が無ければ版 3 で作る。版 1 はこれまでどおり作り直しの手順を示して止まる |
 | `open_existing` | 同上 | 変更 | 変えない | 表の版が `IN_PLACE_FROM` か `SCHEMA_VERSION` なら、書き換えずに開いて返す |
-| `migrating` | 同上 | 新設 | `migrating(url: str, root: Path, deadline: float) -> ContextManager[sa.Connection]` | 上の表の手順で旧版の操作を締め出したトランザクションを開き、表の版が `IN_PLACE_FROM` なら `SCHEMA_VERSION` へ書き換えてから、接続を渡す。`with` の中が例外なく終われば確定し、例外なら版の書き換えごと戻す。締め切りまでに締め出せなければ `MigrationBusy` を上げる。PostgreSQL では、接続・advisory lock・表のロックのどの待ちも締め切りの中で区切り、表のロックの上限はロックを取れたら元へ戻す。SQLite の排他のロックはこの関数の中だけで取り、抜けるときに放す。呼び手は、この保存先を開いたまま呼ばない（自分の共有のロックと取り合って取れなくなるため） |
+| `migrating` | 同上 | 新設 | `migrating(url: str, root: Path, plan_id: str, deadline: float, body: Callable[[sa.Connection], T]) -> T` | 上の表の手順で旧版の操作を締め出したトランザクションを開き、表の版が `IN_PLACE_FROM` なら `SCHEMA_VERSION` へ書き換えてから、`body(conn)` を呼ぶ。`body` が例外なく返れば確定してその戻り値を返し、例外なら版の書き換えごと戻す。`plan_id` は、PostgreSQL で排他の後に試す計画のロックのキーに使う。PostgreSQL では、全体を上の「締め切りの守り方」のとおり `store_deadline.run` の中で動かす。締め出せなかった・接続できなかった・締め切りに届いたの区別と出す文は「異常系の処理」の表にある。SQLite の排他のロックはこの関数の中だけで取り、抜けるときに放す。呼び手は、この保存先を開いたまま呼ばない（自分の共有のロックと取り合って取れなくなるため） |
+| `plan_lock_key` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 新設 | `plan_lock_key(plan_id: str) -> int` | 計画のロックの advisory lock のキーを返す。`lock_plan` と `migrating` の呼び手が同じキーを使うよう、今の `lock_plan` の中の計算を切り出す |
 | `MigrationNeeded` | 同上 | 新設（例外） | `class MigrationNeeded(Exception)` | 検査を通った書き込みが版 3 を要し、保存先が版 2 であることを、呼び手へ知らせる。利用者には見せない |
 | `MigrationBusy` | 同上 | 新設（例外） | `class MigrationBusy(durable.StoreStopped)` | 締め切りまでに旧版の操作を締め出せなかったこと |
-| `read_version` | 同上 | 新設 | `read_version(conn: sa.Connection) -> Optional[int]` | 開いたトランザクションの中で表の版を読む。`_read_version` と同じ問い合わせを、渡された接続で打つ |
+| `read_version` | 同上 | 新設 | `read_version(conn: sa.Connection) -> Optional[int]` | 開いたトランザクションの中で、`ndf_progress_meta` の版の値を `SELECT` 1 つで読む。表の有無は問い合わせない。表が無ければ DB の誤り（SQLite の `no such table` など）がそのまま上がる。表があり版の行が無ければ None |
 | `format_check` | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 変えない | `table_version` だけは `TABLE_VERSIONS` のどれかなら一致とみなし、ほかのキーはこれまでどおり完全一致で比べる |
 | `plan_payload` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 前: `(doc, source=None)`。後: `(doc: Mapping[str, Any], table_version: int, source: Optional[Mapping[str, Any]] = None)` | 計画の `created.formats` の `table_version` に、`lane.current_formats()` の値ではなく、渡された保存先の実際の表の版を記録する。呼び手は計画を書くトランザクションで `store.read_version` を読んで渡す |
 | `_add_lane` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 変えない | すべての検査を通った後、`_replace_afters` が `tail_after` を返していて、同じトランザクションの `store.read_version` が `SCHEMA_VERSION` でなければ、`MigrationNeeded` を上げる |
-| `_dispatch` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 変えない | 書き込みのコマンドが `MigrationNeeded` を上げたら、保存先を閉じてから `store.migrating` の中で同じコマンドを 1 回だけ走らせ直す。走らせ直しでも `MigrationNeeded` なら（あり得ないが）断る |
+| `_lane_add_input` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `_lane_add_input(a: argparse.Namespace) -> LaneAddInput` | 今の `_cmd_lane_add` の先頭にある、レーンの設定ファイルとスプリント実行計画のファイルの読み込みと検証を切り出す。`LaneAddInput` は読んだ設定・スプリント実行計画・`--replace` の値を持つ `NamedTuple` |
+| `_cmd_lane_add` | 同上 | 変更 | 前: `(a, conn, repo)`。後: `(a: argparse.Namespace, conn: sa.Connection, repo: str, given: LaneAddInput)` | ファイルを読まず、渡された `given` で `add_lane` を呼ぶ |
+| `_dispatch` | 同上 | 変更 | 変えない | `lane add` では、保存先を開く前に `_lane_add_input` を 1 回だけ呼ぶ。`MigrationNeeded` を受けたら、保存先を閉じてから、同じ `given` で `_cmd_lane_add` を呼ぶ関数を `store.migrating` に渡して 1 回だけ走らせ直す。走らせ直しでも `MigrationNeeded` なら（あり得ないが）断る |
 | `_cmd_wait` | 同上 | 変更 | 変えない | SQLite では、通知を待つループの全体で保存先を開いたままにせず、読み取りのたびに `store.reading` で開いて閉じる。版の確認と通知の読み取りは、`reading` が渡す 1 本の接続の 1 つのトランザクションで行う。開くときに移行の排他に当たったら（`StoreInUse`・`StoreBusy`）、その回は読まず、最後に読んだ通知の番号を保ったまま次の読み取りまで待つ。PostgreSQL では、これまでどおりループの全体で 1 回だけ開く |
-| `reading` | `plugins/ndf/src/ndf/progress/store.py` | 新設 | `reading(url: str, root: Path) -> ContextManager[sa.Connection]` | SQLite の保存先を、`open_existing(..., keep=False, read_only=True)` と同じ取り方の共有のロックで開き、接続を 1 本だけ張ってトランザクションを始める。そのトランザクションの中で `read_version` を打ち、`open_existing` と同じ判定（版 4 以上は `StoreFormatNewer`、表が無い・版 1 は `StoreNotReady`）をしてから接続を渡す。抜けるときに接続を閉じ、ロックを放す。`open_existing` は版の確認に別の接続を張るので、読み取りのたびに使うと接続が 1 本増えるためである |
+| `reading` | `plugins/ndf/src/ndf/progress/store.py` | 新設 | `reading(url: str, root: Path) -> ContextManager[sa.Connection]` | SQLite の保存先を、`open_existing(..., keep=False, read_only=True)` と同じ取り方の共有のロックで開き、接続を 1 本だけ張ってトランザクションを始める。そのトランザクションの中で `read_version` を打ち、`open_existing` と同じ判定（版 4 以上は `StoreFormatNewer`、表が無い・版 1 は `StoreNotReady`）をしてから接続を渡す。表が無いことは、`read_version` が上げる `no such table` の誤りで見分け、表の有無を別に問い合わせない。抜けるときに接続を閉じ、ロックを放す。`open_existing` は版の確認に別の接続を張るので、読み取りのたびに使うと接続が 1 本増えるためである |
 
 - `migrating`
   - 事後条件: 確定したとき、表の版は `SCHEMA_VERSION` で、版を書き換えた時点で版 2 の検査を通った旧版の操作は残っていない（PostgreSQL の未決の隙間を除く）。表の列は変わらない
@@ -507,8 +532,8 @@ docs/
 
 | 案 | SQLite | PostgreSQL |
 | --- | --- | --- |
-| 読み取りのたびに `open_existing` で開いて閉じる | 共有のロックを読み取りの間だけ持つので、待機中に移行の排他が取れる。`open_existing` は版の確認（`_read_version`）に別の接続を張って閉じ、その後に通知の読み取りがもう 1 本張る。増分は接続 1 本・表の版を読む問い合わせ 1 回・ロックのファイルの取得と解放 | 開くたびに版を確かめる接続を別に張る。既定の上限まで待つと、5 秒ごとに 1 本、待機 1 回で約 600 本の接続が増える。締め出しは表のロックで行うので、増やしても移行の助けにならない |
-| 読み取りのたびに `store.reading` で開いて閉じる（版の確認と通知の読み取りを同じ接続で行う） | 移行の排他が取れることは上と同じ。接続は読み取り 1 回に 1 本のままで増えない。増分は表の版を読む問い合わせ 1 回（同じトランザクションの中の `SELECT` 1 つ）と、ロックのファイルの取得と解放 | — |
+| 読み取りのたびに `open_existing` で開いて閉じる | 共有のロックを読み取りの間だけ持つので、待機中に移行の排他が取れる。`open_existing` は版の確認（`_read_version`）に別の接続を張って閉じ、その後に通知の読み取りがもう 1 本張る。`_read_version` は表の有無の問い合わせ（`has_table`）と版の `SELECT` を打つ。増分は接続 1 本・SQL 2 回（5 秒ごとに上限まで待つ 1 回の実行で約 1,200 回）・ロックのファイルの取得と解放 | 開くたびに版を確かめる接続を別に張る。既定の上限まで待つと、5 秒ごとに 1 本、待機 1 回で約 600 本の接続が増える。締め出しは表のロックで行うので、増やしても移行の助けにならない |
+| 読み取りのたびに `store.reading` で開いて閉じる（版の確認と通知の読み取りを同じ接続で行う） | 移行の排他が取れることは上と同じ。接続は読み取り 1 回に 1 本のままで増えない。`read_version` は表の有無を問い合わせず、版の `SELECT` 1 つだけを打つ（表が無いことは、その `SELECT` の誤りで見分ける）。増分は SQL 1 回（同じ実行で約 600 回）と、ロックのファイルの取得と解放 | — |
 | ループの全体で 1 回だけ開く（これまで） | 待つ間ずっと共有のロックを持ち、移行の排他が取れない | 版の確認は最初の 1 回だけ。通知の読み取りは短いトランザクションなので、移行の表のロックは読み取りの合間に取れる |
 
 そのため、SQLite は読み取りのたびに `store.reading` で開いて閉じ、PostgreSQL はこれまでどおり 1 回だけ開く。SQLite で読み取りごとに版を読み直すのは、移行の後に版の確認を飛ばすと、待っている間に別の版が保存先を書き換えても気付けないためでもある。
@@ -533,7 +558,9 @@ docs/
 | `_dispatch` | `MigrationNeeded` を受けた | `store.migrating` の中で走らせ直す |
 | `migrating` の中の走らせ直し | 検査を通った | 移行と移動を一緒に確定する |
 | `migrating` の中の走らせ直し | 検査で断られた | 移行ごと戻す。版は 2 のまま |
-| `migrating` | 締め切りまでに締め出せない | `MigrationBusy`。何も書かない |
+| `migrating` | 締め切りまでにロックを取れない | `MigrationBusy`。何も書かない |
+| `migrating`（PostgreSQL） | 接続が締め切りまでに終わらない・接続に失敗した | `StoreUnreachable`（URL とドライバーの原文を載せない）。何も書かない |
+| `migrating`（PostgreSQL） | 排他を取った後、確定までに締め切りに届いた | `StoreBusy`。コミットを送らず、何も残らない |
 | 旧版の `ensure_schema` | 版 3 | `StoreFormatNewer` で止まる（旧版のコードのまま） |
 | `format_check` | 計画の `table_version` が 2 か 3 | 一致とみなす |
 | `format_check` | 計画の `table_version` がそれ以外 | `FormatMismatch`（これまでどおり） |
@@ -547,7 +574,7 @@ docs/
 | `IN_PLACE_FROM` | 定数（版の値だけを書き換えて使う、1 つ前の表の版） | `plugins/ndf/src/ndf/progress/store.py` | `2` |
 | `TABLE_VERSIONS` | 定数（計画が記録した `table_version` として受ける値） | `plugins/ndf/src/ndf/progress/lane/__init__.py` | `(store.IN_PLACE_FROM, store.SCHEMA_VERSION)`。値を `store.py` の 2 つの定数から作り、同じ数を 2 か所に書かない |
 | 移行の締め切り | `migrating` の `deadline` の長さ | `plugins/ndf/src/ndf/progress/store.py`（`limits` の既存の値を使う） | SQLite の `BUSY_TIMEOUT` と同じ長さ。新しい設定は足さない |
-| 1 回の試行の上限と、試し直しの間隔 | PostgreSQL の表のロックの文に掛ける `statement_timeout` の値と、試行の間の待ち。接続の待ちの上限は締め切りの残りで、advisory lock は待たない | 同上 | どちらも 1 秒 |
+| 1 回の試行の上限と、試し直しの間隔 | PostgreSQL の表のロックの文に掛ける `statement_timeout` の値と、試行の間の待ち。接続と、排他を取った後の処理は移行の締め切りで区切り、advisory lock は待たない | 同上 | どちらも 1 秒 |
 
 ### 並行と排他
 
@@ -555,6 +582,8 @@ docs/
 | --- | --- | --- | --- |
 | 新しい版の複数の `--replace` が、同時に移行する | `ndf_progress_meta` の `schema_version` の行 | `migrating` の締め出し（SQLite の排他、PostgreSQL の advisory lock と表のロック） | 書き換えは `value = 2` の行だけを対象にする更新なので、2 回目は何も変えない。途中で止まってもトランザクションごと戻る |
 | 旧版の操作が版の検査を通った後に、移行する | 保存先全体 | 上の「移行の手順」の表。締め出せなければ移行せず、`MigrationBusy` で断る | 断れば何も書かないので、旧版の操作が終わってから打ち直せる |
+| PostgreSQL で、同じ計画への通常の書き込み（`write_assign` など）と移行が重なる | 計画のロックと保存先の表 | 通常の書き込みは計画のロックを待ってから表を読む。移行は表のロックだけを待ち、待つ間は計画のロックを持たない。表の排他を取った後は計画のロックを待たずに試し、取れなければ排他を放して試し直す。互いが持つロックを待つ形にならない | 移行の試行が戻るだけで、通常の書き込みは取り消されない。移行は締め切りの中で試し直す |
+| PostgreSQL で、移行が全表の排他を持っている間の、別の計画の読み書き | 保存先の表 | 移行の締め切りまで待たされる。排他の中ではファイルを読まず、再検査と書き込みに締め切りの残りを上限として置く | 締め切りに届けば移行が取り消されて排他が放れ、待っていた読み書きは続く |
 | SQLite で、新しい版の `ndf lanes wait` が通知を待っている間に、移行する | `<実ファイル>.lock` | `_cmd_wait` は、読み取りを終えて次の読み取りまで待機している間、共有のロックを持たないので、その間に移行の排他が取れる。読み取りの最中は共有のロックを持つので、移行はその読み取りが終わるまで取れない | 移行は締め切りの中で試し直す。移行中に読み取りが来たら、その回だけ読まずに待ちを続け、次の読み取りで通知を受け取る。利用者が打ち直す必要は無い |
 | 移行の後に、旧版が保存先を開く | 保存先全体 | 取らない。旧版は版の検査で `StoreFormatNewer` で止まる | 旧版は止まった操作の記録を書かないので、元の行と待ちは残る。新しい版で開き直せば続く |
 
@@ -568,8 +597,12 @@ docs/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `migrating` | 接続の失敗 | DB の不調 | `_translated` が SQLAlchemy の例外を訳す（今の `ensure_schema` と同じ） | 止める（`StoreUnreachable` など） | 今の `open_store` の失敗と同じ出力 | トランザクションが戻るので、打ち直せる |
-| `migrating` | 締め切りまでに締め出せない | 締め切りの間ずっと、ほかのプロセス（旧版の NDF を含む）が保存先を使っていた | SQLite の `StoreInUse`、PostgreSQL の接続の待ちの上限・`pg_try_advisory_xact_lock` の偽・表のロックの文の `statement_timeout` | 止める（`MigrationBusy`） | `ステートマシンの保存先の版を 3 へ上げられなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧版を含む）がある`、終了コード 1。接続 URL は出さない | 何も書かない。そのプロセスが終われば、打ち直しで通る |
+| `migrating` | 接続の失敗（認証の失敗・接続の拒否・途中の切断など） | DB の不調か接続の設定の誤り | SQLAlchemy の `OperationalError`。今の `_translated` は通さない（下の段落） | 止める（`StoreUnreachable`） | `ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（<例外の型の名前>）。DB へ繋がるかと接続の設定を確かめる`、終了コード 1。接続 URL もドライバーの原文も出さない | 何も書かない。原因を直せば打ち直しで通る |
+| `migrating` | 接続が締め切りまでに終わらない | DB が応答しない、か複数のホストのどれにも繋がらない | PostgreSQL で、接続を張り終える前に `store_deadline.run` が締め切りに届いた | 止める（`StoreUnreachable`） | `ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる`、終了コード 1 | 同上 |
+| `migrating` | 締め切りまでにロックを取れない | 締め切りの間ずっと、ほかのプロセス（旧版の NDF を含む）が保存先を使っていた | SQLite の `StoreInUse`、PostgreSQL の `pg_try_advisory_xact_lock` の偽・表のロックの文の `statement_timeout`・試行の前の残りの不足 | 止める（`MigrationBusy`） | `ステートマシンの保存先のロックを締め切りまでに取得できなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧版を含む）がある`、終了コード 1 | 何も書かない。そのプロセスが終われば、打ち直しで通る |
+| `migrating` | 排他を取った後、確定までに締め切りに届いた | 再検査か書き込みが遅い、か DB が途中で応答しなくなった | PostgreSQL の `store_deadline.run` の締め切り・`statement_timeout`・`guard_statements` | 止める（`StoreBusy`） | `ステートマシンの保存先の版の移行と行の移動が締め切りまでに終わらなかったので、取り消した（何も書いていない）`、終了コード 1 | 締め切りの後はコミットを送らないので、何も残らない。打ち直せる |
+
+`migrating` の誤りの文は、固定の文と例外の型の名前だけで作り、接続 URL もドライバーの原文（`str(exc.orig)`）も載せない。今の `_translated` は、接続の失敗の文に `render_as_string(hide_password=True)` の結果を載せる。この結果は URL のパスワードの欄だけを伏せ、クエリ引数の `password` などはそのまま残す（「ログと記録の出力」の表）。そのため、`migrating` は `_translated` を通さず、SQLAlchemy の例外を自分で上の表の例外へ訳す。原文は、例外の連鎖（`from exc`）にも残さない（`from None` で上げる）。結果 JSON を作る呼び手が連鎖をたどっても、原文に届かないようにするためである。
 | 旧版の `ensure_schema` | 表の版が新しい | 新しい版が移行した | 旧版の `found > SCHEMA_VERSION` | 止める（`StoreFormatNewer`） | `ステートマシンの表のバージョン 3 が自分の 2 より新しい: …`。終了コードは旧版の扱いのまま | 記録は消えない。NDF を新しい版へ上げて打ち直す |
 
 ### 既存の部品の再利用
@@ -579,7 +612,10 @@ docs/
 | `migrating` | `_write_schema`（表を作り、版を書く） | `sed -n 308,316p plugins/ndf/src/ndf/progress/store.py` | 使えない。表の作成（`create_all`）と版の書き込みを 1 つにした関数で、版だけを書き換える形を持たない。advisory lock は同じキーを使い、取り方は待たない `pg_try_advisory_xact_lock` に変える（「移行の手順」） |
 | `migrating` | `db_lock`（`<実ファイル>.lock`） | `sed -n 198,215p plugins/ndf/src/ndf/progress/store.py` | 使う。`migrating` の中だけで `exclusive=True` で呼ぶ。待たずに試し、取れなければ `StoreInUse` を上げるので、それを受けて試し直す。ほかの関数は移行のために排他を取らない |
 | `migrating` | `_BEFORE`（保存先を開く前の前処理の表） | `sed -n 826,830p plugins/ndf/src/ndf/progress/plan/cli.py` | 使えない。保存先を開く前に走るので、書き込みが検査を通るか、後ろの行の after を要るかを知らない |
-| `read_version` | `_read_version`（Engine から版を読む） | `sed -n 300,305p plugins/ndf/src/ndf/progress/store.py` | 使えない。自分で接続を開くので、書き込みのトランザクションの中で読めない。問い合わせの文は同じものを使い、`_read_version` は `read_version` を呼ぶ形にする |
+| `read_version` | `_read_version`（Engine から版を読む） | `sed -n 300,305p plugins/ndf/src/ndf/progress/store.py` | 使えない。自分で接続を開くので、書き込みのトランザクションの中で読めない。表の有無の問い合わせ（`has_table`）も打つ。`_read_version` は、保存先を開くときの 1 回だけなので表の有無の確かめを残し、版の値は `read_version` を呼んで読む形にする |
+| `migrating` | `store_deadline.run`・`bounded_engine`・`guard_statements`（締め切りのある PostgreSQL の操作） | `sed -n 143,166p plugins/ndf/src/ndf/progress/store_deadline.py`、`sed -n 251,285p plugins/ndf/src/ndf/progress/store_deadline.py` | 使う。複数のホストへの接続を含めて、絶対の締め切りで区切り、締め切りの後はコミットを送らない |
+| `migrating` | `_translated`（SQLAlchemy の例外を停止理由へ訳す） | `sed -n 276,298p plugins/ndf/src/ndf/progress/store.py` | 使えない。接続の失敗の文に `render_as_string(hide_password=True)` の結果を載せ、取り合いの文にドライバーの原文を載せる。どちらもクエリ引数の `password` を残しうる |
+| `migrating` | `lock_plan` のキーの計算 | `sed -n 213,223p plugins/ndf/src/ndf/progress/lane/__init__.py` | 使う。`plan_lock_key` へ切り出し、`lock_plan` と `migrating` の呼び手が同じキーを使う |
 
 ### 単体テストの観点
 
@@ -590,8 +626,12 @@ docs/
 | `ensure_schema`・`open_existing`・`ndf lanes status` | 版 2 の保存先を開いても、`status` を打っても、版は 2 のまま | 表が無い保存先は版 3 で作る | 版 1 はこれまでどおり止まる |
 | `lane add --replace` と移行 | ほかに開いているプロセスが無い版 2 の保存先で、中ほどの行の `--replace` が移行して成功し、版が 3 になり、表の列と既存の事象は変わらない | 末尾の行と先頭の行の `--replace` は成功し、保存先は版 2 のまま。実行中の行を指して断られた `--replace` と、輪（I21）で断られた `--replace` の後も、保存先は版 2 のまま | 走らせ直しの検査で断られると、移行ごと戻り、版は 2 のまま |
 | 版の検査を通った旧版の締め出し | `SCHEMA_VERSION` を 2 に差し替えて保存先を開いたままにする（旧版が版の検査を通った状態）。その間の中ほどの行の `--replace` は `MigrationBusy` で断られ、事象が増えない。旧版の側の `move` はそのまま通り、待ちは食い違わない。旧版が閉じた後の打ち直しは移行して通る | — | — |
-| `migrating`（PostgreSQL の試行） | DB の応答を差し替え、ロックの文が上限で失敗する場合に、トランザクションを戻して先に取ったロックがすべて放され、試し直しの前にロックを何も持たないこと。ロックの文が通った後、走らせ直しの前に `statement_timeout` が読んでおいた元の値へ戻ること | 締め切りの残りが 1 回の試行の上限より短いとき、それ以上試さずに `MigrationBusy` | 表のロックとは別に確かめる。(1) `pg_try_advisory_xact_lock` が締め切りまで偽を返し続けると、表のロックの文を打たずに `MigrationBusy`。(2) 接続が張れないまま接続の待ちの上限に当たると `MigrationBusy`。どちらも時計を差し替え、本物の時間を待たない |
-| `_cmd_wait`（SQLite）・`reading` | 読み取りを終えて次の読み取りまで待機している間に、`migrating` が排他を取れる。読み取り中は共有のロックを持ち、その間は `migrating` が排他を取れない。接続の数を数える差し替えで、読み取り 1 回に張る接続が 1 本であること。`reading` は版 4 以上で `StoreFormatNewer`、表が無ければ `StoreNotReady` | 移行の排他に当たった読み取りを差し替えて起こすと、待ちは終わらず、最後に読んだ通知の番号を保ち、次の読み取りで通知を受け取る | — |
+| `migrating`（PostgreSQL の試行） | DB の応答を差し替え、ロックの文が上限で失敗する場合に、トランザクションを戻して先に取ったロックがすべて放され、試し直しの前にロックを何も持たないこと。ロックの文が通った後、走らせ直しの前に `statement_timeout` が締め切りの残りへ置き直されること。表のロックで 2 回失敗して 3 回目で取れる場合に、張った接続が 1 本で、打った SQL が、表のロックで失敗した試行の 2 つずつを 2 回と、成功した試行の 3 つで、合わせて 7 つであること（「移行の手順」の比べた表） | 締め切りの残りが 1 回の試行の上限より短いとき、それ以上試さずに `MigrationBusy`。接続を張り終えた時点で残りが足りないときも、試さずに `MigrationBusy` | 表のロックとは別に確かめる。(1) 表を作るときのキーの `pg_try_advisory_xact_lock` が締め切りまで偽を返し続けると、表のロックの文を打たずに `MigrationBusy`。(2) 計画のキーが偽なら、表の排他をすぐ放して試し直す |
+| `migrating`（PostgreSQL の締め切り） | — | 接続を差し替え、複数のホストを並べた URL で、各ホストの接続が `connect_timeout` まで応答しない場合に、締め切りの時点で接続の締め切りの文（`StoreUnreachable`）で断ること。締め切りの残りが psycopg の下限の 2 秒より短いときも、締め切りを過ぎて待たないこと | 排他を取った後の走らせ直しが締め切りを過ぎると、コミットを送らずに `StoreBusy` で断り、版も事象も変わらないこと |
+| `migrating` と通常の書き込みの重なり（PostgreSQL） | 計画のロックを差し替えで「別の接続が持っている」状態にする（同じ計画で耐久ワークフローの `write_assign` が計画のロックを持ち、表を読もうとしている状態）。移行は表のロックを取れた後に計画のロックを試して偽を受け、表の排他を放して試し直す。計画のロックを待つ文は打たない | 移行が表のロックを待っている間、計画のロックを持っていないこと | — |
+| `_dispatch` と `_lane_add_input` | `MigrationNeeded` の後の走らせ直しで、レーンの設定ファイルとスプリント実行計画のファイルを読み直さないこと（読み込みの回数を数える差し替え） | — | 走らせ直しの前にファイルを消しても、走らせ直しは 1 回目に読んだ内容で通る |
+| `migrating` の接続の失敗 | — | — | 接続 URL のクエリ引数に架空のパスワード（`?password=...`）を入れ、認証の失敗を差し替えて起こすと、`StoreUnreachable` の文・結果 JSON・ログ・例外の連鎖のどれにも、その値も URL もドライバーの原文も出ない |
+| `_cmd_wait`（SQLite）・`reading` | 読み取りを終えて次の読み取りまで待機している間に、`migrating` が排他を取れる。読み取り中は共有のロックを持ち、その間は `migrating` が排他を取れない。接続と SQL の数を数える差し替えで、読み取り 1 回に張る接続が 1 本で、打つ SQL がこれまでの読み取りより 1 つ（版の `SELECT`）だけ多いこと。`reading` は版 4 以上で `StoreFormatNewer`、表が無ければ `StoreNotReady` | 移行の排他に当たった読み取りを差し替えて起こすと、待ちは終わらず、最後に読んだ通知の番号を保ち、次の読み取りで通知を受け取る | — |
 | `_cmd_wait`（PostgreSQL） | 待つ間に保存先を開くのは 1 回だけ | — | — |
 | 移行のログ | 架空のパスワードを接続 URL のクエリ引数（`?password=...`）に入れて移行と諦めを起こしても、ログと断りの文にその値も URL も出ない | — | — |
 | 旧版を止める | 版 3 の保存先を、`SCHEMA_VERSION` を 2 に差し替えて開くと `StoreFormatNewer` で止まり、`lane add --replace`・`move`・`begin_implementation` のどれも事象を書かない | — | — |
