@@ -445,7 +445,12 @@ sequenceDiagram
 
 ## 設計の結果
 
-詳細設計（ファイルと関数の粒度）は [issue-5181-design-detail.md](./issue-5181-design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャを変えるため、別のファイルにした。触るファイルのうち、`settings.py`（起動の設定に `--stop-on-hold` を持たせる）、`changes.py`（レビューの入力の指紋）、`criteria_decide.py`・`fixer.py`（修正担当への `fix` の回答の添え書き）、`reviewing.py`（見送り済みの一覧に `answered_head` を載せる）は、詳細設計でコードを読んで足した。
+詳細設計（ファイルと関数の粒度）は [issue-5181-design-detail.md](./issue-5181-design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャを変えるため、別のファイルにした。次のファイルは、設計の段階の触るファイルの一覧に無く、詳細設計でコードを読んで一覧に足した。
+
+- `settings.py`（起動の設定に `--stop-on-hold` を持たせる）
+- `changes.py`（レビューの入力の指紋）
+- `criteria_decide.py`・`fixer.py`（修正担当への `fix` の回答の添え書き）
+- `reviewing.py`（見送り済みの一覧に `answered_head` を載せる）
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |

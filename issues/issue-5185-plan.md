@@ -3,10 +3,12 @@
 受け入れ条件のハッシュ値: #5185=745501c11b53
 
 ## 関連リンク
-- 要求仕様: [issue-5185-requirements.md](./issue-5185-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5185 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5185-design.md](./issue-5185-design.md)、詳細設計書: [issue-5185-design-detail.md](./issue-5185-design-detail.md)
+- 要求仕様: [issue-5185-requirements.md](./issue-5185-requirements.md) 。受け入れ条件は番号で指す
+- 元の課題: https://github.com/devbasex/ai-plugins/issues/5185
+- 設計書: [issue-5185-design.md](./issue-5185-design.md)
+- 詳細設計書: [issue-5185-design-detail.md](./issue-5185-design-detail.md)
 - 同じスプリントの課題: [issue-5181-plan.md](./issue-5181-plan.md)（単位のレビューで人が回答したら先へ進む。この課題の変更の上に足す）
-- モード: `standard`（不具合。触るファイルが 4 を超え、新設する関数があるため、設計書・詳細設計書・実装計画のどれも省かない）
+- モード: `standard`（不具合）。触るファイルが 4 を超え、新設する関数があるため、設計書・詳細設計書・実装計画のどれも省かない
 
 ## 修正対象
 
@@ -44,7 +46,11 @@
   - `tests/domains/crossreview/test_crossreview_mvv.py`・`test_crossreview_verify.py`・`test_crossreview_leftover.py`、`tests/domains/records/test_mvv_review_holds.py`
 - **変更内容:** 詳細設計書の「書き分けの読み取りと基準の文」と「行の分け方」の関数を作る。`_classify` は詳細設計書の「処理の手順」の表のとおり、行の今の値と今回の報告を到着の順によらず統合する。`plain_row` は、修正担当が人の判断を求めて見送った `code` の行を承認ゲートの保留として返す
 - **満たす受け入れ条件:** 1、2、3、4、5、6、8、9
-- **進め方:** 不具合なので、最初に再現のテスト（`C1`・`code` の指摘が `redline` の行になり修正担当へ渡らない。今は落ちる）を置く。続けて条件 3・4・8・9 の今の振る舞いを縛るテストが通ることを確かめ、通す最小実装 → 整理
+- **進め方:** 不具合なので、次の順に進める
+  1. 再現のテストを置く。`C1`・`code` の指摘が `redline` の行になり、修正担当へ渡らない（今は落ちる）
+  2. 条件 3・4・8・9 の今の振る舞いを縛るテストが通ることを確かめる
+  3. 通す最小実装
+  4. 整理
 
 ### Task 2: 見送った指摘の出し直しを書き分けと見送った時の head で判定し直す
 - **対象ファイル:**

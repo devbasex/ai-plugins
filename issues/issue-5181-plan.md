@@ -3,10 +3,12 @@
 受け入れ条件のハッシュ値: #5181=2e6a1effccf4
 
 ## 関連リンク
-- 要求仕様: [issue-5181-requirements.md](./issue-5181-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5181 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5181-design.md](./issue-5181-design.md)、詳細設計書: [issue-5181-design-detail.md](./issue-5181-design-detail.md)
+- 要求仕様: [issue-5181-requirements.md](./issue-5181-requirements.md) 。受け入れ条件は番号で指す
+- 元の課題: https://github.com/devbasex/ai-plugins/issues/5181
+- 設計書: [issue-5181-design.md](./issue-5181-design.md)
+- 詳細設計書: [issue-5181-design-detail.md](./issue-5181-design-detail.md)
 - 同じスプリントの課題: [issue-5185-plan.md](./issue-5185-plan.md)（人の承認を待つ指摘を危険な操作の実行に当たるものに絞る）。この課題の変更は、その変更の上に足す
-- モード: `standard`（不具合。公開インタフェースに触れ（サブコマンド `answer` を足す）、触るファイルが 4 を超えるため、設計書・詳細設計書・実装計画のどれも省かない）
+- モード: `standard`（不具合）。公開インタフェースに触れ（サブコマンド `answer` を足す）、触るファイルが 4 を超えるため、設計書・詳細設計書・実装計画のどれも省かない
 
 ## 修正対象
 
@@ -46,7 +48,11 @@
   - `tests/domains/crossreview/test_crossreview_answer.py`（新設）
 - **変更内容:** 詳細設計書の「回答の記録」の関数を作る。`record` は同じ節の判定表のとおりにし、保留の停止が 0 件の状態ファイルでは `stop: legacy` を受ける。`actor` は結果 JSON に出さない
 - **満たす受け入れ条件:** なし（不変条件 I1・I2 と設計書の「入出力のコントラクト」。受け入れ条件 2・3・5 は Task 4 で回答を当てて満たす）
-- **進め方:** 不具合の再現は Task 2 以降のテストが持つ。このタスクは新しいサブコマンドなので、最初に `answer` を打つと記録して `ok` を返すテスト（今は落ちる）→ 通す最小実装 → 異常系（設計書の「テスト設計」の I1・対象の照合・回答の識別子・秘密の扱い）→ 整理
+- **進め方:** 不具合の再現は Task 2 以降のテストが持つ。このタスクは新しいサブコマンドなので、次の順に進める
+  1. `answer` を打つと記録して `ok` を返すテスト（今は落ちる）
+  2. 通す最小実装
+  3. 異常系（設計書の「テスト設計」の I1・対象の照合・回答の識別子・秘密の扱い）
+  4. 整理
 
 ### Task 2: 人の判断を待つ指摘で止まったことを記録し、どの停止の理由でも保留の欠けを出す
 - **対象ファイル:**
@@ -72,7 +78,11 @@
   - `tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_answer.py`
 - **変更内容:** 詳細設計書の「区分の切り替えと保留の結果の再利用」の関数を作る。`_held_start` は同じ節の判定表のとおりにし、`rounds_decide.py` は変えない
 - **満たす受け入れ条件:** 1、6、7
-- **進め方:** 不具合なので、最初に再現のテスト（PR https://github.com/devbasex/ai-plugins/pull/5158 の単位の履歴を写した状態ファイルで、打ち直しが `no_extension_round` で止まる。今は落ちる）を置く。続けて条件 6・7 の今の振る舞いを縛るテストが通ることを確かめ、通す最小実装 → 整理
+- **進め方:** 不具合なので、次の順に進める
+  1. 再現のテストを置く。PR https://github.com/devbasex/ai-plugins/pull/5158 の単位の履歴を写した状態ファイルで、打ち直しが `no_extension_round` で止まる（今は落ちる）
+  2. 条件 6・7 の今の振る舞いを縛るテストが通ることを確かめる
+  3. 通す最小実装
+  4. 整理
 
 ### Task 4: ラウンドの始めに回答を指摘へ当て、出し直しで回答を引き継ぐか外す
 - **対象ファイル:**

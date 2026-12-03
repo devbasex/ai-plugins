@@ -1,8 +1,13 @@
 # #5185 の詳細設計: 人の承認を待つ指摘を危険な操作の実行に当たるものに絞り、品質の指摘は修正担当が直す
 
-[設計文書](./issue-5185-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。決定の理由・欄の意味・同じ行に重なった報告の分け方の表・再掲の扱いの表は設計文書を、受け入れ条件は [要求仕様](./issue-5185-requirements.md) を指し、ここでは写さない。
+[設計文書](./issue-5185-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。次のものはここに写さず、元の文書を指す。
 
-同じスプリントの [#5181 の詳細設計](./issue-5181-design-detail.md) と、`journal.py`・`report_decide.py`・`prior_decide.py`・`review-criteria.json`・`reviewing.py` を共有する。この文書の変更を先に入れ、#5181 はその上に足す（見送り済みの一覧の要素に `answered_head` を足すなど）。
+| 指す先 | 中身 |
+| --- | --- |
+| 設計文書 | 決定の理由・欄の意味・同じ行に重なった報告の分け方の表・再掲の扱いの表 |
+| [要求仕様](./issue-5185-requirements.md) | 受け入れ条件 |
+
+同じスプリントの [#5181 の詳細設計](./issue-5181-design-detail.md) と、触るファイルの一部を共有する。共有するのは `journal.py`・`report_decide.py`・`prior_decide.py`・`review-criteria.json`・`reviewing.py` である。この文書の変更を先に入れ、#5181 はその上に足す（見送り済みの一覧の要素に `answered_head` を足すなど）。
 
 | 語 | 意味 |
 | --- | --- |
@@ -37,16 +42,21 @@ plugins/ndf/
 docs/specifications/cross-review-project-mvv.md
 ```
 
-依存の向き: `drive` と `fixer` が `journal` を読み、`journal` が `criteria_decide`・`raised_decide`・`leftover_decide`・`prior_decide`・`report_decide`・`records.mvv_decide` を読む。`reviewing` は `journal` の結果（見送り済みの一覧）だけを読む。`records.mvv_decide` は crossreview のモジュールを読まない（欄の名前は `mvv_decide` が持ち、`report_decide` がそれを読む今の向きのまま）。輪は無い。
+依存の向き（輪は無い）:
+
+- `drive` と `fixer` が `journal` を読む
+- `journal` が `criteria_decide`・`raised_decide`・`leftover_decide`・`prior_decide`・`report_decide`・`records.mvv_decide` を読む
+- `reviewing` は `journal` の結果（見送り済みの一覧）だけを読む
+- `records.mvv_decide` は crossreview のモジュールを読まない。欄の名前は `mvv_decide` が持ち、`report_decide` がそれを読む今の向きのまま
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 基準 5 の文に書き分けの線引きと 4 つの例を足し、指摘の形に `redline_case` を足し、`code` の理由の文を置く | 無し | — | 変更: キー `mvv_criterion`・`mvv.reviewer`・`mvv.shape`。新設: キー `mvv.code_reason` |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 書き分けの値を読み、`code` の理由の文を返す | `review-criteria.json` | モジュール | 新設: `redline_case_of`・`code_reason`。定数 `REDLINE_CASES`・`CASE_CODE` |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 報告を行へ統合して待つか品質かを分け、見送りを解く条件を書き分けと head で決め、見送り済みの一覧を番号と head つきで返す | `criteria_decide`・`report_decide`・`records.mvv_decide` | `FindingJournal` | 変更: `_classify`・`_unclassify`・`_skip_is_void`・`_restore`・`_merged_parking`・`FindingJournal.enter`・`FindingJournal._raised_again`・`FindingJournal.merge_marks`・`FindingJournal.apply_fix`・`FindingJournal._revive`。名前とシグネチャを変える: `skipped_texts` → `skipped_entries`。新設: `_noted` |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの一覧を、番号と見送った時の head を添えて相手役への指示に載せる（設計の触るファイルに足した。下の「見送り済みの一覧」） | `journal` | モジュール | 変更: `review_prompt`。新設: `_skipped_line` |
-| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の結果を取り込むときに、そのラウンドの head を渡す（設計の触るファイルに足した。`skipped_head` を書くため） | `journal`・`store` | モジュール | 変更: `_fix_record`・`take_fix`・`merge_fix` |
-| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの head をジャーナルの `enter` へ渡す（設計の触るファイルに足した） | `journal` | モジュール | 変更: `_enter_raised` |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの一覧を、番号と見送った時の head を添えて相手役への指示に載せる（設計文書の触るファイルの一覧に無く、詳細設計で足した。下の「見送り済みの一覧」） | `journal` | モジュール | 変更: `review_prompt`。新設: `_skipped_line` |
+| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の結果を取り込むときに、そのラウンドの head を渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した。`skipped_head` を書くため） | `journal`・`store` | モジュール | 変更: `_fix_record`・`take_fix`・`merge_fix` |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドの head をジャーナルの `enter` へ渡す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `journal` | モジュール | 変更: `_enter_raised` |
 | `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py` | 変更 | `code` の行を、回答によらず下げない指摘に数える | `records.mvv_decide` | モジュール | 変更: `_never_lowered` |
 | `plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `code` の行を、変えた行によらず修正へ進める | `records.mvv_decide` | モジュール | 変更: `proceeds` |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | 記録のコメントの隠しの欄から、書き分けと品質の番号を戻す | `report_decide` | `Carried` | 変更: `Carried`（欄 2 つ）・`_marks_of` |
@@ -54,7 +64,7 @@ docs/specifications/cross-review-project-mvv.md
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py` | 変更 | 品質の番号を持つ行を、承認ゲートの保留の読み方で普通の行に数える | 無し | モジュール | 変更: `plain_row`。新設: 定数 `REVIEW_CASE`・`REVIEW_NOTED` |
 | `plugins/ndf/src/ndf/domains/crossreview/raised_decide.py` | 変更 | 変える関数は無い。`raised_of` の `redline` の引数に、待つ番号かどうかを渡すのは呼び手（`journal.enter`）である | `criteria_decide` | モジュール | 変えない（下の注を参照） |
 
-`raised_decide.py` は設計の触るファイルにあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文が無くても重さを下げない今の振る舞いが続く。`code` の行は `_classify` が `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
+`raised_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。`raised_of(item, named)` は `effective_severity(..., redline=criteria_decide.redline(named))` で重さを決める。`code` の番号でも `named` は番号のままなので、起きることの 1 文が無くても重さを下げない今の振る舞いが続く。`code` の行は `_classify` が `major` 以上に固定するので、ここを変えなくても受け入れ条件 2 を満たす。
 
 ## 書き分けの読み取りと基準の文
 
@@ -126,9 +136,9 @@ docs/specifications/cross-review-project-mvv.md
 - `_classify`
   - 事前条件: `named` は `items` にある MVV の項目
   - 事後条件（どれか 1 つが成り立つ）:
-    - 待つ番号が 1 つ以上ある: 行は `redline: true`、`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号、`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
-    - 待つ番号が無く、品質の番号と Value などの項目がある: `mvv` は Value などの項目の先頭で `major` 以上に固定、`noted_redlines` は品質の番号、`redline_case` は `code`。`redline`・`redline_items` を持たない
-    - 待つ番号が無く、品質の番号だけがある: `mvv` を持たず、`noted_redlines` は品質の番号、`redline_case` は `code`、重さは `major` 以上に固定（`PINNED`・`UNPINNED` を Value の固定と同じに使う。MVV が変わったら `_unclassify` が固定を外す）
+    - 待つ番号が 1 つ以上ある: 行は `redline: true`。`redline_items` に待つ番号と品質の番号を `items` の順で持ち、`mvv` は先頭の番号。`noted_redlines`・`redline_case` を持たない。重さの固定を外し、`parked` を外す（今と同じ）
+    - 待つ番号が無く、品質の番号と Value などの項目がある: `mvv` は Value などの項目の先頭で、`major` 以上に固定。`noted_redlines` は品質の番号、`redline_case` は `code`。`redline`・`redline_items` を持たない
+    - 待つ番号が無く、品質の番号だけがある: `mvv` を持たない。`noted_redlines` は品質の番号、`redline_case` は `code`、重さは `major` 以上に固定。固定には `PINNED`・`UNPINNED` を Value の固定と同じに使い、MVV が変わったら `_unclassify` が固定を外す
     - 番号が無い: 今と同じ（Value などの項目で固定）
   - どの場合も `judged_mvv` に今の MVV を書く
 
@@ -266,7 +276,7 @@ docs/specifications/cross-review-project-mvv.md
 | `REDLINE_CASE`・`NOTED` | 定数（上の 2 つの別名） | `report_decide.py` | `mvv_decide.REVIEW_CASE`・`mvv_decide.REVIEW_NOTED` |
 | `SKIPPED_HEAD` | 定数（欄の名前） | `journal.py` | `"skipped_head"`（手元の状態ファイルだけに持ち、記録のコメントへ載せない） |
 
-欄の名前は `mvv_decide` が持ち、`report_decide`・`journal` はそれを読む（今の `REVIEW_REDLINE_ITEMS` と同じ向き）。`skipped_head` を記録のコメントへ載せないのは、隠しの欄が未解決の行だけを載せ、見送った行を載せないためである。
+欄の名前は `mvv_decide` が持ち、`report_decide`・`journal` はそれを読む（今の `REVIEW_REDLINE_ITEMS` と同じ向き）。`skipped_head` は記録のコメントへ載せない。今の隠しの欄は未解決の行だけを載せ、見送った行を載せないためである。
 
 ### ログと記録の出力
 

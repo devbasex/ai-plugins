@@ -1,8 +1,18 @@
 # #5181 の詳細設計: 単位のレビューで人の判断を待つ指摘に人が回答したら、打ち直しで回答どおりに先へ進む
 
-[設計文書](./issue-5181-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。決定の理由・不変条件（I1〜I5）・状態ファイルに足す 4 つの並びの欄・始めの区分の決め方の表・回答の当て方と出し直しの表は設計文書を、受け入れ条件は [要求仕様](./issue-5181-requirements.md) を指し、ここでは写さない。
+[設計文書](./issue-5181-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。次のものはここに写さず、元の文書を指す。
 
-[#5185 の詳細設計](./issue-5185-design-detail.md) の変更（`redline_case`・`noted_redlines`・`skipped_head`、`journal.enter` の `head` の引数、`skipped_entries`、`reviewing._skipped_line`）の上に足す。
+| 指す先 | 中身 |
+| --- | --- |
+| 設計文書 | 決定の理由・不変条件（I1〜I5）・状態ファイルに足す 4 つの並びの欄・始めの区分の決め方の表・回答の当て方と出し直しの表 |
+| [要求仕様](./issue-5181-requirements.md) | 受け入れ条件 |
+
+この文書の変更は、[#5185 の詳細設計](./issue-5185-design-detail.md) の次の変更の上に足す。
+
+- `redline_case`・`noted_redlines`・`skipped_head`
+- `journal.enter` の `head` の引数
+- `skipped_entries`
+- `reviewing._skipped_line`
 
 | 語 | 意味 |
 | --- | --- |
@@ -42,27 +52,32 @@ plugins/ndf/
 docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-pools.md
 ```
 
-依存の向き: `cli` が `answers`・`drive`・`changes` を読み、`drive` が `answers`・`journal`・`scope_decide`・`rounds_decide`・`changes` を読み、`journal` が `answers`・`finish_decide` を読む。`answers` は `finish_decide`・`leftover_decide`・`criteria_decide`・`records.mvv_decide` だけを読み、git・GitHub・状態ファイルのパスを読まない（状態ファイルの中身の辞書を受け取って返す）。`journal` は `answers` の判断の関数を読むが、`answers` は `journal` を読まない。輪は無い。
+依存の向き（輪は無い）:
+
+- `cli` が `answers`・`drive`・`changes` を読む
+- `drive` が `answers`・`journal`・`scope_decide`・`rounds_decide`・`changes` を読む
+- `journal` が `answers`・`finish_decide` を読む。`answers` は `journal` を読まない
+- `answers` は `finish_decide`・`leftover_decide`・`criteria_decide`・`records.mvv_decide` だけを読む。git・GitHub・状態ファイルのパスを読まず、状態ファイルの中身の辞書を受け取って返す
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossreview/answers.py` | 新設 | 回答・停止・区分の切り替えを状態ファイルの中身へ追記し、効く回答・開いた停止・今の区分・保留の結果を返せるかを決める | `finish_decide`・`leftover_decide`・`criteria_decide`・`records.mvv_decide` | `Request`・`AnswerInvalid` | 新設: `parse_request`・`text_digest`・`basis_of`・`same_grounds`・`record`・`effective`・`unapplied`・`open_stop`・`current_pool`・`switch`・`stop_entry`・`add_stop`・`returnable`・`carries_over`・`command_hint` |
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `answer` を足し、`--stop-on-hold` で保留の欠けを出した結果に停止を記録してコマンドの形を添え、保留の結果を返す起動を出す | `answers`・`changes`・`drive` | モジュール | 新設: `cmd_answer`・`_record_stop`・`_emit_held`。変更: `_run_locked`・`_run_config`・`HANDLERS`・冒頭の使い方の表 |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | 変更 | `answer` の引数 | 無し | モジュール | 変更: `_state_parsers`（`answer` を足す） |
-| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 起動の設定に `--stop-on-hold` を持たせる（設計の触るファイルに足した。始めの区分の決定が要る） | 無し | `RunConfig` | 変更: `RunConfig`（欄 `stop_on_hold`） |
+| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 起動の設定に `--stop-on-hold` を持たせる（設計文書の触るファイルの一覧に無く、詳細設計で足した。始めの区分の決定が要る） | 無し | `RunConfig` | 変更: `RunConfig`（欄 `stop_on_hold`） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 始めの区分を決め、保留の結果を返すかを決め、ラウンドの始めに回答を当て、停止に要る値を結果へ載せる | `answers`・`journal`・`scope_decide`・`rounds_decide`・`changes` | `Outcome`・`_Run` | 新設: `_held_start`・`_input_changed`・`_apply_answers`。変更: `Outcome`（欄 `held`・`hold_basis`）・`_Run`（欄 `applied`）・`_run_pool`・`_reusable`・`_drive_rounds`・`_round`・`_round_record`・`_summary` |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 比較基点から head までの差分のバイト列の指紋を返す（設計の触るファイルに足した。差分を作る処理をここに集めているため） | `adapters.git` | モジュール | 新設: `input_digest` |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 比較基点から head までの差分のバイト列の指紋を返す（設計文書の触るファイルの一覧に無く、詳細設計で足した。差分を作る処理をここに集めているため） | `adapters.git` | モジュール | 新設: `input_digest` |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 回答を行へ当て、出し直しで回答を引き継ぐか外し、回答した行の値を要約へ渡し、見送り済みの一覧へ `answered_head` を足す | `answers`・`finish_decide` | `FindingJournal` | 新設: `FindingJournal.apply_answers`・`_drop_answer`。変更: `FindingJournal._raised_again`・`FindingJournal.enter`・`FindingJournal.carry`・`FindingJournal.findings`・`FindingJournal.skipped_entries`・`FindingJournal.apply_fix`・`_unclassify` |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 保留の欠けをどの停止の理由でも出し、回答した指摘を人の判断待ちに数えない | `records.mvv_decide` | `Finding` | 変更: `Finding`（欄 `answered`）・`_finish`・`_held_gaps`。名前を変える: `_held` → `held` |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 変更 | 停止に残す再利用の値を作り、今の起動の値と照らす | 無し | モジュール | 新設: `reuse_basis`・`held_reusable` |
-| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 修正担当へ渡す `fix` の回答の行に添える文を返す（設計の触るファイルに足した） | `review-criteria.json` | モジュール | 新設: `fixer_answered` |
-| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当への指摘の行に、`fix` の回答の添え書きを足す（設計の触るファイルに足した） | `criteria_decide` | モジュール | 変更: `_fix_prompt` |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの 1 件に `answered_head` があれば載せる（設計の触るファイルに足した） | `journal` | モジュール | 変更: `_skipped_line` |
+| `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 修正担当へ渡す `fix` の回答の行に添える文を返す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `review-criteria.json` | モジュール | 新設: `fixer_answered` |
+| `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当への指摘の行に、`fix` の回答の添え書きを足す（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `criteria_decide` | モジュール | 変更: `_fix_prompt` |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 見送り済みの 1 件に `answered_head` があれば載せる（設計文書の触るファイルの一覧に無く、詳細設計で足した） | `journal` | モジュール | 変更: `_skipped_line` |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 回答した行を終わり方によらず隠しの欄へ載せ、終わり方と `answered` を残す | `answers` | モジュール | 変更: `_listed_findings`・`_open_item` |
 | `plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | 隠しの欄から終わり方と `answered` を戻す | `answers` | `Carried` | 変更: `Carried`（欄 `outcome`・`answered`）・`_recorded_one` |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | `same_as_answered` の形・相手役への指示・修正担当への添え書きの文 | 無し | — | 変更: キー `mvv.shape`・`mvv.reviewer`。新設: キー `answer.fixer`・`answer.reviewer` |
 
-`rounds_decide.py` は設計の触るファイルにあるが、詳細設計でコードを読んだ結果、変える関数は無かった。最初に回すラウンドを今の区分で始められるかは、今の `first_extend` と `next_slot` を `drive._held_start` が呼んで決める。前の結果の再利用を止めるのは、`plan` へ渡す `reusable` を偽にする `drive._reusable` の側で足りる。
+`rounds_decide.py` は設計文書の触るファイルの一覧にあるが、詳細設計でコードを読んだ結果、変える関数は無かった。この設計では、最初に回すラウンドを今の区分で始められるかを、新設する `drive._held_start` が既存の `first_extend` と `next_slot` を呼んで決める。前の結果の再利用を止めるには、`drive._reusable` を変えて、`plan` へ渡す `reusable` を偽にすれば足りる。
 
 ## 回答の記録（`ndf cross-review answer`）
 
@@ -82,12 +97,18 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `_state_parsers` | `cli_args.py` | 変更 | シグネチャは今のまま | `_with_state(add("answer"))` を足す |
 
 - `parse_request`
-  - 事後条件: `stop`・`finding`・`answer`・`actor`・`received_at` は空でない文字列、`answer` は `fix` か `keep`、`actor` は改行を含まず、`received_at` は ISO 8601（`datetime.fromisoformat` で読める）、`revision` は 1 以上の整数（省けば 1）
+  - 事後条件:
+    - `stop`・`finding`・`answer`・`actor`・`received_at` は空でない文字列
+    - `answer` は `fix` か `keep`、`actor` は改行を含まない
+    - `received_at` は ISO 8601（`datetime.fromisoformat` で読める）
+    - `revision` は 1 以上の整数（省けば 1）
 - `basis_of`
-  - 事後条件: 行が `redline` を持てば `grounds` は `{"redlines": redline_items, "case": redline_case か None}`、そうでなければ `{"defer": 行の defer か None}`。`text_sha256` は `text_digest(row["text"])`、`head` は引数の値
+  - 事後条件: 行が `redline` を持てば、`grounds` は `{"redlines": redline_items, "case": redline_case か None}`。持たなければ `{"defer": 行の defer か None}`。`text_sha256` は `text_digest(row["text"])`、`head` は引数の値
 - `record`
   - 事前条件: 呼び手が PR の状態のロックを持ち、対象のリポジトリと PR の番号を照らし終えている
-  - 事後条件: 足したときは `answers` の末尾に設計文書の欄をそろえた 1 件がある。`basis` は、`stop` が停止の id なら停止の `findings` の写し、`legacy` なら `basis_of(今の行, 最後のラウンドの head)`。前の記録は書き換えない。`data` を変えるだけで、状態ファイルへ書くのは呼び手である
+  - 事後条件: 足したときは `answers` の末尾に設計文書の欄をそろえた 1 件がある。前の記録は書き換えない。`data` を変えるだけで、状態ファイルへ書くのは呼び手である
+    - `basis` は、`stop` が停止の id なら停止の `findings` の写し
+    - `stop` が `legacy` なら `basis_of(今の行, 最後のラウンドの head)`
 - `cmd_answer`
   - 副作用: 状態ファイルを書く（`store.write_locked`）。ロックファイルを取って外す
 
@@ -118,7 +139,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `cmd_answer` | 状態ファイルが無い | PR の番号か保存先の誤り | `session.opened.ref.path.is_file()` | 止める | `stopped`（`precondition`） | 何も書かない |
 | `cmd_answer` | `target_repo` が無いか要求先と違う・今の PR の番号が `--pr` と違う | 別のリポジトリの保存先を指した | `store.repo_of` と `repo.resolve_target_repo(args.repo, None, cwd)` の照合、`ref.current_pr` の照合 | 止める | `stopped`（`precondition`） | 何も書かない |
 | `record` | I1・I2 と上の判定表の `AnswerInvalid` | 回答の対象の誤り・質問の後の変化 | `record` | 呼び出し元へ返す（`cmd_answer` が `stopped`（`invalid`）にする） | `stopped`（`invalid`）。理由を `summary` に書く | 何も書かない。問い直して打ち直せる |
-| `cmd_answer` | 状態のロックが取れない | 同じ PR のレビューが動いている | `store.state_lock`（`StateUnavailable`） | 止める（今の `main` の扱い） | `stopped`（`precondition`） | 何も書かない。後で打ち直せる |
+| `cmd_answer` | 状態のロックが取れない | 同じ PR のレビューが動いている | `store.state_lock`（`StateUnavailable`） | 止める（`main` ブランチの今の実装と同じ扱い） | `stopped`（`precondition`） | 何も書かない。後で打ち直せる |
 
 ### 並行と排他
 
@@ -176,10 +197,17 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 
 - `_record_stop`
   - 事前条件: `verdict` は `fin.finish(..., stop_on_hold=True)` の結果。PR の状態のロックを持つ
-  - 事後条件: 欠けの種類 `held_finding` が 1 件以上あれば、`held_stops` に 1 件足して書き、各 `held_finding` の欠けの `reason` と `summary` に停止の id を、`summary` に `command_hint` を足す。無ければ `verdict` をそのまま返す
+  - 事後条件: 欠けの種類 `held_finding` が 1 件以上あれば、次の 3 つを行う。無ければ `verdict` をそのまま返す
+    - `held_stops` に 1 件足して書く
+    - 各 `held_finding` の欠けの `reason` と `summary` に停止の id を足す
+    - `summary` に `command_hint` を足す
   - 副作用: 状態ファイルを書く（`store.write_locked`）。比較基点と head の差分を作る git を 1 回起動する
 - `_summary`
-  - 事後条件: `hold_basis` の head は PR に届いた最後のコミット（`run.sent`）、比較基点はその head と `--base` の merge-base（`_merge_base`）、再利用の値は最後のラウンドの記録から `scope_decide.reuse_basis` で作る。区分は `_run_pool(run)`
+  - 事後条件: `hold_basis` の値は次のとおり
+    - head は PR に届いた最後のコミット（`run.sent`）
+    - 比較基点は、その head と `--base` の merge-base（`_merge_base`）
+    - 再利用の値は、最後のラウンドの記録から `scope_decide.reuse_basis` で作る
+    - 区分は `_run_pool(run)`
 
 停止の id は `stop-<held_stops の件数 + 1>` にする。状態ファイルの中で一意で、`answer_id` の先頭になる。
 
@@ -273,9 +301,13 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `unapplied` が空でなく、今の区分で作った計画で `rd.next_slot(plan, in_pool, n, rd.first_extend(plan, last))` が None | `switch(P, "exhausted", 開いた停止の id か "")` |
 | ほか | 何もしない |
 
-`returnable` に渡す値: `rounds` は今のラウンドの記録の件数、`reuse_ok` は `scope_decide.held_reusable(stop["reuse_basis"], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`、`still_held` は指摘の id を受けて `fin.held` で今の行を見る関数。
+`returnable` に渡す値:
 
-`_input_changed` の比べ方: `run.sent` と `_merge_base(run, run.sent)` の組が停止の `head`・`base` と同じなら偽（差分を作らない）。違えば `changes.input_digest` を停止の `input` と比べる。
+- `rounds`: 今のラウンドの記録の件数
+- `reuse_ok`: `scope_decide.held_reusable(stop["reuse_basis"], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`
+- `still_held`: 指摘の id を受けて、`fin.held` で今の行を見る関数
+
+`_input_changed` の比べ方: `run.sent` と `_merge_base(run, run.sent)` の組を、停止の `head`・`base` と比べる。同じなら偽（差分を作らない）。違えば `changes.input_digest` を停止の `input` と比べる。
 
 - 繰り返しの終わる条件: 1 回の起動で切り替えるのは多くて 1 回。切り替えた後は判定をやり直さない
 - 計算量の注意: 停止と切り替えの並びは打ち直しの回数だけ伸びる。どの関数も並びを 1 回なめるだけ
@@ -338,9 +370,12 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
   - 事前条件: `answers` は `answers.unapplied` の結果か、判定待ちのラウンドの記録の `answers` の id で引いた回答
   - 事後条件: 当てた行は下の表のとおりで、`answered` に `{"answer_id", "answer", "received_at", "round", "basis"}` を持つ。`same_grounds` が偽の回答は当てず、id を返さない
 - `_drop_answer`
-  - 事後条件: 行の `history` の末尾に `{"answered": 前の値}` があり、行は `answered` を持たない。根拠が待つ番号なら、行は `redline: true`・`redline_items` に根拠の番号と `added`（今回の番号）・終わり方は未解決・`noted_redlines` を持たない。根拠が見送りの種別なら、終わり方は見送った・`defer` は根拠の値
+  - 事後条件: 行の `history` の末尾に `{"answered": 前の値}` があり、行は `answered` を持たない。ほかの欄は根拠で決まる
+    - 根拠が待つ番号: 行は `redline: true`。`redline_items` は根拠の番号と `added`（今回の番号）。終わり方は未解決で、`noted_redlines` を持たない
+    - 根拠が見送りの種別: 終わり方は見送った。`defer` は根拠の値
 - `_apply_answers`
-  - 事後条件: 判定待ちのラウンドの再開では、その記録の `answers` の id の回答だけを当てる。ほかでは `answers.unapplied` を当てる。当てた回答ごとに `answer_applications` を 1 件足す（`round`・`pool` は今のラウンドと区分）。状態ファイルはラウンドの記録と一緒に `_save` が書くので、ラウンドを始める前に止まれば何も残らず、次の起動で当て直す
+  - 事後条件: 判定待ちのラウンドの再開では、その記録の `answers` の id の回答だけを当てる。ほかでは `answers.unapplied` を当てる。当てた回答ごとに `answer_applications` を 1 件足す（`round`・`pool` は今のラウンドと区分）
+  - 状態ファイルは、ラウンドの記録と一緒に `_save` が書く。ラウンドを始める前に止まれば何も残らず、次の起動で当て直す
 
 ### 処理の手順
 
@@ -363,9 +398,15 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `keep` | ほか（`same` に無い・`False`・真偽値でない値が 1 つでもある、`head` が None） | 偽（外す） |
 | `fix` | ほか | 真 |
 
-`fix` の回答は、新しい番号が付いたときだけ外す。設計文書の「回答を当てた指摘の出し直し」の表の `fix` の行は「回答の対象と違う」ときに戻すとするが、`fix` の行は見送り済みの一覧に載らず、相手役は `answered_head` を受け取らないので `same_as_answered` を書けない。head の違いでも外すと、修正担当がほかの指摘を直すたびに `fix` の行が人の判断待ちへ戻る。そのため、`fix` の行で照らすのは保留の根拠（写しに無い番号）だけにする。決定 5 の `keep` の head の扱いは変えない。
+`fix` の回答は、新しい番号が付いたときだけ外す。理由は次のとおりである。
 
-`same_as_answered` の読み取りは、相手役の報告の `same_as_answered` の値をそのまま `same` に入れ、`carries_over` が `True` と等しいもの（`is True`）だけを数える。
+- 設計文書の「回答を当てた指摘の出し直し」の表では、`fix` の行も「回答の対象と違う」ときに戻すとしている
+- しかし `fix` の行は見送り済みの一覧に載らない。相手役は `answered_head` を受け取らないので、`same_as_answered` を書けない
+- head の違いでも外すと、修正担当がほかの指摘を直すたびに、`fix` の行が人の判断待ちへ戻る
+
+そのため、`fix` の行で照らすのは保留の根拠（写しに無い番号）だけにする。決定 5 の `keep` の head の扱いは変えない。
+
+`same_as_answered` の読み取り: 相手役の報告の `same_as_answered` の値を、そのまま `same` に入れる。`carries_over` は、`True` と等しいもの（`is True`）だけを数える。
 
 ### 異常系の処理
 
@@ -419,7 +460,7 @@ docs/specifications/ ndf-implement-stage-review-units.md, cross-review-round-poo
 | `FindingJournal.carry` | `journal.py` | 変更 | シグネチャは今のまま | 戻した行に `answered` と終わり方を戻す。`answered` を持たない見送った行は今と同じく戻さない |
 
 - `_recorded_one`
-  - 事後条件: `answered` の形が違えば `answered` を None にし、`outcome` も戻さない（人の判断を待つ側に戻る。決定 5 の「今の指摘の値から作り直さない」）
+  - 事後条件: `answered` の形が違えば、`answered` を None にし、`outcome` も戻さない。行は人の判断を待つ側に戻る（決定 5 の「今の指摘の値から作り直さない」）
 - `FindingJournal.carry`
   - 事後条件: `answered` の `answer` が `keep` なら終わり方は見送った・理由は回答の日付の文。`fix` なら #5185 の `code` の行の形
 
