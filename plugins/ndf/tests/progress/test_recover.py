@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import sqlite3
 import stat
 from argparse import Namespace
 
@@ -16,7 +17,7 @@ import pytest
 from result_json import last_result
 
 from ndf.checks import spec_model
-from ndf.contracts import result
+from ndf.contracts import causes, result, text_view
 from ndf.contracts.worker_kinds import write_values
 from ndf.core import durable
 from ndf.core.route import launch_scripts
@@ -589,6 +590,9 @@ def test_a_resent_reopen_returns_the_first_warnings_and_a_quoted_resync(st, main
     assert again["status"] == "ok" and len(moves.calls) == 1
     assert first["warnings"] == left and again["warnings"][:-1] == left
     assert run_failed.shell(run_failed.cmd("resync", tid, "--cwd", str(tmp_path))) in again["warnings"][-1]
+    # 端末の表示でも、警告の ID・パス・理由と同期のコマンドが切れずに出る
+    shown = text_view.render_text(again)
+    assert all(f"警告: {w}" in shown.splitlines() for w in again["warnings"])
 
 
 def test_the_shell_text_quotes_each_argument():
@@ -605,13 +609,40 @@ def test_a_reopen_records_its_warnings_on_the_reopened_stage(st, main):
     assert ev.draft.payload["warnings"] == planned.warnings
 
 
-def test_a_busy_recover_returns_at_once_without_writing(st, main, tmp_path):
+def test_a_busy_recover_returns_an_unapplied_stop_without_writing(st, main, tmp_path):
     tid, stop = _stopped(st, [NO_EXT])
     moves = Moves(st)
     with recover._recover_lock(st, tid):
-        out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, moves.table())
-    assert out["status"] == "ok" and moves.calls == [] and not _kinds(st, tid, RECOVERY_ANSWERED)
-    assert out["next"]["argv"][:5] == ["ndf", "progress", "recover", tid, STAGE] and _parse(out["next"]).choice == "cancel"
+        out = recover.run_recover(st, _args(tid, stop, "cancel", answer="--やめる; rm x"), tmp_path, moves.table())
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "store_in_use") and causes.exit_code("store_in_use") != 0
+    assert moves.calls == [] and not _kinds(st, tid, RECOVERY_ANSWERED) and result.errors(out) == []
+    # 返したコマンドは実物の解析器で元の回答に戻り、端末の表示を貼り付けても同じ引数の並びになる
+    again = _parse(out["next"])
+    assert (again.choice, again.answer) == ("cancel", "--やめる; rm x")
+    shown = next(line for line in text_view.render_text(out).splitlines() if line.startswith("次: "))
+    assert shlex.split(shown.removeprefix("次: ")) == out["next"]["argv"]
+
+
+def test_a_busy_recover_with_a_recorded_answer_omits_the_answer_text(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    with pytest.raises(RuntimeError):
+        recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st, fail=1).table())
+    with recover._recover_lock(st, tid):
+        out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st).table())
+    assert out["status"] == "stopped" and _parse(out["next"]).answer is None
+
+
+def test_a_busy_recover_reads_without_waiting_for_a_writer(st, main, tmp_path):
+    tid, stop = _stopped(st, [NO_EXT])
+    writer = sqlite3.connect(st.path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        with recover._recover_lock(st, tid):
+            out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st).table())
+    finally:
+        writer.rollback()
+        writer.close()
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "store_in_use")
 
 
 def test_a_busy_resend_after_the_move_succeeds(st, main, tmp_path):
@@ -623,13 +654,14 @@ def test_a_busy_resend_after_the_move_succeeds(st, main, tmp_path):
     assert again == first and len(moves.calls) == 1
 
 
-def test_the_recover_lock_does_not_follow_a_link(st, main, tmp_path):
-    tid, stop = _stopped(st, [NO_EXT])
+@pytest.mark.parametrize("key", ["{}#recover", "{}"])
+def test_the_run_locks_do_not_follow_a_link(st, tmp_path, key):
+    """復旧の排他も、開き直し・打ち直し・中止が取る作業の排他も、ロックのファイルのリンク先にファイルを作らない。"""
     target = tmp_path / "elsewhere"
-    lock = store._run_lock_path(st.path, recover.RECOVER_LOCK.format(tid))
-    lock.symlink_to(target)
-    out = recover.run_recover(st, _args(tid, stop, "cancel"), tmp_path, Moves(st).table())
-    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition") and not target.exists()
+    store._run_lock_path(st.path, key.format("m1")).symlink_to(target)
+    with pytest.raises(durable.StoreConfigBroken), store.run_lock(st, key.format("m1")):
+        pass
+    assert not target.exists()
 
 
 def test_a_second_answer_to_the_same_stop_is_not_appended(st, main):

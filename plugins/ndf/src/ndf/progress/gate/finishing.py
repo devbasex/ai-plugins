@@ -151,11 +151,13 @@ def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Rev
         records = requests.issued(v, [stage for stage, _ in planned.gates])
         if records != withdrawn:
             left, withdrawn = requests.withdraw_files(records), records
+        # ファイルの探索は、DB の書き込みの排他を延ばさないようにトランザクションの前に済ませる
+        candidates = requests.unrecorded_candidates(v, planned.gates, st.root, os.environ)
         try:
             with store.transaction(st) as conn:
                 found = requests.plan_requests(conn, a.machine_id, planned.gates)
                 known = [str(r.body.get("id")) for r in found[1]]
-                extra = [*left, *requests.unrecorded_requests(v, planned.gates, st.root, os.environ, known)]
+                extra = [*left, *requests.unrecorded_warnings(candidates, known)]
                 drafts = _with_warnings(planned.drafts, a.stage, [*planned.warnings, *extra])
                 seqs = store.append_events(conn, a.machine_id, drafts, v.events[-1].seq)
                 requests.close_plan_requests(conn, v, planned.gates, found)
@@ -205,7 +207,9 @@ def _replayed_reopen(a: argparse.Namespace, v: run.View) -> Optional[dict[str, A
     planned = reopening.plan_reopen(before, a.stage, later=a.later, reason=a.reason, trigger=_trigger(a))
     note = f"（開き直しは記録済み。進捗記録が古ければ {run_failed.shell(run_failed.cmd('resync', a.machine_id))} で揃える）"
     out = _reopened_result(a, planned, [ev.seq for ev in batch], note)
-    return command.with_warnings(out, after=reopen_warnings(batch, a.stage))
+    # 警告を残していない開き直し（警告を残す前のバージョンの記録）は、開き直しの前の記録から組み直した警告を返す
+    held = reopen_warnings(batch, a.stage)
+    return command.with_warnings(out, after=planned.warnings if held is None else held)
 
 
 def _cmd_retry(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:

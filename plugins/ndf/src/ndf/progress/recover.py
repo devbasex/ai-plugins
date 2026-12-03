@@ -17,16 +17,15 @@ import json
 import os
 import secrets
 import stat
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from filelock import FileLock, Timeout
-
 from ndf import contracts
 from ndf.adapters import git_parse
-from ndf.contracts import result, worker_paths
+from ndf.contracts import limits, result, worker_paths
 from ndf.contracts.worker_kinds import read_values
 from ndf.core import durable_locks, places, route
 from ndf.core.route import launch_scripts
@@ -541,7 +540,8 @@ def _replayed_warnings(v: View, answered: Mapping[str, Any], cwd: Path) -> list[
         "開き直しは前の実行で記録済み。GitHub の進捗欄は、前の実行が揃える前に中断していれば古いまま残り、次に工程を終えた next が揃える。"
         f"すぐ揃えるなら {resync} を打つ"
     )
-    return [*reopen_warnings(v.events, str(answered["to"]), _reason_of(answered)), note]
+    held = reopen_warnings(v.events, str(answered["to"]), _reason_of(answered))
+    return [note] if held is None else [*held, note]
 
 
 def _moved(v: View, answered: Mapping[str, Any]) -> bool:
@@ -554,7 +554,7 @@ def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mappin
     """`ndf progress recover`。済んだ処理は事象から読んで飛ばし、同じ回答の再送には成功の結果を返す。
 
     同じステートマシンへの `recover` は、確かめから工程を動かすまでを排他で 1 つずつにする。排他が使用中なら待たずに記録を読み、
-    同じ回答の操作が済んでいれば成功を、まだなら進行中であることと確かめ直すコマンドを返す（`_busy`）。操作を 2 回行わない。"""
+    同じ回答の操作が済んでいれば成功を、まだなら未適用の停止と確かめ直すコマンドを返す（`_busy`）。操作を 2 回行わない。"""
     try:
         with ExitStack() as stack:
             try:
@@ -567,68 +567,62 @@ def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mappin
 
 
 def _again(a: argparse.Namespace, answered: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-    """今回と同じ回答の `recover` を打ち直すコマンド。記録済みなら記録から組み（回答の文は要らない）、未記録なら今回の引数から組む。"""
+    """今回と同じ回答の `recover` を打ち直すコマンド。記録済みなら記録から組み、回答の文を省く（続きは記録した選択肢から進む）。
+    未記録なら今回の引数から組む。"""
     if answered is not None:
-        return run_failed.pending_command(a.machine_id, a.stage, answered)
+        return run_failed.pending_command(a.machine_id, a.stage, {**answered, "answer": None})
     keys = {"stop": a.stop, "choice": a.choice, "value": a.value, "to": a.to, "answer": a.answer}
     return run_failed.pending_command(a.machine_id, a.stage, {**keys, "by": a.by, "via": a.via, "answer_id": a.answer_id})
 
 
+# 排他を取れなかった `recover` が記録だけを読む締め切り（contracts/limits/）
+BUSY_READ = "progress.recover-read"
+
+
+def _busy_view(st: store.Store, machine_id: str) -> View:
+    """書き込みの排他を取らず、締め切りの中で読んだ記録。締め切りに届けば `store.StoreBusy`。"""
+
+    def body(conn: Any) -> View:
+        rev, raw, snap, events = command.read_current(conn, machine_id)
+        return View(machine_id, rev, migrated_order(snap, events), raw, events)
+
+    return store.read_within(st, body, time.monotonic() + limits.seconds(BUSY_READ))
+
+
 def _busy(st: store.Store, a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
-    """排他が使用中のときの結果。待たずに記録を読み、同じ回答の操作が済んでいれば成功を返す。済んでいなければ、先の `recover` が
-    進めている（GitHub の同期を含む）ことと、終わったかを確かめるコマンド（`next`。同じ `recover` で、済めば成功を返す）を返す。"""
-    v = _view_of(st, a.machine_id)
+    """排他が使用中のときの結果。待たずに記録を読み、同じ回答の操作が済んでいれば成功を返す。済んでいないか、締め切りまでに
+    読めず確かめられなければ、未適用の停止（`_unapplied`）を返す。"""
+    try:
+        v = _busy_view(st, a.machine_id)
+    except store.StoreBusy:
+        return _unapplied(a, None)
     s = v.snap.stage(a.stage)
     answered = recovery_records(v.stage_events(s.name), a.stop).answered
     if answered is not None:
         _same_answer(answered, a)
         if _moved(v, answered):
             return _recovered(a.machine_id, s.name, answered, _replayed_warnings(v, answered, cwd))
-    summary = (
+    return _unapplied(a, answered)
+
+
+def _unapplied(a: argparse.Namespace, answered: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """別の `recover` と重なり、この回答をまだ適用していない停止（`store_in_use`。終了コードは 0 でない）。終わったかを確かめる
+    コマンドを `next` に載せる（同じ `recover` で、先の操作で済んでいれば成功を返す）。"""
+    detail = (
         f"ステートマシン {a.machine_id} への別の recover が動いている（GitHub の同期を含む）ので、待たずに返す。"
         "この回答はまだ適用していない。待つ間は別の作業を進め、next の同じ recover を打ち直して終わったかを確かめる"
         "（先の操作で済んでいれば成功を返す）"
     )
-    return result.result(TOOL, result.OK, summary, metrics={"machine_id": a.machine_id, "stage": s.name}, next=_again(a, answered))
+    return result.stopped(TOOL, "store_in_use", detail, metrics={"machine_id": a.machine_id, "stage": a.stage}, next=_again(a, answered))
 
 
 @contextmanager
 def _recover_lock(st: store.Store, machine_id: str) -> Iterator[None]:
-    """同じステートマシンへの `recover` を、進捗 DB 単位の排他で 1 つずつにする。共有の DB を使う別の clone の `recover` とも排他になる。
-    取り直さず 1 回だけ試し、使用中なら `model.Refused`（PostgreSQL の接続と排他の SQL を、競合のたびに重ねない）。
-
-    SQLite は DB の隣のロックのファイルを、リンクをたどらず通常ファイルとしてだけ開く（`_regular_lock`）。外部の SQLite の
-    ディレクトリを共有していても、リンク先にファイルを作らない。PostgreSQL は `store.run_lock`（専用の接続の advisory lock）。"""
-    key = RECOVER_LOCK.format(machine_id)
-    lock = store.run_lock(st, key) if st.path is None else _regular_lock(store._run_lock_path(st.path, key), machine_id)
-    with lock:
+    """同じステートマシンへの `recover` を、進捗 DB 単位の排他（`store.run_lock`）で 1 つずつにする。共有の DB を使う別の clone の
+    `recover` とも排他になる。取り直さず 1 回だけ試し、使用中なら `model.Refused`（PostgreSQL の接続と排他の SQL を、競合のたびに
+    重ねない）。SQLite のロックのファイルはリンクをたどらずに開く（`store.run_lock`。開き直し・打ち直し・中止の排他も同じ）。"""
+    with store.run_lock(st, RECOVER_LOCK.format(machine_id)):
         yield
-
-
-@contextmanager
-def _regular_lock(path: Path, machine_id: str) -> Iterator[None]:
-    """`path` の排他を待たずに取る（`filelock`。リンクをたどらずに開き、無ければ作る）。使用中なら `model.Refused`、
-    リンクか通常のファイルでないか開けなければ `_Stop`（リンク先にファイルを作らない）。"""
-    try:
-        held = os.lstat(path)
-    except FileNotFoundError:
-        held = None
-    if held is not None and not stat.S_ISREG(held.st_mode):
-        raise _Stop(
-            "precondition",
-            f"復旧の排他のファイル {path} が通常のファイルでない（シンボリックリンクを含む）。消してから同じ recover を打ち直す",
-        )
-    lock = FileLock(str(path), timeout=0)
-    try:
-        lock.acquire()
-    except Timeout:
-        raise model.Refused(f"ステートマシン {machine_id} への recover が動いている") from None
-    except OSError as exc:
-        raise _Stop("precondition", f"復旧の排他のファイル {path} を開けない（シンボリックリンクは開かない）: {exc}") from None
-    try:
-        yield
-    finally:
-        lock.release()
 
 
 def _recover_locked(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:

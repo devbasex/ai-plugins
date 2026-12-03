@@ -262,14 +262,9 @@ def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) ->
 
     続きは記録した選択肢・値・戻し先から進むので、回答の文は要らない。回答の文を記録しない保存先（閲覧範囲を利用者に限れない
     進捗 DB）でも、そのまま打てる。"""
-    rest: list[str] = []
-    if answered.get("value") is not None:
-        rest += ["--value", str(answered["value"])]
-    if answered.get("to"):
-        rest += ["--to", str(answered["to"])]
-    held = answered.get("answer")
-    rest += [*(["--answer", str(held)] if held is not None else []), "--by", str(answered["by"]), "--via", str(answered["via"])]
-    if answered.get("answer_id"):
-        rest += ["--answer-id", str(answered["answer_id"])]
+    # 値は `--<キー>=<値>` の 1 つの引数にする。先頭が `-` の値（`--` で始まる回答の文など）も、引数の解析器が値として受ける
+    shown = {"value": answered.get("value"), "to": answered.get("to"), "answer": answered.get("answer"), "by": answered["by"]}
+    shown = {**shown, "via": answered["via"], "answer-id": answered.get("answer_id")}
+    rest = [f"--{key}={value}" for key, value in shown.items() if value is not None and value != ""]
     s = Stop(machine_id, stage, int(answered["stop"]), "", (), Restart(False), False, False, {})
     return _recover_cmd(s, str(answered["choice"]), *rest, ask=())
