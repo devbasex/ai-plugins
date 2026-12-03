@@ -94,6 +94,10 @@
           "type": "number",
           "description": "suite を打った経過秒（lint）"
         },
+        "lint": {
+          "type": "boolean",
+          "description": "ndf route lint の結果か（lint。--result を消す・置き換える前に、ほかのサブコマンドの結果と見分ける）"
+        },
         "reused": {
           "type": "boolean",
           "description": "同じ内容で通った結果を使ったか（lint）"
@@ -140,9 +144,10 @@
             "type": "string",
             "description": "テストの suite（test_run）。lint_run は認証情報を伏せた名前"
           },
-          "suite_id": {
-            "type": "string",
-            "description": "suite の名前の SHA-256。合格の記録と突き合わせる（lint_run）"
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "設定の suite の並びの中の位置（1 から）。合格の回の結果と突き合わせる（lint_run）"
           },
           "command": {
             "type": "string",

@@ -12,9 +12,11 @@
   キーが同じなら、suite を打たずに合格の回の結果を使う（決定 8）。
 - SIGTERM を受けたら、動いている suite のプロセスの組へ猶予なしで SIGKILL を送ってから終わる。残った組は次の回の最初に、
   ホスト・OS の起動時刻・PID の名前空間・組の先頭の起動時刻で前の回の組と確かめたときだけ止める。確かめられなければ止まる。
-- suite の出力・コマンド・名前は、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録は名前とコマンドのハッシュを持つ。
+- suite の出力・コマンド・名前は、ログ・結果 JSON・状態のファイルへ書く前に認証情報を伏せる。合格の記録は名前とコマンドの
+  HMAC を持つ。HMAC のキーは `--log-dir` の、この利用者だけが読み書きできるファイル（`HMAC_KEY_FILE`）にだけ置く（キーの無いハッシュは総当たりで戻せる）。
 - suite へ渡す環境は `slots.allowed_env` で絞る。追加の変数はリモートの既定ブランチの `test.env_allow` だけが許す。
-- `--result` と `passed.json` は、NDF の書いたファイルで書き込めるときだけ消すか置き換える。
+- `--result` と `passed.json` は、NDF の書いたファイルで書き込めるときだけ消すか置き換える。`--result` は lint の結果
+  （`metrics.lint`）に限る。`--causes-log` と `running.json` も、NDF の記録と確かめられたものだけを消す。
 
 結果 JSON を標準出力へ 1 行で出す。
 """
@@ -22,9 +24,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
+import hmac
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -34,6 +37,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, Optional
 
 import psutil
@@ -60,6 +64,11 @@ RUNNING_FILE = "running.json"
 RESULT_COPY = "lint.json"
 # NDF が作った回のディレクトリに置くファイル（`prune_runs` はこのファイルのあるディレクトリだけを消す）
 RUN_MARK = ".ndf-lint-run"
+# 合格の記録の識別子（HMAC）のキーのファイルと、キーのバイト数
+HMAC_KEY_FILE = ".ndf-lint-key"
+HMAC_KEY_BYTES = 32
+# lint の結果に付ける `metrics` の項目（`--result` を消す・置き換える前に、ほかのサブコマンドの結果と見分ける）
+LINT_METRIC = "lint"
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 Probe = Callable[[Path], Optional[str]]
@@ -75,6 +84,7 @@ class Ran:
 
     suite: str
     command: str
+    position: int = 0
     exit_code: Optional[int] = None
     passed: bool = False
     timed_out: bool = False
@@ -109,7 +119,7 @@ class Session:
 
 @dataclass(frozen=True)
 class Key:
-    """記録と比べるキー: 木の id・上限の秒・suite の名前のハッシュ（`suite_id`）とコマンドのハッシュの並び。"""
+    """記録と比べるキー: 木の id・上限の秒・設定の順の suite の名前とコマンドの HMAC の組の並び。"""
 
     tree: str
     timeout: float
@@ -182,9 +192,22 @@ def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> 
             shutil.rmtree(path, ignore_errors=True)
 
 
+def _is_causes(path: Path) -> bool:
+    """`path` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）か。"""
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めないか JSON でない行のある記録は、NDF の記録と確かめられない
+        return False
+    return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
+
+
 def clear_causes(path: Path) -> None:
-    """同じ原因の記録を消す。無ければ何もしない。"""
-    path.unlink(missing_ok=True)
+    """同じ原因の記録を消す。無ければ何もしない。NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。"""
+    if not os.path.lexists(path):
+        return
+    if not _replaceable(path, _is_causes):
+        raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
+    path.unlink()
 
 
 def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]:
@@ -220,14 +243,46 @@ def default_branch_env_allow(cwd: Path, *, git_of: Callable[[Path], Git] = Git) 
     return tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
 
 
-def command_digest(command: str) -> str:
-    """記録へ書くコマンドの代わりの SHA-256（コマンドに認証情報が入っていても記録に残さない）。"""
-    return hashlib.sha256(command.encode("utf-8")).hexdigest()
+def stamp_digest(secret: bytes, value: str) -> str:
+    """記録へ書く suite の名前・コマンドの代わりの HMAC-SHA256。
+
+    名前とコマンドは認証情報を含みうる。キーの無いハッシュは短い秘密なら総当たりで戻せるので、外へ出ないキー（`stamp_secret`）で作る。
+    """
+    return hmac.new(secret, value.encode("utf-8"), "sha256").hexdigest()
 
 
-def suite_id(name: str) -> str:
-    """suite を合格の記録と突き合わせる識別子（名前の SHA-256）。名前に認証情報が入っていても、伏せた名前どうしが重なっても区別できる。"""
-    return hashlib.sha256(name.encode("utf-8")).hexdigest()
+def _read_secret(path: Path) -> Optional[bytes]:
+    """HMAC のキーのファイルの中身。リンクでない通常のファイルで、この回の利用者が持ち、グループとほかの利用者の権限が無く、
+    `HMAC_KEY_BYTES` バイトのときだけ返す。ほかは None。"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:  # noqa: NDF401 ファイル: 開けないキーは使わない（合格の記録を使わず suite を打つ）
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        data = f.read(HMAC_KEY_BYTES + 1)
+    private = S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
+    return data if private and len(data) == HMAC_KEY_BYTES else None
+
+
+def stamp_secret(log_dir: Path) -> Optional[bytes]:
+    """合格の記録の識別子の HMAC のキー。`log_dir` の `HMAC_KEY_FILE` を読み、無ければこの利用者だけが読み書きできる形で作る。
+
+    使えるキーと確かめられなければ（ほかの利用者も読める・リンク・長さが違う）None で、合格の記録を読みも書きもしない。
+    """
+    path = log_dir / HMAC_KEY_FILE
+    log_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:  # 既にあるキー（前の回か、並んで動く回が作った）を確かめて使う
+        return _read_secret(path)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(HMAC_KEY_BYTES))
+    except BaseException:
+        _remove_quietly(path)
+        raise
+    return _read_secret(path)
 
 
 def shown(name: str) -> str:
@@ -235,11 +290,11 @@ def shown(name: str) -> str:
     return redact_output(name)
 
 
-def stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float) -> Optional[Key]:
-    """記録と比べるキー。`tree` が None なら None。"""
-    if tree is None:
+def stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float, secret: Optional[bytes]) -> Optional[Key]:
+    """記録と比べるキー。`tree` か HMAC のキーが None なら None。"""
+    if tree is None or secret is None:
         return None
-    return Key(tree, float(timeout), tuple((suite_id(s.name), command_digest(s.command)) for s in suites))
+    return Key(tree, float(timeout), tuple((stamp_digest(secret, s.name), stamp_digest(secret, s.command)) for s in suites))
 
 
 def _stamp_key(stamp: Mapping[str, Any]) -> Optional[Key]:
@@ -262,8 +317,12 @@ def _failed_in(item: Mapping[str, Any]) -> bool:
     return item.get("timed_out") is True or (item.get("skipped") is not True and item.get("passed") is not True)
 
 
-def passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional[Reused]:
-    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通ったか `not_found` で飛ばされていれば `Reused`。使えなければ None。"""
+def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional[Reused]:
+    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通ったか `not_found` で飛ばされていれば `Reused`。使えなければ None。
+
+    キーが同じなら suite の並びも同じなので、回の `lint.json` の件は設定の位置（`position`）で突き合わせる。`advisory` は
+    今の設定で止めない suite の位置。
+    """
     stamp = _load_mapping(log_dir / STAMP_FILE)
     if stamp is None or _stamp_key(stamp) != key or not isinstance(stamp.get("run_dir"), str):
         return None
@@ -272,15 +331,15 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[str]) -> Optional
     items = saved.get("items") if saved is not None else None
     if not isinstance(items, list):
         return None
-    by_id = {i.get("suite_id"): i for i in items if isinstance(i, Mapping)}
-    soft = {suite_id(n) for n in advisory}
-    for ident, _ in key.suites:
-        if ident in soft:
+    by_position = {i.get("position"): i for i in items if isinstance(i, Mapping)}
+    positions = range(1, len(key.suites) + 1)
+    for position in positions:
+        if position in advisory:
             continue
-        item = by_id.get(ident)
+        item = by_position.get(position)
         if item is None or not (item.get("passed") is True or item.get("skipped_by") == "not_found"):
             return None
-    failed = tuple(str(i.get("suite")) for i in by_id.values() if i.get("suite_id") in dict(key.suites) and _failed_in(i))
+    failed = tuple(str(by_position[p].get("suite")) for p in positions if p in by_position and _failed_in(by_position[p]))
     return Reused(run_dir, failed)
 
 
@@ -291,9 +350,22 @@ def _is_stamp(path: Path) -> bool:
 
 
 def _is_result(path: Path) -> bool:
-    """`path` が `ndf route` の書いた結果 JSON か。"""
+    """`path` が `ndf route lint` の書いた結果 JSON か（`metrics.lint` で `ndf route` のほかのサブコマンドの結果と見分ける）。"""
     found = _load_mapping(path)
-    return found is not None and found.get("tool") == TOOL and isinstance(found.get("status"), str)
+    metrics = found.get("metrics") if found is not None else None
+    return (
+        found is not None
+        and found.get("tool") == TOOL
+        and isinstance(found.get("status"), str)
+        and isinstance(metrics, Mapping)
+        and metrics.get(LINT_METRIC) is True
+    )
+
+
+def as_lint(found: Mapping[str, Any]) -> dict[str, Any]:
+    """結果に lint の結果だと分かる項目（`metrics.lint`）を足す。"""
+    metrics = found.get("metrics")
+    return {**found, "metrics": {**(metrics if isinstance(metrics, Mapping) else {}), LINT_METRIC: True}}
 
 
 def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
@@ -359,7 +431,7 @@ def _write_log(path: Path, text: str, append: bool) -> None:
 def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *, advisory: bool, append: bool = False) -> Ran:
     """suite 1 本を上限つきで打ち、出力をファイルへ書き、通った・落ちた・超えた・飛ばしたのどれかを返す。"""
     log = log_path(box.run_dir, index, shown(suite.name))
-    base = Ran(suite.name, suite.command, advisory=advisory, log=str(log))
+    base = Ran(suite.name, suite.command, index, advisory=advisory, log=str(log))
     started = box.clock()
     try:
         done = box.runner(suite.command, box.cwd, timeout, suites=box.declared, env=box.env)
@@ -412,18 +484,18 @@ def run_lint_suites(
         done[i] = replace(first, unretried=True) if again is None else replace(again, retried=True, first_seconds=first.seconds)
     for i, s in numbered:
         if s.name in advisory:
-            done[i] = _attempt(i, s, box, timeout, deadline, advisory=True) or _unrun_advisory(s)
+            done[i] = _attempt(i, s, box, timeout, deadline, advisory=True) or _unrun_advisory(s, i)
     return [done[i] for i, _ in numbered if i in done]
 
 
-def _unrun_advisory(suite: scoped.LintSuite) -> Ran:
+def _unrun_advisory(suite: scoped.LintSuite, position: int) -> Ran:
     """全体の期限までに時間が残っておらず打たなかった止めない suite。"""
     reason = "ステップ全体の期限までに時間が残っていないので打たなかった"
-    return Ran(suite.name, suite.command, advisory=True, skipped=True, skipped_by="budget", reason=reason)
+    return Ran(suite.name, suite.command, position, advisory=True, skipped=True, skipped_by="budget", reason=reason)
 
 
 def _lint_item(r: Ran) -> dict[str, Any]:
-    item: dict[str, Any] = {"kind": "lint_run", "suite": shown(r.suite), "suite_id": suite_id(r.suite), "command": redact_output(r.command)}
+    item: dict[str, Any] = {"kind": "lint_run", "suite": shown(r.suite), "position": r.position, "command": redact_output(r.command)}
     if r.skipped:
         item.update(skipped=True, skipped_by=r.skipped_by, reason=r.reason)
     else:
@@ -678,16 +750,21 @@ def stop_leftover(log_dir: Path, *, stop: Optional[Callable[[int], None]] = None
     """前の回が残した `running.json` の組を、前の回が起動した組と確かめられたときだけ止めてからファイルを消す。
 
     組の番号はホスト・PID の名前空間をまたいで一意でなく、使い回されもする（`leftover_action`）。前の回の組がもう無ければ
-    ファイルだけを消す。確かめられないときは止めずにファイルを残し、利用者に確かめてもらう文を返す（ほかは None）。
+    ファイルだけを消す。確かめられないときと、ファイルが NDF の記録と確かめられない（読めない・形が違う・リンク）ときは、
+    止めず消さずに、利用者に確かめてもらう文を返す（ほかは None）。
     `stop` を省けば `process_group.stop_detached_group`。
     """
     path = _running_file(log_dir)
-    found = _load_mapping(path)
-    pgid = found.get("pgid") if found is not None else None
-    if not isinstance(pgid, int) or isinstance(pgid, bool) or pgid <= 1:
-        path.unlink(missing_ok=True)
+    if not os.path.lexists(path):
         return None
-    action = leftover_action(pgid, found.get("group_owner") if found is not None else None, probe)
+    found = _load_mapping(path) if path.is_file() and not path.is_symlink() else None
+    pgid = found.get("pgid") if found is not None else None
+    if found is None or not isinstance(pgid, int) or isinstance(pgid, bool) or pgid <= 1:
+        return (
+            f"{path} は NDF の静的解析の追跡の記録と確かめられない（読めないか形が違うかリンク）ので、消さず上書きしない。"
+            "中身を確かめて消すか移してから打ち直す"
+        )
+    action = leftover_action(pgid, found.get("group_owner"), probe)
     if action == "unknown":
         return (
             f"前の回の静的解析の suite（プロセスの組 {pgid}）が動いているかもしれないが、前の回が起動したものか確かめられない"
@@ -793,8 +870,9 @@ def _write_quietly(path: Path, data: bytes) -> None:
 
 
 def _emit_lint(a: argparse.Namespace, found: Mapping[str, Any], causes_log: Path) -> int:
-    _publish(a, found, causes_log)
-    return result.emit(found)
+    marked = as_lint(found)
+    _publish(a, marked, causes_log)
+    return result.emit(marked)
 
 
 @dataclass(frozen=True)
@@ -826,8 +904,10 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
         return _emit_lint(a, result.result(TOOL, OK, "静的解析の suite が無い", metrics={"runs": 0}), causes_log)
     advisory = means.lint_advisory_suites(project)
     timeout = means.lint_suite_limit(project)
-    key = stamp_of(tools.probe(cwd), suites, timeout)
-    reused = passed_before(log_dir, key, advisory) if key is not None else None
+    tree = tools.probe(cwd)
+    key = stamp_of(tree, suites, timeout, stamp_secret(log_dir) if tree is not None else None)
+    soft = frozenset(i for i, s in enumerate(suites, 1) if s.name in advisory)
+    reused = passed_before(log_dir, key, soft) if key is not None else None
     if key is not None and reused is not None:
         prune_runs(log_dir, [reused.run_dir], limit=None)
         return _emit_lint(a, reused_result(reused, key), causes_log)
@@ -841,7 +921,7 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
         ran = run_lint_suites(suites, box, timeout, deadline=start + step_budget(), advisory=advisory)
     seen = {r.suite for r in ran}
     unrun = [s.name for s in suites if s.name not in advisory and s.name not in seen]
-    found = verdict(ran, run_dir, timeout, clock() - start, unrun=unrun)
+    found = as_lint(verdict(ran, run_dir, timeout, clock() - start, unrun=unrun))
     ok = found["status"] == "ok"
     (run_dir / RESULT_COPY).write_text(json.dumps(found, ensure_ascii=False) + "\n", encoding="utf-8")
     _publish(a, found, causes_log, lambda: write_stamp(log_dir, key, run_dir, ok=ok))
@@ -871,8 +951,8 @@ def cmd_lint(
     cwd = Path.cwd()
     out = Path(a.result)
     if not _replaceable(out, _is_result):
-        why = f"--result の {out} は NDF の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
-        return result.emit(result.stopped(TOOL, "precondition", why))
+        why = f"--result の {out} は ndf route lint の結果でないか書き込めないので、消さず上書きしない。別のパスを渡して打ち直す"
+        return result.emit(as_lint(result.stopped(TOOL, "precondition", why)))
     lint_pending.reclaim_stale(out)  # 公開の途中で止まった前の回の仮の結果
     lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録
     try:
@@ -901,10 +981,11 @@ def _emit_stopped(a: argparse.Namespace, found: Mapping[str, Any]) -> int:
 
     `--result` が NDF の結果でないか書き込めなければ、書かず消さずに標準出力へだけ出す。
     """
+    marked = as_lint(found)
     if not _replaceable(Path(a.result), _is_result):
-        return result.emit(found)
+        return result.emit(marked)
     try:
-        _save_result(a.result, found)
+        _save_result(a.result, marked)
     except OSError:
         _remove_quietly(Path(a.result))
-    return result.emit(found)
+    return result.emit(marked)

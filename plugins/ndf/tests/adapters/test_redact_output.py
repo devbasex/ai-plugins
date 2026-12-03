@@ -34,3 +34,37 @@ def test_diagnostics_without_credentials_keep_their_positions():
 def test_the_option_name_and_the_rest_of_the_command_stay():
     got = redact_output(f"check --token {PLAIN} --strict")
     assert got.startswith("check --token ") and got.endswith(" --strict")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'deploy --db-password "ab\\"{PLAIN}" --strict',
+        f'check --token="ab\\"cd {PLAIN}"',
+        f'check --token pre"{PLAIN} more" --strict',
+        f"check --token ab\\ {PLAIN} --strict",
+        f'GH_TOKEN="ab\\"{PLAIN}" run',
+        f"GH_TOKEN=pre'x {PLAIN}' run",
+    ],
+)
+def test_the_whole_shell_word_of_a_quoted_or_escaped_value_is_hidden(text):
+    """二重引用符の中のエスケープ・引用符の外のエスケープ・つなげた引用を、シェルと同じく 1 語の値として伏せる（r5-1）。"""
+    got = redact_output(text)
+    assert PLAIN not in got
+    if text.endswith(" --strict"):
+        assert got.endswith(" --strict")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'check --token "ab {PLAIN} --strict',
+        f"check --token 'ab\n{PLAIN}\nnext line",
+        f'GH_TOKEN="ab\\"{PLAIN} run',
+        f"check --token ab{PLAIN}\\",
+    ],
+)
+def test_a_value_whose_end_cannot_be_found_hides_everything_after_the_option(text):
+    """引用符が閉じず値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1）。"""
+    got = redact_output(text)
+    assert PLAIN not in got and "--strict" not in got and "next line" not in got

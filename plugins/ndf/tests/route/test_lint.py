@@ -74,6 +74,11 @@ def configure(work: SimpleNamespace, suites: list[dict[str, str]], **test: Any) 
     (work.root / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, **test}}), encoding="utf-8")
 
 
+def lint_result(status: str) -> dict[str, Any]:
+    """前の回の `ndf route lint` が書いた結果。"""
+    return {"tool": "route", "status": status, "summary": "s", "items": [], "metrics": {"lint": True}}
+
+
 def run(work: SimpleNamespace, script: Script, capsys, last_result, probe=lambda _cwd: None):  # noqa: ANN001
     code = lint.cmd_lint(work.args, runner=script, clock=script.clock, probe=probe)
     return code, last_result(capsys.readouterr().out)
@@ -433,7 +438,7 @@ def test_a_cause_log_that_cannot_be_removed_stops_instead_of_saying_ok(work, cap
     configure(work, [suite("a")])
     Path(work.args.causes_log).mkdir()  # ファイルでないので消せない
     Path(work.args.result).parent.mkdir(parents=True)
-    Path(work.args.result).write_text(json.dumps({"tool": "route", "status": "ok", "summary": "s"}))  # 前の回の結果
+    Path(work.args.result).write_text(json.dumps(lint_result("ok")))  # 前の回の結果
     code = lint.cmd_lint(work.args, runner=Script(Clock(), {}), clock=Clock(), probe=lambda _c: None)
     found = last_result(capsys.readouterr().out)
     assert code != 0 and found["cause"]["kind"] == "precondition"
@@ -841,7 +846,7 @@ def test_a_read_only_previous_result_is_left_as_it_is(work, capsys, last_result)
     configure(work, [suite("a")])
     out = Path(work.args.result)
     out.parent.mkdir(parents=True)
-    out.write_text(json.dumps({"tool": "route", "status": "ok", "summary": "s"}))
+    out.write_text(json.dumps(lint_result("ok")))
     out.chmod(0o444)
     try:
         code, found = run(work, Script(Clock(), {}), capsys, last_result)
@@ -854,7 +859,7 @@ def test_a_previous_ndf_result_is_replaced(work, capsys, last_result):
     configure(work, [suite("a")])
     out = Path(work.args.result)
     out.parent.mkdir(parents=True)
-    out.write_text(json.dumps({"tool": "route", "status": "stopped", "summary": "s"}))
+    out.write_text(json.dumps(lint_result("stopped")))
     code, _ = run(work, Script(Clock(), {}), capsys, last_result)
     assert code == 0 and json.loads(out.read_text())["status"] == "ok"
 
@@ -908,7 +913,7 @@ def test_a_failed_publish_removes_only_the_files_this_run_made(work, monkeypatch
     monkeypatch.setattr(lint, "_save_result", saved)
     assert lookalike.read_text() == "利用者のファイル\n"
     assert (work.logs / "passed.json").read_text() == stamp  # 書き込む前に失敗した。前の記録は残る
-    assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == ["passed.json", "passed.json.pending"]
+    assert sorted(p.name for p in work.logs.iterdir() if p.is_file()) == sorted([lint.HMAC_KEY_FILE, "passed.json", "passed.json.pending"])
 
 
 def _left_by(out: Path, pid: int, text: str = "") -> Path:
