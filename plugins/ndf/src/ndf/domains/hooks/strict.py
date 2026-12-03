@@ -86,6 +86,8 @@ _METHOD_FLAGS = frozenset({"--merge", "--squash", "--rebase"})
 _SHORT_METHOD_FLAGS = {"-m": "--merge", "-s": "--squash", "-r": "--rebase"}
 # pflag の真偽値の引数が真と読む値（`strconv.ParseBool`。`--flag=値` の値）
 _PFLAG_TRUE = frozenset({"1", "t", "T", "true", "TRUE", "True"})
+# GitHub CLI が 1 つしか受けない、自動マージとマージの条件の指定（`gh pr merge` の引数の検査）
+_EXCLUSIVE_FLAGS = ("--auto", "--disable-auto", "--admin")
 # `-R`・`--repo`
 _REPO_FLAGS = frozenset({"-R", "--repo"})
 # シェルの展開なしに 1 つに決まる対象（番号・github.com の PR の URL・`<所有者>:<ブランチ>`・ブランチ名）とマージ先
@@ -276,7 +278,7 @@ def _unreadable_script_denial(words: List[str]) -> Optional[Verdict]:
 
 def _reads_stdin(words: List[str]) -> bool:
     """シェルがスクリプトを標準入力から読むか（スクリプトのファイルの引数が無いか、`-s` を持つ）。"""
-    it = iter(_without_redirections(words[1:]))
+    it = iter(words[1:])  # リダイレクトは字句を読むときに外してある（strict_shell）
     for word in it:
         if word in ("-o", "+o"):
             next(it, None)
@@ -285,23 +287,6 @@ def _reads_stdin(words: List[str]) -> bool:
         elif not word.startswith(("-", "+")):
             return False
     return True
-
-
-def _without_redirections(words: List[str]) -> List[str]:
-    """リダイレクト（`<<`・`<<<`・`<`・`>&` など）とその対象の語を外した語。
-
-    `2>` のファイル記述子の数字は、字句を読む `strict_shell` が隣接を見て先に外す（空白を挟んだ数字は引数のまま残る）。
-    """
-    kept: List[str] = []
-    skip = False
-    for word in words:
-        if skip:
-            skip = False
-        elif word and set(word) <= set("<>&"):
-            skip = True
-        else:
-            kept.append(word)
-    return kept
 
 
 def _inner_denial(ctx: ShellContext, raw: List[str], words: List[str], depth: int) -> Optional[Verdict]:
@@ -528,30 +513,42 @@ def _merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[Mer
     words = _command_words(words)
     if not words or os.path.basename(words[0]) != "gh":
         return None
-    # リダイレクト（`2>/dev/null` の `2`・`>`・`/dev/null`）を引数と取り違えない
-    positional, flags = _split_args(_without_redirections(words[1:]))
+    # リダイレクト（`2>/dev/null`）は字句を読むときに外してある。引用した `'>'` は位置引数として残る（strict_shell）
+    positional, flags = _split_args(words[1:])
     if positional[:2] != ["pr", "merge"]:
         return None
     host, repo = _split_repo(gh_repo)
     match_head: Optional[str] = None
-    method: Optional[str] = None
-    unsupported: Dict[str, None] = {}
+    valued: Dict[str, None] = {}
+    switches: Dict[str, Optional[str]] = {}
     for name, value in flags:
         if name in _REPO_FLAGS:
             host, repo = _split_repo(value)
         elif name == "--match-head-commit":
             match_head = value
-        elif name in _METHOD_FLAGS and _switch(value) is None and method in (None, name[2:]):
-            method = name[2:]
+        elif name in _VALUE_FLAGS:
+            valued[name] = None  # 値を取る指定は名前だけ（本文などを案内に写さない）
         else:
-            # 値を取らない指定は実効値を残す（`--disable-auto=false` は解除ではない）。値を取る指定は名前だけ（本文などを写さない）
-            unsupported[name if name in _VALUE_FLAGS or _switch(value) is None else f"{name}={value}"] = None
+            switches[name] = _switch(value)  # pflag と同じく、同じ指定は後の値で上書きする
+    method, unsupported = _effective_switches(switches)
     targets = positional[2:]
     for url in map(_URL_RE.match, targets):
         if url:
             host, repo = url.group(1).lower(), url.group(2)
             break
-    return MergeCall(repo, host, targets[0] if targets else None, match_head, method, tuple(unsupported), tuple(targets[1:]))
+    return MergeCall(repo, host, targets[0] if targets else None, match_head, method, (*valued, *unsupported), tuple(targets[1:]))
+
+
+def _effective_switches(switches: Dict[str, Optional[str]]) -> Tuple[Optional[str], List[str]]:
+    """値を取らない指定の最後の値（真なら None）から、マージの方式と、`ndf ci merge` で表せない指定を決める。
+
+    方式は真の方式の指定がちょうど 1 つのときだけ。表せない指定は、真なら名前（`--disable-auto`）、偽や読めない値なら
+    `名前=値`（`--disable-auto=false` は解除ではない）で返す。
+    """
+    methods = [name for name, value in switches.items() if name in _METHOD_FLAGS and value is None]
+    method = methods[0][2:] if len(methods) == 1 else None
+    unsupported = [name if value is None else f"{name}={value}" for name, value in switches.items() if not (method and name == methods[0])]
+    return method, unsupported
 
 
 def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None, gh_config: Optional[Path] = None) -> Optional[Verdict]:
@@ -650,25 +647,40 @@ def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
 def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
     """操作か接続先のために `ndf ci merge` を示せない案内（自動マージの解除・別のホスト・ホストを決められない）。無ければ None。
 
-    自動マージの解除はマージではないので、接続先によらず先に伝え、マージを勧めない。
+    自動マージの解除はマージではないので、接続先によらず先に伝え、マージを勧めない。GitHub CLI が同時に受けない指定
+    （`--auto`・`--disable-auto`・`--admin`）を 2 つ以上書いた呼び出しは引数の誤りで何もしないので、解除もマージも勧めない。
     """
-    if "--disable-auto" in call.unsupported:
+    exclusive = [name for name in _EXCLUSIVE_FLAGS if name in call.unsupported]
+    if len(exclusive) > 1:
+        return (
+            f" GitHub CLI は {'・'.join(_EXCLUSIVE_FLAGS)} を 1 つしか受けず、元の呼び出し（{'・'.join(exclusive)}）は引数の誤りで"
+            "終わり、何もしない。どの操作をするかを決めてから打ち直す。"
+        )
+    if exclusive == ["--disable-auto"]:
         where = f"{host} の" if host else "マージ先のホストの"
         return (
             " 元の呼び出しは自動マージの解除（--disable-auto）で、マージではない。`ndf ci merge` では解除できない。"
             f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
         )
     if host is not None and host != _GITHUB_HOST:
-        return (
-            f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host} なので、"
-            "そのホストの画面か、承認を得た手順でマージする。"
-        )
+        return f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host} である。" + _other_host_way(call)
     if call.repo and host is None:
         return (
             " GitHub CLI が接続するホストを確かめられない（GH_HOST が無く、GitHub CLI の設定の hosts.yml を読めない）。"
             "ホストを含む Pull Request の URL（https://<ホスト>/<所有者>/<リポジトリ>/pull/<番号>）を対象に書いて打ち直す。"
         )
     return None
+
+
+def _other_host_way(call: MergeCall) -> str:
+    """別のホストの PR をマージする手順の案内。`--match-head-commit` があれば、head の一致の条件を保てる手順だけを示す。"""
+    if call.match_head is None:
+        return "そのホストの画面か、承認を得た手順でマージする。"
+    return (
+        f"元の呼び出しは、PR の head が {call.match_head} と一致するときだけマージする。画面のマージボタンはこの条件を確かめないので"
+        "使わない。承認を得たうえで、head の SHA を条件に付けられる手順（REST API の Pull Request のマージに、確かめたコミットの"
+        "完全な SHA を sha として渡す）でマージする。"
+    )
 
 
 def _call_refusal(call: MergeCall, repo: Optional[str]) -> Optional[str]:

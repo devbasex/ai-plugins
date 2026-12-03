@@ -359,6 +359,7 @@ def _auto(tmp_path, command, **kwargs):
         ("gh pr merge -R owner/repo --squash 2>/dev/null 5085", f"{COMMAND} --pr 5085 --method squash"),
         ("gh pr merge -R owner/repo 5085 --squash >out 2>&1  # 記録を残す", f"{COMMAND} --pr 5085 --method squash"),
         ("gh pr merge -R owner/repo --squash 5085 >/dev/null", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo --squash 5085 2>&1>/dev/null", f"{COMMAND} --pr 5085 --method squash"),
     ],
 )
 def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, command, shown):
@@ -433,6 +434,8 @@ def test_a_call_without_the_target_repository_shows_no_command(tmp_path, command
         "gh pr merge -R owner/repo --squash 5085 $EXTRA",
         "gh pr merge -R owner/repo --squash 5085 6000",
         "gh pr merge -R owner/repo --squash 5085 6000 >/dev/null",
+        "gh pr merge -R owner/repo --squash 5085 '>' 6000",
+        "gh pr merge -R owner/repo --squash 5085 ';' 6000",
         "gh pr merge -R owner/repo --squash ５０８５",
         "gh pr merge -R owner/repo/ --squash 5085",
         "gh pr merge -R github.com/owner/repo/ --squash 5085",
@@ -518,6 +521,21 @@ def test_disable_auto_set_to_false_is_not_read_as_disabling(tmp_path):
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash --disable-auto=false 5085")
     assert "自動マージの解除" not in reason and "--disable-auto=false" in reason and "ndf ci merge --repo" not in reason
     assert "マージはせず" in _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto=true 5085")
+    # GitHub CLI と同じく、同じ指定は後の値が有効になる
+    assert "マージはせず" not in _auto(tmp_path, "gh pr merge -R owner/repo --squash --disable-auto --disable-auto=false 5085")
+
+
+def test_flags_that_github_cli_rejects_together_are_guided_to_neither_operation(tmp_path):
+    """`--auto`・`--disable-auto`・`--admin` を同時に書いた呼び出しは GitHub CLI が拒むので、解除もマージも勧めない。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto --auto 5085")
+    assert "引数の誤り" in reason and "マージはせず" not in reason and "ndf ci merge --repo" not in reason
+
+
+def test_another_host_with_a_match_head_commit_keeps_the_head_condition(tmp_path):
+    """別のホストでも、元の `--match-head-commit` の条件を確かめない画面のマージは勧めない。"""
+    command = f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --match-head-commit {SHA}"
+    reason = _auto(tmp_path, command)
+    assert SHA in reason and "マージボタン" in reason and "そのホストの画面か" not in reason
 
 
 @pytest.mark.parametrize(
