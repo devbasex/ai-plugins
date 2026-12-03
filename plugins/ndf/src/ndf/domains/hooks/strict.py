@@ -13,10 +13,11 @@ AI が Bash で直に打つ `gh pr merge` を、マージ先のリポジトリ�
 - サブシェル（`(`…`)`）の中の `cd`・`export` は閉じた後に戻し、パイプラインと裏で走らせる（`&`）コマンドの `cd`・`export` は
   後の文へ持ち越さない（どれも別のシェルで走る）。対にならない `)` の後は作業ディレクトリを決められない
 - マージ先の初期値は hook の起動時の環境変数 `GH_REPO`（Bash の Tool と同じセッションの環境）
-- シェルの字句は `shlex` で読む。読めない・設定を読めないときは止める（自分の失敗で止める側へ倒す）
+- シェルの字句は `strict_shell` が Bash の規則で読む。読めない・設定を読めないときは止める（自分の失敗で止める側へ倒す）
 - マージ先は Pull Request の URL（`gh pr merge https://github.com/<owner>/<repo>/pull/<番号>`）からも決める
 - 制御構文の語（`if` / `then` / `do` など）と包む語（`env -i`・`sudo -u x`・`xargs` など）の後ろのコマンドも読み、
-  `bash -c` / `sh -c` / `eval` の引数とコマンド置換（`$(...)`・`` `...` ``）は中のスクリプトとして読み直す
+  `bash -c` / `sh -c` / `eval` の引数と、Bash が実行する置換（`$(...)`・`` `...` ``・プロセス置換・引用しないヒアドキュメントの
+  本文の置換）は中のスクリプトとして読み直す
 - `-c` 無しで起動したシェル（標準入力・ヒアドキュメント・ファイルからスクリプトを読む）と `source`・`.` は中を読めないので止める
 
 標準ライブラリだけで書く。環境が無いときのエントリポイント（システムの `python3`）も、依存の import より先にこれを呼ぶ。
@@ -97,6 +98,11 @@ _LITERAL_TARGET = re.compile(
     r"[0-9]+|https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+|(?:[A-Za-z0-9._-]+:(?!/))?[A-Za-z0-9._/][A-Za-z0-9._/-]*"
 )
 _LITERAL_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+# 別のホストの、シェルの展開なしに 1 つに決まる PR の URL とホスト
+_LITERAL_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+")
+_LITERAL_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]+)?")
+# シェルが展開しうる字（変数・置換・ブレース・ワイルドカード・チルダ）。真偽値の指定の値にあれば、展開後の値を確かめられない
+_EXPANDABLE = re.compile(r"[$`{}*?\[~]")
 # 元の `--match-head-commit` として引き継げる、完全な SHA
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # hook の入力の、Tool の引数のキー（`context.HookContext.tool_input` も読む）
@@ -120,7 +126,8 @@ class MergeCall(NamedTuple):
     `repo` は Pull Request の URL・`-R`・`--repo`・`GH_REPO` の `owner/repo`（無ければ None）、`host` はそれに書いたホスト、
     `target` は対象（番号・URL・ブランチ名）、`match_head` は `--match-head-commit` の値、`method` はマージの方式
     （`merge`・`squash`・`rebase`）、`unsupported` は `ndf ci merge` で表せない指定の名前、`extra` は対象の後ろに残った
-    引数（GitHub CLI は対象を 1 つしか受けない）、`invalid` は GitHub CLI が真偽値として読めない値を書いた指定（`--squash=on`）。
+    引数（GitHub CLI は対象を 1 つしか受けない）、`invalid` は GitHub CLI が真偽値として読めない値を書いた指定（`--squash=on`）、
+    `unexpanded` はシェルが展開する値を書いた真偽値の指定（`--squash=$X`。展開後の値を hook は確かめられない）。
     """
 
     repo: Optional[str]
@@ -131,6 +138,7 @@ class MergeCall(NamedTuple):
     unsupported: Tuple[str, ...] = ()
     extra: Tuple[str, ...] = ()
     invalid: Tuple[str, ...] = ()
+    unexpanded: Tuple[str, ...] = ()
 
 
 class ShellContext(NamedTuple):
@@ -182,6 +190,11 @@ def _script_denial(text: str, ctx: ShellContext, depth: int) -> Optional[Verdict
         return deny(f"入れ子のスクリプトが深く、本番チャネルへのマージかを確かめられない。{_MERGE_HELP}")
     try:
         parts = list(strict_shell.parts(text))
+    except strict_shell.ShellSyntaxError as error:
+        return deny(
+            f"リダイレクト（{error.operator}）の後ろに転送先が無く、Bash は構文の誤りで実行しない。"
+            f"{error.operator} の後ろに転送先（ファイル名など）を書いて打ち直す。"
+        )
     except ValueError:
         return deny(f"シェルの字句を読めず、本番チャネルへのマージかを確かめられない。{_MERGE_HELP}")
     return _first_denial(parts, ctx, depth)
@@ -202,12 +215,11 @@ def _first_denial(parts: List[Union[List[str], str]], ctx: ShellContext, depth: 
         if isinstance(raw, str):
             ctx = _subshell_step(raw, saved, ctx)
             continue
-        # リダイレクトの転送先はコマンドの引数ではないが、中のコマンド置換は実行されるので先に検査する（cd の文でも）
-        targets = [word for word in raw if isinstance(word, strict_shell.Redirect)]
-        verdict = _inner_denial(ctx, targets, [], depth) if targets else None
+        # 語と転送先の置換は Bash が実行するので、文の種類によらず先に検査する（cd の文・転送先・ヒアドキュメントの本文でも）
+        verdict = _scripts_denial(ctx, _substitutions(raw), depth)
         if verdict is not None:
             return verdict
-        raw = [word for word in raw if not isinstance(word, strict_shell.Redirect)] if targets else raw
+        raw = [word for word in raw if not isinstance(word, strict_shell.Redirect)]
         if not raw:
             continue
         words = _command_words(raw)
@@ -218,7 +230,7 @@ def _first_denial(parts: List[Union[List[str], str]], ctx: ShellContext, depth: 
             continue
         # 文の前の一時的な代入（`GH_REPO=x gh ...`）はその文だけの環境にし、後の文へ持ち越さない
         call_ctx = _assigned_ctx(ctx, raw[: len(raw) - len(words)])
-        verdict = _statement_denial(call_ctx, raw, words, depth)
+        verdict = _statement_denial(call_ctx, words, depth)
         if verdict is not None:
             return verdict
     return None
@@ -233,9 +245,9 @@ def _subshell_step(raw: str, saved: List[ShellContext], ctx: ShellContext) -> Sh
     return ctx
 
 
-def _statement_denial(ctx: ShellContext, raw: List[str], words: List[str], depth: int) -> Optional[Verdict]:
+def _statement_denial(ctx: ShellContext, words: List[str], depth: int) -> Optional[Verdict]:
     """文 1 つの判定（読めないスクリプト → 中のスクリプト → `gh pr merge` の呼び出しの順）。止めなければ None。"""
-    return _unreadable_script_denial(words) or _inner_denial(ctx, raw, words, depth) or _call_verdict(ctx, words)
+    return _unreadable_script_denial(words) or _inner_denial(ctx, words, depth) or _call_verdict(ctx, words)
 
 
 def _moved(ctx: ShellContext, raw: List[str], words: List[str]) -> Optional[ShellContext]:
@@ -300,9 +312,14 @@ def _reads_stdin(words: List[str]) -> bool:
     return True
 
 
-def _inner_denial(ctx: ShellContext, raw: List[str], words: List[str], depth: int) -> Optional[Verdict]:
-    """`bash -c`・`eval`・コマンド置換の中のスクリプトの判定。中に `gh` と `merge` が無ければ None。"""
-    for inner in _inner_scripts(raw, words):
+def _inner_denial(ctx: ShellContext, words: List[str], depth: int) -> Optional[Verdict]:
+    """`bash -c`・`eval` の中のスクリプトの判定。中に `gh` と `merge` が無ければ None。"""
+    return _scripts_denial(ctx, _inner_scripts(words), depth)
+
+
+def _scripts_denial(ctx: ShellContext, scripts: List[str], depth: int) -> Optional[Verdict]:
+    """中のスクリプトの並びのうち、最初に止めるものの判定。`gh` と `merge` を含まないスクリプトは読まない。"""
+    for inner in scripts:
         if _mentions_merge(inner):
             verdict = _script_denial(inner, ctx, depth + 1)
             if verdict is not None:
@@ -311,27 +328,12 @@ def _inner_denial(ctx: ShellContext, raw: List[str], words: List[str], depth: in
 
 
 def _substitutions(raw: List[str]) -> List[str]:
-    """コマンド置換（`$(...)`・`` `...` ``）を区切りに変えた語。引用の無い `` ` `` が語をまたげば、閉じるまでの語をつなぐ。"""
+    """語と転送先で Bash が実行する置換の中のスクリプト（字句を読むときに `strict_shell.Word.scripts` へ入れたもの）。"""
+    return [script for word in raw for script in getattr(word, "scripts", ())]
+
+
+def _inner_scripts(words: List[str]) -> List[str]:
     found: List[str] = []
-    pending: Optional[List[str]] = None
-    for word in raw:
-        odd = word.count("`") % 2 == 1
-        if pending is not None:
-            pending.append(word)
-            if odd:
-                found.append(" ".join(pending))
-                pending = None
-        elif odd:
-            pending = [word]
-        elif "`" in word or "$(" in word:
-            found.append(word)
-    if pending is not None:
-        found.append(" ".join(pending))
-    return [re.sub(r"\$\(|[`()]", " ; ", w) for w in found]
-
-
-def _inner_scripts(raw: List[str], words: List[str]) -> List[str]:
-    found = _substitutions(raw)
     head = os.path.basename(words[0]) if words else ""
     if head == "eval":
         found.append(" ".join(words[1:]))
@@ -546,6 +548,7 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
     valued: Dict[str, None] = {}
     switches: Dict[str, Optional[str]] = {}
     invalid: List[str] = []
+    unexpanded: List[str] = []
     for name, value in flags:
         if name in _REPO_FLAGS:
             host, repo = _split_repo(value)
@@ -554,11 +557,12 @@ def _merge_flags(flags: List[Tuple[str, Optional[str]]], repo_of_env: Tuple[Opti
         elif name in _VALUE_FLAGS:
             valued[name] = None  # 値を取る指定は名前だけ（本文などを案内に写さない）
         elif value is not None and value not in _PFLAG_TRUE | _PFLAG_FALSE:
-            invalid.append(f"{name}={value}")  # pflag は読めない値で引数の誤りを返し、後の指定で上書きしない
+            # pflag は読めない値で引数の誤りを返し、後の指定で上書きしない。展開する値は、展開後が読めるかを確かめられない
+            (unexpanded if _EXPANDABLE.search(value) else invalid).append(f"{name}={value}")
         else:
             switches[name] = _switch(value)  # pflag と同じく、同じ指定は正しく読めた後の値で上書きする
     method, unsupported = _effective_switches(switches)
-    return MergeCall(repo, host, None, match_head, method, (*valued, *unsupported), (), tuple(invalid))
+    return MergeCall(repo, host, None, match_head, method, (*valued, *unsupported), (), tuple(invalid), tuple(unexpanded))
 
 
 def _effective_switches(switches: Dict[str, Optional[str]]) -> Tuple[Optional[str], List[str]]:
@@ -667,15 +671,25 @@ def _guide(call: MergeCall, repo: Optional[str], host: Optional[str]) -> str:
 
 
 def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
-    """操作か接続先のために `ndf ci merge` を示せない案内（自動マージの解除・別のホスト・ホストを決められない）。無ければ None。
+    """GitHub CLI が引数の誤りで終える呼び出しと、操作か接続先のために `ndf ci merge` を示せない呼び出しの案内。無ければ None。
 
-    自動マージの解除はマージではないので、接続先によらず先に伝え、マージを勧めない。GitHub CLI が同時に受けない指定
-    （`--auto`・`--disable-auto`・`--admin`）を 2 つ以上書いた呼び出しは引数の誤りで何もしないので、解除もマージも勧めない。
+    GitHub CLI と同じ順に照らす。指定の値の読み取り（pflag）、位置引数の数（cobra の `Args`）、同時に受けない指定の順で
+    引数の誤りを見てから、自動マージの解除と接続先を見る。引数の誤りで何もしない呼び出しには、解除もマージも勧めない。
     """
     if call.invalid:
         return (
             f" 元の呼び出しの {'・'.join(call.invalid)} は、GitHub CLI が真偽値として読めない値で、元の呼び出しは引数の誤りで終わり、"
             "何もしない。値を直してから打ち直す。"
+        )
+    if call.unexpanded:
+        return (
+            f" 元の呼び出しの {'・'.join(call.unexpanded)} は、値をシェルが展開するので、hook は GitHub CLI が受け取る値を確かめられない。"
+            "その指定を、値を付けない形（真のとき）か、外した形（偽のとき）で書いて打ち直す。"
+        )
+    if call.extra:
+        return (
+            f" 対象の後ろに引数（{'・'.join(call.extra)}）が残っている。GitHub CLI は対象を 1 つしか受けず、2 つ以上なら引数の誤りで"
+            "終わり、何もしない。展開される値なら展開後の数を確かめられない。Pull Request の番号か URL を 1 つだけ書いて打ち直す。"
         )
     exclusive = [name for name in _EXCLUSIVE_FLAGS if name in call.unsupported]
     if len(exclusive) > 1:
@@ -690,7 +704,7 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
             f"マージはせず、{where} Pull Request の画面で自動マージを解除する（Disable auto-merge）。"
         )
     if host is not None and host != _GITHUB_HOST:
-        return f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host} である。" + _other_host_way(call)
+        return f" `ndf ci merge` は github.com の Pull Request だけを扱う。マージ先のホストは {host} である。" + _other_host_way(call, host)
     if call.repo and host is None:
         return (
             " GitHub CLI が接続するホストを確かめられない（GH_HOST が無く、GitHub CLI の設定の hosts.yml を読めない）。"
@@ -699,27 +713,41 @@ def _host_refusal(call: MergeCall, host: Optional[str]) -> Optional[str]:
     return None
 
 
-def _other_host_way(call: MergeCall) -> str:
-    """別のホストの PR をマージする手順の案内。`--match-head-commit` があれば、head の一致の条件を保てる手順だけを示す。
+def _other_host_way(call: MergeCall, host: str) -> str:
+    """別のホストの PR をマージする手順の案内。対象と元の操作が確定したときだけ、代わりの手順を示す。
 
-    条件を確かめる順は `_call_refusal` と同じで、完全な SHA かを先に照らす。代わりの手順（REST API のマージ）は、元の呼び出しが
-    直接のマージと同じ操作だと確かめられ（表せない指定・余分な引数が無い）、方式も引き継げるときだけ示す。
+    別のホストでは、完全な SHA かを先に照らし、その後に引き継げない指定、対象とマージ先を照らす。`--match-head-commit` が
+    あれば、head の一致の条件を保てる手順だけを示す。GitHub CLI はマージ先が merge queue を必須にしていればキューに入れるが、
+    hook はその設定を確かめられないので、REST API の直接のマージは、キューが必須でないと確かめたときの手順としてだけ示す。
     """
-    if call.match_head is None:
-        return "そのホストの画面か、承認を得た手順でマージする。"
-    if not _FULL_SHA.fullmatch(call.match_head.lower()):
+    if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
         return (
             f"--match-head-commit {call.match_head} は完全な SHA（40 桁）ではなく、元の呼び出しは head と一致せずマージされない。"
             "確かめたコミットの完全な SHA（40 桁）を --match-head-commit に書いて打ち直す。"
         )
-    condition = f"元の呼び出しは、PR の head が {call.match_head} と一致するときだけマージする。画面のマージボタンはこの条件を確かめないので使わない。"
-    others = [*call.unsupported, *call.extra]
-    if others:
+    if call.unsupported:
         return (
-            condition + f"元の呼び出しの指定（{'・'.join(others)}）のため、直接のマージと同じ操作だと確かめられず、代わりの手順は示さない。"
+            f"元の呼び出しの指定（{'・'.join(call.unsupported)}）のため、直接のマージと同じ操作だと確かめられず、代わりの手順は示さない。"
+            "マージするなら、これらの指定を外して打ち直す。"
         )
+    if call.target is None:
+        return "対象を省いた呼び出しは、作業中のブランチの設定が追跡する Pull Request を対象にする。Pull Request の URL を補って打ち直す。"
+    target_fixed = _LITERAL_TARGET.fullmatch(call.target) or _LITERAL_URL.fullmatch(call.target)
+    if not (target_fixed and call.repo and _LITERAL_REPO.fullmatch(call.repo) and _LITERAL_HOST.fullmatch(host)):
+        return (
+            "対象かマージ先に、変数・ブレース・ワイルドカードなどシェルが展開しうる記号か、案内で扱えない文字・形がある。"
+            "Pull Request の URL を、それらを使わずに書いて打ち直す。"
+        )
+    if call.match_head is None:
+        return "そのホストの画面か、承認を得た手順でマージする。"
     method = f"merge_method に {call.method}" if call.method else "merge_method に選んだ方式（元の呼び出しは方式を選んでいない）"
-    return condition + (f"承認を得たうえで、REST API の Pull Request のマージに、sha に {call.match_head}、{method} を渡してマージする。")
+    return (
+        f"元の呼び出しは、PR の head が {call.match_head} と一致するときだけマージする。画面のマージボタンはこの条件を確かめないので使わない。"
+        "マージ先のブランチが merge queue を必須にしていると、GitHub CLI は直接マージせずにキューへ入れ、方式もキューの設定に従う。"
+        "hook はその設定を確かめられないので、REST API の直接のマージを元の呼び出しと同じ操作としては示さない。"
+        "マージ先のブランチの設定で merge queue が必須でないと確かめたときだけ、承認を得たうえで、REST API の Pull Request のマージに、"
+        f"sha に {call.match_head}、{method} を渡してマージする。必須なら、承認を得た手順でキューへ入れる。"
+    )
 
 
 def _call_refusal(call: MergeCall, repo: Optional[str]) -> Optional[str]:
@@ -728,11 +756,6 @@ def _call_refusal(call: MergeCall, repo: Optional[str]) -> Optional[str]:
         return (
             f" 元の呼び出しの指定（{'・'.join(call.unsupported)}）は `ndf ci merge` で表せず、同じ条件でマージできない。"
             "マージするなら、これらの指定を外して打ち直す。"
-        )
-    if call.extra:
-        return (
-            f" 対象の後ろに引数（{'・'.join(call.extra)}）が残っている。GitHub CLI は対象を 1 つしか受けず、展開される値なら展開後を"
-            "確かめられない。Pull Request の番号か URL を 1 つだけ書いて打ち直す。"
         )
     if call.match_head is not None and not _FULL_SHA.fullmatch(call.match_head.lower()):
         return (

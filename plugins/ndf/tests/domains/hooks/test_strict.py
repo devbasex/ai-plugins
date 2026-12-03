@@ -198,6 +198,55 @@ def test_a_multiline_here_string_does_not_stop_the_reading(tmp_path):
     assert _check(repo, "cat <<< 'a\nb'; gh pr merge 5085 --squash") is None
 
 
+@pytest.mark.parametrize("target", ["$(echo log)", "<(echo log)", ">(tee log)"])
+def test_a_substitution_in_a_redirection_target_keeps_the_options_after_it(tmp_path, target):
+    """転送先の置換の括弧を文の区切りと読まず、後ろの `--match-head-commit` を同じ呼び出しに残す。"""
+    reason = _auto(tmp_path, f"gh pr merge -R owner/repo 5085 --squash > {target} --match-head-commit abc1234")
+    assert "40 桁" in reason and "ndf ci merge --repo" not in reason
+
+
+def test_a_backquoted_substitution_in_a_redirection_target_is_inspected_as_a_whole(tmp_path):
+    """引用しない転送先のバッククォートの置換は、空白で切らずに全体を中のスクリプトとして検査する。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = _check(repo, "echo ok >`gh pr merge -R other/x 1 --squash`")
+    assert got is not None and "`ndf ci merge --repo other/x --pr 1 --method squash`" in got.reason
+
+
+@pytest.mark.parametrize("command", ["cat <<< 'echo $(gh pr merge 5)'", "echo '`gh pr merge 5`' >out", "echo \\$\\(gh pr merge 5\\) >out"])
+def test_substitutions_that_bash_does_not_run_are_not_inspected(tmp_path, command):
+    """単一引用とエスケープの中の置換は Bash が実行しないので、コマンドの例として通す。"""
+    assert _check(make_repo(tmp_path / "r", deliveries=AUTO), command) is None
+
+
+@pytest.mark.parametrize("command", ["gh pr merge -R owner/repo 5085 --squash >", "gh pr merge -R owner/repo 5085 --squash > ; echo x"])
+def test_a_redirection_without_a_target_is_a_syntax_error(tmp_path, command):
+    """転送先の語が無いリダイレクトは Bash が構文の誤りで実行しないので、コマンドを示さず書き直す箇所を伝える。"""
+    reason = _auto(tmp_path, command)
+    assert "構文の誤り" in reason and "転送先" in reason and "ndf ci merge --repo" not in reason
+
+
+def test_substitutions_in_an_unquoted_heredoc_body_are_inspected(tmp_path):
+    """終わりの語を引用しないヒアドキュメントの本文の置換は Bash が実行するので検査し、引用したときは検査しない。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = _check(repo, "cat <<EOF\nx $(gh pr merge -R other/x 1 --squash)\nEOF")
+    assert got is not None and "--repo other/x --pr 1" in got.reason
+    assert _check(repo, "cat <<'EOF'\nx $(gh pr merge -R other/x 1 --squash)\nEOF") is None
+    assert _check(repo, "cat <<EOF\nx \\$(gh pr merge -R other/x 1 --squash)\nEOF") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<EOF\ngh pr merge -R owner/repo 1 --squash\nE\\\nOF\ngh pr merge -R owner/repo 3 --squash\nEOF",
+        "cat <<$'EOF'\ngh pr merge -R owner/repo 1 --squash\nEOF\ngh pr merge -R owner/repo 3 --squash\n$EOF",
+    ],
+)
+def test_the_heredoc_ends_at_the_logical_line_and_the_unquoted_delimiter(tmp_path, command):
+    """引用しない終わりの行はバックスラッシュと改行でつないで照らし、`$'EOF'` は `EOF` で閉じる。本文の PR ではなく後ろの PR で止める。"""
+    reason = _auto(tmp_path, command)
+    assert "--pr 3 " in reason and "--pr 1 " not in reason
+
+
 def test_other_tools_and_events_are_not_judged(tmp_path):
     repo = make_repo(tmp_path / "r", deliveries=AUTO)
     payload = bash(repo, "gh pr merge 1")
@@ -599,6 +648,40 @@ def test_another_host_shows_the_rest_api_only_when_the_condition_is_kept(tmp_pat
     """別のホストでも、完全な SHA を先に求め、直接のマージと同じ操作だと確かめられないときは REST API のマージを勧めない。"""
     reason = _auto(tmp_path, command)
     assert refused in reason and "REST API" not in reason
+
+
+@pytest.mark.parametrize(
+    "command, refused",
+    [
+        ("gh pr merge https://ghe.example.com/owner/repo/pull/5085 --auto", "--auto"),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash", "対象を省いた"),
+        (f'gh pr merge -R ghe.example.com/owner/repo --squash "$PR" --match-head-commit {SHA}', "展開しうる"),
+        ("gh pr merge -R ghe.example.com/owner/repo --squash 5085 6000", "1 つだけ"),
+    ],
+)
+def test_another_host_shows_no_way_until_the_target_and_the_operation_are_fixed(tmp_path, command, refused):
+    """別のホストでも、自動マージの予約・対象の省略・展開する対象・余分な引数では、画面のマージも REST API も勧めない。"""
+    reason = _auto(tmp_path, command)
+    assert refused in reason and "REST API の Pull Request のマージに" not in reason and "そのホストの画面か" not in reason
+
+
+def test_another_host_shows_the_rest_api_only_for_a_branch_without_a_required_merge_queue(tmp_path):
+    """GitHub CLI は merge queue が必須のマージ先ではキューに入れるので、REST API の直接のマージはキューが必須でないときだけ示す。"""
+    reason = _auto(tmp_path, f"gh pr merge https://ghe.example.com/owner/repo/pull/5085 --squash --match-head-commit {SHA}")
+    assert "merge queue が必須でないと確かめたときだけ" in reason and "キューへ入れる" in reason
+
+
+def test_two_targets_are_an_argument_error_before_disabling_auto_merge(tmp_path):
+    """GitHub CLI は位置引数の数を先に検査するので、対象が 2 つの `--disable-auto` に自動マージの解除を案内しない。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto 5085 6000")
+    assert "1 つだけ" in reason and "マージはせず" not in reason
+
+
+@pytest.mark.parametrize("value", ["$X", '"$X"', "${X}"])
+def test_a_flag_value_from_a_shell_variable_asks_for_a_literal(tmp_path, value):
+    """シェル変数で渡した真偽値は、読めない値と断定せず、リテラルの形で書き直すよう求める。"""
+    reason = _auto(tmp_path, f"gh pr merge -R owner/repo --disable-auto={value} 5085")
+    assert "展開" in reason and "値を付けない形" in reason and "真偽値として読めない" not in reason and "マージはせず" not in reason
 
 
 @pytest.mark.parametrize(
