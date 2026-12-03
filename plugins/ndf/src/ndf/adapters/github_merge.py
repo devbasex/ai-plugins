@@ -105,6 +105,8 @@ VERIFY_QUERY = verify_query()
 MERGE_QUEUE_VERIFY_QUERY = queue_verify_query()
 # 確かめの照会に並べるバージョンの本文の別名の接頭辞（`v0`・`v1`…。`GitHubError.paths` が指す別名の見分けに使う）
 VERSION_ALIAS = "v"
+# `partial_repo` が応答に足す、誤りが指した別名の並びのキー（`__` で始まる名前は GraphQL が予約するので、別名とぶつからない）
+UNREAD_KEY = "__unread"
 
 
 def version_alias(i: int) -> str:
@@ -143,11 +145,13 @@ def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] =
     確認に要る項目は、ベースリポジトリ・マージ先の HEAD・今の設定（`_config_complete`）と、呼び手が `required` で渡す `repository` の
     下のキー（PR など。値が null でもキーがあれば応答に含まれたとみなす）である。"""
     repo = github_pulls.partial_repository(exc)
-    if repo is None or not github_pulls.points_only_at(exc, aliases):
+    wanted = tuple(aliases)
+    if repo is None or not github_pulls.points_only_at(exc, wanted):
         return None
     if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
         return None
-    return repo
+    # 誤りが指した選択の別名を残す（節点が返っても、`file` や本文の取得に失敗したバージョンを読めたものと取り違えない）
+    return {**repo, UNREAD_KEY: tuple({p[1] for p in getattr(exc, "paths", ()) if p is not None})}
 
 
 def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
@@ -159,8 +163,15 @@ def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[st
 
 
 def unread_of(repo: dict, count: int) -> tuple[int, ...]:
-    """確かめの応答 `repo` で、並べた `count` 件のバージョンのうち節点が返らなかった（誤りで読めなかった）位置。"""
-    return tuple(i for i in range(count) if not isinstance(repo.get(version_alias(i)), dict))
+    """確かめの応答 `repo` で、並べた `count` 件のバージョンのうち読めなかった位置。誤りが指した別名（`partial_repo` が残す `UNREAD_KEY`）と、
+    節点が返らなかった別名を数える。誤りの無い `file: null`（ファイルが無いバージョン）は読めたものとする。"""
+    return tuple(i for i in range(count) if _errored(repo, version_alias(i)) or not isinstance(repo.get(version_alias(i)), dict))
+
+
+def _errored(repo: dict, alias: str) -> bool:
+    """`partial_repo` が残した、誤りが指した別名の並びに `alias` があるか。"""
+    found = repo.get(UNREAD_KEY)
+    return isinstance(found, tuple) and alias in found
 
 
 def versions_of(repo: dict, count: int) -> tuple[Optional[str], ...]:
@@ -227,6 +238,13 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
+    # 送信の直前の確かめで止めたとき、キューにある項目を残してよいかを確かめる関数（真なら外さない）。キューに PR があるときだけ呼ぶ（#5133）
+    keep_queue: Optional[Callable[[], bool]] = None
+
+
+def keeps_queue(stop: "MergeOutcome") -> bool:
+    """止めた結果 `stop` が、キューにある項目を残してよいと確かめたか（`keep_queue` が無ければ偽で、これまでどおり外す）。"""
+    return stop.keep_queue is not None and stop.keep_queue()
 
 
 class FileAt(NamedTuple):

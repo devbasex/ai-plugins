@@ -307,8 +307,9 @@ def test_5133_versions_since_does_not_mistake_the_last_a_for_the_held_position()
 class _VersionHub(_Hub):
     """`extra` のバージョンの本文の選択に応じる偽物。`tolerate` を受け取った回数も残す。"""
 
-    def branch_file_with(self, base: str, path: str, selections: dict[str, str], tolerate: Any = ()):
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str], tolerate: Any = (), every_error: bool = False):
         self.tolerated = list(tolerate)
+        self.every_error = every_error
         file, got, unread = super().branch_file_with(base, path, selections)
         got["v0"] = {"file": {"object": {"text": "古いバージョン"}}}
         got["v1"] = None
@@ -322,6 +323,14 @@ def test_5133_read_pair_reads_the_texts_of_the_extra_commits_in_the_same_request
     _, _, selections = hub.asked[0]
     assert 'object(oid: "c9")' in selections["v0"] and 'object(oid: "c8")' in selections["v1"]
     assert pair.versions == ("古いバージョン", None)
+    assert hub.every_error is False
+
+
+def test_5133_the_final_check_of_the_fast_forward_takes_every_error() -> None:
+    """早送りの最終確認（`every_error`）は、`NOT_FOUND` を含むすべての誤りを受け取るよう `branch_file_with` へ渡す。"""
+    hub = _VersionHub(_pull())
+    release_config.read_pair(hub, 7, "main", HEAD, ["c9"], every_error=True)  # type: ignore[arg-type]
+    assert hub.every_error is True
 
 
 def test_5133_read_pair_without_extra_commits_keeps_the_request() -> None:

@@ -181,7 +181,7 @@ class MergeHub:
         return FileAt(self.file_repo or self.repo, text, oid, self.config_tip)
 
     def branch_file_with(
-        self, base: str, path: str, selections: dict[str, str], tolerate: Any = ()
+        self, base: str, path: str, selections: dict[str, str], tolerate: Any = (), every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Any]]:
         """`branch_file` と同じ値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
         HEAD の設定（`object(expression)`）だけに応じ、ほかの選択は None（読めない）にする。"""

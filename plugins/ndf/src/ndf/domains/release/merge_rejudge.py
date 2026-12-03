@@ -6,12 +6,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import NamedTuple, Optional
 
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
-from ndf.adapters.github import GitHub, MergeOutcome, Pull
+from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
 from ndf.contracts import limits
 from ndf.core import branch_strategy, merge_approval, production_merge, release_config
 from ndf.core.production_merge import Verdict
@@ -134,8 +134,19 @@ class Rejudge:
         self._read = tuple(recent)
         return self._read
 
-    def _moved(self, detail: str) -> MergeOutcome:
-        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha)
+    def _moved(self, detail: str, keep_queue: Optional[Callable[[], bool]] = None) -> MergeOutcome:
+        number, head = self._pull.number, self._pull.head_sha
+        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{number} {detail}", head, keep_queue=keep_queue)
+
+    def _approved_entry(self) -> bool:
+        """キューにある項目を残してよいか。今の承認の対象（同じ HEAD・マージ先）への有効な承認の証跡があれば真。
+
+        この送信は止めるが、別の実行が承認を得て入れた項目まで取り消すと、順番を失って入れ直すことになるためである。
+        `GitHub.merge` が、PR がキューにあるときだけ呼ぶ（キューに無ければ照会しない）。証跡を読めなければ偽で、これまでどおり外す。"""
+        try:
+            return approval(self._hub, self._target) is not None
+        except (merge_approval.TrailError, GitHubError):  # noqa: NDF401 ネットワーク: 証跡を読めなければ項目を残さず、外す側へ倒す
+            return False
 
     def _take(self, extra: Sequence[Optional[str]], unread: Collection[int]) -> None:
         """確かめの照会に並べて読んだ本文 `extra` のうち読めた分を、古い側の本文の後ろへ引き継ぐ。読めなかったバージョン（`unread` の位置）の
@@ -150,13 +161,15 @@ class Rejudge:
         工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。
 
         どちらの停止でも、マージキューにある PR は `GitHub.merge` が外す。マージ先が進んだときは、その間のバージョンで工程の PR に変わったかを
-        確かめられないので、承認なしの項目をキューに残さない。今の設定だけで工程の PR と分かれば、マージ先の HEAD を比べる前にそう返す。"""
+        確かめられないので、承認なしの項目をキューに残さない。ただし、項目に今の対象への有効な承認があれば残す（`_approved_entry`）。
+        今の設定だけで工程の PR と分かれば、マージ先の HEAD を比べる前にそう返す。"""
         head = self._pull.head_ref
+        keep = self._approved_entry
         if process_pulls.judge(head, now.text, lambda: None) is process_pulls.Kind.PROCESS:
-            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
+            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）", keep)
         since = self._since
         if since is not None and since.tip != now.tip:
-            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）")
+            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）", keep)
         texts: Optional[list[Optional[str]]] = None
         if since is not None:
             assert self._read is not None  # `before_verify` が `_since` と一緒に決める
@@ -164,7 +177,7 @@ class Rejudge:
             texts = [*since.texts, *self._older, *([None] * len(self._read))]
         kind = process_pulls.judge(head, now.text, lambda: texts)
         if kind is process_pulls.Kind.PROCESS:
-            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
+            return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）", keep)
         return None
 
     def __call__(

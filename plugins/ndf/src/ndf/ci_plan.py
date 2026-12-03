@@ -194,7 +194,8 @@ def strict_fast_forward(
     # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）。並べるのは同じ要求に収まる件数まで
     extra = rejudge.before_verify(release_config.pair_room()) if rejudge.held.outside else ()
     try:
-        again = release_config.read_pair_of(hub, pull, extra)
+        # 最終確認なので、今の設定の取得の誤り（`NOT_FOUND` を含む）を見落とさない
+        again = release_config.read_pair_of(hub, pull, extra, every_error=True)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
     if again.base.oid != pair.base.oid or rejudge.held.bound is not None or rejudge.held.outside:

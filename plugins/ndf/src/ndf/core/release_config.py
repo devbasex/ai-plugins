@@ -91,12 +91,15 @@ def pair_room() -> int:
     return branch_file_room(len(_selections(0, "", "")))
 
 
-def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = ()) -> ConfigPair:
-    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。`extra` は同じ照会に並べて本文を読むコミット。"""
-    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha, extra)
+def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
+    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。`extra` は同じ照会に並べて本文を読むコミット。
+
+    `every_error` は、送信の直前の最終確認（早送り）が渡す。`NOT_FOUND` も誤りとして扱い、今の設定の取得の誤りで返った `file: null` を
+    ファイルが無い応答と取り違えない（`GitHub.graphql` の `every_error`）。"""
+    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha, extra, every_error)
 
 
-def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Sequence[str] = ()) -> ConfigPair:
+def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
     """PR `number` のマージ先 `base_ref` と HEAD `head_sha` の設定・PR の状態・既定のブランチ・従来の保護の最新化の要否を 1 回で読む。
 
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
@@ -105,7 +108,9 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
     for i, sha in enumerate(extra):
         selections[github_merge.version_alias(i)] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
     # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
-    tolerate = {"tolerate": [github_merge.version_alias(i) for i in range(len(extra))]} if extra else {}
+    tolerate: dict[str, Any] = {"tolerate": [github_merge.version_alias(i) for i in range(len(extra))]} if extra else {}
+    if every_error:
+        tolerate["every_error"] = True
     base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
     node = got.get("pull")
     if not isinstance(node, dict):

@@ -779,22 +779,22 @@ class GitHub:
         return github_merge.file_at(self._repository_of(data))
 
     def branch_file_with(
-        self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = ()
+        self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = (), every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Unread]]:
         """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
         返すのは `branch_file` の値、`aliased` と同じ形の辞書（すべての名前をキーに持ち、読めなければ None）、読めなかった
         選択の `Unread` である。1 回の要求に載せる件数の上限（`github.graphql-batch`）には設定も 1 件と数え、最初の要求は設定と
         選択を上限−1 件まで載せる。最初の要求の失敗は `GitHubError` を送出する（設定を読めない）。残りの選択は `aliased_partial`
-        で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。
-        """
+        で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。"""
         names = list(selections)
         first = names[: branch_file_room(0)]
         chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
         variables = {**self._owner_name(), **github_merge.config_variables(base, path)}
+        strict = {"every_error": True} if tolerate or every_error else {}  # 部分応答を使う・最終確認では NOT_FOUND も誤りとして受ける
         try:
-            data = self.graphql(github_pulls.branch_file_query(body), variables, **({"every_error": True} if tolerate else {}))
+            data = self.graphql(github_pulls.branch_file_query(body), variables, **strict)
         except GitHubError as exc:
             # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
             told = {github_pulls.alias(i): k in tolerate for i, k in enumerate(first)}
@@ -967,16 +967,16 @@ class GitHub:
         同じ応答にそろっていれば、その応答を使う（読めないバージョンは None。打ち直さない）。それ以外の誤りは送出する。"""
         commits = expect.before_verify()
         try:
-            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=bool(commits))
+            return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables, every_error=True)
         except GitHubError as exc:
             return github_merge.partial_or_raise(exc, [github_merge.version_alias(i) for i in range(len(commits))], ("pullRequest",))
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。"""
+        マージキューにあれば外す（止めた PR をキューがマージしない）。項目に有効な承認があると確かめた停止（`keeps_queue`）は外さない。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
         node = repo.get("pullRequest")
-        if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
+        if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True and not github_merge.keeps_queue(stop):
             self._leave_queue(node["id"])
         return stop
 

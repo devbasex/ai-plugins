@@ -490,14 +490,59 @@ def test_5133_a_partial_answer_for_a_missing_config_file_is_used() -> None:
     assert out.merged and got == [("A", None)]
 
 
-def test_5133_lined_up_versions_take_every_error_into_account() -> None:
-    """バージョンを並べた確かめの照会は、`NOT_FOUND` を含むすべての誤りの位置で部分応答を使うかを決める（今の設定の誤りを見落とさない）。"""
+def test_5133_the_final_check_takes_every_error_into_account() -> None:
+    """送信の直前の確かめの照会は、バージョンを並べるかによらず、`NOT_FOUND` を含むすべての誤りを受け取る（今の設定の誤りを見落とさない）。"""
     wire = _VersionWire()
     _read_versions(wire)
     assert wire.every_error[-1] is True
     plain = Wire()
     _hub(plain).merge(7, expect_head=HEAD, expect=_expect())
-    assert True not in plain.every_error
+    assert plain.every_error == [True]
+    unchecked = Wire()
+    _hub(unchecked).merge(7, expect_head=HEAD)
+    assert True not in unchecked.every_error
+
+
+def test_5133_a_version_whose_file_failed_under_a_returned_node_is_unread() -> None:
+    """誤りが `v0.file` を指せば、親の節点が返っても読めなかったバージョンとして渡す。誤りの無い `file: null` は読めたものとする。"""
+    error = GitHubError("resource limits")
+    error.paths = (("repository", "v0", "file"),)
+    wire = _VersionWire(error)
+    error.partial["repository"]["v0"] = {"file": None}
+    error.partial["repository"]["v1"] = {"file": None}
+    seen: list[Any] = []
+
+    def rejudge(now: Any, extra: Any = (), unread: Any = ()) -> Optional[MergeOutcome]:
+        seen.append(tuple(unread))
+        return None
+
+    expect = _expect(rejudge)._replace(always=True, before_verify=lambda: ("c9", "c8"))
+    assert _hub(wire).merge(7, expect_head=HEAD, expect=expect).merged
+    assert seen == [(0,)]
+
+
+@pytest.mark.parametrize(("approved", "dequeued"), [(True, []), (False, ["PR_7"])])
+def test_5133_a_queued_entry_with_a_valid_approval_is_kept(approved, dequeued) -> None:
+    """送信の直前の確かめで止めても、キューにある項目に有効な承認があると確かめられれば（`keep_queue`）外さない。無ければ外す。"""
+    wire = Wire(verify=_verify_data(in_queue=True))
+    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=lambda: approved)
+    expect = _expect(lambda now, extra=(), **_: stop)._replace(always=True)
+    out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
+    assert out.kind == github.github_merge.TARGET_MOVED and wire.dequeued_ids == dequeued
+
+
+def test_5133_the_approval_of_an_entry_is_not_checked_outside_the_queue() -> None:
+    """PR がキューに無ければ、項目の承認を確かめない（照会を増やさない）。"""
+    asked: list[int] = []
+
+    def keep() -> bool:
+        asked.append(1)
+        return True
+
+    wire = Wire()
+    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=keep)
+    _hub(wire).merge(7, expect_head=HEAD, expect=_expect(lambda now, extra=(), **_: stop)._replace(always=True))
+    assert asked == [] and wire.dequeued_ids == []
 
 
 def test_5133_versions_that_could_not_be_read_are_passed_to_the_rejudge() -> None:

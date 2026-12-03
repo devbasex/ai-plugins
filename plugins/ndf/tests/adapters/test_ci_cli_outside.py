@@ -361,3 +361,15 @@ def test_5133_a_target_moved_after_the_history_is_checked_against_the_current_se
     assert stop is not None and "承認が要ると分かった" in stop.detail
     moved = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
     assert moved is not None and "更新された" in moved.detail
+
+
+def test_5133_a_moved_stop_keeps_a_queue_entry_only_with_a_valid_approval(monkeypatch) -> None:
+    """マージ先が進んだ停止でも、今の対象への有効な承認があれば、キューの項目を残してよいと返す。無ければ外す側へ倒す。"""
+    hub = _hub(monkeypatch)
+    rejudge = _outside_rejudge(hub)
+    rejudge.before_verify()
+    stop = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
+    assert stop is not None and stop.keep_queue is not None
+    assert stop.keep_queue() is False
+    _approve(hub)
+    assert stop.keep_queue() is True
