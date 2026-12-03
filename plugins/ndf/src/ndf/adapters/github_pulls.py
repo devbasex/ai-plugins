@@ -415,7 +415,6 @@ def read_aliased(
     unread: list[Unread] = []
     for i, keys in enumerate(batches):
         chunk = {alias(j): selections[k] for j, k in enumerate(keys)}
-        later = tuple(k for b in batches[i + 1 :] for k in b)
         try:
             repo = read(aliased_query(chunk))
         except GitHubError as exc:
@@ -426,10 +425,13 @@ def read_aliased(
             missed = _missed_aliases(exc, got, chunk) if got else set(chunk)
             out.update({k: got.get(a) for a, k in zip(chunk, keys) if a not in missed})
             names = tuple(k for a, k in zip(chunk, keys) if a in missed)
-            if names or (exc.blocks_rest and later):
-                unread.append(Unread((*names, *later) if exc.blocks_rest else names, exc))
             if exc.blocks_rest:
+                later = tuple(k for b in batches[i + 1 :] for k in b)
+                if names or later:
+                    unread.append(Unread((*names, *later), exc))
                 break
+            if names:
+                unread.append(Unread(names, exc))
             continue
         out.update({k: repo.get(a) for a, k in zip(chunk, keys)})
     return out, unread
