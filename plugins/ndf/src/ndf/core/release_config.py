@@ -15,6 +15,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf.adapters import github_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
+from ndf.contracts import limits
 from ndf.core import production_merge
 
 
@@ -189,11 +190,15 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
 
 class Versions(NamedTuple):
     """PR を開いてから確かめた設定（`.ndf/project.json`）のバージョンの本文（ファイルが無いものは None、形が違うものは文字列のまま）と、
-    履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。"""
+    履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。
+
+    `complete` が偽なら、本文の照会が途中で失敗し、`texts` は失敗の前に読めた分だけである。呼び手は、読めた分で工程の PR と
+    確定できれば承認を求め、確定できなければ判定できないとき（設計書の決定 5）として扱う。読めた根拠を失敗で捨てない（#5133）。"""
 
     texts: list[Optional[str]]
     tip: str
     last_id: int
+    complete: bool = True
 
 
 class Since(NamedTuple):
@@ -258,10 +263,21 @@ def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[s
         if found is None:
             return None
         commits, last_id, origin = found
-        texts = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else []
     except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
-    return Versions(texts, commits[-1] if commits else origin["after"], last_id)
+    texts, complete = _texts_at(hub, commits)
+    return Versions(texts, commits[-1] if commits else origin["after"], last_id, complete)
+
+
+def _texts_at(hub: GitHub, commits: list[str]) -> tuple[list[Optional[str]], bool]:
+    """コミットごとの設定の本文を `github.graphql-batch` 件ずつ読む。途中で失敗したら、それまでに読めた分と偽を返す。"""
+    size, texts = int(limits.value("github.graphql-batch", "count")), []
+    for start in range(0, len(commits), size):
+        try:
+            texts += hub.files_at(commits[start : start + size], production_merge.PROJECT_FILE)
+        except GitHubError:  # noqa: NDF401 ネットワーク: 失敗の前に読めた本文は捨てず、呼び手が工程の PR の根拠に使う（#5133）
+            return texts, False
+    return texts, True
 
 
 def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]:

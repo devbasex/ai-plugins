@@ -201,7 +201,7 @@ plugins/ndf/
 | `FileAt`（項目 `tip`） | `adapters/github_merge.py` | 変更 | `tip: Optional[str] = None` を足す。`branch_file_with` と送信の直前の確かめの照会で、ブランチの `target { oid }` も読む | 設定を読んだ時点のマージ先のブランチの先端のコミット ID を持つ。履歴がこのコミットまでつながるかの照合に使う |
 | `Versions` | `core/release_config.py` | 新設 | `class Versions(NamedTuple)`: `texts: list[Optional[str]]`、`tip: str`、`last_id: int` | 確かめた設定の版の本文と、履歴の先端と、読んだ更新のうち最も新しい項目の ID（Activity API の `id`）。履歴の先端（`tip`）は、ID が `last_id` の項目の更新後のコミット（`after`）である。`tip` と `last_id` は必ず同じ更新の項目を指す。設定を最初に読んだ時点の先端（`FileAt.tip`）とは別の値で、履歴に `FileAt.tip` より新しい更新があれば、その更新の `after` になる |
 | `effective_commits` | 同上 | 新設 | `effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]` | ブランチの更新（`GitHub.branch_activity` の新しい順の各項目）から、起点の時点でブランチが指していたコミットと、それ以後にブランチが指した各コミットを古い順に返し、読んだ最も新しい項目の ID と、起点の項目を添える。起点は `since` が真を返す最初の項目。特定できなければ None |
-| `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。読めなければ None |
+| `config_versions` | 同上 | 新設 | `config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]` | PR を開いてからマージ先のブランチで有効だった設定（`.ndf/project.json`）の版を返す。履歴を読めなければ None。本文の照会が途中で失敗したら、読めた分を `complete=False` で返す |
 | `Since` | 同上 | 新設 | `class Since(NamedTuple)`: `texts: list[Optional[str]]`、`commits: list[str]`、`tip: str`、`last_id: int` | 送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）と、本文をまだ読んでいないコミット（`commits`）と、読んだ履歴の最も新しい更新後のコミット（`tip`）と項目の ID を持つ。本文は読まない（送信の直前の確かめの照会に並べて読む） |
 | `versions_since` | 同上 | 新設 | `versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]` | 更新履歴を新しい順に 1 回だけ読み、前回読んだ最も新しい更新（ID が `held.last_id` の項目）に当たれば、`held.texts` とその後のコミットを返す。先に PR の作成時刻より前の更新に当たれば、読んだ範囲のコミットを全件として返す（`texts` は空）。取得したページを読み直さず、設定の本文も照会しない |
 
@@ -242,6 +242,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `GitHub.files_at` | 照会の失敗 | 通信・権限・GraphQL の誤り | `self.graphql` | 呼び出し元へ返す（`GitHubError`） | — | 再実行できる |
 | `config_versions` | 更新履歴を読み切れない | `branch_activity` が `github.list-pages` ページを超えた・通信の失敗 | `branch_activity` | 既定値で続ける（None） | 下の行と同じ | — |
+| `config_versions` | 設定の本文の照会が途中で失敗した | 100 件ごとの照会のどれかが失敗した | `_texts_at` | 失敗の前に読めた本文を捨てず、`Versions(…, complete=False)` で返す。読めた分で工程の PR と確定できれば承認を求め、確定できなければ決定 5 を当てる | 読めた旧設定が工程の PR を示していれば、`ndf ci merge` は承認を求める | — |
 | `config_versions`・`versions_since` | 有効だった版を特定できない | 履歴に抜けがある・PR を開いた時点まで遡れない（空の応答を含む）・判定に使ったコミットが履歴に無い（`config_versions` だけ）・作成時刻か先端のコミットが空・上の 2 つ | `effective_commits`・`config_versions` | 既定値で続ける（None。`judge` が `UNDECIDED` にし、承認を求めない。設計文書の決定 5） | `ndf ci merge` が承認を求めずにマージへ進む | — |
 
 ### 内部のデータと定数

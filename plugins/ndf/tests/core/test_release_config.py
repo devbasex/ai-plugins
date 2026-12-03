@@ -188,7 +188,25 @@ def test_5133_config_versions_is_none_when_the_history_or_the_text_fails() -> No
     hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[3], "2026-01-11T00:00:00Z")))
     hub.fail = False
     hub.files_at = lambda commits, path: (_ for _ in ()).throw(GitHubError("本文の失敗"))  # type: ignore[method-assign]
-    assert _versions(hub) is None
+    assert _versions(hub) == release_config.Versions([], C[3], 101, complete=False)
+
+
+def test_5133_config_versions_keeps_the_texts_read_before_a_later_batch_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """本文を 1 件ずつ読む設定で 2 回目の照会が失敗しても、1 回目に読めた旧設定を捨てない（工程の PR の根拠に使える）。"""
+    monkeypatch.setattr(release_config.limits, "value", lambda name, key: 1)
+    hub = _Activity(
+        _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
+        {C[0]: "旧"},
+    )
+    reads = hub.files_at
+
+    def flaky(commits: list[str], path: str) -> list[Optional[str]]:
+        if hub.files:
+            raise GitHubError("本文の失敗")
+        return reads(commits, path)
+
+    hub.files_at = flaky  # type: ignore[method-assign]
+    assert _versions(hub) == release_config.Versions(["旧"], C[3], 102, complete=False)
 
 
 def test_5133_effective_commits_returns_the_commits_oldest_first_with_the_origin() -> None:
