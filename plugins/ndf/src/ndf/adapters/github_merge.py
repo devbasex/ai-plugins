@@ -76,15 +76,15 @@ MERGE_QUEUE_STATE_QUERY = (
     " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の設定の blob の oid と本文。#4409 の決定 8）
-_VERIFY_FIELDS = "nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} config: object(expression: $expr) {{ ... on Blob {{ oid text }} }}"
+_VERIFY_FIELDS = "nameWithOwner pullRequest(number: $number) {{ baseRefName headRefOid{extra} }} config: object(expression: $expr) {{ ... on Blob {{ oid text }} }} tip: ref(qualifiedName: $ref) {{ target {{ oid }} }}"
 VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $expr: String!) { repository(owner: $owner, name: $name) { "
+    "query($owner: String!, $name: String!, $number: Int!, $expr: String!, $ref: String!) { repository(owner: $owner, name: $name) { "
     + _VERIFY_FIELDS.format(extra=" id isInMergeQueue")
     + " } }"
 )
 # キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
 MERGE_QUEUE_VERIFY_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $expr: String!) { repository(owner: $owner, name: $name) { "
+    "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $expr: String!, $ref: String!) { repository(owner: $owner, name: $name) { "
     + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
     + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
@@ -155,6 +155,9 @@ class FileAt(NamedTuple):
     repo: str
     text: Optional[str]
     oid: Optional[str]
+    # 読んだ時点のマージ先のブランチの先端のコミット ID（`tip: ref(...) { target { oid } }`）。読まなければ None。設定の版の履歴が
+    # 判定に使ったコミットまでつながるかの照合に使う（#5133）
+    tip: Optional[str] = None
 
 
 class Verified(NamedTuple):
@@ -359,7 +362,15 @@ def file_at(repo: dict, key: str) -> FileAt:
     node = repo.get(key)
     blob = node if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
     text = blob.get("text") if blob is not None and isinstance(blob.get("text"), str) else None
-    return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None)
+    return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None, tip_of(repo))
+
+
+def tip_of(repo: dict) -> Optional[str]:
+    """`tip: ref(qualifiedName: $ref) { target { oid } }` の応答のコミット ID。読めなければ None。"""
+    node = repo.get("tip")
+    target = node.get("target") if isinstance(node, dict) else None
+    oid = target.get("oid") if isinstance(target, dict) else None
+    return oid if isinstance(oid, str) and oid else None
 
 
 def file_in(name: str, node: object) -> FileAt:

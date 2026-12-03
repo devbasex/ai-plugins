@@ -41,7 +41,7 @@ PER_PAGE = 100
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
-    " title isInMergeQueue isCrossRepository mergeable"
+    " title isInMergeQueue isCrossRepository mergeable createdAt"
 )
 
 
@@ -211,6 +211,7 @@ class Pull(NamedTuple):
     title: str = ""  # PR の題（承認の質問の文を作る。#4446）
     cross_repository: bool = False  # head のブランチがフォークにあるか
     mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
+    created_at: str = ""  # PR を開いた時刻（REST の `created_at`・GraphQL の `createdAt`）。設定の版を特定する起点（#5133）。読めなければ空
 
     @property
     def authored(self) -> Authored:
@@ -226,6 +227,7 @@ class Pull(NamedTuple):
             merge_state=text_of(raw["mergeable_state"]).lower(), author=_login(raw["user"]),
             association=text_of(raw["author_association"]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
             cross_repository=_from_fork(head, base), mergeable=_mergeable_of(raw.get("mergeable")),
+            created_at=text_of(raw.get("created_at")),
         )  # fmt: skip
 
     @classmethod
@@ -237,6 +239,7 @@ class Pull(NamedTuple):
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
             merge_sha=_oid_of(raw.get("mergeCommit")),
             cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
+            created_at=text_of(raw.get("createdAt")),
         )  # fmt: skip
 
 
@@ -323,9 +326,23 @@ def branch_file_query(body: str = "") -> str:
     """マージ先の設定を読む問い合わせ文。`body` は `repository` の下へ並べて載せる選択（空なら載せない）。"""
     extra = f" {body}" if body else ""
     return (
-        "query($owner: String!, $name: String!, $expr: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
-        f" nameWithOwner object(expression: $expr) {{ ... on Blob {{ oid text }} }}{extra} }} }}"
+        "query($owner: String!, $name: String!, $expr: String!, $ref: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+        f" nameWithOwner object(expression: $expr) {{ ... on Blob {{ oid text }} }} tip: ref(qualifiedName: $ref) {{ target {{ oid }} }}{extra} }} }}"
     )
+
+
+def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
+    """コミットごとの `path` の本文を読む `repository` の下の選択（コミット → 選択。`GitHub.files_at`）。ファイルが無いコミットは `file` が null。"""
+    fields = f"... on Commit {{ file(path: {graphql_string(path)}) {{ object {{ ... on Blob {{ text }} }} }} }}"
+    return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
+
+
+def blob_text(node: Any) -> Optional[str]:
+    """`files_at_selections` の 1 つのコミットの節点から本文。コミットが無い・ファイルが無い・Blob でないなら None。"""
+    found = node.get("file") if isinstance(node, dict) else None
+    blob = found.get("object") if isinstance(found, dict) else None
+    text = blob.get("text") if isinstance(blob, dict) else None
+    return text if isinstance(text, str) else None
 
 
 BRANCH_FILE = branch_file_query()

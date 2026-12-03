@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
+from itertools import chain
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
@@ -189,3 +191,101 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
 
     return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"))
+
+
+class Versions(NamedTuple):
+    """PR を開いてから確かめた設定（`.ndf/project.json`）の版の本文（ファイルが無い版は None、形が違う版は文字列のまま）と、
+    履歴の先端（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。"""
+
+    texts: list[Optional[str]]
+    tip: str
+    last_id: int
+
+
+class Since(NamedTuple):
+    """送信の直前に履歴の差分を読んだ結果。本文を確かめ済みの版（`texts`）、本文をまだ読んでいないコミット（`commits`）、
+    読んだ履歴の最も新しい更新後のコミット（`tip`）とその項目の ID。"""
+
+    texts: list[Optional[str]]
+    commits: list[str]
+    tip: str
+    last_id: int
+
+
+def _time(value: Any) -> Optional[datetime]:
+    """ISO 8601 の時刻（`...Z` を含む）を読む。形が違えば None。"""
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _opened_before(update: dict, created_at: str) -> bool:
+    """更新 `update` の時刻が PR を開いた時刻 `created_at` より前か。時刻を読めなければ偽。"""
+    done, opened = _time(update.get("timestamp")), _time(created_at)
+    if done is None or opened is None:
+        return False
+    return done < opened if done.tzinfo is not None and opened.tzinfo is not None else False
+
+
+def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]:
+    """ブランチの更新（新しい順）から、起点（`since` が真を返す最初の項目）の時点のコミットとそれ以後のコミットを古い順に返し、
+    読んだ最も新しい項目の ID と起点の項目を添える。起点より新しい項目が無ければコミットは空。
+
+    特定できなければ None: 起点に当たらないまま一覧が終わる（空を含む）・隣り合う項目がつながらない（その時点で読むのをやめる）・
+    読んだ項目の `after` のどれも `tip` でない。"""
+    seen: list[dict] = []
+    for item in updates:
+        before, after = item.get("before"), item.get("after")
+        if not isinstance(before, str) or not isinstance(after, str) or not isinstance(item.get("id"), int):
+            return None
+        if seen and seen[-1]["before"] != after:
+            return None
+        seen.append(item)
+        if since(item):
+            break
+    else:
+        return None
+    if not any(i["after"] == tip for i in seen):
+        return None
+    origin = seen[-1]
+    commits = [origin["after"], *(i["after"] for i in reversed(seen[:-1]))] if len(seen) > 1 else []
+    return commits, seen[0]["id"], origin
+
+
+def config_versions(hub: GitHub, base_ref: str, created_at: str, tip: Optional[str]) -> Optional[Versions]:
+    """PR を開いてからマージ先 `base_ref` で有効だった設定の版を返す。履歴や本文の照会の失敗と、有効だった版を特定できないとき
+    （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
+    読めない版（ファイルが無い・形が違う）を含んでも None にせず、その版も含めて返す。"""
+    if not created_at or not tip:
+        return None
+    try:
+        found = effective_commits(hub.branch_activity(base_ref), lambda u: _opened_before(u, created_at), tip)
+        if found is None:
+            return None
+        commits, last_id, origin = found
+        texts = hub.files_at(commits, production_merge.PROJECT_FILE) if commits else []
+    except GitHubError:
+        return None
+    return Versions(texts, commits[-1] if commits else origin["after"], last_id)
+
+
+def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]:
+    """更新履歴を 1 回だけ読み、前回の確認位置（ID が `held.last_id` の項目）か PR を開く前の項目の、先に当たった方までの差分を返す。
+    設定の本文は読まない。履歴に抜けがある・どちらにも当たらない・失敗したときは None（全件を読み直さない）。"""
+    updates = iter(hub.branch_activity(base_ref))
+    try:
+        first = next(updates, None)
+        if first is None or not isinstance(first.get("after"), str):
+            return None
+        found = effective_commits(
+            chain([first], updates), lambda u: u.get("id") == held.last_id or _opened_before(u, created_at), first["after"]
+        )
+    except GitHubError:
+        return None
+    if found is None:
+        return None
+    commits, last_id, origin = found
+    if origin["id"] == held.last_id:
+        return Since(held.texts, commits[1:], first["after"], last_id)
+    return Since([], commits, first["after"], last_id)

@@ -22,6 +22,7 @@ _REST = {
     "author_association": "member",
     "merge_commit_sha": "merge-sha",
     "title": "題",
+    "created_at": "2026-01-02T03:04:05Z",
 }
 _GRAPHQL = {
     "number": "7",
@@ -39,6 +40,7 @@ _GRAPHQL = {
     "title": "題",
     "isInMergeQueue": True,
     "isCrossRepository": True,
+    "createdAt": "2026-01-02T03:04:05Z",
 }
 _EXPECTED = {
     "number": 7,
@@ -56,9 +58,20 @@ _EXPECTED = {
     "title": "題",
     "cross_repository": False,
     "mergeable": True,
+    "created_at": "2026-01-02T03:04:05Z",
 }
 # 文字列でない値（null）は空文字になる
-_EMPTIED = {"head_sha": "", "head_ref": "", "base_ref": "", "body": "", "merge_state": "", "author": "", "association": "", "title": ""}
+_EMPTIED = {
+    "head_sha": "",
+    "head_ref": "",
+    "base_ref": "",
+    "body": "",
+    "merge_state": "",
+    "author": "",
+    "association": "",
+    "title": "",
+    "created_at": "",
+}
 
 
 def test_from_rest_fills_every_field() -> None:
@@ -114,3 +127,11 @@ def test_from_graphql_empties_null_values_and_allows_missing_optional_keys() -> 
     }
     expected = {**_EXPECTED, **_EMPTIED, "merged": False, "merge_sha": "", "mergeable": None}
     assert github.Pull.from_graphql(raw)._asdict() == expected
+
+
+def test_5133_created_at_is_the_time_the_pull_was_opened() -> None:
+    """REST の `created_at`・GraphQL の `createdAt` が `Pull.created_at` に入り、無ければ空（設定の版の起点）。"""
+    assert github.Pull.from_rest(_REST).created_at == "2026-01-02T03:04:05Z"
+    assert github.Pull.from_graphql(_GRAPHQL).created_at == "2026-01-02T03:04:05Z"
+    assert github.Pull.from_graphql({k: v for k, v in _GRAPHQL.items() if k != "createdAt"}).created_at == ""
+    assert "createdAt" in github.PULL_FIELDS

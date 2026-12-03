@@ -86,3 +86,182 @@ def test_4795_release_differs_compares_only_the_release_section() -> None:
     base = {"branches": {"production": "main"}, "release": {"form": "package-plugin", "tag": None}}
     assert not release_config.release_differs(base, {**base, "branches": {"production": "other"}})
     assert release_config.release_differs(base, {**base, "release": {"form": "package-plugin", "tag": "v{version}"}})
+
+
+# --- 設定の版の読み取り（#5133） ---
+
+OPENED = "2026-01-10T00:00:00Z"
+C = [f"{i:040x}" for i in range(1, 8)]  # C[0] が最も古いコミット
+
+
+def _update(i: int, before: str, after: str, at: str) -> dict[str, Any]:
+    return {"id": 100 + i, "before": before, "after": after, "timestamp": at}
+
+
+def _history(*afters: tuple[str, str]) -> list[dict[str, Any]]:
+    """古い順の (コミット, 時刻) から、新しい順の更新の一覧を作る（各更新の before は 1 つ前のコミット）。"""
+    prev, items = "0" * 40, []
+    for i, (commit, at) in enumerate(afters):
+        items.append(_update(i, prev, commit, at))
+        prev = commit
+    return items[::-1]
+
+
+class _Activity:
+    """`branch_activity`（新しい順の反復子）と `files_at` を持つ偽物。読んだ項目の数と、本文の照会を残す。"""
+
+    def __init__(self, items: list[dict[str, Any]], texts: Optional[dict[str, Optional[str]]] = None, fail: bool = False) -> None:
+        self.items, self.texts, self.fail = items, texts or {}, fail
+        self.activity_calls: list[Any] = []
+        self.read, self.files = 0, []
+
+    def branch_activity(self, branch: str):
+        self.activity_calls.append(branch)
+        if self.fail:
+            raise GitHubError("通信の失敗")
+        for item in self.items:
+            self.read += 1
+            yield item
+
+    def files_at(self, commits: list[str], path: str) -> list[Optional[str]]:
+        self.files.append((list(commits), path))
+        if self.fail:
+            raise GitHubError("本文の失敗")
+        return [self.texts.get(c) for c in commits]
+
+
+def _versions(hub: _Activity, tip: Optional[str] = C[3], created_at: str = OPENED):
+    return release_config.config_versions(hub, "main", created_at, tip)  # type: ignore[arg-type]
+
+
+def test_5133_config_versions_includes_the_old_setting_merged_after_the_pull_opened() -> None:
+    """設定を変えたコミット C[2] は PR より前に作られても、PR を開いた後に入った更新の後に有効になる。開いた時点の C[1] の設定も含む。"""
+    hub = _Activity(
+        _history(
+            (C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-09T00:00:00Z"), (C[2], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")
+        ),
+        {C[1]: "旧", C[2]: "中", C[3]: "新"},
+    )
+    got = _versions(hub)
+    assert got == release_config.Versions(["旧", "中", "新"], C[3], 103)
+    assert hub.files == [([C[1], C[2], C[3]], ".ndf/project.json")]
+
+
+def test_5133_config_versions_without_updates_since_the_pull_opened_reads_no_text() -> None:
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[3], "2026-01-09T00:00:00Z")))
+    assert _versions(hub) == release_config.Versions([], C[3], 101) and hub.files == []
+
+
+def test_5133_config_versions_returns_the_unreadable_versions_instead_of_none() -> None:
+    """ファイルが無い版は None の要素、形が違う本文は文字列のまま入る。履歴ごと捨てない。"""
+    hub = _Activity(
+        _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
+        {C[0]: None, C[1]: "[1]", C[3]: "{}"},
+    )
+    assert _versions(hub) == release_config.Versions([None, "[1]", "{}"], C[3], 102)
+
+
+@pytest.mark.parametrize("items", [[], [_update(1, C[1], C[3], "2026-01-11T00:00:00Z")]], ids=["empty", "never-reaches-the-opening"])
+def test_5133_config_versions_is_none_when_the_history_does_not_reach_the_opening(items) -> None:
+    assert _versions(_Activity(items)) is None
+
+
+def test_5133_config_versions_stops_at_a_gap_without_reading_further() -> None:
+    items = _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z"))
+    items[1] = {**items[1], "after": C[5]}  # 新しい側の before と古い側の after がつながらない
+    hub = _Activity(items)
+    assert _versions(hub) is None and hub.read == 2
+
+
+def test_5133_config_versions_is_none_when_the_judged_commit_is_not_in_the_history() -> None:
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z")))
+    assert _versions(hub, tip=C[6]) is None
+
+
+@pytest.mark.parametrize(("tip", "created_at"), [(None, OPENED), ("", OPENED), (C[1], ""), (C[1], "どこかの時刻")])
+def test_5133_config_versions_is_none_without_a_tip_or_a_creation_time(tip, created_at) -> None:
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z")))
+    assert _versions(hub, tip=tip, created_at=created_at) is None
+
+
+def test_5133_config_versions_is_none_when_the_history_or_the_text_fails() -> None:
+    assert _versions(_Activity([], fail=True)) is None
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[3], "2026-01-11T00:00:00Z")))
+    hub.fail = False
+    hub.files_at = lambda commits, path: (_ for _ in ()).throw(GitHubError("本文の失敗"))  # type: ignore[method-assign]
+    assert _versions(hub) is None
+
+
+def test_5133_effective_commits_returns_the_commits_oldest_first_with_the_origin() -> None:
+    items = _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[2], "2026-01-12T00:00:00Z"))
+    commits, last_id, origin = release_config.effective_commits(items, lambda u: u["id"] == 100, C[2])  # type: ignore[misc]
+    assert (commits, last_id, origin["id"]) == ([C[0], C[1], C[2]], 102, 100)
+
+
+def test_5133_effective_commits_keeps_the_middle_commit_when_the_tip_goes_a_b_a() -> None:
+    """先端が A → B → A と動いても、途中の B のコミットを返す。"""
+    a, b = C[0], C[1]
+    items = [
+        _update(3, b, a, "2026-01-13T00:00:00Z"),
+        _update(2, a, b, "2026-01-12T00:00:00Z"),
+        _update(1, "0" * 40, a, "2026-01-01T00:00:00Z"),
+    ]
+    commits, last_id, _ = release_config.effective_commits(items, lambda u: u["id"] == 101, a)  # type: ignore[misc]
+    assert commits == [a, b, a] and last_id == 103
+
+
+def _since(hub: _Activity, last_id: int, texts: list[Optional[str]], tip: str, created_at: str = OPENED):
+    held = release_config.Versions(texts, tip, last_id)
+    return release_config.versions_since(hub, "main", created_at, held)  # type: ignore[arg-type]
+
+
+def test_5133_versions_since_returns_only_the_difference_without_reading_texts() -> None:
+    hub = _Activity(
+        _history(
+            (C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[2], "2026-01-12T00:00:00Z"), (C[3], "2026-01-13T00:00:00Z")
+        )
+    )
+    got = _since(hub, 101, ["旧", "中"], C[1])
+    assert got == release_config.Since(["旧", "中"], [C[2], C[3]], C[3], 103)
+    assert hub.activity_calls == ["main"] and hub.files == [] and hub.read == 3
+
+
+def test_5133_versions_since_without_news_returns_the_held_tip() -> None:
+    hub = _Activity(_history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z")))
+    assert _since(hub, 101, ["旧"], C[1]) == release_config.Since(["旧"], [], C[1], 101)
+
+
+def test_5133_versions_since_walks_back_to_the_opening_when_the_held_position_is_gone() -> None:
+    """前回の項目が一覧から消えていても、`branch_activity` は 1 回だけで、作成時刻まで遡った版を返す。"""
+    hub = _Activity(
+        _history(
+            (C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-09T00:00:00Z"), (C[2], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")
+        )
+    )
+    got = _since(hub, 999, ["古い"], C[2])
+    assert got == release_config.Since([], [C[1], C[2], C[3]], C[3], 103)
+    assert hub.activity_calls == ["main"] and hub.files == []
+
+
+def test_5133_versions_since_is_none_at_a_gap_and_does_not_read_again() -> None:
+    items = _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[2], "2026-01-12T00:00:00Z"))
+    items[0] = {**items[0], "before": C[6]}
+    hub = _Activity(items)
+    assert _since(hub, 101, ["旧"], C[1]) is None and hub.activity_calls == ["main"]
+
+
+def test_5133_versions_since_is_none_for_an_empty_response_or_a_failure() -> None:
+    assert _since(_Activity([]), 101, ["旧"], C[1]) is None
+    assert _since(_Activity([], fail=True), 101, ["旧"], C[1]) is None
+
+
+def test_5133_versions_since_does_not_mistake_the_last_a_for_the_held_position() -> None:
+    """先端が A → B → A と動いたとき、最後の A への更新（新しい ID）を前回の確認位置と取り違えず、B のコミットも返す。"""
+    a, b = C[0], C[1]
+    items = [
+        _update(3, b, a, "2026-01-13T00:00:00Z"),
+        _update(2, a, b, "2026-01-12T00:00:00Z"),
+        _update(1, "0" * 40, a, "2026-01-11T00:00:00Z"),
+    ]
+    got = _since(_Activity(items), 101, ["旧"], a)
+    assert got == release_config.Since(["旧"], [b, a], a, 103)

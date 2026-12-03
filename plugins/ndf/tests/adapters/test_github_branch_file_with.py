@@ -20,8 +20,8 @@ REPO = "o/r"
 PATH = ".ndf/project.json"
 VIEWER = {"login": "octocat", "databaseId": 1}
 FIRST_HEAD = (
-    "query($owner: String!, $name: String!, $expr: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
-    " nameWithOwner object(expression: $expr) { ... on Blob { oid text } }"
+    "query($owner: String!, $name: String!, $expr: String!, $ref: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+    " nameWithOwner object(expression: $expr) { ... on Blob { oid text } } tip: ref(qualifiedName: $ref) { target { oid } }"
 )
 
 
@@ -80,7 +80,7 @@ def batch(monkeypatch) -> Callable[[int], None]:
     return set_size
 
 
-VARS = {"owner": "o", "name": "r", "expr": f"main:{PATH}"}
+VARS = {"owner": "o", "name": "r", "expr": f"main:{PATH}", "ref": "refs/heads/main"}
 ALIAS_VARS = {"owner": "o", "name": "r"}
 
 
@@ -199,3 +199,14 @@ def test_4795_compare_contains_reads_the_status_once(status: str, contains: bool
 
     assert _Rest("o/r", offline_client(lambda r: httpx.Response(500))).compare_contains("main", _HEAD) is contains
     assert seen == [("GET", f"/repos/o/r/compare/main...{_HEAD}", {"per_page": 1})]
+
+
+def test_5133_branch_file_reads_the_tip_of_the_base_branch() -> None:
+    """設定を読んだ時点のマージ先の先端のコミットが `FileAt.tip` に入り、読めなければ None（#5133）。"""
+    data = {
+        "viewer": VIEWER,
+        "repository": {"nameWithOwner": REPO, "object": {"oid": "c1", "text": "{}"}, "tip": {"target": {"oid": "t" * 40}}},
+    }
+    assert _hub(Wire([data])).branch_file("main", PATH) == FileAt(REPO, "{}", "c1", "t" * 40)
+    bare = {"viewer": VIEWER, "repository": {"nameWithOwner": REPO, "object": None}}
+    assert _hub(Wire([bare])).branch_file("main", PATH).tip is None

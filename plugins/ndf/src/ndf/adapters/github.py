@@ -341,8 +341,9 @@ class GitHub:
         got = self.aliased({b: selection.format(graphql_string(b), PULLS_PER_HEAD, PULL_FIELDS) for b in wanted})
         return {b: [Pull.from_graphql(p) for p in got[b]["nodes"]] if got[b] else [] for b in wanted}
 
-    def open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None) -> list[Pull]:
-        """head のブランチが `branch` で、このリポジトリの開いた PR（フォークの同名ブランチを除く。新しい順）。
+    def open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]:
+        """head のブランチが `branch` で、このリポジトリの開いた PR（`forks` が偽ならフォークの同名ブランチを除く。真なら候補に数えて返し、
+        `Pull.cross_repository` で見分ける。新しい順）。
 
         取得の時点で開いた PR に絞り（`base` があればマージ先も GitHub 側で絞る）、同じリポジトリの候補が `enough` 件そろうか一覧を読み終えるまでページを送る
         （候補が 1 件だけかを、取得の範囲から外れた古い PR で取り違えない）。`github.list-pages` ページを超えたら `GitHubError`。
@@ -352,11 +353,18 @@ class GitHub:
         found: list[Pull] = []
         for _ in range(pages):
             conn = self.repository(github_pulls.OPEN_HEAD_PAGE, variables)["pullRequests"]
-            found += [p for p in (Pull.from_graphql(n) for n in conn["nodes"]) if not p.cross_repository]
+            found += [p for p in (Pull.from_graphql(n) for n in conn["nodes"]) if forks or not p.cross_repository]
             if len(found) >= enough or not conn["pageInfo"]["hasNextPage"]:
                 return found[:enough]
             variables["after"] = conn["pageInfo"]["endCursor"]
         raise _too_many_pages(f"ブランチ {branch} の開いた PR の一覧が", pages, "github.list-pages")
+
+    def files_at(self, commits: Sequence[str], path: str) -> list[Optional[str]]:
+        """各コミットの `path` の本文を、渡した順に返す（重なるコミットは 1 回だけ選ぶ）。ファイルが無い・Blob でない・コミットが無ければ None。
+        失敗は `GitHubError`。"""
+        wanted = list(dict.fromkeys(commits))
+        got = self.aliased(github_pulls.files_at_selections(wanted, path)) if wanted else {}
+        return [github_pulls.blob_text(got.get(sha)) for sha in commits]
 
     def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
         """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。
@@ -750,7 +758,7 @@ class GitHub:
         同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
         （読めなかった結果を同じ実行の中で読み直さない）。
         """
-        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}"})
+        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}", "ref": f"refs/heads/{base}"})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         return github_merge.file_at(self._repository_of(data), "object")
 
@@ -772,7 +780,9 @@ class GitHub:
         first = names[: max(size - 1, 0)]
         chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
-        data = self.graphql(github_pulls.branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}"})
+        data = self.graphql(
+            github_pulls.branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}", "ref": f"refs/heads/{base}"}
+        )
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -889,7 +899,10 @@ class GitHub:
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)
         if expect is not None:
-            state = self.repository(github_merge.VERIFY_QUERY, {"number": int(number), "expr": f"{expect.base}:{expect.config_path}"})
+            state = self.repository(
+                github_merge.VERIFY_QUERY,
+                {"number": int(number), "expr": f"{expect.base}:{expect.config_path}", "ref": f"refs/heads/{expect.base}"},
+            )
             stop = self._verify_before_send(number, state, expect)
             if stop is not None:
                 return stop
@@ -943,7 +956,10 @@ class GitHub:
         variables: dict[str, Any] = {"number": int(pull.number), "branch": pull.base_ref}
         if expect is None:
             return self.repository(github_merge.MERGE_QUEUE_STATE_QUERY, variables)
-        return self.repository(github_merge.MERGE_QUEUE_VERIFY_QUERY, {**variables, "expr": f"{expect.base}:{expect.config_path}"})
+        return self.repository(
+            github_merge.MERGE_QUEUE_VERIFY_QUERY,
+            {**variables, "expr": f"{expect.base}:{expect.config_path}", "ref": f"refs/heads/{expect.base}"},
+        )
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
