@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
@@ -164,3 +165,46 @@ def reclaim_stale(target: Path) -> None:
     finally:
         os.close(fd)
     _tidy(staging)
+
+
+def is_causes(data: bytes) -> bool:
+    """`data` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）の中身か。"""
+    try:
+        rows = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でないか JSON でない行のある記録は、NDF の記録と確かめられない
+        return False
+    return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
+
+
+def blank_record(data: bytes) -> bool:
+    """`data` が空か空白だけか（`route repeat` は記録なしとして読む）。UTF-8 でなければ空白だけと確かめられない。"""
+    try:
+        return not data.decode("utf-8").strip()
+    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でない記録は空白だけと確かめられない
+        return False
+
+
+def clear_causes(path: Path, data: Optional[bytes]) -> None:
+    """同じ原因の記録を消す。`data` は呼び手が読んだ記録の中身（読めなければ None）で、判定と検証にはこれを使い読み直さない。
+
+    無いか、リンクでない通常のファイルで空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
+    NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。
+    """
+    if not os.path.lexists(path):
+        return
+    regular = path.is_file() and not path.is_symlink()
+    if regular and data is not None and blank_record(data):
+        return
+    if data is None or not replaceable(path, lambda _p: is_causes(data)):
+        raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
+    path.unlink()
+
+
+def replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
+    """`path` を消すか置き換えてよいか: 無いか、リンクでない通常のファイルで、書き込めて、NDF の書いた用途のファイル（`ours`）。
+
+    置き換え（`os.replace`）と削除はファイルの書き込みの制限を見ないので、利用者のファイルと読み取り専用のファイルは残す。
+    """
+    if not os.path.lexists(path):
+        return True
+    return path.is_file() and not path.is_symlink() and os.access(path, os.W_OK) and ours(path)

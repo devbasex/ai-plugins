@@ -145,6 +145,10 @@
         "--failed-from": {
           "type": "string"
         },
+        "--causes-log": {
+          "type": "string",
+          "description": "テストのコマンドを渡すときに、ndf route repeat が書いた同じ原因の記録を渡す。テストが通ると記録を消す。--failed-from とは組まない"
+        },
         "command": {
           "type": "string",
           "x-ndf-positional": true

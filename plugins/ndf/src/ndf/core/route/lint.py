@@ -45,11 +45,13 @@ from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
-from ndf.core.route import lint_pending, local_tests
+from ndf.core.route import lint_pending, lint_steps, local_tests
 from ndf.core.route.lint_pending import Pending
 from ndf.core.route.lint_pending import load_mapping as _load_mapping
+from ndf.core.route.lint_pending import clear_causes
 from ndf.core.route.lint_pending import remove_quietly as _remove_quietly
-from ndf.core.route.lint_secret import stamp_digest, stamp_secret
+from ndf.core.route.lint_pending import replaceable as _replaceable
+from ndf.core.route.lint_secret import read_secret, stamp_digest, stamp_secret
 from ndf.testing import declared, means, scoped, slots
 
 TOOL = cli.tool_of(__package__)
@@ -187,39 +189,6 @@ def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> 
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _is_causes(data: bytes) -> bool:
-    """`data` が NDF の書いた同じ原因の記録（空でなく、どの行も `{"key": 文字列}` の JSON）の中身か。"""
-    try:
-        rows = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
-    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でないか JSON でない行のある記録は、NDF の記録と確かめられない
-        return False
-    return bool(rows) and all(isinstance(r, Mapping) and isinstance(r.get("key"), str) for r in rows)
-
-
-def _blank(data: bytes) -> bool:
-    """`data` が空か空白だけか（`route repeat` は記録なしとして読む）。UTF-8 でなければ空白だけと確かめられない。"""
-    try:
-        return not data.decode("utf-8").strip()
-    except ValueError:  # noqa: NDF401 ファイル: UTF-8 でない記録は空白だけと確かめられない
-        return False
-
-
-def clear_causes(path: Path, data: Optional[bytes]) -> None:
-    """同じ原因の記録を消す。`data` は呼び手が読んだ記録の中身（読めなければ None）で、判定と検証にはこれを使い読み直さない。
-
-    無いか、リンクでない通常のファイルで空か空白だけ（記録なし）なら何もしない（空のファイルは利用者が用意したものかもしれないので残す）。
-    NDF の記録と確かめられないか書き込めなければ、消さずに例外を送る（呼び手は `ok` と言わない）。
-    """
-    if not os.path.lexists(path):
-        return
-    regular = path.is_file() and not path.is_symlink()
-    if regular and data is not None and _blank(data):
-        return
-    if data is None or not _replaceable(path, lambda _p: _is_causes(data)):
-        raise FileExistsError(17, "NDF の同じ原因の記録と確かめられないので消さない。中身を確かめて消すか移してから打ち直す", str(path))
-    path.unlink()
-
-
 def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]:
     """未コミットの変更が無ければ HEAD の木の id。変更があるか git を打てなければ None。
 
@@ -286,7 +255,7 @@ def _failed_in(item: Mapping[str, Any]) -> bool:
 
 
 def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional[Reused]:
-    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通ったか `not_found` で飛ばされていれば `Reused`。使えなければ None。
+    """記録が同じキーを持ち、今の設定で止める suite が合格の回ですべて通っていれば `Reused`。使えなければ None。
 
     キーが同じなら suite の並びも同じなので、回の `lint.json` の件は位置（`position`）で突き合わせる。位置は
     `scoped.lint_suites` が返す一覧（テストの suite・形の違う要素・`test.lint_ci_only_suites` の suite を除いた後）の
@@ -306,10 +275,52 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional
         if position in advisory:
             continue
         item = by_position.get(position)
-        if item is None or not (item.get("passed") is True or item.get("skipped_by") == "not_found"):
+        if item is None or item.get("passed") is not True:
             return None
     failed = tuple(str(by_position[p].get("suite")) for p in positions if p in by_position and _failed_in(by_position[p]))
     return Reused(run_dir, failed)
+
+
+@dataclass(frozen=True)
+class LintBounds:
+    """設定から 1 回だけ求める、止めない suite の名前（`advisory`）と suite 1 本の上限（`timeout`）。合格の記録との突き合わせと suite の実行に同じ値を渡す（PR 5191 の指摘 r4-8）。"""
+
+    advisory: frozenset[str]
+    timeout: float
+
+    @classmethod
+    def of(cls, project: Mapping[str, Any]) -> LintBounds:
+        return cls(means.lint_advisory_suites(project), means.lint_suite_limit(project))
+
+
+def current_key(
+    suites: Sequence[scoped.LintSuite], bounds: LintBounds, tree: Optional[str], secret: Optional[bytes]
+) -> tuple[Optional[Key], frozenset[int]]:
+    """今の設定の `suites`・`bounds` と木 `tree` の、合格の記録と比べるキーと、止めない suite の位置（`passed_before` の `advisory`）。"""
+    key = stamp_of(tree, suites, bounds.timeout, secret)
+    return key, frozenset(i for i, s in enumerate(suites, 1) if s.name in bounds.advisory)
+
+
+def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> bool:
+    """`cwd` で `--log-dir log_dir` の `ndf route lint` を打てば、suite を打たずに合格の記録を使うか（決定 8 と同じ突き合わせ）。
+
+    マージを断られた単位を、静的解析を打ち直さずに push から流し直してよいかを決める（PR 5191 の指摘 r3-6）。キーを作らず、
+    キーか記録が無い・設定を読めない・suite が無いか名前が重なる・未コミットの変更がある・記録が今の設定と木のキーに合わなければ偽。
+    """
+    secret = read_secret(log_dir)
+    if secret is None:
+        return False
+    try:
+        read = lint_steps.read_lint_settings(cwd)
+    except declared.NdfSettingsError:  # noqa: NDF401 ファイル: 読めない設定では突き合わせられないので、静的解析から流し直す
+        return False
+    project = read[1] if read is not None and isinstance(read[1], Mapping) else {}
+    test = project.get("test") if isinstance(project.get("test"), Mapping) else {}
+    suites = scoped.lint_suites(test)
+    if not suites or _names_twice(suites):
+        return False
+    key, soft = current_key(suites, LintBounds.of(project), probe(cwd), secret)
+    return key is not None and passed_before(log_dir, key, soft) is not None
 
 
 def _is_stamp(path: Path) -> bool:
@@ -335,16 +346,6 @@ def as_lint(found: Mapping[str, Any]) -> dict[str, Any]:
     """結果に lint の結果だと分かる項目（`metrics.lint`）を足す。"""
     metrics = found.get("metrics")
     return {**found, "metrics": {**(metrics if isinstance(metrics, Mapping) else {}), LINT_METRIC: True}}
-
-
-def _replaceable(path: Path, ours: Callable[[Path], bool]) -> bool:
-    """`path` を消すか置き換えてよいか: 無いか、リンクでない通常のファイルで、書き込めて、NDF の書いた用途のファイル（`ours`）。
-
-    置き換え（`os.replace`）と削除はファイルの書き込みの制限を見ないので、利用者のファイルと読み取り専用のファイルは残す。
-    """
-    if not os.path.lexists(path):
-        return True
-    return path.is_file() and not path.is_symlink() and os.access(path, os.W_OK) and ours(path)
 
 
 def write_stamp(log_dir: Path, key: Optional[Key], run_dir: Path, *, ok: bool) -> Optional[Pending]:
@@ -414,7 +415,7 @@ def run_one(suite: scoped.LintSuite, index: int, box: Session, timeout: float, *
     if code == 0:
         return replace(base, exit_code=0, passed=True, seconds=seconds)
     if code == NOT_FOUND_EXIT:
-        reason = f"コマンドが見つからない（終了コード {NOT_FOUND_EXIT}）。判定は CI に任せる"
+        reason = f"コマンドが見つからない（終了コード {NOT_FOUND_EXIT}）。コマンドを入れるか、設定（test.suites）のコマンドを直す"
         return replace(base, skipped=True, skipped_by="not_found", reason=reason, seconds=seconds)
     return replace(base, exit_code=code, seconds=seconds)
 
@@ -498,7 +499,7 @@ def _advisory_note(names: Sequence[str]) -> str:
 
 
 def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *, unrun: Sequence[str]) -> dict[str, Any]:
-    """suite ごとの結果から結果 JSON（`ok`・`check_failed`・`check_timeout`）を組む。`summary` の先頭に回のディレクトリを書く。"""
+    """suite ごとの結果から結果 JSON（`ok`・`check_failed`・`check_timeout`・`deps_missing`）を組む。`summary` の先頭に回のディレクトリを書く。"""
     hard = [r for r in ran if not r.advisory]
     failed = _names_where(hard, _failed_run)
     over = [r for r in hard if r.timed_out]
@@ -533,6 +534,11 @@ def verdict(ran: Sequence[Ran], run_dir: Path, timeout: float, seconds: float, *
         metrics[local_tests.FAILED_TESTS_KEY] = []
         text = f"{head}静的解析が落ちた: {', '.join(failed)}（出力は {run_dir} の下にある）"
         return result.stopped(TOOL, "check_failed", text, items=items, metrics=metrics)
+    missing = _names_where(hard, lambda r: r.skipped_by == "not_found")
+    if missing:  # 見つからない検査を飛ばして通ったように見せない（PR 5191 のレビュー r1-6）。CI の必須チェックが無いと誰も解析しない
+        metrics[local_tests.FAILED_TESTS_KEY] = []
+        text = f"{head}静的解析のコマンドが見つからない: {', '.join(missing)}。コマンドを入れるか、設定（test.suites）のコマンドを直す"
+        return result.deps_missing(TOOL, text, items=items, metrics=metrics)
     skipped = metrics["skipped_suites"]
     text = f"{head}静的解析の suite {len(ran)} 本を打ち、止める suite はすべて通った"
     text += f"（飛ばした: {', '.join(skipped)}）" if skipped else ""
@@ -871,11 +877,10 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
         )
     if not suites:
         return _emit_lint(a, result.result(TOOL, OK, "静的解析の suite が無い", metrics={"runs": 0}), causes_log)
-    advisory = means.lint_advisory_suites(project)
-    timeout = means.lint_suite_limit(project)
+    bounds = LintBounds.of(project)
+    advisory, timeout = bounds.advisory, bounds.timeout
     tree = tools.probe(cwd)
-    key = stamp_of(tree, suites, timeout, stamp_secret(log_dir) if tree is not None else None)
-    soft = frozenset(i for i, s in enumerate(suites, 1) if s.name in advisory)
+    key, soft = current_key(suites, bounds, tree, stamp_secret(log_dir) if tree is not None else None)
     reused = passed_before(log_dir, key, soft) if key is not None else None
     if key is not None and reused is not None:
         prune_runs(log_dir, [reused.run_dir], limit=None)
@@ -926,7 +931,7 @@ def cmd_lint(
     lint_pending.reclaim_stale(Path(a.log_dir) / STAMP_FILE)  # 同じく、仮の合格の記録と書きかけの HMAC のキー（同じ保存先）
     try:
         out.unlink(missing_ok=True)
-        read = declared.read_ndf_settings(cwd)
+        read = lint_steps.read_lint_settings(cwd)  # 組む側（`lint_steps.declares_lint`）と同じ範囲で探す（PR 5191 の指摘 r2-3）
     except declared.NdfSettingsError as exc:
         return _emit_stopped(a, result.stopped(TOOL, "invalid", f"設定 {exc.path} を読めない: {exc.cause}"))
     except OSError as exc:

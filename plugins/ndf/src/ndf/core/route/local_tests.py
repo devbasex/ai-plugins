@@ -18,6 +18,7 @@ from ndf import cli, contracts, identity
 from ndf.contracts import causes, exit_codes, result
 from ndf.contracts.exit_codes import OK
 from ndf.core.plan import steps
+from ndf.core.route import lint_pending
 from ndf.testing import declared
 from ndf.testing import scoped
 
@@ -29,6 +30,10 @@ TEST_SLOT = (identity.FIXED_WORDS["entrypoint"], "test-slot", "run", "--")
 SIGNAL_EXIT_BASE = 128
 # 結果 JSON の `metrics` の落ちたテストの名前（`ndf route repeat` が同じ原因のキーに使う。`ndf route lint` は空の並びで置く）
 FAILED_TESTS_KEY = "failed_tests"
+# `ndf route test --causes-log` の説明（引数の定義と生成する規約に載る。PR 5191 の指摘 r4-7）
+CAUSES_LOG_HELP = (
+    "テストのコマンドを渡すときに、ndf route repeat が書いた同じ原因の記録を渡す。テストが通ると記録を消す。--failed-from とは組まない"
+)
 
 
 class LocalTestError(contracts.ContractError):
@@ -212,16 +217,36 @@ def _cmd_failed_from(a: argparse.Namespace) -> int:
     return result.emit(found)
 
 
+def _cleared(causes_log: Optional[str], code: int) -> int:
+    """テストが通ったときに、同じ原因の記録 `causes_log` を消して `code` を返す（無ければ何もしない）。
+
+    通った所で連続の数を区切り、通った後の別の落ちを前の落ちの続きとして数えない（PR 5191 の指摘 r3-4）。NDF の記録と
+    確かめられないか消せなければ、通ったと言わずに `precondition` で止まる（`ndf route lint` の `--causes-log` と同じ扱い）。
+    """
+    if causes_log is None:
+        return code
+    path = Path(causes_log)
+    try:
+        lint_pending.clear_causes(path, path.read_bytes() if path.is_file() else None)
+    except OSError as exc:
+        return result.emit(result.stopped(TOOL, "precondition", f"同じ原因の記録 {path} を消せない: {exc.strerror or exc}"))
+    return code
+
+
 def cmd_test(a: argparse.Namespace) -> int:
     if a.failed_from is not None:
         if a.command is not None:
             return _invalid("--failed-from はコマンドを取らない（打つコマンドは設定の scope_command から組む）")
+        if a.causes_log is not None:
+            return _invalid("--causes-log は --failed-from と組めない（テストのコマンドを渡すときだけ、通ったテストで記録を消す）")
         return _cmd_failed_from(a)
     if a.command is None:
         return _invalid("打つテストのコマンドが無い（-- <コマンド> か --failed-from を渡す）")
     code, own = _run_passing([*TEST_SLOT, a.command])
+    if code == exit_codes.code_of("ok"):
+        return _cleared(a.causes_log, code)
     # スロット（test-slot）自身が止まった結果は出したまま返す。シグナルで止まった子はテストの落ちと読まない
-    if code == exit_codes.code_of("ok") or _passed_through(code, own):
+    if _passed_through(code, own):
         return code
     metrics = {"exit_code": code, "failed_tests": []}
     found = result.stopped(TOOL, "test_failed", f"テストのコマンドが終了コード {code} で落ちた", metrics=metrics)
