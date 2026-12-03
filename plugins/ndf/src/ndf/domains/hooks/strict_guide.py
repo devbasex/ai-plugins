@@ -259,12 +259,7 @@ def _other_host_way(call: MergeCall) -> str:
             "ホストを含む Pull Request の URL を書いて打ち直す。"
         )
     if host == _GITHUB_HOST:
-        # github.com の PR は工程の PR でありうる。画面や API のマージを勧めると NDF の承認を経ない経路になるので、NDF の手順へ戻す（r8-1）
-        return (
-            f"Pull Request は {_GITHUB_HOST} にあるが、GH_HOST か作業ディレクトリのリモートが別のホストを指す。"
-            f"画面や API でマージせず、GH_HOST を外すか {_GITHUB_HOST} のリポジトリの作業ディレクトリへ移ってから、"
-            "NDF のマージの手順（`ndf ci merge`。工程の PR なら承認を求める）で打ち直す。"
-        )
+        return _github_handoff(call)
     if call.match_head is None:
         return _screen_merge_way(call, host)
     method = f"merge_method に {call.method}" if call.method else "merge_method に選んだ方式（元の呼び出しは方式を選んでいない）"
@@ -274,6 +269,37 @@ def _other_host_way(call: MergeCall) -> str:
         "hook はその設定を確かめられないので、REST API の直接のマージを元の呼び出しと同じ操作としては示さない。"
         f"マージ先のブランチの設定で merge queue が必須でないと確かめたときだけ、承認を得たうえで、{host} の REST API の Pull Request のマージに、"
         f"sha に {call.match_head}、{method} を渡してマージする。必須なら、承認を得た手順でキューへ入れる。"
+    )
+
+
+def _github_handoff(call: MergeCall) -> str:
+    """操作先が github.com と確定した呼び出しを、元のマージ先・対象・方式・SHA を引き継いで NDF のマージの手順へ戻す。
+
+    github.com の PR は工程の PR でありうるので、画面や API のマージは勧めない（r8-1）。`ndf ci merge` は `--repo` で対象を決め、
+    github.com へ接続するので、`GH_HOST` の解除や作業ディレクトリの移動は求めない（r11-3）。`GH_HOST` かリモートが別のホストを
+    指すので実行用のコマンドは示さないが、引き継ぐ値は指定ごとに示す（r11-1）。呼ぶ前に、指定・対象・マージ先・SHA の形は確かめてある。
+    """
+    if call.repo is None or call.target is None:
+        raise ValueError("マージ先と対象のある呼び出しだけを案内する")
+    number = _PR_NUMBER.fullmatch(call.target)
+    if number:
+        target = f"--pr {shlex.quote(number.group(1))}"
+    elif ":" in call.target:
+        target = "--pr に Pull Request の番号（元の対象は <所有者>:<ブランチ> の形なので、番号を確かめて付ける）"
+    else:
+        target = f"--pr-head {shlex.quote(call.target)}"
+    values = [f"--repo {shlex.quote(call.repo)}", target]
+    if call.match_head is not None:
+        values.append(f"--match-head-commit {shlex.quote(call.match_head)}")
+    values.append(
+        f"--method {shlex.quote(call.method)}"
+        if call.method
+        else "--method に選んだ方式（merge・squash・rebase。元の呼び出しは方式を選んでいないので、選んでから実行する）"
+    )
+    return (
+        f"Pull Request は {_GITHUB_HOST} にあるが、GH_HOST か作業ディレクトリのリモートが別のホストを指す。"
+        "画面や API でマージせず、NDF のマージの手順（`ndf ci merge`。工程の PR なら承認を求める）で、元の呼び出しの指定を"
+        f"次のとおり引き継いで打つ: {'、'.join(values)}。"
     )
 
 
