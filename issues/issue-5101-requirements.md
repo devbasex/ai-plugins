@@ -131,7 +131,7 @@ after が輪になる（I21）: la → lb → la
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/test_plan_lane_add.py plugins/ndf/tests/progress/test_plan.py -q`。受け入れ条件 1〜10 は計画を作ってコマンドを打つテストで確かめる |
+| テスト | NDF 用のテストのスイート（`.ndf/project.json` の `pytest-ndf`）で回す。範囲を絞るときは `uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests/progress/test_plan_lane_add.py plugins/ndf/tests/progress/test_plan.py -q`。受け入れ条件 1〜10 は計画を作ってコマンドを打つテストで確かめる。NDF のテストはリポジトリの根の環境では読み込めないため、根の環境（`--project .`）で回す指定から改めた（2026-12-03） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | 受け入れ条件 11 は、レビューで手順書の差分を読んで確かめる |
 
