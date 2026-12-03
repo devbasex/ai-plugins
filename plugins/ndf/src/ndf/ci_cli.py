@@ -151,7 +151,16 @@ def _add_merge_options(m: argparse.ArgumentParser) -> None:
     """サブコマンド `merge` の、対象の指定より後の引数（マージ先・方式・承認と待ちの値）。"""
     m.add_argument("--base", help="期待するマージ先。対象の PR のマージ先が違えばマージしない")
     m.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    m.add_argument("--method", help="マージの方式（squash・merge・rebase）。省けば基底のブランチで許された方式の先頭")
+    m.add_argument(
+        "--method",
+        help="マージの方式（squash・merge・rebase）。マージ先に merge queue があれば、キューの方式が同じときだけ入れる。"
+        "省けば基底のブランチで許された方式の先頭",
+    )
+    m.add_argument(
+        "--default-method",
+        help="既定のマージの方式（squash・merge・rebase。ndf route が補った値）。--method と同じに使うが、merge queue ではキューの方式に従う。"
+        "--method とは同時に使えない",
+    )
     m.add_argument(
         "--reviewed",
         help="レビューを経たコミットの SHA。違えばマージしない。--branch を指定したときは作業場所の HEAD と比べる。開いている PR を --pr か --pr-head で"
@@ -705,6 +714,8 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
     if args.verify_merged and (args.pr is None or args.approved_head is None):
         # 番号を渡さない経路は開いている PR しか探さないので、マージ済みの PR を承認の値と照らせない（#3702）
         return result.stopped(TOOL, "invalid", "--verify-merged は --pr・--approved-head・--approved-base と組で渡す")
+    if args.method_required and args.default_method is not None:
+        return result.stopped(TOOL, "invalid", "--method と --default-method は同時に使えない")
     if args.required and args.budget is None:
         return result.stopped(TOOL, "invalid", "--required を渡すときは --budget も渡す")
     if (args.presentation is None) != (args.approval is None):
@@ -717,7 +728,7 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
 def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget) -> Optional[dict]:
     """設定を読む前の確かめ。承認した対象が今の PR と違えば（キューから外して）止まる結果、`--required` のチェックが
     落ちれば止まる結果。通れば None。"""
-    # 別に承認を得て登録済みのマージを、期待 SHA を満たさない操作でキューから外さない（承認した対象の照合より先に見る）
+    # 別に承認を得て登録済みのマージを、期待 SHA を満たさない操作でキューから外さない（承認した対象と今の PR を比べるより先に見る）
     unmatched = _match_mismatch(args, pull)
     if unmatched is not None:
         return unmatched
@@ -815,13 +826,13 @@ def _send_merge(
     pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
-        return _queue_merge(args, hub, got, rejudge, expect_head, plan.route)
+        return ci_plan.queue_merge(args, hub, got, rejudge, expect_head, plan.route)
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
         expect = got.expect(rejudge, always=rejudge.held.always_rejudge)
-        # 明示した方式は、REST のマージがキューへの投入へ切り替わっても、キューの方式と照らす（違えば入れずに止める）
-        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method is not None, expect=expect)
+        # 利用者が指定した方式は、REST のマージが merge queue への追加へ切り替わっても、キューの方式と照らす（違えば入れずに止める）
+        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method_required, expect=expect)
     return got.merged(args, outcome, rejudge)
 
 
@@ -858,30 +869,6 @@ class _Reading(NamedTuple):
     def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "merge_rejudge.Rejudge") -> dict:
         """`GitHub.merge` の結果から、判定し直した値と担い手を引き継いで結果 JSON を組む（`_merged`）。"""
         return _merged(args, self.target, outcome, rejudge.verdict, rejudge.approved_by)
-
-
-def _queue_merge(
-    args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: merge_rejudge.Rejudge, expect_head: str, route: str
-) -> dict:
-    """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。"""
-    pull, pair = got.pull, got.pair
-    assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
-
-    kept: list[ci_queue.Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
-    release = ci_plan.releaser(args, hub, pull, route, kept)
-
-    def send(before: Any) -> MergeOutcome:
-        expect = got.expect(rejudge, True, before, queue_only=True, release=release)
-        return hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.method is not None, expect=expect)
-
-    def finish(outcome: MergeOutcome) -> dict:
-        if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
-            return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
-        return got.merged(args, outcome, rejudge)
-
-    bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [TOOL, *args.argv]
-    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=ci_plan.expire_entry)
-    return ci_queue.merge_bound(waiting, pair)
 
 
 def _ask_approval(args: argparse.Namespace) -> dict:
@@ -977,8 +964,19 @@ def _github_stopped(exc: github_mod.GitHubError) -> dict:
     return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
 
 
+def _settle_method(args: argparse.Namespace) -> None:
+    """`merge` の方式を 1 つに決める。`--method` は利用者が指定した方式で、merge queue の方式とも照らす（`method_required`）。
+    `--default-method`（`ndf route` が補った既定値）は同じ方式で送るが、キューではキューの方式に従う。両方を受けたら `_invalid_args` が止める。"""
+    if not hasattr(args, "default_method"):
+        return
+    args.method_required = args.method is not None
+    if args.method is None:
+        args.method = args.default_method
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    _settle_method(args)
     # 同じ照らし合わせで打ち直すコマンド（キューの待ちの期限の後の `--requeue`）は、受けた引数をそのまま使う
     args.argv = list(argv)
     try:

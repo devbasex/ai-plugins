@@ -81,8 +81,8 @@ def judge_outside(hub: GitHub, pull: Pull, now: github_merge.FileAt) -> tuple[bo
 
     def history() -> Optional[list[Optional[str]]]:
         nonlocal found
-        # 先端のコミットの本文は `now` で読み済みなので、履歴の照会では選び直さない
-        known = {now.tip: now.text} if now.tip is not None else None
+        # マージ先の HEAD のコミットの本文は `now` で読み済みなので、履歴の照会では選び直さない
+        known = {now.tip: now.text} if now.tip is not None else release_config.NOTHING_KNOWN
         found = release_config.config_versions(hub, pull.base_ref, pull.created_at, now.tip, known)
         return found.texts if found is not None else None
 

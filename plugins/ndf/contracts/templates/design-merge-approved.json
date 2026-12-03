@@ -9,7 +9,7 @@
     "steps": [
       {
         "id": "merge",
-        "run": ["ndf", "ci", "merge", "--repo", "{{approved_repo}}", "--pr", "{{approved_pr}}", "--approved-head", "{{approved_head}}", "--approved-base", "{{approved_base}}", "--method", "{{merge_method}}", "--production-gate", "{{production_gate}}", "--verify-merged"]
+        "run": ["ndf", "ci", "merge", "--repo", "{{approved_repo}}", "--pr", "{{approved_pr}}", "--approved-head", "{{approved_head}}", "--approved-base", "{{approved_base}}", "--default-method", "{{merge_method}}", "--production-gate", "{{production_gate}}", "--verify-merged"]
       }
     ]
   }

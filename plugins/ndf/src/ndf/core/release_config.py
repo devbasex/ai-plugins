@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from itertools import chain
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
@@ -276,8 +277,12 @@ def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], ti
     return commits, seen[0]["id"], origin
 
 
+# `config_versions` の `known` の既定（呼び手が読み済みの本文が無い）
+NOTHING_KNOWN: Mapping[str, Optional[str]] = MappingProxyType({})
+
+
 def config_versions(
-    hub: GitHub, base_ref: str, created_at: str, tip: Optional[str], known: Optional[dict[str, Optional[str]]] = None
+    hub: GitHub, base_ref: str, created_at: str, tip: Optional[str], known: Mapping[str, Optional[str]] = NOTHING_KNOWN
 ) -> Optional[Versions]:
     """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。更新履歴の照会の失敗と、有効だったバージョンを特定できないとき
     （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
@@ -294,10 +299,9 @@ def config_versions(
     except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
         return None
     # 読み済みでない全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
-    held = known or {}
-    need = [commit for commit in commits if commit not in held]
+    need = [commit for commit in commits if commit not in known]
     texts, unread = hub.files_at(need, production_merge.PROJECT_FILE) if need else ([], set())
-    by_commit = {**dict(zip(need, texts)), **held}
+    by_commit = {**dict(zip(need, texts)), **known}
     read = [by_commit[commit] for commit in commits if commit not in unread]
     missed = tuple(dict.fromkeys(commit for commit in commits if commit in unread))
     return Versions(read, commits[-1] if commits else origin["after"], last_id, missed)

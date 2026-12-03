@@ -31,7 +31,7 @@ OTHER_PR = 8
 def _waiting(
     hub: merge_hub.MergeHub, bound: list[str], budget: float = 60.0, argv: tuple[str, ...] = ("merge", "--pr", "7")
 ) -> ci_queue.Waiting:
-    """`ci_cli._queue_merge` が組むのと同じ待ちの値を、NDF だけで照らす経路で組む。"""
+    """`ci_plan.queue_merge` が組むのと同じ待ちの値を、NDF だけで照らす経路で組む。"""
     pull = hub.pulls_of[7]
     now = merge_approval.BoundNow(int(bound[3]), int(bound[5]), pull.head_sha, pull.base_ref, "c1", route_decide.Merger.NDF_CI_MERGE.value)
 

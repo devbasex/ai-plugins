@@ -93,14 +93,16 @@ def leave_unverified(hub: GitHub, exc: GitHubError, release: Optional[Callable[[
 
     今の設定を読めず承認の要否を確かめられないので、キューの項目も残さない（止めた PR をキューがマージしない）。
     `release`（NDF だけで照らす経路）があれば、PR の ID で外さずに、部分応答で読めた項目の追加時刻を渡してそれを呼ぶ
-    （別の実行が別の有効な承認で入れた項目を外さない。承認と追加時刻は呼び手が確かめる。`release_stopped` と同じ。#5099）。"""
+    （別の実行が別の有効な承認で入れた項目を外さない。承認と追加時刻は呼び手が確かめ、外した結果も呼び手が利用者へ伝える。
+    `release_stopped` と同じ。#5099）。"""
     repo = github_pulls.partial_repository(exc)
     node = repo.get("pullRequest") if repo is not None else None
     if not github_merge.queued_node(node):
         return
     if release is not None:
+        # 外せたか・外せなかったかは `release` の結果で呼び手が伝える（追加時刻を読めなければ外す操作を試さない）
         release(github_merge.entry_of(node))
-        exc.args = (f"{exc}（送信の直前の確かめを読めなかったので送らない。キューの項目は承認と追加時刻を確かめて扱った）", *exc.args[1:])
+        exc.args = (f"{exc}（送信の直前の確かめを読めなかったので送らない）", *exc.args[1:])
         return
     try:
         leave(hub, node["id"])

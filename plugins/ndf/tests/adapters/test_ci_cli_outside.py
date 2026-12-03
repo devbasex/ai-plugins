@@ -295,20 +295,27 @@ def test_5133_a_short_match_head_commit_sends_the_full_sha(monkeypatch) -> None:
     assert sent == [merge_hub.HEAD]
 
 
-@pytest.mark.parametrize(("extra", "required"), [(["--method", "merge"], True), ([], False)])
+@pytest.mark.parametrize(("extra", "required"), [(["--method", "merge"], True), (["--default-method", "merge"], False), ([], False)])
 def test_5133_an_explicit_method_is_required_of_the_queue(monkeypatch, extra, required) -> None:
-    """明示した `--method` は、直接のマージがキューへの投入に切り替わってもキューの方式と照らす（`require_method`）。省けばキューの方式に従う。"""
-    seen: list[bool] = []
+    """利用者が指定した `--method` は、直接のマージが merge queue への追加に切り替わってもキューの方式と照らす（`require_method`）。
+    `ndf route` が補った `--default-method` と、省いたときは、キューの方式に従う。どちらも方式の値は同じく送る。"""
+    seen: list[tuple[Optional[str], bool]] = []
     hub = _hub(monkeypatch)
     real = hub.merge
 
-    def merge(number, require_method=False, **kw):
-        seen.append(require_method)
-        return real(number, require_method=require_method, **kw)
+    def merge(number, method=None, require_method=False, **kw):
+        seen.append((method, require_method))
+        return real(number, method=method, require_method=require_method, **kw)
 
     hub.merge = merge  # type: ignore[method-assign]
     ci_cli.main(["merge", "--pr", "7", *extra])
-    assert seen == [required]
+    assert seen == [(extra[1] if extra else None, required)]
+
+
+def test_5133_method_and_default_method_are_not_given_together(monkeypatch, capsys, last_result) -> None:
+    hub = _hub(monkeypatch)
+    code, _ = _run(capsys, last_result, "--pr", "7", "--method", "merge", "--default-method", "squash")
+    assert code == causes.exit_code("invalid") and hub.merged == []
 
 
 def test_5133_a_merged_pull_is_checked_against_match_head_commit(monkeypatch, capsys, last_result) -> None:

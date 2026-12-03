@@ -97,7 +97,11 @@
         },
         "--method": {
           "type": "string",
-          "description": "マージの方式（squash・merge・rebase）。省けば基底のブランチで許された方式の先頭"
+          "description": "マージの方式（squash・merge・rebase）。マージ先に merge queue があれば、キューの方式が同じときだけ入れる。省けば基底のブランチで許された方式の先頭"
+        },
+        "--default-method": {
+          "type": "string",
+          "description": "既定のマージの方式（squash・merge・rebase。ndf route が補った値）。--method と同じに使うが、merge queue ではキューの方式に従う。--method とは同時に使えない"
         },
         "--reviewed": {
           "type": "string",

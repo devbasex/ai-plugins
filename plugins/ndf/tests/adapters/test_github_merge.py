@@ -585,7 +585,7 @@ def test_5133_a_failed_verification_still_removes_a_queued_pull() -> None:
     # NDF だけで照らす経路（`release`）では、PR の ID で外さず、部分応答の追加時刻を渡して項目と承認の確かめを任せる
     error.args = ("config not found",)
     released: list[Optional[str]] = []
-    with pytest.raises(GitHubError, match="承認と追加時刻を確かめて扱った"):
+    with pytest.raises(GitHubError, match="確かめを読めなかったので送らない"):
         hub.merge(7, expect_head=HEAD, expect=_expect()._replace(release=released.append))
     assert wire.dequeued_ids == ["PR_7"] and released == [github.github_merge.entry_of(error.partial["repository"]["pullRequest"])]
 

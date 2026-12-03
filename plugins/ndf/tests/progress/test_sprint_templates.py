@@ -507,7 +507,7 @@ def test_design_merge_approved_plan_merges_only_the_recorded_target(planned, tmp
     step = _rendered(run_, planned, tmp_path)["merge"]
     assert step["run"] == [
         "ndf", "ci", "merge", "--repo", "o/r", "--pr", "12", "--approved-head", "a" * 40, "--approved-base", "sprint/x",
-        "--method", "squash", "--production-gate", "stale", "--verify-merged",
+        "--default-method", "squash", "--production-gate", "stale", "--verify-merged",
     ]  # fmt: skip
     assert "probe" not in step
     assert asked == [("sprint/x", "o/r")]

@@ -214,7 +214,7 @@ def test_5133_config_versions_passes_the_whole_history_to_one_files_at_call() ->
 
 
 def test_5133_config_versions_uses_the_known_text_without_selecting_it_again() -> None:
-    """呼び手が読み済みの本文（先端のコミット）は照会に載せず、その本文を履歴に使う。未取得のコミットだけを照会する。"""
+    """呼び手が読み済みの本文（マージ先の HEAD のコミット）は照会に載せず、その本文を履歴に使う。未取得のコミットだけを照会する。"""
     hub = _Activity(
         _history((C[0], "2026-01-01T00:00:00Z"), (C[1], "2026-01-11T00:00:00Z"), (C[3], "2026-01-12T00:00:00Z")),
         {C[0]: "旧", C[1]: "中"},

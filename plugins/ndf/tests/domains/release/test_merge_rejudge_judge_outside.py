@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Optional
 
 import pytest
@@ -29,7 +30,7 @@ def _stub(monkeypatch: pytest.MonkeyPatch, result: Optional[release_config.Versi
     calls: list[tuple[Any, ...]] = []
 
     def fake(
-        hub: Any, base_ref: str, created_at: str, tip: Optional[str], known: Optional[dict[str, Optional[str]]] = None
+        hub: Any, base_ref: str, created_at: str, tip: Optional[str], known: Mapping[str, Optional[str]] = release_config.NOTHING_KNOWN
     ) -> Optional[release_config.Versions]:
         calls.append((hub, base_ref, created_at, tip, known))
         return result

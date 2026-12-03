@@ -1,6 +1,6 @@
 """`ndf ci merge` が `GitHub.merge` へ渡す確認条件（`MergeExpect`）の組み立て（I-001 の書き換えの前に今の振る舞いを固定する）。
 
-通常のマージ（`_Reading.expect`）とキュー専用のマージ（`_queue_merge` の `send`）は、どちらも読んだ PR の base・HEAD・
+通常のマージ（`_Reading.expect`）とキュー専用のマージ（`ci_plan.queue_merge` の `send`）は、どちらも読んだ PR の base・HEAD・
 プロジェクトのファイル・マージ先の設定の oid・`rejudge` を入れる。承認を省いた PR（`held.outside`）だけ `before_verify` に
 `rejudge.before_verify` を入れる。キュー専用は `always` がいつも真で、`before_enqueue` と `queue_only` を持つ。
 """
@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from ndf import ci_cli, ci_queue
+from ndf import ci_cli, ci_plan, ci_queue
 from ndf.adapters.github_merge import MergeExpect
 from ndf.core import merge_approval, merge_method
 
@@ -77,8 +77,8 @@ def _queue_send(monkeypatch: pytest.MonkeyPatch, outside: bool) -> tuple[_Hub, A
     captured: dict[str, Any] = {}
     monkeypatch.setattr(ci_queue, "merge_bound", lambda waiting, pair: captured.setdefault("w", waiting) and "done")
     hub = _Hub()
-    args = SimpleNamespace(method="merge", argv=["merge"], budget=1)
-    ci_cli._queue_merge(args, hub, _reading("c3"), _rejudge(outside, bound=object()), "b" * 40, merge_method.CHECKED)
+    args = SimpleNamespace(method="merge", method_required=True, argv=["merge"], budget=1)
+    ci_plan.queue_merge(args, hub, _reading("c3"), _rejudge(outside, bound=object()), "b" * 40, merge_method.CHECKED)
     return hub, captured["w"]
 
 

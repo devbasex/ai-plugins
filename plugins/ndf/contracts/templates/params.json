@@ -23,7 +23,7 @@
     "required": {"summary": "待つ必須のチェックの名前", "list": true},
     "release_required": {"summary": "デプロイのマージの前に、承認した HEAD で結論を待つ必須のチェックの名前。required と同じ設定（ci.required_checks）から入れ、設定が無ければ待たない", "list": true, "default": []},
     "tests": {"summary": "テストのチェックの名前（分割ジョブも数える）", "list": true, "default": []},
-    "merge_method": {"summary": "ndf ci merge --method のマージの仕方（squash・merge・rebase）。省けば ndf route が base のブランチで許された方式（ruleset とリポジトリの設定）の先頭にする"},
+    "merge_method": {"summary": "ndf ci merge --default-method のマージの仕方（squash・merge・rebase）。省けば ndf route が base のブランチで許された方式（ruleset とリポジトリの設定）の先頭にする"},
     "refactor": {"summary": "リファクタリングの起動の引数の並び", "list": true},
     "sync_command": {"summary": "生成物を生成元から作り直すシェルのコマンド 1 つ。リファクタリングが生成元に触れたときに push の前に打つ"},
     "review": {"summary": "レビューの起動の引数の並び。省けば ndf route がブランチの PR の cross-review を組む（起点は base、実装のプランは <remote>/<base>）。設計 PR のレビュー（design-pr-review）の既定は、番号が design_pr の PR の URL を読み、その PR のリポジトリと番号を cross-review の --repo と --pr に渡す。設計のプランでは後ろに --findings と組み直しの結果のファイルを足して打ち、レビュー担当はその「足すべき内容」を 1 件ずつ直すか、理由を添えて見送る。実装のプランは後ろに --reviewed-out <ファイル> を足して打ち、レビュー担当が最後に読んだ HEAD を記録する。その後のコミットは、後ろに --base <レビューした HEAD> と別の --state-dir を足して打ち直す。設計 PR のレビュー（design-pr-review）は後ろに --follow-base と差し込み findings を足して打ち、起動は結果の outputs.reviewed（レビューした repo・pr・head・base）を返す。返さない起動はそのステップが approval_stale で止まるので、起動を ndf cross-review run の --follow-base の結果を返す形にする", "list": true},
