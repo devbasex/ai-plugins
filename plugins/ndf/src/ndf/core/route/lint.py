@@ -281,13 +281,24 @@ def passed_before(log_dir: Path, key: Key, advisory: frozenset[int]) -> Optional
     return Reused(run_dir, failed)
 
 
+@dataclass(frozen=True)
+class LintBounds:
+    """設定から 1 回だけ求める、止めない suite の名前（`advisory`）と suite 1 本の上限（`timeout`）。合格の記録との突き合わせと suite の実行に同じ値を渡す（PR 5191 の指摘 r4-8）。"""
+
+    advisory: frozenset[str]
+    timeout: float
+
+    @classmethod
+    def of(cls, project: Mapping[str, Any]) -> LintBounds:
+        return cls(means.lint_advisory_suites(project), means.lint_suite_limit(project))
+
+
 def current_key(
-    project: Mapping[str, Any], suites: Sequence[scoped.LintSuite], tree: Optional[str], secret: Optional[bytes]
+    suites: Sequence[scoped.LintSuite], bounds: LintBounds, tree: Optional[str], secret: Optional[bytes]
 ) -> tuple[Optional[Key], frozenset[int]]:
-    """今の設定 `project` と木 `tree` の、合格の記録と比べるキーと、止めない suite の位置（`passed_before` の `advisory`）。"""
-    advisory = means.lint_advisory_suites(project)
-    key = stamp_of(tree, suites, means.lint_suite_limit(project), secret)
-    return key, frozenset(i for i, s in enumerate(suites, 1) if s.name in advisory)
+    """今の設定の `suites`・`bounds` と木 `tree` の、合格の記録と比べるキーと、止めない suite の位置（`passed_before` の `advisory`）。"""
+    key = stamp_of(tree, suites, bounds.timeout, secret)
+    return key, frozenset(i for i, s in enumerate(suites, 1) if s.name in bounds.advisory)
 
 
 def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> bool:
@@ -308,7 +319,7 @@ def pass_reusable(log_dir: Path, cwd: Path, *, probe: Probe = tree_state) -> boo
     suites = scoped.lint_suites(test)
     if not suites or _names_twice(suites):
         return False
-    key, soft = current_key(project, suites, probe(cwd), secret)
+    key, soft = current_key(suites, LintBounds.of(project), probe(cwd), secret)
     return key is not None and passed_before(log_dir, key, soft) is not None
 
 
@@ -861,10 +872,10 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
         )
     if not suites:
         return _emit_lint(a, result.result(TOOL, OK, "静的解析の suite が無い", metrics={"runs": 0}), causes_log)
-    advisory = means.lint_advisory_suites(project)
-    timeout = means.lint_suite_limit(project)
+    bounds = LintBounds.of(project)
+    advisory, timeout = bounds.advisory, bounds.timeout
     tree = tools.probe(cwd)
-    key, soft = current_key(project, suites, tree, stamp_secret(log_dir) if tree is not None else None)
+    key, soft = current_key(suites, bounds, tree, stamp_secret(log_dir) if tree is not None else None)
     reused = passed_before(log_dir, key, soft) if key is not None else None
     if key is not None and reused is not None:
         prune_runs(log_dir, [reused.run_dir], limit=None)

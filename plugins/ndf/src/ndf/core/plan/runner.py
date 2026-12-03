@@ -77,6 +77,9 @@ WAITING_FLAG = "--waiting"
 # 承認待ちのステップの提示の写しの欄（提示の識別子・承認資料のパス・本番へ反映され得るか）
 SHOWN_KEYS = ("presented_id", "presentation_path", "production")
 PRESENTED_FLAG = "--presented"
+# 止まった回の打ち直しで、その回の識別子を渡す引数（PR 5191 の指摘 r4-2）
+AFTER_FLAG = "--after"
+AFTER_HELP = "止まった回の識別子。停止結果の next が持つ。前の回がこの回なら新しい回を始め、既に新しい回へ進んでいればその回を続ける"
 # 旧い形の目印で、同じ回の提示を確かめられなかったことを示すキー（`read_marker` が足す。目印のファイルには書かない）
 UNCONFIRMED = "unconfirmed"
 TOPIC_ANSWER = "gate-answer"
@@ -93,10 +96,15 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class RunOptions:
-    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。"""
+    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
+
+    `after` は止まった回の識別子（`run_id`）。前の回がその回なら新しい回を選び、既に別の回へ進んでいればその回を選ぶ
+    （停止結果の `next` を再送しても回を増やさない。PR 5191 の指摘 r4-2）。
+    """
 
     sets: Mapping[str, str] = field(default_factory=dict)
     fresh: bool = False
+    after: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -541,7 +549,8 @@ def prepare(
     record = _previous_record(sdir)
     paths, before = _path_shape(record, pair)
     digest = _digest_of(plan, sets, before)
-    choice = _select_run(root, record, assemble_decide.RunPlan(plan.name, digest, start), head, opts.fresh)
+    restart = opts.after is not None and (record is None or durable.run_name(record["key"]) == opts.after)
+    choice = _select_run(root, record, assemble_decide.RunPlan(plan.name, digest, start), head, opts.fresh or restart)
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     base = _base_values(plan, sdir, abs_plan, places.prepare("cross-work", cwd))
     base["owner"] = assemble_decide.owner_of(plan.name, places.as_recorded(str(sdir), before))
@@ -830,14 +839,15 @@ def _resume_of(plan: model.Plan, last: str) -> str:
 
 
 def _restart_of(inv: Invocation, last: str) -> dict[str, Any]:
-    """止まった回の打ち直し（`next`）。始めるステップが今回の開始点と同じなら `--fresh` を足す。
+    """止まった回の打ち直し（`next`）。始めるステップが今回の開始点と同じなら、この回の識別子を `--after` で添える。
 
     開始点と head が同じだと、`choose_run` は終わった回を選び、前の停止結果を返すだけになる（終わった結果の再表示）。
-    停止からの打ち直しは検査を流し直すので、新しい回を選ばせる（PR 5191 の指摘 r3-2・r3-3）。
+    停止からの打ち直しは検査を流し直すので、前の回がこの回なら新しい回を選ばせる（PR 5191 の指摘 r3-2・r3-3）。
+    `--fresh` と違い、同じ `next` を再送したときは最初の再送で始めた回へ戻る（PR 5191 の指摘 r4-2）。
     """
     start = _resume_of(inv.plan, last)
-    fresh = ["--fresh"] if start == inv.start else []
-    return result.command(TOOL, "next", *_with_start(inv.again, start), *fresh)
+    after = [AFTER_FLAG, inv.run_id] if start == inv.start else []
+    return result.command(TOOL, "next", *_with_start(inv.again, start), *after)
 
 
 def _result_of(inv: Invocation, final: Optional[dict[str, Any]], status: Optional[str], rec: _FinalRecords) -> dict[str, Any]:

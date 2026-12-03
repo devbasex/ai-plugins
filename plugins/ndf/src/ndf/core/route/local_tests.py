@@ -30,6 +30,10 @@ TEST_SLOT = (identity.FIXED_WORDS["entrypoint"], "test-slot", "run", "--")
 SIGNAL_EXIT_BASE = 128
 # 結果 JSON の `metrics` の落ちたテストの名前（`ndf route repeat` が同じ原因のキーに使う。`ndf route lint` は空の並びで置く）
 FAILED_TESTS_KEY = "failed_tests"
+# `ndf route test --causes-log` の説明（引数の定義と生成する規約に載る。PR 5191 の指摘 r4-7）
+CAUSES_LOG_HELP = (
+    "テストのコマンドを渡すときに、ndf route repeat が書いた同じ原因の記録を渡す。テストが通ると記録を消す。--failed-from とは組まない"
+)
 
 
 class LocalTestError(contracts.ContractError):
@@ -233,6 +237,8 @@ def cmd_test(a: argparse.Namespace) -> int:
     if a.failed_from is not None:
         if a.command is not None:
             return _invalid("--failed-from はコマンドを取らない（打つコマンドは設定の scope_command から組む）")
+        if a.causes_log is not None:
+            return _invalid("--causes-log は --failed-from と組めない（テストのコマンドを渡すときだけ、通ったテストで記録を消す）")
         return _cmd_failed_from(a)
     if a.command is None:
         return _invalid("打つテストのコマンドが無い（-- <コマンド> か --failed-from を渡す）")

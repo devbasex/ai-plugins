@@ -134,6 +134,14 @@ def test_route_test_clears_the_causes_log_only_when_the_tests_pass(tmp_path, mon
     capsys.readouterr()
 
 
+def test_route_test_refuses_the_causes_log_with_failed_from(tmp_path, capsys, last_result):
+    """PR 5191 の指摘 r4-7: --failed-from の打ち方では記録を消さないので、--causes-log と組めば打たずに invalid で止まる。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    route.main(["test", "--failed-from", str(tmp_path / "ci.json"), "--causes-log", str(log)])
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid" and log.exists()
+
+
 def test_route_test_passes_signal_and_slot_results_through(tmp_path, monkeypatch, capsys):
     """シグナルで止まった子（128 以上）はテストの落ちと読まず、スロット（test-slot）自身の止まった結果はそのまま返す。"""
     _slot(monkeypatch, tmp_path, "exit 130")
