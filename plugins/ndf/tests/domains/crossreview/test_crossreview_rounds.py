@@ -193,12 +193,11 @@ def test_inherited_critical_without_reserve_returns_none_and_not_an_error() -> N
 
 
 def test_critical_fix_without_reserve_is_an_error() -> None:
-    """`pre_fix` を通さずに修正担当を起動した（予備延長枠の残らない最後のラウンドで critical を直した）。"""
-    rounds = [
-        *_normal(4),
-        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD),
-        _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD),
-    ]
+    """`pre_fix` を通さずに修正担当を起動した（予備延長枠の残らない最後のラウンドで critical を直した）。延長ラウンドが 1 つ残る
+    境界では、その修正を読む延長ラウンドを返し、誤りにしない。"""
+    one = [*_normal(4), _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD)]
+    assert rd.next_slot(_plan(one), one, 6, rd.CRITICAL_FIXED) == rd.Slot(6, rd.EXTENSION, rd.CRITICAL_FIXED, True)
+    rounds = [*one, _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD)]
     with pytest.raises(ValueError):
         rd.next_slot(_plan(rounds), rounds, 7, rd.CRITICAL_FIXED)
 
@@ -273,7 +272,9 @@ def test_reserve_short_is_false_for_an_extension_round_that_read_the_fix_and_onl
 
 
 def test_reserve_short_does_not_apply_to_a_pending_round() -> None:
+    """同じ記録でも、判定待ちのラウンドが無ければ真で、判定待ちの再開では偽（境界は判定待ちの有無だけ）。"""
     rounds = _two_extensions(_r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True, **CRITICAL_UNREAD))
+    assert rd.reserve_short(_plan(rounds), rounds) is True
     assert rd.reserve_short(_plan(rounds, _r(7, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True)), rounds) is False
 
 

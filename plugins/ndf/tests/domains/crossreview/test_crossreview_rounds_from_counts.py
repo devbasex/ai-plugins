@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 
@@ -14,6 +15,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
 CR = rd.CHANGES_REQUIRED
+SUMMARY = drive._summary  # 差し替える前の要約（最終出力まで確かめるテストで使う）
 NOT_RUN = {"status": fin.TEST_NOT_RUN, "head": "h3", "from": "b0"}
 FIXED = {"fix": {"commit": "c", "fixed": ["r1-1"]}, rd.CRITICAL_KEY: True}
 
@@ -67,8 +69,8 @@ def got(monkeypatch) -> SimpleNamespace:
     """要約へ渡した数を記録し、ラウンドの本体は記録を 1 つ足して `outcome` を返す。テストの再開は `resumed_to` を返す。"""
     seen = SimpleNamespace(counts=[], rounds=[], resumed=[], outcome=fin.CONVERGED, resumed_to=fin.CONVERGED)
 
-    def summary(run: drive._Run, final: str, n: int, reused: bool = False) -> tuple:
-        seen.counts.append(n)
+    def summary(run: drive._Run, final: str, ran: list, reused: bool = False) -> tuple:
+        seen.counts.append(len(ran))
         return final, run.stop, run.extension
 
     def round_(run: drive._Run, slot: rd.Slot, launch: Any) -> Optional[str]:
@@ -165,3 +167,27 @@ def test_no_reserve_after_resumed_tests_reads_the_unreviewed_fix_from_its_own_po
     final, stop, extension = drive._rounds_from(_run(rows, "p1", 2, _Journal([{"id": "r3-1", "severity": "major"}])), _launch)
     assert (final, stop[0], extension) == (fin.MAX_ROUNDS, "incomplete", {"required": 3, "unreviewed_fix": False})
     assert (got.resumed, got.rounds, got.counts) == ([3], [], [1])
+
+
+def test_resumed_tests_followed_by_another_pool_report_the_resumed_head(got: SimpleNamespace, monkeypatch, tmp_path: Path) -> None:
+    """r1-4: 再開した区分のラウンドの後ろに、別の区分の `incomplete_reviewers` のラウンドがあっても、テストを再開して収束すれば、
+    結果のレビュー済み HEAD は再開したラウンドの head（h3）になる。状態ファイルの末尾（別の区分）からは選ばない。要約は実物を通す。"""
+    monkeypatch.setattr(drive, "_summary", SUMMARY)
+    monkeypatch.setattr(drive.drive_mvv, "_check_final_head", lambda run, final, n: drive.drive_mvv._FinalCheck(True))
+    monkeypatch.setattr(drive.drive_mvv, "_mvv_results", lambda run: (None, None))
+    monkeypatch.setattr(drive.experiment, "record", lambda *a, **k: None)
+    last = {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)}
+    rows = _exhausted("p1", last) + [_row(4, rd.NORMAL, "p2", verdict=fin.INCOMPLETE_REVIEWERS)]
+    run = _run(rows, "p1", 2, SimpleNamespace(pending=lambda handed: ([], []), findings=lambda: (), rows={}))
+    run.cfg.state_dir, run.cfg.check_pr, run.cfg.follow_base = tmp_path, False, False
+    run.ref = SimpleNamespace(origin_pr=None)
+    out = drive._rounds_from(run, _launch)
+    assert (out.review.final, out.review.rounds, out.reviewed_head, got.resumed, got.rounds) == (fin.CONVERGED, 1, "h3", [3], [])
+
+
+def test_no_reserve_after_an_errored_major_fix_reports_the_unreviewed_fix(got: SimpleNamespace) -> None:
+    """r1-5: 最後の延長ラウンドで major を直して送り（critical ではない）、責了の条件がそろわず誤りで止まった区分は、延長枠切れで
+    止まるときに重要度を問わず、読まれていない修正を載せる。critical の修正ではないので、テストの再開の前には止めない。"""
+    rows = _exhausted("", {rd.CRITICAL_KEY: False})
+    final, stop, extension = drive._rounds_from(_run(rows, "", 2), _launch)
+    assert (final, stop[0], extension["unreviewed_fix"], got.rounds) == (fin.MAX_ROUNDS, "incomplete", True, [])

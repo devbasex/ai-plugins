@@ -357,9 +357,12 @@ def _ingest_citations(run: _Run, errors: Optional[list[dict[str, Any]]], round_n
     return wrote
 
 
-def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcome:
-    """要約を書いて結果を返す。`rounds` は今回の起動で終えたラウンドの数（前回の結果を返すときは状態ファイルのラウンドの数）。
+def _summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False) -> Outcome:
+    """要約を書いて結果を返す。`ran` は今回の起動で再開・実行したラウンドの記録で、その数を終えたラウンドの数にする（前回の結果を
+    返すときは状態ファイルのラウンドのすべて）。レビュー済みの HEAD は `ran` から選ぶ。再開したラウンドの後ろに別の区分のラウンドが
+    あっても、その記録を今回のものとしない（#5120）。
     前回の結果は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。"""
+    rounds = len(ran)
     check = drive_mvv._FinalCheck(True) if reused else drive_mvv._check_final_head(run, final, rounds)
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
@@ -372,7 +375,7 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed, extension=run.extension)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)
-    read = reviewed_pr.read_by_all_this_run(run.data, rounds)
+    read = reviewed_pr.read_by_all_this_run(ran)
     # 注意を足すことがあるので、`run.warnings` を写す前に確かめる
     pr = reviewed_pr.confirmed(run, read)
     # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
@@ -902,10 +905,10 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     run.plan = _plan(run)
     if run.plan.start is rd.Start.REUSE:
         # 変わっていない PR を回し直さない（相手役の起動の分の費用をかけない。#3941）
-        n, previous = len(store.list_of(run.data, store.ROUNDS)), str(store.last_round(run.data)["verdict"])
-        run.process.append({"run": f"round {n}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
+        every, previous = store.list_of(run.data, store.ROUNDS), str(store.last_round(run.data)["verdict"])
+        run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
         seats.reused_warnings(run)
-        return _summary(run, previous, n, reused=True)
+        return _summary(run, previous, every, reused=True)
     run.remarks = prior.comments
     run.unread_reviews = lambda: carry.read_reviews(prs, run.warnings)
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
@@ -955,14 +958,16 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
     """止まったラウンドテストを続けてから（`_tests_resume`）、計画（`rounds_decide`）どおりにラウンドを回して要約を返す。
     通常ラウンドは PR を通して `--max-rounds` まで、延長ラウンドは予備延長枠まで。延長ラウンドが要るのに予備延長枠が残らなければ、
     相手役も修正担当も起動せずに `incomplete` で人へ戻す（#4850 の決定 2・4）。"""
-    plan, final, resumed = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS, 0
+    plan, final = _plan(run) if run.plan is None else run.plan, fin.MAX_ROUNDS
+    # この起動で再開したラウンドの記録（区分の最後の記録で、後ろに別の区分の記録があることもある）
+    resumed: list[Mapping[str, Any]] = []
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     slot: Optional[rd.Slot] = None
     if rd.reserve_short(plan, pooled := _pooled(run)):
         # 最後のラウンドの修正を読む延長ラウンドが残らない（進行中に上限を下げた再開）。テストの再開より前に、何も回さず止める（#5120）
-        return _no_reserve(run, plan, first, 0)
+        return _no_reserve(run, plan, first, resumed)
     if (stopped := _tests_resume(run, plan)) is not None:
-        ended, resumed = drive_tests.resume_tests(run, launch, stopped), 1
+        ended, resumed = drive_tests.resume_tests(run, launch, stopped), [stopped]
         _save(run)
         if ended is not None and (ended != fin.CONVERGED or not run.journal.pending(run.cfg.handed)[0]):
             return _summary(run, ended, resumed)
@@ -982,7 +987,12 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
         extend, slot = (rd.CRITICAL_FIXED if slot.last else None), None
     if not ran and slot is None:
         return _no_reserve(run, plan, first, resumed)
-    return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
+    return _summary(run, final, _this_run(run, first, resumed))
+
+
+def _this_run(run: _Run, first: int, resumed: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """この起動で再開・実行したラウンドの記録（古い順）。再開したラウンドの後に、この起動で足したラウンド（`first` 番目から）が続く。"""
+    return [*resumed, *store.list_of(run.data, store.ROUNDS)[first - 1 :]]
 
 
 def _pooled(run: _Run) -> list[Mapping[str, Any]]:
@@ -990,11 +1000,13 @@ def _pooled(run: _Run) -> list[Mapping[str, Any]]:
     return rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
 
 
-def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: int) -> Outcome:
-    """延長ラウンドが残らないので何も起動せずに `incomplete` で止め、続けるのに要る値と最後の修正が読まれたかを要約へ残す（#5120）。"""
+def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: Sequence[Mapping[str, Any]]) -> Outcome:
+    """延長ラウンドが残らないので何も起動せずに `incomplete` で止め、続けるのに要る値と最後の修正が読まれたかを要約へ残す（#5120）。
+    読まれていない修正は重要度を問わずに判定する（major の修正を送った後に誤りで止まった区分も載せる）。critical の修正を読み直す
+    要否は、テストの再開の前の判定（`rd.reserve_short`）が別に決める。"""
     detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
     run.stop = ("incomplete", detail)
     pooled = _pooled(run)
-    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and rd.fixed_critical(pooled[-1]))
+    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and rd.unreviewed_fix(pooled[-1]))
     run.note(first, "plan", "延長ラウンドが残らない", detail)
-    return _summary(run, fin.MAX_ROUNDS, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
+    return _summary(run, fin.MAX_ROUNDS, _this_run(run, first, resumed))

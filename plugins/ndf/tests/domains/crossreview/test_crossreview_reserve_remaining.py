@@ -85,15 +85,3 @@ def test_next_slot_without_extend_uses_the_reserve_only_after_the_normal_rounds(
     done = _done(0)
     assert rd.next_slot(plan, done, 2, None) == rd.Slot(2, rd.EXTENSION, rd.RESUMED, True)
     assert rd.next_slot(plan, _done(1), 3, None) is None
-
-
-def test_next_slot_raises_only_when_no_reserve_is_left_for_an_unread_critical_fix() -> None:
-    plan = _plan(1)
-    assert rd.next_slot(plan, _done(0, CRITICAL_UNREAD), 2, rd.CRITICAL_FIXED) == rd.Slot(2, rd.EXTENSION, rd.CRITICAL_FIXED, True)
-    with pytest.raises(ValueError):
-        rd.next_slot(plan, _done(1, CRITICAL_UNREAD), 3, rd.CRITICAL_FIXED)
-
-
-def test_reserve_short_is_false_for_a_pending_start_even_with_no_reserve_left() -> None:
-    assert rd.reserve_short(_plan(0, start=rd.Start.PENDING), _done(0, CRITICAL_UNREAD)) is False
-    assert rd.reserve_short(_plan(0), _done(0, CRITICAL_UNREAD)) is True
