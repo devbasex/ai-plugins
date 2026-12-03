@@ -36,7 +36,7 @@ on:
         required: false
         default: ""
       prs:
-        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へ取り込むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る）
+        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へマージするスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る）
         required: false
         default: ""
       pr:

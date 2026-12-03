@@ -41,12 +41,12 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
-**`prs` の入力が無い写しは、`prs` を受ける版の NDF を呼ぶように書き換える。** `prs` が無いと、まとめたリリースの組み立て
-（`assemble --prs`）が渡す入力を workflow が受けず、本番ブランチへまだ入っていないスプリントの PR を取り込んで組めない。
+**`prs` の入力が無い写しは、`prs` を受けるバージョンの NDF を呼ぶように書き換える。** `prs` が無いと、まとめたリリースの組み立て
+（`assemble --prs`）が渡す入力を workflow が受けず、本番ブランチへまだ入っていないスプリントの PR をマージして組めない。
 書き換えは次のとおり行う。
 
 1. 写しの `workflow_dispatch` に入力 `prs` を、ジョブの `with` に `prs` を足す（今のテンプレートと同じ定義）
-2. `uses:` の `@` の後と `with.ndf_ref` の両方を、再利用可能なワークフローが `prs` を受ける版の NDF の同じタグに書き換える。
+2. `uses:` の `@` の後と `with.ndf_ref` の両方を、再利用可能なワークフローが `prs` を受けるバージョンの NDF の同じタグに書き換える。
    古いタグのまま `with.prs` を足すと、呼び出し先に無い入力を渡すことになる。GitHub Actions はその workflow を無効と判定し、
    組み立て・マージ・公開のどれも動かなくなる
 3. ファイル全体をテンプレートで置き換える場合は、写しに書いてあった本番ブランチの名前（`on.push.branches`）と秘密の名前を
@@ -71,7 +71,7 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
 | `step` | すべて | `assemble`・`merge`・`publish` |
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
-| `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へ取り込むスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空なら取り込まずに組む。使える構成は表の後の段落にある |
+| `prs` | `assemble` | 本番ブランチの最新コミットを起点に、一時の作業場所へマージするスプリントの PR（`<番号>@<HEAD の SHA>` を空白か改行で区切る）。本番ブランチそのものは変えず、組み立てでは承認用のリリースの PR を作る。空ならマージせずに組む。使える構成は表の後の段落にある |
 | `pr` | `merge` | マージするリリースの PR の番号 |
 | `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
 | `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
