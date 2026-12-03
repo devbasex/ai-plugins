@@ -442,8 +442,7 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
             return deny(
                 f"マージ先 {_shown_repo(call.repo)}（-R・--repo・GH_REPO か Pull Request の URL）は作業ディレクトリ"
                 f" {here or '（決められない）'} のリポジトリ（{_shown_repo(origin) if origin else '不明'}）と同じだと確かめられず、"
-                "マージ先の設定を読めないため、直の gh pr merge を止めた。"
-                + _guide(call, call.repo, _guide_host(call, gh_host, remote_host), undecided)
+                "マージ先の設定を読めないため、直の gh pr merge を止めた。" + _deny_guide(call, gh_host, remote_host, undecided)
             )
     elif repo_root is None:
         return None
@@ -452,8 +451,13 @@ def _judge(here: Optional[Path], call: MergeCall, gh_host: Optional[str] = None)
         return None
     return deny(
         f"{repo_root} は本番チャネルへのマージが自動で本番へ届く（{_DELIVERIES_KEY}）。hook の中では Pull Request のマージ先を"
-        f"確かめられないため、直の gh pr merge を止めた。" + _guide(call, call.repo, _guide_host(call, gh_host, remote_host), undecided)
+        f"確かめられないため、直の gh pr merge を止めた。" + _deny_guide(call, gh_host, remote_host, undecided)
     )
+
+
+def _deny_guide(call: MergeCall, gh_host: Optional[str], remote_host: Optional[str], undecided: bool) -> str:
+    """`_judge` の deny が末尾に付ける案内文（マージ先の指定と案内に使うホストから組み立てる）。"""
+    return _guide(call, call.repo, _guide_host(call, gh_host, remote_host), undecided)
 
 
 def _remote_host(url: Optional[str]) -> Optional[str]:
