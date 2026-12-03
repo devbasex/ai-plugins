@@ -511,7 +511,7 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MergeCall` | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | `repo: Optional[str]`、`repo_flag: bool = False`（`-R`・`--repo` で指定したか）、`host: Optional[str] = None`、`target: Optional[str] = None`、`match_head: Optional[str] = None`、`method: Optional[str] = None`、`unsupported: tuple[str, ...] = ()` | `gh pr merge` の呼び出しの、マージ先・明示したホスト・対象（番号・URL・ブランチ名）・`--match-head-commit` の値・マージの方式（`merge`・`squash`・`rebase`）・`ndf ci merge` で表せない指定の名前を持つ |
+| `MergeCall` | `plugins/ndf/src/ndf/domains/hooks/strict.py` | 変更 | `repo: Optional[str]`、`repo_flag: bool = False`（`-R`・`--repo` で指定したか）、`host: Optional[str] = None`、`target: Optional[str] = None`、`match_head: Optional[str] = None`、`method: Optional[str] = None`、`unsupported: tuple[str, ...] = ()`、`extra: tuple[str, ...] = ()` | `gh pr merge` の呼び出しの、マージ先・明示したホスト・対象（番号・URL・ブランチ名）・`--match-head-commit` の値・マージの方式（`merge`・`squash`・`rebase`）・`ndf ci merge` で表せない指定の名前を持つ。`extra` は、最初の位置引数（対象）の後ろに残った位置引数である |
 | `ShellContext` | 同上 | 変更 | `gh_host: Optional[str] = None` を足す | 文を打つ環境の `GH_HOST` を持つ |
 | `check` | 同上 | 変更 | `check(raw_payload: object, root: str, gh_repo: Optional[str] = None, gh_host: Optional[str] = None) -> Optional[Verdict]` | hook の起動時の `GH_HOST` も受ける（`judge` が環境変数から渡す） |
 | `_assigned` | 同上 | 変更（`_assigned_gh_repo` を改名） | `_assigned(words: List[str], name: str, current: Optional[str]) -> Optional[str]` | 語の並びの `<name>=<値>` の最後の値を返す。`GH_REPO` と `GH_HOST` に使う |
@@ -532,16 +532,17 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 
 ### 処理の手順
 
-マージ先 `repo` は `call.repo`（URL・`-R`・`--repo`・`GH_REPO`）である。`call.repo` が無い呼び出しにはコマンドを示さないので、作業ディレクトリのリモートは読まない。ホスト `host` は、マージ先を明示した呼び出しで GitHub CLI が接続するホストで、GitHub CLI と同じ順で決める。URL・`-R`・`GH_REPO` に書いたホストがあればそれ（GitHub CLI も PR の URL のホストを `GH_HOST` より優先する。[PR URL の優先順位](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/shared/finder.go#L101-L118)）、無ければ `GH_HOST`、無ければ GitHub CLI の既定のホストにする。既定のホストは、GitHub CLI の設定の保存先（`GH_CONFIG_DIR`、無ければ `XDG_CONFIG_HOME` の下の `gh`、無ければ `~/.config/gh`）の `hosts.yml` に登録したホストが 1 つならそのホスト、ほかは `github.com` である（[GitHub CLI の既定ホスト](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go#L125-L144)）。`hosts.yml` を読めない・最上位のキーを読み切れないときは決められない（None）。作業ディレクトリのリモートのホストは、GitHub の接続先（`ssh.github.com` を含む。`git_parse.repo_of_url` の定義）なら `github.com` として照らす。
+マージ先 `repo` は `call.repo`（URL・`-R`・`--repo`・`GH_REPO`）である。`call.repo` が無い呼び出しにはコマンドを示さないので、作業ディレクトリのリモートは読まない。ホスト `host` は、マージ先を明示した呼び出しで GitHub CLI が接続するホストで、GitHub CLI と同じ順で決める。URL・`-R`・`GH_REPO` に書いたホストがあればそれ（GitHub CLI も PR の URL のホストを `GH_HOST` より優先する。[PR URL の優先順位](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/shared/finder.go#L101-L118)）、無ければ `GH_HOST`、無ければ GitHub CLI の既定のホストにする。既定のホストは、GitHub CLI の設定の保存先（`GH_CONFIG_DIR`、無ければ `XDG_CONFIG_HOME` の下の `gh`、無ければ `~/.config/gh`）の `hosts.yml` に登録したホストが 1 つならそのホスト、ほかは `github.com` である（[GitHub CLI の既定ホスト](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go#L125-L144)）。`hosts.yml` を読めないときと、形を確かめられないとき（流れ形式で書いた・最上位のキーを字下げした・キーとして読めない行がある）は、決められない（None）。作業ディレクトリのリモートのホストは、GitHub の接続先（`ssh.github.com` を含む。`git_parse.repo_of_url` の定義）なら `github.com` として照らす。
 
 `_guide` は表を上から順に照らし、最初に当たった行の案内を返す。対象を省いた呼び出しは、対象の値を見る行の条件に当たらず、「`call.target` が無い」行で止まる。
 
 | 条件 | 案内 |
 | --- | --- |
-| `call.unsupported` に `--disable-auto` がある | 元の操作は自動マージの解除でマージではないこと、`ndf ci merge` では解除できないこと、マージはせず、対象のホストの PR の画面で自動マージを解除すること。コマンドは示さない。ホストの行より先に照らし、別のホストでもマージを勧めない |
+| `call.unsupported` に `--disable-auto` がある | 元の操作は自動マージの解除でマージではないこと、`ndf ci merge` では解除できないこと、マージはせず、対象のホストの PR の画面で自動マージを解除すること。コマンドは示さない。ホストの行より先に照らし、別のホストでもマージを勧めない。`--disable-auto=false` のように偽の値を書いたときは解除ではないので、この行に当てず、下の `call.unsupported` の行で値ごと示す |
 | `host` が決まり、`github.com` でない | `ndf ci merge` は `github.com` の PR だけを扱うこと、マージ先のホスト、そのホストの画面か承認を得た手順でマージすること。コマンドは示さない |
 | `call.repo` があり、`host` を決められない | GitHub CLI が接続するホストを確かめられないこと、ホストを含む PR の URL を対象に書いて打ち直すこと。コマンドは示さない |
 | `call.unsupported` が空でない | 表せない指定の名前と、`ndf ci merge` ではその操作を同じ条件で行えないこと、マージしたいならその指定を外して打ち直すこと。コマンドは示さない（設計文書の決定 2。`--disable-auto` をマージへ置き換えないため） |
+| `call.extra` が空でない（対象の後ろに位置引数が残る） | 対象の後ろに引数が残っていることと、PR の番号か URL を 1 つだけ書いて打ち直すこと。コマンドは示さない。GitHub CLI は対象を 1 つしか受けず、2 つ以上の位置引数は引数の誤りで終える（[マージの引数検査](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/merge/merge.go#L73-L95)）。最初の対象だけでコマンドを組み立てると、何もマージしない呼び出しがマージに変わる。リダイレクトの演算子とその対象（`>/dev/null`）と、演算子に隣接したファイル記述子の数字（`2>` の `2`）は位置引数に数えない。空白を挟んだ数字（`5085 >out` の `5085`）は、Bash と同じく位置引数に数える |
 | `call.match_head` があり、40 桁の 16 進（小文字にして照らす）でない | 確かめたコミットの完全な SHA（40 桁）を `--match-head-commit` に書いて打ち直すこと。コマンドは示さない。GitHub CLI は `--match-head-commit` の値を、期待する head の OID としてそのまま GitHub へ送る（[GitHub CLI のマージ要求](https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/merge/merge.go#L265-L275)）。短い値は完全な OID と一致しないので、元の呼び出しはマージされない。`ndf ci merge` の `--match-head-commit` は短い値を前方一致で照らし、照らした時点の head の完全な SHA でマージする。短い値をそのまま案内に写すと、元の呼び出しの条件が前方一致の条件に変わり、実行した時点の head がマージされるため、短い値は引き継がない |
 | `call.target` があり、その値が `_LITERAL_TARGET` に合わない。または、`repo` が `_LITERAL_REPO` に合わない | PR の番号か URL を、変数・ブレース・ワイルドカードを使わずに書いて打ち直すこと。コマンドは示さない（設計文書の決定 2）。hook の語は展開する前の文字列で、元の引用の状態も残らないので、`$`・`` ` ``・`{`・`}`・`*`・`?`・`[`・`~` などを含む値は、元のシェルで別の値か複数の対象に展開されたかを確かめられない。別のリポジトリを明示した呼び出しも止めるので、`$REPO` のようなマージ先もこの行に来る。`call.target` が無く、`repo` が合う呼び出しはこの行に当たらず、後の行へ進む |
 | `call.target` が無い（`-R`・`--repo` の有無によらない） | PR の番号か URL を元の `gh pr merge` に補って打ち直すこと。コマンドは示さない。GitHub CLI は対象を省いた呼び出しで、作業中のブランチの名前ではなく、ブランチの設定が追跡する PR を対象にするので、名前で `--pr-head` を組み立てると別の PR をマージしうる（設計文書の決定 2）。`-R`・`--repo` を付けた呼び出しは、GitHub CLI が引数の誤り（`argument required when using the --repo flag`）で拒み、元の呼び出しは何もマージしない |
@@ -551,7 +552,7 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 | `call.target` が `<所有者>:<ブランチ>` | PR の番号か URL を付けて打ち直すこと。コマンドは示さない |
 | `call.target` がブランチ名 | `ndf ci merge --repo <repo> --pr-head <ブランチ名>` |
 
-コマンドを示す行では、`call.method` を `--method <方式>` に同じ方式で必ず付ける（方式が無い呼び出しは上の行の書式になり、`--method` の値を空ける）。`call.match_head` があれば `--match-head-commit <値>` を付ける（値の扱いは上の `call.match_head` の行）。コマンドの各引数（`repo`・番号・ブランチ名・SHA・方式）は `shlex.quote` で引用し、シェルの引数 1 つとして組み立てる。引用は出力を安全にするためで、上の `_LITERAL_TARGET`・`_LITERAL_REPO` の確かめの代わりにはしない。`_guide` を呼ぶのは、`_judge` が止めるとき（作業ツリーの設定が `automatic` のときと、`call.repo` が作業ディレクトリのリポジトリと同じだと確かめられないとき）だけである。マージ先 `repo` は、`call.repo` があればその値、無ければ作業ディレクトリのリモートで決まっており、決められない場合は無い。
+コマンドを示す行では、`call.method` を `--method <方式>` に同じ方式で必ず付ける（方式が無い呼び出しは上の行の書式になり、`--method` の値を空ける）。`call.match_head` があれば `--match-head-commit <値>` を付ける（値の扱いは上の `call.match_head` の行）。コマンドの各引数（`repo`・番号・ブランチ名・SHA・方式）は `shlex.quote` で引用し、シェルの引数 1 つとして組み立てる。引用は出力を安全にするためで、上の `_LITERAL_TARGET`・`_LITERAL_REPO` の確かめの代わりにはしない。`_guide` を呼ぶのは、`_judge` が止めるとき（作業ツリーの設定が `automatic` のときと、`call.repo` が作業ディレクトリのリポジトリと同じだと確かめられないとき）だけである。コマンドの `--repo` に入れるのは `call.repo` だけである。`call.repo` が無い呼び出しは上の「`call.repo` が無い」行で止まり、コマンドを示さない。そのため、作業ディレクトリのリモートで `repo` を補わず、リモートの設定も読まない。
 
 `_judge` の分かれ方（設計文書の決定 5）:
 
@@ -569,6 +570,7 @@ hook が止める `gh pr merge <ブランチ名>` に書かれたブランチ名
 
 - 繰り返しの終わる条件: 1 行目から順に照らし、最初に当たった行で終える
 - 計算量の注意: マージ先を明示しない呼び出しは、リモートの設定（`.git/config` など）を読まない。マージ先を明示した呼び出しは、ホストを書いておらず `GH_HOST` も無いときだけ、GitHub CLI の `hosts.yml` を 1 回読む。git は起動しない
+- `hosts.yml` を読む理由と、採らなかった案: 読むのは、マージ先が作業中のリポジトリと同じかを照らすのに、GitHub CLI の接続先のホストが要るためである。届け先が `manual` で通す呼び出しでも、照らすために 1 回読む。読まない案は、ホストを書いておらず `GH_HOST` も無い呼び出しで接続先を決められないとし、ホストを含む PR の URL を求めることである。この案はファイルを読まないが、`-R` でマージ先を書いた普通の呼び出しをすべて止める。届け先が `manual` のリポジトリでも `gh pr merge -R <所有者>/<リポジトリ> --squash 5085` が止まり、受け入れ条件 6（届け先が手動だけなら止めない）に反する。受け入れ条件 1 の `-R` の例にもコマンドを示せない。増えるのは小さなファイル 1 つの読み取りで、git もネットワークも使わないので、読む案を採った
 
 ### 異常系の処理
 

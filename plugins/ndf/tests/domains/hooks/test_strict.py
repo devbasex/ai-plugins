@@ -358,6 +358,7 @@ def _auto(tmp_path, command, **kwargs):
         ("gh pr merge -R owner/repo --squash fix/pull/5085", f"{COMMAND} --pr-head fix/pull/5085 --method squash"),
         ("gh pr merge -R owner/repo --squash 2>/dev/null 5085", f"{COMMAND} --pr 5085 --method squash"),
         ("gh pr merge -R owner/repo 5085 --squash >out 2>&1  # 記録を残す", f"{COMMAND} --pr 5085 --method squash"),
+        ("gh pr merge -R owner/repo --squash 5085 >/dev/null", f"{COMMAND} --pr 5085 --method squash"),
     ],
 )
 def test_stop_shows_ndf_ci_merge_with_the_target_and_the_method(tmp_path, command, shown):
@@ -431,6 +432,8 @@ def test_a_call_without_the_target_repository_shows_no_command(tmp_path, command
         "gh pr merge -R owner/repo --squash fix/tag#42",
         "gh pr merge -R owner/repo --squash 5085 $EXTRA",
         "gh pr merge -R owner/repo --squash 5085 6000",
+        "gh pr merge -R owner/repo --squash 5085 6000 >/dev/null",
+        "gh pr merge -R owner/repo --squash ５０８５",
         "gh pr merge -R owner/repo/ --squash 5085",
         "gh pr merge -R github.com/owner/repo/ --squash 5085",
     ],
@@ -493,10 +496,12 @@ def test_without_gh_host_the_single_registered_host_is_the_default(tmp_path, hos
     assert shown or "ghe.example.com" in reason
 
 
-def test_an_unreadable_gh_config_asks_for_the_url_with_the_host(tmp_path):
+@pytest.mark.parametrize("hosts", ["{github.com: {user: me}}\n", "  ghe.example.com:\n    user: me\n"])
+def test_an_unreadable_gh_config_asks_for_the_url_with_the_host(tmp_path, hosts):
+    """`hosts.yml` の形を確かめられない（流れ形式・最上位のキーの字下げ）ときは、ホストを決めずにホスト入りの URL を求める。"""
     config = tmp_path / "gh"
     config.mkdir()
-    (config / "hosts.yml").write_text("{github.com: {user: me}}\n", encoding="utf-8")
+    (config / "hosts.yml").write_text(hosts, encoding="utf-8")
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash 5085", gh_config=config)
     assert "ndf ci merge --repo" not in reason and "https://<ホスト>/" in reason
 
@@ -506,6 +511,13 @@ def test_disabling_auto_merge_is_not_guided_to_a_merge(tmp_path, kwargs):
     """自動マージの解除（`--disable-auto`）は、接続先によらずマージを勧めず、PR の画面での解除を案内する。"""
     reason = _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto 5085", **kwargs)
     assert "自動マージの解除" in reason and "マージはせず" in reason and "承認を得た手順でマージ" not in reason
+
+
+def test_disable_auto_set_to_false_is_not_read_as_disabling(tmp_path):
+    """`--disable-auto=false` は解除ではない。解除を案内せず、表せない指定としてその値を示す。"""
+    reason = _auto(tmp_path, "gh pr merge -R owner/repo --squash --disable-auto=false 5085")
+    assert "自動マージの解除" not in reason and "--disable-auto=false" in reason and "ndf ci merge --repo" not in reason
+    assert "マージはせず" in _auto(tmp_path, "gh pr merge -R owner/repo --disable-auto=true 5085")
 
 
 @pytest.mark.parametrize(

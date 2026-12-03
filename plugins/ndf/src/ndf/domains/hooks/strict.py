@@ -62,7 +62,7 @@ _KEYWORDS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!"
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 # 中のスクリプトを読み直す深さの上限（超えたら止める）
 _MAX_DEPTH = 8
-_URL_RE = re.compile(r"^https?://([^/]+)/([^/]+/[^/]+)/pull/\d+")
+_URL_RE = re.compile(r"^https?://([^/]+)/([^/]+/[^/]+)/pull/[0-9]+")
 # gh が `-R` の代わりに対象のリポジトリとして読む環境変数（https://cli.github.com/manual/gh_help_environment）
 _GH_REPO = identity.env_name("gh-repo")
 # gh が対象のホストとして読む環境変数
@@ -73,8 +73,8 @@ _XDG_CONFIG_HOME = identity.env_name("xdg-config-home")
 _GH_HOSTS_FILE = "hosts.yml"
 # hosts.yml の最上位のキー（登録したホスト）の行
 _HOSTS_KEY = re.compile(r"""(["']?)([^\s"':#]+)\1:\s*(?:#.*)?""")
-# 対象が PR の番号か github.com の PR の URL なら、その番号
-_PR_NUMBER = re.compile(r"(?:https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/)?(\d+)")
+# 対象が PR の番号か github.com の PR の URL なら、その番号（ASCII の数字だけ。全角の数字は GitHub CLI がブランチ名として読む）
+_PR_NUMBER = re.compile(r"(?:https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/)?([0-9]+)")
 # `ndf ci merge` が扱うホスト
 _GITHUB_HOST = git_parse.GITHUB_HOST
 # `gh pr merge` の値を取る引数（`gh help pr merge` の FLAGS。`--flag=値` の形も値つきとして読む）
@@ -84,11 +84,13 @@ _VALUE_FLAGS = frozenset(
 # マージの方式を選ぶ引数
 _METHOD_FLAGS = frozenset({"--merge", "--squash", "--rebase"})
 _SHORT_METHOD_FLAGS = {"-m": "--merge", "-s": "--squash", "-r": "--rebase"}
+# pflag の真偽値の引数が真と読む値（`strconv.ParseBool`。`--flag=値` の値）
+_PFLAG_TRUE = frozenset({"1", "t", "T", "true", "TRUE", "True"})
 # `-R`・`--repo`
 _REPO_FLAGS = frozenset({"-R", "--repo"})
 # シェルの展開なしに 1 つに決まる対象（番号・github.com の PR の URL・`<所有者>:<ブランチ>`・ブランチ名）とマージ先
 _LITERAL_TARGET = re.compile(
-    r"\d+|https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/\d+|(?:[A-Za-z0-9._-]+:(?!/))?[A-Za-z0-9._/][A-Za-z0-9._/-]*"
+    r"[0-9]+|https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+|(?:[A-Za-z0-9._-]+:(?!/))?[A-Za-z0-9._/][A-Za-z0-9._/-]*"
 )
 _LITERAL_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 # 元の `--match-head-commit` として引き継げる、完全な SHA
@@ -286,16 +288,18 @@ def _reads_stdin(words: List[str]) -> bool:
 
 
 def _without_redirections(words: List[str]) -> List[str]:
-    """リダイレクト（`<<`・`<<<`・`<`・`2>` など）とその対象の語を外した語。"""
+    """リダイレクト（`<<`・`<<<`・`<`・`>&` など）とその対象の語を外した語。
+
+    `2>` のファイル記述子の数字は、字句を読む `strict_shell` が隣接を見て先に外す（空白を挟んだ数字は引数のまま残る）。
+    """
     kept: List[str] = []
     skip = False
-    for i, word in enumerate(words):
-        following = words[i + 1] if i + 1 < len(words) else ""
+    for word in words:
         if skip:
             skip = False
         elif word and set(word) <= set("<>&"):
             skip = True
-        elif not (word.isdigit() and following and set(following) <= set("<>&")):
+        else:
             kept.append(word)
     return kept
 
@@ -537,10 +541,11 @@ def _merge_call(words: List[str], gh_repo: Optional[str] = None) -> Optional[Mer
             host, repo = _split_repo(value)
         elif name == "--match-head-commit":
             match_head = value
-        elif name in _METHOD_FLAGS and value in (None, "true") and method in (None, name[2:]):
+        elif name in _METHOD_FLAGS and _switch(value) is None and method in (None, name[2:]):
             method = name[2:]
         else:
-            unsupported[f"{name}={value}" if name in _METHOD_FLAGS and value is not None else name] = None
+            # 値を取らない指定は実効値を残す（`--disable-auto=false` は解除ではない）。値を取る指定は名前だけ（本文などを写さない）
+            unsupported[name if name in _VALUE_FLAGS or _switch(value) is None else f"{name}={value}"] = None
     targets = positional[2:]
     for url in map(_URL_RE.match, targets):
         if url:
@@ -600,6 +605,11 @@ def _host(call: MergeCall, gh_host: Optional[str], gh_config: Optional[Path]) ->
     return _default_host(gh_config)
 
 
+def _switch(value: Optional[str]) -> Optional[str]:
+    """値を取らない指定の値。値が無いか真（`_PFLAG_TRUE`）なら None、ほか（`false` や読めない値）はその値。"""
+    return None if value is None or value in _PFLAG_TRUE else value
+
+
 def _default_host(gh_config: Optional[Path]) -> Optional[str]:
     """`GH_HOST` が無いときに GitHub CLI が使うホスト（go-gh の `auth.DefaultHost`）。登録したホストが 1 つならそれ、ほかは github.com。
 
@@ -614,11 +624,14 @@ def _default_host(gh_config: Optional[Path]) -> Optional[str]:
         return _GITHUB_HOST
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めなければ GitHub CLI のホストを決められない
         return None
+    lines = [line.rstrip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if lines in ([], ["{}"]):
+        return _GITHUB_HOST
+    if lines[0][0] in " \t":  # 最上位のキーを字下げした YAML は、どの行が最上位のキーかをここでは確かめられない
+        return None
     hosts: List[str] = []
-    for line in text.splitlines():
-        if not line.strip() or line[0] in " \t#" or line.strip() == "{}":
-            continue
-        found = _HOSTS_KEY.fullmatch(line.rstrip())
+    for line in (line for line in lines if line[0] not in " \t"):
+        found = _HOSTS_KEY.fullmatch(line)
         if found is None:
             return None
         hosts.append(found.group(2).lower())

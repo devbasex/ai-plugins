@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import shlex
-from typing import Iterator, List, Union
+from typing import Iterator, List, Optional, Union
 
 # シェルの字句のうち、コマンドを区切るもの
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", ";;", "(", ")"})
@@ -18,6 +18,8 @@ _REDIRECTIONS = frozenset({"<", ">", "<<", ">>", "<<<", "<&", ">&", "&>", "&>>",
 _OPERATORS = sorted(_SEPARATORS | _REDIRECTIONS, key=len, reverse=True)
 # 引用の外で語を区切る字（Bash のメタ文字）。この後の `#` は語の先頭なのでコメントになる
 METACHARS = frozenset(" \t\n;&|()<>")
+# ファイル記述子の数字（全角の数字などは数えない）
+_ASCII_DIGITS = frozenset("0123456789")
 
 
 def parts(text: str) -> Iterator[Union[List[str], str]]:
@@ -55,7 +57,7 @@ def _tokens(line: str) -> List[str]:
 
 
 def _without_comments(text: str) -> str:
-    """Bash と同じく、語の先頭（引用・エスケープの外）の `#` から行末までを除いた文。
+    """Bash と同じく、語の先頭（引用・エスケープの外）の `#` から行末までと、リダイレクトのファイル記述子の数字を除いた文。
 
     `shlex` の `commenters` は語の途中の `#`（`fix/tag#42`）でもコメントを始めるので使わない。閉じない引用は残し、`shlex` が読めずに止める。
     """
@@ -68,11 +70,26 @@ def _without_comments(text: str) -> str:
             newline = text.find("\n", i)
             i = n if newline < 0 else newline
             continue
+        fd_end = _fd_end(text, i) if start else None
+        if fd_end is not None:  # `2>` の `2` はファイル記述子で、引数ではない（`shlex` は `2` と `>` を分けて隣接を失う）
+            i = fd_end
+            continue
         step = _quoted_end(text, i) if char in "'\"" else i + (2 if char == "\\" else 1)
         out.append(text[i:step])
         start = step == i + 1 and char in METACHARS
         i = step
     return "".join(out)
+
+
+def _fd_end(text: str, i: int) -> Optional[int]:
+    """`i` から始まる語が、引用されずリダイレクトの演算子（`<`・`>`）に隣接する ASCII の数字（ファイル記述子）なら、演算子の位置。
+
+    Bash は空白を挟んだ数字（`5085 >out` の `5085`）を引数として読むので、隣接するときだけ当てる。
+    """
+    j = i
+    while j < len(text) and text[j] in _ASCII_DIGITS:
+        j += 1
+    return j if j > i and j < len(text) and text[j] in "<>" else None
 
 
 def _quoted_end(text: str, i: int) -> int:
