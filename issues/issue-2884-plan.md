@@ -1,6 +1,6 @@
 # #2884: 用語集を 1 語 1 ファイルで保存し、並行の Pull Request が別々の語を足しても衝突しないようにする（実装計画）
 
-受け入れ条件のハッシュ値: #2884=4ddc492a09a0
+受け入れ条件のハッシュ値: #2884=855147c62813
 
 ## 関連リンク
 - 要求仕様: [issue-2884-requirements.md](./issue-2884-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/2884 ）。受け入れ条件は番号で指す
@@ -122,15 +122,15 @@
 
 ### Task 9: 足した行と PR の本文の語を機械で確かめる `lint` を作る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/glossary_lint_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/glossary_lint.py`（新設）、`plugins/ndf/src/ndf/checks/words.py`（当て方を移す）、`plugins/ndf/src/ndf/domains/records/cli.py`（`_glossary_lint` の新設と `_parser`）、`plugins/ndf/src/ndf/domains/records/__init__.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`（`glossary lint`）、`plugins/ndf/contracts/schemas/io/records.result.schema.json`（`items` の `line`）、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`.github/workflows/glossary.yml`、`.github/workflows/glossary-pr-body.yml`（新設）、`plugins/ndf/skills/requirements-design/references/glossary-format.md`（利用先の CI の設定例と確かめる手順）、`plugins/ndf/tests/domains/records/test_glossary_lint.py`（新設）、`plugins/ndf/tests/checks/test_words.py`
-- **変更内容:** 詳細設計書の「語の検査」を作る。`words.py` の当て方（`pattern`・`_exempt_from` と、Task 5 で足した `_replacements`・`_choices`）を `glossary_lint_decide.py` へ移し、`words.py` はそこから使う。`lint` は、分岐点から作業場所までで足した行（`git diff --merge-base <base>` に `adapters.git.FIXED_DIFF` と `--find-renames` を付ける。コミットしていない変更も含む）と追跡していないファイル、`--body-file` の本文に、`deprecated`・`unregistered`・`deprecated_code` を当てる。`glossary.yml` に足した行の `lint` のステップを足し、`edited` は足さない。本文の検査は新設の `glossary-pr-body.yml`（`opened`・`reopened`・`edited`）で `lint --body-only` だけを打ち、本文は環境変数からファイルへ書いて渡す。利用先のリポジトリ向けに、この 2 つに当たる CI の設定例と、置いた後に試しの PR で本文の検査が落ちることを確かめる手順を `glossary-format.md` に書く。`glossary.yml` の所要時間の前後、本文のジョブの所要時間、直近 30 件の PR の編集の回数から見込んだ本文のジョブの増える回数を、PR 本文に書く。本文のジョブを必須のチェックに加えるのはリポジトリの設定の変更なので、この PR の承認のときに利用者の承認を取り、マージの後に加える
+- **変更内容:** 詳細設計書の「語の検査」を作る。`words.py` の当て方（`pattern`・`_exempt_from` と、Task 5 で足した `_replacements`・`_choices`）を `glossary_lint_decide.py` へ移し、`words.py` はそこから使う。`lint` は、分岐点から作業場所までで足した行（`git diff --merge-base <base>` に `adapters.git.FIXED_DIFF` と `--find-renames` を付ける。コミットしていない変更も含む）と追跡していないファイル、`--staged` ではインデックスの差分とインデックスの本文、`--body-file` の本文に、`deprecated`・`unregistered`・`deprecated_code` を当てる。`glossary.yml` に足した行の `lint` のステップを足し、`edited` は足さない。本文の検査は新設の `glossary-pr-body.yml`（`opened`・`synchronize`・`reopened`・`edited` と `merge_group`）で `lint --body-only` だけを打ち、本文は環境変数からファイルへ書いて渡す。`merge_group` では成功だけを返す。2 つのワークフローに `permissions: contents: read` を書く。利用先のリポジトリ向けに、この 2 つに当たる CI の設定例（起動の出来事と権限を同じにする）と、置いた後に試しの PR で本文の検査が落ちることを確かめる手順を `glossary-format.md` に書く。`glossary.yml` の所要時間の前後、本文のジョブの所要時間、直近 30 件の PR の編集の回数から見込んだ本文のジョブの増える回数を、PR 本文に書く。本文のジョブを必須のチェックに加えるのはリポジトリの設定の変更なので、この PR の承認のときに利用者の承認を取り、マージの後に加える。加えた後、本文を直さずに push した PR が、本文のジョブの結果を新しいコミットに受け取り、マージキューから取り込めることを確かめ、PR 本文に書く
 - **満たす受け入れ条件:** 2884:7、2884:3（当て方を移した後も禁止語の検査の結果が同じ）
-- **進め方:** 詳細設計書の「語の検査」の単体テストの観点の失敗するテスト → 通す最小実装 → 整理。`test_words.py` の既存のテストが、当て方を移した後もそのまま通ることを先に確かめてから移す。PR の本文の検査は、実装の PR で本文に廃止した語を書いた試しの編集をして、ジョブが落ちることを 1 度確かめ、本文を戻す
+- **進め方:** 詳細設計書の「語の検査」の単体テストの観点の失敗するテスト（一部だけステージしたファイルの `--staged`、ステージしていない改名、`.swift`・`.kt` の識別子、`--body-only` に `--body-file` が無いときの `invalid` を含む） → 通す最小実装 → 整理。`test_words.py` の既存のテストが、当て方を移した後もそのまま通ることを先に確かめてから移す。PR の本文の検査は、実装の PR で本文に廃止した語を書いた試しの編集をして、ジョブが落ちることを 1 度確かめ、本文を戻す
 
 ### Task 10: 書く前に用語集を読み、書いた後に `lint` を打つ手順を入口に置く
 - **対象ファイル:** `plugins/ndf/skills/requirements-design/references/glossary-format.md`（新しい節「書く前に読む・書いた後に確かめる」と「用語チェックの規則」の前置き）、`plugins/ndf/skills/requirements-design/SKILL.md`（手順 0 と 3b）、`plugins/ndf/skills/design/SKILL.md`（手順 0 と書いた後の突き合わせ）、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/agents/supervisor.md`、`plugins/ndf/agents/worker.md`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`（修正担当の起動指示の `_fix_prompt`）
-- **変更内容:** 詳細設計書の「用語集を読む手順」のとおり、手順を `glossary-format.md` の 1 か所に書き、Skill と supervisor・worker の定義と `cross-review` の修正担当の起動指示は、そこを指す 1 行だけにする。書く前の手順（`render` と読む）は `requirements-design` と `design` の手順 0 に、書いた後の手順（`lint`）は書いた後の位置に分けて置く。手順 0 の `render --check` は `render` に替え、同じ作業で `render` を 2 回打たない。自己点検で照らしていた手順は、`lint` を打つ手順に替える
+- **変更内容:** 詳細設計書の「用語集を読む手順」のとおり、手順を `glossary-format.md` の 1 か所に書き、Skill と supervisor・worker の定義と `cross-review` の修正担当の起動指示は、そこを指す 1 行だけにする。書く前の手順（`render` と読む）は `requirements-design` と `design` の手順 0 に、書いた後の手順（`lint` と、コミットの直前の `lint --staged`）は書いた後の位置に分けて置く。`_fix_prompt` は、NDF のインストール先から求めた手順書の絶対パスと、PR の取り込み先を起動指示に書き、コミットの前に `lint --staged --base <取り込み先>` を打たせる。手順 0 の `render --check` は `render` に替え、同じ作業で `render` を 2 回打たない。自己点検で照らしていた手順は、`lint` を打つ手順に替える
 - **満たす受け入れ条件:** 2884:6、2884:7（すべてのモードの作業が書いた後に `lint` を打つ）
-- **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。`_fix_prompt` に 1 行を足す変更は、起動指示の文字列を縛るテストを書かず、詳細設計書の「確かめ方」の 3 つ（新しい作業場所での読み込みと `lint` の直し、読めないときの停止、修正担当の経路）を `claude -p` の stream-json の記録で 1 度ずつ確かめ、結果を PR 本文に書く
+- **進め方:** テスト駆動を適用しない（`.md` の文言を縛るテストは書かない決まり）。`_fix_prompt` に 1 行を足す変更は、起動指示の文字列を縛るテストを書かず、詳細設計書の「確かめ方」の 3 つ（新しい作業場所での読み込みと `lint` の直し、読めないときの停止、修正担当の経路）を `claude -p` の stream-json の記録で 1 度ずつ確かめ、修正担当の経路は NDF のソースを置かない利用先を模した作業場所で確かめ、結果を PR 本文に書く
 
 ### 見込みの行数の数え方
 
@@ -186,9 +186,14 @@
 
 ## 切り戻し手順
 - Task 1〜4・6・7・8・9・10 は、単位の Pull Request を `revert` すれば戻せる。ただし Task 9 を戻すときは、Task 10 を先に `revert` するか、同じ切り戻しの Pull Request に含める。Task 10 の手順は Task 9 の `lint` を書いた後の必須の手順として呼ぶので、Task 9 だけを戻すと手順が無いコマンドを呼んで止まるためである
+- Task 9 を戻すときは、`revert` の Pull Request を作る前に、`glossary-pr-body` を必須のチェックから外す。外さずに戻すと、ワークフローが消えて結果が届かず、切り戻しの Pull Request を含むすべての Pull Request が、マージキューに入れずに待ち続けるためである。順序は次のとおり
+  1. 必須のチェックから外すことを、切り戻しの理由とともに利用者に示して承認を取る（リポジトリの設定の変更のため）
+  2. 承認の後、ブランチの保護かルールセットの必須のチェックから `glossary-pr-body` を外し、外れたことを設定の画面か API で確かめる
+  3. Task 10 と Task 9 の `revert` の Pull Request を作り、マージする
+- Task 9・10 が入った後に Task 5 を戻すときは、下の手順の 2 で、Task 10・9 を先に（上の順序で、必須のチェックを外してから）`revert` する。`lint` は新しい形の本体をストアで読むので、旧い形に戻した後は読めずに止まるためである
 - Task 5 は、`revert` するだけでは切り戻せない。移行の後には、語の追加だけでなく、既存の語の意味や出所（`source`）の更新、語やコンテキストの削除と改名も起きうる。`revert` だけでは、これらが移行の時点の値に戻り、消した語が旧い用語集に復活する。さらに、Task 5 が足した語ファイルを後から直していると、取り消し側の削除と今の側の編集が衝突し、`revert` が止まる。そこで、今の用語集を退避し、切り戻しの作業ブランチで旧い形を戻してから、退避した用語集の変更を旧い本体へ移し、確かめてからまとめてコミットする
   1. `main` から切り戻しの作業ブランチを作る
-  2. Task 6・7・8 が入っていれば、マージと逆の順に先に `revert` する。どれも新しい形の設定と書き込み（`init` が書く設定・`glossary-format.md` の説明・確定仕様化の記録）に依存し、旧い形の読み込みと合わないためである
+  2. Task 6・7・8・9・10 が入っていれば、マージと逆の順に先に `revert` する。どれも新しい形の設定と書き込み（`init` が書く設定・`glossary-format.md` の説明・確定仕様化の記録・ストアで読む `lint` とそれを呼ぶ手順）に依存し、旧い形の読み込みと合わないためである。Task 9 を戻す前には、上のとおり必須のチェックを承認を得て外す
   3. 今の用語集を退避する。新しい本体のディレクトリ（`docs/glossary/contexts`・`docs/glossary/terms`）を作業場所の外へ写す。続けて `git diff --name-status -M <Task 5 のコミット> HEAD -- docs/glossary/contexts docs/glossary/terms` で、移行の後に足した（`A`）・直した（`M`）・消した（`D`）・改名した（`R`）コンテキストと語のファイルを列挙し、写しと一緒に残す
   4. `git revert --no-commit <Task 5 のコミット>` で Task 5 を取り消す（マージのコミットなら `-m 1` を付ける）。旧い形に依存する設定（`.ndf/glossary.json`・`.ndf/project.json`・CI のワークフロー）と手順書も、読み込み側と一緒に旧い形へ戻る
   5. 衝突したら、場所ごとに次のとおり解く。どちらの内容を残すかで迷わないよう、語の内容は手順 3 の退避から手順 6 で移すことにし、ここでは旧い形の状態を作ることだけを考える
@@ -210,6 +215,6 @@
   - 根の側（ステップ「根のテスト」）: `scripts/tests/test_ci_heavy_skip.py`（新しい用語集のパスを文書として数える退行テスト）
 - [ ] CI の `glossary.yml` と `script-structure.yml` のジョブが通る
 - [ ] Task 5 の Pull Request 本文に、全コンテキストの 59 組の `git merge-tree` の結果、1 度だけ確かめた組の結果、`glossary.yml` の所要時間の前後を書いた
-- [ ] Task 9 の Pull Request 本文に、`glossary.yml` の所要時間の前後と、直近の PR に当てた結果を書いた
+- [ ] Task 9 の Pull Request 本文に、`glossary.yml` の所要時間の前後と、直近の PR に当てた結果と、本文を直さずに push した PR がマージキューから取り込めた結果を書いた
 - [ ] Task 10 の Pull Request 本文に、`claude -p` の記録で書く前の読み込みと止まる振る舞いを確かめた結果を書いた
 - [ ] リポジトリの根で `bash scripts/check-lint.sh` が通る
