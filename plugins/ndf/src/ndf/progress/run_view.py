@@ -364,6 +364,24 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
 
     値は `product_version` と、同じ事象に書いた `delivery`・`release_store`（無ければ None）。ほかは None。
     """
+    q = _released_payload(answers)
+    if q is None:
+        return None
+    outputs = result.outputs_of(q)
+    store_kind = q.get("release_store")
+    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+
+
+def released_bundle(answers: StageAnswers) -> Optional[str]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が書いたまとめの PR の番号（文脈の `release_bundle`）。
+    無ければ None。手で書いた工程の出力はこの値を差し替えられない（反映の根拠は承認ゲートの記録だけから取る。#5119）。"""
+    q = _released_payload(answers)
+    got = result.outputs_of(q).get(RELEASE_BUNDLE) if q is not None else None
+    return str(got) if got else None
+
+
+def _released_payload(answers: StageAnswers) -> Optional[dict[str, Any]]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認なら、その次の値を書いた事象の payload。ほかは None。"""
     found = answers.release_gate()
     if found is None:
         return None
@@ -371,10 +389,7 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     p = event_payload(ev)
     if p.get("answer") != invoke.APPROVED or p.get("by") != ORGANIZER or after is None or after.draft.kind != stages.OUTPUTS_EVENT:
         return None
-    q = event_payload(after)
-    outputs = result.outputs_of(q)
-    store_kind = q.get("release_store")
-    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+    return event_payload(after)
 
 
 # --- フェーズの境（#4050） ---------------------------------------------------------------------------

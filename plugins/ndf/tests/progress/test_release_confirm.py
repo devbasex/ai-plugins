@@ -291,6 +291,15 @@ def test_a_deploy_without_a_record_is_not_finished_with_or_without_an_approval(r
     assert "リリース記録" in out["cause"]["detail"] and manual._kinds(st, tid, DEPLOY) == ["created"]
 
 
+def test_5119_a_handwritten_bundle_pr_does_not_stand_for_the_release(repo, st, env, capsys):
+    """まとめの PR で入った根拠（`release_bundle`）は承認ゲートの記録からだけ取る。手で書いた出力では記録の確かめを省けない。"""
+    tid = _new(capsys, repo, env, st)
+
+    out = _deploy(capsys, repo, tid, outputs={**manual._released_values(repo), "release_bundle": "900"})
+
+    assert out["status"] == "stopped" and "リリース記録" in out["cause"]["detail"], out
+
+
 def test_the_record_pull_of_a_hand_finish_is_read_again_by_next(repo, st, env, capsys):
     tid = _new(capsys, repo, env, st)
     env.hub.pulls_of[30] = merge_hub.pull(30, merged=True)

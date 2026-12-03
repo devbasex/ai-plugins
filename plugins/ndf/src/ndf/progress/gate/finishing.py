@@ -55,7 +55,10 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     RECORD_PR,
+    RELEASE_BUNDLE,
+    StageAnswers,
     no_release_disables,
+    released_bundle,
     work_root,
 )
 from ndf.progress.records import github_records, sync_records
@@ -271,7 +274,11 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     条件に合わなければ `model.Refused`、読めなければ `delivery_decide.Unreadable`。承認の有無は問わない（#4520）。"""
     if read.stage.id != DEPLOY_STAGE_ID:
         return {}
-    context = {**v.context(), **read.outputs}
+    # まとめの PR で入った根拠（`release_bundle`）は、この工程のリリース承認ゲートが記録した回答からだけ取る。手で書いた出力や
+    # 前の改訂の文脈の値で差し替えると、反映を確かめていないバージョンを済んだと記録できる（#5119）
+    context = {k: val for k, val in {**v.context(), **read.outputs}.items() if k != RELEASE_BUNDLE}
+    if (bundle := released_bundle(StageAnswers(v, read.stage.name))) is not None:
+        context[RELEASE_BUNDLE] = bundle
     record_pr = a.record_pr if a.record_pr is not None else delivery_check.default_record_pr(context)
     asked = delivery_check.Asked(record_pr, a.no_release, delivery_check.stage_reopened_time(v, a.stage))
     got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
