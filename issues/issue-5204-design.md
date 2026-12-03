@@ -110,7 +110,7 @@ flowchart TB
 | テストの失敗（`tests`） | `skip`（直さない。理由に「判断で足すラウンドの上限に達した」と書く） | テストは `gate` を受けない（決定 10）。見送ったテストも承認資料に載る |
 | 延長ラウンドの使い切り（`rounds`） | 記録しない | ほかの欠けを閉じれば、次の起動はラウンドを要さずに終わり方を決め直す |
 
-- この設計では、#5198 の延長ラウンドを使い切って止まった工程の続け方（`metrics.recovery`）も、利用者へ問わずに同じ順で決める。選択肢は「ラウンドを足して続ける（`round`）」「前の工程に戻す（`reopen`）」「スプリントを中止する（`cancel`。オーガナイザーだけ）」で、決められなければ `round` を選ぶ。`round` は、止まったレビューの欠けへ `ndf cross-review decide` で判断を記録してから工程を打ち直すことである。利用者の設定を書き換える `extend` は無くす（決定 11）
+- この設計では、#5198 の延長ラウンドを使い切って止まった工程の続け方（`metrics.recovery`）も、利用者へ問わずに同じ順で決める。選択肢は「ラウンドを足して続ける（`round`）」「前の工程に戻す（`reopen`）」「スプリントを中止する（`cancel`。オーガナイザーだけ）」で、決められなければ `round` を選ぶ（打ち直してもレビューまで戻らない停止では、最も後ろの戻し先への `reopen`）。`round` は、止まったレビューの欠けへ `ndf cross-review decide` で判断を記録してから工程を打ち直すことである。利用者の設定を書き換える `extend` は無くす（決定 11）
 - この設計では、打ち直すと cross-review が判断を読み、「直さない」の指摘を見送りで閉じる。「直す」か「ラウンドを足す」があれば、使い切ったラウンドの区分でも判断で足すラウンドを 1 つ回す。判断で足すラウンドはラウンドの区分ごとに 2 までである。「承認ゲートで見る」で閉じた指摘は承認資料に載る
 
 ## ドメインモデル
@@ -179,7 +179,7 @@ flowchart TB
 | 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`） | 見送りの区分を `needs_decision`・`gate`・`decided`・`filed`・`not_applicable` にする。レビューの保留（承認ゲートを省かない保留）は決定 2 のとおりに数える |
 | 単位のレビューの起動（`launch_scripts.py`）と単位の結果（`units_invoke.py`） | `--stop-on-hold` を外す。単位ごとのレビューの `outputs.gate_findings` を工程の結果へ集める（各項目は判定した PR と head を持つ） |
 | 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開く。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
-| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `tests`・`harm` の項目が 1 件でもあれば省かない検査を足す（決定 10） |
+| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `tests`・`harm`・`settled` の項目が 1 件でもあれば省かない検査を足す（決定 10・決定 11） |
 | 承認資料（`progress/gate/asking.py`） | 欄「承認ゲートで見る指摘」を足し、スプリントの済んだステップの結果の `outputs.gate_findings` を集めて並べる。PR ごとに最後の head と照らして有効な項目（取り込まれた単位の PR の項目を含む）と、今の head では確かめていない項目を本文に並べ、保存先の閲覧範囲を限れないときは件数と参照先だけを載せる |
 | 工程の続け方（`progress/run_failed.py`・`progress/recover.py`。#5198 のマージ後） | `metrics.recovery` から質問の分類（`ask_source`）と `extend` を消し、選択肢を `round`・`reopen`・`cancel` にする。`ndf progress recover` は、呼び出した AI（`--by conductor`・`organizer`）の判断を `--via self`・`lane` で受け、`cancel` はオーガナイザーの回答だけで受ける（決定 11） |
 | 手順書と確定仕様 | 止まったときの判断の順と `ndf cross-review decide`・`ndf lanes consult` の使い方を書き、人へ戻す手順を消す。#5198 の工程の続け方の手順（progress-tracking と development-workflow の `approval-answer.md`）も同じ順へ書き換える |
@@ -266,7 +266,7 @@ flowchart TB
 - **閉じ方**: 実害の記録を閉じるのは、相手役がその記録を名前で名指して直ったと確かめたときだけである。実害の記録があるラウンドでは、相手役への指示に記録の名前と本文を載せ、記録ごとに「直った」か「直っていない」を答えさせる。「直った」には、今の head で実害が無いと確かめた場合（実害の確認の前提が違った場合）を含める。閉じるのは、相手役の全員が「直った」と答えたときである。これは、今の「未解決の指摘を相手役に確かめ直させ、相手役の全員の回答で閉じる」規則（#4850）と同じである。同じ実害を相手役が別の文で出し直しても、記録は閉じない
 - **選べる選択肢**: 実害の記録は `fix` だけを受け、`skip`・`round`・`gate` を断る。一度付けた実害の確認は取り消せない。後の判断で `--harm` を外しても、実害の記録は残る
 - **数え方**: 実害の記録を直すラウンドと読み直すラウンドは、延長の理由 `harm` の延長ラウンドとして、判断で足すラウンドとも予備延長枠とも別に数える（「延長ラウンドの 3 種類」）。上限は上限の設定 `cross-review.harm-rounds`（`contracts/limits/` に新設。値 4。直すラウンドと読み直すラウンドの組 2 回分）で、ラウンドの区分ごとに数える
-- **上限に達したとき**: 実害の記録が閉じないまま `harm` の枠を使い切ったら、結果は欠け `harm_unfixed`（名前は実害の記録の名前）を持つ `incomplete` で止まる。`decide` はこの欠けにどの選択肢も受けない。工程は今の `incomplete` の経路（欠けは承認資料の「未確認の点」になる）で承認ゲートへ進む。レビューを完了とは記録しない。実害の記録は `outputs.gate_findings` に種類 `harm` で載り、レビューの保留にもなるので、承認ゲートは自動で省かれない。実害の確認が誤りだったとき（指摘の前提が違った・修正担当が直せない）も、費用は上限の 4 ラウンドで止まり、承認する人がその理由を承認資料で見る
+- **上限に達したとき**: 実害の記録が閉じないまま `harm` の枠を使い切ったら、結果は欠け `harm_unfixed`（名前は実害の記録の名前）を持つ `incomplete` で止まる。`decide` はこの欠けにどの選択肢も受けない。ほかに選べる判断の残る欠けが無ければ、停止理由は `review_settled` になり、工程は `incomplete` と同じ行き先（欠けは承認資料の「未確認の点」になる）で承認ゲートへ進む（決定 11）。レビューを完了とは記録しない。実害の記録は `outputs.gate_findings` に種類 `harm` で載り、レビューの保留にもなるので、承認ゲートは自動で省かれない。実害の確認が誤りだったとき（指摘の前提が違った・修正担当が直せない）も、費用は上限の 4 ラウンドで止まり、承認する人がその理由を承認資料で見る
 - **配布を止める条件**: 実害の記録が直ったと確かめられていない版は、本番へ配布しない。承認ゲートで人に見せるだけでは、実害を残した版が通常の承認で利用者へ届きうるためである（Value 7）。下の「実害が残るときの配布の止め方」で止める
 
 #### 実害が残るときの配布の止め方
@@ -327,7 +327,8 @@ critical の指摘を `fix` で直すときの「残り 2 以上」は、判断�
 | 削る欠けの種類 | `held_finding` |
 | 足す欠けの種類 | `undecided_finding`（見送りの区分 `needs_decision` の見送り） |
 | 欠けに足す項目 | `occurrence`（発生回。その欠けを開いたラウンドの番号）。判断を受ける欠けのすべてに付ける |
-| 足す出力 | `outputs.gate_findings`: 承認ゲートで見る指摘の並び。1 件は `repo`・`pr`・`head`（判定した PR の head）・`id`・`kind`（`redline`・`gate`・`tests`・`harm`）・`items`（番号の並び。無ければ空）・`text`（指摘の本文。承認対象の操作を述べた文）・`outcome`・`reason`・`by` を持つ |
+| 足す停止理由 | `review_settled`（`contracts/causes/review_settled.json`。終了コードは `incomplete` と同じ）。`incomplete` で終わる結果のうち、残った欠けのどれにも `decide` が選択肢を返さないもの（判断で足すラウンドも使い切った後に `rounds`・`last_round` だけが残る）に付ける。停止理由の表に `same_as: "incomplete"`（新設の項目。`contracts/schemas/causes.schema.json`）を書き、プランの `on_cause` にこの種類の行き先が無ければ `incomplete` の行き先を使う（`contracts/routing._destination`）。そのため、今 `incomplete` を先へ送るテンプレートは書き換えずに同じ行き先へ送る。設計 PR のドキュメントレビューのテンプレート（`design-pr-review.json`）の `review-fixed` だけは `incomplete` の行き先を持たないので、`on_cause` に `"review_settled": "design-check"` を足す。`incomplete` のままの停止（選べる判断が残る停止）は、今のまま工程の続け方の停止になる |
+| 足す出力 | `outputs.gate_findings`: 承認ゲートで見る指摘の並び。1 件は `repo`・`pr`・`head`（判定した PR の head）・`id`・`kind`（`redline`・`gate`・`tests`・`harm`・`settled`。`settled` は `review_settled` で終えたときに残った欠けで、名前と理由を載せる。MVV の記録にも見送りの区分 `gate` の行（名前 `settled`）を書き、設計承認ゲートを MVV 判定で省かない）・`items`（番号の並び。無ければ空）・`text`（指摘の本文。承認対象の操作を述べた文）・`outcome`・`reason`・`by` を持つ |
 | 変える文 | `no_extension_round`・`max_rounds`・`mvv_unresolved`・`test_failed` の要約と停止の文から「人へ戻す」を消し、`ndf cross-review decide` で判断することと、名指す名前（上の表）を書く。予備延長枠の残らない最後のラウンドで critical が残ったときの停止の文（`drive.CRITICAL_LEFT`）も同じに変える |
 | 互換性 | `--stop-on-hold` を渡す既存の呼び出しは引数の誤りで止まる。呼び出しは `launch_scripts.py` の 1 か所だけで、同じ変更で外す |
 
@@ -358,7 +359,7 @@ critical の指摘を `fix` で直すときの「残り 2 以上」は、判断�
 | スプリントの作業が動いていない | スプリントの作業の状態が `pending`（未着手）・`completed`（完了）・`cancelled`（中止） |
 | 計画が止まっている | 計画の状態が `paused`（停止）・`pending`（未着手）・`completed`（完了）・`cancelled`（中止） |
 
-`consult` には、工程の続け方の停止（決定 11）を送る 2 つ目の形を足す。`--pr`・`--finding`・`--occurrence` の代わりに `--stage`（文字列。止まった工程）と `--stop`（整数。`metrics.recovery.stop`）を受け、2 つの形は同時に受けない。どちらも種類 `review_decision` のリクエストを開き、本文の `target` で `finding`（指摘）と `recovery`（工程の続け方）を分ける。工程の続け方の形の `--choices` は、`round`・`reopen:<戻し先>`（`metrics.recovery.choices` の戻し先ごと）・`cancel` をカンマでつないだものである。同じスプリント・工程・停止の開いたリクエストがあれば使い直す。断る条件は上の表と同じである。
+`consult` には、工程の続け方の停止（決定 11）を送る 2 つ目の形を足す。`--pr`・`--finding`・`--occurrence` の代わりに `--stage`（文字列。止まった工程）と `--stop`（整数。`metrics.recovery.stop`）を受け、2 つの形は同時に受けない。どちらも種類 `review_decision` のリクエストを開き、本文の `target` で `finding`（指摘）と `recovery`（工程の続け方）を分ける。工程の続け方の形の `--choices` は、停止の `metrics.recovery.choices` にある選択肢だけを、`round`（停止に載っているときだけ）・`reopen:<戻し先>`（戻し先ごと）・`cancel` の形でカンマでつないだものである。同じスプリント・工程・停止の開いたリクエストがあれば使い直す。断る条件は上の表と同じである。
 
 ### `ndf progress recover` の変更と `metrics.recovery`（#5198 のマージ後）
 
@@ -367,15 +368,40 @@ critical の指摘を `fix` で直すときの「残り 2 以上」は、判断�
 | `--choice` | `extend`・`reopen`・`cancel` | `reopen`・`cancel`。`round` は `recover` で打たない（止まったレビューの欠けへ `ndf cross-review decide` を打ち、`ndf progress retry` で打ち直す） |
 | `--value` | `extend` の `limits.extension_rounds` | 削る |
 | `--by` | 自由な文字列（回答した人） | `conductor`・`organizer`（`ndf cross-review decide` の `--by` と同じ値の並び） |
-| `--via` | `chat`（利用者との会話）・`lane`（レーンの質問のリクエスト） | `self`（呼び出した AI が自分で決めた）・`lane`（オーガナイザーの回答のリクエスト。`--answer-id` が要る）。`--by organizer` は `--via lane` とだけ組む |
+| `--via` | `chat`（利用者との会話）・`lane`（レーンの質問のリクエスト） | `self`（呼び出した AI が自分で決めた）・`lane`（オーガナイザーの回答のリクエスト。`--answer-id` が要る）。`--by organizer` と `--via lane` は必ず組で使い、`--by conductor` は `--via self` とだけ組む |
+| `--via lane` の回答の照合 | 照らさない（`--answer-id` を記録するだけ） | 工程を動かす前に、`--answer-id` のリクエストを計画の記録から読み、下の「回答の照合」の項目をすべて満たすときだけ受ける。`--by` と `--via` は自己申告の文字列なので、照合できない回答は `invalid`（終了コード 2）にし、何も書かない |
 | `--answer` | 回答の文 | `--reason`（決めた理由）へ改名する。記録済みの判断を続けるときだけ省ける |
-| `cancel` の受け付け | どの回答でも受ける | `--by organizer --via lane` のときだけ受ける。ほかは `invalid`（終了コード 2） |
+| `cancel` の受け付け | どの回答でも受ける | `--by organizer --via lane` で、回答の照合を通ったときだけ受ける。ほかは `invalid`（終了コード 2） |
 | 事象 `recovery_answered` | 回答・回答者・経路を記録する | 名前と形を変えずに、決めた者・経路・理由を記録する。工程を動かす事象の理由の文（`run_failed.recovery_reason`）も同じ形のまま `by=`・`via=` に新しい値が入る |
 | `metrics.recovery.ask_source` | 選択肢を組めれば `ndf-ask:redline:C7`、組めなければ空 | 削る |
-| `metrics.recovery.choices` | `extend`（推奨）・`reopen`（戻し先ごと）・`cancel`。`extend` を組めない停止では空 | `round`（推奨。いつも 1 番目にある）・`reopen`（戻し先ごと）・`cancel`。各項目に、選べる者（`deciders`。`round`・`reopen` は `conductor`・`organizer`、`cancel` は `organizer`）を足す。`round` の項目の `command` は `ndf progress retry <ID> <工程>` で、その前に打つ `decide` は止まったレビューの結果の欠けから組む（手順書） |
+| `metrics.recovery.choices` | `extend`（推奨）・`reopen`（戻し先ごと）・`cancel`。`extend` を組めない停止では空 | 打ち直すとレビューまで戻る停止では `round`（推奨。1 番目）・`reopen`（戻し先ごと）・`cancel`。戻らない停止では `reopen`（最も後ろの戻し先が推奨）・`cancel`。`required` を読めない停止でも組み、空にしない（決定 11）。各項目に、選べる者（`deciders`。`round`・`reopen` は `conductor`・`organizer`、`cancel` は `organizer`）を足す。`round` の項目の `command` は `ndf progress retry <ID> <工程>` で、その前に打つ `decide` は `metrics.recovery.review` から組む（手順書） |
+| `metrics.recovery.review`（新設） | — | `round` の前に打つ `decide` の材料。`round_pool`（止まったレビューの起動に渡した `--round-pool` の値。工程の作業場所の `values.json` の起動の並びから読む）と、`gaps`（止まったレビューの欠けの `kind`・`name`・`occurrence`）を持つ。`round` を載せない停止では出さない |
+| 停止の事象の欠け | `kind`・`name`・`reason`・`severity` だけを写す（`run_failed._well_formed_gaps`） | 整数の `occurrence`（1 以上）も写す。停止の事象に書くときと、`ndf progress show`・`metrics.recovery` で読むときの両方が、同じ関数を通る |
+| `metrics.recovery.findings`・`sign_off` | 未解決の指摘（重要度別）・決まっていない変更要求・未完了の検査を数え、どれも無ければ責了にできる | この設計が足す欠け（判断の要る見送り `undecided_finding`・実害の残る指摘 `harm_unfixed`）も数える。どちらかが 1 件でもあれば `sign_off` は偽になる |
+| `metrics.recovery.pending` | 記録済みの回答の続きのコマンド | 新しい形の記録には今のまま組む。旧い形の記録（下の行）には、下の表のとおり組む |
 | `metrics.recovery.recommended`・`settings_writable` | `extend` の推奨の値・設定を書けるか | 削る。`required`（続けるのに要る `limits.extension_rounds`）と `explanation` は、利用者が自分で設定を上げるときの材料として残す |
-| `metrics.recovery.sign_off`・`pending` | 責了にできるか・記録済みの回答の続きのコマンド | 変えない |
-| 互換性 | — | `--choice extend`・`--value`・`--via chat`・`--answer` は引数の誤りで止まる。呼び出しは手順書と `metrics.recovery` の `command` だけで、同じ変更で直す |
+| 互換性 | — | `--choice extend`・`--value`・`--via chat`・`--answer` は引数の誤りで止まる。呼び出しは手順書と `metrics.recovery` の `command` だけで、同じ変更で直す。#5198 の形で記録した回答（旧い形の記録）は、下の表のとおり扱う |
+
+回答の照合は、`--via lane` の `recover` が、`--answer-id` のリクエストを計画の記録から読んで、次の項目をすべて確かめることである。1 つでも満たさなければ `invalid` にし、事象を書かない。
+
+| 照らす項目 | 満たす条件 |
+| --- | --- |
+| 回答の存在 | `--answer-id` のリクエストが計画にあり、回答が記録されている |
+| 種類と対象 | 種類が `review_decision` で、本文の `target` が `recovery` |
+| 停止の一致 | 本文のスプリント（`sprint_state`）・工程（`stage`）・停止（`stop`）が、`recover` の状態機械の ID・工程・`--stop` と同じ |
+| 回答者 | 回答を記録したのがオーガナイザー（`--by organizer` の回答） |
+| 選んだ選択肢 | 回答の `result` が `--choice` と同じ。`reopen` は `reopen:<戻し先>` の戻し先が `--to` と同じ |
+
+旧い形の記録とは、#5198 の形の `recovery_answered`（`choice` が `extend`、`via` が `chat`、`value` か `answer` のキーを持つ、`by` が `conductor`・`organizer` でない、のどれか）である。利用者が回答した後に中断し、NDF を更新したスプリントに残る。旧い形の記録は、利用者の回答として次のとおり続け、`metrics.recovery.pending` に新しい形のコマンドだけを載せる。
+
+| 旧い形の記録の状態 | 扱い |
+| --- | --- |
+| 工程が動いた後（`reopen`・`cancel`・`extend` の打ち直しが済んだ） | 何もしない。済んだ操作を打ち直さない |
+| `reopen` か `cancel` で、工程を動かす前に止まった | `pending` に、記録した選択肢と戻し先で工程を動かすコマンド（`ndf progress retry <ID> <戻し先> --later reopen` か `ndf progress cancel <ID>`。理由の文は記録した決めた者と経路から組む）を載せる。利用者の回答なので、回答の照合を求めない |
+| `extend` で、設定の書き換えが済んだ（`recovery_applied` がある） | `pending` に、止まった工程の `ndf progress retry` を載せる。設定を書き換え直さない |
+| `extend` で、設定を書き換える前に止まった | 設定を書き換えない。利用者は続けることを選んだので、`round` と同じ手順（`metrics.recovery.review` から `decide` を打ち、`retry` → `next`）で進める。`pending` には `round` の `command` を載せる |
+
+旧い形の記録は、新しい `recover` の打ち直しの比べ方（記録済みの判断と引数が同じか）に使わない。工程を動かすコマンドは、旧い形の記録のうち済んでいない操作だけを打つ。
 
 ## 処理の流れ
 
@@ -427,7 +453,7 @@ sequenceDiagram
     | 比較元 | そのラウンドの比較元（ベース）が、今の比較元と同じ |
     | ラウンドの区分 | そのラウンドのラウンドの区分が、今の `--round-pool` と同じ |
 
-    すべてそろえば、そのラウンドの head を証跡として返す。head か比較元が変わっていれば（判断の後に PR へコミットが足された・ベースが動いた）、ラウンドを回さずには終えない。判断で足すラウンドの枠から延長ラウンド（延長の理由 `decided`）を 1 つ回して読み直し、読んだ head を証跡にする。予備延長枠からは使わない。この経路は予備延長枠を使い切った後に入ることが多く、予備延長枠で数えると同じ `no_extension_round` に戻って止まり続けるためである。判断で足すラウンドの残りも 0 なら（この場合、受けられる判断は `skip` と `gate` だけである）、欠け `no_extension_round` の `incomplete` で終える。`decide` はこの欠けに選択肢を返さず、工程は今の `incomplete` の経路で承認ゲートへ進む
+    すべてそろえば、そのラウンドの head を証跡として返す。head か比較元が変わっていれば（判断の後に PR へコミットが足された・ベースが動いた）、ラウンドを回さずには終えない。判断で足すラウンドの枠から延長ラウンド（延長の理由 `decided`）を 1 つ回して読み直し、読んだ head を証跡にする。予備延長枠からは使わない。この経路は予備延長枠を使い切った後に入ることが多く、予備延長枠で数えると同じ `no_extension_round` に戻って止まり続けるためである。判断で足すラウンドの残りも 0 なら（この場合、受けられる判断は `skip` と `gate` だけである）、欠け `no_extension_round` の `incomplete` で終える。`decide` はこの欠けに選択肢を返さないので、ほかに選べる判断の残る欠けが無ければ停止理由を `review_settled` にする。工程は `incomplete` と同じ行き先で承認ゲートへ進み、`design-pr-review` の `review-fixed` でも止まらない（決定 11）
 
 並列開発計画の外では、cross-review を呼んだ conductor が決める。決められなければ、解き方の全体像の規則（上限の内は `round`、上限に達したら既定の選択）で記録する。オーガナイザーへは送らない。
 
@@ -440,18 +466,24 @@ sequenceDiagram
   participant R as ndf cross-review
   participant O as オーガナイザー
   P-->>C: stopped・metrics.recovery
-  alt sign_off が真
-    Note over C: 今のまま責了で finish
-  else 決められる（round か reopen）
+  opt sign_off が真
+    Note over C: CI の成功と、読まれていない差分を確かめる
+    alt 問題が無い
+      Note over C: 責了で finish（ここで終わる）
+    else 問題がある
+      Note over C: 下の判断へ進む
+    end
+  end
+  alt 決められる（choices にある round か reopen）
     C->>P: reopen なら recover --by conductor --via self
   else 決められない
-    C->>O: ndf lanes consult --stage --stop
+    C->>O: ndf lanes consult --stage --stop（停止の choices だけを示す）
     alt 送れない（Refused）・計画の外
-      Note over C: round を選ぶ
+      Note over C: 停止の既定の選択<br>（round。round が無ければ最も後ろの reopen）
     else 届いた
-      O-->>C: answer --by organizer（round・reopen:<戻し先>・cancel）
-      Note over O: 決められなければ round を選ぶ
-      C->>P: reopen・cancel なら recover --by organizer --via lane
+      O-->>C: answer --by organizer（示した choices のどれか）
+      Note over O: 決められなければ停止の既定の選択
+      C->>P: reopen・cancel なら recover --by organizer --via lane<br>（recover が計画の回答と照らす）
     end
   end
   Note over C,R: round なら、止まったレビューの欠けごとに<br>上の規則で decide を記録してから retry
@@ -459,7 +491,7 @@ sequenceDiagram
   C->>P: retry → next
 ```
 
-`round` は、止まったレビューの結果の欠けごとに `ndf cross-review decide` を記録してから、`ndf progress retry` → `ndf progress next` で打ち直すことである。欠けごとの選び方は上の規則と同じで、判断で足すラウンドの上限に達していれば既定の選択（`gate`・テストは `skip`）を記録する。そのため、工程の続け方の停止でも、利用者へ戻さずに止まり続けない。
+`round` は、止まったレビューの結果の欠けごとに `ndf cross-review decide` を記録してから、`ndf progress retry` → `ndf progress next` で打ち直すことである。欠けの名前・発生回とラウンドの区分は、停止の `metrics.recovery.review`（`round_pool`・`gaps`。「`ndf progress recover` の変更と `metrics.recovery`」）から読む。欠けごとの選び方は上の規則と同じで、判断で足すラウンドの上限に達していれば既定の選択（`gate`・テストは `skip`）を記録する。`decide` が選択肢を返さない欠けには何も記録せず、打ち直した `run` は `review_settled` で終わって工程が先へ進む（決定 11）。そのため、工程の続け方の停止でも、利用者へ戻さずに止まり続けない。
 
 ## 決定の記録
 
@@ -591,7 +623,7 @@ sequenceDiagram
   - `warnings` と `decisions` に、テストのコマンドと理由を載せる
   - `outputs.gate_findings` に種類 `tests` の項目として、失敗したテストの名前・コマンド・理由を載せ、承認する人が承認資料で見る
   - MVV の記録に、見送りの区分 `gate` の行（名前 `tests`）を書く。レビューの保留になるので、設計承認ゲートは MVV 判定で省かれない（決定 2）
-  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）のものを数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）を載せる
+  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）・`settled`（判断の残らないまま `review_settled` で終えた。決定 11）のものを数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）を載せる
   - 理由には、次のどれに当たるかを書く（手順書で決める）。必須の CI が同じテストを実行する・差分と関係の無い既知の失敗（ベースのブランチでも落ちる）・どちらでもない（CI が無い、または CI がそのテストを実行しない）
   - 必須の CI が同じテストを実行するリポジトリでは、マージは今までどおり CI の結果で決まる。そうでないリポジトリでは、確かめていないことが承認資料に残り、承認する人が見る
 - 採らなかった案: テストの失敗に `gate` を許す（`skip` でも承認資料に載るので、選択肢を 2 つに分ける意味が無い）
@@ -604,28 +636,39 @@ sequenceDiagram
 - **質問**: #5198 が足す、延長ラウンドを使い切って止まった工程の続け方の質問（要求仕様の H7）を、誰の判断に置き換え、決められないときに何をするか。`recover` の `--by`・`--via` と、`metrics.recovery` の `ask_source` をどう扱うか
 - **選んだ案**: `metrics.recovery` を、利用者への質問の材料から、呼び出した AI の判断の材料に変える
   - `ask_source` を消し、`AskUserQuestion` を出さない。progress-tracking の「問う手順」（読み手役の確かめ・`ask-forward` での中継・回答の値の聞き直し・`.ndf` の置き換えの C7 の承認の質問）を消す
-  - 選択肢を `round`（続ける）・`reopen`（前の工程に戻す）・`cancel`（スプリントを中止する）にする。`round` は、止まったレビューの欠けへ `ndf cross-review decide` で判断を記録し、`ndf progress retry` → `next` で打ち直すことである。判断で足すラウンドの上限の内なら欠けへ `round` を、上限に達していれば既定の選択（`gate`・テストは `skip`）を記録するので、どちらでも工程は先へ進む
+  - 選択肢を `round`（続ける）・`reopen`（前の工程に戻す）・`cancel`（スプリントを中止する）にする。`round` は、止まったレビューの欠けへ `ndf cross-review decide` で判断を記録し、`ndf progress retry` → `next` で打ち直すことである。判断で足すラウンドの上限の内なら欠けへ `round` を、上限に達していれば既定の選択（`gate`・テストは `skip`）を記録する。`decide` が選択肢を返さない欠け（判断で足すラウンドも使い切った後の `rounds`・`last_round`）には何も記録しない
+  - この設計では、続けるのに要る値（`required`）を読めない停止でも `metrics.recovery.choices` を組み、空にしない。#5198 が選択肢を空にしたのは、`extend` の値を組めなかったためである。`round` は `required` を使わない
+  - 停止が示す選択肢は、打ち直しがレビューのステップを通るかで 2 通りになる。どちらの場合も、相談で示す選択肢と、決められないときの既定の選択は、停止が示した `metrics.recovery.choices` から作る
+
+    | 停止 | `metrics.recovery.choices` | 決められないときの既定の選択 |
+    | --- | --- | --- |
+    | 打ち直すとレビューまで戻る（`passes_review` と `launch_by_default` が真） | `round`・`reopen`（戻し先ごと）・`cancel` | `round` |
+    | 打ち直してもレビューまで戻らない（どちらかが偽） | `reopen`（戻し先ごと）・`cancel` | 最も後ろの戻し先への `reopen` |
+
   - 判断の順は次のとおりで、決定 6〜8 と同じ形にそろえる
-    1. `sign_off` が真なら、今のまま問わずに責了で工程を終える（要求仕様の受け入れ条件 24）
-    2. レーンの conductor（並列開発計画の外では呼んだ conductor）が `round` か `reopen` を決める。`reopen` は `recover --by conductor --via self` で記録する
-    3. 決められなければ、レーンの conductor は `ndf lanes consult` の工程の続け方の形でオーガナイザーへ送る。オーガナイザーは利用者へ中継せずに `round`・`reopen:<戻し先>`・`cancel` から選び、`ndf lanes answer --by organizer` で記録する。`reopen`・`cancel` は、レーンの conductor が `recover --by organizer --via lane --answer-id <リクエスト>` で適用する
-    4. オーガナイザーも決められない・送れない（`consult` が `Refused`）・計画の外のときは `round` を選ぶ。打ち直しがレビューのステップを通らない停止（`metrics.recovery.choices` に `round` が無い）だけは、最も後ろの戻し先への `reopen` を選ぶ。どちらも利用者を待たない
+    1. `sign_off` が真なら、#5198 の責了の手順のとおり、CI が通ったことと、相手役がまだ読んでいない差分に問題が無いことを確かめる。どちらも問題が無ければ、問わずに責了で工程を終える。CI が失敗中か未完了、または読んでいない差分に問題が見つかれば、2 へ進む（要求仕様の受け入れ条件 24）
+    2. レーンの conductor（並列開発計画の外では呼んだ conductor）が、停止の `metrics.recovery.choices` にある `round` か `reopen` を決める。`reopen` は `recover --by conductor --via self` で記録する
+    3. 決められなければ、レーンの conductor は `ndf lanes consult` の工程の続け方の形でオーガナイザーへ送る。`--choices` には、停止の `metrics.recovery.choices` の選択肢だけを並べる（`round` は停止に載っているときだけ）。オーガナイザーは利用者へ中継せずにその中から選び、`ndf lanes answer --by organizer` で記録する。`reopen`・`cancel` は、レーンの conductor が `recover --by organizer --via lane --answer-id <リクエスト>` で適用する。`recover` は、そのリクエストの回答を計画の記録から読んで照らしてから工程を動かす（「`ndf progress recover` の変更」）
+    4. オーガナイザーも決められない・送れない（`consult` が `Refused`）・計画の外のときは、上の表の既定の選択を選ぶ。どちらも利用者を待たない
+  - 判断で足すラウンドも使い切り、残った欠けのどれにも `decide` が選択肢を返さないときは、cross-review の `run` は停止理由 `review_settled`（新設）で終わる。工程は、この停止理由を `incomplete` と同じ行き先へ送る。設計 PR のドキュメントレビューのテンプレートの `review-fixed` は、`review_settled` を設計の検査（`design-check`）へ送る。そのため、選べる判断の無いまま同じ停止へ戻らない。残った欠けは、承認資料の「承認ゲートで見る指摘」に種類 `settled` の項目として載り、確かめを通ったとは記録しない（「`ndf cross-review run` の変更」）
   - `cancel` は、オーガナイザーの回答をレーンで受けたときだけ `recover` が受ける。並列開発計画の外ではどの AI も選ばない
   - `recover` の `--by` を `conductor`・`organizer` に、`--via` を `self`・`lane` に絞り、`--answer` を `--reason` に改名する。決めた者と理由は、今の事象 `recovery_answered` と工程を動かす事象の理由の文に残る
 - 採らなかった案: `extend` を残し、オーガナイザーに選ばせる（`extend` は元の clone の `.ndf/review.json` を書き換える。共通原則の C7 に当たり、PR を通らない手元の書き換えなので、承認ゲートでも人が見ない。判断で足すラウンドで、設定を変えずに同じく続けられる）
 - 採らなかった案: `extend` を残し、選んだときだけ C7 の承認を利用者へ問う（レビューの途中に承認を足すことになり、利用者の方針と共通原則の「承認ゲートを足さない」に反する）
 - 採らなかった案: `recover` を消し、`routes` の `retry --later reopen` と `cancel` を使わせる（戻し先を停止の選択肢と照らす検査と、中断からの再開（Value 3）と、停止と決めた者を結ぶ記録を失う）
 - 採らなかった案: レーンの conductor にも `cancel` を許す（中止したスプリントは `retry --later reopen` でも開き直せず、計画のほかのレーンの順序にも関わる。計画を統括するオーガナイザーの判断にする）
+- 採らなかった案: `review-fixed` の `incomplete` をすべて設計の検査へ送る（選べる判断の残る停止まで先へ進み、AI が判断して直せた指摘が承認ゲートへ回る）
+- 採らなかった案: 選べる判断の残らない停止でも `round` を示し続ける（`decide` が何も記録できず、打ち直すと同じ停止へ戻る）
 - 採らなかった案: 工程の続け方を、指摘ごとの `consult` に分けて送る（`reopen` と `cancel` は工程への判断で、指摘ごとに答えると回答どうしが食い違いうる）
 - **代償**: AI が延長ラウンドの上限そのものを上げる経路は無くなる。上限を上げたい利用者は、#5198 の手順書のとおり `.ndf/review.json` の `limits` を自分で書く。AI が続けられるのは判断で足すラウンド（ラウンドの区分ごとに 2）までで、その後は「承認ゲートで見る」で閉じる
-- 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・「任せても「必ず人の承認が要る操作」は人の手に残る」（MVV バージョン 11）。共通原則の C7
+- 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 1「任せても「必ず人の承認が要る操作」は人の手に残る」・Value 13「確かめていないものは済んだと記録されない」（MVV バージョン 11）。共通原則の C7
 
 ### 決定 12: H7 の書き換え先を確かにするため、#5198 のマージの後に実装し、欠けの名前は #5198 の名前に合わせる
 
 - **質問**: まだ `main` に無い #5198 の経路を、どの順序で書き換えるか。#5198 が変える欠けの名前と、この設計の名前をどう合わせるか
 - **選んだ案**: 実装の単位を流す前に、#5198 が `main` へマージされたことを確かめ、スプリントのブランチへ `main` を取り込む。H7 の書き換えは、取り込んだ後の単位「工程の続け方」（実装計画）でだけ行う。ほかの単位も、#5198 が触る同じファイル（`finish_decide.py`・`rounds_decide.py`・`drive.py`・`cli.py`・cross-review の手順書）を、取り込んだ後の形から変える
   - 延長枠切れの欠けの名前は、#5198 の `extension_rounds>=<続けるのに要る値>`（`contracts/review_gaps.required_name`）をそのまま使う。この文書と詳細設計書の `rounds` はこの名前を指し、`decide` の `--finding` には結果の欠けの `name` をそのまま渡す。`decisions_decide` は欠けを種類（`no_extension_round`）で比べるので、名前の形に依らない
-  - #5198 が足す欠け `unreviewed_fix`（名前 `last_round`。最後の修正を相手役がまだ読んでいない）は、`no_extension_round` と同じく `round` だけを受ける。上限に達したラウンドの区分では選択肢を持たず、処理の流れの `DECIDED` の 5 と同じく、読み直せなければ `incomplete` で承認ゲートへ進む
+  - #5198 が足す欠け `unreviewed_fix`（名前 `last_round`。最後の修正を相手役がまだ読んでいない）は、`no_extension_round` と同じく `round` だけを受ける。上限に達したラウンドの区分では選択肢を持たない。残った欠けのどれにも選択肢が無ければ、`run` は停止理由 `review_settled` で終わり、工程は `incomplete` と同じ行き先（`design-pr-review` の `review-fixed` では設計の検査）へ進む。#5198 の `review-fixed` は `incomplete` の行き先を持たず工程が止まるので、テンプレートにこの行き先を足す（決定 11）
   - 行数の見積（実装計画の Task 1 の `drive.py` 984 行など）は、取り込んだ後に測り直す
 - 採らなかった案: #5198 のマージを待たずに、#5198 のブランチの上で実装する（#5198 の差分が #5204 の PR に混ざり、レビューと取り込みの順序が崩れる）
 - 採らなかった案: 欠けの名前を `rounds` に戻す（#5198 の工程の層が名前から続けるのに要る値を読むので、読む側を壊す）
@@ -703,11 +746,11 @@ sequenceDiagram
 | 決定 1・`decide` の組の表 | 番号の付いた指摘への `skip` は見送りの区分 `gate` で閉じ、`outputs.gate_findings` に載る | 番号の付いた指摘の `skip` を `decided` にすると落ちる |
 | 決定 10（リリース承認ゲート） | 取り込まれた単位の PR の結果に、有効な種類 `tests` の項目が 1 件あると、MVV 判定が従うと出ても `may_skip` はリリース承認ゲートを省かず、理由にテストの名前と見送った理由が載る。取り込まれずに閉じた単位の PR の項目（古い判定）なら省く判定を変えない。今の head では確かめていない `tests` の項目は省かない理由に入る | `release` の検査を足さない・無効な項目でも省かないと落ちる |
 | 決定 10 | テストの失敗だけが残る結果で `tests` に `skip` を記録して打ち直すと `ok` になり、テストの状態は `failed` のまま、`warnings` にテストのコマンドと理由が載り、`outputs.gate_findings` に種類 `tests` でテストの名前と理由が載り、MVV の記録に保留の行が書かれる。判断していない指摘の欠けも残る結果では、`tests` だけが閉じ、結果は残る欠けで止まる | `warnings`・承認資料の項目・保留の行を落とす・テストを通ったと書く・`skip` で全体を `ok` にすると落ちる |
-| 20・決定 11 | #5198 の延長枠切れの停止の記録（設計 PR のドキュメントレビュー・未解決の指摘が残る）から組んだ `metrics.recovery` が、`ask_source` を持たず、`choices` の 1 番目が `round`、`extend` を含まない。`round` の `command` が `ndf progress retry` | `ask_source` を残す・`extend` を残す・`round` を推奨にしないと落ちる |
-| 21・決定 11 | `consult` の工程の続け方の形（`--stage`・`--stop`）が `review_decision` のリクエストを `target: recovery` で開き、利用者へ中継する並びに入らない。`--by organizer` の `reopen:<戻し先>`・`cancel` の回答を受け、選択肢の外を断る。指摘の形の引数と同時に渡すと断る | 工程の続け方の質問を中継の並びに入れる・指摘の形と混ぜて受けると落ちる |
-| 22・決定 11 | 判断で足すラウンドの上限の内と、上限に達したラウンドの区分の両方で、延長枠切れで止まった工程の欠けへ決定 8 の規則で `decide` を記録して `retry` → `next` を打つと、工程が先へ進み、元の clone の `.ndf/review.json` のバイト列が変わらない | 判断で足すラウンドを回さない・設定を書き換えると落ちる |
-| 23・決定 11 | `recover` が `--choice extend`・`--value`・`--via chat`・`--answer` を引数の誤りで断る。`--choice cancel` は `--by organizer --via lane --answer-id` のときだけ受け、`--by conductor` や `--via self` では `invalid` で、事象を書かない。`--by` が `conductor`・`organizer` のほかなら断る | `extend` を受ける・レーンの conductor の `cancel` を受けると落ちる |
-| 24 | `sign_off` が真の `metrics.recovery` は今と同じく `sign_off` を返し、`pending` の続きのコマンドも今と同じ形で組める（#5198 の今のテストを残す） | `sign_off` の判定を変えると落ちる |
+| 20・決定 11 | #5198 の延長枠切れの停止の記録（設計 PR のドキュメントレビュー・未解決の指摘が残る）から組んだ `metrics.recovery` が、`ask_source` を持たず、`choices` の 1 番目が `round`、`extend` を含まない。`round` の `command` が `ndf progress retry`。`required` を読めない停止でも `choices` が空にならない。工程が出す停止の記録（`ndf progress show` の `gaps` と `metrics.recovery.review`）だけから `decide` の `--finding`・`--occurrence`・`--round-pool` を組んで打つと受け付けられ、`retry` → `next` でレビューが再開する。`undecided_finding` か `harm_unfixed` が残る停止では `sign_off` が偽 | `ask_source` を残す・`extend` を残す・`round` を推奨にしない・停止の事象で `occurrence` を落とす・`round_pool` を載せない・新しい欠けを数えないと落ちる |
+| 21・決定 11 | `consult` の工程の続け方の形（`--stage`・`--stop`）が `review_decision` のリクエストを `target: recovery` で開き、利用者へ中継する並びに入らない。`--by organizer` の `reopen:<戻し先>`・`cancel` の回答を受け、選択肢の外を断る。指摘の形の引数と同時に渡すと断る。レビューまで戻る停止とレビューまで戻らない停止のそれぞれで、手順書が組む `--choices` が停止の `metrics.recovery.choices` と同じで、戻らない停止への `round` の回答は断る | 工程の続け方の質問を中継の並びに入れる・指摘の形と混ぜて受ける・戻らない停止で `round` を示すと落ちる |
+| 22・決定 11 | 判断で足すラウンドの上限の内と、上限に達したラウンドの区分の両方で、延長枠切れで止まった工程の欠けへ決定 8 の規則で `decide` を記録して `retry` → `next` を打つと、工程が先へ進み、元の clone の `.ndf/review.json` のバイト列が変わらない。判断で足すラウンドも使い切り、`decide` が選択肢を返さない欠けだけが残ると、`run` は `review_settled` で終わり、`design-pr-review` の `review-fixed` から設計の検査へ進み、`outputs.gate_findings` に種類 `settled` の項目が載る。レビューまで戻らない停止の既定の選択は、最も後ろの戻し先への `reopen` | 判断で足すラウンドを回さない・設定を書き換える・`review_settled` を工程の停止にする・`settled` を承認資料に載せないと落ちる |
+| 23・決定 11 | `recover` が `--choice extend`・`--value`・`--via chat`・`--answer` を引数の誤りで断る。`--choice cancel` は `--by organizer --via lane --answer-id` のときだけ受け、`--by conductor` や `--via self` では `invalid` で、事象を書かない。`--by` が `conductor`・`organizer` のほかなら断る。`--via lane` の `reopen`・`cancel` は、計画に無い回答 ID・種類か `target` の違うリクエスト・別のスプリントか工程か停止への回答・オーガナイザーでない回答・別の選択肢か別の戻し先の回答を `invalid` で断り、事象を書かない | `extend` を受ける・レーンの conductor の `cancel` を受ける・回答 ID を計画と照らさないと落ちる |
+| 24・決定 11 | `sign_off` が真の `metrics.recovery` は今と同じく `sign_off` を返し、`pending` の続きのコマンドも今と同じ形で組める（#5198 の今のテストを残す）。手順書の確かめは手動確認（`sign_off` が真でも CI の成功と読まれていない差分を確かめ、問題があれば判断の順の 2 へ進む）。#5198 の形の記録（`extend`・`--via chat`・`answer` のキー）を残した停止では、`pending` が今のパーサーで受かるコマンドだけを組み、済んだ操作を打ち直さず、設定を書き換える前の `extend` では設定を書き換えない | `sign_off` の判定を変える・旧い形の記録から廃止した引数を組む・済んだ移動を打ち直すと落ちる |
 | 決定 12 | 延長枠切れの欠け（名前 `extension_rounds>=<値>`）と `unreviewed_fix`（名前 `last_round`）へ、結果の名前のまま `decide --choice round` を記録でき、上限に達したラウンドの区分では選択肢を返さない | 名前を `rounds` だと決めて比べる・`last_round` を断ると落ちる |
 | 単位のレビューの起動 | 単位のレビューの起動が `--stop-on-hold` を持たず、PR の指定（`--pr`）と結果の返却（`--reviewed-pr-out`）を今までどおり持つ（`tests/route/test_templates.py` の今のテストを直す） | 起動から `--pr` か `--reviewed-pr-out` を落とすと落ちる |
 
@@ -717,7 +760,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/run_failed.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/contracts/review_gaps.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/progress/recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`（#5198 のマージ後）、`plugins/ndf/skills/progress-tracking/SKILL.md`（#5198 のマージ後）、`plugins/ndf/skills/development-workflow/references/approval-answer.md`（#5198 のマージ後）、`plugins/ndf/tests/progress/test_recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/limits/cross-review.harm-rounds.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_checks.py` |
+| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/run_failed.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/contracts/review_gaps.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/progress/recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`（#5198 のマージ後）、`plugins/ndf/skills/progress-tracking/SKILL.md`（#5198 のマージ後）、`plugins/ndf/skills/development-workflow/references/approval-answer.md`（#5198 のマージ後）、`plugins/ndf/tests/progress/test_recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/causes/review_settled.json`（新設）、`plugins/ndf/contracts/schemas/causes.schema.json`、`plugins/ndf/src/ndf/contracts/routing.py`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/limits/cross-review.harm-rounds.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_checks.py` |
 
 ## 未確認のまま残ること
 
