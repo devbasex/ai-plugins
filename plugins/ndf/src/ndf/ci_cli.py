@@ -63,7 +63,7 @@ _SHA_FORM = re.compile(r"[0-9a-fA-F]{7,40}")
 # `--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す案内（`--pr` は番号だけを受け、URL は受けない）
 _RETRY_BY_NUMBER = (
     "`--repo <所有者>/<リポジトリ> --pr <番号>` で打ち直す（URL しか分からないときは、URL の所有者・リポジトリ・末尾の番号を使う。"
-    "例: https://github.com/devbasex/ai-plugins/pull/5085 なら `--repo devbasex/ai-plugins --pr 5085`）"
+    "例: https://github.com/<所有者>/<リポジトリ>/pull/<番号> なら `--repo <所有者>/<リポジトリ> --pr <番号>`）"
 )
 
 
