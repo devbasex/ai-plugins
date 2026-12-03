@@ -43,20 +43,31 @@ def strategy_section(text: Optional[str]) -> object:
     return data.get(identity.BRANCH_STRATEGY_SECTION) if isinstance(data, dict) else None
 
 
-def _fits_one(section: object, head: str) -> Optional[bool]:
-    """1 つのバージョンで head が決まりに合うか。読めないバージョンは None。"""
-    if not isinstance(section, dict):
-        return None
-    release, branches = section.get("release"), section.get("branches")
-    if not isinstance(release, dict) or not isinstance(branches, dict):
+def _fits_form(release: object, head: str) -> Optional[bool]:
+    """リリースブランチの書式（`release.branch`）に head が合うか。書式を読めなければ None。"""
+    if not isinstance(release, dict):
         return None
     fmt = release.get("branch", names_decide.DEFAULT_BRANCH)  # noqa: NDF502 利用者の入力: 書式が未設定なら既定の書式
-    if not isinstance(fmt, str):
+    return names_decide.fits_branch_form(fmt, head) if isinstance(fmt, str) else None
+
+
+def _fits_base(branches: object, head: str) -> Optional[bool]:
+    """head がベースブランチ（`branches.base`。本番と別のもの）か。`branches` を読めなければ None。"""
+    if not isinstance(branches, dict):
         return None
-    if names_decide.fits_branch_form(fmt, head):
-        return True
     base, production = branches.get("base"), branches.get("production")
     return isinstance(base, str) and bool(base) and base != production and head == base
+
+
+def _fits_one(section: object, head: str) -> Optional[bool]:
+    """1 つのバージョンで head が決まりに合うか。読める条件のどれかで合えば真（ほかの条件を読めなくても）。
+    合う条件が無く、読めない条件があれば None（読めないバージョン）。"""
+    if not isinstance(section, dict):
+        return None
+    found = (_fits_form(section.get("release"), head), _fits_base(section.get("branches"), head))
+    if any(r is True for r in found):
+        return True
+    return None if any(r is None for r in found) else False
 
 
 def classify(head: str, sections: Sequence[object]) -> Kind:
@@ -72,10 +83,11 @@ def classify(head: str, sections: Sequence[object]) -> Kind:
 
 
 def judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Optional[str]]]]) -> Kind:
-    """今の設定で見分け、工程の外になりそうなときだけ `history` を呼んで、PR を開いてからのバージョンで見分け直す。"""
+    """今の設定で見分け、工程の PR と決まらないとき（`OUTSIDE` か、今の設定を読めない `UNDECIDED`）だけ `history` を呼んで、
+    PR を開いてからのバージョンで見分け直す。今の設定を読めなくても、履歴の読めたバージョンで工程の名前に合えば工程の PR とする。"""
     current = strategy_section(now)
     first = classify(head, [current])
-    if first is not Kind.OUTSIDE:
+    if first is Kind.PROCESS:
         return first
     texts = history()
     if texts is None:

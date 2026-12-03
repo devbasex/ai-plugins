@@ -56,13 +56,13 @@ def test_rejudge_merges_when_the_changed_config_needs_no_approval(monkeypatch, c
     assert "approved_by" not in found["metrics"] and "comments" not in hub.calls
 
 
-def test_rejudge_to_no_approval_drops_the_first_approver(monkeypatch, capsys, last_result):
-    """初めの判定で証跡を読んでも、判定し直して承認が要らなくなれば、結果は判定し直した値で担い手を残さない。"""
+def test_rejudge_to_no_approval_keeps_the_first_approver(monkeypatch, capsys, last_result):
+    """初めの判定で証跡を確かめた PR は、判定し直して承認が要らなくなっても、結果に判定し直した値と初めに確かめた担い手を残す。"""
     hub = _hub(monkeypatch, AUTO, MANUAL)
     _approve(hub)
     code, found = _run(capsys, last_result, "--production-gate", "defer")
     assert code == 0 and hub.merged == [7]
-    assert found["metrics"]["verdict"] == "manual" and "approved_by" not in found["metrics"]
+    assert found["metrics"]["verdict"] == "manual" and found["metrics"]["approved_by"] == "user"
 
 
 def _revoke(hub: merge_hub.MergeHub) -> None:
@@ -83,12 +83,12 @@ def test_rejudge_merges_when_a_trail_covers_the_target(monkeypatch, capsys, last
 
 @pytest.mark.parametrize("after", [None, "not json"])
 def test_rejudge_to_unknown_needs_no_approval(monkeypatch, capsys, last_result, after):
-    """判定し直して設定を読めなくなったときは、承認を求めずにマージする（#5133 の決定 5）。担い手は残さない。"""
+    """判定し直して設定を読めなくなったときは、承認を求めずにマージする（#5133 の決定 5）。初めに確かめた担い手は残す。"""
     hub = _hub(monkeypatch, AUTO, after)
     _approve(hub)
     code, found = _run(capsys, last_result, "--production-gate", "defer")
     assert code == 0 and hub.merged == [7]
-    assert found["metrics"]["verdict"] == "unknown" and "approved_by" not in found["metrics"]
+    assert found["metrics"]["verdict"] == "unknown" and found["metrics"]["approved_by"] == "user"
 
 
 @pytest.mark.parametrize(("after", "verdict"), [(AUTO, "automatic"), (UNSET, "unset")])

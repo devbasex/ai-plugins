@@ -157,6 +157,11 @@ def _next_cursor(resp: Any) -> Optional[str]:
     return httpx.URL(nxt["url"]).params.get("after") if isinstance(nxt, dict) and "url" in nxt else None
 
 
+def branch_file_room(taken: int) -> int:
+    """`GitHub.branch_file_with` の最初の要求に、既存の選択 `taken` 件の後ろへ並べられる件数（超えた分は後の要求へ回る）。"""
+    return max(int(limits.value("github.graphql-batch", "count")) - 1 - taken, 0)
+
+
 def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterator[Sequence[T]]:
     """`items` を上限 `batch`（既定 `github.graphql-batch`）の件数ずつに切る（1 つが 1 回のエイリアスのクエリ）。"""
     size = int(limits.value(batch, "count"))
@@ -783,17 +788,17 @@ class GitHub:
         で読み、失敗を送出しない（別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる）。
         """
         names = list(selections)
-        size = int(limits.value("github.graphql-batch", "count"))
-        first = names[: max(size - 1, 0)]
+        first = names[: branch_file_room(0)]
         chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
         variables = {**self._owner_name(), **github_merge.config_variables(base, path)}
         try:
             data = self.graphql(github_pulls.branch_file_query(body), variables)
         except GitHubError as exc:
-            # `tolerate` の選択だけに誤りが返り、設定が同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
-            tolerated = [github_pulls.alias(i) for i, k in enumerate(first) if k in tolerate]
-            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": github_merge.partial_or_raise(exc, tolerated)}
+            # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
+            told = {github_pulls.alias(i): k in tolerate for i, k in enumerate(first)}
+            repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
+            data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -963,14 +968,14 @@ class GitHub:
         try:
             return self.repository(query_of(github_merge.versions_body(commits, expect.config_path)), variables)
         except GitHubError as exc:
-            return github_merge.partial_or_raise(exc, (github_merge.version_alias(i) for i in range(len(commits))))
+            return github_merge.partial_or_raise(exc, [github_merge.version_alias(i) for i in range(len(commits))], ("pullRequest",))
 
     def _verify_before_send(self, number: int, repo: dict[str, Any], expect: MergeExpect) -> Optional[MergeOutcome]:
         """確かめの応答 `repo` を `github_merge.verify` で照らす。止めるとき（設定が変わり承認が要るようになった等）は、PR が
-        マージキューにあれば外す（止めた PR をキューがマージしない。読み直しの要求を足さない）。"""
+        マージキューにあれば外す（止めた PR をキューがマージしない）。判定し直しが要るだけの停止（`keep_queue`）は外さない。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo, len(expect.before_verify())), expect, self.repo)
         node = repo.get("pullRequest")
-        if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
+        if stop is not None and not stop.keep_queue and isinstance(node, dict) and node.get("isInMergeQueue") is True:
             self._leave_queue(node["id"])
         return stop
 

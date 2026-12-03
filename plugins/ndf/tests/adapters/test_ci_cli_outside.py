@@ -288,3 +288,61 @@ def test_5133_a_short_match_head_commit_sends_the_full_sha(monkeypatch) -> None:
     hub.merge = merge  # type: ignore[method-assign]
     assert ci_cli.main(["merge", "--pr", "7", "--match-head-commit", merge_hub.HEAD[:7]]) == 0
     assert sent == [merge_hub.HEAD]
+
+
+def test_5133_a_merged_pull_is_checked_against_match_head_commit(monkeypatch, capsys, last_result) -> None:
+    """マージ済みの PR でも、`--match-head-commit` が head と違えば成功を返さずに `refused` で止まる。合えば既にマージ済みの ok。"""
+    hub = _hub(monkeypatch)
+    hub.pulls_of[7] = merge_hub.pull(merged=True)
+    code, found = _run(capsys, last_result, "--pr", "7", "--match-head-commit", "e" * 7)
+    assert code == causes.exit_code("refused") and "--match-head-commit" in found["cause"]["detail"]
+    code, found = _run(capsys, last_result, "--pr", "7", "--match-head-commit", merge_hub.HEAD[:7])
+    assert code == 0 and found["metrics"]["merge"] == "already"
+
+
+def test_5133_a_stale_approved_config_stops_before_reading_the_history(monkeypatch, capsys, last_result) -> None:
+    """`--approved-config` が今の設定のバージョンと違えば、履歴を読まずに承認の取り直しで止まる。"""
+    hub = _hub(monkeypatch)
+    code, found = _run(capsys, last_result, "--pr", "7", "--approved-config", "c0")
+    assert code == causes.exit_code("approval_stale") and hub.merged == []
+    assert "branch_activity" not in hub.calls and "files_at" not in hub.calls
+
+
+def _outside_rejudge(hub: merge_hub.MergeHub) -> merge_rejudge.Rejudge:
+    pull = hub.pulls_of[7]
+    held = merge_rejudge.Held(AUTO, None, None, True, ci_cli.release_config.Versions([], "t1", 1))
+    target = merge_approval.MergeTarget(hub.repo, 7, "main", pull.head_sha)
+    return merge_rejudge.Rejudge(hub, pull, target, ci_cli.Verdict.AUTOMATIC, None, held)
+
+
+def test_5133_the_fast_forward_lines_up_only_what_fits_in_the_reread(monkeypatch) -> None:
+    """早送りの読み直しの照会には、設定と既存の選択の後ろに収まる件数（`pair_room`）だけを並べ、超えた分は先に `files_at` で読む。"""
+    room = ci_cli.release_config.pair_room()
+    hub = _hub(monkeypatch)
+    names = [f"c{i:04d}" for i in range(room + 1)]
+    chain = ["t1", *names]
+    hub.activity[:0] = [_item(10 + i, chain[i], chain[i + 1], AFTER_OPENED) for i in reversed(range(len(names)))]
+    hub.config_tip = names[-1]
+    assert _outside_rejudge(hub).before_verify(room) == tuple(names[-room:])
+    assert hub.calls.count("files_at") == 1
+
+
+def test_5133_bodies_read_in_the_verification_are_not_lined_up_again(monkeypatch) -> None:
+    """確かめの照会で読んだ本文は引き継ぎ、キューへ切り替えた 2 回目の確かめの照会には並べない（本文はコミットで決まる）。"""
+    hub = _hub(monkeypatch)
+    hub.activity[:0] = [_item(2, "t1", "tb", AFTER_OPENED)]
+    rejudge = _outside_rejudge(hub)
+    assert rejudge.before_verify() == ("tb",)
+    now = github.FileAt(merge_hub.REPO, AUTO, "c1", "tb")
+    assert rejudge(now, (AUTO,)) is None
+    assert rejudge.before_verify() == ()
+    assert rejudge(now, ()) is None
+
+
+def test_5133_a_target_moved_after_the_history_keeps_the_queue_entry(monkeypatch) -> None:
+    """履歴を読んだ後にマージ先が進んだだけの停止は、判定し直しが要るだけなので、キューの項目を外さない値（`keep_queue`）を持つ。"""
+    hub = _hub(monkeypatch)
+    rejudge = _outside_rejudge(hub)
+    rejudge.before_verify()
+    stop = rejudge(github.FileAt(merge_hub.REPO, AUTO, "c1", "t2"))
+    assert stop is not None and stop.kind == ci_cli.github_merge.TARGET_MOVED and stop.keep_queue

@@ -46,14 +46,10 @@ clock: Callable[[], float] = time.time
 sleep: Callable[[float], None] = time.sleep
 # `before_enqueue` が追加の要求を送らないと決めたときの種類（呼び手へ返す `MergeOutcome.kind`。結果 JSON には出さない）
 _OTHER, _LIMIT, _UNRECORDED = "queue_other", "queue_limit", "queue_unrecorded"
-# 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
-REMAKE = "資料と質問を作り直して提示し直す"
+# 提示に結び付いたマージが止まったときに添える再開の手順と、回答の失効の文（共有する規則は `merge_approval` が持つ）
+REMAKE = merge_approval.REMAKE
 _REMAKE = REMAKE
-
-
-def void_detail(number: int, approval: int, why: str) -> str:
-    """承認した回答が今の有効な回答でなくなったときの文（`ndf ci merge` とキューの待ちで同じ文）。"""
-    return f"#{number} の承認した回答 {approval} が、今の有効な回答ではない（{why}。{_REMAKE}）"
+void_detail = merge_approval.void_detail
 
 
 def config_version(oid: Optional[str]) -> str:

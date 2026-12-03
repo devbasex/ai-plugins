@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
-from ndf import ci_plan, ci_queue
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
@@ -41,6 +40,12 @@ def approval(
     comments = seen if seen is not None else hub.comments(target.number)
     rows = merge_approval.counted_rows(comments, viewer)
     return merge_approval.merge_judgment(rows, target, merge_approval.origin_states(comments, viewer, target, hub.trusts))
+
+
+def bound_void_detail(hub: GitHub, pull: Pull, bound: merge_approval.BoundNow, seen: list[github_mod.Authored]) -> Optional[str]:
+    """`bound` の承認した回答が今の有効な回答でなければ、停止理由の文面（再開の手順を添える）。有効なら None。"""
+    void = merge_approval.bound_void(seen, hub.viewer(), hub.trusts, bound)
+    return merge_approval.void_detail(pull.number, bound.approval, void) if void is not None else None
 
 
 class Held(NamedTuple):
@@ -78,7 +83,8 @@ class Rejudge:
     """`GitHub.merge` の直前の確かめで、読み直したプロジェクトのファイルから本番チャネルを判定し直す関数（`MergeExpect.rejudge`）。
 
     判定し直してマージへ進むときは、判定し直した値を `verdict` に採り、成功の結果へ引き継ぐ（だれの承認でどの経路のマージを
-    したかを結果に残す）。承認が要れば今の承認の対象への証跡の担い手を `approved_by` に採り、要らなければ空にする。
+    したかを結果に残す）。承認が要れば今の承認の対象への証跡の担い手を `approved_by` に採る。要らなくなったときは、初めに確かめた
+    証跡の担い手を残す（だれの承認で進めたかを結果から追える。承認を省いた PR は担い手が無い）。
     判定し直さなかったとき（設定の oid が同じ）は初めの判定と担い手のまま。
 
     提示に結び付いたマージ（`held` の `approved_config` と `bound`。#4795）では、判定し直す前に照らす。設定の本文が初めの判定の本文 `held.text` と
@@ -106,10 +112,12 @@ class Rejudge:
         self._read: Optional[tuple[str, ...]] = None
         self._older: list[Optional[str]] = []
 
-    def before_verify(self) -> tuple[str, ...]:
+    def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]:
         """承認を省いた送信でだけ、確かめの照会より前に履歴の差分（`versions_since`）を読み、確かめの照会に並べて本文を読むコミットを返す。
 
-        並べるのは `github.graphql-batch` 件まで（新しい側）で、古い側の本文は先に `files_at` で読んで保持する。2 回目の呼び出しは保持した値を返す。"""
+        並べるのは `room` 件まで（新しい側。省けば `github.graphql-batch` 件）で、古い側の本文は先に `files_at` で読んで保持する。
+        早送りは、読み直しの照会が設定と既存の選択も同じ要求に載せるので、`release_config.pair_room()` を渡す。
+        2 回目の呼び出しは保持した値を返す。確かめの照会で本文を読んだ後は（`__call__` が引き継ぐ）空を返し、同じ本文を読み直さない。"""
         if not self.held.outside:
             return ()
         if self._read is not None:
@@ -118,47 +126,59 @@ class Rejudge:
         pull = self._pull
         self._since = release_config.versions_since(self._hub, pull.base_ref, pull.created_at, versions) if versions is not None else None
         commits = self._since.commits if self._since is not None else []
-        size = int(limits.value("github.graphql-batch", "count"))
-        older, recent = commits[: max(len(commits) - size, 0)], commits[max(len(commits) - size, 0) :]
+        size = int(limits.value("github.graphql-batch", "count")) if room is None else room
+        cut = max(len(commits) - size, 0)
+        older, recent = commits[:cut], commits[cut:]
         self._older = self._hub.files_at(older, PROJECT_FILE)[0] if older else []
         self._read = tuple(recent)
         return self._read
 
-    def _moved(self, detail: str) -> MergeOutcome:
-        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha)
+    def _moved(self, detail: str, keep_queue: bool = False) -> MergeOutcome:
+        return MergeOutcome(False, github_merge.TARGET_MOVED, f"#{self._pull.number} {detail}", self._pull.head_sha, keep_queue=keep_queue)
 
-    def _now_outside(self, now: github_merge.FileAt, extra: Sequence[Optional[str]]) -> Optional[MergeOutcome]:
+    def _take(self, extra: Sequence[Optional[str]]) -> None:
+        """確かめの照会に並べて読んだ本文 `extra` を、古い側の本文の後ろへ引き継ぐ。本文はコミットで決まり変わらないので、
+        直接のマージを断られてキューへ切り替えたときの 2 回目の確かめの照会には並べない（`before_verify` が空を返す）。"""
+        if self._read:
+            self._older = [*self._older, *extra]
+            self._read = ()
+
+    def _now_outside(self, now: github_merge.FileAt) -> Optional[MergeOutcome]:
         """承認を省いた PR を、読み直した設定 `now` と履歴で見分け直す。工程の PR に変わっていれば（履歴を読めなくても、今の設定だけで
-        工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。"""
+        工程の名前に合えば）止まる結果。履歴を読んだ後にマージ先が更新されていても止まる。承認を省いてよければ None。
+
+        マージ先の更新だけで止まるときは、判定し直しが要るだけで承認が要ると分かったわけではないので、別の操作でキューに
+        入れた項目を外さない（`keep_queue`）。"""
         since = self._since
         if since is not None and since.tip != now.tip:
-            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）")
-        texts = [*since.texts, *self._older, *extra] if since is not None else None
+            return self._moved("のマージ先が履歴を読んだ後に更新された（判定からやり直す）", keep_queue=True)
+        texts = [*since.texts, *self._older] if since is not None else None
         kind = process_pulls.judge(self._pull.head_ref, now.text, lambda: texts)
         if kind is process_pulls.Kind.PROCESS:
             return self._moved("は送信の直前の判定で承認が要ると分かった（判定からやり直す）")
         return None
 
     def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]:
+        self._take(extra)
         text = now.text
         if self.held.approved_config is not None and text != self.held.text:
             detail = (
                 f"#{self._pull.number} のマージ先の設定がマージの直前に承認したバージョン {self.held.approved_config[:12]} から変わった"
             )
-            return MergeOutcome(False, merge_approval.STALE_KIND, f"{detail}（{ci_queue.REMAKE}）", self._pull.head_sha)
+            return MergeOutcome(False, merge_approval.STALE_KIND, f"{detail}（{merge_approval.REMAKE}）", self._pull.head_sha)
         seen: Optional[list[github_mod.Authored]] = None
         if self.held.bound is not None:
             seen = self._hub.comments(self._pull.number)
-            void = ci_plan.bound_void_detail(self._hub, self._pull, self.held.bound, seen)
+            void = bound_void_detail(self._hub, self._pull, self.held.bound, seen)
             if void is not None:
                 return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)
         again = verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
         if not production_merge.needs_approval(again):
-            # 承認の要らない経路でマージするので、初めの判定で読んだ担い手を結果に残さない
-            self.verdict, self.approved_by = again, None
+            # 承認の要らない経路でマージする。初めに確かめた証跡の担い手は残す（承認を省いた PR は初めから担い手が無い）
+            self.verdict = again
             return None
         if self.held.outside:
-            stop = self._now_outside(now, extra)
+            stop = self._now_outside(now)
             if stop is None:
                 self.verdict, self.approved_by = again, None
             return stop

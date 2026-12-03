@@ -459,3 +459,38 @@ def test_5133_the_queue_state_query_carries_the_versions_too() -> None:
     out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
     assert (out.merged, out.kind) == (False, "ci_pending")
     assert got and all(g == (None,) or g == ("B",) for g in got) and ("B",) in got
+
+
+@pytest.mark.parametrize("drop", ["file", "pullRequest"])
+def test_5133_a_partial_answer_without_the_current_config_stops(drop) -> None:
+    """並べたバージョンの本文だけに誤りが返っても、今の設定の項目か PR が応答から欠けていれば（ファイルが無い応答と区別して）送らずに止まる。"""
+    error = GitHubError("resource limits")
+    error.paths = (("repository", "v1", "file"),)
+    wire = _VersionWire(error)
+    if drop == "file":
+        del error.partial["repository"]["config"]["target"]["file"]
+    else:
+        del error.partial["repository"]["pullRequest"]
+    with pytest.raises(GitHubError):
+        _read_versions(wire)
+    assert ("PUT", f"/repos/{REPO}/pulls/7/merge") not in wire.seen
+
+
+def test_5133_a_partial_answer_for_a_missing_config_file_is_used() -> None:
+    """今の設定のファイルが無い応答（`file` が null）は、項目の欠けた応答と違い、そろった応答として使う。"""
+    error = GitHubError("resource limits")
+    error.paths = (("repository", "v1", "file"),)
+    wire = _VersionWire(error)
+    error.partial["repository"]["config"]["target"]["file"] = None
+    out, got = _read_versions(wire)
+    assert out.merged and got == [("A", None)]
+
+
+@pytest.mark.parametrize(("keep", "dequeued"), [(True, []), (False, ["PR_7"])])
+def test_5133_a_stop_that_only_needs_a_rejudge_keeps_the_queue_entry(keep, dequeued) -> None:
+    """送信の直前の確かめで止めても、判定し直しが要るだけの停止（`keep_queue`）は、別の操作で入れたキューの項目を外さない。"""
+    wire = Wire(verify=_verify_data(in_queue=True))
+    stop = MergeOutcome(False, github.github_merge.TARGET_MOVED, "moved", HEAD, keep_queue=keep)
+    expect = _expect(lambda now, extra=(): stop)._replace(always=True)
+    out = _hub(wire).merge(7, expect_head=HEAD, expect=expect)
+    assert out.kind == github.github_merge.TARGET_MOVED and wire.dequeued_ids == dequeued

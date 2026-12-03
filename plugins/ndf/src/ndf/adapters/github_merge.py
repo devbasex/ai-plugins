@@ -121,23 +121,38 @@ def versions_body(commits: Sequence[str], path: str) -> str:
     return " ".join(f"{version_alias(i)}: {version_selection(sha, path)}" for i, sha in enumerate(commits))
 
 
-def partial_repo(exc: Failure, aliases: Iterable[str]) -> Optional[dict]:
-    """確かめの照会の誤り `exc` がすべて並べたバージョンの本文の別名 `aliases` だけを指し、確認に要る項目（ベースリポジトリ・マージ先のHEADと設定）が
-    同じ応答の `data` にそろっていれば、その応答の `repository`。誤りが指したバージョンの本文は null のまま残る（読めないバージョン）。
-    それ以外は None（呼び手は誤りを送出し、確認できないまま送らない）。"""
+def _config_complete(repo: dict) -> bool:
+    """部分応答 `repo` に、マージ先の HEAD と今の設定がそろっているか。設定のファイルが無い応答（`file` が null）はそろっているとし、
+    項目そのものが欠けた応答（`file` のキーが無い・blob の oid か本文のキーが無い）はそろっていないとする。"""
+    config = repo.get("config")
+    target = config.get("target") if isinstance(config, dict) else None
+    if not isinstance(target, dict) or not isinstance(target.get("oid"), str) or "file" not in target:
+        return False
+    entry = target["file"]
+    if entry is None:
+        return True
+    blob = entry.get("object") if isinstance(entry, dict) else None
+    return isinstance(blob, dict) and isinstance(blob.get("oid"), str) and "text" in blob
+
+
+def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> Optional[dict]:
+    """確かめの照会の誤り `exc` がすべて並べたバージョンの本文の別名 `aliases` だけを指し、確認に要る項目が同じ応答の `data` に
+    そろっていれば、その応答の `repository`。誤りが指したバージョンの本文は null のまま残る（読めないバージョン）。
+    それ以外は None（呼び手は誤りを送出し、確認できないまま送らない）。
+
+    確認に要る項目は、ベースリポジトリ・マージ先の HEAD・今の設定（`_config_complete`）と、呼び手が `required` で渡す `repository` の
+    下のキー（PR など。値が null でもキーがあれば応答に含まれたとみなす）である。"""
     repo = github_pulls.partial_repository(exc)
     if repo is None or not github_pulls.points_only_at(exc, aliases):
         return None
-    config = repo.get("config")
-    target = config.get("target") if isinstance(config, dict) else None
-    if not isinstance(repo.get("nameWithOwner"), str) or not isinstance(target, dict) or not isinstance(target.get("oid"), str):
+    if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
         return None
     return repo
 
 
-def partial_or_raise(exc: Failure, aliases: Iterable[str]) -> dict:
+def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
     """`partial_repo` の応答。使えなければ `exc` をそのまま送出する（呼び手の `except` の中で呼ぶ）。"""
-    repo = partial_repo(exc, aliases)
+    repo = partial_repo(exc, aliases, required)
     if repo is None:
         raise exc
     return repo
@@ -207,6 +222,8 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
+    # 真なら、送信の直前の確かめで止めても、別の操作でキューに入れた項目を外さない（判定し直しが要るだけの停止。#5133）
+    keep_queue: bool = False
 
 
 class FileAt(NamedTuple):

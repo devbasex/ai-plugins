@@ -20,7 +20,7 @@ from ndf.adapters.github_rules import method_facts_of
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import land, route_decide
+from ndf.domains.release import land, merge_rejudge, route_decide
 
 
 class Rejudging(Protocol):
@@ -30,7 +30,7 @@ class Rejudging(Protocol):
 
     def __call__(self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = ()) -> Optional[MergeOutcome]: ...
 
-    def before_verify(self) -> tuple[str, ...]: ...
+    def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]: ...
 
 
 # `metrics.gate` の値（`ndf ci merge` の承認待ち・先送りと `ndf ci ask` が共有する）
@@ -55,10 +55,8 @@ def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPa
     return merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, pair.base.oid, merger)
 
 
-def bound_void_detail(hub: GitHub, pull: Pull, bound: merge_approval.BoundNow, seen: list[github_mod.Authored]) -> Optional[str]:
-    """`bound` の承認した回答が今の有効な回答でなければ、停止理由の文面（再開の手順を添える）。有効なら None。"""
-    void = merge_approval.bound_void(seen, hub.viewer(), hub.trusts, bound)
-    return ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+# 回答が今も有効かの照らし合わせ（送信の直前の判定し直しと共有する規則なので、ドメインの `merge_rejudge` が持つ）
+bound_void_detail = merge_rejudge.bound_void_detail
 
 
 def bound_check(
@@ -191,8 +189,8 @@ def strict_fast_forward(
     early = github_merge.preflight(pull, pull.number, expect_head)
     if early is not None:
         return early
-    # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）
-    extra = rejudge.before_verify() if rejudge.held.outside else ()
+    # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）。並べるのは同じ要求に収まる件数まで
+    extra = rejudge.before_verify(release_config.pair_room()) if rejudge.held.outside else ()
     try:
         again = release_config.read_pair_of(hub, pull, extra)
     except release_config.PairMoved as exc:

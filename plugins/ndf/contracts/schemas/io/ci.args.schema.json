@@ -73,7 +73,7 @@
         },
         "--branch": {
           "type": "string",
-          "description": "PR の head のブランチ（作業場所の HEAD を添える）。--branch か --pr は必須"
+          "description": "PR の head のブランチ（作業場所の HEAD を添える）。PR は --branch・--pr・--pr-head のどれかで指定する。--branch は --pr と組で渡せる（番号の PR がこのブランチのものかを確かめる）。--pr-head とは同時に使えない"
         },
         "--pr": {
           "type": "integer",
@@ -101,7 +101,7 @@
         },
         "--reviewed": {
           "type": "string",
-          "description": "レビューを経た HEAD。作業場所の HEAD と違えばマージしない"
+          "description": "レビューを経たコミットの SHA。--branch を指定したときは作業場所の HEAD と比べる。--pr か --pr-head で対象を指定したときは PR の HEAD と比べる（--branch と --pr を組で渡すと両方と比べる）。違えばマージしない"
         },
         "--production-gate": {
           "type": "string",
@@ -111,7 +111,7 @@
             "stale"
           ],
           "default": "stop",
-          "description": "自動反映の本番チャネルへ承認の証跡が無いとき: stop は承認待ち、defer はマージせずに ok、stale は approval_stale"
+          "description": "ndf ci merge が承認を求める PR に、有効な承認の証跡が無いときの終え方。承認を省く判定（工程の外の PR、本番へ自動で届かないマージ先、設定を読めないマージ先）では、この指定によらずマージへ進む。stop は承認待ちで止まる、defer はマージせずに ok を返す、stale は approval_stale で止まる"
         },
         "--approved-head": {
           "type": "string",

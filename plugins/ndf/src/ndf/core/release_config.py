@@ -13,7 +13,7 @@ from itertools import chain
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import FileAt, GitHub, GitHubError
+from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
 from ndf.adapters import github_pulls
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
 from ndf.core import production_merge
@@ -83,6 +83,12 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
         "default": "defaultBranchRef { name }",
         "strict": f"ref(qualifiedName: {ref}) {{ branchProtectionRule {{ requiresStrictStatusChecks }} }}",
     }
+
+
+def pair_room() -> int:
+    """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
+    これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
+    return branch_file_room(len(_selections(0, "", "")))
 
 
 def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = ()) -> ConfigPair:
