@@ -244,21 +244,18 @@ def values_in(wd: worker_paths.WorkDir) -> Optional[dict[str, Any]]:
         return None
 
 
-def _has_shape(held: Any, shape: Mapping[str, type]) -> bool:
-    """辞書で、`shape` のキーをどれもその型で持つか（ほかのキーは見ない）。"""
-    return isinstance(held, dict) and all(isinstance(held.get(k), t) for k, t in shape.items())
+def _shaped(held: Any, shape: Mapping[str, type]) -> bool:
+    """辞書で、`shape` のキーをどれもその型で持ち、`OPTIONAL_FLAGS` のキーがあれば真偽値か（ほかのキーは見ない）。"""
+    if not isinstance(held, dict) or not all(isinstance(held.get(k), t) for k, t in shape.items()):
+        return False
+    return all(isinstance(held[k], bool) for k in OPTIONAL_FLAGS if k in held)
 
 
 def values_of(held: Any) -> Optional[dict[str, Any]]:
     """`values.json` の中身を読んだ値。辞書でない・キーか型が `VALUES_SHAPE` と違えば None。工程の入力の旧い名前は今の名前へ移す。"""
-    if not _has_shape(held, VALUES_SHAPE) or not _flags_ok(held):
+    if not _shaped(held, VALUES_SHAPE):
         return None
     return {**OPTIONAL_FLAGS, **held, "inputs": internal.stage_values(held["inputs"])}
-
-
-def _flags_ok(held: Mapping[str, Any]) -> bool:
-    """`OPTIONAL_FLAGS` のキーが、あれば真偽値か。"""
-    return all(isinstance(held[k], bool) for k in OPTIONAL_FLAGS if k in held)
 
 
 # 単発のプラン（`ndf route render・run`）が既定の worker の入力を持つ、プランの最上位のキー（PR 4319 の指摘 r2-2・r2-3）
@@ -276,7 +273,7 @@ def plan_values_error(raw: Mapping[str, Any]) -> Optional[str]:
     """プランの `PLAN_KEY` の形の誤り。無いか形が合えば None（`core.plan.model.parse` が `PlanError` にする）。"""
     if PLAN_KEY not in raw:
         return None
-    if _has_shape(raw[PLAN_KEY], PLAN_SHAPE) and _flags_ok(raw[PLAN_KEY]):
+    if _shaped(raw[PLAN_KEY], PLAN_SHAPE):
         return None
     return f"{PLAN_KEY} は {', '.join(PLAN_SHAPE)} を持つ辞書にする（{', '.join(OPTIONAL_FLAGS)} は、あれば真偽値）"
 
