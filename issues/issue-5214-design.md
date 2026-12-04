@@ -288,7 +288,7 @@ sequenceDiagram
 - **公開インタフェース**: `ndf-relay` と `ndf relay install`・`uninstall`・`status` が無くなり、`ndf self` と `ndf --version` が増える。端末の `ndf` は Claude Code の外で uv の tool になる
 - **同時に動く変更**: 並行して進む別の課題 #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計とは 2 つのファイルで重なる。`relay/cli.py` では `install`・`uninstall`・`status` を消す。`env.json` では `XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味を書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。後から入る側がマージで衝突を解く
 - **壊れうる箇所**: 片付けが消すのは NDF のマーカーのあるファイルだけである。誤って消すと端末の `claude` 関数が無くなるが、`ndf self install` で `ndf relay run` が使える状態へ戻る
-- **#5215 との関係**: 同じ設計 PR に載る #5215（アカウントの一覧と起動の選択を、打った時点の使用率で行う）は `relay/accounts.py`・`account_registry.py`・`account_decide.py`・`cli_account.py`・`wrapper_launch.py`・`launch_inputs.py` を触る。この課題の案内の書き換え（実装計画の単位「案内と検査」）も `account_registry.py`・`cli_account.py`・`wrapper_launch.py` の案内の文を書き換えるので、3 つのファイルが重なる。案内の書き換えは、#5215 の単位「一覧」と「起動の選択」の後に流す（実装計画と `issue-5214-plan.units.json` に依存として書いた）
+- **#5215 との関係**: 同じ設計 PR に載る #5215（アカウントの一覧と起動の選択を、打った時点の使用率で行う）は `relay/accounts.py`・`account_registry.py`・`account_decide.py`・`cli_account.py`・`wrapper_launch.py`・`launch_inputs.py` を触る。この課題の案内の書き換え（実装計画の単位「案内と検査」）も `account_registry.py`・`cli_account.py`・`wrapper_launch.py` の案内の文を書き換えるので、3 つのファイルが重なる。案内の書き換えは、#5215 の単位「一覧」と「起動の選択」の後に流す（実装計画と `issue-5214-plan.units.json` に依存として書いた）。また、#5215 は取得の記録の項目を足すために `contracts/domains/ndf-files.json` を書き換えるので、この課題の単位「古い経路の撤去」（同じファイルの `relay-copy-*` の行を消す）は #5215 の単位「使用率の取得」の後に流す
 
 ### 代表のリポジトリでの振る舞い
 

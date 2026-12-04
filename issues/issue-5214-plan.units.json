@@ -185,6 +185,11 @@
         {
           "unit": "自分の導入",
           "reason": "relay install を外す前に、代わりの ndf self install が要る"
+        },
+        {
+          "unit": "使用率の取得",
+          "issue": 5215,
+          "reason": "contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）"
         }
       ]
     },

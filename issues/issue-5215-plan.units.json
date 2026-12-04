@@ -9,13 +9,17 @@
       "title": "打った時点の使用率を取る（fetch_fresh・fetch_fresh_all・待ちの上限）",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/accounts.py",
+        "plugins/ndf/src/ndf/adapters/http.py",
+        "plugins/ndf/src/ndf/adapters/claude_usage.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/adapters/test_claude_usage.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py",
         "plugins/ndf/contracts/limits/relay.usage-fresh-wait.json",
         "plugins/ndf/contracts/limits/relay.usage-busy-retry.json",
         "plugins/ndf/tests/domains/relay/test_accounts_fresh.py",
         "plugins/ndf/tests/domains/relay/test_wrapper_fetch.py"
       ],
-      "lines": 430,
+      "lines": 480,
       "criteria": [
         "5215:7",
         "5215:8",
