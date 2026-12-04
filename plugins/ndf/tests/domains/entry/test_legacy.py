@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from ndf.contracts import facts
 from ndf.domains.entry import legacy
-from ndf.domains.relay import account_registry, registry
+from ndf.domains.relay import account_registry, install, registry
 
 TABLE = "entry-legacy"
 RELAY_MARK = "# 中継の複製（ndf relay install が置いた）"
@@ -64,6 +64,19 @@ def entries(home: Path):
 
 def by_path(items):
     return {i.path: i for i in items}
+
+
+def uv_link(home: Path, link: Path, receipt: bool = True) -> Path:
+    """uv が `ndf-cli` のツールの環境から置く形のリンク（`receipt` が真なら導入記録にそのパスを書く）。"""
+    env = home / "tools" / "ndf-cli"
+    target = put(env / "bin" / "ndf", "#!/bin/sh\n", 0o755)
+    if receipt:
+        put(
+            env / "uv-receipt.toml",
+            f'[tool]\nrequirements = [{{ name = "ndf-cli" }}]\nentrypoints = [\n    {{ name = "ndf", install-path = "{link}" }},\n]\n',
+        )
+    link.symlink_to(target)
+    return target
 
 
 def test_table_has_seven_files_and_the_graph_is_closed():
@@ -219,9 +232,7 @@ def test_uv_link_is_not_a_leftover_and_replaced_path_is_reported(home, env):
     assert plan[relay].action == "removed"
     # uv が置き換えた後の状態
     ndf.unlink()
-    target = home / "tools" / "ndf-cli" / "bin" / "ndf"
-    put(target, "#!/bin/sh\n")
-    ndf.symlink_to(target)
+    uv_link(home, ndf)
     after = by_path(legacy.sweep(env, "apply", replaced=frozenset({ndf})))
     assert after[ndf].action == "removed" and "置き換えた" in after[ndf].reason
     assert ndf.is_symlink() and not relay.exists()
@@ -273,3 +284,119 @@ def test_every_shipped_type_of_earlier_versions_matches():
             for key, value in fill.items():
                 text = text.replace("{" + key + "}", value)
             assert legacy.shipped_lines(text, row["id"]) == (True, 0)
+
+
+def test_link_to_shipped_form_is_kept_and_its_target_too(home, env):
+    relay = entries(home)
+    ndf = relay.parent
+    real = put(home / "dotfiles" / "relay.py", relay.read_text(), 0o755)
+    relay.unlink()
+    relay.symlink_to(real)
+    root = put(home / "dotfiles" / "relay.version", "11.2.2\n")
+    (ndf / "relay.version").unlink()
+    (ndf / "relay.version").symlink_to(root)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert relay.is_symlink() and real.exists() and items[relay].action == "kept"
+    assert (ndf / "relay.version").is_symlink() and (ndf / "relay.root").exists()
+
+
+def test_link_beside_removed_relay_is_kept(home, env):
+    relay = entries(home)
+    real = put(home / "dotfiles" / "relay.version", "11.2.2\n")
+    version = relay.parent / "relay.version"
+    version.unlink()
+    version.symlink_to(real)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert not relay.exists() and not (relay.parent / "relay.root").exists()
+    assert version.is_symlink() and real.exists() and items[version].action == "kept"
+
+
+def test_comment_path_does_not_decide_what_the_exec_line_calls(home, env):
+    relay = entries(home)
+    other = home / "other"
+    other_relay = put(other / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    body = f'#!/bin/sh\n# 以前は {relay} を呼んだ\nexec python3 "$HOME/other/ndf/relay.py" "$@"\n'
+    put(home / ".local" / "bin" / "ndf", body, 0o755)
+    legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
+    assert relay.exists() and other_relay.exists()
+
+
+def test_scripts_made_by_11x_for_a_path_with_apostrophe_are_removed(home, env):
+    config = home / "it's"
+    relay = put(config / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    put(config / "ndf" / "relay.root", "/x\n")
+    entry = put(home / ".local" / "bin" / "ndf-relay", install.entry_script(relay), 0o755)
+    ndf = put(home / ".local" / "bin" / "ndf", install.ndf_script(relay), 0o755)
+    items = by_path(legacy.sweep({**env, "CLAUDE_CONFIG_DIR": str(config)}, "apply"))
+    assert items[entry].action == "removed" and items[ndf].action == "removed"
+    assert not relay.exists() and not (config / "ndf" / "relay.root").exists()
+
+
+def test_link_into_a_users_ndf_cli_dir_is_an_upstream(home, env):
+    relay = entries(home)
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.unlink()
+    uv_link(home, ndf, receipt=False)
+    assert ndf in {i.path for i in legacy.sweep(env, "status")}
+    items = by_path(legacy.sweep(env, "apply"))
+    assert ndf.is_symlink() and items[ndf].action == "kept"
+    assert relay.exists() and (relay.parent / "relay.root").exists()
+
+
+def test_failed_companion_keeps_relay_and_a_second_apply_finishes(home, env, monkeypatch):
+    relay = entries(home)
+    root = relay.parent / "relay.root"
+    real = Path.unlink
+
+    def fail(self, *a, **k):
+        if self == root:
+            raise PermissionError(13, "denied")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", fail)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert relay.exists() and root.exists() and items[relay].action == "kept"
+    monkeypatch.setattr(Path, "unlink", real)
+    again = by_path(legacy.sweep(env, "apply"))
+    assert not relay.exists() and not root.exists()
+    assert again[root].action == "removed" and again[relay].action == "removed"
+
+
+def test_status_does_not_look_at_running_wrappers(home, env, monkeypatch):
+    def boom(environ):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(registry, "legacy_running", boom)
+    entries(home)
+    put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    assert {i.action for i in legacy.sweep(env, "status")} == {"leftover"}
+    # 10.x の対象が無ければ、片付けでも調べない
+    (home / ".claude" / "ndf" / "shellrc").unlink()
+    assert {i.action for i in legacy.sweep(env, "apply")} == {"removed"}
+
+
+def test_registry_is_read_once_per_sweep(home, env, monkeypatch):
+    entries(home)
+    calls = []
+    real = account_registry.names
+    monkeypatch.setattr(account_registry, "names", lambda store: calls.append(store) or real(store))
+    for mode in ("status", "plan", "apply"):
+        calls.clear()
+        legacy.sweep(env, mode)
+        assert len(calls) == 1
+
+
+def test_kept_range_follows_the_with_column(home, env, monkeypatch):
+    relay = entries(home)
+    put(home / ".local" / "bin" / "ndf", "#!/bin/sh\necho mine\n", 0o755)
+    real = facts.rows
+
+    def rows(name, **where):
+        got = real(name, **where)
+        if name != TABLE:
+            return got
+        return tuple({**r, "with": []} if r["id"] == "bin-ndf" else r for r in got)
+
+    monkeypatch.setattr(facts, "rows", rows)
+    legacy.sweep(env, "apply")
+    assert not relay.exists()

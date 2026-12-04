@@ -1,7 +1,9 @@
 """古いエントリポイント（10.x と 11.2 までの NDF が置いたファイル）を探して片付ける（#5214）。
 
-対象・マーカー・読む呼ぶ先・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、マーカーがあって中身が配った形と
-同じものだけで、違うものは利用者が編集したものとして残す。ファイルの中身は判定のためにだけ読み、結果と例外には入れない。
+対象・マーカー・読む呼ぶ先（`with`）・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、リンクでない通常のファイルで、
+マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（`relay.root`・
+`relay.version`）は、それを `with` に持つ行（`relay.py`）と同じ所にあるときだけ一緒に判定し、先に消す（消せなければ `relay.py` を残し、
+次の片付けで `relay.py` のマーカーから確かめ直せるようにする）。ファイルの中身は判定のためにだけ読み、結果と例外には入れない。
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import itertools
 import os
 import re
 import shlex
+import tomllib
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
@@ -18,10 +21,17 @@ from ndf.contracts import facts
 from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
-# 表の `shipped` の中のパスと数の部分
-SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"']+)"""
+# 表の `shipped` の中のパスと数の部分。パスはシェルの 1 語で、引用した部分をつないだ語（`shlex.quote` の `'a'"'"'b'`）も含む
+SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"']+)+"""
 PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+"}
 UV_TOOL = "ndf-cli"
+# uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
+UV_RECEIPT = "uv-receipt.toml"
+# スクリプトへの引数を表す語。呼ぶ先を表さない
+ARGS_WORDS = frozenset({"$@", "$*"})
+# 実行の時に展開されて値が決まる語に含まれる文字。本文だけでは呼ぶ先が分からない
+EXPANDS = re.compile(r"[$`*?]|^~")
+NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 
 
 class Leftover(NamedTuple):
@@ -32,20 +42,18 @@ class Leftover(NamedTuple):
     reason: str
 
 
-def _accounts(environ: Mapping[str, str]) -> list[Path] | None:
-    """登録済みアカウントのディレクトリ。登録簿が読めなければ None。"""
+def _registry(environ: Mapping[str, str]) -> tuple[Path, list[Path] | None]:
+    """登録簿の保存先と、登録済みアカウントのディレクトリ。登録簿が読めなければディレクトリは None。"""
+    store = account_registry.store_dir(environ)
     try:
-        store = account_registry.store_dir(environ)
-        return [account_registry.account_dir(store, name) for name in account_registry.names(store)]
-    except OSError:  # noqa: NDF401 ファイル: 読めない登録簿はアカウントのディレクトリを見ない既定値で続け、片付けの結果で知らせる
-        return None
+        return store, [account_registry.account_dir(store, name) for name in account_registry.names(store)]
+    except OSError:  # 読めない登録簿はアカウントのディレクトリを見ない既定値で続け、片付けの結果で知らせる
+        return store, None
 
 
-def config_dirs(environ: Mapping[str, str]) -> list[Path]:
-    """`relay.py` などを置いた設定ディレクトリ。実体のパスで重なりを除き、`~/.claude`・環境の指定・登録済みアカウントの順に並べる。"""
+def _dirs(environ: Mapping[str, str], accounts: list[Path] | None) -> list[Path]:
     home = Path.home() / ".claude"
     found: list[Path] = [home, identity.claude_config_root(environ), account_registry.shared_config_dir(environ)]
-    accounts = _accounts(environ)
     if accounts is not None:
         found += accounts
     seen: set[Path] = set()
@@ -56,6 +64,11 @@ def config_dirs(environ: Mapping[str, str]) -> list[Path]:
             seen.add(real)
             out.append(path if path == home else real)
     return out
+
+
+def config_dirs(environ: Mapping[str, str]) -> list[Path]:
+    """`relay.py` などを置いた設定ディレクトリ。実体のパスで重なりを除き、`~/.claude`・環境の指定・登録済みアカウントの順に並べる。"""
+    return _dirs(environ, _registry(environ)[1])
 
 
 def _line_pattern(line: str) -> re.Pattern[str]:
@@ -77,6 +90,36 @@ def shipped_lines(text: str, row_id: str) -> tuple[bool, int]:
     return bool(diffs) and best == 0, best
 
 
+def _reads(row: dict[str, Any]) -> list[str]:
+    """行が読む・呼ぶ先の行の id（列 `with` は任意で、無ければ空）。"""
+    return row["with"] if "with" in row else []
+
+
+def _upstream_first(rows: Mapping[str, dict[str, Any]]) -> list[str]:
+    """表の行の id を、読む・呼ぶ側（上流）が `with` の先より前になる順に並べる。並べ方が決まらない所は表の順。"""
+    pending = dict.fromkeys(rows)
+    out: list[str] = []
+    while pending:
+        ready = [rid for rid in pending if not any(rid in _reads(rows[other]) for other in pending)]
+        if not ready:
+            raise facts.FactsError(f"事実の表 {TABLE} の with が循環している（{', '.join(pending)}）")
+        out.append(ready[0])
+        del pending[ready[0]]
+    return out
+
+
+def _downstream(rows: Mapping[str, dict[str, Any]], rid: str) -> list[str]:
+    """`with` をたどって届く行の id（`rid` 自身を除く）。"""
+    seen: list[str] = []
+    stack = list(_reads(rows[rid]))
+    while stack:
+        down = stack.pop()
+        if down not in seen:
+            seen.append(down)
+            stack += _reads(rows[down])
+    return seen
+
+
 def _single_path(row: dict[str, Any], environ: Mapping[str, str]) -> Path:
     """保存先が 1 つの行（`bin`・`rc`）のパス。"""
     var, fallback = ("XDG_BIN_HOME", ".local/bin") if row["where"] == "bin" else ("DEVBASE_SHELLRC_DIR", ".shellrc.d")
@@ -92,9 +135,37 @@ def _exists(path: Path) -> bool:
     return path.is_symlink() or path.exists()
 
 
+def _regular(path: Path) -> bool:
+    """NDF が置く形（リンクでない通常のファイル）か。NDF は保存先へ通常のファイルを書くだけで、リンクを置かない。"""
+    return not path.is_symlink() and path.is_file()
+
+
 def _is_uv_link(path: Path) -> bool:
-    """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。"""
-    return path.is_symlink() and UV_TOOL in Path(os.readlink(path)).parts
+    """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
+
+    リンク先が `<ツールの保存先>/ndf-cli/bin/<名前>` の形で、そのツールの環境の導入記録の `[tool] entrypoints` の `install-path` に
+    このパスがあるときだけ真。名前が `ndf-cli` のディレクトリを指すだけのリンクは、利用者が置いたものとして残す側へ回す。
+    """
+    if not path.is_symlink():
+        return False
+    target = Path(os.path.join(path.parent, os.readlink(path)))
+    env = target.parent.parent
+    if target.parent.name != "bin" or env.name != UV_TOOL:
+        return False
+    try:
+        receipt = tomllib.loads((env / UV_RECEIPT).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めないリンクは uv のものと見なさず残す側へ倒す
+        return False
+    tool = receipt.get("tool")
+    points = tool.get("entrypoints") if isinstance(tool, dict) else None
+    if not isinstance(points, list):
+        return False
+    here = os.path.realpath(path.parent)
+    for point in points:
+        placed = point.get("install-path") if isinstance(point, dict) else None
+        if isinstance(placed, str) and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here:
+            return True
+    return False
 
 
 def _legacy_file_text(path: Path) -> str | None:
@@ -117,18 +188,28 @@ def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str]:
     return True, "マーカーがあり配った形と同じ"
 
 
-def _called_relays(path: Path, relays: dict[Path, Path]) -> set[Path]:
-    """スクリプトの本文が指す `relay.py` を持つ設定ディレクトリ。分からなければ全部（安全側）。"""
+def _script_words(text: str) -> set[str] | None:
+    """シェルの本文のコメントを除いた語（引用を外した形）。シェルの語として読めなければ None。"""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return set(lexer)
+    except ValueError:  # noqa: NDF401 ファイル: 引用の閉じない本文は呼ぶ先が分からないとして安全側へ倒す
+        return None
+
+
+def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
+    """スクリプトの実行する行（コメントを除く）が指す先（`targets` の値）を持つ設定ディレクトリ。
+
+    本文が読めない・展開で値が決まる語（`$HOME` など）がある・指す先が 1 つも分からないときは、全部（安全側）。
+    """
     text = _legacy_file_text(path)
-    text = "" if text is None else text
-    hit = {d for d, relay in relays.items() if {str(relay), shlex.quote(str(relay)), str(relay.resolve())} & _script_words(text)}
-    return hit if hit else set(relays)
-
-
-def _script_words(text: str) -> set[str]:
-    """本文に現れるパスの候補（引用符を外した語と、引用符つきの語）。"""
-    words = set(text.split())
-    return words | {w.strip("\"'") for w in words}
+    words = None if text is None else _script_words(text)
+    if words is None or any(EXPANDS.search(w) for w in words - ARGS_WORDS):
+        return set(targets)
+    named = words | {os.path.realpath(w) for w in words if w.startswith("/")}
+    hit = {d for d, target in targets.items() if {str(target), os.path.realpath(target)} & named}
+    return hit if hit else set(targets)
 
 
 class _Sweep:
@@ -138,10 +219,17 @@ class _Sweep:
         self.replaced = {p.resolve() for p in replaced} | set(replaced)
         self.out: list[Leftover] = []
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
-        self.running = bool(registry.legacy_running(environ))
-        self.dirs = config_dirs(environ)
-        # 設定ディレクトリ → その下の relay.py を残す理由
-        self.relay_held: dict[Path, str] = {}
+        self.store, self.accounts = _registry(environ)
+        self.dirs = _dirs(environ, self.accounts)
+        # (設定ディレクトリ, 行の id) → 上流を残したので残す理由
+        self.held: dict[tuple[Path | None, str], str] = {}
+        self._running: bool | None = None
+
+    def running(self) -> bool:
+        """10.x のラッパーが動いているか。消すと決めかけた 10.x の行があるときだけ、1 回だけ調べる。"""
+        if self._running is None:
+            self._running = bool(registry.legacy_running(self.environ))
+        return self._running
 
     def add(self, path: Path, action: str, reason: str) -> None:
         self.out.append(Leftover(path, action, reason))
@@ -161,68 +249,99 @@ class _Sweep:
         self.add(path, "removed", reason)
         return True
 
-    def decide(self, path: Path, row: dict[str, Any]) -> bool:
-        """消す（`plan` は消すと決める）なら真。残すなら行を出して偽。無いものは何も出さず偽。"""
-        if not _exists(path):
-            return False
-        if row["era"] == 10 and self.running:
-            self.add(path, "kept", "10.x のラッパーが動いているので残す")
-            return False
+    def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str]:
+        if not _regular(path):
+            return False, NOT_REGULAR
         ok, reason = _legacy_removable(path, row)
-        if not ok:
-            self.add(path, "kept", reason)
-            return False
-        return self.remove(path, reason)
+        if ok and row["era"] == 10 and self.running():
+            return False, "10.x のラッパーが動いているので残す"
+        return ok, reason
+
+    def places(self, row: dict[str, Any]) -> list[tuple[Path | None, Path]]:
+        if row["where"] == "config":
+            return [(d, _in_config(row, d)) for d in self.dirs]
+        return [(None, _single_path(row, self.environ))]
 
     def status(self) -> list[Leftover]:
         for row in self.rows.values():
-            paths = [_in_config(row, d) for d in self.dirs] if row["where"] == "config" else [_single_path(row, self.environ)]
-            for path in paths:
+            for _, path in self.places(row):
                 if _exists(path) and not _is_uv_link(path):
                     self.add(path, "leftover", f"古いエントリポイント（{row['name']}）が残っている")
         return self.out
 
     def run(self) -> list[Leftover]:
-        """シェルが読む順（上流から下流）にステップごとに。上流を残したら、その下流を残す側へ回す。"""
-        loader = _single_path(self.rows["ndf-relay-sh"], self.environ)
-        if not self.decide(loader, self.rows["ndf-relay-sh"]) and _exists(loader):
-            self.relay_held = {d: f"{loader.name} を残すので、それが読む先も残す" for d in self.dirs}
-        loader_held = dict(self.relay_held)
-        relays = {d: _in_config(self.rows["relay-py"], d) for d in self.dirs}
-        for rid in ("bin-ndf-relay", "bin-ndf"):
-            self.bin_script(_single_path(self.rows[rid], self.environ), self.rows[rid], relays)
-        for d in self.dirs:
-            self.config_dir(d, loader_held.get(d), relays[d])
+        """シェルが読む順（上流から下流）に行ごとに。上流を残したら、表の `with` をたどって下流を残す側へ回す。"""
+        for rid in _upstream_first(self.rows):
+            row = self.rows[rid]
+            if "marker" not in row:
+                continue  # それを `with` に持つ行と一緒に判定する
+            for directory, path in self.places(row):
+                self.step(row, directory, path)
         return self.out
 
-    def bin_script(self, path: Path, row: dict[str, Any], relays: dict[Path, Path]) -> None:
-        if path.resolve() in self.replaced or path in self.replaced:
+    def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
+        near = [] if directory is None else [_in_config(self.rows[c], directory) for c in _reads(row) if "marker" not in self.rows[c]]
+        if self.not_legacy(row, path, near):
+            return
+        held = self.held.get((directory, row["id"]))
+        if held is not None:
+            self.add(path, "kept", held)
+            for item in near:
+                self.hold(item, held)
+        else:
+            ok, reason = self.judge(path, row)
+            if ok and self.remove_with(path, reason, near):
+                return
+            if not ok:
+                self.add(path, "kept", reason)
+                for item in near:
+                    self.hold(item, f"隣の {row['name']} を残すので残す")
+        self.keep_downstream(row, directory, path)
+
+    def not_legacy(self, row: dict[str, Any], path: Path, near: list[Path]) -> bool:
+        """判定の要らない位置（無い・uv が置き換える・uv のリンク）なら、要る行だけを出して真。"""
+        if row["where"] == "bin" and (path in self.replaced or path.resolve() in self.replaced):
             if _exists(path):
                 self.add(path, "removed", "uv の ndf で置き換える" if self.mode == "plan" else "uv の ndf で置き換えた")
-        elif not _is_uv_link(path) and not self.decide(path, row) and _exists(path):
-            for d in _called_relays(path, relays):
-                self.relay_held.setdefault(d, f"{path.name} を残すので、それが呼ぶ先も残す")
+            return True
+        if not _exists(path):
+            for item in near:
+                self.hold(item, f"隣に NDF が置いた {row['name']} が無いので残す")
+            return True
+        return row["where"] == "bin" and _is_uv_link(path)
 
-    def config_dir(self, directory: Path, loader_why: str | None, relay: Path) -> None:
-        shellrc = _in_config(self.rows["shellrc"], directory)
-        if loader_why is not None:
-            self.hold(shellrc, loader_why)
-        elif not self.decide(shellrc, self.rows["shellrc"]) and _exists(shellrc):
-            self.relay_held.setdefault(directory, "shellrc を残すので、それが呼ぶ先も残す")
-        gone = False
-        if directory in self.relay_held:
-            self.hold(relay, self.relay_held[directory])
-        else:
-            gone = self.decide(relay, self.rows["relay-py"])
-        for rid in ("relay-root", "relay-version"):
-            path = _in_config(self.rows[rid], directory)
-            if not _exists(path):
+    def remove_with(self, path: Path, reason: str, near: list[Path]) -> bool:
+        """マーカーを持たない隣のファイルを先に消し、全部消せたときだけ `path` を消す。消せなかったら `path` を残し、
+        次の片付けでマーカーから NDF が置いたと確かめ直せるようにする。"""
+        done = True
+        for item in near:
+            if not _exists(item):
                 continue
-            if gone:
-                self.remove(path, "隣の relay.py を消したので消す")
-            else:
-                why = self.relay_held[directory] if directory in self.relay_held else "隣に NDF が置いた relay.py が無いので残す"
-                self.add(path, "kept", why)
+            if not _regular(item):
+                self.add(item, "kept", NOT_REGULAR)
+                continue
+            done = self.remove(item, f"隣の {path.name} を NDF が置いたと確かめたので消す") and done
+        if not done:
+            self.add(path, "kept", "隣のファイルを消せなかったので、次の片付けで確かめ直せるように残す")
+            return False
+        return self.remove(path, reason)
+
+    def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
+        """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行は同じ所、`bin` の行は本文が指す所、
+        ほか（`rc`）はすべての設定ディレクトリ。"""
+        down = _downstream(self.rows, row["id"])
+        if directory is not None:
+            dirs: set[Path] = {directory}
+        elif row["where"] == "bin":
+            dirs = set()
+            for rid in _reads(row):
+                dirs |= _called_dirs(path, {d: _in_config(self.rows[rid], d) for d in self.dirs})
+        else:
+            dirs = set(self.dirs)
+        why = f"{path.name} を残すので、それが読む・呼ぶ先も残す"
+        for d in dirs:
+            for rid in down:
+                self.held.setdefault((d, rid), why)
 
 
 def sweep(environ: Mapping[str, str], mode: str, replaced: frozenset[Path] = frozenset()) -> list[Leftover]:
@@ -234,6 +353,6 @@ def sweep(environ: Mapping[str, str], mode: str, replaced: frozenset[Path] = fro
     """
     work = _Sweep(environ, mode, replaced)
     out = work.status() if mode == "status" else work.run()
-    if _accounts(environ) is None:
-        out.append(Leftover(account_registry.store_dir(environ), "kept", "登録簿が読めないので、アカウントのディレクトリは見ていない"))
+    if work.accounts is None:
+        out.append(Leftover(work.store, "kept", "登録簿が読めないので、アカウントのディレクトリは見ていない"))
     return out
