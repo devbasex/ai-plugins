@@ -264,9 +264,53 @@ def test_pick_and_version_key(ndf_cli, tmp_path):
     assert ndf_cli.pick([]) is None
     trial = make_root(tmp_path / "trial", "11.10.0")  # 版上げ前の試用は同じ版番号を持ちうる
     assert ndf_cli.pick([new, trial]) == new
-    assert ndf_cli.pick([new, trial], prefer=trial) == trial  # 直に打ったランチャーのルートを同じ版の中で選ぶ
-    assert ndf_cli.pick([old, trial], prefer=old) == trial  # 版が小さければ選ばない
-    assert ndf_cli.pick([new], prefer=trial) == new  # 候補に無ければ選ばない
+    assert ndf_cli.pick([new, trial], prefer=lambda: trial) == trial  # 入れ元を同じ版の中で選ぶ
+    assert ndf_cli.pick([old, trial], prefer=lambda: old) == trial  # 版が小さければ選ばない
+    assert ndf_cli.pick([new, trial], prefer=lambda: None) == new  # 入れ元が分からなければ先のもの
+
+    def never():
+        raise AssertionError("同じ版が並ばないときは入れ元を求めない")
+
+    assert ndf_cli.pick([old, new], prefer=never) == new
+
+
+def test_origin_of_direct_and_installed_launcher(ndf_cli, tmp_path):
+    root = tmp_path / "plugin"
+    direct = root / "cli" / "src" / "ndf_cli" / "__init__.py"
+    assert ndf_cli.origin(direct) == root
+    site = tmp_path / "tool" / "lib" / "python3.12" / "site-packages"
+    installed = site / "ndf_cli" / "__init__.py"
+    assert ndf_cli.origin(installed) is None  # 入れ元の記録が無い
+    (site / "ndf_cli-1.0.0.dist-info").mkdir(parents=True)
+    (site / "ndf_cli-1.0.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": (root / "cli").as_uri(), "dir_info": {}}))
+    assert ndf_cli.origin(installed) == root
+
+
+def test_same_version_goes_to_the_install_source_from_both_entries(ndf_cli, world, monkeypatch):
+    """正式版（Claude Code）と同じ版番号の試用版（Codex）が並ぶ。試用版から直に打っても、そこから入れたランチャーでも試用版へ渡す。"""
+    tmp, config, project, _, env = world
+    release = make_root(tmp / "release", "11.3.0")
+    record(config, [{"scope": "user", "installPath": str(release)}])
+    settings(config / "settings.json", True)
+    home = tmp / "codex"
+    trial = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.3.0", "11.3.0")
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = true\n')
+    direct = trial / "cli" / "src" / "ndf_cli" / "__init__.py"
+    site = tmp / "tool" / "lib" / "python3.12" / "site-packages"
+    installed = site / "ndf_cli" / "__init__.py"
+    (site / "ndf_cli-1.0.0.dist-info").mkdir(parents=True)
+    (site / "ndf_cli-1.0.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": (trial / "cli").as_uri()}))
+    for module in (direct, installed):
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("")
+    calls = []
+    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.chdir(project)
+    for module in (direct, installed):
+        monkeypatch.setattr(ndf_cli, "__file__", str(module))
+        ndf_cli.main(["--version"], env)
+    assert [c[0] for c in calls] == [str(trial / "bin" / "ndf")] * 2
 
 
 def test_digest(ndf_cli, tmp_path):

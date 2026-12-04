@@ -13,9 +13,10 @@ import os
 import plistlib
 import sys
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 # 終了コードの表の precondition と同じ値（入れた先では本体の表を読めないので、ここに 1 つだけ持つ）
 PRECONDITION = 3
@@ -46,23 +47,48 @@ def _plugin_version(root: Path) -> tuple[int, ...] | None:
     return version_key(version) if isinstance(version, str) else None
 
 
-def pick(roots: Iterable[Path], prefer: Path | None = None) -> Path | None:
+def pick(roots: Iterable[Path], prefer: Callable[[], Path | None] | None = None) -> Path | None:
     """`bin/ndf` が実行でき、`plugin.json` のバージョンを読める候補のうち、バージョンの最も大きいもの。
 
-    同じバージョンが並ぶときは `prefer`（直に打ったランチャーのあるプラグインルート）が候補にあればそれを、無ければ先のものを選ぶ。
+    同じバージョンが並ぶときだけ `prefer`（このランチャーの入れ元のプラグインルートを返す。`origin`）を呼び、
+    それが並んだ候補にあればそれを、無ければ先のものを選ぶ。`roots` は `candidates` の返す実体のパスで、解決し直さない。
     """
-    own = prefer.resolve() if prefer is not None else None
-    best: tuple[tuple[int, ...], bool, Path] | None = None
+    best: tuple[int, ...] | None = None
+    tied: list[Path] = []
     for root in roots:
         if not os.access(root / "bin" / "ndf", os.X_OK) or not (root / "bin" / "ndf").is_file():
             continue
         key = _plugin_version(root)
-        if key is None:
+        if key is None or (best is not None and key < best):
             continue
-        mine = own is not None and root.resolve() == own
-        if best is None or (key, mine) > best[:2]:
-            best = (key, mine, root)
-    return None if best is None else best[2]
+        if best is None or key > best:
+            best, tied = key, []
+        tied.append(root)
+    if not tied:
+        return None
+    if len(tied) > 1 and prefer is not None:
+        own = prefer()
+        if own in tied:
+            return own
+    return tied[0]
+
+
+def origin(module: Path) -> Path | None:
+    """このランチャーの入れ元のプラグインルート。`module` は解決済みの自分のファイル。
+
+    プラグインのディレクトリから直に打ったときは `<ルート>/cli/src/ndf_cli/__init__.py` の `<ルート>`。
+    `uv tool install` で入れたときは、uv が残す `ndf_cli-*.dist-info/direct_url.json` の `file://<ルート>/cli` の `<ルート>`。
+    どちらの入口でも同じ導入を選ぶため、初めて入れたときに選んだルートが、入れた後も選ばれる。分からなければ None。
+    """
+    package = module.parent
+    if package.parent.name == "src" and package.parent.parent.name == "cli":
+        return package.parent.parent.parent
+    for info in sorted(package.parent.glob("ndf_cli-*.dist-info")):
+        data = _json_dict(info / "direct_url.json")
+        url = data.get("url") if data else None
+        if isinstance(url, str) and url.startswith("file://"):
+            return Path(unquote(urlparse(url).path)).resolve().parent
+    return None
 
 
 def project_of(cwd: Path, markers: Sequence[str] = (".git",)) -> Path:
@@ -225,6 +251,25 @@ def _default_mdm(environ: Mapping[str, str]) -> list[Path]:
     return [base / name, *([base / user / name] if user else [])]
 
 
+class _Lazy(Sequence[Mapping[str, Any]]):
+    """設定のファイルの並びを、判定に要るときに優先の順で 1 回ずつ読む（無い・読めないファイルは空の辞書）。"""
+
+    def __init__(self, paths: Sequence[Path]) -> None:
+        self._paths = list(paths)
+        self._read: dict[int, Mapping[str, Any]] = {}
+
+    def __len__(self) -> int:
+        return len(self._paths)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        index = range(len(self))[index]
+        if index not in self._read:
+            self._read[index] = _json_dict(self._paths[index]) or {}
+        return self._read[index]
+
+
 def _claude_dir(environ: Mapping[str, str]) -> Path:
     return Path(environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
@@ -239,16 +284,10 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
     plugins = record.get("plugins") if record else None
     if not isinstance(plugins, dict):
         return []
-    project = project_of(cwd)
-    extras = sorted(
-        (p for p in (managed / "managed-settings.d").glob("*.json") if not p.name.startswith(".")),
-        key=lambda p: p.name,
-        reverse=True,
-    )
-    sources = managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"])
-    files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
-    settings = [_json_dict(path) or {} for path in files]  # 1 回ずつ読み、すべての導入の判定で使い回す
     found: list[Path] = []
+    # 設定は当てはまる NDF の導入が初めて出たときに用意し、すべての導入の判定で使い回す。
+    # 管理の源は判定のたびに要るので一度に読み、管理以外の設定は管理の源で決まらないときに優先の順で読む
+    loaded: tuple[_Lazy, list[Mapping[str, Any]] | None] | None = None
     for key, entries in plugins.items():
         if not (isinstance(key, str) and key.startswith(f"{PLUGIN_NAME}@") and isinstance(entries, list)):
             continue
@@ -260,7 +299,18 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
             applies = item.get("scope") in ("user", "managed") or (
                 isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents)
             )
-            if applies and enabled_claude(key, settings, sources):
+            if not applies:
+                continue
+            if loaded is None:
+                project = project_of(cwd)
+                extras = sorted(
+                    (p for p in (managed / "managed-settings.d").glob("*.json") if not p.name.startswith(".")),
+                    key=lambda p: p.name,
+                    reverse=True,
+                )
+                files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
+                loaded = (_Lazy(files), managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"]))
+            if enabled_claude(key, *loaded):
                 found.append(Path(item["installPath"]))
     return found
 
@@ -292,7 +342,7 @@ def candidates(
     codex_managed: Path | None = None,
     codex_system: Path | None = None,
 ) -> list[Path]:
-    """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補。重なりは 1 つにする。"""
+    """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補を、実体のパスで返す。重なりは 1 つにする。"""
     claude = _claude_candidates(
         environ, cwd, _default_managed() if managed is None else managed, _default_mdm(environ) if mdm is None else mdm
     )
@@ -302,18 +352,14 @@ def candidates(
         Path("/etc/codex/managed_config.toml") if codex_managed is None else codex_managed,
         Path("/etc/codex/config.toml") if codex_system is None else codex_system,
     )
-    unique: dict[Path, Path] = {}
-    for root in (*claude, *codex):
-        unique.setdefault(root.resolve(), root)
-    return list(unique.values())
+    return list(dict.fromkeys(root.resolve() for root in (*claude, *codex)))
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
-    # 直に打ったときは、このファイルのあるプラグインルートを同じバージョンの中で選ぶ（試用の版から初めて入れるため）
-    here = Path(__file__).resolve()
-    chosen = pick(candidates(environ, Path.cwd()), prefer=here.parents[3] if len(here.parents) > 3 else None)
+    # 同じバージョンが並ぶときは入れ元を選ぶ（試用の版から入れたとき、入れる前も後も同じ導入へ渡すため）
+    chosen = pick(candidates(environ, Path.cwd()), prefer=lambda: origin(Path(__file__).resolve()))
     if chosen is None:
         searched = f"{_claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{_codex_dir(environ) / 'plugins' / 'cache'}"
         print(
