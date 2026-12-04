@@ -88,6 +88,18 @@ def test_project_scope_only_for_ancestor(ndf_cli, world):
     assert cands(ndf_cli, env, sub, nowhere) == [inside]
 
 
+def test_managed_scope_applies_to_every_project(ndf_cli, world):
+    """組織が配った導入（scope: managed）は projectPath を持たず、有効なら今の作業場所によらず候補になる。"""
+    tmp, config, project, nowhere, env = world
+    root = make_root(tmp / "r1", "11.2.2")
+    record(config, [{"scope": "managed", "installPath": str(root)}])
+    assert cands(ndf_cli, env, project, nowhere) == []  # 有効と確かめられなければ入らない
+    managed = tmp / "managed"
+    settings(managed / "managed-settings.json", True)
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    assert got == [root]
+
+
 def test_managed_false_beats_file_true_and_hidden_files_are_ignored(ndf_cli, world):
     tmp, config, project, nowhere, env = world
     root = make_root(tmp / "r1", "11.2.2")
@@ -198,6 +210,17 @@ def test_codex_disabled_and_broken_managed(ndf_cli, world):
     assert got == []
 
 
+def test_codex_table_without_enabled_keeps_lower_layer(ndf_cli, world):
+    """Codex は項目ごとに重ねる。上の層の表が enabled を持たなければ、下の層の enabled で決める。"""
+    tmp, _, project, nowhere, env = world
+    home = tmp / "codex"
+    root = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
+    codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n[projects."{project}"]\ntrust_level = "trusted"\n')
+    (project / ".codex").mkdir()
+    (project / ".codex" / "config.toml").write_text(f'[plugins."{KEY}".mcp_servers.x]\ncommand = "y"\n')
+    assert cands(ndf_cli, env, project, nowhere) == [root]
+
+
 def test_project_root_markers_from_user_config(ndf_cli, world):
     tmp, _, _, nowhere, env = world
     home = tmp / "codex"
@@ -239,6 +262,11 @@ def test_pick_and_version_key(ndf_cli, tmp_path):
     assert ndf_cli.pick([old, new, noexec, nobin, badver]) == new
     assert ndf_cli.pick([noexec, nobin, badver]) is None
     assert ndf_cli.pick([]) is None
+    trial = make_root(tmp_path / "trial", "11.10.0")  # 版上げ前の試用は同じ版番号を持ちうる
+    assert ndf_cli.pick([new, trial]) == new
+    assert ndf_cli.pick([new, trial], prefer=trial) == trial  # 直に打ったランチャーのルートを同じ版の中で選ぶ
+    assert ndf_cli.pick([old, trial], prefer=old) == trial  # 版が小さければ選ばない
+    assert ndf_cli.pick([new], prefer=trial) == new  # 候補に無ければ選ばない
 
 
 def test_digest(ndf_cli, tmp_path):

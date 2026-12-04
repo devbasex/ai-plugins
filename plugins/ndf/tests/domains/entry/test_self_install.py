@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 from pathlib import Path
 
 
@@ -27,20 +26,20 @@ def plugin_with_launcher(base: Path, version: str, launcher_text: str) -> Path:
 def test_launcher_hint_is_silent_when_digest_matches_or_absent(tmp_path):
     root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(1)\n")
     same = hashlib.sha256(b"print(1)\n").hexdigest()
-    assert entry_cli.launcher_hint(root, same) is None
-    assert entry_cli.launcher_hint(root, None) is None
+    assert entry_cli.launcher_hint(root, same, "ndf", "11.3.0") is None
+    assert entry_cli.launcher_hint(root, None, "ndf", "11.3.0") is None
 
 
 def test_launcher_hint_names_version_and_command_when_digest_differs(tmp_path):
     root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(2)\n")
-    hint = entry_cli.launcher_hint(root, hashlib.sha256(b"print(1)\n").hexdigest())
+    hint = entry_cli.launcher_hint(root, hashlib.sha256(b"print(1)\n").hexdigest(), "ndf", "11.3.0")
     assert hint == "ndf: 入れたランチャーがプラグイン 11.3.0 のランチャーと違う。ndf self install で入れ直す"
 
 
 def test_launcher_hint_ignores_missing_launcher_file(tmp_path):
     (tmp_path / ".claude-plugin").mkdir()
     (tmp_path / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "ndf", "version": "1.0.0"}))
-    assert entry_cli.launcher_hint(tmp_path, "abc") is None
+    assert entry_cli.launcher_hint(tmp_path, "abc", "ndf", "1.0.0") is None
 
 
 def test_version_prints_plugin_version(capsys, monkeypatch):
@@ -71,5 +70,4 @@ def test_digest_is_dropped_even_for_other_commands(monkeypatch, tmp_path):
 
 def test_bin_ndf_passes_the_uv_it_used_as_ndf_uv_bin():
     text = (PLUGIN_ROOT / "bin" / "ndf").read_text()
-    assert re.search(r'^export NDF_UV_BIN="\$uv_bin"$', text, re.MULTILINE)
-    assert subprocess.run(["bash", "-n", str(PLUGIN_ROOT / "bin" / "ndf")]).returncode == 0
+    assert re.search(r'^export NDF_UV_BIN="\$uv_bin"$', text, re.MULTILINE)  # 構文は CI の script-structure が確かめる

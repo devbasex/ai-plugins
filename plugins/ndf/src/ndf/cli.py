@@ -182,8 +182,10 @@ def _prepare(ident: identity.PluginIdentity) -> int | None:
 
 def _launcher_hint(ident: identity.PluginIdentity, digest: str | None) -> None:
     """入れたランチャーがプラグインのランチャーと違えば、入れ直しの 1 行を標準エラーへ書く（#5214 の決定 3）。"""
+    if digest is None:  # ランチャーを通さない起動では確かめのモジュールを読まない
+        return
     # 上の層のモジュールは名前で読む（`_call` と同じ。依存の向き: checks/children.json）
-    hint = importlib.import_module(ENTRY_MODULE).launcher_hint(ident.root, digest)
+    hint = importlib.import_module(ENTRY_MODULE).launcher_hint(ident.root, digest, ident.name, str(ident.manifest["version"]))
     if hint is not None:
         print(hint, file=sys.stderr)
 

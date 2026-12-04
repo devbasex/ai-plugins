@@ -46,16 +46,23 @@ def _plugin_version(root: Path) -> tuple[int, ...] | None:
     return version_key(version) if isinstance(version, str) else None
 
 
-def pick(roots: Iterable[Path]) -> Path | None:
-    """`bin/ndf` が実行でき、`plugin.json` のバージョンを読める候補のうち、バージョンの最も大きいもの。"""
-    best: tuple[tuple[int, ...], Path] | None = None
+def pick(roots: Iterable[Path], prefer: Path | None = None) -> Path | None:
+    """`bin/ndf` が実行でき、`plugin.json` のバージョンを読める候補のうち、バージョンの最も大きいもの。
+
+    同じバージョンが並ぶときは `prefer`（直に打ったランチャーのあるプラグインルート）が候補にあればそれを、無ければ先のものを選ぶ。
+    """
+    own = prefer.resolve() if prefer is not None else None
+    best: tuple[tuple[int, ...], bool, Path] | None = None
     for root in roots:
         if not os.access(root / "bin" / "ndf", os.X_OK) or not (root / "bin" / "ndf").is_file():
             continue
         key = _plugin_version(root)
-        if key is not None and (best is None or key > best[0]):
-            best = (key, root)
-    return None if best is None else best[1]
+        if key is None:
+            continue
+        mine = own is not None and root.resolve() == own
+        if best is None or (key, mine) > best[:2]:
+            best = (key, mine, root)
+    return None if best is None else best[2]
 
 
 def project_of(cwd: Path, markers: Sequence[str] = (".git",)) -> Path:
@@ -121,8 +128,11 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
     return [remote_source, mdm_source, file_source]
 
 
-def enabled_claude(key: str, files: Sequence[Path], sources: Sequence[Mapping[str, Any]] | None) -> bool:
-    """Claude Code で `enabledPlugins` の `key` が有効と確かめられるか。項目が無ければ偽。"""
+def enabled_claude(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]] | None) -> bool:
+    """Claude Code で `enabledPlugins` の `key` が有効と確かめられるか。項目が無ければ偽。
+
+    `settings` は管理以外の設定（ローカルのプロジェクト → プロジェクト → ユーザー）を 1 回ずつ読んだ辞書の並び。
+    """
     if sources is None:
         return False
     if any(_plugins_flags(source).get(key) is False for source in sources):
@@ -130,8 +140,8 @@ def enabled_claude(key: str, files: Sequence[Path], sources: Sequence[Mapping[st
     top = next((source for source in sources if source), None)
     if top is not None and key in _plugins_flags(top):
         return _plugins_flags(top)[key] is True
-    for path in files:
-        flags = _plugins_flags(_json_dict(path) or {})
+    for source in settings:
+        flags = _plugins_flags(source)
         if key in flags:
             return flags[key] is True
     return False
@@ -151,14 +161,17 @@ def _plugin_table(config: Mapping[str, Any], key: str) -> Mapping[str, Any] | No
     return table if isinstance(table, dict) else None
 
 
-def enabled_codex(key: str, codex_home: Path, cwd: Path, managed: Path, system: Path) -> bool:
-    """Codex の `[plugins."<key>"]` の `enabled` を、管理 → 信頼済みのプロジェクト → ユーザー → システムの順で決める。"""
+def codex_layers(codex_home: Path, cwd: Path, managed: Path, system: Path) -> list[Mapping[str, Any]] | None:
+    """Codex の設定を、管理 → 信頼済みのプロジェクト（`cwd` に近い順）→ ユーザー → システムの順に 1 回ずつ読む。
+
+    管理・システムの設定があるのに読めなければ None（有効と確かめられない）。
+    """
     configs: dict[str, dict[str, Any]] = {}
     for name, path in (("managed", managed), ("system", system)):
         if path.exists():
             loaded = _toml_dict(path)
             if loaded is None:
-                return False  # 管理・システムの設定が読めないと有効と確かめられない
+                return None
             configs[name] = loaded
     user = _toml_dict(codex_home / "config.toml") or {}
     raw_markers = user.get("project_root_markers")
@@ -180,10 +193,20 @@ def enabled_codex(key: str, codex_home: Path, cwd: Path, managed: Path, system: 
     ordered.append(user)
     if "system" in configs:
         ordered.append(configs["system"])
-    for config in ordered:
+    return ordered
+
+
+def enabled_codex(key: str, layers: Sequence[Mapping[str, Any]] | None) -> bool:
+    """`[plugins."<key>"]` の `enabled` を、`codex_layers` の順で `enabled` を持つ最初の層の値で決める。
+
+    Codex は設定を項目ごとに重ねるので、`enabled` を持たない表（MCP の設定だけを変える表など）は下の層の値を消さない。
+    """
+    if layers is None:
+        return False
+    for config in layers:
         table = _plugin_table(config, key)
-        if table is not None:
-            return table.get("enabled") is True
+        if table is not None and "enabled" in table:
+            return table["enabled"] is True
     return False
 
 
@@ -224,6 +247,7 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
     )
     sources = managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"])
     files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
+    settings = [_json_dict(path) or {} for path in files]  # 1 回ずつ読み、すべての導入の判定で使い回す
     found: list[Path] = []
     for key, entries in plugins.items():
         if not (isinstance(key, str) and key.startswith(f"{PLUGIN_NAME}@") and isinstance(entries, list)):
@@ -232,8 +256,11 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
             if not isinstance(item, dict) or not isinstance(item.get("installPath"), str):
                 continue
             project_path = item.get("projectPath")
-            applies = item.get("scope") == "user" or (isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents))
-            if applies and enabled_claude(key, files, sources):
+            # ユーザーと管理のスコープの導入は projectPath を持たず、すべてのプロジェクトに当てはまる
+            applies = item.get("scope") in ("user", "managed") or (
+                isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents)
+            )
+            if applies and enabled_claude(key, settings, sources):
                 found.append(Path(item["installPath"]))
     return found
 
@@ -244,9 +271,15 @@ def _codex_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, syst
     found: list[Path] = []
     if not cache.is_dir():
         return found
+    layers: list[Mapping[str, Any]] | None = None
+    loaded = False
     for marketplace in sorted(p for p in cache.iterdir() if p.is_dir()):
         versions = marketplace / PLUGIN_NAME
-        if versions.is_dir() and enabled_codex(f"{PLUGIN_NAME}@{marketplace.name}", home, cwd, managed, system):
+        if not versions.is_dir():
+            continue
+        if not loaded:  # NDF のあるマーケットプレイスが 1 つでもあるときだけ、1 回だけ読む
+            layers, loaded = codex_layers(home, cwd, managed, system), True
+        if enabled_codex(f"{PLUGIN_NAME}@{marketplace.name}", layers):
             found.extend(sorted(p for p in versions.iterdir() if p.is_dir()))
     return found
 
@@ -278,7 +311,9 @@ def candidates(
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
-    chosen = pick(candidates(environ, Path.cwd()))
+    # 直に打ったときは、このファイルのあるプラグインルートを同じバージョンの中で選ぶ（試用の版から初めて入れるため）
+    here = Path(__file__).resolve()
+    chosen = pick(candidates(environ, Path.cwd()), prefer=here.parents[3] if len(here.parents) > 3 else None)
     if chosen is None:
         searched = f"{_claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{_codex_dir(environ) / 'plugins' / 'cache'}"
         print(
