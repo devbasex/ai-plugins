@@ -13,7 +13,7 @@
     "marker": {
       "type": "string",
       "optional": true,
-      "summary": "NDF が置いたと確かめる行の一部。relay.root・relay.version は持たず、隣の relay.py のマーカーと自身の shipped で確かめる"
+      "summary": "NDF が置いたと確かめる行の一部。relay.root・relay.version は持たず、隣の relay.py のマーカーと、2 つの組（relay.root の指すプラグインのバージョンが relay.version と同じ）で確かめる"
     },
     "with": {
       "type": "array",
@@ -27,7 +27,7 @@
     "shipped": {
       "type": "array",
       "optional": true,
-      "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code}・{root}・{semver} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。{root} は Claude Code のプラグインの保存先（<設定ディレクトリ>/plugins/cache/<マーケットプレイス>/ndf/<バージョン>）。{semver} はバージョン"
+      "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code}・{root}・{semver} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。{root} はプラグインのルートの絶対パス、{semver} はバージョン"
     }
   },
   "rows": [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -51,12 +52,19 @@ def put(path: Path, text: str, mode: int = 0o644) -> Path:
     return path
 
 
+def records(directory: Path, home: Path, version: str = "11.2.2", plugin_version: str | None = None) -> None:
+    """旧い NDF が組で書く `relay.root`・`relay.version` を置く。`relay.root` は `plugin_version` の `plugin.json` を持つプラグインを指す。"""
+    plugin = home / "plugins-src" / (plugin_version or version) / "ndf"
+    put(plugin / ".claude-plugin" / "plugin.json", json.dumps({"name": "ndf", "version": plugin_version or version}))
+    put(directory / "relay.root", f"{plugin}\n")
+    put(directory / "relay.version", f"{version}\n")
+
+
 def entries(home: Path):
     """11.x の `ndf relay install` が置いた形（`relay.root`・`relay.version` と 2 つのスクリプトを含む）を置く。"""
     ndf = home / ".claude" / "ndf"
     relay = put(ndf / "relay.py", shipped_text("relay-py", code="2"), 0o755)
-    put(ndf / "relay.root", ROOT_BODY)
-    put(ndf / "relay.version", "11.2.2\n")
+    records(ndf, home)
     quoted = str(relay)
     put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=quoted), 0o755)
     put(home / ".local" / "bin" / "ndf", shipped_text("bin-ndf", copy=quoted), 0o755)
@@ -340,7 +348,7 @@ def test_comment_path_does_not_decide_what_the_exec_line_calls(home, env):
 def test_scripts_made_by_11x_for_a_path_with_apostrophe_are_removed(home, env):
     config = home / "it's"
     relay = put(config / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
-    put(config / "ndf" / "relay.root", ROOT_BODY)
+    records(config / "ndf", home)
     entry = put(home / ".local" / "bin" / "ndf-relay", install.entry_script(relay), 0o755)
     ndf = put(home / ".local" / "bin" / "ndf", install.ndf_script(relay), 0o755)
     items = by_path(legacy.sweep({**env, "CLAUDE_CONFIG_DIR": str(config)}, "apply"))
@@ -372,6 +380,7 @@ def test_failed_companion_keeps_relay_and_a_second_apply_finishes(home, env, mon
     monkeypatch.setattr(Path, "unlink", fail)
     items = by_path(legacy.sweep(env, "apply"))
     assert relay.exists() and root.exists() and items[relay].action == "kept"
+    assert (relay.parent / "relay.version").exists()
     monkeypatch.setattr(Path, "unlink", real)
     again = by_path(legacy.sweep(env, "apply"))
     assert not relay.exists() and not root.exists()
@@ -456,10 +465,51 @@ def test_link_to_another_accounts_relay_keeps_its_target(home, env, monkeypatch)
         accounts.append(store / name)
     monkeypatch.setattr(account_registry, "store_dir", lambda environ: store)
     shared = put(accounts[1] / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
-    put(accounts[1] / "ndf" / "relay.root", ROOT_BODY)
+    records(accounts[1] / "ndf", home)
     link = accounts[0] / "ndf" / "relay.py"
     link.parent.mkdir()
     link.symlink_to(shared)
     items = by_path(legacy.sweep(env, "apply"))
     assert link.is_symlink() and shared.exists() and (accounts[1] / "ndf" / "relay.root").exists()
     assert items[shared].action == "kept" and "リンク" in items[shared].reason
+
+
+def test_comment_ending_with_backslash_does_not_hide_the_next_call(home, env):
+    relay = entries(home)
+    other = home / "other"
+    other_relay = put(other / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    body = f'#!/bin/sh\nif [ -n "$A" ]; then exec python3 {relay} "$@"; fi\n# B へ \\\nexec python3 {other_relay} "$@"\n'
+    put(home / ".local" / "bin" / "ndf", body, 0o755)
+    legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
+    assert relay.exists() and other_relay.exists()
+
+
+def test_records_of_a_plugin_dir_install_are_removed(home, env):
+    relay = entries(home)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert (home / "plugins-src").is_dir() and not relay.exists()
+    assert items[relay.parent / "relay.root"].action == "removed"
+
+
+@pytest.mark.parametrize("version, plugin_version", [("11.2.2", "11.3.0"), ("11.3.0", "11.2.2")])
+def test_records_that_do_not_pair_are_kept_with_relay(home, env, version, plugin_version):
+    relay = entries(home)
+    records(relay.parent, home, version, plugin_version)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert relay.exists() and (relay.parent / "relay.root").exists() and (relay.parent / "relay.version").exists()
+    assert items[relay.parent / "relay.root"].action == "kept" and "合わない" in items[relay.parent / "relay.root"].reason
+
+
+def test_root_without_version_is_kept_with_relay(home, env):
+    relay = entries(home)
+    (relay.parent / "relay.version").unlink()
+    legacy.sweep(env, "apply")
+    assert relay.exists() and (relay.parent / "relay.root").exists()
+
+
+def test_lone_version_left_by_an_interrupted_sweep_is_finished(home, env):
+    relay = entries(home)
+    (relay.parent / "relay.root").unlink()
+    items = by_path(legacy.sweep(env, "apply"))
+    assert not relay.exists() and not (relay.parent / "relay.version").exists()
+    assert items[relay].action == "removed"
