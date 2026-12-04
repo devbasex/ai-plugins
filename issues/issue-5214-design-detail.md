@@ -316,8 +316,8 @@ plugins/ndf/
 
 | キー | 中身 |
 | --- | --- |
-| `patterns` | 受け入れ条件 6 の正規表現 `relay\.py\|relay\.root\|relay\.version\|ndf-relay run\|bin/ndf-relay`（設計文書の決定 7） |
-| `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
+| `patterns` | 要求仕様書の受け入れ条件 6 の正規表現（設計文書の決定 7） |
+| `paths` | 要求仕様書の受け入れ条件 6 の範囲に挙げたディレクトリとファイル（リポジトリのルートからの相対パス） |
 | `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
 規則が読むのは、`check.paths` の下にある通常のファイル（シンボリックリンクでないもの）である。シンボリックリンクは、指す先がファイルでもディレクトリでも読まず、たどらない。走査から除くディレクトリ（`checks/model.py` の `SKIP_DIRS`。`__pycache__`・`.venv`・`.pytest_cache`・`.git`・`.ruff_cache`）の下も読まない。この 2 つの条件は受け入れ条件 6 にも書いた（要求仕様書の受け入れ条件 6 の変更の記録）。規則は Git のプロセスを起動せずに、これらのファイルを読む。

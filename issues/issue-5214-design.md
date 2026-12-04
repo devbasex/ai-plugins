@@ -66,7 +66,7 @@ flowchart LR
 | ランチャー（`plugins/ndf/cli/`。パッケージ `ndf-cli`・モジュール `ndf_cli`。新設） | 標準ライブラリだけで、有効にされた導入済みのプラグインルートを探し、その `bin/ndf` を exec する。自分のモジュールのファイルの SHA-256 を環境変数 `NDF_LAUNCHER_DIGEST` で子へ渡す。何もファイルを書かない |
 | 自分の導入（`src/ndf/domains/entry/`。サブコマンド `ndf self`。新設） | `install`・`uninstall`・`status`。uv のツールの置き場の決定・入れ元のプラグインが有効な導入かの確かめ・置き場の `ndf` と uv が撤去で消す実行ファイルの持ち主の確かめ・変える前の表示（`--dry-run`）・`uv tool install` と `uv tool uninstall` の起動・NDF が入れた Python の記録と撤去・シェルの設定のファイル `ndf.sh`（PATH と `claude` 関数）と rc の 1 行の設置と撤去・古いエントリポイントの片付け |
 | 古いエントリポイントの表（`contracts/domains/entry-legacy.json`。新設） | 片付けが消す名前・置き場・マーカーと、検査が除く箇所の一覧。古い名前を持つのはこの表とそれを読むテストだけにする |
-| 古い名前の検査（`ndf check` の規則 `legacy-entry`。新設） | 受け入れ条件 6 の範囲の通常のファイル（シンボリックリンクと走査から除くディレクトリの下を除く）を、表の除く箇所を除いて確かめる。探す正規表現と範囲は決定 7 にある |
+| 古い名前の検査（`ndf check` の規則 `legacy-entry`。新設） | 受け入れ条件 6 の範囲の通常のファイル（シンボリックリンクと走査から除くディレクトリの下を除く）を、表の除く箇所を除いて確かめる。探す正規表現と範囲は受け入れ条件 6 にあり、表への格納の仕方は決定 7 にある |
 | ランチャーの食い違いの確かめ（`src/ndf/cli.py` のサブコマンドの振り分けの前。新設） | `NDF_LAUNCHER_DIGEST` を読んだ直後に自分のプロセスの環境から外し、その値がプラグインの `cli/` のランチャーのファイルの SHA-256 と違えば、入れ直しの 1 行を標準エラーへ出す。外すので、子のプロセス（claude・tmux・hook・AI のコマンド）の中の `ndf` は 1 行を出さない |
 | `ndf --version`（`src/ndf/cli.py`。新設。今は無い） | `plugin.json` の `version` を出して 0 で終わる |
 | `bin/ndf`（変更） | 使う uv のパスを `NDF_UV_BIN` で子へ渡す（`ndf self install` が同じ uv を使うため） |
@@ -344,9 +344,8 @@ sequenceDiagram
 ### 決定 7: 古い名前の参照が戻らないよう、名前を 1 つの表に置き、検査はその表だけを除いて探す
 
 - **質問**: 受け入れ条件 6 の検査の「除く箇所」をどう持つか
-- **選んだ案**: 古いエントリポイントの名前・マーカー・置き場を `contracts/domains/entry-legacy.json` に置き、片付けのコードはこの表から名前を読む（コードに文字列リテラルで書かない）。`ndf check` の規則 `legacy-entry` は、受け入れ条件 6 と同じパターンと範囲を探し、表の `allowed_paths`（この表自身と、表を読むテスト）だけを除く
-  - パターン（受け入れ条件 6 の正規表現）: `relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay`
-  - 範囲（受け入れ条件 6 の範囲）: `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` の下の通常のファイル。シンボリックリンクは、その先を読まない。走査から除くディレクトリ（`__pycache__`・`.venv`・`.pytest_cache`・`.git`・`.ruff_cache`）の下も見ない
+- **選んだ案**: 古いエントリポイントの名前・マーカー・置き場を `contracts/domains/entry-legacy.json` に置き、片付けのコードはこの表から名前を読む（コードに文字列リテラルで書かない）。`ndf check` の規則 `legacy-entry` は、受け入れ条件 6 の正規表現と範囲を探し、表の `allowed_paths`（この表自身と、表を読むテスト）だけを除く
+  - 正規表現と範囲の正本は、要求仕様書の受け入れ条件 6 である。この設計では写さない。実装では、受け入れ条件 6 の正規表現を同じ表の `check.patterns` に、範囲のディレクトリとファイルを `check.paths` に格納し、規則 `legacy-entry` はこの 2 つのキーだけを読む（コードに正規表現やパスを書かない）。表のキーと読み方は詳細設計の「古い名前の検査」にある
 - 採らなかった案: 片付けのコードのファイルを除く一覧に入れる（除くファイルが増え、そのファイルへ新しい参照を足しても検査が見逃す）
 - 採らなかった案: CI の `git grep` を 1 行のシェルで書く（除く一覧がワークフローの中に埋まり、表と食い違う）
 - **代償**: 片付けのコードは名前を表から引くため、読むときに表を開く必要がある。CI では、`README.md` か `.claude/skills` だけを変えた Pull Request で、これまで 0 回だった `ndf check` の起動が 1 回（`--only legacy-entry`）に増える。ほかの規則の入力にも当たる Pull Request では、今どおり全規則の 1 回の起動にまとまり、増えない（詳細設計の「古い名前の検査」）
