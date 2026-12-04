@@ -1,6 +1,6 @@
 # #5138: macOS で、ラッパーの子の判定・レーンの生死の判定・アカウントの登録を Linux と同じに動かす（実装計画）
 
-受け入れ条件のハッシュ値: #5138=2b0aed79b233
+受け入れ条件のハッシュ値: #5138=3f45d2393677
 
 ## 関連リンク
 - 要求仕様: [issue-5138-requirements.md](./issue-5138-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5138 ）。受け入れ条件は番号で指す
