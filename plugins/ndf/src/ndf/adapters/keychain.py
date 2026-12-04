@@ -1,0 +1,150 @@
+"""macOS の Keychain の項目を `security` コマンドで読み書きする（#5138 の決定 4・8）。
+
+項目の名前は claude と同じ規則で組む（サービス名は設定ディレクトリの文字列のハッシュ、アカウント名は `USER`）。
+資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
+起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
+`security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+import time
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+SECURITY = "/usr/bin/security"
+SERVICE = "Claude Code-credentials"
+FALLBACK_ACCOUNT = "claude-code-user"
+# 対話モードの 1 行を読む領域は 4096 バイトで、改行と終端の文字を除いた大きさ（決定 4）
+LINE_LIMIT = 4094
+_ACCOUNT_OK = re.compile(r"[A-Za-z0-9._-]+")
+_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found"}
+
+# 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
+_default_path: Optional[Path] = None
+_default_failed_at: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class Result:
+    """`security` の結果。`kind` は ok・locked・denied・not_found・unavailable・timeout・failed・too_long。"""
+
+    kind: str
+    value: str = field(default="", repr=False)
+    code: Optional[int] = None
+    seconds: float = 0.0
+
+
+def service_name(config_dir: Optional[str]) -> str:
+    """claude が使う項目のサービス名。設定ディレクトリがあれば、NFC 正規化した文字列の SHA-256 の先頭 8 桁を足す。"""
+    if config_dir is None:
+        return SERVICE
+    digest = hashlib.sha256(unicodedata.normalize("NFC", config_dir).encode("utf-8")).hexdigest()
+    return f"{SERVICE}-{digest[:8]}"
+
+
+def account_name(environ: Mapping[str, str]) -> str:
+    """claude が使う項目のアカウント名。`USER` が無いか英数字と `._-` 以外を含めば `claude-code-user`。"""
+    user = environ.get("USER")
+    return user if user is not None and user.isascii() and _ACCOUNT_OK.fullmatch(user) else FALLBACK_ACCOUNT
+
+
+def _kind(code: int) -> str:
+    """終了コードの種類（決定 8 の表）。表に無い 0 以外は `failed`。"""
+    if code in _KINDS:
+        return _KINDS[code]
+    return "failed"
+
+
+def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
+    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。"""
+    began = time.monotonic()
+    try:
+        done = subprocess.run(
+            [SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return Result("timeout", seconds=seconds)
+    except OSError:
+        return Result("unavailable", seconds=time.monotonic() - began)
+    elapsed = time.monotonic() - began
+    if done.returncode != 0:
+        return Result(_kind(done.returncode), code=done.returncode, seconds=elapsed)
+    return Result("ok", value=done.stdout, code=0, seconds=elapsed)
+
+
+def _add_line(config_dir: str, environ: Mapping[str, str], payload: str) -> str:
+    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。"""
+    hexed = payload.encode("utf-8").hex()
+    return f'add-generic-password -U -a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
+
+
+def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool:
+    """`write` が渡す 1 行が上限に収まれば真。`security` を起動しない。"""
+    return len(_add_line(config_dir, environ, payload).encode("utf-8")) <= LINE_LIMIT
+
+
+def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """項目の値を読む。値の末尾の改行は落とす。"""
+    got = _run(
+        ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"], None, seconds
+    )
+    if got.kind != "ok":
+        return got
+    return Result("ok", value=got.value.rstrip("\n"), code=got.code, seconds=got.seconds)
+
+
+def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float) -> Result:
+    """項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
+    if not line_fits(config_dir, environ, payload):
+        return Result("too_long")
+    got = _run(["-i"], _add_line(config_dir, environ, payload) + "\n", seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
+
+
+def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """項目を消す。アカウント名つきで見つからなければサービス名だけでもう 1 回消し、それも 44 なら `ok`。"""
+    service = service_name(config_dir)
+    first = _run(["delete-generic-password", "-a", account_name(environ), "-s", service], None, seconds)
+    if first.kind != "not_found":
+        return Result(first.kind, code=first.code, seconds=first.seconds)
+    second = _run(["delete-generic-password", "-s", service], None, seconds)
+    total = first.seconds + second.seconds
+    if second.kind == "not_found":
+        return Result("ok", code=second.code, seconds=total)
+    return Result(second.kind, code=second.code, seconds=total)
+
+
+def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """サービス名だけで項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。`environ` は使わない。"""
+    got = _run(["find-generic-password", "-s", service_name(config_dir)], None, seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
+
+
+def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
+    """既定の Keychain のファイルのパス。引けた値はプロセスの間持つ。引けなければ None を返し、失敗から
+    `retry_after` 秒を過ぎるまでは `security` を打たずに None を返す。"""
+    global _default_path, _default_failed_at
+    if _default_path is not None:
+        return _default_path
+    if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
+        return None
+    got = _run(["default-keychain", "-d", "user"], None, seconds)
+    text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
+    if not text:
+        _default_failed_at = time.monotonic()
+        return None
+    _default_path, _default_failed_at = Path(text), None
+    return _default_path
+
+
+def reset_default_keychain_path() -> None:
+    """持った既定の Keychain のパスと失敗の時刻を消す（テストが状態を戻すため）。"""
+    global _default_path, _default_failed_at
+    _default_path, _default_failed_at = None, None
