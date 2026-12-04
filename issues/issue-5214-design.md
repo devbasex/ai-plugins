@@ -183,8 +183,10 @@ function claude {
 
 rc の 1 行（devbase でない環境だけ）は次のとおりである。`<quoted>` は `ndf.sh` のパスを `shlex.quote` で引用したものである。足す前に同じ行があれば足さない。rc のファイルがシンボリックリンクなら、リンクを残したまま実体のファイルの末尾へ追記する（dotfiles のリンクを壊さない）。消すときは、実体のファイルからこの 1 行だけを除いて置き換える。
 
+1 行は、読んでいるシェルが bash か zsh のときだけ `ndf.sh` を読む。bash のログインシェルの起動ファイルに `~/.profile` を選んだとき、`~/.profile` は `dash` などほかのシェルのログインでも読まれる。`ndf.sh` は bash と zsh の文法（`function claude {`）なので、ほかのシェルが読むと起動処理が構文の誤りになる。そのため、bash か zsh だけが設定する変数 `BASH_VERSION`・`ZSH_VERSION` のどちらかがあるときだけ読む形にする。`${…:-}` は POSIX のシェルの文法なので、`dash` もこの 1 行自体は誤りなく読み飛ばす。
+
 ```sh
-[ -f <quoted> ] && . <quoted>  # ndf self install が足した（ndf self uninstall で消える）
+[ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ] && [ -f <quoted> ] && . <quoted>  # ndf self install が足した（ndf self uninstall で消える）
 ```
 
 ### `ndf self uninstall`
