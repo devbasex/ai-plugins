@@ -12,7 +12,7 @@ import pytest
 
 from ndf.adapters import git
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import criteria_decide, report_decide, scope_decide, store, threads
+from ndf.domains.crossreview import criteria_decide, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
@@ -286,52 +286,38 @@ REDLINE_BODY = BODY + "\n## 必ず人の承認が要る操作\n\n| # | 操作 | 
 
 @pytest.mark.parametrize("severity", ["minor", "major"])
 @pytest.mark.parametrize("item", ["P1", "C1"])
-def test_redline_findings_wait_for_a_person(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str) -> None:
-    """必ず人の承認が要る操作の指摘は、どの重さでも修正担当へ渡さず、収束を止めず、結果と PR の記録に残す。"""
+def test_redline_findings_are_handed_to_the_fixer(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str
+) -> None:
+    """必ず人の承認が要る操作に当たる指摘も、ほかの MVV に反する指摘と同じく修正担当へ渡して直させ、直れば収束する。"""
     _push_base(repos, text=REDLINE_BODY)
     held = {"text": "人に聞く操作", "severity": severity, "impact": IMPACT, "mvv": item}
-    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}, held], [held]], "kiro": [[], []]})
+    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}, held], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--base", "main")
     assert (code, got["status"], got["outputs"]["gaps"]) == (0, "ok", [])
-    assert got["summary"] == "2 ラウンドで converged。指摘 2 件（直した 1・見送った 0・未解決 0・人の承認を待つ 1）"
-    assert "止まる" in _prompt(fake, "claude") and "人に聞く操作" not in _prompt(fake, "claude")
+    assert got["summary"] == "2 ラウンドで converged。指摘 2 件（直した 2・見送った 0・未解決 0）"
+    assert "人に聞く操作" in _prompt(fake, "claude")
     rows = {r["text"]: r for r in _state(fake.state_dir)["findings"]}
-    assert (rows["人に聞く操作"]["mvv"], rows["人に聞く操作"]["outcome"]) == (item, fin.UNRESOLVED)
-    assert (rows["止まる"]["mvv"], rows["止まる"]["outcome"]) == ("Value 1", fin.FIXED)
-    body = report_decide.comment(PR, _state(fake.state_dir), fin.CONVERGED)
-    assert "未解決 0・人の承認を待つ 1）" in body
-    assert [line for line in body.splitlines() if "人に聞く操作" in line and report_decide.REDLINE_LABEL in line]
-
-
-def test_redline_first_raised_in_round_two_waits_for_a_person(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """#3780 の現状固定: 2 ラウンド目に初めて出た、位置の無い必ず人の承認が要る操作の major も、直さずに閉じず人の判断を待つ。"""
-    _push_base(repos, text=REDLINE_BODY)
-    held = {"text": "人に聞く操作", "severity": "major", "impact": IMPACT, "mvv": "P1"}
-    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}], [held]], "kiro": [[], []]})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--base", "main")
-    assert (code, got["status"]) == (0, "ok")
-    assert got["summary"] == "2 ラウンドで converged。指摘 2 件（直した 1・見送った 0・未解決 0・人の承認を待つ 1）"
-    [row] = [r for r in _state(fake.state_dir)["findings"] if r["text"] == "人に聞く操作"]
-    assert (row["redline"], row["outcome"]) == (True, fin.UNRESOLVED)
+    assert (rows["人に聞く操作"]["mvv"], rows["人に聞く操作"]["outcome"]) == (item, fin.FIXED)
 
 
 def test_new_mvv_drops_the_judgement_made_under_the_earlier_one(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """新しい MVV が承認された後の起動は、前の MVV で必ず人の承認が要る操作だった指摘の分類を外し、残りを普通の指摘として修正担当へ渡す。
-    前の MVV での見送りは「出し直さない」の一覧に載せない。"""
+    """新しい MVV が承認された後の起動は、前の MVV で決めた指摘の分類を外して履歴に残し、前の MVV での見送りは「出し直さない」の
+    一覧に載せない。"""
     _push_base(repos, text=REDLINE_BODY)
     raised = [{"text": "人に聞く操作", "severity": "major", "impact": IMPACT, "mvv": "P1"}, {**MAJOR, "mvv": "Value 1"}]
     skip = {"outcome": fin.SKIPPED, "reason": "反しない"}
     fake = Recording(tmp_path / "st", {"codex": [raised, []], "kiro": [[], []]}, decide=lambda fid: skip)
     _run(capsys, monkeypatch, fake, wt, "--base", "main")
-    assert "見送り済みの指摘（出し直さない）:\n- 止まる\n" in _prompt_of(fake, "round2-codex.out")
+    second = _prompt_of(fake, "round2-codex.out")
+    assert "見送り済みの指摘（出し直さない）:\n" in second and "- 人に聞く操作\n" in second and "- 止まる\n" in second
     _push_base(repos, 12)
     again = Recording(tmp_path / "st", {"codex": [["別の指摘"], []], "kiro": [[], []]})
     _, got = _run(capsys, monkeypatch, again, wt, "--base", "main")
     assert "見送り済みの指摘（出し直さない）" not in _prompt(again, "codex")
-    assert "人に聞く操作" in _prompt(again, "claude")
     assert any("MVV" in p["result"] and "2 件" in p["result"] for p in got["process"] if p["run"] == "start")
     rows = {r["text"]: r for r in _state(again.state_dir)["findings"]}
-    assert (rows["人に聞く操作"]["outcome"], rows["止まる"]["outcome"]) == (fin.FIXED, fin.SKIPPED)
+    assert (rows["人に聞く操作"]["outcome"], rows["止まる"]["outcome"]) == (fin.SKIPPED, fin.SKIPPED)
     assert [len(rows[t]["mvv_history"]) for t in ("人に聞く操作", "止まる")] == [1, 1]
 
 

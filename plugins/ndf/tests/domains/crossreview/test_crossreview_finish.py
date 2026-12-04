@@ -140,17 +140,15 @@ def test_unread_reviewer_with_findings_left_is_still_a_valid_result(tmp_path: Pa
     assert [g["name"] for g in got["outputs"]["gaps"]] == ["F1"]
 
 
-@pytest.mark.parametrize("severity", ["major", "minor"])
-def test_redlines_are_not_gaps_but_are_counted(tmp_path: Path, capsys: pytest.CaptureFixture[str], severity: str) -> None:
-    """必ず人の承認が要る操作の指摘だけが残っていれば収束とし、件数を要約に載せる。"""
-    left = {"id": "F1", "text": "消す", "outcome": fin.UNRESOLVED, "severity": severity, "mvv": "P1", "redline": True}
-    shown = {**left, "id": "F2", "outcome": fin.SKIPPED}
-    code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [left, shown])))
-    assert (code, got["status"]) == (0, "ok")
-    assert got["summary"].endswith("指摘 2 件（直した 0・見送った 1・未解決 0・人の承認を待つ 1）")
+def test_an_open_finding_on_a_redline_item_is_not_left_to_a_person(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """必ず人の承認が要る操作（`P1`）に当たる未解決の major は、ほかの MVV に反する指摘と同じく止まる（収束にしない）。"""
+    left = {"id": "F1", "text": "消す", "outcome": fin.UNRESOLVED, "severity": "major", "mvv": "P1"}
+    _, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [left])))
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "mvv_unresolved")
+    assert [g["name"] for g in got["outputs"]["gaps"]] == ["F1"]
 
 
-FAILED = {"rows": [{"key": "k", "outcome": "redline"}], "cause": "MVV の記録を書けない"}
+FAILED = {"rows": [{"key": "k", "outcome": "deferred"}], "cause": "MVV の記録を書けない"}
 OPEN_MVV = fin.Finding("F1", "反する", fin.UNRESOLVED, None, "major", "Value 5")
 
 
@@ -184,9 +182,9 @@ def test_malformed_summary_is_invalid(tmp_path: Path, capsys: pytest.CaptureFixt
     assert code != 0 and got["cause"]["kind"] == "invalid"
 
 
-def _held(outcome: str, defer: str | None = None, *, fid: str = "F1", redline: bool = False) -> fin.Finding:
+def _held(outcome: str, defer: str | None = None, *, fid: str = "F1") -> fin.Finding:
     reason = "理由" if outcome == fin.SKIPPED else None
-    return fin.Finding(fid, f"指摘 {fid}", outcome, reason, "major", redline=redline, defer=defer)
+    return fin.Finding(fid, f"指摘 {fid}", outcome, reason, "major", defer=defer)
 
 
 @pytest.mark.parametrize(
@@ -197,14 +195,11 @@ def _held(outcome: str, defer: str | None = None, *, fid: str = "F1", redline: b
         (_held(fin.SKIPPED, "later"), True),
         (_held(fin.SKIPPED, "filed"), False),
         (_held(fin.SKIPPED, "not_applicable"), False),
-        (_held(fin.UNRESOLVED, redline=True), True),
-        (_held(fin.SKIPPED, "filed", redline=True), True),
-        (_held(fin.FIXED, redline=True), False),
         (_held(fin.FIXED), False),
     ],
 )
 def test_stop_on_hold_turns_findings_waiting_for_a_person_into_gaps(found: fin.Finding, held: bool) -> None:
-    """#4369 の決定 14: 直していないレッドラインと、区分が needs_user・無い・知らない値の見送りで incomplete になる。"""
+    """#4369 の決定 14: 区分が needs_user・無い・知らない値の見送りで incomplete になる。"""
     review = fin.Review(fin.CONVERGED, 1, (found,))
     assert fin.finish(review).status == "ok"
     got = fin.finish(review, stop_on_hold=True)
@@ -215,7 +210,7 @@ def test_stop_on_hold_turns_findings_waiting_for_a_person_into_gaps(found: fin.F
 def test_stop_on_hold_adds_only_missing_names_and_leaves_other_endings() -> None:
     """incomplete には同じ名前の欠けが無い指摘だけを足し、ほかの停止は変えない。記録の失敗はその後に当てる。"""
     open_one = fin.Finding("F1", "止まる", fin.UNRESOLVED, None, "major")
-    red = _held(fin.UNRESOLVED, fid="F2", redline=True)
+    red = _held(fin.SKIPPED, fid="F2")
     no_reason = fin.Finding("F3", "名前", fin.SKIPPED, None)
     got = fin.finish(fin.Review(fin.MAX_ROUNDS, 2, (open_one, red, no_reason)), stop_on_hold=True)
     assert [(g["kind"], g["name"]) for g in got.gaps] == [

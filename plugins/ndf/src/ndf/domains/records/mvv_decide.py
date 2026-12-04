@@ -39,15 +39,14 @@ REVIEW_DISPUTED = "review_disputed"
 MVV_VALIDATION_SPRINT = "sprint-mvv"
 # cross-review の指摘の記録の種類
 MVV_REVIEW = "mvv-review"
-# cross-review の指摘（ジャーナルの行）の欄: 反する項目・判定したときの MVV を見分ける値・必ず人の承認が要る操作に当たるかと、
-# 当たる操作の番号
-REVIEW_ITEM, REVIEW_JUDGED, REVIEW_REDLINE, REVIEW_REDLINE_ITEMS = "mvv", "judged_mvv", "redline", "redline_items"
-# 指摘の終わり方。必ず人の承認が要る操作に当たる指摘は、記録では終わり方によらず `REVIEW_REDLINE` にする
+# cross-review の指摘（ジャーナルの行）の欄: 反する項目・判定したときの MVV を見分ける値
+REVIEW_ITEM, REVIEW_JUDGED = "mvv", "judged_mvv"
+# 指摘の終わり方
 REVIEW_FIXED, REVIEW_DEFERRED, REVIEW_UNRESOLVED = "fixed", "deferred", "unresolved"
 # 同じキーの指摘が 2 件あるとき、後のものほど優先して記録する終わり方の順
-_REVIEW_ORDER = (REVIEW_FIXED, REVIEW_UNRESOLVED, REVIEW_DEFERRED, REVIEW_REDLINE)
+_REVIEW_ORDER = (REVIEW_FIXED, REVIEW_UNRESOLVED, REVIEW_DEFERRED)
 # 承認ゲートの判定に要る（書けなければ cross-review を止める）終わり方（#3959）
-REVIEW_REQUIRED = (REVIEW_REDLINE, REVIEW_DEFERRED)
+REVIEW_REQUIRED = (REVIEW_DEFERRED,)
 # 見送りの区分（修正担当が見送るときに書く。#3959 の決定 2）: 利用者の判断が要る・範囲外として起票した・基準に当たらない
 REVIEW_DEFER = "defer"
 DEFER_NEEDS_USER, DEFER_FILED, DEFER_NOT_APPLICABLE = "needs_user", "filed", "not_applicable"
@@ -64,7 +63,7 @@ BY_HANDED = "handed"
 # 記録の欄: レビューした PR の GitHub のリポジトリ（`review_target` の値）
 REVIEW_TARGET = "github_repo"
 # 終わり方ごとの、記録に残す自由記述の欄
-_REVIEW_NOTES = {REVIEW_DEFERRED: "reason", REVIEW_REDLINE: "text"}
+_REVIEW_NOTES = {REVIEW_DEFERRED: "reason"}
 # 前の記録と比べる欄（最初の組は MVV と指摘の状態、次の組は記録の中身）
 _REVIEW_STATE = ("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER)
 _REVIEW_CONTENT = ("item", "reason", "text", "withheld")
@@ -327,7 +326,7 @@ class Judged(NamedTuple):
     def free_fields(self) -> dict[str, str]:
         """記録に残す自由記述（記録の欄の名前 → 伏せる前の値）。
 
-        根拠の記述の誤りが引いた項目、見送りの理由、必ず人の承認が要る操作に当たる指摘の本文、見送った足すべき内容
+        根拠の記述の誤りが引いた項目、見送りの理由、見送った足すべき内容
         （変更要求など。`BY_HANDED`）の本文のうち、文字列のもの。
         """
         held = {"item": self.row.get("cited")} if self.item is None and not self.plain else {}
@@ -359,16 +358,14 @@ def judged_findings(rows: Iterable[Mapping[str, Any]], mvv: str, *, holds: bool 
             continue
         if row.get(REVIEW_JUDGED) != mvv:
             continue
-        if row.get(REVIEW_REDLINE):
-            out.append(Judged(row, REVIEW_REDLINE, "・".join(row[REVIEW_REDLINE_ITEMS])))
-        elif REVIEW_ITEM in row or row.get("by") == BY_NDF:
+        if REVIEW_ITEM in row or row.get("by") == BY_NDF:
             out.append(Judged(row, row["outcome"], row.get(REVIEW_ITEM)))
     return out
 
 
 def plain_row(row: Mapping[str, Any]) -> bool:
-    """MVV で判定していない通常の指摘（項目・判定・レッドラインが無く、NDF が作った指摘でない）か。"""
-    return not (row.get(REVIEW_JUDGED) is not None or REVIEW_ITEM in row or row.get("by") == BY_NDF or row.get(REVIEW_REDLINE))
+    """MVV で判定していない通常の指摘（項目・判定が無く、NDF が作った指摘でない）か。"""
+    return not (row.get(REVIEW_JUDGED) is not None or REVIEW_ITEM in row or row.get("by") == BY_NDF)
 
 
 def _plain_hold(row: Mapping[str, Any], since: Optional[str]) -> bool:
@@ -394,9 +391,8 @@ def _user_deferral(row: Optional[Mapping[str, Any]]) -> bool:
 def plain_fix_clears(seq: Sequence[Mapping[str, Any]], fixed_at: str) -> bool:
     """1 つのキーの記録の並び `seq`（記録の順）の保留を、`fixed_at` に直した通常の指摘の記録で解いてよいか。
 
-    解けるのは通常の指摘（項目の無い記録）の、利用者の判断に委ねた見送りが最後の記録で、直っていないレッドラインが無く、
-    その見送りを記録した後に直したときだけ。前の MVV でレッドラインだった指摘は、MVV が変わると通常の指摘として扱われるが、
-    その直しではレッドラインの保留を解かない。別の状態ディレクトリが後から見送った指摘を、それより前の直しの再送では解かない。
+    解けるのは通常の指摘（項目の無い記録）の、利用者の判断に委ねた見送りが最後の記録で、その見送りを記録した後に直したときだけ。
+    別の状態ディレクトリが後から見送った指摘を、それより前の直しの再送では解かない。
     """
     # 自由記述を伏せて書いた直しの記録（自由記述の無い直しには付けないが、前のバージョンが付けた）は、補って書き直せるよう外して読む
     end = len(seq)
@@ -404,8 +400,6 @@ def plain_fix_clears(seq: Sequence[Mapping[str, Any]], fixed_at: str) -> bool:
         end -= 1
     seq = seq[:end]
     if not seq:
-        return False
-    if _open_redline(seq):
         return False
     last = seq[-1]
     if not _user_deferral(last):
@@ -476,9 +470,8 @@ def review_holds(
     """PR `prs` のレビューの記録 `rows`（`mvv-review` の行）のうち、承認ゲートを省かない保留（#3959 の決定 2・11）。
 
     指摘のキーごとに記録の順（時刻の順。同じ時刻なら追記の順）で、多くても 1 件を次の優先順で返す。head で行を選ばない。
-    (1) 最後の `redline` の行より後に同じキーの `fixed` が無い（バージョンを問わない）。(2) 最後の行が今の MVV（`mvv` の
-    （バージョン, sha256）の組）の伏せた行。(3) 今の MVV の `deferred` のうち区分が `needs_user`・無い・知らない値のものがあり、
-    その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
+    (1) 最後の行が今の MVV（`mvv` の（バージョン, sha256）の組）の伏せた行。(2) 今の MVV の `deferred` のうち区分が
+    `needs_user`・無い・知らない値のものがあり、その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
 
     `repos` は（メインディレクトリ, GitHub の `<所有者>/<リポジトリ>`）の組で、読むのはそのメインディレクトリの行のうち、その
     GitHub のリポジトリの行と、`github_repo` の無い行である（同じ clone から別のリポジトリの同じ番号の PR もレビューするため）。
@@ -513,23 +506,8 @@ def _named(row: Mapping[str, Any]) -> str:
     return str(row["item"]) if isinstance(row.get("item"), str) else f"指摘 {row.get('id')}"
 
 
-def _open_redline(seq: Sequence[Mapping[str, Any]]) -> list[int]:
-    """1 つのキーの記録の並び `seq` に直っていないレッドラインがあれば、`redline` の行の位置（記録の順）。無ければ空。
-
-    直っていないとは、最後の `redline` の行より後に `fixed` の行が無いこと（バージョンを問わない）。"""
-    lines = [n for n, r in enumerate(seq) if r.get("outcome") == REVIEW_REDLINE]
-    if lines and not any(r.get("outcome") == REVIEW_FIXED for r in seq[lines[-1] + 1 :]):
-        return lines
-    return []
-
-
 def _key_hold(seq: Sequence[Mapping[str, Any]], mvv: tuple[int, str], hidden: str) -> Optional[str]:
-    """1 つのキーの記録の並びの保留（無ければ None）。優先順はレッドライン・伏せた行・見送り。"""
-    lines = _open_redline(seq)
-    if lines:
-        items = dict.fromkeys(i for n in lines for i in _named(seq[n]).split("・"))
-        last = seq[lines[-1]]
-        return f"{'・'.join(items)}（redline）: {hidden if last.get('withheld') else _note(last, 'text')}"
+    """1 つのキーの記録の並びの保留（無ければ None）。優先順は伏せた行・見送り。"""
     current = [r for r in seq if (r.get("mvv_version"), r.get("sha256")) == mvv]
     if seq[-1].get("withheld") and current and current[-1] is seq[-1]:
         return f"{_named(seq[-1])}（記録の自由記述が未完了）"

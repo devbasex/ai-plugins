@@ -43,8 +43,6 @@ PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
 RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
-# 必ず人の承認が要る操作の番号（`P1`・`C7`。MVV の項目の `Value 5`・`Vision` と見分ける）
-_REDLINE = re.compile(r"[A-Z][0-9]+")
 
 
 class ReviewDeclInvalid(ValueError):
@@ -115,14 +113,13 @@ def _has_impact(impact: object) -> bool:
     return isinstance(impact, str) and bool(impact.strip())
 
 
-def effective_severity(severity: Optional[str], impact: object, *, redline: bool = False) -> str:
+def effective_severity(severity: Optional[str], impact: object) -> str:
     """ジャーナルの行に書く重要度（#4014）。`severity` は `severity_of` を通した値。1 文の無い収束の妨げになる重さと
     重要度の無い指摘は、妨げにならない重さのうち最も重いもの（minor）へ下げ、1 文のある重要度の無い指摘は妨げになる
-    重さのうち最も軽いもの（major）にする。妨げにならない重さは 1 文の有無によらずそのまま。必ず人の承認が要る操作に
-    当たる指摘（`redline`）は、1 文が無くても下げない（#4076）。"""
+    重さのうち最も軽いもの（major）にする。妨げにならない重さは 1 文の有無によらずそのまま。"""
     if severity is not None and not blocking(severity):
         return severity
-    if not redline and not _has_impact(impact):
+    if not _has_impact(impact):
         return heaviest_light()
     return severity if severity is not None else _lightest_blocking()
 
@@ -277,11 +274,6 @@ def mvv_item(value: object, items: Sequence[str]) -> Optional[str]:
     """相手役が指摘の `mvv` に書いた MVV の項目（例: `Value 5`）。前後の空白を除き、`items` に無ければ None。"""
     item = value.strip() if isinstance(value, str) else None
     return item if item in items else None
-
-
-def redline(item: Optional[str]) -> bool:
-    """MVV の項目（`mvv_item` の値）が、必ず人の承認が要る操作か。"""
-    return item is not None and _REDLINE.fullmatch(item) is not None
 
 
 def _mvv_lines(who: str, mvv: Optional[Snapshot]) -> list[str]:
