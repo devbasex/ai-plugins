@@ -1,0 +1,67 @@
+# #5215: 一覧と最初のセグメントの選択を打った時点の使用率で行う
+
+受け入れ条件のハッシュ値: #5215=0ed8c53efee2
+
+## 関連リンク
+- 要求仕様: [issue-5215-requirements.md](./issue-5215-requirements.md)。受け入れ条件は番号で指す
+- 設計書: [issue-5215-design.md](./issue-5215-design.md)、詳細設計 [issue-5215-design-detail.md](./issue-5215-design-detail.md)
+- モード: `standard`（conductor の判定。一覧の結果 JSON の形を変える）
+
+## 修正対象
+
+詳細設計の「地図」の表と同じ。
+
+## タスク分解
+
+### Task 1: 打った時点の使用率を取る
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`
+- **変更内容:** `Fresh`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`、`fetch_usage` の `wait`、コントラクト
+- **満たす受け入れ条件:** 7・8
+- **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
+
+### Task 2: 一覧を打った時点の使用率で出す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/tests/domains/relay/test_cli_account.py`
+- **変更内容:** `list_rows`・`_oauth_rows`・`_acc_list`
+- **満たす受け入れ条件:** 1・2・3・7
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理
+
+### Task 3: 最初のセグメントを打った時点の使用率で選ぶ
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py`
+- **変更内容:** `Pool.unknown`・`_start`・`_initial`
+- **満たす受け入れ条件:** 4・5・6・7
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理
+
+## レビューの単位
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 使用率の取得 | Task 1 | 5215:7・5215:8 | 380 | 1 | 無し | 3 |  |
+| 一覧 | Task 2 | 5215:1・5215:2・5215:3・5215:7 | 220 | 2 | 使用率の取得（一覧が fetch_fresh_all と fresh_rows を呼ぶ） | 5 |  |
+| 起動の選択 | Task 3 | 5215:4・5215:5・5215:6・5215:7 | 280 | 2 | 使用率の取得（最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ） | 6 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 使用率の取得 | 使用率の取得: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214） | 無し |
+| 2 | 一覧、起動の選択 | 一覧: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214）、起動の選択<br>起動の選択: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214）、一覧 | 使用率の取得 → 一覧: 一覧が fetch_fresh_all と fresh_rows を呼ぶ<br>使用率の取得 → 起動の選択: 最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（プレリファクタリング） | しない | `accounts.py`（784 行）には関数を足すだけで、`fetch_usage` は引数を 1 つ足す。今の構造の上に積める |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | しない | 単位どうしは `fetch_fresh_all` を呼ぶだけで、同じ形の処理が重ならない |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| #5138 が `accounts.py`・`account_*.py` を同時に変える | 後から入る側がマージで解く |
+| 並行の取得で 429 が増える | 取れなかった行として出し、止めない。リリース後テストで `error` の件数を見る |
+
+## 完了の定義
+- [ ] 受け入れ条件 1〜8 をすべて満たし、条件ごとに検証手段と結果が対応している
+- [ ] 非機能の条件（4 件で 15 秒以内・GET 2 回まで）をテストで確かめた
+- [ ] 全体のテストと静的解析が通る

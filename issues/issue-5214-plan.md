@@ -1,0 +1,90 @@
+# #5214: ndf を uv の tool のランチャーにし、ndf self で入れる・片付ける
+
+受け入れ条件のハッシュ値: #5214=1019911f3804
+
+## 関連リンク
+- 要求仕様: [issue-5214-requirements.md](./issue-5214-requirements.md)。受け入れ条件は番号で指す
+- 設計書: [issue-5214-design.md](./issue-5214-design.md)、詳細設計 [issue-5214-design-detail.md](./issue-5214-design-detail.md)
+- モード: `standard`（conductor の判定。公開インタフェースとエントリポイントの形を変える）
+
+## 修正対象
+
+詳細設計の「地図」の表と同じ。新設はランチャー（`plugins/ndf/cli/`）・`ndf self`（`src/ndf/domains/entry/`）・古いエントリポイントの表（`contracts/domains/entry-legacy.json`）・規則 `legacy-entry`。削除は `src/ndf/domains/relay/install.py` とそのテスト。
+
+## タスク分解
+
+### Task 1: ランチャーのパッケージを作り、導入の記録から探して呼ぶ
+- **対象ファイル:** `plugins/ndf/cli/pyproject.toml`、`plugins/ndf/cli/src/ndf_cli/__init__.py`、`plugins/ndf/tests/domains/entry/test_launcher.py`
+- **変更内容:** 詳細設計の「ランチャー」。`candidates`・`pick`・`version_key`・`main`。一時の `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` へ `uv tool install` して打つテストと、共有の設定ディレクトリと 2 つのプラグインルートで再現手順を流すテスト
+- **満たす受け入れ条件:** 1・2・3・8・9
+- **進め方:** 機能追加なので、最初に今の振る舞い（`relay.root` が他のコンテナのパスを指すと止まる）を再現するテストを置き、ランチャーで通す → 最小実装 → 整理
+
+### Task 2: ndf --version とランチャーの版の確かめ
+- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/entry/__init__.py`、`plugins/ndf/src/ndf/domains/entry/cli.py`（`launcher_hint`）、`plugins/ndf/tests/domains/entry/test_self_install.py`
+- **変更内容:** `ndf --version`、`launcher_hint`、`bin/ndf` の `NDF_UV_BIN`
+- **満たす受け入れ条件:** 2・3
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理
+
+### Task 3: 古いエントリポイントの表と片付け
+- **対象ファイル:** `plugins/ndf/contracts/domains/entry-legacy.json`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/tests/domains/entry/test_legacy.py`
+- **変更内容:** 詳細設計の `Leftover`・`config_dirs`・`sweep`。表の 7 つのファイルとマーカー
+- **満たす受け入れ条件:** 7
+- **進め方:** 失敗するテスト（マーカーのあるもの・無いもの・10.x のラッパーが動く場合）→ 通す最小実装 → 整理
+
+### Task 4: ndf self install・uninstall・status
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
+- **変更内容:** 置き場の決定・`uv tool install --force --no-managed-python`・`ndf.sh`・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_VERSION`・`NDF_UV_BIN`・`CODEX_HOME` を足す
+- **満たす受け入れ条件:** 1・4（リリース後テストで確かめる）・5・9・10
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理
+
+### Task 5: relay.py の経路を外す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py`
+- **変更内容:** 詳細設計の「中継と SessionStart の後始末」。`relay install`・`uninstall`・`status`・`_follow_relay`・向け直しを外し、`relay-copy-*` の行を消す
+- **満たす受け入れ条件:** 5
+- **進め方:** 大きな版上げの停止が設定ディレクトリへ書かないテストを先に置く → 削除 → 今のテストを通す
+
+### Task 6: 古い名前の検査と案内の書き換え
+- **対象ファイル:** `plugins/ndf/src/ndf/checks/legacy_entry.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/tests/checks/test_legacy_entry.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`
+- **変更内容:** 規則 `legacy-entry`。詳細設計の「案内の書き換え」（`relay/` の残りのファイルの文の書き換えを含む）。`install-wrapper` の手順
+- **満たす受け入れ条件:** 6・11
+- **進め方:** 検査のテスト（範囲に古い名前を足すと落ちる）→ 規則 → `ndf check` が指す箇所を 0 件まで直す
+
+## レビューの単位
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ランチャー | Task 1・2 | 5214:1・5214:2・5214:3・5214:8・5214:9 | 450 | 1 | 無し | 1 |  |
+| 片付け | Task 3 | 5214:7 | 350 | 1 | 無し | 2 |  |
+| 自分の導入 | Task 4 | 5214:1・5214:4・5214:5・5214:9・5214:10 | 400 | 2 | ランチャー（ndf self install が入れる cli/ のパッケージと entry パッケージを使う）、片付け（install と uninstall が片付けを呼ぶ） | 4 |  |
+| 古い経路の撤去 | Task 5 | 5214:5 | 550 | 3 | 自分の導入（relay install を外す前に、代わりの ndf self install が要る） | 7 |  |
+| 案内と検査 | Task 6 | 5214:6・5214:11 | 450 | 4 | 古い経路の撤去（古い名前を持つコードが消えてから検査を 0 件にできる） | 8 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | ランチャー、片付け | ランチャー: 片付け、使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215）<br>片付け: ランチャー、使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | 無し |
+| 2 | 自分の導入 | 自分の導入: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | ランチャー → 自分の導入: ndf self install が入れる cli/ のパッケージと entry パッケージを使う<br>片付け → 自分の導入: install と uninstall が片付けを呼ぶ |
+| 3 | 古い経路の撤去 | 古い経路の撤去: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | 自分の導入 → 古い経路の撤去: relay install を外す前に、代わりの ndf self install が要る |
+| 4 | 案内と検査 | 案内と検査: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | 古い経路の撤去 → 案内と検査: 古い名前を持つコードが消えてから検査を 0 件にできる |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（プレリファクタリング） | しない | 触る既存のファイルは消すか（`install.py` 254 行）呼び出しを外すだけで、積む先は新設のパッケージである |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `entry/legacy.py` と `checks/legacy_entry.py` の表の読み方 | 同じ表を 2 か所で読むため、読み込みの重なりを見る |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| #5138 が `relay/cli.py`・`env.json` を同時に変える | 後から入る側がマージで解く。単位「古い経路の撤去」は `relay/cli.py` の振り分けの表だけを触る |
+| 片付けが利用者のファイルを消す | マーカーで確かめる。テストでマーカー無しを残すことを縛る |
+| uv の振る舞いの違い（版） | CI と手元で `uv tool install` を実際に打つテストにする |
+
+## 完了の定義
+- [ ] 受け入れ条件 1〜11 をすべて満たし、条件ごとに検証手段と結果が対応している（4・11 はリリース後テスト）
+- [ ] `ndf check` の規則 `legacy-entry` が 0 件、全体のテストと静的解析が通る
+- [ ] 性能: 今のエントリポイントとランチャーの `ndf --version` の中央値を PR の本文に残す

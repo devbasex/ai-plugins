@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "issues": [
+    5214
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "ランチャーのパッケージを作り、導入の記録から探して呼ぶ",
+      "files": [
+        "plugins/ndf/cli/pyproject.toml",
+        "plugins/ndf/cli/src/ndf_cli/__init__.py",
+        "plugins/ndf/tests/domains/entry/test_launcher.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5214:1",
+        "5214:2",
+        "5214:3",
+        "5214:8",
+        "5214:9"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "ndf --version とランチャーの版の確かめ",
+      "files": [
+        "plugins/ndf/src/ndf/cli.py",
+        "plugins/ndf/bin/ndf",
+        "plugins/ndf/src/ndf/domains/entry/__init__.py",
+        "plugins/ndf/src/ndf/domains/entry/cli.py::launcher_hint",
+        "plugins/ndf/tests/domains/entry/test_self_install.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "5214:2",
+        "5214:3"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "古いエントリポイントの表と片付け",
+      "files": [
+        "plugins/ndf/contracts/domains/entry-legacy.json",
+        "plugins/ndf/src/ndf/domains/entry/legacy.py",
+        "plugins/ndf/tests/domains/entry/test_legacy.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5214:7"
+      ],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "ndf self install・uninstall・status",
+      "files": [
+        "plugins/ndf/src/ndf/domains/entry/cli.py::main",
+        "plugins/ndf/src/ndf/domains/entry/cli.py::run_uv",
+        "plugins/ndf/src/ndf/domains/entry/place.py",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/tests/domains/entry/test_self_install.py"
+      ],
+      "lines": 400,
+      "criteria": [
+        "5214:1",
+        "5214:4",
+        "5214:5",
+        "5214:9",
+        "5214:10"
+      ],
+      "after": [
+        "T2",
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "relay.py の経路を外す（install.py・relay install・SessionStart・ラッパーの向け直し）",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/install.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/src/ndf/domains/hooks/main.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/contracts/domains/launchers.json",
+        "plugins/ndf/tests/domains/relay/test_install.py",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 550,
+      "criteria": [
+        "5214:5"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "古い名前の検査と案内の書き換え",
+      "files": [
+        "plugins/ndf/src/ndf/checks/legacy_entry.py",
+        "plugins/ndf/src/ndf/checks/rules.json",
+        "plugins/ndf/src/ndf/checks/run.py",
+        "plugins/ndf/tests/checks/test_legacy_entry.py",
+        "plugins/ndf/src/ndf/identity.py",
+        "plugins/ndf/skills/install-wrapper/SKILL.md",
+        "plugins/ndf/skills/restart/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/relay.md",
+        "plugins/ndf/skills/development-workflow/references/relay-accounts.md",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/glossary.md",
+        "README.md",
+        ".claude/skills/resume-suspended-claude/SKILL.md"
+      ],
+      "lines": 450,
+      "criteria": [
+        "5214:6",
+        "5214:11"
+      ],
+      "after": [
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "ランチャー",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "片付け",
+      "tasks": [
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "自分の導入",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "ランチャー",
+          "reason": "ndf self install が入れる cli/ のパッケージと entry パッケージを使う"
+        },
+        {
+          "unit": "片付け",
+          "reason": "install と uninstall が片付けを呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "古い経路の撤去",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "自分の導入",
+          "reason": "relay install を外す前に、代わりの ndf self install が要る"
+        }
+      ]
+    },
+    {
+      "name": "案内と検査",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "古い経路の撤去",
+          "reason": "古い名前を持つコードが消えてから検査を 0 件にできる"
+        }
+      ]
+    }
+  ]
+}

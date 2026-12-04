@@ -130,29 +130,29 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 
 ## 受け入れ条件
 
-1. - [ ] 前提: `ndf` が入っていない環境で、uv がある
+- [ ] 1. 前提: `ndf` が入っていない環境で、uv がある
       操作: 導入の手順に書いた `uv tool install` の 1 行を打つ
       結果: 終了コード 0 で終わり、`command -v ndf` が uv の tool の保存先の `ndf` を返す
-2. - [ ] 前提: 受け入れ条件 1 で入れた
+- [ ] 2. 前提: 受け入れ条件 1 で入れた
       操作: リポジトリの外（`/tmp` など）で `ndf --version` と `ndf relay account list` と `ndf progress --help` を打つ
       結果: どれも終了コード 0 で終わる。`ndf --version` は導入したプラグインのバージョン（`plugin.json` の `version`）を出す
-3. - [ ] 前提: 受け入れ条件 1 で入れた後、Claude Code がプラグインを新しいバージョンへ更新した
+- [ ] 3. 前提: 受け入れ条件 1 で入れた後、Claude Code がプラグインを新しいバージョンへ更新した
       操作: 入れ直さずに端末で `ndf --version` を打つ
       結果: 更新したバージョンを出すか、入れたバージョンと導入されているプラグインのバージョンが違うことと、合わせるための 1 行のコマンドを出す。黙って古いバージョンで動かない
-4. - [ ] 前提: devbase のコンテナで導入の手順を終えた
+- [ ] 4. 前提: devbase のコンテナで導入の手順を終えた
       操作: コンテナを作り直し、claude を起動せずに新しい端末のシェルで `ndf --version` を打つ
       結果: 終了コード 0 でバージョンを出す
-5. - [ ] 導入は `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かない。導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py`・`relay.root`・`relay.version` が無く、PATH に `ndf-relay` が無い
-6. - [ ] `git grep -n -E 'relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay' -- plugins/ndf/src plugins/ndf/skills plugins/ndf/hooks plugins/ndf/contracts plugins/ndf/agents README.md .claude/skills` が 0 件である（片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む）
-7. - [ ] 前提: 受け入れ条件 5 より前の導入で置いた `relay.py`・`relay.root`・`relay.version`・`~/.local/bin/ndf-relay`・`~/.local/bin/ndf`（NDF のマーカーのあるもの）と、10.x の `~/.shellrc.d/ndf-relay.sh` がある
+- [ ] 5. 導入は `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かない。導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py`・`relay.root`・`relay.version` が無く、PATH に `ndf-relay` が無い
+- [ ] 6. `git grep -n -E 'relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay' -- plugins/ndf/src plugins/ndf/skills plugins/ndf/hooks plugins/ndf/contracts plugins/ndf/agents README.md .claude/skills` が 0 件である（片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む）
+- [ ] 7. 前提: 受け入れ条件 5 より前の導入で置いた `relay.py`・`relay.root`・`relay.version`・`~/.local/bin/ndf-relay`・`~/.local/bin/ndf`（NDF のマーカーのあるもの）と、10.x の `~/.shellrc.d/ndf-relay.sh` がある
       操作: 片付けの手段を打つ
       結果: 消したパスの一覧を出し、それらが無くなる。NDF のマーカーの無いファイルは消さず、残したことを一覧に出す。新しい端末のシェルが起動の時にエラーを出さない
-8. - [ ] 前提: 2 つの環境 A・B が同じ `~/.claude` を共有し、プラグインルートが違う（「事象」の再現手順）。B でラッパーが動いている
+- [ ] 8. 前提: 2 つの環境 A・B が同じ `~/.claude` を共有し、プラグインルートが違う（「事象」の再現手順）。B でラッパーが動いている
       操作: A で導入し、続けて B で導入する。B のプラグインルートを A から見えなくして、A で `ndf --help` を打つ。B でも `ndf --help` を打つ
       結果: どの導入も終了コード 0 で終わり、A と B の `ndf --help` がどちらも終了コード 0 で終わる。B のラッパーは止まらない
-9. - [ ] 導入は、共有の `~/.claude` の下に、コンテナごとに違うパス（プラグインルート・venv の場所）を書かない（受け入れ条件 8 のテストで、導入の前後の `~/.claude` の差分にそれらのパスが現れないことを確かめる）
-10. - [ ] 導入がシェルの設定（`~/.shellrc.d` など）を書くときは、書いたファイルのパスと中身を画面に出し、片付けの手段で消せる。シェルの設定を書かずに済む環境（uv の tool の保存先が残り、PATH に入っている）では書かない
-11. - [ ] `/ndf:install-wrapper`（か後継）の手順は、`ndf` が入っていない環境で `ndf` を入れるところから、`ndf relay run` で claude を起動するまでを 1 つの手順として持つ
+- [ ] 9. 導入は、共有の `~/.claude` の下に、コンテナごとに違うパス（プラグインルート・venv の場所）を書かない（受け入れ条件 8 のテストで、導入の前後の `~/.claude` の差分にそれらのパスが現れないことを確かめる）
+- [ ] 10. 導入がシェルの設定（`~/.shellrc.d` など）を書くときは、書いたファイルのパスと中身を画面に出し、片付けの手段で消せる。シェルの設定を書かずに済む環境（uv の tool の保存先が残り、PATH に入っている）では書かない
+- [ ] 11. `/ndf:install-wrapper`（か後継）の手順は、`ndf` が入っていない環境で `ndf` を入れるところから、`ndf relay run` で claude を起動するまでを 1 つの手順として持つ
 
 ## 非機能の条件
 

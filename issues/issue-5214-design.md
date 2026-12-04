@@ -63,11 +63,10 @@ flowchart LR
 | 自分の導入（`src/ndf/domains/entry/`。サブコマンド `ndf self`。新設） | `install`・`uninstall`・`status`。uv のツールの置き場の決定・`uv tool install` と `uv tool uninstall` の起動・シェルの設定のファイルの設置と撤去・古いエントリポイントの片付け |
 | 古いエントリポイントの表（`contracts/domains/entry-legacy.json`。新設） | 片付けが消す名前・置き場・マーカーと、検査が除く箇所の一覧。古い名前を持つのはこの表とそれを読むテストだけにする |
 | 古い名前の検査（`ndf check` の規則 `legacy-entry`。新設） | 受け入れ条件 6 の `git grep` と同じ範囲を、表の除く箇所を除いて確かめる |
-| ランチャーの版の確かめ（`src/ndf/__main__.py` の起動の前） | `NDF_LAUNCHER_VERSION` が、プラグインの `cli/` のバージョンより古ければ、入れ直しの 1 行を標準エラーへ出す |
+| ランチャーの版の確かめ（`src/ndf/cli.py` のサブコマンドの振り分けの前） | `NDF_LAUNCHER_VERSION` が、プラグインの `cli/` のバージョンより古ければ、入れ直しの 1 行を標準エラーへ出す |
 | `ndf --version`（`src/ndf/cli.py`） | `plugin.json` の `version` を出して 0 で終わる |
 | `bin/ndf` | 使う uv のパスを `NDF_UV_BIN` で子へ渡す（`ndf self install` が同じ uv を使うため） |
 | 中継（`relay/install.py`・`relay/cli.py`・`relay/wrapper.py`・`hooks/main.py`） | `install.py` を消し、`relay install`・`uninstall`・`status` を外す。SessionStart の `restore_entries`・`follow` と、ラッパーの `_stop_for_major` の向け直しを外す |
-| SessionStart の知らせ（`hooks/main.py`） | NDF のマーカーのある古いエントリポイントが残っていれば、`/ndf:install-wrapper` で入れ直す案内を 1 行出す。消さない |
 | 案内（`skills/install-wrapper/SKILL.md`・`skills/restart/SKILL.md`・`development-workflow` の `references/relay*.md`・`parallel.md`・`glossary.md`・README・`.claude/skills/resume-suspended-claude`） | `ndf-relay`・`relay.py` を `ndf relay` へ書き換え、導入の手順を新しい形にする |
 
 ## 入出力のコントラクト
@@ -206,13 +205,14 @@ sequenceDiagram
 - **代償**: Claude Code の外で最初に入れるときは、`ndf` がまだ無いため、手順書の `uv tool install` の 1 行（git の URL）を打ち、devbase ではその後に `ndf self install` を打つ 2 行になる
 - 根拠: Value 3「判断の要らない手順は仕組みが進める」・Value 15（MVV バージョン 11）。PRD2
 
-### 決定 6: 置き直しと向け直しの手当てを無くすため、SessionStart とラッパーは古いエントリポイントを書かずに知らせだけを出す
+### 決定 6: 置き直しと向け直しの手当てを無くすため、SessionStart とラッパーは古いエントリポイントに触れない
 
 - **質問**: SessionStart の `restore_entries`・`follow` と、ラッパーの大きな版上げの停止の向け直し（`install.follow`・`install.points_at`）を残すか
-- **選んだ案**: すべて外す。ラッパーの大きな版上げの停止は、`ndf relay run` で打ち直す案内（今の `MAJOR_CHANGED_LINE`）だけを出す。SessionStart は、NDF のマーカーのある古いエントリポイントが残っていれば、`/ndf:install-wrapper` で入れ直す案内を 1 行出し、何も書かない
+- **選んだ案**: すべて外す。ラッパーの大きな版上げの停止は、`ndf relay run` で打ち直す案内（今の `MAJOR_CHANGED_LINE`）だけを出す。古いエントリポイントからの移行は、`/ndf:install-wrapper` の手順・版上げの PR の本文・`ndf self status`（残りを `leftover` で出す）で案内する
 - 採らなかった案: 移行の間だけ `follow` を残す（後方互換は求めない。残すと共有の `relay.root` の取り合いが続く）
 - 採らなかった案: SessionStart が古いエントリポイントを自動で消す（`~/.local/bin/ndf` を消すと、入れ直す前に端末の `ndf` が無くなる。シェルの設定を黙って消すのは C6 に当たる）
-- **代償**: 片付けていない利用者の端末の `ndf` は、最後に向けた古いバージョンを呼び続ける。案内は claude を起動したときにしか出ない
+- 採らなかった案: SessionStart が古いエントリポイントの残りを見つけて利用者へ知らせる（SessionStart の hook には利用者へ文を出す経路が無く、そのための出力の仕組みを新しく作ることになる）
+- **代償**: 片付けていない利用者の端末の `ndf` は、最後に向けた古いバージョンを呼び続ける。移行を知る手がかりは案内と `ndf self status` だけになる
 - 根拠: Value 3・Value 4「旧い設定の形を残す互換の仕組みを持たず、移行のコマンドできれいな最終形へ移す」（MVV バージョン 11）
 
 ### 決定 7: 古い名前の参照が戻らないよう、名前を 1 つの表に置き、検査はその表だけを除いて探す
@@ -288,7 +288,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5214 | 実装する | — | `plugins/ndf/cli/pyproject.toml`（新設）、`plugins/ndf/cli/src/ndf_cli/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/cli.py`（新設）、`plugins/ndf/src/ndf/domains/entry/legacy.py`（新設）、`plugins/ndf/src/ndf/domains/entry/place.py`（新設）、`plugins/ndf/contracts/domains/entry-legacy.json`（新設）、`plugins/ndf/src/ndf/checks/legacy_entry.py`（新設）、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/tests/domains/entry/test_launcher.py`（新設）、`plugins/ndf/tests/domains/entry/test_self_install.py`（新設）、`plugins/ndf/tests/domains/entry/test_legacy.py`（新設）、`plugins/ndf/tests/checks/test_legacy_entry.py`（新設）、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py` |
+| #5214 | 実装する | — | `plugins/ndf/cli/pyproject.toml`（新設）、`plugins/ndf/cli/src/ndf_cli/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/cli.py`（新設）、`plugins/ndf/src/ndf/domains/entry/legacy.py`（新設）、`plugins/ndf/src/ndf/domains/entry/place.py`（新設）、`plugins/ndf/contracts/domains/entry-legacy.json`（新設）、`plugins/ndf/src/ndf/checks/legacy_entry.py`（新設）、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/tests/domains/entry/test_launcher.py`（新設）、`plugins/ndf/tests/domains/entry/test_self_install.py`（新設）、`plugins/ndf/tests/domains/entry/test_legacy.py`（新設）、`plugins/ndf/tests/checks/test_legacy_entry.py`（新設）、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py` |
 
 `relay/` の残りのファイル（`account_login.py`・`account_metered.py`・`account_registry.py`・`cli_account.py`・`keep_cache.py`・`launch_target.py`・`notice.py`・`registry.py`・`wrapper_auth.py`・`wrapper_fetch.py`・`wrapper_launch.py`・`wrapper_stop.py`・`__init__.py`）の案内の文の書き換えは、規則 `legacy-entry` が指す箇所を直す作業として詳細設計の「案内の書き換え」に挙げる。
 
