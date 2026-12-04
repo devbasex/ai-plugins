@@ -1,0 +1,275 @@
+"""古いエントリポイントの片付け（`entry.legacy`）を、一時の HOME に置いたファイルで確かめる（#5214 の受け入れ条件 7）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from ndf.contracts import facts
+from ndf.domains.entry import legacy
+from ndf.domains.relay import account_registry, registry
+
+TABLE = "entry-legacy"
+RELAY_MARK = "# 中継の複製（ndf relay install が置いた）"
+SHELLRC_BODY = (
+    "# ndf のラッパー。/ndf:install-wrapper が書き、/ndf:install-wrapper uninstall が消す\n"
+    "function claude {\n"
+    '  if [ -f "$HOME/.claude/ndf/relay.py" ]; then python3 "$HOME/.claude/ndf/relay.py" run "$@"\n'
+    '  else command claude "$@"; fi\n'
+    "}\n"
+)
+LOADER_BODY = (
+    '# ndf のラッパー（/ndf:install-wrapper uninstall で外れる）\n[ -f "$HOME/.claude/ndf/shellrc" ] && . "$HOME/.claude/ndf/shellrc"\n'
+)
+
+
+def shipped_text(row_id: str, **fill: str) -> str:
+    """表の最後の型（今のバージョンが置く形）の、パスと数の部分を `fill` で埋めた全文。"""
+    text = facts.row(TABLE, row_id)["shipped"][-1]
+    for key, value in fill.items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(registry, "legacy_running", lambda environ: [])
+    return tmp_path
+
+
+@pytest.fixture
+def env(home):
+    return {"HOME": str(home)}
+
+
+def put(path: Path, text: str, mode: int = 0o644) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+def entries(home: Path):
+    """11.x の `ndf relay install` が置いた形（`relay.root`・`relay.version` と 2 つのスクリプトを含む）を置く。"""
+    ndf = home / ".claude" / "ndf"
+    relay = put(ndf / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    put(ndf / "relay.root", "/somewhere\n")
+    put(ndf / "relay.version", "11.2.2\n")
+    quoted = str(relay)
+    put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=quoted), 0o755)
+    put(home / ".local" / "bin" / "ndf", shipped_text("bin-ndf", copy=quoted), 0o755)
+    return relay
+
+
+def by_path(items):
+    return {i.path: i for i in items}
+
+
+def test_table_has_seven_files_and_the_graph_is_closed():
+    rows = facts.rows(TABLE)
+    assert len(rows) == 7
+    ids = {r["id"] for r in rows}
+    assert all(set(r.get("with", [])) <= ids for r in rows)
+
+
+def test_marked_shipped_files_are_removed(home, env):
+    relay = entries(home)
+    items = legacy.sweep(env, "apply")
+    assert {i.action for i in items} == {"removed"}
+    assert not relay.exists()
+    for name in ("relay.root", "relay.version"):
+        assert not (relay.parent / name).exists()
+    assert not (home / ".local" / "bin" / "ndf").exists()
+    assert not (home / ".local" / "bin" / "ndf-relay").exists()
+
+
+def test_apply_shellrc_and_loader_of_10x(home, env):
+    entries(home)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    loader = put(home / ".shellrc.d" / "ndf-relay.sh", LOADER_BODY)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert items[shellrc].action == "removed" and items[loader].action == "removed"
+    assert not shellrc.exists() and not loader.exists()
+
+
+def test_devbase_shellrc_dir_is_read_from_environ(home, env):
+    custom = home / "persist"
+    loader = put(custom / "ndf-relay.sh", LOADER_BODY)
+    legacy.sweep({**env, "DEVBASE_SHELLRC_DIR": str(custom)}, "apply")
+    assert not loader.exists()
+
+
+def test_no_marker_is_kept_with_reason_and_downstream_goes_on(home, env):
+    relay = entries(home)
+    mine = put(home / ".local" / "bin" / "ndf", "#!/bin/sh\necho mine\n", 0o755)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert mine.read_text() == "#!/bin/sh\necho mine\n"
+    assert items[mine].action == "kept" and "マーカー" in items[mine].reason
+    # 本文に relay.py のパスが無いので、安全側で relay.py と relay.* を残す
+    assert relay.exists() and (relay.parent / "relay.root").exists()
+    assert items[relay].action == "kept"
+
+
+def test_kept_script_keeps_only_the_relay_it_calls(home, env):
+    relay = entries(home)
+    other = home / "other"
+    other_relay = put(other / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    put(other / "ndf" / "relay.root", "/x\n")
+    put(home / ".local" / "bin" / "ndf", f'#!/bin/sh\nexec python3 {other_relay} "$@"\n', 0o755)
+    legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
+    assert other_relay.exists() and (other / "ndf" / "relay.root").exists()
+    assert not relay.exists()
+
+
+def test_edited_file_with_marker_is_kept_with_line_count_not_content(home, env):
+    relay = entries(home)
+    edited = shipped_text("bin-ndf", copy=str(relay)) + "SECRET-TOKEN-LINE\n"
+    ndf = put(home / ".local" / "bin" / "ndf", edited, 0o755)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert ndf.read_text() == edited
+    assert items[ndf].action == "kept" and "1 行" in items[ndf].reason
+    assert "SECRET" not in repr(items)
+    assert relay.exists()
+
+
+def test_edited_loader_keeps_shellrc_and_relay(home, env):
+    relay = entries(home)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    loader = put(home / ".shellrc.d" / "ndf-relay.sh", LOADER_BODY + "export SECRET=1\n")
+    items = by_path(legacy.sweep(env, "apply"))
+    assert loader.exists() and shellrc.exists() and relay.exists()
+    assert items[shellrc].action == "kept" and items[relay].action == "kept"
+    assert "SECRET" not in repr(items)
+
+
+def test_edited_shellrc_keeps_relay_of_same_dir_only(home, env):
+    relay = entries(home)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY + "alias x=y\n")
+    legacy.sweep(env, "apply")
+    assert shellrc.exists() and relay.exists()
+
+
+def test_running_10x_wrapper_keeps_10x_files_and_what_they_call(home, env, monkeypatch):
+    monkeypatch.setattr(registry, "legacy_running", lambda environ: [object()])
+    relay = entries(home)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    loader = put(home / ".shellrc.d" / "ndf-relay.sh", LOADER_BODY)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert loader.exists() and shellrc.exists() and relay.exists()
+    assert "10.x" in items[loader].reason
+    # 11.x のスクリプトは 10.x のラッパーに関係なく消える
+    assert not (home / ".local" / "bin" / "ndf").exists()
+
+
+def test_relay_root_without_neighbour_is_kept(home, env):
+    root = put(home / ".claude" / "ndf" / "relay.root", "/x\n")
+    items = by_path(legacy.sweep(env, "apply"))
+    assert root.exists() and items[root].action == "kept"
+
+
+def test_unlink_failure_keeps_downstream(home, env, monkeypatch):
+    relay = entries(home)
+    script = home / ".local" / "bin" / "ndf-relay"
+    real = Path.unlink
+
+    def fail(self, *a, **k):
+        if self == script:
+            raise PermissionError(13, "denied")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", fail)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert script.exists() and relay.exists() and (relay.parent / "relay.root").exists()
+    assert items[script].action == "kept"
+    assert not (home / ".local" / "bin" / "ndf").exists()
+
+
+def test_plan_decides_like_apply_without_changing_files(home, env):
+    relay = entries(home)
+    put(home / ".local" / "bin" / "ndf", "#!/bin/sh\necho mine\n", 0o755)
+    before = sorted(p for p in home.rglob("*") if p.is_file())
+    planned = legacy.sweep(env, "plan")
+    assert sorted(p for p in home.rglob("*") if p.is_file()) == before
+    applied = legacy.sweep(env, "apply")
+    assert [(i.path, i.action) for i in planned] == [(i.path, i.action) for i in applied]
+    assert relay.exists()
+
+
+def test_status_lists_leftovers_and_second_apply_keeps_only_kept(home, env):
+    entries(home)
+    mine = put(home / ".local" / "bin" / "ndf", "#!/bin/sh\necho mine\n", 0o755)
+    status = legacy.sweep(env, "status")
+    assert {i.action for i in status} == {"leftover"} and mine in {i.path for i in status}
+    legacy.sweep(env, "apply")
+    again = legacy.sweep(env, "apply")
+    assert "removed" not in {i.action for i in again}
+    assert all(i.action == "kept" for i in again)
+
+
+def test_status_is_empty_when_nothing_is_left(home, env):
+    assert legacy.sweep(env, "status") == []
+
+
+def test_uv_link_is_not_a_leftover_and_replaced_path_is_reported(home, env):
+    relay = entries(home)
+    ndf = home / ".local" / "bin" / "ndf"
+    plan = by_path(legacy.sweep(env, "plan", replaced=frozenset({ndf})))
+    assert plan[ndf].action == "removed" and "置き換える" in plan[ndf].reason
+    assert plan[relay].action == "removed"
+    # uv が置き換えた後の状態
+    ndf.unlink()
+    target = home / "tools" / "ndf-cli" / "bin" / "ndf"
+    put(target, "#!/bin/sh\n")
+    ndf.symlink_to(target)
+    after = by_path(legacy.sweep(env, "apply", replaced=frozenset({ndf})))
+    assert after[ndf].action == "removed" and "置き換えた" in after[ndf].reason
+    assert ndf.is_symlink() and not relay.exists()
+    assert ndf not in {i.path for i in legacy.sweep(env, "status")}
+
+
+def test_config_dirs_dedupe_by_real_path_and_include_accounts(home, tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (tmp_path / "alias").symlink_to(shared)
+    store = tmp_path / "store"
+    put(store / "acc1" / "account.json", "{}")
+    monkeypatch.setattr(account_registry, "store_dir", lambda environ: store)
+    dirs = legacy.config_dirs({"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(shared), "NDF_SHARED_CONFIG_DIR": str(tmp_path / "alias")})
+    assert dirs == [tmp_path / ".claude", shared.resolve(), store / "acc1"]
+
+
+def test_unreadable_registry_is_reported_and_other_dirs_are_swept(home, env, monkeypatch):
+    relay = entries(home)
+
+    def boom(store):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(account_registry, "names", boom)
+    items = legacy.sweep(env, "apply")
+    assert not relay.exists()
+    assert any(i.action == "kept" and "登録簿" in i.reason for i in items)
+
+
+@pytest.mark.parametrize(
+    "row_id",
+    ["shellrc", "ndf-relay-sh", "relay-py", "bin-ndf"],
+)
+def test_shipped_lines_counts_differing_lines(row_id):
+    fill = {"copy": "/a/relay.py", "shellrc": "/a/shellrc", "code": "2"}
+    text = shipped_text(row_id, **fill)
+    assert legacy.shipped_lines(text, row_id) == (True, 0)
+    lines = text.splitlines()
+    lines[1] = lines[1] + " # extra"
+    assert legacy.shipped_lines("\n".join(lines) + "\n", row_id) == (False, 1)
+    assert legacy.shipped_lines(text + "one\ntwo\n", row_id) == (False, 2)
+
+
+def test_every_shipped_type_of_earlier_versions_matches():
+    fill = {"copy": '"$HOME/.claude/ndf/relay.py"', "shellrc": '"$HOME/.claude/ndf/shellrc"', "code": "3"}
+    for row in facts.rows(TABLE):
+        for template in row.get("shipped", []):
+            text = template
+            for key, value in fill.items():
+                text = text.replace("{" + key + "}", value)
+            assert legacy.shipped_lines(text, row["id"]) == (True, 0)
