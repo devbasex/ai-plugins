@@ -150,6 +150,12 @@ def _all(w: dict, names, api: _Api, clock: _Clock, mono: _Clock, runner=None) ->
     return account_fresh.fetch_fresh_all(w["store"], gens, NOW, DEADLINE, accounts.FetchOptions(api, clock), runner or _sync(mono))
 
 
+def _one(w: dict, name: str, api: _Api, clock: _Clock, mono: _Clock) -> account_fresh.Fresh:
+    """1 件の取得の結果（締切の後に終わった結果を `timeout` にする前の理由を確かめる）。"""
+    gate = accounts.FetchGate(get_until=DEADLINE, refresh_until=DEADLINE - 3, monotonic=mono)
+    return account_fresh.fetch_fresh(accounts.FetchTarget(w["store"], name, "g1"), NOW, DEADLINE, gate, accounts.FetchOptions(api, clock))
+
+
 # ---------------------------------------------------------------- 受け入れ条件 7: 間隔の下限で API を呼ばない経路が無い
 
 
@@ -252,15 +258,17 @@ def test_d3_busy_when_another_process_holds_the_fetch_lock(world):
     api, mono = _Api(), _Clock(DEADLINE)  # 締切までの残りが 0 なので待たない
     with accounts.fetch_lock(world["store"], "work1", 0) as got:
         assert got
-        assert _all(world, ["work1"], api, _Clock(NOW), mono)["work1"].error == account_fresh.FRESH_BUSY
+        assert _one(world, "work1", api, _Clock(NOW), mono).error == account_fresh.FRESH_BUSY
     assert api.gets == []
 
 
 def test_d6_after_the_deadline_no_get_is_sent_and_at_is_not_written(world):
     _add(world, "work1")
     api = _Api()
-    got = _all(world, ["work1"], api, _Clock(NOW), _Clock(DEADLINE + 1))["work1"]
+    got = _one(world, "work1", api, _Clock(NOW), _Clock(DEADLINE + 1))
     assert got.error == account_fresh.FRESH_STALE and api.gets == []
+    # 全体では、締切の後に終わった結果なので timeout になる
+    assert _all(world, ["work1"], api, _Clock(NOW), _Clock(DEADLINE + 1))["work1"].error == account_fresh.FRESH_TIMEOUT
     assert not accounts.fetch_path(world["store"], "work1", "g1").exists()
 
 
@@ -586,7 +594,7 @@ def test_c9_the_get_after_a_saved_refresh_is_not_sent_after_the_deadline(world):
     _add(world, "work1", _oauth(expires=NOW - 10))
     mono = _Clock(START)
     api = _Api(on_post=lambda: setattr(mono, "t", DEADLINE + 1))
-    got = _all(world, ["work1"], api, _Clock(NOW), mono)["work1"]
+    got = _one(world, "work1", api, _Clock(NOW), mono)
     assert got.error == account_fresh.FRESH_STALE and len(api.posts) == 1 and api.gets == []
     assert _auth(world, "work1")["accessToken"] == NEW_ACCESS
 
