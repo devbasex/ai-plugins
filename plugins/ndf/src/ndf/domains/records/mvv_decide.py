@@ -470,6 +470,7 @@ def review_holds(
     """PR `prs` のレビューの記録 `rows`（`mvv-review` の行）のうち、承認ゲートを省かない保留（#3959 の決定 2・11）。
 
     指摘のキーごとに記録の順（時刻の順。同じ時刻なら追記の順）で、多くても 1 件を次の優先順で返す。head で行を選ばない。
+    終わり方が `fixed`・`unresolved`・`deferred` の行だけを読む（旧版が書いた `redline` の行は、伏せた行も読まない）。
     (1) 最後の行が今の MVV（`mvv` の（バージョン, sha256）の組）の伏せた行。(2) 今の MVV の `deferred` のうち区分が
     `needs_user`・無い・知らない値のものがあり、その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
 
@@ -482,7 +483,12 @@ def review_holds(
     要ることを先に示す（`_UNNAMED_HOLD`）。
     """
     repo, wanted, ours = repos[0], set(prs), review_target(repos[1])
-    mine = [r for r in rows if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted]
+    # 旧版が書いた outcome: redline の行（必ず人の承認が要る操作の指摘）は、伏せた行も含めて保留にも解除にも使わない
+    mine = [
+        r
+        for r in rows
+        if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted and r.get("outcome") in _REVIEW_ORDER
+    ]
     keyed: dict[tuple[Any, Any, Any], list[Mapping[str, Any]]] = {}
     for r in sorted(mine, key=lambda r: internal.epoch(str(r.get("at")))):
         named = r.get(REVIEW_TARGET)

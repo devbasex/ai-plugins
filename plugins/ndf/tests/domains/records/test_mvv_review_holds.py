@@ -77,6 +77,13 @@ HOLDS = {
     ),
     "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
     "unnamed-fix-keeps-named": ([_deferred(1), _unnamed(_row("fixed", 2))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    # 旧版が書いた redline の行は、伏せた行でも保留にせず、見送りの保留を解きもしない
+    "legacy-redline-withheld": ([_row("redline", 1, item="P1", withheld=True)], 0, []),
+    "legacy-redline-after-deferral": (
+        [_deferred(1), _row("redline", 2, withheld=True)],
+        0,
+        ["PR #5 の Value 1（deferred・needs_user）: 理由 1"],
+    ),
     "broken-rows": ([], 2, ["mvv-validation.jsonl に読めない行が 2 件ある"]),
 }
 
