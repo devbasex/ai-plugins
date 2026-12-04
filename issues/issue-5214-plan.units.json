@@ -194,6 +194,11 @@
           "unit": "使用率の取得",
           "issue": 5215,
           "reason": "contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）"
+        },
+        {
+          "unit": "起動の選択",
+          "issue": 5215,
+          "reason": "relay/cli.py を両方が書き換える（起動の選択は _run の端末の扱いを変え、この単位は install・uninstall・status の引数・振り分け・import を外す）。起動の選択は使用率の取得の直後に流れ、この単位は自分の導入も待つので、先に終わる起動の選択の後に置く"
         }
       ]
     },
