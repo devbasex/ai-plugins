@@ -396,9 +396,10 @@ class FetchGate:
     def _before(self, until: Optional[float]) -> bool:
         return until is None or self.monotonic() < until
 
-    def _enter(self, attr: str, until: Optional[float]) -> bool:
+    def _enter(self, attr: str, until_attr: str) -> bool:
+        """期限の読み取り（`until_attr` の属性）と開始の判定を同じロックの中で行う（`halt` が縮めた期限を見落とさない）。"""
         with self._cv:
-            if self._closed or not self._before(until):
+            if self._closed or not self._before(getattr(self, until_attr)):
                 return False
             setattr(self, attr, getattr(self, attr) + 1)
             return True
@@ -409,7 +410,7 @@ class FetchGate:
             self._cv.notify_all()
 
     def start_get(self) -> bool:
-        return self._enter("_gets", self._get_until)
+        return self._enter("_gets", "_get_until")
 
     def may_get(self) -> bool:
         """`start_get` と同じ判定を、送信中の GET の数を変えずに返す。"""
@@ -420,7 +421,7 @@ class FetchGate:
         self._leave("_gets")
 
     def begin_refresh(self) -> bool:
-        return self._enter("_refreshes", self._refresh_until)
+        return self._enter("_refreshes", "_refresh_until")
 
     def end_refresh(self) -> None:
         self._leave("_refreshes")
