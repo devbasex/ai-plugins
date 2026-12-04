@@ -44,6 +44,7 @@
       "files": [
         "plugins/ndf/src/ndf/domains/relay/account_decide.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
+        "plugins/ndf/src/ndf/domains/relay/launch_inputs.py",
         "plugins/ndf/tests/domains/relay/test_account_decide.py",
         "plugins/ndf/tests/domains/relay/test_wrapper_launch.py"
       ],

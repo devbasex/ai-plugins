@@ -1,6 +1,6 @@
 # #5215: 一覧と最初のセグメントの選択を打った時点の使用率で行う
 
-受け入れ条件のハッシュ値: #5215=0ed8c53efee2
+受け入れ条件のハッシュ値: #5215=7946cff5c40a
 
 ## 関連リンク
 - 要求仕様: [issue-5215-requirements.md](./issue-5215-requirements.md)。受け入れ条件は番号で指す
@@ -15,7 +15,7 @@
 
 ### Task 1: 打った時点の使用率を取る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`
-- **変更内容:** `Fresh`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`、コントラクト（`fetch_usage` と `_fetch_locked` は変えない）
+- **変更内容:** `Fresh`（使用率の行を持つ）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空）・`fresh_rows`・`fresh_deadline`、コントラクト（`fetch_usage` と `_fetch_locked` は変えない）
 - **満たす受け入れ条件:** 7・8
 - **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
 
@@ -26,8 +26,8 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 3: 最初のセグメントを打った時点の使用率で選ぶ
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py`
-- **変更内容:** `Pool.unknown`・`_start`・`_initial`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py`
+- **変更内容:** `Pool.unknown`・`_start`・`_initial`（従量の接続を先に試し、OAuth の取得は要るときだけ）・`_launch_target` と `Inputs.excluded`（上限を取得の結果の行で判定する）
 - **満たす受け入れ条件:** 4・5・6・7
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -43,8 +43,8 @@
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | 使用率の取得 | 使用率の取得: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214） | 無し |
-| 2 | 一覧、起動の選択 | 一覧: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214）、起動の選択<br>起動の選択: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、案内と検査（#5214）、一覧 | 使用率の取得 → 一覧: 一覧が fetch_fresh_all と fresh_rows を呼ぶ<br>使用率の取得 → 起動の選択: 最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ |
+| 1 | 使用率の取得 | 使用率の取得: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214） | 無し |
+| 2 | 一覧、起動の選択 | 一覧: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、起動の選択<br>起動の選択: ランチャー（#5214）、片付け（#5214）、自分の導入（#5214）、古い経路の撤去（#5214）、一覧 | 使用率の取得 → 一覧: 一覧が fetch_fresh_all と fresh_rows を呼ぶ<br>使用率の取得 → 起動の選択: 最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ |
 
 ## リファクタリングの時機
 

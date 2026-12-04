@@ -24,7 +24,7 @@
     },
     {
       "id": "T2",
-      "title": "ndf --version とランチャーの版の確かめ",
+      "title": "ndf --version とランチャーの食い違いの確かめ",
       "files": [
         "plugins/ndf/src/ndf/cli.py",
         "plugins/ndf/bin/ndf",
@@ -63,6 +63,7 @@
         "plugins/ndf/src/ndf/domains/entry/cli.py::run_uv",
         "plugins/ndf/src/ndf/domains/entry/place.py",
         "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/contracts/limits/entry.self-lock.json",
         "plugins/ndf/tests/domains/entry/test_self_install.py"
       ],
       "lines": 400,
@@ -115,7 +116,20 @@
         "plugins/ndf/skills/development-workflow/references/parallel.md",
         "plugins/ndf/skills/development-workflow/references/glossary.md",
         "README.md",
-        ".claude/skills/resume-suspended-claude/SKILL.md"
+        ".claude/skills/resume-suspended-claude/SKILL.md",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py",
+        "plugins/ndf/src/ndf/domains/relay/account_metered.py",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py",
+        "plugins/ndf/src/ndf/domains/relay/cli_account.py",
+        "plugins/ndf/src/ndf/domains/relay/keep_cache.py",
+        "plugins/ndf/src/ndf/domains/relay/launch_target.py",
+        "plugins/ndf/src/ndf/domains/relay/notice.py",
+        "plugins/ndf/src/ndf/domains/relay/registry.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_auth.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_stop.py",
+        "plugins/ndf/src/ndf/domains/relay/__init__.py"
       ],
       "lines": 450,
       "criteria": [
@@ -180,6 +194,16 @@
         {
           "unit": "古い経路の撤去",
           "reason": "古い名前を持つコードが消えてから検査を 0 件にできる"
+        },
+        {
+          "unit": "一覧",
+          "issue": 5215,
+          "reason": "account_registry.py・cli_account.py の案内の文を両方が書き換える"
+        },
+        {
+          "unit": "起動の選択",
+          "issue": 5215,
+          "reason": "wrapper_launch.py の案内の文を両方が書き換える"
         }
       ]
     }
