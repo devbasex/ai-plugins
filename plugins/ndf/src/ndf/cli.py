@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 
 from ndf import contracts, identity
@@ -34,6 +35,10 @@ log = logging.getLogger(__name__)
 
 # argparse が使い方の誤りで終わるときの終了コード
 ARGPARSE_USAGE_EXIT = 2
+# ランチャー（cli/src/ndf_cli）が起動のたびに渡す、自分のファイルの SHA-256 の環境変数
+LAUNCHER_DIGEST_ENV = "NDF_LAUNCHER_DIGEST"
+# ランチャーの食い違いの確かめを持つモジュール
+ENTRY_MODULE = "ndf.domains.entry.cli"
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
@@ -175,11 +180,25 @@ def _prepare(ident: identity.PluginIdentity) -> int | None:
     return None
 
 
+def _launcher_hint(ident: identity.PluginIdentity, digest: str | None) -> None:
+    """入れたランチャーがプラグインのランチャーと違えば、入れ直しの 1 行を標準エラーへ書く（#5214 の決定 3）。"""
+    # 上の層のモジュールは名前で読む（`_call` と同じ。依存の向き: checks/children.json）
+    hint = importlib.import_module(ENTRY_MODULE).launcher_hint(ident.root, digest)
+    if hint is not None:
+        print(hint, file=sys.stderr)
+
+
 def _run(args: list[str]) -> int:
+    # ランチャーが渡す値は読んだ直後に自分の環境から外す（子の ndf へ引き継がない）
+    digest = os.environ.pop(LAUNCHER_DIGEST_ENV, None)
     try:
         ident = identity.load()
     except identity.IdentityError as exc:
         return _stop(TOOL, "config_broken", str(exc))
+    _launcher_hint(ident, digest)
+    if args == ["--version"]:
+        print(f"{ident.name} {ident.manifest['version']}")
+        return 0
     if not args or args[0] in ("-h", "--help"):
         print(_usage(ident.name))
         return 0
