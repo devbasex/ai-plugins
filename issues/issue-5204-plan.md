@@ -46,7 +46,7 @@
 | `plugins/ndf/src/ndf/progress/run_failed.py`・`progress/recover.py`・`contracts/review_gaps.py`（#5198 が足す。Task 14） | `metrics.recovery` から `ask_source` と `extend` を消し、選択肢を `round`・`reopen`・`cancel` にする。`recover` は呼び出した AI の判断（`--by conductor\|organizer`・`--via self\|lane`）を受ける |
 | `plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`progress.result.schema.json`（#5198 が足す。Task 14） | `recover` の引数と `metrics.recovery` の形 |
 | `plugins/ndf/skills/progress-tracking/SKILL.md`・`skills/development-workflow/references/approval-answer.md`（#5198 が足した節。Task 14） | 工程の続け方を利用者へ問う手順を、判断の順へ書き換える |
-| `plugins/ndf/contracts/causes/review_settled.json`（新設）・`contracts/schemas/causes.schema.json`・`src/ndf/contracts/routing.py`・`contracts/templates/design-pr-review.json`（Task 14） | 判断の残らないまま終えたレビューの停止理由 `review_settled` と、行き先が無ければ `incomplete` の行き先を使う規則、`review-fixed` の行き先 |
+| `plugins/ndf/contracts/causes/review_settled.json`（新設）・`contracts/schemas/causes.schema.json`・`src/ndf/contracts/causes.py`・`src/ndf/contracts/routing.py`・`contracts/templates/design-pr-review.json`（Task 14） | 判断の残らないまま終えたレビューの停止理由 `review_settled` と、行き先が無ければ `incomplete` の行き先を使う規則、`review-fixed` の行き先 |
 | `plugins/ndf/src/ndf/progress/plan/cli_requests.py`（新設。Task 1） | `progress/plan/cli.py` からリクエストの質問・回答・閉じるのサブコマンドの本体を移す |
 
 ## タスク分解
@@ -219,7 +219,9 @@
   - `src/ndf/progress/plan/__init__.py`（`Consult`・`consult_request` だけ）
   - `src/ndf/progress/plan/cli.py`（`_cmd_consult`・`_consult_parser` だけ）
   - `src/ndf/contracts/routing.py`（`_destination` だけ）
-  - `src/ndf/domains/crossreview/finish_decide.py`（停止理由 `review_settled` を付ける所だけ）
+  - `src/ndf/contracts/causes.py`（`CauseRow` と `_rows_of` だけ。停止理由の表の `same_as` を読み込む）
+  - `src/ndf/domains/crossreview/drive.py`（`_summary` の、停止理由 `review_settled` を付けて行 `settled` を書く所だけ）
+  - `src/ndf/domains/crossreview/journal.py`（`record_settled` だけ）
   - `contracts/causes/review_settled.json`（新設）
   - `contracts/schemas/causes.schema.json`
   - `contracts/templates/design-pr-review.json`
@@ -232,7 +234,7 @@
   - `tests/progress/test_plan_consult.py`
   - `tests/route/test_templates.py`
 - **前提:** #5198 が `main` へマージされ、スプリントのブランチへ取り込んである（関連リンクの前提の PR）。取り込んでいなければ、この単位の対象ファイルの多くがまだ無い
-- **変更内容:** 詳細設計書の「工程の続け方」の節のとおり、`run_failed.py` の `_choices`・`recovery_of` が `ask_source`・`recommended`・`settings_writable` を出さず、選択肢を `round`（推奨）・`reopen`・`cancel` にして `deciders` を付ける。`required` を読めない停止でも選択肢を組み、打ち直してもレビューまで戻らない停止では `round` を載せずに最も後ろの戻し先の `reopen` を推奨にする。`_well_formed_gaps` は欠けの整数の `occurrence` を写し、`metrics.recovery.review` に止まったレビューの `--round-pool` の値と欠けの名前・発生回を載せる。`count_findings` は `undecided_finding`・`harm_unfixed` も数え、どちらかが残れば `sign_off` を偽にする。`recover.py` は `extend` と設定の読み書きを消し、`_checked_decision` が `--by`・`--via`・`--answer-id`・`--reason` の組を確かめる。`--via lane` では、計画の記録から `--answer-id` の回答を読み（`plan.recovery_answer`）、種類・対象・スプリントと工程と停止・回答者・選択肢と戻し先を照らし、照らせなければ `invalid` にする。#5198 の形で記録した回答は、`legacy_pending` で今のパーサーが受けるコマンドだけを `pending` に組み、済んだ操作を打ち直さず、設定を書き換える前の `extend` は設定を書き換えずに `round` と同じ手順で進める。cross-review は、残った欠けのどれにも `decide` が選択肢を返さない `incomplete` に停止理由 `review_settled` を付け、`routing._destination` は `on_cause` に行き先が無ければ `same_as` の `incomplete` の行き先を使う。`design-pr-review` の `review-fixed` は `review_settled` を設計の検査へ送る。`review_gaps.py` に `DECIDERS` を置き、`decisions_decide.BY` と `run_failed.BY` がそれを読む。`consult` に工程の続け方の形（`--stage`・`--stop`、`target: recovery`）を足す。手順書は、progress-tracking の節「延長ラウンドを使い切って止まった工程の続け方」と `approval-answer.md` の `stopped` の行を、設計書の決定 11 の判断の順へ書き換える
+- **変更内容:** 詳細設計書の「工程の続け方」の節のとおり、`run_failed.py` の `_choices`・`recovery_of` が `ask_source`・`recommended`・`settings_writable` を出さず、選択肢を `round`（推奨）・`reopen`・`cancel` にして `deciders` を付ける。`required` を読めない停止でも選択肢を組み、打ち直してもレビューまで戻らない停止では `round` を載せずに最も後ろの戻し先の `reopen` を推奨にする。`_well_formed_gaps` は欠けの整数の `occurrence` を写し、`metrics.recovery.review` に止まったレビューの `--round-pool` の値と欠けの名前・発生回を載せる。`count_findings` は `undecided_finding`・`harm_unfixed` も数え、どちらかが残れば `sign_off` を偽にする。`recover.py` は `extend` と設定の読み書きを消し、`_checked_decision` が `--by`・`--via`・`--answer-id`・`--reason` の組を確かめる。`--via lane` では、計画の記録から `--answer-id` の回答を読み（`plan.recovery_answer`）、種類・対象・スプリントと工程と停止・回答者・選択肢と戻し先を照らし、照らせなければ `invalid` にする。#5198 の形で記録した回答は、`legacy_pending` で今のパーサーが受けるコマンドだけを `pending` に組み、済んだ操作を打ち直さず、設定を書き換える前の `extend` は設定を書き換えずに `round` と同じ手順で進める。cross-review は、残った欠けのどれにも `decide` が選択肢を返さない `incomplete` に停止理由 `review_settled` を付け（`drive._summary`）、残った欠けを `journal.record_settled` で行 `settled`（見送りの区分 `gate`）にしてから MVV の記録を書く。停止理由の表の読み込み（`causes._rows_of`）は `same_as` を `CauseRow` の欄として読み、`same_as` が表に無い種類を指せば表の誤りとして断る。`routing._destination` は `on_cause` に行き先が無ければ `same_as` の `incomplete` の行き先を使う。`design-pr-review` の `review-fixed` は `review_settled` を設計の検査へ送る。`review_gaps.py` に `DECIDERS` を置き、`decisions_decide.BY` と `run_failed.BY` がそれを読む。`consult` に工程の続け方の形（`--stage`・`--stop`、`target: recovery`）を足す。手順書は、progress-tracking の節「延長ラウンドを使い切って止まった工程の続け方」と `approval-answer.md` の `stopped` の行を、設計書の決定 11 の判断の順へ書き換える
 - **満たす受け入れ条件:** 7、20、21、22、23、24
 - **進め方:** 最初に受け入れ条件 24 の #5198 の今のテスト（`sign_off` の判定と `pending` の続きのコマンド）が通ることを確かめる。続けて失敗するテスト（`metrics.recovery` に `ask_source` と `extend` が無く `round` が 1 番目、`--choice extend`・`--via chat` が引数の誤り、レーンの conductor の `cancel` が `invalid`、`consult` の工程の続け方の形が `target: recovery` で開き指摘の形と混ぜると断る、`round` の打ち直しで `.ndf/review.json` が変わらない、工程が出す停止の記録だけから `decide` を組んで再開できる、`undecided_finding` が残る停止で `sign_off` が偽、計画に無い回答・別の停止の回答・別の選択肢の回答で `recover --via lane` が `invalid`、旧い形の記録から廃止した引数を組まない、判断の残らない `review-fixed` が `review_settled` で設計の検査へ進む）→ 通す最小実装 → 整理。手順書の部分はテスト駆動を適用しない（Task 11 と同じ）。消す `recover.py` の関数は、`git grep` で呼び出し元が `recover.py` だけであることを確かめてから消す
 

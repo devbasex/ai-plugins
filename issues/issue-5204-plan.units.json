@@ -294,13 +294,22 @@
         "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_request",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_consult_parser",
+        "plugins/ndf/src/ndf/contracts/routing.py::_destination",
+        "plugins/ndf/src/ndf/contracts/causes.py::CauseRow",
+        "plugins/ndf/src/ndf/contracts/causes.py::_rows_of",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.record_settled",
+        "plugins/ndf/contracts/causes/review_settled.json",
+        "plugins/ndf/contracts/schemas/causes.schema.json",
+        "plugins/ndf/contracts/templates/design-pr-review.json",
         "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
         "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
         "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
         "plugins/ndf/skills/progress-tracking/SKILL.md",
         "plugins/ndf/skills/development-workflow/references/approval-answer.md",
         "plugins/ndf/tests/progress/test_recover.py",
-        "plugins/ndf/tests/progress/test_plan_consult.py"
+        "plugins/ndf/tests/progress/test_plan_consult.py",
+        "plugins/ndf/tests/route/test_templates.py"
       ],
       "lines": 650,
       "criteria": [
