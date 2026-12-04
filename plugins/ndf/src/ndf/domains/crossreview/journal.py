@@ -29,7 +29,7 @@ from ndf.domains.crossreview.raised_decide import (
     nonblank_text as _text,
     unlower as _unlower,
 )
-from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, REDLINE_ITEMS, UNPINNED
+from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, UNPINNED
 from ndf.domains.records import jsonl
 from ndf.domains.records.mvv_decide import BY_HANDED, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
 
@@ -51,7 +51,7 @@ CHECK = criteria_decide.CHECK
 # 直さずに残す指摘の欄（#3780）
 PARKED = leftover_decide.PARKED
 # 指摘がプロジェクト MVV に反するときの欄のうち、手元の状態ファイルだけに持つもの（#4076。記録のコメントにも載せる欄は
-# `report_decide.MARKS`、必ず人の承認が要る操作に当たるかの欄は `finish_decide.REDLINE`）。識別子は、どの MVV かを表す文字列である
+# `report_decide.MARKS`）。識別子は、どの MVV かを表す文字列である
 # MVV が変わって外した判定の並び（追記だけ）
 HISTORY = "mvv_history"
 # 見送ったときの MVV の識別子
@@ -127,8 +127,8 @@ def _post_place(places: Sequence[Mapping[str, Any]], touched: leftover_decide.To
 
 
 def _blocking(row: dict[str, Any]) -> bool:
-    """修正担当へ渡し、収束を止める指摘か（必ず人の承認が要る操作に当たる指摘は、重さによらず偽）。"""
-    return not row.get(fin.REDLINE) and criteria_decide.blocking(criteria_decide.severity_of(row.get("severity")))
+    """修正担当へ渡し、収束を止める指摘か。"""
+    return criteria_decide.blocking(criteria_decide.severity_of(row.get("severity")))
 
 
 def _made_by_ndf(row: Mapping[str, Any]) -> bool:
@@ -151,25 +151,18 @@ def _unpin(row: dict[str, Any]) -> None:
 
 def _unclassify(row: dict[str, Any]) -> None:
     """前の MVV で決めた判定を外して履歴に残す。終わり方は変えない。"""
-    old = {k: row[k] for k in (JUDGED, MVV, REDLINE_ITEMS, "outcome", SKIPPED_MVV) if k in row}
+    old = {k: row[k] for k in (JUDGED, MVV, "outcome", SKIPPED_MVV) if k in row}
     row[HISTORY] = [*store.list_of(row, HISTORY), old]
     _unpin(row)
-    for key in (MVV, fin.REDLINE, REDLINE_ITEMS, JUDGED):
+    for key in (MVV, JUDGED):
         row.pop(key, None)
 
 
 def _classify(row: dict[str, Any], item: dict[str, Any], named: str, items: Sequence[str], mvv: Optional[str]) -> None:
-    """相手役が `item` で挙げた MVV の項目 `named` を指摘 `row` に残す。挙げた項目は、言われた順によらず `items`（MVV の項目）の順に並べる。
-    必ず人の承認が要る操作が 1 つでもあれば、`Value` などの項目より優先して重さの固定を外す。"""
-    held = {named, row.get(MVV), *store.list_of(row, REDLINE_ITEMS)}
+    """相手役が `item` で挙げた MVV の項目 `named` を指摘 `row` に残す。前に残した項目と今回の項目のうち、`items`（MVV の項目）の
+    順で先のものを残す。"""
+    held = {named, row.get(MVV)}
     found = [i for i in items if i in held]
-    redlines = [i for i in found if criteria_decide.redline(i)]
-    if redlines:
-        _unpin(row)
-        # 人の承認を待つ指摘は直さずに残さない（#3780）
-        row.pop(PARKED, None)
-        row |= {MVV: redlines[0], fin.REDLINE: True, REDLINE_ITEMS: redlines, JUDGED: mvv}
-        return
     severity = criteria_decide.severity_of(row.get("severity"))
     pinned = [criteria_decide.at_least_blocking(s) for s in (severity, criteria_decide.severity_of(item.get("severity")))]
     row.setdefault(UNPINNED, severity)
@@ -185,18 +178,14 @@ def _keep_heavier(row: dict[str, Any], raised: Optional[str]) -> None:
         row[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(row[UNPINNED]), raised)
 
 
-def _skip_is_void(row: dict[str, Any], named: Optional[str], mvv: Optional[str]) -> bool:
-    """出し直された見送り済みの指摘を、判定し直すか。別の MVV での見送りと、必ず人の承認が要る操作と今回初めて言われた
-    指摘（修正担当が見送りを決められない）が当たる。"""
-    if row.get("outcome") != fin.SKIPPED:
-        return False
-    redline = criteria_decide.redline(named) and not row.get(fin.REDLINE)
-    return redline or not _same_mvv(row.get(SKIPPED_MVV), mvv)
+def _skip_is_void(row: dict[str, Any], mvv: Optional[str]) -> bool:
+    """出し直された見送り済みの指摘を、判定し直すか。別の MVV での見送りが当たる。"""
+    return row.get("outcome") == fin.SKIPPED and not _same_mvv(row.get(SKIPPED_MVV), mvv)
 
 
 def _judged_items(marks: Mapping[str, Any], items: Sequence[str]) -> list[str]:
     """前の実行が残した判定 `marks`（`report_decide.MARKS` の欄）の項目のうち、`items`（MVV の項目）にあるもの。"""
-    return [i for i in (marks.get(MVV), *store.list_of(marks, REDLINE_ITEMS)) if criteria_decide.mvv_item(i, items)]
+    return [i for i in (marks.get(MVV),) if criteria_decide.mvv_item(i, items)]
 
 
 def _restore(row: dict[str, Any], c: prior_decide.Carried, items: Sequence[str], mvv: Optional[str]) -> bool:
@@ -292,15 +281,14 @@ def _merged_parking(row: Mapping[str, Any], found: Collection[str]) -> Optional[
     if leftover_decide.FROM_UNKNOWN not in found:
         return leftover_decide.PARKED_BASE
     protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
-    return None if row.get(fin.REDLINE) or protected else leftover_decide.PARKED_UNKNOWN
+    return None if protected else leftover_decide.PARKED_UNKNOWN
 
 
 class FindingJournal:
     """指摘のジャーナル（id から行の辞書。状態ファイルの findings に並べる形のまま持つ）と、その規則。
 
     指摘はキーで重ねず、見送り済みの指摘は出し直されても扱わず、直した指摘が戻れば未解決へ戻す。MVV が変わった後に出し直された
-    指摘は、見送り済みでも今の MVV で判定し直す。必ず人の承認が要る操作に当たる指摘は、修正担当へ渡さず、収束も止めずに、
-    未解決のまま残す（#4076）。
+    指摘は、見送り済みでも今の MVV で判定し直す。
     """
 
     def __init__(self, rows: Sequence[Any] = ()):
@@ -367,12 +355,12 @@ class FindingJournal:
             if known is None:
                 fid = self._next_id(round_no)
                 row = _journal_row(fid, round_no, text, item.get("by"), key, _text(item.get("section")))
-                known = self.rows[fid] = row | _raised(item, named)
+                known = self.rows[fid] = row | _raised(item)
                 by_key[key] = known
                 fresh.append(fid)
             else:
                 revived = len(self.revived)
-                self._raised_again(known, item, round_no, named, mvv)
+                self._raised_again(known, item, round_no, mvv)
                 fresh += self.revived[revived:]
             self._classify_by_mvv(known, item, named, items, mvv, (unknown, unexplained))
             if parked and PARKED not in known:
@@ -380,7 +368,7 @@ class FindingJournal:
             if isinstance(item.get("by"), str):
                 known[RAISERS] = list(dict.fromkeys([*store.list_of(known, RAISERS), item["by"]]))
             # このラウンドの報告だけを重ねた重さ（効果指標。#2944）
-            reported = _raised(item, named)["severity"]
+            reported = _raised(item)["severity"]
             seen = this_round.setdefault(str(known["id"]), {"severity": reported})
             _keep_heavier(seen, reported)
             if named is not None and known.get("by") != BY_NDF:
@@ -389,7 +377,7 @@ class FindingJournal:
             same.setdefault(str(known["id"]), []).append(item)
         self._move_unparked(unparked, same, round_no)
         back = set(self.revived[before:])
-        self.fresh = [fid for fid in dict.fromkeys(fresh) if _askable(self.rows[fid], same[fid], items, fid in back)]
+        self.fresh = [fid for fid in dict.fromkeys(fresh) if _askable(self.rows[fid], same[fid], fid in back)]
         self.raised_ids, self._arrived, self._reports = list(same), frozenset(fresh), same
         self._round = round_no
         self.warnings = _mvv_warnings(round_no, unknown, unexplained)
@@ -430,17 +418,17 @@ class FindingJournal:
             if "path" in best:
                 self._moved[fid] = places
 
-    def _raised_again(self, known: dict[str, Any], item: dict[str, Any], round_no: int, named: Optional[str], mvv: Optional[str]) -> None:
+    def _raised_again(self, known: dict[str, Any], item: dict[str, Any], round_no: int, mvv: Optional[str]) -> None:
         """既にある指摘が出し直されたとき。前の MVV での判定は外し、直した指摘と、判定し直す見送り（`_skip_is_void`）は
         未解決へ戻し、重要度は下げた後の値と既にある値の重い方を残す（重さを固定した指摘は、固定する前の重さも同じに残す）。
         1 文は既にある行に無いときだけ足し、元の重要度は行が既に持つときだけ重い方へ更新する（#4014 の決定 4）。保護の種類は
         行の値に今回の値を足す。判定役の確認で下げたままの指摘の重要度は変えず（下げた扱いの解除は先に `_unlower` が行う）、
         下げた扱いを抜けた指摘に保護の種類が付けば元へ戻す（`_restore_lowered`。#4363）。直さずに残していた指摘が、変えた行に
         よらず進むもの（critical・保護の対象）になれば、線引きをしないラウンドでもここで `parked` を外す（#3780）。"""
-        new = _raised(item, named)
+        new = _raised(item)
         if known.get(JUDGED) not in (None, mvv):
             _unclassify(known)
-        if known.get("outcome") == fin.FIXED or _skip_is_void(known, named, mvv):
+        if known.get("outcome") == fin.FIXED or _skip_is_void(known, mvv):
             self._revive(known, new, _text(item.get("section")), round_no)
         _protect(known, new.get(PROTECT))
         _raise_severity(known, new)
@@ -561,8 +549,7 @@ class FindingJournal:
     def park_merged(self, fids: Sequence[str], where: Callable[[Mapping[str, Any]], str]) -> list[str]:
         """直前の `enter` で出た指摘 `fids` のうち、出し直しのどの位置も PR の変更を指さない未解決の指摘に `parked` を付け、
         その id を返す（#4850 の決定 8）。`where` は指摘の位置の帰属（`leftover_decide` の FROM_*）。帰属を判定できない指摘のうち
-        人の承認が要るもの（`redline`）と保護の種類を持つもの（`criteria_decide.protect_kinds`）は残さない（残すと次の工程への
-        進行を止められない）。"""
+        保護の種類を持つもの（`criteria_decide.protect_kinds`）は残さない（残すと次の工程への進行を止められない）。"""
         parked: list[str] = []
         for fid in fids:
             row = self.rows[fid]
@@ -680,8 +667,7 @@ class FindingJournal:
             # スレッドの無い指摘の id（`p-<元の id>`）は別の保存先の違う指摘とも重なるので、同じ本文の行だけに判定を重ねる
             known = by_key.get(key) or (self.rows.get(c.id) if c.comment is not None else None)
             if known is not None:
-                place = _located({"path": c.path, "line": c.line}) | {"section": _text(c.section)}
-                if self.merge_marks(str(known["id"]), c._asdict(), items, mvv, place):
+                if self.merge_marks(str(known["id"]), c._asdict(), items, mvv):
                     self.merged.append(str(known["id"]))
                 continue
             if c.parked:
@@ -701,31 +687,18 @@ class FindingJournal:
         self.warnings = [_unknown_items("引き継いだ指摘", unknown)] if unknown else []
         return added
 
-    def merge_marks(
-        self, fid: str, marks: Mapping[str, Any], items: Sequence[str], mvv: Optional[str], place: Optional[Mapping[str, Any]] = None
-    ) -> bool:
+    def merge_marks(self, fid: str, marks: Mapping[str, Any], items: Sequence[str], mvv: Optional[str]) -> bool:
         """前の実行が残した保護の種類（`marks` の `protect`）と、MVV の判定のうち今回と同じ MVV `mvv` でのものを、既にある指摘
-        `fid` に重ねる。変わったら真。保護の種類は MVV によらず重ねる。
-
-        閉じた指摘は、必ず人の承認が要る操作と今回初めて分かったときだけ未解決へ戻す。`place`（位置とセクション）があれば別の場所で
-        見つかった再発として戻し（`_revive`）、無ければ開いたままの同じスレッドの指摘として、スレッドを持ったまま戻す。"""
+        `fid` に重ねる。変わったら真。保護の種類は MVV によらず重ねる。閉じた指摘には MVV の判定を重ねない。"""
         row = self.rows[fid]
         protected = _inherit_protect(row, marks.get(PROTECT))
         named = _judged_items(marks, items)
-        if not named or mvv is None or marks.get(JUDGED) != mvv or row.get("by") == BY_NDF:
+        closed = row.get("outcome") != fin.UNRESOLVED
+        if closed or not named or mvv is None or marks.get(JUDGED) != mvv or row.get("by") == BY_NDF:
             return protected
         before = dict(row)
-        closed = row.get("outcome") != fin.UNRESOLVED
-        known = bool(row.get(fin.REDLINE)) and row.get(JUDGED) == mvv
-        if closed and (known or not any(criteria_decide.redline(i) for i in named)):
-            return protected
         if row.get(JUDGED) not in (None, mvv):
             _unclassify(row)
-        if closed and place is not None:
-            self._revive(row, dict(place), place.get("section"), 0)
-        elif closed:
-            self.reopen([fid])
-            row.pop(SKIPPED_MVV, None)
         for item in named:
             _classify(row, {}, item, items, mvv)
         return protected or before != row
@@ -746,8 +719,8 @@ class FindingJournal:
         return [f for f in self.rows.values() if f.get("outcome") == fin.UNRESOLVED and _blocking(f) and not f.get(PARKED)]
 
     def recheck_rows(self) -> list[dict[str, Any]]:
-        """相手役に確かめ直させる指摘。修正担当へ渡す指摘のうち、NDF が機械の確かめで作ったものを除く（必ず人の承認が要る操作に
-        当たる指摘と直さずに残す指摘は `handable` が除く。#4850 の不変条件 I7）。"""
+        """相手役に確かめ直させる指摘。修正担当へ渡す指摘のうち、NDF が機械の確かめで作ったものを除く（直さずに残す指摘は
+        `handable` が除く。#4850 の不変条件 I7）。"""
         return [f for f in self.handable() if not _made_by_ndf(f)]
 
     def apply_resolved(
@@ -778,8 +751,7 @@ class FindingJournal:
         `mvv` は修正担当を起動したときの MVV の識別子（分からなければ None）で、見送りに残す。見送りの区分（`defer`）は知っている
         値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
 
-        NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）と、必ず人の承認が要る操作に当たる指摘（人の承認を待つ）への
-        結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
+        NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
         送り直した後に直したへ戻るためである（#4109）。"""
         texts = {h.id: h.text for h in handed}
         taken = []
@@ -789,7 +761,7 @@ class FindingJournal:
             fid = str(item.get("id"))
             reason = _text(item.get("reason"))
             row = self.rows.get(fid)
-            if row is not None and (row.get("by") == BY_NDF or row.get(fin.REDLINE)):
+            if row is not None and row.get("by") == BY_NDF:
                 row[FIXER_REASON] = reason
                 continue
             taken.append(item)
@@ -817,11 +789,10 @@ class FindingJournal:
                 self.rows[fid] |= {"outcome": fin.UNRESOLVED, "reason": None}
 
     def restore_fixed(self, fids: Sequence[str]) -> None:
-        """送れずに未解決へ戻した指摘を、送り直せた後に直したへ戻す（未解決のままの行だけ。必ず人の承認が要る操作に当たる
-        指摘は、承認を待つまま残す）。"""
+        """送れずに未解決へ戻した指摘を、送り直せた後に直したへ戻す（未解決のままの行だけ）。"""
         for fid in fids:
             row = self.rows.get(fid)
-            if row is not None and row.get("outcome") == fin.UNRESOLVED and not row.get(fin.REDLINE):
+            if row is not None and row.get("outcome") == fin.UNRESOLVED:
                 row |= {"outcome": fin.FIXED, "reason": None}
 
     def findings(self) -> tuple[fin.Finding, ...]:
@@ -834,7 +805,6 @@ class FindingJournal:
                 _text(f.get("reason")),
                 criteria_decide.severity_of(f.get("severity")),
                 _text(f.get(MVV)),
-                bool(f.get(fin.REDLINE)),
                 f.get("by") == BY_NDF,
                 _text(f.get(REVIEW_DEFER)),
                 bool(f.get(PARKED)),

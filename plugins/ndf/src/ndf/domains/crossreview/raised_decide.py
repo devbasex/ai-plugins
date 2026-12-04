@@ -45,13 +45,13 @@ def located(item: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def raised_of(item: dict[str, Any], named: Optional[str] = None) -> dict[str, Any]:
-    """相手役の 1 件（反する MVV の項目は `named`）から、行に足す位置・下げた後の重要度（`severity`）・元の重要度
+def raised_of(item: dict[str, Any]) -> dict[str, Any]:
+    """相手役の 1 件から、行に足す位置・下げた後の重要度（`severity`）・元の重要度
     （`raised_severity`。尺度に無い・無いときは null）・起きることの 1 文（`impact`）・保護の種類（`protect`）。後の 2 つは
     あるときだけ持つ。#4014・#4363"""
     raised = criteria_decide.severity_of(item.get("severity"))
     out = place_of(item)
-    effective = criteria_decide.effective_severity(raised, item.get("impact"), redline=criteria_decide.redline(named))
+    effective = criteria_decide.effective_severity(raised, item.get("impact"))
     out |= {"severity": effective, criteria_decide.RAISED_SEVERITY: raised}
     impact = nonblank_text(item.get("impact"))
     if impact is not None:
@@ -91,36 +91,32 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
     return before != row
 
 
-def other_content(row: Mapping[str, Any], item: Mapping[str, Any], named: Optional[str], *, line: bool = False) -> bool:
-    """出し直し `item`（反する MVV の項目は `named`）が重い報告で、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら
+def other_content(row: Mapping[str, Any], item: Mapping[str, Any], *, line: bool = False) -> bool:
+    """出し直し `item` が重い報告で、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら
     行の番号も）が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。#4363"""
-    new = raised_of(dict(item), named)
+    new = raised_of(dict(item))
     if not criteria_decide.blocking(new["severity"]):
         return False
     told = {**new, "text": str(item["text"]).strip(), "section": nonblank_text(item.get("section"))}
     return any(told.get(k) != row.get(k) for k in ("text", "impact", "path", "section", *(("line",) if line else ())))
 
 
-def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], items: Sequence[str], back: bool) -> bool:
+def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: bool) -> bool:
     """新しく出たか戻った行 `row` を判定役へ渡す候補にするか。`reports` はこのラウンドのその指摘の出し直し、`back` は戻った行。
 
     戻った行は 1 文を今回のものに置き換える。今回の 1 文が無ければ前の 1 文と重さを持ち続けるが、渡さない（前の経路の
     1 文で下げないため）。保護の種類を挙げた報告があるか、行と内容の違う重い報告がある指摘も、1 つの否定でほかの報告まで
-    下げないように渡さない。必ず人の承認が要る操作の行は `verify_decide.select` が除く。#4363"""
+    下げないように渡さない。#4363"""
     if back:
         told = next((t for i in reports if (t := nonblank_text(i.get("impact")))), None)
         if told is None:
             return False
         row["impact"] = told.strip()
-    return not any(
-        criteria_decide.protect_of(i.get(PROTECT)) or other_content(row, i, criteria_decide.mvv_item(i.get("mvv"), items), line=True)
-        for i in reports
-    )
+    return not any(criteria_decide.protect_of(i.get(PROTECT)) or other_content(row, i, line=True) for i in reports)
 
 
 def unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, Any]], items: Sequence[str]) -> None:
-    """判定役の確認で下げた指摘のうち、このラウンドの出し直し `raised` のどれかが保護の種類か、MVV の項目か必ず人の承認が
-    要る操作を挙げたもの、または内容の違う重い報告（`other_content`）のものは、下げた扱いを解除する。内容の違う重い報告が
+    """判定役の確認で下げた指摘のうち、このラウンドの出し直し `raised` のどれかが保護の種類か、MVV の項目を挙げたもの、または内容の違う重い報告（`other_content`）のものは、下げた扱いを解除する。内容の違う重い報告が
     あれば、重要度を元の重要度（最低 major）へ戻す。本文と位置は行のまま変えない。
 
     重要度を重ねる前に解除するので、同じラウンドのほかの出し直しの重要度は、処理の順によらず重ねられる。分類は
@@ -132,7 +128,7 @@ def unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, 
             continue
         row = by_key[key]
         named = criteria_decide.mvv_item(item.get("mvv"), items)
-        differs = other_content(row, item, named)
+        differs = other_content(row, item)
         if differs or named is not None or criteria_decide.protect_of(item.get(PROTECT)):
             row[CHECK] |= {criteria_decide.LOWERED: False, UNLOWERED: True}
         if differs:

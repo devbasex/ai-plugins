@@ -45,7 +45,7 @@
 | `invalid` | 読めない・呼び出しの誤り・結果の形の誤り | validation | 2（unreadable） | conductor | — | — |
 | `limit` | 組んだ本文が GitHub の本文の長さの上限を超え、何も書かずに止まった。outputs.excess の文字数が収まるまで、items の chars の大きい PR の本文を縮めて打ち直す | validation | 1（failed） | human | — | — |
 | `merge_method` | マージの方式がマージ先のブランチで許されていない | configuration | 1（failed） | human | — | — |
-| `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（redline・deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
+| `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
 | `mvv_unresolved` | プロジェクト MVV に反する指摘か、PR が足した MVV の根拠の記述の誤りが残った。または、根拠の記述を確かめられなかった（欠けは結果の outputs.gaps にある） | runtime | 1（failed） | conductor | — | — |
 | `needs_human` | 判断の呼び出しの回答が 2 回とも形に合わなかった | runtime | 1（failed） | human | — | — |
 | `no_question` | 回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す | validation | 3（precondition） | step | — | — |
