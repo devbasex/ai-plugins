@@ -329,6 +329,24 @@ def test_d6_registry_lock_waits_are_bounded_by_the_gate(world, monkeypatch):
     assert waits[:2] == [14.0, 11.0] and None in waits[2:]
 
 
+def test_d6_only_a_bounded_fetch_counts_the_post_limit_from_the_send(world, monkeypatch):
+    # 送り始めてから数え直すのは期限のある取得だけ。ラッパーの見回り（期限の無いゲート）は往復全体を 1 つで縛る
+    seen = []
+    real = claude_usage.refresh_oauth
+
+    def spy(*a, restart=False, **k):
+        seen.append(restart)
+        return real(*a, restart=restart, **k)
+
+    monkeypatch.setattr(claude_usage, "refresh_oauth", spy)
+    _add(world, "work1", _oauth(expires=NOW - 10))
+    _add(world, "work2", _oauth(expires=NOW - 10))
+    _all(world, ["work1"], _Api(), _Clock(NOW), _Clock(START))
+    target = accounts.FetchTarget(world["store"], "work2", "g1")
+    accounts.fetch_usage(target, NOW, True, accounts.FetchGate(), accounts.FetchOptions(_Api(), _Clock(NOW)))
+    assert seen == [True, False]
+
+
 # ---------------------------------------------------------------- FetchGate の期限
 
 

@@ -100,7 +100,7 @@ class Fetcher:
         self.jobs.put(None)
         self.gate.close()
         if self.thread is not None:
-            self.thread.join(accounts.fetch_wait())
+            self.thread.join(accounts.fetch_wait(bounded=False))  # 見回りの取得は期限の無いゲートで打つ
 
 
 class FetchSteps:

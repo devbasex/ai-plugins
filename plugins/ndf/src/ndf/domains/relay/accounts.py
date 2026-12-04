@@ -33,7 +33,7 @@ import httpx
 from ndf.adapters import claude_usage, http
 from ndf.contracts import facts, limits
 from ndf.core import places
-from ndf.domains.relay import account_decide, account_dir, account_registry, signals
+from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, signals
 
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
@@ -328,13 +328,14 @@ def fetch_lock(store: Path, name: str, wait: float) -> Iterator[bool]:
         yield got
 
 
-def fetch_wait() -> float:
-    """登録・削除のコマンドが取得の排他を待つ上限（1 回の取得が排他を持つ最長）。
+def fetch_wait(bounded: bool = True) -> float:
+    """1 回の取得が取得の排他を持つ最長。`bounded` は期限のある取得（`fetch_fresh_all`）も待つか。
 
-    更新の POST は接続までと、送り始めてからの 2 つを `relay.oauth-refresh` で縛るので 2 つ分を見込む。
+    登録・削除のコマンドは、どちらの取得とも排他を取り合うので既定（真）で待つ。ラッパーの終わりは自分の見回りの
+    取得（期限の無いゲート）だけを待つので偽で呼ぶ。更新の POST の最長は `account_files.refresh_post_max`。
     """
-    http_s, refresh_s = limits.seconds("relay.usage-http"), limits.seconds("relay.oauth-refresh")
-    return http_s * 2 + refresh_s * 2 + limits.seconds("claude-accounts.lock") * 4
+    http_s = limits.seconds("relay.usage-http")
+    return http_s * 2 + account_files.refresh_post_max(bounded) + limits.seconds("claude-accounts.lock") * 4
 
 
 def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
@@ -850,7 +851,9 @@ def _refresh(
             held.callback(f.gate.end_write)  # 保存の後に（成功でも失敗でも）放す
             return None
 
-        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), limits.seconds("relay.oauth-refresh"), f.transport, on_start)
+        refresh_s = limits.seconds("relay.oauth-refresh")
+        # 送り始めてから数え直すのは期限のある取得だけ（決定 6 の段階 5）。ラッパーの見回りは往復全体を 1 つで縛る
+        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), refresh_s, f.transport, on_start, restart=f.gate.bounded)
         if got == "skipped":
             return REFRESH_HALTED, None  # POST を始めなかった。認証ファイルも保留も書かない
         return _refresh_end(f, begun, got, new)

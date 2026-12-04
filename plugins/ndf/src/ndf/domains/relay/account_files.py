@@ -18,10 +18,22 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Optional, Protocol, Union
 
+from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
+
+
+def refresh_post_max(bounded: bool) -> float:
+    """トークンの更新の POST 1 回の最長の秒（更新の側と、更新の排他・取得の排他を待つ側が同じ値を使う）。
+
+    期限のある取得（#5215 の `fetch_fresh_all`）の POST は、接続までと送り始めてからを別に `relay.oauth-refresh` で
+    縛るので 2 つ分（決定 6 の段階 5）。ラッパーの見回りの POST は往復全体を 1 つで縛る。
+    """
+    return limits.seconds("relay.oauth-refresh") * (2 if bounded else 1)
+
+
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
 
