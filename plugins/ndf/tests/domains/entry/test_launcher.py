@@ -304,13 +304,23 @@ def test_same_version_goes_to_the_install_source_from_both_entries(ndf_cli, worl
     for module in (direct, installed):
         module.parent.mkdir(parents=True, exist_ok=True)
         module.write_text("")
+    # uv のリンク方式（UV_LINK_MODE=symlink）: site-packages のファイルは wheel のキャッシュへのリンクで、記録は site-packages に残る
+    wheel = tmp / "uv-cache" / "wheels" / "ndf_cli" / "__init__.py"
+    wheel.parent.mkdir(parents=True)
+    wheel.write_text("")
+    linked_site = tmp / "linked" / "lib" / "python3.12" / "site-packages"
+    linked = linked_site / "ndf_cli" / "__init__.py"
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(wheel)
+    (linked_site / "ndf_cli-1.0.0.dist-info").mkdir()
+    (linked_site / "ndf_cli-1.0.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": (trial / "cli").as_uri()}))
     calls = []
     monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
     monkeypatch.chdir(project)
-    for module in (direct, installed):
+    for module in (direct, installed, linked):
         monkeypatch.setattr(ndf_cli, "__file__", str(module))
         ndf_cli.main(["--version"], env)
-    assert [c[0] for c in calls] == [str(trial / "bin" / "ndf")] * 2
+    assert [c[0] for c in calls] == [str(trial / "bin" / "ndf")] * 3
 
 
 def test_digest(ndf_cli, tmp_path):

@@ -16,7 +16,7 @@ LAUNCHER_REL = Path("cli/src/ndf_cli/__init__.py")
 def launcher_hint(root: Path, digest: str | None, name: str, version: str) -> str | None:
     """`digest`（`_run` が環境から外した `NDF_LAUNCHER_DIGEST` の値。無ければ None）がプラグインのランチャーと違えば入れ直しの 1 行。
 
-    `name`・`version` は、起動のときに読んだ `plugin.json` の値（`PluginIdentity`）を受け取り、読み直さない。
+    `name`・`version` は、起動のときに読んだプラグインの定義の値（`PluginIdentity`）を受け取り、読み直さない。
     """
     if digest is None:
         return None

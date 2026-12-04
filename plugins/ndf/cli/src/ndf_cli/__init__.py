@@ -74,7 +74,10 @@ def pick(roots: Iterable[Path], prefer: Callable[[], Path | None] | None = None)
 
 
 def origin(module: Path) -> Path | None:
-    """このランチャーの入れ元のプラグインルート。`module` は解決済みの自分のファイル。
+    """このランチャーの入れ元のプラグインルート（実体のパス）。`module` はリンクをたどる前の自分のファイルの絶対パス。
+
+    uv のリンク方式（`UV_LINK_MODE=symlink`）で入れると、`site-packages` の中のファイルは wheel のキャッシュへのリンクになる。
+    入れ元の記録は `site-packages` に置かれるので、リンクをたどる前の置き場から探す。
 
     プラグインのディレクトリから直に打ったときは `<ルート>/cli/src/ndf_cli/__init__.py` の `<ルート>`。
     `uv tool install` で入れたときは、uv が残す `ndf_cli-*.dist-info/direct_url.json` の `file://<ルート>/cli` の `<ルート>`。
@@ -82,7 +85,7 @@ def origin(module: Path) -> Path | None:
     """
     package = module.parent
     if package.parent.name == "src" and package.parent.parent.name == "cli":
-        return package.parent.parent.parent
+        return package.parent.parent.parent.resolve()
     for info in sorted(package.parent.glob("ndf_cli-*.dist-info")):
         data = _json_dict(info / "direct_url.json")
         url = data.get("url") if data else None
@@ -359,7 +362,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ)
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
     # 同じバージョンが並ぶときは入れ元を選ぶ（試用の版から入れたとき、入れる前も後も同じ導入へ渡すため）
-    chosen = pick(candidates(environ, Path.cwd()), prefer=lambda: origin(Path(__file__).resolve()))
+    chosen = pick(candidates(environ, Path.cwd()), prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
         searched = f"{_claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{_codex_dir(environ) / 'plugins' / 'cache'}"
         print(
