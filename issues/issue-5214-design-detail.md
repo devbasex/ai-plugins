@@ -11,7 +11,7 @@
 | 用語 | 意味 |
 | --- | --- |
 | 方針の項目 | Claude Code の管理の源（サーバー管理設定・MDM の方針・管理の設定のファイル）が持つ設定の項目（Claude Code の説明の policy key）。キーは `enabledPlugins` に限らず、源の扱いを決める 2 つのキー（`wslInheritsWindowsSettings`・`managedSourcesBehavior`）を除くどれでもよい。Claude Code は、既定（`managedSourcesBehavior` が `first-wins`）では方針の項目を 1 つでも持つ最も上の源だけを使う。管理者が `managedSourcesBehavior` を `merge` にすると、方針の項目を持つすべての源を組み合わせる（[管理の源の組み合わせ方](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources)）。ランチャーは両方を扱う（「ランチャー」の `enabled_claude` の箇条）。ファイルが無い源と、その 2 つのキーしか持たない源は、方針の項目を持たない |
-| `relay.root` の向け直し | 11.2 までの中継の処理。`relay.root` は、古いエントリポイント（`relay.py`）が呼ぶプラグインルートのパスを 1 行で持つファイルである。指す先が無くなったときや、プラグインが新しいバージョンになったときに、`relay.root` を新しいプラグインルートへ書き換える。SessionStart（`_follow_relay`）と、ラッパーが大きな版上げで止まるとき（`_stop_for_major`）が `relay/install.py` の `follow` で行う。この設計では `relay.root` を置かないので、向け直しは要らなくなり、両方から外す |
+| `relay.root` の向け直し | `relay.root` を、新しいプラグインルートへ書き換える処理。`relay.root` は、古いエントリポイント（`relay.py`）が呼ぶプラグインルートのパスを 1 行で持つファイルである。11.2 までは、2 つの経路で書き換えていた。1 つは `relay.py` 自身で、指す先が無くなったときに、同じ親の下の最も新しいバージョンのプラグインルートへ書き換えていた。もう 1 つは SessionStart（`_follow_relay`）と、ラッパーが大きな版上げで止まるとき（`_stop_for_major`）で、新しいバージョンへの切り替えのときに `relay/install.py` の `follow` で書き換えていた。この設計では `relay.root` を廃止する。`relay.py` は置かなくなり、片付けで消す（自身の書き換えの経路も一緒に無くなる）。`_follow_relay` と `_stop_for_major` からは `follow` の呼び出しを削除する |
 
 ## 地図
 
