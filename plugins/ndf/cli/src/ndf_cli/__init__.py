@@ -232,9 +232,7 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
             if not isinstance(item, dict) or not isinstance(item.get("installPath"), str):
                 continue
             project_path = item.get("projectPath")
-            applies = item.get("scope") == "user" or (
-                isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents)
-            )
+            applies = item.get("scope") == "user" or (isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents))
             if applies and enabled_claude(key, files, sources):
                 found.append(Path(item["installPath"]))
     return found

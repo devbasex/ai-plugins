@@ -9,7 +9,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import pytest
 
 from ndf import cli, identity
 from ndf.domains.entry import cli as entry_cli
