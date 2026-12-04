@@ -102,11 +102,11 @@ flowchart LR
 | 置き場の `ndf` の持ち主の確かめ | uv を起動する前に、実行ファイルの置き場の `ndf` を確かめる。無い、uv の tool の `ndf-cli` が置いたもの（ツールの置き場の `ndf-cli` の環境の中を指す symlink）、古いエントリポイントの表のマーカーのある 11.x のシェルのスクリプト、のどれかなら進む。それ以外（利用者や別のパッケージが置いたもの）なら、何も変えずに `stopped`・`precondition` で止まり、そのパスと「NDF が置いたものではないので上書きしない」を理由に出す。`--force` は、この確かめを通った後にだけ付ける。devbase でない環境では、置き場を `uv tool dir`・`uv tool dir --bin` で uv に聞いてから確かめる（uv の起動が 2 回増える。導入のときだけである）（決定 10） |
 | 置き場の決め方 | 環境変数 `DEVBASE_SHELLRC_DIR` が空でなく、その値がディレクトリを指すなら、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin`、uv の管理の Python を `<そのディレクトリ>/.ndf/python` に置く。`<そのディレクトリ>/.ndf` は NDF が作り、持ち主の印 `<そのディレクトリ>/.ndf/owner.json` を置く。作るときは、印を入れた一時のディレクトリを `.ndf` の名前へ移すので、印の無い `.ndf` が途中で残らない。`.ndf` が既にあり、空なら印を置いて使う。中身があるのに印が無ければ、NDF のものではないので何も変えずに `stopped`・`precondition` で止まる。それ以外の環境は uv の既定（`uv tool dir`・`uv tool dir --bin`）のまま |
 | 打つコマンド | devbase では `uv tool install --force --managed-python <プラグインルート>/cli` を打ち、`UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR` と `UV_PYTHON_INSTALL_BIN=0` を子の環境にだけ入れる。`UV_PYTHON_INSTALL_BIN=0` は、uv が管理の Python の実行ファイルを `.ndf` の外（`~/.local/bin` など）へ置かないようにするためである。それ以外では `uv tool install --force <プラグインルート>/cli`（Python の選び方は uv の既定）。`<プラグインルート>` は、この `ndf self install` を動かしている導入済みのプラグインのディレクトリ（ローカルのパス）である。uv は `NDF_UV_BIN`、無ければ PATH の `uv` |
-| NDF が入れた Python の記録 | devbase だけ。記録は `<そのディレクトリ>/.ndf/python.json` で、`installed`（NDF が入れた Python）と `before`（入れる前からあったもの）を持つ。各要素は、`.ndf/python` の直下のディレクトリ（uv が Python の版ごとに作る）の名前と、その実体を表す番号（デバイスと inode）の組である。uv を起動する前に、`before` が無ければ今の一覧を `before` に書く。`before` が既にあれば、前の導入が記録を終える前に止まったので、書き直さずにそのまま使う。`uv tool install` が成功したら、今の一覧のうち `before` に無い組を `installed` に足し、`before` を消す。こうすると、途中で止まった導入が入れた Python も、打ち直した導入が記録する。利用者が前から入れていた Python は `before` にあるので、記録に入らない（決定 10） |
+| NDF が入れた Python の記録 | devbase だけ。記録は `<そのディレクトリ>/.ndf/python.json` で、`installed`（NDF が入れた Python）と `pending`（記録を終えていない導入）を持つ。`installed` の各要素は、`.ndf/python` の直下のディレクトリ（uv が Python の版ごとに作る）の名前と、その実体を表す番号（デバイスと inode）の組である。`pending` は、導入の識別子・始めた時刻・uv を起動する前の一覧（`before`）を持つ。uv を起動する前に `pending` を書き、uv が成功しても失敗しても、その直後に「記録の締め」を行う。記録の締めは、今の一覧のうち `before` に無い組を `installed` に足し、`pending` を消す。uv が失敗しても締めるので、失敗の後に利用者が入れた Python を次の導入が拾うことは無い。プロセスが強制終了されて `pending` が残ったときは、次の `install` と `uninstall` が、何かを変える前に同じ記録の締めを行う。そのため、中断した導入が入れた Python も、続く撤去で消せる。利用者が前から入れていた Python は `before` にあるので、記録に入らない（決定 10） |
 | 排他 | `install` と `uninstall` は、`.ndf` の持ち主の確かめ・uv の起動・`ndf.sh` の設置と撤去・片付けの全体を 1 つの錠（devbase では `.ndf` の外の `<そのディレクトリ>/.ndf-self.lock`、それ以外は `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock`）の中で行う。シェルは `*.sh` だけを読むので、`.ndf-self.lock` は読まれない。錠のファイルは、ほかのコンテナとの排他に使うので `uninstall` でも消さず、`kept` と理由を出す。待つ上限はコントラクト `entry.self-lock`（120 秒） |
 | シェルの設定 | devbase だけ、`<シェルの設定のディレクトリ>/ndf.sh` を置く（中身は下）。それ以外は書かず、実行ファイルの置き場が PATH に無ければ uv の案内（`uv tool update-shell`）と、PATH を変えずに打てる絶対パスを警告に載せる |
 | 片付け | 「古いエントリポイントの片付け」を通す |
-| 結果 JSON | `items` に置いた・消した・残したパスを 1 行ずつ（`path`・`action`（`placed`・`removed`・`kept`）・`reason`）。`--dry-run` では、実際に打ったときに選ぶ操作を同じ `action` で出し、`summary` に `dry_run: true` を付ける。`summary` に入れた `ndf` のパス。`warnings` に、共有の置き場を変えたことによるほかのコンテナへの影響 |
+| 結果 JSON | ほかのコマンドと同じ形（`summary` は人が読む文字列、`metrics` は値、`items` は 1 行ずつの結果）で、形は新しい `contracts/schemas/io/self.result.schema.json` に書く。`items` に置いた・消した・残したパスを 1 行ずつ（`path`・`action`（`placed`・`removed`・`kept`）・`reason`）。`metrics` に、入れた `ndf` のパス（`ndf_path`）と、予告だけで変えなかったか（`dry_run`。真偽値）。`--dry-run` では、実際に打ったときに選ぶ操作を同じ `action` で出し、`metrics.dry_run` を真にする。呼び出し元は `metrics.dry_run` で予告と実行を見分ける。`summary` は、入れた `ndf` のパスか、予告であることを文で書く。`warnings` に、共有の置き場を変えたことによるほかのコンテナへの影響 |
 | 失敗 | uv が無い・`uv tool install` が 0 以外で終わった: `stopped`・`deps_missing`、理由に uv の `error:` の行。片付けは行わない。錠を上限まで待っても取れない: `stopped`・`busy`。置き場の `ndf` か `.ndf` が NDF のものと確かめられない: `stopped`・`precondition`。どちらも何も変えない |
 
 `install` と `uninstall` が同じ置き場で重なったときは、錠を後に取った側の操作が最終の状態を決める。どちらも、自分が錠の中で行った操作の結果だけを返す。そのため、`uninstall` が uv の環境を消した後に、先に始めた `install` が `ndf.sh` だけを置き直す（実行ファイルが無いのに PATH の設定だけが残る）状態は起きない。
@@ -124,11 +124,11 @@ unset _ndf_bin
 
 `ndf self uninstall` は、`install` が入れたものと古いエントリポイントを消す。`install` と同じ錠の中で、次の順に行う。
 
-1. 変える前の表示を出す。`install` と同じく、実際に消すときと同じ判定で決めた、消すパスと残すパスと理由である
-2. `uv tool uninstall ndf-cli` を `install` と同じ置き場の環境で打つ（入っていなければ飛ばす）
+1. devbase で `pending` が残っていれば、記録の締めを行う（中断した導入が入れた Python も消す対象に入れるため）。変える前の表示を出す。`install` と同じく、実際に消すときと同じ判定で決めた、消すパスと残すパスと理由である
+2. `uv tool uninstall ndf-cli` を `install` と同じ置き場の環境で打つ（入っていなければ飛ばす）。devbase では、`.ndf` に持ち主の印があるときだけ打つ。devbase でない環境のツールは uv の既定の置き場にあり、`.ndf` も印も無いので、印を確かめずに打つ（uv が消すのは `ndf-cli` の環境とその実行ファイルだけである）
 3. マーカーのある `ndf.sh` を消し、「古いエントリポイントの片付け」を通す
 4. devbase では、`.ndf/python.json` の `installed` にある Python のうち、今のディレクトリの実体の番号が記録と同じものだけを、NDF がそのディレクトリごと消す。消せたものを記録から外す。番号が違う（利用者が同じ名前で入れ直した）もの・記録に無いもの・記録が読めないときは消さず、`kept` と理由を出す。`uv python uninstall` は使わない。uv の撤去は名前で対象を選び、Python のディレクトリのほかに実行ファイルの置き場のリンクも消すので、NDF が持ち主を確かめていないパスに触れるためである。`install` が `UV_PYTHON_INSTALL_BIN=0` で入れるので、`.ndf` の外に消すべき Python のファイルは無い
-5. `.ndf` に持ち主の印が無ければ、手順 2〜4 のうち `.ndf` の下に触れる操作をせず、`kept` を出す
+5. devbase で `.ndf` に持ち主の印が無ければ、手順 2〜4 のうち `.ndf` の下に触れる操作をせず、`kept` を出す。devbase でない環境では、手順 4 は無い（Python は uv の既定の置き場で利用者が管理する）
 
 devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は、同じアカウントグループのコンテナが共有している。そのため、あるコンテナで `uninstall` を打つと、ほかのコンテナの端末の `ndf` も動かなくなる。ほかのコンテナが使っているかはこのコンテナから確かめられないので、撤去は止めずに進め、結果の `warnings` に「この置き場は同じアカウントグループのコンテナが共有している。ほかのコンテナでも、入れ直すまで端末の `ndf` が動かない」を 1 行出す（古いエントリポイントの `relay.py` を消すときの警告と同じ扱い）。`--dry-run` は `install` と同じく、表示までで終わる。結果 JSON は `install` と同じ形である。
 
@@ -148,6 +148,7 @@ devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は�
 
 - 設定ディレクトリは、`~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・アカウントの登録簿の各アカウントのディレクトリ（重なりは 1 つにする）である
 - マーカーの無いファイルは消さず、`kept` と理由を出す
+- devbase でない環境で、uv の実行ファイルの置き場が `~/.local/bin` のままだと、11.x の `~/.local/bin/ndf`（マーカーのあるスクリプト）は、`ndf self install` の `uv tool install --force` が `ndf-cli` のリンクで置き換える。片付けは、この置き換えたパスを古いエントリポイントとして扱わない。`removed` と「uv の ndf で置き換えた」を出し、残す範囲を広げる規則（読む・呼ぶ先も残す）の起点にもしない。置き換えた後のリンクは `relay.py` を呼ばないので、その `relay.py` は残す理由が無い。変える前の表示も、uv が置き換えることを含めて同じ結果を出す
 - `relay.root`・`relay.version` は自分ではマーカーを持たない。NDF が置いたと確かめられるのは、隣にマーカーのある `relay.py` があるときだけである。隣の `relay.py` が無い・マーカーが無い・消せなかった `relay.root`・`relay.version` は、NDF が作ったと確かめられないので消さず、`kept` と理由を出す
 - 10.x のシェルの設定（`ndf-relay.sh`）・`shellrc`・`relay.py` は、この順に読む・呼ぶ 1 組として扱う。上流のファイルを残すときは、それが読む・呼ぶ下流のファイルも残す。`ndf-relay.sh` を残すときはすべての設定ディレクトリの `shellrc` と `relay.*` を残し、ある設定ディレクトリの `shellrc` を残すときは同じ所の `relay.py`・`relay.root`・`relay.version` を残す。残したファイルが消したファイルを呼んで、新しいシェルや `claude` 関数が壊れることを防ぐためである
 - 旧い NDF（10.x）のラッパーが動いている間（`registry.legacy_running`）は、10.x の対象（`shellrc`・`ndf-relay.sh`）を消さず `kept` と理由を出す。上の規則により、それらが呼ぶ `relay.py`・`relay.root`・`relay.version` も残る
@@ -283,14 +284,15 @@ sequenceDiagram
 ### 決定 10: 利用者や別のパッケージのファイルを消さないよう、上書きと削除を NDF が置いたと確かめたものに限る
 
 - **質問**: `uv tool install --force` は置き場の同じ名前の実行ファイルを上書きし、`uv python uninstall --all` は置き場の Python をすべて消す（共通原則 C4 の戻せない操作）。どこまでを NDF が上書き・削除してよいか
-- **選んだ案**: `--force` は、置き場の `ndf` が無いか、uv の tool の `ndf-cli` が置いたものか、NDF のマーカーのある 11.x のスクリプトのときだけ付ける。それ以外なら止まり、そのパスを出す。Python は、`install` が入れる前と後の置き場を比べて増えたものだけを、ディレクトリの名前と実体の番号（デバイスと inode）の組で `.ndf/python.json` に記録する。入れる前の一覧も記録に先に書くので、記録を終える前に止まった導入を打ち直しても、増えたものを取りこぼさない。`uninstall` は、記録と実体の番号が一致するディレクトリだけを NDF が消し、`uv python uninstall` は使わない。`.ndf` は持ち主の印 `owner.json` を持ち、印の無い `.ndf` には触れない。錠のファイルは `.ndf` の外に置き、持ち主を確かめる前に `.ndf` へ書かない
+- **選んだ案**: `--force` は、置き場の `ndf` が無いか、uv の tool の `ndf-cli` が置いたものか、NDF のマーカーのある 11.x のスクリプトのときだけ付ける。それ以外なら止まり、そのパスを出す。Python は、`install` が入れる前と後の置き場を比べて増えたものだけを、ディレクトリの名前と実体の番号（デバイスと inode）の組で `.ndf/python.json` に記録する。入れる前の一覧を、導入の識別子と始めた時刻と一緒に記録へ先に書き、uv が成功しても失敗してもその直後に記録を締める。強制終了で締めが残ったときは、次の `install` と `uninstall` が最初に締める。そのため、中断した導入が入れた Python も撤去で消せ、uv の失敗の後に利用者が入れた Python を NDF のものと取り違えない。`uninstall` は、記録と実体の番号が一致するディレクトリだけを NDF が消し、`uv python uninstall` は使わない。`.ndf` は持ち主の印 `owner.json` を持ち、印の無い `.ndf` には触れない。錠のファイルは `.ndf` の外に置き、持ち主を確かめる前に `.ndf` へ書かない
 - 採らなかった案: いつも `--force` で入れる（利用者が置いた `ndf` を黙って上書きする）
 - 採らなかった案: `--force` を付けない（今の版の `ndf-cli` と NDF の 11.x のスクリプトも上書きできず、入れ直しと移行ができない）
 - 採らなかった案: `uv python uninstall --all --install-dir` で置き場を丸ごと消す（その置き場に利用者が入れた Python も消える）
 - 採らなかった案: 記録にある名前を `uv python uninstall` に渡す（名前が同じでも、利用者が入れ直した別の実体を消す。uv は実行ファイルの置き場のリンクなど、NDF が確かめていないパスも消す）
 - 採らなかった案: 入れた後の一覧だけと比べる（記録を書く前に止まると、次の導入はその Python を前からあったものと扱い、NDF が入れたのに記録に入らない）
+- 採らなかった案: 入れる前の一覧を残したまま、次の導入へ引き継ぐ（uv が失敗した後に利用者が入れた Python を、次の導入が増えたものとして記録し、撤去で消す）
 - 採らなかった案: 共有の置き場の Python は消さずに残す（`uninstall` は共有のツールの環境と実行ファイルも消すので、Python だけ残してもほかのコンテナの `ndf` は動かない。使われない Python が残り続ける）
-- **代償**: 利用者が自分で同じ名前の `ndf` を置いていると、導入は止まる。利用者がそれを動かすか消してから打ち直す。Python の記録が壊れているか、NDF が入れた後に誰かが同じ名前で入れ直していると、`uninstall` はその Python を消さずに残す（`kept` で出る）。devbase の置き場はアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める（`warnings` で知らせる）
+- **代償**: 利用者が自分で同じ名前の `ndf` を置いていると、導入は止まる。利用者がそれを動かすか消してから打ち直す。Python の記録が壊れているか、NDF が入れた後に誰かが同じ名前で入れ直していると、`uninstall` はその Python を消さずに残す（`kept` で出る）。導入のプロセスが強制終了され、次の `install` か `uninstall` より前に利用者が `.ndf/python` へ Python を入れたときだけは、その Python を NDF のものと記録しうる。`.ndf` は NDF の専用の置き場で、利用者がそこへ入れるのは `UV_PYTHON_INSTALL_DIR` を自分でそこへ向けたときだけである。devbase の置き場はアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める（`warnings` で知らせる）
 - 根拠: Value 6「自動で片付けるのは NDF が自分で作ったものだけである」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）
 
 ## 影響と危険
@@ -353,7 +355,7 @@ pytest は、子のプロセスを起動して確かめない。uv の起動は 
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5214 | 実装する | — | `plugins/ndf/cli/pyproject.toml`（新設）、`plugins/ndf/cli/src/ndf_cli/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/cli.py`（新設）、`plugins/ndf/src/ndf/domains/entry/legacy.py`（新設）、`plugins/ndf/src/ndf/domains/entry/place.py`（新設）、`plugins/ndf/contracts/domains/entry-legacy.json`（新設）、`plugins/ndf/contracts/limits/entry.self-lock.json`（新設）、`plugins/ndf/src/ndf/checks/legacy_entry.py`（新設）、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/tests/domains/entry/test_launcher.py`（新設）、`plugins/ndf/tests/domains/entry/test_self_install.py`（新設）、`plugins/ndf/tests/domains/entry/test_legacy.py`（新設）、`plugins/ndf/tests/checks/test_legacy_entry.py`（新設）、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`.github/workflows/script-structure.yml` |
+| #5214 | 実装する | — | `plugins/ndf/cli/pyproject.toml`（新設）、`plugins/ndf/cli/src/ndf_cli/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/cli.py`（新設）、`plugins/ndf/src/ndf/domains/entry/legacy.py`（新設）、`plugins/ndf/src/ndf/domains/entry/place.py`（新設）、`plugins/ndf/contracts/domains/entry-legacy.json`（新設）、`plugins/ndf/contracts/limits/entry.self-lock.json`（新設）、`plugins/ndf/contracts/schemas/io/self.args.schema.json`（新設）、`plugins/ndf/contracts/schemas/io/self.result.schema.json`（新設）、`plugins/ndf/src/ndf/checks/legacy_entry.py`（新設）、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/tests/domains/entry/test_launcher.py`（新設）、`plugins/ndf/tests/domains/entry/test_self_install.py`（新設）、`plugins/ndf/tests/domains/entry/test_legacy.py`（新設）、`plugins/ndf/tests/checks/test_legacy_entry.py`（新設）、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`.github/workflows/script-structure.yml` |
 
 `relay/` の残りのファイルにある案内の文の書き換えは、規則 `legacy-entry` が指す箇所を直す作業として、詳細設計の「案内の書き換え」に挙げる。対象のファイルは次の 13 個である。
 
@@ -373,7 +375,7 @@ pytest は、子のプロセスを起動して確かめない。uv の起動は 
 | --- | --- |
 | CPU のアーキテクチャの違うコンテナ | 共有の置き場の管理の Python は CPU のアーキテクチャごとに違う。同じアカウントグループに x86_64 と aarch64 のコンテナが混ざるかは devbase の運用で決まり、ここでは確かめられない。Python のマイナーバージョンの違いは、管理の Python を共有することで起きなくなる（決定 4）。リリース後テストで、作り直した後に動くことを見る |
 | 起動の時間 | 非機能の条件（中央値 +10% 以内）は、実装の後に手元で測る。ランチャーと本体がそれぞれ行うファイルの読み取りとハッシュの計算（起動 1 回につき 2 回ずつ）の所要時間も未測定で、同じときに測る |
-| uv の管理の Python の置き方 | `UV_PYTHON_INSTALL_BIN=0` を渡すと、`uv tool install --managed-python` が取得した Python のファイルが `UV_PYTHON_INSTALL_DIR` の下だけに置かれることは、まだ実機で確かめていない。取り込み前の確かめ（詳細設計の「案内の書き換え」の手順 6）で、使い捨ての環境の外に何も書かれていないことを見る |
+| uv の管理の Python の置き方 | `UV_PYTHON_INSTALL_BIN=0` を渡すと、`uv tool install --managed-python` が取得した Python のファイルが `UV_PYTHON_INSTALL_DIR` の下だけに置かれることは、まだ実機で確かめていない。取り込み前の確かめ（詳細設計の「案内の書き換え」の手順 6）で、管理の Python が実際に新しく入ったことと、Python の置き場の外に Python の実行ファイルやリンクが無いことを、撤去の前に別々に見る |
 | macOS | 受け入れ条件 1〜3・5〜9 の macOS での確かめは、CI の macOS のジョブ（#5138 と同じ）で行う。ジョブが入る前は確かめられない |
 
 ## 外部の調査

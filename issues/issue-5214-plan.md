@@ -32,7 +32,7 @@
 - **進め方:** 失敗するテスト（マーカーのあるもの・無いもの・10.x のラッパーが動く場合）→ 通す最小実装 → 整理
 
 ### Task 4: ndf self install・uninstall・status
-- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`（`_run` の `self` の登録と振り分け）、`plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`（`_run` の `self` の登録と振り分け）、`plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/contracts/schemas/io/self.args.schema.json`、`plugins/ndf/contracts/schemas/io/self.result.schema.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
 - **変更内容:** `_run` への `self` の登録と振り分け・置き場の決定・置き場の錠・`--dry-run` と変える前の表示・置き場の `ndf` と `.ndf` の持ち主の確かめ・`uv tool install --force`（確かめを通ったときだけ。devbase では `--managed-python` と共有の Python の置き場）・NDF が入れた Python の記録と、記録にあるものだけの撤去・`ndf.sh`（パスを `shlex.quote` で引用する）・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。テストは `run_uv` を差し替え、子のプロセスを起動しない
 - **満たす受け入れ条件:** 1・4（リリース後テストで確かめる）・5・9・10
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
