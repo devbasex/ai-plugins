@@ -129,8 +129,8 @@ plugins/ndf/
   - 事後条件: 行 `tests` は `by: "tests"`・`outcome: deferred`・`defer: gate`・`text`（落ちたコマンドの並び）・`opened_round` を持つ。`by` が NDF でなく項目も無いので、MVV の記録では通常の指摘の保留（`mvv_decide._plain_hold`）として書かれる。後のラウンドでテストが通ったら、`drive._judged` がこの行を `fixed` にする
 - `FindingJournal.record_settled`
   - 事前条件: `drive._summary` が、停止理由を `review_settled` に決めたときだけ呼ぶ。`gaps` は、その終わり方の欠けの並び（`Verdict.gaps`）である
-  - 事後条件: 行 `settled` は `by: "settled"`・`outcome: deferred`・`defer: gate`・`text`（残った欠けごとの `name` と `reason` を並べた文）・`opened_round`（`round_no`）を持ち、`judged_head` を持たない。相手役が読み終えて閉じた欠けではないので、承認資料では「今の head では確かめていない判定」として載る。`by` が NDF でなく項目も無いので、行 `tests` と同じく MVV の記録では通常の指摘の保留（`mvv_decide._plain_hold`）として書かれ、設計承認ゲートを MVV 判定で省かない
-  - 後の起動が `review_settled` 以外の終わり方になったら、`drive._summary` がこの行を `fixed` にする。欠けが解けた後も保留を残さないためである
+  - 事後条件: 行 `settled` は `by: "settled"`・`outcome: deferred`・`defer: gate`・`text`（残った欠けごとの `name` と `reason` を並べた文）・`settled_gaps`（残った欠けの `name` の並び）・`opened_round`（`round_no`）を持ち、`judged_head` を持たない。相手役が読み終えて閉じた欠けではないので、承認資料では「今の head では確かめていない判定」として載る。`by` が NDF でなく項目も無いので、行 `tests` と同じく MVV の記録では通常の指摘の保留（`mvv_decide._plain_hold`）として書かれ、設計承認ゲートを MVV 判定で省かない。行が既にあれば、`text`・`settled_gaps`・`opened_round` を今の欠けで書き換え、`outcome` を `deferred` に戻す
+  - 後の起動の終わり方が `review_settled` でないとき、`drive._summary` は、その終わり方の欠けの並び（`Verdict.gaps`）の `name` に `settled_gaps` のどれも無い場合に限り、この行を `fixed` にする。1 つでも残っていれば、行は `deferred` のまま変えない。終わり方が `review_settled` でなくなっただけでは欠けが解けたとは限らない（判断の選択肢が新しく出た `incomplete` では、前の欠けがそのまま残る）。確かめていない欠けを済んだと記録しないためである
 
 ### 処理の手順
 
@@ -188,7 +188,7 @@ plugins/ndf/
 
 | 順 | 条件 | 結果 |
 | --- | --- | --- |
-| 1 | `review.harm_exhausted` で、未解決の実害の記録がある | `incomplete`。欠けは実害の記録ごとの `harm_unfixed`。`decide` はこの欠けを受けない |
+| 1 | `review.harm_exhausted` で、未解決の実害の記録がある | `incomplete`。欠けは、実害の記録ごとの `harm_unfixed` に続けて、実害の記録を除いた行から `_finding_gaps` が組む欠け（`unresolved_finding`・`undecided_finding` など）を並べる。`decide` は `harm_unfixed` を受けないが、続けて並べた欠けは今までどおり受ける。`harm_unfixed` だけを返すと、選べる判断の残る通常の指摘が `Verdict.gaps` から消え、`drive._summary` が停止理由を `review_settled` にして、その判断を受けずに工程が承認ゲートへ進むためである |
 | 2 | 予備延長枠の使い切り（`stop` が `incomplete`） | `incomplete`。欠け `no_extension_round`（名前 `rounds`・`occurrence` は最後のラウンドの番号）。文は「`ndf cross-review decide` で欠けごとに判断して打ち直す」 |
 | 3 | `INCOMPLETE_REVIEWERS` | 今のまま |
 | 4 | `TEST_FAILED` で、`closed` に `tests` が無い | `test_failed`。欠け `test_failed`（名前 `tests`） |
@@ -205,7 +205,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `finish` | 番号の付いた未解決の指摘が `unresolved_finding`（`occurrence` 付き）になり、`held_finding` を返さない | 判断の無い 2 件のうち 1 件だけ `closed` でも、残る 1 件が欠けに残る | 知らない終わり方は今のまま `invalid` |
-| `_finish` | `tests` を閉じ、ほかの欠けが無ければ `ok` で、`warnings` にコマンドと理由 | `tests` を閉じても未解決の指摘が残れば `incomplete` | 停止のどの文にも「人へ戻す」が無い |
+| `_finish` | `tests` を閉じ、ほかの欠けが無ければ `ok` で、`warnings` にコマンドと理由 | `tests` を閉じても未解決の指摘が残れば `incomplete`。`harm_exhausted` で未解決の実害の記録と判断の無い通常の未解決の指摘が両方残ると、欠けは `harm_unfixed` と、その指摘の `unresolved_finding`（`occurrence` 付き）の両方 | 停止のどの文にも「人へ戻す」が無い |
 | `_finding_gaps` | 見送りの区分 `needs_decision` の見送りが `undecided_finding` | 見送りの区分 `gate`・`decided` の見送りは欠けにならない | — |
 
 ## 判断の検査（`decisions_decide.py`。新設）
@@ -466,8 +466,9 @@ plugins/ndf/
 | `_rounds_from` の続き | `decided` のラウンドで critical を直した | 次の `extend` を `decided` にする |
 | `_rounds_from` の続き | `decided` のラウンドで critical でない修正 | 今のまま責了（`ending` が `signed_off`） |
 | `_summary` | `run.data` に `harm_exhausted` があり、未解決の実害の記録が残る | `Review.harm_exhausted` を真にする |
-| `_summary` | 終わり方が `incomplete` で、残った欠けのどれにも `decide` が選択肢を返さない | 停止理由を `review_settled` にし、`journal.record_settled` で行 `settled` を書く。行 `settled` は `gate_findings` で種類 `settled` の項目になり、MVV の記録では保留になる |
-| `_summary` | 行 `settled` があり、終わり方が `review_settled` でない | 行 `settled` を `fixed` にする |
+| `_summary` | 終わり方が `incomplete` で、残った欠け（`Verdict.gaps` の全部。`_finish` の順 1 では、`harm_unfixed` に続けて並べた通常の指摘の欠けを含む）のどれにも `decide` が選択肢を返さない | 停止理由を `review_settled` にし、`journal.record_settled` で行 `settled` を書く。行 `settled` は `gate_findings` で種類 `settled` の項目になり、MVV の記録では保留になる |
+| `_summary` | 行 `settled` があり、終わり方が `review_settled` でなく、終わり方の欠けの `name` に行の `settled_gaps` のどれも無い | 行 `settled` を `fixed` にする |
+| `_summary` | 行 `settled` があり、終わり方が `review_settled` でなく、終わり方の欠けの `name` に行の `settled_gaps` のどれかが残る | 行 `settled` を変えない（`deferred` のまま） |
 
 実害の枠を使い切ったことは、通常の修正を止める条件にしない。実害の記録が直らなくても、呼び出した AI が受け入れた通常の `fix` は、判断で足すラウンドの枠の内で修正担当へ渡す。結果は `harm_unfixed` で `incomplete` のままで、`_finish` の順 1 が先に当たる。
 
@@ -503,6 +504,7 @@ plugins/ndf/
 | `_plan` | 最後の終わり方と同じ区分に当てていない判断があれば `decided` が真 | 前の区分に当てていない判断と `last_finish` が残ったまま、変更要求で別の区分の `run` を打つと、`decided` は偽で、新しい区分の今までの始め方になる（`precondition` で止まらない） | — |
 | `_round` | 最後の `harm` のラウンドの記録を保存した直後に止めて打ち直すと、同じ書き込みで保存した `decided` の `decided_slot` から再開し、持ち越した通常の `fix` が修正担当へ渡る | `harm` の枠を使い切り、未解決の実害の記録が残る状態で、判断で足すラウンドが残り 1 のとき、通常の major の `fix` だけを渡すラウンドは `pre_fix` で止まらず修正担当を起動する。終わり方は `harm_unfixed` の `incomplete` | — |
 | `_rounds_from` | 実害の記録を直した major のラウンドの後に `harm` の読み直すラウンドが回る。実害の記録が未解決のまま `harm` の枠を使い切り、通常の `fix` が残り、判断で足すラウンドも残るときは、`decided` のラウンドが回って通常の `fix` が修正担当へ渡り、最後の結果は `harm_unfixed` の `incomplete` になる。実害の記録と通常の `fix` が同時にあると、`harm` のラウンドでは実害の記録だけを修正担当へ渡し、通常の `fix` は後の `decided` のラウンドで渡す（`decided` の数は `harm` のラウンドで減らない） | 読み直しで実害の記録が直っていないと分かり、`harm` の残りが 2 以上なら、次の `harm` のラウンドで修正担当へ再び渡す | — |
+| `_summary` | 選択肢の残らない欠けだけで終えると `review_settled` で、行 `settled` の `settled_gaps` に欠けの名前が載る。後の起動で行の欠けがどれも残らずに終えると、行 `settled` が `fixed` になる | `harm` の枠を使い切り、判断を受けていない通常の未解決の指摘が残ると、`harm_unfixed` と並んでその指摘の欠けが `Verdict.gaps` と `last_finish` に載り、停止理由は `review_settled` にならず、その指摘へ `decide` を打てる。後の起動が、行 `settled` の欠けを残したまま新しい選択肢の出た `incomplete` で終えると、行 `settled` は `deferred` のまま | — |
 
 ## 記録のコメントと結果の出力（`report_decide.py`・`outputs.py`）
 
@@ -529,7 +531,7 @@ plugins/ndf/
 | 4 | 実害の記録（`harm: True`） | `harm` |
 | 5 | 見送りの区分 `gate` の見送り | `gate` |
 
-実害の記録の項目（`kind: harm`）には、終わり方を表す `resolved`（行が閉じていれば真、未解決なら偽）を載せる。直った実害の記録も載せるのは、後の工程の結果で前の工程の未解決の項目を置き換え、リリース承認ゲートの断る理由から外すためである（「実害が残るときの承認の断り」）。ほかの種類の項目には載せない。
+実害の記録の項目（`kind: harm`）と行 `settled` の項目（`kind: settled`）には、終わり方を表す `resolved`（行が閉じていれば真、未解決なら偽）を載せる。行 `settled` は、後の起動で欠けが解けると `fixed` になる（`record_settled`）。閉じた項目も載せるのは、後の工程の結果で前の工程の未解決の項目を置き換え、リリース承認ゲートの断る理由と省かない理由から外すためである（「実害が残るときの承認の断り」「承認ゲートを省くかの検査」）。ほかの種類の項目には載せない。
 
 各項目の `head` には、行の `judged_head`（その行を判定したラウンドで、相手役の全員が読んだ head）を入れる。起動全体のレビュー済みの head（`got.reviewed_head`）は使わない。起動全体の head を全行に付けると、前の head でしか確かめていない行まで、今の head で確かめたように見えるためである。`judged_head` は、後のラウンドで相手役がその行を出し直すか確かめ直したときだけ新しい head に変わる（`stamp_heads`）。`judged_head` の無い行は、`head` を空（None）にする。
 
@@ -541,7 +543,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `gate_findings` | 番号の付いた指摘の `skip` が `kind: redline` で番号と本文つき（決定 1）。`record_tests_skip` が書いた行 `tests`（見送りの区分 `gate`）が `kind: tests` になる。`record_settled` が書いた行 `settled` が `kind: settled` になり、残った欠けの名前と理由が `text` に載り、`head` が None | `needs_decision` の見送りは載らない。番号の付いた直した指摘も載る。ラウンド 1 で判定し、ラウンド 2 で確かめ直さなかった行の `head` はラウンド 1 の head のまま（ラウンド 2 の head にならない）。`judged_head` の無い行は `head` が None | — |
+| `gate_findings` | 番号の付いた指摘の `skip` が `kind: redline` で番号と本文つき（決定 1）。`record_tests_skip` が書いた行 `tests`（見送りの区分 `gate`）が `kind: tests` になる。`record_settled` が書いた行 `settled` が `kind: settled` になり、残った欠けの名前と理由が `text` に載り、`head` が None で、`resolved` が偽 | 後の起動で `fixed` になった行 `settled` は `kind: settled` で `resolved` が真。`needs_decision` の見送りは載らない。番号の付いた直した指摘も載る。ラウンド 1 で判定し、ラウンド 2 で確かめ直さなかった行の `head` はラウンド 1 の head のまま（ラウンド 2 の head にならない）。`judged_head` の無い行は `head` が None | — |
 | `record_tests_skip` から承認ゲートの検査まで | `tests` の `skip` を `record_tests_skip` で当てた行から `gate_findings` を組み、`asking.valid_findings`・`stage_inputs` を経て `check_gate_findings` が省かない理由（テストの名前と見送った理由）を返す | — | — |
 | `_finding_rows` | 判断で閉じた行に決めた者・理由・日時（I7） | — | 番号の列を落とすと落ちる |
 
@@ -706,13 +708,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`（`resolved` が偽のもの）・`unreadable`・`settled` の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ。直った実害の記録は数えない |
+| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`（`resolved` が偽のもの）・`unreadable`・`settled`（`resolved` が偽のもの）の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ。直った実害の記録と、欠けが解けて閉じた行 `settled` は数えない |
 | `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、件数とテストの名前・見送った理由を含む文を返す |
 | `CHECKS_BY_GATE` | 同上 | 変更 | 定数 | `release` にだけ `check_gate_findings` を足す |
 
 今のコードでは、`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこでこの詳細設計では、有効な項目を工程の側で数えて入力に載せる。
 
-1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable`・`settled`（判断の残らないまま `review_settled` で終えた欠け）のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable`・`settled`（判断の残らないまま `review_settled` で終えた欠けで、`resolved` が偽のもの。後の起動で欠けが解けて閉じた記録は承認資料と履歴に残すが数えない）のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
 
 今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。
@@ -721,7 +723,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_gate_findings` | 直った実害の記録（`resolved` が真）だけなら None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
+| `check_gate_findings` | 直った実害の記録（`resolved` が真）と閉じた行 `settled`（`resolved` が真）だけなら None。前の工程の結果に `resolved` が偽の `settled` があっても、後の工程の結果に同じ PR・id の `resolved` が真の項目があれば None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
 
 ## 実害が残るときの承認の断り（`progress/gate/answering.py`）
 
@@ -817,7 +819,7 @@ plugins/ndf/
 | `_checked_decision`（`_checked_answer` から改名） | `progress/recover.py` | 変更 | `(v: View, s: stages.StageDef, a: argparse.Namespace, st: store.Store) -> dict[str, Any]` | 判断を確かめ、記録する中身を返す。`--via lane` なら `recovery_answer` で回答を読み、下の判定表の照合をすべて通ったときだけ受ける。判定表のどれかに当たれば何も書かずに `_Stop` |
 | `_recover_locked` | 同上 | 変更 | 今のまま | `extend` の分岐（`_apply`）を消す。確かめる → 判断を記録する → 工程を動かす → 返す、の順にする。記録した回答が旧い形で、工程がまだ動いていなければ、何も書かずに `precondition`（3）で断り、`detail` に `pending` のコマンドを打つよう書く。利用者の回答を、後の AI の判断で置き換えないためである |
 | `CauseRow` | `contracts/causes.py` | 変更 | 欄 `same_as: Optional[str] = None` を足す | 停止理由の表の行が、行き先を借りる停止理由の種類。今の `CauseRow` には無い欄なので、足さないと `_rows_of` が `same_as` を持つ行を読めない |
-| `_rows_of` | 同上 | 変更 | 今のまま | 今は JSON の項目をそのまま `CauseRow(**...)` に渡している。`same_as` を `CauseRow` の欄として渡し、`same_as` が表に無い種類か自分自身を指せば、ほかの表の誤りと同じく `CausesError` で断る |
+| `_rows_of` | 同上 | 変更 | 今のまま | 今は JSON の項目をそのまま `CauseRow(**...)` に渡している。`same_as` を `CauseRow` の欄として渡し、`same_as` が表に無い種類か自分自身を指せば、ほかの表の誤りと同じく `CausesError` で断る。参照先があるかは、渡された辞書 `raw` のキーではなく、停止理由の表全体の種類（`contracts.split_keys(TABLE)`。`has` と同じく項目のファイルは読まない）で確かめる。`row(kind)` は `_rows_of({kind: body})` と 1 件だけを渡すので、`raw` で確かめると、`review_settled` の正しい参照先の `incomplete` まで無いと判定して断るためである |
 | `_destination` | `contracts/routing.py` | 変更 | 今のまま | `on_cause` に停止理由の行き先が無く、停止理由の表の行（`causes.row(kind)`）が `same_as` を持てば、`same_as` の種類の `on_cause` の行き先を使う |
 | `_answer_text`・`_again` | 同上 | 変更 | 今のまま | 記録と続きのコマンドのキーから `value` を外し、`answer` を `reason` にする |
 | `add_parser` | 同上 | 変更 | 今のまま | `--choice` を `reopen`・`cancel`、`--by` を `conductor`・`organizer` の選択にし、`--via` を `self`・`lane` にする。`--value` を消し、`--answer` を `--reason` に改名する |
@@ -887,8 +889,8 @@ plugins/ndf/
 | 停止の記録から組む `decide` | 延長枠切れで止まった工程の結果（`ndf progress show` の `gaps` と `metrics.recovery.review`）だけから `decide` の `--pr`・`--round-pool`・`--finding`・`--occurrence` を組んで打つと `ok` で、`retry` → `next` で止まったレビューが判断で足すラウンドを回す（受け入れ条件 20・22） | 停止の事象に書いた欠けの `occurrence` が `show` でも同じ整数 | `occurrence` が真偽値・0・文字列の欠けは写さない |
 | `_checked_decision` | `reopen --by conductor --via self --reason` を受ける。計画に記録したオーガナイザーの `cancel` の回答の ID で `cancel --by organizer --via lane --answer-id` を受ける（受け入れ条件 21） | 記録済みの判断と同じ引数の打ち直しは続きを進める | `cancel --by conductor`・`--via self` の `cancel`・`--by organizer --via self`・`--by conductor --via lane`・`--answer-id` の無い `lane` は `invalid`。計画に無い回答 ID・回答の無いリクエスト・`target` が `finding` のリクエスト・別の停止（`stop` か工程かスプリントが違う）への回答・`returned` などオーガナイザーの選んだ選択肢でない回答・`reopen:<別の戻し先>` の回答で `reopen --to <戻し先>`・`reopen` の回答で `cancel` は、どれも `invalid` で事象を書かない（受け入れ条件 23） |
 | `legacy_pending`・`_recover_locked` | #5198 の形で `reopen` を記録して工程を動かす前に止まった停止で、`pending` が今のパーサーで受かる `retry --later reopen` になる | 旧い形の `extend` で `recovery_applied` がある停止は `retry` だけで、元の clone の `.ndf/review.json` のバイト列が変わらない。工程が動いた後の旧い形の記録では `pending` が無い | 旧い形の記録が残る停止への新しい `recover` は `precondition` で事象を書かない |
-| `causes._rows_of` | `review_settled.json` を読み、`CauseRow.same_as` が `incomplete` になる。`same_as` の無い行は None | — | `same_as` が表に無い種類を指すと `CausesError` |
-| `_destination`・テンプレート | `design-pr-review` の `review-fixed` が `review_settled` を `design-check` へ送る。`on_cause` に `incomplete` の行き先を持つほかのステップは、`review_settled` も同じ行き先へ送る | `on_cause` を持たないステップでは、`review_settled` は `incomplete` と同じく表の `route` に従う | — |
+| `causes._rows_of` | `review_settled.json` を読み、`CauseRow.same_as` が `incomplete` になる。`same_as` の無い行は None。種類 1 件だけを読む `causes.row("review_settled")` も `CausesError` を出さず、`same_as` が `incomplete` になる | — | `same_as` が表に無い種類を指すと `CausesError`（全件を読む `rows()` でも、1 件だけを読む `row(kind)` でも） |
+| `_destination`・テンプレート | `design-pr-review` の `review-fixed` が `review_settled` を `design-check` へ送る。この行き先は、全件の表を読まずに `causes.row("review_settled")` だけを通る経路で求めても同じになる。`on_cause` に `incomplete` の行き先を持つほかのステップは、`review_settled` も同じ行き先へ送る | `on_cause` を持たないステップでは、`review_settled` は `incomplete` と同じく表の `route` に従う | — |
 | `add_parser` | — | — | `--choice extend`・`--value`・`--via chat`・`--answer` が引数の誤り（受け入れ条件 23） |
 | 打ち直しの経路（`round`） | 延長枠切れで止まった工程の欠けへ `decide --choice round` を記録して `retry` → `next` を打つと、判断で足すラウンドが回り、元の clone の `.ndf/review.json` のバイト列が変わらない（受け入れ条件 22） | 判断で足すラウンドの上限に達したラウンドの区分では、既定の選択（`gate`）を記録した打ち直しが `no_extension_round` で止まらない | — |
 

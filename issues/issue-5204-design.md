@@ -179,7 +179,7 @@ flowchart TB
 | 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`） | 見送りの区分を `needs_decision`・`gate`・`decided`・`filed`・`not_applicable` にする。レビューの保留（承認ゲートを省かない保留）は決定 2 のとおりに数える |
 | 単位のレビューの起動（`launch_scripts.py`）と単位の結果（`units_invoke.py`） | `--stop-on-hold` を外す。単位ごとのレビューの `outputs.gate_findings` を工程の結果へ集める（各項目は判定した PR と head を持つ） |
 | 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開く。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
-| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `tests`・`harm`・`settled` の項目が 1 件でもあれば省かない検査を足す（決定 10・決定 11） |
+| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `tests` の項目と、種類 `harm`・`settled` の未解決の項目が 1 件でもあれば省かない検査を足す（決定 10・決定 11） |
 | 承認資料（`progress/gate/asking.py`） | 欄「承認ゲートで見る指摘」を足し、スプリントの済んだステップの結果の `outputs.gate_findings` を集めて並べる。PR ごとに最後の head と照らして有効な項目（取り込まれた単位の PR の項目を含む）と、今の head では確かめていない項目を本文に並べ、保存先の閲覧範囲を限れないときは件数と参照先だけを載せる |
 | 工程の続け方（`progress/run_failed.py`・`progress/recover.py`。#5198 のマージ後） | `metrics.recovery` から質問の分類（`ask_source`）と `extend` を消し、選択肢を `round`・`reopen`・`cancel` にする。`ndf progress recover` は、呼び出した AI（`--by conductor`・`organizer`）の判断を `--via self`・`lane` で受け、`cancel` はオーガナイザーの回答だけで受ける（決定 11） |
 | 手順書と確定仕様 | 止まったときの判断の順と `ndf cross-review decide`・`ndf lanes consult` の使い方を書き、人へ戻す手順を消す。#5198 の工程の続け方の手順（progress-tracking と development-workflow の `approval-answer.md`）も同じ順へ書き換える |
@@ -623,7 +623,7 @@ sequenceDiagram
   - `warnings` と `decisions` に、テストのコマンドと理由を載せる
   - `outputs.gate_findings` に種類 `tests` の項目として、失敗したテストの名前・コマンド・理由を載せ、承認する人が承認資料で見る
   - MVV の記録に、見送りの区分 `gate` の行（名前 `tests`）を書く。レビューの保留になるので、設計承認ゲートは MVV 判定で省かれない（決定 2）
-  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）・`settled`（判断の残らないまま `review_settled` で終えた。決定 11）のものを数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）を載せる
+  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）・`settled`（判断の残らないまま `review_settled` で終えた。決定 11。後の起動で欠けが解けて閉じた記録は数えない）のものを数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）を載せる
   - 理由には、次のどれに当たるかを書く（手順書で決める）。必須の CI が同じテストを実行する・差分と関係の無い既知の失敗（ベースのブランチでも落ちる）・どちらでもない（CI が無い、または CI がそのテストを実行しない）
   - 必須の CI が同じテストを実行するリポジトリでは、マージは今までどおり CI の結果で決まる。そうでないリポジトリでは、確かめていないことが承認資料に残り、承認する人が見る
 - 採らなかった案: テストの失敗に `gate` を許す（`skip` でも承認資料に載るので、選択肢を 2 つに分ける意味が無い）
