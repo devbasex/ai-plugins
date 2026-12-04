@@ -63,6 +63,7 @@
         "plugins/ndf/src/ndf/domains/entry/cli.py::main",
         "plugins/ndf/src/ndf/domains/entry/cli.py::run_uv",
         "plugins/ndf/src/ndf/domains/entry/place.py",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::replace_text",
         "plugins/ndf/contracts/domains/env.json",
         "plugins/ndf/contracts/limits/entry.self-lock.json",
         "plugins/ndf/contracts/schemas/io/self.args.schema.json",
@@ -89,7 +90,16 @@
       "title": "relay.py の経路を外す（install.py・relay install・SessionStart・ラッパーの向け直し）",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/install.py",
-        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::__doc__",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::install",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::COMMANDS",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_status_items",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_missing_code",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_do_install",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_emit_installed",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_install_run",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::HANDLERS",
         "plugins/ndf/src/ndf/domains/relay/wrapper.py",
         "plugins/ndf/src/ndf/domains/hooks/main.py",
         "plugins/ndf/contracts/domains/ndf-files.json",
@@ -194,11 +204,6 @@
           "unit": "使用率の取得",
           "issue": 5215,
           "reason": "contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）"
-        },
-        {
-          "unit": "起動の選択",
-          "issue": 5215,
-          "reason": "relay/cli.py を両方が書き換える（起動の選択は _run の端末の扱いを変え、この単位は install・uninstall・status の引数・振り分け・import を外す）。起動の選択は使用率の取得の直後に流れ、この単位は自分の導入も待つので、先に終わる起動の選択の後に置く"
         }
       ]
     },
