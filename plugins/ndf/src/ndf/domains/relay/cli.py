@@ -62,13 +62,13 @@ from ndf.domains.relay import (
     wrapper_ask,
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context
+from ndf.domains.relay.procinfo import DELETED_SUFFIX  # Task 4 で `_cwd` が `procinfo.cwd_label` へ替わるまで、既存の表示が使う
 from ndf.domains.relay.tmux import Tmux
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
 # 消えた作業ディレクトリの表示に使う（読めた値の末尾は ` (deleted)`）。読めず `PWD` も無ければ `UNKNOWN_CWD`
 PROC_CWD = "/proc/self/cwd"
-DELETED_SUFFIX = " (deleted)"
 UNKNOWN_CWD = "（不明）"
 COMMANDS = {
     "install": "中継の複製と PATH のエントリポイントを置く",
