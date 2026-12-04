@@ -217,7 +217,8 @@ def test_cause_that_cannot_be_saved_still_stops_the_review(review: Review, monke
 def test_findings_of_an_earlier_mvv_are_left_out(review: Review, repos: Repos) -> None:
     """新しい MVV が承認された後の起動は、前の MVV で判定した指摘を結果と記録に載せない。
 
-    前の MVV で判定を外した見送りは、項目の無い通常の指摘の見送り（区分が無いので承認ゲートの保留）として記録に残る（#3959）。"""
+    前の MVV で判定を外した見送りは、項目の無い通常の指摘の見送りとして記録に残り、承認ゲートの保留になる（#3959）。区分は、
+    Value の見送りでは無く、必ず人の承認が要る操作（P1）の見送りでは修正担当の区分によらず `needs_user` である。"""
     review.run(Visibility())
     _push_base(repos, 12)
     _, got = _base(review.capsys, review.monkeypatch, Fixer(review.state, review.wt), review.wt)
@@ -225,8 +226,8 @@ def test_findings_of_an_earlier_mvv_are_left_out(review: Review, repos: Repos) -
     assert (out["version"], out["findings"], out["disputed"]) == (12, [], [])
     now = [r for r in _reviews() if r["mvv_version"] == 12]
     assert [r["id"] for r in now if "item" in r] == [c["id"] for c in out["citations"]] == ["r3-n1"]
-    plain = [(r["id"], r["outcome"], "defer" in r) for r in now if "item" not in r]
-    assert plain == [("r1-1", "deferred", False), ("r1-2", "deferred", False)]
+    plain = [(r["id"], r["outcome"], r.get("defer")) for r in now if "item" not in r]
+    assert plain == [("r1-1", "deferred", None), ("r1-2", "deferred", "needs_user")]
 
 
 def test_issue_4090_5_citation_error_reaches_the_result_and_the_records_after_starting_over(
