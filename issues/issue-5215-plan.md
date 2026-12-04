@@ -1,6 +1,6 @@
 # #5215: 一覧と最初のセグメントの選択を打った時点の使用率で行う
 
-受け入れ条件のハッシュ値: #5215=e209ad4077d8
+受け入れ条件のハッシュ値: #5215=d8fddd397ceb
 
 ## 関連リンク
 - 要求仕様: [issue-5215-requirements.md](./issue-5215-requirements.md)。受け入れ条件は番号で指す
@@ -14,8 +14,8 @@
 ## タスク分解
 
 ### Task 1: 打った時点の使用率を取る
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`
-- **変更内容:** `Fresh`（使用率の行を持つ。窓の無い上限の応答も上限の行）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。始まった更新の保存は待つ）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の `refuse`・`refuse_refresh`・`wait_refreshes`・`is_open`、`_fetch_locked` の `at` の前のゲートの確かめ、`fetch_usage` の `force` のときの排他の待ち、コントラクト
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
+- **変更内容:** `Fresh`（使用率の行を持つ。窓の無い上限の応答も上限の行）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。始まった更新の保存は待つ）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の 2 つの期限（`admit_until`・`refresh_until`）・`admit`・`wait_started`、`_fetch_locked` の `at` の前の `admit`、`fetch_usage` の `force` のときの `LOCK_BUSY` と `since` 以後の成功の使い回し、`wrapper_fetch.Fetcher` の保留と `_queue_fetch` の入れ直し、コントラクト
 - **満たす受け入れ条件:** 7・8・9
 - **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
 
@@ -35,7 +35,7 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 使用率の取得 | Task 1 | 5215:7・5215:8・5215:9 | 380 | 1 | 無し | 3 |  |
+| 使用率の取得 | Task 1 | 5215:7・5215:8・5215:9 | 430 | 1 | 無し | 3 |  |
 | 一覧 | Task 2 | 5215:1・5215:2・5215:3・5215:7 | 220 | 2 | 使用率の取得（一覧が fetch_fresh_all と fresh_rows を呼ぶ） | 5 |  |
 | 起動の選択 | Task 3 | 5215:4・5215:5・5215:6・5215:7 | 280 | 2 | 使用率の取得（最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ） | 6 |  |
 
@@ -62,6 +62,6 @@
 | 並行の取得で 429 が増える | 取れなかった行として出し、止めない。リリース後テストで `error` の件数を見る |
 
 ## 完了の定義
-- [ ] 受け入れ条件 1〜8 をすべて満たし、条件ごとに検証手段と結果が対応している
+- [ ] 受け入れ条件 1〜9 をすべて満たし、条件ごとに検証手段と結果が対応している
 - [ ] 非機能の条件（4 件で 15 秒以内・GET 2 回まで）をテストで確かめた（本物の時間は待たない）
 - [ ] 全体のテストと静的解析が通る

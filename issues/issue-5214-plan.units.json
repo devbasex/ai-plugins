@@ -105,6 +105,7 @@
       "title": "古い名前の検査と案内の書き換え",
       "files": [
         "plugins/ndf/src/ndf/checks/legacy_entry.py",
+        "plugins/ndf/src/ndf/checks/model.py",
         "plugins/ndf/src/ndf/checks/rules.json",
         "plugins/ndf/src/ndf/checks/run.py",
         "plugins/ndf/tests/checks/test_legacy_entry.py",

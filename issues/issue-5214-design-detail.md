@@ -21,7 +21,7 @@ plugins/ndf/
 └── src/ndf/
     ├── cli.py                            （--version・self の登録・ランチャーの食い違いの確かめ）
     ├── identity.py
-    ├── checks/{legacy_entry.py*, rules.json, run.py}
+    ├── checks/{legacy_entry.py*, model.py, rules.json, run.py}
     ├── domains/entry/                    * ndf self
     │   ├── __init__.py  cli.py  place.py  legacy.py
     ├── domains/hooks/main.py             （_follow_relay を消す）
@@ -44,7 +44,8 @@ plugins/ndf/
 | `plugins/ndf/contracts/domains/entry-legacy.json` | 新設 | 古い名前・マーカー・置き場と検査の範囲 | — | — | — |
 | `plugins/ndf/contracts/limits/entry.self-lock.json` | 新設 | `ndf self install`・`uninstall` が置き場の錠を待つ上限（120 秒） | — | — | — |
 | `plugins/ndf/src/ndf/checks/legacy_entry.py` | 新設 | 規則 `legacy-entry` | `contracts` | `checks.legacy_entry` | `check`（新設） |
-| `plugins/ndf/src/ndf/checks/rules.json`・`run.py` | 変更 | 規則 `legacy-entry` の登録 | — | — | — |
+| `plugins/ndf/src/ndf/checks/rules.json`・`run.py` | 変更 | 規則 `legacy-entry` の登録と、`collect` がたどったパスを `Scope.walked` に残す | — | `checks.run` | `collect`・`select`（変更） |
+| `plugins/ndf/src/ndf/checks/model.py` | 変更 | 見る範囲 `Scope` にたどったパスを持たせる | — | `Scope` | `Scope.walked`（新設） |
 | `plugins/ndf/src/ndf/cli.py` | 変更 | `--version`・`self` の登録・ランチャーの食い違いの確かめ | `identity`・`domains.entry.cli`（遅延 import） | `ndf.cli` | `_run`（変更） |
 | `plugins/ndf/bin/ndf` | 変更 | 使った uv のパスを `NDF_UV_BIN` で渡す | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/install.py` | 削除 | — | — | — | — |
@@ -140,7 +141,7 @@ plugins/ndf/
   - 副作用: 子プロセス。子の環境は呼び出し元に `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR`（`place` が None でないものだけ）を足したもの。テストはこの関数を差し替え、子のプロセスを起動しない
 - `sweep`
   - 事後条件: `remove` が真なら、表の各行について、マーカーのあるファイルが消える。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` をこの片付けで消したときだけ消え、隣の `relay.py` が無い・マーカーが無い・消せなかったときは `kept` になる。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
-  - 消す順と残す範囲の広げ方: シェルが読む順（上流から下流）に 1 段ずつ処理し、各段の削除の結果を確かめてから次の段へ進む。順は `ndf-relay.sh` → 各設定ディレクトリの `shellrc` → 同じ所の `relay.py` → 同じ所の `relay.root`・`relay.version` である（`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` より前に処理する）。上流の行が `kept` になったとき（マーカーが無い・10.x のラッパーが動いている・`unlink` が失敗した）は、表の `with`（読む・呼ぶ先の行の `id`）をたどって、まだ消していない下流の行をすべて `kept` にする。`ndf-relay.sh` を残すとすべての設定ディレクトリの `shellrc` と `relay.*` を、ある設定ディレクトリの `shellrc` を残すと同じ所の `relay.*` を残す。削除の前に一括で残す範囲を決めないので、`unlink` の失敗で後から残ったファイルが呼ぶ先も消えない
+  - 消す順と残す範囲の広げ方: シェルが読む順（上流から下流）に 1 段ずつ処理し、各段の削除の結果を確かめてから次の段へ進む。順は `ndf-relay.sh` → 各設定ディレクトリの `shellrc` → 同じ所の `relay.py` → 同じ所の `relay.root`・`relay.version` である（`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` より前に処理する）。上流の行が `kept` になったとき（マーカーが無い・10.x のラッパーが動いている・`unlink` が失敗した）は、表の `with`（読む・呼ぶ先の行の `id`）をたどって、まだ消していない下流の行をすべて `kept` にする。`ndf-relay.sh` を残すとすべての設定ディレクトリの `shellrc` と `relay.*` を、ある設定ディレクトリの `shellrc` を残すと同じ所の `relay.*` を残す。`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` を呼ぶので、表の `with` に `relay.py` を持つ。どの設定ディレクトリの `relay.py` を呼ぶかは、そのスクリプトの本文に書かれたパスから決める（本文に現れる、片付けの対象の `relay.py` の実体のパスと一致するもの）。スクリプトを残すと、その本文が指す `relay.py` と同じ所の `relay.root`・`relay.version` を残す。本文が読めない・指す先が 1 つも分からないときは、安全側としてすべての設定ディレクトリの `relay.py` と `relay.*` を残す。削除の前に一括で残す範囲を決めないので、`unlink` の失敗で後から残ったファイルが呼ぶ先も消えない
   - `relay.py` を 1 つでも消したら、結果の `warnings` に、同じアカウントグループの入れ直していないほかのコンテナでは端末の `ndf`・`ndf-relay` が止まることと、各コンテナで導入の 1 行を打つことを 1 行出す
 
 ### 異常系の処理
@@ -159,7 +160,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 古いエントリポイントの表 | 設定値 | `plugins/ndf/contracts/domains/entry-legacy.json` の `files`（列 `id`・`name`・`where`（`config`・`bin`・`rc`）・`marker`（`relay.root`・`relay.version` は無し）・`with`（読む・呼ぶ先の行の `id`。`ndf-relay.sh` → `shellrc` → `relay.py` → `relay.root`・`relay.version`）・`era`（`10`・`11`）） | 設計文書の「古いエントリポイントの片付け」の表の 7 つのファイル |
+| 古いエントリポイントの表 | 設定値 | `plugins/ndf/contracts/domains/entry-legacy.json` の `files`（列 `id`・`name`・`where`（`config`・`bin`・`rc`）・`marker`（`relay.root`・`relay.version` は無し）・`with`（読む・呼ぶ先の行の `id`。`ndf-relay.sh` → `shellrc` → `relay.py` → `relay.root`・`relay.version`、`~/.local/bin` の `ndf-relay`・`ndf` → `relay.py`）・`era`（`10`・`11`）） | 設計文書の「古いエントリポイントの片付け」の表の 7 つのファイル |
 | `ndf.sh` のマーカー | 定数 | `plugins/ndf/src/ndf/domains/entry/place.py` | `# ndf の PATH（ndf self install が置いた。ndf self uninstall で消える）` |
 | `entry.self-lock` | 設定値 | `plugins/ndf/contracts/limits/entry.self-lock.json`（`seconds`・`read_by: ndf.domains.entry.cli`） | 120 |
 | パッケージ名 `ndf-cli` | 定数 | `plugins/ndf/cli/pyproject.toml` から `tomllib` で読む（本体に文字列リテラルで書かない） | — |
@@ -198,7 +199,7 @@ plugins/ndf/
 | `rc_body` | 引用したパスを 1 つのリテラルとして書く | `$`・`` ` ``・`"`・`'`・空白を含むディレクトリ名 | — |
 | `main`（`install`） | 差し替えた `run_uv` の呼ばれ方（引数・`--managed-python`・置き場の環境変数）と `items`。空の導入先（`DEVBASE_SHELLRC_DIR` の下に `.ndf` が無い・`~/.local/state/ndf` が無い）から始めても、錠の親を作って進む | `DEVBASE_SHELLRC_DIR` の無い環境で `ndf.sh` を書かず、`--managed-python` を付けない | uv が無い・0 以外で終わると止まり、片付けない。錠を別のスレッドが持つと `busy`（時計を差し替え、本物の時間を待たない） |
 | `main`（`uninstall`） | 差し替えた `run_uv` に `tool uninstall ndf-cli` と `python uninstall` を渡し、`ndf.sh` を消す | 入っていなくても 0 | 錠を別のスレッドが持つと `busy` |
-| `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す。上流の `unlink` だけを失敗させる（`ndf-relay.sh` の `unlink` を差し替えて `PermissionError`）と、それが読む `shellrc` と `relay.*` は消えずに `kept` になる | 隣に `relay.py` の無い `relay.root` は `kept` | マーカー無しを残す・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
+| `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す。上流の `unlink` だけを失敗させる（`ndf-relay.sh` の `unlink` を差し替えて `PermissionError`）と、それが読む `shellrc` と `relay.*` は消えずに `kept` になる。`~/.local/bin/ndf-relay` の `unlink` だけを失敗させると、その本文が指す設定ディレクトリの `relay.py`・`relay.root`・`relay.version` は `kept` になり、ほかの設定ディレクトリの `relay.*` は消える | 隣に `relay.py` の無い `relay.root` は `kept`・本文に `relay.py` のパスが無い `~/.local/bin/ndf` を残すと、すべての設定ディレクトリの `relay.*` が `kept` | マーカー無しを残す・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
 | `launcher_hint` | 中身が違うと 1 行 | 等しい・環境変数が無いと None | 読めないと None |
 
 ## 古い名前の検査
@@ -209,7 +210,9 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `check` | `plugins/ndf/src/ndf/checks/legacy_entry.py` | 新設 | `check(scope: Scope, rules: dict[str, Any]) -> list[Finding]`（`run.py` の規則の型 `Rule` と同じ） | 表の `check.patterns` を、`check.paths` の下のファイルの本文から探し、`check.allowed_paths` を除いた一致を返す。プラグインの中のファイルは `ndf check` が既に集めた `scope.sources` の本文を読む。プラグインの外のファイル（`README.md`・`.claude/skills`）は `scope.repo_files` のグロブで引いて読む。Git のプロセスは起動しない |
+| `check` | `plugins/ndf/src/ndf/checks/legacy_entry.py` | 新設 | `check(scope: Scope, rules: dict[str, Any]) -> list[Finding]`（`run.py` の規則の型 `Rule` と同じ） | 表の `check.patterns` を、`check.paths` の下のファイルの本文から探し、`check.allowed_paths` を除いた一致を返す。プラグインの中のファイルは `ndf check` が既に集めた `scope.sources` の本文と、集めたときにたどったパスの一覧 `scope.walked` を使う。プラグインの外のファイル（`README.md`・`.claude/skills`）は `scope.repo_files` のグロブで引いて読む。Git のプロセスは起動しない |
+| `Scope.walked` | `plugins/ndf/src/ndf/checks/model.py` | 変更 | `walked: list[Path] = field(default_factory=list)` | `run.collect` がプラグインの下をたどったときのパス（拡張子で絞る前）。規則がプラグインの下をたどり直さないために持つ |
+| `collect` | `plugins/ndf/src/ndf/checks/run.py` | 変更 | `collect(plugin_root: Path, repo_root: Path, walked: list[Path] \| None = None) -> list[Source]` | `walked` を渡されるとそれを使い、渡されなければ今どおり `walk(plugin_root)` でたどる。`select` は `scope.walked = sorted(walk(scope.plugin_root))` を 1 回だけ作り、`collect` に渡す |
 
 表の `check` は次の 3 つのキーを持つ。
 
@@ -219,12 +222,15 @@ plugins/ndf/
 | `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
 | `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
-規則は、受け入れ条件 6 の `git grep` と同じ範囲のファイルを、Git のプロセスを起動せずに読む。`ndf check` が既に集めた入力（`run.collect`）は、プラグインの `bin/`・`hooks/` の外では決まった拡張子のファイルしか持たない。たとえば、追跡されている `plugins/ndf/skills/release/assets/slides/.npmrc` は入力に入らない（2026-12-04 に確かめた）。そのため規則は、次の 2 つを合わせて読む。
+規則は、受け入れ条件 6 の `git grep` と同じ範囲のファイルを、Git のプロセスを起動せずに読む。`ndf check` が既に集めた入力（`run.collect`）は、プラグインの `bin/`・`hooks/` の外では決まった拡張子のファイルしか持たない。たとえば、追跡されている `plugins/ndf/skills/release/assets/slides/.npmrc` は入力に入らない（2026-12-04 に確かめた）。そのため規則は、次の 3 つを合わせて読む。
 
-1. `scope.sources` のうち、`check.paths` の下にあるファイル（本文は集めたものを使い、読み直さない）
-2. `check.paths` の下を `checks.model.walk`（`run.collect` と同じく `__pycache__`・`.venv`・`.git` などを除く）でたどって見つけた、`scope.sources` に無いファイル。UTF-8 として読めないファイルは、`git grep` がバイナリを飛ばすのと同じく飛ばす。プラグインの外（`README.md`・`.claude/skills`）は `scope.repo_files` のグロブで引く
+1. `scope.sources` のうち、`check.paths` の下にあるファイル。本文は集めたものを使い、読み直さない
+2. `scope.walked` のうち、`check.paths` の下にあり、`scope.sources` に無いファイル。`run.collect` がたどったパスを使い、プラグインの下をたどり直さない。`run.collect` と同じく、シンボリックリンクを解いた先がリポジトリの中で、ファイルであるものだけを読む（外を指すリンクを読まない）
+3. プラグインの外の `check.paths`（`README.md`・`.claude/skills`）。ファイルならそのパスを、ディレクトリなら `<パス>/**/*` を `scope.repo_files` のグロブで引く（`.claude/skills` の下の `SKILL.md` などを拾う。`repo_files` はリポジトリの外を指すリンクを返さない）
 
-これで、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えず、拡張子によらず `git grep` と同じファイルを見る。受け入れ条件 6 の `git grep` との違いは、追跡していないファイルも見ることだけである。CI はチェックアウトした追跡されたファイルだけを持つので、CI での結果は `git grep` と同じになる。手元では、追跡していないファイルに古い名前があると余分に当たるが、追跡されたファイルの見逃しは起きない。
+2 と 3 のファイルはバイト列として読み、`check.patterns` をバイト列の正規表現（パターンを UTF-8 にしたもの）で探す。バイナリのファイルや UTF-8 として読めないファイルも飛ばさない。受け入れ条件 6 の `git grep` は `-I` を付けないので、バイナリのファイルの中の一致も数える。これと同じにするためである。1 の本文は UTF-8 で読めたもの（読めないファイルは `unparsable` が違反にする）なので、同じパターンを文字列として当てる。
+
+これで、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えず、プラグインの下をたどるのも 1 回のままで、拡張子によらず `git grep` と同じファイルを見る。受け入れ条件 6 の `git grep` との違いは、追跡していないファイルも見ることだけである。CI はチェックアウトした追跡されたファイルだけを持つので、CI での結果は `git grep` と同じになる。手元では、追跡していないファイルに古い名前があると余分に当たるが、追跡されたファイルの見逃しは起きない。
 
 ### 異常系の処理
 
@@ -236,13 +242,14 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `check` | `checks/experimental.py`（既定で動くものの中の参照を探す規則）・`checks/run.py` の `collect`・`Scope.repo_files` | 読んだ | `experimental` と同じく、集めた `scope.sources` の本文を読む形で書く。プラグインの外は `Scope.repo_files` で引く。追跡されたファイルの列挙は新しく作らない |
+| `check` | `checks/experimental.py`（既定で動くものの中の参照を探す規則）・`checks/run.py` の `collect`・`checks/model.py` の `walk`・`Scope.repo_files` | 読んだ | `experimental` と同じく、集めた `scope.sources` の本文を読む形で書く。プラグインの下は `collect` がたどったパスを `Scope.walked` に残して使い、`walk` を 2 回呼ばない。プラグインの外は `Scope.repo_files` で引く。追跡されたファイルの列挙は新しく作らない |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない・`run.collect` が集めない拡張子のファイル（`.npmrc` など）の中の一致も数える・UTF-8 で読めないファイルは飛ばす | 範囲の中に古い名前を足すと 1 件 |
+| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない・`run.collect` が集めない拡張子のファイル（`.npmrc` など）の中の一致も数える・`.claude/skills/<名前>/SKILL.md` の中の一致を数える・UTF-8 で読めないバイト列やバイナリのファイルの中の一致も数える・リポジトリの外を指すシンボリックリンクの先は読まない | 範囲の中に古い名前を足すと 1 件 |
+| `collect` | `walked` を渡すと `walk` を呼ばずにそれを使い、結果は渡さないときと同じ | `walked` を渡さないと今どおり | — |
 
 ## 本体の入口（`ndf --version` とランチャーの食い違いの確かめ）
 
@@ -314,3 +321,12 @@ plugins/ndf/
 6. 外すときは `ndf self uninstall`
 
 手順 2 の 1 行は、手順書に載せる前に、実装のブランチのパッケージを取得元にして実際に打って確かめる。実装の PR を取り込む前に、取得元を `git+https://github.com/devbasex/ai-plugins@<実装のブランチ>#subdirectory=plugins/ndf/cli` に替えた同じ 1 行を、`ndf` の無い端末（devbase のコンテナと、devbase でない環境の 2 つ）で打ち、終了コード・置いたパス・新しいシェルでの `ndf --version` を実装の PR の本文に残す。確かめられなかった環境があれば、取り込む前に PR の本文に書く。取り込んだ後は、受け入れ条件 11 のリリース後テストで main の取得元の 1 行をもう一度打つ。
+
+取り込む前の確かめでは、ランチャーが引く本体も実装のブランチのものにする。ランチャーは Claude Code の導入の記録（`installed_plugins.json`）の `installPath` から本体を探すので、何もしないと、その端末に入っているリリース済みの本体（ランチャーの起動を知らない版）を起動し、確かめにならない。そこで次の形で打つ。
+
+1. 実装のブランチの、確かめる時点のコミットを 1 つ決め、そのコミットを一時のディレクトリへチェックアウトする
+2. 一時の `CLAUDE_CONFIG_DIR` を作り、その `plugins/installed_plugins.json` に、`ndf@` の行の `installPath` を手順 1 のチェックアウトの `plugins/ndf` にした記録を 1 つだけ置く
+3. その `CLAUDE_CONFIG_DIR` を付けて、取得元を同じコミット（`git+https://github.com/devbasex/ai-plugins@<コミット>#subdirectory=plugins/ndf/cli`）にした導入の 1 行と `ndf --version` を打つ。ランチャーと本体が同じコミットから来る
+4. PR の本文に、選んだコミット・終了コード・置いたパス・`ndf --version` の出力を残す。出力の版が手順 1 のコミットの版と一致することを確かめる
+
+一時の `CLAUDE_CONFIG_DIR` は確かめの後に消す。利用者のログインと導入の記録には触れない。
