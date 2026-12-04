@@ -204,6 +204,11 @@
           "unit": "使用率の取得",
           "issue": 5215,
           "reason": "contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）"
+        },
+        {
+          "unit": "起動の選択",
+          "issue": 5215,
+          "reason": "relay/cli.py を両方が書き換える（install・uninstall・status の削除と、_run の端末の扱いの変更）"
         }
       ]
     },
