@@ -1,6 +1,6 @@
 {
   "summary": "この課題（#5214）より前の NDF（10.x と 11.2 まで）が置いた古いエントリポイントの 7 つのファイルと、NDF が置いたと確かめるマーカー・読む呼ぶ先・各版が置いた中身の型。片付け（entry.legacy）が読む",
-  "owner": "#5214（domains/entry）",
+  "owner": "D2（contracts/domains。読み手は ndf.domains.entry.legacy。初版は #5214）",
   "columns": {
     "name": {
       "type": "string",
