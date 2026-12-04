@@ -3,7 +3,8 @@
 対象・マーカー・読む呼ぶ先（`with`）・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、リンクでない通常のファイルで、
 マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（`relay.root`・
 `relay.version`）は、旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
-ファイルの中身は判定のためにだけ読み、結果と例外には入れない。
+ファイルの中身は、リンクをたどらずに開いた通常のファイルだけを判定のために読み、結果と例外には入れない。消す直前に、判定した実体が
+同じパスにまだあるかを確かめる。
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 import itertools
 import os
 import re
-import shlex
+import stat
 import tomllib
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
@@ -21,10 +22,13 @@ from ndf.contracts import facts
 from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
-# 表の `shipped` の中のパスと数の部分。パスはシェルの 1 語で、引用した部分をつないだ語（`shlex.quote` の `'a'"'"'b'`）も含む。
-# 引用の外は 1 文字ずつ数え、語の切れ目が 1 通りに決まるようにする（引用の外を `+` で束ねると、合わない行で分け方を試し直し続ける）
-SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
-PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+"}
+# 表の `shipped` の中のパスの部分を、各版の生成処理が書いた引用の形だけで受ける。引用の外に続く語（`;true` など）は受けない。
+# 10.x の `sh_quote` は `$HOME` の下を `"$HOME/…"`、ほかを `"<絶対パス>"` と書いた（中を引用し直さない）
+QUOTED_10 = r'"(?:\$HOME)?/[^"$`\\\n]*"'
+# 11.x の `shlex.quote` は、引用の要らない文字だけのパスをそのまま書き、ほかを `'…'` で囲んだ（中の `'` は `'"'"'`）
+QUOTED_11 = r"""(?:/[A-Za-z0-9_@%+=:,./-]*|'/[^'\n]*(?:'"'"'[^'\n]*)*')"""
+PATH_SLOTS = ("{copy}", "{shellrc}")
+NUMBER_SLOTS = {"{code}": r"\d+"}
 UV_TOOL = "ndf-cli"
 # uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
 UV_RECEIPT = "uv-receipt.toml"
@@ -32,11 +36,19 @@ UV_RECEIPT = "uv-receipt.toml"
 ARGS_WORDS = frozenset({"$@", "$*"})
 # 実行の時に展開されて値が決まる語に含まれる文字。本文だけでは呼ぶ先が分からない
 EXPANDS = re.compile(r"[$`*?]|^~")
-# 語の途中の `#`（引用の外ならシェルでは語の一部で、コメントではない）。`shlex` はここからコメントとして捨てるので、あれば
-# シェルと同じに語を分けられないとして扱う（引用の中の `#` も区別せずに含める）
-MIDWORD_HASH = re.compile(r"[^\s;&|()<>]#")
-NO_RECORD = "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない（不要なら手で消す）"
+# シェルで語を区切る文字（空白と制御演算子・リダイレクトの文字）
+BLANKS = frozenset(" \t\n")
+OPERATORS = frozenset(";&|()<>")
+# 二重引用符の中でバックスラッシュが取り除かれる文字
+DQ_ESCAPES = frozenset('$`"\\')
+NO_RECORD = (
+    "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
+    "削除するなら、同じディレクトリの古い relay.py がこのファイルを使っていないことを確かめてから削除する"
+)
+# 残した上流（同じディレクトリの relay.py か、このファイルを指すリンク）が使うときの理由の後ろに添える
+STILL_USED = "使われているので、手でも削除しない"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
+CHANGED = "判定の後に中身が変わったので残す"
 
 
 class Leftover(NamedTuple):
@@ -76,21 +88,36 @@ def config_dirs(environ: Mapping[str, str]) -> list[Path]:
     return _dirs(environ, _registry(environ)[1])
 
 
-def _line_pattern(line: str) -> re.Pattern[str]:
-    pattern = re.escape(line)
-    for key, regex in PLACEHOLDERS.items():
-        pattern = pattern.replace(re.escape(key), regex)
-    return re.compile(pattern)
+def _line_pattern(line: str, era: int) -> tuple[re.Pattern[str], list[str]]:
+    """型の 1 行の正規表現と、その中の変数の並び（各変数を 1 つの捕捉の組にする）。パスは `era` の版が書いた引用の形だけを受ける。"""
+    slots = {key: QUOTED_10 if era == 10 else QUOTED_11 for key in PATH_SLOTS} | NUMBER_SLOTS
+    split = re.split("(" + "|".join(re.escape(key) for key in slots) + ")", line)
+    keys = split[1::2]
+    pattern = "".join(f"({slots[part]})" if i % 2 else re.escape(part) for i, part in enumerate(split))
+    return re.compile(pattern), keys
+
+
+def _differs(template: str, era: int, lines: list[str]) -> int:
+    """型と違う行の数。同じ変数が別の行や同じ行で違う値（違うパス）になった行も違う行に数える。"""
+    seen: dict[str, str] = {}
+    count = 0
+    for want, got in itertools.zip_longest([_line_pattern(line, era) for line in template.splitlines()], lines):
+        found = None if want is None or got is None else want[0].fullmatch(got)
+        if found is None:
+            count += 1
+            continue
+        consistent = True
+        for key, value in zip(want[1], found.groups()):
+            consistent = seen.setdefault(key, value) == value and consistent
+        count += 0 if consistent else 1
+    return count
 
 
 def shipped_lines(text: str, row_id: str) -> tuple[bool, int]:
-    """中身が表の型のどれかと同じか（1 行ずつ全体が一致）と、いちばん近い型と違う行の数。型を持たない行は `(False, 0)`。"""
+    """中身が表の型のどれかと同じか（1 行ずつ全体が一致し、同じ変数はどこでも同じ値）と、いちばん近い型と違う行の数。
+    型を持たない行は `(False, 0)`。"""
     row = facts.row(TABLE, row_id)
-    diffs = []
-    for template in row["shipped"] if "shipped" in row else []:
-        patterns = [_line_pattern(line) for line in template.splitlines()]
-        pairs = itertools.zip_longest(patterns, text.splitlines())
-        diffs.append(sum(1 for want, got in pairs if want is None or got is None or not want.fullmatch(got)))
+    diffs = [_differs(template, row["era"], text.splitlines()) for template in (row["shipped"] if "shipped" in row else [])]
     best = min(diffs) if diffs else 0
     return bool(diffs) and best == 0, best
 
@@ -145,22 +172,56 @@ def _regular(path: Path) -> bool:
     return not path.is_symlink() and path.is_file()
 
 
-def _is_uv_link(path: Path) -> bool:
+class _Read(NamedTuple):
+    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新と変更の時刻）。"""
+
+    data: bytes
+    ident: tuple[int, ...]
+
+
+def _ident(st: os.stat_result) -> tuple[int, ...]:
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _read_regular(path: Path) -> _Read | None:
+    """リンクをたどらずに開き、通常のファイルのときだけ読む。リンク・特殊なファイル・読めないファイルは None（開いた先を読まない）。"""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:  # noqa: NDF401 ファイル: 開けない（リンクを含む）ものは読まずに残す側へ倒す
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        with os.fdopen(os.dup(fd), "rb") as handle:
+            return _Read(handle.read(), _ident(st))
+    except OSError:  # noqa: NDF401 ファイル: 読めないファイルは消さずに残す側へ倒す
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_uv_link(path: Path, tool_dir: Path | None) -> bool:
     """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
 
-    リンク先が `<ツールの保存先>/ndf-cli/bin/<名前>` の形で、そのツールの環境の導入記録の `[tool] entrypoints` に、`install-path` が
-    リンク自体のパスで `name` がリンク先の名前の項目があるときだけ真。名前が `ndf-cli` のディレクトリを指すだけのリンクと、導入の後に
-    同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
+    リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録（リンクでない
+    通常のファイル）の `[tool] entrypoints` に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ真。
+    導入記録は `tool_dir` から組んだパスでだけ開き、リンク先からは組まない。`tool_dir` が None・置き場の外の `ndf-cli` を指すリンク・
+    導入の後に同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
     """
-    if not path.is_symlink():
+    if tool_dir is None or not path.is_symlink():
         return False
     target = Path(os.path.join(path.parent, os.readlink(path)))
-    env = target.parent.parent
-    if target.parent.name != "bin" or env.name != UV_TOOL:
+    env = Path(tool_dir) / UV_TOOL
+    if target.parent.name != "bin" or os.path.realpath(target.parent.parent) != os.path.realpath(env):
+        return False
+    read = _read_regular(env / UV_RECEIPT)
+    if read is None:
         return False
     try:
-        receipt = tomllib.loads((env / UV_RECEIPT).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めないリンクは uv のものと見なさず残す側へ倒す
+        receipt = tomllib.loads(read.data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めないリンクは uv のものと見なさず残す側へ倒す
         return False
     tool = receipt.get("tool")
     points = tool.get("entrypoints") if isinstance(tool, dict) else None
@@ -176,50 +237,92 @@ def _is_uv_link(path: Path) -> bool:
     return False
 
 
-def _legacy_file_text(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:  # noqa: NDF401 ファイル: 読めないファイルは消さずに残す側へ倒す
-        return None
-
-
-def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str]:
-    """マーカーと配った形の確かめ。`(消してよいか, 理由)`。"""
-    text = _legacy_file_text(path)
-    if text is None:
-        return False, "読めないので残す"
+def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
+    """マーカーと配った形の確かめ。`(消してよいか, 理由, 判定した実体の印)`。リンクと通常でないファイルは開かずに残す。"""
+    read = _read_regular(path)
+    if read is None:
+        return False, "通常のファイルとして読めないので残す", None
+    text = read.data.decode("utf-8", errors="replace")
     marked = "marker" in row
     if marked and row["marker"] not in text:
-        return False, "NDF のマーカーが無いので残す"
+        return False, "NDF のマーカーが無いので残す", None
     same, diff = shipped_lines(text, row["id"])
     if not same:
-        return False, f"{'マーカーはあるが' if marked else ''}配った形と違う（{diff} 行）ので残す"
-    return True, "マーカーがあり配った形と同じ" if marked else "配った形と同じ"
+        return False, f"{'マーカーはあるが' if marked else ''}配った形と違う（{diff} 行）ので残す", None
+    return True, "マーカーがあり配った形と同じ" if marked else "配った形と同じ", read.ident
 
 
 def _script_words(text: str) -> set[str] | None:
-    """シェルの本文のコメントを除いた語（引用を外した形）。コメントは語の先頭の `#` から行末まで読み飛ばす（末尾のバックスラッシュも
-    含む）。シェルと同じに分けられないときは None。語の途中に `#` がある・シェルの語として読めない・改行を含む語（行の継続・
-    引用の中の改行。継続をつなぐかは引用の種類で変わる）があるときである。"""
-    if MIDWORD_HASH.search(text):
-        return None
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        words = set(lexer)
-    except ValueError:  # noqa: NDF401 ファイル: 引用の閉じない本文は呼ぶ先が分からないとして安全側へ倒す
-        return None
-    return None if any("\n" in w for w in words) else words
+    """シェルの本文のコメントを除いた語（引用とエスケープを外した形）。シェルと同じく、引用の外で語の先頭にある `#` から行末までを
+    コメントとして読み飛ばし（末尾のバックスラッシュも含む）、語の途中の `#`（`/b#alt`・`/b\\ #alt`）は語の一部とする。コメントの中は
+    調べない。シェルと同じに分けられないときは None。引用が閉じない・行の継続（行末のバックスラッシュ）・引用の中の改行があるとき
+    である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。"""
+    words: set[str] = set()
+    word: list[str] | None = None
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in BLANKS or c in OPERATORS:
+            if word is not None:
+                words.add("".join(word))
+                word = None
+            i += 1
+        elif c == "#" and word is None:
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif c == "\\":
+            if i + 1 >= n or text[i + 1] == "\n":
+                return None
+            word = (word or []) + [text[i + 1]]
+            i += 2
+        elif c == "'":
+            end = text.find("'", i + 1)
+            if end < 0 or "\n" in text[i + 1 : end]:
+                return None
+            word = (word or []) + [text[i + 1 : end]]
+            i = end + 1
+        elif c == '"':
+            part, i = _double_quoted(text, i + 1)
+            if part is None:
+                return None
+            word = (word or []) + [part]
+        else:
+            word = (word or []) + [c]
+            i += 1
+    if word is not None:
+        words.add("".join(word))
+    return words
+
+
+def _double_quoted(text: str, i: int) -> tuple[str | None, int]:
+    """二重引用符の中（`i` は開きの次）を、閉じの次の位置とともに返す。閉じない・改行を含むときは None。"""
+    out: list[str] = []
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            return "".join(out), i + 1
+        if c == "\n":
+            return None, i
+        if c == "\\" and i + 1 < len(text) and text[i + 1] in DQ_ESCAPES | {"\n"}:
+            if text[i + 1] == "\n":
+                return None, i
+            out.append(text[i + 1])
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return None, i
 
 
 def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
     """スクリプトの実行する行（コメントを除く）が指す先（`targets` の値）を持つ設定ディレクトリ。
 
-    本文が読めない・展開で値が決まる語（`$HOME` など）がある・指す先と同じ名前の相対パス（作業ディレクトリで指す先が変わる）が
-    ある・指す先が 1 つも分からないときは、呼ぶ先をすべて決められないので全部（安全側）。
+    本文が通常のファイルとして読めない（リンク・特殊なファイルは開かない）・展開で値が決まる語（`$HOME` など）がある・指す先と
+    同じ名前の相対パス（作業ディレクトリで指す先が変わる）がある・指す先が 1 つも分からないときは、呼ぶ先をすべて決められないので
+    全部（安全側）。
     """
-    text = _legacy_file_text(path)
-    words = None if text is None else _script_words(text)
+    read = _read_regular(path)
+    words = None if read is None else _script_words(read.data.decode("utf-8", errors="replace"))
     names = {target.name for target in targets.values()}
     if words is None or any(EXPANDS.search(w) or (Path(w).name in names and not w.startswith("/")) for w in words - ARGS_WORDS):
         return set(targets)
@@ -229,9 +332,10 @@ def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
 
 
 class _Sweep:
-    def __init__(self, environ: Mapping[str, str], mode: str, replaced: frozenset[Path]) -> None:
+    def __init__(self, environ: Mapping[str, str], mode: str, replaced: frozenset[Path], tool_dir: Path | None) -> None:
         self.environ = environ
         self.mode = mode
+        self.tool_dir = tool_dir
         self.replaced = {p.resolve() for p in replaced} | set(replaced)
         self.out: list[Leftover] = []
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
@@ -254,10 +358,14 @@ class _Sweep:
         if _exists(path):
             self.add(path, "kept", why)
 
-    def remove(self, path: Path, reason: str) -> bool:
-        """`apply` なら消す。消せたら（`plan` は消すと決めたら）`removed` の行を出して真。"""
+    def remove(self, path: Path, reason: str, ident: tuple[int, ...] | None) -> bool:
+        """`apply` なら、判定した実体（`ident`）がまだ同じパスにあるときだけ消す。消せたら（`plan` は消すと決めたら）`removed` の行を
+        出して真。判定の後に置き換え・書き換えられていれば消さずに `kept` を出す。"""
         if self.mode == "apply":
             try:
+                if ident is None or _ident(os.lstat(path)) != ident:
+                    self.add(path, "kept", CHANGED)
+                    return False
                 path.unlink()
             except OSError as exc:
                 self.add(path, "kept", f"消せないので残す（{exc.strerror or type(exc).__name__}）")
@@ -265,13 +373,13 @@ class _Sweep:
         self.add(path, "removed", reason)
         return True
 
-    def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str]:
+    def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
         if not _regular(path):
-            return False, NOT_REGULAR
-        ok, reason = _legacy_removable(path, row)
+            return False, NOT_REGULAR, None
+        ok, reason, ident = _legacy_removable(path, row)
         if ok and row["era"] == 10 and self.running():
-            return False, "10.x のラッパーが動いているので残す"
-        return ok, reason
+            return False, "10.x のラッパーが動いているので残す", None
+        return ok, reason, ident
 
     def places(self, row: dict[str, Any]) -> list[tuple[Path | None, Path]]:
         if row["where"] == "config":
@@ -281,7 +389,7 @@ class _Sweep:
     def status(self) -> list[Leftover]:
         for row in self.rows.values():
             for _, path in self.places(row):
-                if _exists(path) and not _is_uv_link(path):
+                if _exists(path) and not _is_uv_link(path, self.tool_dir):
                     self.add(path, "leftover", f"古いエントリポイント（{row['name']}）が残っている")
         return self.out
 
@@ -294,7 +402,8 @@ class _Sweep:
                 if "marker" in row:
                     self.step(row, directory, path)
                 else:
-                    self.hold(path, NO_RECORD)
+                    held = self.held.get((directory, rid))
+                    self.hold(path, NO_RECORD if held is None else f"{held}。{STILL_USED}")
         return self.out
 
     def hold_link_targets(self) -> None:
@@ -320,8 +429,8 @@ class _Sweep:
         if held is not None:
             self.add(path, "kept", held)
         else:
-            ok, reason = self.judge(path, row)
-            if ok and self.remove(path, reason):
+            ok, reason, ident = self.judge(path, row)
+            if ok and self.remove(path, reason, ident):
                 return
             if not ok:
                 self.add(path, "kept", reason)
@@ -335,7 +444,7 @@ class _Sweep:
             return True
         if not _exists(path):
             return True
-        return row["where"] == "bin" and _is_uv_link(path)
+        return row["where"] == "bin" and _is_uv_link(path, self.tool_dir)
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行は同じ所、`bin` の行は本文が指す所、
@@ -355,14 +464,15 @@ class _Sweep:
                 self.held.setdefault((d, rid), why)
 
 
-def sweep(environ: Mapping[str, str], mode: str, replaced: frozenset[Path] = frozenset()) -> list[Leftover]:
+def sweep(environ: Mapping[str, str], mode: str, replaced: frozenset[Path] = frozenset(), tool_dir: Path | None = None) -> list[Leftover]:
     """表の対象を探して判定する。`mode` は `apply`（消す）・`plan`（同じ判定で、消さずに返す）・`status`（判定せず残りを並べる）。
 
     `replaced` は `uv tool install --force` が `ndf-cli` のリンクで置き換える（`plan`）か置き換えた（`apply`）対象のパス。
+    `tool_dir` は呼び出し元が確かめた uv のツールの置き場で、ここの `ndf-cli` を指すリンクだけを uv のものと見る（None なら見ない）。
     上流を残したら、表の `with` をたどって、まだ消していない下流も残す。登録簿が読めなければ、アカウントのディレクトリを
     見ずに続け、見なかったことを `kept` の 1 行で知らせる。
     """
-    work = _Sweep(environ, mode, replaced)
+    work = _Sweep(environ, mode, replaced, tool_dir)
     out = work.status() if mode == "status" else work.run()
     if work.accounts is None:
         out.append(Leftover(work.store, "kept", "登録簿が読めないので、アカウントのディレクトリは見ていない"))
