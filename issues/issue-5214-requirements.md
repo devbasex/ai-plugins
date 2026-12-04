@@ -120,7 +120,7 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 | `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かなくすることと、参照（コード・Skill・hook・コントラクト・README）の書き換え | 端末へ出す 1 行の前置き `ndf-relay:`・tmux のソケット名 `-L ndf-relay`・スレッド名。エントリポイントではなく表示の名前である |
 | 置いてある `relay.py`・`relay.root`・`relay.version`・`ndf-relay` と、それを呼ぶ 10.x の `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` を片付ける手段 | 確定仕様（`docs/specifications/`）と `docs/archive/` の過去の記述の書き換え。書いた時点の記録である |
 | `/ndf:install-wrapper` を、ほかのコンテナでラッパーが動いていても成り立つようにすること | 中継を別のプラグインへ分けること（#4171） |
-| SessionStart の `restore_entries` と `follow` の扱いの見直し（要らなくなれば消す） | `bin/ndf-claude` |
+| SessionStart の hook が呼ぶ 2 つの処理の扱いの見直し（要らなくなれば消す）。消えたエントリポイントを置き直す `restore_entries` と、`relay.root` を更新後のプラグインへ向け直す `relay.install.follow` である | `bin/ndf-claude`（このプラグインだけを読み込ませて claude を起動する、開発用のスクリプト）。エントリポイントの置き方に関わらないので変えない |
 
 ## 前提
 

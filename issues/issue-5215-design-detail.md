@@ -92,7 +92,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `fetch_fresh` | 排他を待ち切れない | 長い取得・登録のコマンドが排他を持つ | `fetch_lock` の返り | 呼び出し元へ返す（`busy`） | 一覧の行の `error`・起動の 1 行 | 再実行できる |
-| `fetch_fresh` | 排他の中の処理が `None` | 登録の排他を取れない・記録を書けない・トークンの更新の後に送らない | `_fetch_locked` の返り | 呼び出し元へ返す（`stale`） | 同上 | 再実行できる |
+| `fetch_fresh` | 排他の中の処理が `None` | 登録の排他を取れない・記録を書けない・トークンを更新して保存した後の GET を、締切を過ぎたために送らない・保留した資格情報の書き戻しを始められない（`_ready` が `HELD_PENDING` を返す） | `_fetch_locked` の返り | 呼び出し元へ返す（`stale`） | 同上 | 再実行できる |
 | `fetch_fresh` | API の失敗 | 429・401・通信・形 | `Usage.error` | 呼び出し元へ返す（その符号） | 同上 | 再実行できる。記録の窓は前の値のまま（今と同じ） |
 | `fetch_fresh_all` | 1 件の例外 | 想定外の誤り | スレッドの中の `except` | 既定値で続ける（`error`） | 同上 | 再実行できる |
 | `fetch_fresh_all` | 返る直前の登録の読み直しが失敗する | 取得の途中で登録が壊れた・消えた | `account_registry.load` の `AccountError`・`OSError` | 既定値で続ける（その名前の `relogin` を偽にし、`error` は取得の結果のまま） | その行だけが取得の結果どおりに出る。ほかの行と終了コード 0 は変わらない | 再実行できる |
@@ -206,7 +206,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Pool` | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | `class Pool(NamedTuple): candidates; fallbacks = (); explicit = (); unknown: frozenset[str] = frozenset()` | 取れなかった名前を持つ |
-| `_start` | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | 変えない | `unknown` の名前を、取れて上限でない名前のすべての後へ置く。候補のすべてが `unknown` なら、並びを明示の名前（`NDF_CLAUDE_ACCOUNT`、`ndf relay account use` で保存した指定の順）のうち候補にあるものだけにし、ほかの `unknown` の名前は並べない。明示の名前が候補に無ければ `keep`（Claude Code の既定のログイン） |
+| `_start` | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | 変えない | `unknown` の名前を、取れて上限でない名前のすべての後へ置く。候補のすべてが `unknown` なら、並びを明示の名前（`NDF_CLAUDE_ACCOUNT`、`ndf relay account use` で保存した指定の順）のうち候補にあるものだけにし、ほかの `unknown` の名前は並べない。明示の名前が候補に無ければ `keep` を返す（並びは空になる）。その後、起動の側の `_fallback` が、明示した従量の接続、無ければ Claude Code の既定のログインの順に試す |
 | `Choice` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | `class Choice(NamedTuple): names; fallback = None; fixed = False; last = False; rows: Optional[tuple[account_decide.Usage, ...]] = None` | `rows` は、`names` の上限を判定するための今回の取得の結果の行（None は今どおり記録で判定する） |
 | `_initial` | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 変えない | 明示によらず、その時点の時計の値を `since`、単調時計から締切を決めて `fetch_fresh_all` を打ち、`fresh_rows` の行と `unknown` で `choose("start", …)` を呼び、`Choice(names=<並び>, rows=<取得の結果の行>, fallback=<従量の接続か None>)` を返す。`NDF_CLAUDE_ACCOUNT` が使える従量の接続（`account_decide.metered`）なら、その名前を `names` に入れず `fallback` に入れる（今の「並びの前に試す」`first` の組み立てを消す）。取れなかった名前があれば画面に 1 行出す。OAuth のアカウントが 0 件なら取得も 1 行も出さない（`names` は空で、`_fallback` が従量の接続か既定のログインを試す） |
 | `_launch_target` | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 変えない | 名前ごとに `inputs.excluded(name, rows=req.choice.rows)` で外すかを決める。`req.choice.names` を試し終えて起動できなければ、今どおり `_fallback` が `req.choice.fallback`（明示した従量の接続）→ 既定のログインの順に試す |
