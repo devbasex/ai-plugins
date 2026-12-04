@@ -506,7 +506,7 @@ def test_result_for_a_finding_made_by_ndf_is_not_taken_as_its_outcome() -> None:
     assert (journal.rows["n2"]["fixer_reason"], "skipped_mvv" in journal.rows["n2"]) == ("誤りでない", False)
 
 
-def test_finding_on_a_redline_item_is_handed_to_the_fixer_and_closed_by_its_result() -> None:
+def test_finding_on_an_approval_required_operation_is_handed_to_the_fixer_and_closed_by_its_result() -> None:
     """必ず人の承認が要る操作（`P1`）に当たる指摘も、ほかの指摘と同じく修正担当へ渡り、未解決の間は収束を止め、結果で閉じる。"""
     journal = _entered(_named("A", "P1", "minor"), _named("B"))
     assert [r["text"] for r in journal.handable()] == ["A", "B"]

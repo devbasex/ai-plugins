@@ -190,7 +190,7 @@ def test_judgement_of_another_mvv_in_the_record_is_not_put_on_the_finding_alread
     assert (_marks(journal)[REDLINE], journal.merged, REDLINE in _handed(journal)) == ({}, [], True)
 
 
-def test_redline_judged_on_a_tracked_thread_reaches_the_first_state_directory(
+def test_approval_required_operation_judged_on_a_tracked_thread_reaches_the_first_state_directory(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
     """別の保存先が、状態ファイルの追うスレッドの指摘を `P1` に当たると判定した後に元の保存先で再開すると、その判定を重ねて
@@ -291,7 +291,7 @@ def test_citation_error_of_a_thread_in_the_state_file_is_not_carried_again(
 # --- 起動し直したときの扱い ---------------------------------------------------------------------
 
 
-def test_issue_4090_5_redline_is_handed_to_the_fixer_after_starting_over(
+def test_issue_4090_5_approval_required_operation_is_handed_to_the_fixer_after_starting_over(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
     """空の状態ディレクトリから始め直しても、必ず人の承認が要る操作に当たる指摘と MVV の項目に反する指摘は、スレッドから判定ごと
@@ -327,11 +327,15 @@ def test_issue_4076_finding_hidden_in_the_own_record_is_not_doubled(
     body, own = hub.comments[-1][2], _state(tmp_path / "st")[report_decide.COMMENT_KEY]
     assert [i["text"] for i in report_decide.open_items(body)] != [text]
     hub.port.existing = [Remark("comment", "ndf", body, trusted=True, url=own)]
+    # 指摘は修正担当へ渡るので、偽の修正担当のコミットのファイル名を前の起動と重ねない
     again = Recording(tmp_path / "st", {"codex": [[]], "kiro": [[]]}, decide=lambda fid: None)
+    again._fixes = 1
     _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
     assert [r["id"] for r in _state(tmp_path / "st")["findings"]] == ["r1-1"]
     # 別の保存先は、同じコメントから引き継ぐ
-    _run(capsys, monkeypatch, Recording(tmp_path / "st2", {"codex": [[]], "kiro": [[]]}), wt, "--base", "main")
+    other = Recording(tmp_path / "st2", {"codex": [[]], "kiro": [[]]})
+    other._fixes = 2
+    _run(capsys, monkeypatch, other, wt, "--base", "main")
     assert [r["id"] for r in _state(tmp_path / "st2")["findings"]] == ["p-r1-1"]
 
 

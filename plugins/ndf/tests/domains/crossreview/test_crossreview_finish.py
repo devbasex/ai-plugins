@@ -140,7 +140,7 @@ def test_unread_reviewer_with_findings_left_is_still_a_valid_result(tmp_path: Pa
     assert [g["name"] for g in got["outputs"]["gaps"]] == ["F1"]
 
 
-def test_an_open_finding_on_a_redline_item_is_not_left_to_a_person(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_an_open_finding_on_an_approval_required_operation_stops_the_review(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """必ず人の承認が要る操作（`P1`）に当たる未解決の major は、ほかの MVV に反する指摘と同じく止まる（収束にしない）。"""
     left = {"id": "F1", "text": "消す", "outcome": fin.UNRESOLVED, "severity": "major", "mvv": "P1"}
     _, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [left])))

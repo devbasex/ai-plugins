@@ -286,7 +286,7 @@ REDLINE_BODY = BODY + "\n## 必ず人の承認が要る操作\n\n| # | 操作 | 
 
 @pytest.mark.parametrize("severity", ["minor", "major"])
 @pytest.mark.parametrize("item", ["P1", "C1"])
-def test_redline_findings_are_handed_to_the_fixer(
+def test_findings_on_approval_required_operations_are_handed_to_the_fixer(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str
 ) -> None:
     """必ず人の承認が要る操作に当たる指摘も、ほかの MVV に反する指摘と同じく修正担当へ渡して直させ、直れば収束する。"""
