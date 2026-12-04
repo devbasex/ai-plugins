@@ -1,6 +1,6 @@
 # #5214: ndf を uv の tool のランチャーにし、ndf self で入れる・片付ける
 
-受け入れ条件のハッシュ値: #5214=bf409c22d67b
+受け入れ条件のハッシュ値: #5214=be3830493da4
 
 ## 関連リンク
 - 要求仕様: [issue-5214-requirements.md](./issue-5214-requirements.md)。受け入れ条件は番号で指す
@@ -44,8 +44,8 @@
 - **進め方:** 大きな版上げの停止が設定ディレクトリへ書かないテストを先に置く → 削除 → 今のテストを通す
 
 ### Task 6: 古い名前の検査と案内の書き換え
-- **対象ファイル:** `plugins/ndf/src/ndf/checks/legacy_entry.py`、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/tests/checks/test_legacy_entry.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_metered.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/relay/keep_cache.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_auth.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/__init__.py`
-- **変更内容:** 規則 `legacy-entry`（`ndf check` が集めた入力を読み、Git のプロセスを起動しない）。詳細設計の「案内の書き換え」（`relay/` の残りのファイルの文の書き換えを含む）。`install-wrapper` の手順
+- **対象ファイル:** `plugins/ndf/src/ndf/checks/legacy_entry.py`、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/tests/checks/test_legacy_entry.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`.github/workflows/script-structure.yml`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_metered.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/relay/keep_cache.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_auth.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/__init__.py`
+- **変更内容:** 規則 `legacy-entry`（`ndf check` が集めた入力を読み、Git のプロセスを起動しない）。CI の差分判定（`script-structure.yml`）に `README.md`・`.claude/skills` を規則 `legacy-entry` の入力として足し、それらだけを変えた Pull Request でも `--only legacy-entry` で打つ。詳細設計の「案内の書き換え」（`relay/` の残りのファイルの文の書き換えを含む）。`install-wrapper` の手順
 - **満たす受け入れ条件:** 6・11
 - **進め方:** 検査のテスト（範囲に古い名前を足すと落ちる）→ 規則 → `ndf check` が指す箇所を 0 件まで直す
 

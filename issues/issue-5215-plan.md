@@ -14,15 +14,15 @@
 ## タスク分解
 
 ### Task 1: 打った時点の使用率を取る
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
-- **変更内容:** `Fresh`（使用率の行を持つ。窓の無い上限の応答も上限の行）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。始まった更新の保存は待つ）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の 2 つの期限（`admit_until`・`refresh_until`）・`admit`・`wait_started`、`_fetch_locked` の `at` の前の `admit`、`fetch_usage` の `force` のときの `LOCK_BUSY` と `since` 以後の成功の使い回し、`wrapper_fetch.Fetcher` の保留と `_queue_fetch` の入れ直し、コントラクト
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/contracts/limits/relay.usage-busy-retry.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
+- **変更内容:** `Fresh`（使用率の行を持つ。使用率のキー（`five_hour`・`seven_day`）があり、値が `null` でも `extra_usage.spend_limit_reached` が真なら上限の行にする。使用率のキーが無い応答は、今どおり `shape` の失敗とする）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。予約した更新の保存だけを待つ。取れなかった名前の再ログインの印）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の 2 つの期限（`get_until`・`refresh_until`）と、その場の時計で判定する `start_get`・`begin_refresh`・`lock_wait`・`wait_started`、`_fetch_locked` が期限のあるゲートで取得の初めの `at` を書かないこと、`_credentials`・`_refresh_begin` の登録の排他の待ちの上限、`fetch_usage` の `force` のときの `LOCK_BUSY` と `since` 以後の成功の使い回し、`wrapper_fetch.Fetcher` が結果のキューで渡す保留と、`_drain_fetch` の保留・`_queue_fetch` の間隔を置いた入れ直し、コントラクト 2 つ
 - **満たす受け入れ条件:** 7・8・9
 - **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
 
 ### Task 2: 一覧を打った時点の使用率で出す
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/tests/domains/relay/test_cli_account.py`
-- **変更内容:** `list_rows`・`_oauth_rows`（再ログインが要る登録は「再登録が要る」を残す）・`_acc_list`
-- **満たす受け入れ条件:** 1・2・3・7
+- **変更内容:** `list_rows`・`_oauth_rows`（再ログインが要る登録は「再登録が要る」を残す。締切をまたいで更新が拒まれた `timeout` の行も同じ）・`_acc_list`。締切の直前に始まった更新が締切の後に拒まれる一覧のテスト（差し替えた時計と転送）
+- **満たす受け入れ条件:** 1・2・3・7・9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 3: 最初のセグメントを打った時点の使用率で選ぶ
@@ -36,7 +36,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 使用率の取得 | Task 1 | 5215:7・5215:8・5215:9 | 430 | 1 | 無し | 3 |  |
-| 一覧 | Task 2 | 5215:1・5215:2・5215:3・5215:7 | 220 | 2 | 使用率の取得（一覧が fetch_fresh_all と fresh_rows を呼ぶ） | 5 |  |
+| 一覧 | Task 2 | 5215:1・5215:2・5215:3・5215:7・5215:9 | 220 | 2 | 使用率の取得（一覧が fetch_fresh_all と fresh_rows を呼ぶ） | 5 |  |
 | 起動の選択 | Task 3 | 5215:4・5215:5・5215:6・5215:7 | 280 | 2 | 使用率の取得（最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ） | 6 |  |
 
 ## 並列と直列

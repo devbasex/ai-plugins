@@ -130,7 +130,8 @@
         "plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_stop.py",
-        "plugins/ndf/src/ndf/domains/relay/__init__.py"
+        "plugins/ndf/src/ndf/domains/relay/__init__.py",
+        ".github/workflows/script-structure.yml"
       ],
       "lines": 450,
       "criteria": [

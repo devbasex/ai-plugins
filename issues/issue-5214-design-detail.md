@@ -31,6 +31,8 @@ plugins/ndf/
         └── wrapper.py                    （_stop_for_major の向け直しを外す）
 ```
 
+プラグインの外で触るファイル: `.github/workflows/script-structure.yml`（Pull Request の差分が `README.md`・`.claude/skills` だけに当たるときも、規則 `legacy-entry` を打つ）
+
 依存の向き: ランチャー（`ndf_cli`）は標準ライブラリだけを読み、NDF の本体を import しない（入れた先にはランチャーしか無い）。`domains/entry` は `contracts`・`core`・`domains/relay/account_registry`・`domains/relay/registry` を読み、`relay` からは読まれない。`account_registry` からはアカウントの設定ディレクトリの一覧を、`registry` からは 10.x のラッパーの判定を得る。`checks/legacy_entry.py` は `contracts` だけを読む。循環は無い。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
@@ -54,6 +56,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/hooks/main.py` | 変更 | SessionStart の向け直しを外す | — | — | `_follow_relay`（削除）・`_session_start`（変更） |
 | `plugins/ndf/src/ndf/identity.py` | 変更 | 古い名前を書いた説明の文を直す | — | — | — |
 | `plugins/ndf/contracts/domains/env.json`・`ndf-files.json`・`launchers.json` | 変更 | 環境変数の行の追加と意味の書き換え、`relay-copy-*` の行の削除 | — | — | — |
+| `.github/workflows/script-structure.yml` | 変更 | Pull Request の差分判定に規則 `legacy-entry` だけの入力（`README.md`・`.claude/skills`）を足す | — | — | — |
 
 ## ランチャー
 
@@ -212,7 +215,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `check` | `plugins/ndf/src/ndf/checks/legacy_entry.py` | 新設 | `check(scope: Scope, rules: dict[str, Any]) -> list[Finding]`（`run.py` の規則の型 `Rule` と同じ） | 表の `check.patterns` を、`check.paths` の下のファイルの本文から探し、`check.allowed_paths` を除いた一致を返す。プラグインの中のファイルは `ndf check` が既に集めた `scope.sources` の本文と、集めたときにたどったパスの一覧 `scope.walked` を使う。プラグインの外のファイル（`README.md`・`.claude/skills`）は `scope.repo_files` のグロブで引いて読む。Git のプロセスは起動しない |
 | `Scope.walked` | `plugins/ndf/src/ndf/checks/model.py` | 変更 | `walked: list[Path] = field(default_factory=list)` | `run.collect` がプラグインの下をたどったときのパス（拡張子で絞る前）。規則がプラグインの下をたどり直さないために持つ |
-| `collect` | `plugins/ndf/src/ndf/checks/run.py` | 変更 | `collect(plugin_root: Path, repo_root: Path, walked: list[Path] \| None = None) -> list[Source]` | `walked` を渡されるとそれを使い、渡されなければ今どおり `walk(plugin_root)` でたどる。`select` は `scope.walked = sorted(walk(scope.plugin_root))` を 1 回だけ作り、`collect` に渡す |
+| `collect` | `plugins/ndf/src/ndf/checks/run.py` | 変更 | `collect(plugin_root: Path, repo_root: Path, walked: list[Path] \| None = None) -> list[Source]` | `walked` を渡されるとそれを使い、渡されなければ今どおり `walk(plugin_root)` でたどる。`select` は、今 `collect` を呼んでいる 2 つの分岐（`--only` に集めたファイルを読む規則がある分岐と、すべての規則を当てる分岐）に入ったときだけ、`scope.walked = sorted(walk(scope.plugin_root))` を 1 回作って `collect` に渡す。`collect` を呼ばずに返る分岐（`--only toolchain`・`--only review-items` など、設定や表だけを読む規則の分岐）では作らず、プラグインの下をたどる回数は今どおり 0 回のまま |
 
 表の `check` は次の 3 つのキーを持つ。
 
@@ -222,15 +225,29 @@ plugins/ndf/
 | `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
 | `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
-規則は、受け入れ条件 6 の `git grep` と同じ範囲のファイルを、Git のプロセスを起動せずに読む。`ndf check` が既に集めた入力（`run.collect`）は、プラグインの `bin/`・`hooks/` の外では決まった拡張子のファイルしか持たない。たとえば、追跡されている `plugins/ndf/skills/release/assets/slides/.npmrc` は入力に入らない（2026-12-04 に確かめた）。そのため規則は、次の 3 つを合わせて読む。
+規則が読むのは、`check.paths` の下にある通常のファイル（シンボリックリンクでないもの）である。シンボリックリンクは、指す先がファイルでもディレクトリでも読まず、たどらない。走査から除くディレクトリ（`checks/model.py` の `SKIP_DIRS`。`__pycache__`・`.venv`・`.pytest_cache`・`.git`・`.ruff_cache`）の下も読まない。この 2 つの条件は受け入れ条件 6 にも書いた（要求仕様書の受け入れ条件 6 の変更の記録）。規則は Git のプロセスを起動せずに、これらのファイルを読む。
+
+`ndf check` が既に集めた入力（`run.collect`）は、プラグインの `bin/`・`hooks/` の外では決まった拡張子のファイルしか持たない。たとえば、追跡されている `plugins/ndf/skills/release/assets/slides/.npmrc` は入力に入らない（2026-12-04 に確かめた）。また、`run.collect` はリポジトリの中を指すシンボリックリンクも集める。そのため規則は、次の 3 つを合わせ、どれからもシンボリックリンクを除いて読む。
 
 1. `scope.sources` のうち、`check.paths` の下にあるファイル。本文は集めたものを使い、読み直さない
-2. `scope.walked` のうち、`check.paths` の下にあり、`scope.sources` に無いファイル。`run.collect` がたどったパスを使い、プラグインの下をたどり直さない。`run.collect` と同じく、シンボリックリンクを解いた先がリポジトリの中で、ファイルであるものだけを読む（外を指すリンクを読まない）
-3. プラグインの外の `check.paths`（`README.md`・`.claude/skills`）。ファイルならそのパスを、ディレクトリなら `<パス>/**/*` を `scope.repo_files` のグロブで引く（`.claude/skills` の下の `SKILL.md` などを拾う。`repo_files` はリポジトリの外を指すリンクを返さない）
+2. `scope.walked` のうち、`check.paths` の下にあり、`scope.sources` に無いファイル。`run.collect` がたどったパスを使い、プラグインの下をたどり直さない。`walk` は `SKIP_DIRS` の下へ降りないので、そこにあるファイルは初めから入らない
+3. プラグインの外の `check.paths`（`README.md`・`.claude/skills`）。ファイルならそのパスを、ディレクトリなら `<パス>/**/*` を `scope.repo_files` のグロブで引く（`.claude/skills` の下の `SKILL.md` などを拾う）。グロブの結果からも、パスの途中に `SKIP_DIRS` の名前を含むものを除く
 
 2 と 3 のファイルはバイト列として読み、`check.patterns` をバイト列の正規表現（パターンを UTF-8 にしたもの）で探す。バイナリのファイルや UTF-8 として読めないファイルも飛ばさない。受け入れ条件 6 の `git grep` は `-I` を付けないので、バイナリのファイルの中の一致も数える。これと同じにするためである。1 の本文は UTF-8 で読めたもの（読めないファイルは `unparsable` が違反にする）なので、同じパターンを文字列として当てる。
 
-これで、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えず、プラグインの下をたどるのも 1 回のままで、拡張子によらず `git grep` と同じファイルを見る。受け入れ条件 6 の `git grep` との違いは、追跡していないファイルも見ることだけである。CI はチェックアウトした追跡されたファイルだけを持つので、CI での結果は `git grep` と同じになる。手元では、追跡していないファイルに古い名前があると余分に当たるが、追跡されたファイルの見逃しは起きない。
+これで、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えず、プラグインの下をたどるのも 1 回のままで、拡張子によらず通常のファイルを見る。`git grep` と見るファイルが違うのは次の 3 点である。
+
+| 違い | `git grep` | 規則 `legacy-entry` | 2026-12-04 の範囲での影響 |
+| --- | --- | --- | --- |
+| 追跡していないファイル | 見ない | 見る | CI はチェックアウトした追跡されたファイルだけを持つので無い。手元では余分に当たることがある |
+| シンボリックリンク | リンク先の本文ではなく、リンクに記録されたパスの文字列を見る | 読まない | 範囲の中に追跡されたシンボリックリンクは無い（`git ls-files -s` のモード 120000 が 0 件） |
+| `SKIP_DIRS` の下 | 追跡されていれば見る | 見ない | 範囲の中に追跡されたファイルは無い（`git ls-files` で 0 件） |
+
+CI では、規則 `legacy-entry` を Pull Request の段階で打つ。`.github/workflows/script-structure.yml` の今の差分判定は、差分が NDF の検査の入力（`NDF_PATHS`）に当たるときだけ `ndf check` の全規則を打つ。`README.md` と `.claude/skills` は `NDF_PATHS` に無いので、これらだけを変えた Pull Request では規則が動かず、マージキューで初めて落ちる。そこで次のように変える。
+
+- 環境変数 `LEGACY_ENTRY_PATHS: README.md .claude/skills` を足し、差分判定の手順で `legacy_entry=$(touched $LEGACY_ENTRY_PATHS)` を出力に足す
+- 入力の当たった規則だけを打つ今の手順（`Check only the rules whose inputs changed`）の条件に `steps.scope.outputs.legacy_entry == 'true'` を足し、そのときは `--only legacy-entry` を並べる。差分が `NDF_PATHS` にも当たれば、今どおり全規則の手順が打つので、この手順は動かない
+- `ndf check` を打つ回数は Pull Request 1 件につき多くても 1 回のままで、増えない
 
 ### 異常系の処理
 
@@ -248,8 +265,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない・`run.collect` が集めない拡張子のファイル（`.npmrc` など）の中の一致も数える・`.claude/skills/<名前>/SKILL.md` の中の一致を数える・UTF-8 で読めないバイト列やバイナリのファイルの中の一致も数える・リポジトリの外を指すシンボリックリンクの先は読まない | 範囲の中に古い名前を足すと 1 件 |
+| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない・`run.collect` が集めない拡張子のファイル（`.npmrc` など）の中の一致も数える・`.claude/skills/<名前>/SKILL.md` の中の一致を数える・UTF-8 で読めないバイト列やバイナリのファイルの中の一致も数える・リポジトリの中と外のどちらを指すシンボリックリンクも、その先の本文を読まない（範囲の外のファイルを指すリンクの先に古い名前があっても 0 件）・`SKIP_DIRS` の下（`plugins/ndf/src/.venv` など）の古い名前は数えない | 範囲の中に古い名前を足すと 1 件 |
 | `collect` | `walked` を渡すと `walk` を呼ばずにそれを使い、結果は渡さないときと同じ | `walked` を渡さないと今どおり | — |
+| `select` | すべての規則を当てると `walk` を 1 回だけ呼ぶ | `--only toolchain`・`--only review-items` では `walk` を 1 回も呼ばない（差し替えた `walk` の呼ばれた回数で確かめる） | — |
 
 ## 本体の入口（`ndf --version` とランチャーの食い違いの確かめ）
 
@@ -322,11 +340,12 @@ plugins/ndf/
 
 手順 2 の 1 行は、手順書に載せる前に、実装のブランチのパッケージを取得元にして実際に打って確かめる。実装の PR を取り込む前に、取得元を `git+https://github.com/devbasex/ai-plugins@<実装のブランチ>#subdirectory=plugins/ndf/cli` に替えた同じ 1 行を、`ndf` の無い端末（devbase のコンテナと、devbase でない環境の 2 つ）で打ち、終了コード・置いたパス・新しいシェルでの `ndf --version` を実装の PR の本文に残す。確かめられなかった環境があれば、取り込む前に PR の本文に書く。取り込んだ後は、受け入れ条件 11 のリリース後テストで main の取得元の 1 行をもう一度打つ。
 
-取り込む前の確かめでは、ランチャーが引く本体も実装のブランチのものにする。ランチャーは Claude Code の導入の記録（`installed_plugins.json`）の `installPath` から本体を探すので、何もしないと、その端末に入っているリリース済みの本体（ランチャーの起動を知らない版）を起動し、確かめにならない。そこで次の形で打つ。
+取り込む前の確かめでは、ランチャーが起動する本体も実装のブランチのものにする。ランチャーは本体の候補を 2 か所から集める。Claude Code の導入の記録（`installed_plugins.json`）の `installPath` と、Codex の置き場（`<CODEX_HOME か ~/.codex>/plugins/cache/*/ndf/*`）である。何もしないと、その端末に入っているリリース済みの本体（ランチャーの起動を知らない版）を起動し、確かめにならない。スプリントの実装と配布済みの版は同じ版番号を持ちうるので、`ndf --version` の版が一致しても、選んだコミットの本体を起動したとは言えない。そこで、候補が手順 1 のチェックアウトの 1 つだけになる環境で打ち、そのチェックアウトを外すと起動できなくなることも確かめる。
 
 1. 実装のブランチの、確かめる時点のコミットを 1 つ決め、そのコミットを一時のディレクトリへチェックアウトする
-2. 一時の `CLAUDE_CONFIG_DIR` を作り、その `plugins/installed_plugins.json` に、`ndf@` の行の `installPath` を手順 1 のチェックアウトの `plugins/ndf` にした記録を 1 つだけ置く
-3. その `CLAUDE_CONFIG_DIR` を付けて、取得元を同じコミット（`git+https://github.com/devbasex/ai-plugins@<コミット>#subdirectory=plugins/ndf/cli`）にした導入の 1 行と `ndf --version` を打つ。ランチャーと本体が同じコミットから来る
-4. PR の本文に、選んだコミット・終了コード・置いたパス・`ndf --version` の出力を残す。出力の版が手順 1 のコミットの版と一致することを確かめる
+2. 一時の `CLAUDE_CONFIG_DIR` を作り、その `plugins/installed_plugins.json` に、`ndf@` の行の `installPath` を手順 1 のチェックアウトの `plugins/ndf` にした記録を 1 つだけ置く。あわせて、空の一時ディレクトリを `CODEX_HOME` にする（Codex の置き場の候補を 0 件にする）
+3. その `CLAUDE_CONFIG_DIR` と `CODEX_HOME` を付けて、取得元を同じコミット（`git+https://github.com/devbasex/ai-plugins@<コミット>#subdirectory=plugins/ndf/cli`）にした導入の 1 行と `ndf --version` を打つ。ランチャーと本体が同じコミットから来る
+4. 起動した本体が手順 1 のチェックアウトであることを確かめる。同じ環境変数のまま、チェックアウトの `plugins/ndf/bin/ndf` の名前を一時的に変えて `ndf --version` をもう一度打つ。終了コード 3 と「導入済みの NDF のプラグインが見つからない（<探した所>）」の 1 行が出れば、候補はそのチェックアウトだけだったことになる。確かめた後に名前を戻す
+5. PR の本文に、選んだコミット・`installPath` に書いたチェックアウトのパス・`CODEX_HOME` に使った空のディレクトリ・終了コード・置いたパス・`ndf --version` の出力・手順 4 の終了コードと 1 行を残す
 
-一時の `CLAUDE_CONFIG_DIR` は確かめの後に消す。利用者のログインと導入の記録には触れない。
+一時の `CLAUDE_CONFIG_DIR` と `CODEX_HOME` は確かめの後に消す。利用者のログインと導入の記録、Codex の置き場には触れない。

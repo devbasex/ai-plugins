@@ -144,7 +144,8 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
       操作: コンテナを作り直し、claude を起動せずに新しい端末のシェルで `ndf --version` を打つ
       結果: 終了コード 0 でバージョンを出す
 - [ ] 5. 導入は `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かない。導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py`・`relay.root`・`relay.version` が無く、PATH に `ndf-relay` が無い
-- [ ] 6. `git grep -n -E 'relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay' -- plugins/ndf/src plugins/ndf/skills plugins/ndf/hooks plugins/ndf/contracts plugins/ndf/agents README.md .claude/skills` が 0 件である（片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む）
+- [ ] 6. ~~`git grep -n -E 'relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay' -- plugins/ndf/src plugins/ndf/skills plugins/ndf/hooks plugins/ndf/contracts plugins/ndf/agents README.md .claude/skills` が 0 件である（片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む）~~ → `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` の下の通常のファイルに、正規表現 `relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay` に当たる箇所が 0 件である。シンボリックリンクは、その先を読まない。走査から除くディレクトリ（`__pycache__`・`.venv`・`.pytest_cache`・`.git`・`.ruff_cache`）の下も見ない。片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む
+      （変更 2026-12-04、4 回目のレビューの指摘による。元の文の `git grep` は、シンボリックリンクについてリンク先の本文ではなくリンクのパスの文字列を探し、走査から除くディレクトリの下の追跡されたファイルも探す。CI の検査はシンボリックリンクを読まず、そのディレクトリへ降りないので、検査と条件が見るファイルを同じにするため、範囲を文で書き直した。2026-12-04 の時点では、範囲の中に追跡されたシンボリックリンクも、そのディレクトリの下の追跡されたファイルも無いので、0 件になる箇所は変わらない）
 - [ ] 7. 前提: 受け入れ条件 5 より前の導入で置いた `relay.py`・`relay.root`・`relay.version`・`~/.local/bin/ndf-relay`・`~/.local/bin/ndf`（NDF のマーカーのあるもの）と、10.x の `~/.shellrc.d/ndf-relay.sh` がある
       操作: 片付けの手段を打つ
       結果: 消したパスの一覧を出し、それらが無くなる。NDF のマーカーの無いファイルは消さず、残したことを一覧に出す。新しい端末のシェルが起動の時にエラーを出さない
@@ -200,7 +201,7 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 | 3 | pytest。プラグインルートのバージョンを差し替えた 2 つの一時ディレクトリで、バージョンの違いの出力を確かめる |
 | 4 | リリース後テストで、devbase のコンテナを作り直して確かめる（人が見る。擬似端末では作り直せない） |
 | 5・7・9・10 | pytest。一時の `HOME`・`CLAUDE_CONFIG_DIR` と差し替えた uv の起動で導入と片付けを打ち、ファイルの有無と出力を確かめる。受け入れ条件 7 の新しいシェルの起動は、リリース後テストで確かめる |
-| 6 | 受け入れ条件の `git grep` を CI の検査にする |
+| 6 | ~~受け入れ条件の `git grep` を CI の検査にする~~ → 受け入れ条件 6 の範囲と正規表現を、`ndf check` の規則として CI で確かめる（変更 2026-12-04、4 回目のレビューの指摘による。受け入れ条件 6 を `git grep` の形から範囲の文へ書き直したため） |
 | 8 | pytest。共有の設定のディレクトリと 2 つのプラグインルートを一時ディレクトリで作り、再現手順をランチャーの探し方に流す（exec は差し替える） |
 | 11 | ドキュメントレビューと、リリース後テストで手順をそのまま打つ |
 | 性能 | 手元で `hyperfine` か `time` の 10 回で前後を測り、PR の本文に値を残す |
