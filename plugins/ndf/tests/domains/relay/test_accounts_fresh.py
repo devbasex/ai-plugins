@@ -362,14 +362,27 @@ def test_gate_halt_stops_new_work_and_wait_started_waits_only_for_writes():
 def test_gate_wait_started_waits_for_a_started_write():
     gate = accounts.FetchGate(get_until=DEADLINE, refresh_until=DEADLINE - 3, monotonic=_Clock(START))
     assert gate.begin_write()
-    done = []
-    t = threading.Thread(target=lambda: (gate.wait_started(), done.append(True)))
+    checks, ended, entered = [], [], threading.Event()
+    real_wait_for = gate._cv.wait_for
+
+    def wait_for(predicate, timeout=None):  # 待ちの条件を見るたびに、書き込みが終わったかを記録する
+        def seen():
+            checks.append((bool(ended), predicate()))
+            entered.set()
+            return predicate()
+
+        return real_wait_for(seen, timeout)
+
+    gate._cv.wait_for = wait_for
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (gate.wait_started(), done.set()))
     t.start()
-    t.join(0.05)
-    assert done == []
+    assert entered.wait(5)  # 条件変数の待ちに入ったことで確かめる（実時間の経過には頼らない）
+    assert checks[0] == (False, False) and not done.is_set()
+    ended.append(True)
     gate.end_write()
     t.join(5)
-    assert done == [True]
+    assert done.is_set() and checks[-1] == (True, True)
 
 
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたぐトークンの更新
@@ -449,6 +462,62 @@ def test_c9_a_second_interrupt_while_saving_is_told_once(monkeypatch, capsys):
     account_fresh._interrupted(gate)
     assert len(calls) == 3 and capsys.readouterr().err.count("認証の保存を待っている") == 1
     assert not gate.begin_write()
+
+
+def test_c9_an_interrupt_in_halt_or_the_notice_still_waits_for_the_save(monkeypatch):
+    gate = accounts.FetchGate(get_until=DEADLINE, refresh_until=DEADLINE - 3, monotonic=_Clock(START))
+    real_halt, halts, waits = gate.halt, [], []
+
+    def halt():
+        halts.append(True)
+        real_halt()
+        if len(halts) == 1:
+            raise KeyboardInterrupt  # 停止の中で重ねて中断
+
+    def wait_started():
+        waits.append(True)
+
+    def say(*a, **k):
+        raise KeyboardInterrupt  # 知らせの中でも重ねて中断
+
+    monkeypatch.setattr(gate, "halt", halt)
+    monkeypatch.setattr(gate, "wait_started", wait_started)
+    monkeypatch.setattr("builtins.print", say)
+    account_fresh._interrupted(gate)
+    assert waits == [True] and len(halts) == 2
+
+
+def test_c9_a_thread_start_failure_halts_and_waits_for_started_writes_then_reraises(world, monkeypatch):
+    for name in ("work1", "work2"):
+        _add(world, name)
+    waited, started = [], []
+    monkeypatch.setattr(accounts.FetchGate, "wait_started", lambda gate: waited.append(gate.begin_write()))
+
+    def start(job):
+        if started:
+            raise RuntimeError("can't start new thread")
+        started.append(job)
+
+    mono = _Clock(START)
+    with pytest.raises(RuntimeError):
+        _all(world, ["work1", "work2"], _Api(), _Clock(NOW), mono, account_fresh.FreshRunner(start=start, monotonic=mono))
+    assert waited == [False]  # 停止してから保存を待った
+
+
+def test_d6_a_result_finished_at_or_after_the_deadline_is_a_timeout(world):
+    for name in ("work1", "work2"):
+        _add(world, name)
+    mono, jobs = _Clock(START), []
+    api = _Api(on_get=lambda: setattr(mono, "t", START if len(api.gets) == 1 else DEADLINE))  # work2 の GET は締切ちょうどに返る
+
+    def take(q, left):
+        while jobs:  # 両方の結果を溜めてから受け取る（受け取る時刻は締切の後）
+            jobs.pop(0)()
+        return account_fresh._next_result(q, 0)
+
+    runner = account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
+    got = _all(world, ["work1", "work2"], api, _Clock(NOW), mono, runner)
+    assert len(api.gets) == 2 and got["work1"].error is None and got["work2"].error == account_fresh.FRESH_TIMEOUT
 
 
 def test_c9_no_refresh_starts_after_refresh_until(world):

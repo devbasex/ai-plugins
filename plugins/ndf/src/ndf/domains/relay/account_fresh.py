@@ -51,7 +51,10 @@ def _daemon(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="ndf-relay-usage-fresh", daemon=True).start()
 
 
-def _next_result(results: queue.SimpleQueue, left: float) -> Optional[tuple[str, Fresh]]:
+Done = tuple[str, Fresh, float]  # 名前・結果・取得が終わった単調時計の時刻
+
+
+def _next_result(results: queue.SimpleQueue, left: float) -> Optional[Done]:
     """結果を 1 つ、残り `left` 秒まで待って受ける（残りが無ければ溜まった分だけ）。来なければ None。"""
     try:
         return results.get(timeout=left) if left > 0 else results.get_nowait()
@@ -63,7 +66,7 @@ class FreshRunner(NamedTuple):
     """スレッドの起動・結果の受け取り・単調時計。テストは差し替えて本物の時間を待たない。"""
 
     start: Callable[[Callable[[], None]], None] = _daemon
-    take: Callable[[queue.SimpleQueue, float], Optional[tuple[str, Fresh]]] = _next_result
+    take: Callable[[queue.SimpleQueue, float], Optional[Done]] = _next_result
     monotonic: Callable[[], float] = time.monotonic
 
 
@@ -119,7 +122,7 @@ def _job(results: queue.SimpleQueue, target: accounts.FetchTarget, since: float,
             got = fetch_fresh(target, since, deadline, gate, options)
         except Exception:  # noqa: BLE001 ネットワーク: 1 件の想定外の誤りはその名前に閉じ、ほかの名前の結果を捨てない
             got = Fresh(None, FreshError.ERROR)
-        results.put((target.name, got))
+        results.put((target.name, got, gate.monotonic()))  # 終わった時刻で締切までかを判定する（受け取った時刻によらない）
 
     return run
 
@@ -135,9 +138,10 @@ def fetch_fresh_all(
     """`generations` の OAuth のアカウントを並行して `fetch_fresh` し、名前ごとの結果を返す（決定 2・決定 6）。
 
     `deadline` は単調時計の締切。締切までに返らなかった名前は `timeout`。締切で送信中の GET は待たないが、`begin_write` を
-    通した書き込み（POST を始めた更新・始めた書き戻し・`needs_relogin` の記録）は保存まで待つ。利用者の中断（`KeyboardInterrupt`）
-    では新しい GET・予約・POST・書き戻しを止め、始めた書き込みの保存を待ってから投げ直す。取れなかった名前は、返る直前に
-    登録を読み直して `relogin` を付ける。
+    通した書き込み（POST を始めた更新・始めた書き戻し・`needs_relogin` の記録）は保存まで待つ。締切の後に終わった結果は、
+    受け取れても `timeout` にする（結果を受け取る順によらず同じ結果にする）。利用者の中断（`KeyboardInterrupt`）とスレッドの
+    起動の失敗などの例外では、新しい GET・予約・POST・書き戻しを止め、始めた書き込みの保存を待ってから投げ直す。
+    取れなかった名前は、返る直前に登録を読み直して `relogin` を付ける。
     """
     if not generations:
         return {}
@@ -153,12 +157,14 @@ def fetch_fresh_all(
             one = runner.take(results, deadline - runner.monotonic())
             if one is None:
                 break
-            got[one[0]] = one[1]
+            name, fresh, done = one
+            if done < deadline:  # 締切と同時かその後に終わったものは採らない（GET の開始の判定と同じ境界）
+                got[name] = fresh
         if len(got) < len(generations):
             gate.wait_started()
         timeout = Fresh(None, FRESH_TIMEOUT)
         return {n: _relogin(store, n, generations[n], got[n] if n in got else timeout) for n in sorted(generations)}
-    except KeyboardInterrupt:
+    except BaseException:  # 中断も、スレッドの起動の失敗（`RuntimeError`）なども、始めた書き込みの保存を待ってから投げ直す
         _interrupted(gate)
         raise
 
@@ -175,17 +181,21 @@ def _relogin(store: Path, name: str, generation: str, got: Fresh) -> Fresh:
 
 
 def _interrupted(gate: accounts.FetchGate) -> None:
-    """中断の後始末。新しい開始を止め、始めた書き込みの保存を待つ（重ねた中断でも待ち直し、1 行だけ知らせる）。"""
-    gate.halt()
-    told = False
+    """中断の後始末。新しい開始を止め、始めた書き込みの保存を待つ（重ねた中断でも待ち直し、1 行だけ知らせる）。
+
+    停止（`halt`。何度呼んでも同じ）と知らせの `print` も捕捉の内に置き、そこで重ねて中断されても保存を待ち直す。
+    """
+    tell = told = False
     while True:
         try:
+            if tell and not told:
+                told = True
+                print("ndf-relay: 認証の保存を待っている", file=sys.stderr)
+            gate.halt()
             gate.wait_started()
             return
         except KeyboardInterrupt:  # 保存の前に抜けると新しいトークンを失うので待ち直す
-            if not told:
-                told = True
-                print("ndf-relay: 認証の保存を待っている", file=sys.stderr)
+            tell = True
 
 
 def fresh_rows(fresh: Mapping[str, Fresh]) -> tuple[list[account_decide.Usage], frozenset[str]]:
