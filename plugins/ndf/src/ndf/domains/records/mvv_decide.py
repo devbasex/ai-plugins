@@ -43,6 +43,8 @@ MVV_REVIEW = "mvv-review"
 REVIEW_ITEM, REVIEW_JUDGED = "mvv", "judged_mvv"
 # 指摘の終わり方
 REVIEW_FIXED, REVIEW_DEFERRED, REVIEW_UNRESOLVED = "fixed", "deferred", "unresolved"
+# 旧版が、必ず人の承認が要る操作に当たる指摘に書いた終わり方。今は書かないが、記録に残る行は承認ゲートの保留として読む
+LEGACY_REDLINE = "redline"
 # 同じキーの指摘が 2 件あるとき、後のものほど優先して記録する終わり方の順
 _REVIEW_ORDER = (REVIEW_FIXED, REVIEW_UNRESOLVED, REVIEW_DEFERRED)
 # 承認ゲートの判定に要る（書けなければ cross-review を止める）終わり方（#3959）
@@ -391,7 +393,8 @@ def _user_deferral(row: Optional[Mapping[str, Any]]) -> bool:
 def plain_fix_clears(seq: Sequence[Mapping[str, Any]], fixed_at: str) -> bool:
     """1 つのキーの記録の並び `seq`（記録の順）の保留を、`fixed_at` に直した通常の指摘の記録で解いてよいか。
 
-    解けるのは通常の指摘（項目の無い記録）の、利用者の判断に委ねた見送りが最後の記録で、その見送りを記録した後に直したときだけ。
+    解けるのは通常の指摘（項目の無い記録）の、利用者の判断に委ねた見送りが最後の記録で、旧版が書いた直っていない `redline` の
+    行が無く、その見送りを記録した後に直したときだけ。
     別の状態ディレクトリが後から見送った指摘を、それより前の直しの再送では解かない。
     """
     # 自由記述を伏せて書いた直しの記録（自由記述の無い直しには付けないが、前のバージョンが付けた）は、補って書き直せるよう外して読む
@@ -399,7 +402,7 @@ def plain_fix_clears(seq: Sequence[Mapping[str, Any]], fixed_at: str) -> bool:
     while end and seq[end - 1].get("outcome") == REVIEW_FIXED and seq[end - 1].get("withheld"):
         end -= 1
     seq = seq[:end]
-    if not seq:
+    if not seq or _open_legacy_redline(seq) is not None:
         return False
     last = seq[-1]
     if not _user_deferral(last):
@@ -470,6 +473,7 @@ def review_holds(
     """PR `prs` のレビューの記録 `rows`（`mvv-review` の行）のうち、承認ゲートを省かない保留（#3959 の決定 2・11）。
 
     指摘のキーごとに記録の順（時刻の順。同じ時刻なら追記の順）で、多くても 1 件を次の優先順で返す。head で行を選ばない。
+    (0) 旧版が書いた最後の `redline` の行より後に同じキーの `fixed` が無い（バージョンを問わない）。
     (1) 最後の行が今の MVV（`mvv` の（バージョン, sha256）の組）の伏せた行。(2) 今の MVV の `deferred` のうち区分が
     `needs_user`・無い・知らない値のものがあり、その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
 
@@ -506,8 +510,19 @@ def _named(row: Mapping[str, Any]) -> str:
     return str(row["item"]) if isinstance(row.get("item"), str) else f"指摘 {row.get('id')}"
 
 
+def _open_legacy_redline(seq: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """旧版が書いた最後の `redline` の行のうち、後に同じキーの `fixed` の行が無いもの（無ければ None）。"""
+    lines = [n for n, r in enumerate(seq) if r.get("outcome") == LEGACY_REDLINE]
+    if lines and not any(r.get("outcome") == REVIEW_FIXED for r in seq[lines[-1] + 1 :]):
+        return seq[lines[-1]]
+    return None
+
+
 def _key_hold(seq: Sequence[Mapping[str, Any]], mvv: tuple[int, str], hidden: str) -> Optional[str]:
-    """1 つのキーの記録の並びの保留（無ければ None）。優先順は伏せた行・見送り。"""
+    """1 つのキーの記録の並びの保留（無ければ None）。優先順は旧版のレッドライン・伏せた行・見送り。"""
+    legacy = _open_legacy_redline(seq)
+    if legacy is not None:
+        return f"{_named(legacy)}（redline）: {hidden if legacy.get('withheld') else _note(legacy, 'text')}"
     current = [r for r in seq if (r.get("mvv_version"), r.get("sha256")) == mvv]
     if seq[-1].get("withheld") and current and current[-1] is seq[-1]:
         return f"{_named(seq[-1])}（記録の自由記述が未完了）"

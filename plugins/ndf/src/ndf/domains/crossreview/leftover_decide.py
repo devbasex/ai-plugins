@@ -121,8 +121,13 @@ def on_commentable_line(row: Mapping[str, Any], touched: Touched) -> bool:
 
 def proceeds(row: Mapping[str, Any], touched: Touched, *, returned: bool = False, unconfirmed: bool = False) -> bool:
     """指摘の行 `row` を直さずに残さないか（真なら `parked` を付けない）。`returned` は直した後にもう一度出た指摘、
-    `unconfirmed` は判定役へ渡して有効な回答の無かった指摘。minor・nit も真だが、重要度で修正担当へは渡らない。"""
+    `unconfirmed` は判定役へ渡して有効な回答の無かった指摘。minor・nit も真だが、重要度で修正担当へは渡らない。
+
+    必ず人の承認が要る操作に当たる指摘は、残すと修正担当にも承認ゲートの保留にも届かないので、ほかの条件によらず通す。"""
     if row.get("by") == mvv_decide.BY_NDF or row.get("round") == 0 or returned:
+        return True
+    mvv = row.get(mvv_decide.REVIEW_ITEM)
+    if criteria_decide.approval_item(mvv if isinstance(mvv, str) else None):
         return True
     # 残すのは収束の妨げになる重さのうち最も軽いもの（major）だけ
     if criteria_decide.severity_of(row.get("severity")) != criteria_decide.at_least_blocking(None):

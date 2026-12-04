@@ -44,6 +44,11 @@ def _deferred(n: int, defer: Any = "needs_user", **extra: Any) -> dict[str, Any]
     return _row("deferred", n, reason=f"理由 {n}", **({} if defer is None else {"defer": defer}), **extra)
 
 
+def _legacy_redline(n: int) -> dict[str, Any]:
+    """旧版が、必ず人の承認が要る操作に当たる指摘に書いた行（今は書かない）。"""
+    return _row("redline", n, item="P1", text=f"本文 {n}")
+
+
 def _unnamed(row: dict[str, Any]) -> dict[str, Any]:
     """`github_repo` の無い（どのリポジトリの記録か分からない）行。"""
     return {k: v for k, v in row.items() if k != "github_repo"}
@@ -78,6 +83,9 @@ HOLDS = {
     "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
     "unnamed-fix-keeps-named": ([_deferred(1), _unnamed(_row("fixed", 2))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
     "broken-rows": ([], 2, ["mvv-validation.jsonl に読めない行が 2 件ある"]),
+    # 版上げの前に記録した、直っていない旧版の行は保留に残り、後の直しで外れる
+    "legacy-redline-kept": ([_deferred(1, "filed"), _legacy_redline(2)], 0, ["PR #5 の P1（redline）: 本文 2"]),
+    "legacy-redline-fixed": ([_legacy_redline(1), _row("fixed", 2, item="P1")], 0, []),
 }
 
 
@@ -118,6 +126,8 @@ def _unreadable(kind: str) -> Callable[[], None]:
 # （記録の用意, skip, 保留の件数, why に記録に書けない理由があるか）
 GATES = {
     "needs-user-fixed": (lambda: _write([_deferred(1), _row("fixed", 2)]), True, 0, False),
+    # 旧版の行も読める記録として保留に数え、読めない行にしない
+    "legacy-redline": (lambda: _write([_legacy_redline(1)]), False, 1, False),
     "filed": (lambda: _write([_deferred(1, "filed")]), True, 0, False),
     "needs-user": (lambda: _write([_deferred(1)]), False, 1, False),
     # 読めない記録は保留の 1 件にし、判定は再利用せずに LLM で打つ。ディレクトリと壊れたシンボリックリンクは判定の行の追記もできない

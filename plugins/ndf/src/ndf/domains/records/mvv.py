@@ -557,7 +557,7 @@ class ReviewTarget(NamedTuple):
 
 
 class ReviewWrite(NamedTuple):
-    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`redline`・`deferred`）、
+    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`deferred`）、
     `cause` は最初の失敗の原因（`failure_cause` の形。失敗が無ければ None）。"""
 
     written: int
