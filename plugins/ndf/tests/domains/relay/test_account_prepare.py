@@ -18,6 +18,7 @@ from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import accounts
 from relay_children import _json
 
 ACCESS = "fake-access-value-3604-u3"
@@ -259,16 +260,19 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
     assert not (w["acc"] / ad.REFRESH_LOCK).exists()
 
 
-def test_prepare_waits_only_for_a_refresh_lock_younger_than_the_longest_refresh(tmp_path):
-    # 作られてから更新の最長（POST と保存の前の登録の排他の待ち）を過ぎた更新の排他は、残骸として待たない
+def test_prepare_waits_past_the_limit_while_an_ndf_fetch_holds_the_fetch_lock(tmp_path):
+    # 経過時間だけで起動を許さない: 上限の後も、NDF の取得が取得の排他を持つ間（更新の保存の途中でありうる）は待つ
     w = _world(tmp_path)
-    lock = w["acc"] / ad.REFRESH_LOCK
-    assert not account_files.refresh_held(w["acc"])
-    lock.mkdir()
-    assert account_files.refresh_held(w["acc"])
-    old = time.time() - account_files.refresh_hold() - 1
-    os.utime(lock, (old, old))
-    assert not account_files.refresh_held(w["acc"])
+    store, name, acc = w["store"], "work1", w["acc"]
+    past = time.monotonic() - 1
+    assert not account_files.refresh_busy(acc, store, name, None)  # 更新の排他が無い
+    (acc / ad.REFRESH_LOCK).mkdir()
+    assert account_files.refresh_busy(acc, store, name, None)  # 見つけた初回は待つ
+    assert account_files.refresh_busy(acc, store, name, time.monotonic() + 60)  # 上限の前は待つ
+    assert not account_files.refresh_busy(acc, store, name, past)  # 上限の後で取得の排他も無ければ残骸
+    with accounts.fetch_lock(store, name, 0) as got:  # 取得が持つのと同じ排他
+        assert got and account_files.refresh_busy(acc, store, name, past)  # NDF の取得が生きている間は待つ
+    assert not account_files.refresh_busy(acc, store, name, past)
 
 
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):

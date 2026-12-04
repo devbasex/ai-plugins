@@ -21,9 +21,11 @@ from typing import Any, Iterator, Optional, Protocol, Union
 
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import signals
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
+FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
 
 
 def refresh_post_max(bounded: bool) -> float:
@@ -40,16 +42,28 @@ def refresh_hold() -> float:
     return refresh_post_max(True) + limits.seconds("claude-accounts.lock")
 
 
-def refresh_held(config_dir: Path) -> bool:
-    """更新の排他（`.oauth_refresh.lock`）があり、作られてから `refresh_hold` を過ぎていない（進行中でありうる）か。
+def fetch_running(store: Path, name: str) -> bool:
+    """NDF の使用率の取得が、このアカウントの取得の排他（`flock`）を今持っているか。錠のファイルが無ければ偽（作らない）。
 
-    作られてからその秒を過ぎた排他は残骸として待たない（起動のたびに待ちと排他の取り直しを重ねない）。読めなければ無いとする。
+    NDF のトークンの更新はこの排他の中でだけ行い、保存（保留の書き込みを含む）まで放さない。オーナーが死ねば OS が解く。
     """
-    try:
-        age = time.time() - os.lstat(Path(config_dir) / REFRESH_LOCK).st_mtime
-    except OSError:  # noqa: NDF401 ファイル: 無い・読めない更新の排他は、今どおり無いとして進む
+    path = Path(store) / FETCH_LOCKS / f"{name}.lock"
+    if not path.exists():
         return False
-    return age < refresh_hold()
+    with signals.held(path, 0) as got:
+        return not got
+
+
+def refresh_busy(config_dir: Path, store: Path, name: str, deadline: Optional[float]) -> bool:
+    """`prepare` が起動を待つか。更新の排他（`.oauth_refresh.lock`）があり、更新が終わったと確かめられない間は真。
+
+    `deadline` は排他を見つけてから `refresh_hold` 後の単調時計の時刻（None は見つけた初回）。その前は待つ。過ぎても、
+    NDF の取得が取得の排他を持つ間は、NDF の更新が保存の途中でありうるので待ち続ける（経過時間だけで起動を許さない）。
+    どちらでもない排他は、今の確定仕様どおり残骸として続ける（作った claude が死んだ排他で起動を止め続けない）。
+    """
+    if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
+        return False
+    return deadline is None or time.monotonic() < deadline or fetch_running(store, name)
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）

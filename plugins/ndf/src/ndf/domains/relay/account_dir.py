@@ -919,10 +919,10 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
 
 
 def _prepare_once(w: _Where, launch: Launch, deadline: Optional[float]) -> Optional[Prepared]:
-    """登録の排他を取って 1 回試す。更新の排他があり待ちの上限の前なら、何も読み書きせずに None（排他を放して待つ）。"""
+    """登録の排他を取って 1 回試す。更新の排他があり更新が終わったと確かめられなければ、何も読み書きせずに None（放して待つ）。"""
     try:
         with reg.locked(w.store, w.name):
-            if account_files.refresh_held(w.account) and (deadline is None or time.monotonic() < deadline):
+            if account_files.refresh_busy(w.account, w.store, w.name, deadline):
                 return None
             return _prepare_locked(w, launch)
     except reg.AccountLockTimeout:  # 排他を取れなければ起動を飛ばして次の候補へ
@@ -960,7 +960,7 @@ def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) 
     """アカウントの排他の中で、保留の更新 → 確かめ → symlink → 同期 → 権限 → 使用の届け（`starting`）の順に用意する。
 
     更新の排他（`.oauth_refresh.lock`）がある間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ちの上限は
-    `account_files.refresh_hold` で、超えても有れば残骸として続ける（作られてからそれを過ぎた排他は初めから待たない）。"""
+    見つけてから `account_files.refresh_hold` で、NDF の取得が排他を持つ間は待ち続ける（`account_files.refresh_busy`）。"""
     w = _where(store, name, environ)
     deadline: Optional[float] = None
     while True:
