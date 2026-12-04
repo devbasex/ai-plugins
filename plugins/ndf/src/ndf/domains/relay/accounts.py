@@ -328,14 +328,13 @@ def fetch_lock(store: Path, name: str, wait: float) -> Iterator[bool]:
         yield got
 
 
-def fetch_wait(bounded: bool = True) -> float:
-    """1 回の取得が取得の排他を持つ最長。`bounded` は期限のある取得（`fetch_fresh_all`）も待つか。
+def fetch_wait() -> float:
+    """1 回の取得が取得の排他を持つ最長（登録・削除のコマンドと、ラッパーの終わりが待つ上限）。
 
-    登録・削除のコマンドは、どちらの取得とも排他を取り合うので既定（真）で待つ。ラッパーの終わりは自分の見回りの
-    取得（期限の無いゲート）だけを待つので偽で呼ぶ。更新の POST の最長は `account_files.refresh_post_max`。
+    更新の POST の最長は `account_files.refresh_post_max`（期限のある取得もラッパーの見回りも同じ）。
     """
     http_s = limits.seconds("relay.usage-http")
-    return http_s * 2 + account_files.refresh_post_max(bounded) + limits.seconds("claude-accounts.lock") * 4
+    return http_s * 2 + account_files.refresh_post_max() + limits.seconds("claude-accounts.lock") * 4
 
 
 def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
@@ -852,8 +851,8 @@ def _refresh(
             return None
 
         refresh_s = limits.seconds("relay.oauth-refresh")
-        # 送り始めてから数え直すのは期限のある取得だけ（決定 6 の段階 5）。ラッパーの見回りは往復全体を 1 つで縛る
-        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), refresh_s, f.transport, on_start, restart=f.gate.bounded)
+        # 接続までと送り始めてからを別に縛る（決定 6 の段階 5。ラッパーの見回りも同じ。接続が遅くても応答を読む時間を残す）
+        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), refresh_s, f.transport, on_start)
         if got == "skipped":
             return REFRESH_HALTED, None  # POST を始めなかった。認証ファイルも保留も書かない
         return _refresh_end(f, begun, got, new)

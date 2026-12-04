@@ -177,8 +177,10 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 `prepare` はアカウントの排他（`account_registry.locked`。`<保存先>/.locks/<名前>.lock`）の中で次を順に行う。どれかで
 落ちれば `Prepared.ok` が偽で、理由の符号を返す（symlink の作成の途中で止まっていてよい。次の `prepare` が付け替える）。
 
-1. 更新の途中でないことを確かめる。`<設定ディレクトリ>/.oauth_refresh.lock` があれば、何も読み書きせずに排他を放し、
-   0.1 秒おきに取り直してやり直す（上限は `relay.oauth-refresh` と `claude-accounts.lock` の秒の和。超えれば残骸として続ける）
+1. 更新の途中でないことを確かめる。`<設定ディレクトリ>/.oauth_refresh.lock` があり、持ち主がありうる（NDF の取得が
+   取得の排他 `<保存先>/.fetch-locks/<名前>.lock` を持つか、そのアカウントに生きている使用の届けがある）間は、何も読み書き
+   せずに排他を放し、0.1 秒おきに取り直してやり直す。上限は見つけてから、更新が排他を持つ最長（`relay.oauth-refresh` の
+   2 倍と `claude-accounts.lock` の秒の和）で、超えれば残骸として続ける。持ち主がありえなければ、見つけた初回から残骸として続ける
 2. 保留の更新があれば当てる（`apply_pending`。使用率の取得がトークンを更新し、登録の排他を取れずに控えた分）
 3. `check_account` で確かめる
 4. `link_shared` で、共有側の直下のアカウント固有でない項目すべてへ symlink を張る（固定の一覧にしない）。共有側に

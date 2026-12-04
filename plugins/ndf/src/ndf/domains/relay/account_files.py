@@ -28,18 +28,18 @@ REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（
 FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
 
 
-def refresh_post_max(bounded: bool) -> float:
+def refresh_post_max() -> float:
     """トークンの更新の POST 1 回の最長の秒（更新の側と、更新の排他・取得の排他を待つ側が同じ値を使う）。
 
-    期限のある取得（#5215 の `fetch_fresh_all`）の POST は、接続までと送り始めてからを別に `relay.oauth-refresh` で
-    縛るので 2 つ分（決定 6 の段階 5）。ラッパーの見回りの POST は往復全体を 1 つで縛る。
+    POST は、接続までと送り始めてから応答までを別に `relay.oauth-refresh` で縛るので 2 つ分（#5215 の決定 6 の段階 5）。
+    一覧・最初のセグメントの取得もラッパーの見回りも同じ（接続が遅くても、送った後に応答を読む時間を残す）。
     """
-    return limits.seconds("relay.oauth-refresh") * (2 if bounded else 1)
+    return limits.seconds("relay.oauth-refresh") * 2
 
 
 def refresh_hold() -> float:
-    """更新が更新の排他を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。期限のある取得の更新も待つので真。"""
-    return refresh_post_max(True) + limits.seconds("claude-accounts.lock")
+    """NDF の更新が更新の排他を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。"""
+    return refresh_post_max() + limits.seconds("claude-accounts.lock")
 
 
 def fetch_running(store: Path, name: str) -> bool:
@@ -55,15 +55,19 @@ def fetch_running(store: Path, name: str) -> bool:
 
 
 def refresh_busy(config_dir: Path, store: Path, name: str, deadline: Optional[float]) -> bool:
-    """`prepare` が起動を待つか。更新の排他（`.oauth_refresh.lock`）があり、更新が終わったと確かめられない間は真。
+    """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
-    `deadline` は排他を見つけてから `refresh_hold` 後の単調時計の時刻（None は見つけた初回）。その前は待つ。過ぎても、
-    NDF の取得が取得の排他を持つ間は、NDF の更新が保存の途中でありうるので待ち続ける（経過時間だけで起動を許さない）。
-    どちらでもない排他は、今の確定仕様どおり残骸として続ける（作った claude が死んだ排他で起動を止め続けない）。
+    更新の排他（`.oauth_refresh.lock`）を持ちうるのは、取得の排他の中で更新する NDF と、そのアカウントで動く claude だけで
+    ある。排他があり、NDF の取得が取得の排他を持つか、生きている使用の届けがある間は、更新の途中でありうるので待つ。
+    どちらも無ければ持ち主のいない残骸として、見つけた初回から待たずに続ける。待ちは `deadline`（排他を見つけてから
+    `refresh_hold` 後の単調時計の時刻。None は見つけた初回）で必ず打ち切る（取得の排他は GET の間も持たれるので、
+    それだけを理由に上限を超えて待たない）。
     """
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
         return False
-    return deadline is None or time.monotonic() < deadline or fetch_running(store, name)
+    if deadline is not None and time.monotonic() >= deadline:
+        return False
+    return fetch_running(store, name) or bool(reg.live_leases(store, name))
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）

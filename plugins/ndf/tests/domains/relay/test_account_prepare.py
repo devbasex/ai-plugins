@@ -260,19 +260,25 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
     assert not (w["acc"] / ad.REFRESH_LOCK).exists()
 
 
-def test_prepare_waits_past_the_limit_while_an_ndf_fetch_holds_the_fetch_lock(tmp_path):
-    # 経過時間だけで起動を許さない: 上限の後も、NDF の取得が取得の排他を持つ間（更新の保存の途中でありうる）は待つ
+def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_path):
+    # 持ち主のいない残骸は初回から待たない。NDF の取得か生きている使用の届けがある間は待ち、上限で必ず打ち切る
     w = _world(tmp_path)
     store, name, acc = w["store"], "work1", w["acc"]
-    past = time.monotonic() - 1
+    soon, past = time.monotonic() + 60, time.monotonic() - 1
     assert not account_files.refresh_busy(acc, store, name, None)  # 更新の排他が無い
     (acc / ad.REFRESH_LOCK).mkdir()
-    assert account_files.refresh_busy(acc, store, name, None)  # 見つけた初回は待つ
-    assert account_files.refresh_busy(acc, store, name, time.monotonic() + 60)  # 上限の前は待つ
-    assert not account_files.refresh_busy(acc, store, name, past)  # 上限の後で取得の排他も無ければ残骸
-    with accounts.fetch_lock(store, name, 0) as got:  # 取得が持つのと同じ排他
-        assert got and account_files.refresh_busy(acc, store, name, past)  # NDF の取得が生きている間は待つ
-    assert not account_files.refresh_busy(acc, store, name, past)
+    assert not account_files.refresh_busy(acc, store, name, None)  # 取得の排他も届けも無い残骸は、見つけた初回から待たない
+    with accounts.fetch_lock(store, name, 0) as got:  # NDF の更新が持つのと同じ取得の排他
+        assert got and account_files.refresh_busy(acc, store, name, None)  # 見つけた初回は待つ
+        assert account_files.refresh_busy(acc, store, name, soon)  # 上限の前は待つ
+        assert not account_files.refresh_busy(acc, store, name, past)  # 取得の排他が残っても上限の後は待たない
+    with reg.locked(store, name):
+        lease = ad._new_lease(store, name, "g1")  # このプロセスが持ち主の生きている届け（claude が更新しうる）
+        assert account_files.refresh_busy(acc, store, name, soon)
+        assert not account_files.refresh_busy(acc, store, name, past)
+    ad._drop_lease(store, name, lease)
+    with reg.locked(store, name):
+        assert not account_files.refresh_busy(acc, store, name, soon)
 
 
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):

@@ -18,7 +18,8 @@ import httpcore
 import httpx
 import pytest
 
-from ndf.adapters import claude_usage
+from ndf.adapters import claude_usage, http
+from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import account_files, account_fresh, accounts
 
@@ -329,22 +330,24 @@ def test_d6_registry_lock_waits_are_bounded_by_the_gate(world, monkeypatch):
     assert waits[:2] == [14.0, 11.0] and None in waits[2:]
 
 
-def test_d6_only_a_bounded_fetch_counts_the_post_limit_from_the_send(world, monkeypatch):
-    # 送り始めてから数え直すのは期限のある取得だけ。ラッパーの見回り（期限の無いゲート）は往復全体を 1 つで縛る
+def test_d6_every_refresh_counts_the_post_limit_from_the_send(world, monkeypatch):
+    # 期限のある取得もラッパーの見回り（期限の無いゲート）も、送り始めてから応答までを接続と別の上限で縛る
     seen = []
-    real = claude_usage.refresh_oauth
+    real = http.request_json
 
-    def spy(*a, restart=False, **k):
-        seen.append(restart)
-        return real(*a, restart=restart, **k)
+    def spy(method, url, headers, timeout, *rest):
+        if method == "POST":
+            seen.append(rest[0].send_timeout)  # 更新の POST はいつも指定を渡す
+        return real(method, url, headers, timeout, *rest)
 
-    monkeypatch.setattr(claude_usage, "refresh_oauth", spy)
+    monkeypatch.setattr(http, "request_json", spy)
     _add(world, "work1", _oauth(expires=NOW - 10))
     _add(world, "work2", _oauth(expires=NOW - 10))
     _all(world, ["work1"], _Api(), _Clock(NOW), _Clock(START))
     target = accounts.FetchTarget(world["store"], "work2", "g1")
     accounts.fetch_usage(target, NOW, True, accounts.FetchGate(), accounts.FetchOptions(_Api(), _Clock(NOW)))
-    assert seen == [True, False]
+    refresh_s = limits.seconds("relay.oauth-refresh")
+    assert seen == [refresh_s, refresh_s]
 
 
 # ---------------------------------------------------------------- FetchGate の期限

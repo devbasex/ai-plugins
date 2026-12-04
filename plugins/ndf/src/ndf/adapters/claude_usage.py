@@ -218,7 +218,6 @@ def refresh_oauth(
     timeout: float,
     transport: httpx.BaseTransport | None = None,
     on_start: Callable[[], str | None] | None = None,
-    restart: bool = False,
 ) -> tuple[str, dict[str, Any] | None]:
     """リフレッシュトークンで 1 回更新する。`("ok", 新しい claudeAiOauth)`・`("rejected", None)`・`("error", None)`・`("skipped", None)`。
 
@@ -226,12 +225,11 @@ def refresh_oauth(
     通信の失敗・必須の条件に外れた 200）は一時的な失敗（`error`）で、呼ぶ側は認証ファイルを書かない。
     アクセストークンは見出しで送れる値（`sendable_token`）、`expires_in` はミリ秒の期限へ変換できる値だけを受ける。
     `on_start` が POST のヘッダーを書き始める直前に理由の文字列を返したら、ヘッダーも本文も送らずに `skipped`。
-    `restart` なら、接続までと、ヘッダーを書き始めてから応答までを、どちらも `timeout` で別に縛る（期限のある取得の
-    決定 6 の段階 5。送り始めてから数える）。偽なら往復全体を `timeout` で縛る。
+    接続までと、ヘッダーを書き始めてから応答までを、どちらも `timeout` で別に縛る（#5215 の決定 6 の段階 5。接続が遅くても、
+    送った後に応答を読む時間を残す。応答を読めないと、更新先が回した新しい組を保存できない）。
     """
     body = _refresh_body(o)
-    send_timeout = timeout if restart else None
-    options = http.RequestOptions(body=body, transport=transport, hooks=http.SendHooks(on_start=on_start), send_timeout=send_timeout)
+    options = http.RequestOptions(body=body, transport=transport, hooks=http.SendHooks(on_start=on_start), send_timeout=timeout)
     status, d = http.request_json("POST", TOKEN_URL, {}, timeout, options)
     if status == -1:
         return "skipped", None
