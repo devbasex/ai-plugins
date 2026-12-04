@@ -4,6 +4,15 @@
 
 この文書の 2 つの語の意味: devbase は、開発用のコンテナを作り直しながら使う環境（イメージは別のリポジトリが持つ）である。ホームディレクトリはコンテナの中だけの層にあって作り直すと消え、共有ボリュームと作業ディレクトリは残る。アカウントグループは、同じ共有ボリュームを使う devbase のコンテナの集まりである。`~/.claude` とシェルの設定のディレクトリ（`DEVBASE_SHELLRC_DIR` が指すディレクトリ）の実体はその共有ボリュームにあるので、あるコンテナで `ndf self install`・`uninstall` を打つと、同じアカウントグループのほかのコンテナの `ndf` にも効く。
 
+## 用語
+
+この文書は設計書の語をそのまま使う。読み違えやすい語を次に挙げる。
+
+| 用語 | 意味 |
+| --- | --- |
+| 方針の項目 | Claude Code の管理の源（サーバー管理設定・MDM の方針・管理の設定のファイル）が持つ設定の項目（Claude Code の説明の policy key）。キーは `enabledPlugins` に限らず、源の扱いを決める 2 つのキー（`wslInheritsWindowsSettings`・`managedSourcesBehavior`）を除くどれでもよい。Claude Code は、既定では方針の項目を 1 つでも持つ最も上の源だけを使う（[管理の源の組み合わせ方](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources)）。ファイルが無い源と、その 2 つのキーしか持たない源は、方針の項目を持たない |
+| `relay.root` の向け直し | 11.2 までの中継の処理。`relay.root` は、古いエントリポイント（`relay.py`）が呼ぶプラグインルートのパスを 1 行で持つファイルである。指す先が無くなったときや、プラグインが新しいバージョンになったときに、`relay.root` を新しいプラグインルートへ書き換える。SessionStart（`_follow_relay`）と、ラッパーが大きな版上げで止まるとき（`_stop_for_major`）が `relay/install.py` の `follow` で行う。この設計では `relay.root` を置かないので、向け直しは要らなくなり、両方から外す |
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。`*` は新設、`-` は削除）:
@@ -58,7 +67,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/relay/install.py` | 削除 | — | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `install`・`uninstall`・`status` の引数と振り分けを外す | — | `relay.cli` | `_install_run`・`_do_install`・`_emit_installed`・`_status_items`（削除） |
 | `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 置き換えの一時ファイルに、元の所有グループを付けられるようにする | — | `relay.signals` | `replace_text`（引数 `gid: int \| None = None` を足す。これまでの `replace_text` は一時ファイルの名前を `.<名前>.<pid>.tmp` の固定の規則で決め、`O_TRUNC` で開くので、そのパスに既にあるファイルやリンクの先を切り詰めうる。`gid` を渡す経路では、一時ファイルを `tempfile.mkstemp(dir=<置き換える先と同じディレクトリ>, prefix=".<名前>.", suffix=".tmp")` で作る。`mkstemp` は乱数の名前を `O_CREAT \| O_EXCL` で排他的に新しく作り（既にあれば別の名前で作り直し、既存のファイルやシンボリックリンクを開かない）、権限は `0600` で始まる。作った直後、本文を書く前に、その `fd` に `os.fchown(fd, -1, gid)` と `os.fchmod(fd, mode)` を行い、引数 `before_write: Callable[[int], None] \| None`（渡されたときだけ）をその `fd` で呼ぶ。`write_rc`・`remove_rc` は、ここで一時ファイルが受け継いだ ACL を確かめる関数を渡す（Linux。下の「`write_rc`・`remove_rc`」の (iii)）。どこかで失敗したら一時ファイルを消して例外を投げ、元のファイルを変えない。`gid` を渡さない呼び手は今のまま） |
-| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 大きな版上げで止まるときに、`relay.root` の向け直しをやめ、止まった旨の 1 行だけを出す | — | `Wrapper` | `_stop_for_major`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 大きな版上げで止まるときに、`relay.root` の向け直し（`relay.root` を新しいプラグインルートへ書き換える処理。用語の節）をやめ、止まった旨の 1 行だけを出す | — | `Wrapper` | `_stop_for_major`（変更） |
 | `plugins/ndf/src/ndf/domains/hooks/main.py` | 変更 | SessionStart の向け直しを外す | — | — | `_follow_relay`（削除）・`_session_start`（変更） |
 | `plugins/ndf/src/ndf/identity.py` | 変更 | 古い名前を書いた説明の文を直す | — | — | — |
 | `plugins/ndf/contracts/domains/env.json`・`ndf-files.json`・`launchers.json` | 変更 | 環境変数の行の追加（`ndf.sh` が PATH を足したときに書く `NDF_SELF_PATH` を含む）と意味の書き換え、`relay-copy-*` の行の削除 | — | — | — |
@@ -76,7 +85,7 @@ plugins/ndf/
 | `candidates` | 同上 | 新設 | `candidates(environ: Mapping[str, str], cwd: Path, managed: Path \| None = None, mdm: Sequence[Path] \| None = None, codex_managed: Path \| None = None, codex_system: Path \| None = None) -> list[Path]` | Claude Code の導入の記録と Codex の置き場から、有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補を並べる。`managed` は Claude Code の管理の設定のディレクトリ、`mdm` は MDM の plist のパス（macOS の `/Library/Managed Preferences/com.anthropic.claudecode.plist` と `/Library/Managed Preferences/<ユーザー名>/com.anthropic.claudecode.plist`。Linux は空）、`codex_managed`・`codex_system` は Codex の管理・システムの設定のファイルで、None なら OS ごとの既定（テストは差し替える） |
 | `managed_sources` | 同上 | 新設 | `managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) -> list[Mapping[str, Any]] \| None` | Claude Code の管理の 3 つの源を上から順に読み、源ごとの設定の辞書を返す。順は、サーバー管理設定のキャッシュ `remote`（`<CLAUDE_CONFIG_DIR か ~/.claude>/remote-settings.json`）、`mdm` の plist（`plistlib`）、管理の設定のファイル（`managed` の並びを重ねたもの）である。無い源は空の辞書にする。ファイルがあるのに読めない・確かめた形でない源が 1 つでもあれば None を返す。キャッシュの形は実装の前に実物で確かめ、その形をテストの固定の例にする |
 | `project_of` | 同上 | 新設 | `project_of(cwd: Path, markers: Sequence[str] = (".git",)) -> Path` | `cwd` から上へたどって最初に `markers` のどれか（ファイルかディレクトリ）を持つディレクトリ。無ければ `cwd`。Claude Code の判定は既定の `.git`、Codex の判定はユーザーの `config.toml` の `project_root_markers` を渡す |
-| `enabled_claude`・`enabled_codex` | 同上 | 新設 | `enabled_claude(key: str, files: Sequence[Path], sources: Sequence[Mapping[str, Any]] \| None) -> bool`・`enabled_codex(key: str, codex_home: Path, cwd: Path, managed: Path, system: Path) -> bool` | 設計文書の「Claude Code の有効の判定」「Codex の有効の判定」。優先の高いものから読み、項目を持つ最初のファイルの値が `true` のときだけ真。どこにも項目が無ければ偽。管理（Codex はシステムも）の設定のファイルがあって読めなければ偽、ほかの読めないファイルは無いものとして扱う。`enabled_claude` の `sources` は `managed_sources` の返りで、None なら偽。どれかの源の `enabledPlugins` のそのキーが `false` なら偽。方針の項目を 1 つでも持つ最も上の源の値が `true` なら真。その源に項目が無ければ `files`（ローカルのプロジェクト → プロジェクト → ユーザー）で決める。管理の設定のファイルの源を作る `managed` の並びは、優先の高いものを前にして並べる。追加のディレクトリの `*.json` から、名前が `.` で始まる隠しファイルを除いてから名前の逆順に並べ、その後に管理の設定のファイル `managed-settings.json` を置く（Claude Code は追加のディレクトリの隠しファイルを読まない。`Path.glob("*.json")` は隠しファイルも返すので、並べる前に除く）。`enabled_codex` は、Codex の `project_of(cwd, markers)` のルートが信頼済みのときだけ、`cwd` からルートまでの各ディレクトリの `.codex/config.toml` を `cwd` に近い順に読む |
+| `enabled_claude`・`enabled_codex` | 同上 | 新設 | `enabled_claude(key: str, files: Sequence[Path], sources: Sequence[Mapping[str, Any]] \| None) -> bool`・`enabled_codex(key: str, codex_home: Path, cwd: Path, managed: Path, system: Path) -> bool` | 設計文書の「Claude Code の有効の判定」「Codex の有効の判定」。優先の高いものから読み、項目を持つ最初のファイルの値が `true` のときだけ真。どこにも項目が無ければ偽。管理（Codex はシステムも）の設定のファイルがあって読めなければ偽、ほかの読めないファイルは無いものとして扱う。`enabled_claude` の `sources` は `managed_sources` の返りで、None なら偽。どれかの源の `enabledPlugins` のそのキーが `false` なら偽。方針の項目（その源が持つ設定の項目。キーは `enabledPlugins` に限らない。用語の節）を 1 つでも持つ最も上の源の値が `true` なら真。その源に項目が無ければ `files`（ローカルのプロジェクト → プロジェクト → ユーザー）で決める。管理の設定のファイルの源を作る `managed` の並びは、優先の高いものを前にして並べる。追加のディレクトリの `*.json` から、名前が `.` で始まる隠しファイルを除いてから名前の逆順に並べ、その後に管理の設定のファイル `managed-settings.json` を置く（Claude Code は追加のディレクトリの隠しファイルを読まない。`Path.glob("*.json")` は隠しファイルも返すので、並べる前に除く）。`enabled_codex` は、Codex の `project_of(cwd, markers)` のルートが信頼済みのときだけ、`cwd` からルートまでの各ディレクトリの `.codex/config.toml` を `cwd` に近い順に読む |
 | `pick` | 同上 | 新設 | `pick(roots: Iterable[Path]) -> Path \| None` | `bin/ndf` が実行でき、`plugin.json` の版を読める候補のうち版の最も大きいものを返す |
 | `version_key` | 同上 | 新設 | `version_key(text: str) -> tuple[int, ...] \| None` | `X.Y.Z`（`-` の後ろは外す）を数の組にする。読めなければ None |
 | `digest` | 同上 | 新設 | `digest(path: Path) -> str` | ファイルの中身の SHA-256（16 進）。ランチャーは自分のモジュールのファイル（`__file__`）に、本体の `launcher_hint` はプラグインの `cli/src/ndf_cli/__init__.py` に使う（本体はランチャーを import せず、同じ計算を `hashlib` で行う） |
@@ -167,7 +176,7 @@ plugins/ndf/
   - 副作用: 錠の中で、`uv tool install --force <root>/cli`（`place.python_dir` があれば `--managed-python`）の起動・ファイルの書き込みと削除を行い、終わってから錠を解く
 - `main`（`uninstall`）
   - 事前条件と錠は `install` と同じ。`.ndf` の持ち主は `dir_owner` で確かめ、`uninstall` は `.ndf` を作らない
-  - 手順: 錠の中で、devbase で `dir_owner` が `ndf` なら `record_pythons`（残った `pending` の締め）を呼ぶ。次に `receipt_of` と各パスの `bin_owner` で uv の撤去を打つかを決める。変える前の表示（uv の撤去を打つなら消すツールの環境のパスと、導入記録の各 `install-path` と持ち主。打たないならその理由と、`no-receipt` か `other` のパス。`remove_rc(apply=False)`（消す `ndf.sh` のパスと除く rc の 1 行）・`sweep(mode="plan")`・`drop_pythons(apply=False, tool_gone=<打つと決めたか、`receipt_of` が `no-env` か>)` の結果）を出してから、打つと決めたときだけ `uv tool uninstall ndf-cli`、続けて `remove_rc(apply=True)`・`sweep(mode="apply")`・`drop_pythons(apply=True, tool_gone=<打って 0 で終わったか、`receipt_of` が `no-env` だったか>)` を行う。同じ撤去を中断の後に打ち直すと、`receipt_of` が `no-env` になり、Python の片付けから続くuv の撤去を打たなかったときも、`ndf.sh` と rc の 1 行と古いエントリポイントは片付ける
+  - 手順: 錠の中で、devbase で `dir_owner` が `ndf` なら `record_pythons`（残った `pending` の締め）を呼ぶ。次に `receipt_of` と各パスの `bin_owner` で uv の撤去を打つかを決める。変える前の表示（uv の撤去を打つなら消すツールの環境のパスと、導入記録の各 `install-path` と持ち主。打たないならその理由と、`no-receipt` か `other` のパス。`remove_rc(apply=False)`（消す `ndf.sh` のパスと除く rc の 1 行）・`sweep(mode="plan")`・`drop_pythons(apply=False, tool_gone=<打つと決めたか、`receipt_of` が `no-env` か>)` の結果）を出してから、打つと決めたときだけ `uv tool uninstall ndf-cli`、続けて `remove_rc(apply=True)`・`sweep(mode="apply")`・`drop_pythons(apply=True, tool_gone=<打って 0 で終わったか、`receipt_of` が `no-env` だったか>)` を行う。同じ撤去を中断の後に打ち直すと、`receipt_of` が `no-env` になるので、uv の撤去を打たずに、Python の片付けを続ける（`drop_pythons` の `tool_gone` が真になる）。uv の撤去を打たなかったときも、`ndf.sh` と rc の 1 行と古いエントリポイントは片付ける
   - `.ndf` の持ち主の確かめは devbase だけで行う。devbase で `dir_owner` が `ndf` でなければ、`.ndf` の下に触れる操作（`uv tool uninstall`・`record_pythons`・`drop_pythons`）をせず `kept` を出す。devbase でない環境では、ツールは uv の既定の置き場にあって `.ndf` も印も無いので、印は確かめず、`receipt_of` と `bin_owner` の確かめだけで `uv tool uninstall ndf-cli` を打つかを決め、`drop_pythons` は呼ばない（Python は uv の既定の置き場で、利用者が管理する）
   - devbase では、結果の `warnings` に、置き場が同じアカウントグループのコンテナで共有されていて、ほかのコンテナでも入れ直すまで端末の `ndf` が動かないことを 1 行出す
   - 錠のファイル（`<dir>/.ndf-self.lock`）は消さず、`kept` と理由（ほかのコンテナとの排他に使う）を出す
@@ -185,7 +194,7 @@ plugins/ndf/
   - `on_path` は `main` が決める。PATH に実行ファイルの置き場があり、かつ環境変数 `NDF_SELF_PATH` がその置き場を指していない（PATH の置き場が前の導入の `ndf.sh` の足したものでない）ときだけ真にする。NDF の設定を取り除いても PATH に置き場が残る場合だけを (2) にするためである
   - rc へ 1 行を足すとき: rc は `os.path.realpath` の実体へ追記し（シンボリックリンクを残す）、同じ行が既にあれば足さない。足したファイルの実体のパスと、NDF が作ったファイルかを `place.record` に書く。足すときは末尾への追記（ファイルを開き直して書き足す）なので、所有者・ACL は変わらない。元のファイルが空でなく、改行で終わらないときは、`rc_line` の前に改行を 1 つ書き、既存の最終行と `rc_line` を別の行にする（既存の最終行の末尾に続けて書かない）。追記は `rc_line` と行末の改行で終える
   - `remove_rc` が除く行: 行末の改行を除いた行の全体が `rc_line` と同じ行だけを、その行末の改行と一緒に除く。マーカーを含むだけの行や、マーカーの前に別の文字がある行は除かない（`kept` も出さず、そのまま残す）。導入のときに足した前の改行は除かない。既存の最終行が改行で終わるようになるだけで、その行の中身は変わらない
-  - `remove_rc` が 1 行を除くとき: `SHELL` によらず、bash と zsh の両方の候補（`~/.bashrc`・`~/.bash_profile`・`~/.bash_login`・`~/.profile`・`.zshrc`）と `place.record` にあるファイルの実体から、マーカー付きの 1 行だけを除いて `signals.replace_text` で置き換える。NDF が作り、1 行を除いて空になったファイルは消す。この置き換えは、撤去のときと、(2) で前の導入の 1 行を除く入れ直しのときに行う
+  - `remove_rc` が 1 行を除くとき: `SHELL` によらず、bash と zsh の両方の候補（`~/.bashrc`・`~/.bash_profile`・`~/.bash_login`・`~/.profile`・`.zshrc`）と `place.record` にあるファイルの実体から、上の「`remove_rc` が除く行」のとおり、行の全体が `rc_line` と同じ行だけを除いて `signals.replace_text` で置き換える。NDF が作り、1 行を除いて空になったファイルは消す。この置き換えは、撤去のときと、(2) で前の導入の 1 行を除く入れ直しのときに行う
   - 1 行を除く置き換えは、元のファイルの所有者とアクセスの権限を、置き換えた後のファイルでもそのまま保てるときだけ行う。保てるのは、次の 4 つをすべて満たすときである
     - (i) 元のファイルの所有者（uid）が自分（`os.geteuid()`）である
     - (ii) 元のファイルにアクセス ACL が無い。ACL があるとき、グループの権限ビットは ACL のマスクを表すことがあり、ビットだけを移すと元の所有グループの実効の権限と変わるためである（[ACL の項目と権限ビットの対応](https://man7.org/linux/man-pages/man5/acl.5.html#CORRESPONDENCE_BETWEEN_ACL_ENTRIES_AND_FILE_PERMISSION_BITS)）。Linux では `os.listxattr`（symlink をたどった実体）に `system.posix_acl_access` が無いことで確かめる。macOS（`os.listxattr` が無い）では、下の「macOS の 1 回の `ls`」の出力で、元のファイルの権限の欄の 11 文字目が `+`（ACL があるときに付く）でないことで確かめる
@@ -299,7 +308,7 @@ plugins/ndf/
 
 | キー | 中身 |
 | --- | --- |
-| `patterns` | 受け入れ条件 6 の正規表現 |
+| `patterns` | 受け入れ条件 6 の正規表現 `relay\.py\|relay\.root\|relay\.version\|ndf-relay run\|bin/ndf-relay`（設計文書の決定 7） |
 | `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
 | `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
