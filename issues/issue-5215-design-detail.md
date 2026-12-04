@@ -18,7 +18,7 @@ plugins/ndf/
     └── wrapper_fetch.py     （fetch_usage の呼び出しの形を合わせる）
 ```
 
-依存の向き: `cli_account` と `wrapper_launch` が `accounts` を呼び、`accounts` は `account_registry`・`account_decide`（`Usage` の型）を読む。`account_registry.list_rows` は `accounts` を import せず、呼び出し元が渡す関数から `Fresh` を受ける（今の `usages` の渡し方と同じ）。`account_decide` は今どおりファイルと時計を読まない。循環は無い。
+依存の向き: `cli_account` と `wrapper_launch` が `accounts` を呼ぶ。`accounts` は `account_registry`・`account_decide`（`Usage` の型）を読む。`account_registry.list_rows` は `accounts` を import せず、呼び出し元が渡す関数から `Fresh` を受ける（今の `usages` の渡し方と同じ）。`account_decide` は今どおりファイルと時計を読まない。循環は無い。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |

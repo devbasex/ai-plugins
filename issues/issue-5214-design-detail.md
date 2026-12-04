@@ -30,7 +30,7 @@ plugins/ndf/
         └── wrapper.py                    （_stop_for_major の向け直しを外す）
 ```
 
-依存の向き: ランチャー（`ndf_cli`）は標準ライブラリだけを読み、NDF の本体を import しない（入れた先にはランチャーしか無い）。`domains/entry` は `contracts`・`core`・`domains/relay/account_registry`（アカウントの設定ディレクトリの一覧）・`domains/relay/registry`（10.x のラッパーの判定）を読み、`relay` からは読まれない。`checks/legacy_entry.py` は `contracts` だけを読む。循環は無い。
+依存の向き: ランチャー（`ndf_cli`）は標準ライブラリだけを読み、NDF の本体を import しない（入れた先にはランチャーしか無い）。`domains/entry` は `contracts`・`core`・`domains/relay/account_registry`・`domains/relay/registry` を読み、`relay` からは読まれない。`account_registry` からはアカウントの設定ディレクトリの一覧を、`registry` からは 10.x のラッパーの判定を得る。`checks/legacy_entry.py` は `contracts` だけを読む。循環は無い。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ plugins/ndf/
   - 事後条件: exec したときは戻らない。子の環境は呼び出し元の環境に `NDF_LAUNCHER_VERSION=<__version__>` を足したもの
   - 副作用: ファイルを読むだけで書かない
 - `candidates`
-  - 事後条件: 1 の導入の記録は `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` の `plugins` で、キーが `ndf@` で始まる行の各要素の `installPath`。2 は `<CODEX_HOME か ~/.codex>/plugins/cache/*/ndf/*` のディレクトリ。重なりは 1 つにする
+  - 事後条件: 1 の導入の記録から得るのは、キーが `ndf@` で始まる行の各要素の `installPath` である。記録は `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` の `plugins` である。2 は `<CODEX_HOME か ~/.codex>/plugins/cache/*/ndf/*` のディレクトリ。重なりは 1 つにする
 
 ### 異常系の処理
 
@@ -193,7 +193,13 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `check` | `plugins/ndf/src/ndf/checks/legacy_entry.py` | 新設 | `check(repo: Path) -> list[Finding]` | 表の `check.patterns` を `check.paths` の追跡されたファイルから探し、`check.allowed_paths` を除いた一致を返す |
 
-- 表の `check` は `patterns`（受け入れ条件 6 の正規表現）・`paths`（`plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills`）・`allowed_paths`（`plugins/ndf/contracts/domains/entry-legacy.json`）を持つ
+表の `check` は次の 3 つのキーを持つ。
+
+| キー | 中身 |
+| --- | --- |
+| `patterns` | 受け入れ条件 6 の正規表現 |
+| `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
+| `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
 ### 異常系の処理
 
@@ -258,7 +264,7 @@ plugins/ndf/
 
 満たす決定: 決定 5・決定 6、受け入れ条件 6・11
 
-規則 `legacy-entry` が指す箇所（2026-12-04 の `git grep` で、`src` の 17 ファイル・`skills` の 6 ファイル・`contracts` の 2 ファイル・`README.md`・`.claude/skills` の 1 ファイル）を直す。直し方は次の 3 つだけで、関数の仕様は変えない。
+規則 `legacy-entry` が指す箇所を直す。2026-12-04 の `git grep` で当たったのは、`src` の 17 ファイル・`skills` の 6 ファイル・`contracts` の 2 ファイル・`README.md`・`.claude/skills` の 1 ファイルである。直し方は次の 3 つだけで、関数の仕様は変えない。
 
 | 書かれていたもの | 直した後 |
 | --- | --- |
@@ -269,6 +275,9 @@ plugins/ndf/
 `skills/install-wrapper/SKILL.md` は、手順を次の並びに書き直す（受け入れ条件 11）。
 
 1. Claude Code の中: `ndf self install` を打ち、結果の `items` と `summary`（入れた `ndf` のパス）を利用者へ示す
-2. Claude Code の外（`ndf` が無い端末）: `uv tool install --no-managed-python "git+https://github.com/devbasex/ai-plugins#subdirectory=plugins/ndf/cli"` を打つ。devbase では続けて `ndf self install` を打つ
+2. Claude Code の外（`ndf` が無い端末）: 次の 1 行を打つ。devbase では続けて `ndf self install` を打つ
+   ```sh
+   uv tool install --no-managed-python "git+https://github.com/devbasex/ai-plugins#subdirectory=plugins/ndf/cli"
+   ```
 3. 新しいシェルで `ndf --version` を打って確かめ、`ndf relay run` で claude を起動する
 4. 外すときは `ndf self uninstall`

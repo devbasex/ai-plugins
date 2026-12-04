@@ -17,7 +17,7 @@ flowchart LR
 - 使用率の記録を書くのは、動いているラッパーの見回り（`wrapper_fetch.Fetcher`）と上限を見た直後の取り直し（`wrapper_guard`）だけである。取り直しの間隔は `accounts.due_at` が記録の `at` で数え、プロセスとコンテナをまたいで共有する（コントラクト `relay.usage-fetch` の 300 秒）
 - `accounts.fetch_usage(target, now, force, gate, options)` は 1 件の取得の本体で、`force` が真なら間隔を待たない。取得の排他（`fetch_lock`）は待たずに取りにいき、取れなければ `None` を返す。成功は記録の窓を置き換え、失敗は記録の `error` だけを書く（窓は前の値のまま残る）
 - 一覧（`account_registry.list_rows` → `_oauth_rows`）は `accounts.usages` で記録を読み、行に `percent`・`five_hour`・`seven_day` を出す。値をいつ取ったかは出さない
-- 最初のセグメントの選択（`wrapper_launch._initial`）は `launch_inputs.Reader.read` が記録から作った行で `account_decide.choose("start", …)` を呼ぶ。記録の無いアカウントは「使用率が分からない」として、閾値の内側の組の最後に並ぶ（`account_decide.ranked`）
+- 最初のセグメントの選択（`wrapper_launch._initial`）は、記録から作った行で `account_decide.choose("start", …)` を呼ぶ。行を作るのは `launch_inputs.Reader.read` である。記録の無いアカウントは「使用率が分からない」として、閾値の内側の組の最後に並ぶ（`account_decide.ranked`）
 - 失敗の理由の符号は `claude_usage.Usage.error`（`network`・`http-<状態>`・`shape`・`token`・`scope` など）である
 
 ## 文脈と制約
@@ -166,7 +166,7 @@ sequenceDiagram
 - **当たるモード**: すべてのモード
 - **公開インタフェース**: `ndf relay account list` の結果 JSON の OAuth の行に `fetched_at`・`error` が増え、取れなかった行の数値が `null` になる
 - **費用**: 一覧と起動のたびに、OAuth のアカウントの数だけ使用率の GET を打つ（1 件につき多くても 2 回）
-- **同時に動く変更**: 並行計画のレーンの #5138（PR #5216 など）が `accounts.py`・`account_*.py`・`relay/cli.py` を触る。この設計は `accounts.py`（関数の追加と `fetch_usage` の引数）・`account_registry.py`（`list_rows`・`_oauth_rows`）・`account_decide.py`（`Pool`・`_start`）で重なりうる。後から入る側がマージで衝突を解く
+- **同時に動く変更**: 並行計画のレーンの #5138（PR #5216 など）が `accounts.py`・`account_*.py`・`relay/cli.py` を触る。この設計とは次の 3 つのファイルで重なりうる。`accounts.py` では関数を足し、`fetch_usage` の引数を変える。`account_registry.py` では `list_rows`・`_oauth_rows` を、`account_decide.py` では `Pool`・`_start` を変える。後から入る側がマージで衝突を解く
 - **壊れうる箇所**: `fetch_usage` の引数を足すので、ラッパーの `Fetcher` の呼び出し（`wrapper_fetch.py`）と偽物を渡すテストが同じ形に合わせる必要がある。既定値 0 秒で今の振る舞いを保つ
 - **#5214 との関係**: 同じ設計 PR の #5214 とファイルは重ならない
 
@@ -206,7 +206,7 @@ sequenceDiagram
 
 ## 詳細設計
 
-新設する関数が 2 つ以上あり、既存の関数のシグネチャを変えるため、詳細設計は [issue-5215-design-detail.md](./issue-5215-design-detail.md) にある。
+新設する関数が 2 つ以上あり、既存の関数のシグネチャも変える。そのため、詳細設計は [issue-5215-design-detail.md](./issue-5215-design-detail.md) にある。
 
 ## 設計の結果
 

@@ -22,11 +22,11 @@ flowchart LR
 - `relay.root` は共有の `~/.claude` にあり、コンテナごとに違うプラグインルートを書き合う（要求仕様の「事象」）。書き手は `ndf relay install`・SessionStart の `follow`・ラッパーの `_stop_for_major`（`install.follow` と `install.points_at`）の 3 つである
 - `plugins/ndf/pyproject.toml` は実行ファイルを持たず（`package = false`）、`uv tool install` で入れられない
 - 調べた環境の事実（2026-12-04、このコンテナ）:
-  - Claude Code の導入の記録 `~/.claude/plugins/installed_plugins.json` は `ndf@ai-plugins` の行に `installPath`（`/home/ubuntu/.claude/plugins/cache/ai-plugins/ndf/11.2.2`）と `version` を持つ。パスは `~/.claude` の symlink を通るため、同じアカウントグループのどのコンテナでも同じ文字列で開ける
+  - Claude Code の導入の記録は `~/.claude/plugins/installed_plugins.json` である。`ndf@ai-plugins` の行に `installPath` と `version` を持つ（`installPath` の例: `/home/ubuntu/.claude/plugins/cache/ai-plugins/ndf/11.2.2`）。パスは `~/.claude` の symlink を通るため、同じアカウントグループのどのコンテナでも同じ文字列で開ける
   - Codex は `~/.codex/plugins/cache/ai-plugins/ndf/<バージョン>/` に置く（導入の記録のファイルは無い）
   - devbase は `DEVBASE_SHELLRC_DIR`（`/home/ubuntu/.shellrc.d`。実体は `/persistent/group/.shellrc.d`）の直下の `*.sh` を対話シェルのたびに読む（`/etc/devbase/shellrc-dir.sh`）。利用者の dotfiles は同じディレクトリの下の `.dotfiles/bin` を PATH に足している
   - uv は devbase のイメージの `~/.local/bin/uv`（0.13.12）にあり、Python は `/usr/bin/python3`（3.14）だけで uv の管理の Python は無い
-  - 10.x の残りとして `~/.shellrc.d/ndf-relay.sh`（`~/.claude/ndf/accounts/team/ndf/shellrc` を読み、その中の `claude` 関数が同じディレクトリの `relay.py` を呼ぶ）がある。アカウントの設定ディレクトリ（`~/.claude/ndf/accounts/<名前>/ndf/`）にも 11.x の `relay.py`・`relay.root`・`relay.version` がある
+  - 10.x の残りとして `~/.shellrc.d/ndf-relay.sh` がある。これは `~/.claude/ndf/accounts/team/ndf/shellrc` を読み、その中の `claude` 関数が同じディレクトリの `relay.py` を呼ぶ。アカウントの設定ディレクトリ（`~/.claude/ndf/accounts/<名前>/ndf/`）にも 11.x の `relay.py`・`relay.root`・`relay.version` がある
 
 ## 文脈と制約
 
@@ -111,7 +111,7 @@ case ":$PATH:" in *":<dir>/.ndf/bin:"*) ;; *) PATH="<dir>/.ndf/bin:$PATH" ;; esa
 
 ### `ndf self status`
 
-入れた `ndf` の有無とパス（`uv tool list` と置き場の実行ファイル）・`ndf.sh` の状態・残っている古いエントリポイントを、`install` と同じ `items` の形（`action` は `present`・`absent`・`leftover`）で出す。何も変えない。
+入れた `ndf` の有無とパス・`ndf.sh` の状態・残っている古いエントリポイントを出す。`ndf` の有無は `uv tool list` と置き場の実行ファイルで見る。出す形は `install` と同じ `items` で、`action` は `present`・`absent`・`leftover` である。何も変えない。
 
 ### 古いエントリポイントの片付け
 
@@ -164,7 +164,7 @@ sequenceDiagram
 ### 決定 2: コンテナどうしの取り合いを無くすため、向き先を書かずに起動のたびに導入の記録から探す
 
 - **質問**: ランチャーはプラグインルートをどこから知るか
-- **選んだ案**: 起動のたびに Claude Code の導入の記録（`installed_plugins.json` の `ndf@*` の `installPath`）と Codex のプラグインの置き場を読み、`bin/ndf` が実行できる候補のうちバージョンの最も大きいものを選ぶ。どこにも書かない
+- **選んだ案**: 起動のたびに、Claude Code の導入の記録と Codex のプラグインの置き場を読む。導入の記録で読むのは `installed_plugins.json` の `ndf@*` の `installPath` である。`bin/ndf` が実行できる候補のうち、バージョンの最も大きいものを選ぶ。どこにも書かない
 - 採らなかった案: 今の `relay.root` のように向き先を 1 行のファイルに書く（共有の `~/.claude` にコンテナごとのパスを書き合い、要求仕様の「事象」の取り合いが残る。受け入れ条件 9 に反する）
 - 採らなかった案: 導入の時点でプラグインルートを固定してランチャーに埋める（更新に追従せず、受け入れ条件 3 を満たすには毎回の入れ直しが要る）
 - 採らなかった案: キャッシュのディレクトリの中で最も新しいものを選ぶ（Claude Code は古いバージョンのディレクトリを残すため、導入の記録と違う版を選びうる。Claude Code の側は記録を正にする）
@@ -176,7 +176,7 @@ sequenceDiagram
 ### 決定 3: 古いランチャーで黙って動かないよう、本体がランチャーのバージョンを確かめて入れ直しの 1 行を出す
 
 - **質問**: 受け入れ条件 3 の 2 つの結果（更新したバージョンを出す・違いと合わせる 1 行を出す）のどちらを採るか
-- **選んだ案**: プラグインの更新には決定 2 で自動で追従し、`ndf --version` は更新したバージョンを出す。ランチャー自身の古さは、本体が `NDF_LAUNCHER_VERSION` とプラグインの `cli/` のバージョンを比べ、古ければ `uv tool install --force --no-managed-python <root>/cli` か `ndf self install` の 1 行を標準エラーへ出して続ける。ランチャーのバージョンは、ランチャーのコードを変えたときだけ上げる（プラグインのバージョンとは別）
+- **選んだ案**: プラグインの更新には決定 2 で自動で追従し、`ndf --version` は更新したバージョンを出す。ランチャー自身の古さは、本体が `NDF_LAUNCHER_VERSION` とプラグインの `cli/` のバージョンを比べて確かめる。古ければ、入れ直しの 1 行を標準エラーへ出して続ける。1 行は `uv tool install --force --no-managed-python <root>/cli` か `ndf self install` である。ランチャーのバージョンは、ランチャーのコードを変えたときだけ上げる（プラグインのバージョンとは別）
 - 採らなかった案: ランチャーのバージョンをプラグインのバージョンと同じにする（リリースのたびに全員へ入れ直しの案内が出る）
 - 採らなかった案: 比べる処理をランチャーに置く（ランチャーは入れたときのコードで固まるので、比べ方を直せなくなる）
 - **代償**: ランチャーのコードを変えた PR は `cli/` のバージョンも上げる必要がある（上げ忘れはテストで落とす）
@@ -185,7 +185,7 @@ sequenceDiagram
 ### 決定 4: devbase で作り直しても残るよう、シェルの設定のディレクトリの下に入れて PATH を 1 行で足す
 
 - **質問**: uv の tool の既定の置き場（`~/.local`）が消える devbase で、入れた `ndf` をどこに置き、新しいシェルの PATH へどう載せるか
-- **選んだ案**: 環境変数 `DEVBASE_SHELLRC_DIR` がディレクトリを指していれば、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin` に置き（`UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` は `uv tool install` の子にだけ渡す）、PATH を足す `<そのディレクトリ>/ndf.sh` を置く。`--no-managed-python` で、イメージにある Python（`/usr/bin/python3`）で環境を作る。この環境変数の無い環境では uv の既定のまま何も書かない
+- **選んだ案**: 環境変数 `DEVBASE_SHELLRC_DIR` がディレクトリを指していれば、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin` に置く。`UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` は `uv tool install` の子にだけ渡す。あわせて、PATH を足す `<そのディレクトリ>/ndf.sh` を置く。`--no-managed-python` で、イメージにある Python（`/usr/bin/python3`）で環境を作る。この環境変数の無い環境では uv の既定のまま何も書かない
 - 採らなかった案: `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` をシェルの設定で常に export する（利用者のほかの uv の tool の置き場まで変わる）
 - 採らなかった案: `uv tool update-shell` に任せる（`~/.bashrc` を書くが、devbase では作り直しで消える）
 - 採らなかった案: `~/.claude` の下に入れる（Claude Code の設定の置き場で、受け入れ条件 9 の「共有の `~/.claude` にコンテナごとのパスを書かない」に当たる。tool の環境は Python のパスを持つ）
@@ -202,7 +202,7 @@ sequenceDiagram
 - **選んだ案**: `ndf self install`・`uninstall`・`status` を新しく作り、`ndf relay install`・`uninstall`・`status` は外す。`install` と `uninstall` はどちらも古いエントリポイントを片付ける。自分自身の導入を `self` と呼ぶ形は rustup（`rustup self`）・uv（`uv self`）に倣う
 - 採らなかった案: `ndf relay install` の名前のまま中身を替える（入れるのは中継の部品ではなく `ndf` そのもので、名前が役割と合わない）
 - 採らなかった案: サブコマンドを持たず、手順書に `uv tool install` の 1 行だけを書く（devbase の置き場・PATH の設定・片付けを人が手で行うことになり、手順がばらつく）
-- **代償**: Claude Code の外で最初に入れるときは、`ndf` がまだ無いため、手順書の `uv tool install` の 1 行（git の URL）を打ち、devbase ではその後に `ndf self install` を打つ 2 行になる
+- **代償**: Claude Code の外で最初に入れるときは、`ndf` がまだ無い。そのため手順書の `uv tool install` の 1 行（git の URL）を打つ。devbase ではその後に `ndf self install` も打つので 2 行になる
 - 根拠: Value 3「判断の要らない手順は仕組みが進める」・Value 15（MVV バージョン 11）。PRD2
 
 ### 決定 6: 置き直しと向け直しの手当てを無くすため、SessionStart とラッパーは古いエントリポイントに触れない
@@ -239,7 +239,7 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 無い。環境ごとの違い（devbase か）は環境変数 `DEVBASE_SHELLRC_DIR` の有無で受ける
 - **当たるモード**: すべてのモード（工程ではなくコマンドの入れ方の変更）
 - **公開インタフェース**: `ndf-relay` と `ndf relay install`・`uninstall`・`status` が無くなり、`ndf self` と `ndf --version` が増える。端末の `ndf` は Claude Code の外で uv の tool になる
-- **同時に動く変更**: 並行計画のレーンの #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計は `relay/cli.py`（`install`・`uninstall`・`status` の削除）と `env.json`（`XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味の書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_VERSION`・`NDF_UV_BIN`・`CODEX_HOME` の追加）で重なる。後から入る側がマージで衝突を解く
+- **同時に動く変更**: 並行計画のレーンの #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計とは 2 つのファイルで重なる。`relay/cli.py` では `install`・`uninstall`・`status` を消す。`env.json` では `XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味を書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_VERSION`・`NDF_UV_BIN`・`CODEX_HOME` を足す。後から入る側がマージで衝突を解く
 - **壊れうる箇所**: 片付けが消すのは NDF のマーカーのあるファイルだけである。誤って消すと端末の `claude` 関数が無くなるが、`ndf self install` で `ndf relay run` が使える状態へ戻る
 - **#5215 との関係**: 同じ設計 PR に載る #5215 は `relay/accounts.py`・`cli_account.py`・`wrapper_launch.py` を触る。この課題とファイルは重ならない
 
@@ -290,7 +290,9 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | #5214 | 実装する | — | `plugins/ndf/cli/pyproject.toml`（新設）、`plugins/ndf/cli/src/ndf_cli/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/__init__.py`（新設）、`plugins/ndf/src/ndf/domains/entry/cli.py`（新設）、`plugins/ndf/src/ndf/domains/entry/legacy.py`（新設）、`plugins/ndf/src/ndf/domains/entry/place.py`（新設）、`plugins/ndf/contracts/domains/entry-legacy.json`（新設）、`plugins/ndf/src/ndf/checks/legacy_entry.py`（新設）、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/relay/install.py`（削除）、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/launchers.json`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`plugins/ndf/tests/domains/entry/test_launcher.py`（新設）、`plugins/ndf/tests/domains/entry/test_self_install.py`（新設）、`plugins/ndf/tests/domains/entry/test_legacy.py`（新設）、`plugins/ndf/tests/checks/test_legacy_entry.py`（新設）、`plugins/ndf/tests/domains/relay/test_install.py`（削除）、`plugins/ndf/tests/domains/relay/test_relay_cli.py` |
 
-`relay/` の残りのファイル（`account_login.py`・`account_metered.py`・`account_registry.py`・`cli_account.py`・`keep_cache.py`・`launch_target.py`・`notice.py`・`registry.py`・`wrapper_auth.py`・`wrapper_fetch.py`・`wrapper_launch.py`・`wrapper_stop.py`・`__init__.py`）の案内の文の書き換えは、規則 `legacy-entry` が指す箇所を直す作業として詳細設計の「案内の書き換え」に挙げる。
+`relay/` の残りのファイルにある案内の文の書き換えは、規則 `legacy-entry` が指す箇所を直す作業として、詳細設計の「案内の書き換え」に挙げる。対象のファイルは次の 13 個である。
+
+`account_login.py`・`account_metered.py`・`account_registry.py`・`cli_account.py`・`keep_cache.py`・`launch_target.py`・`notice.py`・`registry.py`・`wrapper_auth.py`・`wrapper_fetch.py`・`wrapper_launch.py`・`wrapper_stop.py`・`__init__.py`
 
 ## 人へ残す判断
 
