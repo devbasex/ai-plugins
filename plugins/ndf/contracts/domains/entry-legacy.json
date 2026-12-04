@@ -13,12 +13,12 @@
     "marker": {
       "type": "string",
       "optional": true,
-      "summary": "NDF が置いたと確かめる行の一部。relay.root・relay.version は持たず、隣の relay.py のマーカーと、2 つの組（relay.root の指すプラグインのバージョンが relay.version と同じ）で確かめる"
+      "summary": "NDF が置いたと確かめる行の一部。relay.root・relay.version は持たない（旧い NDF が書いたと裏づける記録が無いので、片付けは消さずに kept で並べる）"
     },
     "with": {
       "type": "array",
       "optional": true,
-      "summary": "このファイルが読む・呼ぶ先の行の id。片付けはこの並びで上流から処理し、上流を残すと、たどって届く行も残す。marker を持たない行は、それを with に持つ行と同じ所にあるときだけ一緒に判定し、先に消す"
+      "summary": "このファイルが読む・呼ぶ先の行の id。片付けはこの並びで上流から処理し、上流を残すと、たどって届く行も残す"
     },
     "era": {
       "type": "integer",
@@ -27,7 +27,7 @@
     "shipped": {
       "type": "array",
       "optional": true,
-      "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code}・{root}・{semver} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。{root} はプラグインのルートの絶対パス、{semver} はバージョン"
+      "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。relay.root・relay.version は持たない"
     }
   },
   "rows": [
@@ -78,19 +78,13 @@
       "id": "relay-root",
       "name": "relay.root",
       "where": "config",
-      "era": 11,
-      "shipped": [
-        "{root}\n"
-      ]
+      "era": 11
     },
     {
       "id": "relay-version",
       "name": "relay.version",
       "where": "config",
-      "era": 11,
-      "shipped": [
-        "{semver}\n"
-      ]
+      "era": 11
     },
     {
       "id": "bin-ndf-relay",

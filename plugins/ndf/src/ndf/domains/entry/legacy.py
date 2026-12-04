@@ -2,8 +2,8 @@
 
 対象・マーカー・読む呼ぶ先（`with`）・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、リンクでない通常のファイルで、
 マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（`relay.root`・
-`relay.version`）は、それを `with` に持つ行（`relay.py`）と同じ所にあるときだけ一緒に判定し、先に消す（消せなければ `relay.py` を残し、
-次の片付けで `relay.py` のマーカーから確かめ直せるようにする）。ファイルの中身は判定のためにだけ読み、結果と例外には入れない。
+`relay.version`）は、旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
+ファイルの中身は判定のためにだけ読み、結果と例外には入れない。
 """
 
 from __future__ import annotations
@@ -24,12 +24,7 @@ TABLE = "entry-legacy"
 # 表の `shipped` の中のパスと数の部分。パスはシェルの 1 語で、引用した部分をつないだ語（`shlex.quote` の `'a'"'"'b'`）も含む。
 # 引用の外は 1 文字ずつ数え、語の切れ目が 1 通りに決まるようにする（引用の外を `+` で束ねると、合わない行で分け方を試し直し続ける）
 SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
-# `relay.root` の 1 行（旧い `ndf relay install` を打ったプラグインのルートの絶対パス。Claude Code のキャッシュの下とは限らない
-# `--plugin-dir` の導入も含む）と、`relay.version` の 1 行（そのプラグインの `plugin.json` のバージョン）。形だけでは NDF が書いた
-# ものと決めず、2 つが組で合うか（`_pair_reason`）も確かめる
-PLUGIN_ROOT = r"/[^\n]*"
-SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
-PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+", "{root}": PLUGIN_ROOT, "{semver}": SEMVER}
+PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+"}
 UV_TOOL = "ndf-cli"
 # uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
 UV_RECEIPT = "uv-receipt.toml"
@@ -37,8 +32,10 @@ UV_RECEIPT = "uv-receipt.toml"
 ARGS_WORDS = frozenset({"$@", "$*"})
 # 実行の時に展開されて値が決まる語に含まれる文字。本文だけでは呼ぶ先が分からない
 EXPANDS = re.compile(r"[$`*?]|^~")
-# 旧い NDF が組で書く 2 つの行（`relay.root` が指すプラグインのバージョンを `relay.version` に書く）
-ROOT_ROW, VERSION_ROW = "relay-root", "relay-version"
+# 語の途中の `#`（引用の外ならシェルでは語の一部で、コメントではない）。`shlex` はここからコメントとして捨てるので、あれば
+# シェルと同じに語を分けられないとして扱う（引用の中の `#` も区別せずに含める）
+MIDWORD_HASH = re.compile(r"[^\s;&|()<>]#")
+NO_RECORD = "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない（不要なら手で消す）"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 
 
@@ -201,9 +198,11 @@ def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _script_words(text: str) -> set[str] | None:
-    """シェルの本文のコメントを除いた語（引用を外した形）。コメントは行末まで読み飛ばす（末尾のバックスラッシュも含む）。
-    シェルの語として読めないか、改行を含む語（行の継続・引用の中の改行。継続をつなぐかは引用の種類で変わり、ここでは
-    シェルと同じに解けない）があれば None。"""
+    """シェルの本文のコメントを除いた語（引用を外した形）。コメントは語の先頭の `#` から行末まで読み飛ばす（末尾のバックスラッシュも
+    含む）。シェルと同じに分けられないときは None。語の途中に `#` がある・シェルの語として読めない・改行を含む語（行の継続・
+    引用の中の改行。継続をつなぐかは引用の種類で変わる）があるときである。"""
+    if MIDWORD_HASH.search(text):
+        return None
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -211,29 +210,6 @@ def _script_words(text: str) -> set[str] | None:
     except ValueError:  # noqa: NDF401 ファイル: 引用の閉じない本文は呼ぶ先が分からないとして安全側へ倒す
         return None
     return None if any("\n" in w for w in words) else words
-
-
-def _pair_reason(root: Path, version: Path) -> str | None:
-    """`relay.root`・`relay.version` が旧い NDF の書いた組と確かめられなければ、残す理由。確かめられれば None。
-
-    旧い NDF は、`relay.root` にプラグインのルートを、`relay.version` にそのプラグインの `plugin.json` のバージョンを、いつも
-    組で書く。どちらかが無い・ルートが NDF のプラグインでない・バージョンが合わない組は、利用者が向け直したか書き換えたものと
-    区別できないので残す。`relay.root` を消した後に `relay.version` を消せなかった前回の片付けの続き（`relay.root` が無い）は、
-    前回に組を確かめているので、残った `relay.version` の形だけで続ける。
-    """
-    if not _exists(root):
-        return None
-    root_text, version_text = _legacy_file_text(root), _legacy_file_text(version) if _exists(version) else None
-    if root_text is None or version_text is None:
-        return f"{version.name} が無く、{root.name} が NDF の書いた組か確かめられないので残す"
-    plugin = Path(root_text.strip())
-    try:
-        manifest = identity.read_manifest(plugin)
-    except (OSError, ValueError):  # 指す先のプラグインが読めない組は確かめられないので残す側へ倒す
-        manifest = None
-    if not isinstance(manifest, dict) or manifest.get("name") != identity.FINAL_NAME or manifest.get("version") != version_text.strip():
-        return f"{root.name} の指すプラグインのバージョンが {version.name} と合わない（NDF が組で書いた形と違う）ので残す"
-    return None
 
 
 def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
@@ -314,10 +290,11 @@ class _Sweep:
         self.hold_link_targets()
         for rid in _upstream_first(self.rows):
             row = self.rows[rid]
-            if "marker" not in row:
-                continue  # それを `with` に持つ行と一緒に判定する
             for directory, path in self.places(row):
-                self.step(row, directory, path)
+                if "marker" in row:
+                    self.step(row, directory, path)
+                else:
+                    self.hold(path, NO_RECORD)
         return self.out
 
     def hold_link_targets(self) -> None:
@@ -337,78 +314,28 @@ class _Sweep:
                 self.held.setdefault(hit, f"{link} のリンクが指すので残す")
 
     def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
-        near = (
-            []
-            if directory is None
-            else [(self.rows[c], _in_config(self.rows[c], directory)) for c in _reads(row) if "marker" not in self.rows[c]]
-        )
-        if self.not_legacy(row, path, [item for _, item in near]):
+        if self.not_legacy(row, path):
             return
         held = self.held.get((directory, row["id"]))
         if held is not None:
             self.add(path, "kept", held)
-            for _, item in near:
-                self.hold(item, held)
         else:
             ok, reason = self.judge(path, row)
-            if ok and self.remove_with(path, reason, directory, near):
+            if ok and self.remove(path, reason):
                 return
             if not ok:
                 self.add(path, "kept", reason)
-                for _, item in near:
-                    self.hold(item, f"隣の {row['name']} を残すので残す")
         self.keep_downstream(row, directory, path)
 
-    def not_legacy(self, row: dict[str, Any], path: Path, near: list[Path]) -> bool:
+    def not_legacy(self, row: dict[str, Any], path: Path) -> bool:
         """判定の要らない位置（無い・uv が置き換える・uv のリンク）なら、要る行だけを出して真。"""
         if row["where"] == "bin" and (path in self.replaced or path.resolve() in self.replaced):
             if _exists(path):
                 self.add(path, "removed", "uv の ndf で置き換える" if self.mode == "plan" else "uv の ndf で置き換えた")
             return True
         if not _exists(path):
-            for item in near:
-                self.hold(item, f"隣に NDF が置いた {row['name']} が無いので残す")
             return True
         return row["where"] == "bin" and _is_uv_link(path)
-
-    def remove_with(self, path: Path, reason: str, directory: Path | None, near: list[tuple[dict[str, Any], Path]]) -> bool:
-        """マーカーを持たない隣のファイル（`path` が読む）を先に確かめる。どれかが NDF の置いた形でない（リンク・利用者の書き換え・
-        残すと決めた）なら、`path` と隣のファイルをすべて残す。どれも NDF の置いた形なら隣を `with` の順に先に消し、全部消せたときだけ `path` を
-        消す。消せなかったらそこで止め、残りと `path` を残して、次の片付けでマーカーと組から確かめ直せるようにする。"""
-        present = [(row, item) for row, item in near if _exists(item)]
-        foreign = self.first_foreign(directory, present) or self.unpaired(directory, near)
-        if foreign is not None:
-            item, why = foreign
-            self.add(item, "kept", why)
-            self.add(path, "kept", f"隣の {item.name} が NDF の置いた形でないので、それを読む {path.name} も残す")
-            for other in [other for _, other in present if other != item]:
-                self.add(other, "kept", f"隣の {item.name} を残すので残す")
-            return False
-        for index, (_, item) in enumerate(present):
-            if not self.remove(item, f"隣の {path.name} を NDF が置いたと確かめ、自身も配った形と同じなので消す"):
-                # 残りも消さない。組が欠けると次の片付けで確かめ直せなくなるため（`_pair_reason`）
-                for _, rest in present[index + 1 :]:
-                    self.add(rest, "kept", f"隣の {item.name} を消せなかったので、次の片付けで確かめ直せるように残す")
-                self.add(path, "kept", "隣のファイルを消せなかったので、次の片付けで確かめ直せるように残す")
-                return False
-        return self.remove(path, reason)
-
-    def first_foreign(self, directory: Path | None, present: list[tuple[dict[str, Any], Path]]) -> tuple[Path, str] | None:
-        """隣のファイルのうち、最初に見つかった NDF の置いた形でないもの（残すと決めたものを含む）と理由。無ければ None。"""
-        for row, item in present:
-            held = self.held.get((directory, row["id"]))
-            ok, why = (False, held) if held is not None else self.judge(item, row)
-            if not ok:
-                return item, why
-        return None
-
-    def unpaired(self, directory: Path | None, near: list[tuple[dict[str, Any], Path]]) -> tuple[Path, str] | None:
-        """隣に `relay.root`・`relay.version` の組を持つ行なら、組の確かめ（`_pair_reason`）に通らない `relay.root` と理由。"""
-        paths = {row["id"]: item for row, item in near}
-        if directory is None or ROOT_ROW not in paths or VERSION_ROW not in paths:
-            return None
-        why = _pair_reason(paths[ROOT_ROW], paths[VERSION_ROW])
-        return None if why is None else (paths[ROOT_ROW], why)
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行は同じ所、`bin` の行は本文が指す所、
