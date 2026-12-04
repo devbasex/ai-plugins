@@ -372,7 +372,8 @@ def test_status_does_not_look_at_running_wrappers(home, env, monkeypatch):
     assert {i.action for i in legacy.sweep(env, "status")} == {"leftover"}
     # 10.x の対象が無ければ、片付けでも調べない
     (home / ".claude" / "ndf" / "shellrc").unlink()
-    assert {i.action for i in legacy.sweep(env, "apply")} == {"removed"}
+    kept = {i.path.name for i in legacy.sweep(env, "apply") if i.action != "removed"}
+    assert kept == {"relay.root", "relay.version"}
 
 
 def test_registry_is_read_once_per_sweep(home, env, monkeypatch):
