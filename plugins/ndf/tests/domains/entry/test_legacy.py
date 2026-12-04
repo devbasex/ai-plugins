@@ -458,6 +458,7 @@ def test_link_to_another_accounts_relay_keeps_its_target(home, env, monkeypatch)
     shared = put(accounts[1] / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
     put(accounts[1] / "ndf" / "relay.root", ROOT_BODY)
     link = accounts[0] / "ndf" / "relay.py"
+    link.parent.mkdir()
     link.symlink_to(shared)
     items = by_path(legacy.sweep(env, "apply"))
     assert link.is_symlink() and shared.exists() and (accounts[1] / "ndf" / "relay.root").exists()
