@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import socket
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -595,6 +596,27 @@ def test_request_json_skips_the_proxy_connect_and_failed_writes() -> None:
     order.clear()
     assert http.request_json("GET", "https://x.test/", {}, 3, _ordered(order, fail=True)) == (0, None)
     assert order == ["before", "start"]  # ヘッダーを書けなかったので記録しない
+
+
+def test_request_json_send_timeout_counts_from_the_start_of_the_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 接続（プロキシの CONNECT を含む）までは `timeout`、ヘッダーを書き始めてからは `send_timeout` で数える（決定 6 の段階 5）
+    made: list[http.Deadline] = []
+    at_start: list[float] = []
+
+    class Seen(http.Deadline):
+        def __init__(self, at: float) -> None:
+            super().__init__(at)
+            made.append(self)
+
+    monkeypatch.setattr(http, "Deadline", Seen)
+    hooks = http.SendHooks(on_start=lambda: at_start.append(made[0].at) or None)
+    options = http.RequestOptions(transport=_Traced(_respond(200, {}), connect=True), hooks=hooks, send_timeout=600)
+    before = time.monotonic()
+    assert http.request_json("POST", "https://x.test/", {}, 1, options)[0] == 200
+    assert at_start[0] <= time.monotonic() + 1 < before + 600 <= made[0].at
+    made.clear()
+    assert http.request_json("POST", "https://x.test/", {}, 1, http.RequestOptions(transport=_Traced(_respond(200, {}))))[0] == 200
+    assert made[0].at <= time.monotonic() + 1  # 渡さなければ呼んだ時刻からの 1 つの期限のまま
 
 
 def test_request_json_does_not_record_unsent_paths(monkeypatch: pytest.MonkeyPatch) -> None:

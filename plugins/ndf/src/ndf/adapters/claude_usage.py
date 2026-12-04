@@ -227,7 +227,8 @@ def refresh_oauth(
     `on_start` が POST のヘッダーを書き始める直前に理由の文字列を返したら、ヘッダーも本文も送らずに `skipped`。
     """
     body = _refresh_body(o)
-    options = http.RequestOptions(body=body, transport=transport, hooks=http.SendHooks(on_start=on_start))
+    # 接続までと、ヘッダーを書き始めてから応答までを、どちらも `timeout` で別に縛る（決定 6 の段階 5 は送り始めてから数える）
+    options = http.RequestOptions(body=body, transport=transport, hooks=http.SendHooks(on_start=on_start), send_timeout=timeout)
     status, d = http.request_json("POST", TOKEN_URL, {}, timeout, options)
     if status == -1:
         return "skipped", None

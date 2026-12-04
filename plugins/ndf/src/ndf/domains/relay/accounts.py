@@ -329,9 +329,12 @@ def fetch_lock(store: Path, name: str, wait: float) -> Iterator[bool]:
 
 
 def fetch_wait() -> float:
-    """登録・削除のコマンドが取得の排他を待つ上限（1 回の取得が排他を持つ最長）。"""
+    """登録・削除のコマンドが取得の排他を待つ上限（1 回の取得が排他を持つ最長）。
+
+    更新の POST は接続までと、送り始めてからの 2 つを `relay.oauth-refresh` で縛るので 2 つ分を見込む。
+    """
     http_s, refresh_s = limits.seconds("relay.usage-http"), limits.seconds("relay.oauth-refresh")
-    return http_s * 2 + refresh_s + limits.seconds("claude-accounts.lock") * 4
+    return http_s * 2 + refresh_s * 2 + limits.seconds("claude-accounts.lock") * 4
 
 
 def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
