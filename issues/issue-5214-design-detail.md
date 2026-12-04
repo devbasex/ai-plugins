@@ -41,7 +41,7 @@ plugins/ndf/
 | `plugins/ndf/cli/src/ndf_cli/__init__.py` | 新設 | 導入済みのプラグインを探して `bin/ndf` を exec する | 標準ライブラリ | `ndf_cli` | `main`・`candidates`・`pick`・`version_key`・`digest`（新設） |
 | `plugins/ndf/src/ndf/domains/entry/__init__.py` | 新設 | パッケージ | — | — | — |
 | `plugins/ndf/src/ndf/domains/entry/cli.py` | 新設 | `ndf self install`・`uninstall`・`status` | `place`・`legacy`・`core.result` | `entry.cli` | `main`・`run_uv`・`launcher_hint`（新設） |
-| `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | ツールの置き場とシェルの設定のファイルを決め、置き場の持ち主と NDF が入れた Python を確かめる | `contracts` | `entry.place` | `Place`・`place_of`・`rc_body`・`write_rc`・`remove_rc`・`bin_owner`・`claim_dir`・`python_dirs`・`record_pythons`（新設） |
+| `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | ツールの置き場とシェルの設定のファイルを決め、置き場の持ち主と NDF が入れた Python を確かめる | `contracts` | `entry.place` | `Place`・`place_of`・`rc_body`・`write_rc`・`remove_rc`・`bin_owner`・`dir_owner`・`claim_dir`・`PyDir`・`python_dirs`・`begin_pythons`・`record_pythons`・`drop_pythons`（新設） |
 | `plugins/ndf/src/ndf/domains/entry/legacy.py` | 新設 | 古いエントリポイントを探して片付ける | `contracts.facts`・`relay.account_registry`・`relay.registry` | `entry.legacy` | `Leftover`・`config_dirs`・`sweep`（新設） |
 | `plugins/ndf/contracts/domains/entry-legacy.json` | 新設 | 古い名前・マーカー・置き場と検査の範囲 | — | — | — |
 | `plugins/ndf/contracts/limits/entry.self-lock.json` | 新設 | `ndf self install`・`uninstall` が置き場の錠を待つ上限（120 秒） | — | — | — |
@@ -127,29 +127,35 @@ plugins/ndf/
 | `run_uv` | 同上 | 新設 | `run_uv(args: Sequence[str], place: Place, environ: Mapping[str, str]) -> subprocess.CompletedProcess[str]` | `place` の置き場の環境変数だけを足して uv を打つ |
 | `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, environ: Mapping[str, str]) -> str \| None` | `NDF_LAUNCHER_DIGEST` があり、`<root>/cli/src/ndf_cli/__init__.py` の SHA-256 と違えば、入れ直しの 1 行 `ndf: 入れたランチャーがプラグイン <plugin.json の version> のランチャーと違う。ndf self install で入れ直す` を返す |
 | `Place` | `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | `class Place(NamedTuple): tool_dir: Path \| None; bin_dir: Path \| None; python_dir: Path \| None; rc_file: Path \| None; lock: Path` | 置き場と錠。`None` は uv の既定に任せる。`python_dir` があれば `--managed-python` で入れる |
-| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR`（devbase のイメージが `/etc/environment` で設定する。2026-12-04 にこのコンテナで確かめた）がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/.ndf/python`・`<dir>/ndf.sh`・`<dir>/.ndf/self.lock`。無ければ置き場はすべて None で、錠だけ `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock` |
+| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR`（devbase のイメージが `/etc/environment` で設定する。2026-12-04 にこのコンテナで確かめた）がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/.ndf/python`・`<dir>/ndf.sh`・錠 `<dir>/.ndf-self.lock`（`.ndf` の外）。無ければ置き場はすべて None で、錠だけ `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock` |
 | `rc_body` | 同上 | 新設 | `rc_body(bin_dir: Path) -> str` | マーカーの行と、`_ndf_bin=<shlex.quote(str(bin_dir))>`・PATH を調べて足す `case` の行・`unset _ndf_bin` の 3 行（設計文書の `ndf.sh` の中身）。パスはこの関数の中でだけ引用し、ほかの所で文字列として連結しない |
-| `write_rc`・`remove_rc` | 同上 | 新設 | `write_rc(place: Place) -> Leftover \| None`・`remove_rc(place: Place) -> Leftover \| None` | `ndf.sh` を置く・マーカーがあれば消す |
+| `write_rc`・`remove_rc` | 同上 | 新設 | `write_rc(place: Place, apply: bool) -> Leftover \| None`・`remove_rc(place: Place, apply: bool) -> Leftover \| None` | `ndf.sh` を置くか、マーカーがあれば消すかを判定し、`apply` が真ならそのとおりに変える。判定は `apply` によらず同じで、マーカーの無い `ndf.sh` があれば `kept` と理由を返す。`apply` が偽なら、変えずに選んだ操作（`placed`・`removed`・`kept`）を返す |
 | `bin_owner` | 同上 | 新設 | `bin_owner(bin_dir: Path, tool_dir: Path) -> str` | 置き場の `ndf` の持ち主。`absent`（無い）・`ndf-cli`（`tool_dir/ndf-cli` の中を指す symlink）・`legacy`（古いエントリポイントの表の 11.x のマーカーのあるスクリプト）・`other`（それ以外）のどれか。`other` なら `main` は uv を起動しない |
-| `claim_dir` | 同上 | 新設 | `claim_dir(place: Place) -> bool` | devbase の `<dir>/.ndf` が無ければ作り、持ち主の印 `owner.json` を置いて真。あれば印があるときだけ真。中身があって印が無ければ偽（NDF のものではない） |
-| `python_dirs`・`record_pythons` | 同上 | 新設 | `python_dirs(place: Place) -> frozenset[str]`・`record_pythons(place: Place, before: frozenset[str]) -> list[str]` | `python_dirs` は `place.python_dir` の直下のディレクトリの名前。`record_pythons` は今の名前から `before` を引いたものを `<dir>/.ndf/python.json` の `installed` に足して返す（`signals.replace_json`） |
+| `dir_owner`・`claim_dir` | 同上 | 新設 | `dir_owner(place: Place) -> str`・`claim_dir(place: Place) -> bool` | `dir_owner` は読むだけで、devbase の `<dir>/.ndf` が `absent`（無い）・`empty`（空）・`ndf`（印 `owner.json` がある）・`other`（中身があって印が無い）のどれかを返す。`claim_dir` は錠の中で呼び、`absent` なら印を入れた一時のディレクトリ（`<dir>/.ndf.tmp-<乱数>`）を `.ndf` へ `os.rename` し、`empty` なら印を置いて真、`ndf` なら真、`other` なら何も書かずに偽を返す |
+| `PyDir` | 同上 | 新設 | `class PyDir(NamedTuple): name: str; dev: int; ino: int` | `place.python_dir` の直下の 1 つのディレクトリの名前と実体の番号 |
+| `python_dirs`・`begin_pythons`・`record_pythons` | 同上 | 新設 | `python_dirs(place: Place) -> frozenset[PyDir]`・`begin_pythons(place: Place) -> None`・`record_pythons(place: Place) -> list[PyDir]` | `python_dirs` は直下のディレクトリを `os.stat`（symlink はたどらず、ディレクトリでないものは除く）で並べる。`begin_pythons` は uv の前に呼び、`<dir>/.ndf/python.json` に `before` が無ければ今の一覧を `before` に書く（あれば書き直さない）。`record_pythons` は uv が成功した後に呼び、今の一覧のうち `before` に無いものを `installed` に足し、`before` を消して、足したものを返す。書き込みは `signals.replace_json` |
+| `drop_pythons` | 同上 | 新設 | `drop_pythons(place: Place, apply: bool) -> list[Leftover]` | `installed` の各要素について、同じ名前のディレクトリの今の番号が記録と同じなら `removed`（`apply` なら `shutil.rmtree` で消して記録から外す）、違う・無い・記録が読めないなら `kept` と理由。`installed` に無いディレクトリは `kept` で出す。`uv` を起動しない |
 | `Leftover` | `plugins/ndf/src/ndf/domains/entry/legacy.py` | 新設 | `class Leftover(NamedTuple): path: Path; action: str; reason: str` | 結果の `items` の 1 行。`action` は `install`・`uninstall` で `placed`（置いた）・`removed`（消した）・`kept`（残した）、`status` で `present`（ある）・`absent`（無い）・`leftover`（片付けの対象が残っている）のどれか |
 | `config_dirs` | 同上 | 新設 | `config_dirs(environ: Mapping[str, str]) -> list[Path]` | `~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・登録済みの各アカウントのディレクトリを、実体のパスで重なりを除いて並べる |
-| `sweep` | 同上 | 新設 | `sweep(environ: Mapping[str, str], remove: bool) -> list[Leftover]` | 表の対象を探し、`remove` なら消す。`remove` が偽なら `leftover` で並べるだけ |
+| `sweep` | 同上 | 新設 | `sweep(environ: Mapping[str, str], mode: str) -> list[Leftover]` | 表の対象を探して判定する。`mode` は `apply`（消す）・`plan`（`apply` と同じ判定で消すか残すかを決め、消さずに `removed`・`kept` と理由を返す）・`status`（判定せず、残っている対象を `leftover` で並べる）のどれか |
 
 - `main`（`install`）
   - 事後条件: uv の tool に `ndf-cli` が入り、`place.rc_file` があればマーカーのある `ndf.sh` があり、表の対象のうちマーカーのあるものが無い。`--dry-run` では何も変わらない
-  - 手順: 錠を取る → `claim_dir`（偽なら止まる）→ 置き場を決める（devbase でなければ `uv tool dir`・`uv tool dir --bin` を `run_uv` で聞く）→ `bin_owner`（`other` なら止まる）→ 変える前の表示（入れる置き場・`ndf.sh` のパスと `rc_body` の全文・`sweep(remove=False)` が挙げる消すパスと残すパス）を標準エラーへ出す → `python_dirs` で前を取る → `uv tool install --force` → `record_pythons` → `write_rc` → `sweep(remove=True)` → 錠を解く。`--dry-run` は錠と `claim_dir` を飛ばし（何も作らない）、表示までで終わり、`items` の `action` を `planned` にする
-  - 事前条件: 錠のファイルの親ディレクトリ（devbase では `<dir>/.ndf`、それ以外では `<XDG_STATE_HOME か ~/.local/state>/ndf`）を `os.makedirs(parent, mode=0o700, exist_ok=True)` で作ってから、`place.lock` の錠を `entry.self-lock` の秒数まで待って取る（`signals.held` は親ディレクトリを作らないため）。取れなければ何も変えずに `stopped`・`busy`。親ディレクトリを作れなければ `stopped`・`config_broken` で、理由にそのパスを出す
+  - 手順: 錠を取る（`.ndf` の外）→ `claim_dir`（偽なら止まる）→ 置き場を決める（devbase でなければ `uv tool dir`・`uv tool dir --bin` を `run_uv` で聞く）→ `bin_owner`（`other` なら止まる）→ 変える前の表示 → `begin_pythons` → `uv tool install --force` → `record_pythons` → `write_rc(apply=True)` → `sweep(mode="apply")` → 錠を解く
+  - 変える前の表示: 実際に変える関数と同じ判定を、変えずに通した結果である。入れる置き場、`write_rc(apply=False)` の結果（置くなら `ndf.sh` のパスと `rc_body` の全文、マーカーの無い `ndf.sh` があれば `kept` と理由）、`sweep(mode="plan")` の結果（消すパスと、マーカーが無い・10.x のラッパーが動いている・残すファイルが読む先であることによる `kept` と理由）を出す。`unlink` の失敗だけは表示の時点で分からないので、表示の最後に「消せなかったものは結果の items に kept で出る」を 1 行出す
+  - `--dry-run`: 錠を取らず、`claim_dir` の代わりに `dir_owner` を使い（`absent`・`empty` なら「作る」と表示する）、何も作らずに変える前の表示までで終わる。`items` は表示と同じ操作を `placed`・`removed`・`kept` で持ち、`summary` に `dry_run: true` を付ける
+  - 事前条件: 錠のファイルの親ディレクトリ（devbase では `<dir>`。シェルの設定のディレクトリそのものなので作らない。それ以外では `<XDG_STATE_HOME か ~/.local/state>/ndf` を `os.makedirs(parent, mode=0o700, exist_ok=True)` で作る）を用意してから、`place.lock` の錠を `entry.self-lock` の秒数まで待って取る（`signals.held` は親ディレクトリを作らないため）。取れなければ何も変えずに `stopped`・`busy`。親ディレクトリを作れなければ `stopped`・`config_broken` で、理由にそのパスを出す
   - 副作用: 錠の中で、`uv tool install --force <root>/cli`（`place.python_dir` があれば `--managed-python`）の起動・ファイルの書き込みと削除を行い、終わってから錠を解く
 - `main`（`uninstall`）
-  - 事前条件と錠は `install` と同じ
-  - 副作用: 錠の中で、変える前の表示を出してから、`uv tool uninstall ndf-cli`・`place.python_dir` があり `claim_dir` が真なら `python.json` の `installed` の名前だけを `uv python uninstall --install-dir <python_dir> <名前>…` で消して記録から外す（`--all` は使わない。記録が無い・読めなければ Python を消さず `kept`）・`remove_rc`・`sweep(remove=True)`
+  - 事前条件と錠は `install` と同じ。`.ndf` の持ち主は `dir_owner` で確かめ、`uninstall` は `.ndf` を作らない
+  - 手順: 錠の中で、変える前の表示（`remove_rc(apply=False)`・`sweep(mode="plan")`・`drop_pythons(apply=False)` の結果）を出してから、`uv tool uninstall ndf-cli`・`remove_rc(apply=True)`・`sweep(mode="apply")`・`dir_owner` が `ndf` なら `drop_pythons(apply=True)` を行う。`dir_owner` が `ndf` でなければ、`.ndf` の下に触れる操作（`uv tool uninstall` と `drop_pythons`）をせず `kept` を出す
+  - devbase では、結果の `warnings` に、置き場が同じアカウントグループのコンテナで共有されていて、ほかのコンテナでも入れ直すまで端末の `ndf` が動かないことを 1 行出す
+  - 錠のファイル（`<dir>/.ndf-self.lock`）は消さず、`kept` と理由（ほかのコンテナとの排他に使う）を出す
 - `run_uv`
   - 事前条件: uv は `NDF_UV_BIN`、無ければ `shutil.which("uv")`。どちらも無ければ呼ばない
-  - 副作用: 子プロセス。子の環境は呼び出し元に `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR`（`place` が None でないものだけ）を足したもの。テストはこの関数を差し替え、子のプロセスを起動しない
+  - 副作用: 子プロセス。子の環境は呼び出し元に `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR`（`place` が None でないものだけ）と、`python_dir` があれば `UV_PYTHON_INSTALL_BIN=0` を足したもの。テストはこの関数を差し替え、子のプロセスを起動しない
 - `sweep`
-  - 事後条件: `remove` が真なら、表の各行について、マーカーのあるファイルが消える。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` をこの片付けで消したときだけ消え、隣の `relay.py` が無い・マーカーが無い・消せなかったときは `kept` になる。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
+  - 事後条件: `mode` が `apply` なら、表の各行について、マーカーのあるファイルが消える。`plan` は同じ判定と同じ残す範囲の広げ方で行を決め、ファイルを変えない（`unlink` の失敗による `kept` だけは `apply` でしか出ない）。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` をこの片付けで消したときだけ消え、隣の `relay.py` が無い・マーカーが無い・消せなかったときは `kept` になる。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
   - 消す順と残す範囲の広げ方: シェルが読む順（上流から下流）に 1 段ずつ処理し、各段の削除の結果を確かめてから次の段へ進む。順は `ndf-relay.sh` → 各設定ディレクトリの `shellrc` → 同じ所の `relay.py` → 同じ所の `relay.root`・`relay.version` である（`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` より前に処理する）。上流の行が `kept` になったとき（マーカーが無い・10.x のラッパーが動いている・`unlink` が失敗した）は、表の `with`（読む・呼ぶ先の行の `id`）をたどって、まだ消していない下流の行をすべて `kept` にする。`ndf-relay.sh` を残すとすべての設定ディレクトリの `shellrc` と `relay.*` を、ある設定ディレクトリの `shellrc` を残すと同じ所の `relay.*` を残す。`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` を呼ぶので、表の `with` に `relay.py` を持つ。どの設定ディレクトリの `relay.py` を呼ぶかは、そのスクリプトの本文に書かれたパスから決める（本文に現れる、片付けの対象の `relay.py` の実体のパスと一致するもの）。スクリプトを残すと、その本文が指す `relay.py` と同じ所の `relay.root`・`relay.version` を残す。本文が読めない・指す先が 1 つも分からないときは、安全側としてすべての設定ディレクトリの `relay.py` と `relay.*` を残す。削除の前に一括で残す範囲を決めないので、`unlink` の失敗で後から残ったファイルが呼ぶ先も消えない
   - `relay.py` を 1 つでも消したら、結果の `warnings` に、同じアカウントグループの入れ直していないほかのコンテナでは端末の `ndf`・`ndf-relay` が止まることと、各コンテナで導入の 1 行を打つことを 1 行出す
 
@@ -163,6 +169,8 @@ plugins/ndf/
 | `main`（`install`・`uninstall`） | `<dir>/.ndf` が NDF のものでない | 同じ名前のディレクトリを利用者が使っている | `claim_dir` が偽 | `install` は止める。`uninstall` は `.ndf` の下に触れずに続ける | `install` は `stopped`・`precondition`。`uninstall` は `items` に `kept` と理由 | 再実行できる |
 | `run_uv` | 0 以外で終わる | ネットワーク・ビルドの失敗 | 終了コード | 呼び出し元へ返す。`main` は止め、片付けをしない | `stopped`・`deps_missing`、理由に uv の `error:` の行 | 再実行できる（`--force`） |
 | `write_rc` | 同じ名前のファイルがマーカー無しである | 利用者が置いた | 読んだ中身 | 既定値で続ける（書かない） | `items` に `kept` と理由、警告に PATH を足す 1 行 | 再実行できる |
+| `drop_pythons` | 記録が読めない・実体の番号が違う | 記録の破損・利用者が同じ名前で入れ直した | `json.load`・`os.stat` | 既定値で続ける（消さない） | `items` に `kept` と理由 | 再実行できる |
+| `drop_pythons` | 消せない | `OSError` | `shutil.rmtree` | 既定値で続ける。記録から外さない | `items` に `kept` と理由 | 再実行できる |
 | `sweep` | 消せない（権限・使用中） | `OSError` | `unlink` | 既定値で続ける。その行が読む・呼ぶ先の行も `kept` にする | `items` に `kept` と理由 | 再実行できる |
 | `sweep` | 登録簿が読めない | 登録簿の破損 | `account_registry` の例外 | 既定値で続ける（アカウントのディレクトリを見ない） | 警告に 1 行 | 再実行できる |
 | `launcher_hint` | `cli/src/ndf_cli/__init__.py` が読めない | 本体の壊れ | `OSError` | 既定値で続ける（None） | 無し | — |
@@ -180,7 +188,7 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じアカウントグループの 2 つのコンテナの `ndf self install`・`uninstall`（導入どうし・導入と撤去） | `<rc>/.ndf/tools`・`<rc>/.ndf/bin`・`<rc>/.ndf/python`・`ndf.sh`・古いエントリポイント | `place.lock` の錠（`signals.held`。`flock`）を、uv の起動から片付けまでの全体で持つ。uv の錠は uv の置き場の中だけに効くので、それには頼らない。`ndf.sh` は `signals.replace_text`（一時ファイルから置き換え） | 後に錠を取った側の操作が最終の状態を決め、各コマンドは自分が錠の中で行った結果だけを返す。中断しても打ち直せば `--force` で揃う |
+| 同じアカウントグループの 2 つのコンテナの `ndf self install`・`uninstall`（導入どうし・導入と撤去） | `<rc>/.ndf/tools`・`<rc>/.ndf/bin`・`<rc>/.ndf/python`・`ndf.sh`・古いエントリポイント | `place.lock` の錠（`signals.held`。`flock`。`.ndf` の外）を、`.ndf` の持ち主の確かめから片付けまでの全体で持つ。uv の錠は uv の置き場の中だけに効くので、それには頼らない。`ndf.sh` は `signals.replace_text`（一時ファイルから置き換え） | 後に錠を取った側の操作が最終の状態を決め、各コマンドは自分が錠の中で行った結果だけを返す。中断しても打ち直せば `--force` で揃う。uv が Python を入れた後か、`record_pythons` の前で止まっても、`python.json` の `before` が残るので、打ち直した導入はその Python を NDF が入れたものとして記録する。前からある Python は `before` にあるので記録しない |
 | `sweep` と動いているラッパー | `relay.py` など | 取らない（11.x のラッパーは起動の後に `relay.py` を読まない） | 消す物が無ければ何もしない |
 | `sweep` と、同じアカウントグループのほかのコンテナの 11.x の端末の `ndf`・`ndf-relay` | 共有の設定ディレクトリの `relay.py` | 取れない（ほかのコンテナの `~/.local/bin` のスクリプトは、このコンテナから見えない） | 消した後、ほかのコンテナの端末の `ndf`・`ndf-relay` は止まる。`warnings` と案内で知らせ、そのコンテナで導入の 1 行を打てば戻る |
 
@@ -209,7 +217,12 @@ plugins/ndf/
 | `place_of` | 環境変数ありで置き場のパスと錠 | 環境変数が空・ディレクトリでない | — |
 | `rc_body` | 引用したパスを 1 つのリテラルとして書く | `$`・`` ` ``・`"`・`'`・空白を含むディレクトリ名 | — |
 | `main`（`install`） | 差し替えた `run_uv` の呼ばれ方（引数・`--managed-python`・置き場の環境変数）と `items`。空の導入先（`DEVBASE_SHELLRC_DIR` の下に `.ndf` が無い・`~/.local/state/ndf` が無い）から始めても、錠の親を作って進む。変える前の表示が `run_uv` の前に出る。uv の前後で増えた Python の名前だけが `python.json` に入る | `DEVBASE_SHELLRC_DIR` の無い環境で `ndf.sh` を書かず、`--managed-python` を付けない。`--dry-run` で `run_uv` の `tool install` を呼ばず、ファイルを 1 つも作らない。置き場の `ndf` が `ndf-cli` の symlink・NDF のマーカーのあるスクリプトなら進む | uv が無い・0 以外で終わると止まり、片付けない。錠を別のスレッドが持つと `busy`（時計を差し替え、本物の時間を待たない）。置き場の `ndf` が利用者のファイルだと `precondition` で `run_uv` の `tool install` を呼ばない。印の無い `.ndf` だと止まる |
-| `main`（`uninstall`） | 差し替えた `run_uv` に `tool uninstall ndf-cli` と、`python.json` に記録した名前だけの `python uninstall` を渡し、`ndf.sh` を消す | 入っていなくても 0・記録が空なら `python uninstall` を呼ばない | 錠を別のスレッドが持つと `busy`・`--all` を渡さない・記録に無い Python のディレクトリは残る |
+| `main`（`uninstall`） | 差し替えた `run_uv` に `tool uninstall ndf-cli` を渡し、`ndf.sh` を消し、記録した Python のディレクトリを消す。`run_uv` に `python uninstall` を渡さない。devbase では共有の置き場の警告を 1 行出す | 入っていなくても 0・錠のファイルは残る | 錠を別のスレッドが持つと `busy`・記録に無い Python と、同じ名前で番号の違う Python は残る・印の無い `.ndf` には触れない |
+| `main`（`install` の手順の順番） | devbase の空のシェルの設定のディレクトリで初めて導入すると、錠のファイルが `.ndf` の外にでき、`claim_dir` が真で進む | 中身があって印の無い `.ndf` があると、`.ndf` の中に何も書かずに `precondition` で止まる | — |
+| `begin_pythons`・`record_pythons` | uv の前後で増えた Python だけが `installed` に入り、`before` が消える | `record_pythons` の前で止めた後に打ち直すと、止まった導入が入れた Python が `installed` に入る。前からあった Python は入らない | — |
+| `drop_pythons` | 番号が記録と同じディレクトリを消し、記録から外す | `apply=False` では消さずに同じ判定を返す | 同じ名前で番号の違うディレクトリ・記録が読めないと `kept` |
+| `sweep`（`plan`） | `apply` と同じ行を `removed`・`kept` で返し、ファイルを変えない | マーカーの無い上流を残すと下流も `kept` | 10.x のラッパーが動くと 10.x の対象とそれが呼ぶ先を `kept` |
+| `write_rc`（`apply=False`） | 置く `ndf.sh` を `placed` で返し、書かない | — | マーカーの無い `ndf.sh` があると `kept` |
 | `bin_owner` | `ndf-cli` の symlink で `ndf-cli` | 無いと `absent`・11.x のマーカーのあるスクリプトで `legacy` | 利用者のスクリプト・別の tool を指す symlink で `other` |
 | `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す。上流の `unlink` だけを失敗させる（`ndf-relay.sh` の `unlink` を差し替えて `PermissionError`）と、それが読む `shellrc` と `relay.*` は消えずに `kept` になる。`~/.local/bin/ndf-relay` の `unlink` だけを失敗させると、その本文が指す設定ディレクトリの `relay.py`・`relay.root`・`relay.version` は `kept` になり、ほかの設定ディレクトリの `relay.*` は消える | 隣に `relay.py` の無い `relay.root` は `kept`・本文に `relay.py` のパスが無い `~/.local/bin/ndf` を残すと、すべての設定ディレクトリの `relay.*` が `kept` | マーカー無しを残す・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
 | `launcher_hint` | 中身が違うと 1 行 | 等しい・環境変数が無いと None | 読めないと None |
