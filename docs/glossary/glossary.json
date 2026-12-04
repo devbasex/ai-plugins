@@ -2313,10 +2313,11 @@
     },
     {
       "term": "ランチャー",
-      "code": "relay_launcher",
+      "code": "launcher",
       "context": "ndf-relay",
-      "meaning": "~/.claude/ndf/relay.py（ndf relay install が置く複製）。隣の relay.root が指すプラグインの bin/ndf relay を呼ぶだけのエントリポイント",
-      "source": "docs/specifications/ndf-relay-docs-match-11-wrapper.md"
+      "meaning": "uv tool install で入れる ndf のコマンド（パッケージ ndf-cli）。起動のたびに導入済みのプラグインを探し、その bin/ndf を呼ぶだけで、何も書かない",
+      "source": "docs/specifications/ndf-relay-docs-match-11-wrapper.md",
+      "pending_source": "issues/issue-5214-design.md"
     },
     {
       "term": "drive の状態",
@@ -2583,8 +2584,9 @@
     {
       "term": "使用率の記録",
       "context": "ndf-relay",
-      "meaning": "使用率の API の最後に成功した取得の値を持つファイル（<アカウントの登録簿>/.usage-fetch/<名前>/<登録の世代>.json）。成功した取得が窓を丸ごと置き換え、ラッパーと一覧のコマンドはこれだけを読む",
-      "source": "docs/specifications/ndf-relay-account-switching.md"
+      "meaning": "使用率の API の最後に成功した取得の値を持つファイル（<アカウントの登録簿>/.usage-fetch/<名前>/<登録の世代>.json）。成功した取得が窓を丸ごと置き換える。ラッパーの見回りはこれを読み、一覧と最初のセグメントの選択は打った時刻以後に書かれた値だけを使う",
+      "source": "docs/specifications/ndf-relay-account-switching.md",
+      "pending_source": "issues/issue-5215-design.md"
     },
     {
       "term": "支出上限",
@@ -8919,6 +8921,24 @@
       "meaning": "worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値",
       "source": "",
       "pending_source": "issues/issue-5008-design.md"
+    },
+    {
+      "term": "シェルの設定のディレクトリ",
+      "context": "ndf-relay",
+      "meaning": "対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く",
+      "pending_source": "issues/issue-5214-design.md"
+    },
+    {
+      "term": "古いエントリポイント",
+      "context": "ndf-relay",
+      "meaning": "NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける",
+      "pending_source": "issues/issue-5214-design.md"
+    },
+    {
+      "term": "打った時点の使用率",
+      "context": "ndf-relay",
+      "meaning": "コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う",
+      "pending_source": "issues/issue-5215-design.md"
     }
   ]
 }
