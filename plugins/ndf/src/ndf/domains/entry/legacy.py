@@ -21,9 +21,14 @@ from ndf.contracts import facts
 from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
-# 表の `shipped` の中のパスと数の部分。パスはシェルの 1 語で、引用した部分をつないだ語（`shlex.quote` の `'a'"'"'b'`）も含む
-SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"']+)+"""
-PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+"}
+# 表の `shipped` の中のパスと数の部分。パスはシェルの 1 語で、引用した部分をつないだ語（`shlex.quote` の `'a'"'"'b'`）も含む。
+# 引用の外は 1 文字ずつ数え、語の切れ目が 1 通りに決まるようにする（引用の外を `+` で束ねると、合わない行で分け方を試し直し続ける）
+SHELL_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+# `relay.root` の 1 行（Claude Code のプラグインの保存先 `<設定ディレクトリ>/plugins/cache/<マーケットプレイス>/<プラグイン>/<バージョン>`）と、
+# `relay.version` の 1 行（バージョン）
+PLUGIN_ROOT = r"/[^\n]*/plugins/cache/[^/\n]+/" + re.escape(identity.FINAL_NAME) + r"/[^/\n]+"
+SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
+PLACEHOLDERS = {"{copy}": SHELL_WORD, "{shellrc}": SHELL_WORD, "{code}": r"\d+", "{root}": PLUGIN_ROOT, "{semver}": SEMVER}
 UV_TOOL = "ndf-cli"
 # uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
 UV_RECEIPT = "uv-receipt.toml"
@@ -31,6 +36,8 @@ UV_RECEIPT = "uv-receipt.toml"
 ARGS_WORDS = frozenset({"$@", "$*"})
 # 実行の時に展開されて値が決まる語に含まれる文字。本文だけでは呼ぶ先が分からない
 EXPANDS = re.compile(r"[$`*?]|^~")
+# シェルの行の継続（行末のバックスラッシュと改行）
+CONTINUATION = re.compile(r"\\\n")
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 
 
@@ -143,8 +150,9 @@ def _regular(path: Path) -> bool:
 def _is_uv_link(path: Path) -> bool:
     """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
 
-    リンク先が `<ツールの保存先>/ndf-cli/bin/<名前>` の形で、そのツールの環境の導入記録の `[tool] entrypoints` の `install-path` に
-    このパスがあるときだけ真。名前が `ndf-cli` のディレクトリを指すだけのリンクは、利用者が置いたものとして残す側へ回す。
+    リンク先が `<ツールの保存先>/ndf-cli/bin/<名前>` の形で、そのツールの環境の導入記録の `[tool] entrypoints` に、`install-path` が
+    リンク自体のパスで `name` がリンク先の名前の項目があるときだけ真。名前が `ndf-cli` のディレクトリを指すだけのリンクと、導入の後に
+    同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
     """
     if not path.is_symlink():
         return False
@@ -162,7 +170,9 @@ def _is_uv_link(path: Path) -> bool:
         return False
     here = os.path.realpath(path.parent)
     for point in points:
-        placed = point.get("install-path") if isinstance(point, dict) else None
+        if not isinstance(point, dict) or point.get("name") != target.name:
+            continue
+        placed = point.get("install-path")
         if isinstance(placed, str) and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here:
             return True
     return False
@@ -180,32 +190,37 @@ def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str]:
     text = _legacy_file_text(path)
     if text is None:
         return False, "読めないので残す"
-    if "marker" in row and row["marker"] not in text:
+    marked = "marker" in row
+    if marked and row["marker"] not in text:
         return False, "NDF のマーカーが無いので残す"
     same, diff = shipped_lines(text, row["id"])
     if not same:
-        return False, f"マーカーはあるが配った形と違う（{diff} 行）ので残す"
-    return True, "マーカーがあり配った形と同じ"
+        return False, f"{'マーカーはあるが' if marked else ''}配った形と違う（{diff} 行）ので残す"
+    return True, "マーカーがあり配った形と同じ" if marked else "配った形と同じ"
 
 
 def _script_words(text: str) -> set[str] | None:
-    """シェルの本文のコメントを除いた語（引用を外した形）。シェルの語として読めなければ None。"""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    """シェルの本文のコメントを除いた語（引用を外した形）。行の継続（行末のバックスラッシュ）は前後を 1 行につなぐ。
+    シェルの語として読めないか、改行を含む語（引用の中の継続など、ここで解けない形）があれば None。"""
+    lexer = shlex.shlex(CONTINUATION.sub("", text), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
-        return set(lexer)
+        words = set(lexer)
     except ValueError:  # noqa: NDF401 ファイル: 引用の閉じない本文は呼ぶ先が分からないとして安全側へ倒す
         return None
+    return None if any("\n" in w for w in words) else words
 
 
 def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
     """スクリプトの実行する行（コメントを除く）が指す先（`targets` の値）を持つ設定ディレクトリ。
 
-    本文が読めない・展開で値が決まる語（`$HOME` など）がある・指す先が 1 つも分からないときは、全部（安全側）。
+    本文が読めない・展開で値が決まる語（`$HOME` など）がある・指す先と同じ名前の相対パス（作業ディレクトリで指す先が変わる）が
+    ある・指す先が 1 つも分からないときは、呼ぶ先をすべて決められないので全部（安全側）。
     """
     text = _legacy_file_text(path)
     words = None if text is None else _script_words(text)
-    if words is None or any(EXPANDS.search(w) for w in words - ARGS_WORDS):
+    names = {target.name for target in targets.values()}
+    if words is None or any(EXPANDS.search(w) or (Path(w).name in names and not w.startswith("/")) for w in words - ARGS_WORDS):
         return set(targets)
     named = words | {os.path.realpath(w) for w in words if w.startswith("/")}
     hit = {d for d, target in targets.items() if {str(target), os.path.realpath(target)} & named}
@@ -271,6 +286,7 @@ class _Sweep:
 
     def run(self) -> list[Leftover]:
         """シェルが読む順（上流から下流）に行ごとに。上流を残したら、表の `with` をたどって下流を残す側へ回す。"""
+        self.hold_link_targets()
         for rid in _upstream_first(self.rows):
             row = self.rows[rid]
             if "marker" not in row:
@@ -279,22 +295,42 @@ class _Sweep:
                 self.step(row, directory, path)
         return self.out
 
+    def hold_link_targets(self) -> None:
+        """表の対象の位置にあるリンク（利用者が置いたもので、残す）が、別の位置の対象の実体を指すなら、その実体も残す。
+        残した実体の行は、ほかの残した行と同じく `with` をたどって読む・呼ぶ先も残す。uv のリンクは指す先が対象でないので数えない。"""
+        found: dict[str, tuple[Path | None, str]] = {}
+        links: list[Path] = []
+        for rid, row in self.rows.items():
+            for directory, path in self.places(row):
+                if path.is_symlink():
+                    links.append(path)
+                elif path.exists():
+                    found[os.path.realpath(path)] = (directory, rid)
+        for link in links:
+            hit = found.get(os.path.realpath(link))
+            if hit is not None:
+                self.held.setdefault(hit, f"{link} のリンクが指すので残す")
+
     def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
-        near = [] if directory is None else [_in_config(self.rows[c], directory) for c in _reads(row) if "marker" not in self.rows[c]]
-        if self.not_legacy(row, path, near):
+        near = (
+            []
+            if directory is None
+            else [(self.rows[c], _in_config(self.rows[c], directory)) for c in _reads(row) if "marker" not in self.rows[c]]
+        )
+        if self.not_legacy(row, path, [item for _, item in near]):
             return
         held = self.held.get((directory, row["id"]))
         if held is not None:
             self.add(path, "kept", held)
-            for item in near:
+            for _, item in near:
                 self.hold(item, held)
         else:
             ok, reason = self.judge(path, row)
-            if ok and self.remove_with(path, reason, near):
+            if ok and self.remove_with(path, reason, directory, near):
                 return
             if not ok:
                 self.add(path, "kept", reason)
-                for item in near:
+                for _, item in near:
                     self.hold(item, f"隣の {row['name']} を残すので残す")
         self.keep_downstream(row, directory, path)
 
@@ -310,21 +346,35 @@ class _Sweep:
             return True
         return row["where"] == "bin" and _is_uv_link(path)
 
-    def remove_with(self, path: Path, reason: str, near: list[Path]) -> bool:
-        """マーカーを持たない隣のファイルを先に消し、全部消せたときだけ `path` を消す。消せなかったら `path` を残し、
-        次の片付けでマーカーから NDF が置いたと確かめ直せるようにする。"""
+    def remove_with(self, path: Path, reason: str, directory: Path | None, near: list[tuple[dict[str, Any], Path]]) -> bool:
+        """マーカーを持たない隣のファイル（`path` が読む）を先に確かめる。どれかが NDF の置いた形でない（リンク・利用者の書き換え・
+        残すと決めた）なら、`path` と隣のファイルをすべて残す。どれも NDF の置いた形なら隣を先に消し、全部消せたときだけ `path` を
+        消す。消せなかったら `path` を残し、次の片付けでマーカーから NDF が置いたと確かめ直せるようにする。"""
+        present = [(row, item) for row, item in near if _exists(item)]
+        foreign = self.first_foreign(directory, present)
+        if foreign is not None:
+            item, why = foreign
+            self.add(item, "kept", why)
+            self.add(path, "kept", f"隣の {item.name} が NDF の置いた形でないので、それを読む {path.name} も残す")
+            for other in [other for _, other in present if other != item]:
+                self.add(other, "kept", f"隣の {item.name} を残すので残す")
+            return False
         done = True
-        for item in near:
-            if not _exists(item):
-                continue
-            if not _regular(item):
-                self.add(item, "kept", NOT_REGULAR)
-                continue
-            done = self.remove(item, f"隣の {path.name} を NDF が置いたと確かめたので消す") and done
+        for _, item in present:
+            done = self.remove(item, f"隣の {path.name} を NDF が置いたと確かめ、自身も配った形と同じなので消す") and done
         if not done:
             self.add(path, "kept", "隣のファイルを消せなかったので、次の片付けで確かめ直せるように残す")
             return False
         return self.remove(path, reason)
+
+    def first_foreign(self, directory: Path | None, present: list[tuple[dict[str, Any], Path]]) -> tuple[Path, str] | None:
+        """隣のファイルのうち、最初に見つかった NDF の置いた形でないもの（残すと決めたものを含む）と理由。無ければ None。"""
+        for row, item in present:
+            held = self.held.get((directory, row["id"]))
+            ok, why = (False, held) if held is not None else self.judge(item, row)
+            if not ok:
+                return item, why
+        return None
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行は同じ所、`bin` の行は本文が指す所、

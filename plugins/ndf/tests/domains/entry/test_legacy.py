@@ -18,6 +18,7 @@ SHELLRC_BODY = (
     '  else command claude "$@"; fi\n'
     "}\n"
 )
+ROOT_BODY = "/home/u/.claude/plugins/cache/ai-plugins/ndf/11.2.2\n"
 LOADER_BODY = (
     '# ndf のラッパー（/ndf:install-wrapper uninstall で外れる）\n[ -f "$HOME/.claude/ndf/shellrc" ] && . "$HOME/.claude/ndf/shellrc"\n'
 )
@@ -54,7 +55,7 @@ def entries(home: Path):
     """11.x の `ndf relay install` が置いた形（`relay.root`・`relay.version` と 2 つのスクリプトを含む）を置く。"""
     ndf = home / ".claude" / "ndf"
     relay = put(ndf / "relay.py", shipped_text("relay-py", code="2"), 0o755)
-    put(ndf / "relay.root", "/somewhere\n")
+    put(ndf / "relay.root", ROOT_BODY)
     put(ndf / "relay.version", "11.2.2\n")
     quoted = str(relay)
     put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=quoted), 0o755)
@@ -267,7 +268,7 @@ def test_unreadable_registry_is_reported_and_other_dirs_are_swept(home, env, mon
     ["shellrc", "ndf-relay-sh", "relay-py", "bin-ndf"],
 )
 def test_shipped_lines_counts_differing_lines(row_id):
-    fill = {"copy": "/a/relay.py", "shellrc": "/a/shellrc", "code": "2"}
+    fill = {"copy": "/a/relay.py", "shellrc": "/a/shellrc", "code": "2", "root": ROOT_BODY.strip(), "semver": "11.2.2"}
     text = shipped_text(row_id, **fill)
     assert legacy.shipped_lines(text, row_id) == (True, 0)
     lines = text.splitlines()
@@ -277,7 +278,13 @@ def test_shipped_lines_counts_differing_lines(row_id):
 
 
 def test_every_shipped_type_of_earlier_versions_matches():
-    fill = {"copy": '"$HOME/.claude/ndf/relay.py"', "shellrc": '"$HOME/.claude/ndf/shellrc"', "code": "3"}
+    fill = {
+        "copy": '"$HOME/.claude/ndf/relay.py"',
+        "shellrc": '"$HOME/.claude/ndf/shellrc"',
+        "code": "3",
+        "root": ROOT_BODY.strip(),
+        "semver": "10.26.3",
+    }
     for row in facts.rows(TABLE):
         for template in row.get("shipped", []):
             text = template
@@ -300,15 +307,24 @@ def test_link_to_shipped_form_is_kept_and_its_target_too(home, env):
     assert (ndf / "relay.version").is_symlink() and (ndf / "relay.root").exists()
 
 
-def test_link_beside_removed_relay_is_kept(home, env):
+def test_link_beside_relay_keeps_relay_and_the_other_companion(home, env):
     relay = entries(home)
     real = put(home / "dotfiles" / "relay.version", "11.2.2\n")
     version = relay.parent / "relay.version"
     version.unlink()
     version.symlink_to(real)
     items = by_path(legacy.sweep(env, "apply"))
-    assert not relay.exists() and not (relay.parent / "relay.root").exists()
     assert version.is_symlink() and real.exists() and items[version].action == "kept"
+    assert relay.exists() and (relay.parent / "relay.root").exists() and items[relay].action == "kept"
+
+
+def test_relay_root_pointed_to_users_plugin_is_kept_with_relay(home, env):
+    relay = entries(home)
+    root = put(relay.parent / "relay.root", "/work/my-plugin\n")
+    items = by_path(legacy.sweep(env, "apply"))
+    assert root.read_text() == "/work/my-plugin\n" and items[root].action == "kept"
+    assert relay.exists() and (relay.parent / "relay.version").exists()
+    assert "/work/my-plugin" not in repr(items)
 
 
 def test_comment_path_does_not_decide_what_the_exec_line_calls(home, env):
@@ -324,7 +340,7 @@ def test_comment_path_does_not_decide_what_the_exec_line_calls(home, env):
 def test_scripts_made_by_11x_for_a_path_with_apostrophe_are_removed(home, env):
     config = home / "it's"
     relay = put(config / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
-    put(config / "ndf" / "relay.root", "/x\n")
+    put(config / "ndf" / "relay.root", ROOT_BODY)
     entry = put(home / ".local" / "bin" / "ndf-relay", install.entry_script(relay), 0o755)
     ndf = put(home / ".local" / "bin" / "ndf", install.ndf_script(relay), 0o755)
     items = by_path(legacy.sweep({**env, "CLAUDE_CONFIG_DIR": str(config)}, "apply"))
@@ -400,3 +416,49 @@ def test_kept_range_follows_the_with_column(home, env, monkeypatch):
     monkeypatch.setattr(facts, "rows", rows)
     legacy.sweep(env, "apply")
     assert not relay.exists()
+
+
+def test_uv_link_repointed_to_another_executable_is_an_upstream(home, env):
+    relay = entries(home)
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.unlink()
+    target = uv_link(home, ndf)
+    mine = put(target.parent / "mine", f'#!/bin/sh\nexec python3 {relay} "$@"\n', 0o755)
+    ndf.unlink()
+    ndf.symlink_to(mine)
+    assert ndf in {i.path for i in legacy.sweep(env, "status")}
+    legacy.sweep(env, "apply")
+    assert ndf.is_symlink() and relay.exists()
+
+
+def test_continued_line_keeps_every_relay_the_script_may_call(home, env):
+    relay = entries(home)
+    other = home / "other"
+    other_relay = put(other / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    body = f'#!/bin/sh\nif [ -f {relay} ]; then exec python3 {relay} "$@"\nelse exec python3 {other}/ndf/\\\nrelay.py "$@"; fi\n'
+    put(home / ".local" / "bin" / "ndf", body, 0o755)
+    legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
+    assert relay.exists() and other_relay.exists()
+
+
+def test_relative_relay_path_keeps_every_relay(home, env):
+    relay = entries(home)
+    put(home / ".local" / "bin" / "ndf", f'#!/bin/sh\n# {relay}\nexec python3 ndf/relay.py "$@"\n', 0o755)
+    legacy.sweep(env, "apply")
+    assert relay.exists()
+
+
+def test_link_to_another_accounts_relay_keeps_its_target(home, env, monkeypatch):
+    store = home / "store"
+    accounts = []
+    for name in ("acc1", "acc2"):
+        put(store / name / "account.json", "{}")
+        accounts.append(store / name)
+    monkeypatch.setattr(account_registry, "store_dir", lambda environ: store)
+    shared = put(accounts[1] / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    put(accounts[1] / "ndf" / "relay.root", ROOT_BODY)
+    link = accounts[0] / "ndf" / "relay.py"
+    link.symlink_to(shared)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert link.is_symlink() and shared.exists() and (accounts[1] / "ndf" / "relay.root").exists()
+    assert items[shared].action == "kept" and "リンク" in items[shared].reason

@@ -211,7 +211,7 @@ devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は�
 | --- | --- | --- |
 | `ndf-relay`・`ndf`（11.x のシェルのスクリプト） | `<XDG_BIN_HOME か ~/.local/bin>/` | `entry-legacy.json` の表のマーカーの行があり、中身が表の 11.x の型のどれかと同じ（「配った形と同じかの判定」） |
 | `relay.py` | 下の「設定ディレクトリ」の `ndf/` | `entry-legacy.json` の表のマーカー（`# 中継の複製（ndf relay install が置いた）`）があり、中身が表の 11.x の型のどれかと同じ |
-| `relay.root`・`relay.version` | 同じ所 | 隣の `relay.py` にマーカーがあり、この片付けでその `relay.py` を消した |
+| `relay.root`・`relay.version` | 同じ所 | 隣の `relay.py` にマーカーがあってそれを消すと決め、自身もリンクでない通常のファイルで NDF の書く形と同じ（下の箇条）。`relay.py` より先に消す |
 | `shellrc`（10.x の `claude` 関数） | 同じ所 | `entry-legacy.json` の表の 10.x のマーカーの行があり、中身が表の 10.x の型のどれかと同じ（「配った形と同じかの判定」） |
 | `ndf-relay.sh`（10.x のシェルの設定） | `<DEVBASE_SHELLRC_DIR が指すディレクトリか ~/.shellrc.d>/` | 同上 |
 
@@ -219,7 +219,7 @@ devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は�
 - 設定ディレクトリは、`~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・アカウントの登録簿の各アカウントのディレクトリ（重なりは 1 つにする）である
 - マーカーの無いファイルは消さず、`kept` と理由を出す
 - devbase でない環境で、uv の実行ファイルの置き場が `~/.local/bin` のままだと、11.x の `~/.local/bin/ndf`（マーカーのあるスクリプト）は、`ndf self install` の `uv tool install --force` が `ndf-cli` のリンクで置き換える。片付けはこのパスを自分では消さず（uv が置き換える）、消す対象の古いエントリポイントとしても扱わない。結果には、このパスを `removed`、理由「uv の ndf で置き換えた」として 1 行出す。残す範囲を広げる規則（読む・呼ぶ先も残す）の起点にもしない。置き換えた後のリンクは `relay.py` を呼ばないので、その `relay.py` は残す理由が無い。変える前の表示も、uv が置き換えることを含めて同じ結果を出す
-- `relay.root`・`relay.version` は自分ではマーカーを持たない。NDF が置いたと確かめられるのは、隣にマーカーのある `relay.py` があるときだけである。隣の `relay.py` が無い・マーカーが無い・消せなかった `relay.root`・`relay.version` は、NDF が作ったと確かめられないので消さず、`kept` と理由を出す
+- `relay.root`・`relay.version` は自分ではマーカーを持たないので、2 つの条件がそろったときだけ NDF が置いたものと見なす。1 つは、隣にマーカーのある `relay.py` があり、その `relay.py` を消すと決めたことである。もう 1 つは、自身がリンクでない通常のファイルで、中身が NDF の書く形（`relay.root` は Claude Code のプラグインの保存先 `<設定ディレクトリ>/plugins/cache/<マーケットプレイス>/ndf/<バージョン>` の 1 行、`relay.version` はバージョンの 1 行）と同じことである。`relay.py` は `relay.root` を読むので、`relay.root`・`relay.version` のどちらかが NDF の置いた形でない（リンク・利用者の書き換え）ときは、`relay.py` と、もう一方も消さずに `kept` と理由を出す。利用者が `relay.root` を自分のプラグインへ向け直して `relay.py` を使い続けている場合に、起動を壊さないためである。どちらも NDF の置いた形なら、`relay.root`・`relay.version` を `relay.py` より先に消し、両方を消せたときだけ `relay.py` を消す。どちらかを消せなかったときは `relay.py` を `kept` で残す。マーカーのある `relay.py` が残るので、利用者が権限を直して片付けを打ち直すと、残りを確かめ直して消せる。`relay.root` などを消した後に `relay.py` だけを消せなかったときも、次の片付けで `relay.py` を消す。隣の `relay.py` が無い・マーカーが無い `relay.root`・`relay.version` は消さず、`kept` と理由を出す
 - 10.x のシェルの設定（`ndf-relay.sh`）・`shellrc`・`relay.py` は、この順に読む・呼ぶ 1 組として扱う。上流のファイルを残すときは、それが読む・呼ぶ下流のファイルも残す。`ndf-relay.sh` を残すときはすべての設定ディレクトリの `shellrc` と `relay.*` を残し、ある設定ディレクトリの `shellrc` を残すときは同じ所の `relay.py`・`relay.root`・`relay.version` を残す。残したファイルが消したファイルを呼んで、新しいシェルや `claude` 関数が壊れることを防ぐためである
 - 旧い NDF（10.x）のラッパーが動いている間（`registry.legacy_running`）は、10.x の対象（`shellrc`・`ndf-relay.sh`）を消さず `kept` と理由を出す。上の規則により、それらが呼ぶ `relay.py`・`relay.root`・`relay.version` も残る
 - 片付けは、上の表のファイルの中身を、マーカーと配った形との比べのためにだけ読む。結果と表示には、パスと判定の結果と違う行の数だけを出し、中身は出さない
@@ -334,11 +334,11 @@ sequenceDiagram
 ### 決定 8: 片付けで利用者のファイルを壊さないよう、マーカーのあるものとその隣の NDF の記録だけを消す
 
 - **質問**: 片付けが消す範囲をどう決めるか
-- **選んだ案**: 「古いエントリポイントの片付け」の表の 5 種類を、マーカーで確かめて消す。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` をこの片付けで消したときだけ消し、隣に無ければ残す。設定ディレクトリは `~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・登録済みの各アカウントのディレクトリを見る。10.x のラッパーが動いている間は 10.x の対象を残し、残したシェルの設定が呼ぶ `relay.py` などもまとめて残す
+- **選んだ案**: 「古いエントリポイントの片付け」の表の 5 種類を、マーカーで確かめて消す。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` を消すと決め、自身も NDF の書く形の通常のファイルのときだけ、`relay.py` より先に消す。どちらかを残すか消せなければ `relay.py` も残し、隣に無ければ残す。設定ディレクトリは `~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・登録済みの各アカウントのディレクトリを見る。10.x のラッパーが動いている間は 10.x の対象を残し、残したシェルの設定が呼ぶ `relay.py` などもまとめて残す
 - 採らなかった案: 隣の `relay.py` が無ければ `relay.root`・`relay.version` を消す（利用者が同じ名前で置いたファイルと区別できない）
 - 採らなかった案: 10.x の中継の中身（`relay-<バージョン>-<識別>/`・`relay.current`）も消す（マーカーを持たず、10.x のラッパーが動いている間に読む中身である。要求の対象範囲の外で、棚卸しで扱う）
 - 採らなかった案: マーカーの無い 10.x の `relay.py` も名前で消す（利用者が置いた同じ名前のファイルを消しうる。要求仕様の境界「マーカーの無いファイルを消さない」）
-- **代償**: マーカーの無い 10.x の `relay.py` と、隣にマーカーのある `relay.py` の無い `relay.root`・`relay.version` は残り、`kept` として一覧に出る
+- **代償**: マーカーの無い 10.x の `relay.py` と、隣にマーカーのある `relay.py` の無い `relay.root`・`relay.version` は残り、`kept` として一覧に出る。利用者が `relay.root` を書き換えたかリンクにした所では、`relay.py` も残る
 - 根拠: Value 6「自動で片付けるのは NDF が自分で作ったものだけである」（MVV バージョン 11）
 
 ### 決定 9: シェルの設定を黙って書き換えないよう、変える前にパスと置く中身を出し、打ったコマンドを同意とする
