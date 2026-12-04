@@ -69,7 +69,9 @@ plugins/ndf/
   - 事後条件: exec したときは戻らない。子の環境は呼び出し元の環境に `NDF_LAUNCHER_VERSION=<__version__>` を足したもの
   - 副作用: ファイルを読むだけで書かない
 - `candidates`
-  - 事後条件: 1 の導入の記録から得るのは、キーが `ndf@` で始まる行の各要素の `installPath` である。記録は `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` の `plugins` である。2 は `<CODEX_HOME か ~/.codex>/plugins/cache/*/ndf/*` のディレクトリ。重なりは 1 つにする
+  - 事後条件: 候補は次の 2 つから得て、重なりは 1 つにする
+    - Claude Code の導入の記録 `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` の `plugins` のうち、キーが `ndf@` で始まる行の各要素の `installPath`
+    - Codex の置き場 `<CODEX_HOME か ~/.codex>/plugins/cache/*/ndf/*` のディレクトリ
 
 ### 異常系の処理
 
@@ -114,7 +116,7 @@ plugins/ndf/
 | `run_uv` | 同上 | 新設 | `run_uv(args: Sequence[str], place: Place, environ: Mapping[str, str]) -> subprocess.CompletedProcess[str]` | `place` の置き場の環境変数だけを足して uv を打つ |
 | `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, environ: Mapping[str, str]) -> str \| None` | `NDF_LAUNCHER_VERSION` が `<root>/cli/pyproject.toml` の `version` より古ければ入れ直しの 1 行を返す |
 | `Place` | `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | `class Place(NamedTuple): tool_dir: Path \| None; bin_dir: Path \| None; rc_file: Path \| None` | 置き場。`None` は uv の既定に任せる |
-| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | `DEVBASE_SHELLRC_DIR` がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/ndf.sh`、無ければすべて None |
+| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR` がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/ndf.sh`、無ければすべて None |
 | `rc_body` | 同上 | 新設 | `rc_body(bin_dir: Path) -> str` | マーカーの行と PATH を足す 1 行 |
 | `write_rc`・`remove_rc` | 同上 | 新設 | `write_rc(place: Place) -> Leftover \| None`・`remove_rc(place: Place) -> Leftover \| None` | `ndf.sh` を置く・マーカーがあれば消す |
 | `Leftover` | `plugins/ndf/src/ndf/domains/entry/legacy.py` | 新設 | `class Leftover(NamedTuple): path: Path; action: str; reason: str` | 結果の `items` の 1 行 |
@@ -128,7 +130,7 @@ plugins/ndf/
   - 事前条件: uv は `NDF_UV_BIN`、無ければ `shutil.which("uv")`。どちらも無ければ呼ばない
   - 副作用: 子プロセス。子の環境は呼び出し元に `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`（`place` が None でないものだけ）を足したもの
 - `sweep`
-  - 事後条件: `remove` が真なら、表の各行について、マーカーのあるファイルが消え、`relay.root`・`relay.version` は隣の `relay.py` が無ければ消えている。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
+  - 事後条件: `remove` が真なら、表の各行について、マーカーのあるファイルが消え、`relay.root`・`relay.version` は、隣の `relay.py` が片付けの前から無いか、この片付けで消したときに消えている。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
 
 ### 異常系の処理
 
@@ -160,7 +162,7 @@ plugins/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `main` | 置いた・消した・残したパスと理由、`ndf.sh` の中身、入れた `ndf` のパス | 結果 JSON（`items`・`summary`・`warnings`） | 環境変数の値（パスの外） |
+| `main` | 置いた・消した・残したパスと理由、`ndf.sh` の中身、入れた `ndf` のパス | 結果 JSON（`items`・`summary`・`warnings`） | パス以外の環境変数の値 |
 
 ### 既存の部品の再利用
 

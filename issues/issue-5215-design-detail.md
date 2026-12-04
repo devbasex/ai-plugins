@@ -1,6 +1,6 @@
 # #5215 の詳細設計: 打った時点の使用率で一覧と最初のセグメントを選ぶ
 
-設計文書 [issue-5215-design.md](./issue-5215-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。
+設計文書 [issue-5215-design.md](./issue-5215-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。最初のセグメントは、`ndf relay run` が最初に起動する claude のセッションを指す。
 
 ## 地図
 
@@ -41,12 +41,12 @@ plugins/ndf/
 | `Fresh` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 新設 | `class Fresh(NamedTuple): fetched_at: float \| None; error: str \| None` | 1 件の結果。どちらか片方だけが None でない |
 | `fetch_usage` | 同上 | 変更 | `fetch_usage(target, now, force, gate, options=FetchOptions(), wait: float = 0.0) -> Optional[claude_usage.Usage]` | 取得の排他を `wait` 秒まで待つ。既定の 0 で今の振る舞いのまま |
 | `fetch_fresh` | 同上 | 新設 | `fetch_fresh(target: FetchTarget, since: float, gate: FetchGate, options: FetchOptions = FetchOptions()) -> Fresh` | 排他を `relay.usage-fresh-wait` まで待ち、記録が `since` 以後ならそれを、古ければ `force` で取り直した結果を返す |
-| `fetch_fresh_all` | 同上 | 新設 | `fetch_fresh_all(store: Path, generations: Mapping[str, str], since: float, options: FetchOptions = FetchOptions()) -> dict[str, Fresh]` | 名前ごとに `fetch_fresh` をスレッドで並べ、すべての結果を返す |
+| `fetch_fresh_all` | 同上 | 新設 | `fetch_fresh_all(store: Path, generations: Mapping[str, str], since: float, options: FetchOptions = FetchOptions()) -> dict[str, Fresh]` | 名前ごとに `fetch_fresh` を別のスレッドで同時に実行し、すべての結果を返す |
 | `fresh_rows` | 同上 | 新設 | `fresh_rows(store: Path, now: float, generations: Mapping[str, str], fresh: Mapping[str, Fresh]) -> tuple[list[account_decide.Usage], frozenset[str]]` | `usage_rows` の結果から、`fresh` で取れた名前だけを残す |
 
 - `fetch_fresh`
   - 事前条件: `target` は登録済みの OAuth のアカウント
-  - 事後条件: 返りの `fetched_at` は記録の `fetched_at` と同じで `since` 以上。`error` は `claude_usage.Usage.error` の符号、`busy`（待ち切れない）、`stale`（取得の本体が `None` を返した）のどれか
+  - 事後条件: 取れたときは、返りの `fetched_at` が記録の `fetched_at` と同じで `since` 以上、`error` は None。取れなかったときは `fetched_at` が None で、`error` は `claude_usage.Usage.error` の符号、`busy`（待ち切れない）、`stale`（取得の本体が `None` を返した）のどれか
   - 副作用: 使用率の API の GET（多くても 2 回）・トークンの更新・記録の書き込み（今の `fetch_usage` と同じ）
 - `fetch_fresh_all`
   - 事後条件: 返りのキーは `generations` のキーと同じ。1 件の例外はその名前の `Fresh(None, "error")` にし、ほかの名前の結果を捨てない
@@ -71,7 +71,7 @@ plugins/ndf/
 | `fetch_fresh` | 同上で失敗 | `Fresh(None, <符号>)` |
 | `fetch_fresh` | 同上で `None` | `Fresh(None, "stale")` |
 
-- 排他は `fetch_usage` の中の `fetch_lock` を 1 回だけ取る。`fetch_fresh` は排他の中で記録を読むため、`fetch_usage` の排他の中の処理（`_fetch_locked`）の前に記録の判定を差し込む形にする（排他を 2 回取らない）
+- 排他は `fetch_usage` の中の `fetch_lock` を 1 回だけ取り、2 回は取らない。`fetch_fresh` は排他の中で記録を読む。そのため、記録の判定は、`fetch_usage` の排他の中の処理（`_fetch_locked`）の前に差し込む
 - 計算量の注意: スレッドの数はアカウントの数で、登録の上限の内に収まる
 
 ### 内部のデータと定数
@@ -107,7 +107,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `fetch_fresh` | 古い記録で GET を 1 回打ち、時刻を返す | 記録の時刻が `since` と等しい・ほかのスレッドが排他の中で書き終えた | 待ち切れないと `busy`・本体の `None` で `stale`・429 で `http-429` |
-| `fetch_fresh_all` | 4 件を並べ、1 秒の遅れの転送で 6 秒以内（時計を差し替える） | 0 件 | 1 件の例外でほかが残る |
+| `fetch_fresh_all` | 4 件を同時に取り、1 秒の遅れの転送で 6 秒以内（時計を差し替える） | 0 件 | 1 件の例外でほかが残る |
 | `fresh_rows` | 取れた名前だけが残る | 取れた名前が 0 件 | — |
 | `fetch_usage` | `wait=0` で今のテストが通る | — | — |
 

@@ -1,6 +1,6 @@
 # ndf コマンド: uv で入れた 1 つのコマンドが、作り直しの後もほかのコンテナと取り合わずに動く（#5214）
 
-devbase のコンテナを作り直すと `ndf` が消え、エントリポイントが `ndf` と `ndf-relay` の 2 つあり、共有の `~/.claude` に書くプラグインルートの向き先（`relay.root`）をコンテナどうしが書き換え合う。この設計では、`ndf` を標準ライブラリだけの小さなランチャーのパッケージ（`plugins/ndf/cli/`）にして `uv tool install` で入れ、ランチャーは起動のたびに導入済みのプラグインを探して、その `bin/ndf` を呼ぶ。devbase では、作り直しても残るシェルの設定のディレクトリの下へ入れ、`ndf self install` がその置き場と PATH の設定と古いエントリポイントの片付けを 1 回で行う。採らなかった案は「決定の記録」に、ほかのツールの入れ方の調査は末尾の「外部の調査」にある。
+これまで、devbase のコンテナを作り直すと `ndf` が消え、エントリポイントは `ndf` と `ndf-relay` の 2 つあり、共有の `~/.claude` に書くプラグインルートの向き先（`relay.root`）をコンテナどうしが書き換え合っていた。この設計では、`ndf` を標準ライブラリだけの小さなランチャーのパッケージ（`plugins/ndf/cli/`）にして `uv tool install` で入れ、ランチャーは起動のたびに導入済みのプラグインを探して、その `bin/ndf` を呼ぶ。devbase では、作り直しても残るシェルの設定のディレクトリの下へ入れ、`ndf self install` がその置き場と PATH の設定と古いエントリポイントの片付けを 1 回で行う。採らなかった案は「決定の記録」に、ほかのツールの入れ方の調査は末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -51,9 +51,9 @@ flowchart LR
 ```
 
 - この設計では、利用者が打つ `ndf` は uv の tool として入れたランチャー 1 つになる。ランチャーは何も書かず、起動のたびに導入済みのプラグインを探して、その `bin/ndf` を同じ引数で exec する。プラグインを更新すれば、次の起動から新しいバージョンが動く
-- `ndf self install` は、uv のツールの置き場を決めて `uv tool install` を打ち、devbase ではシェルの設定のファイルを 1 つ置き、古いエントリポイントを片付け、置いたパスと消したパスを出す。`ndf self uninstall` は逆を行う
+- この設計では、サブコマンド `ndf self` を新しく作る。`ndf self install` は、uv のツールの置き場を決めて `uv tool install` を打ち、devbase ではシェルの設定のファイルを 1 つ置き、古いエントリポイントを片付け、置いたパスと消したパスを出す。`ndf self uninstall` は逆を行う
 - `relay.py`・`relay.root`・`relay.version`・`ndf-relay` は置かなくなり、SessionStart とラッパーはそれらを書かない。共有の `~/.claude` にはコンテナごとに違うパスを書かないため、取り合いが起きない
-- `ndf relay run` が中継の起動の唯一の打ち方になる。`/ndf:install-wrapper` は「`ndf` を入れる → `ndf relay run` で起動する」を 1 つの手順として持つ
+- この設計では、`ndf relay run` が中継の起動の唯一の打ち方になる。`/ndf:install-wrapper` は、「`ndf` を入れる → `ndf relay run` で起動する」を 1 つの手順として持つように書き直す
 
 ## 構成要素
 
@@ -91,7 +91,7 @@ flowchart LR
 | 項目 | 値 |
 | --- | --- |
 | 引数 | 無し |
-| 置き場の決め方 | 環境変数 `DEVBASE_SHELLRC_DIR` が空でないディレクトリなら、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin` に置く。それ以外は uv の既定（`uv tool dir`・`uv tool dir --bin`）のまま |
+| 置き場の決め方 | 環境変数 `DEVBASE_SHELLRC_DIR` が空でなく、その値がディレクトリを指すなら、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin` に置く。それ以外は uv の既定（`uv tool dir`・`uv tool dir --bin`）のまま |
 | 打つコマンド | `uv tool install --force --no-managed-python <プラグインルート>/cli`。devbase では `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` を子の環境にだけ入れる。uv は `NDF_UV_BIN`、無ければ PATH の `uv` |
 | シェルの設定 | devbase だけ、`<シェルの設定のディレクトリ>/ndf.sh` を置く（中身は下）。それ以外は書かず、実行ファイルの置き場が PATH に無ければ uv の案内（`uv tool update-shell`）を警告に載せる |
 | 片付け | 「古いエントリポイントの片付け」を通す |
@@ -117,16 +117,16 @@ case ":$PATH:" in *":<dir>/.ndf/bin:"*) ;; *) PATH="<dir>/.ndf/bin:$PATH" ;; esa
 
 | 対象 | 置き場 | 消す条件 |
 | --- | --- | --- |
-| `ndf-relay`・`ndf`（11.x のシェルのスクリプト） | `<XDG_BIN_HOME か ~/.local/bin>/` | 表のマーカーの行がある |
-| `relay.py` | 下の「設定ディレクトリ」の `ndf/` | 表のマーカー（`# 中継の複製（ndf relay install が置いた）`）がある |
+| `ndf-relay`・`ndf`（11.x のシェルのスクリプト） | `<XDG_BIN_HOME か ~/.local/bin>/` | `entry-legacy.json` の表のマーカーの行がある |
+| `relay.py` | 下の「設定ディレクトリ」の `ndf/` | `entry-legacy.json` の表のマーカー（`# 中継の複製（ndf relay install が置いた）`）がある |
 | `relay.root`・`relay.version` | 同じ所 | 隣の `relay.py` が無いか、この片付けで消した |
-| `shellrc`（10.x の `claude` 関数） | 同じ所 | 表の 10.x のマーカーの行がある |
-| `ndf-relay.sh`（10.x のシェルの設定） | `<DEVBASE_SHELLRC_DIR か ~/.shellrc.d>/` | 表の 10.x のマーカーの行がある |
+| `shellrc`（10.x の `claude` 関数） | 同じ所 | `entry-legacy.json` の表の 10.x のマーカーの行がある |
+| `ndf-relay.sh`（10.x のシェルの設定） | `<DEVBASE_SHELLRC_DIR か ~/.shellrc.d>/` | `entry-legacy.json` の表の 10.x のマーカーの行がある |
 
 - 設定ディレクトリは、`~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・アカウントの登録簿の各アカウントのディレクトリ（重なりは 1 つにする）である
 - マーカーの無いファイルは消さず、`kept` と理由を出す
 - 旧い NDF（10.x）のラッパーが動いている間（`registry.legacy_running`）は、10.x の対象（`shellrc`・`ndf-relay.sh`）を消さず `kept` と理由を出す
-- 消したファイルは `items` に `removed` で出す。同じ片付けを打ち直しても結果は変わらない（消す物が無ければ何も出さない）
+- 消したファイルは `items` に `removed` で出す。同じ片付けを打ち直しても、片付けた後のファイルの状態は変わらない。消す物が無ければ何も出さない
 
 ## 処理の流れ
 
@@ -239,7 +239,7 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 無い。環境ごとの違い（devbase か）は環境変数 `DEVBASE_SHELLRC_DIR` の有無で受ける
 - **当たるモード**: すべてのモード（工程ではなくコマンドの入れ方の変更）
 - **公開インタフェース**: `ndf-relay` と `ndf relay install`・`uninstall`・`status` が無くなり、`ndf self` と `ndf --version` が増える。端末の `ndf` は Claude Code の外で uv の tool になる
-- **同時に動く変更**: 並行計画のレーンの #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計とは 2 つのファイルで重なる。`relay/cli.py` では `install`・`uninstall`・`status` を消す。`env.json` では `XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味を書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_VERSION`・`NDF_UV_BIN`・`CODEX_HOME` を足す。後から入る側がマージで衝突を解く
+- **同時に動く変更**: 並行して進む別の課題 #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計とは 2 つのファイルで重なる。`relay/cli.py` では `install`・`uninstall`・`status` を消す。`env.json` では `XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味を書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_VERSION`・`NDF_UV_BIN`・`CODEX_HOME` を足す。後から入る側がマージで衝突を解く
 - **壊れうる箇所**: 片付けが消すのは NDF のマーカーのあるファイルだけである。誤って消すと端末の `claude` 関数が無くなるが、`ndf self install` で `ndf relay run` が使える状態へ戻る
 - **#5215 との関係**: 同じ設計 PR に載る #5215 は `relay/accounts.py`・`cli_account.py`・`wrapper_launch.py` を触る。この課題とファイルは重ならない
 
