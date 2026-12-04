@@ -1,0 +1,194 @@
+"""打った時点の使用率（#5215）。一覧と最初のセグメントの選択の前に、OAuth のアカウントの使用率を並行して取り直す。
+
+`since`（打った時刻）以後に取得の記録へ書かれた成功だけを「取れた」とし、`since` 以後の失敗は理由として共有する（決定 1・
+決定 8）。取得の全体に単調時計の締切（`fresh_deadline`）を掛け、締切までに返らなかった名前は `timeout` にする（決定 6）。
+1 件の取得の本体（取得の排他・排他の中の処理・トークンの更新）は `accounts` が持ち、ここは並べ方と結果の読み方だけを持つ
+（`accounts.py` の行数の安全網のため分けた）。トークンの値は返り・記録・画面に出さない（C1・C2）。
+"""
+
+from __future__ import annotations
+
+import enum
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Mapping, NamedTuple, Optional
+
+from ndf.contracts import limits
+from ndf.domains.relay import account_decide, account_registry, accounts
+
+
+class FreshError(enum.StrEnum):
+    """この層で決まる「取れなかった」理由の符号（ほかは `claude_usage.Usage.error` の符号）。"""
+
+    BUSY = "busy"  # ほかのプロセスの取得の排他を上限まで待っても取れなかった
+    STALE = "stale"  # 排他は取れたが、取り直さずに終わった（`_fetch_locked` が None）
+    TIMEOUT = "timeout"  # 取得の全体の締切までに結果が出なかった
+    ERROR = "error"  # 1 件の取得の想定外の誤り
+
+
+FRESH_BUSY = FreshError.BUSY
+FRESH_STALE = FreshError.STALE
+FRESH_TIMEOUT = FreshError.TIMEOUT
+
+
+class Fresh(NamedTuple):
+    """1 件の結果。`fetched_at` と `error` はどちらか片方だけが None でない。
+
+    `row` は `fetched_at` と同じ記録の読み取りから作った使用率の行（使用率の行が無ければ None）。`relogin` は取れなかった名前が、
+    返る直前に読み直した同じ世代の登録で `needs_relogin` を立てているか。
+    """
+
+    fetched_at: Optional[float]
+    error: Optional[str]
+    row: Optional[account_decide.Usage] = None
+    relogin: bool = False
+
+
+def _daemon(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, name="ndf-relay-usage-fresh", daemon=True).start()
+
+
+def _next_result(results: queue.SimpleQueue, left: float) -> Optional[tuple[str, Fresh]]:
+    """結果を 1 つ、残り `left` 秒まで待って受ける（残りが無ければ溜まった分だけ）。来なければ None。"""
+    try:
+        return results.get(timeout=left) if left > 0 else results.get_nowait()
+    except queue.Empty:  # noqa: NDF401 ネットワーク: 取得のスレッドの結果が締切までに来なかった（呼び手が timeout にする）
+        return None
+
+
+class FreshRunner(NamedTuple):
+    """スレッドの起動・結果の受け取り・単調時計。テストは差し替えて本物の時間を待たない。"""
+
+    start: Callable[[Callable[[], None]], None] = _daemon
+    take: Callable[[queue.SimpleQueue, float], Optional[tuple[str, Fresh]]] = _next_result
+    monotonic: Callable[[], float] = time.monotonic
+
+
+def fresh_deadline(start: float) -> float:
+    """単調時計の値 `start` からの締切（`relay.usage-http` と `relay.usage-fresh-wait` の和。決定 6）。"""
+    return start + limits.seconds("relay.usage-http") + limits.seconds("relay.usage-fresh-wait")
+
+
+def _shared(name: str, rec: Mapping[str, Any], since: float, now: float) -> Optional[Fresh]:
+    """記録に `since` 以後の成功か失敗があれば、その結果（決定 1・決定 8）。どちらも無ければ None。"""
+    done = accounts.record_time(rec, "fetched_at")
+    if done is not None and done >= since:
+        return Fresh(done, None, accounts.usage_row(name, rec, now))
+    failed, error = accounts.record_time(rec, "failed_at"), rec.get("error")
+    if failed is not None and failed >= since and isinstance(error, str):
+        return Fresh(None, error)
+    return None
+
+
+def fetch_fresh(
+    target: accounts.FetchTarget,
+    since: float,
+    deadline: float,
+    gate: accounts.FetchGate,
+    options: accounts.FetchOptions = accounts.FetchOptions(),
+) -> Fresh:
+    """1 件を `since` 以後の値で取る。取得の排他を締切までの残りと `relay.usage-fresh-wait` の小さいほうまで待ち、
+    記録に `since` 以後の成功か失敗があれば共有し、無ければ間隔を待たずに取り直す（`fetch_usage` は通らない）。
+    """
+    wait = max(0.0, min(limits.seconds("relay.usage-fresh-wait"), deadline - gate.monotonic()))
+    with accounts.fetch_lock(target.store, target.name, wait) as locked:
+        if not locked:
+            return Fresh(None, FRESH_BUSY)
+        path, clock = accounts.fetch_path(target.store, target.name, target.generation), options.clock
+        shared = _shared(target.name, accounts.fetch_record(path), since, clock())
+        if shared is not None:
+            return shared
+        got = accounts.fetch_locked(target, gate, options)
+        if got is None:
+            return Fresh(None, FRESH_STALE)
+        if got.error is not None:
+            return Fresh(None, got.error)
+        rec = accounts.fetch_record(path)
+        done = accounts.record_time(rec, "fetched_at")
+        if done is None or done < since:
+            return Fresh(None, FRESH_STALE)  # 成功を記録へ書けなかった
+        return Fresh(done, None, accounts.usage_row(target.name, rec, clock()))
+
+
+def _job(results: queue.SimpleQueue, target: accounts.FetchTarget, since: float, deadline: float, gate: accounts.FetchGate, options):
+    def run() -> None:
+        try:
+            got = fetch_fresh(target, since, deadline, gate, options)
+        except Exception:  # noqa: BLE001 ネットワーク: 1 件の想定外の誤りはその名前に閉じ、ほかの名前の結果を捨てない
+            got = Fresh(None, FreshError.ERROR)
+        results.put((target.name, got))
+
+    return run
+
+
+def fetch_fresh_all(
+    store: Path,
+    generations: Mapping[str, str],
+    since: float,
+    deadline: float,
+    options: accounts.FetchOptions = accounts.FetchOptions(),
+    runner: FreshRunner = FreshRunner(),
+) -> dict[str, Fresh]:
+    """`generations` の OAuth のアカウントを並行して `fetch_fresh` し、名前ごとの結果を返す（決定 2・決定 6）。
+
+    `deadline` は単調時計の締切。締切までに返らなかった名前は `timeout`。締切で送信中の GET は待たないが、`begin_write` を
+    通した書き込み（POST を始めた更新・始めた書き戻し・`needs_relogin` の記録）は保存まで待つ。利用者の中断（`KeyboardInterrupt`）
+    では新しい GET・予約・POST・書き戻しを止め、始めた書き込みの保存を待ってから投げ直す。取れなかった名前は、返る直前に
+    登録を読み直して `relogin` を付ける。
+    """
+    if not generations:
+        return {}
+    gate = accounts.FetchGate(
+        get_until=deadline, refresh_until=deadline - limits.seconds("relay.oauth-refresh"), monotonic=runner.monotonic
+    )
+    try:
+        results: queue.SimpleQueue = queue.SimpleQueue()
+        for name in sorted(generations):
+            runner.start(_job(results, accounts.FetchTarget(store, name, generations[name]), since, deadline, gate, options))
+        got: dict[str, Fresh] = {}
+        while len(got) < len(generations):
+            one = runner.take(results, deadline - runner.monotonic())
+            if one is None:
+                break
+            got[one[0]] = one[1]
+        if len(got) < len(generations):
+            gate.wait_started()
+        timeout = Fresh(None, FRESH_TIMEOUT)
+        return {n: _relogin(store, n, generations[n], got[n] if n in got else timeout) for n in sorted(generations)}
+    except KeyboardInterrupt:
+        _interrupted(gate)
+        raise
+
+
+def _relogin(store: Path, name: str, generation: str, got: Fresh) -> Fresh:
+    """取れなかった名前に、今の登録が同じ世代で再ログインを要するかを付ける。読めなければ付けない。"""
+    if got.fetched_at is not None:
+        return got
+    try:
+        registered = account_registry.load(store, name)
+    except (account_registry.AccountError, OSError):
+        return got  # 読み直せない名前は取得の結果のまま返す（ほかの名前の結果は変えない）
+    return got._replace(relogin=registered is not None and registered.generation == generation and registered.needs_relogin)
+
+
+def _interrupted(gate: accounts.FetchGate) -> None:
+    """中断の後始末。新しい開始を止め、始めた書き込みの保存を待つ（重ねた中断でも待ち直し、1 行だけ知らせる）。"""
+    gate.halt()
+    told = False
+    while True:
+        try:
+            gate.wait_started()
+            return
+        except KeyboardInterrupt:  # 保存の前に抜けると新しいトークンを失うので待ち直す
+            if not told:
+                told = True
+                print("ndf-relay: 認証の保存を待っている", file=sys.stderr)
+
+
+def fresh_rows(fresh: Mapping[str, Fresh]) -> tuple[list[account_decide.Usage], frozenset[str]]:
+    """取れた名前の `Fresh.row` を名前の順に集めた行と、取れなかった名前の集まり。記録を読み直さない。"""
+    rows = [fresh[n].row for n in sorted(fresh) if fresh[n].fetched_at is not None]
+    return [r for r in rows if r is not None], frozenset(n for n, v in fresh.items() if v.fetched_at is None)

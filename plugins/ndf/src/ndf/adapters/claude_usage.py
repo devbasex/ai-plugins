@@ -164,25 +164,35 @@ def get_usage(
     timeout: float,
     before_send: Callable[[], str | None] | None = None,
     transport: httpx.BaseTransport | None = None,
+    hooks: http.SendHooks | None = None,
 ) -> tuple[int, Usage]:
     """使用率の API を 1 回 GET する（転送は追わない）。`(状態, Usage)`。
 
-    アクセストークンが見出しで送れない値（`sendable_token` が偽）なら送らずに `(-1, Usage(error="token"))`。
-    送らなかったときは `(-1, Usage(error=before_send の理由))`、通信の失敗は `(0, error="network")`、
-    200 以外は `error="http-<状態>"`、200 は `parse_usage`。
+        アクセストークンが見出しで送れない値（`sendable_token` が偽）なら送らずに `(-1, Usage(error="token"))`。
+        送らなかったときは `(-1, Usage(error=before_send か hooks.on_start の理由))`、通信の失敗は `(0, error="network")`、
+        200 以外は `error="http-<状態>"`、200 は `parse_usage`。`hooks` はヘッダーの書き込みの前後の手（`http.SendHooks`）で、
+    `on_start` の理由も `before_send` の理由と同じく `error` に入る。
     """
     if not sendable_token(access_token):
         return -1, Usage(fetched_at=now, error="token")
     held: list[str] = []
 
-    def guard() -> str | None:
-        why = before_send() if before_send is not None else None
-        if why is not None:
-            held.append(why)
-        return why
+    def guarded(check: Callable[[], str | None] | None) -> Callable[[], str | None] | None:
+        if check is None:
+            return None
+
+        def guard() -> str | None:
+            why = check()
+            if why is not None:
+                held.append(why)
+            return why
+
+        return guard
 
     headers = {"Authorization": f"Bearer {access_token}", "anthropic-beta": _USAGE_BETA}
-    status, d = http.request_json("GET", USAGE_URL, headers, timeout, http.RequestOptions(before_send=guard, transport=transport))
+    sent = None if hooks is None else http.SendHooks(guarded(hooks.on_start), hooks.on_send)
+    options = http.RequestOptions(before_send=guarded(before_send), transport=transport, hooks=sent)
+    status, d = http.request_json("GET", USAGE_URL, headers, timeout, options)
     if status == -1:
         return -1, Usage(fetched_at=now, error=held[0])
     if status == 0:
@@ -203,16 +213,24 @@ def _expiry_ms(now: float, seconds: Any) -> int | None:
 
 
 def refresh_oauth(
-    o: Mapping[str, Any], now: float, timeout: float, transport: httpx.BaseTransport | None = None
+    o: Mapping[str, Any],
+    now: float,
+    timeout: float,
+    transport: httpx.BaseTransport | None = None,
+    on_start: Callable[[], str | None] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
-    """リフレッシュトークンで 1 回更新する。`("ok", 新しい claudeAiOauth)`・`("rejected", None)`・`("error", None)`。
+    """リフレッシュトークンで 1 回更新する。`("ok", 新しい claudeAiOauth)`・`("rejected", None)`・`("error", None)`・`("skipped", None)`。
 
     `now` は POST の直前の時刻で `expiresAt` の起点。400・401・403 は取り消し（`rejected`）、ほか（429・5xx・
     通信の失敗・必須の条件に外れた 200）は一時的な失敗（`error`）で、呼ぶ側は認証ファイルを書かない。
     アクセストークンは見出しで送れる値（`sendable_token`）、`expires_in` はミリ秒の期限へ変換できる値だけを受ける。
+    `on_start` が POST のヘッダーを書き始める直前に理由の文字列を返したら、ヘッダーも本文も送らずに `skipped`。
     """
     body = _refresh_body(o)
-    status, d = http.request_json("POST", TOKEN_URL, {}, timeout, http.RequestOptions(body=body, transport=transport))
+    options = http.RequestOptions(body=body, transport=transport, hooks=http.SendHooks(on_start=on_start))
+    status, d = http.request_json("POST", TOKEN_URL, {}, timeout, options)
+    if status == -1:
+        return "skipped", None
     if status in REFRESH_REJECTED:
         return "rejected", None
     if status != 200 or d is None:

@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpcore
 import httpx
@@ -493,17 +493,67 @@ def _env_proxy(url: httpx.URL) -> str | None:
     return None
 
 
+class SendHooks(NamedTuple):
+    """要求のヘッダーの書き込みの前後に呼ぶ手（#5215 の決定 7）。
+
+    `on_start` は書き始める直前に呼ぶ最後の判定（止めるなら理由の文字列）、`on_send` はソケットへ書き終えた直後に呼ぶ記録。
+    どちらも httpcore の trace で呼ぶので、trace を呼ばない転送では呼ばれない。
+    """
+
+    on_start: Callable[[], str | None] | None = None
+    on_send: Callable[[], None] | None = None
+
+
 @dataclass(frozen=True)
 class RequestOptions:
     """`request_json` の任意の指定。`body` は JSON で送る本文、`before_send` は接続の前に呼ぶ送信前の判定、
-    `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）。"""
+    `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）、`hooks` はヘッダーの書き込みの前後の手。"""
 
     body: dict[str, Any] | None = None
     before_send: Callable[[], str | None] | None = None
     transport: httpx.BaseTransport | None = None
+    hooks: SendHooks | None = None
 
 
 _NO_OPTIONS = RequestOptions()
+_HEADERS = frozenset({"http11.send_request_headers", "http2.send_request_headers"})  # 要求のヘッダーを書く trace の名前
+
+
+_STARTED = {f"{h}.started": h for h in _HEADERS}
+_DONE = {f"{h}.complete": h for h in _HEADERS}
+
+
+def _send_trace(hooks: SendHooks) -> Callable[[str, dict[str, Any]], None]:
+    """要求 1 つの trace。ヘッダーを書き始める直前に `on_start`、書き終えた直後に `on_send` を呼ぶ。
+
+    プロキシのトンネルの `CONNECT`（httpcore 1.0.9 の `method` は `bytes`）は除く。`.complete` には要求が載らないので、
+    `.started` で通した要求を覚えておき、その `.complete` でだけ `on_send` を呼ぶ（`.failed` では呼ばない）。
+    """
+    passed: list[str] = []
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        if name in _STARTED and getattr(info.get("request"), "method", None) != b"CONNECT":
+            if hooks.on_start is not None and (why := hooks.on_start()) is not None:
+                raise _NotSent(why)
+            passed.append(_STARTED[name])
+        elif name in _DONE and _DONE[name] in passed:
+            passed.remove(_DONE[name])
+            if hooks.on_send is not None:
+                hooks.on_send()
+
+    return trace
+
+
+def _request_hook(options: RequestOptions, refusal: Callable[[], str | None]) -> Callable[[httpx.Request], None]:
+    """httpx の要求のフック。送信前の判定が理由を返せば止め、`hooks` があれば要求に trace を付ける。"""
+
+    def hook(request: httpx.Request) -> None:
+        if (why := refusal()) is not None:
+            raise _NotSent(why)
+        if options.hooks is not None:
+            request.extensions["trace"] = _send_trace(options.hooks)
+
+    return hook
 
 
 def request_json(
@@ -521,6 +571,7 @@ def request_json(
     期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が 1 MiB を超えたときは `(0, None)`、
     本文が読めない・JSON の object でなければ `(状態, None)`。
     `options.before_send` は接続の前に呼び、文字列（送らない理由）が返れば送らずに `(-1, None)`。
+    `options.hooks.on_start` がヘッダーを書き始める直前に理由を返したときも、ヘッダーを書かずに `(-1, None)`。
     プロキシの設定が使えないときも呼び、理由が返れば `(0, None)` より `(-1, None)` を優先する。
     `options.transport` を渡すテストは期限の層とプロキシを通らない。
     """
@@ -530,10 +581,7 @@ def request_json(
         """送信前の判定が返す送らない理由。判定が無ければ `None`。"""
         return None if options.before_send is None else options.before_send()
 
-    def hook(_request: httpx.Request) -> None:
-        if (why := _refusal()) is not None:
-            raise _NotSent(why)
-
+    hook = _request_hook(options, _refusal)
     try:
         hdrs = httpx.Headers(headers)
     except UnicodeEncodeError:

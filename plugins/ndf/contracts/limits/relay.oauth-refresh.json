@@ -3,6 +3,7 @@
   "seconds": 3,
   "read_by": [
     "ndf.domains.relay.account_dir",
+    "ndf.domains.relay.account_fresh",
     "ndf.domains.relay.accounts"
   ]
 }
