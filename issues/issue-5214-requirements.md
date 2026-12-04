@@ -166,7 +166,7 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 変わる。`ndf-relay` のエントリポイントが無くなる。`ndf relay install` / `uninstall` / `status` の中身か名前が変わる。`plugins/ndf/pyproject.toml` が実行ファイルを持つ |
+| 公開インタフェース | 変わる。`ndf-relay` のエントリポイントが無くなる。`ndf relay install` / `uninstall` / `status` の中身か名前が変わる。`uv tool install` で入れられる実行ファイル `ndf` を持つパッケージができる（置き場は設計で決める） |
 | データ | 利用者の環境の `~/.claude/ndf/relay.*` と `~/.local/bin/ndf-relay`・10.x の `~/.shellrc.d/ndf-relay.sh` を、片付けの手段が消す |
 | 既存の振る舞い | Claude Code のセッションの中の `ndf`（プラグインの `bin/ndf`）は変わらない。SessionStart がエントリポイントを置き直さなくなる |
 | 利用者のローカル環境 | 導入がシェルの設定を書く場合がある（受け入れ条件 10。共通原則 C6。設計承認ゲートで見る） |

@@ -85,8 +85,8 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `__version__` | 定数 | `plugins/ndf/cli/src/ndf_cli/__init__.py`（`pyproject.toml` の `version` と同じ値。テストで一致を確かめる） | `1.0.0` |
-| 終了コード 3 | 定数 | 同上（ランチャーは本体の終了コードの表を読めないため、`precondition` と同じ値を持つ。テストで表と一致を確かめる） | 3 |
+| ランチャーのバージョン | 設定値 | `plugins/ndf/cli/pyproject.toml` の `version` だけに置く。ランチャーは `importlib.metadata.version("ndf-cli")` で、本体（`launcher_hint`）は `tomllib` で同じ値を読む | `1.0.0` |
+| 終了コード 3 | 定数 | `plugins/ndf/cli/src/ndf_cli/__init__.py`（ランチャーは入れた先で本体の終了コードの表を読めないため、`precondition` と同じ値を 1 つだけ持つ） | 3 |
 
 ### 既存の部品の再利用
 
@@ -114,12 +114,12 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `main` | `plugins/ndf/src/ndf/domains/entry/cli.py` | 新設 | `main(argv: list[str]) -> int` | `install`・`uninstall`・`status` を振り分け、結果 JSON を出す |
 | `run_uv` | 同上 | 新設 | `run_uv(args: Sequence[str], place: Place, environ: Mapping[str, str]) -> subprocess.CompletedProcess[str]` | `place` の置き場の環境変数だけを足して uv を打つ |
-| `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, environ: Mapping[str, str]) -> str \| None` | `NDF_LAUNCHER_VERSION` が `<root>/cli/pyproject.toml` の `version` より古ければ入れ直しの 1 行を返す |
+| `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, environ: Mapping[str, str]) -> str \| None` | `NDF_LAUNCHER_VERSION` が `<root>/cli/pyproject.toml` の `version` より古ければ、入れ直しの 1 行 `ndf: 入れたランチャー <古い版> は古い（今は <新しい版>）。ndf self install で入れ直す` を返す |
 | `Place` | `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | `class Place(NamedTuple): tool_dir: Path \| None; bin_dir: Path \| None; rc_file: Path \| None` | 置き場。`None` は uv の既定に任せる |
-| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR` がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/ndf.sh`、無ければすべて None |
+| `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR`（devbase のイメージが `/etc/environment` で設定する。2026-12-04 にこのコンテナで確かめた）がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/ndf.sh`、無ければすべて None |
 | `rc_body` | 同上 | 新設 | `rc_body(bin_dir: Path) -> str` | マーカーの行と PATH を足す 1 行 |
 | `write_rc`・`remove_rc` | 同上 | 新設 | `write_rc(place: Place) -> Leftover \| None`・`remove_rc(place: Place) -> Leftover \| None` | `ndf.sh` を置く・マーカーがあれば消す |
-| `Leftover` | `plugins/ndf/src/ndf/domains/entry/legacy.py` | 新設 | `class Leftover(NamedTuple): path: Path; action: str; reason: str` | 結果の `items` の 1 行 |
+| `Leftover` | `plugins/ndf/src/ndf/domains/entry/legacy.py` | 新設 | `class Leftover(NamedTuple): path: Path; action: str; reason: str` | 結果の `items` の 1 行。`action` は `install`・`uninstall` で `placed`（置いた）・`removed`（消した）・`kept`（残した）、`status` で `present`（ある）・`absent`（無い）・`leftover`（片付けの対象が残っている）のどれか |
 | `config_dirs` | 同上 | 新設 | `config_dirs(environ: Mapping[str, str]) -> list[Path]` | `~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・登録済みの各アカウントのディレクトリを、実体のパスで重なりを除いて並べる |
 | `sweep` | 同上 | 新設 | `sweep(environ: Mapping[str, str], remove: bool) -> list[Leftover]` | 表の対象を探し、`remove` なら消す。`remove` が偽なら `leftover` で並べるだけ |
 
@@ -229,7 +229,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_run` | `plugins/ndf/src/ndf/cli.py` | 変更 | 変えない | 最初の引数が `--version` なら `ndf <版>` を出して 0。どのサブコマンドの前にも `launcher_hint` を呼び、返った行を標準エラーへ出す。`self` を `ndf.domains.entry.cli` へ振り分ける |
+| `_run` | `plugins/ndf/src/ndf/cli.py` | 変更 | 変えない | 最初の引数が `--version` なら `ndf <版>` を出して 0（サブコマンドの後の `--version` はそのサブコマンドへ渡す）。どのサブコマンドの前にも `launcher_hint` を呼び、返った行を標準エラーへ出す。`self` を `ndf.domains.entry.cli` へ振り分ける |
 
 `bin/ndf` は `export NDF_UV_BIN="$uv_bin"` を `exec` の前に足す。
 
@@ -237,7 +237,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_run` | `--version` が `plugin.json` の版を出す | `--output-format` の後の `--version` | — |
+| `_run` | `--version` が `plugin.json` の版を出す | `relay --version` はサブコマンドへ渡る | — |
 
 ## 中継と SessionStart の後始末
 
@@ -276,8 +276,10 @@ plugins/ndf/
 
 `skills/install-wrapper/SKILL.md` は、手順を次の並びに書き直す（受け入れ条件 11）。
 
-1. Claude Code の中: `ndf self install` を打ち、結果の `items` と `summary`（入れた `ndf` のパス）を利用者へ示す
-2. Claude Code の外（`ndf` が無い端末）: 次の 1 行を打つ。devbase では続けて `ndf self install` を打つ
+手順 1 と 2 は、始める場所でどちらか 1 つを選ぶ（順に両方は打たない）。
+
+1. Claude Code の中から始めるとき: `ndf self install` を打ち、結果の `items` と `summary`（入れた `ndf` のパス）を利用者へ示す。Claude Code の中ではプラグインの `bin/ndf` が PATH にあるので、この 1 行で済む
+2. Claude Code の外（`ndf` が無い端末）から始めるとき: 次の 1 行を打つ。この 1 行は uv の既定の置き場（devbase では作り直しで消える `~/.local`）へ入れるため、devbase では続けて `ndf self install` を打ち、残る置き場へ入れ直して PATH を足す
    ```sh
    uv tool install --no-managed-python "git+https://github.com/devbasex/ai-plugins#subdirectory=plugins/ndf/cli"
    ```

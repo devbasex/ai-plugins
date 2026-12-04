@@ -14,10 +14,10 @@ flowchart LR
   S["ndf relay run の最初のセグメント<br/>wrapper_launch._initial"] -->|"launch_inputs.Reader で読むだけ"| REC
 ```
 
-- 使用率の記録を書くのは、動いているラッパーの見回り（`wrapper_fetch.Fetcher`）と上限を見た直後の取り直し（`wrapper_guard`）だけである。取り直しの間隔は `accounts.due_at` が記録の `at` で数え、プロセスとコンテナをまたいで共有する（コントラクト `relay.usage-fetch` の 300 秒）
-- `accounts.fetch_usage(target, now, force, gate, options)` は 1 件の取得の本体で、`force` が真なら間隔を待たない。取得の排他（`fetch_lock`）は待たずに取りにいき、取れなければ `None` を返す。成功は記録の窓を置き換え、失敗は記録の `error` だけを書く（窓は前の値のまま残る）
+- 使用率の記録を書くのは、動いているラッパーの見回り（`wrapper_fetch.Fetcher`）と上限を見た直後の取り直し（`wrapper_guard`）だけである。記録は 2 つの時刻を持つ。`at` は最後に取得を試みた時刻（成功でも失敗でも書く）、`fetched_at` は最後に取得が成功した時刻である（成功のときだけ書く）。取り直しの間隔は `accounts.due_at` が `at` で数え、プロセスとコンテナをまたいで共有する（コントラクト `relay.usage-fetch` の 300 秒）
+- `accounts.fetch_usage(target, now, force, gate, options)` は 1 件の取得の本体で、`force` が真なら間隔を待たない。取得の排他（`fetch_lock`）は待たずに取りにいき、取れなければ `None` を返す。排他の中の処理（`_fetch_locked`）も、間隔の前・登録の排他を取れない・記録を書けない・トークンの更新の後に送らないと決めたときに `None` を返す。成功は記録の窓を置き換え、失敗は記録の `error` だけを書く（窓は前の値のまま残る）
 - 一覧（`account_registry.list_rows` → `_oauth_rows`）は `accounts.usages` で記録を読み、行に `percent`・`five_hour`・`seven_day` を出す。値をいつ取ったかは出さない
-- 最初のセグメントは、`ndf relay run` が最初に起動する claude のセッションである。その選択（`wrapper_launch._initial`）は、記録から作った行で `account_decide.choose("start", …)` を呼ぶ。行を作るのは `launch_inputs.Reader.read` である。記録の無いアカウントは「使用率が分からない」として、閾値の内側の組の最後に並ぶ（`account_decide.ranked`）
+- 最初のセグメントは、`ndf relay run` が最初に起動する claude のセッションである。その選択（`wrapper_launch._initial`）は、記録から作った行で `account_decide.choose("start", …)` を呼ぶ。行を作るのは `launch_inputs.Reader.read` である。記録の無いアカウントは「使用率が分からない」として、閾値の内側の組の最後に並ぶ（`account_decide.ranked`）。閾値は 5 時間の窓の上限 A と 7 日の窓の上限 C（`Guards`）で、どちらも下回る行が内側、上回る行が外側である。上限（`limited`）の行は並びから除かれる
 - 失敗の理由の符号は `claude_usage.Usage.error`（`network`・`http-<状態>`・`shape`・`token`・`scope` など）である
 
 ## 文脈と制約
@@ -25,7 +25,7 @@ flowchart LR
 - トークンの値を一覧・画面・記録に出さない（C1・C2。今の取り決めのまま）
 - 取得の記録の形（`.usage-fetch`）は変えない。ラッパーの見回りと上限の後の取り直しの振る舞いは変えない（受け入れ条件 8）
 - 1 回の取得の GET は多くても 2 回（トークンの更新の打ち直しを含む）で、これは `fetch_usage` が守っている
-- 1 回の要求の上限はコントラクト `relay.usage-http`（10 秒）である。一覧は 4 件で 10 秒 + 5 秒以内に終わる（非機能の条件）
+- 1 回の要求の上限はコントラクト `relay.usage-http`（10 秒）である。一覧は 4 件で 10 秒 + 5 秒以内に終わる（非機能の条件）。ほかのプロセスの取得を待つ時間と自分の取得の時間の和をこの内に収める
 - 同時に動く #5138 が `accounts.py`・`account_*.py` を触る
 
 ## 解き方の全体像
@@ -43,26 +43,25 @@ flowchart LR
 
 この設計では、次のように変える。
 
-- 一覧と最初のセグメントの選択は、打った時刻（`since`）を決めてから、登録済みの OAuth のアカウントすべてを並行して取り直す。記録の `fetched_at` が `since` 以後なら「最新」とし、それ以外は理由つきで「取れなかった」とする
+- 一覧と最初のセグメントの選択は、打った時刻（`since`）を決めてから、登録済みの OAuth のアカウントすべてを並行して取り直す。記録の `fetched_at`（最後に成功した時刻）が `since` 以後なら「最新」とし、それ以外は理由つきで「取れなかった」とする。`since` は、一覧ではコマンドの開始、最初のセグメントでは選択に入った時点の時計の値である
 - ほかのプロセスが同じアカウントを取っている最中なら、その取得の終わりを上限まで待ち、その結果が `since` 以後なら使う（要求仕様の前提）。自分で取り直すのは、記録が `since` より古いときだけである
 - 一覧の行は、取れた値と取れた時刻（`fetched_at`）か、取れなかった理由（`error`）を出す。取れなかった行は使用率の数値を `null` にする
-- 最初のセグメントの選択では、取れなかったアカウントを取れたアカウント（上限のものを除く）より後に並べる。どれも取れなければ、明示（環境変数 → 指定）か claude の既定のログインで起動し、取れなかったことを 1 行出す
+- 最初のセグメントの選択では、取れなかったアカウントを取れたアカウント（上限のものを除く）より後に並べる。どれも取れなければ、明示の名前（`Pool.explicit`。今のコードの順で環境変数 `NDF_ACCOUNT` → `--account` の指定）か claude の既定のログインで起動し、取れなかったことを 1 行出す。要求仕様の受け入れ条件 6 の「今の選び方の既定」はこの今のコードの順を指す（条件の文の括弧の並びは今のコードと逆に書かれているが、振る舞いは今のコードのまま変えない）
 - ラッパーの見回りと上限の後の取り直しは、今の `fetch_usage` と間隔のまま動く
 
 ## 構成要素
 
 | 要素 | 責務 |
 | --- | --- |
-| `accounts.fetch_fresh`（新設） | 1 件について、取得の排他を上限まで待って取り、記録が `since` 以後ならそれを、古ければ `force` で取り直した結果を返す |
+| `accounts.fetch_fresh`（新設） | 1 件について、取得の排他（`fetch_lock`）を上限まで待って自分で取り、排他の中で記録を読む。`fetched_at` が `since` 以後ならそれを使い、古ければ排他の中の処理（`_fetch_locked`）を `force` で呼んで取り直す |
 | `accounts.fetch_fresh_all`（新設） | 登録済みの OAuth のアカウントを並行して `fetch_fresh` し、名前ごとの結果（`Fresh`）を返す |
 | `accounts.Fresh`（新設） | 名前ごとの結果。`fetched_at`（取れた時刻か None）と `error`（取れなかった理由の符号か None） |
 | `accounts.fresh_rows`（新設） | 取れた名前だけの使用率の行（`usage_rows` の結果を `Fresh` で絞る） |
-| `accounts.fetch_usage` | 取得の排他の待ちの秒数を引数で受ける（今は 0 秒に固定）。ほかは変えない |
 | `account_registry.list_rows`・`_oauth_rows` | 使用率の行に加えて `Fresh` を受け、行に `fetched_at`・`error` を出し、取れなかった行の数値を `null` にする |
 | `cli_account._acc_list` | `fetch_fresh_all` を打ってから `list_rows` を呼ぶ |
 | `wrapper_launch._initial` | 最初のセグメントの前に `fetch_fresh_all` を打ち、取れた行と取れなかった名前で選ぶ。取れなかったことを 1 行出す |
 | `account_decide.Pool`・`_start` | `Pool.unknown`（取れなかった名前）を受け、`start` の並びで最後に置く。どれも取れなければ明示か既定のログインにする |
-| コントラクト `relay.usage-fresh-wait`（新設） | ほかのプロセスの取得の排他を待つ上限の秒数（10 秒） |
+| コントラクト `relay.usage-fresh-wait`（新設） | ほかのプロセスの取得の排他を待つ上限の秒数（5 秒） |
 
 ## 入出力のコントラクト
 
@@ -75,7 +74,7 @@ flowchart LR
 | `error`（新設） | 無い | 取れなかった理由の符号（`network`・`http-429`・`busy` など）。取れたときは `null` |
 | `state` | 記録から決める | 取れなかったときは「使用率を取れなかった（<符号>）」 |
 
-`busy` は、ほかのプロセスの取得の排他を上限まで待っても取れなかったことを表す新しい符号である。`stale` も新しい符号で、排他は取れたが取り直さずに終わったことを表す。`fetch_usage` が `None` を返したときに出す。`None` が返るのは、登録の排他を取れないときと、記録を書けないときである。従量の接続と API キーの行は変わらない。終了コードは取れなかった行があっても 0 である。
+`busy` は、ほかのプロセスの取得の排他を上限まで待っても取れなかったことを表す新しい符号である。`stale` も新しい符号で、排他は取れたが取り直さずに終わったことを表す。排他の中の処理（`_fetch_locked`）が `None` を返したときに出す。`force` で呼ぶので間隔の判定では `None` にならず、`None` が返るのは、登録の排他を取れない・記録を書けない・トークンの更新の後に送らないと決めたときである。従量の接続と API キーの行は変わらない。終了コードは取れなかった行があっても 0 である。
 
 ### 最初のセグメントの画面の行
 
@@ -83,7 +82,7 @@ flowchart LR
 
 ### コントラクト `contracts/limits/relay.usage-fresh-wait.json`
 
-`seconds: 10`。読み手は `ndf.domains.relay.accounts`。
+`seconds: 5`。読み手は `ndf.domains.relay.accounts`。
 
 ## 処理の流れ
 
@@ -94,7 +93,7 @@ sequenceDiagram
   participant K as 取得の排他
   participant R as 使用率の記録
   participant API as 使用率の API
-  C->>C: since = 今の時刻
+  C->>C: since = 今の時刻（打った時点）
   C->>A: 登録済みの OAuth のアカウントごと
   A->>K: 上限 relay.usage-fresh-wait まで待つ
   alt 待ち切れない
@@ -104,9 +103,16 @@ sequenceDiagram
     alt fetched_at >= since（ほかのプロセスが取り終えた）
       A-->>C: fetched_at
     else 古い
-      A->>API: fetch_usage（force）
-      A->>R: 成功は窓、失敗は error
-      A-->>C: fetched_at か error
+      A->>API: _fetch_locked（force。排他は持ったまま）
+      alt 成功
+        A->>R: 窓と fetched_at
+        A-->>C: fetched_at
+      else API の失敗
+        A->>R: at と error
+        A-->>C: error=<符号>
+      else 送らずに終わった（None）
+        A-->>C: error=stale
+      end
     end
   end
   C->>C: 取れた名前の行だけで一覧・選択
@@ -120,38 +126,39 @@ sequenceDiagram
 - **選んだ案**: 取得はこれまでどおり記録へ書き、使う側は記録の `fetched_at` が打った時刻（`since`）以後の行だけを使う。自分の取得もほかのプロセスの取得も同じ基準で読める
 - 採らなかった案: 応答の値だけを使い、記録を読まない（ほかのプロセスが同じアカウントを取っている最中は自分で取れず、その取得の結果を受け取る経路が無い）
 - 採らなかった案: 間隔の下限を短くする（取得の回数がラッパーの数に比例して増え、要求仕様の「起票者の推定」の行 2 で含まないとした）
-- **代償**: `since` と記録の `fetched_at` は同じマシンの時計で比べる。コンテナの時計がずれると、ほかのコンテナの取得を古いと読んで自分で取り直す（回数が 1 回増えるだけで、古い値を最新と読むことは無い）
+- **代償**: `since` は読む側の時計、`fetched_at` は書いた側の時計で付く。同じホストのコンテナは同じ時計を使うので食い違わない。記録を別のホストと共有し、書いた側の時計が進んでいると、そのずれの分だけ前に取った値を最新と読みうる。ホストの時計は NTP で合わせる前提に立ち、それ以上の手当ては置かない。ほかのプロセスが `since` 以後に試して失敗した記録（`at` は新しいが `fetched_at` は古い）は「古い」と読み、自分で取り直す
 - 根拠: Value 13「確かめたことだけが済んだとされる」・Value 8「履歴を残す事実は追記だけで持ち、今の値は最新の記録から引く」（MVV バージョン 11）
 
 ### 決定 2: 一覧をアカウントの数だけ遅くしないため、アカウントごとの取得を並行して行う
 
 - **質問**: 複数のアカウントの取得を順に行うか、並行して行うか
-- **選んだ案**: 標準ライブラリの `concurrent.futures.ThreadPoolExecutor` で、アカウントの数のスレッドを立てて同時に取る。1 件の取得の本体（`fetch_usage`）はスレッドから呼べる作り（排他・期限・`FetchGate`）を既に持つ
+- **選んだ案**: 標準ライブラリの `concurrent.futures.ThreadPoolExecutor` で、アカウントの数のスレッドを立てて同時に取る。1 件の取得の本体（`fetch_usage` と排他の中の処理 `_fetch_locked`）はスレッドから呼べる作り（排他・期限・`FetchGate`）を既に持つ
 - 採らなかった案: 順に取る（4 件で最大 40 秒になり、非機能の条件の 15 秒を超える）
 - 採らなかった案: httpx の非同期の経路で取る（トークンの更新と排他の処理を非同期へ書き直すことになる）
 - **代償**: 一覧と起動の前に、アカウントの数だけ同時に API を呼ぶ。429 に当たれば、その行は取れなかったとして出る
 - 作り方: ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2
-- 根拠: Value 5「並べられる作業は並べて進め」・Value 12（MVV バージョン 11）。LIB1
+- 根拠: Value 5「並べられる作業は並べて進め」・Value 12「広く利用され、メンテナンスが活発で実績のある、著名かつ最新のものがあればそれが使われ」（MVV バージョン 11）。LIB1
 
-### 決定 3: ほかのプロセスの取得と二重に呼ばないため、取得の排他を 10 秒まで待ってからその結果を使う
+### 決定 3: ほかのプロセスの取得と二重に呼ばないため、取得の排他を 5 秒まで待ってからその結果を使う
 
 - **質問**: ほかのプロセスが同じアカウントの取得の排他を持っているとき、どれだけ待つか（要求仕様の「未決」）
-- **選んだ案**: 新しいコントラクト `relay.usage-fresh-wait`（10 秒）まで待つ。待てたら記録を読み、`since` 以後ならその結果を使い、古ければ自分で取る。待ち切れなければ `busy` として「取れなかった」に回す。10 秒は 1 回の要求の上限（`relay.usage-http`）と同じで、ふつうの GET 1 回の終わりを待てる長さである
+- **選んだ案**: 新しいコントラクト `relay.usage-fresh-wait`（5 秒）まで待つ。待てたら記録を読み、`since` 以後ならその結果を使い、古ければ自分で取る。待ち切れなければ `busy` として「取れなかった」に回す。5 秒は、非機能の条件（`relay.usage-http` の 10 秒 + 5 秒）から自分の取得の 1 回の要求の上限 10 秒を引いた残りで、待った後に自分で取り直しても 15 秒の内に収まる。ふつうの GET 1 回は 1 秒前後で終わるので、見回りの取得とは多くの場合この内で重なりが解ける（トークンの更新で打ち直す 2 回目の GET まで含めた最長は収めない。下の代償）
 - 採らなかった案: 待たない（ラッパーの見回りと重なるたびに取れなかったと出る）
+- 採らなかった案: 10 秒（1 回の要求の上限）まで待つ（待った後に自分で取ると 20 秒になり、非機能の条件の 15 秒を超える）
 - 採らなかった案: 1 回の取得が排他を持つ最長（`fetch_wait()`。2 回の要求・トークンの更新・登録の排他の待ちの和）まで待つ（一覧の非機能の条件の 15 秒を超える）
 - 採らなかった案: `relay.usage-http` をそのまま待ちの上限に読む（意味の違う値を 1 つに束ね、どちらかを変えると他方も変わる）
-- **代償**: トークンの更新を挟む長い取得と重なると、10 秒で諦めて `busy` と出る
-- 根拠: Value 2「役に立たない繰り返しに費用を使わない」・Value 5（MVV バージョン 11）
+- **代償**: 5 秒を超える取得（遅い応答・トークンの更新を挟む取得）と重なると、諦めて `busy` と出る。次に打てば取れる
+- 根拠: Value 2「役に立たない繰り返しに費用を使わない」・Value 5「並べられる作業は並べて進め」（MVV バージョン 11）
 
 ### 決定 4: 取れなかったアカウントで起動しないため、`start` の並びでだけ取れなかった名前を最後に置く
 
 - **質問**: 取れなかったアカウントを、今の「使用率が分からない」（閾値の内側の組の最後）と同じに扱うか
-- **選んだ案**: `account_decide.Pool` に `unknown`（取れなかった名前）を足し、`start` の並びでは、取れて上限でないアカウント（閾値の外側を含む）のすべてより後に置く。明示した名前でも取れなければ後に回す。どれも取れなければ、明示（環境変数 → 指定）か既定のログインで起動する
+- **選んだ案**: `account_decide.Pool` に `unknown`（取れなかった名前）を足し、`start` の並びは、取れて閾値の内側 → 取れて閾値の外側（上限ではない）→ 取れなかった名前、の順にする。取れて上限のアカウントは今どおり並びに入れない。明示した名前でも取れなければ取れなかった名前の組に入れ、その組の中では明示を先にする。どれも取れなければ、明示の名前（今のコードの順で環境変数 → 指定）か既定のログインで起動する
 - 採らなかった案: `ranked` の既定を変え、すべての場面で記録の無い名前を最後に置く（見回り・上限・認証の場面の振る舞いが変わり、受け入れ条件 8 の「今のまま」に反する）
 - 採らなかった案: 取れなかった名前を候補から外す（受け入れ条件 6 のとおり、すべて取れなくても止めずに起動したい）
 - **代償**: 指定したアカウントでも、使用率を取れなければ別のアカウントで起動することがある。画面の 1 行で分かる
-- 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」・Value 13（MVV バージョン 11）
+- 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」・Value 13「確かめていないものは済んだと記録されない」（MVV バージョン 11）
 
 ### 決定 5: 古い値を今の値と読ませないため、一覧の取れなかった行は数値を出さず理由を出す
 
@@ -168,8 +175,8 @@ sequenceDiagram
 - **当たるモード**: すべてのモード
 - **公開インタフェース**: `ndf relay account list` の結果 JSON の OAuth の行に `fetched_at`・`error` が増え、取れなかった行の数値が `null` になる
 - **費用**: 一覧と起動のたびに、OAuth のアカウントの数だけ使用率の GET を打つ（1 件につき多くても 2 回）
-- **同時に動く変更**: 並行して進む別の課題 #5138（PR #5216 など）が `accounts.py`・`account_*.py`・`relay/cli.py` を触る。この設計とは次の 3 つのファイルで重なりうる。`accounts.py` では関数を足し、`fetch_usage` の引数を変える。`account_registry.py` では `list_rows`・`_oauth_rows` を、`account_decide.py` では `Pool`・`_start` を変える。後から入る側がマージで衝突を解く
-- **壊れうる箇所**: `fetch_usage` の引数を足すので、ラッパーの `Fetcher` の呼び出し（`wrapper_fetch.py`）と偽物を渡すテストが同じ形に合わせる必要がある。既定値 0 秒で今の振る舞いを保つ
+- **同時に動く変更**: 並行して進む別の課題 #5138（PR #5216 など）が `accounts.py`・`account_*.py`・`relay/cli.py` を触る。この設計とは次の 3 つのファイルで重なりうる。`accounts.py` では関数を足す（`fetch_usage` は変えない）。`account_registry.py` では `list_rows`・`_oauth_rows` を、`account_decide.py` では `Pool`・`_start` を変える。後から入る側がマージで衝突を解く
+- **壊れうる箇所**: `fetch_fresh` は `fetch_usage` を通らず、取得の排他と排他の中の処理（`_fetch_locked`）を直に使う。排他の中の処理の振る舞いを変えると、ラッパーの見回り（`wrapper_fetch.py`）にも及ぶ。この設計は排他の中の処理を変えない
 - **#5214 との関係**: 同じ設計 PR の #5214 とファイルは重ならない
 
 ### 代表のリポジトリでの振る舞い
@@ -202,7 +209,7 @@ sequenceDiagram
 | 5 | 1 件の取得が失敗すると、そのアカウントは取れたアカウントより後に並び、画面に 1 行出る。指定したアカウントの取得が失敗しても同じ | `Pool.unknown` を無視すると落ちる |
 | 6 | どれも取れないと、明示があればそれ、無ければ既定のログインで起動し、1 行出る | 止まる・候補の名前の順で選ぶと落ちる |
 | 7 | 最後の取得の直後に一覧と最初のセグメントの選択を呼ぶと、転送の呼び出しの回数が OAuth のアカウントの数と同じである | どこかの経路が間隔の判定で取らないと落ちる |
-| 8 | `wrapper_fetch`・`wrapper_guard` の今のテストがそのまま通る | `fetch_usage` の既定の振る舞いを変えると落ちる |
+| 8 | `wrapper_fetch`・`wrapper_guard` の今のテストがそのまま通る | `fetch_usage`・`_fetch_locked` の振る舞いを変えると落ちる |
 | 決定 3 | ほかのスレッドが排他を持つ間に取りにいき、その間に記録を `since` 以後で書いて離すと、自分は GET を打たずにその値を使う。待ちの上限を過ぎると `busy` | 待たない・待った後に必ず取り直すと落ちる |
 | 性能 | 各要求に 1 秒の遅れを入れた偽の転送で、4 件の一覧が 6 秒以内に終わる（時計は差し替える） | 順に取ると落ちる |
 
@@ -214,7 +221,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5215 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`（新設）、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_cli_account.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py` |
+| #5215 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`（新設）、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_cli_account.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py` |
 
 ## 未確認のまま残ること
 

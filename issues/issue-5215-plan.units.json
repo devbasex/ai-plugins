@@ -9,7 +9,6 @@
       "title": "打った時点の使用率を取る（fetch_fresh・fetch_fresh_all・待ちの上限）",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/accounts.py",
-        "plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py",
         "plugins/ndf/contracts/limits/relay.usage-fresh-wait.json",
         "plugins/ndf/tests/domains/relay/test_accounts_fresh.py"
       ],

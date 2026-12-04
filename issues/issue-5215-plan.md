@@ -14,8 +14,8 @@
 ## タスク分解
 
 ### Task 1: 打った時点の使用率を取る
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`
-- **変更内容:** `Fresh`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`、`fetch_usage` の `wait`、コントラクト
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`
+- **変更内容:** `Fresh`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`、コントラクト（`fetch_usage` と `_fetch_locked` は変えない）
 - **満たす受け入れ条件:** 7・8
 - **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
 
@@ -50,7 +50,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | `accounts.py`（784 行）には関数を足すだけで、`fetch_usage` は引数を 1 つ足す。今の構造の上に積める |
+| 実装の前（プレリファクタリング） | しない | `accounts.py`（784 行）には関数を足すだけで、`fetch_usage` と `_fetch_locked` は変えない。今の構造の上に積める |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | しない | 単位どうしは `fetch_fresh_all` を呼ぶだけで、同じ形の処理が重ならない |
 
