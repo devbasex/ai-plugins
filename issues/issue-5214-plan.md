@@ -15,7 +15,7 @@
 
 ### Task 1: ランチャーのパッケージを作り、導入の記録から探して呼ぶ
 - **対象ファイル:** `plugins/ndf/cli/pyproject.toml`、`plugins/ndf/cli/src/ndf_cli/__init__.py`、`plugins/ndf/tests/domains/entry/test_launcher.py`
-- **変更内容:** 詳細設計の「ランチャー」。`candidates`・`pick`・`version_key`・`digest`・`main`。`os.execve` を差し替えて、渡すパス・引数・`NDF_LAUNCHER_DIGEST` を確かめるテストと、共有の設定ディレクトリと 2 つのプラグインルートで再現手順を `pick` に流すテスト。pytest から実際の `uv tool install`・導入した CLI・対話シェルは起動しない（実機での確かめはリリース後テスト）
+- **変更内容:** 詳細設計の「ランチャー」。`candidates`・`project_of`・`enabled_claude`・`enabled_codex`（項目が無ければ無効。Claude Code の管理の追加のディレクトリ、Codex の作業ディレクトリに近い設定と `project_root_markers`、管理・システムの設定）・`pick`・`version_key`・`digest`・`main`（端末から初めて入れるときに Python で直に打てるようにする）。`os.execve` を差し替えて、渡すパス・引数・`NDF_LAUNCHER_DIGEST` を確かめるテストと、共有の設定ディレクトリと 2 つのプラグインルートで再現手順を `pick` に流すテスト。pytest から実際の `uv tool install`・導入した CLI・対話シェルは起動しない（実機での確かめはリリース後テスト）
 - **満たす受け入れ条件:** 1・2・3・8・9
 - **進め方:** 機能追加なので、最初に今の振る舞い（`relay.root` が他のコンテナのパスを指すと止まる）を再現するテストを置き、ランチャーで通す → 最小実装 → 整理
 
@@ -27,13 +27,13 @@
 
 ### Task 3: 古いエントリポイントの表と片付け
 - **対象ファイル:** `plugins/ndf/contracts/domains/entry-legacy.json`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/tests/domains/entry/test_legacy.py`
-- **変更内容:** 詳細設計の `Leftover`・`config_dirs`・`sweep`。表の 7 つのファイルとマーカーと、読む・呼ぶ先（`with`）をたどって残す範囲を広げる規則
+- **変更内容:** 詳細設計の `Leftover`・`config_dirs`・`sweep`。表の 7 つのファイルとマーカーと、読む・呼ぶ先（`with`）をたどって残す範囲を広げる規則。`shellrc`・`ndf-relay.sh` は表の `shipped`（10.x の版の履歴から集めた中身の型）と同じときだけ消し、違えば残して違う行の数だけを出す（中身は出さない）
 - **満たす受け入れ条件:** 7
 - **進め方:** 失敗するテスト（マーカーのあるもの・無いもの・10.x のラッパーが動く場合）→ 通す最小実装 → 整理
 
 ### Task 4: ndf self install・uninstall・status
-- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`（`_run` の `self` の登録と振り分け）、`plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/contracts/schemas/io/self.args.schema.json`、`plugins/ndf/contracts/schemas/io/self.result.schema.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
-- **変更内容:** `_run` への `self` の登録と振り分け・入れ元が有効な導入の候補かの確かめ（`own_root_ok`。ランチャーの `candidates` を使う）・置き場の決定・置き場の錠・`--dry-run` と変える前の表示（置く・消すシェルの設定の中身の全文と rc の 1 行）・置き場の `ndf` と `.ndf` の持ち主の確かめ・`uv tool install --force`（確かめを通ったときだけ。devbase では `--managed-python` と共有の Python の置き場）・NDF が入れた Python の記録（強制終了の後に現れたものは `unverified` で消さない）と、記録にあるものだけの撤去・uv の導入記録の `install-path` がすべて NDF のものと確かめたときだけの `uv tool uninstall`・`ndf.sh`（PATH と `claude` 関数。パスを `shlex.quote` で引用する。`--no-claude-function`）と、devbase でない環境の `~/.config/ndf/ndf.sh` と rc の 1 行・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。テストは `run_uv` を差し替え、子のプロセスを起動しない
+- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`（`_run` の `self` の登録と振り分け）、`plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/contracts/schemas/io/self.args.schema.json`（生成物）、`plugins/ndf/contracts/schemas/io/self.result.schema.json`、`ndf check --write-spec` のほかの生成物（`plugins/ndf/docs/contracts/commands.md` など）、`plugins/ndf/tests/domains/entry/test_self_install.py`
+- **変更内容:** `_run` への `self` の登録と振り分け（`cli.COMMANDS` に `self` を足し、`entry.cli` の引数を argparse で定義する。引数のスキーマは手で書かず、`ndf check --write-spec` で生成物を作り直してコミットする）・入れ元が有効な導入の候補かの確かめ（`own_root_ok`。ランチャーの `candidates` を使う）・置き場の決定・置き場の錠・`--dry-run` と変える前の表示（置く `ndf.sh` の中身の全文と rc の 1 行。消すファイルと残すファイルはパスと理由だけで、利用者の行を出さない）・配った形と同じシェルの設定だけを消すこと・rc の権限を保つ置き換え・bash のログインシェルの起動ファイルと記録による撤去・bash と zsh 以外のシェルでは何も置かないこと・`--no-claude-function` で入れ直すと前の `ndf.sh` と rc の 1 行を消すこと・置き場の `ndf` と前の導入の記録の実行ファイルと `.ndf` の持ち主の確かめ・`uv tool install --force`（確かめを通ったときだけ。devbase では `--managed-python` と共有の Python の置き場）・NDF が入れた Python の記録（強制終了の後に現れたものは `unverified` で消さない）と、記録にあるものだけの撤去・uv の導入記録の `install-path` がすべて NDF のものと確かめたときだけの `uv tool uninstall`・`ndf.sh`（PATH と `claude` 関数。パスを `shlex.quote` で引用する。`--no-claude-function`）と、devbase でない環境の `~/.config/ndf/ndf.sh` と rc の 1 行・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。テストは `run_uv` を差し替え、子のプロセスを起動しない
 - **満たす受け入れ条件:** 1・4（リリース後テストで確かめる）・5・9・10・12（関数の振る舞いはリリース後テストで確かめる）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -45,7 +45,7 @@
 
 ### Task 6: 古い名前の検査と案内の書き換え
 - **対象ファイル:** `plugins/ndf/src/ndf/checks/legacy_entry.py`、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/tests/checks/test_legacy_entry.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/skills/install-wrapper/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`README.md`、`.claude/skills/resume-suspended-claude/SKILL.md`、`.github/workflows/script-structure.yml`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_metered.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/relay/keep_cache.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_auth.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/__init__.py`
-- **変更内容:** 規則 `legacy-entry`（`ndf check` が集めた入力を読み、Git のプロセスを起動しない）。CI の差分判定（`script-structure.yml`）に `README.md`・`.claude/skills` を規則 `legacy-entry` の入力として足し、それらだけを変えた Pull Request でも `--only legacy-entry` で打つ。詳細設計の「案内の書き換え」（`relay/` の残りのファイルの文の書き換えを含む）。`install-wrapper` の手順（初めに示す 3 点・`claude` で起動する手順・取り込み前の使い捨ての環境での確かめ）
+- **変更内容:** 規則 `legacy-entry`（`ndf check` が集めた入力を読み、Git のプロセスを起動しない）。CI の差分判定（`script-structure.yml`）に `README.md`・`.claude/skills` を規則 `legacy-entry` の入力として足し、それらだけを変えた Pull Request でも `--only legacy-entry` で打つ（その Pull Request では `ndf check` の起動が 0 回から 1 回に増える。ほかの規則の入力にも当たるときは全規則の 1 回にまとめる）。詳細設計の「案内の書き換え」（`relay/` の残りのファイルの文の書き換えを含む）。`install-wrapper` の手順（初めに示す 3 点・`claude` で起動する手順・取り込み前の使い捨ての環境での確かめ）
 - **満たす受け入れ条件:** 6・11
 - **進め方:** 検査のテスト（範囲に古い名前を足すと落ちる）→ 規則 → `ndf check` が指す箇所を 0 件まで直す
 

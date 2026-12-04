@@ -67,6 +67,7 @@
         "plugins/ndf/contracts/limits/entry.self-lock.json",
         "plugins/ndf/contracts/schemas/io/self.args.schema.json",
         "plugins/ndf/contracts/schemas/io/self.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/entry/test_self_install.py"
       ],
       "lines": 600,
