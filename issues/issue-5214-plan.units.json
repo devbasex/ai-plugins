@@ -26,7 +26,7 @@
       "id": "T2",
       "title": "ndf --version とランチャーの食い違いの確かめ",
       "files": [
-        "plugins/ndf/src/ndf/cli.py",
+        "plugins/ndf/src/ndf/cli.py::_run",
         "plugins/ndf/bin/ndf",
         "plugins/ndf/src/ndf/domains/entry/__init__.py",
         "plugins/ndf/src/ndf/domains/entry/cli.py::launcher_hint",
@@ -59,6 +59,7 @@
       "id": "T4",
       "title": "ndf self install・uninstall・status",
       "files": [
+        "plugins/ndf/src/ndf/cli.py::_run",
         "plugins/ndf/src/ndf/domains/entry/cli.py::main",
         "plugins/ndf/src/ndf/domains/entry/cli.py::run_uv",
         "plugins/ndf/src/ndf/domains/entry/place.py",
@@ -66,7 +67,7 @@
         "plugins/ndf/contracts/limits/entry.self-lock.json",
         "plugins/ndf/tests/domains/entry/test_self_install.py"
       ],
-      "lines": 400,
+      "lines": 500,
       "criteria": [
         "5214:1",
         "5214:4",
@@ -167,7 +168,7 @@
       "after": [
         {
           "unit": "ランチャー",
-          "reason": "ndf self install が入れる cli/ のパッケージと entry パッケージを使う"
+          "reason": "ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す"
         },
         {
           "unit": "片付け",

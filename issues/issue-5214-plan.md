@@ -21,7 +21,7 @@
 
 ### Task 2: ndf --version とランチャーの食い違いの確かめ
 - **対象ファイル:** `plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/entry/__init__.py`、`plugins/ndf/src/ndf/domains/entry/cli.py`（`launcher_hint`）、`plugins/ndf/tests/domains/entry/test_self_install.py`
-- **変更内容:** `ndf --version`、`launcher_hint`（ランチャーのファイルの SHA-256 の比べ）、`bin/ndf` の `NDF_UV_BIN`
+- **変更内容:** `ndf --version`、`launcher_hint`（ランチャーのファイルの SHA-256 の比べ）と、`_run` が `NDF_LAUNCHER_DIGEST` を読んだ直後に自分の環境から外すこと、`bin/ndf` の `NDF_UV_BIN`。`self` の登録と振り分けはこのタスクでは足さない（振り分け先の `entry.cli.main` と同じ Task 4 で足す。先に公開すると、呼び出せる処理の無い `ndf self` ができるため）
 - **満たす受け入れ条件:** 2・3
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -32,8 +32,8 @@
 - **進め方:** 失敗するテスト（マーカーのあるもの・無いもの・10.x のラッパーが動く場合）→ 通す最小実装 → 整理
 
 ### Task 4: ndf self install・uninstall・status
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
-- **変更内容:** 置き場の決定・置き場の錠・`uv tool install --force`（devbase では `--managed-python` と共有の Python の置き場）・`ndf.sh`（パスを `shlex.quote` で引用する）・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。テストは `run_uv` を差し替え、子のプロセスを起動しない
+- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`（`_run` の `self` の登録と振り分け）、`plugins/ndf/src/ndf/domains/entry/cli.py`（`main`・`run_uv`）、`plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/limits/entry.self-lock.json`、`plugins/ndf/tests/domains/entry/test_self_install.py`
+- **変更内容:** `_run` への `self` の登録と振り分け・置き場の決定・置き場の錠・`--dry-run` と変える前の表示・置き場の `ndf` と `.ndf` の持ち主の確かめ・`uv tool install --force`（確かめを通ったときだけ。devbase では `--managed-python` と共有の Python の置き場）・NDF が入れた Python の記録と、記録にあるものだけの撤去・`ndf.sh`（パスを `shlex.quote` で引用する）・片付けの呼び出し・結果 JSON。`env.json` に `DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。テストは `run_uv` を差し替え、子のプロセスを起動しない
 - **満たす受け入れ条件:** 1・4（リリース後テストで確かめる）・5・9・10
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -55,7 +55,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ランチャー | Task 1・2 | 5214:1・5214:2・5214:3・5214:8・5214:9 | 450 | 1 | 無し | 1 |  |
 | 片付け | Task 3 | 5214:7 | 350 | 1 | 無し | 2 |  |
-| 自分の導入 | Task 4 | 5214:1・5214:4・5214:5・5214:9・5214:10 | 400 | 2 | ランチャー（ndf self install が入れる cli/ のパッケージと entry パッケージを使う）、片付け（install と uninstall が片付けを呼ぶ） | 4 |  |
+| 自分の導入 | Task 4 | 5214:1・5214:4・5214:5・5214:9・5214:10 | 500 | 2 | ランチャー（ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す）、片付け（install と uninstall が片付けを呼ぶ） | 4 |  |
 | 古い経路の撤去 | Task 5 | 5214:5 | 550 | 3 | 自分の導入（relay install を外す前に、代わりの ndf self install が要る） | 7 |  |
 | 案内と検査 | Task 6 | 5214:6・5214:11 | 450 | 4 | 古い経路の撤去（古い名前を持つコードが消えてから検査を 0 件にできる）、一覧（#5215。account_registry.py・cli_account.py の案内の文を両方が書き換える）、起動の選択（#5215。wrapper_launch.py・launch_target.py を両方が書き換える） | 8 |  |
 
@@ -64,7 +64,7 @@
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | ランチャー、片付け | ランチャー: 片付け、使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215）<br>片付け: ランチャー、使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | 無し |
-| 2 | 自分の導入 | 自分の導入: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | ランチャー → 自分の導入: ndf self install が入れる cli/ のパッケージと entry パッケージを使う<br>片付け → 自分の導入: install と uninstall が片付けを呼ぶ |
+| 2 | 自分の導入 | 自分の導入: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | ランチャー → 自分の導入: ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す<br>片付け → 自分の導入: install と uninstall が片付けを呼ぶ |
 | 3 | 古い経路の撤去 | 古い経路の撤去: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | 自分の導入 → 古い経路の撤去: relay install を外す前に、代わりの ndf self install が要る |
 | 4 | 案内と検査 | 案内と検査: 無し | 古い経路の撤去 → 案内と検査: 古い名前を持つコードが消えてから検査を 0 件にできる<br>一覧（#5215） → 案内と検査: account_registry.py・cli_account.py の案内の文を両方が書き換える<br>起動の選択（#5215） → 案内と検査: wrapper_launch.py・launch_target.py を両方が書き換える |
 
