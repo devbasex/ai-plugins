@@ -101,3 +101,14 @@ def test_c8_a_held_refetch_reuses_a_success_after_the_asked_time(tmp_path, monke
     host._queue_fetch(T0 + RETRY)
     host.run_jobs()
     assert host.fetcher.results() == [("work1", None)]
+
+
+def test_c8_the_first_forced_refetch_reuses_a_success_after_the_asked_time(tmp_path, monkeypatch):
+    # 最初の投入でも頼んだ時刻を渡し、投入から取得のスレッドが排他を取るまでの成功を使い回す
+    path = accounts.fetch_path(tmp_path, "work1", "g1")
+    accounts.write_fetch(path, claude_usage.Usage(five_hour=(90.0, T0 + 3600)), T0 + 3)
+    monkeypatch.setattr(accounts, "_fetch_locked", lambda f, force: (_ for _ in ()).throw(AssertionError("GET を打った")))
+    host = _Host(tmp_path, accounts.fetch_usage, ["work1"])
+    host.fetcher.put(accounts.FetchTarget(tmp_path, "work1", "g1"), T0, force=True)
+    host.run_jobs()
+    assert host.fetcher.results() == [("work1", None)]

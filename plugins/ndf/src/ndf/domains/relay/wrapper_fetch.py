@@ -49,8 +49,12 @@ class Fetcher:
     def put(self, target: accounts.FetchTarget, now: float, force: bool = False, since: Optional[float] = None) -> None:
         """取り直すアカウントをキューへ入れる（初めてならスレッドを始める）。`force` なら取り直しの間隔を待たない。
 
-        `since` は保留から入れ直す取り直しの、頼んだ時刻（その後の成功が記録にあれば GET を打たない）。
+        `since` は取り直しを頼んだ時刻（その後の成功が記録にあれば GET を打たない）。`force` で渡さなければ `now` を
+        頼んだ時刻にするので、最初の投入でも、排他を取った時点で依頼の後の成功を使い回す。保留から入れ直すときは
+        最初に頼んだ時刻を渡す。
         """
+        if force and since is None:
+            since = now
         if self.thread is None:
             self.thread = threading.Thread(target=self._work, name="ndf-relay-usage-fetch", daemon=True)
             self.thread.start()
