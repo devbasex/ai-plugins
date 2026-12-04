@@ -106,6 +106,7 @@ flowchart LR
 - どれか 1 つの源でも `enabledPlugins` のそのキーが `false` なら、無効とする。Claude Code がその源を選ばない場合（上の源が方針の項目を持つ場合）も無効とし、起動しない側に倒す
 - `true` で有効とするのは、有効の根拠にする源として選んだ 1 つの源の、そのキーの値だけである。`first-wins` では Claude Code が選ぶ源（方針の項目を持つ最も上の源）を、`merge` では `enabledPlugins` を持つ最も上の源を選ぶ。選んだ源にそのキーが無ければ、管理の源の値は使わず、上の一覧の 2〜4 のファイル（ローカルのプロジェクト・プロジェクト・ユーザー）で決める
 - `merge` で、上の源の `enabledPlugins` が別のプラグインだけを持つときに、Claude Code が下の源の値を項目ごとに組み合わせるかは、Claude Code の説明に書かれていない。この設計では組み合わせない側に合わせる。ずれても有効な NDF を候補から外す側で、無効な NDF を起動する側にはずれない。実装の前に実物で確かめる（「未確認のまま残ること」）
+- `merge` は Claude Code の v2.1.242 以降でだけ効く（[すべての管理の源を組み合わせる](https://code.claude.com/docs/en/managed-settings#compose-every-managed-source)）。それより前の Claude Code は `merge` を受けず、`first-wins` で源を選ぶ。そのためランチャーは、`claude` の実体のパスから Claude Code の版を読み（プロセスは起動しない）、v2.1.242 以降と確かめられたときだけ `merge` として扱う。版が古いか確かめられないときは `first-wins` として扱い、下の源の `true` を有効の根拠にしない。版の読み方は詳細設計の `claude_version` にある
 - `managedSourcesBehavior` が `first-wins`・`merge` のどちらでもない値のときは、管理者の指定を確かめられないので、どの導入も有効と扱わない。手順は詳細設計の `enabled_claude` の箇条にある
 - どれかの源のファイルがあるのに読めない（壊れている・形が分からない）ときは、管理者の指定を確かめられないので、どの導入も有効と扱わない。サーバー管理設定のキャッシュの中身の形は Claude Code の説明に書かれていないので、実装の前に実物で形を確かめ、確かめた形で読めないときも同じく有効と扱わない
 - 管理以外の設定のファイルが読めないときは、その設定が無いものとして扱う
@@ -495,6 +496,7 @@ C6 の行で、devbase でない環境で `--no-claude-function` を付けて入
 | --- | --- |
 | CPU のアーキテクチャの違うコンテナ | 共有の置き場の管理の Python は CPU のアーキテクチャごとに違う。同じアカウントグループに x86_64 と aarch64 のコンテナが混ざるかは devbase の運用で決まり、ここでは確かめられない。Python のマイナーバージョンの違いは、管理の Python を共有することで起きなくなる（決定 4）。リリース後テストで、作り直した後に動くことを見る |
 | `merge` での `enabledPlugins` の組み合わせ方 | 管理者が `managedSourcesBehavior` を `merge` にし、上の源の `enabledPlugins` が別のプラグインだけを持ち、下の源が NDF を `true` にしているとき、Claude Code が NDF を有効にするかは説明に書かれていない（[merge の組み合わせ方](https://code.claude.com/docs/en/settings-reference#managedsourcesbehavior)）。この設計は有効にしない側に合わせる（「Claude Code の有効の判定」）。実装の前に実物の Claude Code（v2.1.242 以降）で確かめ、確かめた振る舞いをテストの固定の例にする |
+| Claude Code の版の読み方 | ランチャーは `claude` の実体のパス（ネイティブの `versions/<版>`、npm の `package.json`）から版を読む。この置き方は Claude Code の説明に書かれていない。ネイティブの形は 2026-12-04 にこのコンテナで確かめた。npm の形と macOS は実装の前に確かめる。読めない形では `merge` を `first-wins` として扱うので、有効な NDF を候補から外す側にずれるだけである |
 | 起動の時間 | 非機能の条件（中央値 +10% 以内）は、実装の後に手元で測る。ランチャーと本体がそれぞれ行うファイルの読み取りとハッシュの計算（起動 1 回につき 2 回ずつ）の所要時間も未測定で、同じときに測る |
 | uv の管理の Python の置き方 | `UV_PYTHON_INSTALL_BIN=0` を渡すと、`uv tool install --managed-python` が取得した Python のファイルが `UV_PYTHON_INSTALL_DIR` の下だけに置かれることは、まだ実機で確かめていない。取り込み前の確かめ（詳細設計の「案内の書き換え」の手順 6）で、管理の Python が実際に新しく入ったことと、Python の置き場の外に Python の実行ファイルやリンクが無いことを、撤去の前に別々に見る |
 | macOS | 受け入れ条件 1〜3・5〜9 の macOS での確かめは、CI の macOS のジョブ（#5138 と同じ）で行う。ジョブが入る前は確かめられない。macOS の端末は bash をログインシェルで開くので、この設計ではログインシェルの起動ファイルにも 1 行を足す。実際に効くかはリリース後テストで見る |
