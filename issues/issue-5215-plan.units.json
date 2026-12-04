@@ -15,7 +15,8 @@
       "lines": 380,
       "criteria": [
         "5215:7",
-        "5215:8"
+        "5215:8",
+        "5215:9"
       ],
       "after": []
     },
@@ -45,6 +46,7 @@
         "plugins/ndf/src/ndf/domains/relay/account_decide.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
         "plugins/ndf/src/ndf/domains/relay/launch_inputs.py",
+        "plugins/ndf/src/ndf/domains/relay/launch_target.py",
         "plugins/ndf/tests/domains/relay/test_account_decide.py",
         "plugins/ndf/tests/domains/relay/test_wrapper_launch.py"
       ],

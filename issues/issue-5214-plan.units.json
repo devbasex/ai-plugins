@@ -203,7 +203,7 @@
         {
           "unit": "起動の選択",
           "issue": 5215,
-          "reason": "wrapper_launch.py の案内の文を両方が書き換える"
+          "reason": "wrapper_launch.py・launch_target.py を両方が書き換える"
         }
       ]
     }

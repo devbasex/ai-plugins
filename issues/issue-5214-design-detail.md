@@ -130,7 +130,7 @@ plugins/ndf/
 
 - `main`（`install`）
   - 事後条件: uv の tool に `ndf-cli` が入り、`place.rc_file` があればマーカーのある `ndf.sh` があり、表の対象のうちマーカーのあるものが無い
-  - 事前条件: `place.lock` の錠を `entry.self-lock` の秒数まで待って取る。取れなければ何も変えずに `stopped`・`busy`
+  - 事前条件: 錠のファイルの親ディレクトリ（devbase では `<dir>/.ndf`、それ以外では `<XDG_STATE_HOME か ~/.local/state>/ndf`）を `os.makedirs(parent, mode=0o700, exist_ok=True)` で作ってから、`place.lock` の錠を `entry.self-lock` の秒数まで待って取る（`signals.held` は親ディレクトリを作らないため）。取れなければ何も変えずに `stopped`・`busy`。親ディレクトリを作れなければ `stopped`・`config_broken` で、理由にそのパスを出す
   - 副作用: 錠の中で、`uv tool install --force <root>/cli`（`place.python_dir` があれば `--managed-python`）の起動・ファイルの書き込みと削除を行い、終わってから錠を解く
 - `main`（`uninstall`）
   - 事前条件と錠は `install` と同じ
@@ -140,7 +140,7 @@ plugins/ndf/
   - 副作用: 子プロセス。子の環境は呼び出し元に `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR`（`place` が None でないものだけ）を足したもの。テストはこの関数を差し替え、子のプロセスを起動しない
 - `sweep`
   - 事後条件: `remove` が真なら、表の各行について、マーカーのあるファイルが消える。`relay.root`・`relay.version` は、隣のマーカーのある `relay.py` をこの片付けで消したときだけ消え、隣の `relay.py` が無い・マーカーが無い・消せなかったときは `kept` になる。10.x のラッパーが動いている間は `era` が 10 の行を `kept` にする
-  - 残す範囲の広げ方: 表の `with`（読む・呼ぶ先の行の `id`）をたどり、`kept` にした行が読む・呼ぶ先の行も `kept` にしてから消す。`ndf-relay.sh` を残すとすべての設定ディレクトリの `shellrc` と `relay.*` を、ある設定ディレクトリの `shellrc` を残すと同じ所の `relay.*` を残す
+  - 消す順と残す範囲の広げ方: シェルが読む順（上流から下流）に 1 段ずつ処理し、各段の削除の結果を確かめてから次の段へ進む。順は `ndf-relay.sh` → 各設定ディレクトリの `shellrc` → 同じ所の `relay.py` → 同じ所の `relay.root`・`relay.version` である（`~/.local/bin` の `ndf-relay`・`ndf` は `relay.py` より前に処理する）。上流の行が `kept` になったとき（マーカーが無い・10.x のラッパーが動いている・`unlink` が失敗した）は、表の `with`（読む・呼ぶ先の行の `id`）をたどって、まだ消していない下流の行をすべて `kept` にする。`ndf-relay.sh` を残すとすべての設定ディレクトリの `shellrc` と `relay.*` を、ある設定ディレクトリの `shellrc` を残すと同じ所の `relay.*` を残す。削除の前に一括で残す範囲を決めないので、`unlink` の失敗で後から残ったファイルが呼ぶ先も消えない
   - `relay.py` を 1 つでも消したら、結果の `warnings` に、同じアカウントグループの入れ直していないほかのコンテナでは端末の `ndf`・`ndf-relay` が止まることと、各コンテナで導入の 1 行を打つことを 1 行出す
 
 ### 異常系の処理
@@ -151,7 +151,7 @@ plugins/ndf/
 | `main`（`install`） | uv が無い | uv を入れていない | `run_uv` の前 | 止める | `stopped`・`deps_missing`、理由に uv の入れ方の URL | 何も書いていない。再実行できる |
 | `run_uv` | 0 以外で終わる | ネットワーク・ビルドの失敗 | 終了コード | 呼び出し元へ返す。`main` は止め、片付けをしない | `stopped`・`deps_missing`、理由に uv の `error:` の行 | 再実行できる（`--force`） |
 | `write_rc` | 同じ名前のファイルがマーカー無しである | 利用者が置いた | 読んだ中身 | 既定値で続ける（書かない） | `items` に `kept` と理由、警告に PATH を足す 1 行 | 再実行できる |
-| `sweep` | 消せない（権限・使用中） | `OSError` | `unlink` | 既定値で続ける | `items` に `kept` と理由 | 再実行できる |
+| `sweep` | 消せない（権限・使用中） | `OSError` | `unlink` | 既定値で続ける。その行が読む・呼ぶ先の行も `kept` にする | `items` に `kept` と理由 | 再実行できる |
 | `sweep` | 登録簿が読めない | 登録簿の破損 | `account_registry` の例外 | 既定値で続ける（アカウントのディレクトリを見ない） | 警告に 1 行 | 再実行できる |
 | `launcher_hint` | `cli/src/ndf_cli/__init__.py` が読めない | 本体の壊れ | `OSError` | 既定値で続ける（None） | 無し | — |
 
@@ -196,9 +196,9 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `place_of` | 環境変数ありで置き場のパスと錠 | 環境変数が空・ディレクトリでない | — |
 | `rc_body` | 引用したパスを 1 つのリテラルとして書く | `$`・`` ` ``・`"`・`'`・空白を含むディレクトリ名 | — |
-| `main`（`install`） | 差し替えた `run_uv` の呼ばれ方（引数・`--managed-python`・置き場の環境変数）と `items` | `DEVBASE_SHELLRC_DIR` の無い環境で `ndf.sh` を書かず、`--managed-python` を付けない | uv が無い・0 以外で終わると止まり、片付けない。錠を別のスレッドが持つと `busy`（時計を差し替え、本物の時間を待たない） |
+| `main`（`install`） | 差し替えた `run_uv` の呼ばれ方（引数・`--managed-python`・置き場の環境変数）と `items`。空の導入先（`DEVBASE_SHELLRC_DIR` の下に `.ndf` が無い・`~/.local/state/ndf` が無い）から始めても、錠の親を作って進む | `DEVBASE_SHELLRC_DIR` の無い環境で `ndf.sh` を書かず、`--managed-python` を付けない | uv が無い・0 以外で終わると止まり、片付けない。錠を別のスレッドが持つと `busy`（時計を差し替え、本物の時間を待たない） |
 | `main`（`uninstall`） | 差し替えた `run_uv` に `tool uninstall ndf-cli` と `python uninstall` を渡し、`ndf.sh` を消す | 入っていなくても 0 | 錠を別のスレッドが持つと `busy` |
-| `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す | 隣に `relay.py` の無い `relay.root` は `kept` | マーカー無しを残す・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
+| `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す。上流の `unlink` だけを失敗させる（`ndf-relay.sh` の `unlink` を差し替えて `PermissionError`）と、それが読む `shellrc` と `relay.*` は消えずに `kept` になる | 隣に `relay.py` の無い `relay.root` は `kept` | マーカー無しを残す・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
 | `launcher_hint` | 中身が違うと 1 行 | 等しい・環境変数が無いと None | 読めないと None |
 
 ## 古い名前の検査
@@ -219,7 +219,12 @@ plugins/ndf/
 | `paths` | `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` |
 | `allowed_paths` | `plugins/ndf/contracts/domains/entry-legacy.json` |
 
-規則は、`ndf check` のほかの規則と同じ入力（`run.collect` が集めた作業ツリーのファイル。`__pycache__`・`.venv` などは除く）を読む。そのため、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えない。受け入れ条件 6 の `git grep` は追跡されたファイルだけを見るのに対し、この規則は作業ツリーのファイルを見る。CI はチェックアウトした追跡されたファイルだけを持つので、CI での結果は `git grep` と同じになる。手元では、追跡していないファイルに古い名前があると余分に当たるが、追跡されたファイルの見逃しは起きない。
+規則は、受け入れ条件 6 の `git grep` と同じ範囲のファイルを、Git のプロセスを起動せずに読む。`ndf check` が既に集めた入力（`run.collect`）は、プラグインの `bin/`・`hooks/` の外では決まった拡張子のファイルしか持たない。たとえば、追跡されている `plugins/ndf/skills/release/assets/slides/.npmrc` は入力に入らない（2026-12-04 に確かめた）。そのため規則は、次の 2 つを合わせて読む。
+
+1. `scope.sources` のうち、`check.paths` の下にあるファイル（本文は集めたものを使い、読み直さない）
+2. `check.paths` の下を `checks.model.walk`（`run.collect` と同じく `__pycache__`・`.venv`・`.git` などを除く）でたどって見つけた、`scope.sources` に無いファイル。UTF-8 として読めないファイルは、`git grep` がバイナリを飛ばすのと同じく飛ばす。プラグインの外（`README.md`・`.claude/skills`）は `scope.repo_files` のグロブで引く
+
+これで、`ndf check` の全規則の実行 1 回あたりに起動するプロセスは増えず、拡張子によらず `git grep` と同じファイルを見る。受け入れ条件 6 の `git grep` との違いは、追跡していないファイルも見ることだけである。CI はチェックアウトした追跡されたファイルだけを持つので、CI での結果は `git grep` と同じになる。手元では、追跡していないファイルに古い名前があると余分に当たるが、追跡されたファイルの見逃しは起きない。
 
 ### 異常系の処理
 
@@ -237,7 +242,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない | 範囲の中に古い名前を足すと 1 件 |
+| `check` | 一時のリポジトリで 0 件 | 除く箇所の中の一致は数えない・`run.collect` が集めない拡張子のファイル（`.npmrc` など）の中の一致も数える・UTF-8 で読めないファイルは飛ばす | 範囲の中に古い名前を足すと 1 件 |
 
 ## 本体の入口（`ndf --version` とランチャーの食い違いの確かめ）
 
@@ -303,9 +308,9 @@ plugins/ndf/
    ```sh
    uvx --from "git+https://github.com/devbasex/ai-plugins#subdirectory=plugins/ndf/cli" ndf self install
    ```
-3. 結果の `warnings` に「実行ファイルの置き場が PATH に無い」が出たとき（devbase でない環境）は、利用者に次のどちらかを示す。`uv tool update-shell` を打って PATH を足す（シェルの設定のファイルを書くので、利用者が選んで打つ）か、PATH を変えずに `summary` の絶対パス（`uv tool dir --bin` の下の `ndf`）で打つ。devbase では `ndf.sh` が PATH を足すので、このずれは出ない
-4. 新しいシェルで `ndf --version`（手順 3 で PATH を変えなかったときは絶対パス）を打って確かめ、`ndf relay run` で claude を起動する
+3. 環境を問わず、PATH に追加できなかったときは、結果の `summary` に出た `ndf` の絶対パスで以降の手順を打つ。PATH に追加できないのは、devbase でない環境で実行ファイルの置き場が PATH に無いとき（`warnings` に「実行ファイルの置き場が PATH に無い」が出る）と、devbase で利用者が置いたマーカーの無い `ndf.sh` があり、NDF が書かなかったとき（`items` に `ndf.sh` の `kept` が出る）である。前者では、`uv tool update-shell` を打って PATH を足す方法も示す（シェルの設定のファイルを書くので、利用者が選んで打つ）。以下の手順の `ndf` は、PATH に追加できなかったときはこの絶対パスに読み替える
+4. 新しいシェルで `ndf --version` を打って確かめ、`ndf relay run` で claude を起動する
 5. 同じアカウントグループのほかのコンテナで 11.x の端末の `ndf`・`ndf-relay` を使っていたときは、そのコンテナでも手順 2 の 1 行を打つ（片付けで共有の `relay.py` が消え、入れ直すまで止まるため）
 6. 外すときは `ndf self uninstall`
 
-手順 2 の 1 行は、`plugins/ndf/cli/` が main に入った後に実際に打って確かめ、確かめた結果を実装の PR の本文に残す（受け入れ条件 11 のリリース後テストでも打つ）。
+手順 2 の 1 行は、手順書に載せる前に、実装のブランチのパッケージを取得元にして実際に打って確かめる。実装の PR を取り込む前に、取得元を `git+https://github.com/devbasex/ai-plugins@<実装のブランチ>#subdirectory=plugins/ndf/cli` に替えた同じ 1 行を、`ndf` の無い端末（devbase のコンテナと、devbase でない環境の 2 つ）で打ち、終了コード・置いたパス・新しいシェルでの `ndf --version` を実装の PR の本文に残す。確かめられなかった環境があれば、取り込む前に PR の本文に書く。取り込んだ後は、受け入れ条件 11 のリリース後テストで main の取得元の 1 行をもう一度打つ。
