@@ -2,7 +2,7 @@
   "summary": "アカウントの保存先の排他を待つ上限",
   "seconds": 30,
   "read_by": [
-    "ndf.domains.relay.account_dir",
+    "ndf.domains.relay.account_files",
     "ndf.domains.relay.account_registry",
     "ndf.domains.relay.accounts"
   ]

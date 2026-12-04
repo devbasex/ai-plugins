@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
 
-from ndf.contracts import facts, limits
+from ndf.contracts import facts
 from ndf.domains.relay import account_files, claude_args, key_helper
 from ndf.domains.relay import account_registry as reg
 
@@ -922,7 +922,7 @@ def _prepare_once(w: _Where, launch: Launch, deadline: Optional[float]) -> Optio
     """登録の排他を取って 1 回試す。更新の排他があり待ちの上限の前なら、何も読み書きせずに None（排他を放して待つ）。"""
     try:
         with reg.locked(w.store, w.name):
-            if os.path.lexists(w.account / REFRESH_LOCK) and (deadline is None or time.monotonic() < deadline):
+            if account_files.refresh_held(w.account) and (deadline is None or time.monotonic() < deadline):
                 return None
             return _prepare_locked(w, launch)
     except reg.AccountLockTimeout:  # 排他を取れなければ起動を飛ばして次の候補へ
@@ -960,8 +960,7 @@ def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) 
     """アカウントの排他の中で、保留の更新 → 確かめ → symlink → 同期 → 権限 → 使用の届け（`starting`）の順に用意する。
 
     更新の排他（`.oauth_refresh.lock`）がある間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ちの上限は
-    更新の POST の最長（`account_files.refresh_post_max`。期限のある取得の更新も待つので真）と `claude-accounts.lock` の
-    秒の和で、超えても有れば残骸として続ける。"""
+    `account_files.refresh_hold` で、超えても有れば残骸として続ける（作られてからそれを過ぎた排他は初めから待たない）。"""
     w = _where(store, name, environ)
     deadline: Optional[float] = None
     while True:
@@ -969,7 +968,7 @@ def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) 
         if got is not None:
             return got
         if deadline is None:
-            deadline = time.monotonic() + account_files.refresh_post_max(True) + limits.seconds("claude-accounts.lock")
+            deadline = time.monotonic() + account_files.refresh_hold()
         time.sleep(0.1)
 
 

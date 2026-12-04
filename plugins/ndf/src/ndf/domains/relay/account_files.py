@@ -14,6 +14,7 @@ import json
 import os
 import secrets
 import stat
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Optional, Protocol, Union
@@ -32,6 +33,23 @@ def refresh_post_max(bounded: bool) -> float:
     縛るので 2 つ分（決定 6 の段階 5）。ラッパーの見回りの POST は往復全体を 1 つで縛る。
     """
     return limits.seconds("relay.oauth-refresh") * (2 if bounded else 1)
+
+
+def refresh_hold() -> float:
+    """更新が更新の排他を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。期限のある取得の更新も待つので真。"""
+    return refresh_post_max(True) + limits.seconds("claude-accounts.lock")
+
+
+def refresh_held(config_dir: Path) -> bool:
+    """更新の排他（`.oauth_refresh.lock`）があり、作られてから `refresh_hold` を過ぎていない（進行中でありうる）か。
+
+    作られてからその秒を過ぎた排他は残骸として待たない（起動のたびに待ちと排他の取り直しを重ねない）。読めなければ無いとする。
+    """
+    try:
+        age = time.time() - os.lstat(Path(config_dir) / REFRESH_LOCK).st_mtime
+    except OSError:  # noqa: NDF401 ファイル: 無い・読めない更新の排他は、今どおり無いとして進む
+        return False
+    return age < refresh_hold()
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）

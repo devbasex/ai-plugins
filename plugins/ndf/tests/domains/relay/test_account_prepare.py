@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
 
 from ndf.domains.relay import account_dir as ad
+from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
 from relay_children import _json
@@ -255,6 +257,18 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
             assert first and not second
         assert (w["acc"] / ad.REFRESH_LOCK).is_dir()  # 取れなかった側は消さない
     assert not (w["acc"] / ad.REFRESH_LOCK).exists()
+
+
+def test_prepare_waits_only_for_a_refresh_lock_younger_than_the_longest_refresh(tmp_path):
+    # 作られてから更新の最長（POST と保存の前の登録の排他の待ち）を過ぎた更新の排他は、残骸として待たない
+    w = _world(tmp_path)
+    lock = w["acc"] / ad.REFRESH_LOCK
+    assert not account_files.refresh_held(w["acc"])
+    lock.mkdir()
+    assert account_files.refresh_held(w["acc"])
+    old = time.time() - account_files.refresh_hold() - 1
+    os.utime(lock, (old, old))
+    assert not account_files.refresh_held(w["acc"])
 
 
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):
