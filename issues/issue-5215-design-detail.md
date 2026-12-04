@@ -23,7 +23,7 @@ plugins/ndf/
         ├── launch_inputs.py     （Inputs.excluded が取得の結果の行を受ける）
         ├── launch_target.py     （Choice.rows）
         ├── wrapper_fetch.py     （Fetcher の保留の受け渡し・_drain_fetch の保留・_queue_fetch の入れ直し）
-        └── wrapper_launch.py    （_initial・_launch_target）
+        └── wrapper_launch.py    （_initial・_launch_target・_fallback）
 ```
 
 依存の向き: この設計では、`cli_account`（一覧の前に取るため）と `wrapper_launch` が `accounts` を呼ぶようにする。`accounts` は `account_registry`・`account_decide`（`Usage` の型）を読む。`account_registry.list_rows` は `accounts` を import せず、呼び出し元が渡す関数から `Fresh` を受ける（今の `usages` の渡し方と同じ）。`account_decide` は今どおりファイルと時計を読まない。循環は無い。
@@ -32,7 +32,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/limits/relay.usage-fresh-wait.json` | 新設 | ほかのプロセスの取得の排他を待つ上限（5 秒） | — | — | — |
 | `plugins/ndf/contracts/limits/relay.usage-busy-retry.json` | 新設 | 排他を取れずに保留した取り直しを、次に試すまでの間隔（5 秒） | — | — | — |
-| `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 打った時点の使用率を取る | `claude_usage`・`limits`・`account_registry` | `accounts` | `Fresh`・`FreshRunner`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`・`fresh_deadline`・`Busy`・`LockBusy`（定数 `LOCK_BUSY`）・`HeldPending`（定数 `HELD_PENDING`）（新設。定義は「内部のデータと定数」）、`FetchGate`・`_fetch_locked`・`_credentials`・`_ready`・`_refresh`・`_refresh_begin`・`_send`・`_mark`・`write_fetch`・`fetch_usage`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 打った時点の使用率を取る | `claude_usage`・`limits`・`account_registry` | `accounts` | `Fresh`・`FreshRunner`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`・`fresh_deadline`・`Busy`・`LockBusy`（定数 `LOCK_BUSY`）・`HeldPending`（定数 `HELD_PENDING`）（新設。定義は「内部のデータと定数」）、`FetchGate`・`_fetch_locked`・`_credentials`・`_refresh_check`・`_ready`・`_refresh`・`_refresh_begin`・`_send`・`_mark`・`write_fetch`・`fetch_usage`（変更） |
 | `plugins/ndf/src/ndf/adapters/http.py` | 変更 | 送るかの判定と、ヘッダーを書き終えた後の記録を分ける | — | `RequestOptions` | `RequestOptions.on_start`・`RequestOptions.on_send`（新設）・`request_json`（変更） |
 | `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | 使用率の GET に送る直前の判定と送った後の記録を、更新の POST に送る直前の判定を渡す | `http` | `claude_usage` | `get_usage`・`refresh_oauth`（変更） |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | 取得の記録の `keys` に `failed_at` を足す | — | — | — |
@@ -40,7 +40,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | `start` の並びで取れなかった名前を最後に置く | — | `account_decide` | `Pool`・`_start`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | 一覧の前に取る | `accounts` | `cli_account` | `_acc_list`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の要求 `Choice` に、取得の結果の行を持たせる | `account_decide` | `Choice` | `Choice`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 最初のセグメントの前に取り、起動の直前の確かめに取得の結果を渡す | `accounts` | `Launching`（今のクラス） | `_initial`・`_launch_target`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 最初のセグメントの前に取り、起動の直前の確かめに取得の結果を渡す | `accounts` | `Launching`（今のクラス） | `_initial`・`_launch_target`・`_fallback`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/launch_inputs.py` | 変更 | 上限の判定に、渡された取得の結果の行を使う | — | `Inputs` | `excluded`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 対話の端末で、最初のセグメントの使用率の取得が返るまで割り込みの信号を残す | `wrapper` | `relay.cli` | `_run`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` | 変更 | 排他を取れなかった取り直しを保留し、間隔を置いて見回りで入れ直す | `accounts` | `Fetcher`（今のクラス） | `Fetcher`・`FetchSteps._drain_fetch`・`FetchSteps._queue_fetch`（変更） |
@@ -165,7 +165,7 @@ plugins/ndf/
 | `fresh_rows` | 取れた名前の `row` だけが残る | 取れた名前が 0 件 | — |
 | `_mark`・`write_fetch` | `error` を書くと `failed_at` が同じ時刻で入る・成功で両方が None | `error=None` で `failed_at` も None | — |
 | `_refresh`・`refresh_oauth` | 12 秒の前に POST を始めた更新は保存まで進む | 予約の後に時計を 12 秒の後へ進めると、偽の転送は要求の本文（リフレッシュトークン）を受け取らず、予約が放され、認証ファイルも保留も変わらない。`refresh_oauth` が受け取る `on_start` は拒むときに文字列 `skipped` を返す | `halt` の後に予約済みの更新が POST を始めようとすると同じく拒まれ、偽の転送は本文を受け取らない |
-| `fetch_fresh_all`（中断） | 差し替えた `runner.take` が `KeyboardInterrupt` を出すと、POST を始めた偽の更新の保存を待ってから投げ直す | 差し替えた `runner.start` が 2 件目の起動で、差し替えた時計で締切の後の `wait_started` の最中に、それぞれ `KeyboardInterrupt` を出しても、同じく `halt` して保存を待ってから投げ直す・予約だけの偽の更新が準備で止まっていても待たずに投げ直す・待つ間に 2 回目の `KeyboardInterrupt` が来ても保存を待つ・1 行は 1 回だけ | 中断の後に始まろうとした GET・予約・POST・書き戻しが拒まれる・リフレッシュトークンの期限が切れたアカウントの更新を予約した後に `KeyboardInterrupt` を出すと、`needs_relogin` を書かずに投げ直し、登録が変わらない |
+| `fetch_fresh_all`（中断） | 差し替えた `runner.take` が `KeyboardInterrupt` を出すと、POST を始めた偽の更新の保存を待ってから投げ直す | 次の (a) と (b) のどちらで `KeyboardInterrupt` を出しても、同じく `halt` して保存を待ってから投げ直す。(a) 差し替えた `runner.start` が 2 件目の起動で出す。(b) 差し替えた時計で締切を過ぎた後の `wait_started` の最中に出す。予約だけの偽の更新が準備で止まっていても、待たずに投げ直す。待つ間に 2 回目の `KeyboardInterrupt` が来ても保存を待ち、標準エラーの 1 行（認証の保存を待っていること）は 1 回だけ出る | 中断の後に始まろうとした GET・予約・POST・書き戻しが拒まれる・リフレッシュトークンの期限が切れたアカウントの更新を予約した後に `KeyboardInterrupt` を出すと、`needs_relogin` を書かずに投げ直し、登録が変わらない |
 | `_ready`・`_credentials`・`_refresh_check` | 期限のあるゲートで保留があると、`begin_write` を通してから書き戻し、`end_write` を呼ぶ | 保留が無いと `begin_write` を呼ばない・期限の無いゲートでは今どおり | `refresh_until` の後は書き戻さず `HELD_PENDING`。`_credentials` は `None`（`stale`。記録を書かない）、`_refresh_check` は `skipped`（POST も認証ファイルの書き込みもしない）で、どちらも一般の誤りにならない・期限のあるゲートで、リフレッシュトークンの期限切れを予約の後に見つけ、その時点で `begin_write` が偽（12 秒の後か `halt` の後）なら `needs_relogin` を書かずに `skipped`、真なら書いて `end_write` を呼ぶ |
 | `get_usage` | `before_send` の拒否で、理由を返す | 接続の後に `on_start` が `stopped` を返すと `(-1, Usage(error="stopped"))` で、`IndexError` にならない | — |
 | `relay.cli._run` | 対話の端末で、`ISIG` を残した raw にし、差し替えた `Wrapper` が取得の後に渡された関数を呼ぶと `ISIG` を外す | 端末でないときは今どおり | — |

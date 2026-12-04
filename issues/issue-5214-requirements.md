@@ -45,11 +45,11 @@ devbase のコンテナでは、ホームディレクトリ（`~`）がコンテ
 | `~/.local/bin/ndf`・`~/.local/bin/ndf-relay` | 消える |
 | uv tool の既定の保存先（`~/.local/share/uv/tools`・`~/.local/bin`） | 消える |
 
-これまで、消えたエントリポイントを置き直すのは SessionStart の hook の `restore_entries`（#4535 で足した処理）だけだった。そのため、claude を 1 度起動するまで、端末・tmux・Codex からは `ndf` を打てない。端末のシェルの PATH に入っていて残る bin は、利用者の dotfiles の `<DEVBASE_SHELLRC_DIR>/.dotfiles/bin` だけである。devbase は、環境変数 `DEVBASE_SHELLRC_DIR` が指すディレクトリ（以下、シェルの設定のディレクトリ）の `*.sh` を毎回のシェルで読む仕組みを持つ。
+これまで、消えたエントリポイントを置き直すのは SessionStart の hook の `restore_entries`（#4535 で足した処理）だけだった。そのため、これまでは、claude を 1 度起動するまで、端末・tmux・Codex からは `ndf` を打てなかった。端末のシェルの PATH に入っていて作り直しの後も残る bin は、今は利用者の dotfiles の `<DEVBASE_SHELLRC_DIR>/.dotfiles/bin` だけである。devbase は、環境変数 `DEVBASE_SHELLRC_DIR` が指すディレクトリ（以下、シェルの設定のディレクトリ）の `*.sh` を毎回のシェルで読む仕組みを持つ。
 
 ### 10.x の残り
 
-devbase のこのコンテナには、10.x の `/ndf:install-wrapper` が置いた `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` が残る。これが `claude` 関数を定義し、今の 11.x の `relay.py` を呼んでいる。`uninstall` は `relay.version` を消さない（`install.py:243-254`）。
+devbase のこのコンテナには、10.x の `/ndf:install-wrapper` が置いた `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` が残る。これが `claude` 関数を定義し、今の 11.x の `relay.py` を呼んでいる。これまでの `ndf relay uninstall` は `relay.version` を消さなかった（`install.py:243-254`）。
 
 ## 何を足すか・変えるか
 
@@ -228,12 +228,13 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 ```text
 常に行う       … 導入と片付けが置いた・消したパスを画面に出す。シェルの設定を変える前に、変えるパスと中身を画面に出す
 確認してから行う … シェルの設定（シェルの設定のディレクトリのファイル・rc のファイルの 1 行・claude 関数）を書く・消すこと（C6。利用者が打った導入・撤去のコマンドを確認とする。--dry-run で先に見られ、--no-claude-function で関数を置かずに入れられる。仕組みは設計承認ゲートとリリース承認ゲートで人が見る）
-行わない       … NDF のマーカーの無いファイルを消す・書き換える。NDF が置いたと確かめられない実行ファイルを上書きする。NDF が入れたと記録していない Python を消す（devbase では、導入が `ndf` を動かす Python を uv で共有の置き場へ入れ、入れたものを記録する。撤去が消すのは、その記録にある Python だけである）。git の URL から入れる。PyPI などへの公開
+行わない       … NDF のマーカーの無いファイルを消す・書き換える。NDF が置いたと確かめられない実行ファイルを上書きする。NDF が入れたと記録していない Python を消す。git の URL から入れる。PyPI などへの公開
+               （補足: devbase では、導入が `ndf` を動かす Python を uv で共有の置き場（シェルの設定のディレクトリの下）へ入れ、入れたものを記録する。撤去が消すのは、その記録にある Python だけである）
 ```
 
 ## 未決
 
-- uv tool の保存先を devbase で残す手段（uv の環境変数 `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` を残る保存先へ向けるか、devbase のシェルの設定のディレクトリで PATH を足すか、ほかの手段か）。設計で、ほかのツールの入れ方を調べて決める
+- uv tool の保存先を devbase で残す手段（uv の環境変数 `UV_TOOL_DIR`・`UV_TOOL_BIN_DIR` を残る保存先へ向けるか、devbase のシェルの設定のディレクトリで PATH を足すか、ほかの手段か）。設計で、ほかのツールの入れ方を調べて決める（設計で決めた: 設計文書の決定 4。シェルの設定のディレクトリの下へ入れ、`ndf.sh` で PATH を足す）
 - 端末の `ndf` が、Claude Code のプラグインの更新にどう追従するか（入れ直しを案内するか、導入されたプラグインルートを毎回探すか）。受け入れ条件 3 の 2 つの結果のどちらを採るかは設計で決める
 - `ndf relay install` / `uninstall` / `status` のサブコマンドを残すか、片付けの手段へ置き換えるか
 
