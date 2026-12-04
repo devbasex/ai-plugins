@@ -59,7 +59,7 @@ devbase のこのコンテナには、10.x の `/ndf:install-wrapper` が置い�
 | 入れ方 | `ndf relay install` が `relay.py` とエントリポイントを置く | uv の一般的な入れ方（`uv tool install`）で `ndf` が入る |
 | コンテナの作り直しの後 | claude を起動するまで `ndf` が無い | 作り直した直後の新しいシェルで `ndf` が打てる |
 | ほかのコンテナとの関係 | 共有の `~/.claude` に、コンテナごとに違うパス（`relay.root`）を書き合う | 共有の保存先に、コンテナごとに違うパスを書かない |
-| 片付け | 無い（`uninstall` は `relay.version` を残す） | 置いてある `relay.py`・`relay.root`・`relay.version`・`ndf-relay` と、それを呼ぶ 10.x の残りを消す手段がある |
+| 片付け | 無い（`uninstall` は `relay.version` を残す） | 置いてある `relay.py`・`ndf-relay` と、それを呼ぶ 10.x の残りを消す手段がある。`relay.root`・`relay.version` は消さずに残し、手で消す案内を出す |
 
 ## 今の利用者への影響と互換
 
@@ -150,7 +150,8 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 - [ ] 4. 前提: devbase のコンテナで導入の手順を終えた
       操作: コンテナを作り直し、claude を起動せずに新しい端末のシェルで `ndf --version` を打つ
       結果: 終了コード 0 でバージョンを出す
-- [ ] 5. 導入は `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かない。導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py`・`relay.root`・`relay.version` が無く、PATH に `ndf-relay` が無い
+- [ ] 5. 導入は `relay.py`・`relay.root`・`relay.version`・`ndf-relay` を置かない。~~導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py`・`relay.root`・`relay.version` が無く、PATH に `ndf-relay` が無い~~ → 導入の後、`<CLAUDE_CONFIG_DIR か ~/.claude>/ndf/` に `relay.py` が無く、PATH に `ndf-relay` が無い。この課題より前の NDF が置いた `relay.root`・`relay.version` が残っていれば、導入は消さずに、残したことと手で消す案内を出す
+      （変更 2026-12-04、設計のレビューの指摘による。`relay.root`・`relay.version` はマーカーを持たず、NDF が書いたままか利用者が書き換えたかを見分けられない。自動で消すと、利用者が手で書き換えた中身を、導入や撤去を打っただけで失わせる。今の NDF はこの 2 つを読まないので、残しても動きは変わらない。そこで、導入の後に無いことを求めず、残して案内することにした）
 - [ ] 6. ~~`git grep -n -E 'relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay' -- plugins/ndf/src plugins/ndf/skills plugins/ndf/hooks plugins/ndf/contracts plugins/ndf/agents README.md .claude/skills` が 0 件である（片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む）~~ → `plugins/ndf/src`・`plugins/ndf/skills`・`plugins/ndf/hooks`・`plugins/ndf/contracts`・`plugins/ndf/agents`・`README.md`・`.claude/skills` の下の通常のファイルに、正規表現 `relay\.py|relay\.root|relay\.version|ndf-relay run|bin/ndf-relay` に当たる箇所が 0 件である。シンボリックリンクは、その先を読まない。走査から除くディレクトリ（`__pycache__`・`.venv`・`.pytest_cache`・`.git`・`.ruff_cache`）の下も見ない。片付けの手段が消す対象として名前を持つ箇所を除く。除く箇所は設計で決めて一覧にし、検査はその一覧を読む
       （変更 2026-12-04、4 回目のレビューの指摘による。元の文の `git grep` は、シンボリックリンクについてリンク先の本文ではなくリンクのパスの文字列を探し、走査から除くディレクトリの下の追跡されたファイルも探す。この課題で足す CI の検査はシンボリックリンクを読まず、そのディレクトリへ降りないので、検査と条件が見るファイルを同じにするため、範囲を文で書き直した。2026-12-04 の時点では、範囲の中に追跡されたシンボリックリンクも、そのディレクトリの下の追跡されたファイルも無いので、0 件になる箇所は変わらない）
 - [ ] 7. ~~前提: 受け入れ条件 5 より前の導入で置いた `relay.py`・`relay.root`・`relay.version`・`~/.local/bin/ndf-relay`・`~/.local/bin/ndf`（NDF のマーカーのあるもの）と、10.x の `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` がある~~ → 前提: この課題を入れる前の NDF（11.2 まで）の `ndf relay install` か SessionStart が置いた `relay.py`・`relay.root`・`relay.version`・`~/.local/bin/ndf-relay`・`~/.local/bin/ndf`（NDF のマーカーのあるもの）と、10.x の `/ndf:install-wrapper` が置いた `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` がある
@@ -188,7 +189,7 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 | 対象 | 影響 |
 | --- | --- |
 | 公開インタフェース | 変わる。`ndf-relay` のエントリポイントが無くなる。`ndf relay install` / `uninstall` / `status` の中身か名前が変わる。`uv tool install` で入れられる実行ファイル `ndf` を持つパッケージができる（置き場は設計で決める） |
-| データ | 利用者の環境の `~/.claude/ndf/relay.*` と `~/.local/bin/ndf-relay`・10.x の `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` を、片付けの手段が消す |
+| データ | 利用者の環境の `~/.claude/ndf/relay.py` と `~/.local/bin/ndf-relay`・10.x の `<DEVBASE_SHELLRC_DIR>/ndf-relay.sh` を、片付けの手段が消す。`~/.claude/ndf/relay.root`・`relay.version` は消さず、手で消す案内を出す |
 | 既存の振る舞い | Claude Code のセッションの中の `ndf`（プラグインの `bin/ndf`）は変わらない。SessionStart がエントリポイントを置き直す必要が無くなる（置き直す処理 `restore_entries` を消すかは、対象範囲のとおり設計で決める） |
 | 利用者のローカル環境 | 導入がシェルの設定を書く（PATH と `claude` 関数。devbase でない環境では rc のファイルに 1 行を足す。受け入れ条件 10・12。共通原則 C6。設計承認ゲートで見る） |
 | 同時に動く変更 | 別のスプリントの #5138（macOS で中継を動かす）が `relay/cli.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。#5138 はまだ実装に入っていない。どちらが先に入っても、後の側がマージで衝突を解く |
@@ -203,7 +204,7 @@ devbase のコンテナ（Linux）。`~/.claude` はアカウントグループ�
 | 導入 | 端末で打つ `ndf` を入れる操作（`ndf self install` と、それを呼ぶ導入の手順）。この文書では、入れてあるプラグインを「導入」と呼ばず、「導入済みのプラグイン」と書く |
 | 導入済みのプラグイン | Claude Code か Codex に入れてある NDF のプラグイン。1 つのマシンに複数あることがあり（スコープ・マーケットプレイス・バージョンごと）、それぞれがプラグインルートを持つ |
 | ランチャー | 端末で打つ `ndf` の実体。`uv tool install` で入れる小さなプログラムで、起動のたびに有効な導入済みのプラグインを探し、そのプラグインの `bin/ndf` を呼ぶだけで、ファイルを書かない。プラグインのディレクトリの `cli/src/ndf_cli/__init__.py` にある |
-| マーカー | NDF が置いたファイルに NDF が書く、決まった文のコメントの行（例: `relay.py` の `# 中継の複製（ndf relay install が置いた）`）。片付けは、NDF が置いたファイルかを、原則としてそのファイル自身のこの行で見分ける。名前が同じでもこの行の無いファイルは、利用者が置いたものとして消さない。例外は、中身が 1 行だけでこの行を持たない `relay.root` と `relay.version` である。この 2 つは、次の 2 つがそろうときだけ消す。1 つ目は、同じディレクトリに、この行があって中身が NDF の配った形と同じ `relay.py` があることである。2 つ目は、自身の中身が NDF の書いた形のままであることである（`relay.root` はプラグインのディレクトリのパス 1 行、`relay.version` はバージョンの番号 1 行）。利用者が書き換えて形が違えば消さない。片付けはこの 2 つを `relay.py` より先に消す。途中で止まっても `relay.py` が残るので、打ち直せば同じ判定で残りを消せる |
+| マーカー | NDF が置いたファイルに NDF が書く、決まった文のコメントの行（例: `relay.py` の `# 中継の複製（ndf relay install が置いた）`）。片付けは、NDF が置いたファイルかを、原則としてそのファイル自身のこの行で見分ける。名前が同じでもこの行の無いファイルは、利用者が置いたものとして消さない。この行を持たない `relay.root` と `relay.version` も、片付けは消さない。この 2 つは中身が 1 行だけで、NDF が書いたままか、利用者が書き換えたかを見分ける手がかりが無いためである。片付けは、残したことと、中身を確かめて不要なら手で消す案内を出す |
 
 ## ドメインイベント
 
