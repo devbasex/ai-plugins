@@ -2094,7 +2094,7 @@
     {
       "term": "MVV に反する指摘",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。Mission・Vision・Value に反するものも、必ず人の承認が要る操作に当たるものも修正担当へ渡り、直るまで収束を止める",
+      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。Mission・Vision・Value に反するものも、必ず人の承認が要る操作に当たるものも修正担当へ渡る。修正担当が直すか理由を添えて見送るまで、収束を止める",
       "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
     },
     {

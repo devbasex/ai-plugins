@@ -295,7 +295,7 @@ def test_issue_4090_5_redline_is_handed_to_the_fixer_after_starting_over(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
     """空の状態ディレクトリから始め直しても、必ず人の承認が要る操作に当たる指摘と MVV の項目に反する指摘は、スレッドから判定ごと
-    戻り、修正担当へ渡って直るまで収束しない。"""
+    戻り、修正担当へ渡る。直すか理由を添えて見送るまで収束しない。"""
     _push_base(repos, text=REDLINE_BODY)
     held = {"text": REDLINE, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
     value = {**MAJOR, "severity": "minor", "mvv": "Value 1", "path": "doc.md"}
