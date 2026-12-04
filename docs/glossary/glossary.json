@@ -2094,7 +2094,7 @@
     {
       "term": "MVV に反する指摘",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV の Mission・Vision・Value に反するか、必ず人の承認が要る操作（P<番号>・C<番号>）に当たるもの（指摘の基準 5）。修正担当へ渡す条件は、出典の文書の「残す指摘の線引き」にある。必ず人の承認が要る操作に当たる指摘を修正担当が見送ったときの扱いは、plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md の「必ず人の承認が要る操作の見送り」にある",
+      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。Mission・Vision・Value に反するものも、必ず人の承認が要る操作に当たるものも修正担当へ渡る。修正担当が直すか理由を添えて見送るまで、収束を止める",
       "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
     },
     {

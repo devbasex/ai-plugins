@@ -351,18 +351,6 @@ def _decide(journal: journal_mod.FindingJournal, outcome: str, mvv: str | None =
     journal.apply_fix([{"id": "r1-1", "outcome": outcome, "reason": "反しない"}], (), round_no, mvv=mvv)
 
 
-@pytest.mark.parametrize("defer", ["not_applicable", "filed", None])
-def test_deferring_an_approval_required_finding_always_needs_the_user(defer: str | None) -> None:
-    """必ず人の承認が要る操作に当たる指摘の見送りは、修正担当の区分によらず `needs_user` にする（承認ゲートが人へ問う）。
-    Value などと同時に挙げられても、その操作の項目を残す。ほかの MVV の項目の見送りは区分をそのまま残す。"""
-    journal = _entered(_named("A", "Value 1"), _named("A", "P1"), _named("B", "Value 5"))
-    told = {} if defer is None else {"defer": defer}
-    items = [{"id": f, "outcome": fin.SKIPPED, "reason": "反しない", **told} for f in ("r1-1", "r1-2")]
-    journal.apply_fix(items, (), 1, mvv=V11)
-    assert (journal.rows["r1-1"]["mvv"], journal.rows["r1-1"]["defer"]) == ("P1", "needs_user")
-    assert journal.rows["r1-2"].get("defer") == defer
-
-
 def test_mvv_finding_is_held_at_a_blocking_severity_with_the_one_before() -> None:
     """MVV の項目に反する指摘は、軽い重さでも修正担当へ渡す重さに固定し、固定する前の重さと判定した MVV の識別子を残す。"""
     journal = journal_mod.FindingJournal()

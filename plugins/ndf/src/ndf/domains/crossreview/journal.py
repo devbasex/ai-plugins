@@ -31,7 +31,7 @@ from ndf.domains.crossreview.raised_decide import (
 )
 from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, UNPINNED
 from ndf.domains.records import jsonl
-from ndf.domains.records.mvv_decide import BY_HANDED, DEFER_NEEDS_USER, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
+from ndf.domains.records.mvv_decide import BY_HANDED, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
 
 
 # --- ジャーナル -------------------------------------------------------------------------------
@@ -159,10 +159,10 @@ def _unclassify(row: dict[str, Any]) -> None:
 
 
 def _classify(row: dict[str, Any], item: dict[str, Any], named: str, items: Sequence[str], mvv: Optional[str]) -> None:
-    """相手役が `item` で挙げた MVV の項目 `named` を指摘 `row` に残す。前に残した項目と今回の項目のうち、必ず人の承認が要る操作
-    （`criteria_decide.approval_item`）を先に、次に `items`（MVV の項目）の順で先のものを残す（見送りを承認ゲートの保留にするため）。"""
+    """相手役が `item` で挙げた MVV の項目 `named` を指摘 `row` に残す。前に残した項目と今回の項目のうち、`items`（MVV の項目）の
+    順で先のものを残す。"""
     held = {named, row.get(MVV)}
-    found = sorted((i for i in items if i in held), key=lambda i: not criteria_decide.approval_item(i))
+    found = [i for i in items if i in held]
     severity = criteria_decide.severity_of(row.get("severity"))
     pinned = [criteria_decide.at_least_blocking(s) for s in (severity, criteria_decide.severity_of(item.get("severity")))]
     row.setdefault(UNPINNED, severity)
@@ -281,7 +281,7 @@ def _merged_parking(row: Mapping[str, Any], found: Collection[str]) -> Optional[
     if leftover_decide.FROM_UNKNOWN not in found:
         return leftover_decide.PARKED_BASE
     protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
-    return None if protected or criteria_decide.approval_item(_text(row.get(MVV))) else leftover_decide.PARKED_UNKNOWN
+    return None if protected else leftover_decide.PARKED_UNKNOWN
 
 
 class FindingJournal:
@@ -549,8 +549,7 @@ class FindingJournal:
     def park_merged(self, fids: Sequence[str], where: Callable[[Mapping[str, Any]], str]) -> list[str]:
         """直前の `enter` で出た指摘 `fids` のうち、出し直しのどの位置も PR の変更を指さない未解決の指摘に `parked` を付け、
         その id を返す（#4850 の決定 8）。`where` は指摘の位置の帰属（`leftover_decide` の FROM_*）。帰属を判定できない指摘のうち
-        保護の種類を持つもの（`criteria_decide.protect_kinds`）と必ず人の承認が要る操作に当たるものは残さない（残すと次の工程への
-        進行を止められず、承認ゲートの保留にも届かない）。"""
+        保護の種類を持つもの（`criteria_decide.protect_kinds`）は残さない（残すと次の工程への進行を止められない）。"""
         parked: list[str] = []
         for fid in fids:
             row = self.rows[fid]
@@ -750,8 +749,7 @@ class FindingJournal:
     ) -> list[dict[str, Any]]:
         """修正の結果の指摘ごとの終わり方をマージし、決めた（直した・見送った）件を返す。足すべき内容は新しい行にする。
         `mvv` は修正担当を起動したときの MVV の識別子（分からなければ None）で、見送りに残す。見送りの区分（`defer`）は知っている
-        値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。必ず人の承認が要る
-        操作（P<番号>・C<番号>）に当たる指摘の見送りは、修正担当の区分によらず `needs_user` にして承認ゲートの保留にする。
+        値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
 
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
         送り直した後に直したへ戻るためである（#4109）。"""
@@ -776,10 +774,7 @@ class FindingJournal:
             row.pop(REVIEW_DEFER, None)
             if item["outcome"] == fin.SKIPPED and mvv is not None:
                 row[SKIPPED_MVV] = mvv
-            if item["outcome"] == fin.SKIPPED and criteria_decide.approval_item(_text(row.get(MVV))):
-                # 必ず人の承認が要る操作の見送りは、修正担当の区分によらず承認ゲートの保留にする（人の承認を省かない）
-                row[REVIEW_DEFER] = DEFER_NEEDS_USER
-            elif item["outcome"] == fin.SKIPPED and item.get(REVIEW_DEFER) in DEFERS:
+            if item["outcome"] == fin.SKIPPED and item.get(REVIEW_DEFER) in DEFERS:
                 row[REVIEW_DEFER] = item[REVIEW_DEFER]
             # 直した時刻は、別の状態ディレクトリが記録した見送りとの前後を照らすために残す（#3959）
             row.pop(REVIEW_FIXED_AT, None)

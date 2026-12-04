@@ -43,8 +43,6 @@ PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
 RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
-# 必ず人の承認が要る操作の番号（`P1`・`C7`。MVV の項目の `Value 5`・`Vision` と見分ける）
-_APPROVAL = re.compile(r"[A-Z][0-9]+")
 
 
 class ReviewDeclInvalid(ValueError):
@@ -276,12 +274,6 @@ def mvv_item(value: object, items: Sequence[str]) -> Optional[str]:
     """相手役が指摘の `mvv` に書いた MVV の項目（例: `Value 5`）。前後の空白を除き、`items` に無ければ None。"""
     item = value.strip() if isinstance(value, str) else None
     return item if item in items else None
-
-
-def approval_item(item: Optional[str]) -> bool:
-    """MVV の項目（`mvv_item` の値）が、必ず人の承認が要る操作（P<番号>・C<番号>）か。その指摘は修正担当へ渡るが、見送りは
-    承認ゲートの保留にする（修正担当の判断で人の承認を省かない）。"""
-    return item is not None and _APPROVAL.fullmatch(item) is not None
 
 
 def _mvv_lines(who: str, mvv: Optional[Snapshot]) -> list[str]:
