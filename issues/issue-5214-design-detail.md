@@ -57,7 +57,7 @@ plugins/ndf/
 | `plugins/ndf/bin/ndf` | 変更 | 使った uv のパスを `NDF_UV_BIN` で渡す | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/install.py` | 削除 | — | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `install`・`uninstall`・`status` の引数と振り分けを外す | — | `relay.cli` | `_install_run`・`_do_install`・`_emit_installed`・`_status_items`（削除） |
-| `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 置き換えの一時ファイルに、元の所有グループを付けられるようにする | — | `relay.signals` | `replace_text`（引数 `gid: int \| None = None` を足す。渡すと、一時ファイルを作った直後、権限を変えて本文を書く前に `os.fchown(fd, -1, gid)` を呼ぶ。失敗したら一時ファイルを消して例外を投げ、元のファイルを変えない。渡さない呼び手は今のまま） |
+| `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 置き換えの一時ファイルに、元の所有グループを付けられるようにする | — | `relay.signals` | `replace_text`（引数 `gid: int \| None = None` を足す。これまでの `replace_text` は一時ファイルの名前を `.<名前>.<pid>.tmp` の固定の規則で決め、`O_TRUNC` で開くので、そのパスに既にあるファイルやリンクの先を切り詰めうる。`gid` を渡す経路では、一時ファイルを `tempfile.mkstemp(dir=<置き換える先と同じディレクトリ>, prefix=".<名前>.", suffix=".tmp")` で作る。`mkstemp` は乱数の名前を `O_CREAT \| O_EXCL` で排他的に新しく作り（既にあれば別の名前で作り直し、既存のファイルやシンボリックリンクを開かない）、権限は `0600` で始まる。作った直後、本文を書く前に、その `fd` に `os.fchown(fd, -1, gid)` と `os.fchmod(fd, mode)` を行う。どこかで失敗したら一時ファイルを消して例外を投げ、元のファイルを変えない。`gid` を渡さない呼び手は今のまま） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 大きな版上げで止まるときに、`relay.root` の向け直しをやめ、止まった旨の 1 行だけを出す | — | `Wrapper` | `_stop_for_major`（変更） |
 | `plugins/ndf/src/ndf/domains/hooks/main.py` | 変更 | SessionStart の向け直しを外す | — | — | `_follow_relay`（削除）・`_session_start`（変更） |
 | `plugins/ndf/src/ndf/identity.py` | 変更 | 古い名前を書いた説明の文を直す | — | — | — |
