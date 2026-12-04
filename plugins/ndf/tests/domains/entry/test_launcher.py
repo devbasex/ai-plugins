@@ -264,12 +264,12 @@ def test_pick_and_version_key(ndf_cli, tmp_path):
     assert ndf_cli.pick([]) is None
     trial = make_root(tmp_path / "trial", "11.10.0")  # 版上げ前の試用は同じ版番号を持ちうる
     assert ndf_cli.pick([new, trial]) == new
-    assert ndf_cli.pick([new, trial], prefer=lambda: trial) == trial  # 入れ元を同じ版の中で選ぶ
-    assert ndf_cli.pick([old, trial], prefer=lambda: old) == trial  # 版が小さければ選ばない
+    assert ndf_cli.pick([new, trial], prefer=lambda: trial) == trial  # 入れ元を同じバージョンの中で選ぶ
+    assert ndf_cli.pick([old, trial], prefer=lambda: old) == trial  # バージョンが小さければ選ばない
     assert ndf_cli.pick([new, trial], prefer=lambda: None) == new  # 入れ元が分からなければ先のもの
 
     def never():
-        raise AssertionError("同じ版が並ばないときは入れ元を求めない")
+        raise AssertionError("同じバージョンが並ばないときは入れ元を求めない")
 
     assert ndf_cli.pick([old, new], prefer=never) == new
 
@@ -406,3 +406,107 @@ def test_shared_config_and_two_plugin_roots_reproduction(ndf_cli, world, monkeyp
         (hidden / "bin" / "ndf").chmod(stat.S_IMODE(0o755))
     # ランチャーは共有の設定ディレクトリに何も書かない（コンテナごとのパスを書かない）
     assert before == {p: p.read_bytes() for p in config.rglob("*") if p.is_file()}
+
+
+TOP_MERGE = {"managedSourcesBehavior": "merge", "permissions": {}}
+LOWER_TRUE = {"enabledPlugins": {KEY: True}}
+
+
+@pytest.mark.parametrize(
+    ("top", "expected"),
+    [
+        (TOP_MERGE, True),
+        ({"managedSourcesBehavior": "unknown-value", "permissions": {}}, False),  # 知らない値
+        ({"permissions": {}}, False),  # 無い（既定の first-wins）
+        ({"managedSourcesBehavior": "first-wins", "permissions": {}}, False),
+    ],
+)
+def test_merge_only_by_managed_sources_behavior(ndf_cli, top, expected):
+    """merge で、方針の項目を持つ最も上の源に項目が無く、下の源だけが true のときだけ真。enabled_claude はどれも偽。"""
+    sources = [top, {}, LOWER_TRUE]
+    assert ndf_cli.enabled_claude(KEY, [{}], sources) is False
+    assert ndf_cli.merge_only(KEY, [{}], sources) is expected
+
+
+def test_merge_only_other_conditions(ndf_cli):
+    assert ndf_cli.merge_only(KEY, [{}], None) is False  # 管理の源のどれかが読めない
+    assert ndf_cli.merge_only(KEY, [{"enabledPlugins": {KEY: False}}], [TOP_MERGE, {}, LOWER_TRUE]) is False  # 利用者の false
+    lower_false = {"enabledPlugins": {KEY: False}, "permissions": {}}
+    assert ndf_cli.merge_only(KEY, [{}], [TOP_MERGE, lower_false, LOWER_TRUE]) is False  # 管理の源の false
+    top_has_key = {**TOP_MERGE, "enabledPlugins": {KEY: True}}
+    assert ndf_cli.merge_only(KEY, [{}], [top_has_key, {}, {}]) is False  # 上の源に項目がある（ふつうの有効）
+    assert ndf_cli.merge_only(KEY, [{}], [TOP_MERGE, {}, {"permissions": {}}]) is False  # 下の源にも true が無い
+    assert ndf_cli.merge_only(KEY, [{}], [{"managedSourcesBehavior": "merge"}, {}, {}]) is False  # 方針の項目を持つ源が無い
+    # managedSourcesBehavior だけを持つ源から merge を読み、方針の項目を持つ源はその下（MDM）として選ぶ
+    sources = [{"managedSourcesBehavior": "merge"}, {"permissions": {}}, LOWER_TRUE]
+    assert ndf_cli.merge_only(KEY, [{}], sources) is True
+    # 方針の項目を持つ最も上の源が managedSourcesBehavior を持たなければ、下の源の merge は読まない
+    sources = [{"permissions": {}}, {"managedSourcesBehavior": "merge", "permissions": {}}, LOWER_TRUE]
+    assert ndf_cli.merge_only(KEY, [{}], sources) is False
+
+
+def test_managed_sources_keep_behavior_and_policy_items(ndf_cli, tmp_path):
+    """MDM と管理のファイルの源も、enabledPlugins 以外の項目（managedSourcesBehavior・方針の項目）を残す。"""
+    managed = tmp_path / "managed-settings.json"
+    managed.write_text(json.dumps({"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}))
+    plist = tmp_path / "mdm.plist"
+    plist.write_bytes(plistlib.dumps({"permissions": {"allow": []}}))
+    _, mdm, file = ndf_cli.managed_sources(tmp_path / "none.json", [plist], [managed])
+    assert mdm == {"permissions": {"allow": []}}
+    assert file == {"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}
+    # managedSourcesBehavior だけを持つ源は方針の項目を持たないので、有効の根拠にする源に選ばない
+    managed.write_text(json.dumps({"managedSourcesBehavior": "merge"}))
+    sources = ndf_cli.managed_sources(tmp_path / "none.json", [], [managed])
+    assert ndf_cli.enabled_claude(KEY, [{"enabledPlugins": {KEY: True}}], sources) is True
+
+
+def merge_world(ndf_cli, tmp: Path, config: Path, keys: dict[str, Path], monkeypatch) -> None:
+    """管理者が merge にし、優先の低い管理設定（管理のファイル）だけが keys を true にした状態。"""
+    (config / "plugins").mkdir(parents=True, exist_ok=True)
+    plugins = {key: [{"scope": "user", "installPath": str(root)}] for key, root in keys.items()}
+    (config / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": plugins}))
+    (config / "remote-settings.json").write_text(json.dumps(TOP_MERGE))
+    managed = tmp / "managed"
+    managed.mkdir()
+    (managed / "managed-settings.json").write_text(json.dumps({"enabledPlugins": dict.fromkeys(keys, True)}))
+    monkeypatch.setattr(ndf_cli, "_default_managed", lambda: managed)
+
+
+def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
+    tmp, config, project, _, env = world
+    keys = {"ndf@a": make_root(tmp / "a", "11.2.2"), "ndf@b": make_root(tmp / "b", "11.2.2")}
+    merge_world(ndf_cli, tmp, config, keys, monkeypatch)
+    monkeypatch.chdir(project)
+    assert ndf_cli.main(["x"], env) == 3
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2 and all("managedSourcesBehavior" in line and "merge" in line for line in lines)
+    assert '"ndf@a": true' in lines[0] and '"ndf@b": true' in lines[1]
+    assert str(config / "settings.json") in lines[0]
+    assert not any("見つからない" in line for line in lines)  # 未導入の 1 行は出さない
+
+
+def test_main_skips_merge_only_key_without_runnable_bin(ndf_cli, world, monkeypatch, capsys):
+    """共有の記録にほかのコンテナのパスしか無いキー（bin/ndf がここに無い）には、設定を変えれば起動できると案内しない。"""
+    tmp, config, project, _, env = world
+    merge_world(ndf_cli, tmp, config, {KEY: tmp / "elsewhere"}, monkeypatch)
+    monkeypatch.chdir(project)
+    assert ndf_cli.main(["x"], env) == 3
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "見つからない" in err and "managedSourcesBehavior" not in err
+
+
+def test_main_does_not_call_merge_only_when_a_candidate_exists(ndf_cli, world, monkeypatch):
+    tmp, config, project, _, env = world
+    root = make_root(tmp / "r1", "11.2.2")
+    merge_world(ndf_cli, tmp, config, {KEY: root}, monkeypatch)
+    settings(config / "settings.json", True)
+
+    def never(*_):
+        raise AssertionError("候補があるときは merge_only を呼ばない")
+
+    monkeypatch.setattr(ndf_cli, "merge_only", never)
+    calls = []
+    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.chdir(project)
+    ndf_cli.main(["x"], env)
+    assert calls[0][0] == str(root / "bin" / "ndf")

@@ -77,11 +77,11 @@ def origin(module: Path) -> Path | None:
     """このランチャーの入れ元のプラグインルート（実体のパス）。`module` はリンクをたどる前の自分のファイルの絶対パス。
 
     uv のリンク方式（`UV_LINK_MODE=symlink`）で入れると、`site-packages` の中のファイルは wheel のキャッシュへのリンクになる。
-    入れ元の記録は `site-packages` に置かれるので、リンクをたどる前の置き場から探す。
+    入れ元の記録は `site-packages` に置かれるので、リンクをたどる前の保存先から探す。
 
     プラグインのディレクトリから直に打ったときは `<ルート>/cli/src/ndf_cli/__init__.py` の `<ルート>`。
     `uv tool install` で入れたときは、uv が残す `ndf_cli-*.dist-info/direct_url.json` の `file://<ルート>/cli` の `<ルート>`。
-    どちらの入口でも同じ導入を選ぶため、初めて入れたときに選んだルートが、入れた後も選ばれる。分からなければ None。
+    どちらのエントリポイントでも同じ導入を選ぶため、初めて入れたときに選んだルートが、入れた後も選ばれる。分からなければ None。
     """
     package = module.parent
     if package.parent.name == "src" and package.parent.parent.name == "cli":
@@ -116,6 +116,31 @@ def _plugins_flags(source: Mapping[str, Any]) -> Mapping[str, Any]:
     return flags if isinstance(flags, dict) else {}
 
 
+# 源の扱いを決めるキー。これだけを持つ源は方針の項目を持たない
+_SOURCE_KEYS = ("managedSourcesBehavior", "wslInheritsWindowsSettings")
+
+
+def _has_policy(source: Mapping[str, Any]) -> bool:
+    return any(k not in _SOURCE_KEYS for k in source)
+
+
+def _policy_top(sources: Sequence[Mapping[str, Any]]) -> int | None:
+    """方針の項目を 1 つでも持つ最も上の源の位置（Claude Code が既定の first-wins で選ぶ源）。無ければ None。"""
+    return next((i for i, source in enumerate(sources) if _has_policy(source)), None)
+
+
+def _overlay(loaded: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """優先の高いものが前の並びを 1 つの源に重ねる。項目は前の値を残し、enabledPlugins はキーごとに重ねる。"""
+    merged: dict[str, Any] = {}
+    flags: dict[str, Any] = {}
+    for source in loaded:
+        merged = {**source, **merged}
+        flags = {**_plugins_flags(source), **flags}
+    if any("enabledPlugins" in source for source in loaded):
+        merged["enabledPlugins"] = flags
+    return merged
+
+
 def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) -> list[Mapping[str, Any]] | None:
     """Claude Code の管理の 3 つの源（サーバー管理設定のキャッシュ・MDM の plist・管理の設定のファイル）を上から順に返す。
 
@@ -128,8 +153,7 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
         if loaded is None:
             return None
         remote_source = loaded
-    mdm_flags: dict[str, Any] = {}
-    mdm_found = False
+    mdm_loaded: list[Mapping[str, Any]] = []
     for path in mdm:
         if not path.exists():
             continue
@@ -140,21 +164,16 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
             return None
         if not isinstance(loaded, dict):
             return None
-        mdm_found = True
-        mdm_flags = {**_plugins_flags(loaded), **mdm_flags}
-    mdm_source: dict[str, Any] = {"enabledPlugins": mdm_flags} if mdm_found else {}
-    file_flags: dict[str, Any] = {}
-    file_found = False
+        mdm_loaded.append(loaded)
+    file_loaded: list[Mapping[str, Any]] = []
     for path in managed:  # 優先の高いものが前。前の値を残す
         if not path.exists():
             continue
         loaded = _json_dict(path)
         if loaded is None:
             return None
-        file_found = True
-        file_flags = {**_plugins_flags(loaded), **file_flags}
-    file_source: dict[str, Any] = {"enabledPlugins": file_flags} if file_found else {}
-    return [remote_source, mdm_source, file_source]
+        file_loaded.append(loaded)
+    return [remote_source, _overlay(mdm_loaded), _overlay(file_loaded)]
 
 
 def enabled_claude(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]] | None) -> bool:
@@ -166,14 +185,34 @@ def enabled_claude(key: str, settings: Sequence[Mapping[str, Any]], sources: Seq
         return False
     if any(_plugins_flags(source).get(key) is False for source in sources):
         return False
-    top = next((source for source in sources if source), None)
-    if top is not None and key in _plugins_flags(top):
-        return _plugins_flags(top)[key] is True
+    top = _policy_top(sources)
+    if top is not None and key in _plugins_flags(sources[top]):
+        return _plugins_flags(sources[top])[key] is True
     for source in settings:
         flags = _plugins_flags(source)
         if key in flags:
             return flags[key] is True
     return False
+
+
+def merge_only(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]] | None) -> bool:
+    """`enabled_claude` が外したキーについて、外した理由が管理の源の `merge` の組み合わせ方だけか。
+
+    `managedSourcesBehavior` が `merge` で、どこにも `false` が無く、方針の項目を持つ最も上の源に `key` が無く、
+    それより下の管理の源だけが `true` にしているときに真。候補が 0 件で止まるときの案内にだけ使う。
+    """
+    if sources is None:
+        return False
+    # managedSourcesBehavior は、この項目か方針の項目を持つ最も上の源からだけ読まれる
+    behavior = next((s for s in sources if "managedSourcesBehavior" in s or _has_policy(s)), {})
+    if behavior.get("managedSourcesBehavior") != "merge":
+        return False
+    if any(_plugins_flags(source).get(key) is False for source in (*sources, *settings)):
+        return False
+    top = _policy_top(sources)
+    if top is None or key in _plugins_flags(sources[top]):
+        return False
+    return any(_plugins_flags(source).get(key) is True for source in sources[top + 1 :])
 
 
 def _toml_dict(path: Path) -> dict[str, Any] | None:
@@ -281,16 +320,13 @@ def _codex_dir(environ: Mapping[str, str]) -> Path:
     return Path(environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
-def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm: Sequence[Path]) -> list[Path]:
-    config = _claude_dir(environ)
-    record = _json_dict(config / "plugins" / "installed_plugins.json")
+def _claude_installs(environ: Mapping[str, str], cwd: Path) -> dict[str, list[Path]]:
+    """導入の記録の `ndf@` のキーごとに、スコープが `cwd` に当てはまる導入のパス。"""
+    record = _json_dict(_claude_dir(environ) / "plugins" / "installed_plugins.json")
     plugins = record.get("plugins") if record else None
     if not isinstance(plugins, dict):
-        return []
-    found: list[Path] = []
-    # 設定は当てはまる NDF の導入が初めて出たときに用意し、すべての導入の判定で使い回す。
-    # 管理の源は判定のたびに要るので一度に読み、管理以外の設定は管理の源で決まらないときに優先の順で読む
-    loaded: tuple[_Lazy, list[Mapping[str, Any]] | None] | None = None
+        return {}
+    found: dict[str, list[Path]] = {}
     for key, entries in plugins.items():
         if not (isinstance(key, str) and key.startswith(f"{PLUGIN_NAME}@") and isinstance(entries, list)):
             continue
@@ -302,20 +338,46 @@ def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, mdm
             applies = item.get("scope") in ("user", "managed") or (
                 isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents)
             )
-            if not applies:
-                continue
-            if loaded is None:
-                project = project_of(cwd)
-                extras = sorted(
-                    (p for p in (managed / "managed-settings.d").glob("*.json") if not p.name.startswith(".")),
-                    key=lambda p: p.name,
-                    reverse=True,
-                )
-                files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
-                loaded = (_Lazy(files), managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"]))
-            if enabled_claude(key, *loaded):
-                found.append(Path(item["installPath"]))
+            if applies:
+                found.setdefault(key, []).append(Path(item["installPath"]))
     return found
+
+
+def _claude_inputs(
+    environ: Mapping[str, str], cwd: Path, managed: Path | None, mdm: Sequence[Path] | None
+) -> tuple[_Lazy, list[Mapping[str, Any]] | None]:
+    """`enabled_claude`・`merge_only` に渡す設定の並びと管理の源。すべてのキーの判定で使い回す。
+
+    管理の源は判定のたびに要るので一度に読み、管理以外の設定は管理の源で決まらないときに優先の順で読む。
+    """
+    config = _claude_dir(environ)
+    managed = _default_managed() if managed is None else managed
+    mdm = _default_mdm(environ) if mdm is None else mdm
+    project = project_of(cwd)
+    extras = sorted(
+        (p for p in (managed / "managed-settings.d").glob("*.json") if not p.name.startswith(".")),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
+    return _Lazy(files), managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"])
+
+
+def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path | None, mdm: Sequence[Path] | None) -> list[Path]:
+    installs = _claude_installs(environ, cwd)
+    if not installs:  # 当てはまる NDF の導入が無ければ、設定をどれも読まない
+        return []
+    loaded = _claude_inputs(environ, cwd, managed, mdm)
+    return [path for key, paths in installs.items() if enabled_claude(key, *loaded) for path in paths]
+
+
+def _merge_only_keys(environ: Mapping[str, str], cwd: Path) -> list[str]:
+    """候補が 0 件のとき、`merge` の組み合わせ方だけで外したキー。このコンテナから起動できる導入を持つキーに限る。"""
+    installs = {key: paths for key, paths in _claude_installs(environ, cwd).items() if pick(paths) is not None}
+    if not installs:
+        return []
+    loaded = _claude_inputs(environ, cwd, None, None)
+    return [key for key in installs if merge_only(key, *loaded)]
 
 
 def _codex_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, system: Path) -> list[Path]:
@@ -346,9 +408,7 @@ def candidates(
     codex_system: Path | None = None,
 ) -> list[Path]:
     """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補を、実体のパスで返す。重なりは 1 つにする。"""
-    claude = _claude_candidates(
-        environ, cwd, _default_managed() if managed is None else managed, _default_mdm(environ) if mdm is None else mdm
-    )
+    claude = _claude_candidates(environ, cwd, managed, mdm)
     codex = _codex_candidates(
         environ,
         cwd,
@@ -361,9 +421,21 @@ def candidates(
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
-    # 同じバージョンが並ぶときは入れ元を選ぶ（試用の版から入れたとき、入れる前も後も同じ導入へ渡すため）
-    chosen = pick(candidates(environ, Path.cwd()), prefer=lambda: origin(Path(os.path.abspath(__file__))))
+    # 同じバージョンが並ぶときは入れ元を選ぶ（試用のバージョンから入れたとき、入れる前も後も同じ導入へ渡すため）
+    cwd = Path.cwd()
+    chosen = pick(candidates(environ, cwd), prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
+        keys = _merge_only_keys(environ, cwd)
+        for key in keys:
+            print(
+                f"ndf: 導入済みの NDF（{key}）は、管理設定の managedSourcesBehavior が merge で、優先の低い管理設定だけが有効にしている。"
+                "端末の ndf は、最も優先される管理設定か利用者の設定で有効と確かめられたものだけを起動する。"
+                f'{_claude_dir(environ) / "settings.json"} の enabledPlugins に "{key}": true を足すか、'
+                "管理者に最も優先される管理設定で有効にするよう頼む",
+                file=sys.stderr,
+            )
+        if keys:
+            return PRECONDITION
         searched = f"{_claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{_codex_dir(environ) / 'plugins' / 'cache'}"
         print(
             f"ndf: 導入済みの NDF のプラグインが見つからない（{searched}）。"
