@@ -1,6 +1,6 @@
 # ndf コマンド: uv で入れた 1 つのコマンドが、作り直しの後もほかのコンテナと取り合わずに動く（#5214）
 
-これまで、devbase のコンテナを作り直すと `ndf` が消え、エントリポイントは `ndf` と `ndf-relay` の 2 つあり、共有の `~/.claude` に書くプラグインルートの向き先（`relay.root`）をコンテナどうしが書き換え合っていた。この設計では、`ndf` を標準ライブラリだけの小さなランチャーのパッケージ（`plugins/ndf/cli/`）にして `uv tool install` で入れ、ランチャーは起動のたびに導入済みのプラグインを探して、その `bin/ndf` を呼ぶ。devbase では、作り直しても残るシェルの設定のディレクトリの下へ入れ、`ndf self install` がその置き場と PATH の設定と古いエントリポイントの片付けを 1 回で行う。採らなかった案は「決定の記録」に、ほかのツールの入れ方の調査は末尾の「外部の調査」にある。
+これまで、devbase のコンテナを作り直すと `ndf` が消え、エントリポイントは `ndf` と `ndf-relay` の 2 つあり、共有の `~/.claude` に書くプラグインルートの向き先（`relay.root`）をコンテナどうしが書き換え合っていた。この設計では、`ndf` を標準ライブラリだけの小さなランチャーのパッケージ（`plugins/ndf/cli/`）にして `uv tool install` で入れ、ランチャーは起動のたびに導入済みのプラグインを探して、その `bin/ndf` を呼ぶ。devbase では、作り直しても残るシェルの設定のディレクトリの下へ入れ、`ndf self install` がその置き場と PATH の設定と古いエントリポイントの片付けを 1 回で行う。あわせて、利用者が打つ `claude` を `ndf relay run` へ渡す `claude` 関数を、シェルの設定のファイル `ndf.sh` に置く（devbase でない環境にも置く）。採らなかった案は「決定の記録」に、ほかのツールの入れ方の調査は末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -46,23 +46,24 @@ flowchart LR
   L -->|exec| B["最も新しいプラグインルート/bin/ndf"]
   U["/ndf:install-wrapper"] --> SI["ndf self install"]
   SI -->|uv tool install --force| L
-  SI -->|devbase だけ| RC["<シェルの設定のディレクトリ>/ndf.sh<br/>（PATH を足す 1 行）"]
+  SI -->|シェルの設定| RC["ndf.sh（PATH と claude 関数）<br/>devbase: シェルの設定のディレクトリ<br/>それ以外: ~/.config/ndf と rc の 1 行"]
   SI -->|片付け| OLD["relay.py・relay.root・relay.version<br/>ndf-relay・10.x のシェルの設定"]
 ```
 
 - この設計では、利用者が打つ `ndf` は uv の tool として入れたランチャー 1 つになる。ランチャーは何も書かず、起動のたびに導入済みのプラグインを探して、その `bin/ndf` を同じ引数で exec する。プラグインを更新すれば、次の起動から新しいバージョンが動く
-- この設計では、サブコマンド `ndf self` を新しく作る。`ndf self install` は、uv のツールの置き場を決めて `uv tool install` を打ち、devbase ではシェルの設定のファイルを 1 つ置き、古いエントリポイントを片付け、置いたパスと消したパスを出す。`ndf self uninstall` はランチャーと導入時に作成した PATH 設定を削除し、古いエントリポイントが残っていれば片付ける
-- この設計では、`ndf self install`・`uninstall` は何かを変える前に、変えるパスと、置くシェルの設定の中身を標準エラーへ出す。`--dry-run` を付けると、出すだけで何も変えない。利用者が導入のコマンドを打つこと（Claude Code の中では `/ndf:install-wrapper` を頼むこと）を同意とし、対話の確認は求めない
-- この設計では、`ndf self install` は、置き場の `ndf` が無いか NDF のものと確かめられたときだけ上書きする。`ndf self uninstall` は、NDF が入れたと記録した Python だけを消す
+- この設計では、サブコマンド `ndf self` を新しく作る。`ndf self install` は、uv のツールの置き場を決めて `uv tool install` を打ち、シェルの設定のファイル `ndf.sh` を 1 つ置き、古いエントリポイントを片付け、置いたパスと消したパスを出す。`ndf.sh` は、devbase ではシェルの設定のディレクトリに置き、それ以外では `<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh` に置いて、利用者のシェルの rc のファイルにそれを読む 1 行を足す。`ndf self uninstall` はランチャーと `ndf.sh` と rc の 1 行を消し、古いエントリポイントが残っていれば片付ける
+- この設計では、`ndf.sh` に、利用者が打つ `claude` を `ndf relay run` へ渡す `claude` 関数を置く。development-workflow の手順は「利用者が `claude` と打つとラッパーが挟まる」ことを前提にしているためである。導入のときに `--no-claude-function` を付けると関数を置かない（決定 11）
+- この設計では、`ndf self install`・`uninstall` は何かを変える前に、変えるパスと行う操作と、置くファイルと消すファイルの中身を標準エラーへ出す。`--dry-run` を付けると、出すだけで何も変えない。利用者が導入のコマンドを打つこと（Claude Code の中では `/ndf:install-wrapper` を頼むこと）を同意とし、対話の確認は求めない
+- この設計では、`ndf self install` は、置き場の `ndf` が無いか NDF のものと確かめられたときだけ上書きする。`ndf self uninstall` は、uv が消す実行ファイルがどれも NDF のものと確かめられたときだけ uv の撤去を打ち、NDF が入れたと記録した Python だけを消す
 - この設計では古いエントリポイント（`relay.py`・`relay.root`・`relay.version`・`ndf-relay`）の設置を廃止し、SessionStart とラッパーによる更新も廃止する。共有の `~/.claude` にはコンテナごとに違うパスを書かなくなるため、取り合いが起きなくなる
-- この設計では、`ndf relay run` が中継の起動の唯一の打ち方になる。`/ndf:install-wrapper` は、「`ndf` を入れる → `ndf relay run` で起動する」を 1 つの手順として持つように書き直す
+- この設計では、中継の起動のコマンドは `ndf relay run` だけになり、利用者が端末で打つ `claude` は `ndf.sh` の `claude` 関数が `ndf relay run` へ渡す。`/ndf:install-wrapper` は、「`ndf` と `claude` 関数を入れる → `claude`（か `ndf relay run`）で起動する」を 1 つの手順として持つように書き直す
 
 ## 構成要素
 
 | 要素 | 責務 |
 | --- | --- |
 | ランチャー（`plugins/ndf/cli/`。パッケージ `ndf-cli`・モジュール `ndf_cli`。新設） | 標準ライブラリだけで、有効にされた導入済みのプラグインルートを探し、その `bin/ndf` を exec する。自分のモジュールのファイルの SHA-256 を環境変数 `NDF_LAUNCHER_DIGEST` で子へ渡す。何もファイルを書かない |
-| 自分の導入（`src/ndf/domains/entry/`。サブコマンド `ndf self`。新設） | `install`・`uninstall`・`status`。uv のツールの置き場の決定・置き場の `ndf` の持ち主の確かめ・変える前の表示（`--dry-run`）・`uv tool install` と `uv tool uninstall` の起動・NDF が入れた Python の記録と撤去・シェルの設定のファイルの設置と撤去・古いエントリポイントの片付け |
+| 自分の導入（`src/ndf/domains/entry/`。サブコマンド `ndf self`。新設） | `install`・`uninstall`・`status`。uv のツールの置き場の決定・入れ元のプラグインが有効な導入かの確かめ・置き場の `ndf` と uv が撤去で消す実行ファイルの持ち主の確かめ・変える前の表示（`--dry-run`）・`uv tool install` と `uv tool uninstall` の起動・NDF が入れた Python の記録と撤去・シェルの設定のファイル `ndf.sh`（PATH と `claude` 関数）と rc の 1 行の設置と撤去・古いエントリポイントの片付け |
 | 古いエントリポイントの表（`contracts/domains/entry-legacy.json`。新設） | 片付けが消す名前・置き場・マーカーと、検査が除く箇所の一覧。古い名前を持つのはこの表とそれを読むテストだけにする |
 | 古い名前の検査（`ndf check` の規則 `legacy-entry`。新設） | 受け入れ条件 6 の範囲の通常のファイル（シンボリックリンクと走査から除くディレクトリの下を除く）を、表の除く箇所を除いて確かめる |
 | ランチャーの食い違いの確かめ（`src/ndf/cli.py` のサブコマンドの振り分けの前。新設） | `NDF_LAUNCHER_DIGEST` を読んだ直後に自分のプロセスの環境から外し、その値がプラグインの `cli/` のランチャーのファイルの SHA-256 と違えば、入れ直しの 1 行を標準エラーへ出す。外すので、子のプロセス（claude・tmux・hook・AI のコマンド）の中の `ndf` は 1 行を出さない |
@@ -79,12 +80,25 @@ flowchart LR
 
 | 順 | 探す所 | 候補にするもの |
 | --- | --- | --- |
-| 1 | `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` | `plugins` のキーが `ndf@` で始まる行の各要素のうち、次の 2 つを両方満たすものの `installPath`。(a) `scope` が `user` か、`projectPath` が今の作業ディレクトリかその祖先である。(b) そのキー（`ndf@<マーケットプレイス>`）が、`<CLAUDE_CONFIG_DIR か ~/.claude>/settings.json` の `enabledPlugins` で `false` になっていない。プロジェクトのスコープの導入は、さらに `<projectPath>/.claude/settings.json`・`settings.local.json` の `enabledPlugins` で `false` になっていない |
-| 2 | `<CODEX_HOME か ~/.codex>/config.toml` と `<CODEX_HOME か ~/.codex>/plugins/cache/<マーケットプレイス>/ndf/*/` | `config.toml` の `[plugins."ndf@<マーケットプレイス>"]` の `enabled` が `true` のマーケットプレイスについてだけ、そのキャッシュのディレクトリ。`config.toml` が無い・読めない・表が無いマーケットプレイスは候補にしない |
+| 1 | `<CLAUDE_CONFIG_DIR か ~/.claude>/plugins/installed_plugins.json` | `plugins` のキーが `ndf@` で始まる行の各要素のうち、次の 2 つを両方満たすものの `installPath`。(a) `scope` が `user` か、`projectPath` が今の作業ディレクトリかその祖先である。(b) そのキー（`ndf@<マーケットプレイス>`）が、下の「Claude Code の有効の判定」で有効である。スコープによらず、ユーザーのスコープの導入にもプロジェクトの設定と管理の設定を当てる |
+| 2 | `<CODEX_HOME か ~/.codex>/config.toml` と `<CODEX_HOME か ~/.codex>/plugins/cache/<マーケットプレイス>/ndf/*/` | 下の「Codex の有効の判定」で `enabled` が `true` のマーケットプレイスについてだけ、そのキャッシュのディレクトリ。どの設定にも表が無いマーケットプレイスは候補にしない |
+
+**今のプロジェクト**は、今の作業ディレクトリから上へたどって最初に `.git` を持つディレクトリ（無ければ今の作業ディレクトリ）である。ランチャーは Git のプロセスを起動せず、ディレクトリの有無だけを見る。
+
+**Claude Code の有効の判定**: 次の設定のファイルを上から順に読み、`enabledPlugins` にそのキーを持つ最初のファイルの値で決める。どれにも無ければ有効とする（Claude Code は `enabledPlugins` に無い導入済みのプラグインを有効として扱う）。順は Claude Code の設定の優先の順（管理の設定 → ローカルのプロジェクト → プロジェクト → ユーザー）に倣う。
+
+1. 管理の設定（Linux は `/etc/claude-code/managed-settings.json`、macOS は `/Library/Application Support/ClaudeCode/managed-settings.json`）
+2. `<今のプロジェクト>/.claude/settings.local.json`
+3. `<今のプロジェクト>/.claude/settings.json`
+4. `<CLAUDE_CONFIG_DIR か ~/.claude>/settings.json`
+
+**Codex の有効の判定**: 今のプロジェクトが、ユーザーの `config.toml` の `[projects."<今のプロジェクトの絶対パス>"]` で `trust_level = "trusted"` のときだけ、`<今のプロジェクト>/.codex/config.toml` の `[plugins."ndf@<マーケットプレイス>"]` の `enabled` を先に見る。そこに表が無ければ、ユーザーの `config.toml` の同じ表の `enabled` を見る。信頼していないプロジェクトの設定は読まない（Codex も読まない）。
+
+端末から初めて入れるとき（`<プラグインのディレクトリ>/bin/ndf self install`）も、入れ元が上の判定で選ばれる候補の 1 つであることを `ndf self install` が確かめる（「`ndf self install`」の「入れ元の確かめ」）。手順書の調べ方だけに頼らず、無効にした導入や別のプロジェクトの導入から入れることを仕組みで止めるためである。
 
 - 候補のうち `bin/ndf` が実行でき、`.claude-plugin/plugin.json` の `version` を読めるものから、バージョンの最も大きいものを選ぶ。バージョンは数の組で比べ、読めないものは候補から外す
 - 導入の記録は `ndf@<マーケットプレイス>` ごとに行を持ち、1 つの行に複数の導入（スコープごと）を持ちうる。上の (a)・(b) を満たすものだけを候補にする。共有の記録にほかのコンテナにしか無いパスがあっても、そのパスは「`bin/ndf` が実行できない」ので外れ、自分から見える候補から選ぶ
-- 設定のファイルが読めない（壊れている）ときは、その設定が無いものとして扱う。Claude Code は `enabledPlugins` に無い導入済みのプラグインを有効として扱うので、ランチャーも同じにする。Codex は `enabled` が `true` のものだけを有効とする
+- 設定のファイルが読めない（壊れている）ときは、その設定が無いものとして扱う。Codex は `enabled` が `true` のものだけを有効とする
 - 候補が無ければ、探した所と `/ndf:install-wrapper` の案内を 1 行で標準エラーへ出し、終了コード 3（終了コードの表の `precondition`。今の `relay.py` と同じ）で終わる
 - 選んだ `bin/ndf` を `os.execve` で同じ引数のまま起動する。環境変数 `NDF_LAUNCHER_DIGEST` に自分のモジュールのファイル（`ndf_cli/__init__.py`）の SHA-256 を入れる
 
@@ -96,45 +110,69 @@ flowchart LR
 
 | 項目 | 値 |
 | --- | --- |
-| 引数 | `--dry-run`（省略可）。付けると、下の「変える前の表示」を出して、何も変えずに終わる |
-| 進め方 | 錠を取る → 置き場を決める → `.ndf` と置き場の `ndf` の持ち主を確かめる → 変える前の表示を出す → uv を起動する → NDF が入れた Python を記録する → `ndf.sh` を置く → 片付ける → 錠を解く。錠のファイルは `.ndf` の外に置くので、持ち主を確かめる前に `.ndf` の中へ何も書かない。`--dry-run` は錠を取らず、何も作らずに表示までで終わる |
-| 変える前の表示 | uv を起動する前に、これから行う変更を 1 行ずつ標準エラーへ出す。表示は、実際に変えるときと同じ判定（ファイルのマーカー・持ち主・10.x のラッパーが動いているか・残すファイルが読む先も残す規則・マーカーの無い `ndf.sh` を残す規則）で決めた操作である。入れる置き場（ツール・実行ファイル・Python）、置く `ndf.sh` のパスと中身の全文（残すときはその理由）、消す古いエントリポイントのパス、残すパスと理由を出す。消そうとしたファイルが権限などで消せないことは、表示の時点では分からないので、実際の結果は `items` で確かめる。`--dry-run` でない限り、続けてそのとおりに変える。利用者が打った導入のコマンドを同意とし、対話の確認は求めない（決定 9） |
+| 引数 | `--dry-run`（省略可）。付けると、下の「変える前の表示」を出して、何も変えずに終わる。`--no-claude-function`（省略可）。付けると、`ndf.sh` に `claude` 関数を書かない（決定 11） |
+| 進め方 | 錠を取る → 入れ元を確かめる → 置き場を決める → `.ndf` と置き場の `ndf` の持ち主を確かめる → 変える前の表示を出す → uv を起動する → NDF が入れた Python を記録する → `ndf.sh` を置き、devbase でなければ rc の 1 行を足す → 片付ける → 錠を解く。錠のファイルは `.ndf` の外に置くので、持ち主を確かめる前に `.ndf` の中へ何も書かない。`--dry-run` は錠を取らず、何も作らずに表示までで終わる |
+| 入れ元の確かめ | `<プラグインルート>`（この `ndf self install` を動かしているプラグインのディレクトリ）が、「ランチャーの探し方」の判定（有効・今の作業場所に当てはまるスコープ・`bin/ndf` が実行できる）で候補に入るかを確かめる。判定はランチャーの `candidates` をそのまま使う（本体は `<プラグインルート>/cli/src` を import の経路の先頭に足して `ndf_cli` を読む。同じ判定を本体に書き写さない）。候補に入らなければ、何も変えずに `stopped`・`precondition` で止まり、そのパスと「有効な導入ではない（無効にした・別のプロジェクトの導入）」を理由に出す。入れた後のランチャーが別のプラグインを起動する食い違いを、入れる前に止めるためである |
+| 変える前の表示 | uv を起動する前に、これから行う変更を 1 行ずつ標準エラーへ出す。表示は、実際に変えるときと同じ判定（ファイルのマーカー・持ち主・10.x のラッパーが動いているか・残すファイルが読む先も残す規則・マーカーの無い `ndf.sh` を残す規則）で決めた操作である。入れる置き場（ツール・実行ファイル・Python）、置く `ndf.sh` のパスと中身の全文、足す rc のファイルのパスと足す 1 行、消すファイル（古いエントリポイントと、置き直す前の `ndf.sh`）のパスと消す前の中身の全文、残すパスと理由を出す。消すファイルのうちシェルが読むもの（`ndf-relay.sh`・`shellrc`・`ndf.sh`）は中身を全文で出し、それ以外（`relay.py` などの NDF の部品）はパスとマーカーの行だけを出す。消そうとしたファイルが権限などで消せないことは、表示の時点では分からないので、実際の結果は `items` で確かめる。`--dry-run` でない限り、続けてそのとおりに変える。利用者が打った導入のコマンドを同意とし、対話の確認は求めない（決定 9） |
 | 置き場の `ndf` の持ち主の確かめ | uv を起動する前に、実行ファイルの置き場の `ndf` を確かめる。無い、uv の tool の `ndf-cli` が置いたもの（ツールの置き場の `ndf-cli` の環境の中を指す symlink）、古いエントリポイントの表のマーカーのある 11.x のシェルのスクリプト、のどれかなら進む。それ以外（利用者や別のパッケージが置いたもの）なら、何も変えずに `stopped`・`precondition` で止まり、そのパスと「NDF が置いたものではないので上書きしない」を理由に出す。`--force` は、この確かめを通った後にだけ付ける。devbase でない環境では、置き場を `uv tool dir`・`uv tool dir --bin` で uv に聞いてから確かめる（uv の起動が 2 回増える。導入のときだけである）（決定 10） |
-| 置き場の決め方 | 環境変数 `DEVBASE_SHELLRC_DIR` が空でなく、その値がディレクトリを指すなら、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin`、uv の管理の Python を `<そのディレクトリ>/.ndf/python` に置く。`<そのディレクトリ>/.ndf` は NDF が作り、持ち主の印 `<そのディレクトリ>/.ndf/owner.json` を置く。作るときは、印を入れた一時のディレクトリを `.ndf` の名前へ移すので、印の無い `.ndf` が途中で残らない。`.ndf` が既にあり、空なら印を置いて使う。中身があるのに印が無ければ、NDF のものではないので何も変えずに `stopped`・`precondition` で止まる。それ以外の環境は uv の既定（`uv tool dir`・`uv tool dir --bin`）のまま |
+| 置き場の決め方 | 環境変数 `DEVBASE_SHELLRC_DIR` が空でなく、その値がディレクトリを指すなら、ツールを `<そのディレクトリ>/.ndf/tools`、実行ファイルを `<そのディレクトリ>/.ndf/bin`、uv の管理の Python を `<そのディレクトリ>/.ndf/python` に置く。`<そのディレクトリ>/.ndf` は NDF が作り、持ち主の印 `<そのディレクトリ>/.ndf/owner.json` を置く。作るときは、印を入れた一時のディレクトリを `.ndf` の名前へ移すので、印の無い `.ndf` が途中で残らない。`.ndf` が既にあり、空なら印を置いて使う。中身があるのに印が無ければ、NDF のものではないので何も変えずに `stopped`・`precondition` で止まる。それ以外の環境は uv の既定（`uv tool dir`・`uv tool dir --bin`）のままで、`ndf.sh` を `<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh` に置く |
 | 打つコマンド | devbase では `uv tool install --force --managed-python <プラグインルート>/cli` を打ち、`UV_TOOL_DIR`・`UV_TOOL_BIN_DIR`・`UV_PYTHON_INSTALL_DIR` と `UV_PYTHON_INSTALL_BIN=0` を子の環境にだけ入れる。`UV_PYTHON_INSTALL_BIN=0` は、uv が管理の Python の実行ファイルを `.ndf` の外（`~/.local/bin` など）へ置かないようにするためである。それ以外では `uv tool install --force <プラグインルート>/cli`（Python の選び方は uv の既定）。`<プラグインルート>` は、この `ndf self install` を動かしている導入済みのプラグインのディレクトリ（ローカルのパス）である。uv は `NDF_UV_BIN`、無ければ PATH の `uv` |
-| NDF が入れた Python の記録 | devbase だけ。記録は `<そのディレクトリ>/.ndf/python.json` で、`installed`（NDF が入れた Python）と `pending`（記録を終えていない導入）を持つ。`installed` の各要素は、`.ndf/python` の直下のディレクトリ（uv が Python の版ごとに作る）の名前と、その実体を表す番号（デバイスと inode）の組である。`pending` は、導入の識別子・始めた時刻・uv を起動する前の一覧（`before`）を持つ。uv を起動する前に `pending` を書き、uv が成功しても失敗しても、その直後に「記録の締め」を行う。記録の締めは、今の一覧のうち `before` に無い組を `installed` に足し、`pending` を消す。uv が失敗しても締めるので、失敗の後に利用者が入れた Python を次の導入が拾うことは無い。プロセスが強制終了されて `pending` が残ったときは、次の `install` と `uninstall` が、何かを変える前に同じ記録の締めを行う。そのため、中断した導入が入れた Python も、続く撤去で消せる。利用者が前から入れていた Python は `before` にあるので、記録に入らない（決定 10） |
+| NDF が入れた Python の記録 | devbase だけ。記録は `<そのディレクトリ>/.ndf/python.json` で、`installed`（NDF が入れた Python）と `pending`（記録を終えていない導入）を持つ。`installed` の各要素は、`.ndf/python` の直下のディレクトリ（uv が Python の版ごとに作る）の名前と、その実体を表す番号（デバイスと inode）の組である。`pending` は、導入の識別子・始めた時刻・uv を起動する前の一覧（`before`）を持つ。uv を起動する前に `pending` を書き、uv が成功しても失敗しても、その直後に「記録の締め」を行う。記録の締めは、今の一覧のうち `before` に無い組を `installed` に足し、`pending` を消す。uv が失敗しても締めるので、失敗の後に利用者が入れた Python を次の導入が拾うことは無い。プロセスが強制終了されて `pending` が残ったときは、次の `install` と `uninstall` が、何かを変える前に「中断の締め」を行う。中断の締めは、今の一覧のうち `before` に無い組を `installed` には足さず、`unverified`（作り手を確かめられない Python）に足して `pending` を消す。強制終了から次の打ち直しまでの間は錠が解けていて、利用者が同じ置き場へ入れた Python と、中断した導入が入れた Python を見分けられないためである。`installed` に入るのは、同じプロセスが uv を起動して、その直後に締めた差分だけになる。`unverified` の Python は撤去で消さず、`kept` と理由（「中断した導入の後に現れた Python。NDF が入れたと確かめられないので消さない」）を出す。利用者が前から入れていた Python は `before` にあるので、どちらにも入らない（決定 10） |
 | 排他 | `install` と `uninstall` は、`.ndf` の持ち主の確かめ・uv の起動・`ndf.sh` の設置と撤去・片付けの全体を 1 つの錠（devbase では `.ndf` の外の `<そのディレクトリ>/.ndf-self.lock`、それ以外は `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock`）の中で行う。シェルは `*.sh` だけを読むので、`.ndf-self.lock` は読まれない。錠のファイルは、ほかのコンテナとの排他に使うので `uninstall` でも消さず、`kept` と理由を出す。待つ上限はコントラクト `entry.self-lock`（120 秒） |
-| シェルの設定 | devbase だけ、`<シェルの設定のディレクトリ>/ndf.sh` を置く（中身は下）。それ以外は書かず、実行ファイルの置き場が PATH に無ければ uv の案内（`uv tool update-shell`）と、PATH を変えずに打てる絶対パスを警告に載せる |
+| シェルの設定 | `ndf.sh` を置く（中身は下）。devbase では `<シェルの設定のディレクトリ>/ndf.sh` で、シェルが毎回読むので rc は書かない。それ以外では `<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh` に置き、利用者のシェルの rc のファイルにそれを読む 1 行（下の「rc の 1 行」）を足す。rc のファイルは環境変数 `SHELL` の名前で決め、`bash` なら `~/.bashrc`、`zsh` なら `<ZDOTDIR か ~>/.zshrc` である。ほかのシェルでは rc を書かず、足す 1 行を `warnings` に出して利用者に任せる。devbase でない環境で `--no-claude-function` を付け、実行ファイルの置き場が既に PATH にあれば、`ndf.sh` も rc の 1 行も書かない（書かずに済む）。PATH は新しいシェルから効くので、今のシェルのために、PATH を変えずに打てる絶対パスを `summary` に出す |
 | 片付け | 「古いエントリポイントの片付け」を通す |
-| 結果 JSON | ほかのコマンドと同じ形（`summary` は人が読む文字列、`metrics` は値、`items` は 1 行ずつの結果）で、形は新しい `contracts/schemas/io/self.result.schema.json` に書く。`items` に置いた・消した・残したパスを 1 行ずつ（`path`・`action`（`placed`・`removed`・`kept`）・`reason`）。`metrics` に、入れた `ndf` のパス（`ndf_path`）と、予告だけで変えなかったか（`dry_run`。真偽値）。`--dry-run` では、実際に打ったときに選ぶ操作を同じ `action` で出し、`metrics.dry_run` を真にする。呼び出し元は `metrics.dry_run` で予告と実行を見分ける。`summary` は、入れた `ndf` のパスか、予告であることを文で書く。`warnings` に、共有の置き場を変えたことによるほかのコンテナへの影響 |
-| 失敗 | uv が無い・`uv tool install` が 0 以外で終わった: `stopped`・`deps_missing`、理由に uv の `error:` の行。片付けは行わない。錠を上限まで待っても取れない: `stopped`・`busy`。置き場の `ndf` か `.ndf` が NDF のものと確かめられない: `stopped`・`precondition`。どちらも何も変えない |
+| 結果 JSON | ほかのコマンドと同じ形（`summary` は人が読む文字列、`metrics` は値、`items` は 1 行ずつの結果）で、形は新しい `contracts/schemas/io/self.result.schema.json` に書く。`items` に置いた・消した・残したパスを 1 行ずつ（`path`・`action`（`placed`・`removed`・`kept`）・`reason`）。`metrics` に、入れた `ndf` のパス（`ndf_path`）と、予告だけで変えなかったか（`dry_run`。真偽値）と、`ndf.sh` に `claude` 関数を置いたか（`claude_function`。真偽値）。`--dry-run` では、実際に打ったときに選ぶ操作を同じ `action` で出し、`metrics.dry_run` を真にする。呼び出し元は `metrics.dry_run` で予告と実行を見分ける。`summary` は、入れた `ndf` のパスか、予告であることを文で書く。`warnings` に、共有の置き場を変えたことによるほかのコンテナへの影響 |
+| 失敗 | uv が無い・`uv tool install` が 0 以外で終わった: `stopped`・`deps_missing`、理由に uv の `error:` の行。片付けは行わない。錠を上限まで待っても取れない: `stopped`・`busy`。置き場の `ndf` か `.ndf` が NDF のものと確かめられない・入れ元が有効な導入の候補でない: `stopped`・`precondition`。錠を取れないときと、これらを確かめられないときは、何も変えない。uv が失敗したときも、上の「NDF が入れた Python の記録」のとおり記録を締める |
 
 `install` と `uninstall` が同じ置き場で重なったときは、錠を後に取った側の操作が最終の状態を決める。どちらも、自分が錠の中で行った操作の結果だけを返す。そのため、`uninstall` が uv の環境を消した後に、先に始めた `install` が `ndf.sh` だけを置き直す（実行ファイルが無いのに PATH の設定だけが残る）状態は起きない。
 
-`ndf.sh` の中身は次のとおりである。`<quoted>` には、`DEVBASE_SHELLRC_DIR` の値（実体のパスへ解決しない）に `/.ndf/bin` を付けたパスを、`shlex.quote` でシェル用に引用したリテラルとして書く。PATH を調べる箇所と足す箇所は、同じ変数 `_ndf_bin` を二重引用符の中で展開して使う。展開の結果は再びシェルの構文として評価されないので、ディレクトリ名に `$`・`` ` ``・`"` などが含まれても、そのまま 1 つのパスとして扱われる。
+`ndf.sh` の中身は次のとおりである。`<quoted>` には、実行ファイルの置き場のパスを、`shlex.quote` でシェル用に引用したリテラルとして書く。devbase では `DEVBASE_SHELLRC_DIR` の値（実体のパスへ解決しない）に `/.ndf/bin` を付けたパス、それ以外では `uv tool dir --bin` が返したパスである。PATH を調べる箇所と足す箇所は、同じ変数 `_ndf_bin` を二重引用符の中で展開して使う。展開の結果は再びシェルの構文として評価されないので、ディレクトリ名に `$`・`` ` ``・`"` などが含まれても、そのまま 1 つのパスとして扱われる。`--no-claude-function` を付けたときは、最後の `function claude` のブロックを書かない。
 
 ```sh
-# ndf の PATH（ndf self install が置いた。ndf self uninstall で消える）
+# ndf の PATH と claude 関数（ndf self install が置いた。ndf self uninstall で消える）
 _ndf_bin=<quoted>
 case ":$PATH:" in *":$_ndf_bin:"*) ;; *) PATH="$_ndf_bin:$PATH" ;; esac
 unset _ndf_bin
+function claude {
+  if [ -z "${NDF_RELAY_DIR:-}" ] && [ -z "${CLAUDECODE:-}" ] && command -v ndf >/dev/null 2>&1; then ndf relay run "$@"
+  else command claude "$@"; fi
+}
+```
+
+`claude` 関数の振る舞いは次のとおりである（bash で、2026-12-04 に確かめた。zsh は手元に無く未確認）。
+
+| 打った所 | 動くもの | 理由 |
+| --- | --- | --- |
+| 中継の外の端末 | `ndf relay run <引数>` | 利用者の `claude` にラッパーを挟む |
+| 中継の中（ラッパーが子へ渡す `NDF_RELAY_DIR` がある） | 本物の `claude`（`command claude`） | ラッパーの中にラッパーを入れ子にしない |
+| Claude Code のセッションの Bash（`CLAUDECODE` がある） | 本物の `claude` | Claude Code はシェルの関数を Bash の環境へ写すので、AI が打つ `claude -p` などに中継を挟まない |
+| `ndf` が PATH に無い | 本物の `claude` | 入れる前や撤去の後もシェルが使える |
+
+- 関数は自分自身を呼ばない。本物を呼ぶ所は `command claude` で、`ndf relay run` は claude を子のプロセスとして PATH から起動する（シェルの関数を通らない）
+- 定義は `function claude {` の形にする。利用者が `alias claude=…` を先に定義していると、`claude() {` の形は bash の新しいシェルの起動で構文の誤りになる（2026-12-04 に bash で確かめた）。`function claude {` の形は誤りを出さず、利用者の別名が先に効く（利用者の設定を上書きしない）。`ndf.sh` を読むのは bash と zsh だけで、どちらもこの形を受ける
+- devbase で 10.x の `ndf-relay.sh` を残したとき（10.x のラッパーが動いている間）は、2 つのファイルが `claude` を定義する。シェルは名前の順（`ndf-relay.sh` → `ndf.sh`）に読むので、後の `ndf.sh` の関数が効く
+
+rc の 1 行（devbase でない環境だけ）は次のとおりである。`<quoted>` は `ndf.sh` のパスを `shlex.quote` で引用したものである。足す前に同じ行があれば足さない。rc のファイルがシンボリックリンクなら、リンクを残したまま実体のファイルの末尾へ追記する（dotfiles のリンクを壊さない）。消すときは、実体のファイルからこの 1 行だけを除いて置き換える。
+
+```sh
+[ -f <quoted> ] && . <quoted>  # ndf self install が足した（ndf self uninstall で消える）
 ```
 
 ### `ndf self uninstall`
 
 `ndf self uninstall` は、`install` が入れたものと古いエントリポイントを消す。`install` と同じ錠の中で、次の順に行う。
 
-1. devbase で `pending` が残っていれば、記録の締めを行う（中断した導入が入れた Python も消す対象に入れるため）。変える前の表示を出す。`install` と同じく、実際に消すときと同じ判定で決めた、消すパスと残すパスと理由である
-2. `uv tool uninstall ndf-cli` を `install` と同じ置き場の環境で打つ（入っていなければ飛ばす）。devbase では、`.ndf` に持ち主の印があるときだけ打つ。devbase でない環境のツールは uv の既定の置き場にあり、`.ndf` も印も無いので、印を確かめずに打つ（uv が消すのは `ndf-cli` の環境とその実行ファイルだけである）
-3. マーカーのある `ndf.sh` を消し、「古いエントリポイントの片付け」を通す
-4. devbase では、`.ndf/python.json` の `installed` にある Python のうち、今のディレクトリの実体の番号が記録と同じものだけを、NDF がそのディレクトリごと消す。消せたものを記録から外す。番号が違う（利用者が同じ名前で入れ直した）もの・記録に無いもの・記録が読めないときは消さず、`kept` と理由を出す。`uv python uninstall` は使わない。uv の撤去は名前で対象を選び、Python のディレクトリのほかに実行ファイルの置き場のリンクも消すので、NDF が持ち主を確かめていないパスに触れるためである。`install` が `UV_PYTHON_INSTALL_BIN=0` で入れるので、`.ndf` の外に消すべき Python のファイルは無い
+1. devbase で `pending` が残っていれば、中断の締めを行う（中断した導入の後に現れた Python を `unverified` に入れ、消さない）。変える前の表示を出す。`install` と同じく、実際に消すときと同じ判定で決めた、消すパスと消す前の中身（シェルが読むもの）と残すパスと理由である
+2. uv の撤去の前に、uv がその撤去で消す実行ファイルを確かめる。uv は撤去のとき、ツールの環境の導入記録（`<ツールの置き場>/ndf-cli/uv-receipt.toml` の `[tool] entrypoints` の各 `install-path`）にあるパスを、今の持ち主を確かめずに消す（2026-12-04 に uv 0.13.12 で、`install-path` の symlink を利用者のスクリプトに差し替えてから `uv tool uninstall` を打ち、そのスクリプトが消えて終了コード 0 になることを確かめた）。そのため、`install-path` のすべてが `bin_owner` で `ndf-cli`（ツールの置き場の `ndf-cli` の環境の中を指す symlink）か `absent` のときだけ、`uv tool uninstall ndf-cli` を `install` と同じ置き場の環境で打つ。1 つでも `other`（利用者か別のパッケージが置き換えた）か、導入記録が読めないときは、uv の撤去を打たず、そのパスと「NDF のものでないファイルを uv が消すので撤去しない。そのファイルを動かしてから打ち直す」を `kept` で出す。入っていなければ飛ばす。devbase では、さらに `.ndf` に持ち主の印があるときだけ打つ。devbase でない環境のツールは uv の既定の置き場にあり、`.ndf` も印も無いので、印は確かめない（導入記録の確かめは行う）
+3. マーカーのある `ndf.sh` を消し、devbase でなければ rc の 1 行を除く。「古いエントリポイントの片付け」を通す
+4. devbase では、`.ndf/python.json` の `installed` にある Python のうち、今のディレクトリの実体の番号が記録と同じものだけを、NDF がそのディレクトリごと消す。消せたものを記録から外す。番号が違う（利用者が同じ名前で入れ直した）もの・`unverified` にあるもの・記録に無いもの・記録が読めないときは消さず、`kept` と理由を出す。`uv python uninstall` は使わない。uv の撤去は名前で対象を選び、Python のディレクトリのほかに実行ファイルの置き場のリンクも消すので、NDF が持ち主を確かめていないパスに触れるためである。`install` が `UV_PYTHON_INSTALL_BIN=0` で入れるので、`.ndf` の外に消すべき Python のファイルは無い
 5. devbase で `.ndf` に持ち主の印が無ければ、手順 2〜4 のうち `.ndf` の下に触れる操作をせず、`kept` を出す。devbase でない環境では、手順 4 は無い（Python は uv の既定の置き場で利用者が管理する）
 
 devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は、同じアカウントグループのコンテナが共有している。そのため、あるコンテナで `uninstall` を打つと、ほかのコンテナの端末の `ndf` も動かなくなる。ほかのコンテナが使っているかはこのコンテナから確かめられないので、撤去は止めずに進め、結果の `warnings` に「この置き場は同じアカウントグループのコンテナが共有している。ほかのコンテナでも、入れ直すまで端末の `ndf` が動かない」を 1 行出す（古いエントリポイントの `relay.py` を消すときの警告と同じ扱い）。`--dry-run` は `install` と同じく、表示までで終わる。結果 JSON は `install` と同じ形である。
 
 ### `ndf self status`
 
-入れた `ndf` の有無とパス・`ndf.sh` の状態・残っている古いエントリポイントを出す。`ndf` の有無は `uv tool list` と置き場の実行ファイルで見る。出す形は `install` と同じ `items` で、`action` は `present`・`absent`・`leftover` である。何も変えない。
+入れた `ndf` の有無とパス・`ndf.sh` の状態（`claude` 関数の有無を含む）・rc の 1 行の有無・残っている古いエントリポイントを出す。`ndf` の有無は `uv tool list` と置き場の実行ファイルで見る。出す形は `install` と同じ `items` で、`action` は `present`・`absent`・`leftover` である。何も変えない。
 
 ### 古いエントリポイントの片付け
 
@@ -148,7 +186,7 @@ devbase の置き場（ツール・実行ファイル・Python・`ndf.sh`）は�
 
 - 設定ディレクトリは、`~/.claude`・`CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・アカウントの登録簿の各アカウントのディレクトリ（重なりは 1 つにする）である
 - マーカーの無いファイルは消さず、`kept` と理由を出す
-- devbase でない環境で、uv の実行ファイルの置き場が `~/.local/bin` のままだと、11.x の `~/.local/bin/ndf`（マーカーのあるスクリプト）は、`ndf self install` の `uv tool install --force` が `ndf-cli` のリンクで置き換える。片付けは、この置き換えたパスを古いエントリポイントとして扱わない。`removed` と「uv の ndf で置き換えた」を出し、残す範囲を広げる規則（読む・呼ぶ先も残す）の起点にもしない。置き換えた後のリンクは `relay.py` を呼ばないので、その `relay.py` は残す理由が無い。変える前の表示も、uv が置き換えることを含めて同じ結果を出す
+- devbase でない環境で、uv の実行ファイルの置き場が `~/.local/bin` のままだと、11.x の `~/.local/bin/ndf`（マーカーのあるスクリプト）は、`ndf self install` の `uv tool install --force` が `ndf-cli` のリンクで置き換える。片付けはこのパスを自分では消さず（uv が置き換える）、消す対象の古いエントリポイントとしても扱わない。結果には、このパスを `removed`、理由「uv の ndf で置き換えた」として 1 行出す。残す範囲を広げる規則（読む・呼ぶ先も残す）の起点にもしない。置き換えた後のリンクは `relay.py` を呼ばないので、その `relay.py` は残す理由が無い。変える前の表示も、uv が置き換えることを含めて同じ結果を出す
 - `relay.root`・`relay.version` は自分ではマーカーを持たない。NDF が置いたと確かめられるのは、隣にマーカーのある `relay.py` があるときだけである。隣の `relay.py` が無い・マーカーが無い・消せなかった `relay.root`・`relay.version` は、NDF が作ったと確かめられないので消さず、`kept` と理由を出す
 - 10.x のシェルの設定（`ndf-relay.sh`）・`shellrc`・`relay.py` は、この順に読む・呼ぶ 1 組として扱う。上流のファイルを残すときは、それが読む・呼ぶ下流のファイルも残す。`ndf-relay.sh` を残すときはすべての設定ディレクトリの `shellrc` と `relay.*` を残し、ある設定ディレクトリの `shellrc` を残すときは同じ所の `relay.py`・`relay.root`・`relay.version` を残す。残したファイルが消したファイルを呼んで、新しいシェルや `claude` 関数が壊れることを防ぐためである
 - 旧い NDF（10.x）のラッパーが動いている間（`registry.legacy_running`）は、10.x の対象（`shellrc`・`ndf-relay.sh`）を消さず `kept` と理由を出す。上の規則により、それらが呼ぶ `relay.py`・`relay.root`・`relay.version` も残る
@@ -165,13 +203,13 @@ sequenceDiagram
   participant L as ndf（ランチャー）
   participant B as 最新のプラグインルート/bin/ndf
   U->>S: /ndf:install-wrapper の手順
-  S->>S: 置き場の錠を取る
+  S->>S: 置き場の錠を取り、入れ元が有効な導入の候補かを確かめる
   S->>UV: uv tool install --force <root>/cli（devbase では --managed-python と置き場の環境変数）
   UV-->>S: 置いた ndf のパス
-  S->>S: devbase なら ndf.sh を置く
+  S->>S: ndf.sh（PATH と claude 関数）を置く。devbase でなければ rc に 1 行を足す
   S->>S: 古いエントリポイントを片付け、錠を解く
   S-->>U: 置いた・消した・残したパス
-  U->>L: 新しいシェルで ndf relay run
+  U->>L: 新しいシェルで claude（関数が ndf relay run へ渡す）
   L->>L: installed_plugins.json と Codex の置き場を読む
   L->>B: exec（NDF_LAUNCHER_DIGEST 付き）
 ```
@@ -192,7 +230,7 @@ sequenceDiagram
 ### 決定 2: コンテナどうしの取り合いを無くすため、向き先を書かずに起動のたびに導入の記録から探す
 
 - **質問**: ランチャーはプラグインルートをどこから知るか
-- **選んだ案**: 起動のたびに、Claude Code の導入の記録と Codex のプラグインの置き場を読む。導入の記録で読むのは `installed_plugins.json` の `ndf@*` の `installPath` である。そのうち、利用者が有効にしている取得元で、今の作業場所に当てはまる導入だけを候補にする（Claude Code の `enabledPlugins` と導入のスコープ、Codex の `config.toml` の `enabled`）。`bin/ndf` が実行できる候補のうち、バージョンの最も大きいものを選ぶ。どこにも書かない
+- **選んだ案**: 起動のたびに、Claude Code の導入の記録と Codex のプラグインの置き場を読む。導入の記録で読むのは `installed_plugins.json` の `ndf@*` の `installPath` である。そのうち、利用者が有効にしている取得元で、今の作業場所に当てはまる導入だけを候補にする（Claude Code の `enabledPlugins` を管理の設定 → プロジェクトの設定 → ユーザーの設定の順で読んだ結果と導入のスコープ、Codex の信頼済みのプロジェクトの `config.toml` とユーザーの `config.toml` の `enabled`）。`bin/ndf` が実行できる候補のうち、バージョンの最も大きいものを選ぶ。どこにも書かない
 - 採らなかった案: キャッシュにあるものをすべて候補にする（Codex は無効にしたプラグインのファイルもキャッシュに残すので、利用者が止めた版を起動しうる）
 - 採らなかった案: 今の `relay.root` のように向き先を 1 行のファイルに書く（共有の `~/.claude` にコンテナごとのパスを書き合い、要求仕様の「事象」の取り合いが残る。受け入れ条件 9 に反する）
 - 採らなかった案: 導入の時点でプラグインルートを固定してランチャーに埋める（更新に追従せず、受け入れ条件 3 を満たすには毎回の入れ直しが要る）
@@ -272,37 +310,53 @@ sequenceDiagram
 
 ### 決定 9: シェルの設定を黙って書き換えないよう、変える前にパスと中身を出し、打ったコマンドを同意とする
 
-- **質問**: `ndf self install` が `ndf.sh` を置くこと、`install`・`uninstall` が 10.x の `ndf-relay.sh` を消すことは、利用者のシェルの設定を変える（共通原則 C6）。利用者の同意をどう取るか
-- **選んだ案**: 変える前に、変えるパスと置くファイルの中身の全文を標準エラーへ出してから変える。表示する操作は、実際に変えるときと同じ判定で決める。`--dry-run` で、変えずに同じ表示だけを見られる。利用者が打った導入のコマンド（Claude Code の中では `/ndf:install-wrapper` を頼むこと）を同意とし、対話の確認は求めない。`/ndf:install-wrapper` の手順は、打つ前に「シェルの設定のディレクトリに `ndf.sh` を置き、10.x の `ndf-relay.sh` があれば消す」ことと `--dry-run` で先に見られることを利用者へ示す
+- **質問**: `ndf self install` が `ndf.sh`（PATH と `claude` 関数）を置き、devbase でない環境で rc のファイルに 1 行を足すこと、`install`・`uninstall` が 10.x の `ndf-relay.sh` と `shellrc` と前の `ndf.sh` を消し、`uninstall` が rc の 1 行を除くことは、利用者のシェルの設定を変える（共通原則 C6）。利用者の同意をどう取るか
+- **選んだ案**: 変える前に、`install` と `uninstall` のどちらでも、変えるシェルの設定のパス・行う操作（置く・足す・消す・除く）・置くか消すファイルの中身の全文（rc は足すか除く 1 行）を標準エラーへ出してから変える。表示する操作は、実際に変えるときと同じ判定で決める。`--dry-run` で、変えずに同じ表示だけを見られる。利用者が打った導入・撤去のコマンド（Claude Code の中では `/ndf:install-wrapper` を頼むこと）を同意とし、対話の確認は求めない。`/ndf:install-wrapper` の手順は、打つ前に次の 3 点を利用者へ示す。(1) `ndf.sh` を置く場所と、devbase でなければ rc の 1 行を足すこと、10.x の `ndf-relay.sh` があれば消すこと。(2) `--dry-run` で先に見られることと、`--no-claude-function` で `claude` 関数を置かずに入れられること。(3) 戻せる範囲（下の「代償」）
 - 採らなかった案: `install` の中で対話の確認を挟む（端末でない Claude Code の中では答えられず、`--yes` のような引数を足すと結局いつも付けて打つことになる。導入のコマンドを打つ以上の情報を確認で得られない）
-- 採らなかった案: 変えた後にだけパスを出す（今の設計の形。変える前に分からないので、C6 の「黙って書き換える」に当たる）
+- 採らなかった案: 変えた後にだけパスを出す（変える前に分からないので、C6 の「黙って書き換える」に当たる）
+- 採らなかった案: 消すファイルはパスだけを出す（消す `ndf-relay.sh` や前の `ndf.sh` に利用者が手を入れていても、消える中身を変える前に見られない）
 - **代償**: 対話の確認が無いので、表示を読まずに打てば、そのまま変わる。変わったものは結果の `items` に残る。戻せるものと戻せないものは次のとおりである
-  - 置いた `ndf.sh` と入れた `ndf` は、`ndf self uninstall` で消せる
-  - 消した 10.x の `ndf-relay.sh` と、古いエントリポイント（`relay.py` など）は、`ndf self uninstall` では戻らない。戻すには 10.x か 11.2 までの NDF を入れ直す
+  - 置いた `ndf.sh`（PATH と `claude` 関数）・足した rc の 1 行・入れた `ndf` は、`ndf self uninstall` で消せる
+  - 消した 10.x の `ndf-relay.sh`・`shellrc` と、古いエントリポイント（`relay.py` など）は、`ndf self uninstall` では戻らない。戻すには 10.x か 11.2 までの NDF を入れ直す。この範囲は `/ndf:install-wrapper` の手順の初めにも示す
 - 根拠: Value 1「承認をどこまで AI に任せるかは利用者が決められ、任せても「必ず人の承認が要る操作」は人の手に残る」・Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進める」（MVV バージョン 11）
 
 ### 決定 10: 利用者や別のパッケージのファイルを消さないよう、上書きと削除を NDF が置いたと確かめたものに限る
 
-- **質問**: `uv tool install --force` は置き場の同じ名前の実行ファイルを上書きし、`uv python uninstall --all` は置き場の Python をすべて消す（共通原則 C4 の戻せない操作）。どこまでを NDF が上書き・削除してよいか
-- **選んだ案**: `--force` は、置き場の `ndf` が無いか、uv の tool の `ndf-cli` が置いたものか、NDF のマーカーのある 11.x のスクリプトのときだけ付ける。それ以外なら止まり、そのパスを出す。Python は、`install` が入れる前と後の置き場を比べて増えたものだけを、ディレクトリの名前と実体の番号（デバイスと inode）の組で `.ndf/python.json` に記録する。入れる前の一覧を、導入の識別子と始めた時刻と一緒に記録へ先に書き、uv が成功しても失敗してもその直後に記録を締める。強制終了で締めが残ったときは、次の `install` と `uninstall` が最初に締める。そのため、中断した導入が入れた Python も撤去で消せ、uv の失敗の後に利用者が入れた Python を NDF のものと取り違えない。`uninstall` は、記録と実体の番号が一致するディレクトリだけを NDF が消し、`uv python uninstall` は使わない。`.ndf` は持ち主の印 `owner.json` を持ち、印の無い `.ndf` には触れない。錠のファイルは `.ndf` の外に置き、持ち主を確かめる前に `.ndf` へ書かない
+- **質問**: `uv tool install --force` は置き場の同じ名前の実行ファイルを上書きし、`uv tool uninstall` は導入記録にあるパスを今の持ち主を確かめずに消し、`uv python uninstall --all` は置き場の Python をすべて消す（共通原則 C4 の戻せない操作）。どこまでを NDF が上書き・削除してよいか
+- **選んだ案**: `--force` は、置き場の `ndf` が無いか、uv の tool の `ndf-cli` が置いたものか、NDF のマーカーのある 11.x のスクリプトのときだけ付ける。それ以外なら止まり、そのパスを出す。Python は、`install` が入れる前と後の置き場を比べて増えたものだけを、ディレクトリの名前と実体の番号（デバイスと inode）の組で `.ndf/python.json` に記録する。入れる前の一覧を、導入の識別子と始めた時刻と一緒に記録へ先に書き、uv が成功しても失敗してもその直後に同じプロセスが記録を締める。強制終了で締めが残ったときは、次の `install` と `uninstall` が最初に中断の締めを行い、そこで現れていた Python を `installed` ではなく `unverified` に入れて消さない。そのため、uv の失敗の後や強制終了の後に利用者が入れた Python を NDF のものと取り違えない。`uninstall` は、uv の導入記録の `install-path` がすべて NDF のものと確かめられたときだけ `uv tool uninstall` を打つ。`uninstall` は、記録と実体の番号が一致するディレクトリだけを NDF が消し、`uv python uninstall` は使わない。`.ndf` は持ち主の印 `owner.json` を持ち、印の無い `.ndf` には触れない。錠のファイルは `.ndf` の外に置き、持ち主を確かめる前に `.ndf` へ書かない
 - 採らなかった案: いつも `--force` で入れる（利用者が置いた `ndf` を黙って上書きする）
 - 採らなかった案: `--force` を付けない（今の版の `ndf-cli` と NDF の 11.x のスクリプトも上書きできず、入れ直しと移行ができない）
 - 採らなかった案: `uv python uninstall --all --install-dir` で置き場を丸ごと消す（その置き場に利用者が入れた Python も消える）
 - 採らなかった案: 記録にある名前を `uv python uninstall` に渡す（名前が同じでも、利用者が入れ直した別の実体を消す。uv は実行ファイルの置き場のリンクなど、NDF が確かめていないパスも消す）
 - 採らなかった案: 入れた後の一覧だけと比べる（記録を書く前に止まると、次の導入はその Python を前からあったものと扱い、NDF が入れたのに記録に入らない）
 - 採らなかった案: 入れる前の一覧を残したまま、次の導入へ引き継ぐ（uv が失敗した後に利用者が入れた Python を、次の導入が増えたものとして記録し、撤去で消す）
+- 採らなかった案: 強制終了で残った `pending` の差分も `installed` に入れる（強制終了から打ち直しまでの間は錠が解けていて、その間に利用者が入れた Python を NDF のものとして撤去で消す）
+- 採らなかった案: 導入記録を見ずに `uv tool uninstall` を打つ（利用者が `ndf` の位置へ置いたファイルを uv が消す）
+- 採らなかった案: 導入記録の `install-path` が NDF のものでないとき、NDF がツールの環境のディレクトリを自分で消す（uv の導入記録と実体が食い違い、uv の次の操作が壊れる）
 - 採らなかった案: 共有の置き場の Python は消さずに残す（`uninstall` は共有のツールの環境と実行ファイルも消すので、Python だけ残してもほかのコンテナの `ndf` は動かない。使われない Python が残り続ける）
-- **代償**: 利用者が自分で同じ名前の `ndf` を置いていると、導入は止まる。利用者がそれを動かすか消してから打ち直す。Python の記録が壊れているか、NDF が入れた後に誰かが同じ名前で入れ直していると、`uninstall` はその Python を消さずに残す（`kept` で出る）。導入のプロセスが強制終了され、次の `install` か `uninstall` より前に利用者が `.ndf/python` へ Python を入れたときだけは、その Python を NDF のものと記録しうる。`.ndf` は NDF の専用の置き場で、利用者がそこへ入れるのは `UV_PYTHON_INSTALL_DIR` を自分でそこへ向けたときだけである。devbase の置き場はアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める（`warnings` で知らせる）
+- **代償**: 利用者が自分で同じ名前の `ndf` を置いていると、導入は止まる。利用者がそれを動かすか消してから打ち直す。Python の記録が壊れているか、NDF が入れた後に誰かが同じ名前で入れ直していると、`uninstall` はその Python を消さずに残す（`kept` で出る）。導入のプロセスが強制終了されると、その導入が入れた Python も `unverified` になって撤去で残る（`kept` で出るので、利用者が見て消せる）。利用者が `ndf` の位置のファイルを置き換えていると、`uninstall` は uv の撤去を打たずに止まり、ツールの環境が残る。devbase の置き場はアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める（`warnings` で知らせる）
 - 根拠: Value 6「自動で片付けるのは NDF が自分で作ったものだけである」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）
+
+### 決定 11: 利用者が打つ `claude` にラッパーを挟み続けるため、`ndf.sh` に `claude` 関数を置く
+
+- **質問**: 10.x の `ndf-relay.sh` の `claude` 関数を片付けで消した後、利用者が端末で打つ `claude` をどう中継へ渡すか。development-workflow の手順（`relay.md` など）は「利用者が `claude` と打つとラッパーが挟まる」ことを前提にしている
+- **選んだ案**: `ndf self install` が置く `ndf.sh` に、`claude` を `ndf relay run "$@"` へ渡す関数を置く。中継の中・Claude Code のセッションの Bash・`ndf` が無いときは `command claude` で本物を呼び、関数は自分自身を呼ばない（「`ndf self install`」の `ndf.sh` の表）。devbase でない環境（macOS・普通の Linux）でも、`<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh` に置き、rc のファイルに読む 1 行を足して同じ関数を使えるようにする。関数を望まない利用者は `--no-claude-function` で置かずに入れ、`ndf self uninstall` で関数ごと消せる
+- 採らなかった案: 関数を置かず、`ndf relay run` を打つよう案内する（手順書の前提と食い違い、利用者が `claude` と打つたびにラッパーの外で起動する。中継の切り替え・承認の取り次ぎが効かない）
+- 採らなかった案: `alias claude='ndf relay run'`（別名は非対話のシェルで効かず、ラッパーが無い・`ndf` が無いときに本物へ戻す分岐を書けない）
+- 採らなかった案: PATH の先頭に `claude` という名前の実行ファイルを置く（本物の `claude` を PATH から探す `ndf relay run` 自身がそれを見つけて入れ子になり、Claude Code のセッションの Bash の `claude -p` にも中継が挟まる）
+- 採らなかった案: devbase でない環境では rc を書かず、読む 1 行を出して利用者に足してもらう（ワークフロー上の操作を利用者に求めることになる。bash と zsh 以外のシェルだけ、この扱いにする）
+- 採らなかった案: `claude` 関数を `ndf.sh` とは別のファイルに置く（置き場・マーカー・撤去の処理が 2 組になる。PATH と関数は同じ導入で入れ、同じ撤去で消すので 1 つのファイルにまとめる）
+- **代償**: 利用者のシェルに `claude` の名前の関数が増える。利用者が自分で `claude` の別名を定義していれば、別名が先に効き、関数は使われない（シェルの起動は誤りを出さない）。devbase でない環境では、利用者の rc のファイルに 1 行が足される（C6。決定 9 のとおり、変える前に出し、`--dry-run` で見られる）。zsh での振る舞いは手元で確かめていない（「未確認のまま残ること」）
+- 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 4「設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
 
 ## 影響と危険
 
 - **働く範囲**: NDF を使うすべての利用者の環境（端末の `ndf` とラッパーの起動）。利用先のリポジトリの工程は変わらない
 - **プロジェクトごとに違うもの**: 無い。環境ごとの違い（devbase か）は環境変数 `DEVBASE_SHELLRC_DIR` の有無で受ける
 - **当たるモード**: すべてのモード（工程ではなくコマンドの入れ方の変更）
-- **公開インタフェース**: `ndf-relay` と `ndf relay install`・`uninstall`・`status` が無くなり、`ndf self` と `ndf --version` が増える。端末の `ndf` は Claude Code の外で uv の tool になる
+- **公開インタフェース**: `ndf-relay` と `ndf relay install`・`uninstall`・`status` が無くなり、`ndf self` と `ndf --version` と、`ndf.sh` の `claude` 関数が増える。端末の `ndf` は Claude Code の外で uv の tool になる
 - **同時に動く変更**: 並行して進む別の課題 #5138（macOS で中継を動かす。PR #5216 など）が `relay/cli.py`・`accounts.py`・`account_*.py`・`contracts/domains/env.json`・`tests/domains/relay/test_relay_cli.py` を触る。この設計とは 2 つのファイルで重なる。`relay/cli.py` では `install`・`uninstall`・`status` を消す。`env.json` では `XDG_BIN_HOME`・`CLAUDE_CONFIG_DIR` の意味を書き換え、`DEVBASE_SHELLRC_DIR`・`NDF_LAUNCHER_DIGEST`・`NDF_UV_BIN`・`CODEX_HOME` を足す。後から入る側がマージで衝突を解く
-- **壊れうる箇所**: 片付けが消すのは NDF のマーカーのあるファイルだけである。誤って消すと端末の `claude` 関数が無くなるが、`ndf self install` で `ndf relay run` が使える状態へ戻る
+- **壊れうる箇所**: 片付けが消すのは NDF のマーカーのあるファイルだけである。10.x の `claude` 関数（`ndf-relay.sh`）を消しても、同じ `ndf self install` が置く `ndf.sh` の `claude` 関数が代わりに働く。`--no-claude-function` で入れた利用者は、`ndf relay run` で起動する
 - **#5215 との関係**: 同じ設計 PR に載る #5215（アカウントの一覧と起動の選択を、打った時点の使用率で行う）は `relay/accounts.py`・`account_registry.py`・`account_decide.py`・`cli_account.py`・`wrapper_launch.py`・`launch_inputs.py` を触る。この課題の案内の書き換え（実装計画の単位「案内と検査」）も `account_registry.py`・`cli_account.py`・`wrapper_launch.py` の案内の文を書き換えるので、3 つのファイルが重なる。案内の書き換えは、#5215 の単位「一覧」と「起動の選択」の後に流す（実装計画と `issue-5214-plan.units.json` に依存として書いた）。また、#5215 は取得の記録の項目を足すために `contracts/domains/ndf-files.json` を書き換えるので、この課題の単位「古い経路の撤去」（同じファイルの `relay-copy-*` の行を消す）は #5215 の単位「使用率の取得」の後に流す
 
 ### 代表のリポジトリでの振る舞い
@@ -322,28 +376,29 @@ sequenceDiagram
 | 用語 | 意味 | 用語集への反映 |
 | --- | --- | --- |
 | ランチャー | `uv tool install` で入れる `ndf` のコマンド（パッケージ `ndf-cli`）。起動のたびに導入済みのプラグインを探し、その `bin/ndf` を呼ぶだけで、何も書かない | 意味の変更 |
-| シェルの設定のディレクトリ | 対話シェルが起動のたびに直下の `*.sh` を読み、作り直しても残るディレクトリ。環境変数 `DEVBASE_SHELLRC_DIR` が指す。NDF はその下へランチャーを入れ、PATH を足す `ndf.sh` を置く | 追加 |
+| シェルの設定のディレクトリ | 対話シェルが起動のたびに直下の `*.sh` を読み、作り直しても残るディレクトリ。環境変数 `DEVBASE_SHELLRC_DIR` が指す。NDF はその下へランチャーを入れ、`ndf.sh` を置く | 追加 |
+| `ndf.sh` | `ndf self install` が置くシェルの設定のファイル。PATH を足す 4 行と `claude` 関数を持つ。devbase ではシェルの設定のディレクトリに、それ以外では `<XDG_CONFIG_HOME か ~/.config>/ndf/` に置き、rc のファイルの 1 行で読ませる | 追加 |
+| `claude` 関数 | 利用者が端末で打つ `claude` を `ndf relay run` へ渡すシェルの関数。中継の中と Claude Code のセッションの中では本物の `claude` を呼ぶ | 追加 |
 | 古いエントリポイント | NDF 11.2 までの `relay.py`・`relay.root`・`relay.version`・`ndf-relay` と、それを呼ぶ 10.x の `claude` 関数のシェルの設定。`ndf self install`・`uninstall` が片付ける | 追加 |
 
 ## テスト設計
 
-| 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
-| --- | --- | --- |
 pytest は、子のプロセスを起動して確かめない。uv の起動は `run_uv` を、ランチャーの exec は `os.execve` を差し替え、渡した引数・環境変数・置いたファイルを確かめる。実際の `uv tool install` とシェルの読み込みは、リリース後テストの実機の確かめ（人が見る）で行う。
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | pytest: `ndf self install` が、差し替えた `run_uv` に `tool install --force <root>/cli` と置き場の環境変数を渡し、`summary` に置き場の `ndf` のパスを出す。`cli/pyproject.toml` の `[project.scripts]` が `ndf = "ndf_cli:main"` を持つ。置き場の `ndf` が利用者のファイルだと `run_uv` を呼ばずに `precondition` で止まり、`ndf-cli` の symlink か NDF のマーカーのあるスクリプトなら `--force` で進む。`--dry-run` は変える前の表示（`ndf.sh` の中身を含む）だけを出し、`run_uv` を呼ばずファイルを変えない。リリース後テスト: 手順書の 1 行を実際に打ち、`command -v ndf` か出したパスで `ndf` が打てる | `run_uv` へ渡す引数・環境変数を変える・実行ファイルの定義を消す・持ち主を確かめずに `--force` を付ける・`--dry-run` で変えると落ちる |
+| 1 | pytest: `ndf self install` が、差し替えた `run_uv` に `tool install --force <root>/cli` と置き場の環境変数を渡し、`summary` に置き場の `ndf` のパスを出す。`cli/pyproject.toml` の `[project.scripts]` が `ndf = "ndf_cli:main"` を持つ。置き場の `ndf` が利用者のファイルだと `run_uv` を呼ばずに `precondition` で止まり、`ndf-cli` の symlink か NDF のマーカーのあるスクリプトなら `--force` で進む。`--dry-run` は変える前の表示（`ndf.sh` の中身を含む）だけを出し、`run_uv` を呼ばずファイルを変えない。入れ元のプラグインのディレクトリが `candidates` に入らない（`enabledPlugins` で無効・別のプロジェクトの導入）と、`run_uv` を呼ばずに `precondition` で止まる。リリース後テスト: 手順書の 1 行を実際に打ち、`command -v ndf` か出したパスで `ndf` が打てる | `run_uv` へ渡す引数・環境変数を変える・実行ファイルの定義を消す・持ち主を確かめずに `--force` を付ける・`--dry-run` で変えると落ちる |
 | 2 | pytest: 差し替えた `os.execve` に、ランチャーが受け取った引数（`--version`・`relay account list`・`progress --help`）がそのまま渡る。本体の `_run` が `--version` で `plugin.json` の `version` を出して 0 を返す。リリース後テスト: 入れた `ndf` をリポジトリの外で 3 つ打つ | ランチャーが引数を落とす・`--version` が別の値を出すと落ちる |
-| 3 | pytest: 導入の記録の `installPath` を新しいバージョンへ書き換えると、`pick` が新しいルートを返す。`NDF_LAUNCHER_DIGEST` が `cli/` のランチャーのファイルの SHA-256 と違うと `launcher_hint` が入れ直しの 1 行を返す。`_run` は 1 行を出した後、`os.environ` に `NDF_LAUNCHER_DIGEST` を残さない（子の環境へ引き継がない）。Codex の `config.toml` で `enabled = false` のマーケットプレイスと、Claude Code の `enabledPlugins` で `false` の導入・今の作業場所の外のプロジェクトのスコープの導入は、版が大きくても `candidates` に入らない | 探し方が古い候補か無効な候補を選ぶ・中身の比べを外す・値を子へ引き継ぐと落ちる |
+| 3 | pytest: 導入の記録の `installPath` を新しいバージョンへ書き換えると、`pick` が新しいルートを返す。`NDF_LAUNCHER_DIGEST` が `cli/` のランチャーのファイルの SHA-256 と違うと `launcher_hint` が入れ直しの 1 行を返す。`_run` は 1 行を出した後、`os.environ` に `NDF_LAUNCHER_DIGEST` を残さない（子の環境へ引き継がない）。Codex の `config.toml` で `enabled = false` のマーケットプレイスと、Claude Code の `enabledPlugins` で `false` の導入・今の作業場所の外のプロジェクトのスコープの導入は、版が大きくても `candidates` に入らない。ユーザーのスコープの導入も、今のプロジェクトの `.claude/settings.json`・`settings.local.json` か管理の設定（読む先を差し替える）が `false` にすれば入らず、管理の設定が `true` ならプロジェクトの `false` より先に効く。信頼済みのプロジェクトの `.codex/config.toml` の `enabled = false` はユーザーの `true` より先に効き、信頼していないプロジェクトの `.codex/config.toml` は読まない | 探し方が古い候補か無効な候補を選ぶ・中身の比べを外す・値を子へ引き継ぐと落ちる |
 | 4 | リリース後テストで、devbase のコンテナを作り直し、claude を起動せずに新しい端末で `ndf --version` を打つ（人が見る） | — |
 | 5 | pytest: 一時の `HOME`・`CLAUDE_CONFIG_DIR` と差し替えた `run_uv` で `ndf self install` を打った後、設定ディレクトリの `ndf/` に `relay.*` が無く、置き場に `ndf-relay` が無い | 導入が古いファイルを置くと落ちる |
 | 6 | `ndf check` の規則 `legacy-entry` が 0 件で通る。対象の範囲に古い名前を 1 つ足すと落ちる | 表の除く箇所の外に古い名前を書くと落ちる |
 | 7 | pytest: 古いエントリポイント（11.x のマーカーあり・10.x のマーカーあり・マーカー無し・隣に `relay.py` の無い `relay.root`）を置いて片付けると、マーカーのあるものとその隣の記録だけが消え、消したパスと残したパスが `items` に出る。残した上流のファイル（`ndf-relay.sh`・`shellrc`）が読む・呼ぶファイルは残る。リリース後テスト: 片付けの後の新しいシェルの起動がエラーを出さない | マーカーを見ずに消す・上流を残して下流を消す・一覧に出さないと落ちる |
 | 8 | pytest: 共有の設定ディレクトリと 2 つのプラグインルート（A・B）を一時ディレクトリで作る。共有の導入の記録に A・B の 2 つの行（`ndf@a`・`ndf@b`）を書く。B のルートを A から見えない状態にすると、A の `pick` は B の候補を「`bin/ndf` が実行できない」として外し、A のルートを選び、差し替えた `os.execve` に A の `bin/ndf` を渡す。B の `pick` は B のルートを選ぶ。devbase の置き場では、A・B のどちらから入れても `run_uv` へ渡す Python の置き場（`UV_PYTHON_INSTALL_DIR`）と `--managed-python` が同じである | ランチャーが共有の場所に向き先を書く・読む・置き場の Python がコンテナで変わると落ちる |
 | 9 | 受け入れ条件 8 のテストで、導入の前後の設定ディレクトリの差分にプラグインルートと tool の置き場のパスが現れない | 導入が設定ディレクトリへ書くと落ちる |
-| 10 | pytest: `DEVBASE_SHELLRC_DIR` があると、変える前の表示に `ndf.sh` のパスと中身を出してから置き、`items` にパスと中身を出し、`uninstall` で消える。無ければ書かない。`uninstall` は `python.json` に記録し、実体の番号が一致する Python のディレクトリだけを消し、`run_uv` に `python uninstall` を渡さない。同じ名前で実体の違うディレクトリは残る。記録を書く前に止まった導入を打ち直すと、止まった導入が入れた Python も記録に入り、前からあった Python は入らない。持ち主の印の無い `.ndf` には触れず、錠のファイルも `.ndf` の外にだけ作る。`--dry-run` の表示は、マーカーの無い `ndf.sh`・残すファイルが読む先・10.x のラッパーが動いているときの 10.x の対象を `kept` で出す。`$`・`` ` ``・`"`・空白を含むディレクトリ名で、`rc_body` がそのパスを `shlex.quote` の 1 つのリテラルとして書く | 環境変数が無いのに書く・中身を出さない・パスを引用せずに書くと落ちる |
+| 10 | pytest: `DEVBASE_SHELLRC_DIR` があると、変える前の表示に `ndf.sh` のパスと中身を出してから置き、`items` にそのパスを出し、`uninstall` で消える。無い環境では、`SHELL` が bash か zsh なら `<XDG_CONFIG_HOME>/ndf/ndf.sh` を置いて rc に 1 行を足し（2 回打っても 1 行）、シンボリックリンクの rc はリンクを残して実体に足し、`uninstall` で `ndf.sh` と 1 行だけが消える。ほかのシェルでは rc を書かず `warnings` に 1 行を出す。`--no-claude-function` で実行ファイルの置き場が PATH にあれば何も書かない。`install`・`uninstall` の変える前の表示は、消す `ndf-relay.sh`・`shellrc`・前の `ndf.sh` の中身を全文で出す。`install` は入れた Python を `python.json` に記録し、`uninstall` は実体の番号が記録と一致する Python のディレクトリだけを消し、`run_uv` に `python uninstall` を渡さない。同じ名前で実体の違うディレクトリは残る。記録を書く前に止まった導入を打ち直すと、止まった後に現れた Python は `unverified` に入って撤去で `kept` になり、前からあった Python はどちらにも入らない。`uninstall` は、`uv-receipt.toml` の `install-path` が利用者のスクリプトに置き換わっていると `run_uv` に `tool uninstall` を渡さず `kept` を出し、導入記録が読めないときも同じ。持ち主の印の無い `.ndf` には触れず、錠のファイルも `.ndf` の外にだけ作る。`--dry-run` の表示は、マーカーの無い `ndf.sh`・残すファイルが読む先・10.x のラッパーが動いているときの 10.x の対象を `kept` で出す。`$`・`` ` ``・`"`・空白を含むディレクトリ名で、`rc_body` がそのパスを `shlex.quote` の 1 つのリテラルとして書く | `--no-claude-function` なのに書く・中身を出さない・パスを引用せずに書く・rc に 2 行足す・リンクを置き換える・中断の差分を消す・置き換えたファイルを uv に消させると落ちる |
 | 11 | ドキュメントレビューと、リリース後テストで `/ndf:install-wrapper` の手順をそのまま打つ | — |
+| 12 | pytest: `rc_body` が既定で `function claude` のブロックを持ち、`--no-claude-function` で持たない。`claude` 関数の分岐（中継の外・`NDF_RELAY_DIR`・`CLAUDECODE`・`ndf` が無い）は、pytest から対話シェルを起動しないので、リリース後テストで、新しいシェルで `claude` を打つとラッパーの 1 行が出ること、`command claude --version` が本物を呼ぶこと、`ndf self uninstall` の後の新しいシェルで `type claude` が関数を返さないことを見る（人が見る） | 関数を書かない・`--no-claude-function` で書くと落ちる |
 | 並行 | pytest: 錠を別のスレッドが持つ間に `install` を打つと、上限の後に `busy` で止まり何も変えない（錠と時計を差し替え、本物の時間を待たない） | 錠を取らずに進めると落ちる |
 | 性能 | 手元で、今のエントリポイントとランチャーの両方を `ndf --help` で 10 回ずつ測り、中央値を PR の本文に残す。今の CLI は `--version` を持たないため、両方で同じ成功の経路（使い方の表示）を測る。ランチャーの側の値には、ランチャーと本体の読み取りとハッシュの計算（2 回ずつ）が含まれる。その 2 回の分だけの所要時間も測って残す | — |
 
@@ -365,9 +420,9 @@ pytest は、子のプロセスを起動して確かめない。uv の起動は 
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
-| `ndf self install` が devbase のシェルの設定のディレクトリへ `ndf.sh` を置き、`ndf self install`・`uninstall` が 10.x の `ndf-relay.sh` を消すこと。この設計では、変える前にパスと中身を出し、利用者が打った導入のコマンドを同意とする（決定 9）。この同意の取り方でよいかを設計承認で決める | C6 | 利用者のローカル環境のシェルの設定を書き換える。対話の確認は求めず、`--dry-run` で先に見られる。置いた `ndf.sh` は `ndf self uninstall` で消せるが、消した 10.x の `ndf-relay.sh` と古いエントリポイントは `uninstall` では戻らない |
-| `ndf self install` が置き場の `ndf` を `--force` で上書きすること、`ndf self uninstall` が Python を消すこと。この設計では、NDF が置いたと確かめた `ndf` だけを上書きし、NDF が入れたと記録し、実体の番号が記録と同じ Python だけを消す（決定 10）。devbase では置き場をアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める。この範囲でよいかを設計承認で決める | C4 | 置き場のファイルの上書きと Python の削除は戻せない |
-| ランチャーと本体の取得元。この設計では、導入済みで有効にされたプラグインのディレクトリ（ローカルのパス）だけから入れ、git の URL から入れない（決定 5）。ランチャーは、Claude Code の設定と Codex の `config.toml` で有効になっている取得元の導入だけを候補にし、そのうち版の最も大きいものを起動する（「ランチャーの探し方」） | P1 | 利用者の端末で動くコードを、どの配布物から取るかを決める |
+| `ndf self install` が `ndf.sh`（PATH と `claude` 関数）を置き（devbase ではシェルの設定のディレクトリ、それ以外では `~/.config/ndf/` に置いて `~/.bashrc` か `.zshrc` に読む 1 行を足す）、`ndf self install`・`uninstall` が 10.x の `ndf-relay.sh`・`shellrc` と前の `ndf.sh` を消し、`uninstall` が rc の 1 行を除くこと。この設計では、どちらのコマンドも変える前にパス・操作・置くか消す中身の全文を出し、利用者が打った導入・撤去のコマンドを同意とする（決定 9・決定 11）。この同意の取り方でよいかを設計承認で決める | C6 | 利用者のローカル環境のシェルの設定を書き換え、利用者が打つ `claude` の行き先を変える。対話の確認は求めず、`--dry-run` で先に見られ、`--no-claude-function` で関数を置かずに入れられる。置いた `ndf.sh` と rc の 1 行は `ndf self uninstall` で消せるが、消した 10.x の `ndf-relay.sh`・`shellrc` と古いエントリポイントは `uninstall` では戻らない |
+| `ndf self install` が置き場の `ndf` を `--force` で上書きすること、`ndf self uninstall` が uv の撤去で実行ファイルを消すことと Python を消すこと。この設計では、NDF が置いたと確かめた `ndf` だけを上書きし、uv の導入記録の `install-path` がすべて NDF のものと確かめたときだけ uv の撤去を打ち、同じプロセスの導入が入れたと記録し、実体の番号（ディレクトリのデバイス番号と inode 番号）が記録と同じ Python だけを消す。強制終了した導入の後に現れた Python は消さない（決定 10）。devbase では置き場をアカウントグループで共有するので、`uninstall` はほかのコンテナの `ndf` も止める。この範囲でよいかを設計承認で決める | C4 | 置き場のファイルの上書きと Python の削除は戻せない |
+| ランチャーと本体の取得元。この設計では、導入済みで有効にされたプラグインのディレクトリ（ローカルのパス）だけから入れ、git の URL から入れない（決定 5）。ランチャーは、Claude Code の設定（管理・プロジェクト・ユーザーの順）と Codex の `config.toml`（信頼済みのプロジェクト・ユーザーの順）で有効になっている取得元の、今の作業場所に当てはまる導入だけを候補にし、そのうち版の最も大きいものを起動する。端末から初めて入れるときも、入れ元がその候補であることを `ndf self install` が確かめる（「ランチャーの探し方」） | P1 | 利用者の端末で動くコードを、どの配布物から取るかを決める |
 
 ## 未確認のまま残ること
 
@@ -376,7 +431,9 @@ pytest は、子のプロセスを起動して確かめない。uv の起動は 
 | CPU のアーキテクチャの違うコンテナ | 共有の置き場の管理の Python は CPU のアーキテクチャごとに違う。同じアカウントグループに x86_64 と aarch64 のコンテナが混ざるかは devbase の運用で決まり、ここでは確かめられない。Python のマイナーバージョンの違いは、管理の Python を共有することで起きなくなる（決定 4）。リリース後テストで、作り直した後に動くことを見る |
 | 起動の時間 | 非機能の条件（中央値 +10% 以内）は、実装の後に手元で測る。ランチャーと本体がそれぞれ行うファイルの読み取りとハッシュの計算（起動 1 回につき 2 回ずつ）の所要時間も未測定で、同じときに測る |
 | uv の管理の Python の置き方 | `UV_PYTHON_INSTALL_BIN=0` を渡すと、`uv tool install --managed-python` が取得した Python のファイルが `UV_PYTHON_INSTALL_DIR` の下だけに置かれることは、まだ実機で確かめていない。取り込み前の確かめ（詳細設計の「案内の書き換え」の手順 6）で、管理の Python が実際に新しく入ったことと、Python の置き場の外に Python の実行ファイルやリンクが無いことを、撤去の前に別々に見る |
-| macOS | 受け入れ条件 1〜3・5〜9 の macOS での確かめは、CI の macOS のジョブ（#5138 と同じ）で行う。ジョブが入る前は確かめられない |
+| macOS | 受け入れ条件 1〜3・5〜9 の macOS での確かめは、CI の macOS のジョブ（#5138 と同じ）で行う。ジョブが入る前は確かめられない。macOS の端末が bash をログインシェルで開くと `~/.bashrc` を読まないことがあり、その利用者では rc の 1 行が効かない。リリース後テストで見る |
+| zsh での `ndf.sh` | `function claude {` の形・`command claude`・PATH の行の振る舞いは bash・sh・dash で確かめた。zsh は手元に無く確かめていない。リリース後テストで macOS の zsh で見る |
+| 設定の優先の順 | Claude Code の管理の設定のパスと設定の優先の順、Codex の信頼済みのプロジェクトの設定の扱いは、各製品の説明に倣った。手元で確かめたのは、Codex のユーザーの設定が `[projects."<パス>"]` の `trust_level = "trusted"` の形で信頼を持つことだけである。ランチャーの判定がランタイムの判定と食い違えば、ランチャーは別の導入を起動しうる。リリース後テストで、無効にした導入が起動されないことを見る |
 
 ## 外部の調査
 

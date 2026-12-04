@@ -1,6 +1,6 @@
 # #5215: 一覧と最初のセグメントの選択を打った時点の使用率で行う
 
-受け入れ条件のハッシュ値: #5215=8243e70ebdb4
+受け入れ条件のハッシュ値: #5215=912e7952a45a
 
 ## 関連リンク
 - 要求仕様: [issue-5215-requirements.md](./issue-5215-requirements.md)。受け入れ条件は番号で指す
@@ -15,7 +15,7 @@
 
 ### Task 1: 打った時点の使用率を取る
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/adapters/http.py`、`plugins/ndf/src/ndf/adapters/claude_usage.py`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/tests/adapters/test_claude_usage.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`、`plugins/ndf/contracts/limits/relay.usage-fresh-wait.json`、`plugins/ndf/contracts/limits/relay.usage-busy-retry.json`、`plugins/ndf/tests/domains/relay/test_accounts_fresh.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
-- **変更内容:** `Fresh`（使用率の行を持つ。使用率のキー（`five_hour`・`seven_day`）があり、値が `null` でも `extra_usage.spend_limit_reached` が真なら上限の行にする。使用率のキーが無い応答は、今どおり `shape` の失敗とする）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。予約した更新の保存だけを待つ。取れなかった名前の再ログインの印）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の 2 つの期限（`get_until`・`refresh_until`）と、その場の時計で判定する `start_get`・`begin_refresh`・`lock_wait`・`wait_started`、`_fetch_locked` が期限のあるゲートで取得の初めの `at` を書かないこと、取得の記録の `failed_at`（`_mark` が `error` と同じ書き込みで書き、`write_fetch` と、GET を送った直後の記録が消す）と、それによる失敗の共有、`request_json` の `on_start`・`on_send`（httpcore の trace の `send_request_headers` の `.started` で締切を判定し、`.complete` でだけ `at` を書く。`b"CONNECT"` の要求は除く）と `_send` の `at` の書き込みの移し替え、`_ready` が期限のあるゲートで保留の書き戻しの前に予約を取ること、`_credentials`・`_refresh_begin` の登録の排他の待ちの上限、`fetch_usage` の `force` のときの `LOCK_BUSY` と `since` 以後の成功の使い回し、`wrapper_fetch.Fetcher` が結果のキューで渡す保留と、`_drain_fetch` の保留・`_queue_fetch` の間隔を置いた入れ直し、コントラクト 2 つ
+- **変更内容:** `Fresh`（使用率の行を持つ。使用率のキー（`five_hour`・`seven_day`）があり、値が `null` でも `extra_usage.spend_limit_reached` が真なら上限の行にする。使用率のキーが無い応答は、今どおり `shape` の失敗とする）・`fetch_fresh`（`since` 以後の成功と失敗の共有）・`fetch_fresh_all`（`daemon` のスレッドと締切。0 件は空。予約した更新の保存だけを待つ。取れなかった名前の再ログインの印）・`FreshRunner`・`fresh_rows`・`fresh_deadline`、`FetchGate` の 2 つの期限（`get_until`・`refresh_until`）と、その場の時計で判定する `start_get`・`begin_refresh`・`lock_wait`・`wait_started`、`_fetch_locked` が期限のあるゲートで取得の初めの `at` を書かないこと、取得の記録の `failed_at`（`_mark` が `error` と同じ書き込みで書き、`write_fetch` と、GET を送った直後の記録が消す）と、それによる失敗の共有、`request_json` の `on_start`・`on_send`（httpcore の trace の `send_request_headers` の `.started` で締切を判定し、`.complete` でだけ `at` を書く。`b"CONNECT"` の要求は除く）と `_send` の `at` の書き込みの移し替え、`_ready` が期限のあるゲートで保留の書き戻しの前に予約を取ること、`FetchGate.start_post` と `refresh_oauth` の `on_start`（POST の開始も `refresh_until` まで）、`FetchGate.halt` と `fetch_fresh_all` の中断（Ctrl+C）の扱い（新しい GET・予約・POST を止め、始めた保存を待ってから投げ直す）、`_credentials`・`_refresh_begin` の登録の排他の待ちの上限、`fetch_usage` の `force` のときの `LOCK_BUSY` と `since` 以後の成功の使い回し、`wrapper_fetch.Fetcher` が結果のキューで渡す保留と、`_drain_fetch` の保留・`_queue_fetch` の間隔を置いた入れ直し、コントラクト 2 つ
 - **満たす受け入れ条件:** 7・8・9
 - **進め方:** 機能追加なので、最初に `wrapper_fetch`・`wrapper_guard` の今のテストが通ることを確かめてから、失敗するテスト → 通す最小実装 → 整理
 
@@ -27,8 +27,8 @@
 
 ### Task 3: 最初のセグメントを打った時点の使用率で選ぶ
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_decide.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/tests/domains/relay/test_account_decide.py`、`plugins/ndf/tests/domains/relay/test_wrapper_launch.py`
-- **変更内容:** `Pool.unknown`・`_start`・`_initial`（従量の接続を先に試し、OAuth の取得は要るときだけ）・`Choice.rows`・`Choice.later`・`_launch_target` と `Inputs.excluded`（上限を取得の結果の行で判定する）
-- **満たす受け入れ条件:** 4・5・6・7
+- **変更内容:** `Pool.unknown`・`_start`・`_initial`（明示によらずいつも OAuth の使用率を取る。明示した従量の接続は並びに入れず替え先 `Choice.fallback` に入れ、今の「並びの前に試す」振る舞いを消す）・`Choice.rows`・`_launch_target` と `Inputs.excluded`（上限を取得の結果の行で判定する）・`_fallback`（既定のログインで引き継ぐ認証の変数の名前を 1 行に出す）
+- **満たす受け入れ条件:** 4・5・6・7・10
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ## レビューの単位
@@ -37,7 +37,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 使用率の取得 | Task 1 | 5215:7・5215:8・5215:9 | 480 | 1 | 無し | 3 |  |
 | 一覧 | Task 2 | 5215:1・5215:2・5215:3・5215:7・5215:9 | 220 | 2 | 使用率の取得（一覧が fetch_fresh_all と fresh_rows を呼ぶ） | 5 |  |
-| 起動の選択 | Task 3 | 5215:4・5215:5・5215:6・5215:7 | 280 | 2 | 使用率の取得（最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ） | 6 |  |
+| 起動の選択 | Task 3 | 5215:4・5215:5・5215:6・5215:7・5215:10 | 280 | 2 | 使用率の取得（最初のセグメントが fetch_fresh_all と fresh_rows を呼ぶ） | 6 |  |
 
 ## 並列と直列
 
@@ -62,6 +62,6 @@
 | 並行の取得で 429 が増える | 取れなかった行として出し、止めない。リリース後テストで `error` の件数を見る |
 
 ## 完了の定義
-- [ ] 受け入れ条件 1〜9 をすべて満たし、条件ごとに検証手段と結果が対応している
+- [ ] 受け入れ条件 1〜10 をすべて満たし、条件ごとに検証手段と結果が対応している
 - [ ] 非機能の条件をテストで確かめた（本物の時間は待たない）。取得の結果を待つのは 4 件で 15 秒まで（締切を過ぎた取得は `timeout` にして待たない）。例外として、締切より前に予約したトークンの更新と保留の書き戻しは、締切を過ぎても保存まで待ってから終わる（締切の後に予約はしない）。GET は 1 件につき 2 回まで
 - [ ] 全体のテストと静的解析が通る

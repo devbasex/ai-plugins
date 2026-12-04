@@ -20,7 +20,7 @@ plugins/ndf/
     ├── account_decide.py    （Pool.unknown・_start）
     ├── cli_account.py       （_acc_list）
     ├── launch_inputs.py     （Inputs.excluded が取得の結果の行を受ける）
-    ├── launch_target.py     （Choice.rows・Choice.later）
+    ├── launch_target.py     （Choice.rows）
     ├── wrapper_fetch.py     （Fetcher の保留の受け渡し・_drain_fetch の保留・_queue_fetch の入れ直し）
     └── wrapper_launch.py    （_initial・_launch_target）
 ```
@@ -31,14 +31,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/limits/relay.usage-fresh-wait.json` | 新設 | ほかのプロセスの取得の排他を待つ上限（5 秒） | — | — | — |
 | `plugins/ndf/contracts/limits/relay.usage-busy-retry.json` | 新設 | 排他を取れずに保留した取り直しを、次に試すまでの間隔（5 秒） | — | — | — |
-| `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 打った時点の使用率を取る | `claude_usage`・`limits`・`account_registry` | `accounts` | `Fresh`・`FreshRunner`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`・`fresh_deadline`（新設）、`FetchGate`・`_fetch_locked`・`_credentials`・`_ready`・`_refresh_begin`・`_send`・`_mark`・`write_fetch`・`fetch_usage`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 打った時点の使用率を取る | `claude_usage`・`limits`・`account_registry` | `accounts` | `Fresh`・`FreshRunner`・`fetch_fresh`・`fetch_fresh_all`・`fresh_rows`・`fresh_deadline`（新設）、`FetchGate`・`_fetch_locked`・`_credentials`・`_ready`・`_refresh`・`_refresh_begin`・`_send`・`_mark`・`write_fetch`・`fetch_usage`（変更） |
 | `plugins/ndf/src/ndf/adapters/http.py` | 変更 | 送るかの判定と、ヘッダーを書き終えた後の記録を分ける | — | `RequestOptions` | `RequestOptions.on_start`・`RequestOptions.on_send`（新設）・`request_json`（変更） |
-| `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | 使用率の GET に、送る直前の判定と送った後の記録を渡す | `http` | `claude_usage` | `get_usage`（変更） |
+| `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | 使用率の GET に送る直前の判定と送った後の記録を、更新の POST に送る直前の判定を渡す | `http` | `claude_usage` | `get_usage`・`refresh_oauth`（変更） |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | 取得の記録の `keys` に `failed_at` を足す | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/account_registry.py` | 変更 | 一覧の OAuth の行に取れた時刻と理由を出す | — | `account_registry` | `list_rows`・`_oauth_rows`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | `start` の並びで取れなかった名前を最後に置く | — | `account_decide` | `Pool`・`_start`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | 一覧の前に取る | `accounts` | `cli_account` | `_acc_list`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の要求 `Choice` に、取得の結果の行と後で並びを作る関数を持たせる | `account_decide` | `Choice` | `Choice`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の要求 `Choice` に、取得の結果の行を持たせる | `account_decide` | `Choice` | `Choice`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 最初のセグメントの前に取り、起動の直前の確かめに取得の結果を渡す | `accounts` | `Launching`（今のクラス） | `_initial`・`_launch_target`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/launch_inputs.py` | 変更 | 上限の判定に、渡された取得の結果の行を使う | — | `Inputs` | `excluded`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` | 変更 | 排他を取れなかった取り直しを保留し、間隔を置いて見回りで入れ直す | `accounts` | `Fetcher`（今のクラス） | `Fetcher`・`FetchSteps._drain_fetch`・`FetchSteps._queue_fetch`（変更） |
@@ -55,16 +55,18 @@ plugins/ndf/
 | `fetch_fresh` | 同上 | 新設 | `fetch_fresh(target: FetchTarget, since: float, deadline: float, gate: FetchGate, options: FetchOptions = FetchOptions()) -> Fresh` | `fetch_lock(store, name, min(limits.seconds("relay.usage-fresh-wait"), deadline - monotonic()))` を自分で取り、排他の中で取得の記録を 1 回読む。`fetched_at` が `since` 以後なら、その読み取りの時刻と行を返す。`failed_at` が `since` 以後で `error` があれば、その符号を返す。どちらでもなければ `_fetch_locked(_Fetch(target, gate, options), force=True)` を呼び、成功なら排他の中で記録を 1 回読み直して時刻と行を返す。`relogin` は付けない（取れなかったすべての経路の分を `fetch_fresh_all` が 1 か所で付ける）。`since` と `deadline` は引数で受け、`fetch_usage` には渡さない（`fetch_usage` を呼ばない） |
 | `fetch_fresh_all` | 同上 | 新設 | `fetch_fresh_all(store: Path, generations: Mapping[str, str], since: float, deadline: float, options: FetchOptions = FetchOptions(), runner: FreshRunner = FreshRunner()) -> dict[str, Fresh]` | `generations` が空なら、スレッドを作らずに空の辞書を返す。そうでなければ、`FetchGate(get_until=deadline, refresh_until=deadline - limits.seconds("relay.oauth-refresh"), monotonic=runner.monotonic)` を作り、名前ごとの `fetch_fresh` をすべて `runner.start` で起動してから、`runner.take` で `deadline`（単調時計）まで結果を受ける。締切までに返らなかった名前は `Fresh(None, "timeout")` にする。返る直前に、取れなかった名前（`timeout`・`busy`・`stale`・ほかのプロセスの失敗の共有を含む）ごとに登録を 1 回読み（`account_registry.load`。排他は取らない）、`generations` と同じ世代で `needs_relogin` が立っていれば `relogin=True` にする。読み直しが `AccountError` か `OSError` で失敗した名前は、`relogin` を偽のまま、その名前の結果（`error`）を変えずに返す。失敗はその名前に閉じ、ほかの名前の結果と、一覧の終了コード 0 は変わらない。締切の後に読むのは `wait_started` の後なので、締切までに予約した更新が拒まれて立てた印も読める |
 | `FreshRunner` | 同上 | 新設 | `class FreshRunner(NamedTuple): start: Callable[[Callable[[], None]], None] = _daemon; take: Callable[[queue.SimpleQueue, float], Optional[tuple[str, Fresh]]] = _take; monotonic: Callable[[], float] = time.monotonic` | スレッドの起動（既定は `threading.Thread(daemon=True).start`）・結果の受け取り（既定は残り秒数を上限にした `SimpleQueue.get`。時間切れで None）・時計。テストはこの 3 つを差し替え、本物の時間を待たない |
-| `FetchGate`（期限）・`start_get`・`may_get`・`begin_refresh`・`lock_wait`・`bounded`・`wait_started` | 同上 | 変更（引数とメソッドを足す） | `FetchGate(get_until: float \| None = None, refresh_until: float \| None = None, monotonic: Callable[[], float] = time.monotonic)`・`start_get() -> bool`・`begin_refresh() -> bool`・`lock_wait(refresh: bool) -> float \| None`・`bounded: bool`（プロパティ）・`wait_started() -> None` | 期限の判定は、GET と更新を始めるその場で単調時計を見て行う。取得ごとの「許可した数」は持たない。`start_get` は、閉じておらず、`get_until` が None か `monotonic() < get_until` のときだけ GET を許す。1 回の取得の最初の GET でも、401 の後の打ち直しでも、更新を保存した直後の GET でも、呼ぶたびに同じ判定をする。数えるのは今の `close` が待つ送信中の GET の数だけで、`end_get` で必ず戻す。`begin_refresh` は、閉じておらず `monotonic() < refresh_until`（None なら期限なし）のときだけ更新を予約する。`lock_wait` は、期限が無ければ None（今どおり `claude-accounts.lock` の秒数を待つ）、期限があれば `refresh` が偽なら `get_until`、真なら `refresh_until` までの残りの秒数（0 未満は 0）を返す。`may_get() -> bool` は `start_get` と同じ判定（閉じていない・`get_until` の前）を、送信中の GET の数を変えずに返す。`bounded` は期限を 1 つでも持つか。`wait_started` は、予約した更新の数が 0 になる（保存まで終わる）まで待つ。送信中の GET と、まだ更新を予約していない取得（登録の排他を待っているものを含む）は待たない。今の `close` と、期限を渡さない使い方（ラッパー）は変えない |
-| `_fetch_locked` | 同上 | 変更 | 変えない | `f.gate.bounded` が真なら、`_credentials` の後の最初の `_mark`（`at` を書く）を行わない。`_credentials` が理由の符号（`reregistered` を除く）を返したときだけ、`_mark(f.path, error=<符号>)` を書く（`at` は書かず、`failed_at` は `_mark` が書く）。このとき `at` を書くのは、`_send` が `get_usage` へ渡す `on_send` の `_mark` だけになる。`bounded` が偽（ラッパー）なら今のまま |
+| `FetchGate`（期限）・`start_get`・`may_get`・`begin_refresh`・`start_post`・`halt`・`lock_wait`・`bounded`・`wait_started` | 同上 | 変更（引数とメソッドを足す） | `FetchGate(get_until: float \| None = None, refresh_until: float \| None = None, monotonic: Callable[[], float] = time.monotonic)`・`start_get() -> bool`・`begin_refresh() -> bool`・`start_post() -> bool`・`halt() -> None`・`lock_wait(refresh: bool) -> float \| None`・`bounded: bool`（プロパティ）・`wait_started() -> None` | 期限の判定は、GET と更新を始めるその場で単調時計を見て行う。取得ごとの「許可した数」は持たない。`start_get` は、閉じておらず、`get_until` が None か `monotonic() < get_until` のときだけ GET を許す。1 回の取得の最初の GET でも、401 の後の打ち直しでも、更新を保存した直後の GET でも、呼ぶたびに同じ判定をする。数えるのは今の `close` が待つ送信中の GET の数だけで、`end_get` で必ず戻す。`begin_refresh` は、閉じておらず `monotonic() < refresh_until`（None なら期限なし）のときだけ更新を予約する。`lock_wait` は、期限が無ければ None（今どおり `claude-accounts.lock` の秒数を待つ）、期限があれば `refresh` が偽なら `get_until`、真なら `refresh_until` までの残りの秒数（0 未満は 0）を返す。`may_get() -> bool` は `start_get` と同じ判定（閉じていない・`get_until` の前）を、送信中の GET の数を変えずに返す。`start_post` は、閉じておらず `monotonic() < refresh_until`（None なら期限なし）のときだけ真を返す。予約の数は変えない（拒まれた更新は呼び手が `end_refresh` で予約を放す）。`halt` は、`get_until` と `refresh_until` を今の時刻に縮め（期限の無いゲートでは 2 つとも今の時刻を入れる）、送信中の GET も予約も待たずに返る。`bounded` は期限を 1 つでも持つか。`wait_started` は、予約した更新の数が 0 になる（保存まで終わる）まで待つ。送信中の GET と、まだ更新を予約していない取得（登録の排他を待っているものを含む）は待たない。今の `close` と、期限を渡さない使い方（ラッパー）は変えない |
+| `_fetch_locked` | 同上 | 変更 | 変えない | `f.gate.bounded` が真なら、`_credentials` の後の最初の `_mark`（`at` を書く）を行わない。`_credentials` が理由の符号（`reregistered` を除く）を返したときだけ、`_mark(f.path, error=<符号>)` を書く（`at` は書かず、`failed_at` は `_mark` が書く）。`reregistered` のときは、今どおり記録を書かない。このとき `at` を書くのは、`_send` が `get_usage` へ渡す `on_send` の `_mark` だけになる。`bounded` が偽（ラッパー）なら今のまま |
 | `_send` | 同上 | 変更 | 変えない | `f.gate.bounded` が偽（ラッパー）なら今のまま（送信前処理の中で `start_get`・`_live`・`_mark(at)`）。真なら、送信前処理を 3 つに分ける（設計の決定 7 の表）。`before_send` は接続の前に呼ばれ、`gate.may_get()` と `_live` の判定だけを持ち、副作用を持たない。`on_start` は時点 3 で呼ばれ、`start_get` が許せば `started` に残して（`end_get` で戻す）None、許さなければ `stopped` を返す。`on_send` は時点 4 で呼ばれ、`_mark` で `at` と `error=None`（`failed_at` も None になる）を書く。`_mark` は記録を 1 回だけ読み、その読み取りから新しい中身を作って置き換える（書き戻しのための読み取りはしない）。`_mark` が書けなくても、もう送ったので止めない |
-| `_mark` | 同上 | 変更 | 変えない | `changes` に `error` があれば、`failed_at` を一緒に書く（`error` が符号なら `f.clock()` に当たる今の時刻、None なら None）。呼び手が時刻を渡すため、引数 `now: float` を足す |
+| `_mark` | 同上 | 変更 | 引数 `now: float` を足す（呼び手が `f.clock()` で得た今の時刻を渡す） | `changes` に `error` があれば、`failed_at` を一緒に書く（`error` が符号なら渡された `now`、None なら None） |
 | `write_fetch` | 同上 | 変更 | 変えない | 成功の記録で、`error` に加えて `failed_at` も None にする |
-| `_ready` | 同上 | 変更 | `_ready(f: _Fetch) -> Union[account_dir.Local, str, None]` | `f.gate.bounded` が真で、`local.ids` に保留のファイルがあるときは、`apply_pending` の前に `f.gate.begin_refresh()` を呼ぶ。偽なら書き戻さずに None を返し（`_credentials` は None を返し、取得は `stale` で終わる。記録を書かない）、真なら書き戻しの後に `end_refresh` を呼ぶ。保留が無い・`bounded` が偽なら今のまま |
-| `request_json` | `plugins/ndf/src/ndf/adapters/http.py` | 変更 | 変えない（`RequestOptions` に `on_start: Callable[[], str \| None] \| None = None` と `on_send: Callable[[], None] \| None = None` を足す） | どちらかがあれば、要求の `extensions["trace"]` に関数を渡す。その関数は、イベントが `http11.send_request_headers.started` か `http2.send_request_headers.started` で、`info["request"].method` が `b"CONNECT"` でない（httpcore 1.0.9 の `method` は `bytes` なので `bytes` で比べる）ときに `on_start` を呼び、文字列が返れば例外 `_NotSent` で送信を止めて `(-1, None)` を返す。通したときは、その要求を通したことを覚える。続く同じ名前の `.complete` のイベント（`info` に要求は無い）で、覚えていれば `on_send` を呼ぶ。`.failed` では呼ばない。httpcore はプロキシのトンネルの `CONNECT` の要求にも同じ `extensions` を渡すので（2026-12-04 に手元の httpcore の `_sync/http_proxy.py` で確かめた）、メソッドで除く。httpx の要求のフックでは今どおり `before_send` だけを呼ぶ。プロキシの設定が使えない経路では、今どおり `before_send` だけを呼ぶ。2 つを渡さない呼び手（GitHub の呼び出しなど）は今のまま |
+| `_ready` | 同上 | 変更 | `_ready(f: _Fetch) -> Union[account_dir.Local, str, None]` | `f.gate.bounded` が真で、`local.ids` に保留のファイルがあるときは、`apply_pending` の前に `f.gate.begin_refresh()` を呼ぶ。`begin_refresh()` が偽を返したら、書き戻さずに None を返す（`_credentials` は None を返し、取得は `stale` で終わる。記録を書かない）。真を返したら、書き戻しの後に `end_refresh` を呼ぶ。保留が無い・`bounded` が偽なら今のまま |
+| `request_json` | `plugins/ndf/src/ndf/adapters/http.py` | 変更 | 変えない（`RequestOptions` に `on_start: Callable[[], str \| None] \| None = None` と `on_send: Callable[[], None] \| None = None` を足す） | どちらかがあれば、要求の `extensions["trace"]` に関数を渡す。その関数は、イベントが `http11.send_request_headers.started` か `http2.send_request_headers.started` で、`info["request"].method` が `b"CONNECT"` でない（httpcore 1.0.9 の `method` は `bytes` なので `bytes` で比べる）ときに `on_start` を呼び、文字列が返れば例外 `_NotSent` で送信を止めて `(-1, None)` を返す。通したときは、その要求を通したことを覚える。続く同じ名前の `.complete` のイベント（`info` に要求は無い）で、覚えていれば `on_send` を呼ぶ。`.failed` では呼ばない。httpcore はプロキシのトンネルの `CONNECT` の要求にも同じ `extensions` を渡すので（2026-12-04 に手元の httpcore の `_sync/http_proxy.py` で確かめた）、メソッドで除く。httpx の要求のフックでは今どおり `before_send` だけを呼ぶ。プロキシの設定が使えない経路は接続せずに失敗で終わる（GET を送らない）ので、今どおり `before_send` だけを呼ぶ。2 つを渡さない呼び手（GitHub の呼び出しなど）は今のまま |
 | `get_usage` | `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | `get_usage(access_token, now, timeout, before_send=None, transport=None, on_start=None, on_send=None)` | `on_start`・`on_send` を `RequestOptions` へ渡す。`on_start` が返した理由も `before_send` の理由と同じく `(-1, Usage(error=<理由>))` にする |
 | `_credentials`・`_refresh_begin` | 同上 | 変更 | 変えない | 登録の排他（`account_registry.locked`）を `wait=f.gate.lock_wait(False)`（`_credentials`）・`wait=f.gate.lock_wait(True)`（`_refresh_begin`）で取る。期限の無いゲートでは None なので今のまま。待ち切れないときの扱いも今のまま（`_credentials` は `None`、`_refresh_begin` は `skipped`）。更新の後の保存（`_refresh_end`）と結果の書き込み（`_settle`）の登録の排他は、今どおり上限まで待つ |
-| `fetch_usage` | 同上 | 変更 | `fetch_usage(target, now, force, gate, options=FetchOptions(), since: float \| None = None) -> Union[claude_usage.Usage, LockBusy, None]` | 排他は今どおり待たない（0 秒）。`force` が真で排他を取れなければ、`None` ではなく定数 `LOCK_BUSY` を返す。`force` が真で `since` があり、排他の中で読んだ記録の `fetched_at` が `since` 以後なら、GET を打たずに `None` を返す。`force` が偽なら今のまま |
+| `_refresh` | 同上 | 変更 | 変えない | `claude_usage.refresh_oauth` に `on_start=f.gate.start_post` を渡す。`refresh_oauth` が `skipped` を返したら（POST を始めなかった）、`_refresh_end` を通らずに予約と更新の排他を放し、`skipped` を返す（取得は `stale` で終わる。認証ファイルも保留も書かない）。期限の無いゲートでは `start_post` は閉じるまで真なので今のまま |
+| `refresh_oauth` | `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | `refresh_oauth(o, now, timeout, transport=None, on_start=None)` | `on_start` を `RequestOptions` へ渡す。`on_start` が POST のヘッダーを書き始める直前に偽を返したら、ヘッダーを書かずに `("skipped", None)` を返す（リフレッシュトークンを送っていない） |
+| `fetch_usage` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | `fetch_usage(target, now, force, gate, options=FetchOptions(), since: float \| None = None) -> Union[claude_usage.Usage, LockBusy, None]` | 排他は今どおり待たない（0 秒）。`force` が真で排他を取れなければ、`None` ではなく定数 `LOCK_BUSY` を返す。`force` が真で `since` があり、排他の中で読んだ記録の `fetched_at` が `since` 以後なら、GET を打たずに `None` を返す。`force` が偽なら今のまま |
 | `Fetcher` | `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` | 変更 | `put(target, now, force=False, since: float \| None = None)` | 取得のスレッドは `held` に触らない。`force` の仕事の結果が `LOCK_BUSY` なら、今の結果のキュー（`done`）へ `(名前, Busy(target, since))` を渡して次の仕事へ進む。`force` の仕事には `since`（省けば `now`）を頼んだ時刻として渡す。`held`（名前 → 対象・頼んだ時刻・次に試す時刻）は見回りのスレッドだけが読み書きする |
 | `FetchSteps._drain_fetch` | 同上 | 変更 | 変えない | 結果のキューから `Busy` を読んだら、`held` に「次に試す時刻 = 今 + `relay.usage-busy-retry`」で置く。見回りのスレッドの中で行うので、取得のスレッドと `held` を取り合わない |
 | `FetchSteps._queue_fetch` | 同上 | 変更 | 変えない | 見回りの周回の初めに、`held` のうち次に試す時刻を過ぎたものだけを、`held` から外してから、頼んだ時刻のまま `put(force=True, since=<頼んだ時刻>)` で入れ直す。時刻の来ていないものは `held` に残し、その周回では試さない。`held` にある名前は、ふつうの取り直しの判定でも入れない。入れ直した取り直しが再び `LOCK_BUSY` なら、`_drain_fetch` が `held` へ戻すので、排他が空くまで失われない |
@@ -77,7 +79,7 @@ plugins/ndf/
   - 副作用: 使用率の API の GET（多くても 2 回。締切の後は 1 回も新しく送らない）・トークンの更新・保留の書き戻し（`refresh_until` までに予約できたときだけ）・記録の書き込み（今の `fetch_usage` と同じ。ただし `at` は GET のヘッダーをソケットへ書き終えた後にだけ書き、同時に前の `error`・`failed_at` を消す。失敗で終わったときは `error` と `failed_at` を書く）
 - `fetch_fresh_all`
   - 事後条件: 返りのキーは `generations` のキーと同じ。1 件の例外はその名前の `Fresh(None, "error")` にし、ほかの名前の結果を捨てない。送信中の GET の終わりは待たない。締切の後に待つのは、`refresh_until` までに予約したトークンの更新（予約の後の準備・POST・保存）と保留の書き戻しだけである。そのため、返る時刻は締切と、予約したものの保存の終わりの遅いほうで、締切を超えることがある（設計の決定 6 の表）。取れなかった名前の `relogin` は、締切をまたいだ更新の拒否も含めて、返る時点の登録を表す
-  - 手順: 期限を持つ `FetchGate` を 1 つ作ってすべての取得で共有する。すべての名前の取得を `runner.start` で起動してから、`runner.take` で `deadline` まで結果を受ける。期限の判定はゲートの `start_get`・`begin_refresh`・`lock_wait` がその場で時計を見て行うので、結果を待つループが途中の時刻で何かを呼ぶ必要は無い。`deadline` に達したら `gate.wait_started()` を呼ぶ。最後に、取れなかった名前の登録を読んで `relogin` を付けてから返る。`gate.close()` は呼ばない（送信中の GET と、更新の後の保存のための登録の排他の取り直しまで待つため）。今の宣言値では、`get_until` は開始から 15 秒、`refresh_until` は開始から 12 秒である
+  - 手順: 期限を持つ `FetchGate` を 1 つ作ってすべての取得で共有する。すべての名前の取得を `runner.start` で起動してから、`runner.take` で `deadline` まで結果を受ける。結果を待つ間に `KeyboardInterrupt` を受けたら、`gate.halt()` を呼び、`gate.wait_started()` で POST を始めた更新と予約した書き戻しの保存までを待ってから、同じ `KeyboardInterrupt` を投げ直す。この待ちの間に重ねて `KeyboardInterrupt` を受けたら、標準エラーへ `ndf-relay: 認証の保存を待っている` を 1 回だけ出して待ち直す（待ちは POST の上限と登録の排他の上限で切れる）。期限の判定はゲートの `start_get`・`begin_refresh`・`lock_wait` がその場で時計を見て行うので、結果を待つループが途中の時刻で何かを呼ぶ必要は無い。`deadline` に達したら `gate.wait_started()` を呼ぶ。最後に、取れなかった名前の登録を読んで `relogin` を付けてから返る。`gate.close()` は呼ばない。`close` は送信中の GET の終わりを待ち、更新の後の保存で登録の排他を取り直すのも待つので、呼ぶと締切を過ぎても止まり続けるためである。今の宣言値では、`get_until` は開始から 15 秒、`refresh_until` は開始から 12 秒である
   - 副作用: 名前ごとに `daemon` のスレッドを 1 本立て、結果を `queue.SimpleQueue` で受ける。締切の後に残ったスレッドは、新しい GET と更新を始められず、コマンドの終わりで打ち切られる。打ち切られうるのは送信中の GET と、更新を予約する前の登録の排他の待ちだけである。登録の排他の待ちは締切までの残り（更新の前の待ちは `refresh_until` までの残り）で切れる。`at` を書いて GET を送らない取得と、保存の前のトークンの更新は残らない
 
 ### 異常系の処理
@@ -90,6 +92,7 @@ plugins/ndf/
 | `fetch_fresh_all` | 1 件の例外 | 想定外の誤り | スレッドの中の `except` | 既定値で続ける（`error`） | 同上 | 再実行できる |
 | `fetch_fresh_all` | 返る直前の登録の読み直しが失敗する | 取得の途中で登録が壊れた・消えた | `account_registry.load` の `AccountError`・`OSError` | 既定値で続ける（その名前の `relogin` を偽にし、`error` は取得の結果のまま） | その行だけが取得の結果どおりに出る。ほかの行と終了コード 0 は変わらない | 再実行できる |
 | `fetch_fresh_all` | 締切までに返らない | 登録の排他の待ち・トークンの更新・遅い応答 | `deadline` と単調時計 | 呼び出し元へ返す（`timeout`。登録が再ログインを要すれば `relogin` も付ける） | 同上 | 再実行できる。GET を拒まれた取得は `at` を書かないので、見回りの次の取得の時刻は変わらない |
+| `fetch_fresh_all` | 結果を待つ間の利用者の中断 | Ctrl+C（`KeyboardInterrupt`） | `runner.take` の例外 | `halt` で新しい GET・予約・POST の開始を止め、`wait_started` で保存まで待ってから投げ直す | 呼び出し元の今の中断の扱い（一覧は今どおり中断で終わる） | 再実行できる。POST を始めた更新は保存されている |
 | `fetch_fresh_all` | 締切の時点でトークンの更新か保留の書き戻しが進んでいる | `refresh_until` までに予約した更新の準備・POST・保存か、書き戻しが遅い（保存がほかのプロセスと登録の排他を取り合った） | `gate.wait_started` | 保存まで待つ（新しいトークンを失わないため） | 一覧の終わりがその分だけ遅れる（準備の時間 + POST の 3 秒 + 保存の待ちの `claude-accounts.lock` まで） | 再実行できる |
 
 ### 処理の手順
@@ -124,7 +127,7 @@ plugins/ndf/
 | 一覧・最初のセグメント・ラッパーの見回り・上限の後の取り直し・登録のコマンド | 名前ごとの取得の記録とトークン | 今の `fetch_lock`（名前ごと、`flock`）。待つのは一覧と最初のセグメントだけである。上限の後の取り直しは待たずに `LOCK_BUSY` を返し、見回りのスレッドが結果のキューから受けて保留し、`relay.usage-busy-retry` の間隔を置いて入れ直す。見回りは今どおり待たない | 記録の置き換えは 1 つの書き手。中断しても記録は前の形のまま。一覧と最初のセグメントの取得は、GET のヘッダーをソケットへ書き終えた後にだけ `at` を書くので、実際に送った GET だけが見回りの間隔の試みとして数えられる（設計の決定 7） |
 | ラッパーの取得のスレッドと見回りのスレッド | 保留の `held` | 取得のスレッドは書かず、結果のキュー（`done`）で `Busy` を渡す。`held` を読み書きするのは見回りのスレッドだけ | 外すのは入れ直す直前の同じスレッドなので、保留が別の書き込みで消えない |
 | 同じ一覧・起動の取得のスレッドどうし | `FetchGate` の送信中の GET と予約した更新の数 | 今の `threading.Condition` | 取得ごとの許可の数を持たないので、401 の後の打ち直しが 2 回目の `start_get` を呼んでも数がずれない |
-| 同じアカウントの取得を待った複数の一覧・起動 | 名前ごとの取得の記録 | 同上 | 先に排他を持った取得が `since` 以後に成功・失敗していれば、後の呼び出しはその結果を共有し、GET を打たない（設計の決定 1・決定 8） |
+| 同じアカウントの取得を待った複数の一覧・起動 | 名前ごとの取得の記録 | 今の `fetch_lock`（名前ごと、`flock`） | 先に排他を持った取得が `since` 以後に成功・失敗していれば、後の呼び出しはその結果を共有し、GET を打たない（設計の決定 1・決定 8） |
 
 ### ログと記録の出力
 
@@ -147,13 +150,15 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `fetch_fresh` | 古い記録で GET を 1 回打ち、時刻と行を返す。窓の値が `null` で `spend_limit_reached` が真の応答で上限の行を返す | 記録の時刻が `since` と等しい・ほかのスレッドが排他の中で書き終えた・ほかのスレッドが `since` 以後に 429 を書き終えた（GET を打たずに `http-429`） | 待ち切れないと `busy`・本体の `None` で `stale`・429 で `http-429`・待ちの上限が締切までの残りに縮む |
 | `fetch_fresh_all` | 差し替えた `runner.start` が、どの取得も走らせる前に 4 件の起動をすべて受け取る（実時間の待ちは使わない） | 0 件でスレッドを作らずに空・1 件が登録の排他を待ったまま締切を過ぎても、`wait_started` で止まらずに残りの結果を返す | 1 件の例外でほかが残る・差し替えた時計と `runner.take` で締切を過ぎると残りが `timeout`・始まった偽の更新の保存を待ってから返る・`refresh_until` の後は更新を始めない・締切をまたいで予約済みの更新が拒まれると、その名前が `timeout` と `relogin=True` で返る・ほかのプロセスの失敗を共有した名前も、登録が再ログインを要すれば `relogin=True`・返る直前の読み直しで 1 件の登録が `AccountError` を出しても、その名前だけ `relogin` が偽で、ほかの名前の結果はそろう |
-| `FetchGate` | 期限を渡さないと今どおり（`start_get`・`begin_refresh` は閉じるまで真、`lock_wait` は None） | 今の宣言値で、開始の直後の `begin_refresh` が真・開始から 12 秒の直前は真・12 秒を過ぎると偽（差し替えた時計で、予約の時点の時刻だけで決まる）・`start_get` は 15 秒の直前は真、過ぎると偽・`lock_wait` が残りの秒数を返し、期限の後は 0 | `wait_started` は送信中の GET と予約前の取得を待たず、予約した更新だけを待つ・1 つの取得が 401 の後に 2 回目の `start_get` を呼び、同時に別の取得が登録の排他を待っていても、`wait_started` は予約した更新が終われば返る（数が負にならない） |
+| `FetchGate` | 期限を渡さないと今どおり（`start_get`・`begin_refresh`・`start_post` は閉じるまで真、`lock_wait` は None）。`halt` の後は 3 つとも偽で、`halt` は待たずに返る | 今の宣言値で、開始の直後の `begin_refresh` が真・開始から 12 秒の直前は真・12 秒を過ぎると偽（差し替えた時計で、予約の時点の時刻だけで決まる）・`start_get` は 15 秒の直前は真、過ぎると偽・`lock_wait` が残りの秒数を返し、期限の後は 0 | `wait_started` は送信中の GET と予約前の取得を待たず、予約した更新だけを待つ・1 つの取得が 401 の後に 2 回目の `start_get` を呼び、同時に別の取得が登録の排他を待っていても、`wait_started` は予約した更新が終われば返る（数が負にならない） |
 | `_fetch_locked` | 期限の無いゲートでは今どおり（最初の `_mark` も書く）。期限のあるゲートで `_credentials` が `token` を返すと、`at` を書かずに `error` と `failed_at` を書く。前回の `error` が残る記録で GET を送ると、送った直後に `error` と `failed_at` が消える | 期限のあるゲートで、締切の前に GET を送った取得だけが `at` を書く・締切の後に 401 の打ち直しと更新を保存した直後の GET を送らない（`stale`）・`refresh_until` を過ぎた期限切れのトークンでは更新も GET も送らず、`at` を書かない（ラッパーの見回りの次の取得の時刻が変わらない） | — |
 | `_credentials`・`_refresh_begin` | 期限の無いゲートでは今どおり上限まで待つ | 期限のあるゲートで、登録の排他の待ちが残りの秒数に縮む | 残りが 0 で、待たずに今の「取れなかった」の扱いになる |
 | `Fetcher`・`_drain_fetch`・`_queue_fetch` | `force` の取得が `LOCK_BUSY` を返すと、結果のキューを通って見回りのスレッドが保留し、同じ周回のほかのアカウントの取得を先に行う | 次に試す時刻の前の周回では入れ直さない（排他の錠を開かない）・時刻を過ぎた周回で入れ直し、頼んだ時刻以後の成功が記録にあると GET を打たない | 排他が空くまで保留が残り、失われない・入れ直した直後に再び `LOCK_BUSY` になっても保留が残る（取得のスレッドが `held` を書かない） |
 | `fetch_usage` | `force` で排他を取れると今どおり取り直す | `force` で排他を取れないと待たずに `LOCK_BUSY`・`since` 以後の成功が記録にあると GET を打たずに `None` | `force` でなければ今どおり `None` |
 | `fresh_rows` | 取れた名前の `row` だけが残る | 取れた名前が 0 件 | — |
 | `_mark`・`write_fetch` | `error` を書くと `failed_at` が同じ時刻で入る・成功で両方が None | `error=None` で `failed_at` も None | — |
+| `_refresh`・`refresh_oauth` | 12 秒の前に POST を始めた更新は保存まで進む | 予約の後に時計を 12 秒の後へ進めると、偽の転送は POST を受け取らず、予約が放され、認証ファイルも保留も変わらない | `halt` の後に予約済みの更新が POST を始めようとすると同じく拒まれる |
+| `fetch_fresh_all`（中断） | 差し替えた `runner.take` が `KeyboardInterrupt` を出すと、POST を始めた偽の更新の保存を待ってから投げ直す | 待つ間に 2 回目の `KeyboardInterrupt` が来ても保存を待つ・1 行は 1 回だけ | 中断の後に始まろうとした GET と予約が拒まれる |
 | `_ready` | 期限のあるゲートで保留があると、`begin_refresh` の予約の中で書き戻す | 保留が無いと予約しない・期限の無いゲートでは今どおり | `refresh_until` の後は書き戻さず None（`stale`。記録を書かない） |
 | `request_json` | 偽の転送が trace に `httpcore.Request(b"GET", …)` の `http11.send_request_headers.started` と `.complete` を渡すと、`before_send` → `on_start` → `on_send` の順に 1 回ずつ呼ばれる（偽の転送は実際の httpcore と同じく `method` を `bytes` で持つ要求を渡す） | 2 つを渡さないと今どおり・`b"CONNECT"` の要求のイベントでは `on_start` も `on_send` も呼ばない | プロキシの設定が使えない経路（`_env_proxy` が `ValueError`）、trace を呼ばずに `httpx.ConnectError` を出す経路、`.started` の後に `.failed` を呼んで `httpx.WriteError` を出す経路で `on_send` を呼ばない・`on_start` が理由を返すと送らずに `(-1, None)` |
 | `_send` | 期限のあるゲートで、`.complete` の後にだけ `at` を書く。記録の読み取りは 1 回 | `.started` で締切の後なら `stopped` で `at` を書かない・`.complete` の時点で締切の後でも `at` を書く・期限の無いゲートでは今どおり | 接続の前に締切を過ぎていると `before_send` が止め、`at` を書かない |
@@ -185,7 +190,7 @@ plugins/ndf/
 
 ## 最初のセグメントの選択
 
-満たす決定: 決定 4・決定 9、受け入れ条件 4・5・6
+満たす決定: 決定 4・決定 9、受け入れ条件 4・5・6・10
 
 ### 関数の仕様
 
@@ -193,21 +198,22 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Pool` | `plugins/ndf/src/ndf/domains/relay/account_decide.py` | 変更 | `class Pool(NamedTuple): candidates; fallbacks = (); explicit = (); unknown: frozenset[str] = frozenset()` | 取れなかった名前を持つ |
 | `_start` | 同上 | 変更 | 変えない | `unknown` の名前を、取れて上限でない名前のすべての後へ置く。候補のすべてが `unknown` なら、明示の名前（`NDF_CLAUDE_ACCOUNT`、`ndf relay account use` で保存した指定の順）のうち候補にあるものを先頭にし、無ければ `keep`（Claude Code の既定のログイン） |
-| `Choice` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | `class Choice(NamedTuple): names; fallback = None; fixed = False; last = False; rows: Optional[tuple[account_decide.Usage, ...]] = None; later: Optional[Callable[[], "Choice"]] = None` | `rows` は、`names` の上限を判定するための今回の取得の結果の行（None は今どおり記録で判定する）。`later` は、`names` が尽きたときに次の並びを作る関数で、呼ぶと `names` と `rows` を持つ `Choice` を返す（None は無し）。即時の選択では `rows` を、遅延の選択では `later` を持つ |
-| `_initial` | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 変えない | `NDF_CLAUDE_ACCOUNT` が使える従量の接続なら、取得をせずにそれだけを先に試す `Choice(names=(<従量の接続>,), later=<OAuth の並びを作る関数>)` を返す。そうでなければすぐに OAuth の並びを作り、`Choice(names=<並び>, rows=<取得の結果の行>)` を返す。OAuth の並びを作るときは、その時点の時計の値を `since`、単調時計から締切を決めて `fetch_fresh_all` を打ち、`fresh_rows` の行と `unknown` で `choose("start", …)` を呼ぶ。取れなかった名前があれば画面に 1 行出す。OAuth のアカウントが 0 件なら取得も 1 行も出さない |
-| `_launch_target` | 同上 | 変更 | 変えない | 名前ごとに `inputs.excluded(name, rows=req.choice.rows)` で外すかを決める。`req.choice.names` を試し終えて起動できず、`req.choice.later` があれば、それを呼んで得た `Choice` の `names` を、その `rows` で続けて試す |
+| `Choice` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | `class Choice(NamedTuple): names; fallback = None; fixed = False; last = False; rows: Optional[tuple[account_decide.Usage, ...]] = None` | `rows` は、`names` の上限を判定するための今回の取得の結果の行（None は今どおり記録で判定する） |
+| `_initial` | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 変えない | 明示によらず、その時点の時計の値を `since`、単調時計から締切を決めて `fetch_fresh_all` を打ち、`fresh_rows` の行と `unknown` で `choose("start", …)` を呼び、`Choice(names=<並び>, rows=<取得の結果の行>, fallback=<従量の接続か None>)` を返す。`NDF_CLAUDE_ACCOUNT` が使える従量の接続（`account_decide.metered`）なら、その名前を `names` に入れず `fallback` に入れる（今の「並びの前に試す」`first` の組み立てを消す）。取れなかった名前があれば画面に 1 行出す。OAuth のアカウントが 0 件なら取得も 1 行も出さない（`names` は空で、`_fallback` が従量の接続か既定のログインを試す） |
+| `_launch_target` | 同上 | 変更 | 変えない | 名前ごとに `inputs.excluded(name, rows=req.choice.rows)` で外すかを決める。`req.choice.names` を試し終えて起動できなければ、今どおり `_fallback` が `req.choice.fallback`（明示した従量の接続）→ 既定のログインの順に試す |
+| `_fallback` | 同上 | 変更 | 変えない | 既定のログインで起動するとき、親の環境（`self.s.environ`）に `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`・`CLAUDE_CODE_OAUTH_TOKEN` があれば、画面の 1 行に引き継ぐ変数の名前を出す（値は出さない）。子の環境の作り方（`session_env.child_env`。認証の変数を外さない）は今のまま |
 | `Inputs.excluded` | `plugins/ndf/src/ndf/domains/relay/launch_inputs.py` | 変更 | `excluded(name: str, rows: Sequence[account_decide.Usage] \| None = None) -> Optional[str]` | `rows` が渡されたら、上限（`limited`）の判定を記録ではなくその行で行う。`rows` に無い名前（取れなかった名前）は上限として外さない。登録と起動の可否の判定は今のまま |
 
 - `_initial`
   - 事前条件: `self._inputs(now, True)` の候補（`inputs.candidates()`）から取る名前を決める（起動できない名前は取らない）
-  - 副作用: 使用率の API（`fetch_fresh_all`。従量の接続で起動できたときは呼ばない）・画面の 1 行（`self._say`）・ラッパーのログの `account_choice` の行に `unknown` を足す
+  - 副作用: 使用率の API（`fetch_fresh_all`。従量の接続を明示していても呼ぶ）・画面の 1 行（`self._say`）・ラッパーのログの `account_choice` の行に `unknown` と替え先（`fallback`）を足す
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_initial` | 一部が取れない | 上の表 | `Fresh.error` | 既定値で続ける（最後に回す） | `ndf-relay: 使用率を取れなかった: <名前>（<符号>）、…。取れたアカウントを先に選ぶ` | — |
-| `_initial` | すべて取れない | 同上 | 同上 | 既定値で続ける（明示か既定のログイン） | `ndf-relay: どのアカウントの使用率も取れなかった。<名前か既定のログイン> で起動する` | — |
+| `_initial` | すべて取れない | 同上 | 同上 | 既定値で続ける（明示の名前 → 明示した従量の接続 → 既定のログイン） | `ndf-relay: どのアカウントの使用率も取れなかった。<名前・従量の接続か既定のログイン> で起動する` | — |
 
 ### 処理の手順
 
@@ -215,14 +221,17 @@ plugins/ndf/
 | --- | --- | --- |
 | `_start` | 取れた候補があり、上限でない | 今の並び（閾値の内側 → 外側。同じ側では明示 → 余裕の大きい順）の後ろに `unknown` を続ける（`unknown` の中は明示 → 名前の順）。上限の行は今どおり並びに入れない |
 | `_start` | 取れた候補がすべて上限で、`unknown` がある | `unknown` だけの並び（明示を先、残りは名前の順） |
-| `_start` | 候補のすべてが `unknown` | 明示の名前のうち候補にあるもの → 無ければ `keep`（既定のログイン） |
+| `_start` | 候補のすべてが `unknown` | 明示の名前のうち候補にあるもの → 無ければ `keep`（`_fallback` が明示した従量の接続、無ければ既定のログイン） |
+| `_initial` | `NDF_CLAUDE_ACCOUNT` が従量の接続で、上限でない登録済みアカウントがある | 並びはその登録済みアカウント。従量の接続は `fallback` で、並びが尽きたときだけ試す |
+| `_initial` | `NDF_CLAUDE_ACCOUNT` が従量の接続で、登録済みアカウントがどれも上限か 0 件 | 並びは空（上限は並びに入れない）。`_fallback` が従量の接続で起動する |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_start` | `unknown` が取れた名前の後に並ぶ | 明示の名前が `unknown` | すべて `unknown` で明示あり・明示なし |
-| `_initial` | 記録では使えるが API で上限の名前を選ばない | 取れなかった名前が 1 件・`NDF_CLAUDE_ACCOUNT` と保存した指定が違う名前（`NDF_CLAUDE_ACCOUNT` が先）・OAuth が 0 件で 1 行を出さない・`NDF_CLAUDE_ACCOUNT` が従量の接続なら転送を呼ばない | すべて取れない |
-| `_launch_target` | 取れなかった明示の名前を、前回の記録が上限でも外さずに試す | 従量の接続で起動できず `later` が返した名前へ進み、その `rows` で上限を判定する | 登録に無い名前は今どおり外す |
-| `Choice` | `rows`・`later` を省くと今の形と同じに振る舞う | — | — |
+| `_initial` | 記録では使えるが API で上限の名前を選ばない | 取れなかった名前が 1 件・`NDF_CLAUDE_ACCOUNT` と保存した指定が違う名前（`NDF_CLAUDE_ACCOUNT` が先）・OAuth が 0 件で 1 行を出さない・`NDF_CLAUDE_ACCOUNT` が従量の接続でも転送を OAuth のアカウントの数だけ呼び、上限でない登録済みアカウントを `names` に、従量の接続を `fallback` に置く・登録済みアカウントがどれも上限なら `names` が空で `fallback` が従量の接続 | すべて取れない |
+| `_launch_target` | 取れなかった明示の名前を、前回の記録が上限でも外さずに試す | 並びの名前がどれも起動できないと、`fallback` の従量の接続で起動する | 登録に無い名前は今どおり外す |
+| `_fallback` | 親の環境に `ANTHROPIC_API_KEY` があると、既定のログインの起動の 1 行に変数の名前が出て、値は出ない | 認証の変数が無いと今の 1 行 | — |
+| `Choice` | `rows` を省くと今の形と同じに振る舞う | — | — |
 | `Inputs.excluded` | `rows` の上限の行を外す | `rows` に無い名前は外さない | `rows` が None なら今どおり記録で判定する |
