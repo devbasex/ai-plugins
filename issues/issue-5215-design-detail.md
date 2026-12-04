@@ -1,6 +1,15 @@
 # #5215 の詳細設計: 打った時点の使用率で一覧と最初のセグメントを選ぶ
 
-設計文書 [issue-5215-design.md](./issue-5215-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。最初のセグメントは、`ndf relay run` が最初に起動する claude のセッションを指す。
+設計文書 [issue-5215-design.md](./issue-5215-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。セグメントは、1 回の `ndf relay run` の中でラッパーが順に起動する claude のセッションの 1 つ分を指す。最初のセグメントは、`ndf relay run` が最初に起動する claude のセッションを指す。
+
+## 用語
+
+この文書は設計書の語をそのまま使う。読み違えやすい語を次に挙げる。
+
+| 用語 | 意味 |
+| --- | --- |
+| セグメント | 1 回の `ndf relay run` の中で、ラッパーが順に起動する claude のセッションの 1 つ分。アカウントの切り替えや次のセッションへの切り替えのたびに、次のセグメントが始まる |
+| 最初のセグメント | `ndf relay run` が最初に起動する claude のセッション。この文書の「最初のセグメントの選択」は、そのセッションをどのアカウントで起動するかを選ぶことを指す |
 
 ## 地図
 
@@ -65,7 +74,7 @@ plugins/ndf/
 | `_mark` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 引数 `now: float` を足す（呼び手が `f.clock()` で得た今の時刻を渡す） | `changes` に `error` があれば、`failed_at` を一緒に書く（`error` が符号なら渡された `now`、None なら None） |
 | `write_fetch` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 変えない | 成功の記録で、`error` に加えて `failed_at` も None にする |
 | `_ready` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | `_ready(f: _Fetch) -> Union[account_dir.Local, str, HeldPending]` | `f.gate.bounded` が真で、`local.ids` に保留した資格情報のファイルがあるときは、`apply_pending` の前に `f.gate.begin_write()` を呼ぶ。偽を返したら、書き戻さずに定数 `HELD_PENDING`（型 `HeldPending`。理由の符号の文字列とも `Local` とも区別できる値）を返す。真を返したら、書き戻しの後に（成功でも失敗でも）`end_write` を呼ぶ。保留が無い・`bounded` が偽なら今のまま |
-| `_credentials`・`_refresh_check`（`HELD_PENDING` の扱い） | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 変えない | どちらも `_ready` の返りを、文字列の分岐より前に `HELD_PENDING` かで分ける。`_credentials` は `None` を返す（`_fetch_locked` は記録を書かずに `None`、`fetch_fresh` は `stale`）。`_refresh_check` は `(REFRESH_HALTED, None)` を返し、`_refresh` は POST を送らず、認証ファイルも保留も書かずに予約と更新の排他を放す。どちらも GET・POST・認証状態の書き込みを行わない。さらに `_refresh_check` は、`f.gate.bounded` が真のとき、予約の後に `refreshTokenExpiresAt` の期限切れを見つけて `_revoked`（`needs_relogin` の書き込み）へ進む前に `f.gate.begin_write()` を呼ぶ。偽なら書かずに `(REFRESH_HALTED, None)` を返す。`f.gate.begin_refresh()` が偽のとき（今は `skipped`）も、`bounded` が真なら `(REFRESH_HALTED, None)` を返す。真なら書いた後に（成功でも失敗でも）`end_write` を呼ぶ。`bounded` が偽（ラッパー）なら今のまま |
+| `_credentials`・`_refresh_check`（`HELD_PENDING` の扱い） | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 変えない | どちらも `_ready` の返りを、文字列の分岐より前に `HELD_PENDING` かで分ける。`_credentials` は `None` を返す（`_fetch_locked` は記録を書かずに `None`、`fetch_fresh` は `stale`）。`_refresh_check` は `(REFRESH_HALTED, None)` を返し、`_refresh` は POST を送らず、認証ファイルも保留も書かずに予約と更新の排他を放す。どちらも GET・POST・認証状態の書き込みを行わない。さらに `_refresh_check` は、`f.gate.bounded` が真のとき、予約の後に `refreshTokenExpiresAt` の期限切れを見つけて `_revoked`（`needs_relogin` の書き込み）へ進む前に `f.gate.begin_write()` を呼ぶ。`begin_write()` が偽なら書かずに `(REFRESH_HALTED, None)` を返し、`begin_write()` が真なら書いた後に（成功でも失敗でも）`end_write` を呼ぶ。また、`f.gate.begin_refresh()` が偽のとき（今は `skipped`）も、`bounded` が真なら `(REFRESH_HALTED, None)` を返す。`bounded` が偽（ラッパー）なら今のまま |
 | `request_json` | `plugins/ndf/src/ndf/adapters/http.py` | 変更 | 変えない（`RequestOptions` に `on_start: Callable[[], str \| None] \| None = None` と `on_send: Callable[[], None] \| None = None` を足す） | どちらかがあれば、要求の `extensions["trace"]` に関数を渡す。その関数は、イベントが `http11.send_request_headers.started` か `http2.send_request_headers.started` で、`info["request"].method` が `b"CONNECT"` でない（httpcore 1.0.9 の `method` は `bytes` なので `bytes` で比べる）ときに `on_start` を呼び、文字列が返れば例外 `_NotSent` で送信を止めて `(-1, None)` を返す。通したときは、その要求を通したことを覚える。続く同じ名前の `.complete` のイベント（`info` に要求は無い）で、覚えていれば `on_send` を呼ぶ。`.failed` では呼ばない。httpcore はプロキシのトンネルの `CONNECT` の要求にも同じ `extensions` を渡すので（2026-12-04 に手元の httpcore の `_sync/http_proxy.py` で確かめた）、メソッドで除く。httpx の要求のフックでは今どおり `before_send` だけを呼ぶ。プロキシの設定が使えない経路は接続せずに失敗で終わる（GET を送らない）ので、今どおり `before_send` だけを呼ぶ。2 つを渡さない呼び手（GitHub の呼び出しなど）は今のまま |
 | `get_usage` | `plugins/ndf/src/ndf/adapters/claude_usage.py` | 変更 | `get_usage(access_token, now, timeout, before_send=None, transport=None, on_start=None, on_send=None)` | `on_start` も `before_send` と同じく包み、返った理由を同じ `held` の配列に入れてから `request_json` へ返す。`on_send` はそのまま `RequestOptions` へ渡す。`request_json` が `-1` を返したら `held[0]` を理由にして `(-1, Usage(error=<理由>))` にする。接続の前に `before_send` が拒んだ経路でも、接続の後に `on_start` が拒んだ経路でも `held` に理由があるので、`IndexError` にならない。`_send` の `on_start` が返す `stopped` は、`before_send` の `stopped` と同じく `_fetch_locked` が `None` に変え、`fetch_fresh` が `stale` にする |
 | `_credentials`・`_refresh_begin` | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 変えない | 登録の排他（`account_registry.locked`）を `wait=f.gate.lock_wait(False)`（`_credentials`）・`wait=f.gate.lock_wait(True)`（`_refresh_begin`）で取る。期限の無いゲートでは None なので今のまま。待ち切れないときの扱いも今のまま（`_credentials` は `None`、`_refresh_begin` は `skipped`）。更新の後の保存（`_refresh_end`）と結果の書き込み（`_settle`）の登録の排他は、今どおり上限まで待つ |
