@@ -138,7 +138,7 @@ plugins/ndf/
 | `main` | `plugins/ndf/src/ndf/domains/entry/cli.py` | 新設 | `main(argv: list[str]) -> int` | `install`・`uninstall`・`status` と `--dry-run`・`--no-claude-function` を振り分け、変える前の表示を標準エラーへ出してから変え、結果 JSON を出す |
 | `own_root_ok` | 同上 | 新設 | `own_root_ok(root: Path, environ: Mapping[str, str], cwd: Path) -> bool` | `<root>/cli/src` を `sys.path` の先頭に足して `ndf_cli` を読み、`ndf_cli.candidates(environ, cwd)` の中に `root` と同じ実体のパスがあるか。読めなければ偽 |
 | `run_uv` | 同上 | 新設 | `run_uv(args: Sequence[str], place: Place, environ: Mapping[str, str], python_home: Path \| None = None) -> subprocess.CompletedProcess[str]` | `place` の置き場の環境変数と、`python_home`（`begin_pythons` が返した専用のディレクトリ）を足して uv を打つ |
-| `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, environ: Mapping[str, str]) -> str \| None` | `NDF_LAUNCHER_DIGEST` があり、`<root>/cli/src/ndf_cli/__init__.py` の SHA-256 と違えば、入れ直しの 1 行 `ndf: 入れたランチャーがプラグイン <plugin.json の version> のランチャーと違う。ndf self install で入れ直す` を返す |
+| `launcher_hint` | 同上 | 新設 | `launcher_hint(root: Path, digest: str \| None) -> str \| None` | `digest` は、`_run` が環境から取り除いた `NDF_LAUNCHER_DIGEST` の値（無ければ None）。環境変数のマッピングは受け取らない。`digest` があり、`<root>/cli/src/ndf_cli/__init__.py` の SHA-256 と違えば、入れ直しの 1 行 `ndf: 入れたランチャーがプラグイン <plugin.json の version> のランチャーと違う。ndf self install で入れ直す` を返す |
 | `Place` | `plugins/ndf/src/ndf/domains/entry/place.py` | 新設 | `class Place(NamedTuple): tool_dir: Path \| None; bin_dir: Path \| None; python_dir: Path \| None; rc_file: Path \| None; shell_rcs: tuple[Path, ...]; lock: Path; record: Path \| None` | 置き場と錠。`tool_dir`・`bin_dir`・`python_dir` の `None` は、その置き場を uv の既定に任せることを表す（`rc_file`・`record` の `None` は、下に書くとおり、そのファイルを置かないことを表す）。`python_dir` があれば `--managed-python` で入れ、uv の Python の置き場は、その直下に NDF が作る専用のディレクトリ（`begin_pythons` が返す）にする。`rc_file` は `ndf.sh` のパス（devbase でなく bash・zsh 以外のシェルでは None で、置かない）。`shell_rcs` はそれを読む 1 行を足す起動ファイル（devbase とほかのシェルでは空）。`record` は足した起動ファイルの記録 `<XDG_STATE_HOME か ~/.local/state>/ndf/self.json`（devbase では None） |
 | `place_of` | 同上 | 新設 | `place_of(environ: Mapping[str, str]) -> Place` | devbase のシェルの設定のディレクトリを示す環境変数 `DEVBASE_SHELLRC_DIR`（devbase のイメージが `/etc/environment` で設定する。2026-12-04 にこのコンテナで確かめた）がディレクトリを指せば `<dir>/.ndf/tools`・`<dir>/.ndf/bin`・`<dir>/.ndf/python`・`<dir>/ndf.sh`・錠 `<dir>/.ndf-self.lock`（`.ndf` の外）で、`shell_rcs` は空。無ければ置き場は None、`SHELL` の名前が `bash` か `zsh` なら `rc_file` は `<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh`・`shell_rcs` は `startup_files(SHELL の名前, environ)`、ほかのシェルなら `rc_file` は None・`shell_rcs` は空。錠は `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock` |
 | `startup_files` | 同上 | 新設 | `startup_files(shell: str, environ: Mapping[str, str]) -> tuple[Path, ...]` | 1 行を足す起動ファイル。`bash` なら `~/.bashrc` と、`~/.bash_profile`・`~/.bash_login`・`~/.profile` のうち最初にあるもの（どれも無ければ `~/.bash_profile`）、`zsh` なら `<ZDOTDIR か ~>/.zshrc`。撤去で 1 行を探すファイルは、この関数ではなく `remove_rc` が集める（下の行） |
@@ -274,7 +274,7 @@ plugins/ndf/
 | `sweep` | マーカーのある 11.x・10.x を消し、一覧に出す。上流の `unlink` だけを失敗させる（`ndf-relay.sh` の `unlink` を差し替えて `PermissionError`）と、それが読む `shellrc` と `relay.*` は消えずに `kept` になる。`~/.local/bin/ndf-relay` の `unlink` だけを失敗させると、その本文が指す設定ディレクトリの `relay.py`・`relay.root`・`relay.version` は `kept` になり、ほかの設定ディレクトリの `relay.*` は消える | 隣に `relay.py` の無い `relay.root` は `kept`・本文に `relay.py` のパスが無い `~/.local/bin/ndf` を残すと、すべての設定ディレクトリの `relay.*` が `kept` | マーカー無しを残す・マーカーがあって 1 行書き足した `ndf-relay.sh` を残し、それが読む `shellrc`・`relay.*` も残し、返りに書き足した行が入らない・10.x のラッパーが動くと 10.x とそれが呼ぶ `relay.*` を残す・`shellrc` を残すと同じ所の `relay.*` を残す・消せないと `kept` |
 | `sweep`（`apply` と置き換え） | uv の実行ファイルの置き場が `~/.local/bin` の環境で `install` すると、`~/.local/bin/ndf` は `ndf-cli` のリンクになり、`removed` と「置き換えた」で出て、`relay.py` は消える | その後の `status` で `~/.local/bin/ndf` を `leftover` に出さない | — |
 | `main`（`uninstall`、devbase でない環境） | `.ndf` が無くても `run_uv` に `tool uninstall ndf-cli` を渡す | `drop_pythons` を呼ばない | — |
-| `launcher_hint` | 中身が違うと 1 行 | 等しい・環境変数が無いと None | 読めないと None |
+| `launcher_hint` | `digest` が中身と違うと 1 行 | 等しい・`digest` が None だと None | 読めないと None |
 
 ## 古い名前の検査
 
@@ -348,7 +348,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_run` | `plugins/ndf/src/ndf/cli.py` | 変更 | 変えない | 最初の引数が `--version` なら `ndf <版>` を出して 0（サブコマンドの後の `--version` はそのサブコマンドへ渡す）。どのサブコマンドの前にも、`os.environ.pop("NDF_LAUNCHER_DIGEST", None)` で値を読むと同時に自分の環境から外し、その値で `launcher_hint` を呼び、返った行を標準エラーへ出す。外すので、この後に起動する子のプロセス（`ndf relay run` が起動する claude・tmux と、その中の hook と AI のコマンド）は値を引き継がず、その中の `ndf` は 1 行を出さない。`self` を `ndf.domains.entry.cli` へ振り分ける（振り分けの登録は、振り分け先の `entry.cli.main` と同じ作業単位、つまり実装計画の Task 4「ndf self install・uninstall・status」で足す。それより前の Task 2「ndf --version とランチャーの食い違いの確かめ」では、`--version` と食い違いの確かめだけを足す） |
+| `_run` | `plugins/ndf/src/ndf/cli.py` | 変更 | 変えない | 引数を見る前に、`digest = os.environ.pop("NDF_LAUNCHER_DIGEST", None)` で値を読むと同時に自分の環境から外し、`launcher_hint(<プラグインルート>, digest)` を呼び、返った行を標準エラーへ出す。この照合は、`--version` の早期の return より前に行うので、`ndf --version` でも古いランチャーの入れ直しを案内する。その後、最初の引数が `--version` なら `ndf <版>` を出して 0（サブコマンドの後の `--version` はそのサブコマンドへ渡す）。外すので、この後に起動する子のプロセス（`ndf relay run` が起動する claude・tmux と、その中の hook と AI のコマンド）は値を引き継がず、その中の `ndf` は 1 行を出さない。`self` を `ndf.domains.entry.cli` へ振り分ける（振り分けの登録は、振り分け先の `entry.cli.main` と同じ作業単位、つまり実装計画の Task 4「ndf self install・uninstall・status」で足す。それより前の Task 2「ndf --version とランチャーの食い違いの確かめ」では、`--version` と食い違いの確かめだけを足す） |
 
 `bin/ndf` は `export NDF_UV_BIN="$uv_bin"` を `exec` の前に足す。
 
@@ -356,7 +356,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_run` | `--version` が `plugin.json` の版を出す。`NDF_LAUNCHER_DIGEST` が違うと 1 行を出し、返った後の `os.environ` に `NDF_LAUNCHER_DIGEST` が無い（差し替えた振り分け先が受け取る環境にも無い） | `relay --version` はサブコマンドへ渡る・`NDF_LAUNCHER_DIGEST` が無いと何も出さない | — |
+| `_run` | `--version` が `plugin.json` の版を出す。`NDF_LAUNCHER_DIGEST` が違うと、`--version` でもサブコマンドでも 1 行を出し（`--version` では版の行の前に標準エラーへ出る）、返った後の `os.environ` に `NDF_LAUNCHER_DIGEST` が無い（差し替えた振り分け先が受け取る環境にも無い） | `relay --version` はサブコマンドへ渡る・`NDF_LAUNCHER_DIGEST` が無いと何も出さない | — |
 
 ## 中継と SessionStart の後始末
 
