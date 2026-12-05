@@ -20,6 +20,7 @@ from __future__ import annotations
 import errno
 import glob
 import json
+import math
 import os
 import stat
 import sys
@@ -687,11 +688,33 @@ def no_refresh(oauth: Mapping[str, Any]) -> bool:
     return not account_files.filled(oauth.get("refreshToken"))
 
 
+def refresh_end(oauth: Mapping[str, Any]) -> float:
+    """リフレッシュトークンで更新できる最後の時刻（秒）。トークンが無ければ `-inf`、期限が無ければ `inf`。"""
+    if no_refresh(oauth):
+        return -math.inf
+    ms = oauth.get("refreshTokenExpiresAt")
+    return ms / 1000 if isinstance(ms, (int, float)) and not isinstance(ms, bool) else math.inf
+
+
 def refresh_dead(oauth: Mapping[str, Any], at: float) -> bool:
     """リフレッシュトークンで更新できない（無いか、`refreshTokenExpiresAt` を過ぎた）。待っても直らない（再ログインの判定の 1 か所）。"""
-    ms = oauth.get("refreshTokenExpiresAt")
-    expired = isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms / 1000 <= at
-    return no_refresh(oauth) or expired
+    return refresh_end(oauth) <= at
+
+
+def refresh_until(store: Path, name: str, environ: Mapping[str, str]) -> Optional[float]:
+    """登録 `name` の認証ファイルの `refresh_end`。判定できなければ None（再登録が要るとしない）。
+
+    認証ファイルは、起動の前の確かめと取得と同じく、実体を確かめて固定した記述子から読む（`check_local`・`read_auth`。
+    symlink・ハードリンクの先は読まない）。保留のファイルがあれば読まずに None を返す。取得と起動の前の確かめは、保留を
+    書き戻してから判定するので、古い認証ファイルの期限切れを理由に、書き戻せば使える登録を外さない（#5215）。
+    """
+    account = Path(os.path.abspath(reg.account_dir(store, name)))
+    local = check_local(store, account, shared_config_file(environ))
+    if isinstance(local, str) or local.ids.get(reg.PENDING_FILE) is not None:
+        return None
+    auth = read_auth(local)
+    oauth = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
+    return refresh_end(oauth) if isinstance(oauth, dict) else None
 
 
 def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: float) -> bool:

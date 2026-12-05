@@ -24,7 +24,7 @@ import secrets
 import shlex
 import sys
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence, Union
+from typing import Callable, Mapping, NamedTuple, Optional, Sequence, Union
 
 import semver
 
@@ -99,49 +99,45 @@ def claude_version(env: Mapping[str, str], cwd: Path, exe_of: Optional[ExeOf] = 
     return cli_floor.version_at("claude", exe_of(), env, cwd)
 
 
-class Loaded(NamedTuple):
-    """読んだ登録と、その認証ファイルの `claudeAiOauth`（再登録が記録済みか、無い・読めなければ None）。時刻に依らない中身だけを持つ。"""
-
-    account: reg.Account
-    oauth: Optional[dict[str, Any]]
-
-
-def _load(store: Path, name: str) -> Optional[Loaded]:
+def _load(store: Path, name: str) -> Optional[reg.Account]:
     try:
-        acc = reg.load(store, name)
+        return reg.load(store, name)
     except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は候補にしない（`ready` の not_registered と同じ扱い）
         return None
-    if acc is None:
-        return None
-    return Loaded(acc, None if acc.needs_relogin else reg.oauth_of(store, name))
 
 
-def loaded(store: Path) -> dict[str, Loaded]:
-    """読める登録済みアカウントと認証ファイルの中身（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。
+def loaded(store: Path) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順。認証ファイルは読まない）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
+    return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
 
-    中身はファイルのスタンプで覚えてよい。再登録が要るかは時刻で変わるので、選ぶたびに `relogin_judged` で今の時刻を当てる（#5215）。
+
+def refresh_ends(store: Path, accs: Mapping[str, reg.Account], environ: Mapping[str, str]) -> dict[str, Optional[float]]:
+    """再登録が記録されていない登録の、リフレッシュトークンで更新できる最後の時刻（`account_dir.refresh_until`）。
+
+    再登録の判定に要る値だけを返し、トークンそのものは返さない（呼び手が覚えてよい。#5215）。
     """
-    return {n: got for n in reg.names(store) if (got := _load(store, n)) is not None}
+    return {n: account_dir.refresh_until(store, n, environ) for n, a in accs.items() if not a.needs_relogin}
 
 
-def relogin_judged(got: Mapping[str, Loaded], now: float) -> dict[str, reg.Account]:
-    """`loaded` の中身に時刻 `now` で再登録の判定を当てた登録済みアカウント。
+def relogin_judged(accs: Mapping[str, reg.Account], ends: Mapping[str, Optional[float]], now: float) -> dict[str, reg.Account]:
+    """登録済みアカウントに時刻 `now` で再登録の判定を当てる（`ends` は `refresh_ends` の返り）。
 
     リフレッシュトークンで更新できない登録（一覧と同じ `account_dir.refresh_dead`。ログインが期限で終わった形も当たる）は、
     `needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで再登録の 1 行を出す（待っても直らない。#5215）。
     """
-    dead = {n for n, g in got.items() if g.oauth is not None and account_dir.refresh_dead(g.oauth, now)}
-    return {n: g.account._replace(needs_relogin=True) if n in dead else g.account for n, g in got.items()}
+    dead = {n for n, end in ends.items() if end is not None and end <= now}
+    return {n: a._replace(needs_relogin=True) if n in dead else a for n, a in accs.items()}
 
 
-def registered(store: Path, now: float) -> dict[str, reg.Account]:
-    """読める登録済みアカウント（名前の順）。再登録が要るかは `now` で判定する（`relogin_judged`）。"""
-    return relogin_judged(loaded(store), now)
+def registered(store: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順）。再登録が要るかは `now` で判定する（`relogin_judged`）。`environ` は親の環境。"""
+    accs = loaded(store)
+    return relogin_judged(accs, refresh_ends(store, accs, environ), now)
 
 
-def usable(store: Path, state_dir: Path, now: float) -> dict[str, reg.Account]:
+def usable(store: Path, state_dir: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
     """再登録が要らず、外した間でない登録済みアカウント（起動できるかを確かめる前の候補）。"""
-    accs = registered(store, now)
+    accs = registered(store, now, environ)
     held = accounts.held(state_dir, now, {n: a.generation for n, a in accs.items()})
     return {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
 
@@ -162,7 +158,7 @@ def candidates(env: Mapping[str, str], store: Path, state_dir: Path, now: float,
     child = session_env.child_env(env, state_dir, None, decided=True)
     return [
         n
-        for n, a in usable(store, state_dir, now).items()
+        for n, a in usable(store, state_dir, now, env).items()
         if account_dir.ready(store, n, env, launch_of(child, store, state_dir, a, cwd, argv)).reason is None
     ]
 
@@ -787,10 +783,9 @@ def target_env(env: Mapping[str, str], target: str, store: Path, state_dir: Path
         child, final = got.child, got.argv
         reason, resolved = verify(child, final, cwd, reg.shared_config_dir(env), child)
         return reason if reason is not None else Built(child, final, None, resolved, pin=got.pin)
-    got = loaded(store).get(target)
-    if got is None:
+    acc = loaded(store).get(target)
+    if acc is None:
         return "not_registered"
-    acc = got.account
     prepared = account_dir.prepare(store, target, env, launch_of(env, store, state_dir, acc, cwd, argv))
     if not prepared.ok:
         return str(prepared.reason)
@@ -814,7 +809,7 @@ def guards() -> account_decide.Guards:
 
 def _limited_rows(store: Path, now: float, name: str) -> list[account_decide.Usage]:
     """今のアカウントを上限とした使用率の行（上限を見た直後で、取得の記録はまだ上限を写していないことがある）。"""
-    rows, _ = accounts.usage_rows(store, now, {n: g.account.generation for n, g in loaded(store).items()})
+    rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded(store).items()})
     mine = account_decide.Usage(name, None, None, None, None, True)
     return [r._replace(limited=True) if r.name == name else r for r in rows] + ([] if any(r.name == name for r in rows) else [mine])
 
@@ -835,7 +830,7 @@ def retry_env(
     登録済みアカウントの名前でない・`wait_reset`・`target_env` が理由の符号を返したら None（符号は標準エラーの 1 行）。
     """
     store = reg.store_dir(env)
-    account = registered(store, now).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
+    account = registered(store, now, env).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
     gen = inherited_generation(env) if account is not None else None
     if account is None or gen is None:
         return None

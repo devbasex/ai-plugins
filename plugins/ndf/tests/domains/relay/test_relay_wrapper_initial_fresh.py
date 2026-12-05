@@ -10,12 +10,10 @@ from __future__ import annotations
 import io
 import json
 import os
-import select
 import signal
 import sys
 import termios
 import time
-import tty
 from pathlib import Path
 
 import httpcore
@@ -264,7 +262,7 @@ def test_5215_5_the_launch_choice_judges_relogin_with_the_same_refresh_dead_as_t
     store = register(tmp_path, "work1")
     (store / "work1" / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": oauth}))
     now = 2_000.0  # 差し替えた時計。期限切れの形の refreshTokenExpiresAt（1 秒）より後
-    assert account_choice.registered(store, now)["work1"].needs_relogin is relogin
+    assert account_choice.registered(store, now, make_settings(tmp_path).environ)["work1"].needs_relogin is relogin
     assert account_dir.refresh_dead(oauth, now) is relogin
 
 
@@ -277,10 +275,10 @@ def test_5215_5_the_relogin_judgment_follows_the_clock_without_touching_the_file
     s = make_settings(tmp_path)
     r = launch_inputs.Reader(store, s.state_dir, s.environ, tmp_path, [wrapper.CLAUDE])
     before = r.read(expires - 1, True)
-    assert before.candidates() == ["work1", "work2"] and r.fetchable(expires - 1) == ["work1", "work2"]
+    assert before.candidates() == ["work1", "work2"] and list(before.fetch) == ["work1", "work2"]
     assert launch_target.RELOGIN_LINE.format(name="work1") not in launch_target.start_notes(store, s.environ, expires - 1)
     after = r.read(expires, True)  # ファイルは同じまま、時計だけを期限へ進める
-    assert after.candidates() == ["work2"] and after.excluded("work1") == "unusable" and r.fetchable(expires) == ["work2"]
+    assert after.candidates() == ["work2"] and after.excluded("work1") == "unusable" and list(after.fetch) == ["work2"]
     assert launch_target.start_notes(store, s.environ, expires).count(launch_target.RELOGIN_LINE.format(name="work1")) == 1
 
 
@@ -470,28 +468,84 @@ def test_5215_6_a_default_login_after_registered_accounts_discards_the_typeahead
     assert _envs(spawn) == [None] and len(calls) == discarded
 
 
-def test_5215_discard_typed_empties_the_terminal_input_queue(tmp_path):
-    master, slave = os.openpty()
+def test_5215_discard_typed_flushes_the_unread_input_of_the_terminal(tmp_path, monkeypatch):
+    # 端末の入力の破棄は `tcflush` の `TCIFLUSH` を利用者の端末へ打つ（本物の端末と時間を使わない）
+    flushed: list = []
+    monkeypatch.setattr(wrapper_launch.termios, "tcflush", lambda fd, how: flushed.append((fd, how)))
+    w = wrapper.Wrapper(make_settings(tmp_path), spawn=Spawner([]), clock=clock_ticks(), out=io.BytesIO(), stdin_fd=7)
+    assert w._discard_typed() is True and flushed == [(7, termios.TCIFLUSH)]
+
+
+def test_5215_a_typeahead_that_cannot_be_flushed_stops_before_the_notice_and_the_launch(tmp_path, monkeypatch):
+    # 先行入力を捨てられなければ、送らなかったとは案内せず、既定のログインの子も起動しない（子が端末から読んで送るのを防ぐ。C3）
+    register(tmp_path, "work1")
+
+    def refuse(fd, how):
+        raise termios.error("fake: the terminal refuses")
+
+    monkeypatch.setattr(wrapper_launch.termios, "tcflush", refuse)
+    s = make_settings(tmp_path, fresh=FakeFresh(work1=failed("429")))
+    spawn, out = Spawner([FakeChild([], 0)]), io.BytesIO()
+    read_fd, write_fd = os.pipe()  # 端末の代わり（`tcflush` は差し替えてあり、端末の属性は触らない）
     try:
-        tty.setraw(slave)
-        os.write(master, b"typed during the fetch")
-        assert select.select([slave], [], [], 1)[0] == [slave]
-        w = wrapper.Wrapper(make_settings(tmp_path), spawn=Spawner([]), clock=clock_ticks(), out=io.BytesIO(), stdin_fd=slave)
-        w._discard_typed()
-        assert select.select([slave], [], [], 0)[0] == []
+        w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out, stdin_fd=read_fd)
+        ended = w.run("最初の 1 行")
     finally:
-        os.close(slave)
-        os.close(master)
+        os.close(read_fd)
+        os.close(write_fd)
+    shown = out.getvalue().decode("utf-8", errors="replace")
+    assert spawn.calls == [] and wrapper_launch.PROMPT_HELD not in shown
+    assert ended.cause == "precondition" and wrapper_launch.TYPEAHEAD_KEPT in ended.reason
+    assert [r["reason"] for r in rows_of(w, "typeahead")] == ["kept"]
+
+
+def test_5215_the_prompt_is_held_even_when_the_fetch_targets_vanish(tmp_path, monkeypatch):
+    # 送らない判定は取得を始める前の候補で決める。取得の間に最後の登録が消えて取得の結果が空でも、既定のログインへ送らない
+    register(tmp_path, "work1")
+    monkeypatch.setattr(wrapper.Wrapper, "_fresh_usage", lambda self, now, targets: {})
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {})
+    assert _envs(spawn) == [None] and spawn.calls[0][0][-1] != "最初の 1 行"
+    assert shown.count(wrapper_launch.PROMPT_HELD) == 1
+
+
+def test_5215_an_explicit_only_account_with_an_ended_login_holds_the_prompt(tmp_path):
+    # 唯一の登録済みアカウントを明示し、そのログインが期限で終わって候補から外れても、既定のログインへ送らない
+    store = register(tmp_path, "work1")
+    _end_login(store, "work1")
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {"NDF_CLAUDE_ACCOUNT": "work1"})
+    assert _envs(spawn) == [None] and spawn.calls[0][0][-1] != "最初の 1 行"
+    assert shown.count(wrapper_launch.PROMPT_HELD) == 1
+
+
+def test_5215_5_a_pending_token_keeps_an_old_expired_login_in_the_fetch(tmp_path):
+    # 保留ファイルがあれば、古い認証ファイルの期限切れで外さない（取得と起動の前の確かめが書き戻してから判定する）
+    store = register(tmp_path, "work1")
+    _end_login(store, "work1")
+    (store / "work1" / reg.PENDING_FILE).write_text("{}")
+    s = make_settings(tmp_path)
+    r = launch_inputs.Reader(store, s.state_dir, s.environ, tmp_path, [wrapper.CLAUDE])
+    assert r.read(time.time(), True).fetch == {"work1": "g1"}
+
+
+def test_5215_5_the_relogin_judgment_does_not_follow_a_link_to_another_credentials_file(tmp_path):
+    # 起動の候補の判定も、起動の前の確かめと同じく実体を固定して読み、別のアカウントの認証ファイルを指すリンクを読まない
+    store = register(tmp_path, "work1", "work2")
+    _end_login(store, "work2")
+    (store / "work1" / reg.CRED_FILE).unlink()
+    (store / "work1" / reg.CRED_FILE).symlink_to(store / "work2" / reg.CRED_FILE)
+    accs = account_choice.loaded(store)
+    ends = account_choice.refresh_ends(store, accs, make_settings(tmp_path).environ)
+    assert ends["work1"] is None and ends["work2"] == float("-inf")
 
 
 def test_5215_a_hangup_during_the_fetch_interrupts_it_and_restores_the_handler(tmp_path):
-    # `ndf relay stop`・`restart` の tmux の終了（SIGHUP）を中断として受け、取得の中断の処理（保存を待つ）へ通す
+    # `ndf relay stop`・`restart` の tmux の終了（SIGHUP）を中断として受け、取得の中断の処理（保存を待つ）へ通す。
+    # 信号は送らず、取得の間に登録されたハンドラーを直接呼ぶ
     register(tmp_path, "work1")
     before = signal.getsignal(signal.SIGHUP)
 
     def fresh(*a):
-        os.kill(os.getpid(), signal.SIGHUP)
-        time.sleep(0)  # 信号の処理を主スレッドで受ける
+        signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
         return {}
 
     with pytest.raises(KeyboardInterrupt):

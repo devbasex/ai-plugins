@@ -227,7 +227,7 @@ def start_notes(store: Path, environ: Mapping[str, str], now: float) -> list[str
     """ラッパーの起動で出す知らせ。再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れていれば 1 行、
     環境変数の従量の接続の設定が読めないか提供元を 1 つに決められなければ 1 行（登録済みアカウントで起動しても、退避先が使えないことを先に伝える）。
     """
-    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store, now).items() if a.needs_relogin]
+    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store, now, environ).items() if a.needs_relogin]
     lines += [METERED_BROKEN_LINE] if reg.load_metered(store)[1] is not None else []
     note = _declared_note(store, environ)
     return lines + ([note] if note is not None else [])

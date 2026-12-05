@@ -59,6 +59,8 @@ INHERIT_LINE = "ndf-relay: 既定のログインで起動する。シェルの�
 # 起動時のプロンプトと、使用率の取得の間に端末へ打った入力を子へ送らない。#5215 の決定 4・C3）
 DEFAULT_LINE = "ndf-relay: 既定のログインで起動する"
 PROMPT_HELD = "。送り先を確かめていないので、起動時のプロンプトと使用率の取得の間に打った入力を送らなかった。起動した claude に打ち直す"
+# 送り先を確かめていない既定のログインの起動の前に、端末の先行入力を捨てられなかったときの停止理由（子へ渡さないため起動しない）
+TYPEAHEAD_KEPT = "使用率の取得の間に端末へ打った入力を捨てられず、確かめていない送り先へ渡しうる"
 # 使用率の取得の間に、停止（`ndf relay stop`・`restart` の tmux の終了の SIGHUP、SIGTERM）を中断として受ける信号（#5215）
 FETCH_STOPS = (signal.SIGHUP, signal.SIGTERM)
 
@@ -316,9 +318,10 @@ class LaunchSteps:
         on = self._listed(gate)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
         hold = req.choice.hold
+        # 取得の間に端末へ打った入力も、確かめていない送り先へ送らない。子の起動と案内の前に捨て、捨てられなければ起動しない
+        if hold and not self._discard_typed():
+            raise Halt(Ended("precondition", LAUNCH_FAILED.format(why=TYPEAHEAD_KEPT)))
         self._tell_inherited(hold)
-        if hold:  # 取得の間に端末へ打った入力も、確かめていない送り先へ送らない（子の起動の前に捨てる）
-            self._discard_typed()
         dropped = hold and bool(req.prompt)
         if dropped:  # 送らないプロンプトの中継のマーカーを子の起動の前に外す（利用者が打ち直す入力は利用者の入力）
             markers.take(self.s.state_dir, req.session_id)
@@ -339,14 +342,16 @@ class LaunchSteps:
         head = INHERIT_LINE.format(names="・".join(names)) if names else DEFAULT_LINE
         self._say(head + (PROMPT_HELD if hold else ""))
 
-    def _discard_typed(self) -> None:
-        """利用者の端末の入力キューにたまった先行入力を捨てる（端末が無ければ何もしない）。"""
+    def _discard_typed(self) -> bool:
+        """利用者の端末の入力キューにたまった先行入力を捨てる。捨てたか、端末が無ければ真、端末が捨てさせなければ偽。"""
         if self.stdin_fd is None:
-            return
+            return True
         try:
             termios.tcflush(self.stdin_fd, termios.TCIFLUSH)
         except (termios.error, OSError):
-            self._log({"kind": "typeahead", "reason": "kept"})  # 端末が捨てさせない（まず起きない）
+            self._log({"kind": "typeahead", "reason": "kept"})
+            return False
+        return True
 
     def _skip(self, name: str, code: str) -> None:
         self._log({"kind": "account_dir", "account": name, "reason": code})
@@ -462,8 +467,13 @@ class LaunchSteps:
         metered = env is not None and account_decide.metered(env)
         explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
         candidates = inputs.candidates()
-        # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。PR 5235 の r1-7）
-        got = self._fresh_usage(now, self.reader.fetchable(now))
+        # 使用率を取る最初のセグメントで、登録済みの OAuth の起動の候補があるか、利用者が登録済みの OAuth のアカウントを明示したなら、
+        # 既定のログインへ替わったときに起動時のプロンプトと先行入力を送らない（送り先を確かめていない。#5215 の決定 4・C3）。
+        # 取得を始める前の候補と登録で決め、取得の結果（どれも取れない・どれも上限・取得の間に登録が消えて対象が空）と、
+        # 明示した名前が候補から外れた理由（再登録が要る・外した間）によらない
+        hold = self.s.fresh is not None and (bool(candidates) or any(n in inputs.registered for n in explicit))
+        # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。受け入れ条件 7）
+        got = self._fresh_usage(now, inputs.fetch)
         done, self.raw_done = self.raw_done, None
         if done is not None:
             done()
@@ -475,9 +485,6 @@ class LaunchSteps:
         asked = [n for n in candidates if got and n in got]  # 使用率を取りにいった起動の候補
         missed = sorted(n for n in asked if n in unknown)
         unverified = bool(asked) and len(missed) == len(asked)
-        # 登録済みの OAuth の候補の使用率を取りにいった起動が既定のログインへ替わるなら、取得の結果（どれも取れない・どれも上限）に
-        # よらず送り先を確かめていないので、起動時のプロンプトと先行入力を送らない（#5215 の決定 4・C3。`asked` が空なら候補が無い）
-        hold = bool(asked)
         row = {"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason, "order": list(pick.order)}
         self._log({**row, "unknown": missed, "fallback": fallback})
         if unverified:
@@ -486,16 +493,15 @@ class LaunchSteps:
             self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in missed)))
         return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
 
-    def _fresh_usage(self, now: float, names: list[str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
-        """`names` の打った時点の使用率（取る手が無ければ None、名前が無ければ取らずに空）。締切は単調時計から決める。"""
+    def _fresh_usage(self, now: float, targets: Mapping[str, str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
+        """`targets`（名前 → 世代。候補を読んだ回の登録から作る）の打った時点の使用率（取る手が無ければ None、名前が無ければ
+        取らずに空）。締切は単調時計から決める。"""
         if self.s.fresh is None:
             return None
-        generations = self.reader.generations()
-        targets = {n: generations[n] for n in names if n in generations}
         if not targets:
             return {}
         with _stops_interrupt():
-            return self.s.fresh(self.store, targets, now, account_fresh.fresh_deadline(self.clock()))
+            return self.s.fresh(self.store, dict(targets), now, account_fresh.fresh_deadline(self.clock()))
 
     def _settle(self, sec: Section) -> None:
         """終わった子のアカウントが登録済みなら 1 回だけ書き戻す（`account_dir.settle`）。書き戻せなければ 1 行を出して続ける。

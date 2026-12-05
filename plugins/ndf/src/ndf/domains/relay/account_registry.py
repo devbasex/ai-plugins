@@ -370,16 +370,6 @@ def _generation_of(a: Optional[dict[str, Any]], path: Path) -> str:
     return got
 
 
-def oauth_of(store: Path, name: str) -> Optional[dict[str, Any]]:
-    """登録 `name` の認証ファイルの `claudeAiOauth`（object のときだけ）。無い・読めなければ None（起動の前の確かめが `no_credentials` で外す）。"""
-    try:
-        cred = _read(account_dir(store, name) / CRED_FILE)
-    except AccountError:  # noqa: NDF401 ファイル: 壊れた認証ファイルは起動の前の確かめが `no_credentials` として扱う
-        return None
-    oauth = cred.get("claudeAiOauth") if cred is not None else None
-    return oauth if isinstance(oauth, dict) else None
-
-
 def mark_relogin(store: Path, name: str) -> None:
     """`account.json` の `needs_relogin` を真にして置き換えで書く。ほかの項目は変えない。
 

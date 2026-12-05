@@ -45,6 +45,7 @@ from ndf.contracts import causes, limits, named_cap, result
 from ndf.core import actors, places
 from ndf.domains.relay import (
     account_decide,
+    account_files,
     account_fresh,
     accounts,
     claude_args,
@@ -252,6 +253,7 @@ def hub_context(environ: Mapping[str, str]) -> hub.Context:
         hub_wait=hub.Wait(
             limits.from_env(environ, "NDF_RELAY_HUB_WAIT", "relay.hub-wait", "seconds"), limits.value("relay.hub-poll", "interval")
         ),
+        save_wait=account_files.refresh_hold(),
         pending=lambda: _pending_read(ident.root)._asdict(),
     )
 
