@@ -84,9 +84,22 @@ def test_table_itself_is_allowed(repo):
     assert repo.run() == []
 
 
-def test_file_outside_the_paths_is_not_read(repo):
-    repo.write(repo.plugin("tests/test_a.py"), f"X = '{_old_name()}'\n")
-    repo.write("docs/a.md", f"{_old_name()}\n")
+def test_file_outside_the_paths_is_not_read(repo, monkeypatch):
+    """範囲の外のファイルは、本文を読まない（読めば落ちる）。構文の確かめで読むことも含む。"""
+    outside = {
+        repo.write(repo.plugin("tests/test_a.py"), f"X = '{_old_name()}'\n"),
+        repo.write("docs/a.md", f"{_old_name()}\n"),
+    }
+
+    def guard(read):
+        def wrapped(self, *args, **kwargs):
+            assert self not in outside, f"範囲の外を読んだ: {self}"
+            return read(self, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(Path, "read_text", guard(Path.read_text))
+    monkeypatch.setattr(Path, "read_bytes", guard(Path.read_bytes))
     assert repo.run() == []
 
 

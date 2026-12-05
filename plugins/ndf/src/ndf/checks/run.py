@@ -280,6 +280,15 @@ def _collect(scope: Scope) -> None:
     scope.sources = collect(scope.plugin_root, scope.repo_root, scope.walked)
 
 
+def _collect_selected(scope: Scope, named: set[str]) -> None:
+    """`named` に集めたファイルを読む規則（`SELECTED_RULES`）があれば集め、構文木を使う規則があれば構文も確かめる。"""
+    if not named & SELECTED_RULES.keys():
+        return
+    _collect(scope)
+    if named & (SELECTED_RULES.keys() - RAW_RULES):
+        unparsable(scope)
+
+
 def select(
     scope: Scope,
     rules: dict[str, Any],
@@ -298,10 +307,7 @@ def select(
     if only and written is None:
         named = set(only)
         if named <= alone.keys():
-            if named & SELECTED_RULES.keys():
-                _collect(scope)
-                if named & SELECTED_RULES.keys() - RAW_RULES:
-                    unparsable(scope)
+            _collect_selected(scope, named)
             return _gather(_chosen(alone, scope, rules, only), only)
     _collect(scope)
     return check(scope, rules, only, written, metrics, base_ref)
