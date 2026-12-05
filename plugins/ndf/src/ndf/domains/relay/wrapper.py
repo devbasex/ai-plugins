@@ -77,6 +77,7 @@ from ndf.domains.relay.wrapper_again import (  # noqa: F401
     AT_START,
     AT_SWITCH,
     DEPOSIT_HELD,
+    DEPOSIT_UNSENT,
     MAJOR_AGAIN_NAMED,
     MAJOR_AGAIN_PASTE,
     MAJOR_AGAIN_RUN,
@@ -410,12 +411,16 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         text = switch_decide.HANDOVER_PROMPT if handover else prompt
         deliver = (dep.target or ("", "")) if dep is not None else None
         req = Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover, deliver=deliver)
+        if dep is not None:  # 起動の結果が分からないまま終わっても、次の打ち直しが子の起動の記録で照らせるようにする
+            ended = self._deposit_launching(dep, launch)
+            if ended is not None:
+                return ended
         ended = self._start(req, (launch, env))
         dropped = ended is None and (self._current().target is None or self._current().target.dropped)
         if ended is None and handover:
             self._current().handover_asked = not dropped
         if ended is None and dep is not None:
-            self._deposit_launched(dep, sent=not dropped)
+            self._deposit_launched(dep, self._current(), dropped, launch)
         return ended
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
@@ -940,6 +945,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         registry.append_log(self.dir, {"section": self.section.number if self.section else None, **dict(row)})
 
     def _end(self, ended: Ended) -> Ended:
+        self._deposit_settle(ending=True)  # 保留したまま終わる預かりの本文は、貼り方を出す
         if self.fetcher is not None:
             self.fetcher.close()
         if self.section is not None:

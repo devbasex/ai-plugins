@@ -61,6 +61,7 @@ class StopSteps:
     key_memo: Optional[tuple]
     _say: Callable[[str], None]
     _log: Callable[[Mapping[str, Any]], None]
+    _deposit_settle: Callable[..., None]  # 保留した預かりの本文を渡せたかを見届ける（`AgainSteps`。#5250）
     _pump: Callable[[float], None]
     _write_state: Callable[[str, str], None]
     _current: Callable[[], Section]
@@ -235,6 +236,7 @@ class StopSteps:
             self._drift(sec)
             self._key_auth(sec, observe.plain(bytes(sec.screen)))
             self._first_payout(sec)
+            self._deposit_settle()
         if not (sec.must_end and self._end_point(sec)):
             return None, False
         return self._stop_revoked(sec), True

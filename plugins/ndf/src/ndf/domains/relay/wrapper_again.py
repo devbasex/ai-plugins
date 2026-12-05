@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-import uuid
+import contextlib
+import time
 from typing import Any, Callable, Optional
 
 from ndf.domains.relay import accounts, again, again_ticket, plugin_update, signals
@@ -48,10 +49,22 @@ AGAIN_RUN = (
     "ラッパーが claude を起動し直したら、その画面で続ける。何も出さずにシェルへ戻ったら、ラッパーはふだんどおり終わっていて、"
     "会話は claude の記録に残っている。続けるときは、" + _TYPE_AGAIN
 )
-# 預かった引継ぎ文を、打ち直したラッパーが送り先の一致を確かめられずに送らなかったときの 1 行（`{path}` は預かりの本文のファイル）
+# 預かった引継ぎ文を、打ち直したラッパーが起動した claude へ渡さなかったときの 1 行（`{path}` は預かりの本文のファイル）。
+# 送り先の一致を確かめられなかったとき（DEPOSIT_HELD）と、API キーの子が最初の払い出しの前に止まったとき（DEPOSIT_UNSENT）に出す。
+# 貼り終えたら利用者がファイルを消す。消した預かりは、残りの記録を NDF が片付ける（Value 6）
+_DEPOSIT_PASTE = "{path} の block の中身を claude に貼る。貼り終えたら {path} を消す（残りの記録は NDF が片付ける）"
 DEPOSIT_HELD = (
     "ndf-relay: 送り先が止まる前と同じだと確かめられないので、預かった ndf-next のブロックを送らなかった。"
-    "起動した claude の送り先（アカウント）を確かめ、続けると決めたら、{path} の block の中身を起動した claude に貼る"
+    "起動した claude の送り先（アカウント）を確かめ、続けると決めたら、" + _DEPOSIT_PASTE
+)
+DEPOSIT_UNSENT = (
+    "ndf-relay: 預かった ndf-next のブロックを、claude が入力を受け付ける前に止まったので送らなかった。"
+    "続けると決めたら、開いた claude の送り先（アカウント）を確かめてから、" + _DEPOSIT_PASTE
+)
+# 打ち直しの受け取りを「起動の途中」と書けないときの停止理由（書けないまま起動すると、途中で終わったときに同じ値で会話を 2 つ開きうる）
+DEPOSIT_UNMARKED = (
+    "打ち直しの受け取りの記録を書けない（{why}）。同じ値で会話を 2 つ開かないよう、claude を起動せずに止めた。"
+    "状態の保存先に書けるようにしてから、同じ値で打ち直す"
 )
 # ブロックを預けられなかったときに、新しい会話の文の後ろに続ける文（`{path}` は残した `next.json`）
 DEPOSIT_FAILED = (
@@ -69,7 +82,10 @@ class AgainSteps:
     dir: Any
     _current: Callable[[], Any]
     _say: Callable[[str], None]
+    section: Any
     next_kept: bool = False  # ブロックを預けられず、`next.json` を貼るために残した
+    # 本文を最初の払い出しまで保留した預かりと、保留したセグメント（子へ渡せたら本文を消し、渡せずに終われば貼り方を出す）
+    deposit_wait: Optional[tuple[Any, Any]] = None
 
     def _spin_line(self) -> str:
         """再起動ループで子が動いている間の 1 行。止まる場合の再開先は名指さない（#5250）。"""
@@ -109,23 +125,61 @@ class AgainSteps:
 
         預けられなければ `next.json` を残し（`next_kept`）、そこから貼る文を続ける。値は同じ形で、打ち直しは本文を送らずに起動する。
         """
-        ticket = str(uuid.uuid4())
+        ticket = again_ticket.new_ticket(time.time())
         value = MAJOR_AGAIN_RUN.format(again=again.format("new", ticket))
         t = sec.target
         target = (t.account, t.generation) if t is not None and t.account and t.generation else None
-        try:
-            again_ticket.deposit(self.s.state_dir, ticket, block if block is not None else self._next_block(), target)
+        text = block if block is not None else self._next_block()
+        try:  # 打ち直しは同じ作業ディレクトリでだけ本文を受け取る（別の作業の会話へ渡さない）
+            again_ticket.deposit(self.s.state_dir, ticket, text, target, str(self.s.cwd))
         except OSError as exc:
             self.next_kept = True
             return value + DEPOSIT_FAILED.format(why=exc.strerror or type(exc).__name__, path=self.dir / signals.NEXT_FILE)
         signals.drop(self.dir, signals.NEXT_FILE)  # 預けた本文と同じものを残さない
         return value + MAJOR_AGAIN_PASTE
 
-    def _deposit_launched(self, dep: Any, sent: bool) -> None:
-        """打ち直した起動が子を起動した。受け取りを起動済みにし、送らなかった本文は貼る場所を出す。"""
-        again_ticket.mark_started(self.s.state_dir, dep.ticket, sent)
-        if not sent and dep.block:
+    def _deposit_launching(self, dep: Any, launch: str) -> Optional[Ended]:
+        """子を起動する直前に、受け取りを起動の途中にする。書けなければ起動せずに止まる（途中で終わったときに照らせない）。"""
+        try:
+            again_ticket.mark_launching(self.s.state_dir, dep.ticket, self.s.name, launch)
+        except OSError as exc:
+            return Ended("precondition", DEPOSIT_UNMARKED.format(why=exc.strerror or type(exc).__name__))
+        return None
+
+    def _deposit_launched(self, dep: Any, sec: Any, dropped: bool, launch: str) -> None:
+        """打ち直した起動が子を起動した。受け取りを起動済みにし、本文は子へ渡せたと分かってから消す。
+
+        起動の引数で渡した本文はすぐ消す。API キーの子は本文を最初の払い出しまで保留するので、`_deposit_settle` が見届ける。
+        送らなかった本文は貼る場所を出す。
+        """
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 起動の途中の記録が残り、次の打ち直しは子の起動の記録で起動済みと照らす
+            again_ticket.mark_started(self.s.state_dir, dep.ticket, self.s.name, launch)
+        if not dep.block:
+            return
+        if dropped:
             self._say(DEPOSIT_HELD.format(path=dep.path))
+        elif sec.target is not None and sec.target.held is not None:
+            self.deposit_wait = (dep, sec)
+        else:
+            self._deposit_delivered(dep)
+
+    def _deposit_delivered(self, dep: Any) -> None:
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せない本文は残る。受け取りは起動済みなので、同じ値で送り直さない
+            again_ticket.mark_delivered(self.s.state_dir, dep.ticket)
+
+    def _deposit_settle(self, ending: bool = False) -> None:
+        """保留した本文を子へ渡せたかを見届ける。渡せたら本文を消し、渡せずに保留を捨てたか終わったら貼り方を出す。"""
+        if self.deposit_wait is None:
+            return
+        dep, sec = self.deposit_wait
+        same = sec is self.section
+        if same and sec.held is not None and not ending:
+            return  # まだ最初の払い出しを待っている
+        self.deposit_wait = None
+        if same and sec.held is None and not sec.must_end:
+            self._deposit_delivered(dep)
+        else:
+            self._say(DEPOSIT_UNSENT.format(path=dep.path))
 
     def _next_block(self) -> str:
         """状態ディレクトリに残った `next.json` のブロック（無い・読めなければ空）。"""

@@ -707,7 +707,7 @@ def test_5250_a_new_value_always_says_it_starts_on_the_default_login(tmp_path):
     assert _envs(spawn) == [None] and wrapper_launch.DEFAULT_LINE in out.getvalue().decode()
 
 
-TICKET = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+TICKET = again_ticket.new_ticket(time.time())
 
 
 @pytest.mark.parametrize(
@@ -724,7 +724,7 @@ def test_5250_a_deposit_is_sent_only_to_the_same_name_and_generation(tmp_path, r
     # PR 5269 の r2-1・r2-3・r2-8: 預かった本文は、止まる前と同じ登録の名前と世代で起動できたときだけ送り、送れたら消す
     register(tmp_path, *registered)
     state = tmp_path / "state"
-    path = again_ticket.deposit(state, TICKET, "BLOCK", target)
+    path = again_ticket.deposit(state, TICKET, "BLOCK", target, str(tmp_path))
     dep = again_ticket.Deposit(TICKET, path.parent, "BLOCK", target)
     fresh = FakeFresh(**{n: ok(n, 10.0) for n in registered})
     s = make_settings(tmp_path, fresh=fresh, again="new", deposit=dep)

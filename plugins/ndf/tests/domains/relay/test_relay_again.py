@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from ndf.contracts import causes
 from ndf.adapters.claude import CLAUDE
 from ndf.domains.relay import again, again_ticket, claude_args, cli, registry, session_env, signals, switch_decide, wrapper
 
-U1 = "0b5c1e2a-3d4f-4a5b-8c6d-7e8f90a1b2c3"
+U1 = again_ticket.new_ticket(time.time())  # 預かりの ID は預けた時刻を持つ（PR 5269 の r3-3）
 U2 = "11111111-2222-4333-8444-555555555555"
 SETTINGS_PATH = "/home/fake/secret-settings.json"
 CARRIED = ["--settings", SETTINGS_PATH, "--disallowedTools", "Bash(rm:*)"]
@@ -148,9 +149,9 @@ def _state():
     return identity.load().state_dir
 
 
-def _deposit(target=None) -> Path:
-    """止まったラッパーが ID U1 で預けた ndf-next のブロック。本文のファイルを返す。"""
-    return again_ticket.deposit(_state(), U1, BLOCK, target)
+def _deposit(target=None, cwd=None) -> Path:
+    """止まったラッパーが ID U1 で預けた ndf-next のブロック（既定は今の作業ディレクトリで預けた）。本文のファイルを返す。"""
+    return again_ticket.deposit(_state(), U1, BLOCK, target, str(Path.cwd()) if cwd is None else cwd)
 
 
 def _claim() -> dict:
@@ -172,7 +173,7 @@ def test_new_keeps_only_the_permission_settings(monkeypatch, argv):
 def test_the_deposit_is_private_and_found_by_its_id(monkeypatch):
     # PR 5269 の r2-11・r2-7: 本文と受け取りは 0600 で、ID のディレクトリに置く（ほかの預かりを読まない）
     path = _deposit()
-    again_ticket.deposit(_state(), U2, "other", None)
+    again_ticket.deposit(_state(), U2, "other", None, str(Path.cwd()))
     assert path == again_ticket.root(_state()) / U1 / again_ticket.BLOCK_FILE
     _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
     for name in (again_ticket.BLOCK_FILE, again_ticket.CLAIM_FILE):
@@ -197,7 +198,7 @@ def test_a_claim_left_by_a_dead_run_can_be_taken_again(monkeypatch):
     _deposit()
     again_ticket._write(
         again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE,
-        {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "started": False},
+        {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "state": again_ticket.TAKEN},
     )
     monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
     code, s, prompt, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
@@ -206,8 +207,9 @@ def test_a_claim_left_by_a_dead_run_can_be_taken_again(monkeypatch):
 
 def test_a_started_claim_is_never_taken_again(monkeypatch, capsys):
     _deposit()
-    again_ticket.claim(_state(), U1, "w1")
-    again_ticket.mark_started(_state(), U1, sent=True)
+    again_ticket.claim(_state(), U1, "w1", str(Path.cwd()), time.time())
+    again_ticket.mark_started(_state(), U1, "w1", "0" * 32)
+    again_ticket.mark_delivered(_state(), U1)
     monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
     code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
     assert code == causes.exit_code("refused") and s is None
@@ -236,6 +238,67 @@ def test_a_busy_deposit_stops_without_launching(monkeypatch, capsys, last_result
     code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
     got = last_result(capsys.readouterr().out)
     assert code == causes.exit_code("transient") and s is None and got["cause"]["detail"] == cli.AGAIN_BUSY
+
+
+def test_a_deposit_from_another_directory_is_neither_sent_nor_taken(monkeypatch, capsys, last_result):
+    # PR 5269 の r3-2: 預けたときと違う作業ディレクトリの打ち直しは、本文を送らず、受け取りも書かずに止まる
+    _deposit(cwd="/home/fake/other-repo")
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("refused") and s is None and "/home/fake/other-repo" in got["cause"]["detail"]
+    assert not (again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE).exists()
+
+
+def test_an_expired_value_without_a_record_is_refused(monkeypatch, capsys, last_result):
+    # PR 5269 の r3-3: 片付けた後の値は、預けられなかった値と取り違えずに断る（会話を 2 つ開かない）
+    old = again_ticket.new_ticket(time.time() - 10**9)
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", old)})
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("refused") and s is None and got["cause"]["detail"] == cli.AGAIN_EXPIRED
+
+
+def test_an_unreadable_claim_is_not_overwritten(monkeypatch, capsys, last_result):
+    # PR 5269 の r3-6: 読めない受け取りの記録は、無いとして上書きせずに止まる
+    _deposit()
+    claim = again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE
+    claim.write_text("{broken", encoding="utf-8")
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("config_broken") and s is None and claim.read_text(encoding="utf-8") == "{broken"
+
+
+def test_a_launch_cut_short_after_the_child_opened_is_not_taken_again(monkeypatch):
+    # PR 5269 の r3-4: 起動の途中で終わった受け取りは、子の起動の記録があれば起動済みとして断る。無ければ取り直す
+    _deposit()
+    launch = "a" * 32
+    record = {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "state": again_ticket.LAUNCHING, "launch": launch}
+    again_ticket._write(again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE, record)
+    monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
+    busy = registry.wrapper_dir(_state(), "w1") / f"{signals.BUSY_PREFIX}{launch}.json"
+    busy.parent.mkdir(parents=True, exist_ok=True)
+    busy.write_text("{}", encoding="utf-8")
+    assert again_ticket.claim(_state(), U1, "w2", str(Path.cwd()), time.time()) == again_ticket.Taken("w1")
+    assert _claim()["state"] == again_ticket.STARTED
+    again_ticket._write(again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE, record)
+    busy.unlink()
+    assert isinstance(again_ticket.claim(_state(), U1, "w2", str(Path.cwd()), time.time()), again_ticket.Deposit)
+
+
+def test_prune_removes_only_owned_files_of_finished_expired_deposits():
+    # PR 5269 の r3-7・r3-9・r3-10: 期限を過ぎて役目を終えた預かりだけを片付け、利用者のファイルがあるディレクトリは残す
+    state, now = _state(), time.time()
+    done, mine, fresh = (again_ticket.new_ticket(t) for t in (now - 10**9, now - 10**9, now))
+    for ticket in (done, mine, fresh):
+        again_ticket._write(again_ticket.root(state) / ticket / again_ticket.CLAIM_FILE, {"state": again_ticket.STARTED})
+    (again_ticket.root(state) / mine / "memo.txt").write_text("mine", encoding="utf-8")
+    again_ticket.prune(state, now)
+    assert not (again_ticket.root(state) / done).exists()
+    assert (again_ticket.root(state) / mine / "memo.txt").exists()
+    assert not (again_ticket.root(state) / mine / again_ticket.CLAIM_FILE).exists()
+    assert (again_ticket.root(state) / fresh / again_ticket.CLAIM_FILE).exists()
 
 
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES], ids=["prompt-option", "no-dashes"])
