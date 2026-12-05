@@ -40,6 +40,14 @@ class CodexManaged:
     requirements: list[dict[str, Any]]
 
 
+def _optional_toml(path: Path) -> list[dict[str, Any]] | None:
+    """あれば読む TOML の設定。無ければ空、1 つの辞書に読めればそれだけを持つリスト、あるのに読めなければ None。"""
+    loaded = sources.load(path, sources.parse_toml)
+    if loaded is sources.ABSENT:
+        return []
+    return [loaded] if isinstance(loaded, dict) else None
+
+
 def codex_managed(paths: CodexPaths) -> CodexManaged | None:
     """MDM の `config_toml_base64`・`requirements_toml_base64`、`managed_config.toml`、`requirements.toml` を 1 回ずつ読む。
 
@@ -60,12 +68,10 @@ def codex_managed(paths: CodexPaths) -> CodexManaged | None:
                     return None
                 into.append(loaded)
     for path, into in ((paths.managed, configs), (paths.requirements, requirements)):
-        file = sources.load(path, sources.parse_toml)
-        if file is sources.ABSENT:
-            continue
-        if not isinstance(file, dict):
+        file = _optional_toml(path)
+        if file is None:
             return None
-        into.append(file)
+        into.extend(file)
     return CodexManaged(configs, requirements)
 
 
@@ -278,12 +284,9 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
 
     プロジェクトのルートと信頼は、プロジェクトを外した層を重ねて決める。システムの設定があるのに読めなければ None。
     """
-    system_config: list[dict[str, Any]] = []
-    loaded = sources.load(system, sources.parse_toml)
-    if loaded is not sources.ABSENT:
-        if not isinstance(loaded, dict):
-            return None
-        system_config.append(loaded)
+    system_config = _optional_toml(system)
+    if system_config is None:
+        return None
     user = sources.toml_dict(codex_home / "config.toml") or {}
     outer = [*managed.configs, user, *system_config]
     raw_markers = _first(outer, "project_root_markers")
