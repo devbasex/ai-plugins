@@ -375,6 +375,8 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "section": 1,
         "session_id": argv[2],
         "account": None,
+        # カットポイントでメジャーバージョンが違って止まったか（r10-1）。普通に終わった起動では False
+        registry.MAJOR_CUT: False,
     }
     assert "NDF_CLAUDE_ACCOUNT" not in env
     rows = log_rows(w)
