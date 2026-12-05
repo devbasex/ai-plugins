@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "self.result.schema.json",
+  "title": "ndf self の結果 JSON",
+  "description": "ndf self（install・uninstall・status）が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。metrics と items の要素は閉じていて、載せた項目のほかの項目を持つと通らない（#5214）",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "self"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf self の計測値（install・uninstall）",
+      "additionalProperties": false,
+      "properties": {
+        "ndf_path": {
+          "type": "string",
+          "description": "入れた（入れる・外す）ndf の実行ファイルのパス"
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "変える前の表示だけを出した予告か（--dry-run）"
+        },
+        "claude_function": {
+          "type": "boolean",
+          "description": "ndf.sh に claude 関数を置いたか（install）"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "置いた・消した・残したパスと理由（install・uninstall）か、ある・無い・片付けの対象が残っているパス（status）",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "action", "reason"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "対象のパス"
+          },
+          "action": {
+            "enum": ["placed", "removed", "kept", "present", "absent", "leftover"],
+            "description": "install・uninstall は placed（置いた）・removed（消した）・kept（残した）、status は present（ある）・absent（無い）・leftover（片付けの対象が残っている）"
+          },
+          "reason": {
+            "type": "string",
+            "description": "理由。既存のファイルの中身は入れない"
+          }
+        }
+      }
+    }
+  }
+}

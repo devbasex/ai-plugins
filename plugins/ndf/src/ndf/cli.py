@@ -36,9 +36,11 @@ log = logging.getLogger(__name__)
 # argparse が使い方の誤りで終わるときの終了コード
 ARGPARSE_USAGE_EXIT = 2
 # ランチャー（cli/src/ndf_cli）が起動のたびに渡す、自分のパッケージの .py のファイルすべてのダイジェストの環境変数
-LAUNCHER_DIGEST_ENV = "NDF_LAUNCHER_DIGEST"
+LAUNCHER_DIGEST_ENV = identity.env_name("launcher-digest")
 # ランチャーの食い違いの確かめを持つモジュール
 ENTRY_MODULE = "ndf.domains.entry.cli"
+# 状態の保存先を用意せずに呼ぶサブコマンド。`self` は保存先を使わず、`--dry-run` と `status` が保存先を作り・退避しないようにする
+UNPREPARED = frozenset({"self"})
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
@@ -72,6 +74,7 @@ COMMANDS: dict[str, str] = {
     "release-steps": "ndf.domains.release.cli",
     "route": "ndf.core.route",
     "samples": "ndf.domains.samples.cli",
+    "self": "ndf.domains.entry.cli",
     "settings": "ndf.domains.settings.cli",
     "statusline": "ndf.domains.statusline.cli",
     "test-slot": "ndf.testing.command",
@@ -207,7 +210,7 @@ def _run(args: list[str]) -> int:
     module = COMMANDS.get(args[0])
     if module is None:
         return _unknown(ident, args[0])
-    stopped = _prepare(ident)
+    stopped = None if args[0] in UNPREPARED else _prepare(ident)
     if stopped is not None:
         return stopped
     return _call(args[0], module, args[1:])
