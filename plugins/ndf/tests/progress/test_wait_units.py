@@ -251,7 +251,7 @@ def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
 
 
 def _mark(st, tid: str) -> None:
-    """工程がステップを始めるときの目印を書く（前の起動の ID を消す。単位を流す処理の起動 `Requests.clear` はこの後）。"""
+    """工程がステップを始めるときの目印を書く（前の起動の ID を消す。単位を流す処理の受け付け `Requests.open` はこの後）。"""
     units_wait.mark_current(run.work_root(st.root, tid), _root(st, tid).parent)
 
 
@@ -273,7 +273,7 @@ def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monk
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     _mark(st, tid)
     requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
-    requests.clear()  # 工程の単位を流す処理の起動
+    requests.open()  # 工程の単位を流す処理の起動
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["status"] == "ok" and got["next"] == _wait_after(tid, 5)
@@ -290,14 +290,14 @@ def test_a_resume_written_while_the_stage_is_relaunched_is_not_accepted(repo, st
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     _mark(st, tid)
     earlier = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
-    earlier.clear()
+    earlier.open()
     real = units_wait.units_flow.write_round_record
     later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
 
     def relaunched(round_dir, name, text):
         real(round_dir, name, text)
         if name != units_wait.LAUNCH_FILE:
-            later.clear()  # 書いた直後に次の起動が始まる
+            later.open()  # 書いた直後に次の起動が始まる
 
     monkeypatch.setattr(units_wait.units_flow, "write_round_record", relaunched)
     with store.run_lock(st, tid):
@@ -307,13 +307,34 @@ def test_a_resume_written_while_the_stage_is_relaunched_is_not_accepted(repo, st
     assert earlier.take(["k"]) == []
 
 
+def test_a_resume_after_the_stage_stops_taking_requests_is_not_accepted(repo, st, capsys, monkeypatch):
+    # 単位を流す処理が受け付けを終えると起動の ID は消える。受け付けの終わりと重なった resume は ok を返さず、書いたリクエストも残さない
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    requests.open()
+    real = units_wait.units_flow.write_round_record
+
+    def closing(round_dir, name, text):
+        real(round_dir, name, text)
+        requests.close()  # 書いた直後に受け付けを終える
+
+    monkeypatch.setattr(units_wait.units_flow, "write_round_record", closing)
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    assert got["cause"]["kind"] == "precondition"
+    assert units_wait.published_launch(_root(st, tid)) is None and _no_requests(path.parent)
+
+
 def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st, capsys, monkeypatch):
     # 打ち直し前の resume が書いた後の照らし合わせで断っても、その間に打ち直し後の resume が置いたリクエストは消さない
     tid = _new(capsys)
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     _mark(st, tid)
-    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).clear()
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).open()
     real = units_wait.units_flow.write_round_record
     later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
 
@@ -321,7 +342,7 @@ def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st
         real(round_dir, name, text)
         if name != units_wait.LAUNCH_FILE:
             monkeypatch.setattr(units_wait.units_flow, "write_round_record", real)
-            later.clear()  # 次の起動が始まり、その起動へ向けた resume が先に受理される
+            later.open()  # 次の起動が始まり、その起動へ向けた resume が先に受理される
             assert _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)["status"] == "ok"
 
     monkeypatch.setattr(units_wait.units_flow, "write_round_record", relaunched)
@@ -337,7 +358,7 @@ def test_resume_is_not_accepted_until_the_relaunched_stage_takes_requests(repo, 
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     _mark(st, tid)
-    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).clear()
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).open()
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))  # 打ち直した工程が目印を書き直す
     assert got["cause"]["kind"] == "precondition" and "まだ単位の再開を受け付けていない" in got["cause"]["detail"]
@@ -382,7 +403,7 @@ def test_a_usage_limit_stop_left_from_an_earlier_run_does_not_refuse_resume(repo
     _stopped(path, "k-stop", "resolved", "incomplete", epoch)
     _stopped(_round(st, tid, RUNNING_UNIT, "k-limit"), "k-limit", "impl", "usage_limit", epoch - 120)
     _mark(st, tid)
-    units_wait.Requests(_root(st, tid), {"a": STOPPED_UNIT, "b": RUNNING_UNIT}).clear()  # 工程の起動が前の目印を消す
+    units_wait.Requests(_root(st, tid), {"a": STOPPED_UNIT, "b": RUNNING_UNIT}).open()  # 工程の起動が前の目印を消す
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["status"] == "ok"

@@ -414,8 +414,10 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     watching = _watching(ctx, ports, hub)
     landing = _to_take_in(ctx, done, watching)
     order = units_flow.Order(found.units, frozenset(done) - landing.keys(), chained=not found.source)
-    ops = _unit_ops(ctx, branches, ports, watching, failed)
-    flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
+    # 止まった単位の再開のリクエスト（`ndf progress resume`）は、単位を流す間だけ受ける（#5230）
+    with units_wait.Requests(ctx.work_dir / UNITS_DIR, branches).accepting() as requests:
+        ops = _unit_ops(ctx, branches, ports, watching, failed, requests)
+        flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
     items = dict(flowed.items)
     for unit in found.units:
         key = units_flow.key_of(unit)
@@ -441,11 +443,10 @@ def _unit_ops(
     ports: Ports,
     watching: units_queue.Watching,
     failed: Callable[[Unit, Exception], UnitsStopped],
+    requests: units_wait.Requests,
 ) -> units_flow.Ops:
     """単位の操作。止まった単位の再開のリクエスト（`ndf progress resume`）は、この起動が受けて既存の並列のスロットで始め直す
-    （#5230）。前の起動の後に残ったリクエストは、この起動が止まった単位をすべて始めるので消す。"""
-    requests = units_wait.Requests(ctx.work_dir / UNITS_DIR, branches)
-    requests.clear()
+    （#5230）。前の起動へのリクエストは起動の名前が違うので読まない（この起動は止まった単位をすべて始める）。"""
 
     def start(unit: Unit) -> units_flow.Started:
         return _start_unit(ctx, unit, branches[units_flow.key_of(unit)], ports, watching.read)

@@ -646,7 +646,7 @@ class _QueueHub(FakeHub):
     ) -> MergeOutcome:
         self.merged.append(number)
         self.queued.add(number)
-        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha)
+        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha, entry_at="2026-12-05T00:00:00Z")
 
     def pull(self, number: int) -> Pull:
         got = self.pulls[number]

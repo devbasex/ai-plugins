@@ -12,7 +12,9 @@ from typing import Any
 import git_sandbox
 from strategy_fixture import KINDS, section  # noqa: F401 代表の 5 種の設定（10 系のテストも同じファイルを読む）
 
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull, Viewer
+from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts, rule_facts_of
 from ndf.core.branch_strategy import Strategy
 
@@ -75,6 +77,8 @@ class FakeHub:
     # マージキューに入っている PR と、キューから外した PR
     queued: set[int] = field(default_factory=set)
     dequeued: list[int] = field(default_factory=list)
+    # `dequeue` が外さずに返す結果（外せなかった失敗など。None なら外す）
+    dequeue_result: Dequeued | None = None
     # キューへ入れるときの先頭への指定（`merge` の jump）
     merge_jumps: list[bool] = field(default_factory=list)
     # 当たった ruleset の迂回の可否（規則があるときだけ使う）と、ruleset を読めないことにするフラグ
@@ -336,7 +340,9 @@ class FakeHub:
         self.enqueued_prs.append(number)
         return self.merge(number, expect_head=expect_head, method=method, require_method=require_method, jump=jump)
 
-    def merge_onto(self, base: str, number: int, *, expect_head: str, method: str, jump: bool, queue_only: bool) -> MergeOutcome:
+    def merge_onto(
+        self, base: str, number: int, *, expect_head: str, method: str, jump: bool, queue_only: bool, pull: Pull | None = None
+    ) -> MergeOutcome:
         """`GitHub.merge_onto` の代わり。マージ先が `base` でなければ送らずに断り、ほかは `enqueue`・`merge` と同じに扱う。"""
         if self.pulls[number].base_ref != base:
             return MergeOutcome(False, "refused", f"#{number} のマージ先が {base} でない", self.pulls[number].head_sha)
@@ -346,9 +352,16 @@ class FakeHub:
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued
 
-    def dequeue(self, number: int) -> None:
-        self.queued.discard(number)
+    def dequeue(self, number: int, entry_at: str | None = None, keep: Any = None) -> Dequeued:
+        """`GitHub.dequeue` の代わり。`dequeue_result` があればそれを返し（外さない）、`keep` が今のマージ先と HEAD で真なら外さない。"""
         self.dequeued.append(number)
+        if self.dequeue_result is not None:
+            return self.dequeue_result
+        now = self.pulls[number]
+        if keep is not None and keep(now.base_ref, now.head_sha):
+            return Dequeued(github_merge.SUPERSEDED)
+        self.queued.discard(number)
+        return Dequeued(github_merge.REMOVED, None, entry_at)
 
 
 def not_found() -> GitHubError:

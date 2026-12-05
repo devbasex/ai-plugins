@@ -3,7 +3,9 @@
 - `dequeue`: 外す前の照会で、マージ済み・キューに無い・項目が入れ替わったを見分け、外した結果（`github_merge.Dequeued`）を返す。
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
 - `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
-- `put_in_queue`・`base_guard`: キューへの追加の送信と、送る直前のマージ先の照らし合わせ（`merge_onto`）
+- `put_in_queue`: キューへの追加の送信
+- `send_guarded`・`send_guard`: マージ先を決めた REST のマージ（`merge_onto`）の送信。書き込みの順番を取った後・送る直前に PR を
+  照らし、結果の分からない失敗はマージ済みかを確かめてから送り直す
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
 - `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
@@ -123,34 +126,89 @@ def enqueue_only(
     hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
 ) -> MergeOutcome:
     """REST のマージを送らずにキューへの追加だけを送る（`GitHub._enqueue`）。マージ先にキューが無ければ `refused`。
-    `expect_base` があれば、書き込みの順番を取った後・入れる直前に PR のマージ先と照らす。"""
+    `expect_base` があれば、キューの状態の問い合わせで読んだ PR のマージ先と照らす（`GitHub._enqueue`）。"""
     queued = hub._enqueue(pull, method, jump, expect, expect_base)
     if queued is not None:
         return queued
     return MergeOutcome(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} に merge queue が無い", pull.head_sha)
 
 
-def base_guard(hub: GitHub, number: int, base: str) -> Callable[[], None]:
-    """書き込みの順番を取った後・送る直前に PR を読み直し、マージ先が `base` でなければ `github_merge.BaseMoved` を投げる
-    （`sending_once` の `before_send`。順番を待つ間にマージ先が変わった PR を、決めたマージ先の外へ入れない）。"""
+# 結果の分からないマージ（5xx・届かない）か、送る直前の照らし合わせの読み取りの一時的な失敗の後に送り直す回数の上限と、
+# n 回目の送り直しの前に待つ秒（n の 2 乗）。共通の再試行（githubkit の 5xx の再試行。3 回まで）と同じ
+SEND_TRIES = 4
+
+
+def pause(seconds: float) -> None:
+    """送り直しの前に待つ（テストが差し替える）。"""
+    time.sleep(seconds)
+
+
+class GuardUnread(Exception):
+    """送る直前の照らし合わせ（`send_guard`）で PR を読めなかった。`error` はその失敗。書き込みの順番の中で送り直さずに投げ、
+    順番を放してから `send_guarded` が取り直す（照らし合わせの再試行の間、ほかの書き込みを止めない）。"""
+
+    def __init__(self, error: GitHubError) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def send_guard(reader: GitHub, number: int, base: str, expect_head: str) -> Callable[[], None]:
+    """書き込みの順番を取った後・送る直前に PR を読み直し、送らずに返す結果（マージ済み・HEAD かマージ先 `base` の食い違い。
+    `github_merge.preflight`）があれば `github_merge.NotSent` を投げる（`sending_once` の `before_send`）。`reader` は送り直さない
+    接続で、読めなければ `GuardUnread` を投げる。"""
 
     def check() -> None:
-        now = hub.pull(number)
-        if now.base_ref != base:
-            detail = f"#{number} のマージ先が送る直前に {base} から {now.base_ref} へ変わった。送らずに止める"
-            raise github_merge.BaseMoved(MergeOutcome(False, "refused", detail, now.head_sha))
+        try:
+            now = reader.pull(number)
+        except GitHubError as exc:
+            raise GuardUnread(exc) from None
+        early = github_merge.preflight(now, number, expect_head, base)
+        if early is not None:
+            raise github_merge.NotSent(early)
 
     return check
 
 
+def _unknown(exc: GitHubError) -> bool:
+    """送ったマージの結果が分からない失敗（5xx・届かない）か。上限などの断りは GitHub が要求を処理していない。"""
+    return exc.unreached or exc.status >= 500
+
+
+def send_guarded(hub: GitHub, number: int, base: str, expect_head: str, send: Callable[[GitHub], str]) -> str:
+    """マージ先を `base` に決めた REST のマージを `send`（渡した GitHub で要求を 1 回だけ打ち、マージのコミットを返す）で送る。
+
+    送る直前の照らし合わせ（`send_guard`）は、書き込みの順番を取った後に送り直さない接続で PR を 1 回だけ読む。読めない一時的な
+    失敗は、順番を放してから取り直す。送ったマージの結果が分からない失敗（`_unknown`）は、順番の外で PR を読み直し、マージ済みなら
+    そのマージのコミットを返す。マージされていなければ、照らし合わせから送り直す（マージ先が変わっていれば送らずに断る）。
+    送り直すのは `SEND_TRIES` 回まで。ほかの失敗はそのまま投げる。"""
+    reader = hub.sending_once(lambda: None)
+    failure: Optional[GitHubError] = None
+    for attempt in range(SEND_TRIES):
+        if attempt:
+            pause(float(attempt**2))
+        try:
+            return send(hub.sending_once(send_guard(reader, number, base, expect_head)))
+        except GuardUnread as unread:
+            if not unread.error.recoverable:
+                raise unread.error from None
+            failure = unread.error
+        except GitHubError as exc:
+            if not _unknown(exc):
+                raise
+            failure = exc
+            after = hub.pull(number)
+            if after.merged:
+                return after.merge_sha
+    assert failure is not None
+    raise failure
+
+
 def put_in_queue(
-    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
+    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]
 ) -> tuple[Optional[MergeOutcome], Optional[str]]:
     """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
-    変わっていれば外して `github_merge.TARGET_MOVED` で断る。`expect_base`（`merge_onto`）があれば、書き込みの順番を取った後・
-    送る直前にマージ先を照らし（`base_guard`）、入れた後のマージ先は呼び手のキューの待ちが読み直して確かめる。"""
-    sender = hub.sending_once(base_guard(hub, pull.number, expect_base)) if expect_base is not None else hub
-    data = sender.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+    変わっていれば外して `github_merge.TARGET_MOVED` で断る。"""
+    data = hub.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
     entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
     if expect is None:
         return None, entry_at

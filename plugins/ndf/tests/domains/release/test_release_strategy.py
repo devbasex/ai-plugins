@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored
+from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
 from ndf.core import release_approval
@@ -608,5 +610,33 @@ def test_a_queued_pr_whose_base_moved_while_waiting_leaves_the_queue() -> None:
     """キューへ入れた後にマージ先が変わった PR は、キューの待ちが読み直した PR で見つけてキューから外す（要求を足さない）。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
     lander = land.Lander(hub, strategy("plugin"), 60.0)
-    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0)
-    assert not done.merged and done.kind == "refused" and hub.dequeued == [9]
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    assert not done.merged and done.kind == "refused" and hub.dequeued == [9] and "マージキューから外した" in done.detail
+
+
+ENTRY = "2026-12-05T00:00:00Z"
+
+
+def test_a_queued_pr_is_not_dequeued_when_its_entry_is_unknown() -> None:
+    """入れた項目の追加時刻が分からなければ、PR の番号だけでキューから外さず、残っている見込みと確かめ方を返す。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, None)
+    assert done.kind == "refused" and hub.dequeued == [] and "外していない" in done.detail and "gh pr view 9" in done.detail
+
+
+def test_a_failed_dequeue_is_not_reported_as_removed() -> None:
+    """キューから外す変更が失敗したら、外したと報告せず、キューに残っている見込みと確かめ方を返す。"""
+    failed = Dequeued(github_merge.DEQUEUE_FAILED, cause=github_merge.PERMISSION)
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9}, dequeue_result=failed)
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    assert done.kind == "refused" and "外せなかった" in done.detail and "マージキューから外した" not in done.detail
+
+
+def test_a_pr_merged_into_another_branch_is_not_reported_as_landed() -> None:
+    """キューの待ちでマージ済みと読んだ PR も、マージ先が決めたマージ先でなければ、マージの完了と報告しない。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")._replace(merged=True)})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    assert not done.merged and done.kind == "refused" and "feature" in done.detail

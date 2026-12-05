@@ -8,7 +8,8 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from ndf.adapters import github_merge, github_queue
-from ndf.adapters.github import GitHubError
+from ndf.adapters.github import GitHubError, Pull
+from ndf.adapters.github_merge import Dequeued
 
 
 class How(NamedTuple):
@@ -55,3 +56,31 @@ def sync_stop(number: int, exc: GitHubError) -> Landed:
         kind = "infra_wait" if exc.retry_after is not None else "transient"
         return Landed(False, kind, f"#{number} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
     return Landed(False, "github", f"#{number} を読めない（GitHub の誤り）: {exc}")
+
+
+def queue_landed(pull: Pull, now: Pull) -> Landed:
+    """キューの待ちで、マージ済みと読んだ PR `now` の結果。マージ先が入れた PR `pull` のマージ先でなければ、決めたマージ先へは
+    入っていないので `refused` で止める（別のブランチへのマージを、決めたマージ先への完了と報告しない）。"""
+    if now.base_ref != pull.base_ref:
+        detail = f"#{pull.number} はマージキューの待ちの間に {pull.base_ref} でなく {now.base_ref} へマージされた。{pull.base_ref} へは入っていない"
+        return Landed(False, "refused", detail)
+    return Landed(True, None, f"#{pull.number} をマージキューがマージした")
+
+
+def dequeue_note(number: int, got: Dequeued | None) -> str:
+    """キューから外した結果 `got`（`GitHub.dequeue`）を報告の文にする。入れた項目の追加時刻が分からず外さなかった
+    （`got` が None）ときと、外せなかったときは、キューに残っている見込みと確かめ方を書く（外せたと報告しない）。"""
+    check = f"`gh pr view {number} --json isInMergeQueue,baseRefName` で確かめ、残っていれば GitHub の PR の画面でキューから外す"
+    if got is None:
+        return (
+            f"入れた項目を特定できない（追加時刻が分からない）ので、マージキューから外していない。キューに残っている見込みがある。{check}"
+        )
+    if got.result == github_merge.REMOVED:
+        return "マージキューから外した"
+    if got.result == github_merge.NOT_QUEUED:
+        return "マージキューには既に無い"
+    if got.result == github_merge.DEQUEUE_MERGED:
+        return "外す前にマージされていた。マージ先とマージのコミットを確かめる"
+    if got.result in (github_merge.ENTRY_CHANGED, github_merge.SUPERSEDED):
+        return "キューの項目は、この実行が入れたものでない（入れ直されたか、マージ先が戻った）ので外していない"
+    return f"マージキューから外せなかった（{got.cause}）。キューに残り、そのままマージされる見込みがある。{check}"

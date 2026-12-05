@@ -923,13 +923,13 @@ def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, A
 
 
 def _cmd_resume(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    """目印（今のステップの単位の根と、それを書いた作業）と工程の稼働を読み、リクエストを書いた後に目印が同じかを読み直す。
-    同じ起動かは目印と起動の ID（`units_wait.request_resume`）で照らし、稼働（排他の問い合わせ）は読み直さない。"""
+    """目印（今のステップの単位の根と、それを書いた作業）と工程の稼働を読み、リクエストを書いた後に、目印と稼働を読み直す。
+    同じ起動か、まだ受け付けているかは、目印と起動の ID（`units_wait.request_resume`。受け付けを終えると消える）で照らす。"""
     root = work_root(st.root, a.machine_id)
     marker, live = units_wait.current_marker(root), is_live(st, a.machine_id)
 
     def same() -> bool:
-        return live and units_wait.current_marker(root) == marker
+        return units_wait.current_marker(root) == marker and is_live(st, a.machine_id)
 
     target = units_wait.Target(a.machine_id, marker.root if marker is not None else None, live, same)
     return units_wait.request_resume(target, a.unit, a.stopped_at, a.after)

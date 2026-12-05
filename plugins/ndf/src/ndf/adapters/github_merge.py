@@ -342,8 +342,9 @@ class Failure(Protocol):
     quota: Optional[str]
 
 
-class BaseMoved(Exception):
-    """送る直前の照らし合わせ（`github_queue.base_guard`）で、PR のマージ先が決めたマージ先から変わっていた。`outcome` は送らずに返す断り。"""
+class NotSent(Exception):
+    """送る直前の照らし合わせ（`github_queue.send_guard`）で、読み直した PR がマージ済みか、HEAD かマージ先が決めたものから
+    変わっていた。`outcome` は送らずに返す結果（`preflight`）。"""
 
     def __init__(self, outcome: "MergeOutcome") -> None:
         super().__init__(outcome.detail)

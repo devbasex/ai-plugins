@@ -52,7 +52,7 @@ from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.land_outcome import How as How
 from ndf.domains.release.land_outcome import Landed as Landed
-from ndf.domains.release.land_outcome import sync_stop
+from ndf.domains.release.land_outcome import dequeue_note, queue_landed, sync_stop
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
@@ -668,9 +668,11 @@ class Lander:
         if bypass:
             outcome: MergeOutcome = self.hub.merge_as_admin(pull.number, expect_head=pull.head_sha, method=method)
             return Landed(outcome.merged, outcome.kind, outcome.detail)  # 迂回のマーカーは _record が立てる
-        outcome = self.hub.merge_onto(expect_base, pull.number, expect_head=pull.head_sha, method=method, jump=jump, queue_only=queue_only)
+        outcome = self.hub.merge_onto(
+            expect_base, pull.number, expect_head=pull.head_sha, method=method, jump=jump, queue_only=queue_only, pull=pull
+        )
         if outcome.kind == MERGE_QUEUE_PENDING:
-            return self._await_queue(pull, deadline)
+            return self._await_queue(pull, deadline, outcome.entry_at)
         return Landed(outcome.merged, outcome.kind, outcome.detail)
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
@@ -726,18 +728,21 @@ class Lander:
             return Landed(False, "refused", f"#{pull.number} の承認がキューの待ちの間に失効した: {judgment.detail}", stale=judgment.stale)
         return None
 
-    def _await_queue(self, pull: Pull, deadline: float) -> Landed:
+    def _await_queue(self, pull: Pull, deadline: float, entry_at: str | None) -> Landed:
         """マージキューへ入れた PR `pull` がマージされるまで、時刻 `deadline`（`clock` の値）まで読み直す。
 
         読み直すたびに、キューに残っているかと（本番ブランチ宛てなら）承認を確かめる。キューが外したら `not_ci` で
         すぐに止まり、承認が失効したらキューから外して `refused` で止まる（前の承認のままキューがマージしない）。
+        マージ済みと読んだ PR も、マージ先が `pull` のマージ先でなければ `refused` で止まる（`queue_landed`）。外すのは、入れた
+        項目（追加時刻 `entry_at`）が今もキューにあり、マージ先が決めたマージ先でないか承認が失効したときだけで、外した結果を
+        そのまま報告する（`dequeue_note`。項目を特定できなければ外さない）。
         予算の内にマージされなければ `ci_pending` で止まり、キューがマージした後の打ち直しを促す（`land` はマージ済みの
         本番ブランチ宛ての PR から、戻す PR へ再開する）。"""
         number = pull.number
         while True:
             now = self.hub.pull(number)
             if now.merged:
-                return Landed(True, None, f"#{number} をマージキューがマージした")
+                return queue_landed(pull, now)
             # 入れた後にマージ先が変わった PR を、決めたマージ先の外のキューでマージさせない（読み直した PR で照らし、要求を足さない）
             moved = (
                 None
@@ -746,12 +751,15 @@ class Lander:
             )
             refused = moved if moved is not None else self._queued_refusal(pull, now)
             if refused is not None:
-                self.hub.dequeue(number)
-                return refused._replace(detail=f"{refused.detail}。マージキューから外した")
+                # 外す直前の照会で、入れた項目のままか・マージ先が決めたマージ先へ戻っていないかを照らす（`keep`）
+                back = moved is not None
+                got = None if entry_at is None else self.hub.dequeue(number, entry_at, keep=lambda base, _h: back and base == pull.base_ref)
+                return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, got)}")
             if not self.hub.in_merge_queue(number):
                 # 読み直しの間にキューがマージしていれば、外されたのではない
-                if self.hub.pull(number).merged:
-                    return Landed(True, None, f"#{number} をマージキューがマージした")
+                again = self.hub.pull(number)
+                if again.merged:
+                    return queue_landed(pull, again)
                 return Landed(
                     False,
                     "not_ci",

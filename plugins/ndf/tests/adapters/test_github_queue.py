@@ -214,11 +214,86 @@ def test_actions_status_reads_only_github_com(monkeypatch, base_url, answer, wan
     assert asked == ([ci_queue.STATUS_URL] if "api.github.com" in base_url else [])
 
 
-def test_the_base_guard_stops_a_send_to_a_moved_base() -> None:
-    """送る直前の照らし合わせ（`base_guard`）は、読み直した PR のマージ先が決めたマージ先と違えば送らずに断りを投げる。"""
+def test_the_send_guard_stops_a_send_to_a_moved_base() -> None:
+    """送る直前の照らし合わせ（`send_guard`）は、読み直した PR のマージ先が決めたマージ先と違えば送らずに断りを投げる。"""
     moved = Pull(7, "open", False, HEAD, "feat/x", "develop", "", "clean", "octocat", "MEMBER")
     hub = SimpleNamespace(pull=lambda number: moved)
-    github_queue.base_guard(hub, 7, "develop")()
-    with pytest.raises(github_merge.BaseMoved) as raised:
-        github_queue.base_guard(hub, 7, "main")()
+    github_queue.send_guard(hub, 7, "develop", HEAD)()
+    with pytest.raises(github_merge.NotSent) as raised:
+        github_queue.send_guard(hub, 7, "main", HEAD)()
     assert raised.value.outcome.kind == "refused" and not raised.value.outcome.merged
+
+
+class _Sends:
+    """`send_guarded` へ渡す GitHub の代わり。`pulls` は順に返す PR の読み取り（GitHubError なら投げる）。"""
+
+    def __init__(self, pulls: list) -> None:
+        self.pulls = pulls
+        self.reads = 0
+
+    def pull(self, number: int) -> Pull:
+        got = self.pulls[min(self.reads, len(self.pulls) - 1)]
+        self.reads += 1
+        if isinstance(got, GitHubError):
+            raise got
+        return got
+
+    def sending_once(self, before_send):
+        hub = self
+
+        class Once:
+            def pull(self, number: int) -> Pull:
+                return hub.pull(number)
+
+            def send(self) -> None:
+                before_send()
+
+        return Once()
+
+
+def _open_pull(merged: bool = False) -> Pull:
+    return Pull(
+        7,
+        "closed" if merged else "open",
+        merged,
+        HEAD,
+        "feat/x",
+        "develop",
+        "",
+        "clean",
+        "octocat",
+        "MEMBER",
+        merge_sha="m1" if merged else "",
+    )
+
+
+def test_a_merge_with_an_unknown_result_that_landed_is_not_sent_again(monkeypatch) -> None:
+    """送ったマージが 5xx で結果が分からなくても、読み直した PR がマージ済みなら送り直さずにそのマージを返す。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([_open_pull(), _open_pull(merged=True)])
+    sent: list[int] = []
+
+    def send(once) -> str:
+        once.send()
+        sent.append(1)
+        raise GitHubError("502", status=502)
+
+    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send) == "m1"
+    assert len(sent) == 1
+
+
+def test_a_merge_with_an_unknown_result_that_did_not_land_is_sent_again(monkeypatch) -> None:
+    """結果の分からないマージがマージされていなければ、照らし合わせから送り直す。照らし合わせの一時的な失敗も送り直す。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([GitHubError("503", status=503), _open_pull(), _open_pull(), _open_pull()])
+    tries: list[int] = []
+
+    def send(once) -> str:
+        once.send()
+        tries.append(1)
+        if len(tries) == 1:
+            raise GitHubError("502", status=502)
+        return "m2"
+
+    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send) == "m2"
+    assert len(tries) == 2
