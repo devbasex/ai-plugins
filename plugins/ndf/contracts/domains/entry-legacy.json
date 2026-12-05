@@ -24,6 +24,11 @@
       "type": "integer",
       "summary": "置いた NDF の系（10 か 11）。10 系の行は、10.x のラッパーが動いている間は消さない"
     },
+    "slot": {
+      "type": "string",
+      "optional": true,
+      "summary": "ほかの行の型（shipped）の中で、この行のファイルのパスが入る変数。入ったパスは、このファイルを置けた位置かを確かめる"
+    },
     "shipped": {
       "type": "array",
       "optional": true,
@@ -53,6 +58,7 @@
       "with": [
         "relay-py"
       ],
+      "slot": "{shellrc}",
       "era": 10,
       "shipped": [
         "# ndf の中継。/ndf:install-wrapper が書き、/ndf:install-wrapper uninstall が消す\nfunction claude {\n  if [ -f {copy} ]; then python3 {copy} run \"$@\"\n  else command claude \"$@\"; fi\n}\n",
@@ -68,6 +74,7 @@
         "relay-root",
         "relay-version"
       ],
+      "slot": "{copy}",
       "era": 11,
       "shipped": [
         "#!/usr/bin/env python3\n# 中継の複製（ndf relay install が置いた）\nimport os\nimport sys\nfrom pathlib import Path\n\nHERE = Path(__file__).resolve().parent\nPOINTER = HERE / \"relay.root\"\n\n\ndef _usable(root):\n    return root is not None and os.access(root / \"bin\" / \"ndf\", os.X_OK)\n\n\ndef _newest(parent):\n    found = [p for p in parent.iterdir() if _usable(p)] if parent.is_dir() else []\n    return max(found, key=lambda p: (p / \"bin\" / \"ndf\").stat().st_mtime) if found else None\n\n\ndef main():\n    text = POINTER.read_text(encoding=\"utf-8\").strip() if POINTER.is_file() else \"\"\n    root = Path(text) if text else None\n    if not _usable(root) and root is not None:\n        root = _newest(root.parent)\n        if root is not None:\n            POINTER.write_text(str(root) + \"\\n\", encoding=\"utf-8\")\n    if not _usable(root):\n        print(\"ndf-relay: 中継を呼ぶプラグインが見つからない（\" + str(POINTER) + \"）。\"\n              \"プラグインの bin/ndf relay install で置き直す\", file=sys.stderr)\n        return {code}\n    ndf = str(root / \"bin\" / \"ndf\")\n    os.execv(ndf, [ndf, \"relay\", *sys.argv[1:]])\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",

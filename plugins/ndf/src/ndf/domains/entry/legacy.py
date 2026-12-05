@@ -19,19 +19,18 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from ndf import identity
+from ndf.values import DQUOTE_ESCAPABLE
 from ndf.contracts import facts
 from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
 # 表の `shipped` の中のパスの部分を、各版の生成処理が書いた引用の形だけで受ける。引用の外に続く語（`;true` など）は受けない。
-# 受けたパスは、さらに旧版が書けた呼び先（`<設定ディレクトリ>/ndf/<名前>`）かを確かめる（`Known`）。どちらの版も
+# 受けたパスは、さらに旧版が書けた呼び先（`<設定ディレクトリ>/ndf/<名前>`）かを確かめる（`Known`）。どちらのバージョンも
 # `CLAUDE_CONFIG_DIR` が相対パスならそのまま書いたので、相対パスも形としては受ける。
 # 10.x の `sh_quote` は `$HOME` の下を `"$HOME/…"`、ほかを `"<パス>"` と書いた（中を引用し直さない）
 QUOTED_10 = r'"(?:\$HOME/)?[^"$`\\\n]+"'
 # 11.x の `shlex.quote` は、引用の要らない文字だけのパスをそのまま書き、ほかを `'…'` で囲んだ（中の `'` は `'"'"'`）
 QUOTED_11 = r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^'\n]*(?:'"'"'[^'\n]*)*')"""
-# 型の変数と、その変数に入る呼び先の表の行
-PATH_SLOTS = {"{copy}": "relay-py", "{shellrc}": "shellrc"}
 NUMBER_SLOTS = {"{code}": r"\d+"}
 UV_TOOL = "ndf-cli"
 # uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
@@ -43,8 +42,8 @@ EXPANDS = re.compile(r"[$`*?]|^~")
 # シェルで語を区切る文字（空白と制御演算子・リダイレクトの文字）
 BLANKS = frozenset(" \t\n")
 OPERATORS = frozenset(";&|()<>")
-# 二重引用符の中でバックスラッシュが取り除かれる文字
-DQ_ESCAPES = frozenset('$`"\\')
+# 引用の外でエスケープか引用を始める文字
+QUOTING = frozenset("\\'\"")
 NO_RECORD = (
     "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
     "隣に旧い relay.py が無くても、同じ設定ディレクトリを使うほかのコンテナの旧い NDF が使っていないことを確かめてから削除する"
@@ -55,6 +54,11 @@ STILL_USED = "隣に旧い relay.py が残るので、relay.root・relay.version
 REFERRED = "参照元が残る間は、ほかのコンテナで使われていなくても手で削除しない"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 CHANGED = "判定の後に中身が変わったので残す"
+
+
+def _path_slots() -> dict[str, str]:
+    """型の変数（`{copy}` など）→ その変数にパスが入る行の id（表の列 `slot`）。"""
+    return {slot: rid for rid, slot in facts.column(TABLE, "slot").items()}
 
 
 class Leftover(NamedTuple):
@@ -94,14 +98,14 @@ def config_dirs(environ: Mapping[str, str]) -> list[Path]:
     return _dirs(environ, _registry(environ)[1])
 
 
-# (変数, 引用を解いたパス, 版の系) が、その版の生成処理が書けた呼び先かを返す関数
+# (変数, 引用を解いたパス, バージョンの系) が、そのバージョンの生成処理が書けた呼び先かを返す関数
 Known = Callable[[str, str, int], bool]
 
 
 def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
     """旧版が書けた呼び先かの判定。旧版は設定ディレクトリ（`CLAUDE_CONFIG_DIR` の値をそのまま、無ければ `~/.claude`）に
     `ndf/<名前>` を付けた文字列を書いた（10.x は `os.path.join`、11.x は `pathlib` で組んだ）。引用を解いたパスが、既知の設定
-    ディレクトリの綴り（環境の値のまま・登録簿の書き方のまま・それぞれを解決した実体のパス）から、照合する型の版の組み方で作った
+    ディレクトリの綴り（環境の値のまま・登録簿の書き方のまま・それぞれを解決した実体のパス）から、比べる型のバージョンの組み方で作った
     文字列のどれかと、そのまま同じときだけ認める。`..` を畳んだり、呼び先のリンクを解いたりして比べないので、利用者が別名の
     リンクや `alias/../` の形へ向け直したものは認めない。相対パスの `CLAUDE_CONFIG_DIR` で書いたものも、その綴りのまま認める。"""
     rows = {r["id"]: r for r in facts.rows(TABLE)}
@@ -115,17 +119,17 @@ def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
         *(str(d) for d in dirs),
     }
     bases |= {os.path.realpath(base) for base in bases}
-    # 10.x は `os.path.join`、11.x は `pathlib` で組んだので、版ごとに綴りを分ける（`./cfg` と `cfg` のような違いを混ぜない）
+    # 10.x は `os.path.join`、11.x は `pathlib` で組んだので、バージョンごとに綴りを分ける（`./cfg` と `cfg` のような違いを混ぜない）
     spell = {
         10: lambda base, name: os.path.join(base, identity.FINAL_NAME, name),
         11: lambda base, name: str(Path(base) / identity.FINAL_NAME / name),
     }
     paths = {
-        (key, era): {make(base, rows[rid]["name"]) for base in bases} for key, rid in PATH_SLOTS.items() for era, make in spell.items()
+        (key, era): {make(base, rows[rid]["name"]) for base in bases} for key, rid in _path_slots().items() for era, make in spell.items()
     }
 
     def known(key: str, path: str, era: int) -> bool:
-        return path in paths.get((key, era), set())
+        return path in paths[(key, era)]
 
     return known
 
@@ -139,8 +143,8 @@ def _unquote(value: str, era: int) -> str:
 
 
 def _line_pattern(line: str, era: int) -> tuple[re.Pattern[str], list[str]]:
-    """型の 1 行の正規表現と、その中の変数の並び（各変数を 1 つの捕捉の組にする）。パスは `era` の版が書いた引用の形だけを受ける。"""
-    slots = {key: QUOTED_10 if era == 10 else QUOTED_11 for key in PATH_SLOTS} | NUMBER_SLOTS
+    """型の 1 行の正規表現と、その中の変数の並び（各変数を 1 つの捕捉の組にする）。パスは `era` のバージョンが書いた引用の形だけを受ける。"""
+    slots = {key: QUOTED_10 if era == 10 else QUOTED_11 for key in _path_slots()} | NUMBER_SLOTS
     split = re.split("(" + "|".join(re.escape(key) for key in slots) + ")", line)
     keys = split[1::2]
     pattern = "".join(f"({slots[part]})" if i % 2 else re.escape(part) for i, part in enumerate(split))
@@ -150,6 +154,7 @@ def _line_pattern(line: str, era: int) -> tuple[re.Pattern[str], list[str]]:
 def _differs(template: str, era: int, lines: list[str], known: Known) -> int:
     """型と違う行の数。同じ変数が別の行や同じ行で違う値（違うパス）になった行と、パスが旧版の書けた呼び先でない行も数える。"""
     seen: dict[str, str] = {}
+    slots = _path_slots()
     count = 0
     for want, got in itertools.zip_longest([_line_pattern(line, era) for line in template.splitlines()], lines):
         found = None if want is None or got is None else want[0].fullmatch(got)
@@ -159,7 +164,7 @@ def _differs(template: str, era: int, lines: list[str], known: Known) -> int:
         same = True
         for key, value in zip(want[1], found.groups()):
             same = seen.setdefault(key, value) == value and same
-            same = same and (key not in PATH_SLOTS or known(key, _unquote(value, era), era))
+            same = same and (key not in slots or known(key, _unquote(value, era), era))
         count += 0 if same else 1
     return count
 
@@ -225,21 +230,21 @@ def _regular(path: Path) -> bool:
 
 
 class _Read(NamedTuple):
-    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新と変更の時刻・リンクの数）。"""
+    """通常のファイルとして読んだ中身と、読んだ実体の識別情報（デバイス・inode・大きさ・更新と変更の時刻・リンクの数）。"""
 
     data: bytes
     ident: tuple[int, ...]
 
 
-def _ident(st: os.stat_result) -> tuple[int, ...]:
-    """実体の印。最後の要素はハードリンクの数。"""
+def _inode_state(st: os.stat_result) -> tuple[int, ...]:
+    """実体の識別情報。最後の要素はハードリンクの数。"""
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_nlink)
 
 
 NOFOLLOW = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 
 
-def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
+def _read_nofollow(path: Path | str, dir_fd: int | None = None) -> _Read | None:
     """リンクをたどらずに開き、通常のファイルのときだけ読む。リンク・特殊なファイル・読めないファイルは None（開いた先を読まない）。
     `dir_fd` を渡すと、`path` はそのディレクトリの中の名前。"""
     try:
@@ -251,7 +256,7 @@ def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
         if not stat.S_ISREG(st.st_mode):
             return None
         with os.fdopen(os.dup(fd), "rb") as handle:
-            return _Read(handle.read(), _ident(st))
+            return _Read(handle.read(), _inode_state(st))
     except OSError:  # noqa: NDF401 ファイル: 読めないファイルは消さずに残す側へ倒す
         return None
     finally:
@@ -260,7 +265,7 @@ def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
 
 class Entrypoints(NamedTuple):
     """導入記録の `[tool] entrypoints` の (name, install-path) の並びと、記録を読んだ `ndf-cli` のディレクトリの実体
-    （デバイス番号と inode 番号）。照合のときにディレクトリが置き換わっていれば、この記録は使わない。"""
+    （デバイス番号と inode 番号）。リンクと突き合わせるときにディレクトリが置き換わっていれば、この記録は使わない。"""
 
     items: tuple[tuple[str, str], ...]
     env: tuple[int, int]
@@ -269,7 +274,7 @@ class Entrypoints(NamedTuple):
 def uv_entrypoints(tool_dir: Path | None) -> Entrypoints | None:
     """`<tool_dir>/ndf-cli/uv-receipt.toml` の `[tool] entrypoints` の (name, install-path)。読めない・形が違うときと、
     `name` か `install-path` が文字列でない項目が 1 件でもあるとき（壊れた記録）は None。項目が 0 件の記録は空の並びを返す。
-    1 回の判定（予告・起動直前・片付け）ごとに 1 回だけ読み、リンクの照合（`is_uv_link`）に渡す。"""
+    1 回の判定（予告・起動直前・片付け）ごとに 1 回だけ読み、リンクの突き合わせ（`is_uv_link`）に渡す。"""
     got = None if tool_dir is None else _read_receipt(Path(tool_dir))
     if got is None:
         return None
@@ -290,9 +295,9 @@ def uv_entrypoints(tool_dir: Path | None) -> Entrypoints | None:
 def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -> bool:
     """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
 
-    リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録の項目
+    リンク先が、呼び出し元が確かめた uv のツールの保存先 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録の項目
     （`entries`。`uv_entrypoints` で読んだもの）に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ
-    真。`tool_dir` か `entries` が None・置き場の外の `ndf-cli` を指すリンク・導入の後に同じ環境の別の実行ファイルへ張り替えた
+    真。`tool_dir` か `entries` が None・保存先の外の `ndf-cli` を指すリンク・導入の後に同じ環境の別の実行ファイルへ張り替えた
     リンクと、記録を読んだ後に `ndf-cli` のディレクトリが置き換わった（別の環境・リンクになった）ときは、利用者が置いたものとして
     残す側へ回す。導入記録は読まない（呼び出し側が 1 回だけ読んで渡す）。
     """
@@ -320,7 +325,7 @@ def _uv_recorded(path: Path, target: Path, env: Path, entries: Entrypoints) -> b
         now = os.lstat(env)
     except OSError:  # noqa: NDF401 ファイル: 環境が無くなっていれば記録は使えないので、利用者のリンクとして残す側へ倒す
         return False
-    # 記録を読んだ後に `ndf-cli` が別の環境（リンクを含む）へ置き換わっていれば、読んだ記録で照合しない
+    # 記録を読んだ後に `ndf-cli` が別の環境（リンクを含む）へ置き換わっていれば、読んだ記録と突き合わせない
     if not stat.S_ISDIR(now.st_mode) or (now.st_dev, now.st_ino) != entries.env:
         return False
     here = os.path.realpath(path.parent)
@@ -332,11 +337,11 @@ def _uv_recorded(path: Path, target: Path, env: Path, entries: Entrypoints) -> b
 
 def _read_receipt(tool_dir: Path) -> tuple[_Read, tuple[int, int]] | None:
     """`<tool_dir>/ndf-cli/uv-receipt.toml` を、`ndf-cli` と導入記録のどちらもリンクをたどらずに開いて読む。`tool_dir` は呼び出し元が
-    確かめた置き場なのでそのまま開く。`ndf-cli` がリンク・導入記録がリンクか通常のファイルでないときは None（開いた先を読まない）。
+    確かめた保存先なのでそのまま開く。`ndf-cli` がリンク・導入記録がリンクか通常のファイルでないときは None（開いた先を読まない）。
     読めたら、中身と、開いた `ndf-cli` のディレクトリの (デバイス番号, inode 番号) を返す。"""
     try:
         top = os.open(tool_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
-    except OSError:  # noqa: NDF401 ファイル: 置き場を開けなければ uv のリンクと見なさず残す側へ倒す
+    except OSError:  # noqa: NDF401 ファイル: 保存先を開けなければ uv のリンクと見なさず残す側へ倒す
         return None
     try:
         env = os.open(UV_TOOL, NOFOLLOW | getattr(os, "O_DIRECTORY", 0), dir_fd=top)
@@ -345,7 +350,7 @@ def _read_receipt(tool_dir: Path) -> tuple[_Read, tuple[int, int]] | None:
     finally:
         os.close(top)
     try:
-        read = _read_regular(UV_RECEIPT, dir_fd=env)
+        read = _read_nofollow(UV_RECEIPT, dir_fd=env)
         st = os.fstat(env)
     except OSError:  # noqa: NDF401 ファイル: 環境の実体を確かめられなければ uv のリンクと見なさず残す側へ倒す
         return None
@@ -355,8 +360,8 @@ def _read_receipt(tool_dir: Path) -> tuple[_Read, tuple[int, int]] | None:
 
 
 def _legacy_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bool, str, tuple[int, ...] | None]:
-    """マーカーと配った形の確かめ。`(消してよいか, 理由, 判定した実体の印)`。リンクと通常でないファイルは開かずに残す。"""
-    read = _read_regular(path)
+    """マーカーと配った形の確かめ。`(消してよいか, 理由, 判定した実体の識別情報)`。リンクと通常でないファイルは開かずに残す。"""
+    read = _read_nofollow(path)
     if read is None:
         return False, "通常のファイルとして読めないので残す", None
     if read.ident[-1] != 1:
@@ -397,35 +402,40 @@ def _script_words(text: str) -> set[str] | None:
             i = n if end < 0 else end
             continue
         started = True
-        if c == "\\":
-            if i + 1 >= n or text[i + 1] == "\n":
-                return None
-            word.append(text[i + 1])
-            i += 2
-        elif c == "'":
-            end = text.find("'", i + 1)
-            if end < 0 or "\n" in text[i + 1 : end]:
-                return None
-            word.append(text[i + 1 : end])
-            i = end + 1
-        elif c == '"':
-            part, i = _double_quoted(text, i + 1)
+        if c in QUOTING:
+            part, i = _quoted_part(text, i)
             if part is None:
                 return None
             word.append(part)
-        else:
-            if (c == "]" and bracket) or (c == "}" and brace):
-                return None
-            bracket = bracket or c == "["
-            brace = brace or c == "{"
-            word.append(c)
-            i += 1
+            continue
+        if (c == "]" and bracket) or (c == "}" and brace):
+            return None
+        bracket = bracket or c == "["
+        brace = brace or c == "{"
+        word.append(c)
+        i += 1
     if started:
         words.add("".join(word))
     return words
 
 
-def _double_quoted(text: str, i: int) -> tuple[str | None, int]:
+def _quoted_part(text: str, i: int) -> tuple[str | None, int]:
+    """引用の外の `text[i]`（バックスラッシュ・`'`・`"` のどれか）から始まるエスケープか引用を外した中身と、その次の位置。
+    行の継続（行末のバックスラッシュ）と、閉じない・改行を含む引用は、シェルと同じに解けないので None。"""
+    c = text[i]
+    if c == "\\":
+        if i + 1 >= len(text) or text[i + 1] == "\n":
+            return None, i
+        return text[i + 1], i + 2
+    if c == "'":
+        end = text.find("'", i + 1)
+        if end < 0 or "\n" in text[i + 1 : end]:
+            return None, i
+        return text[i + 1 : end], end + 1
+    return _double_quoted_part(text, i + 1)
+
+
+def _double_quoted_part(text: str, i: int) -> tuple[str | None, int]:
     """二重引用符の中（`i` は開きの次）を、閉じの次の位置とともに返す。閉じない・改行を含むときは None。"""
     out: list[str] = []
     while i < len(text):
@@ -434,7 +444,7 @@ def _double_quoted(text: str, i: int) -> tuple[str | None, int]:
             return "".join(out), i + 1
         if c == "\n":
             return None, i
-        if c == "\\" and i + 1 < len(text) and text[i + 1] in DQ_ESCAPES | {"\n"}:
+        if c == "\\" and i + 1 < len(text) and text[i + 1] in DQUOTE_ESCAPABLE:
             if text[i + 1] == "\n":
                 return None, i
             out.append(text[i + 1])
@@ -452,7 +462,7 @@ def _called_dirs(path: Path, targets: Mapping[Path, Path]) -> set[Path]:
     同じ名前の相対パス（作業ディレクトリで指す先が変わる）がある・指す先が 1 つも分からないときは、呼ぶ先をすべて決められないので
     全部（安全側）。
     """
-    read = _read_regular(path)
+    read = _read_nofollow(path)
     words = None if read is None else _script_words(read.data.decode("utf-8", errors="replace"))
     names = {target.name for target in targets.values()}
     if words is None or any(EXPANDS.search(w) or (Path(w).name in names and not w.startswith("/")) for w in words - ARGS_WORDS):
@@ -467,7 +477,7 @@ class _Sweep:
         self.environ = environ
         self.mode = mode
         self.tool_dir = tool_dir
-        # uv の導入記録は、照合するリンクを最初に見つけたときに 1 回だけ読み、同じ片付けの中で使い回す
+        # uv の導入記録は、突き合わせるリンクを最初に見つけたときに 1 回だけ読み、同じ片付けの中で使い回す
         self._entries: Entrypoints | None = None
         self._entries_read = False
         self.replaced = {p.resolve() for p in replaced} | set(replaced)
@@ -475,8 +485,11 @@ class _Sweep:
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
         self.store, self.accounts = _registry(environ)
         self.dirs = _dirs(environ, self.accounts)
-        # 呼び先の照合には、登録簿にある書き方のままのアカウントのディレクトリも入れる（旧版はそのまま書いた）
-        self.known = known_paths(environ, [*self.dirs, *(self.accounts or [])])
+        # 呼び先の突き合わせには、登録簿にある書き方のままのアカウントのディレクトリも入れる（旧版はそのまま書いた）
+        spelled = list(self.dirs)
+        if self.accounts is not None:
+            spelled += self.accounts
+        self.known = known_paths(environ, spelled)
         # (設定ディレクトリ, 行の id) → 上流を残したので残す理由
         self.held: dict[tuple[Path | None, str], str] = {}
         # 消した（`plan` では消すと決めた）パス
@@ -490,7 +503,7 @@ class _Sweep:
         self._running: bool | None = None
 
     def uv_link(self, path: Path) -> bool:
-        """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。置き場の `ndf-cli` を指すリンクでなければ記録を読まない。
+        """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。保存先の `ndf-cli` を指すリンクでなければ記録を読まない。
 
         記録を初めて読むときは、読み終えた後にリンク先を取り直して判定する。読む前に取ったリンク先を使うと、読む間に同じパスへ
         置かれたランチャー（`relay.py` を呼ぶもの）を uv のリンクとして飛ばし、その呼び先を消してしまう。"""
@@ -524,7 +537,7 @@ class _Sweep:
         ファイルへの保存は防げない。ほかのハードリンクがあるファイルは判定の時点で残す側へ回す（`_legacy_removable`）。"""
         if self.mode == "apply":
             try:
-                if ident is None or _ident(os.lstat(path)) != ident:
+                if ident is None or _inode_state(os.lstat(path)) != ident:
                     self.add(path, "kept", CHANGED)
                     return False
                 path.unlink()
@@ -596,24 +609,30 @@ class _Sweep:
     def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         if self.not_legacy(row, path):
             return
-        key = (directory, row["id"])
-        held = self.held.get(key)
-        if held is None:
-            ok, reason, ident = self.judge(path, row)
-            if not ok:
-                self.add(path, "kept", reason)
-            else:
-                # 中身の判定を終えた後、消す直前に、この行を読む・呼ぶ上流が置き直されていないかを確かめ直す
-                self.recheck_gone(row["id"])
-                held = self.held.get(key)
-                if held is None:
-                    if self.remove(path, reason, ident):
-                        if self.mode == "apply" and _reads(row):
-                            self.gone.append((row, directory, path))
-                        return
+        held = self.held.get((directory, row["id"]))
         if held is not None:
             self.add(path, "kept", held)
+        elif self.judge_and_remove(row, directory, path):
+            return
         self.keep_downstream(row, directory, path)
+
+    def judge_and_remove(self, row: dict[str, Any], directory: Path | None, path: Path) -> bool:
+        """上流が残っていない行を判定し、消してよければ消す。消せたら（`plan` は消すと決めたら）真。残したら `kept` を出して偽。"""
+        ok, reason, ident = self.judge(path, row)
+        if not ok:
+            self.add(path, "kept", reason)
+            return False
+        # 中身の判定を終えた後、消す直前に、この行を読む・呼ぶ上流が置き直されていないかを確かめ直す
+        self.recheck_gone(row["id"])
+        held = self.held.get((directory, row["id"]))
+        if held is not None:
+            self.add(path, "kept", held)
+            return False
+        if not self.remove(path, reason, ident):
+            return False
+        if self.mode == "apply" and _reads(row):
+            self.gone.append((row, directory, path))
+        return True
 
     def recheck_gone(self, rid: str) -> None:
         """消した上流と uv のリンクとして飛ばした上流のうち、表の `with` をたどると `rid` に届くものだけについて、同じパスに
@@ -665,7 +684,7 @@ def sweep(environ: Mapping[str, str], mode: str, replaced: frozenset[Path] = fro
     """表の対象を探して判定する。`mode` は `apply`（消す）・`plan`（同じ判定で、消さずに返す）・`status`（判定せず残りを並べる）。
 
     `replaced` は `uv tool install --force` が `ndf-cli` のリンクで置き換える（`plan`）か置き換えた（`apply`）対象のパス。
-    `tool_dir` は呼び出し元が確かめた uv のツールの置き場で、ここの `ndf-cli` を指すリンクだけを uv のものと見る（None なら見ない）。
+    `tool_dir` は呼び出し元が確かめた uv のツールの保存先で、ここの `ndf-cli` を指すリンクだけを uv のものと見る（None なら見ない）。
     上流を残したら、表の `with` をたどって、まだ消していない下流も残す。登録簿が読めなければ、アカウントのディレクトリを
     見ずに続け、見なかったことを `kept` の 1 行で知らせる。
     """

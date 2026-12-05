@@ -79,7 +79,7 @@ def by_path(items):
 
 
 def tools(home: Path) -> Path:
-    """`uv_link` が使う uv のツールの置き場（呼び出し元が確かめた置き場として `sweep` に渡す）。"""
+    """`uv_link` が使う uv のツールの保存先（呼び出し元が確かめた保存先として `sweep` に渡す）。"""
     return home / "tools"
 
 
