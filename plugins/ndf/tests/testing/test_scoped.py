@@ -127,3 +127,21 @@ def test_lint_suites_leaves_out_the_suites_left_to_ci():
 def test_lint_suites_ignores_a_ci_only_list_of_the_wrong_shape(ci_only):
     test = {"suites": [_lint("a"), _lint("slow")], "lint_ci_only_suites": ci_only}
     assert _lint_names(test) == ["a", "slow"]
+
+
+def test_scoped_runs_gives_a_runner_only_the_files_it_collects_and_leaves_the_rest():
+    """runner の集める名前が表 `test-files` にあれば、その名前のファイルだけを suite へ入れる（#5239）。"""
+    suites = [{"name": "py", "runner": "pytest", "scope_command": "pt {paths}"}]
+    files = ["tests/runtime-smoke/adapters/codex.sh", "tests/test_a.py", "tests/b_test.py"]
+    assert _runs(suites, files) == (
+        [("py", "pt tests/test_a.py tests/b_test.py", ("tests/test_a.py", "tests/b_test.py"))],
+        ["tests/runtime-smoke/adapters/codex.sh"],
+    )
+
+
+def test_scoped_runs_keeps_giving_an_unknown_runner_every_file_in_its_paths():
+    suites = [{"name": "sh", "runner": "bats", "scope_command": "b {paths}"}]
+    assert _runs(suites, ["tests/x.sh", "tests/test_a.py"]) == (
+        [("sh", "b tests/x.sh tests/test_a.py", ("tests/x.sh", "tests/test_a.py"))],
+        [],
+    )
