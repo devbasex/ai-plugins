@@ -95,7 +95,7 @@ def test_missing_wrapper_location_says_how_to_recover(ctx):
     # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）
     (ctx.plugin_root / "bin" / "ndf").unlink()
     got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    assert (got.ok, got.cause) == (False, "precondition") and "ndf relay install" in got.summary
+    assert (got.ok, got.cause) == (False, "precondition") and "ndf self install" in got.summary
 
 
 def test_restart_at_the_limit_goes_through_and_lists_pending_runs(ctx):

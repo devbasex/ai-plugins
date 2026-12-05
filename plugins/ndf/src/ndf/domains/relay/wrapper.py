@@ -35,14 +35,12 @@ from typing import Any, BinaryIO, Callable, ClassVar, Mapping, Optional
 
 from ptyprocess import PtyProcess
 
-from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    install,
     launch_inputs,
     launch_target,
     markers,
@@ -78,10 +76,6 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
 MAJOR_CHANGED_LINE = "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。claude を打ち直す"
-MAJOR_CHANGED_INSTALL_LINE = (
-    "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
-    f"{{root}}/bin/{identity.FINAL_NAME} relay install を打ってから claude を打ち直す"
-)
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
 STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
@@ -876,19 +870,11 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         return False if before_compared or after_compared else None
 
     def _stop_for_major(self, target: plugin_update.Target) -> Ended:
-        """`relay.root` を起動先へ向け直し、向け直せたかで案内の 1 行を選んで、次の子を起動せずに止まる（I7）。"""
+        """案内の 1 行を出し、次の子を起動せずに止まる（I7）。設定ディレクトリへは書かない（#5214）。"""
         launched, root = target.version, target.root
         if launched is None or root is None:
             raise ValueError("起動先が分からないまま止めない（I8）")
-        try:
-            pointed = install.follow(self.s.environ, root, launched) is not None
-            pointed = pointed or install.points_at(self.s.environ, launched)
-        except OSError:  # 向け直せなければ relay install を案内する
-            pointed = False
-        if pointed:
-            line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched)
-        else:
-            line = MAJOR_CHANGED_INSTALL_LINE.format(own=self.s.version, launched=launched, root=root)
+        line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched)
         self._say(line)
         return Ended("precondition", line)
 

@@ -590,11 +590,16 @@ def test_i2_failed_update_still_starts_the_next_section_with_one_line(tmp_path):
 
 def test_i7_another_major_stops_before_the_next_child_even_when_the_update_failed(tmp_path):
     # 受け入れ条件 11・I8: 起動先は更新の to ではなく確かめた target で判定する
+    # #5214 の受け入れ条件 5: 中継の複製を向け直さず、設定ディレクトリへ何も書かずに止まる
     target = Target("12.0.0", tmp_path / "cache" / "12.0.0")
+    config = tmp_path / "config"
+    config.mkdir()
+    environ = {**make_settings(tmp_path).environ, "CLAUDE_CONFIG_DIR": str(config), "HOME": str(tmp_path / "home")}
     hands = Hands(updated=[Updated("failed", None, None, "NDF を更新できない: 終了コード 0・JSON の行が無い", target)])
-    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)])
+    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)
     assert ended.cause == "precondition" and spawn.calls == []
-    assert wrapper.MAJOR_CHANGED_INSTALL_LINE.format(own=VERSION, launched="12.0.0", root=target.root) in out
+    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0") in out
+    assert list(config.iterdir()) == [] and not (tmp_path / "home").exists()
     assert registry.read_state(w.dir)["state"] == "stopped"
     # 起動しないので「次のセグメントを起動する」の 1 行は出さない（更新の失敗は記録に残す）
     assert out.count("ndf-relay:") == 1 and [r["result"] for r in _updates(w)] == ["failed"]

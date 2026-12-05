@@ -1,6 +1,5 @@
 """`ndf relay` のサブコマンド。
 
-    ndf relay install [--replace-old] | uninstall | status   # 複製 ~/.claude/ndf/relay.py と PATH のエントリポイント ndf-relay・ndf
     ndf relay account use <名前> | show | clear               # 子の claude を起動するアカウントの指定（#2464）
     ndf relay account add | add-bedrock | add-api-key | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
@@ -51,7 +50,6 @@ from ndf.domains.relay import (
     claude_args,
     context_thresholds,
     hub,
-    install,
     lane_question,
     markers,
     notice,
@@ -76,9 +74,6 @@ PROC_CWD = "/proc/self/cwd"
 DELETED_SUFFIX = " (deleted)"
 UNKNOWN_CWD = "（不明）"
 COMMANDS = {
-    "install": "中継の複製と PATH のエントリポイントを置く",
-    "uninstall": "置いた複製と PATH のエントリポイントを消す",
-    "status": "複製と PATH のエントリポイントの有無",
     "account": "子の claude を起動するアカウントの指定と、アカウント・従量の接続の登録",
     "run": "ラッパーを今の端末で動かす",
     "spawn": "名前つきのラッパーを tmux で起動する",
@@ -99,48 +94,6 @@ COMMANDS = {
 
 def plugin_version(root: Path) -> str:
     return str(identity.read_manifest(root)["version"])
-
-
-def _status_items(got: install.Installed) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = [{"path": str(s.path), "state": s.state} for s in (got.copy, got.entry, got.ndf)]
-    if got.version is not None:
-        items.append({"path": str(got.copy.path.parent / install.VERSION_FILE), "version": got.version})
-    return items
-
-
-def _missing_code() -> int:
-    """複製がプラグインを見つけられないときの終了コード。"""
-    return causes.exit_code("precondition")
-
-
-def _do_install(replace_old: bool, code: int) -> install.Installed | int:
-    """複製とエントリポイントを置く。`--replace-old` で旧いラッパーが動いていれば、断った結果を出して終了コードを返す。"""
-    old = registry.legacy_running(os.environ)
-    if replace_old and old:
-        names = "・".join(r.name for r in old)
-        return result.emit(result.stopped(TOOL, "precondition", f"旧い NDF のラッパーが動いている: {names}。止めてから置き換える"))
-    root = identity.load().root
-    version = identity.version_of(root)
-    if version is None:
-        return result.emit(result.stopped(TOOL, "config_broken", f"plugin.json のバージョンを読めない: {root}"))
-    return install.install(os.environ, root, code, replace_old, version)
-
-
-def _emit_installed(got: install.Installed, foreign_warning: bool) -> int:
-    """保存先の状態の結果を出す。`foreign_warning` が真なら、旧い NDF の複製が残ったことも警告する。"""
-    summary = (
-        f"複製: {got.copy.state}（{got.copy.path}）・エントリポイント: {got.entry.state}（{got.entry.path}）"
-        f"・{install.NDF_NAME}: {got.ndf.state}（{got.ndf.path}）"
-    )
-    warnings = [] if got.on_path else [f'{got.entry.path.parent} が PATH に無い。export PATH="{got.entry.path.parent}:$PATH" を足す']
-    if foreign_warning and got.copy.state == "foreign":
-        warnings.append("旧い NDF の複製がある。旧いラッパーを止めてから ndf relay install --replace-old で置き換える")
-    return result.emit(result.result(TOOL, result.OK, summary, items=_status_items(got), warnings=warnings))
-
-
-def _install_run(args: argparse.Namespace) -> int:
-    got = _do_install(args.replace_old, _missing_code())
-    return got if isinstance(got, int) else _emit_installed(got, foreign_warning=True)
 
 
 def _pending_read(root: Path) -> pending.Pending:
@@ -539,7 +492,6 @@ def _parser() -> argparse.ArgumentParser:
     }
     cli_context.parser(sub, COMMANDS["context"])
     cli_cache.parser(sub, COMMANDS["cache"])
-    p["install"].add_argument("--replace-old", action="store_true", help="旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る）")
     cli_account.parser(sub, COMMANDS["account"])
     for name in ("run", "spawn"):
         p[name].add_argument("--name")
@@ -623,9 +575,6 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
-    "install": _install_run,
-    "uninstall": lambda a: _emit_installed(install.uninstall(os.environ, _missing_code()), foreign_warning=False),
-    "status": lambda a: _emit_installed(install.status(os.environ, _missing_code()), foreign_warning=False),
     "account": cli_account.run,
     "run": _run,
     "spawn": _hub,

@@ -10,25 +10,23 @@ allowed-tools:
 # ラッパーの導入・取り外し・状態
 
 **ラッパー（中継）を使うかは利用者が決める。** この Skill が、ラッパーの起動の部品を利用者の環境へ置く
-唯一のエントリポイントである。SessionStart hook は置かない（置いた複製の `relay.root` を、プラグインの更新後に
-新しいバージョンへ向け直すだけを行う）。ラッパーの振る舞いは
+唯一のエントリポイントである。SessionStart hook は何も置かない。ラッパーの振る舞いは
 `development-workflow` の [references/relay.md](../development-workflow/references/relay.md) にある。
 
 例: ラッパーを初めて入れる。
 
 1. claude の中で `/ndf:install-wrapper` を打つ
-2. `ndf relay install` が、起動の部品の複製を `~/.claude/ndf/` の下（隣の `relay.root` がプラグインの根を指す）に、
-   PATH のエントリポイントを `~/.local/bin/ndf-relay` と `~/.local/bin/ndf` に置く
-3. 次に開いたシェルで `ndf-relay run` と打つと、ラッパーを通って claude が起動する。`ndf relay account list` などの
+2. `ndf self install` が `ndf` を uv で入れ、PATH を足して `claude` 関数を持つシェルの設定を置く
+3. 次に開いたシェルで `claude` と打つと、ラッパーを通って claude が起動する。`ndf relay account list` などの
    `ndf` のコマンドも、端末・tmux・Codex から打てる
 
 ## 引数
 
 | 引数 | サブコマンド | すること |
 | --- | --- | --- |
-| 無し・`install` | `install` | 複製と PATH のエントリポイントを置く（あれば今のバージョンで置き直す）。旧い NDF の複製があれば残して警告する。旧いラッパーを止めた後に `ndf relay install --replace-old` で置き換える |
-| `uninstall` | `uninstall` | 置いた複製と PATH のエントリポイントを消す。利用者が置いた同じ名前のファイルは消さない |
-| `status` | `status` | 複製と PATH のエントリポイントの有無と状態を示す。今のセッションがラッパーの直接の子かは `ndf relay notice` の `metrics.inside` で示す。何も書かない |
+| 無し・`install` | `install` | `ndf` を入れ、シェルの設定を置く。古いエントリポイントを片付ける。`--dry-run` で変える前の表示だけを見られる |
+| `uninstall` | `uninstall` | 入れた `ndf` と置いたシェルの設定を消す。利用者が書き足したファイルは消さない |
+| `status` | `status` | 入れた `ndf` とシェルの設定の有無と状態を示す。今のセッションがラッパーの直接の子かは `ndf relay notice` の `metrics.inside` で示す。何も書かない |
 
 それ以外の引数では、この表を示して何もしない。
 
@@ -39,7 +37,7 @@ allowed-tools:
 
 ```bash
 command -v ndf >/dev/null 2>&1 || { echo "ndf が PATH に無い" >&2; exit 3; }   # development-workflow/references/scripts-lookup.md
-ndf relay <サブコマンド>
+ndf self <サブコマンド>
 echo "exit=$?"
 ```
 

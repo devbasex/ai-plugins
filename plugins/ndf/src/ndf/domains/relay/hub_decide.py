@@ -108,7 +108,7 @@ def started(facts: Started, name: str) -> Decision:
     if not facts.wrapper_present:
         return Decision(
             REFUSE,
-            f"{name} のラッパーの保存先が無い（プラグインの更新でバージョンの保存先が消えた）。ndf relay install で置き直してから打ち直す",
+            f"{name} のラッパーの保存先が無い（プラグインの更新でバージョンの保存先が消えた）。ndf self install で入れ直してから打ち直す",
         )
     if not facts.process_alive:
         return Decision(REFUSE, f"{name} のラッパーが立ち上がらなかった（プロセスが無い）")

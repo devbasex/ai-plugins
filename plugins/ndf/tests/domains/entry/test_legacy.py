@@ -5,11 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import os
+import shlex
 
 import pytest
 from ndf.contracts import facts
 from ndf.domains.entry import legacy
-from ndf.domains.relay import account_registry, install, registry
+from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
 RELAY_MARK = "# 中継の複製（ndf relay install が置いた）"
@@ -357,8 +358,9 @@ def test_scripts_made_by_11x_for_a_path_with_apostrophe_are_removed(home, env):
     config = home / "it's"
     relay = put(config / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
     records(config / "ndf")
-    entry = put(home / ".local" / "bin" / "ndf-relay", install.entry_script(relay), 0o755)
-    ndf = put(home / ".local" / "bin" / "ndf", install.ndf_script(relay), 0o755)
+    quoted = shlex.quote(str(relay))
+    entry = put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=quoted), 0o755)
+    ndf = put(home / ".local" / "bin" / "ndf", shipped_text("bin-ndf", copy=quoted), 0o755)
     items = by_path(legacy.sweep({**env, "CLAUDE_CONFIG_DIR": str(config)}, "apply"))
     assert items[entry].action == "removed" and items[ndf].action == "removed"
     assert not relay.exists() and (config / "ndf" / "relay.root").exists()

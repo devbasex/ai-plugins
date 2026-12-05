@@ -61,5 +61,5 @@ ndf plan wait <プラン>.json
 | エントリポイント | 使うとき |
 | --- | --- |
 | `ndf relay notice` | 切り替えの前に、利用者へ出す案内を得る。仕組みは [relay.md](relay.md) |
-| `ndf relay status` | ラッパーの導入の状態を確かめる |
+| `ndf self status` | `ndf` とラッパーの導入の状態を確かめる |
 | `ndf records handoff check` | 引継ぎ文書のセクションの形と行数を確かめる（`--trim --history <退避先>` で「前の会話の進み」を履歴へ移す）。引継ぎ文書の作成・書き換え・削除は、[handoff.md](handoff.md) の保存先のファイルを手で読み書きする |
