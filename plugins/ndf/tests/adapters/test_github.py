@@ -201,17 +201,12 @@ def test_retry_within_waits_only_within_the_remaining_budget(retry_after: float,
     assert decide(_rate_limited(retry_after), 0).do_retry is retry
 
 
-def test_retry_within_keeps_default_server_error_retries() -> None:
+@pytest.mark.parametrize("retry_errors", [True, False])
+def test_retry_within_retries_server_errors_only_when_asked(retry_errors: bool) -> None:
+    # 既定は 5xx を打ち直す。後に続く操作を遅らせない補助の要求（`GitHub.unwaiting`）は、5xx も打ち直さずに返す
     request = httpx.Request("GET", "https://api.github.com/x")
     failed = RequestFailed(Response(httpx.Response(502, request=request), object))
-    assert github.RetryWithin(remaining=lambda: 0.0)(failed, 0).do_retry
-
-
-def test_retry_within_without_error_retries_does_not_retry_server_errors() -> None:
-    # 後に続く操作を遅らせない補助の要求（`GitHub.unwaiting`）は、5xx も打ち直さずに返す
-    request = httpx.Request("GET", "https://api.github.com/x")
-    failed = RequestFailed(Response(httpx.Response(502, request=request), object))
-    assert not github.RetryWithin(remaining=lambda: 0.0, retry_errors=False)(failed, 0).do_retry
+    assert github.RetryWithin(remaining=lambda: 0.0, retry_errors=retry_errors)(failed, 0).do_retry is retry_errors
 
 
 def test_check_runs_reads_pages_until_total() -> None:

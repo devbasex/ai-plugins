@@ -294,14 +294,14 @@ def test_a_resume_written_while_the_stage_is_relaunched_is_not_accepted(repo, st
     _mark(st, tid)
     earlier = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     earlier.open()
-    real = units_wait.write_request
+    real = units_wait.write_resume_request
     later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
 
     def relaunched(*args):
         real(*args)
         later.open()  # 書いた直後に次の起動が始まる
 
-    monkeypatch.setattr(units_wait, "write_request", relaunched)
+    monkeypatch.setattr(units_wait, "write_resume_request", relaunched)
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition" and got["next"] == _wait_after(tid, 5)
@@ -317,17 +317,34 @@ def test_a_resume_after_the_stage_stops_taking_requests_is_not_accepted(repo, st
     _mark(st, tid)
     requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     requests.open()
-    real = units_wait.write_request
+    real = units_wait.write_resume_request
 
     def closing(*args):
         real(*args)
         requests.close()  # 書いた直後に受け付けを終える
 
-    monkeypatch.setattr(units_wait, "write_request", closing)
+    monkeypatch.setattr(units_wait, "write_resume_request", closing)
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition"
     assert units_wait.published_launch(_root(st, tid)) is None and _no_requests(st, tid)
+
+
+def test_a_resume_whose_launch_dir_was_cleaned_while_writing_returns_a_stop(repo, st, capsys, monkeypatch):
+    # 書く間に受け付けを終えた工程が起動の保存先を片付けても（一時ファイルの保存先を作れない）、理由と次の wait を返す
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).open()
+
+    def cleaned(*args):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(units_wait, "write_resume_request", cleaned)
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    assert got["cause"]["kind"] == "precondition" and got["next"] == _wait_after(tid, 5)
 
 
 def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st, capsys, monkeypatch):
@@ -337,16 +354,16 @@ def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     _mark(st, tid)
     units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).open()
-    real = units_wait.write_request
+    real = units_wait.write_resume_request
     later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
 
     def relaunched(*args):
         real(*args)
-        monkeypatch.setattr(units_wait, "write_request", real)
+        monkeypatch.setattr(units_wait, "write_resume_request", real)
         later.open()  # 次の起動が始まり、その起動へ向けた resume が先に受理される
         assert _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)["status"] == "ok"
 
-    monkeypatch.setattr(units_wait, "write_request", relaunched)
+    monkeypatch.setattr(units_wait, "write_resume_request", relaunched)
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition"
@@ -390,7 +407,7 @@ def _request_text(launch: str, call: str, stopped_at: float, branch: str = STOPP
 def _requested(st, tid: str, requests: units_wait.Requests, stopped_at: float, call: str = "c" * 32) -> Path:
     """起動 `requests` への、止まった単位の再開のリクエストを置く（`resume` が書くものと同じ形）。"""
     path = units_wait.resume_request(_root(st, tid), requests.launch, STOPPED_UNIT, call)
-    units_wait.write_request(_root(st, tid), requests.launch, path.name, _request_text(requests.launch, call, stopped_at))
+    units_wait.write_resume_request(_root(st, tid), requests.launch, path.name, _request_text(requests.launch, call, stopped_at))
     return path
 
 
@@ -540,13 +557,13 @@ def test_a_refused_resume_keeps_the_request_of_another_call(repo, st, capsys, mo
     requests.open()
     with store.run_lock(st, tid):
         first = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
-    real = units_wait.write_request
+    real = units_wait.write_resume_request
 
     def suspending(*args):
         real(*args)
         requests.suspend()  # 後の resume が書いた直後に受け付けを閉じる
 
-    monkeypatch.setattr(units_wait, "write_request", suspending)
+    monkeypatch.setattr(units_wait, "write_resume_request", suspending)
     with store.run_lock(st, tid):
         second = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert first["status"] == "ok" and second["cause"]["kind"] == "precondition"
@@ -561,7 +578,7 @@ def test_a_request_taken_while_the_launch_id_is_gone_is_reported_as_taken(repo, 
     _mark(st, tid)
     requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     requests.open()
-    real = units_wait.write_request
+    real = units_wait.write_resume_request
     taken: list[list[str]] = []
 
     def last_call(*args):
@@ -569,7 +586,7 @@ def test_a_request_taken_while_the_launch_id_is_gone_is_reported_as_taken(repo, 
         requests.suspend()
         taken.append(requests.take(["k"]))  # 最後の読み取りが、ID を書き直す前に受ける
 
-    monkeypatch.setattr(units_wait, "write_request", last_call)
+    monkeypatch.setattr(units_wait, "write_resume_request", last_call)
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert taken == [["k"]] and got["status"] == "ok"

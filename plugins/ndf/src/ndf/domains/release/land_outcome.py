@@ -117,6 +117,14 @@ def dequeue_note(number: int, got: Dequeued | None, entry_at: str | None = None,
     return f"マージキューから外せなかった（{got.cause}）。キューに残り、そのままマージされる見込みがある。{CHECK_QUEUE}"
 
 
+def unconfirmed_note(exc: GitHubError) -> str:
+    """この実行より前からあった項目（か投入元の分からない項目）について、今の承認を読めずに外さなかったときの文。"""
+    return (
+        f"キューの項目はこの実行が入れたものと確かめられず、今の承認も読めなかった（{exc}）ので外していない。"
+        f"キューに残り、そのままマージされる見込みがある。{CHECK_QUEUE}"
+    )
+
+
 # キューから外す記録の「根拠の回答」に、承認の ID を持たない判定（証跡・レビューの承認）で書く値（記録の読み手が承認と結び付けない）
 NO_BASIS = 0
 
@@ -137,14 +145,19 @@ def leave_queue(hub: GitHub, pull: Pull, refused: Landed, queued: MergeOutcome, 
     外すのは追加時刻 `queued.entry_at` の項目が今もキューにあるときだけで、マージ先が動いた（`how.moved`）ときは決めたマージ先へ
     戻っていれば外さない。この実行の前からキューにあった項目か、投入元の分からない項目（`queued.queued_before`）は、承認の失効や
     マージ先の変更で止めても、今の承認が今のマージ先と HEAD を承認していれば外さない（マージ先を変えた後に新しい承認で動く実行の
-    項目を、古い承認で外さない）。外す意図と結果は
+    項目を、古い承認で外さない）。今の承認を読めなければ（`GitHubError`）外さず、キューに残りうることと確かめ方を返す。外す意図と結果は
     PR のコメントに記録し、外す間に項目が入れ替わったときも、実際に外れた項目を記録から入れ直せるようにする
     （`merge_approval.dequeue_recorded`）。"""
     number, entry_at = pull.number, queued.entry_at
     if entry_at is None:
         return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, None)}")
-    if queued.queued_before and how.holds():
-        return refused._replace(detail=f"{refused.detail}。{KEPT_BY_CURRENT}")
+    if queued.queued_before:
+        try:
+            holds = how.holds()
+        except GitHubError as exc:  # 今の承認を確かめられなければ外さず、キューに残りうることと確かめ方を返す
+            return refused._replace(detail=f"{refused.detail}。{unconfirmed_note(exc)}")
+        if holds:
+            return refused._replace(detail=f"{refused.detail}。{KEPT_BY_CURRENT}")
     keep = lambda base, _h: how.moved and base == pull.base_ref  # noqa: E731
     why = "release-steps merge のキューの待ちで止めた"
     basis = how.approval if how.approval is not None else NO_BASIS

@@ -46,10 +46,12 @@ from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
-from ndf.core.production_merge import PROJECT_FILE
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
 from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
+from ndf.domains.release.land_judge import Gauged as Gauged
+from ndf.domains.release.land_judge import admin_bypasses, approval_state, config_of, gauge
+from ndf.domains.release.land_judge import read_release_settings as read_release_settings
 from ndf.domains.release.land_outcome import How as How
 from ndf.domains.release.land_outcome import Landed as Landed
 from ndf.domains.release.land_outcome import KEPT_BY_CURRENT as KEPT_BY_CURRENT
@@ -267,86 +269,6 @@ class Gate(NamedTuple):
     bypass: bool = False
     rules: Optional[RuleFacts] = None
     pr: Optional[dict] = None
-
-
-def _bypasses(landing: route_decide.Landing, approvals: int) -> bool:
-    """管理者の迂回で入れるか（迂回の設定で、本番ブランチが承認を求める）。迂回なら利用者の証跡だけを数える（#3506 の I9）。"""
-    return landing.admin and approvals >= 1
-
-
-class Gauged(NamedTuple):
-    """CD の判定の結果（`read`）と、判定に使ったマージ先の設定（`strategy`）と設定の照会の応答（`pair`）。"""
-
-    read: trail.Read
-    strategy: Strategy
-    pair: release_config.ConfigPair
-
-
-def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
-    """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
-    pair, project = read_release_settings(hub, pull)
-    return pair, branch_strategy.of_project(project)
-
-
-def read_release_settings(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, dict]:
-    """PR のマージ先の設定（照会 1 回）と、その本文を 1 回だけ解析した JSON（`config_of` と、ほかのキーも読む呼び手が共有する）。"""
-    pair = release_config.read_pair_of(hub, pull)
-    try:
-        project = json.loads(pair.base.text) if pair.base.text is not None else None
-    except ValueError as exc:
-        raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} の設定を JSON として読めない: {exc}") from None
-    if not isinstance(project, dict):
-        raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} に設定（{PROJECT_FILE}）が無い")
-    return pair, project
-
-
-def gauge(
-    hub: GitHub,
-    pull: Pull,
-    config: tuple[release_config.ConfigPair, Strategy],
-    approval: Optional[int] = None,
-    human_only: Optional[bool] = None,
-    notes_checked: bool = True,
-) -> Gauged:
-    """読んだ設定 `config` で CD の判定をする（何も書かない）。`human_only` を省けば、迂回の設定だけ ruleset を読んで決める
-    （読めなければ利用者の証跡だけを数える厳しい側）。`approval` を受けたら、数えた SSOT がその ID のときだけ承認とする。
-    `notes_checked` が偽なら本文の変更点のブロックの不一致を見ない（`approval_state`）。"""
-    pair, strategy = config
-    if strategy.approval_via == "review":
-        return Gauged(_review_state(hub, pull.number, notes_checked), strategy, pair)
-    if human_only is None:
-        landing = route_decide.landing_of(strategy)
-        rules = hub.rule_facts(strategy.production) if landing.admin else None
-        human_only = landing.admin and (rules is None or _bypasses(landing, rules.approvals))
-    got = trail.cd_judged(hub, pull, trail.now_of(hub, pull, pair, strategy), human_only, notes_checked=notes_checked)
-    return Gauged(got._replace(judgment=approval_decide.pin_approval(got.judgment, approval)), strategy, pair)
-
-
-def approval_state(
-    hub: GitHub, number: int, approval: Optional[int] = None, human_only: Optional[bool] = None, notes_checked: bool = True
-) -> Gauged:
-    """`merge` と同じ承認の条件で、マージ先の設定を読んで判定する（何も書かない。承認を得たリリースの再開の判断にも使う）。
-    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。
-    `notes_checked` が偽なら本文の変更点のブロックの不一致を見ず、承認が今の HEAD を指すかだけを返す（組み直しの知らせの要否。
-    マージの判断には使わない）。"""
-    pull = hub.pull(number)
-    return gauge(hub, pull, config_of(hub, pull), approval, human_only, notes_checked)
-
-
-def _review_state(hub: GitHub, number: int, notes_checked: bool = True) -> trail.Read:
-    """`approval.via: review` の判定。承認のレビューのコミットが今の HEAD と同じなら承認。"""
-    pull = hub.pull(number)
-    gap = trail.notes_gap(hub, pull) if notes_checked else []
-    if gap:
-        return trail.Read(pull, approval_decide.notes_stale(gap, pull.head_sha))
-    commit, head = trail.review_commit(hub, number), pull.head_sha
-    if commit == head.lower():
-        judgment = approval_decide.Judgment(approval_decide.APPROVED, f"GitHub のレビューが {head[:12]} を承認した")
-    elif commit is not None:
-        judgment = approval_decide.Judgment(approval_decide.STALE, f"承認のレビューは {commit[:12]} へのもので、今の HEAD は {head[:12]}")
-    else:
-        judgment = approval_decide.Judgment(approval_decide.MISSING, f"{head[:12]} を承認した GitHub のレビューが無い")
-    return trail.Read(pull, judgment)
 
 
 def _trail_refusal(got: trail.Read, pull: Pull) -> Landed | None:
@@ -636,7 +558,7 @@ class Lander:
             if why is not None:
                 return Gate(Landed(False, "refused", f"#{pull.number}: {why}"), rules=rules, pr=pr)
         # 本番ブランチが承認を求めるときだけ迂回する（承認数 0 なら普通のマージで入る。#3506 の I2b）
-        return Gate(None, _bypasses(landing, rules.approvals), rules, pr)
+        return Gate(None, admin_bypasses(landing, rules.approvals), rules, pr)
 
     def _merge(self, pull: Pull, deadline: float, method: str, how: How = How()) -> Landed:
         """停止条件（`_blocker`）を確かめた後に、承認済みのコミットを添えて方式 `method` でマージする。待ちは時刻 `deadline`
@@ -683,6 +605,8 @@ class Lander:
             got = approval_state(hub, pull.number, None, human_only)
         except branch_strategy.StrategyError as exc:
             return Landed(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} の設定を送り直す前に読めない: {exc}。{REAPPROVE}")
+        except release_config.PairMoved as exc:
+            return Landed(False, "refused", f"#{pull.number} の HEAD かマージ先が送り直す前に動いた（{exc}）。{REAPPROVE}")
         now = got.read.pull
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
             return Landed(
@@ -810,12 +734,22 @@ class Lander:
 
     def _moved_approval_holds(self, now: Pull) -> bool:
         """マージ先が動いた PR の今（`now`）のマージ先が本番ブランチで、今の承認（この実行の承認に絞らない）が今の HEAD を承認して
-        いるか。真なら、投入元の分からない項目は、マージ先を変えた後に別の実行が今の承認で入れたものでありうるので外さない。"""
+        いるか。真なら、投入元の分からない項目は、マージ先を変えた後に別の実行が今の承認で入れたものでありうるので外さない。
+
+        判定は設定を読んだのと同じ PR（`now`）で行う（`land_judge.gauge`）。設定の照会の間に PR が動いた（`PairMoved`）ときは、
+        PR を 1 回だけ読み直して同じ項目について判定し直す。読み取りの失敗は投げる（`leave_queue` が外さずにキューの確かめ方を返す）。"""
+        try:
+            return self._approved_on(now)
+        except release_config.PairMoved:
+            return self._approved_on(self.hub.pull(now.number))
+
+    def _approved_on(self, now: Pull) -> bool:
+        """読んだ PR `now` のマージ先が本番ブランチで、その設定で今の承認が `now` の HEAD を承認しているか（`_moved_approval_holds`）。"""
         if now.base_ref != self.production:
             return False
         try:
             return gauge(self.hub, now, config_of(self.hub, now), None, False).read.judgment.approved
-        except branch_strategy.StrategyError:  # 今のマージ先の設定を読めなければ、承認を確かめられない
+        except branch_strategy.StrategyError:  # noqa: NDF401 ネットワーク: 今のマージ先の設定を読めなければ承認と数えず、外す側へ回す
             return False
 
     def _current_approval_holds(self, pull: Pull) -> bool:

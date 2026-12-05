@@ -104,6 +104,16 @@ def test_within_once_refuses_a_write_that_must_wait(gate, path, clock):
     assert record(path) == before and clock.slept == []
 
 
+def test_a_turn_left_unsent_does_not_push_back_the_next_write(gate, path, clock):
+    # 順番を取った後に送らずにやめた試行（送る直前の照らし合わせの断り。`write_gate.Unsent`）は、送り終えた時刻を記録せず、
+    # 予約を取り消す（次の書き込みの間隔を延ばさない）
+    seed(path)
+    before = record(path)
+    with pytest.raises(write_gate.Unsent), gate.acquire(PATCH):
+        raise write_gate.Unsent(RuntimeError("断り"))
+    assert record(path)["sent_next"] == before["sent_next"] and record(path)["next"] == before["next"]
+
+
 def test_within_gives_back_the_reservation_when_the_budget_runs_out_while_sleeping(gate, path, clock, monkeypatch):
     seed(path, next=NOW + 2)
     budget = _Budget(5)

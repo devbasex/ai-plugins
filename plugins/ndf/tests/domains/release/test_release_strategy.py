@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import Authored, MergeOutcome
+from ndf.adapters.github import Authored, GitHubError, MergeOutcome
 from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
@@ -681,6 +681,19 @@ def test_an_entry_of_unknown_origin_on_a_moved_base_is_kept_while_the_approval_t
     monkeypatch.setattr(land.Lander, "_moved_approval_holds", lambda self, now: asked.append(now.base_ref) or holds)
     done = lander._await_queue(pull(number=9, head=H2, base="feature", ref="feature"), 60.0, _queued(ENTRY, True))
     assert done.kind == "refused" and asked == ["main"] and (hub.dequeued == [9]) is removed
+
+
+def test_an_entry_on_a_moved_base_whose_approval_cannot_be_read_is_reported_as_left(monkeypatch) -> None:
+    """動いた先のマージ先で今の承認を読めなければ（`GitHubError`）、外さずに止め、キューに残りうることと確かめ方を返す。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="main", ref="feature")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+
+    def unreadable(self, now):
+        raise GitHubError("502", status=502)
+
+    monkeypatch.setattr(land.Lander, "_moved_approval_holds", unreadable)
+    done = lander._await_queue(pull(number=9, head=H2, base="feature", ref="feature"), 60.0, _queued(ENTRY, True))
+    assert done.kind == "refused" and hub.dequeued == [] and land_outcome.CHECK_QUEUE in done.detail
 
 
 def test_a_dequeue_without_the_removed_entry_time_is_not_reported_as_swapped() -> None:

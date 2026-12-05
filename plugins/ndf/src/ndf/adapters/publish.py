@@ -365,6 +365,13 @@ class Publisher:
     # 参照先の公開範囲（小文字の名前ごと）。同じエントリポイントでは同じリポジトリを 1 回だけ問う
     _seen: dict[str, str] = field(default_factory=dict, init=False)
 
+    def via(self, hub: GitHub) -> Publisher:
+        """同じ書き先へ、待ち方の違う別の接続 `hub` で書くエントリポイント。読んだ公開範囲（書き先と参照先）を引き継ぎ、同じ
+        リポジトリを改めて照会しない（本文ごとの検査は書くたびに通す）。"""
+        other = Publisher(hub, self.accounts)
+        other._visibility, other._seen = self._visibility, self._seen
+        return other
+
     def visibility(self) -> str:
         """書き先の公開範囲（1 つのエントリポイントで 1 回だけ読む）。"""
         if self._visibility is None:

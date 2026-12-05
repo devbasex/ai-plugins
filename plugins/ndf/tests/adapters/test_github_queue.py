@@ -278,7 +278,12 @@ def test_a_merge_with_an_unknown_result_that_landed_is_not_sent_again(monkeypatc
         sent.append(1)
         raise GitHubError("502", status=502)
 
-    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)) == "m1"
+    assert (
+        github_queue.send_guarded(
+            hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)
+        )
+        == "m1"
+    )
     assert len(sent) == 1
 
 
@@ -293,7 +298,9 @@ def test_a_merge_with_an_unknown_result_that_landed_elsewhere_is_not_reported_as
         raise GitHubError("502", status=502)
 
     with pytest.raises(github_merge.NotSent) as raised:
-        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD))
+        github_queue.send_guarded(
+            hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)
+        )
     assert not raised.value.outcome.merged and raised.value.outcome.kind == "refused"
 
 
@@ -309,7 +316,9 @@ def test_a_rate_limited_guard_read_is_returned_without_waiting(monkeypatch) -> N
         return "m1"
 
     with pytest.raises(GitHubError) as raised:
-        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD))
+        github_queue.send_guarded(
+            hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)
+        )
     assert raised.value.retry_after == 1800.0 and paused == [] and hub.reads == 1
 
 
@@ -326,7 +335,12 @@ def test_a_merge_with_an_unknown_result_that_did_not_land_is_sent_again(monkeypa
             raise GitHubError("502", status=502)
         return "m2"
 
-    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)) == "m2"
+    assert (
+        github_queue.send_guarded(
+            hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)
+        )
+        == "m2"
+    )
     assert len(tries) == 2
 
 
@@ -343,7 +357,9 @@ def test_an_enqueue_with_an_unknown_result_that_was_accepted_is_not_sent_again(m
         sent.append(1)
         raise GitHubError("502", status=502)
 
-    got = github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD))
+    got = github_queue.send_guarded(
+        hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD)
+    )
     # 照会で見つけた項目は、この要求が入れたか別の実行が入れたかが分からない（外す前に今の承認を確かめる側へ回す）
     assert got == github_queue.Added(AT, unsure=True) and len(sent) == 1
 
@@ -362,7 +378,9 @@ def test_an_enqueue_with_an_unknown_result_found_on_another_base_is_reported(mon
         raise GitHubError("502", status=502)
 
     with pytest.raises(github_merge.NotSent) as raised:
-        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD))
+        github_queue.send_guarded(
+            hub, 7, github_queue.Destination("develop"), HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD)
+        )
     outcome = raised.value.outcome
     assert outcome.kind == github_merge.TARGET_MOVED and outcome.entry_at == AT and "main" in outcome.detail and len(sent) == 1
 
@@ -382,16 +400,16 @@ def test_a_send_is_not_repeated_after_the_approval_was_withdrawn(monkeypatch) ->
     checked: list[int] = []
 
     def recheck(reader) -> MergeOutcome:
-        checked.append(len(sent))  # 書き込みの順番を取った後（送る直前の照らし合わせの中）に照らす
+        checked.append(len(sent))  # 送り直す前（書き込みの順番を取る前）に照らす
         return withdrawn
 
     with pytest.raises(github_merge.NotSent) as raised:
-        github_queue.send_guarded(hub, 7, "develop", HEAD, send, lambda: None, recheck)
+        github_queue.send_guarded(hub, 7, github_queue.Destination("develop", recheck), HEAD, send, lambda: None)
     assert raised.value.outcome is withdrawn and len(sent) == 1 and checked == [1]
 
 
 def test_a_failed_recheck_read_releases_the_send_order_and_retries(monkeypatch) -> None:
-    """送り直す前の照らし合わせの読み取りが 5xx なら、順番を放してから照らし直し、承認が続いていれば送り直す。"""
+    """送り直す前の照らし合わせの読み取りが 5xx なら、照らし直し、承認が続いていれば送り直す。"""
     monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
     hub = _Sends([_open_pull(), _open_pull(), _open_pull()])
     sent: list[int] = []
@@ -410,5 +428,22 @@ def test_a_failed_recheck_read_releases_the_send_order_and_retries(monkeypatch) 
             raise GitHubError("503", status=503)
         return None
 
-    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, lambda: None, recheck) == "done"
+    assert github_queue.send_guarded(hub, 7, github_queue.Destination("develop", recheck), HEAD, send, lambda: None) == "done"
     assert len(sent) == 2 and len(reads) == 2
+
+
+def test_a_retry_after_an_unread_first_guard_also_rechecks_the_approval(monkeypatch) -> None:
+    """最初の照らし合わせが 5xx で読めず送らなかったときも、次の試行は送る前に今の設定と承認を照らす（待つ間の撤回で送らない）。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([GitHubError("503", status=503), _open_pull()])
+    sent: list[int] = []
+    withdrawn = MergeOutcome(False, "refused", "承認が撤回された", HEAD)
+
+    def send(once) -> str:
+        once.send()
+        sent.append(1)
+        return "m1"
+
+    with pytest.raises(github_merge.NotSent) as raised:
+        github_queue.send_guarded(hub, 7, github_queue.Destination("develop", lambda reader: withdrawn), HEAD, send, lambda: None)
+    assert raised.value.outcome is withdrawn and sent == []
