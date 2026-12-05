@@ -28,6 +28,7 @@ from ndf.domains.relay import (
     key_helper,
     launch_inputs,
     launch_target,
+    markers,
     session_env,
     signals,
     stop_signal,
@@ -216,6 +217,14 @@ class LaunchSteps:
         child = {k: v for k, v in env.items() if k != REWAKE_ENV}
         return {**child, REWAKE_ENV: "1"} if on else child
 
+    def _too_old(self, env: Mapping[str, str]) -> Optional[Ended]:
+        """`env` で起動する Claude Code が下限より古ければ停止理由（`cli_floor.require`。確かめたバージョンは記録に残る）。"""
+        try:
+            cli_floor.require("claude", CLAUDE, env, self.s.cwd)
+        except cli_floor.TooOld as exc:
+            return Ended("precondition", LAUNCH_FAILED.format(why=exc))
+        return None
+
     def _metered(self) -> Optional[tuple[dict[str, str], bool]]:
         """従量の接続の設定（変数の組と、保存した設定か）。無い・読めない・検証に外れれば None（詳細設計書の「従量の接続の設定の検証」）。"""
         decl = account_choice.metered_decl(self.store, self.s.environ)
@@ -274,20 +283,26 @@ class LaunchSteps:
         gate = self._gate_before(None, req, env, None)
         on = self._listed(gate)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
-        full = [*argv, req.prompt] if req.prompt and not self._tell_inherited(req.choice.unverified) else argv
-        target = Target(None, None, "", req.reason, skipped, None, self._rewake_child(launch, env, on, gate.version), full, None)
+        dropped = self._tell_inherited(req.choice.unverified and bool(req.prompt))
+        if dropped:  # 送らないプロンプトの中継のマーカーを子の起動の前に外す（利用者が打ち直す入力は利用者の入力）
+            markers.take(self.s.state_dir, req.session_id)
+        full = [*argv, req.prompt] if req.prompt and not dropped else argv
+        child = self._rewake_child(launch, env, on, gate.version)
+        target = Target(None, None, "", req.reason, skipped, None, child, full, None, dropped=dropped)
         return Launched(target, self._spawn_target(target))
 
-    def _tell_inherited(self, unverified: bool) -> bool:
-        """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す。起動時のプロンプトを送らないなら真（#5215 の決定 4）。
+    def _tell_inherited(self, hold: bool) -> bool:
+        """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す（起動時のプロンプトの有無によらない）。
+        起動時のプロンプトを送らないなら真（#5215 の決定 4）。
 
-        使用率をどれも取れなかった起動（`unverified`）で変数を引き継ぐなら、どのアカウントか分からない起動先へ会話を送らない。
+        使用率をどれも取れなかった起動で、送るプロンプトがある（`hold`）ときに変数を引き継ぐなら、どのアカウントか分からない
+        起動先へ会話を送らない。
         """
         names = session_env.inherited_auth(self.s.environ)
         if not names:
             return False
-        self._say(INHERIT_LINE.format(names="・".join(names)) + (PROMPT_HELD if unverified else ""))
-        return unverified
+        self._say(INHERIT_LINE.format(names="・".join(names)) + (PROMPT_HELD if hold else ""))
+        return hold
 
     def _skip(self, name: str, code: str) -> None:
         self._log({"kind": "account_dir", "account": name, "reason": code})

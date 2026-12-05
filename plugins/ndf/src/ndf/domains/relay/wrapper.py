@@ -389,6 +389,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         first = self.s.first_session or str(uuid.uuid4())
         self._tell_at_start()
         ended = self._before_start(update=not self.s.first_resume)
+        # 起動できないバージョンでは使用率を取らない（取得の GET と待ちを払わない。#5215）。`_start` は記録を読み直すだけ
+        ended = ended or self._too_old(self._env_for(None, uuid.uuid4().hex, first))
         return (
             ended
             if ended is not None
@@ -687,12 +689,9 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             self._settle(prev)
         launch = uuid.uuid4().hex
         missing = self._cwd_missing()  # `_before_start` の後に消えたときのために、マーカーを置く前にも確かめる
+        missing = missing or self._too_old(self._env_for(None, launch, req.session_id))
         if missing is not None:
             return missing
-        try:
-            cli_floor.require("claude", CLAUDE, self._env_for(None, launch, req.session_id), self.s.cwd)
-        except cli_floor.TooOld as exc:
-            return Ended("precondition", LAUNCH_FAILED.format(why=exc))
         begun = self.wall.now()  # 子が記録を書くより前（認証の失敗の確かめは、この時刻より後の記録だけを読む）
         head = ["--resume", req.session_id] if req.resume else ["--session-id", req.session_id]
         once = self.s.first_args if req.number == 1 else ()
@@ -717,7 +716,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self.section = Section(
             req.number, req.session_id, target.account, child, launch, last_output=started, started_at=started, target=target
         )
-        self.section.input_at = self.wall.now() if req.prompt and target.held is None else None
+        self.section.input_at = self.wall.now() if req.prompt and target.held is None and not target.dropped else None
         # キーの子は初回のプロンプトの有無によらず、最初の払い出しを見届けるまで入力を保留する（未確認の接続先へ会話を送らない）
         if target.helper is not None:
             self.section.held = [] if target.held is None else [StopSteps.typed(target.held)]

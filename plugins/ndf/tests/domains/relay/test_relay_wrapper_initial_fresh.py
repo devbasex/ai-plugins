@@ -18,7 +18,7 @@ import httpcore
 import httpx
 import pytest
 
-from ndf.adapters import claude_usage
+from ndf.adapters import claude_usage, cli_floor
 from ndf.contracts import facts
 from ndf.domains.relay import (
     account_choice,
@@ -28,6 +28,7 @@ from ndf.domains.relay import (
     cli,
     launch_inputs,
     launch_target,
+    markers,
     wrapper,
     wrapper_launch,
 )
@@ -42,7 +43,9 @@ FETCHED = 1_795_000_000.0
 
 @pytest.fixture(autouse=True)
 def cli_version(monkeypatch):
+    # 起動の前の下限の確かめも差し替え、ホストの本物の Claude Code の `--version` を子プロセスで打たない
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+    monkeypatch.setattr(cli_floor, "require", lambda *a, **k: False)
 
 
 def ok(name: str, five: float, limited: bool = False) -> Fresh:
@@ -318,6 +321,28 @@ def test_5215_6_an_unverified_start_does_not_send_the_prompt_to_an_inherited_log
     assert _envs(spawn) == [None] and wrapper_launch.FRESH_NONE_LINE.split("。")[0] in shown
     assert (argv[-1] == "最初の 1 行") is sent
     assert (wrapper_launch.PROMPT_HELD in shown) is (not sent)
+    # 送らなかったプロンプトは中継の入力として残さない（利用者が打ち直す最初の入力を利用者の入力として数える）
+    assert markers.marker_path(w.s.state_dir, argv[2]).exists() is sent
+    assert (w.section.input_at is not None) is sent
+
+
+def test_5215_6_an_empty_prompt_still_names_the_inherited_variables(tmp_path):
+    register(tmp_path)
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), PARENT, prompt="")
+    assert shown.count(wrapper_launch.INHERIT_LINE.format(names="・".join(sorted(PARENT)))) == 1
+    assert wrapper_launch.PROMPT_HELD not in shown
+
+
+def test_5215_too_old_claude_is_refused_before_fetching_usage(tmp_path, monkeypatch):
+    register(tmp_path, "work1")
+
+    def refuse(*a, **k):
+        raise cli_floor.TooOld("claude", "/fake/claude", "0.0.1", "9.9.9")
+
+    monkeypatch.setattr(cli_floor, "require", refuse)
+    fake = FakeFresh(work1=ok("work1", 10.0))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert ended.cause == "precondition" and fake.calls == [] and spawn.calls == []
 
 
 # ---------------------------------------------------------------- Choice・Inputs.excluded

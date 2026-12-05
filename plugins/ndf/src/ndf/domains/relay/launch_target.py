@@ -105,6 +105,7 @@ class Target:
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
+    dropped: bool = False  # 起動時のプロンプトを子へ送らなかった（利用者が打ち直す。中継の入力として数えない。#5215）
 
     def drop_files(self) -> None:
         """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す（子の終わり・起動の失敗）。"""

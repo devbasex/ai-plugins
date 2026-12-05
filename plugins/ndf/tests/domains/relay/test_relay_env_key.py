@@ -29,7 +29,8 @@ def test_each_child_gets_its_own_session_id(tmp_path, monkeypatch, account):
     _, spawn, _ = run_wrapper(tmp_path, [FakeChild([b"working\r\n"], None), FakeChild([], 0)], prepare, {0: "/goal 次"})
     sessions = [argv[2] for argv, _ in spawn.calls]
     assert [env.get("NDF_CLAUDE_ACCOUNT") for _, env in spawn.calls] == [account, account]
-    assert [signals.relay_session(env) for _, env in spawn.calls] == sessions == checked
+    # 最初のセグメントは使用率を取る前にも確かめる（#5215）。同じ会話の ID なので順に重ねない
+    assert [signals.relay_session(env) for _, env in spawn.calls] == sessions == list(dict.fromkeys(checked))
     assert len(set(sessions)) == 2
 
 
