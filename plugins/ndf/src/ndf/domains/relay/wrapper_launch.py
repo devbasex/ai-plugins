@@ -340,11 +340,13 @@ class LaunchSteps:
     def _tell_inherited(self, hold: bool) -> None:
         """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す（起動時のプロンプトの有無によらない。#5215 の決定 4）。
 
+        `new:<ID>` の打ち直しでは、引き継ぐ変数も保留も無くても既定のログインで起動することを出す。
         `hold`（登録済みの OAuth のアカウントで起動できずに替えた起動）なら、引き継ぐ変数の有無によらず、送り先を確かめて
         いないので起動時のプロンプトと先行入力を送らないことを同じ 1 行で出す（既定の設定ディレクトリが別のアカウントでも送らない）。
         """
         names = session_env.inherited_auth(self.s.environ)
-        if not names and not hold:
+        # `new:<ID>` の打ち直しは、既定のログインを選んだことを必ず知らせる（送り先が止まる前と違いうる。#5250）
+        if not names and not hold and self.s.again != "new":
             return
         head = INHERIT_LINE.format(names="・".join(names)) if names else DEFAULT_LINE
         self._say(head + (PROMPT_HELD if hold else ""))
@@ -491,7 +493,10 @@ class LaunchSteps:
         # 既定のログインへ替わったときに起動時のプロンプトと先行入力を送らない（送り先を確かめていない。#5215 の決定 4・C3）。
         # 取得を始める前の候補と登録で決め、取得の結果（どれも取れない・どれも上限・取得の間に登録が消えて対象が空）と、
         # 明示した名前が候補から外れた理由（再登録が要る・外した間）によらない
-        hold = self.s.fresh is not None and (bool(candidates) or any(n in inputs.registered for n in explicit))
+        # 既存の会話を開くなら、候補の有無と分けて登録の有無で決める（登録がすべて再登録待ちか外した間でも、確かめていない既定の
+        # ログインで保存済みの会話を開かない。#5250 の決定 3）
+        registered = bool(inputs.registered) if self.s.first_resume else any(n in inputs.registered for n in explicit)
+        hold = self.s.fresh is not None and (bool(candidates) or registered)
         # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。受け入れ条件 7）
         got = self._fresh_usage(now, inputs.fetch)
         done, self.raw_done = self.raw_done, None

@@ -99,6 +99,7 @@
     {"id": "relay-wrapper-lock", "location": "relay-wrappers", "path": "<名前>/relay.lock", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "replaced"},
     {"id": "relay-wrapper-log", "location": "relay-wrappers", "path": "<名前>/log.jsonl", "kind": "record", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "cleanup"},
     {"id": "relay-next", "location": "relay-wrappers", "path": "<名前>/next.json", "kind": "exchange", "tracked": false, "writer": "Stop の hook（M3a）", "ends": "run"},
+    {"id": "relay-again-deposit", "location": "relay-wrappers", "path": "<名前>/again.json", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（次の会話への切り替えで大きな版上げに止まったときに ndf-next のブロックを預ける）と、打ち直した ndf relay run（受け取りを書く・起動できなければ戻す。#5250）", "ends": "cleanup"},
     {"id": "relay-question", "location": "relay-wrappers", "path": "<名前>/question.json", "kind": "exchange", "tracked": false, "writer": "PreToolUse の hook（M3a）", "ends": "run"},
     {"id": "relay-keep", "location": "relay-wrappers", "path": "<名前>/keep-<会話>.json", "kind": "exchange", "tracked": false, "writer": "子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068）", "ends": "cleanup"},
     {"id": "relay-cache-log", "location": "relay-wrappers", "path": "<名前>/cache-log.jsonl", "kind": "record", "tracked": false, "writer": "子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068）", "ends": "cleanup"},

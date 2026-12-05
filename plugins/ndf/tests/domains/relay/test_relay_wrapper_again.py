@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import pytest
-from ndf.domains.relay import accounts, again, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import accounts, again, again_ticket, registry, signals, switch_decide, wrapper
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import LIMIT_LINE, VERSION, FakeChild, Spawner, clock_ticks, log_rows, make_settings, put_usages, register
@@ -87,7 +88,10 @@ def _run_text(value: str) -> str:
     return wrapper.MAJOR_AGAIN_RUN.format(again=value)
 
 
-NEW_TEXT = _run_text(again.format("new")) + wrapper.MAJOR_AGAIN_PASTE
+def _new_text(w) -> str:
+    """次の会話を始める文。値は止まったラッパーが預けた預かりの ID（`again.json`）を持つ。"""
+    ticket = json.loads((w.dir / again_ticket.FILE).read_text(encoding="utf-8"))["ticket"]
+    return _run_text(again.format("new", ticket)) + wrapper.MAJOR_AGAIN_PASTE
 
 
 def _sid(spawn, index: int) -> str:
@@ -114,13 +118,34 @@ def test_a_terminal_wrapper_names_the_again_value_for_the_point(tmp_path, at):
     ended, spawn, w, out = _stop(tmp_path, hands, children, markers)
     expected = {
         "start": lambda: _run_text(again.format("start")),
-        "switch": lambda: NEW_TEXT,
+        "switch": lambda: _new_text(w),
         "relaunch": lambda: _run_text(again.format("first:", _sid(spawn, 0))),
         "relaunch2": lambda: _run_text(again.format("resume", _sid(spawn, 1))),
     }[at]()
     assert (ended.cause, ended.reason) == ("precondition", _line(expected)) and out.count(_line(expected)) == 1
     assert "ndf relay run" not in ended.reason and "ndf-next" not in ended.reason.replace(wrapper.MAJOR_AGAIN_PASTE, "")
     assert registry.read_state(w.dir)["reason"] == ended.reason and log_rows(w)[-1]["reason"] == ended.reason
+    if at == "switch":  # PR 5269 の r1-8: 切り替えのブロックを預け、止まる前の送り先（既定のログインは None）を添える
+        kept = json.loads((w.dir / again_ticket.FILE).read_text(encoding="utf-8"))
+        assert (kept["block"], kept["account"], kept["taken_by"]) == ("/goal 次", None, None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "session", "handover"),
+    [("resume", USER_SESSION, None), ("first", None, "work-a"), ("new", USER_SESSION, None)],
+    ids=["resume", "first-handover", "new"],
+)
+def test_a_retyped_wrapper_that_stops_before_its_first_child_names_the_same_value(tmp_path, kind, session, handover):
+    # PR 5269 の r1-1: 打ち直した起動が最初の子の前に再び止まったら、start ではなく受けた値をそのまま出し直す
+    value = again.format(kind, session, handover)
+    if kind == "new":  # 新しい会話は更新の手で起動先を確かめる
+        hands, changes = _scene(tmp_path, "start")[0], {}
+    else:  # 同じ会話を開く値は確認の手で確かめる
+        hands = Hands([], [_major_target(tmp_path)])
+        changes = {"first_session": USER_SESSION, "first_resume": True, "handover": handover}
+    ended, _, _, _ = _stop(tmp_path, hands, [], prompt="", again=kind, again_value=value, **changes)
+    expected = _run_text(value) + (wrapper.MAJOR_AGAIN_PASTE if kind == "new" else "")
+    assert ended.reason == _line(expected)
 
 
 @pytest.mark.parametrize(("session", "resume"), [(USER_RESUME, True), (USER_SESSION, False)], ids=["resume-path", "session-id"])
@@ -226,11 +251,11 @@ def test_a_switch_held_then_exited_names_only_the_new_conversation(tmp_path):
     children = [FakeChild([], None), FakeChild([], None), last, FakeChild([], 0)]
     ended, spawn, w, shown = _spin_run(tmp_path, children, markers={0: "/goal 2", 1: "/goal 3", 2: "/goal 4"})
     resume = _run_text(again.format("resume", _sid(spawn, 2)))
-    _assert_spin_reason(ended, 0, NEW_TEXT, resume)
+    _assert_spin_reason(ended, 0, _new_text(w), resume)
     spin_line = wrapper.SPIN_LINE.format(
         seconds=120.0, count=3, again=wrapper.AGAIN_RUN.format(again=again.format("resume", _sid(spawn, 2)))
     )
-    assert shown.count(spin_line) == 1 and NEW_TEXT not in spin_line and resume not in spin_line
+    assert shown.count(spin_line) == 1 and wrapper.MAJOR_AGAIN_PASTE not in spin_line and resume not in spin_line
 
 
 def test_an_account_switch_names_the_same_conversation_even_with_a_next_block(tmp_path):
@@ -248,15 +273,18 @@ def test_an_account_switch_names_the_same_conversation_even_with_a_next_block(tm
     ended, spawn, w, _ = _spin_run(tmp_path, children, markers={3: "/goal 次"}, prepare=prepare)
     assert (w.dir / signals.NEXT_FILE).exists()
     # アカウントの切り替えは同じ会話を続ける（会話の番号は 1 のまま）ので、払い出した最初の会話の値になる
-    _assert_spin_reason(ended, 1, _run_text(again.format("first:", _sid(spawn, 0))), NEW_TEXT)
+    _assert_spin_reason(ended, 1, _run_text(again.format("first:", _sid(spawn, 0))), wrapper.MAJOR_AGAIN_PASTE)
+    assert not (w.dir / again_ticket.FILE).exists()
 
 
-def test_a_named_wrapper_keeps_the_spin_reason(tmp_path):
-    # 受け入れ条件 6: 名前つきのラッパーの停止理由は今のまま（打ち直しの文を添えない）
+def test_a_named_wrapper_adds_the_plan_resume_to_the_spin_reason(tmp_path):
+    # PR 5269 の r1-6: 名前つきのラッパーは子が終わった後の停止理由に、計画の再開か元の起動を頼んだ人への確認の文を添える
     environ = {**make_settings(tmp_path).environ, "NDF_RELAY_SPAWNED": "1"}
     children = [FakeChild([], 1), FakeChild([], 1), FakeChild([], 1), FakeChild([], 0)]
     ended, spawn, w, _ = _spin_run(tmp_path, children, environ=environ)
-    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.endswith(switch_decide.SPIN_REASON)
+    named = wrapper.MAJOR_AGAIN_NAMED.format(name=w.s.name)
+    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.endswith(switch_decide.SPIN_REASON + named)
+    assert again.NAME not in ended.reason
 
 
 def _held(tmp_path, alive=True):
@@ -282,7 +310,7 @@ def test_the_hold_remembers_its_hand_and_forgets_it_when_lifted(tmp_path):
         assert ended.reason == "r" + _run_text(again.format("resume", sec.session_id))
         w.spin_from = "switch"
         ended = w._on_spin(switch_decide.Step("spin", "r"), sec)  # 保持の間に子が終わった（spun の無い spin）
-        assert ended.reason == "r" + NEW_TEXT
+        assert ended.reason == "r" + _new_text(w)
     finally:
         child.close()
 

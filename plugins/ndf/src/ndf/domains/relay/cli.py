@@ -35,7 +35,7 @@ import termios
 import time
 import tty
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
@@ -48,6 +48,7 @@ from ndf.domains.relay import (
     account_fresh,
     accounts,
     again,
+    again_ticket,
     claude_args,
     context_thresholds,
     hub,
@@ -96,6 +97,12 @@ AGAIN_INVALID = (
     f"{again.NAME} の値の形が違うか、元のコマンドと合わない。起動しない。止まったときの案内の 1 行に出た {again.NAME}=<値> を、"
     "その案内を出した端末の履歴のコマンドに付ける"
 )
+# `new:<ID>` の預かりが無いときと、同じ値で既に起動したときの文（同じ止まりから会話を 2 つ開かない。#5250）
+AGAIN_NO_DEPOSIT = (
+    "打ち直しの値が指す ndf-next のブロックの預かりが見つからない（止まったラッパーの状態ディレクトリが消えたか、"
+    "別の保存先の値）。起動しない。止まった会話の最後の ndf-next のブロックの中身で claude を起動する"
+)
+AGAIN_TAKEN = "この打ち直しの値では、ラッパー {by} が既に起動した。新しく起動しない。その端末で続ける"
 
 
 def plugin_version(root: Path) -> str:
@@ -369,11 +376,16 @@ def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict
 
 
 def wrapper_settings(
-    name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None, got: Optional[again.Again] = None
+    name: str,
+    rest: list[str],
+    parsed: Optional[claude_args.Parsed] = None,
+    got: Optional[again.Again] = None,
+    deposit: Optional[again_ticket.Deposit] = None,
 ) -> wrapper.Settings:
     """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。
 
-    `got` は打ち直しの環境変数の値（種類を `Settings.again`、引継ぎのアカウントの名前を `Settings.handover` に置く。#5250）。
+    `got` は打ち直しの環境変数の値（種類を `Settings.again`、値を `again_value`、引継ぎのアカウントの名前を `Settings.handover` に
+    置く）。`deposit` は `new:<ID>` で受け取った預かり（#5250）。
     """
     ident = identity.load()
     environ = dict(os.environ)
@@ -410,6 +422,8 @@ def wrapper_settings(
         fresh=account_fresh.fetch_fresh_all,
         again=got.kind if got is not None else None,
         handover=got.handover if got is not None else None,
+        again_value=again.format(*got) if got is not None else None,
+        deposit=deposit,
     )
 
 
@@ -466,6 +480,23 @@ def _default_name(state_dir: Path) -> str:
         return name
 
 
+def _take_deposit(state_dir: Path, got: Optional[again.Again], name: str) -> Union[again_ticket.Deposit, int, None]:
+    """`new:<ID>` の打ち直しなら預かりを `name` で受け取る（#5250）。受け取れなければ作った状態ディレクトリを消し、止まった終了コード。
+
+    `new:<ID>` でなければ None。同じ値で既に起動していれば起動せずに止まる（同じ止まりから会話を 2 つ開かない）。
+    """
+    if got is None or got.kind != "new" or got.session is None:
+        return None
+    took = again_ticket.take(state_dir, got.session, name)
+    if isinstance(took, again_ticket.Deposit):
+        return took
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 作ったばかりの空の状態ディレクトリを残さない
+        registry.wrapper_dir(state_dir, name).rmdir()
+    if took is None:
+        return result.emit(result.stopped(TOOL, "precondition", AGAIN_NO_DEPOSIT))
+    return result.emit(result.stopped(TOOL, "refused", AGAIN_TAKEN.format(by=took.by)))
+
+
 def _run(args: argparse.Namespace) -> int:
     rest, got, raw = args.rest, None, os.environ.pop(again.NAME, None)  # 読んだら消す（子とほかの起動に渡さない）
     if raw is not None:
@@ -483,24 +514,37 @@ def _run(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "config_broken", str(exc)))
     # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
     named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
-    name = named or _default_name(identity.load().state_dir)
+    state_dir = identity.load().state_dir
+    name = named or _default_name(state_dir)
     prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else None
+    deposit = _take_deposit(state_dir, got, name)
+    if isinstance(deposit, int):
+        return deposit
+    settings = wrapper_settings(name, rest, parsed, got, deposit)
+    return _ended(_wrap(settings, deposit.block if deposit is not None else prompt, deposit))
+
+
+def _wrap(settings: wrapper.Settings, prompt: Optional[str], deposit: Optional[again_ticket.Deposit] = None) -> wrapper.Ended:
+    """端末を生の入力にしてラッパーを動かし、終わりを返す（端末の属性は元へ戻す）。
+
+    受け取った預かり（`deposit`）は、子を起動できずに終わったら戻す（同じ値で打ち直せるように。#5250）。
+    """
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
     if tty_in:
         tty.setraw(sys.stdin.fileno())
         _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
+    w = None
     try:
-        w = wrapper.Wrapper(
-            wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
-        )
+        w = wrapper.Wrapper(settings, out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None)
         if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
             w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
-        ended = w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
+        return w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
     finally:
+        if deposit is not None and (w is None or w.section is None):
+            again_ticket.release(deposit)
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
-    return _ended(ended)
 
 
 def _isig(fd: int, on: bool) -> None:

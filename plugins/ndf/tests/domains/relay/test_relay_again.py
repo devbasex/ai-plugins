@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 from ndf import identity
 from ndf.contracts import causes
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import again, claude_args, cli, registry, session_env, signals, switch_decide, wrapper
+from ndf.domains.relay import again, again_ticket, claude_args, cli, registry, session_env, signals, switch_decide, wrapper
 
 U1 = "0b5c1e2a-3d4f-4a5b-8c6d-7e8f90a1b2c3"
 U2 = "11111111-2222-4333-8444-555555555555"
@@ -30,7 +31,7 @@ CLAUDE_SESSION = ["run", "--", "--session-id", U2, *CARRIED, "-n", "display-a", 
 
 FORMS = [
     ("start", None, None),
-    ("new", None, None),
+    ("new", U1, None),
     ("first", None, None),
     ("first:", U1, None),
     ("resume", U1, None),
@@ -57,6 +58,8 @@ def test_every_form_reads_back_what_format_wrote(kind, session, handover):
         "resume:not-a-uuid",
         "start+handover:work-a",
         "new+handover:work-a",
+        "new",
+        f"new:{U1}+handover:work-a",
         f"resume:{U1}+handover",
         f"resume:{U1}+handover:",
         f"resume:{U1}+handover:a b",
@@ -74,9 +77,9 @@ def test_values_outside_the_forms_are_refused(value):
     [
         ("resume", None, None),
         ("first:", None, None),
-        ("new", U1, None),
+        ("new", None, None),
         ("start", None, "work-a"),
-        ("new", None, "work-a"),
+        ("new", U1, "work-a"),
         ("first", None, "a b"),
     ],
 )
@@ -96,12 +99,15 @@ def _launch(monkeypatch, argv, env=None):
     monkeypatch.setattr(claude_args, "parse", lambda args, environ, tty: real_parse(args, environ, True))
 
     class FakeWrapper:
+        section = None
+
         def __init__(self, s, **kw):
             got["settings"] = s
             got["environ"] = dict(os.environ)
 
         def run(self, prompt):
             got["prompt"] = prompt
+            self.section = None if (env or {}).get("LAUNCH_FAILS") else "started"  # 子を起動できたか
             return wrapper.Ended("", "")
 
     def execvp(file, args):
@@ -135,13 +141,49 @@ def test_start_keeps_the_original_command_but_not_the_wrapper_name(monkeypatch, 
     assert s.again == "start" and s.handover is None
 
 
+BLOCK = "/goal #1 次の会話"
+
+
+def _deposit(account=None) -> Path:
+    """止まったラッパー（名前 old）が預けた ndf-next のブロック。預かりのファイルを返す。"""
+    stopped = registry.wrapper_dir(identity.load().state_dir, "old")
+    stopped.mkdir(parents=True, exist_ok=True)
+    again_ticket.deposit(stopped, U1, BLOCK, account)
+    return stopped / again_ticket.FILE
+
+
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES, CLAUDE_RESUME], ids=["prompt-option", "no-dashes", "claude"])
 def test_new_keeps_only_the_permission_settings(monkeypatch, argv):
-    # 受け入れ条件 4: 最初の入力・会話の指定・表示名を外し、権限の設定を元の順のまま残して新しい会話で始める
-    code, s, prompt, _, _ = _launch(monkeypatch, argv, {NAME: again.format("new")})
-    assert code == 0 and prompt == ""
+    # 受け入れ条件 4: 最初の入力・会話の指定・表示名を外し、権限の設定を元の順のまま残して新しい会話で始める。
+    # PR 5269 の r1-8: 最初の入力は預かったブロックで、受け取った起動の名前を預かりに書く
+    path = _deposit("work-a")
+    code, s, prompt, _, _ = _launch(monkeypatch, argv, {NAME: again.format("new", U1)})
+    assert code == 0 and prompt == BLOCK
     assert (s.args, s.first_args, s.first_session, s.first_resume) == (tuple(CARRIED), (), None, False)
-    assert s.again == "new"
+    assert s.again == "new" and s.again_value == again.format("new", U1) and s.deposit.account == "work-a"
+    assert json.loads(path.read_text(encoding="utf-8"))["taken_by"] == s.name
+
+
+def test_new_twice_does_not_open_a_second_conversation(monkeypatch, capsys, last_result):
+    # PR 5269 の r1-7: 同じ値を打ち直しても、受け取り済みなら起動せず、受け取った起動の名前を出す
+    _deposit()
+    code, first, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    before = _wrappers()
+    capsys.readouterr()
+    code, s, _, ran, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("refused") and s is None and ran is None and first.name in got["cause"]["detail"]
+    assert _wrappers() == before
+
+
+def test_new_without_a_deposit_stops_and_a_failed_launch_gives_it_back(monkeypatch, capsys, last_result):
+    # 預かりが無ければ状態ディレクトリを残さず止まる。子を起動できずに終わった起動は受け取りを戻す（同じ値で打ち直せる）
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    assert code == causes.exit_code("precondition") and s is None and _wrappers() == []
+    path = _deposit()
+    _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1), "LAUNCH_FAILS": "1"})
+    assert json.loads(path.read_text(encoding="utf-8"))["taken_by"] is None
 
 
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES], ids=["prompt-option", "no-dashes"])
@@ -192,7 +234,7 @@ def test_handover_opens_the_same_conversation_and_keeps_the_account_name(monkeyp
         (RUN_WITH_PROMPT, "new+handover:work-a"),
         (RUN_WITH_PROMPT, again.format("first")),  # 元のコマンドに会話の指定が無い
         (["run", "--", "-p", "do it", *CARRIED], again.format("resume", U1)),  # 元のコマンドが非対話の起動
-        (["run", "--", "doctor"], again.format("new")),  # サブコマンド
+        (["run", "--", "doctor"], again.format("new", U1)),  # サブコマンド
     ],
     ids=["upper-uuid", "handover-on-new", "first-without-session", "non-interactive", "subcommand"],
 )

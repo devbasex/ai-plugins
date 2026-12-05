@@ -41,7 +41,7 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    again,
+    again_ticket,
     launch_inputs,
     launch_target,
     markers,
@@ -68,6 +68,23 @@ from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
 
+# 続け方の文と止まった時点は `wrapper_again` が持つ。今の名前でも引ける（#5250）
+from ndf.domains.relay.wrapper_again import (  # noqa: F401
+    AGAIN_RUN,
+    AGAIN_SPIN_NAMED,
+    AT_HANDOVER,
+    AT_SAME,
+    AT_START,
+    AT_SWITCH,
+    DEPOSIT_HELD,
+    MAJOR_AGAIN_NAMED,
+    MAJOR_AGAIN_PASTE,
+    MAJOR_AGAIN_RUN,
+    MAJOR_CHANGED_LINE,
+    SPIN_LINE,
+    AgainSteps,
+)
+
 # 画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）
 SCREEN_KEEP = 65536
 READ_SIZE = 65536
@@ -77,23 +94,6 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
-# 大きな版上げで止まる 1 行（#5214 の決定 6）。後半 `{again}` は、ラッパーの種類と止まった時点で出し分ける（#5250）。
-# 名前つきのラッパーは `MAJOR_AGAIN_NAMED`、端末のラッパーは打ち直しの文 `MAJOR_AGAIN_RUN`（`{again}` は打ち直しの環境変数の値）。
-# 次の会話への切り替えで止まったときは `MAJOR_AGAIN_PASTE` を続ける。続け方は relay.md の「プラグインの更新とラッパーのバージョン」
-MAJOR_CHANGED_LINE = "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない{again}"
-MAJOR_AGAIN_NAMED = (
-    "。計画のレーンは、計画の再開の手順で続ける（計画の実行中の作業すべてが再開の対象になる）。"
-    "計画の外のラッパーは、名前 {name} の今の登録から起動し直さず、元の起動を頼んだ人に続け方を確かめる"
-)
-_TYPE_AGAIN = (
-    "同じ作業ディレクトリで、起動したときのコマンドをシェルの履歴から呼び出し、引数は変えずに、"
-    f"先頭に {again.NAME}={{again}} を付けて打つ（前の打ち直しの {again.NAME}= が既に付いていれば、付け足さずにその値を置き換える）"
-)
-MAJOR_AGAIN_RUN = "。" + _TYPE_AGAIN
-MAJOR_AGAIN_PASTE = (
-    "。起動した claude の入力欄へ ndf-next のブロックの中身を貼る。"
-    "起動のときに ndf-relay が既定のログインで起動すると出したら、送り先が止まる前と違いうるので、貼る前に続けるかを決める"
-)
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
 STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
 # バージョンの混ざりの判定を通った直後に書く状態の理由（ハブはこれを見て起動したと返す。#4575 の決定 7）
@@ -105,24 +105,6 @@ NOT_FOUND = "子の PATH に {exe} が無い"
 NO_ENTER = "作業ディレクトリ {cwd} に入れない: {why}"
 # 計画のリクエストへ渡す質問のコピー（質問のファイルは hook が消すまで残すので、渡すのはこの写し。#3814）
 FORWARD_FILE = ".question.forward.json"
-# 再起動ループの検出に当たり、子が動いている間に一度だけ端末へ出す 1 行（#3864 の決定 13）
-# `again` は端末のラッパーなら AGAIN_RUN、名前つきのラッパー（NDF_RELAY_SPAWNED）なら AGAIN_SPIN_NAMED と MAJOR_AGAIN_NAMED
-# （起動引数の中身は出さない。#5250）
-SPIN_LINE = (
-    "ndf-relay: 起動から {seconds:g} 秒未満で次のセグメントへ移ったセグメントが {count} つ続いた（再起動ループ）。"
-    "次のセグメントを起動しない。原因を直す{again}"
-)
-AGAIN_SPIN_NAMED = (
-    "。子はまだ動いていて、ラッパーは中継を続ける。名前で止めるコマンド（ndf relay stop・restart）で打ち切らず、"
-    "このラッパーが終わるのを待つ。続けるのは、このラッパーが終わったのを確かめてからにする"
-)
-AGAIN_RUN = (
-    "。/exit した後の続け方は、ラッパーの動きで分かれる。ラッパーが止まって続け方を出したら、それに従う。"
-    "ラッパーが claude を起動し直したら、その画面で続ける。何も出さずにシェルへ戻ったら、ラッパーはふだんどおり終わっていて、"
-    "会話は claude の記録に残っている。続けるときは、" + _TYPE_AGAIN
-)
-# 大きな版上げで止まった時点（`_before_start` の `at`）: 最初の子の前・次の会話への切り替え・同じ会話の起動し直し・引継ぎを頼む手
-AT_START, AT_SWITCH, AT_SAME, AT_HANDOVER = "start", "switch", "same", "handover"
 # 次のセグメントを起動する手（セグメントの終わりの時刻を書く）
 LAUNCHES = frozenset({"switch", "account", "restart", "handover", "answer"})
 
@@ -165,9 +147,11 @@ class Settings:
     fetch: Optional[wrapper_fetch.Fetch] = None
     ask_retry: AskRetry = AskRetry()
     fresh: Optional[FreshFetch] = None
-    # 打ち直しの環境変数の値の種類と、`+handover:` の後のアカウントの名前（`again`。#5250）
+    # 打ち直しの環境変数の値の種類・値そのもの・`+handover:` の後のアカウントの名前と、`new:<ID>` で受け取った預かり（#5250）
     again: Optional[str] = None
     handover: Optional[str] = None
+    again_value: Optional[str] = None
+    deposit: Optional[again_ticket.Deposit] = None
 
 
 @dataclass(frozen=True)
@@ -298,7 +282,7 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, AskSteps, UpdateSteps):
+class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, AskSteps, UpdateSteps, AgainSteps):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -419,12 +403,16 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if ended is not None:
             return ended
         # 引継ぎを頼む直前に止まった打ち直しは、止まる前と同じアカウントで起動できたときだけ引継ぎを頼む（#5250 の決定 6）
-        handover = self.s.handover
+        # 預かった ndf-next のブロック（`new:<ID>`）も、止まる前と同じ登録のアカウントで起動できたときだけ送る
+        handover, dep = self.s.handover, self.s.deposit
         text = switch_decide.HANDOVER_PROMPT if handover else prompt
-        ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover), (launch, env))
+        to = handover or (dep.account if dep is not None else None)
+        ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=to), (launch, env))
+        dropped = ended is None and (self._current().target is None or self._current().target.dropped)
         if ended is None and handover:
-            sec = self._current()
-            sec.handover_asked = sec.target is not None and not sec.target.dropped
+            self._current().handover_asked = not dropped
+        if dropped and dep is not None and dep.block:
+            self._say(DEPOSIT_HELD.format(path=dep.path))
         return ended
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
@@ -613,7 +601,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         signals.drop(self.dir, signals.NEXT_FILE)
-        ended = self._before_start(update=True, at=AT_SWITCH)  # 次の子は更新の後に起動する（I1）
+        # 次の子は更新の後に起動する（I1）。版上げで止まるならブロックを預ける（#5250）
+        ended = self._before_start(update=True, at=AT_SWITCH, block=step.prompt)
         if ended is None:
             req = Launch(sec.number + 1, str(uuid.uuid4()), choice, step.prompt, resume=False, kind=step.kind, reason="cut")
             ended = self._start(req)
@@ -682,9 +671,10 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         子が終わっていれば子の終了コードで終わる（`_end` が `end` の行に `spin` を書く）。
         """
         if not sec.child.isalive():
-            # 端末のラッパーは今の停止理由に打ち直しの文を添える。文は検出に当たった手で選ぶ（`next.json` の有無で選ばない。#5250）
+            # 今の停止理由に続け方を添える。端末のラッパーの文は検出に当たった手で選ぶ（`next.json` の有無で選ばない）。
+            # 名前つきのラッパーは大きな版上げと同じ文（計画の再開か、元の起動を頼んだ人への確認。#5250）
             hand = step.spun if step.spun is not None else self.spin_from
-            again_ = self._again("", self._resume_hint(sec, new_conversation=hand == "switch"))
+            again_ = self._again(MAJOR_AGAIN_NAMED, self._resume_hint(sec, new_conversation=hand == "switch"))
             return Ended("spin", step.reason + again_, code=exit_code(sec.child))
         if not self.spin_held:
             self.spin_from = step.spun  # 1 回の保持の間だけ覚える（`_spin` が保持を下ろすと None に戻す）
@@ -770,31 +760,6 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self._log({**row, **self.rewake_used})
         return None
 
-    def _spin_line(self) -> str:
-        """再起動ループで子が動いている間の 1 行。止まる場合の再開先は名指さない（#5250）。"""
-        terminal = AGAIN_RUN.format(again=self._resume_value(self._current()))
-        again_ = self._again(AGAIN_SPIN_NAMED + MAJOR_AGAIN_NAMED, terminal)
-        return SPIN_LINE.format(seconds=self.s.spin.seconds, count=self.s.spin.count, again=again_)
-
-    def _again(self, named: str, terminal: str) -> str:
-        """名前つきのラッパー（`NDF_RELAY_SPAWNED`）なら名前を入れた `named`、端末のラッパーなら `terminal`。"""
-        return named.format(name=self.s.name) if self.s.environ.get("NDF_RELAY_SPAWNED") else terminal
-
-    def _resume_value(self, sec: Section, handover: Optional[str] = None) -> str:
-        """`sec` の会話を開く打ち直しの値（2 つ目からと、元の最初の会話でない会話は `resume:<ID>`。利用者の会話の指定は `first`）。"""
-        if sec.number >= 2 or self.s.again in ("new", "resume"):
-            return again.format("resume", sec.session_id, handover)
-        if self.s.again == "first:" or not self.s.first_session:
-            return again.format("first:", sec.session_id, handover)
-        return again.format("first", None, handover)
-
-    def _resume_hint(self, sec: Section, new_conversation: bool, handover: bool = False) -> str:
-        """端末の打ち直しの文。`handover` で止まったセグメントが登録の名前のアカウントなら値に `+handover:<名前>` を付ける。"""
-        if new_conversation:
-            return MAJOR_AGAIN_RUN.format(again=again.format("new")) + MAJOR_AGAIN_PASTE
-        name = sec.account if handover and sec.account and accounts.NAME_RE.fullmatch(sec.account) else None
-        return MAJOR_AGAIN_RUN.format(again=self._resume_value(sec, name))
-
     def _env_for(self, account: Optional[str], launch: str, session_id: str) -> dict[str, str]:
         """起動先を確定した子の環境の基になる環境（`child_env(decided=True)`・起動先の NDF の `PATH`・起動の ID・会話の ID）。"""
         env = session_env.child_env(self.s.environ, self.s.state_dir, account, decided=True)
@@ -828,7 +793,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         current = switch_decide.target_key(prev.account)
         self.streak = switch_decide.advance(self.streak, self._length(prev, now), kind, current, target, self.s.spin)
 
-    def _before_start(self, update: bool, at: str) -> Optional[Ended]:
+    def _before_start(self, update: bool, at: str, block: Optional[str] = None) -> Optional[Ended]:
         """子を起動する直前の準備。止めるなら `Ended`、起動してよければ None を返す。
 
         `update` が真なら更新の手、偽なら確認の手を呼んで記録する（I1・I3）。起動先のメジャーバージョンが違えば止め（I7）、
@@ -836,6 +801,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         作業ディレクトリが無ければ、更新（作業ディレクトリでコマンドを打つ）も確認もせずに止める（#3842）。
         確かめた起動先の根を `launched_root` に覚え、`_start` が子の `PATH` をそのバージョンにそろえる（#3909）。
         `at` は止まった時点（`AT_START`・`AT_SWITCH`・`AT_SAME`・`AT_HANDOVER`）で、大きな版上げの 1 行を選ぶ（#5250）。
+        `block` は次の会話の `ndf-next` のブロックで、大きな版上げで止まる端末のラッパーが預ける。
         """
         missing = self._cwd_missing()
         if missing is not None:
@@ -845,7 +811,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             self.launched_root = self.reader.launched_root = None
             return self._stop_requested()
         self.launched_root = self.reader.launched_root = got.target.root
-        ended = self._stop_if_major_changed(got.target, at) or self._stop_requested()
+        ended = self._stop_if_major_changed(got.target, at, block) or self._stop_requested()
         if ended is None and got.result == "failed":
             self._say(UPDATE_FAILED_LINE.format(reason=got.reason, launched=got.target.version or UNKNOWN_VERSION))
         return ended
@@ -867,25 +833,9 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         stop_signal.drop_stop(self.dir)
         return Ended("", STOP_REASON)
 
-    def _stop_if_major_changed(self, target: plugin_update.Target, at: str) -> Optional[Ended]:
-        """起動先のメジャーバージョンが自身と違えば止め、同じなら None を返す（I7）。"""
-        return self._stop_for_major(target, at) if plugin_update.major_changed(self.s.version, target) else None
-
-    def _stop_for_major(self, target: plugin_update.Target, at: str) -> Ended:
-        """案内の 1 行を出し、次の子を起動せずに止まる（I7）。設定ディレクトリへは書かない（#5214）。
-
-        1 行の後半は、ラッパーの種類と止まった時点 `at` で出し分ける（#5250）。起動の引数・パスは入れない。
-        """
-        launched, root = target.version, target.root
-        if launched is None or root is None:
-            raise ValueError("起動先が分からないまま止めない（I8）")
-        if at == AT_START:
-            terminal = MAJOR_AGAIN_RUN.format(again=again.format("start"))
-        else:
-            terminal = self._resume_hint(self._current(), new_conversation=at == AT_SWITCH, handover=at == AT_HANDOVER)
-        line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched, again=self._again(MAJOR_AGAIN_NAMED, terminal))
-        self._say(line)
-        return Ended("precondition", line)
+    def _stop_if_major_changed(self, target: plugin_update.Target, at: str, block: Optional[str] = None) -> Optional[Ended]:
+        """起動先のメジャーバージョンが自身と違えば止め（`AgainSteps._stop_for_major`）、同じなら None を返す（I7）。"""
+        return self._stop_for_major(target, at, block) if plugin_update.major_changed(self.s.version, target) else None
 
     def _say(self, line: str) -> None:
         if self.out is not None:
