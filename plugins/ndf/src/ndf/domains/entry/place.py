@@ -850,6 +850,13 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     """
     line = rc_line(place.rc_file)
     unreadable, plan = _rc_plan(place, line)
+    record = _read_record(place)
+    own = {e["path"]: e for e in _own_edits(record.edits or [])}
+    # 前の導入の追記が途中で止まり、末尾に断片が見える起動ファイルは、足さず書き直さず、記録も保って欠けにする（断片に重ねない）。
+    # 表示との照合より先に見分け、表示でも適用でも同じ理由（欠け）で出す
+    stuck = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and _fragment_left(own.get(str(p[0])), p[1], line)]
+    fragments = [Leftover(name, "kept", f"{KEEP_RC_FRAGMENT}: {line}") for real, _, aliases in stuck for name in (real, *aliases)]
+    plan = [p for p in plan if p not in stuck]
     if shown is not None:
         unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown.keys()]
         for real, _, aliases in unshown:
@@ -858,16 +865,8 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     adding = [real for real, got, _ in plan if got is None or not _has_rc_line(got.data, line)]
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
-        return [Leftover(sh.path, "kept", why)]
-    out = list(unreadable)
-    record = _read_record(place)
-    own = {e["path"]: e for e in _own_edits(record.edits or [])}
-    # 前の導入の追記が途中で止まり、末尾に断片が見える起動ファイルは、足さず書き直さず、記録も保って欠けにする（断片に重ねない）
-    stuck = [p for p in plan if p[0] in adding and _fragment_left(own.get(str(p[0])), p[1], line)]
-    for real, _, aliases in stuck:
-        out += [Leftover(name, "kept", f"{KEEP_RC_FRAGMENT}: {line}") for name in (real, *aliases)]
-    plan = [p for p in plan if p not in stuck]
-    adding = [real for real in adding if real not in {p[0] for p in stuck}]
+        return [Leftover(sh.path, "kept", why), *fragments]
+    out = [*unreadable, *fragments]
     # 足す前に、足す先と作るかを記録へ書く（書けなければ足さない。撤去が見つけられない追記や、作った事実の欠けを残さない）
     ahead = {
         str(real): {"path": str(real), "created": got is None, "host": _host(), "line": line} for real, got, _ in plan if real in adding
