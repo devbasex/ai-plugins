@@ -236,11 +236,11 @@ def held(path: Path, wait: float) -> Iterator[bool]:
 class Guards(NamedTuple):
     """`replace_text` の `gid` の経路の確かめと公開の仕方。
 
-    `before_write` は一時のファイルを作った直後・本文を書く前にその記述子で呼ぶ。`before_replace` は本文を書き終えた後・
+    `before_write` は一時のファイルを作った直後・本文を書く前に、その記述子とパスで呼ぶ（macOS の ACL はパスでしか見られない）。`before_replace` は本文を書き終えた後・
     名前を変える直前に呼ぶ。`exclusive` が真なら、名前を変える代わりにハードリンクで公開し、既存の名前を上書きしない。
     """
 
-    before_write: Optional[Callable[[int], None]] = None
+    before_write: Optional[Callable[[int, str], None]] = None
     before_replace: Optional[Callable[[], None]] = None
     exclusive: bool = False
 
@@ -283,7 +283,7 @@ def _replace_owned(path: Path, text: str | bytes, mode: int, gid: int, guards: G
         os.fchown(fd, -1, gid)
         os.fchmod(fd, mode)
         if guards.before_write is not None:
-            guards.before_write(fd)
+            guards.before_write(fd, tmp)
         with os.fdopen(os.dup(fd), "wb") as f:
             f.write(text.encode("utf-8") if isinstance(text, str) else text)
         if guards.before_replace is not None:

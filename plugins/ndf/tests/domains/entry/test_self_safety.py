@@ -13,6 +13,19 @@ from ndf import cli, identity
 from ndf.domains.entry import cli as entry_cli, place as places
 
 
+# 差し替える前の本物（出力の読み取りだけを確かめる）
+REAL_TMP_ACL = places.mac_tmp_acl_free
+
+
+@pytest.fixture(autouse=True)
+def no_mac_ls(monkeypatch):
+    """macOS の ACL の判定（実物の /bin/ls）を既定で差し替え、呼ばれたパスを記録する。確かめたいテストは上書きする。"""
+    calls = {"acl": [], "tmp": []}
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: calls["acl"].append(real) or True)
+    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: calls["tmp"].append(tmp) or True)
+    return calls
+
+
 def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):
     # r1-1: `ndf self` は状態の保存先を用意しない（`--dry-run` と `status` が保存先を退避・作成しない）
     monkeypatch.setattr(identity, "prepare_state_dir", lambda ident: pytest.fail("状態の保存先を用意した"))
@@ -34,10 +47,24 @@ def test_uv_error_does_not_copy_uv_diagnostics(tmp_path, stderr):
     # r1-2・r6-2: uv の診断は形が決まらず伏せきれないので転記しない
     # r7-1: uv を直に打たせず、実際に使った保存先と、オーナーの確かめを通る ndf self の打ち直しを案内する
     place = places.Place(tmp_path / "tools", tmp_path / "bin", tmp_path / "python", tmp_path / "ndf.sh", (), tmp_path / "l", None)
-    got = entry_cli._uv_error(subprocess.CompletedProcess(["/usr/bin/uv", "tool", "install"], 2, "", stderr), place, "install")
+    rerun = "/p/bin/ndf self install"
+    got = entry_cli._uv_error(subprocess.CompletedProcess(["/usr/bin/uv", "tool", "install"], 2, "", stderr), place, rerun)
     assert "pa55w0rd-xyz" not in got and "alice" not in got and "tok-abc123" not in got
     assert "終了コード 2" in got and all(str(d) in got for d in (tmp_path / "tools", tmp_path / "bin", tmp_path / "python"))
-    assert f"{entry_cli._rerun_command()} self install を打ち直す" in got and "uv tool" not in got
+    assert f"{rerun} を打ち直す" in got and "uv tool" not in got
+
+
+@pytest.mark.parametrize(
+    ("argv", "tail"),
+    [
+        (["install"], "self install"),
+        (["install", "--dry-run", "--no-claude-function"], "self install --dry-run --no-claude-function"),
+        (["uninstall", "--dry-run"], "self uninstall --dry-run"),
+    ],
+)
+def test_rerun_line_keeps_the_subcommand_and_options(argv, tail):
+    # r8-6: 打ち直しの案内は元のサブコマンドとオプションを保つ（予告のつもりが実際に変える・claude 関数が入るのを防ぐ）
+    assert entry_cli._rerun_line(entry_cli._parser().parse_args(argv)) == f"{entry_cli._rerun_command()} {tail}"
 
 
 def test_ndf_sh_with_commands_after_the_path_is_not_shipped(tmp_path):
@@ -132,12 +159,9 @@ def test_rc_saved_by_an_editor_after_reading_is_not_overwritten(plain, monkeypat
 
 
 @pytest.mark.parametrize("platform", ["linux", "macos"])
-def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, monkeypatch, capsys, platform):
+def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, monkeypatch, capsys, platform, no_mac_ls):
     # r1-9: 新しい ndf.sh は 0600。置き直すときは元の権限と所有グループを保つ
     # r5-4・r6-1: macOS の ACL の判定は差し替え、実物の /bin/ls を起動しない（Linux では呼ばない）
-    calls = []
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: calls.append(real) or True)
-    monkeypatch.setattr(places, "mac_inherit_free", lambda directory: calls.append(directory) or True)
     if platform == "macos":
         monkeypatch.delattr(os, "listxattr", raising=False)
     rc, _ = devbase
@@ -148,31 +172,58 @@ def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, monkey
     assert entry_cli.main(["install", "--dry-run", "--no-claude-function"]) == 0
     entry_cli.main(["install", "--no-claude-function"])
     assert sh.stat().st_mode & 0o777 == 0o640 and "function claude" not in sh.read_text()
-    assert set(calls) == ({rc, sh} if platform == "macos" else set())
+    # macOS: 新しく置くときは作った一時ファイルを 1 回、置き直しは表示と変える時で使い回して ndf.sh を見る
+    assert set(no_mac_ls["acl"]) == ({sh} if platform == "macos" else set())
+    assert len(no_mac_ls["tmp"]) == (1 if platform == "macos" else 0)
 
 
 def test_same_ndf_sh_is_left_as_is_without_acl_check(devbase, monkeypatch, capsys):
-    # r7-3: 今の ndf.sh が置く中身と同じなら書き換えず、macOS でも ACL を確かめる /bin/ls を起動しない
+    # r7-3・r8-8: 今の ndf.sh が置く中身と同じなら書き換えず、macOS でも ACL を確かめる /bin/ls を起動しない
+    # 初めての導入の前から macOS として差し替え、準備でも実物の /bin/ls を起動しない
     rc, _ = devbase
+    monkeypatch.delattr(os, "listxattr", raising=False)
     entry_cli.main(["install"])
     sh = rc / "ndf.sh"
     ident = os.stat(sh).st_ino
-    monkeypatch.delattr(os, "listxattr", raising=False)
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: pytest.fail("同じ中身の ndf.sh で /bin/ls を起動した"))
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: pytest.fail("同じ中身の ndf.sh で既存の ACL を確かめた"))
+    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: pytest.fail("同じ中身の ndf.sh で一時ファイルを作った"))
     capsys.readouterr()
     assert entry_cli.main(["install", "--dry-run"]) == 0 and entry_cli.main(["install"]) == 0
     assert os.stat(sh).st_ino == ident
     assert any(i["path"] == str(sh) and i["action"] == "placed" for i in last_result(capsys)["out"]["items"])
 
 
-def test_new_ndf_sh_under_an_inheriting_acl_on_macos_is_not_placed(devbase, monkeypatch, capsys):
-    # r7-2: macOS で置く先に継承の ACL があれば、新しい ndf.sh を置かない（受け継いだ ACL で別の人が書き換えられる）
+def test_same_ndf_sh_of_another_owner_is_not_registered(plain, monkeypatch, capsys):
+    # r8-1: 中身が同じでも、オーナーが自分でない ndf.sh を起動ファイルから読ませない（書き換えを省く判定と分ける）
+    home, _ = plain
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    bashrc.write_text("export A=1\n")
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    assert places.rc_line(sh) not in bashrc.read_text()
+    assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in last_result(capsys)["out"]["items"]
+
+
+def test_new_ndf_sh_that_inherits_an_acl_on_macos_is_not_published(devbase, monkeypatch, capsys):
+    # r7-2・r8-2〜r8-4: macOS では実際に作った一時ファイルが ACL を受け継いでいれば、新しい ndf.sh を公開しない
     rc, _ = devbase
     monkeypatch.delattr(os, "listxattr", raising=False)
-    monkeypatch.setattr(places, "mac_inherit_free", lambda directory: directory != rc)
+    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: False)
     entry_cli.main(["install"])
-    assert not (rc / "ndf.sh").exists()
+    assert not (rc / "ndf.sh").exists() and not [p for p in rc.iterdir() if p.name.endswith(".tmp")]
     assert {"path": str(rc / "ndf.sh"), "action": "kept", "reason": places.KEEP_NEW_SH} in last_result(capsys)["out"]["items"]
+
+
+def test_mac_tmp_acl_free_reads_the_plus_of_the_temporary_file(tmp_path, monkeypatch):
+    # r8-2: 一時ファイルそのものの `ls -lde` の権限の欄で、受け継いだ ACL（`+`）を見る（子のプロセスは起動しない）
+    tmp = str(tmp_path / ".ndf.sh.x.tmp")
+    for mode, want in (("-rw-------", True), ("-rw-------+", False), ("odd", False)):
+        body = f"{mode} 1 u  staff  10 Dec  1 10:00 {tmp}\n"
+        monkeypatch.setattr(places.subprocess, "run", lambda argv, b=body, **k: subprocess.CompletedProcess(argv, 0, b, ""))
+        assert REAL_TMP_ACL(tmp) is want, mode
 
 
 def test_ndf_sh_with_an_acl_on_macos_is_kept(devbase, monkeypatch, capsys):

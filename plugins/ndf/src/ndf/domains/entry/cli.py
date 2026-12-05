@@ -170,20 +170,20 @@ def own_root_ok(root: Path, environ: Mapping[str, str], cwd: Path) -> bool:
     return any(Path(r).resolve() == real for r in found)
 
 
-def _uv_error(proc: subprocess.CompletedProcess[str], place: Place, command: str) -> str:
+def _uv_error(proc: subprocess.CompletedProcess[str], place: Place, rerun: str) -> str:
     """uv が失敗したことを、終了コード・実際に使った保存先・打ち直し方の固定の文で表す。
 
     uv の診断（標準エラー）は転記しない。uv は索引の設定値（`UV_INDEX` など）を資格情報ごと出し、その形は決まっていないので、
     伏せる処理では漏れを防げない。uv を直に打たせる案内もしない。`run_uv` が子にだけ渡す保存先が反映されず、普段の uv の
-    導入物を上書き・削除しうるうえ、`ndf self` のオーナーの確かめを通らないためである。打ち直しは、このプラグインの `bin/ndf` の
-    `self <command>` で、同じ確かめを通す。
+    導入物を上書き・削除しうるうえ、`ndf self` のオーナーの確かめを通らないためである。打ち直しは `rerun`（`_rerun_line` の組む、
+    このプラグインの `bin/ndf` で元のサブコマンドとオプションをそのまま打つ 1 行）で、同じ確かめを通す。
     """
     where = [f"ツール {place.tool_dir or 'uv の既定'}", f"実行ファイル {place.bin_dir or 'uv の既定'}"]
     if place.python_dir is not None:
         where.append(f"Python {place.python_dir}")
     return (
         f"uv が終了コード {proc.returncode} で終わった（保存先: {'・'.join(where)}）。uv の診断は資格情報を含みうるので載せない。"
-        f"ネットワークと索引の設定（UV_INDEX など）を確かめてから {_rerun_command()} self {command} を打ち直す"
+        f"ネットワークと索引の設定（UV_INDEX など）を確かめてから {rerun} を打ち直す"
     )
 
 
@@ -262,6 +262,13 @@ def _rerun_command() -> str:
     return shlex.quote(str(identity.ROOT / "bin" / EXE))
 
 
+def _rerun_line(args: argparse.Namespace) -> str:
+    """元の `ndf self` を、サブコマンドとオプション（`--dry-run`・`--no-claude-function`）を保ってシェル向けに引用した 1 行。"""
+    flags = [f"--{DRY_RUN}"] if args.dry_run else []
+    flags += ["--no-claude-function"] if getattr(args, "no_claude_function", False) else []
+    return " ".join([_rerun_command(), *map(shlex.quote, ["self", args.command, *flags])])
+
+
 def _cleanup_counts(cleanup: list[Leftover]) -> str:
     """シェルの設定・古いエントリポイント・Python の片付けで、実際に消した数と残した数（一律に「片付けた」と書かない）。"""
     removed = sum(1 for item in cleanup if item.action == "removed")
@@ -324,7 +331,7 @@ class _Work:
         for args in asks:
             proc = run_uv(args, self.place, self.environ)
             if proc.returncode != 0 or not proc.stdout.strip():
-                raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc, self.place, self.args.command)}")
+                raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc, self.place, _rerun_line(self.args))}")
             found.append(Path(proc.stdout.strip()))
         self.place = self.place._replace(tool_dir=found[0], bin_dir=found[1] if len(found) > 1 else None)
 
@@ -407,7 +414,7 @@ class _Work:
             if self.place.devbase:
                 places.record_pythons(self.place)
         if proc.returncode != 0:
-            raise _self_missing(f"uv tool install が失敗した: {_uv_error(proc, self.place, 'install')}")
+            raise _self_missing(f"uv tool install が失敗した: {_uv_error(proc, self.place, _rerun_line(self.args))}")
 
     def install_preview(self, snap: Snapshot, rc: list[Leftover], swept: list[Leftover], claude: bool) -> list[str]:
         lines = [
@@ -557,7 +564,7 @@ class _Work:
         recheck_uv(self.place, snap, install=False)
         proc = run_uv(["tool", "uninstall", legacy.UV_TOOL], self.place, self.environ)
         if proc.returncode != 0:
-            self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc, self.place, 'uninstall')}")
+            self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc, self.place, _rerun_line(self.args))}")
         return proc.returncode == 0
 
 
