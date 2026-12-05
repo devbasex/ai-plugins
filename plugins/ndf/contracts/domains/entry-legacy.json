@@ -35,6 +35,24 @@
       "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。relay.root・relay.version は持たない"
     }
   },
+  "check": {
+    "summary": "規則 legacy-entry（ndf check）が読む。#5214 の受け入れ条件 6 の正規表現（patterns）と範囲（paths。リポジトリの根からの相対）と、片付けが消す対象として名前を持つので除く箇所（allowed_paths）",
+    "patterns": [
+      "relay\\.py|relay\\.root|relay\\.version|ndf-relay run|bin/ndf-relay"
+    ],
+    "paths": [
+      "plugins/ndf/src",
+      "plugins/ndf/skills",
+      "plugins/ndf/hooks",
+      "plugins/ndf/contracts",
+      "plugins/ndf/agents",
+      "README.md",
+      ".claude/skills"
+    ],
+    "allowed_paths": [
+      "plugins/ndf/contracts/domains/entry-legacy.json"
+    ]
+  },
   "rows": [
     {
       "id": "ndf-relay-sh",

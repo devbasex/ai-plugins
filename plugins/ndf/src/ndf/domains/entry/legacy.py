@@ -1,8 +1,9 @@
 """古いエントリポイント（10.x と 11.2 までの NDF が置いたファイル）を探して片付ける（#5214）。
 
 対象・マーカー・読む呼ぶ先（`with`）・各バージョンが置いた中身の型は表 `entry-legacy` が持つ。消すのは、リンクでない通常のファイルで、
-マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（`relay.root`・
-`relay.version`）は、旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
+マーカーがあって中身が配った形と同じものだけで、違うものは利用者が編集したものとして残す。マーカーを持たない行（プラグインの根と
+バージョンを 1 行で書いたもの）は、旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので、消さずに `kept` で並べる。
+ファイルの名前は表から読み、ここに書かない（規則 legacy-entry が表の外の古い名前を落とす）。
 ファイルの中身は、リンクをたどらずに開いた通常のファイルだけを判定のために読み、結果と例外には入れない。消す直前に、判定した実体が
 同じパスにまだあるかを確かめる。
 """
@@ -46,14 +47,35 @@ OPERATORS = frozenset(";&|()<>")
 QUOTING = frozenset("\\'\"")
 NO_RECORD = (
     "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
-    "隣に旧い relay.py が無くても、同じ設定ディレクトリを使うほかのコンテナの旧い NDF が使っていないことを確かめてから削除する"
+    "隣に旧い {copy} が無くても、同じ設定ディレクトリを使うほかのコンテナの旧い NDF が使っていないことを確かめてから削除する"
 )
-# 残した上流（同じディレクトリの relay.py か、このファイルを指すリンク）が使うときの理由の後ろに添える
-STILL_USED = "隣に旧い relay.py が残るので、relay.root・relay.version と relay.py の両方を残す。手でも削除しない"
-# 隣に relay.py が無いが、残したリンクや上流がこのファイルを指すときの理由の後ろに添える
+# 残した上流（同じディレクトリの中継の複製か、このファイルを指すリンク）が使うときの理由の後ろに添える
+STILL_USED = "隣に旧い {copy} が残るので、{records} と {copy} の両方を残す。手でも削除しない"
+# 隣に中継の複製が無いが、残したリンクや上流がこのファイルを指すときの理由の後ろに添える
 REFERRED = "参照元が残る間は、ほかのコンテナで使われていなくても手で削除しない"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 CHANGED = "判定の後に中身が変わったので残す"
+
+
+def _copy_row() -> str:
+    """中継の複製の行の id（型の変数 `{copy}` にパスが入る行）。"""
+    return _path_slots()["{copy}"]
+
+
+def _record_rows() -> list[str]:
+    """プラグインの根・バージョンを 1 行で書いた行の id（マーカーを持たない行）。"""
+    return [r["id"] for r in facts.rows(TABLE) if "marker" not in r]
+
+
+def copy_name() -> str:
+    """中継の複製のファイルの名前（表の値）。"""
+    return facts.value(TABLE, _copy_row(), "name")
+
+
+def _named(text: str) -> str:
+    """文の `{copy}`・`{records}` を表のファイルの名前で埋める。"""
+    names = facts.column(TABLE, "name")
+    return text.format(copy=copy_name(), records="・".join(names[r] for r in _record_rows()))
 
 
 def _path_slots() -> dict[str, str]:
@@ -94,7 +116,7 @@ def _dirs(environ: Mapping[str, str], accounts: list[Path] | None) -> list[Path]
 
 
 def config_dirs(environ: Mapping[str, str]) -> list[Path]:
-    """`relay.py` などを置いた設定ディレクトリ。実体のパスで重なりを除き、`~/.claude`・環境の指定・登録済みアカウントの順に並べる。"""
+    """中継の複製などを置いた設定ディレクトリ。実体のパスで重なりを除き、`~/.claude`・環境の指定・登録済みアカウントの順に並べる。"""
     return _dirs(environ, _registry(environ)[1])
 
 
@@ -381,7 +403,7 @@ def _script_words(text: str) -> set[str] | None:
     コメントとして読み飛ばし（末尾のバックスラッシュも含む）、語の途中の `#`（`/b#alt`・`/b\\ #alt`）は語の一部とする。コメントの中は
     調べない。シェルと同じに分けられないときは None。引用が閉じない・行の継続（行末のバックスラッシュ）・引用の中の改行があるとき
     である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。引用の外のブラケット（`accoun[t]`）か
-    ブレース（`/accounts/{c,d}/ndf/relay.py`）を含む語は、パス名の展開やブレース展開で値が決まり呼ぶ先を確定できないので、
+    ブレース（`/accounts/{c,d}/ndf/<名前>`）を含む語は、パス名の展開やブレース展開で値が決まり呼ぶ先を確定できないので、
     これも None。単独の `{`・`}`（関数の本体の区切り）は語の中で組にならないので展開ではない。"""
     words: set[str] = set()
     word: list[str] = []
@@ -506,7 +528,7 @@ class _Sweep:
         """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。保存先の `ndf-cli` を指すリンクでなければ記録を読まない。
 
         記録を初めて読むときは、読み終えた後にリンク先を取り直して判定する。読む前に取ったリンク先を使うと、読む間に同じパスへ
-        置かれたランチャー（`relay.py` を呼ぶもの）を uv のリンクとして飛ばし、その呼び先を消してしまう。"""
+        置かれたランチャー（中継の複製を呼ぶもの）を uv のリンクとして飛ばし、その呼び先を消してしまう。"""
         if self.tool_dir is None:
             return False
         if not self._entries_read:
@@ -581,14 +603,14 @@ class _Sweep:
         return self.out
 
     def record_reason(self, directory: Path | None, rid: str) -> str:
-        """`relay.root`・`relay.version` を残す理由。隣に旧い `relay.py` が残るか（消していないか）で、手で消してよい条件を変える。
-        `relay.version` は旧い NDF の SessionStart も読むので、`relay.py` の本文を調べても使われ方は分からない。"""
+        """プラグインの根・バージョンを書いた行（マーカーを持たない行）を残す理由。隣に旧い中継の複製が残るか（消していないか）で、手で消して
+        よい条件を変える。バージョンの行は旧い NDF の SessionStart も読むので、複製の本文を調べても使われ方は分からない。"""
         held = self.held.get((directory, rid))
-        relay = _in_config(self.rows["relay-py"], directory) if directory is not None else None
+        relay = _in_config(self.rows[_copy_row()], directory) if directory is not None else None
         left = relay is not None and _exists(relay) and relay not in self.removed
         if left:
-            return (f"{held}。" if held else "") + STILL_USED
-        return f"{held}。{REFERRED}" if held else NO_RECORD
+            return (f"{held}。" if held else "") + _named(STILL_USED)
+        return f"{held}。{REFERRED}" if held else _named(NO_RECORD)
 
     def hold_link_targets(self) -> None:
         """表の対象の位置にあるリンク（利用者が置いたもので、残す）が、別の位置の対象の実体を指すなら、その実体も残す。
@@ -666,7 +688,7 @@ class _Sweep:
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行（`shellrc`）は同じ所と本文が指す所、
         `bin` の行は本文が指す所、ほか（`rc`）はすべての設定ディレクトリ。本文が指す所を決められなければ、すべての設定ディレクトリ。
-        `shellrc` も本文を見るのは、利用者がほかのアカウントの `relay.py` を呼ぶように書き換えた（置き直した）ものがあるため。"""
+        `shellrc` も本文を見るのは、利用者がほかのアカウントの中継の複製を呼ぶように書き換えた（置き直した）ものがあるため。"""
         down = _downstream(self.rows, row["id"])
         if row["where"] == "rc":
             dirs: set[Path] = set(self.dirs)

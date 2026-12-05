@@ -443,9 +443,10 @@ class _Work:
         )
 
     def legacy_warning(self, swept: list[Leftover]) -> None:
-        if any(item.action == "removed" and item.path.name == "relay.py" for item in swept):
+        copy = legacy.copy_name()
+        if any(item.action == "removed" and item.path.name == copy for item in swept):
             self.warnings.append(
-                "relay.py を消した。同じアカウントグループの入れ直していないほかのコンテナでは端末の ndf・ndf-relay が止まるので、各コンテナで導入の 1 行を打つ"
+                f"{copy} を消した。同じアカウントグループの入れ直していないほかのコンテナでは端末の ndf・ndf-relay が止まるので、各コンテナで導入の 1 行を打つ"
             )
 
     def emit(

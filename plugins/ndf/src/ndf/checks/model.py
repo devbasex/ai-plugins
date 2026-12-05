@@ -126,6 +126,10 @@ class Scope:
     plugin_root: Path
     plugin_name: str
     sources: list[Source] = field(default_factory=list)
+    # 見るファイルを集めたときにたどったプラグインの下のパス（拡張子で絞る前）。規則がプラグインの下をたどり直さないために持つ
+    walked: list[Path] = field(default_factory=list)
+    # 範囲の中の本文だけを読む規則（`run.RAW_RULES`）が本文を読んだファイル。その規則だけを選んだ検査が結果のファイルの件数に使う
+    scanned: list[Path] = field(default_factory=list)
 
     @cached_property
     def settings(self) -> dict[str, Any]:
@@ -404,6 +408,7 @@ def load_rules(path: Path = RULES_PATH) -> dict[str, Any]:
             "child_deps",
             "contracts_split",
             "experimental",
+            "legacy-entry",
             "toolchain",
             "budget",
         )

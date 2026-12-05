@@ -257,6 +257,28 @@ def _legacy_accounts_dir(ident: PluginIdentity) -> Path:
     return _config_home() / ident.name / "accounts"
 
 
+def _legacy_relay_copy(ident: PluginIdentity) -> Path:
+    """旧い NDF の中継の複製（`<CLAUDE_CONFIG_DIR か ~/.claude>/<名前>/<表 entry-legacy の行 relay-py の名前>`）。"""
+    return _config_home() / ident.name / _relay_copy_name()
+
+
+@lru_cache(maxsize=1)
+def _relay_copy_name() -> str:
+    """中継の複製のファイルの名前。1 プロセスに 1 回だけ読む。
+
+    名前は古いエントリポイントの表だけが持つ（規則 legacy-entry）。`ndf.contracts` はこのモジュールを読むので、`env_name` と同じく
+    標準ライブラリで表を読む。表はコードと一緒に配るので、`ROOT`（テストが差し替える）でなくこのファイルの位置から引く。
+    表が読めない・行が無ければ `IdentityError`。
+    """
+    path = Path(__file__).resolve().parents[2] / "contracts/domains/entry-legacy.json"
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))["rows"]
+        name = next(row["name"] for row in rows if row.get("id") == "relay-py")
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
+        raise IdentityError(f"古いエントリポイントの表から中継の複製の名前を読めない（{path}）: {exc!r}") from exc
+    return name
+
+
 def _legacy_issue_lock_dir(ident: PluginIdentity) -> Path:
     """旧い NDF の Issue の本文を守る錠の保存先（旧い `gh_parts.issue_lock_target` と同じ規則）。`NDF_LOCK_DIR` → `~/.claude/<名前>/locks`。"""
     return Path(os.environ.get("NDF_LOCK_DIR") or Path.home() / ".claude" / ident.name / "locks")
@@ -382,10 +404,10 @@ OLD_STATE_LOCATIONS: tuple[OldPlace, ...] = (
     ),
     OldPlace(
         key="config-relay",
-        where="<CLAUDE_CONFIG_DIR か ~/.claude>/<名前>/relay.py",
+        where="<CLAUDE_CONFIG_DIR か ~/.claude>/<名前>/<中継の複製（表 entry-legacy の行 relay-py）>",
         handling=Handling.KEEP,
-        reason="中継の 1 つの複製で、新しい NDF の導入（`ndf relay install`）が上書きする",
-        path=lambda ident: _config_home() / ident.name / "relay.py",
+        reason="旧い NDF の中継の複製。新しい NDF は読みも書きもせず、古いエントリポイントの片付け（`ndf self install`・`uninstall`）が消す",
+        path=_legacy_relay_copy,
     ),
     OldPlace(
         key="config-locks",
