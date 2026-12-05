@@ -49,12 +49,6 @@
 - **満たす受け入れ条件:** 6・11
 - **進め方:** 検査のテスト（範囲に古い名前を足すと落ちる）→ 規則 → `ndf check` が指す箇所を 0 件まで直す
 
-### Task 7: 大きな版上げの停止の 1 行で、起動し直しの経路を名指す（#5250）
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
-- **変更内容:** 実装計画 [issue-5250-plan.md](./issue-5250-plan.md) と設計書 [issue-5250-design.md](./issue-5250-design.md) の詳細設計
-- **満たす受け入れ条件:** #5250 の「期待する結果」（要求仕様書を持たないので番号では指さない）
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理
-
 ## レビューの単位
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
@@ -64,7 +58,6 @@
 | 自分の導入 | Task 4 | 5214:1・5214:4・5214:5・5214:9・5214:10・5214:12 | 600 | 2 | ランチャー（ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す）、片付け（install と uninstall が片付けを呼ぶ） | 4 |  |
 | 古い経路の撤去 | Task 5 | 5214:5 | 550 | 3 | 自分の導入（relay install を外す前に、代わりの ndf self install が要る）、使用率の取得（#5215。contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加））、起動の選択（#5215。relay/cli.py を両方が書き換える（install・uninstall・status の削除と、_run の端末の扱いの変更）） | 7 |  |
 | 案内と検査 | Task 6 | 5214:6・5214:11 | 450 | 4 | 古い経路の撤去（古い名前を持つコードが消えてから検査を 0 件にできる）、一覧（#5215。account_registry.py・cli_account.py の案内の文を両方が書き換える）、起動の選択（#5215。wrapper_launch.py・launch_target.py を両方が書き換える） | 8 |  |
-| 打ち直しの案内 | Task 7 | 無し | 150 | 5 | 古い経路の撤去（wrapper.py の _stop_for_major と relay.md の大きな版上げの節を両方が書き換える（向け直しを外した後の 1 行を出し分ける））、案内と検査（relay.md を両方が書き換える（ndf-relay の名前の書き換えと、大きな版上げの 1 行の説明）） | 9 |  |
 
 ## 並列と直列
 
@@ -74,7 +67,6 @@
 | 2 | 自分の導入 | 自分の導入: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | ランチャー → 自分の導入: ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す<br>片付け → 自分の導入: install と uninstall が片付けを呼ぶ |
 | 3 | 古い経路の撤去 | 古い経路の撤去: 一覧（#5215） | 自分の導入 → 古い経路の撤去: relay install を外す前に、代わりの ndf self install が要る<br>使用率の取得（#5215） → 古い経路の撤去: contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）<br>起動の選択（#5215） → 古い経路の撤去: relay/cli.py を両方が書き換える（install・uninstall・status の削除と、_run の端末の扱いの変更） |
 | 4 | 案内と検査 | 案内と検査: 無し | 古い経路の撤去 → 案内と検査: 古い名前を持つコードが消えてから検査を 0 件にできる<br>一覧（#5215） → 案内と検査: account_registry.py・cli_account.py の案内の文を両方が書き換える<br>起動の選択（#5215） → 案内と検査: wrapper_launch.py・launch_target.py を両方が書き換える |
-| 5 | 打ち直しの案内 | 打ち直しの案内: 無し | 古い経路の撤去 → 打ち直しの案内: wrapper.py の _stop_for_major と relay.md の大きな版上げの節を両方が書き換える（向け直しを外した後の 1 行を出し分ける）<br>案内と検査 → 打ち直しの案内: relay.md を両方が書き換える（ndf-relay の名前の書き換えと、大きな版上げの 1 行の説明） |
 
 ## リファクタリングの時機
 
