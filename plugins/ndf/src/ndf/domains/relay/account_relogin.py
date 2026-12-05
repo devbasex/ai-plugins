@@ -16,26 +16,28 @@ from ndf.domains.relay import account_dir, account_files
 from ndf.domains.relay import account_registry as reg
 
 LIVE, BUSY = "live", "busy"  # 登録し直しを止める理由（ログインが切れていない・保留の更新を今は当てられない）
-# `registered_person` が本人を返せない理由（実体が外れた・記録も設定も本人を持たない・登録簿と設定ファイルの組織が違う）
-NOT_LOCAL, UNKNOWN, ORG_MISMATCH = account_dir.NOT_LOCAL, "unknown", "org_mismatch"
+# `registered_person` が本人を返せない理由（実体が外れた・設定ファイルを読めない・登録簿と設定ファイルの組織が違う）
+NOT_LOCAL, UNREADABLE, ORG_MISMATCH = account_dir.NOT_LOCAL, "unreadable", "org_mismatch"
 
 
 def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optional[str]:
     """`name` への登録（新規・登録し直し）を進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`）。登録の排他の中で呼ぶ。
 
-    使用中なら最初に何も書かずに `AccountInUse`（`account add` の開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。
-    登録が無いか `needs_relogin` が立っていれば None。同じ世代の保留の更新は当ててから判定する（回復しうる登録を置き換えない）。
-    保留を今は当てられない（`kept`）とき、更新の排他にオーナーがいなければ（`account_files.refresh_wait` の判定。更新の途中で
-    終わったプロセスの残骸）待っても当てられないので None、オーナーがいれば `BUSY`。中身を確かめられずに残った保留（`stuck`）も
-    None（登録し直しで `backups/` へ移る。#5215 の決定 6）。"""
+    呼ぶ側は同じ名前の取得の排他を持つ（`account add` の約束。`cli_account._fetching`）。使用中なら最初に何も書かずに
+    `AccountInUse`（開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。登録が無いか `needs_relogin` が立って
+    いれば None。同じ世代の保留の更新は当ててから判定する（回復しうる登録を置き換えない）。保留を今は当てられない（`kept`）
+    とき、更新の排他にオーナーがいなければ（更新の途中で終わったプロセスの残骸）片付けて当て直し、オーナーがいれば `BUSY`。
+    中身を確かめられずに残った保留（`stuck`）は None（登録し直しで `backups/` へ移る。#5215 の決定 6）。"""
     reg.refuse_in_use(store, name)
     old = reg.load(store, name)
     if old is None or old.needs_relogin:
         return None
     account = Path(os.path.abspath(reg.account_dir(store, name)))
     local = account_dir.settled_local(store, account, old.generation, shared_file)
+    if local == "kept" and account_files.clear_orphan_refresh_lock(account, store, name, fetch_held=True):
+        local = account_dir.settled_local(store, account, old.generation, shared_file)
     if local == "kept":
-        return None if _orphan_refresh_lock(store, name, account) else BUSY
+        return BUSY
     if local == "stuck":
         return None
     if isinstance(local, str):
@@ -43,34 +45,35 @@ def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optio
     return None if account_dir.login_ended(account_dir.read_auth(local), at) else LIVE
 
 
-def _orphan_refresh_lock(store: Path, name: str, account: Path) -> bool:
-    """更新の排他（`.oauth_refresh.lock`）が残り、オーナーがいないか（`refresh_wait` が見つけた初回に待たずに続けると決める形）。"""
-    lock = account / account_files.REFRESH_LOCK
-    return os.path.lexists(lock) and account_files.refresh_wait(account, store, name, None) is account_files.RefreshWait.GO
-
-
 def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Union[reg.Identity, str]:
-    """登録の本人か、返せない理由（`NOT_LOCAL`・`UNKNOWN`・`ORG_MISMATCH`）。
+    """登録の本人（分からない項目は空）か、返せない理由（`NOT_LOCAL`・`UNREADABLE`・`ORG_MISMATCH`）。
 
-    メールアドレスを記録する前の旧い登録は、実体を確かめたアカウント固有の設定ファイルの `oauthAccount` から読む。登録簿の
-    組織の ID は残し、設定ファイルの組織の ID と食い違えば `ORG_MISMATCH`。実体を確かめても設定ファイルが本人を持たなければ `UNKNOWN`。"""
+    メールアドレスを記録する前の旧い登録は、実体を確かめたアカウント固有の設定ファイル（旧形式の `.config.json` を含む）の
+    `oauthAccount` から読む。設定ファイルが無いか本人を持たないと確かめられたときだけ、メールアドレスを空にする（読めなければ
+    `UNREADABLE`）。登録簿の組織の ID は残し、設定ファイルの組織の ID と食い違えば `ORG_MISMATCH`。"""
     if old.email:
         return reg.Identity(old.email, old.org_id, old.org_name)
     local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, old.name))), shared_file)
     if isinstance(local, str):
         return NOT_LOCAL
-    who = account_dir.config_person(local)
+    who = account_dir.config_person(local, legacy_ok=True) if local.ids.get("config") is not None else None
+    if who == "identity_mismatch":
+        who = None  # 読めた設定ファイルが本人を持たない
     if isinstance(who, str):
-        return UNKNOWN
+        return UNREADABLE if who != NOT_LOCAL else NOT_LOCAL
+    if who is None:
+        return reg.Identity("", old.org_id, old.org_name)
     if old.org_id and who.org_id and old.org_id != who.org_id:
         return ORG_MISMATCH
     return reg.Identity(who.email, old.org_id or who.org_id, old.org_name or who.org_name)
 
 
 def same_owner(old: reg.Identity, new: reg.Identity) -> bool:
-    """登録し直しで認証を置き換えてよい本人か。メールアドレス（大文字小文字を区別しない）が同じで、登録に組織の ID があれば
-    認可先も同じ ID を持つ（重複の判定 `reg.same_person` と違い、認可先の組織が分からなければ同じとみなさない）。"""
-    return old.email.lower() == new.email.lower() and (not old.org_id or old.org_id == new.org_id)
+    """登録し直しで認証を置き換えてよい本人か。登録にメールアドレスがあれば同じ（大文字小文字を区別しない）で、登録に組織の ID が
+    あれば認可先も同じ ID を持つ（重複の判定 `reg.same_person` と違い、認可先の組織が分からなければ同じとみなさない）。
+    登録がどちらも持たない旧い登録（設定ファイルにも本人が無いと確かめたもの）は、比べる本人が無いので通す。"""
+    email_ok = not old.email or old.email.lower() == new.email.lower()
+    return email_ok and (not old.org_id or old.org_id == new.org_id)
 
 
 def login_org(config_dir: Path, email: str) -> str:

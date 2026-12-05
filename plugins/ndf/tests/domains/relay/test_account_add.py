@@ -294,12 +294,77 @@ def test_5238_the_organisation_is_filled_before_the_duplicate_check(tmp_path, lo
     assert not _code_after_login(tmp_path, "main", login, org="org-1").needs_code
 
 
-def test_5238_an_orphaned_refresh_lock_does_not_block_registering_again(tmp_path, login, monkeypatch):
-    """保留を当てられない（`kept`）理由が、オーナーのいない更新の排他の残骸なら、待っても直らないので登録し直しを通す。"""
-    d = _registered(tmp_path, "main", LIVE)
+NEW_OAUTH = {"accessToken": "fake-new-access-5238", "refreshToken": "fake-new-refresh-5238", "expiresAt": 4_102_444_800_000}
+
+
+def _orphaned(store: Path, generation: str) -> Path:
+    """ログインの切れた登録に、更新の途中で終わったプロセスの残骸（保留の更新とオーナーのいない更新の排他）を置く。"""
+    d = _registered(store, "main", ENDED)
+    local = account_dir.check_local(store, d, account_dir.shared_config_file({"PATH": "/bin"}))
+    assert account_dir.write_pending(local, generation, ("", ""), NEW_OAUTH)
     (d / account_dir.REFRESH_LOCK).mkdir()
-    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: "kept")
-    assert account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW).needs_code
+    return d
+
+
+def test_5238_an_orphaned_refresh_lock_is_cleared_and_the_pending_refresh_is_applied(tmp_path, login, monkeypatch, capsys, last_result):
+    """CLI のエントリポイントから: 自分の持つ取得の排他を更新の証拠にせず、残骸の排他を片付け、同じ世代の保留を当てて認証を戻す（ブラウザの認可を求めない）。"""
+    store = tmp_path / "store"
+    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
+    d = _orphaned(store, "g1")
+    cli.main(["account", "add", "main"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "refused" and "更新の途中" not in got["cause"]["detail"]
+    assert json.loads((d / account_registry.CRED_FILE).read_text())["claudeAiOauth"]["accessToken"] == NEW_OAUTH["accessToken"]
+    assert not (d / account_dir.REFRESH_LOCK).exists() and login.envs == []
+
+
+def test_5238_registering_again_after_an_orphaned_refresh_lock_leaves_the_lock_free(tmp_path, login, monkeypatch, capsys, last_result):
+    """CLI のエントリポイントから: 当てられない保留（前の世代）と残骸の排他があれば、排他を片付けて登録し直しを始め、次の更新が排他を取れる。"""
+    store = tmp_path / "store"
+    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
+    d = _orphaned(store, "g0")
+    cli.main(["account", "add", "main"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "input_missing" and got["items"][0]["url"] == URL
+    with account_dir.refresh_lock(d) as free:
+        assert free
+
+
+def test_5238_a_live_refresh_lock_still_says_to_wait(tmp_path, login, monkeypatch):
+    """更新の排他にオーナーがいる（NDF の更新のマーカーの錠が持たれている）なら、片付けずに待つよう案内する。"""
+    d = _orphaned(tmp_path, "g1")
+    monkeypatch.setattr(account_dir.account_files, "_held_by_other", lambda path: True)
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert "更新の途中" in str(got.value) and (d / account_dir.REFRESH_LOCK).is_dir()
+
+
+def test_5238_an_old_registration_with_a_legacy_config_is_checked_against_it(tmp_path, login):
+    """メールアドレスの無い旧い登録は、旧形式の `.config.json` の本人と比べ、違えば置き換えない。"""
+    d = _registered(tmp_path, "main", ENDED, email="")
+    (d / account_registry.LEGACY_CONFIG_FILE).write_text(
+        json.dumps({"oauthAccount": {"emailAddress": "other@example.com"}}), encoding="utf-8"
+    )
+    with pytest.raises(account_login.LoginError):
+        _code_after_login(tmp_path, "main", login)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_an_old_registration_with_an_unreadable_config_is_not_replaced(tmp_path, login):
+    d = _registered(tmp_path, "main", ENDED, email="")
+    (d / account_registry.CONFIG_FILE).write_text("not json", encoding="utf-8")
+    with pytest.raises(account_login.LoginError) as got:
+        _code_after_login(tmp_path, "main", login)
+    assert "読めず" in str(got.value)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_an_old_registration_with_only_an_organisation_is_checked_against_it(tmp_path, login):
+    """メールアドレスが無くても登録簿に組織の ID があれば、認可先の組織と比べる。"""
+    d = _registered(tmp_path, "main", ENDED, email="", org_id="org-1")
+    with pytest.raises(account_login.LoginError):
+        _code_after_login(tmp_path, "main", login, org="org-2")
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
 
 
 def test_5238_each_step_of_add_takes_the_registration_lock_once(tmp_path, login, monkeypatch):

@@ -85,7 +85,7 @@ class RefreshWait(enum.Enum):
     GIVE_UP = "give_up"  # NDF の更新が上限を過ぎても終わらない。認証ファイルを読まずに、この候補を見送る
 
 
-def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float]) -> RefreshWait:
+def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float], fetch_held: bool = False) -> RefreshWait:
     """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
     `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。オーナーで次のように分ける。
@@ -96,6 +96,8 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
       そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
       `refresh_hold` まで待ち、過ぎれば残骸として続ける（マーカーを足す前のバージョンの確定仕様と同じ扱い）
     - どれも無い: オーナーのいない残骸として、見つけた初回から待たずに続ける
+
+    `fetch_held` は呼び手自身がその名前の取得の排他を持つこと（`account add`）。自分の持つ排他は更新の証拠にしない。
     """
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
         return RefreshWait.GO
@@ -104,8 +106,21 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
         return RefreshWait.WAIT if waited < refresh_hold() else RefreshWait.GIVE_UP
     if waited >= refresh_hold():
         return RefreshWait.GO
-    fetching = _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
+    fetching = not fetch_held and _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
     return RefreshWait.WAIT if fetching or reg.any_live_lease(store, name) else RefreshWait.GO
+
+
+def clear_orphan_refresh_lock(config_dir: Path, store: Path, name: str, fetch_held: bool) -> bool:
+    """更新の排他（`.oauth_refresh.lock`）が残り、オーナーがいない（`refresh_wait` が見つけた初回に待たずに続けると決める形）なら
+    片付けて真。登録の排他の中で、使用中でないと確かめてから呼ぶ。中身のある・消せない排他は残して偽（横取りしない）。"""
+    lock = Path(config_dir) / REFRESH_LOCK
+    if not os.path.lexists(lock) or refresh_wait(config_dir, store, name, None, fetch_held) is not RefreshWait.GO:
+        return False
+    try:
+        os.rmdir(lock)  # 空のディレクトリだけを消す（symlink・ファイル・中身のある排他は消さない）
+    except OSError:  # noqa: NDF401 ファイル: 消せない排他は残し、呼び手は更新の途中として扱う
+        return False
+    return True
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
@@ -320,8 +335,11 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
     if not _checkable(pending):
         return "stuck"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
-    if isinstance(auth, str):  # 実体が変わった（not_account_local）なら今は当てない。確かめた実体の中身が読めなければ待っても当てられない
-        return "kept" if auth == NOT_LOCAL else "stuck"
+    if isinstance(auth, str):
+        # 確かめた後に実体が変わった（not_account_local）なら今は当てない。確かめた時点で認証ファイルが無かった・中身が読めない
+        # なら待っても当てられない（stuck。登録し直しで保留は backups/ へ移る）
+        changed = auth == NOT_LOCAL and local.ids.get(reg.CRED_FILE) is not None
+        return "kept" if changed else "stuck"
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:

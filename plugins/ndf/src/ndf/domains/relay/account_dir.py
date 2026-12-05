@@ -648,10 +648,11 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
             return ...
 
 
-def config_person(local: Local) -> Union[reg.Identity, str]:
-    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `legacy_config`、JSON の object でなければ
-    `account_unreadable`、`oauthAccount` かメールアドレスが無ければ `identity_mismatch`、実体が外れれば `not_account_local`。"""
-    if local.config.name != reg.CONFIG_FILE:
+def config_person(local: Local, legacy_ok: bool = False) -> Union[reg.Identity, str]:
+    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `legacy_config`（`legacy_ok` なら旧形式の
+    `.config.json` からも読む）、JSON の object でなければ `account_unreadable`、`oauthAccount` かメールアドレスが無ければ
+    `identity_mismatch`、実体が外れれば `not_account_local`。"""
+    if local.config.name != reg.CONFIG_FILE and not legacy_ok:
         return "legacy_config"
     try:
         data = _read_fixed(local, "config", local.config)

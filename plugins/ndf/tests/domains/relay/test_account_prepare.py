@@ -276,6 +276,15 @@ def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_read(
     assert (w["acc"] / reg.PENDING_FILE).is_file()
 
 
+def test_a_pending_refresh_is_stuck_when_the_checked_directory_has_no_credentials(tmp_path):
+    """確かめた時点で認証ファイルが無ければ、実体の変化と分けて `stuck` で返す（保留は残す）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).unlink()
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)

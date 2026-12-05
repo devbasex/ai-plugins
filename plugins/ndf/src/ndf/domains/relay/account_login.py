@@ -332,25 +332,26 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
 
 
 def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Mapping[str, str]) -> None:
-    """登録し直しで、認可した本人が登録と同じかを確かめる。違うか確かめられなければ止める。
+    """登録し直しで、認可した本人が登録と同じかを確かめる（`account_relogin.same_owner`）。違うか確かめられなければ止める。
 
-    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。登録簿にも、実体を確かめた
-    アカウントの設定ファイルにも本人の無い旧い登録は、比べる本人が無いので通す（今回の認可の本人を登録簿へ記録する）。"""
+    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。"""
     name = old.name
     prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
-    if prev == account_relogin.UNKNOWN:
-        return
-    if prev == account_relogin.NOT_LOCAL:
+    if prev in (account_relogin.NOT_LOCAL, account_relogin.UNREADABLE):
+        why = (
+            "が保存先の中の実体でない（symlink など）"
+            if prev == account_relogin.NOT_LOCAL
+            else "の設定ファイルを読めず、本人を確かめられない"
+        )
         raise LoginError(
             "refused",
-            f"{name} のアカウントのディレクトリが保存先の中の実体でない（symlink など）。何も書いていない。"
-            f"ndf relay account list で {name} の状態を確かめ、保存先のディレクトリを実体に戻してから打ち直す",
+            f"{name} のアカウントのディレクトリ{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから打ち直す",
         )
     if isinstance(prev, reg.Identity) and account_relogin.same_owner(prev, ident):
         return
     if prev == account_relogin.ORG_MISMATCH:
         what = f"{name} の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない"
-    elif isinstance(prev, reg.Identity) and prev.email.lower() == ident.email.lower():
+    elif isinstance(prev, reg.Identity) and (not prev.email or prev.email.lower() == ident.email.lower()):
         what = f"認可先の組織（{ident.org_id or '確かめられない'}）が {name} の登録の組織（{prev.org_id}）と同じと確かめられない"
     else:
         what = f"認可した本人（{ident.email}）が {name} の登録（{getattr(prev, 'email', '')}）と違う"
@@ -401,6 +402,8 @@ def add(
     store: Path, name: str, code: Optional[str], environ: Mapping[str, str], now: Optional[float] = None, settle: Settle = None
 ) -> Added:
     """`code` が無ければ待機中のログインを起動して認可コードを求め、あれば渡して登録する。
+
+    呼ぶ側は同じ名前の取得の排他を持つ（`cli_account._fetching`）。登録し直しの判定は、その排他を更新の証拠にしない。
 
     `settle` は登録の排他の中で前の世代の記録を片付ける呼び出し（`account_register.register` の `settle`）。
     """
