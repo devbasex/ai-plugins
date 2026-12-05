@@ -259,8 +259,9 @@ class _Flow:
         """単位を始め直さなくなったら、その時点で 1 回だけ `Ops.on_halt` を呼ぶ（`resume` が受けずに断る目印。停止を設定した
         経路ごとに呼び、次に再開のリクエストを読む時点を待たない）。`halted` は呼び手が補充や再開を止めると決めた `halted()` の
         値で、渡されたらそれを使う（読み直すと、その間に終わった単位で補充の判断と受け付けの判断が食い違う）。"""
-        stop = self.halted() if halted is None else halted
-        if not self.halt_noted and self.ops.resume_poll is not None and stop:
+        if self.halt_noted or self.ops.resume_poll is None:
+            return
+        if self.halted() if halted is None else halted:
             self.halt_noted = True
             self.ops.on_halt()
 
