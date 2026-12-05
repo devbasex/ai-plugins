@@ -350,7 +350,7 @@ def test_5215_too_old_claude_is_refused_before_fetching_usage(tmp_path, monkeypa
 
 def test_5215_a_stop_during_the_version_check_is_handled_before_fetching_usage(tmp_path, monkeypatch):
     register(tmp_path, "work1")
-    # 確かめを待つ間に `ndf relay stop --all` が停止ファイルを置いた形（置き場は子の環境のラッパーの保存先）
+    # 確かめを待つ間に `ndf relay stop --all` が停止ファイルを置いた形（保存先は子の環境のラッパーのディレクトリ）
     put = lambda name, argv0, env, cwd: stop_signal.location_stop(Path(env[identity.env_name("relay-dir")]))  # noqa: E731
     monkeypatch.setattr(cli_floor, "require", put)
     fake = FakeFresh(work1=ok("work1", 10.0))
