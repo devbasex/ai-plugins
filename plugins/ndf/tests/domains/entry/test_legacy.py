@@ -846,6 +846,22 @@ def test_receipt_is_not_read_when_no_link_is_at_the_entry_points(home, env, monk
     assert calls == []
 
 
+def test_link_replaced_by_a_launcher_while_reading_the_receipt_is_not_a_uv_link(home, env, monkeypatch):
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.parent.mkdir(parents=True)
+    uv_link(home, ndf)
+    real = legacy._read_receipt
+
+    def replace_while_reading(tool_dir):
+        got = real(tool_dir)
+        ndf.unlink()
+        ndf.write_text('#!/bin/sh\nexec python3 "$HOME/.claude/ndf/relay.py" run "$@"\n', encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(legacy, "_read_receipt", replace_while_reading)
+    assert not legacy._Sweep(env, "status", frozenset(), tools(home)).uv_link(ndf)
+
+
 def test_uv_link_in_sweep_inspects_the_link_once(home, env, monkeypatch):
     ndf = home / ".local" / "bin" / "ndf"
     ndf.parent.mkdir(parents=True)

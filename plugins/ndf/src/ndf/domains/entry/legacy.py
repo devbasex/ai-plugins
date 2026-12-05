@@ -488,15 +488,17 @@ class _Sweep:
         self._running: bool | None = None
 
     def uv_link(self, path: Path) -> bool:
-        """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。置き場の `ndf-cli` を指すリンクでなければ記録を読まない。"""
+        """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。置き場の `ndf-cli` を指すリンクでなければ記録を読まない。
+
+        記録を初めて読むときは、読み終えた後にリンク先を取り直して判定する。読む前に取ったリンク先を使うと、読む間に同じパスへ
+        置かれたランチャー（`relay.py` を呼ぶもの）を uv のリンクとして飛ばし、その呼び先を消してしまう。"""
         if self.tool_dir is None:
             return False
-        target = _uv_target(path, self.tool_dir)
-        if target is None:
-            return False
         if not self._entries_read:
+            if _uv_target(path, self.tool_dir) is None:
+                return False
             self._entries, self._entries_read = uv_entrypoints(self.tool_dir), True
-        return self._entries is not None and _uv_recorded(path, target, self.tool_dir / UV_TOOL, self._entries)
+        return is_uv_link(path, self.tool_dir, self._entries)
 
     def running(self) -> bool:
         """10.x のラッパーが動いているか。消すと決めかけた 10.x の行があるときだけ、1 回だけ調べる。"""
