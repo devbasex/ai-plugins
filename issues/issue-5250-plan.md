@@ -1,6 +1,6 @@
 # #5250: 大きな版上げで止まったラッパーの 1 行が、元の引数を保つ起動し直しの経路を名指す
 
-受け入れ条件のハッシュ値: #5250=f0561c15a9c8
+受け入れ条件のハッシュ値: #5250=ac1c635ec4bb
 
 ## 関連リンク
 - 課題: #5250
@@ -12,10 +12,10 @@
 ## タスク分解
 
 ### Task 1: 大きな版上げの停止の 1 行を、ラッパーの種類と止まった時点で出し分ける
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper.py`（`MAJOR_CHANGED_LINE`・`AGAIN_RUN`・新設の大きな版上げの文の定数・新設の `Wrapper._again`・`_spin_line`・`_before_start`・`_stop_if_major_changed`・`_stop_for_major`・新設の `Wrapper._resume_hint`・`_on_spin`・`_first_start`・`_on_switch`・`_relaunch`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_launch.py`
-- **変更内容:** 設計書の「詳細設計」。1 行の後半を、ラッパーの種類と止まった時点（最初の子の前・次の会話への切り替え・同じ会話の起動し直し）で出し分ける。名前つきのラッパーは、どの時点でも、起動を頼んだ側が元の引数を持つ `spawn` を打った場所で打ち直す（名前の指定は `--` より前、置き換えの指定は外す。元の引数が無ければ打たない。計画のレーンは計画の再開の手順）。端末のラッパーは同じ引数での打ち直しで、最初の子の後は最初の会話だけの引数（最初の入力・会話の指定・claude の会話の表示名）を外し、切り替えなら `ndf-next` のブロックの中身を起動した claude へ貼り、同じ会話なら `--resume` を claude の引数の先頭に置く（利用者が渡した会話の指定の値は写さない）。引継ぎを頼む途中で止まっても同じ文で、新しいラッパーが引継ぎを頼み直す。再起動ループの停止の端末向けの文も同じ規則にし、子が終わった後の停止理由にも入れる。出し分けは同じ関数で行う。CLI・リレーハブ・状態ファイルには何も足さない
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper.py`（`MAJOR_CHANGED_LINE`・`AGAIN_RUN`・新設の大きな版上げの文の定数・新設の `Wrapper._again`・`_spin_line`・`_before_start`・`_stop_if_major_changed`・`_stop_for_major`・新設の `Wrapper._resume_hint`・`_first_start`・`_on_switch`・`_relaunch`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_launch.py`
+- **変更内容:** 設計書の「詳細設計」。1 行の後半を、ラッパーの種類と止まった時点（最初の子の前・次の会話への切り替え・同じ会話の起動し直し）で出し分ける。名前つきのラッパーは、どの時点でも、起動を頼んだ側が元の引数を持つ `spawn` を打った場所で打ち直す（名前の指定は `ndf relay spawn` の直後、置き換えの指定は外し、名前をほかの作業が使ったかもしれなければ別の名前。元の引数が無ければ打たない。計画のレーンは計画の再開の手順）。端末のラッパーは同じ引数での打ち直しで、最初の子の後は最初の会話だけの引数（最初の入力・会話の指定。claude の会話の表示名は別の会話を開くときだけ）を外し、切り替えなら `ndf-next` のブロックの中身を起動した claude へ貼り、同じ会話なら `--resume` を claude の引数の先頭に置く（利用者が渡した会話の指定の値は写さない）。引継ぎを頼む途中で止まっても同じ文で、新しいラッパーが引継ぎを頼み直す。再起動ループの停止で子が動いている間に出す端末向けの文も同じ規則にする（子が終わった後の停止理由は変えない）。出し分けは同じ関数で行う。CLI・リレーハブ・状態ファイルには何も足さない
 - **満たす受け入れ条件:** 1〜10。権限の制限を保つこと・最初の子の前の最初の入力と名前・役割・計画を失わないこと（端末のラッパーは 1 行の案内と利用者の打ち直しで保つ。設計書の「人へ残す判断」）
-- **進め方:** 設計書の「テスト設計」の 5 行のテストを先に置いて落とす（`test_the_spin_line_names_a_command_that_exists` は端末の場合の期待値を直す）→ 1 行の出し分けと `relay.md`（載せる例は CLI の解析へ通して確かめる）→ 全体テストと静的解析
+- **進め方:** 設計書の「テスト設計」の 5 行のテストを先に置いて落とす（`test_the_spin_line_names_a_command_that_exists` は端末の場合の期待値を直す）→ 1 行の出し分けと `relay.md`（載せる例は CLI の実際のエントリポイント `cli._parse` と `claude_args.parse` へ通して確かめる）→ 全体テストと静的解析
 
 ## レビューの単位
 
