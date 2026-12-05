@@ -220,7 +220,7 @@ def test_new_ndf_sh_that_inherits_an_acl_on_macos_is_not_published(devbase, monk
 def test_mac_tmp_acl_free_reads_the_plus_of_the_temporary_file(tmp_path, monkeypatch):
     # r8-2: 一時ファイルそのものの `ls -lde` の権限の欄で、受け継いだ ACL（`+`）を見る（子のプロセスは起動しない）
     tmp = str(tmp_path / ".ndf.sh.x.tmp")
-    for mode, want in (("-rw-------", True), ("-rw-------+", False), ("odd", False)):
+    for mode, want in (("-rw-------", True), ("-rw-------+", False), ("odd", None)):
         body = f"{mode} 1 u  staff  10 Dec  1 10:00 {tmp}\n"
         monkeypatch.setattr(places.subprocess, "run", lambda argv, b=body, **k: subprocess.CompletedProcess(argv, 0, b, ""))
         assert REAL_TMP_ACL(tmp) is want, mode
@@ -382,3 +382,73 @@ def test_recheck_reports_busy_uv_lock(box, monkeypatch):
     with pytest.raises(entry_cli.Stop) as stop:
         entry_cli.recheck_uv(place, before)
     assert "使用中" in str(stop.value)
+
+
+def test_group_writable_ndf_sh_is_not_registered(plain, capsys):
+    # r9-1: オーナーが自分で ACL が無くても、グループかほかの利用者が書き込める ndf.sh は起動ファイルから読ませない
+    home, _ = plain
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    bashrc.write_text("export A=1\n")
+    sh.chmod(0o664)
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    assert places.rc_line(sh) not in bashrc.read_text()
+    assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH_WRITABLE} in last_result(capsys)["out"]["items"]
+
+
+@pytest.mark.parametrize("line_left", [True, False])
+def test_same_ndf_sh_on_macos_checks_acl_only_when_a_line_is_added(plain, monkeypatch, capsys, no_mac_ls, line_left):
+    # r9-2・r9-5: macOS で中身が同じ ndf.sh は、起動ファイルへ 1 行を足すと決めた読み取りのときだけ ACL を確かめ、だめなら足さない
+    home, _ = plain
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    if not line_left:
+        bashrc.write_text("export A=1\n")
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: no_mac_ls["acl"].append(real) or False)
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    items = last_result(capsys)["out"]["items"]
+    if line_left:
+        assert no_mac_ls["acl"] == [] and any(i["path"] == str(sh) and i["action"] == "placed" for i in items)
+    else:
+        assert no_mac_ls["acl"] == [sh] and places.rc_line(sh) not in bashrc.read_text()
+        assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in items
+
+
+def test_ndf_sh_check_that_fails_with_oserror_keeps_it(plain, monkeypatch, capsys):
+    # r9-3: 同じ中身の ndf.sh でも、確かめる途中の OSError（一時的に見えない）は例外で止めず kept で返す
+    home, _ = plain
+    entry_cli.main(["install"])
+
+    def gone(real, seen):
+        raise FileNotFoundError(str(real))
+
+    monkeypatch.setattr(places, "_acl_free", gone)
+    capsys.readouterr()
+    assert entry_cli.main(["install"]) == 0
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in last_result(capsys)["out"]["items"]
+
+
+def test_new_ndf_sh_whose_acl_cannot_be_checked_does_not_suggest_removing_acls(devbase, monkeypatch, capsys):
+    # r9-6: 確かめられなかったときは、ACL を外す案内でなく、確かめられなかったことを出す
+    rc, _ = devbase
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: None)
+    entry_cli.main(["install"])
+    item = {"path": str(rc / "ndf.sh"), "action": "kept", "reason": places.KEEP_NEW_SH_UNKNOWN}
+    assert not (rc / "ndf.sh").exists() and item in last_result(capsys)["out"]["items"]
+
+
+def test_preview_of_a_new_ndf_sh_says_the_acl_is_checked_when_placing(devbase, capsys):
+    # r9-4: 一時ファイルを作るまで決まらない条件は、予告の項目と表示の最後の注記で「置く時に確かめる」と示す
+    rc, _ = devbase
+    assert entry_cli.main(["install", "--dry-run"]) == 0
+    got = last_result(capsys)
+    item = next(i for i in got["out"]["items"] if i["path"] == str(rc / "ndf.sh"))
+    assert item["action"] == "placed" and item["reason"].endswith(places.NEW_SH_PENDING)
+    assert entry_cli.UNLINK_NOTE in got["err"]

@@ -48,8 +48,14 @@ MAC_LS = "/bin/ls"
 PY_NAME = re.compile(r"[0-9a-f]{32}")
 KEEP_RC = "所有者か ACL を保ったまま置き換えられない。`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 行を手で消す"
 KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
-# 新しく置く ndf.sh が、置く先の継承の ACL を受け継ぎうるときの理由（ACL で許された人が書き換えられる）
-KEEP_NEW_SH = "置く ndf.sh が置く先のディレクトリの ACL を受け継ぐ（か確かめられない）ので置かない。その ACL を外してから打ち直す"
+# 既存の ndf.sh を、グループかほかの利用者が書き込めるとき（書き換えた内容が利用者の権限で動く）
+KEEP_SH_WRITABLE = "グループかほかの利用者が書き込めるので、起動ファイルから読ませない。chmod go-w で書き込みを外してから打ち直す"
+# 新しく置く ndf.sh の一時ファイルが、置く先の ACL を受け継いだとき（ACL で許された人が書き換えられる）
+KEEP_NEW_SH = "置く ndf.sh が置く先のディレクトリの ACL を受け継いだので置かない。その ACL の用途を確かめ、外してよい場合だけ外して打ち直す"
+# 受け継いだかを確かめられなかったとき（ACL があるとは限らないので、外す案内をしない）
+KEEP_NEW_SH_UNKNOWN = "置く ndf.sh が ACL を受け継いだかを確かめられなかった（ls -lde を起動できない・出力の形が違う）ので置かない。ACL は変えずに原因を確かめてから打ち直す"
+# 変える前の表示で、新しく置く ndf.sh に添える注記（一時ファイルを作るまで ACL を確かめられない）
+NEW_SH_PENDING = "。置く時に一時ファイルが ACL を受け継いでいれば置かず kept になる"
 # 読んだ後に別のもの（エディタの保存など）に置き換わったファイルを残す理由
 CHANGED = "読んだ後に書き換わったので残す。打ち直す"
 FUNCTION_LINES = (
@@ -529,45 +535,71 @@ def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
     return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
-def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen], register: bool = False) -> Leftover:
-    """`ndf.sh` を置く。既にあれば所有者が自分で ACL が無いときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。
+def _sh_usable(place: Place, acl_seen: dict[Path, AclSeen], check_acl: bool) -> str | None:
+    """既存の `ndf.sh` を起動ファイルから読ませてよいか。だめなら `kept` の理由、よければ None。
 
-    判定のときに読んだ実体を、一時のファイルへ書き終えた後、置き換える直前に確かめ直し、違えば残す。無いと判定したときは
-    既存の名前を上書きしない公開で置き、その間に現れたファイルを残す。今の中身が置く中身と同じなら何も書かない。
-    ACL は、置き直しでは rc と同じ `_acl_free`、新しく置くときは作った一時ファイルを公開の前に `_new_sh_guard` で確かめる。
-    `register` は、呼び手がこの後に起動ファイルへ新しく 1 行を足すか（足すなら、同じ中身でも ACL を確かめる）。
+    オーナーが自分で、グループとほかの利用者に書き込みの権限が無く、`check_acl` なら ACL も無いこと。確かめる途中の
+    `OSError`（エディタの保存などで一時的に見えない）は、確かめられないものとして `kept` にする。
+    """
+    try:
+        st = os.lstat(place.rc_file)
+        if st.st_uid != os.geteuid():
+            return KEEP_SH
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return KEEP_SH_WRITABLE
+        if check_acl and not _acl_free(place.rc_file, acl_seen):
+            return KEEP_SH
+    except OSError:
+        return KEEP_SH
+    return None
+
+
+def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Leftover, bool]:
+    """`ndf.sh` を置き、その結果と、macOS で ACL を確かめずに残したか（同じ中身のとき）を返す。
+
+    既にあれば `_sh_usable` を満たすときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。今の中身が置く
+    中身と同じなら書き換えない。このとき ACL は Linux ならプロセス内で見て、macOS では見ずに真を返し、起動ファイルへ
+    新しく 1 行を足すと決めたときだけ呼び手が確かめる（`_add_lines`）。判定のときに読んだ実体は、置き換える直前に確かめ直す。
+    無いと判定したときは既存の名前を上書きしない公開で置き、作った一時ファイルの ACL を公開の前に `_new_sh_guard` で確かめる。
     """
     state, diff, got = _sh_judge(place)
     if state in ("unmarked", "edited"):
-        return _sh_kept(place.rc_file, state, diff)
+        return _sh_kept(place.rc_file, state, diff), False
     body = rc_body(place.bin_dir, claude)
     done = Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
-    if got is not None and got.data == body.encode("utf-8"):
-        # 置く中身と同じなので書き換えない。起動ファイルから読ませてよいか（オーナーと ACL）は別に確かめる。ACL は Linux なら
-        # プロセス内で見る。macOS では、起動ファイルへ新しく 1 行を足すとき（`register`）だけ /bin/ls で見る
-        owned = os.lstat(place.rc_file).st_uid == os.geteuid()
-        acl_ok = _acl_free(place.rc_file, acl_seen) if register or hasattr(os, "listxattr") else True
-        return done if owned and acl_ok else Leftover(place.rc_file, "kept", KEEP_SH)
-    if state == "ours" and (os.lstat(place.rc_file).st_uid != os.geteuid() or not _acl_free(place.rc_file, acl_seen)):
-        return Leftover(place.rc_file, "kept", KEEP_SH)
-    if apply:
-        same = None if got is None else (lambda: _same_as_read(place.rc_file, got.ident))
-        try:
-            # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
-            write_keeping_owner(
-                place.rc_file,
-                body,
-                before_write=_inherited_acl_guard if got is not None else _new_sh_guard,
-                before_replace=same,
-                exclusive=got is None,
-            )
-        except (Changed, FileExistsError):
-            return Leftover(place.rc_file, "kept", CHANGED)
-        except InheritedAcl:
-            return Leftover(place.rc_file, "kept", KEEP_NEW_SH if got is None else KEEP_SH)
-        except OSError:
-            return Leftover(place.rc_file, "kept", KEEP_SH)
-    return done
+    linux = hasattr(os, "listxattr")
+    if got is not None:
+        same = got.data == body.encode("utf-8")
+        why = _sh_usable(place, acl_seen, check_acl=linux or not same)
+        if why is not None:
+            return Leftover(place.rc_file, "kept", why), False
+        if same:
+            return done, not linux
+    if not apply:
+        return (done if got is not None else done._replace(reason=done.reason + NEW_SH_PENDING)), False
+    try:
+        # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
+        write_keeping_owner(
+            place.rc_file,
+            body,
+            before_write=_inherited_acl_guard if got is not None else _new_sh_guard,
+            before_replace=None if got is None else (lambda: _same_as_read(place.rc_file, got.ident)),
+            exclusive=got is None,
+        )
+    except (Changed, FileExistsError):
+        return Leftover(place.rc_file, "kept", CHANGED), False
+    except AclUnknown:
+        return Leftover(place.rc_file, "kept", KEEP_NEW_SH_UNKNOWN), False
+    except InheritedAcl:
+        return Leftover(place.rc_file, "kept", KEEP_NEW_SH if got is None else KEEP_SH), False
+    except OSError:
+        return Leftover(place.rc_file, "kept", KEEP_SH), False
+    return done, False
+
+
+def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:
+    """`ndf.sh` を置く（起動ファイルに 1 行を足さない経路。devbase と、今のシェルが ndf.sh を読めないときの置き直し）。"""
+    return _put_sh(place, claude, apply, acl_seen)[0]
 
 
 def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
@@ -579,28 +611,38 @@ def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: d
     if not place.shell_rcs:
         # 今のシェルは ndf.sh を読めない。前の導入が置いた NDF の ndf.sh だけを今回の指定で置き直す
         return [_place_sh(place, claude, apply, acl_seen)] if ndf_sh_state(place)[0] == "ours" else []
-    line = rc_line(place.rc_file)
-    register = not all(_has_line(Path(os.path.realpath(rc)), line) for rc in place.shell_rcs)
-    sh = _place_sh(place, claude, apply, acl_seen, register)
+    sh, acl_pending = _put_sh(place, claude, apply, acl_seen)
     if sh.action != "placed":
         return [sh]
-    return [sh, *_add_lines(place, apply)]
+    verify = (lambda: _sh_usable(place, acl_seen, check_acl=True)) if acl_pending else None
+    return _add_lines(place, apply, sh, verify)
 
 
-def _has_line(real: Path, line: str) -> bool:
-    """起動ファイルの実体に `line` の行が既にあるか（読めなければ無いものとする）。"""
-    text = read_text(real)
-    return text is not None and line in text.splitlines()
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
+    """起動ファイルに 1 行を足す。各起動ファイルはこのステップで 1 回だけ読み、その本文で足すかを決めて、同じ本文で追記する。
 
-
-def _add_lines(place: Place, apply: bool) -> list[Leftover]:
+    `verify` があれば（macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたときだけ呼び、だめなら
+    どれにも足さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
+    """
     line = rc_line(place.rc_file)
-    edits = _rc_edits(place)
-    out = []
+    out: list[Leftover] = []
+    plan: list[tuple[Path, str | None]] = []
     for rc in place.shell_rcs:
         real = Path(os.path.realpath(rc))
         try:
-            got = _append_rc_line(real, line, apply)
+            text = real.read_text(encoding="utf-8", errors="replace") if real.exists() else None
+        except OSError as exc:
+            out.append(Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}"))
+            continue
+        plan.append((real, text))
+    adding = [real for real, text in plan if text is None or line not in text.splitlines()]
+    why = verify() if verify is not None and adding else None
+    if why is not None:
+        return [Leftover(sh.path, "kept", why)]
+    edits = _rc_edits(place)
+    for real, text in plan:
+        try:
+            got = _append_rc_line(real, line, apply, text)
         except OSError as exc:
             out.append(Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}"))
             continue
@@ -609,13 +651,13 @@ def _add_lines(place: Place, apply: bool) -> list[Leftover]:
         out.append(Leftover(real, "placed", f"足す 1 行: {line}"))
     if apply:
         _save_edits(place, edits)
-    return out
+    return [sh, *out]
 
 
-def _append_rc_line(real: Path, line: str, apply: bool) -> bool | None:
-    """実体の末尾へ 1 行を足す。足したら作ったか（新しいファイルか）を、既にあれば None を返す。"""
-    created = not real.exists()
-    text = "" if created else real.read_text(encoding="utf-8", errors="replace")
+def _append_rc_line(real: Path, line: str, apply: bool, read: str | None) -> bool | None:
+    """実体の末尾へ 1 行を足す。`read` はこのステップで読んだ本文（無いファイルは None）。足したら作ったかを、既にあれば None を返す。"""
+    created = read is None
+    text = "" if read is None else read
     if line in text.splitlines():
         return None
     if apply:
@@ -709,6 +751,10 @@ class InheritedAcl(PermissionError):
     """置き換えの一時ファイルが、親ディレクトリのデフォルト ACL を受け継いだ。"""
 
 
+class AclUnknown(PermissionError):
+    """置き換えの一時ファイルが ACL を受け継いだかを確かめられなかった（`ls` を起動できない・出力の形が違う）。"""
+
+
 def _inherited_acl_guard(fd: int, tmp: str = "") -> None:
     """Linux: 一時ファイルがアクセス ACL を受け継いでいれば、本文を書く前に止める。"""
     if hasattr(os, "listxattr") and ACL_XATTR in os.listxattr(fd):
@@ -760,11 +806,16 @@ def mac_acl_free(real: Path) -> bool:
     return files[0].split()[0][10:11] != "+" and not any("file_inherit" in row for row in blocks[parents[0]])
 
 
-def mac_tmp_acl_free(tmp: str) -> bool:
-    """macOS の `/bin/ls -lde <tmp>` の 1 回の出力で、作った一時ファイルが ACL を受け継いでいないか（権限の欄の 11 文字目が `+` でない）。"""
+def mac_tmp_acl_free(tmp: str) -> bool | None:
+    """macOS の `/bin/ls -lde <tmp>` の 1 回の出力で、作った一時ファイルが ACL を受け継いでいないか（権限の欄の 11 文字目が `+` でない）。
+
+    受け継いでいれば偽、確かめられない（起動できない・出力の形が違う）なら None。
+    """
     blocks = _mac_ls([Path(tmp)])
     heads = [] if blocks is None else [h for h in blocks if h.endswith(f" {tmp}")]
-    return len(heads) == 1 and len(heads[0].split()[0]) >= 10 and heads[0].split()[0][10:11] != "+"
+    if len(heads) != 1 or len(heads[0].split()[0]) < 10:
+        return None
+    return heads[0].split()[0][10:11] != "+"
 
 
 def _new_sh_guard(fd: int, tmp: str) -> None:
@@ -774,5 +825,10 @@ def _new_sh_guard(fd: int, tmp: str) -> None:
     置く先がリンクの先のディレクトリでも、ディレクトリにだけ継承する ACL でも、確かめた後に ACL が変わっても、実際の結果で決まる。
     """
     _inherited_acl_guard(fd, tmp)
-    if not hasattr(os, "listxattr") and not mac_tmp_acl_free(tmp):
+    if hasattr(os, "listxattr"):
+        return
+    free = mac_tmp_acl_free(tmp)
+    if free is None:
+        raise AclUnknown("置く ndf.sh の一時ファイルが ACL を受け継いだかを確かめられない")
+    if not free:
         raise InheritedAcl("置く ndf.sh の一時ファイルが ACL を受け継いだ")
