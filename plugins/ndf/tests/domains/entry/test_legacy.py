@@ -815,3 +815,32 @@ def test_receipt_is_read_once_per_sweep(home, env, monkeypatch):
     monkeypatch.setattr(legacy, "_read_receipt", lambda tool_dir: calls.append(tool_dir) or real(tool_dir))
     legacy.sweep(env, "status", tool_dir=tools(home))
     assert len(calls) == 1
+
+
+def test_receipt_with_a_broken_entry_is_not_used_and_an_empty_one_is(home):
+    env_dir = tools(home) / "ndf-cli"
+    put(env_dir / "uv-receipt.toml", '[tool]\nentrypoints = [{ install-path = "/x/ndf" }]\n')
+    assert legacy.uv_entrypoints(tools(home)) is None
+    put(env_dir / "uv-receipt.toml", "[tool]\nentrypoints = []\n")
+    assert legacy.uv_entrypoints(tools(home)).items == ()
+
+
+def test_receipt_read_before_the_tool_env_was_replaced_is_not_used(home):
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.parent.mkdir(parents=True)
+    uv_link(home, ndf)
+    entries = legacy.uv_entrypoints(tools(home))
+    assert legacy.is_uv_link(ndf, tools(home), entries)
+    (tools(home) / "ndf-cli").rename(tools(home) / "old")
+    (tools(home) / "ndf-cli").symlink_to(tools(home) / "old")
+    assert not legacy.is_uv_link(ndf, tools(home), entries)
+
+
+def test_receipt_is_not_read_when_no_link_is_at_the_entry_points(home, env, monkeypatch):
+    entries(home)
+    calls = []
+    real = legacy._read_receipt
+    monkeypatch.setattr(legacy, "_read_receipt", lambda tool_dir: calls.append(tool_dir) or real(tool_dir))
+    legacy.sweep(env, "status", tool_dir=tools(home))
+    legacy.sweep(env, "plan", tool_dir=tools(home))
+    assert calls == []

@@ -258,16 +258,22 @@ def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
         os.close(fd)
 
 
-# 導入記録の `[tool] entrypoints` の (name, install-path) の並び
-Entrypoints = tuple[tuple[str, str], ...]
+class Entrypoints(NamedTuple):
+    """導入記録の `[tool] entrypoints` の (name, install-path) の並びと、記録を読んだ `ndf-cli` のディレクトリの実体
+    （デバイス番号と inode 番号）。照合のときにディレクトリが置き換わっていれば、この記録は使わない。"""
+
+    items: tuple[tuple[str, str], ...]
+    env: tuple[int, int]
 
 
 def uv_entrypoints(tool_dir: Path | None) -> Entrypoints | None:
-    """`<tool_dir>/ndf-cli/uv-receipt.toml` の `[tool] entrypoints` の (name, install-path)。読めない・形が違うときは None。
+    """`<tool_dir>/ndf-cli/uv-receipt.toml` の `[tool] entrypoints` の (name, install-path)。読めない・形が違うときと、
+    `name` か `install-path` が文字列でない項目が 1 件でもあるとき（壊れた記録）は None。項目が 0 件の記録は空の並びを返す。
     1 回の判定（予告・起動直前・片付け）ごとに 1 回だけ読み、リンクの照合（`is_uv_link`）に渡す。"""
-    read = None if tool_dir is None else _read_receipt(Path(tool_dir))
-    if read is None:
+    got = None if tool_dir is None else _read_receipt(Path(tool_dir))
+    if got is None:
         return None
+    read, env = got
     try:
         receipt = tomllib.loads(read.data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めなければ uv のリンクと見なさず残す側へ倒す
@@ -276,11 +282,9 @@ def uv_entrypoints(tool_dir: Path | None) -> Entrypoints | None:
     points = tool.get("entrypoints") if isinstance(tool, dict) else None
     if not isinstance(points, list):
         return None
-    return tuple(
-        (point["name"], point["install-path"])
-        for point in points
-        if isinstance(point, dict) and isinstance(point.get("name"), str) and isinstance(point.get("install-path"), str)
-    )
+    if not all(isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("install-path"), str) for p in points):
+        return None
+    return Entrypoints(tuple((point["name"], point["install-path"]) for point in points), env)
 
 
 def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -> bool:
@@ -289,7 +293,8 @@ def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -
     リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録の項目
     （`entries`。`uv_entrypoints` で読んだもの）に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ
     真。`tool_dir` か `entries` が None・置き場の外の `ndf-cli` を指すリンク・導入の後に同じ環境の別の実行ファイルへ張り替えた
-    リンクは、利用者が置いたものとして残す側へ回す。導入記録は読まない（呼び出し側が 1 回だけ読んで渡す）。
+    リンクと、記録を読んだ後に `ndf-cli` のディレクトリが置き換わった（別の環境・リンクになった）ときは、利用者が置いたものとして
+    残す側へ回す。導入記録は読まない（呼び出し側が 1 回だけ読んで渡す）。
     """
     if tool_dir is None or entries is None or not path.is_symlink():
         return False
@@ -297,15 +302,24 @@ def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -
     env = Path(tool_dir) / UV_TOOL
     if target.parent.name != "bin" or os.path.realpath(target.parent.parent) != os.path.realpath(env):
         return False
+    try:
+        now = os.lstat(env)
+    except OSError:  # noqa: NDF401 ファイル: 環境が無くなっていれば記録は使えないので、利用者のリンクとして残す側へ倒す
+        return False
+    # 記録を読んだ後に `ndf-cli` が別の環境（リンクを含む）へ置き換わっていれば、読んだ記録で照合しない
+    if not stat.S_ISDIR(now.st_mode) or (now.st_dev, now.st_ino) != entries.env:
+        return False
     here = os.path.realpath(path.parent)
     return any(
-        name == target.name and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here for name, placed in entries
+        name == target.name and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here
+        for name, placed in entries.items
     )
 
 
-def _read_receipt(tool_dir: Path) -> _Read | None:
+def _read_receipt(tool_dir: Path) -> tuple[_Read, tuple[int, int]] | None:
     """`<tool_dir>/ndf-cli/uv-receipt.toml` を、`ndf-cli` と導入記録のどちらもリンクをたどらずに開いて読む。`tool_dir` は呼び出し元が
-    確かめた置き場なのでそのまま開く。`ndf-cli` がリンク・導入記録がリンクか通常のファイルでないときは None（開いた先を読まない）。"""
+    確かめた置き場なのでそのまま開く。`ndf-cli` がリンク・導入記録がリンクか通常のファイルでないときは None（開いた先を読まない）。
+    読めたら、中身と、開いた `ndf-cli` のディレクトリの (デバイス番号, inode 番号) を返す。"""
     try:
         top = os.open(tool_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
     except OSError:  # noqa: NDF401 ファイル: 置き場を開けなければ uv のリンクと見なさず残す側へ倒す
@@ -317,9 +331,13 @@ def _read_receipt(tool_dir: Path) -> _Read | None:
     finally:
         os.close(top)
     try:
-        return _read_regular(UV_RECEIPT, dir_fd=env)
+        read = _read_regular(UV_RECEIPT, dir_fd=env)
+        st = os.fstat(env)
+    except OSError:  # noqa: NDF401 ファイル: 環境の実体を確かめられなければ uv のリンクと見なさず残す側へ倒す
+        return None
     finally:
         os.close(env)
+    return None if read is None else (read, (st.st_dev, st.st_ino))
 
 
 def _legacy_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bool, str, tuple[int, ...] | None]:
@@ -435,8 +453,9 @@ class _Sweep:
         self.environ = environ
         self.mode = mode
         self.tool_dir = tool_dir
-        # uv の導入記録は 1 回の片付けで 1 回だけ読む
-        self.entries = uv_entrypoints(tool_dir)
+        # uv の導入記録は、照合するリンクを最初に見つけたときに 1 回だけ読み、同じ片付けの中で使い回す
+        self._entries: Entrypoints | None = None
+        self._entries_read = False
         self.replaced = {p.resolve() for p in replaced} | set(replaced)
         self.out: list[Leftover] = []
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
@@ -453,6 +472,14 @@ class _Sweep:
         # 置き直されたと知らせた上流のパス（`kept` の行を 1 回だけ出す）
         self.restored: set[Path] = set()
         self._running: bool | None = None
+
+    def uv_link(self, path: Path) -> bool:
+        """`is_uv_link` を、導入記録を片付けの中で 1 回だけ読む形で呼ぶ。リンクでないパスでは記録を読まない。"""
+        if self.tool_dir is None or not path.is_symlink():
+            return False
+        if not self._entries_read:
+            self._entries, self._entries_read = uv_entrypoints(self.tool_dir), True
+        return is_uv_link(path, self.tool_dir, self._entries)
 
     def running(self) -> bool:
         """10.x のラッパーが動いているか。消すと決めかけた 10.x の行があるときだけ、1 回だけ調べる。"""
@@ -503,7 +530,7 @@ class _Sweep:
     def status(self) -> list[Leftover]:
         for row in self.rows.values():
             for _, path in self.places(row):
-                if _exists(path) and not is_uv_link(path, self.tool_dir, self.entries):
+                if _exists(path) and not self.uv_link(path):
                     self.add(path, "leftover", f"古いエントリポイント（{row['name']}）が残っている")
         return self.out
 
@@ -588,7 +615,7 @@ class _Sweep:
             return True
         if not _exists(path):
             return True
-        return row["where"] == "bin" and is_uv_link(path, self.tool_dir, self.entries)
+        return row["where"] == "bin" and self.uv_link(path)
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行（`shellrc`）は同じ所と本文が指す所、
