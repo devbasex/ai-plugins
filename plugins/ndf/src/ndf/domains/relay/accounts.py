@@ -606,7 +606,7 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[
     if isinstance(auth, str):
         return NOT_LOCAL if auth == NOT_LOCAL else "token"
     o = auth[0].get("claudeAiOauth")
-    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
+    if not isinstance(o, dict) or not account_files.filled(o.get("accessToken")):
         return "token"
     return dict(o)
 
@@ -939,7 +939,7 @@ def _refresh_end(f: _Fetch, begun: _Begun, got: str, new: Optional[dict[str, Any
 
 def _replaced(o: Any, at: float) -> tuple[str, Optional[dict[str, Any]]]:
     """POST の間に替わった認証ファイルのトークン。期限内なら `fresh`、そうでなければ `changed`（応答を当てない）。"""
-    if isinstance(o, dict) and isinstance(o.get("accessToken"), str) and o["accessToken"] and _live(o, at):
+    if isinstance(o, dict) and account_files.filled(o.get("accessToken")) and _live(o, at):
         return "fresh", dict(o)
     return "changed", None
 

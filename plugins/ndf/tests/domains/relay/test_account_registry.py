@@ -430,6 +430,17 @@ def test_r1_8_relogin_moves_a_legacy_config_to_backups(tmp_path):
     assert not reg.load(store, "work1").needs_relogin
 
 
+def test_relogin_moves_a_left_pending_refresh_to_backups(tmp_path):
+    """照合できずに残った保留の更新は、登録し直しで消さずに backups/ へ移る（新しい登録の確かめを止めない）。"""
+    store, again = _registered_then_staged(tmp_path)
+    final = store / "work1"
+    (final / reg.PENDING_FILE).write_text('{"generation": "broken"}')
+    account_register.register(store, "work1", again, reg.Identity("b@example.com", "", ""), 7.0)
+    assert not (final / reg.PENDING_FILE).exists()
+    assert (final / reg.BACKUPS_DIR / f"{reg.PENDING_FILE}.7").read_text() == '{"generation": "broken"}'
+    assert not reg.load(store, "work1").needs_relogin
+
+
 def test_r2_2_relogin_keeps_an_existing_backup_of_the_same_name(tmp_path):
     """同じ秒の名前のバックアップが既にあっても上書きせず、両方の中身が backups/ に残る。"""
     store, again = _registered_then_staged(tmp_path)

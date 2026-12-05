@@ -245,15 +245,16 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
         {"claudeAiOauth": {"accessToken": " ", "refreshToken": NEW_REFRESH, "expiresAt": 1}},  # 送れないアクセストークン
         {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}},  # 期限が無い
         {"claudeAiOauth": {"accessToken": NEW_ACCESS, "expiresAt": 1}},  # リフレッシュトークンが無い
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH, "expiresAt": 10**400}},  # 期限が浮動小数へ直せない
     ],
 )
-def test_an_unverifiable_pending_refresh_is_left_and_the_account_continues(tmp_path, broken):
-    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`unchecked` で返す（呼び手は今の認証ファイルで続ける）。"""
+def test_an_unverifiable_pending_refresh_is_left_and_the_credentials_are_not_used(tmp_path, broken):
+    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`kept` で返す（呼び手は今の認証ファイルで更新しない）。"""
     w = _world(tmp_path)
     body = {"generation": "g1", "base": account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": NEW_OAUTH} | broken
     _json(w["acc"] / reg.PENDING_FILE, body)
     before = _stamp(w["acc"] / reg.CRED_FILE)
-    assert ad.apply_pending("g1", _local(w)) == "unchecked"
+    assert ad.apply_pending("g1", _local(w)) == "kept"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and (w["acc"] / reg.PENDING_FILE).is_file()
 
 
