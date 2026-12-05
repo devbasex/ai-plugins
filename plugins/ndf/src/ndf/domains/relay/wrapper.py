@@ -227,6 +227,7 @@ class Section:
     # キーの子の最初の払い出しを見届けるまで子の端末へ送らずに保留する入力（None は保留しない）と、見届けたか（別冊の「最初の払い出しまで送らない」）
     held: Optional[list[bytes]] = None
     paid: bool = False
+    unsent: bool = False  # 保留した入力を子の端末へ書き切れなかったか（預かりの本文を消さずに貼り方を出す。PR 5269 の r4-5）
     replied: bool = False  # この子が応答を 1 つ返したか（返したら `Wrapper.tried` を空にする。決定 6）
     # キーの子の起動の後の設定の変更の検出（`_drift`）: 次に比べるスタンプ（None は未確かめ）と、同じ名前の登録し直しで止めたか
     drift_stamps: Optional[dict[str, Optional[tuple]]] = None

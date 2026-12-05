@@ -50,16 +50,20 @@ AGAIN_RUN = (
     "会話は claude の記録に残っている。続けるときは、" + _TYPE_AGAIN
 )
 # 預かった引継ぎ文を、打ち直したラッパーが起動した claude へ渡さなかったときの 1 行（`{path}` は預かりの本文のファイル）。
-# 送り先の一致を確かめられなかったとき（DEPOSIT_HELD）と、API キーの子が最初の払い出しの前に止まったとき（DEPOSIT_UNSENT）に出す。
-# 貼り終えたら利用者がファイルを消す。消した預かりは、残りの記録を NDF が片付ける（Value 6）
-_DEPOSIT_PASTE = "{path} の block の中身を claude に貼る。貼り終えたら {path} を消す（残りの記録は NDF が片付ける）"
+# 送り先の一致を確かめられなかったとき（DEPOSIT_HELD）と、API キーの子が最初の払い出しの前か、本文を書き切る前に止まったとき
+# （DEPOSIT_UNSENT）に出す。貼り終えたら利用者がファイルを消す。消した預かりは、残りの記録を NDF が片付ける（Value 6）
+_DEPOSIT_DONE = "貼り終えたら {path} を消す（残りの記録は NDF が片付ける）"
 DEPOSIT_HELD = (
     "ndf-relay: 送り先が止まる前と同じだと確かめられないので、預かった ndf-next のブロックを送らなかった。"
-    "起動した claude の送り先（アカウント）を確かめ、続けると決めたら、" + _DEPOSIT_PASTE
+    "起動した claude の送り先（アカウント）を確かめ、続けると決めたら、{path} の block の中身を claude に貼る。" + _DEPOSIT_DONE
 )
+# 止まった子には貼れず、同じ値の打ち直しも起動済みとして断られるので、貼れる会話をどこで開くかまで出す（PR 5269 の r4-8）
 DEPOSIT_UNSENT = (
-    "ndf-relay: 預かった ndf-next のブロックを、claude が入力を受け付ける前に止まったので送らなかった。"
-    "続けると決めたら、開いた claude の送り先（アカウント）を確かめてから、" + _DEPOSIT_PASTE
+    "ndf-relay: 預かった ndf-next のブロックを渡し切る前に claude が止まったので、ブロックは届いていない。"
+    "本文は {path} に残る。同じ値で打ち直しても起動済みとして断られる。"
+    "このラッパーが別の claude を起動したら、その送り先（アカウント）を確かめてから block の中身を貼る。"
+    "シェルに戻ったら、元の作業ディレクトリで、起動したときと同じ権限の設定を付けて新しい会話を開き、"
+    "その送り先を確かめてから block の中身を貼る。" + _DEPOSIT_DONE
 )
 # 打ち直しの受け取りを「起動の途中」と書けないときの停止理由（書けないまま起動すると、途中で終わったときに同じ値で会話を 2 つ開きうる）
 DEPOSIT_UNMARKED = (
@@ -168,7 +172,7 @@ class AgainSteps:
             again_ticket.mark_delivered(self.s.state_dir, dep.ticket)
 
     def _deposit_settle(self, ending: bool = False) -> None:
-        """保留した本文を子へ渡せたかを見届ける。渡せたら本文を消し、渡せずに保留を捨てたか終わったら貼り方を出す。"""
+        """保留した本文を子へ渡せたかを見届ける。書き切れたら本文を消し、書き切れない・保留を捨てた・終わったら貼り方を出す。"""
         if self.deposit_wait is None:
             return
         dep, sec = self.deposit_wait
@@ -176,7 +180,7 @@ class AgainSteps:
         if same and sec.held is not None and not ending:
             return  # まだ最初の払い出しを待っている
         self.deposit_wait = None
-        if same and sec.held is None and not sec.must_end:
+        if same and sec.held is None and not sec.must_end and not sec.unsent:
             self._deposit_delivered(dep)
         else:
             self._say(DEPOSIT_UNSENT.format(path=dep.path))

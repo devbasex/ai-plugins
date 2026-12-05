@@ -280,21 +280,33 @@ def test_an_unreadable_claim_is_not_overwritten(monkeypatch, capsys, last_result
     assert code == causes.exit_code("config_broken") and s is None and claim.read_text(encoding="utf-8") == "{broken"
 
 
-def test_a_launch_cut_short_after_the_child_opened_is_not_taken_again(monkeypatch):
-    # PR 5269 の r3-4: 起動の途中で終わった受け取りは、子の起動の記録があれば起動済みとして断る。無ければ取り直す
+def test_a_launch_cut_short_is_not_taken_again_and_names_the_block(monkeypatch, capsys, last_result):
+    # PR 5269 の r4-4: 起動の途中で終わった受け取りは、子の起動の記録が無くても取り直さない（記録は書けなくても会話を止めず、
+    # 起動から記録までにも間がある）。確かめ方と本文の場所を出し、記録は書き換えない
     _deposit()
-    launch = "a" * 32
-    record = {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "state": again_ticket.LAUNCHING, "launch": launch}
+    record = {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "state": again_ticket.LAUNCHING, "launch": "a" * 32}
     again_ticket._write(again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE, record)
     monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
-    busy = registry.wrapper_dir(_state(), "w1") / f"{signals.BUSY_PREFIX}{launch}.json"
-    busy.parent.mkdir(parents=True, exist_ok=True)
-    busy.write_text("{}", encoding="utf-8")
-    assert again_ticket.claim(_state(), U1, "w2", str(Path.cwd()), time.time()) == again_ticket.Taken("w1")
-    assert _claim()["state"] == again_ticket.STARTED
-    again_ticket._write(again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE, record)
-    busy.unlink()
-    assert isinstance(again_ticket.claim(_state(), U1, "w2", str(Path.cwd()), time.time()), again_ticket.Deposit)
+    assert again_ticket.claim(_state(), U1, "w2", str(Path.cwd()), time.time()) == again_ticket.Unsure("w1")
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    got = last_result(capsys.readouterr().out)
+    block = again_ticket.root(_state()) / U1 / again_ticket.BLOCK_FILE
+    assert code == causes.exit_code("refused") and s is None and str(block) in got["cause"]["detail"]
+    assert _claim() == record and block.exists()
+
+
+def test_an_expired_value_left_with_only_the_users_files_is_refused(monkeypatch, capsys, last_result):
+    # PR 5269 の r4-1: 片付けが利用者のファイルのためにディレクトリを残しても、本文も有効な受け取りも無い期限切れの値は断る
+    old = again_ticket.new_ticket(time.time() - 10**9)
+    d = again_ticket.root(_state()) / old
+    d.mkdir(parents=True)
+    (d / "memo.txt").write_text("mine", encoding="utf-8")
+    capsys.readouterr()
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", old)})
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("refused") and s is None and got["cause"]["detail"] == cli.AGAIN_EXPIRED
+    assert not (d / again_ticket.CLAIM_FILE).exists()
 
 
 def test_prune_removes_only_owned_files_of_finished_expired_deposits():
@@ -309,6 +321,28 @@ def test_prune_removes_only_owned_files_of_finished_expired_deposits():
     assert (again_ticket.root(state) / mine / "memo.txt").exists()
     assert not (again_ticket.root(state) / mine / again_ticket.CLAIM_FILE).exists()
     assert (again_ticket.root(state) / fresh / again_ticket.CLAIM_FILE).exists()
+
+
+def test_prune_skips_links_held_locks_and_live_claims_but_clears_abandoned_ones(tmp_path, monkeypatch):
+    # PR 5269 の r4-2・r4-3・r4-7: 受け取りと同じ錠を取れない預かり・受け取った起動が居る預かり・リンクは片付けない。
+    # 本文が無く、受け取った起動が居ない受け取りは片付ける
+    state, now = _state(), time.time()
+    base = again_ticket.root(state)
+    dead, live, locked, link = (again_ticket.new_ticket(now - 10**9) for _ in range(4))
+    for ticket, pid in ((dead, 2**22 + 7), (live, os.getpid()), (locked, 2**22 + 7)):
+        row = {"ticket": ticket, "taken_by": "w1", "pid": pid, "state": again_ticket.TAKEN}
+        again_ticket._write(base / ticket / again_ticket.CLAIM_FILE, row)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / again_ticket.CLAIM_FILE).write_text("{}", encoding="utf-8")
+    (base / link).symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: pid == os.getpid())
+    with signals.held(base / locked / again_ticket._LOCK, 0) as got:
+        assert got
+        again_ticket.prune(state, now)
+    assert not (base / dead).exists()
+    assert (base / live / again_ticket.CLAIM_FILE).exists() and (base / locked / again_ticket.CLAIM_FILE).exists()
+    assert (outside / again_ticket.CLAIM_FILE).exists() and (base / link).is_symlink()
 
 
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES], ids=["prompt-option", "no-dashes"])

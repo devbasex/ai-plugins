@@ -340,3 +340,26 @@ def test_a_switch_that_cannot_deposit_keeps_the_next_block(tmp_path, monkeypatch
     kept = w.dir / signals.NEXT_FILE
     assert kept.exists() and json.loads(kept.read_text(encoding="utf-8"))["block"] == "/goal 次"
     assert str(kept) in ended.reason and wrapper.MAJOR_AGAIN_PASTE not in ended.reason
+
+
+class _Pty:
+    """書けるバイト数を順に返す擬似端末（None は子が止まった EIO）。"""
+
+    def __init__(self, sizes):
+        self.sizes, self.got = list(sizes), b""
+
+    def write(self, data):
+        n = self.sizes.pop(0)
+        if n is None:
+            raise OSError(5, "Input/output error")
+        self.got += data[:n]
+        return n
+
+
+def test_held_input_is_written_whole_or_reported_unsent():
+    # PR 5269 の r4-5: 部分的に書けた残りは書き足し、払い出しの直後に子が止まって書けなければ偽（預かりを消さずに貼り方を出す）
+    whole = _Pty([3, 100, 100])
+    assert wrapper.Wrapper._type_all(whole, [b"hello", b"!"]) and whole.got == b"hello!"
+    cut = _Pty([2, None])
+    assert not wrapper.Wrapper._type_all(cut, [b"hello"]) and cut.got == b"he"
+    assert not wrapper.Wrapper._type_all(_Pty([0]), [b"x"])

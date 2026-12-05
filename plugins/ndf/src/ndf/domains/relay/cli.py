@@ -106,6 +106,14 @@ AGAIN_NO_DEPOSIT = (
     "パスが出ていれば、そのファイルの block の中身を貼る。出ていなければ、止まった会話の最後の ndf-next のブロックを会話の記録から貼る"
 )
 AGAIN_TAKEN = "この打ち直しの値では、ラッパー {by} が既に起動したか起動している途中である。新しく起動しない。その端末で続ける"
+# 受け取った起動が claude を起動している途中で終わり、会話が始まったかを確かめられないとき（PR 5269 の r4-4）。
+# 起動の記録が無いことを「始まっていない」と取り違えると、同じ引継ぎで会話を 2 つ開く
+AGAIN_UNSURE = (
+    "この打ち直しの値では、ラッパー {by} が claude を起動している途中で終わったので、会話が始まったかを確かめられない。"
+    "会話を 2 つ開かないよう、起動しない。claude の会話の一覧（claude --resume）で、引継ぎを受け取った会話が始まっていればそれを続ける。"
+    "始まっていなければ、元の作業ディレクトリで、起動したときと同じ権限の設定を付けて新しい会話を開き、送り先（アカウント）を"
+    "確かめてから {path} の block の中身を貼る。貼り終えたら {path} を消す"
+)
 AGAIN_BUSY = "打ち直しの値の預かりを、ほかの起動が受け取っている途中で読めなかった。起動しない。少し待ってから同じ値で打ち直す"
 # 預けたときと違う作業ディレクトリで打ち直したとき（別の作業の会話へ引継ぎを渡さない。受け取りも書かない。PR 5269 の r3-2）
 AGAIN_ELSEWHERE = (
@@ -501,8 +509,8 @@ def _take_deposit(state_dir: Path, got: Optional[again.Again], name: str, cwd: P
     """`new:<ID>` の打ち直しなら預かりを `name` で受け取る（#5250）。受け取れなければ作った状態ディレクトリを消し、止まった終了コード。
 
     `new:<ID>` でなければ None。同じ値で既に起動していれば起動せずに止まる（同じ止まりから会話を 2 つ開かない）。
-    錠を取れない・預けたときと作業ディレクトリ `cwd` が違う・期限を過ぎた・記録を読めないときも止まる。本文が無ければ
-    本文の無い預かりとして起動を続ける（`AGAIN_NO_DEPOSIT` を出す）。
+    子を起動している途中で終わった受け取り・錠を取れない・預けたときと作業ディレクトリ `cwd` が違う・期限を過ぎた・記録を読めない
+    ときも止まる。本文が無ければ本文の無い預かりとして起動を続ける（`AGAIN_NO_DEPOSIT` を出す）。
     """
     if got is None or got.kind != "new" or got.session is None:
         return None
@@ -520,6 +528,9 @@ def _take_deposit(state_dir: Path, got: Optional[again.Again], name: str, cwd: P
         return result.emit(result.stopped(TOOL, "refused", AGAIN_EXPIRED))
     if isinstance(took, again_ticket.Elsewhere):
         return result.emit(result.stopped(TOOL, "refused", AGAIN_ELSEWHERE.format(cwd=took.cwd or AGAIN_ELSEWHERE_UNKNOWN)))
+    if isinstance(took, again_ticket.Unsure):
+        path = again_ticket.root(state_dir) / got.session / again_ticket.BLOCK_FILE
+        return result.emit(result.stopped(TOOL, "refused", AGAIN_UNSURE.format(by=took.by, path=path)))
     if isinstance(took, again_ticket.Unreadable):
         detail = AGAIN_UNREADABLE.format(why=took.why, path=again_ticket.root(state_dir) / got.session)
         return result.emit(result.stopped(TOOL, "config_broken", detail))
