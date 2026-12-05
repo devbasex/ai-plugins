@@ -52,6 +52,8 @@ KEEP_RC = "所有者か ACL を保ったまま置き換えられない。" + _DR
 KEEP_RC_LINKED = "ハードリンクでほかの名前と中身を共有していて、置き換えるとリンクが切れる。" + _DROP_BY_HAND
 # 追記する起動ファイルが、起動ファイルの候補の外の名前ともハードリンクで実体を共有しているとき（表示に出ない名前の中身も変わる）
 KEEP_RC_HIDDEN_LINK = "起動ファイルの候補の外の名前ともハードリンクで中身を共有しているので足さない。共有先を確かめ、次の 1 行を手で足す"
+# 変える前の表示で足すと示さなかった起動ファイルか共有先が、表示の後に足す先になったとき（表示の範囲を超えて変えない）
+KEEP_RC_UNSHOWN = "変える前の表示の後に、足す先か共有する名前が変わったので足さない。打ち直して表示を確かめるか、次の 1 行を手で足す"
 KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
 # 既存の ndf.sh を、グループかほかの利用者が書き込めるとき（書き換えた内容が利用者の権限で動く）
 KEEP_SH_WRITABLE = "グループかほかの利用者が書き込めるので、起動ファイルから読ませない。chmod go-w で書き込みを外してから打ち直す"
@@ -633,8 +635,14 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
     return _put_sh(place, claude, apply, acl_seen)[0]
 
 
-def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
-    """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。"""
+def write_rc(
+    place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: frozenset[Path] | None = None
+) -> list[Leftover]:
+    """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。
+
+    `shown` は変える前の表示で `placed`（足す）と示したパスの集まり。渡すと、足す先の実体と同じ実体を指す名前のどれかが
+    その中に無いとき（表示では `kept` か候補の外だった）は足さない（`_add_lines`）。
+    """
     if place.devbase:
         return [_place_sh(place, claude, apply, acl_seen)]
     if not claude and on_path:
@@ -646,7 +654,7 @@ def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: d
     if sh.action != "placed":
         return [sh]
     verify = None if pending is None else (lambda: _sh_usable(place, acl_seen, check_acl=True, ident=pending, reuse=True))
-    return _add_lines(place, apply, sh, verify)
+    return _add_lines(place, apply, sh, verify, shown)
 
 
 def _has_rc_line(data: bytes, line: str) -> bool:
@@ -682,15 +690,21 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
     return unreadable, [p for p in plan if p not in hidden]
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: frozenset[Path] | None = None) -> list[Leftover]:
     """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
 
     同じ実体を指す起動ファイルは 1 回だけ追記し、ほかの名前も同じ `action` で結果に出す（`_rc_plan`）。`verify` があれば
     （macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたか、読めずに手で足す案内を出すときだけ呼び、
     だめならどれにも足さず案内も出さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
+    `shown` があれば、足す先の実体を指す名前が 1 つでも表示で足すと示していないとき、その実体には足さず手で足す案内を出す。
     """
     line = rc_line(place.rc_file)
     unreadable, plan = _rc_plan(place, line)
+    if shown is not None:
+        unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown]
+        for real, _, aliases in unshown:
+            unreadable += [Leftover(name, "kept", f"{KEEP_RC_UNSHOWN}: {line}") for name in (real, *aliases)]
+        plan = [p for p in plan if p not in unshown]
     adding = [real for real, got, _ in plan if got is None or not _has_rc_line(got.data, line)]
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:

@@ -396,7 +396,9 @@ class _Work:
         if self.place.devbase and not places.claim_dir(self.place):
             raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
         self.uv_install(snap)
-        rc = places.write_rc(self.place, claude, on_path, True, self.acl)
+        # 表示で足すと示した起動ファイルにだけ足す（uv の処理中に共有先が変わっても、表示の範囲を超えて追記しない）
+        shown = frozenset(item.path for item in rc if item.action == "placed")
+        rc = places.write_rc(self.place, claude, on_path, True, self.acl, shown)
         self.fish_warning(rc, claude, on_path)
         swept = legacy.sweep(self.environ, "apply", replaced, self.place.tool_dir)
         self.legacy_warning(swept)

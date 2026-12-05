@@ -567,6 +567,27 @@ def test_hardlinked_login_file_is_listed_with_the_line_it_gets(plain, capsys, dr
     assert bashrc.read_text().splitlines().count(line) == (0 if dry else 1)
 
 
+def test_login_file_kept_in_preview_stays_kept_when_hidden_link_goes_away(plain, monkeypatch, capsys):
+    # r14-1: 表示で kept とした起動ファイルは、uv の処理中に候補の外のリンクが外れても足さない（表示の範囲を超えない）
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    os.link(bashrc, home / ".bash_profile")
+    other = home / "other-shell-rc"
+    os.link(bashrc, other)
+    uv_install = entry_cli._Work.uv_install
+
+    def drop_other(self, snap):
+        uv_install(self, snap)
+        other.unlink()
+
+    monkeypatch.setattr(entry_cli._Work, "uv_install", drop_other)
+    entry_cli.main(["install"])
+    items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
+    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    assert items[str(bashrc)] == {"path": str(bashrc), "action": "kept", "reason": f"{places.KEEP_RC_UNSHOWN}: {line}"}
+    assert line not in bashrc.read_text().splitlines()
+
+
 def test_hardlinked_rc_keeps_its_link_through_install_and_uninstall(plain, capsys):
     # r12-2: 撤去は、ハードリンクで共有する起動ファイルを置き換えず（リンクが切れる）、手で消す案内を両方の名前に出す
     home, _ = plain
