@@ -770,3 +770,48 @@ def test_shellrc_saved_again_for_another_account_keeps_that_relay(home, env, mon
     monkeypatch.setattr(Path, "unlink", save_right_after)
     legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
     assert shellrc.read_text() == saved and other_relay.exists()
+
+
+def test_restored_shellrc_pointed_to_another_account_later_keeps_that_relay(home, env, monkeypatch):
+    b, c = home / "b", home / "c"
+    relay_b = put(b / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    relay_c = put(c / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    real_unlink = Path.unlink
+    real_lines = legacy.shipped_lines
+    judged = []
+
+    def restore_for_b(self, *a, **k):
+        got = real_unlink(self, *a, **k)
+        if self == shellrc:
+            shellrc.write_text(f'function claude {{ python3 {relay_b} run "$@"; }}\n', encoding="utf-8")
+        return got
+
+    def repoint_to_c(text, row_id, known):
+        if row_id == "relay-py":
+            judged.append(row_id)
+            if len(judged) == 2:
+                shellrc.write_text(f'function claude {{ python3 {relay_c} run "$@"; }}\n', encoding="utf-8")
+        return real_lines(text, row_id, known)
+
+    monkeypatch.setattr(Path, "unlink", restore_for_b)
+    monkeypatch.setattr(legacy, "shipped_lines", repoint_to_c)
+    legacy.sweep({**env, "CLAUDE_CONFIG_DIR": str(b), "NDF_SHARED_CONFIG_DIR": str(c)}, "apply")
+    assert relay_b.exists() and relay_c.exists()
+
+
+def test_brace_expansion_makes_the_called_relay_unknown():
+    assert legacy._script_words('python3 /accounts/{c,d}/ndf/relay.py run "$@"') is None
+    assert legacy._script_words('function claude { python3 /a/ndf/relay.py run "$@"; }') is not None
+
+
+def test_receipt_is_read_once_per_sweep(home, env, monkeypatch):
+    entries(home)
+    for name in ("ndf", "ndf-relay"):
+        (home / ".local" / "bin" / name).unlink()
+    uv_link(home, home / ".local" / "bin" / "ndf")
+    calls = []
+    real = legacy._read_receipt
+    monkeypatch.setattr(legacy, "_read_receipt", lambda tool_dir: calls.append(tool_dir) or real(tool_dir))
+    legacy.sweep(env, "status", tool_dir=tools(home))
+    assert len(calls) == 1

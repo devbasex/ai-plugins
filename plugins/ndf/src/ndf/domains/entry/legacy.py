@@ -258,39 +258,49 @@ def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
         os.close(fd)
 
 
-def is_uv_link(path: Path, tool_dir: Path | None) -> bool:
+# 導入記録の `[tool] entrypoints` の (name, install-path) の並び
+Entrypoints = tuple[tuple[str, str], ...]
+
+
+def uv_entrypoints(tool_dir: Path | None) -> Entrypoints | None:
+    """`<tool_dir>/ndf-cli/uv-receipt.toml` の `[tool] entrypoints` の (name, install-path)。読めない・形が違うときは None。
+    1 回の判定（予告・起動直前・片付け）ごとに 1 回だけ読み、リンクの照合（`is_uv_link`）に渡す。"""
+    read = None if tool_dir is None else _read_receipt(Path(tool_dir))
+    if read is None:
+        return None
+    try:
+        receipt = tomllib.loads(read.data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めなければ uv のリンクと見なさず残す側へ倒す
+        return None
+    tool = receipt.get("tool")
+    points = tool.get("entrypoints") if isinstance(tool, dict) else None
+    if not isinstance(points, list):
+        return None
+    return tuple(
+        (point["name"], point["install-path"])
+        for point in points
+        if isinstance(point, dict) and isinstance(point.get("name"), str) and isinstance(point.get("install-path"), str)
+    )
+
+
+def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -> bool:
     """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
 
-    リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録（リンクでない
-    通常のファイル）の `[tool] entrypoints` に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ真。
-    導入記録は `tool_dir` から組んだパスでだけ開き、リンク先からは組まない。`tool_dir` が None・置き場の外の `ndf-cli` を指すリンク・
-    `ndf-cli` 自体がリンク・導入の後に同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
+    リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録の項目
+    （`entries`。`uv_entrypoints` で読んだもの）に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ
+    真。`tool_dir` か `entries` が None・置き場の外の `ndf-cli` を指すリンク・導入の後に同じ環境の別の実行ファイルへ張り替えた
+    リンクは、利用者が置いたものとして残す側へ回す。導入記録は読まない（呼び出し側が 1 回だけ読んで渡す）。
     """
-    if tool_dir is None or not path.is_symlink():
+    if tool_dir is None or entries is None or not path.is_symlink():
         return False
     target = Path(os.path.join(path.parent, os.readlink(path)))
     env = Path(tool_dir) / UV_TOOL
     if target.parent.name != "bin" or os.path.realpath(target.parent.parent) != os.path.realpath(env):
         return False
-    read = _read_receipt(Path(tool_dir))
-    if read is None:
-        return False
-    try:
-        receipt = tomllib.loads(read.data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 記録が読めないリンクは uv のものと見なさず残す側へ倒す
-        return False
-    tool = receipt.get("tool")
-    points = tool.get("entrypoints") if isinstance(tool, dict) else None
-    if not isinstance(points, list):
-        return False
     here = os.path.realpath(path.parent)
-    for point in points:
-        if not isinstance(point, dict) or point.get("name") != target.name:
-            continue
-        placed = point.get("install-path")
-        if isinstance(placed, str) and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here:
-            return True
-    return False
+    return any(
+        name == target.name and Path(placed).name == path.name and os.path.realpath(Path(placed).parent) == here for name, placed in entries
+    )
 
 
 def _read_receipt(tool_dir: Path) -> _Read | None:
@@ -333,19 +343,21 @@ def _script_words(text: str) -> set[str] | None:
     """シェルの本文のコメントを除いた語（引用とエスケープを外した形）。シェルと同じく、引用の外で語の先頭にある `#` から行末までを
     コメントとして読み飛ばし（末尾のバックスラッシュも含む）、語の途中の `#`（`/b#alt`・`/b\\ #alt`）は語の一部とする。コメントの中は
     調べない。シェルと同じに分けられないときは None。引用が閉じない・行の継続（行末のバックスラッシュ）・引用の中の改行があるとき
-    である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。引用の外のブラケット（`accoun[t]`）を含む語は、
-    パス名の展開で値が決まり呼ぶ先を確定できないので、これも None。"""
+    である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。引用の外のブラケット（`accoun[t]`）か
+    ブレース（`/accounts/{c,d}/ndf/relay.py`）を含む語は、パス名の展開やブレース展開で値が決まり呼ぶ先を確定できないので、
+    これも None。単独の `{`・`}`（関数の本体の区切り）は語の中で組にならないので展開ではない。"""
     words: set[str] = set()
     word: list[str] = []
     started = False  # 語が始まったか（空の引用 `''` だけの語も 1 語）
     bracket = False  # 引用の外の `[` が今の語にあったか
+    brace = False  # 引用の外の `{` が今の語にあったか（`{c,d}`・`{1..3}` のブレース展開）
     i, n = 0, len(text)
     while i < n:
         c = text[i]
         if c in BLANKS or c in OPERATORS:
             if started:
                 words.add("".join(word))
-                word, started, bracket = [], False, False
+                word, started, bracket, brace = [], False, False, False
             i += 1
             continue
         if c == "#" and not started:
@@ -370,9 +382,10 @@ def _script_words(text: str) -> set[str] | None:
                 return None
             word.append(part)
         else:
-            if c == "]" and bracket:
+            if (c == "]" and bracket) or (c == "}" and brace):
                 return None
             bracket = bracket or c == "["
+            brace = brace or c == "{"
             word.append(c)
             i += 1
     if started:
@@ -422,6 +435,8 @@ class _Sweep:
         self.environ = environ
         self.mode = mode
         self.tool_dir = tool_dir
+        # uv の導入記録は 1 回の片付けで 1 回だけ読む
+        self.entries = uv_entrypoints(tool_dir)
         self.replaced = {p.resolve() for p in replaced} | set(replaced)
         self.out: list[Leftover] = []
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
@@ -435,6 +450,8 @@ class _Sweep:
         self.removed: set[Path] = set()
         # `apply` で消した上流の (行, 設定ディレクトリ, パス)。下流を判定する前に置き直されていないかを見る
         self.gone: list[tuple[dict[str, Any], Path | None, Path]] = []
+        # 置き直されたと知らせた上流のパス（`kept` の行を 1 回だけ出す）
+        self.restored: set[Path] = set()
         self._running: bool | None = None
 
     def running(self) -> bool:
@@ -486,7 +503,7 @@ class _Sweep:
     def status(self) -> list[Leftover]:
         for row in self.rows.values():
             for _, path in self.places(row):
-                if _exists(path) and not is_uv_link(path, self.tool_dir):
+                if _exists(path) and not is_uv_link(path, self.tool_dir, self.entries):
                     self.add(path, "leftover", f"古いエントリポイント（{row['name']}）が残っている")
         return self.out
 
@@ -552,12 +569,15 @@ class _Sweep:
 
     def recheck_gone(self, rid: str) -> None:
         """消した上流のうち、表の `with` をたどると `rid` に届くものだけについて、同じパスに新しいファイルが置かれていたら、
-        利用者のものとして `kept` を出し、それが読む・呼ぶ先を残す。届かない上流（ほかの行だけを読むもの）は確かめない。"""
-        for entry in list(self.gone):
+        利用者のものとして `kept` を出し、それが読む・呼ぶ先を残す。届かない上流（ほかの行だけを読むもの）は確かめない。
+        置き直されたファイルは、残りの下流を処理し終えるまで追い続け、確かめるたびに本文から呼ぶ先を決め直す（見つけた後に
+        別のアカウントへ向け直されても、その先を残す）。"""
+        for entry in self.gone:
             row, directory, path = entry
             if rid in _downstream(self.rows, row["id"]) and _exists(path):
-                self.gone.remove(entry)
-                self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
+                if path not in self.restored:
+                    self.restored.add(path)
+                    self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
                 self.keep_downstream(row, directory, path)
 
     def not_legacy(self, row: dict[str, Any], path: Path) -> bool:
@@ -568,7 +588,7 @@ class _Sweep:
             return True
         if not _exists(path):
             return True
-        return row["where"] == "bin" and is_uv_link(path, self.tool_dir)
+        return row["where"] == "bin" and is_uv_link(path, self.tool_dir, self.entries)
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行（`shellrc`）は同じ所と本文が指す所、
