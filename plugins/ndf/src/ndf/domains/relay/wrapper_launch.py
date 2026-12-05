@@ -217,7 +217,7 @@ class LaunchSteps:
         child = {k: v for k, v in env.items() if k != REWAKE_ENV}
         return {**child, REWAKE_ENV: "1"} if on else child
 
-    def _too_old(self, env: Mapping[str, str]) -> Optional[Ended]:
+    def _refuse_old_claude(self, env: Mapping[str, str]) -> Optional[Ended]:
         """`env` で起動する Claude Code が下限より古ければ停止理由（`cli_floor.require`。確かめたバージョンは記録に残る）。"""
         try:
             cli_floor.require("claude", CLAUDE, env, self.s.cwd)

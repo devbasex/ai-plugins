@@ -115,6 +115,7 @@ GUARDS = {
     "refuse_old",  # adapters/cli_floor.py: 古ければ起動の箇所の例外へ直す
     "require_claude",  # relay/account_login.py: 古い claude を LoginError("precondition") に直す
     "precheck_claude",  # adapters/claude_precheck.py: 起動の直前の確かめ（recheck の後に require_claude）
+    "_refuse_old_claude",  # relay/wrapper_launch.py: 古い claude をラッパーの停止理由（precondition）に直す（#5215）
 }
 # 表の実行ファイルを起動するが比べを持たない関数と、その理由
 EXEMPT = {
