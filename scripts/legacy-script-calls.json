@@ -39,6 +39,10 @@
     {
       "name": "test_foo.py",
       "reason": "テストの書き方の例に書く利用者のリポジトリのテストのファイル"
+    },
+    {
+      "name": "ndf.sh",
+      "reason": "ndf self install が利用者の環境に置くシェルの設定（リポジトリに実体が無い）"
     }
   ]
 }

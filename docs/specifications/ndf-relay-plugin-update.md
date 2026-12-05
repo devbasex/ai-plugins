@@ -11,7 +11,7 @@
 | 何を読むか | 正本 |
 | --- | --- |
 | 利用者向けの案内（変更が効く時点・端末の 1 行への対処・`log.jsonl` の行の種類と `jq` の例） | `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」「落ちたときの続け方」「記録の読み方」 |
-| Claude Code の自動更新の止め方・戻し方と、ラッパーが自分で上げる経路をリリース後に確かめる手順 | 同じ文書の「自動更新を止めて、ラッパーが自分で上げる経路を確かめる」 |
+| Claude Code の自動更新の止め方・戻し方と、ラッパーが自分で上げる経路をリリース後に確かめる手順 | `plugins/ndf/skills/development-workflow/references/relay-auto-update.md` |
 | 更新の上限とロックの保存先 | `plugins/ndf/contracts/limits/` の `relay.plugin-update`、`plugins/ndf/contracts/domains/locations.json` の `relay-plugin-update` |
 | リレーハブの受付箱などの置き場所（`relay-hub-request` は `requests-v2/<id>.json`） | `plugins/ndf/contracts/domains/ndf-files.json` |
 | リレーハブ（`spawn`・`restart`・`ls`）の入出力 | [ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md)（10 系の `relay.py` の文書。11 系との違いはこの文書の「リレーハブは頼んだ側の導入で起動する」） |
@@ -402,7 +402,7 @@ sequenceDiagram
 - 過去のバージョンへ固定した利用者（取得元をタグへ固定・別名のマーケットプレイスで `ref` を指す。`docs/versioning-and-distribution.md` の「利用者が過去の版へ戻る」）は、マーケットプレイスの更新がその `ref` のまま読み直すので、固定したバージョンから動かない
 - ラッパーと hook のあいだのファイル（シグナルファイル・マーカー・`wrapper.json`）の形は、同じメジャーバージョンの中では古いラッパーが読める形のまま変える（キーを足すだけ）。読めない形へ変えるときはメジャーバージョンを上げる。更新の後は「起動したバージョンのラッパー」と「更新後のバージョンの hook」の組が毎回できるためである
 - 耐久ワークフローはレーンのラッパーを起動するたびに `claude plugin list --json` を 1 回打つ（2026-11-20 の記録で 0.7 秒）
-- ラッパーが自分で上げる経路を実物で確かめるには、確かめる人がリリースの前に自動の更新を止め、終わったら控えたとおりに戻す（手順は relay.md の「自動更新を止めて、ラッパーが自分で上げる経路を確かめる」）。止めないと自動の更新が先に上げ、記録は `outside` が真の行になる
+- ラッパーが自分で上げる経路を実物で確かめるには、確かめる人がリリースの前に自動の更新を止め、終わったら控えたとおりに戻す（手順は `plugins/ndf/skills/development-workflow/references/relay-auto-update.md`）。止めないと自動の更新が先に上げ、記録は `outside` が真の行になる
 - 成功したときの遅れは 1 回 5 秒ほど（新しいバージョンが無くてもマーケットプレイスの更新の 4 秒は毎回かかる）。最悪は、錠の待ち 120 秒・導入元を読む一覧 30 秒・2 つのコマンド 240 秒・起動先の確認の一覧 30 秒の 7 分で、その場合も止まらずに次のセグメントを起動する
 
 ### 未確認のまま残ること
