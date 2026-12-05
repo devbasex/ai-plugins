@@ -884,7 +884,12 @@ def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[Qu
 
 def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: int) -> tuple[bool, bool]:
     """追加時刻 `entry_at` の自分の項目を、根拠が `approval` と別の回答の外す側が外したか（結果が `removed` で、外れた項目の
-    追加時刻が同じ）と、結果の無い意図の記録があるか（外す側の応答を待っている）。"""
+    追加時刻が同じ）と、この項目を外しうる結果の無い意図の記録があるか（外す側の応答を待っている）。
+
+    待つ意図は、根拠が別の回答で、この項目を外しうるものに限る。この項目を確かめた意図と、確かめずに外す意図のうちこの項目の
+    結び付けより後のものに加え、別の項目を確かめた意図のうちこの項目の前の項目の結び付けより後のものも待つ（外す側の照会と
+    外す変更の間に項目が入れ替わると、意図の項目でなくこの項目が外れる）。この項目を実際に外した結果（`removed`）がすでに
+    あるときは待たない（応答を失った意図を、以後の離脱でいつまでも待たない）。"""
     intents = {i.comment_id: i for i in records.intents}
     closed = {r.intent for r in records.results}
     removed = any(
@@ -892,18 +897,35 @@ def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: i
         and intents[r.intent].basis != approval
         for r in records.results
     )  # fmt: skip
-    return removed, any(i.comment_id not in closed for i in records.intents)
+    # `entry_changed` の結果は、外さずに照会で読んだ今の項目の追加時刻を持つので、外した結果に数えない
+    settled = entry_at is not None and any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
+    bound = entry_binding(records, entry_at)
+    after = bound.comment_id if bound is not None else 0
+    # この項目より前の項目の、最も新しい結び付け（それより前の意図は、この項目が入る前に外す変更を送り終えている）
+    since = max((e.comment_id for e in records.entries if e.entry_at != entry_at and (bound is None or e.comment_id < after)), default=0)
+
+    def targets(i: QueueIntent) -> bool:
+        if i.entry_at is None:
+            return i.comment_id > after
+        return i.entry_at == entry_at or i.comment_id > since
+
+    pending = not settled and any(i.comment_id not in closed and i.basis != approval and targets(i) for i in records.intents)
+    return removed, pending
 
 
 class Recorded(NamedTuple):
-    """`dequeue_recorded` の結果。`recorded` は外す意図の記録を書けたか（書けなければ外された側は入れ直さない）。"""
+    """`dequeue_recorded` の結果。`recorded` は外す意図の記録を書けたか（書けなければ外された側は入れ直さない）、`result_recorded` は
+    外した結果の記録も書けたか（外された側が、実際に外れた項目を記録から読んで入れ直せるか）。"""
 
     dequeued: Dequeued
     recorded: bool
+    result_recorded: bool = False
 
 
-def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str]) -> Recorded:
-    """外す意図を記録してから PR をキューから外し（`hub.dequeue`）、外した結果を記録する。
+def dequeue_recorded(
+    hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str], keep: Optional[Callable[[str, str], bool]] = None
+) -> Recorded:
+    """外す意図を記録してから PR をキューから外し（`hub.dequeue`。`keep` はそのまま渡す）、外した結果を記録する。
 
     意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
     書かない。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
@@ -912,13 +934,15 @@ def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: O
         intent = publisher.comment(number, render_intent(entry_at, basis, why)).comment_id
     except GitHubError:  # 意図の記録を書けなくても、外す変更は送る
         intent = 0
-    got = hub.dequeue(number, entry_at)
+    got = hub.dequeue(number, entry_at) if keep is None else hub.dequeue(number, entry_at, keep)
+    written = False
     if intent > 0:
         try:
             publisher.comment(number, render_result(intent, got.result, got.entry_at))
+            written = True
         except GitHubError:  # noqa: S110 ネットワーク: 結果の記録を書けなければ、外された側は意図だけを見て入れ直さない
             pass
-    return Recorded(got, intent > 0)
+    return Recorded(got, intent > 0, written)
 
 
 class UserRejected(TrailError):

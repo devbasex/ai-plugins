@@ -44,7 +44,7 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read
+from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read, units_wait
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -54,8 +54,7 @@ from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopp
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
 DESIGN_SYNC_FILE = "design-sync.json"
-# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`_unit_file_and_env` が書く）のファイル
-PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
+# 単位の回の保存先の、単位の範囲の指示のファイル（`_unit_file_and_env` が書く）
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（CI の待ちと、その失敗からしか行かないもの。#4369 の決定 13）
 CI_STEPS = (
@@ -415,10 +414,10 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     watching = _watching(ctx, ports, hub)
     landing = _to_take_in(ctx, done, watching)
     order = units_flow.Order(found.units, frozenset(done) - landing.keys(), chained=not found.source)
-    ops = units_flow.Ops(
-        lambda u: _start_unit(ctx, u, branches[units_flow.key_of(u)], ports, watching.read), failed, _usage_limited, watching
-    )
-    flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
+    # 止まった単位の再開のリクエスト（`ndf progress resume`）は、単位を流す間だけ受ける（#5230）
+    with units_wait.Requests(ctx.work_dir / UNITS_DIR, branches).accepting() as requests:
+        ops = _unit_ops(ctx, branches, ports, watching, failed, requests)
+        flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
     items = dict(flowed.items)
     for unit in found.units:
         key = units_flow.key_of(unit)
@@ -427,7 +426,7 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     if flowed.failures or flowed.broken:
 
         def pr_of(unit: Unit) -> Optional[int]:
-            return _pr_number(
+            return units_flow.round_pr(
                 units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)], places.read_pair(ctx.sprint)).round_dir
             )
 
@@ -436,6 +435,25 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     landed = [(branches[k], pull) for k, pull in done.items()]
     landed += [(branches[k], pull) for k, pull in zip(flowed.items, flowed.pulls)]
     return _after_units(ctx, ordered, ports, lambda tip: units_flow.merged_pulls_of(hub, ctx.branch, landed, tip))
+
+
+def _unit_ops(
+    ctx: Context,
+    branches: Mapping[str, str],
+    ports: Ports,
+    watching: units_queue.Watching,
+    failed: Callable[[Unit, Exception], UnitsStopped],
+    requests: units_wait.Requests,
+) -> units_flow.Ops:
+    """単位の操作。止まった単位の再開のリクエスト（`ndf progress resume`）は、この起動が受けて既存の並列のスロットで始め直す
+    （#5230）。待つものが無くなったら受け付けを閉じてから最後に 1 回読む（`units_flow._Flow.last_call`）。前の起動へのリクエストは
+    保存先が違うので読まない（この起動は止まった単位をすべて始める）。"""
+
+    def start(unit: Unit) -> units_flow.Started:
+        return _start_unit(ctx, unit, branches[units_flow.key_of(unit)], ports, watching.read)
+
+    poll = units_wait.poll_seconds()
+    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, poll, requests.halt, requests.suspend, requests.reopen)
 
 
 def _to_take_in(
@@ -565,17 +583,17 @@ def _start_unit(
         try:
             report = merge_unit(ctx, branch, worktree, round_dir, ports)
         except units_flow.Queued as exc:
-            number = _pr_number(round_dir)
+            number = units_flow.round_pr(round_dir)
             assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
             exc.ticket = units_queue.Ticket(number, waiting_file, merge)
             raise
-        number = _pr_number(round_dir)
+        number = units_flow.round_pr(round_dir)
         assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
         return units_flow.unit_item(unit, number, "merged"), github_pulls.MergedPull(number, _merge_sha(report))
 
     def land(got: Optional[StageResult]) -> tuple[dict[str, Any], github_pulls.MergedPull]:
         if got is None:
-            number = _pr_number(round_dir)
+            number = units_flow.round_pr(round_dir)
             if number is None:
                 return merge()
             return units_flow.remerge(unit, units_queue.Ticket(number, waiting_file, merge), read, ports.clock)
@@ -625,11 +643,6 @@ def _merge_sha(report: Mapping[str, Any]) -> str:
 
 def _next_round(state: units_flow.RoundState) -> Path:
     return state.round_dir.parent / str(int(state.round_dir.name) + 1)
-
-
-def _pr_number(round_dir: Path) -> Optional[int]:
-    held = units_flow.saved_head(round_dir / PR_NUMBER_FILE)
-    return int(held) if held is not None and held.isdigit() else None
 
 
 def _ci_note(ctx: Context, report: Mapping[str, Any]) -> str:
@@ -857,7 +870,7 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
     head が最新でないか衝突で断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
     スプリントの作業場所はここでは進めない（進めるのは `advance` と `sprint_pr`）。
     """
-    number, reviewed = _pr_number(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
+    number, reviewed = units_flow.round_pr(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
     if number is None or not reviewed:
         raise UnitsStopped("precondition", f"回の保存先 {round_dir} に PR の番号かレビューした HEAD の記録が無いので、マージしない")
     argv = ndf_command(
