@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_dir, cli, key_helper, session_env
+from ndf.domains.relay import account_choice, account_effective, cli, key_helper, session_env
 from ndf.domains.relay import account_registry as reg
 from relay_children import make_settings, register
 
@@ -438,7 +438,7 @@ def test_i9_config_gate_of_a_nested_plan_refuses_without_a_row(tmp_path, monkeyp
 def test_i9_effective_env_keeps_the_gate_view_of_each_settings_file(tmp_path):
     # `Resolved.pins`: 読んだか探した設定ファイルごとに比べる範囲の SHA-256（無いファイルは空の object と同じ）
     _user_settings(tmp_path, {"env": {"ANTHROPIC_BASE_URL": "https://a.example.com", "BASH_DEFAULT_TIMEOUT_MS": "1"}, "model": "x"})
-    r = account_dir.effective_env({}, tmp_path / "claude", tmp_path, ["claude"], extra=account_dir.Extra(pin=True))
+    r = account_effective.effective_env({}, tmp_path / "claude", tmp_path, ["claude"], extra=account_effective.Extra(pin=True))
     user = str(tmp_path / "claude" / "settings.json")
     assert r.pins[user] == key_helper.view_sha({"env": {"ANTHROPIC_BASE_URL": "https://a.example.com"}})
     assert r.pins[str(tmp_path / ".claude" / "settings.json")] == key_helper.view_sha({})
@@ -447,13 +447,13 @@ def test_i9_effective_env_keeps_the_gate_view_of_each_settings_file(tmp_path):
 def test_i9_effective_env_makes_the_pins_only_for_a_key_child_check(tmp_path):
     # 固定の SHA-256 と一覧はキーの子の検証（`pin=True`）でだけ作る
     _user_settings(tmp_path, {"env": {"ANTHROPIC_BASE_URL": "https://a.example.com"}})
-    r = account_dir.effective_env({}, tmp_path / "claude", tmp_path, ["claude"])
+    r = account_effective.effective_env({}, tmp_path / "claude", tmp_path, ["claude"])
     assert r.pins == {} and r.dirs == {}
 
 
 def test_i9_the_pinned_listing_is_the_one_the_settings_were_read_from(tmp_path, monkeypatch):
     # 管理の設定のディレクトリは 1 回だけ列挙し、その一覧を固定する（別の列挙で読んでいないファイルを一覧に入れない）
-    d = account_dir.MANAGED_DIR
+    d = account_effective.MANAGED_DIR
     d.mkdir(parents=True)
     (d / "a.json").write_text("{}", encoding="utf-8")
     calls = []
@@ -464,7 +464,7 @@ def test_i9_the_pinned_listing_is_the_one_the_settings_were_read_from(tmp_path, 
         return real(path)
 
     monkeypatch.setattr(key_helper, "listing", listing)
-    r = account_dir.effective_env({}, tmp_path / "claude", tmp_path, ["claude"], extra=account_dir.Extra(pin=True))
+    r = account_effective.effective_env({}, tmp_path / "claude", tmp_path, ["claude"], extra=account_effective.Extra(pin=True))
     assert r.dirs == {str(d): ["a.json"]} and calls == [d]
 
 
@@ -504,7 +504,7 @@ def test_i9_config_gate_passes_a_managed_change_it_cannot_refuse(tmp_path, monke
     # 別冊の「拒めない変更」: 管理の設定の変更は Claude Code が拒ませないので、固定から外れても通し、gate の行を書かない
     # （検出は見回りと次の払い出しの helper の固定の確かめに残す）
     got, rec, tail = _launched(tmp_path, monkeypatch)
-    managed = account_dir.MANAGED_FILES[0]
+    managed = account_effective.MANAGED_FILES[0]
     managed.parent.mkdir(parents=True, exist_ok=True)
     managed.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "https://gw.example.com"}}), encoding="utf-8")
     assert _gate(monkeypatch, tail, {"source": "policy_settings", "file_path": str(managed)}) == 0

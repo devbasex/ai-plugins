@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf.domains.relay import account_effective
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
@@ -39,8 +40,8 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     etc = tmp_path / "etc" / "claude-code"
     etc.mkdir(parents=True)
-    monkeypatch.setattr(ad, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(ad, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
 
 
 def _read(path: Path):
@@ -249,22 +250,89 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
     ],
 )
 def test_an_unverifiable_pending_refresh_is_left_and_the_credentials_are_not_used(tmp_path, broken):
-    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`kept` で返す（呼び手は今の認証ファイルで更新しない）。"""
+    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`stuck` で返す（呼び手は今の認証ファイルで更新しない）。"""
     w = _world(tmp_path)
     body = {"generation": "g1", "base": account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": NEW_OAUTH} | broken
     _json(w["acc"] / reg.PENDING_FILE, body)
     before = _stamp(w["acc"] / reg.CRED_FILE)
-    assert ad.apply_pending("g1", _local(w)) == "kept"
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and (w["acc"] / reg.PENDING_FILE).is_file()
 
 
 def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_path):
-    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `kept` で返す。"""
+    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `stuck` で返す。"""
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
     _json(w["acc"] / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS}, "other": 1})
-    assert ad.apply_pending("g1", _local(w)) == "kept"
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
     assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_read(tmp_path):
+    """確かめた実体の認証ファイルの中身が読めなければ、待っても検証できないので保留を残して `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).write_text("not json", encoding="utf-8")
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_stuck_when_the_checked_directory_has_no_credentials(tmp_path):
+    """確かめた時点で認証ファイルが無ければ、実体の変化と分けて `stuck` で返す（保留は残す）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).unlink()
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は読めない権限のファイルも読める")
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_opened(tmp_path):
+    """確かめた実体の認証ファイルを開けない（読む権限が無い）なら、実体の変化と分けて `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).chmod(0)
+    try:
+        assert ad.apply_pending("g1", _local(w)) == "stuck"
+    finally:
+        (w["acc"] / reg.CRED_FILE).chmod(0o600)
+
+
+def test_a_pending_refresh_is_kept_when_the_credentials_appear_after_the_check(tmp_path):
+    """確かめた時点で無かった認証ファイルが後から現れたら、実体が変わったので今は当てない（`kept`）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    cred = (w["acc"] / reg.CRED_FILE).read_text()
+    (w["acc"] / reg.CRED_FILE).unlink()
+    local = _local(w)
+    (w["acc"] / reg.CRED_FILE).write_text(cred)
+    assert ad.apply_pending("g1", local) == "kept"
+
+
+def test_an_unverifiable_pending_refresh_under_a_replaced_directory_is_kept(tmp_path, monkeypatch):
+    """`stuck` のどの経路でも、確かめた後にディレクトリが差し替わっていれば `kept` にする（古い記述子の下の読めなさを根拠にしない）。"""
+    w = _world(tmp_path)
+    _json(w["acc"] / reg.PENDING_FILE, {"generation": "../g1"})  # 確かめられない保留
+    local = _local(w)
+    real = account_files._apply
+
+    def swapped(d, generation, fixed):
+        w["acc"].rename(tmp_path / "moved")
+        w["acc"].mkdir()
+        return real(d, generation, fixed)
+
+    monkeypatch.setattr(account_files, "_apply", swapped)
+    assert ad.apply_pending("g1", local) == "kept"
+
+
+def test_the_refresh_lock_is_released_in_the_directory_it_was_taken_in(tmp_path):
+    """更新の排他は取った実体の下で放す。持つ間にパスが差し替わっても、差し替え先で Claude Code が持つ排他を外さない。"""
+    w = _world(tmp_path)
+    with ad.refresh_lock(w["acc"]) as got:
+        assert got
+        w["acc"].rename(tmp_path / "moved")
+        (w["acc"] / ad.REFRESH_LOCK).mkdir(parents=True)  # 差し替え先で別の更新が持つ排他
+    assert (w["acc"] / ad.REFRESH_LOCK).is_dir() and not (tmp_path / "moved" / ad.REFRESH_LOCK).exists()
 
 
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
