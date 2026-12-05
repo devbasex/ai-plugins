@@ -102,11 +102,16 @@ def _remove_name(wd: worker_paths.WorkDir, name: str) -> None:
 
 
 def _entries(directory: Path) -> list[str]:
-    """ほかの利用者が名前を差し替えられない保存先 `directory` の直下の名前（無い・確かめられなければ空）。"""
+    """ほかの利用者が名前を差し替えられない保存先 `directory` の直下の名前（無い・確かめられなければ空）。`open_resolved` の
+    記述子は `O_PATH` で開くので一覧を読めない。その記述子から `.` を読み取りで開き直して読む（名前を解き直さない）。"""
     try:
         with worker_paths.open_resolved(directory) as wd:
             worker_paths.check_unshared(wd)
-            return sorted(os.listdir(wd.fd))
+            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+            try:
+                return sorted(os.listdir(fd))
+            finally:
+                os.close(fd)
     except (OSError, worker_paths.EntryError):  # 無いか確かめられない保存先は空として扱う
         return []
 
