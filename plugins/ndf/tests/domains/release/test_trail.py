@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ndf.adapters import ci
 from ndf.adapters.github import Authored, Viewer
 from ndf.core import merge_approval
 from ndf.domains.release import approval_decide, trail
@@ -926,7 +927,11 @@ def _bound_argv(hub: merge_hub.MergeHub, *extra: str) -> list[str]:
     return _merge_argv(*bound, *extra)
 
 
-REQUIRED_ARGS = ("--method", "squash", "--required", "pytest", "--required", "lint", "--budget", "3600")
+# マージ先の設定に ci.no_checks_seconds が無ければ、チェックの一覧が空のまま待つ上限は上限の設定の既定値まで解いて渡す
+REQUIRED_ARGS = (
+    "--method", "squash", "--required", "pytest", "--required", "lint", "--budget", "3600",
+    "--no-checks", repr(ci.no_checks_limit_of(None)),
+)  # fmt: skip
 
 
 def test_the_merge_command_carries_the_presented_values_and_the_merge_target_settings(monkeypatch, capsys, last_result, tmp_path) -> None:

@@ -147,7 +147,7 @@ def check_claimed_sections(f: MvvFacts) -> Optional[str]:
 
 
 def check_review_holds(f: MvvFacts) -> Optional[str]:
-    """検査 7: レビューの記録に保留（直っていないレッドライン・利用者の判断が要る見送り・読めない記録）が無い（#3959）。
+    """検査 7: レビューの記録に保留（利用者の判断が要る見送り・読めない記録）が無い（#3959）。
 
     保留の文（見送りの理由・指摘の本文・読めない原因）は出力の `holds` にだけ置き、ここでは件数の固定の文だけを返す。"""
     n = len(f.review_holds)

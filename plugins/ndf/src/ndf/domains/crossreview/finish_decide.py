@@ -4,15 +4,14 @@
   （設計のプランの `--findings`）も指摘の候補として同じ 3 つで扱い、どれにもならなかった件は欠け（gaps）に載せる
 - 未解決・扱わなかった足すべき内容・理由の無い見送りが 1 件でもあれば `incomplete`（gaps つき）で止まる。
   プランは `incomplete` のルートへ進み、gaps は承認資料の「未確認の点」になる
-- `stop_on_hold`（単位の経路。#4369 の決定 14）なら、人の判断を待つ指摘（直していない `redline` と、区分 `defer` が
-  `needs_user`・無い・知らない値の見送り）も欠け（`held_finding`）にして `incomplete` で止まる。ほかの停止は変えない
+- `stop_on_hold`（単位の経路。#4369 の決定 14）なら、人の判断を待つ指摘（区分 `defer` が `needs_user`・無い・知らない値の
+  見送り）も欠け（`held_finding`）にして `incomplete` で止まる。ほかの停止は変えない
 - 上限（`max_rounds`）・振動（`oscillating`）・途中の誤り（`errored`）で終わっても、欠けが 0 件なら ok で次の工程へ進み、そう決めた理由を
   decisions に残す（conductor が手で review を飛ばさない）。1 ラウンドも終わらずに誤りで終わったら `work_stopped`。
   最後のラウンドが誤りで終わった（`Review.stop` が `work_stopped`。責了の条件がそろわない）ら、欠けが 0 件でも `work_stopped`
 - 収束の妨げにならない重さ（`minor`・`nit`。`criteria_decide.blocking`）の未解決の指摘は欠けにしない（#3941）
 - 線引きで直さずに残した指摘（`parked`）は、欠けにも未解決の件数にも入れない（#3780）
-- 必ず人の承認が要る操作に当たる指摘（`redline`）は、どの欠けにもせず、件数を要約に載せる。ほかの、プロジェクト MVV の項目に
-  反する指摘（`mvv`）と、NDF が機械で確かめて作った指摘（`by_ndf`。MVV の根拠の記述の誤り）の未解決は、欠けの種類を分ける。
+- プロジェクト MVV の項目に反する指摘（`mvv`）と、NDF が機械で確かめて作った指摘（`by_ndf`。MVV の根拠の記述の誤り）の未解決は、欠けの種類を分ける。
   最後の head で根拠の記述を確かめられなかったとき・PR に届いていないコミットに誤りがあるときも同じ種類の欠けにし、この種類が 1 件でもあれば、次の工程へ進まない
   `mvv_unresolved` で止まる（#4076）
 - 最後のラウンドで critical の無い修正を、修正担当の自己レビューと関連するテストの成功で終えた（責了。`signed_off`）ら、収束と
@@ -21,7 +20,7 @@
   テストを実行できなかった（`Review.stop`。`wait_timeout`・`infra_wait`・`deps_missing`）ら、欠けによらずその停止理由で止まる（#4850 の決定 6）
 - 一部の相手役が起動し直しても結果を残さなかった（`incomplete_reviewers`。#3941）ら、欠けによらず `work_stopped` で止まる
   （読めなかった相手役の分を収束に数えない）
-- 承認ゲートの判定に要る MVV の記録の行（`redline`・`deferred`）を書けなかったら、どの終わり方より優先して `mvv_record_failed`
+- 承認ゲートの判定に要る MVV の記録の行（`deferred`）を書けなかったら、どの終わり方より優先して `mvv_record_failed`
   で止まる（記録が無いと承認ゲートが PR を省けるため。#3959）
 """
 
@@ -82,8 +81,6 @@ GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = review_gaps.GAP_UNREVIEWED_FIX, review
 EXTENSION, EXTENSION_REQUIRED = "extension", "required"
 # 承認ゲートの判定に要る MVV の記録の行を書けなかった（#3959）
 RECORD_FAILED = "mvv_record_failed"
-# 必ず人の承認が要る操作に当たる指摘かどうかの欄（ジャーナルと要約の指摘）
-REDLINE = mvv_decide.REVIEW_REDLINE
 # NDF が機械で確かめて作った指摘かどうかの欄（要約の指摘）
 BY_NDF = "by_ndf"
 # 根拠の記述を確かめられたかの欄（ラウンドの記録と要約）と、確かめられなかった欠けの名前
@@ -95,7 +92,7 @@ UNSENT_CITATIONS = review_gaps.UNSENT_CITATIONS
 
 class Finding(NamedTuple):
     """レビューの指摘 1 件。足すべき内容を扱った件は、その `id` を持つ。`severity` は重要度（分からなければ None）、
-    `mvv` は反する MVV の項目（無ければ None）、`redline` は必ず人の承認が要る操作に当たるか、`by_ndf` は NDF が機械で確かめて
+    `mvv` は反する MVV の項目（無ければ None）、`by_ndf` は NDF が機械で確かめて
     作った指摘か。`defer` は見送りの区分（無ければ None）、`parked` は線引きで直さずに残した指摘か。"""
 
     id: str
@@ -104,7 +101,6 @@ class Finding(NamedTuple):
     reason: Optional[str]
     severity: Optional[str] = None
     mvv: Optional[str] = None
-    redline: bool = False
     by_ndf: bool = False
     defer: Optional[str] = None
     parked: bool = False
@@ -177,9 +173,8 @@ def _open_gap(f: Finding) -> dict[str, str]:
 
 
 def _finding_gaps(findings: Sequence[Finding], *, mvv_checked: bool = True, unsent_citations: int = 0) -> list[dict[str, str]]:
-    rest = [f for f in findings if not f.redline]
-    gaps = [_open_gap(f) for f in rest if _left_open(f)]
-    gaps += [_gap(GAP_NO_REASON, f.id, f"見送った理由が無い: {_gap_text(f)}") for f in rest if f.outcome == SKIPPED and not f.reason]
+    gaps = [_open_gap(f) for f in findings if _left_open(f)]
+    gaps += [_gap(GAP_NO_REASON, f.id, f"見送った理由が無い: {_gap_text(f)}") for f in findings if f.outcome == SKIPPED and not f.reason]
     if not mvv_checked:
         reason = "PR が足した根拠の記述が承認済みの MVV に合うかを、最後のコミットで確かめられなかった（原因は注意にある）"
         gaps.append(_gap(GAP_MVV, CITATION_CHECK, reason))
@@ -190,9 +185,7 @@ def _finding_gaps(findings: Sequence[Finding], *, mvv_checked: bool = True, unse
 
 
 def _held(f: Finding) -> bool:
-    """人の判断を待つ指摘か。レッドラインは直していなければ、ほかは区分が承認ゲートの保留になる見送りなら当たる。"""
-    if f.redline:
-        return f.outcome != FIXED
+    """人の判断を待つ指摘か。区分が承認ゲートの保留になる見送りなら当たる。"""
     return f.outcome == SKIPPED and mvv_decide.defer_holds(f.defer)
 
 
@@ -226,11 +219,9 @@ def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list
 
 
 def _counts(findings: Sequence[Finding]) -> str:
-    waiting = sum(1 for f in findings if f.outcome == UNRESOLVED and f.redline)
-    rest = [f for f in findings if f.outcome != UNRESOLVED or not f.redline]
-    n = {o: sum(1 for f in rest if f.outcome == o and (o != UNRESOLVED or _left_open(f))) for o in OUTCOMES}
-    light = sum(1 for f in rest if f.outcome == UNRESOLVED and not blocking(f))
-    tail = (f"・軽い指摘 {light}" if light else "") + (f"・人の承認を待つ {waiting}" if waiting else "")
+    n = {o: sum(1 for f in findings if f.outcome == o and (o != UNRESOLVED or _left_open(f))) for o in OUTCOMES}
+    light = sum(1 for f in findings if f.outcome == UNRESOLVED and not blocking(f))
+    tail = f"・軽い指摘 {light}" if light else ""
     return f"指摘 {len(findings)} 件（直した {n[FIXED]}・見送った {n[SKIPPED]}・未解決 {n[UNRESOLVED]}{tail}）"
 
 
@@ -363,7 +354,7 @@ def as_findings(raw: Sequence[Any]) -> tuple[Finding, ...]:
         why = reason if reason else None  # noqa: NDF501 ファイル: 理由の無い指摘の結果は理由を持たない
         mvv = item.get("mvv")
         item_mvv = mvv if isinstance(mvv, str) else None
-        found = Finding(name, text, item["outcome"], why, severity, item_mvv, bool(item.get(REDLINE)), bool(item.get(BY_NDF)))
+        found = Finding(name, text, item["outcome"], why, severity, item_mvv, bool(item.get(BY_NDF)))
         defer = item.get(mvv_decide.REVIEW_DEFER)
         out.append(found._replace(defer=defer if isinstance(defer, str) else None, parked=bool(item.get("parked"))))
     return tuple(out)

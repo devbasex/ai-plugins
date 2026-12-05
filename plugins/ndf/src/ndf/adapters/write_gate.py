@@ -147,6 +147,15 @@ class Busy(Exception):
         self.seconds = seconds
 
 
+class Unsent(Exception):
+    """順番を取った後、送る前に呼び手が送るのをやめた（`hold` の中で出す）。`hold` は送り終えた時刻を記録せず、予約を取り消して
+    送信のロックを放す（送らなかった試行で、次の書き込みの間隔を延ばさない）。`cause` はやめた理由の例外で、出した側が元へ戻す。"""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
 def _bounded(remaining: Optional[Callable[[], float]], cap: float) -> tuple[float, bool]:
     """ロックを待つ秒と、それが予算で縛られたか。予算が 0 以下ならロックを待たずに `Busy`（負の秒は無期限の待ちになる）。"""
     if remaining is None:
@@ -484,13 +493,17 @@ class WriteGate(BaseThrottler):
     async def async_hold(self, kind: str, count: int = 1, remaining: Optional[Callable[[], float]] = None) -> AsyncGenerator[None, Any]:
         """`hold` の非同期の口。"""
         turn = await self._turn(kind, count, remaining)
+        unsent = False
         try:
             yield
+        except Unsent:
+            unsent = True
+            raise
         finally:
             # 既定のスレッドプールは送信のロックを待つ手順で埋まりうるので、放す処理は専用のスレッドで進める。
             # 呼び出し元が取り消されても、投入済みの放す処理は取り消さない（shield）
-            finishing = asyncio.get_running_loop().run_in_executor(_FINISHER, self._finish, *turn)
-            await asyncio.shield(finishing)
+            finish = functools.partial(_give_back, self, turn) if unsent else functools.partial(self._finish, *turn)
+            await asyncio.shield(asyncio.get_running_loop().run_in_executor(_FINISHER, finish))
 
     async def _turn(self, kind: str, count: int, remaining: Optional[Callable[[], float]] = None) -> Turn:
         """`_steps` の各手順（ロックの取得を含む）をイベントループの外で進め、眠りだけをループの上で待つ。
@@ -541,10 +554,17 @@ class WriteGate(BaseThrottler):
                     self.sleep(next(steps).seconds)
             except StopIteration as done:
                 turn: Turn = done.value
+        unsent = False
         try:
             yield
+        except Unsent:
+            unsent = True
+            raise
         finally:
-            self._finish(*turn)
+            if unsent:
+                _give_back(self, turn)
+            else:
+                self._finish(*turn)
 
     def reserve(
         self,

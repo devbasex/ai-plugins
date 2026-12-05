@@ -529,6 +529,42 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "resume",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--unit": {
+          "type": "string",
+          "description": "止まった単位（wait の結果の単位の項目の branch）"
+        },
+        "--stopped-at": {
+          "type": "number",
+          "description": "再開する止まりの時刻（epoch 秒。wait の結果の単位の項目の next が渡す）。単位の今の止まりと違えば再開しない"
+        },
+        "--after": {
+          "type": "number",
+          "description": "続けて打つ wait へ渡す時刻（epoch 秒。wait の結果の単位の項目の next が渡す）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "--unit",
+        "--stopped-at"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "resync",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -744,6 +780,10 @@
           "type": "number",
           "default": 3000.0,
           "description": "待つ秒数の上限"
+        },
+        "--after": {
+          "type": "number",
+          "description": "この時刻（epoch 秒）より後に conductor へ戻した単位だけを返す（単位の止まりを返した wait の next が渡す）"
         },
         "--cwd": {
           "type": "string",
