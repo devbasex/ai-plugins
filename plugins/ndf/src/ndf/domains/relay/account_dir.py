@@ -699,6 +699,26 @@ def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: flo
     return isinstance(o, dict) and refresh_dead(o, at)
 
 
+def relogin_due(store: Path, registered: reg.Account, shared_file: Path, at: float) -> bool:
+    """登録済みのログインが終わっていて、登録し直すほかに直らないか（`account add` の登録し直しの判定。#5238）。登録の排他の中で呼ぶ。
+
+    一覧の取得（`accounts._ready`）と同じく、実体を確かめ（`check_local`）、同じ世代の保留の更新を先に当て（`apply_pending`）、
+    `read_auth` で読めた認証ファイルだけを `login_ended` で判定する。実体が外れる・保留を当てられない（`kept`）なら偽
+    （回復しうる登録を置き換えない）。"""
+    account = Path(os.path.abspath(reg.account_dir(store, registered.name)))
+    local = check_local(store, account, shared_file)
+    if isinstance(local, str):
+        return False
+    applied = apply_pending(registered.generation, local)
+    if applied == "kept":
+        return False
+    if applied == "written":
+        local = check_local(store, account, shared_file)
+        if isinstance(local, str):
+            return False
+    return login_ended(read_auth(local), at)
+
+
 def check_account(
     store: Path,
     account: Path,

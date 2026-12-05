@@ -89,6 +89,15 @@ def _clear_sync(final: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _kept_capacity(store: Path, name: str, who: reg.Identity) -> dict[str, float]:
+    """同じ本人（`same_person`）の登録し直しで引き継ぐスロットの大きさの設定（`account capacity`）。前の登録が無い・壊れている・本人が違えば空。"""
+    try:
+        prev = reg.load(store, name)
+    except reg.AccountError:  # 壊れた前の登録は設定を読めないので引き継がない
+        return {}
+    return dict(prev.declared) if prev is not None and reg.same_person(prev, who) else {}
+
+
 def register(
     store: Path, name: str, staging: Path, who: reg.Identity, now: float, settle: Optional[Callable[[Optional[str], str], None]] = None
 ) -> str:
@@ -111,6 +120,7 @@ def register_held(
         old: Optional[str] = reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
     except reg.AccountError:  # 壊れた前の登録は世代が分からない。後始末を空文字の世代で打つ
         old = ""
+    capacity = _kept_capacity(store, name, who)
     new = secrets.token_hex(16)
     row: dict[str, Any] = {
         "name": name,
@@ -122,6 +132,8 @@ def register_held(
     }
     if who.org_id:
         row.update(org_id=who.org_id, org_name=who.org_name)
+    if capacity:
+        row["capacity"] = capacity
     reg.write(staging / reg.ACCOUNT_FILE, row)
     if final.is_dir() and not final.is_symlink():
         _replace_on_relogin(staging, final, now)

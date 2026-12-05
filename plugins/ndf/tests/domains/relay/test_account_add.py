@@ -10,12 +10,13 @@ import io
 import json
 import os
 import time
+import warnings
 from pathlib import Path
 
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.relay import account_login, account_registry, cli, launch_target
+from ndf.domains.relay import account_dir, account_login, account_registry, cli, launch_target
 
 URL = "https://claude.ai/oauth/authorize?code=true&client_id=test-client&state=test-state"
 # リフレッシュトークンの期限切れで Claude Code がログインを終えた認証ファイルの形（#5238 の「今回」）
@@ -32,10 +33,10 @@ class _Tty(io.StringIO):
         return True
 
 
-def _registered(store: Path, name: str, cred: dict) -> Path:
+def _registered(store: Path, name: str, cred: dict, **extra) -> Path:
     d = store / name
     d.mkdir(parents=True)
-    row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False, "generation": "g1"}
+    row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False, "generation": "g1", **extra}
     (d / account_registry.ACCOUNT_FILE).write_text(json.dumps(row), encoding="utf-8")
     (d / account_registry.CRED_FILE).write_text(json.dumps(cred), encoding="utf-8")
     (d / "history.jsonl").write_text('{"display": "前の会話"}\n', encoding="utf-8")
@@ -139,6 +140,47 @@ def test_5238_3_a_live_login_still_stops_and_says_remove_deletes_the_directory(t
     assert login.envs == []
 
 
+def test_5238_an_ended_login_reached_through_a_symlink_is_not_read(tmp_path, login):
+    """認証ファイルが別のアカウントの切れた認証ファイルへの symlink なら、読まずに登録済みとして止める。"""
+    other = _registered(tmp_path, "other", ENDED)
+    d = _registered(tmp_path, "main", LIVE)
+    (d / account_registry.CRED_FILE).unlink()
+    (d / account_registry.CRED_FILE).symlink_to(other / account_registry.CRED_FILE)
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert got.value.kind == "refused" and login.envs == []
+
+
+def test_5238_a_pending_refresh_that_cannot_be_applied_keeps_the_registration(tmp_path, login, monkeypatch):
+    """同じ登録の保留の更新を当てられない（`kept`）なら、古い認証ファイルだけで登録し直しを始めない。"""
+    _registered(tmp_path, "main", ENDED)
+    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: "kept")
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert got.value.kind == "refused" and login.envs == []
+
+
+def test_5238_another_person_does_not_replace_the_registration(tmp_path, login):
+    """登録し直しで別のメールアドレスの本人を認可したら、認証を置き換えずに止める。"""
+    d = _registered(tmp_path, "work", ENDED)
+    account_login.add(tmp_path, "work", None, {"PATH": "/bin"}, now=NOW)
+    login.alive = False
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "work", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert got.value.kind == "refused" and "ndf relay account remove work" in str(got.value)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+    assert account_registry.load(tmp_path, "work").email == "work@example.com"
+
+
+def test_5238_registering_again_keeps_the_capacity(tmp_path, login):
+    """同じ本人の登録し直しは、`account capacity` で設定したスロットの大きさを残す。"""
+    _registered(tmp_path, "main", ENDED, capacity={"five_hour": 40.0, "seven_day": 300.0})
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    login.alive = False
+    account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert account_registry.load(tmp_path, "main").declared == {"five_hour": 40.0, "seven_day": 300.0}
+
+
 # ---------------------------------------------------------------- #5236 の事象 2: 端末の案内
 
 
@@ -186,6 +228,37 @@ def test_5236_5_a_code_from_the_terminal_is_read_without_echo(started, monkeypat
     monkeypatch.setattr(cli.cli_account.getpass, "getpass", lambda prompt, stream=None: asked.append(stream) or "test-code\n")
     assert cli.main(["account", "add", "gmail", "--code", "-"]) == 0
     assert started == ["test-code\n"] and asked == [cli.cli_account.sys.stderr]
+
+
+def test_5236_a_terminal_that_cannot_hide_the_code_stops_before_reading(started, monkeypatch, capsys, last_result):
+    """端末の表示を止められない（`GetPassWarning`）なら、認可コードを読まずに止め、打ち直しの手順を出す。"""
+    read: list = []
+
+    def echoing(prompt, stream=None):
+        warnings.warn("echo", cli.cli_account.getpass.GetPassWarning, stacklevel=2)
+        read.append(prompt)
+        return "test-code\n"
+
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(cli.cli_account.getpass, "getpass", echoing)
+    cli.main(["account", "add", "gmail", "--code", "-"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "precondition" and "ndf relay account add gmail --code -" in got["cause"]["detail"]
+    assert read == [] and started == []
+
+
+def test_5236_closing_the_code_input_says_how_to_enter_it_again(started, monkeypatch, capsys, last_result):
+    """認可コードの入力を Ctrl+D で閉じたら、内部の誤りでなく、待機中のログインへ打ち直す手順で止める。"""
+
+    def closed(prompt, stream=None):
+        raise EOFError
+
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(cli.cli_account.getpass, "getpass", closed)
+    cli.main(["account", "add", "gmail", "--code", "-"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "input_missing" and "ndf relay account add gmail --code -" in got["cause"]["detail"]
+    assert started == []
 
 
 def test_5236_6_the_json_keeps_the_url_and_the_expiry_in_the_items(started, capsys, last_result):
