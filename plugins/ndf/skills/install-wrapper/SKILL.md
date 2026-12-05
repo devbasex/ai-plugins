@@ -49,7 +49,7 @@ allowed-tools:
      - devbase: PATH を足す行だけの `ndf.sh` を `$DEVBASE_SHELLRC_DIR/ndf.sh` に新しく置くか、前の導入が置いたものを置き換える。起動ファイルは変えない
      - devbase 以外では、NDF の実行ファイルの保存先が PATH に入っているかを、前の導入の `ndf.sh` が足した分を除いて判断する。
        前の `ndf.sh` を外しても PATH が保たれる場合だけ撤去するためである。そのため、導入済みのシェルで PATH に保存先が
-       見えるだけでは、撤去の場合とは決まらない。前の `ndf.sh` が足した分の見分け方は、環境変数の契約
+       見えるだけでは、撤去の場合とは決まらない。前の `ndf.sh` が足した分の見分け方は、環境変数のコントラクト
        （[`contracts/domains/env.json`](../../contracts/domains/env.json) の `NDF_SELF_PATH`）にある
      - devbase 以外で、実行ファイルの保存先が、前の導入の `ndf.sh` に頼らず PATH に入っている場合: NDF が置いた設定を外す。
        前の導入が置いた `ndf.sh` と、起動ファイルの読み込みの 1 行である
