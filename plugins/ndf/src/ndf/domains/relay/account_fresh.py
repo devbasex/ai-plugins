@@ -71,6 +71,36 @@ def _next_result(results: queue.SimpleQueue, left: float) -> Optional[Done]:
         return None
 
 
+class _Outbox:
+    """取得のスレッドが結果を渡す口。終わった時刻の確定とキューへの公開を、受け手が締切で閉じる操作と同じ排他の中で行う。
+
+    時刻を読んでからキューへ入れるまでの間にスレッドが止まると、受け手が締切で空のキューを読み終え、締切より前に終わった
+    結果を `timeout` にしうる。公開を排他の中で行えば、閉じる前に時刻を確定した結果は、閉じた後の読み切りで必ず読める。
+    閉じた後に時刻を確定する結果は、締切の後に終わったものなので捨てる（決定 6）。
+    """
+
+    def __init__(self) -> None:
+        self.queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._open = True
+
+    def publish(self, name: str, got: Fresh, clock: Callable[[], float]) -> None:
+        with self._lock:
+            if self._open:
+                self.queue.put((name, got, clock()))
+
+    def close(self) -> list[Done]:
+        """受け付けを閉じ、閉じる前に公開された結果を待たずに読み切る。"""
+        with self._lock:
+            self._open = False
+        left: list[Done] = []
+        while True:
+            try:
+                left.append(self.queue.get_nowait())
+            except queue.Empty:  # noqa: NDF401 ネットワーク: 閉じる前に公開された結果を読み切った
+                return left
+
+
 class FreshRunner(NamedTuple):
     """スレッドの起動・結果の受け取り・単調時計。テストは差し替えて本物の時間を待たない。"""
 
@@ -125,13 +155,13 @@ def fetch_fresh(
         return Fresh(done, None, accounts.usage_row(target.name, rec, clock()))
 
 
-def _job(results: queue.SimpleQueue, target: accounts.FetchTarget, since: float, deadline: float, gate: accounts.FetchGate, options):
+def _job(outbox: _Outbox, target: accounts.FetchTarget, since: float, deadline: float, gate: accounts.FetchGate, options):
     def run() -> None:
         try:
             got = fetch_fresh(target, since, deadline, gate, options)
         except Exception:  # noqa: BLE001 ネットワーク: 1 件の想定外の誤りはその名前に閉じ、ほかの名前の結果を捨てない
             got = Fresh(None, FreshError.ERROR)
-        results.put((target.name, got, gate.monotonic()))  # 終わった時刻で締切までかを判定する（受け取った時刻によらない）
+        outbox.publish(target.name, got, gate.monotonic)  # 終わった時刻で締切までかを判定する（受け取った時刻によらない）
 
     return run
 
@@ -158,9 +188,10 @@ def fetch_fresh_all(
         get_until=deadline, refresh_until=deadline - limits.seconds("relay.oauth-refresh"), monotonic=runner.monotonic
     )
     try:
-        results: queue.SimpleQueue = queue.SimpleQueue()
+        outbox = _Outbox()
+        results = outbox.queue
         for name in sorted(generations):
-            runner.start(_job(results, accounts.FetchTarget(store, name, generations[name]), since, deadline, gate, options))
+            runner.start(_job(outbox, accounts.FetchTarget(store, name, generations[name]), since, deadline, gate, options))
         got: dict[str, Fresh] = {}
         while len(got) < len(generations):
             one = runner.take(results, deadline - runner.monotonic())
@@ -169,6 +200,10 @@ def fetch_fresh_all(
             name, fresh, done = one
             if done < deadline:  # 締切と同時かその後に終わったものは採らない（GET の開始の判定と同じ境界）
                 got[name] = fresh
+        if len(got) < len(generations):
+            for name, fresh, done in outbox.close():  # 時刻を確定してから公開するまでの間に締切を迎えた結果も採る
+                if done < deadline:
+                    got[name] = fresh
         if len(got) < len(generations):
             gate.wait_started()
         timeout = Fresh(None, FRESH_TIMEOUT)
