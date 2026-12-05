@@ -44,11 +44,10 @@ from ndf.adapters import ci, github_merge, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy, json_pointer, merge_method, release_config
+from ndf.core import branch_strategy, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
-from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
+from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, record, route_decide, trail
 from ndf.domains.release import required_checks
-from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.land_judge import Gauged as Gauged
 from ndf.domains.release.land_judge import admin_bypasses, approval_state, config_of, gauge
 from ndf.domains.release.land_judge import read_release_settings as read_release_settings
@@ -56,7 +55,7 @@ from ndf.domains.release.land_outcome import How as How
 from ndf.domains.release.land_outcome import Landed as Landed
 from ndf.domains.release.land_outcome import KEPT_BY_CURRENT as KEPT_BY_CURRENT
 from ndf.domains.release.land_outcome import REAPPROVE, Leave, leave_queue, queue_landed, stalled, sync_stop
-from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
+from ndf.domains.release.land_version import read_version, version_rows
 
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
 # （squash・rebase では次のリリースの範囲に出した変更が再び入る）。許されていなければ GitHub へ送らずに止まる。
@@ -183,59 +182,6 @@ def _bump_conflict(pr: dict, prod: dict, queue: list[dict]) -> Optional[str]:
     others = [q for q in queue if may_bump(q) and not q.get("approved_release") and q.get("number") != pr.get("number")]
     if others:
         return f"キューに別の版上げの PR（#{others[0]['number']}）がある。作り直し、{REAPPROVE}"
-    return None
-
-
-def manifest_paths(strategy: Strategy, show: Callable[[str], Optional[str]]) -> list[str]:
-    """版数の保存先が `plugin` のとき、版数を持つプラグインの定義の候補。
-
-    保存先は `plugins.load` と同じく、`show` で読んだマーケットプレイスの登録の `source` から求める（`./tools/kit` などの
-    配置も読む）。登録を読めない・名前の行が無いときは、10 系の `land_read.manifest_paths` と同じ `plugins/<名前>` と根の候補。"""
-    name = strategy.release_plugin
-    manifest = CLAUDE_MANIFEST.as_posix()
-    if not name:
-        return [manifest]
-    text = show(MARKETPLACE.as_posix())
-    try:
-        data = json.loads(text) if text is not None else None
-        found = plugins.by_name(plugins.entries(data)) if isinstance(data, dict) else {}
-    except (ValueError, plugins.PluginsError):
-        found = {}
-    if name in found:
-        # 根に置いたプラグイン（source が `./`）は dir が空で、定義は根の `manifest` そのもの
-        return ["/".join(filter(None, [found[name].dir, manifest]))]
-    return [f"{PLUGINS_DIR}/{name}/{manifest}", manifest]
-
-
-# JSON の位置で版数を持つ保存先の種類（ほかの種類は版数の衝突を確かめない）
-JSON_STORES = (store_mod.PluginStore.kind, store_mod.JsonStore.kind)
-
-
-def version_rows(strategy: Strategy, show: Callable[[str], Optional[str]]) -> list[tuple[str, str]]:
-    """版数を引く候補（ファイルのパスと JSON Pointer）。JSON の位置を持たない保存先（`pubspec`・`tag`・`none`）なら空
-    （#3615 の決定 11。保存先のアダプターへ移すのは #3572）。`plugin` の保存先の解決は `show` でマーケットプレイスの登録を読むため、
-    `land` 1 回につき本番の HEAD で 1 度だけ求めて使い回す。"""
-    store = strategy.version_store
-    if store["kind"] not in JSON_STORES:
-        return []
-    if store["kind"] == "plugin":
-        return [(p, "/version") for p in manifest_paths(strategy, show)]
-    return [(store["path"], store["pointer"])]
-
-
-def read_version(rows: list[tuple[str, str]], show: Callable[[str], Optional[str]]) -> Optional[str]:
-    """候補 `rows`（`version_rows`）のうち `show` で読める最初のファイルの版数（10 系の `land_read.store_version` と同じ）。
-    候補が無い（保存先が `none`）・読めないときは None。"""
-    for path, pointer in rows:
-        text = show(path)
-        if text is None:
-            continue
-        try:
-            doc = json.loads(text)
-        except ValueError:  # noqa: NDF401 ファイル: JSON として読めない版数のファイルは版数を比べられない（None。版上げとして確かめる）
-            return None
-        _, value = json_pointer.resolve(doc, pointer)
-        return value if isinstance(value, str) and value else None
     return None
 
 

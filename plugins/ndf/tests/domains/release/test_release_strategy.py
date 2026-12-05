@@ -21,7 +21,7 @@ from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, land, land_outcome, route_decide, trail
+from ndf.domains.release import approval_decide, land, land_outcome, land_version, route_decide, trail
 
 import merge_hub
 
@@ -370,18 +370,18 @@ def test_manifest_path_follows_the_marketplace_source() -> None:
         ".claude-plugin/marketplace.json": json.dumps({"plugins": [{"name": "kit", "source": "./tools/kit"}]}),
         "tools/kit/.claude-plugin/plugin.json": json.dumps({"version": "2.3.4"}),
     }
-    assert land.manifest_paths(kit, files.get) == ["tools/kit/.claude-plugin/plugin.json"]
-    assert land.read_version(land.version_rows(kit, files.get), files.get) == "2.3.4"
-    assert land.manifest_paths(kit, {}.get) == ["plugins/kit/.claude-plugin/plugin.json", ".claude-plugin/plugin.json"]
+    assert land_version.manifest_paths(kit, files.get) == ["tools/kit/.claude-plugin/plugin.json"]
+    assert land_version.read_version(land_version.version_rows(kit, files.get), files.get) == "2.3.4"
+    assert land_version.manifest_paths(kit, {}.get) == ["plugins/kit/.claude-plugin/plugin.json", ".claude-plugin/plugin.json"]
     broken = {".claude-plugin/marketplace.json": "{"}
-    assert land.manifest_paths(kit, broken.get)[0] == "plugins/kit/.claude-plugin/plugin.json"
+    assert land_version.manifest_paths(kit, broken.get)[0] == "plugins/kit/.claude-plugin/plugin.json"
     # 根に置いたプラグイン（source が `./`）は根の定義を読む（先頭にスラッシュを付けない）
     root = {
         ".claude-plugin/marketplace.json": json.dumps({"plugins": [{"name": "kit", "source": "./"}]}),
         ".claude-plugin/plugin.json": json.dumps({"version": "3.0.0"}),
     }
-    assert land.manifest_paths(kit, root.get) == [".claude-plugin/plugin.json"]
-    assert land.read_version(land.version_rows(kit, root.get), root.get) == "3.0.0"
+    assert land_version.manifest_paths(kit, root.get) == [".claude-plugin/plugin.json"]
+    assert land_version.read_version(land_version.version_rows(kit, root.get), root.get) == "3.0.0"
 
 
 def test_human_actor_is_left_to_the_human() -> None:
