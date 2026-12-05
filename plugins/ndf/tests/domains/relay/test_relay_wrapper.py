@@ -769,7 +769,8 @@ def test_failed_update_line_is_not_shown_when_a_stop_signal_holds_the_next_child
     assert ended.reason == wrapper.STOP_REASON and "ndf-relay:" not in out and [r["result"] for r in _updates(w)] == ["failed"]
 
 
-def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path):
+def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)  # 手元の claude --version を打たない
     hands = Hands(updated=[_same()], targets=[Target("12.0.0", tmp_path / "cache" / "12.0.0")])
     ended, spawn, _, out = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
     assert ended.cause == "precondition" and hands.order == ["update", "spawn", "confirm"] and len(spawn.calls) == 1
@@ -779,7 +780,8 @@ def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path):
     assert plugin_update.MAJOR_AGAIN_RESUME.format(session=session) in out and plugin_update.MAJOR_AGAIN_NEXT not in out
 
 
-def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path):
+def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatch):
+    monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)  # 手元の claude --version を打たない
     # カットポイントで新しい会話を始める前に止まったら、ndf-next のブロックの中身を最初の入力にする案内になる
     up = Updated("updated", VERSION, "12.0.0", "12.0.0 へ上げた", Target("12.0.0", tmp_path / "cache" / "12.0.0"))
     hands = Hands(updated=[_same(), up])

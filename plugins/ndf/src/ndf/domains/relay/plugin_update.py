@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
@@ -172,35 +173,57 @@ def major_changed(own: str, target: Target) -> bool:
 
 
 # メジャーバージョンで止まったときの続け方（#5214 の決定 6）。起動し直しは `ndf relay run` で、`claude` 関数を置いていない
-# 環境（fish・--no-claude-function）でもラッパーから続ける
-# カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前に止まった
+# 環境（fish・--no-claude-function）でもラッパーから続ける。会話 ID・名前・計画名は `shlex.quote` で 1 つの引数にして埋め込む
+# （計画名や `--resume` の値の形はこの経路で確かめていないので、貼り付けたシェルに構文として読ませない）
+# 端末のラッパー: カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前
 MAJOR_AGAIN_NEXT = "ndf relay run で起動し直し、ndf-next のブロックの中身を最初の入力にする"
-# 最初のセグメントを新しい会話で起動する前に止まった（子はまだ起動していない）
-MAJOR_AGAIN_FIRST = "ndf relay run に、今回 claude に付けたのと同じ引数を付けて起動し直す"
-# 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前に止まった
+# 端末のラッパー: 最初のセグメントを新しい会話で起動する前（子はまだ起動していない）。`--name` などラッパーの引数と
+# claude の引数を取り違えないよう、claude から起動したときは `--` の後ろに元の引数を置く
+MAJOR_AGAIN_FIRST = (
+    "claude で起動していたなら ndf relay run -- の後ろに元の引数を並べて、"
+    "ndf relay run で起動していたなら同じコマンドをもう一度打って起動し直す"
+)
+# 端末のラッパー: 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前
 MAJOR_AGAIN_RESUME = "ndf relay run -- --resume {session} で同じ会話を続ける"
-# 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれない
-MAJOR_AGAIN_PLAN = "利用者の環境で ndf lanes start --resume {plan} を打ち、計画の再開でこのレーンを起動し直す"
-# 計画の外の名前つきのラッパー（`ndf relay spawn`）。登録簿の最初の入力と作業ディレクトリで起動し直す
-MAJOR_AGAIN_NAMED = "tmux の外で ndf relay restart {name} を打つ"
+# 計画の外の名前つきのラッパー（`ndf relay spawn`）。restart は登録したときの最初の入力を送り直すので、最初の起動の前だけに使う
+MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
+MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay spawn --name {name} -- --resume {session} を打ち、同じ会話を続ける"
+MAJOR_AGAIN_NAMED_NEXT = "tmux の外で ndf relay spawn --name {name} -- の後ろに ndf-next のブロックの中身を 1 つの引数として置いて打つ"
+# 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
+MAJOR_AGAIN_PLAN = (
+    "利用者の環境で ndf lanes start --resume {plan} を打つ。これは計画全体の再開で、実行中のほかのレーンにも再開を指示し、"
+    "ラッパーの無いレーンは起動し直す。ほかのレーンを止めたままにしたいときは打たずにオーガナイザーへ伝える"
+)
+# 回答（`ndf relay answer`）を渡すために同じ会話を起動し直す前に止まった。回答は会話へ届いていない
+MAJOR_AGAIN_UNSENT = "渡そうとした回答は会話に届いていない。{again}。続けた会話で同じ回答をもう一度入力する"
 
 
-def major_again(environ: Mapping[str, str], named: Optional[str], resume: Optional[str], first_section: bool) -> str:
+def major_again(
+    environ: Mapping[str, str], named: Optional[str], resume: Optional[str], first_section: bool, unsent_answer: bool = False
+) -> str:
     """メジャーバージョンで止まったときに案内する続け方。
 
-    `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。
-    計画のレーンは計画の再開、計画の外の名前つきのラッパーは `ndf relay restart` で戻す（リレーハブが渡すレーンの名前・役割・
-    計画を引き継ぐため）。端末のラッパーは `ndf relay run` で、同じ会話を続ける起動なら `resume` の会話 ID を `--resume` へ、
-    最初のセグメントなら元の引数を、カットポイントならブロックの中身を渡す。
+    `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。`resume` は同じ会話を続ける起動の
+    会話 ID、`first_section` は最初のセグメントか、`unsent_answer` は回答を渡す起動し直しか。
+    計画のレーンは計画の再開、名前つきのラッパーは `ndf relay restart`（最初の起動の前）か `ndf relay spawn`（会話の続き・
+    カットポイント）、端末のラッパーは `ndf relay run` で戻す。
     """
     plan = actors.relay_plan(environ)
     if plan:
-        return MAJOR_AGAIN_PLAN.format(plan=plan)
-    if named is not None:
-        return MAJOR_AGAIN_NAMED.format(name=named)
+        again = MAJOR_AGAIN_PLAN.format(plan=shlex.quote(plan))
+    elif named is not None:
+        again = _named_again(shlex.quote(named), resume, first_section)
+    elif resume is not None:
+        again = MAJOR_AGAIN_RESUME.format(session=shlex.quote(resume))
+    else:
+        again = MAJOR_AGAIN_FIRST if first_section else MAJOR_AGAIN_NEXT
+    return MAJOR_AGAIN_UNSENT.format(again=again) if unsent_answer else again
+
+
+def _named_again(name: str, resume: Optional[str], first_section: bool) -> str:
     if resume is not None:
-        return MAJOR_AGAIN_RESUME.format(session=resume)
-    return MAJOR_AGAIN_FIRST if first_section else MAJOR_AGAIN_NEXT
+        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, session=shlex.quote(resume))
+    return MAJOR_AGAIN_NAMED_FIRST.format(name=name) if first_section else MAJOR_AGAIN_NAMED_NEXT.format(name=name)
 
 
 @dataclass

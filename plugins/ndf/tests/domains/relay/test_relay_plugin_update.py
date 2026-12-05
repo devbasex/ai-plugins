@@ -552,10 +552,27 @@ def test_wrapper_settings_read_the_manifest_once(tmp_path, monkeypatch):
         ({}, None, None, True, plugin_update.MAJOR_AGAIN_FIRST),
         ({}, None, "s1", True, plugin_update.MAJOR_AGAIN_RESUME.format(session="s1")),
         ({}, None, "s1", False, plugin_update.MAJOR_AGAIN_RESUME.format(session="s1")),
-        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED.format(name="t1")),
+        # 名前つきのラッパーは、最初の起動の前だけ restart（登録したときの最初の入力を送り直す）。途中なら spawn で続ける
+        ({}, "t1", None, True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(name="t1")),
+        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(name="t1", session="s1")),
+        ({}, "t1", None, False, plugin_update.MAJOR_AGAIN_NAMED_NEXT.format(name="t1")),
         ({"NDF_RELAY_PLAN": "p9"}, "t1", None, False, plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9")),
     ],
 )
 def test_major_again_follows_the_launch_and_the_kind_of_wrapper(environ, named, resume, first, want):
     # #5214 の決定 6: 止まった経路ごとに続け方を出し分ける。計画のレーンへは ndf relay run を案内しない（レーンとして認識されない）
     assert plugin_update.major_again(environ, named, resume, first) == want
+
+
+def test_major_again_quotes_values_as_single_shell_arguments():
+    # 会話 ID と計画名の形はこの経路で確かめていないので、貼り付けたシェルに構文として読ませない
+    evil = "x; touch /tmp/pwned"
+    assert f"--resume '{evil}'" in plugin_update.major_again({}, None, evil, False)
+    assert f"--resume '{evil}'" in plugin_update.major_again({}, "t1", evil, False)
+    assert f"start --resume '{evil}'" in plugin_update.major_again({"NDF_RELAY_PLAN": evil}, None, None, False)
+
+
+def test_major_again_says_an_answer_was_not_delivered():
+    # 回答を渡す起動し直しの前に止まったら、回答が届いていないことと、続けた会話で入れ直すことを示す
+    got = plugin_update.major_again({}, None, "s1", False, unsent_answer=True)
+    assert got == plugin_update.MAJOR_AGAIN_UNSENT.format(again=plugin_update.MAJOR_AGAIN_RESUME.format(session="s1"))
