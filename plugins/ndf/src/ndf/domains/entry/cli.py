@@ -232,13 +232,17 @@ UV_KEEP = {
 }
 
 
-def _rerun_command(env: Path) -> str:
-    """撤去を打ち直すコマンドの先頭（絶対パス）。ndf.sh を消した後の新しい端末では PATH の ndf に頼れない。
+# uv の撤去が失敗した後も残った、消すと予告したものの理由
+UV_FAILED_LEFT = "uv tool uninstall が失敗して残った"
 
-    残した uv の環境の `ndf` が実行できればそれを、無ければこのプラグインの `bin/ndf`（自分の根を自分で決める）を返す。
+
+def _rerun_command() -> str:
+    """撤去を打ち直すコマンドの先頭。撤去を打ったこのプラグインの `bin/ndf` の絶対パス（自分の根を自分で決める）。
+
+    ndf.sh を消した後の新しい端末では PATH の ndf に頼れない。残した uv の環境の中の `ndf` は、NDF の導入物と
+    確かめていない（導入記録が読めない・記録のパスを利用者のファイルが占める）ことがあるので案内しない。
     """
-    exe = env / "bin" / EXE
-    return shlex.quote(str(exe if os.access(exe, os.X_OK) else identity.ROOT / "bin" / EXE))
+    return shlex.quote(str(identity.ROOT / "bin" / EXE))
 
 
 def _cleanup_counts(cleanup: list[Leftover]) -> str:
@@ -253,9 +257,8 @@ def _after_uv_failure(items: list[Leftover]) -> tuple[list[Leftover], list[dict[
     out, gaps = [], []
     for item in items:
         if item.action == "removed" and os.path.lexists(item.path):
-            reason = "uv tool uninstall が失敗して残った"
-            out.append(Leftover(item.path, "kept", reason))
-            gaps.append({"kind": "uninstall", "name": str(item.path), "reason": reason})
+            out.append(Leftover(item.path, "kept", UV_FAILED_LEFT))
+            gaps.append({"kind": "uninstall", "name": str(item.path), "reason": UV_FAILED_LEFT})
         else:
             out.append(item)
     return out, gaps
@@ -448,36 +451,59 @@ class _Work:
         rc = places.remove_rc(self.place, True, self.acl)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)
+        # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する
+        blockers = [(path, o.kind) for path, o in snap.owners if o.kind in UV_KEEP] if kept_env else []
+        left = [(path, kind) for path, kind in blockers if os.path.lexists(path)]
+        cleared = {path for path, _ in blockers} - {path for path, _ in left}
+        items = [item for item in items if not (item.action == "kept" and item.path in cleared)]
         py = places.drop_pythons(self.place, True, gone) if pythons else []
         if self.place.devbase:
             self.warnings.append(SHARED)
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
         if gaps:
             why = "failed" if run else receipt.state
-            summary = self.partial_summary(why, [*rc, *swept, *py])
+            remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
+            summary = self.partial_summary(why, [*rc, *swept, *py], left, remained)
             return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
         return self.emit([*items, *rc, *swept, *py], f"入れた ndf を外した。{_cleanup_counts([*rc, *swept, *py])}", ndf_path=ndf_path)
 
-    def partial_summary(self, why: str, cleanup: list[Leftover]) -> str:
+    def partial_summary(self, why: str, cleanup: list[Leftover], left: list[tuple[Path, str]], remained: bool) -> str:
         """uv の環境を残した撤去の要約。残した理由・実際に消した数と残した数・絶対パスでの打ち直し方を組む。
 
         `why` は `failed`（uv tool uninstall が失敗）・`no-receipt`（導入記録が読めない）・`ok`（記録の実行ファイルが撤去を妨げた）。
+        `left` は片付けの後もまだある、撤去を妨げたパスとオーナー。`remained` は uv の失敗の後に撤去の対象が実際に残ったか。
         """
         env = self.place.tool_dir / legacy.UV_TOOL
-        rerun = f"{_rerun_command(env)} self uninstall"
-        head = {
-            "failed": "uv tool uninstall が失敗し、items の kept のものが残った",
-            "no-receipt": f"導入記録（{env / 'uv-receipt.toml'}）が読めないので、uv の ndf-cli の環境（{env}）を残した",
-            "ok": f"導入記録にある実行ファイルに NDF の uv の導入物でないものがあるので、uv の ndf-cli の環境（{env}）を残した",
-        }[why]
+        rerun = f"{_rerun_command()} self uninstall"
         middle = _cleanup_counts(cleanup)
-        tail = {
-            "failed": f"原因を直してから {rerun} を打ち直す",
+        if why == "failed":
+            head = "uv tool uninstall が失敗し、" + (
+                "消すと予告したもののうち items の kept のものが残った" if remained else "消すと予告したものは残っていないことを確かめた"
+            )
+            return f"{head}。{middle}。原因を直してから {rerun} を打ち直す"
+        if why == "no-receipt":
             # 記録が読めないまま環境を動かすと、uv が記録の実行ファイルを消せず、環境を指すリンクが残る
-            "no-receipt": f"環境は動かさず、導入記録を確かめて直してから {rerun} を打ち直す",
-            "ok": f"items の kept の実行ファイルを別の場所へ動かしてから {rerun} を打ち直す",
-        }[why]
-        return f"{head}。{middle}。{tail}"
+            head = f"導入記録（{env / 'uv-receipt.toml'}）が読めないので、uv の ndf-cli の環境（{env}）を残した"
+            return f"{head}。{middle}。環境は動かさず、導入記録を確かめて直してから {rerun} を打ち直す"
+        head = f"導入記録にある実行ファイルに NDF の uv の導入物でないものがあったので、uv の ndf-cli の環境（{env}）を残した"
+        return f"{head}。{middle}。{self.blocker_steps(left, cleanup, rerun)}"
+
+    def blocker_steps(self, left: list[tuple[Path, str]], cleanup: list[Leftover], rerun: str) -> str:
+        """撤去を妨げて片付けの後も残ったパスごとの、打ち直す前の作業。前のバージョンの ndf は一律に動かさせない。"""
+        if not left:
+            return f"撤去を妨げていたファイルは古いエントリポイントの片付けで消えたので、{rerun} を打ち直す"
+        swept_kept = {item.path for item in cleanup if item.action == "kept"}
+        steps = []
+        for path, kind in left:
+            if kind == "other":
+                steps.append(f"{path} は NDF が置いたものではない。別の場所へ動かす")
+            elif path in swept_kept:
+                steps.append(f"{path}（前のバージョンの ndf）は古いエントリポイントの片付けが残した。items の kept の理由を解く")
+            else:
+                steps.append(
+                    f"{path}（前のバージョンの ndf）は古いエントリポイントの片付けの対象外の場所にある。使っていないことを確かめてから動かす"
+                )
+        return f"{'。'.join(steps)}。その後 {rerun} を打ち直す"
 
     def uninstall_plan(self, touch: bool, receipt: Receipt, snap: Snapshot) -> tuple[list[Leftover], bool]:
         """uv の撤去を打つか。打たないときは、その理由を `kept` で返す。"""
