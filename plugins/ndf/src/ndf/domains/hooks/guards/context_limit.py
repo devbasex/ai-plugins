@@ -29,12 +29,13 @@ from typing import Optional
 
 from ndf import identity
 from ndf.domains.hooks import tables
-from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
+from ndf.domains.hooks.context import context_tokens
 from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.strict import _repo_root, main_dir_of
 from ndf.domains.relay.context_thresholds import Thresholds, thresholds
 from ndf.domains.relay.signals import keys_known, relay_dir
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
+from ndf.values import DQUOTE_ESCAPABLE
 
 # 運用上限で通す Bash に許さない形: 変数の展開・コマンド置換（`$`・バッククォート）とプロセス置換
 _SUBSTITUTION = re.compile(r"[$`]|[<>]\(")
