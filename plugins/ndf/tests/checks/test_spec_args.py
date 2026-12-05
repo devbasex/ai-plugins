@@ -7,6 +7,7 @@ import sys
 import types
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from ndf import cli
 from ndf.checks import spec_args, spec_model, spec_render
@@ -68,8 +69,6 @@ def test_arg_of_skips_help_and_drops_suppressed_default():
 
 def test_mutually_exclusive_options_cannot_be_given_together():
     # r5-9: argparse の排他のグループは、規約でも同時に渡せない（どちらも省ける）
-    from jsonschema import Draft202012Validator
-
     parser = argparse.ArgumentParser(prog="x")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--resume")
@@ -79,6 +78,19 @@ def test_mutually_exclusive_options_cannot_be_given_together():
     schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", tree, True, False, None, "cli"))
     check = Draft202012Validator(schema).is_valid
     assert [check(v) for v in ({}, {"--resume": "s"}, {"--fresh": True}, {"--resume": "s", "--fresh": True})] == [True, True, True, False]
+
+
+def test_a_required_exclusive_group_needs_exactly_one():
+    # r6-2: 必須の排他グループ（relay stop の名前と --all など）は、どれか 1 つだけを必須にする
+    parser = argparse.ArgumentParser(prog="x")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("name", nargs="?")
+    group.add_argument("--all", action="store_true")
+    tree = spec_args.tree_of(parser)
+    assert [(a.one_of, a.apart) for a in tree.options] == [(("name", "--all"), ())] * 2
+    schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", tree, True, False, None, "cli"))
+    check = Draft202012Validator(schema).is_valid
+    assert [check(v) for v in ({}, {"name": "t1"}, {"--all": True}, {"name": "t1", "--all": True})] == [False, True, True, False]
 
 
 def test_remainder_positional_is_an_optional_array():

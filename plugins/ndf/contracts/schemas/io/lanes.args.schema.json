@@ -193,28 +193,23 @@
         "plan",
         "--reason"
       ],
-      "not": {
-        "anyOf": [
-          {
-            "required": [
-              "--pin",
-              "--exclude"
-            ]
-          },
-          {
-            "required": [
-              "--pin",
-              "--clear"
-            ]
-          },
-          {
-            "required": [
-              "--exclude",
-              "--clear"
-            ]
-          }
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--pin"
+          ]
+        },
+        {
+          "required": [
+            "--exclude"
+          ]
+        },
+        {
+          "required": [
+            "--clear"
+          ]
+        }
+      ]
     },
     {
       "type": "object",

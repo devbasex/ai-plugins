@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -180,15 +181,23 @@ def major_changed(own: str, target: Target) -> bool:
 _PLAIN = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/@+=:,-]*")
 # 端末のラッパーの元の起動の引数のうち、続けるときに並べ直すもの。最初の入力と会話の選び方は今回の起動のものと替え、すべての
 # セッションに付く引数（権限の制限など。`claude_args.Parsed.carried`）は保つ。引数の値は 1 行へ展開しない（r3-1）。
-# 除くオプションは引数の分解（`claude_args`）と同じ規則から作る（r5-7）。最初の入力は位置引数か、内側の -- の後ろの語である
+# 除くオプションは引数の分解（`claude_args`）と同じ規則から作る（r5-7）。最初の入力は位置引数か、内側の -- の後ろの語である。
+# 引数の表は停止の 1 行を組むときだけ読む（一覧などのほかのコマンドの起動で読まない。r6-7）
 _KEPT = (
-    "元の起動の claude の引数（claude で起動したならその引数、ndf relay run で起動したなら -- の後ろ）から、"
-    "最初の入力（内側の -- の後ろに置いたなら -- ごと）と、"
-    f"{'・'.join(claude_args.per_session())} を値ごと除いたもの（--disallowedTools・--settings などの権限の指定は残す）"
+    "元の起動で claude に渡した引数（claude で起動したならその引数、ndf relay run で起動したなら ndf relay run の後ろの引数。"
+    "区切りの -- を省いていても同じ）から、最初の入力（内側の -- の後ろに置いたなら -- ごと）と、"
+    "{options} を値ごと除いたもの（--disallowedTools・--settings などの権限の指定は値ごと残し、区切りの -- の後ろに置く）"
 )
+
+
+def kept_args() -> str:
+    """続けるときに並べ直す元の引数の説明（`MAJOR_AGAIN_NEXT`・`MAJOR_AGAIN_RESUME` の `{kept}`）。"""
+    return _KEPT.format(options="・".join(claude_args.per_session()))
+
+
 # 端末のラッパー: カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前。ブロックは claude の入力欄に貼るのでシェルを通らない
 MAJOR_AGAIN_NEXT = (
-    f"作業ディレクトリ {{cwd}} で ndf relay run -- の後ろに{_KEPT}を並べて起動し直し、ndf-next のブロックの中身を最初の入力にする"
+    "作業ディレクトリ {cwd} で ndf relay run -- の後ろに{kept}を並べて起動し直し、ndf-next のブロックの中身を最初の入力にする"
 )
 # 端末のラッパー: 最初のセグメントを新しい会話で起動する前（子はまだ起動していない）。`--name` などラッパーの引数と
 # claude の引数を取り違えないよう、claude から起動したときは `--` の後ろに元の引数を置く
@@ -198,17 +207,22 @@ MAJOR_AGAIN_FIRST = (
     "ndf relay run で起動していたなら --prompt なども含めて同じコマンドをもう一度打って起動し直す"
 )
 # 端末のラッパー: 同じ会話を続ける起動（アカウントの替え・子の終了や止まりからの起動し直し）の前
-MAJOR_AGAIN_RESUME = f"作業ディレクトリ {{cwd}} で ndf relay run -- の後ろに{_KEPT}と --resume {{session}} を並べて打ち、同じ会話を続ける"
+MAJOR_AGAIN_RESUME = "作業ディレクトリ {cwd} で ndf relay run -- の後ろに{kept}と --resume {session} を並べて打ち、同じ会話を続ける"
 # 計画の外の名前つきのラッパー（`ndf relay spawn`）。どれも登録簿の作業ディレクトリと起動引数で起動し直す（r4-1）。
 # 最初の子の起動の前は restart（登録したときの最初の入力を送り直す。元から --resume で登録していても同じ。r4-6）。
 # 途中は restart の --resume・--fresh（登録時の権限の指定を保ち、最初の入力と会話の選び方だけを今回の起動で替える。登録簿は書き換えない。r4-5）。
 # ブロックはシェルの引数にせず、開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
 MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
-MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay restart {name} --resume {session} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
-# 貼る先は起動に成功したときだけ、名前の完全一致（`=`）で開く（前方一致で別のラッパーの会話へ貼らない。r5-5）
+# `--after` は止まった起動のラッパーの pid。同じ停止からの打ち直しに最初の結果を返させる（r6-1）
+MAJOR_AGAIN_NAMED_RESUME = (
+    "tmux の外で ndf relay restart {name} --resume {session} --after {pid} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
+)
+# 貼る先は起動に成功したときだけ、名前の完全一致（`=`）で開く（前方一致で別のラッパーの会話へ貼らない。r5-5）。開く前に、結果の
+# pid と一覧の pid が同じこと（開く会話がこの復旧で起動したもの）を確かめる（r6-1）
 MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay restart {name} --fresh を打ち、終了コード 0 で起動できたときだけ tmux -L ndf-lanes attach -t ={name}"
-    " で開いた会話に ndf-next のブロックの中身を最初の入力として貼る（起動できなければ貼らない）"
+    "tmux の外で ndf relay restart {name} --fresh --after {pid} を打つ。終了コード 0 で起動できて、結果の items の pid と"
+    " ndf relay ls の {name} の pid が同じときだけ、tmux -L ndf-lanes attach -t ={name} で開いた会話に ndf-next のブロックの中身を"
+    "最初の入力として貼る（起動できないか pid が違えば貼らない）"
 )
 # 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
 MAJOR_AGAIN_PLAN = (
@@ -255,9 +269,9 @@ def major_again(
     elif first_section:  # 最初の子の起動の前は、--resume で始めた起動でも最初の入力を含めて打ち直す（会話の選び方より先に見る。r5-6）
         again = MAJOR_AGAIN_FIRST.format(cwd=where)
     elif session is not None:
-        again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session)
+        again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session, kept=kept_args())
     else:
-        again = MAJOR_AGAIN_NEXT.format(cwd=where)
+        again = MAJOR_AGAIN_NEXT.format(cwd=where, kept=kept_args())
     if unsent is None:
         return again
     key = "answer_plan" if unsent == "answer" and plan else unsent
@@ -270,13 +284,14 @@ def _plain_or(value: str, placeholder: str) -> str:
 
 
 def _named_again(name: str, session: Optional[str], first_section: bool) -> str:
+    pid = os.getpid()  # 止まるラッパーのプロセス（状態ファイルの pid と同じ。restart --after に入れる）
     # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める。作業ディレクトリは登録簿が持つ。
     # 最初の子の起動の前は、元から --resume で登録したラッパーでも登録時の入力をそのまま渡す（会話の選び方より先に見る。r4-6）
     if first_section:
         return MAJOR_AGAIN_NAMED_FIRST.format(name=name)
     if session is not None:
-        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, session=session)
-    return MAJOR_AGAIN_NAMED_NEXT.format(name=name)
+        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, session=session, pid=pid)
+    return MAJOR_AGAIN_NAMED_NEXT.format(name=name, pid=pid)
 
 
 @dataclass

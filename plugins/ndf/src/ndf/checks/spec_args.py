@@ -103,9 +103,9 @@ def tree_of(parser: argparse.ArgumentParser) -> ArgTree:
     """parser の `_actions` を辿り、引数（定義の順）と下位の命令（名前の昇順）の木を作る。"""
     try:
         actions = list(parser._actions)
-        apart = _apart(parser)
+        groups = _groups(parser)
         options = tuple(
-            replace(a, apart=apart[id(x)]) if id(x) in apart else a for x, a in ((x, arg_of(x)) for x in actions) if a is not None
+            _with_group(a, groups[id(x)]) if id(x) in groups else a for x, a in ((x, arg_of(x)) for x in actions) if a is not None
         )
         choices = {name: sub for a in actions if isinstance(a, argparse._SubParsersAction) for name, sub in a.choices.items()}
         helps = tuple(s for a in actions if isinstance(a, argparse._HelpAction) for s in a.option_strings)
@@ -114,13 +114,23 @@ def tree_of(parser: argparse.ArgumentParser) -> ArgTree:
     return ArgTree(options, {name: tree_of(choices[name]) for name in sorted(choices)}, helps)
 
 
-def _apart(parser: argparse.ArgumentParser) -> dict[int, tuple[str, ...]]:
-    """action の id から、その action が入る排他のグループの引数の名前の組（`Arg.apart`）。"""
-    out: dict[int, tuple[str, ...]] = {}
+def _groups(parser: argparse.ArgumentParser) -> dict[int, tuple[bool, tuple[str, ...]]]:
+    """action の id から、その action が入る排他のグループ（どれか 1 つが必須か、引数の名前の組）。"""
+    out: dict[int, tuple[bool, tuple[str, ...]]] = {}
     for group in parser._mutually_exclusive_groups:
         names = tuple(_name_and_aliases(a)[0] for a in group._group_actions)
-        out |= {id(a): names for a in group._group_actions}
+        out |= {id(a): (bool(group.required), names) for a in group._group_actions}
     return out
+
+
+def _with_group(arg: Arg, group: tuple[bool, tuple[str, ...]]) -> Arg:
+    """排他のグループを引数に載せる。必須のグループはどれか 1 つだけ（`one_of`）、省けるグループは同時に渡さない（`apart`）。
+
+    `ndf_one_of` で既に組を持つ引数はそのまま（位置引数とオプションの排他など、argparse のグループで表せない組を優先する）。"""
+    required, names = group
+    if arg.one_of:
+        return arg
+    return replace(arg, one_of=names) if required else replace(arg, apart=names)
 
 
 def _type_word(action: argparse.Action) -> str:

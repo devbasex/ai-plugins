@@ -11,6 +11,7 @@ import json
 import pytest
 
 from ndf.domains.relay import cli, hub, registry
+from ndf.domains.relay.tmux import Done
 from relay_hub_fakes import hub_context
 
 KEPT = ["--disallowedTools", "Bash", "--settings", "/s.json"]
@@ -44,6 +45,12 @@ def test_again_keeps_the_registered_permissions_and_leaves_the_registry_alone(ct
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["args"] == REGISTERED
 
 
+def _stopped(ctx, pid=42):
+    registry.write_state(
+        registry.wrapper_dir(ctx.state_dir, "t1"), {"state": "stopped", "pid": pid, "reason": "メジャーバージョンが変わった"}
+    )
+
+
 def test_again_leaves_a_running_wrapper_alone(ctx):
     # r5-1: 動いているラッパーを止めない（動いている会話の作業を利用者の承認なしに打ち切らない）
     _register(ctx, REGISTERED)
@@ -55,19 +62,44 @@ def test_again_leaves_a_running_wrapper_alone(ctx):
 
 @pytest.mark.parametrize("resume", ["s9", None])
 def test_sending_the_same_again_twice_keeps_the_first_wrapper(ctx, resume):
-    # r5-2: 応答を見失って同じ要求を打ち直しても、新しい会話を作らずに最初の結果を返す
+    # r5-2・r6-1: 同じ停止（--after）から打ち直しても、新しい会話を作らずに最初の結果を返す。起動したラッパーが終わった後も同じ
     _register(ctx, REGISTERED)
-    first = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume})
-    again = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume})
-    assert (first.ok, again.ok, len(ctx.tmux.commands)) == (True, True, 1)
+    _stopped(ctx)
+    req = {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume, "after": 42}
+    first = hub.submit(ctx, req)
+    again = hub.submit(ctx, req)
+    ctx.tmux.kill("t1")
+    ended = hub.submit(ctx, req)
+    assert (first.ok, again.ok, ended.ok, len(ctx.tmux.commands)) == (True, True, True, 1)
+    assert first.items[0]["pid"] == again.items[0]["pid"] == ended.items[0]["pid"] is not None
     assert hub.AGAIN_KEY not in hub.listing(ctx)[0]
 
 
-def test_a_different_again_on_the_restored_wrapper_is_refused(ctx):
+def test_a_different_again_from_the_same_stop_is_refused(ctx):
     _register(ctx, REGISTERED)
-    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None}).ok
-    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9"})
+    _stopped(ctx)
+    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}).ok
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42})
     assert (got.ok, got.cause, len(ctx.tmux.commands)) == (False, "refused", 1)
+
+
+def test_again_after_another_stop_is_refused(ctx):
+    # 停止の 1 行の pid が今の止まった起動と違えば、別の停止の案内なので起動しない
+    _register(ctx, REGISTERED)
+    _stopped(ctx, pid=7)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert (got.ok, got.cause, ctx.tmux.commands) == (False, "refused", [])
+
+
+def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_on_failure(ctx, monkeypatch):
+    # r6-6: 止まった対象の復旧は tmux の有無を先に聞かず、セッションを作れなければ止まった起動の状態を残す
+    _register(ctx, REGISTERED)
+    _stopped(ctx)
+    monkeypatch.setattr(ctx.tmux, "has", lambda name: pytest.fail("tmux has-session を打った"))
+    monkeypatch.setattr(ctx.tmux, "start", lambda *a: Done(False, "duplicate session: t1"))
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert (got.ok, got.cause) == (False, "precondition")
+    assert registry.state_pid(registry.wrapper_dir(ctx.state_dir, "t1")) == 42
 
 
 def test_an_empty_session_id_is_not_taken_as_fresh(ctx):
@@ -101,8 +133,9 @@ def test_an_older_hub_refusing_the_again_kind_gets_the_request_again():
     ("argv", "want"),
     [
         (["restart", "t1"], {"kind": "restart", "name": "t1"}),
-        (["restart", "t1", "--resume", "s9"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9"}),
-        (["restart", "t1", "--fresh"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None}),
+        (["restart", "t1", "--resume", "s9"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": None}),
+        (["restart", "t1", "--fresh", "--after", "42"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}),
+        (["restart", "t1", "--after", "42"], "--after は --resume か --fresh と一緒に渡す"),
     ],
 )
 def test_restart_options_choose_the_request(argv, want):

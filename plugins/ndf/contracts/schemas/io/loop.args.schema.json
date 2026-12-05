@@ -123,12 +123,18 @@
         "subcommand",
         "--issue"
       ],
-      "not": {
-        "required": [
-          "--release",
-          "--no-release"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--release"
+          ]
+        },
+        {
+          "required": [
+            "--no-release"
+          ]
+        }
+      ]
     },
     {
       "type": "object",
@@ -232,12 +238,18 @@
         "subcommand",
         "--issue"
       ],
-      "not": {
-        "required": [
-          "--run",
-          "--release"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--run"
+          ]
+        },
+        {
+          "required": [
+            "--release"
+          ]
+        }
+      ]
     },
     {
       "type": "object",
@@ -422,12 +434,18 @@
       "required": [
         "subcommand"
       ],
-      "not": {
-        "required": [
-          "--issue",
-          "--design"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--issue"
+          ]
+        },
+        {
+          "required": [
+            "--design"
+          ]
+        }
+      ]
     },
     {
       "type": "object",

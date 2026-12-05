@@ -779,8 +779,8 @@ def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatc
     # 同じ会話を続ける起動の前に止まったので、その会話 ID を --resume へ渡す案内になる（#5214 の決定 6）
     argv = spawn.calls[0][0]
     session = argv[argv.index("--session-id") + 1]
-    assert plugin_update.MAJOR_AGAIN_RESUME.format(cwd=tmp_path, session=session) in out
-    assert plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path) not in out
+    assert plugin_update.MAJOR_AGAIN_RESUME.format(cwd=tmp_path, session=session, kept=plugin_update.kept_args()) in out
+    assert plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path, kept=plugin_update.kept_args()) not in out
 
 
 def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatch):
@@ -791,9 +791,8 @@ def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatc
     children = [FakeChild([b"working\r\n"], None), FakeChild([], 0)]
     ended, spawn, _, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
     assert ended.cause == "precondition" and len(spawn.calls) == 1
-    assert (
-        wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path)) in out
-    )
+    again = plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path, kept=plugin_update.kept_args())
+    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=again) in out
 
 
 def test_i7_same_major_or_unknown_target_starts_the_next_child(tmp_path):

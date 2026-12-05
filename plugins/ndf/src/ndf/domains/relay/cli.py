@@ -281,10 +281,13 @@ def _hub(args: argparse.Namespace) -> int:
 
 
 def restart_request(args: argparse.Namespace) -> dict[str, Any]:
-    """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。"""
+    """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。
+
+    `--after` は止まった起動のラッパーの pid で、同じ停止からの打ち直しを見分ける（r6-1。`--resume`・`--fresh` なしでは `_parse` が断る）。
+    """
     if args.resume is None and not args.fresh:
         return {"kind": "restart", "name": args.name}
-    return {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume}
+    return {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume, "after": args.after}
 
 
 def _session_id(value: str) -> str:
@@ -533,6 +536,9 @@ def _parser() -> argparse.ArgumentParser:
         "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
     )
     again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、最初の入力なしで新しい会話を始める")
+    p["restart"].add_argument(
+        "--after", type=int, help="止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
+    )
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")
@@ -590,6 +596,8 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         parser.error("--verdict 再起動 には --reason を、--event には --reason を付けない")
     if args.action == "spawn" and (reason := _spawn_flags_error(args)):
         parser.error(reason)
+    if args.action == "restart" and args.after is not None and args.resume is None and not args.fresh:
+        parser.error("--after は --resume か --fresh と一緒に渡す")
     if getattr(args, "rest", None) and args.rest[0] == "--":
         args.rest = args.rest[1:]
     return args

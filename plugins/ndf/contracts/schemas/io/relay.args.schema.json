@@ -468,12 +468,18 @@
         "subcommand",
         "--work"
       ],
-      "not": {
-        "required": [
-          "--verdict",
-          "--event"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--verdict"
+          ]
+        },
+        {
+          "required": [
+            "--event"
+          ]
+        }
+      ]
     },
     {
       "type": "object",
@@ -507,12 +513,18 @@
       "required": [
         "subcommand"
       ],
-      "not": {
-        "required": [
-          "--work",
-          "--all"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "--work"
+          ]
+        },
+        {
+          "required": [
+            "--all"
+          ]
+        }
+      ]
     },
     {
       "type": "object",
@@ -639,6 +651,10 @@
         "--fresh": {
           "type": "boolean",
           "description": "登録時の権限の指定のまま、最初の入力なしで新しい会話を始める"
+        },
+        "--after": {
+          "type": "integer",
+          "description": "止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
         }
       },
       "required": [
@@ -749,12 +765,18 @@
       "required": [
         "subcommand"
       ],
-      "not": {
-        "required": [
-          "name",
-          "--all"
-        ]
-      }
+      "oneOf": [
+        {
+          "required": [
+            "name"
+          ]
+        },
+        {
+          "required": [
+            "--all"
+          ]
+        }
+      ]
     }
   ]
 }
