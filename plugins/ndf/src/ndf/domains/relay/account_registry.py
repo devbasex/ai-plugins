@@ -303,6 +303,23 @@ def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
     return out
 
 
+def any_live_lease(store: Path, name: str) -> bool:
+    """生きている使用の届けが 1 件でもあるか。最初の 1 件で打ち切り、残骸を消さない（消すのは `live_leases`）。
+
+    起動の前の用意が 0.1 秒おきに待つかを決めるのに使う。呼ぶ側が登録の排他を持つ。"""
+    d = lease_dir(store, name)
+    if not d.is_dir():
+        return False
+    for p in d.glob("*.json"):
+        try:
+            row = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない届けは生きているとみなさない（消すのは live_leases）
+            continue
+        if isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child"))):
+            return True
+    return False
+
+
 def refuse_in_use(store: Path, name: str) -> None:
     """生きている使用の届けがあれば `AccountInUse`（登録・削除のコマンドが登録の排他の中で打つ）。"""
     live = live_leases(store, name)

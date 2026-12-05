@@ -42,12 +42,27 @@ def refresh_hold() -> float:
     return refresh_post_max() + limits.seconds("claude-accounts.lock")
 
 
-def fetch_running(store: Path, name: str) -> bool:
-    """NDF の使用率の取得が、このアカウントの取得の排他（`flock`）を今持っているか。錠のファイルが無ければ偽（作らない）。
+def _refreshing_path(store: Path, name: str) -> Path:
+    """印の錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
+    return Path(store) / FETCH_LOCKS / "refresh" / f"{name}.lock"
 
-    NDF のトークンの更新はこの排他の中でだけ行い、保存（保留の書き込みを含む）まで放さない。オーナーが死ねば OS が解く。
+
+@contextmanager
+def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
+    """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、印の錠（`flock`）を持つ。取れたかを流す。
+
+    更新の排他より先に取り、後に放す（`ExitStack` の逆順）。取るのも確かめるのも登録の排他の中なので取り合わない。
+    印があれば、更新の排他の持ち主は生きている NDF で、POST か保存（保留の書き込みを含む）の途中である。オーナーが死ねば OS が解く。
     """
-    path = Path(store) / FETCH_LOCKS / f"{name}.lock"
+    path = _refreshing_path(store, name)
+    os.makedirs(path.parent, mode=0o700, exist_ok=True)
+    with signals.held(path, 0) as got:
+        yield got
+
+
+def _ndf_refresh_running(store: Path, name: str) -> bool:
+    """NDF の更新が印の錠を今持っているか。錠のファイルが無ければ偽（作らない）。"""
+    path = _refreshing_path(store, name)
     if not path.exists():
         return False
     with signals.held(path, 0) as got:
@@ -57,17 +72,20 @@ def fetch_running(store: Path, name: str) -> bool:
 def refresh_busy(config_dir: Path, store: Path, name: str, deadline: Optional[float]) -> bool:
     """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
-    更新の排他（`.oauth_refresh.lock`）を持ちうるのは、取得の排他の中で更新する NDF と、そのアカウントで動く claude だけで
-    ある。排他があり、NDF の取得が取得の排他を持つか、生きている使用の届けがある間は、更新の途中でありうるので待つ。
-    どちらも無ければ持ち主のいない残骸として、見つけた初回から待たずに続ける。待ちは `deadline`（排他を見つけてから
-    `refresh_hold` 後の単調時計の時刻。None は見つけた初回）で必ず打ち切る（取得の排他は GET の間も持たれるので、
-    それだけを理由に上限を超えて待たない）。
+    更新の排他（`.oauth_refresh.lock`）があるときの扱いは持ち主で分ける。
+    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: POST か保存の途中なので、`deadline` を過ぎても待つ。NDF の更新は
+      POST の上限・登録の排他の上限・保存の後に印を放し、死ねば OS が印を解くので、待ちは必ず終わる
+    - 生きている使用の届けがある（そのアカウントで動く claude が更新しうる）: `deadline`（排他を見つけてから
+      `refresh_hold` 後の単調時計の時刻。None は見つけた初回）まで待つ
+    - どちらも無い: 持ち主のいない残骸として、見つけた初回から待たずに続ける（GET だけの取得は更新の排他を持たない）
     """
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
         return False
+    if _ndf_refresh_running(store, name):
+        return True
     if deadline is not None and time.monotonic() >= deadline:
         return False
-    return fetch_running(store, name) or bool(reg.live_leases(store, name))
+    return reg.any_live_lease(store, name)
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）

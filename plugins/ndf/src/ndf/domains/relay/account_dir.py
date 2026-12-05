@@ -959,8 +959,9 @@ def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
 def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) -> Prepared:
     """アカウントの排他の中で、保留の更新 → 確かめ → symlink → 同期 → 権限 → 使用の届け（`starting`）の順に用意する。
 
-    更新の排他（`.oauth_refresh.lock`）に持ち主がありうる間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ちの
-    上限は見つけてから `account_files.refresh_hold` で、持ち主のいない残骸は待たない（`account_files.refresh_busy`）。"""
+    更新の排他（`.oauth_refresh.lock`）に持ち主がありうる間は、登録の排他を放して 0.1 秒おきに初めからやり直す。NDF の
+    更新が持つ間は終わるまで、動いている claude がありうる間は見つけてから `account_files.refresh_hold` まで待ち、
+    持ち主のいない残骸は待たない（`account_files.refresh_busy`）。"""
     w = _where(store, name, environ)
     deadline: Optional[float] = None
     while True:

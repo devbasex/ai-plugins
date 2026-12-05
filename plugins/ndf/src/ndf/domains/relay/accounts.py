@@ -880,6 +880,8 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     if not f.gate.begin_refresh():
         return (REFRESH_HALTED if f.gate.bounded else "skipped"), None  # 停止・期限の後は更新を始めない
     held.callback(f.gate.end_refresh)
+    if not held.enter_context(account_files.ndf_refreshing(f.store, f.name)):
+        return "skipped", None  # 印の錠は取得の排他の中でだけ取るので、まず起きない
     if not held.enter_context(_refresh_lock(local.account)):
         return "skipped", None  # 残った排他を待たず、横取りしない
     return _refresh_reread(f, seen, local)
