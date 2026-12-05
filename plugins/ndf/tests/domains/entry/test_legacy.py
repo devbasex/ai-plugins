@@ -874,3 +874,25 @@ def test_uv_link_in_sweep_inspects_the_link_once(home, env, monkeypatch):
     monkeypatch.setattr(Path, "is_symlink", lambda self: checks.append(self) or real_is_symlink(self))
     assert swept.uv_link(ndf)
     assert [Path(c) for c in checks if Path(c) == ndf] == [ndf]
+
+
+def test_uv_link_replaced_by_a_launcher_before_the_relay_is_removed_keeps_the_relay(home, env, monkeypatch):
+    relay = entries(home)
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.unlink()
+    uv_link(home, ndf)
+    assert legacy._Sweep(env, "status", frozenset(), tools(home)).uv_link(ndf)
+    launcher = f'#!/bin/sh\nexec python3 {relay} "$@"\n'
+    real = legacy._legacy_removable
+
+    def replace_while_judging_the_relay(path, row, known):
+        if row["id"] == "relay-py" and ndf.is_symlink():
+            ndf.unlink()
+            ndf.write_text(launcher, encoding="utf-8")
+        return real(path, row, known)
+
+    monkeypatch.setattr(legacy, "_legacy_removable", replace_while_judging_the_relay)
+    items = by_path(legacy.sweep(env, "apply", tool_dir=tools(home)))
+    assert not legacy._Sweep(env, "status", frozenset(), tools(home)).uv_link(ndf)
+    assert ndf.read_text() == launcher and relay.exists()
+    assert items[ndf].action == "kept" and items[relay].action == "kept"

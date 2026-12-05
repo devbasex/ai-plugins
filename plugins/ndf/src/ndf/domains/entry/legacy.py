@@ -483,6 +483,8 @@ class _Sweep:
         self.removed: set[Path] = set()
         # `apply` で消した上流の (行, 設定ディレクトリ, パス)。下流を判定する前に置き直されていないかを見る
         self.gone: list[tuple[dict[str, Any], Path | None, Path]] = []
+        # `apply` で uv のリンクと判定して飛ばした上流の (行, 設定ディレクトリ, パス)。下流を消す前にランチャーへ置き換わっていないかを見る
+        self.linked: list[tuple[dict[str, Any], Path | None, Path]] = []
         # 置き直されたと知らせた上流のパス（`kept` の行を 1 回だけ出す）
         self.restored: set[Path] = set()
         self._running: bool | None = None
@@ -614,16 +616,18 @@ class _Sweep:
         self.keep_downstream(row, directory, path)
 
     def recheck_gone(self, rid: str) -> None:
-        """消した上流のうち、表の `with` をたどると `rid` に届くものだけについて、同じパスに新しいファイルが置かれていたら、
-        利用者のものとして `kept` を出し、それが読む・呼ぶ先を残す。届かない上流（ほかの行だけを読むもの）は確かめない。
+        """消した上流と uv のリンクとして飛ばした上流のうち、表の `with` をたどると `rid` に届くものだけについて、同じパスに
+        新しいファイル（uv のリンクだった所では、uv のリンクでないもの）が置かれていたら、利用者のものとして `kept` を出し、
+        それが読む・呼ぶ先を残す。届かない上流（ほかの行だけを読むもの）は確かめない。
         置き直されたファイルは、残りの下流を処理し終えるまで追い続け、確かめるたびに本文から呼ぶ先を決め直す（見つけた後に
         別のアカウントへ向け直されても、その先を残す）。"""
-        for entry in self.gone:
-            row, directory, path = entry
-            if rid in _downstream(self.rows, row["id"]) and _exists(path):
+        put_back = [(e, "消した後に同じパスへ新しいファイルが置かれた") for e in self.gone if _exists(e[2])]
+        swapped = [(e, "uv のリンクだった所に別のファイルが置かれた") for e in self.linked if _exists(e[2]) and not self.uv_link(e[2])]
+        for (row, directory, path), why in [*put_back, *swapped]:
+            if rid in _downstream(self.rows, row["id"]):
                 if path not in self.restored:
                     self.restored.add(path)
-                    self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
+                    self.add(path, "kept", f"{why}ので、それが読む・呼ぶ先も残す")
                 self.keep_downstream(row, directory, path)
 
     def not_legacy(self, row: dict[str, Any], path: Path) -> bool:
@@ -634,7 +638,11 @@ class _Sweep:
             return True
         if not _exists(path):
             return True
-        return row["where"] == "bin" and self.uv_link(path)
+        if row["where"] == "bin" and self.uv_link(path):
+            if self.mode == "apply" and _reads(row):
+                self.linked.append((row, None, path))
+            return True
+        return False
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
         """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行（`shellrc`）は同じ所と本文が指す所、
