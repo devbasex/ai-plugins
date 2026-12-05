@@ -63,7 +63,7 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
-from ndf.domains.relay.wrapper_launch import LAUNCH_FAILED, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
+from ndf.domains.relay.wrapper_launch import LAUNCH_FAILED, SPUN, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
 from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
@@ -113,9 +113,13 @@ SPIN_LINE = (
     "次のセグメントを起動しない。原因を直す{again}"
 )
 AGAIN_SPIN_NAMED = (
-    "。子はまだ動いていて、ラッパーは中継を続ける。名前で止めるコマンド（ndf relay stop・restart）で打ち切らず、"
-    "このラッパーが終わるのを待つ。続けるのは、このラッパーが終わったのを確かめてからにする"
+    "。子はまだ動いていて、ラッパーは中継を続ける。状態を stalled にして、計画のレーンなら計画側へ止まりを知らせた。"
+    "名前で止めるコマンド（ndf relay stop・restart）で打ち切らない。子は入力を待ったまま終わらないことがあるので、"
+    "tmux のセッション {name} の画面で /exit してこのラッパーを終わらせる。続けるのは、このラッパーが終わったのを確かめてからにする"
 )
+# 再起動ループで子が動いている間の状態の理由（子が入力を待ったまま終わらないことがあるので running にしない。PR 5266 の r1-9）
+SPIN_STALLED = "{reason}。次のセグメントを起動せず、子が /exit で終わるのを待つ"
+SPIN_RELEASED = "セグメント {number} が再起動ループの閾値の秒に達した。次のセグメントの起動を再び許す"
 AGAIN_RUN = (
     "。/exit した後の続け方は、ラッパーの動きで分かれる。ラッパーが止まって続け方を出したら、それに従う。"
     "ラッパーが claude を起動し直したら、その画面で続ける。何も出さずにシェルへ戻ったら、ラッパーはふだんどおり終わっていて、"
@@ -490,6 +494,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         """今のセグメントを数える手で終えると検出に当たるか。セグメントが閾値の秒に達していれば保持を下ろす（決定 13）。"""
         length = self._length(sec, now)
         if self.spin_held and length >= self.s.spin.seconds:
+            if self.spin_told:  # `_on_spin` が書いた止まりを戻す（r1-9）
+                self._write_state("running", SPIN_RELEASED.format(number=sec.number))
             self.spin_held = self.spin_told = False
             self.spin_from = None
         here = switch_decide.target_key(sec.account)
@@ -684,8 +690,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if not sec.child.isalive():
             # 端末のラッパーは今の停止理由に打ち直しの文を添える。文は検出に当たった手で選ぶ（`next.json` の有無で選ばない。#5250）
             hand = step.spun if step.spun is not None else self.spin_from
-            again_ = self._again("", self._resume_hint(sec, new_conversation=hand == "switch"))
-            return Ended("spin", step.reason + again_, code=exit_code(sec.child))
+            return Ended("spin", step.reason + self._spin_again(sec, hand), code=exit_code(sec.child))
         if not self.spin_held:
             self.spin_from = step.spun  # 1 回の保持の間だけ覚える（`_spin` が保持を下ろすと None に戻す）
         self.spin_held = True
@@ -693,6 +698,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             self.spin_told = True
             self._say(self._spin_line())
             self._log({"kind": "stop", "cause": "spin", "reason": step.reason})
+            # 計画側（レーンの生死の判定・外のオーガナイザーの知らせ）が再開待ちと読めるよう、止まりとして書く（r1-9）
+            self._write_state("stalled", SPIN_STALLED.format(reason=step.reason))
         return None
 
     # 手の種類 → 動き（`switch_decide.Step` の kind。`wait` は載せない）
@@ -749,7 +756,11 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             signals.set_launch(self.dir, None)
             if req.prompt:
                 markers.take(self.s.state_dir, req.session_id)
-            return self._not_launched(got, prev)
+            ended = self._not_launched(got, prev)
+            if got == SPUN and prev is not None:
+                # 起動先を試した後で再起動ループに当たった終わりにも、止まった手に応じた打ち直しの文を添える（PR 5266 の r1-8）
+                ended = ended._replace(reason=ended.reason + self._spin_again(prev, req.kind))
+            return ended
         target, child = got
         started = self.clock()
         self.section = Section(
@@ -770,6 +781,10 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self._log({**row, **self.rewake_used})
         return None
 
+    def _spin_again(self, sec: Section, hand: Optional[str]) -> str:
+        """再起動ループで止まった端末のラッパーの打ち直しの文（名前つきのラッパーは空）。文は止まった手 `hand` で選ぶ（#5250）。"""
+        return self._again("", self._resume_hint(sec, new_conversation=hand == "switch"))
+
     def _spin_line(self) -> str:
         """再起動ループで子が動いている間の 1 行。止まる場合の再開先は名指さない（#5250）。"""
         terminal = AGAIN_RUN.format(again=self._resume_value(self._current()))
@@ -787,6 +802,16 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if self.s.again == "first:" or not self.s.first_session:
             return again.format("first:", sec.session_id, handover)
         return again.format("first", None, handover)
+
+    def _start_value(self) -> str:
+        """最初の子の前に止まったときの打ち直しの値。打ち直しで起動したラッパーは、受け取った値（再開先と保留中の引継ぎ）を
+        そのまま出し直す（`start` に戻すと、再開する会話を開かず元の会話の指定か最初の入力で起動し直す。PR 5266 の r1-1）。"""
+        kind, handover = self.s.again, self.s.handover
+        if kind in ("resume", "first:") and self.s.first_session:
+            return again.format(kind, self.s.first_session, handover)
+        if kind == "first":
+            return again.format("first", None, handover)
+        return again.format("new" if kind == "new" else "start")
 
     def _resume_hint(self, sec: Section, new_conversation: bool, handover: bool = False) -> str:
         """端末の打ち直しの文。`handover` で止まったセグメントが登録の名前のアカウントなら値に `+handover:<名前>` を付ける。"""
@@ -880,7 +905,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if launched is None or root is None:
             raise ValueError("起動先が分からないまま止めない（I8）")
         if at == AT_START:
-            terminal = MAJOR_AGAIN_RUN.format(again=again.format("start"))
+            # `new` の打ち直しは、起動した後に ndf-next のブロックを貼る手順も出し直す
+            terminal = MAJOR_AGAIN_RUN.format(again=self._start_value()) + (MAJOR_AGAIN_PASTE if self.s.again == "new" else "")
         else:
             terminal = self._resume_hint(self._current(), new_conversation=at == AT_SWITCH, handover=at == AT_HANDOVER)
         line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched, again=self._again(MAJOR_AGAIN_NAMED, terminal))

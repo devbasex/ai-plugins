@@ -282,7 +282,7 @@ def test_the_spin_line_names_a_command_that_exists(tmp_path, spawned):
         assert text not in line
     assert "ndf relay restart" not in line and "claude --resume" not in line
     if spawned:
-        assert (wrapper.AGAIN_SPIN_NAMED + wrapper.MAJOR_AGAIN_NAMED.format(name="t1")) in line and again.NAME not in line
+        assert (wrapper.AGAIN_SPIN_NAMED + wrapper.MAJOR_AGAIN_NAMED).format(name="t1") in line and again.NAME not in line
     else:
         assert wrapper.AGAIN_RUN.format(again=value) in line
 

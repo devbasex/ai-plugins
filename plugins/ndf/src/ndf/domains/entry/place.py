@@ -726,14 +726,28 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
         except OSError as exc:
             item = Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
         else:
-            if created is not None and all(e["path"] != str(real) for e in edits):
-                edits.append({"path": str(real), **created})
+            if created is not None:
+                edits = _record_edit(edits, real, created, got)
             item = Leftover(real, "placed", f"足す 1 行: {line}")
         out.append(item)
         out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
     if apply:
         _save_edits(place, edits)
     return [sh, *out]
+
+
+def _record_edit(edits: list[dict[str, Any]], real: Path, created: dict[str, Any], got: Any) -> list[dict[str, Any]]:
+    """足した 1 行の記録を、そのパスの前の記録と置き換える（PR 5266 の r1-11）。
+
+    撤去の後や利用者が消した後に作り直したファイルへ、前のファイルの識別を残さない。ただし前の記録が NDF の作ったファイルで、
+    今追記した実体がその識別と同じなら（利用者が 1 行だけを消した）、作った記録を残す（撤去がファイルごと消せるように）。
+    """
+    path = str(real)
+    prev = next((e for e in edits if e["path"] == path), None)
+    same = got is not None and prev is not None and prev.get("created") is True and prev.get("file") == list(got.ident[:2])
+    if same:
+        return edits
+    return [e for e in edits if e["path"] != path] + [{"path": path, **created}]
 
 
 def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, Any] | None:
