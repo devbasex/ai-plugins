@@ -80,6 +80,16 @@ class Required(NamedTuple):
     apps: dict[str, frozenset[int]]
 
 
+class How(NamedTuple):
+    """`Lander._merge` の送り方。`bypass` は管理者の迂回、`jump` はキューの先頭、`queue_only` はキューへの追加だけ、`sync` は
+    リリース後の戻す PR（マージ先を設定した戻し先と照らし、動いたときは打ち直しの手順を返す）。"""
+
+    bypass: bool = False
+    jump: bool = False
+    queue_only: bool = False
+    sync: bool = False
+
+
 class Landed(NamedTuple):
     """マージの結果。止まったら `kind` に停止理由の種類。"""
 
@@ -102,8 +112,7 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
     """セクションの値と本番ブランチの ruleset の食い違いを I10 の比べ方で並べる（10 系と同じ）。空なら一致。
 
     ruleset が無いときは `merge-queue` の設定だけを食い違いにする。`merge.admin: true` では承認の数を比べず、
-    迂回の可否が `always`・`pull_requests_only` 以外なら食い違い。
-    """
+    迂回の可否が `always`・`pull_requests_only` 以外なら食い違い。"""
     sec = strategy.section
     method = sec["merge"]["method"]
     out: list[dict] = []
@@ -158,8 +167,7 @@ def check_production_pr(strategy: Strategy, pr: dict, prod: dict, queue: list[di
 
     `pr` は `number`・`bump`（版上げの PR か。比べられなければ None）・`cut_version`（切った時点の本番の版数）・
     `contains_tip`（head が本番の HEAD を含むか）、`prod` は `tip`・`version`、`queue` はキューの PR（各 `number`・`bump`）と、
-    承認したがまだキューへ入れていない版上げの PR（`approved_release` が真の行）。
-    """
+    承認したがまだキューへ入れていない版上げの PR（`approved_release` が真の行）。"""
     method = strategy.merge_method
     if method == "direct":
         return None
@@ -301,6 +309,12 @@ class Gauged(NamedTuple):
 
 def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
     """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
+    pair, project = read_release_settings(hub, pull)
+    return pair, branch_strategy.of_project(project)
+
+
+def read_release_settings(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, dict]:
+    """PR のマージ先の設定（照会 1 回）と、その本文を 1 回だけ解析した JSON（`config_of` と、ほかのキーも読む呼び手が共有する）。"""
     pair = release_config.read_pair_of(hub, pull)
     try:
         project = json.loads(pair.base.text) if pair.base.text is not None else None
@@ -308,7 +322,7 @@ def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strat
         raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} の設定を JSON として読めない: {exc}") from None
     if not isinstance(project, dict):
         raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} に設定（{PROJECT_FILE}）が無い")
-    return pair, branch_strategy.of_project(project)
+    return pair, project
 
 
 def gauge(
@@ -443,7 +457,7 @@ class Lander:
             bots[login] = self.hub.bot_app(login)
         return bots[login]
 
-    def _watch(self, pull: Pull, deadline: float) -> str | Landed | None:
+    def _watch(self, pull: Pull, deadline: float, sync: bool = False) -> str | Landed | None:
         """必須のチェック（check run と commit status）を時刻 `deadline` まで待ち、停止理由の種類（通れば None）。チェックの一覧が
         空の間に読み直した PR が動いていれば、その止まった結果（`_stalled`）。"""
         required = self.required(pull.base_ref)
@@ -464,19 +478,22 @@ class Lander:
             ci.stop_when_unlisted(watch, stall)
         watched = watch.run()
         if stall is not None and stall.kind is not None:
-            return self._stalled(pull, stall)
+            return self._stalled(pull, stall, sync)
         return watched.cause([])
 
-    def _stalled(self, pull: Pull, stall: ci.NoChecks) -> str | Landed:
+    def _stalled(self, pull: Pull, stall: ci.NoChecks, sync: bool) -> str | Landed:
         """見張りが止めたときの結果。`ndf ci merge --required` と同じ順で、読み直した PR の HEAD かマージ先がチェックを読んだ PR
-        `pull` から動いていれば承認の取り直し、マージされずに閉じていれば断り、どちらでもなければ見張りの種類を返す。"""
+        `pull` から動いていれば断り、マージされずに閉じていれば断り、どちらでもなければ見張りの種類を返す。動いたときの次の手は、
+        本番宛ての PR は承認の取り直し、リリース後の戻す PR（`sync`）は打ち直し、ほかの PR は動いた後の PR の確かめ。"""
         now = stall.pull
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
             moved = f"{now.head_sha[:12]}（{now.base_ref}）"
             detail = f"#{pull.number} の HEAD かマージ先が、チェックを待つ間に {pull.head_sha[:12]}（{pull.base_ref}）から {moved} へ動いた"
-            if pull.base_ref != self.production:
+            if sync:
                 # 本番へのマージを終えた後の、ベースブランチへ戻す PR。承認は要らない。打ち直すと設定した戻し先への PR で続ける
                 return Landed(False, "refused", f"{detail}。同じリリースの PR で merge を打ち直すと、{self.base} へ戻す PR で続ける")
+            if pull.base_ref != self.production:
+                return Landed(False, "refused", f"{detail}。動いた後の PR を確かめてから merge を打ち直す")
             return Landed(False, "refused", f"{detail}。{REAPPROVE}")
         if now.state != "open" and not now.merged:
             return Landed(False, "refused", f"#{pull.number} はチェックを待つ間にマージされないまま閉じた")
@@ -563,16 +580,15 @@ class Lander:
         got = trail.read(self.hub, number)
         return got.pull.head_sha == head and got.judgment.approved
 
-    def _blocker(self, pull: Pull, deadline: float, bypass: bool = False) -> Landed | None:
+    def _blocker(self, pull: Pull, deadline: float, bypass: bool = False, sync: bool = False) -> Landed | None:
         """マージの前の停止条件を順に確かめ、止まった結果（進めてよければ None）。
 
         証跡の読み直し → 必須のチェックの待ち（時刻 `deadline` まで）→ 待ちの後の証跡の読み直し（本番ブランチ宛てでなければ
-        読み直しは素通り）。
-        """
+        読み直しは素通り）。"""
         refused = self._refusal(pull, bypass)
         if refused is not None:
             return refused
-        kind = self._watch(pull, deadline)
+        kind = self._watch(pull, deadline, sync)
         if isinstance(kind, Landed):
             return kind
         if kind is not None:
@@ -611,8 +627,7 @@ class Lander:
 
         `bump` は版上げの PR か（`bump_of`）、`cut_version` は切った時点（head と本番の分岐点）の版数、`contains_tip` は
         head が本番の HEAD を含むか。`prod` は `_production_facts` の本番の HEAD・版数と、同じ HEAD で求めた版数の候補
-        （空なら版数のファイルを読まない）。
-        """
+        （空なら版数のファイルを読まない）。"""
         tip, rows = prod.tip, prod.rows
         got = self.hub.rest("GET", f"/repos/{self.hub.repo}/compare/{tip}...{head}")
         cmp = got if isinstance(got, dict) else {}
@@ -661,20 +676,19 @@ class Lander:
         # 本番ブランチが承認を求めるときだけ迂回する（承認数 0 なら普通のマージで入る。#3506 の I2b）
         return Gate(None, _bypasses(landing, rules.approvals), rules, pr)
 
-    def _merge(
-        self, pull: Pull, deadline: float, method: str, bypass: bool = False, jump: bool = False, queue_only: bool = False
-    ) -> Landed:
+    def _merge(self, pull: Pull, deadline: float, method: str, how: How = How()) -> Landed:
         """停止条件（`_blocker`）を確かめた後に、承認済みのコミットを添えて方式 `method` でマージする。待ちは時刻 `deadline`
-        （`land` が 1 度だけ決める）まで。`bypass` なら管理者の迂回で打つ。マージキューへ入れたら（`jump` なら先頭へ）、
-        マージされるまで待つ。`queue_only` なら通常のマージを送らず、キューへの追加だけを送る。"""
-        blocked = self._blocker(pull, deadline, bypass)
+        （`land` が 1 度だけ決める）まで。送り方は `how`（`How`）。マージキューへ入れたら、マージされるまで待つ。送る直前に、
+        マージ先が読んだ PR のマージ先（リリース後の戻す PR なら、設定した戻し先 `base`）のままかを照らす。"""
+        bypass, jump, queue_only, sync = how
+        expect_base = self.base if sync else pull.base_ref
+        blocked = self._blocker(pull, deadline, bypass, sync)
         if blocked is not None:
             return blocked
         if bypass:
             outcome: MergeOutcome = self.hub.merge_as_admin(pull.number, expect_head=pull.head_sha, method=method)
             return Landed(outcome.merged, outcome.kind, outcome.detail)  # 迂回のマーカーは _record が立てる
-        send = self.hub.enqueue if queue_only else self.hub.merge
-        outcome = send(pull.number, expect_head=pull.head_sha, method=method, require_method=True, jump=jump)
+        outcome = self.hub.merge_onto(expect_base, pull.number, expect_head=pull.head_sha, method=method, jump=jump, queue_only=queue_only)
         if outcome.kind == MERGE_QUEUE_PENDING:
             return self._await_queue(pull, deadline)
         return Landed(outcome.merged, outcome.kind, outcome.detail)
@@ -702,8 +716,7 @@ class Lander:
         """キューで待つ本番ブランチ宛ての PR の証跡を読み直し、承認が失効していれば止まった結果（承認のままなら None）。
 
         `now` はこのループの 1 回で読んだ PR で、読み直さずに判定へ渡す（ループの 1 回ごとの照会を 1 回に保つ）。
-        待ちの間は commit status を付け直さない（読み直しのたびに書かない）。
-        """
+        待ちの間は commit status を付け直さない（読み直しのたびに書かない）。"""
         if pull.base_ref != self.production:
             return None
         if self._by_review():
@@ -739,8 +752,7 @@ class Lander:
         読み直すたびに、キューに残っているかと（本番ブランチ宛てなら）承認を確かめる。キューが外したら `not_ci` で
         すぐに止まり、承認が失効したらキューから外して `refused` で止まる（前の承認のままキューがマージしない）。
         予算の内にマージされなければ `ci_pending` で止まり、キューがマージした後の打ち直しを促す（`land` はマージ済みの
-        本番ブランチ宛ての PR から、戻す PR へ再開する）。
-        """
+        本番ブランチ宛ての PR から、戻す PR へ再開する）。"""
         number = pull.number
         while True:
             now = self.hub.pull(number)
@@ -826,10 +838,14 @@ class Lander:
         rules = self.hub.rule_facts(self.base)
         queued = rules is not None and rules.queue
         method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
-        sent = self.hub.pull(number)
-        synced = self._merge(sent, deadline, method, queue_only=queued)
-        if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
-            synced = self._sync_again(sent, synced, deadline, method, queued)
+        try:
+            sent = self.hub.pull(number)
+            synced = self._merge(sent, deadline, method, How(queue_only=queued, sync=True))
+            if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
+                synced = self._sync_again(sent, synced, deadline, method, queued)
+        except GitHubError as exc:
+            # 戻す PR の設定やチェックを読めない一時的な失敗は、本番へのマージの結果を残して打ち直せる停止にする
+            synced = Landed(False, "transient", f"#{number} を読めない（打ち直す）: {exc}")
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
 
@@ -845,7 +861,7 @@ class Lander:
         if now.head_sha == sent.head_sha or now.base_ref != self.base:
             # マージ先が設定した戻し先から動いた PR は、戻し先のための方式でマージし直さない
             return refused
-        again = self._merge(now, deadline, method, queue_only=queued)
+        again = self._merge(now, deadline, method, How(queue_only=queued, sync=True))
         if not again.merged and again.kind != MERGE_QUEUE_PENDING and self.hub.pull(sent.number).merged:
             return Landed(True, None, f"#{sent.number} は既にマージ済み")
         return again
@@ -972,7 +988,7 @@ class Lander:
         else:
             queue = landing.method == merge_method.QUEUE
             jump = queue and gate.pr is not None and may_bump(gate.pr)
-            done = self._merge(pull, deadline, landing.commit, gate.bypass, jump, queue_only=queue)
+            done = self._merge(pull, deadline, landing.commit, How(gate.bypass, jump, queue))
         if not done.merged:
             return done
         sha = done.production_sha

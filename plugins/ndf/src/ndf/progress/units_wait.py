@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import process_group
 from ndf.contracts import internal, limits, result, routing
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import queue_decide
@@ -238,22 +240,29 @@ def unit_rows(units: Sequence[UnitNow], machine_id: str, after: Optional[float],
 
 
 def mark_current(work_root: Path, step_dir: Path) -> None:
-    """工程を流す作業がステップを始めるときに、そのステップの保存先 `step_dir` を、作業の保存先 `work_root` の目印に書く。
-    `wait` と `resume` は DB を読まずに、この目印から今のステップの単位の根を決める。"""
+    """工程を流す作業がステップを始めるときに、そのステップの保存先 `step_dir` と、書いた作業（プロセスの組とホスト）を、作業の
+    保存先 `work_root` の目印に書く。`wait` と `resume` は DB を読まずに、この目印から今のステップの単位の根を決める。"""
     path = work_root / CURRENT_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"step": step_dir.relative_to(work_root).as_posix(), "pgid": os.getpgrp(), "host": socket.gethostname()}
     tmp = path.with_name(f"{CURRENT_FILE}.{os.getpid()}.tmp")
-    tmp.write_text(step_dir.relative_to(work_root).as_posix() + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(record) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
 def current_root(work_root: Path) -> Optional[Path]:
-    """作業の保存先 `work_root` の目印（`mark_current`）が指す、今のステップの単位の根。ステップをまだ始めていなければ None。"""
+    """作業の保存先 `work_root` の目印（`mark_current`）が指す、今のステップの単位の根。ステップをまだ始めていないか、目印を書いた
+    作業がこのホストでもう動いていなければ（次の作業の起動の間に残った前の目印）None。別のホストの作業は確かめられないので使う。"""
     try:
-        held = (work_root / CURRENT_FILE).read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: 目印が無ければ、ステップをまだ始めていない
+        record = json.loads((work_root / CURRENT_FILE).read_text(encoding="utf-8"))
+        step, pgid, host = record["step"], record["pgid"], record["host"]
+    except (OSError, ValueError, TypeError, KeyError):  # noqa: NDF401 ファイル: 目印が無い・書きかけなら、ステップをまだ始めていない
         return None
-    return work_root / held / issue_values.UNITS_DIR if held else None
+    if not isinstance(step, str) or not step or not isinstance(pgid, int):
+        return None
+    if host == socket.gethostname() and not process_group.group_alive(pgid):
+        return None
+    return work_root / step / issue_values.UNITS_DIR
 
 
 class UnitsWatch:

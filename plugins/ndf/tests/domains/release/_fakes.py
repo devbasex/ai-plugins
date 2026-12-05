@@ -336,6 +336,13 @@ class FakeHub:
         self.enqueued_prs.append(number)
         return self.merge(number, expect_head=expect_head, method=method, require_method=require_method, jump=jump)
 
+    def merge_onto(self, base: str, number: int, *, expect_head: str, method: str, jump: bool, queue_only: bool) -> MergeOutcome:
+        """`GitHub.merge_onto` の代わり。マージ先が `base` でなければ送らずに断り、ほかは `enqueue`・`merge` と同じに扱う。"""
+        if self.pulls[number].base_ref != base:
+            return MergeOutcome(False, "refused", f"#{number} のマージ先が {base} でない", self.pulls[number].head_sha)
+        send = self.enqueue if queue_only else self.merge
+        return send(number, expect_head=expect_head, method=method, require_method=True, jump=jump)
+
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued
 

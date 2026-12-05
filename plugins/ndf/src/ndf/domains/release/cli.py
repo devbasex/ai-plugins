@@ -423,7 +423,8 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
     pull = hub.pull(args.pr)
-    pair, strategy = land.config_of(hub, pull)
+    pair, project = land.read_release_settings(hub, pull)
+    strategy = branch_strategy.of_project(project)
     cd = strategy.section["release"].get("cd")
     # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
     human_merged = strategy.merge_actor == "human" and pull.merged
@@ -439,7 +440,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         hub,
         strategy,
         args.budget,
-        no_checks=ci.no_checks_of(pull.base_ref, json.loads(pair.base.text), lambda b: hub.branch_file(b, PROJECT_FILE).text),
+        no_checks=ci.no_checks_of(pull.base_ref, project, lambda b: hub.branch_file(b, PROJECT_FILE).text),
         config_oid=str(pair.base.oid),
         approval=approval,
         output=written,

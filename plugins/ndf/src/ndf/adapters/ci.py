@@ -689,8 +689,14 @@ class Watch:
         elapsed = now - self.started
         if self.on_round is not None:
             self.on_round(reading, elapsed)
-        if reading.verdict != Verdict.PENDING or (self.decided is not None and self.decided(reading)):
+        if reading.verdict != Verdict.PENDING:
             return reading, now, WatchResult(reading, rounds, elapsed, self._queued)
+        if self.decided is not None:
+            stop = self.decided(reading)
+            # `decided` は PR や設定を読むことがあり、その時間も予算に数える（残りは読んだ後の時刻から求める）
+            now = self.clock()
+            if stop:
+                return reading, now, WatchResult(reading, rounds, now - self.started, self._queued)
         return reading, now, None
 
     def _exhausted_result(self, reading: Reading, rounds: int, now: float, runner_cap: float) -> WatchResult:
@@ -742,8 +748,8 @@ def no_checks_from(project: object) -> float:
 
 def no_checks_of(branch: str, project: object, read: Callable[[str], Optional[str]]) -> Callable[[str], float]:
     """マージ先のブランチ → 上限の秒（`Lander.no_checks`）。判定で読んだ `branch` の設定 `project` から始め、ほかのブランチ宛ての
-    PR（本番の変更をベースブランチへ戻す PR）の上限を使うときだけ、`read`（ブランチ → 設定の本文）でそのブランチの設定を 1 回読む。
-    読めなければ既定値で待つ（本番へのマージの結果を、戻す PR の設定の読み取りの失敗で失わない）。"""
+    PR（本番の変更をベースブランチへ戻す PR）の上限を使うときだけ、`read`（ブランチ → 設定の本文。無ければ None）でそのブランチの
+    設定を 1 回読む。設定が無い・壊れていれば既定値で待つ。GitHub を読めない一時的な失敗は覚えずに上げ、呼び手が打ち直せる停止にする。"""
     held = {branch: no_checks_from(project)}
 
     def of(base: str) -> float:
@@ -751,7 +757,7 @@ def no_checks_of(branch: str, project: object, read: Callable[[str], Optional[st
             try:
                 text = read(base)
                 held[base] = no_checks_from(json.loads(text) if text is not None else None)
-            except (GitHubError, ValueError):  # 読めない・壊れた設定は値が無いとして既定値で待つ
+            except ValueError:  # 壊れた設定は値が無いとして既定値で待つ（設定が無いときも既定値。読めない失敗は呼び手へ上げる）
                 held[base] = no_checks_from(None)
         return held[base]
 
@@ -816,6 +822,10 @@ class NoChecks:
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
+        if not self.pull.merged and self.pull.mergeable is False:
+            # 読んである PR で衝突が決まっていれば、上限の設定を読まずに止める
+            self.kind = "base_conflict"
+            return True
         if self.limit_of is not None:
             self.limit, self.limit_of = self.limit_of(), None
         now = self.clock()

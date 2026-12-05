@@ -250,6 +250,14 @@ class _Flow:
         self.stuck: set[str] = set()  # 打ち直しの後にマージを確かめられずに止まった単位（PR がキューに残りうる）
         self.expired: set[str] = set()  # マージキューの待ちの上限を超えて止まった単位（PR がキューに残りうる）
         self.broken: Optional[UnitsStopped] = None
+        self.halt_noted = False
+
+    def note_halt(self) -> None:
+        """単位を始め直さなくなったら、その時点で 1 回だけ `Ops.on_halt` を呼ぶ（`resume` が受けずに断る目印。停止を設定した
+        経路ごとに呼び、次に再開のリクエストを読む時点を待たない）。"""
+        if not self.halt_noted and self.ops.resume_poll is not None and self.halted():
+            self.halt_noted = True
+            self.ops.on_halt()
 
     def halted(self) -> bool:
         """利用上限は全単位に効くので、以後の単位を始めない。終わってまだ受けていない `impl` の停止理由も読む。
@@ -278,10 +286,12 @@ class _Flow:
             started = self.ops.start(self.order.units[key])
         except Exception as exc:  # noqa: BLE001 外部コマンド: 単位の失敗にして依存しない単位を流す（分けられない例外は上げ直す）
             self.failures[key] = self.ops.failed(self.order.units[key], exc)
+            self.note_halt()
             return
         if self.halted():
             # 用意の間に利用上限が分かった単位は投入せず、始めていない単位に戻す
             self.order.started.discard(key)
+            self.note_halt()
         elif started.call is None:
             self.land(key, started, None)
         else:
@@ -301,6 +311,7 @@ class _Flow:
         except Outdated as exc:
             if self.halted():
                 self.failures[key] = exc
+                self.note_halt()
             else:
                 self.order.again(key)
             return
@@ -314,6 +325,7 @@ class _Flow:
             if isinstance(exc, Unconfirmed):
                 self.stuck.add(key)
             self.failures[key] = self.ops.failed(self.order.units[key], exc)
+            self.note_halt()
             return
         self.items[key] = item
         self.pulls.append(pull)
@@ -352,8 +364,7 @@ class _Flow:
     def resume(self, executor: Any, limit: int) -> None:
         """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。
         新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
-        if self.ops.resume_poll is not None and self.halted():
-            self.ops.on_halt()
+        self.note_halt()
         keys = self._resumable() if self.ops.resume_poll is not None and not self.halted() else []
         for key in self.ops.resumed(keys) if keys else ():
             del self.failures[key]
@@ -373,6 +384,7 @@ class _Flow:
             taken = set(self.ops.watching.advance(batch, self.overdue))
         except UnitsStopped as exc:
             self.broken = exc
+            self.note_halt()
             return True
         for key in [k for k in self.overdue if k in taken]:
             del self.overdue[key]

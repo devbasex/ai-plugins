@@ -581,8 +581,8 @@ def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_register
     monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
     lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=lambda base: 30.0)
-    done = lander._blocker(pull(head=H1, base="develop"), 3600.0)
-    assert done is not None and done.kind == "refused" and land.REAPPROVE not in done.detail and "打ち直す" in done.detail
+    done = lander._blocker(pull(head=H1, base="develop"), 3600.0, sync=True)
+    assert done is not None and done.kind == "refused" and land.REAPPROVE not in done.detail and "戻す PR で続ける" in done.detail
 
 
 def test_a_sync_pr_moved_to_another_branch_is_not_merged_again() -> None:
@@ -592,3 +592,13 @@ def test_a_sync_pr_moved_to_another_branch_is_not_merged_again() -> None:
     refused = land.Landed(False, "refused", "戻す PR が動いた")
     assert lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False) is refused
     assert hub.merged == []
+
+
+def test_a_sync_pr_whose_base_moved_is_not_sent(monkeypatch) -> None:
+    """戻す PR を送る直前に、マージ先が設定した戻し先のままかを照らす（HEAD が同じでも、動いたマージ先へは送らない）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required([], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._merge(pull(number=9, head=H2, base="feature", ref="main"), 60.0, "merge", land.How(sync=True))
+    assert not done.merged and done.kind == "refused" and hub.merged == []

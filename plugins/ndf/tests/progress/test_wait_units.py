@@ -230,6 +230,14 @@ def test_the_wait_switches_to_the_units_of_a_later_step(tmp_path):
     assert [u.branch for u in watch.poll()] == [STOPPED_UNIT]
 
 
+def test_a_marker_left_by_a_finished_work_is_not_used(tmp_path, monkeypatch):
+    # 次の作業の起動の間に残った前の作業の目印は、今のステップとして使わない（古い作業先へ再開のリクエストを書かない）
+    units_wait.mark_current(tmp_path, tmp_path / "implement" / "implement-g0")
+    assert units_wait.current_root(tmp_path) == tmp_path / "implement" / "implement-g0" / "units"
+    monkeypatch.setattr(units_wait.process_group, "group_alive", lambda pgid: False)
+    assert units_wait.current_root(tmp_path) is None
+
+
 def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
     tid = _new(capsys)
     epoch = _after_last_event(st, tid, -60)

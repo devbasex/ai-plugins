@@ -256,12 +256,14 @@ def queue_merge_method(queue: Any) -> Optional[str]:
     return got.lower() if isinstance(got, str) else None
 
 
-def preflight(pull: PullFacts, number: int, expect_head: Optional[str]) -> Optional[MergeOutcome]:
-    """マージの要求を送らずに返す結果（マージ済み・HEAD の食い違い・決めていない残リスク）。送ってよければ None。"""
+def preflight(pull: PullFacts, number: int, expect_head: Optional[str], expect_base: Optional[str] = None) -> Optional[MergeOutcome]:
+    """マージの要求を送らずに返す結果（マージ済み・HEAD かマージ先の食い違い・決めていない残リスク）。送ってよければ None。"""
     if pull.merged:
         return MergeOutcome(True, None, f"#{number} は既にマージ済み", pull.head_sha, pull.merge_sha)
     if expect_head and not git.sha_matches(expect_head, pull.head_sha):
         return MergeOutcome(False, "refused", f"#{number} の HEAD が {expect_head} でない（今は {pull.head_sha}）", pull.head_sha)
+    if expect_base is not None and pull.base_ref != expect_base:
+        return MergeOutcome(False, "refused", f"#{number} のマージ先が {expect_base} でない（今は {pull.base_ref}）", pull.head_sha)
     risks = premerge_risks(pull.body)
     if risks:
         return MergeOutcome(False, "refused", f"#{number} の本文にマージの前に決める残リスクがある: {' / '.join(risks)}", pull.head_sha)

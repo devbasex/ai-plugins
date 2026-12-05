@@ -210,3 +210,34 @@ def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_
     got = ci_cli._failed_checks(args, gh, pull, ci_cli._pr_target(gh, pull))
     assert got is not None and got["cause"]["kind"] == "no_checks"
     assert got["metrics"]["elapsed"] == pytest.approx(CAP, abs=0.1)
+
+
+def test_a_known_conflict_stops_before_reading_the_cap() -> None:
+    # 読んである PR で衝突が決まっていれば、上限（戻し先の設定）を読まずに止める
+    asked: list[str] = []
+
+    def limit_of() -> float:
+        asked.append("limit")
+        return CAP
+
+    pull = github.Pull(7, "open", False, HEAD, "feature", "develop", "", "dirty", "octocat", "OWNER", mergeable=False)
+    stall = ci.NoChecks(None, pull, 0.0, Clock(), limit_of=limit_of)  # type: ignore[arg-type]
+    assert stall(ci.Reading([], [], [], [], [], ["pytest"], False)) and stall.kind == "base_conflict"
+    assert asked == []
+
+
+def test_a_failed_read_of_the_sync_settings_is_raised_and_not_kept() -> None:
+    # 戻し先の設定が無ければ既定値、GitHub を読めない一時的な失敗は覚えずに上げる（呼び手が打ち直せる停止にする）
+    calls: list[str] = []
+
+    def read(branch: str):
+        calls.append(branch)
+        if len(calls) == 1:
+            raise github.GitHubError("一時的な失敗")
+        return None
+
+    of = ci.no_checks_of("main", {"ci": {"no_checks_seconds": 30}}, read)
+    assert of("main") == 30
+    with pytest.raises(github.GitHubError):
+        of("develop")
+    assert of("develop") == CAP and calls == ["develop", "develop"]

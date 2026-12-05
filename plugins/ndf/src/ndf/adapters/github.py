@@ -752,8 +752,7 @@ class GitHub:
         """ブランチ `base` のファイル `path` の本文と blob の oid を、応答のリポジトリ名と合わせて 1 回の GraphQL で読む（#4409 の決定 3）。
 
         同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
-        （読めなかった結果を同じ実行の中で読み直さない）。
-        """
+        （読めなかった結果を同じ実行の中で読み直さない）。"""
         data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}"})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         return github_merge.file_at(self._repository_of(data), "object")
@@ -769,8 +768,7 @@ class GitHub:
         後続の失敗の後に残りを送るのは、GitHub が要求を受けてその要求の中身を断った失敗（GraphQL の誤りなど）のときだけである。
         別の要求に載せた選択は読める見込みがあり、選択ごとに読めた・読めなかったを診断に残せる。不達・5xx・上限・認証の失敗
         （`passing`・`quota`・状態 401 と 403）は残りの要求も同じ理由で読めないので、残りを送らず 1 つの `Unread` にまとめる。
-        このため要求の数は、分けた後続の要求の数を超えず、失敗した要求を打ち直すこともない。
-        """
+        このため要求の数は、分けた後続の要求の数を超えず、失敗した要求を打ち直すこともない。"""
         names = list(selections)
         size = int(limits.value("github.graphql-batch", "count"))
         first = names[: max(size - 1, 0)]
@@ -805,8 +803,7 @@ class GitHub:
         """この token の利用者（1 回だけ読む。`branch_file` が読んでいれば、空だったときも要求を送らない）。
 
         GraphQL の `viewer` で読むので、GitHub App のインストールトークンと Actions の `GITHUB_TOKEN` ではボットを返す。
-        読めなければアカウント ID が 0（呼び手は証跡を数えも書きもしない）。届かない・上限は投げ直す。
-        """
+        読めなければアカウント ID が 0（呼び手は証跡を数えも書きもしない）。届かない・上限は投げ直す。"""
         if not self._viewer:
             try:
                 data = self.graphql(github_pulls.VIEWER, {})
@@ -836,12 +833,18 @@ class GitHub:
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
         マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。`expect.queue_only` なら REST のマージを送らず、キューへの追加だけを
-        送る（キューの無いマージ先は `refused`。#4795）。
-        """
+        送る（キューの無いマージ先は `refused`。#4795）。"""
         refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
         queue_only = expect is not None and expect.queue_only
         route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
         return self._merge_with(number, expect_head, method, route, expect)
+
+    def merge_onto(self, base: str, number: int, *, expect_head: str, method: str, jump: bool, queue_only: bool) -> MergeOutcome:
+        """`merge`（`queue_only` なら `enqueue`）と同じ手順で、方式を必須にして送る。読み直した PR のマージ先が `base` でなければ
+        送らずに断る（`release-steps merge` が、承認した PR と戻す PR を、決めたマージ先へだけ入れる）。"""
+        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", True, jump, queue_only)
+        return self._merge_with(number, expect_head, method, route, expect_base=base)
 
     def enqueue(
         self, number: int, expect_head: Optional[str] = None, method: Optional[str] = None, require_method: bool = False, jump: bool = False
@@ -854,8 +857,7 @@ class GitHub:
 
     def merge_as_admin(self, number: int, expect_head: str, method: Optional[str] = None) -> MergeOutcome:
         """PR を管理者の迂回でマージする（#3506 の決定 5）。`merge` と同じ先の確認を通り、GraphQL の `mergePullRequest` を
-        読んだ HEAD（`expectedHeadOid`）を添えて打つ。断られたら PR を読み直して種類を返し、届かない・上限は投げ直す。
-        """
+        読んだ HEAD（`expectedHeadOid`）を添えて打つ。断られたら PR を読み直して種類を返し、届かない・上限は投げ直す。"""
         return self._merge_with(
             number, expect_head, method, github_merge.MergeRoute(self._send_admin_merge, github_merge.refused_by_graphql, "管理者の迂回で")
         )
@@ -880,12 +882,13 @@ class GitHub:
         method: Optional[str],
         route: "github_merge.MergeRoute",
         expect: Optional[MergeExpect] = None,
+        expect_base: Optional[str] = None,
     ) -> MergeOutcome:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
         `expect` があれば最初の読み直しをやめ、方式の問い合わせの後・送る直前に照らす。"""
         pull = expect.pull if expect is not None else self.pull(number)
-        early = github_merge.preflight(pull, number, expect_head)
+        early = github_merge.preflight(pull, number, expect_head, expect_base)
         if early is not None:
             return early
         allowed = self.allowed_merge_methods(pull.base_ref)
@@ -924,8 +927,7 @@ class GitHub:
         （読めないときも）キューへ入れずに断る（キューは自分の方式でマージし、merge commit を求めた呼び手の祖先の関係が壊れる）。
         `jump` は先頭へ入れる（版上げの PR。後ろへ並ぶと先に並んだ変更が承認の外で入る。#3672 の決定 18）。
         要求には読んだHEAD（`expectedHeadOid`）を添え、承認の後にHEADが動いていれば GitHub が断る。
-        `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。
-        """
+        `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。"""
         repo = self._queue_state(pull, expect)
         node = repo["pullRequest"]
         if not isinstance(node, dict) or not node["isMergeQueueEnabled"]:
