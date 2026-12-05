@@ -1,5 +1,5 @@
 {
-  "meaning": "待つ上限（設定の ci.no_checks_seconds。無ければ上限の設定 ci.no-checks）までに、PR の HEAD のチェックの一覧にチェックが 1 つも現れなかった。必須のチェックより先に動くジョブも始まっていない。ワークフローの起動の条件と PR の状態を確かめる",
+  "meaning": "待機期限（設定の ci.no_checks_seconds。無ければ上限の設定 ci.no-checks）までに、対象コミットのチェック実行（check run）が 1 件も見つからなかった。ワークフローの実行状況と、外部 CI の結果の登録先を確認する",
   "std_type": "timeout",
   "exit": "precondition",
   "route": "conductor",

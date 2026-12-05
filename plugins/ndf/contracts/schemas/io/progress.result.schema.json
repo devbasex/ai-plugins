@@ -421,7 +421,7 @@
           },
           "round": {
             "type": "integer",
-            "description": "単位の最新の回の番号（wait）"
+            "description": "単位の最新の回の番号（wait。最初の回より先に衝突を解く手順だけが走った単位は 0）"
           },
           "pr": {
             "type": [

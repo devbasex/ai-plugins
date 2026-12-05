@@ -153,10 +153,21 @@ def test_a_pr_closed_without_merging_while_waiting_is_a_precondition(serve, caps
 
 
 def test_a_non_test_failure_from_the_merge_wins_over_no_checks(serve, capsys, last_result) -> None:
-    serve(True)
+    # マージの段階から引き継いだ lint の落ちで理由が決まっていれば、一覧が空のまま上限まで待たない
+    paths = serve(True)
     argv = _argv(CAP * 10, "--after-merge", "--merge-failed", "lint")
     assert ci_cli.main(argv) == causes.exit_code("check_failed")
-    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "check_failed"
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "check_failed" and out["metrics"]["elapsed"] == 0.0
+    assert _pull_reads(paths) == 1
+
+
+def test_the_conflict_is_read_from_the_pr_the_checks_were_read_for(serve, monkeypatch, capsys, last_result) -> None:
+    # push の直後に起動し、読み手が PR を読み直して新しい HEAD に追いついた。起動時に読んだ古い HEAD の衝突では止まらない
+    monkeypatch.setattr(ci_cli, "local_head", lambda _ref: MOVED)
+    serve(lambda n: {**pull_json(HEAD if n < 2 else MOVED), "mergeable": n >= 2}, lambda n: [] if n < 2 else [run("pytest")])
+    assert ci_cli.main(_argv(CAP * 10)) == 0
+    assert last_result(capsys.readouterr().out)["status"] == "ok"
 
 
 def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_path) -> None:

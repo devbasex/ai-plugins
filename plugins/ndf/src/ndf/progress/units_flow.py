@@ -247,6 +247,7 @@ class _Flow:
         self.overdue: dict[str, github_pulls.MergedPull] = {}  # 反映を待つ上限を超えて失敗にしたマージ
         self.resent: set[str] = set()  # この起動で `ndf ci merge` を打ち直した単位
         self.stuck: set[str] = set()  # 打ち直しの後にマージを確かめられずに止まった単位（PR がキューに残りうる）
+        self.expired: set[str] = set()  # マージキューの待ちの上限を超えて止まった単位（PR がキューに残りうる）
         self.broken: Optional[UnitsStopped] = None
 
     def halted(self) -> bool:
@@ -338,11 +339,13 @@ class _Flow:
         return True
 
     def _resumable(self) -> list[str]:
-        """始め直せる止まった単位。PR がキューに残りうる単位と、反映の待ちを超えた単位は除く（始め直すとマージが重なる）。"""
+        """始め直せる止まった単位。PR がキューに残りうる単位（打ち直しの後にマージを確かめられない・キューの待ちの上限を超えた）と、
+        反映の待ちを超えた単位は除く（始め直すとマージが重なる）。基盤の待ち（`infra_wait`）で止まった単位も、PR をキューへ入れる前に
+        止まっていれば始め直せる（利用制限が解けた後の再開。リクエストは今の止まりと照らしてから受ける。`units_wait.Requests`）。"""
         return [
             k
             for k, e in self.failures.items()
-            if e.kind != USAGE_LIMIT and e.kind not in WAIT_KINDS and k not in self.stuck and k not in self.overdue
+            if e.kind != USAGE_LIMIT and k not in self.stuck and k not in self.overdue and k not in self.expired
         ]
 
     def resume(self, executor: Any, limit: int) -> None:
@@ -430,6 +433,7 @@ class _Flow:
         wait = self.board.resets_after_deadline(key)
         kind = github_merge.MERGE_QUEUE_PENDING if wait is None else "infra_wait"
         self.failures[key] = UnitsStopped(kind, detail, retry_after=wait)
+        self.expired.add(key)
 
     def _drop_expired_ingest(self) -> None:
         """上限を超えた反映待ちを外して失敗にする。"""

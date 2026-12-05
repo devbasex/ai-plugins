@@ -9,6 +9,7 @@
   （上限は `--no-checks`（`add_no_checks_argument`）、作業場所の設定、上限の設定の順に決める。#5230）。見張りが止めたときの結果は
   `no_checks_watch_result`（読み直した PR を待つ対象と照らす）と `no_checks_merge_result`（確かめた HEAD とマージ先から動いていれば
   承認した対象との突き合わせを先に返す）が組む
+- `known_cause`: `ndf ci watch` の待ちで、読み直さずに停止理由を決めてよいか（一覧が空でも、マージの段階から引き継いだ落ちを先に返す）
 - `pr_stopped`: PR で止まる `ndf ci` の結果（`ci_cli` と共有する）
 """
 
@@ -22,7 +23,7 @@ from typing import Any, Callable, NamedTuple, Optional, Protocol, Sequence
 from ndf import ci_queue, ci_queue_merged
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue
-from ndf.adapters.ci import NO_CHECKS, NO_CHECKS_KEY, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
+from ndf.adapters.ci import NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import method_facts_of
 from ndf.contracts import result
@@ -456,6 +457,14 @@ def attach_no_checks(
     stall = NoChecks(hub, pull, seconds, watch.clock)
     stop_when_unlisted(watch, stall, decided)
     return stall
+
+
+def known_cause(classifier: Classifier, reading: Reading) -> bool:
+    """読み直さずに停止理由を決めてよいか（`ndf ci watch` の `Watch.decided`）。テストのチェックの落ちを引き継いだか、マージの
+    段階から引き継いだ落ち（lint を含む）があってチェックの一覧が空なら、読み直しても理由は変わらないので真。"""
+    if classifier.cause(reading) == "test_failed":
+        return True
+    return classifier.from_merge() is not None and not reading.listed and not reading.running
 
 
 def pr_stopped(pull: Pull, kind: str, detail: str, metrics: Optional[dict[str, Any]] = None) -> dict:

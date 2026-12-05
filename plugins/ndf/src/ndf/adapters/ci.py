@@ -717,7 +717,13 @@ NO_CHECKS_KEY = "no_checks_seconds"
 def no_checks_limit(cwd: Path) -> float:
     """チェックの一覧が空のまま待つ上限の秒。作業場所の設定の `ci.no_checks_seconds`（正の数）があればその値、無ければ・読めなければ
     上限の設定 `ci.no-checks`。外部の CI がチェックを遅れて登録するプロジェクトは、設定で延ばす（#5230）。"""
-    held = no_checks_setting(declared.section(cwd, "ci").get(NO_CHECKS_KEY))
+    return no_checks_limit_of(declared.section(cwd, "ci").get(NO_CHECKS_KEY))
+
+
+def no_checks_limit_of(value: object) -> float:
+    """設定の `ci.no_checks_seconds` の値 `value` から決まる上限の秒。正の数でなければ上限の設定 `ci.no-checks`（マージ先の設定の
+    本文を読む呼び手も、項目を省いた設定を上限の設定の既定値まで解く）。"""
+    held = no_checks_setting(value)
     return held if held is not None else limits.seconds(NO_CHECKS)
 
 
@@ -739,7 +745,10 @@ class NoChecks:
     - 上限を過ぎたら、読み直した PR が衝突していれば `base_conflict`、していなければ `no_checks` にする
 
     止める種類と最後に読んだ PR は `kind` と `pull` に残る。呼び手は、読み直した PR が待つ対象のままかを確かめてから
-    種類を使う。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて眠らないようにする。"""
+    種類を使う。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて眠らないようにする。
+
+    `follow` は、チェックを読む側が読み直した PR を返す関数である。その PR の HEAD が見張りの PR と違えば、見張りの PR を
+    差し替えて数え直す（push の直後に読み手が新しい HEAD へ追いついた後、起動時に読んだ古い HEAD の衝突で止まらない）。"""
 
     hub: GitHub
     pull: Pull
@@ -747,8 +756,12 @@ class NoChecks:
     clock: Callable[[], float]
     since: Optional[float] = None
     kind: Optional[str] = None
+    follow: Optional[Callable[[], Pull]] = None
 
     def __call__(self, reading: Reading) -> bool:
+        followed = self.follow() if self.follow is not None else None
+        if followed is not None and followed.head_sha != self.pull.head_sha:
+            self.pull, self.since = followed, None
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
@@ -773,7 +786,8 @@ class NoChecks:
             return f"#{self.pull.number} がマージ先 {self.pull.base_ref} と衝突していて、GitHub が CI を始めない"
         return (
             f"#{self.pull.number}（{self.pull.head_sha[:12]}）のチェックの一覧が {int(elapsed)} 秒の間 空のままだった。"
-            "必須のチェックより先に動くジョブも始まっていない（ワークフローの起動の条件と PR の状態を確かめる）"
+            "対象のコミットのチェック実行（check run）が 1 件も見つからなかった"
+            "（ワークフローの実行状況と、外部の CI が結果を登録する先を確かめる）"
         )
 
 

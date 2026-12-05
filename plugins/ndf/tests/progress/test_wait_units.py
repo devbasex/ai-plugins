@@ -90,13 +90,19 @@ def _after_last_event(st, tid: str, seconds: float) -> float:
 
 
 def _wait_after(tid: str, at: float) -> dict:
-    return result.command(run.TOOL, "wait", tid, "--after", f"{at:.6f}")
+    return result.command(run.TOOL, "wait", tid, "--after", repr(float(at)))
+
+
+def _stopped_at(path: Path) -> float:
+    """回 `path` の止まりの時刻（選択の記録のファイルの更新時刻。再開のコマンドの `--stopped-at`）。"""
+    return (path / "progress.jsonl").stat().st_mtime
 
 
 def test_a_unit_that_returned_to_the_conductor_ends_the_wait_while_others_run(repo, st, capsys, monkeypatch):
     tid = _new(capsys)
     epoch = _after_last_event(st, tid, 60)
-    _stopped(_round(st, tid, STOPPED_UNIT, "k-stop"), "k-stop", "resolved", "incomplete", epoch)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", epoch)
     _running(_round(st, tid, RUNNING_UNIT, "k-run"), "ci", epoch - 100)
     slept: list[float] = []
     with store.run_lock(st, tid):
@@ -105,7 +111,7 @@ def test_a_unit_that_returned_to_the_conductor_ends_the_wait_while_others_run(re
     assert got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
     assert STOPPED_UNIT in got["cause"]["detail"] and "resolved" in got["cause"]["detail"]
     # 単位のプランを工程の外で続けるコマンドは返さず、返した止まりより後だけを待つ `wait` を返す。単位の再開は工程へ渡す
-    assert got["next"] == _wait_after(tid, epoch)
+    assert got["next"] == _wait_after(tid, _stopped_at(path))
     running, stopped = got["items"]  # ブランチの順
     assert stopped == {
         "kind": "unit",
@@ -116,7 +122,9 @@ def test_a_unit_that_returned_to_the_conductor_ends_the_wait_while_others_run(re
         "step": "resolved",
         "elapsed": 30.0,
         "cause": {"kind": "incomplete", "detail": "ステップ resolved が incomplete で止まった"},
-        "next": result.command(run.TOOL, "resume", tid, "--unit", STOPPED_UNIT, "--after", f"{epoch:.6f}"),
+        "next": result.command(
+            run.TOOL, "resume", tid, "--unit", STOPPED_UNIT, "--stopped-at", repr(_stopped_at(path)), "--after", repr(_stopped_at(path))
+        ),
     }
     assert running == {"kind": "unit", "branch": RUNNING_UNIT, "round": 1, "pr": None, "state": "running", "step": "ci", "elapsed": 130.0}
     result.emit(got)  # 結果のコントラクトと ndf progress の結果のスキーマで確かめる（conftest の `_checked_emit`）
@@ -194,6 +202,33 @@ def test_a_stopped_conflict_resolution_is_the_state_of_its_unit(repo, st, capsys
     assert [(u["branch"], u["round"], u["state"], u["step"]) for u in got["items"]] == [(STOPPED_UNIT, 1, "stopped", "fix-base")]
 
 
+def test_a_conflict_resolution_before_the_first_round_is_its_unit(repo, st, capsys, monkeypatch):
+    # 最初の回より先に衝突を解く手順だけが走った単位も、元の単位のブランチで返す（再開のリクエストを工程が探す保存先に置く）
+    tid = _new(capsys)
+    epoch = _after_last_event(st, tid, 60)
+    sync = _root(st, tid) / STOPPED_UNIT / "base-sync" / "1"
+    sync.mkdir(parents=True)
+    (sync / "run.json").write_text(json.dumps({"key": "k-sync"}), encoding="utf-8")
+    _stopped(sync, "k-sync", "fix-base", "precondition", epoch)
+    with store.run_lock(st, tid):
+        got = _wait(monkeypatch, epoch + 10, st, tid, 0)
+    assert [(u["branch"], u["round"], u["state"], u["step"]) for u in got["items"]] == [(STOPPED_UNIT, 0, "stopped", "fix-base")]
+    result.emit(got)
+
+
+def test_the_wait_switches_to_the_units_of_a_later_step(tmp_path):
+    # 待つ間に工程やステップが変われば、単位の読み取り先も替える
+    first, later = tmp_path / "a" / "units", tmp_path / "b" / "units"
+    roots = iter([first, later])
+    watch = units_wait.UnitsWatch(lambda: next(roots), 0.0)
+    watch.poll()
+    path = later / STOPPED_UNIT / "1"
+    path.mkdir(parents=True)
+    (path / "run.json").write_text(json.dumps({"key": "k"}), encoding="utf-8")
+    _stopped(path, "k", "ci", "incomplete", 100.0)
+    assert [u.branch for u in watch.poll()] == [STOPPED_UNIT]
+
+
 def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
     tid = _new(capsys)
     epoch = _after_last_event(st, tid, -60)
@@ -206,10 +241,11 @@ def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
     assert len(calls) == 1
 
 
-def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT) -> dict:
+def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT, stopped_at: float = 0.0) -> dict:
     monkeypatch.setattr(units_wait, "wall", lambda: 0.0)
     monkeypatch.setattr(run, "_units_root", lambda _st, _v: _root(st, tid))
-    return run.COMMANDS["resume"](run.parser().parse_args(["resume", tid, "--unit", branch, "--after", "5"]), Path("."), st)
+    argv = ["resume", tid, "--unit", branch, "--stopped-at", repr(stopped_at), "--after", "5"]
+    return run.COMMANDS["resume"](run.parser().parse_args(argv), Path("."), st)
 
 
 def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monkeypatch):
@@ -217,12 +253,37 @@ def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monk
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     with store.run_lock(st, tid):
-        got = _resume(monkeypatch, st, tid)
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
     assert got["status"] == "ok" and got["next"] == _wait_after(tid, 5)
-    # リクエストは単位の保存先に置き、動いている工程の単位を流す処理が消費する
-    assert units_wait.Requests({"k": path.parent}).take(["k"]) == ["k"]
+    # リクエストは単位の保存先に置き、動いている工程の単位を流す処理が、今の止まりと照らして消費する
+    assert units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).take(["k"]) == ["k"]
     assert not (path.parent / units_wait.RESUME_FILE).exists()
     result.emit(got)
+
+
+def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, monkeypatch):
+    # 前の止まりの再開のコマンドを打ち直しても、同じ単位の後の止まりは再開しない（書く側も受ける側も今の止まりと照らす）
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    old = _stopped_at(path)
+    _routed(path, durable.run_name("k-stop"), old + 30, "resolved", "conductor", "incomplete")
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=old)
+    assert got["cause"]["kind"] == "precondition" and not (path.parent / units_wait.RESUME_FILE).exists()
+    (path.parent / units_wait.RESUME_FILE).write_text(json.dumps({"at": 0, "stopped_at": old}), encoding="utf-8")
+    assert units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).take(["k"]) == []
+    assert not (path.parent / units_wait.RESUME_FILE).exists()
+
+
+def test_the_after_of_the_next_wait_keeps_the_stop_time_exactly(repo, st, capsys, monkeypatch):
+    # 止まりの時刻を丸めて --after に渡すと、返した止まりがもう一度選ばれる
+    stop = 1760000000.1234562
+    argv = units_wait.wait_command("m", stop)["argv"]
+    after = float(argv[argv.index("--after") + 1])
+    assert after == stop
+    unit = units_wait.UnitNow(STOPPED_UNIT, 1, None, units_wait.RoundNow("stopped", "ci", stop))
+    assert units_wait.back_to_conductor([unit], after) == []
 
 
 def test_resume_without_a_running_stage_points_to_the_stage_retry(repo, st, capsys, monkeypatch):

@@ -545,3 +545,18 @@ def test_land_holds_a_non_bump_pr_while_an_approved_release_pr_is_outside_the_qu
     hub = _held_hub([(8, "8" * 40), (9, H2)])
     done = _lander(hub, strategy("plugin")).land(8)
     assert done.merged and hub.merged == [8] and hub.merge_jumps == [False]
+
+
+def test_cd_merge_stops_with_no_checks_when_no_check_is_registered(monkeypatch) -> None:
+    """CD が打つマージ（`ndf release-steps merge`）も、チェックが 1 つも登録されない PR を `--budget` の終わりまで待たない（#5230）。"""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    hub = FakeHub(pulls={7: pull(head=H1)})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=30.0)
+    assert lander._watch(hub.pull(7), 3600.0) == "no_checks"
+    assert 30.0 <= now[0] < 3600.0

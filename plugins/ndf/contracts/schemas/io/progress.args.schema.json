@@ -540,6 +540,10 @@
           "type": "string",
           "description": "止まった単位（wait の結果の単位の項目の branch）"
         },
+        "--stopped-at": {
+          "type": "number",
+          "description": "再開する止まりの時刻（epoch 秒。wait の結果の単位の項目の next が渡す）。単位の今の止まりと違えば再開しない"
+        },
         "--after": {
           "type": "number",
           "description": "続けて打つ wait へ渡す時刻（epoch 秒。wait の結果の単位の項目の next が渡す）"
@@ -552,7 +556,8 @@
       "required": [
         "subcommand",
         "machine_id",
-        "--unit"
+        "--unit",
+        "--stopped-at"
       ]
     },
     {

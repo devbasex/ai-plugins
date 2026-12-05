@@ -258,7 +258,6 @@ def _watch(args: argparse.Namespace) -> dict:
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
-    # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
     watch = Watch(_unread, args.budget, on_round=_progress)
     hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
@@ -266,14 +265,15 @@ def _watch(args: argparse.Namespace) -> dict:
     changed = _target_changed(args, pull)
     if changed is not None:
         return changed
-    # 一覧が空の PR は予算の終わりまで待たない（#5230）。マージの段階から引き継いだ落ち（lint を含む）は見張りより先に返す
-    stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: classifier.cause(r) == "test_failed")
     if args.head is not None:
         # 一致を確かめた PR の HEAD の完全な SHA にチェックの読み取りを固定する（作業場所の HEAD を追わない。#3702）
         reader = HeadReader(hub, pull, None, args.required, args.test, pinned=pull.head_sha)
     else:
         reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
     watch.reader = reader
+    # 一覧が空の PR は予算の終わりまで待たない。衝突は読み手がチェックを読んだ PR で判定する（#5230）
+    stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: ci_plan.known_cause(classifier, r))
+    stall.follow = lambda: reader.pull
     watched = watch.run()
     if stall.kind is not None and classifier.from_merge() is None:
         return ci_plan.no_checks_watch_result(stall, watched.elapsed, watched.metrics(), lambda p: _target_changed(args, p))

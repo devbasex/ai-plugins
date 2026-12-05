@@ -381,6 +381,8 @@ class Lander:
     record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
     # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
     default_branch: str = ""
+    # チェックの一覧が空のまま待つ上限の秒（判定で読んだマージ先の設定から解いた値。None なら見張らない。#5230）
+    no_checks: Optional[float] = None
 
     @property
     def base(self) -> str:
@@ -450,7 +452,18 @@ class Lander:
             return ci.read(required_checks.from_sources(self._runs(pull.head_sha, required.apps, bots), required.apps), required.names, [])
 
         left = max(0.0, deadline - self.clock())
-        watched = self.wait(reader, left) if self.wait is not None else ci.Watch(reader, left).run()
+        if self.wait is not None:
+            return self.wait(reader, left).cause([])
+        watch = ci.Watch(reader, left, clock=self.clock, sleep=self.sleep)
+        stall: Optional[ci.NoChecks] = None
+        if self.no_checks is not None:
+            # チェックが 1 つも登録されない PR を予算の終わりまで待たない（`ndf ci watch` と同じ見張り。#5230）。待ちの前後の
+            # 承認の確かめは呼び手（`_blocker`）が続けて行う
+            stall = ci.NoChecks(self.hub, pull, self.no_checks, watch.clock)
+            ci.stop_when_unlisted(watch, stall)
+        watched = watch.run()
+        if stall is not None and stall.kind is not None:
+            return stall.kind
         return watched.cause([])
 
     def _refusal(self, pull: Pull, human_only: bool = False) -> Landed | None:

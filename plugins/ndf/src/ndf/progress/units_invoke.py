@@ -444,7 +444,7 @@ def _unit_ops(
 ) -> units_flow.Ops:
     """単位の操作。止まった単位の再開のリクエスト（`ndf progress resume`）は、この起動が受けて既存の並列のスロットで始め直す
     （#5230）。前の起動の後に残ったリクエストは、この起動が止まった単位をすべて始めるので消す。"""
-    requests = units_wait.Requests({k: ctx.work_dir / UNITS_DIR / b for k, b in branches.items()})
+    requests = units_wait.Requests(ctx.work_dir / UNITS_DIR, branches)
     requests.clear()
 
     def start(unit: Unit) -> units_flow.Started:

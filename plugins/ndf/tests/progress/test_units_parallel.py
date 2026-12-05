@@ -250,6 +250,23 @@ def test_a_resumed_unit_starts_again_in_a_free_slot_while_others_run():
     assert not got.failures and not got.waiting
 
 
+def test_a_unit_stopped_by_an_infrastructure_wait_can_be_resumed():
+    # CI の利用制限などの基盤の待ちで止まった単位も、PR をキューへ入れる前の止まりなら再開を受けて始め直す
+    fake = Fake([_unit("A"), _unit("B")], ["A"], stops={"A": "infra_wait"})
+    asked: list[list[str]] = []
+
+    def resumed(keys):
+        asked.append(list(keys))
+        fake.stops.pop("A", None)
+        return list(keys)
+
+    got = fake.flow(resumed=resumed)
+
+    assert asked and asked[0] == [unit_key(3, "A")]
+    assert fake.names("start").count("A") == 2 and "A" in fake.names("merge")
+    assert not got.failures
+
+
 def test_a_resume_is_not_taken_after_a_usage_limit():
     fake = Fake([_unit("A"), _unit("B"), _unit("C")], ["A"], stops={"A": "usage_limit"})
     asked: list[list[str]] = []
