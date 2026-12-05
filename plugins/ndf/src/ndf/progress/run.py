@@ -923,7 +923,15 @@ def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, A
 
 
 def _cmd_resume(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    target = units_wait.Target(a.machine_id, units_wait.current_root(work_root(st.root, a.machine_id)), is_live(st, a.machine_id))
+    """目印（今のステップの単位の根と、それを書いた作業）と工程の稼働を組で読み、リクエストを書いた後に同じ組かを読み直す
+    （間に工程が打ち直されると、前の作業の保存先と次の作業の稼働を組み合わせてしまう）。"""
+    root = work_root(st.root, a.machine_id)
+    marker, live = units_wait.current_marker(root), is_live(st, a.machine_id)
+
+    def same() -> bool:
+        return live and units_wait.current_marker(root) == marker and is_live(st, a.machine_id)
+
+    target = units_wait.Target(a.machine_id, marker.root if marker is not None else None, live, same)
     return units_wait.request_resume(target, a.unit, a.stopped_at, a.after)
 
 

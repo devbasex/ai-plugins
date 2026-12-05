@@ -466,7 +466,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         detail = f"{detail}。迂回の記録を書けなかった（本番は出ている）: {done.record_error}"
     if done.merged and done.kind is None and done.record_error is None:
         return result.result(TOOL, result.OK, detail, outputs=outputs)
-    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, outputs=outputs)
+    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, retry_after=done.retry_after, outputs=outputs)
 
 
 def cmd_dispatch_merge(args: argparse.Namespace) -> dict:

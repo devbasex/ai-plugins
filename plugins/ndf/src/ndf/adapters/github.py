@@ -887,11 +887,14 @@ class GitHub:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
         `expect` があれば最初の読み直しをやめ、方式の問い合わせの後・送る直前に照らす。"""
+        # マージ先が決まっている呼び手（`merge_onto`）は方式を先に読み、その後に読んだ PR で照らす（方式の取得中にマージ先が
+        # 変わっても、古い読みで送らない。要求の回数は増やさない）
+        allowed = self.allowed_merge_methods(expect_base) if expect_base is not None and expect is None else None
         pull = expect.pull if expect is not None else self.pull(number)
         early = github_merge.preflight(pull, number, expect_head, expect_base)
         if early is not None:
             return early
-        allowed = self.allowed_merge_methods(pull.base_ref)
+        allowed = self.allowed_merge_methods(pull.base_ref) if allowed is None else allowed
         chosen = github_merge.pick_merge_method(method, allowed)
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)
@@ -901,14 +904,18 @@ class GitHub:
             if stop is not None:
                 return stop
         if route.queue_only:
-            return github_queue.enqueue_only(self, pull, chosen if route.require_method else None, route.jump, expect)
+            return github_queue.enqueue_only(self, pull, chosen if route.require_method else None, route.jump, expect, expect_base)
         try:
             landed = route.send(number, pull, chosen)
         except GitHubError as exc:
             if not route.refused(exc):
                 raise
             required = chosen if route.require_method else None
-            queued = self._enqueue(pull, required, route.jump, expect) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
+            queued = (
+                self._enqueue(pull, required, route.jump, expect, expect_base)
+                if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS
+                else None
+            )
             if queued is not None:
                 return queued
             after = self.pull(number)
@@ -918,7 +925,12 @@ class GitHub:
         return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
 
     def _enqueue(
-        self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
+        self,
+        pull: Pull,
+        method: Optional[str],
+        jump: bool = False,
+        expect: Optional[MergeExpect] = None,
+        expect_base: Optional[str] = None,
     ) -> Optional[MergeOutcome]:
         """基底がマージキューを持てば PR を HEAD のままキューへ入れ、待ち（`ci_pending`）を返す。持たなければ None。
 
@@ -927,12 +939,16 @@ class GitHub:
         （読めないときも）キューへ入れずに断る（キューは自分の方式でマージし、merge commit を求めた呼び手の祖先の関係が壊れる）。
         `jump` は先頭へ入れる（版上げの PR。後ろへ並ぶと先に並んだ変更が承認の外で入る。#3672 の決定 18）。
         要求には読んだHEAD（`expectedHeadOid`）を添え、承認の後にHEADが動いていれば GitHub が断る。
-        `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。"""
+        `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。
+        `expect_base`（`merge_onto` の決めたマージ先）があれば、同じ問い合わせで読んだマージ先と照らし、違えば入れずに断る。"""
         repo = self._queue_state(pull, expect)
         node = repo["pullRequest"]
         if not isinstance(node, dict) or not node["isMergeQueueEnabled"]:
             return None
         stop = self._verify_before_send(pull.number, repo, expect) if expect is not None else None
+        if stop is None and expect_base is not None and node.get("baseRefName") != expect_base:
+            detail = f"#{pull.number} のマージ先が {expect_base} でない（今は {node.get('baseRefName')}）。キューへ入れずに止める"
+            stop = MergeOutcome(False, "refused", detail, pull.head_sha)
         if stop is None and method is not None:
             stop = github_merge.queue_method_refusal(pull, method, github_merge.queue_merge_method(repo.get("mergeQueue")))
         entry_at = github_merge.entry_of(node)

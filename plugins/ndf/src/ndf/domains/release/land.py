@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.adapters import ci, merge_queue
+from ndf.adapters import ci, github_merge, github_queue, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
@@ -106,6 +106,24 @@ class Landed(NamedTuple):
     # CD の判定で古いと決めた回答の担い手（`approval_decide.STALE_USER`・`STALE_MVV`）と、書いた後処理の完了の記録のコメントの ID
     stale: str | None = None
     done_comment: int | None = None
+    # 止まった理由が GitHub の API の上限のときの、解除までの秒（結果の `cause.retry_after` へ渡す）
+    retry_after: float | None = None
+
+
+def _sync_failure(number: int, exc: GitHubError) -> Landed:
+    """戻す PR `number` を読めない・マージできない GitHub の失敗を、停止の種類へ分ける（`github_queue.cause_of`）。
+
+    上限は解除までの秒を添えて `infra_wait`、ほかの打ち直せば通る失敗は `transient`、権限の不足（401・403・
+    `INSUFFICIENT_SCOPES`）は打ち直しを促さずに `precondition`、それ以外は `github`。"""
+    cause = github_queue.cause_of(exc)
+    if cause == github_merge.PERMISSION:
+        return Landed(
+            False, "precondition", f"#{number} を読めない・マージできない（権限が足りない。トークンの権限を直してから打ち直す）: {exc}"
+        )
+    if cause == github_merge.TRANSIENT:
+        kind = "infra_wait" if exc.retry_after is not None else "transient"
+        return Landed(False, kind, f"#{number} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
+    return Landed(False, "github", f"#{number} を読めない（GitHub の誤り）: {exc}")
 
 
 def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
@@ -682,6 +700,11 @@ class Lander:
         マージ先が読んだ PR のマージ先（リリース後の戻す PR なら、設定した戻し先 `base`）のままかを照らす。"""
         bypass, jump, queue_only, sync = how
         expect_base = self.base if sync else pull.base_ref
+        if pull.base_ref != expect_base:
+            # 戻す PR のマージ先が設定した戻し先から動いていれば、別のブランチの規則・チェックを読んで待つ前に止める
+            return Landed(
+                False, "refused", f"#{pull.number} のマージ先が戻し先 {expect_base} でない（今は {pull.base_ref}）。マージせずに止める"
+            )
         blocked = self._blocker(pull, deadline, bypass, sync)
         if blocked is not None:
             return blocked
@@ -844,8 +867,8 @@ class Lander:
             if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
                 synced = self._sync_again(sent, synced, deadline, method, queued)
         except GitHubError as exc:
-            # 戻す PR の設定やチェックを読めない一時的な失敗は、本番へのマージの結果を残して打ち直せる停止にする
-            synced = Landed(False, "transient", f"#{number} を読めない（打ち直す）: {exc}")
+            # 本番へのマージの結果を残したまま、打ち直せば通る失敗と、権限を直すまで通らない失敗を分けて止める
+            synced = _sync_failure(number, exc)
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
 

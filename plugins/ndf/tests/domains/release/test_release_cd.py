@@ -312,3 +312,26 @@ def test_merge_on_is_declared_in_the_schema() -> None:
     assert branch_strategy.of_project({"version": 1, "branch_strategy": sec}).section["release"]["cd"]["merge_on"] == "dispatch"
     with pytest.raises(branch_strategy.StrategyError):
         branch_strategy.of_project({"version": 1, "branch_strategy": _section({"workflow": "x.yml", "merge_on": "push"})})
+
+
+def _github_error(status: int, retry_after: Optional[float] = None, types: tuple[str, ...] = ()) -> land.GitHubError:
+    exc = land.GitHubError("失敗", status, retry_after)
+    exc.types = types
+    return exc
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind", "wait"),
+    [
+        (_github_error(502), "transient", None),
+        (_github_error(403, retry_after=30.0), "infra_wait", 30.0),
+        (_github_error(403), "precondition", None),
+        (_github_error(401), "precondition", None),
+        (_github_error(0, types=("INSUFFICIENT_SCOPES",)), "precondition", None),
+        (_github_error(404), "github", None),
+    ],
+)
+def test_a_failed_sync_tells_a_retry_from_a_missing_permission(exc: land.GitHubError, kind: str, wait: Optional[float]) -> None:
+    # 戻す PR を読めない・マージできない失敗のうち、権限の不足は打ち直しを促さず、上限は解除までの秒を運ぶ
+    got = land._sync_failure(7, exc)
+    assert (got.merged, got.kind, got.retry_after) == (False, kind, wait)

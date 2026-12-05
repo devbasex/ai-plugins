@@ -18,6 +18,10 @@
 
 再開のコマンドとリクエストは、止まりの時刻（`--stopped-at`。回の記録の更新時刻で、回か実行が変われば変わる）で 1 つの止まりに
 結び付ける。打ち直した古いコマンドは、同じ単位の後の止まりを再開しない（書く側も受ける側も、今の止まりと照らす）。
+
+リクエストは、単位を流す処理の起動ごとの ID（`LAUNCH_FILE`）でも、その起動に結び付ける。`resume` は書いた後に目印と工程の
+稼働を読み直し、書く前と違えば（間に工程が打ち直された）リクエストを消して受けない。単位を流す処理は、自分の起動の ID を持つ
+リクエストだけを受ける（前の起動の保存先へ書いたリクエストを、次の起動の単位に当てない）。
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import json
 import os
 import socket
 import time
+import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -46,6 +51,8 @@ RESUME_FILE = "resume.json"
 HALT_FILE = "resume-halted"
 # 作業の保存先の、今のステップの保存先を指す目印（`mark_current`）
 CURRENT_FILE = "units-current"
+# 単位の根の、単位を流す処理の起動の ID（`Requests.clear` が起動ごとに書き直し、`resume` がリクエストに添える）
+LAUNCH_FILE = "resume-launch"
 # `ndf progress` の名前（`run_failed.TOOL` と同じ求め方。run_failed を読むと読み込みが循環する）
 TOOL = __package__.rpartition(".")[2]
 
@@ -250,9 +257,17 @@ def mark_current(work_root: Path, step_dir: Path) -> None:
     os.replace(tmp, path)
 
 
-def current_root(work_root: Path) -> Optional[Path]:
-    """作業の保存先 `work_root` の目印（`mark_current`）が指す、今のステップの単位の根。ステップをまだ始めていないか、目印を書いた
-    作業がこのホストでもう動いていなければ（次の作業の起動の間に残った前の目印）None。別のホストの作業は確かめられないので使う。"""
+class Marker(NamedTuple):
+    """目印（`mark_current`）の中身。`root` は今のステップの単位の根、`pgid`・`host` は目印を書いた作業。"""
+
+    root: Path
+    pgid: int
+    host: Any
+
+
+def current_marker(work_root: Path) -> Optional[Marker]:
+    """作業の保存先 `work_root` の目印（`mark_current`）。ステップをまだ始めていないか、目印を書いた作業がこのホストでもう
+    動いていなければ（次の作業の起動の間に残った前の目印）None。別のホストの作業は確かめられないので使う。"""
     try:
         record = json.loads((work_root / CURRENT_FILE).read_text(encoding="utf-8"))
         step, pgid, host = record["step"], record["pgid"], record["host"]
@@ -262,7 +277,13 @@ def current_root(work_root: Path) -> Optional[Path]:
         return None
     if host == socket.gethostname() and not process_group.group_alive(pgid):
         return None
-    return work_root / step / issue_values.UNITS_DIR
+    return Marker(work_root / step / issue_values.UNITS_DIR, pgid, host)
+
+
+def current_root(work_root: Path) -> Optional[Path]:
+    """作業の保存先 `work_root` の目印（`current_marker`）が指す、今のステップの単位の根（使えなければ None）。"""
+    marker = current_marker(work_root)
+    return marker.root if marker is not None else None
 
 
 class UnitsWatch:
@@ -337,11 +358,12 @@ def poll_seconds() -> float:
 
 class Requests:
     """工程の単位の再開のリクエスト（単位の根 `units_root` の下の、単位のキー → 単位のブランチ）。`take` は、渡したキーのうち、
-    今の止まりに結び付いたリクエストのある単位を返す。読んだリクエストは、今の止まりと違っても消す（古い止まりへの再開を
-    後の止まりに当てない）。"""
+    この起動（`launch`）と今の止まりに結び付いたリクエストのある単位を返す。読んだリクエストは、起動か止まりが違っても消す
+    （前の起動や古い止まりへの再開を、後の止まりに当てない）。"""
 
     def __init__(self, units_root: Path, branches: Mapping[str, str]) -> None:
         self.units_root, self.branches = units_root, branches
+        self.launch = uuid.uuid4().hex
 
     def _dir(self, key: str) -> Path:
         return self.units_root / self.branches[key]
@@ -354,7 +376,7 @@ class Requests:
         found = []
         for key in held:
             path = self._dir(key) / RESUME_FILE
-            asked = _requested_stop(path)
+            asked = _requested_stop(path, self.launch)
             path.unlink(missing_ok=True)
             now = reader.unit(self._dir(key))
             if asked is not None and now is not None and now.state == "stopped" and now.since == asked:
@@ -362,11 +384,15 @@ class Requests:
         return found
 
     def clear(self) -> None:
-        """前の起動の後に残ったリクエストと、再開を読まなくなった目印を消す（工程の起動は止まった単位をすべて始めるので、
-        リクエストは要らない。目印は、この起動が利用上限などで単位を始めなくなったときに書き直す）。"""
+        """前の起動の後に残ったリクエストと、再開を読まなくなった目印を消し、この起動の ID を書く（工程の起動は止まった単位を
+        すべて始めるので、リクエストは要らない。目印は、この起動が利用上限などで単位を始めなくなったときに書き直す）。"""
         for key in self.branches:
             (self._dir(key) / RESUME_FILE).unlink(missing_ok=True)
         (self.units_root / HALT_FILE).unlink(missing_ok=True)
+        self.units_root.mkdir(parents=True, exist_ok=True)
+        tmp = self.units_root / f"{LAUNCH_FILE}.{os.getpid()}.tmp"
+        tmp.write_text(self.launch + "\n", encoding="utf-8")
+        os.replace(tmp, self.units_root / LAUNCH_FILE)
 
     def halt(self) -> None:
         """この起動が単位を始め直さなくなった目印を書く（`resume` が受けずに理由を返す。`units_flow.Ops.on_halt`）。"""
@@ -376,21 +402,35 @@ class Requests:
             path.write_text(f"{wall()!r}\n", encoding="utf-8")
 
 
-def _requested_stop(path: Path) -> Optional[float]:
-    """再開のリクエストが指す止まりの時刻。読めなければ None（再開しない）。"""
+def _requested_stop(path: Path, launch: str) -> Optional[float]:
+    """再開のリクエストが指す止まりの時刻。読めないか、起動 `launch` へのリクエストでなければ None（再開しない）。"""
     try:
-        held = json.loads(path.read_text(encoding="utf-8")).get("stopped_at")
+        got = json.loads(path.read_text(encoding="utf-8"))
+        held, asked_launch = got.get("stopped_at"), got.get("launch")
     except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 消えかけ・書きかけのリクエストは再開に使わない
+        return None
+    if asked_launch != launch:
         return None
     return float(held) if isinstance(held, (int, float)) and not isinstance(held, bool) else None
 
 
+def launch_of(units_root: Path) -> Optional[str]:
+    """単位の根 `units_root` の、単位を流す処理の起動の ID（`Requests.clear`）。まだ書かれていなければ None。"""
+    try:
+        got = (units_root / LAUNCH_FILE).read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: 単位を流す処理がまだ起動していない
+        return None
+    return got or None
+
+
 class Target(NamedTuple):
-    """再開を渡す先の工程。`root` は動いている工程のステップの単位の根（まだ無ければ None）、`live` は工程を流す作業が動いているか。"""
+    """再開を渡す先の工程。`root` は動いている工程のステップの単位の根（まだ無ければ None）、`live` は工程を流す作業が動いているか。
+    `same` は、`root` と `live` を読んだ時の目印と工程の稼働が今も同じかを読み直す（リクエストを書いた後に照らす）。"""
 
     machine_id: str
     root: Optional[Path]
     live: bool
+    same: Callable[[], bool] = lambda: True
 
 
 def _resume_refused(branch: str, now: Optional[UnitNow], stopped_at: float, halted: bool) -> Optional[str]:
@@ -421,6 +461,16 @@ def request_resume(target: Target, branch: str, stopped_at: float, after: Option
     if refused is not None:
         return result.stopped(TOOL, "precondition", refused, next=wait_command(mid, after))
     assert now is not None
-    units_flow.write_round_record(unit_dir, RESUME_FILE, json.dumps({"at": wall(), "stopped_at": stopped_at}) + "\n")
+    launch = launch_of(target.root)
+    if launch is None:
+        detail = f"動いている工程は、まだ単位の再開を受け付けていない（単位 {branch} は、工程が単位を流し始めると止まったステップから続く）"
+        return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
+    request = json.dumps({"at": wall(), "stopped_at": stopped_at, "launch": launch}) + "\n"
+    units_flow.write_round_record(unit_dir, RESUME_FILE, request)
+    if not target.same() or launch_of(target.root) != launch:
+        # 書く間に工程が打ち直された。前の起動の保存先へ書いたリクエストは誰も受けないので、消して受けない
+        (unit_dir / RESUME_FILE).unlink(missing_ok=True)
+        detail = f"再開を渡す間に、ステートマシン {mid} の工程が入れ替わった。wait で今の単位の止まりを読み直す"
+        return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
     summary = f"単位 {branch} の再開を工程へ渡した。工程は空いた並列のスロットで、止まったステップ {now.now.step} から続ける"
     return result.result(TOOL, result.OK, summary, items=[now.item(wall())], metrics={"machine_id": mid}, next=wait_command(mid, after))

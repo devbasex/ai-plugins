@@ -72,7 +72,7 @@ MERGE_QUEUE_REFUSED_STATUS = 405
 MERGE_QUEUE_PENDING = "ci_pending"
 MERGE_QUEUE_STATE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } }"
+    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } baseRefName }"
     " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の設定の blob の oid と本文。#4409 の決定 8）

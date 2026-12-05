@@ -36,7 +36,12 @@ class GitHub(Protocol):
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[Any, dict[str, Any], list[Any]]: ...
     def _enqueue(
-        self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
+        self,
+        pull: Pull,
+        method: Optional[str],
+        jump: bool = False,
+        expect: Optional[MergeExpect] = None,
+        expect_base: Optional[str] = None,
     ) -> Optional[MergeOutcome]: ...
 
 
@@ -50,8 +55,8 @@ PERMISSION_TYPES = ("FORBIDDEN", "INSUFFICIENT_SCOPES")
 TRANSIENT_PHRASES = ("something went wrong while executing your query",)
 
 
-def _cause_of(exc: GitHubError) -> str:
-    """外せなかった失敗の種類（`github_merge.TRANSIENT` など）。打ち直せば通りうる失敗（上限の 403 も）を先に見分ける。"""
+def cause_of(exc: GitHubError) -> str:
+    """GitHub の失敗の種類（`github_merge.TRANSIENT` など）。打ち直せば通りうる失敗（上限の 403 も）を先に見分ける。"""
     if exc.recoverable:
         return github_merge.TRANSIENT
     if exc.status in (401, 403) or any(t in PERMISSION_TYPES for t in exc.types):
@@ -61,7 +66,7 @@ def _cause_of(exc: GitHubError) -> str:
 
 
 def _failed(exc: GitHubError) -> Dequeued:
-    return Dequeued(github_merge.DEQUEUE_FAILED, cause=_cause_of(exc), retry_after=exc.retry_after)
+    return Dequeued(github_merge.DEQUEUE_FAILED, cause=cause_of(exc), retry_after=exc.retry_after)
 
 
 def _queue_node(hub: GitHub, number: int) -> Any:
@@ -110,9 +115,12 @@ def _after_failed_leave(hub: GitHub, number: int, failed: Dequeued) -> Dequeued:
     return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else failed
 
 
-def enqueue_only(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> MergeOutcome:
-    """REST のマージを送らずにキューへの追加だけを送る（`GitHub._enqueue`）。マージ先にキューが無ければ `refused`。"""
-    queued = hub._enqueue(pull, method, jump, expect)
+def enqueue_only(
+    hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
+) -> MergeOutcome:
+    """REST のマージを送らずにキューへの追加だけを送る（`GitHub._enqueue`）。マージ先にキューが無ければ `refused`。
+    `expect_base` があれば、キューの状態の問い合わせで読んだマージ先と照らしてから入れる。"""
+    queued = hub._enqueue(pull, method, jump, expect, expect_base)
     if queued is not None:
         return queued
     return MergeOutcome(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} に merge queue が無い", pull.head_sha)
