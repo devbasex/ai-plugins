@@ -10,7 +10,6 @@ import json
 import os
 import signal
 import sys
-import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -101,14 +100,18 @@ def _oauth(access: str, expires: float = LATER) -> dict:
     return {"accessToken": access, "refreshToken": REFRESH, "expiresAt": int(expires * 1000), "scopes": ["user:profile"]}
 
 
-def _add(w: dict, name: str, expires: float = LATER, needs_relogin: bool = False) -> None:
+def _add(w: dict, name: str, expires: float = LATER, needs_relogin: bool = False, oauth: dict | None = None) -> None:
     acc = w["store"] / name
     _write_json(
         acc / reg.ACCOUNT_FILE,
         {"name": name, "email": f"{name}@example.com", "needs_relogin": needs_relogin, "generation": "g1"},
     )
     _write_json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": f"{name}@example.com"}})
-    _write_json(acc / reg.CRED_FILE, {"claudeAiOauth": _oauth(f"tok-{name}", expires)})
+    _write_json(acc / reg.CRED_FILE, {"claudeAiOauth": oauth or _oauth(f"tok-{name}", expires)})
+
+
+# リフレッシュトークンの期限が切れて Claude Code がログインを終えた認証ファイル（#5215 の追加の報告の形のまま）
+ENDED_LOGIN = {"accessToken": "", "refreshToken": "", "expiresAt": 0, "scopes": ["user:profile"], "loginEnded": "time_limit"}
 
 
 def _record(w: dict, name: str, at: float) -> None:
@@ -197,6 +200,36 @@ def test_c3_the_command_exits_zero_on_every_failure_code(world, monkeypatch, cap
     assert _by(got)["work1"]["error"] is not None and got["status"] == "ok"
 
 
+def test_c3_an_ended_login_is_listed_as_relogin_with_the_fix_while_a_429_stays_temporary(world, monkeypatch, capsys, last_result):
+    """リフレッシュトークンの期限切れ（トークンが空・`loginEnded` が `time_limit`）は、待っても直らないので「再登録が要る」と
+    直し方の 1 行で出す。一時的な 429 は今どおり「取れなかった」のまま。どちらも数値を出さない。"""
+    _add(world, "ended", oauth=ENDED_LOGIN)
+    _add(world, "busy")
+    _record(world, "ended", NOW - 86400)  # 最後に取れた古い記録（5%）を今の値として出さない
+    api = _Api({"tok-busy": (429, {})})
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+    got = _list(capsys, last_result)
+    by = _by(got)
+    ended, busy = by["ended"], by["busy"]
+    assert ended["state"] == "再登録が要る" and ended["fetched_at"] is None
+    assert ended["percent"] is None and ended["five_hour"] is None and ended["seven_day"] is None
+    assert busy["state"] == "使用率を取れなかった（http-429）" and busy["percent"] is None
+    assert api.gets == ["tok-busy"]  # 空のトークンは送らない
+    assert reg.load(world["store"], "ended").needs_relogin is True
+    assert reg.load(world["store"], "busy").needs_relogin is False
+    assert got["warnings"] == ["ndf-relay: アカウント ended は再登録が要る。ndf relay account add ended で登録し直す"]
+
+
+def test_c3_an_empty_access_token_with_a_usable_refresh_token_stays_temporary(world, monkeypatch, capsys, last_result):
+    """アクセストークンだけが空なら、リフレッシュトークンで直りうるので再登録が要ると記録しない。"""
+    _add(world, "work1", oauth={**ENDED_LOGIN, "refreshToken": REFRESH})
+    _install(monkeypatch, _Api(), _Clock(NOW + 1), _Clock(985.0))
+    got = _list(capsys, last_result)
+    row = _by(got)["work1"]
+    assert row["state"] == "使用率を取れなかった（token）" and row["percent"] is None
+    assert reg.load(world["store"], "work1").needs_relogin is False and got["warnings"] == []
+
+
 # ---------------------------------------------------------------- 一覧のそのほかの行
 
 
@@ -212,57 +245,55 @@ def test_no_oauth_account_still_lists_the_key_rows_and_calls_nothing(world, monk
 def test_a_registration_that_needs_relogin_keeps_the_relogin_state_and_the_code(world, monkeypatch, capsys, last_result):
     _add(world, "work1", needs_relogin=True)
     _install(monkeypatch, _Api({"tok-work1": (401, {})}), _Clock(NOW + 1), _Clock(985.0))
-    row = _by(_list(capsys, last_result))["work1"]
+    got = _list(capsys, last_result)
+    row = _by(got)["work1"]
     assert row["state"] == "再登録が要る" and row["error"] is not None and row["five_hour"] is None
+    assert got["warnings"] == ["ndf-relay: アカウント work1 は再登録が要る。ndf relay account add work1 で登録し直す"]
 
 
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたいで更新が拒まれた行
 
 
-def _release_on_wait(monkeypatch, go: threading.Event) -> None:
-    """一覧の保存待ち（`FetchGate.wait_started`）が呼ばれたら `go` を放す。待たずに返る実装では、放す前に登録を読み直して落ちる。"""
-    real_wait = accounts.FetchGate.wait_started
+def _deferred(mono: _Clock, before_take=None):
+    """取得を溜めておき、一覧が結果を受け取りに来たときにテストが順に走らせる差し替え（本物のスレッドと時間を使わない）。
 
-    def wait_started(gate):
-        go.set()
-        real_wait(gate)
+    `before_take` は溜めた取得を走らせた後、結果を受け取る前に呼ぶ（シグナルを渡すなど）。結果は溜まった分だけ受ける。
+    """
+    jobs: list = []
 
-    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+    def take(q, left):
+        while jobs:
+            jobs.pop(0)()
+        if before_take is not None:
+            before_take()
+        return account_fresh._next_result(q, 0)
 
-
-def _threads(take) -> account_fresh.FreshRunner:
-    return account_fresh.FreshRunner(start=lambda job: threading.Thread(target=job, daemon=True).start(), take=take)
+    return account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
 
 
 def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result):
     """POST を 12 秒より前に始め、通信の期限（3 秒）の内に拒否を受ける。拒否を保存するために登録の排他を取り直す間に締切（15 秒）を
-    過ぎる。一覧はその保存を待ってから、その行を `timeout` と「再登録が要る」で出す。"""
+    過ぎる。締切の後に終わった結果は採らず、その行を `timeout` と「再登録が要る」で出す。"""
     _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
     clock, mono = _Clock(NOW + 1), _Clock(985.0)  # 締切は 985 + 15 = 1000、POST を始めてよいのは 997 まで
-    rejected, crossed, go = threading.Event(), threading.Event(), threading.Event()
+    posted: list[bool] = []
     real_locked = reg.locked
 
     @contextmanager
     def locked(store, name, *args, **kwargs):
         with real_locked(store, name, *args, **kwargs):
-            if rejected.is_set() and not crossed.is_set():  # 拒否を受けた後に取り直した排他（拒否の保存）の中
-                mono.t = 1001.0  # 締切を越える
-                crossed.set()
-                assert go.wait(10)
+            if posted:  # 拒否を受けた後に取り直した排他（拒否の保存）の中で締切を越える
+                mono.t = 1001.0
             yield
 
     monkeypatch.setattr(reg, "locked", locked)
-    _release_on_wait(monkeypatch, go)
-
-    def take(q, left):
-        assert crossed.wait(10)
-        return None  # 締切までに結果が来なかった
-
-    runner = _threads(take)._replace(monotonic=mono)
+    waited: list[float] = []
+    real_wait = accounts.FetchGate.wait_started
+    monkeypatch.setattr(accounts.FetchGate, "wait_started", lambda gate: (waited.append(mono.t), real_wait(gate)))
     # 拒否の応答は時計を進めずに返す（通信の期限の内）
-    _install(monkeypatch, _Api(token=(400, {}), on_post=rejected.set), clock, mono, runner)
+    _install(monkeypatch, _Api(token=(400, {}), on_post=lambda: posted.append(True)), clock, mono, _deferred(mono))
     row = _by(_list(capsys, last_result))["work1"]
-    assert crossed.is_set()
+    assert posted and waited == [1001.0]  # 締切の後に、始めた書き込みの保存を待った
     assert row["error"] == "timeout" and row["state"] == "再登録が要る"
     assert row["percent"] is None and reg.load(world["store"], "work1").needs_relogin is True
 
@@ -301,13 +332,13 @@ def _auth_access(w: dict, name: str) -> str:
 def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, first, term_at, broken_stderr):
     """更新の POST の応答を待つ間に中断か `SIGTERM` を受けても、新しいトークンを認証ファイルへ保存してから `SIGTERM` を送り直す。
 
-    取得の本体（更新の POST と認証ファイルへの保存）は本物を取得のスレッドで動かす。順序はテストが決め、時間では待たない。
-    POST を始めた取得のスレッドは、一覧が保存待ちに入るまで応答を返さない。主スレッドは、POST の開始を見てから 1 つ目の
-    シグナルを受ける。2 つ目のシグナルは 1 回だけ渡す。取得のスレッドが POST の前に終わっても、主スレッドは待ち続けない。
+    取得の本体（更新の POST と認証ファイルへの保存）は本物を動かし、順序はテストが進める（本物のスレッドと時間を使わない）。
+    1 つ目のシグナルは、POST を送った後・応答を保存する前（偽の API の `on_post`）にハンドラーへ渡し、ハンドラーが投げた例外は
+    一覧が結果を受け取りに来た時点で投げ直す（主スレッドに届いた形）。送り直しがハンドラーの中で起きれば、旧いトークンで記録される。
+    2 つ目のシグナルは 1 回だけ渡す。
     """
     _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
-    posting, respond = threading.Event(), threading.Event()
-    in_post: list[bool] = []
+    pending: list[BaseException] = []
     resent: list[tuple[int, str]] = []
     raised_by_second: list[BaseException] = []
     sent: list[int] = []
@@ -315,10 +346,11 @@ def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, f
     # 送り直した時点の認証ファイルのトークンを記録する（本物の既定の扱いでは pytest ごと終わる）
     monkeypatch.setattr(cli_account.signal, "raise_signal", lambda signum: resent.append((signum, _auth_access(world, "work1"))))
 
-    def on_post():
-        in_post.append(True)
-        posting.set()
-        respond.wait()  # 一覧が保存待ちに入るまで応答を返さない（テストの終わりにも放す）
+    def on_post() -> None:
+        try:
+            signal.getsignal(first)(first, None)
+        except BaseException as exc:  # noqa: BLE001 1 つ目のシグナルは例外になる約束（主スレッドで投げ直す）
+            pending.append(exc)
 
     def second() -> None:
         """2 つ目のシグナルを 1 回だけ渡す。例外にしたら記録し、後の手順はそのまま進める。"""
@@ -335,7 +367,6 @@ def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, f
     def wait_started(gate) -> None:
         if term_at == "while_saving":
             second()
-        respond.set()  # 保存待ちに入ったので、POST の応答を返させる
         real_wait(gate)
 
     def cleanup(gate) -> None:
@@ -348,31 +379,18 @@ def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, f
     if broken_stderr:
         monkeypatch.setattr(sys, "stderr", stderr)
 
-    def start(job) -> None:
-        def run() -> None:
-            try:
-                job()
-            finally:
-                posting.set()  # POST の前に終わっても主スレッドを待たせない
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def take(q, left):
-        posting.wait()
-        assert in_post, "取得のスレッドが更新の POST を始めなかった"
-        signal.getsignal(first)(first, None)  # 主スレッドに 1 つ目のシグナルが届く
-        raise AssertionError("1 つ目のシグナルが例外にならなかった")
+    def deliver() -> None:
+        assert len(pending) == 1, "取得が更新の POST を送らなかった"
+        raise pending[0]
 
     mono = _Clock(985.0)
-    runner = account_fresh.FreshRunner(start=start, take=take, monotonic=mono)
-    _install(monkeypatch, _Api(on_post=on_post), _Clock(NOW + 1), mono, runner)
+    _install(monkeypatch, _Api(on_post=on_post), _Clock(NOW + 1), mono, _deferred(mono, deliver))
     previous = {s: signal.signal(s, h) for s, h in ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))}
     try:
         with pytest.raises(KeyboardInterrupt):
             cli.main(["account", "list"])
         assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL and signal.getsignal(signal.SIGINT) is signal.default_int_handler
     finally:
-        respond.set()
         for s, h in previous.items():
             signal.signal(s, h)
     assert raised_by_second == [] and sent == ([signal.SIGTERM] if term_at else [])

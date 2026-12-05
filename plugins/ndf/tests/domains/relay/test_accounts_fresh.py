@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -389,61 +388,54 @@ def test_gate_halt_stops_new_work_and_wait_started_waits_only_for_writes():
 
 
 def test_gate_wait_started_waits_for_a_started_write():
+    """`wait_started` の待ちの条件は、通した書き込みが終わったことである（条件変数の待ちを差し替え、本物のスレッドで待たない）。"""
     gate = accounts.FetchGate(get_until=DEADLINE, refresh_until=DEADLINE - 3, monotonic=_Clock(START))
     assert gate.begin_write()
-    checks, ended, entered = [], [], threading.Event()
-    real_wait_for = gate._cv.wait_for
+    checks = []
 
-    def wait_for(predicate, timeout=None):  # 待ちの条件を見るたびに、書き込みが終わったかを記録する
-        def seen():
-            checks.append((bool(ended), predicate()))
-            entered.set()
-            return predicate()
-
-        return real_wait_for(seen, timeout)
+    def wait_for(predicate, timeout=None):  # 待ちに入った時点の条件を見て、書き込みを終わらせ、もう一度見る
+        checks.append(predicate())
+        gate.end_write()
+        checks.append(predicate())
+        return checks[-1]
 
     gate._cv.wait_for = wait_for
-    done = threading.Event()
-    t = threading.Thread(target=lambda: (gate.wait_started(), done.set()))
-    t.start()
-    assert entered.wait(5)  # 条件変数の待ちに入ったことで確かめる（実時間の経過には頼らない）
-    assert checks[0] == (False, False) and not done.is_set()
-    ended.append(True)
-    gate.end_write()
-    t.join(5)
-    assert done.is_set() and checks[-1] == (True, True)
+    gate.wait_started()
+    assert checks == [False, True]
 
 
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたぐトークンの更新
 
 
 def _straddle(world, monkeypatch, token, interrupt=False):
-    """POST を 12 秒より前に始め、その応答の前に締切を過ぎる。締切の後の保存待ち（`wait_started`）が POST の続きを放す。"""
+    """POST を 12 秒より前に始め、その応答の前に締切を過ぎる。順序はテストが進める（本物のスレッドと時間を使わない）。
+
+    取得は一覧が結果を受け取りに来たときに走らせ、締切の後に終わった結果は採られない。`interrupt` なら、結果を受け取る前に
+    中断を投げる。どちらでも、返る前に保存待ち（`wait_started`）を通ったかを `waited` に記録する。
+    """
     _add(world, "work1", _oauth(expires=NOW - 10))
-    mono, posted, go = _Clock(START + 1), threading.Event(), threading.Event()
+    mono, jobs = _Clock(START + 1), []
 
     def on_post():
         mono.t = DEADLINE + 1
-        posted.set()
-        assert go.wait(10)
 
     real = accounts.FetchGate.wait_started
     waited = []
 
     def wait_started(gate):
         waited.append(True)
-        go.set()
         real(gate)
 
     monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
 
     def take(q, left):
-        assert posted.wait(10)
+        while jobs:
+            jobs.pop(0)()
         if interrupt:
             raise KeyboardInterrupt
-        return None  # 締切までに結果が来なかった
+        return account_fresh._next_result(q, 0)
 
-    runner = account_fresh.FreshRunner(start=lambda job: threading.Thread(target=job, daemon=True).start(), take=take, monotonic=mono)
+    runner = account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
     api = _Api(token=[token], on_post=on_post)
     return api, runner, mono, waited
 
@@ -598,6 +590,32 @@ def test_c9_an_expired_refresh_token_is_marked_only_before_refresh_until(world, 
     assert api.posts == [] and api.gets == []
     assert reg.load(world["store"], "work1").needs_relogin is (not late)
     assert got.relogin is (not late) and got.error == (account_fresh.FRESH_STALE if late else "token")
+
+
+# リフレッシュトークンの期限が切れて Claude Code がログインを終えた認証ファイル（#5215 の追加の報告の形のまま）
+ENDED_LOGIN = {"accessToken": "", "refreshToken": "", "expiresAt": 0, "scopes": ["user:profile"], "loginEnded": "time_limit"}
+
+
+@pytest.mark.parametrize(("late", "in_use"), [(False, False), (True, False), (False, True)])
+def test_c3_an_ended_login_is_marked_for_relogin_only_before_refresh_until_and_when_not_in_use(world, monkeypatch, late, in_use):
+    """トークンが空でリフレッシュトークンも無い認証は、待っても直らないので再ログインが要ると記録する。記録は認証の状態の
+    書き込みなので、期限の切れたリフレッシュトークンと同じく 12 秒より前にだけ書き、そのアカウントの claude が動いていれば書かない。"""
+    _add(world, "work1", dict(ENDED_LOGIN))
+    monkeypatch.setattr(accounts.account_dir, "in_use", lambda store, name: in_use)
+    api = _Api()
+    got = _all(world, ["work1"], api, _Clock(NOW), _Clock(DEADLINE - 2 if late else START))["work1"]
+    marked = not late and not in_use
+    assert api.posts == [] and api.gets == []
+    assert reg.load(world["store"], "work1").needs_relogin is marked and got.relogin is marked
+    assert got.error == (account_fresh.FRESH_STALE if late else "token")
+
+
+def test_c3_an_ended_login_is_marked_by_the_wrapper_too(world):
+    """期限の無いゲート（ラッパーの見回り）でも同じ判定で記録する。"""
+    _add(world, "work1", dict(ENDED_LOGIN))
+    target = accounts.FetchTarget(world["store"], "work1", "g1")
+    got = accounts.fetch_usage(target, NOW, True, accounts.FetchGate(), accounts.FetchOptions(_Api(), _Clock(NOW)))
+    assert got is not None and got.error == "token" and reg.load(world["store"], "work1").needs_relogin is True
 
 
 def test_c9_401_after_refresh_until_is_not_retried_or_recorded_as_401(world):

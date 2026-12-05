@@ -713,7 +713,12 @@ def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
                 return None  # 保留の書き戻しを始められない（期限か中断の後）。GET も書き込みもしない
             if isinstance(local, str):
                 return "token" if local == "kept" else local
-            return _oauth_in(account_dir.read_auth(local))
+            auth = account_dir.read_auth(local)
+            o = _oauth_in(auth)
+            # アクセストークンが空で更新もできない（ログインが終わった。#5215 の決定 12）。期限か中断の後は書かない（次の取得が書く）
+            if o == "token" and account_dir.login_ended(auth, f.clock()) and not account_dir.in_use(f.store, f.name):
+                return "token" if _relogin_gated(f) is not None else None
+            return o
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -895,17 +900,22 @@ def _refresh_reread(f: _Fetch, seen: str, local: account_dir.Local) -> Union[_Be
     at = f.clock()
     if o.get("accessToken") != seen and _live(o, at):
         return "fresh", o  # 読み直した別の期限内のトークン
-    refresh_expires = _expires(o, "refreshTokenExpiresAt")
-    if refresh_expires is not None and refresh_expires <= at:
-        if not f.gate.bounded:
-            return _revoked(f)
-        if not f.gate.begin_write():
-            return REFRESH_HALTED, None  # 期限か中断の後は `needs_relogin` を書かない（次の取得が同じ期限切れを見つけて書く）
-        try:
-            return _revoked(f)
-        finally:
-            f.gate.end_write()
+    if account_dir.refresh_dead(o, at):
+        done = _relogin_gated(f)
+        return done if done is not None else (REFRESH_HALTED, None)
     return _Begun(local, o)
+
+
+def _relogin_gated(f: _Fetch) -> Optional[tuple[str, None]]:
+    """`_revoked` を、期限のあるゲートでは `begin_write` を通したときだけ行う。拒まれれば書かずに None（決定 6 の (3)）。"""
+    if not f.gate.bounded:
+        return _revoked(f)
+    if not f.gate.begin_write():
+        return None
+    try:
+        return _revoked(f)
+    finally:
+        f.gate.end_write()
 
 
 def _revoked(f: _Fetch) -> tuple[str, None]:

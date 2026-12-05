@@ -754,10 +754,13 @@ def _usage_by_name(usages: list[Any]) -> dict[str, Any]:
     return {u.name: u for u in usages}
 
 
+RELOGIN_STATE = "再登録が要る"  # 一覧の状態の値。登録し直すほかに直らない（`needs_relogin`）
+
+
 def _state(acc: Account, fresh: Any, usage: Any) -> str:
     """行の状態。取得の前に読んだ登録の記録（`needs_relogin`）か、取得の途中で分かった再ログイン（`Fresh.relogin`）が先。取れなかった行は理由の符号つき。"""
     if acc.needs_relogin or (fresh is not None and fresh.relogin):
-        return "再登録が要る"
+        return RELOGIN_STATE
     if fresh is not None and fresh.error is not None:
         return f"使用率を取れなかった（{fresh.error}）"
     if usage is None:

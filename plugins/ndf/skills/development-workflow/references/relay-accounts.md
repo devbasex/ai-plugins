@@ -14,7 +14,7 @@ Team など）に属していれば、組織ごとに別のアカウントとし
 
 ```bash
 ndf relay account add work1   # 専用の設定ディレクトリで claude auth login が動き、認可の URL を出す
-ndf relay account list        # 推論を呼ばずに、登録と使用率のキャッシュを出す
+ndf relay account list        # 推論を呼ばずに、登録と、打った時点で取った使用率を出す
 ndf relay account use work1   # 次のセグメントの起動から使うアカウントを指定する
 ndf relay account show        # 今選ばれるアカウント（環境変数 NDF_CLAUDE_ACCOUNT → 指定）を出す
 ndf relay account clear       # 指定を消す
@@ -46,14 +46,18 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 ## 一覧と指定
 
 `account list` の項目は登録 1 件ずつである。アカウントの項目は `email`・`org_name`・`pinned`（指定したアカウントなら真）・
-`percent`（使用率のキャッシュのうち、リセットの時刻を過ぎていない窓の最大。読めていなければ null）・`capacity_declared`・`state` を持つ。
-`state` は `使える`・`上限`・`残量不明`・`再登録が要る`・`broken`（`account.json` を読めない。`warnings` に 1 行）のどれかである。
-`再登録が要る` は同じ名前で `account add` し直す。アカウントの後に、従量の接続の設定があれば `metered` の項目（`source` は `saved` か
+`percent`・`five_hour`・`seven_day`（打った時点で使用率の API から取った値。取れなければ null）・`fetched_at`（値を取った時刻。
+取れなければ null）・`error`（取れなかった理由の符号。取れれば null）・`capacity_declared`・`state` を持つ。
+`state` は `使える`・`上限`・`残量不明`・`使用率を取れなかった（<符号>）`・`再登録が要る`・`broken`（`account.json` を読めない。
+`warnings` に 1 行）のどれかである。`使用率を取れなかった` は一時的な失敗（429・タイムアウト・一時的な認証の失敗など）で、
+打ち直せば取れることがある。`再登録が要る` は待っても直らず、`warnings` に直し方の 1 行が出る。同じ名前で `account add` し直す。アカウントの後に、従量の接続の設定があれば `metered` の項目（`source` は `saved` か
 `env`。保存した設定は `provider` と `details`、環境変数の設定は変数の名前だけを `keys` に持つ）を、登録した API キーがあれば
 キーごとの項目（`account`・`monthly_usd`・`state`。値は持たない）を並べる。
 
-`account list` は認証ファイルを確かめないので、リフレッシュトークンが空のアカウントも、ラッパーが起動の前の用意で見つけるまでは
-`使える` と出る。用意で見つけると `再登録が要る` になる（下の「アカウントの設定ディレクトリ」）。
+**`account list` は読むだけのコマンドではない。** 使用率を取るために、保存済みの OAuth のアクセストークンを使用率の API へ送り、
+期限の近いトークンを更新して認証ファイルへ保存し、前回保存できなかった新しいトークンを書き戻すことがある。更新を拒まれたアカウントと、
+アクセストークンもリフレッシュトークンも空のアカウント（Claude Code がログインを終えた形）には、再ログインが要ると記録する
+（記録したアカウントは起動の候補から外れる）。中断（Ctrl+C）や `SIGTERM` を受けても、始めた保存を終えてから終わる。
 
 `account capacity work2 210 900` は 5 時間と週のクォータの大きさ（USD）を定義する（スロットを `-` にするとその定義を外す）。
 定義は一覧の `capacity_declared` に出るだけで、替え先の選び方には使わない。

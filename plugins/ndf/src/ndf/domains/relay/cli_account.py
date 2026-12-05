@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_fresh, account_login, account_metered, account_registry, accounts, key_helper
+from ndf.domains.relay import account_fresh, account_login, account_metered, account_registry, accounts, key_helper, launch_target
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -322,6 +322,8 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
         return account_fresh.fresh_rows(got)[0], got
 
     rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
+    # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
+    warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     return result.emit(
