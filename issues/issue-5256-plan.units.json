@@ -6,21 +6,28 @@
   "tasks": [
     {
       "id": "T1",
-      "title": "ndf self の錠と記録を ndf.sh と同じディレクトリへ移し、退避の 1 行を呼び出し元だけが書く",
+      "title": "ndf self の錠と記録を ndf.sh と同じディレクトリへ移し、状態の保存先との重なりで止め、そのマシンで作った起動ファイルだけを消し、退避の 1 行を呼び出し元だけが書く",
       "files": [
         "plugins/ndf/src/ndf/domains/entry/place.py::self_place",
         "plugins/ndf/src/ndf/domains/entry/place.py::__doc__",
+        "plugins/ndf/src/ndf/domains/entry/place.py::overlaps_state",
+        "plugins/ndf/src/ndf/domains/entry/place.py::_add_lines",
+        "plugins/ndf/src/ndf/domains/entry/place.py::_append_rc_line",
+        "plugins/ndf/src/ndf/domains/entry/place.py::_drop_lines",
+        "plugins/ndf/src/ndf/domains/entry/place.py::_drop_line",
+        "plugins/ndf/src/ndf/domains/entry/cli.py::_Work.run",
         "plugins/ndf/src/ndf/identity.py::_log_retired",
         "plugins/ndf/tests/domains/entry/test_self_install.py",
         "plugins/ndf/tests/domains/entry/test_self_safety.py",
         "plugins/ndf/tests/cli/test_cli.py"
       ],
-      "lines": 120,
+      "lines": 180,
       "criteria": [
         "5256:1",
         "5256:2",
         "5256:3",
-        "5256:4"
+        "5256:4",
+        "5256:5"
       ],
       "after": []
     }

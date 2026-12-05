@@ -47,12 +47,28 @@ devbase でない環境の `ndf self` の錠と記録を、状態の保存先か
 
 状態の保存先を作るのは今までどおり `identity.prepare_state_dir` だけになる。`ndf self` は状態の保存先に触れず、`UNPREPARED` のコメントのとおりの振る舞いになる。
 
+### 置くディレクトリが状態の保存先と重なるときは止まる
+
+`<XDG_CONFIG_HOME か ~/.config>/ndf` が状態の保存先と同じパスになる環境では、ディレクトリを移しても退避の対象から外れない。たとえば `XDG_CONFIG_HOME` と `XDG_STATE_HOME` に同じディレクトリを指定した場合と、`NDF_STATE_HOME` に `XDG_CONFIG_HOME` と同じディレクトリを指定した場合は、どちらも `<同じディレクトリ>/ndf` を指す。このとき最初の起動は、錠・記録・`ndf.sh` をまとめて 10.x の状態として退避し、起動ファイルの 1 行が読む `ndf.sh` が無くなる。
+
+そのため、`ndf self install`・`uninstall` は、錠の親を作る前に、置くディレクトリと最初の起動が退避しうる保存先（`identity.old_state_locations`。今は状態の保存先の 1 つ）が重ならないことを確かめる。比べるのは、環境変数とシンボリックリンクを解決した実際のパス（`Path.resolve()`）である。同じパスか、片方がもう片方の中にあれば重なりとし、何も作らず書かずに `precondition` で止める。止まりの文は「ndf self のファイルを置く設定のディレクトリが、NDF の状態の保存先と重なる。XDG_CONFIG_HOME と、XDG_STATE_HOME か NDF_STATE_HOME に別のディレクトリを指定してから打ち直す」とし、パスは写さない。`--dry-run` も同じに止まり、重なる環境で導入できるように見せない。`status` は何も書かないので変えない。
+
+重なる設定はふつうの使い方ではまれで、自動で別の場所へ移すと `ndf.sh` の場所が環境ごとに変わり、起動ファイルの 1 行と撤去の手順が分かれる。止めて設定を分けてもらうほうが、置き場の規則が 1 つで済む。
+
+### 撤去が起動ファイルを消すのは、そのマシンで作ったファイルだけにする
+
+`~/.config` をドットファイルとして別のマシンと同期する利用者では、導入の記録 `self.json` も同期されうる。これまでの撤去は、記録に `created: true`（NDF が起動ファイルを新しく作った）とある起動ファイルから 1 行を除き、残りが空ならファイルごと消していた（`place._drop_lines`・`_drop_line`）。同期された記録を読んだ別のマシンでは、利用者が自分で作り、NDF の 1 行だけを書いた起動ファイルも消しうる。ファイルの削除は戻せない。
+
+この設計では、導入が起動ファイルを新しく作ったときに、作ったファイルの実体の識別（`st_dev` と `st_ino`）も記録に書く。撤去は、今の起動ファイルの実体の識別が記録と同じときだけファイルを消す。違えば、ほかのマシンで作られたか作り直されたファイルなので、1 行だけを除いてファイルは残す。識別の無い記録も消さない（#5214 は未リリースなので、識別の無い記録を持つ利用者はいない）。
+
 ## 入出力のコントラクト
 
 | 項目 | 変更 |
 | --- | --- |
 | `ndf self install`・`uninstall`・`status` の引数・結果 JSON | 変えない |
 | 錠と記録のパス | 「解き方」の表のとおり。devbase は変えない |
+| 置くディレクトリが状態の保存先と重なるとき | `install`・`uninstall`（`--dry-run` を含む）が、何も作らずに `precondition` で止まる |
+| 導入の記録の `edits` の項目 | 新しく作った起動ファイルには `created: true` と並べて実体の識別 `file: [st_dev, st_ino]` を書く。撤去は識別が一致するときだけファイルを消す |
 | 退避の 1 行 | 文の形 `RETIRED_LINE` は変えない。退避した保存先 1 つにつき 1 行 |
 | 状態の保存先の判定 | 変えない |
 
@@ -78,7 +94,7 @@ devbase でない環境の `ndf self` の錠と記録を、状態の保存先か
   2. `self` を用意しないサブコマンドに置いた理由（`--dry-run` と `status` が保存先を作らない）を保つため、`install`・`uninstall` の変える経路だけで用意を呼ぶ分岐が要る。用意が止まったときの結果 JSON と退避の 1 行も、エントリポイントの `_prepare` と同じものを `entry/cli.py` に持つことになる
   3. `uninstall` が状態の保存先を新しく作り、10.x の状態を退避することになる。撤去のコマンドが状態を作るのは、利用者の予想と食い違う
 - 採らなかった案: `<XDG_STATE_HOME か ~/.local/state>/ndf-self/` に置く。XDG の区分（状態は state）には合うが、`ndf self` のファイルが `ndf.sh` と別の 2 つのディレクトリに分かれる。`ndf.sh` のディレクトリは既に `ndf self` が作って持つので、そこへ集めるほうが探す場所が 1 つで済む
-- **代償**: XDG の区分では、錠と記録は設定のディレクトリ（`~/.config`）より状態のディレクトリに合う。`~/.config` をドットファイルとして別のマシンと同期する利用者では、`self.json`（このマシンの起動ファイルのパス）も同期されうる。`ndf.sh` も同じディレクトリにこのマシンのパスを持つので、今と同じ範囲である。撤去は起動ファイルの行をマーカーで確かめてから除くので、別のマシンの記録で利用者の行は消えない
+- **代償**: XDG の区分では、錠と記録は設定のディレクトリ（`~/.config`）より状態のディレクトリに合う。`~/.config` をドットファイルとして別のマシンと同期する利用者では、`self.json`（このマシンの起動ファイルのパス）も同期されうる。`ndf.sh` も同じディレクトリにこのマシンのパスを持つので、パスの範囲は今と同じである。撤去は起動ファイルの行を全体の一致で確かめてから除き、ファイルを消すのは記録の実体の識別が一致するときだけにする（「解き方」の「撤去が起動ファイルを消すのは、そのマシンで作ったファイルだけにする」）。そのため、別のマシンの記録で利用者のファイルは消えない。`XDG_CONFIG_HOME` が状態の保存先と重なる環境では、導入と撤去が止まる（「解き方」の「置くディレクトリが状態の保存先と重なるときは止まる」）
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）。状態の保存先を作るのは `prepare_state_dir` だけ、という今の規則（`cli.py` のモジュールの説明）を保つ
 
 ### 決定 2: 退避の 1 行は、標準エラーを持つ呼び出し元だけが書く
@@ -126,29 +142,35 @@ pytest は uv を起動しない。`run_uv` を差し替える今の `test_self_
 | 入れた直後の最初の起動が退避しない（受け入れ条件 1） | `DEVBASE_SHELLRC_DIR` の無い一時の HOME で `install` を打ち、`<XDG_STATE_HOME>/ndf` が無いことを確かめる。続けて用意を通るサブコマンドを呼び、標準エラーに退避の 1 行が無く、`ndf.v10-` で始まるディレクトリができない。同じテストで `uninstall`・`install`・サブコマンドをもう 1 度呼び、終了コードが 0 | 錠か記録を状態の保存先へ戻す |
 | 撤去も状態の保存先を作らない | 何も入れていない一時の HOME で `uninstall` を打ち、`<XDG_STATE_HOME>/ndf` が無い | 錠を状態の保存先へ戻す |
 | 10.x の状態は今までどおり退避する（受け入れ条件 2） | `<XDG_STATE_HOME>/ndf/journal.jsonl` を置いて `install` とサブコマンドを打つ。`ndf.v10-<日付>/journal.jsonl` の中身が元と同じ | 判定から中身のある保存先を外す |
-| 10.x の状態があっても導入の記録が残る（受け入れ条件 3） | 上と同じ環境で、`SHELL=/bin/zsh`・`ZDOTDIR=<一時>` で `install` → サブコマンド → `ZDOTDIR` を外して `uninstall`。`<一時>/.zshrc` から 1 行が消える。`status` が `ndf.sh` を `present` で返す | 記録を状態の保存先へ戻す |
-| 退避の 1 行は 1 回だけ（受け入れ条件 4） | `tests/cli/test_cli.py` の退避のテストで、標準エラーの行のうち `RETIRED_LINE` の文と同じ行の数が 1 | `_log_retired` を `log.warning` に戻す |
+| 10.x の状態があっても導入の記録が残る（受け入れ条件 3） | 上と同じ環境で、`SHELL=/bin/zsh`・`ZDOTDIR=<一時>` で `install` を打ち、続けてサブコマンドを打つ。次に `ZDOTDIR` を外して `status` を打ち、`ndf.sh` が `present` であることを確かめる。その後に `uninstall` を打ち、導入のときの `<一時>/.zshrc` から導入が足した 1 行が消えることを確かめる | 記録を状態の保存先へ戻す |
+| 退避の 1 行は 1 回だけ（受け入れ条件 4） | `tests/cli/test_cli.py` で、本番と同じログの出力条件をプロセスの中で作る。pytest はふつう `log.warning` を自身のログの受け手で拾い、標準エラーへ出さないので、そのままでは `_log_retired` を `log.warning` に戻しても落ちない。そこで、根のロガーの受け手を空にし（`monkeypatch.setattr(logging.root, "handlers", [])`）、`logging.lastResort` が標準エラーへ書く本番の条件にする。ケースごとに 10.x の状態（`format.json` の無い保存先に `journal.jsonl`）を新しく置き、(a) エントリポイント `ndf.cli.main` で用意を通るサブコマンドを呼ぶ、(b) テストの枠の `ndf test-slot run` を、起動する子を差し替えて呼ぶ、の 2 つの経路で、`capsys` の標準エラーのうち `RETIRED_LINE` の文と同じ行の数が 1 | `_log_retired` を `log.warning` に戻す・どちらかの経路の `_print_retired` を外す |
+| 置くディレクトリが状態の保存先と重なると止まる（受け入れ条件 5） | 一時の HOME で、(a) `XDG_CONFIG_HOME` と `XDG_STATE_HOME` に同じディレクトリ、(b) `NDF_STATE_HOME` に `XDG_CONFIG_HOME` と同じディレクトリ、(c) `XDG_CONFIG_HOME` を状態の保存先へのシンボリックリンクの親にした場合で、`install` と `install --dry-run` を打つ。どれも `precondition` で止まり、`<同じディレクトリ>/ndf` に錠・記録・`ndf.sh` ができない。別のディレクトリを指定すれば今どおり入る | 重なりの判定を外す・解決しないパスで比べる・錠の親を作った後で判定する |
+| 同期された記録で起動ファイルを消さない | `install` で起動ファイルを新しく作らせ、記録の `file` を別の値に書き換えて（別のマシンから同期された記録を模す）`uninstall` を打つ。起動ファイルは消えず、NDF の 1 行だけが除かれる。`file` を書き換えなければ、今どおりファイルごと消える | `created` だけで消す・`file` を見ない |
 | 保存先の決め方 | `self_place` のテストの、devbase でない環境の錠と記録の期待値を `<XDG_CONFIG_HOME>/ndf/` の下へ直す（`test_self_install.py:127`・`:490`、`test_self_safety.py:321`） | パスの組み立てを誤る |
 
 PR では、#5214 の詳細設計の使い捨ての環境（`env -i`）の手順で入れ、`claude --help` を打って退避の 1 行が出ないことを確かめ、その出力を本文に残す（要求仕様書の検証手段）。
 
 ## 詳細設計
 
-新設する関数は無く、2 つのファイルの 3 か所を変えるので、この文書に畳む。
+新設する関数は 1 つ（重なりの判定）で、3 つのファイルを変えるだけなので、この文書に畳む。
 
 | ファイル | 関数・定数 | 責務と変更 |
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/entry/place.py` | `self_place` | devbase でない環境の錠と記録を、`rc_file` の親（`<XDG_CONFIG_HOME か ~/.config>/ndf`）の `self.lock`・`self.json` にする。状態の保存先のパスを組み立てる行（`:108`）を消す |
 | 同上 | モジュールの説明 | devbase でない環境で `ndf self` のファイルを置くディレクトリと、状態の保存先へ書かない理由（最初の起動の用意が 10.x の状態と判定する）を 1 文で書く |
+| 同上 | `overlaps_state(place, locations) -> bool`（新設） | devbase でない環境で、`place.rc_file` の親と `locations` の各パスを `Path.resolve()` で解決し、同じか片方がもう片方の中にあれば真を返す。devbase では偽 |
+| 同上 | `_append_rc_line`・`_add_lines` | 起動ファイルを新しく作ったら、書いた後の `os.fstat` の `st_dev`・`st_ino` を返し、記録の項目に `file: [st_dev, st_ino]` として `created: true` と並べて書く |
+| 同上 | `_drop_lines`・`_drop_line` | ファイルを消してよいのは、記録が `created: true` で、`file` が今の起動ファイルの `os.lstat` の `st_dev`・`st_ino` と同じときだけにする。違うか `file` が無ければ、1 行を除いてファイルは残す |
+| `plugins/ndf/src/ndf/domains/entry/cli.py` | `_Work.run` | uv の確かめの後、`--dry-run` の分岐と錠の親を作る前に、`places.overlaps_state(self.place, identity.old_state_locations(identity.load()))` が真なら `_self_stop("precondition", …)` で止まる（文は「解き方」） |
 | `plugins/ndf/src/ndf/identity.py` | `_log_retired` | `log.warning` を `log.info` にする。標準エラーの 1 行は呼び出し元が書く |
 
-`entry/cli.py` の `_Work.run` は変えない。錠の親を作る処理は、親のパスが変わってもそのまま使える。
+錠の親を作る処理は、親のパスが変わってもそのまま使える。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5256 | 実装する | — | `plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/tests/domains/entry/test_self_install.py`、`plugins/ndf/tests/domains/entry/test_self_safety.py`、`plugins/ndf/tests/cli/test_cli.py` |
+| #5256 | 実装する | — | `plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/src/ndf/domains/entry/cli.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/tests/domains/entry/test_self_install.py`、`plugins/ndf/tests/domains/entry/test_self_safety.py`、`plugins/ndf/tests/cli/test_cli.py` |
 
 単位は [issue-5256-plan.units.json](./issue-5256-plan.units.json) の単位「導入の記録の保存先」で、#5214 の単位「案内と検査」の後に流す（[issue-5256-plan.md](./issue-5256-plan.md)）。
 
