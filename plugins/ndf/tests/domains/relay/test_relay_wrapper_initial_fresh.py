@@ -13,11 +13,13 @@ import os
 import sys
 import termios
 import time
+from pathlib import Path
 
 import httpcore
 import httpx
 import pytest
 
+from ndf import identity
 from ndf.adapters import claude_usage, cli_floor
 from ndf.contracts import facts
 from ndf.domains.relay import (
@@ -29,6 +31,7 @@ from ndf.domains.relay import (
     launch_inputs,
     launch_target,
     markers,
+    stop_signal,
     wrapper,
     wrapper_launch,
 )
@@ -343,6 +346,16 @@ def test_5215_too_old_claude_is_refused_before_fetching_usage(tmp_path, monkeypa
     fake = FakeFresh(work1=ok("work1", 10.0))
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake)
     assert ended.cause == "precondition" and fake.calls == [] and spawn.calls == []
+
+
+def test_5215_a_stop_during_the_version_check_is_handled_before_fetching_usage(tmp_path, monkeypatch):
+    register(tmp_path, "work1")
+    # 確かめを待つ間に `ndf relay stop --all` が停止ファイルを置いた形（置き場は子の環境のラッパーの保存先）
+    put = lambda name, argv0, env, cwd: stop_signal.location_stop(Path(env[identity.env_name("relay-dir")]))  # noqa: E731
+    monkeypatch.setattr(cli_floor, "require", put)
+    fake = FakeFresh(work1=ok("work1", 10.0))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert ended.reason == wrapper_launch.STOP_REASON and fake.calls == [] and spawn.calls == []
 
 
 # ---------------------------------------------------------------- Choice・Inputs.excluded

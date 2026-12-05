@@ -389,8 +389,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         first = self.s.first_session or str(uuid.uuid4())
         self._tell_at_start()
         ended = self._before_start(update=not self.s.first_resume)
-        # 起動できないバージョンでは使用率を取らない（取得の GET と待ちを払わない。#5215）。`_start` は記録を読み直すだけ
-        ended = ended or self._too_old(self._env_for(None, uuid.uuid4().hex, first))
+        # 起動できないバージョン・確かめの間に届いた停止では使用率を取らない（GET と待ちを払わない。#5215）。`_start` は記録を読み直すだけ
+        ended = ended or self._too_old(self._env_for(None, uuid.uuid4().hex, first)) or self._stop_requested()
         return (
             ended
             if ended is not None
