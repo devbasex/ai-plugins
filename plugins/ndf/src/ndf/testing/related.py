@@ -59,7 +59,7 @@ def is_support_file(path: str) -> bool:
 
 def collected_names(runner: str) -> tuple[str, ...]:
     """実行器 `runner` が集めるファイル名の形（表 `test-files` の名前の行のうち、列 `runners` に `runner` を持つもの）。無ければ空（#5239）。"""
-    return tuple(row["pattern"] for row in facts.rows(TABLE) if row["where"] == "name" and runner in row.get("runners", ()))
+    return tuple(row["pattern"] for row in facts.rows(TABLE) if row["where"] == "name" and "runners" in row and runner in row["runners"])
 
 
 def _python_language() -> str:
