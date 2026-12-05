@@ -225,14 +225,22 @@ def unit_rows(units: Sequence[UnitNow], machine_id: str, after: Optional[float])
     return [{**u.item(at), "next": unit_resume_command(machine_id, u, after)} if u.state == "stopped" else u.item(at) for u in units]
 
 
-def root_follower(st: store.Store, machine_id: str, resolve: Callable[[], Optional[Path]]) -> Callable[[], Optional[Path]]:
+def root_follower(st: store.Store, machine_id: str, resolve: Callable[[], Optional[Path]], seconds: float) -> Callable[[], Optional[Path]]:
     """待ちの読み取りごとに単位の根を返す関数。ステートマシン `machine_id` の最後の事象の番号が変わったときだけ `resolve()` で
-    決め直す（待つ間に工程・ステップ・世代が変われば根も変わる。変わらない回は事象を読まない）。"""
+    決め直す（待つ間に工程・ステップ・世代が変われば根も変わる。変わらない回は事象を読まない）。
+
+    番号は書き込みの排他を取らない読み取り（`store.read_within`）で読み、工程の事象の追記と取り合わない。読み取りは待ちの残り
+    （`seconds` 秒の待ちの終わり。最低でも読み取りの間隔）で区切り、届いたら前に決めた根をそのまま使う。`wait` の時計はテストが
+    差し替えるので、締め切りは本物の単調な時計で数える。"""
     held: list[Any] = [None, None]
+    stop_at = time.monotonic() + seconds
 
     def root() -> Optional[Path]:
-        with store.transaction(st) as conn:
-            now = store.last_seq(conn, machine_id)
+        deadline = max(stop_at, time.monotonic() + poll_seconds())
+        try:
+            now = store.read_within(st, lambda conn: store.last_seq(conn, machine_id), deadline)
+        except store.StoreBusy:  # 追記と重なって読めない回は、前に決めた根で単位を読む
+            return held[1]
         if now != held[0]:
             held[:] = [now, resolve()]
         return held[1]
@@ -360,17 +368,24 @@ class Target(NamedTuple):
     live: bool
 
 
-def _resume_refused(branch: str, now: Optional[UnitNow], stopped_at: float) -> Optional[str]:
-    """単位の今 `now` に、止まりの時刻 `stopped_at` の再開を渡せない理由（渡せれば None）。"""
+def _at_usage_limit(unit: UnitNow) -> bool:
+    return unit.state == "stopped" and unit.now.cause is not None and unit.now.cause.get("kind") == USAGE_LIMIT
+
+
+def _resume_refused(branch: str, units: Sequence[UnitNow], stopped_at: float) -> Optional[str]:
+    """工程の単位の今 `units` から、単位 `branch` の、止まりの時刻 `stopped_at` の再開を渡せない理由（渡せれば None）。"""
+    now = next((u for u in units if u.branch == branch), None)
     if now is None:
         return f"単位 {branch} は、動いている工程のステップの単位に無い"
     if now.state != "stopped":
         return f"単位 {branch} は conductor へ戻して止まっていない（今の状態 {now.state}）"
     if now.since != stopped_at:
         return f"単位 {branch} の今の止まりは、再開を頼んだ止まり（時刻 {stopped_at!r}）と違う（前の再開の後に、また止まった）"
-    if now.now.cause is not None and now.now.cause.get("kind") == USAGE_LIMIT:
-        # 利用上限は工程のすべての単位に効き、工程は上限が解けるまで単位を始めない（工程の打ち直しが止まった単位を続ける）
-        return f"単位 {branch} は利用上限で止まっていて、工程はほかの単位が終わるまで単位を始め直さない"
+    # 利用上限はすべての単位に効く。どれかの単位が利用上限で止まると、工程はこの実行の間は再開のリクエストを読まない
+    # （`units_flow._Flow.halted`）。工程が止まった後に流し直すと、止まった単位は止まったステップから続く
+    limited = [u.branch for u in units if _at_usage_limit(u)]
+    if limited:
+        return f"単位 {'、'.join(limited)} が利用上限で止まっていて、工程はこの実行の間は単位を始め直さない（工程が止まった後に流し直す）"
     return None
 
 
@@ -382,11 +397,11 @@ def request_resume(target: Target, branch: str, stopped_at: float, after: Option
         detail = f"ステートマシン {mid} の工程を流す作業が動いていない。工程を打ち直すと、止まった単位は止まったステップから続く"
         return result.stopped(TOOL, "precondition", detail, next=result.command(TOOL, "next", mid))
     unit_dir = target.root / branch
-    now = UnitsReader(target.root).unit(unit_dir) if unit_dir in unit_dirs(target.root) else None
-    refused = _resume_refused(branch, now, stopped_at)
+    units = UnitsReader(target.root)()
+    refused = _resume_refused(branch, units, stopped_at)
     if refused is not None:
         return result.stopped(TOOL, "precondition", refused, next=wait_command(mid, after))
-    assert now is not None
+    now = next(u for u in units if u.branch == branch)
     units_flow.write_round_record(unit_dir, RESUME_FILE, json.dumps({"at": wall(), "stopped_at": stopped_at}) + "\n")
     summary = f"単位 {branch} の再開を工程へ渡した。工程は空いた並列のスロットで、止まったステップ {now.now.step} から続ける"
     return result.result(TOOL, result.OK, summary, items=[now.item(wall())], metrics={"machine_id": mid}, next=wait_command(mid, after))

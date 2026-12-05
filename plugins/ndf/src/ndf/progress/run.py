@@ -679,7 +679,8 @@ def wait(
     deadline = clock() + window.seconds
     # 工程を打ち直す前の作業で止まった単位を数えないように、既定はステートマシンの最後の事象より後の止まりだけを読む
     after = window.after if window.after is not None else read(st, machine_id).events[-1].at.timestamp()
-    units = units_wait.UnitsWatch(units_wait.root_follower(st, machine_id, lambda: _units_root(st, read(st, machine_id))), after)
+    root = units_wait.root_follower(st, machine_id, lambda: _units_root(st, read(st, machine_id)), window.seconds)
+    units = units_wait.UnitsWatch(root, after)
     while is_live(st, machine_id):
         back = units.poll()
         if back:

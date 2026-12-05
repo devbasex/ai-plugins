@@ -299,6 +299,28 @@ class Gauged(NamedTuple):
     pair: release_config.ConfigPair
 
 
+def no_checks_in(text: Optional[str]) -> float:
+    """マージ先の設定の本文 `text` の `ci.no_checks_seconds`（無い・読めなければ上限の設定 `ci.no-checks` の既定値）。"""
+    try:
+        project = json.loads(text) if text is not None else None
+    except ValueError:  # 壊れた設定は値が無いとして扱う（設定の検査は別の段階が止める）
+        project = None
+    return ci.no_checks_limit_of(json_pointer.value_of(project, f"/ci/{ci.NO_CHECKS_KEY}"))
+
+
+def no_checks_of(hub: GitHub, branch: str, text: Optional[str]) -> Callable[[str], float]:
+    """マージ先のブランチ → 上限の秒（`Lander.no_checks`）。判定で読んだ `branch` の本文 `text` から始め、ほかのブランチ宛ての PR
+    （本番の変更をベースブランチへ戻す PR）を待つときだけ、そのブランチの設定を 1 回読む。"""
+    held = {branch: no_checks_in(text)}
+
+    def of(base: str) -> float:
+        if base not in held:
+            held[base] = no_checks_in(hub.branch_file(base, PROJECT_FILE).text)
+        return held[base]
+
+    return of
+
+
 def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
     """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
     pair = release_config.read_pair_of(hub, pull)
@@ -381,8 +403,8 @@ class Lander:
     record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
     # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
     default_branch: str = ""
-    # チェックの一覧が空のまま待つ上限の秒（判定で読んだマージ先の設定から解いた値。None なら見張らない。#5230）
-    no_checks: Optional[float] = None
+    # マージ先のブランチ → チェックの一覧が空のまま待つ上限の秒（そのブランチの設定から解く。None なら見張らない。#5230）
+    no_checks: Optional[Callable[[str], float]] = None
 
     @property
     def base(self) -> str:
@@ -443,8 +465,9 @@ class Lander:
             bots[login] = self.hub.bot_app(login)
         return bots[login]
 
-    def _watch(self, pull: Pull, deadline: float) -> str | None:
-        """必須のチェック（check run と commit status）を時刻 `deadline` まで待ち、停止理由の種類（通れば None）。"""
+    def _watch(self, pull: Pull, deadline: float) -> str | Landed | None:
+        """必須のチェック（check run と commit status）を時刻 `deadline` まで待ち、停止理由の種類（通れば None）。チェックの一覧が
+        空の間に読み直した PR が動いていれば、その止まった結果（`_stalled`）。"""
         required = self.required(pull.base_ref)
         bots: dict[str, int | None] = {}
 
@@ -457,14 +480,26 @@ class Lander:
         watch = ci.Watch(reader, left, clock=self.clock, sleep=self.sleep)
         stall: Optional[ci.NoChecks] = None
         if self.no_checks is not None:
-            # チェックが 1 つも登録されない PR を予算の終わりまで待たない（`ndf ci watch` と同じ見張り。#5230）。待ちの前後の
-            # 承認の確かめは呼び手（`_blocker`）が続けて行う
-            stall = ci.NoChecks(self.hub, pull, self.no_checks, watch.clock)
+            # チェックが 1 つも登録されない PR を予算の終わりまで待たない（`ndf ci watch` と同じ見張り。上限は PR のマージ先の設定。#5230）
+            stall = ci.NoChecks(self.hub, pull, self.no_checks(pull.base_ref), watch.clock)
             ci.stop_when_unlisted(watch, stall)
         watched = watch.run()
         if stall is not None and stall.kind is not None:
-            return stall.kind
+            return self._stalled(pull, stall)
         return watched.cause([])
+
+    def _stalled(self, pull: Pull, stall: ci.NoChecks) -> str | Landed:
+        """見張りが止めたときの結果。`ndf ci merge --required` と同じ順で、読み直した PR の HEAD かマージ先がチェックを読んだ PR
+        `pull` から動いていれば承認の取り直し、マージされずに閉じていれば断り、どちらでもなければ見張りの種類を返す。"""
+        now = stall.pull
+        if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+            moved = f"{now.head_sha[:12]}（{now.base_ref}）"
+            detail = f"#{pull.number} の HEAD かマージ先が、チェックを待つ間に {pull.head_sha[:12]}（{pull.base_ref}）から {moved} へ動いた"
+            return Landed(False, "refused", f"{detail}。{REAPPROVE}")
+        if now.state != "open" and not now.merged:
+            return Landed(False, "refused", f"#{pull.number} はチェックを待つ間にマージされないまま閉じた")
+        assert stall.kind is not None
+        return stall.kind
 
     def _refusal(self, pull: Pull, human_only: bool = False) -> Landed | None:
         """本番ブランチ宛ての PR の証跡を読み直し、`pull` の HEAD が承認されていなければ止まった結果（承認されていれば None）。
@@ -556,6 +591,8 @@ class Lander:
         if refused is not None:
             return refused
         kind = self._watch(pull, deadline)
+        if isinstance(kind, Landed):
+            return kind
         if kind is not None:
             return Landed(False, kind, f"#{pull.number} の必須のチェックが通らない（{kind}。打ち直さずに人へ戻す）")
         return self._refusal(pull, bypass)

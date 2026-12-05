@@ -23,7 +23,7 @@ from typing import Any, Callable, NamedTuple, Optional, Protocol, Sequence
 from ndf import ci_queue, ci_queue_merged
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue
-from ndf.adapters.ci import NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
+from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import method_facts_of
 from ndf.contracts import result
@@ -488,8 +488,31 @@ def no_checks_watch_result(stall: NoChecks, elapsed: float, metrics: dict[str, A
     closed = _closed_unmerged(pull)
     if closed is not None:
         return pr_stopped(pull, "precondition", closed, metrics)
-    assert stall.kind is not None
+    assert stall.kind not in (None, MOVED), "follow_reader の retarget は照らして止まる PR でだけ止める"
     return pr_stopped(pull, stall.kind, stall.detail(elapsed), metrics)
+
+
+class _Holder(Protocol):
+    pull: Pull
+
+
+def follow_reader(stall: NoChecks, reader: _Holder, changed: Callable[[Pull], Optional[dict]], pinned: bool) -> None:
+    """`ndf ci watch` の見張り `stall` を、チェックを読む側 `reader`（`ci_cli.HeadReader`）に結び付ける。
+
+    - `follow`: 読む側が PR を読み直して新しい HEAD に追いついたら、見張りの対象もその PR にする
+    - `retarget`: 見張りが読み直した PR が `changed`（`ci_cli._target_changed`）に当たるか、マージされずに閉じていれば止める
+      （`no_checks_watch_result` が照らして結果を組む）。当たらなければ、HEAD を固定しない起動（`pinned` が偽）は読む側も
+      その PR へ移し、待ちを続ける"""
+
+    def retarget(pull: Pull) -> bool:
+        if changed(pull) is not None or _closed_unmerged(pull) is not None:
+            return True
+        if not pinned:
+            reader.pull = pull
+        return False
+
+    stall.follow = lambda: reader.pull
+    stall.retarget = retarget
 
 
 def no_checks_merge_result(stall: NoChecks, elapsed: float, metrics: dict[str, Any], pull: Pull, moved: Callable[[str, str], dict]) -> dict:

@@ -276,6 +276,20 @@ def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, mo
     assert not (path.parent / units_wait.RESUME_FILE).exists()
 
 
+def test_resume_is_refused_while_another_unit_is_at_the_usage_limit(repo, st, capsys, monkeypatch):
+    # 別の単位が利用上限で止まると、工程はこの実行の間は再開のリクエストを読まない。受けずに理由と次の wait を返す
+    tid = _new(capsys)
+    epoch = _after_last_event(st, tid, 60)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", epoch)
+    _stopped(_round(st, tid, RUNNING_UNIT, "k-limit"), "k-limit", "impl", "usage_limit", epoch + 1)
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
+    assert got["cause"]["kind"] == "precondition" and RUNNING_UNIT in got["cause"]["detail"]
+    assert got["next"] == _wait_after(tid, 5)
+    assert not (path.parent / units_wait.RESUME_FILE).exists()
+
+
 def test_the_after_of_the_next_wait_keeps_the_stop_time_exactly(repo, st, capsys, monkeypatch):
     # 止まりの時刻を丸めて --after に渡すと、返した止まりがもう一度選ばれる
     stop = 1760000000.1234562

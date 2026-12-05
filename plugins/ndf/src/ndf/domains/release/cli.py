@@ -42,7 +42,7 @@ from ndf import ci_queue, cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish as publish_mod
-from ndf.adapters import ci, github_merge
+from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
@@ -242,12 +242,11 @@ def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str], floa
     try:
         project = json.loads(text) if text is not None else None
     except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
-        return None, [], ci.no_checks_limit_of(None)
+        return None, [], land.no_checks_in(text)
     commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
     checks = json_pointer.value_of(project, "/ci/required_checks")
     required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
-    no_checks = ci.no_checks_limit_of(json_pointer.value_of(project, f"/ci/{ci.NO_CHECKS_KEY}"))
-    return (commit if isinstance(commit, str) and commit else None), required, no_checks
+    return (commit if isinstance(commit, str) and commit else None), required, land.no_checks_in(text)
 
 
 def merge_command(repo: str, pr: int, approved: Approved) -> dict:
@@ -439,7 +438,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         hub,
         strategy,
         args.budget,
-        no_checks=_merge_settings(pair.base.text)[2],
+        no_checks=land.no_checks_of(hub, pull.base_ref, pair.base.text),
         config_oid=str(pair.base.oid),
         approval=approval,
         output=written,

@@ -273,7 +273,7 @@ def _watch(args: argparse.Namespace) -> dict:
     watch.reader = reader
     # 一覧が空の PR は予算の終わりまで待たない。衝突は読み手がチェックを読んだ PR で判定する（#5230）
     stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: ci_plan.known_cause(classifier, r))
-    stall.follow = lambda: reader.pull
+    ci_plan.follow_reader(stall, reader, lambda p: _target_changed(args, p), pinned=args.head is not None)
     watched = watch.run()
     if stall.kind is not None and classifier.from_merge() is None:
         return ci_plan.no_checks_watch_result(stall, watched.elapsed, watched.metrics(), lambda p: _target_changed(args, p))

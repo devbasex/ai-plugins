@@ -145,6 +145,16 @@ def test_a_pr_moved_while_waiting_is_approval_stale_not_base_conflict(serve, cap
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "approval_stale"
 
 
+def test_a_pinned_head_moved_while_mergeable_is_computed_stops_at_once(serve, capsys, last_result) -> None:
+    # HEAD を固定して待つ間に、衝突の計算中（null）の読み直しで PR が新しい HEAD へ動いたと分かった。固定した古い PR に戻して
+    # 数え直さず、その時点で承認した対象との違いを返す
+    paths = serve(lambda n: {**pull_json(HEAD if n < 2 else MOVED), "mergeable": None if n < 2 else True})
+    assert ci_cli.main(_argv(CAP * 10, "--head", HEAD)) == causes.exit_code("approval_stale")
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "approval_stale" and out["metrics"]["elapsed"] == 0.0
+    assert _pull_reads(paths) == 2
+
+
 def test_a_pr_closed_without_merging_while_waiting_is_a_precondition(serve, capsys, last_result) -> None:
     serve(lambda n: {**pull_json(HEAD), "mergeable": True, "state": "open" if n < 2 else "closed"})
     assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("precondition")

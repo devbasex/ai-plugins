@@ -557,6 +557,28 @@ def test_cd_merge_stops_with_no_checks_when_no_check_is_registered(monkeypatch) 
     hub = FakeHub(pulls={7: pull(head=H1)})
     monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
-    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=30.0)
+    limits = {"main": 30.0, "develop": 90.0}
+    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=limits.__getitem__)
     assert lander._watch(hub.pull(7), 3600.0) == "no_checks"
-    assert 30.0 <= now[0] < 3600.0
+    assert 30.0 <= now[0] < 90.0
+    # 本番の変更をベースブランチへ戻す PR は、その PR のマージ先の上限で待つ
+    now[0] = 0.0
+    hub.pulls[8] = pull(number=8, head=H2, base="develop", ref="main")
+    assert lander._watch(hub.pull(8), 3600.0) == "no_checks"
+    assert 90.0 <= now[0] < 3600.0
+
+
+def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_registered(monkeypatch) -> None:
+    """CD の待ちの間に、承認した PR の HEAD が動けば、動いた後の PR の衝突やチェックの未登録でなく、承認の取り直しを返す。"""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+        hub.pulls[7] = pull(head=H2, base="develop")._replace(mergeable=False)
+
+    hub = FakeHub(pulls={7: pull(head=H1, base="develop")})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=lambda base: 30.0)
+    done = lander._blocker(pull(head=H1, base="develop"), 3600.0)
+    assert done is not None and done.kind == "refused" and land.REAPPROVE in done.detail

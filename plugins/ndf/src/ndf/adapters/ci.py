@@ -28,6 +28,7 @@ from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf.adapters import git
 from ndf.adapters.github import GitHub, GitHubError, Pull, text_of
+from ndf.adapters.github_merge import TARGET_MOVED
 from ndf.contracts import facts, limits
 from ndf.testing import ci_logs, declared, junit
 
@@ -732,6 +733,17 @@ def no_checks_setting(value: object) -> Optional[float]:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
 
 
+# `NoChecks` が、読み直した PR がチェックを読んでいる対象から動いたと分かって止めたときの種類（マージが対象の動きで断られたときと
+# 同じ語。結果には出さず、呼び手が照らし直す）
+MOVED = TARGET_MOVED
+
+
+def moved_from(target: Pull, now: Pull) -> bool:
+    """読み直した PR `now` が、チェックを読んでいる対象 `target` から動いたか（HEAD・マージ先の違いか、マージされないまま閉じた）。"""
+    closed = now.state != "open" and not now.merged
+    return now.head_sha != target.head_sha or now.base_ref != target.base_ref or closed
+
+
 @dataclass(eq=False)
 class NoChecks:
     """`Watch.decided` に足す、PR の HEAD のチェックの一覧が空の間の見張り（#5230）。
@@ -744,11 +756,16 @@ class NoChecks:
       （push の直後に一覧が空なだけの PR に、API の呼び出しを足さない）
     - 上限を過ぎたら、読み直した PR が衝突していれば `base_conflict`、していなければ `no_checks` にする
 
-    止める種類と最後に読んだ PR は `kind` と `pull` に残る。呼び手は、読み直した PR が待つ対象のままかを確かめてから
-    種類を使う。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて眠らないようにする。
+    止める種類と最後に読んだ PR は `kind` と `pull` に残る。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて
+    眠らないようにする。
 
-    `follow` は、チェックを読む側が読み直した PR を返す関数である。その PR の HEAD が見張りの PR と違えば、見張りの PR を
-    差し替えて数え直す（push の直後に読み手が新しい HEAD へ追いついた後、起動時に読んだ古い HEAD の衝突で止まらない）。"""
+    チェックを読んでいる対象（`target`。始めは `pull`）と、見張りが読み直した PR（`pull`）は分けて持つ。
+
+    - `follow` は、チェックを読む側が持つ PR を返す関数である。その HEAD が `target` と違えば（push の直後に読み手が新しい HEAD へ
+      追いついた）、対象を差し替えて数え直す
+    - 読み直した PR の HEAD・マージ先が `target` と違うか、PR がマージされずに閉じていれば、`retarget`（読み直した PR を受ける）に
+      聞く。偽なら対象をその PR に差し替えて数え直し、真か `retarget` が無ければ待たずに種類 `MOVED` で止める。呼び手は
+      読み直した PR（`pull`）を、承認した対象との照らし合わせに通してから結果を組む"""
 
     hub: GitHub
     pull: Pull
@@ -757,11 +774,18 @@ class NoChecks:
     since: Optional[float] = None
     kind: Optional[str] = None
     follow: Optional[Callable[[], Pull]] = None
+    retarget: Optional[Callable[[Pull], bool]] = None
+    target: Optional[Pull] = None
+
+    def __post_init__(self) -> None:
+        self.target = self.target if self.target is not None else self.pull
 
     def __call__(self, reading: Reading) -> bool:
+        assert self.target is not None
         followed = self.follow() if self.follow is not None else None
-        if followed is not None and followed.head_sha != self.pull.head_sha:
-            self.pull, self.since = followed, None
+        if followed is not None and followed.head_sha != self.target.head_sha:
+            self.target = self.pull = followed
+            self.since = None
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
@@ -770,6 +794,12 @@ class NoChecks:
         overdue = now - self.since >= self.limit
         if overdue or (self.pull.mergeable is None and not self.pull.merged):
             self.pull = self.hub.pull(self.pull.number)
+            if moved_from(self.target, self.pull):
+                if self.retarget is None or self.retarget(self.pull):
+                    self.kind = MOVED
+                    return True
+                self.target, self.since = self.pull, None
+                return False
         if not self.pull.merged and self.pull.mergeable is False:
             self.kind = "base_conflict"
         elif overdue:
