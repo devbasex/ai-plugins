@@ -202,14 +202,14 @@ def test_relay_root_without_neighbour_is_kept(home, env):
 def test_unlink_failure_keeps_downstream(home, env, monkeypatch):
     relay = entries(home)
     script = home / ".local" / "bin" / "ndf-relay"
-    real = Path.rename
+    real = Path.unlink
 
     def fail(self, *a, **k):
         if self == script:
             raise PermissionError(13, "denied")
         return real(self, *a, **k)
 
-    monkeypatch.setattr(Path, "rename", fail)
+    monkeypatch.setattr(Path, "unlink", fail)
     items = by_path(legacy.sweep(env, "apply"))
     assert script.exists() and relay.exists() and (relay.parent / "relay.root").exists()
     assert items[script].action == "kept"
@@ -623,21 +623,54 @@ def test_receipt_behind_a_linked_tool_env_is_not_read(home, env):
     assert ndf in {i.path for i in legacy.sweep(env, "status", tool_dir=tools(home))}
 
 
-def test_file_saved_while_removing_survives(home, env, monkeypatch):
-    entries(home)
+def test_launcher_saved_again_right_after_removal_keeps_what_it_calls(home, env, monkeypatch):
+    relay = entries(home)
     script = home / ".local" / "bin" / "ndf-relay"
-    real = Path.rename
+    saved = f'#!/bin/sh\nexec python3 {relay} "$@"\n'
+    real = Path.unlink
 
-    def save_right_after(self, target):
-        got = real(self, target)
+    def save_right_after(self, *a, **k):
+        got = real(self, *a, **k)
         if self == script:
-            script.write_text("#!/bin/sh\necho saved\n", encoding="utf-8")
+            script.write_text(saved, encoding="utf-8")
         return got
 
-    monkeypatch.setattr(Path, "rename", save_right_after)
-    legacy.sweep(env, "apply")
-    assert script.read_text() == "#!/bin/sh\necho saved\n"
-    assert [p.name for p in script.parent.iterdir() if "ndf-sweep" in p.name] == []
+    monkeypatch.setattr(Path, "unlink", save_right_after)
+    items = legacy.sweep(env, "apply")
+    assert script.read_text() == saved and relay.exists()
+    assert ("kept", script) in {(i.action, i.path) for i in items}
+
+
+def test_file_with_another_hard_link_is_kept(home, env):
+    relay = entries(home)
+    script = home / ".local" / "bin" / "ndf-relay"
+    os.link(script, home / "ndf-relay.backup")
+    items = by_path(legacy.sweep(env, "apply"))
+    assert script.exists() and items[script].action == "kept" and "ハードリンク" in items[script].reason
+    assert relay.exists()
+
+
+def test_script_pointing_to_an_alias_of_the_relay_is_kept(home, env):
+    relay = entries(home)
+    alias = home / "alias"
+    alias.symlink_to(home / ".claude")
+    script = put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=str(alias / "ndf" / "relay.py")), 0o755)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert script.exists() and items[script].action == "kept"
+    assert relay.exists()
+
+
+def test_records_pointed_to_by_a_link_say_not_to_delete_while_it_remains(home, env, monkeypatch):
+    store = home / "store"
+    for name in ("acc1", "acc2"):
+        put(store / name / "account.json", "{}")
+    monkeypatch.setattr(account_registry, "store_dir", lambda environ: store)
+    root = put(store / "acc2" / "ndf" / "relay.root", "/x\n")
+    link = store / "acc1" / "ndf" / "relay.root"
+    link.parent.mkdir()
+    link.symlink_to(root)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert "参照元が残る間" in items[root].reason and "ほかのコンテナ" in items[root].reason
 
 
 def test_bracket_pattern_keeps_every_relay(home, env):

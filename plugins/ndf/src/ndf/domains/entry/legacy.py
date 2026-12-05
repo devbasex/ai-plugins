@@ -15,7 +15,6 @@ import re
 import shlex
 import stat
 import tomllib
-import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
@@ -52,6 +51,8 @@ NO_RECORD = (
 )
 # 残した上流（同じディレクトリの relay.py か、このファイルを指すリンク）が使うときの理由の後ろに添える
 STILL_USED = "隣に旧い relay.py が残るので、relay.root・relay.version と relay.py の両方を残す。手でも削除しない"
+# 隣に relay.py が無いが、残したリンクや上流がこのファイルを指すときの理由の後ろに添える
+REFERRED = "参照元が残る間は、ほかのコンテナで使われていなくても手で削除しない"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 CHANGED = "判定の後に中身が変わったので残す"
 
@@ -98,19 +99,20 @@ Known = Callable[[str, str], bool]
 
 
 def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
-    """旧版が書けた呼び先かの判定。絶対パスは、設定ディレクトリ `dirs` のどれかの `ndf/<名前>` と実体のパスが同じとき。相対パスは、
-    旧版と同じく相対パスの `CLAUDE_CONFIG_DIR` に `ndf/<名前>` を付けたものと同じとき（ほかの相対パスは導入先を裏づけられない）。"""
+    """旧版が書けた呼び先かの判定。旧版は設定ディレクトリ（`CLAUDE_CONFIG_DIR` の値をそのまま、無ければ `~/.claude`）に
+    `ndf/<名前>` を付けた文字列を書いたので、引用を解いたパスが、設定ディレクトリの書き方（環境の値のままと実体のパス）に
+    `ndf/<名前>` を付けたものと、文字列として（`normpath` で同じ形にして）同じときだけ認める。リンクを解いた先が同じだけの
+    パス（利用者が別名のリンクへ向け直したもの）は認めない。相対パスの `CLAUDE_CONFIG_DIR` で書いたものも同じ規則で認める。"""
     rows = {r["id"]: r for r in facts.rows(TABLE)}
-    names = {key: rows[rid]["name"] for key, rid in PATH_SLOTS.items()}
-    real = {key: {os.path.realpath(_in_config(rows[rid], d)) for d in dirs} for key, rid in PATH_SLOTS.items()}
-    raw = environ.get("CLAUDE_CONFIG_DIR") or ""
+    written = [Path.home() / ".claude", identity.claude_config_root(environ), account_registry.shared_config_dir(environ)]
+    bases = {str(d) for d in [*written, *dirs]}
+    paths = {
+        key: {os.path.normpath(os.path.join(base, identity.FINAL_NAME, rows[rid]["name"])) for base in bases}
+        for key, rid in PATH_SLOTS.items()
+    }
 
     def known(key: str, path: str) -> bool:
-        if os.path.isabs(path):
-            return os.path.realpath(path) in real[key]
-        if not raw or os.path.isabs(raw):
-            return False
-        return os.path.normpath(path) == os.path.normpath(os.path.join(raw, identity.FINAL_NAME, names[key]))
+        return os.path.normpath(path) in paths[key]
 
     return known
 
@@ -210,15 +212,15 @@ def _regular(path: Path) -> bool:
 
 
 class _Read(NamedTuple):
-    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新の時刻）。"""
+    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新と変更の時刻・リンクの数）。"""
 
     data: bytes
     ident: tuple[int, ...]
 
 
 def _ident(st: os.stat_result) -> tuple[int, ...]:
-    """実体の印。名前の付け替えで変わる変更の時刻（ctime）は含めない（消す前に名前を付け替えてから比べるため）。"""
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    """実体の印。最後の要素はハードリンクの数。"""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_nlink)
 
 
 NOFOLLOW = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -302,6 +304,8 @@ def _legacy_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bo
     read = _read_regular(path)
     if read is None:
         return False, "通常のファイルとして読めないので残す", None
+    if read.ident[-1] != 1:
+        return False, "ほかのハードリンクがあり、別の名前から書き換えられうるので残す", None
     text = read.data.decode("utf-8", errors="replace")
     marked = "marker" in row
     if marked and row["marker"] not in text:
@@ -410,7 +414,8 @@ class _Sweep:
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
         self.store, self.accounts = _registry(environ)
         self.dirs = _dirs(environ, self.accounts)
-        self.known = known_paths(environ, self.dirs)
+        # 呼び先の照合には、登録簿にある書き方のままのアカウントのディレクトリも入れる（旧版はそのまま書いた）
+        self.known = known_paths(environ, [*self.dirs, *(self.accounts or [])])
         # (設定ディレクトリ, 行の id) → 上流を残したので残す理由
         self.held: dict[tuple[Path | None, str], str] = {}
         # 消した（`plan` では消すと決めた）パス
@@ -431,52 +436,24 @@ class _Sweep:
             self.add(path, "kept", why)
 
     def remove(self, path: Path, reason: str, ident: tuple[int, ...] | None) -> bool:
-        """`apply` なら、判定した実体（`ident`）だけを消す。消せたら（`plan` は消すと決めたら）`removed` の行を出して真。
+        """`apply` なら、判定した実体（`ident`）がまだ同じパスにあるときだけ消す。消せたら（`plan` は消すと決めたら）`removed` の
+        行を出して真。判定の後に置き換え・書き換えられていれば消さずに `kept` を出す。
 
-        パスを引き直してから消すと、その間に保存された別のファイルを消しうる。そこで、まず同じディレクトリの使い捨ての名前へ付け替え
-        （その時点の実体が 1 つに決まり、以後は誰も書かない）、付け替えた実体の印が判定のときと同じときだけ消す。違えば元の名前へ
-        戻して `kept` を出す。戻す先に新しいファイルが置かれていれば上書きせず、付け替えた名前のまま残して知らせる。"""
+        ファイルは移さない（名前を付け替えると、中断したときに利用者のファイルが別の名前で残りうる）。OS には「この実体なら消す」
+        操作が無いので、`lstat` で確かめてから `unlink` するまでのごく短い間に置き換えられた場合と、判定より前から開かれていた
+        ファイルへの保存は防げない。ほかのハードリンクがあるファイルは判定の時点で残す側へ回す（`_legacy_removable`）。"""
         if self.mode == "apply":
-            if ident is None:
-                self.add(path, "kept", CHANGED)
-                return False
-            aside = path.with_name(f".{path.name}.ndf-sweep-{uuid.uuid4().hex}")
             try:
-                path.rename(aside)
+                if ident is None or _ident(os.lstat(path)) != ident:
+                    self.add(path, "kept", CHANGED)
+                    return False
+                path.unlink()
             except OSError as exc:
                 self.add(path, "kept", f"消せないので残す（{exc.strerror or type(exc).__name__}）")
                 return False
-            try:
-                if _ident(os.lstat(aside)) == ident:
-                    aside.unlink()
-                    self.removed.add(path)
-                    self.add(path, "removed", reason)
-                    return True
-            except OSError:  # noqa: NDF401 ファイル: 確かめるか消すのに失敗したら、元へ戻して残す側へ倒す
-                pass
-            self.add(path, "kept", self.put_back(aside, path))
-            return False
         self.removed.add(path)
         self.add(path, "removed", reason)
         return True
-
-    @staticmethod
-    def put_back(aside: Path, path: Path) -> str:
-        """付け替えたファイルを元の名前へ戻し、残した理由を返す。元の名前に新しいファイルがあれば上書きしない。"""
-        try:
-            os.link(aside, path, follow_symlinks=False)
-        except FileExistsError:
-            return f"{CHANGED}。元の名前に新しいファイルがあるので、判定の後に置かれていたものを {aside.name} として残した"
-        except OSError:  # noqa: NDF401 ファイル: ハードリンクを作れないファイルシステムでは、元の名前が空いているときだけ名前を戻す
-            if not os.path.lexists(path):
-                try:
-                    aside.rename(path)
-                    return CHANGED
-                except OSError:  # noqa: NDF401 ファイル: 戻せなければ付け替えた名前のまま残して知らせる
-                    pass
-            return f"{CHANGED}。元の名前に戻せないので、判定の後に置かれていたものを {aside.name} として残した"
-        aside.unlink()
-        return CHANGED
 
     def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
         if not _regular(path):
@@ -516,7 +493,9 @@ class _Sweep:
         held = self.held.get((directory, rid))
         relay = _in_config(self.rows["relay-py"], directory) if directory is not None else None
         left = relay is not None and _exists(relay) and relay not in self.removed
-        return (f"{held}。" if held else "") + (STILL_USED if left else NO_RECORD)
+        if left:
+            return (f"{held}。" if held else "") + STILL_USED
+        return f"{held}。{REFERRED}" if held else NO_RECORD
 
     def hold_link_targets(self) -> None:
         """表の対象の位置にあるリンク（利用者が置いたもので、残す）が、別の位置の対象の実体を指すなら、その実体も残す。
@@ -543,7 +522,10 @@ class _Sweep:
         else:
             ok, reason, ident = self.judge(path, row)
             if ok and self.remove(path, reason, ident):
-                return
+                if self.mode == "plan" or not _exists(path):
+                    return
+                # 消した直後に同じパスへ保存し直されたファイルは、利用者のものとして、それが読む・呼ぶ先を残す
+                self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
             if not ok:
                 self.add(path, "kept", reason)
         self.keep_downstream(row, directory, path)
