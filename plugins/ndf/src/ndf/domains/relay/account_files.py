@@ -19,7 +19,7 @@ import sys
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Iterator, Optional, Protocol, Union
+from typing import Any, Iterator, NamedTuple, Optional, Protocol, Union
 
 from ndf.adapters import claude_usage
 from ndf.contracts import limits
@@ -391,30 +391,66 @@ def _cred_in_place(d: int, local: Fixed) -> bool:
     return want is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
 
 
-def _apply(d: int, generation: str, local: Fixed) -> str:
+class _Verdict(NamedTuple):
+    """保留の判定（`_judge`）。`kind` は `kept`・`stuck`・`apply`（同じ世代でトークンの組が合う）・`discard`（合わない）。"""
+
+    kind: str
+    pending: Any = None
+    pst: Optional[os.stat_result] = None
+    body: Any = None
+    st: Optional[os.stat_result] = None
+
+
+def _judge(d: int, generation: str, local: Fixed) -> _Verdict:
+    """保留を当てられるかを読むだけで決める（書き戻しの `_apply` と、登録し直しの確かめ直しの `pending_applies` が共有する）。"""
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
-        return "kept"
+        return _Verdict("kept")
     pending, pst = _load(opened[0]), opened[1]
     if not _checkable(pending):
-        return "stuck"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
+        return _Verdict("stuck")  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
     if isinstance(auth, str):
         # 確かめた後に実体が変わったなら今は当てない（kept）。確かめた実体のまま読めない（無いまま・開けない・中身が読めない）なら
         # 待っても当てられない（stuck。登録し直しで保留は backups/ へ移る）
-        return "stuck" if auth != NOT_LOCAL or _cred_in_place(d, local) else "kept"
+        return _Verdict("stuck" if auth != NOT_LOCAL or _cred_in_place(d, local) else "kept")
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:
-        return "stuck"  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
-    if pending["generation"] == generation and pending["base"] == pair:
-        if not replace_auth(local, st, pending["claudeAiOauth"], body):
+        return _Verdict(
+            "stuck"
+        )  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
+    applies = pending["generation"] == generation and pending["base"] == pair
+    return _Verdict("apply" if applies else "discard", pending, pst, body, st)
+
+
+def _apply(d: int, generation: str, local: Fixed) -> str:
+    v = _judge(d, generation, local)
+    if v.kind in ("kept", "stuck"):
+        return v.kind
+    if v.kind == "apply":
+        if not replace_auth(local, v.st, v.pending["claudeAiOauth"], v.body):
             return "kept"
         out = "written"
     else:
         out = "none"  # 再登録・利用者のログイン・claude の更新が後なので捨てる
     with suppress(OSError):  # noqa: NDF402 ファイル: 消えた保留はそのまま
         now = os.stat(reg.PENDING_FILE, dir_fd=d, follow_symlinks=False)
-        if (now.st_dev, now.st_ino) == (pst.st_dev, pst.st_ino):
+        if (now.st_dev, now.st_ino) == (v.pst.st_dev, v.pst.st_ino):
             os.unlink(reg.PENDING_FILE, dir_fd=d)
     return out
+
+
+def pending_applies(generation: str, local: Fixed) -> bool:
+    """保留が今の認証ファイルへ当てられる（同じ世代でトークンの組が合う）か。読むだけで、書き戻しも削除もしない。
+
+    呼ぶ側が更新の排他を持つときに使う（`apply_pending` は自分で排他を取るので、排他の中では呼べない）。"""
+    if local.ids.get(reg.PENDING_FILE) is None:
+        return False
+    d = pin_dir(local)
+    if isinstance(d, str):
+        return False
+    try:
+        return _judge(d, generation, local).kind == "apply"
+    finally:
+        os.close(d)

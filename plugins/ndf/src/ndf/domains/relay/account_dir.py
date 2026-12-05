@@ -710,6 +710,12 @@ def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: flo
     return isinstance(o, dict) and refresh_dead(o, at)
 
 
+def login_usable(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: float) -> bool:
+    """`read_auth` の返りが使えるログインを持つか（アクセストークンがあり、リフレッシュトークンで更新できる）。"""
+    o = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
+    return isinstance(o, dict) and account_files.filled(o.get("accessToken")) and not refresh_dead(o, at)
+
+
 PENDING_HELD = "held_pending"  # `settled_local` が保留の書き戻しを始めなかった（書き込みのゲートが通さない）
 
 

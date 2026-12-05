@@ -432,7 +432,7 @@ def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapp
                 f"{name} の更新の排他を作れない（{why}）。登録していない。保存先の書き込みの権限と空き容量を確かめてから "
                 f"ndf relay account add {name} からやり直す",
             )
-        if old is not None and not old.needs_relogin and _relogin_moot(store, account, shared, local, now):
+        if old is not None and not old.needs_relogin and _relogin_moot(store, account, shared, local, old, now):
             raise LoginError(
                 "refused",
                 f"{name} のログインが登録し直しの途中で戻ったか（同じ設定ディレクトリの Claude Code の更新）、保留の更新が増えた。"
@@ -441,18 +441,20 @@ def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapp
         yield
 
 
-def _relogin_moot(store: Path, account: Path, shared: Path, before: account_dir.Local, now: float) -> bool:
-    """更新の排他の中で取り直した認証ファイルと保留が、もう登録し直しを要しないか。実体を確かめ直せない・保留が `before`（排他の前の
-    確かめ）から変わったなら真。中身を確かめられない保留（`stuck`）が残ったままなら、それを理由に通した判定のままなので偽。
-    保留が無ければ、ログインが切れていない（Claude Code が戻した）なら真。"""
+def _relogin_moot(store: Path, account: Path, shared: Path, before: account_dir.Local, old: reg.Account, now: float) -> bool:
+    """更新の排他の中で取り直した認証ファイルと保留で、もう登録し直しを要しないか（`_admit` の判定はコードを渡す前のもの）。
+
+    真になるのは次のどれか。実体を確かめ直せない。保留が `before`（排他の前の確かめ）から変わった。認証ファイルが使えるログインを
+    持つ（`account_dir.login_usable`。Claude Code が戻した）。保留が今の認証ファイルへ当てられる（`account_files.pending_applies`。認証ファイルが戻って
+    保留を確かめられるようになった）。どれでもなければ、ログインが切れたままか、保留が確かめられないままなので偽。"""
     local = account_dir.check_local(store, account, shared)
     if isinstance(local, str) or local.ids.get("dir") != before.ids.get("dir"):
         return True  # 実体を確かめ直せなければ置き換えない
     if local.ids.get(reg.PENDING_FILE) != before.ids.get(reg.PENDING_FILE):
         return True
-    if local.ids.get(reg.PENDING_FILE) is not None:
-        return False
-    return not account_dir.login_ended(account_dir.read_auth(local), now)
+    if account_dir.login_usable(account_dir.read_auth(local), now):
+        return True
+    return account_files.pending_applies(old.generation, local)
 
 
 def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:

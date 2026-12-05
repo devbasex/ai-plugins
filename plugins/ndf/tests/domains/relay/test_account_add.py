@@ -380,6 +380,41 @@ def test_5238_a_login_recovered_while_waiting_is_not_replaced(tmp_path, login, m
     assert json.loads((d / account_registry.CRED_FILE).read_text()) == LIVE
 
 
+def _stuck_without_credentials(store: Path, base: tuple) -> Path:
+    """保留を残したまま認証ファイルが無い登録（`_admit` は保留を確かめられない `stuck` として登録し直しを通す）。"""
+    d = _registered(store, "main", ENDED)
+    local = account_dir.check_local(store, d, account_dir.shared_config_file({"PATH": "/bin"}))
+    assert account_dir.write_pending(local, "g1", base, NEW_OAUTH)
+    (d / account_registry.CRED_FILE).unlink()
+    return d
+
+
+@pytest.mark.parametrize(
+    "restored",
+    [
+        LIVE["claudeAiOauth"],  # Claude Code が使えるログインを戻した
+        ENDED["claudeAiOauth"],  # 戻った認証ファイルで保留を確かめられ、当てられる
+    ],
+)
+def test_5238_credentials_restored_while_waiting_are_not_replaced(tmp_path, login, monkeypatch, restored):
+    """`stuck` で通した登録し直しでも、排他の中で認証ファイルと保留を確かめ直し、ログインが戻った・保留を当てられるなら置き換えない。"""
+    d = _stuck_without_credentials(tmp_path, ("", ""))
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+
+    def restore(p):
+        tmp = d / "restored.tmp"
+        tmp.write_text(json.dumps({"claudeAiOauth": restored}), encoding="utf-8")
+        os.replace(tmp, d / account_registry.CRED_FILE)
+        return True
+
+    monkeypatch.setattr(account_login, "_wait_exit", restore)
+    login.alive = False
+    with pytest.raises(account_login.LoginError):
+        account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == {"claudeAiOauth": restored}
+    assert (d / account_registry.PENDING_FILE).is_file()
+
+
 def test_5238_a_refresh_that_does_not_end_keeps_the_credentials(tmp_path, login, monkeypatch):
     """共用の更新の排他を待ち切れなければ、認証ファイルを置き換えずに止め、やり直しを案内する。"""
     d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
