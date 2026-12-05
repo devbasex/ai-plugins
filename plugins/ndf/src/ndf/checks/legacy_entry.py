@@ -7,7 +7,8 @@
 - プラグインの下: 検査が集めた `scope.sources` の本文と、集めたときにたどったパス `scope.walked`（集めない拡張子のファイル）
 - プラグインの外（`README.md`・`.claude/skills`）: `scope.repo_files` のグロブで引く
 
-集めた本文は UTF-8 として読めたものなので文字列で、ほかのファイルはバイナリや UTF-8 で読めないものも飛ばさずにバイト列で探す。
+集めたファイルは本文を文字列で、ほかのファイルと UTF-8 で読めない本文はバイナリも飛ばさずにバイト列で探す。範囲の外のファイルは
+読まない（この規則だけを `--only` で選んだときは、構文の確かめも打たない）。
 """
 
 from __future__ import annotations
@@ -86,7 +87,11 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     for src in scope.sources:
         held.add(src.path)
         if _under(src.rel, paths) and src.rel not in allowed and _plain(src.path, repo):
-            found += [Finding(RULE, src.rel, n, summary) for n in _hits(text_pat, src.text)]
+            try:
+                lines = _hits(text_pat, src.text)
+            except UnicodeDecodeError:  # 構文の確かめ（`unparsable`）を通らずに来たときは、読めない本文をバイト列で探す
+                lines = _byte_hits(byte_pat, src.path.read_bytes())
+            found += [Finding(RULE, src.rel, n, summary) for n in lines]
     rest = [p for p in scope.walked if p not in held] + _outside(scope, paths)
     for path in rest:
         rel = scope.rel(path)

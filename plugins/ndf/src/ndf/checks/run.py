@@ -69,6 +69,9 @@ SELECTED_RULES: dict[str, Rule] = {
     internal_names.RULE: internal_names.check,
     places.RULE: places.check,
 }
+# `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
+# 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない
+RAW_RULES = frozenset({legacy_entry.RULE})
 # 規則の一部だけを当てる名前。全体の規則が同じ違反を出すので、`--only` に名前があるときだけ当てる
 PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}
 # 全体の検査では `spec_docs.check` が同じ名前の違反を出し、単独では要る入力（項目の表・対応表・`children.json`）だけを読む規則
@@ -297,7 +300,8 @@ def select(
         if named <= alone.keys():
             if named & SELECTED_RULES.keys():
                 _collect(scope)
-                unparsable(scope)
+                if named & SELECTED_RULES.keys() - RAW_RULES:
+                    unparsable(scope)
             return _gather(_chosen(alone, scope, rules, only), only)
     _collect(scope)
     return check(scope, rules, only, written, metrics, base_ref)
