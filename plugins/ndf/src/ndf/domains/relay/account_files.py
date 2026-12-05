@@ -402,7 +402,7 @@ class _Verdict(NamedTuple):
 
 
 def _judge(d: int, generation: str, local: Fixed) -> _Verdict:
-    """保留を当てられるかを読むだけで決める（書き戻しの `_apply` と、登録し直しの確かめ直しの `pending_applies` が共有する）。"""
+    """保留を当てられるかを読むだけで決める（書き戻しの `_apply` と、登録し直しの確かめ直しの `applicable_pending` が共有する）。"""
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
         return _Verdict("kept")
@@ -441,16 +441,18 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
     return out
 
 
-def pending_applies(generation: str, local: Fixed) -> bool:
-    """保留が今の認証ファイルへ当てられる（同じ世代でトークンの組が合う）か。読むだけで、書き戻しも削除もしない。
+def applicable_pending(generation: str, local: Fixed) -> Optional[dict[str, Any]]:
+    """保留が今の認証ファイルへ当てられる（同じ世代でトークンの組が合う）なら、保留の `claudeAiOauth`。当てられなければ None。
+    読むだけで、書き戻しも削除もしない（更新できるかは呼び手が今の時刻で確かめる）。
 
     呼ぶ側が更新の排他を持つときに使う（`apply_pending` は自分で排他を取るので、排他の中では呼べない）。"""
     if local.ids.get(reg.PENDING_FILE) is None:
-        return False
+        return None
     d = pin_dir(local)
     if isinstance(d, str):
-        return False
+        return None
     try:
-        return _judge(d, generation, local).kind == "apply"
+        v = _judge(d, generation, local)
     finally:
         os.close(d)
+    return dict(v.pending["claudeAiOauth"]) if v.kind == "apply" else None

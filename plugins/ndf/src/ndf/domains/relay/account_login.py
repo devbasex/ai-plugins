@@ -336,7 +336,15 @@ def _wait_exit(p: dict[str, Any]) -> bool:
 Settle = Optional[Callable[[Optional[str], str], None]]
 
 
-def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
+class _Step(NamedTuple):
+    """認可コードを渡す前に決めて、登録の確定まで引き継ぐもの。`admitted` は `_admit` が通した時点の保存先の実体
+    （`account_dir.check_local`。ディレクトリが無い・symlink・確かめられなければ None）。"""
+
+    settle: Settle = None
+    admitted: Optional[account_dir.Local] = None
+
+
+def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, step: _Step = _Step()) -> Added:
     """呼ぶ側が登録の排他を持つ（`_finish` が認可コードを渡す前から持ち続ける）。"""
     ident = _identity(_claude(), config_dir, environ)
     if ident is None or not (config_dir / reg.CRED_FILE).is_file():
@@ -352,8 +360,8 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         old = None
     if old is not None:
         _same_owner(store, old, ident, environ)
-    with _replacing(store, name, old, environ, now):
-        account_register.register_held(store, name, config_dir, ident, now, settle)
+    with _replacing(store, name, old, environ, now, step.admitted):
+        account_register.register_held(store, name, config_dir, ident, now, step.settle)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
@@ -397,11 +405,22 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
     使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。"""
     with reg.locked(store, name):
         _admit(store, name, environ, now)
-        return _pass_code(store, name, code, environ, now, settle)
+        return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ)))
+
+
+def _admitted(store: Path, name: str, environ: Mapping[str, str]) -> Optional[account_dir.Local]:
+    """`_admit` が通した時点の保存先の実体（認可の前の認証ファイルと保留の実体）。置き換えの前の確かめ直しが比べる。"""
+    final = reg.account_dir(store, name)
+    if final.is_symlink() or not final.is_dir():
+        return None
+    local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
+    return None if isinstance(local, str) else local
 
 
 @contextmanager
-def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float) -> Iterator[None]:
+def _replacing(
+    store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float, admitted: Optional[account_dir.Local]
+) -> Iterator[None]:
     """登録し直しの置き換えの間だけ、Claude Code と共用の更新の排他を、確かめた保存先の実体の下で持つ（同じ設定ディレクトリの
     更新と置き換えが重ならない）。ログインの終わりの待ちと本人の確かめは含めない。新しく置く登録（ディレクトリが無いか symlink）は
     持たない（symlink は置き換えで外し、リンク先には触れない）。
@@ -432,7 +451,7 @@ def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapp
                 f"{name} の更新の排他を作れない（{why}）。登録していない。保存先の書き込みの権限と空き容量を確かめてから "
                 f"ndf relay account add {name} からやり直す",
             )
-        if old is not None and not old.needs_relogin and _relogin_moot(store, account, shared, local, old, now):
+        if old is not None and not old.needs_relogin and _relogin_moot(store, account, shared, admitted, old, now):
             raise LoginError(
                 "refused",
                 f"{name} のログインが登録し直しの途中で戻ったか（同じ設定ディレクトリの Claude Code の更新）、保留の更新が増えた。"
@@ -441,23 +460,28 @@ def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapp
         yield
 
 
-def _relogin_moot(store: Path, account: Path, shared: Path, before: account_dir.Local, old: reg.Account, now: float) -> bool:
-    """更新の排他の中で取り直した認証ファイルと保留で、もう登録し直しを要しないか（`_admit` の判定はコードを渡す前のもの）。
+def _relogin_moot(store: Path, account: Path, shared: Path, admitted: Optional[account_dir.Local], old: reg.Account, now: float) -> bool:
+    """更新の排他の中で取り直した認証ファイルと保留を、`_admit` が通した時点の実体（`admitted`）と比べ、置き換えを止めるか。
 
-    真になるのは次のどれか。実体を確かめ直せない。保留が `before`（排他の前の確かめ）から変わった。認証ファイルが使えるログインを
-    持つ（`account_dir.login_usable`。Claude Code が戻した）。保留が今の認証ファイルへ当てられる（`account_files.pending_applies`。認証ファイルが戻って
-    保留を確かめられるようになった）。どれでもなければ、ログインが切れたままか、保留が確かめられないままなので偽。"""
+    止めるのは次のどれか。認可の前の実体が無い・ディレクトリを確かめ直せない・ディレクトリか保留が変わった。認証ファイルが変わって
+    いて、確かめられない（読めない・差し替わった）か、使えるログインを持つ（Claude Code が戻した。`account_dir.login_usable`）か、
+    保留が当てられて今の時刻で更新できる（`account_files.applicable_pending`）。認証ファイルが認可の前のまま（同じ実体か、無いまま）
+    なら、`_admit` が登録し直しを通した状態が続いているので止めない（変わっていない同じトークンを回復とみなさない）。"""
     local = account_dir.check_local(store, account, shared)
-    if isinstance(local, str) or local.ids.get("dir") != before.ids.get("dir"):
+    if admitted is None or isinstance(local, str) or local.ids.get("dir") != admitted.ids.get("dir"):
         return True  # 実体を確かめ直せなければ置き換えない
-    if local.ids.get(reg.PENDING_FILE) != before.ids.get(reg.PENDING_FILE):
+    if local.ids.get(reg.PENDING_FILE) != admitted.ids.get(reg.PENDING_FILE):
         return True
-    if account_dir.login_usable(account_dir.read_auth(local), now):
+    if local.ids.get(reg.CRED_FILE) == admitted.ids.get(reg.CRED_FILE):
+        return False
+    auth = account_dir.read_auth(local)
+    if isinstance(auth, str) or account_dir.login_usable(auth, now):
         return True
-    return account_files.pending_applies(old.generation, local)
+    pending = account_files.applicable_pending(old.generation, local)
+    return pending is not None and not account_dir.refresh_dead(pending, now)
 
 
-def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:
+def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, step: _Step) -> Added:
     p = _read_pending(store, name)
     try:
         if p is None:
@@ -479,7 +503,7 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
             os.close(fd)
         if not _wait_exit(p):
             raise LoginError("refused", "claude auth login が終わらなかった。登録しない")
-        return _register(store, name, pending_dir(store, name) / PENDING_CONFIG, environ, now, settle)
+        return _register(store, name, pending_dir(store, name) / PENDING_CONFIG, environ, now, step)
     finally:
         discard_pending(store, name)
 

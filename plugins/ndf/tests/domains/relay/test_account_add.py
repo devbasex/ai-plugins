@@ -415,6 +415,57 @@ def test_5238_credentials_restored_while_waiting_are_not_replaced(tmp_path, logi
     assert (d / account_registry.PENDING_FILE).is_file()
 
 
+def test_5238_an_unverifiable_pending_with_unchanged_credentials_completes_registering_again(tmp_path, login):
+    """確かめられない保留（`stuck`）で通した登録し直しは、認証ファイルが認可の前のままなら、同じトークンを回復とみなさずに完了し、
+    保留を backups/ へ退避する。"""
+    d = _registered(tmp_path, "main", LIVE)
+    (d / account_registry.PENDING_FILE).write_text(json.dumps({"generation": "../g1"}), encoding="utf-8")
+    assert not _code_after_login(tmp_path, "main", login).needs_code
+    assert account_registry.load(tmp_path, "main").generation != "g1"  # 登録し直した（新しい世代）
+    assert not (d / account_registry.PENDING_FILE).exists()
+    assert any(p.name.startswith(account_registry.PENDING_FILE) for p in (d / account_registry.BACKUPS_DIR).iterdir())
+
+
+def test_5238_a_matching_pending_that_cannot_refresh_does_not_stop_registering_again(tmp_path, login, monkeypatch):
+    """待つ間に戻った認証ファイルで保留を確かめられても、保留のリフレッシュトークンが期限切れなら、登録し直しを止めない。"""
+    d = _registered(tmp_path, "main", ENDED)
+    local = account_dir.check_local(tmp_path, d, account_dir.shared_config_file({"PATH": "/bin"}))
+    dead = {**NEW_OAUTH, "refreshTokenExpiresAt": 1_000}
+    assert account_dir.write_pending(local, "g1", ("", ""), dead)
+    (d / account_registry.CRED_FILE).unlink()
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+
+    def restore(p):
+        tmp = d / "restored.tmp"
+        tmp.write_text(json.dumps(ENDED), encoding="utf-8")
+        os.replace(tmp, d / account_registry.CRED_FILE)
+        return True
+
+    monkeypatch.setattr(account_login, "_wait_exit", restore)
+    login.alive = False
+    assert not account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW).needs_code
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == LIVE
+
+
+def test_5238_credentials_replaced_and_unreadable_while_checking_stop_registering_again(tmp_path, login, monkeypatch):
+    """認可の後に認証ファイルが差し替わり、確かめ直しでも読めない（さらに差し替わった）なら、置き換えずに止める。"""
+    d = _registered(tmp_path, "main", ENDED)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+
+    def replaced(p):
+        tmp = d / "replaced.tmp"
+        tmp.write_text(json.dumps(ENDED), encoding="utf-8")
+        os.replace(tmp, d / account_registry.CRED_FILE)
+        monkeypatch.setattr(account_login.account_dir, "read_auth", lambda local: account_dir.NOT_LOCAL)
+        return True
+
+    monkeypatch.setattr(account_login, "_wait_exit", replaced)
+    login.alive = False
+    with pytest.raises(account_login.LoginError):
+        account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
 def test_5238_a_refresh_that_does_not_end_keeps_the_credentials(tmp_path, login, monkeypatch):
     """共用の更新の排他を待ち切れなければ、認証ファイルを置き換えずに止め、やり直しを案内する。"""
     d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
