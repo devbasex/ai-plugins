@@ -25,9 +25,12 @@
         "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._on_spin",
         "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._spin",
         "plugins/ndf/src/ndf/domains/relay/switch_decide.py::Step",
-        "plugins/ndf/src/ndf/domains/relay/switch_decide.py::_spin_or"
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py::_spin_or",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_run",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_default_name",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
       ],
-      "lines": 220,
+      "lines": 250,
       "criteria": [
         "5250:1",
         "5250:2",
