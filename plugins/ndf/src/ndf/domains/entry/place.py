@@ -151,11 +151,12 @@ def read_text(path: Path) -> str | None:
     return None if got is None else got.data.decode("utf-8", errors="replace")
 
 
-def write_keeping_owner(path: Path, data: str | bytes, before_write: Any = None) -> None:
+def write_keeping_owner(path: Path, data: str | bytes, before_write: Any = None, before_replace: Any = None) -> None:
     """一時のファイルを乱数の名前で排他的に作ってから置き換える（`signals.replace_text` の `gid` の経路）。
 
     元が通常のファイルならその権限と所有グループを保ち、無い（か通常のファイルでない）なら 0600 と自分のグループにする。
-    予測できる一時の名前のリンクをたどって、置き換える先でないファイルを切り詰めない。
+    予測できる一時の名前のリンクをたどって、置き換える先でないファイルを切り詰めない。`before_replace` は一時のファイルへ
+    書き終えた後、置き換える直前に呼ぶ（読んだときと同じ実体かを確かめ直すのに使う）。
     """
     try:
         st = os.lstat(path)
@@ -163,7 +164,7 @@ def write_keeping_owner(path: Path, data: str | bytes, before_write: Any = None)
         st = None
     regular = st is not None and stat.S_ISREG(st.st_mode)
     mode, gid = (stat.S_IMODE(st.st_mode), st.st_gid) if regular else (0o600, os.getegid())
-    signals.replace_text(path, data, mode=mode, gid=gid, before_write=before_write)
+    signals.replace_text(path, data, mode=mode, gid=gid, before_write=before_write, before_replace=before_replace)
 
 
 def _quoted_path(line: str) -> bool:
@@ -328,6 +329,10 @@ class ForeignPythonDir(OSError):
     """`.ndf/python` がリンクか通常のディレクトリでない（NDF が作ったものと確かめられない）。"""
 
 
+class BrokenPythonRecord(OSError):
+    """`.ndf/python.json` があるが、リンク・読めない・形が違う（NDF の記録と確かめられない）。"""
+
+
 def python_root_ok(place: Place) -> bool:
     """`.ndf/python` が無いか、リンクでない通常のディレクトリか（リンクの先の中身を使い回し・削除しない）。"""
     try:
@@ -369,6 +374,11 @@ def _py_record(place: Place) -> dict[str, Any] | None:
     return data if ok else None
 
 
+def python_record_ok(place: Place) -> bool:
+    """`.ndf/python.json` が無いか、リンクでない通常のファイルで NDF の記録の形か（偽なら上書きも Python の導入もしない）。"""
+    return _py_record(place) is not None
+
+
 def _as_dir(row: Any) -> PyDir | None:
     """記録の 1 項目。名前が NDF の作る直下の名前（`PY_NAME`）でなければ None（`.ndf/python` の外を指させない）。"""
     name = row.get("name") if isinstance(row, dict) else None
@@ -380,12 +390,14 @@ def _as_dir(row: Any) -> PyDir | None:
 def begin_pythons(place: Place) -> Path:
     """uv へ渡す Python の専用のディレクトリ。記録と同じ実体があれば使い回し、無ければ作って `pending` に書く。
 
-    `.ndf/python` がリンクか通常のディレクトリでなければ `ForeignPythonDir`（呼び手は先に `python_root_ok` で止まる）。
+    `.ndf/python` がリンクか通常のディレクトリでなければ `ForeignPythonDir`、`.ndf/python.json` があって NDF の記録と
+    確かめられなければ `BrokenPythonRecord`（どちらも何も作らず書かない。呼び手は先に `python_root_ok`・`python_record_ok` で止まる）。
     """
     if not python_root_ok(place):
         raise ForeignPythonDir(f"{place.python_dir} がリンクか通常のディレクトリでない")
     data = _py_record(place)
-    data = {"installed": []} if data is None else data
+    if data is None:
+        raise BrokenPythonRecord(f"{_py_record_path(place)} が NDF の記録と確かめられない")
     for row in reversed(data["installed"]):
         got = _as_dir(row)
         if got is not None and _dir_id(place.python_dir / got.name) == (got.dev, got.ino):
@@ -480,15 +492,23 @@ def _save_edits(place: Place, edits: list[dict[str, Any]]) -> None:
     write_keeping_owner(place.record, json.dumps({"rc_edits": edits}, ensure_ascii=False))
 
 
+def _sh_judge(place: Place) -> tuple[str, int, Any]:
+    """`ndf.sh` を 1 回だけ読んで判定する。状態・配った形と違う行の数と、読んだ本文と実体（`legacy._read_nofollow` の返り。
+    無ければ None）を返す。置き換える直前に、この実体と同じかを確かめ直す。"""
+    if not os.path.lexists(place.rc_file):
+        return "absent", 0, None
+    got = legacy._read_nofollow(place.rc_file)
+    text = None if got is None else got.data.decode("utf-8", errors="replace")
+    if text is None or MARKER not in text:
+        return "unmarked", 0, got
+    best = min(_body_diff(text.splitlines(), claude) for claude in (True, False))
+    return ("ours" if best == 0 else "edited"), best, got
+
+
 def ndf_sh_state(place: Place) -> tuple[str, int]:
     """今の `ndf.sh` の状態（`absent`・`unmarked`・`edited`・`ours`）と、配った形と違う行の数。"""
-    if not os.path.lexists(place.rc_file):
-        return "absent", 0
-    text = read_text(place.rc_file)
-    if text is None or MARKER not in text:
-        return "unmarked", 0
-    same, diff = shipped_form(place.rc_file, RC_NAME)
-    return ("ours" if same else "edited"), diff
+    state, diff, _ = _sh_judge(place)
+    return state, diff
 
 
 def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
@@ -497,16 +517,28 @@ def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
     return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
-def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:
-    """`ndf.sh` を置く。既にあれば所有者が自分で ACL が無いときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。"""
-    state, diff = ndf_sh_state(place)
+def _place_sh(place: Place, claude: bool, apply: bool) -> Leftover:
+    """`ndf.sh` を置く。既にあれば所有者が自分で ACL が無いときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。
+
+    判定のときに読んだ実体（無ければ「無い」こと）を、一時のファイルへ書き終えた後、置き換える直前に確かめ直し、違えば残す。
+    """
+    state, diff, got = _sh_judge(place)
     if state in ("unmarked", "edited"):
         return _sh_kept(place.rc_file, state, diff)
-    if state == "ours" and (os.stat(place.rc_file).st_uid != os.geteuid() or not _acl_free(place.rc_file, acl_seen)):
+    if state == "ours" and (os.lstat(place.rc_file).st_uid != os.geteuid() or not _sh_acl_free(place.rc_file)):
         return Leftover(place.rc_file, "kept", KEEP_SH)
     if apply:
+
+        def same() -> None:
+            if got is not None:
+                _same_as_read(place.rc_file, got.ident)
+            elif os.path.lexists(place.rc_file):  # 新しく置くと判定した後に現れたファイルを上書きしない
+                raise Changed(str(place.rc_file))
+
         try:
-            write_keeping_owner(place.rc_file, rc_body(place.bin_dir, claude), before_write=_inherited_acl_guard)
+            write_keeping_owner(place.rc_file, rc_body(place.bin_dir, claude), before_write=_inherited_acl_guard, before_replace=same)
+        except Changed:
+            return Leftover(place.rc_file, "kept", CHANGED)
         except OSError:
             return Leftover(place.rc_file, "kept", KEEP_SH)
     return Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
@@ -515,13 +547,13 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
 def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
     """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。"""
     if place.devbase:
-        return [_place_sh(place, claude, apply, acl_seen)]
+        return [_place_sh(place, claude, apply)]
     if not claude and on_path:
         return remove_rc(place, apply, acl_seen)
     if not place.shell_rcs:
         # 今のシェルは ndf.sh を読めない。前の導入が置いた NDF の ndf.sh だけを今回の指定で置き直す
-        return [_place_sh(place, claude, apply, acl_seen)] if ndf_sh_state(place)[0] == "ours" else []
-    sh = _place_sh(place, claude, apply, acl_seen)
+        return [_place_sh(place, claude, apply)] if ndf_sh_state(place)[0] == "ours" else []
+    sh = _place_sh(place, claude, apply)
     if sh.action != "placed":
         return [sh]
     return [sh, *_add_lines(place, apply)]
@@ -612,24 +644,27 @@ def _same_as_read(real: Path, ident: tuple[int, ...]) -> None:
 
 
 def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
-    """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。置き換える直前に、読んだときと同じ実体かを確かめ直す。"""
+    """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。一時のファイルへ書き終えた後、置き換える直前（消すときは
+    消す直前）に、読んだときと同じ実体かを確かめ直し、違えば残す。"""
     st = os.stat(real)
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
         return Leftover(real, "kept", KEEP_RC)
     if not apply:
         return Leftover(real, "removed", f"除く 1 行: {line}")
     rest = _rc_without(got.data, line)
-
-    def guard(fd: int) -> None:
-        _inherited_acl_guard(fd)
-        _same_as_read(real, got.ident)
-
     try:
         if created and not rest:
             _same_as_read(real, got.ident)
             real.unlink()
         else:
-            signals.replace_text(real, rest, mode=stat.S_IMODE(st.st_mode), gid=st.st_gid, before_write=guard)
+            signals.replace_text(
+                real,
+                rest,
+                mode=stat.S_IMODE(st.st_mode),
+                gid=st.st_gid,
+                before_write=_inherited_acl_guard,
+                before_replace=lambda: _same_as_read(real, got.ident),
+            )
     except Changed:
         return Leftover(real, "kept", CHANGED)
     except OSError:
@@ -645,6 +680,16 @@ def _inherited_acl_guard(fd: int) -> None:
     """Linux: 一時ファイルがアクセス ACL を受け継いでいれば、本文を書く前に止める。"""
     if hasattr(os, "listxattr") and ACL_XATTR in os.listxattr(fd):
         raise InheritedAcl("置き換えの一時ファイルが ACL を受け継いだ")
+
+
+def _sh_acl_free(real: Path) -> bool:
+    """`ndf.sh` にアクセス ACL が無いか。Linux は拡張属性で確かめる。macOS は確かめない（`/bin/ls` を起動しない）。
+
+    macOS の ACL は権限ビットのマスクにならないので、ビットを移しても ACL の分だけ権限が広がることは無い。置き換えで外れる
+    のは利用者が足した ACL の許可・拒否だけで、`ndf.sh` は秘密を持たない（PATH と claude 関数だけ）。一時のファイルが受け継ぐ
+    ACL は、初めて置いたときの `ndf.sh` も同じく受け継ぐ。プロセスの起動は rc の 1 行を除くときだけにする（設計の「シェルの設定を書き換えるときの権限」）。
+    """
+    return not hasattr(os, "listxattr") or ACL_XATTR not in os.listxattr(real)
 
 
 def _acl_stamp(real: Path) -> tuple[tuple[int, int, int], ...]:

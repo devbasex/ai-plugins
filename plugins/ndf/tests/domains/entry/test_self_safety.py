@@ -25,9 +25,19 @@ def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):
 def test_uv_error_hides_credentials_in_urls():
     # r1-2: uv の error: 行に出る、索引の URL の資格情報と問い合わせの値を結果と警告へ写さない
     row = "error: Failed to fetch: `https://alice:pa55w0rd-xyz@pypi.example.com:99999/simple/ndf/?access_token=tok-abc123`"
-    got = entry_cli._uv_error(subprocess.CompletedProcess([], 2, "", f"warning: x\n{row}\n"))
+    got = entry_cli._uv_error(subprocess.CompletedProcess([], 2, "", f"warning: x\n{row}\n"), {})
     assert "pa55w0rd-xyz" not in got and "alice" not in got and "tok-abc123" not in got
     assert got.startswith("error:") and "pypi.example.com" in got
+
+
+def test_uv_error_hides_index_settings_without_a_scheme():
+    # r1-2: uv は索引の設定値をそのまま出す（`://` の無い値も）。設定値そのものを伏せる
+    secret = "alice:pa55w0rd-xyz@pypi.example.com:99999"
+    row = f"error: invalid value '{secret}' for '--default-index <DEFAULT_INDEX>': invalid port number"
+    environ = {"UV_DEFAULT_INDEX": secret, "UV_INDEX_PRIVATE_PASSWORD": "pw-9876", "HOME": "/home/u"}
+    got = entry_cli._uv_error(subprocess.CompletedProcess([], 2, "", row + "\n"), environ)
+    assert "pa55w0rd-xyz" not in got and "alice" not in got
+    assert got == "error: invalid value '***' for '--default-index <DEFAULT_INDEX>': invalid port number"
 
 
 def test_ndf_sh_with_commands_after_the_path_is_not_shipped(tmp_path):
@@ -121,15 +131,65 @@ def test_rc_saved_by_an_editor_after_reading_is_not_overwritten(plain, monkeypat
     assert any(i["path"] == str(bashrc) and i["action"] == "kept" for i in last_result(capsys)["out"]["items"])
 
 
-def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, capsys):
+@pytest.mark.parametrize("platform", ["linux", "macos"])
+def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, monkeypatch, capsys, platform):
     # r1-9: 新しい ndf.sh は 0600。置き直すときは元の権限と所有グループを保つ
+    # r5-3・r5-4: ndf.sh の置き直しと --dry-run では、macOS でも ACL を確かめる /bin/ls を起動しない
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: pytest.fail("ndf.sh の置き直しで /bin/ls を起動した"))
+    if platform == "macos":
+        monkeypatch.delattr(os, "listxattr", raising=False)
     rc, _ = devbase
     entry_cli.main(["install"])
     sh = rc / "ndf.sh"
     assert sh.stat().st_mode & 0o777 == 0o600
     sh.chmod(0o640)
+    assert entry_cli.main(["install", "--dry-run", "--no-claude-function"]) == 0
     entry_cli.main(["install", "--no-claude-function"])
     assert sh.stat().st_mode & 0o777 == 0o640 and "function claude" not in sh.read_text()
+
+
+@pytest.mark.parametrize("case", ["saved", "appeared"])
+def test_ndf_sh_saved_after_judging_is_not_overwritten(devbase, monkeypatch, capsys, case):
+    # r5-1: 判定の後に利用者が保存した ndf.sh（新しく置くと判定した後に現れたものも）を、置き換える直前に確かめ直して残す
+    rc, _ = devbase
+    sh = rc / "ndf.sh"
+    if case == "saved":
+        entry_cli.main(["install"])
+    mine = "# 利用者が保存した中身\n"
+    real = places.signals.replace_text
+
+    def user_saves(path, text, **kw):
+        if path == sh:
+            put(rc / "saved.tmp", mine)
+            os.replace(rc / "saved.tmp", sh)
+        return real(path, text, **kw)
+
+    monkeypatch.setattr(places.signals, "replace_text", user_saves)
+    capsys.readouterr()
+    entry_cli.main(["install", "--no-claude-function"])
+    assert sh.read_text() == mine
+    assert {"path": str(sh), "action": "kept", "reason": places.CHANGED} in last_result(capsys)["out"]["items"]
+
+
+@pytest.mark.parametrize("body", ["broken", "link"])
+def test_unverifiable_python_record_is_kept_and_install_stops(devbase, box, capsys, body):
+    # r5-2: python.json を確かめられなければ上書きせず、Python の保存先を作る前に止まる
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    record = rc / ".ndf" / "python.json"
+    if body == "broken":
+        record.write_text("{not json")
+    else:
+        record.unlink()
+        record.symlink_to(put(box / "elsewhere.json", json.dumps({"installed": []})))
+    before = os.readlink(record) if body == "link" else record.read_text()
+    dirs = sorted(p.name for p in (rc / ".ndf" / "python").iterdir())
+    calls = len(uv.named("tool install"))
+    capsys.readouterr()
+    assert entry_cli.main(["install"]) != 0
+    assert last_result(capsys)["out"]["cause"]["kind"] == "precondition"
+    assert (os.readlink(record) if body == "link" else record.read_text()) == before
+    assert sorted(p.name for p in (rc / ".ndf" / "python").iterdir()) == dirs and len(uv.named("tool install")) == calls
 
 
 def test_ndf_sh_of_another_owner_is_kept(devbase, monkeypatch, capsys):

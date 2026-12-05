@@ -555,10 +555,10 @@ def test_remove_rc_keeps_mode_and_group_of_rc(plain, monkeypatch, capsys):
     seen = {}
     real = places.signals.replace_text
 
-    def spy(path, text, mode=None, gid=None, before_write=None):
+    def spy(path, text, mode=None, gid=None, **hooks):
         if path.name == ".bashrc":
             seen.update(mode=mode, gid=gid)
-        return real(path, text, mode=mode, gid=gid, before_write=before_write)
+        return real(path, text, mode=mode, gid=gid, **hooks)
 
     monkeypatch.setattr(places.signals, "replace_text", spy)
     entry_cli.main(["uninstall"])

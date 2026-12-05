@@ -173,15 +173,27 @@ def own_root_ok(root: Path, environ: Mapping[str, str], cwd: Path) -> bool:
 # URL の資格情報（`://<利用者>:<パスワード>@` と `://<トークン>@`）と、問い合わせ・断片の値
 URL_USERINFO = re.compile(r"(?<=://)[^/\s@`'\"]+@")
 URL_QUERY = re.compile(r"(?<=[?#])[^\s`'\"]+")
+# 値に索引の URL・資格情報・プロキシを持ちうる環境変数の名前。uv は値をそのまま出す（`invalid value '<値>' for '--default-index'`）
+SECRET_ENV = re.compile(r"^(UV_.*(INDEX|URL|LINKS|TOKEN|PASSWORD|USERNAME|AUTH|CREDENTIAL|KEYRING).*|(HTTPS?|ALL)_PROXY)$", re.IGNORECASE)
+MASK = "***"
+# 伏せる値の最短の長さ（短い値を伏せると、行のほかの文字まで伏せて読めなくなる）
+SECRET_MIN = 4
 
 
-def _uv_error(proc: subprocess.CompletedProcess[str]) -> str:
-    """uv の最初の `error:` の行。uv は索引の URL（`UV_DEFAULT_INDEX` など）を資格情報ごと出しうるので、URL の
-    利用者・パスワード・トークンと問い合わせの値を伏せてから返す（結果 JSON と warnings に秘密を写さない）。"""
+def _uv_error(proc: subprocess.CompletedProcess[str], environ: Mapping[str, str]) -> str:
+    """uv の最初の `error:` の行から秘密を除いたもの（結果 JSON と warnings に秘密を写さない）。
+
+    uv は索引の設定値（`UV_DEFAULT_INDEX` など）を資格情報ごと出しうる。`SECRET_ENV` の環境変数の値そのものを伏せ、
+    残った URL の利用者・パスワード・トークンと問い合わせの値も伏せる（`uv.toml` などの設定ファイルの URL の分）。
+    """
     lines = [row for row in proc.stderr.splitlines() if row.startswith("error:")]
     if not lines:
         return f"uv が終了コード {proc.returncode} で終わった"
-    return URL_QUERY.sub("***", URL_USERINFO.sub("***@", lines[0]))
+    row = lines[0]
+    values = {value for name, value in environ.items() if len(value) >= SECRET_MIN and SECRET_ENV.match(name)}
+    for value in sorted(values, key=len, reverse=True):
+        row = row.replace(value, MASK)
+    return URL_QUERY.sub(MASK, URL_USERINFO.sub(f"{MASK}@", row))
 
 
 def _item_row(item: Leftover) -> dict[str, str]:
@@ -321,7 +333,7 @@ class _Work:
         for args in asks:
             proc = run_uv(args, self.place, self.environ)
             if proc.returncode != 0 or not proc.stdout.strip():
-                raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc)}")
+                raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc, self.environ)}")
             found.append(Path(proc.stdout.strip()))
         self.place = self.place._replace(tool_dir=found[0], bin_dir=found[1] if len(found) > 1 else None)
 
@@ -344,6 +356,12 @@ class _Work:
             raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
         if self.place.devbase and not places.python_root_ok(self.place):
             raise _self_stop("precondition", f"{self.place.python_dir} がリンクか通常のディレクトリでないので、Python を入れない")
+        if self.place.devbase and not places.python_record_ok(self.place):
+            raise _self_stop(
+                "precondition",
+                f"{places.ndf_dir(self.place) / places.PYTHON_RECORD} が NDF の記録と確かめられない（リンク・読めない・形が違う）。"
+                "前に入れた Python を追えなくなるので上書きしない。記録を確かめて直してから打ち直す",
+            )
         receipt = places.receipt_of(self.place.tool_dir)
         if receipt.state == "no-receipt":
             raise _self_stop(
@@ -386,7 +404,10 @@ class _Work:
         home = None
         if self.place.devbase:
             places.record_pythons(self.place)
-            home = places.begin_pythons(self.place)
+            try:
+                home = places.begin_pythons(self.place)
+            except (places.ForeignPythonDir, places.BrokenPythonRecord) as exc:
+                raise _self_stop("precondition", f"{exc}。Python を入れずに止まる") from exc
         try:
             recheck_uv(self.place, snap)
             args = ["tool", "install", "--force", *(["--managed-python"] if self.place.devbase else []), str(identity.ROOT / "cli")]
@@ -395,7 +416,7 @@ class _Work:
             if self.place.devbase:
                 places.record_pythons(self.place)
         if proc.returncode != 0:
-            raise _self_missing(f"uv tool install が失敗した: {_uv_error(proc)}")
+            raise _self_missing(f"uv tool install が失敗した: {_uv_error(proc, self.environ)}")
 
     def install_preview(self, snap: Snapshot, rc: list[Leftover], swept: list[Leftover], claude: bool) -> list[str]:
         lines = [
@@ -545,7 +566,7 @@ class _Work:
         recheck_uv(self.place, snap, install=False)
         proc = run_uv(["tool", "uninstall", legacy.UV_TOOL], self.place, self.environ)
         if proc.returncode != 0:
-            self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc)}")
+            self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc, self.environ)}")
         return proc.returncode == 0
 
 
