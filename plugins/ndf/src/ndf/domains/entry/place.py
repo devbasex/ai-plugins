@@ -3,6 +3,8 @@
 devbase（`DEVBASE_SHELLRC_DIR` がディレクトリを指す）では、ツール・実行ファイル・Python を `<dir>/.ndf` の下へ、PATH と `claude`
 関数を `<dir>/ndf.sh` へ置く。それ以外では uv の既定の保存先を使い、`<XDG_CONFIG_HOME か ~/.config>/ndf/ndf.sh` を置いて、bash・zsh の
 起動ファイルにそれを読む 1 行を足す。既存のファイルの中身は判定のためにだけ読み、返りと例外の文に入れない。
+devbase でなければ、錠 `self.lock` と導入の記録 `self.json` も `ndf.sh` と同じディレクトリに置き、状態の保存先へは書かない
+（最初の起動の用意が、`format.json` の無い保存先の中身を 10.x の旧い状態と判定して退避するため。#5256）。
 """
 
 from __future__ import annotations
@@ -105,11 +107,25 @@ def self_place(environ: Mapping[str, str]) -> Place:
         base = Path(shellrc)
         ndf = base / NDF_DIR
         return Place(ndf / "tools", ndf / "bin", ndf / "python", base / RC_NAME, (), base / ".ndf-self.lock", None)
-    state = _xdg(environ, "XDG_STATE_HOME", ".local/state") / identity.FINAL_NAME
     shell = Path(environ["SHELL"]).name if environ.get("SHELL") else ""
     rcs = startup_files(shell, environ) if reads_ndf_sh(shell) else ()
-    rc_file = _xdg(environ, "XDG_CONFIG_HOME", ".config") / identity.FINAL_NAME / RC_NAME
-    return Place(None, None, None, rc_file, rcs, state / "self.lock", state / SELF_RECORD)
+    base = _xdg(environ, "XDG_CONFIG_HOME", ".config") / identity.FINAL_NAME
+    return Place(None, None, None, base / RC_NAME, rcs, base / "self.lock", base / SELF_RECORD)
+
+
+def overlaps_state(place: Place, locations: list[Path]) -> bool:
+    """devbase でなければ、`ndf self` のファイルを置くディレクトリが、最初の起動が退避しうる保存先と重なるか。
+
+    環境変数とシンボリックリンクを解決した実際のパスで比べ、同じか、片方がもう片方の中にあれば重なりとする。
+    """
+    if place.devbase:
+        return False
+    own = place.rc_file.parent.resolve()
+    for location in locations:
+        other = location.resolve()
+        if own == other or own.is_relative_to(other) or other.is_relative_to(own):
+            return True
+    return False
 
 
 def _zsh_files(home: Path, environ: Mapping[str, str]) -> tuple[Path, ...]:
@@ -720,7 +736,7 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
             item = Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
         else:
             if created is not None and all(e["path"] != str(real) for e in edits):
-                edits.append({"path": str(real), "created": created})
+                edits.append({"path": str(real), **created})
             item = Leftover(real, "placed", f"足す 1 行: {line}")
         out.append(item)
         out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
@@ -729,8 +745,8 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     return [sh, *out]
 
 
-def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> bool | None:
-    """実体の末尾へ 1 行を足す。足したら NDF が作ったか（新しいファイルか）を、既にあれば None を返す。
+def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, Any] | None:
+    """実体の末尾へ 1 行を足す。足したら記録の項目（`created` と、作ったときは実体の識別 `file`）を、既にあれば None を返す。
 
     `got` はこのステップで読んだ本文と実体（`legacy._read_nofollow` の返り。無いファイルは None）。既にあるファイルは、
     リンクをたどらずに開いた実体が読んだときと同じかを確かめてから追記し、違えば `Changed`（読んだ後の保存で末尾の改行が
@@ -739,7 +755,7 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> bool | None
     if got is not None and _has_rc_line(got.data, line):
         return None
     if not apply:
-        return got is None
+        return {"created": got is None}
     data = (b"\n" if got is not None and got.data and not got.data.endswith(b"\n") else b"") + line.encode("utf-8") + b"\n"
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     if got is None:
@@ -752,7 +768,11 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> bool | None
             raise Changed(str(real))
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
-    return got is None
+        if got is not None:
+            return {"created": False}
+        st = os.fstat(handle.fileno())
+    # 撤去がファイルごと消すのは、この実体のままのときだけ（同期された記録で別のマシンのファイルを消さない）
+    return {"created": True, "file": [st.st_dev, st.st_ino]}
 
 
 def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
@@ -772,16 +792,23 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[
 
 def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str]) -> list[Leftover]:
     line = rc_line(place.rc_file)
-    created = {e["path"] for e in _rc_edits(place) if e.get("created") is True}
+    # 記録が作ったと書き、実体の識別が今の起動ファイルと同じものだけを、空になったら消してよい
+    created = {e["path"]: _file_id(e.get("file")) for e in _rc_edits(place) if e.get("created") is True}
     out = []
     for real in _removal_rcs(place, environ):
         got = legacy._read_nofollow(real)
         if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
             continue
-        out.append(_drop_line(real, got, line, apply, acl_seen, str(real) in created))
+        out.append(_drop_line(real, got, line, apply, acl_seen, list(got.ident[:2]) == created.get(str(real))))
     if apply:
         _save_edits(place, [e for e in _rc_edits(place) if not any(o.path == Path(e["path"]) and o.action == "removed" for o in out)])
     return out
+
+
+def _file_id(value: Any) -> list[int] | None:
+    """記録の `file`（`[st_dev, st_ino]`）。形が違えば None。"""
+    ok = isinstance(value, list) and len(value) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
+    return value if ok else None
 
 
 def _is_line(row: bytes, line: str) -> bool:

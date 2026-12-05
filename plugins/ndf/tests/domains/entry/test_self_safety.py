@@ -318,7 +318,7 @@ def test_writes_do_not_follow_a_link_at_the_old_temporary_name(devbase, box, cap
 def test_self_json_write_does_not_follow_a_link(plain, box, capsys):
     home, _ = plain
     victim = put(box / "victim.txt", "keep\n")
-    record = home / ".local" / "state" / "ndf" / "self.json"
+    record = home / ".config" / "ndf" / "self.json"
     record.parent.mkdir(parents=True)
     record.with_name(f".self.json.{os.getpid()}.tmp").symlink_to(victim)
     entry_cli.main(["install"])

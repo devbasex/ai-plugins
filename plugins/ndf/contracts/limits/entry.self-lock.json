@@ -1,5 +1,5 @@
 {
-  "summary": "`ndf self install`・`uninstall` が保存先の錠（devbase は `<DEVBASE_SHELLRC_DIR>/.ndf-self.lock`、それ以外は `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock`）を待つ上限。同じアカウントグループのほかのコンテナの導入・撤去と排他する（#5214）",
+  "summary": "`ndf self install`・`uninstall` が保存先の錠（devbase は `<DEVBASE_SHELLRC_DIR>/.ndf-self.lock`、それ以外は `<XDG_CONFIG_HOME か ~/.config>/ndf/self.lock`）を待つ上限。同じアカウントグループのほかのコンテナの導入・撤去と排他する（#5214）",
   "seconds": 120,
   "read_by": [
     "ndf.domains.entry.cli"
