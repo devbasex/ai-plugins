@@ -28,7 +28,7 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_dir, account_register
+from ndf.domains.relay import account_dir, account_register, account_relogin
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
@@ -130,21 +130,20 @@ def owner_of(store: Path, email: str, org_id: str, other_than: str) -> Optional[
     return None
 
 
-def _login_ended(store: Path, old: reg.Account, environ: Mapping[str, str], now: float) -> bool:
-    """登録済みのログインが終わっていて登録し直すほかに直らないか（`account_dir.relogin_due`。#5238）。登録の排他の中で判定する。"""
-    with reg.locked(store, old.name):
-        return account_dir.relogin_due(store, old, account_dir.shared_config_file(environ), now)
-
-
 def check_name(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
-    """登録できる名前か。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。"""
+    """登録できる名前か。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し。`account_relogin.relogin_block`）。
+
+    登録の読み取りから判定までを登録の排他の中で行う（読んだ世代のまま保留を確かめる）。"""
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
     if sys.platform == "darwin":
         raise LoginError("precondition", "macOS では登録できない（claude が資格情報を Keychain に置き、.credentials.json を書かない）")
-    old = reg.load(store, name)
-    if old is not None and not old.needs_relogin and not _login_ended(store, old, environ, now):
+    with reg.locked(store, name):
+        why = account_relogin.relogin_block(store, name, account_dir.shared_config_file(environ), now)
+    if why == account_relogin.BUSY:
+        raise LoginError("refused", f"{name} のトークンの更新の途中で、保留の更新を今は当てられない。何も変えていない。少し待って打ち直す")
+    if why is not None:
         raise LoginError(
             "refused",
             f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
@@ -176,6 +175,15 @@ def _read_pending(store: Path, name: str) -> Optional[dict[str, Any]]:
 
 def _alive(p: dict[str, Any]) -> bool:
     return _start_time(p["pid"]) == p["pid_start"]
+
+
+def waiting_until(store: Path, name: str, now: float) -> Optional[str]:
+    """待機中のログインが生きていて期限内なら、その期限（ISO 8601）。無い・終わった・期限切れなら None（読むだけ）。"""
+    p = _read_pending(store, name)
+    if p is None or not _alive(p) or _expired(store, name, now):
+        return None
+    until = p.get("expires_at")
+    return until if isinstance(until, str) else None
 
 
 def discard_pending(store: Path, name: str) -> None:
@@ -312,15 +320,37 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         old = reg.load(store, name)
     except reg.AccountError:  # 壊れた登録は本人を比べられない。今までどおり置き換える（register_held が扱う）
         old = None
-    if old is not None and not reg.same_person(old, ident):
-        # 登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る
-        raise LoginError(
-            "refused",
-            f"認可した本人（{ident.email}）が {name} の登録（{old.email}）と違う。登録を変えていない。同じ本人で認可し直すか別の名前で add する。"
-            f"{name} の本人を替えるなら ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）の後に add する",
-        )
+    if old is not None:
+        ident = _same_owner(store, old, ident, config_dir, environ)
     account_register.register_held(store, name, config_dir, ident, now, settle)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
+
+
+def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, config_dir: Path, environ: Mapping[str, str]) -> reg.Identity:
+    """登録し直しで、認可した本人が登録と同じかを確かめる。同じなら組織の ID を補った本人を返し、違うか確かめられなければ止める。
+
+    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。"""
+    name = old.name
+    prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
+    if prev is None:
+        raise LoginError(
+            "refused",
+            f"{name} の登録にメールアドレスが無く、アカウントの設定からも本人を確かめられない。登録を変えていない。会話の履歴を残して直すなら、"
+            f"BROWSER=/usr/bin/true CLAUDE_CONFIG_DIR={reg.account_dir(store, name)} claude auth login --claudeai で同じ本人でログインし直す",
+        )
+    if not ident.org_id:
+        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
+    if account_relogin.same_owner(prev, ident):
+        return ident
+    if prev.email.lower() == ident.email.lower():
+        what = f"認可先の組織（{ident.org_id or '確かめられない'}）が {name} の登録の組織（{prev.org_id}）と同じと確かめられない"
+    else:
+        what = f"認可した本人（{ident.email}）が {name} の登録（{prev.email}）と違う"
+    raise LoginError(
+        "refused",
+        f"{what}。登録を変えていない。同じ本人・組織で認可し直すか別の名前で add する。"
+        f"{name} の本人を替えるなら ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）の後に add する",
+    )
 
 
 def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:

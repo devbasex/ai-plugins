@@ -260,10 +260,11 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 def apply_pending(generation: str, local: Fixed) -> str:
     """保留の更新を当てる。呼ぶ側が登録の排他を持つ。結果は次のどれか。
 
-    `written`（書いた）・`none`（無い・検証して不一致と確かめたので捨てた）・`kept`（今は当てられずに残した。呼び手は今の認証
-    ファイルを使わない）。中身を確かめられない保留も `kept` にする。消すと新しいトークンを失いうる（C4）。今の認証ファイルで
-    続けると古いリフレッシュトークンで更新して拒否され、ログインの切れを誤って記録しうる・次の更新の保留で上書きしうるからである。
-    残った保留は登録し直しで `backups/` へ移る（`account_register`）ので、登録し直せば取得は止まらない。
+    `written`（書いた）・`none`（無い・検証して不一致と確かめたので捨てた）・`kept`（更新の排他が持たれているなど、今は当てられずに
+    残した。待てば当てうる）・`stuck`（保留か認証ファイルの中身を確かめられずに残した。待っても当てられない）。`kept` と `stuck` の
+    呼び手は今の認証ファイルを使わない。確かめられない保留を消すと新しいトークンを失いうる（C4）。今の認証ファイルで続けると古い
+    リフレッシュトークンで更新して拒否され、ログインの切れを誤って記録しうる・次の更新の保留で上書きしうるからである。
+    残った保留は登録し直しで `backups/` へ移る（`account_register`）ので、`stuck` は登録し直せば取得が止まらない（`account add` が通す）。
     """
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
@@ -317,14 +318,14 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
     if not _checkable(pending):
-        return "kept"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
+        return "stuck"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
     if isinstance(auth, str):
         return "kept"
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:
-        return "kept"  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
+        return "stuck"  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
     if pending["generation"] == generation and pending["base"] == pair:
         if not replace_auth(local, st, pending["claudeAiOauth"], body):
             return "kept"

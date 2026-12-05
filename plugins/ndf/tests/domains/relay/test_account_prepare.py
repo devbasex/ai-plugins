@@ -249,21 +249,21 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
     ],
 )
 def test_an_unverifiable_pending_refresh_is_left_and_the_credentials_are_not_used(tmp_path, broken):
-    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`kept` で返す（呼び手は今の認証ファイルで更新しない）。"""
+    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`stuck` で返す（呼び手は今の認証ファイルで更新しない）。"""
     w = _world(tmp_path)
     body = {"generation": "g1", "base": account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": NEW_OAUTH} | broken
     _json(w["acc"] / reg.PENDING_FILE, body)
     before = _stamp(w["acc"] / reg.CRED_FILE)
-    assert ad.apply_pending("g1", _local(w)) == "kept"
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and (w["acc"] / reg.PENDING_FILE).is_file()
 
 
 def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_path):
-    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `kept` で返す。"""
+    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `stuck` で返す。"""
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
     _json(w["acc"] / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS}, "other": 1})
-    assert ad.apply_pending("g1", _local(w)) == "kept"
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
     assert (w["acc"] / reg.PENDING_FILE).is_file()
 
 

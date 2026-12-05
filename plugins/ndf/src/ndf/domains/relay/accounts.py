@@ -582,24 +582,16 @@ def _local_of(f: _Fetch) -> Union[account_dir.Local, str]:
 
 
 def _ready(f: _Fetch) -> Union[account_dir.Local, str, HeldPending]:
-    """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。
-
-    期限のあるゲートで保留があるときは、書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに `HELD_PENDING`（決定 10）。
-    """
-    local = _local_of(f)
-    if isinstance(local, str):
-        return local
-    pending = f.gate.bounded and local.ids.get(account_registry.PENDING_FILE) is not None
-    if pending and not f.gate.begin_write():
+    """実体を確かめて保留の更新を当てる（`account_dir.settled_local`）。`Local` か `not_account_local`・`kept`（保留を当てられない）。
+    登録の排他の中で呼ぶ。期限のあるゲートで保留があるときは、書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに
+    `HELD_PENDING`（決定 10）。"""
+    account = Path(os.path.abspath(account_registry.account_dir(f.store, f.name)))
+    got = account_dir.settled_local(
+        f.store, account, f.generation, account_dir.shared_config_file(os.environ), f.gate if f.gate.bounded else None
+    )
+    if got == account_dir.PENDING_HELD:
         return HELD_PENDING
-    try:
-        applied = account_dir.apply_pending(f.generation, local)
-    finally:
-        if pending:
-            f.gate.end_write()
-    if applied == "kept":
-        return "kept"
-    return _local_of(f) if applied == "written" else local
+    return "kept" if got == "stuck" else got
 
 
 def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[dict[str, Any], str]:

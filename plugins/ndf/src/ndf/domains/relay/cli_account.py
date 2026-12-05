@@ -198,9 +198,22 @@ def _fetching(store: Path, name: str) -> Iterator[None]:
         yield
 
 
+def _local_time(iso: str) -> str:
+    """ISO 8601 の時刻を利用者の時刻帯の `月-日 時:分` にする。"""
+    return datetime.fromisoformat(iso).astimezone().strftime("%m-%d %H:%M")
+
+
+def _code_retry(store: Path, name: str) -> str:
+    """認可コードの入力を読まずに止めたときの打ち直しの手順。待機中のログインの有無と期限で分ける（`name` は検査済み）。"""
+    until = account_login.waiting_until(store, name, time.time())
+    if until is None:
+        return f"待機中のログインが無いか期限が切れている。ndf relay account add {name} を --code なしで打って始め直す"
+    return f"待機中のログインは {_local_time(until)} まで残っている。それまでに ndf relay account add {name} --code - を打ち直して貼る"
+
+
 def _code_guide(name: str, url: str, expires_at: str) -> str:
     """端末で出す、認可コードを渡す手順の案内（#5236 の事象 2）。URL は単独の 1 行に 1 回、期限は利用者の時刻帯で出す。"""
-    until = datetime.fromisoformat(expires_at).astimezone().strftime("%m-%d %H:%M")
+    until = _local_time(expires_at)
     return "\n".join(
         [
             f"{name} のログインを始めました。{until} までに次の 2 つを行ってください。",
@@ -215,8 +228,12 @@ def _code_guide(name: str, url: str, expires_at: str) -> str:
 
 
 def _acc_add(store: Path, a: argparse.Namespace) -> int:
-    again = f"待機中のログインはそのまま残っている。期限までに ndf relay account add {a.name} --code - を打ち直して貼る"
-    code = (_stdin_secret("認可コード（表示しない）: ", again) if a.code == "-" else a.code) if a.code is not None else None
+    account_registry.check_name(a.name)  # 案内に埋める前に名前を確かめる（通らない入力は案内へ入れない）
+    code = (
+        (_stdin_secret("認可コード（表示しない）: ", lambda: _code_retry(store, a.name)) if a.code == "-" else a.code)
+        if a.code is not None
+        else None
+    )
     warnings: list[str] = []
     forget = _forget_after(identity.load().state_dir, store, a.name, warnings)
     with _fetching(store, a.name):
@@ -252,7 +269,8 @@ def _acc_bedrock(store: Path, a: argparse.Namespace) -> int:
 def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
     usd = account_metered.amount(a.monthly)
     key = account_metered.read_key(
-        a.key_file, "" if a.key_file else _stdin_secret("API キーの値（表示しない）: ", "登録していない。打ち直すか --key-file で渡す")
+        a.key_file,
+        "" if a.key_file else _stdin_secret("API キーの値（表示しない）: ", lambda: "登録していない。打ち直すか --key-file で渡す"),
     )
     row = account_metered.add_api_key(store, os.environ, account_metered.KeyRequest(a.name, a.account, key, usd))
     note = "組織に買ったクレジットか自動チャージがあると、月の API クレジットを使い切った後もそちらから払われる（Console の spend limit で抑える）"
@@ -267,11 +285,11 @@ class SecretUnread(Exception):
         self.kind = kind
 
 
-def _stdin_secret(prompt: str, again: str) -> str:
+def _stdin_secret(prompt: str, again: Callable[[], str]) -> str:
     """標準入力の秘密の 1 行（API キー・認可コード）。端末からは表示せずに読む（画面と端末の記録へ残さない）。
 
     端末の表示を止められない（`getpass.GetPassWarning`。止めずに読むと貼った値が画面に出る）なら読む前に、入力が閉じられた
-    （Ctrl+D の `EOFError`）なら、`again`（打ち直しの手順）を添えて `SecretUnread` で止める。"""
+    （Ctrl+D の `EOFError`）なら、`again` が組む打ち直しの手順を添えて `SecretUnread` で止める。"""
     if not sys.stdin.isatty():
         return sys.stdin.readline()
     with catch_warnings():
@@ -280,11 +298,11 @@ def _stdin_secret(prompt: str, again: str) -> str:
             return getpass.getpass(prompt, stream=sys.stderr)
         except getpass.GetPassWarning as exc:
             raise SecretUnread(
-                "precondition", f"端末の表示を止められないので読まなかった（貼ると画面に出る）。表示を止められる端末で次を行う: {again}"
+                "precondition", f"端末の表示を止められないので読まなかった（貼ると画面に出る）。表示を止められる端末で次を行う: {again()}"
             ) from exc
         except EOFError as exc:
             print(file=sys.stderr)  # 閉じた入力の行を終える
-            raise SecretUnread("input_missing", f"入力が閉じられた（値を受け取っていない）。{again}") from exc
+            raise SecretUnread("input_missing", f"入力が閉じられた（値を受け取っていない）。{again()}") from exc
 
 
 def _acc_monthly(store: Path, a: argparse.Namespace) -> int:

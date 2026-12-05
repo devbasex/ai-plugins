@@ -27,7 +27,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
+from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
 from ndf.contracts import facts
 from ndf.domains.relay import account_files, claude_args, key_helper
@@ -648,9 +648,9 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
             return ...
 
 
-def check_config(local: Local, registered: reg.Account) -> Optional[str]:
-    """設定ファイルの形式と本人の確かめ。旧形式なら `legacy_config`、JSON の object でなければ `account_unreadable`、
-    `oauthAccount` のメールアドレスと組織（登録に組織が無ければメールアドレスだけ）が登録と違えば `identity_mismatch`。"""
+def config_person(local: Local) -> Union[reg.Identity, str]:
+    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `legacy_config`、JSON の object でなければ
+    `account_unreadable`、`oauthAccount` かメールアドレスが無ければ `identity_mismatch`、実体が外れれば `not_account_local`。"""
     if local.config.name != reg.CONFIG_FILE:
         return "legacy_config"
     try:
@@ -660,9 +660,20 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     if not isinstance(data, dict):
         return "account_unreadable"
     who = data.get("oauthAccount")
-    if not isinstance(who, dict) or who.get("emailAddress") != registered.email:
+    email = who.get("emailAddress") if isinstance(who, dict) else None
+    if not isinstance(email, str) or not email:
         return "identity_mismatch"
-    if registered.org_id and who.get("organizationUuid") != registered.org_id:
+    org_id, org_name = who.get("organizationUuid"), who.get("organizationName")
+    return reg.Identity(email, org_id if isinstance(org_id, str) else "", org_name if isinstance(org_name, str) else "")
+
+
+def check_config(local: Local, registered: reg.Account) -> Optional[str]:
+    """設定ファイルの形式と本人の確かめ（`config_person`）。メールアドレスと組織（登録に組織が無ければメールアドレスだけ）が
+    登録と違えば `identity_mismatch`。"""
+    who = config_person(local)
+    if isinstance(who, str):
+        return who
+    if who.email != registered.email or (registered.org_id and who.org_id != registered.org_id):
         return "identity_mismatch"
     return None
 
@@ -699,24 +710,38 @@ def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: flo
     return isinstance(o, dict) and refresh_dead(o, at)
 
 
-def relogin_due(store: Path, registered: reg.Account, shared_file: Path, at: float) -> bool:
-    """登録済みのログインが終わっていて、登録し直すほかに直らないか（`account add` の登録し直しの判定。#5238）。登録の排他の中で呼ぶ。
+PENDING_HELD = "held_pending"  # `settled_local` が保留の書き戻しを始めなかった（書き込みのゲートが通さない）
 
-    一覧の取得（`accounts._ready`）と同じく、実体を確かめ（`check_local`）、同じ世代の保留の更新を先に当て（`apply_pending`）、
-    `read_auth` で読めた認証ファイルだけを `login_ended` で判定する。実体が外れる・保留を当てられない（`kept`）なら偽
-    （回復しうる登録を置き換えない）。"""
-    account = Path(os.path.abspath(reg.account_dir(store, registered.name)))
+
+class WriteGate(Protocol):
+    """保留の書き戻しを始めてよいかのゲート（一覧の取得の期限のあるゲート。`accounts.FetchGate`）。"""
+
+    def begin_write(self) -> bool: ...
+
+    def end_write(self) -> None: ...
+
+
+def settled_local(store: Path, account: Path, generation: str, shared_file: Path, gate: Optional[WriteGate] = None) -> Union[Local, str]:
+    """実体を確かめ（`check_local`）、同じ世代の保留の更新を当て（`apply_pending`）、書き戻したら実体を取り直す。登録の排他の中で呼ぶ。
+
+    一覧の取得（`accounts._ready`）と `account add` の登録し直しの判定（`account_relogin`）が共有する手順。`gate` を渡すと、保留が
+    あるときは書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに `PENDING_HELD`。返りは `Local` か理由の符号
+    （`not_account_local`・`kept`・`stuck`・`PENDING_HELD`）。"""
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
-        return False
-    applied = apply_pending(registered.generation, local)
-    if applied == "kept":
-        return False
-    if applied == "written":
-        local = check_local(store, account, shared_file)
-        if isinstance(local, str):
-            return False
-    return login_ended(read_auth(local), at)
+        return local
+    if local.ids.get(reg.PENDING_FILE) is None:
+        gate = None  # 保留が無ければ書き戻さないので、ゲートを通さない
+    if gate is not None and not gate.begin_write():
+        return PENDING_HELD
+    try:
+        applied = apply_pending(generation, local)
+    finally:
+        if gate is not None:
+            gate.end_write()
+    if applied in ("kept", "stuck"):
+        return applied
+    return check_local(store, account, shared_file) if applied == "written" else local
 
 
 def check_account(
