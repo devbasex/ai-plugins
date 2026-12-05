@@ -8,11 +8,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
+import signal
+import termios
+import threading
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
 from ndf.adapters import cli_floor
@@ -23,10 +27,13 @@ from ndf.domains.relay import (
     account_choice,
     account_decide,
     account_dir,
+    account_fresh,
     accounts,
     key_helper,
     launch_inputs,
     launch_target,
+    markers,
+    session_env,
     signals,
     stop_signal,
     switch_decide,
@@ -43,6 +50,22 @@ LAUNCH_FAILED = "子の claude を起動できない（{why}）"
 CHILD_ALIVE = "子（pid {pid}）を強制終了しても {seconds:g} 秒のうちに終わらない。次の子を起動せずに止める"
 AGAIN_RESTART = "、tmux の外で ndf relay restart {name} を打つ"
 SPUN = "spun"  # `_launch_target` の返り: 試した起動先がどれも再起動ループの検出に当たった
+# 打った時点の使用率を取れなかった名前と、どれも取れなかった起動の 1 行（#5215 の決定 4。名前と理由の符号だけを出す）
+FRESH_PARTIAL_LINE = "ndf-relay: 使用率を取れなかった: {names}。取れたアカウントを先に選ぶ"
+FRESH_NONE_LINE = "ndf-relay: どのアカウントの使用率も取れなかった。{target} で起動する"
+# 既定のログインがシェルの環境から引き継ぐ認証・提供元・接続先の変数の名前（値は出さない。#5215 の決定 4・C3）
+INHERIT_LINE = "ndf-relay: 既定のログインで起動する。シェルの環境の {names} を引き継ぐ"
+# 登録済みの OAuth のアカウントで起動できずに既定のログインへ替えた起動の 1 行（送り先のアカウント・提供元を NDF は確かめていない。
+# 起動時のプロンプトと、使用率の取得の間に端末へ打った入力を子へ送らない。#5215 の決定 4・C3）
+DEFAULT_LINE = "ndf-relay: 既定のログインで起動する"
+PROMPT_HELD = "。送り先を確かめていないので、起動時のプロンプトと使用率の取得の間に打った入力を送らなかった。起動した claude に打ち直す"
+# 送り先を確かめていない既定のログインの起動の前に、端末の先行入力を捨てられなかったときの停止理由（子へ渡さないため起動しない）
+TYPEAHEAD_KEPT = "使用率の取得の間に端末へ打った入力を捨てられず、確かめていない送り先へ渡しうる"
+# 使用率の取得の間に、停止（`ndf relay stop`・`restart` の tmux の終了の SIGHUP、SIGTERM）を中断として受ける信号（#5215）
+FETCH_STOPS = (signal.SIGHUP, signal.SIGTERM)
+
+# 打った時点の使用率を取る手（`account_fresh.fetch_fresh_all` の形: 登録簿・名前 → 世代・打った時刻・単調時計の締切）
+FreshFetch = Callable[[Path, Mapping[str, str], float, float], Mapping[str, account_fresh.Fresh]]
 
 
 class Ended(NamedTuple):
@@ -81,6 +104,28 @@ def recorded_version(exe: Optional[str], env: Mapping[str, str], cwd: Path) -> O
     """`--version` の記録に在れば読んだバージョン。記録に無ければ None（打たない）。"""
     found = cli_floor.version_record_key(exe)
     return cli_floor.version_at("claude", exe, env, cwd) if found is not None and found[1] else None
+
+
+@contextlib.contextmanager
+def _stops_interrupt() -> Iterator[None]:
+    """間だけ、停止の信号（`FETCH_STOPS`）を `KeyboardInterrupt` にする（主スレッドでだけ。抜けたら元の扱いへ戻す）。
+
+    名前付きの中継の `stop`・`restart` は tmux のセッションを終えるので、ラッパーは SIGHUP を受ける。既定の扱いで終わると、
+    使用率の取得が始めたトークンの更新を保存する前に終わり、再ログインが要る。中断にすれば `fetch_fresh_all` が保存を待ってから抜ける。
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    before = {sig: signal.signal(sig, interrupt) for sig in FETCH_STOPS}
+    try:
+        yield
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
 
 
 class Gate(NamedTuple):
@@ -123,6 +168,9 @@ class LaunchSteps:
     _length: Callable[[Section, float], float]
     rewake: RewakePlan = RewakePlan()
     rewake_used: dict[str, Any] = {}
+    reader: launch_inputs.Reader
+    raw_done: Optional[Callable[[], None]] = None  # 最初のセグメントの使用率の取得が返った後に 1 回だけ呼ぶ（端末の `ISIG` を外す。#5215）
+    stdin_fd: Optional[int] = None  # 利用者の端末（無ければ None）。送り先を確かめずに起動するとき先行入力を捨てる
 
     def _rewake_plan(self, env: Mapping[str, str]) -> RewakePlan:
         """起動ごとに、起床の hook の登録を渡してよい前提をそろえる（`--version` は打たない）。"""
@@ -203,6 +251,14 @@ class LaunchSteps:
         child = {k: v for k, v in env.items() if k != REWAKE_ENV}
         return {**child, REWAKE_ENV: "1"} if on else child
 
+    def _refuse_old_claude(self, env: Mapping[str, str]) -> Optional[Ended]:
+        """`env` で起動する Claude Code が下限より古ければ停止理由（`cli_floor.require`。確かめたバージョンは記録に残る）。"""
+        try:
+            cli_floor.require("claude", CLAUDE, env, self.s.cwd)
+        except cli_floor.TooOld as exc:
+            return Ended("precondition", LAUNCH_FAILED.format(why=exc))
+        return None
+
     def _metered(self) -> Optional[tuple[dict[str, str], bool]]:
         """従量の接続の設定（変数の組と、保存した設定か）。無い・読めない・検証に外れれば None（詳細設計書の「従量の接続の設定の検証」）。"""
         decl = account_choice.metered_decl(self.store, self.s.environ)
@@ -224,7 +280,7 @@ class LaunchSteps:
         skipped: list[str] = []
         spun = False
         for name in dict.fromkeys(req.choice.names):
-            code = None if req.choice.fixed else inputs.excluded(name)
+            code = None if req.choice.fixed else inputs.excluded(name, rows=req.choice.rows)
             spin = code is None and self._spins(req.kind, name)
             spun = spun or spin
             got = None if code is not None or spin else self._try(name, req, argv, launch)
@@ -261,9 +317,41 @@ class LaunchSteps:
         gate = self._gate_before(None, req, env, None)
         on = self._listed(gate)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
-        full = [*argv, req.prompt] if req.prompt else argv
-        target = Target(None, None, "", req.reason, skipped, None, self._rewake_child(launch, env, on, gate.version), full, None)
+        hold = req.choice.hold
+        # 取得の間に端末へ打った入力も、確かめていない送り先へ送らない。子の起動と案内の前に捨て、捨てられなければ起動しない
+        if hold and not self._discard_typed():
+            raise Halt(Ended("precondition", LAUNCH_FAILED.format(why=TYPEAHEAD_KEPT)))
+        self._tell_inherited(hold)
+        dropped = hold and bool(req.prompt)
+        if dropped:  # 送らないプロンプトの中継のマーカーを子の起動の前に外す（利用者が打ち直す入力は利用者の入力）
+            markers.take(self.s.state_dir, req.session_id)
+        full = [*argv, req.prompt] if req.prompt and not dropped else argv
+        child = self._rewake_child(launch, env, on, gate.version)
+        target = Target(None, None, "", req.reason, skipped, None, child, full, None, dropped=dropped)
         return Launched(target, self._spawn_target(target))
+
+    def _tell_inherited(self, hold: bool) -> None:
+        """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す（起動時のプロンプトの有無によらない。#5215 の決定 4）。
+
+        `hold`（登録済みの OAuth のアカウントで起動できずに替えた起動）なら、引き継ぐ変数の有無によらず、送り先を確かめて
+        いないので起動時のプロンプトと先行入力を送らないことを同じ 1 行で出す（既定の設定ディレクトリが別のアカウントでも送らない）。
+        """
+        names = session_env.inherited_auth(self.s.environ)
+        if not names and not hold:
+            return
+        head = INHERIT_LINE.format(names="・".join(names)) if names else DEFAULT_LINE
+        self._say(head + (PROMPT_HELD if hold else ""))
+
+    def _discard_typed(self) -> bool:
+        """利用者の端末の入力キューにたまった先行入力を捨てる。捨てたか、端末が無ければ真、端末が捨てさせなければ偽。"""
+        if self.stdin_fd is None:
+            return True
+        try:
+            termios.tcflush(self.stdin_fd, termios.TCIFLUSH)
+        except (termios.error, OSError):
+            self._log({"kind": "typeahead", "reason": "kept"})
+            return False
+        return True
 
     def _skip(self, name: str, code: str) -> None:
         self._log({"kind": "account_dir", "account": name, "reason": code})
@@ -360,11 +448,12 @@ class LaunchSteps:
         return switch_decide.hit(nxt, self.s.spin)
 
     def _initial(self, now: float) -> Choice:
-        """最初のセグメントの要求（`account_decide.choose` の `start`。#4527）。
+        """最初のセグメントの要求（`account_decide.choose` の `start`。#4527 #5215）。
 
-        候補を使用率の並びで選び、明示（環境変数 `NDF_CLAUDE_ACCOUNT` → 指定）を同じ側の先に置く。候補が無ければ既定のログイン。
-        環境変数の名前が使えるときは、壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続
-        （`metered`）は登録済みの候補の外なので、並びの前に試す。
+        候補の使用率を打った時点（`now`）で取り直し（`Settings.fresh`。明示によらず取る）、取れた行で選ぶ。取れなかった名前は
+        取れた名前の後に回し、どれも取れなければ明示（環境変数 `NDF_CLAUDE_ACCOUNT` → 指定）だけを試す。環境変数の名前が使えるときは、
+        壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続（`metered`）は並びに入れず、名前が
+        尽きたときの替え先（`Choice.fallback`）にする。取得が返った後に `raw_done` を 1 回だけ呼ぶ。
         """
         env = self.s.environ.get("NDF_CLAUDE_ACCOUNT")
         env = env if env and accounts.NAME_RE.match(env) else None
@@ -375,18 +464,44 @@ class LaunchSteps:
             if env is None or inputs.excluded(env) is not None:
                 raise
             pin = None
-        rows = inputs.usage.rows if inputs.usage is not None else []
-        pick = account_decide.choose(
-            "start",
-            None,
-            rows,
-            account_decide.Pool(inputs.candidates(), explicit=tuple(n for n in (env, pin) if n is not None)),
-            self.s.guards,
-        )
-        self._log({"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason})
-        # 環境変数で明示した従量の接続は登録済みの候補の外なので、並びの前に試す（使えなければ 1 行で飛ばして並びへ進む）
-        first = (env,) if env is not None and account_decide.metered(env) else ()
-        return Choice((*first, *pick.order))
+        metered = env is not None and account_decide.metered(env)
+        explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
+        candidates = inputs.candidates()
+        # 使用率を取る最初のセグメントで、登録済みの OAuth の起動の候補があるか、利用者が登録済みの OAuth のアカウントを明示したなら、
+        # 既定のログインへ替わったときに起動時のプロンプトと先行入力を送らない（送り先を確かめていない。#5215 の決定 4・C3）。
+        # 取得を始める前の候補と登録で決め、取得の結果（どれも取れない・どれも上限・取得の間に登録が消えて対象が空）と、
+        # 明示した名前が候補から外れた理由（再登録が要る・外した間）によらない
+        hold = self.s.fresh is not None and (bool(candidates) or any(n in inputs.registered for n in explicit))
+        # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。受け入れ条件 7）
+        got = self._fresh_usage(now, inputs.fetch)
+        done, self.raw_done = self.raw_done, None
+        if done is not None:
+            done()
+        rows, unknown = account_fresh.fresh_rows(got) if got is not None else (None, frozenset())
+        recorded = inputs.usage.rows if inputs.usage is not None else []
+        pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown)
+        pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.guards)
+        fallback = env if metered else None
+        asked = [n for n in candidates if got and n in got]  # 使用率を取りにいった起動の候補
+        missed = sorted(n for n in asked if n in unknown)
+        unverified = bool(asked) and len(missed) == len(asked)
+        row = {"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason, "order": list(pick.order)}
+        self._log({**row, "unknown": missed, "fallback": fallback})
+        if unverified:
+            self._say(FRESH_NONE_LINE.format(target=next(iter(pick.order), fallback or account_decide.DEFAULT_LOGIN)))
+        elif missed and got is not None:
+            self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in missed)))
+        return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
+
+    def _fresh_usage(self, now: float, targets: Mapping[str, str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
+        """`targets`（名前 → 世代。候補を読んだ回の登録から作る）の打った時点の使用率（取る手が無ければ None、名前が無ければ
+        取らずに空）。締切は単調時計から決める。"""
+        if self.s.fresh is None:
+            return None
+        if not targets:
+            return {}
+        with _stops_interrupt():
+            return self.s.fresh(self.store, dict(targets), now, account_fresh.fresh_deadline(self.clock()))
 
     def _settle(self, sec: Section) -> None:
         """終わった子のアカウントが登録済みなら 1 回だけ書き戻す（`account_dir.settle`）。書き戻せなければ 1 行を出して続ける。

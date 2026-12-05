@@ -227,6 +227,11 @@ def _no_refresh(acc):
     _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": ""}})
 
 
+def _login_ended(acc):
+    # 利用者の報告（#5215）の形: ログインが期限で終わり、トークンがどちらも空。待っても直らないので登録し直しの理由にする
+    _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": "", "refreshToken": "", "expiresAt": 0, "loginEnded": "time_limit"}})
+
+
 def _config_broken(acc):
     (acc / reg.CONFIG_FILE).write_text("[1]")
 
@@ -246,6 +251,7 @@ def _legacy(acc):
         (_cred_broken, "no_credentials"),
         (_no_access, "no_credentials"),
         (_no_refresh, "no_refresh"),
+        (_login_ended, "no_refresh"),
         (_config_broken, "account_unreadable"),
         (_other_person, "identity_mismatch"),
         (_legacy, "legacy_config"),

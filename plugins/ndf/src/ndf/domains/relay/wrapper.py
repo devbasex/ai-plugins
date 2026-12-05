@@ -64,7 +64,7 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
-from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, Halt, Launched, LaunchSteps
+from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
 from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 
@@ -116,7 +116,7 @@ class Settings:
     （`plugin_update.Updater`。None なら呼ばない。#3812）。
     `cwd_lost` は設定を作るときに作業ディレクトリを読めなかったときの表示の文字列（None でなければ起動しない。#3842）。
     `spin` は再起動ループの検出の閾値（`relay.spin`。#3864 の決定 13）。
-    `fetch` は使用率の API の取得の手（`accounts.fetch_usage`。None なら取らない。#3864 の決定 4）。
+    `fetch` は使用率の API の取得の手（`accounts.fetch_usage`。None なら取らない。#3864 の決定 4）、`fresh` は最初の選択の前の手（#5215）。
     `ask_retry` は載せられない質問の打ち直しの値（`relay.lanes-ask`。既定は数えない。#4304 の I4）。
     """
 
@@ -142,6 +142,7 @@ class Settings:
     cwd_lost: Optional[str] = None
     fetch: Optional[wrapper_fetch.Fetch] = None
     ask_retry: AskRetry = AskRetry()
+    fresh: Optional[FreshFetch] = None
 
 
 @dataclass(frozen=True)
@@ -385,14 +386,15 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
 
     def _first_start(self, prompt: str) -> Optional[Ended]:
         """最初のセグメントを起動する。利用者が --resume で続けた会話の途中では更新しない（I3）。"""
-        first = self.s.first_session or str(uuid.uuid4())
+        first, launch = self.s.first_session or str(uuid.uuid4()), uuid.uuid4().hex
         self._tell_at_start()
         ended = self._before_start(update=not self.s.first_resume)
-        return (
-            ended
-            if ended is not None
-            else self._start(Launch(1, first, self._initial(self.wall.now()), prompt, resume=self.s.first_resume))
-        )
+        if ended is not None:
+            return ended
+        # 基準の時刻は確かめの前に決め、`_start` も同じ起動の ID と環境を使う。確かめに落ちたら使用率を取らない（#5215。r2-1・r2-4）
+        at, env = self.wall.now(), self._env_for(None, launch, first)
+        ended = self._refuse_old_claude(env) or self._stop_requested()
+        return ended if ended is not None else self._start(Launch(1, first, self._initial(at), prompt, self.s.first_resume), (launch, env))
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""
@@ -674,24 +676,23 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         "repost": AskSteps._on_ask_repost,
     }
 
-    def _start(self, req: Launch) -> Optional[Ended]:
+    def _start(self, req: Launch, made: Optional[tuple[str, dict[str, str]]] = None) -> Optional[Ended]:
         """子を起動して None を返す。起動できなければ置いたマーカーを消し、停止理由を返す（記録は `_loop` の `_end` が書く）。
 
         前のセグメントがあれば先に書き戻す。起動先は `_launch_target` が確定し、その `Target` の環境と起動引数をそのまま使う。
         起動ごとに起動の ID を作り、候補を試す前に今の起動として記録して子へ渡す。起動できなければ記録を外す（#3814）。
         起動先の根が分かれば、子の `PATH` を `session_env.with_launched_ndf` で起動先のバージョンにそろえる（#3909）。
+        `made` は最初のセグメントが確かめに使った起動の ID と子の環境（同じものを使い、組み立て直さない）。
         """
         prev = self.section
         if prev is not None:
             self._settle(prev)
-        launch = uuid.uuid4().hex
+        launch = made[0] if made is not None else uuid.uuid4().hex
+        env = made[1] if made is not None else self._env_for(None, launch, req.session_id)
         missing = self._cwd_missing()  # `_before_start` の後に消えたときのために、マーカーを置く前にも確かめる
+        missing = missing or self._refuse_old_claude(env)
         if missing is not None:
             return missing
-        try:
-            cli_floor.require("claude", CLAUDE, self._env_for(None, launch, req.session_id), self.s.cwd)
-        except cli_floor.TooOld as exc:
-            return Ended("precondition", LAUNCH_FAILED.format(why=exc))
         begun = self.wall.now()  # 子が記録を書くより前（認証の失敗の確かめは、この時刻より後の記録だけを読む）
         head = ["--resume", req.session_id] if req.resume else ["--session-id", req.session_id]
         once = self.s.first_args if req.number == 1 else ()
@@ -700,7 +701,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         signals.set_launch(self.dir, launch)
         self.rewake_used = {}  # 今の起動の記録は登録なし。登録を渡す候補だけが `_rewake_child` で書き直す
         signals.drop_other_busy(self.dir, launch)  # 今の起動の記録は子の SessionStart の hook が書く（#4049）
-        self.rewake = self._rewake_plan(self._env_for(None, launch, req.session_id))  # 起床の hook の登録の前提（#4068）
+        self.rewake = self._rewake_plan(env)  # 起床の hook の登録の前提（#4068）
         try:
             got = self._launch_target(req, [CLAUDE, *head, *self.s.args, *once], launch)
         except Halt as halt:
@@ -716,7 +717,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self.section = Section(
             req.number, req.session_id, target.account, child, launch, last_output=started, started_at=started, target=target
         )
-        self.section.input_at = self.wall.now() if req.prompt and target.held is None else None
+        self.section.input_at = self.wall.now() if req.prompt and target.held is None and not target.dropped else None
         # キーの子は初回のプロンプトの有無によらず、最初の払い出しを見届けるまで入力を保留する（未確認の接続先へ会話を送らない）
         if target.helper is not None:
             self.section.held = [] if target.held is None else [StopSteps.typed(target.held)]
@@ -757,7 +758,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
 
     def _tell_at_start(self) -> None:
         """再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れているか環境変数の設定を使えなければ 1 行出す（画面だけ）。"""
-        for line in launch_target.start_notes(self.store, self.s.environ):
+        for line in launch_target.start_notes(self.store, self.s.environ, self.wall.now()):
             self._say(line)
 
     def _advance(self, prev: Optional[Section], kind: Optional[str], account: Optional[str], now: float) -> None:

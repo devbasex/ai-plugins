@@ -66,6 +66,8 @@ def stop_group(proc: subprocess.Popen, *, grace_key: str = STOP_TREE, send_first
     組が自分と同じなら、組でなく `proc` へだけ送る。`send_first` が偽なら SIGTERM を送らずに猶予から始める
     （シグナルを組へ転送した後に呼ぶ形。先頭が回収された後でも、組の番号＝先頭の pid で残りを見る）。
     猶予の間に終わったかは組全体で見る（SIGTERM を無視する子孫が残れば SIGKILL を送る）。
+    猶予の間に中断（2 度目の Ctrl+C など）が届いても後始末を抜けず、待たずに SIGKILL を送って直接の子を回収してから伝える
+    （SIGTERM で終わらない子を残さない。#5215 の PR 5235 の r3-1）。
     """
     grace, interval = _grace(grace_key)
     pgid = _target_group(proc, send_first)
@@ -87,7 +89,13 @@ def stop_group(proc: subprocess.Popen, *, grace_key: str = STOP_TREE, send_first
 
     if send_first:
         send(signal.SIGTERM)
-    if _wait_or_kill(pgid, remaining_members, send, grace, interval):
+    try:
+        killed = _wait_or_kill(pgid, remaining_members, send, grace, interval)
+    except BaseException:  # 猶予の間の中断: 残りを待たずに止めて回収してから、同じ中断を伝える
+        send(signal.SIGKILL)
+        _reap(proc, grace)
+        raise
+    if killed:
         _reap(proc, grace)
 
 

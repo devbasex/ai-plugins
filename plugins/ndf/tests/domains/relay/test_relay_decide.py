@@ -416,6 +416,33 @@ def test_4527_start_picks_the_longest_and_skips_a_limited_pin():
     assert (none.kind, none.account, none.order) == ("keep", None, ())  # 既定のログイン
 
 
+def test_5215_5_start_puts_the_unknown_names_after_every_fetched_name():
+    # 受け入れ条件 #5215 の 5: 取れなかった名前は、取れて上限でない名前より先に選ばない（中は明示 → 名前の順）
+    rows = [use("main", None, 79), use("gmail", None, 32), use("team", None, 100, limited=True)]
+    pool = Pool(["zeta", "gmail", "main", "team", "alpha"], unknown=frozenset({"zeta", "alpha"}))
+    assert choose("start", None, rows, pool, G).order == ("gmail", "main", "alpha", "zeta")
+    explicit = pool._replace(explicit=("zeta",))
+    assert choose("start", None, rows, explicit, G).order == ("gmail", "main", "zeta", "alpha")  # 明示でも取れた名前の後
+
+
+def test_5215_5_start_tries_only_the_unknown_names_when_every_fetched_name_is_limited():
+    rows = [use("team", None, 100, limited=True)]
+    pool = Pool(["team", "beta", "alpha"], unknown=frozenset({"beta", "alpha"}), explicit=("beta",))
+    assert choose("start", None, rows, pool, G).order == ("beta", "alpha")
+
+
+@pytest.mark.parametrize(
+    "explicit, order",
+    [(("work2", "work1"), ("work2", "work1")), (("gone", "work1"), ("work1",)), ((), ())],
+    ids=["explicit-in-order", "explicit-not-a-candidate", "no-explicit"],
+)
+def test_5215_6_start_tries_only_the_explicit_names_when_nothing_was_fetched(explicit, order):
+    # 受け入れ条件 #5215 の 6: どれも取れなければ、明示の名前（環境変数 → 指定の順）のうち候補にあるものだけ。無ければ既定のログイン
+    pool = Pool(["work1", "work2", "work3"], unknown=frozenset({"work1", "work2", "work3"}), explicit=explicit)
+    got = choose("start", None, [], pool, G)
+    assert got.order == order and got.kind == ("switch" if order else "keep") and got.account == (order[0] if order else None)
+
+
 def test_4404_running_keeps_inside_and_moves_only_when_it_cannot_continue():
     rows = [use("main", None, 79), use("gmail", None, 32)]
     keep = choose("running", "main", rows, Pool(["main", "gmail"]), G)

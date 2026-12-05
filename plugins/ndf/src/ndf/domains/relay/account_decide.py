@@ -9,7 +9,7 @@
 
 | 場面 | 判断 |
 | --- | --- |
-| `start`（最初の起動） | 並びの先頭。候補が無ければ既定のログイン |
+| `start`（最初の起動） | 並びの先頭。使用率を取れなかった名前（`Pool.unknown`）は取れた名前のすべての後。どれも取れなければ明示の名前だけ。候補が無ければ既定のログイン |
 | `running`（区切り・見回り） | 今が閾値の内側なら替えない。外側なら内側の候補の先頭へ、従量の接続なら上限でない候補の先頭へ戻る |
 | `limit`（上限の後） | 今が API の結果で上限でなければ同じアカウントで続ける。上限なら並びの先頭、無ければ従量の接続、無ければ `wait_reset` |
 | `auth`（認証の失敗の後） | 今を除いた並びの先頭、無ければ従量の接続、無ければ `stalled` |
@@ -104,15 +104,27 @@ def _label(name: str, rows: Sequence[Usage], g: Guards) -> str:
 
 class Pool(NamedTuple):
     """選べる起動先。`candidates` は起動できる登録済みアカウント、`fallbacks` は従量の接続（起動できる順）、
-    `explicit` は明示の名前（環境変数 → 指定の順。空文字は無いものとして読む）。"""
+    `explicit` は明示の名前（環境変数 → 指定の順。空文字は無いものとして読む）、`unknown` は打った時点の使用率を
+    取れなかった名前（#5215）。"""
 
     candidates: Sequence[str]
     fallbacks: Sequence[str] = ()
     explicit: Sequence[str] = ()
+    unknown: frozenset[str] = frozenset()
+
+
+def _unknown_order(pool: Pool) -> list[str]:
+    """取れなかった候補の並び（明示 → 名前の順）。候補のすべてが取れなければ、明示の名前のうち候補にあるものだけ（#5215 の決定 4）。"""
+    names = [n for n in dict.fromkeys(pool.candidates) if n in pool.unknown]
+    first = [n for n in dict.fromkeys(pool.explicit) if n in names]
+    if names and len(names) == len(dict.fromkeys(pool.candidates)):
+        return first
+    return first + sorted(n for n in names if n not in first)
 
 
 def _start(rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
-    order = ranked(None, rows, pool.candidates, g, pool.explicit)
+    known = [n for n in pool.candidates if n not in pool.unknown]
+    order = ranked(None, rows, known, g, pool.explicit) + _unknown_order(pool)
     if not order:
         return Pick("keep", None, "起動できる登録済みアカウントが無い。既定のログインで起動する")
     return Pick("switch", order[0], f"{_label(order[0], rows, g)} で起動する", tuple(order))
