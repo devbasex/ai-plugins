@@ -47,7 +47,6 @@ class FakeChild:
 
     def write(self, data):
         self.written.append(data)
-        return len(data)  # 擬似端末の write と同じく書いたバイト数を返す
 
     def setwinsize(self, rows, cols):
         pass

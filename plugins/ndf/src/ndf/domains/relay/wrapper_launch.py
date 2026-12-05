@@ -340,13 +340,11 @@ class LaunchSteps:
     def _tell_inherited(self, hold: bool) -> None:
         """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す（起動時のプロンプトの有無によらない。#5215 の決定 4）。
 
-        `new:<ID>` の打ち直しでは、引き継ぐ変数も保留も無くても既定のログインで起動することを出す。
         `hold`（登録済みの OAuth のアカウントで起動できずに替えた起動）なら、引き継ぐ変数の有無によらず、送り先を確かめて
         いないので起動時のプロンプトと先行入力を送らないことを同じ 1 行で出す（既定の設定ディレクトリが別のアカウントでも送らない）。
         """
         names = session_env.inherited_auth(self.s.environ)
-        # `new:<ID>` の打ち直しは、既定のログインを選んだことを必ず知らせる（送り先が止まる前と違いうる。#5250）
-        if not names and not hold and self.s.again != "new":
+        if not names and not hold:
             return
         head = INHERIT_LINE.format(names="・".join(names)) if names else DEFAULT_LINE
         self._say(head + (PROMPT_HELD if hold else ""))
@@ -363,17 +361,9 @@ class LaunchSteps:
         return True
 
     @staticmethod
-    def _drops(req: Launch, name: Optional[str], hold: bool = False, generation: Optional[str] = None) -> bool:
-        """起動先 `name`（登録の世代 `generation`）へ起動時のプロンプトを送らないか（#5250）。
-
-        保留（`hold`）か、送ってよい起動先（`handover_to`）と名前が違うか、預かった本文の送り先（`deliver`。名前と世代）と
-        一致しなければ送らない。既定のログイン（`name` が None）は一致を確かめられないので、`deliver` があれば送らない。
-        """
-        if not req.prompt or hold:
-            return bool(req.prompt)
-        if req.deliver is not None and (name, generation) != req.deliver:
-            return True
-        return req.handover_to is not None and name != req.handover_to
+    def _drops(req: Launch, name: Optional[str], hold: bool = False) -> bool:
+        """起動先 `name` へ起動時のプロンプトを送らないか。保留（`hold`）か、送ってよい起動先（`handover_to`）と違えば送らない（#5250）。"""
+        return bool(req.prompt) and (hold or (req.handover_to is not None and name != req.handover_to))
 
     def _unmark(self, req: Launch, dropped: bool, back: bool = False) -> None:
         """送らないプロンプトの中継のマーカーを子の起動の前に外す。`back` なら起動できなかった子の分を戻す。"""
@@ -405,7 +395,7 @@ class LaunchSteps:
             return None
         built, on, version = self._gate_built(gate, got.argv, helper is not None)
         child = self._rewake_child(launch, got.env, on, version)
-        dropped = self._drops(req, name, generation=got.generation if got.prepared is None else got.prepared.generation)
+        dropped = self._drops(req, name)
         self._unmark(req, dropped)  # 起動できなければ戻す
         reason, held = req.reason, req.prompt if helper is not None and req.prompt and not dropped else None
         final = built if held is not None or not req.prompt or dropped else [*built, req.prompt]
@@ -501,10 +491,7 @@ class LaunchSteps:
         # 既定のログインへ替わったときに起動時のプロンプトと先行入力を送らない（送り先を確かめていない。#5215 の決定 4・C3）。
         # 取得を始める前の候補と登録で決め、取得の結果（どれも取れない・どれも上限・取得の間に登録が消えて対象が空）と、
         # 明示した名前が候補から外れた理由（再登録が要る・外した間）によらない
-        # 既存の会話を開くなら、候補の有無と分けて登録の有無で決める（登録がすべて再登録待ちか外した間でも、確かめていない既定の
-        # ログインで保存済みの会話を開かない。#5250 の決定 3）
-        registered = bool(inputs.registered) if self.s.first_resume else any(n in inputs.registered for n in explicit)
-        hold = self.s.fresh is not None and (bool(candidates) or registered)
+        hold = self.s.fresh is not None and (bool(candidates) or any(n in inputs.registered for n in explicit))
         # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。受け入れ条件 7）
         got = self._fresh_usage(now, inputs.fetch)
         done, self.raw_done = self.raw_done, None

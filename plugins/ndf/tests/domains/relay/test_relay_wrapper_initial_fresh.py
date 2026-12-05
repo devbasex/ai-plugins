@@ -30,7 +30,6 @@ from ndf.domains.relay import (
     account_dir,
     account_fresh,
     accounts,
-    again_ticket,
     cli,
     launch_inputs,
     launch_target,
@@ -674,71 +673,6 @@ def test_5250_a_held_resume_stops_instead_of_opening_on_the_default_login(tmp_pa
         assert ended.reason == wrapper_launch.RESUME_HELD.format(why=w.last_skip)
     else:
         assert _envs(spawn) == [None] and spawn.calls[0][0][-1] != "最初の 1 行"
-
-
-def test_5250_a_resume_with_only_held_accounts_still_stops(tmp_path):
-    # PR 5269 の r1-2: 登録済みのアカウントがどれも外した間（候補が空）でも、登録があれば既定のログインで同じ会話を開かない
-    register(tmp_path, "work1")
-    now = time.time()
-    s = make_settings(tmp_path, fresh=FakeFresh(), first_session=RESUMED, first_resume=True)
-    spawn = Spawner([FakeChild([], 0)])
-    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO())
-    accounts.hold(s.state_dir, "work1", "g1", now + 3600, now)
-    try:
-        ended = w.run("")
-    finally:
-        for c in spawn.made + spawn.children:
-            c.close()
-    assert spawn.calls == [] and ended.cause == "account_unavailable"
-
-
-def test_5250_a_new_value_always_says_it_starts_on_the_default_login(tmp_path):
-    # PR 5269 の r1-3: new の打ち直しは、引き継ぐ認証の変数も保留も無くても、既定のログインで起動することを貼る前に出す
-    register(tmp_path)
-    s = make_settings(tmp_path, fresh=FakeFresh(), again="new")
-    spawn = Spawner([FakeChild([], 0)])
-    out = io.BytesIO()
-    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
-    try:
-        w.run("")
-    finally:
-        for c in spawn.made + spawn.children:
-            c.close()
-    assert _envs(spawn) == [None] and wrapper_launch.DEFAULT_LINE in out.getvalue().decode()
-
-
-TICKET = again_ticket.new_ticket(time.time())
-
-
-@pytest.mark.parametrize(
-    ("registered", "target", "sent"),
-    [
-        (("work1",), ("work1", "g1"), True),
-        (("work1",), ("work1", "g0"), False),  # r2-3: 同じ名前で登録し直した（世代が違う）
-        (("work1",), None, False),  # r2-1: 止まる前が既定のログイン（一致を確かめられない）
-        ((), None, False),  # 止まる前も今も既定のログイン
-    ],
-    ids=["same", "re-registered", "default-to-account", "default-to-default"],
-)
-def test_5250_a_deposit_is_sent_only_to_the_same_name_and_generation(tmp_path, registered, target, sent):
-    # PR 5269 の r2-1・r2-3・r2-8: 預かった本文は、止まる前と同じ登録の名前と世代で起動できたときだけ送り、送れたら消す
-    register(tmp_path, *registered)
-    state = tmp_path / "state"
-    path = again_ticket.deposit(state, TICKET, "BLOCK", target, str(tmp_path))
-    dep = again_ticket.Deposit(TICKET, path.parent, "BLOCK", target)
-    fresh = FakeFresh(**{n: ok(n, 10.0) for n in registered})
-    s = make_settings(tmp_path, fresh=fresh, again="new", deposit=dep)
-    spawn = Spawner([FakeChild([], 0)])
-    out = io.BytesIO()
-    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
-    try:
-        w.run("BLOCK")
-    finally:
-        for c in spawn.made + spawn.children:
-            c.close()
-    ((argv, _),) = spawn.calls
-    assert (argv[-1] == "BLOCK") is sent and path.exists() is not sent
-    assert (wrapper.DEPOSIT_HELD.format(path=path) in out.getvalue().decode()) is not sent
 
 
 def test_5250_without_registered_accounts_a_resume_opens_on_the_default_login(tmp_path):

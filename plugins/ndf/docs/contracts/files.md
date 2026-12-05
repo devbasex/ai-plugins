@@ -71,9 +71,6 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
 | `reading-materials` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-materials/<repo>/<gate>-<n>.md` | record | — | 読み手役に読ませた承認資料のコピー（#4446。PR ごとに最後の 1 つ） | cleanup | 内部（予告なく変えてよい） |
-| `relay-again-block` | `relay-again` state:relay/again | `<id>/block.json` | exchange | — | 中継のラッパー（次の会話への切り替えで大きな版上げに止まったときに ndf-next のブロック・止まる前の送り先・作業ディレクトリを 0600 で預ける。#5250）。打ち直した ndf relay run が子へ渡せたら消す。送らなかった本文は利用者が貼るために残し、貼り終えた利用者が消す | kept | 内部（メジャーバージョンをまたいで読む。形を変えるときは前のメジャーバージョンが出す形も読む） |
-| `relay-again-claim` | `relay-again` state:relay/again | `<id>/claim.json` | exchange | — | 打ち直した ndf relay run（受け取りを書き、子を起動する直前に起動の途中、起動したら起動済みにし、起動できなければ外す。#5250）。本文が無くなり ID の時刻から relay.again-keep を過ぎた記録は、次の預かりのときにラッパーが消す | cleanup | 内部（メジャーバージョンをまたいで読む。形を変えるときは前のメジャーバージョンが出す形も読む） |
-| `relay-again-lock` | `relay-again` state:relay/again | `<id>/claim.lock` | exchange | — | 打ち直した ndf relay run（受け取りの排他） | cleanup | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-busy` | `relay-wrappers` state:relay/wrappers | `<名前>/busy-<起動>.json` | exchange | — | 子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す | run | 内部（予告なく変えてよい） |
 | `relay-cache-log` | `relay-wrappers` state:relay/wrappers | `<名前>/cache-log.jsonl` | record | — | 子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068） | cleanup | 内部（予告なく変えてよい） |

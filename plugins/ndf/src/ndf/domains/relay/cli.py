@@ -35,7 +35,7 @@ import termios
 import time
 import tty
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
@@ -48,7 +48,6 @@ from ndf.domains.relay import (
     account_fresh,
     accounts,
     again,
-    again_ticket,
     claude_args,
     context_thresholds,
     hub,
@@ -97,37 +96,6 @@ AGAIN_INVALID = (
     f"{again.NAME} の値の形が違うか、元のコマンドと合わない。起動しない。止まったときの案内の 1 行に出た {again.NAME}=<値> を、"
     "その案内を出した端末の履歴のコマンドに付ける"
 )
-# `new:<ID>` の預かりが無いときと、同じ値で既に起動したときの文（同じ止まりから会話を 2 つ開かない。#5250）
-# 預かりの本文が無いとき（状態の保存先が消えた・別の保存先の値）は、作り直した引数（元の権限の設定を残す）で本文を送らずに起動する。
-# 送り先の 1 行を確かめてから利用者が貼る（#5250）
-AGAIN_NO_DEPOSIT = (
-    "ndf-relay: 打ち直しの値が指す ndf-next のブロックの預かりが見つからないので、ブロックを送らずに新しい会話を起動する。"
-    "起動した後に出る送り先の 1 行を確かめ、続けると決めたら、ブロックを起動した claude に貼る。止まったときの 1 行に next.json の"
-    "パスが出ていれば、そのファイルの block の中身を貼る。出ていなければ、止まった会話の最後の ndf-next のブロックを会話の記録から貼る"
-)
-AGAIN_TAKEN = "この打ち直しの値では、ラッパー {by} が既に起動したか起動している途中である。新しく起動しない。その端末で続ける"
-# 受け取った起動が claude を起動している途中で終わり、会話が始まったかを確かめられないとき（PR 5269 の r4-4）。
-# 起動の記録が無いことを「始まっていない」と取り違えると、同じ引継ぎで会話を 2 つ開く
-AGAIN_UNSURE = (
-    "この打ち直しの値では、ラッパー {by} が claude を起動している途中で終わったので、会話が始まったかを確かめられない。"
-    "会話を 2 つ開かないよう、起動しない。claude の会話の一覧（claude --resume）で、引継ぎを受け取った会話が始まっていればそれを続ける。"
-    "始まっていなければ、元の作業ディレクトリで、起動したときと同じ権限の設定を付けて新しい会話を開き、送り先（アカウント）を"
-    "確かめてから {path} の block の中身を貼る。貼り終えたら {path} を消す"
-)
-AGAIN_BUSY = "打ち直しの値の預かりを、ほかの起動が受け取っている途中で読めなかった。起動しない。少し待ってから同じ値で打ち直す"
-# 預けたときと違う作業ディレクトリで打ち直したとき（別の作業の会話へ引継ぎを渡さない。受け取りも書かない。PR 5269 の r3-2）
-AGAIN_ELSEWHERE = (
-    "打ち直しの値の預かりは、別の作業ディレクトリ（{cwd}）で止まったラッパーのものである。起動しない。"
-    "止まったときの案内に従い、元の作業ディレクトリに戻ってから同じ値で打ち直す"
-)
-AGAIN_ELSEWHERE_UNKNOWN = "預けたときの作業ディレクトリ"
-# 片付けた後の値（ID の時刻から relay.again-keep を過ぎた）を、預けられなかった値と取り違えないとき（PR 5269 の r3-3）
-AGAIN_EXPIRED = (
-    "打ち直しの値は期限を過ぎていて、預かりの記録が片付いている。既に起動した会話を 2 つ目として開かないよう、起動しない。"
-    "その会話を続けるときは、その会話を開いた端末か claude の会話の一覧から開く"
-)
-# 受け取りの記録か本文を読めないとき（読めない記録を無いとして上書きしない。PR 5269 の r3-6）
-AGAIN_UNREADABLE = "打ち直しの値の預かりを読めない（{why}）。起動しない。{path} の中身を確かめてから同じ値で打ち直す"
 
 
 def plugin_version(root: Path) -> str:
@@ -401,16 +369,11 @@ def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict
 
 
 def wrapper_settings(
-    name: str,
-    rest: list[str],
-    parsed: Optional[claude_args.Parsed] = None,
-    got: Optional[again.Again] = None,
-    deposit: Optional[again_ticket.Deposit] = None,
+    name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None, got: Optional[again.Again] = None
 ) -> wrapper.Settings:
     """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。
 
-    `got` は打ち直しの環境変数の値（種類を `Settings.again`、値を `again_value`、引継ぎのアカウントの名前を `Settings.handover` に
-    置く）。`deposit` は `new:<ID>` で受け取った預かり（#5250）。
+    `got` は打ち直しの環境変数の値（種類を `Settings.again`、引継ぎのアカウントの名前を `Settings.handover` に置く。#5250）。
     """
     ident = identity.load()
     environ = dict(os.environ)
@@ -447,8 +410,6 @@ def wrapper_settings(
         fresh=account_fresh.fetch_fresh_all,
         again=got.kind if got is not None else None,
         handover=got.handover if got is not None else None,
-        again_value=again.format(*got) if got is not None else None,
-        deposit=deposit,
     )
 
 
@@ -505,38 +466,6 @@ def _default_name(state_dir: Path) -> str:
         return name
 
 
-def _take_deposit(state_dir: Path, got: Optional[again.Again], name: str, cwd: Path) -> Union[again_ticket.Deposit, int, None]:
-    """`new:<ID>` の打ち直しなら預かりを `name` で受け取る（#5250）。受け取れなければ作った状態ディレクトリを消し、止まった終了コード。
-
-    `new:<ID>` でなければ None。同じ値で既に起動していれば起動せずに止まる（同じ止まりから会話を 2 つ開かない）。
-    子を起動している途中で終わった受け取り・錠を取れない・預けたときと作業ディレクトリ `cwd` が違う・期限を過ぎた・記録を読めない
-    ときも止まる。本文が無ければ本文の無い預かりとして起動を続ける（`AGAIN_NO_DEPOSIT` を出す）。
-    """
-    if got is None or got.kind != "new" or got.session is None:
-        return None
-    took = again_ticket.claim(state_dir, got.session, name, str(cwd), time.time())
-    if isinstance(took, again_ticket.Deposit):
-        return took
-    if took == again_ticket.MISSING:
-        print(AGAIN_NO_DEPOSIT, file=sys.stderr)
-        return again_ticket.Deposit(got.session, again_ticket.root(state_dir) / got.session, "", None)
-    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 作ったばかりの空の状態ディレクトリを残さない
-        registry.wrapper_dir(state_dir, name).rmdir()
-    if took == again_ticket.BUSY:
-        return result.emit(result.stopped(TOOL, "transient", AGAIN_BUSY))
-    if took == again_ticket.EXPIRED:
-        return result.emit(result.stopped(TOOL, "refused", AGAIN_EXPIRED))
-    if isinstance(took, again_ticket.Elsewhere):
-        return result.emit(result.stopped(TOOL, "refused", AGAIN_ELSEWHERE.format(cwd=took.cwd or AGAIN_ELSEWHERE_UNKNOWN)))
-    if isinstance(took, again_ticket.Unsure):
-        path = again_ticket.root(state_dir) / got.session / again_ticket.BLOCK_FILE
-        return result.emit(result.stopped(TOOL, "refused", AGAIN_UNSURE.format(by=took.by, path=path)))
-    if isinstance(took, again_ticket.Unreadable):
-        detail = AGAIN_UNREADABLE.format(why=took.why, path=again_ticket.root(state_dir) / got.session)
-        return result.emit(result.stopped(TOOL, "config_broken", detail))
-    return result.emit(result.stopped(TOOL, "refused", AGAIN_TAKEN.format(by=took.by)))
-
-
 def _run(args: argparse.Namespace) -> int:
     rest, got, raw = args.rest, None, os.environ.pop(again.NAME, None)  # 読んだら消す（子とほかの起動に渡さない）
     if raw is not None:
@@ -554,47 +483,24 @@ def _run(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "config_broken", str(exc)))
     # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
     named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
-    state_dir = identity.load().state_dir
-    name = named or _default_name(state_dir)
+    name = named or _default_name(identity.load().state_dir)
     prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else None
-    deposit = _take_deposit(state_dir, got, name, _cwd(os.environ)[0])
-    if isinstance(deposit, int):
-        return deposit
-    settings = wrapper_settings(name, rest, parsed, got, deposit)
-    return _ended(_wrap(settings, deposit.block if deposit is not None else prompt, deposit))
-
-
-def _wrap(settings: wrapper.Settings, prompt: Optional[str], deposit: Optional[again_ticket.Deposit] = None) -> wrapper.Ended:
-    """端末を生の入力にしてラッパーを動かし、終わりを返す（端末の属性は元へ戻す）。
-
-    受け取った預かり（`deposit`）は、子を起動できずに終わったら戻す（同じ値で打ち直せるように。#5250）。
-    """
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
     if tty_in:
         tty.setraw(sys.stdin.fileno())
         _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
-    w = None
     try:
-        try:
-            w = wrapper.Wrapper(settings, out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None)
-            if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
-                w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
-            return w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
-        finally:
-            if deposit is not None and (w is None or w.section is None):
-                _return_claim(settings.state_dir, deposit.ticket)
-    finally:  # 受け取りを戻せなくても、端末の属性は必ず戻す
+        w = wrapper.Wrapper(
+            wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
+        )
+        if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
+            w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
+        ended = w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
+    finally:
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
-
-
-def _return_claim(state_dir: Path, ticket: str) -> None:
-    """子を起動できずに終わった起動の受け取りを外す。外せなくても起動の結果は変えず、理由だけを出す（PR 5269 の r3-5）。"""
-    try:
-        again_ticket.release(state_dir, ticket)
-    except OSError as exc:
-        print(f"ndf-relay: 打ち直しの受け取りの記録を外せなかった（{exc}）。このラッパーが終われば、同じ値で打ち直せる", file=sys.stderr)
+    return _ended(ended)
 
 
 def _isig(fd: int, on: bool) -> None:

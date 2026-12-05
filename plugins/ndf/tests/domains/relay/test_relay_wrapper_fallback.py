@@ -219,7 +219,7 @@ class Paying(FakeChild):
 
     def write(self, data):
         self.written_at.append(self.polls)
-        return super().write(data)
+        super().write(data)
 
 
 def test_3864_9_an_api_key_child_carries_the_helper_with_the_pin_and_the_record(tmp_path):

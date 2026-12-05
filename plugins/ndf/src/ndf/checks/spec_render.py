@@ -48,8 +48,6 @@ JSON_SCHEMA = "https://json-schema.org/draft/2020-12/schema"
 SCOPE_WORDS = {True: "チーム", False: "個人"}
 # 公開か内部かの語
 SURFACE_WORDS = {PUBLIC: "公開", INTERNAL: "内部（予告なく変えてよい）"}
-# 環境変数の表の列 `across_major` の行の分類（内部でも、前のメジャーバージョンが示した値を読む約束がある。#5250）
-ACROSS_MAJOR_WORD = "内部（メジャーバージョンをまたいで読む。形を変えるときは前のメジャーバージョンが出す形も読む）"
 GENERATED = "<!-- ndf check --write-spec が生成する。手で直さない（SSOT は各節の出典） -->\n"
 NONE = "—"
 MAIN_MARK = "（メインディレクトリから読む）"
@@ -469,12 +467,6 @@ def page_exit_codes(model: SpecModel) -> str:
     return _page("exit-codes.md", intro, body)
 
 
-def _env_surface(model: SpecModel, row: dict, face: str = "env") -> str:
-    """環境変数とファイルの行の「公開か」。内部でも列 `across_major` が真なら、前のメジャーバージョンの値を読む約束を出す。"""
-    surface = surface_of(model.public, face, row["id"])
-    return ACROSS_MAJOR_WORD if surface == INTERNAL and row.get("across_major") else SURFACE_WORDS[surface]
-
-
 def page_env(model: SpecModel) -> str:
     """環境変数の表の全行。値が秘密の行も名前と意味だけで、値の例の列を持たない。"""
     rows = [
@@ -484,14 +476,13 @@ def page_env(model: SpecModel) -> str:
             r["type"],
             "秘密" if r["secret"] else NONE,
             r["meaning"],
-            _env_surface(model, r),
+            SURFACE_WORDS[surface_of(model.public, "env", r["id"])],
         ]
         for r in model.env
     ]
     intro = (
         "NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数である。SSOT は `contracts/domains/env.json`。"
-        "公開は、公開する面の表のエントリポイントの `env` に載る変数である。内部のうち、メジャーバージョンをまたいで読むと書いた変数は、"
-        "形を変えても前のメジャーバージョンが出す形の読み取りを外さない。値が秘密の変数は値をログ・結果・記録へ出さない"
+        "公開は、公開する面の表のエントリポイントの `env` に載る変数である。値が秘密の変数は値をログ・結果・記録へ出さない"
     )
     return _page("env.md", intro, [md_table(["名前", "設定する者", "型", "秘密か", "意味", "公開か"], rows)])
 
@@ -515,7 +506,7 @@ def page_files(model: SpecModel) -> str:
             "追跡" if r["tracked"] else NONE,
             r["writer"],
             r["ends"],
-            _env_surface(model, r, "file"),
+            SURFACE_WORDS[surface_of(model.public, "file", r["id"])],
         ]
         for r in model.files
     ]

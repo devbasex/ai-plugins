@@ -61,7 +61,6 @@ class StopSteps:
     key_memo: Optional[tuple]
     _say: Callable[[str], None]
     _log: Callable[[Mapping[str, Any]], None]
-    _deposit_settle: Callable[..., None]  # 保留した預かりの本文を渡せたかを見届ける（`AgainSteps`。#5250）
     _pump: Callable[[float], None]
     _write_state: Callable[[str, str], None]
     _current: Callable[[], Section]
@@ -236,7 +235,6 @@ class StopSteps:
             self._drift(sec)
             self._key_auth(sec, observe.plain(bytes(sec.screen)))
             self._first_payout(sec)
-            self._deposit_settle()
         if not (sec.must_end and self._end_point(sec)):
             return None, False
         return self._stop_revoked(sec), True
@@ -254,30 +252,15 @@ class StopSteps:
         if sec.paid:
             if self.clock() - sec.last_output < TYPE_QUIET:
                 return  # 入力欄を描き終えるまで待つ
-            held = sec.held
-            sec.unsent = not self._type_all(sec.child, held)  # 書き切れなかった本文は預かりを消さず、貼り方を出す
-            sec.held = None
+            held, sec.held = sec.held, None
+            for data in held:
+                sec.child.write(data)
             if held:
                 sec.input_at = self.wall.now()
                 sec.screen.clear()
         elif self.clock() - sec.started_at >= limits.value(key_helper.POLICY, "first"):
             sec.end_source = sec.end_source or key_helper.SETTINGS_FILE
             self._must_end(sec, "drift", now=True)
-
-    @staticmethod
-    def _type_all(child: Any, chunks: list[bytes]) -> bool:
-        """保留した入力を順に子の端末へ書き切ったら真。部分的に書けた残りは書き足し、書けない（子が止まった）・進まなければ偽。"""
-        try:
-            for data in chunks:
-                rest = memoryview(data)
-                while rest:
-                    n = child.write(bytes(rest))
-                    if not isinstance(n, int) or n <= 0:
-                        return False
-                    rest = rest[n:]
-        except OSError:  # noqa: NDF401 ファイル: 払い出しの直後に子が止まると擬似端末は書けない。呼び手が貼り方を出す
-            return False
-        return True
 
     def _forget_tried(self, sec: Section) -> None:
         """替えた子が応答を 1 つ返したら、この続きで認証に失敗した接続先の記録（`tried`）を空にする（決定 6）。"""

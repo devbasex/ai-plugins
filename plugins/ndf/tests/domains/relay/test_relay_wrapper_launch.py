@@ -278,7 +278,7 @@ def test_the_spin_line_names_a_command_that_exists(tmp_path, spawned):
     finally:
         child.close()
     value = again.format("resume", sid)
-    for text in (wrapper.MAJOR_AGAIN_RUN.format(again=value), wrapper.MAJOR_AGAIN_PASTE, "ndf relay run"):
+    for text in (wrapper.MAJOR_AGAIN_RUN.format(again=value), wrapper.MAJOR_AGAIN_RUN.format(again=again.format("new")), "ndf relay run"):
         assert text not in line
     assert "ndf relay restart" not in line and "claude --resume" not in line
     if spawned:
