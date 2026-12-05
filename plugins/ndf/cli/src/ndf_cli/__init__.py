@@ -523,14 +523,28 @@ _FEATURE_TABLES = ("features", "feature_requirements")
 UNDECIDED = object()  # 管理要件の機能の固定を解釈できない（Codex は要件の読み込みで失敗する）
 
 
+def _feature_table(requirement: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """管理要件の機能を固定する表（無ければ空の表）。Codex 0.173.0 が受け付けない形（新旧の名前が両方ある・表でない・値が真偽値でない）なら None。"""
+    tables = [requirement[name] for name in _FEATURE_TABLES if name in requirement]
+    if len(tables) > 1 or any(not isinstance(table, dict) for table in tables):
+        return None
+    table = tables[0] if tables else {}
+    return table if all(isinstance(value, bool) for value in table.values()) else None
+
+
 def _required_plugins(requirements: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | None:
-    """`plugins` の機能を固定する最も上の管理要件の位置と値（新旧の名前が両方ある・表でないなら `UNDECIDED`）。無ければ None。"""
-    for index, requirement in enumerate(requirements):
-        tables = [requirement[name] for name in _FEATURE_TABLES if name in requirement]
-        if len(tables) > 1 or any(not isinstance(table, dict) for table in tables):
+    """`plugins` の機能を固定する最も上の管理要件の位置と値。無ければ None。
+
+    Codex は管理要件を 1 つずつ読み、1 つでも形が違えば要件を受理しないので、優先順位を当てる前にすべての管理要件の形を確かめる。
+    形の違うものがあれば、その位置と `UNDECIDED` を返す。
+    """
+    tables = [_feature_table(requirement) for requirement in requirements]
+    for index, table in enumerate(tables):
+        if table is None:
             return index, UNDECIDED
-        if tables and "plugins" in tables[0]:
-            return index, tables[0]["plugins"]
+    for index, table in enumerate(tables):
+        if table is not None and "plugins" in table:
+            return index, table["plugins"]
     return None
 
 
@@ -585,12 +599,21 @@ _MAX_GIT_METADATA = 64 * 1024
 
 
 def _git_metadata(path: Path) -> str | None:
-    """Git の記録の中身（前後の空白を除く）。Codex と同じく、リンクでない通常のファイルで上限以内のときだけ読む。ほかは None。"""
+    """Git の記録の中身（前後の空白を除く）。Codex と同じく、リンクでない通常のファイルで上限以内のときだけ読む。ほかは None。
+
+    調べたファイルと読むファイルを同じにするため、リンクをたどらず（`O_NOFOLLOW`）、FIFO などで待たずに（`O_NONBLOCK`）開き、
+    開いたファイル記述子の種別と大きさを確かめてから読む。
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_GIT_METADATA:
-            return None
-        with path.open("rb") as handle:
+        fd = os.open(path, flags)
+    except OSError:  # noqa: NDF401 ファイル: 開けない記録（リンクを含む）は、Codex と同じく、信頼を引く先を決めない扱いにする
+        return None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_GIT_METADATA:
+                return None
             data = handle.read(_MAX_GIT_METADATA + 1)
     except OSError:  # noqa: NDF401 ファイル: 読めない記録は、Codex と同じく、信頼を引く先を決めない扱いにする
         return None
