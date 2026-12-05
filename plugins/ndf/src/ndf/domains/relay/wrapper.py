@@ -76,12 +76,12 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
 # 設計 #5214 の決定 6: 起動し直しは `ndf relay run`。`claude` 関数を置いていない環境（fish・--no-claude-function）でもラッパーから続ける。
-# 引数なしで打つと利用者が付けた権限の制限（--disallowedTools など）が外れるので、元の作業ディレクトリと引数を付けるよう案内する。
-# `ndf-next` のブロックはカットポイントで止まったときだけあるので、あるときだけ使うよう書く（最初の起動の前・同じ会話の続きでは無い）
+# 引数なしで打つと利用者が付けた権限の制限（--disallowedTools など）や設定の保存先（CLAUDE_CONFIG_DIR）が外れるので、
+# それらを保って起動し直すよう案内する。引き継ぐ引数と外す引数の詳細は relay.md の「プラグインの更新とラッパーのバージョン」が正本
 MAJOR_CHANGED_LINE = (
     "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
-    "元の作業ディレクトリで、元の起動と同じ claude の引数（--disallowedTools・--settings など）を付けて"
-    " ndf relay run -- <引数> で起動し直す。ndf-next のブロックが出ていれば、その中身を最初の入力にする"
+    "元の作業ディレクトリと CLAUDE_CONFIG_DIR のまま、権限と設定の引数（--disallowedTools・--settings など）を付けて"
+    " ndf relay run -- <引数> で起動し直す（続け方は development-workflow の relay.md の「プラグインの更新とラッパーのバージョン」）"
 )
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）

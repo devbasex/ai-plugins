@@ -32,7 +32,7 @@ allowed-tools:
 
 ## 手順
 
-1. **`install`・`uninstall` は、実行の前に次の「変えるもの」を利用者へ示す。** 変えるものだけを先に見たいときは `--dry-run` を付けて打つ。導入・撤去の対象（`ndf`・シェルの設定・起動ファイル・古いエントリポイント）は変えず、予定を表示する。ただし、そのバージョンの `ndf` を初めて起動するときは、依存の仮想環境をキャッシュへ用意することがある。`claude` 関数を置かずに入れたいときは `install` に `--no-claude-function` を付ける（そのときの起動は `ndf relay run`）
+1. **`install`・`uninstall` は、実行の前に次の「変えるもの」を利用者へ示す。** 変えるものだけを先に見たいときは `--dry-run` を付けて打つ。導入・撤去の対象（`ndf`・シェルの設定・起動ファイル・古いエントリポイント）は変えず、予定を表示する。ただし `--dry-run` でも、`ndf` は予定を出す前に自分を動かす準備をする。PATH にもキャッシュにも `uv` が無ければ、`uv` の公式インストーラをネットワークから取得して `uv` をキャッシュへ入れる。そのバージョンの `ndf` を初めて起動するときは、依存の仮想環境もキャッシュに作る。そのため、`uv` が無い環境ではオフラインで `--dry-run` を打っても予定を確かめられない。`claude` 関数を置かずに入れたいときは `install` に `--no-claude-function` を付ける（そのときの起動は `ndf relay run`）
 2. サブコマンドを **1 回だけ** 実行して、結果 JSON の `summary`・`items`・`warnings` と終了コードをそのまま示す。
    `<サブコマンド>` は上の表で決めた値に置き換え、利用者が選んだ `--dry-run`・`--no-claude-function` を後ろに付ける
 
@@ -51,7 +51,7 @@ echo "exit=$?"
 
 | サブコマンド | 変えるもの | `claude` の起動への影響 |
 | --- | --- | --- |
-| `install` | uv で `ndf` を入れる。PATH を足す行と `claude` 関数を持つシェルの設定 `ndf.sh` を置き（devbase では `$DEVBASE_SHELLRC_DIR/ndf.sh`、それ以外は `${XDG_CONFIG_HOME:-~/.config}/ndf/ndf.sh`）、devbase 以外の bash・zsh では起動ファイル（bash は `~/.bashrc` とログインシェルの起動ファイル、zsh は `<ZDOTDIR か ~>/.zshrc`）に `ndf.sh` を読む 1 行を足す。古いエントリポイントを片付ける | 新しいシェルの `claude` が `ndf relay run` を通る。`--no-claude-function` を付けると `claude` 関数を置かず、新しいシェルの `claude` はラッパーを通らない（ラッパーの起動は `ndf relay run`）。前の導入が置いた `claude` 関数も外す。環境に応じて、`ndf.sh` を関数の無い形に置き換えるか、起動ファイルの読み込み行とともに `ndf.sh` を外す。変えられずに残ったものは結果に出す |
+| `install` | uv で `ndf` を入れる。PATH を足す行と `claude` 関数を持つシェルの設定 `ndf.sh` を置き（devbase では `$DEVBASE_SHELLRC_DIR/ndf.sh`、それ以外は `${XDG_CONFIG_HOME:-~/.config}/ndf/ndf.sh`）、devbase 以外の bash・zsh では起動ファイル（bash は `~/.bashrc` とログインシェルの起動ファイル、zsh は `<ZDOTDIR か ~>/.zshrc`）に `ndf.sh` を読む 1 行を足す。古いエントリポイントを片付ける | 新しいシェルの `claude` が `ndf relay run` を通る。`--no-claude-function` を付けると `claude` 関数を置かず、新しいシェルの `claude` はラッパーを通らない（ラッパーの起動は `ndf relay run`）。前の導入が置いた `claude` 関数も外す。環境に応じて、`ndf.sh` を関数の無い形に置き換えるか、起動ファイルの読み込み行とともに `ndf.sh` を外す。ただし、利用者が編集した `ndf.sh` は変えずに残し、結果の `items` に `kept` で出す。その `ndf.sh` に関数があれば、新しいシェルの `claude` は引き続きラッパーを通る。どちらになったかは、結果の `items` と、新しいシェルで打つ `type claude`（関数なら中継を通る）で確かめる |
 | `uninstall` | 入れた `ndf`・`ndf.sh`・起動ファイルに足した 1 行を消す。古いエントリポイントを片付ける。利用者が書き足したファイルは消さない | 新しいシェルの `claude` は本物の claude を直接起動する |
 
 **片付けで消したものは、`uninstall` でも戻らない。** 片付けは、以前の NDF が置いた起動ファイル（`~/.local/bin/ndf`・`ndf-relay` と、`${CLAUDE_CONFIG_DIR:-~/.claude}/ndf/` の下の複製の `relay.py` など）のうち配った形のままのものを消す。`uninstall` が戻すのは今の `install` が置いたものだけで、旧いバージョンの起動ファイルは復元しない。実行の前に、このことを利用者へ示す。

@@ -31,12 +31,18 @@
 | 2 | ラッパーが設定の保存先の錠を取り、`claude plugin marketplace update ai-plugins --json` → `claude plugin update ndf@ai-plugins -y --json --scope user` をこの順で 1 回ずつ打つ |
 | 3 | 導入の一覧（`claude plugin list --json`）を読み直し、次の子が読む起動先のバージョン（11.0.9）と導入先を確かめる |
 | 4 | `log.jsonl` に `{"kind": "plugin_update", "result": "updated", "from": "11.0.8", "to": "11.0.9", "launched": "11.0.9", ...}` の 1 行を書く |
-| 5 | セグメント 2 の claude を起動する。子は 11.0.9 の導入先の hook と Skill で始まる |
-| 6 | 利用者が次に `/exit` して `claude` を打ち直すと、`ndf` が導入済みのプラグインから 11.0.9 を選ぶので、11.0.9 のラッパーが起動する |
+| 5 | セグメント 2 の claude を起動する。子は 11.0.9 の導入先の hook と Skill で始まり、SessionStart が `relay.root` を 11.0.9 へ向け直す（当時の経路） |
+| 6 | 利用者が次に `/exit` して `claude` を打ち直すと、複製 `relay.py` が `relay.root` から 11.0.9 のラッパーを起動する |
 
 **更新の処理はこの仕様で 11.0.8 に入った。** 11.0.7 以前のラッパーはカットポイントでも最初のセグメントの前でも更新せず、`plugin_update` の行も書かない。
-そこから移るときは、手順 2 の 2 つのコマンドを 1 度だけ手で打つ（ラッパーと同じ `CLAUDE_CONFIG_DIR` の下で同じ作業ディレクトリから、そこで有効な NDF の導入の行ごとにその ID とスコープで。手順は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」）。旧いラッパーのまま次のセグメントへ切り替えた後、
-利用者が `/exit` して `claude` を打ち直すと、`ndf` が上げたバージョンの導入を選ぶので 11.0.8 以後のラッパーになる。以後は上の表のとおりカットポイントで更新する。
+そこから移るときは、手順 2 の 2 つのコマンドを 1 度だけ手で打つ（ラッパーと同じ `CLAUDE_CONFIG_DIR` の下で同じ作業ディレクトリから、そこで有効な NDF の導入の行ごとにその ID とスコープで。手順は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」）。旧いラッパーのまま次のセグメントへ切り替えると、その SessionStart が `relay.root` を上げたバージョンへ向け直し、
+利用者が `/exit` して `claude` を打ち直すと 11.0.8 以後のラッパーになる。以後は上の表のとおりカットポイントで更新する。
+
+**上の例の手順 5・6 と、移行の段落の向け直しは、#5214 より前の経路である。** #5214 で `relay.root`・複製 `relay.py` と SessionStart の向け直しを廃止し、
+`claude`（`claude` 関数が `ndf relay run` へ渡す）を打つとランチャーの `ndf` が導入済みのプラグインから起動先を選ぶ形に変えた。
+この形になるのは、#5214 のランチャーを `/ndf:install-wrapper`（`ndf self install`）で入れた場合だけである。
+以前のランチャー（`~/.local/bin` の `ndf`・`ndf-relay` と複製 `relay.py`）を使っている利用者は、プラグインを上げて `claude` を打ち直すだけでは移らない。
+更新後の Claude Code のセッションで `/ndf:install-wrapper` を打って入れ直す（手順は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」）。
 
 **例: ラッパーの外で導入が上がった後に、古いバージョンのコードからラッパーが起動したとき。** 2026-11-20 に、
 Claude Code の自動更新が NDF を 11.0.9・11.0.10 へ入れ替えた後、11.0.8 のコードの耐久ワークフローが起動し直したラッパーで起きた形である。
@@ -301,13 +307,10 @@ sequenceDiagram
 ### メジャーバージョンの違いで止まる
 
 起動先のバージョン（`Target.version`。更新の結果の `to` ではない）のメジャー（最初の `.` の前）がラッパーのメジャーと違えば、
-ラッパーは設定ディレクトリへ何も書かずに、端末へ次の 1 行を出して停止理由 `precondition`（終了コード 3）で終わる。
-
-`ndf-relay: メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。元の作業ディレクトリで、元の起動と同じ claude の引数（--disallowedTools・--settings など）を付けて ndf relay run -- <引数> で起動し直す。ndf-next のブロックが出ていれば、その中身を最初の入力にする`
-
-利用者が案内どおりに起動し直すと、ランチャーの `ndf` が導入済みのプラグインから起動先のバージョンを選び、新しいバージョンのラッパーが起動する。
-元の引数を付けるよう案内するのは、引数なしで起動すると、元の起動で禁止した Tool（`--disallowedTools`）などの制限が外れるためである。
-利用者向けの続け方の正本は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」である。
+ラッパーは設定ディレクトリへ何も書かずに、端末へ 1 行（`wrapper.py` の `MAJOR_CHANGED_LINE`）を出して停止理由 `precondition`（終了コード 3）で終わる。
+1 行は、元の作業ディレクトリ・`CLAUDE_CONFIG_DIR`・権限と設定の引数を保って `ndf relay run` で起動し直すよう案内し、続け方の手順を指す。
+起動し直すと、ランチャーの `ndf` が導入済みのプラグインから起動先のバージョンを選び、新しいバージョンのラッパーが起動する。
+引き継ぐ引数と外す引数を含む続け方の正本は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」である。
 
 #5214 より前は、止める前に `install.follow` で共有の `relay.root` を起動先の導入先へ向け直し、端末へ `claude を打ち直す` か
 `<起動先の導入先>/bin/ndf relay install を打ってから claude を打ち直す` の 1 行を出していた。#5214 で `relay.root` と複製 `relay.py` を廃止し、
