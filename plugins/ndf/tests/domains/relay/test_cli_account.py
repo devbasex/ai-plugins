@@ -271,9 +271,10 @@ def _deferred(mono: _Clock, before_take=None):
     return account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
 
 
-def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result):
+def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result, held_writes):
     """POST を 12 秒より前に始め、通信の期限（3 秒）の内に拒否を受ける。拒否を保存するために登録の排他を取り直す間に締切（15 秒）を
-    過ぎる。締切の後に終わった結果は採らず、その行を `timeout` と「再登録が要る」で出す。"""
+    過ぎる。締切の後に終わった結果は採らず、その行を `timeout` と「再登録が要る」で出す。`needs_relogin` の記録は、一覧が保存待ちに
+    入ってから進める（入る前は記録されていない）。"""
     _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
     clock, mono = _Clock(NOW + 1), _Clock(985.0)  # 締切は 985 + 15 = 1000、POST を始めてよいのは 997 まで
     posted: list[bool] = []
@@ -287,13 +288,13 @@ def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relog
             yield
 
     monkeypatch.setattr(reg, "locked", locked)
-    waited: list[float] = []
-    real_wait = accounts.FetchGate.wait_started
-    monkeypatch.setattr(accounts.FetchGate, "wait_started", lambda gate: (waited.append(mono.t), real_wait(gate)))
+    held_writes.hold(reg, "mark_relogin", None)
+    waited: list[tuple[float, bool]] = []
+    held_writes.on_wait = lambda: waited.append((mono.t, reg.load(world["store"], "work1").needs_relogin))
     # 拒否の応答は時計を進めずに返す（通信の期限の内）
     _install(monkeypatch, _Api(token=(400, {}), on_post=lambda: posted.append(True)), clock, mono, _deferred(mono))
     row = _by(_list(capsys, last_result))["work1"]
-    assert posted and waited == [1001.0]  # 締切の後に、始めた書き込みの保存を待った
+    assert posted and waited == [(1001.0, False)]  # 締切の後に、記録の前の保存待ちに入った
     assert row["error"] == "timeout" and row["state"] == "再登録が要る"
     assert row["percent"] is None and reg.load(world["store"], "work1").needs_relogin is True
 
@@ -329,12 +330,13 @@ def _auth_access(w: dict, name: str) -> str:
         (signal.SIGINT, "while_saving", True),  # 同じ。標準エラーのパイプが閉じている
     ],
 )
-def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, first, term_at, broken_stderr):
+def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, held_writes, first, term_at, broken_stderr):
     """更新の POST の応答を待つ間に中断か `SIGTERM` を受けても、新しいトークンを認証ファイルへ保存してから `SIGTERM` を送り直す。
 
     取得の本体（更新の POST と認証ファイルへの保存）は本物を動かし、順序はテストが進める（本物のスレッドと時間を使わない）。
     1 つ目のシグナルは、POST を送った後・応答を保存する前（偽の API の `on_post`）にハンドラーへ渡し、ハンドラーが投げた例外は
-    一覧が結果を受け取りに来た時点で投げ直す（主スレッドに届いた形）。送り直しがハンドラーの中で起きれば、旧いトークンで記録される。
+    一覧が結果を受け取りに来た時点で投げ直す（主スレッドに届いた形）。認証ファイルへの保存は、中断を受けた一覧が保存待ちに
+    入ってから進める。保存待ちを飛ばすか、送り直しがハンドラーの中で起きれば、旧いトークンで記録される。
     2 つ目のシグナルは 1 回だけ渡す。
     """
     _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
@@ -362,19 +364,16 @@ def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, f
         except BaseException as exc:  # noqa: BLE001 2 つ目のシグナルは例外にしない約束（したら下で落とす）
             raised_by_second.append(exc)
 
-    real_wait, real_cleanup = accounts.FetchGate.wait_started, account_fresh._interrupted
-
-    def wait_started(gate) -> None:
-        if term_at == "while_saving":
-            second()
-        real_wait(gate)
+    real_cleanup = account_fresh._interrupted
+    held_writes.hold(accounts.account_dir, "replace_auth", True)
+    if term_at == "while_saving":
+        held_writes.on_wait = second
 
     def cleanup(gate) -> None:
         if term_at == "before_cleanup":
             second()
         real_cleanup(gate)
 
-    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
     monkeypatch.setattr(account_fresh, "_interrupted", cleanup)
     if broken_stderr:
         monkeypatch.setattr(sys, "stderr", stderr)
@@ -393,7 +392,7 @@ def test_sigterm_resends_only_after_the_new_token_is_saved(world, monkeypatch, f
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
-    assert raised_by_second == [] and sent == ([signal.SIGTERM] if term_at else [])
+    assert raised_by_second == [] and sent == ([signal.SIGTERM] if term_at else []) and held_writes.waits >= 1
     assert resent == [(signal.SIGTERM, TOKEN_BODY["access_token"])]  # 新しいトークンを保存した後に 1 回だけ送り直した
     assert stderr.tries == 0  # ハンドラーは標準エラーへ書かない（読み手が止まっても終われる）
 

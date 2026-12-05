@@ -407,26 +407,32 @@ def test_gate_wait_started_waits_for_a_started_write():
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたぐトークンの更新
 
 
-def _straddle(world, monkeypatch, token, interrupt=False):
-    """POST を 12 秒より前に始め、その応答の前に締切を過ぎる。順序はテストが進める（本物のスレッドと時間を使わない）。
+def _straddle(world, monkeypatch, held_writes, token, interrupt=False):
+    """POST を 12 秒より前に始め、通信の期限の内に応答を受け、保存のために登録の排他を取り直す間に締切を過ぎる。
 
-    取得は一覧が結果を受け取りに来たときに走らせ、締切の後に終わった結果は採られない。`interrupt` なら、結果を受け取る前に
-    中断を投げる。どちらでも、返る前に保存待ち（`wait_started`）を通ったかを `waited` に記録する。
+    順序はテストが進める（本物のスレッドと時間を使わない）。取得は一覧が結果を受け取りに来たときに走らせ、締切の後に終わった
+    結果は採られない。`interrupt` なら、結果を受け取る前に中断を投げる。認証ファイルへの保存と `needs_relogin` の記録は、
+    一覧が保存待ち（`wait_started`）に入ってから進める。`waited` には、保存待ちに入った時点の単調時計の値と、そのときの
+    認証ファイルのアクセストークンと `needs_relogin` を記録する。
     """
     _add(world, "work1", _oauth(expires=NOW - 10))
-    mono, jobs = _Clock(START + 1), []
+    mono, jobs, posted = _Clock(START + 1), [], []
+    real_locked = reg.locked
 
-    def on_post():
-        mono.t = DEADLINE + 1
+    @contextmanager
+    def locked(store, name, *args, **kwargs):
+        with real_locked(store, name, *args, **kwargs):
+            if posted:  # 応答を受けた後に取り直した排他（応答の保存）の中で締切を越える
+                mono.t = DEADLINE + 1
+            yield
 
-    real = accounts.FetchGate.wait_started
+    monkeypatch.setattr(reg, "locked", locked)
+    held_writes.hold(accounts.account_dir, "replace_auth", True)
+    held_writes.hold(reg, "mark_relogin", None)
     waited = []
-
-    def wait_started(gate):
-        waited.append(True)
-        real(gate)
-
-    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+    held_writes.on_wait = lambda: waited.append(
+        (mono.t, _auth(world, "work1")["accessToken"], reg.load(world["store"], "work1").needs_relogin)
+    )
 
     def take(q, left):
         while jobs:
@@ -436,37 +442,42 @@ def _straddle(world, monkeypatch, token, interrupt=False):
         return account_fresh._next_result(q, 0)
 
     runner = account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
-    api = _Api(token=[token], on_post=on_post)
+    # 応答は時計を進めずに返す（通信の期限の内）
+    api = _Api(token=[token], on_post=lambda: posted.append(True))
     return api, runner, mono, waited
 
 
-def test_c9_a_refresh_started_before_the_deadline_is_saved_before_returning(world, monkeypatch):
-    api, runner, mono, waited = _straddle(world, monkeypatch, (200, TOKEN_BODY))
+# 保存待ちに入った時点では、まだ保存も記録もしていない
+NOT_YET = (DEADLINE + 1, ACCESS, False)
+
+
+def test_c9_a_refresh_started_before_the_deadline_is_saved_before_returning(world, monkeypatch, held_writes):
+    api, runner, mono, waited = _straddle(world, monkeypatch, held_writes, (200, TOKEN_BODY))
     got = _all(world, ["work1"], api, _Clock(NOW), mono, runner)["work1"]
-    assert waited and got.error == account_fresh.FRESH_TIMEOUT and got.relogin is False
+    assert waited == [NOT_YET] and got.error == account_fresh.FRESH_TIMEOUT and got.relogin is False
     assert _auth(world, "work1")["accessToken"] == NEW_ACCESS and _auth(world, "work1")["refreshToken"] == NEW_REFRESH
     assert reg.load(world["store"], "work1").needs_relogin is False
 
 
-def test_c9_a_refresh_rejected_after_the_deadline_marks_relogin(world, monkeypatch):
-    api, runner, mono, waited = _straddle(world, monkeypatch, (400, {}))
+def test_c9_a_refresh_rejected_after_the_deadline_marks_relogin(world, monkeypatch, held_writes):
+    api, runner, mono, waited = _straddle(world, monkeypatch, held_writes, (400, {}))
     got = _all(world, ["work1"], api, _Clock(NOW), mono, runner)["work1"]
-    assert waited and got.error == account_fresh.FRESH_TIMEOUT and got.relogin is True
+    assert waited == [NOT_YET] and got.error == account_fresh.FRESH_TIMEOUT and got.relogin is True
     assert reg.load(world["store"], "work1").needs_relogin is True
 
 
-def test_c9_rejected_refresh_does_not_mark_relogin_when_the_account_came_into_use(world, monkeypatch):
-    api, runner, mono, _ = _straddle(world, monkeypatch, (400, {}))
+def test_c9_rejected_refresh_does_not_mark_relogin_when_the_account_came_into_use(world, monkeypatch, held_writes):
+    api, runner, mono, _ = _straddle(world, monkeypatch, held_writes, (400, {}))
     monkeypatch.setattr(accounts.account_dir, "in_use", lambda store, name: mono.t > DEADLINE)  # POST の間に子が起動した
     got = _all(world, ["work1"], api, _Clock(NOW), mono, runner)["work1"]
     assert got.relogin is False and reg.load(world["store"], "work1").needs_relogin is False
 
 
-def test_c9_interrupt_waits_for_the_started_refresh_then_reraises(world, monkeypatch, capsys):
-    api, runner, mono, waited = _straddle(world, monkeypatch, (200, TOKEN_BODY), interrupt=True)
+def test_c9_interrupt_waits_for_the_started_refresh_then_reraises(world, monkeypatch, capsys, held_writes):
+    api, runner, mono, waited = _straddle(world, monkeypatch, held_writes, (200, TOKEN_BODY), interrupt=True)
     with pytest.raises(KeyboardInterrupt):
         _all(world, ["work1"], api, _Clock(NOW), mono, runner)
-    assert waited and _auth(world, "work1")["accessToken"] == NEW_ACCESS
+    assert waited == [NOT_YET] and _auth(world, "work1")["accessToken"] == NEW_ACCESS
     assert capsys.readouterr().err == ""
 
 
