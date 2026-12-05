@@ -46,7 +46,10 @@ ACL_XATTR = worker_paths._ACL_ACCESS
 MAC_LS = "/bin/ls"
 # NDF が作る Python の専用のディレクトリの名前（`uuid4().hex`）。記録のほかの名前は `.ndf/python` の外を指しうるので使わない
 PY_NAME = re.compile(r"[0-9a-f]{32}")
-KEEP_RC = "所有者か ACL を保ったまま置き換えられない。`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 行を手で消す"
+_DROP_BY_HAND = "`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 行を手で消す"
+KEEP_RC = "所有者か ACL を保ったまま置き換えられない。" + _DROP_BY_HAND
+# 起動ファイルがハードリンクでほかの名前と実体を共有しているとき（置き換えると、その名前だけが別の実体になる）
+KEEP_RC_LINKED = "ハードリンクでほかの名前と中身を共有していて、置き換えるとリンクが切れる。" + _DROP_BY_HAND
 KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
 # 既存の ndf.sh を、グループかほかの利用者が書き込めるとき（書き換えた内容が利用者の権限で動く）
 KEEP_SH_WRITABLE = "グループかほかの利用者が書き込めるので、起動ファイルから読ませない。chmod go-w で書き込みを外してから打ち直す"
@@ -649,47 +652,57 @@ def _has_rc_line(data: bytes, line: str) -> bool:
     return any(_is_line(row, line) for row in data.splitlines(keepends=True))
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
-    """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
+def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, Any, list[Path]]]]:
+    """各起動ファイルの実体を 1 回だけ読み、読めないもの（手で足す案内）と、足す先の (実体, 読んだ本文, 同じ実体のほかの名前) を返す。
 
     シンボリックリンクかハードリンクで同じ実体（デバイス番号と inode 番号）を指す起動ファイル（`.bash_profile` が `.bashrc`
-    を指すなど）は 1 つにまとめる。`verify` があれば
-    （macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたか、読めずに手で足す案内を出すときだけ呼び、
-    だめならどれにも足さず案内も出さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
+    を指すなど）は、書き込みを 1 回にまとめ、ほかの名前は結果に出すために残す（無いファイルはパスで見分ける）。
     """
-    line = rc_line(place.rc_file)
     unreadable: list[Leftover] = []
-    plan: list[tuple[Path, Any]] = []
-    seen: set[Any] = set()
+    plan: list[tuple[Path, Any, list[Path]]] = []
+    first: dict[Any, list[Path]] = {}
     for real in dict.fromkeys(Path(os.path.realpath(rc)) for rc in place.shell_rcs):
         got = legacy._read_nofollow(real) if os.path.lexists(real) else None
         if got is None and os.path.lexists(real):
             unreadable.append(Leftover(real, "kept", f"読めない。次の 1 行を手で足す: {line}"))
             continue
-        # リンクとハードリンクで同じ実体を指すものは 1 つにまとめる（無いファイルはパスで見分ける）
         key = real if got is None else got.ident[:2]
-        if key in seen:
+        if key in first:
+            first[key].append(real)
             continue
-        seen.add(key)
-        plan.append((real, got))
-    adding = [real for real, got in plan if got is None or not _has_rc_line(got.data, line)]
+        first[key] = []
+        plan.append((real, got, first[key]))
+    return unreadable, plan
+
+
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
+    """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
+
+    同じ実体を指す起動ファイルは 1 回だけ追記し、ほかの名前も同じ `action` で結果に出す（`_rc_plan`）。`verify` があれば
+    （macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたか、読めずに手で足す案内を出すときだけ呼び、
+    だめならどれにも足さず案内も出さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
+    """
+    line = rc_line(place.rc_file)
+    unreadable, plan = _rc_plan(place, line)
+    adding = [real for real, got, _ in plan if got is None or not _has_rc_line(got.data, line)]
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
         return [Leftover(sh.path, "kept", why)]
     edits = _rc_edits(place)
     out = list(unreadable)
-    for real, got in plan:
+    for real, got, aliases in plan:
         try:
             created = _append_rc_line(real, line, apply, got)
         except (Changed, FileExistsError):
-            out.append(Leftover(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}"))
-            continue
+            item = Leftover(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}")
         except OSError as exc:
-            out.append(Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}"))
-            continue
-        if created is not None and all(e["path"] != str(real) for e in edits):
-            edits.append({"path": str(real), "created": created})
-        out.append(Leftover(real, "placed", f"足す 1 行: {line}"))
+            item = Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
+        else:
+            if created is not None and all(e["path"] != str(real) for e in edits):
+                edits.append({"path": str(real), "created": created})
+            item = Leftover(real, "placed", f"足す 1 行: {line}")
+        out.append(item)
+        out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
     if apply:
         _save_edits(place, edits)
     return [sh, *out]
@@ -775,8 +788,11 @@ def _same_as_read(real: Path, ident: tuple[int, ...]) -> None:
 
 def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
     """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。一時のファイルへ書き終えた後、置き換える直前（消すときは
-    消す直前）に、読んだときと同じ実体かを確かめ直し、違えば残す。"""
+    消す直前）に、読んだときと同じ実体かを確かめ直し、違えば残す。ハードリンクで共有する実体は、置き換えるとこの名前だけが
+    別の実体になってリンクが切れるので、変えずに手で消す案内を出す（ACL の確認より先に見て、macOS で `ls` を起動しない）。"""
     st = os.stat(real)
+    if st.st_uid == os.geteuid() and st.st_nlink > 1:
+        return Leftover(real, "kept", KEEP_RC_LINKED)
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
         return Leftover(real, "kept", KEEP_RC)
     if not apply:

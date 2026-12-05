@@ -552,3 +552,35 @@ def test_login_file_hardlinked_to_bashrc_gets_one_line_without_kept(plain, capsy
     line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
     assert bashrc.read_text().splitlines().count(line) == 1
     assert not any(i["action"] == "kept" for i in last_result(capsys)["out"]["items"] if i["path"].endswith((".bashrc", ".bash_profile")))
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_hardlinked_login_file_is_listed_with_the_line_it_gets(plain, capsys, dry):
+    # r12-1: 書き込みは実体ごとに 1 回だが、予告と結果には内容が変わる起動ファイルのパスをすべて出す
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    profile = home / ".bash_profile"
+    os.link(bashrc, profile)
+    entry_cli.main(["install", *(["--dry-run"] if dry else [])])
+    items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
+    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    assert items[str(bashrc)]["action"] == items[str(profile)]["action"] == "placed"
+    assert items[str(profile)]["reason"] == f"{bashrc} と同じ実体。足す 1 行: {line}"
+    assert bashrc.read_text().splitlines().count(line) == (0 if dry else 1)
+
+
+def test_hardlinked_rc_keeps_its_link_through_install_and_uninstall(plain, capsys):
+    # r12-2: 撤去は、ハードリンクで共有する起動ファイルを置き換えず（リンクが切れる）、手で消す案内を両方の名前に出す
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    profile = home / ".bash_profile"
+    os.link(bashrc, profile)
+    entry_cli.main(["install"])
+    for dry in (True, False):
+        capsys.readouterr()
+        entry_cli.main(["uninstall", *(["--dry-run"] if dry else [])])
+        items = last_result(capsys)["out"]["items"]
+        for path in (bashrc, profile):
+            assert {"path": str(path), "action": "kept", "reason": places.KEEP_RC_LINKED} in items
+    assert os.path.samefile(bashrc, profile)
+    assert bashrc.stat().st_nlink == 2
