@@ -22,7 +22,7 @@ from ndf.domains.relay import account_registry as reg
 SKIP_LINE = "ndf-relay: アカウント {name} で起動しない（{why}）。次の候補で起動する"
 SKIP_WHY = {
     "limited": "上限に当たっている",
-    "unusable": "再登録が要るか、外した間か、登録が無い",
+    "unusable": f"{reg.RELOGIN_STATE}か、外した間か、登録が無い",
     "metered_unavailable": "従量の接続の設定が無い",
     "metered_unclassified": "従量の接続の設定の提供元を 1 つに決められない（API キーと別の資格情報やヘッダーの併用など）",
     "key_record": "API キーの払い出しの記録か、確かめた設定への固定のファイルを作れない",
@@ -36,7 +36,7 @@ SKIP_WHY = {
     "key_gate": "設定の変更を反映の前に拒む hook が働かない（Claude Code のバージョン・--bare・--safe-mode・hook の無効化・簡易の起動）",
     "tried": "この続きで認証に失敗した",
 }
-RELOGIN_LINE = "ndf-relay: アカウント {name} は再登録が要る。ndf relay account add {name} で登録し直す"
+RELOGIN_LINE = f"ndf-relay: アカウント {{name}} は{reg.RELOGIN_STATE}。ndf relay account add {{name}} で登録し直す"
 METERED_BROKEN_LINE = "ndf-relay: 従量の接続の設定が読めないか壊れている。ndf relay account check metered で確かめて設定し直す"
 METERED_EMPTY_LINE = (
     "ndf-relay: 従量の接続の環境変数（NDF_SUPERVISE_CLAUDE_FALLBACK）が空なので、従量の接続へ替えない。KEY=VALUE を書くか、環境変数を外す"

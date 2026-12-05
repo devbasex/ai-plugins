@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
@@ -196,8 +197,24 @@ def _fetching(store: Path, name: str) -> Iterator[None]:
         yield
 
 
+def _code_guide(name: str, url: str, expires_at: str) -> str:
+    """端末で出す、認可コードを渡す手順の案内（#5236 の事象 2）。URL は単独の 1 行に 1 回、期限は利用者の時刻帯で出す。"""
+    until = datetime.fromisoformat(expires_at).astimezone().strftime("%m-%d %H:%M")
+    return "\n".join(
+        [
+            f"{name} のログインを始めました。{until} までに次の 2 つを行ってください。",
+            "",
+            "1. 次の URL をブラウザで開いて認可する",
+            f"   {url}",
+            "",
+            "2. 表示された認可コードを、次のコマンドを打って貼る（画面には出ません）",
+            f"   ndf relay account add {name} --code -",
+        ]
+    )
+
+
 def _acc_add(store: Path, a: argparse.Namespace) -> int:
-    code = (sys.stdin.readline() if a.code == "-" else a.code) if a.code is not None else None
+    code = (_stdin_secret("認可コード（表示しない）: ") if a.code == "-" else a.code) if a.code is not None else None
     warnings: list[str] = []
     forget = _forget_after(identity.load().state_dir, store, a.name, warnings)
     with _fetching(store, a.name):
@@ -207,7 +224,8 @@ def _acc_add(store: Path, a: argparse.Namespace) -> int:
         return result.emit(
             result.stopped(
                 TOOL, "input_missing", detail, items=[{"name": a.name, "kind": "oauth", "url": got.url, "expires_at": got.expires_at}]
-            )
+            ),
+            text=_code_guide(a.name, got.url, got.expires_at),
         )
     who = f"{got.email}・{got.org_name}" if got.org_name else got.email
     return result.emit(
@@ -231,16 +249,16 @@ def _acc_bedrock(store: Path, a: argparse.Namespace) -> int:
 
 def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
     usd = account_metered.amount(a.monthly)
-    key = account_metered.read_key(a.key_file, "" if a.key_file else _stdin_key())
+    key = account_metered.read_key(a.key_file, "" if a.key_file else _stdin_secret("API キーの値（表示しない）: "))
     row = account_metered.add_api_key(store, os.environ, account_metered.KeyRequest(a.name, a.account, key, usd))
     note = "組織に買ったクレジットか自動チャージがあると、月の API クレジットを使い切った後もそちらから払われる（Console の spend limit で抑える）"
     return result.emit(result.result(TOOL, result.OK, f"登録した: {a.name}（アカウント {a.account}）", items=[row], warnings=[note]))
 
 
-def _stdin_key() -> str:
-    """標準入力のキーの 1 行。端末からは旧版と同じく表示せずに読む（画面と端末の記録へ残さない）。"""
+def _stdin_secret(prompt: str) -> str:
+    """標準入力の秘密の 1 行（API キー・認可コード）。端末からは表示せずに読む（画面と端末の記録へ残さない）。"""
     if sys.stdin.isatty():
-        return getpass.getpass("API キーの値（表示しない）: ", stream=sys.stderr)
+        return getpass.getpass(prompt, stream=sys.stderr)
     return sys.stdin.readline()
 
 

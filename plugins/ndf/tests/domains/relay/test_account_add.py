@@ -1,0 +1,203 @@
+"""`ndf relay account add`: ブラウザを開かない登録・ログインの切れた登録の登録し直し・端末の案内（#5236 #5238）。
+
+子の `claude auth login` は起動しない。`Popen` を偽物にし、ログインの済んだ設定ディレクトリと認可の URL を偽物が置く。
+待機中のログインの生死は `_start_time` の差し替えで決め、本物のプロセスを止めない。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from ndf.contracts import result
+from ndf.domains.relay import account_login, account_registry, cli, launch_target
+
+URL = "https://claude.ai/oauth/authorize?code=true&client_id=test-client&state=test-state"
+# リフレッシュトークンの期限切れで Claude Code がログインを終えた認証ファイルの形（#5238 の「今回」）
+ENDED = {"claudeAiOauth": {"accessToken": "", "refreshToken": "", "expiresAt": 0, "loginEnded": "time_limit"}}
+# 更新できる認証ファイルの形（値はテストの偽物）
+LIVE = {"claudeAiOauth": {"accessToken": "test-access", "refreshToken": "test-refresh", "expiresAt": 0}}
+NOW = 1_800_000_000.0
+
+
+class _Tty(io.StringIO):
+    """端末として振る舞う標準入出力。"""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def _registered(store: Path, name: str, cred: dict) -> Path:
+    d = store / name
+    d.mkdir(parents=True)
+    row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False, "generation": "g1"}
+    (d / account_registry.ACCOUNT_FILE).write_text(json.dumps(row), encoding="utf-8")
+    (d / account_registry.CRED_FILE).write_text(json.dumps(cred), encoding="utf-8")
+    (d / "history.jsonl").write_text('{"display": "前の会話"}\n', encoding="utf-8")
+    return d
+
+
+class _Login:
+    """偽の `claude auth login`。起動を記録し、認可の URL を出力へ書き、設定ディレクトリへログインの済んだ認証ファイルを置く。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.envs: list[dict] = []
+        self.alive = True
+        self.readers: list[int] = []
+        login = self
+
+        class Proc:
+            pid = 4_000_000
+
+            def __init__(self, argv, env, stdin, stdout, stderr, start_new_session):
+                login.envs.append(dict(env))
+                os.write(stdout, (URL + "\n").encode())
+                cfg = Path(env["CLAUDE_CONFIG_DIR"])
+                (cfg / account_registry.CRED_FILE).write_text(json.dumps(LIVE), encoding="utf-8")
+                fifo = cfg.parent / account_login.PENDING_FIFO
+                login.readers.append(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))  # 認可コードを待つ子の読み手
+
+            def poll(self):
+                return None if login.alive else 0
+
+        monkeypatch.setattr(account_login.subprocess, "Popen", Proc)
+        monkeypatch.setattr(account_login, "_claude", lambda: "/nonexistent/claude")
+        monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)
+        monkeypatch.setattr(account_login, "_start_time", lambda pid: 5.0 if login.alive else None)
+        who = account_registry.Identity("main@example.com", "", "")
+        monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: who)
+
+    def close(self) -> None:
+        for fd in self.readers:
+            os.close(fd)
+
+
+@pytest.fixture
+def login(monkeypatch):
+    got = _Login(monkeypatch)
+    yield got
+    got.close()
+
+
+# ---------------------------------------------------------------- #5236: ブラウザを開かない
+
+
+def test_5236_1_the_login_child_gets_a_browser_that_does_nothing(tmp_path, login):
+    """環境に `BROWSER` があっても、子の `claude auth login` には何もしないコマンドを渡す。結果に認可の URL が載る。"""
+    environ = {"PATH": "/bin", "BROWSER": "/vscode/bin/helpers/browser.sh"}
+    got = account_login.add(tmp_path, "gmail", None, environ, now=NOW)
+    assert got.needs_code and got.url == URL
+    assert login.envs[0]["BROWSER"] == account_login.NO_BROWSER
+    assert os.path.basename(account_login.NO_BROWSER) == "true"
+
+
+def test_5236_3_a_login_that_ended_before_the_code_says_why_and_how_to_retry(tmp_path, login):
+    """待機中のログインが認可コードを受ける前に終わっていたら、理由とやり直しの手順を出す。"""
+    account_login.add(tmp_path, "gmail", None, {"PATH": "/bin"}, now=NOW)
+    login.close()
+    login.readers.clear()
+    login.alive = False
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "gmail", "test-code", {"PATH": "/bin"}, now=NOW)
+    text = str(got.value)
+    assert got.value.kind == "refused"
+    assert "ブラウザ" in text and "ndf relay account add gmail" in text and "--code" in text
+    assert not account_login.pending_dir(tmp_path, "gmail").exists()
+
+
+# ---------------------------------------------------------------- #5238: ログインの切れた登録の登録し直し
+
+
+def test_5238_1_an_ended_login_can_be_added_again_and_gets_the_url(tmp_path, login):
+    _registered(tmp_path, "main", ENDED)
+    got = account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert got.needs_code and got.url == URL
+
+
+def test_5238_2_the_code_registers_again_and_keeps_the_other_items(tmp_path, login):
+    d = _registered(tmp_path, "main", ENDED)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    login.alive = False  # 認可コードを受けたログインが終わる
+    got = account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert not got.needs_code and got.email == "main@example.com"
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == LIVE
+    assert (d / "history.jsonl").read_text(encoding="utf-8") == '{"display": "前の会話"}\n'
+    assert account_registry.load(tmp_path, "main").needs_relogin is False
+
+
+def test_5238_3_a_live_login_still_stops_and_says_remove_deletes_the_directory(tmp_path, login):
+    _registered(tmp_path, "main", LIVE)
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert got.value.kind == "refused"
+    assert "ndf relay account remove main" in str(got.value) and "ディレクトリ" in str(got.value)
+    assert login.envs == []
+
+
+# ---------------------------------------------------------------- #5236 の事象 2: 端末の案内
+
+
+@pytest.fixture
+def jst(monkeypatch):
+    """利用者の時刻帯を日本時間にする（本物の時計は使わない）。"""
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    yield
+    monkeypatch.delenv("TZ")
+    time.tzset()
+
+
+@pytest.fixture
+def started(tmp_path, monkeypatch):
+    """`account_login.add` を、認可コードを求める結果か、受けた認可コードを記録して登録した結果を返す偽物にする。"""
+    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(tmp_path / "store"))
+    codes: list = []
+
+    def fake_add(store, name, code, environ, settle=None):
+        codes.append(code)
+        if code is None:
+            return account_login.Added(name, needs_code=True, url=URL, expires_at="2026-12-05T03:10:00+00:00")
+        return account_login.Added(name, needs_code=False, email=f"{name}@example.com")
+
+    monkeypatch.setattr(account_login, "add", fake_add)
+    return codes
+
+
+def test_5236_4_the_terminal_shows_the_url_alone_once_and_the_local_time(started, jst, monkeypatch):
+    out = _Tty()
+    monkeypatch.setattr("sys.stdout", out)
+    assert cli.main(["account", "add", "gmail"]) == result.code_for(result.stopped("x", "input_missing", "x"))
+    lines = out.getvalue().splitlines()
+    assert [line.strip() for line in lines].count(URL) == 1
+    assert sum(URL in line for line in lines) == 1
+    assert "12-05 12:10" in out.getvalue()
+    assert "input_missing" not in out.getvalue() and "printf" not in out.getvalue()
+    assert any(line.strip() == "ndf relay account add gmail --code -" for line in lines)
+
+
+def test_5236_5_a_code_from_the_terminal_is_read_without_echo(started, monkeypatch, capsys):
+    asked: list = []
+    monkeypatch.setattr("sys.stdin", _Tty())
+    monkeypatch.setattr(cli.cli_account.getpass, "getpass", lambda prompt, stream=None: asked.append(stream) or "test-code\n")
+    assert cli.main(["account", "add", "gmail", "--code", "-"]) == 0
+    assert started == ["test-code\n"] and asked == [cli.cli_account.sys.stderr]
+
+
+def test_5236_6_the_json_keeps_the_url_and_the_expiry_in_the_items(started, capsys, last_result):
+    cli.main(["account", "add", "gmail"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "input_missing"
+    assert got["items"] == [{"name": "gmail", "kind": "oauth", "url": URL, "expires_at": "2026-12-05T03:10:00+00:00"}]
+
+
+# ---------------------------------------------------------------- 「再登録が要る」の値は 1 か所から
+
+
+def test_the_relogin_line_and_the_skip_reason_carry_the_state_value():
+    assert account_registry.RELOGIN_STATE in launch_target.RELOGIN_LINE.format(name="main")
+    assert launch_target.SKIP_WHY["unusable"].startswith(account_registry.RELOGIN_STATE)

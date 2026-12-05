@@ -28,7 +28,7 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_register
+from ndf.domains.relay import account_dir, account_register
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
@@ -36,6 +36,9 @@ POLL_INTERVAL = 0.1  # 締め切りまで条件を見直す間隔（秒）
 PENDING_CONFIG, PENDING_FIFO, PENDING_OUT, PENDING_FILE = "config", "code.fifo", "login.out", "pending.json"
 URL_RE = re.compile(r"https://[^\s\x07\x1b\"'<>]+")
 # CSI（色など）と OSC（端末のリンク `ESC ] 8 ;; URL BEL 表示 ESC ] 8 ;; BEL` など）を落とす。OSC を残すとリンクの URL と表示の URL が BEL でつながって 1 本に読まれる
+# 子の `claude auth login` がブラウザを開くコマンド（`BROWSER`）。何もしないコマンドにし、登録の経路を `--code` の 1 つにする。
+# 開くと、localhost へ戻る認可で子が認可コードを待たずにログインを終え、登録されないまま残る（#5236）
+NO_BROWSER = "/usr/bin/true"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
@@ -81,6 +84,7 @@ def auth_env(environ: Mapping[str, str], config_dir: Path) -> dict[str, str]:
     drop = (*facts.ids("env", child="account-drop"), "NDF_CLAUDE_ACCOUNT", identity.env_name("relay-dir"))
     env = {k: v for k, v in environ.items() if k not in drop}
     env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    env["BROWSER"] = NO_BROWSER
     return env
 
 
@@ -127,15 +131,29 @@ def owner_of(store: Path, email: str, org_id: str, other_than: str) -> Optional[
     return None
 
 
-def check_name(store: Path, name: str) -> None:
+def _login_ended(store: Path, name: str, now: float) -> bool:
+    """登録済みの認証ファイルが、リフレッシュトークンで更新できない形か（`account_dir.refresh_dead`。#5238）。読めなければ偽。"""
+    try:
+        cred = json.loads((reg.account_dir(store, name) / reg.CRED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない認証ファイルはログインが切れたと決めない（登録済みとして止める）
+        return False
+    oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+    return isinstance(oauth, dict) and account_dir.refresh_dead(oauth, now)
+
+
+def check_name(store: Path, name: str, now: float) -> None:
+    """登録できる名前か。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。"""
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
     if sys.platform == "darwin":
         raise LoginError("precondition", "macOS では登録できない（claude が資格情報を Keychain に置き、.credentials.json を書かない）")
     old = reg.load(store, name)
-    if old is not None and not old.needs_relogin:
-        raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
+    if old is not None and not old.needs_relogin and not _login_ended(store, name, now):
+        raise LoginError(
+            "refused",
+            f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
+        )
 
 
 def pending_dir(store: Path, name: str) -> Path:
@@ -319,7 +337,11 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
         try:
             fd = os.open(pending_dir(store, name) / PENDING_FIFO, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as exc:
-            raise LoginError("refused", f"待機中のログインが終わっていた。ndf relay account add {name} からやり直す") from exc
+            raise LoginError(
+                "refused",
+                f"待機中のログイン（claude auth login）が認可コードを受ける前に終わっていた（ブラウザの認可で終わったか、止められた）。"
+                f"登録していない。ndf relay account add {name} を --code なしで打ち直し、出た URL で認可したコードを --code で渡す",
+            ) from exc
         try:
             os.write(fd, (code + "\n").encode())
         finally:
@@ -340,7 +362,7 @@ def add(
     """
     now = time.time() if now is None else now
     sweep_pending(store, now)
-    check_name(store, name)
+    check_name(store, name, now)
     if code is None:
         reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
         return _start(store, name, environ, now)

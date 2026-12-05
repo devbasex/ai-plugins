@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from ndf.adapters import claude_usage
-from ndf.domains.relay import account_fresh, accounts, cli, cli_account
+from ndf.domains.relay import account_fresh, accounts, cli, cli_account, launch_target
 from ndf.domains.relay import account_registry as reg
 
 NOW = 1_795_000_000.0
@@ -211,13 +211,13 @@ def test_c3_an_ended_login_is_listed_as_relogin_with_the_fix_while_a_429_stays_t
     got = _list(capsys, last_result)
     by = _by(got)
     ended, busy = by["ended"], by["busy"]
-    assert ended["state"] == "再登録が要る" and ended["fetched_at"] is None
+    assert ended["state"] == reg.RELOGIN_STATE and ended["fetched_at"] is None
     assert ended["percent"] is None and ended["five_hour"] is None and ended["seven_day"] is None
     assert busy["state"] == "使用率を取れなかった（http-429）" and busy["percent"] is None
     assert api.gets == ["tok-busy"]  # 空のトークンは送らない
     assert reg.load(world["store"], "ended").needs_relogin is True
     assert reg.load(world["store"], "busy").needs_relogin is False
-    assert got["warnings"] == ["ndf-relay: アカウント ended は再登録が要る。ndf relay account add ended で登録し直す"]
+    assert got["warnings"] == [launch_target.RELOGIN_LINE.format(name="ended")]
 
 
 def test_c3_an_empty_access_token_with_a_usable_refresh_token_stays_temporary(world, monkeypatch, capsys, last_result):
@@ -249,8 +249,8 @@ def test_a_registration_that_needs_relogin_keeps_the_relogin_state_and_the_code(
     _install(monkeypatch, _Api({"tok-work1": (401, {})}), _Clock(NOW + 1), _Clock(985.0))
     got = _list(capsys, last_result)
     row = _by(got)["work1"]
-    assert row["state"] == "再登録が要る" and row["error"] is not None and row["five_hour"] is None
-    assert got["warnings"] == ["ndf-relay: アカウント work1 は再登録が要る。ndf relay account add work1 で登録し直す"]
+    assert row["state"] == reg.RELOGIN_STATE and row["error"] is not None and row["five_hour"] is None
+    assert got["warnings"] == [launch_target.RELOGIN_LINE.format(name="work1")]
 
 
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたいで更新が拒まれた行
@@ -297,7 +297,7 @@ def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relog
     _install(monkeypatch, _Api(token=(400, {}), on_post=lambda: posted.append(True)), clock, mono, _deferred(mono))
     row = _by(_list(capsys, last_result))["work1"]
     assert posted and waited == [(1001.0, False)]  # 締切の後に、記録の前の保存待ちに入った
-    assert row["error"] == "timeout" and row["state"] == "再登録が要る"
+    assert row["error"] == "timeout" and row["state"] == reg.RELOGIN_STATE
     assert row["percent"] is None and reg.load(world["store"], "work1").needs_relogin is True
 
 
@@ -437,9 +437,9 @@ def test_rows_state_follows_the_fetch_result(world):
     assert by["limited"]["state"] == "上限"
     assert by["norow"]["state"] == "残量不明" and by["norow"]["fetched_at"] == "2026-11-18T11:06:40.000000+00:00"
     assert by["failed"]["state"] == "使用率を取れなかった（429）" and by["failed"]["percent"] is None
-    assert by["relogin"]["state"] == "再登録が要る" and by["relogin"]["error"] == "401"
-    assert by["late"]["state"] == "再登録が要る" and by["late"]["error"] == "timeout"
-    assert by["marked"]["state"] == "再登録が要る"
+    assert by["relogin"]["state"] == reg.RELOGIN_STATE and by["relogin"]["error"] == "401"
+    assert by["late"]["state"] == reg.RELOGIN_STATE and by["late"]["error"] == "timeout"
+    assert by["marked"]["state"] == reg.RELOGIN_STATE
     assert by["gone"]["state"] == "残量不明" and "fetched_at" not in by["gone"]  # 結果の無い名前は何も足さない
 
 
