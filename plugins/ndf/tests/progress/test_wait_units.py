@@ -127,7 +127,7 @@ def test_a_stop_already_returned_does_not_end_the_next_wait(repo, st, capsys, mo
     epoch = _after_last_event(st, tid, 60)
     _stopped(_round(st, tid, STOPPED_UNIT, "k-stop"), "k-stop", "resolved", "incomplete", epoch)
     with store.run_lock(st, tid):
-        got = _wait(monkeypatch, epoch + 30, st, tid, 0, after=epoch)
+        got = _wait(monkeypatch, epoch + 30, st, tid, units_wait.WaitFor(0, epoch))
     assert got["cause"]["kind"] == "wait_timeout" and got["next"] == _wait_after(tid, epoch)
 
 

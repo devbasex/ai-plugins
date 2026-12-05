@@ -37,6 +37,7 @@ def test_subcommands_keep_their_order():
         "gathered",
         "next",
         "wait",
+        "resume",
         "resync",
         "reread",
         "move-requirements",
