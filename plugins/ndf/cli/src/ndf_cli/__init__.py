@@ -521,15 +521,48 @@ def _features_plugins(tables: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | 
 # 管理要件で機能を固定する表の名前。Codex 0.173.0 は旧名 `feature_requirements` も同じ表として読む
 _FEATURE_TABLES = ("features", "feature_requirements")
 UNDECIDED = object()  # 管理要件の機能の固定を解釈できない（Codex は要件の読み込みで失敗する）
+# Codex 0.173.0 の機能要件で、真偽値のほかに設定の表も受け付ける機能と、その表の項目が取れる値
+_FEATURE_CONFIGS: dict[str, dict[str, Callable[[Any], bool]]] = {
+    "runtime_agent_instances": {
+        "enabled": lambda value: isinstance(value, bool),
+        "mode": lambda value: value in ("dual_header", "assertion_only"),
+    },
+}
+
+
+def _feature_value_ok(name: str, value: Any) -> bool:
+    if isinstance(value, bool):
+        return True
+    fields = _FEATURE_CONFIGS.get(name)
+    return fields is not None and isinstance(value, dict) and all(key in fields and fields[key](item) for key, item in value.items())
 
 
 def _feature_table(requirement: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """管理要件の機能を固定する表（無ければ空の表）。Codex 0.173.0 が受け付けない形（新旧の名前が両方ある・表でない・値が真偽値でない）なら None。"""
+    """管理要件の機能を固定する表（無ければ空の表）。
+
+    Codex 0.173.0 が受け付けない形（新旧の名前が両方ある・表でない・値が真偽値でも `_FEATURE_CONFIGS` の表でもない）なら None。
+    """
     tables = [requirement[name] for name in _FEATURE_TABLES if name in requirement]
     if len(tables) > 1 or any(not isinstance(table, dict) for table in tables):
         return None
     table = tables[0] if tables else {}
-    return table if all(isinstance(value, bool) for value in table.values()) else None
+    return table if all(_feature_value_ok(name, value) for name, value in table.items()) else None
+
+
+_MARKETPLACE_KEYS = ("restrict_to_allowed_sources", "allowed_sources")
+
+
+def _restricts_sources(requirement: Mapping[str, Any]) -> bool | None:
+    """管理要件が取得元を制限するか。Codex 0.173.0 が受け付けない `[marketplaces]` の形なら None。"""
+    if "marketplaces" not in requirement:
+        return False
+    marketplaces = requirement["marketplaces"]
+    if not isinstance(marketplaces, dict) or any(key not in _MARKETPLACE_KEYS for key in marketplaces):
+        return None
+    restrict = marketplaces.get("restrict_to_allowed_sources", False)
+    if not isinstance(restrict, bool) or not isinstance(marketplaces.get("allowed_sources", {}), dict):
+        return None
+    return restrict
 
 
 def _required_plugins(requirements: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | None:
@@ -554,8 +587,10 @@ def codex_blocker(managed: CodexManaged) -> str | None:
     if pinned is not None and pinned[1] is not True:
         return "解釈できない管理要件の features" if pinned[1] is UNDECIDED else "管理要件の features.plugins"
     for requirement in managed.requirements:
-        marketplaces = requirement.get("marketplaces")
-        if isinstance(marketplaces, dict) and marketplaces.get("restrict_to_allowed_sources") not in (None, False):
+        restricts = _restricts_sources(requirement)
+        if restricts is None:
+            return "解釈できない管理要件の marketplaces"
+        if restricts:
             return "管理要件の marketplaces"
     return None
 

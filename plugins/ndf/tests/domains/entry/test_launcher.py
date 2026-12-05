@@ -654,6 +654,13 @@ def codex_world(tmp: Path, project: Path) -> Path:
         ("[feature_requirements]\nplugins = true\n", True),
         ("[features]\nplugins = true\n[feature_requirements]\nplugins = true\n", False),  # 新旧の両方は Codex が受け付けない
         ("features = 1\n", False),
+        # runtime_agent_instances だけは Codex が設定の表も受け付ける
+        ('[features]\nplugins = true\n[features.runtime_agent_instances]\nenabled = true\nmode = "assertion_only"\n', True),
+        ('[features]\nplugins = true\n[features.runtime_agent_instances]\nmode = "other"\n', False),
+        ("[features]\nplugins = true\n[features.other]\nenabled = true\n", False),
+        ("[marketplaces]\nrestrict_to_allowed_sources = 0\n", False),  # 取得元の制限を解釈できなければ止める
+        ("[marketplaces]\nrestrict_to_allowed_sources = false\n", True),
+        ("[marketplaces]\nunknown = true\n", False),
     ],
 )
 def test_codex_requirements(ndf_cli, world, body, allowed):
