@@ -147,6 +147,8 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
+    # `entry_at` の項目が、この要求の前からキューにあったか（偽ならこの要求が入れた項目。外すときの根拠が違う）
+    queued_before: bool = False
 
 
 class FileAt(NamedTuple):
@@ -189,6 +191,11 @@ class Dequeued(NamedTuple):
     entry_at: Optional[str] = None
     cause: Optional[str] = None
     retry_after: Optional[float] = None
+
+
+def queued_in(node: Any) -> bool:
+    """PR の節点が、今マージキューに入っていると読めるか（`isInMergeQueue` が真。読めなければ偽）。"""
+    return isinstance(node, dict) and node.get("isInMergeQueue") is True
 
 
 def entry_of(node: Any) -> Optional[str]:
@@ -257,8 +264,14 @@ def queue_merge_method(queue: Any) -> Optional[str]:
 
 
 def preflight(pull: PullFacts, number: int, expect_head: Optional[str], expect_base: Optional[str] = None) -> Optional[MergeOutcome]:
-    """マージの要求を送らずに返す結果（マージ済み・HEAD かマージ先の食い違い・決めていない残リスク）。送ってよければ None。"""
+    """マージの要求を送らずに返す結果（マージ済み・HEAD かマージ先の食い違い・決めていない残リスク）。送ってよければ None。
+    マージ先 `expect_base` を決めた呼び手（`merge_onto`）には、マージ済みの PR も、マージ先と HEAD が決めたものと同じときだけ
+    マージ済みと返す（別のブランチか別の HEAD のマージを、決めたマージの完了としない）。"""
     if pull.merged:
+        moved = expect_head is not None and not git.sha_matches(expect_head, pull.head_sha)
+        if expect_base is not None and (pull.base_ref != expect_base or moved):
+            detail = f"#{number} は {pull.base_ref} へ HEAD {pull.head_sha[:12]} でマージ済みで、決めたマージ先 {expect_base}・HEAD {expect_head} のマージでない"
+            return MergeOutcome(False, "refused", detail, pull.head_sha)
         return MergeOutcome(True, None, f"#{number} は既にマージ済み", pull.head_sha, pull.merge_sha)
     if expect_head and not git.sha_matches(expect_head, pull.head_sha):
         return MergeOutcome(False, "refused", f"#{number} の HEAD が {expect_head} でない（今は {pull.head_sha}）", pull.head_sha)
@@ -363,6 +376,21 @@ class MergeRoute:
     jump: bool = False
     # 真なら `send` を打たず、キューへの追加だけを送る（`GitHub.merge` の `queue_only`。#4795）
     queue_only: bool = False
+    # 決めたマージ先（`merge_onto`。マージ先が違えば送らない）と、呼び手が読んだ PR（あれば最初の読み直しをやめる）
+    base: Optional[str] = None
+    held: Optional["Pull"] = None
+
+
+class Onto(NamedTuple):
+    """`GitHub.merge_onto` の送り方。マージ先 `base` へ、HEAD `expect_head` のまま方式 `method` で入れる。`jump` はキューの
+    先頭へ、`queue_only` はキューへの追加だけを送る。`pull` は呼び手が読んだ PR（あれば最初の読み直しをやめる）。"""
+
+    base: str
+    expect_head: str
+    method: str
+    jump: bool = False
+    queue_only: bool = False
+    pull: Optional["Pull"] = None
 
 
 def refused_by_graphql(exc: Failure) -> bool:

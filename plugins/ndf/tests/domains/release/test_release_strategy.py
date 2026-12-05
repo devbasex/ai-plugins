@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import Authored
+from ndf.adapters.github import Authored, MergeOutcome
 from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
@@ -610,19 +610,24 @@ def test_a_queued_pr_whose_base_moved_while_waiting_leaves_the_queue() -> None:
     """キューへ入れた後にマージ先が変わった PR は、キューの待ちが読み直した PR で見つけてキューから外す（要求を足さない）。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
     lander = land.Lander(hub, strategy("plugin"), 60.0)
-    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
     assert not done.merged and done.kind == "refused" and hub.dequeued == [9] and "マージキューから外した" in done.detail
 
 
-ENTRY = "2026-12-05T00:00:00Z"
+ENTRY, OTHER_ENTRY = "2026-12-05T00:00:00Z", "2026-12-05T00:09:00Z"
+
+
+def _queued(entry_at: str | None, before: bool = False) -> MergeOutcome:
+    """キューへの追加の結果（`GitHub.merge_onto` の `ci_pending`）。`before` はこの実行の前からキューにあった項目。"""
+    return MergeOutcome(False, github_merge.MERGE_QUEUE_PENDING, "キューへ入れた", H2, entry_at=entry_at, queued_before=before)
 
 
 def test_a_queued_pr_is_not_dequeued_when_its_entry_is_unknown() -> None:
     """入れた項目の追加時刻が分からなければ、PR の番号だけでキューから外さず、残っている見込みと確かめ方を返す。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
     lander = land.Lander(hub, strategy("plugin"), 60.0)
-    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, None)
-    assert done.kind == "refused" and hub.dequeued == [] and "外していない" in done.detail and "gh pr view 9" in done.detail
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(None))
+    assert done.kind == "refused" and hub.dequeued == [] and "外していない" in done.detail and "PR の画面" in done.detail
 
 
 def test_a_failed_dequeue_is_not_reported_as_removed() -> None:
@@ -630,7 +635,7 @@ def test_a_failed_dequeue_is_not_reported_as_removed() -> None:
     failed = Dequeued(github_merge.DEQUEUE_FAILED, cause=github_merge.PERMISSION)
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9}, dequeue_result=failed)
     lander = land.Lander(hub, strategy("plugin"), 60.0)
-    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
     assert done.kind == "refused" and "外せなかった" in done.detail and "マージキューから外した" not in done.detail
 
 
@@ -638,5 +643,37 @@ def test_a_pr_merged_into_another_branch_is_not_reported_as_landed() -> None:
     """キューの待ちでマージ済みと読んだ PR も、マージ先が決めたマージ先でなければ、マージの完了と報告しない。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")._replace(merged=True)})
     lander = land.Lander(hub, strategy("plugin"), 60.0)
-    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, ENTRY)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
     assert not done.merged and done.kind == "refused" and "feature" in done.detail
+
+
+def test_a_pr_merged_at_another_head_is_not_reported_as_landed() -> None:
+    """キューの待ちでマージ済みと読んだ PR も、HEAD が承認した HEAD でなければ、承認したマージの完了と記録しない。"""
+    hub = FakeHub()
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H1, base=lander.base, ref="main")._replace(merged=True)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert not done.merged and done.kind == "refused" and H1[:12] in done.detail
+
+
+@pytest.mark.parametrize(("before", "holds", "removed"), [(True, True, False), (True, False, True), (False, True, True)])
+def test_an_entry_queued_before_this_run_is_kept_while_the_current_approval_holds(monkeypatch, before, holds, removed) -> None:
+    """承認の失効で止めても、この実行の前からキューにあった項目は、今の承認が同じ HEAD を承認していれば外さない。
+    この実行が入れた項目と、今の承認も失効した項目は外す。"""
+    hub = FakeHub(queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H2, base=lander.base, ref="main")
+    monkeypatch.setattr(land.Lander, "_queued_refusal", lambda self, p, now: land.Landed(False, "refused", "承認が失効した"))
+    monkeypatch.setattr(land.Lander, "_current_approval_holds", lambda self, p: holds)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY, before))
+    assert done.kind == "refused" and (hub.dequeued == [9]) is removed
+    assert (land.KEPT_BY_CURRENT in done.detail) is not removed
+
+
+def test_a_dequeue_that_removed_another_entry_is_reported() -> None:
+    """外す間に項目が入れ替わり、外そうとした項目と違う追加時刻の項目が外れたら、外したと報告せず、外れた項目を書く。"""
+    swapped = Dequeued(github_merge.REMOVED, None, OTHER_ENTRY)
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9}, dequeue_result=swapped)
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert done.kind == "refused" and OTHER_ENTRY in done.detail and "マージキューから外した。" not in done.detail

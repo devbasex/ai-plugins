@@ -151,7 +151,9 @@ class Fake(FakePool):
 
         return units_flow.Started(None if unit.name in self.merge_only else call, land)
 
-    def flow(self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None, on_halt=None) -> units_flow.Flowed:
+    def flow(
+        self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None, on_halt=None, gate=(lambda: None, lambda: None)
+    ) -> units_flow.Flowed:
         def failed(unit, exc):
             self.log.append(("fail", unit.name))
             if isinstance(exc, UnitsStopped):
@@ -161,7 +163,7 @@ class Fake(FakePool):
         order = units_flow.Order(self.units, frozenset(unit_key(3, m) for m in merged), chained=chained)
         ops = units_flow.Ops(self.start, failed, lambda got: got == "usage_limit")
         if resumed is not None:
-            ops = ops._replace(resumed=resumed, resume_poll=1.0, on_halt=on_halt or (lambda: None))
+            ops = ops._replace(resumed=resumed, resume_poll=1.0, on_halt=on_halt or (lambda: None), closing=gate[0], reopening=gate[1])
         return units_flow.flow(order, ops, limit, self.workers())
 
     def at(self, kind: str, name: str) -> int:
@@ -248,6 +250,25 @@ def test_a_resumed_unit_starts_again_in_a_free_slot_while_others_run():
     assert fake.now == 1.0  # リクエストを読む間隔だけ待った
     assert fake.names("start") == ["A", "B", "A", "C"] and fake.names("merge") == ["B", "A", "C"]
     assert not got.failures and not got.waiting
+
+
+def test_a_resume_asked_as_the_last_unit_stops_is_taken_before_the_stage_ends():
+    # 待つものが無くなったら、再開の受け付けを閉じてから残ったリクエストを 1 回読み、受けた単位を始め直して流し続ける（#5230）
+    fake = Fake([_unit("A")], ["A"], stops={"A": "test_failed"})
+    events: list[str] = []
+
+    def resumed(keys):
+        events.append("take")
+        if "close" not in events:
+            return []  # 受け付けを閉じる前の読み取りでは、まだリクエストが無い
+        fake.stops.pop("A", None)
+        return list(keys)
+
+    got = fake.flow(resumed=resumed, gate=(lambda: events.append("close"), lambda: events.append("reopen")))
+
+    assert events[:4] == ["take", "close", "take", "reopen"] and events[-1] == "close"
+    assert fake.names("start") == ["A", "A"] and fake.names("merge") == ["A"]
+    assert not got.failures
 
 
 def test_a_unit_stopped_by_an_infrastructure_wait_can_be_resumed():

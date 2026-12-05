@@ -902,8 +902,10 @@ class Recorded(NamedTuple):
     recorded: bool
 
 
-def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str]) -> Recorded:
-    """外す意図を記録してから PR をキューから外し（`hub.dequeue`）、外した結果を記録する。
+def dequeue_recorded(
+    hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str], keep: Optional[Callable[[str, str], bool]] = None
+) -> Recorded:
+    """外す意図を記録してから PR をキューから外し（`hub.dequeue`。`keep` はそのまま渡す）、外した結果を記録する。
 
     意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
     書かない。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
@@ -912,7 +914,7 @@ def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: O
         intent = publisher.comment(number, render_intent(entry_at, basis, why)).comment_id
     except GitHubError:  # 意図の記録を書けなくても、外す変更は送る
         intent = 0
-    got = hub.dequeue(number, entry_at)
+    got = hub.dequeue(number, entry_at) if keep is None else hub.dequeue(number, entry_at, keep)
     if intent > 0:
         try:
             publisher.comment(number, render_result(intent, got.result, got.entry_at))

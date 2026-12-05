@@ -1,15 +1,20 @@
-"""`land`（`ndf release-steps merge`）のマージの送り方（`How`）と結果（`Landed`）、戻す PR の GitHub の失敗の分け方（`sync_stop`）。
+"""`land`（`ndf release-steps merge`）のマージの送り方（`How`）と結果（`Landed`）、戻す PR の GitHub の失敗の分け方（`sync_stop`）、
+チェックの見張りの止まり（`stalled`）とキューの待ちの結果（`queue_landed`・`dequeue_note`）。
 
-`land` が 1000 行の上限を超えないよう分けた。`land` はここの `How`・`Landed` を同じ名前で出し直す。
+`land` が 1000 行の上限を超えないよう分けた。`land` はここの `How`・`Landed`・`REAPPROVE` を同じ名前で出し直す。
 """
 
 from __future__ import annotations
 
 from typing import NamedTuple
 
-from ndf.adapters import github_merge, github_queue
+from ndf.adapters import ci, github_merge, github_queue
 from ndf.adapters.github import GitHubError, Pull
 from ndf.adapters.github_merge import Dequeued
+
+
+# 承認が失効したときに利用者へ求めること
+REAPPROVE = "承認を取り直してください"
 
 
 class How(NamedTuple):
@@ -59,23 +64,42 @@ def sync_stop(number: int, exc: GitHubError) -> Landed:
 
 
 def queue_landed(pull: Pull, now: Pull) -> Landed:
-    """キューの待ちで、マージ済みと読んだ PR `now` の結果。マージ先が入れた PR `pull` のマージ先でなければ、決めたマージ先へは
-    入っていないので `refused` で止める（別のブランチへのマージを、決めたマージ先への完了と報告しない）。"""
+    """キューの待ちで、マージ済みと読んだ PR `now` の結果。マージ先か HEAD が入れた PR `pull`（承認した HEAD）のものでなければ、
+    承認したマージは済んでいないので `refused` で止める（別のブランチか別の HEAD のマージを、承認したマージの完了と記録しない）。"""
     if now.base_ref != pull.base_ref:
         detail = f"#{pull.number} はマージキューの待ちの間に {pull.base_ref} でなく {now.base_ref} へマージされた。{pull.base_ref} へは入っていない"
+        return Landed(False, "refused", detail)
+    if now.head_sha.lower() != pull.head_sha.lower():
+        detail = (
+            f"#{pull.number} はマージキューの待ちの間に、承認した HEAD {pull.head_sha[:12]} でなく {now.head_sha[:12]} でマージされた。"
+            "承認した HEAD のマージとしては記録しない"
+        )
         return Landed(False, "refused", detail)
     return Landed(True, None, f"#{pull.number} をマージキューがマージした")
 
 
-def dequeue_note(number: int, got: Dequeued | None) -> str:
-    """キューから外した結果 `got`（`GitHub.dequeue`）を報告の文にする。入れた項目の追加時刻が分からず外さなかった
+# キューに残っているかを利用者が確かめる手順（GitHub CLI の `gh pr view --json` はキューの状態の欄を持たない）
+CHECK_QUEUE = "GitHub の PR の画面で、マージキューに入っているかとマージ先を確かめ、残っていれば同じ画面でキューから外す"
+# 既にキューにあった項目を、今の承認が裏付けるので外さなかったとき
+KEPT_BY_CURRENT = (
+    "キューの項目はこの実行より前から入っていて、今の承認が同じ HEAD を承認しているので外していない（その承認で動く実行がマージを進める）"
+)
+
+
+def dequeue_note(number: int, got: Dequeued | None, entry_at: str | None = None, recorded: bool = False) -> str:
+    """キューから外した結果 `got`（`GitHub.dequeue`）を報告の文にする。外そうとした項目の追加時刻 `entry_at` と、実際に外れた
+    項目の追加時刻が違えば、別の項目を外したと書く（`recorded` なら、外した記録を PR のコメントに書けた）。入れた項目の追加時刻が分からず外さなかった
     （`got` が None）ときと、外せなかったときは、キューに残っている見込みと確かめ方を書く（外せたと報告しない）。"""
-    check = f"`gh pr view {number} --json isInMergeQueue,baseRefName` で確かめ、残っていれば GitHub の PR の画面でキューから外す"
     if got is None:
-        return (
-            f"入れた項目を特定できない（追加時刻が分からない）ので、マージキューから外していない。キューに残っている見込みがある。{check}"
-        )
+        return f"入れた項目を特定できない（追加時刻が分からない）ので、マージキューから外していない。キューに残っている見込みがある。{CHECK_QUEUE}"
     if got.result == github_merge.REMOVED:
+        if entry_at is not None and got.entry_at != entry_at:
+            removed = got.entry_at if got.entry_at is not None else "不明"
+            return (
+                f"マージキューから外す間に項目が入れ替わり、外そうとした項目（追加時刻 {entry_at}）でなく、追加時刻 {removed} の項目が外れた。"
+                + (f"外した記録を PR #{number} のコメントに残した。" if recorded else "外した記録は書けなかった。")
+                + "その項目を入れた実行を打ち直してキューへ入れ直す"
+            )
         return "マージキューから外した"
     if got.result == github_merge.NOT_QUEUED:
         return "マージキューには既に無い"
@@ -83,4 +107,25 @@ def dequeue_note(number: int, got: Dequeued | None) -> str:
         return "外す前にマージされていた。マージ先とマージのコミットを確かめる"
     if got.result in (github_merge.ENTRY_CHANGED, github_merge.SUPERSEDED):
         return "キューの項目は、この実行が入れたものでない（入れ直されたか、マージ先が戻った）ので外していない"
-    return f"マージキューから外せなかった（{got.cause}）。キューに残り、そのままマージされる見込みがある。{check}"
+    return f"マージキューから外せなかった（{got.cause}）。キューに残り、そのままマージされる見込みがある。{CHECK_QUEUE}"
+
+
+def stalled(pull: Pull, stall: ci.NoChecks, sync_base: str | None, production: str) -> str | Landed:
+    """チェックの見張りが止めたときの結果。`ndf ci merge --required` と同じ順で、読み直した PR の HEAD かマージ先がチェックを読んだ PR
+    `pull` から動いていれば断り、マージされずに閉じていれば断り、どちらでもなければ見張りの種類を返す。動いたときの次の手は、
+    本番ブランチ `production` 宛ての PR は承認の取り直し、リリース後の戻す PR（`sync_base` は設定した戻し先）は打ち直し、ほかの PR は
+    動いた後の PR の確かめ。"""
+    now = stall.pull
+    if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+        moved = f"{now.head_sha[:12]}（{now.base_ref}）"
+        detail = f"#{pull.number} の HEAD かマージ先が、チェックを待つ間に {pull.head_sha[:12]}（{pull.base_ref}）から {moved} へ動いた"
+        if sync_base is not None:
+            # 本番へのマージを終えた後の、ベースブランチへ戻す PR。承認は要らない。打ち直すと設定した戻し先への PR で続ける
+            return Landed(False, "refused", f"{detail}。同じリリースの PR で merge を打ち直すと、{sync_base} へ戻す PR で続ける")
+        if pull.base_ref != production:
+            return Landed(False, "refused", f"{detail}。動いた後の PR を確かめてから merge を打ち直す")
+        return Landed(False, "refused", f"{detail}。{REAPPROVE}")
+    if now.state != "open" and not now.merged:
+        return Landed(False, "refused", f"#{pull.number} はチェックを待つ間にマージされないまま閉じた")
+    assert stall.kind is not None
+    return stall.kind

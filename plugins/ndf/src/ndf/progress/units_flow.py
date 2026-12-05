@@ -215,7 +215,8 @@ class Ops(NamedTuple):
     """単位 1 つの操作。`start` は単位を始め、`failed` は単位の例外を停止にする（分けられない例外は上げ直す）。`limited` は
     `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。
     `resumed` は渡した止まった単位のキーのうち再開を頼まれたものを返し（リクエストは消える）、`resume_poll` はそのリクエストを読む間隔の秒
-    （None なら読まない）。`on_halt` は、新しい単位を始めなくなって再開のリクエストを読まなくなったときに呼ぶ（`resume` が受けずに断る）。"""
+    （None なら読まない）。`on_halt` は、新しい単位を始めなくなって再開のリクエストを読まなくなったときに呼ぶ（`resume` が受けずに断る）。
+    `closing` は待つものが無くなったときに再開の受け付けを閉じ、`reopening` は閉じた後の最後の読み取りで単位を始め直したときに開き直す。"""
 
     start: Callable[[Unit], Started]
     failed: Callable[[Unit, Exception], UnitsStopped]
@@ -224,6 +225,8 @@ class Ops(NamedTuple):
     resumed: Callable[[Collection[str]], Collection[str]] = lambda keys: ()
     resume_poll: Optional[float] = None
     on_halt: Callable[[], None] = lambda: None
+    closing: Callable[[], None] = lambda: None
+    reopening: Callable[[], None] = lambda: None
 
 
 class Workers(NamedTuple):
@@ -361,15 +364,29 @@ class _Flow:
             if e.kind != USAGE_LIMIT and k not in self.stuck and k not in self.overdue and k not in self.expired
         ]
 
-    def resume(self, executor: Any, limit: int) -> None:
-        """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。
-        新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
+    def resume(self, executor: Any, limit: int) -> bool:
+        """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。始め直した単位が
+        あれば真。新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
         self.note_halt()
         keys = self._resumable() if self.ops.resume_poll is not None and not self.halted() else []
-        for key in self.ops.resumed(keys) if keys else ():
+        taken = list(self.ops.resumed(keys)) if keys else []
+        for key in taken:
             del self.failures[key]
             self.order.again(key)
         self.fill(executor, limit)
+        return bool(taken)
+
+    def last_call(self, executor: Any, limit: int) -> bool:
+        """待つものが無くなったときに、再開の受け付けを閉じて（`Ops.closing`）から、残ったリクエストを 1 回だけ読む。始め直した単位が
+        あれば受け付けを開き直して（`Ops.reopening`）真を返し、流し続ける。受け付けの終わりと読み取りの終わりを一体にし、閉じる前に
+        受理したリクエストを読まずに終わらない（閉じた後に書いたリクエストは `resume` が受け付けの終わりを読んで断る）。"""
+        if self.ops.resume_poll is None:
+            return False
+        self.ops.closing()
+        if not self.resume(executor, limit):
+            return False
+        self.ops.reopening()
+        return True
 
     def take_in(self, retry: bool = False) -> bool:
         """分かったマージ（`retry` なら反映待ちも）を 1 回でまとめて作業場所へ反映する。反映を試したら真。
@@ -532,7 +549,7 @@ def flow(
         more = True
         while more:
             state.fill(executor, limit)
-            more = state.take_in() or state.step(executor, limit, workers)
+            more = state.take_in() or state.step(executor, limit, workers) or state.last_call(executor, limit)
     return state.result()
 
 

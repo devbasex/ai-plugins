@@ -37,10 +37,11 @@ from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 
 # 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
 from ndf.adapters.github_limits import GitHubError as GitHubError
-from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, FileAt, MergeExpect, MergeOutcome
+from ndf.adapters.github_merge import FileAt, MergeExpect, MergeOutcome
 
 # 呼び手（`ndf.domains.release.land`・`publish`・`ci_cli`）が github から読む、github_merge の名前
 from ndf.adapters.github_merge import MERGE_COMMIT as MERGE_COMMIT
+from ndf.adapters.github_merge import MERGE_QUEUE_PENDING as MERGE_QUEUE_PENDING
 from ndf.adapters.github_merge import landed as landed
 
 # `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
@@ -839,23 +840,21 @@ class GitHub:
         route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
         return self._merge_with(number, expect_head, method, route, expect)
 
-    def merge_onto(
-        self, base: str, number: int, *, expect_head: str, method: str, jump: bool, queue_only: bool, pull: Optional[Pull] = None
-    ) -> MergeOutcome:
-        """`merge`（`queue_only` なら `enqueue`）と同じ手順で、方式を必須にして送る。PR のマージ先が `base` でなければ送らずに断る
-        （`release-steps merge` が、承認した PR と戻す PR を、決めたマージ先へだけ入れる）。
-
-        REST のマージは、書き込みの順番を取った後・送る直前に PR を読み直して照らす（`github_queue.send_guarded`）。その読み取りが
-        送る前の確認を兼ねるので、呼び手が読んだ PR `pull` を渡せば先に読み直さない。キューへの追加は、キューの状態の問い合わせが
-        読むマージ先で照らす（入れた後のマージ先は、呼び手のキューの待ちが読み直して確かめる）。"""
+    def merge_onto(self, number: int, onto: github_merge.Onto) -> MergeOutcome:
+        """`merge`（`onto.queue_only` なら `enqueue`）と同じ手順で、方式を必須にして送る。PR のマージ先が `onto.base` でなければ
+        送らずに断る（`release-steps merge` が、承認した PR と戻す PR を、決めたマージ先へだけ入れる）。REST のマージとキューへの
+        追加は、書き込みの順番を取った後・送る直前に PR を読み直して照らす（`github_queue.send_guarded`）。"""
         refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
+        base, head = onto.base, onto.expect_head
 
         def send(n: int, held: Pull, chosen: str) -> str:
-            return github_queue.send_guarded(self, n, base, expect_head, lambda hub: hub._send_rest_merge(n, held, chosen))
+            merged = github_queue.merged_onto(self, n, base, head)
+            return github_queue.send_guarded(self, n, base, head, lambda hub: hub._send_rest_merge(n, held, chosen), merged)
 
-        route = github_merge.MergeRoute(send, refused, "", True, jump, queue_only)
+        held = None if onto.queue_only else onto.pull
+        route = github_merge.MergeRoute(send, refused, "", True, onto.jump, onto.queue_only, base, held)
         try:
-            return self._merge_with(number, expect_head, method, route, expect_base=base, pull=None if queue_only else pull)
+            return self._merge_with(number, head, onto.method, route)
         except github_merge.NotSent as stopped:
             return stopped.outcome
 
@@ -895,15 +894,13 @@ class GitHub:
         method: Optional[str],
         route: "github_merge.MergeRoute",
         expect: Optional[MergeExpect] = None,
-        expect_base: Optional[str] = None,
-        pull: Optional[Pull] = None,
     ) -> MergeOutcome:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
-        `expect` があれば最初の読み直しをやめ、方式の問い合わせの後・送る直前に照らす。`pull`（`merge_onto` の呼び手が読んだ PR）が
-        あれば最初の読み直しをやめる（送る直前の照らし合わせが読み直す）。"""
+        `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
         # PR を照らすだけで終わる経路（マージ済み・HEAD かマージ先の食い違い）では方式を読まない
-        pull = expect.pull if expect is not None else pull if pull is not None else self.pull(number)
+        expect_base = route.base
+        pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
         early = github_merge.preflight(pull, number, expect_head, expect_base)
         if early is not None:
             return early
@@ -945,34 +942,8 @@ class GitHub:
         expect: Optional[MergeExpect] = None,
         expect_base: Optional[str] = None,
     ) -> Optional[MergeOutcome]:
-        """基底がマージキューを持てば PR を HEAD のままキューへ入れ、待ち（`ci_pending`）を返す。持たなければ None。
-
-        直接のマージを 405 で断られたときだけ読む（キューの無い基底の要求の回数を増やさない）。既にキューにあれば入れ直さない。
-        `method`（方式を必須とする呼び手だけが渡す）を指定したときは、キューのマージの方式が同じでなければ
-        （読めないときも）キューへ入れずに断る（キューは自分の方式でマージし、merge commit を求めた呼び手の祖先の関係が壊れる）。
-        `jump` は先頭へ入れる（版上げの PR。後ろへ並ぶと先に並んだ変更が承認の外で入る。#3672 の決定 18）。
-        要求には読んだHEAD（`expectedHeadOid`）を添え、承認の後にHEADが動いていれば GitHub が断る。
-        `expect` があれば、キューの状態の問い合わせで照らしてから入れ、入れた後に PR を読み直してマージ先が変わっていれば外す。
-        `expect_base`（`merge_onto` の決めたマージ先）があれば、キューの状態の問い合わせで読んだマージ先と照らし、違えば入れずに断る。"""
-        repo = self._queue_state(pull, expect)
-        node = repo["pullRequest"]
-        if not isinstance(node, dict) or not node["isMergeQueueEnabled"]:
-            return None
-        stop = self._verify_before_send(pull.number, repo, expect) if expect is not None else None
-        now_base = text_of(node.get("baseRefName"))
-        if stop is None and expect_base is not None and now_base != expect_base:
-            detail = f"#{pull.number} のマージ先がキューへ入れる前に {expect_base} から {now_base} へ変わった。入れずに止める"
-            stop = MergeOutcome(False, "refused", detail, pull.head_sha)
-        if stop is None and method is not None:
-            stop = github_merge.queue_method_refusal(pull, method, github_merge.queue_merge_method(repo.get("mergeQueue")))
-        entry_at = github_merge.entry_of(node)
-        if stop is None and not node["isInMergeQueue"]:
-            stop = expect.before_enqueue() if expect is not None and expect.before_enqueue is not None else None
-            stop, entry_at = github_queue.put_in_queue(self, pull, node["id"], jump, expect) if stop is None else (stop, None)
-        if stop is not None:
-            return stop
-        detail = f"#{pull.number} をマージキューへ入れた（マージキューの待ち）"
-        return MergeOutcome(False, MERGE_QUEUE_PENDING, detail, pull.head_sha, entry_at=entry_at)
+        """直接のマージを 405 で断られたときだけ読む、キューへの追加（`github_queue.enqueue`。キューの無い基底は None）。"""
+        return github_queue.enqueue(self, pull, method, jump, expect, expect_base)
 
     def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> dict[str, Any]:
         """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。"""
@@ -987,7 +958,7 @@ class GitHub:
         外さずにそれを呼ぶ（項目の承認と追加時刻を確かめて外す）。"""
         stop = github_merge.verify(number, github_merge.verified_of(repo), expect, self.repo)
         node = repo.get("pullRequest")
-        if stop is not None and isinstance(node, dict) and node.get("isInMergeQueue") is True:
+        if stop is not None and github_merge.queued_in(node):
             if expect.release is not None:  # 別の承認で入った項目を PR の ID だけで外さない（承認と追加時刻を呼び手が確かめる。#5099）
                 expect.release(github_merge.entry_of(node))
             else:

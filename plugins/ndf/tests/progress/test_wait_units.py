@@ -255,8 +255,9 @@ def _mark(st, tid: str) -> None:
     units_wait.mark_current(run.work_root(st.root, tid), _root(st, tid).parent)
 
 
-def _no_requests(unit_dir: Path) -> bool:
-    return not any(unit_dir.glob(f"{units_wait.RESUME_PREFIX}*.json"))
+def _no_requests(st, tid: str) -> bool:
+    """どの起動へのリクエストも残っていない（起動ごとの保存先の下にファイルが無い）。"""
+    return not any(p.is_file() for p in (_root(st, tid) / units_wait.RESUME_DIR).rglob("*"))
 
 
 def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT, stopped_at: float = 0.0, mark: bool = True) -> dict:
@@ -279,7 +280,7 @@ def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monk
     assert got["status"] == "ok" and got["next"] == _wait_after(tid, 5)
     # リクエストは単位の保存先に置き、動いている工程の単位を流す処理が、自分の起動と今の止まりに照らして消費する
     assert requests.take(["k"]) == ["k"]
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
     result.emit(got)
 
 
@@ -303,7 +304,7 @@ def test_a_resume_written_while_the_stage_is_relaunched_is_not_accepted(repo, st
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition" and got["next"] == _wait_after(tid, 5)
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
     assert earlier.take(["k"]) == []
 
 
@@ -325,7 +326,7 @@ def test_a_resume_after_the_stage_stops_taking_requests_is_not_accepted(repo, st
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition"
-    assert units_wait.published_launch(_root(st, tid)) is None and _no_requests(path.parent)
+    assert units_wait.published_launch(_root(st, tid)) is None and _no_requests(st, tid)
 
 
 def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st, capsys, monkeypatch):
@@ -362,7 +363,7 @@ def test_resume_is_not_accepted_until_the_relaunched_stage_takes_requests(repo, 
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))  # 打ち直した工程が目印を書き直す
     assert got["cause"]["kind"] == "precondition" and "まだ単位の再開を受け付けていない" in got["cause"]["detail"]
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
 
 
 def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, monkeypatch):
@@ -374,12 +375,70 @@ def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, mo
     _routed(path, durable.run_name("k-stop"), old + 30, "resolved", "conductor", "incomplete")
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=old)
-    assert got["cause"]["kind"] == "precondition" and _no_requests(path.parent)
+    assert got["cause"]["kind"] == "precondition" and _no_requests(st, tid)
     requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     request = json.dumps({"at": 0, "stopped_at": old, "launch": requests.launch})
-    (path.parent / units_wait.resume_file(requests.launch)).write_text(request, encoding="utf-8")
+    written = units_wait.resume_request(_root(st, tid), requests.launch, STOPPED_UNIT)
+    written.parent.mkdir(parents=True)
+    written.write_text(request, encoding="utf-8")
     assert requests.take(["k"]) == []
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
+
+
+def _requested(st, tid: str, requests: units_wait.Requests, stopped_at: float) -> Path:
+    """起動 `requests` への、止まった単位の再開のリクエストを置く（`resume` が書くものと同じ形）。"""
+    path = units_wait.resume_request(_root(st, tid), requests.launch, STOPPED_UNIT)
+    units_wait.units_flow.write_round_record(path.parent, path.name, json.dumps({"stopped_at": stopped_at, "launch": requests.launch}))
+    return path
+
+
+def test_closing_removes_the_requests_of_the_launch_unless_it_stopped_resuming(repo, st, capsys, monkeypatch):
+    # 受け付けを終えると、その起動のリクエストの保存先を消す。単位を始め直さなくなった後（利用上限など）は、受けたまま読まなかった
+    # リクエストを残し、次の起動へ引き継ぐ（次の起動が止まった単位を始め、保存先を消す）
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    done = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    done.open()
+    _requested(st, tid, done, _stopped_at(path))
+    done.close()
+    assert _no_requests(st, tid) and units_wait.published_launch(_root(st, tid)) is None
+    halted = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    halted.open()
+    kept = _requested(st, tid, halted, _stopped_at(path))
+    halted.halt()
+    halted.close()
+    assert kept.is_file()
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).open()
+    assert _no_requests(st, tid) and not (_root(st, tid) / units_wait.RESUME_DIR / halted.launch).exists()
+
+
+def test_a_launch_that_ended_without_closing_is_cleaned_by_the_next_launch(repo, st, capsys, monkeypatch):
+    # 工程が強制終了して受け付けを終えられなくても、前の起動のリクエストの保存先は次の起動が受け付けを始めるときに消す
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    killed = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    killed.open()
+    _requested(st, tid, killed, _stopped_at(path))
+    later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    later.open()
+    assert _no_requests(st, tid) and units_wait.published_launch(_root(st, tid)) == later.launch
+
+
+def test_a_request_written_before_suspending_is_still_taken(repo, st, capsys, monkeypatch):
+    # 受け付けを閉じる前に書き終えたリクエストは、閉じた後の最後の読み取りが受ける（受け付けの終わりと読み取りの終わりは一体）
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    requests.open()
+    _requested(st, tid, requests, _stopped_at(path))
+    requests.suspend()
+    assert units_wait.published_launch(_root(st, tid)) is None
+    assert requests.take(["k"]) == ["k"]
+    requests.reopen()
+    assert units_wait.published_launch(_root(st, tid)) == requests.launch
 
 
 def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, capsys, monkeypatch):
@@ -392,7 +451,7 @@ def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, cap
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
     assert got["cause"]["kind"] == "precondition" and "利用上限" in got["cause"]["detail"]
     assert got["next"] == _wait_after(tid, 5)
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
 
 
 def test_a_usage_limit_stop_left_from_an_earlier_run_does_not_refuse_resume(repo, st, capsys, monkeypatch):
@@ -438,7 +497,7 @@ def test_resume_without_a_running_stage_points_to_the_stage_retry(repo, st, caps
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     got = _resume(monkeypatch, st, tid)
     assert got["cause"]["kind"] == "precondition" and got["next"] == result.command(run.TOOL, "next", tid)
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
 
 
 def test_resume_refuses_a_unit_that_is_not_stopped(repo, st, capsys, monkeypatch):
@@ -450,7 +509,7 @@ def test_resume_refuses_a_unit_that_is_not_stopped(repo, st, capsys, monkeypatch
         unknown = _resume(monkeypatch, st, tid, "design/no-such-unit")
     assert got["cause"]["kind"] == "precondition" and "running" in got["cause"]["detail"]
     assert unknown["cause"]["kind"] == "precondition"
-    assert _no_requests(path.parent)
+    assert _no_requests(st, tid)
 
 
 def test_a_step_whose_child_on_this_host_ended_is_not_running(repo, st, capsys, monkeypatch):

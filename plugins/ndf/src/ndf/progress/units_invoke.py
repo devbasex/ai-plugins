@@ -446,12 +446,14 @@ def _unit_ops(
     requests: units_wait.Requests,
 ) -> units_flow.Ops:
     """単位の操作。止まった単位の再開のリクエスト（`ndf progress resume`）は、この起動が受けて既存の並列のスロットで始め直す
-    （#5230）。前の起動へのリクエストは起動の名前が違うので読まない（この起動は止まった単位をすべて始める）。"""
+    （#5230）。待つものが無くなったら受け付けを閉じてから最後に 1 回読む（`units_flow._Flow.last_call`）。前の起動へのリクエストは
+    保存先が違うので読まない（この起動は止まった単位をすべて始める）。"""
 
     def start(unit: Unit) -> units_flow.Started:
         return _start_unit(ctx, unit, branches[units_flow.key_of(unit)], ports, watching.read)
 
-    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, units_wait.poll_seconds(), requests.halt)
+    poll = units_wait.poll_seconds()
+    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, poll, requests.halt, requests.suspend, requests.reopen)
 
 
 def _to_take_in(

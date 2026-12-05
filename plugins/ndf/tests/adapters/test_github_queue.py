@@ -278,8 +278,39 @@ def test_a_merge_with_an_unknown_result_that_landed_is_not_sent_again(monkeypatc
         sent.append(1)
         raise GitHubError("502", status=502)
 
-    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send) == "m1"
+    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)) == "m1"
     assert len(sent) == 1
+
+
+def test_a_merge_with_an_unknown_result_that_landed_elsewhere_is_not_reported_as_merged(monkeypatch) -> None:
+    """結果の分からないマージの後に読み直した PR が、決めたマージ先でないブランチへマージ済みなら、成功でなく断りを投げる。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    elsewhere = _open_pull(merged=True)._replace(base_ref="main")
+    hub = _Sends([_open_pull(), elsewhere])
+
+    def send(once) -> str:
+        once.send()
+        raise GitHubError("502", status=502)
+
+    with pytest.raises(github_merge.NotSent) as raised:
+        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD))
+    assert not raised.value.outcome.merged and raised.value.outcome.kind == "refused"
+
+
+def test_a_rate_limited_guard_read_is_returned_without_waiting(monkeypatch) -> None:
+    """送る直前の照らし合わせが API の上限で読めなければ、待たずに送り直さず、回復までの秒を持つ失敗をそのまま返す。"""
+    paused: list[float] = []
+    monkeypatch.setattr(github_queue, "pause", paused.append)
+    limited = GitHubError("上限", status=403, retry_after=1800.0, quota="graphql")
+    hub = _Sends([limited])
+
+    def send(once) -> str:
+        once.send()
+        return "m1"
+
+    with pytest.raises(GitHubError) as raised:
+        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD))
+    assert raised.value.retry_after == 1800.0 and paused == [] and hub.reads == 1
 
 
 def test_a_merge_with_an_unknown_result_that_did_not_land_is_sent_again(monkeypatch) -> None:
@@ -295,5 +326,22 @@ def test_a_merge_with_an_unknown_result_that_did_not_land_is_sent_again(monkeypa
             raise GitHubError("502", status=502)
         return "m2"
 
-    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send) == "m2"
+    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.merged_onto(hub, 7, "develop", HEAD)) == "m2"
     assert len(tries) == 2
+
+
+def test_an_enqueue_with_an_unknown_result_that_was_accepted_is_not_sent_again(monkeypatch) -> None:
+    """キューへの追加が 5xx で結果が分からなくても、キューの状態を読んで決めたマージ先と HEAD の項目があれば送り直さない。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([_open_pull()])
+    node = {"isInMergeQueue": True, "merged": False, "baseRefName": "develop", "headRefOid": HEAD, "mergeQueueEntry": {"enqueuedAt": AT}}
+    hub.repository = lambda query, variables=None: {"pullRequest": node}
+    sent: list[int] = []
+
+    def send(once) -> github_queue.Added:
+        once.send()
+        sent.append(1)
+        raise GitHubError("502", status=502)
+
+    got = github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD))
+    assert got == github_queue.Added(AT) and len(sent) == 1
