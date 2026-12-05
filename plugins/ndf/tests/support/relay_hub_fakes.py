@@ -31,8 +31,7 @@ class FakeTmux:
         if self.boots:
             d = registry.wrapper_dir(self.state_dir, name)
             fd = self.hold(d / registry.LOCK_FILE)
-            state = {"version": VERSION, "state": "running", "reason": "セグメント 1 を始めた", "pid": 1000 + len(self.commands)}
-            registry.write_state(d, state)
+            registry.write_state(d, {"version": VERSION, "state": "running", "reason": "セグメント 1 を始めた"})
             self.sessions[name] = fd
         return Done(True, "")
 

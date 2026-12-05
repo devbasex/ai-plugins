@@ -38,7 +38,6 @@ import dataclasses
 import functools
 import json
 import os
-import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -48,7 +47,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf import identity
 from ndf.contracts import limits, named_cap
 from ndf.core import places
-from ndf.domains.relay import claude_args, hub_decide, observe, registry, session_env, signals, switch_decide
+from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -64,29 +63,8 @@ REPLACE = "replace"
 # 頼む側が `held`・`held_unknown` を載せる通常の起動の要求の種別。旧版のハブはこれらを読まずに登録簿の席と起動引数を上書きするので、
 # 旧版が知らない種別にして断らせ、頼む側が対応版のハブへ送り直す（PR 5137 の r5-2）。種別 `spawn` は旧版の頼む側の要求として受ける
 HELD_SPAWN = "spawn-held"
-# 登録時の権限の指定（すべてのセッションに付く引数）を保ち、最初の入力と会話の選び方だけを今回の起動で替える再起動（`restart --resume`・
-# `--fresh`。要求の `resume` は会話 ID か None）。登録簿の起動引数は書き換えない。旧版のハブは要求の `resume` を読まずに登録時の最初の
-# 入力を送り直すので、旧版が知らない種別にして断らせる（#5214 の r4-1・r4-5）
-RESTART_AGAIN = "restart-again"
-# `restart-again` で起動したことの記録（登録簿の行のキー）。値は要求の `after`（止まった起動のラッパーの pid）・`resume`と、
-# 起動したラッパーの `pid`・会話の `session_id`・結果の `summary`。同じ停止から打ち直した要求（同じ `after`）に、起動し直さずに
-# 最初の結果を返すのに使う（起動したラッパーが既に終わっていても新しい会話を作らない。#5214 の r5-2・r6-1）。ほかの再起動で外す
-AGAIN_KEY = "again"
-# `restart --resume <ID> --redo-next` が続けた会話へ送る決まった指示。会話が ndf-next のブロックをもう一度出すと、新しいバージョンの
-# ラッパーが通常のカットポイントとして新しい会話へ移す（カットポイントでメジャーバージョンの違いで止まったときの続け方。r8-1）
-REDO_NEXT_PROMPT = "NDF のバージョンが上がったため、ラッパーを起動し直した。直前の応答で出した ndf-next のブロックを、中身を変えずにもう一度出して応答を終える"
-# `restart-again` の対象が終わる途中のときの断りの項目（`refusal`）。頼んだ側（`submit`）が錠の空きと tmux のセッションの消滅を
-# 待って、項目の `wait`（待ちの登録のトークン）を付けて同じ要求を送り直す
-EXITING = "exiting"
-# 終わる途中の対象への復旧の待ちの登録（`<名前>.json`。中身はトークン `token`）。リレーハブが断りと一緒に書き、送り直しの要求が
-# 同じトークンを持つときだけ起動へ進める。待つ間に同じ名前へ届いた `stop` が消すので、停止の後に復旧が起動しない（r10-3）
-AGAIN_WAIT_DIR = "again-wait"
-# `restart --resume` の会話 ID が満たす形（空白以外の文字を 1 つ以上含む）。引数の確かめ・規約の生成（JSON Schema の
-# ECMAScript の正規表現）・リレーハブの確かめが同じ値を読む。`\S` は Python と ECMAScript で空白の範囲が違う（Python は U+0085・
-# U+001C〜U+001F を空白とし、ECMAScript は U+FEFF を空白とする）ので、両方の空白の和を明示した文字の集合で書く（r10-6）
-SESSION_ID_PATTERN = r"[^\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
 # 旧版のハブが断ったら送り直す種別
-RESENT_KINDS = (REPLACE, HELD_SPAWN, RESTART_AGAIN)
+RESENT_KINDS = (REPLACE, HELD_SPAWN)
 UNKNOWN_KIND = "知らないリクエスト"
 
 
@@ -148,32 +126,11 @@ def hub_dir(state_dir: Path) -> Path:
     return state_dir / places.relpath("relay-hub")
 
 
-def submit(ctx: Context, request: Mapping[str, Any], seats: Optional[Callable[[], Mapping[str, Any]]] = None) -> Outcome:
+def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     """リクエストを書き、結果が出るまで待つ（排他が空けば自分で処理する）。
 
     リクエストには頼んだ側の導入（`plugin_root`・`version`）を載せる。別のプロセスがリレーハブでも、その導入で処理させる（#3909）。
-    `restart-again` の対象が終わる途中（`EXITING`）と返れば、リレーハブの排他の外で対象の錠が空き、tmux の同じ名前のセッションが
-    消えるまで待ち、待ちの登録のトークンを付けて同じ要求を 1 回だけ送り直す（ほかの名前への要求を待たせず、利用者にも打ち直させない。
-    r8-8・r9-5・r10-4）。待つ間に同じ名前が止められていれば、リレーハブが登録を消してあり、送り直しは起動しない（r10-3）。
-    `seats` は実行中の行を持つレーンを読み直して要求の `held`・`held_unknown` を返す手で、待つ間に確保・解放されたレーンの
-    スロットを送り直しの上限の判定に使う（r10-5）。
     """
-    got = _submit_once(ctx, request)
-    exiting = [i for i in got.items if i.get("refusal") == EXITING]
-    if not exiting:
-        return got
-    name = str(exiting[0]["name"])
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    wait = _exit_wait(ctx)
-    # tmux はラッパーが錠を放した後にセッションを片付けるので、錠が空いてからセッションの消滅も待つ（tmux は錠が空くまで聞かない）
-    if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock) and not ctx.tmux.has(name)):
-        return Outcome(False, f"{got.summary}。{wait.seconds:g} 秒待っても終わらない。終わってから同じコマンドを打ち直す", "wait_timeout")
-    again = {**request, **(seats() if seats is not None else {})}
-    return _submit_once(ctx, {**again, "wait": exiting[0].get("wait")})
-
-
-def _submit_once(ctx: Context, request: Mapping[str, Any]) -> Outcome:
-    """リクエストを 1 回書き、結果が出るまで待つ。"""
     base = hub_dir(ctx.state_dir)
     payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version}
     if _carries_cap(request):
@@ -221,9 +178,7 @@ def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", RESTART_AGAIN, "spawn", HELD_SPAWN) or (
-        request.get("kind") == REPLACE and not request.get("seated")
-    )
+    return request.get("kind") in ("restart", "spawn", HELD_SPAWN) or (request.get("kind") == REPLACE and not request.get("seated"))
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -290,7 +245,7 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     try:
         if kind in ("spawn", HELD_SPAWN, REPLACE):
             return spawn(requester(ctx, req), req)
-        if kind in ("restart", RESTART_AGAIN):
+        if kind == "restart":
             return restart(requester(ctx, req), req)
         if kind == "stop":
             return stop(ctx, str(req["name"]))
@@ -488,10 +443,7 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
 
 
 def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。
-
-    `restart-again` は止まった対象だけを起動し、動いている対象は止めない（`_again_running`）。
-    """
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
     name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
@@ -503,17 +455,6 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
-    again = req.get("kind") == RESTART_AGAIN
-    args = _again_args(entry, req) if again else None
-    if isinstance(args, Outcome):
-        return args
-    if again:
-        # 止める対象があるかは錠でも見る（バージョンの記録の無いラッパーも止めない）。tmux のセッションだけが残る形は、
-        # 同じ名前のセッションを作れずに起動が断る（`_launch`。tmux を 1 回余分に起動しない。r6-6）
-        lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-        seen = _again_seen(ctx, name, entry, req, target or identity.lock_held(lock))
-        if seen is not None:
-            return seen
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
     refused = _over_cap(ctx, running, name, _held(req))
@@ -523,158 +464,14 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if isinstance(env, Outcome):
         return env
     pending = ctx.pending()
-    # 復旧（`restart-again`）は止まった対象だけを起動する。動いている対象は `_again_seen` が断るので、ここで止めない（r9-4）
-    unstopped = _await_exit(ctx, name, target and not again)
+    unstopped = _await_exit(ctx, name, target)
     if unstopped is not None:
         return unstopped
-    entry = {**_current(entry, AGAIN_KEY), "version": ctx.version}
-    got = _launch(ctx, name, entry if args is None else {**entry, "args": args}, env)
-    if again and got.ok:
-        got = _again_record(ctx, name, entry, req, got)
+    entry = {**_current(entry), "version": ctx.version}
+    got = _launch(ctx, name, entry, env)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return _with_pending(got, pending)
-
-
-def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[str, Any], alive: bool) -> Optional[Outcome]:
-    """`restart-again` を起動へ進める前の判定。進めるなら None。
-
-    1. 要求の `after`（止まった起動のラッパーの pid。停止の 1 行が示す）が記録の `after` と同じなら、同じ停止からの打ち直しとして
-       起動せずに最初の結果を返す（会話が違えば断る）
-    2. `after` が今の状態の pid と違えば、古い停止の案内なので、今の対象を示して断る。止めることは案内しない
-       （止めても同じ要求は通らず、動いている作業を打ち切るだけになる。r7-2）
-    3. `after` の pid のラッパーが終わる途中なら、待ちを登録し、断りの項目 `EXITING` を付けて返す。頼んだ側が終わるのを待って
-       送り直す（r8-8・r9-5・r10-3）。送り直しの要求（`wait` あり）は、登録が残りトークンが同じときだけ進める。
-       `--redo-next` は、止まった起動がカットポイントでメジャーバージョンが違って止まったことと、`resume` がその会話であることも
-       確かめる（r9-3・r10-1）
-    4. `after` なしで対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）
-    状態ファイルの pid は `after` があるときだけ読む（r8-15）。
-    """
-    after = req.get("after")
-    cancelled = _again_wait_taken(ctx, name, req)
-    if cancelled is not None:
-        return cancelled
-    done = entry.get(AGAIN_KEY)
-    if after is not None and isinstance(done, Mapping) and done.get("after") == after:
-        if any(done.get(k) != req.get(k) for k in ("resume", "redo_next")):
-            return Outcome(
-                False, f"{name} は同じ停止から別の会話で起動し直してある（{done.get('summary')}）。ndf relay ls で確かめる", "refused"
-            )
-        item = {"name": name, "pid": done.get("pid"), "session_id": done.get("session_id")}
-        return Outcome(True, f"{name} は同じ要求で既に起動し直してある。起動し直さない（最初の結果: {done.get('summary')}）", "", [item])
-    if after is not None:
-        pid = registry.state_pid(registry.wrapper_dir(ctx.state_dir, name))
-        if pid != after:
-            now = "動いている" if alive else "止まっている"
-            return Outcome(
-                False,
-                f"停止の案内の pid {after} は今の {name} の起動ではない（今の pid は {pid}、{now}）。古い案内なので打ち直さず、止めもしない。"
-                f"今の {name} の状態は ndf relay ls で確かめる",
-                "refused",
-            )
-        if alive:
-            # 止まる途中。リレーハブの排他の中では待たず、頼んだ側が終わるのを待って送り直す（`submit`。r9-5）。止めはしない（r9-4）。
-            # 待ちを登録し、待つ間に届いた同じ名前の `stop` が取り消せるようにする（r10-3）
-            token = uuid.uuid4().hex
-            signals.replace_json(_again_wait_path(ctx, name), {"token": token})
-            return Outcome(False, f"{name}（pid {after}）は終わる途中", "refused", [{"refusal": EXITING, "name": name, "wait": token}])
-        return _redo_mismatch(ctx, name, req)
-    if alive:
-        return Outcome(
-            False,
-            f"{name} は動いている。restart の --resume・--fresh は止まったラッパーだけを起動し直す。動いている会話の作業を打ち切るので、"
-            f"続けるなら利用者の承認を得てから ndf relay stop {name} で止め、止まってから打ち直す",
-            "refused",
-        )
-    return None
-
-
-def _again_wait_path(ctx: Context, name: str) -> Path:
-    """終わる途中の対象への復旧の待ちの登録のパス。"""
-    return hub_dir(ctx.state_dir) / AGAIN_WAIT_DIR / f"{name}.json"
-
-
-def _again_wait_taken(ctx: Context, name: str, req: Mapping[str, Any]) -> Optional[Outcome]:
-    """送り直しの要求（`wait` あり）なら待ちの登録を消費する。登録が無いかトークンが違えば、待つ間に止められたとして断る（r10-3）。"""
-    token = req.get("wait")
-    if token is None:
-        return None
-    path = _again_wait_path(ctx, name)
-    try:
-        held = json.loads(path.read_text(encoding="utf-8")).get("token")
-    except (OSError, ValueError, AttributeError):  # 登録が無い・読めないのは、待つ間に取り消されたのと同じ
-        held = None
-    if held != token:
-        return Outcome(
-            False,
-            f"{name} の終わりを待つ間に停止か別の復旧を受けたので、この復旧は起動しない。{name} の状態は ndf relay ls で確かめる",
-            "refused",
-        )
-    path.unlink(missing_ok=True)
-    return None
-
-
-def _redo_mismatch(ctx: Context, name: str, req: Mapping[str, Any]) -> Optional[Outcome]:
-    """`--redo-next` の対象を確かめる。止まった起動がカットポイントでメジャーバージョンが違って止まり（`registry.MAJOR_CUT`）、
-    `resume` がその会話のときだけ通す（手で終えた会話や別の会話にブロックを出し直させない。r9-3・r10-1）。
-
-    断りの文に会話 ID を書かない。結果はリレーハブの記録（`hub-log.jsonl`）にも写るので、状態ファイルの値を写さない（r10-2）。
-    """
-    if not req.get("redo_next"):
-        return None
-    state = registry.read_state(registry.wrapper_dir(ctx.state_dir, name))
-    if state is None or state.get(registry.MAJOR_CUT) is not True:
-        return Outcome(
-            False,
-            f"{name} の止まった起動は、カットポイントでメジャーバージョンが違って止まったものではない。--redo-next は外し、"
-            f"{name} の状態を ndf relay ls で確かめる",
-            "refused",
-        )
-    if state.get("session_id") == req.get("resume"):
-        return None
-    return Outcome(False, f"--resume の会話 ID が、止まった {name} の会話と違う。停止の 1 行に出た会話 ID を渡す", "refused")
-
-
-def _again_record(ctx: Context, name: str, entry: dict[str, Any], req: Mapping[str, Any], got: Outcome) -> Outcome:
-    """`restart-again` で起動したラッパーの pid と会話を登録簿の行に記録し、結果の項目にも載せる（同じ停止からの打ち直しに返す）。"""
-    directory = registry.wrapper_dir(ctx.state_dir, name)
-    state = registry.read_state(directory)
-    pid = registry.state_pid(directory)
-    # --fresh の会話 ID は、起動したラッパーが状態に書いていればその値（まだ書いていなければ None）
-    session = req.get("resume") if req.get("resume") is not None else None if state is None else state.get("session_id")
-    entry[AGAIN_KEY] = {
-        "after": req.get("after"),
-        "resume": req.get("resume"),
-        "redo_next": req.get("redo_next"),
-        "pid": pid,
-        "session_id": session,
-        "summary": got.summary,
-    }
-    return got._replace(items=[{"name": name, "pid": pid, "session_id": session}])
-
-
-def _again_args(entry: Mapping[str, Any], req: Mapping[str, Any]) -> "list[str] | Outcome":
-    """`restart-again` の今回の起動引数。登録時の引数のうちすべてのセッションに付くもの（権限の指定など）に、要求の会話 ID を足す。
-
-    登録時の引数を分けられない（ラッパーを挟まない起動の形）ときは、起動せずに precondition の結果を返す。
-    """
-    parsed = claude_args.parse([str(a) for a in entry.get("args") or []], {}, True)  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
-    if parsed.passthrough:
-        return Outcome(
-            False,
-            f"登録時の起動引数を分けられない（{parsed.passthrough}）。登録時の入力のまま起動し直すなら restart を --resume・--fresh なしで打つ",
-            "precondition",
-        )
-    resume = req.get("resume")
-    if resume is not None and (not isinstance(resume, str) or not re.search(SESSION_ID_PATTERN, resume)):
-        # 空の会話 ID を `--fresh` と同じに扱わない（再開のつもりの要求で新しい会話に置き換えない。r5-8）
-        return Outcome(False, "会話 ID が空。続ける会話の ID を渡す。新しい会話を始めるなら --fresh を付ける", "invalid")
-    if req.get("redo_next") and (resume is None or req.get("after") is None):
-        # 止まった起動の pid が無いと、どの停止のブロックを出し直すかを確かめられない（r10-1）
-        return Outcome(False, "--redo-next は --resume と --after と一緒に渡す（停止の 1 行の会話 ID と pid）", "invalid")
-    # --redo-next は、続けた会話に決まった指示でブロックをもう一度出させる。ブロックの中身は引数に入れない（r8-1）
-    redo = ["--", REDO_NEXT_PROMPT] if req.get("redo_next") else []
-    return [*parsed.carried, *(["--resume", resume] if resume is not None else []), *redo]
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
@@ -691,9 +488,9 @@ def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str
     return env
 
 
-def _current(entry: Mapping[str, Any], *dropped: str) -> dict[str, Any]:
-    """登録簿の項目から前のバージョンの項目（`RETIRED_KEYS`）と `dropped` を外したもの。"""
-    return {k: v for k, v in entry.items() if k not in RETIRED_KEYS and k not in dropped}
+def _current(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """登録簿の項目から前のバージョンの項目（`RETIRED_KEYS`）を外したもの。"""
+    return {k: v for k, v in entry.items() if k not in RETIRED_KEYS}
 
 
 def _await_exit(ctx: Context, name: str, running: bool) -> Optional[Outcome]:
@@ -719,20 +516,13 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
     return Outcome(got.ok, summary, got.cause, [*got.items, {"pending": pending.get("runs")}])
 
 
-def _exit_wait(ctx: Context) -> Wait:
-    """ラッパーが終わるのを待つ上限（`stop_wait` と認証の保存の最長 `save_wait` の和）。"""
-    return Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
-
-
 def stop(ctx: Context, name: str) -> Outcome:
     """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE  # 名前の形を確かめてから登録を消す
-    # 終わる途中の対象への復旧の待ちを取り消す（停止の後に送り直しの復旧が起動しない。r10-3）
-    _again_wait_path(ctx, name).unlink(missing_ok=True)
+    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
     if not identity.lock_held(lock) and not ctx.tmux.has(name):
         return Outcome(True, f"{name} は動いていない")
     killed = ctx.tmux.kill(name)
-    wait = _exit_wait(ctx)
+    wait = Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
     if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
         return Outcome(False, f"{name} が {wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")
@@ -762,17 +552,13 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     # バージョンが読める。消さずに移すのは、前回のセッションや終わった理由を起動に失敗した後も残すため（#4575 の決定 7、利用者の決定）
     # 対象のロックは空いていて、ハブの排他の下なので、確かめてから移す間にほかの書き手は無い
     directory = registry.wrapper_dir(ctx.state_dir, name)
-    moved = (directory / registry.STATE_FILE).exists()
-    if moved:
+    if (directory / registry.STATE_FILE).exists():
         (directory / registry.STATE_FILE).replace(directory / registry.PREV_STATE_FILE)
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
     started = ctx.tmux.start(name, cwd, [str(ndf), "relay", "run", "--name", name, "--", *args], env)
     if not started.ok:
-        # 同じ名前のセッションが残るなどで作れなければ、ラッパーは起動していないので移した状態を戻す（止まった起動の記録を残す。r6-6）
-        if moved and not (directory / registry.STATE_FILE).exists():
-            (directory / registry.PREV_STATE_FILE).replace(directory / registry.STATE_FILE)
         return Outcome(False, f"{name} の tmux のセッションを作れない: {started.detail}", "precondition")
     return _confirm(ctx, name)
 
@@ -819,7 +605,7 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         status = (state or {}).get("state") if name in running else "stopped"  # noqa: NDF501 ファイル: 状態が無ければ起動の途中
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
         row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
-        listed = {**row, **_current(entries[name], AGAIN_KEY), "registered": True} if name in entries else {**row, "registered": False}
+        listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)
         paths = {"transcript": (state or {}).get("transcript")}  # noqa: NDF501 ファイル: 状態が無ければ活動を読まない

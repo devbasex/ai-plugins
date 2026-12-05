@@ -375,8 +375,6 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "section": 1,
         "session_id": argv[2],
         "account": None,
-        # カットポイントでメジャーバージョンが違って止まったか（r10-1）。普通に終わった起動では False
-        registry.MAJOR_CUT: False,
     }
     assert "NDF_CLAUDE_ACCOUNT" not in env
     rows = log_rows(w)
@@ -776,14 +774,13 @@ def test_failed_update_line_is_not_shown_when_a_stop_signal_holds_the_next_child
 def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatch):
     monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)  # 手元の claude --version を打たない
     hands = Hands(updated=[_same()], targets=[Target("12.0.0", tmp_path / "cache" / "12.0.0")])
-    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
+    ended, spawn, _, out = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
     assert ended.cause == "precondition" and hands.order == ["update", "spawn", "confirm"] and len(spawn.calls) == 1
-    assert registry.read_state(w.dir)[registry.MAJOR_CUT] is False  # カットポイントでない停止は出し直しの対象にしない（r10-1）
     # 同じ会話を続ける起動の前に止まったので、その会話 ID を --resume へ渡す案内になる（#5214 の決定 6）
     argv = spawn.calls[0][0]
     session = argv[argv.index("--session-id") + 1]
-    assert plugin_update.MAJOR_AGAIN_RESUME.format(cwd=tmp_path, session=session, kept=plugin_update.kept_args()) in out
-    assert plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path, kept=plugin_update.kept_args()) not in out
+    assert plugin_update.MAJOR_AGAIN_RESUME.format(cwd=tmp_path, session=session) in out
+    assert plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path) not in out
 
 
 def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatch):
@@ -792,10 +789,11 @@ def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatc
     up = Updated("updated", VERSION, "12.0.0", "12.0.0 へ上げた", Target("12.0.0", tmp_path / "cache" / "12.0.0"))
     hands = Hands(updated=[_same(), up])
     children = [FakeChild([b"working\r\n"], None), FakeChild([], 0)]
-    ended, spawn, w, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
-    assert ended.cause == "precondition" and len(spawn.calls) == 1 and registry.read_state(w.dir)[registry.MAJOR_CUT] is True  # r10-1
-    again = plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path, kept=plugin_update.kept_args())
-    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=again) in out
+    ended, spawn, _, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
+    assert ended.cause == "precondition" and len(spawn.calls) == 1
+    assert (
+        wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path)) in out
+    )
 
 
 def test_i7_same_major_or_unknown_target_starts_the_next_child(tmp_path):

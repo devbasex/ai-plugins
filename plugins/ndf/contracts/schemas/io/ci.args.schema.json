@@ -337,16 +337,10 @@
         "--required",
         "--budget"
       ],
-      "dependentSchemas": {
-        "--base": {
-          "allOf": [
-            {
-              "required": [
-                "--head"
-              ]
-            }
-          ]
-        }
+      "dependentRequired": {
+        "--base": [
+          "--head"
+        ]
       }
     }
   ]

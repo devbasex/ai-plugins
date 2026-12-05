@@ -58,26 +58,7 @@
         "subcommand",
         "--issue",
         "--run"
-      ],
-      "not": {
-        "allOf": [
-          {
-            "required": [
-              "--criteria"
-            ]
-          },
-          {
-            "required": [
-              "--no-criteria"
-            ],
-            "properties": {
-              "--no-criteria": {
-                "const": true
-              }
-            }
-          }
-        ]
-      }
+      ]
     },
     {
       "type": "object",
@@ -135,23 +116,6 @@
       "required": [
         "subcommand",
         "--issue"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--release"
-          ]
-        },
-        {
-          "required": [
-            "--no-release"
-          ],
-          "properties": {
-            "--no-release": {
-              "const": true
-            }
-          }
-        }
       ]
     },
     {
@@ -255,18 +219,6 @@
       "required": [
         "subcommand",
         "--issue"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--run"
-          ]
-        },
-        {
-          "required": [
-            "--release"
-          ]
-        }
       ]
     },
     {
@@ -451,18 +403,6 @@
       },
       "required": [
         "subcommand"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--issue"
-          ]
-        },
-        {
-          "required": [
-            "--design"
-          ]
-        }
       ]
     },
     {

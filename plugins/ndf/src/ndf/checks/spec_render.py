@@ -127,8 +127,6 @@ def _arg_schema(arg: Arg) -> dict[str, Any]:
         out["items"] = {"type": "array", "items": values} if arg.repeated else values
     elif arg.choices:
         out["enum"] = list(arg.choices)
-    if arg.pattern is not None:
-        out["pattern"] = arg.pattern
     if arg.default is not None:
         out["default"] = arg.default
     if arg.help:
@@ -151,38 +149,6 @@ def leaves(tree: ArgTree, path: tuple[str, ...] = (), inherited: tuple[Arg, ...]
     return out
 
 
-def _relations(args: tuple[Arg, ...]) -> dict[str, Any]:
-    """引数どうしの制約（依存・どれか 1 つ・同時に渡さない）を JSON Schema のキーにする。
-
-    真偽の旗は値が真のときだけ「渡した」とみなす。`false` を渡しても CLI では旗を省いたのと同じだからである（r8-9・r8-10）。
-    """
-    flags = {a.name for a in args if a.type == "boolean"}
-
-    def given(name: str) -> dict[str, Any]:
-        return {"required": [name]} | ({"properties": {name: {"const": True}}} if name in flags else {})
-
-    out: dict[str, Any] = {}
-    dependent = {
-        a.name: [given(n) for n in a.requires] + ([{"anyOf": [given(n) for n in a.requires_any]}] if a.requires_any else [])
-        for a in args
-        if a.requires or a.requires_any
-    }
-    if dependent:
-        # 旗の依存は真のときだけ求める（偽の旗は制約を満たす）
-        out["dependentSchemas"] = {
-            k: ({"anyOf": [{"properties": {k: {"const": False}}}, {"allOf": v}]} if k in flags else {"allOf": v})
-            for k, v in dependent.items()
-        }
-    rules = [{"oneOf": [given(n) for n in g]} for g in dict.fromkeys(a.one_of for a in args if a.one_of)]
-    # 排他のグループ（argparse の `add_mutually_exclusive_group`）は、どの 2 つも同時に渡さない。省略は許す
-    for g in dict.fromkeys(a.apart for a in args if len(a.apart) > 1):
-        pairs = [{"allOf": [given(a), given(b)]} for i, a in enumerate(g) for b in g[i + 1 :]]
-        rules.append({"not": pairs[0] if len(pairs) == 1 else {"anyOf": pairs}})
-    if rules:
-        out |= rules[0] if len(rules) == 1 else {"allOf": rules}
-    return out
-
-
 def args_schema(command: CommandSpec) -> dict[str, Any]:
     """引数の木を、下位の命令の道ごとの `oneOf` の枝を持つ JSON Schema にする。"""
     assert command.args is not None
@@ -196,7 +162,13 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         branch = {"type": "object", "additionalProperties": False, "properties": props}
         if required:
             branch["required"] = required
-        branch |= _relations(args)
+        dependent = {a.name: list(a.requires) for a in args if a.requires}
+        if dependent:
+            branch["dependentRequired"] = dependent
+        groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
+        if groups:
+            exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
+            branch |= exactly[0] if len(exactly) == 1 else {"allOf": exactly}
         branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,
@@ -390,13 +362,6 @@ def _arg_text(arg: Arg) -> str:
     elif others:
         need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
     parts = [kind, need] + (["位置"] if arg.positional else [])
-    apart = [code(n) for n in arg.apart if n != arg.name]
-    if apart:
-        parts.append(f"{'・'.join(apart)} と同時に渡さない")
-    if arg.requires:
-        parts.append(f"渡すときは {'・'.join(code(n) for n in arg.requires)} も必須")
-    if arg.requires_any:
-        parts.append(f"渡すときは {'・'.join(code(n) for n in arg.requires_any)} のどれかが必須")
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:

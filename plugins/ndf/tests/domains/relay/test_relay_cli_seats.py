@@ -137,7 +137,7 @@ def test_lane_seats_warns_without_reading_names_when_the_registry_cannot_be_read
 
 def _fake_submit(monkeypatch, outcome=None):
     sent = []
-    monkeypatch.setattr(hub, "submit", lambda ctx, req, *seats: sent.append(dict(req)) or (outcome or hub.Outcome(True, "起動した")))
+    monkeypatch.setattr(hub, "submit", lambda ctx, req: sent.append(dict(req)) or (outcome or hub.Outcome(True, "起動した")))
     return sent
 
 

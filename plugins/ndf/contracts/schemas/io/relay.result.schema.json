@@ -716,10 +716,9 @@
             "type": "string",
             "enum": [
               "max-named",
-              "no-seat",
-              "exiting"
+              "no-seat"
             ],
-            "description": "本数の上限による断り（max-named。hub spawn・restart）か、登録簿に席が無い続きの起動の断り（no-seat。hub spawn --seated）か、restart --after の対象が終わる途中（exiting。頼んだ側が終わるのを待って送り直す）"
+            "description": "本数の上限による断り（max-named。hub spawn・restart）か、登録簿に席が無い続きの起動の断り（no-seat。hub spawn --seated）"
           },
           "cap": {
             "type": "integer",

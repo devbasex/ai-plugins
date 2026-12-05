@@ -14,7 +14,7 @@ import argparse
 import contextlib
 import importlib
 import io
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from ndf.checks.model import CheckError
@@ -49,12 +49,6 @@ class Arg:
     requires: tuple[str, ...] = ()
     # この引数を含み、どれか 1 つだけを渡す引数の名前の組（action の属性 `ndf_one_of`。argparse は位置引数とオプションの排他を表せない）
     one_of: tuple[str, ...] = ()
-    # この引数を含み、2 つ以上を同時に渡せない引数の名前の組（argparse の `add_mutually_exclusive_group`）
-    apart: tuple[str, ...] = ()
-    # この引数を渡すときに、どれか 1 つ以上が一緒に要る引数の名前（action の属性 `ndf_requires_any`）
-    requires_any: tuple[str, ...] = ()
-    # 値が満たす正規表現（action の属性 `ndf_pattern`。argparse の `type` の確かめを規約にも写す）
-    pattern: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,34 +101,12 @@ def tree_of(parser: argparse.ArgumentParser) -> ArgTree:
     """parser の `_actions` を辿り、引数（定義の順）と下位の命令（名前の昇順）の木を作る。"""
     try:
         actions = list(parser._actions)
-        groups = _groups(parser)
-        options = tuple(
-            _with_group(a, groups[id(x)]) if id(x) in groups else a for x, a in ((x, arg_of(x)) for x in actions) if a is not None
-        )
+        options = tuple(a for a in (arg_of(x) for x in actions) if a is not None)
         choices = {name: sub for a in actions if isinstance(a, argparse._SubParsersAction) for name, sub in a.choices.items()}
         helps = tuple(s for a in actions if isinstance(a, argparse._HelpAction) for s in a.option_strings)
     except AttributeError as exc:
         raise CheckError(f"argparse の定義を読めない（内部の属性が変わった）: {exc}") from exc
     return ArgTree(options, {name: tree_of(choices[name]) for name in sorted(choices)}, helps)
-
-
-def _groups(parser: argparse.ArgumentParser) -> dict[int, tuple[bool, tuple[str, ...]]]:
-    """action の id から、その action が入る排他のグループ（どれか 1 つが必須か、引数の名前の組）。"""
-    out: dict[int, tuple[bool, tuple[str, ...]]] = {}
-    for group in parser._mutually_exclusive_groups:
-        names = tuple(_name_and_aliases(a)[0] for a in group._group_actions)
-        out |= {id(a): (bool(group.required), names) for a in group._group_actions}
-    return out
-
-
-def _with_group(arg: Arg, group: tuple[bool, tuple[str, ...]]) -> Arg:
-    """排他のグループを引数に載せる。必須のグループはどれか 1 つだけ（`one_of`）、省けるグループは同時に渡さない（`apart`）。
-
-    `ndf_one_of` で既に組を持つ引数はそのまま（位置引数とオプションの排他など、argparse のグループで表せない組を優先する）。"""
-    required, names = group
-    if arg.one_of:
-        return arg
-    return replace(arg, one_of=names) if required else replace(arg, apart=names)
 
 
 def _type_word(action: argparse.Action) -> str:
@@ -215,8 +187,6 @@ def arg_of(action: argparse.Action) -> Arg | None:
         remainder=positional and action.nargs == argparse.REMAINDER,
         repeated=array and _is_repeated(action),
         requires=tuple(getattr(action, "ndf_requires", ())),
-        requires_any=tuple(getattr(action, "ndf_requires_any", ())),
-        pattern=getattr(action, "ndf_pattern", None),
         one_of=tuple(getattr(action, "ndf_one_of", ())),
     )
 

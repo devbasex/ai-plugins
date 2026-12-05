@@ -55,11 +55,6 @@ def wrapper_dir(state_dir: Path, name: str) -> Path:
     return wrappers_dir(state_dir) / name
 
 
-# 状態（`wrapper.json`）のキー: カットポイントでメジャーバージョンが違って止まった停止か。ラッパーが書き、リレーハブの
-# `restart --redo-next` は、この値が真の停止だけを ndf-next のブロックの出し直しの対象にする（r10-1）
-MAJOR_CUT = "major_cut"
-
-
 def read_state(directory: Path) -> Optional[dict[str, Any]]:
     """`wrapper.json`。無ければ None、壊れていれば `RegistryError`。"""
     path = directory / STATE_FILE
@@ -80,16 +75,6 @@ def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
         return read_state(directory)
     except RegistryError:  # noqa: NDF401 ファイル: 書きかけの状態は、判定を通ったとも終わったともまだ言えない
         return None
-
-
-def state_pid(directory: Path) -> Optional[int]:
-    """`wrapper.json` に書かれたラッパーのプロセス ID。無いか壊れていれば None（動いていないとみなす）。"""
-    try:
-        state = read_state(directory)
-    except RegistryError:  # noqa: NDF401 ファイル: 壊れた状態は動いていないとみなす
-        return None
-    pid = state["pid"] if state is not None and "pid" in state else None
-    return pid if isinstance(pid, int) else None
 
 
 class StartSeen(NamedTuple):

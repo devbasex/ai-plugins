@@ -6,7 +6,7 @@
     ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
-    ndf relay restart <名前> [--resume <ID> | --fresh] | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
+    ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
                                                               # （spawn は --replace なしのとき、restart は常に、実行中の行を
                                                               # 持つレーンの名前を ndf lanes seats で読んで held に載せる。#4044）
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
@@ -30,7 +30,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import sys
 import termios
 import time
@@ -265,64 +264,18 @@ def _hub(args: argparse.Namespace) -> int:
             req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
     elif args.action == "stop" and args.all:
         return _stop_all(ctx)
-    elif args.action == "restart":
-        req = restart_request(args)
     else:
         req = {"kind": args.action, "name": args.name}
     warnings: list[str] = []
     # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
     if args.action == "restart" or args.action == "spawn" and not args.replace:
-        req.update({k: v for k, v in _seat_fields(ctx, warnings).items() if v is not None and v is not False})
-        # 終わる途中の対象への復旧を送り直すときは、待つ間に確保・解放されたレーンのスロットを読み直す（r10-5）
-        return _outcome(hub.submit(ctx, req, lambda: _seat_fields(ctx, warnings)), warnings)
+        held, unknown, warnings = _lane_seats(ctx)
+        if held is not None:
+            req["held"] = held
+        if unknown:
+            # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
+            req["held_unknown"] = True
     return _outcome(hub.submit(ctx, req), warnings)
-
-
-def _seat_fields(ctx: hub.Context, warnings: list[str]) -> dict[str, Any]:
-    """要求に載せる `held`・`held_unknown` を読み、`warnings` を今回の読みの警告に置き換える。
-
-    復旧の送り直しで前の値を残さないよう、読めなかった値も None・偽で返す（ハブは None を空として読む）。最初の要求は載せない。
-    `held_unknown` は、読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）。
-    """
-    held, unknown, notes = _lane_seats(ctx)
-    warnings[:] = notes
-    return {"held": held, "held_unknown": unknown}
-
-
-# `restart --after` を渡すときにどれかが要る引数（引数の解析の確かめと規約の生成が同じ値を読む。r7-7・r7-8）
-AFTER_NEEDS = ("--resume", "--fresh")
-
-
-def _restart_flags_error(args: argparse.Namespace) -> str:
-    """`restart` の引数の組み合わせの誤り（無ければ空）。組み合わせは規約の生成が読む属性と同じ値で決める。"""
-    if args.after is not None and args.resume is None and not args.fresh:
-        return f"--after は {'・'.join(AFTER_NEEDS)} のどれかと一緒に渡す"
-    # 止まった起動の pid が無いと、どの停止のブロックを出し直すかを確かめられない（r10-1）
-    if args.redo_next and (args.resume is None or args.after is None):
-        return "--redo-next は --resume と --after と一緒に渡す"
-    return ""
-
-
-def restart_request(args: argparse.Namespace) -> dict[str, Any]:
-    """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。
-
-    `--after` は止まった起動のラッパーの pid で、同じ停止からの打ち直しを見分ける（r6-1。`--resume`・`--fresh` なしでは `_parse` が断る）。
-    """
-    if args.resume is None and not args.fresh:
-        return {"kind": "restart", "name": args.name}
-    req = {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume, "after": args.after}
-    return {**req, "redo_next": True} if args.redo_next else req
-
-
-# `restart --resume` の会話 ID が満たす形（空白以外の文字を含む）。引数の確かめ・規約の生成・リレーハブが同じ値を読む（r9-9・r10-6）
-SESSION_ID_PATTERN = hub.SESSION_ID_PATTERN
-
-
-def _session_id(value: str) -> str:
-    """`restart --resume` の会話 ID。空なら argparse の誤りにする（新しい会話は `--fresh` で明示する。r5-8）。"""
-    if not re.search(SESSION_ID_PATTERN, value):
-        raise argparse.ArgumentTypeError("会話 ID が空。新しい会話を始めるなら --fresh を付ける")
-    return value
 
 
 def _cap(args: argparse.Namespace) -> int:
@@ -559,22 +512,6 @@ def _parser() -> argparse.ArgumentParser:
     cap.add_argument("--clear", action="store_true", help="マシンの設定を消す（環境変数 → 上限の設定に戻る）")
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
-    again = p["restart"].add_mutually_exclusive_group()
-    resume = again.add_argument(
-        "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
-    )
-    resume.ndf_pattern = SESSION_ID_PATTERN  # 規約の生成（`spec_args`）が読む
-    again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、空の入力欄で新しい会話を始める")
-    redo = p["restart"].add_argument(
-        "--redo-next",
-        action="store_true",
-        help="--resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る",
-    )
-    after = p["restart"].add_argument(
-        "--after", type=int, help="止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
-    )
-    after.ndf_requires_any = AFTER_NEEDS  # 規約の生成（`spec_args`）が読む
-    redo.ndf_requires = (resume.option_strings[0], after.option_strings[0])  # `_restart_flags_error` と同じ組
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")
@@ -631,8 +568,6 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     if args.action == "context" and args.context_action == "record" and (args.verdict is not None) != (args.reason is not None):
         parser.error("--verdict 再起動 には --reason を、--event には --reason を付けない")
     if args.action == "spawn" and (reason := _spawn_flags_error(args)):
-        parser.error(reason)
-    if args.action == "restart" and (reason := _restart_flags_error(args)):
         parser.error(reason)
     if getattr(args, "rest", None) and args.rest[0] == "--":
         args.rest = args.rest[1:]

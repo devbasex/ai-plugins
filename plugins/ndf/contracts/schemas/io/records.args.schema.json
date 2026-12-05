@@ -605,21 +605,7 @@
       "required": [
         "subcommand",
         "--issue"
-      ],
-      "not": {
-        "allOf": [
-          {
-            "required": [
-              "--ref"
-            ]
-          },
-          {
-            "required": [
-              "--release"
-            ]
-          }
-        ]
-      }
+      ]
     },
     {
       "type": "object",

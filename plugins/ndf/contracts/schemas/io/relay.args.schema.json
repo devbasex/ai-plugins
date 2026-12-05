@@ -397,26 +397,7 @@
       },
       "required": [
         "subcommand"
-      ],
-      "not": {
-        "allOf": [
-          {
-            "required": [
-              "--named"
-            ]
-          },
-          {
-            "required": [
-              "--clear"
-            ],
-            "properties": {
-              "--clear": {
-                "const": true
-              }
-            }
-          }
-        ]
-      }
+      ]
     },
     {
       "type": "object",
@@ -480,18 +461,6 @@
       "required": [
         "subcommand",
         "--work"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--verdict"
-          ]
-        },
-        {
-          "required": [
-            "--event"
-          ]
-        }
       ]
     },
     {
@@ -525,23 +494,6 @@
       },
       "required": [
         "subcommand"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--work"
-          ]
-        },
-        {
-          "required": [
-            "--all"
-          ],
-          "properties": {
-            "--all": {
-              "const": true
-            }
-          }
-        }
       ]
     },
     {
@@ -661,98 +613,12 @@
         "name": {
           "type": "string",
           "x-ndf-positional": true
-        },
-        "--resume": {
-          "type": "string",
-          "pattern": "[^\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
-          "description": "登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
-        },
-        "--fresh": {
-          "type": "boolean",
-          "description": "登録時の権限の指定のまま、空の入力欄で新しい会話を始める"
-        },
-        "--redo-next": {
-          "type": "boolean",
-          "description": "--resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る"
-        },
-        "--after": {
-          "type": "integer",
-          "description": "止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
         }
       },
       "required": [
         "subcommand",
         "name"
-      ],
-      "dependentSchemas": {
-        "--redo-next": {
-          "anyOf": [
-            {
-              "properties": {
-                "--redo-next": {
-                  "const": false
-                }
-              }
-            },
-            {
-              "allOf": [
-                {
-                  "required": [
-                    "--resume"
-                  ]
-                },
-                {
-                  "required": [
-                    "--after"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "--after": {
-          "allOf": [
-            {
-              "anyOf": [
-                {
-                  "required": [
-                    "--resume"
-                  ]
-                },
-                {
-                  "required": [
-                    "--fresh"
-                  ],
-                  "properties": {
-                    "--fresh": {
-                      "const": true
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      },
-      "not": {
-        "allOf": [
-          {
-            "required": [
-              "--resume"
-            ]
-          },
-          {
-            "required": [
-              "--fresh"
-            ],
-            "properties": {
-              "--fresh": {
-                "const": true
-              }
-            }
-          }
-        ]
-      }
+      ]
     },
     {
       "type": "object",
@@ -850,23 +716,6 @@
       },
       "required": [
         "subcommand"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "name"
-          ]
-        },
-        {
-          "required": [
-            "--all"
-          ],
-          "properties": {
-            "--all": {
-              "const": true
-            }
-          }
-        }
       ]
     }
   ]

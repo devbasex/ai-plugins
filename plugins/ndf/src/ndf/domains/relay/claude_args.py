@@ -79,23 +79,14 @@ def without(args: Sequence[str], name: str) -> list[str]:
     return out
 
 
-# 会話を選ぶオプション。最初のセッションだけに付け、続けるときは今回の会話の指定と替える
-SESSION_OPTIONS = ("-r", "--resume", "--session-id")
-
-
-def per_session() -> tuple[str, ...]:
-    """続けるときに元の引数から値ごと除くオプションの名前（会話の選び方と、最初のセッションだけの `first_only`）。"""
-    return (*SESSION_OPTIONS, *sorted(_table()["first_only"], key=lambda n: (n.startswith("--"), n)))
-
-
 def _place(acc: _Acc, opt: _Option) -> None:
     """読んだオプションを、どのセッションに付けるかで振り分ける。"""
     t = _table()
     if opt.name in t["unsupported"] or (opt.name in ("-r", "--resume") and opt.value is None):
         acc.unsupported = acc.unsupported or opt.name  # 後ろの非対話の起動（`-c --version`）を先に拾うため、読み終えてから返す
-    elif opt.name in SESSION_OPTIONS[:2]:
+    elif opt.name in ("-r", "--resume"):
         acc.resume = opt.value
-    elif opt.name == SESSION_OPTIONS[2]:
+    elif opt.name == "--session-id":
         acc.session_id = opt.value
     elif opt.name in t["first_only"]:
         acc.first += opt.words

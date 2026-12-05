@@ -192,23 +192,6 @@
         "subcommand",
         "plan",
         "--reason"
-      ],
-      "oneOf": [
-        {
-          "required": [
-            "--pin"
-          ]
-        },
-        {
-          "required": [
-            "--exclude"
-          ]
-        },
-        {
-          "required": [
-            "--clear"
-          ]
-        }
       ]
     },
     {
@@ -815,16 +798,10 @@
       "required": [
         "subcommand"
       ],
-      "dependentSchemas": {
-        "sprint_plan_files": {
-          "allOf": [
-            {
-              "required": [
-                "plan_file"
-              ]
-            }
-          ]
-        }
+      "dependentRequired": {
+        "sprint_plan_files": [
+          "plan_file"
+        ]
       },
       "oneOf": [
         {
