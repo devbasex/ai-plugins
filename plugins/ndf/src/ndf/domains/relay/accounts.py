@@ -329,8 +329,12 @@ def fetch_lock(store: Path, name: str, wait: float) -> Iterator[bool]:
 
 
 def fetch_wait() -> float:
-    """1 回の取得が取得の排他を持つ最長（登録・削除のコマンドと、ラッパーの終わりが待つ上限。`account_files.fetch_hold`）。"""
-    return account_files.fetch_hold()
+    """1 回の取得が取得の排他を持つ最長（登録・削除のコマンドと、ラッパーの終わりが待つ上限）。
+
+    更新の POST の最長は `account_files.refresh_post_max`（期限のある取得もラッパーの見回りも同じ）。
+    """
+    http_s = limits.seconds("relay.usage-http")
+    return http_s * 2 + account_files.refresh_post_max() + limits.seconds("claude-accounts.lock") * 4
 
 
 def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:

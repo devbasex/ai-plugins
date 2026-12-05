@@ -39,18 +39,12 @@ def refresh_post_max() -> float:
 
 
 def refresh_hold() -> float:
-    """NDF の更新が更新の排他を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。"""
-    return refresh_post_max() + limits.seconds("claude-accounts.lock")
+    """NDF の更新が更新の排他と印の錠を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。
 
-
-def fetch_hold() -> float:
-    """1 回の取得が取得の排他を持つ最長（2 回の要求・更新の POST・登録の排他の 4 回の待ちの和）。
-
-    登録・削除のコマンドとラッパーの終わりが取得を待つ上限（`accounts.fetch_wait`）と、起動の前の用意が NDF の更新を
-    待つ上限（`refresh_wait`）が同じ値を使う。
+    印の錠は登録の排他の中で取るので、`prepare` が印を見つけるのは取った後である。保存は登録の排他の中で行うので、
+    `prepare` が保存の途中の印を見るのは、登録の排他を待ち切れずに保留へ書く（`_keep`）ときだけである。
     """
-    http_s = limits.seconds("relay.usage-http")
-    return http_s * 2 + refresh_post_max() + limits.seconds("claude-accounts.lock") * 4
+    return refresh_post_max() + limits.seconds("claude-accounts.lock")
 
 
 def _refreshing_path(store: Path, name: str) -> Path:
@@ -92,8 +86,9 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
     """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
     `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。持ち主で次のように分ける。
-    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。持ち主のプロセスが
-      止められて終わらないときに備え、見つけてから `fetch_hold` を過ぎたら `GIVE_UP`（認証ファイルに触れない）
+    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。上限は印を持つ区間の最長
+      （`refresh_hold`）で、過ぎたら `GIVE_UP`。保留へ書く途中か、持ち主のプロセスが止められている。認証ファイルに
+      触れずにこの候補を見送り、呼び手が次の候補を確かめる
     - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: 印を持たない更新（印を足す前の版のラッパーと、
       そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
       `refresh_hold` まで待ち、過ぎれば残骸として続ける（印を足す前の版の確定仕様と同じ扱い）
@@ -103,7 +98,7 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
         return RefreshWait.GO
     waited = 0.0 if found is None else time.monotonic() - found
     if _held_by_other(_refreshing_path(store, name)):
-        return RefreshWait.WAIT if waited < fetch_hold() else RefreshWait.GIVE_UP
+        return RefreshWait.WAIT if waited < refresh_hold() else RefreshWait.GIVE_UP
     if waited >= refresh_hold():
         return RefreshWait.GO
     fetching = _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
