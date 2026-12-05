@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sys
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -269,52 +270,81 @@ def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relog
 # ---------------------------------------------------------------- 一覧の取得の間に受けた SIGTERM
 
 
-def _deliver(signum: int) -> None:
-    """主スレッドにシグナルが届いたときと同じく、今のハンドラーを呼ぶ。"""
-    signal.getsignal(signum)(signum, None)
+class _BrokenStderr:
+    """読み手が閉じたパイプの標準エラー（書くと `BrokenPipeError`）。"""
+
+    def write(self, text: str) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        raise BrokenPipeError(32, "Broken pipe")
 
 
 @pytest.mark.parametrize(
-    ("first", "term_at"),
+    ("first", "term_at", "broken_stderr"),
     [
-        (signal.SIGTERM, None),  # POST の応答を待つ間に SIGTERM
-        (signal.SIGINT, "before_cleanup"),  # Ctrl+C を捕まえてから後始末に入るまでの間に SIGTERM
-        (signal.SIGINT, "while_saving"),  # Ctrl+C の後、保存を待つ間に SIGTERM
+        (signal.SIGTERM, None, False),  # 認証の書き込みの途中で SIGTERM
+        (signal.SIGINT, "before_cleanup", False),  # Ctrl+C を捕まえてから後始末に入るまでの間に SIGTERM
+        (signal.SIGINT, "while_saving", False),  # Ctrl+C の後、保存を待つ間に SIGTERM
+        (signal.SIGINT, "while_saving", True),  # 同じ。知らせを出す標準エラーのパイプが閉じている
     ],
 )
-def test_sigterm_waits_until_the_new_token_is_saved_and_then_terminates(world, monkeypatch, capsys, first, term_at):
-    """更新の POST の応答を待つ間に中断か `SIGTERM` を受けても、新しいトークンを保存してから、元の扱いで `SIGTERM` を受け直す。"""
+def test_sigterm_waits_until_the_write_is_saved_and_then_terminates(world, monkeypatch, first, term_at, broken_stderr):
+    """認証の書き込みの途中で中断か `SIGTERM` を受けても、保存を待ってから、元の扱いで `SIGTERM` を受け直す。
+
+    スレッドを起動せず、テストが「書き込みの開始 → 1 つ目のシグナル → 2 つ目のシグナル（1 回だけ）→ 保存の完了」の順に進める。
+    """
     _add(world, "work1", expires=NOW - 10)
-    mono, posted, go = _Clock(985.0), threading.Event(), threading.Event()
-    raised: list[int] = []
-    monkeypatch.setattr(cli_account.signal, "raise_signal", raised.append)  # 本物の既定の扱いでは pytest ごと終わる
+    steps: list[str] = []
+    raised_by_second: list[BaseException] = []
+    monkeypatch.setattr(cli_account.signal, "raise_signal", lambda signum: steps.append(f"resend-{signum}"))  # 本物では pytest ごと終わる
 
-    def on_post():
-        posted.set()
-        assert go.wait(10)  # 応答の前にシグナルが届く
+    def second() -> None:
+        """2 つ目のシグナルを 1 回だけ渡す。例外にしたら記録し、後の手順はそのまま進める（テストが後始末の再試行を妨げない）。"""
+        if "second" in steps:
+            return
+        steps.append("second")
+        try:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        except BaseException as exc:  # noqa: BLE001 2 つ目のシグナルは例外にしない約束（したら下で落とす）
+            raised_by_second.append(exc)
 
-    real_wait, real_cleanup = accounts.FetchGate.wait_started, account_fresh._interrupted
+    gates: list[accounts.FetchGate] = []
 
-    def wait_started(gate):
-        if term_at == "while_saving":
-            _deliver(signal.SIGTERM)  # 例外にせず覚えるだけ（保存待ちを抜けない）
-        go.set()
-        real_wait(gate)
+    class Gate(accounts.FetchGate):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            gates.append(self)
 
-    def cleanup(gate):
+        def wait_started(self) -> None:
+            if term_at == "while_saving":
+                second()
+            if "saved" not in steps:
+                steps.append("saved")  # 始めた書き込みの保存が終わる
+                self.end_write()
+            super().wait_started()
+
+    real_cleanup = account_fresh._interrupted
+
+    def cleanup(gate) -> None:
         if term_at == "before_cleanup":
-            _deliver(signal.SIGTERM)  # 例外にせず覚えるだけ（後始末を飛ばさない）
+            second()
         real_cleanup(gate)
 
-    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+    monkeypatch.setattr(accounts, "FetchGate", Gate)
     monkeypatch.setattr(account_fresh, "_interrupted", cleanup)
+    if broken_stderr:
+        monkeypatch.setattr(sys, "stderr", _BrokenStderr())
 
     def take(q, left):
-        assert posted.wait(10)
-        _deliver(first)
-        return None
+        assert gates[0].begin_write()  # 取得のスレッドが更新の POST を始めた（保存はまだ）
+        steps.append("writing")
+        signal.getsignal(first)(first, None)  # 主スレッドに 1 つ目のシグナルが届く
+        raise AssertionError("1 つ目のシグナルが例外にならなかった")
 
-    _install(monkeypatch, _Api(on_post=on_post), _Clock(NOW + 1), mono, _threads(take)._replace(monotonic=mono))
+    mono = _Clock(985.0)
+    runner = account_fresh.FreshRunner(start=lambda job: None, take=take, monotonic=mono)  # 取得の本体は動かさない
+    _install(monkeypatch, _Api(), _Clock(NOW + 1), mono, runner)
     previous = {s: signal.signal(s, h) for s, h in ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))}
     try:
         with pytest.raises(KeyboardInterrupt):
@@ -323,8 +353,10 @@ def test_sigterm_waits_until_the_new_token_is_saved_and_then_terminates(world, m
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
-    saved = json.loads((world["store"] / "work1" / reg.CRED_FILE).read_text(encoding="utf-8"))["claudeAiOauth"]
-    assert saved["accessToken"] == TOKEN_BODY["access_token"] and raised == [signal.SIGTERM]
+    assert raised_by_second == []
+    want = ["writing", "saved", f"resend-{signal.SIGTERM}"]
+    assert [x for x in steps if x != "second"] == want  # 保存の後に 1 回だけ送り直す
+    assert ("second" in steps) == (term_at is not None)
 
 
 # ---------------------------------------------------------------- _oauth_rows の行の組み立て

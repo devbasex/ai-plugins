@@ -13,6 +13,7 @@ import queue
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
@@ -192,6 +193,16 @@ def _relogin(store: Path, name: str, generation: str, got: Fresh) -> Fresh:
 SAVE_WAIT_NOTICE = "ndf-relay: 認証の保存を待っている"
 
 
+def tell_saving() -> None:
+    """保存待ちの知らせを標準エラーへ 1 行出す。
+
+    出せなくても（読み手の閉じたパイプ・閉じた標準エラー）例外にしない。知らせの失敗で保存待ちを抜けると、
+    新しいトークンを保存できず、再ログインが要る。
+    """
+    with suppress(OSError, ValueError):  # noqa: NDF402 ファイル: 知らせを出せなくても保存は待つ（知らせは無くても動く）
+        print(SAVE_WAIT_NOTICE, file=sys.stderr)
+
+
 def _interrupted(gate: accounts.FetchGate) -> None:
     """中断の後始末。新しい開始を止め、始めた書き込みの保存を待つ（重ねた中断でも待ち直し、1 行だけ知らせる）。
 
@@ -202,7 +213,7 @@ def _interrupted(gate: accounts.FetchGate) -> None:
         try:
             if tell and not told:
                 told = True
-                print(SAVE_WAIT_NOTICE, file=sys.stderr)
+                tell_saving()
             gate.halt()
             gate.wait_started()
             return

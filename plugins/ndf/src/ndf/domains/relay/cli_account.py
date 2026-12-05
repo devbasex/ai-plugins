@@ -281,7 +281,7 @@ class _StopRequests:
             raise _Terminated() if signum == signal.SIGTERM else KeyboardInterrupt()
         if not self.told:
             self.told = True
-            print(account_fresh.SAVE_WAIT_NOTICE, file=sys.stderr)
+            account_fresh.tell_saving()  # 出せなくても例外にしない（保存待ちを抜けない）
 
 
 # 囲んだ間だけハンドラーを替えるシグナルと、替えてよい元のハンドラー（既定の扱いのときだけ替え、無視やほかのハンドラーを上書きしない）
