@@ -463,7 +463,7 @@ class LaunchSteps:
         explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
         candidates = inputs.candidates()
         # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。PR 5235 の r1-7）
-        got = self._fresh_usage(now, self.reader.fetchable())
+        got = self._fresh_usage(now, self.reader.fetchable(now))
         done, self.raw_done = self.raw_done, None
         if done is not None:
             done()

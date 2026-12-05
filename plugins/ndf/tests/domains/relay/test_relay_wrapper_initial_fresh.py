@@ -263,8 +263,25 @@ def test_5215_5_the_launch_choice_judges_relogin_with_the_same_refresh_dead_as_t
     # 起動の選択の「再登録が要る」は、一覧と同じ判定（account_dir.refresh_dead）で決まる（値と判定は 1 か所）
     store = register(tmp_path, "work1")
     (store / "work1" / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": oauth}))
-    assert account_choice.registered(store)["work1"].needs_relogin is relogin
-    assert account_dir.refresh_dead(oauth, time.time()) is relogin
+    now = 2_000.0  # 差し替えた時計。期限切れの形の refreshTokenExpiresAt（1 秒）より後
+    assert account_choice.registered(store, now)["work1"].needs_relogin is relogin
+    assert account_dir.refresh_dead(oauth, now) is relogin
+
+
+def test_5215_5_the_relogin_judgment_follows_the_clock_without_touching_the_file(tmp_path):
+    # 認証ファイルの中身は覚えてよいが、リフレッシュトークンの期限の判定は選ぶたびに今の時刻で行う（ファイルのスタンプで覚えない）
+    store = register(tmp_path, "work1", "work2")
+    expires = 5_000.0
+    oauth = {"accessToken": "fake-access", "refreshToken": "fake-refresh", "refreshTokenExpiresAt": int(expires * 1000)}
+    (store / "work1" / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": oauth}))
+    s = make_settings(tmp_path)
+    r = launch_inputs.Reader(store, s.state_dir, s.environ, tmp_path, [wrapper.CLAUDE])
+    before = r.read(expires - 1, True)
+    assert before.candidates() == ["work1", "work2"] and r.fetchable(expires - 1) == ["work1", "work2"]
+    assert launch_target.RELOGIN_LINE.format(name="work1") not in launch_target.start_notes(store, s.environ, expires - 1)
+    after = r.read(expires, True)  # ファイルは同じまま、時計だけを期限へ進める
+    assert after.candidates() == ["work2"] and after.excluded("work1") == "unusable" and r.fetchable(expires) == ["work2"]
+    assert launch_target.start_notes(store, s.environ, expires).count(launch_target.RELOGIN_LINE.format(name="work1")) == 1
 
 
 def test_5215_7_the_fetch_also_covers_held_and_unready_accounts(tmp_path):

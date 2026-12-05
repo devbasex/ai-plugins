@@ -115,7 +115,7 @@ class Reader:
         self.store, self.state_dir, self.environ, self.cwd, self.argv = store, state_dir, environ, cwd, list(argv)
         self.inputs = Inputs()
         self.tried: set[str] = set()  # この続きで認証に失敗した接続先（ラッパーの `Wrapper.tried` と同じ集合）
-        self._accs: Optional[tuple[tuple, dict[str, reg.Account]]] = None  # 登録簿のスタンプと読んだ登録
+        self._accs: Optional[tuple[tuple, dict[str, account_choice.Loaded]]] = None  # 登録簿のスタンプと読んだ登録・認証ファイルの中身
         self._held: Optional[tuple[tuple, dict[str, float]]] = None  # 外した間の記録のスタンプと世代と、終わりの時刻
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
@@ -130,15 +130,17 @@ class Reader:
         """替え先の判定に使う親の環境。起動先の根が分かれば、実際の子と同じく `PATH` を `with_launched_ndf` でそろえる。"""
         return self.environ if self.launched_root is None else session_env.with_launched_ndf(self.environ, self.launched_root)
 
-    def _registered(self) -> dict[str, reg.Account]:
-        """登録済みアカウント。登録簿のディレクトリ・各登録のディレクトリと `account.json`・認証ファイルのスタンプが同じなら読み直さない。
-
-        認証ファイルも見るのは、リフレッシュトークンで更新できるか（`account_choice.registered`）がその中身で決まるため（#5215）。
-        """
+    def _loaded(self) -> dict[str, account_choice.Loaded]:
+        """登録済みアカウントと認証ファイルの中身。登録簿のディレクトリ・各登録のディレクトリと `account.json`・認証ファイルの
+        スタンプが同じなら読み直さない（覚えるのは中身だけで、時刻に依る判定は `_registered` が呼ぶたびに行う）。"""
         stamp = self._registry_stamp()
         if self._accs is None or self._accs[0] != stamp:
-            self._accs = (stamp, account_choice.registered(self.store))
+            self._accs = (stamp, account_choice.loaded(self.store))
         return self._accs[1]
+
+    def _registered(self, now: float) -> dict[str, reg.Account]:
+        """登録済みアカウント。再登録が要るか（リフレッシュトークンの期限）は、ファイルが同じでも呼ぶたびに `now` で判定し直す（#5215）。"""
+        return account_choice.relogin_judged(self._loaded(), now)
 
     def _registry_stamp(self) -> tuple:
         base = _stat(str(self.store))
@@ -159,21 +161,21 @@ class Reader:
             self._held = (key, accounts.held(self.state_dir, -math.inf, generations))
         return {n: until for n, until in self._held[1].items() if until > now}
 
-    def fetchable(self) -> list[str]:
+    def fetchable(self, now: float) -> list[str]:
         """使用率を取りにいく名前。再登録が要らない登録済みアカウントで、外した間の名前と起動の前の確かめに外れた名前も含む
         （取得の対象は起動の候補と分ける。#5215 の PR 5235 の r1-7）。"""
-        return [n for n, a in self._registered().items() if not a.needs_relogin]
+        return [n for n, a in self._registered(now).items() if not a.needs_relogin]
 
     def generations(self) -> dict[str, str]:
         """登録済みアカウントの名前と今の登録の世代（登録簿のスタンプが同じなら読み直さない）。"""
-        return {n: a.generation for n, a in self._registered().items()}
+        return {n: g.account.generation for n, g in self._loaded().items()}
 
     def recheck(self, name: str) -> Optional[str]:
         """1 つの名前へ `ready` を打ち直してキャッシュを置き換え、理由の符号（起動できれば None）を返す（子を止める直前の確かめ）。"""
-        acc = self._registered().get(name)
-        if acc is None:
+        loaded = self._loaded().get(name)
+        if loaded is None:
             return "unusable"
-        got = self._probe(acc, None)
+        got = self._probe(loaded.account, None)
         self.inputs.launch[name] = got
         return got.result
 
@@ -189,7 +191,7 @@ class Reader:
         登録と外した間はスタンプが変わったときだけ読み直し、同じ見回りの登録を候補の判定にも使う。起動できるかのキャッシュは、
         `need_candidates` が真のときだけ名前ごとにスタンプを比べ、変わった名前にだけ `ready` を打ち直す。
         """
-        accs = self._registered()
+        accs = self._registered(now)
         generations = {n: a.generation for n, a in accs.items()}
         stamp = tuple((str(p), _stat(str(p))) for p in _usage_sources(self.state_dir, self.store, generations))
         old = self.inputs.usage
