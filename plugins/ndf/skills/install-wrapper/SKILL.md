@@ -38,14 +38,19 @@ allowed-tools:
 ## 手順
 
 `ndf` が入っていない環境で `ndf` を入れるところから、`claude` でラッパーの中の claude を起動するまでを、次の順に進める。
-`uninstall` は手順 1 の 3 点を示してから、`status` は示さずに、手順 2 のエントリポイントで `install` を `uninstall`・`status` に替えて打つ。撤去の打ち直しは手順 6 にある。
+`uninstall` は、手順 1 の 3 点を示してから実行する。`status` は何も示さずに実行する。どちらも手順 2 のエントリポイントで、
+`install` の部分を `uninstall` か `status` に替えて打つ。撤去の打ち直しは手順 6 にある。
 
 1. **`install`・`uninstall` は、実行の前に、選んだ操作が利用者のシェルの設定をどう変えるかを、次の 3 点で示す。**
    利用者が `/ndf:install-wrapper` を打ったことを同意とし、確認の質問は挟まない
    - **シェルの設定に行うこと:** 選んだ操作・オプション・今の環境に当てはまるものだけを示す。通常の導入（`--no-claude-function` を
-     付けない `install`）と撤去は、下の表の当てはまる欄を示す。`--no-claude-function` を付けた `install` は、表の導入の欄を
-     示さない。代わりに下の「変えるもの」の `install` の行に従い、前の導入が置いた `ndf.sh` を関数の無い形に置き換えるか、
-     起動ファイルの読み込みの 1 行とともに外す場合があることを先に示す
+     付けない `install`）と撤去は、下の表の当てはまる欄を示す。`--no-claude-function` を付けた `install`（関数なしの導入）は、
+     表の導入の欄を示さない。関数なしの導入も、環境に応じて次のどれかを行うので、当てはまるものを対象のパスとともに実行の前に示す
+     - devbase: PATH を足す行だけの `ndf.sh` を `$DEVBASE_SHELLRC_DIR/ndf.sh` に新しく置くか、前の導入が置いたものを置き換える。起動ファイルは変えない
+     - devbase 以外の bash・zsh で、NDF の実行ファイルの保存先が PATH に無いとき: PATH を足す行だけの `ndf.sh` を
+       `${XDG_CONFIG_HOME:-~/.config}/ndf/` に新しく置くか置き換え、起動ファイル（通常の導入の欄と同じもの）に `ndf.sh` を読む 1 行を足す
+     - devbase 以外で、実行ファイルの保存先がすでに PATH にあるとき: 前の導入が置いた `ndf.sh` と、起動ファイルの読み込みの 1 行を外す
+     - devbase 以外のほかのシェル（fish など）で、実行ファイルの保存先が PATH に無いとき: 前の導入が置いた NDF の `ndf.sh` があれば、関数の無い形に置き換える。無ければ何も置かない
      - どの操作でも、利用者が書き足した `ndf.sh` と、起動ファイルのほかの行は残す
      - 10.x の `ndf-relay.sh` は、配った形のままで、10.x のラッパーが動いていなければ消す。書き足したものと、10.x の
        ラッパーが動いている間のものは残す。残したときは、結果の `items` の `kept` の理由を利用者へ示す
@@ -59,9 +64,10 @@ allowed-tools:
      利用者の環境は変えない。ただし、本体を動かす仮想環境が無ければ作り、PATH にもキャッシュにも `uv` が無ければ
      `uv` の公式インストーラを取得する。そのため、オフラインでは `uv` と依存がそろっている必要がある）。
      `--no-claude-function` を付けると `claude` 関数を置かずに入れ、前に置いた関数も消す（そのときの起動は `ndf relay run`）
-   - **戻せる範囲:** 導入で置いた `ndf.sh`・起動ファイルの 1 行・入れた `ndf` は `ndf self uninstall` で消える。撤去を
-     取り消すときは `ndf self install` で入れ直し、今の環境に合わせた設定を作り直す。入れ直しは、引数が無ければ `claude`
-     関数を置く。以前に `--no-claude-function` を付けて入れていたなら、入れ直しでも付ける。導入と撤去のどちらでも、
+   - **戻せる範囲:** 導入で置いた `ndf.sh`・起動ファイルの 1 行・入れた `ndf` は `ndf self uninstall` で消える。撤去が
+     成功すると端末の `ndf` も消えるので、撤去を取り消すには、手順 2a または 2b の有効なプラグインから `self install` を
+     実行し、今の環境に合わせた設定を作り直す。入れ直しは、引数が無ければ `claude` 関数を置く。以前に `--no-claude-function` を
+     指定していた場合は、今回も付ける。導入と撤去のどちらでも、
      片付けで消した 10.x の `ndf-relay.sh`・`shellrc` と、以前の NDF が置いた起動ファイルは戻らない（下の「片付けで消したもの」）
 2. **エントリポイントは始める場所で 1 つだけ選ぶ**（2a と 2b を順に両方は打たない）。どちらも `uv tool install` は `ndf self install` の
    中で 1 回だけ走り、入れる保存先は `ndf self uninstall` が見る保存先と同じになる。サブコマンドは **1 回だけ** 実行し、
@@ -87,17 +93,18 @@ allowed-tools:
 
      プラグインのディレクトリの絶対パスは、変数 `plugin_dir` に入れてから打つ。導入先のパスに空白があっても 1 つの
      引数として渡るように、ランチャーのパスはどの例でも `"$plugin_dir/cli/src/ndf_cli/__init__.py"` と二重引用符で囲む。
+     次の 2 つの例は導入（`self install`）である。撤去と状態の確かめでは、末尾の `install` を `uninstall` か `status` に替える。
 
      ```bash
      plugin_dir='<プラグインのディレクトリの絶対パス>'
-     python3 -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self <サブコマンド>
+     python3 -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self install
      echo "exit=$?"
      ```
 
      `python3` が 3.11 より古い環境（`tomllib` が無い）では、同じ `plugin_dir` を使い、uv の管理の Python で打つ。
 
      ```bash
-     uv run --no-project --python '>=3.11' python -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self <サブコマンド>
+     uv run --no-project --python '>=3.11' python -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self install
      echo "exit=$?"
      ```
 
@@ -109,8 +116,9 @@ allowed-tools:
    保存先をそのシェルの方法で PATH に足すことと `ndf` の絶対パスが出る。`claude` 関数は使えないので `ndf relay run` で起動する）と、
    利用者が置いたマーカーの無いか書き足した `ndf.sh` があり、NDF が書かなかったとき（`items` に `ndf.sh` の `kept` が出る）である。
    以下の手順の `ndf` は、効かないときはこの絶対パスに読み替える
-4. **新しいシェルで `ndf --version` を打って確かめ、`claude` で起動する。** `claude` 関数が `ndf relay run` へ渡す。
-   `--no-claude-function` で入れたときは `ndf relay run` を打つ
+4. **新しいシェルで `ndf --version` を打って確かめてから起動する。** `claude` 関数が `ndf relay run` へ渡す場合は `claude` で
+   起動する。関数が使えない場合（`--no-claude-function` で入れたとき・手順 3 の bash と zsh 以外のシェル）は `ndf relay run` で
+   起動する。PATH が通っていなければ、手順 3 のとおり結果に出た `ndf` の絶対パスを使う
 5. **同じアカウントグループのほかのコンテナ:** 11.x の古い導入が `~/.local/bin` に置いた `ndf`・`ndf-relay`（共有の設定
    ディレクトリの中継の複製を呼ぶスクリプト）を使っていたコンテナでは、そのコンテナでも手順 2b の 1 行を打つ（Claude Code の
    中なら 2a でよい）。片付けで共有の複製が消え、入れ直すまでそのコンテナの古い `ndf` が止まるためである
@@ -145,7 +153,7 @@ allowed-tools:
 
 | サブコマンド | 変えるもの | `claude` の起動への影響 |
 | --- | --- | --- |
-| `install` | uv で `ndf` を入れる。PATH を足す行と `claude` 関数を持つシェルの設定 `ndf.sh` を置き（devbase では `$DEVBASE_SHELLRC_DIR/ndf.sh`、それ以外は `${XDG_CONFIG_HOME:-~/.config}/ndf/ndf.sh`）、devbase 以外の bash・zsh では起動ファイル（bash は `~/.bashrc` とログインシェルの起動ファイル、zsh は `<ZDOTDIR か ~>/.zshrc`）に `ndf.sh` を読む 1 行を足す。古いエントリポイントを片付ける | 新しいシェルの `claude` が `ndf relay run` を通る。`--no-claude-function` を付けると `claude` 関数を置かず、新しいシェルの `claude` はラッパーを通らない（ラッパーの起動は `ndf relay run`）。前の導入が置いた `claude` 関数も外す。環境に応じて、`ndf.sh` を関数の無い形に置き換えるか、起動ファイルの読み込み行とともに `ndf.sh` を外す。ただし、利用者が編集した `ndf.sh` は変えずに残し、結果の `items` に `kept` で出す。devbase 以外で `ndf` がすでに PATH にあるときは、編集した `ndf.sh` を残したまま、起動ファイルの読み込み行だけを外すことがある。残った `ndf.sh` が引き続き読み込まれ、そこで定義した `claude` 関数が `ndf relay run` を呼ぶ場合は、中継が続く。どちらになったかは、結果の `items` で `ndf.sh` と読み込み行の扱いを確かめ、新しいシェルで、bash なら `type claude`、zsh なら `whence -vf claude` を実行し、`claude` が関数なら、表示された定義が `ndf relay run` を呼ぶかを確かめる（zsh の `type` は関数の定義を表示しない。利用者が独自に書いた `claude` 関数も関数と表示されるので、関数かどうかだけでは判断しない） |
+| `install` | uv で `ndf` を入れる。PATH を足す行と `claude` 関数を持つシェルの設定 `ndf.sh` を置き（devbase では `$DEVBASE_SHELLRC_DIR/ndf.sh`、それ以外は `${XDG_CONFIG_HOME:-~/.config}/ndf/ndf.sh`）、devbase 以外の bash・zsh では起動ファイル（bash は `~/.bashrc` とログインシェルの起動ファイル、zsh は `<ZDOTDIR か ~>/.zshrc`）に `ndf.sh` を読む 1 行を足す。古いエントリポイントを片付ける | 新しいシェルの `claude` が `ndf relay run` を通る。`--no-claude-function` を付けると `claude` 関数を置かず、新しいシェルの `claude` はラッパーを通らない（ラッパーの起動は `ndf relay run`）。前の導入が置いた `claude` 関数も外す。環境に応じて、`ndf.sh` を関数の無い形で新しく置くか置き換える（devbase 以外の bash・zsh で実行ファイルの保存先が PATH に無ければ、起動ファイルに読み込みの 1 行も足す）か、起動ファイルの読み込み行とともに `ndf.sh` を外す（どれになるかは手順 1）。ただし、利用者が編集した `ndf.sh` は変えずに残し、結果の `items` に `kept` で出す。devbase 以外で `ndf` がすでに PATH にあるときは、編集した `ndf.sh` を残したまま、起動ファイルの読み込み行だけを外すことがある。残った `ndf.sh` が引き続き読み込まれ、そこで定義した `claude` 関数が `ndf relay run` を呼ぶ場合は、中継が続く。どちらになったかは、結果の `items` で `ndf.sh` と読み込み行の扱いを確かめ、新しいシェルで、bash なら `type claude`、zsh なら `whence -vf claude` を実行し、`claude` が関数なら、表示された定義が `ndf relay run` を呼ぶかを確かめる（zsh の `type` は関数の定義を表示しない。利用者が独自に書いた `claude` 関数も関数と表示されるので、関数かどうかだけでは判断しない） |
 | `uninstall` | 入れた `ndf`・`ndf.sh`・起動ファイルに足した 1 行を消す。古いエントリポイントを片付ける。利用者が書き足したファイルは消さない | 新しいシェルの `claude` は本物の claude を直接起動する |
 
 **片付けで消したものは、`uninstall` でも戻らない。** 片付けは、以前の NDF が置いた起動ファイル（`~/.local/bin/ndf`・`ndf-relay` と、`${CLAUDE_CONFIG_DIR:-~/.claude}/ndf/` の下の中継の複製など）のうち配った形のままのものを消す。`uninstall` が戻すのは今の `install` が置いたものだけで、旧いバージョンの起動ファイルは復元しない。実行の前に、このことを利用者へ示す。
