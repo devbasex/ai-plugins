@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 from self_support import last_result, put
@@ -452,3 +453,75 @@ def test_preview_of_a_new_ndf_sh_says_the_acl_is_checked_when_placing(devbase, c
     item = next(i for i in got["out"]["items"] if i["path"] == str(rc / "ndf.sh"))
     assert item["action"] == "placed" and item["reason"].endswith(places.NEW_SH_PENDING)
     assert entry_cli.UNLINK_NOTE in got["err"]
+
+
+def test_login_file_linked_to_bashrc_gets_one_line(plain, capsys):
+    # r10-1: ログイン用のファイルが .bashrc を指すリンクなら、同じ実体として 1 回だけ読み、1 行だけ足す
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    (home / ".bash_profile").symlink_to(bashrc)
+    entry_cli.main(["install"])
+    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    assert bashrc.read_text().splitlines().count(line) == 1
+
+
+def test_rc_saved_after_reading_is_not_appended_to(plain, monkeypatch, capsys):
+    # r10-2: 読んだ後に利用者が末尾に改行の無い内容で保存したら、既存の最終行に続けて書かず残す
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    real = places.legacy._read_nofollow
+    saved = "export B=2"
+    reads = []
+
+    def read_then_user_saves(path, dir_fd=None):
+        got = real(path, dir_fd)
+        if Path(path) == bashrc:
+            reads.append(path)
+            if len(reads) == 2:  # 1 回目は変える前の表示、2 回目が追記するステップの読み取り
+                put(home / "saved.tmp", saved)
+                os.replace(home / "saved.tmp", bashrc)
+        return got
+
+    monkeypatch.setattr(places.legacy, "_read_nofollow", read_then_user_saves)
+    entry_cli.main(["install"])
+    assert bashrc.read_text() == saved
+    assert any(i["path"] == str(bashrc) and i["action"] == "kept" for i in last_result(capsys)["out"]["items"])
+
+
+def test_same_ndf_sh_replaced_during_the_deferred_check_is_not_registered(plain, monkeypatch, capsys):
+    # r10-3: macOS で後回しにした確かめは、本文を読んだ実体と権限を確かめた実体が同じかを見て、違えば 1 行を足さない
+    home, _ = plain
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    bashrc.write_text("export A=1\n")
+    body = sh.read_text()
+
+    def swapped(real):
+        put(sh.with_name("swap.tmp"), body, 0o600)
+        os.replace(sh.with_name("swap.tmp"), sh)
+        return True
+
+    monkeypatch.setattr(places, "mac_acl_free", swapped)
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    assert places.rc_line(sh) not in bashrc.read_text()
+    assert {"path": str(sh), "action": "kept", "reason": places.CHANGED} in last_result(capsys)["out"]["items"]
+
+
+def test_unreadable_rc_guidance_also_needs_the_acl_check(plain, monkeypatch, capsys):
+    # r10-4: 読めない起動ファイルへ手で足す案内も、macOS で同じ中身の ndf.sh の ACL を確かめてから出す
+    home, _ = plain
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    bashrc.unlink()
+    bashrc.mkdir()  # 通常のファイルでないので読めない
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: False)
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    items = last_result(capsys)["out"]["items"]
+    assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in items
+    assert not any("手で足す" in i["reason"] for i in items)

@@ -55,7 +55,7 @@ KEEP_NEW_SH = "置く ndf.sh が置く先のディレクトリの ACL を受け�
 # 受け継いだかを確かめられなかったとき（ACL があるとは限らないので、外す案内をしない）
 KEEP_NEW_SH_UNKNOWN = "置く ndf.sh が ACL を受け継いだかを確かめられなかった（ls -lde を起動できない・出力の形が違う）ので置かない。ACL は変えずに原因を確かめてから打ち直す"
 # 変える前の表示で、新しく置く ndf.sh に添える注記（一時ファイルを作るまで ACL を確かめられない）
-NEW_SH_PENDING = "。置く時に一時ファイルが ACL を受け継いでいれば置かず kept になる"
+NEW_SH_PENDING = "。置く時に一時ファイルが ACL を受け継いでいるか、受け継いだかを確かめられなければ置かず kept になる"
 # 読んだ後に別のもの（エディタの保存など）に置き換わったファイルを残す理由
 CHANGED = "読んだ後に書き換わったので残す。打ち直す"
 FUNCTION_LINES = (
@@ -535,27 +535,32 @@ def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
     return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
-def _sh_usable(place: Place, acl_seen: dict[Path, AclSeen], check_acl: bool) -> str | None:
+def _sh_usable(place: Place, acl_seen: dict[Path, AclSeen], check_acl: bool, ident: tuple[int, ...] | None = None) -> str | None:
     """既存の `ndf.sh` を起動ファイルから読ませてよいか。だめなら `kept` の理由、よければ None。
 
-    オーナーが自分で、グループとほかの利用者に書き込みの権限が無く、`check_acl` なら ACL も無いこと。確かめる途中の
-    `OSError`（エディタの保存などで一時的に見えない）は、確かめられないものとして `kept` にする。
+    リンクでない通常のファイルで、オーナーが自分で、グループとほかの利用者に書き込みの権限が無く、`check_acl` なら ACL も
+    無いこと。`ident`（判定のときに本文を読んだ実体）を渡すと、確かめる前と後で同じ実体かも確かめ、違えば読み直さずに残す
+    （本文を確かめた実体と、権限を確かめた実体を同じにする）。確かめる途中の `OSError` は、確かめられないものとして残す。
     """
     try:
         st = os.lstat(place.rc_file)
-        if st.st_uid != os.geteuid():
+        if ident is not None and legacy._inode_state(st) != ident:
+            return CHANGED
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
             return KEEP_SH
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             return KEEP_SH_WRITABLE
         if check_acl and not _acl_free(place.rc_file, acl_seen):
             return KEEP_SH
+        if ident is not None and legacy._inode_state(os.lstat(place.rc_file)) != ident:
+            return CHANGED
     except OSError:
         return KEEP_SH
     return None
 
 
-def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Leftover, bool]:
-    """`ndf.sh` を置き、その結果と、macOS で ACL を確かめずに残したか（同じ中身のとき）を返す。
+def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Leftover, tuple[int, ...] | None]:
+    """`ndf.sh` を置き、その結果と、macOS で ACL を確かめずに残したとき（同じ中身）は本文を読んだ実体の識別情報を返す。
 
     既にあれば `_sh_usable` を満たすときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。今の中身が置く
     中身と同じなら書き換えない。このとき ACL は Linux ならプロセス内で見て、macOS では見ずに真を返し、起動ファイルへ
@@ -564,7 +569,7 @@ def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSee
     """
     state, diff, got = _sh_judge(place)
     if state in ("unmarked", "edited"):
-        return _sh_kept(place.rc_file, state, diff), False
+        return _sh_kept(place.rc_file, state, diff), None
     body = rc_body(place.bin_dir, claude)
     done = Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
     linux = hasattr(os, "listxattr")
@@ -572,11 +577,11 @@ def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSee
         same = got.data == body.encode("utf-8")
         why = _sh_usable(place, acl_seen, check_acl=linux or not same)
         if why is not None:
-            return Leftover(place.rc_file, "kept", why), False
+            return Leftover(place.rc_file, "kept", why), None
         if same:
-            return done, not linux
+            return done, (None if linux else got.ident)
     if not apply:
-        return (done if got is not None else done._replace(reason=done.reason + NEW_SH_PENDING)), False
+        return (done if got is not None else done._replace(reason=done.reason + NEW_SH_PENDING)), None
     try:
         # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
         write_keeping_owner(
@@ -587,14 +592,14 @@ def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSee
             exclusive=got is None,
         )
     except (Changed, FileExistsError):
-        return Leftover(place.rc_file, "kept", CHANGED), False
+        return Leftover(place.rc_file, "kept", CHANGED), None
     except AclUnknown:
-        return Leftover(place.rc_file, "kept", KEEP_NEW_SH_UNKNOWN), False
+        return Leftover(place.rc_file, "kept", KEEP_NEW_SH_UNKNOWN), None
     except InheritedAcl:
-        return Leftover(place.rc_file, "kept", KEEP_NEW_SH if got is None else KEEP_SH), False
+        return Leftover(place.rc_file, "kept", KEEP_NEW_SH if got is None else KEEP_SH), None
     except OSError:
-        return Leftover(place.rc_file, "kept", KEEP_SH), False
-    return done, False
+        return Leftover(place.rc_file, "kept", KEEP_SH), None
+    return done, None
 
 
 def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:
@@ -611,60 +616,81 @@ def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: d
     if not place.shell_rcs:
         # 今のシェルは ndf.sh を読めない。前の導入が置いた NDF の ndf.sh だけを今回の指定で置き直す
         return [_place_sh(place, claude, apply, acl_seen)] if ndf_sh_state(place)[0] == "ours" else []
-    sh, acl_pending = _put_sh(place, claude, apply, acl_seen)
+    sh, pending = _put_sh(place, claude, apply, acl_seen)
     if sh.action != "placed":
         return [sh]
-    verify = (lambda: _sh_usable(place, acl_seen, check_acl=True)) if acl_pending else None
+    verify = None if pending is None else (lambda: _sh_usable(place, acl_seen, check_acl=True, ident=pending))
     return _add_lines(place, apply, sh, verify)
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
-    """起動ファイルに 1 行を足す。各起動ファイルはこのステップで 1 回だけ読み、その本文で足すかを決めて、同じ本文で追記する。
+def _has_rc_line(data: bytes, line: str) -> bool:
+    """起動ファイルの本文（バイト列）に、行の全体が `line` の行があるか（撤去の `_is_line` と同じ比べ方）。"""
+    return any(_is_line(row, line) for row in data.splitlines(keepends=True))
 
-    `verify` があれば（macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたときだけ呼び、だめなら
-    どれにも足さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
+
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:
+    """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
+
+    リンクで同じ実体を指す起動ファイル（`.bash_profile` が `.bashrc` を指すなど）は 1 つにまとめる。`verify` があれば
+    （macOS で ACL を確かめずに残した同じ中身の `ndf.sh`）、1 つでも足すと決めたか、読めずに手で足す案内を出すときだけ呼び、
+    だめならどれにも足さず案内も出さずに `ndf.sh` を `kept` で返す（確かめていない `ndf.sh` を新しく読ませない）。
     """
     line = rc_line(place.rc_file)
-    out: list[Leftover] = []
-    plan: list[tuple[Path, str | None]] = []
-    for rc in place.shell_rcs:
-        real = Path(os.path.realpath(rc))
-        try:
-            text = real.read_text(encoding="utf-8", errors="replace") if real.exists() else None
-        except OSError as exc:
-            out.append(Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}"))
+    unreadable: list[Leftover] = []
+    plan: list[tuple[Path, Any]] = []
+    for real in dict.fromkeys(Path(os.path.realpath(rc)) for rc in place.shell_rcs):
+        got = legacy._read_nofollow(real) if os.path.lexists(real) else None
+        if got is None and os.path.lexists(real):
+            unreadable.append(Leftover(real, "kept", f"読めない。次の 1 行を手で足す: {line}"))
             continue
-        plan.append((real, text))
-    adding = [real for real, text in plan if text is None or line not in text.splitlines()]
-    why = verify() if verify is not None and adding else None
+        plan.append((real, got))
+    adding = [real for real, got in plan if got is None or not _has_rc_line(got.data, line)]
+    why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
         return [Leftover(sh.path, "kept", why)]
     edits = _rc_edits(place)
-    for real, text in plan:
+    out = list(unreadable)
+    for real, got in plan:
         try:
-            got = _append_rc_line(real, line, apply, text)
+            created = _append_rc_line(real, line, apply, got)
+        except (Changed, FileExistsError):
+            out.append(Leftover(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}"))
+            continue
         except OSError as exc:
             out.append(Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}"))
             continue
-        if got is not None and all(e["path"] != str(real) for e in edits):
-            edits.append({"path": str(real), "created": got})
+        if created is not None and all(e["path"] != str(real) for e in edits):
+            edits.append({"path": str(real), "created": created})
         out.append(Leftover(real, "placed", f"足す 1 行: {line}"))
     if apply:
         _save_edits(place, edits)
     return [sh, *out]
 
 
-def _append_rc_line(real: Path, line: str, apply: bool, read: str | None) -> bool | None:
-    """実体の末尾へ 1 行を足す。`read` はこのステップで読んだ本文（無いファイルは None）。足したら作ったかを、既にあれば None を返す。"""
-    created = read is None
-    text = "" if read is None else read
-    if line in text.splitlines():
+def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> bool | None:
+    """実体の末尾へ 1 行を足す。足したら NDF が作ったか（新しいファイルか）を、既にあれば None を返す。
+
+    `got` はこのステップで読んだ本文と実体（`legacy._read_nofollow` の返り。無いファイルは None）。既にあるファイルは、
+    リンクをたどらずに開いた実体が読んだときと同じかを確かめてから追記し、違えば `Changed`（読んだ後の保存で末尾の改行が
+    変わっていても、既存の最終行に続けて書かない）。無いファイルは排他的に作り、既にあれば `FileExistsError`（作ったと記録しない）。
+    """
+    if got is not None and _has_rc_line(got.data, line):
         return None
-    if apply:
+    if not apply:
+        return got is None
+    data = (b"\n" if got is not None and got.data and not got.data.endswith(b"\n") else b"") + line.encode("utf-8") + b"\n"
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if got is None:
         real.parent.mkdir(parents=True, exist_ok=True)
-        with open(real, "a", encoding="utf-8") as handle:
-            handle.write(("\n" if text and not text.endswith("\n") else "") + line + "\n")
-    return created
+        fd = os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o666)
+    else:
+        fd = os.open(real, os.O_WRONLY | os.O_APPEND | nofollow)
+        if legacy._inode_state(os.fstat(fd)) != got.ident:
+            os.close(fd)
+            raise Changed(str(real))
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    return got is None
 
 
 def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
