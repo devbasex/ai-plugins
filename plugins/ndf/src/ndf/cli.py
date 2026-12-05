@@ -225,7 +225,7 @@ def _wired_parts(name: str) -> dict[str, object]:
 def _call(name: str, module: str, argv: list[str], ident: identity.PluginIdentity | None = None) -> int:
     """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。
 
-    状態の保存先を用意しないサブコマンド（`UNPREPARED`）には、入口で読んだ `ident` を渡す（`plugin.json` を読み直させない）。
+    状態の保存先を用意しないサブコマンド（`UNPREPARED`）には、入口で読んだ `ident` を渡す（自分の定義を読み直させない）。
     """
     given = {"ident": ident} if ident is not None and name in UNPREPARED else {}
     try:

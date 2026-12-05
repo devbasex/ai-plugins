@@ -245,23 +245,50 @@ def self_config_dir(environ: Mapping[str, str]) -> Path:
     return (Path(xdg) if xdg else home / ".config") / FINAL_NAME
 
 
-def _placed(path: Path) -> Path:
-    """ディレクトリエントリの置かれている場所。親までを解決し、最後の名前はたどらない（リンクの先へ行かない）。"""
-    path = Path(os.path.abspath(path))
-    return path if path == path.parent else path.parent.resolve() / path.name
+# リンクをたどる回数の上限（循環するリンクで止まらない。Linux の MAXSYMLINKS と同じ）
+_LINK_HOPS = 40
 
 
-def cuts_off(location: Path, target: Path) -> bool:
-    """保存先 `location` を退避（名前の変更）すると、`target` へ届かなくなるか（#5256）。
+def _walk(path: Path) -> tuple[set[Path], Path]:
+    """`path` へ届くまでに通るディレクトリエントリ（解決した親の下の名前）と、届いた先の実際のパス。
 
-    `target` の書いたままの道筋と、リンクを解決した道筋のどれかのディレクトリエントリが、`location` の置かれた場所と
-    同じなら真。退避する保存先の中にあって外を指すリンクも、外にあって保存先を指すリンクも、道筋のエントリとして見つかる。
-    保存先が `target` の中にあるだけ（`target` の道筋に無い）なら、退避しても `target` へ届くので偽。
+    名前を 1 つずつ進め、シンボリックリンクなら参照先の名前を残りの前へ足して順にたどる（リンクの連鎖の途中も通る）。
+    1 つの名前につき `lstat` を 1 回だけ打ち、同じ祖先を解決し直さない。無い名前はそのまま進む。
     """
-    moved = _placed(location)
-    lexical = Path(os.path.abspath(target))
-    resolved = lexical.resolve()
-    return any(_placed(step) == moved for step in (lexical, *lexical.parents, resolved, *resolved.parents))
+    whole = Path(os.path.abspath(path))
+    todo = list(whole.parts[1:])
+    cur = Path(whole.anchor)
+    entries: set[Path] = set()
+    hops = 0
+    while todo:
+        name = todo.pop(0)
+        if name in ("", "."):
+            continue
+        if name == "..":
+            cur = cur.parent
+            continue
+        entry = cur / name
+        entries.add(entry)
+        if hops < _LINK_HOPS and entry.is_symlink():
+            hops += 1
+            link = Path(os.readlink(entry))
+            if link.is_absolute():
+                cur = Path(link.anchor)
+            todo[:0] = list(link.parts[1:] if link.is_absolute() else link.parts)
+        else:
+            cur = entry
+    return entries, cur
+
+
+def cut_off(locations: list[Path], target: Path) -> list[Path]:
+    """保存先 `locations` のうち、退避（名前の変更）すると `target` へ届かなくなるもの（#5256）。
+
+    `target` への道筋（リンクの連鎖の途中を含む）が通るディレクトリエントリのどれかが、保存先の置かれた場所
+    （親を解決し、保存先そのものの名前はたどらない）と同じなら届かなくなる。退避する保存先の中にあって外を指すリンクも、
+    外にあって保存先を指すリンクも、道筋のエントリとして見つかる。保存先が `target` の中にあるだけなら道筋に無いので外れる。
+    """
+    entries = _walk(target)[0]
+    return [location for location in locations if _walk(Path(os.path.abspath(location)).parent)[1] / location.name in entries]
 
 
 def _config_home() -> Path:
@@ -639,7 +666,7 @@ def _refuse_cutting_off_self(old: list[Path]) -> None:
     config = self_config_dir(os.environ)
     if not os.path.lexists(config):
         return
-    cutting = [location for location in old if cuts_off(location, config)]
+    cutting = cut_off(old, config)
     if cutting:
         raise IdentityError(
             f"退避すると ndf self の設定のディレクトリ（{config}。ndf.sh と導入の記録）へ届かなくなるため、旧い状態の保存先を退避しない。"

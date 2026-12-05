@@ -406,7 +406,7 @@ class _Work:
             raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
         self.uv_install(snap)
         # 表示で足すと示した起動ファイルにだけ足す（uv の処理中に共有先が変わっても、表示の範囲を超えて追記しない）
-        shown = frozenset(item.path for item in rc if item.action == "placed")
+        shown = places.shown_of(rc)
         rc = places.write_rc(self.place, claude, on_path, True, self.acl, shown)
         self.fish_warning(rc, claude, on_path)
         swept = legacy.sweep(self.environ, "apply", replaced, self.place.tool_dir)
@@ -502,7 +502,7 @@ class _Work:
         # uv の撤去が失敗して導入が残ったら、それが使う ndf.sh・rc の 1 行を外さない（撤去を確かめてから外す）
         remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
         # 表示で除くと示した起動ファイルだけを変える（表示の後に同期された記録で、変える対象を増やさない）
-        shown = frozenset(item.path for item in rc if item.action == "removed")
+        shown = places.shown_of(rc)
         rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl, shown)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)

@@ -679,6 +679,7 @@ def _retired_dirs(state: Path) -> list[Path]:
     return [p for p in state.parent.iterdir() if p.name.startswith(state.name + identity.RETIRED_SUFFIX)] if state.parent.exists() else []
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_first_start_after_install_retires_nothing(plain, monkeypatch, capsys):
     # 受け入れ条件 1: 状態の保存先が無い環境で入れた後の最初の起動も、同じ日の撤去・入れ直し・起動も、何も退避しない
     home, _ = plain
@@ -692,6 +693,7 @@ def test_first_start_after_install_retires_nothing(plain, monkeypatch, capsys):
     assert _retired_dirs(state) == [] and sorted(p.name for p in state.iterdir()) == [identity.FORMAT_FILE]
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_uninstall_does_not_create_the_state_dir(plain):
     home, _ = plain
     assert cli.main(["self", "uninstall"]) == 0
@@ -699,6 +701,7 @@ def test_uninstall_does_not_create_the_state_dir(plain):
     assert not (home / ".local" / "state" / "ndf").exists() and not (home / ".config" / "ndf" / "self.json").exists()
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_first_start_does_not_retire_a_state_dir_on_the_way_to_the_config_dir(plain, box, monkeypatch):
     # 導入の後に NDF_STATE_HOME を変え、退避する保存先が設定のディレクトリへの道筋に重なった起動は、退避せずに止まる
     _first_start(monkeypatch)
@@ -710,6 +713,7 @@ def test_first_start_does_not_retire_a_state_dir_on_the_way_to_the_config_dir(pl
     assert (config / "ndf.sh").exists() and (config / "self.json").exists() and _retired_dirs(config) == []
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_first_start_after_install_still_retires_v10_state(plain, monkeypatch, capsys):
     # 受け入れ条件 2: 10.x の状態がある環境では、今までどおり最初の起動が退避し、中身は退避先に残る
     home, _ = plain
@@ -721,6 +725,7 @@ def test_first_start_after_install_still_retires_v10_state(plain, monkeypatch, c
     assert (moved / "journal.jsonl").read_text() == "old"
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_record_survives_retiring_v10_state(plain, box, monkeypatch, capsys):
     # 受け入れ条件 3: 最初の起動が 10.x の状態を退避しても、導入の記録が残り、ZDOTDIR を外した撤去が起動ファイルを見つける
     home, _ = plain
@@ -742,6 +747,7 @@ def test_record_survives_retiring_v10_state(plain, box, monkeypatch, capsys):
     assert zshrc.read_text() == "export A=1\n"
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 @pytest.mark.parametrize("dry", [[], ["--dry-run"]])
 @pytest.mark.parametrize("case", ["xdg-state", "ndf-state", "link"])
 def test_install_stops_when_config_dir_overlaps_state_dir(plain, box, monkeypatch, capsys, case, dry):
@@ -767,6 +773,7 @@ def test_install_stops_when_config_dir_overlaps_state_dir(plain, box, monkeypatc
     assert files_under(box) == before and uv.named("tool install") == []
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_install_stops_when_a_link_in_the_state_dir_leads_to_the_config_dir(plain, box, monkeypatch, capsys):
     # 状態の保存先の中にあって外を指すリンクを通る設定のディレクトリも、退避でリンクが動いて届かなくなるので止まる
     _, uv = plain
@@ -780,6 +787,7 @@ def test_install_stops_when_a_link_in_the_state_dir_leads_to_the_config_dir(plai
     assert files_under(box) == before and uv.named("tool install") == []
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_install_goes_through_when_the_state_dir_is_inside_the_config_dir(plain, box, monkeypatch):
     # 状態の保存先が設定のディレクトリの中にあるだけなら、退避しても ndf.sh・錠・記録は動かないので止まらない
     monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "config"))
@@ -788,6 +796,7 @@ def test_install_goes_through_when_the_state_dir_is_inside_the_config_dir(plain,
     assert (box / "config" / "ndf" / "ndf.sh").exists()
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_install_with_separate_config_and_state_dirs_goes_through(plain, box, monkeypatch):
     home, _ = plain
     monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "config"))
@@ -796,6 +805,7 @@ def test_install_with_separate_config_and_state_dirs_goes_through(plain, box, mo
     assert (box / "config" / "ndf" / "self.json").exists() and not (box / "state").exists()
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 @pytest.mark.parametrize("case", ["same", "synced", "recreated"])
 def test_uninstall_deletes_a_created_rc_only_when_it_is_the_same_file(plain, capsys, case):
     # 別のマシンから同期された記録（実体の識別が違う）や、作り直されて inode が再利用されたファイル（更新時刻が違う）では、
@@ -819,6 +829,7 @@ def test_uninstall_deletes_a_created_rc_only_when_it_is_the_same_file(plain, cap
         assert profile.read_text() == ""
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_reinstall_records_the_rc_it_created_again(plain):
     # 同じパスに古い記録が残っていても、作り直した起動ファイルの識別で記録を更新し、撤去でファイルと記録が片付く
     home, _ = plain
@@ -836,15 +847,54 @@ def test_reinstall_records_the_rc_it_created_again(plain):
     assert not profile.exists() and not record.exists()
 
 
+@pytest.mark.usefixtures("no_mac_ls")
 def test_uninstall_skips_a_recorded_rc_of_another_machine(plain, box):
-    # 同期で届いたほかの端末の記録（実体の識別が違う）のパスは、候補の外なら撤去で変えない
+    # 同期で届いたほかの端末の記録（書いた端末の名前が違う）のパスは、候補の外なら撤去で変えない
     home, _ = plain
     other = put(box / "zdot" / ".zshrc", "")
     assert entry_cli.main(["install"]) == 0
     other.write_text(places.rc_line(home / ".config" / "ndf" / "ndf.sh") + "\n")
     record = home / ".config" / "ndf" / "self.json"
     data = json.loads(record.read_text())
-    data["rc_edits"].append({"path": str(other), "created": False, "file": [0, 0]})
+    data["rc_edits"].append({"path": str(other), "created": False, "host": "another-machine", "file": [0, 0]})
     record.write_text(json.dumps(data))
     assert entry_cli.main(["uninstall"]) == 0
     assert other.read_text() == places.rc_line(home / ".config" / "ndf" / "ndf.sh") + "\n"
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_uninstall_preview_tells_deleting_a_file_from_dropping_a_line(plain, capsys):
+    # 変える前の表示は、NDF が作った起動ファイルをファイルごと消すことと、1 行だけを除くことを分けて出す
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    assert entry_cli.main(["install"]) == 0
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall", "--dry-run"]) == 0
+    reasons = {i["path"]: i["reason"] for i in last_result(capsys)["out"]["items"]}
+    assert reasons[str(home / ".bash_profile")] == places.DROP_WHOLE and reasons[str(bashrc)] != places.DROP_WHOLE
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_uninstall_finds_a_recorded_rc_replaced_by_an_editor(plain, box, monkeypatch):
+    # 独自の ZDOTDIR の .zshrc をエディタが置き換えの保存で別の実体にしても、ZDOTDIR を外した撤去が 1 行を除く
+    zshrc = put(box / "zdot" / ".zshrc", "export A=1\n")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("ZDOTDIR", str(zshrc.parent))
+    assert entry_cli.main(["install"]) == 0
+    saved = zshrc.with_name(".zshrc.swp")
+    saved.write_text(zshrc.read_text())
+    os.replace(saved, zshrc)
+    monkeypatch.delenv("ZDOTDIR")
+    assert entry_cli.main(["uninstall"]) == 0
+    assert zshrc.read_text() == "export A=1\n"
+
+
+def test_cut_off_follows_a_chain_of_links(tmp_path):
+    # 設定への道筋がリンクの連鎖の途中で通る保存先も、退避すると届かなくなるものとして見つける
+    state = tmp_path / "state" / "ndf"
+    state.mkdir(parents=True)
+    (tmp_path / "dotfiles").mkdir()
+    (state / "cfg").symlink_to(tmp_path / "dotfiles")
+    (tmp_path / "config").symlink_to(state / "cfg")
+    assert identity.cut_off([state], tmp_path / "config" / "ndf") == [state]
+    assert identity.cut_off([tmp_path / "config" / "ndf" / "ndf"], tmp_path / "config" / "ndf") == []

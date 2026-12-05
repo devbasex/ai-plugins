@@ -19,12 +19,9 @@ REAL_FILE_ACL = places.mac_file_acl_free
 
 
 @pytest.fixture(autouse=True)
-def no_mac_ls(monkeypatch):
-    """macOS の ACL の判定（実物の /bin/ls）を既定で差し替え、呼ばれたパスを記録する。確かめたいテストは上書きする。"""
-    calls = {"acl": [], "tmp": []}
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: calls["acl"].append(real) or True)
-    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: calls["tmp"].append(tmp) or True)
-    return calls
+def _no_mac_ls_by_default(no_mac_ls):
+    """このファイルのテストは既定で macOS の ACL の判定を差し替える（`no_mac_ls` は conftest）。"""
+    return no_mac_ls
 
 
 def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):

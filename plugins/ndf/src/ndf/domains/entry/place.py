@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import time
@@ -67,6 +68,10 @@ KEEP_NEW_SH_UNKNOWN = "置く ndf.sh が ACL を受け継いだかを確かめ�
 NEW_SH_PENDING = "。置く時に一時ファイルが ACL を受け継いでいるか、受け継いだかを確かめられなければ置かず kept になる"
 # 読んだ後に別のもの（エディタの保存など）に置き換わったファイルを残す理由
 CHANGED = "読んだ後に書き換わったので残す。打ち直す"
+# NDF が作った起動ファイルで、1 行を除くと空になるのでファイルごと消すとき（行だけを除くときと表示で分ける）
+DROP_WHOLE = "NDF が作った起動ファイルで、1 行を除くと空になるのでファイルごと消す"
+# 変える前の表示に無かった撤去の対象（表示の後に設定の同期などで現れた）を変えないとき
+KEEP_UNSHOWN_DROP = "変える前の表示の後に見つかったので変えない。打ち直して表示を確かめるか、`ndf self install が足した` の 1 行を手で消す"
 FUNCTION_LINES = (
     "function claude {",
     '  if [ -z "${NDF_RELAY_DIR:-}" ] && [ -z "${CLAUDECODE:-}" ] && command -v ndf >/dev/null 2>&1; then ndf relay run -- "$@"',
@@ -112,12 +117,12 @@ def self_place(environ: Mapping[str, str]) -> Place:
 def overlaps_state(place: Place, locations: list[Path]) -> bool:
     """devbase でなければ、最初の起動が退避しうる保存先のどれかを退避すると、`ndf self` のファイルを置くディレクトリへ届かなくなるか。
 
-    判定は退避する側と同じ `identity.cuts_off`（置くディレクトリへの書いたままの道筋とリンクを解決した道筋のエントリで比べる）。
+    判定は退避する側と同じ `identity.cut_off`（置くディレクトリへの道筋がリンクの連鎖の途中も含めて通るエントリで比べる）。
     保存先が置くディレクトリの中にあるだけなら、退避しても `ndf.sh`・錠・記録は動かないので重なりとしない。
     """
     if place.devbase:
         return False
-    return any(identity.cuts_off(location, place.rc_file.parent) for location in locations)
+    return bool(identity.cut_off(locations, place.rc_file.parent))
 
 
 def _zsh_files(home: Path, environ: Mapping[str, str]) -> tuple[Path, ...]:
@@ -141,12 +146,13 @@ def startup_files(shell: str, environ: Mapping[str, str]) -> tuple[Path, ...]:
 def _removal_rcs(place: Place, environ: Mapping[str, str]) -> list[Path]:
     """撤去で 1 行を探す起動ファイル（bash と zsh の両方の候補と記録にあるもの）の実体。重なりは除く。
 
-    記録のパスは、今のファイルの実体（デバイス番号と inode 番号）が記録の `file` と同じとき、つまりこの端末で 1 行を足した
-    ファイルのときだけ加える（設定の同期で届いたほかの端末の記録から、候補の外のファイルを変える対象に加えない）。
+    記録のパスは、記録の `host` がこの端末の名前と同じとき、つまりこの端末で 1 行を足したファイルのときだけ加える（設定の
+    同期で届いたほかの端末の記録から、候補の外のファイルを変える対象に加えない）。エディタの置き換えの保存で実体が
+    替わっても探せるよう、実体の識別では絞らない（ファイルごと消すときだけ `_made_id` で実体を確かめる）。
     """
     home = _home_dir(environ)
     found = [home / ".bashrc", *(home / name for name in BASH_LOGIN), *_zsh_files(home, environ)]
-    found += [Path(edit["path"]) for edit in _rc_edits(place) if _same_file(Path(edit["path"]), _file_id(edit.get("file")))]
+    found += [Path(edit["path"]) for edit in _rc_edits(place) if edit.get("host") == _host()]
     out: list[Path] = []
     for path in found:
         real = Path(os.path.realpath(path))
@@ -525,14 +531,41 @@ def _rc_edits(place: Place) -> list[dict[str, Any]]:
     return [e for e in edits if isinstance(e, dict) and isinstance(e.get("path"), str)] if isinstance(edits, list) else []
 
 
-def _save_edits(place: Place, edits: list[dict[str, Any]]) -> None:
-    """記録を書く。変わらなければ書かず（記録が無く変更も無いときに空の記録を作らない）、項目が無くなれば記録を消す。"""
-    if edits == _rc_edits(place):
-        return
-    if not edits:
-        place.record.unlink(missing_ok=True)
-        return
-    write_keeping_owner(place.record, json.dumps({"rc_edits": edits}, ensure_ascii=False))
+# 記録の更新を、読んだ後に記録が書き換わったために読み直す回数の上限
+EDIT_RETRIES = 3
+
+
+def _update_edits(place: Place, drop: frozenset[str] = frozenset(), put: Mapping[str, dict[str, Any]] | None = None) -> None:
+    """記録を読み直し、`drop` のパスの項目を外し、`put` の項目で同じパスの項目を置き換えて書く。
+
+    変わらなければ書かず（記録が無く変更も無いときに空の記録を作らない）、項目が無くなれば記録を消す。置き換える直前
+    （消す直前）に読んだときと同じ記録かを確かめ、同期などで書き換わっていれば読み直して、今回の変更だけを反映し直す。
+    """
+    put = put or {}
+    for _ in range(EDIT_RETRIES):
+        got = legacy._read_nofollow(place.record)
+        current = _rc_edits(place)
+        new = [e for e in current if e["path"] not in drop and e["path"] not in put] + list(put.values())
+        if new == current:
+            return
+        guard = None if got is None else (lambda: _same_as_read(place.record, got.ident))
+        try:
+            if new:
+                write_keeping_owner(
+                    place.record, json.dumps({"rc_edits": new}, ensure_ascii=False), before_replace=guard,
+                    exclusive=not os.path.lexists(place.record),
+                )  # fmt: skip
+            elif guard is not None:
+                guard()
+                place.record.unlink()
+            return
+        except (Changed, FileExistsError):  # noqa: NDF401 ファイル: 読んだ後に書き換わった記録は読み直して反映し直す
+            continue
+
+
+def _host() -> str:
+    """この端末の名前（記録の項目を書いた端末を見分ける。設定の同期で届いたほかの端末の項目を使わない）。"""
+    return socket.gethostname()
 
 
 def _sh_judge(place: Place) -> tuple[str, int, Any]:
@@ -654,17 +687,17 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
 
 
 def write_rc(
-    place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: frozenset[Path] | None = None
+    place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, str] | None = None
 ) -> list[Leftover]:
     """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。
 
-    `shown` は変える前の表示で `placed`（足す）と示したパスの集まり。渡すと、足す先の実体と同じ実体を指す名前のどれかが
-    その中に無いとき（表示では `kept` か候補の外だった）は足さない（`_add_lines`）。
+    `shown` は変える前の表示（`shown_of`）。渡すと、足す先の実体と同じ実体を指す名前のどれかが表示で足すと示されて
+    いないとき（表示では `kept` か候補の外だった）は足さず（`_add_lines`）、消す経路でも表示を超えて変えない（`remove_rc`）。
     """
     if place.devbase:
         return [_place_sh(place, claude, apply, acl_seen)]
     if not claude and on_path:
-        return remove_rc(place, apply, acl_seen)
+        return remove_rc(place, apply, acl_seen, shown)
     if not place.shell_rcs:
         # 今のシェルは ndf.sh を読めない。前の導入が置いた NDF の ndf.sh だけを今回の指定で置き直す
         return [_place_sh(place, claude, apply, acl_seen)] if ndf_sh_state(place)[0] == "ours" else []
@@ -708,7 +741,7 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
     return unreadable, [p for p in plan if p not in hidden]
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: frozenset[Path] | None = None) -> list[Leftover]:
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: Mapping[Path, str] | None = None) -> list[Leftover]:
     """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
 
     同じ実体を指す起動ファイルは 1 回だけ追記し、ほかの名前も同じ `action` で結果に出す（`_rc_plan`）。`verify` があれば
@@ -719,7 +752,7 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     line = rc_line(place.rc_file)
     unreadable, plan = _rc_plan(place, line)
     if shown is not None:
-        unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown]
+        unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown.keys()]
         for real, _, aliases in unshown:
             unreadable += [Leftover(name, "kept", f"{KEEP_RC_UNSHOWN}: {line}") for name in (real, *aliases)]
         plan = [p for p in plan if p not in unshown]
@@ -727,7 +760,7 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
         return [Leftover(sh.path, "kept", why)]
-    edits = _rc_edits(place)
+    put: dict[str, dict[str, Any]] = {}
     out = list(unreadable)
     for real, got, aliases in plan:
         try:
@@ -739,20 +772,21 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
         else:
             if created is not None:
                 # 実際に作るか足したら、同じパスの古い項目を今回の項目で置き換える（既に 1 行があれば記録を保つ）
-                edits = [e for e in edits if e["path"] != str(real)] + [{"path": str(real), **created}]
+                put[str(real)] = {"path": str(real), **created}
             item = Leftover(real, "placed", f"足す 1 行: {line}")
         out.append(item)
         out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
     if apply:
-        _save_edits(place, edits)
+        _update_edits(place, put=put)
     return [sh, *out]
 
 
 def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, Any] | None:
     """実体の末尾へ 1 行を足す。足したら記録の項目を、既にあれば None を返す。
 
-    項目は `created`（新しく作ったか）と、書いた後の実体の識別 `file`（`[st_dev, st_ino]`）、作ったときは書いた後の
-    更新時刻 `made`（`st_mtime_ns`）。撤去は `file` でこの端末のファイルかを、`made` で作り直されていないかを見分ける。
+    項目は `created`（新しく作ったか）・書いた端末の名前 `host`・書いた後の実体の識別 `file`（`[st_dev, st_ino]`）と、
+    作ったときは書いた後の更新時刻 `made`（`st_mtime_ns`）。撤去は `host` でこの端末の記録かを、`file` と `made` で
+    作ったファイルのまま（作り直されていない・書き換わっていない）かを見分け、ファイルごと消すかを決める。
 
     `got` はこのステップで読んだ本文と実体（`legacy._read_nofollow` の返り。無いファイルは None）。既にあるファイルは、
     リンクをたどらずに開いた実体が読んだときと同じかを確かめてから追記し、違えば `Changed`（読んだ後の保存で末尾の改行が
@@ -776,20 +810,28 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, A
         handle.write(data)
         handle.flush()
         st = os.fstat(handle.fileno())
-    item: dict[str, Any] = {"created": got is None, "file": [st.st_dev, st.st_ino]}
+    item: dict[str, Any] = {"created": got is None, "host": _host(), "file": [st.st_dev, st.st_ino]}
     # 撤去がファイルごと消すのは、作った実体のまま書き換わっていないときだけ（inode の再利用・同期された記録で利用者のファイルを消さない）
     return {**item, "made": st.st_mtime_ns} if got is None else item
 
 
-def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: frozenset[Path] | None = None) -> list[Leftover]:
+def shown_of(items: list[Leftover]) -> dict[Path, str]:
+    """変える前の表示で変えると示したパス（`placed`・`removed`）と、示した理由。適用はこれを超えて変えない。"""
+    return {item.path: item.reason for item in items if item.action in ("placed", "removed")}
+
+
+def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, str] | None = None) -> list[Leftover]:
     """NDF の `ndf.sh` が配った形と同じなら消し、devbase でなければ起動ファイルから rc の 1 行を除く。
 
-    `shown` は変える前の表示で `removed`（除く）と示した起動ファイルの集まり。渡すと、その外の起動ファイルは変えない。
+    `shown` は変える前の表示（`shown_of`）。渡すと、表示で消す・除くと示したものだけを変え、ファイルごと消すのは
+    表示で `DROP_WHOLE` と示した起動ファイルだけにする。表示に無かったものは変えずに `kept` で出す。
     """
     out = []
     state, diff = ndf_sh_state(place)
     if state in ("unmarked", "edited"):
         out.append(_sh_kept(place.rc_file, state, diff))
+    elif state == "ours" and shown is not None and place.rc_file not in shown:
+        out.append(Leftover(place.rc_file, "kept", KEEP_UNSHOWN_DROP))
     elif state == "ours":
         if apply:
             place.rc_file.unlink()
@@ -800,25 +842,26 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: f
 
 
 def _drop_lines(
-    place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str], shown: frozenset[Path] | None = None
+    place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str], shown: Mapping[Path, str] | None = None
 ) -> list[Leftover]:
     line = rc_line(place.rc_file)
-    edits = _rc_edits(place)
-    # 記録が作ったと書き、実体の識別と更新時刻が作ったときのままのものだけを、空になったら消してよい
-    created = {e["path"]: _made_id(e) for e in edits if e.get("created") is True}
+    # この端末で作ったと記録し、実体の識別と更新時刻が作ったときのままのものだけを、空になったら消してよい
+    created = {e["path"]: _made_id(e) for e in _rc_edits(place) if e.get("created") is True and e.get("host") == _host()}
     out = []
     for real in _removal_rcs(place, environ):
         got = legacy._read_nofollow(real)
         if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
             continue
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
-        # 表示で除くと示さなかった起動ファイルは変えない。残す案内（kept）だけを結果に出す
-        unshown = shown is not None and real not in shown
-        item = _drop_line(real, got, line, apply and not unshown, acl_seen, same)
-        if not unshown or item.action == "kept":
-            out.append(item)
+        if shown is not None and real not in shown:
+            # 表示で変えると示さなかったものは変えない。表示どおり残す理由があればそれを、無ければ表示の後に現れたことを出す
+            item = _drop_line(real, got, line, False, acl_seen, same)
+            out.append(item if item.action == "kept" else Leftover(real, "kept", KEEP_UNSHOWN_DROP))
+            continue
+        whole = same and (shown is None or shown[real] == DROP_WHOLE)
+        out.append(_drop_line(real, got, line, apply, acl_seen, whole))
     if apply:
-        _save_edits(place, [e for e in edits if not any(o.path == Path(e["path"]) and o.action == "removed" for o in out)])
+        _update_edits(place, drop=frozenset(str(o.path) for o in out if o.action == "removed"))
     return out
 
 
@@ -836,17 +879,6 @@ def _made_id(edit: Mapping[str, Any]) -> tuple[int, int, int] | None:
     """作った起動ファイルの記録の (st_dev, st_ino, 作ったときの st_mtime_ns)。どれかが無いか形が違えば None（消さない）。"""
     file, made = _file_id(edit.get("file")), edit.get("made")
     return None if file is None or not _is_int(made) else (file[0], file[1], made)
-
-
-def _same_file(path: Path, ident: list[int] | None) -> bool:
-    """`path` の今の実体（リンクをたどらない）のデバイス番号と inode 番号が `ident` と同じか。"""
-    if ident is None:
-        return False
-    try:
-        st = os.lstat(path)
-    except OSError:  # noqa: NDF401 ファイル: 無い・見られない記録のパスは撤去の候補に加えない
-        return False
-    return [st.st_dev, st.st_ino] == ident
 
 
 def _is_line(row: bytes, line: str) -> bool:
@@ -881,21 +913,21 @@ def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path
         return Leftover(real, "kept", KEEP_RC_LINKED)
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
         return Leftover(real, "kept", KEEP_RC)
-    if not apply:
-        return Leftover(real, "removed", f"除く 1 行: {line}")
     rest = _rc_without(got.data, line)
+    if not apply:
+        return Leftover(real, "removed", DROP_WHOLE if created and not rest else f"除く 1 行: {line}")
     try:
         if created and not rest:
             _same_as_read(real, got.ident)
             real.unlink()
-        else:
-            signals.replace_text(
-                real,
-                rest,
-                mode=stat.S_IMODE(st.st_mode),
-                gid=st.st_gid,
-                guards=signals.Guards(_inherited_acl_guard, lambda: _same_as_read(real, got.ident)),
-            )
+            return Leftover(real, "removed", DROP_WHOLE)
+        signals.replace_text(
+            real,
+            rest,
+            mode=stat.S_IMODE(st.st_mode),
+            gid=st.st_gid,
+            guards=signals.Guards(_inherited_acl_guard, lambda: _same_as_read(real, got.ident)),
+        )
     except Changed:
         return Leftover(real, "kept", CHANGED)
     except OSError:
