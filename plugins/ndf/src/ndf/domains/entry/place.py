@@ -50,6 +50,8 @@ _DROP_BY_HAND = "`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 �
 KEEP_RC = "所有者か ACL を保ったまま置き換えられない。" + _DROP_BY_HAND
 # 起動ファイルがハードリンクでほかの名前と実体を共有しているとき（置き換えると、その名前だけが別の実体になる）
 KEEP_RC_LINKED = "ハードリンクでほかの名前と中身を共有していて、置き換えるとリンクが切れる。" + _DROP_BY_HAND
+# 追記する起動ファイルが、起動ファイルの候補の外の名前ともハードリンクで実体を共有しているとき（表示に出ない名前の中身も変わる）
+KEEP_RC_HIDDEN_LINK = "起動ファイルの候補の外の名前ともハードリンクで中身を共有しているので足さない。共有先を確かめ、次の 1 行を手で足す"
 KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
 # 既存の ndf.sh を、グループかほかの利用者が書き込めるとき（書き換えた内容が利用者の権限で動く）
 KEEP_SH_WRITABLE = "グループかほかの利用者が書き込めるので、起動ファイルから読ませない。chmod go-w で書き込みを外してから打ち直す"
@@ -657,6 +659,8 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
 
     シンボリックリンクかハードリンクで同じ実体（デバイス番号と inode 番号）を指す起動ファイル（`.bash_profile` が `.bashrc`
     を指すなど）は、書き込みを 1 回にまとめ、ほかの名前は結果に出すために残す（無いファイルはパスで見分ける）。
+    実体のリンクの数が、起動ファイルの候補のうちその実体を指す名前の数より多いときは、表示に出せない名前の中身も変わるので
+    足さず、共有先を確かめて手で足す案内を、把握した名前すべてに `kept` で出す（既に 1 行があれば変えないので計画に残す）。
     """
     unreadable: list[Leftover] = []
     plan: list[tuple[Path, Any, list[Path]]] = []
@@ -672,7 +676,10 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
             continue
         first[key] = []
         plan.append((real, got, first[key]))
-    return unreadable, plan
+    hidden = [p for p in plan if p[1] is not None and p[1].ident[-1] > 1 + len(p[2]) and not _has_rc_line(p[1].data, line)]
+    for real, _, aliases in hidden:
+        unreadable += [Leftover(name, "kept", f"{KEEP_RC_HIDDEN_LINK}: {line}") for name in (real, *aliases)]
+    return unreadable, [p for p in plan if p not in hidden]
 
 
 def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None) -> list[Leftover]:

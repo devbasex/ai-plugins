@@ -543,27 +543,25 @@ def test_reused_ndf_sh_on_macos_checks_only_its_own_acl(plain, monkeypatch, caps
     assert places.rc_line(sh) in bashrc.read_text().splitlines()
 
 
-def test_login_file_hardlinked_to_bashrc_gets_one_line_without_kept(plain, capsys):
-    # r11-2: ハードリンクで同じ実体を指す起動ファイルは 1 つにまとめ、1 行だけ足して、手で足す案内を出さない
-    home, _ = plain
-    bashrc = put(home / ".bashrc", "export A=1\n")
-    os.link(bashrc, home / ".bash_profile")
-    entry_cli.main(["install"])
-    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
-    assert bashrc.read_text().splitlines().count(line) == 1
-    assert not any(i["action"] == "kept" for i in last_result(capsys)["out"]["items"] if i["path"].endswith((".bashrc", ".bash_profile")))
-
-
+@pytest.mark.parametrize("hidden", [False, True])
 @pytest.mark.parametrize("dry", [True, False])
-def test_hardlinked_login_file_is_listed_with_the_line_it_gets(plain, capsys, dry):
-    # r12-1: 書き込みは実体ごとに 1 回だが、予告と結果には内容が変わる起動ファイルのパスをすべて出す
+def test_hardlinked_login_file_is_listed_with_the_line_it_gets(plain, capsys, dry, hidden):
+    # r11-2・r12-1: ハードリンクで同じ実体を指す起動ファイルは 1 回だけ追記し、予告と結果には両方のパスを出す
+    # r13-1: 起動ファイルの候補の外の名前とも共有する実体には足さず、候補の両方のパスに手で足す案内を出す
     home, _ = plain
     bashrc = put(home / ".bashrc", "export A=1\n")
     profile = home / ".bash_profile"
     os.link(bashrc, profile)
+    if hidden:
+        os.link(bashrc, home / "other-shell-rc")
     entry_cli.main(["install", *(["--dry-run"] if dry else [])])
     items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
     line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    if hidden:
+        for path in (bashrc, profile):
+            assert items[str(path)] == {"path": str(path), "action": "kept", "reason": f"{places.KEEP_RC_HIDDEN_LINK}: {line}"}
+        assert line not in bashrc.read_text().splitlines()
+        return
     assert items[str(bashrc)]["action"] == items[str(profile)]["action"] == "placed"
     assert items[str(profile)]["reason"] == f"{bashrc} と同じ実体。足す 1 行: {line}"
     assert bashrc.read_text().splitlines().count(line) == (0 if dry else 1)
