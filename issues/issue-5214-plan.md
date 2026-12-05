@@ -49,6 +49,11 @@
 - **満たす受け入れ条件:** 6・11
 - **進め方:** 検査のテスト（範囲に古い名前を足すと落ちる）→ 規則 → `ndf check` が指す箇所を 0 件まで直す
 
+### Task 8: ndf self の錠と記録を状態の保存先の外へ移す（#5256）
+- **対象ファイル・変更内容:** [issue-5256-plan.md](./issue-5256-plan.md) の Task 1。devbase でない環境の `self.lock`・`self.json` を `ndf.sh` と同じ `<XDG_CONFIG_HOME か ~/.config>/ndf/` へ移し、退避の 1 行を呼び出し元だけが書く
+- **満たす受け入れ条件:** #5256 の要求仕様書の 1〜4（[issue-5256-requirements.md](./issue-5256-requirements.md)）。単位のファイルは別の課題の受け入れ条件を結べないので、このタスクの `criteria` は空にしてある
+- **進め方:** [issue-5256-design.md](./issue-5256-design.md) のテスト設計のテストを先に置いて落とす → 最小実装 → 整理
+
 ## レビューの単位
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
@@ -58,6 +63,7 @@
 | 自分の導入 | Task 4 | 5214:1・5214:4・5214:5・5214:9・5214:10・5214:12 | 600 | 2 | ランチャー（ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す）、片付け（install と uninstall が片付けを呼ぶ） | 4 |  |
 | 古い経路の撤去 | Task 5 | 5214:5 | 550 | 3 | 自分の導入（relay install を外す前に、代わりの ndf self install が要る）、使用率の取得（#5215。contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加））、起動の選択（#5215。relay/cli.py を両方が書き換える（install・uninstall・status の削除と、_run の端末の扱いの変更）） | 7 |  |
 | 案内と検査 | Task 6 | 5214:6・5214:11 | 450 | 4 | 古い経路の撤去（古い名前を持つコードが消えてから検査を 0 件にできる）、一覧（#5215。account_registry.py・cli_account.py の案内の文を両方が書き換える）、起動の選択（#5215。wrapper_launch.py・launch_target.py を両方が書き換える） | 8 |  |
+| 導入の記録の保存先 | Task 8 | 無し | 120 | 5 | 案内と検査（identity.py と entry/ を両方が書き換える（旧い保存先の表の文と退避のログ、ndf self の案内と錠と記録の保存先）） | 9 |  |
 
 ## 並列と直列
 
@@ -67,6 +73,7 @@
 | 2 | 自分の導入 | 自分の導入: 使用率の取得（#5215）、一覧（#5215）、起動の選択（#5215） | ランチャー → 自分の導入: ndf self install が入れる cli/ のパッケージと entry パッケージを使い、_run に self を足す<br>片付け → 自分の導入: install と uninstall が片付けを呼ぶ |
 | 3 | 古い経路の撤去 | 古い経路の撤去: 一覧（#5215） | 自分の導入 → 古い経路の撤去: relay install を外す前に、代わりの ndf self install が要る<br>使用率の取得（#5215） → 古い経路の撤去: contracts/domains/ndf-files.json を両方が書き換える（relay-copy の行の削除と、relay-usage-fetch の keys の追加）<br>起動の選択（#5215） → 古い経路の撤去: relay/cli.py を両方が書き換える（install・uninstall・status の削除と、_run の端末の扱いの変更） |
 | 4 | 案内と検査 | 案内と検査: 無し | 古い経路の撤去 → 案内と検査: 古い名前を持つコードが消えてから検査を 0 件にできる<br>一覧（#5215） → 案内と検査: account_registry.py・cli_account.py の案内の文を両方が書き換える<br>起動の選択（#5215） → 案内と検査: wrapper_launch.py・launch_target.py を両方が書き換える |
+| 5 | 導入の記録の保存先 | 導入の記録の保存先: 無し | 案内と検査 → 導入の記録の保存先: identity.py と entry/ を両方が書き換える（旧い保存先の表の文と退避のログ、ndf self の案内と錠と記録の保存先） |
 
 ## リファクタリングの時機
 
