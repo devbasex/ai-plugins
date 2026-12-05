@@ -776,7 +776,7 @@ def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], enviro
     out = []
     for real in _removal_rcs(place, environ):
         got = legacy._read_nofollow(real)
-        if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
+        if got is None or not _has_rc_line(got.data, line):
             continue
         out.append(_drop_line(real, got, line, apply, acl_seen, str(real) in created))
     if apply:
