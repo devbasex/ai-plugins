@@ -20,7 +20,17 @@ import pytest
 
 from ndf.adapters import claude_usage
 from ndf.contracts import facts
-from ndf.domains.relay import account_choice, account_decide, account_fresh, accounts, cli, launch_inputs, launch_target, wrapper, wrapper_launch
+from ndf.domains.relay import (
+    account_choice,
+    account_decide,
+    account_fresh,
+    accounts,
+    cli,
+    launch_inputs,
+    launch_target,
+    wrapper,
+    wrapper_launch,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.account_fresh import Fresh
@@ -116,7 +126,9 @@ def test_5215_4_7_right_after_the_last_fetch_the_start_fetches_each_account_once
     api = _Api([100.0, 40.0])  # 名前の順に work1・work2
 
     def fresh(st, generations, since, deadline):
-        runner = account_fresh.FreshRunner(start=lambda job: job(), take=lambda q, left: account_fresh._next_result(q, 0), monotonic=lambda: deadline - 15)
+        runner = account_fresh.FreshRunner(
+            start=lambda job: job(), take=lambda q, left: account_fresh._next_result(q, 0), monotonic=lambda: deadline - 15
+        )
         return account_fresh.fetch_fresh_all(st, generations, since, deadline, accounts.FetchOptions(api), runner)
 
     ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fresh)
