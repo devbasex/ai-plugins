@@ -17,7 +17,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Callable, Mapping, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts, worker_paths
@@ -548,16 +548,7 @@ def _file_acl_free(real: Path, acl_seen: dict[Any, AclSeen]) -> bool:
     macOS の判定は、変える前の表示と変える時で使い回す（ファイルの (dev, ino, ctime) が同じなら `ls` を起動し直さない）。
     `_acl_free`（親も見る判定）と同じ表に、別のキー（パスと "file" の組）で入れる。
     """
-    if hasattr(os, "listxattr"):
-        return ACL_XATTR not in os.listxattr(real)
-    st = os.stat(real)
-    stamp = ((st.st_dev, st.st_ino, st.st_ctime_ns),)
-    key = (real, "file")
-    seen = acl_seen.get(key)
-    if seen is None or seen.stamp != stamp:
-        seen = AclSeen(stamp, mac_file_acl_free(str(real)) is True)
-        acl_seen[key] = seen
-    return seen.ok
+    return _acl_seen_free(real, acl_seen, (real, "file"), _file_acl_stamp, lambda: mac_file_acl_free(str(real)) is True)
 
 
 def _sh_usable(
@@ -856,16 +847,32 @@ def _acl_stamp(real: Path) -> tuple[tuple[int, int, int], ...]:
     return tuple((st.st_dev, st.st_ino, st.st_ctime_ns) for st in (os.stat(real), os.stat(real.parent)))
 
 
-def _acl_free(real: Path, acl_seen: dict[Path, AclSeen]) -> bool:
-    """元のファイルにアクセス ACL が無いか（macOS は親ディレクトリに継承の指定（file_inherit）の ACL も無いか）。"""
+def _file_acl_stamp(real: Path) -> tuple[tuple[int, int, int], ...]:
+    st = os.stat(real)
+    return ((st.st_dev, st.st_ino, st.st_ctime_ns),)
+
+
+def _acl_seen_free(
+    real: Path,
+    acl_seen: dict[Any, AclSeen],
+    key: Any,
+    stamp_of: Callable[[Path], tuple[tuple[int, int, int], ...]],
+    mac_judge: Callable[[], bool],
+) -> bool:
+    """ACL の判定の共通部。Linux は拡張属性を見る。macOS は `key` の表の値を、`stamp_of` の値が同じ間は使い回し、違えば `mac_judge` で判定し直す。"""
     if hasattr(os, "listxattr"):
         return ACL_XATTR not in os.listxattr(real)
-    stamp = _acl_stamp(real)
-    seen = acl_seen.get(real)
+    stamp = stamp_of(real)
+    seen = acl_seen.get(key)
     if seen is None or seen.stamp != stamp:
-        seen = AclSeen(stamp, mac_acl_free(real))
-        acl_seen[real] = seen
+        seen = AclSeen(stamp, mac_judge())
+        acl_seen[key] = seen
     return seen.ok
+
+
+def _acl_free(real: Path, acl_seen: dict[Path, AclSeen]) -> bool:
+    """元のファイルにアクセス ACL が無いか（macOS は親ディレクトリに継承の指定（file_inherit）の ACL も無いか）。"""
+    return _acl_seen_free(real, acl_seen, real, _acl_stamp, lambda: mac_acl_free(real))
 
 
 def _mac_ls(paths: list[Path]) -> dict[str, list[str]] | None:
