@@ -318,7 +318,7 @@ sequenceDiagram
 | 同上 | 同じ会話を続ける起動の前 | `ndf relay run --` の後ろに元の引数と `--resume <会話の ID>` を並べる |
 | 名前つき（`ndf relay spawn`） | 最初の子の起動の前 | `ndf relay restart <名前>` |
 | 同上 | 同じ会話を続ける起動の前 | `ndf relay restart <名前> --resume <会話の ID> --after <pid>` |
-| 同上 | カットポイント | `ndf relay restart <名前> --resume <会話の ID> --after <pid> --redo-next`。ブロックを出した会話を続け、決まった指示でブロックを出し直させる。新しいバージョンのラッパーがそれを通常のカットポイントとして新しい会話へ移す。ブロックの中身はファイルにもコマンドの引数にも出さない |
+| 同上 | カットポイント | `ndf relay restart <名前> --resume <会話の ID> --after <pid> --redo-next`。ブロックを出した会話を続け、決まった指示でブロックを出し直させる。復旧のコマンドとリレーハブへの要求には、ブロックの本文を含めない。出し直したブロックは Stop の hook が `next.json` に書き、新しいバージョンのラッパーが通常のカットポイントと同じ方法で次の会話へ渡す（Claude Code の起動引数に載る） |
 | 並列開発計画のレーン | どの時点でも | `ndf lanes start --resume <計画名>` |
 
 `<pid>` は止まったラッパーのプロセス ID で、同じ停止からの打ち直しをハブが見分けるのに使う。各行の手順の詳細は
