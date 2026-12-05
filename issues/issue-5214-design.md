@@ -400,7 +400,7 @@ sequenceDiagram
 ### 決定 6: 置き直しと向け直しの手当てを無くすため、SessionStart とラッパーは古いエントリポイントに触れない
 
 - **質問**: SessionStart の `restore_entries`・`follow` と、ラッパーの大きな版上げの停止の向け直し（`install.follow`・`install.points_at`）を残すか
-- **選んだ案**: すべて外す。ラッパーの大きな版上げの停止は、`ndf relay run` で打ち直す案内（今の `MAJOR_CHANGED_LINE`）だけを出す。古いエントリポイントからの移行は、`/ndf:install-wrapper` の手順・版上げの PR の本文・`ndf self status`（残りを `leftover` で出す）で案内する
+- **選んだ案**: すべて外す。ラッパーの大きな版上げの停止は、`ndf relay run` で打ち直す案内（今の `MAJOR_CHANGED_LINE`）だけを出す。古いエントリポイントからの移行は、`/ndf:install-wrapper` の手順・版上げの PR の本文・`ndf self status`（残りを `leftover` で出す）で案内する。起動し直しで元の起動の引数・名前・役割・計画を保つことは #5250 で補う（[issue-5250-design.md](./issue-5250-design.md)）
 - 採らなかった案: 移行の間だけ `follow` を残す（後方互換は求めない。残すと共有の `relay.root` の取り合いが続く）
 - 採らなかった案: SessionStart が古いエントリポイントを自動で消す（`~/.local/bin/ndf` を消すと、入れ直す前に端末の `ndf` が無くなる。シェルの設定を黙って消すのは、共通原則 C6「利用者のローカル環境（シェル・エディタの設定、`~/.claude/` の外）を黙って書き換える」に当たる）
 - 採らなかった案: SessionStart が古いエントリポイントの残りを見つけて利用者へ知らせる（SessionStart の hook には利用者へ文を出す経路が無く、そのための出力の仕組みを新しく作ることになる）
