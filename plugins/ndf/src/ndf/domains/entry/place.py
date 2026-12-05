@@ -885,6 +885,14 @@ def _mac_ls(paths: list[Path]) -> dict[str, list[str]] | None:
     return blocks
 
 
+def _mac_head_acl_free(head: str) -> bool | None:
+    """`ls -lde` の見出しの行で、権限の欄の 11 文字目が `+` でない（ACL が無い）か。欄が 10 文字より短ければ None。"""
+    perms = head.split()[0]
+    if len(perms) < 10:
+        return None
+    return perms[10:11] != "+"
+
+
 def mac_acl_free(real: Path) -> bool:
     """macOS の `/bin/ls -lde <rc> <親>` の 1 回の出力で、rc に ACL が無く、親に `file_inherit` の項目が無いかを判定する。"""
     blocks = _mac_ls([real, real.parent])
@@ -892,9 +900,10 @@ def mac_acl_free(real: Path) -> bool:
         return False
     files = [h for h in blocks if h.endswith(f" {real}")]
     parents = [h for h in blocks if h.endswith(f" {real.parent}")]
-    if len(files) != 1 or len(parents) != 1 or len(files[0].split()[0]) < 10:
+    if len(files) != 1 or len(parents) != 1:
         return False
-    return files[0].split()[0][10:11] != "+" and not any("file_inherit" in row for row in blocks[parents[0]])
+    free = _mac_head_acl_free(files[0])
+    return free is True and not any("file_inherit" in row for row in blocks[parents[0]])
 
 
 def mac_file_acl_free(tmp: str) -> bool | None:
@@ -905,9 +914,7 @@ def mac_file_acl_free(tmp: str) -> bool | None:
     """
     blocks = _mac_ls([Path(tmp)])
     heads = [] if blocks is None else [h for h in blocks if h.endswith(f" {tmp}")]
-    if len(heads) != 1 or len(heads[0].split()[0]) < 10:
-        return None
-    return heads[0].split()[0][10:11] != "+"
+    return _mac_head_acl_free(heads[0]) if len(heads) == 1 else None
 
 
 def _new_sh_guard(fd: int, tmp: str) -> None:
