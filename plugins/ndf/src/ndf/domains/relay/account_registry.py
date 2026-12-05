@@ -750,22 +750,26 @@ def _usage_by_name(usages: list[Any]) -> dict[str, Any]:
     return {u.name: u for u in usages}
 
 
-def _state(acc: Account, usage: Any) -> str:
-    if acc.needs_relogin:
+def _state(acc: Account, fresh: Any, usage: Any) -> str:
+    """行の状態。取得の前に読んだ登録の記録（`needs_relogin`）か、取得の途中で分かった再ログイン（`Fresh.relogin`）が先。取れなかった行は理由の符号つき。"""
+    if acc.needs_relogin or (fresh is not None and fresh.relogin):
         return "再登録が要る"
+    if fresh is not None and fresh.error is not None:
+        return f"使用率を取れなかった（{fresh.error}）"
     if usage is None:
         return "残量不明"
     return "上限" if usage.limited else "使える"
 
 
-# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、`Usage` の並びを返す）
-UsagesOf = Callable[[Mapping[str, str]], list[Any]]
+# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、取れた `Usage` の並びと名前ごとの `Fresh` を返す）
+UsagesOf = Callable[[Mapping[str, str]], tuple[list[Any], Mapping[str, Any]]]
 
 
 def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """OAuth で登録したアカウントの行と、壊れた登録の警告。
 
-    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。
+    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。行には値を取った時刻
+    （`fetched_at`）と取れなかった理由（`error`）を足し、取れなかった行の数値は `null` にする（古い値を今の値として出さない）。
     """
     loaded: list[tuple[str, Optional[Account]]] = []
     warnings: list[str] = []
@@ -778,13 +782,15 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
             continue
         if acc is not None:
             loaded.append((n, acc))
-    by_name = _usage_by_name(usages({n: acc.generation for n, acc in loaded if acc is not None}))
+    got, fresh = usages({n: acc.generation for n, acc in loaded if acc is not None})
+    by_name = _usage_by_name(got)
     rows: list[dict[str, Any]] = []
     for n, acc in loaded:
         if acc is None:
             rows.append({"name": n, "kind": "oauth", "state": "broken"})
             continue
-        u = by_name.get(n)
+        f = fresh.get(n)
+        u = by_name.get(n) if f is None or f.fetched_at is not None else None
         rows.append(
             {
                 "name": n,
@@ -792,11 +798,12 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
                 "email": acc.email,
                 "org_name": acc.org_name or None,  # noqa: NDF501 ファイル: 組織の無い登録は null で並べる
                 "pinned": n == pinned,
+                **(f.cells() if f is not None else {}),  # 値を取った時刻と取れなかった理由（結果の無い名前には足さない）
                 "percent": u.percent if u else None,
                 "five_hour": u.five if u else None,
                 "seven_day": u.seven if u else None,
                 "capacity_declared": capacity_view(acc.declared),
-                "state": _state(acc, u),
+                "state": _state(acc, f, u),
             }
         )
     return rows, warnings
@@ -830,7 +837,7 @@ def _api_key_rows(store: Path) -> tuple[list[dict[str, Any]], list[str]]:
 def list_rows(store: Path, environ: Mapping[str, str], pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """登録したアカウント・従量の接続・API キーを 1 件ずつ並べる（キーの値とトークンを含まない）。壊れた登録は警告へ。
 
-    `usages` は、読めた登録の名前と世代を受けて使用率の行を返す呼び出し（壊れた登録は渡さない）。
+    `usages` は、読めた登録の名前と世代を受けて、取れた使用率の行と名前ごとの取得の結果を返す呼び出し（壊れた登録は渡さない）。
     """
     oauth, oauth_warnings = _oauth_rows(store, pinned, usages)
     metered = _metered_rows(store, environ)

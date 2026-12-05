@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_login, account_metered, account_registry, accounts, key_helper
+from ndf.domains.relay import account_fresh, account_login, account_metered, account_registry, accounts, key_helper
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -257,10 +257,13 @@ def _acc_use(store: Path, a: argparse.Namespace) -> int:
 
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
-    now = time.time()
-    rows, warnings = account_registry.list_rows(
-        store, os.environ, accounts.pinned(state_dir), lambda generations: accounts.usages(store, now, generations)
-    )
+    since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
+
+    def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
+        got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
+        return account_fresh.fresh_rows(got)[0], got
+
+    rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     return result.emit(

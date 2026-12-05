@@ -1,0 +1,295 @@
+"""`ndf relay account list` が打った時点の使用率で出す（#5215 の Task 2。受け入れ条件 1・2・3・7・9）。
+
+偽の API（httpcore と同じく trace を呼ぶ偽の転送）・差し替えた時計・一時ディレクトリの登録簿で、`cli.main` を通して確かめる。
+本物の時間は待たない。トークンの値はすべて偽の値。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpcore
+import httpx
+import pytest
+
+from ndf.adapters import claude_usage
+from ndf.domains.relay import account_fresh, accounts, cli, cli_account
+from ndf.domains.relay import account_registry as reg
+
+NOW = 1_795_000_000.0
+LATER = NOW + 3600
+WEEK = NOW + 5 * 86400
+ACCESS = "fake-access-u5215-list"
+REFRESH = "fake-refresh-u5215-list"
+TOKEN_BODY = {"access_token": "fake-new-access-u5215-list", "expires_in": 3600, "refresh_token": "fake-new-refresh-u5215-list"}
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def _usage_body(five: float = 40) -> dict:
+    return {"five_hour": {"utilization": five, "resets_at": _iso(LATER)}, "seven_day": {"utilization": 20, "resets_at": _iso(WEEK)}}
+
+
+def _write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".test.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class _Clock:
+    def __init__(self, t: float) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class _Api(httpx.BaseTransport):
+    """偽の API。名前ごとの応答は認可ヘッダーのアクセストークンで引く（`usage` は名前 → 応答の並び）。"""
+
+    def __init__(self, usage: dict | None = None, token=(200, TOKEN_BODY), on_post=None) -> None:
+        self.usage = usage or {}
+        self.token, self.on_post = token, on_post
+        self.gets: list[str] = []
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        trace = request.extensions.get("trace")
+        if trace is not None:
+            trace("http11.send_request_headers.started", {"request": httpcore.Request(request.method.encode(), str(request.url))})
+            trace("http11.send_request_headers.complete", {"return_value": None})
+        if request.method == "GET" and str(request.url) == claude_usage.USAGE_URL:
+            who = request.headers.get("authorization", "").removeprefix("Bearer ")
+            self.gets.append(who)
+            status, body = self.usage.get(who, (200, _usage_body()))
+        elif request.method == "POST" and str(request.url) == claude_usage.TOKEN_URL:
+            if self.on_post:
+                self.on_post()
+            status, body = self.token
+        else:
+            return httpx.Response(404)
+        return httpx.Response(status, json=body)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> dict:
+    """登録簿（動いていない OAuth のアカウントを置く）と、差し替えた時計と転送を `cli_account` へ入れる手を返す。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    shared = tmp_path / "shared"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(shared))
+    monkeypatch.delenv("NDF_SHARED_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("NDF_ACCOUNTS_DIR", raising=False)
+    monkeypatch.delenv("NDF_SUPERVISE_CLAUDE_FALLBACK", raising=False)
+    _write_json(shared / ".claude.json", {"projects": {}})
+    _write_json(shared / reg.CRED_FILE, {"claudeAiOauth": _oauth("fake-shared-access")})
+    return {"store": shared / "ndf" / "accounts"}
+
+
+def _oauth(access: str, expires: float = LATER) -> dict:
+    return {"accessToken": access, "refreshToken": REFRESH, "expiresAt": int(expires * 1000), "scopes": ["user:profile"]}
+
+
+def _add(w: dict, name: str, expires: float = LATER, needs_relogin: bool = False) -> None:
+    acc = w["store"] / name
+    _write_json(
+        acc / reg.ACCOUNT_FILE,
+        {"name": name, "email": f"{name}@example.com", "needs_relogin": needs_relogin, "generation": "g1"},
+    )
+    _write_json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": f"{name}@example.com"}})
+    _write_json(acc / reg.CRED_FILE, {"claudeAiOauth": _oauth(f"tok-{name}", expires)})
+
+
+def _record(w: dict, name: str, at: float) -> None:
+    _write_json(
+        accounts.fetch_path(w["store"], name, "g1"),
+        {"at": at, "fetched_at": at, "error": None, "windows": {"five_hour": {"percent": 5.0, "resets_at": LATER}}},
+    )
+
+
+def _install(monkeypatch, api: _Api, clock: _Clock, mono: _Clock, runner: account_fresh.FreshRunner | None = None) -> None:
+    """一覧の時計・単調時計・取得の転送と並べ方を差し替える。取得の本体は本物のまま。"""
+    real = account_fresh.fetch_fresh_all
+    runner = runner or account_fresh.FreshRunner(
+        start=lambda job: job(), take=lambda q, left: account_fresh._next_result(q, 0), monotonic=mono
+    )
+    monkeypatch.setattr(cli_account, "time", SimpleNamespace(time=clock, monotonic=mono))
+    monkeypatch.setattr(
+        account_fresh,
+        "fetch_fresh_all",
+        lambda store, generations, since, deadline: real(store, generations, since, deadline, accounts.FetchOptions(api, clock), runner),
+    )
+
+
+def _list(capsys, last_result) -> dict:
+    capsys.readouterr()
+    assert cli.main(["account", "list"]) == 0
+    return last_result(capsys.readouterr().out)
+
+
+def _by(got: dict) -> dict:
+    return {r["name"]: r for r in got["items"]}
+
+
+# ---------------------------------------------------------------- 受け入れ条件 1・7: 打つたびにアカウントの数だけ API を呼ぶ
+
+
+def test_c1_c7_list_fetches_every_account_once_even_right_after_the_last_fetch(world, monkeypatch, capsys, last_result):
+    for name in ("work1", "work2", "work3"):
+        _add(world, name)
+        _record(world, name, NOW - 10)  # 300 秒の間隔の中
+    api = _Api({"tok-work2": (200, _usage_body(five=77))})
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+    by = _by(_list(capsys, last_result))
+    assert sorted(api.gets) == ["tok-work1", "tok-work2", "tok-work3"]
+    assert by["work2"]["five_hour"] == 77.0 and by["work1"]["five_hour"] == 40.0  # 一覧の値はその応答の値
+    for row in by.values():
+        assert row["error"] is None and row["fetched_at"] == reg.iso_utc(NOW + 1) and row["state"] == "使える"
+
+
+# ---------------------------------------------------------------- 受け入れ条件 2: 続けて 2 回打つと 2 回とも呼ぶ
+
+
+def test_c2_two_lists_in_a_row_both_call_the_api_and_the_second_is_later(world, monkeypatch, capsys, last_result):
+    _add(world, "work1")
+    api, clock = _Api(), _Clock(NOW + 1)
+    _install(monkeypatch, api, clock, _Clock(985.0))
+    first = _by(_list(capsys, last_result))["work1"]
+    clock.t = NOW + 2
+    second = _by(_list(capsys, last_result))["work1"]
+    assert len(api.gets) == 2
+    assert first["fetched_at"] == reg.iso_utc(NOW + 1) and second["fetched_at"] == reg.iso_utc(NOW + 2)
+
+
+# ---------------------------------------------------------------- 受け入れ条件 3: 取れなかった行は理由を出し、数値を出さない
+
+
+def test_c3_a_failed_account_shows_the_code_and_no_number_while_others_keep_theirs(world, monkeypatch, capsys, last_result):
+    _add(world, "work1")
+    _add(world, "work2")
+    _record(world, "work1", NOW - 10)  # 古い記録の数値（5%）を今の値として出さない
+    api = _Api({"tok-work1": (429, {})})
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+    by = _by(_list(capsys, last_result))
+    bad, good = by["work1"], by["work2"]
+    assert bad["error"] == "http-429" and bad["fetched_at"] is None
+    assert bad["percent"] is None and bad["five_hour"] is None and bad["seven_day"] is None
+    assert bad["state"] == "使用率を取れなかった（http-429）"
+    assert good["error"] is None and good["five_hour"] == 40.0 and good["state"] == "使える"
+
+
+def test_c3_the_command_exits_zero_on_every_failure_code(world, monkeypatch, capsys, last_result):
+    _add(world, "work1")
+    _install(monkeypatch, _Api({"tok-work1": (500, {})}), _Clock(NOW + 1), _Clock(985.0))
+    got = _list(capsys, last_result)  # 終了コード 0 は _list が確かめる
+    assert _by(got)["work1"]["error"] is not None and got["status"] == "ok"
+
+
+# ---------------------------------------------------------------- 一覧のそのほかの行
+
+
+def test_no_oauth_account_still_lists_the_key_rows_and_calls_nothing(world, monkeypatch, capsys, last_result):
+    reg.make_store(world["store"])
+    reg.write(reg.book_path(world["store"]), {"version": 1, "use": "off", "keys": {"k1": {"key": "sk-fake", "account": "x"}}})
+    api = _Api()
+    _install(monkeypatch, api, _Clock(NOW + 1), _Clock(985.0))
+    got = _list(capsys, last_result)
+    assert [r["name"] for r in got["items"]] == ["k1"] and api.gets == []
+
+
+def test_a_registration_that_needs_relogin_keeps_the_relogin_state_and_the_code(world, monkeypatch, capsys, last_result):
+    _add(world, "work1", needs_relogin=True)
+    _install(monkeypatch, _Api({"tok-work1": (401, {})}), _Clock(NOW + 1), _Clock(985.0))
+    row = _by(_list(capsys, last_result))["work1"]
+    assert row["state"] == "再登録が要る" and row["error"] is not None and row["five_hour"] is None
+
+
+# ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたいで更新が拒まれた行
+
+
+def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result):
+    """POST を 12 秒より前に始め、拒否の応答の前に締切（15 秒）を過ぎる。一覧は保存を待ってから「再登録が要る」と出す。"""
+    _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
+    clock, mono, posted, go = _Clock(NOW + 1), _Clock(986.0), threading.Event(), threading.Event()
+
+    def on_post():
+        mono.t = 1000.0 + 1  # 締切（開始 985 + 15）の後
+        posted.set()
+        assert go.wait(10)
+
+    real_wait = accounts.FetchGate.wait_started
+
+    def wait_started(gate):
+        go.set()  # 締切の後の保存待ちが POST の続きを放す
+        real_wait(gate)
+
+    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+
+    def take(q, left):
+        assert posted.wait(10)
+        return None  # 締切までに結果が来なかった
+
+    runner = account_fresh.FreshRunner(start=lambda job: threading.Thread(target=job, daemon=True).start(), take=take, monotonic=mono)
+    _install(monkeypatch, _Api(token=(400, {}), on_post=on_post), clock, mono, runner)
+    row = _by(_list(capsys, last_result))["work1"]
+    assert row["error"] == "timeout" and row["state"] == "再登録が要る"
+    assert row["percent"] is None and reg.load(world["store"], "work1").needs_relogin is True
+
+
+# ---------------------------------------------------------------- _oauth_rows の行の組み立て
+
+
+def _fresh_row(name: str, percent: float = 30.0, limited: bool = False):
+    return account_fresh.account_decide.Usage(name, percent, percent, None, None, limited)
+
+
+def _rows(world, fresh: dict, rows: list | None = None):
+    out, _ = reg.list_rows(world["store"], {}, None, lambda generations: (rows or [], fresh))
+    return {r["name"]: r for r in out}
+
+
+def test_rows_state_follows_the_fetch_result(world):
+    for name in ("ok", "limited", "norow", "failed", "relogin", "late", "gone"):
+        _add(world, name)
+    _add(world, "marked", needs_relogin=True)
+    fresh = {
+        "ok": account_fresh.Fresh(NOW, None, _fresh_row("ok")),
+        "limited": account_fresh.Fresh(NOW, None, _fresh_row("limited", 100.0, True)),
+        "norow": account_fresh.Fresh(NOW, None, None),
+        "failed": account_fresh.Fresh(None, "429"),
+        "relogin": account_fresh.Fresh(None, "401", None, True),
+        "late": account_fresh.Fresh(None, "timeout", None, True),  # 取得の途中で再ログインが要ると分かった
+        "marked": account_fresh.Fresh(NOW, None, _fresh_row("marked")),  # 取得の前から記録がある
+    }
+    by = _rows(world, fresh, [fresh[n].row for n in ("ok", "limited", "marked")])
+    assert by["ok"]["state"] == "使える" and by["ok"]["fetched_at"] == reg.iso_utc(NOW) and by["ok"]["error"] is None
+    assert by["limited"]["state"] == "上限"
+    assert by["norow"]["state"] == "残量不明" and by["norow"]["fetched_at"] == reg.iso_utc(NOW)
+    assert by["failed"]["state"] == "使用率を取れなかった（429）" and by["failed"]["percent"] is None
+    assert by["relogin"]["state"] == "再登録が要る" and by["relogin"]["error"] == "401"
+    assert by["late"]["state"] == "再登録が要る" and by["late"]["error"] == "timeout"
+    assert by["marked"]["state"] == "再登録が要る"
+    assert by["gone"]["state"] == "残量不明" and "fetched_at" not in by["gone"]  # 結果の無い名前は何も足さない
+
+
+def test_rows_keep_a_broken_registration_as_it_was(world):
+    _add(world, "work1")
+    (world["store"] / "work2").mkdir()
+    (world["store"] / "work2" / reg.ACCOUNT_FILE).write_text("{broken", encoding="utf-8")
+    seen: list = []
+
+    def usages(generations):
+        seen.append(dict(generations))
+        return [], {}
+
+    rows, warnings = reg.list_rows(world["store"], {}, None, usages)
+    assert seen == [{"work1": "g1"}] and len(warnings) == 1  # 壊れた登録は取らない
+    assert {r["name"]: r["state"] for r in rows} == {"work1": "残量不明", "work2": "broken"}

@@ -46,6 +46,11 @@ class Fresh(NamedTuple):
     row: Optional[account_decide.Usage] = None
     relogin: bool = False
 
+    def cells(self) -> dict[str, Optional[str]]:
+        """一覧の行へ足す値を取った時刻（ISO 8601、UTC。取れなければ None）と取れなかった理由の符号。"""
+        at = None if self.fetched_at is None else account_registry.iso_utc(self.fetched_at)
+        return {"fetched_at": at, "error": self.error}
+
 
 def _daemon(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="ndf-relay-usage-fresh", daemon=True).start()
