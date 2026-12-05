@@ -227,7 +227,7 @@ def test_c3_an_empty_access_token_with_a_usable_refresh_token_stays_temporary(wo
     got = _list(capsys, last_result)
     row = _by(got)["work1"]
     assert row["state"] == "使用率を取れなかった（token）" and row["percent"] is None
-    assert reg.load(world["store"], "work1").needs_relogin is False and got["warnings"] == []
+    assert reg.load(world["store"], "work1").needs_relogin is False and "warnings" not in got  # 直し方の行が無い（空の一覧は結果に載らない）
 
 
 # ---------------------------------------------------------------- 一覧のそのほかの行
