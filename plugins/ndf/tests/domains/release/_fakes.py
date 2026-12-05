@@ -350,10 +350,6 @@ class FakeHub:
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued
 
-    def unwaiting(self) -> Any:
-        """書き込みの順番を待たない接続（偽物は順番を持たないので自身）。"""
-        return self
-
     def dequeue(self, number: int, entry_at: str | None = None, keep: Any = None) -> Dequeued:
         """`GitHub.dequeue` の代わり。`dequeue_result` があればそれを返し（外さない）、`keep` が今のマージ先と HEAD で真なら外さない。"""
         self.dequeued.append(number)

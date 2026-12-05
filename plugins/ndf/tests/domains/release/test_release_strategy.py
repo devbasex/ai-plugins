@@ -597,6 +597,37 @@ def test_a_sync_pr_moved_to_another_branch_is_not_merged_again() -> None:
     assert hub.merged == []
 
 
+def test_a_sync_pr_merged_into_another_branch_is_not_counted_as_synced() -> None:
+    """断られた後に読み直した戻す PR が、設定した戻し先でない別のブランチへマージ済みなら、戻した成功と扱わない（r5-2）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H1, base="feature", ref="main", merged=True)})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    refused = land.Landed(False, "refused", "戻す PR が断られた")
+    got = lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False)
+    assert not got.merged
+
+
+def test_a_sync_pr_merged_elsewhere_after_the_retry_is_not_counted_as_synced(monkeypatch) -> None:
+    """マージし直しが断られた後の読み直しでも、マージ先が設定した戻し先のときだけマージ済みを成功と扱う（r5-2）。"""
+    hub = FakeHub(pulls={})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H2, base=lander.base, ref="main")
+
+    def lost(*_: Any, **__: Any) -> land.Landed:
+        hub.pulls[9] = pull(number=9, head=H2, base="feature", ref="main", merged=True)
+        return land.Landed(False, "refused", "断られた")
+
+    monkeypatch.setattr(land.Lander, "_merge", lost)
+    refused = land.Landed(False, "refused", "戻す PR が動いた")
+    got = lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False)
+    assert not got.merged
+
+
+def test_a_pull_merged_into_another_branch_is_not_reported_as_merged_onto_the_chosen_base() -> None:
+    """マージ先を決めた送り（`merge_onto` の `preflight`）は、別のブランチへマージ済みの PR をマージ済みとしない（r6-2）。"""
+    got = github_merge.preflight(pull(number=9, head=H1, base="feature", merged=True), 9, H1, "develop")
+    assert got is not None and not got.merged and got.kind == "refused"
+
+
 def test_a_sync_pr_whose_base_moved_is_not_sent(monkeypatch) -> None:
     """戻す PR を送る直前に、マージ先が設定した戻し先のままかを照らす（HEAD が同じでも、動いたマージ先へは送らない）。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})

@@ -276,7 +276,8 @@ class _Flow:
         return self.ops.limited(future.result())
 
     def fill(self, executor: Any, limit: int) -> None:
-        """空いた本数だけ単位を始める。"""
+        """空いた本数だけ単位を始める。止まりを検知して始めないときも、その時点で再開の受け付けを止める（`note_halt`）。"""
+        self.note_halt()
         while len(self.running) < limit and not self.halted():
             held = bool(self.fresh or self.stuck) or self.board.waiting() or any(e.kind in WAIT_KINDS for e in self.failures.values())
             key = self.order.next([k for k, _ in self.running.values()], held)

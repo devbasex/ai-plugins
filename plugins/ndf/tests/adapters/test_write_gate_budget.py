@@ -90,20 +90,6 @@ def test_within_without_budget_waits_for_no_lock(gate, path, clock, monkeypatch,
     assert busy.value.seconds == 0 and taken == [] and record(path) == before
 
 
-def test_within_once_sends_a_write_that_needs_no_wait(gate, path, clock):
-    # 待たずに 1 回だけ試す予算は、順番がすぐ空いていれば送る（予算が切れた呼び手と違い、ロックを試す）
-    seed(path)
-    assert _send(gate.within(write_gate.ONCE)) == [True] and clock.slept == []
-
-
-def test_within_once_refuses_a_write_that_must_wait(gate, path, clock):
-    seed(path, next=NOW + 3)
-    before = record(path)
-    with pytest.raises(write_gate.Busy):
-        _send(gate.within(write_gate.ONCE))
-    assert record(path) == before and clock.slept == []
-
-
 def test_a_turn_left_unsent_does_not_push_back_the_next_write(gate, path, clock):
     # 順番を取った後に送らずにやめた試行（送る直前の照らし合わせの断り。`write_gate.Unsent`）は、送り終えた時刻を記録せず、
     # 予約を取り消す（次の書き込みの間隔を延ばさない）

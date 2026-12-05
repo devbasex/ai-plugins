@@ -1,36 +1,31 @@
-"""キューから外す操作の記録（`merge_approval.dequeue_recorded`。PR 5232 の r11-8）。
+"""キューから外す操作の記録（`merge_approval.dequeue_recorded`）と、外された側の読み取り（`removed_by_other`）。
 
 書き込みは `Publisher` を差し替えて覚え、GitHub へは送らない。
 """
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from ndf.adapters.github import GitHubError
 from ndf.adapters.github_merge import REMOVED, Dequeued
 from ndf.core import merge_approval
+from ndf.core.merge_approval import QueueEntry, QueueIntent, QueueRecords, QueueResult
 
-AT = "2026-12-05T00:00:00Z"
+AT, OTHER_AT = "2026-12-05T00:00:00Z", "2026-12-04T00:00:00Z"
 
 
 class _Hub:
-    """外す操作だけを持つ GitHub の代わり。`unwaiting` は順番を待たない接続の目印を返す。"""
-
     def __init__(self, log: list[str]) -> None:
         self.log = log
-
-    def unwaiting(self) -> str:
-        return "unwaiting"
 
     def dequeue(self, number: int, entry_at: Any = None, keep: Any = None) -> Dequeued:
         self.log.append("dequeue")
         return Dequeued(REMOVED, entry_at=entry_at)
 
 
-def _publisher(log: list[str], busy: bool, lost: bool = False) -> type:
-    """`busy` なら順番を待たない接続の書き込みが空かずに失敗し、`lost` なら受理された後に応答を失う（502）。"""
+def _publisher(log: list[str], fails: bool) -> type:
+    """`fails` なら意図の記録の書き込みが失敗する。"""
 
     class _Published:
         def __init__(self, comment_id: int) -> None:
@@ -40,46 +35,54 @@ def _publisher(log: list[str], busy: bool, lost: bool = False) -> type:
         def __init__(self, hub: Any) -> None:
             self.hub = hub
 
-        def via(self, hub: Any) -> _Publisher:
-            return _Publisher(hub)
-
         def comment(self, number: int, body: str) -> _Published:
-            if busy and self.hub == "unwaiting":
-                raise GitHubError("書き込みの順番がすぐに空かない")
+            if fails:
+                raise GitHubError("書けない")
             log.append("intent" if body.startswith(merge_approval.DEQUEUE_MARK + "\n") else "result")
-            posted.append(body)
-            if lost and self.hub == "unwaiting":
-                raise GitHubError("502", status=502)
             return _Published(len(log))
 
-    posted: list[str] = []
-    _Publisher.posted = posted  # type: ignore[attr-defined]
     return _Publisher
 
 
-def test_an_intent_not_written_before_dequeue_is_written_after_it_with_the_result(monkeypatch) -> None:
-    # 外す前に意図を書けなくても外し、外した後に根拠の意図と結果を記録する（どの承認で、どの項目を外したかを残す）
+def test_the_intent_is_written_before_dequeue_and_the_result_after_it(monkeypatch) -> None:
     log: list[str] = []
-    monkeypatch.setattr(merge_approval, "Publisher", _publisher(log, busy=True))
-    got = merge_approval.dequeue_recorded(_Hub(log), 7, 11, "後始末", AT)  # type: ignore[arg-type]
-    assert log == ["dequeue", "intent", "result"] and got.recorded and got.result_recorded
-
-
-def test_an_intent_is_written_before_dequeue_when_the_order_is_free(monkeypatch) -> None:
-    log: list[str] = []
-    monkeypatch.setattr(merge_approval, "Publisher", _publisher(log, busy=False))
+    monkeypatch.setattr(merge_approval, "Publisher", _publisher(log, fails=False))
     got = merge_approval.dequeue_recorded(_Hub(log), 7, 11, "後始末", AT)  # type: ignore[arg-type]
     assert log == ["intent", "dequeue", "result"] and got.recorded and got.result_recorded
 
 
-def test_an_intent_whose_response_was_lost_is_not_posted_twice(monkeypatch) -> None:
-    # 外す前の意図の投稿が受理された後に応答を失っても、外した後は同じ操作の ID の意図をコメントから探して結果を結び付け、
-    # 意図を 2 件残さない
+def test_the_pull_is_dequeued_even_when_the_intent_cannot_be_written(monkeypatch) -> None:
     log: list[str] = []
-    publisher = _publisher(log, busy=False, lost=True)
-    monkeypatch.setattr(merge_approval, "Publisher", publisher)
-    hub = _Hub(log)
-    hub.comments = lambda number: [SimpleNamespace(comment_id=41, body=publisher.posted[0])]  # type: ignore[attr-defined]
-    got = merge_approval.dequeue_recorded(hub, 7, 11, "後始末", AT)  # type: ignore[arg-type]
-    assert log == ["intent", "dequeue", "result"] and got.recorded and got.result_recorded
-    assert merge_approval.render_result(41, REMOVED, AT) in publisher.posted
+    monkeypatch.setattr(merge_approval, "Publisher", _publisher(log, fails=True))
+    got = merge_approval.dequeue_recorded(_Hub(log), 7, 11, "後始末", AT)  # type: ignore[arg-type]
+    assert log == ["dequeue"] and not got.recorded and not got.result_recorded
+
+
+def _entry(comment_id: int, entry_at: str) -> QueueEntry:
+    return QueueEntry(comment_id, 5, 4, None, entry_at, 1)
+
+
+def test_an_open_intent_for_another_entry_does_not_keep_the_departure_pending() -> None:
+    # 応答を失って結果の無い意図が、別の項目（前の追加）のものなら、今の項目の離脱を「外す側の応答待ち」にしない（r12-8）
+    records = QueueRecords(entries=(_entry(10, AT),), intents=(QueueIntent(3, OTHER_AT, 9),))
+    assert merge_approval.removed_by_other(records, AT, 5) == (False, False)
+
+
+def test_an_open_unchecked_intent_older_than_the_entry_does_not_keep_the_departure_pending() -> None:
+    records = QueueRecords(entries=(_entry(10, AT),), intents=(QueueIntent(3, None, 9),))
+    assert merge_approval.removed_by_other(records, AT, 5) == (False, False)
+
+
+def test_an_open_intent_is_settled_by_a_completed_removal_of_the_same_entry() -> None:
+    # 同じ項目の除外が別の操作で完了していれば、応答を失った意図を待たない（完了済みの操作と照らす。r12-8）
+    records = QueueRecords(
+        entries=(_entry(10, AT),),
+        intents=(QueueIntent(11, AT, 9), QueueIntent(12, AT, 9)),
+        results=(QueueResult(13, 12, REMOVED, AT),),
+    )
+    assert merge_approval.removed_by_other(records, AT, 5) == (True, False)
+
+
+def test_an_open_intent_for_the_entry_still_keeps_the_departure_pending() -> None:
+    records = QueueRecords(entries=(_entry(10, AT),), intents=(QueueIntent(11, AT, 9), QueueIntent(12, None, 9)))
+    assert merge_approval.removed_by_other(records, AT, 5) == (False, True)

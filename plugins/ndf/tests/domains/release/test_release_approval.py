@@ -357,14 +357,14 @@ def test_merged_release_resumes_sync_with_open_pr() -> None:
 
 
 def test_sync_without_diff_is_done_but_other_422_raises() -> None:
-    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さない。"""
-    hub = FakeHub(pulls={7: pull(merged=True)})
+    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さずに停止で返す（本番のマージの SHA は残す。r6-5）。"""
+    hub = FakeHub(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
     done = _lander(hub, False, []).land(7)
     assert done.merged and done.sync_pr is None and hub.merged == []
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: head invalid", 422)
-    with pytest.raises(GitHubError):
-        _lander(hub, False, []).land(7)
+    done = _lander(hub, False, []).land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "github", "m1") and "head invalid" in done.detail
 
 
 def test_sync_reuses_the_pr_a_parallel_run_made_between_read_and_create() -> None:

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf.adapters import ci, github_merge, github_queue
 from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
@@ -49,20 +49,21 @@ class Landed(NamedTuple):
     retry_after: float | None = None
 
 
-def sync_stop(number: int, exc: GitHubError) -> Landed:
-    """戻す PR `number` を読めない・マージできない GitHub の失敗を、停止の種類へ分ける（`github_queue.failure_kind`）。
+def sync_stop(number: Optional[int], exc: GitHubError) -> Landed:
+    """戻す PR `number`（探す・作る前の失敗なら None）を読めない・マージできない GitHub の失敗を、停止の種類へ分ける（`github_queue.failure_kind`）。
 
     上限は解除までの秒を添えて `infra_wait`、ほかの打ち直せば通る失敗は `transient`、権限の不足（401・403・
     `INSUFFICIENT_SCOPES`）は打ち直しを促さずに `precondition`、それ以外は `github`。"""
+    label = f"#{number}" if number is not None else "戻す PR"
     cause = github_queue.failure_kind(exc)
     if cause == github_merge.PERMISSION:
         return Landed(
-            False, "precondition", f"#{number} を読めない・マージできない（権限が足りない。トークンの権限を直してから打ち直す）: {exc}"
+            False, "precondition", f"{label} を読めない・マージできない（権限が足りない。トークンの権限を直してから打ち直す）: {exc}"
         )
     if cause == github_merge.TRANSIENT:
         kind = "infra_wait" if exc.retry_after is not None else "transient"
-        return Landed(False, kind, f"#{number} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
-    return Landed(False, "github", f"#{number} を読めない（GitHub の誤り）: {exc}")
+        return Landed(False, kind, f"{label} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
+    return Landed(False, "github", f"{label} を読めない（GitHub の誤り）: {exc}")
 
 
 def queue_landed(pull: Pull, now: Pull) -> Landed:

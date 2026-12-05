@@ -340,15 +340,13 @@ class RetryWithin:
     数十分戻らない。githubkit が実際に眠る秒（`sdk_sleep`。`Retry-After: 0` なら 60 秒）が `remaining`（呼んだ時点で
     待ちに使える残りの秒）を越える上限（一次も二次も）は再試行せず、
     `GitHubError` の `retry_after` で呼び手へ返す。残りは呼び手が自分の予算の数え方で返す（`Watch.remaining` は
-    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま（`retry_errors` が偽なら打ち直さない）。
+    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。
     二次レート制限なら、打ち直すかに依らず `gate.block` で待ちの終わりをマシン全体へ知らせる（決定 7）。
     """
 
-    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None, *, retry_errors: bool = True) -> None:
+    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None) -> None:
         self.remaining = remaining
         self.gate = gate
-        # 偽ならサーバーの誤り（5xx）も届かない失敗も打ち直さない（後に続く操作を遅らせない補助の要求。`GitHub.unwaiting`）
-        self.retry_errors = retry_errors
 
     def __call__(self, exc: GitHubException, retry_count: int) -> RetryOption:
         if self.gate is not None and isinstance(exc, RequestFailed):
@@ -356,8 +354,6 @@ class RetryWithin:
             if limit is not None:
                 share(self.gate, exc.response.raw_response, limit.seconds if limit.hinted else backoff(retry_count))
         option = RETRY_DEFAULT(exc, retry_count)
-        if not self.retry_errors:
-            return RetryOption(False)
         if option.do_retry and isinstance(exc, RateLimitExceeded):
             if sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0) > self.remaining():
                 return RetryOption(False)

@@ -301,6 +301,16 @@ def test_a_resume_is_not_taken_after_a_usage_limit():
     assert [(u.name, e.kind) for u, e in got.failures] == [("A", "usage_limit")]
 
 
+def test_a_usage_limit_found_while_merging_marks_the_halt_before_the_next_merge():
+    # A のマージの間に B の impl が利用上限で終わる。マージの後の補充が止まりを検知した時点で、同じ待ちで受けた C をマージする前に
+    # 再開の受け付けを止める（r6-7）
+    fake = Fake([_unit("A"), _unit("B"), _unit("C"), _unit("D")], ["A", "C"], stops={"B": "usage_limit"}, during={("merge", "A"): "B"})
+
+    fake.flow(limit=3, resumed=lambda keys: [], on_halt=lambda: fake.log.append(("halt", "")))
+
+    assert fake.at("merge", "A") < fake.at("halt", "") < fake.at("merge", "C")
+
+
 def test_a_usage_limit_starts_nothing_more_but_merges_the_running_units():
     units = [_unit("A"), _unit("B"), _unit("C"), _unit("D", "B"), _unit("whole", issue=4, whole=True)]
     fake = Fake(units, ["A"], stops={"A": "usage_limit"})

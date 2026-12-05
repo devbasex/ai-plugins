@@ -282,6 +282,11 @@ def _trail_refusal(got: trail.Read, pull: Pull) -> Landed | None:
     return None
 
 
+def _counted(status: dict) -> bool:
+    """CD の待ちがチェックに数える commit status か（承認の status は数えない）。"""
+    return text_of(status.get("context")) != approval_decide.STATUS_CONTEXT
+
+
 @dataclass(frozen=True)
 class Lander:
     """1 つのリポジトリのリリースの PR を、ブランチ戦略の設定 `strategy` の主体と方式で入れる。
@@ -350,12 +355,15 @@ class Lander:
         """コミットの check run と commit status（check run の形にしたもの）の一覧。
 
         発行元を指定された必須のチェックがあれば、commit status を全件（書き手つき）で読み、それに当たる status には
-        書き手の bot のアプリを付ける（指定のアプリが付けた status を満たしたと数える。#3506）。`bots` は bot ごとのアプリのバックアップ。"""
+        書き手の bot のアプリを付ける（指定のアプリが付けた status を満たしたと数える。#3506）。`bots` は bot ごとのアプリのバックアップ。
+        CD 自身が待つ前に書く承認の status（`approval_decide.STATUS_CONTEXT`）はチェックに数えない（それだけでチェックが現れた・
+        終わったとしない）。"""
         if not apps:
             combined = self.hub.rest("GET", f"/repos/{self.hub.repo}/commits/{sha}/status", params={"per_page": 100})
             statuses = required_checks.array_of(combined, "statuses") if isinstance(combined, dict) else []
-            return self.hub.check_runs(sha) + [required_checks.status_run(s) for s in statuses if isinstance(s, dict)]
-        return self.hub.check_runs(sha) + [required_checks.status_run(s, self._status_app(s, apps, bots)) for s in self.hub.statuses(sha)]
+            return self.hub.check_runs(sha) + [required_checks.status_run(s) for s in statuses if isinstance(s, dict) and _counted(s)]
+        counted = [s for s in self.hub.statuses(sha) if _counted(s)]
+        return self.hub.check_runs(sha) + [required_checks.status_run(s, self._status_app(s, apps, bots)) for s in counted]
 
     def _status_app(self, status: dict, apps: dict[str, frozenset[int]], bots: dict[str, int | None]) -> int | None:
         """発行元を指定された必須のチェックに当たる commit status の書き手のアプリ（当たらない・bot でなければ None）。"""
@@ -816,13 +824,18 @@ class Lander:
         landed = merged_sha if merged_sha else None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う
         if not route_decide.route_of(self.strategy).sync:
             return Landed(True, None, f"#{pull.number} を本番ブランチへ入れた", production_sha=landed)
-        number = self._open_sync()
+        try:
+            number = self._open_sync()
+        except GitHubError as exc:
+            # 戻す PR の検索・作成の失敗でも、確定した本番のマージの SHA を残す（戻す PR の番号は分からない）
+            stopped = sync_stop(None, exc)
+            return stopped._replace(detail=f"#{pull.number} をマージした。戻す PR: {stopped.detail}", production_sha=landed)
         if number is None:
             return Landed(True, None, f"#{pull.number} をマージした（{self.base} へ戻す差分は無い）", production_sha=landed)
-        rules = self.hub.rule_facts(self.base)
-        queued = rules is not None and rules.queue
-        method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
         try:
+            rules = self.hub.rule_facts(self.base)
+            queued = rules is not None and rules.queue
+            method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
             sent = self.hub.pull(number)
             synced = self._merge(sent, deadline, method, How(queue_only=queued, sync=True))
             if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
@@ -840,14 +853,16 @@ class Lander:
         マージで本番ブランチが進み、戻す PR の head が動いたために断られたのなら、新しい head でチェックを待ち直して 1 度だけ
         マージし直す（相手も同じ head でマージへ進むので、後になった方の要求は断られ、読み直すとマージ済みになる）。"""
         now = self.hub.pull(sent.number)
-        if now.merged:
+        if now.merged and now.base_ref == self.base:
             return Landed(True, None, f"#{sent.number} は既にマージ済み")
-        if now.head_sha == sent.head_sha or now.base_ref != self.base:
-            # マージ先が設定した戻し先から動いた PR は、戻し先のための方式でマージし直さない
+        if now.merged or now.head_sha == sent.head_sha or now.base_ref != self.base:
+            # マージ先が設定した戻し先から動いた PR は、戻し先のための方式でマージし直さず、別のブランチへのマージを成功としない
             return refused
         again = self._merge(now, deadline, method, How(queue_only=queued, sync=True))
-        if not again.merged and again.kind != MERGE_QUEUE_PENDING and self.hub.pull(sent.number).merged:
-            return Landed(True, None, f"#{sent.number} は既にマージ済み")
+        if not again.merged and again.kind != MERGE_QUEUE_PENDING:
+            last = self.hub.pull(sent.number)
+            if last.merged and last.base_ref == self.base:
+                return Landed(True, None, f"#{sent.number} は既にマージ済み")
         return again
 
     def _resume_merged(self, number: int, pull: Pull, deadline: float) -> Landed:

@@ -20,13 +20,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import NamedTuple, Optional, Sequence
 
 from ndf import identity
-from ndf.adapters import github_queue
 from ndf.adapters.github import Authored, GitHub, GitHubError, Viewer, same_repo
 from ndf.adapters.github_merge import REMOVED, Dequeued
 from ndf.adapters.publish import Publisher
@@ -619,8 +617,6 @@ APPROVAL_LINE, TURN_LINE, PRESENTED_LINE = "承認:", "順番:", "提示:"
 CONFIG_LINE, ENTRY_LINE = release_approval.CONFIG_LINE, "追加時刻:"
 CHECKED_LINE, BASIS_LINE, WHY_LINE = "確かめた項目の追加時刻:", "根拠の回答:", "理由:"
 INTENT_LINE, RESULT_LINE, REMOVED_AT_LINE = "意図:", "結果:", "外れた項目の追加時刻:"
-# 外す意図の記録の、外す操作 1 回ごとの ID（応答を失った意図の投稿を、書き直す前に探す。`dequeue_recorded`）
-OPERATION_LINE = "操作:"
 KIND_LINE, ROUTE_LINE, METHOD_LINE = "種類:", "経路:", "マージの方式:"
 # 結び付けが指す、投入を送った追加の記録のコメントの ID（マージ後の突き合わせが追加の記録と対応させる。#5099）
 ENQUEUED_BY_LINE = "投入した追加の記録:"
@@ -719,10 +715,9 @@ def render_entry(approval: int, presentation: int, config: Optional[str], entry_
     )
 
 
-def render_intent(entry_at: Optional[str], basis: int, why: str, operation: str = "") -> str:
+def render_intent(entry_at: Optional[str], basis: int, why: str) -> str:
     checked = entry_at if entry_at is not None else UNCHECKED
-    op = f"{OPERATION_LINE} {operation}\n" if operation else ""
-    return f"{DEQUEUE_MARK}\n## キューから外す意図\n\n{CHECKED_LINE} {checked}\n{BASIS_LINE} {int(basis)}\n{op}{WHY_LINE} {why}\n"
+    return f"{DEQUEUE_MARK}\n## キューから外す意図\n\n{CHECKED_LINE} {checked}\n{BASIS_LINE} {int(basis)}\n{WHY_LINE} {why}\n"
 
 
 def render_result(intent: int, outcome: str, entry_at: Optional[str]) -> str:
@@ -889,7 +884,10 @@ def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[Qu
 
 def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: int) -> tuple[bool, bool]:
     """追加時刻 `entry_at` の自分の項目を、根拠が `approval` と別の回答の外す側が外したか（結果が `removed` で、外れた項目の
-    追加時刻が同じ）と、結果の無い意図の記録があるか（外す側の応答を待っている）。"""
+    追加時刻が同じ）と、この項目を外しうる結果の無い意図の記録があるか（外す側の応答を待っている）。
+
+    待つ意図は、根拠が別の回答で、この項目を確かめた意図か、確かめずに外す意図のうちこの項目の結び付けより後のものに限る。
+    この項目を外した結果がすでにある（完了した操作がある）ときは待たない（応答を失った意図を、以後の離脱でいつまでも待たない）。"""
     intents = {i.comment_id: i for i in records.intents}
     closed = {r.intent for r in records.results}
     removed = any(
@@ -897,7 +895,15 @@ def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: i
         and intents[r.intent].basis != approval
         for r in records.results
     )  # fmt: skip
-    return removed, any(i.comment_id not in closed for i in records.intents)
+    settled = entry_at is not None and any(r.entry_at == entry_at and r.intent in intents for r in records.results)
+    bound = entry_binding(records, entry_at)
+    after = bound.comment_id if bound is not None else 0
+
+    def targets(i: QueueIntent) -> bool:
+        return i.entry_at == entry_at if i.entry_at is not None else i.comment_id > after
+
+    pending = not settled and any(i.comment_id not in closed and i.basis != approval and targets(i) for i in records.intents)
+    return removed, pending
 
 
 class Recorded(NamedTuple):
@@ -914,29 +920,14 @@ def dequeue_recorded(
 ) -> Recorded:
     """外す意図を記録してから PR をキューから外し（`hub.dequeue`。`keep` はそのまま渡す）、外した結果を記録する。
 
-    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。意図の記録は書き込みの
-    順番を待たず、失敗を打ち直さない接続で書き（`GitHub.unwaiting`）、順番が空くまで・読み取りの打ち直しで外す操作を遅らせない。
-    外す前に書けなければ、外した後に順番を待つ接続で意図を書き、続けて結果を書く（どの承認を根拠に、どの項目を外したかを残す）。
-    意図には外す操作 1 回ごとの ID（`OPERATION_LINE`）を書き、外す前の投稿の結果が分からない（5xx・届かない）ときは、書き直す前に
-    その ID の意図をコメントから探して結果を結び付ける（1 回の操作に意図を 2 件残さない。探せなければ書き直さない）。2 つの接続は
-    読んだ公開範囲を共有する（`Publisher.via`）。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前か応答の後、結果は
-    応答の後に書く）。"""
-    text = render_intent(entry_at, basis, why, uuid.uuid4().hex)
-    quick = Publisher(hub.unwaiting())
-    unsure = False
+    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
+    書かない。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
+    publisher = Publisher(hub)
     try:
-        intent = quick.comment(number, text).comment_id
-    except GitHubError as exc:  # 意図の記録を書けなくても（順番がすぐに空かないときも）、外す変更は送る
-        intent, unsure = 0, github_queue.unsure_failure(exc)
+        intent = publisher.comment(number, render_intent(entry_at, basis, why)).comment_id
+    except GitHubError:  # 意図の記録を書けなくても、外す変更は送る
+        intent = 0
     got = hub.dequeue(number, entry_at) if keep is None else hub.dequeue(number, entry_at, keep)
-    publisher = quick.via(hub)
-    if intent <= 0 and unsure:
-        intent = _posted_intent(hub, publisher, number, text)
-    elif intent <= 0:
-        try:
-            intent = publisher.comment(number, text).comment_id
-        except GitHubError:  # 外した後も意図を書けなければ、外された側は入れ直さない
-            intent = 0
     written = False
     if intent > 0:
         try:
@@ -945,17 +936,6 @@ def dequeue_recorded(
         except GitHubError:  # noqa: S110 ネットワーク: 結果の記録を書けなければ、外された側は意図だけを見て入れ直さない
             pass
     return Recorded(got, intent > 0, written)
-
-
-def _posted_intent(hub: GitHub, publisher: Publisher, number: int, text: str) -> int:
-    """応答を失った意図の投稿 `text` が受理されていれば、そのコメントの ID（同じ操作の ID の意図）。無ければ書き直した意図の ID。
-    コメントを読めない・書けなければ 0（同じ操作の意図を 2 件残しうるので書き直さない）。"""
-    operation = _line(text, OPERATION_LINE)
-    try:
-        found = [c.comment_id for c in hub.comments(number) if DEQUEUE_MARK in c.body and _line(c.body, OPERATION_LINE) == operation]
-        return found[0] if found else publisher.comment(number, text).comment_id
-    except GitHubError:  # noqa: NDF401 ネットワーク: 受理されたかを確かめられなければ、意図を重ねて書かない
-        return 0
 
 
 class UserRejected(TrailError):
