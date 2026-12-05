@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf.domains.relay import account_effective
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
@@ -39,8 +40,8 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     etc = tmp_path / "etc" / "claude-code"
     etc.mkdir(parents=True)
-    monkeypatch.setattr(ad, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(ad, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
 
 
 def _read(path: Path):

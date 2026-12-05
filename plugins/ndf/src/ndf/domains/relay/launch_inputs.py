@@ -15,7 +15,7 @@ from typing import Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import account_choice, account_decide, account_dir, accounts, session_env
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, accounts, session_env
 from ndf.domains.relay import account_registry as reg
 
 LSTAT = " (lstat)"  # `account_dir.ready` のスタンプのキーの末尾（その名前は lstat で比べる）
@@ -87,7 +87,7 @@ class Inputs:
 
 def _stat(key: str) -> Optional[tuple]:
     lstat = key.endswith(LSTAT)
-    return account_dir.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
+    return account_effective.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
 
 
 def stamp(path: Path) -> Optional[tuple]:

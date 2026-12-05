@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf.domains.relay import account_effective
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_registry as reg
 from relay_children import _json
@@ -31,8 +32,8 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     etc = tmp_path / "etc" / "claude-code"
     etc.mkdir(parents=True)
-    monkeypatch.setattr(ad, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(ad, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
     return etc
 
 
@@ -67,7 +68,7 @@ def _check(w: dict, name: str = "work1", env=None, argv=("claude",)):
 
 
 def _overrides(w: dict, env=None, argv=("claude",), cwd=None):
-    return ad.auth_overrides(env or {}, w["acc"], cwd or w["cwd"], list(argv), w["shared"] / "settings.json")
+    return account_effective.auth_overrides(env or {}, w["acc"], cwd or w["cwd"], list(argv), w["shared"] / "settings.json")
 
 
 # ---------------------------------------------------------------- symlink（3604:4・5・10、I1・I2・I3）
@@ -202,7 +203,7 @@ def test_check_account_returns_the_checked_local_and_resolved(tmp_path, iso):
     assert isinstance(got, ad.Checked)
     local = ad.check_local(w["store"], w["acc"], w["shared_file"])
     assert got.local == local and local.account == w["acc"].resolve() and local.config == (w["acc"] / ".claude.json").resolve()
-    assert got.resolved == ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    assert got.resolved == account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
 
 
 def test_check_account_compares_only_the_email_without_an_org(tmp_path, iso):
@@ -518,14 +519,14 @@ def test_unreadable_sources_are_unresolved(tmp_path, iso, setup, argv, item):
     w = _world(tmp_path)
     if setup == "managed_broken":
         (iso / "managed-settings.json").write_text("{broken")
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], list(argv), w["shared"] / "settings.json")
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], list(argv), w["shared"] / "settings.json")
     assert resolved.unresolved == [item]
     assert _check(w, argv=argv) == "auth_unresolved"
 
 
 def test_effective_env_stamps_missing_sources(tmp_path, iso):
     w = _world(tmp_path)
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
     # 探して無かったファイルも None で持ち、managed-settings.d が無ければ親の stat を持つ
     assert resolved.stamps[str(w["cwd"] / ".claude" / "settings.local.json")] is None
     assert resolved.stamps[str(iso / "managed-settings.json")] is None
@@ -536,9 +537,11 @@ def test_effective_env_stamps_missing_sources(tmp_path, iso):
 def test_effective_env_keeps_the_helper_value_apart(tmp_path, iso):
     w = _world(tmp_path)
     _json(w["shared"] / "settings.json", {"apiKeyHelper": f"echo {KEY}"})
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
     assert resolved.helper == f"echo {KEY}" and resolved.helper_origin == "利用者の設定"
-    assert KEY not in json.dumps(ad.auth_overrides({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json"), ensure_ascii=False)
+    assert KEY not in json.dumps(
+        account_effective.auth_overrides({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json"), ensure_ascii=False
+    )
 
 
 # ---------------------------------------------------------------- 値を出さない（3604:12・I5）
@@ -593,7 +596,7 @@ def test_r1_7_a_relative_anthropic_config_dir_follows_the_child_cwd(tmp_path, is
 def test_r1_9_resolved_repr_hides_the_env_and_helper(tmp_path, iso):
     w = _world(tmp_path)
     _json(w["shared"] / "settings.json", {"apiKeyHelper": f"echo {KEY}"})
-    r = ad.effective_env({"OTHER_SECRET": ACCESS}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    r = account_effective.effective_env({"OTHER_SECRET": ACCESS}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
     text = repr(r) + repr(ad.Checked(None, r))
     assert KEY not in text and ACCESS not in text
 
@@ -625,7 +628,7 @@ def test_r2_9_each_source_is_stat_once(tmp_path, iso, monkeypatch):
     calls = []
     real = os.stat
     monkeypatch.setattr(ad.os, "stat", lambda p, *a, **k: (calls.append(str(p)), real(p, *a, **k))[1])
-    ad._layer(path, "x", {}, [])
+    account_effective._layer(path, "x", {}, [])
     assert calls == [str(path)]
 
 
@@ -676,8 +679,8 @@ def test_cr2_r1_10_an_undecodable_or_unsafe_profile_name_is_unresolved(tmp_path,
     conf = Path.home() / ".config" / "anthropic"
     conf.mkdir(parents=True, exist_ok=True)
     (conf / "active_config").write_bytes(content)
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
-    assert resolved.unresolved == [ad.PROFILE_LABEL] and resolved.profile is None
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    assert resolved.unresolved == [account_effective.PROFILE_LABEL] and resolved.profile is None
     assert _check(w) == "auth_unresolved"
 
 
@@ -696,15 +699,15 @@ def test_cr2_r2_2_a_nul_in_the_anthropic_config_dir_is_unresolved(tmp_path, iso)
 def test_4000_11_the_strongest_layer_of_a_named_key_is_the_user_settings(tmp_path, iso):
     w = _world(tmp_path)
     _json(w["shared"] / "settings.json", {"awsCredentialExport": "echo x"})
-    extra = ad.Extra(keys=("awsCredentialExport", "gcpAuthRefresh"))
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json", extra)
+    extra = account_effective.Extra(keys=("awsCredentialExport", "gcpAuthRefresh"))
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json", extra)
     assert resolved.key_origin == {"awsCredentialExport": "利用者の設定"}
 
 
 def test_4000_11_without_the_keys_the_origin_table_is_empty(tmp_path, iso):
     w = _world(tmp_path)
     _json(w["shared"] / "settings.json", {"awsCredentialExport": "echo x"})
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json")
     assert resolved.key_origin == {}
 
 
@@ -712,7 +715,7 @@ def test_4000_11_the_copy_of_the_managed_settings_wins_over_the_managed_director
     w = _world(tmp_path)
     (iso / "managed-settings.d").mkdir()
     _json(iso / "managed-settings.d" / "a.json", {"awsAuthRefresh": "echo a"})
-    _json(w["acc"] / ad.REMOTE_SETTINGS, {"awsAuthRefresh": "echo b"})
-    extra = ad.Extra(keys=("awsAuthRefresh",))
-    resolved = ad.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json", extra)
-    assert resolved.key_origin == {"awsAuthRefresh": f"管理の設定（{ad.REMOTE_SETTINGS}）"}
+    _json(w["acc"] / account_effective.REMOTE_SETTINGS, {"awsAuthRefresh": "echo b"})
+    extra = account_effective.Extra(keys=("awsAuthRefresh",))
+    resolved = account_effective.effective_env({}, w["acc"], w["cwd"], ["claude"], w["shared"] / "settings.json", extra)
+    assert resolved.key_origin == {"awsAuthRefresh": f"管理の設定（{account_effective.REMOTE_SETTINGS}）"}

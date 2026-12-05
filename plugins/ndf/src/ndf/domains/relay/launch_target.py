@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, account_dir, key_helper
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, key_helper
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
@@ -99,7 +99,7 @@ class Target:
     lease: Optional[str]
     env: dict[str, str]
     argv: list[str]
-    resolved: Optional[account_dir.Resolved]
+    resolved: Optional[account_effective.Resolved]
     helper: Optional[key_helper.Record] = None
     settings_file: Optional[Path] = None
     pin_file: Optional[Path] = None

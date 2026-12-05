@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
-from ndf.domains.relay import account_dir, accounts, wrapper
+from ndf.domains.relay import account_effective, accounts, wrapper
 from relay_children import Patrol
 
 
@@ -82,8 +82,8 @@ def held_writes(monkeypatch) -> HeldWrites:
 def no_managed_settings(tmp_path, monkeypatch):
     """管理の設定の保存先を一時ディレクトリへ替える（手元と CI の /etc の管理の設定で起動の前の確かめを落とさない）。"""
     etc = tmp_path / "etc" / "claude-code"
-    monkeypatch.setattr(account_dir, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(account_dir, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
 
 
 @pytest.fixture
