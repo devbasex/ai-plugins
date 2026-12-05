@@ -282,7 +282,13 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
     if opened is None:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
-    pending = pending if isinstance(pending, dict) else {}
+    if not (
+        isinstance(pending, dict)
+        and isinstance(pending.get("generation"), str)
+        and isinstance(pending.get("base"), str)
+        and isinstance(pending.get("claudeAiOauth"), dict)
+    ):
+        return "kept"  # 読めない・照合の値が欠けた保留は照合できないので消さない（不一致と確かめたときだけ消す。C4）
     auth = read_auth(local)
     if isinstance(auth, str):
         return "kept"

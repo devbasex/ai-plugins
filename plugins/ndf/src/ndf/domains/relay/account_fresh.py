@@ -60,7 +60,7 @@ def _daemon(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="ndf-relay-usage-fresh", daemon=True).start()
 
 
-Done = tuple[str, Fresh, float]  # 名前・結果・取得が終わった単調時計の時刻
+Done = tuple[str, Fresh, float]  # 名前・結果・結果を公開した時点の単調時計の時刻（締切の判定はこの時点だけで行う）
 
 
 def _next_result(results: queue.SimpleQueue, left: float) -> Optional[Done]:
@@ -72,11 +72,12 @@ def _next_result(results: queue.SimpleQueue, left: float) -> Optional[Done]:
 
 
 class _Outbox:
-    """取得のスレッドが結果を渡す口。終わった時刻の確定とキューへの公開を、受け手が締切で閉じる操作と同じ排他の中で行う。
+    """取得のスレッドが結果を渡す口。公開した時点の時刻の確定とキューへの公開を、受け手が締切で閉じる操作と同じ排他の中で行う。
 
-    時刻を読んでからキューへ入れるまでの間にスレッドが止まると、受け手が締切で空のキューを読み終え、締切より前に終わった
+    時刻を読んでからキューへ入れるまでの間にスレッドが止まると、受け手が締切で空のキューを読み終え、締切より前に公開した
     結果を `timeout` にしうる。公開を排他の中で行えば、閉じる前に時刻を確定した結果は、閉じた後の読み切りで必ず読める。
-    閉じた後に時刻を確定する結果は、締切の後に終わったものなので捨てる（決定 6）。
+    閉じた後の結果は、締切の後に公開しようとしたものなので捨てる（決定 6）。排他の中は時計の読み取りと `put` だけで、
+    どちらも待たないので、`close` が排他を待つのは公開 1 回分で終わる。
     """
 
     def __init__(self) -> None:
@@ -161,7 +162,7 @@ def _job(outbox: _Outbox, target: accounts.FetchTarget, since: float, deadline: 
             got = fetch_fresh(target, since, deadline, gate, options)
         except Exception:  # noqa: BLE001 ネットワーク: 1 件の想定外の誤りはその名前に閉じ、ほかの名前の結果を捨てない
             got = Fresh(None, FreshError.ERROR)
-        outbox.publish(target.name, got, gate.monotonic)  # 終わった時刻で締切までかを判定する（受け取った時刻によらない）
+        outbox.publish(target.name, got, gate.monotonic)  # 公開した時点で締切までかを判定する（受け取った時刻によらない）
 
     return run
 
