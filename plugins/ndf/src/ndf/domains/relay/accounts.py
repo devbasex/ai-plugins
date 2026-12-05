@@ -34,6 +34,7 @@ from ndf.adapters import claude_usage, http
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, signals
+from ndf.values import EXPIRES_AT
 
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
@@ -611,7 +612,7 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[
     return dict(o)
 
 
-def _expires(o: Mapping[str, Any], key: str = claude_usage.EXPIRES_AT) -> Optional[float]:
+def _expires(o: Mapping[str, Any], key: str = EXPIRES_AT) -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
 

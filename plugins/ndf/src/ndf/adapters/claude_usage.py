@@ -21,13 +21,13 @@ from typing import Any
 import httpx
 
 from ndf.adapters import http
+from ndf.values import EXPIRES_AT
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 REFRESH_REJECTED = frozenset({400, 401, 403})  # リフレッシュトークンが取り消されたと読む状態
 USAGE_SCOPE = "user:profile"  # 使用率の API が要るスコープ
-EXPIRES_AT = "expiresAt"  # claudeAiOauth のアクセストークンの期限（ミリ秒）の項目
 _USAGE_BETA = "oauth-2025-04-20"
 _BEARER = re.compile(r"[\x21-\x7e]+")  # Bearer の見出しで送れるトークン（空白と制御文字の無い ASCII）
 

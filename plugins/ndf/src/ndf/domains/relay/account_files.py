@@ -25,7 +25,7 @@ from ndf.adapters import claude_usage
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import signals
-from ndf.values import SHA256_HEX, filled
+from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
@@ -293,7 +293,7 @@ def _checkable(pending: Any) -> bool:
         return False
     if not isinstance(oauth, dict):
         return False
-    expires = oauth.get(claude_usage.EXPIRES_AT)
+    expires = oauth.get(EXPIRES_AT)
     expires_ok = isinstance(expires, int) and not isinstance(expires, bool) and 0 < expires <= sys.float_info.max
     return claude_usage.sendable_token(oauth.get("accessToken")) and filled(oauth.get("refreshToken")) and expires_ok
 
