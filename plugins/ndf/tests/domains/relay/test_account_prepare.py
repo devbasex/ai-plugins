@@ -262,7 +262,7 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
 
 
 def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_path):
-    # 持ち主のいない残骸は初回から待たない。印を持つ NDF の更新は印を持つ区間の最長まで待って見送る。印の無い更新でありうる間
+    # オーナーのいない残骸は初回から待たない。マーカーを持つ NDF の更新はマーカーを持つ期間の最長まで待って見送る。マーカーの無い更新でありうる間
     # （取得の排他か生きている届け）は refresh_hold まで待つ
     w = _world(tmp_path)
     store, name, acc = w["store"], "work1", w["acc"]
@@ -272,16 +272,16 @@ def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_pa
     held = now - account_files.refresh_hold() - 1  # refresh_hold を過ぎた
     assert account_files.refresh_wait(acc, store, name, None) is go  # 更新の排他が無い
     (acc / ad.REFRESH_LOCK).mkdir()
-    assert account_files.refresh_wait(acc, store, name, None) is go  # 印も取得も届けも無い残骸は、見つけた初回から待たない
+    assert account_files.refresh_wait(acc, store, name, None) is go  # マーカーも取得も届けも無い残骸は、見つけた初回から待たない
     with account_files.ndf_refreshing(store, name) as got:  # NDF の更新が送る前の準備か POST か保存の途中
         assert got and account_files.refresh_wait(acc, store, name, None) is wait
         assert account_files.refresh_wait(acc, store, name, soon) is wait
-        assert account_files.refresh_wait(acc, store, name, held) is give_up  # 印を持つ区間を過ぎたら、読まずに見送る
-    with accounts.fetch_lock(store, name, 0) as got:  # 印を持たない取得（印を足す前の版の更新か GET だけ）
+        assert account_files.refresh_wait(acc, store, name, held) is give_up  # マーカーを持つ期間を過ぎたら、読まずに見送る
+    with accounts.fetch_lock(store, name, 0) as got:  # マーカーを持たない取得（マーカーを足す前のバージョンの更新か GET だけ）
         assert got and account_files.refresh_wait(acc, store, name, soon) is wait
         assert account_files.refresh_wait(acc, store, name, held) is go
     with reg.locked(store, name):
-        lease = ad._new_lease(store, name, "g1")  # このプロセスが持ち主の生きている届け（claude が更新しうる）
+        lease = ad._new_lease(store, name, "g1")  # このプロセスがオーナーの生きている届け（claude が更新しうる）
         assert account_files.refresh_wait(acc, store, name, soon) is wait
         assert account_files.refresh_wait(acc, store, name, held) is go
     ad._drop_lease(store, name, lease)

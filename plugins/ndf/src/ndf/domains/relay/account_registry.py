@@ -295,7 +295,7 @@ def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[s
     for p in sorted(d.glob("*.json")):
         try:
             row = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない届けは残骸とする（消すかは呼ぶ側が決める）
+        except (OSError, ValueError):  # 読めない届けは残骸とする（消すかは呼ぶ側が決める）
             row = None
         alive = isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child")))
         yield p, row if alive else None

@@ -39,25 +39,25 @@ def refresh_post_max() -> float:
 
 
 def refresh_hold() -> float:
-    """NDF の更新が更新の排他と印の錠を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。
+    """NDF の更新が更新の排他とマーカーの錠を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。
 
-    印の錠は登録の排他の中で取るので、`prepare` が印を見つけるのは取った後である。保存は登録の排他の中で行うので、
-    `prepare` が保存の途中の印を見るのは、登録の排他を待ち切れずに保留へ書く（`_keep`）ときだけである。
+    マーカーの錠は登録の排他の中で取るので、`prepare` がマーカーを見つけるのは取った後である。保存は登録の排他の中で行うので、
+    `prepare` が保存の途中のマーカーを見るのは、登録の排他を待ち切れずに保留へ書く（`_keep`）ときだけである。
     """
     return refresh_post_max() + limits.seconds("claude-accounts.lock")
 
 
 def _refreshing_path(store: Path, name: str) -> Path:
-    """印の錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
+    """マーカーの錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
     return Path(store) / FETCH_LOCKS / "refresh" / f"{name}.lock"
 
 
 @contextmanager
 def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
-    """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、印の錠（`flock`）を持つ。取れたかを流す。
+    """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、マーカーの錠（`flock`）を持つ。取れたかを流す。
 
     更新の排他より先に取り、後に放す（`ExitStack` の逆順）。取るのも確かめるのも登録の排他の中なので取り合わない。
-    印は、送る前の準備（認証ファイルの読み直し・接続）から POST・保存（保留の書き込みを含む）の終わりまで持つ。POST を
+    マーカーは、送る前の準備（認証ファイルの読み直し・接続）から POST・保存（保留の書き込みを含む）の終わりまで持つ。POST を
     送らずに終わる更新でも、その準備の間は持つ。オーナーが死ねば OS が解く。
     """
     path = _refreshing_path(store, name)
@@ -77,7 +77,7 @@ def _held_by_other(path: Path) -> bool:
 class RefreshWait(enum.Enum):
     """`prepare` が更新の排他（`.oauth_refresh.lock`）を見てどうするか。"""
 
-    GO = "go"  # 排他が無いか、持ち主がいないか、待つ上限を過ぎた。認証ファイルを読んで続ける
+    GO = "go"  # 排他が無いか、オーナーがいないか、待つ上限を過ぎた。認証ファイルを読んで続ける
     WAIT = "wait"  # 更新の途中でありうる。登録の排他を放して 0.1 秒後に確かめ直す
     GIVE_UP = "give_up"  # NDF の更新が上限を過ぎても終わらない。認証ファイルを読まずに、この候補を見送る
 
@@ -85,14 +85,14 @@ class RefreshWait(enum.Enum):
 def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float]) -> RefreshWait:
     """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
-    `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。持ち主で次のように分ける。
-    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。上限は印を持つ区間の最長
-      （`refresh_hold`）で、過ぎたら `GIVE_UP`。保留へ書く途中か、持ち主のプロセスが止められている。認証ファイルに
+    `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。オーナーで次のように分ける。
+    - NDF の更新がマーカーの錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。上限はマーカーを持つ期間の最長
+      （`refresh_hold`）で、過ぎたら `GIVE_UP`。保留へ書く途中か、オーナーのプロセスが止められている。認証ファイルに
       触れずにこの候補を見送り、呼び手が次の候補を確かめる
-    - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: 印を持たない更新（印を足す前の版のラッパーと、
+    - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: マーカーを持たない更新（マーカーを足す前のバージョンのラッパーと、
       そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
-      `refresh_hold` まで待ち、過ぎれば残骸として続ける（印を足す前の版の確定仕様と同じ扱い）
-    - どれも無い: 持ち主のいない残骸として、見つけた初回から待たずに続ける
+      `refresh_hold` まで待ち、過ぎれば残骸として続ける（マーカーを足す前のバージョンの確定仕様と同じ扱い）
+    - どれも無い: オーナーのいない残骸として、見つけた初回から待たずに続ける
     """
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
         return RefreshWait.GO
