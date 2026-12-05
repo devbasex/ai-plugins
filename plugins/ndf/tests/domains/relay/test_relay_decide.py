@@ -512,7 +512,8 @@ def test_started_needs_the_wrapper_location_a_live_process_and_registration():
     ok = hub_decide.started(hub_decide.Started(True, True, True), "t1")
     assert ok.kind == "go"
     missing = hub_decide.started(hub_decide.Started(False, False, False), "t1")
-    assert missing.kind == "refuse" and "ndf self install" in missing.reason  # 何も出さずに失敗しない（#2583）
+    # 何も出さずに失敗しない（#2583）。端末用のランチャーでは消えたプラグインは戻らないので、プラグインの入れ直しを示す（#5214）
+    assert missing.kind == "refuse" and "claude plugin install" in missing.reason and "ndf self install" not in missing.reason
     assert hub_decide.started(hub_decide.Started(True, False, False), "t1").kind == "refuse"  # #2563
     assert hub_decide.started(hub_decide.Started(True, True, False), "t1").kind == "refuse"
 

@@ -75,7 +75,11 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
-MAJOR_CHANGED_LINE = "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。claude を打ち直す"
+# 設計 #5214 の決定 6: 起動し直しは `ndf relay run`。`claude` 関数を置いていない環境（fish・--no-claude-function）でもラッパーから続ける
+MAJOR_CHANGED_LINE = (
+    "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
+    "ndf relay run で起動し直し、ndf-next のブロックの中身を最初の入力にする"
+)
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
 STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"

@@ -108,7 +108,9 @@ def started(facts: Started, name: str) -> Decision:
     if not facts.wrapper_present:
         return Decision(
             REFUSE,
-            f"{name} のラッパーの保存先が無い（プラグインの更新でバージョンの保存先が消えた）。ndf self install で入れ直してから打ち直す",
+            f"{name} のラッパーの保存先が無い（プラグインの更新で、要求したセッションが読み込んだバージョンの保存先が消えた）。"
+            "更新後のプラグインを読み込んだ新しいセッションか、端末から打ち直す。"
+            "有効な NDF のプラグインが無ければ、claude plugin install でプラグインを入れ直してから打ち直す",
         )
     if not facts.process_alive:
         return Decision(REFUSE, f"{name} のラッパーが立ち上がらなかった（プロセスが無い）")

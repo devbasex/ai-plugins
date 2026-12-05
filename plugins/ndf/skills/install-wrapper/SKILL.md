@@ -26,7 +26,7 @@ allowed-tools:
 | --- | --- | --- |
 | 無し・`install` | `install` | `ndf` を入れ、シェルの設定を置く。古いエントリポイントを片付ける。`--dry-run` で変える前の表示だけを見られる |
 | `uninstall` | `uninstall` | 入れた `ndf` と置いたシェルの設定を消す。利用者が書き足したファイルは消さない |
-| `status` | `status` | 入れた `ndf` とシェルの設定の有無と状態を示す。今のセッションがラッパーの直接の子かは `ndf relay notice` の `metrics.inside` で示す。何も書かない |
+| `status` | `status` | 入れた `ndf` とシェルの設定の有無と状態を示す。今のセッションがラッパーの直接の子かは `ndf relay notice` の `metrics.inside` で示す。NDF は何も書かない。状態を読むために uv（`uv tool list --show-paths`）を最大 1 回起動し、uv がツールの保存先に `.lock` を作ることがある |
 
 それ以外の引数では、この表を示して何もしない。
 

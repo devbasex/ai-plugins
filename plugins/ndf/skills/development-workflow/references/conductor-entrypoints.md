@@ -61,5 +61,5 @@ ndf plan wait <プラン>.json
 | エントリポイント | 使うとき |
 | --- | --- |
 | `ndf relay notice` | 切り替えの前に、利用者へ出す案内を得る。仕組みは [relay.md](relay.md) |
-| `ndf self status` | `ndf` とラッパーの導入の状態を確かめる |
+| `ndf self status` | 端末の `ndf` とシェルの設定（`claude` 関数）の導入の状態を確かめる必要があるときだけ使う（利用者が導入・撤去を頼んだとき、端末から `ndf` や `claude` 関数が動かない原因を調べるとき）。1 回ごとに uv（`uv tool list --show-paths`）を最大 1 回起動するので、切り替えのたびには打たない |
 | `ndf records handoff check` | 引継ぎ文書のセクションの形と行数を確かめる（`--trim --history <退避先>` で「前の会話の進み」を履歴へ移す）。引継ぎ文書の作成・書き換え・削除は、[handoff.md](handoff.md) の保存先のファイルを手で読み書きする |
