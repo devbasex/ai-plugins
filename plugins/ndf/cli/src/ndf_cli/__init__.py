@@ -149,6 +149,29 @@ def _overlay(loaded: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return merged
 
 
+def _combine(base: Any, later: Any, name: str = "") -> Any:
+    """管理の設定のファイルどうしを、Claude Code と同じ規則で重ねる（`later` が後に読むファイル）。
+
+    単一の値は後のファイルで置き換え、一覧はつなげて重複を除き、表は項目ごとに同じ規則で重ねる。
+    `extraKnownMarketplaces` は、同じ名前のマーケットプレイスだけを後のファイルの記述で丸ごと置き換える。
+    """
+    if isinstance(base, dict) and isinstance(later, dict):
+        if name == "extraKnownMarketplaces":
+            return {**base, **later}
+        return {**base, **{k: _combine(base[k], v, k) if k in base else v for k, v in later.items()}}
+    if isinstance(base, list) and isinstance(later, list):
+        return [*base, *(item for item in later if item not in base)]
+    return later
+
+
+def _compose(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """1 つの源の中のファイル（読む順。`managed-settings.json` → 追加のディレクトリの名前の順）を 1 つの設定にする。"""
+    composed: dict[str, Any] = {}
+    for data in files:
+        composed = _combine(composed, dict(data))
+    return composed
+
+
 @dataclass(frozen=True)
 class Managed:
     """Claude Code の管理の源。`sources` は判定の順に重ねた 3 つの源、`raw` は読んだファイルの 1 つずつ（取得元の方針を確かめるのに使う）。"""
@@ -227,10 +250,10 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
     """
     remote_loaded = _read_all([remote], _parse_json)
     mdm_loaded = _read_all(mdm, plistlib.loads)
-    file_loaded = _read_all(managed, _parse_json)  # 優先の高いものが前。前の値を残す
+    file_loaded = _read_all(managed, _parse_json)  # 読む順（後のファイルが前のファイルに重なる）
     if remote_loaded is None or mdm_loaded is None or file_loaded is None:
         return None
-    sources = [_overlay(remote_loaded), _overlay(mdm_loaded), _overlay(file_loaded)]
+    sources = [_overlay(remote_loaded), _overlay(mdm_loaded), _compose(file_loaded)]
     return Managed(sources, [*remote_loaded, *mdm_loaded, *file_loaded], remote=bool(remote_loaded))
 
 
@@ -289,13 +312,15 @@ def claude_blocker(managed: Managed) -> str | None:
     """Claude Code のどの導入も候補にしない理由（ランチャーが確かめられない方針）。無ければ None。
 
     サーバー管理設定のキャッシュの形は実物で確かめていないので、キャッシュがあれば、読んだ値を判定に使わずに止める。
-    `forceRemoteSettingsRefresh` は、どの管理の源にあっても効く。`policyHelper` は Claude Code が方針に使う源（`_effective`）にあるときだけ効く。
+    `forceRemoteSettingsRefresh` は、どの管理の源にあっても効く。`policyHelper` は、`managedSourcesBehavior` によらず、
+    Claude Code が選ぶ源（方針の項目を持つ最も上の源）にあるときだけ効く。
     """
     if managed.remote:
         return "形を確かめていないサーバー管理設定のキャッシュ"
     if any(source.get("forceRemoteSettingsRefresh") not in (None, False) for source in managed.raw):
         return "管理設定の forceRemoteSettingsRefresh"
-    if any("policyHelper" in source for source in _effective(managed.sources)):
+    top = _policy_top(managed.sources)
+    if top is not None and "policyHelper" in managed.sources[top]:
         return "管理設定の policyHelper"
     return None
 
@@ -474,12 +499,21 @@ def codex_managed(paths: CodexPaths) -> CodexManaged | None:
     return CodexManaged(configs, requirements)
 
 
+def _features_plugins(tables: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | None:
+    """`[features]` の `plugins` を持つ最初の表の位置と値。どれにも無ければ None。"""
+    for index, table in enumerate(tables):
+        features = table.get("features")
+        if isinstance(features, dict) and "plugins" in features:
+            return index, features["plugins"]
+    return None
+
+
 def codex_blocker(managed: CodexManaged) -> str | None:
     """Codex のどの導入も候補にしない理由（プラグインを止める要件、確かめられない取得元の制限）。無ければ None。"""
+    pinned = _features_plugins(managed.requirements)
+    if pinned is not None and pinned[1] is not True:
+        return "管理要件の features.plugins"
     for requirement in managed.requirements:
-        features = requirement.get("features")
-        if isinstance(features, dict) and "plugins" in features and features["plugins"] is not True:
-            return "管理要件の features.plugins"
         marketplaces = requirement.get("marketplaces")
         if isinstance(marketplaces, dict) and marketplaces.get("restrict_to_allowed_sources") not in (None, False):
             return "管理要件の marketplaces"
@@ -490,11 +524,18 @@ def _first(layers: Sequence[Mapping[str, Any]], key: str) -> Any:
     return next((layer[key] for layer in layers if key in layer), None)
 
 
-def plugins_feature_off(layers: Sequence[Mapping[str, Any]]) -> bool:
-    """設定の層（優先の高い順）で、`[features]` の `plugins` を持つ最初の層の値が `true` 以外か（プラグインの機能が止まっている）。"""
-    features = [layer["features"] for layer in layers if isinstance(layer.get("features"), dict)]
-    value = next((f["plugins"] for f in features if "plugins" in f), True)
-    return value is not True
+def plugins_feature_off(managed: CodexManaged, view: CodexLayers) -> str | None:
+    """プラグインの機能が止まっていれば、止めた設定が管理者のもの（`admin`）か利用者のもの（`user`）か。動いていれば None。
+
+    管理要件が `features.plugins` を固定していれば、Codex と同じくその値を設定より先に当てる（止める値は `codex_blocker` が扱う）。
+    固定が無ければ、設定の層（優先の高い順）で `plugins` を持つ最初の層の値で決める。
+    """
+    if _features_plugins(managed.requirements) is not None:
+        return None
+    found = _features_plugins(view.layers)
+    if found is None or found[1] is True:
+        return None
+    return "admin" if found[0] in view.admin else "user"
 
 
 def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -508,17 +549,59 @@ def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     return trust
 
 
-def _repo_root(root: Path) -> Path | None:
-    """`root` が git の linked worktree なら、元のリポジトリのディレクトリ。そうでなければ None。"""
+def _nearest_git(start: Path) -> Path | None:
+    """`start` から上へたどって、最初に `.git` を持つディレクトリ。無ければ None。"""
+    return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
+
+
+def _gitdir_of(dot_git: Path) -> Path:
+    """`.git` のファイルの `gitdir:` が指すディレクトリ（相対ならファイルの場所から）。形が違えば ValueError。"""
+    text = dot_git.read_text(encoding="utf-8").strip()
+    if not text.startswith("gitdir:"):
+        raise ValueError(dot_git)
+    return dot_git.parent / text.removeprefix("gitdir:").strip()
+
+
+def _main_checkout(checkout: Path) -> Path | None:
+    """linked worktree `checkout` が元のリポジトリに登録されていると確かめられれば、元のリポジトリのディレクトリ。
+
+    Codex 0.173.0 の `resolve_root_git_project_for_trust` に倣い、worktree の記録（`worktrees/<名前>/gitdir`・`commondir`）が
+    この `checkout` と共有のディレクトリを指し、元のリポジトリの `.git` が同じ共有のディレクトリであることを確かめる。
+    """
+    dot_git = checkout / ".git"
     try:
-        text = (root / ".git").read_text(encoding="utf-8").strip() if (root / ".git").is_file() else ""
-        if not text.startswith("gitdir:"):
+        if not dot_git.is_file() or dot_git.is_symlink():
             return None
-        gitdir = root / text.removeprefix("gitdir:").strip()
-        common = gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()
-    except OSError:
+        gitdir = _gitdir_of(dot_git)
+        if not gitdir.is_dir() or gitdir.is_symlink():
+            return None
+        canonical = gitdir.resolve()
+        if canonical.parent.name != "worktrees":
+            return None
+        common = canonical.parent.parent
+        registered = canonical / (canonical / "gitdir").read_text(encoding="utf-8").strip()
+        linked_common = canonical / (canonical / "commondir").read_text(encoding="utf-8").strip()
+        if registered.name != ".git" or registered.parent.resolve() != checkout.resolve() or linked_common.resolve() != common:
+            return None
+        main_root = gitdir.parent.parent.parent
+        main_dot_git = main_root / ".git"
+        main_git = main_dot_git if main_dot_git.is_dir() else _gitdir_of(main_dot_git)
+        return main_root if main_git.resolve() == common else None
+    except (OSError, ValueError):
         return None
-    return common.resolve().parent
+
+
+def _git_trust_root(first: Path | None) -> Path | None:
+    """信頼を引く Git のリポジトリ。ふつうのチェックアウトはそのディレクトリ、linked worktree は登録を確かめた元のリポジトリ。
+
+    `first` は作業ディレクトリから上へたどった最初の `.git` を持つディレクトリ。`HEAD` の無い `.git` のディレクトリは飛ばして上へたどる。
+    """
+    candidate = first
+    while candidate is not None and (candidate / ".git").is_dir() and not (candidate / ".git" / "HEAD").exists():
+        candidate = _nearest_git(candidate.parent) if candidate.parent != candidate else None
+    if candidate is None:
+        return None
+    return candidate if (candidate / ".git").is_dir() else _main_checkout(candidate)
 
 
 def _trusted(directory: Path, roots: Sequence[Path], trust: Mapping[str, str]) -> bool:
@@ -530,7 +613,15 @@ def _trusted(directory: Path, roots: Sequence[Path], trust: Mapping[str, str]) -
     return False
 
 
-def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Path) -> list[Mapping[str, Any]] | None:
+@dataclass(frozen=True)
+class CodexLayers:
+    """Codex の設定の層（優先の高い順）と、そのうち管理者が置く層（MDM・`managed_config.toml`・システム）の位置。"""
+
+    layers: list[Mapping[str, Any]]
+    admin: frozenset[int]
+
+
+def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Path) -> CodexLayers | None:
     """Codex の設定を、管理（MDM → ファイル）→ 信頼済みのプロジェクト（`cwd` に近い順）→ ユーザー → システムの順に 1 回ずつ読む。
 
     プロジェクトのルートと信頼は、プロジェクトを外した層を重ねて決める。システムの設定があるのに読めなければ None。
@@ -547,8 +638,10 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
     markers = tuple(raw_markers) if isinstance(raw_markers, list) and all(isinstance(m, str) for m in raw_markers) else (".git",)
     root = project_of(cwd, markers)
     trust = _trust_map(outer)
-    # 元のリポジトリは、Codex と同じく、ルートのマーカーによらず作業ディレクトリから 上へたどった最初の `.git`（linked worktree なら元のリポジトリ）から求める
-    repo = _repo_root(project_of(cwd))
+    # Git のリポジトリは、Codex と同じく、ルートのマーカーによらず作業ディレクトリから上へたどった最初の `.git` から求める。
+    # 既定のマーカー（.git）なら、ルートを求めたときの結果を使い回す
+    first = (root if (root / ".git").exists() else None) if markers == (".git",) else _nearest_git(cwd)
+    repo = _git_trust_root(first)
     roots = [root, *([repo] if repo else [])]
     projects: list[Mapping[str, Any]] = []
     for directory in (cwd, *cwd.parents):
@@ -558,7 +651,9 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
                 projects.append(loaded)
         if directory == root:
             break
-    return [*managed.configs, *projects, user, *system_config]
+    layers = [*managed.configs, *projects, user, *system_config]
+    admin = {*range(len(managed.configs)), *range(len(layers) - len(system_config), len(layers))}
+    return CodexLayers(layers, frozenset(admin))
 
 
 def enabled_codex(key: str, layers: Sequence[Mapping[str, Any]] | None) -> bool:
@@ -656,15 +751,18 @@ def _claude_installs(environ: Mapping[str, str], cwd: Path) -> dict[str, list[tu
 
 
 def _managed_files(managed: Path) -> list[Path] | None:
-    """管理の設定のファイル（追加のディレクトリの `*.json` を名前の逆順 → `managed-settings.json`）。列挙できなければ None。"""
+    """管理の設定のファイルを Claude Code が読む順に並べる（`managed-settings.json` → 追加のディレクトリの `*.json` を名前の順）。
+
+    列挙できなければ None。
+    """
     try:
         names = os.listdir(managed / "managed-settings.d")
     except (FileNotFoundError, NotADirectoryError):
         names = []  # 追加の設定が無い
     except OSError:
         return None  # あるのに読めない（権限が無いなど）。追加の設定が無いとは区別する
-    extras = sorted((n for n in names if n.endswith(".json") and not n.startswith(".")), reverse=True)
-    return [*(managed / "managed-settings.d" / n for n in extras), managed / "managed-settings.json"]
+    extras = sorted(n for n in names if n.endswith(".json") and not n.startswith("."))
+    return [managed / "managed-settings.json", *(managed / "managed-settings.d" / n for n in extras)]
 
 
 @dataclass
@@ -679,6 +777,13 @@ class Survey:
 def _blocked_note(product: str, reason: str) -> str:
     return (
         f"ndf: 導入済みの NDF（{product}）は、{reason}のため、端末の ndf から管理者の許可を確かめられないので起動しない。管理者に確かめる"
+    )
+
+
+def _user_feature_note(home: Path) -> str:
+    return (
+        "ndf: 導入済みの NDF（Codex）は、利用者の Codex の設定の [features] の plugins が有効でないので起動しない。"
+        f"{home / 'config.toml'} か、作業ディレクトリのプロジェクトの .codex/config.toml の [features] を確かめる"
     )
 
 
@@ -760,16 +865,20 @@ def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths | Non
     paths = _default_codex() if paths is None else paths
     managed = codex_managed(paths)
     blocker = UNREADABLE if managed is None else codex_blocker(managed)
-    layers = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
-    if blocker is None and layers is not None and plugins_feature_off(layers):
-        blocker = "設定の features.plugins"
-    if blocker is not None or layers is None:
+    view = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
+    off = None if managed is None or view is None else plugins_feature_off(managed, view)
 
-        def every() -> list[Path]:
-            return [p for d in installs.values() for p in _versions(d)]
+    def every() -> list[Path]:
+        return [p for d in installs.values() for p in _versions(d)]
 
+    if off == "user":  # 利用者の設定で止めたときは、管理者ではなく、その設定を確かめるよう案内する
+        return Survey([], [(every, _user_feature_note(home))])
+    if off == "admin" and blocker is None:
+        blocker = "管理者が置いた設定の features.plugins"
+    if blocker is not None or view is None:
         return Survey([], [(every, _blocked_note("Codex", str(blocker or UNREADABLE)))])
-    return Survey([p for name, d in installs.items() if enabled_codex(f"{PLUGIN_NAME}@{name}", layers) for p in _versions(d)])
+    found = [p for name, d in installs.items() if enabled_codex(f"{PLUGIN_NAME}@{name}", view.layers) for p in _versions(d)]
+    return Survey(found)
 
 
 def survey(

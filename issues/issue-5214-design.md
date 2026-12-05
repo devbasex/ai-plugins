@@ -88,7 +88,14 @@ flowchart LR
 
 **Claude Code の有効の判定**: 次の設定のファイルを上から順に読み、`enabledPlugins` にそのキーを持つ最初のファイルの値が `true` のときだけ有効とする。どのファイルにも項目が無ければ無効とする（Claude Code は、`enabledPlugins` のどのスコープにも項目が無いマーケットプレイスのプラグインを有効にしない。[プラグインの有効化](https://code.claude.com/docs/en/settings-reference#enabledplugins)）。順は Claude Code の設定の優先の順（管理の設定 → ローカルのプロジェクト → プロジェクト → ユーザー）に倣う。
 
-1. 管理の設定のファイル。Linux は `/etc/claude-code/managed-settings.json` と、同じディレクトリの追加の設定のディレクトリ（`managed-settings.d/*.json`）である。追加のディレクトリのファイルは `managed-settings.json` の上に名前の順で重ねられ、同じ項目は名前が後のファイルの値で決まる。名前が `.` で始まる隠しファイルは、Claude Code が読まないので、ランチャーも読まない（[管理設定の分割](https://code.claude.com/docs/en/managed-settings#split-a-file-based-policy-across-teams)）。そのためランチャーは、隠しファイルを除いてから、名前が後のものから先に読み、最後に `managed-settings.json` を読む。macOS は `/Library/Application Support/ClaudeCode/` の同じ 2 つを同じ順に読む（[管理設定の配布](https://code.claude.com/docs/en/managed-settings#choose-a-delivery-mechanism)）。追加の設定のディレクトリが無いときは、追加の設定が無いものとする。ディレクトリがあるのに一覧を取れない（権限が無いなど）ときは、追加の設定が無いときと区別し、管理の源を読めないときと同じに扱う
+1. 管理の設定のファイル。Linux は `/etc/claude-code/managed-settings.json` と、同じディレクトリの追加の設定のディレクトリ（`managed-settings.d/*.json`）である。Claude Code は、`managed-settings.json` を先に読み、追加のディレクトリの `*.json` を名前の順に重ねて、1 つの管理の源にする。名前が `.` で始まる隠しファイルは読まない（[管理設定の分割](https://code.claude.com/docs/en/managed-settings#split-a-file-based-policy-across-teams)）。この設計では、ランチャーも同じ順に読み、同じ規則で重ねる。重ね方の規則は次のとおりである。
+
+   - 単一の値は、後のファイルの値で置き換える
+   - 一覧（`strictKnownMarketplaces` など）は、つなげて重複を除く。後のファイルが別のチームの許可先を足しても、前のファイルの許可先は残る
+   - 表（`enabledPlugins` など）は、項目ごとに同じ規則で重ねる
+   - `extraKnownMarketplaces` は、同じ名前のマーケットプレイスだけを後のファイルの記述で丸ごと置き換える。後のファイルが別の名前のマーケットプレイスを指定しても、前のファイルの NDF の取得元の指定は残る
+
+   これまでの設計案は、名前が後のファイルを優先して項目ごとに 1 つの値を選んでいたので、一覧と `extraKnownMarketplaces` の表が最後のファイルのものだけになっていた。macOS は `/Library/Application Support/ClaudeCode/` の同じ 2 つを同じ順に読む（[管理設定の配布](https://code.claude.com/docs/en/managed-settings#choose-a-delivery-mechanism)）。追加の設定のディレクトリが無いときは、追加の設定が無いものとする。ディレクトリがあるのに一覧を取れない（権限が無いなど）ときは、追加の設定が無いときと区別し、管理の源を読めないときと同じに扱う
 2. `<今の作業ディレクトリ>/.claude/settings.local.json`
 3. `<今の作業ディレクトリ>/.claude/settings.json`
 4. `<CLAUDE_CONFIG_DIR か ~/.claude>/settings.json`
@@ -112,7 +119,7 @@ flowchart LR
 - 管理以外の設定のファイルが読めないときは、その設定が無いものとして扱う
 - `enabledPlugins` が表でない管理の源は、読めない源と同じに扱う
 - ランチャーが結果を確かめられない管理者の方針が効くときは、Claude Code のどの導入も候補にしない。ランチャーはヘルパーを動かさず、サーバー管理設定を取得し直しもしないためである。対象は次の 2 つで、効く範囲が違う
-  - `policyHelper`（管理者のヘルパーが返す設定を管理の方針に使う。[policyHelper](https://code.claude.com/docs/en/settings-reference#policyhelper)）は、Claude Code が方針に使う源にあるときだけ止める。`first-wins` では方針の項目を持つ最も上の源、`merge` では方針の項目を持つすべての源である。Claude Code が使わない下の源のヘルパーでは止めず、そのまま判定を進める
+  - `policyHelper`（管理者のヘルパーが返す設定を管理の方針に使う。[policyHelper](https://code.claude.com/docs/en/settings-reference#policyhelper)）は、Claude Code が選ぶ源（方針の項目を持つ最も上の源）にあるときだけ止める。`managedSourcesBehavior` が `merge` でも同じで、Claude Code はヘルパーを選んだ源からだけ読む（[policyHelper](https://code.claude.com/docs/en/settings-reference#policyhelper)）。下の源のヘルパーでは止めず、そのまま判定を進める
   - `forceRemoteSettingsRefresh`（サーバー管理設定を新たに取得できるまで起動しない。[取得に失敗したときの起動](https://code.claude.com/docs/en/server-managed-settings#enforce-fail-closed-startup)）は、どの管理の源にあっても、偽でない値なら止める
 - 止めたときは、候補が 0 件なら、その項目の名前と、管理者に確かめることを 1 行で出す。利用者の設定を変える案内は出さない。これまでの設計案はこの 2 つを見ず、ヘルパーが NDF を禁止していても、キャッシュの内容だけで起動していた
 
@@ -121,7 +128,7 @@ flowchart LR
 - 取得元の記録が無いマーケットプレイスは外す（Claude Code も、方針がある間は取得元を見つけられないマーケットプレイスのプラグインを読み込まない）
 - Claude Code が方針に使う源（`first-wins` では方針の項目を持つ最も上の源、`merge` では方針の項目を持つすべての源のうち、その名前を持つ最も上の源）の `extraKnownMarketplaces` が、同じ名前で別の取得元を指定していれば外す。同じ取得元なら、`scope` が `managed` の導入（管理者が配ったもの）だけを候補にし、利用者のスコープに残る前の取得元の導入を動かさない
 - 禁止リストは、管理の源のファイルを重ねずに 1 つずつ見て、どれかの項目が当たるか、当たるかを判定できない形なら外す（起動しない側に倒す）。禁止の側は Claude Code と同じく広く当て、`.git` の有無・ref・`github` と URL の違いを無視し、`github` の所有者の `*` も当てる
-- 許可リストは、Claude Code と同じく、方針に使う源のうち許可リストを持つ最も上の源の一覧だけを使う。下の源に残った古い一覧は使わない。その一覧に、完全に同じ項目か、当たる `hostPattern`・`pathPattern` が無いときは外す。項目を比べるときは、取得のときのヘッダー（`headers`）を除く。Claude Code は URL が一致すればヘッダーによらず一致とするためである。Claude Code のそれより広い当て方（`github` の所有者の `*` など）は再現せず、外す側に倒す
+- 許可リストは、Claude Code と同じく、方針に使う源のうち許可リストを持つ最も上の源の一覧だけを使う。下の源に残った古い一覧は使わない。管理の設定のファイルの源の一覧は、上の「管理の設定のファイル」の規則で、`managed-settings.json` と追加のディレクトリのファイルの一覧をつなげたものである。源の中のファイルを重ねる規則と、源どうしで最も上の一覧を選ぶ規則は別のものである。その一覧に、完全に同じ項目か、当たる `hostPattern`・`pathPattern` が無いときは外す。項目を比べるときは、取得のときのヘッダー（`headers`）を除く。Claude Code は URL が一致すればヘッダーによらず一致とするためである。Claude Code のそれより広い当て方（`github` の所有者の `*` など）は再現せず、外す側に倒す
 - 外したキーは、候補が 0 件なら、そのキーと外した理由、管理者に確かめることを 1 行で出す
 
 キャッシュが無いサーバー管理設定（初めての起動の前など）は、ランチャーからは見えない。このとき Claude Code 自身も取得が終わるまで、サーバー管理設定なしで動く（上の「取得とキャッシュ」の説明）。この残る隙間は「人へ残す判断」の P1 の行と「未確認のまま残ること」に書いた。
@@ -140,14 +147,19 @@ flowchart LR
 
 - プロジェクトのルートは、それらの層のうち `project_root_markers` を持つ最も上の層の値（無ければ `[".git"]`）のどれかを持つ、作業ディレクトリから上へたどって最初のディレクトリである（[プロジェクトルートの設定](https://learn.chatgpt.com/docs/config-file/config-reference)）
 - 信頼は、それらの層の `[projects."<絶対パス>"]` の `trust_level` を、パスごとに上の層を優先して重ねたものである
-- linked worktree の元のリポジトリは、ルートのマーカーによらず、作業ディレクトリから上へたどった最初の `.git`（ファイルなら、そこが指す共有のディレクトリ）から求める。Codex も作業ディレクトリを起点に元のリポジトリを別に求めるので、worktree の中に独自のルートのマーカーがあっても、元のリポジトリの信頼を参照する
+- 信頼を引く Git のリポジトリは、ルートのマーカーによらず、作業ディレクトリから上へたどった最初の `.git` から求める（[Codex 0.173.0 の Git のルートの判定](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/git-utils/src/trust.rs#L99-L214)）。`.git` がディレクトリなら、そのチェックアウトである（`HEAD` の無い `.git` のディレクトリは飛ばして上へたどる）。`.git` がファイル（linked worktree）なら、次の 3 つを確かめたときだけ元のリポジトリとする。確かめられなければ、Git のリポジトリからは信頼を引かない
+  - `.git` のファイルが指すディレクトリが、共有のディレクトリの下の `worktrees/<名前>` である
+  - その `gitdir` の記録がこの worktree の `.git` を、`commondir` の記録が同じ共有のディレクトリを指す（元のリポジトリに登録された worktree である）
+  - 元のリポジトリの `.git` が、同じ共有のディレクトリである
+- 既定のマーカー（`.git`）のときは、ルートを求めたときの探索の結果を、Git のリポジトリの探索にも使い回す
+- そのため、プロジェクトのルートより内側に独自のマーカーがあっても、ふつうのチェックアウトか、登録された worktree の元のリポジトリの信頼を参照する
 - ディレクトリごとに、そのディレクトリ → プロジェクトのルート → linked worktree の元のリポジトリの順で最初に見つかる値が `trusted` のときだけ、そのディレクトリの `.codex/config.toml` を読む（[Codex 0.173.0 の設定ローダー](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/config/src/loader/mod.rs)の `decision_for_dir`）
 
 これまでの設計案は、ユーザーの設定にあるルートの信頼だけで決めていた。そのため、ルートが `trusted` なら、利用者が明示的に `untrusted` にしたサブディレクトリの設定も読んでいた。
 
 **Codex の管理要件**: Codex は、管理要件（`/etc/codex/requirements.toml` と、macOS の MDM の `requirements_toml_base64`）を、利用者の設定より先に当てる（[Codex の管理設定](https://learn.chatgpt.com/docs/enterprise/managed-configuration#control-plugin-availability)）。この設計では、管理要件のどれかで `features.plugins` が `true` 以外なら、Codex のどの導入も候補にしない。`[marketplaces]` の `restrict_to_allowed_sources` が偽でない値のときも、候補にしない。ランチャーは、Codex の取得元の当て方（URL の正規化・ホストのパターン）を再現しないので、許可を確かめられないためである。候補が 0 件なら、その項目の名前と、管理者に確かめることを 1 行で出す。これまでの設計案は旧来の `managed_config.toml` だけを読み、管理要件を見ていなかった。
 
-管理要件で決まらないときは、上の 1〜5 の設定の層の `[features]` の `plugins` も、個別のプラグインの `enabled` より先に見る。`plugins` を持つ最も上の層の値が `true` 以外なら、Codex のどの導入も候補にしない。Codex 0.173.0 では、この機能のフラグを MDM の設定・`managed_config.toml`・利用者の `config.toml` のどれでも設定でき、止まっていると個別の `enabled = true` があってもプラグインを読み込まないためである（[Codex 0.173.0 の機能フラグ](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/features/src/lib.rs#L1918-L1923)）。
+管理要件が `features.plugins` を固定していれば、Codex と同じく、その値を設定の層より先に当てる（[Codex 0.173.0 の管理要件の当て方](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/core/src/config/managed_features.rs#L193-L206)）。`true` に固定されていれば、利用者の設定に `false` が残っていても止めない。管理要件に指定が無いときは、上の 1〜5 の設定の層の `[features]` の `plugins` を、個別のプラグインの `enabled` より先に見る。`plugins` を持つ最も上の層の値が `true` 以外なら、Codex のどの導入も候補にしない。その層が管理者の置くもの（MDM・`managed_config.toml`・システムの設定）なら、管理者に確かめる案内を出す。利用者の置くもの（ユーザーの設定・プロジェクトの設定）なら、その設定を確かめる案内を出す。Codex 0.173.0 では、この機能のフラグを MDM の設定・`managed_config.toml`・利用者の `config.toml` のどれでも設定でき、止まっていると個別の `enabled = true` があってもプラグインを読み込まないためである（[Codex 0.173.0 の機能フラグ](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/features/src/lib.rs#L1918-L1923)）。
 
 この設計では、ランチャーは設定のファイルを、判定に要るときだけ、1 回の起動で多くて 1 回読む。読んだ結果は、すべての導入とマーケットプレイスの判定で使い回す。設定を読むかどうかは、Claude Code と Codex で別々に決める。
 

@@ -775,12 +775,8 @@ def test_codex_trust_of_main_repository_for_linked_worktree_with_own_marker(ndf_
     tmp, _, _, nowhere, env = world
     home = tmp / "codex"
     root = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
-    main = tmp / "main"
-    (main / ".git" / "worktrees" / "wt").mkdir(parents=True)
-    (main / ".git" / "worktrees" / "wt" / "commondir").write_text("../..\n")
-    wt = tmp / "wt"
+    main, wt = linked_worktree(tmp)
     (wt / "pkg").mkdir(parents=True)
-    (wt / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
     (wt / "pkg" / "MARK").write_text("")
     (wt / "pkg" / ".codex").mkdir()
     (wt / "pkg" / ".codex" / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = false\n')
@@ -788,7 +784,37 @@ def test_codex_trust_of_main_repository_for_linked_worktree_with_own_marker(ndf_
         home, f'project_root_markers = ["MARK"]\n[plugins."{KEY}"]\nenabled = true\n[projects."{main}"]\ntrust_level = "trusted"\n'
     )
     assert cands(ndf_cli, env, wt / "pkg", nowhere) == []
-    assert root.exists()
+    # 元のリポジトリに登録の記録（worktrees/wt/gitdir）が無い worktree は、元のリポジトリの信頼を引き継がない
+    (main / ".git" / "worktrees" / "wt" / "gitdir").unlink()
+    assert cands(ndf_cli, env, wt / "pkg", nowhere) == [root]
+
+
+def linked_worktree(tmp: Path) -> tuple[Path, Path]:
+    """git worktree add と同じ形の記録を持つ、元のリポジトリ main と linked worktree wt。"""
+    main, wt = tmp / "main", tmp / "wt"
+    record_dir = main / ".git" / "worktrees" / "wt"
+    record_dir.mkdir(parents=True)
+    (main / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (record_dir / "commondir").write_text("../..\n")
+    (record_dir / "gitdir").write_text(f"{wt / '.git'}\n")
+    wt.mkdir()
+    (wt / ".git").write_text(f"gitdir: {record_dir}\n")
+    return main, wt
+
+
+def test_codex_trust_of_regular_checkout_with_own_marker(ndf_cli, world):
+    """ふつうのチェックアウトの中に独自のルートのマーカーがあっても、チェックアウトの信頼を参照する。"""
+    tmp, _, project, nowhere, env = world
+    home = tmp / "codex"
+    make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
+    (project / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (project / "pkg" / ".codex").mkdir(parents=True)
+    (project / "pkg" / "MARK").write_text("")
+    (project / "pkg" / ".codex" / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = false\n')
+    codex_config(
+        home, f'project_root_markers = ["MARK"]\n[plugins."{KEY}"]\nenabled = true\n[projects."{project}"]\ntrust_level = "trusted"\n'
+    )
+    assert cands(ndf_cli, env, project / "pkg", nowhere) == []
 
 
 def test_codex_lists_versions_only_of_enabled_marketplaces(ndf_cli, world, monkeypatch):
@@ -801,3 +827,52 @@ def test_codex_lists_versions_only_of_enabled_marketplaces(ndf_cli, world, monke
     monkeypatch.setattr(ndf_cli, "_versions", lambda d: listed.append(d.parent.name) or real(d))
     assert cands(ndf_cli, env, project, nowhere) == [root]
     assert listed == [MP]
+
+
+def test_managed_files_combine_like_claude_code(ndf_cli, world):
+    """同じ源のファイルは、一覧をつなげ、extraKnownMarketplaces は名前ごとに後のファイルで置き換える。"""
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    managed = with_managed(tmp, {"strictKnownMarketplaces": [GIT_SOURCE], "extraKnownMarketplaces": {MP: {"source": GIT_SOURCE}}})
+    (managed / "managed-settings.d").mkdir()
+    other = {"source": "github", "repo": "team/other"}
+    (managed / "managed-settings.d" / "20-team.json").write_text(
+        json.dumps({"strictKnownMarketplaces": [other], "extraKnownMarketplaces": {"other": {"source": other}}})
+    )
+    record(config, [{"scope": "managed", "installPath": str(root)}])
+    # 後のファイルの許可先と別のマーケットプレイスの取得元の指定があっても、前のファイルの NDF の許可と取得元の指定は残る
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+    record(config, [{"scope": "user", "installPath": str(root)}])
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == []  # 取得元の指定が残るので、管理者の配った導入だけ
+
+
+def test_policy_helper_is_read_only_from_the_selected_source_even_with_merge(ndf_cli, world):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    plist = tmp / "mdm.plist"
+    plist.write_bytes(plistlib.dumps({"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}))
+    managed = with_managed(tmp, {"policyHelper": {"path": "/x"}})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed, mdm=[plist]) == [root]
+
+
+def test_codex_requirement_pins_plugins_feature_on(ndf_cli, world):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    home = tmp / "codex"
+    body = (home / "config.toml").read_text()
+    codex_config(home, "[features]\nplugins = false\n" + body)
+    assert cands(ndf_cli, env, project, nowhere) == []
+    (tmp / "req.toml").write_text("[features]\nplugins = true\n")  # 管理要件の固定が利用者の false より先に効く
+    assert cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")) == [root]
+
+
+def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monkeypatch, capsys):
+    tmp, _, project, nowhere, env = world
+    codex_world(tmp, project)
+    home = tmp / "codex"
+    codex_config(home, "[features]\nplugins = false\n" + (home / "config.toml").read_text())
+    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
+    monkeypatch.chdir(project)
+    assert ndf_cli.main(["x"], env) == 3
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and str(home / "config.toml") in err and "管理者" not in err
