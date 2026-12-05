@@ -14,7 +14,6 @@ install と uninstall は、保存先の錠の中で、変える前の表示（�
 from __future__ import annotations
 
 import argparse
-import fcntl
 import functools
 import importlib
 import importlib.util
@@ -27,6 +26,8 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from filelock import lock_descriptor
 
 from ndf import cli, identity
 from ndf.contracts import limits, result
@@ -169,9 +170,18 @@ def own_root_ok(root: Path, environ: Mapping[str, str], cwd: Path) -> bool:
     return any(Path(r).resolve() == real for r in found)
 
 
+# URL の資格情報（`://<利用者>:<パスワード>@` と `://<トークン>@`）と、問い合わせ・断片の値
+URL_USERINFO = re.compile(r"(?<=://)[^/\s@`'\"]+@")
+URL_QUERY = re.compile(r"(?<=[?#])[^\s`'\"]+")
+
+
 def _uv_error(proc: subprocess.CompletedProcess[str]) -> str:
+    """uv の最初の `error:` の行。uv は索引の URL（`UV_DEFAULT_INDEX` など）を資格情報ごと出しうるので、URL の
+    利用者・パスワード・トークンと問い合わせの値を伏せてから返す（結果 JSON と warnings に秘密を写さない）。"""
     lines = [row for row in proc.stderr.splitlines() if row.startswith("error:")]
-    return lines[0] if lines else f"uv が終了コード {proc.returncode} で終わった"
+    if not lines:
+        return f"uv が終了コード {proc.returncode} で終わった"
+    return URL_QUERY.sub("***", URL_USERINFO.sub("***@", lines[0]))
 
 
 def _item_row(item: Leftover) -> dict[str, str]:
@@ -211,10 +221,8 @@ def recheck_uv(place: Place, before: Snapshot, install: bool = True) -> None:
     except OSError as exc:
         raise _self_stop("precondition", f"uv の保存先の錠を開けない（{lock}: {exc.strerror}）。そのパスの権限を直す") from exc
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise _self_stop("precondition", f"別の処理が uv の保存先（{place.tool_dir}）を使用中。終わってから打ち直す") from exc
+        if not lock_descriptor(fd, blocking=False):
+            raise _self_stop("precondition", f"別の処理が uv の保存先（{place.tool_dir}）を使用中。終わってから打ち直す")
         now = uv_snapshot(place, places.receipt_of(place.tool_dir), install)
         if now != before:
             changed = sorted({str(p) for p, o in set(now.owners) ^ set(before.owners)} | ({"導入記録"} if now[:3] != before[:3] else set()))
@@ -234,6 +242,12 @@ UV_KEEP = {
 
 # uv の撤去が失敗した後も残った、消すと予告したものの理由
 UV_FAILED_LEFT = "uv tool uninstall が失敗して残った"
+# uv の撤去が失敗して ndf が残ったときに、消すと予告したシェルの設定（ndf.sh・rc の 1 行）を残す理由
+KEEP_SHELL = "uv の撤去が失敗して ndf が残ったので、それが使うシェルの設定を残す"
+
+
+def _keep_shell(item: Leftover) -> Leftover:
+    return Leftover(item.path, "kept", KEEP_SHELL) if item.action == "removed" else item
 
 
 def _rerun_command() -> str:
@@ -328,6 +342,8 @@ class _Work:
             )
         if self.place.devbase and places.dir_owner(self.place) == "other":
             raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
+        if self.place.devbase and not places.python_root_ok(self.place):
+            raise _self_stop("precondition", f"{self.place.python_dir} がリンクか通常のディレクトリでないので、Python を入れない")
         receipt = places.receipt_of(self.place.tool_dir)
         if receipt.state == "no-receipt":
             raise _self_stop(
@@ -448,7 +464,9 @@ class _Work:
                 gaps = gaps or [
                     {"kind": "uninstall", "name": "uv tool uninstall", "reason": "失敗した（消すと予告したものは残っていない）"}
                 ]
-        rc = places.remove_rc(self.place, True, self.acl)
+        # uv の撤去が失敗して導入が残ったら、それが使う ndf.sh・rc の 1 行を外さない（撤去を確かめてから外す）
+        remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
+        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)
         # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する
@@ -462,7 +480,6 @@ class _Work:
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
         if gaps:
             why = "failed" if run else receipt.state
-            remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
             summary = self.partial_summary(why, [*rc, *swept, *py], left, remained)
             return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
         return self.emit([*items, *rc, *swept, *py], f"入れた ndf を外した。{_cleanup_counts([*rc, *swept, *py])}", ndf_path=ndf_path)
@@ -533,22 +550,51 @@ class _Work:
 
 
 def _self_status(environ: dict[str, str]) -> int:
-    """入れた ndf・ndf.sh・rc の 1 行・古いエントリポイントの状態。uv は `tool list --show-paths` の 1 回だけ打つ。"""
+    """入れた ndf・ndf.sh・rc の 1 行・古いエントリポイントの状態。uv は `tool list --show-paths` の 1 回だけ打つ。
+
+    devbase で `.ndf` が NDF のものと確かめられなければ uv を打たない（uv は保存先に `.lock` を作る）。`.ndf` が無いか空なら
+    ndf は入っていない。利用者のディレクトリなら ndf の行を出さず、確かめられる ndf.sh・rc の 1 行・古いエントリポイントだけを出す。
+    """
     place = places.self_place(environ)
     warnings: list[str] = []
+    owner = places.dir_owner(place) if place.devbase else places.OWNED
+    if owner != places.OWNED:
+        items = [] if owner == "other" else [_ndf_state(None, None)]
+        if owner == "other":
+            warnings.append(
+                f"{places.ndf_dir(place)} に NDF のマーカーが無い（利用者のディレクトリ）ので、uv を打たず ndf の状態を出さない"
+            )
+        items += _sh_state(place)
+        items += legacy.sweep(environ, "status")
+        return _status_result(items, warnings)
     proc = run_uv(["tool", "list", "--show-paths"], place, environ)
     env_path = bin_path = None
     if proc.returncode != 0:
         warnings.append(f"uv tool list が終了コード {proc.returncode} で失敗した")
     else:
-        for row in proc.stdout.splitlines():
-            env_m, bin_m = LIST_ENV.match(row.strip()), LIST_BIN.match(row.strip())
-            env_path = Path(env_m["path"]) if env_m else env_path
-            bin_path = Path(bin_m["path"]) if bin_m and env_path is not None and bin_path is None else bin_path
+        env_path, bin_path = _listed_ndf(proc.stdout)
     items = [_ndf_state(env_path, bin_path)] if proc.returncode == 0 else []
     items += _sh_state(place)
     tool_dir = env_path.parent if env_path is not None else (place.tool_dir if proc.returncode != 0 else None)
     items += legacy.sweep(environ, "status", tool_dir=tool_dir)
+    return _status_result(items, warnings)
+
+
+def _listed_ndf(listing: str) -> tuple[Path | None, Path | None]:
+    """`uv tool list --show-paths` の、`ndf-cli` の環境のパスと、その見出しから次の見出しまでの `- ndf` の登録先。"""
+    env_path = bin_path = None
+    in_ndf = False
+    for row in (r.strip() for r in listing.splitlines()):
+        if not row.startswith("- "):  # ツールの見出し。所属をこの見出しで決め直す
+            env_m = LIST_ENV.match(row)
+            in_ndf = env_m is not None
+            env_path = Path(env_m["path"]) if env_m else env_path
+        elif in_ndf and bin_path is None and (bin_m := LIST_BIN.match(row)):
+            bin_path = Path(bin_m["path"])
+    return env_path, bin_path
+
+
+def _status_result(items: list[Leftover], warnings: list[str]) -> int:
     summary = f"{EXE}: {items[0].action}" if items and items[0].path.name == EXE else "ndf の状態を確かめられない"
     return result.emit(result.result(TOOL, result.OK, summary, items=[_item_row(i) for i in items], warnings=warnings))
 

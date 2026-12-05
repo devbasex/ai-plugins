@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -43,7 +44,12 @@ BASH_LOGIN = (".bash_profile", ".bash_login", ".profile")
 ACL_XATTR = worker_paths._ACL_ACCESS
 # macOS で ACL を確かめるコマンド（権限の欄の 11 文字目の `+` と、`-e` の ACL の項目の `file_inherit`）
 MAC_LS = "/bin/ls"
+# NDF が作る Python の専用のディレクトリの名前（`uuid4().hex`）。記録のほかの名前は `.ndf/python` の外を指しうるので使わない
+PY_NAME = re.compile(r"[0-9a-f]{32}")
 KEEP_RC = "所有者か ACL を保ったまま置き換えられない。`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 行を手で消す"
+KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
+# 読んだ後に別のもの（エディタの保存など）に置き換わったファイルを残す理由
+CHANGED = "読んだ後に書き換わったので残す。打ち直す"
 FUNCTION_LINES = (
     "function claude {",
     '  if [ -z "${NDF_RELAY_DIR:-}" ] && [ -z "${CLAUDECODE:-}" ] && command -v ndf >/dev/null 2>&1; then ndf relay run -- "$@"',
@@ -145,11 +151,38 @@ def read_text(path: Path) -> str | None:
     return None if got is None else got.data.decode("utf-8", errors="replace")
 
 
+def write_keeping_owner(path: Path, data: str | bytes, before_write: Any = None) -> None:
+    """一時のファイルを乱数の名前で排他的に作ってから置き換える（`signals.replace_text` の `gid` の経路）。
+
+    元が通常のファイルならその権限と所有グループを保ち、無い（か通常のファイルでない）なら 0600 と自分のグループにする。
+    予測できる一時の名前のリンクをたどって、置き換える先でないファイルを切り詰めない。
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    regular = st is not None and stat.S_ISREG(st.st_mode)
+    mode, gid = (stat.S_IMODE(st.st_mode), st.st_gid) if regular else (0o600, os.getegid())
+    signals.replace_text(path, data, mode=mode, gid=gid, before_write=before_write)
+
+
+def _quoted_path(line: str) -> bool:
+    """`_ndf_bin=` の右辺が、`rc_body` の書く形（1 つの絶対パスを `shlex.quote` で引用したもの）だけか。"""
+    if not line.startswith("_ndf_bin="):
+        return False
+    value = line.removeprefix("_ndf_bin=")
+    try:
+        words = shlex.split(value)
+    except ValueError:  # noqa: NDF401 ファイル: ndf.sh の閉じない引用はシェルの読む形でないので配った形と違うとみなす
+        return False
+    return len(words) == 1 and os.path.isabs(words[0]) and shlex.quote(words[0]) == value
+
+
 def _body_diff(lines: list[str], claude: bool) -> int:
     want = rc_body(Path("/"), claude).splitlines()
     diff = abs(len(want) - len(lines))
     for i, (a, b) in enumerate(zip(want, lines)):
-        same = b.startswith("_ndf_bin=") if i == 1 else a == b
+        same = _quoted_path(b) if i == 1 else a == b
         diff += 0 if same else 1
     return diff
 
@@ -235,11 +268,29 @@ def dir_owner(place: Place) -> str:
     names = os.listdir(top)
     if not names:
         return "empty"
-    return OWNED if OWNER_FILE in names and (top / OWNER_FILE).is_file() else "other"
+    return OWNED if OWNER_FILE in names and _ndf_marker(top / OWNER_FILE) else "other"
 
 
 def _owner_mark() -> str:
     return json.dumps({"by": "ndf self install"}, ensure_ascii=False)
+
+
+def _ndf_marker(path: Path) -> bool:
+    """`owner.json` が、リンクでない通常のファイルで、NDF の書く中身か。"""
+    got = legacy._read_nofollow(path)
+    if got is None:
+        return False
+    try:
+        return json.loads(got.data.decode("utf-8")) == json.loads(_owner_mark())
+    except ValueError:  # noqa: NDF401 ファイル: 読めないマーカーは NDF の書いたものと確かめられないので、NDF のものとみなさない
+        return False
+
+
+def _put_mark(path: Path) -> None:
+    """マーカーを新しいファイルとして作る（既にあるファイルやリンクを開かない）。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(_owner_mark())
 
 
 def claim_dir(place: Place) -> bool:
@@ -249,11 +300,11 @@ def claim_dir(place: Place) -> bool:
     if state == "absent":
         tmp = top.with_name(f"{NDF_DIR}.tmp-{uuid.uuid4().hex}")
         tmp.mkdir(mode=0o755)
-        (tmp / OWNER_FILE).write_text(_owner_mark(), encoding="utf-8")
+        _put_mark(tmp / OWNER_FILE)
         os.rename(tmp, top)
         return True
     if state == "empty":
-        (top / OWNER_FILE).write_text(_owner_mark(), encoding="utf-8")
+        _put_mark(top / OWNER_FILE)
     return state in ("empty", OWNED)
 
 
@@ -273,6 +324,19 @@ def _dir_id(path: Path) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
 
 
+class ForeignPythonDir(OSError):
+    """`.ndf/python` がリンクか通常のディレクトリでない（NDF が作ったものと確かめられない）。"""
+
+
+def python_root_ok(place: Place) -> bool:
+    """`.ndf/python` が無いか、リンクでない通常のディレクトリか（リンクの先の中身を使い回し・削除しない）。"""
+    try:
+        st = os.lstat(place.python_dir)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無ければ NDF が作るので、リンクの先を使う恐れが無い
+        return True
+    return stat.S_ISDIR(st.st_mode)
+
+
 def python_dirs(place: Place) -> frozenset[PyDir]:
     """`.ndf/python` の直下のディレクトリ（リンクはたどらない）。"""
     try:
@@ -287,26 +351,39 @@ def _py_record_path(place: Place) -> Path:
     return ndf_dir(place) / PYTHON_RECORD
 
 
+def _write_record(place: Place, data: dict[str, Any]) -> None:
+    write_keeping_owner(_py_record_path(place), json.dumps(data, ensure_ascii=False))
+
+
 def _py_record(place: Place) -> dict[str, Any] | None:
-    """`.ndf/python.json`。無ければ空の記録、読めない・形が違えば None。"""
+    """`.ndf/python.json`。無ければ空の記録、読めない・リンク・形が違えば None。"""
+    path = _py_record_path(place)
+    got = legacy._read_nofollow(path)
+    if got is None:
+        return None if os.path.lexists(path) else {"installed": []}
     try:
-        data = json.loads(_py_record_path(place).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {"installed": []}
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は消さない側（None）へ倒す
+        data = json.loads(got.data.decode("utf-8"))
+    except ValueError:  # noqa: NDF401 ファイル: 読めない記録は消さない側（None）へ倒す
         return None
     ok = isinstance(data, dict) and isinstance(data.get("installed"), list)
     return data if ok else None
 
 
 def _as_dir(row: Any) -> PyDir | None:
-    if isinstance(row, dict) and isinstance(row.get("name"), str) and isinstance(row.get("dev"), int) and isinstance(row.get("ino"), int):
+    """記録の 1 項目。名前が NDF の作る直下の名前（`PY_NAME`）でなければ None（`.ndf/python` の外を指させない）。"""
+    name = row.get("name") if isinstance(row, dict) else None
+    if isinstance(name, str) and PY_NAME.fullmatch(name) and isinstance(row.get("dev"), int) and isinstance(row.get("ino"), int):
         return PyDir(row["name"], row["dev"], row["ino"])
     return None
 
 
 def begin_pythons(place: Place) -> Path:
-    """uv へ渡す Python の専用のディレクトリ。記録と同じ実体があれば使い回し、無ければ作って `pending` に書く。"""
+    """uv へ渡す Python の専用のディレクトリ。記録と同じ実体があれば使い回し、無ければ作って `pending` に書く。
+
+    `.ndf/python` がリンクか通常のディレクトリでなければ `ForeignPythonDir`（呼び手は先に `python_root_ok` で止まる）。
+    """
+    if not python_root_ok(place):
+        raise ForeignPythonDir(f"{place.python_dir} がリンクか通常のディレクトリでない")
     data = _py_record(place)
     data = {"installed": []} if data is None else data
     for row in reversed(data["installed"]):
@@ -318,7 +395,7 @@ def begin_pythons(place: Place) -> Path:
     os.mkdir(place.python_dir / name)
     dev, ino = _dir_id(place.python_dir / name)
     data["pending"] = {"name": name, "dev": dev, "ino": ino, "at": time.time()}
-    signals.replace_json(_py_record_path(place), data)
+    _write_record(place, data)
     return place.python_dir / name
 
 
@@ -332,12 +409,14 @@ def record_pythons(place: Place) -> list[PyDir]:
     if pending is not None and _dir_id(place.python_dir / pending.name) == (pending.dev, pending.ino):
         data["installed"].append(pending._asdict())
         added.append(pending)
-    signals.replace_json(_py_record_path(place), data)
+    _write_record(place, data)
     return added
 
 
 def drop_pythons(place: Place, apply: bool, tool_gone: bool) -> list[Leftover]:
     """記録にある NDF の Python を消す（`tool_gone` が真のときだけ）。記録に無いもの・実体の違うものは残す。"""
+    if not python_root_ok(place):
+        return [Leftover(place.python_dir, "kept", "リンクか通常のディレクトリでないので中を消さない")]
     data = _py_record(place)
     if data is None:
         return [Leftover(_py_record_path(place), "kept", "Python の記録が読めないので消さない")]
@@ -357,7 +436,7 @@ def drop_pythons(place: Place, apply: bool, tool_gone: bool) -> list[Leftover]:
             keep.append(d._asdict())
     if apply and recorded:
         data["installed"] = keep
-        signals.replace_json(_py_record_path(place), data)
+        _write_record(place, data)
     return out
 
 
@@ -398,8 +477,7 @@ def _rc_edits(place: Place) -> list[dict[str, Any]]:
 
 
 def _save_edits(place: Place, edits: list[dict[str, Any]]) -> None:
-    place.record.parent.mkdir(parents=True, exist_ok=True)
-    signals.replace_json(place.record, {"rc_edits": edits})
+    write_keeping_owner(place.record, json.dumps({"rc_edits": edits}, ensure_ascii=False))
 
 
 def ndf_sh_state(place: Place) -> tuple[str, int]:
@@ -419,25 +497,31 @@ def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
     return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
-def _place_sh(place: Place, claude: bool, apply: bool) -> Leftover:
+def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:
+    """`ndf.sh` を置く。既にあれば所有者が自分で ACL が無いときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。"""
     state, diff = ndf_sh_state(place)
     if state in ("unmarked", "edited"):
         return _sh_kept(place.rc_file, state, diff)
+    if state == "ours" and (os.stat(place.rc_file).st_uid != os.geteuid() or not _acl_free(place.rc_file, acl_seen)):
+        return Leftover(place.rc_file, "kept", KEEP_SH)
     if apply:
-        signals.replace_text(place.rc_file, rc_body(place.bin_dir, claude), mode=0o644)
+        try:
+            write_keeping_owner(place.rc_file, rc_body(place.bin_dir, claude), before_write=_inherited_acl_guard)
+        except OSError:
+            return Leftover(place.rc_file, "kept", KEEP_SH)
     return Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
 
 
 def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
     """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。"""
     if place.devbase:
-        return [_place_sh(place, claude, apply)]
+        return [_place_sh(place, claude, apply, acl_seen)]
     if not claude and on_path:
         return remove_rc(place, apply, acl_seen)
     if not place.shell_rcs:
         # 今のシェルは ndf.sh を読めない。前の導入が置いた NDF の ndf.sh だけを今回の指定で置き直す
-        return [_place_sh(place, claude, apply)] if ndf_sh_state(place)[0] == "ours" else []
-    sh = _place_sh(place, claude, apply)
+        return [_place_sh(place, claude, apply, acl_seen)] if ndf_sh_state(place)[0] == "ours" else []
+    sh = _place_sh(place, claude, apply, acl_seen)
     if sh.action != "placed":
         return [sh]
     return [sh, *_add_lines(place, apply)]
@@ -495,32 +579,59 @@ def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], enviro
     created = {e["path"] for e in _rc_edits(place) if e.get("created") is True}
     out = []
     for real in _removal_rcs(place, environ):
-        text = read_text(real)
-        if text is None or line not in text.splitlines(keepends=False):
+        got = legacy._read_nofollow(real)
+        if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
             continue
-        out.append(_drop_line(real, text, line, apply, acl_seen, str(real) in created))
+        out.append(_drop_line(real, got, line, apply, acl_seen, str(real) in created))
     if apply:
         _save_edits(place, [e for e in _rc_edits(place) if not any(o.path == Path(e["path"]) and o.action == "removed" for o in out)])
     return out
 
 
-def _rc_without(text: str, line: str) -> str:
-    """行の全体が `line` と同じ行だけを、その行末の改行と一緒に除く。"""
-    return "".join(row for row in text.splitlines(keepends=True) if row.rstrip("\n") != line)
+def _is_line(row: bytes, line: str) -> bool:
+    """バイト列の 1 行（行末の LF・CRLF・CR を含みうる）が、行末を除いて `line` と同じか。"""
+    return row.removesuffix(b"\n").removesuffix(b"\r") == line.encode("utf-8")
 
 
-def _drop_line(real: Path, text: str, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
+def _rc_without(data: bytes, line: str) -> bytes:
+    """行の全体が `line` と同じ行だけを、その行末の改行と一緒に除く。ほかの行のバイトは変えない。"""
+    return b"".join(row for row in data.splitlines(keepends=True) if not _is_line(row, line))
+
+
+class Changed(OSError):
+    """読んだ後に、置き換える rc が別の実体に替わったか書き換わった。"""
+
+
+def _same_as_read(real: Path, ident: tuple[int, ...]) -> None:
+    try:
+        now = legacy._inode_state(os.lstat(real))
+    except FileNotFoundError as exc:
+        raise Changed(str(real)) from exc
+    if now != ident:
+        raise Changed(str(real))
+
+
+def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
+    """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。置き換える直前に、読んだときと同じ実体かを確かめ直す。"""
     st = os.stat(real)
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
         return Leftover(real, "kept", KEEP_RC)
     if not apply:
         return Leftover(real, "removed", f"除く 1 行: {line}")
-    rest = _rc_without(text, line)
+    rest = _rc_without(got.data, line)
+
+    def guard(fd: int) -> None:
+        _inherited_acl_guard(fd)
+        _same_as_read(real, got.ident)
+
     try:
         if created and not rest:
+            _same_as_read(real, got.ident)
             real.unlink()
         else:
-            signals.replace_text(real, rest, mode=stat.S_IMODE(st.st_mode), gid=st.st_gid, before_write=_inherited_acl_guard)
+            signals.replace_text(real, rest, mode=stat.S_IMODE(st.st_mode), gid=st.st_gid, before_write=guard)
+    except Changed:
+        return Leftover(real, "kept", CHANGED)
     except OSError:
         return Leftover(real, "kept", KEEP_RC)
     return Leftover(real, "removed", f"除く 1 行: {line}")

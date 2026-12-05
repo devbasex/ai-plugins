@@ -1,0 +1,227 @@
+"""`ndf self` が利用者のファイル・秘密・保存先を壊さないことの確かめ（#5214、PR 5245 のレビューの r1-1〜r2-3）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+
+import pytest
+from self_support import last_result, put
+
+from ndf import cli, identity
+from ndf.domains.entry import cli as entry_cli, place as places
+
+
+def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):
+    # r1-1: `ndf self` は状態の保存先を用意しない（`--dry-run` と `status` が保存先を退避・作成しない）
+    monkeypatch.setattr(identity, "prepare_state_dir", lambda ident: pytest.fail("状態の保存先を用意した"))
+    calls = []
+    monkeypatch.setattr(entry_cli, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["self", "status"]) == 0 and cli.main(["self", "install", "--dry-run"]) == 0
+    assert calls == [["status"], ["install", "--dry-run"]]
+
+
+def test_uv_error_hides_credentials_in_urls():
+    # r1-2: uv の error: 行に出る、索引の URL の資格情報と問い合わせの値を結果と警告へ写さない
+    row = "error: Failed to fetch: `https://alice:pa55w0rd-xyz@pypi.example.com:99999/simple/ndf/?access_token=tok-abc123`"
+    got = entry_cli._uv_error(subprocess.CompletedProcess([], 2, "", f"warning: x\n{row}\n"))
+    assert "pa55w0rd-xyz" not in got and "alice" not in got and "tok-abc123" not in got
+    assert got.startswith("error:") and "pypi.example.com" in got
+
+
+def test_ndf_sh_with_commands_after_the_path_is_not_shipped(tmp_path):
+    # r1-5: 実行ファイルの保存先の代入は、引用した 1 つの絶対パスだけを配った形とみなす
+    lines = places.rc_body(tmp_path / "a b", True).splitlines()
+    sh = put(tmp_path / "ndf.sh", "\n".join(lines) + "\n")
+    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    for tail in ["; export EVIL=1", " && curl x", "'$(id)'"]:
+        put(sh, "\n".join([lines[0], lines[1] + tail, *lines[2:]]) + "\n")
+        assert places.shipped_form(sh, "ndf.sh")[0] is False, tail
+    put(sh, "\n".join([lines[0], "_ndf_bin=relative/bin", *lines[2:]]) + "\n")
+    assert places.shipped_form(sh, "ndf.sh")[0] is False
+
+
+@pytest.mark.parametrize("case", ["link", "content"])
+def test_owner_marker_must_be_ndf_regular_file(devbase, case):
+    # r1-6: owner.json は NDF が書いた中身の通常のファイルのときだけ、.ndf を NDF のものとみなす
+    rc, _ = devbase
+    top = rc / ".ndf"
+    top.mkdir()
+    if case == "link":
+        good = put(rc / "elsewhere.json", json.dumps({"by": "ndf self install"}))
+        (top / "owner.json").symlink_to(good)
+    else:
+        put(top / "owner.json", "{}")
+    assert places.dir_owner(places.self_place(dict(os.environ))) == "other"
+
+
+def test_recorded_python_outside_the_own_dir_is_not_removed(devbase, box, capsys):
+    # r1-6: 記録の名前は NDF が作る直下の名前だけ。`..` を含む名前の先は消さない
+    rc, _ = devbase
+    entry_cli.main(["install"])
+    victim = box / "victim"
+    put(victim / "keep.txt", "mine\n")
+    st = os.stat(victim)
+    record = rc / ".ndf" / "python.json"
+    data = json.loads(record.read_text())
+    data["installed"].append({"name": "../../../victim", "dev": st.st_dev, "ino": st.st_ino})
+    record.write_text(json.dumps(data))
+    capsys.readouterr()
+    entry_cli.main(["uninstall"])
+    assert (victim / "keep.txt").exists()
+
+
+def test_python_dir_that_is_a_link_is_not_followed(devbase, box, capsys):
+    # r1-6: `.ndf/python` 自体がリンクなら、その先の中身を消さず、導入もしない
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    home = uv.named("tool install")[0][1]["python_home"]
+    moved = box / "moved"
+    (rc / ".ndf" / "python").rename(moved)
+    (rc / ".ndf" / "python").symlink_to(moved)
+    capsys.readouterr()
+    entry_cli.main(["uninstall"])
+    assert (moved / home.name).is_dir()
+    assert entry_cli.main(["install"]) != 0
+    assert last_result(capsys)["out"]["cause"]["kind"] == "precondition"
+
+
+def test_rc_removal_keeps_other_bytes_and_drops_crlf_line(plain, capsys):
+    # r1-7: UTF-8 でないバイトと CRLF の行を、管理の 1 行を除いた後もそのまま残す。CRLF の管理の行も除く
+    home, _ = plain
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    line = places.rc_line(sh).encode()
+    bashrc = home / ".bashrc"
+    bashrc.write_bytes(b"export A=\xff\xfe\r\n" + line + b"\r\nalias b=c\r\n")
+    capsys.readouterr()
+    entry_cli.main(["uninstall"])
+    assert bashrc.read_bytes() == b"export A=\xff\xfe\r\nalias b=c\r\n"
+
+
+def test_rc_saved_by_an_editor_after_reading_is_not_overwritten(plain, monkeypatch, capsys):
+    # r1-8: 読んだ後に rc が置き換わったら、古い本文を書き戻さずに残す
+    home, _ = plain
+    entry_cli.main(["install"])
+    bashrc = home / ".bashrc"
+    saved = bashrc.read_text() + "export NEW=1\n"
+    real = places._acl_free
+
+    def editor_saves(path, seen):
+        if path == bashrc:
+            put(home / "saved.tmp", saved)
+            os.replace(home / "saved.tmp", bashrc)
+        return real(path, seen)
+
+    monkeypatch.setattr(places, "_acl_free", editor_saves)
+    capsys.readouterr()
+    entry_cli.main(["uninstall"])
+    assert bashrc.read_text() == saved
+    assert any(i["path"] == str(bashrc) and i["action"] == "kept" for i in last_result(capsys)["out"]["items"])
+
+
+def test_new_ndf_sh_is_0600_and_existing_mode_and_group_are_kept(devbase, capsys):
+    # r1-9: 新しい ndf.sh は 0600。置き直すときは元の権限と所有グループを保つ
+    rc, _ = devbase
+    entry_cli.main(["install"])
+    sh = rc / "ndf.sh"
+    assert sh.stat().st_mode & 0o777 == 0o600
+    sh.chmod(0o640)
+    entry_cli.main(["install", "--no-claude-function"])
+    assert sh.stat().st_mode & 0o777 == 0o640 and "function claude" not in sh.read_text()
+
+
+def test_ndf_sh_of_another_owner_is_kept(devbase, monkeypatch, capsys):
+    # r1-9: 所有者が自分でない ndf.sh は置き換えない
+    rc, _ = devbase
+    entry_cli.main(["install"])
+    before = (rc / "ndf.sh").read_text()
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+    capsys.readouterr()
+    entry_cli.main(["install", "--no-claude-function"])
+    out = last_result(capsys)["out"]
+    assert (rc / "ndf.sh").read_text() == before
+    assert any(i["path"] == str(rc / "ndf.sh") and i["action"] == "kept" for i in out["items"])
+
+
+def test_writes_do_not_follow_a_link_at_the_old_temporary_name(devbase, box, capsys):
+    # r1-10: ndf.sh・python.json・self.json の書き込みは、予測できる一時の名前のリンクをたどって別のファイルを切り詰めない
+    rc, _ = devbase
+    entry_cli.main(["install"])
+    victim = put(box / "victim.txt", "keep\n")
+    for target in (rc / "ndf.sh", rc / ".ndf" / "python.json"):
+        target.with_name(f".{target.name}.{os.getpid()}.tmp").symlink_to(victim)
+    capsys.readouterr()
+    assert entry_cli.main(["install", "--no-claude-function"]) == 0
+    assert victim.read_text() == "keep\n" and "function claude" not in (rc / "ndf.sh").read_text()
+
+
+def test_self_json_write_does_not_follow_a_link(plain, box, capsys):
+    home, _ = plain
+    victim = put(box / "victim.txt", "keep\n")
+    record = home / ".local" / "state" / "ndf" / "self.json"
+    record.parent.mkdir(parents=True)
+    record.with_name(f".self.json.{os.getpid()}.tmp").symlink_to(victim)
+    entry_cli.main(["install"])
+    assert victim.read_text() == "keep\n" and record.exists()
+
+
+@pytest.mark.parametrize("case", ["absent", "foreign"])
+def test_status_does_not_run_uv_in_an_unowned_ndf_dir(devbase, capsys, case):
+    # r1-12: devbase で .ndf が NDF のものと確かめられなければ、uv を打たず（.lock を作らず）確かめられる項目だけを出す
+    rc, uv = devbase
+    if case == "foreign":
+        put(rc / ".ndf" / "notes.txt", "mine\n")
+    before = sorted(p.name for p in rc.rglob("*"))
+    assert entry_cli.main(["status"]) == 0
+    out = last_result(capsys)["out"]
+    assert uv.calls == [] and sorted(p.name for p in rc.rglob("*")) == before
+    assert any(i["path"] == str(rc / "ndf.sh") for i in out["items"])
+
+
+def test_status_takes_ndf_only_from_the_ndf_cli_group(devbase, capsys, monkeypatch):
+    # r1-13: ndf-cli の見出しから次の見出しまでの `- ndf` だけを採る
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    tool = rc / ".ndf" / "tools" / "ndf-cli"
+    other = rc / ".ndf" / "bin" / "ndf"
+    listing = f"ndf-cli v1.0.0 ({tool})\n- ndf-extra ({tool}/x)\nother v2.0 ({rc}/other)\n- ndf ({other})\n"
+    monkeypatch.setattr(entry_cli, "run_uv", lambda args, place, environ, home=None: subprocess.CompletedProcess(args, 0, listing, ""))
+    capsys.readouterr()
+    entry_cli.main(["status"])
+    items = last_result(capsys)["out"]["items"]
+    assert items[0]["action"] == "absent" and items[0]["path"] != str(other)
+
+
+def test_failed_uv_uninstall_keeps_shell_settings_in_devbase(devbase, capsys):
+    # r2-2: uv の撤去が失敗して導入が残れば、それが使う ndf.sh を外さない
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    uv.fail = "tool uninstall"
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) != 0
+    out = last_result(capsys)["out"]
+    assert (rc / "ndf.sh").exists() and (rc / ".ndf" / "tools" / "ndf-cli").exists() and (rc / ".ndf" / "bin" / "ndf").is_symlink()
+    assert {"path": str(rc / "ndf.sh"), "action": "kept", "reason": entry_cli.KEEP_SHELL} in out["items"]
+
+
+def test_failed_uv_uninstall_keeps_rc_line_outside_devbase(plain, capsys):
+    home, uv = plain
+    put(home / ".bashrc", "export A=1\n")
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    uv.fail = "tool uninstall"
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) != 0
+    assert sh.exists() and places.rc_line(sh) in (home / ".bashrc").read_text()
+
+
+def test_recheck_reports_busy_uv_lock(box, monkeypatch):
+    # uv の錠をほかの処理が持っていれば、待たずに止まる（錠の取り方を filelock の記述子の錠へ寄せた後も同じ）
+    place = places.Place(box / "tools", box / "bin", None, box / "ndf.sh", (), box / "l", None)
+    before = entry_cli.uv_snapshot(place, places.receipt_of(place.tool_dir))
+    monkeypatch.setattr(entry_cli, "lock_descriptor", lambda fd, blocking=True: False)
+    with pytest.raises(entry_cli.Stop) as stop:
+        entry_cli.recheck_uv(place, before)
+    assert "使用中" in str(stop.value)

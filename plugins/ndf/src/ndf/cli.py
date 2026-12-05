@@ -39,6 +39,8 @@ ARGPARSE_USAGE_EXIT = 2
 LAUNCHER_DIGEST_ENV = identity.env_name("launcher-digest")
 # ランチャーの食い違いの確かめを持つモジュール
 ENTRY_MODULE = "ndf.domains.entry.cli"
+# 状態の保存先を用意せずに呼ぶサブコマンド。`self` は保存先を使わず、`--dry-run` と `status` が保存先を作り・退避しないようにする
+UNPREPARED = frozenset({"self"})
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
@@ -208,7 +210,7 @@ def _run(args: list[str]) -> int:
     module = COMMANDS.get(args[0])
     if module is None:
         return _unknown(ident, args[0])
-    stopped = _prepare(ident)
+    stopped = None if args[0] in UNPREPARED else _prepare(ident)
     if stopped is not None:
         return stopped
     return _call(args[0], module, args[1:])
