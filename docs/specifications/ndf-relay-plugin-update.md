@@ -315,7 +315,7 @@ sequenceDiagram
 #5214 より前は、止める前に `install.follow` で共有の `relay.root` を起動先の導入先へ向け直し、端末へ `claude を打ち直す` か
 `<起動先の導入先>/bin/ndf relay install を打ってから claude を打ち直す` の 1 行を出していた。#5214 で `relay.root` と複製 `relay.py` を廃止し、
 向け直しをやめた。`relay.root` は共有の `~/.claude` にあり、コンテナごとに違うパスを書くと、同じ設定を使う別のコンテナのラッパーの起動先を壊すためである
-（設計: `issues/issue-5214-design.md` の「決定 6」）。
+（[ndf-cli-launcher-and-self-install.md](ndf-cli-launcher-and-self-install.md) の「背景」）。
 起動先が不明（一覧を読み直せない）なら止めない。
 
 ### バージョンの混ざりの判定

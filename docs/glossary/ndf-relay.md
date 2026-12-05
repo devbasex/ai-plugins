@@ -30,11 +30,11 @@
 | 引継ぎの対象 | — | 引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・課題のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | 引継ぎの履歴 | — | 引継ぎ文書の本体から終わった項目を移す文書。本体と同じ場所の <名>-history.md | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | ndf-next | — | 次のセッションの最初の入力を置く、情報文字列が ndf-next のコードブロック。最後の応答に 1 つだけ置く | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| ランチャー | `launcher` | uv tool install で入れる ndf のコマンド（パッケージ ndf-cli）。起動のたびに導入済みのプラグインを探し、その bin/ndf を呼ぶだけで、何も書かない | — | — | `docs/specifications/ndf-relay-docs-match-11-wrapper.md` |
+| ランチャー | `launcher` | uv tool install で入れる ndf のコマンド（パッケージ ndf-cli）。起動のたびに導入済みのプラグインを探し、その bin/ndf を呼ぶだけで、何も書かない | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 登録済みアカウント | — | 利用者が登録のコマンドで認証情報を預けた claude のアカウント。アカウントの切り替えの候補になる | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | アカウントの切り替え | — | ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・カットポイント・利用上限・認証の失敗の後）。動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで打ち直す | — | — | `docs/specifications/ndf-relay-account-switching.md` |
 | 使用率 | — | 登録済みアカウントの 5 時間と 7 日の利用上限に対する使用の割合（%）。ラッパーが使用率の API（GET /api/oauth/usage）で、動いていないアカウントを含むすべての登録済みアカウントから取り、最後に成功した取得の値だけで判断する。リセットの時刻を過ぎていない窓ごとに判断に使う（一覧はその大きいほうを出す） | — | — | `docs/specifications/ndf-relay-account-switching.md` |
-| 使用率の記録 | — | 使用率の API の最後に成功した取得の値を持つファイル（<アカウントの登録簿>/.usage-fetch/<名前>/<登録の世代>.json）。成功した取得が窓を丸ごと置き換える。ラッパーの見回りはこれを読み、一覧と最初のセグメントの選択は打った時刻以後に書かれた値だけを使う | — | — | `docs/specifications/ndf-relay-account-switching.md` |
+| 使用率の記録 | — | 使用率の API の最後に成功した取得の値を持つファイル（<アカウントの登録簿>/.usage-fetch/<名前>/<登録の世代>.json）。成功した取得が窓を丸ごと置き換える。ラッパーの見回りはこれを読み、一覧と最初のセグメントの選択は打った時刻以後に書かれた値だけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
 | 支出上限 | — | 追加利用の支出の上限（individual spend limit）。extra_usage.spend_limit_reached が真なら達したとする。spend.percent ≥ 100・spend.severity = critical は表示の補足だけに使う（#2036） | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
 | 従量の接続 | — | 利用上限の無い、使った分だけ費用が掛かる claude の接続（Bedrock か Anthropic API の API キー）。中身は利用者が定義し、登録済みアカウントがすべて上限か認証できないときに使う | — | — | `docs/specifications/ndf-relay-metered-and-api-keys.md` |
 | アカウントの保存先 | — | 登録済みアカウントごとの設定ディレクトリを並べた <共有の設定ディレクトリ>/ndf/accounts/。NDF の側で書くのは lib/claude_accounts.py とその部品だけで、認証ファイルと .claude.json は claude 自身も書く | — | — | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` |
@@ -101,6 +101,6 @@
 | 待ち（起床の記録の） | `wait_id` | 待つ子の Stop で始まり、通常の入力（利用者の入力・裏の作業の知らせ）で始まったと確かめた応答の Stop で終わる 1 回の待ち。長さは待ちを終えた入力の時刻までで数え、wait_id で見分ける（#4068） | — | — | `docs/specifications/ndf-relay-cache-rewake.md` |
 | 取り合い | `contested` | 2 つの起床の hook が同じ応答（同じ message.id）を自分の Stop の応答として取りに来た状態。世代の書き込み元を contested に替え、どちらの hook も起床させない（#4068） | — | — | `docs/specifications/ndf-relay-cache-rewake.md` |
 | 寿命別の書き込み | `cache_creation` | 応答の記録が持つ、1 時間のキャッシュへの書き込みと 5 分のキャッシュへの書き込みの token（usage.cache_creation の 2 つの項目）。寿命を決め、起床の書き込みの費用を寿命ごとの倍率で数えるのに使う（#4199） | — | — | `docs/specifications/ndf-relay-cache-rewake.md` |
-| シェルの設定のディレクトリ | — | 対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く | — | — | — |
-| 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | — |
-| 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | — |
+| シェルの設定のディレクトリ | — | 対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
+| 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
+| 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
