@@ -223,8 +223,10 @@ def features_blocker(features: CodexFeatures | None) -> str | None:
     """重ねた `features` を Codex 0.173.0 が受け付けず、設定の読み込みを止める理由。無ければ None。管理要件の有無によらず当てる。"""
     if features is None:
         return "解釈できない設定の features"
-    if _AGENT_INSTANCES in features.table and not _feature_value_ok(_AGENT_INSTANCES, features.table[_AGENT_INSTANCES]):
-        return "解釈できない設定の features.runtime_agent_instances"
+    for name in (_AGENT_INSTANCES, "plugins"):
+        # Codex は機能の値を真偽値（構造を持つ機能は表も）として読み、それ以外は管理要件の固定より先に設定ごと拒む
+        if name in features.table and not _feature_value_ok(name, features.table[name]):
+            return f"解釈できない設定の features.{name}"
     return None
 
 

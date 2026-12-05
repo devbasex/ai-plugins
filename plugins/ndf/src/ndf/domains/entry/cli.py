@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,7 +23,12 @@ DIGEST_MODULE = Path(__file__).resolve().parents[4] / LAUNCHER_REL / "digest.py"
 def _package_digest() -> Callable[[Path], str]:
     spec = importlib.util.spec_from_file_location("ndf_launcher_digest", DIGEST_MODULE)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # 入れたプラグインのランチャーのディレクトリへ `__pycache__` を書かない（ダイジェストを計算する側が中身を変えない）
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
     return module.package_digest
 
 

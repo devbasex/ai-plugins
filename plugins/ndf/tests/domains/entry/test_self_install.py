@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import sys
 from pathlib import Path
 
 
@@ -53,6 +55,20 @@ def test_launcher_hint_ignores_missing_launcher_file(tmp_path):
     (tmp_path / ".claude-plugin").mkdir()
     (tmp_path / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "ndf", "version": "1.0.0"}))
     assert entry_cli.launcher_hint(tmp_path, "abc", "ndf", "1.0.0") is None
+
+
+def test_reading_the_digest_module_writes_no_bytecode(tmp_path, monkeypatch):
+    """本体がランチャーの `digest.py` をパスで読んでも、プラグインのディレクトリへ `__pycache__` を書かない。"""
+    module = tmp_path / "digest.py"
+    shutil.copy(entry_cli.DIGEST_MODULE, module)
+    monkeypatch.setattr(entry_cli, "DIGEST_MODULE", module)
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    entry_cli._package_digest.cache_clear()
+    try:
+        entry_cli._package_digest()
+    finally:
+        entry_cli._package_digest.cache_clear()
+    assert not (tmp_path / "__pycache__").exists() and sys.dont_write_bytecode is False
 
 
 def test_version_prints_plugin_version(capsys, monkeypatch):

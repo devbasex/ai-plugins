@@ -250,6 +250,9 @@ def test_codex_requirement_pins_plugins_feature_on(ndf_cli, world):
     assert cands(ndf_cli, env, project, nowhere) == []
     (tmp / "req.toml").write_text("[features]\nplugins = true\n")  # 管理要件の固定が利用者の false より先に効く
     assert cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")) == [root]
+    # 管理要件が固定していても、真偽値でない plugins は Codex が設定ごと拒むので候補にしない
+    codex_config(home, '[features]\nplugins = "yes"\n' + body)
+    assert cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")) == []
 
 
 @pytest.mark.parametrize(

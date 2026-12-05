@@ -10,7 +10,17 @@
       "files": [
         "plugins/ndf/cli/pyproject.toml",
         "plugins/ndf/cli/src/ndf_cli/__init__.py",
-        "plugins/ndf/tests/domains/entry/test_launcher.py"
+        "plugins/ndf/cli/src/ndf_cli/launch.py",
+        "plugins/ndf/cli/src/ndf_cli/claude.py",
+        "plugins/ndf/cli/src/ndf_cli/codex.py",
+        "plugins/ndf/cli/src/ndf_cli/codex_trust.py",
+        "plugins/ndf/cli/src/ndf_cli/sources.py",
+        "plugins/ndf/cli/src/ndf_cli/places.py",
+        "plugins/ndf/cli/src/ndf_cli/report.py",
+        "plugins/ndf/cli/src/ndf_cli/digest.py",
+        "plugins/ndf/tests/domains/entry/conftest.py",
+        "plugins/ndf/tests/domains/entry/test_launcher.py",
+        "plugins/ndf/tests/domains/entry/test_launcher_codex.py"
       ],
       "lines": 300,
       "criteria": [
