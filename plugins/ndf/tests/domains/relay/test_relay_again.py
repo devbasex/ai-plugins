@@ -144,28 +144,44 @@ def test_start_keeps_the_original_command_but_not_the_wrapper_name(monkeypatch, 
 BLOCK = "/goal #1 次の会話"
 
 
-def _deposit(account=None) -> Path:
-    """止まったラッパー（名前 old）が預けた ndf-next のブロック。預かりのファイルを返す。"""
-    stopped = registry.wrapper_dir(identity.load().state_dir, "old")
-    stopped.mkdir(parents=True, exist_ok=True)
-    again_ticket.deposit(stopped, U1, BLOCK, account)
-    return stopped / again_ticket.FILE
+def _state():
+    return identity.load().state_dir
+
+
+def _deposit(target=None) -> Path:
+    """止まったラッパーが ID U1 で預けた ndf-next のブロック。本文のファイルを返す。"""
+    return again_ticket.deposit(_state(), U1, BLOCK, target)
+
+
+def _claim() -> dict:
+    return json.loads((again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES, CLAUDE_RESUME], ids=["prompt-option", "no-dashes", "claude"])
 def test_new_keeps_only_the_permission_settings(monkeypatch, argv):
     # 受け入れ条件 4: 最初の入力・会話の指定・表示名を外し、権限の設定を元の順のまま残して新しい会話で始める。
-    # PR 5269 の r1-8: 最初の入力は預かったブロックで、受け取った起動の名前を預かりに書く
-    path = _deposit("work-a")
+    # PR 5269 の r1-8・r2-3: 最初の入力は預かったブロックで、止まる前の送り先（名前と世代）を渡し、受け取った起動の名前を書く
+    _deposit(("work-a", "g1"))
     code, s, prompt, _, _ = _launch(monkeypatch, argv, {NAME: again.format("new", U1)})
     assert code == 0 and prompt == BLOCK
     assert (s.args, s.first_args, s.first_session, s.first_resume) == (tuple(CARRIED), (), None, False)
-    assert s.again == "new" and s.again_value == again.format("new", U1) and s.deposit.account == "work-a"
-    assert json.loads(path.read_text(encoding="utf-8"))["taken_by"] == s.name
+    assert s.again == "new" and s.again_value == again.format("new", U1) and s.deposit.target == ("work-a", "g1")
+    assert _claim()["taken_by"] == s.name
+
+
+def test_the_deposit_is_private_and_found_by_its_id(monkeypatch):
+    # PR 5269 の r2-11・r2-7: 本文と受け取りは 0600 で、ID のディレクトリに置く（ほかの預かりを読まない）
+    path = _deposit()
+    again_ticket.deposit(_state(), U2, "other", None)
+    assert path == again_ticket.root(_state()) / U1 / again_ticket.BLOCK_FILE
+    _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    for name in (again_ticket.BLOCK_FILE, again_ticket.CLAIM_FILE):
+        assert (path.parent / name).stat().st_mode & 0o777 == 0o600
+    assert not (again_ticket.root(_state()) / U2 / again_ticket.CLAIM_FILE).exists()
 
 
 def test_new_twice_does_not_open_a_second_conversation(monkeypatch, capsys, last_result):
-    # PR 5269 の r1-7: 同じ値を打ち直しても、受け取り済みなら起動せず、受け取った起動の名前を出す
+    # PR 5269 の r1-7: 同じ値を打ち直しても、受け取り中か受け取り済みなら起動せず、受け取った起動の名前を出す
     _deposit()
     code, first, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
     before = _wrappers()
@@ -176,14 +192,50 @@ def test_new_twice_does_not_open_a_second_conversation(monkeypatch, capsys, last
     assert _wrappers() == before
 
 
-def test_new_without_a_deposit_stops_and_a_failed_launch_gives_it_back(monkeypatch, capsys, last_result):
-    # 預かりが無ければ状態ディレクトリを残さず止まる。子を起動できずに終わった起動は受け取りを戻す（同じ値で打ち直せる）
+def test_a_claim_left_by_a_dead_run_can_be_taken_again(monkeypatch):
+    # PR 5269 の r2-5: 子を起動しないまま受け取った起動が居なくなっていれば、同じ値で取り直せる
+    _deposit()
+    again_ticket._write(
+        again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE,
+        {"ticket": U1, "taken_by": "w1", "pid": 2**22 + 7, "started": False},
+    )
+    monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
+    code, s, prompt, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    assert code == 0 and prompt == BLOCK and _claim()["taken_by"] == s.name
+
+
+def test_a_started_claim_is_never_taken_again(monkeypatch, capsys):
+    _deposit()
+    again_ticket.claim(_state(), U1, "w1")
+    again_ticket.mark_started(_state(), U1, sent=True)
+    monkeypatch.setattr(again_ticket.psutil, "pid_exists", lambda pid: False)
+    code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    assert code == causes.exit_code("refused") and s is None
+    # PR 5269 の r2-8: 送れた本文は消え、受け取りの記録だけが残る
+    assert not (again_ticket.root(_state()) / U1 / again_ticket.BLOCK_FILE).exists()
+
+
+def test_new_without_a_deposit_starts_without_the_block_and_a_failed_launch_gives_it_back(monkeypatch, capsys):
+    # PR 5269 の r2-6: 預かりの本文が無ければ、作り直した引数（権限の設定を残す）で本文を送らずに起動し、貼り方を出す
+    capsys.readouterr()
+    code, s, prompt, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
+    assert code == 0 and prompt == "" and s.args == tuple(CARRIED) and s.deposit.block == ""
+    assert cli.AGAIN_NO_DEPOSIT in capsys.readouterr().err
+    # 子を起動できずに終わった起動は受け取りを外す（同じ値で打ち直せる）
+    (again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE).unlink()
+    _deposit()
+    _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1), "LAUNCH_FAILS": "1"})
+    assert not (again_ticket.root(_state()) / U1 / again_ticket.CLAIM_FILE).exists()
+
+
+def test_a_busy_deposit_stops_without_launching(monkeypatch, capsys, last_result):
+    # PR 5269 の r2-6: 錠を取れないときは欠落と分け、起動せずに一時的な失敗として止まる
+    _deposit()
+    monkeypatch.setattr(again_ticket, "claim", lambda *a: again_ticket.BUSY)
     capsys.readouterr()
     code, s, _, _, _ = _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1)})
-    assert code == causes.exit_code("precondition") and s is None and _wrappers() == []
-    path = _deposit()
-    _launch(monkeypatch, RUN_WITH_PROMPT, {NAME: again.format("new", U1), "LAUNCH_FAILS": "1"})
-    assert json.loads(path.read_text(encoding="utf-8"))["taken_by"] is None
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("transient") and s is None and got["cause"]["detail"] == cli.AGAIN_BUSY
 
 
 @pytest.mark.parametrize("argv", [RUN_WITH_PROMPT, RUN_WITHOUT_DASHES], ids=["prompt-option", "no-dashes"])

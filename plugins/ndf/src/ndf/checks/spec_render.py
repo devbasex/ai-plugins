@@ -469,9 +469,9 @@ def page_exit_codes(model: SpecModel) -> str:
     return _page("exit-codes.md", intro, body)
 
 
-def _env_surface(model: SpecModel, row: dict) -> str:
-    """環境変数の行の「公開か」。内部でも列 `across_major` が真なら、前のメジャーバージョンの値を読む約束を出す。"""
-    surface = surface_of(model.public, "env", row["id"])
+def _env_surface(model: SpecModel, row: dict, face: str = "env") -> str:
+    """環境変数とファイルの行の「公開か」。内部でも列 `across_major` が真なら、前のメジャーバージョンの値を読む約束を出す。"""
+    surface = surface_of(model.public, face, row["id"])
     return ACROSS_MAJOR_WORD if surface == INTERNAL and row.get("across_major") else SURFACE_WORDS[surface]
 
 
@@ -515,7 +515,7 @@ def page_files(model: SpecModel) -> str:
             "追跡" if r["tracked"] else NONE,
             r["writer"],
             r["ends"],
-            SURFACE_WORDS[surface_of(model.public, "file", r["id"])],
+            _env_surface(model, r, "file"),
         ]
         for r in model.files
     ]

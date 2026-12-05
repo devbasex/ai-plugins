@@ -43,6 +43,7 @@
     {"id": "issue-request", "root": "env", "path": ".", "tracked": false, "env": "NDF_ISSUE_REQUEST_FILE"},
     {"id": "relay-wrappers", "root": "state", "path": "relay/wrappers", "tracked": false},
     {"id": "relay-accounts", "root": "state", "path": "relay/accounts", "tracked": false},
+    {"id": "relay-again", "root": "state", "path": "relay/again", "tracked": false},
     {"id": "relay-account-store", "root": "config", "path": "ndf/accounts", "tracked": false, "env": "NDF_ACCOUNTS_DIR"},
     {"id": "relay-markers", "root": "state", "path": "relay/markers", "tracked": false},
     {"id": "relay-copy", "root": "config", "path": "ndf", "tracked": false},

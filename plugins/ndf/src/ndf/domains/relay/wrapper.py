@@ -170,6 +170,8 @@ class Launch:
     kind: Optional[str] = None
     reason: str = "first"
     handover_to: Optional[str] = None
+    # 預かった本文を送ってよい送り先（登録の名前と世代）。一致を確かめられない送り先（既定のログインなど）は送らない（#5250）
+    deliver: Optional[tuple[str, str]] = None
 
 
 @dataclass
@@ -403,16 +405,17 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if ended is not None:
             return ended
         # 引継ぎを頼む直前に止まった打ち直しは、止まる前と同じアカウントで起動できたときだけ引継ぎを頼む（#5250 の決定 6）
-        # 預かった ndf-next のブロック（`new:<ID>`）も、止まる前と同じ登録のアカウントで起動できたときだけ送る
+        # 預かった ndf-next のブロック（`new:<ID>`）は、止まる前と同じ登録の名前と世代で起動できたときだけ送る
         handover, dep = self.s.handover, self.s.deposit
         text = switch_decide.HANDOVER_PROMPT if handover else prompt
-        to = handover or (dep.account if dep is not None else None)
-        ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=to), (launch, env))
+        deliver = (dep.target or ("", "")) if dep is not None else None
+        req = Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover, deliver=deliver)
+        ended = self._start(req, (launch, env))
         dropped = ended is None and (self._current().target is None or self._current().target.dropped)
         if ended is None and handover:
             self._current().handover_asked = not dropped
-        if dropped and dep is not None and dep.block:
-            self._say(DEPOSIT_HELD.format(path=dep.path))
+        if ended is None and dep is not None:
+            self._deposit_launched(dep, sent=not dropped)
         return ended
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
@@ -600,9 +603,10 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         stopped = self._stop_if_clear(sec)
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
-        signals.drop(self.dir, signals.NEXT_FILE)
-        # 次の子は更新の後に起動する（I1）。版上げで止まるならブロックを預ける（#5250）
+        # 次の子は更新の後に起動する（I1）。版上げで止まるならブロックを預け、預けられなければ `next.json` を残す（#5250）
         ended = self._before_start(update=True, at=AT_SWITCH, block=step.prompt)
+        if not self.next_kept:
+            signals.drop(self.dir, signals.NEXT_FILE)
         if ended is None:
             req = Launch(sec.number + 1, str(uuid.uuid4()), choice, step.prompt, resume=False, kind=step.kind, reason="cut")
             ended = self._start(req)

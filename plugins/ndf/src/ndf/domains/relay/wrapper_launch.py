@@ -363,9 +363,17 @@ class LaunchSteps:
         return True
 
     @staticmethod
-    def _drops(req: Launch, name: Optional[str], hold: bool = False) -> bool:
-        """起動先 `name` へ起動時のプロンプトを送らないか。保留（`hold`）か、送ってよい起動先（`handover_to`）と違えば送らない（#5250）。"""
-        return bool(req.prompt) and (hold or (req.handover_to is not None and name != req.handover_to))
+    def _drops(req: Launch, name: Optional[str], hold: bool = False, generation: Optional[str] = None) -> bool:
+        """起動先 `name`（登録の世代 `generation`）へ起動時のプロンプトを送らないか（#5250）。
+
+        保留（`hold`）か、送ってよい起動先（`handover_to`）と名前が違うか、預かった本文の送り先（`deliver`。名前と世代）と
+        一致しなければ送らない。既定のログイン（`name` が None）は一致を確かめられないので、`deliver` があれば送らない。
+        """
+        if not req.prompt or hold:
+            return bool(req.prompt)
+        if req.deliver is not None and (name, generation) != req.deliver:
+            return True
+        return req.handover_to is not None and name != req.handover_to
 
     def _unmark(self, req: Launch, dropped: bool, back: bool = False) -> None:
         """送らないプロンプトの中継のマーカーを子の起動の前に外す。`back` なら起動できなかった子の分を戻す。"""
@@ -397,7 +405,7 @@ class LaunchSteps:
             return None
         built, on, version = self._gate_built(gate, got.argv, helper is not None)
         child = self._rewake_child(launch, got.env, on, version)
-        dropped = self._drops(req, name)
+        dropped = self._drops(req, name, generation=got.generation if got.prepared is None else got.prepared.generation)
         self._unmark(req, dropped)  # 起動できなければ戻す
         reason, held = req.reason, req.prompt if helper is not None and req.prompt and not dropped else None
         final = built if held is not None or not req.prompt or dropped else [*built, req.prompt]

@@ -2,6 +2,7 @@
 
 `Wrapper` の基底クラス `AgainSteps` が持つ。続け方は、ラッパーの種類（名前つきか端末か）と止まった時点で出し分ける。
 次の会話へ切り替える途中で止まった端末のラッパーは、`ndf-next` のブロックを `again_ticket` へ預け、預かりの ID を値に入れる。
+預けられなければ `next.json` を消さずに残し、そのファイルから貼る続け方を出す（`next_kept`）。
 """
 
 from __future__ import annotations
@@ -47,10 +48,15 @@ AGAIN_RUN = (
     "ラッパーが claude を起動し直したら、その画面で続ける。何も出さずにシェルへ戻ったら、ラッパーはふだんどおり終わっていて、"
     "会話は claude の記録に残っている。続けるときは、" + _TYPE_AGAIN
 )
-# 預かった引継ぎ文を、打ち直したラッパーが送り先の違いで送らなかったときの 1 行（`{path}` は預かりのファイル）
+# 預かった引継ぎ文を、打ち直したラッパーが送り先の一致を確かめられずに送らなかったときの 1 行（`{path}` は預かりの本文のファイル）
 DEPOSIT_HELD = (
-    "ndf-relay: 送り先が止まる前と違うので、預かった ndf-next のブロックを送らなかった。"
-    "続けると決めたら、{path} の block の中身を起動した claude に貼る"
+    "ndf-relay: 送り先が止まる前と同じだと確かめられないので、預かった ndf-next のブロックを送らなかった。"
+    "起動した claude の送り先（アカウント）を確かめ、続けると決めたら、{path} の block の中身を起動した claude に貼る"
+)
+# ブロックを預けられなかったときに、新しい会話の文の後ろに続ける文（`{path}` は残した `next.json`）
+DEPOSIT_FAILED = (
+    "。ndf-next のブロックを預けられなかった（{why}）。打ち直したラッパーはブロックを送らずに起動するので、"
+    "起動した後に出る送り先の 1 行を確かめ、続けると決めたら、{path} の block の中身を起動した claude に貼る"
 )
 # 大きな版上げで止まった時点（`_before_start` の `at`）: 最初の子の前・次の会話への切り替え・同じ会話の起動し直し・引継ぎを頼む手
 AT_START, AT_SWITCH, AT_SAME, AT_HANDOVER = "start", "switch", "same", "handover"
@@ -63,6 +69,7 @@ class AgainSteps:
     dir: Any
     _current: Callable[[], Any]
     _say: Callable[[str], None]
+    next_kept: bool = False  # ブロックを預けられず、`next.json` を貼るために残した
 
     def _spin_line(self) -> str:
         """再起動ループで子が動いている間の 1 行。止まる場合の再開先は名指さない（#5250）。"""
@@ -94,12 +101,31 @@ class AgainSteps:
         """
         name = sec.account if sec.account and accounts.NAME_RE.fullmatch(sec.account) else None
         if new_conversation:
-            if self._named():
-                return ""
-            ticket = str(uuid.uuid4())
-            again_ticket.deposit(self.dir, ticket, block if block is not None else self._next_block(), name)
-            return MAJOR_AGAIN_RUN.format(again=again.format("new", ticket)) + MAJOR_AGAIN_PASTE
+            return "" if self._named() else self._deposit_hint(sec, block)
         return MAJOR_AGAIN_RUN.format(again=self._resume_value(sec, name if handover else None))
+
+    def _deposit_hint(self, sec: Any, block: Optional[str]) -> str:
+        """ブロックを預けて新しい会話の文を返す。送り先は止まったセグメントの登録の名前と世代（確かめられなければ None）。
+
+        預けられなければ `next.json` を残し（`next_kept`）、そこから貼る文を続ける。値は同じ形で、打ち直しは本文を送らずに起動する。
+        """
+        ticket = str(uuid.uuid4())
+        value = MAJOR_AGAIN_RUN.format(again=again.format("new", ticket))
+        t = sec.target
+        target = (t.account, t.generation) if t is not None and t.account and t.generation else None
+        try:
+            again_ticket.deposit(self.s.state_dir, ticket, block if block is not None else self._next_block(), target)
+        except OSError as exc:
+            self.next_kept = True
+            return value + DEPOSIT_FAILED.format(why=exc.strerror or type(exc).__name__, path=self.dir / signals.NEXT_FILE)
+        signals.drop(self.dir, signals.NEXT_FILE)  # 預けた本文と同じものを残さない
+        return value + MAJOR_AGAIN_PASTE
+
+    def _deposit_launched(self, dep: Any, sent: bool) -> None:
+        """打ち直した起動が子を起動した。受け取りを起動済みにし、送らなかった本文は貼る場所を出す。"""
+        again_ticket.mark_started(self.s.state_dir, dep.ticket, sent)
+        if not sent and dep.block:
+            self._say(DEPOSIT_HELD.format(path=dep.path))
 
     def _next_block(self) -> str:
         """状態ディレクトリに残った `next.json` のブロック（無い・読めなければ空）。"""

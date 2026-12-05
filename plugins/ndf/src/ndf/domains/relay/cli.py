@@ -98,11 +98,14 @@ AGAIN_INVALID = (
     "その案内を出した端末の履歴のコマンドに付ける"
 )
 # `new:<ID>` の預かりが無いときと、同じ値で既に起動したときの文（同じ止まりから会話を 2 つ開かない。#5250）
+# 預かりの本文が無いとき（状態の保存先が消えた・別の保存先の値）は、作り直した引数（元の権限の設定を残す）で本文を送らずに起動する。
+# 送り先の 1 行を確かめてから利用者が貼る（#5250）
 AGAIN_NO_DEPOSIT = (
-    "打ち直しの値が指す ndf-next のブロックの預かりが見つからない（止まったラッパーの状態ディレクトリが消えたか、"
-    "別の保存先の値）。起動しない。止まった会話の最後の ndf-next のブロックの中身で claude を起動する"
+    "ndf-relay: 打ち直しの値が指す ndf-next のブロックの預かりが見つからないので、ブロックを送らずに新しい会話を起動する。"
+    "起動した後に出る送り先の 1 行を確かめ、続けると決めたら、止まった会話の最後の ndf-next のブロックの中身を起動した claude に貼る"
 )
-AGAIN_TAKEN = "この打ち直しの値では、ラッパー {by} が既に起動した。新しく起動しない。その端末で続ける"
+AGAIN_TAKEN = "この打ち直しの値では、ラッパー {by} が既に起動したか起動している途中である。新しく起動しない。その端末で続ける"
+AGAIN_BUSY = "打ち直しの値の預かりを、ほかの起動が受け取っている途中で読めなかった。起動しない。少し待ってから同じ値で打ち直す"
 
 
 def plugin_version(root: Path) -> str:
@@ -484,16 +487,20 @@ def _take_deposit(state_dir: Path, got: Optional[again.Again], name: str) -> Uni
     """`new:<ID>` の打ち直しなら預かりを `name` で受け取る（#5250）。受け取れなければ作った状態ディレクトリを消し、止まった終了コード。
 
     `new:<ID>` でなければ None。同じ値で既に起動していれば起動せずに止まる（同じ止まりから会話を 2 つ開かない）。
+    錠を取れなければ止まり、本文が無ければ本文の無い預かりとして起動を続ける（`AGAIN_NO_DEPOSIT` を出す）。
     """
     if got is None or got.kind != "new" or got.session is None:
         return None
-    took = again_ticket.take(state_dir, got.session, name)
+    took = again_ticket.claim(state_dir, got.session, name)
     if isinstance(took, again_ticket.Deposit):
         return took
+    if took == again_ticket.MISSING:
+        print(AGAIN_NO_DEPOSIT, file=sys.stderr)
+        return again_ticket.Deposit(got.session, again_ticket.root(state_dir) / got.session, "", None)
     with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 作ったばかりの空の状態ディレクトリを残さない
         registry.wrapper_dir(state_dir, name).rmdir()
-    if took is None:
-        return result.emit(result.stopped(TOOL, "precondition", AGAIN_NO_DEPOSIT))
+    if took == again_ticket.BUSY:
+        return result.emit(result.stopped(TOOL, "transient", AGAIN_BUSY))
     return result.emit(result.stopped(TOOL, "refused", AGAIN_TAKEN.format(by=took.by)))
 
 
@@ -542,7 +549,7 @@ def _wrap(settings: wrapper.Settings, prompt: Optional[str], deposit: Optional[a
         return w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
     finally:
         if deposit is not None and (w is None or w.section is None):
-            again_ticket.release(deposit)
+            again_ticket.release(settings.state_dir, deposit.ticket)
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
 

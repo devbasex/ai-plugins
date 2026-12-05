@@ -30,6 +30,7 @@ from ndf.domains.relay import (
     account_dir,
     account_fresh,
     accounts,
+    again_ticket,
     cli,
     launch_inputs,
     launch_target,
@@ -704,6 +705,40 @@ def test_5250_a_new_value_always_says_it_starts_on_the_default_login(tmp_path):
         for c in spawn.made + spawn.children:
             c.close()
     assert _envs(spawn) == [None] and wrapper_launch.DEFAULT_LINE in out.getvalue().decode()
+
+
+TICKET = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+
+
+@pytest.mark.parametrize(
+    ("registered", "target", "sent"),
+    [
+        (("work1",), ("work1", "g1"), True),
+        (("work1",), ("work1", "g0"), False),  # r2-3: 同じ名前で登録し直した（世代が違う）
+        (("work1",), None, False),  # r2-1: 止まる前が既定のログイン（一致を確かめられない）
+        ((), None, False),  # 止まる前も今も既定のログイン
+    ],
+    ids=["same", "re-registered", "default-to-account", "default-to-default"],
+)
+def test_5250_a_deposit_is_sent_only_to_the_same_name_and_generation(tmp_path, registered, target, sent):
+    # PR 5269 の r2-1・r2-3・r2-8: 預かった本文は、止まる前と同じ登録の名前と世代で起動できたときだけ送り、送れたら消す
+    register(tmp_path, *registered)
+    state = tmp_path / "state"
+    path = again_ticket.deposit(state, TICKET, "BLOCK", target)
+    dep = again_ticket.Deposit(TICKET, path.parent, "BLOCK", target)
+    fresh = FakeFresh(**{n: ok(n, 10.0) for n in registered})
+    s = make_settings(tmp_path, fresh=fresh, again="new", deposit=dep)
+    spawn = Spawner([FakeChild([], 0)])
+    out = io.BytesIO()
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
+    try:
+        w.run("BLOCK")
+    finally:
+        for c in spawn.made + spawn.children:
+            c.close()
+    ((argv, _),) = spawn.calls
+    assert (argv[-1] == "BLOCK") is sent and path.exists() is not sent
+    assert (wrapper.DEPOSIT_HELD.format(path=path) in out.getvalue().decode()) is not sent
 
 
 def test_5250_without_registered_accounts_a_resume_opens_on_the_default_login(tmp_path):

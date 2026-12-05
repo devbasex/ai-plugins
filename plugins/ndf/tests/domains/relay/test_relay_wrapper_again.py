@@ -88,9 +88,15 @@ def _run_text(value: str) -> str:
     return wrapper.MAJOR_AGAIN_RUN.format(again=value)
 
 
+def _kept(w) -> dict:
+    """止まったラッパーが預けた本文（ID のディレクトリは 1 つ）。"""
+    (path,) = again_ticket.root(w.s.state_dir).glob(f"*/{again_ticket.BLOCK_FILE}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _new_text(w) -> str:
     """次の会話を始める文。値は止まったラッパーが預けた預かりの ID（`again.json`）を持つ。"""
-    ticket = json.loads((w.dir / again_ticket.FILE).read_text(encoding="utf-8"))["ticket"]
+    ticket = _kept(w)["ticket"]
     return _run_text(again.format("new", ticket)) + wrapper.MAJOR_AGAIN_PASTE
 
 
@@ -126,8 +132,9 @@ def test_a_terminal_wrapper_names_the_again_value_for_the_point(tmp_path, at):
     assert "ndf relay run" not in ended.reason and "ndf-next" not in ended.reason.replace(wrapper.MAJOR_AGAIN_PASTE, "")
     assert registry.read_state(w.dir)["reason"] == ended.reason and log_rows(w)[-1]["reason"] == ended.reason
     if at == "switch":  # PR 5269 の r1-8: 切り替えのブロックを預け、止まる前の送り先（既定のログインは None）を添える
-        kept = json.loads((w.dir / again_ticket.FILE).read_text(encoding="utf-8"))
-        assert (kept["block"], kept["account"], kept["taken_by"]) == ("/goal 次", None, None)
+        # 既定のログインで動いていたので送り先は null（打ち直しは送り先を確かめられず、本文を送らない。r2-1）
+        kept = _kept(w)
+        assert (kept["block"], kept["target"]) == ("/goal 次", None) and not (w.dir / signals.NEXT_FILE).exists()
 
 
 @pytest.mark.parametrize(
@@ -274,7 +281,7 @@ def test_an_account_switch_names_the_same_conversation_even_with_a_next_block(tm
     assert (w.dir / signals.NEXT_FILE).exists()
     # アカウントの切り替えは同じ会話を続ける（会話の番号は 1 のまま）ので、払い出した最初の会話の値になる
     _assert_spin_reason(ended, 1, _run_text(again.format("first:", _sid(spawn, 0))), wrapper.MAJOR_AGAIN_PASTE)
-    assert not (w.dir / again_ticket.FILE).exists()
+    assert not again_ticket.root(w.s.state_dir).exists()
 
 
 def test_a_named_wrapper_adds_the_plan_resume_to_the_spin_reason(tmp_path):
@@ -320,3 +327,16 @@ def test_spin_reasons_end_up_in_the_state_and_the_log(tmp_path):
     children = [FakeChild([], 1), FakeChild([], 1), FakeChild([], 1), FakeChild([], 0)]
     ended, spawn, w, _ = _spin_run(tmp_path, children)
     assert registry.read_state(w.dir)["reason"] == ended.reason == log_rows(w)[-1]["reason"]
+
+
+def test_a_switch_that_cannot_deposit_keeps_the_next_block(tmp_path, monkeypatch):
+    # PR 5269 の r2-4: 預けられなければ next.json を残し、そこから貼る続け方を出す
+    def broken(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(wrapper.again_ticket, "deposit", broken)
+    hands, children, markers = _scene(tmp_path, "switch")
+    ended, spawn, w, out = _stop(tmp_path, hands, children, markers)
+    kept = w.dir / signals.NEXT_FILE
+    assert kept.exists() and json.loads(kept.read_text(encoding="utf-8"))["block"] == "/goal 次"
+    assert str(kept) in ended.reason and wrapper.MAJOR_AGAIN_PASTE not in ended.reason
