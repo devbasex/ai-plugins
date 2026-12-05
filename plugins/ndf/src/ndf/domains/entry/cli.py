@@ -1,16 +1,29 @@
 """ランチャーとプラグインのランチャーの食い違いの確かめ（#5214 の決定 3）。
 
-ランチャー（`cli/src/ndf_cli/__init__.py`）は入れた先へ写しが残るので、プラグインの更新で中身が変わると古いまま動く。
-ランチャーが起動のたびに渡す `NDF_LAUNCHER_DIGEST`（自分のファイルの SHA-256）を、プラグインの同じファイルの SHA-256 と比べる。
+ランチャー（`cli/src/ndf_cli/` のパッケージ）は入れた先へ写しが残るので、プラグインの更新で中身が変わると古いまま動く。
+ランチャーが起動のたびに渡す `NDF_LAUNCHER_DIGEST`（自分のパッケージの `.py` のファイルすべてのダイジェスト）を、
+プラグインの同じパッケージのダイジェストと比べる。計算はランチャーの `digest.py` の 1 か所にあり、本体はそれをパスで読んで使う。
 `ndf self` のサブコマンドは、ここへ同じ Issue の後のタスクで足す。
 """
 
 from __future__ import annotations
 
-import hashlib
+import functools
+import importlib.util
+from collections.abc import Callable
 from pathlib import Path
 
-LAUNCHER_REL = Path("cli/src/ndf_cli/__init__.py")
+LAUNCHER_REL = Path("cli/src/ndf_cli")
+# この本体と同じプラグインのランチャーの、ダイジェストの計算（標準ライブラリだけを読むモジュール）
+DIGEST_MODULE = Path(__file__).resolve().parents[4] / LAUNCHER_REL / "digest.py"
+
+
+@functools.cache
+def _package_digest() -> Callable[[Path], str]:
+    spec = importlib.util.spec_from_file_location("ndf_launcher_digest", DIGEST_MODULE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.package_digest
 
 
 def launcher_hint(root: Path, digest: str | None, name: str, version: str) -> str | None:
@@ -20,9 +33,8 @@ def launcher_hint(root: Path, digest: str | None, name: str, version: str) -> st
     """
     if digest is None:
         return None
-    launcher = root / LAUNCHER_REL
     try:
-        if hashlib.sha256(launcher.read_bytes()).hexdigest() == digest:
+        if _package_digest()(root / LAUNCHER_REL) == digest:
             return None
     except OSError:  # noqa: NDF401 ファイル: 読めないプラグインのランチャーとは比べられないので、入れ直しの案内を出さない
         return None

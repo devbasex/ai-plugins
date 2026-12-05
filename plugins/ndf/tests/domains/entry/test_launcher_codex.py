@@ -121,7 +121,7 @@ def test_unreadable_managed_file_is_not_treated_as_absent(ndf_cli, world, monkey
     assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
     codex_root = codex_world(tmp, project)
     codex = no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")
-    got = ndf_cli.candidates(env, project, managed=nowhere / "m", mdm=[], codex=codex)
+    got = ndf_cli.launch.candidates(env, project, managed=nowhere / "m", mdm=[], codex=codex)
     assert codex_root.resolve() not in got
 
 
@@ -209,8 +209,8 @@ def test_codex_lists_versions_only_of_enabled_marketplaces(ndf_cli, world, monke
     root = codex_world(tmp, project)
     make_root(home / "plugins" / "cache" / "other" / "ndf" / "11.2.2", "11.2.2")
     listed = []
-    real = ndf_cli._versions
-    monkeypatch.setattr(ndf_cli, "_versions", lambda d: listed.append(d.parent.name) or real(d))
+    real = ndf_cli.codex._versions
+    monkeypatch.setattr(ndf_cli.codex, "_versions", lambda d: listed.append(d.parent.name) or real(d))
     assert cands(ndf_cli, env, project, nowhere) == [root]
     assert listed == [MP]
 
@@ -343,9 +343,9 @@ def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monke
     codex_world(tmp, project)
     home = tmp / "codex"
     codex_config(home, "[features]\nplugins = false\n" + (home / "config.toml").read_text())
-    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
+    monkeypatch.setattr(ndf_cli.codex, "default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and str(home / "config.toml") in err and "管理者" not in err
 
@@ -386,31 +386,31 @@ def test_trust_prefers_the_real_path_over_the_alias(ndf_cli, tmp_path):
     real.mkdir()
     alias = tmp_path / "alias"
     alias.symlink_to(real)
-    assert ndf_cli._trust_of(alias, {str(alias): "untrusted", str(real): "trusted"}) is True
+    assert ndf_cli.codex_trust.trust_of(alias, {str(alias): "untrusted", str(real): "trusted"}) is True
 
 
 def test_null_items_are_not_policy(ndf_cli):
-    assert not ndf_cli._has_policy({"policyHelper": None, "managedSourcesBehavior": "merge"})
-    assert ndf_cli._policy_top([{"permissions": None}, {"enabledPlugins": {}}]) == 1
+    assert not ndf_cli.claude._has_policy({"policyHelper": None, "managedSourcesBehavior": "merge"})
+    assert ndf_cli.claude._policy_top([{"permissions": None}, {"enabledPlugins": {}}]) == 1
 
 
 def test_compose_keeps_values_only_for_items_the_decision_reads(ndf_cli):
-    composed = ndf_cli._compose(
+    composed = ndf_cli.claude._compose(
         [
             {"permissions": {"allow": ["a"]}, "env": {"A": "1"}, "enabledPlugins": {KEY: True}},
             {"env": None, "enabledPlugins": {"x@y": False}},
         ]
     )
     assert composed == {"permissions": True, "env": None, "enabledPlugins": {KEY: True, "x@y": False}}
-    assert ndf_cli._policy_top([composed]) == 0
+    assert ndf_cli.claude._policy_top([composed]) == 0
 
 
 def test_git_records_are_read_only_when_trust_reaches_the_repository(ndf_cli, world, monkeypatch):
     tmp, _, project, nowhere, env = world
     root = codex_world(tmp, project)
     calls = []
-    real = ndf_cli._git_trust_root
-    monkeypatch.setattr(ndf_cli, "_git_trust_root", lambda first: calls.append(first) or real(first))
+    real = ndf_cli.codex_trust.git_trust_root
+    monkeypatch.setattr(ndf_cli.codex_trust, "git_trust_root", lambda first: calls.append(first) or real(first))
     (project / "sub").mkdir()
     assert cands(ndf_cli, env, project / "sub", nowhere) == [root]
     assert calls == []  # プロジェクトのルートの信頼で決まるので、Git の記録を読まない

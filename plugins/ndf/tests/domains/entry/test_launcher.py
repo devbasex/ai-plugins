@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import plistlib
+import runpy
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,7 +66,7 @@ def test_managed_scope_applies_to_every_project(ndf_cli, world):
     assert cands(ndf_cli, env, project, nowhere) == []  # 有効と確かめられなければ入らない
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == [root]
 
 
@@ -75,15 +78,15 @@ def test_managed_false_beats_file_true_and_hidden_files_are_ignored(ndf_cli, wor
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
     settings(managed / "managed-settings.d" / "10-a.json", False)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []  # 追加のディレクトリの false が管理のファイルの true より先に効く
     (managed / "managed-settings.d" / "10-a.json").unlink()
     settings(managed / "managed-settings.json", False)
     settings(managed / "managed-settings.d" / ".override.json", True)  # 隠しファイルは読まない
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
     settings(managed / "managed-settings.json", True)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == [root]
 
 
@@ -104,7 +107,7 @@ def test_mdm_and_remote_false_win_and_unselected_true_is_not_used(ndf_cli, world
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
     settings(config / "settings.json", False)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[plist], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=[plist], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
 
 
@@ -124,7 +127,7 @@ def test_broken_managed_source_disables_every_claude_candidate(ndf_cli, world, b
     else:
         managed.mkdir()
         (managed / "managed-settings.json").write_text("[1]")
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=mdm, codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.launch.candidates(env, project, managed=managed, mdm=mdm, codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
 
 
@@ -202,18 +205,18 @@ def test_project_root_markers_from_user_config(ndf_cli, world):
 def test_project_of(ndf_cli, tmp_path):
     (tmp_path / "a" / ".git").mkdir(parents=True)
     (tmp_path / "a" / "b" / "c").mkdir(parents=True)
-    assert ndf_cli.project_of(tmp_path / "a" / "b" / "c") == tmp_path / "a"
+    assert ndf_cli.codex_trust.project_of(tmp_path / "a" / "b" / "c") == tmp_path / "a"
     (tmp_path / "w" / "x").mkdir(parents=True)
     (tmp_path / "w" / ".git").write_text("gitdir: elsewhere")  # worktree はファイル
-    assert ndf_cli.project_of(tmp_path / "w" / "x") == tmp_path / "w"
-    assert ndf_cli.project_of(tmp_path / "w" / "x", ("NOPE",)) == tmp_path / "w" / "x"
-    assert ndf_cli.project_of(tmp_path / "w" / "x", ("x",)) == tmp_path / "w"
+    assert ndf_cli.codex_trust.project_of(tmp_path / "w" / "x") == tmp_path / "w"
+    assert ndf_cli.codex_trust.project_of(tmp_path / "w" / "x", ("NOPE",)) == tmp_path / "w" / "x"
+    assert ndf_cli.codex_trust.project_of(tmp_path / "w" / "x", ("x",)) == tmp_path / "w"
 
 
 def test_pick_and_version_key(ndf_cli, tmp_path):
-    assert ndf_cli.version_key("11.10.0") > ndf_cli.version_key("11.9.9")
-    assert ndf_cli.version_key("11.2.2-beta.1") == (11, 2, 2)
-    assert ndf_cli.version_key("x.y") is None
+    assert ndf_cli.launch.version_key("11.10.0") > ndf_cli.launch.version_key("11.9.9")
+    assert ndf_cli.launch.version_key("11.2.2-beta.1") == (11, 2, 2)
+    assert ndf_cli.launch.version_key("x.y") is None
     old = make_root(tmp_path / "old", "11.9.9")
     new = make_root(tmp_path / "new", "11.10.0")
     noexec = make_root(tmp_path / "noexec", "99.0.0", executable=False)
@@ -221,31 +224,31 @@ def test_pick_and_version_key(ndf_cli, tmp_path):
     (nobin / ".claude-plugin").mkdir(parents=True)
     (nobin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "99.0.0"}))
     badver = make_root(tmp_path / "badver", "oops")
-    assert ndf_cli.pick([old, new, noexec, nobin, badver]) == new
-    assert ndf_cli.pick([noexec, nobin, badver]) is None
-    assert ndf_cli.pick([]) is None
+    assert ndf_cli.launch.pick([old, new, noexec, nobin, badver]) == new
+    assert ndf_cli.launch.pick([noexec, nobin, badver]) is None
+    assert ndf_cli.launch.pick([]) is None
     trial = make_root(tmp_path / "trial", "11.10.0")  # 版上げ前の試用は同じ版番号を持ちうる
-    assert ndf_cli.pick([new, trial]) == new
-    assert ndf_cli.pick([new, trial], prefer=lambda: trial) == trial  # 入れ元を同じバージョンの中で選ぶ
-    assert ndf_cli.pick([old, trial], prefer=lambda: old) == trial  # バージョンが小さければ選ばない
-    assert ndf_cli.pick([new, trial], prefer=lambda: None) == new  # 入れ元が分からなければ先のもの
+    assert ndf_cli.launch.pick([new, trial]) == new
+    assert ndf_cli.launch.pick([new, trial], prefer=lambda: trial) == trial  # 入れ元を同じバージョンの中で選ぶ
+    assert ndf_cli.launch.pick([old, trial], prefer=lambda: old) == trial  # バージョンが小さければ選ばない
+    assert ndf_cli.launch.pick([new, trial], prefer=lambda: None) == new  # 入れ元が分からなければ先のもの
 
     def never():
         raise AssertionError("同じバージョンが並ばないときは入れ元を求めない")
 
-    assert ndf_cli.pick([old, new], prefer=never) == new
+    assert ndf_cli.launch.pick([old, new], prefer=never) == new
 
 
 def test_origin_of_direct_and_installed_launcher(ndf_cli, tmp_path):
     root = tmp_path / "plugin"
     direct = root / "cli" / "src" / "ndf_cli" / "__init__.py"
-    assert ndf_cli.origin(direct) == root
+    assert ndf_cli.launch.origin(direct) == root
     site = tmp_path / "tool" / "lib" / "python3.12" / "site-packages"
     installed = site / "ndf_cli" / "__init__.py"
-    assert ndf_cli.origin(installed) is None  # 入れ元の記録が無い
+    assert ndf_cli.launch.origin(installed) is None  # 入れ元の記録が無い
     (site / "ndf_cli-1.0.0.dist-info").mkdir(parents=True)
     (site / "ndf_cli-1.0.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": (root / "cli").as_uri(), "dir_info": {}}))
-    assert ndf_cli.origin(installed) == root
+    assert ndf_cli.launch.origin(installed) == root
 
 
 def test_same_version_goes_to_the_install_source_from_both_entries(ndf_cli, world, monkeypatch):
@@ -277,21 +280,39 @@ def test_same_version_goes_to_the_install_source_from_both_entries(ndf_cli, worl
     (linked_site / "ndf_cli-1.0.0.dist-info").mkdir()
     (linked_site / "ndf_cli-1.0.0.dist-info" / "direct_url.json").write_text(json.dumps({"url": (trial / "cli").as_uri()}))
     calls = []
-    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.setattr(ndf_cli.launch.os, "execve", lambda *a: calls.append(a))
     monkeypatch.chdir(project)
     for module in (direct, installed, linked):
-        monkeypatch.setattr(ndf_cli, "__file__", str(module))
-        ndf_cli.main(["--version"], env)
+        monkeypatch.setattr(ndf_cli.launch, "__file__", str(module))
+        ndf_cli.launch.main(["--version"], env)
     assert [c[0] for c in calls] == [str(trial / "bin" / "ndf")] * 3
 
 
-def test_digest(ndf_cli, tmp_path):
-    a, b, e = tmp_path / "a", tmp_path / "b", tmp_path / "e"
-    a.write_bytes(b"x")
-    b.write_bytes(b"x")
-    e.write_bytes(b"")
-    assert ndf_cli.digest(a) == ndf_cli.digest(b)
-    assert ndf_cli.digest(e) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+def test_package_digest_reads_every_module_in_path_order(ndf_cli, tmp_path):
+    """ダイジェストは、パッケージの .py を相対パスの順に「相対パス・NUL・中身」で SHA-256 へ通した値。"""
+    package = tmp_path / "ndf_cli"
+    package.mkdir()
+    (package / "b.py").write_bytes(b"B")
+    (package / "__init__.py").write_bytes(b"I")
+    (package / "notes.txt").write_bytes(b"not code")  # .py でないファイルは数えない
+    expected = hashlib.sha256(b"__init__.py\0I" + b"b.py\0B").hexdigest()
+    assert ndf_cli.digest.package_digest(package) == expected
+
+
+def test_package_digest_changes_with_any_module(ndf_cli, tmp_path):
+    """どのモジュールの中身を変えても、モジュールを足しても、名前を変えても値が変わる。"""
+    package = tmp_path / "ndf_cli"
+    package.mkdir()
+    (package / "__init__.py").write_bytes(b"I")
+    (package / "launch.py").write_bytes(b"L")
+    seen = {ndf_cli.digest.package_digest(package)}
+    (package / "launch.py").write_bytes(b"L2")  # 兄弟のモジュールだけを変える
+    seen.add(ndf_cli.digest.package_digest(package))
+    (package / "claude.py").write_bytes(b"C")
+    seen.add(ndf_cli.digest.package_digest(package))
+    (package / "claude.py").rename(package / "codex.py")
+    seen.add(ndf_cli.digest.package_digest(package))
+    assert len(seen) == 4
 
 
 def test_main_execs_picked_bin_with_args_and_digest(ndf_cli, world, monkeypatch):
@@ -300,23 +321,23 @@ def test_main_execs_picked_bin_with_args_and_digest(ndf_cli, world, monkeypatch)
     record(config, [{"scope": "user", "installPath": str(root)}])
     settings(config / "settings.json", True)
     calls = []
-    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.setattr(ndf_cli.launch.os, "execve", lambda *a: calls.append(a))
     monkeypatch.chdir(project)
-    ndf_cli.main(["relay", "account", "list"], {**env, "KEEP": "1"})
+    ndf_cli.launch.main(["relay", "account", "list"], {**env, "KEEP": "1"})
     [(path, argv, child_env)] = calls
     assert path == str(root / "bin" / "ndf")
     assert argv == [path, "relay", "account", "list"]
     assert child_env["KEEP"] == "1"
-    assert child_env["NDF_LAUNCHER_DIGEST"] == ndf_cli.digest(LAUNCHER)
+    assert child_env["NDF_LAUNCHER_DIGEST"] == ndf_cli.digest.package_digest(LAUNCHER.parent)
     calls.clear()
-    ndf_cli.main([], env)
+    ndf_cli.launch.main([], env)
     assert calls[0][1] == [path]
 
 
 def test_main_without_candidates_and_exec_failure(ndf_cli, world, monkeypatch, capsys):
     tmp, config, project, _, env = world
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "見つからない" in err and "/ndf:install-wrapper" in err
     root = make_root(tmp / "r1", "11.2.2")
@@ -326,8 +347,8 @@ def test_main_without_candidates_and_exec_failure(ndf_cli, world, monkeypatch, c
     def boom(*_):
         raise PermissionError("denied")
 
-    monkeypatch.setattr(ndf_cli.os, "execve", boom)
-    assert ndf_cli.main(["x"], env) == 3
+    monkeypatch.setattr(ndf_cli.launch.os, "execve", boom)
+    assert ndf_cli.launch.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "起動できない" in err and "denied" in err
 
@@ -340,9 +361,9 @@ def test_disabled_install_module_still_execs_the_enabled_one(ndf_cli, world, mon
     record(config, [{"scope": "user", "installPath": str(enabled)}])
     settings(config / "settings.json", True)
     calls = []
-    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.setattr(ndf_cli.launch.os, "execve", lambda *a: calls.append(a))
     monkeypatch.chdir(project)
-    ndf_cli.main(["self", "install"], env)
+    ndf_cli.launch.main(["self", "install"], env)
     assert calls[0][0] == str(enabled / "bin" / "ndf") and calls[0][0] != str(disabled / "bin" / "ndf")
 
 
@@ -358,12 +379,12 @@ def test_shared_config_and_two_plugin_roots_reproduction(ndf_cli, world, monkeyp
     settings(config / "settings.json", True)
     before = {p: p.read_bytes() for p in config.rglob("*") if p.is_file()}
     calls = []
-    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    monkeypatch.setattr(ndf_cli.launch.os, "execve", lambda *a: calls.append(a))
     monkeypatch.chdir(project)
     for hidden, expect in ((b_root, a_root), (a_root, b_root)):
         (hidden / "bin" / "ndf").chmod(0o644)  # その環境から見えない
         calls.clear()
-        assert ndf_cli.main(["--help"], env) == 0
+        assert ndf_cli.launch.main(["--help"], env) == 0
         assert calls[0][0] == str(expect / "bin" / "ndf")
         (hidden / "bin" / "ndf").chmod(stat.S_IMODE(0o755))
     # ランチャーは共有の設定ディレクトリに何も書かない（コンテナごとのパスを書かない）
@@ -381,11 +402,11 @@ def test_shared_config_and_two_plugin_roots_reproduction(ndf_cli, world, monkeyp
 )
 def test_merge_decision_by_managed_sources_behavior(ndf_cli, top, expected):
     """merge で、方針の項目を持つ最も上の源に項目が無く、下の源だけが true のときだけ merge。どれも起動はしない。"""
-    assert ndf_cli.claude_decision(KEY, [{}], [top, {}, LOWER_TRUE]) == expected
+    assert ndf_cli.claude.claude_decision(KEY, [{}], [top, {}, LOWER_TRUE]) == expected
 
 
 def test_merge_decision_other_conditions(ndf_cli):
-    decide = ndf_cli.claude_decision
+    decide = ndf_cli.claude.claude_decision
     # 利用者の false: 管理者へ頼む案内（利用者の設定を変えさせない）。利用者の true: 起動する
     assert decide(KEY, [{"enabledPlugins": {KEY: False}}], [TOP_MERGE, {}, LOWER_TRUE]) == "merge-admin"
     assert decide(KEY, [{"enabledPlugins": {KEY: True}}], [TOP_MERGE, {}, LOWER_TRUE]) == "enabled"
@@ -407,15 +428,15 @@ def test_managed_sources_keep_behavior_and_policy_items(ndf_cli, tmp_path):
     managed.write_text(json.dumps({"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}))
     plist = tmp_path / "mdm.plist"
     plist.write_bytes(plistlib.dumps({"permissions": {"allow": []}}))
-    _, mdm, file = ndf_cli.managed_sources(tmp_path / "none.json", [plist], [managed]).sources
+    _, mdm, file = ndf_cli.claude.managed_sources(tmp_path / "none.json", [plist], [managed]).sources
     assert mdm == {"permissions": {"allow": []}}
     assert file == {"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}
     # managedSourcesBehavior だけを持つ源は方針の項目を持たないので、有効の根拠にする源に選ばない
     managed.write_text(json.dumps({"managedSourcesBehavior": "merge"}))
-    sources = ndf_cli.managed_sources(tmp_path / "none.json", [], [managed]).sources
-    assert ndf_cli.claude_decision(KEY, [{"enabledPlugins": {KEY: True}}], sources) == "enabled"
+    sources = ndf_cli.claude.managed_sources(tmp_path / "none.json", [], [managed]).sources
+    assert ndf_cli.claude.claude_decision(KEY, [{"enabledPlugins": {KEY: True}}], sources) == "enabled"
     managed.write_text(json.dumps({"enabledPlugins": [KEY]}))  # 読めない形の enabledPlugins は、管理の源を読めないのと同じ
-    assert ndf_cli.managed_sources(tmp_path / "none.json", [], [managed]) is None
+    assert ndf_cli.claude.managed_sources(tmp_path / "none.json", [], [managed]) is None
 
 
 def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
@@ -423,7 +444,7 @@ def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
     keys = {"ndf@a": make_root(tmp / "a", "11.2.2"), "ndf@b": make_root(tmp / "b", "11.2.2")}
     merge_world(ndf_cli, tmp, config, keys, monkeypatch)
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 2 and all("managedSourcesBehavior" in line and "merge" in line for line in lines)
     assert '"ndf@a": true' in lines[0] and '"ndf@b": true' in lines[1]
@@ -431,7 +452,7 @@ def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
     assert not any("見つからない" in line for line in lines)  # 未導入の 1 行は出さない
     # 利用者の false があれば、利用者の設定を変える案内を出さない
     (config / "settings.json").write_text(json.dumps({"enabledPlugins": {"ndf@a": False}}))
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     lines = capsys.readouterr().err.splitlines()
     assert "管理者" in lines[0] and '"ndf@a": true' not in lines[0] and '"ndf@b": true' in lines[1]
 
@@ -441,7 +462,7 @@ def test_main_skips_merge_only_key_without_runnable_bin(ndf_cli, world, monkeypa
     tmp, config, project, _, env = world
     merge_world(ndf_cli, tmp, config, {KEY: tmp / "elsewhere"}, monkeypatch)
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and "見つからない" in err and "managedSourcesBehavior" not in err
 
@@ -451,10 +472,10 @@ def test_main_reads_settings_once_for_choice_and_notes(ndf_cli, world, monkeypat
     tmp, config, project, _, env = world
     merge_world(ndf_cli, tmp, config, {KEY: make_root(tmp / "r1", "11.2.2")}, monkeypatch)
     reads = []
-    real = ndf_cli._json_dict
-    monkeypatch.setattr(ndf_cli, "_json_dict", lambda path: reads.append(path) or real(path))
+    real = ndf_cli.sources.json_dict
+    monkeypatch.setattr(ndf_cli.sources, "json_dict", lambda path: reads.append(path) or real(path))
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     assert "merge" in capsys.readouterr().err
     assert len(reads) == len(set(reads))
 
@@ -466,10 +487,10 @@ def test_unverifiable_claude_policy_stops_and_explains(ndf_cli, world, monkeypat
     claude_world(ndf_cli, tmp, config)
     managed = with_managed(tmp, {**item, "enabledPlugins": {KEY: True}})
     assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
-    monkeypatch.setattr(ndf_cli, "_default_managed", lambda: managed)
-    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
+    monkeypatch.setattr(ndf_cli.places, "default_managed", lambda: managed)
+    monkeypatch.setattr(ndf_cli.codex, "default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
     monkeypatch.chdir(project)
-    assert ndf_cli.main(["x"], env) == 3
+    assert ndf_cli.launch.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and next(iter(item)) in err and "管理者" in err and "settings.json" not in err
 
@@ -520,14 +541,14 @@ def test_unlistable_managed_directory_is_not_treated_as_empty(ndf_cli, world, mo
     managed = with_managed(tmp, {})
     (managed / "managed-settings.d").mkdir()
     assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
-    real = ndf_cli.os.listdir
+    real = ndf_cli.claude.os.listdir
 
     def denied(path):
         if Path(path).name == "managed-settings.d":
             raise PermissionError(path)
         return real(path)
 
-    monkeypatch.setattr(ndf_cli.os, "listdir", denied)
+    monkeypatch.setattr(ndf_cli.claude.os, "listdir", denied)
     assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
 
 
@@ -542,9 +563,34 @@ def test_claude_project_settings_come_from_working_directory(ndf_cli, world):
 
 
 def test_mdm_profile_uses_os_account(ndf_cli, monkeypatch):
-    monkeypatch.setattr(ndf_cli.sys, "platform", "darwin")
-    monkeypatch.setattr(ndf_cli, "_account", lambda: "alice")
-    paths = ndf_cli._managed_preferences("com.anthropic.claudecode.plist")
+    monkeypatch.setattr(ndf_cli.places.sys, "platform", "darwin")
+    monkeypatch.setattr(ndf_cli.places, "account", lambda: "alice")
+    paths = ndf_cli.places.managed_preferences("com.anthropic.claudecode.plist")
     assert paths[-1] == Path("/Library/Managed Preferences/alice/com.anthropic.claudecode.plist")
-    monkeypatch.setattr(ndf_cli.sys, "platform", "linux")
-    assert ndf_cli._managed_preferences("x.plist") == []
+    monkeypatch.setattr(ndf_cli.places.sys, "platform", "linux")
+    assert ndf_cli.places.managed_preferences("x.plist") == []
+
+
+def test_direct_run_with_isolated_path_loads_sibling_modules(monkeypatch, tmp_path, capsys):
+    """`python3 -I <ルート>/cli/src/ndf_cli/__init__.py` と同じく、台本のディレクトリを sys.path に入れずに台本として動かす。
+
+    `__init__.py` は自分の親（cli/src）を sys.path に足し、パッケージ `ndf_cli` として兄弟のモジュールを読んで main を呼ぶ。
+    導入の記録が無い場所で打つので、exec せずに案内の 1 行と 3 で終わる。
+    """
+    src = str(LAUNCHER.parent.parent)
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p not in ("", src)])
+    for name in [n for n in sys.modules if n == "ndf_cli" or n.startswith("ndf_cli.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "argv", [str(LAUNCHER), "--help"])
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.chdir(tmp_path)
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            runpy.run_path(str(LAUNCHER), run_name="__main__")
+        assert stopped.value.code == 3
+        assert "見つからない" in capsys.readouterr().err
+        assert Path(sys.modules["ndf_cli.launch"].__file__).parent == LAUNCHER.parent
+    finally:
+        for name in [n for n in sys.modules if n == "ndf_cli" or n.startswith("ndf_cli.")]:
+            sys.modules.pop(name)

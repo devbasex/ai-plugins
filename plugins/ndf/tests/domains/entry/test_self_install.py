@@ -23,17 +23,30 @@ def plugin_with_launcher(base: Path, version: str, launcher_text: str) -> Path:
     return base
 
 
+def single_module_digest(text: bytes) -> str:
+    """`__init__.py` だけのランチャーのパッケージのダイジェスト（相対パス・NUL・中身を SHA-256 へ通す）。"""
+    return hashlib.sha256(b"__init__.py\0" + text).hexdigest()
+
+
 def test_launcher_hint_is_silent_when_digest_matches_or_absent(tmp_path):
     root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(1)\n")
-    same = hashlib.sha256(b"print(1)\n").hexdigest()
+    same = single_module_digest(b"print(1)\n")
     assert entry_cli.launcher_hint(root, same, "ndf", "11.3.0") is None
     assert entry_cli.launcher_hint(root, None, "ndf", "11.3.0") is None
 
 
 def test_launcher_hint_names_version_and_command_when_digest_differs(tmp_path):
     root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(2)\n")
-    hint = entry_cli.launcher_hint(root, hashlib.sha256(b"print(1)\n").hexdigest(), "ndf", "11.3.0")
+    hint = entry_cli.launcher_hint(root, single_module_digest(b"print(1)\n"), "ndf", "11.3.0")
     assert hint == "ndf: 入れたランチャーがプラグイン 11.3.0 のランチャーと違う。ndf self install で入れ直す"
+
+
+def test_launcher_hint_sees_a_change_in_a_sibling_module(tmp_path):
+    """`__init__.py` が同じでも、パッケージの兄弟のモジュールが変われば入れ直しを案内する。"""
+    root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(1)\n")
+    (root / "cli" / "src" / "ndf_cli" / "launch.py").write_text("print(3)\n")
+    hint = entry_cli.launcher_hint(root, single_module_digest(b"print(1)\n"), "ndf", "11.3.0")
+    assert hint is not None and "self install" in hint
 
 
 def test_launcher_hint_ignores_missing_launcher_file(tmp_path):
@@ -63,7 +76,7 @@ def test_run_drops_digest_from_own_environment_and_hints_on_stderr(capsys, monke
 def test_digest_is_dropped_even_for_other_commands(monkeypatch, tmp_path):
     root = plugin_with_launcher(tmp_path / "p", "11.3.0", "print(2)\n")
     monkeypatch.setattr(identity, "ROOT", root)
-    monkeypatch.setenv("NDF_LAUNCHER_DIGEST", hashlib.sha256(b"print(2)\n").hexdigest())
+    monkeypatch.setenv("NDF_LAUNCHER_DIGEST", single_module_digest(b"print(2)\n"))
     cli.main(["--help"])
     assert "NDF_LAUNCHER_DIGEST" not in os.environ
 

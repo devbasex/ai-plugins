@@ -1,5 +1,5 @@
 # ランチャーのパッケージ。`ndf self install` が `uv tool install --force <プラグインルート>/cli` で入れる（#5214）。
-# version はパッケージの形に要るだけの固定の値で、ランチャーの食い違いの確かめには使わない（比べるのはファイルの中身の SHA-256）。
+# version はパッケージの形に要るだけの固定の値で、ランチャーの食い違いの確かめには使わない（比べるのはパッケージの .py のファイルすべての中身のダイジェスト。src/ndf_cli/digest.py）。
 [project]
 name = "ndf-cli"
 version = "1.0.0"
@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-ndf = "ndf_cli:main"
+ndf = "ndf_cli.launch:main"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

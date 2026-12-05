@@ -7,15 +7,23 @@ import sys
 import pytest
 from launcher_support import LAUNCHER
 
+UNDER_TEST = "ndf_cli_under_test"
+
 
 @pytest.fixture(scope="module")
 def ndf_cli():
-    spec = importlib.util.spec_from_file_location("ndf_cli_under_test", LAUNCHER)
+    """ランチャーのパッケージを別の名前で読み、責務ごとのモジュール（`ndf_cli.launch` など）を属性として持たせる。"""
+    package = LAUNCHER.parent
+    spec = importlib.util.spec_from_file_location(UNDER_TEST, LAUNCHER, submodule_search_locations=[str(package)])
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclass は定義の時にモジュールを sys.modules から引く
     spec.loader.exec_module(module)
+    for path in sorted(package.glob("*.py")):
+        if path.stem != "__init__":
+            importlib.import_module(f"{UNDER_TEST}.{path.stem}")
     yield module
-    sys.modules.pop(spec.name, None)
+    for name in [n for n in sys.modules if n == UNDER_TEST or n.startswith(f"{UNDER_TEST}.")]:
+        sys.modules.pop(name)
 
 
 @pytest.fixture

@@ -35,11 +35,11 @@ def settings(path: Path, enabled: bool | None) -> None:
 def no_codex_policy(ndf_cli, nowhere: Path, **kw):
     """Codex の管理の設定の保存先をすべて無い場所にする（`kw` で一部だけ差し替える）。"""
     base = {"managed": nowhere / "cm.toml", "system": nowhere / "cs.toml", "requirements": nowhere / "cr.toml", "mdm": ()}
-    return ndf_cli.CodexPaths(**{**base, **kw})
+    return ndf_cli.codex.CodexPaths(**{**base, **kw})
 
 
 def cands(ndf_cli, env, cwd, nowhere, **kw):
-    return ndf_cli.candidates(
+    return ndf_cli.launch.candidates(
         env, cwd, managed=kw.pop("managed", nowhere / "m"), mdm=kw.pop("mdm", []), codex=kw.pop("codex", no_codex_policy(ndf_cli, nowhere))
     )
 
@@ -60,12 +60,12 @@ def merge_world(ndf_cli, tmp: Path, config: Path, keys: dict[str, Path], monkeyp
     (config / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": plugins}))
     plist = tmp / "mdm.plist"  # 上の源（MDM）が merge にし、方針の項目を持つが NDF の項目を持たない
     plist.write_bytes(plistlib.dumps(TOP_MERGE))
-    monkeypatch.setattr(ndf_cli, "_managed_preferences", lambda name: [plist] if "claudecode" in name else [])
+    monkeypatch.setattr(ndf_cli.places, "managed_preferences", lambda name: [plist] if "claudecode" in name else [])
     managed = tmp / "managed"
     managed.mkdir()
     (managed / "managed-settings.json").write_text(json.dumps({"enabledPlugins": dict.fromkeys(keys, True)}))
-    monkeypatch.setattr(ndf_cli, "_default_managed", lambda: managed)
-    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, tmp / "nowhere"))
+    monkeypatch.setattr(ndf_cli.places, "default_managed", lambda: managed)
+    monkeypatch.setattr(ndf_cli.codex, "default_codex", lambda: no_codex_policy(ndf_cli, tmp / "nowhere"))
 
 
 GIT_SOURCE = {"source": "git", "url": "https://github.com/devbasex/ai-plugins.git"}
