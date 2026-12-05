@@ -141,7 +141,9 @@ def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
     # r9-4: 待った後も対象のセッションを止めない
     _register(ctx, REGISTERED)
     _stopped(ctx)
-    monkeypatch.setattr(ctx.tmux, "kill", lambda name: pytest.fail("tmux kill-session を打った"))
+    killed = []
+    kill = ctx.tmux.kill
+    monkeypatch.setattr(ctx.tmux, "kill", lambda name: (killed.append(name), kill(name))[1])
     fd = ctx.tmux.hold(registry.wrapper_dir(ctx.state_dir, "t1") / registry.LOCK_FILE)
     sleep = ctx.sleep
 
@@ -153,7 +155,7 @@ def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
     monkeypatch.setattr(ctx, "sleep", release)
     got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
     assert got.ok, got.summary
-    assert len(ctx.tmux.commands) == 1
+    assert (len(ctx.tmux.commands), killed) == (1, [])
 
 
 def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_on_failure(ctx, monkeypatch):
