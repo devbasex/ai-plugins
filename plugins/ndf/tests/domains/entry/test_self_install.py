@@ -919,9 +919,9 @@ def test_uninstall_keeps_another_machines_item_of_the_same_path(plain, box, monk
 
 @pytest.mark.usefixtures("no_mac_ls")
 @pytest.mark.parametrize("record", ["link", "broken"])
-def test_install_adds_no_line_when_it_cannot_write_the_record(plain, box, capsys, record):
-    # 記録がリンクか解釈できない形なら、記録を変えず、起動ファイルにも足さず、欠け（incomplete）で返す
-    home, _ = plain
+def test_install_stops_before_uv_when_the_record_is_unusable(plain, box, capsys, record):
+    # 記録がリンクか解釈できない形なら、変える前の表示で足さないと示し、uv の入れ直しを打たずに止まる。--dry-run は欠けで返す
+    home, uv = plain
     path = home / ".config" / "ndf" / "self.json"
     path.parent.mkdir(parents=True)
     if record == "link":
@@ -929,13 +929,41 @@ def test_install_adds_no_line_when_it_cannot_write_the_record(plain, box, capsys
         path.symlink_to(target)
     else:
         target = put(path, '{"rc_edits": [1]}')
+    before = target.read_text()
     capsys.readouterr()
-    assert entry_cli.main(["install"]) == causes.exit_code("incomplete")
+    assert entry_cli.main(["install", "--dry-run"]) == causes.exit_code("incomplete")
     out = last_result(capsys)["out"]
     assert {"path": str(path), "action": "kept", "reason": places.KEEP_RECORD} in out["items"]
     assert [g["kind"] for g in out["gaps"]] == ["record"]
-    assert target.read_text() == ("{}" if record == "link" else '{"rc_edits": [1]}')
+    assert entry_cli.main(["install"]) == causes.exit_code("precondition")
+    assert uv.named("tool install") == [] and target.read_text() == before
     assert not (home / ".bashrc").exists() and not (home / ".bash_profile").exists()
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_uninstall_reports_an_unusable_record(plain, capsys):
+    # 使えない記録は撤去の対象に使わず、確かめられなかったことを欠けで返す
+    home, _ = plain
+    path = put(home / ".config" / "ndf" / "self.json", "not json")
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == causes.exit_code("incomplete")
+    out = last_result(capsys)["out"]
+    assert {"path": str(path), "action": "kept", "reason": places.KEEP_RECORD} in out["items"]
+    assert path.read_text() == "not json"
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_uninstall_drops_the_recorded_line_read_through_another_name(plain, box, monkeypatch):
+    # 設定のディレクトリを同じ実体への別名（リンク）で指しても、導入が記録した 1 行を除き、記録も片付く
+    real_config = box / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(real_config))
+    assert entry_cli.main(["install"]) == 0
+    bashrc = plain[0] / ".bashrc"
+    put(bashrc, "export A=1\n" + bashrc.read_text())
+    (box / "alias").symlink_to(real_config)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "alias"))
+    assert entry_cli.main(["uninstall"]) == 0
+    assert bashrc.read_text() == "export A=1\n" and not (real_config / "ndf" / "self.json").exists()
 
 
 def test_cut_off_treats_a_double_slash_root_as_the_root(tmp_path):
