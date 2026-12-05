@@ -902,6 +902,32 @@ def test_codex_auth_mode_must_match_requirement(ndf_cli, world, setting, allowed
     assert cands(ndf_cli, env, project, nowhere, codex=codex) == ([root] if allowed else [])
 
 
+@pytest.mark.parametrize(
+    ("upper", "lower", "allowed"),
+    [
+        # Codex 0.173.0 は上の層の真偽値を enabled にだけ入れ、下の層の mode を残す
+        ("runtime_agent_instances = true", '[features.runtime_agent_instances]\nmode = "dual_header"\n', False),
+        ("runtime_agent_instances = true", '[features.runtime_agent_instances]\nmode = "assertion_only"\n', True),
+        # 下の層の真偽値は上の層の表の enabled になり、上の層の mode が効く
+        ('[features.runtime_agent_instances]\nmode = "dual_header"', "[features]\nruntime_agent_instances = false\n", False),
+        # 重ねた結果が Codex の受け付けない形なら、方式の省略とは扱わない
+        ("runtime_agent_instances = 1", '[features.runtime_agent_instances]\nmode = "assertion_only"\n', False),
+        ('[features.runtime_agent_instances]\nenabled = "yes"', "", False),
+    ],
+)
+def test_codex_auth_mode_merges_layers_like_codex(ndf_cli, world, upper, lower, allowed):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    home = tmp / "codex"
+    codex_config(home, lower + (home / "config.toml").read_text())
+    (project / ".codex").mkdir()
+    head = upper if upper.startswith("[") else "[features]\n" + upper
+    (project / ".codex" / "config.toml").write_text(head + "\n")  # 信頼したプロジェクトの設定は利用者の設定より上の層
+    (tmp / "req.toml").write_text('[features.runtime_agent_instances]\nmode = "assertion_only"\n')
+    codex = no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == ([root] if allowed else [])
+
+
 def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monkeypatch, capsys):
     tmp, _, project, nowhere, env = world
     codex_world(tmp, project)

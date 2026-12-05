@@ -645,28 +645,55 @@ def _required_auth_mode(requirements: Sequence[Mapping[str, Any]]) -> Any:
     return None
 
 
-def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
-    """設定の層（優先の高い順）を Codex と同じく表ごとに重ねたときの `features.runtime_agent_instances.mode`。無ければ None。
+def _merge_agent_instances(lower: Any, upper: Any) -> Any:
+    """Codex 0.173.0 の `merge_toml_values` と同じく、`runtime_agent_instances` の下の層の値へ上の層の値を重ねる。
 
-    上の層の真偽値は下の層の表を置き換えるので、`mode` を見つける前に真偽値に当たれば無いものとする。
+    真偽値と表の組み合わせでは、真偽値を表の `enabled` として入れ、表のほかの項目（`mode`）は残す。それ以外の形は上の層の値で置き換える。
     """
-    for layer in layers:
+    if isinstance(lower, dict) and isinstance(upper, bool):
+        return {**lower, "enabled": upper}
+    if isinstance(lower, bool) and isinstance(upper, dict):
+        return {"enabled": lower, **upper}
+    if isinstance(lower, dict) and isinstance(upper, dict):
+        return {**lower, **upper}
+    return upper
+
+
+def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
+    """設定の層（優先の高い順）を Codex と同じく重ねたときの `features.runtime_agent_instances.mode`。
+
+    明示が無ければ None。重ねた結果が Codex 0.173.0 の受け付けない形（真偽値でも、`enabled` が真偽値で `mode` が既知の方式の表でもない）なら `UNDECIDED`。
+    """
+    merged: Any = None
+    found = False
+    for layer in reversed(layers):
         features = layer.get("features")
         if not isinstance(features, dict) or _AGENT_INSTANCES not in features:
             continue
         value = features[_AGENT_INSTANCES]
-        if not isinstance(value, dict):
-            return None
-        if "mode" in value:
-            return value["mode"]
-    return None
+        merged = _merge_agent_instances(merged, value) if found else value
+        found = True
+    if not found or isinstance(merged, bool):
+        return None
+    if not _feature_value_ok(_AGENT_INSTANCES, merged):
+        return UNDECIDED
+    return merged.get("mode")
 
 
-def auth_mode_conflict(managed: CodexManaged, view: CodexLayers) -> bool:
-    """管理要件が固定した認証方式と、設定の層が明示した方式が食い違うか（Codex 0.173.0 は設定の読み込みを止める）。"""
+def auth_mode_conflict(managed: CodexManaged, view: CodexLayers) -> str | None:
+    """管理要件が認証方式を固定したとき、Codex 0.173.0 が設定の読み込みを止める理由。無ければ None。
+
+    設定の層を重ねた `runtime_agent_instances` が受け付けない形なら、方式の省略とは扱わず止める。明示した方式が管理要件と違っても止める。
+    """
     required = _required_auth_mode(managed.requirements)
+    if required is None:
+        return None
     configured = _configured_auth_mode(view.layers)
-    return required is not None and configured is not None and configured != required
+    if configured is UNDECIDED:
+        return "解釈できない設定の features.runtime_agent_instances"
+    if configured is not None and configured != required:
+        return "管理要件の features.runtime_agent_instances.mode と食い違う設定"
+    return None
 
 
 def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -1037,8 +1064,8 @@ def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths | Non
     managed = codex_managed(paths)
     blocker = UNREADABLE if managed is None else codex_blocker(managed)
     view = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
-    if managed is not None and view is not None and auth_mode_conflict(managed, view):
-        blocker = "管理要件の features.runtime_agent_instances.mode と食い違う設定"
+    if managed is not None and view is not None:
+        blocker = auth_mode_conflict(managed, view)
     off = None if managed is None or view is None or blocker is not None else plugins_feature_off(managed, view)
 
     def every() -> list[Path]:
