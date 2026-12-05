@@ -123,7 +123,8 @@ NO_BASIS = 0
 
 class Leave(NamedTuple):
     """キューの待ちで止めた PR の項目の外し方（`leave_queue`）。`moved` はマージ先が動いて止めたか、`approval` はこの実行の承認の
-    ID（無ければ None）、`holds` は今の承認が同じ HEAD とマージ先を承認しているかを返す（この実行の前からあった項目だけ問う）。"""
+    ID（無ければ None）、`holds` は今の承認が今のマージ先と HEAD を承認しているかを返す（この実行の前からあった項目と、投入元の
+    分からない項目だけ問う。マージ先が動いたときは、動いた先のマージ先で問う）。"""
 
     moved: bool
     approval: int | None
@@ -134,14 +135,15 @@ def leave_queue(hub: GitHub, pull: Pull, refused: Landed, queued: MergeOutcome, 
     """キューの待ちで止めた PR `pull` の項目を外し、外した結果を `refused` の文に足す（`dequeue_note`）。
 
     外すのは追加時刻 `queued.entry_at` の項目が今もキューにあるときだけで、マージ先が動いた（`how.moved`）ときは決めたマージ先へ
-    戻っていれば外さない。この実行の前からキューにあった項目か、投入元の分からない項目（`queued.queued_before`）は、承認の失効で
-    止めても、今の承認が同じ HEAD を承認していれば外さない（新しい承認で動く実行の項目を、古い承認で外さない）。外す意図と結果は
+    戻っていれば外さない。この実行の前からキューにあった項目か、投入元の分からない項目（`queued.queued_before`）は、承認の失効や
+    マージ先の変更で止めても、今の承認が今のマージ先と HEAD を承認していれば外さない（マージ先を変えた後に新しい承認で動く実行の
+    項目を、古い承認で外さない）。外す意図と結果は
     PR のコメントに記録し、外す間に項目が入れ替わったときも、実際に外れた項目を記録から入れ直せるようにする
     （`merge_approval.dequeue_recorded`）。"""
     number, entry_at = pull.number, queued.entry_at
     if entry_at is None:
         return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, None)}")
-    if queued.queued_before and not how.moved and how.holds():
+    if queued.queued_before and how.holds():
         return refused._replace(detail=f"{refused.detail}。{KEPT_BY_CURRENT}")
     keep = lambda base, _h: how.moved and base == pull.base_ref  # noqa: E731
     why = "release-steps merge のキューの待ちで止めた"

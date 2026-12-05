@@ -671,6 +671,18 @@ def test_an_entry_queued_before_this_run_is_kept_while_the_current_approval_hold
     assert (land.KEPT_BY_CURRENT in done.detail) is not removed
 
 
+@pytest.mark.parametrize(("holds", "removed"), [(True, False), (False, True)])
+def test_an_entry_of_unknown_origin_on_a_moved_base_is_kept_while_the_approval_there_holds(monkeypatch, holds, removed) -> None:
+    """マージ先が動いて止めても、投入元の分からない項目は、動いた先のマージ先で今の承認が今の HEAD を承認していれば外さない
+    （マージ先を変えた後に、別の実行が今の承認で入れた項目でありうる）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="main", ref="feature")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    asked: list[str] = []
+    monkeypatch.setattr(land.Lander, "_moved_approval_holds", lambda self, now: asked.append(now.base_ref) or holds)
+    done = lander._await_queue(pull(number=9, head=H2, base="feature", ref="feature"), 60.0, _queued(ENTRY, True))
+    assert done.kind == "refused" and asked == ["main"] and (hub.dequeued == [9]) is removed
+
+
 def test_a_dequeue_without_the_removed_entry_time_is_not_reported_as_swapped() -> None:
     """外した応答に追加時刻が無ければ、項目が入れ替わったと断定せず、外れた項目を特定できないと書く。結果の記録を書けなければ、
     記録を残したと書かない。"""

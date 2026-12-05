@@ -777,7 +777,7 @@ class Lander:
             )
             refused = moved if moved is not None else self._queued_refusal(pull, now)
             if refused is not None:
-                return self._leave_queue(pull, refused, moved is not None, queued)
+                return self._leave_queue(pull, refused, now if moved is not None else None, queued)
             if not self.hub.in_merge_queue(number):
                 # 読み直しの間にキューがマージしていれば、外されたのではない
                 again = self.hub.pull(number)
@@ -799,9 +799,24 @@ class Lander:
                 )
             self.sleep(min(QUEUE_POLL_SECONDS, left))
 
-    def _leave_queue(self, pull: Pull, refused: Landed, moved: bool, queued: MergeOutcome) -> Landed:
-        """キューの待ちで止めた PR `pull` の項目を外す（`land_outcome.leave_queue`）。"""
-        return leave_queue(self.hub, pull, refused, queued, Leave(moved, self.approval, lambda: self._current_approval_holds(pull)))
+    def _leave_queue(self, pull: Pull, refused: Landed, moved: Pull | None, queued: MergeOutcome) -> Landed:
+        """キューの待ちで止めた PR `pull` の項目を外す（`land_outcome.leave_queue`）。`moved` はマージ先が動いたと読んだ PR（動いて
+        いなければ None）。"""
+        if moved is not None:
+            how = Leave(True, self.approval, lambda: self._moved_approval_holds(moved))
+        else:
+            how = Leave(False, self.approval, lambda: self._current_approval_holds(pull))
+        return leave_queue(self.hub, pull, refused, queued, how)
+
+    def _moved_approval_holds(self, now: Pull) -> bool:
+        """マージ先が動いた PR の今（`now`）のマージ先が本番ブランチで、今の承認（この実行の承認に絞らない）が今の HEAD を承認して
+        いるか。真なら、投入元の分からない項目は、マージ先を変えた後に別の実行が今の承認で入れたものでありうるので外さない。"""
+        if now.base_ref != self.production:
+            return False
+        try:
+            return gauge(self.hub, now, config_of(self.hub, now), None, False).read.judgment.approved
+        except branch_strategy.StrategyError:  # 今のマージ先の設定を読めなければ、承認を確かめられない
+            return False
 
     def _current_approval_holds(self, pull: Pull) -> bool:
         """本番ブランチ宛ての PR `pull` の今の承認（この実行の承認 `approval` に絞らない CD の判定）が、同じ HEAD とマージ先を
