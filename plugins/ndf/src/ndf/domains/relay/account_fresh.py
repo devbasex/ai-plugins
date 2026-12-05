@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
-from ndf.contracts import limits
+from ndf.contracts import internal, limits
 from ndf.domains.relay import account_decide, account_registry, accounts
 
 
@@ -47,9 +47,12 @@ class Fresh(NamedTuple):
     relogin: bool = False
 
     def cells(self) -> dict[str, Optional[str]]:
-        """一覧の行へ足す値を取った時刻（ISO 8601、UTC。取れなければ None）と取れなかった理由の符号。"""
-        at = None if self.fetched_at is None else account_registry.iso_utc(self.fetched_at)
-        return {"fetched_at": at, "error": self.error}
+        """一覧の行へ足す値を取った時刻（ISO 8601、UTC。取れなければ None）と取れなかった理由の符号。
+
+        時刻はマイクロ秒まで出す。秒で切り捨てると、打った時刻より前に見えたり、同じ秒の中で続けて打った 2 回が同じ時刻に見えたりする。
+        """
+        at = None if self.fetched_at is None else internal.stamp(self.fetched_at)
+        return {account_registry.FETCHED_AT: at, "error": self.error}
 
 
 def _daemon(job: Callable[[], None]) -> None:
@@ -82,7 +85,7 @@ def fresh_deadline(start: float) -> float:
 
 def _shared(name: str, rec: Mapping[str, Any], since: float, now: float) -> Optional[Fresh]:
     """記録に `since` 以後の成功か失敗があれば、その結果（決定 1・決定 8）。どちらも無ければ None。"""
-    done = accounts.record_time(rec, "fetched_at")
+    done = accounts.record_time(rec, account_registry.FETCHED_AT)
     if done is not None and done >= since:
         return Fresh(done, None, accounts.usage_row(name, rec, now))
     failed, error = accounts.record_time(rec, "failed_at"), rec.get("error")
@@ -115,7 +118,7 @@ def fetch_fresh(
         if got.error is not None:
             return Fresh(None, got.error)
         rec = accounts.fetch_record(path)
-        done = accounts.record_time(rec, "fetched_at")
+        done = accounts.record_time(rec, account_registry.FETCHED_AT)
         if done is None or done < since:
             return Fresh(None, FRESH_STALE)  # 成功を記録へ書けなかった
         return Fresh(done, None, accounts.usage_row(target.name, rec, clock()))

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,7 +154,7 @@ def test_c1_c7_list_fetches_every_account_once_even_right_after_the_last_fetch(w
     assert sorted(api.gets) == ["tok-work1", "tok-work2", "tok-work3"]
     assert by["work2"]["five_hour"] == 77.0 and by["work1"]["five_hour"] == 40.0  # 一覧の値はその応答の値
     for row in by.values():
-        assert row["error"] is None and row["fetched_at"] == reg.iso_utc(NOW + 1) and row["state"] == "使える"
+        assert row["error"] is None and row["fetched_at"] == "2026-11-18T11:06:41.000000+00:00" and row["state"] == "使える"
 
 
 # ---------------------------------------------------------------- 受け入れ条件 2: 続けて 2 回打つと 2 回とも呼ぶ
@@ -160,13 +162,14 @@ def test_c1_c7_list_fetches_every_account_once_even_right_after_the_last_fetch(w
 
 def test_c2_two_lists_in_a_row_both_call_the_api_and_the_second_is_later(world, monkeypatch, capsys, last_result):
     _add(world, "work1")
-    api, clock = _Api(), _Clock(NOW + 1)
+    api, clock = _Api(), _Clock(NOW + 1.25)
     _install(monkeypatch, api, clock, _Clock(985.0))
     first = _by(_list(capsys, last_result))["work1"]
-    clock.t = NOW + 2
+    clock.t = NOW + 1.75  # 同じ秒の中で続けて打つ
     second = _by(_list(capsys, last_result))["work1"]
     assert len(api.gets) == 2
-    assert first["fetched_at"] == reg.iso_utc(NOW + 1) and second["fetched_at"] == reg.iso_utc(NOW + 2)
+    # 秒で切り捨てると、1 回目は打った時刻（.25 秒）より前に、2 回目は 1 回目と同じ時刻に見える
+    assert first["fetched_at"] == "2026-11-18T11:06:41.250000+00:00" and second["fetched_at"] == "2026-11-18T11:06:41.750000+00:00"
 
 
 # ---------------------------------------------------------------- 受け入れ条件 3: 取れなかった行は理由を出し、数値を出さない
@@ -215,33 +218,85 @@ def test_a_registration_that_needs_relogin_keeps_the_relogin_state_and_the_code(
 # ---------------------------------------------------------------- 受け入れ条件 9: 締切をまたいで更新が拒まれた行
 
 
-def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result):
-    """POST を 12 秒より前に始め、拒否の応答の前に締切（15 秒）を過ぎる。一覧は保存を待ってから「再登録が要る」と出す。"""
-    _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
-    clock, mono, posted, go = _Clock(NOW + 1), _Clock(986.0), threading.Event(), threading.Event()
-
-    def on_post():
-        mono.t = 1000.0 + 1  # 締切（開始 985 + 15）の後
-        posted.set()
-        assert go.wait(10)
-
+def _release_on_wait(monkeypatch, go: threading.Event) -> None:
+    """一覧の保存待ち（`FetchGate.wait_started`）が呼ばれたら `go` を放す。待たずに返る実装では、放す前に登録を読み直して落ちる。"""
     real_wait = accounts.FetchGate.wait_started
 
     def wait_started(gate):
-        go.set()  # 締切の後の保存待ちが POST の続きを放す
+        go.set()
         real_wait(gate)
 
     monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
 
+
+def _threads(take) -> account_fresh.FreshRunner:
+    return account_fresh.FreshRunner(start=lambda job: threading.Thread(target=job, daemon=True).start(), take=take)
+
+
+def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relogin(world, monkeypatch, capsys, last_result):
+    """POST を 12 秒より前に始め、通信の期限（3 秒）の内に拒否を受ける。拒否を保存するために登録の排他を取り直す間に締切（15 秒）を
+    過ぎる。一覧はその保存を待ってから、その行を `timeout` と「再登録が要る」で出す。"""
+    _add(world, "work1", expires=NOW - 10)  # アクセストークンが切れていて更新を始める
+    clock, mono = _Clock(NOW + 1), _Clock(985.0)  # 締切は 985 + 15 = 1000、POST を始めてよいのは 997 まで
+    rejected, crossed, go = threading.Event(), threading.Event(), threading.Event()
+    real_locked = reg.locked
+
+    @contextmanager
+    def locked(store, name, *args, **kwargs):
+        with real_locked(store, name, *args, **kwargs):
+            if rejected.is_set() and not crossed.is_set():  # 拒否を受けた後に取り直した排他（拒否の保存）の中
+                mono.t = 1001.0  # 締切を越える
+                crossed.set()
+                assert go.wait(10)
+            yield
+
+    monkeypatch.setattr(reg, "locked", locked)
+    _release_on_wait(monkeypatch, go)
+
     def take(q, left):
-        assert posted.wait(10)
+        assert crossed.wait(10)
         return None  # 締切までに結果が来なかった
 
-    runner = account_fresh.FreshRunner(start=lambda job: threading.Thread(target=job, daemon=True).start(), take=take, monotonic=mono)
-    _install(monkeypatch, _Api(token=(400, {}), on_post=on_post), clock, mono, runner)
+    runner = _threads(take)._replace(monotonic=mono)
+    # 拒否の応答は時計を進めずに返す（通信の期限の内）
+    _install(monkeypatch, _Api(token=(400, {}), on_post=rejected.set), clock, mono, runner)
     row = _by(_list(capsys, last_result))["work1"]
+    assert crossed.is_set()
     assert row["error"] == "timeout" and row["state"] == "再登録が要る"
     assert row["percent"] is None and reg.load(world["store"], "work1").needs_relogin is True
+
+
+# ---------------------------------------------------------------- 一覧の取得の間に受けた SIGTERM
+
+
+def test_sigterm_during_a_refresh_waits_until_the_new_token_is_saved(world, monkeypatch, capsys):
+    """更新の POST の応答を待つ間に `SIGTERM` を受けても、新しいトークンを保存してから、元の扱いで `SIGTERM` を受け直す。"""
+    _add(world, "work1", expires=NOW - 10)
+    mono, posted, go = _Clock(985.0), threading.Event(), threading.Event()
+    raised: list[int] = []
+    monkeypatch.setattr(cli_account.signal, "raise_signal", raised.append)  # 本物の既定の扱いでは pytest ごと終わる
+
+    def on_post():
+        posted.set()
+        assert go.wait(10)  # 応答の前に SIGTERM が届く
+
+    _release_on_wait(monkeypatch, go)
+
+    def take(q, left):
+        assert posted.wait(10)
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # 主スレッドに SIGTERM が届いた
+        return None
+
+    _install(monkeypatch, _Api(on_post=on_post), _Clock(NOW + 1), mono, _threads(take)._replace(monotonic=mono))
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            cli.main(["account", "list"])
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # 受け手を元へ戻した
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    saved = json.loads((world["store"] / "work1" / reg.CRED_FILE).read_text(encoding="utf-8"))["claudeAiOauth"]
+    assert saved["accessToken"] == TOKEN_BODY["access_token"] and raised == [signal.SIGTERM]
 
 
 # ---------------------------------------------------------------- _oauth_rows の行の組み立て
@@ -270,9 +325,9 @@ def test_rows_state_follows_the_fetch_result(world):
         "marked": account_fresh.Fresh(NOW, None, _fresh_row("marked")),  # 取得の前から記録がある
     }
     by = _rows(world, fresh, [fresh[n].row for n in ("ok", "limited", "marked")])
-    assert by["ok"]["state"] == "使える" and by["ok"]["fetched_at"] == reg.iso_utc(NOW) and by["ok"]["error"] is None
+    assert by["ok"]["state"] == "使える" and by["ok"]["fetched_at"] == "2026-11-18T11:06:40.000000+00:00" and by["ok"]["error"] is None
     assert by["limited"]["state"] == "上限"
-    assert by["norow"]["state"] == "残量不明" and by["norow"]["fetched_at"] == reg.iso_utc(NOW)
+    assert by["norow"]["state"] == "残量不明" and by["norow"]["fetched_at"] == "2026-11-18T11:06:40.000000+00:00"
     assert by["failed"]["state"] == "使用率を取れなかった（429）" and by["failed"]["percent"] is None
     assert by["relogin"]["state"] == "再登録が要る" and by["relogin"]["error"] == "401"
     assert by["late"]["state"] == "再登録が要る" and by["late"]["error"] == "timeout"

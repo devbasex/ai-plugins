@@ -126,6 +126,10 @@ class MeteredDecl(NamedTuple):
     verified_at: str
 
 
+# 取得の記録と一覧の行で、使用率を取った時刻を持つキー（#5215）
+FETCHED_AT = "fetched_at"
+
+
 def iso_utc(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -904,7 +908,8 @@ def _monthly_cell(row: dict[str, Any]) -> Optional[str]:
     return f"{row['monthly_usd']:g} ドル" if row.get("monthly_usd") is not None else None
 
 
-# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）
+# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）。
+# 取得時刻と取れなかった理由も載せる（「再登録が要る」の行は状態の列に理由が入らないため。#5215）
 LIST_COLUMNS = (
     ("名前", lambda r: ("* " if r.get("pinned") else "  ") + str(r["name"])),
     ("種類", "kind"),
@@ -913,4 +918,6 @@ LIST_COLUMNS = (
     ("7d", _percent_cell("seven_day")),
     ("月の額", _monthly_cell),
     ("状態", "state"),
+    ("取得時刻", FETCHED_AT),
+    ("取れなかった理由", "error"),
 )

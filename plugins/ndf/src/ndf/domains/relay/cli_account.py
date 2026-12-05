@@ -10,7 +10,9 @@ import getpass
 import json
 import os
 import shutil
+import signal
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -255,12 +257,43 @@ def _acc_use(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"API キーの使い方: {row['use']}（閾値 {row['weekly_at']:g}%）", items=[row]))
 
 
+class _Terminated(KeyboardInterrupt):
+    """一覧の取得の間に受けた `SIGTERM`。中断（`KeyboardInterrupt`）と同じ後始末（新しい開始を止め、始めた認証の書き込みの保存を待つ）を通す。"""
+
+
+@contextmanager
+def _term_as_interrupt() -> Iterator[None]:
+    """囲んだ間だけ、`SIGTERM` を `_Terminated` に変える。抜けた後に受けていれば、元の扱いで `SIGTERM` を受け直す。
+
+    既定の扱いのままだと、認可サーバーが旧トークンを無効にしてから新しいトークンを保存するまでの間に終わり、
+    新しいトークンを失う（再ログインが要る）。既定の扱いのときだけ替える（無視や、ほかの受け手を上書きしない）。
+    主スレッドでなければ受け手を替えられないので、何もしない。
+    """
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        yield
+        return
+
+    def raise_terminated(signum: int, frame: Any) -> None:
+        raise _Terminated()
+
+    previous = signal.signal(signal.SIGTERM, raise_terminated)
+    try:
+        yield
+    except _Terminated:
+        signal.signal(signal.SIGTERM, previous)
+        signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
     since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
 
     def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
-        got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
+        with _term_as_interrupt():
+            got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
         return account_fresh.fresh_rows(got)[0], got
 
     rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
