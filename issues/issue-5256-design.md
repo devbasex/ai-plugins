@@ -35,7 +35,7 @@ devbase では錠が `<DEVBASE_SHELLRC_DIR>/.ndf-self.lock`、記録は無い（
 
 ## 解き方
 
-devbase でない環境の `ndf self` の錠と記録を、状態の保存先から、`ndf.sh` を置くディレクトリ `<XDG_CONFIG_HOME か ~/.config>/ndf/` へ移す。`ndf self` が devbase でない環境で書くファイルは、uv のツールを除いてすべてこのディレクトリに集まる。devbase で `ndf.sh` と錠を同じシェルの設定のディレクトリに置く形と同じになる。
+この設計では、devbase でない環境の `ndf self` の錠と記録を、状態の保存先から、`ndf.sh` を置くディレクトリ `<XDG_CONFIG_HOME か ~/.config>/ndf/` へ移す。これにより、`ndf self` が devbase でない環境で作るファイルは、uv のツールと、1 行を足す起動ファイル（`~/.bashrc` など）を除いて、すべてこのディレクトリに集まる。devbase で `ndf.sh` と錠を同じシェルの設定のディレクトリに置く形と同じになる。
 
 | ファイル | 今の場所 | 直した後の場所 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ devbase でない環境の `ndf self` の錠と記録を、状態の保存先か
 | 錠 `self.lock` | `<XDG_STATE_HOME か ~/.local/state>/ndf/self.lock` | `<XDG_CONFIG_HOME か ~/.config>/ndf/self.lock` |
 | 導入の記録 `self.json` | `<XDG_STATE_HOME か ~/.local/state>/ndf/self.json` | `<XDG_CONFIG_HOME か ~/.config>/ndf/self.json` |
 
-あわせて、退避の 1 行は呼び出し元（エントリポイントとテストの枠）だけが書く。`identity._log_retired` は `log.info` へ下げる。ログの出力先を設定した実行では記録に残り、標準エラーには出ない。
+この設計では、あわせて、退避の 1 行を呼び出し元（エントリポイントとテストの枠）だけが書くようにする。`identity._log_retired` は `log.info` へ下げる。ログの出力先を設定した実行では記録に残り、標準エラーには出ない。
 
 状態の保存先を作るのは今までどおり `identity.prepare_state_dir` だけになる。`ndf self` は状態の保存先に触れず、`UNPREPARED` のコメントのとおりの振る舞いになる。
 
@@ -86,7 +86,7 @@ devbase でない環境の `ndf self` の錠と記録を、状態の保存先か
   | 2 つのモジュールで同じ一覧を持たないか | 持たない。状態の保存先のパスを `place.py` が組み立てることも無くなる | 持つ。`identity.py` が `ndf self` のファイル名の一覧を持つ。`identity` は下の層で `entry` を読めないので、名前を 2 か所に書くか、下の層へ移す | 持たない。ただし `place.py` が状態の保存先のパスを `identity` から得るように直す必要がある（今は `XDG_STATE_HOME` だけで組み立て、`NDF_STATE_HOME` を見ない） |
   | `ndf self` が将来ファイルを足しても再発しないか | しない。足すファイルは `Place` の同じディレクトリに置く。状態の保存先を作らないことはテストで縛る | する。足すたびに一覧への追加が要る | 10.x の退避ではしない。状態の形のバージョンを上げて保存先を退避し直すときは、導入の記録も一緒に移る |
   | 足すものの少なさ | `self_place` の 2 つのパスと、テスト | 判定の一覧と、テスト | エントリポイントの外で用意を呼ぶ経路・止まったときの結果 JSON・退避の 1 行の表示を `entry/cli.py` に足し、`place.py` のパスの出どころを替え、テスト |
-  | 10.x の本物の旧い状態の退避を壊さないか | 壊さない。最初の起動が今までどおり退避する | 壊す。10.x の保存先の中へ `self.json` を書くので、最初の起動の退避が記録を退避先へ持ち去る | 壊さない。退避は導入の時点へ早まる。10.x のラッパーが動いていると、導入が「旧いラッパーが動いている」で止まる |
+  | 10.x の本物の旧い状態の退避を壊さないか | 壊さない。最初の起動が今までどおり退避する | 退避は動くが、導入の記録を守れない。10.x の保存先の中へ `self.json` を書くので、最初の起動の退避が記録を退避先へ持ち去る | 壊さない。退避は導入の時点へ早まる。10.x のラッパーが動いていると、導入が「旧いラッパーが動いている」で止まる |
 
 - 採らなかった案: 判定から `ndf self` のファイルを除く。10.x の状態がある環境では導入の記録が退避先へ移り、受け入れ条件 3 を満たせない。ファイル名の一覧が 2 つのモジュールに分かれる
 - 採らなかった案: 導入が先に状態の保存先を用意する。10.x の状態がある環境でも記録を守れ、「保存先を作るのは用意の処理だけ」の規則にもそろう。採らなかった理由は 3 つある
@@ -144,7 +144,7 @@ pytest は uv を起動しない。`run_uv` を差し替える今の `test_self_
 | 10.x の状態は今までどおり退避する（受け入れ条件 2） | `<XDG_STATE_HOME>/ndf/journal.jsonl` を置いて `install` とサブコマンドを打つ。`ndf.v10-<日付>/journal.jsonl` の中身が元と同じ | 判定から中身のある保存先を外す |
 | 10.x の状態があっても導入の記録が残る（受け入れ条件 3） | 上と同じ環境で、`SHELL=/bin/zsh`・`ZDOTDIR=<一時>` で `install` を打ち、続けてサブコマンドを打つ。次に `ZDOTDIR` を外して `status` を打ち、`ndf.sh` が `present` であることを確かめる。その後に `uninstall` を打ち、導入のときの `<一時>/.zshrc` から導入が足した 1 行が消えることを確かめる | 記録を状態の保存先へ戻す |
 | 退避の 1 行は 1 回だけ（受け入れ条件 4） | `tests/cli/test_cli.py` で、本番と同じログの出力条件をプロセスの中で作る。pytest はふつう `log.warning` を自身のログの受け手で拾い、標準エラーへ出さないので、そのままでは `_log_retired` を `log.warning` に戻しても落ちない。そこで、根のロガーの受け手を空にし（`monkeypatch.setattr(logging.root, "handlers", [])`）、`logging.lastResort` が標準エラーへ書く本番の条件にする。ケースごとに 10.x の状態（`format.json` の無い保存先に `journal.jsonl`）を新しく置き、(a) エントリポイント `ndf.cli.main` で用意を通るサブコマンドを呼ぶ、(b) テストの枠の `ndf test-slot run` を、起動する子を差し替えて呼ぶ、の 2 つの経路で、`capsys` の標準エラーのうち `RETIRED_LINE` の文と同じ行の数が 1 | `_log_retired` を `log.warning` に戻す・どちらかの経路の `_print_retired` を外す |
-| 置くディレクトリが状態の保存先と重なると止まる（受け入れ条件 5） | 一時の HOME で、(a) `XDG_CONFIG_HOME` と `XDG_STATE_HOME` に同じディレクトリ、(b) `NDF_STATE_HOME` に `XDG_CONFIG_HOME` と同じディレクトリ、(c) `XDG_CONFIG_HOME` を状態の保存先へのシンボリックリンクの親にした場合で、`install` と `install --dry-run` を打つ。どれも `precondition` で止まり、`<同じディレクトリ>/ndf` に錠・記録・`ndf.sh` ができない。別のディレクトリを指定すれば今どおり入る | 重なりの判定を外す・解決しないパスで比べる・錠の親を作った後で判定する |
+| 置くディレクトリが状態の保存先と重なると止まる（受け入れ条件 5） | 一時の HOME で、(a) `XDG_CONFIG_HOME` と `XDG_STATE_HOME` に同じディレクトリ、(b) `NDF_STATE_HOME` に `XDG_CONFIG_HOME` と同じディレクトリ、(c) `<XDG_CONFIG_HOME>/ndf` を、状態の保存先を指すシンボリックリンクにした場合で、`install` と `install --dry-run` を打つ。どれも `precondition` で止まり、`<同じディレクトリ>/ndf` に錠・記録・`ndf.sh` ができない。別のディレクトリを指定すれば今どおり入る | 重なりの判定を外す・解決しないパスで比べる・錠の親を作った後で判定する |
 | 同期された記録で起動ファイルを消さない | `install` で起動ファイルを新しく作らせ、記録の `file` を別の値に書き換えて（別のマシンから同期された記録を模す）`uninstall` を打つ。起動ファイルは消えず、NDF の 1 行だけが除かれる。`file` を書き換えなければ、今どおりファイルごと消える | `created` だけで消す・`file` を見ない |
 | 保存先の決め方 | `self_place` のテストの、devbase でない環境の錠と記録の期待値を `<XDG_CONFIG_HOME>/ndf/` の下へ直す（`test_self_install.py:127`・`:490`、`test_self_safety.py:321`） | パスの組み立てを誤る |
 
