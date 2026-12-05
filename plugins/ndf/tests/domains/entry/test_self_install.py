@@ -999,9 +999,35 @@ def test_no_claude_function_on_path_updates_even_with_an_unusable_record(plain, 
     assert uv.named("tool install") != []
 
 
-def test_shown_lines_match_the_preview_reason_exactly():
-    # 表示の理由に行の並びが完全に一致するときだけ、その行を表示した扱いにする（ほかの行を含む文字列で拾わない）
-    a, b = "x . /a/ndf.sh", "x . /b/ndf.sh"
-    assert places._shown_lines(f"除く 1 行: {a}・{b}", (a, b)) == (a, b)
-    assert places._shown_lines(f"{places.DROP_WHOLE}: {b}", (a, b)) == (b,)
-    assert places._shown_lines(f"除く 1 行: {a}・{b}", ("x", a)) == ()
+@pytest.mark.usefixtures("no_mac_ls")
+def test_uninstall_drops_the_line_of_an_unconfirmed_created_rc(plain, capsys):
+    # 作った時の実体を確かめられない記録（made が無い）でも、表示で除くと示した 1 行は適用でも除き、ファイルは残す
+    home, _ = plain
+    assert entry_cli.main(["install"]) == 0
+    profile = home / ".bash_profile"
+    record = home / ".config" / "ndf" / "self.json"
+    data = json.loads(record.read_text())
+    for edit in data["rc_edits"]:
+        edit.pop("made", None)
+    record.write_text(json.dumps(data))
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == 0
+    reasons = [i["reason"] for i in last_result(capsys)["out"]["items"] if i["path"] == str(profile)]
+    assert len(reasons) == 1 and reasons[0].endswith(places.KEEP_UNCONFIRMED)
+    assert profile.read_text() == ""
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_record_update_drops_hashes_left_by_an_older_version(plain):
+    # 前の版が確定済みの項目に残した起動ファイルの長さとハッシュは、記録を書き直すときにどの項目からも外す
+    home, _ = plain
+    assert entry_cli.main(["install"]) == 0
+    record = home / ".config" / "ndf" / "self.json"
+    data = json.loads(record.read_text())
+    for edit in data["rc_edits"]:
+        edit.update(before=0, digest="0" * 64)
+    data["rc_edits"].append({"path": str(home / "other"), "created": False, "host": "another-machine", "before": 1, "digest": "1" * 64})
+    record.write_text(json.dumps(data))
+    (home / ".bashrc").write_text("")
+    assert entry_cli.main(["install"]) == 0
+    assert "digest" not in record.read_text() and "before" not in record.read_text()

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -632,7 +631,9 @@ def _update_edits(
         if current is None:
             return False
         mine = set(drop) | set(put)
-        new = [e for e in current if not any(_ours(e, path) for path in mine)] + list(put.values())
+        kept_items = [e for e in current if not any(_ours(e, path) for path in mine)] + list(put.values())
+        # 前の版が書いた起動ファイルの長さとハッシュは、どの項目からも外して書く（同期される記録に残さない）
+        new = [{k: v for k, v in e.items() if k not in DROPPED_KEYS} for e in kept_items]
         if new == current:
             return True
         try:
@@ -790,7 +791,7 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
 
 
 def write_rc(
-    place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, str] | None = None
+    place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, Leftover] | None = None
 ) -> list[Leftover]:
     """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。
 
@@ -844,7 +845,7 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
     return unreadable, [p for p in plan if p not in hidden]
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: Mapping[Path, str] | None = None) -> list[Leftover]:
+def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: Mapping[Path, Leftover] | None = None) -> list[Leftover]:
     """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
 
     同じ実体を指す起動ファイルは 1 回だけ追記し、ほかの名前も同じ `action` で結果に出す（`_rc_plan`）。`verify` があれば
@@ -862,7 +863,12 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     fragments = [Leftover(name, "kept", f"{KEEP_RC_FRAGMENT}: {line}") for real, _, aliases in stuck for name in (real, *aliases)]
     plan = [p for p in plan if p not in stuck]
     if shown is not None:
-        unshown = [p for p in plan if (p[1] is None or not _has_rc_line(p[1].data, line)) and not {p[0], *p[2]} <= shown.keys()]
+        unshown = [
+            p
+            for p in plan
+            if (p[1] is None or not _has_rc_line(p[1].data, line))
+            and not {p[0], *p[2]} <= {path for path, item in shown.items() if item.action == "placed"}
+        ]
         for real, _, aliases in unshown:
             unreadable += [Leftover(name, "kept", f"{KEEP_RC_UNSHOWN}: {line}") for name in (real, *aliases)]
         plan = [p for p in plan if p not in unshown]
@@ -970,12 +976,37 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, A
     return {**item, "made": st.st_mtime_ns} if got is None else item
 
 
-def shown_of(items: list[Leftover]) -> dict[Path, str]:
-    """変える前の表示で変えると示したパス（`placed`・`removed`）と、示した理由。適用はこれを超えて変えない。"""
-    return {item.path: item.reason for item in items if item.action in ("placed", "removed")}
+class Dropping(Leftover):
+    """起動ファイルから除くと示した項目。除く行 `lines` と、ファイルごと消すか `whole` を持つ。
+
+    変える前の表示と適用は、表示の文でなくこの値で同じ行を照らす（表示の文を変えても、除く対象が変わらない）。
+    """
+
+    lines: tuple[str, ...]
+    whole: bool
 
 
-def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, str] | None = None) -> list[Leftover]:
+def _dropping(path: Path, lines: tuple[str, ...], whole: bool, note: str = "") -> Dropping:
+    """除くと示す項目を組む。理由の文はここでだけ組み、照合には使わない。"""
+    joined = "・".join(lines)
+    item = Dropping(path, "removed", (f"{DROP_WHOLE}: {joined}" if whole else f"除く 1 行: {joined}") + (f"。{note}" if note else ""))
+    item.lines, item.whole = lines, whole
+    return item
+
+
+def shown_of(items: list[Leftover]) -> dict[Path, Leftover]:
+    """変える前の表示の、パスごとの項目（変えると示したもの（`placed`・`removed`）を、同じパスの `kept` より先に取る）。
+
+    適用はこれを超えて変えない。表示に無いパスは、表示の後に現れたものとして扱う。
+    """
+    out: dict[Path, Leftover] = {}
+    for item in items:
+        if item.path not in out or item.action in ("placed", "removed"):
+            out[item.path] = item
+    return out
+
+
+def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: Mapping[Path, Leftover] | None = None) -> list[Leftover]:
     """NDF の `ndf.sh` が配った形と同じなら消し、devbase でなければ起動ファイルから rc の 1 行を除く。
 
     `shown` は変える前の表示（`shown_of`）。渡すと、表示で消す・除くと示したものだけを変え、ファイルごと消すのは
@@ -985,7 +1016,7 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: M
     state, diff = ndf_sh_state(place)
     if state in ("unmarked", "edited"):
         out.append(_sh_kept(place.rc_file, state, diff))
-    elif state == "ours" and shown is not None and place.rc_file not in shown:
+    elif state == "ours" and shown is not None and (place.rc_file not in shown or shown[place.rc_file].action != "removed"):
         out.append(Leftover(place.rc_file, "kept", KEEP_UNSHOWN_DROP))
     elif state == "ours":
         if apply:
@@ -997,7 +1028,7 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: M
 
 
 def _drop_lines(
-    place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str], shown: Mapping[Path, str] | None = None
+    place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str], shown: Mapping[Path, Leftover] | None = None
 ) -> list[Leftover]:
     line = rc_line(place.rc_file)
     # 記録はこの段で 1 回だけ読む（対象の選定・ファイルごと消すかの判定に同じ読み取りを使う）
@@ -1034,43 +1065,34 @@ def _drop_lines(
             continue
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
         present = tuple(one for one in lines if _has_rc_line(got.data, one))
-        if shown is not None and real in shown:
-            # 適用は、表示で除くと示した行（表示の理由と行の並びが完全に一致するもの）のうち、今もそこにある行だけを除く
+        note = KEEP_UNCONFIRMED if str(real) in unconfirmed else ""
+        whole = same
+        planned = None if shown is None else shown.get(real)
+        if shown is not None:
+            if planned is not None and planned.action != "removed":
+                # 表示で残すと示した起動ファイルは変えない。表示どおり残す理由があればそれを、無ければ表示の後に変わったことを出す
+                item = _drop_line(real, got, present, False, acl_seen, same, note)
+                out.append(item if item.action == "kept" else Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {'・'.join(present)}"))
+                keep.add(str(real))
+                continue
+            # 適用は、表示で除くと示した行のうち、今も行の全体が同じでそこにある行だけを 1 行ずつ照らして除く
             # （表示の後に同期された記録で、除く行を増やさない）
-            lines = tuple(one for one in _shown_lines(shown[real], lines) if one in present)
-            # 表示の後に見つかった行は除かず、残したことを欠けで出す
-            out += [Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {one}") for one in present if one not in lines and lines]
+            planned_lines = planned.lines if isinstance(planned, Dropping) else ()
+            lines = tuple(one for one in planned_lines if one in present)
+            whole = same and isinstance(planned, Dropping) and planned.whole
+            # 表示の後に見つかった行は、ほかの行を除けるかによらず除かず、残したことを欠けで出す
+            out += [Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {one}") for one in present if one not in lines]
+        else:
+            lines = present
         if any(one not in lines for one in present):
             # 除かずに残る NDF の行がある間は、記録を外さない（打ち直しの撤去が見つけられる）
             keep.add(str(real))
-        if shown is not None and (real not in shown or not lines):
-            # 表示で変えると示さなかったものは変えない。表示どおり残す理由があればそれを、無ければ表示の後に現れたことを出す
-            item = _drop_line(real, got, lines or (line,), False, acl_seen, same)
-            out.append(item if item.action == "kept" else Leftover(real, "kept", KEEP_UNSHOWN_DROP))
-            continue
-        whole = same and (shown is None or shown[real].startswith(DROP_WHOLE))
-        item = _drop_line(real, got, lines, apply, acl_seen, whole)
-        if str(real) in unconfirmed and item.action == "removed":
-            item = item._replace(reason=f"{item.reason}。{KEEP_UNCONFIRMED}")
-        out.append(item)
+        if lines:
+            out.append(_drop_line(real, got, lines, apply, acl_seen, whole, note))
     dropped = frozenset((gone | {str(o.path) for o in out if o.action == "removed"}) - keep)
     if apply and dropped:
         out += _record_item(place, _update_edits(place, drop=dropped))
     return out
-
-
-def _shown_lines(reason: str, lines: tuple[str, ...]) -> tuple[str, ...]:
-    """変える前の表示の理由に、除くと示した行の並びが完全に一致する `lines` の部分列。無ければ空。
-
-    表示の理由は「除く 1 行: <行>・<行>」か「<DROP_WHOLE>: <行>・<行>」。部分文字列では探さない（パスに行と同じ文字列を
-    含む表示の行で、別の行まで表示した扱いにしない）。
-    """
-    for size in range(len(lines), 0, -1):
-        for subset in itertools.combinations(lines, size):
-            joined = "・".join(subset)
-            if reason in (f"除く 1 行: {joined}", f"{DROP_WHOLE}: {joined}"):
-                return subset
-    return ()
 
 
 def _ndf_line(text: Any, rc_file: Path) -> str | None:
@@ -1134,7 +1156,9 @@ def _same_as_read(real: Path, ident: tuple[int, ...]) -> None:
         raise Changed(str(real))
 
 
-def _drop_line(real: Path, got: Any, lines: tuple[str, ...], apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
+def _drop_line(
+    real: Path, got: Any, lines: tuple[str, ...], apply: bool, acl_seen: dict[Path, AclSeen], created: bool, note: str = ""
+) -> Leftover:
     """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。一時のファイルへ書き終えた後、置き換える直前（消すときは
     消す直前）に、読んだときと同じ実体かを確かめ直し、違えば残す。ハードリンクで共有する実体は、置き換えるとこの名前だけが
     別の実体になってリンクが切れるので、変えずに手で消す案内を出す（ACL の確認より先に見て、macOS で `ls` を起動しない）。"""
@@ -1144,14 +1168,15 @@ def _drop_line(real: Path, got: Any, lines: tuple[str, ...], apply: bool, acl_se
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
         return Leftover(real, "kept", KEEP_RC)
     rest = _rc_without(got.data, *lines)
-    line = "・".join(one for one in lines if _has_rc_line(got.data, one))
+    lines = tuple(one for one in lines if _has_rc_line(got.data, one))
+    whole = created and not rest
     if not apply:
-        return Leftover(real, "removed", f"{DROP_WHOLE}: {line}" if created and not rest else f"除く 1 行: {line}")
+        return _dropping(real, lines, whole, note)
     try:
-        if created and not rest:
+        if whole:
             _same_as_read(real, got.ident)
             real.unlink()
-            return Leftover(real, "removed", f"{DROP_WHOLE}: {line}")
+            return _dropping(real, lines, True, note)
         signals.replace_text(
             real,
             rest,
@@ -1163,7 +1188,7 @@ def _drop_line(real: Path, got: Any, lines: tuple[str, ...], apply: bool, acl_se
         return Leftover(real, "kept", CHANGED)
     except OSError:
         return Leftover(real, "kept", KEEP_RC)
-    return Leftover(real, "removed", f"除く 1 行: {line}")
+    return _dropping(real, lines, False, note)
 
 
 class InheritedAcl(PermissionError):
