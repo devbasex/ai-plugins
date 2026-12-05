@@ -26,6 +26,7 @@ from ndf.adapters import github_merge
 from ndf.adapters.ci import (
     Classifier,
     FailedTestSource,
+    NoChecks,
     Reading,
     Watch,
     WatchResult,
@@ -258,8 +259,10 @@ def _watch(args: argparse.Namespace) -> dict:
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
     # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
-    watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
+    watch = Watch(_unread, args.budget, on_round=_progress)
     hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
+    stall = NoChecks(hub, args.pr, args.required, watch.clock)  # 必須のチェックが 1 つも現れない PR は上限まで待たない（#5230）
+    watch.decided = lambda r: classifier.cause(r) == "test_failed" or stall(r)
     pull = hub.pull(args.pr)
     changed = _target_changed(args, pull)
     if changed is not None:
@@ -271,11 +274,13 @@ def _watch(args: argparse.Namespace) -> dict:
         reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
     watch.reader = reader
     watched = watch.run()
+    if stall.kind is not None and stall.pull is not None:
+        return {**_pr_stopped(stall.pull, stall.kind, stall.detail(watched.elapsed)), "metrics": watched.metrics()}
     kind = watched.cause_by(classifier)
     if kind is None and args.head is not None:
         watched, unconfirmed = _confirmed(args, hub, watch, watched)
         if unconfirmed is not None:
-            return {**unconfirmed, "metrics": _wait_metrics(watched)}
+            return {**unconfirmed, "metrics": watched.metrics()}
     return _report(args, reader.pull, hub, watched, kind)
 
 
@@ -346,14 +351,9 @@ def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Opti
     return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
-def _wait_metrics(watched: WatchResult) -> dict[str, Any]:
-    """結果 JSON の `metrics` の、待ちの計測値。"""
-    return {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
-
-
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
     """待ちの結果と停止理由の種類（通っていれば None）から結果 JSON を組む。"""
-    metrics = _wait_metrics(watched)
+    metrics = watched.metrics()
     if kind == "test_failed":
         metrics.update(_failed_metrics(hub, watched.reading, Path.cwd()))
     items = _items(watched.reading, args.test)

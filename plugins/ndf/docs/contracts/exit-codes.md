@@ -48,6 +48,7 @@
 | `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
 | `mvv_unresolved` | プロジェクト MVV に反する指摘か、PR が足した MVV の根拠の記述の誤りが残った。または、根拠の記述を確かめられなかった（欠けは結果の outputs.gaps にある） | runtime | 1（failed） | conductor | — | — |
 | `needs_human` | 判断の呼び出しの回答が 2 回とも形に合わなかった | runtime | 1（failed） | human | — | — |
+| `no_checks` | PR の HEAD に必須のチェックが 1 つも現れないまま上限（ci.no-checks）を過ぎた。GitHub が CI を始めていない（ワークフローの起動の条件・PR の状態を見る） | timeout | 3（precondition） | conductor | — | — |
 | `no_question` | 回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す | validation | 3（precondition） | step | — | — |
 | `not_applicable` | 正常な否定の結果（立たない・変更なし・飛ばしてよい）。ルートはプランの on_cause が書く | validation | 3（precondition） | conductor | — | — |
 | `not_ci` | マージが CI 以外の理由（保護の規則・権限）で断られた | authorization | 1（failed） | human | — | — |

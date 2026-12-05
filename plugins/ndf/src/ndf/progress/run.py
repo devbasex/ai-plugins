@@ -51,6 +51,7 @@ from ndf.progress import (
     run_view,
     stages,
     store,
+    units_flow,
     units_guard,
 )
 from ndf.progress.folding import (
@@ -667,14 +668,23 @@ def wait(
 ) -> dict[str, Any]:
     """作業が動いている間だけ待ち、止まったら今の 1 手を返す。上限に当たれば同じ `wait` を打ち直す手を返す。
 
+    工程「実装」の単位のどれかが conductor へ戻したら、ほかの単位が動いていても待たずに返す。上限で返すときも単位ごとの
+    最新のステップと経過の秒を `items` に載せる（`units_flow.units_now`。#5230）。
     `clock` は期限を測る単調な時計（テストが `sleep` と組で差し替える）。`env` があればフェーズの境の待ちも返す（#4050）。
     """
     interval = limits.value(WAIT_POLL, "interval")
     deadline = clock() + timeout
+    # 工程を打ち直す前の作業で止まった単位を数えないように、ステートマシンの最後の事象より後の止まりだけを読む
+    since = read(st, machine_id).events[-1].at.timestamp()
     while is_live(st, machine_id):
+        units = units_flow.units_now(work_root(st.root, machine_id))
+        back = units_flow.back_to_conductor(units, since)
+        if back:
+            return units_flow.returned_report(TOOL, machine_id, units, back, _cmd("wait", machine_id))
         if clock() >= deadline:
             detail = f"ステートマシン {machine_id} を流す作業がまだ動いている（{timeout:g} 秒待った）"
-            return result.stopped(TOOL, "wait_timeout", detail, next=_cmd("wait", machine_id))
+            items = [u.item(units_flow.wall()) for u in units]
+            return result.stopped(TOOL, "wait_timeout", detail, items=items, next=_cmd("wait", machine_id))
         sleep(interval)
     v = read(st, machine_id)
     m = decide(v)

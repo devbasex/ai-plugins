@@ -10,6 +10,8 @@
 | 終わっていないチェック | `ci_pending` |
 | ランナーの割り当ての待ちだけが `ci.runner-wait` を超えた・終わったのに結論の無いチェック | `infra_wait` |
 | 一覧が出そろった後も現れない必須のチェック | `precondition` |
+| 必須のチェックが 1 つも現れず、PR が衝突している（`NoChecks`） | `base_conflict` |
+| 必須のチェックが 1 つも現れないまま `ci.no-checks` を過ぎた（`NoChecks`） | `no_checks` |
 | マージが落ちた後で、落ちたチェックが無い | `not_ci` |
 """
 
@@ -25,7 +27,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf.adapters import git
-from ndf.adapters.github import GitHub, GitHubError, text_of
+from ndf.adapters.github import GitHub, GitHubError, Pull, text_of
 from ndf.contracts import facts, limits
 from ndf.testing import ci_logs, declared, junit
 
@@ -538,6 +540,10 @@ class WatchResult:
     def cause(self, tests: Iterable[str], merge_failed: Optional[Iterable[str]] = None) -> Optional[str]:
         return self.cause_by(Classifier(tests, merge_failed))
 
+    def metrics(self) -> dict[str, Any]:
+        """結果 JSON の `metrics` の、待ちの計測値。"""
+        return {"rounds": self.rounds, "elapsed": round(self.elapsed, 1), "queued_for": round(self.queued_for, 1)}
+
     def cause_by(self, classifier: Classifier) -> Optional[str]:
         """停止理由の種類。ランナーの割り当ての待ちだけで上限を超えた `ci_pending` は `infra_wait`。"""
         kind = classifier.cause(self.reading)
@@ -685,3 +691,45 @@ class Watch:
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
     """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
     return lambda: read(github.check_runs(sha), required, tests)
+
+
+# 必須のチェックが 1 つも現れないまま待つ上限の秒の方針（`contracts/limits/`）
+NO_CHECKS = "ci.no-checks"
+
+
+@dataclass(eq=False)
+class NoChecks:
+    """`Watch.decided` に足す、必須のチェックが 1 つも現れない間の見張り（#5230）。
+
+    現れない間は読むたびに PR `number` を読み、衝突していれば（REST の `mergeable` が false）`base_conflict` にする（GitHub は
+    衝突した PR の CI を始めない）。衝突していなくても、現れないまま上限 `ci.no-checks` を過ぎたら `no_checks` にする。チェックが
+    1 つでも現れたら数え直す。チェックが現れている間は PR を読まない。止める種類と読んだ PR は `kind` と `pull` に残る。"""
+
+    hub: GitHub
+    number: int
+    required: Iterable[str]
+    clock: Callable[[], float]
+    since: Optional[float] = None
+    kind: Optional[str] = None
+    pull: Optional[Pull] = None
+
+    def __call__(self, reading: Reading) -> bool:
+        wanted = {required_key(r) for r in self.required}
+        if reading.verdict != Verdict.PENDING or reading.running or reading.queued or len(reading.missing) < len(wanted):
+            self.since = None
+            return False
+        now = self.clock()
+        self.since = now if self.since is None else self.since
+        self.pull = self.hub.pull(self.number)
+        if not self.pull.merged and self.pull.mergeable is False:
+            self.kind = "base_conflict"
+        elif now - self.since >= limits.seconds(NO_CHECKS):
+            self.kind = "no_checks"
+        return self.kind is not None
+
+    def detail(self, elapsed: float) -> str:
+        """止めた理由の文（`elapsed` は待った秒）。"""
+        assert self.pull is not None
+        if self.kind == "base_conflict":
+            return f"#{self.number} がマージ先 {self.pull.base_ref} と衝突していて、GitHub が CI を始めない"
+        return f"#{self.number}（{self.pull.head_sha[:12]}）に必須のチェックが {int(elapsed)} 秒の間 1 つも現れない"

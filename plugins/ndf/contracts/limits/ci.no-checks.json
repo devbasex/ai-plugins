@@ -1,0 +1,7 @@
+{
+  "summary": "CI の待ちで、PR の HEAD に必須のチェックが 1 つも現れないまま待つ上限の秒。超えたら no_checks で止まる（GitHub が CI を始めていない。#5230）",
+  "seconds": 600,
+  "read_by": [
+    "ndf.adapters.ci"
+  ]
+}

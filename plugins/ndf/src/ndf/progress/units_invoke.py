@@ -54,8 +54,7 @@ from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopp
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
 DESIGN_SYNC_FILE = "design-sync.json"
-# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`_unit_file_and_env` が書く）のファイル
-PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
+# 単位の回の保存先の、単位の範囲の指示のファイル（`_unit_file_and_env` が書く）
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（CI の待ちと、その失敗からしか行かないもの。#4369 の決定 13）
 CI_STEPS = (
@@ -427,7 +426,7 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     if flowed.failures or flowed.broken:
 
         def pr_of(unit: Unit) -> Optional[int]:
-            return _pr_number(
+            return units_flow.round_pr(
                 units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)], places.read_pair(ctx.sprint)).round_dir
             )
 
@@ -565,17 +564,17 @@ def _start_unit(
         try:
             report = merge_unit(ctx, branch, worktree, round_dir, ports)
         except units_flow.Queued as exc:
-            number = _pr_number(round_dir)
+            number = units_flow.round_pr(round_dir)
             assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
             exc.ticket = units_queue.Ticket(number, waiting_file, merge)
             raise
-        number = _pr_number(round_dir)
+        number = units_flow.round_pr(round_dir)
         assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
         return units_flow.unit_item(unit, number, "merged"), github_pulls.MergedPull(number, _merge_sha(report))
 
     def land(got: Optional[StageResult]) -> tuple[dict[str, Any], github_pulls.MergedPull]:
         if got is None:
-            number = _pr_number(round_dir)
+            number = units_flow.round_pr(round_dir)
             if number is None:
                 return merge()
             return units_flow.remerge(unit, units_queue.Ticket(number, waiting_file, merge), read, ports.clock)
@@ -625,11 +624,6 @@ def _merge_sha(report: Mapping[str, Any]) -> str:
 
 def _next_round(state: units_flow.RoundState) -> Path:
     return state.round_dir.parent / str(int(state.round_dir.name) + 1)
-
-
-def _pr_number(round_dir: Path) -> Optional[int]:
-    held = units_flow.saved_head(round_dir / PR_NUMBER_FILE)
-    return int(held) if held is not None and held.isdigit() else None
 
 
 def _ci_note(ctx: Context, report: Mapping[str, Any]) -> str:
@@ -857,7 +851,7 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
     head が最新でないか衝突で断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
     スプリントの作業場所はここでは進めない（進めるのは `advance` と `sprint_pr`）。
     """
-    number, reviewed = _pr_number(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
+    number, reviewed = units_flow.round_pr(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
     if number is None or not reviewed:
         raise UnitsStopped("precondition", f"回の保存先 {round_dir} に PR の番号かレビューした HEAD の記録が無いので、マージしない")
     argv = ndf_command(

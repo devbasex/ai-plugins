@@ -1,0 +1,7 @@
+{
+  "meaning": "PR の HEAD に必須のチェックが 1 つも現れないまま上限（ci.no-checks）を過ぎた。GitHub が CI を始めていない（ワークフローの起動の条件・PR の状態を見る）",
+  "std_type": "timeout",
+  "exit": "precondition",
+  "route": "conductor",
+  "retry": null
+}
