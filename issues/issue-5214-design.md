@@ -151,13 +151,18 @@ flowchart LR
   - `.git` のファイルが指すディレクトリが、共有のディレクトリの下の `worktrees/<名前>` である
   - その `gitdir` の記録がこの worktree の `.git` を、`commondir` の記録が同じ共有のディレクトリを指す（元のリポジトリに登録された worktree である）
   - 元のリポジトリの `.git` が、同じ共有のディレクトリである
-- 既定のマーカー（`.git`）のときは、ルートを求めたときの探索の結果を、Git のリポジトリの探索にも使い回す
-- そのため、プロジェクトのルートより内側に独自のマーカーがあっても、ふつうのチェックアウトか、登録された worktree の元のリポジトリの信頼を参照する
-- ディレクトリごとに、そのディレクトリ → プロジェクトのルート → linked worktree の元のリポジトリの順で最初に見つかる値が `trusted` のときだけ、そのディレクトリの `.codex/config.toml` を読む（[Codex 0.173.0 の設定ローダー](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/config/src/loader/mod.rs)の `decision_for_dir`）
+- これらの記録のファイル（worktree の `.git`・`gitdir`・`commondir` と、元のリポジトリの `.git` のファイル）は、Codex と同じく、シンボリックリンクでない通常のファイルで、64 KiB 以内のときだけ読む。条件に合わなければ、確かめられなかったものとする。記録を差し替えて、関係の無いチェックアウトの信頼を引かせないためである
+- ディレクトリごとに、そのディレクトリ → プロジェクトのルート → Git の信頼の判定に使うリポジトリの順で信頼の設定を探し、最初に見つかる値が `trusted` のときだけ、そのディレクトリの `.codex/config.toml` を読む（[Codex 0.173.0 の設定ローダー](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/config/src/loader/mod.rs)の `decision_for_dir`）。どの場所も、Codex と同じく、実体のパス（シンボリックリンクを解いたもの）を、与えられたままのパスより先に探す
+- 独自のマーカーで決まるプロジェクトのルートが Git のチェックアウトの内側にある場合も、同じ順で探す。最後の参照先は、ふつうのチェックアウトならそのルート、登録された worktree なら元のリポジトリである
+- Git のリポジトリの記録は、前の 2 つの場所で信頼が決まらず、判定が Git のリポジトリまで進んだときに初めて読み、1 回の起動で使い回す。既定のマーカー（`.git`）のときは、ルートを求めたときの探索の結果も使い回す。信頼がディレクトリかルートで決まる多くの起動で、記録を読む手間を省くためである
 
 これまでの設計案は、ユーザーの設定にあるルートの信頼だけで決めていた。そのため、ルートが `trusted` なら、利用者が明示的に `untrusted` にしたサブディレクトリの設定も読んでいた。
 
-**Codex の管理要件**: Codex は、管理要件（`/etc/codex/requirements.toml` と、macOS の MDM の `requirements_toml_base64`）を、利用者の設定より先に当てる（[Codex の管理設定](https://learn.chatgpt.com/docs/enterprise/managed-configuration#control-plugin-availability)）。この設計では、管理要件のどれかで `features.plugins` が `true` 以外なら、Codex のどの導入も候補にしない。`[marketplaces]` の `restrict_to_allowed_sources` が偽でない値のときも、候補にしない。ランチャーは、Codex の取得元の当て方（URL の正規化・ホストのパターン）を再現しないので、許可を確かめられないためである。候補が 0 件なら、その項目の名前と、管理者に確かめることを 1 行で出す。これまでの設計案は旧来の `managed_config.toml` だけを読み、管理要件を見ていなかった。
+**Codex の管理要件**: Codex は、管理要件（`/etc/codex/requirements.toml` と、macOS の MDM の `requirements_toml_base64`）を、利用者の設定より先に当てる（[Codex の管理設定](https://learn.chatgpt.com/docs/enterprise/managed-configuration#control-plugin-availability)）。この設計では、次の場合に Codex のどの導入も候補にしない。候補が 0 件なら、その項目の名前と、管理者に確かめることを 1 行で出す。これまでの設計案は旧来の `managed_config.toml` だけを読み、管理要件を見ていなかった。
+
+- `plugins` の機能を固定する最も上の管理要件の値が `true` 以外のとき。管理要件は MDM の値が最も上で、`requirements.toml` がその下である（[管理要件の場所と優先順位](https://learn.chatgpt.com/docs/enterprise/managed-configuration#locations-and-precedence)）。Codex と同じく最も上の値だけで決めるので、MDM と `requirements.toml` が食い違えば MDM の値を使う。たとえば、MDM が `true`、`requirements.toml` が `false` なら、起動の候補にする
+- 機能を固定する表の解釈が決まらないとき。表の名前は `[features]` で、Codex 0.173.0 は旧名の `[feature_requirements]` も同じ表として読む（[Codex 0.173.0 の管理要件の定義](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/config/src/config_requirements.rs#L1257-L1258)）。そのため両方の名前を見て、同じ管理要件に両方の名前がある、表でないなど、Codex が受け付けない形なら止める
+- `[marketplaces]` の `restrict_to_allowed_sources` が偽でない値のとき。ランチャーは、Codex の取得元の当て方（URL の正規化・ホストのパターン）を再現しないので、許可を確かめられないためである
 
 管理要件が `features.plugins` を固定していれば、Codex と同じく、その値を設定の層より先に当てる（[Codex 0.173.0 の管理要件の当て方](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/core/src/config/managed_features.rs#L193-L206)）。`true` に固定されていれば、利用者の設定に `false` が残っていても止めない。管理要件に指定が無いときは、上の 1〜5 の設定の層の `[features]` の `plugins` を、個別のプラグインの `enabled` より先に見る。`plugins` を持つ最も上の層の値が `true` 以外なら、Codex のどの導入も候補にしない。その層が管理者の置くもの（MDM・`managed_config.toml`・システムの設定）なら、管理者に確かめる案内を出す。利用者の置くもの（ユーザーの設定・プロジェクトの設定）なら、その設定を確かめる案内を出す。Codex 0.173.0 では、この機能のフラグを MDM の設定・`managed_config.toml`・利用者の `config.toml` のどれでも設定でき、止まっていると個別の `enabled = true` があってもプラグインを読み込まないためである（[Codex 0.173.0 の機能フラグ](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/features/src/lib.rs#L1918-L1923)）。
 

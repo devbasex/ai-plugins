@@ -18,6 +18,7 @@ import json
 import os
 import plistlib
 import re
+import stat
 import sys
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -129,7 +130,8 @@ _SOURCE_KEYS = ("managedSourcesBehavior", "wslInheritsWindowsSettings")
 
 
 def _has_policy(source: Mapping[str, Any]) -> bool:
-    return any(k not in _SOURCE_KEYS for k in source)
+    """方針の項目を持つか。Claude Code と同じく、値が `null` の項目は数えない。"""
+    return any(k not in _SOURCE_KEYS and v is not None for k, v in source.items())
 
 
 def _policy_top(sources: Sequence[Mapping[str, Any]]) -> int | None:
@@ -164,11 +166,19 @@ def _combine(base: Any, later: Any, name: str = "") -> Any:
     return later
 
 
+# 管理の設定のファイルを重ねるときに、値まで重ねる項目（起動の判定が源の値を読むもの）
+_COMPOSED = ("enabledPlugins", "managedSourcesBehavior", "policyHelper", "strictKnownMarketplaces", "extraKnownMarketplaces")
+
+
 def _compose(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """1 つの源の中のファイル（読む順。`managed-settings.json` → 追加のディレクトリの名前の順）を 1 つの設定にする。"""
+    """1 つの源のファイル（読む順）を重ねる。`_COMPOSED` 以外は方針の有無の判定にだけ使うので、後のファイルの値が `null` かだけを残す。"""
     composed: dict[str, Any] = {}
     for data in files:
-        composed = _combine(composed, dict(data))
+        for key, value in data.items():
+            if key not in _COMPOSED:
+                composed[key] = True if value is not None else None
+            else:
+                composed[key] = _combine(composed[key], value, key) if key in composed else value
     return composed
 
 
@@ -320,7 +330,7 @@ def claude_blocker(managed: Managed) -> str | None:
     if any(source.get("forceRemoteSettingsRefresh") not in (None, False) for source in managed.raw):
         return "管理設定の forceRemoteSettingsRefresh"
     top = _policy_top(managed.sources)
-    if top is not None and "policyHelper" in managed.sources[top]:
+    if top is not None and managed.sources[top].get("policyHelper") is not None:
         return "管理設定の policyHelper"
     return None
 
@@ -508,11 +518,27 @@ def _features_plugins(tables: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | 
     return None
 
 
+# 管理要件で機能を固定する表の名前。Codex 0.173.0 は旧名 `feature_requirements` も同じ表として読む
+_FEATURE_TABLES = ("features", "feature_requirements")
+UNDECIDED = object()  # 管理要件の機能の固定を解釈できない（Codex は要件の読み込みで失敗する）
+
+
+def _required_plugins(requirements: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | None:
+    """`plugins` の機能を固定する最も上の管理要件の位置と値（新旧の名前が両方ある・表でないなら `UNDECIDED`）。無ければ None。"""
+    for index, requirement in enumerate(requirements):
+        tables = [requirement[name] for name in _FEATURE_TABLES if name in requirement]
+        if len(tables) > 1 or any(not isinstance(table, dict) for table in tables):
+            return index, UNDECIDED
+        if tables and "plugins" in tables[0]:
+            return index, tables[0]["plugins"]
+    return None
+
+
 def codex_blocker(managed: CodexManaged) -> str | None:
     """Codex のどの導入も候補にしない理由（プラグインを止める要件、確かめられない取得元の制限）。無ければ None。"""
-    pinned = _features_plugins(managed.requirements)
+    pinned = _required_plugins(managed.requirements)
     if pinned is not None and pinned[1] is not True:
-        return "管理要件の features.plugins"
+        return "解釈できない管理要件の features" if pinned[1] is UNDECIDED else "管理要件の features.plugins"
     for requirement in managed.requirements:
         marketplaces = requirement.get("marketplaces")
         if isinstance(marketplaces, dict) and marketplaces.get("restrict_to_allowed_sources") not in (None, False):
@@ -530,7 +556,7 @@ def plugins_feature_off(managed: CodexManaged, view: CodexLayers) -> str | None:
     管理要件が `features.plugins` を固定していれば、Codex と同じくその値を設定より先に当てる（止める値は `codex_blocker` が扱う）。
     固定が無ければ、設定の層（優先の高い順）で `plugins` を持つ最初の層の値で決める。
     """
-    if _features_plugins(managed.requirements) is not None:
+    if _required_plugins(managed.requirements) is not None:
         return None
     found = _features_plugins(view.layers)
     if found is None or found[1] is True:
@@ -554,12 +580,31 @@ def _nearest_git(start: Path) -> Path | None:
     return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
 
 
-def _gitdir_of(dot_git: Path) -> Path:
-    """`.git` のファイルの `gitdir:` が指すディレクトリ（相対ならファイルの場所から）。形が違えば ValueError。"""
-    text = dot_git.read_text(encoding="utf-8").strip()
-    if not text.startswith("gitdir:"):
-        raise ValueError(dot_git)
-    return dot_git.parent / text.removeprefix("gitdir:").strip()
+# Git の記録のファイルを読む上限（Codex 0.173.0 の MAX_GIT_METADATA_FILE_BYTES と同じ）
+_MAX_GIT_METADATA = 64 * 1024
+
+
+def _git_metadata(path: Path) -> str | None:
+    """Git の記録の中身（前後の空白を除く）。Codex と同じく、リンクでない通常のファイルで上限以内のときだけ読む。ほかは None。"""
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_GIT_METADATA:
+            return None
+        with path.open("rb") as handle:
+            data = handle.read(_MAX_GIT_METADATA + 1)
+    except OSError:  # noqa: NDF401 ファイル: 読めない記録は、Codex と同じく、信頼を引く先を決めない扱いにする
+        return None
+    text = data.strip()
+    return os.fsdecode(text) if text and len(data) <= _MAX_GIT_METADATA else None
+
+
+def _gitdir_of(dot_git: Path) -> Path | None:
+    """`.git` のファイルの `gitdir:` が指すディレクトリ（相対ならファイルの場所から）。読めない・形が違えば None。"""
+    text = _git_metadata(dot_git)
+    if text is None or not text.startswith("gitdir:"):
+        return None
+    target = text.removeprefix("gitdir:").strip()
+    return dot_git.parent / target if target else None
 
 
 def _main_checkout(checkout: Path) -> Path | None:
@@ -568,26 +613,26 @@ def _main_checkout(checkout: Path) -> Path | None:
     Codex 0.173.0 の `resolve_root_git_project_for_trust` に倣い、worktree の記録（`worktrees/<名前>/gitdir`・`commondir`）が
     この `checkout` と共有のディレクトリを指し、元のリポジトリの `.git` が同じ共有のディレクトリであることを確かめる。
     """
-    dot_git = checkout / ".git"
     try:
-        if not dot_git.is_file() or dot_git.is_symlink():
-            return None
-        gitdir = _gitdir_of(dot_git)
-        if not gitdir.is_dir() or gitdir.is_symlink():
+        gitdir = _gitdir_of(checkout / ".git")
+        if gitdir is None or not gitdir.is_dir() or gitdir.is_symlink():
             return None
         canonical = gitdir.resolve()
         if canonical.parent.name != "worktrees":
             return None
         common = canonical.parent.parent
-        registered = canonical / (canonical / "gitdir").read_text(encoding="utf-8").strip()
-        linked_common = canonical / (canonical / "commondir").read_text(encoding="utf-8").strip()
-        if registered.name != ".git" or registered.parent.resolve() != checkout.resolve() or linked_common.resolve() != common:
+        registered = _git_metadata(canonical / "gitdir")
+        linked_common = _git_metadata(canonical / "commondir")
+        if registered is None or linked_common is None:
+            return None
+        dot_git = canonical / registered
+        if dot_git.name != ".git" or dot_git.parent.resolve() != checkout.resolve() or (canonical / linked_common).resolve() != common:
             return None
         main_root = gitdir.parent.parent.parent
         main_dot_git = main_root / ".git"
         main_git = main_dot_git if main_dot_git.is_dir() else _gitdir_of(main_dot_git)
-        return main_root if main_git.resolve() == common else None
-    except (OSError, ValueError):
+        return main_root if main_git is not None and main_git.resolve() == common else None
+    except OSError:  # noqa: NDF401 ファイル: たどれない worktree は、Codex と同じく、元のリポジトリの信頼を引かない
         return None
 
 
@@ -604,13 +649,22 @@ def _git_trust_root(first: Path | None) -> Path | None:
     return candidate if (candidate / ".git").is_dir() else _main_checkout(candidate)
 
 
-def _trusted(directory: Path, roots: Sequence[Path], trust: Mapping[str, str]) -> bool:
-    """Codex と同じ順（そのディレクトリ → `roots`（プロジェクトのルート → linked worktree の元のリポジトリ））で最初に見つかる信頼の値。"""
-    for place in (directory, *roots):
-        for key in dict.fromkeys((str(place), str(place.resolve()))):
-            if key in trust:
-                return trust[key] == "trusted"
-    return False
+def _trust_of(place: Path, trust: Mapping[str, str]) -> bool | None:
+    """`place` の信頼の値。Codex と同じく、実体のパスを別名（与えられたままのパス）より先に引く。項目が無ければ None。"""
+    for key in dict.fromkeys((str(place.resolve()), str(place))):
+        if key in trust:
+            return trust[key] == "trusted"
+    return None
+
+
+def _trusted(directory: Path, root: Path, repo: Callable[[], Path | None], trust: Mapping[str, str]) -> bool:
+    """Codex と同じ順（そのディレクトリ → ルート → Git のリポジトリ）で最初の信頼の値。`repo` は前の 2 つで決まらないときだけ呼ぶ。"""
+    for place in (directory, root):
+        found = _trust_of(place, trust)
+        if found is not None:
+            return found
+    git_root = repo()
+    return git_root is not None and _trust_of(git_root, trust) is True
 
 
 @dataclass(frozen=True)
@@ -638,14 +692,17 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
     markers = tuple(raw_markers) if isinstance(raw_markers, list) and all(isinstance(m, str) for m in raw_markers) else (".git",)
     root = project_of(cwd, markers)
     trust = _trust_map(outer)
-    # Git のリポジトリは、Codex と同じく、ルートのマーカーによらず作業ディレクトリから上へたどった最初の `.git` から求める。
-    # 既定のマーカー（.git）なら、ルートを求めたときの結果を使い回す
-    first = (root if (root / ".git").exists() else None) if markers == (".git",) else _nearest_git(cwd)
-    repo = _git_trust_root(first)
-    roots = [root, *([repo] if repo else [])]
+
+    @functools.cache
+    def repo() -> Path | None:
+        # Git のリポジトリは、Codex と同じく、ルートのマーカーによらず作業ディレクトリから上へたどった最初の `.git` から求める。
+        # 既定のマーカー（.git）なら、ルートを求めたときの結果を使い回す。信頼がそこまで進んだときに初めて 1 回だけ読む
+        first = (root if (root / ".git").exists() else None) if markers == (".git",) else _nearest_git(cwd)
+        return _git_trust_root(first)
+
     projects: list[Mapping[str, Any]] = []
     for directory in (cwd, *cwd.parents):
-        if _trusted(directory, roots, trust):
+        if _trusted(directory, root, repo, trust):
             loaded = _toml_dict(directory / ".codex" / "config.toml")
             if loaded is not None:
                 projects.append(loaded)

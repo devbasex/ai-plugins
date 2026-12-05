@@ -650,6 +650,10 @@ def codex_world(tmp: Path, project: Path) -> Path:
         ('[marketplaces]\nrestrict_to_allowed_sources = true\n[marketplaces.allowed_sources.a]\nsource = "local"\npath = "/x"\n', False),
         ('allowed_sandbox_modes = ["read-only"]\n', True),  # プラグインに関わらない要件は止めない
         ("= broken", False),
+        ("[feature_requirements]\nplugins = false\n", False),  # 旧名も同じ表として読む
+        ("[feature_requirements]\nplugins = true\n", True),
+        ("[features]\nplugins = true\n[feature_requirements]\nplugins = true\n", False),  # 新旧の両方は Codex が受け付けない
+        ("features = 1\n", False),
     ],
 )
 def test_codex_requirements(ndf_cli, world, body, allowed):
@@ -876,3 +880,73 @@ def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monke
     assert ndf_cli.main(["x"], env) == 3
     err = capsys.readouterr().err
     assert err.count("\n") == 1 and str(home / "config.toml") in err and "管理者" not in err
+
+
+def test_codex_top_requirement_wins_over_lower_requirement(ndf_cli, world):
+    """MDM の管理要件が true なら、requirements.toml の false より MDM を使う（Codex と同じく最も上の要件で決める）。"""
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    plist = tmp / "codex.plist"
+    plist.write_bytes(plistlib.dumps({"requirements_toml_base64": base64.b64encode(b"[features]\nplugins = true\n").decode()}))
+    (tmp / "req.toml").write_text("[features]\nplugins = false\n")
+    codex = no_codex_policy(ndf_cli, nowhere, mdm=(plist,), requirements=tmp / "req.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == [root]
+
+
+def test_worktree_records_must_be_regular_small_files(ndf_cli, world):
+    """worktree の記録がシンボリックリンクか上限を超えるファイルなら、元のリポジトリの信頼を引かない。"""
+    tmp, _, _, nowhere, env = world
+    home = tmp / "codex"
+    root = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
+    main, wt = linked_worktree(tmp)
+    (wt / ".codex").mkdir()
+    (wt / ".codex" / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = false\n')
+    codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n[projects."{main}"]\ntrust_level = "trusted"\n')
+    assert cands(ndf_cli, env, wt, nowhere) == []  # 登録を確かめた元のリポジトリの信頼で worktree の設定を読む
+    commondir = main / ".git" / "worktrees" / "wt" / "commondir"
+    (tmp / "commondir").write_text(commondir.read_text())
+    commondir.unlink()
+    commondir.symlink_to(tmp / "commondir")
+    assert cands(ndf_cli, env, wt, nowhere) == [root]
+    commondir.unlink()
+    commondir.write_text("../.." + " " * (64 * 1024) + "\n")
+    assert cands(ndf_cli, env, wt, nowhere) == [root]
+
+
+def test_trust_prefers_the_real_path_over_the_alias(ndf_cli, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    assert ndf_cli._trust_of(alias, {str(alias): "untrusted", str(real): "trusted"}) is True
+
+
+def test_null_items_are_not_policy(ndf_cli):
+    assert not ndf_cli._has_policy({"policyHelper": None, "managedSourcesBehavior": "merge"})
+    assert ndf_cli._policy_top([{"permissions": None}, {"enabledPlugins": {}}]) == 1
+
+
+def test_compose_keeps_values_only_for_items_the_decision_reads(ndf_cli):
+    composed = ndf_cli._compose(
+        [
+            {"permissions": {"allow": ["a"]}, "env": {"A": "1"}, "enabledPlugins": {KEY: True}},
+            {"env": None, "enabledPlugins": {"x@y": False}},
+        ]
+    )
+    assert composed == {"permissions": True, "env": None, "enabledPlugins": {KEY: True, "x@y": False}}
+    assert ndf_cli._policy_top([composed]) == 0
+
+
+def test_git_records_are_read_only_when_trust_reaches_the_repository(ndf_cli, world, monkeypatch):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    calls = []
+    real = ndf_cli._git_trust_root
+    monkeypatch.setattr(ndf_cli, "_git_trust_root", lambda first: calls.append(first) or real(first))
+    (project / "sub").mkdir()
+    assert cands(ndf_cli, env, project / "sub", nowhere) == [root]
+    assert calls == []  # プロジェクトのルートの信頼で決まるので、Git の記録を読まない
+    codex_config(tmp / "codex", f'[plugins."{KEY}"]\nenabled = true\n')
+    (project / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    assert cands(ndf_cli, env, project / "sub", nowhere) == [root]
+    assert len(calls) == 1  # 信頼の無いディレクトリが続いても、1 回だけ求めて使い回す
