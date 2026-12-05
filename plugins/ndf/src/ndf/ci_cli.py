@@ -26,7 +26,6 @@ from ndf.adapters import github_merge
 from ndf.adapters.ci import (
     Classifier,
     FailedTestSource,
-    NoChecks,
     Reading,
     Watch,
     WatchResult,
@@ -64,6 +63,7 @@ def _watch_parser(sub: Any) -> None:
     w.add_argument("--required", action="append", required=True, help="待つ必須のチェック（PR の HEAD の設定から渡す）")
     w.add_argument("--test", action="append", default=[], help="テストのチェックの名前（分割ジョブも数える）")
     w.add_argument("--budget", type=float, required=True, help="待ちの合計の秒（ランナーの割り当ての待ちは数えない）")
+    ci_plan.add_no_checks_argument(w)
     w.add_argument("--after-merge", action="store_true", help="マージの段階が落ちた後の判定")
     w.add_argument("--merge-failed", action="append", default=[], help="マージの段階が落ちたと読んだチェックの名前")
     w.add_argument(
@@ -149,6 +149,7 @@ def _add_merge(sub: argparse._SubParsersAction) -> None:
     )
     m.add_argument("--test", action="append", default=[], help="--required で待つときのテストのチェックの名前")
     m.add_argument("--budget", type=float, help="--required で待つ合計の秒")
+    ci_plan.add_no_checks_argument(m)
     ci_plan.add_bound_arguments(m)
     m.set_defaults(run=_merge)
 
@@ -261,12 +262,12 @@ def _watch(args: argparse.Namespace) -> dict:
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
     watch = Watch(_unread, args.budget, on_round=_progress)
     hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
-    stall = NoChecks(hub, args.pr, args.required, watch.clock)  # 必須のチェックが 1 つも現れない PR は上限まで待たない（#5230）
-    watch.decided = lambda r: classifier.cause(r) == "test_failed" or stall(r)
     pull = hub.pull(args.pr)
     changed = _target_changed(args, pull)
     if changed is not None:
         return changed
+    # 一覧が空の PR は予算の終わりまで待たない（#5230）。マージの段階から引き継いだ落ち（lint を含む）は見張りより先に返す
+    stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: classifier.cause(r) == "test_failed")
     if args.head is not None:
         # 一致を確かめた PR の HEAD の完全な SHA にチェックの読み取りを固定する（作業場所の HEAD を追わない。#3702）
         reader = HeadReader(hub, pull, None, args.required, args.test, pinned=pull.head_sha)
@@ -274,8 +275,8 @@ def _watch(args: argparse.Namespace) -> dict:
         reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
     watch.reader = reader
     watched = watch.run()
-    if stall.kind is not None and stall.pull is not None:
-        return {**_pr_stopped(stall.pull, stall.kind, stall.detail(watched.elapsed)), "metrics": watched.metrics()}
+    if stall.kind is not None and classifier.from_merge() is None:
+        return ci_plan.no_checks_watch_result(stall, watched.elapsed, watched.metrics(), lambda p: _target_changed(args, p))
     kind = watched.cause_by(classifier)
     if kind is None and args.head is not None:
         watched, unconfirmed = _confirmed(args, hub, watch, watched)
@@ -311,7 +312,7 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
         kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
     else:
         return None
-    return _pr_stopped(pull, kind, detail)
+    return ci_plan.pr_stopped(pull, kind, detail)
 
 
 def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[str]:
@@ -326,11 +327,6 @@ def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optiona
 def _base_conflicts(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
     """`--base` を受けた起動で、マージされていない PR がマージ先と衝突している（計算中の None は衝突としない）。"""
     return args.base is not None and not pull.merged and pull.mergeable is False
-
-
-def _pr_stopped(pull: github_mod.Pull, kind: str, detail: str) -> dict:
-    """PR で止まる結果。`instance` に PR の HEAD、`items` に PR を載せる。"""
-    return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
 def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
@@ -348,7 +344,7 @@ def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Opti
     if not _undecided(args, pull):
         return _target_changed(args, pull)
     detail = f"#{pull.number} がマージ先 {args.base} と衝突しているかを、GitHub が待ちの予算内に決めなかった"
-    return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
+    return ci_plan.pr_stopped(pull, "infra_wait", detail)
 
 
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
@@ -631,15 +627,19 @@ def _approved_by(
     return None, unreadable if unreadable is not None else _unapproved(args, target, verdict)
 
 
-def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optional[dict]:
+def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget) -> Optional[dict]:
     """`--required` を受けたら、マージする HEAD のチェックの結論を待つ。通らなければ止まる結果。
 
     読むのは、今の PR と同じだと確かめた HEAD のコミットそのもので、待つ間に PR の HEAD が動いて戻っても別のコミットの結果を読まない。
+    チェックの一覧が空の PR は、`ndf ci watch` と同じ見張り（`ci_plan.attach_no_checks`）で予算の終わりまで待たない（#5230）。
     """
     if not args.required:
         return None
     watch = Watch(watch_head(hub, pull.head_sha, list(args.required), list(args.test)), args.budget, on_round=_progress)
+    stall = ci_plan.attach_no_checks(watch, hub, pull, args)
     watched = watch.run()
+    if stall.kind is not None:
+        return ci_plan.no_checks_merge_result(stall, watched.elapsed, watched.metrics(), pull, lambda d, h: _moved(args, target, d, h))
     kind = watched.cause_by(Classifier(args.test))
     return None if kind is None else _report(args, pull, hub, watched, kind)
 
@@ -760,7 +760,7 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
     stopped = _held_mismatch(args, pull, target)
     if stopped is not None:
         return ci_plan.stopped_by_expiry(args, stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
-    return _failed_checks(args, hub, pull)
+    return _failed_checks(args, hub, pull, target)
 
 
 def _approval_of(

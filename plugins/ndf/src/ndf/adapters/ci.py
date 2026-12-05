@@ -10,8 +10,8 @@
 | 終わっていないチェック | `ci_pending` |
 | ランナーの割り当ての待ちだけが `ci.runner-wait` を超えた・終わったのに結論の無いチェック | `infra_wait` |
 | 一覧が出そろった後も現れない必須のチェック | `precondition` |
-| 必須のチェックが 1 つも現れず、PR が衝突している（`NoChecks`） | `base_conflict` |
-| 必須のチェックが 1 つも現れないまま `ci.no-checks` を過ぎた（`NoChecks`） | `no_checks` |
+| チェックの一覧が空で、PR が衝突している（`NoChecks`） | `base_conflict` |
+| チェックの一覧が空のまま、待つ上限（`no_checks_limit`）を過ぎた（`NoChecks`） | `no_checks` |
 | マージが落ちた後で、落ちたチェックが無い | `not_ci` |
 """
 
@@ -170,7 +170,8 @@ def _partition(items: Iterable[T], name_of: Callable[[T], str], test_names: set[
 
 
 class Reading(NamedTuple):
-    """必須のチェックを 1 回読んだ結果。"""
+    """必須のチェックを 1 回読んだ結果。`listed` は、必須かどうかによらず、チェックの一覧に 1 つでもチェックがあるか
+    （必須のチェックより先に動くジョブが動いていれば真。`NoChecks` が CI の始まっていない PR と見分ける）。"""
 
     failed_tests: list[Check]
     failed_other: list[Check]
@@ -179,6 +180,7 @@ class Reading(NamedTuple):
     stale: list[str]
     missing: list[str]
     settled: bool
+    listed: bool = False
 
     @property
     def verdict(self) -> str:
@@ -225,6 +227,7 @@ def read(runs: Iterable[dict], required: Iterable[str], tests: Iterable[str]) ->
         stale=[c.name for c in mine if c.state == State.STALE],
         missing=sorted(wanted - present),
         settled=bool(checks) and all(c.state in (State.DONE, State.STALE) for c in checks),
+        listed=bool(checks),
     )
 
 
@@ -246,16 +249,23 @@ class Classifier(NamedTuple):
         マージの段階がテストのチェックの落ちを読んでいれば、読み直しでまとめのチェックが終わっていなくても
         `test_failed` にする（#3153）。マージの後で落ちたチェックがどこにも無ければ `not_ci`（CI 以外の理由で断られた）。
         """
-        after_merge = self.merge_failed is not None
+        merged = self.from_merge()
+        if merged == "test_failed":
+            return merged
+        verdict = reading.verdict
+        if merged is not None and verdict in (Verdict.PENDING, Verdict.PASSED):
+            return merged
+        if verdict == Verdict.PASSED:
+            return "not_ci" if self.merge_failed is not None else None
+        return str(facts.value(VERDICTS, verdict, "cause"))
+
+    def from_merge(self) -> Optional[str]:
+        """マージの段階が落ちたと読んだチェックだけで決まる種類（テストのチェックなら `test_failed`、ほかなら `check_failed`）。
+        引き継いだ落ちが無ければ None。読んだ一覧が空でも、この種類はチェックの未出現（`NoChecks`）より先に返す。"""
         merged_tests, merged_other = split_failed(self.merge_failed if self.merge_failed is not None else [], self.tests)
         if merged_tests:
             return "test_failed"
-        verdict = reading.verdict
-        if merged_other and verdict in (Verdict.PENDING, Verdict.PASSED):
-            return "check_failed"
-        if verdict == Verdict.PASSED:
-            return "not_ci" if after_merge else None
-        return str(facts.value(VERDICTS, verdict, "cause"))
+        return "check_failed" if merged_other else None
 
 
 def cause_of(reading: Reading, tests: Iterable[str], merge_failed: Optional[Iterable[str]] = None) -> Optional[str]:
@@ -602,6 +612,7 @@ class Watch:
       失敗で停止理由が決まっているとき、読み直しに API と待ちを使わない）
     - 予算は `started`（`clock` の値）から数える。省けば作った時点。前の段階で待ち始めた呼び手は、その時刻を渡して
       同じ予算を引き継ぐ。始まりの時刻は `started` で読める
+    - `cap` があれば、読んだ時刻を渡して返る秒より長くは眠らない（`decided` が見る別の期限を過ぎて眠らない。`NoChecks.left`）
     """
 
     reader: Callable[[], Reading]
@@ -611,6 +622,7 @@ class Watch:
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     started: Optional[float] = None
+    cap: Optional[Callable[[float], Optional[float]]] = None
     _queued: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
@@ -657,6 +669,9 @@ class Watch:
             wait = self._next_wait(reading, interval, now, runner_cap)
             if wait <= 0:
                 return self._exhausted_result(reading, rounds, now, runner_cap)
+            limit = self.cap(now) if self.cap is not None else None
+            if limit is not None:
+                wait = max(0.0, min(wait, limit))
             self.sleep(wait)
             if reading.only_queued:
                 # 眠りは頼んだ秒より短くならない。時計の差が丸めで縮んでも、頼んだ秒は数える
@@ -693,43 +708,77 @@ def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) 
     return lambda: read(github.check_runs(sha), required, tests)
 
 
-# 必須のチェックが 1 つも現れないまま待つ上限の秒の方針（`contracts/limits/`）
+# チェックの一覧が空のまま待つ上限の秒の方針（`contracts/limits/`）。プロジェクトの設定 `ci.no_checks_seconds` があればそちらを使う
 NO_CHECKS = "ci.no-checks"
+# 待つ上限の秒を書く、プロジェクトの設定（`.ndf/project.json`）の `ci` の下のキー
+NO_CHECKS_KEY = "no_checks_seconds"
+
+
+def no_checks_limit(cwd: Path) -> float:
+    """チェックの一覧が空のまま待つ上限の秒。作業場所の設定の `ci.no_checks_seconds`（正の数）があればその値、無ければ・読めなければ
+    上限の設定 `ci.no-checks`。外部の CI がチェックを遅れて登録するプロジェクトは、設定で延ばす（#5230）。"""
+    held = no_checks_setting(declared.section(cwd, "ci").get(NO_CHECKS_KEY))
+    return held if held is not None else limits.seconds(NO_CHECKS)
+
+
+def no_checks_setting(value: object) -> Optional[float]:
+    """設定の `ci.no_checks_seconds` の値。正の数でなければ None（作業場所の設定とマージ先の設定の本文が同じ判定を使う）。"""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
 
 
 @dataclass(eq=False)
 class NoChecks:
-    """`Watch.decided` に足す、必須のチェックが 1 つも現れない間の見張り（#5230）。
+    """`Watch.decided` に足す、PR の HEAD のチェックの一覧が空の間の見張り（#5230）。
 
-    現れない間は読むたびに PR `number` を読み、衝突していれば（REST の `mergeable` が false）`base_conflict` にする（GitHub は
-    衝突した PR の CI を始めない）。衝突していなくても、現れないまま上限 `ci.no-checks` を過ぎたら `no_checks` にする。チェックが
-    1 つでも現れたら数え直す。チェックが現れている間は PR を読まない。止める種類と読んだ PR は `kind` と `pull` に残る。"""
+    数えるのは一覧が空の間だけである。必須のチェックより先に動くジョブが一覧にあれば、CI は進んでいるので数え直す。
+
+    - 待ちの始めに読んだ PR（`pull`）が衝突していれば（REST の `mergeable` が false）、待たずに `base_conflict` にする
+      （GitHub は衝突した PR の CI を始めない）
+    - PR を読み直すのは、GitHub が衝突の有無を計算中（`mergeable` が null）の間と、一覧が空のまま上限 `limit` を過ぎたときだけ
+      （push の直後に一覧が空なだけの PR に、API の呼び出しを足さない）
+    - 上限を過ぎたら、読み直した PR が衝突していれば `base_conflict`、していなければ `no_checks` にする
+
+    止める種類と最後に読んだ PR は `kind` と `pull` に残る。呼び手は、読み直した PR が待つ対象のままかを確かめてから
+    種類を使う。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて眠らないようにする。"""
 
     hub: GitHub
-    number: int
-    required: Iterable[str]
+    pull: Pull
+    limit: float
     clock: Callable[[], float]
     since: Optional[float] = None
     kind: Optional[str] = None
-    pull: Optional[Pull] = None
 
     def __call__(self, reading: Reading) -> bool:
-        wanted = {required_key(r) for r in self.required}
-        if reading.verdict != Verdict.PENDING or reading.running or reading.queued or len(reading.missing) < len(wanted):
+        if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
         now = self.clock()
         self.since = now if self.since is None else self.since
-        self.pull = self.hub.pull(self.number)
+        overdue = now - self.since >= self.limit
+        if overdue or (self.pull.mergeable is None and not self.pull.merged):
+            self.pull = self.hub.pull(self.pull.number)
         if not self.pull.merged and self.pull.mergeable is False:
             self.kind = "base_conflict"
-        elif now - self.since >= limits.seconds(NO_CHECKS):
+        elif overdue:
             self.kind = "no_checks"
         return self.kind is not None
 
+    def left(self, now: float) -> Optional[float]:
+        """時刻 `now` から上限までの残りの秒。一覧が空になっていなければ None。"""
+        return None if self.since is None else self.limit - (now - self.since)
+
     def detail(self, elapsed: float) -> str:
         """止めた理由の文（`elapsed` は待った秒）。"""
-        assert self.pull is not None
         if self.kind == "base_conflict":
-            return f"#{self.number} がマージ先 {self.pull.base_ref} と衝突していて、GitHub が CI を始めない"
-        return f"#{self.number}（{self.pull.head_sha[:12]}）に必須のチェックが {int(elapsed)} 秒の間 1 つも現れない"
+            return f"#{self.pull.number} がマージ先 {self.pull.base_ref} と衝突していて、GitHub が CI を始めない"
+        return (
+            f"#{self.pull.number}（{self.pull.head_sha[:12]}）のチェックの一覧が {int(elapsed)} 秒の間 空のままだった。"
+            "必須のチェックより先に動くジョブも始まっていない（ワークフローの起動の条件と PR の状態を確かめる）"
+        )
+
+
+def stop_when_unlisted(watch: Watch, stall: NoChecks, decided: Optional[Callable[[Reading], bool]] = None) -> None:
+    """対象を固定して待つ `watch` に、チェックの一覧が空の間の見張り `stall` を差し込む（`ndf ci watch` と `ndf ci merge --required`
+    が同じ形で使う）。`decided` があれば先に見る。"""
+    watch.decided = stall if decided is None else (lambda r: decided(r) or stall(r))
+    watch.cap = stall.left

@@ -1,13 +1,16 @@
-"""`ndf ci watch` が、必須のチェックが 1 つも現れない PR を上限まで待たない（#5230）。
+"""`ndf ci watch` と `ndf ci merge --required` が、チェックの一覧が空の PR を予算の終わりまで待たない（#5230）。
 
-チェックが 1 つも現れない間は PR を読み、衝突していれば（REST の `mergeable` が false）`base_conflict` で止まる。衝突して
-いなくても、現れないままコントラクトの上限（`ci.no-checks`）を過ぎたら `no_checks` で止まる。偽の GitHub と眠った分だけ進む時計を使い、
+一覧が空の間だけ数える（必須のチェックより先に動くジョブがあれば数えない）。待ちの始めに読んだ PR が衝突していれば
+（REST の `mergeable` が false）`base_conflict` で止まる。一覧が空のまま上限（作業場所の設定の `ci.no_checks_seconds`、無ければ
+上限の設定 `ci.no-checks`）を過ぎたら PR を読み直し、`no_checks` で止まる。偽の GitHub と眠った分だけ進む時計を使い、
 ネットワークへ出ず本物の時間を待たない。
 """
 
 from __future__ import annotations
 
+import argparse
 import functools
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -19,11 +22,13 @@ from ndf.adapters import ci, github
 from ndf.contracts import causes, limits
 
 from ._ci_helpers import run
-from ._github_helpers import offline_client, pull_json
+from ._github_helpers import hub, offline_client, pull_json
 
-HEAD = "2bb66a6c14a618cbac108b61737ad49cfb1ac48b"
-REPO = "devbasex/ai-plugins"
+HEAD = "c0ffee000000000000000000000000000000523a"
+MOVED = "c0ffee000000000000000000000000000000523b"
+REPO = "example-owner/example-repo"
 CAP = limits.seconds("ci.no-checks")
+INTERVAL = float(limits.policy("test-triage.check-wait").interval)
 
 
 class Clock:
@@ -37,22 +42,31 @@ class Clock:
         self.now += seconds
 
 
+Pulls = Callable[[int], dict]
+
+
+def _pull(mergeable: object, head: str = HEAD, state: str = "open") -> Pulls:
+    """読んだ回数によらず同じ PR #7 を返す関数。"""
+    return lambda n: {**pull_json(head), "mergeable": mergeable, "state": state}
+
+
 @pytest.fixture
 def serve(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., list[str]]:
-    """PR #7 の `mergeable` を `mergeable`、チェックの一覧を `checks(読んだ回数)` の偽の GitHub にし、時計を差し替える。"""
+    """PR #7 を `pulls(読んだ回数)`、チェックの一覧を `checks(読んだ回数)` の偽の GitHub にし、時計を差し替える。"""
     monkeypatch.chdir(tmp_path)
     clock = Clock()
     monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci.Watch, clock=clock, sleep=clock.sleep))
 
-    def make(mergeable: object, checks: Callable[[int], list[dict]] = lambda n: []) -> list[str]:
+    def make(pulls: object, checks: Callable[[int], list[dict]] = lambda n: []) -> list[str]:
         paths: list[str] = []
+        pull_of = pulls if callable(pulls) else _pull(pulls)
 
         def handler(request: httpx.Request) -> httpx.Response:
             paths.append(request.url.path)
             if request.url.path.endswith("/check-runs"):
                 found = checks(sum(p.endswith("/check-runs") for p in paths))
                 return httpx.Response(200, json={"total_count": len(found), "check_runs": found})
-            return httpx.Response(200, json={**pull_json(HEAD), "mergeable": mergeable})
+            return httpx.Response(200, json=pull_of(sum(p.endswith("/pulls/7") for p in paths)))
 
         monkeypatch.setattr(github, "client", lambda **_: offline_client(handler))
         return paths
@@ -60,25 +74,45 @@ def serve(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., list
     return make
 
 
-def _argv(budget: float) -> list[str]:
-    return ["watch", "--pr", "7", "--repo", REPO, "--required", "pytest", "--test", "pytest", "--budget", str(budget)]
+def _argv(budget: float, *extra: str) -> list[str]:
+    return ["watch", "--pr", "7", "--repo", REPO, "--required", "pytest", "--test", "pytest", "--budget", str(budget), *extra]
+
+
+def _pull_reads(paths: list[str]) -> int:
+    return sum(p.endswith("/pulls/7") for p in paths)
 
 
 def test_a_conflicting_pr_without_checks_stops_at_once_with_base_conflict(serve, capsys, last_result) -> None:
-    serve(False)
+    paths = serve(False)
     assert ci_cli.main(_argv(3600)) == causes.exit_code("base_conflict")
     out = last_result(capsys.readouterr().out)
     assert out["cause"]["kind"] == "base_conflict" and "衝突" in out["cause"]["detail"]
     assert out["items"] == [{"kind": "pr", "number": 7}]
     assert out["metrics"]["rounds"] == 1 and out["metrics"]["elapsed"] == 0.0
+    assert _pull_reads(paths) == 1  # 待ちの始めに読んだ PR をそのまま使う
 
 
-def test_no_checks_past_the_declared_cap_stops_with_no_checks_before_the_budget(serve, capsys, last_result) -> None:
-    serve(True)
+def test_no_checks_stops_at_the_cap_and_reads_the_pr_only_at_the_start_and_the_cap(serve, capsys, last_result) -> None:
+    paths = serve(True)
     assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
     out = last_result(capsys.readouterr().out)
     assert out["cause"]["kind"] == "no_checks"
-    assert CAP <= out["metrics"]["elapsed"] < CAP * 10
+    assert out["metrics"]["elapsed"] == pytest.approx(CAP, abs=0.1)  # 次の読み取りまでの眠りを上限までに縮める
+    assert _pull_reads(paths) == 2
+
+
+def test_a_project_declared_cap_replaces_the_default(serve, capsys, last_result, tmp_path) -> None:
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"ci": {"no_checks_seconds": CAP * 2}}), encoding="utf-8")
+    serve(True)
+    assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
+    assert last_result(capsys.readouterr().out)["metrics"]["elapsed"] == pytest.approx(CAP * 2, abs=0.1)
+
+
+def test_the_argument_cap_replaces_the_declared_one(serve, capsys, last_result) -> None:
+    serve(True)
+    assert ci_cli.main(_argv(CAP * 10, "--no-checks", str(CAP / 2))) == causes.exit_code("no_checks")
+    assert last_result(capsys.readouterr().out)["metrics"]["elapsed"] == pytest.approx(CAP / 2, abs=0.1)
 
 
 def test_checks_that_appear_before_the_cap_are_waited_for(serve, capsys, last_result) -> None:
@@ -88,7 +122,57 @@ def test_checks_that_appear_before_the_cap_are_waited_for(serve, capsys, last_re
     assert last_result(capsys.readouterr().out)["status"] == "ok"
 
 
+def test_an_earlier_job_running_past_the_cap_keeps_the_wait(serve, capsys, last_result) -> None:
+    # 必須のチェックより先に動くジョブ（build）が上限より長く動き、その後に必須のチェックが現れて通る
+    reads = int(CAP / INTERVAL) + 2  # 上限を過ぎるのに十分な回数（眠りは最初の間隔より短くならない）
+    paths = serve(True, lambda n: [run("build", status="in_progress")] if n < reads else [run("build"), run("pytest", rid=2)])
+    assert ci_cli.main(_argv(CAP * 100)) == 0
+    assert last_result(capsys.readouterr().out)["status"] == "ok"
+    assert _pull_reads(paths) == 1
+
+
 def test_running_checks_do_not_read_the_pr_again(serve, capsys, last_result) -> None:
     paths = serve(None, lambda n: [run("pytest", status="in_progress")] if n < 3 else [run("pytest")])
     assert ci_cli.main(_argv(CAP * 10)) == 0
-    assert sum(p.endswith("/pulls/7") for p in paths) == 1  # 最初の 1 回だけ
+    assert _pull_reads(paths) == 1  # 最初の 1 回だけ
+
+
+def test_a_pr_moved_while_waiting_is_approval_stale_not_base_conflict(serve, capsys, last_result) -> None:
+    # 待つ間に HEAD が動き、動いた先が衝突している。固定した古い HEAD の一覧と新しい PR の衝突を組み合わせない
+    serve(lambda n: {**pull_json(HEAD if n < 2 else MOVED), "mergeable": True if n < 2 else False})
+    argv = _argv(CAP * 10, "--head", HEAD, "--base", "develop")
+    assert ci_cli.main(argv) == causes.exit_code("approval_stale")
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "approval_stale"
+
+
+def test_a_pr_closed_without_merging_while_waiting_is_a_precondition(serve, capsys, last_result) -> None:
+    serve(lambda n: {**pull_json(HEAD), "mergeable": True, "state": "open" if n < 2 else "closed"})
+    assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("precondition")
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "precondition" and "閉じて" in out["cause"]["detail"]
+
+
+def test_a_non_test_failure_from_the_merge_wins_over_no_checks(serve, capsys, last_result) -> None:
+    serve(True)
+    argv = _argv(CAP * 10, "--after-merge", "--merge-failed", "lint")
+    assert ci_cli.main(argv) == causes.exit_code("check_failed")
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "check_failed"
+
+
+def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_path) -> None:
+    # `ndf ci merge --required` のマージの前の待ちも、同じ見張りで止まる
+    monkeypatch.chdir(tmp_path)
+    clock = Clock()
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci.Watch, clock=clock, sleep=clock.sleep))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/check-runs"):
+            return httpx.Response(200, json={"total_count": 0, "check_runs": []})
+        return httpx.Response(200, json={**pull_json(HEAD), "mergeable": True})
+
+    gh = hub(REPO, handler)
+    pull = gh.pull(7)
+    args = argparse.Namespace(required=["pytest"], test=["pytest"], budget=CAP * 10, no_checks=None, approved_head=None)
+    got = ci_cli._failed_checks(args, gh, pull, ci_cli._pr_target(gh, pull))
+    assert got is not None and got["cause"]["kind"] == "no_checks"
+    assert got["metrics"]["elapsed"] == pytest.approx(CAP, abs=0.1)

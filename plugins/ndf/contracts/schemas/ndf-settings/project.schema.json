@@ -1367,6 +1367,12 @@
     "Ci": {
       "additionalProperties": false,
       "properties": {
+        "no_checks_seconds": {
+          "description": "CI の待ち（ndf ci watch・ndf ci merge --required）で、PR の HEAD のチェックの一覧が空のまま待つ上限の秒。外部の CI がチェックを遅れて登録するプロジェクトは延ばす。省けば上限の設定 ci.no-checks",
+          "exclusiveMinimum": 0,
+          "title": "No Checks Seconds",
+          "type": "number"
+        },
         "required_checks": {
           "default": [],
           "items": {
