@@ -19,7 +19,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
 from ndf.core import actors
-from ndf.domains.relay import claude_args, signals
+from ndf.domains.relay import claude_args, registry, signals
 from ndf.domains.relay.hub_decide import _major
 
 RESULTS = ("updated", "up_to_date", "skipped", "failed")
@@ -184,8 +184,8 @@ _PLAIN = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/@+=:,-]*")
 # 除くオプションは引数の分解（`claude_args`）と同じ規則から作る（r5-7）。最初の入力は位置引数か、内側の -- の後ろの語である。
 # 引数の表は停止の 1 行を組むときだけ読む（一覧などのほかのコマンドの起動で読まない。r6-7）
 _KEPT = (
-    "元の起動で claude に渡した引数（claude で起動したならその引数、ndf relay run で起動したなら ndf relay run の後ろの引数。"
-    "区切りの -- を省いていても同じ）から、最初の入力（内側の -- の後ろに置いたなら -- ごと）と、"
+    "元の起動で claude に渡した引数（claude で起動したならその引数、ndf relay run で起動したならその中で claude に渡した引数。"
+    "元の区切りの -- は移さず、ラッパーの --prompt はその値ごと外す）から、最初の入力（内側の -- の後ろに置いたなら -- ごと）と、"
     "{options} を値ごと除いたもの（--disallowedTools・--settings などの権限の指定は値ごと残し、区切りの -- の後ろに置く）"
 )
 
@@ -217,12 +217,10 @@ MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
 MAJOR_AGAIN_NAMED_RESUME = (
     "tmux の外で ndf relay restart {name} --resume {session} --after {pid} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
 )
-# 貼る先は起動に成功したときだけ、名前の完全一致（`=`）で開く（前方一致で別のラッパーの会話へ貼らない。r5-5）。開く前に、結果の
-# pid と一覧の pid が同じこと（開く会話がこの復旧で起動したもの）を確かめる（r6-1）
+# カットポイントは、止まったラッパーが残した入力（`ndf-next` のブロック）をハブが最初の入力にする。利用者は貼らない（r7-1・r7-5）
 MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay restart {name} --fresh --after {pid} を打つ。終了コード 0 で起動できて、結果の items の pid と"
-    " ndf relay ls の {name} の pid が同じときだけ、tmux -L ndf-lanes attach -t ={name} で開いた会話に ndf-next のブロックの中身を"
-    "最初の入力として貼る（起動できないか pid が違えば貼らない）"
+    "tmux の外で ndf relay restart {name} --fresh --after {pid} を打ち、ndf-next のブロックの中身を最初の入力にした新しい会話で続ける"
+    "（ブロックはこのラッパーが残してあるので貼らない）"
 )
 # 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
 MAJOR_AGAIN_PLAN = (
@@ -276,6 +274,17 @@ def major_again(
         return again
     key = "answer_plan" if unsent == "answer" and plan else unsent
     return MAJOR_UNSENT[key].format(again=again)
+
+
+def keep_cut_input(directory: Path, named: bool, stopped: Optional[str], again: str, prompt: str) -> None:
+    """名前つきのラッパーがカットポイントで、メジャーバージョンの違いで止まったなら、次の会話へ渡すはずだった入力を残す。
+
+    `named` はリレーハブが起動した名前つきのラッパーか、`stopped` は停止理由（止まらなければ None）、`again` はそのときの続け方。理由が続け方で終わるときだけメジャーバージョンの
+    停止である。`restart --fresh --after <pid>` がこの入力を最初の入力にするので、利用者は貼らず、貼る先を確かめる必要も無い（r7-1）。
+    """
+    if stopped is None or not stopped.endswith(again) or not prompt or not named:
+        return
+    signals.replace_json(directory / registry.CUT_INPUT_FILE, {"pid": os.getpid(), "prompt": prompt})
 
 
 def _plain_or(value: str, placeholder: str) -> str:

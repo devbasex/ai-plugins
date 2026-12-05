@@ -91,6 +91,35 @@ def test_again_after_another_stop_is_refused(ctx):
     assert (got.ok, got.cause, ctx.tmux.commands) == (False, "refused", [])
 
 
+def test_a_stale_after_on_a_running_wrapper_does_not_ask_to_stop_it(ctx):
+    # r7-2: 古い停止の案内（pid の違う --after）では、動いている同じ名前のラッパーを止めるよう案内しない
+    _register(ctx, REGISTERED)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert (got.ok, got.cause, len(ctx.tmux.commands)) == (False, "refused", 1)
+    assert "ndf relay stop" not in got.summary and "1001" in got.summary
+
+
+def test_fresh_after_a_cut_point_starts_with_the_input_the_wrapper_kept(ctx):
+    # r7-1・r7-5: カットポイントで止まったラッパーが残した入力を最初の入力にし、使った後に消す（利用者に貼らせない）
+    _register(ctx, REGISTERED)
+    _stopped(ctx)
+    kept = registry.wrapper_dir(ctx.state_dir, "t1") / registry.CUT_INPUT_FILE
+    kept.write_text(json.dumps({"pid": 42, "prompt": "--- ndf-next ---"}), encoding="utf-8")
+    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}).ok
+    assert _claude_args(ctx.tmux.commands[-1]) == [*KEPT, "--", "--- ndf-next ---"]
+    assert not kept.exists()
+
+
+def test_fresh_does_not_take_an_input_kept_by_another_stop(ctx):
+    _register(ctx, REGISTERED)
+    _stopped(ctx)
+    kept = registry.wrapper_dir(ctx.state_dir, "t1") / registry.CUT_INPUT_FILE
+    kept.write_text(json.dumps({"pid": 7, "prompt": "古いブロック"}), encoding="utf-8")
+    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}).ok
+    assert _claude_args(ctx.tmux.commands[-1]) == KEPT
+
+
 def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_on_failure(ctx, monkeypatch):
     # r6-6: 止まった対象の復旧は tmux の有無を先に聞かず、セッションを作れなければ止まった起動の状態を残す
     _register(ctx, REGISTERED)

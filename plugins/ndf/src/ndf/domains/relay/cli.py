@@ -280,6 +280,10 @@ def _hub(args: argparse.Namespace) -> int:
     return _outcome(hub.submit(ctx, req), warnings)
 
 
+# `restart --after` を渡すときにどれかが要る引数（引数の解析の確かめと規約の生成が同じ値を読む。r7-7・r7-8）
+AFTER_NEEDS = ("--resume", "--fresh")
+
+
 def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。
 
@@ -536,9 +540,10 @@ def _parser() -> argparse.ArgumentParser:
         "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
     )
     again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、最初の入力なしで新しい会話を始める")
-    p["restart"].add_argument(
+    after = p["restart"].add_argument(
         "--after", type=int, help="止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
     )
+    after.ndf_requires_any = AFTER_NEEDS  # 規約の生成（`spec_args`）が読む
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")
@@ -597,7 +602,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     if args.action == "spawn" and (reason := _spawn_flags_error(args)):
         parser.error(reason)
     if args.action == "restart" and args.after is not None and args.resume is None and not args.fresh:
-        parser.error("--after は --resume か --fresh と一緒に渡す")
+        parser.error(f"--after は {'・'.join(AFTER_NEEDS)} のどれかと一緒に渡す")
     if getattr(args, "rest", None) and args.rest[0] == "--":
         args.rest = args.rest[1:]
     return args

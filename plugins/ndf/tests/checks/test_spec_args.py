@@ -93,6 +93,20 @@ def test_a_required_exclusive_group_needs_exactly_one():
     assert [check(v) for v in ({}, {"name": "t1"}, {"--all": True}, {"name": "t1", "--all": True})] == [False, True, True, False]
 
 
+def test_an_option_that_needs_one_of_others_is_checked_by_the_schema():
+    # r7-7: restart の --after のように、渡すときにどれかが要る引数（`ndf_requires_any`）を規約でも確かめる
+    parser = argparse.ArgumentParser(prog="x")
+    parser.add_argument("--resume")
+    parser.add_argument("--fresh", action="store_true")
+    after = parser.add_argument("--after", type=int)
+    after.ndf_requires_any = ("--resume", "--fresh")
+    tree = spec_args.tree_of(parser)
+    schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", tree, True, False, None, "cli"))
+    check = Draft202012Validator(schema).is_valid
+    assert [check(v) for v in ({"--after": 1}, {"--after": 1, "--fresh": True}, {"--after": 1, "--resume": "s"})] == [False, True, True]
+    assert "`--resume`・`--fresh` のどれかが必須" in spec_render._arg_text(tree.options[2])
+
+
 def test_remainder_positional_is_an_optional_array():
     parser = argparse.ArgumentParser()
     got = spec_args.arg_of(parser.add_argument("rest", nargs=argparse.REMAINDER))

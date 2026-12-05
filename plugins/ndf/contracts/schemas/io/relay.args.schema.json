@@ -661,6 +661,22 @@
         "subcommand",
         "name"
       ],
+      "dependentSchemas": {
+        "--after": {
+          "anyOf": [
+            {
+              "required": [
+                "--resume"
+              ]
+            },
+            {
+              "required": [
+                "--fresh"
+              ]
+            }
+          ]
+        }
+      },
       "not": {
         "required": [
           "--resume",

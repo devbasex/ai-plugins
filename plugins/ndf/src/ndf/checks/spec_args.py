@@ -51,6 +51,8 @@ class Arg:
     one_of: tuple[str, ...] = ()
     # この引数を含み、2 つ以上を同時に渡せない引数の名前の組（argparse の `add_mutually_exclusive_group`）
     apart: tuple[str, ...] = ()
+    # この引数を渡すときに、どれか 1 つ以上が一緒に要る引数の名前（action の属性 `ndf_requires_any`）
+    requires_any: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,7 @@ def arg_of(action: argparse.Action) -> Arg | None:
         remainder=positional and action.nargs == argparse.REMAINDER,
         repeated=array and _is_repeated(action),
         requires=tuple(getattr(action, "ndf_requires", ())),
+        requires_any=tuple(getattr(action, "ndf_requires_any", ())),
         one_of=tuple(getattr(action, "ndf_one_of", ())),
     )
 

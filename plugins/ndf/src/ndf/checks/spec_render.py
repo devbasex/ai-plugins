@@ -165,6 +165,9 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         dependent = {a.name: list(a.requires) for a in args if a.requires}
         if dependent:
             branch["dependentRequired"] = dependent
+        any_of = {a.name: {"anyOf": [{"required": [n]} for n in a.requires_any]} for a in args if a.requires_any}
+        if any_of:
+            branch["dependentSchemas"] = any_of
         groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
         rules = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
         # 排他のグループ（argparse の `add_mutually_exclusive_group`）は、どの 2 つも同時に渡さない。省略は許す
@@ -369,6 +372,8 @@ def _arg_text(arg: Arg) -> str:
     apart = [code(n) for n in arg.apart if n != arg.name]
     if apart:
         parts.append(f"{'・'.join(apart)} と同時に渡さない")
+    if arg.requires_any:
+        parts.append(f"渡すときは {'・'.join(code(n) for n in arg.requires_any)} のどれかが必須")
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:

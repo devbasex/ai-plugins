@@ -14,7 +14,7 @@ import pytest
 
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
-from ndf.domains.relay import plugin_update
+from ndf.domains.relay import plugin_update, registry
 from ndf.domains.relay.plugin_update import Origin, Target
 
 # 実測の行（Task 0 と設計の「目指す姿の根拠」）
@@ -591,3 +591,22 @@ def test_major_again_says_which_input_was_not_delivered():
     # 計画のレーンの回答は計画が届け直すので、入力し直させない
     plan = plugin_update.major_again({"NDF_RELAY_PLAN": "p9"}, "t1", "s1", False, CWD, "answer")
     assert plan == plugin_update.MAJOR_UNSENT["answer_plan"].format(again=plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9"))
+
+
+@pytest.mark.parametrize(
+    ("named", "stopped", "kept"),
+    [
+        (True, "ndf-relay: ... 続け方", True),
+        (False, "ndf-relay: ... 続け方", False),  # 端末のラッパーは利用者がブロックを入力するので残さない
+        (True, "停止シグナルで止まった", False),  # メジャーバージョンの停止でなければ残さない
+        (True, None, False),
+    ],
+)
+def test_a_named_wrapper_keeps_the_cut_input_only_when_a_major_stops_it(tmp_path, monkeypatch, named, stopped, kept):
+    # r7-1: restart --fresh --after <pid> が最初の入力にするため、止まった起動の pid と一緒に残す
+    monkeypatch.setattr(plugin_update.os, "getpid", lambda: PID)
+    plugin_update.keep_cut_input(tmp_path, named, stopped, "続け方", "ブロック")
+    path = tmp_path / registry.CUT_INPUT_FILE
+    assert path.exists() is kept
+    if kept:
+        assert json.loads(path.read_text(encoding="utf-8")) == {"pid": PID, "prompt": "ブロック"}

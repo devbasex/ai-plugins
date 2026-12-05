@@ -479,6 +479,7 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         seen = _again_seen(ctx, name, entry, req, target or identity.lock_held(lock))
         if seen is not None:
             return seen
+        args = [*args, *_cut_input(ctx, name, req)]
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
     refused = _over_cap(ctx, running, name, _held(req))
@@ -495,6 +496,7 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     got = _launch(ctx, name, entry if args is None else {**entry, "args": args}, env)
     if again and got.ok:
         got = _again_record(ctx, name, entry, req, got)
+        (registry.wrapper_dir(ctx.state_dir, name) / registry.CUT_INPUT_FILE).unlink(missing_ok=True)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return _with_pending(got, pending)
@@ -503,9 +505,12 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
 def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[str, Any], alive: bool) -> Optional[Outcome]:
     """`restart-again` を起動へ進める前の判定。進めるなら None。
 
-    要求の `after`（止まった起動のラッパーの pid。停止の 1 行が示す）が記録の `after` と同じなら、同じ停止からの打ち直しとして
-    起動せずに最初の結果を返す（会話が違えば断る）。記録に無い `after` は、今の状態ファイルの止まった起動と同じときだけ通す。
-    対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）。
+    1. 要求の `after`（止まった起動のラッパーの pid。停止の 1 行が示す）が記録の `after` と同じなら、同じ停止からの打ち直しとして
+       起動せずに最初の結果を返す（会話が違えば断る）
+    2. 記録に無い `after` が今の状態の pid と違えば、古い停止の案内なので、今の対象を示して断る。止めることは案内しない
+       （止めても同じ要求は通らず、動いている作業を打ち切るだけになる。r7-2）
+    3. 対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）。`after` が今の pid と同じなら、
+       止まる途中なので待って打ち直すよう示す
     """
     after = req.get("after")
     done = entry.get(AGAIN_KEY)
@@ -516,6 +521,17 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
             )
         item = {"name": name, "pid": done.get("pid"), "session_id": done.get("session_id")}
         return Outcome(True, f"{name} は同じ要求で既に起動し直してある。起動し直さない（最初の結果: {done.get('summary')}）", "", [item])
+    pid = registry.state_pid(registry.wrapper_dir(ctx.state_dir, name))
+    if after is not None and pid != after:
+        now = "動いている" if alive else "止まっている"
+        return Outcome(
+            False,
+            f"停止の案内の pid {after} は今の {name} の起動ではない（今の pid は {pid}、{now}）。古い案内なので打ち直さず、止めもしない。"
+            f"今の {name} の状態は ndf relay ls で確かめる",
+            "refused",
+        )
+    if alive and after is not None:
+        return Outcome(False, f"{name}（pid {after}）はまだ終わっていない。終わってから同じコマンドを打ち直す", "refused")
     if alive:
         return Outcome(
             False,
@@ -523,13 +539,25 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
             f"続けるなら利用者の承認を得てから ndf relay stop {name} で止め、止まってから打ち直す",
             "refused",
         )
-    if after is not None and registry.state_pid(registry.wrapper_dir(ctx.state_dir, name)) != after:
-        return Outcome(False, f"{name} の止まった起動（pid {after}）が今の状態と違う。ndf relay ls で今の状態を確かめる", "refused")
     return None
 
 
+def _cut_input(ctx: Context, name: str, req: Mapping[str, Any]) -> list[str]:
+    """`--fresh --after <pid>` の最初の入力。その起動がカットポイントで残した入力（`registry.CUT_INPUT_FILE`）があれば
+    `["--", <入力>]`、無ければ空（最初の入力なしで始める）。入力は `--` の後ろに置き、オプションの値として読まれないようにする。"""
+    if req.get("resume") is not None or req.get("after") is None:
+        return []
+    path = registry.wrapper_dir(ctx.state_dir, name) / registry.CUT_INPUT_FILE
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # 残した入力が無い・壊れていれば、最初の入力なしで始める
+        return []
+    prompt = kept.get("prompt") if isinstance(kept, dict) and kept.get("pid") == req.get("after") else None
+    return ["--", prompt] if isinstance(prompt, str) and prompt else []
+
+
 def _again_record(ctx: Context, name: str, entry: dict[str, Any], req: Mapping[str, Any], got: Outcome) -> Outcome:
-    """`restart-again` で起動したラッパーの pid と会話を登録簿の行に記録し、結果の項目にも載せる（打ち直しと貼る先の確かめに使う）。"""
+    """`restart-again` で起動したラッパーの pid と会話を登録簿の行に記録し、結果の項目にも載せる（同じ停止からの打ち直しに返す）。"""
     directory = registry.wrapper_dir(ctx.state_dir, name)
     state = registry.read_state(directory)
     pid = registry.state_pid(directory)
