@@ -386,16 +386,15 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
 
     def _first_start(self, prompt: str) -> Optional[Ended]:
         """最初のセグメントを起動する。利用者が --resume で続けた会話の途中では更新しない（I3）。"""
-        first = self.s.first_session or str(uuid.uuid4())
+        first, launch = self.s.first_session or str(uuid.uuid4()), uuid.uuid4().hex
         self._tell_at_start()
         ended = self._before_start(update=not self.s.first_resume)
-        # 起動できないバージョン・確かめの間に届いた停止では使用率を取らない（GET と待ちを払わない。#5215）。`_start` は記録を読み直すだけ
-        ended = ended or self._refuse_old_claude(self._env_for(None, uuid.uuid4().hex, first)) or self._stop_requested()
-        return (
-            ended
-            if ended is not None
-            else self._start(Launch(1, first, self._initial(self.wall.now()), prompt, resume=self.s.first_resume))
-        )
+        if ended is not None:
+            return ended
+        # 基準の時刻は確かめの前に決め、`_start` も同じ起動の ID と環境を使う。確かめに落ちたら使用率を取らない（#5215。r2-1・r2-4）
+        at, env = self.wall.now(), self._env_for(None, launch, first)
+        ended = self._refuse_old_claude(env) or self._stop_requested()
+        return ended if ended is not None else self._start(Launch(1, first, self._initial(at), prompt, self.s.first_resume), (launch, env))
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""
@@ -677,19 +676,21 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         "repost": AskSteps._on_ask_repost,
     }
 
-    def _start(self, req: Launch) -> Optional[Ended]:
+    def _start(self, req: Launch, made: Optional[tuple[str, dict[str, str]]] = None) -> Optional[Ended]:
         """子を起動して None を返す。起動できなければ置いたマーカーを消し、停止理由を返す（記録は `_loop` の `_end` が書く）。
 
         前のセグメントがあれば先に書き戻す。起動先は `_launch_target` が確定し、その `Target` の環境と起動引数をそのまま使う。
         起動ごとに起動の ID を作り、候補を試す前に今の起動として記録して子へ渡す。起動できなければ記録を外す（#3814）。
         起動先の根が分かれば、子の `PATH` を `session_env.with_launched_ndf` で起動先のバージョンにそろえる（#3909）。
+        `made` は最初のセグメントが確かめに使った起動の ID と子の環境（同じものを使い、組み立て直さない）。
         """
         prev = self.section
         if prev is not None:
             self._settle(prev)
-        launch = uuid.uuid4().hex
+        launch = made[0] if made is not None else uuid.uuid4().hex
+        env = made[1] if made is not None else self._env_for(None, launch, req.session_id)
         missing = self._cwd_missing()  # `_before_start` の後に消えたときのために、マーカーを置く前にも確かめる
-        missing = missing or self._refuse_old_claude(self._env_for(None, launch, req.session_id))
+        missing = missing or self._refuse_old_claude(env)
         if missing is not None:
             return missing
         begun = self.wall.now()  # 子が記録を書くより前（認証の失敗の確かめは、この時刻より後の記録だけを読む）
@@ -700,7 +701,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         signals.set_launch(self.dir, launch)
         self.rewake_used = {}  # 今の起動の記録は登録なし。登録を渡す候補だけが `_rewake_child` で書き直す
         signals.drop_other_busy(self.dir, launch)  # 今の起動の記録は子の SessionStart の hook が書く（#4049）
-        self.rewake = self._rewake_plan(self._env_for(None, launch, req.session_id))  # 起床の hook の登録の前提（#4068）
+        self.rewake = self._rewake_plan(env)  # 起床の hook の登録の前提（#4068）
         try:
             got = self._launch_target(req, [CLAUDE, *head, *self.s.args, *once], launch)
         except Halt as halt:

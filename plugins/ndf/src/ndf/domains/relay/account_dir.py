@@ -673,10 +673,10 @@ def _check_credentials(local: Local) -> Optional[str]:
     except _Outside:
         return NOT_LOCAL
     oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+    if reg.refresh_missing(oauth):  # ログインが期限で終わった形（トークンがどちらも空）も、登録し直すほかない（#5215）
+        return "no_refresh"
     if not isinstance(oauth, dict) or not _filled(oauth.get("accessToken")):
         return "no_credentials"
-    if not _filled(oauth.get("refreshToken")):
-        return "no_refresh"
     return None
 
 

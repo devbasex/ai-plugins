@@ -28,12 +28,14 @@ from ndf.contracts import facts
 from ndf.domains.relay import (
     account_choice,
     account_decide,
+    account_dir,
     account_fresh,
     accounts,
     cli,
     launch_inputs,
     launch_target,
     markers,
+    signals,
     stop_signal,
     wrapper,
     wrapper_launch,
@@ -74,11 +76,11 @@ class FakeFresh:
         return {n: self.results.get(n, failed(account_fresh.FRESH_TIMEOUT)) for n in generations}
 
 
-def _run(tmp_path, children, fresh, environ=None, prepare=None, raw_done=None, prompt="最初の 1 行"):
+def _run(tmp_path, children, fresh, environ=None, prepare=None, raw_done=None, prompt="最初の 1 行", wall=None):
     s = make_settings(tmp_path, environ={**make_settings(tmp_path).environ, **(environ or {})}, fresh=fresh)
     spawn = Spawner(children)
     out = io.BytesIO()
-    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out, wall=wall)
     w.raw_done = raw_done
     if prepare:
         prepare(s.state_dir)
@@ -201,6 +203,98 @@ def test_5215_5_an_unknown_explicit_name_is_tried_even_if_its_old_record_is_limi
     children = [FakeChild([], 0), FakeChild([], 0)]  # 起動の後は記録の上限で替えうる（最初の起動先だけを見る）
     ended, spawn, w, _ = _run(tmp_path, children, fake, prepare=lambda state: accounts.use(state, "work1"))
     assert _envs(spawn)[0] == "work1"
+
+
+# ---------------------------------------------------------------- 受け入れ条件 5: ログインが期限で終わったアカウントは選ばない
+
+# 利用者の報告（#5215 の追加の報告、2026-12-05）の認証ファイルの形: トークンが空・`expiresAt` が 0・`loginEnded` が "time_limit"
+ENDED_LOGIN = {"claudeAiOauth": {"accessToken": "", "refreshToken": "", "expiresAt": 0, "loginEnded": "time_limit"}}
+
+
+def _end_login(store, name) -> None:
+    (store / name / reg.CRED_FILE).write_text(json.dumps(ENDED_LOGIN))
+
+
+def test_5215_5_an_ended_login_is_not_started_even_among_the_unknown_and_is_told_once(tmp_path, monkeypatch):
+    # 取れなかった名前（work2）は後に回して試すが、ログインが期限で終わった名前（work1）は取りにいかず、用意もせず、再登録の 1 行で知らせる
+    store = register(tmp_path, "work1", "work2", "work3")
+    _end_login(store, "work1")
+    prepared: list[str] = []
+    real = account_dir.prepare
+    monkeypatch.setattr(account_dir, "prepare", lambda st, n, *a: (prepared.append(n), real(st, n, *a))[1])
+    fake = FakeFresh(work2=failed("429"), work3=ok("work3", 60.0))
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert fake.calls == [{"work2": "g1", "work3": "g1"}] and _choice(w)["order"] == ["work3", "work2"]
+    assert _envs(spawn) == ["work3"] and "work1" not in prepared
+    assert shown.count(launch_target.RELOGIN_LINE.format(name="work1")) == 1
+
+
+def test_5215_5_an_explicit_ended_login_is_not_started_when_nothing_was_fetched(tmp_path):
+    # どれも取れないときは明示だけを試すが、明示がログインの終わった名前なら起動せず、既定のログインへ替える
+    store = register(tmp_path, "work1", "work2")
+    _end_login(store, "work1")
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work2=failed("429")), {"NDF_CLAUDE_ACCOUNT": "work1"})
+    assert _envs(spawn) == [None] and spawn.gated == []
+    assert shown.count(launch_target.RELOGIN_LINE.format(name="work1")) == 1
+
+
+def test_5215_5_the_inputs_exclude_an_ended_login_as_unusable_until_it_logs_in_again(tmp_path):
+    store = register(tmp_path, "work1", "work2")
+    _end_login(store, "work1")
+    s = make_settings(tmp_path)
+    r = launch_inputs.Reader(store, s.state_dir, s.environ, tmp_path, [wrapper.CLAUDE])
+    now = time.time()
+    got = r.read(now, True)
+    assert got.candidates() == ["work2"] and got.excluded("work1") == "unusable"
+    _live_tokens(store, "work1")  # ndf relay account add work1 で登録し直した後の認証ファイル
+    assert r.read(now, True).candidates() == ["work1", "work2"]
+
+
+def test_5215_7_the_fetch_also_covers_held_and_unready_accounts(tmp_path):
+    # 取得の対象は起動の候補と分ける（PR 5235 の r1-7）。外した間の名前と、起動の前の確かめに外れた名前も 1 回ずつ取る
+    store = register(tmp_path, "work1", "work2", "work3")
+    (store / "work3" / reg.CONFIG_FILE).write_text("[1]")  # 設定ファイルが壊れていて起動の前の確かめに外れる
+    now = time.time()
+    fake = FakeFresh(work1=ok("work1", 10.0), work2=ok("work2", 5.0), work3=ok("work3", 5.0))
+    ended, spawn, w, _ = _run(
+        tmp_path, [FakeChild([], 0)], fake, prepare=lambda state: accounts.hold(state, "work2", "g1", now + 3600, now)
+    )
+    assert fake.calls == [{"work1": "g1", "work2": "g1", "work3": "g1"}] and _envs(spawn) == ["work1"]
+    assert _choice(w)["order"] == ["work1"]
+
+
+# ---------------------------------------------------------------- 最初の起動のバージョンの確かめ（PR 5235 の r2-1・r2-4）
+
+
+def test_5215_the_shared_since_is_taken_before_the_version_check(tmp_path, monkeypatch):
+    # 確かめを待つ間に別のプロセスが保存した取得を使い回せるよう、基準の時刻は確かめの前の時刻にする
+    register(tmp_path, "work1")
+    t, seen, at_fetch = [FETCHED], [], []
+
+    def require(*a, **k):
+        seen.append(t[0])
+        t[0] += 30.0  # 確かめを待つ間に時間が進む
+        return False
+
+    monkeypatch.setattr(cli_floor, "require", require)
+    fake = FakeFresh(work1=ok("work1", 10.0))
+
+    def fresh(store, generations, since, deadline):
+        at_fetch.append((since, len(seen)))
+        return fake(store, generations, since, deadline)
+
+    _run(tmp_path, [FakeChild([], 0)], fresh, wall=wrapper.WallClock(now=lambda: t[0]))
+    ((since, checks),) = at_fetch
+    assert since == seen[checks - 1]
+
+
+def test_5215_the_first_start_checks_the_version_with_the_launch_id_it_starts_with(tmp_path, monkeypatch):
+    register(tmp_path)
+    envs: list = []
+    monkeypatch.setattr(cli_floor, "require", lambda name, exe, env, cwd: envs.append(env) or False)
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh())
+    launches = {e.get(signals.LAUNCH_ENV) for e in envs if e is not None} - {None}
+    assert launches == {spawn.calls[0][1][signals.LAUNCH_ENV]}
 
 
 # ---------------------------------------------------------------- 受け入れ条件 6: どれも取れない

@@ -366,6 +366,22 @@ def _generation_of(a: Optional[dict[str, Any]], path: Path) -> str:
     return got
 
 
+def refresh_missing(oauth: Any) -> bool:
+    """認証ファイルの `claudeAiOauth` が object で、リフレッシュトークンが空か。ログインが期限で終わった形（トークンがどちらも空・
+    `loginEnded`）も当たる。待っても直らず、登録し直すほかない（起動の前の確かめの `no_refresh` と、起動の候補から外す判定。#5215）。"""
+    token = oauth.get("refreshToken") if isinstance(oauth, dict) else None
+    return isinstance(oauth, dict) and not (isinstance(token, str) and token)
+
+
+def login_ended(store: Path, name: str) -> bool:
+    """登録 `name` の認証ファイルが `refresh_missing` か。認証ファイルが無い・読めなければ偽（起動の前の確かめが `no_credentials` で外す）。"""
+    try:
+        cred = _read(account_dir(store, name) / CRED_FILE)
+    except AccountError:  # noqa: NDF401 ファイル: 壊れた認証ファイルは起動の前の確かめが `no_credentials` として扱う
+        return False
+    return cred is not None and refresh_missing(cred.get("claudeAiOauth"))
+
+
 def mark_relogin(store: Path, name: str) -> None:
     """`account.json` の `needs_relogin` を真にして置き換えで書く。ほかの項目は変えない。
 

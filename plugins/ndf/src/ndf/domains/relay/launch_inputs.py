@@ -131,7 +131,10 @@ class Reader:
         return self.environ if self.launched_root is None else session_env.with_launched_ndf(self.environ, self.launched_root)
 
     def _registered(self) -> dict[str, reg.Account]:
-        """登録済みアカウント。登録簿のディレクトリ・各登録のディレクトリと `account.json` のスタンプが同じなら読み直さない。"""
+        """登録済みアカウント。登録簿のディレクトリ・各登録のディレクトリと `account.json`・認証ファイルのスタンプが同じなら読み直さない。
+
+        認証ファイルも見るのは、ログインが期限で終わったか（`account_choice.registered`）がその中身で決まるため（#5215）。
+        """
         stamp = self._registry_stamp()
         if self._accs is None or self._accs[0] != stamp:
             self._accs = (stamp, account_choice.registered(self.store))
@@ -143,7 +146,10 @@ class Reader:
             return (base,)
         with os.scandir(self.store) as it:
             entries = sorted(e.name for e in it if reg.valid_name(e.name))
-        dirs = tuple((e, _stat(str(self.store / e)), _stat(str(self.store / e / reg.ACCOUNT_FILE))) for e in entries)
+        dirs = tuple(
+            (e, *(_stat(str(p)) for p in (self.store / e, self.store / e / reg.ACCOUNT_FILE, self.store / e / reg.CRED_FILE)))
+            for e in entries
+        )
         return (base, dirs)
 
     def _held_until(self, generations: Mapping[str, str], now: float) -> dict[str, float]:
@@ -152,6 +158,11 @@ class Reader:
         if self._held is None or self._held[0] != key:
             self._held = (key, accounts.held(self.state_dir, -math.inf, generations))
         return {n: until for n, until in self._held[1].items() if until > now}
+
+    def fetchable(self) -> list[str]:
+        """使用率を取りにいく名前。再登録が要らない登録済みアカウントで、外した間の名前と起動の前の確かめに外れた名前も含む
+        （取得の対象は起動の候補と分ける。#5215 の PR 5235 の r1-7）。"""
+        return [n for n, a in self._registered().items() if not a.needs_relogin]
 
     def generations(self) -> dict[str, str]:
         """登録済みアカウントの名前と今の登録の世代（登録簿のスタンプが同じなら読み直さない）。"""

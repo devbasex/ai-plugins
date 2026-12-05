@@ -101,13 +101,20 @@ def claude_version(env: Mapping[str, str], cwd: Path, exe_of: Optional[ExeOf] = 
 
 def _load(store: Path, name: str) -> Optional[reg.Account]:
     try:
-        return reg.load(store, name)
+        acc = reg.load(store, name)
     except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は候補にしない（`ready` の not_registered と同じ扱い）
         return None
+    if acc is None or acc.needs_relogin or not reg.login_ended(store, name):
+        return acc
+    return acc._replace(needs_relogin=True)
 
 
 def registered(store: Path) -> dict[str, reg.Account]:
-    """読める登録済みアカウント（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
+    """読める登録済みアカウント（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。
+
+    ログインが期限で終わった登録（`reg.login_ended`）は、`needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで
+    再登録の 1 行を出す（起動しても認証に失敗するだけで、待っても直らない。#5215）。
+    """
     return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
 
 

@@ -462,7 +462,8 @@ class LaunchSteps:
         metered = env is not None and account_decide.metered(env)
         explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
         candidates = inputs.candidates()
-        got = self._fresh_usage(now, candidates)
+        # 取得の対象は起動の候補と分ける（外した間・起動の前の確かめに外れた名前も取る。PR 5235 の r1-7）
+        got = self._fresh_usage(now, self.reader.fetchable())
         done, self.raw_done = self.raw_done, None
         if done is not None:
             done()
@@ -471,16 +472,18 @@ class LaunchSteps:
         pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown)
         pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.guards)
         fallback = env if metered else None
-        unverified = bool(got) and len(unknown) == len(got)
+        asked = [n for n in candidates if got and n in got]  # 使用率を取りにいった起動の候補
+        missed = sorted(n for n in asked if n in unknown)
+        unverified = bool(asked) and len(missed) == len(asked)
         # 登録済みの OAuth の候補の使用率を取りにいった起動が既定のログインへ替わるなら、取得の結果（どれも取れない・どれも上限）に
-        # よらず送り先を確かめていないので、起動時のプロンプトと先行入力を送らない（#5215 の決定 4・C3。`got` が空なら候補が無い）
-        hold = bool(got)
+        # よらず送り先を確かめていないので、起動時のプロンプトと先行入力を送らない（#5215 の決定 4・C3。`asked` が空なら候補が無い）
+        hold = bool(asked)
         row = {"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason, "order": list(pick.order)}
-        self._log({**row, "unknown": sorted(unknown), "fallback": fallback})
+        self._log({**row, "unknown": missed, "fallback": fallback})
         if unverified:
             self._say(FRESH_NONE_LINE.format(target=next(iter(pick.order), fallback or account_decide.DEFAULT_LOGIN)))
-        elif unknown and got is not None:
-            self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in sorted(unknown))))
+        elif missed and got is not None:
+            self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in missed)))
         return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), hold=hold)
 
     def _fresh_usage(self, now: float, names: list[str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
