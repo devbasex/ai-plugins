@@ -83,7 +83,7 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 /goal /ndf:development-workflow --parallel p1 -- 終わり: [ndf-parallel] finished p1 の行を出したとき
 ```
 
-1. **ラッパーを入れる。** 会話の切り替えとレーンの起動にはラッパー（中継）と tmux が要ります。claude の中で `/ndf:install-wrapper` を 1 度打ちます。次に開いたシェルで `claude` 関数が使えれば `claude` を打ち、ラッパー（`ndf relay run`）を通って claude が起動します。関数が使えない場合（`--no-claude-function` で入れたときや、bash と zsh 以外のシェル）は `ndf relay run` で起動します。PATH が通っていなければ、導入の結果に出た `ndf` の絶対パスを使います
+1. **ラッパーを入れる。** 会話の切り替えとレーンの起動にはラッパー（中継）と tmux が要ります。claude の中で `/ndf:install-wrapper` を 1 度打ちます。次に開いたシェルで、`claude` が NDF の中継（`ndf relay run`）を呼ぶ設定なら `claude` で起動します。中継を呼ぶか分からない場合は `ndf relay run` で起動します。たとえば、`--no-claude-function` で入れたとき、bash と zsh 以外のシェルを使うとき、自分で書いた `claude` 関数を使っているときが当たります。PATH が通っていなければ、導入の結果に出た `ndf` の絶対パスを使います
 2. **並列開発計画を作る。** 「課題 120 と 130 を並列で進める計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
 3. **上の 1 行で起動する。** このセッションが**オーガナイザー**になり、レーンごとに tmux の中で claude を起動して見回ります。レーンが出した質問と承認はオーガナイザーに集まるので、人はこの 1 つの画面で答えます。リリースはレーンどうしでぶつからないよう 1 本にまとめます
 
