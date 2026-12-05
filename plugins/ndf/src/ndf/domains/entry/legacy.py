@@ -296,12 +296,26 @@ def is_uv_link(path: Path, tool_dir: Path | None, entries: Entrypoints | None) -
     リンクと、記録を読んだ後に `ndf-cli` のディレクトリが置き換わった（別の環境・リンクになった）ときは、利用者が置いたものとして
     残す側へ回す。導入記録は読まない（呼び出し側が 1 回だけ読んで渡す）。
     """
-    if tool_dir is None or entries is None or not path.is_symlink():
+    if tool_dir is None or entries is None:
         return False
-    target = Path(os.path.join(path.parent, os.readlink(path)))
+    target = _uv_target(path, tool_dir)
+    return target is not None and _uv_recorded(path, target, Path(tool_dir) / UV_TOOL, entries)
+
+
+def _uv_target(path: Path, tool_dir: Path) -> Path | None:
+    """`path` が `tool_dir` の `ndf-cli/bin` の中を指すリンクなら、そのリンク先を返す。リンクの確かめは `readlink` の 1 回だけ。"""
+    try:
+        target = Path(os.path.join(path.parent, os.readlink(path)))
+    except OSError:  # noqa: NDF401 ファイル: リンクでない・無いパスは uv のリンクではない
+        return None
     env = Path(tool_dir) / UV_TOOL
     if target.parent.name != "bin" or os.path.realpath(target.parent.parent) != os.path.realpath(env):
-        return False
+        return None
+    return target
+
+
+def _uv_recorded(path: Path, target: Path, env: Path, entries: Entrypoints) -> bool:
+    """`ndf-cli` の環境 `env` が記録を読んだときと同じ実体で、導入記録にリンク `path` とリンク先 `target` の名前の項目があるか。"""
     try:
         now = os.lstat(env)
     except OSError:  # noqa: NDF401 ファイル: 環境が無くなっていれば記録は使えないので、利用者のリンクとして残す側へ倒す
@@ -474,12 +488,15 @@ class _Sweep:
         self._running: bool | None = None
 
     def uv_link(self, path: Path) -> bool:
-        """`is_uv_link` を、導入記録を片付けの中で 1 回だけ読む形で呼ぶ。リンクでないパスでは記録を読まない。"""
-        if self.tool_dir is None or not path.is_symlink():
+        """`is_uv_link` と同じ判定を、導入記録を片付けの中で 1 回だけ読む形で行う。置き場の `ndf-cli` を指すリンクでなければ記録を読まない。"""
+        if self.tool_dir is None:
+            return False
+        target = _uv_target(path, self.tool_dir)
+        if target is None:
             return False
         if not self._entries_read:
             self._entries, self._entries_read = uv_entrypoints(self.tool_dir), True
-        return is_uv_link(path, self.tool_dir, self._entries)
+        return self._entries is not None and _uv_recorded(path, target, self.tool_dir / UV_TOOL, self._entries)
 
     def running(self) -> bool:
         """10.x のラッパーが動いているか。消すと決めかけた 10.x の行があるときだけ、1 回だけ調べる。"""

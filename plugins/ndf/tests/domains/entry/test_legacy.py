@@ -844,3 +844,17 @@ def test_receipt_is_not_read_when_no_link_is_at_the_entry_points(home, env, monk
     legacy.sweep(env, "status", tool_dir=tools(home))
     legacy.sweep(env, "plan", tool_dir=tools(home))
     assert calls == []
+
+
+def test_uv_link_in_sweep_inspects_the_link_once(home, env, monkeypatch):
+    ndf = home / ".local" / "bin" / "ndf"
+    ndf.parent.mkdir(parents=True)
+    uv_link(home, ndf)
+    swept = legacy._Sweep(env, "status", frozenset(), tools(home))
+    assert swept.uv_link(ndf)
+    checks = []
+    real_readlink, real_is_symlink = os.readlink, Path.is_symlink
+    monkeypatch.setattr(legacy.os, "readlink", lambda p, *a, **k: checks.append(p) or real_readlink(p, *a, **k))
+    monkeypatch.setattr(Path, "is_symlink", lambda self: checks.append(self) or real_is_symlink(self))
+    assert swept.uv_link(ndf)
+    assert [Path(c) for c in checks if Path(c) == ndf] == [ndf]
