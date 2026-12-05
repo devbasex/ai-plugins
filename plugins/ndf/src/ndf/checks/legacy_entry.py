@@ -67,13 +67,13 @@ def _plain(path: Path, repo: Path) -> bool:
     return not path.is_symlink() and path.is_file() and (repo.resolve() / rel).resolve() == repo.resolve() / rel
 
 
-def _lines(pattern: re.Pattern, body: str | bytes) -> list[int]:
+def _legacy_lines(pattern: re.Pattern, body: str | bytes) -> list[int]:
     """本文（文字列かバイト列）で `pattern` が現れる行番号（1 始まり・重複なし・昇順）。"""
     newline = "\n" if isinstance(body, str) else b"\n"
     return sorted({body.count(newline, 0, m.start()) + 1 for m in pattern.finditer(body)})
 
 
-def _scan(scope: Scope, path: Path, rel: str, paths: list[str], allowed: set[str]) -> bool:
+def _targeted(scope: Scope, path: Path, rel: str, paths: list[str], allowed: set[str]) -> bool:
     """検査の対象（範囲の下・除く箇所の外・通常のファイル）か。対象なら `scope.scanned` に足す。"""
     if _under(rel, paths) and rel not in allowed and _plain(path, scope.repo_root):
         scope.scanned.append(path)
@@ -108,15 +108,15 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     held = set()
     for src in scope.sources:
         held.add(src.path)
-        if _scan(scope, src.path, src.rel, paths, allowed):
+        if _targeted(scope, src.path, src.rel, paths, allowed):
             try:
-                lines = _lines(text_pat, src.text)
+                lines = _legacy_lines(text_pat, src.text)
             except UnicodeDecodeError:  # 構文の確かめ（`unparsable`）を通らずに来たときは、読めない本文をバイト列で探す
-                lines = _lines(byte_pat, src.path.read_bytes())
+                lines = _legacy_lines(byte_pat, src.path.read_bytes())
             found += [Finding(RULE, src.rel, n, summary) for n in lines]
     rest = [p for p in scope.walked if p not in held] + _outside(scope, paths)
     for path in rest:
         rel = scope.rel(path)
-        if _scan(scope, path, rel, paths, allowed):
-            found += [Finding(RULE, rel, n, summary) for n in _lines(byte_pat, path.read_bytes())]
+        if _targeted(scope, path, rel, paths, allowed):
+            found += [Finding(RULE, rel, n, summary) for n in _legacy_lines(byte_pat, path.read_bytes())]
     return sorted(found, key=lambda f: (f.path, f.line))
