@@ -871,7 +871,7 @@ def test_uninstall_preview_tells_deleting_a_file_from_dropping_a_line(plain, cap
     capsys.readouterr()
     assert entry_cli.main(["uninstall", "--dry-run"]) == 0
     reasons = {i["path"]: i["reason"] for i in last_result(capsys)["out"]["items"]}
-    assert reasons[str(home / ".bash_profile")] == places.DROP_WHOLE and reasons[str(bashrc)] != places.DROP_WHOLE
+    assert reasons[str(home / ".bash_profile")].startswith(places.DROP_WHOLE) and not reasons[str(bashrc)].startswith(places.DROP_WHOLE)
 
 
 @pytest.mark.usefixtures("no_mac_ls")
@@ -970,3 +970,28 @@ def test_cut_off_treats_a_double_slash_root_as_the_root(tmp_path):
     state = tmp_path / "state" / "ndf"
     state.mkdir(parents=True)
     assert identity.cut_off([state], Path("/" + str(state))) == [state]
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_reinstall_repairs_an_append_that_stopped_midway(plain):
+    # 追記が引用符の途中で止まっていても、先に書いた記録の追記の前の中身と照らし、断片を 1 行に書き直す（断片に重ねない）
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    item = places._ahead_item(bashrc, legacy._read_nofollow(bashrc), line)
+    put(home / ".config" / "ndf" / "self.json", json.dumps({"rc_edits": [item]}))
+    bashrc.write_text("export A=1\n" + line[: len(line) // 2])
+    assert entry_cli.main(["install"]) == 0
+    assert bashrc.read_text() == f"export A=1\n{line}\n"
+    [edit] = [e for e in json.loads((home / ".config" / "ndf" / "self.json").read_text())["rc_edits"] if e["path"] == str(bashrc)]
+    assert edit["file"] == [os.lstat(bashrc).st_dev, os.lstat(bashrc).st_ino]
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_no_claude_function_on_path_updates_even_with_an_unusable_record(plain, box, monkeypatch):
+    # 足さない経路（旧い設定の撤去）では、記録が使えなくても uv の入れ直しを止めず、確かめられなかったことを欠けで返す
+    home, uv = plain
+    put(home / ".config" / "ndf" / "self.json", "not json")
+    monkeypatch.setenv("PATH", f"{box / 'uvbin'}:/usr/bin")
+    assert entry_cli.main(["install", "--no-claude-function"]) == causes.exit_code("incomplete")
+    assert uv.named("tool install") != []

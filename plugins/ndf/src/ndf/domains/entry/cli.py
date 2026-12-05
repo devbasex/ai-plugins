@@ -400,10 +400,11 @@ class _Work:
         rc = places.write_rc(self.place, claude, on_path, False, self.acl)
         swept = legacy.sweep(self.environ, "plan", replaced, self.place.tool_dir)
         self.show(self.install_preview(snap, rc, swept, claude))
-        unusable = [item for item in rc if item.reason == places.KEEP_RECORD]
+        unusable = [item for item in rc if item.reason.startswith(places.KEEP_RC_NO_RECORD)]
         if unusable and not self.args.dry_run:
-            # 起動ファイルへ足せないと表示で分かっていれば、uv の入れ直しを打たずに止まる（適用の直前にも記録を確かめ直す）
-            raise _self_stop("precondition", f"{unusable[0].path}: {places.KEEP_RECORD}")
+            # 記録が使えず起動ファイルへ足せないと表示で分かれば、uv の入れ直しを打たずに止まる（適用の直前にも記録を確かめ直す）。
+            # 足さない経路（旧い設定の撤去）で記録を確かめられないだけなら止めず、導入の後の欠けとして返す
+            raise _self_stop("precondition", f"{self.place.record}: {places.KEEP_RECORD}")
         if self.args.dry_run:
             return self.emit([*rc, *swept], "変える前の表示だけを出した（何も変えていない）", claude)
         if self.place.devbase and not places.claim_dir(self.place):
@@ -467,7 +468,7 @@ class _Work:
     ) -> int:
         """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。
 
-        導入の記録を更新・確かめられなかった項目（`places.GAP_REASONS`）があれば、それも欠けにして incomplete で返す。
+        導入の記録を更新・確かめられなかった項目（`places.is_gap`）があれば、それも欠けにして incomplete で返す。
         """
         ndf = ndf_path if ndf_path is not None else (self.place.bin_dir / EXE if self.place.bin_dir is not None else None)
         metrics: dict[str, Any] = {"dry_run": bool(self.args.dry_run), **({"ndf_path": str(ndf)} if ndf is not None else {})}
@@ -477,7 +478,7 @@ class _Work:
         # 導入の記録を更新できなかったら、済んだとせず欠けにする（後の撤去が起動ファイルを見つけられない）
         gaps = [
             *(gaps or []),
-            *({"kind": "record", "name": str(i.path), "reason": i.reason} for i in items if i.reason in places.GAP_REASONS),
+            *({"kind": "record", "name": str(i.path), "reason": i.reason} for i in items if places.is_gap(i)),
         ]
         if gaps:
             return result.emit(result.stopped(TOOL, "incomplete", summary, items=rows, metrics=metrics, warnings=self.warnings, gaps=gaps))

@@ -577,17 +577,32 @@ KEEP_RC_NO_RECORD = (
     "手で足した 1 行は記録に載らず ndf self uninstall では消えないので、撤去のときもこのパスから手で消す。足す 1 行"
 )
 # 記録の起動ファイルのパスが、記録した後にリンクへ替わって今の候補から届かないとき（リンクの先は変えない）
-KEEP_RECORD_MOVED = "導入の記録にあるパスがリンクに替わり、今の起動ファイルの候補から届かないので変えない。このパスの 1 行を手で消す"
+KEEP_RECORD_MOVED = (
+    "導入の記録にあるパスが、記録した後にリンクへ替わり、今の起動ファイルの候補から届かないので変えない。"
+    "リンクの先は導入した時のファイルとは限らない。導入した時のファイル（移した先）を探し、記録した次の 1 行を手で消す"
+)
 # 起動ファイルへの追記が書く途中で失敗し、変わったかが分からないとき（記録は残し、撤去で探せるようにする）
 KEEP_RC_PARTIAL = "書く途中で失敗し、1 行の一部が残ったかもしれない。記録は残したので、確かめて直してから打ち直す"
 # 作ったと先に記録したが、作った実体を確かめられなかった起動ファイル（ファイルごとは消さない）
 KEEP_UNCONFIRMED = "作ったときの実体を記録できていないので、ファイルは消さずに残す"
+# 記録した 1 行が残っているが、今の ndf.sh と同じ実体を読む NDF の 1 行と確かめられないとき（変えず、記録も保つ）
+KEEP_LINE_UNVERIFIED = (
+    "導入が記録した 1 行が残っているが、今の ndf.sh と同じ実体を読むと確かめられないので変えず、記録も残す。"
+    "導入した時の XDG_CONFIG_HOME で打ち直すか、次の 1 行を手で消す"
+)
+# 途中で止まった追記を、追記の前の中身と照らして直すとき（変える前の表示）
+REPAIR_RC = "前の導入の追記が途中で止まっているので、追記の前の中身に続けて 1 行を書き直す"
 # この端末を見分ける値の元（OS が導入の間変えない machine-id。無ければ端末の名前）
 MACHINE_ID_FILES = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
 
 
 # 結果を欠け（incomplete）にする理由（確かめられなかった・記録を更新できなかった）
-GAP_REASONS = frozenset({KEEP_RECORD, KEEP_RECORD_MOVED})
+GAP_REASONS = (KEEP_RECORD, KEEP_RECORD_MOVED, KEEP_RC_PARTIAL, KEEP_LINE_UNVERIFIED)
+
+
+def is_gap(item: Leftover) -> bool:
+    """結果を欠け（incomplete）にする項目か（理由の先頭で見る。理由に 1 行やパスを続けるものがある）。"""
+    return item.action == "kept" and item.reason.startswith(GAP_REASONS)
 
 
 def _ours(edit: Mapping[str, Any], path: str) -> bool:
@@ -595,16 +610,19 @@ def _ours(edit: Mapping[str, Any], path: str) -> bool:
     return edit["path"] == path and edit.get("host") == _host()
 
 
-def _update_edits(place: Place, drop: frozenset[str] = frozenset(), put: Mapping[str, dict[str, Any]] | None = None) -> bool:
+def _update_edits(
+    place: Place, drop: frozenset[str] = frozenset(), put: Mapping[str, dict[str, Any]] | None = None, first: _Record | None = None
+) -> bool:
     """記録を読み直し、この端末の `drop` のパスの項目を外し、`put` の項目でこの端末の同じパスの項目を置き換えて書く。
 
     本文と実体は 1 回の読み取り（リンクをたどらない）で得る。無ければ排他的に作り、リンク・読めないファイルは変えない。
     変わらなければ書かず、項目が無くなれば記録を消す。置き換える直前（消す直前）に読んだときと同じ実体かを確かめ、
     同期などで書き換わっていれば読み直して今回の変更だけを反映し直す。更新できたか（変更が要らなかったときも真）を返す。
+    `first` は呼び手が直前に読んだ記録（1 回目はそれを使い、照合で変わっていたときだけ読み直す）。
     """
     put = put or {}
-    for _ in range(EDIT_RETRIES):
-        got, current = _read_record(place)
+    for attempt in range(EDIT_RETRIES):
+        got, current = first if attempt == 0 and first is not None else _read_record(place)
         if current is None:
             return False
         mine = set(drop) | set(put)
@@ -840,14 +858,17 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     if why is not None:
         return [Leftover(sh.path, "kept", why)]
     out = list(unreadable)
-    edits = _read_record(place).edits
-    own = {e["path"]: e for e in _own_edits(edits or [])}
-    # 足す前に、足す先と作るかを記録へ書く（書けなければ足さない。撤去が見つけられない追記や、作った事実の欠けを残さない）
-    ahead = {
-        str(real): {"path": str(real), "created": got is None, "host": _host(), "line": line} for real, got, _ in plan if real in adding
+    record = _read_record(place)
+    own = {e["path"]: e for e in _own_edits(record.edits or [])}
+    # 前の導入の追記が途中で止まった起動ファイル（追記の前の中身と照らせるもの）は、記録を保ったまま書き直す
+    repairs = {
+        real: head for real, got, _ in plan if got is not None and (head := _fragment(own.get(str(real)), got.data, line)) is not None
     }
+    # 足す前に、足す先・作るか・追記の前の中身（長さとハッシュ）を記録へ書く（書けなければ足さない。撤去が見つけられない追記や、
+    # 作った事実の欠けを残さない。追記が途中で止まっても、次の導入と撤去が追記の前の中身と照らせる）
+    ahead = {str(real): _ahead_item(real, got, line) for real, got, _ in plan if real in adding and real not in repairs}
     # 記録が使えない（リンク・読めない・形が違う）と分かっていれば、変える前の表示から足さないと示す（uv の入れ直しの前に止められる）
-    if ahead and (edits is None or (apply and not _update_edits(place, put=ahead))):
+    if ahead and (record.edits is None or (apply and not _update_edits(place, put=ahead, first=record))):
         out += _record_item(place, False)
         for real, _, aliases in [p for p in plan if p[0] in adding]:
             out += [Leftover(name, "kept", f"{KEEP_RC_NO_RECORD}: {line}") for name in (real, *aliases)]
@@ -857,6 +878,11 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     failed: set[str] = set()
     for real, got, aliases in plan:
         try:
+            if real in repairs:
+                fixed = _repair_rc(real, got, repairs[real], line, apply)
+                put[str(real)] = {**own[str(real)], **fixed}
+                out.append(Leftover(real, "placed", f"{REPAIR_RC}: {line}"))
+                continue
             created = _append_rc_line(real, line, apply, got)
         except (Changed, FileExistsError):
             item = Leftover(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}")
@@ -872,10 +898,9 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
                 # 足した後の実体の識別（作ったときは更新時刻も）で、先に書いた項目を置き換える
                 put[str(real)] = {**ahead.get(str(real), {"path": str(real)}), **created}
             elif apply and str(real) in own and _file_id(own[str(real)].get("file")) is None:
-                # 前の導入が足した後、確定の前に止まった項目を、今の実体で確定する（ファイルごと消すかは撤去が中身で決める）
-                entry = own[str(real)]
-                made = {"made": got.ident[3]} if entry.get("created") is True else {}
-                put[str(real)] = {**entry, "host": _host(), "file": list(got.ident[:2]), **made}
+                # 前の導入が足した後、確定の前に止まった項目を、今の実体で確定する。作った時の実体は確かめられないので made は
+                # 書かず、撤去は 1 行だけを除く（中断の後に利用者が作り直したファイルを消さない）
+                put[str(real)] = {**own[str(real)], "host": _host(), "file": list(got.ident[:2])}
             item = Leftover(real, "placed", f"足す 1 行: {line}")
         if item.action == "kept" and str(real) in ahead:
             failed.add(str(real))
@@ -884,6 +909,57 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     if apply and (put or failed):
         out += _record_item(place, _update_edits(place, drop=frozenset(failed), put=put))
     return [sh, *out]
+
+
+def _ahead_item(real: Path, got: Any, line: str) -> dict[str, Any]:
+    """足す前に記録へ書く項目。追記の前の中身の長さ `before` とハッシュ `digest` で、途中で止まった追記を見分ける。"""
+    data = b"" if got is None else got.data
+    return {
+        "path": str(real),
+        "created": got is None,
+        "host": _host(),
+        "line": line,
+        "before": len(data),
+        "digest": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def _appended(head: bytes, line: str) -> bytes:
+    """`head` の末尾へ 1 行を足すときに書くバイト列（末尾に改行が無ければ改行から）。"""
+    return (b"\n" if head and not head.endswith(b"\n") else b"") + line.encode("utf-8") + b"\n"
+
+
+def _fragment(entry: Mapping[str, Any] | None, data: bytes, line: str) -> bytes | None:
+    """確定していない項目の追記が途中で止まった形なら、追記の前の中身を返す。違う・照らせなければ None。
+
+    今の中身の先頭が記録した追記の前の中身（長さとハッシュ）と同じで、続きが書くはずだった 1 行の途中までのときだけ。
+    """
+    if entry is None or _file_id(entry.get("file")) is not None:
+        return None
+    before, digest = entry.get("before"), entry.get("digest")
+    if not _is_int(before) or not isinstance(digest, str) or len(data) < before:
+        return None
+    head, tail = data[:before], data[before:]
+    full = _appended(head, entry["line"] if isinstance(entry.get("line"), str) else line)
+    if hashlib.sha256(head).hexdigest() != digest or not tail or tail == full or not full.startswith(tail):
+        return None
+    return head
+
+
+def _repair_rc(real: Path, got: Any, head: bytes, line: str, apply: bool) -> dict[str, Any]:
+    """途中で止まった追記を、追記の前の中身 `head` に 1 行を続けた形へ置き換える。置き換えた後の実体の識別を返す。"""
+    if not apply:
+        return {}
+    st = os.stat(real)
+    signals.replace_text(
+        real,
+        head + _appended(head, line),
+        mode=stat.S_IMODE(st.st_mode),
+        gid=st.st_gid,
+        guards=signals.Guards(_inherited_acl_guard, lambda: _same_as_read(real, got.ident)),
+    )
+    now = os.lstat(real)
+    return {"line": line, "file": [now.st_dev, now.st_ino]}
 
 
 def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, Any] | None:
@@ -901,7 +977,7 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, A
         return None
     if not apply:
         return {"created": got is None}
-    data = (b"\n" if got is not None and got.data and not got.data.endswith(b"\n") else b"") + line.encode("utf-8") + b"\n"
+    data = _appended(b"" if got is None else got.data, line)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     if got is None:
         real.parent.mkdir(parents=True, exist_ok=True)
@@ -932,7 +1008,7 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], shown: M
     """NDF の `ndf.sh` が配った形と同じなら消し、devbase でなければ起動ファイルから rc の 1 行を除く。
 
     `shown` は変える前の表示（`shown_of`）。渡すと、表示で消す・除くと示したものだけを変え、ファイルごと消すのは
-    表示で `DROP_WHOLE` と示した起動ファイルだけにする。表示に無かったものは変えずに `kept` で出す。
+    表示で `DROP_WHOLE` と示した起動ファイルだけにし、除くのは表示に出した行だけにする。表示に無かったものは変えずに `kept` で出す。
     """
     out = []
     state, diff = ndf_sh_state(place)
@@ -962,33 +1038,55 @@ def _drop_lines(
     created = {e["path"]: _made_id(e) for e in own if e.get("created") is True}
     unconfirmed = {e["path"] for e in own if e.get("created") is True and _made_id(e) is None}
     # 導入が記録した 1 行。今の ndf.sh と同じ実体を読む NDF の 1 行と確かめられたものだけを、今の 1 行と一緒に除く
+    entries = {e["path"]: e for e in own}
     recorded = {e["path"]: _ndf_line(e.get("line"), place.rc_file) or line for e in own}
     # 記録した 1 行がもう無いこの端末の項目（前の撤去の記録の更新が失敗した）も、打ち直しで外す
     gone: set[str] = set()
+    # 確かめられないので記録を保つ項目（記録した 1 行を確かめられない・追記が途中で止まった）
+    keep: set[str] = set()
     found, moved = _removal_rcs(own, environ)
-    out += [Leftover(path, "kept", KEEP_RECORD_MOVED) for path in moved]
+    out += [Leftover(path, "kept", f"{KEEP_RECORD_MOVED}: {entries[str(path)].get('line', line)}") for path in moved]
     for real in found:
         lines = tuple(dict.fromkeys((line, recorded.get(str(real), line))))
         got = legacy._read_nofollow(real)
+        entry = entries.get(str(real))
+        raw = entry.get("line") if entry is not None else None
+        if got is not None and isinstance(raw, str) and raw not in lines and _has_rc_line(got.data, raw):
+            out.append(Leftover(real, "kept", f"{KEEP_LINE_UNVERIFIED}: {raw}"))
+            keep.add(str(real))
+        if got is not None and _fragment(entry, got.data, line) is not None:
+            out.append(Leftover(real, "kept", KEEP_RC_PARTIAL))
+            keep.add(str(real))
         if got is None or not any(_has_rc_line(got.data, one) for one in lines):
-            if str(real) in recorded and (not os.path.lexists(real) or got is not None):
+            if entry is not None and str(real) not in keep and (not os.path.lexists(real) or _settled(entry, got)):
                 gone.add(str(real))
             continue
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
-        if shown is not None and real not in shown:
+        if shown is not None and real in shown:
+            # 適用は表示で除くと示した行だけを除く（表示の後に同期された記録で、除く行を増やさない）
+            lines = tuple(one for one in lines if one in shown[real])
+        if shown is not None and (real not in shown or not lines):
             # 表示で変えると示さなかったものは変えない。表示どおり残す理由があればそれを、無ければ表示の後に現れたことを出す
-            item = _drop_line(real, got, lines, False, acl_seen, same)
+            item = _drop_line(real, got, lines or (line,), False, acl_seen, same)
             out.append(item if item.action == "kept" else Leftover(real, "kept", KEEP_UNSHOWN_DROP))
             continue
-        whole = same and (shown is None or shown[real] == DROP_WHOLE)
+        whole = same and (shown is None or shown[real].startswith(DROP_WHOLE))
         item = _drop_line(real, got, lines, apply, acl_seen, whole)
         if str(real) in unconfirmed and item.action == "removed":
             item = item._replace(reason=f"{item.reason}。{KEEP_UNCONFIRMED}")
         out.append(item)
-    dropped = frozenset(gone | {str(o.path) for o in out if o.action == "removed"})
+    dropped = frozenset((gone | {str(o.path) for o in out if o.action == "removed"}) - keep)
     if apply and dropped:
         out += _record_item(place, _update_edits(place, drop=dropped))
     return out
+
+
+def _settled(entry: Mapping[str, Any], got: Any) -> bool:
+    """1 行の無い起動ファイルの項目を外してよいか。確定した項目か、確定していなければ追記の前の中身のままと照らせたときだけ。"""
+    if _file_id(entry.get("file")) is not None:
+        return True
+    digest = entry.get("digest")
+    return got is not None and isinstance(digest, str) and hashlib.sha256(got.data).hexdigest() == digest
 
 
 def _ndf_line(text: Any, rc_file: Path) -> str | None:
@@ -1064,12 +1162,12 @@ def _drop_line(real: Path, got: Any, lines: tuple[str, ...], apply: bool, acl_se
     rest = _rc_without(got.data, *lines)
     line = "・".join(one for one in lines if _has_rc_line(got.data, one))
     if not apply:
-        return Leftover(real, "removed", DROP_WHOLE if created and not rest else f"除く 1 行: {line}")
+        return Leftover(real, "removed", f"{DROP_WHOLE}: {line}" if created and not rest else f"除く 1 行: {line}")
     try:
         if created and not rest:
             _same_as_read(real, got.ident)
             real.unlink()
-            return Leftover(real, "removed", DROP_WHOLE)
+            return Leftover(real, "removed", f"{DROP_WHOLE}: {line}")
         signals.replace_text(
             real,
             rest,
