@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/domains/test-files.json",
+  "name": "pytest",
+  "kind": "not-a-violation",
+  "reason": "列 runners の値は、テストの実行器がどのファイル名を集めるかという実行器そのものの知識で、対象のリポジトリを仮定しない。表に行の無い実行器の suite は名前で絞らずに動く（#5239）",
+  "count": 2
+}
