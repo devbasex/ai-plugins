@@ -662,17 +662,29 @@ def _merge_agent_instances(lower: Any, upper: Any) -> Any:
 def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
     """設定の層（優先の高い順）を Codex と同じく重ねたときの `features.runtime_agent_instances.mode`。
 
-    明示が無ければ None。重ねた結果が Codex 0.173.0 の受け付けない形（真偽値でも、`enabled` が真偽値で `mode` が既知の方式の表でもない）なら `UNDECIDED`。
+    Codex は `features` の階層から重ねるので、表でない `features` は下の層の値をすべて置き換える。
+    明示が無ければ None。重ねた `features` が表でないとき、または重ねた `runtime_agent_instances` が
+    Codex 0.173.0 の受け付けない形（真偽値でも、`enabled` が真偽値で `mode` が既知の方式の表でもない）のときは `UNDECIDED`。
     """
+    features_ok = True
     merged: Any = None
     found = False
     for layer in reversed(layers):
-        features = layer.get("features")
-        if not isinstance(features, dict) or _AGENT_INSTANCES not in features:
+        if "features" not in layer:
+            continue
+        features = layer["features"]
+        if not isinstance(features, dict):
+            features_ok, merged, found = False, None, False
+            continue
+        if not features_ok:
+            features_ok, merged, found = True, None, False
+        if _AGENT_INSTANCES not in features:
             continue
         value = features[_AGENT_INSTANCES]
         merged = _merge_agent_instances(merged, value) if found else value
         found = True
+    if not features_ok:
+        return UNDECIDED
     if not found or isinstance(merged, bool):
         return None
     if not _feature_value_ok(_AGENT_INSTANCES, merged):
@@ -683,14 +695,14 @@ def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
 def auth_mode_conflict(managed: CodexManaged, view: CodexLayers) -> str | None:
     """管理要件が認証方式を固定したとき、Codex 0.173.0 が設定の読み込みを止める理由。無ければ None。
 
-    設定の層を重ねた `runtime_agent_instances` が受け付けない形なら、方式の省略とは扱わず止める。明示した方式が管理要件と違っても止める。
+    設定の層を重ねた `features` か `runtime_agent_instances` が受け付けない形なら、方式の省略とは扱わず止める。明示した方式が管理要件と違っても止める。
     """
     required = _required_auth_mode(managed.requirements)
     if required is None:
         return None
     configured = _configured_auth_mode(view.layers)
     if configured is UNDECIDED:
-        return "解釈できない設定の features.runtime_agent_instances"
+        return "解釈できない設定の features か features.runtime_agent_instances"
     if configured is not None and configured != required:
         return "管理要件の features.runtime_agent_instances.mode と食い違う設定"
     return None
