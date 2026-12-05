@@ -628,7 +628,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
     def _relaunch(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str, handover_asked: bool) -> Optional[Ended]:
         """子を止めた後に同じ会話を起動し直す。起動できたら、続きのセグメントに引継ぎを頼んだかを書く。"""
         ended = self._before_start(
-            update=False, again=self._major_again(sec.session_id, answer=step.kind == "answer")
+            update=False, again=self._major_again(sec.session_id, unsent=step.kind if step.kind in ("answer", "handover") else None)
         )  # 同じ会話を続ける手は更新しない（I3）
         if ended is None:
             req = Launch(sec.number, sec.session_id, choice, step.prompt, resume=True, kind=step.kind, reason=reason)
@@ -768,10 +768,10 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         current = switch_decide.target_key(prev.account)
         self.streak = switch_decide.advance(self.streak, self._length(prev, now), kind, current, target, self.s.spin)
 
-    def _major_again(self, resume: Optional[str], first_section: bool = False, answer: bool = False) -> str:
-        """メジャーバージョンで止まったときの続け方。`resume` は同じ会話を続ける起動の会話 ID、`answer` は回答を渡す起動し直しか。"""
+    def _major_again(self, resume: Optional[str], first_section: bool = False, unsent: Optional[str] = None) -> str:
+        """メジャーバージョンで止まったときの続け方。`resume` は同じ会話を続ける起動の会話 ID、`unsent` は届かない入力の種類。"""
         named = self.s.name if self.s.environ.get("NDF_RELAY_SPAWNED") else None
-        return plugin_update.major_again(self.s.environ, named, resume, first_section, answer)
+        return plugin_update.major_again(self.s.environ, named, resume, first_section, str(self.s.cwd), unsent)
 
     def _before_start(self, update: bool, again: str) -> Optional[Ended]:
         """子を起動する直前の準備。止めるなら `Ended`、起動してよければ None を返す。

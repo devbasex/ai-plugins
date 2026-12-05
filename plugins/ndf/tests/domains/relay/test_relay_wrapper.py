@@ -601,7 +601,9 @@ def test_i7_another_major_stops_before_the_next_child_even_when_the_update_faile
     ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)
     assert ended.cause == "precondition" and spawn.calls == []
     # 最初のセグメントは子をまだ起動していないので、元の引数で起動し直す案内になる（貼り付けるブロックは無い）
-    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_FIRST) in out
+    assert (
+        wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_FIRST.format(cwd=tmp_path)) in out
+    )
     assert {f: f.read_bytes() for f in sorted((config / "ndf").iterdir())} == before
     assert sorted(config.iterdir()) == [config / "ndf"] and not (tmp_path / "home").exists()
     assert registry.read_state(w.dir)["state"] == "stopped"
@@ -777,7 +779,8 @@ def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatc
     # 同じ会話を続ける起動の前に止まったので、その会話 ID を --resume へ渡す案内になる（#5214 の決定 6）
     argv = spawn.calls[0][0]
     session = argv[argv.index("--session-id") + 1]
-    assert plugin_update.MAJOR_AGAIN_RESUME.format(session=session) in out and plugin_update.MAJOR_AGAIN_NEXT not in out
+    assert plugin_update.MAJOR_AGAIN_RESUME.format(cwd=tmp_path, session=session) in out
+    assert plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path) not in out
 
 
 def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatch):
@@ -788,7 +791,9 @@ def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatc
     children = [FakeChild([b"working\r\n"], None), FakeChild([], 0)]
     ended, spawn, _, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
     assert ended.cause == "precondition" and len(spawn.calls) == 1
-    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_NEXT) in out
+    assert (
+        wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path)) in out
+    )
 
 
 def test_i7_same_major_or_unknown_target_starts_the_next_child(tmp_path):
