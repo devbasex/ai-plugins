@@ -97,7 +97,7 @@ devbase でない環境の `ndf self` の錠と記録を、状態の保存先か
 - **壊れうる箇所**: 錠の親ディレクトリを作る `os.makedirs(parent, mode=0o700)`（`entry/cli.py:314`）は、`~/.config/ndf` を初めて作るときは `0700` で作る。`ndf.sh` は同じ利用者のシェルが読むので、読めなくなることは無い。`ndf.sh` を置く前の確かめ（置く先のディレクトリの ACL を受け継がないか）は、`0700` で作ったディレクトリには ACL が付かないので変わらない
 - **シェルが fish の利用者**: 今は `ndf.sh` を置かないので `~/.config/ndf` を作らない。直した後は錠のために `~/.config/ndf` ができ、`self.lock` が 1 つ残る。シェルは `*.sh` 以外を読まない
 - **残る不足**: `ndf self` 以外の、状態の保存先を用意しないサブコマンドが将来状態の保存先へ書くと、同じ事象が起きる。今そうしているのは `self` だけで（`UNPREPARED` の要素は `self` の 1 つ）、追加はレビューで見る
-- **同時に動く変更**: 単位「案内と検査」（PR #5255）が `identity.py` の旧い保存先の表と `entry/cli.py` を書き換える。この単位はその後に流す（[issue-5214-plan.units.json](./issue-5214-plan.units.json)）
+- **同時に動く変更**: 単位「案内と検査」（PR #5255）が `identity.py` の旧い保存先の表と `entry/cli.py` を書き換える。この単位はその後に流す（[issue-5256-plan.units.json](./issue-5256-plan.units.json)）
 
 ### 代表のリポジトリでの振る舞い
 
@@ -150,7 +150,7 @@ PR では、#5214 の詳細設計の使い捨ての環境（`env -i`）の手順
 | --- | --- | --- | --- |
 | #5256 | 実装する | — | `plugins/ndf/src/ndf/domains/entry/place.py`、`plugins/ndf/src/ndf/identity.py`、`plugins/ndf/tests/domains/entry/test_self_install.py`、`plugins/ndf/tests/domains/entry/test_self_safety.py`、`plugins/ndf/tests/cli/test_cli.py` |
 
-単位は #5214 の単位のファイルに足す（タスク T8・単位「導入の記録の保存先」。[issue-5256-plan.md](./issue-5256-plan.md)）。
+単位は [issue-5256-plan.units.json](./issue-5256-plan.units.json) の単位「導入の記録の保存先」で、#5214 の単位「案内と検査」の後に流す（[issue-5256-plan.md](./issue-5256-plan.md)）。
 
 ## 人へ残す判断
 

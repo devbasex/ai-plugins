@@ -156,24 +156,6 @@
       "after": [
         "T5"
       ]
-    },
-    {
-      "id": "T8",
-      "title": "ndf self の錠と記録を状態の保存先の外へ移し、退避の 1 行を呼び出し元だけが書く（#5256）",
-      "files": [
-        "plugins/ndf/src/ndf/domains/entry/place.py::self_place",
-        "plugins/ndf/src/ndf/domains/entry/place.py::__doc__",
-        "plugins/ndf/src/ndf/identity.py::_log_retired",
-        "plugins/ndf/tests/domains/entry/test_self_install.py",
-        "plugins/ndf/tests/domains/entry/test_self_safety.py",
-        "plugins/ndf/tests/cli/test_cli.py"
-      ],
-      "lines": 120,
-      "criteria": [],
-      "after": [
-        "T4",
-        "T6"
-      ]
     }
   ],
   "units": [
@@ -249,18 +231,6 @@
           "unit": "起動の選択",
           "issue": 5215,
           "reason": "wrapper_launch.py・launch_target.py を両方が書き換える"
-        }
-      ]
-    },
-    {
-      "name": "導入の記録の保存先",
-      "tasks": [
-        "T8"
-      ],
-      "after": [
-        {
-          "unit": "案内と検査",
-          "reason": "identity.py と entry/ を両方が書き換える（旧い保存先の表の文と退避のログ、ndf self の案内と錠と記録の保存先）"
         }
       ]
     }
