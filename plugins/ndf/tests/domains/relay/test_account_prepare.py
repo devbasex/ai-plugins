@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -295,6 +296,30 @@ def test_prepare_skips_the_candidate_without_reading_auth_when_an_ndf_refresh_is
     monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
     got = _prepare(w)
     assert not got.ok and got.reason == "refresh_busy" and _leases(w) == {}
+
+
+def test_prepare_bounds_the_registry_lock_wait_by_the_refresh_deadline(tmp_path, monkeypatch):
+    # 更新を待ち始めた後は、登録の排他の待ちを期限までの残りにし、取れなければ読まずに見送る
+    w = _world(tmp_path)
+    waits = []
+    real = reg.locked
+    states = iter([account_files.RefreshWait.WAIT])
+
+    @contextmanager
+    def locked(store, name, wait=None):
+        waits.append(wait)
+        if len(waits) > 1:
+            raise reg.AccountLockTimeout("取れない")
+        with real(store, name, wait) as x:
+            yield x
+
+    monkeypatch.setattr(reg, "locked", locked)
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: next(states))
+    monkeypatch.setattr(ad.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy"
+    assert waits[0] is None and 0 < waits[1] <= account_files.refresh_hold()
 
 
 def test_any_live_lease_stops_at_the_first_live_one_and_keeps_leftovers(tmp_path):

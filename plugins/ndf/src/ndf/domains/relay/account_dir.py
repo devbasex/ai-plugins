@@ -89,7 +89,7 @@ REASONS = {
     "needs_relogin": "登録し直しが要る `needs_relogin` が立っている（登録し直しの途中で止まったか、認証が取り消された）。ndf relay account add {name} で登録し直す",
     "projects_not_shared": "アカウントの projects が共有の projects でない実体。中身を共有側へ移して消す",
     "lock_timeout": "アカウントの排他を取れない（別のレーンが用意か書き戻しの途中）",
-    "refresh_busy": "NDF のトークンの更新が上限を過ぎても終わらない（更新しているプロセスが止まっている）。認証ファイルを読まずに見送る",
+    "refresh_busy": "トークンの更新を待つ期限までに、更新が終わらないか、アカウントの排他を取り直せない。認証ファイルを読まずに見送る",
     "io_error": "アカウントの設定ディレクトリへ書けない（symlink・共有側の作成・権限の補正）",
     "reregistered": "起動した後に登録し直された。新しい登録へは書き戻さない",
     "same_file": "共有側とアカウントの .claude.json が同じファイル。同期しない",
@@ -922,9 +922,13 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
 def _prepare_once(w: _Where, launch: Launch, found: Optional[float]) -> Optional[Prepared]:
     """登録の排他を取って 1 回試す。更新の途中でありうれば（`account_files.refresh_wait`）、何も読み書きせずに None（放して待つ）。
 
-    NDF の更新が待つ上限を過ぎても終わらなければ、認証ファイルを読まずに `refresh_busy` で見送る。"""
+    更新を待ち始めた後（`found` がある）は、登録の排他の待ちも、待つ期限（見つけてから `account_files.refresh_hold`）までの
+    残りで打ち切り、取れなければ認証ファイルを読まずに `refresh_busy` で見送る。期限の後の扱いは、排他を取り直して確かめた
+    時点の状態で決める（その時点で更新の排他が消えていれば、この候補で続ける）。NDF の更新がその時点でもまだ終わらなければ、
+    認証ファイルを読まずに `refresh_busy` で見送る。"""
+    wait = None if found is None else max(0.0, found + account_files.refresh_hold() - time.monotonic())
     try:
-        with reg.locked(w.store, w.name):
+        with reg.locked(w.store, w.name, wait=wait):
             state = account_files.refresh_wait(w.account, w.store, w.name, found)
             if state is account_files.RefreshWait.WAIT:
                 return None
@@ -932,7 +936,7 @@ def _prepare_once(w: _Where, launch: Launch, found: Optional[float]) -> Optional
                 return _refused(w, "refresh_busy")
             return _prepare_locked(w, launch)
     except reg.AccountLockTimeout:  # 排他を取れなければ起動を飛ばして次の候補へ
-        return _refused(w, "lock_timeout")
+        return _refused(w, "lock_timeout" if found is None else "refresh_busy")
 
 
 def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
