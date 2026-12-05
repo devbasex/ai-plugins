@@ -89,6 +89,7 @@ REASONS = {
     "needs_relogin": "登録し直しが要る `needs_relogin` が立っている（登録し直しの途中で止まったか、認証が取り消された）。ndf relay account add {name} で登録し直す",
     "projects_not_shared": "アカウントの projects が共有の projects でない実体。中身を共有側へ移して消す",
     "lock_timeout": "アカウントの排他を取れない（別のレーンが用意か書き戻しの途中）",
+    "refresh_busy": "NDF のトークンの更新が上限を過ぎても終わらない（更新しているプロセスが止まっている）。認証ファイルを読まずに見送る",
     "io_error": "アカウントの設定ディレクトリへ書けない（symlink・共有側の作成・権限の補正）",
     "reregistered": "起動した後に登録し直された。新しい登録へは書き戻さない",
     "same_file": "共有側とアカウントの .claude.json が同じファイル。同期しない",
@@ -918,12 +919,17 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
     return got
 
 
-def _prepare_once(w: _Where, launch: Launch, deadline: Optional[float]) -> Optional[Prepared]:
-    """登録の排他を取って 1 回試す。更新の途中でありうれば（`account_files.refresh_busy`）、何も読み書きせずに None（放して待つ）。"""
+def _prepare_once(w: _Where, launch: Launch, found: Optional[float]) -> Optional[Prepared]:
+    """登録の排他を取って 1 回試す。更新の途中でありうれば（`account_files.refresh_wait`）、何も読み書きせずに None（放して待つ）。
+
+    NDF の更新が待つ上限を過ぎても終わらなければ、認証ファイルを読まずに `refresh_busy` で見送る。"""
     try:
         with reg.locked(w.store, w.name):
-            if account_files.refresh_busy(w.account, w.store, w.name, deadline):
+            state = account_files.refresh_wait(w.account, w.store, w.name, found)
+            if state is account_files.RefreshWait.WAIT:
                 return None
+            if state is account_files.RefreshWait.GIVE_UP:
+                return _refused(w, "refresh_busy")
             return _prepare_locked(w, launch)
     except reg.AccountLockTimeout:  # 排他を取れなければ起動を飛ばして次の候補へ
         return _refused(w, "lock_timeout")
@@ -959,17 +965,16 @@ def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
 def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) -> Prepared:
     """アカウントの排他の中で、保留の更新 → 確かめ → symlink → 同期 → 権限 → 使用の届け（`starting`）の順に用意する。
 
-    更新の排他（`.oauth_refresh.lock`）に持ち主がありうる間は、登録の排他を放して 0.1 秒おきに初めからやり直す。NDF の
-    更新が持つ間は終わるまで、動いている claude がありうる間は見つけてから `account_files.refresh_hold` まで待ち、
-    持ち主のいない残骸は待たない（`account_files.refresh_busy`）。"""
+    更新の排他（`.oauth_refresh.lock`）に持ち主がありうる間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ち方と
+    上限は持ち主で分ける（`account_files.refresh_wait`）。"""
     w = _where(store, name, environ)
-    deadline: Optional[float] = None
+    found: Optional[float] = None
     while True:
-        got = _prepare_once(w, launch, deadline)
+        got = _prepare_once(w, launch, found)
         if got is not None:
             return got
-        if deadline is None:
-            deadline = time.monotonic() + account_files.refresh_hold()
+        if found is None:
+            found = time.monotonic()
         time.sleep(0.1)
 
 

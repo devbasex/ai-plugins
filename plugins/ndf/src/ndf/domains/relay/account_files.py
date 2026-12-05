@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import os
@@ -42,6 +43,16 @@ def refresh_hold() -> float:
     return refresh_post_max() + limits.seconds("claude-accounts.lock")
 
 
+def fetch_hold() -> float:
+    """1 回の取得が取得の排他を持つ最長（2 回の要求・更新の POST・登録の排他の 4 回の待ちの和）。
+
+    登録・削除のコマンドとラッパーの終わりが取得を待つ上限（`accounts.fetch_wait`）と、起動の前の用意が NDF の更新を
+    待つ上限（`refresh_wait`）が同じ値を使う。
+    """
+    http_s = limits.seconds("relay.usage-http")
+    return http_s * 2 + refresh_post_max() + limits.seconds("claude-accounts.lock") * 4
+
+
 def _refreshing_path(store: Path, name: str) -> Path:
     """印の錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
     return Path(store) / FETCH_LOCKS / "refresh" / f"{name}.lock"
@@ -52,7 +63,8 @@ def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
     """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、印の錠（`flock`）を持つ。取れたかを流す。
 
     更新の排他より先に取り、後に放す（`ExitStack` の逆順）。取るのも確かめるのも登録の排他の中なので取り合わない。
-    印があれば、更新の排他の持ち主は生きている NDF で、POST か保存（保留の書き込みを含む）の途中である。オーナーが死ねば OS が解く。
+    印は、送る前の準備（認証ファイルの読み直し・接続）から POST・保存（保留の書き込みを含む）の終わりまで持つ。POST を
+    送らずに終わる更新でも、その準備の間は持つ。オーナーが死ねば OS が解く。
     """
     path = _refreshing_path(store, name)
     os.makedirs(path.parent, mode=0o700, exist_ok=True)
@@ -60,32 +72,42 @@ def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
         yield got
 
 
-def _ndf_refresh_running(store: Path, name: str) -> bool:
-    """NDF の更新が印の錠を今持っているか。錠のファイルが無ければ偽（作らない）。"""
-    path = _refreshing_path(store, name)
+def _held_by_other(path: Path) -> bool:
+    """錠のファイル `path` の `flock` をほかが今持っているか。ファイルが無ければ偽（作らない）。"""
     if not path.exists():
         return False
     with signals.held(path, 0) as got:
         return not got
 
 
-def refresh_busy(config_dir: Path, store: Path, name: str, deadline: Optional[float]) -> bool:
+class RefreshWait(enum.Enum):
+    """`prepare` が更新の排他（`.oauth_refresh.lock`）を見てどうするか。"""
+
+    GO = "go"  # 排他が無いか、持ち主がいないか、待つ上限を過ぎた。認証ファイルを読んで続ける
+    WAIT = "wait"  # 更新の途中でありうる。登録の排他を放して 0.1 秒後に確かめ直す
+    GIVE_UP = "give_up"  # NDF の更新が上限を過ぎても終わらない。認証ファイルを読まずに、この候補を見送る
+
+
+def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float]) -> RefreshWait:
     """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
 
-    更新の排他（`.oauth_refresh.lock`）があるときの扱いは持ち主で分ける。
-    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: POST か保存の途中なので、`deadline` を過ぎても待つ。NDF の更新は
-      POST の上限・登録の排他の上限・保存の後に印を放し、死ねば OS が印を解くので、待ちは必ず終わる
-    - 生きている使用の届けがある（そのアカウントで動く claude が更新しうる）: `deadline`（排他を見つけてから
-      `refresh_hold` 後の単調時計の時刻。None は見つけた初回）まで待つ
-    - どちらも無い: 持ち主のいない残骸として、見つけた初回から待たずに続ける（GET だけの取得は更新の排他を持たない）
+    `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。持ち主で次のように分ける。
+    - NDF の更新が印の錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。持ち主のプロセスが
+      止められて終わらないときに備え、見つけてから `fetch_hold` を過ぎたら `GIVE_UP`（認証ファイルに触れない）
+    - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: 印を持たない更新（印を足す前の版のラッパーと、
+      そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
+      `refresh_hold` まで待ち、過ぎれば残骸として続ける（印を足す前の版の確定仕様と同じ扱い）
+    - どれも無い: 持ち主のいない残骸として、見つけた初回から待たずに続ける
     """
     if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
-        return False
-    if _ndf_refresh_running(store, name):
-        return True
-    if deadline is not None and time.monotonic() >= deadline:
-        return False
-    return reg.any_live_lease(store, name)
+        return RefreshWait.GO
+    waited = 0.0 if found is None else time.monotonic() - found
+    if _held_by_other(_refreshing_path(store, name)):
+        return RefreshWait.WAIT if waited < fetch_hold() else RefreshWait.GIVE_UP
+    if waited >= refresh_hold():
+        return RefreshWait.GO
+    fetching = _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
+    return RefreshWait.WAIT if fetching or reg.any_live_lease(store, name) else RefreshWait.GO
 
 
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）

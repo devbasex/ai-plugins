@@ -261,27 +261,41 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
 
 
 def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_path):
-    # 持ち主のいない残骸は初回から待たない。GET だけの取得は持ち主に数えない。NDF の更新が印を持つ間は上限の後も待ち、
-    # 生きている使用の届けがある間は上限まで待つ
+    # 持ち主のいない残骸は初回から待たない。印を持つ NDF の更新は上限まで待って見送る。印の無い更新でありうる間
+    # （取得の排他か生きている届け）は refresh_hold まで待つ
     w = _world(tmp_path)
     store, name, acc = w["store"], "work1", w["acc"]
-    soon, past = time.monotonic() + 60, time.monotonic() - 1
-    assert not account_files.refresh_busy(acc, store, name, None)  # 更新の排他が無い
+    go, wait, give_up = account_files.RefreshWait.GO, account_files.RefreshWait.WAIT, account_files.RefreshWait.GIVE_UP
+    now = time.monotonic()
+    soon = now - 1  # 見つけてから 1 秒
+    held = now - account_files.refresh_hold() - 1  # refresh_hold を過ぎた
+    stuck = now - account_files.fetch_hold() - 1  # fetch_hold を過ぎた
+    assert account_files.refresh_wait(acc, store, name, None) is go  # 更新の排他が無い
     (acc / ad.REFRESH_LOCK).mkdir()
-    assert not account_files.refresh_busy(acc, store, name, None)  # 印も届けも無い残骸は、見つけた初回から待たない
-    with accounts.fetch_lock(store, name, 0) as got:  # GET だけの取得（更新の印を持たない）
-        assert got and not account_files.refresh_busy(acc, store, name, None)
-    with account_files.ndf_refreshing(store, name) as got:  # NDF の更新が POST か保存の途中
-        assert got and account_files.refresh_busy(acc, store, name, None)
-        assert account_files.refresh_busy(acc, store, name, past)  # 上限の後も保存の途中なら待つ
-    assert not account_files.refresh_busy(acc, store, name, past)
+    assert account_files.refresh_wait(acc, store, name, None) is go  # 印も取得も届けも無い残骸は、見つけた初回から待たない
+    with account_files.ndf_refreshing(store, name) as got:  # NDF の更新が送る前の準備か POST か保存の途中
+        assert got and account_files.refresh_wait(acc, store, name, None) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is wait  # refresh_hold を過ぎても待つ
+        assert account_files.refresh_wait(acc, store, name, stuck) is give_up  # 止まった更新は見送る
+    with accounts.fetch_lock(store, name, 0) as got:  # 印を持たない取得（印を足す前の版の更新か GET だけ）
+        assert got and account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
     with reg.locked(store, name):
         lease = ad._new_lease(store, name, "g1")  # このプロセスが持ち主の生きている届け（claude が更新しうる）
-        assert account_files.refresh_busy(acc, store, name, soon)
-        assert not account_files.refresh_busy(acc, store, name, past)  # claude の排他は上限で打ち切る
+        assert account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
     ad._drop_lease(store, name, lease)
     with reg.locked(store, name):
-        assert not account_files.refresh_busy(acc, store, name, soon)
+        assert account_files.refresh_wait(acc, store, name, soon) is go
+
+
+def test_prepare_skips_the_candidate_without_reading_auth_when_an_ndf_refresh_is_stuck(tmp_path, monkeypatch):
+    w = _world(tmp_path)
+    (w["acc"] / ad.REFRESH_LOCK).mkdir()
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: account_files.RefreshWait.GIVE_UP)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy" and _leases(w) == {}
 
 
 def test_any_live_lease_stops_at_the_first_live_one_and_keeps_leftovers(tmp_path):
