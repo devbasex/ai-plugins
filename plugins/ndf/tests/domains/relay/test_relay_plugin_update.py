@@ -546,8 +546,8 @@ def test_wrapper_settings_read_the_manifest_once(tmp_path, monkeypatch):
 
 
 CWD = "/work/repo"
-# 止まるラッパーの pid（名前つきの restart --after に入る。案内を組むプロセス）
-PID = os.getpid()
+# 止まるラッパーの pid（名前つきの restart --after に入る）。テストの引数に入るので、ワーカーごとに変わる本物の pid を使わない
+PID = 4242
 
 
 @pytest.mark.parametrize(
@@ -567,7 +567,8 @@ PID = os.getpid()
         ({"NDF_RELAY_PLAN": "p9"}, "t1", None, False, plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9")),
     ],
 )
-def test_major_again_follows_the_launch_and_the_kind_of_wrapper(environ, named, resume, first, want):
+def test_major_again_follows_the_launch_and_the_kind_of_wrapper(environ, named, resume, first, want, monkeypatch):
+    monkeypatch.setattr(plugin_update.os, "getpid", lambda: PID)
     # #5214 の決定 6: 止まった経路ごとに続け方を出し分ける。計画のレーンへは ndf relay run を案内しない（レーンとして認識されない）
     assert plugin_update.major_again(environ, named, resume, first, CWD) == want
 
