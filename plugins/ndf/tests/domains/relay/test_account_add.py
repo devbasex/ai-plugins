@@ -361,6 +361,25 @@ def test_5238_the_shared_refresh_lock_is_held_only_while_replacing(tmp_path, log
     assert seen == {"waiting": False, "replacing": True} and not (d / account_dir.REFRESH_LOCK).exists()
 
 
+def test_5238_a_login_recovered_while_waiting_is_not_replaced(tmp_path, login, monkeypatch):
+    """ログインの終わりを待つ間に同じ設定ディレクトリの Claude Code がログインを戻したら、排他の中で確かめ直して置き換えない。"""
+    d = _registered(tmp_path, "main", ENDED)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+
+    def recovered(p):
+        tmp = d / "recovered.tmp"
+        tmp.write_text(json.dumps(LIVE), encoding="utf-8")
+        os.replace(tmp, d / account_registry.CRED_FILE)  # Claude Code の更新と同じく置き換えで書く
+        return True
+
+    monkeypatch.setattr(account_login, "_wait_exit", recovered)
+    login.alive = False
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert "戻った" in str(got.value)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == LIVE
+
+
 def test_5238_a_refresh_that_does_not_end_keeps_the_credentials(tmp_path, login, monkeypatch):
     """共用の更新の排他を待ち切れなければ、認証ファイルを置き換えずに止め、やり直しを案内する。"""
     d = _registered(tmp_path, "main", ENDED, needs_relogin=True)

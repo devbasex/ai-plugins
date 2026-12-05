@@ -352,7 +352,7 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         old = None
     if old is not None:
         _same_owner(store, old, ident, environ)
-    with _replacing(store, name, environ):
+    with _replacing(store, name, old, environ, now):
         account_register.register_held(store, name, config_dir, ident, now, settle)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
@@ -401,15 +401,19 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
 
 
 @contextmanager
-def _replacing(store: Path, name: str, environ: Mapping[str, str]) -> Iterator[None]:
+def _replacing(store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float) -> Iterator[None]:
     """登録し直しの置き換えの間だけ、Claude Code と共用の更新の排他を、確かめた保存先の実体の下で持つ（同じ設定ディレクトリの
     更新と置き換えが重ならない）。ログインの終わりの待ちと本人の確かめは含めない。新しく置く登録（ディレクトリが無いか symlink）は
-    持たない（symlink は置き換えで外し、リンク先には触れない）。"""
+    持たない（symlink は置き換えで外し、リンク先には触れない）。
+
+    ログインの切れで登録し直す登録（`needs_relogin` が立っていない）は、排他を取った後に認証ファイルと保留を確かめ直し、待つ間に
+    Claude Code がログインを戻していれば・保留の更新が増えていれば置き換えない（`_admit` の判定はコードを渡す前のもの）。"""
     final = reg.account_dir(store, name)
     if final.is_symlink() or not final.is_dir():
         yield
         return
-    local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
+    account, shared = Path(os.path.abspath(final)), account_dir.shared_config_file(environ)
+    local = account_dir.check_local(store, account, shared)
     if isinstance(local, str):
         raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
     wait = account_files.refresh_post_max()
@@ -428,7 +432,27 @@ def _replacing(store: Path, name: str, environ: Mapping[str, str]) -> Iterator[N
                 f"{name} の更新の排他を作れない（{why}）。登録していない。保存先の書き込みの権限と空き容量を確かめてから "
                 f"ndf relay account add {name} からやり直す",
             )
+        if old is not None and not old.needs_relogin and _relogin_moot(store, account, shared, local, now):
+            raise LoginError(
+                "refused",
+                f"{name} のログインが登録し直しの途中で戻ったか（同じ設定ディレクトリの Claude Code の更新）、保留の更新が増えた。"
+                f"登録し直していない。ndf relay account list で {name} の状態を確かめる",
+            )
         yield
+
+
+def _relogin_moot(store: Path, account: Path, shared: Path, before: account_dir.Local, now: float) -> bool:
+    """更新の排他の中で取り直した認証ファイルと保留が、もう登録し直しを要しないか。実体を確かめ直せない・保留が `before`（排他の前の
+    確かめ）から変わったなら真。中身を確かめられない保留（`stuck`）が残ったままなら、それを理由に通した判定のままなので偽。
+    保留が無ければ、ログインが切れていない（Claude Code が戻した）なら真。"""
+    local = account_dir.check_local(store, account, shared)
+    if isinstance(local, str) or local.ids.get("dir") != before.ids.get("dir"):
+        return True  # 実体を確かめ直せなければ置き換えない
+    if local.ids.get(reg.PENDING_FILE) != before.ids.get(reg.PENDING_FILE):
+        return True
+    if local.ids.get(reg.PENDING_FILE) is not None:
+        return False
+    return not account_dir.login_ended(account_dir.read_auth(local), now)
 
 
 def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:

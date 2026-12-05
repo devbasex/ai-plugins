@@ -245,18 +245,20 @@ def write_pending(local: Fixed, generation: str, base: tuple[str, str], oauth: d
 
 @contextmanager
 def refresh_lock(config_dir: Path) -> Iterator[bool]:
-    """claude と同じ更新の排他を待たずに取る。取れなければ偽を流し、残った排他を横取りしない。"""
-    lock = Path(config_dir) / REFRESH_LOCK
+    """claude と同じ更新の排他を待たずに取る。取れなければ偽を流し、残った排他を横取りしない。
+
+    設定ディレクトリを `O_NOFOLLOW` で記述子に固定し、作るのも放すのもその記述子の下で行う（`_lock_in`。途中でパスが差し替わっても、
+    差し替え先の排他を外さない）。"""
     try:
-        os.mkdir(lock, 0o700)
+        d = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        yield False  # 持たれている（か作れない）排他は取れないとして流す
+        yield False  # 開けないディレクトリの排他は取れないとして流す
         return
     try:
-        yield True
+        with _lock_in(d, 0) as why:
+            yield why is None
     finally:
-        with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
-            os.rmdir(lock)
+        os.close(d)
 
 
 def apply_pending(generation: str, local: Fixed) -> str:
@@ -270,16 +272,16 @@ def apply_pending(generation: str, local: Fixed) -> str:
     """
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
-    with refresh_lock(local.account) as got:
-        if not got:
-            return "kept"
-        d = pin_dir(local)
-        if isinstance(d, str):
-            return "kept"
-        try:
+    d = pin_dir(local)
+    if isinstance(d, str):
+        return "kept"
+    try:
+        with _lock_in(d, 0) as why:
+            if why is not None:
+                return "kept"
             got = _apply(d, generation, local)
-        finally:
-            os.close(d)
+    finally:
+        os.close(d)
     # 確かめた後にディレクトリが差し替わっていれば、古い記述子の下の読めなさを根拠にしない（今は当てない）
     return "kept" if got == "stuck" and not dir_unchanged(local) else got
 
@@ -307,20 +309,26 @@ def held_refresh_lock(local: Fixed, wait: float) -> Iterator[Optional[str]]:
         yield d
         return
     try:
-        why = _take_lock_at(d, wait)
-        if why is None and not dir_unchanged(local):
-            os.rmdir(REFRESH_LOCK, dir_fd=d)
-            why = NOT_LOCAL
-        if why is not None:
-            yield why
-            return
-        try:
-            yield None
-        finally:
-            with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
-                os.rmdir(REFRESH_LOCK, dir_fd=d)
+        with _lock_in(d, wait) as why:
+            yield NOT_LOCAL if why is None and not dir_unchanged(local) else why
     finally:
         os.close(d)
+
+
+@contextmanager
+def _lock_in(d: int, wait: float) -> Iterator[Optional[str]]:
+    """記述子 `d` の下に更新の排他を作り（ほかが持てば `wait` 秒まで待つ）、抜けるときに同じ記述子の下で放す。作り方と放し方の 1 か所。
+
+    取れれば None、待ち切れなければ `BUSY`、作れなければ原因の文を流す（取れなかったときは放さない）。"""
+    why = _take_lock_at(d, wait)
+    if why is not None:
+        yield why
+        return
+    try:
+        yield None
+    finally:
+        with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
+            os.rmdir(REFRESH_LOCK, dir_fd=d)
 
 
 def _take_lock_at(d: int, wait: float) -> Optional[str]:

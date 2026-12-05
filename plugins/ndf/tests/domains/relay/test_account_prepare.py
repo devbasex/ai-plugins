@@ -324,6 +324,16 @@ def test_an_unverifiable_pending_refresh_under_a_replaced_directory_is_kept(tmp_
     assert ad.apply_pending("g1", local) == "kept"
 
 
+def test_the_refresh_lock_is_released_in_the_directory_it_was_taken_in(tmp_path):
+    """更新の排他は取った実体の下で放す。持つ間にパスが差し替わっても、差し替え先で Claude Code が持つ排他を外さない。"""
+    w = _world(tmp_path)
+    with ad.refresh_lock(w["acc"]) as got:
+        assert got
+        w["acc"].rename(tmp_path / "moved")
+        (w["acc"] / ad.REFRESH_LOCK).mkdir(parents=True)  # 差し替え先で別の更新が持つ排他
+    assert (w["acc"] / ad.REFRESH_LOCK).is_dir() and not (tmp_path / "moved" / ad.REFRESH_LOCK).exists()
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
