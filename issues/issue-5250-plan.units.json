@@ -33,9 +33,13 @@
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py::RESUME_HELD",
         "plugins/ndf/tests/domains/relay/test_relay_wrapper_initial_fresh.py",
         "plugins/ndf/src/ndf/domains/relay/again.py",
-        "plugins/ndf/contracts/domains/env.json"
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py::INTERNAL_FIELDS",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_decide",
+        "plugins/ndf/tests/domains/relay/test_relay_decide.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Settings"
       ],
-      "lines": 360,
+      "lines": 400,
       "criteria": [
         "5250:1",
         "5250:2",
