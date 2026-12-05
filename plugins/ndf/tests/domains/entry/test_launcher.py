@@ -661,6 +661,13 @@ def codex_world(tmp: Path, project: Path) -> Path:
         ("[marketplaces]\nrestrict_to_allowed_sources = 0\n", False),  # 取得元の制限を解釈できなければ止める
         ("[marketplaces]\nrestrict_to_allowed_sources = false\n", True),
         ("[marketplaces]\nunknown = true\n", False),
+        # 取得元ルールの形が Codex の受け付けない形なら、制限が無くても要件を受理しないので止める
+        ("[marketplaces.allowed_sources]\na = true\n", False),
+        ('[marketplaces.allowed_sources.a]\nsource = "other"\n', False),
+        ("[marketplaces.allowed_sources.a]\nurl = 1\n", False),
+        ('[marketplaces.allowed_sources.a]\nsource = "git"\nurl = "https://x"\nref = "v1"\n', True),
+        # 設定サーバーの利用を必須にする要件は、届く方針を確かめられないので止める
+        ('[config_server]\nbase_url = "https://config.example"\n', False),
     ],
 )
 def test_codex_requirements(ndf_cli, world, body, allowed):
@@ -875,6 +882,24 @@ def test_codex_requirement_pins_plugins_feature_on(ndf_cli, world):
     assert cands(ndf_cli, env, project, nowhere) == []
     (tmp / "req.toml").write_text("[features]\nplugins = true\n")  # 管理要件の固定が利用者の false より先に効く
     assert cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")) == [root]
+
+
+@pytest.mark.parametrize(
+    ("setting", "allowed"),
+    [
+        ('[features.runtime_agent_instances]\nmode = "dual_header"\n', False),  # 管理要件と違う方式は Codex が拒む
+        ('[features.runtime_agent_instances]\nmode = "assertion_only"\n', True),
+        ("[features]\nruntime_agent_instances = true\n", True),  # 方式を明示しなければ管理要件の方式になる
+    ],
+)
+def test_codex_auth_mode_must_match_requirement(ndf_cli, world, setting, allowed):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    home = tmp / "codex"
+    codex_config(home, setting + (home / "config.toml").read_text())
+    (tmp / "req.toml").write_text('[features.runtime_agent_instances]\nmode = "assertion_only"\n')
+    codex = no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == ([root] if allowed else [])
 
 
 def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monkeypatch, capsys):

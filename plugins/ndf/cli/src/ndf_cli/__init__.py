@@ -550,17 +550,30 @@ def _feature_table(requirement: Mapping[str, Any]) -> Mapping[str, Any] | None:
 
 
 _MARKETPLACE_KEYS = ("restrict_to_allowed_sources", "allowed_sources")
+# Codex 0.173.0 の取得元ルール（MarketplaceAllowedSourceToml）の項目と、その項目が取れる値
+_SOURCE_RULE_FIELDS: dict[str, Callable[[Any], bool]] = {
+    "source": lambda value: value in ("git", "host_pattern", "local"),
+    "url": lambda value: isinstance(value, str),
+    "ref": lambda value: isinstance(value, str),
+    "host_pattern": lambda value: isinstance(value, str),
+    "path": lambda value: isinstance(value, str),
+}
+
+
+def _source_rule_ok(rule: Any) -> bool:
+    return isinstance(rule, dict) and all(key in _SOURCE_RULE_FIELDS and _SOURCE_RULE_FIELDS[key](item) for key, item in rule.items())
 
 
 def _restricts_sources(requirement: Mapping[str, Any]) -> bool | None:
-    """管理要件が取得元を制限するか。Codex 0.173.0 が受け付けない `[marketplaces]` の形なら None。"""
+    """管理要件が取得元を制限するか。Codex 0.173.0 が受け付けない `[marketplaces]` の形（取得元ルールの形を含む）なら None。"""
     if "marketplaces" not in requirement:
         return False
     marketplaces = requirement["marketplaces"]
     if not isinstance(marketplaces, dict) or any(key not in _MARKETPLACE_KEYS for key in marketplaces):
         return None
     restrict = marketplaces.get("restrict_to_allowed_sources", False)
-    if not isinstance(restrict, bool) or not isinstance(marketplaces.get("allowed_sources", {}), dict):
+    rules = marketplaces.get("allowed_sources", {})
+    if not isinstance(restrict, bool) or not isinstance(rules, dict) or not all(_source_rule_ok(rule) for rule in rules.values()):
         return None
     return restrict
 
@@ -582,10 +595,16 @@ def _required_plugins(requirements: Sequence[Mapping[str, Any]]) -> tuple[int, A
 
 
 def codex_blocker(managed: CodexManaged) -> str | None:
-    """Codex のどの導入も候補にしない理由（プラグインを止める要件、確かめられない取得元の制限）。無ければ None。"""
+    """Codex のどの導入も候補にしない理由。無ければ None。
+
+    プラグインを止める要件、確かめられない取得元の制限、設定サーバーの利用を必須にする要件（`config_server`）が当たる。
+    設定サーバーから届く方針はランチャーから見えないので、宣言があれば確かめられないとして起動しない。
+    """
     pinned = _required_plugins(managed.requirements)
     if pinned is not None and pinned[1] is not True:
         return "解釈できない管理要件の features" if pinned[1] is UNDECIDED else "管理要件の features.plugins"
+    if any("config_server" in requirement for requirement in managed.requirements):
+        return "管理要件の config_server（設定サーバーの方針を確かめられない）"
     for requirement in managed.requirements:
         restricts = _restricts_sources(requirement)
         if restricts is None:
@@ -611,6 +630,43 @@ def plugins_feature_off(managed: CodexManaged, view: CodexLayers) -> str | None:
     if found is None or found[1] is True:
         return None
     return "admin" if found[0] in view.admin else "user"
+
+
+_AGENT_INSTANCES = "runtime_agent_instances"
+
+
+def _required_auth_mode(requirements: Sequence[Mapping[str, Any]]) -> Any:
+    """`runtime_agent_instances.mode` を固定する最も上の管理要件の値。無ければ None（形は `codex_blocker` が先に確かめる）。"""
+    for requirement in requirements:
+        table = _feature_table(requirement) or {}
+        value = table.get(_AGENT_INSTANCES)
+        if isinstance(value, dict) and "mode" in value:
+            return value["mode"]
+    return None
+
+
+def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
+    """設定の層（優先の高い順）を Codex と同じく表ごとに重ねたときの `features.runtime_agent_instances.mode`。無ければ None。
+
+    上の層の真偽値は下の層の表を置き換えるので、`mode` を見つける前に真偽値に当たれば無いものとする。
+    """
+    for layer in layers:
+        features = layer.get("features")
+        if not isinstance(features, dict) or _AGENT_INSTANCES not in features:
+            continue
+        value = features[_AGENT_INSTANCES]
+        if not isinstance(value, dict):
+            return None
+        if "mode" in value:
+            return value["mode"]
+    return None
+
+
+def auth_mode_conflict(managed: CodexManaged, view: CodexLayers) -> bool:
+    """管理要件が固定した認証方式と、設定の層が明示した方式が食い違うか（Codex 0.173.0 は設定の読み込みを止める）。"""
+    required = _required_auth_mode(managed.requirements)
+    configured = _configured_auth_mode(view.layers)
+    return required is not None and configured is not None and configured != required
 
 
 def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -981,7 +1037,9 @@ def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths | Non
     managed = codex_managed(paths)
     blocker = UNREADABLE if managed is None else codex_blocker(managed)
     view = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
-    off = None if managed is None or view is None else plugins_feature_off(managed, view)
+    if managed is not None and view is not None and auth_mode_conflict(managed, view):
+        blocker = "管理要件の features.runtime_agent_instances.mode と食い違う設定"
+    off = None if managed is None or view is None or blocker is not None else plugins_feature_off(managed, view)
 
     def every() -> list[Path]:
         return [p for d in installs.values() for p in _versions(d)]
