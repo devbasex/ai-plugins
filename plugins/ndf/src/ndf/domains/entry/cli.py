@@ -24,6 +24,6 @@ def launcher_hint(root: Path, digest: str | None, name: str, version: str) -> st
     try:
         if hashlib.sha256(launcher.read_bytes()).hexdigest() == digest:
             return None
-    except OSError:
+    except OSError:  # noqa: NDF401 ファイル: 読めないプラグインのランチャーとは比べられないので、入れ直しの案内を出さない
         return None
     return f"{name}: 入れたランチャーがプラグイン {version} のランチャーと違う。{name} self install で入れ直す"

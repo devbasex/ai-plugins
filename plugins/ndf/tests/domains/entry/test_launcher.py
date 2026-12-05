@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import plistlib
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,8 +21,10 @@ KEY = f"ndf@{MP}"
 def ndf_cli():
     spec = importlib.util.spec_from_file_location("ndf_cli_under_test", LAUNCHER)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclass は定義の時にモジュールを sys.modules から引く
     spec.loader.exec_module(module)
-    return module
+    yield module
+    sys.modules.pop(spec.name, None)
 
 
 def make_root(base: Path, version: str, executable: bool = True) -> Path:
@@ -54,9 +58,15 @@ def world(tmp_path):
     return tmp_path, config, project, nowhere, env
 
 
+def no_codex_policy(ndf_cli, nowhere: Path, **kw):
+    """Codex の管理の設定の保存先をすべて無い場所にする（`kw` で一部だけ差し替える）。"""
+    base = {"managed": nowhere / "cm.toml", "system": nowhere / "cs.toml", "requirements": nowhere / "cr.toml", "mdm": ()}
+    return ndf_cli.CodexPaths(**{**base, **kw})
+
+
 def cands(ndf_cli, env, cwd, nowhere, **kw):
     return ndf_cli.candidates(
-        env, cwd, managed=nowhere / "m", mdm=kw.pop("mdm", []), codex_managed=nowhere / "cm.toml", codex_system=nowhere / "cs.toml", **kw
+        env, cwd, managed=kw.pop("managed", nowhere / "m"), mdm=kw.pop("mdm", []), codex=kw.pop("codex", no_codex_policy(ndf_cli, nowhere))
     )
 
 
@@ -96,7 +106,7 @@ def test_managed_scope_applies_to_every_project(ndf_cli, world):
     assert cands(ndf_cli, env, project, nowhere) == []  # 有効と確かめられなければ入らない
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == [root]
 
 
@@ -108,15 +118,15 @@ def test_managed_false_beats_file_true_and_hidden_files_are_ignored(ndf_cli, wor
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
     settings(managed / "managed-settings.d" / "10-a.json", False)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []  # 追加のディレクトリの false が管理のファイルの true より先に効く
     (managed / "managed-settings.d" / "10-a.json").unlink()
     settings(managed / "managed-settings.json", False)
     settings(managed / "managed-settings.d" / ".override.json", True)  # 隠しファイルは読まない
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
     settings(managed / "managed-settings.json", True)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == [root]
 
 
@@ -137,7 +147,7 @@ def test_mdm_and_remote_false_win_and_unselected_true_is_not_used(ndf_cli, world
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
     settings(config / "settings.json", False)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
 
 
@@ -157,7 +167,7 @@ def test_broken_managed_source_disables_every_claude_candidate(ndf_cli, world, b
     else:
         managed.mkdir()
         (managed / "managed-settings.json").write_text("[1]")
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=mdm, codex_managed=nowhere / "x", codex_system=nowhere / "y")
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=mdm, codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
 
 
@@ -206,7 +216,7 @@ def test_codex_disabled_and_broken_managed(ndf_cli, world):
     assert cands(ndf_cli, env, project, nowhere) == []
     codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n')
     (tmp / "bad.toml").write_text("= broken")
-    got = ndf_cli.candidates(env, project, managed=nowhere, mdm=[], codex_managed=tmp / "bad.toml", codex_system=nowhere / "s")
+    got = cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, managed=tmp / "bad.toml"))
     assert got == []
 
 
@@ -415,34 +425,32 @@ LOWER_TRUE = {"enabledPlugins": {KEY: True}}
 @pytest.mark.parametrize(
     ("top", "expected"),
     [
-        (TOP_MERGE, True),
-        ({"managedSourcesBehavior": "unknown-value", "permissions": {}}, False),  # 知らない値
-        ({"permissions": {}}, False),  # 無い（既定の first-wins）
-        ({"managedSourcesBehavior": "first-wins", "permissions": {}}, False),
+        (TOP_MERGE, "merge"),
+        ({"managedSourcesBehavior": "unknown-value", "permissions": {}}, "disabled"),  # 知らない値
+        ({"permissions": {}}, "disabled"),  # 無い（既定の first-wins）
+        ({"managedSourcesBehavior": "first-wins", "permissions": {}}, "disabled"),
     ],
 )
-def test_merge_only_by_managed_sources_behavior(ndf_cli, top, expected):
-    """merge で、方針の項目を持つ最も上の源に項目が無く、下の源だけが true のときだけ真。enabled_claude はどれも偽。"""
-    sources = [top, {}, LOWER_TRUE]
-    assert ndf_cli.enabled_claude(KEY, [{}], sources) is False
-    assert ndf_cli.merge_only(KEY, [{}], sources) is expected
+def test_merge_decision_by_managed_sources_behavior(ndf_cli, top, expected):
+    """merge で、方針の項目を持つ最も上の源に項目が無く、下の源だけが true のときだけ merge。どれも起動はしない。"""
+    assert ndf_cli.claude_decision(KEY, [{}], [top, {}, LOWER_TRUE]) == expected
 
 
-def test_merge_only_other_conditions(ndf_cli):
-    assert ndf_cli.merge_only(KEY, [{}], None) is False  # 管理の源のどれかが読めない
-    assert ndf_cli.merge_only(KEY, [{"enabledPlugins": {KEY: False}}], [TOP_MERGE, {}, LOWER_TRUE]) is False  # 利用者の false
+def test_merge_decision_other_conditions(ndf_cli):
+    decide = ndf_cli.claude_decision
+    # 利用者の false: 管理者へ頼む案内（利用者の設定を変えさせない）。利用者の true: 起動する
+    assert decide(KEY, [{"enabledPlugins": {KEY: False}}], [TOP_MERGE, {}, LOWER_TRUE]) == "merge-admin"
+    assert decide(KEY, [{"enabledPlugins": {KEY: True}}], [TOP_MERGE, {}, LOWER_TRUE]) == "enabled"
     lower_false = {"enabledPlugins": {KEY: False}, "permissions": {}}
-    assert ndf_cli.merge_only(KEY, [{}], [TOP_MERGE, lower_false, LOWER_TRUE]) is False  # 管理の源の false
+    assert decide(KEY, [{}], [TOP_MERGE, lower_false, LOWER_TRUE]) == "disabled"  # 管理の源の false
     top_has_key = {**TOP_MERGE, "enabledPlugins": {KEY: True}}
-    assert ndf_cli.merge_only(KEY, [{}], [top_has_key, {}, {}]) is False  # 上の源に項目がある（ふつうの有効）
-    assert ndf_cli.merge_only(KEY, [{}], [TOP_MERGE, {}, {"permissions": {}}]) is False  # 下の源にも true が無い
-    assert ndf_cli.merge_only(KEY, [{}], [{"managedSourcesBehavior": "merge"}, {}, {}]) is False  # 方針の項目を持つ源が無い
+    assert decide(KEY, [{}], [top_has_key, {}, {}]) == "enabled"  # 上の源に項目がある（ふつうの有効）
+    assert decide(KEY, [{}], [TOP_MERGE, {}, {"permissions": {}}]) == "disabled"  # 下の源にも true が無い
+    assert decide(KEY, [{}], [{"managedSourcesBehavior": "merge"}, {}, {}]) == "disabled"  # 方針の項目を持つ源が無い
     # managedSourcesBehavior だけを持つ源から merge を読み、方針の項目を持つ源はその下（MDM）として選ぶ
-    sources = [{"managedSourcesBehavior": "merge"}, {"permissions": {}}, LOWER_TRUE]
-    assert ndf_cli.merge_only(KEY, [{}], sources) is True
+    assert decide(KEY, [{}], [{"managedSourcesBehavior": "merge"}, {"permissions": {}}, LOWER_TRUE]) == "merge"
     # 方針の項目を持つ最も上の源が managedSourcesBehavior を持たなければ、下の源の merge は読まない
-    sources = [{"permissions": {}}, {"managedSourcesBehavior": "merge", "permissions": {}}, LOWER_TRUE]
-    assert ndf_cli.merge_only(KEY, [{}], sources) is False
+    assert decide(KEY, [{}], [{"permissions": {}}, {"managedSourcesBehavior": "merge", "permissions": {}}, LOWER_TRUE]) == "disabled"
 
 
 def test_managed_sources_keep_behavior_and_policy_items(ndf_cli, tmp_path):
@@ -451,13 +459,15 @@ def test_managed_sources_keep_behavior_and_policy_items(ndf_cli, tmp_path):
     managed.write_text(json.dumps({"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}))
     plist = tmp_path / "mdm.plist"
     plist.write_bytes(plistlib.dumps({"permissions": {"allow": []}}))
-    _, mdm, file = ndf_cli.managed_sources(tmp_path / "none.json", [plist], [managed])
+    _, mdm, file = ndf_cli.managed_sources(tmp_path / "none.json", [plist], [managed]).sources
     assert mdm == {"permissions": {"allow": []}}
     assert file == {"managedSourcesBehavior": "merge", "enabledPlugins": {KEY: True}}
     # managedSourcesBehavior だけを持つ源は方針の項目を持たないので、有効の根拠にする源に選ばない
     managed.write_text(json.dumps({"managedSourcesBehavior": "merge"}))
-    sources = ndf_cli.managed_sources(tmp_path / "none.json", [], [managed])
-    assert ndf_cli.enabled_claude(KEY, [{"enabledPlugins": {KEY: True}}], sources) is True
+    sources = ndf_cli.managed_sources(tmp_path / "none.json", [], [managed]).sources
+    assert ndf_cli.claude_decision(KEY, [{"enabledPlugins": {KEY: True}}], sources) == "enabled"
+    managed.write_text(json.dumps({"enabledPlugins": [KEY]}))  # 読めない形の enabledPlugins は、管理の源を読めないのと同じ
+    assert ndf_cli.managed_sources(tmp_path / "none.json", [], [managed]) is None
 
 
 def merge_world(ndf_cli, tmp: Path, config: Path, keys: dict[str, Path], monkeypatch) -> None:
@@ -470,6 +480,7 @@ def merge_world(ndf_cli, tmp: Path, config: Path, keys: dict[str, Path], monkeyp
     managed.mkdir()
     (managed / "managed-settings.json").write_text(json.dumps({"enabledPlugins": dict.fromkeys(keys, True)}))
     monkeypatch.setattr(ndf_cli, "_default_managed", lambda: managed)
+    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, tmp / "nowhere"))
 
 
 def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
@@ -483,6 +494,11 @@ def test_main_explains_merge_only_per_key(ndf_cli, world, monkeypatch, capsys):
     assert '"ndf@a": true' in lines[0] and '"ndf@b": true' in lines[1]
     assert str(config / "settings.json") in lines[0]
     assert not any("見つからない" in line for line in lines)  # 未導入の 1 行は出さない
+    # 利用者の false があれば、利用者の設定を変える案内を出さない
+    (config / "settings.json").write_text(json.dumps({"enabledPlugins": {"ndf@a": False}}))
+    assert ndf_cli.main(["x"], env) == 3
+    lines = capsys.readouterr().err.splitlines()
+    assert "管理者" in lines[0] and '"ndf@a": true' not in lines[0] and '"ndf@b": true' in lines[1]
 
 
 def test_main_skips_merge_only_key_without_runnable_bin(ndf_cli, world, monkeypatch, capsys):
@@ -495,18 +511,183 @@ def test_main_skips_merge_only_key_without_runnable_bin(ndf_cli, world, monkeypa
     assert err.count("\n") == 1 and "見つからない" in err and "managedSourcesBehavior" not in err
 
 
-def test_main_does_not_call_merge_only_when_a_candidate_exists(ndf_cli, world, monkeypatch):
+def test_main_reads_settings_once_for_choice_and_notes(ndf_cli, world, monkeypatch, capsys):
+    """起動先の選択と案内は同じ 1 回の読み取りから作る（案内のために設定を読み直さない）。"""
     tmp, config, project, _, env = world
-    root = make_root(tmp / "r1", "11.2.2")
-    merge_world(ndf_cli, tmp, config, {KEY: root}, monkeypatch)
-    settings(config / "settings.json", True)
-
-    def never(*_):
-        raise AssertionError("候補があるときは merge_only を呼ばない")
-
-    monkeypatch.setattr(ndf_cli, "merge_only", never)
-    calls = []
-    monkeypatch.setattr(ndf_cli.os, "execve", lambda *a: calls.append(a))
+    merge_world(ndf_cli, tmp, config, {KEY: make_root(tmp / "r1", "11.2.2")}, monkeypatch)
+    reads = []
+    real = ndf_cli._json_dict
+    monkeypatch.setattr(ndf_cli, "_json_dict", lambda path: reads.append(path) or real(path))
     monkeypatch.chdir(project)
-    ndf_cli.main(["x"], env)
-    assert calls[0][0] == str(root / "bin" / "ndf")
+    assert ndf_cli.main(["x"], env) == 3
+    assert "merge" in capsys.readouterr().err
+    assert len(reads) == len(set(reads))
+
+
+GIT_SOURCE = {"source": "git", "url": "https://github.com/devbasex/ai-plugins.git"}
+
+
+def claude_world(ndf_cli, tmp: Path, config: Path, scope: str = "user") -> Path:
+    """有効にした Claude Code の導入 1 件と、その取得元の記録。"""
+    root = make_root(tmp / "r1", "11.2.2")
+    record(config, [{"scope": scope, "installPath": str(root)}])
+    settings(config / "settings.json", True)
+    (config / "plugins" / "known_marketplaces.json").write_text(json.dumps({MP: {"source": GIT_SOURCE}}))
+    return root
+
+
+def with_managed(tmp: Path, body: dict) -> Path:
+    managed = tmp / "managed"
+    managed.mkdir(exist_ok=True)
+    (managed / "managed-settings.json").write_text(json.dumps(body))
+    return managed
+
+
+@pytest.mark.parametrize("item", [{"policyHelper": {"path": "/usr/local/bin/helper"}}, {"forceRemoteSettingsRefresh": True}])
+def test_unverifiable_claude_policy_stops_and_explains(ndf_cli, world, monkeypatch, capsys, item):
+    """管理者のヘルパーや、取得し直しを求める方針は端末の ndf から確かめられないので、起動せず管理者への確認を案内する。"""
+    tmp, config, project, nowhere, env = world
+    claude_world(ndf_cli, tmp, config)
+    managed = with_managed(tmp, {**item, "enabledPlugins": {KEY: True}})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
+    monkeypatch.setattr(ndf_cli, "_default_managed", lambda: managed)
+    monkeypatch.setattr(ndf_cli, "_default_codex", lambda: no_codex_policy(ndf_cli, nowhere))
+    monkeypatch.chdir(project)
+    assert ndf_cli.main(["x"], env) == 3
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and next(iter(item)) in err and "管理者" in err and "settings.json" not in err
+
+
+@pytest.mark.parametrize(
+    ("policy", "allowed"),
+    [
+        ({"strictKnownMarketplaces": [GIT_SOURCE]}, True),
+        ({"allowedMarketplaces": [{"source": "hostPattern", "hostPattern": "^github\\.com$"}]}, True),
+        ({"strictKnownMarketplaces": [{"source": "github", "repo": "devbasex/ai-plugins"}]}, False),  # 許可は完全一致だけ
+        ({"strictKnownMarketplaces": []}, False),
+        ({"blockedMarketplaces": [{"source": "github", "repo": "devbasex/*"}]}, False),  # 禁止は広く当てる
+        ({"blockedMarketplaces": [{"source": "url", "url": "https://github.com/devbasex/ai-plugins"}]}, False),
+        ({"blockedMarketplaces": [{"source": "github", "repo": "other/repo"}]}, True),
+        ({"blockedMarketplaces": [{"source": "npm", "package": "x"}]}, False),  # 判定できない項目は止める側
+        ({"extraKnownMarketplaces": {MP: {"source": {"source": "github", "repo": "corp/ndf"}}}}, False),  # 管理者の取得元と違う
+    ],
+)
+def test_marketplace_policy(ndf_cli, world, policy, allowed):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    managed = with_managed(tmp, policy)
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == ([root] if allowed else [])
+
+
+def test_marketplace_policy_without_source_record(ndf_cli, world):
+    tmp, config, project, nowhere, env = world
+    claude_world(ndf_cli, tmp, config)
+    (config / "plugins" / "known_marketplaces.json").unlink()
+    managed = with_managed(tmp, {"blockedMarketplaces": [{"source": "github", "repo": "other/repo"}]})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
+
+
+def test_declared_marketplace_uses_only_managed_installs(ndf_cli, world):
+    """管理者が取得元を指定したマーケットプレイスは、管理者が配った導入（scope: managed）だけを候補にする。"""
+    tmp, config, project, nowhere, env = world
+    stale = make_root(tmp / "stale", "11.3.0")
+    root = make_root(tmp / "r1", "11.2.2")
+    record(config, [{"scope": "user", "installPath": str(stale)}, {"scope": "managed", "installPath": str(root)}])
+    (config / "plugins" / "known_marketplaces.json").write_text(json.dumps({MP: {"source": GIT_SOURCE}}))
+    managed = with_managed(tmp, {"extraKnownMarketplaces": {MP: {"source": GIT_SOURCE}}, "enabledPlugins": {KEY: True}})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+
+
+def test_unlistable_managed_directory_is_not_treated_as_empty(ndf_cli, world, monkeypatch):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    managed = with_managed(tmp, {})
+    (managed / "managed-settings.d").mkdir()
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+    real = ndf_cli.os.listdir
+
+    def denied(path):
+        if Path(path).name == "managed-settings.d":
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(ndf_cli.os, "listdir", denied)
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
+
+
+def test_claude_project_settings_come_from_working_directory(ndf_cli, world):
+    """Claude Code は作業ディレクトリの .claude を読む。サブディレクトリで無効にした導入は、そこでは候補にしない。"""
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    sub = project / "sub"
+    settings(sub / ".claude" / "settings.json", False)
+    assert cands(ndf_cli, env, sub, nowhere) == []
+    assert cands(ndf_cli, env, project, nowhere) == [root]
+
+
+def test_mdm_profile_uses_os_account(ndf_cli, monkeypatch):
+    monkeypatch.setattr(ndf_cli.sys, "platform", "darwin")
+    monkeypatch.setattr(ndf_cli, "_account", lambda: "alice")
+    paths = ndf_cli._managed_preferences("com.anthropic.claudecode.plist")
+    assert paths[-1] == Path("/Library/Managed Preferences/alice/com.anthropic.claudecode.plist")
+    monkeypatch.setattr(ndf_cli.sys, "platform", "linux")
+    assert ndf_cli._managed_preferences("x.plist") == []
+
+
+def codex_world(tmp: Path, project: Path) -> Path:
+    home = tmp / "codex"
+    root = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
+    codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n[projects."{project}"]\ntrust_level = "trusted"\n')
+    return root
+
+
+@pytest.mark.parametrize(
+    ("body", "allowed"),
+    [
+        ("[features]\nplugins = false\n", False),
+        ('[marketplaces]\nrestrict_to_allowed_sources = true\n[marketplaces.allowed_sources.a]\nsource = "local"\npath = "/x"\n', False),
+        ('allowed_sandbox_modes = ["read-only"]\n', True),  # プラグインに関わらない要件は止めない
+        ("= broken", False),
+    ],
+)
+def test_codex_requirements(ndf_cli, world, body, allowed):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    (tmp / "req.toml").write_text(body)
+    codex = no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == ([root] if allowed else [])
+
+
+def test_codex_mdm_forced_config_overrides_managed_file(ndf_cli, world):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    plist = tmp / "codex.plist"
+    forced = base64.b64encode(f'[plugins."{KEY}"]\nenabled = false\n'.encode()).decode()
+    plist.write_bytes(plistlib.dumps({"config_toml_base64": forced}))
+    (tmp / "managed.toml").write_text(f'[plugins."{KEY}"]\nenabled = true\n')
+    codex = no_codex_policy(ndf_cli, nowhere, mdm=(plist,), managed=tmp / "managed.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == []
+    plist.write_bytes(plistlib.dumps({"config_toml_base64": "not base64!"}))
+    (tmp / "managed.toml").unlink()
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == []  # 強制された値を読めなければ候補にしない
+    plist.unlink()
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == [root]
+
+
+def test_codex_trust_is_decided_per_directory(ndf_cli, world):
+    """ルートが信頼済みでも、明示的に信頼しないサブディレクトリの設定は読まない。信頼は管理の設定からも決まる。"""
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    sub = project / "sub"
+    (sub / ".codex").mkdir(parents=True)
+    (sub / ".codex" / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = false\n')
+    assert cands(ndf_cli, env, sub, nowhere) == []
+    home = tmp / "codex"
+    codex_config(
+        home,
+        f'[plugins."{KEY}"]\nenabled = true\n[projects."{project}"]\ntrust_level = "trusted"\n[projects."{sub}"]\ntrust_level = "untrusted"\n',
+    )
+    assert cands(ndf_cli, env, sub, nowhere) == [root]
+    codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n')
+    (tmp / "managed.toml").write_text(f'[projects."{project}"]\ntrust_level = "trusted"\n')
+    assert cands(ndf_cli, env, sub, nowhere, codex=no_codex_policy(ndf_cli, nowhere, managed=tmp / "managed.toml")) == []

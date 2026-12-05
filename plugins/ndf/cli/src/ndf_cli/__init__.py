@@ -1,19 +1,26 @@
 """導入済みの NDF のプラグインを探して `bin/ndf` を呼ぶランチャー（#5214）。
 
 標準ライブラリだけを読み、NDF の本体を import しない（入れた先にはこのファイルしか無い）。ファイルを読むだけで書かない。
-候補は、Claude Code の導入の記録と Codex のプラグインの保存先のうち、利用者が有効にしていて、今の作業場所に当てはまる導入だけである。
+候補は、Claude Code の導入の記録と Codex のプラグインの保存先のうち、管理者の方針で許可を確かめられ、利用者が有効にしていて、
+今の作業場所に当てはまる導入だけである。ランチャーが確かめられない管理者の方針があれば、その製品の導入を候補にしない。
+読んだ設定は判定にだけ使い、値を出力にも記録にも載せない（設定には API キーなどの秘密を置ける）。
 `ndf` が PATH に無いセッションでは、`python3 -I <プラグインのディレクトリ>/cli/src/ndf_cli/__init__.py self install` で直に打つ。
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import fnmatch
 import hashlib
 import json
 import os
 import plistlib
+import re
 import sys
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -141,78 +148,185 @@ def _overlay(loaded: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return merged
 
 
-def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) -> list[Mapping[str, Any]] | None:
+@dataclass(frozen=True)
+class Managed:
+    """Claude Code の管理の源。`sources` は判定の順に重ねた 3 つの源、`raw` は読んだファイルの 1 つずつ（取得元の方針を確かめるのに使う）。"""
+
+    sources: list[Mapping[str, Any]]
+    raw: list[Mapping[str, Any]]
+
+
+def _plist(path: Path) -> dict[str, Any] | None:
+    """plist の辞書を読む。読めない・形が違うときは None。"""
+    try:
+        with path.open("rb") as handle:
+            loaded = plistlib.load(handle)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _read_all(paths: Sequence[Path], reader: Callable[[Path], dict[str, Any] | None]) -> list[dict[str, Any]] | None:
+    """あるファイルを優先の順に読む。無いファイルは飛ばし、あるのに読めない・`enabledPlugins` が表でないものがあれば None。"""
+    loaded: list[dict[str, Any]] = []
+    for path in paths:
+        if not path.exists():
+            continue
+        data = reader(path)
+        if data is None or ("enabledPlugins" in data and not isinstance(data["enabledPlugins"], dict)):
+            return None
+        loaded.append(data)
+    return loaded
+
+
+def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) -> Managed | None:
     """Claude Code の管理の 3 つの源（サーバー管理設定のキャッシュ・MDM の plist・管理の設定のファイル）を上から順に返す。
 
     無い源は空の辞書。ファイルがあるのに読めない・形が違う源が 1 つでもあれば None。
     キャッシュ `remote` は設定の辞書そのものを持つ形として読む（実物で形を確かめられていない。形が違えば None）。
     """
-    remote_source: dict[str, Any] = {}
-    if remote.exists():
-        loaded = _json_dict(remote)
-        if loaded is None:
-            return None
-        remote_source = loaded
-    mdm_loaded: list[Mapping[str, Any]] = []
-    for path in mdm:
-        if not path.exists():
-            continue
-        try:
-            with path.open("rb") as handle:
-                loaded = plistlib.load(handle)
-        except (OSError, ValueError, plistlib.InvalidFileException):
-            return None
-        if not isinstance(loaded, dict):
-            return None
-        mdm_loaded.append(loaded)
-    file_loaded: list[Mapping[str, Any]] = []
-    for path in managed:  # 優先の高いものが前。前の値を残す
-        if not path.exists():
-            continue
-        loaded = _json_dict(path)
-        if loaded is None:
-            return None
-        file_loaded.append(loaded)
-    return [remote_source, _overlay(mdm_loaded), _overlay(file_loaded)]
+    remote_loaded = _read_all([remote], _json_dict)
+    mdm_loaded = _read_all(mdm, _plist)
+    file_loaded = _read_all(managed, _json_dict)  # 優先の高いものが前。前の値を残す
+    if remote_loaded is None or mdm_loaded is None or file_loaded is None:
+        return None
+    sources = [_overlay(remote_loaded), _overlay(mdm_loaded), _overlay(file_loaded)]
+    return Managed(sources, [*remote_loaded, *mdm_loaded, *file_loaded])
 
 
-def enabled_claude(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]] | None) -> bool:
-    """Claude Code で `enabledPlugins` の `key` が有効と確かめられるか。項目が無ければ偽。
+# Claude Code の判定の結果
+ENABLED = "enabled"
+DISABLED = "disabled"
+MERGE = "merge"  # merge の組み合わせ方だけで外した。利用者の設定に項目が無い
+MERGE_ADMIN = "merge-admin"  # merge の組み合わせ方だけで外した。利用者の設定が false
+
+
+def claude_decision(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]]) -> str:
+    """Claude Code で `enabledPlugins` の `key` が有効と確かめられるか（`ENABLED`）と、外した理由。項目が無ければ `DISABLED`。
 
     `settings` は管理以外の設定（ローカルのプロジェクト → プロジェクト → ユーザー）を 1 回ずつ読んだ辞書の並び。
+    `managedSourcesBehavior` が `merge` で、方針の項目を持つ最も上の源に `key` が無く、それより下の管理の源だけが
+    `true` にしているときは、利用者の設定の値で `ENABLED`・`MERGE`・`MERGE_ADMIN` に分ける（候補が 0 件のときの案内に使う）。
     """
-    if sources is None:
-        return False
     if any(_plugins_flags(source).get(key) is False for source in sources):
-        return False
+        return DISABLED
     top = _policy_top(sources)
     if top is not None and key in _plugins_flags(sources[top]):
-        return _plugins_flags(sources[top])[key] is True
-    for source in settings:
-        flags = _plugins_flags(source)
-        if key in flags:
-            return flags[key] is True
-    return False
-
-
-def merge_only(key: str, settings: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]] | None) -> bool:
-    """`enabled_claude` が外したキーについて、外した理由が管理の源の `merge` の組み合わせ方だけか。
-
-    `managedSourcesBehavior` が `merge` で、どこにも `false` が無く、方針の項目を持つ最も上の源に `key` が無く、
-    それより下の管理の源だけが `true` にしているときに真。候補が 0 件で止まるときの案内にだけ使う。
-    """
-    if sources is None:
-        return False
+        return ENABLED if _plugins_flags(sources[top])[key] is True else DISABLED
+    user = next((_plugins_flags(source)[key] for source in settings if key in _plugins_flags(source)), None)
+    if user is True:
+        return ENABLED
     # managedSourcesBehavior は、この項目か方針の項目を持つ最も上の源からだけ読まれる
     behavior = next((s for s in sources if "managedSourcesBehavior" in s or _has_policy(s)), {})
-    if behavior.get("managedSourcesBehavior") != "merge":
+    lower = sources[top + 1 :] if top is not None else []
+    if behavior.get("managedSourcesBehavior") == "merge" and any(_plugins_flags(s).get(key) is True for s in lower):
+        return MERGE_ADMIN if user is False else MERGE
+    return DISABLED
+
+
+# 管理者の方針のうち、ランチャーが確かめられないもの（Claude Code は起動のたびに管理者のヘルパーや取得し直した設定で決める）
+_UNVERIFIABLE = ("policyHelper", "forceRemoteSettingsRefresh")
+_ALLOW_KEYS = ("strictKnownMarketplaces", "allowedMarketplaces")
+_BLOCK_KEY = "blockedMarketplaces"
+_DECLARE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")
+
+
+# 管理の源を読めないときに、どの導入も候補にしない理由
+UNREADABLE = "読めない管理設定"
+
+
+def claude_blocker(managed: Managed) -> str | None:
+    """Claude Code のどの導入も候補にしない理由（確かめられない方針）。無ければ None。"""
+    for item in _UNVERIFIABLE:
+        if any(source.get(item) not in (None, False) for source in managed.raw):
+            return f"管理設定の {item}"
+    return None
+
+
+def _host_path(source: Mapping[str, Any]) -> tuple[str, str] | None:
+    """マーケットプレイスの取得元を（ホスト、パス）にそろえる。ローカルはホストを空にする。読めない形は None。"""
+    kind = source.get("source")
+    if kind == "github" and isinstance(source.get("repo"), str):
+        return "github.com", source["repo"].strip("/").lower()
+    if kind in ("git", "url") and isinstance(source.get("url"), str):
+        url = source["url"]
+        scp = re.fullmatch(r"[^@/]+@([^:/]+):(.+)", url)
+        host, path = (scp.group(1), scp.group(2)) if scp else (urlparse(url).hostname, urlparse(url).path)
+        path = path.strip("/").lower()
+        return (host or "").lower(), path.removesuffix(".git")
+    if kind in ("directory", "file") and isinstance(source.get("path"), str):
+        return "", source["path"]
+    return None
+
+
+def _source_matches(entry: Any, source: Mapping[str, Any], wide: bool) -> bool | None:
+    """方針の一覧の 1 項目が取得元に当たるか。判定できない項目は None。
+
+    `strictKnownMarketplaces`（`wide` が偽）は、完全に同じ項目と `hostPattern`・`pathPattern` だけを当たりとする。
+    `blockedMarketplaces`（`wide` が真）は、`.git` の有無・ref・`github` と URL の違いを無視し、`github` の所有者の `*` も当てる。
+    """
+    if not isinstance(entry, dict):
+        return None
+    if entry == source:
+        return True
+    kind = entry.get("source")
+    if kind == "skills-dir":
         return False
-    if any(_plugins_flags(source).get(key) is False for source in (*sources, *settings)):
+    own = _host_path(source)
+    pattern_of = {"hostPattern": 0, "pathPattern": 1}
+    if kind in pattern_of:
+        pattern = entry.get(kind)
+        if not isinstance(pattern, str) or own is None:
+            return None
+        local = own[0] == ""
+        if (kind == "hostPattern") == local:  # ホストの型はリモート、パスの型はローカルの取得元だけに当てる
+            return False
+        try:
+            return re.search(pattern, own[pattern_of[kind]]) is not None
+        except re.error:
+            return None
+    if not wide:
         return False
-    top = _policy_top(sources)
-    if top is None or key in _plugins_flags(sources[top]):
-        return False
-    return any(_plugins_flags(source).get(key) is True for source in sources[top + 1 :])
+    other = _host_path(entry)
+    if other is None or own is None:
+        return None
+    return own[0] == other[0] and fnmatch.fnmatchcase(own[1], other[1].lower() if other[0] else other[1])
+
+
+def _uses_marketplace_policy(managed: Managed) -> bool:
+    return any(k in source for source in managed.raw for k in (*_ALLOW_KEYS, _BLOCK_KEY, *_DECLARE_KEYS))
+
+
+def marketplace_verdict(name: str, known: Mapping[str, Any] | None, managed: Managed) -> str | None:
+    """マーケットプレイス `name` が管理者の取得元の方針で許可されると確かめられなければ、その理由。許可なら None。
+
+    `known` は Claude Code の `known_marketplaces.json`（読めなければ None）。管理設定が `name` の取得元を指定していれば、
+    登録された取得元がそれと同じことも求める（同じ名前のマーケットプレイスは管理者の取得元に置き換わる）。
+    """
+    entry = known.get(name) if known else None
+    source = entry.get("source") if isinstance(entry, dict) else None
+    for policy in managed.raw:
+        declared = [policy[k][name] for k in _DECLARE_KEYS if isinstance(policy.get(k), dict) and name in policy[k]]
+        lists = [policy[k] for k in (_BLOCK_KEY, *_ALLOW_KEYS) if k in policy]
+        if not declared and not lists:
+            continue
+        if not isinstance(source, dict):
+            return "取得元の記録が無い"
+        if any(not isinstance(d, dict) or d.get("source") != source for d in declared):
+            return "管理設定が指定した取得元と違う"
+        if any(not isinstance(items, list) for items in lists):
+            return "取得元の方針を読めない"
+        if _BLOCK_KEY in policy and any(_source_matches(e, source, wide=True) is not False for e in policy[_BLOCK_KEY]):
+            return "blockedMarketplaces"
+        for k in _ALLOW_KEYS:
+            if k in policy and not any(_source_matches(e, source, wide=False) for e in policy[k]):
+                return k
+    return None
+
+
+def _declared(name: str, managed: Managed) -> bool:
+    """管理設定が `name` のマーケットプレイスの取得元を指定しているか（そのときは管理者が配った導入だけを候補にする）。"""
+    return any(isinstance(source.get(k), dict) and name in source[k] for source in managed.raw for k in _DECLARE_KEYS)
 
 
 def _toml_dict(path: Path) -> dict[str, Any] | None:
@@ -223,45 +337,145 @@ def _toml_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _toml_text(text: Any) -> dict[str, Any] | None:
+    """MDM が base64 で渡す TOML を読む。読めない・形が違うときは None。"""
+    if not isinstance(text, str):
+        return None
+    try:
+        return tomllib.loads(base64.b64decode(text.strip(), validate=True).decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+
+
 def _plugin_table(config: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
     plugins = config.get("plugins")
     table = plugins.get(key) if isinstance(plugins, dict) else None
     return table if isinstance(table, dict) else None
 
 
-def codex_layers(codex_home: Path, cwd: Path, managed: Path, system: Path) -> list[Mapping[str, Any]] | None:
-    """Codex の設定を、管理 → 信頼済みのプロジェクト（`cwd` に近い順）→ ユーザー → システムの順に 1 回ずつ読む。
+@dataclass(frozen=True)
+class CodexPaths:
+    """Codex の管理の設定の保存先。`mdm` は macOS の構成プロファイル（強制された値だけを持つ plist）。"""
 
-    管理・システムの設定があるのに読めなければ None（有効と確かめられない）。
+    managed: Path = Path("/etc/codex/managed_config.toml")
+    system: Path = Path("/etc/codex/config.toml")
+    requirements: Path = Path("/etc/codex/requirements.toml")
+    mdm: tuple[Path, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class CodexManaged:
+    """Codex の管理の設定（優先の高い順）と管理要件。"""
+
+    configs: list[dict[str, Any]]
+    requirements: list[dict[str, Any]]
+
+
+def codex_managed(paths: CodexPaths) -> CodexManaged | None:
+    """MDM の `config_toml_base64`・`requirements_toml_base64`、`managed_config.toml`、`requirements.toml` を 1 回ずつ読む。
+
+    あるのに読めないもの、MDM の値が base64 の TOML でないものが 1 つでもあれば None（管理者の方針を確かめられない）。
     """
-    configs: dict[str, dict[str, Any]] = {}
-    for name, path in (("managed", managed), ("system", system)):
+    configs: list[dict[str, Any]] = []
+    requirements: list[dict[str, Any]] = []
+    for path in paths.mdm:
+        if not path.exists():
+            continue
+        prefs = _plist(path)
+        if prefs is None:
+            return None
+        for name, into in (("config_toml_base64", configs), ("requirements_toml_base64", requirements)):
+            if name in prefs:
+                loaded = _toml_text(prefs[name])
+                if loaded is None:
+                    return None
+                into.append(loaded)
+    for path, into in ((paths.managed, configs), (paths.requirements, requirements)):
         if path.exists():
             loaded = _toml_dict(path)
             if loaded is None:
                 return None
-            configs[name] = loaded
+            into.append(loaded)
+    return CodexManaged(configs, requirements)
+
+
+def codex_blocker(managed: CodexManaged) -> str | None:
+    """Codex のどの導入も候補にしない理由（プラグインを止める要件、確かめられない取得元の制限）。無ければ None。"""
+    for requirement in managed.requirements:
+        features = requirement.get("features")
+        if isinstance(features, dict) and "plugins" in features and features["plugins"] is not True:
+            return "管理要件の features.plugins"
+        marketplaces = requirement.get("marketplaces")
+        if isinstance(marketplaces, dict) and marketplaces.get("restrict_to_allowed_sources") not in (None, False):
+            return "管理要件の marketplaces"
+    return None
+
+
+def _first(layers: Sequence[Mapping[str, Any]], key: str) -> Any:
+    return next((layer[key] for layer in layers if key in layer), None)
+
+
+def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """プロジェクトを外した層（優先の高い順）の `[projects."<パス>"]` の `trust_level` を、項目ごとに上の層を優先して重ねる。"""
+    trust: dict[str, str] = {}
+    for layer in reversed(layers):
+        projects = layer.get("projects")
+        for key, entry in projects.items() if isinstance(projects, dict) else ():
+            if isinstance(entry, dict) and isinstance(entry.get("trust_level"), str):
+                trust[key] = entry["trust_level"]
+    return trust
+
+
+def _repo_root(root: Path) -> Path | None:
+    """`root` が git の linked worktree なら、元のリポジトリのディレクトリ。そうでなければ None。"""
+    try:
+        text = (root / ".git").read_text(encoding="utf-8").strip() if (root / ".git").is_file() else ""
+        if not text.startswith("gitdir:"):
+            return None
+        gitdir = root / text.removeprefix("gitdir:").strip()
+        common = gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return common.resolve().parent
+
+
+def _trusted(directory: Path, roots: Sequence[Path], trust: Mapping[str, str]) -> bool:
+    """Codex と同じ順（そのディレクトリ → `roots`（プロジェクトのルート → linked worktree の元のリポジトリ））で最初に見つかる信頼の値。"""
+    for place in (directory, *roots):
+        for key in dict.fromkeys((str(place), str(place.resolve()))):
+            if key in trust:
+                return trust[key] == "trusted"
+    return False
+
+
+def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Path) -> list[Mapping[str, Any]] | None:
+    """Codex の設定を、管理（MDM → ファイル）→ 信頼済みのプロジェクト（`cwd` に近い順）→ ユーザー → システムの順に 1 回ずつ読む。
+
+    プロジェクトのルートと信頼は、プロジェクトを外した層を重ねて決める。システムの設定があるのに読めなければ None。
+    """
+    system_config: list[dict[str, Any]] = []
+    if system.exists():
+        loaded = _toml_dict(system)
+        if loaded is None:
+            return None
+        system_config.append(loaded)
     user = _toml_dict(codex_home / "config.toml") or {}
-    raw_markers = user.get("project_root_markers")
+    outer = [*managed.configs, user, *system_config]
+    raw_markers = _first(outer, "project_root_markers")
     markers = tuple(raw_markers) if isinstance(raw_markers, list) and all(isinstance(m, str) for m in raw_markers) else (".git",)
     root = project_of(cwd, markers)
-    projects = user.get("projects")
-    entry = projects.get(str(root)) if isinstance(projects, dict) else None
-    trusted = isinstance(entry, dict) and entry.get("trust_level") == "trusted"
-    ordered: list[Mapping[str, Any]] = []
-    if "managed" in configs:
-        ordered.append(configs["managed"])
-    if trusted:
-        for directory in (cwd, *cwd.parents):
+    trust = _trust_map(outer)
+    repo = _repo_root(root)
+    roots = [root, *([repo] if repo else [])]
+    projects: list[Mapping[str, Any]] = []
+    for directory in (cwd, *cwd.parents):
+        if _trusted(directory, roots, trust):
             loaded = _toml_dict(directory / ".codex" / "config.toml")
             if loaded is not None:
-                ordered.append(loaded)
-            if directory == root:
-                break
-    ordered.append(user)
-    if "system" in configs:
-        ordered.append(configs["system"])
-    return ordered
+                projects.append(loaded)
+        if directory == root:
+            break
+    return [*managed.configs, *projects, user, *system_config]
 
 
 def enabled_codex(key: str, layers: Sequence[Mapping[str, Any]] | None) -> bool:
@@ -284,13 +498,27 @@ def _default_managed() -> Path:
     return Path("/etc/claude-code")
 
 
-def _default_mdm(environ: Mapping[str, str]) -> list[Path]:
+def _account() -> str | None:
+    """OS のアカウント情報が返す利用者名（環境変数 `USER` には頼らない）。分からなければ None。"""
+    try:
+        import pwd  # noqa: PLC0415 macOS と Linux にだけある
+
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError, AttributeError):
+        return None
+
+
+def _managed_preferences(name: str) -> list[Path]:
+    """macOS の構成プロファイルの保存先（端末全体 → 利用者別）。macOS 以外では空。"""
     if sys.platform != "darwin":
         return []
     base = Path("/Library/Managed Preferences")
-    name = "com.anthropic.claudecode.plist"
-    user = environ.get("USER", "")
+    user = _account()
     return [base / name, *([base / user / name] if user else [])]
+
+
+def _default_codex() -> CodexPaths:
+    return CodexPaths(mdm=tuple(_managed_preferences("com.openai.codex.plist")))
 
 
 class _Lazy(Sequence[Mapping[str, Any]]):
@@ -320,13 +548,13 @@ def _codex_dir(environ: Mapping[str, str]) -> Path:
     return Path(environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
-def _claude_installs(environ: Mapping[str, str], cwd: Path) -> dict[str, list[Path]]:
-    """導入の記録の `ndf@` のキーごとに、スコープが `cwd` に当てはまる導入のパス。"""
+def _claude_installs(environ: Mapping[str, str], cwd: Path) -> dict[str, list[tuple[Any, Path]]]:
+    """導入の記録の `ndf@` のキーごとに、スコープが `cwd` に当てはまる導入の（スコープ、パス）。"""
     record = _json_dict(_claude_dir(environ) / "plugins" / "installed_plugins.json")
     plugins = record.get("plugins") if record else None
     if not isinstance(plugins, dict):
         return {}
-    found: dict[str, list[Path]] = {}
+    found: dict[str, list[tuple[Any, Path]]] = {}
     for key, entries in plugins.items():
         if not (isinstance(key, str) and key.startswith(f"{PLUGIN_NAME}@") and isinstance(entries, list)):
             continue
@@ -339,64 +567,130 @@ def _claude_installs(environ: Mapping[str, str], cwd: Path) -> dict[str, list[Pa
                 isinstance(project_path, str) and Path(project_path) in (cwd, *cwd.parents)
             )
             if applies:
-                found.setdefault(key, []).append(Path(item["installPath"]))
+                found.setdefault(key, []).append((item.get("scope"), Path(item["installPath"])))
     return found
 
 
-def _claude_inputs(
-    environ: Mapping[str, str], cwd: Path, managed: Path | None, mdm: Sequence[Path] | None
-) -> tuple[_Lazy, list[Mapping[str, Any]] | None]:
-    """`enabled_claude`・`merge_only` に渡す設定の並びと管理の源。すべてのキーの判定で使い回す。
+def _managed_files(managed: Path) -> list[Path] | None:
+    """管理の設定のファイル（追加のディレクトリの `*.json` を名前の逆順 → `managed-settings.json`）。列挙できなければ None。"""
+    try:
+        names = os.listdir(managed / "managed-settings.d")
+    except (FileNotFoundError, NotADirectoryError):
+        names = []  # 追加の設定が無い
+    except OSError:
+        return None  # あるのに読めない（権限が無いなど）。追加の設定が無いとは区別する
+    extras = sorted((n for n in names if n.endswith(".json") and not n.startswith(".")), reverse=True)
+    return [*(managed / "managed-settings.d" / n for n in extras), managed / "managed-settings.json"]
 
-    管理の源は判定のたびに要るので一度に読み、管理以外の設定は管理の源で決まらないときに優先の順で読む。
-    """
-    config = _claude_dir(environ)
-    managed = _default_managed() if managed is None else managed
-    mdm = _default_mdm(environ) if mdm is None else mdm
-    project = project_of(cwd)
-    extras = sorted(
-        (p for p in (managed / "managed-settings.d").glob("*.json") if not p.name.startswith(".")),
-        key=lambda p: p.name,
-        reverse=True,
+
+@dataclass
+class Survey:
+    """候補（実体のパス）と、候補から外した導入の案内（その導入のパスのどれかが起動できるときだけ出す 1 行）。"""
+
+    roots: list[Path] = field(default_factory=list)
+    notes: list[tuple[list[Path], str]] = field(default_factory=list)
+
+
+def _blocked_note(product: str, reason: str) -> str:
+    return (
+        f"ndf: 導入済みの NDF（{product}）は、{reason}のため、端末の ndf から管理者の許可を確かめられないので起動しない。管理者に確かめる"
     )
-    files = [project / ".claude" / "settings.local.json", project / ".claude" / "settings.json", config / "settings.json"]
-    return _Lazy(files), managed_sources(config / "remote-settings.json", mdm, [*extras, managed / "managed-settings.json"])
 
 
-def _claude_candidates(environ: Mapping[str, str], cwd: Path, managed: Path | None, mdm: Sequence[Path] | None) -> list[Path]:
+def _merge_note(key: str, decision: str, user_settings: Path) -> str:
+    head = f"ndf: 導入済みの NDF（{key}）は、管理設定の managedSourcesBehavior が merge で、優先の低い管理設定だけが有効にしている。"
+    if decision == MERGE_ADMIN:
+        return (
+            head + "利用者の設定に false があり、端末の ndf はこの組み合わせでは起動しない。"
+            "利用者の設定は変えず、管理者に最も優先される管理設定で有効にするよう頼む"
+        )
+    return (
+        head + "端末の ndf は、最も優先される管理設定か利用者の設定で有効と確かめられたものだけを起動する。"
+        f'{user_settings} の enabledPlugins に "{key}": true を足すか、管理者に最も優先される管理設定で有効にするよう頼む'
+    )
+
+
+def _claude_key(
+    key: str, entries: list[tuple[Any, Path]], managed: Managed, known: Mapping[str, Any] | None
+) -> tuple[list[Path], str | None]:
+    """1 つのキーの導入のうち取得元の方針で候補にしてよいパスと、外したときの理由（許可なら None）。"""
+    name = key.partition("@")[2]
+    paths = [path for _, path in entries]
+    verdict = marketplace_verdict(name, known, managed)
+    if verdict is not None:
+        return paths, f"マーケットプレイスの取得元の方針（{verdict}）"
+    if _declared(name, managed):  # 管理者が取得元を指定したマーケットプレイスは、管理者が配った導入だけ
+        managed_paths = [path for scope, path in entries if scope == "managed"]
+        return (
+            (managed_paths, None)
+            if managed_paths
+            else (paths, "管理者が取得元を指定したマーケットプレイスで、管理者の配った導入が無いこと")
+        )
+    return paths, None
+
+
+def _claude_survey(environ: Mapping[str, str], cwd: Path, managed_dir: Path | None, mdm: Sequence[Path] | None) -> Survey:
+    """Claude Code の候補と案内。管理の源・設定・取得元の記録は、要るときに 1 回だけ読み、案内も同じ結果から作る。"""
     installs = _claude_installs(environ, cwd)
     if not installs:  # 当てはまる NDF の導入が無ければ、設定をどれも読まない
-        return []
-    loaded = _claude_inputs(environ, cwd, managed, mdm)
-    return [path for key, paths in installs.items() if enabled_claude(key, *loaded) for path in paths]
+        return Survey()
+    config = _claude_dir(environ)
+    files = _managed_files(_default_managed() if managed_dir is None else managed_dir)
+    mdm = _managed_preferences("com.anthropic.claudecode.plist") if mdm is None else mdm
+    managed = None if files is None else managed_sources(config / "remote-settings.json", mdm, files)
+    blocker = UNREADABLE if managed is None else claude_blocker(managed)
+    if managed is None or blocker is not None:
+        every = [path for entries in installs.values() for _, path in entries]
+        return Survey([], [(every, _blocked_note("Claude Code", str(blocker)))])
+    # Claude Code は作業ディレクトリの .claude の設定を読む（Git のルートではない）
+    settings = _Lazy([cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", config / "settings.json"])
+    known = _json_dict(config / "plugins" / "known_marketplaces.json") if _uses_marketplace_policy(managed) else None
+    found = Survey()
+    for key, entries in installs.items():
+        paths, reason = _claude_key(key, entries, managed, known)
+        if reason is not None:
+            found.notes.append((paths, _blocked_note(key, reason)))
+            continue
+        decision = claude_decision(key, settings, managed.sources)
+        if decision == ENABLED:
+            found.roots.extend(paths)
+        elif decision in (MERGE, MERGE_ADMIN):
+            found.notes.append((paths, _merge_note(key, decision, config / "settings.json")))
+    return found
 
 
-def _merge_only_keys(environ: Mapping[str, str], cwd: Path) -> list[str]:
-    """候補が 0 件のとき、`merge` の組み合わせ方だけで外したキー。このコンテナから起動できる導入を持つキーに限る。"""
-    installs = {key: paths for key, paths in _claude_installs(environ, cwd).items() if pick(paths) is not None}
-    if not installs:
-        return []
-    loaded = _claude_inputs(environ, cwd, None, None)
-    return [key for key in installs if merge_only(key, *loaded)]
-
-
-def _codex_candidates(environ: Mapping[str, str], cwd: Path, managed: Path, system: Path) -> list[Path]:
+def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths) -> Survey:
     home = _codex_dir(environ)
     cache = home / "plugins" / "cache"
-    found: list[Path] = []
     if not cache.is_dir():
-        return found
-    layers: list[Mapping[str, Any]] | None = None
-    loaded = False
-    for marketplace in sorted(p for p in cache.iterdir() if p.is_dir()):
-        versions = marketplace / PLUGIN_NAME
-        if not versions.is_dir():
-            continue
-        if not loaded:  # NDF のあるマーケットプレイスが 1 つでもあるときだけ、1 回だけ読む
-            layers, loaded = codex_layers(home, cwd, managed, system), True
-        if enabled_codex(f"{PLUGIN_NAME}@{marketplace.name}", layers):
-            found.extend(sorted(p for p in versions.iterdir() if p.is_dir()))
-    return found
+        return Survey()
+    installs = {
+        marketplace.name: sorted(p for p in (marketplace / PLUGIN_NAME).iterdir() if p.is_dir())
+        for marketplace in sorted(p for p in cache.iterdir() if p.is_dir())
+        if (marketplace / PLUGIN_NAME).is_dir()
+    }
+    if not installs:  # NDF のあるマーケットプレイスが 1 つでもあるときだけ、設定を 1 回だけ読む
+        return Survey()
+    managed = codex_managed(paths)
+    blocker = UNREADABLE if managed is None else codex_blocker(managed)
+    if managed is None or blocker is not None:
+        return Survey([], [([p for ps in installs.values() for p in ps], _blocked_note("Codex", str(blocker)))])
+    layers = codex_layers(home, cwd, managed, paths.system)
+    return Survey([p for name, ps in installs.items() if enabled_codex(f"{PLUGIN_NAME}@{name}", layers) for p in ps])
+
+
+def survey(
+    environ: Mapping[str, str],
+    cwd: Path,
+    managed: Path | None = None,
+    mdm: Sequence[Path] | None = None,
+    codex: CodexPaths | None = None,
+) -> Survey:
+    """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補（実体のパス。重なりは 1 つ）と、外した導入の案内。"""
+    claude = _claude_survey(environ, cwd, managed, mdm)
+    other = _codex_survey(environ, cwd, _default_codex() if codex is None else codex)
+    roots = list(dict.fromkeys(root.resolve() for root in (*claude.roots, *other.roots)))
+    return Survey(roots, [*claude.notes, *other.notes])
 
 
 def candidates(
@@ -404,37 +698,24 @@ def candidates(
     cwd: Path,
     managed: Path | None = None,
     mdm: Sequence[Path] | None = None,
-    codex_managed: Path | None = None,
-    codex_system: Path | None = None,
+    codex: CodexPaths | None = None,
 ) -> list[Path]:
-    """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補を、実体のパスで返す。重なりは 1 つにする。"""
-    claude = _claude_candidates(environ, cwd, managed, mdm)
-    codex = _codex_candidates(
-        environ,
-        cwd,
-        Path("/etc/codex/managed_config.toml") if codex_managed is None else codex_managed,
-        Path("/etc/codex/config.toml") if codex_system is None else codex_system,
-    )
-    return list(dict.fromkeys(root.resolve() for root in (*claude, *codex)))
+    """`survey` の候補だけ。"""
+    return survey(environ, cwd, managed, mdm, codex).roots
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
     # 同じバージョンが並ぶときは入れ元を選ぶ（試用のバージョンから入れたとき、入れる前も後も同じ導入へ渡すため）
-    cwd = Path.cwd()
-    chosen = pick(candidates(environ, cwd), prefer=lambda: origin(Path(os.path.abspath(__file__))))
+    found = survey(environ, Path.cwd())
+    chosen = pick(found.roots, prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
-        keys = _merge_only_keys(environ, cwd)
-        for key in keys:
-            print(
-                f"ndf: 導入済みの NDF（{key}）は、管理設定の managedSourcesBehavior が merge で、優先の低い管理設定だけが有効にしている。"
-                "端末の ndf は、最も優先される管理設定か利用者の設定で有効と確かめられたものだけを起動する。"
-                f'{_claude_dir(environ) / "settings.json"} の enabledPlugins に "{key}": true を足すか、'
-                "管理者に最も優先される管理設定で有効にするよう頼む",
-                file=sys.stderr,
-            )
-        if keys:
+        # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
+        notes = [note for paths, note in found.notes if pick(paths) is not None]
+        for note in notes:
+            print(note, file=sys.stderr)
+        if notes:
             return PRECONDITION
         searched = f"{_claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{_codex_dir(environ) / 'plugins' / 'cache'}"
         print(
