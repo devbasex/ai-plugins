@@ -14,6 +14,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -145,12 +146,22 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> No
     使用中なら `AccountInUse`。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。"""
     why = account_relogin.relogin_block(store, name, account_dir.shared_config_file(environ), now)
     if why == account_relogin.BUSY:
-        raise LoginError("refused", f"{name} のトークンの更新の途中で、保留の更新を今は当てられない。何も変えていない。少し待って打ち直す")
+        raise LoginError("refused", f"{name} のトークンの更新の途中。何も変えていない。少し待って打ち直す")
+    if why == account_relogin.LEFTOVER:
+        lock = shlex.quote(str(account_relogin.refresh_lock_path(store, name)))
+        raise LoginError(
+            "refused",
+            f"{name} の更新の排他 {lock} が残っていて、オーナー（NDF か、同じ設定ディレクトリで動く Claude Code）を確かめられない。"
+            f"何も変えていない。{name} で Claude Code を動かしていなければ rmdir {lock} で消してから打ち直す",
+        )
     if why is not None:
         raise LoginError(
             "refused",
             f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
         )
+    old = reg.load(store, name)
+    if old is not None:
+        _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
 
 
 def pending_dir(store: Path, name: str) -> Path:
@@ -331,30 +342,36 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
+def _known_person(store: Path, old: reg.Account, environ: Mapping[str, str]) -> reg.Identity:
+    """登録の本人（`account_relogin.registered_person`。分からない項目は空）。実体が外れた・設定ファイルを読めない・登録簿と
+    設定ファイルの組織が違うなら止める。"""
+    name = old.name
+    prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
+    if isinstance(prev, reg.Identity):
+        return prev
+    why = {
+        account_relogin.NOT_LOCAL: "のディレクトリが保存先の中の実体でない（symlink など）",
+        account_relogin.UNREADABLE: "の設定ファイルを読めず、本人を確かめられない",
+        account_relogin.ORG_MISMATCH: "の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない",
+    }[prev]
+    raise LoginError(
+        "refused",
+        f"{name} のアカウント{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから打ち直す",
+    )
+
+
 def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Mapping[str, str]) -> None:
     """登録し直しで、認可した本人が登録と同じかを確かめる（`account_relogin.same_owner`）。違うか確かめられなければ止める。
 
     登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。"""
     name = old.name
-    prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
-    if prev in (account_relogin.NOT_LOCAL, account_relogin.UNREADABLE):
-        why = (
-            "が保存先の中の実体でない（symlink など）"
-            if prev == account_relogin.NOT_LOCAL
-            else "の設定ファイルを読めず、本人を確かめられない"
-        )
-        raise LoginError(
-            "refused",
-            f"{name} のアカウントのディレクトリ{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから打ち直す",
-        )
-    if isinstance(prev, reg.Identity) and account_relogin.same_owner(prev, ident):
+    prev = _known_person(store, old, environ)
+    if account_relogin.same_owner(prev, ident):
         return
-    if prev == account_relogin.ORG_MISMATCH:
-        what = f"{name} の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない"
-    elif isinstance(prev, reg.Identity) and (not prev.email or prev.email.lower() == ident.email.lower()):
+    if not prev.email or prev.email.lower() == ident.email.lower():
         what = f"認可先の組織（{ident.org_id or '確かめられない'}）が {name} の登録の組織（{prev.org_id}）と同じと確かめられない"
     else:
-        what = f"認可した本人（{ident.email}）が {name} の登録（{getattr(prev, 'email', '')}）と違う"
+        what = f"認可した本人（{ident.email}）が {name} の登録（{prev.email}）と違う"
     raise LoginError(
         "refused",
         f"{what}。登録を変えていない。同じ本人・組織で認可し直すか別の名前で add する。"

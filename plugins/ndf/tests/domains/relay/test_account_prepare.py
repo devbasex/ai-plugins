@@ -285,6 +285,29 @@ def test_a_pending_refresh_is_stuck_when_the_checked_directory_has_no_credential
     assert (w["acc"] / reg.PENDING_FILE).is_file()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は読めない権限のファイルも読める")
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_opened(tmp_path):
+    """確かめた実体の認証ファイルを開けない（読む権限が無い）なら、実体の変化と分けて `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).chmod(0)
+    try:
+        assert ad.apply_pending("g1", _local(w)) == "stuck"
+    finally:
+        (w["acc"] / reg.CRED_FILE).chmod(0o600)
+
+
+def test_a_pending_refresh_is_kept_when_the_credentials_appear_after_the_check(tmp_path):
+    """確かめた時点で無かった認証ファイルが後から現れたら、実体が変わったので今は当てない（`kept`）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    cred = (w["acc"] / reg.CRED_FILE).read_text()
+    (w["acc"] / reg.CRED_FILE).unlink()
+    local = _local(w)
+    (w["acc"] / reg.CRED_FILE).write_text(cred)
+    assert ad.apply_pending("g1", local) == "kept"
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)

@@ -661,11 +661,10 @@ def config_person(local: Local, legacy_ok: bool = False) -> Union[reg.Identity, 
     if not isinstance(data, dict):
         return "account_unreadable"
     who = data.get("oauthAccount")
-    email = who.get("emailAddress") if isinstance(who, dict) else None
-    if not isinstance(email, str) or not email:
+    if not isinstance(who, dict):
         return "identity_mismatch"
-    org_id, org_name = who.get("organizationUuid"), who.get("organizationName")
-    return reg.Identity(email, org_id if isinstance(org_id, str) else "", org_name if isinstance(org_name, str) else "")
+    email, org_id, org_name = (who.get(k) for k in ("emailAddress", "organizationUuid", "organizationName"))
+    return reg.Identity(*(v if isinstance(v, str) else "" for v in (email, org_id, org_name)))
 
 
 def check_config(local: Local, registered: reg.Account) -> Optional[str]:
@@ -674,7 +673,7 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     who = config_person(local)
     if isinstance(who, str):
         return who
-    if who.email != registered.email or (registered.org_id and who.org_id != registered.org_id):
+    if not who.email or who.email != registered.email or (registered.org_id and who.org_id != registered.org_id):
         return "identity_mismatch"
     return None
 

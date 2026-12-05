@@ -306,28 +306,26 @@ def _orphaned(store: Path, generation: str) -> Path:
     return d
 
 
-def test_5238_an_orphaned_refresh_lock_is_cleared_and_the_pending_refresh_is_applied(tmp_path, login, monkeypatch, capsys, last_result):
-    """CLI のエントリポイントから: 自分の持つ取得の排他を更新の証拠にせず、残骸の排他を片付け、同じ世代の保留を当てて認証を戻す（ブラウザの認可を求めない）。"""
+def test_5238_a_refresh_lock_of_unknown_owner_is_left_and_explained(tmp_path, login, monkeypatch, capsys, last_result):
+    """CLI のエントリポイントから: 自分の持つ取得の排他を更新の証拠にせず、オーナーを確かめられない更新の排他は消さずに、消し方を案内する。"""
     store = tmp_path / "store"
     monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
     d = _orphaned(store, "g1")
     cli.main(["account", "add", "main"])
     got = last_result(capsys.readouterr().out)
     assert got["cause"]["kind"] == "refused" and "更新の途中" not in got["cause"]["detail"]
-    assert json.loads((d / account_registry.CRED_FILE).read_text())["claudeAiOauth"]["accessToken"] == NEW_OAUTH["accessToken"]
-    assert not (d / account_dir.REFRESH_LOCK).exists() and login.envs == []
+    assert f"rmdir {d.resolve() / account_dir.REFRESH_LOCK}" in got["cause"]["detail"]
+    assert (d / account_dir.REFRESH_LOCK).is_dir() and json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+    assert login.envs == []
 
 
-def test_5238_registering_again_after_an_orphaned_refresh_lock_leaves_the_lock_free(tmp_path, login, monkeypatch, capsys, last_result):
-    """CLI のエントリポイントから: 当てられない保留（前の世代）と残骸の排他があれば、排他を片付けて登録し直しを始め、次の更新が排他を取れる。"""
-    store = tmp_path / "store"
-    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
-    d = _orphaned(store, "g0")
-    cli.main(["account", "add", "main"])
-    got = last_result(capsys.readouterr().out)
-    assert got["cause"]["kind"] == "input_missing" and got["items"][0]["url"] == URL
-    with account_dir.refresh_lock(d) as free:
-        assert free
+def test_5238_a_leftover_refresh_lock_is_reported_before_registering_again_without_a_pending_refresh(tmp_path, login):
+    """保留が無く `needs_relogin` が立った登録でも、残った更新の排他は登録し直しの前に知らせる（残すと次の更新が止まる）。"""
+    d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    (d / account_dir.REFRESH_LOCK).mkdir()
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert "rmdir" in str(got.value) and login.envs == []
 
 
 def test_5238_a_live_refresh_lock_still_says_to_wait(tmp_path, login, monkeypatch):
@@ -357,6 +355,24 @@ def test_5238_an_old_registration_with_an_unreadable_config_is_not_replaced(tmp_
         _code_after_login(tmp_path, "main", login)
     assert "読めず" in str(got.value)
     assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_an_old_registration_keeps_the_organisation_of_its_settings_without_an_email(tmp_path, login):
+    """設定ファイルにメールアドレスが無くても、残っている組織の ID を認可先と比べる。"""
+    d = _registered(tmp_path, "main", ENDED, email="")
+    (d / account_registry.CONFIG_FILE).write_text(json.dumps({"oauthAccount": {"organizationUuid": "org-1"}}), encoding="utf-8")
+    with pytest.raises(account_login.LoginError):
+        _code_after_login(tmp_path, "main", login, org="org-2")
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_an_unreadable_old_registration_is_refused_before_the_browser(tmp_path, login):
+    """旧い登録の設定ファイルが読めないことは、ブラウザの認可の前（--code なし）に知らせる。"""
+    d = _registered(tmp_path, "main", ENDED, email="")
+    (d / account_registry.CONFIG_FILE).write_text("not json", encoding="utf-8")
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert "読めず" in str(got.value) and login.envs == []
 
 
 def test_5238_an_old_registration_with_only_an_organisation_is_checked_against_it(tmp_path, login):

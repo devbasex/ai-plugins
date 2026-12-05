@@ -110,19 +110,6 @@ def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float
     return RefreshWait.WAIT if fetching or reg.any_live_lease(store, name) else RefreshWait.GO
 
 
-def clear_orphan_refresh_lock(config_dir: Path, store: Path, name: str, fetch_held: bool) -> bool:
-    """更新の排他（`.oauth_refresh.lock`）が残り、オーナーがいない（`refresh_wait` が見つけた初回に待たずに続けると決める形）なら
-    片付けて真。登録の排他の中で、使用中でないと確かめてから呼ぶ。中身のある・消せない排他は残して偽（横取りしない）。"""
-    lock = Path(config_dir) / REFRESH_LOCK
-    if not os.path.lexists(lock) or refresh_wait(config_dir, store, name, None, fetch_held) is not RefreshWait.GO:
-        return False
-    try:
-        os.rmdir(lock)  # 空のディレクトリだけを消す（symlink・ファイル・中身のある排他は消さない）
-    except OSError:  # noqa: NDF401 ファイル: 消せない排他は残し、呼び手は更新の途中として扱う
-        return False
-    return True
-
-
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
 
@@ -327,6 +314,18 @@ def _strict_pair(body: Any) -> Optional[str]:
     return pair_hash(access, refresh)
 
 
+def _cred_in_place(d: int, local: Fixed) -> bool:
+    """認証ファイルが確かめた時点のままか（無かったなら今も無い、あったなら同じ実体の通常のファイル）。記述子 `d` の下で見る。"""
+    want = local.ids.get(reg.CRED_FILE)
+    try:
+        st = os.stat(reg.CRED_FILE, dir_fd=d, follow_symlinks=False)
+    except FileNotFoundError:
+        return want is None
+    except OSError:  # noqa: NDF401 ファイル: 調べられない認証ファイルは変わったとみなす（今は当てない）
+        return False
+    return want is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+
+
 def _apply(d: int, generation: str, local: Fixed) -> str:
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
@@ -336,10 +335,9 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
         return "stuck"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
     if isinstance(auth, str):
-        # 確かめた後に実体が変わった（not_account_local）なら今は当てない。確かめた時点で認証ファイルが無かった・中身が読めない
-        # なら待っても当てられない（stuck。登録し直しで保留は backups/ へ移る）
-        changed = auth == NOT_LOCAL and local.ids.get(reg.CRED_FILE) is not None
-        return "kept" if changed else "stuck"
+        # 確かめた後に実体が変わったなら今は当てない（kept）。確かめた実体のまま読めない（無いまま・開けない・中身が読めない）なら
+        # 待っても当てられない（stuck。登録し直しで保留は backups/ へ移る）
+        return "stuck" if auth != NOT_LOCAL or _cred_in_place(d, local) else "kept"
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:

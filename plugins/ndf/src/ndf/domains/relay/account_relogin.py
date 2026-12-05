@@ -15,42 +15,61 @@ from typing import Optional, Union
 from ndf.domains.relay import account_dir, account_files
 from ndf.domains.relay import account_registry as reg
 
-LIVE, BUSY = "live", "busy"  # 登録し直しを止める理由（ログインが切れていない・保留の更新を今は当てられない）
+# 登録し直しを止める理由（ログインが切れていない・更新の途中・オーナーの分からない更新の排他が残っている）
+LIVE, BUSY, LEFTOVER = "live", "busy", "leftover"
 # `registered_person` が本人を返せない理由（実体が外れた・設定ファイルを読めない・登録簿と設定ファイルの組織が違う）
 NOT_LOCAL, UNREADABLE, ORG_MISMATCH = account_dir.NOT_LOCAL, "unreadable", "org_mismatch"
 
 
 def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optional[str]:
-    """`name` への登録（新規・登録し直し）を進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`）。登録の排他の中で呼ぶ。
+    """`name` への登録（新規・登録し直し）を進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`・`LEFTOVER`）。
+    登録の排他の中で呼ぶ。
 
     呼ぶ側は同じ名前の取得の排他を持つ（`account add` の約束。`cli_account._fetching`）。使用中なら最初に何も書かずに
-    `AccountInUse`（開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。登録が無いか `needs_relogin` が立って
-    いれば None。同じ世代の保留の更新は当ててから判定する（回復しうる登録を置き換えない）。保留を今は当てられない（`kept`）
-    とき、更新の排他にオーナーがいなければ（更新の途中で終わったプロセスの残骸）片付けて当て直し、オーナーがいれば `BUSY`。
-    中身を確かめられずに残った保留（`stuck`）は None（登録し直しで `backups/` へ移る。#5215 の決定 6）。"""
+    `AccountInUse`（開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。登録が無ければ None。
+    登録し直しは、`needs_relogin` が立っているか、同じ世代の保留の更新を当ててもログインが切れている（回復しうる登録を置き換えない）か、
+    中身を確かめられずに残った保留（`stuck`。登録し直しで `backups/` へ移る。#5215 の決定 6）のときに進める。進める前と保留を今は
+    当てられない（`kept`）ときは、更新の排他（`.oauth_refresh.lock`）を見る。オーナーがいれば `BUSY`、オーナーが分からなければ
+    `LEFTOVER`（Claude Code と共用の排他なので NDF が作ったと確かめられず、消さない。残すと登録し直した後の更新も止まる）。"""
     reg.refuse_in_use(store, name)
     old = reg.load(store, name)
-    if old is None or old.needs_relogin:
+    if old is None:
         return None
     account = Path(os.path.abspath(reg.account_dir(store, name)))
-    local = account_dir.settled_local(store, account, old.generation, shared_file)
-    if local == "kept" and account_files.clear_orphan_refresh_lock(account, store, name, fetch_held=True):
-        local = account_dir.settled_local(store, account, old.generation, shared_file)
-    if local == "kept":
-        return BUSY
-    if local == "stuck":
-        return None
-    if isinstance(local, str):
+    if old.needs_relogin:
+        local = account_dir.check_local(store, account, shared_file)
+        return None if isinstance(local, str) else _lock_block(store, name, local.account)
+    got = account_dir.settled_local(store, account, old.generation, shared_file)
+    if got == "kept":
+        return _lock_block(store, name, account) or BUSY
+    if got == "stuck":
+        return _lock_block(store, name, account)
+    if isinstance(got, str):
         return LIVE  # 実体が外れた登録は読まない（登録済みとして止める）
-    return None if account_dir.login_ended(account_dir.read_auth(local), at) else LIVE
+    if not account_dir.login_ended(account_dir.read_auth(got), at):
+        return LIVE
+    return _lock_block(store, name, got.account)
+
+
+def _lock_block(store: Path, name: str, account: Path) -> Optional[str]:
+    """更新の排他が残っていれば、オーナーがいるなら `BUSY`、分からないなら `LEFTOVER`。無ければ None（読むだけ）。"""
+    if not os.path.lexists(account / account_files.REFRESH_LOCK):
+        return None
+    wait = account_files.refresh_wait(account, store, name, None, fetch_held=True)
+    return LEFTOVER if wait is account_files.RefreshWait.GO else BUSY
+
+
+def refresh_lock_path(store: Path, name: str) -> Path:
+    """案内に出す更新の排他のパス（保存先の実体の下）。"""
+    return Path(os.path.realpath(store)) / name / account_files.REFRESH_LOCK
 
 
 def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Union[reg.Identity, str]:
     """登録の本人（分からない項目は空）か、返せない理由（`NOT_LOCAL`・`UNREADABLE`・`ORG_MISMATCH`）。
 
     メールアドレスを記録する前の旧い登録は、実体を確かめたアカウント固有の設定ファイル（旧形式の `.config.json` を含む）の
-    `oauthAccount` から読む。設定ファイルが無いか本人を持たないと確かめられたときだけ、メールアドレスを空にする（読めなければ
-    `UNREADABLE`）。登録簿の組織の ID は残し、設定ファイルの組織の ID と食い違えば `ORG_MISMATCH`。"""
+    `oauthAccount` から、メールアドレスと組織の ID を別々に読む。設定ファイルが無いか項目を持たないと確かめられたときだけ空にする
+    （読めなければ `UNREADABLE`）。登録簿の組織の ID は残し、設定ファイルの組織の ID と食い違えば `ORG_MISMATCH`。"""
     if old.email:
         return reg.Identity(old.email, old.org_id, old.org_name)
     local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, old.name))), shared_file)
@@ -58,7 +77,7 @@ def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Union
         return NOT_LOCAL
     who = account_dir.config_person(local, legacy_ok=True) if local.ids.get("config") is not None else None
     if who == "identity_mismatch":
-        who = None  # 読めた設定ファイルが本人を持たない
+        who = None  # 読めた設定ファイルが `oauthAccount` を持たない
     if isinstance(who, str):
         return UNREADABLE if who != NOT_LOCAL else NOT_LOCAL
     if who is None:
