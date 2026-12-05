@@ -261,30 +261,56 @@ class _Terminated(KeyboardInterrupt):
     """一覧の取得の間に受けた `SIGTERM`。中断（`KeyboardInterrupt`）と同じ後始末（新しい開始を止め、始めた認証の書き込みの保存を待つ）を通す。"""
 
 
-@contextmanager
-def _term_as_interrupt() -> Iterator[None]:
-    """囲んだ間だけ、`SIGTERM` を `_Terminated` に変える。抜けた後に受けていれば、元の扱いで `SIGTERM` を受け直す。
+class _StopRequests:
+    """一覧の取得の間に受けた中断（`SIGINT`）と終了の要求（`SIGTERM`）。
 
-    既定の扱いのままだと、認可サーバーが旧トークンを無効にしてから新しいトークンを保存するまでの間に終わり、
-    新しいトークンを失う（再ログインが要る）。既定の扱いのときだけ替える（無視や、ほかの受け手を上書きしない）。
-    主スレッドでなければ受け手を替えられないので、何もしない。
+    最初の 1 つだけを例外にして後始末へ移らせ、後から届いたものは覚えるだけにする。後から届いた分まで例外にすると、
+    後始末へ移る途中や保存を待つ間に抜けてしまい、新しいトークンを保存できない。
     """
-    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+
+    def __init__(self) -> None:
+        self.stopping = False  # 後始末へ移った（後から届いたものは例外にしない）
+        self.terminate = False  # `SIGTERM` を受けた（保存を待った後に送り直す）
+        self.told = False
+
+    def on_signal(self, signum: int, frame: Any) -> None:
+        if signum == signal.SIGTERM:
+            self.terminate = True
+        if not self.stopping:
+            self.stopping = True
+            raise _Terminated() if signum == signal.SIGTERM else KeyboardInterrupt()
+        if not self.told:
+            self.told = True
+            print(account_fresh.SAVE_WAIT_NOTICE, file=sys.stderr)
+
+
+# 囲んだ間だけハンドラーを替えるシグナルと、替えてよい元のハンドラー（既定の扱いのときだけ替え、無視やほかのハンドラーを上書きしない）
+_STOP_SIGNALS = ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))
+
+
+@contextmanager
+def _stop_after_saving() -> Iterator[None]:
+    """囲んだ間だけ、中断と終了の要求を `_StopRequests` で受ける。抜けるときにハンドラーを戻し、`SIGTERM` を受けていれば送り直す。
+
+    既定の扱いのままだと、`SIGTERM` は、認可サーバーが旧トークンを無効にしてから新しいトークンを保存するまでの間でも
+    すぐに終わり、新しいトークンを失う（再ログインが要る）。送り直しは、`fetch_fresh_all` が始めた書き込みの保存を待って
+    抜けた後に行う。主スレッドでなければハンドラーを替えられないので、何もしない。
+    """
+    if threading.current_thread() is not threading.main_thread():
         yield
         return
-
-    def raise_terminated(signum: int, frame: Any) -> None:
-        raise _Terminated()
-
-    previous = signal.signal(signal.SIGTERM, raise_terminated)
+    stop = _StopRequests()
+    replaced = {s: default for s, default in _STOP_SIGNALS if signal.getsignal(s) is default}
+    for s in replaced:
+        signal.signal(s, stop.on_signal)
     try:
         yield
-    except _Terminated:
-        signal.signal(signal.SIGTERM, previous)
-        signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
-        raise
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        stop.stopping = True  # 抜ける間に届いたものは覚えるだけにする
+        for s, previous in replaced.items():
+            signal.signal(s, previous)
+        if stop.terminate:
+            signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
 
 
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
@@ -292,7 +318,7 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
 
     def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
-        with _term_as_interrupt():
+        with _stop_after_saving():
             got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
         return account_fresh.fresh_rows(got)[0], got
 

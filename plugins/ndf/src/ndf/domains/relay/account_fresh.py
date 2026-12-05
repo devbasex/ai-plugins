@@ -188,6 +188,10 @@ def _relogin(store: Path, name: str, generation: str, got: Fresh) -> Fresh:
     return got._replace(relogin=registered is not None and registered.generation == generation and registered.needs_relogin)
 
 
+# 保存を待つ間に重ねて中断されたときに 1 行だけ出す知らせ（一覧の `SIGTERM` のハンドラーも同じ文を出す）
+SAVE_WAIT_NOTICE = "ndf-relay: 認証の保存を待っている"
+
+
 def _interrupted(gate: accounts.FetchGate) -> None:
     """中断の後始末。新しい開始を止め、始めた書き込みの保存を待つ（重ねた中断でも待ち直し、1 行だけ知らせる）。
 
@@ -198,7 +202,7 @@ def _interrupted(gate: accounts.FetchGate) -> None:
         try:
             if tell and not told:
                 told = True
-                print("ndf-relay: 認証の保存を待っている", file=sys.stderr)
+                print(SAVE_WAIT_NOTICE, file=sys.stderr)
             gate.halt()
             gate.wait_started()
             return

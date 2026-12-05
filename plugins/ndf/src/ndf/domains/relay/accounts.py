@@ -164,7 +164,7 @@ def windows_of(store: Path, name: str, generation: str) -> Windows:
 
 def fetched_at(store: Path, name: str, generation: str) -> Optional[float]:
     """取得の記録の最後に成功した取得の時刻（無い・読めなければ None）。"""
-    return _number(_read_json(fetch_path(store, name, generation)).get("fetched_at"))
+    return _number(_read_json(fetch_path(store, name, generation)).get(account_registry.FETCHED_AT))
 
 
 def usage_rows(store: Path, now: float, generations: Mapping[str, str]) -> tuple[list[account_decide.Usage], frozenset[str]]:
@@ -349,7 +349,7 @@ def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
         windows.update({f"{SCOPED}/{ident}": (p, r) for ident, p, r in got.scoped})
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": now,
+        account_registry.FETCHED_AT: now,
         "error": None,
         "failed_at": None,
         "spend_limit_reached": got.spend_limit_reached,
@@ -633,7 +633,7 @@ def _mark(path: Path, *, now: float, **changes: Any) -> bool:
         changes["failed_at"] = None if changes["error"] is None else now
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": _number(prev.get("fetched_at")),
+        account_registry.FETCHED_AT: _number(prev.get(account_registry.FETCHED_AT)),
         "error": error if isinstance(error, str) else None,
         "failed_at": _number(prev.get("failed_at")),
         "spend_limit_reached": spend if isinstance(spend, bool) else None,
@@ -668,7 +668,7 @@ def fetch_usage(
             return LOCK_BUSY if force else None  # 別の取得か登録・削除のコマンドが同じアカウントの排他を持つ
         f = _Fetch(target, gate, options)
         if force and since is not None:
-            done = _number(_read_json(f.path).get("fetched_at"))
+            done = _number(_read_json(f.path).get(account_registry.FETCHED_AT))
             if done is not None and done >= since:
                 return None  # ほかのプロセスが頼んだ時刻の後に取り終えた
         return _fetch_locked(f, force)

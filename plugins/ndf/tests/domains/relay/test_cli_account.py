@@ -269,8 +269,21 @@ def test_c9_a_refresh_rejected_after_the_deadline_is_listed_as_timeout_and_relog
 # ---------------------------------------------------------------- 一覧の取得の間に受けた SIGTERM
 
 
-def test_sigterm_during_a_refresh_waits_until_the_new_token_is_saved(world, monkeypatch, capsys):
-    """更新の POST の応答を待つ間に `SIGTERM` を受けても、新しいトークンを保存してから、元の扱いで `SIGTERM` を受け直す。"""
+def _deliver(signum: int) -> None:
+    """主スレッドにシグナルが届いたときと同じく、今のハンドラーを呼ぶ。"""
+    signal.getsignal(signum)(signum, None)
+
+
+@pytest.mark.parametrize(
+    ("first", "term_at"),
+    [
+        (signal.SIGTERM, None),  # POST の応答を待つ間に SIGTERM
+        (signal.SIGINT, "before_cleanup"),  # Ctrl+C を捕まえてから後始末に入るまでの間に SIGTERM
+        (signal.SIGINT, "while_saving"),  # Ctrl+C の後、保存を待つ間に SIGTERM
+    ],
+)
+def test_sigterm_waits_until_the_new_token_is_saved_and_then_terminates(world, monkeypatch, capsys, first, term_at):
+    """更新の POST の応答を待つ間に中断か `SIGTERM` を受けても、新しいトークンを保存してから、元の扱いで `SIGTERM` を受け直す。"""
     _add(world, "work1", expires=NOW - 10)
     mono, posted, go = _Clock(985.0), threading.Event(), threading.Event()
     raised: list[int] = []
@@ -278,23 +291,38 @@ def test_sigterm_during_a_refresh_waits_until_the_new_token_is_saved(world, monk
 
     def on_post():
         posted.set()
-        assert go.wait(10)  # 応答の前に SIGTERM が届く
+        assert go.wait(10)  # 応答の前にシグナルが届く
 
-    _release_on_wait(monkeypatch, go)
+    real_wait, real_cleanup = accounts.FetchGate.wait_started, account_fresh._interrupted
+
+    def wait_started(gate):
+        if term_at == "while_saving":
+            _deliver(signal.SIGTERM)  # 例外にせず覚えるだけ（保存待ちを抜けない）
+        go.set()
+        real_wait(gate)
+
+    def cleanup(gate):
+        if term_at == "before_cleanup":
+            _deliver(signal.SIGTERM)  # 例外にせず覚えるだけ（後始末を飛ばさない）
+        real_cleanup(gate)
+
+    monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+    monkeypatch.setattr(account_fresh, "_interrupted", cleanup)
 
     def take(q, left):
         assert posted.wait(10)
-        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # 主スレッドに SIGTERM が届いた
+        _deliver(first)
         return None
 
     _install(monkeypatch, _Api(on_post=on_post), _Clock(NOW + 1), mono, _threads(take)._replace(monotonic=mono))
-    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    previous = {s: signal.signal(s, h) for s, h in ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))}
     try:
         with pytest.raises(KeyboardInterrupt):
             cli.main(["account", "list"])
-        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # 受け手を元へ戻した
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL and signal.getsignal(signal.SIGINT) is signal.default_int_handler
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for s, h in previous.items():
+            signal.signal(s, h)
     saved = json.loads((world["store"] / "work1" / reg.CRED_FILE).read_text(encoding="utf-8"))["claudeAiOauth"]
     assert saved["accessToken"] == TOKEN_BODY["access_token"] and raised == [signal.SIGTERM]
 
