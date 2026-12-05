@@ -31,8 +31,9 @@ class HeldWrites:
 
     本物では、取得は別のスレッドで書き込みを続け、一覧は保存待ちの間にその終わりを待つ。テストは本物のスレッドと時間を使わずに
     1 本の流れで進めるので、`hold` で差し替えた書き込みと、書き込みの終わり（`end_write`）を溜め、保存待ちに入った時点で順に走らせる。
-    保存待ちを飛ばす実装では、書き込みが行われずに残る。`waits` は保存待ちに入った回数、`on_wait` は保存待ちに入った直後
-    （溜めた書き込みを進める前）に呼ぶ関数である。
+    保存待ちを飛ばす実装では、書き込みが行われずに残る。溜めた処理を進めた後も待ちの条件（通した書き込みがすべて終わった）が
+    成り立たなければ、本物の条件変数で止まらずに、その場でテストを失敗させる（同じ 1 本の流れには書き込みの数を減らすスレッドが無い）。
+    `waits` は保存待ちに入った回数、`on_wait` は保存待ちに入った直後（溜めた書き込みを進める前）に呼ぶ関数である。
     """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -48,6 +49,13 @@ class HeldWrites:
                 self.on_wait()
             while self.held:
                 self.held.pop(0)()
+
+            def wait_for(predicate: Callable[[], bool], timeout: Optional[float] = None) -> bool:
+                if not predicate():
+                    pytest.fail("保存待ちの条件が成り立たない（通した書き込みの end_write が呼ばれていない）")
+                return True
+
+            gate._cv.wait_for = wait_for  # type: ignore[method-assign]
             real_wait(gate)
 
         monkeypatch.setattr(accounts.FetchGate, "end_write", lambda gate: self.held.append(lambda: real_end(gate)))
