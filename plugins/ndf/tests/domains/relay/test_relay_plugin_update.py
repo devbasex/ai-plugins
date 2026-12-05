@@ -543,3 +543,19 @@ def test_wrapper_settings_read_the_manifest_once(tmp_path, monkeypatch):
     monkeypatch.setattr(identity, "read_manifest", then_removed)
     s = cli.wrapper_settings("w1", [])
     assert (s.version, s.update.version, calls) == ("9.9.9", "9.9.9", [root])
+
+
+@pytest.mark.parametrize(
+    ("environ", "named", "resume", "first", "want"),
+    [
+        ({}, None, None, False, plugin_update.MAJOR_AGAIN_NEXT),
+        ({}, None, None, True, plugin_update.MAJOR_AGAIN_FIRST),
+        ({}, None, "s1", True, plugin_update.MAJOR_AGAIN_RESUME.format(session="s1")),
+        ({}, None, "s1", False, plugin_update.MAJOR_AGAIN_RESUME.format(session="s1")),
+        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED.format(name="t1")),
+        ({"NDF_RELAY_PLAN": "p9"}, "t1", None, False, plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9")),
+    ],
+)
+def test_major_again_follows_the_launch_and_the_kind_of_wrapper(environ, named, resume, first, want):
+    # #5214 の決定 6: 止まった経路ごとに続け方を出し分ける。計画のレーンへは ndf relay run を案内しない（レーンとして認識されない）
+    assert plugin_update.major_again(environ, named, resume, first) == want

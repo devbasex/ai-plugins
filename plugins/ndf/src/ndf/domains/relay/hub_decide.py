@@ -110,6 +110,7 @@ def started(facts: Started, name: str) -> Decision:
             REFUSE,
             f"{name} のラッパーの保存先が無い（プラグインの更新で、要求したセッションが読み込んだバージョンの保存先が消えた）。"
             "更新後のプラグインを読み込んだ新しいセッションか、端末から打ち直す。"
+            "端末から打つときは、要求したときと同じ作業ディレクトリと CLAUDE_CONFIG_DIR を使う（プロジェクトのスコープの導入は、そのプロジェクトの中でしか選ばれない）。"
             "有効な NDF のプラグインが無ければ、claude plugin install でプラグインを入れ直してから打ち直す",
         )
     if not facts.process_alive:

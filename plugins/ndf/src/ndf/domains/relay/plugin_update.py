@@ -17,6 +17,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
+from ndf.core import actors
 from ndf.domains.relay import signals
 from ndf.domains.relay.hub_decide import _major
 
@@ -168,6 +169,38 @@ def major_changed(own: str, target: Target) -> bool:
     if target.version is None:
         return False
     return _major(target.version) != _major(own)
+
+
+# メジャーバージョンで止まったときの続け方（#5214 の決定 6）。起動し直しは `ndf relay run` で、`claude` 関数を置いていない
+# 環境（fish・--no-claude-function）でもラッパーから続ける
+# カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前に止まった
+MAJOR_AGAIN_NEXT = "ndf relay run で起動し直し、ndf-next のブロックの中身を最初の入力にする"
+# 最初のセグメントを新しい会話で起動する前に止まった（子はまだ起動していない）
+MAJOR_AGAIN_FIRST = "ndf relay run に、今回 claude に付けたのと同じ引数を付けて起動し直す"
+# 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前に止まった
+MAJOR_AGAIN_RESUME = "ndf relay run -- --resume {session} で同じ会話を続ける"
+# 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれない
+MAJOR_AGAIN_PLAN = "利用者の環境で ndf lanes start --resume {plan} を打ち、計画の再開でこのレーンを起動し直す"
+# 計画の外の名前つきのラッパー（`ndf relay spawn`）。登録簿の最初の入力と作業ディレクトリで起動し直す
+MAJOR_AGAIN_NAMED = "tmux の外で ndf relay restart {name} を打つ"
+
+
+def major_again(environ: Mapping[str, str], named: Optional[str], resume: Optional[str], first_section: bool) -> str:
+    """メジャーバージョンで止まったときに案内する続け方。
+
+    `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。
+    計画のレーンは計画の再開、計画の外の名前つきのラッパーは `ndf relay restart` で戻す（リレーハブが渡すレーンの名前・役割・
+    計画を引き継ぐため）。端末のラッパーは `ndf relay run` で、同じ会話を続ける起動なら `resume` の会話 ID を `--resume` へ、
+    最初のセグメントなら元の引数を、カットポイントならブロックの中身を渡す。
+    """
+    plan = actors.relay_plan(environ)
+    if plan:
+        return MAJOR_AGAIN_PLAN.format(plan=plan)
+    if named is not None:
+        return MAJOR_AGAIN_NAMED.format(name=named)
+    if resume is not None:
+        return MAJOR_AGAIN_RESUME.format(session=resume)
+    return MAJOR_AGAIN_FIRST if first_section else MAJOR_AGAIN_NEXT
 
 
 @dataclass
