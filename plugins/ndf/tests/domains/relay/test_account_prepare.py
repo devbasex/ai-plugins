@@ -267,6 +267,15 @@ def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_p
     assert (w["acc"] / reg.PENDING_FILE).is_file()
 
 
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_read(tmp_path):
+    """確かめた実体の認証ファイルの中身が読めなければ、待っても検証できないので保留を残して `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).write_text("not json", encoding="utf-8")
+    assert ad.apply_pending("g1", _local(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)

@@ -130,17 +130,20 @@ def owner_of(store: Path, email: str, org_id: str, other_than: str) -> Optional[
     return None
 
 
-def check_name(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
-    """登録できる名前か。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し。`account_relogin.relogin_block`）。
-
-    登録の読み取りから判定までを登録の排他の中で行う（読んだ世代のまま保留を確かめる）。"""
+def check_name(store: Path, name: str) -> None:
+    """登録できる名前の形か（登録の排他を取らずに確かめられるものだけ。登録済みかは `_admit` が排他の中で確かめる）。"""
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
     if sys.platform == "darwin":
         raise LoginError("precondition", "macOS では登録できない（claude が資格情報を Keychain に置き、.credentials.json を書かない）")
-    with reg.locked(store, name):
-        why = account_relogin.relogin_block(store, name, account_dir.shared_config_file(environ), now)
+
+
+def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
+    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_block`）を確かめる。
+
+    使用中なら `AccountInUse`。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。"""
+    why = account_relogin.relogin_block(store, name, account_dir.shared_config_file(environ), now)
     if why == account_relogin.BUSY:
         raise LoginError("refused", f"{name} のトークンの更新の途中で、保留の更新を今は当てられない。何も変えていない。少し待って打ち直す")
     if why is not None:
@@ -313,6 +316,8 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     ident = _identity(_claude(), config_dir, environ)
     if ident is None or not (config_dir / reg.CRED_FILE).is_file():
         raise LoginError("refused", "ログインが通らなかった。登録しない")
+    if not ident.org_id:  # 重複の判定と登録の両方に、補った組織の ID を使う
+        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
     owner = owner_of(store, ident.email, ident.org_id, other_than=name)
     if owner:
         raise LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}")
@@ -321,31 +326,34 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     except reg.AccountError:  # 壊れた登録は本人を比べられない。今までどおり置き換える（register_held が扱う）
         old = None
     if old is not None:
-        ident = _same_owner(store, old, ident, config_dir, environ)
+        _same_owner(store, old, ident, environ)
     account_register.register_held(store, name, config_dir, ident, now, settle)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
-def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, config_dir: Path, environ: Mapping[str, str]) -> reg.Identity:
-    """登録し直しで、認可した本人が登録と同じかを確かめる。同じなら組織の ID を補った本人を返し、違うか確かめられなければ止める。
+def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Mapping[str, str]) -> None:
+    """登録し直しで、認可した本人が登録と同じかを確かめる。違うか確かめられなければ止める。
 
-    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。"""
+    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。登録簿にも、実体を確かめた
+    アカウントの設定ファイルにも本人の無い旧い登録は、比べる本人が無いので通す（今回の認可の本人を登録簿へ記録する）。"""
     name = old.name
     prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
-    if prev is None:
+    if prev == account_relogin.UNKNOWN:
+        return
+    if prev == account_relogin.NOT_LOCAL:
         raise LoginError(
             "refused",
-            f"{name} の登録にメールアドレスが無く、アカウントの設定からも本人を確かめられない。登録を変えていない。会話の履歴を残して直すなら、"
-            f"BROWSER=/usr/bin/true CLAUDE_CONFIG_DIR={reg.account_dir(store, name)} claude auth login --claudeai で同じ本人でログインし直す",
+            f"{name} のアカウントのディレクトリが保存先の中の実体でない（symlink など）。何も書いていない。"
+            f"ndf relay account list で {name} の状態を確かめ、保存先のディレクトリを実体に戻してから打ち直す",
         )
-    if not ident.org_id:
-        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
-    if account_relogin.same_owner(prev, ident):
-        return ident
-    if prev.email.lower() == ident.email.lower():
+    if isinstance(prev, reg.Identity) and account_relogin.same_owner(prev, ident):
+        return
+    if prev == account_relogin.ORG_MISMATCH:
+        what = f"{name} の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない"
+    elif isinstance(prev, reg.Identity) and prev.email.lower() == ident.email.lower():
         what = f"認可先の組織（{ident.org_id or '確かめられない'}）が {name} の登録の組織（{prev.org_id}）と同じと確かめられない"
     else:
-        what = f"認可した本人（{ident.email}）が {name} の登録（{prev.email}）と違う"
+        what = f"認可した本人（{ident.email}）が {name} の登録（{getattr(prev, 'email', '')}）と違う"
     raise LoginError(
         "refused",
         f"{what}。登録を変えていない。同じ本人・組織で認可し直すか別の名前で add する。"
@@ -358,7 +366,7 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
 
     使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。"""
     with reg.locked(store, name):
-        reg.refuse_in_use(store, name)
+        _admit(store, name, environ, now)
         return _pass_code(store, name, code, environ, now, settle)
 
 
@@ -398,9 +406,10 @@ def add(
     """
     now = time.time() if now is None else now
     sweep_pending(store, now)
-    check_name(store, name, environ, now)
+    check_name(store, name)
     if code is None:
-        reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
+        with reg.locked(store, name):  # 使用中・登録し直せない名前ではログインを始めない（認可を済ませた後に拒まない）
+            _admit(store, name, environ, now)
         return _start(store, name, environ, now)
     return _finish(store, name, code, environ, now, settle)
 

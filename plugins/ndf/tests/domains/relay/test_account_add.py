@@ -11,6 +11,7 @@ import json
 import os
 import time
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -256,12 +257,69 @@ def test_5238_an_old_registration_without_an_email_is_confirmed_from_its_setting
     assert (d / "history.jsonl").is_file()
 
 
-def test_5238_an_old_registration_that_cannot_be_confirmed_says_how_to_keep_the_history(tmp_path, login):
+def test_5238_an_old_registration_without_any_record_of_the_person_is_registered_again_with_add(tmp_path, login):
+    """登録簿にも設定ファイルにも本人の無い旧い登録は、比べる本人が無いので add で登録し直し、本人を記録して履歴を残す。"""
     d = _registered(tmp_path, "main", ENDED, email="")
+    assert not _code_after_login(tmp_path, "main", login).needs_code
+    assert account_registry.load(tmp_path, "main").email == "main@example.com"
+    assert (d / "history.jsonl").is_file()
+
+
+def test_5238_an_old_registration_whose_directory_is_not_local_is_not_written(tmp_path, login):
+    """旧い登録のディレクトリが保存先の中の実体でない（symlink）なら、そこへ書く案内を出さずに止める。"""
+    elsewhere = _registered(tmp_path / "elsewhere", "main", ENDED, email="", needs_relogin=True)
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "main").symlink_to(elsewhere)
+    store = tmp_path / "store"
     with pytest.raises(account_login.LoginError) as got:
-        _code_after_login(tmp_path, "main", login)
-    assert "claude auth login" in str(got.value) and "remove" not in str(got.value)
+        _code_after_login(store, "main", login)
+    assert "CLAUDE_CONFIG_DIR" not in str(got.value) and "ndf relay account list" in str(got.value)
+    assert json.loads((elsewhere / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_an_old_registration_keeps_the_organisation_of_the_registry(tmp_path, login):
+    """メールアドレスの無い旧い登録でも登録簿の組織の ID を使い、設定ファイルの組織と違えば置き換えない。"""
+    d = _registered(tmp_path, "main", ENDED, email="", org_id="org-1")
+    _config(d, "main@example.com", "org-2")
+    with pytest.raises(account_login.LoginError) as got:
+        _code_after_login(tmp_path, "main", login, org="org-2")
+    assert "組織" in str(got.value)
     assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_the_organisation_is_filled_before_the_duplicate_check(tmp_path, login):
+    """同じメールアドレスで別の組織も登録していても、設定ファイルで組織を補えれば元の名前で登録し直せる。"""
+    _registered(tmp_path, "main", ENDED, org_id="org-1")
+    _registered(tmp_path, "other", LIVE, email="main@example.com", org_id="org-2")
+    assert not _code_after_login(tmp_path, "main", login, org="org-1").needs_code
+
+
+def test_5238_an_orphaned_refresh_lock_does_not_block_registering_again(tmp_path, login, monkeypatch):
+    """保留を当てられない（`kept`）理由が、オーナーのいない更新の排他の残骸なら、待っても直らないので登録し直しを通す。"""
+    d = _registered(tmp_path, "main", LIVE)
+    (d / account_dir.REFRESH_LOCK).mkdir()
+    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: "kept")
+    assert account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW).needs_code
+
+
+def test_5238_each_step_of_add_takes_the_registration_lock_once(tmp_path, login, monkeypatch):
+    """認可の URL の発行と認可コードの受け渡しは、どちらも登録の排他を 1 回だけ取る（使用中と登録の状態を同じ排他で確かめる）。"""
+    real = account_registry.locked
+    taken: list = []
+
+    @contextmanager
+    def counted(store, name, wait=None):
+        taken.append(name)
+        with real(store, name, wait):
+            yield
+
+    monkeypatch.setattr(account_registry, "locked", counted)
+    _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert taken == ["main"]
+    login.alive = False
+    account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert taken == ["main", "main"]
 
 
 def test_5238_the_owner_check_needs_the_organisation_when_the_registration_has_one():

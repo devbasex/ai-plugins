@@ -10,28 +10,32 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
-from ndf.domains.relay import account_dir
+from ndf.domains.relay import account_dir, account_files
 from ndf.domains.relay import account_registry as reg
 
 LIVE, BUSY = "live", "busy"  # 登録し直しを止める理由（ログインが切れていない・保留の更新を今は当てられない）
+# `registered_person` が本人を返せない理由（実体が外れた・記録も設定も本人を持たない・登録簿と設定ファイルの組織が違う）
+NOT_LOCAL, UNKNOWN, ORG_MISMATCH = account_dir.NOT_LOCAL, "unknown", "org_mismatch"
 
 
 def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optional[str]:
-    """登録済みの `name` へ登録し直しを始めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`）。
+    """`name` への登録（新規・登録し直し）を進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`）。登録の排他の中で呼ぶ。
 
-    登録が無いか `needs_relogin` が立っていれば None。使用中なら何も書かずに `AccountInUse`（使用中の拒否は何も変えない）。
-    同じ世代の保留の更新は当ててから判定する（回復しうる登録を置き換えない）。保留を今は当てられない（`kept`）なら `BUSY`、
-    中身を確かめられずに残った保留（`stuck`）は待っても当てられないので None（登録し直しで `backups/` へ移る。#5215 の決定 6）。"""
+    使用中なら最初に何も書かずに `AccountInUse`（`account add` の開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。
+    登録が無いか `needs_relogin` が立っていれば None。同じ世代の保留の更新は当ててから判定する（回復しうる登録を置き換えない）。
+    保留を今は当てられない（`kept`）とき、更新の排他にオーナーがいなければ（`account_files.refresh_wait` の判定。更新の途中で
+    終わったプロセスの残骸）待っても当てられないので None、オーナーがいれば `BUSY`。中身を確かめられずに残った保留（`stuck`）も
+    None（登録し直しで `backups/` へ移る。#5215 の決定 6）。"""
+    reg.refuse_in_use(store, name)
     old = reg.load(store, name)
     if old is None or old.needs_relogin:
         return None
-    reg.refuse_in_use(store, name)
     account = Path(os.path.abspath(reg.account_dir(store, name)))
     local = account_dir.settled_local(store, account, old.generation, shared_file)
     if local == "kept":
-        return BUSY
+        return None if _orphan_refresh_lock(store, name, account) else BUSY
     if local == "stuck":
         return None
     if isinstance(local, str):
@@ -39,16 +43,28 @@ def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optio
     return None if account_dir.login_ended(account_dir.read_auth(local), at) else LIVE
 
 
-def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Optional[reg.Identity]:
-    """登録の本人。メールアドレスを記録する前の旧い登録は、アカウント固有の設定ファイルの `oauthAccount` から実体を確かめて読む。
-    確かめられなければ None。"""
+def _orphan_refresh_lock(store: Path, name: str, account: Path) -> bool:
+    """更新の排他（`.oauth_refresh.lock`）が残り、オーナーがいないか（`refresh_wait` が見つけた初回に待たずに続けると決める形）。"""
+    lock = account / account_files.REFRESH_LOCK
+    return os.path.lexists(lock) and account_files.refresh_wait(account, store, name, None) is account_files.RefreshWait.GO
+
+
+def registered_person(store: Path, old: reg.Account, shared_file: Path) -> Union[reg.Identity, str]:
+    """登録の本人か、返せない理由（`NOT_LOCAL`・`UNKNOWN`・`ORG_MISMATCH`）。
+
+    メールアドレスを記録する前の旧い登録は、実体を確かめたアカウント固有の設定ファイルの `oauthAccount` から読む。登録簿の
+    組織の ID は残し、設定ファイルの組織の ID と食い違えば `ORG_MISMATCH`。実体を確かめても設定ファイルが本人を持たなければ `UNKNOWN`。"""
     if old.email:
         return reg.Identity(old.email, old.org_id, old.org_name)
     local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, old.name))), shared_file)
     if isinstance(local, str):
-        return None
+        return NOT_LOCAL
     who = account_dir.config_person(local)
-    return who if isinstance(who, reg.Identity) else None
+    if isinstance(who, str):
+        return UNKNOWN
+    if old.org_id and who.org_id and old.org_id != who.org_id:
+        return ORG_MISMATCH
+    return reg.Identity(who.email, old.org_id or who.org_id, old.org_name or who.org_name)
 
 
 def same_owner(old: reg.Identity, new: reg.Identity) -> bool:

@@ -320,8 +320,8 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
     if not _checkable(pending):
         return "stuck"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
-    if isinstance(auth, str):
-        return "kept"
+    if isinstance(auth, str):  # 実体が変わった（not_account_local）なら今は当てない。確かめた実体の中身が読めなければ待っても当てられない
+        return "kept" if auth == NOT_LOCAL else "stuck"
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:
