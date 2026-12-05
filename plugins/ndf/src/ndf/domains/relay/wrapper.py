@@ -35,14 +35,12 @@ from typing import Any, BinaryIO, Callable, ClassVar, Mapping, Optional
 
 from ptyprocess import PtyProcess
 
-from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    install,
     launch_inputs,
     launch_target,
     markers,
@@ -77,10 +75,13 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
-MAJOR_CHANGED_LINE = "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。claude を打ち直す"
-MAJOR_CHANGED_INSTALL_LINE = (
+# 設計 #5214 の決定 6: 起動し直しは `ndf relay run`。`claude` 関数を置いていない環境（fish・--no-claude-function）でもラッパーから続ける。
+# 引数なしで打つと利用者が付けた権限の制限（--disallowedTools など）や設定の保存先（CLAUDE_CONFIG_DIR）が外れるので、
+# それらを保って起動し直すよう案内する。引き継ぐ引数と外す引数の詳細は relay.md の「プラグインの更新とラッパーのバージョン」が SSOT
+MAJOR_CHANGED_LINE = (
     "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
-    f"{{root}}/bin/{identity.FINAL_NAME} relay install を打ってから claude を打ち直す"
+    "元の作業ディレクトリと CLAUDE_CONFIG_DIR のまま、権限と設定の引数（--disallowedTools・--settings など）を付けて"
+    " ndf relay run -- <引数> で起動し直す（続け方は development-workflow の relay.md の「プラグインの更新とラッパーのバージョン」）"
 )
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
@@ -876,19 +877,11 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         return False if before_compared or after_compared else None
 
     def _stop_for_major(self, target: plugin_update.Target) -> Ended:
-        """`relay.root` を起動先へ向け直し、向け直せたかで案内の 1 行を選んで、次の子を起動せずに止まる（I7）。"""
+        """案内の 1 行を出し、次の子を起動せずに止まる（I7）。設定ディレクトリへは書かない（#5214）。"""
         launched, root = target.version, target.root
         if launched is None or root is None:
             raise ValueError("起動先が分からないまま止めない（I8）")
-        try:
-            pointed = install.follow(self.s.environ, root, launched) is not None
-            pointed = pointed or install.points_at(self.s.environ, launched)
-        except OSError:  # 向け直せなければ relay install を案内する
-            pointed = False
-        if pointed:
-            line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched)
-        else:
-            line = MAJOR_CHANGED_INSTALL_LINE.format(own=self.s.version, launched=launched, root=root)
+        line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched)
         self._say(line)
         return Ended("precondition", line)
 

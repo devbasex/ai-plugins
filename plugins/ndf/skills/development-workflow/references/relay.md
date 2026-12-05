@@ -19,31 +19,27 @@
 
 ブロックの形は [context-window.md](context-window.md) の「新しい会話で戻す」が定める。
 
-**目次:** [始め方](#始め方) / [外し方・戻し方](#外し方戻し方) / [ラッパーを挟まない起動](#ラッパーを挟まない起動) / [止め方](#止め方) / [好きな時点で切り替える（/ndf:restart）](#好きな時点で切り替えるndfrestart) / [プラグインの更新とラッパーのバージョン](#プラグインの更新とラッパーのバージョン) / [承認ゲートを越えない守り](#承認ゲートを越えない守り) / [上限](#上限) / [利用上限でアカウントを替えて続ける](#利用上限でアカウントを替えて続ける) / [待つ子のキャッシュの起床](relay-cache.md)（別の文書） / [バックグラウンドの作業が残る claude を止めずに待つ](relay-background.md)（別の文書） / [カットポイントの引継ぎ文書と ndf-next](#カットポイントの引継ぎ文書と-ndf-next) / [落ちたときの続け方](#落ちたときの続け方) / [fork したセッションで進めたとき](#fork-したセッションで進めたとき) / [セッションをまたいで設定を保つ](#セッションをまたいで設定を保つ) / [記録の読み方](#記録の読み方) / [付則: /goal を付けた場合](#付則-goal-を付けた場合)
+**目次:** [始め方](#始め方) / [外し方・戻し方](#外し方戻し方) / [ラッパーを挟まない起動](#ラッパーを挟まない起動) / [止め方](#止め方) / [好きな時点で切り替える（/ndf:restart）](#好きな時点で切り替えるndfrestart) / [プラグインの更新とラッパーのバージョン](#プラグインの更新とラッパーのバージョン) / [承認ゲートを越えない守り](#承認ゲートを越えない守り) / [上限](#上限) / [利用上限でアカウントを替えて続ける](#利用上限でアカウントを替えて続ける) / [自動更新を止めて自分で上げる経路を確かめる](relay-auto-update.md)（別の文書） / [待つ子のキャッシュの起床](relay-cache.md)（別の文書） / [バックグラウンドの作業が残る claude を止めずに待つ](relay-background.md)（別の文書） / [カットポイントの引継ぎ文書と ndf-next](#カットポイントの引継ぎ文書と-ndf-next) / [落ちたときの続け方](#落ちたときの続け方) / [fork したセッションで進めたとき](#fork-したセッションで進めたとき) / [セッションをまたいで設定を保つ](#セッションをまたいで設定を保つ) / [記録の読み方](#記録の読み方) / [付則: /goal を付けた場合](#付則-goal-を付けた場合)
 
 ## 始め方
 
-**ラッパーを使うかは利用者が決める。** claude の中で `/ndf:install-wrapper` を 1 度打つ。SessionStart hook は
-新しく置かない（置いた後の向け直しだけを行う）。`ndf relay install` が次の 2 つを置き、シェルの設定は書かない。
+**ラッパーを使うかは利用者が決める。導入は claude の中で `/ndf:install-wrapper` を 1 度打つだけで、導入後は新しいシェルで `claude` と打てばラッパーを通る。**
+`/ndf:install-wrapper` は `ndf self install` を呼ぶ。`ndf self install` は、端末から打てる `ndf` を uv で入れ、PATH を足す行と、`claude` を `ndf relay run` へ渡す `claude` 関数を持つシェルの設定（`ndf.sh`）を置く。SessionStart hook は何も置かない。
 
-| 置くもの | 中身 |
-| --- | --- |
-| 複製と根の指し先 | `${CLAUDE_CONFIG_DIR:-~/.claude}/ndf/` の下の起動の部品と `relay.root`（プラグインの根のパス 1 行）。部品は `relay.root` が指すプラグインの `bin/ndf relay` を呼ぶ。部品の中身はどのバージョンでも同じである。プラグインを更新したときは `relay.root` を書き換えるだけで済む |
-| PATH のエントリポイント | `${XDG_BIN_HOME:-~/.local/bin}/ndf-relay` と `${XDG_BIN_HOME:-~/.local/bin}/ndf`。どちらも複製を呼ぶ 2 行のシェルのスクリプトで、`ndf-relay` は `bin/ndf relay …` を、`ndf` は引数をそのまま `bin/ndf …` を呼ぶ |
-
-- `ndf-relay run` と打つと、ラッパーを通って claude が起動する。`ndf` のコマンドも端末・tmux・Codex から打てる。`~/.local/bin` が PATH に無ければ、`install` の `warnings` が足す 1 行を示す
-- **プラグインを更新した後の最初のセッションで、SessionStart hook が `relay.root` を更新後のバージョンへ向け直す。** 旧いバージョンの保存先は更新で消えないため、向け直さないと次の `claude` も旧いバージョンのラッパーで起動する。向け直すのは NDF が置いた複製があり、`relay.version` より新しいバージョンのときだけで、同じか旧いバージョンのセッションは向き先を戻さない
-- プラグインの更新で `relay.root` の指すバージョンの保存先が消えたら、複製は同じ親の下の最も新しいバージョンの保存先へ向け直す。見つからなければ理由と打ち直しのコマンドを 1 行出して止まる
-- 旧い NDF（10.x）の複製は残す。旧いラッパーを止めてから `ndf relay install --replace-old` で置き換える
-- `/ndf:install-wrapper status` で、複製と PATH のエントリポイントの有無と状態を見られる
+- 導入後は新しいシェルで `claude` を実行する。`claude` 関数を置いていない環境（bash と zsh 以外のシェル・`--no-claude-function` で入れたとき）では、`ndf relay run` を実行する
+- bash と zsh 以外のシェルでは、導入は PATH も設定しない。`ndf` が見つからないときは、導入の結果に出た `ndf` の絶対パスに `relay run` を付けて起動するか、結果の `warnings` に出たディレクトリをそのシェルの方法で PATH に足してから `ndf relay run` を実行する
+- `ndf` のコマンドは端末・tmux・Codex から打てる。`ndf` は起動のたびに導入済みのプラグインを探してその `bin/ndf` を呼ぶので、プラグインを更新しても入れ直しは要らない
+- `/ndf:install-wrapper status`（`ndf self status`）で、入れた `ndf`、`ndf.sh` とシェルの起動ファイルに足した 1 行の有無、古い導入の残り（`leftover`）を見られる
 - **devbase では `~/.claude` が同じアカウントグループのコンテナで共有される。** 導入・取り外しの効果は同じグループの全コンテナに及ぶ
+
+**以前の NDF が置いた複製と `relay.root` は、今の `ndf self install` は置かない。複製と PATH のエントリポイントは片付けが消す。** 以前の NDF は、`${CLAUDE_CONFIG_DIR:-~/.claude}/ndf/` の下に起動の部品の複製と、プラグインの根のパスを書いた `relay.root` を置き、`~/.local/bin/ndf-relay` と `~/.local/bin/ndf` からそれを呼んでいた。この形は、devbase のコンテナどうしが共有の `relay.root` を書き換え合うため、`ndf` を 1 つのランチャーにまとめる変更（#5214）で廃止した。今の NDF は `relay.root` を書き換えず、`ndf-relay` のコマンドも置かない。`relay.root` と `relay.version` は以前の NDF が書いたと確かめられないので、片付けは消さずに残す（結果の `items` に `kept` で出る）。
 
 ## 外し方・戻し方
 
 | したいこと | 手段 |
 | --- | --- |
-| 外す | `/ndf:install-wrapper uninstall`（`ndf relay uninstall`）。自分のマーカーのある複製と PATH のエントリポイントだけを消す |
-| 過去のバージョンへ戻した | `/ndf:install-wrapper` を打ち直す（`relay.root` を今のバージョンへ向ける） |
+| 外す | `/ndf:install-wrapper uninstall`（`ndf self uninstall`）。今の導入が置いた `ndf`・`ndf.sh`・起動ファイルの 1 行を消す。導入や撤去の片付けで消した以前の NDF の起動ファイルは戻らない。変えるものと `--dry-run` は install-wrapper の「変えるもの」にある |
+| 過去のバージョンへ戻した | 戻した先のバージョンに付属する導入手順（そのバージョンの `/ndf:install-wrapper`）に従う。今のバージョンの `ndf self install` は `relay.root` を向け直さないので、切り戻しには使えない。旧いバージョンへ戻したまま今の `ndf self install` を打つと、旧いバージョンが置いた複製と PATH のエントリポイントが片付けで消える |
 
 ## ラッパーを挟まない起動
 
@@ -152,10 +148,9 @@ claude の強制終了 → プラグインの更新 → 起動し直しを行う
 1. ラッパーと同じ `CLAUDE_CONFIG_DIR` の下で、ラッパーと同じ作業ディレクトリから、下の 2 つのコマンドを手で打つ。
    対象は、そこで `claude plugin list --json` が返す有効な `ndf@` の行すべてで、行ごとにその ID とスコープ（`--scope`）を指定する。
    打ち直した一覧で、どの行も 11.0.8 以後になったことを確かめる。別の設定・別の作業ディレクトリ（`project`・`local` のスコープはプロジェクトに紐づく）で
-   打つと、別の導入が上がり、次のセグメントは旧いバージョンの導入先で起動して `relay.root` も向け直らない
-2. 旧いラッパーのまま `ndf-next` のブロックか `/ndf:restart` で次のセグメントへ切り替える。上げた導入先で始まるそのセグメントの
-   SessionStart hook が `relay.root` を上げたバージョンへ向け直す（「[始め方](#始め方)」）。切り替える前に抜けると `relay.root` は旧いバージョンのままである
-3. `/exit` でラッパーを抜けて `claude` を打ち直すと、上げたバージョンのラッパーが起動する。以後はカットポイントで更新する
+   打つと、別の導入が上がり、次のセグメントは旧いバージョンの導入先で起動する
+2. 旧いラッパーのまま `ndf-next` のブロックか `/ndf:restart` で次のセグメントへ切り替える。そのセグメントは上げた導入先で始まる
+3. 手順 2 で開いた更新後の Claude Code のセッションで `/ndf:install-wrapper` を打って今の `ndf` を入れる。入れ終えたら `/exit` でラッパーを抜け、新しいシェルで `ndf --version` が上げたバージョンを出すことを確かめてから `claude`（`claude` 関数を置いていなければ `ndf relay run`）を打つと、上げたバージョンのラッパーが起動する。以後はカットポイントで更新する
 
 | いつ | 振る舞い |
 | --- | --- |
@@ -199,100 +194,42 @@ claude plugin update ndf@<マーケットプレイス> -y --json --scope <スコ
 | hook と Skill | 次のセグメントから（次のセグメントの claude が更新後の導入先を読む） |
 | ラッパー自身のコード（`ndf relay`） | `/exit` でラッパーを抜けて `claude` を打ち直した後から |
 
-**ラッパー自身のコードは、動いている間は入れ替わらない。** 次のセグメントの SessionStart hook が `relay.root` を
-更新後のバージョンへ向け直す（「[始め方](#始め方)」）ので、利用者が次に `claude` を打ち直すと更新後のバージョンのラッパーが起動する。
+**ラッパー自身のコードは、動いている間は入れ替わらない。** 次に `claude`（`claude` 関数を置いていなければ `ndf relay run`）で起動し直すと、
+`ndf self install` で入れた `ndf` が導入済みのプラグインから更新後のバージョンを選ぶので、更新後のバージョンのラッパーが起動する。
+以前の NDF の起動ファイル（`~/.local/bin/ndf`・`ndf-relay`。「[始め方](#始め方)」）を使っていた場合は、それが指す旧いバージョンのラッパーが起動する。更新後の Claude Code のセッションで `/ndf:install-wrapper` を打って移行し、新しいシェルで `ndf --version` が更新後のバージョンを出すことを確かめてから起動する。
 11 系どうしでバージョンの違うラッパーが並んで動いていても、ラッパーの起動・`ndf relay spawn`・`ndf relay restart` は
 バージョンの違いを理由に断らない。断るのは、旧い NDF（10 系）かメジャーバージョンの違うラッパーが動いているときだけである。
 
 **メジャーバージョンが変わったら、次のセグメントを起動せずに止まる。** 起動先のメジャーバージョンがラッパーのメジャーバージョンと
 違う（例: 11.0.8 のラッパーで、導入が 12.0.0 へ上がった）ときは、更新した手でも更新しない手でも、別のラッパーが上げた場合でも同じである。
-ラッパーは `relay.root` を起動先へ向け直してから、端末へ次の 1 行を出して終わる（停止理由 `precondition`、終了コード 3）。
-`<ラッパー>` と `<起動先>` にはバージョンをそのまま入れ（例: `11.0.8 から 12.0.0`）、`<起動先の導入先>` には起動先のプラグインの根のパスを入れる。
+ラッパーは設定ディレクトリへ何も書かずに、端末へ次の 1 行を出して終わる（停止理由 `precondition`、終了コード 3）。
+`<ラッパー>` と `<起動先>` にはバージョンをそのまま入れる（例: `11.0.8 から 12.0.0`）。
 
-| 場合 | 1 行 |
-| --- | --- |
-| `relay.root` を向け直せた | `ndf-relay: メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。claude を打ち直す` |
-| 複製が無い（`ndf relay install` をしていない）・向け直せない | `ndf-relay: メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。<起動先の導入先>/bin/ndf relay install を打ってから claude を打ち直す` |
+`ndf-relay: メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。元の作業ディレクトリと CLAUDE_CONFIG_DIR のまま、権限と設定の引数（--disallowedTools・--settings など）を付けて ndf relay run -- <引数> で起動し直す（続け方は development-workflow の relay.md の「プラグインの更新とラッパーのバージョン」）`
 
-案内どおり `claude` を打ち直すと、新しいメジャーバージョンのラッパーで続く。同じメジャーバージョンの中では止まらずに起動する。
+**止まった後は、元の起動の制限と設定を保ったまま `ndf relay run` で起動し直す。** このセクションが続け方の SSOT で、端末の 1 行と「[落ちたときの続け方](#落ちたときの続け方)」の表はここを指す。
+
+1. 元の起動と同じ作業ディレクトリへ移る
+2. 元の起動で使った設定ディレクトリを保つ。元の起動で環境変数 `CLAUDE_CONFIG_DIR` を指定していたなら、同じ値を指定する。元の起動で `CLAUDE_CONFIG_DIR` が未設定か空だったなら、起動し直すシェルでも未設定か空にして、既定の設定を使う（シェルに別の値が入っていれば `unset CLAUDE_CONFIG_DIR` で外す）。ランチャーの `ndf` と Claude Code は、設定ディレクトリをこの値で決めるためである。値が違うと、元の設定で禁止していた Tool を使えることがある
+3. 止まった時点で、付ける引数を決める。会話ごとの引数（最初のプロンプト・`--resume <ID>`・`--session-id <ID>`・`-n`/`--name`）は、下の表のとおり扱う。すべての会話に効かせる引数（`--disallowedTools`・`--model`・`--permission-mode`・`--settings`・`--add-dir`・`--mcp-config`・`--plugin-dir` など）は、どちらの時点でも必ず付ける。付けないと、元の起動で禁止した Tool や読み込ませた設定が新しい起動に効かない
+
+   | 止まった時点 | 付ける引数 | 最初の入力 |
+   | --- | --- | --- |
+   | 最初の子を起動する前（止まる前の会話が無い） | 元の起動に付けた引数をすべて付ける。`--session-id`・`--resume`・最初のプロンプトも付ける | 元の最初のプロンプト |
+   | カットポイント（止まる前のセグメントが `ndf-next` のブロックを出した） | すべての会話に効かせる引数だけを付ける。会話ごとの引数は付けない（一覧は「[セッションをまたいで設定を保つ](#セッションをまたいで設定を保つ)」の表）。付けると、元のプロンプトを送り直したり、引継ぎで切った前の会話の文脈を読み直したりする | `ndf-next` のブロックの中身（新しい会話で始める） |
+
+4. 手順 3 で決めた引数を並べて、`ndf relay run [--name <名前>] [--prompt <最初の入力>] -- <Claude Code の引数>` を打つ。ラッパー自身のオプション（`--name`・`--prompt`）と Claude Code に渡す引数は、置く場所が違う
+   - 元のコマンドが `ndf relay run` で `--name` や `--prompt` を付けていたなら、元どおり `--` の前に置く。`--` の後ろに置くと、Claude Code の引数として扱われ、ラッパーに渡らない
+   - Claude Code に渡す引数（`--disallowedTools` など。元のコマンドが `claude` なら、付けた引数すべて）は `--` の後ろに置く
+   - 最初の入力は 1 回だけ渡す。元のコマンドが `--prompt` で渡していたなら `--prompt` で、Claude Code の引数として渡していたなら `--` の後ろで渡す。両方には書かない
+
+`claude` 関数を置いた環境で、ラッパー自身のオプション（`--name`・`--prompt`）を付けないときは、手順 4 の `ndf relay run --` の代わりに `claude` を打っても同じである。`claude` 関数は引数をすべて `--` の後ろへ渡すので、`--name`・`--prompt` を付けるときは `ndf relay run` を打つ。
+起動し直すと `ndf` が新しいメジャーバージョンの導入を選ぶので、そのバージョンのラッパーで続く。同じメジャーバージョンの中では止まらずに起動する。
 
 動いているラッパーのバージョンは、`<状態の保存先>/relay/wrappers/<名前>/wrapper.json` の `version` で見られる
 （保存先は「[記録の読み方](#記録の読み方)」）。
 
-### 自動更新を止めて、ラッパーが自分で上げる経路を確かめる
-
-Claude Code は、自動更新が有効なマーケットプレイスのプラグインを、ラッパーと関係なく裏で上げる
-（[公式: plugins/loading](https://code.claude.com/docs/en/plugins/loading)）。外で先に上がると、ラッパーが自分で上げる
-（`result` が `updated`）行は残らない。その経路をリリースの後に確かめるときは、次の順で自動更新を止めて戻す。
-NDF のコードは自動更新の設定を読みも書きもしない。
-
-| 項目 | 中身 |
-| --- | --- |
-| 既定と決まる順 | サードパーティのマーケットプレイス（`ai-plugins` を含む）は既定で無効（公式のマーケットプレイスと claude.ai から足したものは有効）。設定ファイルの `extraKnownMarketplaces.<名前>.autoUpdate` → `known_marketplaces.json` の `autoUpdate` → 既定、の順で決まる（[公式: plugins/loading](https://code.claude.com/docs/en/plugins/loading)・[plugins/install](https://code.claude.com/docs/en/plugins/install)・[plugins/org](https://code.claude.com/docs/en/plugins/org)）。設定ファイルどうしは管理設定 → ローカルのプロジェクト（`.claude/settings.local.json`）→ 共有のプロジェクト（`.claude/settings.json`）→ 利用者（`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の順に勝つ |
-| 対象のスコープ | この手順が止めて戻すのは、プロジェクトの設定ファイル（`.claude/settings.local.json`・`.claude/settings.json`）・利用者の設定ファイル・`known_marketplaces.json` のうち、値を変えた場所である。下の 1 つ目の `jq` はこの 4 か所を読む（管理設定は読まない）ので、その `effective` が実効値になるのは、管理設定が `extraKnownMarketplaces` に `ai-plugins` を設定していないときだけである |
-| 上のスコープを先に見る | 止める前に、ラッパーと同じ作業ディレクトリで下の「上のスコープを見る」コマンドを打ち、Claude Code の中で `/status` を打って `Setting sources` の行を見る（[公式: managed-settings](https://code.claude.com/docs/en/managed-settings#read-the-source-in-status)）。`Enterprise managed settings` が無ければ、下の「作業ディレクトリの信頼を見る」を済ませてから、プロジェクトのファイルに設定があってもなくても、下の「止める前に残す」へ進んで 4 か所の値を書き留める（信頼済みならプロジェクトの設定はそこで値として残り、「止める」で最も勝つファイルを変える）。`Enterprise managed settings (file)`・`(drop-ins)`・`(file + drop-ins)` なら、コマンドが読む管理設定のファイルの行で値を見る。`(remote)`・`(plist)`・`(HKLM)` など手元のファイルで読めない管理設定なら、管理者に `extraKnownMarketplaces.ai-plugins.autoUpdate` の値を確かめる |
-| 上のスコープが設定していたら | 管理設定が `autoUpdate` を持てば、その値が勝ち、利用者の `/plugin` の切り替えは `Auto-update for 'ai-plugins' is set by` で断られる。`true` ならこの端末では止められないので、管理設定の無い端末で確かめるか、管理者に `false` にしてもらう（戻すのも管理者）。`false` なら止めずに進める。管理設定が `ai-plugins` を設定して `autoUpdate` を持たなければ、利用者の設定ファイルの同じ名前の設定は置き換えられて効かないので、`/plugin` の Marketplaces タブで切る（`known_marketplaces.json` に残る）。プロジェクトのファイルが `autoUpdate` を持てば、利用者の設定ファイルの代わりにそのファイル（両方が持てば、勝つ `.claude/settings.local.json`）の値を止めて戻す対象にする。下の 1 つ目の `jq` はプロジェクトの 2 ファイルも読むので、バックアップと戻した後の確かめにそのまま使える |
-| 作業ディレクトリの信頼を見る | Claude Code は、信頼していない作業ディレクトリではプロジェクトの設定ファイルの `extraKnownMarketplaces` を無視する（[公式: plugins/org](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository)）。プロジェクトの 2 ファイルを判定に使う前に、ラッパーと同じ作業ディレクトリで `claude` を対話で起動し、信頼を問うダイアログ（`Do you trust the files in this folder?`）が出ないことを見る。出たら未信頼である。そのまま信頼してよいなら受け入れてから進む。信頼しないなら、下の 1 つ目の `jq` を `trusted=no` を付けて打つ（プロジェクトの 2 ファイルを `"（未信頼で無視）"` と出し、`effective` の決定から外す）。例えば共有のプロジェクトが `false`・利用者が `true` のとき、未信頼のまま `trusted=no` を付けずに打つと `effective: false` と出るが、実際は自動更新が有効のままである。未信頼なら「止める」「戻す」の対象もプロジェクトのファイルでなく、利用者の設定ファイルか `known_marketplaces.json` にする |
-| 止める前に残す | ラッパーと同じ作業ディレクトリで下の 1 つ目の `jq` を打ち、ローカルのプロジェクト（`local`）・共有のプロジェクト（`project`）・利用者（`settings`。`${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`）の `extraKnownMarketplaces.ai-plugins.autoUpdate` と `known_marketplaces.json`（`known`）の `ai-plugins.autoUpdate` の、それぞれの値とキーの有無（`（キー無し）`）、4 か所から決まる値を書き留めてバックアップにする。どのスコープを変えても、変える前の値がここに残る。戻すときはこのバックアップに合わせる |
-| 止める | 設定ファイルにキーがあれば、キーを持つうちで最も勝つファイル（上の順）を `false` にする（`known_marketplaces.json` だけを変えても、設定ファイルの値が勝つので止まらない）。キーが無ければ `/plugin` の Marketplaces タブで `ai-plugins` の自動更新を切るか、設定ファイルにキーを `false` で足す |
-| 止まったかを見る | 下の 1 つ目の `jq` の `effective` が `false` であることを見る（管理設定が設定していないときに限る。設定していれば、その値を見る）。1 つのファイルだけを見ない（設定ファイルが `false` なら `known_marketplaces.json` が `true` でも止まっている。設定ファイルが `true` なら `known_marketplaces.json` が `false` でも止まっていない） |
-| 確かめる | リリースの前に止める → リリースの後、カットポイントを通す直前にそのラッパーの `log.jsonl` の行数を残す → ラッパーの下でカットポイントを 1 回通す → その後に追記された行のうち `plugin_update` の行が `result: updated`・`from`=旧・`to`=新・`launched`=新・`wrapper`=旧であることを見る（下の「確かめる `jq`」） |
-| 戻す | バックアップのとおりに戻す。キーがあった場所はバックアップの値を書き戻し、キーが無かった場所に足したキーは消す（`true` を書かない。`jq 'del(.extraKnownMarketplaces["ai-plugins"].autoUpdate)'` の出力を元のファイルへ書き戻す）。`/plugin` で切ったときは同じ画面で戻す。最後にラッパーと同じ作業ディレクトリで下の `jq` を打ち、4 つの場所の値とキーの有無、実効値がバックアップと同じであることを見る |
-
-上のスコープを見るコマンド（ラッパーと同じ作業ディレクトリで打つ。管理設定のファイルは Linux・WSL の保存先で、macOS では
-`/Library/Application Support/ClaudeCode/` の下を読む）。ファイルごとに `ai-plugins` の設定を出し、無いファイルは出さない。
-
-```bash
-for f in .claude/settings.local.json .claude/settings.json /etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.d/*.json; do
-  if [ -e "$f" ]; then printf '%s: ' "$f"; jq -c '.extraKnownMarketplaces["ai-plugins"] // "（設定無し）"' "$f"; fi
-done
-```
-
-止まったかと戻ったかを見る `jq`（ラッパーと同じ作業ディレクトリで打つ。プロジェクトの 2 ファイル・利用者の設定ファイル・`known_marketplaces.json` の値とキーの有無、4 か所から決まる値を出す）。無いファイルだけを空の設定（`{}`）として読む。
-読めないファイル（権限・ディレクトリ・切れたシンボリックリンク）と JSON でないファイルは、空と読まずに 0 でない終了コードで止まる。
-作業ディレクトリが未信頼なら、先頭に `trusted=no` を付けて打つ（「作業ディレクトリの信頼を見る」）。このときプロジェクトの 2 ファイルは
-開かずに空の設定として渡すので、Claude Code が無視するファイルが読めなくても JSON でなくても止まらない。
-
-```bash
-cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-read_cfg() { if [ -e "$1" ] || [ -L "$1" ]; then cat -- "$1" || { echo "設定を読めない: $1" >&2; return 1; }; else echo '{}'; fi; }
-if [ "${trusted:-yes}" = no ]; then l='{}' p='{}'; else l=$(read_cfg .claude/settings.local.json) && p=$(read_cfg .claude/settings.json); fi &&
-s=$(read_cfg "$cfg/settings.json") && k=$(read_cfg "$cfg/plugins/known_marketplaces.json") &&
-jq -n --argjson l "$l" --argjson p "$p" --argjson s "$s" --argjson k "$k" --arg trusted "${trusted:-yes}" '
-  def at($e): ($e // {}) | if has("autoUpdate") then {v: .autoUpdate} else {} end;
-  def proj($e): if $trusted == "no" then {skip: true} else at($e) end;
-  [proj($l.extraKnownMarketplaces["ai-plugins"]), proj($p.extraKnownMarketplaces["ai-plugins"]),
-   at($s.extraKnownMarketplaces["ai-plugins"]), at($k["ai-plugins"])] as $all
-  | ($all | map(if has("v") then .v elif has("skip") then "（未信頼で無視）" else "（キー無し）" end)) as $shown
-  | {local: $shown[0], project: $shown[1], settings: $shown[2], known: $shown[3],
-     effective: ([$all[] | select(has("v")) | .v] + [false])[0]}'
-```
-
-例: 設定ファイルがどれも無く `known_marketplaces.json` が `true` なら
-`{"local": "（キー無し）", "project": "（キー無し）", "settings": "（キー無し）", "known": true, "effective": true}`、
-利用者の設定ファイルが `false` なら `{…, "settings": false, "known": true, "effective": false}`、`.claude/settings.local.json` が
-`true` で利用者の設定ファイルが `false` なら `{"local": true, …, "settings": false, …, "effective": true}`、どれも無ければ
-すべて `"（キー無し）"` で `"effective": false`（いずれも終了コード 0）。バックアップを取るときと戻した後に
-見るときは、出力が JSON で終了コードが 0 であることを見てから値を読む。0 でなければ、標準エラーに出たパスのファイルを読めるように
-してから打ち直す。実効値の最後の `false` はサードパーティの既定（無効）である。`jq` の `//` は `false` も欠けとして扱うので、
-決まる順は `has` で比べる。
-
-確かめる `jq`（リリースの後のカットポイントの行）。保存先は「[記録の読み方](#記録の読み方)」と同じ規則で、ラッパーと同じ
-`NDF_STATE_HOME`・`XDG_STATE_HOME` の下で求める。読むのは今回カットポイントを通したラッパー 1 本の `log.jsonl` だけで、
-`<名前>` にはその名前（`NDF_RELAY_NAME`、無ければ `w<ラッパーの pid>`。`ndf relay ls` に出る）を、`<新しいバージョン>` には
-リリースしたバージョンを入れる。そのラッパーの下のセッションの中なら、`log` は `"$NDF_RELAY_DIR/log.jsonl"` でもよい。
-`log.jsonl` は追記だけで、同じ名前のラッパーで同じリリースを確かめ直すと前の試行の成功行も `to` の条件を満たす。そこで
-カットポイントを通す直前に行数を `n` に残し、通した後は `n` 行より後ろに追記された行だけを読む。そのうち `to` が今回の
-バージョンの行だけを出す。1 行も出なければ、今回のカットポイントで自分で上げる経路は確かめられていない。
-
-```bash
-# カットポイントを通す直前（同じシェルで続けて打つ）
-state="${NDF_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}}/ndf"
-log="$state/relay/wrappers/<名前>/log.jsonl"
-n=$(if [ -e "$log" ]; then wc -l < "$log"; else echo 0; fi)
-# カットポイントを 1 回通した後
-tail -n "+$((n + 1))" "$log" | jq -c --arg to '<新しいバージョン>' 'select(.kind == "plugin_update" and .result == "updated" and .to == $to) | {at, result, wrapper, from, to, launched, outside}'
-```
+**自動更新を止めて、ラッパーが自分で上げる経路を確かめる手順は [relay-auto-update.md](relay-auto-update.md) にある。** Claude Code の自動更新が先にプラグインを上げると、ラッパーが自分で上げる行（`result` が `updated`）は残らないため、確かめるときは自動更新を止めてから戻す。
 
 ## 承認ゲートを越えない守り
 
@@ -394,7 +331,7 @@ claude のアカウントを 2 つ以上登録しておくと、利用上限で�
 | --- | --- | --- |
 | `次のセグメントを起動しない（停止シグナルファイルがある）。このまま続けるか、/exit する` | 停止シグナルファイルがある。今のセッションは動いたまま | そのまま続けるか、`/exit` してから conductor のブロックの中身で `claude` を起動する |
 | `プラグインを更新できなかった（<理由>）。<バージョン> で次のセグメントを起動する` | 更新に失敗した。ラッパーは止まらず、そのバージョンで次のセグメントを起動した | 何もしなくてよい。ラッパーが次のカットポイントで更新を打ち直す |
-| `メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。…` | ラッパーは終わった（終了コード 3）。`relay.root` は起動先へ向け直してある | 1 行の案内どおり `claude` を打ち直し、conductor のブロックの中身を最初の入力にする |
+| `メジャーバージョンが <ラッパー> から <起動先> に変わった。次のセグメントを起動しない。…` | ラッパーは終わった（終了コード 3）。NDF は設定ディレクトリへ何も書いていない | 「[プラグインの更新とラッパーのバージョン](#プラグインの更新とラッパーのバージョン)」の手順で起動し直す |
 | `子の claude を起動できない（<理由>）` | ラッパーは終わった（終了コード 3）。子は起動していない | 理由（作業ディレクトリが無い・`claude` が PATH に無いなど）を直してから、conductor のブロックの中身で `claude` を打ち直す |
 | `起動から <秒> 秒未満で次のセグメントへ移ったセグメントが <数> つ続いた（再起動ループ）。次のセグメントを起動しない。…` | 再起動ループの検出（「[上限](#上限)」）に当たった。今のセッションは動いたまま | 原因を直してから、端末で動くラッパーなら `/exit` して `ndf relay run` で起動し直す。名前つきのラッパー（`ndf relay spawn` で起動したレーン）なら tmux の外で `ndf relay restart <名前>` を打つ |
 | 上の 5 つ以外（`ndf-relay: <理由>`） | ラッパーは終わった。終了コードは停止理由の種類（`contracts/causes/`）のとおり。再起動ループの検出で、子が終わった後に止まったときもこの行になる（終了コードは子の終了コード） | 理由を直してから、conductor のブロックの中身で `claude` を起動する |
