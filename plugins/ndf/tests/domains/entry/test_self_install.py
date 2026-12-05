@@ -898,3 +898,41 @@ def test_cut_off_follows_a_chain_of_links(tmp_path):
     (tmp_path / "config").symlink_to(state / "cfg")
     assert identity.cut_off([state], tmp_path / "config" / "ndf") == [state]
     assert identity.cut_off([tmp_path / "config" / "ndf" / "ndf"], tmp_path / "config" / "ndf") == []
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_reinstall_restores_a_lost_record_and_keeps_other_machines_items(plain, box, monkeypatch):
+    # 記録の更新が失敗して項目が無くても、打ち直しの導入が既にある 1 行の記録を補い、ZDOTDIR を外した撤去が見つける。
+    # 同じパスのほかの端末の項目は、この端末の導入・撤去で外さない
+    zshrc = put(box / "zdot" / ".zshrc", "export A=1\n")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("ZDOTDIR", str(zshrc.parent))
+    record = plain[0] / ".config" / "ndf" / "self.json"
+    assert entry_cli.main(["install"]) == 0
+    other = {"path": str(zshrc), "created": False, "host": "another-machine", "file": [0, 0]}
+    record.write_text(json.dumps({"rc_edits": [other]}))
+    assert entry_cli.main(["install"]) == 0
+    monkeypatch.delenv("ZDOTDIR")
+    assert entry_cli.main(["uninstall"]) == 0
+    assert zshrc.read_text() == "export A=1\n"
+    assert json.loads(record.read_text())["rc_edits"] == [other]
+
+
+@pytest.mark.usefixtures("no_mac_ls")
+def test_install_reports_a_record_it_could_not_update(plain, box, capsys):
+    # 記録がリンクで更新できなければ、記録を変えず、更新できなかったことを結果の items に出す
+    home, _ = plain
+    target = put(box / "elsewhere.json", "{}")
+    (home / ".config" / "ndf").mkdir(parents=True)
+    (home / ".config" / "ndf" / "self.json").symlink_to(target)
+    capsys.readouterr()
+    assert entry_cli.main(["install"]) == 0
+    items = last_result(capsys)["out"]["items"]
+    assert {"path": str(home / ".config" / "ndf" / "self.json"), "action": "kept", "reason": places.KEEP_RECORD} in items
+    assert target.read_text() == "{}"
+
+
+def test_cut_off_treats_a_double_slash_root_as_the_root(tmp_path):
+    state = tmp_path / "state" / "ndf"
+    state.mkdir(parents=True)
+    assert identity.cut_off([state], Path("/" + str(state))) == [state]

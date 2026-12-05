@@ -257,7 +257,7 @@ def _walk(path: Path) -> tuple[set[Path], Path]:
     """
     whole = Path(os.path.abspath(path))
     todo = list(whole.parts[1:])
-    cur = Path(whole.anchor)
+    cur = _root(whole)
     entries: set[Path] = set()
     hops = 0
     while todo:
@@ -273,11 +273,16 @@ def _walk(path: Path) -> tuple[set[Path], Path]:
             hops += 1
             link = Path(os.readlink(entry))
             if link.is_absolute():
-                cur = Path(link.anchor)
+                cur = _root(link)
             todo[:0] = list(link.parts[1:] if link.is_absolute() else link.parts)
         else:
             cur = entry
     return entries, cur
+
+
+def _root(path: Path) -> Path:
+    """絶対パスの根。POSIX で `//` から始まるパスも `/` と同じ場所なので `/` にそろえる（`resolve()` と同じ比べ方）。"""
+    return Path("/") if path.anchor.startswith("/") else Path(path.anchor)
 
 
 def cut_off(locations: list[Path], target: Path) -> list[Path]:
