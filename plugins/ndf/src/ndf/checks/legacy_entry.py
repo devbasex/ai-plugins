@@ -1,0 +1,97 @@
+"""規則 legacy-entry: 古いエントリポイントの名前が、表の除く箇所の外の範囲に現れることを違反にする（#5214 の決定 7）。
+
+探す正規表現（`check.patterns`）・範囲（`check.paths`。リポジトリの根からの相対）・除くファイル（`check.allowed_paths`）は
+表 `entry-legacy` の `check` が持ち、ここに写さない。範囲の下の通常のファイルだけを読み、シンボリックリンクはその先を読まない。
+走査から除くディレクトリ（`SKIP_DIRS`）の下も読まない。Git のプロセスは起動しない。
+
+- プラグインの下: 検査が集めた `scope.sources` の本文と、集めたときにたどったパス `scope.walked`（集めない拡張子のファイル）
+- プラグインの外（`README.md`・`.claude/skills`）: `scope.repo_files` のグロブで引く
+
+集めた本文は UTF-8 として読めたものなので文字列で、ほかのファイルはバイナリや UTF-8 で読めないものも飛ばさずにバイト列で探す。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from ndf.checks.model import CONTRACTS, SKIP_DIRS, CheckError, Finding, Scope
+from ndf.contracts import facts
+
+RULE = "legacy-entry"
+KEYS = ("patterns", "paths", "allowed_paths")
+
+
+def table_file() -> str:
+    """古いエントリポイントの表のファイル（`contracts/` からの相対。表の名前は片付けの `entry.legacy` と同じ）。"""
+    return facts.location("entry-legacy")
+
+
+def _check_settings(scope: Scope) -> dict[str, list[str]] | None:
+    """表の検査の設定。表を持たないプラグインは None（古いエントリポイントを持たない）、表が読めない・設定が無ければ `CheckError`。"""
+    if not (scope.plugin_root / CONTRACTS / table_file()).is_file():
+        return None
+    table = scope.contract(table_file(), "古いエントリポイントの表を読めない")
+    found = table.get("check") if isinstance(table, dict) else None
+    if not isinstance(found, dict) or not all(
+        isinstance(found.get(k), list) and all(isinstance(v, str) for v in found[k]) for k in KEYS
+    ):
+        raise CheckError(f"古いエントリポイントの表に検査の設定（check の {'・'.join(KEYS)}）が無い: {table_file()}")
+    return {k: found[k] for k in KEYS}
+
+
+def _under(rel: str, paths: list[str]) -> bool:
+    return any(rel == p or rel.startswith(p.rstrip("/") + "/") for p in paths)
+
+
+def _plain(path: Path, repo: Path) -> bool:
+    """リポジトリの根からの道筋にシンボリックリンクを通らない通常のファイルか。"""
+    rel = path.relative_to(repo)
+    return not path.is_symlink() and path.is_file() and (repo.resolve() / rel).resolve() == repo.resolve() / rel
+
+
+def _hits(pattern: re.Pattern, text: str) -> list[int]:
+    return sorted({text.count("\n", 0, m.start()) + 1 for m in pattern.finditer(text)})
+
+
+def _byte_hits(pattern: re.Pattern, data: bytes) -> list[int]:
+    return sorted({data.count(b"\n", 0, m.start()) + 1 for m in pattern.finditer(data)})
+
+
+def _outside(scope: Scope, paths: list[str]) -> list[Path]:
+    """範囲のうちプラグインの外のファイル。ディレクトリは下のすべてのファイルを引き、`SKIP_DIRS` の下を除く。"""
+    found: list[Path] = []
+    for rel in paths:
+        target = scope.repo_root / rel
+        if target.is_relative_to(scope.plugin_root):
+            continue
+        if target.is_dir() and not target.is_symlink():
+            found += [p for p in scope.repo_files(f"{rel}/**/*") if not SKIP_DIRS & set(p.relative_to(scope.repo_root).parts)]
+        elif target.exists() or target.is_symlink():
+            found.append(target)
+    return found
+
+
+def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
+    """範囲の下の通常のファイルに、表の除く箇所の外で古い名前が現れる行を違反にする。"""
+    settings = _check_settings(scope)
+    if settings is None:
+        return []
+    text_pat = re.compile("|".join(f"(?:{p})" for p in settings["patterns"]))
+    byte_pat = re.compile(text_pat.pattern.encode())
+    paths, allowed = settings["paths"], set(settings["allowed_paths"])
+    repo = scope.repo_root
+    summary = rules[RULE]["summary"]
+    found: list[Finding] = []
+    held = set()
+    for src in scope.sources:
+        held.add(src.path)
+        if _under(src.rel, paths) and src.rel not in allowed and _plain(src.path, repo):
+            found += [Finding(RULE, src.rel, n, summary) for n in _hits(text_pat, src.text)]
+    rest = [p for p in scope.walked if p not in held] + _outside(scope, paths)
+    for path in rest:
+        rel = scope.rel(path)
+        if _under(rel, paths) and rel not in allowed and _plain(path, repo):
+            found += [Finding(RULE, rel, n, summary) for n in _byte_hits(byte_pat, path.read_bytes())]
+    return sorted(found, key=lambda f: (f.path, f.line))

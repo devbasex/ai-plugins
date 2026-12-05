@@ -1,4 +1,4 @@
-"""`ndf relay account add <名前>`: OAuth のアカウントの登録（旧い `relay.py account add` を移した。#3569）。
+"""`ndf relay account add <名前>`: OAuth のアカウントの登録（旧い NDF の中継の複製の `account add` を移した。#3569）。
 
 結果 JSON を出すサブコマンドなので、登録は 2 回に分ける。1 回目（`--code` なし）は `claude auth login` を新しいセッションで
 起動して生かしておき（待機中のログイン。標準入力は FIFO）、認可の URL と期限を返す。2 回目（`--code`）は認可コードの

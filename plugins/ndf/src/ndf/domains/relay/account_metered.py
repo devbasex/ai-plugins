@@ -1,4 +1,4 @@
-"""従量の接続（Bedrock・API キー）の設定・確かめ・月の額・使い方（旧い `relay.py account` の add-bedrock・add-api-key・
+"""従量の接続（Bedrock・API キー）の設定・確かめ・月の額・使い方（旧い NDF の中継の複製の `account` の add-bedrock・add-api-key・
 api-key-monthly・api-key-use・check を移した。#3569）。
 
 Bedrock は `aws` を呼んで確かめる。aws へ渡すのはプロファイル名・地域・モデルの ID だけで、キーは aws 自身が `~/.aws/` から

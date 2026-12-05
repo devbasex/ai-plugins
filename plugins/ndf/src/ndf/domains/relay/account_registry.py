@@ -1,7 +1,7 @@
 """アカウントの登録の保存先の読み書き（`ndf relay account` の list・capacity・remove と、登録・従量の接続の基盤。#3569）。
 
 保存先は旧いプラグインと同じ（`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`）で、形も同じに読み書きする。
-旧い `relay.py account` と新しい `ndf relay account` が同じ登録を使い、同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
+旧い NDF の中継の複製の `account` と新しい `ndf relay account` が同じ登録を使い、同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
 
 - `<名前>/account.json`（0600）: `name`・`email`・`registered_at`・`needs_relogin`・`limit`・任意の `org_id`・`org_name`・`capacity`
 - `metered.json`（0600）: 保存した従量の接続の設定（`version`・`provider`・`env`・`details`・`verified_at`）
@@ -157,7 +157,7 @@ def store_dir(environ: Mapping[str, str]) -> Path:
     """旧い保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
 
     `ndf` は旧い NDF のプラグイン名（入れ替えの後の名前 `identity.FINAL_NAME` と同じ。docs/specifications/ndf-rebuild.md の決定 73）で、今の
-    プラグイン名（`plugin.json` の `name`）から求めない。旧い `relay.py account` と登録・API キー・排他を共有するためである。
+    プラグイン名（`plugin.json` の `name`）から求めない。旧い NDF の中継の複製の `account` と登録・API キー・排他を共有するためである。
     """
     forced = environ.get("NDF_ACCOUNTS_DIR")
     if forced:
@@ -251,7 +251,7 @@ def locked(store: Path, name: str, wait: Optional[float] = None) -> Iterator[Non
         lock.acquire(timeout=timeout)
     except Timeout:
         raise AccountLockTimeout(
-            f"{d / name}.lock の排他を {timeout:g} 秒で取れない（旧い relay.py か別のセッションが書いている）"
+            f"{d / name}.lock の排他を {timeout:g} 秒で取れない（旧い NDF の中継か別のセッションが書いている）"
         ) from None
     try:
         yield

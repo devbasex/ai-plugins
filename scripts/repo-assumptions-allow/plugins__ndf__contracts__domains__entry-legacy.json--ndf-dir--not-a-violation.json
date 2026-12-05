@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/domains/entry-legacy.json",
+  "name": "ndf-dir",
+  "kind": "not-a-violation",
+  "reason": "表の check の範囲と除く箇所。#5214 の受け入れ条件 6 の範囲（この NDF のリポジトリの中のパス）を、規則 legacy-entry がこのリポジトリを検査するときにだけ読む。利用先のリポジトリでは読まない",
+  "count": 6
+}

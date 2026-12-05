@@ -296,7 +296,7 @@ def _cap(args: argparse.Namespace) -> int:
 def _stop_all(ctx: hub.Context) -> int:
     """動いているラッパーのすべてへ停止シグナルファイルを置き、tmux のセッションで動くものは名前つきの停止もリクエストする。
 
-    端末から直接起動したラッパー（`ndf-relay run`）は tmux のセッションを持たないため、シグナルファイルだけで止める（今の
+    端末から直接起動したラッパー（`ndf relay run`）は tmux のセッションを持たないため、シグナルファイルだけで止める（今の
     セッションが終わると次のセグメントを始めずに終わる）。シグナルファイルを置けない・止められないものがあれば止まった結果。
     """
     names = [r.name for r in registry.running(ctx.state_dir)]

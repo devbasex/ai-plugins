@@ -36,7 +36,7 @@ LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
 # バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
-VERSION_WAIT = "relay.version-wait"
+VERSION_WAIT = "relay.wrapper-version-wait"
 # ラッパーが錠を取ってから、バージョンの混在の判定を通るまでの状態。ハブはこの状態の間は起動したと返さない（#4575 の決定 7）
 STARTING = "starting"
 
