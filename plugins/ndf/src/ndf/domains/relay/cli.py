@@ -490,10 +490,28 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _isig(fd: int, on: bool) -> None:
-    """端末 `fd` の `ISIG`（Ctrl+C などを信号にする）だけを入れるか外す。ほかの属性は変えない。"""
+    """端末 `fd` の `ISIG`（Ctrl+C などを信号にする）を入れるか外す。
+
+    入れるときは Ctrl+C（`VINTR`）だけを信号にし、Ctrl+\\（`VQUIT` の SIGQUIT）と Ctrl+Z（`VSUSP`）の文字を無効にする。
+    既定の SIGQUIT は取得の中断の処理も端末の属性を戻す `finally` も通らずに終わり、始めたトークンの更新の保存を失うため（#5215）。
+    外すときは信号にしないので文字は戻さない（`_run` の終わりに元の属性へ戻す）。ほかの属性は変えない。
+    """
     attrs = termios.tcgetattr(fd)
     attrs[3] = attrs[3] | termios.ISIG if on else attrs[3] & ~termios.ISIG
+    if on:
+        off = bytes([_vdisable(fd)])
+        for key in (termios.VQUIT, termios.VSUSP):
+            attrs[6][key] = off
     termios.tcsetattr(fd, termios.TCSANOW, attrs)
+
+
+def _vdisable(fd: int) -> int:
+    """端末の制御文字を無効にする値（`_POSIX_VDISABLE`。Linux は 0）。"""
+    try:
+        value = os.fpathconf(fd, "PC_VDISABLE")
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 端末から値を読めなければ Linux の値（0）で無効にする
+        return 0
+    return value if 0 <= value < 256 else 0
 
 
 def _ended(ended: wrapper.Ended) -> int:

@@ -10,9 +10,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import select
+import signal
 import sys
 import termios
 import time
+import tty
 from pathlib import Path
 
 import httpcore
@@ -316,17 +319,56 @@ def test_5215_6_an_added_table_row_is_named_without_changing_the_code(tmp_path, 
     assert shown.count(wrapper_launch.INHERIT_LINE.format(names="FAKE_NEW_AUTH")) == 1
 
 
-@pytest.mark.parametrize("parent, sent", [({"ANTHROPIC_API_KEY": "sk-fake"}, False), ({}, True)], ids=["inherited", "nothing-inherited"])
-def test_5215_6_an_unverified_start_does_not_send_the_prompt_to_an_inherited_login(tmp_path, parent, sent):
+@pytest.mark.parametrize("parent", [{"ANTHROPIC_API_KEY": "sk-fake"}, {}], ids=["inherited", "nothing-inherited"])
+@pytest.mark.parametrize("result", [failed("429"), ok("work1", 100.0, limited=True)], ids=["nothing-fetched", "all-limited"])
+def test_5215_6_a_default_login_after_registered_accounts_does_not_send_the_prompt(tmp_path, parent, result):
+    # 取得の結果（どれも取れない・どれも上限）と引き継ぐ変数の有無によらず、送り先を確かめていない既定のログインへは送らない（C3）
     register(tmp_path, "work1")
-    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=failed("429")), parent)
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=result), parent)
     argv = spawn.calls[0][0]
-    assert _envs(spawn) == [None] and wrapper_launch.FRESH_NONE_LINE.split("。")[0] in shown
-    assert (argv[-1] == "最初の 1 行") is sent
-    assert (wrapper_launch.PROMPT_HELD in shown) is (not sent)
+    assert _envs(spawn) == [None] and argv[-1] != "最初の 1 行"
+    assert shown.count(wrapper_launch.PROMPT_HELD) == 1
     # 送らなかったプロンプトは中継の入力として残さない（利用者が打ち直す最初の入力を利用者の入力として数える）
-    assert markers.marker_path(w.s.state_dir, argv[2]).exists() is sent
-    assert (w.section.input_at is not None) is sent
+    assert not markers.marker_path(w.s.state_dir, argv[2]).exists()
+    assert w.section.input_at is None
+
+
+@pytest.mark.parametrize("names, discarded", [(("work1",), 1), ((), 0)], ids=["registered", "no-registered"])
+def test_5215_6_a_default_login_after_registered_accounts_discards_the_typeahead(tmp_path, monkeypatch, names, discarded):
+    register(tmp_path, *names)
+    calls: list[int] = []
+    monkeypatch.setattr(wrapper.Wrapper, "_discard_typed", lambda self: calls.append(1))
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=failed("429")), prompt="")
+    assert _envs(spawn) == [None] and len(calls) == discarded
+
+
+def test_5215_discard_typed_empties_the_terminal_input_queue(tmp_path):
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        os.write(master, b"typed during the fetch")
+        assert select.select([slave], [], [], 1)[0] == [slave]
+        w = wrapper.Wrapper(make_settings(tmp_path), spawn=Spawner([]), clock=clock_ticks(), out=io.BytesIO(), stdin_fd=slave)
+        w._discard_typed()
+        assert select.select([slave], [], [], 0)[0] == []
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def test_5215_a_hangup_during_the_fetch_interrupts_it_and_restores_the_handler(tmp_path):
+    # `ndf relay stop`・`restart` の tmux の終了（SIGHUP）を中断として受け、取得の中断の処理（保存を待つ）へ通す
+    register(tmp_path, "work1")
+    before = signal.getsignal(signal.SIGHUP)
+
+    def fresh(*a):
+        os.kill(os.getpid(), signal.SIGHUP)
+        time.sleep(0)  # 信号の処理を主スレッドで受ける
+        return {}
+
+    with pytest.raises(KeyboardInterrupt):
+        _run(tmp_path, [FakeChild([], 0)], fresh)
+    assert signal.getsignal(signal.SIGHUP) is before
 
 
 def test_5215_6_an_empty_prompt_still_names_the_inherited_variables(tmp_path):
@@ -363,7 +405,7 @@ def test_5215_a_stop_during_the_version_check_is_handled_before_fetching_usage(t
 
 def test_5215_choice_without_rows_is_the_old_shape():
     got = launch_target.Choice(("work1",))
-    assert (got.rows, got.unverified) == (None, False)
+    assert (got.rows, got.hold) == (None, False)
 
 
 def test_5215_excluded_reads_the_given_rows_instead_of_the_record():
@@ -383,6 +425,7 @@ def test_5215_excluded_reads_the_given_rows_instead_of_the_record():
 def test_5215_run_keeps_isig_until_the_fetch_returns(tmp_path, monkeypatch):
     master, slave = os.openpty()
     seen: list[bool] = []
+    quit_chars: list[bytes] = []
 
     def lflag() -> bool:
         return bool(termios.tcgetattr(slave)[3] & termios.ISIG)
@@ -395,6 +438,8 @@ def test_5215_run_keeps_isig_until_the_fetch_returns(tmp_path, monkeypatch):
 
         def run(self, prompt):
             seen.append(lflag())
+            cc = termios.tcgetattr(slave)[6]
+            quit_chars.extend([cc[termios.VQUIT], cc[termios.VSUSP]])
             self.raw_done()
             seen.append(lflag())
             return wrapper.Ended("", "")
@@ -409,6 +454,7 @@ def test_5215_run_keeps_isig_until_the_fetch_returns(tmp_path, monkeypatch):
         before = termios.tcgetattr(slave)
         assert cli._run(cli._parse(["run"])) == 0
         assert seen == [True, False]  # 取得の間は Ctrl+C が効き、返った後は生の入力
+        assert quit_chars == [bytes([0]), bytes([0])]  # 取得の間も Ctrl+\・Ctrl+Z は信号にしない（Ctrl+C だけが中断）
         assert termios.tcgetattr(slave) == before  # 終わりに元の属性へ戻す
     finally:
         stdin.close()

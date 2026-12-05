@@ -67,8 +67,8 @@ class Choice(NamedTuple):
     `fixed` が真なら `names` の起動先に固定する（同じ会話を続ける起動し直し・引継ぎ）。除外を当てずに用意を試し、
     用意も起動もできなければ既定のログインへ落とさずに止める（別の認証で同じ会話を `--resume` しない）。
     `last` が真なら `names` が尽きたら `fallback` も既定のログインも起動せずに止める（認証に失敗した今のアカウントへ戻さない）。
-    `rows` は `names` の上限を判定する今回の取得の結果の行（None は記録で判定する）。`unverified` は、OAuth のアカウントが
-    1 件以上あり、どの使用率も取れなかった起動か（#5215）。
+    `rows` は `names` の上限を判定する今回の取得の結果の行（None は記録で判定する）。`hold` は、登録済みの OAuth の候補が
+    1 件以上ある最初のセグメントか。真なら既定のログインへ替えたときに起動時のプロンプトと先行入力を送らない（#5215）。
     """
 
     names: tuple[str, ...]
@@ -76,7 +76,7 @@ class Choice(NamedTuple):
     fixed: bool = False
     last: bool = False
     rows: Optional[tuple[account_decide.Usage, ...]] = None
-    unverified: bool = False
+    hold: bool = False
 
 
 @dataclass(frozen=True)
