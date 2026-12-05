@@ -589,7 +589,7 @@ def codex_blocker(managed: CodexManaged) -> str | None:
     """Codex のどの導入も候補にしない理由。無ければ None。
 
     プラグインを止める要件、確かめられない取得元の制限、設定サーバーの利用を必須にする要件（`config_server`）が当たる。
-    設定サーバーから届く方針はランチャーから見えないので、宣言があれば確かめられないとして起動しない。
+    設定サーバーから届く方針はランチャーから見えないので、`config_server` があれば確かめられないとして起動しない。
     """
     pinned = _required_plugins(managed.requirements)
     if pinned is not None and pinned[1] is not True:
