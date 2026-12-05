@@ -133,7 +133,7 @@ class Reader:
     def _registered(self) -> dict[str, reg.Account]:
         """登録済みアカウント。登録簿のディレクトリ・各登録のディレクトリと `account.json`・認証ファイルのスタンプが同じなら読み直さない。
 
-        認証ファイルも見るのは、ログインが期限で終わったか（`account_choice.registered`）がその中身で決まるため（#5215）。
+        認証ファイルも見るのは、リフレッシュトークンで更新できるか（`account_choice.registered`）がその中身で決まるため（#5215）。
         """
         stamp = self._registry_stamp()
         if self._accs is None or self._accs[0] != stamp:

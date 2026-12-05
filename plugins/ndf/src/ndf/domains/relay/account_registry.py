@@ -126,6 +126,10 @@ class MeteredDecl(NamedTuple):
     verified_at: str
 
 
+# 取得の記録と一覧の行で、使用率を取った時刻を持つキー（#5215）
+FETCHED_AT = "fetched_at"
+
+
 def iso_utc(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -366,20 +370,14 @@ def _generation_of(a: Optional[dict[str, Any]], path: Path) -> str:
     return got
 
 
-def refresh_missing(oauth: Any) -> bool:
-    """認証ファイルの `claudeAiOauth` が object で、リフレッシュトークンが空か。ログインが期限で終わった形（トークンがどちらも空・
-    `loginEnded`）も当たる。待っても直らず、登録し直すほかない（起動の前の確かめの `no_refresh` と、起動の候補から外す判定。#5215）。"""
-    token = oauth.get("refreshToken") if isinstance(oauth, dict) else None
-    return isinstance(oauth, dict) and not (isinstance(token, str) and token)
-
-
-def login_ended(store: Path, name: str) -> bool:
-    """登録 `name` の認証ファイルが `refresh_missing` か。認証ファイルが無い・読めなければ偽（起動の前の確かめが `no_credentials` で外す）。"""
+def oauth_of(store: Path, name: str) -> Optional[dict[str, Any]]:
+    """登録 `name` の認証ファイルの `claudeAiOauth`（object のときだけ）。無い・読めなければ None（起動の前の確かめが `no_credentials` で外す）。"""
     try:
         cred = _read(account_dir(store, name) / CRED_FILE)
     except AccountError:  # noqa: NDF401 ファイル: 壊れた認証ファイルは起動の前の確かめが `no_credentials` として扱う
-        return False
-    return cred is not None and refresh_missing(cred.get("claudeAiOauth"))
+        return None
+    oauth = cred.get("claudeAiOauth") if cred is not None else None
+    return oauth if isinstance(oauth, dict) else None
 
 
 def mark_relogin(store: Path, name: str) -> None:
@@ -766,22 +764,29 @@ def _usage_by_name(usages: list[Any]) -> dict[str, Any]:
     return {u.name: u for u in usages}
 
 
-def _state(acc: Account, usage: Any) -> str:
-    if acc.needs_relogin:
-        return "再登録が要る"
+RELOGIN_STATE = "再登録が要る"  # 一覧の状態の値。登録し直すほかに直らない（`needs_relogin`）
+
+
+def _state(acc: Account, fresh: Any, usage: Any) -> str:
+    """行の状態。取得の前に読んだ登録の記録（`needs_relogin`）か、取得の途中で分かった再ログイン（`Fresh.relogin`）が先。取れなかった行は理由の符号つき。"""
+    if acc.needs_relogin or (fresh is not None and fresh.relogin):
+        return RELOGIN_STATE
+    if fresh is not None and fresh.error is not None:
+        return f"使用率を取れなかった（{fresh.error}）"
     if usage is None:
         return "残量不明"
     return "上限" if usage.limited else "使える"
 
 
-# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、`Usage` の並びを返す）
-UsagesOf = Callable[[Mapping[str, str]], list[Any]]
+# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、取れた `Usage` の並びと名前ごとの `Fresh` を返す）
+UsagesOf = Callable[[Mapping[str, str]], tuple[list[Any], Mapping[str, Any]]]
 
 
 def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """OAuth で登録したアカウントの行と、壊れた登録の警告。
 
-    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。
+    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。行には値を取った時刻
+    （`fetched_at`）と取れなかった理由（`error`）を足し、取れなかった行の数値は `null` にする（古い値を今の値として出さない）。
     """
     loaded: list[tuple[str, Optional[Account]]] = []
     warnings: list[str] = []
@@ -794,13 +799,15 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
             continue
         if acc is not None:
             loaded.append((n, acc))
-    by_name = _usage_by_name(usages({n: acc.generation for n, acc in loaded if acc is not None}))
+    got, fresh = usages({n: acc.generation for n, acc in loaded if acc is not None})
+    by_name = _usage_by_name(got)
     rows: list[dict[str, Any]] = []
     for n, acc in loaded:
         if acc is None:
             rows.append({"name": n, "kind": "oauth", "state": "broken"})
             continue
-        u = by_name.get(n)
+        f = fresh.get(n)
+        u = by_name.get(n) if f is None or f.fetched_at is not None else None
         rows.append(
             {
                 "name": n,
@@ -808,11 +815,12 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
                 "email": acc.email,
                 "org_name": acc.org_name or None,  # noqa: NDF501 ファイル: 組織の無い登録は null で並べる
                 "pinned": n == pinned,
+                **(f.cells() if f is not None else {}),  # 値を取った時刻と取れなかった理由（結果の無い名前には足さない）
                 "percent": u.percent if u else None,
                 "five_hour": u.five if u else None,
                 "seven_day": u.seven if u else None,
                 "capacity_declared": capacity_view(acc.declared),
-                "state": _state(acc, u),
+                "state": _state(acc, f, u),
             }
         )
     return rows, warnings
@@ -846,7 +854,7 @@ def _api_key_rows(store: Path) -> tuple[list[dict[str, Any]], list[str]]:
 def list_rows(store: Path, environ: Mapping[str, str], pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """登録したアカウント・従量の接続・API キーを 1 件ずつ並べる（キーの値とトークンを含まない）。壊れた登録は警告へ。
 
-    `usages` は、読めた登録の名前と世代を受けて使用率の行を返す呼び出し（壊れた登録は渡さない）。
+    `usages` は、読めた登録の名前と世代を受けて、取れた使用率の行と名前ごとの取得の結果を返す呼び出し（壊れた登録は渡さない）。
     """
     oauth, oauth_warnings = _oauth_rows(store, pinned, usages)
     metered = _metered_rows(store, environ)
@@ -913,7 +921,8 @@ def _monthly_cell(row: dict[str, Any]) -> Optional[str]:
     return f"{row['monthly_usd']:g} ドル" if row.get("monthly_usd") is not None else None
 
 
-# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）
+# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）。
+# 取得時刻と取れなかった理由も載せる（「再登録が要る」の行は状態の列に理由が入らないため。#5215）
 LIST_COLUMNS = (
     ("名前", lambda r: ("* " if r.get("pinned") else "  ") + str(r["name"])),
     ("種類", "kind"),
@@ -922,4 +931,6 @@ LIST_COLUMNS = (
     ("7d", _percent_cell("seven_day")),
     ("月の額", _monthly_cell),
     ("状態", "state"),
+    ("取得時刻", FETCHED_AT),
+    ("取れなかった理由", "error"),
 )

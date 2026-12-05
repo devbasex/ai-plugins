@@ -15,14 +15,17 @@ import json
 import os
 import secrets
 import stat
+import sys
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Optional, Protocol, Union
 
+from ndf.adapters import claude_usage
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import signals
+from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
@@ -222,13 +225,6 @@ def pair_hash(access: str, refresh: str) -> str:
     return hashlib.sha256(f"{access}\0{refresh}".encode()).hexdigest()
 
 
-def _pair_of(body: Any) -> str:
-    oauth = body.get("claudeAiOauth") if isinstance(body, dict) else None
-    if not isinstance(oauth, dict):
-        return ""
-    return pair_hash(str(oauth.get("accessToken") or ""), str(oauth.get("refreshToken") or ""))  # noqa: NDF501 ファイル: 欠けたトークンは空の組として比べる
-
-
 def write_pending(local: Fixed, generation: str, base: tuple[str, str], oauth: dict[str, Any]) -> bool:
     """認証ファイルへ当てられなかった更新の成功の応答を `.ndf-oauth-pending.json` に書いて同期し、書けたら真。
 
@@ -262,7 +258,13 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 
 
 def apply_pending(generation: str, local: Fixed) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）のどれか。呼ぶ側が登録の排他を持つ。"""
+    """保留の更新を当てる。呼ぶ側が登録の排他を持つ。結果は次のどれか。
+
+    `written`（書いた）・`none`（無い・検証して不一致と確かめたので捨てた）・`kept`（今は当てられずに残した。呼び手は今の認証
+    ファイルを使わない）。中身を確かめられない保留も `kept` にする。消すと新しいトークンを失いうる（C4）。今の認証ファイルで
+    続けると古いリフレッシュトークンで更新して拒否され、ログインの切れを誤って記録しうる・次の更新の保留で上書きしうるからである。
+    残った保留は登録し直しで `backups/` へ移る（`account_register`）ので、登録し直せば取得は止まらない。
+    """
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
     with refresh_lock(local.account) as got:
@@ -277,19 +279,54 @@ def apply_pending(generation: str, local: Fixed) -> str:
             os.close(d)
 
 
+def _checkable(pending: Any) -> bool:
+    """保留の中身で検証と書き戻しができるか。次のすべてを満たすときだけ真。
+
+    世代が登録と同じ形（`GEN_RE`）、`base` が SHA-256 の 16 進 64 文字、新しいアクセストークンが更新の応答を受け取るときと同じ
+    形（`claude_usage.sendable_token`）、リフレッシュトークンが空でない文字列、`expiresAt` が正の整数のミリ秒で、浮動小数へ
+    直しても有限（浮動小数の最大値以下。期限の比べで溢れない）。
+    """
+    if not isinstance(pending, dict):
+        return False
+    gen, base, oauth = pending.get("generation"), pending.get("base"), pending.get("claudeAiOauth")
+    if not (isinstance(gen, str) and reg.GEN_RE.fullmatch(gen) and isinstance(base, str) and SHA256_HEX.fullmatch(base)):
+        return False
+    if not isinstance(oauth, dict):
+        return False
+    expires = oauth.get(EXPIRES_AT)
+    expires_ok = isinstance(expires, int) and not isinstance(expires, bool) and 0 < expires <= sys.float_info.max
+    return claude_usage.sendable_token(oauth.get("accessToken")) and filled(oauth.get("refreshToken")) and expires_ok
+
+
+def _strict_pair(body: Any) -> Optional[str]:
+    """認証ファイルのトークンの組の検証用の値。`claudeAiOauth` が無い・トークンのキーが無い・文字列でなければ None（検証できない）。
+
+    明示の空文字は、キーがある値として検証に使う（ログインを終えた認証ファイルはトークンを空文字で持つ）。"""
+    oauth = body.get("claudeAiOauth") if isinstance(body, dict) else None
+    if not isinstance(oauth, dict):
+        return None
+    access, refresh = oauth.get("accessToken"), oauth.get("refreshToken")
+    if not (isinstance(access, str) and isinstance(refresh, str)):
+        return None
+    return pair_hash(access, refresh)
+
+
 def _apply(d: int, generation: str, local: Fixed) -> str:
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
-    pending = pending if isinstance(pending, dict) else {}
+    if not _checkable(pending):
+        return "kept"  # 確かめられない保留は消さず、今の認証ファイルも使わない（登録し直しで backups/ へ移る）
     auth = read_auth(local)
     if isinstance(auth, str):
         return "kept"
     body, st = auth
-    oauth = pending.get("claudeAiOauth")
-    if pending.get("generation") == generation and pending.get("base") == _pair_of(body) and isinstance(oauth, dict):
-        if not replace_auth(local, st, oauth, body):
+    pair = _strict_pair(body)
+    if pair is None:
+        return "kept"  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
+    if pending["generation"] == generation and pending["base"] == pair:
+        if not replace_auth(local, st, pending["claudeAiOauth"], body):
             return "kept"
         out = "written"
     else:

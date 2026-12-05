@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from ndf.adapters import http
+from ndf.values import EXPIRES_AT
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
@@ -261,7 +262,7 @@ def _refreshed_oauth(o: Mapping[str, Any], d: Mapping[str, Any], now: float) -> 
     if refresh is not None and not (isinstance(refresh, str) and refresh):
         return None
     new = dict(o, accessToken=access, refreshToken=refresh if refresh is not None else o.get("refreshToken"))
-    new["expiresAt"] = expires_at
+    new[EXPIRES_AT] = expires_at
     refresh_at = _expiry_ms(now, d.get("refresh_token_expires_in"))
     if refresh_at is not None:
         new["refreshTokenExpiresAt"] = refresh_at

@@ -250,6 +250,23 @@ def test_5215_5_the_inputs_exclude_an_ended_login_as_unusable_until_it_logs_in_a
     assert r.read(now, True).candidates() == ["work1", "work2"]
 
 
+@pytest.mark.parametrize(
+    "oauth, relogin",
+    [
+        (ENDED_LOGIN["claudeAiOauth"], True),  # 報告の形（トークンが空・loginEnded が time_limit）
+        ({"accessToken": "", "refreshToken": "fake-refresh", "refreshTokenExpiresAt": 1000}, True),  # 値は残るが期限切れ
+        ({"accessToken": "fake-access", "refreshToken": ""}, True),  # リフレッシュトークンが空
+        ({"accessToken": "", "refreshToken": "fake-refresh"}, False),  # 更新できる（一覧も再登録を記録しない）
+    ],
+)
+def test_5215_5_the_launch_choice_judges_relogin_with_the_same_refresh_dead_as_the_list(tmp_path, oauth, relogin):
+    # 起動の選択の「再登録が要る」は、一覧と同じ判定（account_dir.refresh_dead）で決まる（値と判定は 1 か所）
+    store = register(tmp_path, "work1")
+    (store / "work1" / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": oauth}))
+    assert account_choice.registered(store)["work1"].needs_relogin is relogin
+    assert account_dir.refresh_dead(oauth, time.time()) is relogin
+
+
 def test_5215_7_the_fetch_also_covers_held_and_unready_accounts(tmp_path):
     # 取得の対象は起動の候補と分ける（PR 5235 の r1-7）。外した間の名前と、起動の前の確かめに外れた名前も 1 回ずつ取る
     store = register(tmp_path, "work1", "work2", "work3")

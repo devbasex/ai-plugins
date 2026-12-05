@@ -673,15 +673,32 @@ def _check_credentials(local: Local) -> Optional[str]:
     except _Outside:
         return NOT_LOCAL
     oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
-    if reg.refresh_missing(oauth):  # ログインが期限で終わった形（トークンがどちらも空）も、登録し直すほかない（#5215）
+    if not isinstance(oauth, dict):
+        return "no_credentials"
+    if no_refresh(oauth):  # ログインが期限で終わった形（トークンがどちらも空）も、登録し直すほかない（#5215）
         return "no_refresh"
-    if not isinstance(oauth, dict) or not _filled(oauth.get("accessToken")):
+    if not account_files.filled(oauth.get("accessToken")):
         return "no_credentials"
     return None
 
 
-def _filled(v: Any) -> bool:
-    return isinstance(v, str) and v != ""
+def no_refresh(oauth: Mapping[str, Any]) -> bool:
+    """`claudeAiOauth` がリフレッシュトークンを持たない（更新できず、登録し直すほかに直らない。`RELOGIN_REASONS` の `no_refresh`）。"""
+    return not account_files.filled(oauth.get("refreshToken"))
+
+
+def refresh_dead(oauth: Mapping[str, Any], at: float) -> bool:
+    """リフレッシュトークンで更新できない（無いか、`refreshTokenExpiresAt` を過ぎた）。待っても直らない（再ログインの判定の 1 か所）。"""
+    ms = oauth.get("refreshTokenExpiresAt")
+    expired = isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms / 1000 <= at
+    return no_refresh(oauth) or expired
+
+
+def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: float) -> bool:
+    """`read_auth` の返りの `claudeAiOauth` が更新できない形か（Claude Code がリフレッシュトークンの期限切れでログインを終えると、
+    トークンが空・`expiresAt` が 0・`loginEnded` が `time_limit` になる。#5215 の決定 12）。"""
+    o = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
+    return isinstance(o, dict) and refresh_dead(o, at)
 
 
 def check_account(

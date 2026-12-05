@@ -34,6 +34,7 @@ from ndf.adapters import claude_usage, http
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, signals
+from ndf.values import EXPIRES_AT
 
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
@@ -164,7 +165,7 @@ def windows_of(store: Path, name: str, generation: str) -> Windows:
 
 def fetched_at(store: Path, name: str, generation: str) -> Optional[float]:
     """取得の記録の最後に成功した取得の時刻（無い・読めなければ None）。"""
-    return _number(_read_json(fetch_path(store, name, generation)).get("fetched_at"))
+    return _number(_read_json(fetch_path(store, name, generation)).get(account_registry.FETCHED_AT))
 
 
 def usage_rows(store: Path, now: float, generations: Mapping[str, str]) -> tuple[list[account_decide.Usage], frozenset[str]]:
@@ -349,7 +350,7 @@ def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
         windows.update({f"{SCOPED}/{ident}": (p, r) for ident, p, r in got.scoped})
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": now,
+        account_registry.FETCHED_AT: now,
         "error": None,
         "failed_at": None,
         "spend_limit_reached": got.spend_limit_reached,
@@ -606,12 +607,12 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[
     if isinstance(auth, str):
         return NOT_LOCAL if auth == NOT_LOCAL else "token"
     o = auth[0].get("claudeAiOauth")
-    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
+    if not isinstance(o, dict) or not account_files.filled(o.get("accessToken")):
         return "token"
     return dict(o)
 
 
-def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
+def _expires(o: Mapping[str, Any], key: str = EXPIRES_AT) -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
 
@@ -633,7 +634,7 @@ def _mark(path: Path, *, now: float, **changes: Any) -> bool:
         changes["failed_at"] = None if changes["error"] is None else now
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": _number(prev.get("fetched_at")),
+        account_registry.FETCHED_AT: _number(prev.get(account_registry.FETCHED_AT)),
         "error": error if isinstance(error, str) else None,
         "failed_at": _number(prev.get("failed_at")),
         "spend_limit_reached": spend if isinstance(spend, bool) else None,
@@ -668,7 +669,7 @@ def fetch_usage(
             return LOCK_BUSY if force else None  # 別の取得か登録・削除のコマンドが同じアカウントの排他を持つ
         f = _Fetch(target, gate, options)
         if force and since is not None:
-            done = _number(_read_json(f.path).get("fetched_at"))
+            done = _number(_read_json(f.path).get(account_registry.FETCHED_AT))
             if done is not None and done >= since:
                 return None  # ほかのプロセスが頼んだ時刻の後に取り終えた
         return _fetch_locked(f, force)
@@ -713,7 +714,12 @@ def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
                 return None  # 保留の書き戻しを始められない（期限か中断の後）。GET も書き込みもしない
             if isinstance(local, str):
                 return "token" if local == "kept" else local
-            return _oauth_in(account_dir.read_auth(local))
+            auth = account_dir.read_auth(local)
+            o = _oauth_in(auth)
+            # アクセストークンが空で更新もできない（ログインが終わった。#5215 の決定 12）。期限か中断の後は書かない（次の取得が書く）
+            if o == "token" and account_dir.login_ended(auth, f.clock()) and not account_dir.in_use(f.store, f.name):
+                return "token" if _relogin_gated(f) is not None else None
+            return o
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -895,17 +901,22 @@ def _refresh_reread(f: _Fetch, seen: str, local: account_dir.Local) -> Union[_Be
     at = f.clock()
     if o.get("accessToken") != seen and _live(o, at):
         return "fresh", o  # 読み直した別の期限内のトークン
-    refresh_expires = _expires(o, "refreshTokenExpiresAt")
-    if refresh_expires is not None and refresh_expires <= at:
-        if not f.gate.bounded:
-            return _revoked(f)
-        if not f.gate.begin_write():
-            return REFRESH_HALTED, None  # 期限か中断の後は `needs_relogin` を書かない（次の取得が同じ期限切れを見つけて書く）
-        try:
-            return _revoked(f)
-        finally:
-            f.gate.end_write()
+    if account_dir.refresh_dead(o, at):
+        done = _relogin_gated(f)
+        return done if done is not None else (REFRESH_HALTED, None)
     return _Begun(local, o)
+
+
+def _relogin_gated(f: _Fetch) -> Optional[tuple[str, None]]:
+    """`_revoked` を、期限のあるゲートでは `begin_write` を通したときだけ行う。拒まれれば書かずに None（決定 6 の (3)）。"""
+    if not f.gate.bounded:
+        return _revoked(f)
+    if not f.gate.begin_write():
+        return None
+    try:
+        return _revoked(f)
+    finally:
+        f.gate.end_write()
 
 
 def _revoked(f: _Fetch) -> tuple[str, None]:
@@ -929,7 +940,7 @@ def _refresh_end(f: _Fetch, begun: _Begun, got: str, new: Optional[dict[str, Any
 
 def _replaced(o: Any, at: float) -> tuple[str, Optional[dict[str, Any]]]:
     """POST の間に替わった認証ファイルのトークン。期限内なら `fresh`、そうでなければ `changed`（応答を当てない）。"""
-    if isinstance(o, dict) and isinstance(o.get("accessToken"), str) and o["accessToken"] and _live(o, at):
+    if isinstance(o, dict) and account_files.filled(o.get("accessToken")) and _live(o, at):
         return "fresh", dict(o)
     return "changed", None
 

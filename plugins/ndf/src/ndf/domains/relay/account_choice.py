@@ -23,6 +23,7 @@ import re
 import secrets
 import shlex
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple, Optional, Sequence, Union
 
@@ -104,15 +105,17 @@ def _load(store: Path, name: str) -> Optional[reg.Account]:
         acc = reg.load(store, name)
     except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は候補にしない（`ready` の not_registered と同じ扱い）
         return None
-    if acc is None or acc.needs_relogin or not reg.login_ended(store, name):
+    if acc is None or acc.needs_relogin:
         return acc
-    return acc._replace(needs_relogin=True)
+    oauth = reg.oauth_of(store, name)
+    # 更新できない（ログインが期限で終わった形も当たる）かの判定は一覧と同じ `account_dir.refresh_dead` の 1 か所（#5215）
+    return acc._replace(needs_relogin=True) if oauth is not None and account_dir.refresh_dead(oauth, time.time()) else acc
 
 
 def registered(store: Path) -> dict[str, reg.Account]:
     """読める登録済みアカウント（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。
 
-    ログインが期限で終わった登録（`reg.login_ended`）は、`needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで
+    リフレッシュトークンで更新できない登録（`account_dir.refresh_dead`。ログインが期限で終わった形も当たる）は、`needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで
     再登録の 1 行を出す（起動しても認証に失敗するだけで、待っても直らない。#5215）。
     """
     return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
