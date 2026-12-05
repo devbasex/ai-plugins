@@ -15,6 +15,8 @@ CLAUDE_COST_KEY = "total_cost_usd"
 # `://` の直後の userinfo と `@`。1 つ目は `/`・`?`・`#` の手前の最後の `@` まで。2 つ目は `?`・`#` を符号化せずに持つ
 # パスワードも拾う（伏せ漏れより、伏せすぎと数えすぎを選ぶ）
 URL_USERINFO = re.compile(r"(?<=://)(?:[^\s/?#]*@|[^\s/@]+@)")
+# シェルの二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。hook の字句の読み取りと古いエントリポイントの片付けが使う
+DQUOTE_ESCAPABLE = frozenset('$`"\\\n')
 
 
 def is_int(value: object) -> bool:

@@ -1,6 +1,6 @@
 # #5214: ndf を uv の tool のランチャーにし、ndf self で入れる・片付ける
 
-受け入れ条件のハッシュ値: #5214=3c463eb26ac0
+受け入れ条件のハッシュ値: #5214=38e83ce47afd
 
 ## 関連リンク
 - 要求仕様: [issue-5214-requirements.md](./issue-5214-requirements.md)。受け入れ条件は番号で指す

@@ -9,19 +9,102 @@
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import os
 import secrets
 import stat
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Optional, Protocol, Union
 
+from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import signals
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
+FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
+
+
+def refresh_post_max() -> float:
+    """トークンの更新の POST 1 回の最長の秒（更新の側と、更新の排他・取得の排他を待つ側が同じ値を使う）。
+
+    POST は、接続までと送り始めてから応答までを別に `relay.oauth-refresh` で縛るので 2 つ分（#5215 の決定 6 の段階 5）。
+    一覧・最初のセグメントの取得もラッパーの見回りも同じ（接続が遅くても、送った後に応答を読む時間を残す）。
+    """
+    return limits.seconds("relay.oauth-refresh") * 2
+
+
+def refresh_hold() -> float:
+    """NDF の更新が更新の排他とマーカーの錠を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。
+
+    マーカーの錠は登録の排他の中で取るので、`prepare` がマーカーを見つけるのは取った後である。保存は登録の排他の中で行うので、
+    `prepare` が保存の途中のマーカーを見るのは、登録の排他を待ち切れずに保留へ書く（`_keep`）ときだけである。
+    """
+    return refresh_post_max() + limits.seconds("claude-accounts.lock")
+
+
+def _refreshing_path(store: Path, name: str) -> Path:
+    """マーカーの錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
+    return Path(store) / FETCH_LOCKS / "refresh" / f"{name}.lock"
+
+
+@contextmanager
+def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
+    """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、マーカーの錠（`flock`）を持つ。取れたかを流す。
+
+    更新の排他より先に取り、後に放す（`ExitStack` の逆順）。取るのも確かめるのも登録の排他の中なので取り合わない。
+    マーカーは、送る前の準備（認証ファイルの読み直し・接続）から POST・保存（保留の書き込みを含む）の終わりまで持つ。POST を
+    送らずに終わる更新でも、その準備の間は持つ。オーナーが死ねば OS が解く。
+    """
+    path = _refreshing_path(store, name)
+    os.makedirs(path.parent, mode=0o700, exist_ok=True)
+    with signals.held(path, 0) as got:
+        yield got
+
+
+def _held_by_other(path: Path) -> bool:
+    """錠のファイル `path` の `flock` をほかが今持っているか。ファイルが無ければ偽（作らない）。"""
+    if not path.exists():
+        return False
+    with signals.held(path, 0) as got:
+        return not got
+
+
+class RefreshWait(enum.Enum):
+    """`prepare` が更新の排他（`.oauth_refresh.lock`）を見てどうするか。"""
+
+    GO = "go"  # 排他が無いか、オーナーがいないか、待つ上限を過ぎた。認証ファイルを読んで続ける
+    WAIT = "wait"  # 更新の途中でありうる。登録の排他を放して 0.1 秒後に確かめ直す
+    GIVE_UP = "give_up"  # NDF の更新が上限を過ぎても終わらない。認証ファイルを読まずに、この候補を見送る
+
+
+def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float]) -> RefreshWait:
+    """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
+
+    `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。オーナーで次のように分ける。
+    - NDF の更新がマーカーの錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。上限はマーカーを持つ期間の最長
+      （`refresh_hold`）で、過ぎたら `GIVE_UP`。保留へ書く途中か、オーナーのプロセスが止められている。認証ファイルに
+      触れずにこの候補を見送り、呼び手が次の候補を確かめる
+    - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: マーカーを持たない更新（マーカーを足す前のバージョンのラッパーと、
+      そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
+      `refresh_hold` まで待ち、過ぎれば残骸として続ける（マーカーを足す前のバージョンの確定仕様と同じ扱い）
+    - どれも無い: オーナーのいない残骸として、見つけた初回から待たずに続ける
+    """
+    if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
+        return RefreshWait.GO
+    waited = 0.0 if found is None else time.monotonic() - found
+    if _held_by_other(_refreshing_path(store, name)):
+        return RefreshWait.WAIT if waited < refresh_hold() else RefreshWait.GIVE_UP
+    if waited >= refresh_hold():
+        return RefreshWait.GO
+    fetching = _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
+    return RefreshWait.WAIT if fetching or reg.any_live_lease(store, name) else RefreshWait.GO
+
+
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
 
