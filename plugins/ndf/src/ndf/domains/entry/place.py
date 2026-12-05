@@ -535,11 +535,22 @@ def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
     return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
-def _file_acl_free(real: Path) -> bool:
-    """ファイル自体にアクセス ACL が無いか（親からの継承は見ない）。Linux は拡張属性、macOS は `mac_file_acl_free`。"""
+def _file_acl_free(real: Path, acl_seen: dict[Any, AclSeen]) -> bool:
+    """ファイル自体にアクセス ACL が無いか（親からの継承は見ない）。Linux は拡張属性、macOS は `mac_file_acl_free`。
+
+    macOS の判定は、変える前の表示と変える時で使い回す（ファイルの (dev, ino, ctime) が同じなら `ls` を起動し直さない）。
+    `_acl_free`（親も見る判定）と同じ表に、別のキー（パスと "file" の組）で入れる。
+    """
     if hasattr(os, "listxattr"):
         return ACL_XATTR not in os.listxattr(real)
-    return mac_file_acl_free(str(real)) is True
+    st = os.stat(real)
+    stamp = ((st.st_dev, st.st_ino, st.st_ctime_ns),)
+    key = (real, "file")
+    seen = acl_seen.get(key)
+    if seen is None or seen.stamp != stamp:
+        seen = AclSeen(stamp, mac_file_acl_free(str(real)) is True)
+        acl_seen[key] = seen
+    return seen.ok
 
 
 def _sh_usable(
@@ -560,7 +571,7 @@ def _sh_usable(
             return KEEP_SH
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             return KEEP_SH_WRITABLE
-        if check_acl and not (_file_acl_free(place.rc_file) if reuse else _acl_free(place.rc_file, acl_seen)):
+        if check_acl and not (_file_acl_free(place.rc_file, acl_seen) if reuse else _acl_free(place.rc_file, acl_seen)):
             return KEEP_SH
         if ident is not None and legacy._inode_state(os.lstat(place.rc_file)) != ident:
             return CHANGED

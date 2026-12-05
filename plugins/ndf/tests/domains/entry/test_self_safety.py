@@ -402,6 +402,7 @@ def test_group_writable_ndf_sh_is_not_registered(plain, capsys):
 @pytest.mark.parametrize("line_left", [True, False])
 def test_same_ndf_sh_on_macos_checks_acl_only_when_a_line_is_added(plain, monkeypatch, capsys, no_mac_ls, line_left):
     # r9-2・r9-5: macOS で中身が同じ ndf.sh は、起動ファイルへ 1 行を足すと決めた読み取りのときだけ ACL を確かめ、だめなら足さない
+    # 確かめる /bin/ls は、変える前の表示と変える時で使い回して 1 回だけ起動する
     home, _ = plain
     monkeypatch.delattr(os, "listxattr", raising=False)
     entry_cli.main(["install"])
