@@ -136,7 +136,7 @@ def enqueue_only(
 
 class Destination(NamedTuple):
     """`merge_onto` が決めたキューへの追加の送り先。`base` はマージ先、`recheck` は結果の分からない追加を送り直す前に今の設定と承認を
-    照らす（`rechecked`）。"""
+    照らす（`send_guard`）。"""
 
     base: str
     recheck: Optional[Recheck] = None
@@ -196,17 +196,20 @@ class GuardUnread(Exception):
         self.error = error
 
 
-def send_guard(reader: GitHub, number: int, base: str, expect_head: str) -> Callable[[], None]:
+def send_guard(reader: GitHub, number: int, base: str, expect_head: str, recheck: Optional[Recheck] = None) -> Callable[[], None]:
     """書き込みの順番を取った後・送る直前に PR を読み直し、送らずに返す結果（マージ済み・HEAD かマージ先 `base` の食い違い。
-    `github_merge.preflight`）があれば `github_merge.NotSent` を投げる（`sending_once` の `before_send`）。`reader` は送り直さない
-    接続で、読めなければ `GuardUnread` を投げる。"""
+    `github_merge.preflight`）があれば `github_merge.NotSent` を投げる（`sending_once` の `before_send`）。`recheck` があれば、
+    続けて今の設定と承認を照らし、止める結果があれば同じく投げる（順番を待つ間に撤回された承認で送らない）。`reader` は送り直さない
+    接続で、PR か照らし合わせの読み取りに失敗すれば `GuardUnread` を投げる（順番を放してから取り直す）。"""
 
     def check() -> None:
         try:
             now = reader.pull(number)
+            early = github_merge.preflight(now, number, expect_head, base)
+            if early is None and recheck is not None:
+                early = recheck(reader)
         except GitHubError as exc:
             raise GuardUnread(exc) from None
-        early = github_merge.preflight(now, number, expect_head, base)
         if early is not None:
             raise github_merge.NotSent(early)
 
@@ -220,43 +223,35 @@ def _retryable(exc: GitHubError) -> bool:
 
 
 T = TypeVar("T")
-# 結果の分からない書き込みを送り直す前に、今の設定と承認を照らす（送らずに返す結果があれば、それを返す。`release-steps merge`）
-Recheck = Callable[[], Optional[MergeOutcome]]
-
-
-def rechecked(send: Callable[[GitHub], T], recheck: Optional[Recheck]) -> Callable[[GitHub], T]:
-    """`send_guarded` へ渡す `send` を、2 回目からは送る前に `recheck` で今の設定と承認を照らすものにする。止める結果があれば
-    `github_merge.NotSent` で送らずに止める（最初の送信の後に撤回された承認で送り直さない）。"""
-    if recheck is None:
-        return send
-    tries: list[int] = []
-
-    def again(sender: GitHub) -> T:
-        stop = recheck() if tries else None
-        tries.append(1)
-        if stop is not None:
-            raise github_merge.NotSent(stop)
-        return send(sender)
-
-    return again
+# 結果の分からない書き込みを送り直す前に、渡した送り直さない接続で今の設定と承認を照らす（送らずに返す結果があれば、それを返す。
+# `release-steps merge`）
+Recheck = Callable[["GitHub"], Optional[MergeOutcome]]
 
 
 def send_guarded(
-    hub: GitHub, number: int, base: str, expect_head: str, send: Callable[[GitHub], T], settled: Callable[[], Optional[T]]
+    hub: GitHub,
+    number: int,
+    base: str,
+    expect_head: str,
+    send: Callable[[GitHub], T],
+    settled: Callable[[], Optional[T]],
+    recheck: Optional[Recheck] = None,
 ) -> T:
     """マージ先を `base`・HEAD を `expect_head` に決めた書き込みを `send`（渡した GitHub で要求を 1 回だけ打つ）で送る。
 
     送る直前の照らし合わせ（`send_guard`）は、書き込みの順番を取った後に送り直さない接続で PR を 1 回だけ読む。読めない不達・5xx は、
     順番を放してから取り直す。送った要求の結果が分からない失敗（`_retryable`）は、順番の外で `settled` で今の状態を読み、受理されて
     いればその値を返す。受理されていなければ（None）、照らし合わせから送り直す。送り直すのは `SEND_TRIES` 回まで。上限とほかの
-    失敗は送り直さずに投げる（上限は回復までの秒を持つ）。送り直す前に今の設定と承認を照らすときは、`send` を `rechecked` で包む。"""
+    失敗は送り直さずに投げる（上限は回復までの秒を持つ）。`recheck` があれば、送り直すときの照らし合わせ（順番を取った後）で今の
+    設定と承認も照らす。照らす読み取りの不達・5xx も、順番を放してから取り直す。"""
     reader = hub.sending_once(lambda: None)
     failure: Optional[GitHubError] = None
+    sent = False  # 結果の分からない送信をしたか（した後の送り直しだけ、今の設定と承認を照らす）
     for attempt in range(SEND_TRIES):
         if attempt:
             pause(float(attempt**2))
         try:
-            return send(hub.sending_once(send_guard(reader, number, base, expect_head)))
+            return send(hub.sending_once(send_guard(reader, number, base, expect_head, recheck if sent else None)))
         except GuardUnread as unread:
             if not _retryable(unread.error):
                 raise unread.error from None
@@ -264,7 +259,7 @@ def send_guarded(
         except GitHubError as exc:
             if not _retryable(exc):
                 raise
-            failure = exc
+            failure, sent = exc, True
             got = settled()
             if got is not None:
                 return got
@@ -343,7 +338,7 @@ def put_in_queue(
         added = send(hub)
     else:
         settled = queued_onto(hub, pull.number, onto.base, pull.head_sha)
-        added = send_guarded(hub, pull.number, onto.base, pull.head_sha, rechecked(send, onto.recheck), settled)
+        added = send_guarded(hub, pull.number, onto.base, pull.head_sha, send, settled, onto.recheck)
     if expect is None:
         return None, added.entry_at, added.unsure
     after = hub.pull(pull.number)

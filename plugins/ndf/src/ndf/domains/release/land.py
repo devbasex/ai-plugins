@@ -349,6 +349,17 @@ def _review_state(hub: GitHub, number: int, notes_checked: bool = True) -> trail
     return trail.Read(pull, judgment)
 
 
+def _trail_refusal(got: trail.Read, pull: Pull) -> Landed | None:
+    """設定を固定しない従来の判定: 読み直した証跡の判定 `got` で、HEAD が動いたか承認されていなければ止まった結果。"""
+    if got.pull.head_sha != pull.head_sha:
+        return Landed(
+            False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {got.pull.head_sha[:12]} へ動いた。{REAPPROVE}"
+        )
+    if not got.judgment.approved:
+        return Landed(False, "refused", f"#{pull.number} は承認されていない: {got.judgment.detail}。{REAPPROVE}")
+    return None
+
+
 @dataclass(frozen=True)
 class Lander:
     """1 つのリポジトリのリリースの PR を、ブランチ戦略の設定 `strategy` の主体と方式で入れる。
@@ -469,14 +480,7 @@ class Lander:
             return self._review_refusal(pull, self.hub.pull(pull.number))
         if self.config_oid is not None:
             return self._gauged_refusal(pull, human_only)
-        got = trail.check(self.hub, pull.number, human_only)
-        if got.pull.head_sha != pull.head_sha:
-            return Landed(
-                False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {got.pull.head_sha[:12]} へ動いた。{REAPPROVE}"
-            )
-        if not got.judgment.approved:
-            return Landed(False, "refused", f"#{pull.number} は承認されていない: {got.judgment.detail}。{REAPPROVE}")
-        return None
+        return _trail_refusal(trail.check(self.hub, pull.number, human_only), pull)
 
     def _gauged_refusal(self, pull: Pull, human_only: bool) -> Landed | None:
         """CD の判定: マージ先の設定を読み直して判定し、判定を commit status へ付ける。HEAD が動いた・設定が `Lander` を作った
@@ -651,16 +655,49 @@ class Lander:
         if bypass:
             outcome: MergeOutcome = self.hub.merge_as_admin(pull.number, expect_head=pull.head_sha, method=method)
             return Landed(outcome.merged, outcome.kind, outcome.detail)  # 迂回のマーカーは _record が立てる
-        onto = github_merge.Onto(expect_base, pull.head_sha, method, jump, queue_only, pull, lambda: self._resend_refusal(pull, bypass))
+        onto = github_merge.Onto(
+            expect_base, pull.head_sha, method, jump, queue_only, pull, lambda hub: self._resend_refusal(hub, pull, bypass)
+        )
         outcome = self.hub.merge_onto(pull.number, onto)
         if outcome.kind == MERGE_QUEUE_PENDING:
             return self._await_queue(pull, deadline, outcome)
         return Landed(outcome.merged, outcome.kind, outcome.detail)
 
-    def _resend_refusal(self, pull: Pull, bypass: bool) -> MergeOutcome | None:
-        """結果の分からない書き込みを送り直す前に、本番ブランチ宛ての PR の設定と承認を読み直す（`_refusal`）。止めるなら送らずに返す結果。"""
-        refused = self._refusal(pull, bypass)
+    def _resend_refusal(self, hub: GitHub, pull: Pull, bypass: bool) -> MergeOutcome | None:
+        """結果の分からない書き込みを送り直す前に、本番ブランチ宛ての PR の設定と承認を読み直す。止めるなら送らずに返す結果。
+        書き込みの順番を取った後・送る直前に、送り直さない接続 `hub` で読む（`github_queue.send_guard`。読み取りの失敗は順番を
+        放してから取り直す）。何も書かない（commit status は付け直さない）。"""
+        if pull.base_ref != self.production:
+            return None
+        if self._by_review() or self.config_oid is not None:
+            refused = self._resend_config_refusal(hub, pull, bypass)
+        else:
+            refused = _trail_refusal(trail.read(hub, pull.number, bypass), pull)  # 設定を固定しない従来の判定（commit status を付けない）
         return None if refused is None else MergeOutcome(False, refused.kind, refused.detail, pull.head_sha)
+
+    def _resend_config_refusal(self, hub: GitHub, pull: Pull, human_only: bool) -> Landed | None:
+        """送り直す前の判定: 今のマージ先の設定を読み、その設定の承認の受け方（`approval.via`）で判定する（何も書かない）。承認の
+        受け方が `Lander` を作ったときと違う・設定が判定のときと違う（`config_oid`）・HEAD かマージ先が動いた・承認されていなければ
+        止まった結果。最初の送信の後に変わった設定の、古い受け方の承認で送り直さない。"""
+        try:
+            got = approval_state(hub, pull.number, None, human_only)
+        except branch_strategy.StrategyError as exc:
+            return Landed(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} の設定を送り直す前に読めない: {exc}。{REAPPROVE}")
+        now = got.read.pull
+        if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+            return Landed(
+                False,
+                "refused",
+                f"#{pull.number} の HEAD かマージ先が送り直す前に動いた（{now.base_ref}・{now.head_sha[:12]}）。{REAPPROVE}",
+            )
+        changed = got.strategy.approval_via != self.strategy.approval_via
+        if changed or (self.config_oid is not None and got.pair.base.oid != self.config_oid):
+            detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定が最初の送信の後に変わった。資料を作り直して{REAPPROVE}"
+            return Landed(False, "refused", detail, stale=approval_decide.STALE_USER)
+        judgment = approval_decide.pin_approval(got.read.judgment, None if self._by_review() else self.approval)
+        if not judgment.approved:
+            return Landed(False, "refused", f"#{pull.number} は承認されていない: {judgment.detail}。{REAPPROVE}", stale=judgment.stale)
+        return None
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
         """ruleset の無い `strict`: 確かめた HEAD `tip` から本番ブランチが進んでいないときだけ、承認済みのコミットを早送りで入れる

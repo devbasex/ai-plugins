@@ -859,8 +859,8 @@ class GitHub:
 
         def send(n: int, held: Pull, chosen: str) -> str:
             merged = github_queue.merged_onto(self, n, base, head)
-            sent = github_queue.rechecked(lambda hub: hub._send_rest_merge(n, held, chosen), onto.recheck)
-            return github_queue.send_guarded(self, n, base, head, sent, merged)
+            sent = lambda hub: hub._send_rest_merge(n, held, chosen)  # noqa: E731
+            return github_queue.send_guarded(self, n, base, head, sent, merged, onto.recheck)
 
         # 呼び手が読んだ PR で先の確認をする（キューへの追加も、送る直前の照らし合わせが順番を取った後に PR を読み直すので、
         # ここで読み直さない）

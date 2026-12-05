@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -693,3 +694,34 @@ def test_a_dequeue_that_removed_another_entry_is_reported() -> None:
     lander = land.Lander(hub, strategy("plugin"), 60.0)
     done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
     assert done.kind == "refused" and OTHER_ENTRY in done.detail and "マージキューから外した。" not in done.detail
+
+
+# --- 結果の分からない書き込みを送り直す前の照らし合わせ（PR 5232 の r11-5・r11-6） -------------------------------------
+
+
+def _gauged(monkeypatch: pytest.MonkeyPatch, now: Strategy, oid: str) -> None:
+    """送り直す前の判定が読む、今のマージ先の設定 `now`（blob の oid `oid`）と、今の HEAD を承認した判定。"""
+    approved = approval_decide.Judgment(approval_decide.APPROVED, "承認済み")
+    pair = SimpleNamespace(base=SimpleNamespace(oid=oid))
+    monkeypatch.setattr(
+        land, "approval_state", lambda hub, n, approval, human_only: land.Gauged(trail.Read(pull(head=H1), approved), now, pair)
+    )
+
+
+def test_a_resend_is_refused_when_the_approval_route_changed_after_the_first_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    # レビューで承認を受ける設定で始めた後に、承認の受け方が変わったら、古いレビューの承認で送り直さない
+    review = section("web-develop")
+    review["approval"]["via"] = "review"
+    lander = land.Lander(FakeHub(pulls={7: pull(head=H1)}), Strategy(review), 60.0)
+    _gauged(monkeypatch, Strategy(section("web-develop")), "c1")
+    got = lander._resend_refusal(lander.hub, pull(head=H1), False)
+    assert got is not None and got.kind == "refused" and "設定" in got.detail
+
+
+def test_a_resend_check_does_not_post_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CD の判定で送り直す前の照らし合わせは、承認が前と同じなら commit status を付け直さない（書き込みを増やさない）
+    s = strategy("web-develop")
+    lander = land.Lander(FakeHub(pulls={7: pull(head=H1)}), s, 60.0, config_oid="c1")
+    _gauged(monkeypatch, s, "c1")
+    monkeypatch.setattr(trail, "post_status", lambda *a, **k: pytest.fail("commit status を付けた"))
+    assert lander._resend_refusal(lander.hub, pull(head=H1), False) is None

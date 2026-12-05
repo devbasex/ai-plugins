@@ -379,6 +379,36 @@ def test_a_send_is_not_repeated_after_the_approval_was_withdrawn(monkeypatch) ->
         sent.append(1)
         raise GitHubError("502", status=502)
 
+    checked: list[int] = []
+
+    def recheck(reader) -> MergeOutcome:
+        checked.append(len(sent))  # 書き込みの順番を取った後（送る直前の照らし合わせの中）に照らす
+        return withdrawn
+
     with pytest.raises(github_merge.NotSent) as raised:
-        github_queue.send_guarded(hub, 7, "develop", HEAD, github_queue.rechecked(send, lambda: withdrawn), lambda: None)
-    assert raised.value.outcome is withdrawn and len(sent) == 1
+        github_queue.send_guarded(hub, 7, "develop", HEAD, send, lambda: None, recheck)
+    assert raised.value.outcome is withdrawn and len(sent) == 1 and checked == [1]
+
+
+def test_a_failed_recheck_read_releases_the_send_order_and_retries(monkeypatch) -> None:
+    """送り直す前の照らし合わせの読み取りが 5xx なら、順番を放してから照らし直し、承認が続いていれば送り直す。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([_open_pull(), _open_pull(), _open_pull()])
+    sent: list[int] = []
+    reads: list[int] = []
+
+    def send(once) -> str:
+        once.send()
+        sent.append(1)
+        if len(sent) == 1:
+            raise GitHubError("502", status=502)
+        return "done"
+
+    def recheck(reader) -> None:
+        reads.append(1)
+        if len(reads) == 1:
+            raise GitHubError("503", status=503)
+        return None
+
+    assert github_queue.send_guarded(hub, 7, "develop", HEAD, send, lambda: None, recheck) == "done"
+    assert len(sent) == 2 and len(reads) == 2
