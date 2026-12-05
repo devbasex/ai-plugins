@@ -450,7 +450,7 @@ def _unit_ops(
     def start(unit: Unit) -> units_flow.Started:
         return _start_unit(ctx, unit, branches[units_flow.key_of(unit)], ports, watching.read)
 
-    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, units_wait.poll_seconds())
+    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, units_wait.poll_seconds(), requests.halt)
 
 
 def _to_take_in(

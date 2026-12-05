@@ -227,12 +227,10 @@ def local_head(head_ref: str, repo: Optional[git.Git] = None) -> Optional[str]:
 class HeadReader:
     """PR の HEAD のコミットの必須のチェックを読む `Watch.reader`。
 
-    `local`（作業場所の HEAD）を渡すと、PR の HEAD がそれに追いつくまでは PR を読み直し、結論の出ていない読み取り
-    （待っているものは `BEHIND`）を返す。push の直後は GitHub の PR がまだ前のコミットを指し、そのまま読むと前の
-    コミットの結果を返すため。待ちの間隔と予算は `Watch` が持つ。読んだ PR は `pull` に残る（結果 JSON が使う）。
+    `local`（作業場所の HEAD）を渡すと、PR の HEAD が追いつくまで PR を読み直し、結論の出ていない読み取り（`BEHIND`）を返す
+    （push の直後は PR がまだ前のコミットを指す）。追いついた後は `pull` の HEAD を読む。読んだ PR は `pull` に残る。
 
-    `pinned`（`--head` と一致を確かめた PR の HEAD の完全な SHA）を渡すと、`local` を使わず、そのコミットのチェックだけを読む。
-    作業場所の未送信のコミットを待ったり、待つ間に PR が動いた先のコミットの結果を読んだりしないため（#3702）。
+    `pinned`（`--head` と一致を確かめた完全な SHA）を渡すと、`local` を使わず、そのコミットのチェックだけを読む（#3702）。
     """
 
     hub: GitHub
@@ -245,10 +243,12 @@ class HeadReader:
     def __call__(self) -> Reading:
         if self.pinned is not None:
             return read(self.hub.check_runs(self.pinned), self.required, self.tests)
-        if self.local is not None and self.pull.head_sha != self.local:
-            self.pull = self.hub.pull(self.pull.number)
+        if self.local is not None:
             if self.pull.head_sha != self.local:
-                return Reading([], [], [BEHIND.format(sha=self.local[:12])], [], [], [], False)
+                self.pull = self.hub.pull(self.pull.number)
+                if self.pull.head_sha != self.local:
+                    return Reading([], [], [BEHIND.format(sha=self.local[:12])], [], [], [], False)
+            self.local = None  # 追いついた後は、PR の HEAD（見張りが移した新しい HEAD を含む）のチェックを読む
         return read(self.hub.check_runs(self.pull.head_sha), self.required, self.tests)
 
 

@@ -69,7 +69,6 @@ from ndf.progress.folding import (
     step_location,
     step_progress,
 )
-from ndf.progress.issue_values import UNITS_DIR
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
 from ndf.progress.run_failed import APPROVAL_STALE, failed_gaps, failed_routes, stale_routes
 from ndf.progress.run_approval import approved_seen, consume_answer, prior_approval, standing_approval
@@ -679,8 +678,7 @@ def wait(
     deadline = clock() + window.seconds
     # 工程を打ち直す前の作業で止まった単位を数えないように、既定はステートマシンの最後の事象より後の止まりだけを読む
     after = window.after if window.after is not None else read(st, machine_id).events[-1].at.timestamp()
-    root = units_wait.root_follower(st, machine_id, lambda: _units_root(st, read(st, machine_id)), window.seconds)
-    units = units_wait.UnitsWatch(root, after)
+    units = units_wait.UnitsWatch(lambda: units_wait.current_root(work_root(st.root, machine_id)), after)
     while is_live(st, machine_id):
         back = units.poll()
         if back:
@@ -694,12 +692,6 @@ def wait(
     m = decide(v)
     held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
     return run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m, st)
-
-
-def _units_root(st: store.Store, v: View) -> Optional[Path]:
-    """動いている工程のステップの単位の根。今の世代の保存先だけを読み、前の工程・世代の単位は読まない（#5230）。"""
-    m = decide(v)
-    return step_dir(st, v, m.stage, m.step) / UNITS_DIR if m.stage is not None and m.step is not None else None
 
 
 # --- answer --------------------------------------------------------------------------------
@@ -861,6 +853,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     waited = prog.waiting is not None and prog.waiting["step"] == step.id
     ans = prog.answer_value() if waited else None
     work_dir = step_dir(d.st, v, s, step)
+    units_wait.mark_current(work_root(d.st.root, v.machine_id), work_dir)  # `wait`・`resume` が今のステップの単位を読む目印
     if step.kind == stages.READING_KIND:
         work_dir.mkdir(parents=True, exist_ok=True)
         run = reading_run(v, s, step, run, work_dir)
@@ -930,7 +923,7 @@ def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, A
 
 
 def _cmd_resume(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    target = units_wait.Target(a.machine_id, _units_root(st, read(st, a.machine_id)), is_live(st, a.machine_id))
+    target = units_wait.Target(a.machine_id, units_wait.current_root(work_root(st.root, a.machine_id)), is_live(st, a.machine_id))
     return units_wait.request_resume(target, a.unit, a.stopped_at, a.after)
 
 

@@ -215,7 +215,7 @@ class Ops(NamedTuple):
     """単位 1 つの操作。`start` は単位を始め、`failed` は単位の例外を停止にする（分けられない例外は上げ直す）。`limited` は
     `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。
     `resumed` は渡した止まった単位のキーのうち再開を頼まれたものを返し（リクエストは消える）、`resume_poll` はそのリクエストを読む間隔の秒
-    （None なら読まない）。"""
+    （None なら読まない）。`on_halt` は、新しい単位を始めなくなって再開のリクエストを読まなくなったときに呼ぶ（`resume` が受けずに断る）。"""
 
     start: Callable[[Unit], Started]
     failed: Callable[[Unit, Exception], UnitsStopped]
@@ -223,6 +223,7 @@ class Ops(NamedTuple):
     watching: units_queue.Watching = units_queue.Watching()
     resumed: Callable[[Collection[str]], Collection[str]] = lambda keys: ()
     resume_poll: Optional[float] = None
+    on_halt: Callable[[], None] = lambda: None
 
 
 class Workers(NamedTuple):
@@ -351,6 +352,8 @@ class _Flow:
     def resume(self, executor: Any, limit: int) -> None:
         """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。
         新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
+        if self.ops.resume_poll is not None and self.halted():
+            self.ops.on_halt()
         keys = self._resumable() if self.ops.resume_poll is not None and not self.halted() else []
         for key in self.ops.resumed(keys) if keys else ():
             del self.failures[key]

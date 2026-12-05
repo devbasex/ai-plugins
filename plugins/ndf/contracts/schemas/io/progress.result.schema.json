@@ -448,6 +448,10 @@
             "$ref": "../../schemas/result.schema.json#/$defs/cause",
             "description": "単位のプランの停止理由（wait。conductor へ戻した単位だけ）"
           },
+          "new_stop": {
+            "type": "boolean",
+            "description": "この wait が新たに見つけた止まりか（wait。conductor へ戻した単位だけ。前の wait が返した止まりは false）"
+          },
           "next": {
             "$ref": "../../schemas/result.schema.json#/$defs/command",
             "description": "止まった単位の再開を動いている工程へ渡すコマンド（ndf progress resume。wait。conductor へ戻した単位だけ）。工程は空いた並列のスロットで、単位の起動の経路から止まったステップの続きを流す"

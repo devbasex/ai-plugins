@@ -155,6 +155,19 @@ def test_a_pinned_head_moved_while_mergeable_is_computed_stops_at_once(serve, ca
     assert _pull_reads(paths) == 2
 
 
+def test_an_unpinned_wait_moves_to_the_new_head_found_by_the_stall(serve, monkeypatch, capsys, last_result) -> None:
+    # 作業場所の HEAD に追いついた後に、見張りの読み直しで PR が新しい HEAD へ動いたと分かった。新しい HEAD のチェックを読み、
+    # 古い HEAD を待つための PR の読み直しを続けない
+    monkeypatch.setattr(ci_cli, "local_head", lambda _ref: HEAD)
+    paths = serve(
+        lambda n: {**pull_json(HEAD if n < 2 else MOVED), "mergeable": None if n < 2 else True}, lambda n: [] if n < 2 else [run("pytest")]
+    )
+    assert ci_cli.main(_argv(CAP * 10)) == 0
+    assert last_result(capsys.readouterr().out)["status"] == "ok"
+    assert _pull_reads(paths) == 2
+    assert [p for p in paths if p.endswith("/check-runs")][-1].split("/")[-2] == MOVED
+
+
 def test_a_pr_closed_without_merging_while_waiting_is_a_precondition(serve, capsys, last_result) -> None:
     serve(lambda n: {**pull_json(HEAD), "mergeable": True, "state": "open" if n < 2 else "closed"})
     assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("precondition")

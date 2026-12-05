@@ -36,10 +36,14 @@ from ndf.core.plan import records as plan_records
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import steps as plan_steps
 from ndf.core.plan.transition_decide import USAGE_LIMIT
-from ndf.progress import plan_runs, store, units_flow
+from ndf.progress import issue_values, plan_runs, units_flow
 
 # 単位の保存先の、止まった単位の再開のリクエスト（`ndf progress resume` が書き、動いている工程の `units_flow.flow` が消費する）
 RESUME_FILE = "resume.json"
+# 単位の根の、工程が再開のリクエストを読まなくなった目印（利用上限か作業場所への反映の停止。工程の起動ごとに消す）
+HALT_FILE = "resume-halted"
+# 作業の保存先の、今のステップの保存先を指す目印（`mark_current`）
+CURRENT_FILE = "units-current"
 # `ndf progress` の名前（`run_failed.TOOL` と同じ求め方。run_failed を読むと読み込みが循環する）
 TOOL = __package__.rpartition(".")[2]
 
@@ -219,40 +223,43 @@ def unit_resume_command(machine_id: str, unit: UnitNow, after: Optional[float]) 
     return result.command(TOOL, "resume", machine_id, "--unit", unit.branch, "--stopped-at", repr(unit.since), *_after_args(after))
 
 
-def unit_rows(units: Sequence[UnitNow], machine_id: str, after: Optional[float]) -> list[dict[str, Any]]:
-    """単位の、結果 JSON の項目。conductor へ戻した単位は、再開のコマンド（`next`）を持つ。"""
+def unit_rows(units: Sequence[UnitNow], machine_id: str, after: Optional[float], new: Collection[str] = ()) -> list[dict[str, Any]]:
+    """単位の、結果 JSON の項目。conductor へ戻した単位は、再開のコマンド（`next`）を持つ。`new` の単位（この `wait` が新たに
+    見つけた止まり）は `new_stop: true` を持つ。"""
     at = wall()
-    return [{**u.item(at), "next": unit_resume_command(machine_id, u, after)} if u.state == "stopped" else u.item(at) for u in units]
+    rows = []
+    for u in units:
+        row = u.item(at)
+        if u.state == "stopped":
+            row["new_stop"] = u.branch in new
+            row["next"] = unit_resume_command(machine_id, u, after)
+        rows.append(row)
+    return rows
 
 
-def root_follower(st: store.Store, machine_id: str, resolve: Callable[[], Optional[Path]], seconds: float) -> Callable[[], Optional[Path]]:
-    """待ちの読み取りごとに単位の根を返す関数。ステートマシン `machine_id` の最後の事象の番号が変わったときだけ `resolve()` で
-    決め直す（待つ間に工程・ステップ・世代が変われば根も変わる。変わらない回は事象を読まない）。
+def mark_current(work_root: Path, step_dir: Path) -> None:
+    """工程を流す作業がステップを始めるときに、そのステップの保存先 `step_dir` を、作業の保存先 `work_root` の目印に書く。
+    `wait` と `resume` は DB を読まずに、この目印から今のステップの単位の根を決める。"""
+    path = work_root / CURRENT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{CURRENT_FILE}.{os.getpid()}.tmp")
+    tmp.write_text(step_dir.relative_to(work_root).as_posix() + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
-    番号は書き込みの排他を取らない読み取り（`store.read_within`）で読み、工程の事象の追記と取り合わない。読み取りは待ちの残り
-    （`seconds` 秒の待ちの終わり。最低でも読み取りの間隔）で区切り、届いたら前に決めた根をそのまま使う。`wait` の時計はテストが
-    差し替えるので、締め切りは本物の単調な時計で数える。"""
-    held: list[Any] = [None, None]
-    stop_at = time.monotonic() + seconds
 
-    def root() -> Optional[Path]:
-        deadline = max(stop_at, time.monotonic() + poll_seconds())
-        try:
-            now = store.read_within(st, lambda conn: store.last_seq(conn, machine_id), deadline)
-        except store.StoreBusy:  # 追記と重なって読めない回は、前に決めた根で単位を読む
-            return held[1]
-        if now != held[0]:
-            held[:] = [now, resolve()]
-        return held[1]
-
-    return root
+def current_root(work_root: Path) -> Optional[Path]:
+    """作業の保存先 `work_root` の目印（`mark_current`）が指す、今のステップの単位の根。ステップをまだ始めていなければ None。"""
+    try:
+        held = (work_root / CURRENT_FILE).read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: 目印が無ければ、ステップをまだ始めていない
+        return None
+    return work_root / held / issue_values.UNITS_DIR if held else None
 
 
 class UnitsWatch:
-    """`ndf progress wait` の 1 回の待ちの間の、単位の見張り。単位の根は読み取りごとに `root_of()` で決め直し、待つ間に工程か
-    ステップ（世代）が変われば、新しい根の読み手に替える（先の工程から待ち始めても、実装の工程の単位を読む）。根を決め直す
-    費用は `root_of` 側で絞る（`root_follower` は事象が増えたときだけ読み直す）。`after`（epoch 秒）より後に conductor へ
-    戻した単位だけを返す。"""
+    """`ndf progress wait` の 1 回の待ちの間の、単位の見張り。単位の根は読み取りごとに `root_of()`（`current_root`。ファイルを
+    1 つ読むだけで DB は読まない）で決め直し、待つ間に工程かステップ（世代）が変われば、新しい根の読み手に替える（先の工程から
+    待ち始めても、実装の工程の単位を読む）。`after`（epoch 秒）より後に conductor へ戻した単位だけを返す。"""
 
     def __init__(self, root_of: Callable[[], Optional[Path]], after: float) -> None:
         self._root_of, self.after = root_of, after
@@ -293,7 +300,7 @@ def returned_report(machine_id: str, units: Sequence[UnitNow], back: Sequence[Un
     if kind == "incomplete":
         # 欠けの停止は欠けを持つ（結果のコントラクト）。単位の結果の欠けを運び、無ければ止まったステップを欠けにする
         extra["gaps"] = first.now.gaps if first.now.gaps else [{"kind": "step", "name": first.now.step, "reason": detail}]
-    items = unit_rows(units, machine_id, after)
+    items = unit_rows(units, machine_id, after, {u.branch for u in back})
     return result.stopped(
         TOOL, kind, detail, items=items, metrics={"machine_id": machine_id}, next=wait_command(machine_id, after), **extra
     )
@@ -346,9 +353,18 @@ class Requests:
         return found
 
     def clear(self) -> None:
-        """前の起動の後に残ったリクエストを消す（工程の起動は止まった単位をすべて始めるので、リクエストは要らない）。"""
+        """前の起動の後に残ったリクエストと、再開を読まなくなった目印を消す（工程の起動は止まった単位をすべて始めるので、
+        リクエストは要らない。目印は、この起動が利用上限などで単位を始めなくなったときに書き直す）。"""
         for key in self.branches:
             (self._dir(key) / RESUME_FILE).unlink(missing_ok=True)
+        (self.units_root / HALT_FILE).unlink(missing_ok=True)
+
+    def halt(self) -> None:
+        """この起動が単位を始め直さなくなった目印を書く（`resume` が受けずに理由を返す。`units_flow.Ops.on_halt`）。"""
+        path = self.units_root / HALT_FILE
+        if not path.exists():
+            self.units_root.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{wall()!r}\n", encoding="utf-8")
 
 
 def _requested_stop(path: Path) -> Optional[float]:
@@ -368,24 +384,18 @@ class Target(NamedTuple):
     live: bool
 
 
-def _at_usage_limit(unit: UnitNow) -> bool:
-    return unit.state == "stopped" and unit.now.cause is not None and unit.now.cause.get("kind") == USAGE_LIMIT
-
-
-def _resume_refused(branch: str, units: Sequence[UnitNow], stopped_at: float) -> Optional[str]:
-    """工程の単位の今 `units` から、単位 `branch` の、止まりの時刻 `stopped_at` の再開を渡せない理由（渡せれば None）。"""
-    now = next((u for u in units if u.branch == branch), None)
+def _resume_refused(branch: str, now: Optional[UnitNow], stopped_at: float, halted: bool) -> Optional[str]:
+    """単位 `branch` の今 `now` に、止まりの時刻 `stopped_at` の再開を渡せない理由（渡せれば None）。`halted` は、動いている工程が
+    再開のリクエストを読まなくなった目印（`HALT_FILE`）があるか。"""
     if now is None:
         return f"単位 {branch} は、動いている工程のステップの単位に無い"
     if now.state != "stopped":
         return f"単位 {branch} は conductor へ戻して止まっていない（今の状態 {now.state}）"
     if now.since != stopped_at:
         return f"単位 {branch} の今の止まりは、再開を頼んだ止まり（時刻 {stopped_at!r}）と違う（前の再開の後に、また止まった）"
-    # 利用上限はすべての単位に効く。どれかの単位が利用上限で止まると、工程はこの実行の間は再開のリクエストを読まない
-    # （`units_flow._Flow.halted`）。工程が止まった後に流し直すと、止まった単位は止まったステップから続く
-    limited = [u.branch for u in units if _at_usage_limit(u)]
-    if limited:
-        return f"単位 {'、'.join(limited)} が利用上限で止まっていて、工程はこの実行の間は単位を始め直さない（工程が止まった後に流し直す）"
+    if halted or (now.now.cause is not None and now.now.cause.get("kind") == USAGE_LIMIT):
+        # 利用上限はすべての単位に効く。工程はこの実行の間は単位を始め直さない（`units_flow._Flow.halted`）
+        return "動いている工程は、利用上限か作業場所への反映の停止で、この実行の間は単位を始め直さない（工程が止まった後に流し直す）"
     return None
 
 
@@ -397,11 +407,11 @@ def request_resume(target: Target, branch: str, stopped_at: float, after: Option
         detail = f"ステートマシン {mid} の工程を流す作業が動いていない。工程を打ち直すと、止まった単位は止まったステップから続く"
         return result.stopped(TOOL, "precondition", detail, next=result.command(TOOL, "next", mid))
     unit_dir = target.root / branch
-    units = UnitsReader(target.root)()
-    refused = _resume_refused(branch, units, stopped_at)
+    now = UnitsReader(target.root).unit(unit_dir) if unit_dir in unit_dirs(target.root) else None
+    refused = _resume_refused(branch, now, stopped_at, (target.root / HALT_FILE).exists())
     if refused is not None:
         return result.stopped(TOOL, "precondition", refused, next=wait_command(mid, after))
-    now = next(u for u in units if u.branch == branch)
+    assert now is not None
     units_flow.write_round_record(unit_dir, RESUME_FILE, json.dumps({"at": wall(), "stopped_at": stopped_at}) + "\n")
     summary = f"単位 {branch} の再開を工程へ渡した。工程は空いた並列のスロットで、止まったステップ {now.now.step} から続ける"
     return result.result(TOOL, result.OK, summary, items=[now.item(wall())], metrics={"machine_id": mid}, next=wait_command(mid, after))

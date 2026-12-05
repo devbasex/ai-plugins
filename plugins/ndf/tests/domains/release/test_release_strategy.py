@@ -569,7 +569,8 @@ def test_cd_merge_stops_with_no_checks_when_no_check_is_registered(monkeypatch) 
 
 
 def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_registered(monkeypatch) -> None:
-    """CD の待ちの間に、承認した PR の HEAD が動けば、動いた後の PR の衝突やチェックの未登録でなく、承認の取り直しを返す。"""
+    """CD の待ちの間に、ベースブランチへ戻す PR の HEAD が動けば、動いた後の PR の衝突やチェックの未登録でなく断りを返す。
+    本番へのマージは済んでいるので、承認の取り直しでなく、打ち直して戻す PR で続ける手順を返す。"""
     now = [0.0]
 
     def sleep(seconds: float) -> None:
@@ -581,4 +582,13 @@ def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_register
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
     lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=lambda base: 30.0)
     done = lander._blocker(pull(head=H1, base="develop"), 3600.0)
-    assert done is not None and done.kind == "refused" and land.REAPPROVE in done.detail
+    assert done is not None and done.kind == "refused" and land.REAPPROVE not in done.detail and "打ち直す" in done.detail
+
+
+def test_a_sync_pr_moved_to_another_branch_is_not_merged_again() -> None:
+    """戻す PR が設定した戻し先と別のブランチを指すようになったら、HEAD が動いていても戻し先のための方式でマージし直さない。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    refused = land.Landed(False, "refused", "戻す PR が動いた")
+    assert lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False) is refused
+    assert hub.merged == []

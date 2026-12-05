@@ -2,7 +2,7 @@
 
 単位のどれかが conductor へ戻したら、ほかの単位が動いていても待たずに返す。返す `next` は、返した止まりより後の止まりだけを
 返す `wait` で、止まった単位の項目は工程へ再開を渡す `ndf progress resume` を持つ。上限で返るときも単位ごとの最新のステップと経過の秒を載せる。読む単位の根は動いている工程のステップの保存先で、
-テストはその決め方（`run._units_root`）を差し替える。単位の回の記録（`run.json`・結果のバックアップ・`progress.jsonl`・`steps/<ステップ>.pid.json`・`pr-number`）は
+テストは工程がステップを始めるときに書く目印（`units_wait.mark_current`）を同じ形で書く。単位の回の記録（`run.json`・結果のバックアップ・`progress.jsonl`・`steps/<ステップ>.pid.json`・`pr-number`）は
 プランの実行が書く形をそのまま置き、作業が動いていることは排他を持って表す。時計は差し替え、本物の時間を待たない。
 """
 
@@ -80,7 +80,7 @@ def _running(path: Path, step: str, started: float) -> None:
 def _wait(monkeypatch, wall: float, st, tid: str, *args, **kwargs) -> dict:
     """時刻 `wall`（epoch 秒）で `run.wait` を打つ。単位の根は `_root` にする。"""
     monkeypatch.setattr(units_wait, "wall", lambda: wall)
-    monkeypatch.setattr(run, "_units_root", lambda _st, _v: _root(st, tid))
+    units_wait.mark_current(run.work_root(st.root, tid), _root(st, tid).parent)
     return run.wait(st, tid, *args, **kwargs)
 
 
@@ -122,6 +122,7 @@ def test_a_unit_that_returned_to_the_conductor_ends_the_wait_while_others_run(re
         "step": "resolved",
         "elapsed": 30.0,
         "cause": {"kind": "incomplete", "detail": "ステップ resolved が incomplete で止まった"},
+        "new_stop": True,
         "next": result.command(
             run.TOOL, "resume", tid, "--unit", STOPPED_UNIT, "--stopped-at", repr(_stopped_at(path)), "--after", repr(_stopped_at(path))
         ),
@@ -243,7 +244,7 @@ def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
 
 def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT, stopped_at: float = 0.0) -> dict:
     monkeypatch.setattr(units_wait, "wall", lambda: 0.0)
-    monkeypatch.setattr(run, "_units_root", lambda _st, _v: _root(st, tid))
+    units_wait.mark_current(run.work_root(st.root, tid), _root(st, tid).parent)
     argv = ["resume", tid, "--unit", branch, "--stopped-at", repr(stopped_at), "--after", "5"]
     return run.COMMANDS["resume"](run.parser().parse_args(argv), Path("."), st)
 
@@ -276,18 +277,43 @@ def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, mo
     assert not (path.parent / units_wait.RESUME_FILE).exists()
 
 
-def test_resume_is_refused_while_another_unit_is_at_the_usage_limit(repo, st, capsys, monkeypatch):
-    # 別の単位が利用上限で止まると、工程はこの実行の間は再開のリクエストを読まない。受けずに理由と次の wait を返す
+def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, capsys, monkeypatch):
+    # 動いている工程が利用上限などで単位を始め直さなくなった（目印がある）間は、受けずに理由と次の wait を返す
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    units_wait.Requests(_root(st, tid), {}).halt()
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
+    assert got["cause"]["kind"] == "precondition" and "利用上限" in got["cause"]["detail"]
+    assert got["next"] == _wait_after(tid, 5)
+    assert not (path.parent / units_wait.RESUME_FILE).exists()
+
+
+def test_a_usage_limit_stop_left_from_an_earlier_run_does_not_refuse_resume(repo, st, capsys, monkeypatch):
+    # 前の実行で利用上限で止まった単位の記録が残っていても、今の工程が目印を書いていなければ、別の単位の再開を受ける
     tid = _new(capsys)
     epoch = _after_last_event(st, tid, 60)
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", epoch)
-    _stopped(_round(st, tid, RUNNING_UNIT, "k-limit"), "k-limit", "impl", "usage_limit", epoch + 1)
+    _stopped(_round(st, tid, RUNNING_UNIT, "k-limit"), "k-limit", "impl", "usage_limit", epoch - 120)
+    units_wait.Requests(_root(st, tid), {"a": STOPPED_UNIT, "b": RUNNING_UNIT}).clear()  # 工程の起動が前の目印を消す
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
-    assert got["cause"]["kind"] == "precondition" and RUNNING_UNIT in got["cause"]["detail"]
-    assert got["next"] == _wait_after(tid, 5)
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert got["status"] == "ok"
+
+
+def test_only_the_stops_found_by_this_wait_are_marked_new(repo, st, capsys, monkeypatch):
+    # 前の wait が返した止まりも単位の今として載るが、新たに見つけた止まりだけが new_stop を持つ
+    tid = _new(capsys)
+    epoch = _after_last_event(st, tid, 60)
+    old = _round(st, tid, RUNNING_UNIT, "k-old")
+    _stopped(old, "k-old", "ci", "incomplete", epoch)
+    _stopped(_round(st, tid, STOPPED_UNIT, "k-new"), "k-new", "resolved", "incomplete", epoch + 30)
+    with store.run_lock(st, tid):
+        got = _wait(monkeypatch, epoch + 40, st, tid, units_wait.WaitFor(0, _stopped_at(old)))
+    assert [(u["branch"], u["new_stop"]) for u in got["items"]] == [(RUNNING_UNIT, False), (STOPPED_UNIT, True)]
+    result.emit(got)
 
 
 def test_the_after_of_the_next_wait_keeps_the_stop_time_exactly(repo, st, capsys, monkeypatch):

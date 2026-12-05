@@ -42,10 +42,11 @@ from ndf import ci_queue, cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish as publish_mod
-from ndf.adapters import github_merge
+from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
@@ -242,11 +243,11 @@ def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str], floa
     try:
         project = json.loads(text) if text is not None else None
     except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
-        return None, [], land.no_checks_in(text)
+        return None, [], ci.no_checks_from(None)
     commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
     checks = json_pointer.value_of(project, "/ci/required_checks")
     required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
-    return (commit if isinstance(commit, str) and commit else None), required, land.no_checks_in(text)
+    return (commit if isinstance(commit, str) and commit else None), required, ci.no_checks_from(project)
 
 
 def merge_command(repo: str, pr: int, approved: Approved) -> dict:
@@ -438,7 +439,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         hub,
         strategy,
         args.budget,
-        no_checks=land.no_checks_of(hub, pull.base_ref, pair.base.text),
+        no_checks=ci.no_checks_of(pull.base_ref, json.loads(pair.base.text), lambda b: hub.branch_file(b, PROJECT_FILE).text),
         config_oid=str(pair.base.oid),
         approval=approval,
         output=written,

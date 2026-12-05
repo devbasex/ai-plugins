@@ -299,28 +299,6 @@ class Gauged(NamedTuple):
     pair: release_config.ConfigPair
 
 
-def no_checks_in(text: Optional[str]) -> float:
-    """マージ先の設定の本文 `text` の `ci.no_checks_seconds`（無い・読めなければ上限の設定 `ci.no-checks` の既定値）。"""
-    try:
-        project = json.loads(text) if text is not None else None
-    except ValueError:  # 壊れた設定は値が無いとして扱う（設定の検査は別の段階が止める）
-        project = None
-    return ci.no_checks_limit_of(json_pointer.value_of(project, f"/ci/{ci.NO_CHECKS_KEY}"))
-
-
-def no_checks_of(hub: GitHub, branch: str, text: Optional[str]) -> Callable[[str], float]:
-    """マージ先のブランチ → 上限の秒（`Lander.no_checks`）。判定で読んだ `branch` の本文 `text` から始め、ほかのブランチ宛ての PR
-    （本番の変更をベースブランチへ戻す PR）を待つときだけ、そのブランチの設定を 1 回読む。"""
-    held = {branch: no_checks_in(text)}
-
-    def of(base: str) -> float:
-        if base not in held:
-            held[base] = no_checks_in(hub.branch_file(base, PROJECT_FILE).text)
-        return held[base]
-
-    return of
-
-
 def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
     """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
     pair = release_config.read_pair_of(hub, pull)
@@ -481,7 +459,8 @@ class Lander:
         stall: Optional[ci.NoChecks] = None
         if self.no_checks is not None:
             # チェックが 1 つも登録されない PR を予算の終わりまで待たない（`ndf ci watch` と同じ見張り。上限は PR のマージ先の設定。#5230）
-            stall = ci.NoChecks(self.hub, pull, self.no_checks(pull.base_ref), watch.clock)
+            limit_of = self.no_checks
+            stall = ci.NoChecks(self.hub, pull, 0.0, watch.clock, limit_of=lambda: limit_of(pull.base_ref))
             ci.stop_when_unlisted(watch, stall)
         watched = watch.run()
         if stall is not None and stall.kind is not None:
@@ -495,6 +474,9 @@ class Lander:
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
             moved = f"{now.head_sha[:12]}（{now.base_ref}）"
             detail = f"#{pull.number} の HEAD かマージ先が、チェックを待つ間に {pull.head_sha[:12]}（{pull.base_ref}）から {moved} へ動いた"
+            if pull.base_ref != self.production:
+                # 本番へのマージを終えた後の、ベースブランチへ戻す PR。承認は要らない。打ち直すと設定した戻し先への PR で続ける
+                return Landed(False, "refused", f"{detail}。同じリリースの PR で merge を打ち直すと、{self.base} へ戻す PR で続ける")
             return Landed(False, "refused", f"{detail}。{REAPPROVE}")
         if now.state != "open" and not now.merged:
             return Landed(False, "refused", f"#{pull.number} はチェックを待つ間にマージされないまま閉じた")
@@ -860,7 +842,8 @@ class Lander:
         now = self.hub.pull(sent.number)
         if now.merged:
             return Landed(True, None, f"#{sent.number} は既にマージ済み")
-        if now.head_sha == sent.head_sha:
+        if now.head_sha == sent.head_sha or now.base_ref != self.base:
+            # マージ先が設定した戻し先から動いた PR は、戻し先のための方式でマージし直さない
             return refused
         again = self._merge(now, deadline, method, queue_only=queued)
         if not again.merged and again.kind != MERGE_QUEUE_PENDING and self.hub.pull(sent.number).merged:

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -733,6 +734,30 @@ def no_checks_setting(value: object) -> Optional[float]:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
 
 
+def no_checks_from(project: object) -> float:
+    """マージ先の設定（読んだ JSON）の `ci.no_checks_seconds`（無ければ上限の設定 `ci.no-checks` の既定値）。"""
+    section = project.get("ci") if isinstance(project, dict) else None
+    return no_checks_limit_of(section.get(NO_CHECKS_KEY) if isinstance(section, dict) else None)
+
+
+def no_checks_of(branch: str, project: object, read: Callable[[str], Optional[str]]) -> Callable[[str], float]:
+    """マージ先のブランチ → 上限の秒（`Lander.no_checks`）。判定で読んだ `branch` の設定 `project` から始め、ほかのブランチ宛ての
+    PR（本番の変更をベースブランチへ戻す PR）の上限を使うときだけ、`read`（ブランチ → 設定の本文）でそのブランチの設定を 1 回読む。
+    読めなければ既定値で待つ（本番へのマージの結果を、戻す PR の設定の読み取りの失敗で失わない）。"""
+    held = {branch: no_checks_from(project)}
+
+    def of(base: str) -> float:
+        if base not in held:
+            try:
+                text = read(base)
+                held[base] = no_checks_from(json.loads(text) if text is not None else None)
+            except (GitHubError, ValueError):  # 読めない・壊れた設定は値が無いとして既定値で待つ
+                held[base] = no_checks_from(None)
+        return held[base]
+
+    return of
+
+
 # `NoChecks` が、読み直した PR がチェックを読んでいる対象から動いたと分かって止めたときの種類（マージが対象の動きで断られたときと
 # 同じ語。結果には出さず、呼び手が照らし直す）
 MOVED = TARGET_MOVED
@@ -776,6 +801,8 @@ class NoChecks:
     follow: Optional[Callable[[], Pull]] = None
     retarget: Optional[Callable[[Pull], bool]] = None
     target: Optional[Pull] = None
+    # 上限を初めて使うとき（一覧が空だと分かったとき）に読む関数。あれば `limit` の代わりに使う（設定を読む呼び出しを後回しにする）
+    limit_of: Optional[Callable[[], float]] = None
 
     def __post_init__(self) -> None:
         self.target = self.target if self.target is not None else self.pull
@@ -789,6 +816,8 @@ class NoChecks:
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
             return False
+        if self.limit_of is not None:
+            self.limit, self.limit_of = self.limit_of(), None
         now = self.clock()
         self.since = now if self.since is None else self.since
         overdue = now - self.since >= self.limit

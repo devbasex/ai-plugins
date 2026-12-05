@@ -151,7 +151,7 @@ class Fake(FakePool):
 
         return units_flow.Started(None if unit.name in self.merge_only else call, land)
 
-    def flow(self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None) -> units_flow.Flowed:
+    def flow(self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None, on_halt=None) -> units_flow.Flowed:
         def failed(unit, exc):
             self.log.append(("fail", unit.name))
             if isinstance(exc, UnitsStopped):
@@ -161,7 +161,7 @@ class Fake(FakePool):
         order = units_flow.Order(self.units, frozenset(unit_key(3, m) for m in merged), chained=chained)
         ops = units_flow.Ops(self.start, failed, lambda got: got == "usage_limit")
         if resumed is not None:
-            ops = ops._replace(resumed=resumed, resume_poll=1.0)
+            ops = ops._replace(resumed=resumed, resume_poll=1.0, on_halt=on_halt or (lambda: None))
         return units_flow.flow(order, ops, limit, self.workers())
 
     def at(self, kind: str, name: str) -> int:
@@ -271,9 +271,12 @@ def test_a_resume_is_not_taken_after_a_usage_limit():
     fake = Fake([_unit("A"), _unit("B"), _unit("C")], ["A"], stops={"A": "usage_limit"})
     asked: list[list[str]] = []
 
-    got = fake.flow(limit=2, resumed=lambda keys: asked.append(list(keys)) or list(keys))
+    halted: list[bool] = []
+
+    got = fake.flow(limit=2, resumed=lambda keys: asked.append(list(keys)) or list(keys), on_halt=lambda: halted.append(True))
 
     assert asked == [] and fake.names("start") == ["A", "B"]
+    assert halted  # 再開のリクエストを読まなくなったことを目印にする（`ndf progress resume` が受けずに断る）
     assert [(u.name, e.kind) for u, e in got.failures] == [("A", "usage_limit")]
 
 
