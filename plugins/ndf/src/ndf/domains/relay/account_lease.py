@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from ndf.domains.relay import account_registry as reg
 
+
 def _who(pid: int) -> dict[str, Any]:
     return {"pid": pid, "start": reg.proc_start(pid)}
 
