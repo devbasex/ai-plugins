@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import signal
 import sys
 import termios
@@ -463,7 +464,7 @@ def test_5215_6_a_default_login_after_registered_accounts_does_not_send_the_prom
 def test_5215_6_a_default_login_after_registered_accounts_discards_the_typeahead(tmp_path, monkeypatch, names, discarded):
     register(tmp_path, *names)
     calls: list[int] = []
-    monkeypatch.setattr(wrapper.Wrapper, "_discard_typed", lambda self: calls.append(1))
+    monkeypatch.setattr(wrapper.Wrapper, "_discard_typed", lambda self: calls.append(1) or True)
     ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=failed("429")), prompt="")
     assert _envs(spawn) == [None] and len(calls) == discarded
 
@@ -499,11 +500,15 @@ def test_5215_a_typeahead_that_cannot_be_flushed_stops_before_the_notice_and_the
     assert [r["reason"] for r in rows_of(w, "typeahead")] == ["kept"]
 
 
-def test_5215_the_prompt_is_held_even_when_the_fetch_targets_vanish(tmp_path, monkeypatch):
+def test_5215_the_prompt_is_held_even_when_the_fetch_targets_vanish(tmp_path):
     # 送らない判定は取得を始める前の候補で決める。取得の間に最後の登録が消えて取得の結果が空でも、既定のログインへ送らない
-    register(tmp_path, "work1")
-    monkeypatch.setattr(wrapper.Wrapper, "_fresh_usage", lambda self, now, targets: {})
-    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {})
+    store = register(tmp_path, "work1")
+
+    def fresh(*a):  # 取得の間に、別の端末が最後の登録を消す
+        shutil.rmtree(store / "work1")
+        return {}
+
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], fresh, {})
     assert _envs(spawn) == [None] and spawn.calls[0][0][-1] != "最初の 1 行"
     assert shown.count(wrapper_launch.PROMPT_HELD) == 1
 

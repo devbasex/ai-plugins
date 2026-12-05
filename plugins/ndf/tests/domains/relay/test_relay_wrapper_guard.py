@@ -486,7 +486,7 @@ def test_r3_3_the_generations_come_with_the_usage_without_rescanning_the_registr
     base = time.time()
     w, put = _fetching(tmp_path, base - 1)
     w._inputs(base, False)
-    monkeypatch.setattr(w.reader, "generations", lambda: pytest.fail("登録簿を走査し直した"))
+    monkeypatch.setattr(account_choice, "loaded", lambda store: pytest.fail("登録簿を読み直した"))
     w._queue_fetch(base)
     assert put == [] and list(w.due_memo) == ["work1"]
 
