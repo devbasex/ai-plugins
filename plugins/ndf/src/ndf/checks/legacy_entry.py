@@ -34,9 +34,7 @@ def _check_settings(scope: Scope) -> dict[str, list[str]] | None:
         return None
     table = scope.contract(table_file(), "古いエントリポイントの表を読めない")
     found = table.get("check") if isinstance(table, dict) else None
-    if not isinstance(found, dict) or not all(
-        isinstance(found.get(k), list) and all(isinstance(v, str) for v in found[k]) for k in KEYS
-    ):
+    if not isinstance(found, dict) or not all(isinstance(found.get(k), list) and all(isinstance(v, str) for v in found[k]) for k in KEYS):
         raise CheckError(f"古いエントリポイントの表に検査の設定（check の {'・'.join(KEYS)}）が無い: {table_file()}")
     return {k: found[k] for k in KEYS}
 
