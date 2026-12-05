@@ -40,23 +40,30 @@ allowed-tools:
 `ndf` が入っていない環境で `ndf` を入れるところから、`claude` でラッパーの中の claude を起動するまでを、次の順に進める。
 `uninstall` は手順 1 の 3 点を示してから、`status` は示さずに、手順 2 のエントリポイントで `install` を `uninstall`・`status` に替えて打つ。撤去の打ち直しは手順 6 にある。
 
-1. **`install`・`uninstall` は、実行の前に次の 3 点を利用者へ示す。** 利用者が `/ndf:install-wrapper` を打ったことを同意とし、
-   確認の質問は挟まない
-   - **シェルの設定に行うこと:** `ndf.sh`（PATH を足す 4 行と `claude` 関数）を、devbase ではシェルの設定のディレクトリ
-     （`$DEVBASE_SHELLRC_DIR`）に、それ以外では `${XDG_CONFIG_HOME:-~/.config}/ndf/` に置き、bash なら `~/.bashrc` と
-     ログインシェルの起動ファイル、zsh なら `.zshrc` に読む 1 行を足す。fish などほかのシェルには何も足さず、PATH の
-     足し方を案内する。配った形のままの 10.x の `ndf-relay.sh` があれば消し、書き足したものは残す。以後、端末で打つ
-     `claude` は `ndf relay run` を通る。詳しくは下の「変えるもの」にある
+1. **`install`・`uninstall` は、実行の前に、選んだ操作が利用者のシェルの設定をどう変えるかを、次の 3 点で示す。**
+   利用者が `/ndf:install-wrapper` を打ったことを同意とし、確認の質問は挟まない
+   - **シェルの設定に行うこと:** 下の表から、選んだ操作と今の環境に当てはまる欄だけを示す。どちらの操作でも、利用者が
+     書き足した `ndf.sh` と、起動ファイルのほかの行は残す。また、配った形のままの 10.x の `ndf-relay.sh` があれば消し、
+     書き足したものは残す。詳しくは下の「変えるもの」にある
+
+     | 操作 | devbase（`$DEVBASE_SHELLRC_DIR` がある） | devbase 以外 |
+     | --- | --- | --- |
+     | 導入（`install`） | `ndf.sh`（PATH を足す 4 行と `claude` 関数）を、シェルの設定のディレクトリ（`$DEVBASE_SHELLRC_DIR`）に置く。起動ファイルは変えない | `ndf.sh` を `${XDG_CONFIG_HOME:-~/.config}/ndf/` に置き、bash なら `~/.bashrc` とログインシェルの起動ファイル、zsh なら `.zshrc` に、`ndf.sh` を読む 1 行を足す。fish などほかのシェルには何も置かず、PATH の足し方を案内する。以後、端末で打つ `claude` は `ndf relay run` を通る |
+     | 撤去（`uninstall`） | NDF が置いた `ndf.sh` をシェルの設定のディレクトリから外す | NDF が置いた `ndf.sh` と、起動ファイルに足した読み込みの 1 行を外す。以後、端末で打つ `claude` は本物の claude を直接起動する |
+
    - **先に見る・選ぶ方法:** `--dry-run` を付けると、変えるパス・操作・置く中身を先に見られる（シェルの設定などの
      利用者の環境は変えない。ただし、本体を動かす仮想環境が無ければ作り、PATH にもキャッシュにも `uv` が無ければ
      `uv` の公式インストーラを取得する。そのため、オフラインでは `uv` と依存がそろっている必要がある）。
      `--no-claude-function` を付けると `claude` 関数を置かずに入れ、前に置いた関数も消す（そのときの起動は `ndf relay run`）
-   - **戻せる範囲:** `ndf self uninstall` で `ndf.sh`・起動ファイルの 1 行・入れた `ndf` は消える。片付けで消した
-     10.x の `ndf-relay.sh`・`shellrc` と、以前の NDF が置いた起動ファイルは戻らない（下の「片付けで消したもの」）
+   - **戻せる範囲:** 導入で置いた `ndf.sh`・起動ファイルの 1 行・入れた `ndf` は `ndf self uninstall` で消え、撤去で
+     消したものは `ndf self install` で置き直せる。どちらの操作でも、片付けで消した 10.x の `ndf-relay.sh`・`shellrc` と、
+     以前の NDF が置いた起動ファイルは戻らない（下の「片付けで消したもの」）
 2. **エントリポイントは始める場所で 1 つだけ選ぶ**（2a と 2b を順に両方は打たない）。どちらも `uv tool install` は `ndf self install` の
    中で 1 回だけ走り、入れる保存先は `ndf self uninstall` が見る保存先と同じになる。サブコマンドは **1 回だけ** 実行し、
-   結果 JSON の `summary`（入れた `ndf` のパス）・`items`・`warnings` と終了コードをそのまま示す。利用者が選んだ
-   `--dry-run`・`--no-claude-function` を後ろに付ける
+   結果 JSON の `summary`・`items`・`warnings` と終了コードをそのまま示す。利用者が選んだ `--dry-run`・`--no-claude-function` を
+   後ろに付ける。**手順 3 へ進むのは、`--dry-run` を付けない `install` が終了コード 0 で終わったときだけである。** そのときの
+   `summary` には入れた `ndf` のパスが出る。`--dry-run` を付けた `install`（終了コード 0 でも何も入っていない）・`uninstall`・
+   `status`、および終了コードが 0 でないときは、結果を示して終える
    - **2a. Claude Code の中から始めるとき:** プラグインの `bin/ndf` が PATH にあるので、`ndf self <サブコマンド>` の 1 行で済む
 
      ```bash
@@ -73,15 +80,20 @@ allowed-tools:
      `ndf self install` を動かし、その導入の `cli/` をローカルのパスとして入れる。有効な導入が 1 つも無ければ、終了コード 3 と
      「導入済みの NDF のプラグインが見つからない」の 1 行で止まる
 
+     プラグインのディレクトリの絶対パスは、変数 `plugin_dir` に入れてから打つ。導入先のパスに空白があっても 1 つの
+     引数として渡るように、ランチャーのパスはどの例でも `"$plugin_dir/cli/src/ndf_cli/__init__.py"` と二重引用符で囲む。
+
      ```bash
-     python3 -I <プラグインのディレクトリ>/cli/src/ndf_cli/__init__.py self <サブコマンド>
+     plugin_dir='<プラグインのディレクトリの絶対パス>'
+     python3 -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self <サブコマンド>
      echo "exit=$?"
      ```
 
-     `python3` が 3.11 より古い環境（`tomllib` が無い）では、uv の管理の Python で打つ。
+     `python3` が 3.11 より古い環境（`tomllib` が無い）では、同じ `plugin_dir` を使い、uv の管理の Python で打つ。
 
      ```bash
-     uv run --no-project --python '>=3.11' python -I <プラグインのディレクトリ>/cli/src/ndf_cli/__init__.py self <サブコマンド>
+     uv run --no-project --python '>=3.11' python -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self <サブコマンド>
+     echo "exit=$?"
      ```
 
      git の URL から入れる方法と、導入の記録（`installed_plugins.json`）や Codex のキャッシュから別のディレクトリを探して
@@ -101,9 +113,15 @@ allowed-tools:
    「コマンドが見つからない」で打てない。打ち直しのエントリポイントは、入れるときと同じく有効なプラグインから撤去を呼ぶ次の 2 つである。
    打ち直すと、残った Python と `ndf.sh` の片付けが続く
    - Claude Code の中: プラグインの `bin/ndf` が PATH にあるので、`ndf self uninstall` をそのまま打つ
-   - それ以外（端末・Codex など）: 手順 2b で導入に使った 1 行の末尾の `self install` を `self uninstall` に替えて打つ
-     （`python3 -I <プラグインのディレクトリ>/cli/src/ndf_cli/__init__.py self uninstall`、`python3` が 3.11 より古く
-     uv の管理の Python で入れた環境では `uv run --no-project --python '>=3.11' python -I <同じパス> self uninstall`）
+   - それ以外（端末・Codex など）: 手順 2b と同じく `plugin_dir` にプラグインのディレクトリの絶対パスを入れ、導入に使った
+     1 行の末尾の `self install` を `self uninstall` に替えて打つ
+
+     ```bash
+     plugin_dir='<プラグインのディレクトリの絶対パス>'
+     python3 -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self uninstall
+     # python3 が 3.11 より古く、uv の管理の Python で入れた環境では次を打つ
+     # uv run --no-project --python '>=3.11' python -I "$plugin_dir/cli/src/ndf_cli/__init__.py" self uninstall
+     ```
 
 | 終了コード | 意味 | 伝えること |
 | ---: | --- | --- |
