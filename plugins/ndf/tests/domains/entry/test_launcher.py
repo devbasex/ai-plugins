@@ -141,13 +141,13 @@ def test_mdm_and_remote_false_win_and_unselected_true_is_not_used(ndf_cli, world
     plist.unlink()
     settings(config / "remote-settings.json", False)
     assert cands(ndf_cli, env, project, nowhere) == []
-    # 上の源（キャッシュ）に項目が無く、下の源（管理のファイル）だけが true、ユーザーが false なら入らない
-    settings(config / "remote-settings.json", None)
-    (config / "remote-settings.json").write_text(json.dumps({"permissions": {}}))
+    (config / "remote-settings.json").unlink()
+    # 上の源（MDM）に項目が無く、下の源（管理のファイル）だけが true、ユーザーが false なら入らない
+    plist.write_bytes(plistlib.dumps({"permissions": {}}))
     managed = tmp / "managed"
     settings(managed / "managed-settings.json", True)
     settings(config / "settings.json", False)
-    got = ndf_cli.candidates(env, project, managed=managed, mdm=[], codex=no_codex_policy(ndf_cli, nowhere))
+    got = ndf_cli.candidates(env, project, managed=managed, mdm=[plist], codex=no_codex_policy(ndf_cli, nowhere))
     assert got == []
 
 
@@ -475,7 +475,9 @@ def merge_world(ndf_cli, tmp: Path, config: Path, keys: dict[str, Path], monkeyp
     (config / "plugins").mkdir(parents=True, exist_ok=True)
     plugins = {key: [{"scope": "user", "installPath": str(root)}] for key, root in keys.items()}
     (config / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": plugins}))
-    (config / "remote-settings.json").write_text(json.dumps(TOP_MERGE))
+    plist = tmp / "mdm.plist"  # 上の源（MDM）が merge にし、方針の項目を持つが NDF の項目を持たない
+    plist.write_bytes(plistlib.dumps(TOP_MERGE))
+    monkeypatch.setattr(ndf_cli, "_managed_preferences", lambda name: [plist] if "claudecode" in name else [])
     managed = tmp / "managed"
     managed.mkdir()
     (managed / "managed-settings.json").write_text(json.dumps({"enabledPlugins": dict.fromkeys(keys, True)}))
@@ -691,3 +693,111 @@ def test_codex_trust_is_decided_per_directory(ndf_cli, world):
     codex_config(home, f'[plugins."{KEY}"]\nenabled = true\n')
     (tmp / "managed.toml").write_text(f'[projects."{project}"]\ntrust_level = "trusted"\n')
     assert cands(ndf_cli, env, sub, nowhere, codex=no_codex_policy(ndf_cli, nowhere, managed=tmp / "managed.toml")) == []
+
+
+def test_server_managed_cache_is_not_trusted_until_its_shape_is_known(ndf_cli, world):
+    """サーバー管理設定のキャッシュの形は実物で確かめていないので、あれば中身によらず Claude Code の導入を起動しない。"""
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    (config / "remote-settings.json").write_text(json.dumps({}))
+    assert cands(ndf_cli, env, project, nowhere) == []
+    (config / "remote-settings.json").unlink()
+    assert cands(ndf_cli, env, project, nowhere) == [root]
+
+
+def test_unreadable_managed_file_is_not_treated_as_absent(ndf_cli, world, monkeypatch):
+    """権限が無くて開けない管理設定は、無いものとして読み飛ばさない（Path.exists は権限の誤りでも偽を返す）。"""
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    managed = with_managed(tmp, {})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+    real = Path.read_bytes
+
+    def denied(path):
+        if path.name in ("managed-settings.json", "req.toml"):
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == []
+    codex_root = codex_world(tmp, project)
+    codex = no_codex_policy(ndf_cli, nowhere, requirements=tmp / "req.toml")
+    got = ndf_cli.candidates(env, project, managed=nowhere / "m", mdm=[], codex=codex)
+    assert codex_root.resolve() not in got
+
+
+def test_allowlist_comes_from_the_top_source_and_canonical_name(ndf_cli, world):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    plist = tmp / "mdm.plist"
+    plist.write_bytes(plistlib.dumps({"strictKnownMarketplaces": [GIT_SOURCE]}))
+    managed = with_managed(tmp, {"strictKnownMarketplaces": []})  # 下の源に残った古い一覧は使わない
+    assert cands(ndf_cli, env, project, nowhere, managed=managed, mdm=[plist]) == [root]
+    # 同じファイルに正式名と別名があれば正式名を使う
+    plist.unlink()
+    managed = with_managed(tmp, {"strictKnownMarketplaces": [GIT_SOURCE], "allowedMarketplaces": []})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+
+
+def test_allowlist_ignores_recorded_headers(ndf_cli, world):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    url = {"source": "url", "url": "https://example.com/marketplace.json"}
+    known = {MP: {"source": {**url, "headers": {"Authorization": "Bearer x"}}}}
+    (config / "plugins" / "known_marketplaces.json").write_text(json.dumps(known))
+    managed = with_managed(tmp, {"strictKnownMarketplaces": [url]})
+    assert cands(ndf_cli, env, project, nowhere, managed=managed) == [root]
+
+
+def test_policy_helper_only_counts_in_the_source_claude_code_uses(ndf_cli, world):
+    tmp, config, project, nowhere, env = world
+    root = claude_world(ndf_cli, tmp, config)
+    plist = tmp / "mdm.plist"
+    plist.write_bytes(plistlib.dumps({"enabledPlugins": {KEY: True}}))
+    managed = with_managed(tmp, {"policyHelper": {"path": "/x"}})  # first-wins では使われない下の源
+    assert cands(ndf_cli, env, project, nowhere, managed=managed, mdm=[plist]) == [root]
+    managed = with_managed(tmp, {"forceRemoteSettingsRefresh": True})  # どの源からも効く
+    assert cands(ndf_cli, env, project, nowhere, managed=managed, mdm=[plist]) == []
+
+
+def test_codex_plugins_feature_flag_in_config_layers(ndf_cli, world):
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    (tmp / "managed.toml").write_text("[features]\nplugins = false\n")
+    codex = no_codex_policy(ndf_cli, nowhere, managed=tmp / "managed.toml")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == []
+    (tmp / "managed.toml").write_text("[features]\nplugins = true\n")
+    assert cands(ndf_cli, env, project, nowhere, codex=codex) == [root]
+
+
+def test_codex_trust_of_main_repository_for_linked_worktree_with_own_marker(ndf_cli, world):
+    """linked worktree の中に独自のルートのマーカーがあっても、元のリポジトリの信頼を参照する。"""
+    tmp, _, _, nowhere, env = world
+    home = tmp / "codex"
+    root = make_root(home / "plugins" / "cache" / MP / "ndf" / "11.2.2", "11.2.2")
+    main = tmp / "main"
+    (main / ".git" / "worktrees" / "wt").mkdir(parents=True)
+    (main / ".git" / "worktrees" / "wt" / "commondir").write_text("../..\n")
+    wt = tmp / "wt"
+    (wt / "pkg").mkdir(parents=True)
+    (wt / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'wt'}\n")
+    (wt / "pkg" / "MARK").write_text("")
+    (wt / "pkg" / ".codex").mkdir()
+    (wt / "pkg" / ".codex" / "config.toml").write_text(f'[plugins."{KEY}"]\nenabled = false\n')
+    codex_config(
+        home, f'project_root_markers = ["MARK"]\n[plugins."{KEY}"]\nenabled = true\n[projects."{main}"]\ntrust_level = "trusted"\n'
+    )
+    assert cands(ndf_cli, env, wt / "pkg", nowhere) == []
+    assert root.exists()
+
+
+def test_codex_lists_versions_only_of_enabled_marketplaces(ndf_cli, world, monkeypatch):
+    tmp, _, project, nowhere, env = world
+    home = tmp / "codex"
+    root = codex_world(tmp, project)
+    make_root(home / "plugins" / "cache" / "other" / "ndf" / "11.2.2", "11.2.2")
+    listed = []
+    real = ndf_cli._versions
+    monkeypatch.setattr(ndf_cli, "_versions", lambda d: listed.append(d.parent.name) or real(d))
+    assert cands(ndf_cli, env, project, nowhere) == [root]
+    assert listed == [MP]

@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import binascii
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -154,28 +155,66 @@ class Managed:
 
     sources: list[Mapping[str, Any]]
     raw: list[Mapping[str, Any]]
+    remote: bool = False  # サーバー管理設定のキャッシュがあるか
 
 
-def _plist(path: Path) -> dict[str, Any] | None:
-    """plist の辞書を読む。読めない・形が違うときは None。"""
+class _Absent:
+    """ファイルが無いこと（読めないこととは区別する）。"""
+
+
+ABSENT = _Absent()
+
+
+def _load(path: Path, parse: Callable[[bytes], Any]) -> dict[str, Any] | None | _Absent:
+    """ファイルを開いて辞書に読む。無ければ `ABSENT`、あるのに開けない（権限が無いなど）・形が違えば None。
+
+    `Path.exists()` は権限の誤りでも偽を返すので使わず、開いたときの例外で不在と読めないことを分ける。
+    """
     try:
-        with path.open("rb") as handle:
-            loaded = plistlib.load(handle)
-    except (OSError, ValueError, plistlib.InvalidFileException):
+        data = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return ABSENT
+    except OSError:
+        return None
+    try:
+        loaded = parse(data)
+    except (ValueError, UnicodeDecodeError, plistlib.InvalidFileException):
         return None
     return loaded if isinstance(loaded, dict) else None
 
 
-def _read_all(paths: Sequence[Path], reader: Callable[[Path], dict[str, Any] | None]) -> list[dict[str, Any]] | None:
+def _parse_json(data: bytes) -> Any:
+    return json.loads(data.decode("utf-8"))
+
+
+def _parse_toml(data: bytes) -> Any:
+    return tomllib.loads(data.decode("utf-8"))
+
+
+# 正式名と別名。同じファイルに両方あれば、Claude Code と同じく正式名の値を使う
+_ALIASES = (("strictKnownMarketplaces", "allowedMarketplaces"), ("extraKnownMarketplaces", "additionalMarketplaces"))
+
+
+def _canonical(data: dict[str, Any]) -> dict[str, Any]:
+    """別名のキーを正式名へ寄せる（同じファイルに両方あれば正式名を残す）。"""
+    resolved = dict(data)
+    for name, alias in _ALIASES:
+        if alias in resolved:
+            value = resolved.pop(alias)
+            resolved.setdefault(name, value)
+    return resolved
+
+
+def _read_all(paths: Sequence[Path], parse: Callable[[bytes], Any]) -> list[dict[str, Any]] | None:
     """あるファイルを優先の順に読む。無いファイルは飛ばし、あるのに読めない・`enabledPlugins` が表でないものがあれば None。"""
     loaded: list[dict[str, Any]] = []
     for path in paths:
-        if not path.exists():
+        data = _load(path, parse)
+        if data is ABSENT:
             continue
-        data = reader(path)
-        if data is None or ("enabledPlugins" in data and not isinstance(data["enabledPlugins"], dict)):
+        if not isinstance(data, dict) or ("enabledPlugins" in data and not isinstance(data["enabledPlugins"], dict)):
             return None
-        loaded.append(data)
+        loaded.append(_canonical(data))
     return loaded
 
 
@@ -183,15 +222,30 @@ def managed_sources(remote: Path, mdm: Sequence[Path], managed: Sequence[Path]) 
     """Claude Code の管理の 3 つの源（サーバー管理設定のキャッシュ・MDM の plist・管理の設定のファイル）を上から順に返す。
 
     無い源は空の辞書。ファイルがあるのに読めない・形が違う源が 1 つでもあれば None。
-    キャッシュ `remote` は設定の辞書そのものを持つ形として読む（実物で形を確かめられていない。形が違えば None）。
+    キャッシュ `remote` の形は実物で確かめられていないので、あれば `claude_blocker` が起動を止める（読めないときは None）。
+    `Managed.raw` は別名のキーを正式名へ寄せたもの。
     """
-    remote_loaded = _read_all([remote], _json_dict)
-    mdm_loaded = _read_all(mdm, _plist)
-    file_loaded = _read_all(managed, _json_dict)  # 優先の高いものが前。前の値を残す
+    remote_loaded = _read_all([remote], _parse_json)
+    mdm_loaded = _read_all(mdm, plistlib.loads)
+    file_loaded = _read_all(managed, _parse_json)  # 優先の高いものが前。前の値を残す
     if remote_loaded is None or mdm_loaded is None or file_loaded is None:
         return None
     sources = [_overlay(remote_loaded), _overlay(mdm_loaded), _overlay(file_loaded)]
-    return Managed(sources, [*remote_loaded, *mdm_loaded, *file_loaded])
+    return Managed(sources, [*remote_loaded, *mdm_loaded, *file_loaded], remote=bool(remote_loaded))
+
+
+def _merges(sources: Sequence[Mapping[str, Any]]) -> bool:
+    """`managedSourcesBehavior` が `merge` か。この項目か方針の項目を持つ最も上の源からだけ読む（Claude Code と同じ）。"""
+    behavior = next((s for s in sources if "managedSourcesBehavior" in s or _has_policy(s)), None)
+    return behavior is not None and behavior.get("managedSourcesBehavior") == "merge"
+
+
+def _effective(sources: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Claude Code が方針に使う源（上から順）。`first-wins` は方針の項目を持つ最も上の源だけ、`merge` は方針の項目を持つすべての源。"""
+    top = _policy_top(sources)
+    if top is None:
+        return []
+    return [s for s in sources[top:] if _has_policy(s)] if _merges(sources) else [sources[top]]
 
 
 # Claude Code の判定の結果
@@ -216,19 +270,15 @@ def claude_decision(key: str, settings: Sequence[Mapping[str, Any]], sources: Se
     user = next((_plugins_flags(source)[key] for source in settings if key in _plugins_flags(source)), None)
     if user is True:
         return ENABLED
-    # managedSourcesBehavior は、この項目か方針の項目を持つ最も上の源からだけ読まれる
-    behavior = next((s for s in sources if "managedSourcesBehavior" in s or _has_policy(s)), {})
     lower = sources[top + 1 :] if top is not None else []
-    if behavior.get("managedSourcesBehavior") == "merge" and any(_plugins_flags(s).get(key) is True for s in lower):
+    if _merges(sources) and any(_plugins_flags(s).get(key) is True for s in lower):
         return MERGE_ADMIN if user is False else MERGE
     return DISABLED
 
 
-# 管理者の方針のうち、ランチャーが確かめられないもの（Claude Code は起動のたびに管理者のヘルパーや取得し直した設定で決める）
-_UNVERIFIABLE = ("policyHelper", "forceRemoteSettingsRefresh")
-_ALLOW_KEYS = ("strictKnownMarketplaces", "allowedMarketplaces")
+_ALLOW_KEY = "strictKnownMarketplaces"
 _BLOCK_KEY = "blockedMarketplaces"
-_DECLARE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")
+_DECLARE_KEY = "extraKnownMarketplaces"
 
 
 # 管理の源を読めないときに、どの導入も候補にしない理由
@@ -236,10 +286,17 @@ UNREADABLE = "読めない管理設定"
 
 
 def claude_blocker(managed: Managed) -> str | None:
-    """Claude Code のどの導入も候補にしない理由（確かめられない方針）。無ければ None。"""
-    for item in _UNVERIFIABLE:
-        if any(source.get(item) not in (None, False) for source in managed.raw):
-            return f"管理設定の {item}"
+    """Claude Code のどの導入も候補にしない理由（ランチャーが確かめられない方針）。無ければ None。
+
+    サーバー管理設定のキャッシュの形は実物で確かめていないので、キャッシュがあれば、読んだ値を判定に使わずに止める。
+    `forceRemoteSettingsRefresh` は、どの管理の源にあっても効く。`policyHelper` は Claude Code が方針に使う源（`_effective`）にあるときだけ効く。
+    """
+    if managed.remote:
+        return "形を確かめていないサーバー管理設定のキャッシュ"
+    if any(source.get("forceRemoteSettingsRefresh") not in (None, False) for source in managed.raw):
+        return "管理設定の forceRemoteSettingsRefresh"
+    if any("policyHelper" in source for source in _effective(managed.sources)):
+        return "管理設定の policyHelper"
     return None
 
 
@@ -267,7 +324,7 @@ def _source_matches(entry: Any, source: Mapping[str, Any], wide: bool) -> bool |
     """
     if not isinstance(entry, dict):
         return None
-    if entry == source:
+    if _without_headers(entry) == _without_headers(source):  # 取得のときのヘッダーは取得元の同一性に数えない
         return True
     kind = entry.get("source")
     if kind == "skills-dir":
@@ -293,8 +350,21 @@ def _source_matches(entry: Any, source: Mapping[str, Any], wide: bool) -> bool |
     return own[0] == other[0] and fnmatch.fnmatchcase(own[1], other[1].lower() if other[0] else other[1])
 
 
+def _without_headers(source: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in source.items() if k != "headers"}
+
+
 def _uses_marketplace_policy(managed: Managed) -> bool:
-    return any(k in source for source in managed.raw for k in (*_ALLOW_KEYS, _BLOCK_KEY, *_DECLARE_KEYS))
+    return any(k in source for source in managed.raw for k in (_ALLOW_KEY, _BLOCK_KEY, _DECLARE_KEY))
+
+
+def _declaration(name: str, managed: Managed) -> Any:
+    """Claude Code が方針に使う源のうち、`extraKnownMarketplaces` で `name` を指定する最も上のものの値。無ければ `ABSENT`。"""
+    for source in _effective(managed.sources):
+        declared = source.get(_DECLARE_KEY)
+        if isinstance(declared, dict) and name in declared:
+            return declared[name]
+    return ABSENT
 
 
 def marketplace_verdict(name: str, known: Mapping[str, Any] | None, managed: Managed) -> str | None:
@@ -303,30 +373,34 @@ def marketplace_verdict(name: str, known: Mapping[str, Any] | None, managed: Man
     `known` は Claude Code の `known_marketplaces.json`（読めなければ None）。管理設定が `name` の取得元を指定していれば、
     登録された取得元がそれと同じことも求める（同じ名前のマーケットプレイスは管理者の取得元に置き換わる）。
     """
+    if not _uses_marketplace_policy(managed):
+        return None
     entry = known.get(name) if known else None
     source = entry.get("source") if isinstance(entry, dict) else None
+    if not isinstance(source, dict):
+        return "取得元の記録が無い"
+    declared = _declaration(name, managed)
+    if declared is not ABSENT and (not isinstance(declared, dict) or declared.get("source") != source):
+        return "管理設定が指定した取得元と違う"
+    # 禁止は、どの管理の源にあっても当てる（起動しない側に倒す）
     for policy in managed.raw:
-        declared = [policy[k][name] for k in _DECLARE_KEYS if isinstance(policy.get(k), dict) and name in policy[k]]
-        lists = [policy[k] for k in (_BLOCK_KEY, *_ALLOW_KEYS) if k in policy]
-        if not declared and not lists:
-            continue
-        if not isinstance(source, dict):
-            return "取得元の記録が無い"
-        if any(not isinstance(d, dict) or d.get("source") != source for d in declared):
-            return "管理設定が指定した取得元と違う"
-        if any(not isinstance(items, list) for items in lists):
+        blocked = policy.get(_BLOCK_KEY, [])  # noqa: NDF502 ファイル: 項目の無い源は何も禁止しない
+        if not isinstance(blocked, list):
             return "取得元の方針を読めない"
-        if _BLOCK_KEY in policy and any(_source_matches(e, source, wide=True) is not False for e in policy[_BLOCK_KEY]):
-            return "blockedMarketplaces"
-        for k in _ALLOW_KEYS:
-            if k in policy and not any(_source_matches(e, source, wide=False) for e in policy[k]):
-                return k
-    return None
+        if any(_source_matches(e, source, wide=True) is not False for e in blocked):
+            return _BLOCK_KEY
+    # 許可は、Claude Code と同じく、方針に使う源のうち項目を持つ最も上の源の一覧だけで決める
+    allowed = next((s[_ALLOW_KEY] for s in _effective(managed.sources) if _ALLOW_KEY in s), ABSENT)
+    if allowed is ABSENT:
+        return None
+    if not isinstance(allowed, list):
+        return "取得元の方針を読めない"
+    return None if any(_source_matches(e, source, wide=False) for e in allowed) else _ALLOW_KEY
 
 
 def _declared(name: str, managed: Managed) -> bool:
     """管理設定が `name` のマーケットプレイスの取得元を指定しているか（そのときは管理者が配った導入だけを候補にする）。"""
-    return any(isinstance(source.get(k), dict) and name in source[k] for source in managed.raw for k in _DECLARE_KEYS)
+    return _declaration(name, managed) is not ABSENT
 
 
 def _toml_dict(path: Path) -> dict[str, Any] | None:
@@ -379,10 +453,10 @@ def codex_managed(paths: CodexPaths) -> CodexManaged | None:
     configs: list[dict[str, Any]] = []
     requirements: list[dict[str, Any]] = []
     for path in paths.mdm:
-        if not path.exists():
+        prefs = _load(path, plistlib.loads)
+        if prefs is ABSENT:
             continue
-        prefs = _plist(path)
-        if prefs is None:
+        if not isinstance(prefs, dict):
             return None
         for name, into in (("config_toml_base64", configs), ("requirements_toml_base64", requirements)):
             if name in prefs:
@@ -391,11 +465,12 @@ def codex_managed(paths: CodexPaths) -> CodexManaged | None:
                     return None
                 into.append(loaded)
     for path, into in ((paths.managed, configs), (paths.requirements, requirements)):
-        if path.exists():
-            loaded = _toml_dict(path)
-            if loaded is None:
-                return None
-            into.append(loaded)
+        file = _load(path, _parse_toml)
+        if file is ABSENT:
+            continue
+        if not isinstance(file, dict):
+            return None
+        into.append(file)
     return CodexManaged(configs, requirements)
 
 
@@ -413,6 +488,13 @@ def codex_blocker(managed: CodexManaged) -> str | None:
 
 def _first(layers: Sequence[Mapping[str, Any]], key: str) -> Any:
     return next((layer[key] for layer in layers if key in layer), None)
+
+
+def plugins_feature_off(layers: Sequence[Mapping[str, Any]]) -> bool:
+    """設定の層（優先の高い順）で、`[features]` の `plugins` を持つ最初の層の値が `true` 以外か（プラグインの機能が止まっている）。"""
+    features = [layer["features"] for layer in layers if isinstance(layer.get("features"), dict)]
+    value = next((f["plugins"] for f in features if "plugins" in f), True)
+    return value is not True
 
 
 def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -454,9 +536,9 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
     プロジェクトのルートと信頼は、プロジェクトを外した層を重ねて決める。システムの設定があるのに読めなければ None。
     """
     system_config: list[dict[str, Any]] = []
-    if system.exists():
-        loaded = _toml_dict(system)
-        if loaded is None:
+    loaded = _load(system, _parse_toml)
+    if loaded is not ABSENT:
+        if not isinstance(loaded, dict):
             return None
         system_config.append(loaded)
     user = _toml_dict(codex_home / "config.toml") or {}
@@ -465,7 +547,8 @@ def codex_layers(codex_home: Path, cwd: Path, managed: CodexManaged, system: Pat
     markers = tuple(raw_markers) if isinstance(raw_markers, list) and all(isinstance(m, str) for m in raw_markers) else (".git",)
     root = project_of(cwd, markers)
     trust = _trust_map(outer)
-    repo = _repo_root(root)
+    # 元のリポジトリは、Codex と同じく、ルートのマーカーによらず作業ディレクトリから 上へたどった最初の `.git`（linked worktree なら元のリポジトリ）から求める
+    repo = _repo_root(project_of(cwd))
     roots = [root, *([repo] if repo else [])]
     projects: list[Mapping[str, Any]] = []
     for directory in (cwd, *cwd.parents):
@@ -498,6 +581,7 @@ def _default_managed() -> Path:
     return Path("/etc/claude-code")
 
 
+@functools.cache
 def _account() -> str | None:
     """OS のアカウント情報が返す利用者名（環境変数 `USER` には頼らない）。分からなければ None。"""
     try:
@@ -588,7 +672,8 @@ class Survey:
     """候補（実体のパス）と、候補から外した導入の案内（その導入のパスのどれかが起動できるときだけ出す 1 行）。"""
 
     roots: list[Path] = field(default_factory=list)
-    notes: list[tuple[list[Path], str]] = field(default_factory=list)
+    # 案内の 1 行と、その導入のパスを求める関数（候補が 0 件のときだけ呼ぶ）
+    notes: list[tuple[Callable[[], list[Path]], str]] = field(default_factory=list)
 
 
 def _blocked_note(product: str, reason: str) -> str:
@@ -641,7 +726,7 @@ def _claude_survey(environ: Mapping[str, str], cwd: Path, managed_dir: Path | No
     blocker = UNREADABLE if managed is None else claude_blocker(managed)
     if managed is None or blocker is not None:
         every = [path for entries in installs.values() for _, path in entries]
-        return Survey([], [(every, _blocked_note("Claude Code", str(blocker)))])
+        return Survey([], [(lambda: every, _blocked_note("Claude Code", str(blocker)))])
     # Claude Code は作業ディレクトリの .claude の設定を読む（Git のルートではない）
     settings = _Lazy([cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", config / "settings.json"])
     known = _json_dict(config / "plugins" / "known_marketplaces.json") if _uses_marketplace_policy(managed) else None
@@ -649,34 +734,42 @@ def _claude_survey(environ: Mapping[str, str], cwd: Path, managed_dir: Path | No
     for key, entries in installs.items():
         paths, reason = _claude_key(key, entries, managed, known)
         if reason is not None:
-            found.notes.append((paths, _blocked_note(key, reason)))
+            found.notes.append((functools.partial(list, paths), _blocked_note(key, reason)))
             continue
         decision = claude_decision(key, settings, managed.sources)
         if decision == ENABLED:
             found.roots.extend(paths)
         elif decision in (MERGE, MERGE_ADMIN):
-            found.notes.append((paths, _merge_note(key, decision, config / "settings.json")))
+            found.notes.append((functools.partial(list, paths), _merge_note(key, decision, config / "settings.json")))
     return found
 
 
-def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths) -> Survey:
+def _versions(directory: Path) -> list[Path]:
+    return sorted(p for p in directory.iterdir() if p.is_dir())
+
+
+def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths | None) -> Survey:
+    """Codex の候補と案内。バージョンのディレクトリは、候補にするマーケットプレイスと、案内が要るときにだけ列挙する。"""
     home = _codex_dir(environ)
     cache = home / "plugins" / "cache"
     if not cache.is_dir():
         return Survey()
-    installs = {
-        marketplace.name: sorted(p for p in (marketplace / PLUGIN_NAME).iterdir() if p.is_dir())
-        for marketplace in sorted(p for p in cache.iterdir() if p.is_dir())
-        if (marketplace / PLUGIN_NAME).is_dir()
-    }
-    if not installs:  # NDF のあるマーケットプレイスが 1 つでもあるときだけ、設定を 1 回だけ読む
+    installs = {m.name: m / PLUGIN_NAME for m in sorted(p for p in cache.iterdir() if p.is_dir()) if (m / PLUGIN_NAME).is_dir()}
+    if not installs:  # NDF のあるマーケットプレイスが 1 つでもあるときだけ、管理の保存先を求めて設定を 1 回だけ読む
         return Survey()
+    paths = _default_codex() if paths is None else paths
     managed = codex_managed(paths)
     blocker = UNREADABLE if managed is None else codex_blocker(managed)
-    if managed is None or blocker is not None:
-        return Survey([], [([p for ps in installs.values() for p in ps], _blocked_note("Codex", str(blocker)))])
-    layers = codex_layers(home, cwd, managed, paths.system)
-    return Survey([p for name, ps in installs.items() if enabled_codex(f"{PLUGIN_NAME}@{name}", layers) for p in ps])
+    layers = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
+    if blocker is None and layers is not None and plugins_feature_off(layers):
+        blocker = "設定の features.plugins"
+    if blocker is not None or layers is None:
+
+        def every() -> list[Path]:
+            return [p for d in installs.values() for p in _versions(d)]
+
+        return Survey([], [(every, _blocked_note("Codex", str(blocker or UNREADABLE)))])
+    return Survey([p for name, d in installs.items() if enabled_codex(f"{PLUGIN_NAME}@{name}", layers) for p in _versions(d)])
 
 
 def survey(
@@ -688,7 +781,7 @@ def survey(
 ) -> Survey:
     """有効と確かめられ、`cwd` に当てはまる導入のプラグインルートの候補（実体のパス。重なりは 1 つ）と、外した導入の案内。"""
     claude = _claude_survey(environ, cwd, managed, mdm)
-    other = _codex_survey(environ, cwd, _default_codex() if codex is None else codex)
+    other = _codex_survey(environ, cwd, codex)
     roots = list(dict.fromkeys(root.resolve() for root in (*claude.roots, *other.roots)))
     return Survey(roots, [*claude.notes, *other.notes])
 
@@ -712,7 +805,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ)
     chosen = pick(found.roots, prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
         # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
-        notes = [note for paths, note in found.notes if pick(paths) is not None]
+        notes = [note for paths, note in found.notes if pick(paths()) is not None]
         for note in notes:
             print(note, file=sys.stderr)
         if notes:
