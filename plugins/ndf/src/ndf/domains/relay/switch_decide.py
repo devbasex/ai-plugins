@@ -146,6 +146,7 @@ class Step(NamedTuple):
 
     `prompt` は子へ送る 1 行、`account` は次に使うアカウント（替えないときは None）。`busy` は子を止める直前に記録を読み直す条件
     （`zero` は作業 0 件、`none_running` は作業も監視も 0 件か不明のときだけ止める。None は読み直さない。#4049）。
+    `spun` は `spin` に替える前の手の種類（`_spin_or` が入れる。ラッパーが止まったときの打ち直しの文を選ぶ。#5250）。
     """
 
     kind: str
@@ -153,6 +154,11 @@ class Step(NamedTuple):
     prompt: str = ""
     account: Optional[str] = None
     busy: Optional[str] = None
+    spun: Optional[str] = None
+
+
+# `Step` のうちラッパーの中だけで使う欄（`ndf relay decide` の結果 JSON から除く。#5250）。欄の名前は `Step` から引く
+INTERNAL_FIELDS: tuple[str, ...] = tuple(name for name in Step._fields if name in ("busy", "spun"))
 
 
 class Spin(NamedTuple):
@@ -204,7 +210,7 @@ def _spun(state: SectionState, kind: str, account: Optional[str]) -> bool:
 def _spin_or(state: SectionState, step: Step) -> Step:
     """検出に当たれば手を `spin` に替える（理由は元の理由に `SPIN_REASON` を足す）。"""
     if _spun(state, step.kind, step.account):
-        return Step("spin", f"{step.reason}。{SPIN_REASON}", busy=step.busy)
+        return Step("spin", f"{step.reason}。{SPIN_REASON}", busy=step.busy, spun=step.kind)
     return step
 
 

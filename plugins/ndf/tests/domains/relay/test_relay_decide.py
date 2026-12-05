@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
 
 import pytest
@@ -660,3 +661,14 @@ ALL_AT_ONCE = {**OVER, **STALL, **AT_GUARD}
 )
 def test_4049_10_the_record_is_needed_only_where_the_chosen_step_depends_on_it(changes, needed):
     assert switch_decide.needs_background(state(**changes)) is needed
+
+
+@pytest.mark.parametrize("spin", [True, False], ids=["spin", "restart"])
+def test_decide_result_carries_only_the_public_fields(monkeypatch, capsys, last_result, spin):
+    # #5250: 検出に当たる前の手（spun）と読み直しの条件（busy）はラッパーの中だけの値で、ndf relay decide の結果に出さない
+    data = {"question": False, "next_block": None, "child_alive": False, "child_exit": 1, "spin": spin}
+    assert switch_decide.decide(switch_decide.SectionState(**data)).spun == ("restart" if spin else None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(data)))
+    assert cli.main(["decide"]) == 0
+    (item,) = last_result(capsys.readouterr().out)["items"]
+    assert set(item) == {"kind", "reason", "prompt", "account"}

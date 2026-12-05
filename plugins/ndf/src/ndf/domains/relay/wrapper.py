@@ -41,6 +41,7 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
+    again,
     launch_inputs,
     launch_target,
     markers,
@@ -62,9 +63,10 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
-from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
+from ndf.domains.relay.wrapper_launch import LAUNCH_FAILED, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
 from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
+from ndf.domains.relay.wrapper_update import NO_UPDATE_REASON, UpdateSteps  # noqa: F401 NO_UPDATE_REASON は今の名前で引ける
 
 # 画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）
 SCREEN_KEEP = 65536
@@ -75,15 +77,23 @@ STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
-# 設計 #5214 の決定 6: 起動し直しは `ndf relay run`。`claude` 関数を置いていない環境（fish・--no-claude-function）でもラッパーから続ける。
-# 引数なしで打つと利用者が付けた権限の制限（--disallowedTools など）や設定の保存先（CLAUDE_CONFIG_DIR）が外れるので、
-# それらを保って起動し直すよう案内する。引き継ぐ引数と外す引数の詳細は relay.md の「プラグインの更新とラッパーのバージョン」が SSOT
-MAJOR_CHANGED_LINE = (
-    "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
-    "元の作業ディレクトリと CLAUDE_CONFIG_DIR のまま、権限と設定の引数（--disallowedTools・--settings など）を付けて"
-    " ndf relay run -- <引数> で起動し直す（続け方は development-workflow の relay.md の「プラグインの更新とラッパーのバージョン」）"
+# 大きな版上げで止まる 1 行（#5214 の決定 6）。後半 `{again}` は、ラッパーの種類と止まった時点で出し分ける（#5250）。
+# 名前つきのラッパーは `MAJOR_AGAIN_NAMED`、端末のラッパーは打ち直しの文 `MAJOR_AGAIN_RUN`（`{again}` は打ち直しの環境変数の値）。
+# 次の会話への切り替えで止まったときは `MAJOR_AGAIN_PASTE` を続ける。続け方は relay.md の「プラグインの更新とラッパーのバージョン」
+MAJOR_CHANGED_LINE = "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない{again}"
+MAJOR_AGAIN_NAMED = (
+    "。計画のレーンは、計画の再開の手順で続ける（計画の実行中の作業すべてが再開の対象になる）。"
+    "計画の外のラッパーは、名前 {name} の今の登録から起動し直さず、元の起動を頼んだ人に続け方を確かめる"
 )
-NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
+_TYPE_AGAIN = (
+    "同じ作業ディレクトリで、起動したときのコマンドをシェルの履歴から呼び出し、引数は変えずに、"
+    f"先頭に {again.NAME}={{again}} を付けて打つ（前の打ち直しの {again.NAME}= が既に付いていれば、付け足さずにその値を置き換える）"
+)
+MAJOR_AGAIN_RUN = "。" + _TYPE_AGAIN
+MAJOR_AGAIN_PASTE = (
+    "。起動した claude の入力欄へ ndf-next のブロックの中身を貼る。"
+    "起動のときに ndf-relay が既定のログインで起動すると出したら、送り先が止まる前と違いうるので、貼る前に続けるかを決める"
+)
 # 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
 STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
 # バージョンの混ざりの判定を通った直後に書く状態の理由（ハブはこれを見て起動したと返す。#4575 の決定 7）
@@ -96,12 +106,23 @@ NO_ENTER = "作業ディレクトリ {cwd} に入れない: {why}"
 # 計画のリクエストへ渡す質問のコピー（質問のファイルは hook が消すまで残すので、渡すのはこの写し。#3814）
 FORWARD_FILE = ".question.forward.json"
 # 再起動ループの検出に当たり、子が動いている間に一度だけ端末へ出す 1 行（#3864 の決定 13）
-# `again` は端末のラッパーなら AGAIN_RUN、名前つきのラッパー（NDF_RELAY_SPAWNED）なら AGAIN_RESTART（起動引数の中身は出さない）
+# `again` は端末のラッパーなら AGAIN_RUN、名前つきのラッパー（NDF_RELAY_SPAWNED）なら AGAIN_SPIN_NAMED と MAJOR_AGAIN_NAMED
+# （起動引数の中身は出さない。#5250）
 SPIN_LINE = (
     "ndf-relay: 起動から {seconds:g} 秒未満で次のセグメントへ移ったセグメントが {count} つ続いた（再起動ループ）。"
-    "次のセグメントを起動しない。原因を直してから{again}"
+    "次のセグメントを起動しない。原因を直す{again}"
 )
-AGAIN_RUN = " /exit し、ndf relay run で起動し直す"
+AGAIN_SPIN_NAMED = (
+    "。子はまだ動いていて、ラッパーは中継を続ける。名前で止めるコマンド（ndf relay stop・restart）で打ち切らず、"
+    "このラッパーが終わるのを待つ。続けるのは、このラッパーが終わったのを確かめてからにする"
+)
+AGAIN_RUN = (
+    "。/exit した後の続け方は、ラッパーの動きで分かれる。ラッパーが止まって続け方を出したら、それに従う。"
+    "ラッパーが claude を起動し直したら、その画面で続ける。何も出さずにシェルへ戻ったら、ラッパーはふだんどおり終わっていて、"
+    "会話は claude の記録に残っている。続けるときは、" + _TYPE_AGAIN
+)
+# 大きな版上げで止まった時点（`_before_start` の `at`）: 最初の子の前・次の会話への切り替え・同じ会話の起動し直し・引継ぎを頼む手
+AT_START, AT_SWITCH, AT_SAME, AT_HANDOVER = "start", "switch", "same", "handover"
 # 次のセグメントを起動する手（セグメントの終わりの時刻を書く）
 LAUNCHES = frozenset({"switch", "account", "restart", "handover", "answer"})
 
@@ -144,6 +165,9 @@ class Settings:
     fetch: Optional[wrapper_fetch.Fetch] = None
     ask_retry: AskRetry = AskRetry()
     fresh: Optional[FreshFetch] = None
+    # 打ち直しの環境変数の値の種類と、`+handover:` の後のアカウントの名前（`again`。#5250）
+    again: Optional[str] = None
+    handover: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -151,7 +175,7 @@ class Launch:
     """セグメントを始める要求。`resume` が真なら `--resume` で同じ会話を続け、偽なら `--session-id` で新しく始める。
 
     `choice` は試す起動先、`reason` は起動の理由。`kind` は前のセグメントを終えた手（`switch`・`account`・`restart`・
-    `handover`。最初のセグメントは None）。
+    `handover`。最初のセグメントは None）。`handover_to` はプロンプトを送ってよい起動先（ほかの起動先では送らない。#5250）。
     """
 
     number: int
@@ -161,6 +185,7 @@ class Launch:
     resume: bool
     kind: Optional[str] = None
     reason: str = "first"
+    handover_to: Optional[str] = None
 
 
 @dataclass
@@ -248,11 +273,6 @@ def _enter(cwd: Path, keep: tuple[int, ...] = ()) -> None:
         raise type(exc)(NO_ENTER.format(cwd=cwd, why=exc.strerror)) from exc
 
 
-def _command_succeeded(got: plugin_update.Updated) -> bool:
-    """更新のコマンドが成功した行か（`plugin_update.COMMAND_SUCCEEDED`）。確認の成否は問わない。"""
-    return got.result in plugin_update.COMMAND_SUCCEEDED
-
-
 def spawn_pty(argv: list[str], env: Mapping[str, str], cwd: Path, pass_fds: tuple[int, ...] = ()) -> PtyProcess:
     """擬似端末で子を起動する。作業ディレクトリへは子の `preexec_fn` で入る（ptyprocess の `cwd` は入れないと子で例外のまま終わる）。
 
@@ -278,7 +298,7 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, AskSteps):
+class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps, AskSteps, UpdateSteps):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -302,6 +322,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self.streak = switch_decide.Streak(0, frozenset())
         self.spin_held = False
         self.spin_told = False
+        self.spin_from: Optional[str] = None  # 保持に入ったときの手（`Step.spun`）。子が終わった後の打ち直しの文を選ぶ（#5250）
         self.last_reason: Optional[str] = None
         self.last_state: Optional[tuple[str, str, int, Optional[str]]] = None
         # 更新・確認の手が確かめた起動先の根。子の PATH をそのバージョンにそろえる（#3909）
@@ -389,13 +410,22 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         """最初のセグメントを起動する。利用者が --resume で続けた会話の途中では更新しない（I3）。"""
         first, launch = self.s.first_session or str(uuid.uuid4()), uuid.uuid4().hex
         self._tell_at_start()
-        ended = self._before_start(update=not self.s.first_resume)
+        ended = self._before_start(update=not self.s.first_resume, at=AT_START)
         if ended is not None:
             return ended
         # 基準の時刻は確かめの前に決め、`_start` も同じ起動の ID と環境を使う。確かめに落ちたら使用率を取らない（#5215。r2-1・r2-4）
         at, env = self.wall.now(), self._env_for(None, launch, first)
         ended = self._refuse_old_claude(env) or self._stop_requested()
-        return ended if ended is not None else self._start(Launch(1, first, self._initial(at), prompt, self.s.first_resume), (launch, env))
+        if ended is not None:
+            return ended
+        # 引継ぎを頼む直前に止まった打ち直しは、止まる前と同じアカウントで起動できたときだけ引継ぎを頼む（#5250 の決定 6）
+        handover = self.s.handover
+        text = switch_decide.HANDOVER_PROMPT if handover else prompt
+        ended = self._start(Launch(1, first, self._initial(at), text, self.s.first_resume, handover_to=handover), (launch, env))
+        if ended is None and handover:
+            sec = self._current()
+            sec.handover_asked = sec.target is not None and not sec.target.dropped
+        return ended
 
     def _state(self, stopped: bool) -> switch_decide.SectionState:
         """見回り 1 回の状態。止める必要の立った子では上限・認証・見回りの替え先を読まず、止めた見回りでだけ替え先を取り直す。"""
@@ -461,6 +491,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         length = self._length(sec, now)
         if self.spin_held and length >= self.s.spin.seconds:
             self.spin_held = self.spin_told = False
+            self.spin_from = None
         here = switch_decide.target_key(sec.account)
         return switch_decide.hit(switch_decide.advance(self.streak, length, "restart", here, here, self.s.spin), self.s.spin)
 
@@ -582,7 +613,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         signals.drop(self.dir, signals.NEXT_FILE)
-        ended = self._before_start(update=True)  # 次の子は更新の後に起動する（I1）
+        ended = self._before_start(update=True, at=AT_SWITCH)  # 次の子は更新の後に起動する（I1）
         if ended is None:
             req = Launch(sec.number + 1, str(uuid.uuid4()), choice, step.prompt, resume=False, kind=step.kind, reason="cut")
             ended = self._start(req)
@@ -632,7 +663,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
 
     def _relaunch(self, step: switch_decide.Step, sec: Section, choice: Choice, reason: str, handover_asked: bool) -> Optional[Ended]:
         """子を止めた後に同じ会話を起動し直す。起動できたら、続きのセグメントに引継ぎを頼んだかを書く。"""
-        ended = self._before_start(update=False)  # 同じ会話を続ける手は更新しない（I3）
+        # 同じ会話を続ける手は更新しない（I3）。引継ぎを頼む手かで打ち直しの値を変える（#5250 の決定 6）
+        ended = self._before_start(update=False, at=AT_HANDOVER if step.kind == "handover" else AT_SAME)
         if ended is None:
             req = Launch(sec.number, sec.session_id, choice, step.prompt, resume=True, kind=step.kind, reason=reason)
             ended = self._start(req)
@@ -650,7 +682,12 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         子が終わっていれば子の終了コードで終わる（`_end` が `end` の行に `spin` を書く）。
         """
         if not sec.child.isalive():
-            return Ended("spin", step.reason, code=exit_code(sec.child))
+            # 端末のラッパーは今の停止理由に打ち直しの文を添える。文は検出に当たった手で選ぶ（`next.json` の有無で選ばない。#5250）
+            hand = step.spun if step.spun is not None else self.spin_from
+            again_ = self._again("", self._resume_hint(sec, new_conversation=hand == "switch"))
+            return Ended("spin", step.reason + again_, code=exit_code(sec.child))
+        if not self.spin_held:
+            self.spin_from = step.spun  # 1 回の保持の間だけ覚える（`_spin` が保持を下ろすと None に戻す）
         self.spin_held = True
         if not self.spin_told:
             self.spin_told = True
@@ -734,9 +771,29 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         return None
 
     def _spin_line(self) -> str:
-        """再起動ループの案内の 1 行。端末のラッパーは `ndf relay run`、名前つきのラッパーは tmux の外の `ndf relay restart <名前>`。"""
-        again = AGAIN_RESTART.format(name=self.s.name) if self.s.environ.get("NDF_RELAY_SPAWNED") else AGAIN_RUN
-        return SPIN_LINE.format(seconds=self.s.spin.seconds, count=self.s.spin.count, again=again)
+        """再起動ループで子が動いている間の 1 行。止まる場合の再開先は名指さない（#5250）。"""
+        terminal = AGAIN_RUN.format(again=self._resume_value(self._current()))
+        again_ = self._again(AGAIN_SPIN_NAMED + MAJOR_AGAIN_NAMED, terminal)
+        return SPIN_LINE.format(seconds=self.s.spin.seconds, count=self.s.spin.count, again=again_)
+
+    def _again(self, named: str, terminal: str) -> str:
+        """名前つきのラッパー（`NDF_RELAY_SPAWNED`）なら名前を入れた `named`、端末のラッパーなら `terminal`。"""
+        return named.format(name=self.s.name) if self.s.environ.get("NDF_RELAY_SPAWNED") else terminal
+
+    def _resume_value(self, sec: Section, handover: Optional[str] = None) -> str:
+        """`sec` の会話を開く打ち直しの値（2 つ目からと、元の最初の会話でない会話は `resume:<ID>`。利用者の会話の指定は `first`）。"""
+        if sec.number >= 2 or self.s.again in ("new", "resume"):
+            return again.format("resume", sec.session_id, handover)
+        if self.s.again == "first:" or not self.s.first_session:
+            return again.format("first:", sec.session_id, handover)
+        return again.format("first", None, handover)
+
+    def _resume_hint(self, sec: Section, new_conversation: bool, handover: bool = False) -> str:
+        """端末の打ち直しの文。`handover` で止まったセグメントが登録の名前のアカウントなら値に `+handover:<名前>` を付ける。"""
+        if new_conversation:
+            return MAJOR_AGAIN_RUN.format(again=again.format("new")) + MAJOR_AGAIN_PASTE
+        name = sec.account if handover and sec.account and accounts.NAME_RE.fullmatch(sec.account) else None
+        return MAJOR_AGAIN_RUN.format(again=self._resume_value(sec, name))
 
     def _env_for(self, account: Optional[str], launch: str, session_id: str) -> dict[str, str]:
         """起動先を確定した子の環境の基になる環境（`child_env(decided=True)`・起動先の NDF の `PATH`・起動の ID・会話の ID）。"""
@@ -771,13 +828,14 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         current = switch_decide.target_key(prev.account)
         self.streak = switch_decide.advance(self.streak, self._length(prev, now), kind, current, target, self.s.spin)
 
-    def _before_start(self, update: bool) -> Optional[Ended]:
+    def _before_start(self, update: bool, at: str) -> Optional[Ended]:
         """子を起動する直前の準備。止めるなら `Ended`、起動してよければ None を返す。
 
         `update` が真なら更新の手、偽なら確認の手を呼んで記録する（I1・I3）。起動先のメジャーバージョンが違えば止め（I7）、
         更新や確認を待つ間に停止シグナルファイルが置かれていれば止める。更新の失敗の 1 行は、次の子を実際に起動するときだけ出す（I2）。
         作業ディレクトリが無ければ、更新（作業ディレクトリでコマンドを打つ）も確認もせずに止める（#3842）。
         確かめた起動先の根を `launched_root` に覚え、`_start` が子の `PATH` をそのバージョンにそろえる（#3909）。
+        `at` は止まった時点（`AT_START`・`AT_SWITCH`・`AT_SAME`・`AT_HANDOVER`）で、大きな版上げの 1 行を選ぶ（#5250）。
         """
         missing = self._cwd_missing()
         if missing is not None:
@@ -787,7 +845,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             self.launched_root = self.reader.launched_root = None
             return self._stop_requested()
         self.launched_root = self.reader.launched_root = got.target.root
-        ended = self._stop_if_major_changed(got.target) or self._stop_requested()
+        ended = self._stop_if_major_changed(got.target, at) or self._stop_requested()
         if ended is None and got.result == "failed":
             self._say(UPDATE_FAILED_LINE.format(reason=got.reason, launched=got.target.version or UNKNOWN_VERSION))
         return ended
@@ -802,24 +860,6 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         cwd = self.s.cwd if self.s.cwd_lost is None else self.s.cwd_lost
         return Ended("precondition", LAUNCH_FAILED.format(why=NO_CWD.format(cwd=cwd)))
 
-    def _update_plugin(self) -> Optional[plugin_update.Updated]:
-        """更新の手を呼んで記録し、結果を返す。手が無ければ None。"""
-        if self.s.update is None:
-            return None
-        began = self.clock()
-        got = self.s.update()
-        self._log_update(got, began)
-        return got
-
-    def _confirm_plugin(self) -> Optional[plugin_update.Updated]:
-        """確認の手で起動先を確かめて記録し、更新しなかった結果として返す。手が無ければ None。"""
-        if self.s.confirm is None:
-            return None
-        began = self.clock()
-        got = plugin_update.Updated("skipped", None, None, NO_UPDATE_REASON, self.s.confirm())
-        self._log_update(got, began)
-        return got
-
     def _stop_requested(self) -> Optional[Ended]:
         """停止シグナルファイルを読み直し、あれば消して止まる（子を止めた後の待ちの間に `ndf relay stop --all` が置いた分）。"""
         if not stop_signal.has_stop(self.dir):
@@ -827,61 +867,23 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         stop_signal.drop_stop(self.dir)
         return Ended("", STOP_REASON)
 
-    def _stop_if_major_changed(self, target: plugin_update.Target) -> Optional[Ended]:
+    def _stop_if_major_changed(self, target: plugin_update.Target, at: str) -> Optional[Ended]:
         """起動先のメジャーバージョンが自身と違えば止め、同じなら None を返す（I7）。"""
-        return self._stop_for_major(target) if plugin_update.major_changed(self.s.version, target) else None
+        return self._stop_for_major(target, at) if plugin_update.major_changed(self.s.version, target) else None
 
-    def _log_update(self, got: plugin_update.Updated, began: float) -> None:
-        """`plugin_update` の行を書き、知っていたバージョンを起動先へ進める（#3909）。
+    def _stop_for_major(self, target: plugin_update.Target, at: str) -> Ended:
+        """案内の 1 行を出し、次の子を起動せずに止まる（I7）。設定ディレクトリへは書かない（#5214）。
 
-        確認が失敗して起動先が null でも、更新のコマンドが成功した行（`plugin_update.COMMAND_SUCCEEDED`）なら `to` へ進める
-        （自分で入れたバージョンを次の行で外の更新と取り違えない）。どちらも無ければ進めない。
+        1 行の後半は、ラッパーの種類と止まった時点 `at` で出し分ける（#5250）。起動の引数・パスは入れない。
         """
-        launched = got.target.version
-        self._log(
-            {
-                "kind": "plugin_update",
-                "result": got.result,
-                "from": got.before,
-                "to": got.after,
-                "launched": launched,
-                "wrapper": self.s.version,
-                "outside": self._outside(got),
-                "reason": got.reason,
-                "seconds": round(self.clock() - began, 1),
-            }
-        )
-        if launched is not None:
-            self.known_version = launched
-        elif _command_succeeded(got) and got.after is not None:
-            self.known_version = got.after
-
-    def _outside(self, got: plugin_update.Updated) -> Optional[bool]:
-        """ラッパーの外で上がっていたか。判定できなければ None（#3909）。
-
-        前の比べは、知っていたバージョンとこの行の更新の前（`from`。null なら `launched`）。後の比べは、更新のコマンドが
-        成功した行（`plugin_update.COMMAND_SUCCEEDED`）の `to` と確認で読んだ `launched`（コマンドと確認の間に上がった分）。
-        どちらかが違えば真。後の比べができない行で `from` と `launched` が違えば、その差を更新の結果から説明できないので None。
-        """
-        launched = got.target.version
-        before = got.before if got.before is not None else launched
-        before_compared = self.known_version is not None and before is not None
-        moved_before = before_compared and self.known_version != before
-        after_compared = _command_succeeded(got) and None not in (got.before, got.after, launched)
-        moved_after = after_compared and got.after != launched
-        if moved_before or moved_after:
-            return True
-        unexplained = not after_compared and None not in (got.before, launched) and got.before != launched
-        if unexplained:
-            return None
-        return False if before_compared or after_compared else None
-
-    def _stop_for_major(self, target: plugin_update.Target) -> Ended:
-        """案内の 1 行を出し、次の子を起動せずに止まる（I7）。設定ディレクトリへは書かない（#5214）。"""
         launched, root = target.version, target.root
         if launched is None or root is None:
             raise ValueError("起動先が分からないまま止めない（I8）")
-        line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched)
+        if at == AT_START:
+            terminal = MAJOR_AGAIN_RUN.format(again=again.format("start"))
+        else:
+            terminal = self._resume_hint(self._current(), new_conversation=at == AT_SWITCH, handover=at == AT_HANDOVER)
+        line = MAJOR_CHANGED_LINE.format(own=self.s.version, launched=launched, again=self._again(MAJOR_AGAIN_NAMED, terminal))
         self._say(line)
         return Ended("precondition", line)
 

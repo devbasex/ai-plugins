@@ -36,13 +36,14 @@ from ndf.domains.relay import (
     markers,
     signals,
     stop_signal,
+    switch_decide,
     wrapper,
     wrapper_launch,
 )
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.account_fresh import Fresh
-from relay_children import FakeChild, Spawner, clock_ticks, make_settings, put_usages, register, rows_of
+from relay_children import FakeChild, Spawner, clock_ticks, make_settings, no_work, put_usages, register, rows_of
 
 BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
 FETCHED = 1_795_000_000.0
@@ -647,3 +648,91 @@ def test_5215_run_keeps_isig_until_the_fetch_returns(tmp_path, monkeypatch):
         stdin.close()
         os.close(slave)
         os.close(master)
+
+
+# ---------------------------------------------------------------- #5250: 打ち直しの送り先（決定 3・6）
+
+RESUMED = "0b5c1e2a-3d4f-4a5b-8c6d-7e8f90a1b2c3"
+
+
+@pytest.mark.parametrize("resume", [True, False], ids=["resume", "new"])
+def test_5250_a_held_resume_stops_instead_of_opening_on_the_default_login(tmp_path, resume):
+    # 決定 3: 保留が立つ起動で同じ会話を開くなら、登録済みのアカウントで起動できないとき既定のログインへ落とさず止まる
+    register(tmp_path, "work1")
+    changes = {"first_session": RESUMED, "first_resume": True} if resume else {}
+    s = make_settings(tmp_path, fresh=FakeFresh(work1=failed("429")), **changes)
+    spawn = Spawner([FakeChild([], 0)])
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO())
+    try:
+        ended = w.run("最初の 1 行")
+    finally:
+        for c in spawn.made + spawn.children:
+            c.close()
+    if resume:
+        assert spawn.calls == [] and ended.cause == "account_unavailable"
+        assert ended.reason == wrapper_launch.RESUME_HELD.format(why=w.last_skip)
+    else:
+        assert _envs(spawn) == [None] and spawn.calls[0][0][-1] != "最初の 1 行"
+
+
+def test_5250_without_registered_accounts_a_resume_opens_on_the_default_login(tmp_path):
+    register(tmp_path)
+    s = make_settings(tmp_path, fresh=FakeFresh(), first_session=RESUMED, first_resume=True)
+    spawn = Spawner([FakeChild([], 0)])
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO())
+    try:
+        ended = w.run("最初の 1 行")
+    finally:
+        for c in spawn.made + spawn.children:
+            c.close()
+    assert _envs(spawn) == [None] and spawn.calls[0][0][1:3] == ["--resume", RESUMED] and ended.cause == ""
+
+
+def _handover_run(tmp_path, monkeypatch, fresh, children, handover="work-a", broken=None, over=False, store=None):
+    """`Settings.handover` を置いて同じ会話を開く（`cli._run` は最初の入力を渡さない）。`over` なら文脈の量を上限より上にする。"""
+    if broken is not None:
+        _break_after_initial(monkeypatch, store, broken)
+    if over:
+        monkeypatch.setattr(wrapper.observe, "context_tokens", lambda *a, **k: 10**9)
+    s = make_settings(tmp_path, fresh=fresh, first_session=RESUMED, first_resume=True, handover=handover)
+    spawn = Spawner(children)
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=io.BytesIO())
+    try:
+        ended = w.run("")
+    finally:
+        for c in spawn.made + spawn.children:
+            c.close()
+    return ended, spawn, w
+
+
+def test_5250_a_handover_value_asks_once_on_the_same_account(tmp_path, monkeypatch):
+    # 決定 6 (a): 値の名前と同じアカウントで開けたら、最初の起動に固定の文を付け、引継ぎの起動し直しを足さない
+    register(tmp_path, "work-a")
+    children = [no_work(FakeChild([b"x"] + [b""] * 6, 0))]
+    ended, spawn, w = _handover_run(tmp_path, monkeypatch, FakeFresh(**{"work-a": ok("work-a", 10.0)}), children, over=True)
+    ((argv, env),) = spawn.calls
+    assert env["NDF_CLAUDE_ACCOUNT"] == "work-a" and argv[1:3] == ["--resume", RESUMED]
+    assert argv[-1] == switch_decide.HANDOVER_PROMPT and w.section.handover_asked is True
+
+
+def test_5250_without_the_handover_value_the_context_asks_by_relaunching(tmp_path, monkeypatch):
+    register(tmp_path, "work-a")
+    children = [no_work(FakeChild([b"x"] + [b""] * 6, None)), FakeChild([], 0)]
+    ended, spawn, w = _handover_run(tmp_path, monkeypatch, FakeFresh(**{"work-a": ok("work-a", 10.0)}), children, handover=None, over=True)
+    assert [argv[-1] == switch_decide.HANDOVER_PROMPT for argv, _ in spawn.calls] == [False, True]
+
+
+@pytest.mark.parametrize("other", ["work-b", None], ids=["another-account", "default-login"])
+def test_5250_a_handover_value_sends_nothing_to_another_destination(tmp_path, monkeypatch, other):
+    # 決定 6 (b)(c): 登録済みの別のアカウントか既定のログインで開いたら、固定の文を送らず、引継ぎを頼んだとしない
+    if other is None:
+        store, fresh = register(tmp_path), FakeFresh()
+    else:
+        store = register(tmp_path, "work-a", "work-b")
+        fresh = FakeFresh(**{"work-a": ok("work-a", 10.0), "work-b": ok("work-b", 20.0)})
+    broken = "work-a" if other else None
+    ended, spawn, w = _handover_run(tmp_path, monkeypatch, fresh, [FakeChild([], 0)], broken=broken, store=store)
+    ((argv, env),) = spawn.calls
+    assert env.get("NDF_CLAUDE_ACCOUNT") == other and switch_decide.HANDOVER_PROMPT not in argv
+    assert w.section.handover_asked is False and w.section.target.dropped is True
+    assert not markers.marker_path(w.s.state_dir, RESUMED).exists()
