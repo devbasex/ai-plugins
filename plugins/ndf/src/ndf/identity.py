@@ -238,64 +238,6 @@ def claude_config_root(environ: Mapping[str, str]) -> Path:
     return Path(value) if value else Path.home() / ".claude"
 
 
-def self_config_dir(environ: Mapping[str, str]) -> Path:
-    """devbase でない環境で `ndf self` が `ndf.sh`・錠・導入の記録を置くディレクトリ（`<XDG_CONFIG_HOME か ~/.config>/<名前>`）。"""
-    xdg = environ.get("XDG_CONFIG_HOME")
-    home = Path(environ["HOME"]) if environ.get("HOME") else Path.home()
-    return (Path(xdg) if xdg else home / ".config") / FINAL_NAME
-
-
-# リンクをたどる回数の上限（循環するリンクで止まらない。Linux の MAXSYMLINKS と同じ）
-_LINK_HOPS = 40
-
-
-def _walk(path: Path) -> tuple[set[Path], Path]:
-    """`path` へ届くまでに通るディレクトリエントリ（解決した親の下の名前）と、届いた先の実際のパス。
-
-    名前を 1 つずつ進め、シンボリックリンクなら参照先の名前を残りの前へ足して順にたどる（リンクの連鎖の途中も通る）。
-    1 つの名前につき `lstat` を 1 回だけ打ち、同じ祖先を解決し直さない。無い名前はそのまま進む。
-    """
-    whole = Path(os.path.abspath(path))
-    todo = list(whole.parts[1:])
-    cur = _root(whole)
-    entries: set[Path] = set()
-    hops = 0
-    while todo:
-        name = todo.pop(0)
-        if name in ("", "."):
-            continue
-        if name == "..":
-            cur = cur.parent
-            continue
-        entry = cur / name
-        entries.add(entry)
-        if hops < _LINK_HOPS and entry.is_symlink():
-            hops += 1
-            link = Path(os.readlink(entry))
-            if link.is_absolute():
-                cur = _root(link)
-            todo[:0] = list(link.parts[1:] if link.is_absolute() else link.parts)
-        else:
-            cur = entry
-    return entries, cur
-
-
-def _root(path: Path) -> Path:
-    """絶対パスの根。POSIX で `//` から始まるパスも `/` と同じ場所なので `/` にそろえる（`resolve()` と同じ比べ方）。"""
-    return Path("/") if path.anchor.startswith("/") else Path(path.anchor)
-
-
-def cut_off(locations: list[Path], target: Path) -> list[Path]:
-    """保存先 `locations` のうち、退避（名前の変更）すると `target` へ届かなくなるもの（#5256）。
-
-    `target` への道筋（リンクの連鎖の途中を含む）が通るディレクトリエントリのどれかが、保存先の置かれた場所
-    （親を解決し、保存先そのものの名前はたどらない）と同じなら届かなくなる。退避する保存先の中にあって外を指すリンクも、
-    外にあって保存先を指すリンクも、道筋のエントリとして見つかる。保存先が `target` の中にあるだけなら道筋に無いので外れる。
-    """
-    entries = _walk(target)[0]
-    return [location for location in locations if _walk(Path(os.path.abspath(location)).parent)[1] / location.name in entries]
-
-
 def _config_home() -> Path:
     """Claude Code の設定の保存先（このプロセスの環境で `claude_config_root` を引く）。"""
     return claude_config_root(os.environ)
@@ -658,27 +600,6 @@ def _refuse_unsafe_retire(ident: PluginIdentity, old: list[Path]) -> None:
             + ", ".join(str(p) for p in old)
         )
     refuse_holding_kept(ident, old)
-    _refuse_cutting_off_self(old)
-
-
-def _refuse_cutting_off_self(old: list[Path]) -> None:
-    """退避すると `ndf self` の設定のディレクトリへ届かなくなるなら、何も変えずに `IdentityError` を投げる（#5256）。
-
-    導入の後に `NDF_STATE_HOME` などを変えて、状態の保存先が導入先への道筋に重なった起動でも、`ndf.sh` と導入の記録を動かさない。
-    """
-    if not old:
-        return
-    config = self_config_dir(os.environ)
-    if not os.path.lexists(config):
-        return
-    cutting = cut_off(old, config)
-    if cutting:
-        raise IdentityError(
-            f"退避すると ndf self の設定のディレクトリ（{config}。ndf.sh と導入の記録）へ届かなくなるため、旧い状態の保存先を退避しない。"
-            "XDG_CONFIG_HOME と、XDG_STATE_HOME か NDF_STATE_HOME に別のディレクトリを指定してから打ち直す: "
-            + ", ".join(map(str, cutting)),
-            kind="precondition",
-        )
 
 
 def refuse_holding_kept(ident: PluginIdentity, old: list[Path]) -> None:

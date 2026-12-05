@@ -8,7 +8,7 @@ import pytest
 from launcher_support import LAUNCHER
 from self_support import FakeUv
 
-from ndf.domains.entry import cli as entry_cli, place as places
+from ndf.domains.entry import cli as entry_cli
 from ndf.domains.relay import registry
 
 UNDER_TEST = "ndf_cli_under_test"
@@ -77,12 +77,3 @@ def plain(box, monkeypatch):
     monkeypatch.setenv("SHELL", "/bin/bash")
     monkeypatch.setenv("PATH", "/usr/bin")
     return box / "home", uv
-
-
-@pytest.fixture
-def no_mac_ls(monkeypatch):
-    """macOS の ACL の判定（実物の /bin/ls）を差し替え、呼ばれたパスを記録する。確かめたいテストは上書きする。"""
-    calls = {"acl": [], "tmp": []}
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: calls["acl"].append(real) or True)
-    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: calls["tmp"].append(tmp) or True)
-    return calls

@@ -52,9 +52,9 @@ def test_writer_through_the_entry_leaves_a_prepared_state_dir(state_home, last_r
 
 
 def test_entry_writes_the_retired_locations_to_stderr(state_home, monkeypatch, capsys):
-    # 旧い保存先を退避したら、元と先を標準エラーへ 1 行だけ書き（#5256 の受け入れ条件 4）、サブコマンドはそのまま呼ぶ
-    _v10_state(state_home)
-    _production_logging(monkeypatch)
+    # 旧い保存先を退避したら、元と先を標準エラーへ 1 行ずつ書き、サブコマンドはそのまま呼ぶ
+    state_home.mkdir(parents=True)
+    (state_home / "journal.jsonl").write_text("old")
     calls = []
     _fake_subcommand(monkeypatch, lambda argv: calls.append(argv) or 0)
 
@@ -63,7 +63,8 @@ def test_entry_writes_the_retired_locations_to_stderr(state_home, monkeypatch, c
     assert calls == [[]]
     [moved] = [p for p in state_home.parent.iterdir() if p.name.startswith(state_home.name + identity.RETIRED_SUFFIX)]
     assert (moved / "journal.jsonl").read_text() == "old"
-    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1
+    line = identity.RETIRED_LINE.format(retired_from=state_home, retired_to=moved)
+    assert line in capsys.readouterr().err.splitlines()
 
 
 def test_entry_stops_without_calling_the_subcommand_when_preparing_fails(state_home, monkeypatch, capsys, last_result):
@@ -262,6 +263,16 @@ def _production_logging(monkeypatch) -> None:
     monkeypatch.setattr(logging.root, "handlers", [])
 
 
+def test_entry_writes_one_retired_line_per_location(state_home, monkeypatch, capsys):
+    _v10_state(state_home)
+    _production_logging(monkeypatch)
+    _fake_subcommand(monkeypatch, lambda argv: 0)
+
+    assert cli.main(["fake"]) == 0
+
+    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1
+
+
 def test_test_slot_writes_one_retired_line_per_location(state_home, monkeypatch, tmp_path, capsys):
     # test-slot の本体を直接呼ぶ（エントリポイントから呼ぶと、エントリポイントの用意が先に退避し、test-slot の 1 行を確かめられない）
     from ndf.testing import command, slots
@@ -277,8 +288,6 @@ def test_test_slot_writes_one_retired_line_per_location(state_home, monkeypatch,
     monkeypatch.chdir(project)
     for name in (slots.HELD_ENV, slots.CI_ENV, slots.SLOTS_DIR_ENV):
         monkeypatch.delenv(name, raising=False)
-    # 退避（スロットの保存先の用意）は実際に通し、スロットの確保とメモリの判定は待たずに取れた結果を返す
-    monkeypatch.setattr(slots, "_held", lambda ctx, kind, retired: iter([slots.Held(retired=retired)]))
     monkeypatch.setattr(command, "_run_child", lambda *args: 0)
     _production_logging(monkeypatch)
 

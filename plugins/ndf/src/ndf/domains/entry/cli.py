@@ -122,14 +122,13 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str], ident: identity.PluginIdentity | None = None) -> int:
-    """`ndf self` の入口。`ident` はエントリポイントが読んだ識別情報（無ければ要るときだけ読む）。"""
+def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     environ = dict(os.environ)
     try:
         if args.command == "status":
             return _self_status(environ)
-        work = _Work(args, environ, Path.cwd(), ident)
+        work = _Work(args, environ, Path.cwd())
         return work.run()
     except Stop as exc:
         return result.emit(exc.out)
@@ -301,9 +300,8 @@ def _after_uv_failure(items: list[Leftover]) -> tuple[list[Leftover], list[dict[
 class _Work:
     """`install`・`uninstall` の 1 回。"""
 
-    def __init__(self, args: argparse.Namespace, environ: dict[str, str], cwd: Path, ident: identity.PluginIdentity | None = None) -> None:
+    def __init__(self, args: argparse.Namespace, environ: dict[str, str], cwd: Path) -> None:
         self.args = args
-        self.ident = ident
         self.environ = environ
         self.cwd = cwd
         self.place = places.self_place(environ)
@@ -313,7 +311,7 @@ class _Work:
     def run(self) -> int:
         if uv_bin(self.environ) is None:
             raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
-        if not self.place.devbase and places.overlaps_state(self.place, identity.old_state_locations(self.ident or identity.load())):
+        if places.overlaps_state(self.place, identity.old_state_locations(identity.load())):
             raise _self_stop("precondition", OVERLAPS_STATE)
         if self.args.dry_run:
             return self.body()
@@ -400,18 +398,13 @@ class _Work:
         rc = places.write_rc(self.place, claude, on_path, False, self.acl)
         swept = legacy.sweep(self.environ, "plan", replaced, self.place.tool_dir)
         self.show(self.install_preview(snap, rc, swept, claude))
-        unusable = [item for item in rc if item.reason.startswith(places.KEEP_RC_NO_RECORD)]
-        if unusable and not self.args.dry_run:
-            # 記録が使えず起動ファイルへ足せないと表示で分かれば、uv の入れ直しを打たずに止まる（適用の直前にも記録を確かめ直す）。
-            # 足さない経路（旧い設定の撤去）で記録を確かめられないだけなら止めず、導入の後の欠けとして返す
-            raise _self_stop("precondition", f"{self.place.record}: {places.KEEP_RECORD}")
         if self.args.dry_run:
             return self.emit([*rc, *swept], "変える前の表示だけを出した（何も変えていない）", claude)
         if self.place.devbase and not places.claim_dir(self.place):
             raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
         self.uv_install(snap)
         # 表示で足すと示した起動ファイルにだけ足す（uv の処理中に共有先が変わっても、表示の範囲を超えて追記しない）
-        shown = places.shown_of(rc)
+        shown = frozenset(item.path for item in rc if item.action == "placed")
         rc = places.write_rc(self.place, claude, on_path, True, self.acl, shown)
         self.fish_warning(rc, claude, on_path)
         swept = legacy.sweep(self.environ, "apply", replaced, self.place.tool_dir)
@@ -466,20 +459,12 @@ class _Work:
     def emit(
         self, items: list[Leftover], summary: str, claude: bool | None = None, ndf_path: Path | None = None, gaps: list | None = None
     ) -> int:
-        """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。
-
-        導入の記録を更新・確かめられなかった項目（`places.is_gap`）があれば、それも欠けにして incomplete で返す。
-        """
+        """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。"""
         ndf = ndf_path if ndf_path is not None else (self.place.bin_dir / EXE if self.place.bin_dir is not None else None)
         metrics: dict[str, Any] = {"dry_run": bool(self.args.dry_run), **({"ndf_path": str(ndf)} if ndf is not None else {})}
         if claude is not None:
             metrics["claude_function"] = claude and any(i.path == self.place.rc_file and i.action == "placed" for i in items)
         rows = [_item_row(i) for i in items]
-        # 導入の記録を更新できなかったら、済んだとせず欠けにする（後の撤去が起動ファイルを見つけられない）
-        gaps = [
-            *(gaps or []),
-            *({"kind": "record", "name": str(i.path), "reason": i.reason} for i in items if places.is_gap(i)),
-        ]
         if gaps:
             return result.emit(result.stopped(TOOL, "incomplete", summary, items=rows, metrics=metrics, warnings=self.warnings, gaps=gaps))
         return result.emit(result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=self.warnings))
@@ -514,9 +499,7 @@ class _Work:
                 ]
         # uv の撤去が失敗して導入が残ったら、それが使う ndf.sh・rc の 1 行を外さない（撤去を確かめてから外す）
         remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
-        # 表示で除くと示した起動ファイルだけを変える（表示の後に同期された記録で、変える対象を増やさない）
-        shown = places.shown_of(rc)
-        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl, shown)
+        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)
         # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する
