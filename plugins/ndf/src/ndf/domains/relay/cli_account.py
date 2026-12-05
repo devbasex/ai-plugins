@@ -266,12 +266,14 @@ class _StopRequests:
 
     最初の 1 つだけを例外にして後始末へ移らせ、後から届いたものは覚えるだけにする。後から届いた分まで例外にすると、
     後始末へ移る途中や保存を待つ間に抜けてしまい、新しいトークンを保存できない。
+
+    ハンドラーは標準エラーへ書かない。読み手が止まって満杯になったパイプへの書き込みはブロックする。そうなると、
+    後始末（新しい取得の停止）へ移れず、保存が済んでも終われない。
     """
 
     def __init__(self) -> None:
         self.stopping = False  # 後始末へ移った（後から届いたものは例外にしない）
         self.terminate = False  # `SIGTERM` を受けた（保存を待った後に送り直す）
-        self.told = False
 
     def on_signal(self, signum: int, frame: Any) -> None:
         if signum == signal.SIGTERM:
@@ -279,9 +281,6 @@ class _StopRequests:
         if not self.stopping:
             self.stopping = True
             raise _Terminated() if signum == signal.SIGTERM else KeyboardInterrupt()
-        if not self.told:
-            self.told = True
-            account_fresh.tell_saving()  # 出せなくても例外にしない（保存待ちを抜けない）
 
 
 # 囲んだ間だけハンドラーを替えるシグナルと、替えてよい元のハンドラー（既定の扱いのときだけ替え、無視やほかのハンドラーを上書きしない）
