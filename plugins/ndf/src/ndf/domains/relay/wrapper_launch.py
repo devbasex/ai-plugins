@@ -59,6 +59,12 @@ INHERIT_LINE = "ndf-relay: 既定のログインで起動する。シェルの�
 # 起動時のプロンプトと、使用率の取得の間に端末へ打った入力を子へ送らない。#5215 の決定 4・C3）
 DEFAULT_LINE = "ndf-relay: 既定のログインで起動する"
 PROMPT_HELD = "。送り先を確かめていないので、起動時のプロンプトと使用率の取得の間に打った入力を送らなかった。起動した claude に打ち直す"
+# 同じ会話を開く最初のセグメントで保留が立ち、登録済みのアカウントで起動できないときの停止理由（既定のログインへ落とさない。#5250 の決定 3）
+RESUME_HELD = (
+    "登録済みのアカウントで起動できない（{why}）。送り先を確かめていない既定のログインでは同じ会話を開かずに止めた。"
+    "登録済みのアカウントを使えるようにしてから同じコマンドを打ち直す。既定のログインで開くと決めたら、"
+    "打ったコマンドの前に NDF_RELAY=0 を足して打ち直し、ラッパーを挟まずに claude を起動する"
+)
 # 送り先を確かめていない既定のログインの起動の前に、端末の先行入力を捨てられなかったときの停止理由（子へ渡さないため起動しない）
 TYPEAHEAD_KEPT = "使用率の取得の間に端末へ打った入力を捨てられず、確かめていない送り先へ渡しうる"
 # 使用率の取得の間に、停止（`ndf relay stop`・`restart` の tmux の終了の SIGHUP、SIGTERM）を中断として受ける信号（#5215）
@@ -311,6 +317,8 @@ class LaunchSteps:
                 return Launched(dataclasses.replace(got.target, skipped=skipped), got.child)
             if req.reason in ("limit", "guard", "auth"):  # 同じ会話を別の認証で続けない
                 return SPUN if spun else None
+        if req.choice.hold and req.resume:  # 送り先を確かめていない既定のログインで既存の会話を開かない（#5250 の決定 3）
+            raise Halt(Ended("account_unavailable", RESUME_HELD.format(why=self.last_skip)))
         if self._spins(req.kind, None):
             return SPUN
         env = self._env_for(None, launch, req.session_id)
@@ -322,9 +330,8 @@ class LaunchSteps:
         if hold and not self._discard_typed():
             raise Halt(Ended("precondition", LAUNCH_FAILED.format(why=TYPEAHEAD_KEPT)))
         self._tell_inherited(hold)
-        dropped = hold and bool(req.prompt)
-        if dropped:  # 送らないプロンプトの中継のマーカーを子の起動の前に外す（利用者が打ち直す入力は利用者の入力）
-            markers.take(self.s.state_dir, req.session_id)
+        dropped = self._drops(req, None, hold)
+        self._unmark(req, dropped)  # 利用者が打ち直す入力は利用者の入力
         full = [*argv, req.prompt] if req.prompt and not dropped else argv
         child = self._rewake_child(launch, env, on, gate.version)
         target = Target(None, None, "", req.reason, skipped, None, child, full, None, dropped=dropped)
@@ -353,6 +360,16 @@ class LaunchSteps:
             return False
         return True
 
+    @staticmethod
+    def _drops(req: Launch, name: Optional[str], hold: bool = False) -> bool:
+        """起動先 `name` へ起動時のプロンプトを送らないか。保留（`hold`）か、送ってよい起動先（`handover_to`）と違えば送らない（#5250）。"""
+        return bool(req.prompt) and (hold or (req.handover_to is not None and name != req.handover_to))
+
+    def _unmark(self, req: Launch, dropped: bool, back: bool = False) -> None:
+        """送らないプロンプトの中継のマーカーを子の起動の前に外す。`back` なら起動できなかった子の分を戻す。"""
+        if dropped:
+            (markers.mark if back else markers.take)(self.s.state_dir, req.session_id)
+
     def _skip(self, name: str, code: str) -> None:
         self._log({"kind": "account_dir", "account": name, "reason": code})
         self.last_skip = why_of(code, name)
@@ -378,24 +395,27 @@ class LaunchSteps:
             return None
         built, on, version = self._gate_built(gate, got.argv, helper is not None)
         child = self._rewake_child(launch, got.env, on, version)
-        reason, held = req.reason, req.prompt if helper is not None and req.prompt else None
-        final = built if held is not None or not req.prompt else [*built, req.prompt]
+        dropped = self._drops(req, name)
+        self._unmark(req, dropped)  # 起動できなければ戻す
+        reason, held = req.reason, req.prompt if helper is not None and req.prompt and not dropped else None
+        final = built if held is not None or not req.prompt or dropped else [*built, req.prompt]
         p = got.prepared
         if p is None:
             gen = got.generation
             floor = account_choice.claude_version(got.env, self.s.cwd) if helper is not None else None  # `cli_floor` の記録から読む
             target = Target(
-                name, None, gen, reason, (), None, child, final, got.resolved, helper, got.settings_file, got.pin_file, held, floor
+                name, None, gen, reason, (), None, child, final, got.resolved, helper, got.settings_file, got.pin_file, held, floor, dropped
             )
         else:
             links = p.links
             row = {"kind": "account_dir", "account": name, "reason": p.sync, "local_only": links.local_only, "skipped": links.skipped}
             self._log({**row, "added": links.added})
-            target = Target(name, p.config_dir, p.generation, reason, (), p.lease, child, final, got.resolved)
+            target = Target(name, p.config_dir, p.generation, reason, (), p.lease, child, final, got.resolved, dropped=dropped)
         try:
             return Launched(target, self._spawn_target(target))
         except launch_target.GateFailed as exc:
             target.drop_files()  # 起動しなかった子の一時ファイルと固定のファイルを残さない（起動した子は `_settle` が消す）
+            self._unmark(req, dropped, back=True)
             self._skip(name, exc.code)
             return None
         except BaseException:

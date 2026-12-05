@@ -47,6 +47,7 @@ from ndf.domains.relay import (
     account_files,
     account_fresh,
     accounts,
+    again,
     claude_args,
     context_thresholds,
     hub,
@@ -90,6 +91,11 @@ COMMANDS = {
     "context": "文脈の切り替えの 2 つの値・判定の記録・費用の見込み・作業ごとの集計",
     "cache": "起床の記録（待ち・起床・当たり・費用・避けた書き直しの推定・取り合い）の集計",
 }
+# 打ち直しの環境変数の値が形のどれでもないか、元のコマンドと合わないときの文（値そのものは写さない。#5250）
+AGAIN_INVALID = (
+    f"{again.NAME} の値の形が違うか、元のコマンドと合わない。起動しない。止まったときの案内の 1 行に出た {again.NAME}=<値> を、"
+    "その案内を出した端末の履歴のコマンドに付ける"
+)
 
 
 def plugin_version(root: Path) -> str:
@@ -124,7 +130,8 @@ def _decide() -> int:
     except (ValueError, TypeError) as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"セグメントの状態の JSON の形が違う: {exc}"))
     step = switch_decide.decide(state)._asdict()
-    del step["busy"]  # 子を止める直前の読み直しの条件はラッパーの中だけの値
+    for internal in switch_decide.INTERNAL_FIELDS:  # ラッパーの中だけの値（子を止める直前の読み直しの条件・検出に当たる前の手）
+        del step[internal]
     return result.emit(result.result(TOOL, result.OK, step["reason"], items=[step]))
 
 
@@ -361,8 +368,13 @@ def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict
     }
 
 
-def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None) -> wrapper.Settings:
-    """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。"""
+def wrapper_settings(
+    name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None, got: Optional[again.Again] = None
+) -> wrapper.Settings:
+    """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。
+
+    `got` は打ち直しの環境変数の値（種類を `Settings.again`、引継ぎのアカウントの名前を `Settings.handover` に置く。#5250）。
+    """
     ident = identity.load()
     environ = dict(os.environ)
     cwd, cwd_lost = _cwd(environ)
@@ -396,6 +408,8 @@ def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Pa
         confirm=updater.confirm,
         fetch=accounts.fetch_usage,
         fresh=account_fresh.fetch_fresh_all,
+        again=got.kind if got is not None else None,
+        handover=got.handover if got is not None else None,
     )
 
 
@@ -417,15 +431,60 @@ def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:
         return 127
 
 
-def _run(args: argparse.Namespace) -> int:
-    name = args.name or os.environ.get("NDF_RELAY_NAME") or f"w{os.getpid()}"
-    parsed = claude_args.parse(args.rest, os.environ, sys.stdin.isatty() and sys.stdout.isatty())
+def _again_args(rest: list[str], got: again.Again) -> list[str]:
+    """打ち直しの値に従って、元の引数から起動の引数の列を作り直す（#5250 の決定 5）。合わなければ `again.AgainError`。
+
+    `start` は元のまま。ほかは最初の入力を外し、権限の設定などの引数（`carried`）を元の順のまま残す。元の引数は `NDF_RELAY` を
+    見ずに端末の起動として分ける（`NDF_RELAY=0` は作り直した列の起動のしかたを決めるだけ）。
+    """
+    if got.kind == "start":
+        return list(rest)
+    parsed = claude_args.parse(rest, {}, True)
     if parsed.passthrough:
-        return _passthrough(args.rest, parsed)
+        raise again.AgainError("元のコマンドが対話の起動でない")
+    carried, first = list(parsed.carried), list(parsed.first)
+    if got.kind == "new":
+        return carried
+    if got.kind == "resume" and got.session is not None:
+        return ["--resume", got.session, *carried]
+    session = got.session if got.kind == "first:" else parsed.resume or parsed.session_id
+    if session is None:
+        raise again.AgainError("元のコマンドに会話の指定が無い")
+    return ["--resume", session, *carried, *first]
+
+
+def _default_name(state_dir: Path) -> str:
+    """まだ使われていない状態ディレクトリを排他的に作り、その名前を返す（`w<pid>`、あれば `w<pid>-2`・`w<pid>-3` …。#5250）。"""
+    number = 1
+    while True:
+        name = f"w{os.getpid()}" + ("" if number == 1 else f"-{number}")
+        try:
+            registry.wrapper_dir(state_dir, name).mkdir(mode=0o700, parents=True, exist_ok=False)
+        except FileExistsError:
+            number += 1
+            continue
+        return name
+
+
+def _run(args: argparse.Namespace) -> int:
+    rest, got, raw = args.rest, None, os.environ.pop(again.NAME, None)  # 読んだら消す（子とほかの起動に渡さない）
+    if raw is not None:
+        try:
+            got = again.parse(raw)
+            rest = _again_args(args.rest, got)
+        except again.AgainError:
+            return result.emit(result.stopped(TOOL, "invalid", AGAIN_INVALID))
+    parsed = claude_args.parse(rest, os.environ, sys.stdin.isatty() and sys.stdout.isatty())
+    if parsed.passthrough:
+        return _passthrough(rest, parsed)
     try:  # 起動の副作用（`launch.json`・子の起動）の前に、子へ渡す名前をコントラクトから引けることを確かめる（#4126 の決定 3）
         signals.require_keys()
     except identity.EnvNameError as exc:
         return result.emit(result.stopped(TOOL, "config_broken", str(exc)))
+    # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
+    named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
+    name = named or _default_name(identity.load().state_dir)
+    prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else None
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
     if tty_in:
@@ -433,11 +492,11 @@ def _run(args: argparse.Namespace) -> int:
         _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
     try:
         w = wrapper.Wrapper(
-            wrapper_settings(name, args.rest, parsed), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
+            wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
         )
         if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
             w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
-        ended = w.run(args.prompt or parsed.prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
+        ended = w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
     finally:
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
-from ndf.domains.relay import accounts, markers, registry, signals, stop_signal, switch_decide, wrapper
+from ndf.domains.relay import accounts, again, markers, registry, signals, stop_signal, switch_decide, wrapper
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import (
@@ -114,7 +114,7 @@ def test_i15_a_child_that_keeps_crashing_ends_on_the_spin_with_its_exit_code(tmp
     # 決定 13・I15（検出）: 子が 0 以外ですぐ終わる起動し直しが 3 つ続くと、次を起動せず end（spin）で子の終了コードで終わる
     children = [FakeChild([], 1), FakeChild([], 1), FakeChild([], 1), FakeChild([], 0)]
     ended, spawn, w = run_wrapper(tmp_path, children, spin=switch_decide.Spin(3, 120.0))
-    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.endswith(switch_decide.SPIN_REASON)
+    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.startswith(f"子が終了コード 1 で終わった。{switch_decide.SPIN_REASON}")
     assert [argv[1] for argv, _ in spawn.calls] == ["--session-id", "--resume", "--resume"]
     assert rows_of(w, "end")[-1]["cause"] == "spin"
 
@@ -208,7 +208,11 @@ def _spin_run(tmp_path, children, clock, markers=None, prepare=None):
     return ended, spawn, w, out.getvalue().decode()
 
 
-SPIN_SHOWN = wrapper.SPIN_LINE.format(seconds=120.0, count=3, again=wrapper.AGAIN_RUN)
+def _spin_shown(spawn) -> str:
+    """3 つ目のセグメント（2 つ目からの会話）で子が動いている間の 1 行（#5250。今の会話を開く値を AGAIN_RUN に入れる）。"""
+    return wrapper.SPIN_LINE.format(
+        seconds=120.0, count=3, again=wrapper.AGAIN_RUN.format(again=again.format("resume", spawn.calls[2][0][2]))
+    )
 
 
 def test_i15_spin_keeps_relaying_a_live_child_and_writes_one_stop_row(tmp_path):
@@ -220,7 +224,7 @@ def test_i15_spin_keeps_relaying_a_live_child_and_writes_one_stop_row(tmp_path):
     assert len(spawn.calls) == 3 and (ended.cause, ended.code) == ("spin", 0)
     assert last.exitstatus == 0 and last.written == []  # 止めず・入力も送らない
     assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"]
-    assert shown.count(SPIN_SHOWN) == 1
+    assert shown.count(_spin_shown(spawn)) == 1
     assert rows_of(w, "end")[-1]["cause"] == "spin"
 
 
@@ -245,7 +249,7 @@ def test_i15_spin_hold_lifts_once_the_section_reaches_the_spin_seconds(tmp_path)
     children = [FakeChild([], None), FakeChild([], None), held, FakeChild([], 0)]
     ended, spawn, w, shown = _spin_run(tmp_path, children, clock, markers={0: "/goal 2", 1: "/goal 3", 2: "/goal 4"})
     assert ended.cause == "" and len(spawn.calls) == 4 and spawn.calls[3][0][-1] == "/goal 4"
-    assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"] and shown.count(SPIN_SHOWN) == 1
+    assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"] and shown.count(_spin_shown(spawn)) == 1
     assert w.spin_held is False and w.spin_told is False
 
 
@@ -600,7 +604,7 @@ def test_i7_another_major_stops_before_the_next_child_even_when_the_update_faile
     hands = Hands(updated=[Updated("failed", None, None, "NDF を更新できない: 終了コード 0・JSON の行が無い", target)])
     ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)
     assert ended.cause == "precondition" and spawn.calls == []
-    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0") in out
+    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=wrapper.MAJOR_AGAIN_RUN.format(again="start")) in out
     assert {f: f.read_bytes() for f in sorted((config / "ndf").iterdir())} == before
     assert sorted(config.iterdir()) == [config / "ndf"] and not (tmp_path / "home").exists()
     assert registry.read_state(w.dir)["state"] == "stopped"

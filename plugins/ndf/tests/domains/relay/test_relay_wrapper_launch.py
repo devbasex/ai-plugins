@@ -20,6 +20,7 @@ from ndf.domains.relay import (
     account_dir,
     account_effective,
     accounts,
+    again,
     cli,
     launch_inputs,
     launch_target,
@@ -263,14 +264,27 @@ def test_the_spin_cause_without_a_child_exit_code_has_an_exit_code(capsys):
     assert cli._ended(wrapper.Ended("spin", "再起動ループ")) == causes.exit_code("spin")
 
 
-@pytest.mark.parametrize(("spawned", "again"), [(None, "ndf relay run"), ("1", "ndf relay restart t1")])
-def test_the_spin_line_names_a_command_that_exists(tmp_path, spawned, again):
-    # U8 で閉じるもの 1: 端末のラッパーは ndf relay run を、名前つきのラッパーは tmux の外から ndf relay restart <名前> を案内する
+@pytest.mark.parametrize("spawned", [None, "1"], ids=["terminal", "named"])
+def test_the_spin_line_names_a_command_that_exists(tmp_path, spawned):
+    # #5250: 子が動いている間は止まる場合の再開先を名指さない。端末は /exit の後の終わり方ごとの続け方（何も出さずに終わる
+    # 場合だけ今の会話を開く値）、名前つきは打ち切らずに終わりを待つことと名前つきの文で、ndf relay restart を名指さない
     environ = {**make_settings(tmp_path).environ, **({"NDF_RELAY_SPAWNED": spawned} if spawned else {})}
     w = wrapper.Wrapper(make_settings(tmp_path, environ=environ), spawn=Spawner([]), clock=clock_ticks())
-    line = w._spin_line()
-    assert again in line and ("tmux の外" in line) == bool(spawned)
-    assert cli._parser().parse_args(again.split()[2:]).action == again.split()[2]
+    sid = "22222222-3333-4444-8555-666666666666"
+    child = FakeChild([], None)
+    w.section = wrapper.Section(2, sid, None, child, "launch")
+    try:
+        line = w._spin_line()
+    finally:
+        child.close()
+    value = again.format("resume", sid)
+    for text in (wrapper.MAJOR_AGAIN_RUN.format(again=value), wrapper.MAJOR_AGAIN_RUN.format(again=again.format("new")), "ndf relay run"):
+        assert text not in line
+    assert "ndf relay restart" not in line and "claude --resume" not in line
+    if spawned:
+        assert (wrapper.AGAIN_SPIN_NAMED + wrapper.MAJOR_AGAIN_NAMED.format(name="t1")) in line and again.NAME not in line
+    else:
+        assert wrapper.AGAIN_RUN.format(again=value) in line
 
 
 def test_launch_inputs_do_not_probe_again_until_a_source_changes(tmp_path, monkeypatch):
