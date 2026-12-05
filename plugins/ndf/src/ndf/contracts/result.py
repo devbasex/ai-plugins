@@ -270,9 +270,14 @@ def _format_for(stream: Optional[TextIO]) -> str:
         return JSON
 
 
-def _put_out(obj: dict[str, Any], stream: Optional[TextIO], columns: Optional[Sequence[text_view.Column]] = None) -> None:
-    """結果を出す形で 1 回書く。"""
-    text = text_view.render_text(obj, columns) if _format_for(stream) == TEXT else dumps_line(obj)
+def _put_out(
+    obj: dict[str, Any], stream: Optional[TextIO], columns: Optional[Sequence[text_view.Column]] = None, text: Optional[str] = None
+) -> None:
+    """結果を出す形で 1 回書く。文の形では `text` があればそれを、無ければ結果から組んだ文を出す。"""
+    if _format_for(stream) != TEXT:
+        text = dumps_line(obj)
+    elif text is None:
+        text = text_view.render_text(obj, columns)
     print(text, file=stream or sys.stdout)
 
 
@@ -286,16 +291,17 @@ def emit(
     code: Optional[int] = None,
     stream: Optional[TextIO] = None,
     columns: Optional[Sequence[text_view.Column]] = None,
+    text: Optional[str] = None,
 ) -> int:
     """結果を確かめて 1 行で出し、終了コードを返す。形が違えば元の結果を出さず、値を含まない誤りの文を標準エラーへ書き、代わりの `stopped`（invalid）を
     1 行で出して invalid の終了コードを返す。標準出力が端末なら文で出す（`_format_for`）。`columns` は文の items の表の列と見出し
-    （省けば items のキーを並べる。JSON には効かない）。"""
+    （省けば items のキーを並べる。JSON には効かない）。`text` は文の形で結果の代わりに出す文（人が次に打つ手順の案内など。JSON には効かない）。"""
     if code is None:
         code = code_for(obj)
     errs = _safe_errors(obj, code)
     if errs or code is None:
         return _emit_instead(errs or ["終了コードを決められない（stopped に cause が無い）"], stream)
-    _put_out(obj, stream, columns)
+    _put_out(obj, stream, columns, text)
     return code
 
 

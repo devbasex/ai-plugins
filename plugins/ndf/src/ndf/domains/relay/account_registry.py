@@ -119,6 +119,14 @@ class Identity(NamedTuple):
     org_name: str
 
 
+def same_person(acc: Account, who: Identity) -> bool:
+    """登録と本人が同じメールアドレス（大文字小文字を区別しない）と組織か。どちらかの組織が分からなければ同じとみなす
+    （登録の重複・登録し直しの本人・スロットの設定の引き継ぎが同じ規則を使う）。"""
+    if acc.email.lower() != who.email.lower():
+        return False
+    return not acc.org_id or not who.org_id or acc.org_id == who.org_id
+
+
 class MeteredDecl(NamedTuple):
     provider: str
     env: dict[str, str]

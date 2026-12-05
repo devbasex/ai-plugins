@@ -15,7 +15,17 @@ import time
 
 import pytest
 from ndf.contracts import causes
-from ndf.domains.relay import account_choice, account_dir, accounts, cli, launch_inputs, launch_target, session_env, wrapper
+from ndf.domains.relay import (
+    account_choice,
+    account_dir,
+    account_effective,
+    accounts,
+    cli,
+    launch_inputs,
+    launch_target,
+    session_env,
+    wrapper,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import Usage
 from relay_children import FakeChild, Spawner, clock_ticks, make_settings, put_usage, put_usages, register, rows_of
@@ -383,9 +393,11 @@ def test_launch_inputs_reread_a_metered_setting_updated_right_after_it_was_read(
     s = make_settings(tmp_path)
     r = launch_inputs.Reader(store, s.state_dir, s.environ, tmp_path, [wrapper.CLAUDE])
     target = str(reg.metered_path(store))
-    real_decl, real_stamp = account_choice.metered_decl, account_dir.stat_stamp
+    real_decl, real_stamp = account_choice.metered_decl, account_effective.stat_stamp
     stats: list = []
-    monkeypatch.setattr(account_dir, "stat_stamp", lambda q, *a: (stats.append(1) if str(q) == target else None, real_stamp(q, *a))[1])
+    monkeypatch.setattr(
+        account_effective, "stat_stamp", lambda q, *a: (stats.append(1) if str(q) == target else None, real_stamp(q, *a))[1]
+    )
 
     def decl_then_update(*a):
         got = real_decl(*a)  # 旧設定を読んだ直後に、別のプロセスが設定ファイルと合う設定へ保存し直す

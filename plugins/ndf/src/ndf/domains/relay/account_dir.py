@@ -8,8 +8,8 @@
 - 用意（`prepare`）は排他の中で保留の更新の当て直し → 確かめ → symlink → `.claude.json` の同期 → 使用の届けの順に行い、
   書き戻し（`settle`）は排他の中で確かめ直してから同期し、使用の届けを消す。届けのある間、登録・削除は止まる（I10）
 
-同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files`、使用の届けは `account_lease` にある
-（行数の上限のため分けた）。
+同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files`、使用の届けは `account_lease`、
+実効値の解決と認証の上書きの判定は `account_effective` にある（行数の上限のため分けた）。
 ここから同じ名前で引ける。
 
 10 系の `scripts/lib/claude_account_dir.py` の symlink の作りを移し、確かめと認証の上書きを足した。
@@ -28,11 +28,11 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
+from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
-from ndf.contracts import facts
-from ndf.domains.relay import account_files, claude_args, key_helper
+from ndf.domains.relay import account_files
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay.account_effective import REMOTE_SETTINGS, Resolved, _judge, _of, effective_env, stat_stamp
 
 # 同期・認証ファイル・使用の届けの部品を同じ名前で引けるようにする（詳細設計の関数の表は account_dir に置く）
 from ndf.domains.relay.account_files import REFRESH_LOCK as REFRESH_LOCK
@@ -54,9 +54,6 @@ from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
 
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
-REMOTE_SETTINGS = "remote-settings.json"  # 管理の設定をサーバーから取った写し
-# 実効値の出所の名札のうち、子が受け取った環境そのものを指すもの（設定の層が出所でない）
-CHILD_ENV = "子の環境"
 # アカウント固有の項目（symlink にしない）。前方一致は書き込みの一時ファイルと排他を含む
 LOCAL_PREFIXES = (reg.CRED_FILE, reg.CONFIG_FILE, ".oauth_refresh.lock")
 LOCAL_NAMES = (
@@ -73,12 +70,6 @@ LOCAL_NAMES = (
     reg.BASE_NEXT_FILE,
     reg.PENDING_FILE,
 )
-DEFAULT_API_URL = "https://api.anthropic.com"  # 登録済みアカウントの子に許す唯一の ANTHROPIC_BASE_URL
-MANAGED_FILES = (Path("/etc/claude-code/managed-settings.json"),)
-MANAGED_DIR = Path("/etc/claude-code/managed-settings.d")
-# account-drop の認証の値の変数（ANTHROPIC_API_KEY・ANTHROPIC_AUTH_TOKEN・CLAUDE_CODE_OAUTH_TOKEN）
-AUTH_VALUE_ENV = tuple(r["id"] for r in facts.rows("env", child="account-drop") if r.get("secret"))
-PROFILE_LABEL = "Anthropic のプロファイル"
 
 NOT_LOCAL = account_files.NOT_LOCAL
 RELOGIN_REASONS = ("no_refresh", "identity_mismatch", "legacy_config")
@@ -134,43 +125,6 @@ class Local:
     config: Path
     shared: Path
     ids: dict[str, Optional[tuple[int, int]]]
-
-
-@dataclass
-class Resolved:
-    """Claude Code が採用する実効値と出所。`helper` は確かめにだけ使い、画面・記録・理由の文に出さない。
-
-    `stamps` は読んだか探した源のパスごとの `stat_stamp`（無ければ None）。
-    `profile` は Anthropic の設定ディレクトリの有効なプロファイルの認証の形（無ければ None）。
-    `env`（子の環境の秘密を含みうる）と `helper` は `repr` に出さない（I5）。"""
-
-    env: dict[str, str] = field(repr=False)
-    origin: dict[str, str]
-    helper: Optional[str] = field(repr=False)
-    helper_origin: Optional[str]
-    unresolved: list[str]
-    stamps: dict[str, Optional[tuple]]
-    profile: Optional[str] = None
-    # 確かめた設定への固定（別冊）: 設定ファイルのパス → 比べる範囲の SHA-256（読めないファイルは None）と、
-    # 名前の一覧を記録する場所（`managed-settings.d`）→ その一覧。`hooks_off` は実効の設定の `disableAllHooks`、
-    # `managed_only` は管理の設定の `allowManagedHooksOnly`（どちらかが真なら `--settings` の hook が働かない）
-    pins: dict[str, Optional[str]] = field(default_factory=dict)
-    dirs: dict[str, Optional[list[str]]] = field(default_factory=dict)
-    hooks_off: bool = False
-    managed_only: bool = False
-    # `Extra.keys` で求めたキーの名前 → 定義する最も強い層の出所の名札。値は持たない（I5）
-    key_origin: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Extra:
-    """`effective_env` に追加で求めるもの（省けば何も作らない）。引数の数の上限（6）に収めるため 1 つにまとめる。
-
-    `pin` はキーの子の検証に使う、確かめた設定への固定（`pins`・`dirs`）。`keys` はその最上位のキーを定義する
-    最も強い層の出所（`key_origin`。#4000 の決定 11）。"""
-
-    pin: bool = False
-    keys: Sequence[str] = ()
 
 
 class Launch(NamedTuple):
@@ -305,268 +259,6 @@ def shared_config_file(environ: Mapping[str, str]) -> Path:
     return config_file(reg.shared_config_dir(environ), named)
 
 
-# ---------------------------------------------------------------- 実効値（認証の上書き）
-
-
-@dataclass
-class _Layer:
-    label: str
-    data: dict[str, Any]
-    broken: bool = False
-    path: Optional[Path] = None  # 読んだか探した設定ファイル（`--settings` の JSON の文字列は None）
-
-    @property
-    def has_items(self) -> bool:
-        """ポリシーの項目を 1 つでも持つか（読めない管理の設定も「ある」として数える）。"""
-        return self.broken or bool(self.data)
-
-
-def stat_stamp(path: Union[str, Path], lstat: bool = False) -> Optional[tuple]:
-    """源のスタンプ（`stat`。`lstat` なら `lstat`）。作る側（`Probe.stamps`・`Resolved.stamps`）と比べる側（`launch_inputs`）が共有する。"""
-    try:
-        st = os.lstat(path) if lstat else os.stat(path)
-    except OSError:  # noqa: NDF401 ファイル: 無い源の stat は None で持ち、後から作られると変わる
-        return None
-    return _of(st)
-
-
-def _of(st: os.stat_result) -> tuple:
-    """更新時刻・inode・サイズに、属性の変更時刻とモードを足す（`chmod` で読めるようになった源もスタンプが変わる）。"""
-    return (st.st_mtime_ns, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mode)
-
-
-def _layer(path: Path, label: str, stamps: dict[str, Optional[tuple]], unresolved: Optional[list[str]], need: bool = False) -> _Layer:
-    """設定ファイルを 1 つ読む。読めないか JSON の object でなければ、`unresolved` を渡したときだけその名前を足す。
-
-    `need` なら、無いことも解けないとみなす（`--settings` の指したファイル）。`stamps` と在るか無いかは同じ 1 回の `stat` から取り、
-    在るか無いかが分からない（権限が無いなど）ときは読めないとみなす。"""
-    try:
-        st = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        stamps[str(path)] = None
-        if need and unresolved is not None:
-            unresolved.append(label)
-        return _Layer(label, {}, broken=need, path=path)
-    except OSError:
-        stamps[str(path)] = None
-        if unresolved is not None:
-            unresolved.append(label)
-        return _Layer(label, {}, broken=True, path=path)
-    stamps[str(path)] = _of(st)
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    if not isinstance(data, dict):
-        if unresolved is not None:
-            unresolved.append(label)
-        return _Layer(label, {}, broken=True, path=path)
-    return _Layer(label, data, path=path)
-
-
-def _flag(argv: Sequence[str], name: str) -> tuple[bool, Optional[str]]:
-    """起動引数の `name` の値。(あるか, 値。値が欠ければ None)。同じ引数が続けば後のもの。
-
-    `argv[0]` はコマンドの名前。`--` より後の位置引数と、ほかのオプションの値になった語は読まない（`claude_args` の表）。"""
-    found, value = False, None
-    for opt, v in claude_args.options(argv[1:]):
-        if opt == name:
-            found, value = True, v
-    return found, value
-
-
-def _settings_flag(argv: Sequence[str], cwd: Path, stamps: dict[str, Optional[tuple]], unresolved: list[str]) -> Optional[_Layer]:
-    found, value = _flag(argv, "--settings")
-    if not found:
-        return None
-    if not value:
-        unresolved.append("--settings")
-        return _Layer("--settings", {}, broken=True)
-    if value.lstrip().startswith("{"):
-        try:
-            data = json.loads(value)
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            unresolved.append("--settings")
-            return _Layer("--settings", {}, broken=True)
-        return _Layer("--settings", data)
-    path = Path(value)
-    return _layer(path if path.is_absolute() else cwd / path, "--settings", stamps, unresolved, need=True)
-
-
-def _sources(argv: Sequence[str], unresolved: list[str]) -> set[str]:
-    found, value = _flag(argv, "--setting-sources")
-    if not found:
-        return {"user", "project", "local"}
-    if value is None:
-        unresolved.append("--setting-sources")
-        return {"user", "project", "local"}
-    return {s.strip() for s in value.split(",") if s.strip()}
-
-
-def _env_of(layer: Optional[_Layer]) -> dict[str, str]:
-    e = layer.data.get("env") if layer else None
-    if not isinstance(e, dict):
-        return {}
-    return {k: v if isinstance(v, str) else str(v) for k, v in e.items() if isinstance(v, (str, int, float)) and not isinstance(v, bool)}
-
-
-def _helper_of(layers: Sequence[Optional[_Layer]]) -> tuple[Optional[str], Optional[str]]:
-    """`layers`（優先の高い順）のうち `apiKeyHelper` を定義する最上位の値と出所。空文字は無いものとする。"""
-    for layer in layers:
-        if layer is not None and "apiKeyHelper" in layer.data:
-            v = layer.data["apiKeyHelper"]
-            return (v, layer.label) if isinstance(v, str) and v else (None, None)
-    return None, None
-
-
-def _managed(
-    config_dir: Path, files: Sequence[Path], d: Path, stamps: dict[str, Optional[tuple]], unresolved: list[str]
-) -> tuple[_Layer, list[_Layer], Union[list[str], None, bool]]:
-    """管理の設定の源。(サーバーから取った写し, ファイルの源を重ねる順に, `d` の読んだファイルの名前の一覧)。
-
-    一覧は `d` が無ければ None、列挙できなければ False（固定のファイルに一覧を記録しない）。固定のファイルへはこの 1 回の列挙を
-    記録する（別に列挙し直すと、その間に足されたファイルが一覧にだけ入り、読んでいない中身を helper が照らせない）。"""
-    remote = _layer(config_dir / REMOTE_SETTINGS, f"管理の設定（{REMOTE_SETTINGS}）", stamps, unresolved)
-    out = [_layer(f, f"管理の設定（{f.name}）", stamps, unresolved) for f in files]
-    if not d.is_dir():
-        stamps[str(d.parent)] = stat_stamp(d.parent)
-        return remote, out, None
-    stamps[str(d)] = stat_stamp(d)
-    try:
-        picked = key_helper.listing(d)
-    except OSError:  # 在るのに列挙できない（読めない管理の設定と同じく解けない）
-        label = f"管理の設定（{d.name}）"
-        unresolved.append(label)
-        return remote, [*out, _Layer(label, {}, broken=True)], False
-    if picked is None:  # 確かめた後に消えた
-        return remote, out, None
-    return remote, out + [_layer(d / n, f"管理の設定（{d.name}/{n}）", stamps, unresolved) for n in picked], picked
-
-
-def _profile(env: Mapping[str, str], cwd: Path, stamps: dict[str, Optional[tuple]], unresolved: list[str]) -> Optional[str]:
-    """Anthropic の設定ディレクトリの有効なプロファイル（`active_config`、無ければ `default`）の認証の形。
-
-    相対パスの `ANTHROPIC_CONFIG_DIR` は子の作業ディレクトリ `cwd` から解く（NDF 自身の作業ディレクトリでなく）。"""
-    raw = env.get("ANTHROPIC_CONFIG_DIR")
-    if raw and "\0" in raw:  # パスにならない（値は理由に入れない）。ファイルに触れる前に外す
-        unresolved.append(PROFILE_LABEL)
-        return None
-    conf = cwd / raw if raw else Path.home() / ".config" / "anthropic"
-    active = conf / "active_config"
-    stamps[str(active)] = stat_stamp(active)
-    try:
-        name = active.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        name = ""
-    except (OSError, ValueError):  # 読めない・UTF-8 でない（値は理由に入れない）
-        unresolved.append(PROFILE_LABEL)
-        return None
-    if name in (".", "..") or "/" in name or "\0" in name:  # configs/ の直下のファイルの名前にならない
-        unresolved.append(PROFILE_LABEL)
-        return None
-    layer = _layer(conf / "configs" / f"{name or 'default'}.json", PROFILE_LABEL, stamps, unresolved)
-    auth = layer.data.get("authentication")
-    kind = auth.get("type") if isinstance(auth, dict) else None
-    return kind if isinstance(kind, str) else None
-
-
-def effective_env(
-    env: Mapping[str, str],
-    config_dir: Path,
-    cwd: Path,
-    argv: Sequence[str],
-    user_settings: Optional[Path] = None,
-    extra: Extra = Extra(),
-) -> Resolved:
-    """Claude Code が採用する実効値とその出所（詳細設計の「実効値の作り方」）。ファイルを読むだけで書かない。
-
-    `env`・`argv`・`cwd` は子が実際に受け取る環境・起動引数・作業ディレクトリ。`user_settings` は利用者の設定の解けた先
-    （省けば `<config_dir>/settings.json`）。管理の設定の保存先は `MANAGED_FILES`・`MANAGED_DIR`。`extra` は追加で求めるもので、
-    `pin` が真（キーの子の検証）のときだけ確かめた設定への固定の `pins`・`dirs` を作り（ほかの子では SHA-256 を求めない）、
-    `keys` に渡した最上位のキーの出所を `key_origin` に入れる。"""
-    stamps: dict[str, Optional[tuple]] = {}
-    unresolved: list[str] = []
-    remote, files, picked = _managed(config_dir, MANAGED_FILES, MANAGED_DIR, stamps, unresolved)
-    flag = _settings_flag(argv, cwd, stamps, unresolved)
-    sources = _sources(argv, unresolved)
-    user = _layer(user_settings or config_dir / "settings.json", "利用者の設定", stamps, None) if "user" in sources else None
-    project = _layer(cwd / ".claude" / "settings.json", "プロジェクトの設定", stamps, None) if "project" in sources else None
-    local = _layer(cwd / ".claude" / "settings.local.json", "プロジェクトのローカルの設定", stamps, None) if "local" in sources else None
-    values, origin = dict(env), dict.fromkeys(env, CHILD_ENV)
-    for layer in (user, project, local, flag, *files, remote):  # 優先の低い順に重ねる
-        for k, v in _env_of(layer).items():
-            # プロジェクトとローカルの設定の env で Claude Code が無視する変数（STD8）は重ねない
-            if (layer is project or layer is local) and k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES"):
-                continue
-            values[k], origin[k] = v, layer.label
-    strongest = _strongest(remote, files, [flag, local, project, user])
-    helper, helper_origin = _helper_of(strongest)
-    profile = _profile(values, cwd, stamps, unresolved)
-    layers = [x for x in (user, project, local, flag, *files, remote) if x is not None]
-    pins: dict[str, Optional[str]] = {}
-    dirs: dict[str, Optional[list[str]]] = {}
-    if extra.pin:
-        pins = {str(x.path): None if x.broken else key_helper.view_sha(x.data) for x in layers if x.path is not None}
-        dirs = {str(MANAGED_DIR): picked} if picked is not False else {}
-    hooks_off = any(x.data.get("disableAllHooks") is True for x in layers)
-    managed_only = any(x.data.get("allowManagedHooksOnly") is True for x in (*files, remote))
-    keyed = _key_origins(strongest, extra.keys)
-    return Resolved(values, origin, helper, helper_origin, unresolved, stamps, profile, pins, dirs, hooks_off, managed_only, keyed)
-
-
-def _strongest(remote: _Layer, files: Sequence[_Layer], rest: Sequence[Optional[_Layer]]) -> list[Optional[_Layer]]:
-    """最上位のキーを定義する層を、優先の高い順に返す（サーバーから取ったコピー → 管理者の設定 → ほか）。"""
-    if remote.has_items:
-        return [remote]
-    return list(reversed(files)) if any(f.has_items for f in files) else list(rest)
-
-
-def _key_origins(layers: Sequence[Optional[_Layer]], keys: Sequence[str]) -> dict[str, str]:
-    """`keys` のそれぞれを定義する最も強い層の出所（名札だけ。値は持たない。I5）。"""
-    found = ((k, next((x.label for x in layers if x is not None and k in x.data), None)) for k in keys)
-    return {k: label for k, label in found if label is not None}
-
-
-def _judge(r: Resolved) -> tuple[Optional[str], list[str]]:
-    """実効値に「当たる条件」を当てる。(理由の符号か None, 項目名)。項目名は `<変数か項目>（<出所>）` で値を含まない。"""
-    items = list(r.unresolved)
-    unclear = bool(items)
-
-    def tag(k: str) -> str:
-        return f"{k}（{r.origin[k]}）"
-
-    items += [tag(k) for k in AUTH_VALUE_ENV if r.env.get(k)]
-    for k in reg.PROVIDER_ENV:
-        on = reg.provider_on(r.env.get(k))
-        if on is None:
-            unclear = True
-        if on is not False:
-            items.append(tag(k))
-    if r.helper:
-        items.append(f"apiKeyHelper（{r.helper_origin}）")
-    base = r.env.get("ANTHROPIC_BASE_URL")
-    if base and base.rstrip("/") != DEFAULT_API_URL:
-        items.append(tag("ANTHROPIC_BASE_URL"))
-    items += [tag(k) for k in ("ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE") if r.env.get(k)]
-    federation = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID")
-    if all(r.env.get(k) for k in federation):
-        items.append(f"{'・'.join(federation)}（{r.origin[federation[0]]}）")
-    if r.profile == "oidc_federation":
-        items.append(f"oidc_federation（{PROFILE_LABEL}）")
-    if unclear:
-        return "auth_unresolved", items
-    return ("auth_overridden" if items else None), items
-
-
-def auth_overrides(
-    env: Mapping[str, str], config_dir: Path, cwd: Path, argv: Sequence[str], user_settings: Optional[Path] = None
-) -> list[str]:
-    """登録先の OAuth より上に来る認証の源と、既定でない API の接続先の項目名（値は返さない）。空なら上書きは無い。"""
-    return _judge(effective_env(env, config_dir, cwd, argv, user_settings))[1]
-
-
 # ---------------------------------------------------------------- 実体の確かめ
 
 
@@ -649,10 +341,11 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
             return ...
 
 
-def check_config(local: Local, registered: reg.Account) -> Optional[str]:
-    """設定ファイルの形式と本人の確かめ。旧形式なら `legacy_config`、JSON の object でなければ `account_unreadable`、
-    `oauthAccount` のメールアドレスと組織（登録に組織が無ければメールアドレスだけ）が登録と違えば `identity_mismatch`。"""
-    if local.config.name != reg.CONFIG_FILE:
+def config_person(local: Local, legacy_ok: bool = False) -> Union[reg.Identity, str]:
+    """設定ファイルの `oauthAccount` の本人（メールアドレス・組織の ID・組織名）。旧形式なら `legacy_config`（`legacy_ok` なら旧形式の
+    `.config.json` からも読む）、JSON の object でなければ `account_unreadable`、`oauthAccount` かメールアドレスが無ければ
+    `identity_mismatch`、実体が外れれば `not_account_local`。"""
+    if local.config.name != reg.CONFIG_FILE and not legacy_ok:
         return "legacy_config"
     try:
         data = _read_fixed(local, "config", local.config)
@@ -661,9 +354,19 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     if not isinstance(data, dict):
         return "account_unreadable"
     who = data.get("oauthAccount")
-    if not isinstance(who, dict) or who.get("emailAddress") != registered.email:
+    if not isinstance(who, dict):
         return "identity_mismatch"
-    if registered.org_id and who.get("organizationUuid") != registered.org_id:
+    email, org_id, org_name = (who.get(k) for k in ("emailAddress", "organizationUuid", "organizationName"))
+    return reg.Identity(*(v if isinstance(v, str) else "" for v in (email, org_id, org_name)))
+
+
+def check_config(local: Local, registered: reg.Account) -> Optional[str]:
+    """設定ファイルの形式と本人の確かめ（`config_person`）。メールアドレスと組織（登録に組織が無ければメールアドレスだけ）が
+    登録と違えば `identity_mismatch`。"""
+    who = config_person(local)
+    if isinstance(who, str):
+        return who
+    if not who.email or who.email != registered.email or (registered.org_id and who.org_id != registered.org_id):
         return "identity_mismatch"
     return None
 
@@ -722,6 +425,46 @@ def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: flo
     トークンが空・`expiresAt` が 0・`loginEnded` が `time_limit` になる。#5215 の決定 12）。"""
     o = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
     return isinstance(o, dict) and refresh_dead(o, at)
+
+
+def login_usable(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: float) -> bool:
+    """`read_auth` の返りが使えるログインを持つか（アクセストークンがあり、リフレッシュトークンで更新できる）。"""
+    o = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
+    return isinstance(o, dict) and account_files.filled(o.get("accessToken")) and not refresh_dead(o, at)
+
+
+PENDING_HELD = "held_pending"  # `settled_local` が保留の書き戻しを始めなかった（書き込みのゲートが通さない）
+
+
+class WriteGate(Protocol):
+    """保留の書き戻しを始めてよいかのゲート（一覧の取得の期限のあるゲート。`accounts.FetchGate`）。"""
+
+    def begin_write(self) -> bool: ...
+
+    def end_write(self) -> None: ...
+
+
+def settled_local(store: Path, account: Path, generation: str, shared_file: Path, gate: Optional[WriteGate] = None) -> Union[Local, str]:
+    """実体を確かめ（`check_local`）、同じ世代の保留の更新を当て（`apply_pending`）、書き戻したら実体を取り直す。登録の排他の中で呼ぶ。
+
+    一覧の取得（`accounts._ready`）と `account add` の登録し直しの判定（`account_relogin`）が共有する手順。`gate` を渡すと、保留が
+    あるときは書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに `PENDING_HELD`。返りは `Local` か理由の符号
+    （`not_account_local`・`kept`・`stuck`・`PENDING_HELD`）。"""
+    local = check_local(store, account, shared_file)
+    if isinstance(local, str):
+        return local
+    if local.ids.get(reg.PENDING_FILE) is None:
+        gate = None  # 保留が無ければ書き戻さないので、ゲートを通さない
+    if gate is not None and not gate.begin_write():
+        return PENDING_HELD
+    try:
+        applied = apply_pending(generation, local)
+    finally:
+        if gate is not None:
+            gate.end_write()
+    if applied in ("kept", "stuck"):
+        return applied
+    return check_local(store, account, shared_file) if applied == "written" else local
 
 
 def check_account(

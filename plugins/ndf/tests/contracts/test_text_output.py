@@ -115,13 +115,20 @@ def test_declared_columns_set_the_order_and_headings(tty):
             "fetched_at": "2026-11-18T11:06:41.250000+00:00",
             "error": None,
         },
-        {"name": "sub", "kind": "oauth", "email": "b@example.com", "state": "再登録が要る", "fetched_at": None, "error": "timeout"},
+        {
+            "name": "sub",
+            "kind": "oauth",
+            "email": "b@example.com",
+            "state": account_registry.RELOGIN_STATE,
+            "fetched_at": None,
+            "error": "timeout",
+        },
     ]
     result.emit(result.result("relay", "ok", "登録", items=rows), columns=account_registry.LIST_COLUMNS)
     head, _, row, relogin = tty.getvalue().splitlines()[2:6]
     assert head.split() == ["名前", "種類", "識別", "5h", "7d", "月の額", "状態", "取得時刻", "取れなかった理由"]
     assert row.split() == ["*", "main", "oauth", "a@example.com", "12%", "79%", "-", "使える", "2026-11-18T11:06:41.250000+00:00", "-"]
-    assert relogin.split() == ["sub", "oauth", "b@example.com", "-", "-", "-", "再登録が要る", "-", "timeout"]
+    assert relogin.split() == ["sub", "oauth", "b@example.com", "-", "-", "-", account_registry.RELOGIN_STATE, "-", "timeout"]
 
 
 @pytest.mark.parametrize("given", [["--output-format=json"], ["--output-format", "json"]])

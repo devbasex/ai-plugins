@@ -89,6 +89,15 @@ def _clear_sync(final: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _capacity(store: Path, name: str) -> dict[str, float]:
+    """前の登録のスロットの大きさの設定（`account capacity`）。前の登録が無いか壊れていれば空。"""
+    try:
+        prev = reg.load(store, name)
+    except reg.AccountError:  # 壊れた前の登録は設定を読めないので引き継がない
+        return {}
+    return dict(prev.declared) if prev is not None else {}
+
+
 def register(
     store: Path, name: str, staging: Path, who: reg.Identity, now: float, settle: Optional[Callable[[Optional[str], str], None]] = None
 ) -> str:
@@ -104,13 +113,17 @@ def register(
 def register_held(
     store: Path, name: str, staging: Path, who: reg.Identity, now: float, settle: Optional[Callable[[Optional[str], str], None]] = None
 ) -> str:
-    """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。"""
+    """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。
+
+    同じ名前の登録し直しは、呼ぶ側が前の登録と同じ本人と確かめてから呼ぶ（`account_login._same_owner`）。前の登録の `account capacity` の
+    スロットの大きさの設定を引き継ぐ。"""
     reg.refuse_in_use(store, name)
     final = reg.account_dir(store, name)
     try:
         old: Optional[str] = reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
     except reg.AccountError:  # 壊れた前の登録は世代が分からない。後始末を空文字の世代で打つ
         old = ""
+    capacity = _capacity(store, name)
     new = secrets.token_hex(16)
     row: dict[str, Any] = {
         "name": name,
@@ -122,6 +135,8 @@ def register_held(
     }
     if who.org_id:
         row.update(org_id=who.org_id, org_name=who.org_name)
+    if capacity:
+        row["capacity"] = capacity
     reg.write(staging / reg.ACCOUNT_FILE, row)
     if final.is_dir() and not final.is_symlink():
         _replace_on_relogin(staging, final, now)

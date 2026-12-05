@@ -263,7 +263,7 @@ def test_3604_9_mark_relogin_sets_the_flag_and_keeps_other_items(tmp_path):
     assert after == {**before, "needs_relogin": True}
     assert stat.S_IMODE((tmp_path / "work1" / reg.ACCOUNT_FILE).stat().st_mode) == 0o600
     rows, _ = reg.list_rows(tmp_path, {}, None, lambda _: ([], {}))
-    assert {r["name"]: r for r in rows}["work1"]["state"] == "再登録が要る"
+    assert {r["name"]: r for r in rows}["work1"]["state"] == reg.RELOGIN_STATE
 
 
 def test_mark_relogin_refuses_a_broken_or_missing_registration(tmp_path):
@@ -596,7 +596,7 @@ def test_login_env_does_not_carry_the_parents_provider_or_auth_profile(tmp_path)
     parent = {"PATH": "/bin", **{name: "1" for name in drop}, "NDF_CLAUDE_ACCOUNT": "work9"}
     got = account_login.auth_env(parent, tmp_path / "config")
     assert {"CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_PROFILE"} <= set(drop)
-    assert got == {"PATH": "/bin", "CLAUDE_CONFIG_DIR": str(tmp_path / "config")}
+    assert got == {"PATH": "/bin", "CLAUDE_CONFIG_DIR": str(tmp_path / "config"), "BROWSER": account_login.NO_BROWSER}
 
 
 def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
@@ -629,7 +629,7 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
             "five_hour": 5.0,
             "seven_day": None,
             "capacity_declared": {"five_hour": 10.0, "seven_day": None},
-            "state": "再登録が要る",
+            "state": reg.RELOGIN_STATE,
         },
         {
             "name": "b-unknown",
