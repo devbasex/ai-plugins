@@ -100,3 +100,527 @@ def test_digest_is_dropped_even_for_other_commands(monkeypatch, tmp_path):
 def test_bin_ndf_passes_the_uv_it_used_as_ndf_uv_bin():
     text = (PLUGIN_ROOT / "bin" / "ndf").read_text()
     assert re.search(r'^export NDF_UV_BIN="\$uv_bin"$', text, re.MULTILINE)  # 構文は CI の script-structure が確かめる
+
+
+# --- ndf self install・uninstall・status（Task 4）
+
+import fcntl
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ndf.contracts import facts, limits
+from ndf.domains.entry import place as places
+from ndf.domains.relay import registry
+
+
+def put(path: Path, text: str, mode: int = 0o644) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+class FakeUv:
+    """`run_uv` の差し替え。`tool install` は uv と同じ形（環境・導入記録・保存先のリンク）を作り、子のプロセスを起動しない。"""
+
+    def __init__(self, tool_dir: Path | None = None, bin_dir: Path | None = None, fail: str | None = None) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+        self.dirs = (tool_dir, bin_dir)
+        self.fail = fail
+        self.during = None
+
+    def __call__(self, args, place, environ, python_home=None):
+        args = list(args)
+        self.calls.append((args, {"place": place, "python_home": python_home}))
+        if self.fail is not None and args[:2] == self.fail.split():
+            return subprocess.CompletedProcess(args, 1, "", "error: 失敗の模擬\n")
+        if args[:2] == ["tool", "dir"]:
+            return subprocess.CompletedProcess(args, 0, f"{self.dirs[1] if '--bin' in args else self.dirs[0]}\n", "")
+        if args[:2] == ["tool", "install"]:
+            if self.during is not None:
+                self.during(place, python_home)
+            env = place.tool_dir / "ndf-cli"
+            target = put(env / "bin" / "ndf", "#!/bin/sh\n", 0o755)
+            link = place.bin_dir / "ndf"
+            put(env / "uv-receipt.toml", f'[tool]\nentrypoints = [\n    {{ name = "ndf", install-path = "{link}" }},\n]\n')
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(link):
+                link.unlink()
+            link.symlink_to(target)
+        if args[:2] == ["tool", "uninstall"]:
+            shutil.rmtree(place.tool_dir / "ndf-cli")
+            (place.bin_dir / "ndf").unlink(missing_ok=True)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def named(self, head: str) -> list:
+        return [c for c in self.calls if c[0][:2] == head.split()]
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    """利用者の環境（HOME・設定ディレクトリ）を tmp の下へ寄せ、入れ元の確かめを通す。"""
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_BIN_HOME", "DEVBASE_SHELLRC_DIR", "ZDOTDIR",
+                 "NDF_SELF_PATH", "NDF_SHARED_CONFIG_DIR"):  # fmt: skip
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("NDF_UV_BIN", "/nonexistent/uv")
+    monkeypatch.setattr(entry_cli, "own_root_ok", lambda root, environ, cwd: True)
+    monkeypatch.setattr(registry, "legacy_running", lambda environ: [])
+    return tmp_path
+
+
+@pytest.fixture
+def devbase(box, monkeypatch):
+    rc = box / "shellrc"
+    rc.mkdir()
+    monkeypatch.setenv("DEVBASE_SHELLRC_DIR", str(rc))
+    uv = FakeUv()
+    monkeypatch.setattr(entry_cli, "run_uv", uv)
+    return rc, uv
+
+
+def last_result(capsys) -> dict:
+    captured = capsys.readouterr()
+    return {"out": json.loads(captured.out.strip().splitlines()[-1]), "err": captured.err}
+
+
+def files_under(path: Path) -> set[str]:
+    return {str(p.relative_to(path)) for p in path.rglob("*")} if path.exists() else set()
+
+
+def test_place_of_devbase_and_others(tmp_path):
+    rc = tmp_path / "rc"
+    rc.mkdir()
+    got = places.self_place({"DEVBASE_SHELLRC_DIR": str(rc), "HOME": str(tmp_path)})
+    assert got.tool_dir == rc / ".ndf" / "tools" and got.bin_dir == rc / ".ndf" / "bin" and got.python_dir == rc / ".ndf" / "python"
+    assert got.rc_file == rc / "ndf.sh" and got.lock == rc / ".ndf-self.lock" and got.shell_rcs == () and got.devbase
+    plain = places.self_place({"DEVBASE_SHELLRC_DIR": str(tmp_path / "missing"), "HOME": str(tmp_path), "SHELL": "/bin/zsh"})
+    assert plain.tool_dir is None and plain.rc_file == tmp_path / ".config" / "ndf" / "ndf.sh"
+    assert plain.shell_rcs == (tmp_path / ".zshrc",) and plain.lock == tmp_path / ".local" / "state" / "ndf" / "self.lock"
+    fish = places.self_place({"DEVBASE_SHELLRC_DIR": "", "HOME": str(tmp_path), "SHELL": "/usr/bin/fish"})
+    assert fish.shell_rcs == () and fish.rc_file == tmp_path / ".config" / "ndf" / "ndf.sh" and not fish.devbase
+
+
+def test_startup_files_pick_login_file_of_bash(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    assert places.startup_files("bash", env) == (tmp_path / ".bashrc", tmp_path / ".bash_profile")
+    (tmp_path / ".profile").write_text("")
+    assert places.startup_files("bash", env) == (tmp_path / ".bashrc", tmp_path / ".profile")
+    assert places.startup_files("zsh", {**env, "ZDOTDIR": str(tmp_path / "z")}) == (tmp_path / "z" / ".zshrc",)
+
+
+def test_rc_line_and_body_quote_paths_as_one_literal():
+    odd = Path("/tmp/a b/$x`y\"z'w")
+    line = places.rc_line(odd / "ndf.sh")
+    assert shlex.split(line.split("&&")[1]) == ["[", "-f", str(odd / "ndf.sh"), "]"]
+    assert line.startswith('[ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ]') and line.endswith(places.RC_MARKER)
+    body = places.rc_body(odd, True)
+    assigned = body.splitlines()[1].removeprefix("_ndf_bin=")
+    assert shlex.split(assigned) == [str(odd)]
+    assert "function claude {" in body and 'ndf relay run -- "$@"' in body and "NDF_SELF_PATH" in body
+    assert "function claude" not in places.rc_body(odd, False)
+
+
+def test_shipped_ndf_sh_allows_path_and_function_but_counts_added_lines(tmp_path):
+    sh = put(tmp_path / "ndf.sh", places.rc_body(tmp_path / "x", True))
+    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    put(sh, places.rc_body(tmp_path / "y", False))
+    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    put(sh, places.rc_body(tmp_path / "y", False) + "export SECRET_TOKEN=abc\n")
+    got = places.shipped_form(sh, "ndf.sh")
+    assert got == (False, 1) and "SECRET" not in repr(got)
+
+
+def test_receipt_of_states(tmp_path):
+    assert places.receipt_of(tmp_path).state == "no-env"
+    (tmp_path / "ndf-cli").mkdir()
+    assert places.receipt_of(tmp_path).state == "no-receipt"
+    put(tmp_path / "ndf-cli" / "uv-receipt.toml", "[tool]\nentrypoints = []\n")
+    got = places.receipt_of(tmp_path)
+    assert got.state == "ok" and got.paths == () and got.entries is not None
+    put(tmp_path / "ndf-cli" / "uv-receipt.toml", "not toml [")
+    assert places.receipt_of(tmp_path).state == "no-receipt"
+
+
+def test_bin_owner_kinds(box):
+    tools, bins = box / "tools", box / "bin"
+    link = bins / "ndf"
+    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "absent"
+    put(link, "#!/bin/sh\necho mine\n", 0o755)
+    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "other"
+    relay = box / "claude" / "ndf" / "relay.py"
+    put(link, facts.row("entry-legacy", "bin-ndf")["shipped"][-1].replace("{copy}", str(relay)), 0o755)
+    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "legacy"
+    put(link, link.read_text() + "echo more\n", 0o755)
+    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "other"
+    link.unlink()
+    FakeUv()(["tool", "install"], places.Place(tools, bins, None, box / "ndf.sh", (), box / "l", None), {})
+    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "ndf-cli"
+
+
+def test_install_in_devbase_passes_dirs_to_uv_and_writes_nothing_under_claude(devbase, box, capsys):
+    rc, uv = devbase
+    assert entry_cli.main(["install"]) == 0
+    got = last_result(capsys)
+    ((args, kw),) = uv.named("tool install")
+    assert args[:4] == ["tool", "install", "--force", "--managed-python"] and args[4] == str(identity.ROOT / "cli")
+    place = kw["place"]
+    assert place.tool_dir == rc / ".ndf" / "tools" and place.bin_dir == rc / ".ndf" / "bin"
+    home = kw["python_home"]
+    assert home.parent == rc / ".ndf" / "python"
+    record = json.loads((rc / ".ndf" / "python.json").read_text())
+    assert [r["name"] for r in record["installed"]] == [home.name] and "pending" not in record
+    assert places.shipped_form(rc / "ndf.sh", "ndf.sh") == (True, 0) and "function claude" in (rc / "ndf.sh").read_text()
+    assert got["out"]["status"] == "ok" and got["out"]["metrics"] == {
+        "ndf_path": str(rc / ".ndf" / "bin" / "ndf"),
+        "dry_run": False,
+        "claude_function": True,
+    }
+    assert "--- 置く ndf.sh の中身 ---" in got["err"] and places.MARKER in got["err"]
+    assert (rc / ".ndf-self.lock").exists() and (rc / ".ndf" / "owner.json").exists()
+    assert not (box / "claude").exists()  # 共有の ~/.claude へコンテナごとのパスを書かない（受け入れ条件 9）
+    assert not any(p.name in ("relay.py", "relay.root", "relay.version") for p in box.rglob("*"))  # 受け入れ条件 5
+    entry_cli.main(["install"])
+    assert uv.named("tool install")[1][1]["python_home"] == home  # 2 回目は同じ専用のディレクトリを使い回す
+
+
+def test_python_put_outside_the_own_dir_is_not_recorded(devbase, capsys):
+    rc, uv = devbase
+    uv.during = lambda place, home: (place.python_dir / "stray").mkdir(parents=True)
+    entry_cli.main(["install"])
+    names = [r["name"] for r in json.loads((rc / ".ndf" / "python.json").read_text())["installed"]]
+    assert "stray" not in names and len(names) == 1
+
+
+def test_no_claude_function_in_devbase_still_places_ndf_sh(devbase, capsys):
+    rc, _ = devbase
+    assert entry_cli.main(["install", "--no-claude-function"]) == 0
+    text = (rc / "ndf.sh").read_text()
+    assert "function claude" not in text and "_ndf_bin=" in text
+    assert last_result(capsys)["out"]["metrics"]["claude_function"] is False
+
+
+def test_dry_run_changes_nothing(devbase, box, capsys):
+    rc, uv = devbase
+    before = files_under(box)
+    assert entry_cli.main(["install", "--dry-run"]) == 0
+    got = last_result(capsys)
+    assert files_under(box) == before and uv.named("tool install") == []
+    assert got["out"]["metrics"]["dry_run"] is True and "何も変えていない" in got["out"]["summary"]
+    assert any(i["action"] == "placed" and i["path"] == str(rc / "ndf.sh") for i in got["out"]["items"])
+
+
+@pytest.mark.parametrize("case", ["user-bin", "no-receipt", "foreign-ndf-dir", "not-enabled"])
+def test_precondition_writes_nothing_under_ndf(devbase, monkeypatch, capsys, case):
+    rc, uv = devbase
+    if case == "user-bin":
+        put(rc / ".ndf" / "bin" / "ndf", "#!/bin/sh\necho mine\n", 0o755)
+    elif case == "no-receipt":
+        (rc / ".ndf" / "tools" / "ndf-cli").mkdir(parents=True)
+    elif case == "foreign-ndf-dir":
+        put(rc / ".ndf" / "notes.txt", "mine\n")
+    else:
+        monkeypatch.setattr(entry_cli, "own_root_ok", lambda root, environ, cwd: False)
+    before = files_under(rc / ".ndf")
+    assert entry_cli.main(["install"]) != 0
+    out = last_result(capsys)["out"]
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "precondition"
+    assert uv.named("tool install") == [] and files_under(rc / ".ndf") == before and not (rc / "ndf.sh").exists()
+
+
+def test_uv_failure_stops_without_sweeping_and_closes_pending(devbase, box, capsys):
+    rc, uv = devbase
+    uv.fail = "tool install"
+    relay = put(box / "claude" / "ndf" / "relay.py", facts.row("entry-legacy", "relay-py")["shipped"][-1].replace("{code}", "2"), 0o755)
+    assert entry_cli.main(["install"]) != 0
+    out = last_result(capsys)["out"]
+    assert out["cause"]["kind"] == "deps_missing" and "失敗の模擬" in out["summary"]
+    assert relay.exists() and not (rc / "ndf.sh").exists()
+    assert "pending" not in json.loads((rc / ".ndf" / "python.json").read_text())
+
+
+def test_missing_uv_stops(devbase, monkeypatch, capsys):
+    monkeypatch.setattr(entry_cli, "uv_bin", lambda environ: None)
+    assert entry_cli.main(["install"]) != 0
+    assert last_result(capsys)["out"]["cause"]["kind"] == "deps_missing"
+
+
+def test_lock_held_elsewhere_stops_without_waiting(devbase, monkeypatch, capsys):
+    rc, uv = devbase
+    monkeypatch.setattr(limits, "seconds", lambda name: 0.0)
+    fd = os.open(rc / ".ndf-self.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        assert entry_cli.main(["install"]) != 0
+    finally:
+        os.close(fd)
+    assert last_result(capsys)["out"]["cause"]["kind"] == "wait_timeout" and uv.calls == []
+
+
+def test_recheck_passes_on_first_install_and_stops_on_change(box):
+    place = places.Place(box / "tools", box / "bin", None, box / "ndf.sh", (), box / "l", None)
+    first = entry_cli.uv_snapshot(place, places.receipt_of(place.tool_dir))
+    entry_cli.recheck_uv(place, first)  # どちらも no-env（entries が None）で一致する
+    put(place.bin_dir / "ndf", "#!/bin/sh\n", 0o755)
+    with pytest.raises(entry_cli.Stop) as stop:
+        entry_cli.recheck_uv(place, first)
+    assert stop.value.out["cause"]["kind"] == "precondition" and str(place.bin_dir / "ndf") in str(stop.value)
+
+
+def test_recheck_stops_when_tool_env_is_swapped(box):
+    place = places.Place(box / "tools", box / "bin", None, box / "ndf.sh", (), box / "l", None)
+    FakeUv()(["tool", "install"], place, {})
+    before = entry_cli.uv_snapshot(place, places.receipt_of(place.tool_dir))
+    env = place.tool_dir / "ndf-cli"
+    shutil.copytree(env, box / "copy", symlinks=True)
+    shutil.rmtree(env)
+    (box / "copy").rename(env)
+    with pytest.raises(entry_cli.Stop):
+        entry_cli.recheck_uv(place, before)
+
+
+def test_uninstall_in_devbase_removes_tool_ndf_sh_and_python(devbase, box, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    home = uv.named("tool install")[0][1]["python_home"]
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == 0
+    got = last_result(capsys)
+    assert uv.named("tool uninstall")[0][0] == ["tool", "uninstall", "ndf-cli"] and not any(c[0][:1] == ["python"] for c in uv.calls)
+    assert not (rc / "ndf.sh").exists() and not home.exists()
+    assert (rc / ".ndf-self.lock").exists() and entry_cli.SHARED in got["out"]["warnings"]
+    assert str(rc / "ndf.sh") in got["err"]
+
+
+def test_uninstall_keeps_everything_of_uv_when_install_path_is_users(devbase, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    home = uv.named("tool install")[0][1]["python_home"]
+    link = rc / ".ndf" / "bin" / "ndf"
+    link.unlink()
+    put(link, "#!/bin/sh\necho mine\n", 0o755)
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == 0
+    items = last_result(capsys)["out"]["items"]
+    assert uv.named("tool uninstall") == [] and home.exists() and link.exists() and not (rc / "ndf.sh").exists()
+    assert {"path": str(link), "action": "kept", "reason": "NDF が置いたものではないので uv の撤去を打たない"} in items
+
+
+def test_uninstall_failure_of_uv_keeps_python(devbase, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    home = uv.named("tool install")[0][1]["python_home"]
+    uv.fail = "tool uninstall"
+    entry_cli.main(["uninstall"])
+    assert home.exists() and any("uv tool uninstall" in w for w in last_result(capsys)["out"]["warnings"])
+
+
+def test_rerun_after_interrupted_uninstall_drops_python(devbase, monkeypatch, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    home = uv.named("tool install")[0][1]["python_home"]
+
+    real = places.drop_pythons
+
+    def boom(place, apply, tool_gone):
+        if apply:
+            raise RuntimeError("中断の模擬")
+        return real(place, apply, tool_gone)
+
+    monkeypatch.setattr(places, "drop_pythons", boom)
+    with pytest.raises(RuntimeError):
+        entry_cli.main(["uninstall"])
+    monkeypatch.undo()
+    monkeypatch.setenv("DEVBASE_SHELLRC_DIR", str(rc))
+    monkeypatch.setattr(entry_cli, "run_uv", uv)
+    monkeypatch.setattr(entry_cli, "own_root_ok", lambda root, environ, cwd: True)
+    count = len(uv.named("tool uninstall"))
+    assert entry_cli.main(["uninstall"]) == 0
+    assert len(uv.named("tool uninstall")) == count and not home.exists()
+
+
+def test_uninstall_does_not_touch_foreign_ndf_dir(devbase, capsys):
+    rc, uv = devbase
+    put(rc / ".ndf" / "notes.txt", "mine\n")
+    assert entry_cli.main(["uninstall"]) == 0
+    assert uv.named("tool uninstall") == [] and (rc / ".ndf" / "notes.txt").exists()
+
+
+@pytest.fixture
+def plain(box, monkeypatch):
+    """devbase でない環境（uv の既定の保存先を FakeUv が返す）。"""
+    uv = FakeUv(box / "uvtools", box / "uvbin")
+    monkeypatch.setattr(entry_cli, "run_uv", uv)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    return box / "home", uv
+
+
+def test_install_outside_devbase_writes_ndf_sh_and_both_bash_files(plain, box, capsys):
+    home, uv = plain
+    put(home / ".bashrc", "alias ll='ls -l'")  # 改行で終わらない
+    assert entry_cli.main(["install"]) == 0
+    ((args, _),) = uv.named("tool install")
+    assert "--managed-python" not in args
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    line = places.rc_line(sh)
+    assert (home / ".bashrc").read_text() == f"alias ll='ls -l'\n{line}\n"
+    assert (home / ".bash_profile").read_text() == f"{line}\n"
+    record = json.loads((home / ".local" / "state" / "ndf" / "self.json").read_text())
+    assert {r["path"]: r["created"] for r in record["rc_edits"]} == {str(home / ".bashrc"): False, str(home / ".bash_profile"): True}
+    entry_cli.main(["install"])
+    assert (home / ".bashrc").read_text().count(line) == 1  # 2 回打っても 1 行
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == 0
+    assert (home / ".bashrc").read_text() == "alias ll='ls -l'\n" and not (home / ".bash_profile").exists() and not sh.exists()
+
+
+def test_install_under_fish_writes_no_shell_files_and_warns(plain, monkeypatch, capsys):
+    home, _ = plain
+    monkeypatch.setenv("SHELL", "/usr/bin/fish")
+    assert entry_cli.main(["install"]) == 0
+    out = last_result(capsys)["out"]
+    assert not (home / ".config" / "ndf" / "ndf.sh").exists() and not (home / ".bashrc").exists()
+    assert any("ndf relay run" in w for w in out["warnings"]) and not any(places.RC_MARKER in w for w in out["warnings"])
+
+
+def test_fish_reinstall_without_function_rewrites_previous_ndf_sh(plain, monkeypatch, capsys):
+    home, _ = plain
+    entry_cli.main(["install"])
+    monkeypatch.setenv("SHELL", "/usr/bin/fish")
+    entry_cli.main(["install", "--no-claude-function"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    assert "function claude" not in sh.read_text() and places.rc_line(sh) in (home / ".bashrc").read_text()
+
+
+def test_no_function_and_on_path_removes_previous_settings(plain, box, monkeypatch, capsys):
+    home, _ = plain
+    put(home / ".bashrc", "export A=1\n")
+    entry_cli.main(["install"])
+    monkeypatch.setenv("PATH", f"{box / 'uvbin'}:/usr/bin")
+    assert entry_cli.main(["install", "--no-claude-function", "--dry-run"]) == 0
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    assert sh.exists() and {"removed"} <= {i["action"] for i in last_result(capsys)["out"]["items"]}
+    entry_cli.main(["install", "--no-claude-function"])
+    assert not sh.exists() and places.RC_MARKER not in (home / ".bashrc").read_text()
+
+
+def test_path_added_by_previous_ndf_sh_does_not_count(plain, box, monkeypatch, capsys):
+    home, _ = plain
+    monkeypatch.setenv("PATH", f"{box / 'uvbin'}:/usr/bin")
+    monkeypatch.setenv("NDF_SELF_PATH", str(box / "uvbin"))
+    entry_cli.main(["install", "--no-claude-function"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    assert sh.exists() and "function claude" not in sh.read_text()
+
+
+def test_remove_rc_keeps_mode_and_group_of_rc(plain, monkeypatch, capsys):
+    home, _ = plain
+    put(home / ".bashrc", "export A=1\n")
+    entry_cli.main(["install"])
+    (home / ".bashrc").chmod(0o600)
+    seen = {}
+    real = places.signals.replace_text
+
+    def spy(path, text, mode=None, gid=None, before_write=None):
+        if path.name == ".bashrc":
+            seen.update(mode=mode, gid=gid)
+        return real(path, text, mode=mode, gid=gid, before_write=before_write)
+
+    monkeypatch.setattr(places.signals, "replace_text", spy)
+    entry_cli.main(["uninstall"])
+    assert seen == {"mode": 0o600, "gid": os.stat(home / ".bashrc").st_gid} and (home / ".bashrc").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("case", ["acl", "inherited", "other-owner"])
+def test_remove_rc_keeps_rc_it_cannot_replace_faithfully(plain, monkeypatch, capsys, case):
+    home, _ = plain
+    put(home / ".bashrc", "export A=1\n")
+    entry_cli.main(["install"])
+    before = (home / ".bashrc").read_text()
+    if case == "acl":
+        monkeypatch.setattr(os, "listxattr", lambda target: [places.ACL_XATTR], raising=False)
+    elif case == "inherited":
+        monkeypatch.setattr(os, "listxattr", lambda target: [places.ACL_XATTR] if isinstance(target, int) else [], raising=False)
+    else:
+        monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+    capsys.readouterr()
+    entry_cli.main(["uninstall"])
+    items = last_result(capsys)["out"]["items"]
+    assert (home / ".bashrc").read_text() == before
+    assert {"path": str(home / ".bashrc"), "action": "kept", "reason": places.KEEP_RC} in items
+    assert not [p for p in home.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_mac_ls_runs_once_per_rc_unless_changed(tmp_path, monkeypatch):
+    rc = put(tmp_path / ".bashrc", "x\n")
+    calls = []
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: calls.append(real) or True)
+    seen: dict = {}
+    assert places._acl_free(rc, seen) and places._acl_free(rc, seen) and len(calls) == 1
+    os.chmod(rc, 0o640)  # ctime が変わる
+    places._acl_free(rc, seen)
+    assert len(calls) == 2
+
+
+def test_mac_ls_output_is_parsed_for_plus_and_file_inherit(tmp_path, monkeypatch):
+    rc = tmp_path / ".bashrc"
+    out = {
+        "plain": f"drwxr-xr-x  5 u  staff  160 Dec  1 10:00 {tmp_path}\n 0: group:everyone deny delete\n-rw-r--r--  1 u  staff  10 Dec  1 10:00 {rc}\n",
+        "plus": f"drwxr-xr-x  5 u  staff  160 Dec  1 10:00 {tmp_path}\n-rw-r--r--+ 1 u  staff  10 Dec  1 10:00 {rc}\n 0: user:x allow read\n",
+        "inherit": f"drwxr-xr-x+ 5 u  staff  160 Dec  1 10:00 {tmp_path}\n 0: user:x allow read,file_inherit\n-rw-r--r--  1 u  staff  10 Dec  1 10:00 {rc}\n",
+        "odd": "something else\n",
+    }
+    for name, want in (("plain", True), ("plus", False), ("inherit", False), ("odd", False)):
+        monkeypatch.setattr(places.subprocess, "run", lambda argv, body=out[name], **k: subprocess.CompletedProcess(argv, 0, body, ""))
+        assert places.mac_acl_free(rc) is want, name
+
+
+def test_status_reports_ndf_ndf_sh_and_rc(devbase, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    tool = rc / ".ndf" / "tools" / "ndf-cli"
+    link = rc / ".ndf" / "bin" / "ndf"
+
+    def listing(args, place, environ, python_home=None):
+        return subprocess.CompletedProcess(args, 0, f"ndf-cli v1.0.0 ({tool})\n- ndf ({link})\n", "")
+
+    capsys.readouterr()
+    entry_cli.run_uv = listing  # monkeypatch が元へ戻す（devbase の fixture が差し替えた属性）
+    assert entry_cli.main(["status"]) == 0
+    items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
+    assert items[str(link)]["action"] == "present" and items[str(rc / "ndf.sh")]["action"] == "present"
+    assert "claude 関数あり" in items[str(rc / "ndf.sh")]["reason"]
+
+
+def test_own_root_ok_uses_the_launchers_candidates(tmp_path, monkeypatch):
+    from launcher_support import claude_world, settings
+
+    config = tmp_path / "claude"
+    project = tmp_path / "proj"
+    project.mkdir()
+    env = {"CLAUDE_CONFIG_DIR": str(config), "CODEX_HOME": str(tmp_path / "codex"), "HOME": str(tmp_path)}
+
+    class Stub:
+        pass
+
+    root = claude_world(Stub(), tmp_path, config)
+    assert entry_cli.own_root_ok(root, env, project) is False  # cli/src が無い
+    shutil.copytree(PLUGIN_ROOT / "cli" / "src", root / "cli" / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    assert entry_cli.own_root_ok(root, env, project) is True
+    assert not list((root / "cli").rglob("__pycache__"))
+    settings(config / "settings.json", False)
+    assert entry_cli.own_root_ok(root, env, project) is False
+
+
+def test_self_is_registered_and_dispatched(devbase, capsys):
+    assert cli.COMMANDS["self"] == "ndf.domains.entry.cli"
+    assert cli.main(["self", "install", "--dry-run"]) == 0
+    assert last_result(capsys)["out"]["tool"] == "self"

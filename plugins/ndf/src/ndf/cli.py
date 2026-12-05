@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 # argparse が使い方の誤りで終わるときの終了コード
 ARGPARSE_USAGE_EXIT = 2
 # ランチャー（cli/src/ndf_cli）が起動のたびに渡す、自分のパッケージの .py のファイルすべてのダイジェストの環境変数
-LAUNCHER_DIGEST_ENV = "NDF_LAUNCHER_DIGEST"
+LAUNCHER_DIGEST_ENV = identity.env_name("launcher-digest")
 # ランチャーの食い違いの確かめを持つモジュール
 ENTRY_MODULE = "ndf.domains.entry.cli"
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
@@ -72,6 +72,7 @@ COMMANDS: dict[str, str] = {
     "release-steps": "ndf.domains.release.cli",
     "route": "ndf.core.route",
     "samples": "ndf.domains.samples.cli",
+    "self": "ndf.domains.entry.cli",
     "settings": "ndf.domains.settings.cli",
     "statusline": "ndf.domains.statusline.cli",
     "test-slot": "ndf.testing.command",

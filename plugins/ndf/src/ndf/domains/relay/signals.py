@@ -32,6 +32,7 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
 from collections import Counter
 from contextlib import contextmanager, suppress
@@ -232,12 +233,23 @@ def held(path: Path, wait: float) -> Iterator[bool]:
         os.close(fd)
 
 
-def replace_text(path: Path, text: str, mode: Optional[int] = None) -> None:
+def replace_text(
+    path: Path,
+    text: str,
+    mode: Optional[int] = None,
+    gid: Optional[int] = None,
+    before_write: Optional[Callable[[int], None]] = None,
+) -> None:
     """親の保存先を作り、同じ保存先の一時の名前（`.<名前>.<pid>.tmp`）へ書いてから名前を変える。
 
     `mode` を渡すと、一時のファイルを 0600 で作って書く前にその権限にする（秘密を持つ中身が一時でも広い権限で置かれない）。
+    `gid` を渡すと、一時のファイルを乱数の名前で排他的に作り（既存のファイルやリンクを開かない）、書く前にその所有グループと
+    権限にしてから `before_write`（渡したときだけ）をその記述子で呼ぶ。どこかで失敗したら一時のファイルを消して送出し、元を変えない。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    if gid is not None:
+        _replace_owned(path, text, 0o600 if mode is None else mode, gid, before_write)
+        return
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     if mode is None:
         tmp.write_text(text, encoding="utf-8")
@@ -247,6 +259,25 @@ def replace_text(path: Path, text: str, mode: Optional[int] = None) -> None:
             os.fchmod(f.fileno(), mode)
             f.write(text)
     os.replace(tmp, path)
+
+
+def _replace_owned(path: Path, text: str, mode: int, gid: int, before_write: Optional[Callable[[int], None]]) -> None:
+    """`replace_text` の `gid` を渡した経路。一時のファイルは `mkstemp`（`O_CREAT | O_EXCL`・0600）で作る。"""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        os.fchown(fd, -1, gid)
+        os.fchmod(fd, mode)
+        if before_write is not None:
+            before_write(fd)
+        with os.fdopen(os.dup(fd), "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 一時のファイルが既に無ければ消す物が無い
+            os.unlink(tmp)
+        raise
+    finally:
+        os.close(fd)
 
 
 def replace_json(path: Path, data: Mapping[str, Any]) -> None:

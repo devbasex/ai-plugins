@@ -1,18 +1,38 @@
-"""ランチャーとプラグインのランチャーの食い違いの確かめ（#5214 の決定 3）。
+"""`ndf self install`・`uninstall`・`status` と、ランチャーとプラグインのランチャーの食い違いの確かめ（#5214）。
+
+    ndf self install [--dry-run] [--no-claude-function]   # uv の tool に ndf を入れ、ndf.sh を置き、古いエントリポイントを片付ける
+    ndf self uninstall [--dry-run]                         # 入れた ndf と ndf.sh・rc の 1 行を消し、古いエントリポイントを片付ける
+    ndf self status                                        # 入れた ndf・ndf.sh・rc の 1 行・残っている古いエントリポイント
+
+install と uninstall は、保存先の錠の中で、変える前の表示（標準エラー）を出してから変える。既存のファイルの中身は出さない。
 
 ランチャー（`cli/src/ndf_cli/` のパッケージ）は入れた先へ写しが残るので、プラグインの更新で中身が変わると古いまま動く。
 ランチャーが起動のたびに渡す `NDF_LAUNCHER_DIGEST`（自分のパッケージの `.py` のファイルすべてのダイジェスト）を、
 プラグインの同じパッケージのダイジェストと比べる。計算はランチャーの `digest.py` の 1 か所にあり、本体はそれをパスで読んで使う。
-`ndf self` のサブコマンドは、ここへ同じ Issue の後のタスクで足す。
 """
 
 from __future__ import annotations
 
+import argparse
+import fcntl
 import functools
+import importlib
 import importlib.util
+import os
+import re
+import shutil
+import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, NamedTuple
+
+from ndf import cli, identity
+from ndf.contracts import limits, result
+from ndf.domains.entry import legacy, place as places
+from ndf.domains.entry.legacy import Leftover
+from ndf.domains.entry.place import Owner, Place, Receipt
+from ndf.domains.relay import signals
 
 LAUNCHER_REL = Path("cli/src/ndf_cli")
 # この本体と同じプラグインのランチャーの、ダイジェストの計算（標準ライブラリだけを読むモジュール）
@@ -45,3 +65,405 @@ def launcher_hint(root: Path, digest: str | None, name: str, version: str) -> st
     except OSError:  # noqa: NDF401 ファイル: 読めないプラグインのランチャーとは比べられないので、入れ直しの案内を出さない
         return None
     return f"{name}: 入れたランチャーがプラグイン {version} のランチャーと違う。{name} self install で入れ直す"
+
+
+TOOL = cli.tool_of(__name__)
+LOCK_LIMIT = "entry.self-lock"
+UV_BIN_ENV = identity.env_name("uv-bin")
+UV_URL = "https://docs.astral.sh/uv/getting-started/installation/"
+# uv の保存先の環境変数（`uv tool install` などの子にだけ渡す）
+UV_ENV = {"tool_dir": "UV_TOOL_DIR", "bin_dir": "UV_TOOL_BIN_DIR"}
+EXE = identity.FIXED_WORDS["entrypoint"]
+LIST_ENV = re.compile(r"^ndf-cli v\S+ \((?P<path>.+)\)$")
+LIST_BIN = re.compile(r"^- ndf \((?P<path>.+)\)$")
+SHARED = "この保存先は同じアカウントグループのコンテナが共有している。ほかのコンテナでも、入れ直すまで端末の ndf が動かない"
+# 変える前の表示だけを出す引数の名前（`--` の後ろ）
+DRY_RUN = "dry-run"
+DRY_RUN_HELP = "変える前の表示だけを出し、利用者の環境を変えない"
+UNLINK_NOTE = "消せなかったものは結果の items に kept で出る"
+
+
+class Stop(Exception):
+    """止まった結果 JSON（`result.stopped` か `result.deps_missing` で組んだもの）を持って抜ける。"""
+
+    def __init__(self, out: dict[str, Any]) -> None:
+        super().__init__(out["summary"])
+        self.out = out
+
+
+def _self_stop(kind: str, detail: str) -> Stop:
+    return Stop(result.stopped(TOOL, kind, detail))
+
+
+def _self_missing(detail: str) -> Stop:
+    return Stop(result.deps_missing(TOOL, detail))
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=f"ndf {TOOL}")
+    sub = p.add_subparsers(dest="command", required=True)
+    i = sub.add_parser("install", help="uv の tool に ndf を入れ、ndf.sh を置き、古いエントリポイントを片付ける")
+    i.add_argument(f"--{DRY_RUN}", action="store_true", help=DRY_RUN_HELP)
+    i.add_argument("--no-claude-function", action="store_true", help="ndf.sh に claude 関数を書かない")
+    u = sub.add_parser("uninstall", help="入れた ndf と ndf.sh・rc の 1 行を消し、古いエントリポイントを片付ける")
+    u.add_argument(f"--{DRY_RUN}", action="store_true", help=DRY_RUN_HELP)
+    sub.add_parser("status", help="入れた ndf・ndf.sh・rc の 1 行・残っている古いエントリポイントを出す")
+    return p
+
+
+def main(argv: list[str]) -> int:
+    args = _parser().parse_args(argv)
+    environ = dict(os.environ)
+    try:
+        if args.command == "status":
+            return _self_status(environ)
+        work = _Work(args, environ, Path.cwd())
+        return work.run()
+    except Stop as exc:
+        return result.emit(exc.out)
+
+
+def uv_bin(environ: Mapping[str, str]) -> str | None:
+    """使う uv。`bin/ndf` が渡した `NDF_UV_BIN`、無ければ PATH の `uv`。"""
+    return environ.get(UV_BIN_ENV) or shutil.which("uv")
+
+
+def run_uv(
+    args: Sequence[str], place: Place, environ: Mapping[str, str], python_home: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """`place` の保存先の環境変数と `python_home`（NDF の専用のディレクトリ）を足して uv を打つ。"""
+    env = dict(environ)
+    for field, name in UV_ENV.items():
+        value = getattr(place, field)
+        if value is not None:
+            env[name] = str(value)
+    if python_home is not None:
+        env["UV_PYTHON_INSTALL_DIR"] = str(python_home)
+        env["UV_PYTHON_INSTALL_BIN"] = "0"
+    uv = uv_bin(environ)
+    if uv is None:
+        raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
+    return subprocess.run([uv, *args], env=env, capture_output=True, text=True, check=False)
+
+
+def own_root_ok(root: Path, environ: Mapping[str, str], cwd: Path) -> bool:
+    """`root` が、ランチャーの `candidates` の返す有効な導入の候補か（判定はランチャーのものをそのまま使う）。"""
+    src = str(root / "cli" / "src")
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    stale = {name: sys.modules.pop(name) for name in [n for n in sys.modules if n == "ndf_cli" or n.startswith("ndf_cli.")]}
+    sys.path.insert(0, src)
+    sys.path_importer_cache.pop(src, None)  # 前に無かった経路の「見つからない」の記憶で読み損ねない
+    try:
+        found = importlib.import_module("ndf_cli.launch").candidates(environ, cwd)
+    except Exception:  # noqa: BLE001, NDF401 ファイル: 読めないランチャーでは有効と確かめられないので、入れずに止める側へ倒す
+        return False
+    finally:
+        sys.path.remove(src)
+        sys.path_importer_cache.pop(src, None)
+        sys.dont_write_bytecode = keep
+        for name in [n for n in sys.modules if n == "ndf_cli" or n.startswith("ndf_cli.")]:
+            sys.modules.pop(name)
+        sys.modules.update(stale)
+    real = root.resolve()
+    return any(Path(r).resolve() == real for r in found)
+
+
+def _uv_error(proc: subprocess.CompletedProcess[str]) -> str:
+    lines = [row for row in proc.stderr.splitlines() if row.startswith("error:")]
+    return lines[0] if lines else f"uv が終了コード {proc.returncode} で終わった"
+
+
+def _item_row(item: Leftover) -> dict[str, str]:
+    return {"path": str(item.path), "action": item.action, "reason": item.reason}
+
+
+class Snapshot(NamedTuple):
+    """uv の直前に確かめ直す値（導入記録の状態とパス・環境の実体・各パスのオーナー）。"""
+
+    state: str
+    paths: tuple[Path, ...]
+    env: tuple[int, int] | None
+    owners: tuple[tuple[Path, Owner], ...]
+
+
+def uv_snapshot(place: Place, receipt: Receipt) -> Snapshot:
+    owners = tuple((path, places.bin_owner(path, place.tool_dir, receipt)) for path in _uv_paths(place, receipt))
+    return Snapshot(receipt.state, receipt.paths, None if receipt.entries is None else receipt.entries.env, owners)
+
+
+def _uv_paths(place: Place, receipt: Receipt) -> list[Path]:
+    """uv が上書きか削除をしうる実行ファイルのパス（保存先の `ndf` と前の導入の記録の各パス）。"""
+    out = [place.bin_dir / EXE]
+    out += [path for path in receipt.paths if path not in out]
+    return out
+
+
+def recheck_uv(place: Place, before: Snapshot) -> None:
+    """uv の保存先の錠を待たずに取り、予告のときと同じかを確かめ直す。違えば `Stop`（precondition）。"""
+    lock = place.tool_dir / ".lock"
+    try:
+        place.tool_dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError as exc:
+        raise _self_stop("precondition", f"uv の保存先の錠を開けない（{lock}: {exc.strerror}）。そのパスの権限を直す") from exc
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise _self_stop("precondition", f"別の処理が uv の保存先（{place.tool_dir}）を使用中。終わってから打ち直す") from exc
+        now = uv_snapshot(place, places.receipt_of(place.tool_dir))
+        if now != before:
+            changed = sorted({str(p) for p, o in set(now.owners) ^ set(before.owners)} | ({"導入記録"} if now[:3] != before[:3] else set()))
+            raise _self_stop("precondition", f"変える前の表示の後に変わった: {'・'.join(changed)}。打ち直す")
+    finally:
+        os.close(fd)
+
+
+class _Work:
+    """`install`・`uninstall` の 1 回。"""
+
+    def __init__(self, args: argparse.Namespace, environ: dict[str, str], cwd: Path) -> None:
+        self.args = args
+        self.environ = environ
+        self.cwd = cwd
+        self.place = places.self_place(environ)
+        self.acl: dict[Path, places.AclSeen] = {}
+        self.warnings: list[str] = []
+
+    def run(self) -> int:
+        if uv_bin(self.environ) is None:
+            raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
+        if self.args.dry_run:
+            return self.body()
+        parent = self.place.lock.parent
+        if not self.place.devbase:
+            try:
+                os.makedirs(parent, mode=0o700, exist_ok=True)
+            except OSError as exc:
+                raise _self_stop("config_broken", f"錠の保存先を作れない: {parent}（{exc.strerror}）") from exc
+        with signals.held(self.place.lock, limits.seconds(LOCK_LIMIT)) as got:
+            if not got:
+                raise _self_stop("wait_timeout", f"ほかの ndf self が動いている（錠: {self.place.lock}）。終わってから打ち直す")
+            return self.body()
+
+    def body(self) -> int:
+        self.resolve()
+        return self.install() if self.args.command == "install" else self.uninstall()
+
+    def resolve(self) -> None:
+        """devbase でなければ、uv にツールと実行ファイルの保存先を聞く。"""
+        if self.place.tool_dir is not None:
+            return
+        found = []
+        for args in (["tool", "dir"], ["tool", "dir", "--bin"]):
+            proc = run_uv(args, self.place, self.environ)
+            if proc.returncode != 0 or not proc.stdout.strip():
+                raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc)}")
+            found.append(Path(proc.stdout.strip()))
+        self.place = self.place._replace(tool_dir=found[0], bin_dir=found[1])
+
+    def on_path(self) -> bool:
+        """実行ファイルの保存先が PATH にあり、それが前の導入の `ndf.sh` の足した分でないか。"""
+        bin_dir = str(self.place.bin_dir)
+        entries = self.environ["PATH"].split(os.pathsep) if self.environ.get("PATH") else []
+        return bin_dir in entries and self.environ.get(places.SELF_PATH_ENV) != bin_dir
+
+    def show(self, lines: list[str]) -> None:
+        print("\n".join(lines), file=sys.stderr)
+
+    def precheck_install(self) -> tuple[Receipt, Snapshot]:
+        if not own_root_ok(identity.ROOT, self.environ, self.cwd):
+            raise _self_stop(
+                "precondition",
+                f"{identity.ROOT} は有効な導入ではない（無効にした・別のプロジェクトの導入）。有効な導入のプラグインから打ち直す",
+            )
+        if self.place.devbase and places.dir_owner(self.place) == "other":
+            raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
+        receipt = places.receipt_of(self.place.tool_dir)
+        if receipt.state == "no-receipt":
+            raise _self_stop(
+                "precondition", f"{self.place.tool_dir / legacy.UV_TOOL} に導入記録が無い。uv が入れ直しで何を消すか分からない"
+            )
+        snap = uv_snapshot(self.place, receipt)
+        foreign = [str(path) for path, owner in snap.owners if owner.kind == "other"]
+        if foreign:
+            raise _self_stop("precondition", f"{'・'.join(foreign)} は NDF が置いたものではないので上書きしない（uv が入れ直しで消す）")
+        return receipt, snap
+
+    def replaced(self, snap: Snapshot) -> frozenset[Path]:
+        """uv が `ndf-cli` のリンクで置き換える 11.x の `~/.local/bin/ndf`。"""
+        old = Path(self.environ["XDG_BIN_HOME"]) if self.environ.get("XDG_BIN_HOME") else Path.home() / ".local" / "bin"
+        target = self.place.bin_dir / EXE
+        legacy_owned = any(path == target and owner.kind == "legacy" for path, owner in snap.owners)
+        same = legacy_owned and os.path.realpath(old / EXE) == os.path.realpath(target)
+        return frozenset({old / EXE}) if same else frozenset()
+
+    def install(self) -> int:
+        receipt, snap = self.precheck_install()
+        claude = not self.args.no_claude_function
+        on_path = self.on_path()
+        replaced = self.replaced(snap)
+        rc = places.write_rc(self.place, claude, on_path, False, self.acl)
+        swept = legacy.sweep(self.environ, "plan", replaced, self.place.tool_dir)
+        self.show(self.install_preview(snap, rc, swept, claude))
+        if self.args.dry_run:
+            return self.emit([*rc, *swept], "変える前の表示だけを出した（何も変えていない）", claude)
+        if self.place.devbase and not places.claim_dir(self.place):
+            raise _self_stop("precondition", f"{places.ndf_dir(self.place)} に NDF のマーカーが無い（利用者のディレクトリ）ので書かない")
+        self.uv_install(snap)
+        rc = places.write_rc(self.place, claude, on_path, True, self.acl)
+        self.fish_warning(rc, claude, on_path)
+        swept = legacy.sweep(self.environ, "apply", replaced, self.place.tool_dir)
+        self.legacy_warning(swept)
+        return self.emit([*rc, *swept], f"{self.place.bin_dir / EXE} に ndf を入れた", claude)
+
+    def uv_install(self, snap: Snapshot) -> None:
+        home = None
+        if self.place.devbase:
+            places.record_pythons(self.place)
+            home = places.begin_pythons(self.place)
+        try:
+            recheck_uv(self.place, snap)
+            args = ["tool", "install", "--force", *(["--managed-python"] if self.place.devbase else []), str(identity.ROOT / "cli")]
+            proc = run_uv(args, self.place, self.environ, home)
+        finally:
+            if self.place.devbase:
+                places.record_pythons(self.place)
+        if proc.returncode != 0:
+            raise _self_missing(f"uv tool install が失敗した: {_uv_error(proc)}")
+
+    def install_preview(self, snap: Snapshot, rc: list[Leftover], swept: list[Leftover], claude: bool) -> list[str]:
+        lines = [
+            f"ndf self install: ツール {self.place.tool_dir}・実行ファイル {self.place.bin_dir}・Python {self.place.python_dir or 'uv の既定'}"
+        ]
+        lines += [f"uv が入れ直しで上書きか削除をする: {path}（{owner.kind}）" for path, owner in snap.owners]
+        for item in rc:
+            lines.append(f"{item.action}: {item.path}（{item.reason}）")
+            if item.path == self.place.rc_file and item.action == "placed":
+                lines += ["--- 置く ndf.sh の中身 ---", places.rc_body(self.place.bin_dir, claude).rstrip("\n"), "---"]
+        lines += [f"{item.action}: {item.path}（{item.reason}）" for item in swept]
+        return [*lines, UNLINK_NOTE]
+
+    def fish_warning(self, rc: list[Leftover], claude: bool, on_path: bool) -> None:
+        if self.place.devbase or self.place.shell_rcs or (not claude and on_path):
+            return
+        self.warnings.append(
+            f"今のシェルは ndf.sh を読めないので書かなかった。{self.place.bin_dir} をそのシェルの方法で PATH に足すか、"
+            f"{self.place.bin_dir / EXE} を絶対パスで打つ。claude 関数は使えないので ndf relay run で起動する"
+        )
+
+    def legacy_warning(self, swept: list[Leftover]) -> None:
+        if any(item.action == "removed" and item.path.name == "relay.py" for item in swept):
+            self.warnings.append(
+                "relay.py を消した。同じアカウントグループの入れ直していないほかのコンテナでは端末の ndf・ndf-relay が止まるので、各コンテナで導入の 1 行を打つ"
+            )
+
+    def emit(self, items: list[Leftover], summary: str, claude: bool | None = None) -> int:
+        metrics: dict[str, Any] = {"ndf_path": str(self.place.bin_dir / EXE), "dry_run": bool(self.args.dry_run)}
+        if claude is not None:
+            metrics["claude_function"] = claude and any(i.path == self.place.rc_file and i.action == "placed" for i in items)
+        out = result.result(TOOL, result.OK, summary, items=[_item_row(i) for i in items], metrics=metrics, warnings=self.warnings)
+        return result.emit(out)
+
+    def uninstall(self) -> int:
+        touch = not self.place.devbase or places.dir_owner(self.place) == places.OWNED
+        if self.place.devbase and touch and not self.args.dry_run:
+            places.record_pythons(self.place)
+        receipt = places.receipt_of(self.place.tool_dir)
+        snap = uv_snapshot(self.place, receipt)
+        items, run = self.uninstall_plan(touch, receipt, snap)
+        gone = run or receipt.state == "no-env"
+        pythons = self.place.devbase and touch
+        rc = places.remove_rc(self.place, False, self.acl)
+        swept = legacy.sweep(self.environ, "plan", tool_dir=self.place.tool_dir)
+        py = places.drop_pythons(self.place, False, gone) if pythons else []
+        self.show(
+            [f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in [*items, *rc, *swept, *py]] + [UNLINK_NOTE]
+        )
+        if self.args.dry_run:
+            return self.emit([*items, *rc, *swept, *py], "変える前の表示だけを出した（何も変えていない）")
+        if run:
+            gone = self.uv_uninstall(snap) or receipt.state == "no-env"
+        rc = places.remove_rc(self.place, True, self.acl)
+        swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
+        self.legacy_warning(swept)
+        py = places.drop_pythons(self.place, True, gone) if pythons else []
+        if self.place.devbase:
+            self.warnings.append(SHARED)
+            items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
+        return self.emit([*items, *rc, *swept, *py], "入れた ndf とシェルの設定を外した")
+
+    def uninstall_plan(self, touch: bool, receipt: Receipt, snap: Snapshot) -> tuple[list[Leftover], bool]:
+        """uv の撤去を打つか。打たないときは、その理由を `kept` で返す。"""
+        env = self.place.tool_dir / legacy.UV_TOOL
+        if not touch:
+            return [Leftover(places.ndf_dir(self.place), "kept", "NDF のマーカーが無いので .ndf の下に触れない")], False
+        if receipt.state == "no-env":
+            return [], False
+        if receipt.state == "no-receipt":
+            return [Leftover(env, "kept", "導入記録が無いので撤去しない")], False
+        foreign = [
+            Leftover(path, "kept", "NDF が置いたものではないので uv の撤去を打たない") for path, o in snap.owners if o.kind == "other"
+        ]
+        if foreign:
+            return foreign, False
+        return [
+            Leftover(env, "removed", "uv tool uninstall で消す"),
+            *(Leftover(p, "removed", f"uv が消す（{o.kind}）") for p, o in snap.owners if o.kind != "absent"),
+        ], True
+
+    def uv_uninstall(self, snap: Snapshot) -> bool:
+        recheck_uv(self.place, snap)
+        proc = run_uv(["tool", "uninstall", legacy.UV_TOOL], self.place, self.environ)
+        if proc.returncode != 0:
+            self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc)}")
+        return proc.returncode == 0
+
+
+def _self_status(environ: dict[str, str]) -> int:
+    """入れた ndf・ndf.sh・rc の 1 行・古いエントリポイントの状態。uv は `tool list --show-paths` の 1 回だけ打つ。"""
+    place = places.self_place(environ)
+    warnings: list[str] = []
+    proc = run_uv(["tool", "list", "--show-paths"], place, environ)
+    env_path = bin_path = None
+    if proc.returncode != 0:
+        warnings.append(f"uv tool list が終了コード {proc.returncode} で失敗した")
+    else:
+        for row in proc.stdout.splitlines():
+            env_m, bin_m = LIST_ENV.match(row.strip()), LIST_BIN.match(row.strip())
+            env_path = Path(env_m["path"]) if env_m else env_path
+            bin_path = Path(bin_m["path"]) if bin_m and env_path is not None and bin_path is None else bin_path
+    items = [_ndf_state(env_path, bin_path)] if proc.returncode == 0 else []
+    items += _sh_state(place)
+    tool_dir = env_path.parent if env_path is not None else (place.tool_dir if proc.returncode != 0 else None)
+    items += legacy.sweep(environ, "status", tool_dir=tool_dir)
+    summary = f"{EXE}: {items[0].action}" if items and items[0].path.name == EXE else "ndf の状態を確かめられない"
+    return result.emit(result.result(TOOL, result.OK, summary, items=[_item_row(i) for i in items], warnings=warnings))
+
+
+def _ndf_state(env_path: Path | None, bin_path: Path | None) -> Leftover:
+    if env_path is None or bin_path is None:
+        return Leftover(Path(EXE), "absent", "uv の tool に ndf-cli が無い")
+    try:
+        target = Path(os.path.join(bin_path.parent, os.readlink(bin_path)))
+    except OSError:
+        return Leftover(bin_path, "absent", "導入記録にあるが、ndf-cli を指すリンクが無い")
+    ok = os.path.realpath(target) == os.path.realpath(env_path / "bin" / EXE) and target.exists()
+    return Leftover(bin_path, "present" if ok else "absent", "ndf-cli の ndf" if ok else "別の先を指す")
+
+
+def _sh_state(place: Place) -> list[Leftover]:
+    out = []
+    if os.path.lexists(place.rc_file):
+        state, _ = places.ndf_sh_state(place)
+        text = places.read_text(place.rc_file)
+        fn = text is not None and places.FUNCTION_LINES[0] in text
+        out.append(Leftover(place.rc_file, "present", f"{state}・claude 関数{'あり' if fn else 'なし'}"))
+    else:
+        out.append(Leftover(place.rc_file, "absent", "ndf.sh が無い"))
+    line = places.rc_line(place.rc_file)
+    for rc in place.shell_rcs:
+        text = places.read_text(Path(os.path.realpath(rc)))
+        has = text is not None and line in text.splitlines()
+        out.append(Leftover(rc, "present" if has else "absent", "rc の 1 行"))
+    return out

@@ -489,6 +489,18 @@
 
 結果の `metrics`: `calls`（object）・`samples`（integer）。`items` の要素: `detail`（string）・`kind`（string）・`peer`（string）・`sample`（string）
 
+## `ndf self`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/self.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/self.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf self install` | `--dry-run`（boolean・任意）: 変える前の表示だけを出し、利用者の環境を変えない<br>`--no-claude-function`（boolean・任意）: ndf.sh に claude 関数を書かない |
+| `ndf self status` | 引数を受けない |
+| `ndf self uninstall` | `--dry-run`（boolean・任意）: 変える前の表示だけを出し、利用者の環境を変えない |
+
+結果の `metrics`: `claude_function`（boolean）・`dry_run`（boolean）・`ndf_path`（string）。`items` の要素: `action`（—）・`path`（string）・`reason`（string）
+
 ## `ndf settings`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/settings.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/settings.result.schema.json)
