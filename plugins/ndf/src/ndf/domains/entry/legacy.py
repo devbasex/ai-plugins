@@ -12,10 +12,12 @@ from __future__ import annotations
 import itertools
 import os
 import re
+import shlex
 import stat
 import tomllib
+import uuid
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Callable, Mapping, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts
@@ -23,11 +25,14 @@ from ndf.domains.relay import account_registry, registry
 
 TABLE = "entry-legacy"
 # 表の `shipped` の中のパスの部分を、各版の生成処理が書いた引用の形だけで受ける。引用の外に続く語（`;true` など）は受けない。
-# 10.x の `sh_quote` は `$HOME` の下を `"$HOME/…"`、ほかを `"<絶対パス>"` と書いた（中を引用し直さない）
-QUOTED_10 = r'"(?:\$HOME)?/[^"$`\\\n]*"'
+# 受けたパスは、さらに旧版が書けた呼び先（`<設定ディレクトリ>/ndf/<名前>`）かを確かめる（`Known`）。どちらの版も
+# `CLAUDE_CONFIG_DIR` が相対パスならそのまま書いたので、相対パスも形としては受ける。
+# 10.x の `sh_quote` は `$HOME` の下を `"$HOME/…"`、ほかを `"<パス>"` と書いた（中を引用し直さない）
+QUOTED_10 = r'"(?:\$HOME/)?[^"$`\\\n]+"'
 # 11.x の `shlex.quote` は、引用の要らない文字だけのパスをそのまま書き、ほかを `'…'` で囲んだ（中の `'` は `'"'"'`）
-QUOTED_11 = r"""(?:/[A-Za-z0-9_@%+=:,./-]*|'/[^'\n]*(?:'"'"'[^'\n]*)*')"""
-PATH_SLOTS = ("{copy}", "{shellrc}")
+QUOTED_11 = r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^'\n]*(?:'"'"'[^'\n]*)*')"""
+# 型の変数と、その変数に入る呼び先の表の行
+PATH_SLOTS = {"{copy}": "relay-py", "{shellrc}": "shellrc"}
 NUMBER_SLOTS = {"{code}": r"\d+"}
 UV_TOOL = "ndf-cli"
 # uv のツールの環境の導入記録（`[tool] entrypoints` の各 `install-path` が uv の置いた実行ファイルのパス）
@@ -43,10 +48,10 @@ OPERATORS = frozenset(";&|()<>")
 DQ_ESCAPES = frozenset('$`"\\')
 NO_RECORD = (
     "旧い NDF が書いたと裏づける記録が無く、利用者が向け直したものと区別できないので消さない。"
-    "削除するなら、同じディレクトリの古い relay.py がこのファイルを使っていないことを確かめてから削除する"
+    "隣に旧い relay.py が無くても、同じ設定ディレクトリを使うほかのコンテナの旧い NDF が使っていないことを確かめてから削除する"
 )
 # 残した上流（同じディレクトリの relay.py か、このファイルを指すリンク）が使うときの理由の後ろに添える
-STILL_USED = "使われているので、手でも削除しない"
+STILL_USED = "隣に旧い relay.py が残るので、relay.root・relay.version と relay.py の両方を残す。手でも削除しない"
 NOT_REGULAR = "NDF が置いた通常のファイルではない（リンクなど）ので残す"
 CHANGED = "判定の後に中身が変わったので残す"
 
@@ -88,6 +93,36 @@ def config_dirs(environ: Mapping[str, str]) -> list[Path]:
     return _dirs(environ, _registry(environ)[1])
 
 
+# (変数, 引用を解いたパス) が旧版の書けた呼び先かを返す関数
+Known = Callable[[str, str], bool]
+
+
+def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
+    """旧版が書けた呼び先かの判定。絶対パスは、設定ディレクトリ `dirs` のどれかの `ndf/<名前>` と実体のパスが同じとき。相対パスは、
+    旧版と同じく相対パスの `CLAUDE_CONFIG_DIR` に `ndf/<名前>` を付けたものと同じとき（ほかの相対パスは導入先を裏づけられない）。"""
+    rows = {r["id"]: r for r in facts.rows(TABLE)}
+    names = {key: rows[rid]["name"] for key, rid in PATH_SLOTS.items()}
+    real = {key: {os.path.realpath(_in_config(rows[rid], d)) for d in dirs} for key, rid in PATH_SLOTS.items()}
+    raw = environ.get("CLAUDE_CONFIG_DIR") or ""
+
+    def known(key: str, path: str) -> bool:
+        if os.path.isabs(path):
+            return os.path.realpath(path) in real[key]
+        if not raw or os.path.isabs(raw):
+            return False
+        return os.path.normpath(path) == os.path.normpath(os.path.join(raw, identity.FINAL_NAME, names[key]))
+
+    return known
+
+
+def _unquote(value: str, era: int) -> str:
+    """型の変数に入った引用済みのパスを、旧版が引用する前のパスに戻す。"""
+    if era == 10:
+        inner = value[1:-1]
+        return os.path.expanduser("~") + inner[len("$HOME") :] if inner.startswith("$HOME/") else inner
+    return shlex.split(value)[0]
+
+
 def _line_pattern(line: str, era: int) -> tuple[re.Pattern[str], list[str]]:
     """型の 1 行の正規表現と、その中の変数の並び（各変数を 1 つの捕捉の組にする）。パスは `era` の版が書いた引用の形だけを受ける。"""
     slots = {key: QUOTED_10 if era == 10 else QUOTED_11 for key in PATH_SLOTS} | NUMBER_SLOTS
@@ -97,8 +132,8 @@ def _line_pattern(line: str, era: int) -> tuple[re.Pattern[str], list[str]]:
     return re.compile(pattern), keys
 
 
-def _differs(template: str, era: int, lines: list[str]) -> int:
-    """型と違う行の数。同じ変数が別の行や同じ行で違う値（違うパス）になった行も違う行に数える。"""
+def _differs(template: str, era: int, lines: list[str], known: Known) -> int:
+    """型と違う行の数。同じ変数が別の行や同じ行で違う値（違うパス）になった行と、パスが旧版の書けた呼び先でない行も数える。"""
     seen: dict[str, str] = {}
     count = 0
     for want, got in itertools.zip_longest([_line_pattern(line, era) for line in template.splitlines()], lines):
@@ -106,18 +141,20 @@ def _differs(template: str, era: int, lines: list[str]) -> int:
         if found is None:
             count += 1
             continue
-        consistent = True
+        same = True
         for key, value in zip(want[1], found.groups()):
-            consistent = seen.setdefault(key, value) == value and consistent
-        count += 0 if consistent else 1
+            same = seen.setdefault(key, value) == value and same
+            same = same and (key not in PATH_SLOTS or known(key, _unquote(value, era)))
+        count += 0 if same else 1
     return count
 
 
-def shipped_lines(text: str, row_id: str) -> tuple[bool, int]:
-    """中身が表の型のどれかと同じか（1 行ずつ全体が一致し、同じ変数はどこでも同じ値）と、いちばん近い型と違う行の数。
-    型を持たない行は `(False, 0)`。"""
+def shipped_lines(text: str, row_id: str, known: Known) -> tuple[bool, int]:
+    """中身が表の型のどれかと同じか（1 行ずつ全体が一致し、同じ変数はどこでも同じ値で、パスは `known` が認める呼び先）と、
+    いちばん近い型と違う行の数。型を持たない行は `(False, 0)`。"""
     row = facts.row(TABLE, row_id)
-    diffs = [_differs(template, row["era"], text.splitlines()) for template in (row["shipped"] if "shipped" in row else [])]
+    templates = row["shipped"] if "shipped" in row else []
+    diffs = [_differs(template, row["era"], text.splitlines(), known) for template in templates]
     best = min(diffs) if diffs else 0
     return bool(diffs) and best == 0, best
 
@@ -173,21 +210,25 @@ def _regular(path: Path) -> bool:
 
 
 class _Read(NamedTuple):
-    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新と変更の時刻）。"""
+    """通常のファイルとして読んだ中身と、読んだ実体の印（デバイス・inode・大きさ・更新の時刻）。"""
 
     data: bytes
     ident: tuple[int, ...]
 
 
 def _ident(st: os.stat_result) -> tuple[int, ...]:
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    """実体の印。名前の付け替えで変わる変更の時刻（ctime）は含めない（消す前に名前を付け替えてから比べるため）。"""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 
-def _read_regular(path: Path) -> _Read | None:
-    """リンクをたどらずに開き、通常のファイルのときだけ読む。リンク・特殊なファイル・読めないファイルは None（開いた先を読まない）。"""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+NOFOLLOW = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+
+
+def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
+    """リンクをたどらずに開き、通常のファイルのときだけ読む。リンク・特殊なファイル・読めないファイルは None（開いた先を読まない）。
+    `dir_fd` を渡すと、`path` はそのディレクトリの中の名前。"""
     try:
-        fd = os.open(path, flags)
+        fd = os.open(path, NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
     except OSError:  # noqa: NDF401 ファイル: 開けない（リンクを含む）ものは読まずに残す側へ倒す
         return None
     try:
@@ -208,7 +249,7 @@ def _is_uv_link(path: Path, tool_dir: Path | None) -> bool:
     リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録（リンクでない
     通常のファイル）の `[tool] entrypoints` に、`install-path` がリンク自体のパスで `name` がリンク先の名前の項目があるときだけ真。
     導入記録は `tool_dir` から組んだパスでだけ開き、リンク先からは組まない。`tool_dir` が None・置き場の外の `ndf-cli` を指すリンク・
-    導入の後に同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
+    `ndf-cli` 自体がリンク・導入の後に同じ環境の別の実行ファイルへ張り替えたリンクは、利用者が置いたものとして残す側へ回す。
     """
     if tool_dir is None or not path.is_symlink():
         return False
@@ -216,7 +257,7 @@ def _is_uv_link(path: Path, tool_dir: Path | None) -> bool:
     env = Path(tool_dir) / UV_TOOL
     if target.parent.name != "bin" or os.path.realpath(target.parent.parent) != os.path.realpath(env):
         return False
-    read = _read_regular(env / UV_RECEIPT)
+    read = _read_receipt(Path(tool_dir))
     if read is None:
         return False
     try:
@@ -237,7 +278,26 @@ def _is_uv_link(path: Path, tool_dir: Path | None) -> bool:
     return False
 
 
-def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
+def _read_receipt(tool_dir: Path) -> _Read | None:
+    """`<tool_dir>/ndf-cli/uv-receipt.toml` を、`ndf-cli` と導入記録のどちらもリンクをたどらずに開いて読む。`tool_dir` は呼び出し元が
+    確かめた置き場なのでそのまま開く。`ndf-cli` がリンク・導入記録がリンクか通常のファイルでないときは None（開いた先を読まない）。"""
+    try:
+        top = os.open(tool_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:  # noqa: NDF401 ファイル: 置き場を開けなければ uv のリンクと見なさず残す側へ倒す
+        return None
+    try:
+        env = os.open(UV_TOOL, NOFOLLOW | getattr(os, "O_DIRECTORY", 0), dir_fd=top)
+    except OSError:  # noqa: NDF401 ファイル: ndf-cli がリンク・ディレクトリでないときは開いた先を読まずに残す側へ倒す
+        return None
+    finally:
+        os.close(top)
+    try:
+        return _read_regular(UV_RECEIPT, dir_fd=env)
+    finally:
+        os.close(env)
+
+
+def _legacy_removable(path: Path, row: dict[str, Any], known: Known) -> tuple[bool, str, tuple[int, ...] | None]:
     """マーカーと配った形の確かめ。`(消してよいか, 理由, 判定した実体の印)`。リンクと通常でないファイルは開かずに残す。"""
     read = _read_regular(path)
     if read is None:
@@ -246,7 +306,7 @@ def _legacy_removable(path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple
     marked = "marker" in row
     if marked and row["marker"] not in text:
         return False, "NDF のマーカーが無いので残す", None
-    same, diff = shipped_lines(text, row["id"])
+    same, diff = shipped_lines(text, row["id"], known)
     if not same:
         return False, f"{'マーカーはあるが' if marked else ''}配った形と違う（{diff} 行）ので残す", None
     return True, "マーカーがあり配った形と同じ" if marked else "配った形と同じ", read.ident
@@ -256,40 +316,49 @@ def _script_words(text: str) -> set[str] | None:
     """シェルの本文のコメントを除いた語（引用とエスケープを外した形）。シェルと同じく、引用の外で語の先頭にある `#` から行末までを
     コメントとして読み飛ばし（末尾のバックスラッシュも含む）、語の途中の `#`（`/b#alt`・`/b\\ #alt`）は語の一部とする。コメントの中は
     調べない。シェルと同じに分けられないときは None。引用が閉じない・行の継続（行末のバックスラッシュ）・引用の中の改行があるとき
-    である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。"""
+    である（継続をつなぐかは引用の種類で変わり、ここではシェルと同じに解けない）。引用の外のブラケット（`accoun[t]`）を含む語は、
+    パス名の展開で値が決まり呼ぶ先を確定できないので、これも None。"""
     words: set[str] = set()
-    word: list[str] | None = None
+    word: list[str] = []
+    started = False  # 語が始まったか（空の引用 `''` だけの語も 1 語）
+    bracket = False  # 引用の外の `[` が今の語にあったか
     i, n = 0, len(text)
     while i < n:
         c = text[i]
         if c in BLANKS or c in OPERATORS:
-            if word is not None:
+            if started:
                 words.add("".join(word))
-                word = None
+                word, started, bracket = [], False, False
             i += 1
-        elif c == "#" and word is None:
+            continue
+        if c == "#" and not started:
             end = text.find("\n", i)
             i = n if end < 0 else end
-        elif c == "\\":
+            continue
+        started = True
+        if c == "\\":
             if i + 1 >= n or text[i + 1] == "\n":
                 return None
-            word = (word or []) + [text[i + 1]]
+            word.append(text[i + 1])
             i += 2
         elif c == "'":
             end = text.find("'", i + 1)
             if end < 0 or "\n" in text[i + 1 : end]:
                 return None
-            word = (word or []) + [text[i + 1 : end]]
+            word.append(text[i + 1 : end])
             i = end + 1
         elif c == '"':
             part, i = _double_quoted(text, i + 1)
             if part is None:
                 return None
-            word = (word or []) + [part]
+            word.append(part)
         else:
-            word = (word or []) + [c]
+            if c == "]" and bracket:
+                return None
+            bracket = bracket or c == "["
+            word.append(c)
             i += 1
-    if word is not None:
+    if started:
         words.add("".join(word))
     return words
 
@@ -341,8 +410,11 @@ class _Sweep:
         self.rows = {r["id"]: r for r in facts.rows(TABLE)}
         self.store, self.accounts = _registry(environ)
         self.dirs = _dirs(environ, self.accounts)
+        self.known = known_paths(environ, self.dirs)
         # (設定ディレクトリ, 行の id) → 上流を残したので残す理由
         self.held: dict[tuple[Path | None, str], str] = {}
+        # 消した（`plan` では消すと決めた）パス
+        self.removed: set[Path] = set()
         self._running: bool | None = None
 
     def running(self) -> bool:
@@ -359,24 +431,57 @@ class _Sweep:
             self.add(path, "kept", why)
 
     def remove(self, path: Path, reason: str, ident: tuple[int, ...] | None) -> bool:
-        """`apply` なら、判定した実体（`ident`）がまだ同じパスにあるときだけ消す。消せたら（`plan` は消すと決めたら）`removed` の行を
-        出して真。判定の後に置き換え・書き換えられていれば消さずに `kept` を出す。"""
+        """`apply` なら、判定した実体（`ident`）だけを消す。消せたら（`plan` は消すと決めたら）`removed` の行を出して真。
+
+        パスを引き直してから消すと、その間に保存された別のファイルを消しうる。そこで、まず同じディレクトリの使い捨ての名前へ付け替え
+        （その時点の実体が 1 つに決まり、以後は誰も書かない）、付け替えた実体の印が判定のときと同じときだけ消す。違えば元の名前へ
+        戻して `kept` を出す。戻す先に新しいファイルが置かれていれば上書きせず、付け替えた名前のまま残して知らせる。"""
         if self.mode == "apply":
+            if ident is None:
+                self.add(path, "kept", CHANGED)
+                return False
+            aside = path.with_name(f".{path.name}.ndf-sweep-{uuid.uuid4().hex}")
             try:
-                if ident is None or _ident(os.lstat(path)) != ident:
-                    self.add(path, "kept", CHANGED)
-                    return False
-                path.unlink()
+                path.rename(aside)
             except OSError as exc:
                 self.add(path, "kept", f"消せないので残す（{exc.strerror or type(exc).__name__}）")
                 return False
+            try:
+                if _ident(os.lstat(aside)) == ident:
+                    aside.unlink()
+                    self.removed.add(path)
+                    self.add(path, "removed", reason)
+                    return True
+            except OSError:  # noqa: NDF401 ファイル: 確かめるか消すのに失敗したら、元へ戻して残す側へ倒す
+                pass
+            self.add(path, "kept", self.put_back(aside, path))
+            return False
+        self.removed.add(path)
         self.add(path, "removed", reason)
         return True
+
+    @staticmethod
+    def put_back(aside: Path, path: Path) -> str:
+        """付け替えたファイルを元の名前へ戻し、残した理由を返す。元の名前に新しいファイルがあれば上書きしない。"""
+        try:
+            os.link(aside, path, follow_symlinks=False)
+        except FileExistsError:
+            return f"{CHANGED}。元の名前に新しいファイルがあるので、判定の後に置かれていたものを {aside.name} として残した"
+        except OSError:  # noqa: NDF401 ファイル: ハードリンクを作れないファイルシステムでは、元の名前が空いているときだけ名前を戻す
+            if not os.path.lexists(path):
+                try:
+                    aside.rename(path)
+                    return CHANGED
+                except OSError:  # noqa: NDF401 ファイル: 戻せなければ付け替えた名前のまま残して知らせる
+                    pass
+            return f"{CHANGED}。元の名前に戻せないので、判定の後に置かれていたものを {aside.name} として残した"
+        aside.unlink()
+        return CHANGED
 
     def judge(self, path: Path, row: dict[str, Any]) -> tuple[bool, str, tuple[int, ...] | None]:
         if not _regular(path):
             return False, NOT_REGULAR, None
-        ok, reason, ident = _legacy_removable(path, row)
+        ok, reason, ident = _legacy_removable(path, row, self.known)
         if ok and row["era"] == 10 and self.running():
             return False, "10.x のラッパーが動いているので残す", None
         return ok, reason, ident
@@ -402,9 +507,16 @@ class _Sweep:
                 if "marker" in row:
                     self.step(row, directory, path)
                 else:
-                    held = self.held.get((directory, rid))
-                    self.hold(path, NO_RECORD if held is None else f"{held}。{STILL_USED}")
+                    self.hold(path, self.record_reason(directory, rid))
         return self.out
+
+    def record_reason(self, directory: Path | None, rid: str) -> str:
+        """`relay.root`・`relay.version` を残す理由。隣に旧い `relay.py` が残るか（消していないか）で、手で消してよい条件を変える。
+        `relay.version` は旧い NDF の SessionStart も読むので、`relay.py` の本文を調べても使われ方は分からない。"""
+        held = self.held.get((directory, rid))
+        relay = _in_config(self.rows["relay-py"], directory) if directory is not None else None
+        left = relay is not None and _exists(relay) and relay not in self.removed
+        return (f"{held}。" if held else "") + (STILL_USED if left else NO_RECORD)
 
     def hold_link_targets(self) -> None:
         """表の対象の位置にあるリンク（利用者が置いたもので、残す）が、別の位置の対象の実体を指すなら、その実体も残す。
