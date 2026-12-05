@@ -90,6 +90,20 @@ def test_within_without_budget_waits_for_no_lock(gate, path, clock, monkeypatch,
     assert busy.value.seconds == 0 and taken == [] and record(path) == before
 
 
+def test_within_once_sends_a_write_that_needs_no_wait(gate, path, clock):
+    # 待たずに 1 回だけ試す予算は、順番がすぐ空いていれば送る（予算が切れた呼び手と違い、ロックを試す）
+    seed(path)
+    assert _send(gate.within(write_gate.ONCE)) == [True] and clock.slept == []
+
+
+def test_within_once_refuses_a_write_that_must_wait(gate, path, clock):
+    seed(path, next=NOW + 3)
+    before = record(path)
+    with pytest.raises(write_gate.Busy):
+        _send(gate.within(write_gate.ONCE))
+    assert record(path) == before and clock.slept == []
+
+
 def test_within_gives_back_the_reservation_when_the_budget_runs_out_while_sleeping(gate, path, clock, monkeypatch):
     seed(path, next=NOW + 2)
     budget = _Budget(5)

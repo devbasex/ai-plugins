@@ -909,14 +909,20 @@ def dequeue_recorded(
 ) -> Recorded:
     """外す意図を記録してから PR をキューから外し（`hub.dequeue`。`keep` はそのまま渡す）、外した結果を記録する。
 
-    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
-    書かない。意図の記録は書き込みの順番を待たない接続で書き（`GitHub.unwaiting`）、順番が空くまで外す操作を遅らせない。
-    外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
+    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。意図の記録は書き込みの
+    順番を待たず、失敗を打ち直さない接続で書き（`GitHub.unwaiting`）、順番が空くまで・読み取りの打ち直しで外す操作を遅らせない。
+    外す前に書けなければ、外した後に順番を待つ接続で意図を書き、続けて結果を書く（どの承認を根拠に、どの項目を外したかを残す）。
+    外す照会と外す変更の間に書き込みを挟まない（意図は照会より前か応答の後、結果は応答の後に書く）。"""
     try:
         intent = Publisher(hub.unwaiting()).comment(number, render_intent(entry_at, basis, why)).comment_id
     except GitHubError:  # 意図の記録を書けなくても（順番がすぐに空かないときも）、外す変更は送る
         intent = 0
     got = hub.dequeue(number, entry_at) if keep is None else hub.dequeue(number, entry_at, keep)
+    if intent <= 0:
+        try:
+            intent = Publisher(hub).comment(number, render_intent(entry_at, basis, why)).comment_id
+        except GitHubError:  # 外した後も意図を書けなければ、外された側は入れ直さない
+            intent = 0
     written = False
     if intent > 0:
         try:

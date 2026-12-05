@@ -21,7 +21,8 @@
   ループの外の `_FINISHER` で進める（送信のロックを持たないときも。既定のスレッドプールの空きを待たない）
 - passwd に載らない UID は、環境に依らない UID ごとの保存先（`/tmp/ndf-github-<UID>`。オーナーと 0700 を確かめる）を使う
 - 待ちの予算を持つ呼び手（`within(remaining)`）は、どのロックの待ちも眠りも `remaining()` に収め、収まらなければ送らずに
-  `Busy` を出す。予約を書いた後なら `withdraw` で取り消す。予算で縛ったロックの時間切れは I5 へ落とさない（決定 10）
+  `Busy` を出す。予約を書いた後なら `withdraw` で取り消す。予算で縛ったロックの時間切れは I5 へ落とさない（決定 10）。
+  予算が切れた呼び手はロックも試さない。待たずに 1 回だけ試す呼び手（`within(ONCE)`）は、空いていれば送る
 
 ロックは取るたびに `slot_pool.lock` で作る。1 つの `FileLock` をスレッドで共有すると、別のスレッドの取得が
 再入として通るためである。
@@ -147,10 +148,30 @@ class Busy(Exception):
         self.seconds = seconds
 
 
+class _Once:
+    """待たずに 1 回だけ順番を試す予算（`ONCE`）。どのロックも待たずに 1 回だけ試し、空いていれば送る。ロックが塞がっている・
+    順番やウィンドウの空きを待つ必要があれば `Busy`。予算が切れた（0 以下の）呼び手と違い、待たずに済む書き込みは通す。"""
+
+    def __call__(self) -> float:
+        return 0.0
+
+
+# 後に続く操作を遅らせてはならない補助の書き込み（`GitHub.unwaiting`）の予算
+ONCE = _Once()
+
+
+def _spent(remaining: Optional[Callable[[], float]]) -> bool:
+    """予算が切れたか（`ONCE` は切れない。待たずに済む書き込みを通す）。"""
+    return remaining is not None and remaining is not ONCE and remaining() <= 0
+
+
 def _bounded(remaining: Optional[Callable[[], float]], cap: float) -> tuple[float, bool]:
-    """ロックを待つ秒と、それが予算で縛られたか。予算が 0 以下ならロックを待たずに `Busy`（負の秒は無期限の待ちになる）。"""
+    """ロックを待つ秒と、それが予算で縛られたか。予算が 0 以下ならロックを待たずに `Busy`（負の秒は無期限の待ちになる）。
+    `ONCE` は待たずに 1 回だけ試す（0 秒）。"""
     if remaining is None:
         return cap, False
+    if remaining is ONCE:
+        return 0.0, True
     left = remaining()
     if left <= 0:
         raise Busy(0.0)
@@ -158,7 +179,11 @@ def _bounded(remaining: Optional[Callable[[], float]], cap: float) -> tuple[floa
 
 
 def _within_budget(remaining: Optional[Callable[[], float]], wait: float) -> None:
-    """待ちが予算以上なら `Busy`（待ち終えた時点で残りが 0 になり、送れないため等しいときも出す）。"""
+    """待ちが予算以上なら `Busy`（待ち終えた時点で残りが 0 になり、送れないため等しいときも出す）。`ONCE` は待ちが要るときだけ `Busy`。"""
+    if remaining is ONCE:
+        if wait > 0:
+            raise Busy(wait)
+        return
     if remaining is not None and wait >= remaining():
         raise Busy(wait)
 
@@ -687,7 +712,7 @@ class WriteGate(BaseThrottler):
         send = self._send_lock(remaining)
         try:
             blocked = yield from self._settle(reservation, send is not None, remaining)
-            if not blocked and remaining is not None and remaining() <= 0:
+            if not blocked and _spent(remaining):
                 raise Busy(0.0)
         except BaseException:
             if send is not None:

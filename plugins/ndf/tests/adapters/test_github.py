@@ -207,6 +207,13 @@ def test_retry_within_keeps_default_server_error_retries() -> None:
     assert github.RetryWithin(remaining=lambda: 0.0)(failed, 0).do_retry
 
 
+def test_retry_within_without_error_retries_does_not_retry_server_errors() -> None:
+    # 後に続く操作を遅らせない補助の要求（`GitHub.unwaiting`）は、5xx も打ち直さずに返す
+    request = httpx.Request("GET", "https://api.github.com/x")
+    failed = RequestFailed(Response(httpx.Response(502, request=request), object))
+    assert not github.RetryWithin(remaining=lambda: 0.0, retry_errors=False)(failed, 0).do_retry
+
+
 def test_check_runs_reads_pages_until_total() -> None:
     pages = [httpx.Response(200, json={"total_count": 150, "check_runs": [{"id": i} for i in range(n)]}) for n in (100, 50)]
     server = Server({("GET", f"/repos/{REPO}/commits/{HEAD}/check-runs"): pages})

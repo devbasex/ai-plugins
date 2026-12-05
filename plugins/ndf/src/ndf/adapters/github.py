@@ -240,12 +240,15 @@ class GitHub:
         return _response_body(resp)
 
     def unwaiting(self) -> GitHub:
-        """同じ接続で、書き込みの順番も上限の解除も待たない GitHub（順番がすぐに空かなければ `GitHubError`）。後に続く操作を
+        """同じ接続で、書き込みの順番も上限の解除も待たず、失敗した要求（書き込みの前の読み取りも）を打ち直さない GitHub（順番を待たずに
+        1 回だけ試し、空かなければ `GitHubError`）。後に続く操作を
         遅らせてはならない補助の書き込み（キューから外す前の意図の記録）に使う。順番の記録（`gate`）が無ければ自身を返す。"""
         if self.gate is None:
             return self
         config = dataclasses.replace(
-            self.api.config, throttler=self.gate.within(github_limits.no_wait), auto_retry=RetryWithin(github_limits.no_wait, self.gate)
+            self.api.config,
+            throttler=self.gate.within(write_gate.ONCE),
+            auto_retry=RetryWithin(github_limits.no_wait, self.gate, retry_errors=False),
         )
         return dataclasses.replace(self, api=type(self.api)(self.api.auth, config=config), gate=self.gate)
 
