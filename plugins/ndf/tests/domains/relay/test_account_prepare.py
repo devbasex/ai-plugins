@@ -308,18 +308,20 @@ def test_a_pending_refresh_is_kept_when_the_credentials_appear_after_the_check(t
     assert ad.apply_pending("g1", local) == "kept"
 
 
-def test_credentials_under_a_replaced_directory_are_not_judged_unreadable(tmp_path):
-    """確かめた後にアカウントのディレクトリが差し替わったら、古い記述子の下の認証ファイルで「読めない」と決めない。"""
+def test_an_unverifiable_pending_refresh_under_a_replaced_directory_is_kept(tmp_path, monkeypatch):
+    """`stuck` のどの経路でも、確かめた後にディレクトリが差し替わっていれば `kept` にする（古い記述子の下の読めなさを根拠にしない）。"""
     w = _world(tmp_path)
+    _json(w["acc"] / reg.PENDING_FILE, {"generation": "../g1"})  # 確かめられない保留
     local = _local(w)
-    d = os.open(w["acc"], os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        assert account_files._cred_in_place(d, local)
+    real = account_files._apply
+
+    def swapped(d, generation, fixed):
         w["acc"].rename(tmp_path / "moved")
         w["acc"].mkdir()
-        assert not account_files._cred_in_place(d, local)
-    finally:
-        os.close(d)
+        return real(d, generation, fixed)
+
+    monkeypatch.setattr(account_files, "_apply", swapped)
+    assert ad.apply_pending("g1", local) == "kept"
 
 
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):

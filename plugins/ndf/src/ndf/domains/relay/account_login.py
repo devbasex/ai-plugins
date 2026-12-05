@@ -20,8 +20,9 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 import psutil
 
@@ -351,7 +352,8 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         old = None
     if old is not None:
         _same_owner(store, old, ident, environ)
-    account_register.register_held(store, name, config_dir, ident, now, settle)
+    with _replacing(store, name, environ):
+        account_register.register_held(store, name, config_dir, ident, now, settle)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
@@ -392,22 +394,41 @@ def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Map
 def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
     """使用中の確かめから登録を終えるまで登録の排他を持ち続ける（使用の届けは同じ排他の中で書くので、その間に使用が始まらない）。
 
-    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。登録し直しでは、認可コードを
-    渡す前に Claude Code と共用の更新の排他（`account_files.refresh_lock`）を取り、認証ファイルを置き換え終えるまで持つ（同じ
-    設定ディレクトリの更新と置き換えが重ならない）。取れなければ認可コードを渡さずに止める（同じコードで打ち直せる）。"""
+    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。"""
     with reg.locked(store, name):
         _admit(store, name, environ, now)
-        account = reg.account_dir(store, name)
-        if not account.is_dir():
-            return _pass_code(store, name, code, environ, now, settle)
-        with account_files.refresh_lock(account) as got:
-            if not got:
-                raise LoginError(
-                    "refused",
-                    f"{name} のトークンの更新の途中で、認証ファイルを置き換えられない。認可コードは渡していない。"
-                    f"待機中のログインの期限までに、少し待って同じコードで打ち直す",
-                )
-            return _pass_code(store, name, code, environ, now, settle)
+        return _pass_code(store, name, code, environ, now, settle)
+
+
+@contextmanager
+def _replacing(store: Path, name: str, environ: Mapping[str, str]) -> Iterator[None]:
+    """登録し直しの置き換えの間だけ、Claude Code と共用の更新の排他を、確かめた保存先の実体の下で持つ（同じ設定ディレクトリの
+    更新と置き換えが重ならない）。ログインの終わりの待ちと本人の確かめは含めない。新しく置く登録（ディレクトリが無いか symlink）は
+    持たない（symlink は置き換えで外し、リンク先には触れない）。"""
+    final = reg.account_dir(store, name)
+    if final.is_symlink() or not final.is_dir():
+        yield
+        return
+    local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
+    if isinstance(local, str):
+        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+    wait = account_files.refresh_post_max()
+    with account_files.held_refresh_lock(local, wait) as why:
+        if why == account_files.BUSY:
+            raise LoginError(
+                "refused",
+                f"{name} のトークンの更新が {wait:g} 秒で終わらず、認証ファイルを置き換えられない。登録していない。"
+                f"少し待って ndf relay account add {name} からやり直す",
+            )
+        if why == account_files.NOT_LOCAL:
+            raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+        if why is not None:
+            raise LoginError(
+                "precondition",
+                f"{name} の更新の排他を作れない（{why}）。登録していない。保存先の書き込みの権限と空き容量を確かめてから "
+                f"ndf relay account add {name} からやり直す",
+            )
+        yield
 
 
 def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:

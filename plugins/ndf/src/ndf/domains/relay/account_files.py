@@ -277,9 +277,64 @@ def apply_pending(generation: str, local: Fixed) -> str:
         if isinstance(d, str):
             return "kept"
         try:
-            return _apply(d, generation, local)
+            got = _apply(d, generation, local)
         finally:
             os.close(d)
+    # 確かめた後にディレクトリが差し替わっていれば、古い記述子の下の読めなさを根拠にしない（今は当てない）
+    return "kept" if got == "stuck" and not dir_unchanged(local) else got
+
+
+def dir_unchanged(local: Fixed) -> bool:
+    """アカウントのディレクトリのパスが、確かめた時点の実体（`ids["dir"]`）のままか。"""
+    try:
+        st = os.lstat(local.account)
+    except OSError:  # noqa: NDF401 ファイル: 調べられないディレクトリは変わったとみなす
+        return False
+    return (st.st_dev, st.st_ino) == local.ids.get("dir")
+
+
+BUSY = "lock_held"  # `held_refresh_lock` が更新の排他を待ち切れなかった
+
+
+@contextmanager
+def held_refresh_lock(local: Fixed, wait: float) -> Iterator[Optional[str]]:
+    """確かめた実体の記述子（`pin_dir`）の下で更新の排他（Claude Code と共用）を `wait` 秒まで待って取り、抜けるまで持つ。
+
+    取れて実体が確かめた時点のままなら None を流す（解放も同じ記述子の下で行う）。ほかが持ち続ければ `BUSY`、実体が変わって
+    いれば `not_account_local`、作れなければ原因の文（権限・容量など。利用者が直せる）を流す。"""
+    d = pin_dir(local)
+    if isinstance(d, str):
+        yield d
+        return
+    try:
+        why = _take_lock_at(d, wait)
+        if why is None and not dir_unchanged(local):
+            os.rmdir(REFRESH_LOCK, dir_fd=d)
+            why = NOT_LOCAL
+        if why is not None:
+            yield why
+            return
+        try:
+            yield None
+        finally:
+            with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
+                os.rmdir(REFRESH_LOCK, dir_fd=d)
+    finally:
+        os.close(d)
+
+
+def _take_lock_at(d: int, wait: float) -> Optional[str]:
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d)
+            return None
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                return BUSY
+            time.sleep(0.1)
+        except OSError as exc:
+            return exc.strerror or type(exc).__name__
 
 
 def _checkable(pending: Any) -> bool:
@@ -317,13 +372,7 @@ def _strict_pair(body: Any) -> Optional[str]:
 def _cred_in_place(d: int, local: Fixed) -> bool:
     """認証ファイルが確かめた時点のままか（無かったなら今も無い、あったなら同じ実体の通常のファイル）。記述子 `d` の下で見る。
 
-    アカウントのディレクトリの実体が確かめた後に変わっていれば偽（古い記述子の下の認証ファイルで判断しない）。"""
-    try:
-        now_dir = os.lstat(local.account)
-    except OSError:  # noqa: NDF401 ファイル: 調べられないディレクトリは変わったとみなす（今は当てない）
-        return False
-    if (now_dir.st_dev, now_dir.st_ino) != local.ids.get("dir"):
-        return False
+    ディレクトリの差し替わりは `apply_pending` が `stuck` のすべての経路で確かめる。"""
     want = local.ids.get(reg.CRED_FILE)
     try:
         st = os.stat(reg.CRED_FILE, dir_fd=d, follow_symlinks=False)

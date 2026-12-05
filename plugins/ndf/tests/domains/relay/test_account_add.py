@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -338,37 +339,62 @@ def test_5238_a_live_refresh_lock_still_says_to_wait(tmp_path, login, monkeypatc
     assert "更新の途中" in str(got.value) and (d / account_dir.REFRESH_LOCK).is_dir()
 
 
-def test_5238_the_code_step_holds_the_shared_refresh_lock_while_replacing(tmp_path, login, monkeypatch):
-    """登録し直しの認可コードは、Claude Code と共用の更新の排他を取ってから渡し、置き換えを終えるまで持つ。"""
+def test_5238_the_shared_refresh_lock_is_held_only_while_replacing(tmp_path, login, monkeypatch):
+    """Claude Code と共用の更新の排他は、置き換えの間だけ持つ（ログインの終わりの待ちの間は持たない）。"""
     d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
     account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
-    real = account_login._pass_code
-    held: list = []
+    seen: dict = {}
+    real_register = account_login.account_register.register_held
 
-    def recording(*args, **kwargs):
-        held.append((d / account_dir.REFRESH_LOCK).is_dir())
-        return real(*args, **kwargs)
+    def waiting(p):
+        seen["waiting"] = (d / account_dir.REFRESH_LOCK).is_dir()
+        return True
 
-    monkeypatch.setattr(account_login, "_pass_code", recording)
+    def registering(*args, **kwargs):
+        seen["replacing"] = (d / account_dir.REFRESH_LOCK).is_dir()
+        return real_register(*args, **kwargs)
+
+    monkeypatch.setattr(account_login, "_wait_exit", waiting)
+    monkeypatch.setattr(account_login.account_register, "register_held", registering)
     login.alive = False
     assert not account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW).needs_code
-    assert held == [True] and not (d / account_dir.REFRESH_LOCK).exists()
+    assert seen == {"waiting": False, "replacing": True} and not (d / account_dir.REFRESH_LOCK).exists()
 
 
-def test_5238_a_refresh_lock_taken_before_the_code_keeps_the_waiting_login(tmp_path, login, monkeypatch):
-    """共用の更新の排他を取れなければ、認可コードを渡さずに止め、待機中のログインを残す（同じコードで打ち直せる）。"""
-    _registered(tmp_path, "main", ENDED, needs_relogin=True)
-    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
-
-    @contextmanager
-    def taken(config_dir):
-        yield False
-
-    monkeypatch.setattr(account_login.account_files, "refresh_lock", taken)
+def test_5238_a_refresh_that_does_not_end_keeps_the_credentials(tmp_path, login, monkeypatch):
+    """共用の更新の排他を待ち切れなければ、認証ファイルを置き換えずに止め、やり直しを案内する。"""
+    d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    monkeypatch.setattr(account_login.account_files, "_take_lock_at", lambda fd, wait: account_login.account_files.BUSY)
     with pytest.raises(account_login.LoginError) as got:
-        account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
-    assert "認可コードは渡していない" in str(got.value)
-    assert account_login.pending_dir(tmp_path, "main").is_dir()
+        _code_after_login(tmp_path, "main", login)
+    assert "終わらず" in str(got.value) and "ndf relay account add main" in str(got.value)
+    assert json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
+
+
+def test_5238_a_refresh_lock_that_cannot_be_made_says_the_cause(tmp_path, login, monkeypatch):
+    """更新の排他を作れない（権限・容量など）ときは、更新の途中とせず、原因を伝える。"""
+    _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    real_mkdir = os.mkdir
+
+    def denied(path, mode=0o777, *, dir_fd=None):
+        if dir_fd is not None:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_mkdir(path, mode)
+
+    monkeypatch.setattr(account_login.account_files.os, "mkdir", denied)
+    with pytest.raises(account_login.LoginError) as got:
+        _code_after_login(tmp_path, "main", login)
+    assert got.value.kind == "precondition" and "Permission denied" in str(got.value) and "権限" in str(got.value)
+
+
+def test_5238_a_new_registration_through_a_symlink_leaves_the_link_target_alone(tmp_path, login):
+    """新しく置く登録先が別の設定ディレクトリへの symlink なら、リンク先に更新の排他を作らずに、実体のディレクトリで置き換える。"""
+    target = tmp_path / "claude-home"
+    target.mkdir()
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "main").symlink_to(target)
+    assert not _code_after_login(tmp_path / "store", "main", login).needs_code
+    assert not (target / account_dir.REFRESH_LOCK).exists() and not (tmp_path / "store" / "main").is_symlink()
 
 
 def test_5238_a_registration_needing_relogin_whose_files_are_not_local_is_refused_before_the_browser(tmp_path, login):
