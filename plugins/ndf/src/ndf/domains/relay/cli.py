@@ -6,7 +6,7 @@
     ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
-    ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
+    ndf relay restart <名前> [--resume <ID> | --fresh] | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
                                                               # （spawn は --replace なしのとき、restart は常に、実行中の行を
                                                               # 持つレーンの名前を ndf lanes seats で読んで held に載せる。#4044）
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
@@ -264,6 +264,8 @@ def _hub(args: argparse.Namespace) -> int:
             req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
     elif args.action == "stop" and args.all:
         return _stop_all(ctx)
+    elif args.action == "restart":
+        req = restart_request(args)
     else:
         req = {"kind": args.action, "name": args.name}
     warnings: list[str] = []
@@ -276,6 +278,13 @@ def _hub(args: argparse.Namespace) -> int:
             # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
             req["held_unknown"] = True
     return _outcome(hub.submit(ctx, req), warnings)
+
+
+def restart_request(args: argparse.Namespace) -> dict[str, Any]:
+    """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。"""
+    if args.resume is None and not args.fresh:
+        return {"kind": "restart", "name": args.name}
+    return {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume}
 
 
 def _cap(args: argparse.Namespace) -> int:
@@ -512,6 +521,9 @@ def _parser() -> argparse.ArgumentParser:
     cap.add_argument("--clear", action="store_true", help="マシンの設定を消す（環境変数 → 上限の設定に戻る）")
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
+    again = p["restart"].add_mutually_exclusive_group()
+    again.add_argument("--resume", help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）")
+    again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、最初の入力なしで新しい会話を始める")
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")

@@ -555,10 +555,12 @@ CWD = "/work/repo"
         ({}, None, None, True, plugin_update.MAJOR_AGAIN_FIRST.format(cwd=CWD)),
         ({}, None, "s1", True, plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1")),
         ({}, None, "s1", False, plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1")),
-        # 名前つきのラッパーは、最初の起動の前だけ restart（登録したときの最初の入力を送り直す）。途中なら元の作業ディレクトリで spawn
+        # 名前つきのラッパーは、最初の子の起動の前なら restart（登録したときの最初の入力を送り直す）。元から --resume で登録した
+        # ラッパーでも同じ（会話 ID だけの起動にしない。r4-6）。途中なら登録時の権限の指定を保つ restart の --resume・--fresh（r4-1）
         ({}, "t1", None, True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(name="t1")),
-        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(name="t1", cwd=CWD, session="s1")),
-        ({}, "t1", None, False, plugin_update.MAJOR_AGAIN_NAMED_NEXT.format(name="t1", cwd=CWD)),
+        ({}, "t1", "s1", True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(name="t1")),
+        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(name="t1", session="s1")),
+        ({}, "t1", None, False, plugin_update.MAJOR_AGAIN_NAMED_NEXT.format(name="t1")),
         ({"NDF_RELAY_PLAN": "p9"}, "t1", None, False, plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9")),
     ],
 )

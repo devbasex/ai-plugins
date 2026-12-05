@@ -47,7 +47,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf import identity
 from ndf.contracts import limits, named_cap
 from ndf.core import places
-from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
+from ndf.domains.relay import claude_args, hub_decide, observe, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -63,8 +63,12 @@ REPLACE = "replace"
 # 頼む側が `held`・`held_unknown` を載せる通常の起動の要求の種別。旧版のハブはこれらを読まずに登録簿の席と起動引数を上書きするので、
 # 旧版が知らない種別にして断らせ、頼む側が対応版のハブへ送り直す（PR 5137 の r5-2）。種別 `spawn` は旧版の頼む側の要求として受ける
 HELD_SPAWN = "spawn-held"
+# 登録時の権限の指定（すべてのセッションに付く引数）を保ち、最初の入力と会話の選び方だけを今回の起動で替える再起動（`restart --resume`・
+# `--fresh`。要求の `resume` は会話 ID か None）。登録簿の起動引数は書き換えない。旧版のハブは要求の `resume` を読まずに登録時の最初の
+# 入力を送り直すので、旧版が知らない種別にして断らせる（#5214 の r4-1・r4-5）
+RESTART_AGAIN = "restart-again"
 # 旧版のハブが断ったら送り直す種別
-RESENT_KINDS = (REPLACE, HELD_SPAWN)
+RESENT_KINDS = (REPLACE, HELD_SPAWN, RESTART_AGAIN)
 UNKNOWN_KIND = "知らないリクエスト"
 
 
@@ -178,7 +182,9 @@ def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn", HELD_SPAWN) or (request.get("kind") == REPLACE and not request.get("seated"))
+    return request.get("kind") in ("restart", RESTART_AGAIN, "spawn", HELD_SPAWN) or (
+        request.get("kind") == REPLACE and not request.get("seated")
+    )
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -245,7 +251,7 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     try:
         if kind in ("spawn", HELD_SPAWN, REPLACE):
             return spawn(requester(ctx, req), req)
-        if kind == "restart":
+        if kind in ("restart", RESTART_AGAIN):
             return restart(requester(ctx, req), req)
         if kind == "stop":
             return stop(ctx, str(req["name"]))
@@ -455,6 +461,9 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
+    args = _again_args(entry, req) if req.get("kind") == RESTART_AGAIN else None
+    if isinstance(args, Outcome):
+        return args
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
     refused = _over_cap(ctx, running, name, _held(req))
@@ -468,10 +477,26 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if unstopped is not None:
         return unstopped
     entry = {**_current(entry), "version": ctx.version}
-    got = _launch(ctx, name, entry, env)
+    got = _launch(ctx, name, entry if args is None else {**entry, "args": args}, env)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return _with_pending(got, pending)
+
+
+def _again_args(entry: Mapping[str, Any], req: Mapping[str, Any]) -> "list[str] | Outcome":
+    """`restart-again` の今回の起動引数。登録時の引数のうちすべてのセッションに付くもの（権限の指定など）に、要求の会話 ID を足す。
+
+    登録時の引数を分けられない（ラッパーを挟まない起動の形）ときは、起動せずに precondition の結果を返す。
+    """
+    parsed = claude_args.parse([str(a) for a in entry.get("args") or []], {}, True)  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
+    if parsed.passthrough:
+        return Outcome(
+            False,
+            f"登録時の起動引数を分けられない（{parsed.passthrough}）。登録時の入力のまま起動し直すなら restart を --resume・--fresh なしで打つ",
+            "precondition",
+        )
+    resume = req.get("resume")
+    return [*parsed.carried, *(["--resume", str(resume)] if resume else [])]
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":

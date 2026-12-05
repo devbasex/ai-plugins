@@ -425,7 +425,7 @@
 | `ndf relay mark` | `session_id`（string・必須・位置） |
 | `ndf relay notice` | 引数を受けない |
 | `ndf relay pending` | 引数を受けない |
-| `ndf relay restart` | `name`（string・必須・位置） |
+| `ndf relay restart` | `name`（string・必須・位置）<br>`--resume`（string・任意）: 登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）<br>`--fresh`（boolean・任意）: 登録時の権限の指定のまま、最初の入力なしで新しい会話を始める |
 | `ndf relay run` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--prompt`（string・任意） |
 | `ndf relay spawn` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--cwd`（string・任意）<br>`--role`（string・任意）<br>`--plan`（string・任意）<br>`--seat`（string・任意）<br>`--held`（array of string・任意）: 起動の許可が数えた、実行中の行を持つレーンの名前（ラッパーの生死を問わない。ハブも数える）<br>`--replace`（boolean・任意）: 同じ名前のラッパーを、上限を判定してから止めて置き換える<br>`--seated`（boolean・任意）: 行を始めた起動の席を使う続きの起動（本数を判定しない） |
 | `ndf relay stop` | `name`（string・任意・位置）: 止めるラッパーの名前<br>`--all`（boolean・任意）: 動いている名前つきのラッパーをすべて止める |

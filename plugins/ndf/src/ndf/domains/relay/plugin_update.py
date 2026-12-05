@@ -178,8 +178,16 @@ def major_changed(own: str, target: Target) -> bool:
 # （fish はシングルクォートの中でも \ が効く）、どのシェルにも安全な引用は無いので、値を引用して埋め込まない。
 # 仮の名前にした値の読み方は relay.md の「プラグインの更新とラッパーのバージョン」にある
 _PLAIN = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/@+=:,-]*")
+# 端末のラッパーの元の起動の引数のうち、続けるときに並べ直すもの。最初の入力と会話の選び方は今回の起動のものと替え、すべての
+# セッションに付く引数（権限の制限など。`claude_args.Parsed.carried`）は保つ。引数の値は 1 行へ展開しない（r3-1）
+_KEPT = (
+    "元の起動の claude の引数（claude で起動したならその引数、ndf relay run で起動したなら -- の後ろ）から最初の入力・"
+    "--resume・--session-id・-n（--name）を除いたもの（--disallowedTools・--settings などの権限の指定は残す）"
+)
 # 端末のラッパー: カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前。ブロックは claude の入力欄に貼るのでシェルを通らない
-MAJOR_AGAIN_NEXT = "作業ディレクトリ {cwd} で ndf relay run を打って起動し直し、ndf-next のブロックの中身を最初の入力にする"
+MAJOR_AGAIN_NEXT = (
+    f"作業ディレクトリ {{cwd}} で ndf relay run -- の後ろに{_KEPT}を並べて起動し直し、ndf-next のブロックの中身を最初の入力にする"
+)
 # 端末のラッパー: 最初のセグメントを新しい会話で起動する前（子はまだ起動していない）。`--name` などラッパーの引数と
 # claude の引数を取り違えないよう、claude から起動したときは `--` の後ろに元の引数を置く
 MAJOR_AGAIN_FIRST = (
@@ -187,19 +195,21 @@ MAJOR_AGAIN_FIRST = (
     "ndf relay run で起動していたなら同じコマンドをもう一度打って起動し直す"
 )
 # 端末のラッパー: 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前
-MAJOR_AGAIN_RESUME = "作業ディレクトリ {cwd} で ndf relay run -- --resume {session} を打ち、同じ会話を続ける"
-# 計画の外の名前つきのラッパー（`ndf relay spawn`）。restart は登録したときの最初の入力を送り直すので、最初の起動の前だけに使う。
-# spawn は --cwd が無いと打った端末のディレクトリで起動するので、元の作業ディレクトリを渡す。ブロックはシェルの引数にせず、
-# 開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
+MAJOR_AGAIN_RESUME = f"作業ディレクトリ {{cwd}} で ndf relay run -- の後ろに{_KEPT}と --resume {{session}} を並べて打ち、同じ会話を続ける"
+# 計画の外の名前つきのラッパー（`ndf relay spawn`）。どれも登録簿の作業ディレクトリと起動引数で起動し直す（r4-1）。
+# 最初の子の起動の前は restart（登録したときの最初の入力を送り直す。元から --resume で登録していても同じ。r4-6）。
+# 途中は restart の --resume・--fresh（登録時の権限の指定を保ち、最初の入力と会話の選び方だけを今回の起動で替える。登録簿は書き換えない。r4-5）。
+# ブロックはシェルの引数にせず、開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
 MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
-MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay spawn --name {name} --cwd {cwd} -- --resume {session} を打ち、同じ会話を続ける"
+MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay restart {name} --resume {session} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
 MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay spawn --name {name} --cwd {cwd} を打ち、tmux -L ndf-lanes attach -t {name} で開いた会話に"
+    "tmux の外で ndf relay restart {name} --fresh を打ち、tmux -L ndf-lanes attach -t {name} で開いた会話に"
     " ndf-next のブロックの中身を最初の入力として貼る"
 )
 # 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
 MAJOR_AGAIN_PLAN = (
-    "利用者の環境で ndf lanes start --resume {plan} を打つ。これは計画全体の再開で、実行中のほかのレーンにも再開を指示し、"
+    "計画を始めたリポジトリを開き、始めたときと同じ環境で ndf lanes start --resume {plan} を打つ（計画はリポジトリと保存先を作業ディレクトリから決め、"
+    "再開した環境を見守りの設定に残す）。これは計画全体の再開で、実行中のほかのレーンにも再開を指示し、"
     "ラッパーの無いレーンは起動し直す。ほかのレーンを止めたままにしたいときは打たずにオーガナイザーへ伝える"
 )
 # 起動し直しで送るはずだった入力が届いていないときの前置き（`unsent` の種類ごと）
@@ -229,7 +239,7 @@ def major_again(
     `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。`resume` は同じ会話を続ける起動の
     会話 ID、`first_section` は最初のセグメントか、`cwd` はラッパーの作業ディレクトリ、`unsent` は起動し直しで送るはずだった
     入力の種類（`answer`・`handover`。無ければ None）。計画のレーンは計画の再開、名前つきのラッパーは `ndf relay restart`
-    （最初の起動の前）か `ndf relay spawn`（会話の続き・カットポイント）、端末のラッパーは `ndf relay run` で戻す。
+    （最初の起動の前は登録時の入力のまま、会話の続き・カットポイントは `--resume`・`--fresh`）、端末のラッパーは `ndf relay run` で戻す。
     """
     plan = actors.relay_plan(environ)
     where = _plain_or(cwd, "<作業ディレクトリ>")
@@ -237,7 +247,7 @@ def major_again(
     if plan:
         again = MAJOR_AGAIN_PLAN.format(plan=_plain_or(plan, "<計画名>"))
     elif named is not None:
-        again = _named_again(named, session, first_section, where)
+        again = _named_again(named, session, first_section)
     elif session is not None:
         again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session)
     else:
@@ -253,13 +263,14 @@ def _plain_or(value: str, placeholder: str) -> str:
     return value if _PLAIN.fullmatch(value) else placeholder
 
 
-def _named_again(name: str, session: Optional[str], first_section: bool, cwd: str) -> str:
-    # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める
-    if session is not None:
-        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, cwd=cwd, session=session)
+def _named_again(name: str, session: Optional[str], first_section: bool) -> str:
+    # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める。作業ディレクトリは登録簿が持つ。
+    # 最初の子の起動の前は、元から --resume で登録したラッパーでも登録時の入力をそのまま渡す（会話の選び方より先に見る。r4-6）
     if first_section:
         return MAJOR_AGAIN_NAMED_FIRST.format(name=name)
-    return MAJOR_AGAIN_NAMED_NEXT.format(name=name, cwd=cwd)
+    if session is not None:
+        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, session=session)
+    return MAJOR_AGAIN_NAMED_NEXT.format(name=name)
 
 
 @dataclass
