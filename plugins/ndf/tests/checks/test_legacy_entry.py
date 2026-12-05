@@ -197,3 +197,63 @@ def test_select_walks_the_plugin_at_most_once(repo, monkeypatch, only, calls):
     except CheckError:
         pass  # 設定や表の無い一時のリポジトリでは、表だけを読む規則が止まってよい（数えるのはたどった回数）
     assert len(counted) == calls
+
+
+def _outside_table(tmp_path: Path) -> Path:
+    """プラグインの外に置いた、今の表の写し（読めば検査が進んでしまう）。"""
+    outside = tmp_path / "outside" / "domains"
+    outside.mkdir(parents=True)
+    shutil.copy(PLUGIN_ROOT / TABLE, outside / Path(TABLE).name)
+    return outside
+
+
+def _guard_reads(monkeypatch, forbidden: Path) -> None:
+    def guard(read):
+        def wrapped(self, *args, **kwargs):
+            assert not self.resolve().is_relative_to(forbidden.resolve()), f"プラグインの外を読んだ: {self}"
+            return read(self, *args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(Path, "read_text", guard(Path.read_text))
+    monkeypatch.setattr(Path, "read_bytes", guard(Path.read_bytes))
+
+
+def test_table_link_to_outside_stops_before_reading(repo, tmp_path, monkeypatch):
+    outside = _outside_table(tmp_path)
+    (repo.root / TABLE).unlink()
+    (repo.root / TABLE).symlink_to(outside / Path(TABLE).name)
+    _guard_reads(monkeypatch, outside)
+    with pytest.raises(CheckError):
+        repo.run()
+
+
+def test_table_parent_link_to_outside_stops_before_reading(repo, tmp_path, monkeypatch):
+    outside = _outside_table(tmp_path)
+    shutil.rmtree((repo.root / TABLE).parent)
+    (repo.root / TABLE).parent.symlink_to(outside, target_is_directory=True)
+    _guard_reads(monkeypatch, outside)
+    with pytest.raises(CheckError):
+        repo.run()
+
+
+def test_table_link_inside_the_plugin_stops_the_check(repo):
+    real = repo.root / "contracts" / "copy.json"
+    shutil.move(repo.root / TABLE, real)
+    (repo.root / TABLE).symlink_to(real)
+    with pytest.raises(CheckError):
+        repo.run()
+
+
+def test_only_legacy_entry_counts_the_files_it_read(repo):
+    repo.write(repo.plugin("src/ndf/a.py"), '"""doc"""\n')
+    repo.write(repo.plugin("tests/test_a.py"), '"""doc"""\n')
+    repo.write(repo.plugin("skills/x/.npmrc"), "a=1\n")
+    repo.write("README.md", "# t\n")
+    repo.write(".claude/skills/s/SKILL.md", "s\n")
+    repo.write("docs/a.md", "d\n")
+    scope = Scope(repo.repo, repo.root, "ndf")
+    only = [legacy_entry.RULE]
+    assert run.select(scope, load_rules(), only) == []
+    # 範囲の中の src/ndf/a.py・skills/x/.npmrc・README.md・.claude/skills/s/SKILL.md（表は除く箇所なので読まない）
+    assert run.files_counted(scope, only) == 4

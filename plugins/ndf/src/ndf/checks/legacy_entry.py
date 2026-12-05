@@ -8,7 +8,7 @@
 - プラグインの外（`README.md`・`.claude/skills`）: `scope.repo_files` のグロブで引く
 
 集めたファイルは本文を文字列で、ほかのファイルと UTF-8 で読めない本文はバイナリも飛ばさずにバイト列で探す。範囲の外のファイルは
-読まない（この規則だけを `--only` で選んだときは、構文の確かめも打たない）。
+読まない（この規則だけを `--only` で選んだときは、構文の確かめも打たない）。本文を読んだファイルは `scope.scanned` に足す。
 """
 
 from __future__ import annotations
@@ -29,9 +29,26 @@ def table_file() -> str:
     return facts.location("entry-legacy")
 
 
+def _table_exists(scope: Scope) -> bool:
+    """表がプラグインの中の通常のファイルとしてあるか。プラグインの根から表までの道筋（親のディレクトリを含む）にリンクがあるか、
+    解いた先がプラグインの外なら、読む前に `CheckError`。
+
+    `--only legacy-entry` は全体の検査がするコントラクトの保存先の確かめ（`run._require_own_contracts`）を通らないので、ここで確かめる。
+    """
+    path, root = scope.plugin_root / CONTRACTS / table_file(), scope.plugin_root.resolve()
+    walked = scope.plugin_root
+    for part in path.relative_to(scope.plugin_root).parts:
+        walked /= part
+        if walked.is_symlink():
+            raise CheckError(f"古いエントリポイントの表の道筋がシンボリックリンクである: {walked}")
+    if not path.resolve().is_relative_to(root):
+        raise CheckError(f"古いエントリポイントの表がプラグインの外を指す: {path}")
+    return path.is_file()
+
+
 def _check_settings(scope: Scope) -> dict[str, list[str]] | None:
     """表の検査の設定。表を持たないプラグインは None（古いエントリポイントを持たない）、表が読めない・設定が無ければ `CheckError`。"""
-    if not (scope.plugin_root / CONTRACTS / table_file()).is_file():
+    if not _table_exists(scope):
         return None
     table = scope.contract(table_file(), "古いエントリポイントの表を読めない")
     found = table.get("check") if isinstance(table, dict) else None
@@ -87,6 +104,7 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     for src in scope.sources:
         held.add(src.path)
         if _under(src.rel, paths) and src.rel not in allowed and _plain(src.path, repo):
+            scope.scanned.append(src.path)
             try:
                 lines = _hits(text_pat, src.text)
             except UnicodeDecodeError:  # 構文の確かめ（`unparsable`）を通らずに来たときは、読めない本文をバイト列で探す
@@ -96,5 +114,6 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     for path in rest:
         rel = scope.rel(path)
         if _under(rel, paths) and rel not in allowed and _plain(path, repo):
+            scope.scanned.append(path)
             found += [Finding(RULE, rel, n, summary) for n in _byte_hits(byte_pat, path.read_bytes())]
     return sorted(found, key=lambda f: (f.path, f.line))

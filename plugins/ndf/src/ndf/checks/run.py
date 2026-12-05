@@ -313,6 +313,14 @@ def select(
     return check(scope, rules, only, written, metrics, base_ref)
 
 
+def files_counted(scope: Scope, only: list[str] | None) -> int:
+    """結果に出すファイルの件数。範囲の中の本文だけを読む規則（`RAW_RULES`）だけを選んだ検査は、その規則が本文を読んだファイル
+    （プラグインの外の `README.md`・`.claude/skills` を含む）の数、ほかは集めたファイルの数。"""
+    if only and set(only) <= RAW_RULES:
+        return len(set(scope.scanned))
+    return len(scope.sources)
+
+
 def _git_stdout(root: Path, *args: str, stdin: str = "") -> bytes:
     """git の標準出力。起動できない・失敗したときは `CheckError`。"""
     try:
@@ -373,10 +381,11 @@ def main(argv: list[str]) -> int:
         return emit(str(exc), [], {}, "unknown")
     _print_findings(found)
     by_rule = dict(sorted(Counter(f.rule for f in found).items()))
-    metrics: dict[str, Any] = {"files": len(scope.sources), "findings": by_rule, **measured}
+    files = files_counted(scope, args.only)
+    metrics: dict[str, Any] = {"files": files, "findings": by_rule, **measured}
     if written is not None:
         metrics["written"] = len(written)
     if not found:
-        return emit(f"{len(scope.sources)} ファイルに違反なし", [], metrics)
+        return emit(f"{files} ファイルに違反なし", [], metrics)
     kind = "invalid" if "syntax" in by_rule else "check_failed"
     return emit(f"違反 {len(found)} 件", [f.as_item() for f in found], metrics, kind)
