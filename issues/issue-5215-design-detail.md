@@ -104,10 +104,11 @@ plugins/ndf/
 | `fetch_fresh` | 排他を待ち切れない | 長い取得・登録のコマンドが排他を持つ | `fetch_lock` の返り | 呼び出し元へ返す（`busy`） | 一覧の行の `error`・起動の 1 行 | 再実行できる |
 | `fetch_fresh` | 排他の中の処理が `None` | 登録の排他を取れない・記録を書けない・トークンを更新して保存した後の GET を、締切を過ぎたために送らない・保留した資格情報の書き戻しを始められない（`_ready` が `HELD_PENDING` を返す） | `_fetch_locked` の返り | 呼び出し元へ返す（`stale`） | 同上 | 再実行できる |
 | `fetch_fresh` | API の失敗 | 429・401・通信・形 | `Usage.error` | 呼び出し元へ返す（その符号） | 同上 | 再実行できる。記録の窓は前の値のまま（今と同じ） |
+| `fetch_fresh` | 認証ファイルのアクセストークンが空で、リフレッシュトークンも更新に使えない | Claude Code がリフレッシュトークンの期限切れでログインを終えた（トークンが空・`loginEnded` が `"time_limit"`） | `accounts._credentials` の `account_dir.login_ended`（判定は `account_dir.refresh_dead` の 1 か所） | 使用中でなく `begin_write` を通せば `needs_relogin` を記録して `token` で返す。通せなければ書かずに `stale`、使用中なら書かずに `token`（決定 12） | 一覧の行は「再登録が要る」・数値は `null`・`warnings` に `RELOGIN_LINE` の 1 行。終了コード 0 | 登録し直すまで同じ（`ndf relay account add <名前>`）。一時的な失敗ではない |
 | `fetch_fresh_all` | 1 件の例外 | 想定外の誤り | スレッドの中の `except` | 既定値で続ける（`error`） | 同上 | 再実行できる |
 | `fetch_fresh_all` | 返る直前の登録の読み直しが失敗する | 取得の途中で登録が壊れた・消えた | `account_registry.load` の `AccountError`・`OSError` | 既定値で続ける（その名前の `relogin` を偽にし、`error` は取得の結果のまま） | その行だけが取得の結果どおりに出る。ほかの行と終了コード 0 は変わらない | 再実行できる |
 | `fetch_fresh_all` | 締切までに返らない | 登録の排他の待ち・トークンの更新・遅い応答 | `deadline` と単調時計 | 呼び出し元へ返す（`timeout`。登録が再ログインを要すれば `relogin` も付ける） | 同上 | 再実行できる。締切の後にゲートが GET を止めた取得は、GET を送らず `at` を書かないので、見回りの次の取得の時刻は変わらない |
-| `fetch_fresh_all` | 取得の起動・結果待ち・締切の後の保存待ち・登録の読み直しの間の利用者の中断 | Ctrl+C（`KeyboardInterrupt`） | ゲートを作った後の全体を囲む `try` | `halt` で新しい GET・予約・POST・書き戻しの開始を止め、`wait_started` で始めた書き込みの保存まで待ってから投げ直す | 呼び出し元の今の中断の扱い（一覧は今どおり中断で終わる） | 再実行できる。POST を始めた更新は保存されている |
+| `fetch_fresh_all` | 取得の起動・結果待ち・締切の後の保存待ち・登録の読み直しの間の利用者の中断 | Ctrl+C（`KeyboardInterrupt`）と、一覧では `SIGTERM`（`cli_account._stop_after_saving` が `KeyboardInterrupt` の下位の例外にする） | ゲートを作った後の全体を囲む `try` | `halt` で新しい GET・予約・POST・書き戻しの開始を止め、`wait_started` で始めた書き込みの保存まで待ってから投げ直す | 呼び出し元の今の中断の扱い（一覧は今どおり中断で終わる。`SIGTERM` は保存の後に送り直して元の扱いで終わる） | 再実行できる。POST を始めた更新は保存されている |
 | `fetch_fresh_all` | 締切の時点でトークンの更新か保留した資格情報の書き戻しか `needs_relogin` の記録が進んでいる | 12 秒までに `begin_write` を通した更新の POST・保存、書き戻し、`needs_relogin` の記録が遅い（保存がほかのプロセスと登録の排他を取り合った） | `gate.wait_started` | 保存まで待つ（新しいトークンを失わないため） | 一覧の終わりがその分だけ遅れる（POST の 3 秒 + 保存の待ちの `claude-accounts.lock` まで） | 再実行できる |
 
 ### 処理の手順
@@ -201,6 +202,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_acc_list` | 取れなかった行がある | 上の表 | `Fresh.error` | 既定値で続ける | 行の `error`。終了コード 0 | 再実行できる |
+| `_acc_list` | 再登録が要る行がある | 登録の `needs_relogin`（取得の途中の記録を含む） | 行の `state` が `account_registry.RELOGIN_STATE` | 既定値で続ける | `warnings` に `launch_target.RELOGIN_LINE` の 1 行を行ごとに足す。終了コード 0 | 登録し直すまで同じ |
 
 ### 単体テストの観点
 
