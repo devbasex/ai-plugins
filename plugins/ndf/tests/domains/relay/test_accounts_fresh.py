@@ -555,6 +555,37 @@ def test_d6_a_result_finished_at_or_after_the_deadline_is_a_timeout(world):
     assert len(api.gets) == 2 and got["work1"].error is None and got["work2"].error == account_fresh.FRESH_TIMEOUT
 
 
+def test_d6_a_result_timed_before_the_deadline_but_queued_after_the_empty_take_is_read_at_close(world, monkeypatch):
+    """通常の受け取りが空で終わった後に公開が済んだ結果も、締切の前に時刻を確定していれば `close` の読み切りで採る。
+
+    受け手が締切まで待って空で返った後、`close` が排他を取る前に、排他の中で時刻を読んだ取得のスレッドが公開を終える順を、
+    スレッドと本物の時間を使わずに作る（公開を `close` の排他の直前に走らせる）。締切ちょうどに時刻を確定した結果は採らない。
+    """
+    for name in ("work1", "work2"):
+        _add(world, name)
+    mono, jobs = _Clock(START), []
+    api = _Api(on_get=lambda: setattr(mono, "t", DEADLINE - 0.001 if len(api.gets) == 1 else DEADLINE))
+
+    class _LateOutbox(account_fresh._Outbox):
+        def close(self):
+            while jobs:  # 受け取りが空で終わった後、閉じる排他の前に公開が済む
+                jobs.pop(0)()
+            return super().close()
+
+    monkeypatch.setattr(account_fresh, "_Outbox", _LateOutbox)
+    taken = []
+
+    def take(q, left):  # 締切まで待っても何も来なかった
+        taken.append(left)
+        return None
+
+    runner = account_fresh.FreshRunner(start=jobs.append, take=take, monotonic=mono)
+    got = _all(world, ["work1", "work2"], api, _Clock(NOW), mono, runner)
+    assert taken == [DEADLINE - START] and len(api.gets) == 2
+    assert got["work1"].error is None and got["work1"].fetched_at is not None
+    assert got["work2"].error == account_fresh.FRESH_TIMEOUT
+
+
 def test_c9_no_refresh_starts_after_refresh_until(world):
     _add(world, "work1", _oauth(expires=NOW - 10))
     api = _Api()
