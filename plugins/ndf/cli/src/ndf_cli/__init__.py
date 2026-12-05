@@ -509,15 +509,6 @@ def codex_managed(paths: CodexPaths) -> CodexManaged | None:
     return CodexManaged(configs, requirements)
 
 
-def _features_plugins(tables: Sequence[Mapping[str, Any]]) -> tuple[int, Any] | None:
-    """`[features]` の `plugins` を持つ最初の表の位置と値。どれにも無ければ None。"""
-    for index, table in enumerate(tables):
-        features = table.get("features")
-        if isinstance(features, dict) and "plugins" in features:
-            return index, features["plugins"]
-    return None
-
-
 # 管理要件で機能を固定する表の名前。Codex 0.173.0 は旧名 `feature_requirements` も同じ表として読む
 _FEATURE_TABLES = ("features", "feature_requirements")
 UNDECIDED = object()  # 管理要件の機能の固定を解釈できない（Codex は要件の読み込みで失敗する）
@@ -618,21 +609,76 @@ def _first(layers: Sequence[Mapping[str, Any]], key: str) -> Any:
     return next((layer[key] for layer in layers if key in layer), None)
 
 
-def plugins_feature_off(managed: CodexManaged, view: CodexLayers) -> str | None:
-    """プラグインの機能が止まっていれば、止めた設定が管理者のもの（`admin`）か利用者のもの（`user`）か。動いていれば None。
+@dataclass(frozen=True)
+class CodexFeatures:
+    """設定の層を Codex と同じく重ねた `features` の表と、項目ごとに値を決めた層の位置（優先の高い順の並びでの位置）。"""
 
-    管理要件が `features.plugins` を固定していれば、Codex と同じくその値を設定より先に当てる（止める値は `codex_blocker` が扱う）。
-    固定が無ければ、設定の層（優先の高い順）で `plugins` を持つ最初の層の値で決める。
-    """
-    if _required_plugins(managed.requirements) is not None:
-        return None
-    found = _features_plugins(view.layers)
-    if found is None or found[1] is True:
-        return None
-    return "admin" if found[0] in view.admin else "user"
+    table: Mapping[str, Any]
+    origin: Mapping[str, int]
 
 
 _AGENT_INSTANCES = "runtime_agent_instances"
+# Codex 0.173.0 の `is_structured_feature_path` が挙げる、真偽値と表を `enabled` でつないで重ねる機能
+_STRUCTURED_FEATURES = ("code_mode", "guardianv3", "multi_agent_v2", "network_proxy", "sleep_tool", _AGENT_INSTANCES)
+
+
+def _merge_feature(name: str, lower: Any, upper: Any) -> Any:
+    """Codex 0.173.0 の `merge_toml_values` と同じく、`features` の項目 `name` の下の層の値へ上の層の値を重ねる。
+
+    表どうしは項目ごとに重ねる。構造を持つ機能の真偽値と表の組み合わせでは、真偽値を表の `enabled` として入れ、
+    表のほかの項目（`mode` など）は残す。それ以外の形は上の層の値で置き換える。
+    """
+    if name in _STRUCTURED_FEATURES and isinstance(lower, dict) and isinstance(upper, bool):
+        return {**lower, "enabled": upper}
+    if name in _STRUCTURED_FEATURES and isinstance(lower, bool) and isinstance(upper, dict):
+        return {"enabled": lower, **upper}
+    if isinstance(lower, dict) and isinstance(upper, dict):
+        return {**lower, **upper}
+    return upper
+
+
+def merged_features(layers: Sequence[Mapping[str, Any]]) -> CodexFeatures | None:
+    """設定の層（優先の高い順）の `features` を Codex と同じく下の層から重ねた結果。重ねた `features` が表でなければ None。
+
+    表でない `features` は下の層の値をすべて置き換え、その上の層が表を置けば、下の層の項目を引き継がずに重ね直す。
+    """
+    table: dict[str, Any] | None = {}
+    origin: dict[str, int] = {}
+    for index in reversed(range(len(layers))):
+        if "features" not in layers[index]:
+            continue
+        features = layers[index]["features"]
+        if not isinstance(features, dict):
+            table, origin = None, {}
+            continue
+        if table is None:
+            table = {}
+        for key, value in features.items():
+            table[key] = _merge_feature(key, table[key], value) if key in table else value
+            origin[key] = index
+    return None if table is None else CodexFeatures(table, origin)
+
+
+def features_blocker(features: CodexFeatures | None) -> str | None:
+    """重ねた `features` を Codex 0.173.0 が受け付けず、設定の読み込みを止める理由。無ければ None。管理要件の有無によらず当てる。"""
+    if features is None:
+        return "解釈できない設定の features"
+    if _AGENT_INSTANCES in features.table and not _feature_value_ok(_AGENT_INSTANCES, features.table[_AGENT_INSTANCES]):
+        return "解釈できない設定の features.runtime_agent_instances"
+    return None
+
+
+def plugins_feature_off(managed: CodexManaged, features: CodexFeatures, admin: frozenset[int]) -> str | None:
+    """プラグインの機能が止まっていれば、止めた設定が管理者のもの（`admin`）か利用者のもの（`user`）か。動いていれば None。
+
+    管理要件が `features.plugins` を固定していれば、Codex と同じくその値を設定より先に当てる（止める値は `codex_blocker` が扱う）。
+    固定が無ければ、設定の層を重ねた `features.plugins` の値と、その値を決めた層で決める。
+    """
+    if _required_plugins(managed.requirements) is not None or "plugins" not in features.table:
+        return None
+    if features.table["plugins"] is True:
+        return None
+    return "admin" if features.origin["plugins"] in admin else "user"
 
 
 def _required_auth_mode(requirements: Sequence[Mapping[str, Any]]) -> Any:
@@ -645,67 +691,16 @@ def _required_auth_mode(requirements: Sequence[Mapping[str, Any]]) -> Any:
     return None
 
 
-def _merge_agent_instances(lower: Any, upper: Any) -> Any:
-    """Codex 0.173.0 の `merge_toml_values` と同じく、`runtime_agent_instances` の下の層の値へ上の層の値を重ねる。
+def auth_mode_conflict(managed: CodexManaged, features: CodexFeatures) -> str | None:
+    """管理要件が認証方式を固定し、設定を重ねた結果に別の方式が明示されていれば、Codex 0.173.0 が設定の読み込みを止める理由。
 
-    真偽値と表の組み合わせでは、真偽値を表の `enabled` として入れ、表のほかの項目（`mode`）は残す。それ以外の形は上の層の値で置き換える。
-    """
-    if isinstance(lower, dict) and isinstance(upper, bool):
-        return {**lower, "enabled": upper}
-    if isinstance(lower, bool) and isinstance(upper, dict):
-        return {"enabled": lower, **upper}
-    if isinstance(lower, dict) and isinstance(upper, dict):
-        return {**lower, **upper}
-    return upper
-
-
-def _configured_auth_mode(layers: Sequence[Mapping[str, Any]]) -> Any:
-    """設定の層（優先の高い順）を Codex と同じく重ねたときの `features.runtime_agent_instances.mode`。
-
-    Codex は `features` の階層から重ねるので、表でない `features` は下の層の値をすべて置き換える。
-    明示が無ければ None。重ねた `features` が表でないとき、または重ねた `runtime_agent_instances` が
-    Codex 0.173.0 の受け付けない形（真偽値でも、`enabled` が真偽値で `mode` が既知の方式の表でもない）のときは `UNDECIDED`。
-    """
-    features_ok = True
-    merged: Any = None
-    found = False
-    for layer in reversed(layers):
-        if "features" not in layer:
-            continue
-        features = layer["features"]
-        if not isinstance(features, dict):
-            features_ok, merged, found = False, None, False
-            continue
-        if not features_ok:
-            features_ok, merged, found = True, None, False
-        if _AGENT_INSTANCES not in features:
-            continue
-        value = features[_AGENT_INSTANCES]
-        merged = _merge_agent_instances(merged, value) if found else value
-        found = True
-    if not features_ok:
-        return UNDECIDED
-    if not found or isinstance(merged, bool):
-        return None
-    if not _feature_value_ok(_AGENT_INSTANCES, merged):
-        return UNDECIDED
-    return merged.get("mode")
-
-
-def auth_mode_conflict(managed: CodexManaged, view: CodexLayers) -> str | None:
-    """管理要件が認証方式を固定したとき、Codex 0.173.0 が設定の読み込みを止める理由。無ければ None。
-
-    設定の層を重ねた `features` か `runtime_agent_instances` が受け付けない形なら、方式の省略とは扱わず止める。明示した方式が管理要件と違っても止める。
+    形は `features_blocker` が先に確かめる。方式を明示していなければ、管理要件の方式になるので止めない。
     """
     required = _required_auth_mode(managed.requirements)
-    if required is None:
+    value = features.table.get(_AGENT_INSTANCES)
+    if required is None or not isinstance(value, dict) or "mode" not in value or value["mode"] == required:
         return None
-    configured = _configured_auth_mode(view.layers)
-    if configured is UNDECIDED:
-        return "解釈できない設定の features か features.runtime_agent_instances"
-    if configured is not None and configured != required:
-        return "管理要件の features.runtime_agent_instances.mode と食い違う設定"
-    return None
+    return "管理要件の features.runtime_agent_instances.mode と食い違う設定"
 
 
 def _trust_map(layers: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -1076,9 +1071,12 @@ def _codex_survey(environ: Mapping[str, str], cwd: Path, paths: CodexPaths | Non
     managed = codex_managed(paths)
     blocker = UNREADABLE if managed is None else codex_blocker(managed)
     view = None if managed is None or blocker is not None else codex_layers(home, cwd, managed, paths.system)
+    off = None
     if managed is not None and view is not None:
-        blocker = auth_mode_conflict(managed, view)
-    off = None if managed is None or view is None or blocker is not None else plugins_feature_off(managed, view)
+        features = merged_features(view.layers)  # 型の確かめ・認証方式・プラグインの機能は、同じ重ねた結果から判定する
+        blocker = features_blocker(features) or (None if features is None else auth_mode_conflict(managed, features))
+        if blocker is None and features is not None:
+            off = plugins_feature_off(managed, features, view.admin)
 
     def every() -> list[Path]:
         return [p for d in installs.values() for p in _versions(d)]

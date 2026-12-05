@@ -928,6 +928,48 @@ def test_codex_auth_mode_merges_layers_like_codex(ndf_cli, world, upper, lower, 
     assert cands(ndf_cli, env, project, nowhere, codex=codex) == ([root] if allowed else [])
 
 
+_PIN = '[features.runtime_agent_instances]\nmode = "assertion_only"\n'
+
+
+@pytest.mark.parametrize(
+    ("top", "middle", "lower", "requirement", "allowed"),
+    [
+        # 重ねた features が Codex の受け付けない形なら、管理要件が認証方式を固定していなくても止める
+        ("", "features = 1\n", "", "", False),
+        ("", '[features.runtime_agent_instances]\nenabled = "yes"\n', "", "", False),
+        # 表でない features の上に表を置けば、その下の層の方式は引き継がない
+        (
+            "[features]\nruntime_agent_instances = true\n",
+            "features = 1\n",
+            '[features.runtime_agent_instances]\nmode = "dual_header"\n',
+            _PIN,
+            True,
+        ),
+        ("[features]\nruntime_agent_instances = true\n", "", '[features.runtime_agent_instances]\nmode = "dual_header"\n', _PIN, False),
+        # プラグインの機能も同じ重ねた結果で決め、表でない features の下の plugins = false は効かない
+        ("[features]\nruntime_agent_instances = true\n", "features = 1\n", "[features]\nplugins = false\n", "", True),
+        ("[features]\nruntime_agent_instances = true\n", "", "[features]\nplugins = false\n", "", False),
+    ],
+)
+def test_codex_features_merge_layers_like_codex(ndf_cli, world, top, middle, lower, requirement, allowed):
+    """管理者の設定（最も上）・信頼したプロジェクトの設定・利用者の設定（最も下）の features を、Codex と同じく重ねて判定する。"""
+    tmp, _, project, nowhere, env = world
+    root = codex_world(tmp, project)
+    home = tmp / "codex"
+    codex_config(home, lower + (home / "config.toml").read_text())
+    if middle:
+        (project / ".codex").mkdir()
+        (project / ".codex" / "config.toml").write_text(middle)
+    kw = {}
+    if top:
+        (tmp / "cm.toml").write_text(top)
+        kw["managed"] = tmp / "cm.toml"
+    if requirement:
+        (tmp / "req.toml").write_text(requirement)
+        kw["requirements"] = tmp / "req.toml"
+    assert cands(ndf_cli, env, project, nowhere, codex=no_codex_policy(ndf_cli, nowhere, **kw)) == ([root] if allowed else [])
+
+
 def test_codex_user_feature_off_points_to_the_user_setting(ndf_cli, world, monkeypatch, capsys):
     tmp, _, project, nowhere, env = world
     codex_world(tmp, project)
