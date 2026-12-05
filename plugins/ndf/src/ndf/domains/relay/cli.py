@@ -287,6 +287,13 @@ def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     return {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume}
 
 
+def _session_id(value: str) -> str:
+    """`restart --resume` の会話 ID。空なら argparse の誤りにする（新しい会話は `--fresh` で明示する。r5-8）。"""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("会話 ID が空。新しい会話を始めるなら --fresh を付ける")
+    return value
+
+
 def _cap(args: argparse.Namespace) -> int:
     """`ndf relay cap [--named <数> | --clear]`: マシンの設定の上限を書く・消す。引数なしなら今の値と出所を出す（#3989 の決定 4）。"""
     state_dir = identity.load().state_dir
@@ -522,7 +529,9 @@ def _parser() -> argparse.ArgumentParser:
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
     again = p["restart"].add_mutually_exclusive_group()
-    again.add_argument("--resume", help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）")
+    again.add_argument(
+        "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
+    )
     again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、最初の入力なしで新しい会話を始める")
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")

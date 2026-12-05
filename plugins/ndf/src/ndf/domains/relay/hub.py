@@ -67,6 +67,9 @@ HELD_SPAWN = "spawn-held"
 # `--fresh`。要求の `resume` は会話 ID か None）。登録簿の起動引数は書き換えない。旧版のハブは要求の `resume` を読まずに登録時の最初の
 # 入力を送り直すので、旧版が知らない種別にして断らせる（#5214 の r4-1・r4-5）
 RESTART_AGAIN = "restart-again"
+# `restart-again` で起動したことの記録（登録簿の行のキー）。値は要求の `resume`・起動したラッパーの `pid`・結果の `summary`。
+# 同じ要求の打ち直しが、そのラッパーが動いている間は起動し直さずに最初の結果を返すのに使う（#5214 の r5-2）。ほかの再起動で外す
+AGAIN_KEY = "again"
 # 旧版のハブが断ったら送り直す種別
 RESENT_KINDS = (REPLACE, HELD_SPAWN, RESTART_AGAIN)
 UNKNOWN_KIND = "知らないリクエスト"
@@ -449,7 +452,10 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
 
 
 def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。
+
+    `restart-again` は止まった対象だけを起動し、動いている対象は止めない（`_again_running`）。
+    """
     name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
@@ -461,9 +467,14 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
-    args = _again_args(entry, req) if req.get("kind") == RESTART_AGAIN else None
+    again = req.get("kind") == RESTART_AGAIN
+    args = _again_args(entry, req) if again else None
     if isinstance(args, Outcome):
         return args
+    # 止める対象があるかは `stop` と同じ条件（錠か tmux のセッション）でも見る（バージョンの記録の無いラッパーも止めない）
+    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
+    if again and (target or identity.lock_held(lock) or ctx.tmux.has(name)):
+        return _again_running(ctx, name, entry, req)
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
     refused = _over_cap(ctx, running, name, _held(req))
@@ -476,11 +487,36 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     unstopped = _await_exit(ctx, name, target)
     if unstopped is not None:
         return unstopped
-    entry = {**_current(entry), "version": ctx.version}
+    entry = {**_current(entry, AGAIN_KEY), "version": ctx.version}
     got = _launch(ctx, name, entry if args is None else {**entry, "args": args}, env)
+    if again and got.ok:
+        entry[AGAIN_KEY] = {
+            "resume": req.get("resume"),
+            "pid": registry.state_pid(registry.wrapper_dir(ctx.state_dir, name)),
+            "summary": got.summary,
+        }
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return _with_pending(got, pending)
+
+
+def _again_running(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[str, Any]) -> Outcome:
+    """`restart-again` の対象が動いているときの結果。止めずに返す（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）。
+
+    動いているのが同じ要求（同じ `resume`）で起動したラッパーなら、打ち直しとして最初の結果を返す（新しい会話を作らない。r5-2）。
+    """
+    done = entry.get(AGAIN_KEY)
+    pid = registry.state_pid(registry.wrapper_dir(ctx.state_dir, name))
+    if isinstance(done, Mapping) and pid is not None and done.get("pid") == pid and done.get("resume") == req.get("resume"):
+        return Outcome(
+            True, f"{name} は同じ要求で既に起動し直してある。起動し直さない（最初の結果: {done.get('summary')}）", "", [{"name": name}]
+        )
+    return Outcome(
+        False,
+        f"{name} は動いている。restart の --resume・--fresh は止まったラッパーだけを起動し直す。動いている会話の作業を打ち切るので、"
+        f"続けるなら利用者の承認を得てから ndf relay stop {name} で止め、止まってから打ち直す",
+        "refused",
+    )
 
 
 def _again_args(entry: Mapping[str, Any], req: Mapping[str, Any]) -> "list[str] | Outcome":
@@ -496,7 +532,10 @@ def _again_args(entry: Mapping[str, Any], req: Mapping[str, Any]) -> "list[str] 
             "precondition",
         )
     resume = req.get("resume")
-    return [*parsed.carried, *(["--resume", str(resume)] if resume else [])]
+    if resume is not None and (not isinstance(resume, str) or not resume.strip()):
+        # 空の会話 ID を `--fresh` と同じに扱わない（再開のつもりの要求で新しい会話に置き換えない。r5-8）
+        return Outcome(False, "会話 ID が空。続ける会話の ID を渡す。新しい会話を始めるなら --fresh を付ける", "invalid")
+    return [*parsed.carried, *(["--resume", resume] if resume is not None else [])]
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
@@ -513,9 +552,9 @@ def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str
     return env
 
 
-def _current(entry: Mapping[str, Any]) -> dict[str, Any]:
-    """登録簿の項目から前のバージョンの項目（`RETIRED_KEYS`）を外したもの。"""
-    return {k: v for k, v in entry.items() if k not in RETIRED_KEYS}
+def _current(entry: Mapping[str, Any], *dropped: str) -> dict[str, Any]:
+    """登録簿の項目から前のバージョンの項目（`RETIRED_KEYS`）と `dropped` を外したもの。"""
+    return {k: v for k, v in entry.items() if k not in RETIRED_KEYS and k not in dropped}
 
 
 def _await_exit(ctx: Context, name: str, running: bool) -> Optional[Outcome]:
@@ -630,7 +669,7 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         status = (state or {}).get("state") if name in running else "stopped"  # noqa: NDF501 ファイル: 状態が無ければ起動の途中
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
         row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
-        listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
+        listed = {**row, **_current(entries[name], AGAIN_KEY), "registered": True} if name in entries else {**row, "registered": False}
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)
         paths = {"transcript": (state or {}).get("transcript")}  # noqa: NDF501 ファイル: 状態が無ければ活動を読まない

@@ -77,6 +77,16 @@ def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
         return None
 
 
+def state_pid(directory: Path) -> Optional[int]:
+    """`wrapper.json` に書かれたラッパーのプロセス ID。無いか壊れていれば None（動いていないとみなす）。"""
+    try:
+        state = read_state(directory)
+    except RegistryError:  # noqa: NDF401 ファイル: 壊れた状態は動いていないとみなす
+        return None
+    pid = state["pid"] if state is not None and "pid" in state else None
+    return pid if isinstance(pid, int) else None
+
+
 class StartSeen(NamedTuple):
     """起動したラッパーの 1 回の観測。`up` は判定と停止要求の処理を通って起動を続けているか、`ended` は起動せずに終わったと
     確定したときの理由（まだ分からなければ None）。"""

@@ -166,9 +166,13 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         if dependent:
             branch["dependentRequired"] = dependent
         groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
-        if groups:
-            exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
-            branch |= exactly[0] if len(exactly) == 1 else {"allOf": exactly}
+        rules = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
+        # 排他のグループ（argparse の `add_mutually_exclusive_group`）は、どの 2 つも同時に渡さない。省略は許す
+        for g in dict.fromkeys(a.apart for a in args if len(a.apart) > 1):
+            pairs = [{"required": [a, b]} for i, a in enumerate(g) for b in g[i + 1 :]]
+            rules.append({"not": pairs[0] if len(pairs) == 1 else {"anyOf": pairs}})
+        if rules:
+            branch |= rules[0] if len(rules) == 1 else {"allOf": rules}
         branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,
@@ -362,6 +366,9 @@ def _arg_text(arg: Arg) -> str:
     elif others:
         need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
     parts = [kind, need] + (["位置"] if arg.positional else [])
+    apart = [code(n) for n in arg.apart if n != arg.name]
+    if apart:
+        parts.append(f"{'・'.join(apart)} と同時に渡さない")
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:

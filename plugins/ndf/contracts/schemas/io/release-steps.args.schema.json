@@ -337,7 +337,137 @@
         "subcommand",
         "--pr",
         "--approval"
-      ]
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "--wait-run",
+              "--wait-listed"
+            ]
+          },
+          {
+            "required": [
+              "--wait-run",
+              "--wait-queue"
+            ]
+          },
+          {
+            "required": [
+              "--wait-run",
+              "--recheck"
+            ]
+          },
+          {
+            "required": [
+              "--wait-run",
+              "--redispatch"
+            ]
+          },
+          {
+            "required": [
+              "--wait-run",
+              "--reopen"
+            ]
+          },
+          {
+            "required": [
+              "--wait-run",
+              "--after-cancel"
+            ]
+          },
+          {
+            "required": [
+              "--wait-listed",
+              "--wait-queue"
+            ]
+          },
+          {
+            "required": [
+              "--wait-listed",
+              "--recheck"
+            ]
+          },
+          {
+            "required": [
+              "--wait-listed",
+              "--redispatch"
+            ]
+          },
+          {
+            "required": [
+              "--wait-listed",
+              "--reopen"
+            ]
+          },
+          {
+            "required": [
+              "--wait-listed",
+              "--after-cancel"
+            ]
+          },
+          {
+            "required": [
+              "--wait-queue",
+              "--recheck"
+            ]
+          },
+          {
+            "required": [
+              "--wait-queue",
+              "--redispatch"
+            ]
+          },
+          {
+            "required": [
+              "--wait-queue",
+              "--reopen"
+            ]
+          },
+          {
+            "required": [
+              "--wait-queue",
+              "--after-cancel"
+            ]
+          },
+          {
+            "required": [
+              "--recheck",
+              "--redispatch"
+            ]
+          },
+          {
+            "required": [
+              "--recheck",
+              "--reopen"
+            ]
+          },
+          {
+            "required": [
+              "--recheck",
+              "--after-cancel"
+            ]
+          },
+          {
+            "required": [
+              "--redispatch",
+              "--reopen"
+            ]
+          },
+          {
+            "required": [
+              "--redispatch",
+              "--after-cancel"
+            ]
+          },
+          {
+            "required": [
+              "--reopen",
+              "--after-cancel"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "object",

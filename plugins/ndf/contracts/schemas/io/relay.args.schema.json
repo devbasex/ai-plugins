@@ -397,7 +397,13 @@
       },
       "required": [
         "subcommand"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--named",
+          "--clear"
+        ]
+      }
     },
     {
       "type": "object",
@@ -461,7 +467,13 @@
       "required": [
         "subcommand",
         "--work"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--verdict",
+          "--event"
+        ]
+      }
     },
     {
       "type": "object",
@@ -494,7 +506,13 @@
       },
       "required": [
         "subcommand"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--work",
+          "--all"
+        ]
+      }
     },
     {
       "type": "object",
@@ -626,7 +644,13 @@
       "required": [
         "subcommand",
         "name"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--resume",
+          "--fresh"
+        ]
+      }
     },
     {
       "type": "object",
@@ -724,7 +748,13 @@
       },
       "required": [
         "subcommand"
-      ]
+      ],
+      "not": {
+        "required": [
+          "name",
+          "--all"
+        ]
+      }
     }
   ]
 }

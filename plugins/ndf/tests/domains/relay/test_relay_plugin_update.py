@@ -553,7 +553,8 @@ CWD = "/work/repo"
     [
         ({}, None, None, False, plugin_update.MAJOR_AGAIN_NEXT.format(cwd=CWD)),
         ({}, None, None, True, plugin_update.MAJOR_AGAIN_FIRST.format(cwd=CWD)),
-        ({}, None, "s1", True, plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1")),
+        # r5-6: --resume と最初の入力で始めた端末の起動も、最初の子の前なら最初の入力を含めて打ち直す
+        ({}, None, "s1", True, plugin_update.MAJOR_AGAIN_FIRST.format(cwd=CWD)),
         ({}, None, "s1", False, plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1")),
         # 名前つきのラッパーは、最初の子の起動の前なら restart（登録したときの最初の入力を送り直す）。元から --resume で登録した
         # ラッパーでも同じ（会話 ID だけの起動にしない。r4-6）。途中なら登録時の権限の指定を保つ restart の --resume・--fresh（r4-1）

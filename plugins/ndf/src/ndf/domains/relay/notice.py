@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import NamedTuple, Optional
 
 import psutil
@@ -65,21 +64,12 @@ def first_claude(start_pid: int, info: Callable[[int], Optional[tuple[int, str]]
     return None
 
 
-def _wrapper_pid(directory: Path) -> Optional[int]:
-    try:
-        state = registry.read_state(directory)
-    except registry.RegistryError:  # noqa: NDF401 ファイル: 壊れた状態は動いていないとみなす
-        return None
-    pid = state["pid"] if state is not None and "pid" in state else None
-    return pid if isinstance(pid, int) else None
-
-
 def position(environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, str]]] = _parent_and_name) -> Position:
     """呼び手の claude とラッパーの位置。"""
     directory = signals.relay_dir(environ)
     if directory is None:
         return Position(NO_DIR)
-    wrapper_pid = _wrapper_pid(directory)
+    wrapper_pid = registry.state_pid(directory)
     if not identity.lock_held(directory / registry.LOCK_FILE) or wrapper_pid is None:
         return Position(NOT_RUNNING)
     found = first_claude(start_pid, info)

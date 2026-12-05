@@ -9,7 +9,7 @@ import types
 import pytest
 
 from ndf import cli
-from ndf.checks import spec_args
+from ndf.checks import spec_args, spec_model, spec_render
 from ndf.checks.model import CheckError
 from ndf.contracts import facts
 
@@ -64,6 +64,21 @@ def test_arg_of_skips_help_and_drops_suppressed_default():
     action = parser.add_argument("--x", default=argparse.SUPPRESS)
     assert spec_args.arg_of(parser._actions[0]) is None
     assert spec_args.arg_of(action).default is None
+
+
+def test_mutually_exclusive_options_cannot_be_given_together():
+    # r5-9: argparse の排他のグループは、規約でも同時に渡せない（どちらも省ける）
+    from jsonschema import Draft202012Validator
+
+    parser = argparse.ArgumentParser(prog="x")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--resume")
+    group.add_argument("--fresh", action="store_true")
+    tree = spec_args.tree_of(parser)
+    assert [a.apart for a in tree.options] == [("--resume", "--fresh")] * 2
+    schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", tree, True, False, None, "cli"))
+    check = Draft202012Validator(schema).is_valid
+    assert [check(v) for v in ({}, {"--resume": "s"}, {"--fresh": True}, {"--resume": "s", "--fresh": True})] == [True, True, True, False]
 
 
 def test_remainder_positional_is_an_optional_array():

@@ -58,7 +58,13 @@
         "subcommand",
         "--issue",
         "--run"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--criteria",
+          "--no-criteria"
+        ]
+      }
     },
     {
       "type": "object",
@@ -116,7 +122,13 @@
       "required": [
         "subcommand",
         "--issue"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--release",
+          "--no-release"
+        ]
+      }
     },
     {
       "type": "object",
@@ -219,7 +231,13 @@
       "required": [
         "subcommand",
         "--issue"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--run",
+          "--release"
+        ]
+      }
     },
     {
       "type": "object",
@@ -403,7 +421,13 @@
       },
       "required": [
         "subcommand"
-      ]
+      ],
+      "not": {
+        "required": [
+          "--issue",
+          "--design"
+        ]
+      }
     },
     {
       "type": "object",

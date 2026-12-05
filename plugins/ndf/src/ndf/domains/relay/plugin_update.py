@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
 from ndf.core import actors
-from ndf.domains.relay import signals
+from ndf.domains.relay import claude_args, signals
 from ndf.domains.relay.hub_decide import _major
 
 RESULTS = ("updated", "up_to_date", "skipped", "failed")
@@ -179,10 +179,12 @@ def major_changed(own: str, target: Target) -> bool:
 # 仮の名前にした値の読み方は relay.md の「プラグインの更新とラッパーのバージョン」にある
 _PLAIN = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/@+=:,-]*")
 # 端末のラッパーの元の起動の引数のうち、続けるときに並べ直すもの。最初の入力と会話の選び方は今回の起動のものと替え、すべての
-# セッションに付く引数（権限の制限など。`claude_args.Parsed.carried`）は保つ。引数の値は 1 行へ展開しない（r3-1）
+# セッションに付く引数（権限の制限など。`claude_args.Parsed.carried`）は保つ。引数の値は 1 行へ展開しない（r3-1）。
+# 除くオプションは引数の分解（`claude_args`）と同じ規則から作る（r5-7）。最初の入力は位置引数か、内側の -- の後ろの語である
 _KEPT = (
-    "元の起動の claude の引数（claude で起動したならその引数、ndf relay run で起動したなら -- の後ろ）から最初の入力・"
-    "--resume・--session-id・-n（--name）を除いたもの（--disallowedTools・--settings などの権限の指定は残す）"
+    "元の起動の claude の引数（claude で起動したならその引数、ndf relay run で起動したなら -- の後ろ）から、"
+    "最初の入力（内側の -- の後ろに置いたなら -- ごと）と、"
+    f"{'・'.join(claude_args.per_session())} を値ごと除いたもの（--disallowedTools・--settings などの権限の指定は残す）"
 )
 # 端末のラッパー: カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前。ブロックは claude の入力欄に貼るのでシェルを通らない
 MAJOR_AGAIN_NEXT = (
@@ -190,11 +192,12 @@ MAJOR_AGAIN_NEXT = (
 )
 # 端末のラッパー: 最初のセグメントを新しい会話で起動する前（子はまだ起動していない）。`--name` などラッパーの引数と
 # claude の引数を取り違えないよう、claude から起動したときは `--` の後ろに元の引数を置く
+# 元から --resume で始めた起動も、最初の入力がまだ届いていないので、最初の入力と --resume を含む元の引数をそのまま並べる（r5-6）
 MAJOR_AGAIN_FIRST = (
-    "作業ディレクトリ {cwd} で、claude で起動していたなら ndf relay run -- の後ろに元の引数を並べて、"
-    "ndf relay run で起動していたなら同じコマンドをもう一度打って起動し直す"
+    "作業ディレクトリ {cwd} で、claude で起動していたなら ndf relay run -- の後ろに元の引数（最初の入力と --resume も含めてそのまま）を並べて、"
+    "ndf relay run で起動していたなら --prompt なども含めて同じコマンドをもう一度打って起動し直す"
 )
-# 端末のラッパー: 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前
+# 端末のラッパー: 同じ会話を続ける起動（アカウントの替え・子の終了や止まりからの起動し直し）の前
 MAJOR_AGAIN_RESUME = f"作業ディレクトリ {{cwd}} で ndf relay run -- の後ろに{_KEPT}と --resume {{session}} を並べて打ち、同じ会話を続ける"
 # 計画の外の名前つきのラッパー（`ndf relay spawn`）。どれも登録簿の作業ディレクトリと起動引数で起動し直す（r4-1）。
 # 最初の子の起動の前は restart（登録したときの最初の入力を送り直す。元から --resume で登録していても同じ。r4-6）。
@@ -202,9 +205,10 @@ MAJOR_AGAIN_RESUME = f"作業ディレクトリ {{cwd}} で ndf relay run -- の
 # ブロックはシェルの引数にせず、開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
 MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
 MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay restart {name} --resume {session} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
+# 貼る先は起動に成功したときだけ、名前の完全一致（`=`）で開く（前方一致で別のラッパーの会話へ貼らない。r5-5）
 MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay restart {name} --fresh を打ち、tmux -L ndf-lanes attach -t {name} で開いた会話に"
-    " ndf-next のブロックの中身を最初の入力として貼る"
+    "tmux の外で ndf relay restart {name} --fresh を打ち、終了コード 0 で起動できたときだけ tmux -L ndf-lanes attach -t ={name}"
+    " で開いた会話に ndf-next のブロックの中身を最初の入力として貼る（起動できなければ貼らない）"
 )
 # 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
 MAJOR_AGAIN_PLAN = (
@@ -248,10 +252,12 @@ def major_again(
         again = MAJOR_AGAIN_PLAN.format(plan=_plain_or(plan, "<計画名>"))
     elif named is not None:
         again = _named_again(named, session, first_section)
+    elif first_section:  # 最初の子の起動の前は、--resume で始めた起動でも最初の入力を含めて打ち直す（会話の選び方より先に見る。r5-6）
+        again = MAJOR_AGAIN_FIRST.format(cwd=where)
     elif session is not None:
         again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session)
     else:
-        again = (MAJOR_AGAIN_FIRST if first_section else MAJOR_AGAIN_NEXT).format(cwd=where)
+        again = MAJOR_AGAIN_NEXT.format(cwd=where)
     if unsent is None:
         return again
     key = "answer_plan" if unsent == "answer" and plan else unsent

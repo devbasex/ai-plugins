@@ -14,7 +14,7 @@ import argparse
 import contextlib
 import importlib
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ndf.checks.model import CheckError
@@ -49,6 +49,8 @@ class Arg:
     requires: tuple[str, ...] = ()
     # この引数を含み、どれか 1 つだけを渡す引数の名前の組（action の属性 `ndf_one_of`。argparse は位置引数とオプションの排他を表せない）
     one_of: tuple[str, ...] = ()
+    # この引数を含み、2 つ以上を同時に渡せない引数の名前の組（argparse の `add_mutually_exclusive_group`）
+    apart: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -101,12 +103,24 @@ def tree_of(parser: argparse.ArgumentParser) -> ArgTree:
     """parser の `_actions` を辿り、引数（定義の順）と下位の命令（名前の昇順）の木を作る。"""
     try:
         actions = list(parser._actions)
-        options = tuple(a for a in (arg_of(x) for x in actions) if a is not None)
+        apart = _apart(parser)
+        options = tuple(
+            replace(a, apart=apart[id(x)]) if id(x) in apart else a for x, a in ((x, arg_of(x)) for x in actions) if a is not None
+        )
         choices = {name: sub for a in actions if isinstance(a, argparse._SubParsersAction) for name, sub in a.choices.items()}
         helps = tuple(s for a in actions if isinstance(a, argparse._HelpAction) for s in a.option_strings)
     except AttributeError as exc:
         raise CheckError(f"argparse の定義を読めない（内部の属性が変わった）: {exc}") from exc
     return ArgTree(options, {name: tree_of(choices[name]) for name in sorted(choices)}, helps)
+
+
+def _apart(parser: argparse.ArgumentParser) -> dict[int, tuple[str, ...]]:
+    """action の id から、その action が入る排他のグループの引数の名前の組（`Arg.apart`）。"""
+    out: dict[int, tuple[str, ...]] = {}
+    for group in parser._mutually_exclusive_groups:
+        names = tuple(_name_and_aliases(a)[0] for a in group._group_actions)
+        out |= {id(a): names for a in group._group_actions}
+    return out
 
 
 def _type_word(action: argparse.Action) -> str:

@@ -192,7 +192,29 @@
         "subcommand",
         "plan",
         "--reason"
-      ]
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "--pin",
+              "--exclude"
+            ]
+          },
+          {
+            "required": [
+              "--pin",
+              "--clear"
+            ]
+          },
+          {
+            "required": [
+              "--exclude",
+              "--clear"
+            ]
+          }
+        ]
+      }
     },
     {
       "type": "object",

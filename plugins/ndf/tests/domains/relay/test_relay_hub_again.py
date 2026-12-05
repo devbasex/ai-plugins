@@ -44,6 +44,41 @@ def test_again_keeps_the_registered_permissions_and_leaves_the_registry_alone(ct
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["args"] == REGISTERED
 
 
+def test_again_leaves_a_running_wrapper_alone(ctx):
+    # r5-1: 動いているラッパーを止めない（動いている会話の作業を利用者の承認なしに打ち切らない）
+    _register(ctx, REGISTERED)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None})
+    assert (got.ok, got.cause, len(ctx.tmux.commands), ctx.tmux.has("t1")) == (False, "refused", 1, True)
+    assert "ndf relay stop t1" in got.summary
+
+
+@pytest.mark.parametrize("resume", ["s9", None])
+def test_sending_the_same_again_twice_keeps_the_first_wrapper(ctx, resume):
+    # r5-2: 応答を見失って同じ要求を打ち直しても、新しい会話を作らずに最初の結果を返す
+    _register(ctx, REGISTERED)
+    first = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume})
+    again = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume})
+    assert (first.ok, again.ok, len(ctx.tmux.commands)) == (True, True, 1)
+    assert hub.AGAIN_KEY not in hub.listing(ctx)[0]
+
+
+def test_a_different_again_on_the_restored_wrapper_is_refused(ctx):
+    _register(ctx, REGISTERED)
+    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None}).ok
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9"})
+    assert (got.ok, got.cause, len(ctx.tmux.commands)) == (False, "refused", 1)
+
+
+def test_an_empty_session_id_is_not_taken_as_fresh(ctx):
+    # r5-8: 空の会話 ID で、対象に触れずに断る
+    _register(ctx, REGISTERED)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": ""})
+    assert (got.ok, got.cause, ctx.tmux.commands) == (False, "invalid", [])
+    with pytest.raises(SystemExit):
+        cli._parse(["restart", "t1", "--resume", ""])
+
+
 def test_a_plain_restart_still_sends_the_registered_first_input(ctx):
     _register(ctx, REGISTERED)
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
