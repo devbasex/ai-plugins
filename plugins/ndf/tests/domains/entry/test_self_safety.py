@@ -31,9 +31,10 @@ def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):
     # r1-1: `ndf self` は状態の保存先を用意しない（`--dry-run` と `status` が保存先を退避・作成しない）
     monkeypatch.setattr(identity, "prepare_state_dir", lambda ident: pytest.fail("状態の保存先を用意した"))
     calls = []
-    monkeypatch.setattr(entry_cli, "main", lambda argv: calls.append(argv) or 0)
+    monkeypatch.setattr(entry_cli, "main", lambda argv, ident: calls.append((argv, ident.name)) or 0)
     assert cli.main(["self", "status"]) == 0 and cli.main(["self", "install", "--dry-run"]) == 0
-    assert calls == [["status"], ["install", "--dry-run"]]
+    # エントリポイントが読んだ識別情報を渡す（`ndf self` が plugin.json を読み直さない）
+    assert calls == [(["status"], identity.FINAL_NAME), (["install", "--dry-run"], identity.FINAL_NAME)]
 
 
 @pytest.mark.parametrize(

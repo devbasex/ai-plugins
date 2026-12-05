@@ -808,13 +808,15 @@ def _drop_lines(
     created = {e["path"]: _made_id(e) for e in edits if e.get("created") is True}
     out = []
     for real in _removal_rcs(place, environ):
-        if shown is not None and real not in shown:
-            continue
         got = legacy._read_nofollow(real)
         if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
             continue
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
-        out.append(_drop_line(real, got, line, apply, acl_seen, same))
+        # 表示で除くと示さなかった起動ファイルは変えない。残す案内（kept）だけを結果に出す
+        unshown = shown is not None and real not in shown
+        item = _drop_line(real, got, line, apply and not unshown, acl_seen, same)
+        if not unshown or item.action == "kept":
+            out.append(item)
     if apply:
         _save_edits(place, [e for e in edits if not any(o.path == Path(e["path"]) and o.action == "removed" for o in out)])
     return out
