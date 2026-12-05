@@ -37,6 +37,11 @@ from ndf.domains.entry.place import Owner, Place, Receipt
 from ndf.domains.relay import signals
 
 LAUNCHER_REL = Path("cli/src/ndf_cli")
+# `ndf self` のファイルを置くディレクトリが、最初の起動が 10.x の旧い状態として退避しうる保存先と重なるとき（#5256）
+OVERLAPS_STATE = (
+    "ndf self のファイルを置く設定のディレクトリが、NDF の状態の保存先と重なる。"
+    "XDG_CONFIG_HOME と、XDG_STATE_HOME か NDF_STATE_HOME に別のディレクトリを指定してから打ち直す"
+)
 # この本体と同じプラグインのランチャーの、ダイジェストの計算（標準ライブラリだけを読むモジュール）
 DIGEST_MODULE = Path(__file__).resolve().parents[4] / LAUNCHER_REL / "digest.py"
 
@@ -306,6 +311,8 @@ class _Work:
     def run(self) -> int:
         if uv_bin(self.environ) is None:
             raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
+        if places.overlaps_state(self.place, identity.old_state_locations(identity.load())):
+            raise _self_stop("precondition", OVERLAPS_STATE)
         if self.args.dry_run:
             return self.body()
         parent = self.place.lock.parent

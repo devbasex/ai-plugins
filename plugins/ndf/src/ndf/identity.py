@@ -661,7 +661,8 @@ def _retire_all(old: list[Path], now: datetime) -> tuple[Retired, ...]:
 
 def _log_retired(retired: list[Retired]) -> None:
     if retired:
-        log.warning("旧い状態の保存先を退避した: %s", ", ".join(f"{r.source} -> {r.target}" for r in retired))
+        # 標準エラーの 1 行は呼び出し元（エントリポイントと test-slot）が `RETIRED_LINE` で書く（#5256 の決定 2）
+        log.info("旧い状態の保存先を退避した: %s", ", ".join(f"{r.source} -> {r.target}" for r in retired))
 
 
 def _write_format(state_dir: Path) -> None:
