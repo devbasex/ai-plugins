@@ -31,9 +31,11 @@
         "plugins/ndf/tests/domains/relay/test_relay_cli.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py::LaunchSteps._fallback",
         "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py::RESUME_HELD",
-        "plugins/ndf/tests/domains/relay/test_relay_wrapper_initial_fresh.py"
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_initial_fresh.py",
+        "plugins/ndf/src/ndf/domains/relay/again.py",
+        "plugins/ndf/contracts/domains/env.json"
       ],
-      "lines": 280,
+      "lines": 360,
       "criteria": [
         "5250:1",
         "5250:2",
