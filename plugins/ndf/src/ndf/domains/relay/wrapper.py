@@ -64,7 +64,7 @@ from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
-from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, Halt, Launched, LaunchSteps
+from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, FreshFetch, Halt, Launched, LaunchSteps
 from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 
@@ -116,7 +116,7 @@ class Settings:
     （`plugin_update.Updater`。None なら呼ばない。#3812）。
     `cwd_lost` は設定を作るときに作業ディレクトリを読めなかったときの表示の文字列（None でなければ起動しない。#3842）。
     `spin` は再起動ループの検出の閾値（`relay.spin`。#3864 の決定 13）。
-    `fetch` は使用率の API の取得の手（`accounts.fetch_usage`。None なら取らない。#3864 の決定 4）。
+    `fetch` は使用率の API の取得の手（`accounts.fetch_usage`。None なら取らない。#3864 の決定 4）、`fresh` は最初の選択の前の手（#5215）。
     `ask_retry` は載せられない質問の打ち直しの値（`relay.lanes-ask`。既定は数えない。#4304 の I4）。
     """
 
@@ -142,6 +142,7 @@ class Settings:
     cwd_lost: Optional[str] = None
     fetch: Optional[wrapper_fetch.Fetch] = None
     ask_retry: AskRetry = AskRetry()
+    fresh: Optional[FreshFetch] = None
 
 
 @dataclass(frozen=True)

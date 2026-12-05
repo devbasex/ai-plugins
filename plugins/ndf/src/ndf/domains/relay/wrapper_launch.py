@@ -23,10 +23,12 @@ from ndf.domains.relay import (
     account_choice,
     account_decide,
     account_dir,
+    account_fresh,
     accounts,
     key_helper,
     launch_inputs,
     launch_target,
+    session_env,
     signals,
     stop_signal,
     switch_decide,
@@ -43,6 +45,15 @@ LAUNCH_FAILED = "子の claude を起動できない（{why}）"
 CHILD_ALIVE = "子（pid {pid}）を強制終了しても {seconds:g} 秒のうちに終わらない。次の子を起動せずに止める"
 AGAIN_RESTART = "、tmux の外で ndf relay restart {name} を打つ"
 SPUN = "spun"  # `_launch_target` の返り: 試した起動先がどれも再起動ループの検出に当たった
+# 打った時点の使用率を取れなかった名前と、どれも取れなかった起動の 1 行（#5215 の決定 4。名前と理由の符号だけを出す）
+FRESH_PARTIAL_LINE = "ndf-relay: 使用率を取れなかった: {names}。取れたアカウントを先に選ぶ"
+FRESH_NONE_LINE = "ndf-relay: どのアカウントの使用率も取れなかった。{target} で起動する"
+# 既定のログインがシェルの環境から引き継ぐ認証・提供元・接続先の変数の名前（値は出さない。#5215 の決定 4・C3）
+INHERIT_LINE = "ndf-relay: 既定のログインで起動する。シェルの環境の {names} を引き継ぐ"
+PROMPT_HELD = "。起動時のプロンプトを送らなかった。起動した claude に打ち直す"
+
+# 打った時点の使用率を取る手（`account_fresh.fetch_fresh_all` の形: 登録簿・名前 → 世代・打った時刻・単調時計の締切）
+FreshFetch = Callable[[Path, Mapping[str, str], float, float], Mapping[str, account_fresh.Fresh]]
 
 
 class Ended(NamedTuple):
@@ -123,6 +134,8 @@ class LaunchSteps:
     _length: Callable[[Section, float], float]
     rewake: RewakePlan = RewakePlan()
     rewake_used: dict[str, Any] = {}
+    reader: launch_inputs.Reader
+    raw_done: Optional[Callable[[], None]] = None  # 最初のセグメントの使用率の取得が返った後に 1 回だけ呼ぶ（端末の `ISIG` を外す。#5215）
 
     def _rewake_plan(self, env: Mapping[str, str]) -> RewakePlan:
         """起動ごとに、起床の hook の登録を渡してよい前提をそろえる（`--version` は打たない）。"""
@@ -224,7 +237,7 @@ class LaunchSteps:
         skipped: list[str] = []
         spun = False
         for name in dict.fromkeys(req.choice.names):
-            code = None if req.choice.fixed else inputs.excluded(name)
+            code = None if req.choice.fixed else inputs.excluded(name, rows=req.choice.rows)
             spin = code is None and self._spins(req.kind, name)
             spun = spun or spin
             got = None if code is not None or spin else self._try(name, req, argv, launch)
@@ -261,9 +274,20 @@ class LaunchSteps:
         gate = self._gate_before(None, req, env, None)
         on = self._listed(gate)
         argv = account_choice.with_settings(argv, self.rewake.settings) if on else argv
-        full = [*argv, req.prompt] if req.prompt else argv
+        full = [*argv, req.prompt] if req.prompt and not self._tell_inherited(req.choice.unverified) else argv
         target = Target(None, None, "", req.reason, skipped, None, self._rewake_child(launch, env, on, gate.version), full, None)
         return Launched(target, self._spawn_target(target))
+
+    def _tell_inherited(self, unverified: bool) -> bool:
+        """既定のログインが親の環境から引き継ぐ変数の名前を 1 行で出す。起動時のプロンプトを送らないなら真（#5215 の決定 4）。
+
+        使用率をどれも取れなかった起動（`unverified`）で変数を引き継ぐなら、どのアカウントか分からない起動先へ会話を送らない。
+        """
+        names = session_env.inherited_auth(self.s.environ)
+        if not names:
+            return False
+        self._say(INHERIT_LINE.format(names="・".join(names)) + (PROMPT_HELD if unverified else ""))
+        return unverified
 
     def _skip(self, name: str, code: str) -> None:
         self._log({"kind": "account_dir", "account": name, "reason": code})
@@ -360,11 +384,12 @@ class LaunchSteps:
         return switch_decide.hit(nxt, self.s.spin)
 
     def _initial(self, now: float) -> Choice:
-        """最初のセグメントの要求（`account_decide.choose` の `start`。#4527）。
+        """最初のセグメントの要求（`account_decide.choose` の `start`。#4527 #5215）。
 
-        候補を使用率の並びで選び、明示（環境変数 `NDF_CLAUDE_ACCOUNT` → 指定）を同じ側の先に置く。候補が無ければ既定のログイン。
-        環境変数の名前が使えるときは、壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続
-        （`metered`）は登録済みの候補の外なので、並びの前に試す。
+        候補の使用率を打った時点（`now`）で取り直し（`Settings.fresh`。明示によらず取る）、取れた行で選ぶ。取れなかった名前は
+        取れた名前の後に回し、どれも取れなければ明示（環境変数 `NDF_CLAUDE_ACCOUNT` → 指定）だけを試す。環境変数の名前が使えるときは、
+        壊れた指定で止めずに環境変数の名前だけを明示にする。環境変数で明示した従量の接続（`metered`）は並びに入れず、名前が
+        尽きたときの替え先（`Choice.fallback`）にする。取得が返った後に `raw_done` を 1 回だけ呼ぶ。
         """
         env = self.s.environ.get("NDF_CLAUDE_ACCOUNT")
         env = env if env and accounts.NAME_RE.match(env) else None
@@ -375,18 +400,34 @@ class LaunchSteps:
             if env is None or inputs.excluded(env) is not None:
                 raise
             pin = None
-        rows = inputs.usage.rows if inputs.usage is not None else []
-        pick = account_decide.choose(
-            "start",
-            None,
-            rows,
-            account_decide.Pool(inputs.candidates(), explicit=tuple(n for n in (env, pin) if n is not None)),
-            self.s.guards,
-        )
-        self._log({"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason})
-        # 環境変数で明示した従量の接続は登録済みの候補の外なので、並びの前に試す（使えなければ 1 行で飛ばして並びへ進む）
-        first = (env,) if env is not None and account_decide.metered(env) else ()
-        return Choice((*first, *pick.order))
+        metered = env is not None and account_decide.metered(env)
+        explicit = tuple(n for n in (None if metered else env, pin) if n is not None)
+        candidates = inputs.candidates()
+        got = self._fresh_usage(now, candidates)
+        done, self.raw_done = self.raw_done, None
+        if done is not None:
+            done()
+        rows, unknown = account_fresh.fresh_rows(got) if got is not None else (None, frozenset())
+        recorded = inputs.usage.rows if inputs.usage is not None else []
+        pool = account_decide.Pool(candidates, explicit=explicit, unknown=unknown)
+        pick = account_decide.choose("start", None, recorded if rows is None else rows, pool, self.s.guards)
+        fallback = env if metered else None
+        unverified = bool(got) and len(unknown) == len(got)
+        row = {"kind": "account_choice", "scene": "start", "account": pick.account, "reason": pick.reason, "order": list(pick.order)}
+        self._log({**row, "unknown": sorted(unknown), "fallback": fallback})
+        if unverified:
+            self._say(FRESH_NONE_LINE.format(target=next(iter(pick.order), fallback or account_decide.DEFAULT_LOGIN)))
+        elif unknown and got is not None:
+            self._say(FRESH_PARTIAL_LINE.format(names="、".join(f"{n}（{got[n].error}）" for n in sorted(unknown))))
+        return Choice(pick.order, fallback, rows=None if rows is None else tuple(rows), unverified=unverified)
+
+    def _fresh_usage(self, now: float, names: list[str]) -> Optional[Mapping[str, account_fresh.Fresh]]:
+        """`names` の打った時点の使用率（取る手が無ければ None、名前が無ければ取らずに空）。締切は単調時計から決める。"""
+        if self.s.fresh is None:
+            return None
+        generations = self.reader.generations()
+        targets = {n: generations[n] for n in names if n in generations}
+        return self.s.fresh(self.store, targets, now, account_fresh.fresh_deadline(self.clock())) if targets else {}
 
     def _settle(self, sec: Section) -> None:
         """終わった子のアカウントが登録済みなら 1 回だけ書き戻す（`account_dir.settle`）。書き戻せなければ 1 行を出して続ける。

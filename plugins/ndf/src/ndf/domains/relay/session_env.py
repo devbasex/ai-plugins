@@ -116,6 +116,11 @@ def _without_auth(env: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in env.items() if k not in drop}
 
 
+def inherited_auth(env: Mapping[str, str]) -> list[str]:
+    """既定のログインの子が `env` から引き継ぐ認証・提供元・設定の選択（`account-drop`）と接続先の変数の名前（名前の順。#5215）。"""
+    return sorted(n for n in (*facts.ids("env", child="account-drop"), KEY_KEPT[0]) if n in env)
+
+
 def account_env(env: Mapping[str, str], config_dir: Path, generation: str) -> dict[str, str]:
     """登録済みアカウントの子の環境。`child_env` の出力 `env` に `account-set` の変数を入れ、`account-drop` の変数を外す。
 

@@ -1,0 +1,366 @@
+"""最初のセグメントの選択を、打った時点の使用率で行う（#5215 の Task 3。受け入れ条件 4・5・6・7・10、決定 4・9）。
+
+詳細設計の「最初のセグメントの選択」の単体テストの観点の `_initial`・`_launch_target`・`_fallback`・`Choice`・
+`Inputs.excluded` と、`relay.cli._run` の割り込みの信号を縛る。取得は `Settings.fresh` へ差し替えた偽物か、偽の転送を渡した
+`fetch_fresh_all` で行い、本物のネットワークと時間を使わない。値はすべて偽の値。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import termios
+import time
+
+import httpcore
+import httpx
+import pytest
+
+from ndf.adapters import claude_usage
+from ndf.contracts import facts
+from ndf.domains.relay import account_choice, account_decide, account_fresh, accounts, cli, launch_inputs, launch_target, wrapper, wrapper_launch
+from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay.account_decide import Usage
+from ndf.domains.relay.account_fresh import Fresh
+from relay_children import FakeChild, Spawner, clock_ticks, make_settings, put_usages, register, rows_of
+
+BEDROCK_DECL = "CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1"
+FETCHED = 1_795_000_000.0
+
+
+@pytest.fixture(autouse=True)
+def cli_version(monkeypatch):
+    monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+
+
+def ok(name: str, five: float, limited: bool = False) -> Fresh:
+    return Fresh(FETCHED, None, Usage(name, five, five, None, None, limited))
+
+
+def failed(code: str = "429") -> Fresh:
+    return Fresh(None, code)
+
+
+class FakeFresh:
+    """`Settings.fresh` の偽物。名前ごとの結果を返し、呼ばれた世代の表を残す（無い名前は `timeout`）。"""
+
+    def __init__(self, **results: Fresh) -> None:
+        self.results = results
+        self.calls: list[dict[str, str]] = []
+
+    def __call__(self, store, generations, since, deadline):
+        self.calls.append(dict(generations))
+        return {n: self.results.get(n, failed(account_fresh.FRESH_TIMEOUT)) for n in generations}
+
+
+def _run(tmp_path, children, fresh, environ=None, prepare=None, raw_done=None, prompt="最初の 1 行"):
+    s = make_settings(tmp_path, environ={**make_settings(tmp_path).environ, **(environ or {})}, fresh=fresh)
+    spawn = Spawner(children)
+    out = io.BytesIO()
+    w = wrapper.Wrapper(s, spawn=spawn, clock=clock_ticks(), out=out)
+    w.raw_done = raw_done
+    if prepare:
+        prepare(s.state_dir)
+    try:
+        ended = w.run(prompt)
+    finally:
+        for c in spawn.made + spawn.children:
+            c.close()
+    return ended, spawn, w, out.getvalue().decode("utf-8", errors="replace")
+
+
+def _envs(spawn) -> list:
+    return [env.get("NDF_CLAUDE_ACCOUNT") for _, env in spawn.calls]
+
+
+def _choice(w) -> dict:
+    return rows_of(w, "account_choice")[0]
+
+
+# ---------------------------------------------------------------- 受け入れ条件 4・7: API の今の値で選ぶ
+
+
+class _Api(httpx.BaseTransport):
+    """偽の使用率の API。httpcore と同じく trace に要求のヘッダーの書き込みを知らせてから、名前の順に `fives` の値を返す。"""
+
+    def __init__(self, fives: list[float]) -> None:
+        self.fives, self.gets = list(fives), 0
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        trace = request.extensions.get("trace")
+        if trace is not None:
+            trace("http11.send_request_headers.started", {"request": httpcore.Request(request.method.encode(), str(request.url))})
+            trace("http11.send_request_headers.complete", {"return_value": None})
+        if request.method != "GET" or str(request.url) != claude_usage.USAGE_URL:
+            return httpx.Response(404)
+        five = self.fives[self.gets]
+        self.gets += 1
+        later = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + 3600))
+        return httpx.Response(200, json={"five_hour": {"utilization": five, "resets_at": later}, "seven_day": None})
+
+
+def _live_tokens(store, *names) -> None:
+    """登録の資格情報に期限を付ける（更新の POST を打たせない）。"""
+    for n in names:
+        oauth = {"accessToken": f"fake-access-{n}", "refreshToken": f"fake-refresh-{n}", "expiresAt": int((time.time() + 7200) * 1000)}
+        (store / n / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": oauth}))
+
+
+def test_5215_4_7_right_after_the_last_fetch_the_start_fetches_each_account_once_and_skips_the_api_limit(tmp_path):
+    # 受け入れ条件 4・7: 最後の取得の直後でも、起動の選択はアカウントの数だけ API を呼び、記録では使えるが API で上限の名前を選ばない
+    store = register(tmp_path, "work1", "work2")
+    _live_tokens(store, "work1", "work2")
+    put_usages(store, [Usage("work1", 5.0, 5.0, None, None, False), Usage("work2", 50.0, 50.0, None, None, False)], time.time() - 10)
+    api = _Api([100.0, 40.0])  # 名前の順に work1・work2
+
+    def fresh(st, generations, since, deadline):
+        runner = account_fresh.FreshRunner(start=lambda job: job(), take=lambda q, left: account_fresh._next_result(q, 0), monotonic=lambda: deadline - 15)
+        return account_fresh.fetch_fresh_all(st, generations, since, deadline, accounts.FetchOptions(api), runner)
+
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fresh)
+    assert api.gets == 2 and _envs(spawn) == ["work2"]
+
+
+def test_5215_4_the_start_chooses_by_the_fetched_rows_not_the_record(tmp_path):
+    store = register(tmp_path, "work1", "work2")
+    put_usages(store, [Usage("work1", 5.0, 5.0, None, None, False), Usage("work2", 50.0, 50.0, None, None, False)])
+    fake = FakeFresh(work1=ok("work1", 100.0, limited=True), work2=ok("work2", 60.0))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert fake.calls == [{"work1": "g1", "work2": "g1"}] and _envs(spawn) == ["work2"]
+
+
+def test_5215_7_the_fetch_runs_even_when_an_account_is_explicit(tmp_path):
+    register(tmp_path, "work1", "work2")
+    fake = FakeFresh(work1=ok("work1", 10.0), work2=ok("work2", 10.0))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake, {"NDF_CLAUDE_ACCOUNT": "work2"})
+    assert len(fake.calls) == 1 and _envs(spawn) == ["work2"]
+
+
+def test_5215_no_oauth_account_fetches_nothing_and_says_nothing(tmp_path):
+    register(tmp_path)
+    fake = FakeFresh()
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert fake.calls == [] and _envs(spawn) == [None]
+    assert "使用率" not in shown
+
+
+def test_5215_raw_done_is_called_once_after_the_fetch(tmp_path):
+    register(tmp_path, "work1")
+    order: list[str] = []
+    fake = FakeFresh(work1=ok("work1", 10.0))
+
+    def fresh(*a):
+        order.append("fetch")
+        return fake(*a)
+
+    _run(tmp_path, [FakeChild([], 0)], fresh, raw_done=lambda: order.append("raw_done"))
+    assert order == ["fetch", "raw_done"]
+
+
+# ---------------------------------------------------------------- 受け入れ条件 5: 取れなかった名前は後に回し、1 行を出す
+
+
+def test_5215_5_an_unknown_account_is_tried_after_the_fetched_one_with_one_line(tmp_path):
+    register(tmp_path, "work1", "work2")
+    fake = FakeFresh(work1=failed("429"), work2=ok("work2", 60.0))
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], fake)
+    assert _envs(spawn) == ["work2"]
+    assert shown.count(wrapper_launch.FRESH_PARTIAL_LINE.format(names="work1（429）")) == 1
+    row = _choice(w)
+    assert row["unknown"] == ["work1"] and row["order"] == ["work2", "work1"]
+
+
+def test_5215_5_an_unknown_explicit_name_is_tried_even_if_its_old_record_is_limited(tmp_path):
+    # `_launch_target` は今回の取得の行で上限を判定し、行に無い（取れなかった）名前を上限として外さない
+    store = register(tmp_path, "work1", "work2")
+    put_usages(store, [Usage("work1", None, None, None, None, True)])
+    fake = FakeFresh(work1=failed("timeout"), work2=ok("work2", 100.0, limited=True))
+    children = [FakeChild([], 0), FakeChild([], 0)]  # 起動の後は記録の上限で替えうる（最初の起動先だけを見る）
+    ended, spawn, w, _ = _run(tmp_path, children, fake, prepare=lambda state: accounts.use(state, "work1"))
+    assert _envs(spawn)[0] == "work1"
+
+
+# ---------------------------------------------------------------- 受け入れ条件 6: どれも取れない
+
+
+def test_5215_6_nothing_fetched_without_explicit_starts_the_default_login_with_one_line(tmp_path):
+    register(tmp_path, "work1", "work2")
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=failed("429"), work2=failed("token")))
+    assert _envs(spawn) == [None] and spawn.gated == []
+    assert shown.count(wrapper_launch.FRESH_NONE_LINE.format(target=account_decide.DEFAULT_LOGIN)) == 1
+    assert ended.cause == ""
+
+
+def test_5215_6_nothing_fetched_tries_the_environment_name_before_the_pin(tmp_path):
+    register(tmp_path, "work1", "work2", "work3")
+    fake = FakeFresh()
+    ended, spawn, w, shown = _run(
+        tmp_path, [FakeChild([], 0)], fake, {"NDF_CLAUDE_ACCOUNT": "work1"}, prepare=lambda state: accounts.use(state, "work2")
+    )
+    assert _envs(spawn) == ["work1"] and _choice(w)["order"] == ["work1", "work2"]
+    assert shown.count(wrapper_launch.FRESH_NONE_LINE.format(target="work1")) == 1
+
+
+def test_5215_6_10_nothing_fetched_with_metered_env_tries_the_pinned_oauth_first(tmp_path):
+    register(tmp_path, "work1", "work2")
+    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), environ, prepare=lambda state: accounts.use(state, "work2"))
+    assert _envs(spawn) == ["work2"]
+    row = _choice(w)
+    assert row["order"] == ["work2"] and row["fallback"] == reg.METERED
+
+
+def test_5215_6_10_when_the_pinned_oauth_cannot_start_the_metered_connection_starts(tmp_path, monkeypatch):
+    store = register(tmp_path, "work1", "work2")
+    _break_after_initial(monkeypatch, store, "work2")
+    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), environ, prepare=lambda state: accounts.use(state, "work2"))
+    assert _envs(spawn) == [reg.METERED]
+
+
+def test_5215_6_10_when_metered_cannot_start_either_the_default_login_starts(tmp_path, monkeypatch):
+    store = register(tmp_path, "work1", "work2")
+    _break_after_initial(monkeypatch, store, "work2")
+    environ = {"NDF_CLAUDE_ACCOUNT": reg.METERED}  # 従量の接続の設定が無い
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), environ, prepare=lambda state: accounts.use(state, "work2"))
+    assert _envs(spawn) == [None]
+
+
+def _break_after_initial(monkeypatch, store, name):
+    """最初の起動先を決めた後に `name` の認証ファイルを消す（用意で落ちる）。"""
+    real = wrapper.Wrapper._initial
+
+    def initial(self, now):
+        choice = real(self, now)
+        (store / name / reg.CRED_FILE).unlink()
+        return choice
+
+    monkeypatch.setattr(wrapper.Wrapper, "_initial", initial)
+
+
+# ---------------------------------------------------------------- 受け入れ条件 10: 明示した従量の接続は替え先だけ
+
+
+def test_5215_10_a_usable_registered_account_is_started_before_the_explicit_metered(tmp_path):
+    register(tmp_path, "work1", "work2")
+    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}
+    fake = FakeFresh(work1=ok("work1", 10.0), work2=ok("work2", 100.0, limited=True))
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake, environ)
+    assert fake.calls == [{"work1": "g1", "work2": "g1"}] and _envs(spawn) == ["work1"]
+    row = _choice(w)
+    assert row["order"] == ["work1"] and row["fallback"] == reg.METERED
+
+
+def test_5215_10_every_registered_account_limited_starts_the_metered(tmp_path):
+    register(tmp_path, "work1")
+    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=ok("work1", 100.0, limited=True)), environ)
+    assert _envs(spawn) == [reg.METERED] and _choice(w)["order"] == []
+
+
+def test_5215_10_no_registered_account_starts_the_metered(tmp_path):
+    register(tmp_path)
+    environ = {"NDF_SUPERVISE_CLAUDE_FALLBACK": BEDROCK_DECL, "NDF_CLAUDE_ACCOUNT": reg.METERED}
+    fake = FakeFresh()
+    ended, spawn, w, _ = _run(tmp_path, [FakeChild([], 0)], fake, environ)
+    assert fake.calls == [] and _envs(spawn) == [reg.METERED]
+
+
+# ---------------------------------------------------------------- 既定のログインが引き継ぐ変数（決定 4・C3）
+
+PARENT = {"ANTHROPIC_API_KEY": "sk-fake-parent", "CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_PROFILE": "fake-profile"}
+BASE_URL = {"ANTHROPIC_BASE_URL": "https://fake.example.invalid"}
+
+
+def test_5215_6_the_default_login_names_the_inherited_variables_without_values(tmp_path):
+    register(tmp_path)
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {**PARENT, **BASE_URL})
+    names = sorted([*PARENT, *BASE_URL])
+    assert shown.count(wrapper_launch.INHERIT_LINE.format(names="・".join(names))) == 1
+    assert not any(v in shown for v in [*PARENT.values(), *BASE_URL.values()])
+    assert spawn.calls[0][0][-1] == "最初の 1 行"  # 使用率を取れなかった起動ではないので渡す
+
+
+def test_5215_6_without_the_variables_the_default_login_says_no_inherit_line(tmp_path):
+    register(tmp_path)
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh())
+    assert wrapper_launch.INHERIT_LINE.split("{")[0] not in shown
+
+
+def test_5215_6_an_added_table_row_is_named_without_changing_the_code(tmp_path, monkeypatch):
+    register(tmp_path)
+    real = facts.ids
+    added = lambda *a, **k: (*real(*a, **k), *(("FAKE_NEW_AUTH",) if k.get("child") == "account-drop" else ()))  # noqa: E731
+    monkeypatch.setattr(facts, "ids", added)
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(), {"FAKE_NEW_AUTH": "x"})
+    assert shown.count(wrapper_launch.INHERIT_LINE.format(names="FAKE_NEW_AUTH")) == 1
+
+
+@pytest.mark.parametrize("parent, sent", [({"ANTHROPIC_API_KEY": "sk-fake"}, False), ({}, True)], ids=["inherited", "nothing-inherited"])
+def test_5215_6_an_unverified_start_does_not_send_the_prompt_to_an_inherited_login(tmp_path, parent, sent):
+    register(tmp_path, "work1")
+    ended, spawn, w, shown = _run(tmp_path, [FakeChild([], 0)], FakeFresh(work1=failed("429")), parent)
+    argv = spawn.calls[0][0]
+    assert _envs(spawn) == [None] and wrapper_launch.FRESH_NONE_LINE.split("。")[0] in shown
+    assert (argv[-1] == "最初の 1 行") is sent
+    assert (wrapper_launch.PROMPT_HELD in shown) is (not sent)
+
+
+# ---------------------------------------------------------------- Choice・Inputs.excluded
+
+
+def test_5215_choice_without_rows_is_the_old_shape():
+    got = launch_target.Choice(("work1",))
+    assert (got.rows, got.unverified) == (None, False)
+
+
+def test_5215_excluded_reads_the_given_rows_instead_of_the_record():
+    usage = launch_inputs.UsageCache((), 0.0, [Usage("work1", None, None, None, None, True)], frozenset(), {})
+    inputs = launch_inputs.Inputs(
+        usage=usage, launch={n: launch_inputs.LaunchCache({}, None) for n in ("work1", "work2")}, names=("work1", "work2")
+    )
+    assert inputs.excluded("work1") == "limited"  # 渡さなければ今どおり記録で判定する
+    assert inputs.excluded("work1", rows=[]) is None  # 行に無い名前は外さない
+    assert inputs.excluded("work2", rows=[Usage("work2", 100.0, 100.0, None, None, True)]) == "limited"
+    assert inputs.excluded("gone", rows=[]) == "unusable"  # 登録と起動の可否は今のまま
+
+
+# ---------------------------------------------------------------- relay.cli._run: 取得が返るまで割り込みの信号を残す
+
+
+def test_5215_run_keeps_isig_until_the_fetch_returns(tmp_path, monkeypatch):
+    master, slave = os.openpty()
+    seen: list[bool] = []
+
+    def lflag() -> bool:
+        return bool(termios.tcgetattr(slave)[3] & termios.ISIG)
+
+    class Probe:
+        raw_done = None
+
+        def __init__(self, settings, out=None, stdin_fd=None):
+            pass
+
+        def run(self, prompt):
+            seen.append(lflag())
+            self.raw_done()
+            seen.append(lflag())
+            return wrapper.Ended("", "")
+
+    stdin = os.fdopen(slave, "r", closefd=False)
+    try:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        monkeypatch.setattr(sys, "stdout", type("T", (io.StringIO,), {"isatty": lambda self: True, "buffer": io.BytesIO()})())
+        monkeypatch.setattr(cli.wrapper, "Wrapper", Probe)
+        monkeypatch.setattr(cli, "wrapper_settings", lambda *a: None)
+        monkeypatch.setattr(cli.signals, "require_keys", lambda: None)
+        before = termios.tcgetattr(slave)
+        assert cli._run(cli._parse(["run"])) == 0
+        assert seen == [True, False]  # 取得の間は Ctrl+C が効き、返った後は生の入力
+        assert termios.tcgetattr(slave) == before  # 終わりに元の属性へ戻す
+    finally:
+        stdin.close()
+        os.close(slave)
+        os.close(master)

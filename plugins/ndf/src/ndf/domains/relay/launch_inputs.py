@@ -60,8 +60,10 @@ class Inputs:
         """起動できる従量の接続（キャッシュの理由が None で `tried` に無いもの。`metered` の順）。"""
         return [n for n, c in self.fallback.items() if c.result is None and n not in self.tried]
 
-    def excluded(self, name: str) -> Optional[str]:
+    def excluded(self, name: str, rows: Optional[Sequence[account_decide.Usage]] = None) -> Optional[str]:
         """試す前に外す理由の符号（候補に無ければキャッシュの理由か `unusable`、上限なら `limited`）。外さなければ None。
+
+        `rows` を渡せば、上限をその行（今回の取得の結果。#5215）で判定し、行に無い名前は上限として外さない。
 
         従量の接続は、設定が無いか検証に外れれば `metered_unavailable`、`tried` にあれば `tried`（上限の観測は当てない）。
         API キー（`key:<名前>`）は、復帰先に無い（登録簿に無い・使い方が `off`）なら `key_missing`、ほかは従量の接続と同じ。
@@ -74,7 +76,8 @@ class Inputs:
         if name not in self.candidates():
             cached = self.launch.get(name)
             return cached.result if cached is not None and cached.result else "unusable"
-        rows = self.usage.rows if self.usage is not None else []
+        if rows is None:
+            rows = self.usage.rows if self.usage is not None else []
         return "limited" if any(u.name == name and u.limited for u in rows) else None
 
 
