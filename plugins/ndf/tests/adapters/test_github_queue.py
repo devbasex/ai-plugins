@@ -344,4 +344,41 @@ def test_an_enqueue_with_an_unknown_result_that_was_accepted_is_not_sent_again(m
         raise GitHubError("502", status=502)
 
     got = github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD))
-    assert got == github_queue.Added(AT) and len(sent) == 1
+    # 照会で見つけた項目は、この要求が入れたか別の実行が入れたかが分からない（外す前に今の承認を確かめる側へ回す）
+    assert got == github_queue.Added(AT, unsure=True) and len(sent) == 1
+
+
+def test_an_enqueue_with_an_unknown_result_found_on_another_base_is_reported(monkeypatch) -> None:
+    """結果の分からない追加の後、同じ HEAD が別のマージ先のキューにあれば、送り直さず、残っていることを断りで返す。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([_open_pull()])
+    node = {"isInMergeQueue": True, "merged": False, "baseRefName": "main", "headRefOid": HEAD, "mergeQueueEntry": {"enqueuedAt": AT}}
+    hub.repository = lambda query, variables=None: {"pullRequest": node}
+    sent: list[int] = []
+
+    def send(once) -> github_queue.Added:
+        once.send()
+        sent.append(1)
+        raise GitHubError("502", status=502)
+
+    with pytest.raises(github_merge.NotSent) as raised:
+        github_queue.send_guarded(hub, 7, "develop", HEAD, send, github_queue.queued_onto(hub, 7, "develop", HEAD))
+    outcome = raised.value.outcome
+    assert outcome.kind == github_merge.TARGET_MOVED and outcome.entry_at == AT and "main" in outcome.detail and len(sent) == 1
+
+
+def test_a_send_is_not_repeated_after_the_approval_was_withdrawn(monkeypatch) -> None:
+    """結果の分からない書き込みを送り直す前に今の設定と承認を照らし、止める結果があれば送り直さずに返す。"""
+    monkeypatch.setattr(github_queue, "pause", lambda seconds: None)
+    hub = _Sends([_open_pull()])
+    sent: list[int] = []
+    withdrawn = MergeOutcome(False, "refused", "承認が撤回された", HEAD)
+
+    def send(once) -> str:
+        once.send()
+        sent.append(1)
+        raise GitHubError("502", status=502)
+
+    with pytest.raises(github_merge.NotSent) as raised:
+        github_queue.send_guarded(hub, 7, "develop", HEAD, github_queue.rechecked(send, lambda: withdrawn), lambda: None)
+    assert raised.value.outcome is withdrawn and len(sent) == 1

@@ -271,6 +271,10 @@ class MergeHub:
             return {"tree": {"sha": "e" * 40}} if method == "GET" else {"sha": "d" * 40}
         return {}
 
+    def unwaiting(self) -> Any:
+        """書き込みの順番を待たない接続（偽物は順番を持たないので自身）。"""
+        return self
+
     def dequeue(
         self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None
     ) -> github_merge.Dequeued:

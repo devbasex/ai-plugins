@@ -34,7 +34,7 @@ import base64
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -44,7 +44,7 @@ from ndf.adapters import ci, github_merge, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy, json_pointer, merge_approval, merge_method, release_config
+from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
@@ -52,11 +52,10 @@ from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.land_outcome import How as How
 from ndf.domains.release.land_outcome import Landed as Landed
-from ndf.domains.release.land_outcome import KEPT_BY_CURRENT, REAPPROVE, dequeue_note, queue_landed, stalled, sync_stop
+from ndf.domains.release.land_outcome import KEPT_BY_CURRENT as KEPT_BY_CURRENT
+from ndf.domains.release.land_outcome import REAPPROVE, Leave, leave_queue, queue_landed, stalled, sync_stop
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
-# キューから外す記録の「根拠の回答」に、承認の ID を持たない判定（証跡・レビューの承認）で書く値（記録の読み手が承認と結び付けない）
-NO_BASIS = 0
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
 # （squash・rebase では次のリリースの範囲に出した変更が再び入る）。許されていなければ GitHub へ送らずに止まる。
 # 本番の PR は設定の `merge.commit` で入れる
@@ -373,6 +372,8 @@ class Lander:
     default_branch: str = ""
     # マージ先のブランチ → チェックの一覧が空のまま待つ上限の秒（そのブランチの設定から解く。None なら見張らない。#5230）
     no_checks: Optional[Callable[[str], float]] = None
+    # キューの待ちのループの今の 1 回で、この実行の承認に絞らずに読んだ今の承認（読んでいなければ None。`_current_approval_holds` が使う）
+    _queue_seen: dict[str, Optional[bool]] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def base(self) -> str:
@@ -650,10 +651,16 @@ class Lander:
         if bypass:
             outcome: MergeOutcome = self.hub.merge_as_admin(pull.number, expect_head=pull.head_sha, method=method)
             return Landed(outcome.merged, outcome.kind, outcome.detail)  # 迂回のマーカーは _record が立てる
-        outcome = self.hub.merge_onto(pull.number, github_merge.Onto(expect_base, pull.head_sha, method, jump, queue_only, pull))
+        onto = github_merge.Onto(expect_base, pull.head_sha, method, jump, queue_only, pull, lambda: self._resend_refusal(pull, bypass))
+        outcome = self.hub.merge_onto(pull.number, onto)
         if outcome.kind == MERGE_QUEUE_PENDING:
             return self._await_queue(pull, deadline, outcome)
         return Landed(outcome.merged, outcome.kind, outcome.detail)
+
+    def _resend_refusal(self, pull: Pull, bypass: bool) -> MergeOutcome | None:
+        """結果の分からない書き込みを送り直す前に、本番ブランチ宛ての PR の設定と承認を読み直す（`_refusal`）。止めるなら送らずに返す結果。"""
+        refused = self._refusal(pull, bypass)
+        return None if refused is None else MergeOutcome(False, refused.kind, refused.detail, pull.head_sha)
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
         """ruleset の無い `strict`: 確かめた HEAD `tip` から本番ブランチが進んでいないときだけ、承認済みのコミットを早送りで入れる
@@ -699,8 +706,10 @@ class Lander:
             return Landed(
                 False, "refused", f"#{pull.number} の HEAD かマージ先がキューの待ちの間に動いた（{now.base_ref}・{now.head_sha[:12]}）"
             )
-        got = gauge(self.hub, now, config_of(self.hub, now), self.approval, False)
-        judgment = got.read.judgment
+        got = gauge(self.hub, now, config_of(self.hub, now), None, False)
+        # 同じ読み取りで、この実行の承認に絞らない今の承認も残す（外すかを決める `_leave_queue` が PR・設定・コメントを取り直さない）
+        self._queue_seen["approved"] = got.read.judgment.approved
+        judgment = approval_decide.pin_approval(got.read.judgment, self.approval)
         if got.pair.base.oid != self.config_oid:
             detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定がキューの待ちの間に変わった。資料を作り直して{REAPPROVE}"
             return Landed(False, "refused", detail, stale=judgment.stale or approval_decide.STALE_USER)
@@ -719,6 +728,7 @@ class Lander:
         本番ブランチ宛ての PR から、戻す PR へ再開する）。"""
         number = pull.number
         while True:
+            self._queue_seen.clear()
             now = self.hub.pull(number)
             if now.merged:
                 return queue_landed(pull, now)
@@ -753,29 +763,18 @@ class Lander:
             self.sleep(min(QUEUE_POLL_SECONDS, left))
 
     def _leave_queue(self, pull: Pull, refused: Landed, moved: bool, queued: MergeOutcome) -> Landed:
-        """キューの待ちで止めた PR `pull` の項目を外し、外した結果を `refused` の文に足す（`dequeue_note`）。
-
-        外すのは追加時刻 `queued.entry_at` の項目が今もキューにあるときだけで、マージ先が動いた（`moved`）ときは決めたマージ先へ
-        戻っていれば外さない。この実行の前からキューにあった項目は、承認の失効で止めても、今の承認が同じ HEAD を承認していれば
-        外さない（新しい承認で動く実行の項目を、古い承認で外さない）。外す意図と結果は PR のコメントに記録し、外す間に項目が
-        入れ替わったときも、実際に外れた項目を記録から入れ直せるようにする（`merge_approval.dequeue_recorded`）。"""
-        number, entry_at = pull.number, queued.entry_at
-        if entry_at is None:
-            return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, None)}")
-        if queued.queued_before and not moved and self._current_approval_holds(pull):
-            return refused._replace(detail=f"{refused.detail}。{KEPT_BY_CURRENT}")
-        keep = lambda base, _h: moved and base == pull.base_ref  # noqa: E731
-        why = "release-steps merge のキューの待ちで止めた"
-        basis = self.approval if self.approval is not None else NO_BASIS
-        got = merge_approval.dequeue_recorded(self.hub, number, basis, why, entry_at, keep)
-        note = dequeue_note(number, got.dequeued, entry_at, got.recorded)
-        return refused._replace(detail=f"{refused.detail}。{note}")
+        """キューの待ちで止めた PR `pull` の項目を外す（`land_outcome.leave_queue`）。"""
+        return leave_queue(self.hub, pull, refused, queued, Leave(moved, self.approval, lambda: self._current_approval_holds(pull)))
 
     def _current_approval_holds(self, pull: Pull) -> bool:
         """本番ブランチ宛ての PR `pull` の今の承認（この実行の承認 `approval` に絞らない CD の判定）が、同じ HEAD とマージ先を
-        承認しているか。CD の判定でない構成では、キューの待ちの判定がすでに今の承認を読むので偽。"""
+        承認しているか。CD の判定でない構成では、キューの待ちの判定がすでに今の承認を読むので偽。キューの待ちのループの同じ 1 回の判定が
+        読んだ今の承認（`_queue_seen`）があれば、それを使い、PR・設定・コメントを取り直さない。"""
         if pull.base_ref != self.production or self._by_review() or self.config_oid is None:
             return False
+        seen = self._queue_seen.get("approved")
+        if seen is not None:
+            return seen
         now = self.hub.pull(pull.number)
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
             return False

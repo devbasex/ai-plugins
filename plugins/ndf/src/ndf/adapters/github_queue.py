@@ -50,7 +50,7 @@ class GitHub(Protocol):
         method: Optional[str],
         jump: bool = False,
         expect: Optional[MergeExpect] = None,
-        expect_base: Optional[str] = None,
+        onto: Optional[Destination] = None,
     ) -> Optional[MergeOutcome]: ...
 
 
@@ -125,25 +125,35 @@ def _after_failed_leave(hub: GitHub, number: int, failed: Dequeued) -> Dequeued:
 
 
 def enqueue_only(
-    hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
+    hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], onto: Optional[Destination] = None
 ) -> MergeOutcome:
     """REST のマージを送らずにキューへの追加だけを送る（`enqueue`）。マージ先にキューが無ければ `refused`。"""
-    queued = hub._enqueue(pull, method, jump, expect, expect_base)
+    queued = hub._enqueue(pull, method, jump, expect, onto)
     if queued is not None:
         return queued
     return MergeOutcome(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} に merge queue が無い", pull.head_sha)
 
 
+class Destination(NamedTuple):
+    """`merge_onto` が決めたキューへの追加の送り先。`base` はマージ先、`recheck` は結果の分からない追加を送り直す前に今の設定と承認を
+    照らす（`rechecked`）。"""
+
+    base: str
+    recheck: Optional[Recheck] = None
+
+
 def enqueue(
-    hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str]
+    hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], onto: Optional[Destination]
 ) -> Optional[MergeOutcome]:
     """基底がマージキューを持てば PR を HEAD のままキューへ入れ、待ち（`ci_pending`）を返す。持たなければ None（`GitHub._enqueue`）。
 
     既にキューにあれば入れ直さず、その項目の追加時刻を `queued_before` を立てて返す（この要求が入れた項目と分ける）。
     `method`（方式を必須とする呼び手だけが渡す）を指定したときは、キューのマージの方式が同じでなければ（読めないときも）入れずに断る。
     `jump` は先頭へ入れる（版上げの PR。#3672 の決定 18）。`expect` があれば、キューの状態の問い合わせで照らしてから入れる。
-    `expect_base`（`merge_onto` の決めたマージ先）があれば、問い合わせで読んだマージ先と照らし、入れるときは書き込みの順番を
-    取った後・送る直前にも照らす（`put_in_queue`）。"""
+    `onto`（`merge_onto` の決めた送り先）があれば、問い合わせで読んだマージ先と照らし、入れるときは書き込みの順番を取った後・
+    送る直前にも照らし、結果の分からない追加を送り直す前に今の設定と承認を照らす（`put_in_queue`）。結果の分からない追加の後の
+    照会で見つけた項目は、投入元が分からないので `queued_before` を立てて返す。"""
+    expect_base = onto.base if onto is not None else None
     repo = hub._queue_state(pull, expect)
     node = repo["pullRequest"]
     if not isinstance(node, dict) or not node["isMergeQueueEnabled"]:
@@ -159,7 +169,8 @@ def enqueue(
     entry_at = github_merge.entry_of(node)
     if stop is None and not before:
         stop = expect.before_enqueue() if expect is not None and expect.before_enqueue is not None else None
-        stop, entry_at = put_in_queue(hub, pull, node["id"], jump, expect, expect_base) if stop is None else (stop, None)
+        if stop is None:
+            stop, entry_at, before = put_in_queue(hub, pull, node["id"], jump, expect, onto)
     if stop is not None:
         return stop
     detail = f"#{pull.number} をマージキューへ入れた（マージキューの待ち）"
@@ -209,6 +220,25 @@ def _retryable(exc: GitHubError) -> bool:
 
 
 T = TypeVar("T")
+# 結果の分からない書き込みを送り直す前に、今の設定と承認を照らす（送らずに返す結果があれば、それを返す。`release-steps merge`）
+Recheck = Callable[[], Optional[MergeOutcome]]
+
+
+def rechecked(send: Callable[[GitHub], T], recheck: Optional[Recheck]) -> Callable[[GitHub], T]:
+    """`send_guarded` へ渡す `send` を、2 回目からは送る前に `recheck` で今の設定と承認を照らすものにする。止める結果があれば
+    `github_merge.NotSent` で送らずに止める（最初の送信の後に撤回された承認で送り直さない）。"""
+    if recheck is None:
+        return send
+    tries: list[int] = []
+
+    def again(sender: GitHub) -> T:
+        stop = recheck() if tries else None
+        tries.append(1)
+        if stop is not None:
+            raise github_merge.NotSent(stop)
+        return send(sender)
+
+    return again
 
 
 def send_guarded(
@@ -219,7 +249,7 @@ def send_guarded(
     送る直前の照らし合わせ（`send_guard`）は、書き込みの順番を取った後に送り直さない接続で PR を 1 回だけ読む。読めない不達・5xx は、
     順番を放してから取り直す。送った要求の結果が分からない失敗（`_retryable`）は、順番の外で `settled` で今の状態を読み、受理されて
     いればその値を返す。受理されていなければ（None）、照らし合わせから送り直す。送り直すのは `SEND_TRIES` 回まで。上限とほかの
-    失敗は送り直さずに投げる（上限は回復までの秒を持つ）。"""
+    失敗は送り直さずに投げる（上限は回復までの秒を持つ）。送り直す前に今の設定と承認を照らすときは、`send` を `rechecked` で包む。"""
     reader = hub.sending_once(lambda: None)
     failure: Optional[GitHubError] = None
     for attempt in range(SEND_TRIES):
@@ -259,56 +289,69 @@ def merged_onto(hub: GitHub, number: int, base: str, expect_head: str) -> Callab
 
 
 class Added(NamedTuple):
-    """キューへの追加が受理された。`entry_at` は受理された項目の追加時刻（分からなければ None）。"""
+    """キューへの追加が受理された。`entry_at` は受理された項目の追加時刻（分からなければ None）。`unsure` は、追加の応答を失った後の
+    照会で見つけた項目で、この要求が入れたか、別の実行が同じ HEAD を先に入れたかが分からないこと。"""
 
     entry_at: Optional[str]
+    unsure: bool = False
 
 
 def queued_onto(hub: GitHub, number: int, base: str, expect_head: str) -> Callable[[], Optional[Added]]:
     """結果の分からないキューへの追加の後に、キューの状態を 1 回読む（`send_guarded` の `settled`。追加を送り直す前に、受理されて
-    いたかを確かめる）。決めたマージ先と HEAD の項目がキューにあれば、その追加時刻を返す。キューがもうマージしていれば追加時刻なしで
-    返す（マージの結果は呼び手のキューの待ちが照らす）。どちらでもなければ None（送り直す）。"""
+    いたかを確かめる）。決めたマージ先と HEAD の項目がキューにあれば、その追加時刻を、投入元が分からないこと（`Added.unsure`）を
+    付けて返す。キューがもうマージしていれば追加時刻なしで返す（マージの結果は呼び手のキューの待ちが照らす）。同じ HEAD が別の
+    マージ先のキューにあれば、送り直さず、キューに残っていることを `github_merge.NotSent`（`TARGET_MOVED`）で返す（投入元が
+    分からないので外さない）。どれでもなければ None（送り直す）。"""
 
     def settled() -> Optional[Added]:
         node = _queue_node(hub, number)
         if not isinstance(node, dict):
             return None
         if node.get("merged") is True:
-            return Added(None)
+            return Added(None, True)
         now_base, now_head = target_of(node)
-        if github_merge.queued_in(node) and now_base == base and now_head.lower() == expect_head.lower():
-            return Added(github_merge.entry_of(node))
-        return None
+        if not github_merge.queued_in(node) or now_head.lower() != expect_head.lower():
+            return None
+        entry_at = github_merge.entry_of(node)
+        if now_base == base:
+            return Added(entry_at, True)
+        detail = (
+            f"#{number} のキューへの追加の結果が分からないまま、マージ先が {base} から {now_base} へ変わり、{now_base} のマージキューに"
+            f"入っている（追加時刻 {entry_at}。この実行が入れたかが分からないので外していない）。GitHub の PR の画面でキューの状態と"
+            "マージ先を確かめ、残っていれば同じ画面でキューから外す"
+        )
+        raise github_merge.NotSent(MergeOutcome(False, github_merge.TARGET_MOVED, detail, now_head, entry_at=entry_at))
 
     return settled
 
 
 def put_in_queue(
-    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
-) -> tuple[Optional[MergeOutcome], Optional[str]]:
-    """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
-    変わっていれば外して `github_merge.TARGET_MOVED` で断る。
+    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect], onto: Optional[Destination] = None
+) -> tuple[Optional[MergeOutcome], Optional[str], bool]:
+    """PR を HEAD のままキューへ入れ、受理された追加の追加時刻と、投入元が分からないか（`Added.unsure`）を添える。`expect` が
+    あれば入れた後に読み直し、マージ先が変わっていれば外して `github_merge.TARGET_MOVED` で断る。
 
-    `expect_base`（`merge_onto`）があれば、書き込みの順番を取った後・送る直前にマージ先と HEAD を照らし、結果の分からない失敗は
-    キューの状態を読んでから送り直す（`send_guarded`。追加の要求は HEAD だけを固定し、マージ先を固定しない）。"""
+    `onto`（`merge_onto`）があれば、書き込みの順番を取った後・送る直前にマージ先と HEAD を照らし、結果の分からない失敗は
+    キューの状態を読み、`onto.recheck` で今の設定と承認を照らしてから送り直す（`send_guarded`。追加の要求は HEAD だけを固定し、
+    マージ先を固定しない）。"""
     variables = {"id": node_id, "head": pull.head_sha, "jump": bool(jump)}
 
     def send(sender: GitHub) -> Added:
         return Added(github_merge.entry_of(sender.graphql(github_merge.ENQUEUE_MUTATION, variables).get("enqueuePullRequest")))
 
-    if expect_base is None:
-        entry_at = send(hub).entry_at
+    if onto is None:
+        added = send(hub)
     else:
-        settled = queued_onto(hub, pull.number, expect_base, pull.head_sha)
-        entry_at = send_guarded(hub, pull.number, expect_base, pull.head_sha, send, settled).entry_at
+        settled = queued_onto(hub, pull.number, onto.base, pull.head_sha)
+        added = send_guarded(hub, pull.number, onto.base, pull.head_sha, rechecked(send, onto.recheck), settled)
     if expect is None:
-        return None, entry_at
+        return None, added.entry_at, added.unsure
     after = hub.pull(pull.number)
     if after.base_ref == expect.base:
-        return None, entry_at
+        return None, added.entry_at, added.unsure
     hub._leave_queue(node_id)
     detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
-    return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
+    return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None, False
 
 
 def update_ref(hub: GitHub, branch: str, before: str, after: str) -> Optional[str]:

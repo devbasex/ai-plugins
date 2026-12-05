@@ -20,7 +20,7 @@ from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, land, route_decide, trail
+from ndf.domains.release import approval_decide, land, land_outcome, route_decide, trail
 
 import merge_hub
 
@@ -668,6 +668,22 @@ def test_an_entry_queued_before_this_run_is_kept_while_the_current_approval_hold
     done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY, before))
     assert done.kind == "refused" and (hub.dequeued == [9]) is removed
     assert (land.KEPT_BY_CURRENT in done.detail) is not removed
+
+
+def test_a_dequeue_without_the_removed_entry_time_is_not_reported_as_swapped() -> None:
+    """外した応答に追加時刻が無ければ、項目が入れ替わったと断定せず、外れた項目を特定できないと書く。結果の記録を書けなければ、
+    記録を残したと書かない。"""
+    note = land_outcome.dequeue_note(9, Dequeued(github_merge.REMOVED, None, None), ENTRY, written=False)
+    assert "特定できない" in note and "入れ替わり" not in note and "コメントに残した" not in note
+    assert "コメントに残した" in land_outcome.dequeue_note(9, Dequeued(github_merge.REMOVED, None, OTHER_ENTRY), ENTRY, written=True)
+
+
+def test_the_current_approval_read_in_the_same_round_is_not_read_again() -> None:
+    """キューの待ちのループの同じ 1 回で読んだ今の承認があれば、外すかの判定は PR・設定・コメントを取り直さない。"""
+    hub = FakeHub()
+    lander = land.Lander(hub, strategy("plugin"), 60.0, config_oid="c")
+    lander._queue_seen["approved"] = True
+    assert lander._current_approval_holds(pull(number=9, head=H2, base=lander.production, ref="main"))  # PR が無い偽物でも読まない
 
 
 def test_a_dequeue_that_removed_another_entry_is_reported() -> None:

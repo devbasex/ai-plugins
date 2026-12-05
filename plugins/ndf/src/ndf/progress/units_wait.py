@@ -20,19 +20,23 @@
 結び付ける。打ち直した古いコマンドは、同じ単位の後の止まりを再開しない（書く側も受ける側も、今の止まりと照らす）。
 
 リクエストは、単位を流す処理の起動ごとの ID（`LAUNCH_FILE`）でも、その起動に結び付け、起動ごとの専用の保存先
-（`<単位の根>/resume-requests/<起動の ID>/`）へ書く。起動の ID が残るのは、単位を流す処理がリクエストを受け付けている間だけである。
+（`<単位の根>/resume-requests/<起動の ID>/`）へ、`resume` の呼び出しごとに別の名前で書く（同じ単位へ重ねて打った `resume` の一方が
+断っても、もう一方のリクエストを消さない）。起動の ID が残るのは、単位を流す処理がリクエストを受け付けている間だけである。
+単位を流す処理は、受け取ったリクエストを受領の記録（接尾辞 `.taken`）へ付け替える。
 
 | 時点 | 単位を流す処理 | `resume` |
 | --- | --- | --- |
 | ステップを始める | 目印を書き直す前に、前の起動の ID を消す（`mark_current`） | 起動の ID が無いので受けない |
-| 受け付けを始める（`Requests.open`） | 前の起動の保存先を丸ごと消し、自分の ID を書く。前の起動が受けたリクエストは、この起動が止まった単位をすべて始めることで果たす | 書いた後に目印と起動の ID を読み直し、書く前と違えば自分のリクエストだけを消して受けない |
-| 待つものが無くなった（`Requests.suspend`） | ID を消してから、残ったリクエストを 1 回だけ読む（`units_flow._Flow.last_call`）。始め直した単位があれば ID を書き直す（`Requests.reopen`） | ID が消えた後に読み直せば受けない。消える前に書き終えたリクエストは、この最後の読み取りが受ける |
-| 受け付けを終える（`Requests.close`） | 自分の保存先を消す。利用上限などで単位を始め直さなくなった後は、受けたまま読まなかったリクエストを残し、次の起動へ引き継ぐ | — |
+| 受け付けを始める（`Requests.open`） | 前の起動の保存先のリクエストと受領の記録を消し、自分の ID を書く。前の起動が受けたリクエストは、この起動が止まった単位をすべて始めることで果たす | 書いた後に目印と起動の ID を読み直し、書く前と違えば自分のリクエストだけを取り消して受けない |
+| 待つものが無くなった（`Requests.suspend`） | ID を消してから、残ったリクエストを 1 回だけ読む（`units_flow._Flow.last_call`）。始め直した単位があれば ID を書き直す（`Requests.reopen`） | ID が消えた後に読み直せば自分のリクエストを取り消す。取り消す前に受領の記録へ付け替わっていれば、最後の読み取りが受けたので受けたと返す |
+| 受け付けを終える（`Requests.close`） | 自分の保存先のリクエストと受領の記録を消す。利用上限などで単位を始め直さなくなった後は、受けたまま読まなかったリクエストを残し、次の起動へ引き継ぐ | — |
 
 工程が強制終了して `close` を通らなかったときも、前の起動の保存先は次の起動の `open` が消す（単位の実行の履歴は読まない）。
 
 記録を消すときは、保存先をリンクをたどらずに開いた記述子から、名前を指定して消す（`_remove_records`）。ほかの利用者が名前を
-差し替えられる保存先では消さない（工程の外のファイルを、工程を流す利用者の権限で消さない）。
+差し替えられる保存先では消さない（工程の外のファイルを、工程を流す利用者の権限で消さない）。リクエストの保存先は、検証した
+単位の根の記述子から 1 要素ずつリンクをたどらずに開き、起動の ID とリクエストの名前の形（`LAUNCH_RE`・`REQUEST_RE`）に合う
+項目だけを読み、消す。形の違う名前（利用者が置いたファイルなど）は残す。
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import time
 import uuid
@@ -71,10 +76,28 @@ LAUNCH_FILE = "resume-launch"
 TOOL = __package__.rpartition(".")[2]
 
 
-def resume_request(units_root: Path, launch: str, branch: str) -> Path:
-    """単位の根 `units_root` の、起動 `launch` への単位 `branch` の再開のリクエストのファイル（起動ごとの保存先に、単位の道から
-    決めた名前で置く。起動ごとに分け、前の起動の後始末が後の起動のリクエストを消さない）。"""
-    return units_root / RESUME_DIR / launch / f"{hashlib.sha256(branch.encode()).hexdigest()[:16]}.json"
+def resume_request(units_root: Path, launch: str, branch: str, call: Optional[str] = None) -> Path:
+    """単位の根 `units_root` の、起動 `launch` への単位 `branch` の再開のリクエストのファイル。起動ごとの保存先に、単位の道から
+    決めた接頭辞と、`resume` の呼び出しごとの ID `call`（省けば新しく作る）を並べた名前で置く。起動ごとに分け、前の起動の後始末が
+    後の起動のリクエストを消さない。呼び出しごとに分け、断った `resume` がほかの呼び出しのリクエストを消さない。"""
+    return units_root / RESUME_DIR / launch / f"{_branch_key(branch)}.{call if call is not None else uuid.uuid4().hex}.json"
+
+
+def _branch_key(branch: str) -> str:
+    return hashlib.sha256(branch.encode()).hexdigest()[:16]
+
+
+# 起動の ID（`uuid.uuid4().hex`）と、リクエストのファイルの名前（`resume_request`）の形。この形の名前だけを読み、消す
+# （保存先に利用者が置いたファイルや、形の違う名前をパスの要素に使わない・消さない）。接尾辞 `taken` は、単位を流す処理が
+# 受け取ったリクエストの受領の記録（`Requests.take` が名前を付け替える。受け付けを終えるときに消す）
+REQUEST_SUFFIX, TAKEN_SUFFIX = "json", "taken"
+LAUNCH_RE = re.compile(r"[0-9a-f]{32}\Z")
+REQUEST_RE = re.compile(r"(?P<key>[0-9a-f]{16})\.(?P<call>[0-9a-f]{32})\.(?P<kind>json|taken)\Z")
+
+
+def _taken_name(name: str) -> str:
+    """リクエストのファイルの名前 `name` の、受領の記録の名前。"""
+    return f"{name.removesuffix('.' + REQUEST_SUFFIX)}.{TAKEN_SUFFIX}"
 
 
 def _remove_records(directory: Path, names: Iterable[str]) -> None:
@@ -94,44 +117,87 @@ def _remove_names(wd: worker_paths.WorkDir, names: Iterable[str]) -> None:
         _remove_name(wd, name)
 
 
-def _remove_name(wd: worker_paths.WorkDir, name: str) -> None:
+def _remove_name(wd: worker_paths.WorkDir, name: str) -> bool:
+    """`wd` の直下の記録 `name` を消す。この呼び出しが消したら真（無い・リンクか通常のファイルでないときは偽）。"""
     try:
-        worker_paths.remove_file(wd, name)
+        return worker_paths.remove_file(wd, name) == "removed"
     except worker_paths.EntryError:  # noqa: NDF401 ファイル: リンクか通常のファイルでない記録は消さずに残す
+        return False
+
+
+def _names_in(wd: worker_paths.WorkDir) -> list[str]:
+    """開いた保存先 `wd` の直下の名前。`O_PATH` の記述子は一覧を読めないので、`.` を読み取りで開き直す（名前を解き直さない）。"""
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def _requests_dir(units_root: Path) -> Iterator[worker_paths.WorkDir]:
+    """単位の根 `units_root` の再開のリクエストの保存先。根を開いてほかの利用者が名前を差し替えられないことを確かめ、その記述子から
+    リンクをたどらずに開く（保存先がリンクなら `EntryUnsafe`、無ければ `FileNotFoundError`）。"""
+    with worker_paths.open_resolved(units_root) as root:
+        worker_paths.check_unshared(root)
+        with worker_paths.open_existing_subdir(root, RESUME_DIR) as top:
+            yield top
+
+
+@contextlib.contextmanager
+def _launch_dir(units_root: Path, launch: str) -> Iterator[worker_paths.WorkDir]:
+    """起動 `launch` のリクエストの保存先を、`_requests_dir` の記述子からリンクをたどらずに開く。"""
+    with _requests_dir(units_root) as top, worker_paths.open_existing_subdir(top, launch) as wd:
+        yield wd
+
+
+def _remove_launch_dirs(units_root: Path, launches: Optional[Iterable[str]] = None) -> None:
+    """単位の根 `units_root` の、起動 `launches`（省けば保存先にあるすべての起動）のリクエストの保存先を、中のリクエストごと消す。
+    名前が起動の ID とリクエストの形（`LAUNCH_RE`・`REQUEST_RE`）の項目だけを、検証した根の記述子の下で、リンクをたどらずに消す。
+    形の違う名前は残し、残した名前のある起動の保存先も残す。"""
+    try:
+        with _requests_dir(units_root) as top:
+            names = _names_in(top) if launches is None else list(launches)
+            _remove_launches(top, [n for n in names if LAUNCH_RE.match(n)])
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 無いか確かめられない保存先は消さずに残す
         return
 
 
-def _entries(directory: Path) -> list[str]:
-    """ほかの利用者が名前を差し替えられない保存先 `directory` の直下の名前（無い・確かめられなければ空）。`open_resolved` の
-    記述子は `O_PATH` で開くので一覧を読めない。その記述子から `.` を読み取りで開き直して読む（名前を解き直さない）。"""
-    try:
-        with worker_paths.open_resolved(directory) as wd:
-            worker_paths.check_unshared(wd)
-            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
-            try:
-                return sorted(os.listdir(fd))
-            finally:
-                os.close(fd)
-    except (OSError, worker_paths.EntryError):  # 無いか確かめられない保存先は空として扱う
-        return []
-
-
-def _remove_launch_dirs(units_root: Path, launches: Iterable[str]) -> None:
-    """単位の根 `units_root` の、起動 `launches` のリクエストの保存先を、中のリクエストごと消す（`_remove_records` と同じ条件）。"""
-    top = units_root / RESUME_DIR
+def _remove_launches(top: worker_paths.WorkDir, launches: Iterable[str]) -> None:
     for launch in launches:
-        _remove_records(top / launch, _entries(top / launch))
-        _remove_dir(top, launch)
+        _remove_launch_dir(top, launch)
 
 
-def _remove_dir(top: Path, name: str) -> None:
-    """保存先 `top` の直下の空のディレクトリ `name` を消す（`rmdir` はリンクをたどらない）。"""
+def _remove_launch_dir(top: worker_paths.WorkDir, launch: str) -> None:
     try:
-        with worker_paths.open_resolved(top) as wd:
-            worker_paths.check_unshared(wd)
-            os.rmdir(name, dir_fd=wd.fd)
-    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 消せない（中にほかの名前が残る）保存先は残す
+        with worker_paths.open_existing_subdir(top, launch) as wd:
+            _remove_names(wd, [n for n in _names_in(wd) if REQUEST_RE.match(n)])
+        os.rmdir(launch, dir_fd=top.fd)  # `rmdir` はリンクをたどらない。中にほかの名前が残れば消さない
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: リンク・ディレクトリでない・空でない保存先は残す
         return
+
+
+def _remove_records_in(units_root: Path, launch: str, names: Sequence[str]) -> None:
+    """起動 `launch` のリクエストの保存先の記録 `names` を、リンクをたどらずに開いた記述子から消す。"""
+    if not names:
+        return
+    try:
+        with _launch_dir(units_root, launch) as wd:
+            _remove_names(wd, names)
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 消せない記録は受け付けを終えるときに消す
+        return
+
+
+def _retract(units_root: Path, launch: str, name: str) -> bool:
+    """`resume` が書いたリクエスト `name` を取り消す。取り消す前に単位を流す処理が受け取っていれば（受領の記録がある）偽、
+    取り消したか、どちらとも確かめられなければ真（受け付けを終えた後始末か、次の起動の後始末が消した）。"""
+    try:
+        with _launch_dir(units_root, launch) as wd:
+            if _remove_name(wd, name):
+                return True
+            return worker_paths.entry_state(wd, _taken_name(name)) is None
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 確かめられない保存先は、受け取られていないとみなす
+        return True
 
 
 def wall() -> float:
@@ -437,7 +503,7 @@ def poll_seconds() -> float:
 class Requests:
     """工程の単位の再開のリクエスト（単位の根 `units_root` の下の、単位のキー → 単位のブランチ）。`take` は、渡したキーのうち、
     この起動（`launch`）と今の止まりに結び付いたリクエストのある単位を返す。読んだリクエストは、止まりが違っても消す
-    （古い止まりへの再開を、後の止まりに当てない）。受け付けるのは `open` から `suspend`（か `close`）までの間だけである。"""
+    （古い止まりへの再開を、後の止まりに当てない）。受けたリクエストは受領の記録を残す（`resume` が受けたと返せる）。受け付けるのは `open` から `suspend`（か `close`）までの間だけである。"""
 
     def __init__(self, units_root: Path, branches: Mapping[str, str]) -> None:
         self.units_root, self.branches = units_root, branches
@@ -448,26 +514,46 @@ class Requests:
         return self.units_root / self.branches[key]
 
     def take(self, keys: Collection[str]) -> list[str]:
-        held = [k for k in keys if resume_request(self.units_root, self.launch, self.branches[k]).is_file()]
-        if not held:
+        """キー `keys` の単位のうち、この起動への今の止まりの再開のリクエストがある単位。リクエストは、起動の保存先をリンクを
+        たどらずに開いた記述子から読んで消す（読んだものは止まりが違っても消す）。"""
+        by_key = {_branch_key(self.branches[k]): k for k in keys}
+        asked: dict[str, dict[str, Optional[float]]] = {}
+        try:
+            with _launch_dir(self.units_root, self.launch) as wd:
+                asked = self._read_requests(wd, by_key)
+        except (OSError, worker_paths.EntryError):  # 無いか確かめられない保存先は、リクエストが無いとみなす
             return []
         reader = UnitsReader(self.units_root)
-        found = []
-        for key in held:
-            path = resume_request(self.units_root, self.launch, self.branches[key])
-            asked = _requested_stop(path, self.launch)
-            _remove_records(path.parent, (path.name,))
+        found, dropped = [], []
+        for key in sorted(asked, key=list(keys).index):
             now = reader.unit(self._dir(key))
-            if asked is not None and now is not None and now.state == "stopped" and now.since == asked:
+            if now is not None and now.state == "stopped" and now.since in asked[key].values():
                 found.append(key)
+            else:
+                dropped += asked[key]
+        # 今の止まりと合わず再開しなかったリクエストの受領の記録は消す（`resume` が受け取られたと報告しない）
+        _remove_records_in(self.units_root, self.launch, dropped)
         return found
+
+    def _read_requests(self, wd: worker_paths.WorkDir, by_key: Mapping[str, str]) -> dict[str, dict[str, Optional[float]]]:
+        """開いた起動の保存先 `wd` の、`by_key` の単位へのリクエストを読み、受領の記録へ付け替える（単位のキー → 受領の記録の
+        名前 → 頼まれた止まりの時刻。読めなければ None）。"""
+        asked: dict[str, dict[str, Optional[float]]] = {}
+        for name in _names_in(wd):
+            m = REQUEST_RE.match(name)
+            if m is None or m["kind"] != REQUEST_SUFFIX or m["key"] not in by_key:
+                continue
+            stop = _requested_stop(wd, name, self.launch)
+            if _mark_taken(wd, name):
+                asked.setdefault(by_key[m["key"]], {})[_taken_name(name)] = stop
+        return asked
 
     def open(self) -> None:
         """受け付けを始める。前の起動の、再開を読まなくなった目印と、リクエストの保存先（強制終了で残ったものと、利用上限などで
         読まずに引き継いだもの）を消し、この起動の ID を書く。引き継いだリクエストは、この起動が止まった単位をすべて止まった
         ステップから始めることで果たす。"""
         _remove_records(self.units_root, (HALT_FILE,))
-        _remove_launch_dirs(self.units_root, _entries(self.units_root / RESUME_DIR))
+        _remove_launch_dirs(self.units_root)
         self.reopen()
 
     def reopen(self) -> None:
@@ -481,7 +567,7 @@ class Requests:
             _remove_records(self.units_root, (LAUNCH_FILE,))
 
     def close(self) -> None:
-        """受け付けを終える。ID を消し、この起動のリクエストの保存先を消す。単位を始め直さなくなった後（`halt`）は、受けたまま
+        """受け付けを終える。ID を消し、この起動のリクエストの保存先を、受領の記録ごと消す。単位を始め直さなくなった後（`halt`）は、受けたまま
         読まなかったリクエストを残し、次の起動へ引き継ぐ（次の起動の `open` が消す）。"""
         self.suspend()
         if not self.halted:
@@ -505,12 +591,25 @@ class Requests:
             path.write_text(f"{wall()!r}\n", encoding="utf-8")
 
 
-def _requested_stop(path: Path, launch: str) -> Optional[float]:
-    """再開のリクエストが指す止まりの時刻。読めないか、起動 `launch` へのリクエストでなければ None（再開しない）。"""
+def _mark_taken(wd: worker_paths.WorkDir, name: str) -> bool:
+    """リクエスト `name` を受領の記録の名前へ付け替える（`rename` はリンクをたどらない）。付け替えたら真（無くなっていれば偽）。"""
     try:
-        got = json.loads(path.read_text(encoding="utf-8"))
+        if worker_paths.entry_state(wd, name) is None:
+            return False
+        os.rename(name, _taken_name(name), src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
+    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: リンク・通常のファイルでない・消えた名前は受け取らない
+        return False
+    return True
+
+
+def _requested_stop(wd: worker_paths.WorkDir, name: str, launch: str) -> Optional[float]:
+    """開いた起動の保存先 `wd` のリクエスト `name` が指す止まりの時刻（リンクをたどらずに読む）。読めないか、起動 `launch` への
+    リクエストでなければ None（再開しない）。"""
+    try:
+        text = worker_paths.read_file(wd, name)
+        got = json.loads(text) if text is not None else None
         held, asked_launch = got.get("stopped_at"), got.get("launch")
-    except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 消えかけ・書きかけのリクエストは再開に使わない
+    except (OSError, ValueError, AttributeError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 消えかけ・書きかけのリクエストは再開に使わない
         return None
     if asked_launch != launch:
         return None
@@ -518,12 +617,13 @@ def _requested_stop(path: Path, launch: str) -> Optional[float]:
 
 
 def published_launch(units_root: Path) -> Optional[str]:
-    """単位の根 `units_root` の、単位を流す処理の起動の ID（`Requests.open`。受け付けを終えると消える）。受け付けていなければ None。"""
+    """単位の根 `units_root` の、単位を流す処理の起動の ID（`Requests.open`。受け付けを終えると消える）。受け付けていないか、
+    起動の ID の形（`LAUNCH_RE`）でなければ None（形の違う値をリクエストのパスに使わない）。"""
     try:
         got = (units_root / LAUNCH_FILE).read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: 単位を流す処理がまだ起動していない
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 単位を流す処理がまだ起動していない
         return None
-    return got if got != "" else None
+    return got if LAUNCH_RE.match(got) else None
 
 
 class Target(NamedTuple):
@@ -572,10 +672,15 @@ def request_resume(target: Target, branch: str, stopped_at: float, after: Option
     request = json.dumps({"at": wall(), "stopped_at": stopped_at, "launch": launch, "branch": branch}) + "\n"
     path = resume_request(target.root, launch, branch)
     units_flow.write_round_record(path.parent, path.name, request)
-    if not target.same() or published_launch(target.root) != launch:
-        # 書く間に工程が打ち直されたか、受け付けを終えた。書いたリクエストは誰も受けないので消して受けない（後の起動のリクエストは消さない）
-        _remove_records(path.parent, (path.name,))
-        detail = f"再開を渡す間に、ステートマシン {mid} の工程が入れ替わったか、再開の受け付けを終えた。wait で今の単位の止まりを読み直す"
-        return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
     summary = f"単位 {branch} の再開を工程へ渡した。工程は空いた並列のスロットで、止まったステップ {now.now.step} から続ける"
+    if not target.same() or published_launch(target.root) != launch:
+        # 書く間に工程が打ち直されたか、受け付けを閉じた。この呼び出しが書いたリクエストだけを取り消す（ほかの呼び出しのリクエストは
+        # 消さない）。取り消す前に受領の記録へ付け替わっていれば、受け付けを閉じた後の最後の読み取りが受け取り、単位を始め直している
+        if not _retract(target.root, launch, path.name):
+            summary = f"単位 {branch} の再開のリクエストを、受け付けを終える工程が受け取った。wait で単位の今を確かめる"
+        else:
+            detail = (
+                f"再開を渡す間に、ステートマシン {mid} の工程が入れ替わったか、再開の受け付けを終えた。wait で今の単位の止まりを読み直す"
+            )
+            return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
     return result.result(TOOL, result.OK, summary, items=[now.item(wall())], metrics={"machine_id": mid}, next=wait_command(mid, after))

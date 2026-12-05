@@ -379,11 +379,15 @@ class MergeRoute:
     # 決めたマージ先（`merge_onto`。マージ先が違えば送らない）と、呼び手が読んだ PR（あれば最初の読み直しをやめる）
     base: Optional[str] = None
     held: Optional["Pull"] = None
+    # 結果の分からない書き込みを送り直す前に、今の設定と承認を照らす（`Onto.recheck`）
+    recheck: Optional[Callable[[], Optional["MergeOutcome"]]] = None
 
 
 class Onto(NamedTuple):
     """`GitHub.merge_onto` の送り方。マージ先 `base` へ、HEAD `expect_head` のまま方式 `method` で入れる。`jump` はキューの
-    先頭へ、`queue_only` はキューへの追加だけを送る。`pull` は呼び手が読んだ PR（あれば最初の読み直しをやめる）。"""
+    先頭へ、`queue_only` はキューへの追加だけを送る。`pull` は呼び手が読んだ PR（あれば最初の読み直しをやめる。送る直前の照らし
+    合わせが、書き込みの順番を取った後に読み直す）。`recheck` は、結果の分からない書き込みを送り直す前に今の設定と承認を照らし、
+    送らずに返す結果を返す（`github_queue.send_guarded`）。"""
 
     base: str
     expect_head: str
@@ -391,6 +395,7 @@ class Onto(NamedTuple):
     jump: bool = False
     queue_only: bool = False
     pull: Optional["Pull"] = None
+    recheck: Optional[Callable[[], Optional["MergeOutcome"]]] = None
 
 
 def refused_by_graphql(exc: Failure) -> bool:

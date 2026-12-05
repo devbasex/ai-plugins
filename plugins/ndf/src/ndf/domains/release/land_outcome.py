@@ -1,16 +1,18 @@
 """`land`（`ndf release-steps merge`）のマージの送り方（`How`）と結果（`Landed`）、戻す PR の GitHub の失敗の分け方（`sync_stop`）、
-チェックの見張りの止まり（`stalled`）とキューの待ちの結果（`queue_landed`・`dequeue_note`）。
+チェックの見張りの止まり（`stalled`）とキューの待ちの結果（`queue_landed`・`dequeue_note`）、キューの待ちで止めた項目の外し方（`leave_queue`）。
 
 `land` が 1000 行の上限を超えないよう分けた。`land` はここの `How`・`Landed`・`REAPPROVE` を同じ名前で出し直す。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 from ndf.adapters import ci, github_merge, github_queue
-from ndf.adapters.github import GitHubError, Pull
+from ndf.adapters.github import GitHub, GitHubError, MergeOutcome, Pull
 from ndf.adapters.github_merge import Dequeued
+from ndf.core import merge_approval
 
 
 # 承認が失効したときに利用者へ求めること
@@ -86,21 +88,26 @@ KEPT_BY_CURRENT = (
 )
 
 
-def dequeue_note(number: int, got: Dequeued | None, entry_at: str | None = None, recorded: bool = False) -> str:
-    """キューから外した結果 `got`（`GitHub.dequeue`）を報告の文にする。外そうとした項目の追加時刻 `entry_at` と、実際に外れた
-    項目の追加時刻が違えば、別の項目を外したと書く（`recorded` なら、外した記録を PR のコメントに書けた）。入れた項目の追加時刻が分からず外さなかった
-    （`got` が None）ときと、外せなかったときは、キューに残っている見込みと確かめ方を書く（外せたと報告しない）。"""
+def dequeue_note(number: int, got: Dequeued | None, entry_at: str | None = None, written: bool = False) -> str:
+    """キューから外した結果 `got`（`GitHub.dequeue`）を報告の文にする。`entry_at` は外そうとした項目の追加時刻、`written` は外した
+    結果の記録を PR のコメントに書けたか（`merge_approval.Recorded.result_recorded`）。実際に外れた項目の追加時刻が `entry_at` と
+    違えば別の項目を外したと書き、応答に追加時刻が無ければ外れた項目を特定できなかったと書く。入れた項目の追加時刻が分からず
+    外さなかった（`got` が None）ときと、外せなかったときは、キューに残っている見込みと確かめ方を書く（外せたと報告しない）。"""
     if got is None:
         return f"入れた項目を特定できない（追加時刻が分からない）ので、マージキューから外していない。キューに残っている見込みがある。{CHECK_QUEUE}"
     if got.result == github_merge.REMOVED:
-        if entry_at is not None and got.entry_at != entry_at:
-            removed = got.entry_at if got.entry_at is not None else "不明"
+        if entry_at is None or got.entry_at == entry_at:
+            return "マージキューから外した"
+        record = f"外した結果を PR #{number} のコメントに残した。" if written else "外した結果の記録は PR に書けなかった。"
+        if got.entry_at is None:
             return (
-                f"マージキューから外す間に項目が入れ替わり、外そうとした項目（追加時刻 {entry_at}）でなく、追加時刻 {removed} の項目が外れた。"
-                + (f"外した記録を PR #{number} のコメントに残した。" if recorded else "外した記録は書けなかった。")
-                + "その項目を入れた実行を打ち直してキューへ入れ直す"
+                f"マージキューから外したが、応答に外れた項目の追加時刻が無く、外そうとした項目（追加時刻 {entry_at}）が外れたかを特定できない。"
+                f"{record}別の実行が入れた項目だった場合は、その実行を打ち直してキューへ入れ直す"
             )
-        return "マージキューから外した"
+        return (
+            f"マージキューから外す間に項目が入れ替わり、外そうとした項目（追加時刻 {entry_at}）でなく、追加時刻 {got.entry_at} の項目が外れた。"
+            f"{record}その項目を入れた実行を打ち直してキューへ入れ直す"
+        )
     if got.result == github_merge.NOT_QUEUED:
         return "マージキューには既に無い"
     if got.result == github_merge.DEQUEUE_MERGED:
@@ -108,6 +115,39 @@ def dequeue_note(number: int, got: Dequeued | None, entry_at: str | None = None,
     if got.result in (github_merge.ENTRY_CHANGED, github_merge.SUPERSEDED):
         return "キューの項目は、この実行が入れたものでない（入れ直されたか、マージ先が戻った）ので外していない"
     return f"マージキューから外せなかった（{got.cause}）。キューに残り、そのままマージされる見込みがある。{CHECK_QUEUE}"
+
+
+# キューから外す記録の「根拠の回答」に、承認の ID を持たない判定（証跡・レビューの承認）で書く値（記録の読み手が承認と結び付けない）
+NO_BASIS = 0
+
+
+class Leave(NamedTuple):
+    """キューの待ちで止めた PR の項目の外し方（`leave_queue`）。`moved` はマージ先が動いて止めたか、`approval` はこの実行の承認の
+    ID（無ければ None）、`holds` は今の承認が同じ HEAD とマージ先を承認しているかを返す（この実行の前からあった項目だけ問う）。"""
+
+    moved: bool
+    approval: int | None
+    holds: Callable[[], bool]
+
+
+def leave_queue(hub: GitHub, pull: Pull, refused: Landed, queued: MergeOutcome, how: Leave) -> Landed:
+    """キューの待ちで止めた PR `pull` の項目を外し、外した結果を `refused` の文に足す（`dequeue_note`）。
+
+    外すのは追加時刻 `queued.entry_at` の項目が今もキューにあるときだけで、マージ先が動いた（`how.moved`）ときは決めたマージ先へ
+    戻っていれば外さない。この実行の前からキューにあった項目か、投入元の分からない項目（`queued.queued_before`）は、承認の失効で
+    止めても、今の承認が同じ HEAD を承認していれば外さない（新しい承認で動く実行の項目を、古い承認で外さない）。外す意図と結果は
+    PR のコメントに記録し、外す間に項目が入れ替わったときも、実際に外れた項目を記録から入れ直せるようにする
+    （`merge_approval.dequeue_recorded`）。"""
+    number, entry_at = pull.number, queued.entry_at
+    if entry_at is None:
+        return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, None)}")
+    if queued.queued_before and not how.moved and how.holds():
+        return refused._replace(detail=f"{refused.detail}。{KEPT_BY_CURRENT}")
+    keep = lambda base, _h: how.moved and base == pull.base_ref  # noqa: E731
+    why = "release-steps merge のキューの待ちで止めた"
+    basis = how.approval if how.approval is not None else NO_BASIS
+    got = merge_approval.dequeue_recorded(hub, number, basis, why, entry_at, keep)
+    return refused._replace(detail=f"{refused.detail}。{dequeue_note(number, got.dequeued, entry_at, got.result_recorded)}")
 
 
 def stalled(pull: Pull, stall: ci.NoChecks, sync_base: str | None, production: str) -> str | Landed:

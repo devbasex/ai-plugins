@@ -239,6 +239,16 @@ class GitHub:
             resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
 
+    def unwaiting(self) -> GitHub:
+        """同じ接続で、書き込みの順番も上限の解除も待たない GitHub（順番がすぐに空かなければ `GitHubError`）。後に続く操作を
+        遅らせてはならない補助の書き込み（キューから外す前の意図の記録）に使う。順番の記録（`gate`）が無ければ自身を返す。"""
+        if self.gate is None:
+            return self
+        config = dataclasses.replace(
+            self.api.config, throttler=self.gate.within(github_limits.no_wait), auto_retry=RetryWithin(github_limits.no_wait, self.gate)
+        )
+        return dataclasses.replace(self, api=type(self.api)(self.api.auth, config=config), gate=self.gate)
+
     def sending_once(self, before_send: Callable[[], None]) -> GitHub:
         """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
         return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
@@ -849,10 +859,12 @@ class GitHub:
 
         def send(n: int, held: Pull, chosen: str) -> str:
             merged = github_queue.merged_onto(self, n, base, head)
-            return github_queue.send_guarded(self, n, base, head, lambda hub: hub._send_rest_merge(n, held, chosen), merged)
+            sent = github_queue.rechecked(lambda hub: hub._send_rest_merge(n, held, chosen), onto.recheck)
+            return github_queue.send_guarded(self, n, base, head, sent, merged)
 
-        held = None if onto.queue_only else onto.pull
-        route = github_merge.MergeRoute(send, refused, "", True, onto.jump, onto.queue_only, base, held)
+        # 呼び手が読んだ PR で先の確認をする（キューへの追加も、送る直前の照らし合わせが順番を取った後に PR を読み直すので、
+        # ここで読み直さない）
+        route = github_merge.MergeRoute(send, refused, "", True, onto.jump, onto.queue_only, base, onto.pull, onto.recheck)
         try:
             return self._merge_with(number, head, onto.method, route)
         except github_merge.NotSent as stopped:
@@ -900,6 +912,7 @@ class GitHub:
         `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
         # PR を照らすだけで終わる経路（マージ済み・HEAD かマージ先の食い違い）では方式を読まない
         expect_base = route.base
+        dest = github_queue.Destination(expect_base, route.recheck) if expect_base is not None else None
         pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
         early = github_merge.preflight(pull, number, expect_head, expect_base)
         if early is not None:
@@ -914,7 +927,8 @@ class GitHub:
             if stop is not None:
                 return stop
         if route.queue_only:
-            return github_queue.enqueue_only(self, pull, chosen if route.require_method else None, route.jump, expect, expect_base)
+            required = chosen if route.require_method else None
+            return github_queue.enqueue_only(self, pull, required, route.jump, expect, dest)
         try:
             landed = route.send(number, pull, chosen)
         except GitHubError as exc:
@@ -922,9 +936,7 @@ class GitHub:
                 raise
             required = chosen if route.require_method else None
             queued = (
-                self._enqueue(pull, required, route.jump, expect, expect_base)
-                if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS
-                else None
+                self._enqueue(pull, required, route.jump, expect, dest) if exc.status == github_merge.MERGE_QUEUE_REFUSED_STATUS else None
             )
             if queued is not None:
                 return queued
@@ -940,10 +952,10 @@ class GitHub:
         method: Optional[str],
         jump: bool = False,
         expect: Optional[MergeExpect] = None,
-        expect_base: Optional[str] = None,
+        onto: Optional[github_queue.Destination] = None,
     ) -> Optional[MergeOutcome]:
         """直接のマージを 405 で断られたときだけ読む、キューへの追加（`github_queue.enqueue`。キューの無い基底は None）。"""
-        return github_queue.enqueue(self, pull, method, jump, expect, expect_base)
+        return github_queue.enqueue(self, pull, method, jump, expect, onto)
 
     def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> dict[str, Any]:
         """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。"""

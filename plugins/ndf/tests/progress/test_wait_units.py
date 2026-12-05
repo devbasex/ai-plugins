@@ -280,6 +280,8 @@ def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monk
     assert got["status"] == "ok" and got["next"] == _wait_after(tid, 5)
     # リクエストは単位の保存先に置き、動いている工程の単位を流す処理が、自分の起動と今の止まりに照らして消費する
     assert requests.take(["k"]) == ["k"]
+    # 受けたリクエストは受領の記録として残り、受け付けを終えると消える
+    requests.close()
     assert _no_requests(st, tid)
     result.emit(got)
 
@@ -439,6 +441,86 @@ def test_a_request_written_before_suspending_is_still_taken(repo, st, capsys, mo
     assert requests.take(["k"]) == ["k"]
     requests.reopen()
     assert units_wait.published_launch(_root(st, tid)) == requests.launch
+
+
+def test_cleaning_the_requests_does_not_follow_links_nor_remove_unknown_names(repo, st, capsys, monkeypatch, tmp_path):
+    # 保存先のリンクはたどらず、起動の ID とリクエストの形でない名前（利用者が置いたファイル）は消さない
+    tid = _new(capsys)
+    root = _root(st, tid)
+    outside = tmp_path / "outside"
+    (outside / ("a" * 32)).mkdir(parents=True)
+    kept = outside / ("a" * 32) / f"{'0' * 16}.{'1' * 32}.json"
+    kept.write_text("{}", encoding="utf-8")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / units_wait.RESUME_DIR).symlink_to(outside)
+    units_wait.Requests(root, {}).open()
+    assert kept.is_file()
+    (root / units_wait.RESUME_DIR).unlink()
+    stale = root / units_wait.RESUME_DIR / ("b" * 32)
+    stale.mkdir(parents=True)
+    backup, request = stale / "backup.txt", stale / f"{'0' * 16}.{'2' * 32}.json"
+    backup.write_text("x", encoding="utf-8")
+    request.write_text("{}", encoding="utf-8")
+    other = root / units_wait.RESUME_DIR / "notes"
+    other.mkdir()
+    (other / f"{'0' * 16}.{'3' * 32}.json").write_text("{}", encoding="utf-8")
+    units_wait.Requests(root, {}).open()
+    assert backup.is_file() and not request.exists() and (other / f"{'0' * 16}.{'3' * 32}.json").is_file()
+
+
+def test_a_launch_id_of_another_shape_is_not_used_as_a_path(repo, st, capsys, monkeypatch):
+    # 起動の ID の記録が ID の形でなければ、受け付けていないとみなし、パスの要素に使わない
+    tid = _new(capsys)
+    root = _root(st, tid)
+    root.mkdir(parents=True, exist_ok=True)
+    for bad in ("../../outside", "/tmp/x", "A" * 32, ""):
+        (root / units_wait.LAUNCH_FILE).write_text(bad + "\n", encoding="utf-8")
+        assert units_wait.published_launch(root) is None
+
+
+def test_a_refused_resume_keeps_the_request_of_another_call(repo, st, capsys, monkeypatch):
+    # 同じ単位へ重ねて打った resume の一方が断っても、先に受けた resume のリクエストは消さず、最後の読み取りが受ける
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    requests.open()
+    with store.run_lock(st, tid):
+        first = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    real = units_wait.units_flow.write_round_record
+
+    def suspending(round_dir, name, text):
+        real(round_dir, name, text)
+        requests.suspend()  # 後の resume が書いた直後に受け付けを閉じる
+
+    monkeypatch.setattr(units_wait.units_flow, "write_round_record", suspending)
+    with store.run_lock(st, tid):
+        second = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    assert first["status"] == "ok" and second["cause"]["kind"] == "precondition"
+    assert requests.take(["k"]) == ["k"]
+
+
+def test_a_request_taken_while_the_launch_id_is_gone_is_reported_as_taken(repo, st, capsys, monkeypatch):
+    # 受け付けを閉じた後の最後の読み取りが受けたリクエストは、起動の ID が消えていても受けたと返す
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    requests.open()
+    real = units_wait.units_flow.write_round_record
+    taken: list[list[str]] = []
+
+    def last_call(round_dir, name, text):
+        real(round_dir, name, text)
+        requests.suspend()
+        taken.append(requests.take(["k"]))  # 最後の読み取りが、ID を書き直す前に受ける
+
+    monkeypatch.setattr(units_wait.units_flow, "write_round_record", last_call)
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    assert taken == [["k"]] and got["status"] == "ok"
 
 
 def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, capsys, monkeypatch):
