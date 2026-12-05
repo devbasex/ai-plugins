@@ -262,7 +262,9 @@ def test_uv_failure_stops_without_sweeping_and_closes_pending(devbase, box, caps
     relay = put(box / "claude" / "ndf" / "relay.py", facts.row("entry-legacy", "relay-py")["shipped"][-1].replace("{code}", "2"), 0o755)
     assert entry_cli.main(["install"]) != 0
     out = last_result(capsys)["out"]
-    assert out["cause"]["kind"] == "deps_missing" and "失敗の模擬" in out["summary"]
+    # uv の診断（失敗の模擬）は転記せず、終了コードと手で打ち直すコマンドを出す（資格情報を写さない）
+    assert out["cause"]["kind"] == "deps_missing" and "失敗の模擬" not in out["summary"]
+    assert "終了コード 1" in out["summary"] and "uv tool install --force --managed-python" in out["summary"]
     assert relay.exists() and not (rc / "ndf.sh").exists()
     assert "pending" not in json.loads((rc / ".ndf" / "python.json").read_text())
 

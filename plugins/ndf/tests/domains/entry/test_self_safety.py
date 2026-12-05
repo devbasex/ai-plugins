@@ -32,7 +32,8 @@ def test_self_is_dispatched_before_the_state_dir_is_prepared(monkeypatch):
 )
 def test_uv_error_does_not_copy_uv_diagnostics(stderr):
     # r1-2・r6-2: uv の診断は形が決まらず伏せきれないので転記しない。終了コードと NDF が組む固定の文だけを返す
-    got = entry_cli._uv_error(subprocess.CompletedProcess(["/usr/bin/uv", "tool", "install", "--force", "/p/cli"], 2, "", stderr))
+    args = ["tool", "install", "--force", "/p/cli"]
+    got = entry_cli._uv_error(subprocess.CompletedProcess(["/usr/bin/uv", *args], 2, "", stderr), args)
     assert "pa55w0rd-xyz" not in got and "alice" not in got and "tok-abc123" not in got
     assert got == "uv が終了コード 2 で終わった。詳しい理由は同じ環境で uv tool install --force /p/cli を打って確かめる"
 
