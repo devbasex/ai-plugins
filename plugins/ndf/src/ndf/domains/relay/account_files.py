@@ -13,6 +13,7 @@ import enum
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import time
@@ -277,24 +278,43 @@ def apply_pending(generation: str, local: Fixed) -> str:
             os.close(d)
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _filled(v: Any) -> bool:
+    return isinstance(v, str) and v != ""
+
+
+def _checkable(pending: Any) -> bool:
+    """保留の中身で照合と書き戻しができるか。世代が空でない文字列、`base` が SHA-256 の 16 進 64 文字、
+    新しいトークンのアクセストークンとリフレッシュトークンがどちらも空でない文字列のときだけ真。"""
+    if not isinstance(pending, dict):
+        return False
+    oauth = pending.get("claudeAiOauth")
+    base = pending.get("base")
+    return (
+        _filled(pending.get("generation"))
+        and isinstance(base, str)
+        and _SHA256_HEX.fullmatch(base) is not None
+        and isinstance(oauth, dict)
+        and _filled(oauth.get("accessToken"))
+        and _filled(oauth.get("refreshToken"))
+    )
+
+
 def _apply(d: int, generation: str, local: Fixed) -> str:
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
-    if not (
-        isinstance(pending, dict)
-        and isinstance(pending.get("generation"), str)
-        and isinstance(pending.get("base"), str)
-        and isinstance(pending.get("claudeAiOauth"), dict)
-    ):
-        return "kept"  # 読めない・照合の値が欠けた保留は照合できないので消さない（不一致と確かめたときだけ消す。C4）
+    if not _checkable(pending):
+        return "kept"  # 読めない・照合の値か新しいトークンが欠けた保留は照合できないので消さない（不一致と確かめたときだけ消す。C4）
     auth = read_auth(local)
-    if isinstance(auth, str):
-        return "kept"
+    if isinstance(auth, str) or not isinstance(auth[0].get("claudeAiOauth"), dict):
+        return "kept"  # 認証ファイルのトークンの組を読めなければ照合できない
     body, st = auth
-    oauth = pending.get("claudeAiOauth")
-    if pending.get("generation") == generation and pending.get("base") == _pair_of(body) and isinstance(oauth, dict):
+    oauth = pending["claudeAiOauth"]
+    if pending["generation"] == generation and pending["base"] == _pair_of(body):
         if not replace_auth(local, st, oauth, body):
             return "kept"
         out = "written"
