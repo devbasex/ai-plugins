@@ -14,14 +14,14 @@
 ## タスク分解
 
 ### Task 1: ランチャーのパッケージを作り、導入の記録から探して呼ぶ
-- **対象ファイル:** `plugins/ndf/cli/pyproject.toml`、`plugins/ndf/cli/src/ndf_cli/__init__.py`、`plugins/ndf/tests/domains/entry/test_launcher.py`
+- **対象ファイル:** `plugins/ndf/cli/pyproject.toml`、`plugins/ndf/cli/src/ndf_cli/__init__.py`、`plugins/ndf/cli/src/ndf_cli/launch.py`、`plugins/ndf/cli/src/ndf_cli/claude.py`、`plugins/ndf/cli/src/ndf_cli/codex.py`、`plugins/ndf/cli/src/ndf_cli/codex_trust.py`、`plugins/ndf/cli/src/ndf_cli/sources.py`、`plugins/ndf/cli/src/ndf_cli/places.py`、`plugins/ndf/cli/src/ndf_cli/report.py`、`plugins/ndf/cli/src/ndf_cli/digest.py`、`plugins/ndf/tests/domains/entry/conftest.py`、`plugins/ndf/tests/domains/entry/test_launcher.py`、`plugins/ndf/tests/domains/entry/test_launcher_codex.py`
 - **変更内容:** 詳細設計の「ランチャー」。`candidates`・`project_of`・`enabled_claude`・`enabled_codex`（項目が無ければ無効。Claude Code の管理の追加のディレクトリ、Codex の作業ディレクトリに近い設定と `project_root_markers`、管理・システムの設定）・`pick`・`version_key`・`digest`・`main`（`ndf` が PATH に無いセッションで初めて入れるときに、手順書の Skill を読み込んだプラグインのディレクトリから Python で直に打てるようにする）。`os.execve` を差し替えて、渡すパス・引数・`NDF_LAUNCHER_DIGEST` を確かめるテストと、共有の設定ディレクトリと 2 つのプラグインルートで再現手順を `pick` に流すテスト。pytest から実際の `uv tool install`・導入した CLI・対話シェルは起動しない（実機での確かめはリリース後テスト）
 - **満たす受け入れ条件:** 1・2・3・8・9
 - **進め方:** 機能追加なので、最初に今の振る舞い（`relay.root` が他のコンテナのパスを指すと止まる）を再現するテストを置き、ランチャーで通す → 最小実装 → 整理
 
 ### Task 2: ndf --version とランチャーの食い違いの確かめ
 - **対象ファイル:** `plugins/ndf/src/ndf/cli.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/src/ndf/domains/entry/__init__.py`、`plugins/ndf/src/ndf/domains/entry/cli.py`（`launcher_hint`）、`plugins/ndf/tests/domains/entry/test_self_install.py`
-- **変更内容:** `ndf --version`、`launcher_hint`（ランチャーのファイルの SHA-256 の比べ）と、`_run` が `NDF_LAUNCHER_DIGEST` を読んだ直後に自分の環境から外すこと、`bin/ndf` の `NDF_UV_BIN`。`self` の登録と振り分けはこのタスクでは足さない（振り分け先の `entry.cli.main` と同じ Task 4 で足す。先に公開すると、呼び出せる処理の無い `ndf self` ができるため）
+- **変更内容:** `ndf --version`、`launcher_hint`（同じプラグインの `cli/src/ndf_cli/digest.py` をパスで読み込み、その `package_digest` で求めたパッケージ全体のダイジェストと `NDF_LAUNCHER_DIGEST` を比べる。1 つのファイルの SHA-256 では比べない。ランチャーはパッケージ全体のダイジェストを渡すので、1 つのファイルの値と比べると、正しいランチャーを入れた利用者にも起動のたびに入れ直しを案内してしまう）と、`_run` が `NDF_LAUNCHER_DIGEST` を読んだ直後に自分の環境から外すこと、`bin/ndf` の `NDF_UV_BIN`。`self` の登録と振り分けはこのタスクでは足さない（振り分け先の `entry.cli.main` と同じ Task 4 で足す。先に公開すると、呼び出せる処理の無い `ndf self` ができるため）
 - **満たす受け入れ条件:** 2・3
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
