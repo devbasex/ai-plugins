@@ -21,9 +21,10 @@
         "plugins/ndf/skills/development-workflow/references/relay.md",
         "plugins/ndf/tests/domains/relay/test_relay_wrapper.py",
         "plugins/ndf/tests/domains/relay/test_relay_wrapper_launch.py",
-        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._resume_hint"
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._resume_hint",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._on_spin"
       ],
-      "lines": 200,
+      "lines": 220,
       "criteria": [
         "5250:1",
         "5250:2",
