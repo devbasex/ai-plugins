@@ -77,7 +77,7 @@ UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{r
 UNKNOWN_VERSION = "不明なバージョン"
 # 設計 #5214 の決定 6: 起動し直しは `ndf relay run`。`claude` 関数を置いていない環境（fish・--no-claude-function）でもラッパーから続ける。
 # 引数なしで打つと利用者が付けた権限の制限（--disallowedTools など）や設定の保存先（CLAUDE_CONFIG_DIR）が外れるので、
-# それらを保って起動し直すよう案内する。引き継ぐ引数と外す引数の詳細は relay.md の「プラグインの更新とラッパーのバージョン」が正本
+# それらを保って起動し直すよう案内する。引き継ぐ引数と外す引数の詳細は relay.md の「プラグインの更新とラッパーのバージョン」が SSOT
 MAJOR_CHANGED_LINE = (
     "ndf-relay: メジャーバージョンが {own} から {launched} に変わった。次のセグメントを起動しない。"
     "元の作業ディレクトリと CLAUDE_CONFIG_DIR のまま、権限と設定の引数（--disallowedTools・--settings など）を付けて"
