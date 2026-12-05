@@ -74,6 +74,8 @@ AGAIN_KEY = "again"
 # `restart --resume <ID> --redo-next` が続けた会話へ送る決まった指示。会話が ndf-next のブロックをもう一度出すと、新しいバージョンの
 # ラッパーが通常のカットポイントとして新しい会話へ移す（カットポイントでメジャーバージョンの違いで止まったときの続け方。r8-1）
 REDO_NEXT_PROMPT = "NDF のバージョンが上がったため、ラッパーを起動し直した。直前の応答で出した ndf-next のブロックを、中身を変えずにもう一度出して応答を終える"
+# `restart-again` の対象が終わる途中のときの断りの項目（`refusal`）。頼んだ側（`submit`）が錠の空きを待って同じ要求を送り直す
+EXITING = "exiting"
 # 旧版のハブが断ったら送り直す種別
 RESENT_KINDS = (REPLACE, HELD_SPAWN, RESTART_AGAIN)
 UNKNOWN_KIND = "知らないリクエスト"
@@ -141,7 +143,22 @@ def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     """リクエストを書き、結果が出るまで待つ（排他が空けば自分で処理する）。
 
     リクエストには頼んだ側の導入（`plugin_root`・`version`）を載せる。別のプロセスがリレーハブでも、その導入で処理させる（#3909）。
+    `restart-again` の対象が終わる途中（`EXITING`）と返れば、リレーハブの排他の外で対象の錠が空くまで待ち、同じ要求を 1 回だけ
+    送り直す（ほかの名前への要求を待たせず、利用者にも打ち直させない。r8-8・r9-5）。
     """
+    got = _submit_once(ctx, request)
+    exiting = [i for i in got.items if i.get("refusal") == EXITING]
+    if not exiting:
+        return got
+    lock = registry.wrapper_dir(ctx.state_dir, str(exiting[0]["name"])) / registry.LOCK_FILE
+    wait = _exit_wait(ctx)
+    if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+        return Outcome(False, f"{got.summary}。{wait.seconds:g} 秒待っても終わらない。終わってから同じコマンドを打ち直す", "wait_timeout")
+    return _submit_once(ctx, request)
+
+
+def _submit_once(ctx: Context, request: Mapping[str, Any]) -> Outcome:
+    """リクエストを 1 回書き、結果が出るまで待つ。"""
     base = hub_dir(ctx.state_dir)
     payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version}
     if _carries_cap(request):
@@ -491,7 +508,8 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     if isinstance(env, Outcome):
         return env
     pending = ctx.pending()
-    unstopped = _await_exit(ctx, name, target)
+    # 復旧（`restart-again`）は止まった対象だけを起動する。動いている対象は `_again_seen` が断るので、ここで止めない（r9-4）
+    unstopped = _await_exit(ctx, name, target and not again)
     if unstopped is not None:
         return unstopped
     entry = {**_current(entry, AGAIN_KEY), "version": ctx.version}
@@ -510,7 +528,8 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
        起動せずに最初の結果を返す（会話が違えば断る）
     2. `after` が今の状態の pid と違えば、古い停止の案内なので、今の対象を示して断る。止めることは案内しない
        （止めても同じ要求は通らず、動いている作業を打ち切るだけになる。r7-2）
-    3. `after` の pid のラッパーが終わる途中なら、終わるまで待ってから進める（利用者に打ち直させない。上限は `stop` と同じ。r8-8）
+    3. `after` の pid のラッパーが終わる途中なら、断りの項目 `EXITING` を付けて返す。頼んだ側が錠の空きを待って送り直す（r8-8・r9-5）。
+       `--redo-next` は、`resume` が止まった起動の会話と同じかも確かめる（r9-3）
     4. `after` なしで対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）
     状態ファイルの pid は `after` があるときだけ読む（r8-15）。
     """
@@ -533,7 +552,10 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
                 f"今の {name} の状態は ndf relay ls で確かめる",
                 "refused",
             )
-        return _ended_or_waited(ctx, name, after) if alive else None
+        if alive:
+            # 止まる途中。リレーハブの排他の中では待たず、頼んだ側が錠の空きを待って送り直す（`submit`。r9-5）。止めはしない（r9-4）
+            return Outcome(False, f"{name}（pid {after}）は終わる途中", "refused", [{"refusal": EXITING, "name": name}])
+        return _session_mismatch(ctx, name, req)
     if alive:
         return Outcome(
             False,
@@ -544,13 +566,19 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
     return None
 
 
-def _ended_or_waited(ctx: Context, name: str, after: int) -> Optional[Outcome]:
-    """止まる途中のラッパー（pid `after`）の錠が空くまで待つ（`stop` と同じ上限）。空けば None、待ちきれなければ断る。"""
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    wait = _exit_wait(ctx)
-    if _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+def _session_mismatch(ctx: Context, name: str, req: Mapping[str, Any]) -> Optional[Outcome]:
+    """`--redo-next` の会話 ID が、止まった起動の状態の会話と同じかを確かめる。違えば断る（別の会話にブロックを出し直させない。r9-3）。"""
+    if not req.get("redo_next"):
         return None
-    return Outcome(False, f"{name}（pid {after}）が {wait.seconds:g} 秒で終わらない。終わってから同じコマンドを打ち直す", "wait_timeout")
+    state = registry.read_state(registry.wrapper_dir(ctx.state_dir, name))
+    session = None if state is None else state.get("session_id")
+    if session == req.get("resume"):
+        return None
+    return Outcome(
+        False,
+        f"--resume の会話 {req.get('resume')} は、止まった {name} の会話（{session}）ではない。停止の 1 行の会話 ID を渡す",
+        "refused",
+    )
 
 
 def _again_record(ctx: Context, name: str, entry: dict[str, Any], req: Mapping[str, Any], got: Outcome) -> Outcome:

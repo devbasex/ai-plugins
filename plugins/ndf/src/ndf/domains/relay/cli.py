@@ -30,6 +30,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import termios
 import time
@@ -304,9 +305,13 @@ def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     return {**req, "redo_next": True} if args.redo_next else req
 
 
+# `restart --resume` の会話 ID が満たす形（空白以外の文字を含む）。引数の確かめと規約の生成が同じ値を読む（r9-9）
+SESSION_ID_PATTERN = r"\S"
+
+
 def _session_id(value: str) -> str:
     """`restart --resume` の会話 ID。空なら argparse の誤りにする（新しい会話は `--fresh` で明示する。r5-8）。"""
-    if not value.strip():
+    if not re.search(SESSION_ID_PATTERN, value):
         raise argparse.ArgumentTypeError("会話 ID が空。新しい会話を始めるなら --fresh を付ける")
     return value
 
@@ -546,9 +551,10 @@ def _parser() -> argparse.ArgumentParser:
     p["ls"].add_argument("--activity", action="store_true", help="動いている行に conductor の活動（turn_done・moved・background）も載せる")
     p["restart"].add_argument("name")
     again = p["restart"].add_mutually_exclusive_group()
-    again.add_argument(
+    resume = again.add_argument(
         "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
     )
+    resume.ndf_pattern = SESSION_ID_PATTERN  # 規約の生成（`spec_args`）が読む
     again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、空の入力欄で新しい会話を始める")
     redo = p["restart"].add_argument(
         "--redo-next",

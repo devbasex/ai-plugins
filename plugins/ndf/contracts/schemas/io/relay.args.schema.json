@@ -664,6 +664,7 @@
         },
         "--resume": {
           "type": "string",
+          "pattern": "\\S",
           "description": "登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
         },
         "--fresh": {

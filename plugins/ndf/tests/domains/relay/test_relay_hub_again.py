@@ -46,10 +46,9 @@ def test_again_keeps_the_registered_permissions_and_leaves_the_registry_alone(ct
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["args"] == REGISTERED
 
 
-def _stopped(ctx, pid=42):
-    registry.write_state(
-        registry.wrapper_dir(ctx.state_dir, "t1"), {"state": "stopped", "pid": pid, "reason": "メジャーバージョンが変わった"}
-    )
+def _stopped(ctx, pid=42, session=None):
+    state = {"state": "stopped", "pid": pid, "reason": "メジャーバージョンが変わった", "session_id": session}
+    registry.write_state(registry.wrapper_dir(ctx.state_dir, "t1"), state)
 
 
 def test_again_leaves_a_running_wrapper_alone(ctx):
@@ -104,9 +103,17 @@ def test_a_stale_after_on_a_running_wrapper_does_not_ask_to_stop_it(ctx):
 def test_redo_next_resumes_the_conversation_with_a_fixed_instruction(ctx):
     # r8-1: カットポイントの続きは、ブロックを出した会話を続けて決まった指示を送る。ブロックの中身は引数に入らない
     _register(ctx, REGISTERED)
-    _stopped(ctx)
+    _stopped(ctx, session="s9")
     assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True}).ok
     assert _claude_args(ctx.tmux.commands[-1]) == [*KEPT, "--resume", "s9", "--", hub.REDO_NEXT_PROMPT]
+
+
+def test_redo_next_refuses_a_conversation_other_than_the_stopped_one(ctx):
+    # r9-3: 止まった起動の会話と違う会話 ID には、ブロックの出し直しを頼まない
+    _register(ctx, REGISTERED)
+    _stopped(ctx, session="s1")
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True})
+    assert (got.ok, got.cause, ctx.tmux.commands) == (False, "refused", [])
 
 
 def test_redo_next_needs_a_conversation(ctx):
@@ -117,10 +124,24 @@ def test_redo_next_needs_a_conversation(ctx):
         cli._parse(["restart", "t1", "--fresh", "--redo-next"])
 
 
-def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
-    # r8-8: --after の pid のラッパーが終わる途中なら、断らずに終わるのを待ってから起動する
+def test_the_hub_does_not_wait_for_an_exiting_wrapper_under_its_lock(ctx, hold_lock):
+    # r9-5: リレーハブは終わる途中の対象を待たず、断りの項目を付けてすぐ返す（ほかの名前への要求を待たせない）
     _register(ctx, REGISTERED)
     _stopped(ctx)
+    fd = hold_lock(registry.wrapper_dir(ctx.state_dir, "t1") / registry.LOCK_FILE)
+    try:
+        got = hub.handle(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    finally:
+        os.close(fd)
+    assert (got.ok, got.items, ctx.tmux.commands) == (False, [{"refusal": hub.EXITING, "name": "t1"}], [])
+
+
+def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
+    # r8-8・r9-5: --after の pid のラッパーが終わる途中なら、頼んだ側がリレーハブの排他の外で終わるのを待って送り直す。
+    # r9-4: 待った後も対象のセッションを止めない
+    _register(ctx, REGISTERED)
+    _stopped(ctx)
+    monkeypatch.setattr(ctx.tmux, "kill", lambda name: pytest.fail("tmux kill-session を打った"))
     fd = ctx.tmux.hold(registry.wrapper_dir(ctx.state_dir, "t1") / registry.LOCK_FILE)
     sleep = ctx.sleep
 

@@ -127,6 +127,8 @@ def _arg_schema(arg: Arg) -> dict[str, Any]:
         out["items"] = {"type": "array", "items": values} if arg.repeated else values
     elif arg.choices:
         out["enum"] = list(arg.choices)
+    if arg.pattern is not None:
+        out["pattern"] = arg.pattern
     if arg.default is not None:
         out["default"] = arg.default
     if arg.help:

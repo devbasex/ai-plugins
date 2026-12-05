@@ -124,6 +124,16 @@ def test_a_flag_that_needs_another_only_needs_it_when_true():
     ]
 
 
+def test_a_value_pattern_is_copied_to_the_schema():
+    # r9-9: argparse の type が確かめる値の形（空白だけの会話 ID を断る）を規約にも写す
+    parser = argparse.ArgumentParser(prog="x")
+    resume = parser.add_argument("--resume")
+    resume.ndf_pattern = r"\S"
+    schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", spec_args.tree_of(parser), True, False, None, "cli"))
+    check = Draft202012Validator(schema).is_valid
+    assert [check(v) for v in ({"--resume": "  "}, {"--resume": "s9"})] == [False, True]
+
+
 def test_remainder_positional_is_an_optional_array():
     parser = argparse.ArgumentParser()
     got = spec_args.arg_of(parser.add_argument("rest", nargs=argparse.REMAINDER))

@@ -53,6 +53,8 @@ class Arg:
     apart: tuple[str, ...] = ()
     # この引数を渡すときに、どれか 1 つ以上が一緒に要る引数の名前（action の属性 `ndf_requires_any`）
     requires_any: tuple[str, ...] = ()
+    # 値が満たす正規表現（action の属性 `ndf_pattern`。argparse の `type` の確かめを規約にも写す）
+    pattern: str | None = None
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,7 @@ def arg_of(action: argparse.Action) -> Arg | None:
         repeated=array and _is_repeated(action),
         requires=tuple(getattr(action, "ndf_requires", ())),
         requires_any=tuple(getattr(action, "ndf_requires_any", ())),
+        pattern=getattr(action, "ndf_pattern", None),
         one_of=tuple(getattr(action, "ndf_one_of", ())),
     )
 
