@@ -57,6 +57,11 @@ def is_support_file(path: str) -> bool:
     )
 
 
+def collected_names(runner: str) -> tuple[str, ...]:
+    """実行器 `runner` が集めるファイル名の形（表 `test-files` の名前の行のうち、列 `runners` に `runner` を持つもの）。無ければ空（#5239）。"""
+    return tuple(row["pattern"] for row in facts.rows(TABLE) if row["where"] == "name" and runner in row.get("runners", ()))
+
+
 def _python_language() -> str:
     """拡張子 `.py` を持つ言語の名前（表 `languages` の `id`）。表 `test-files` の行の `language` と突き合わせる。"""
     return next(r["id"] for r in facts.rows("languages") if PYTHON_SUFFIX in r["extensions"])
