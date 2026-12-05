@@ -30,7 +30,7 @@
         },
         "--reviewed": {
           "type": "string",
-          "description": "設計のレビューを済ませた再レビュー待ちのコミット"
+          "description": "設計のレビューを済ませた再レビュー待ちのコミット。渡すと文書を直させない（戻すのは 1 回まで）"
         },
         "--no-doc-fix": {
           "type": "boolean",
