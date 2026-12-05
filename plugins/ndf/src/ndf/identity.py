@@ -238,6 +238,32 @@ def claude_config_root(environ: Mapping[str, str]) -> Path:
     return Path(value) if value else Path.home() / ".claude"
 
 
+def self_config_dir(environ: Mapping[str, str]) -> Path:
+    """devbase でない環境で `ndf self` が `ndf.sh`・錠・導入の記録を置くディレクトリ（`<XDG_CONFIG_HOME か ~/.config>/<名前>`）。"""
+    xdg = environ.get("XDG_CONFIG_HOME")
+    home = Path(environ["HOME"]) if environ.get("HOME") else Path.home()
+    return (Path(xdg) if xdg else home / ".config") / FINAL_NAME
+
+
+def _placed(path: Path) -> Path:
+    """ディレクトリエントリの置かれている場所。親までを解決し、最後の名前はたどらない（リンクの先へ行かない）。"""
+    path = Path(os.path.abspath(path))
+    return path if path == path.parent else path.parent.resolve() / path.name
+
+
+def cuts_off(location: Path, target: Path) -> bool:
+    """保存先 `location` を退避（名前の変更）すると、`target` へ届かなくなるか（#5256）。
+
+    `target` の書いたままの道筋と、リンクを解決した道筋のどれかのディレクトリエントリが、`location` の置かれた場所と
+    同じなら真。退避する保存先の中にあって外を指すリンクも、外にあって保存先を指すリンクも、道筋のエントリとして見つかる。
+    保存先が `target` の中にあるだけ（`target` の道筋に無い）なら、退避しても `target` へ届くので偽。
+    """
+    moved = _placed(location)
+    lexical = Path(os.path.abspath(target))
+    resolved = lexical.resolve()
+    return any(_placed(step) == moved for step in (lexical, *lexical.parents, resolved, *resolved.parents))
+
+
 def _config_home() -> Path:
     """Claude Code の設定の保存先（このプロセスの環境で `claude_config_root` を引く）。"""
     return claude_config_root(os.environ)
@@ -600,6 +626,27 @@ def _refuse_unsafe_retire(ident: PluginIdentity, old: list[Path]) -> None:
             + ", ".join(str(p) for p in old)
         )
     refuse_holding_kept(ident, old)
+    _refuse_cutting_off_self(old)
+
+
+def _refuse_cutting_off_self(old: list[Path]) -> None:
+    """退避すると `ndf self` の設定のディレクトリへ届かなくなるなら、何も変えずに `IdentityError` を投げる（#5256）。
+
+    導入の後に `NDF_STATE_HOME` などを変えて、状態の保存先が導入先への道筋に重なった起動でも、`ndf.sh` と導入の記録を動かさない。
+    """
+    if not old:
+        return
+    config = self_config_dir(os.environ)
+    if not os.path.lexists(config):
+        return
+    cutting = [location for location in old if cuts_off(location, config)]
+    if cutting:
+        raise IdentityError(
+            f"退避すると ndf self の設定のディレクトリ（{config}。ndf.sh と導入の記録）へ届かなくなるため、旧い状態の保存先を退避しない。"
+            "XDG_CONFIG_HOME と、XDG_STATE_HOME か NDF_STATE_HOME に別のディレクトリを指定してから打ち直す: "
+            + ", ".join(map(str, cutting)),
+            kind="precondition",
+        )
 
 
 def refuse_holding_kept(ident: PluginIdentity, old: list[Path]) -> None:

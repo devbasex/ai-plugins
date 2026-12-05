@@ -122,13 +122,14 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], ident: identity.PluginIdentity | None = None) -> int:
+    """`ndf self` の入口。`ident` はエントリポイントが読んだ識別情報（無ければ要るときだけ読む）。"""
     args = _parser().parse_args(argv)
     environ = dict(os.environ)
     try:
         if args.command == "status":
             return _self_status(environ)
-        work = _Work(args, environ, Path.cwd())
+        work = _Work(args, environ, Path.cwd(), ident)
         return work.run()
     except Stop as exc:
         return result.emit(exc.out)
@@ -300,8 +301,9 @@ def _after_uv_failure(items: list[Leftover]) -> tuple[list[Leftover], list[dict[
 class _Work:
     """`install`・`uninstall` の 1 回。"""
 
-    def __init__(self, args: argparse.Namespace, environ: dict[str, str], cwd: Path) -> None:
+    def __init__(self, args: argparse.Namespace, environ: dict[str, str], cwd: Path, ident: identity.PluginIdentity | None = None) -> None:
         self.args = args
+        self.ident = ident
         self.environ = environ
         self.cwd = cwd
         self.place = places.self_place(environ)
@@ -311,7 +313,7 @@ class _Work:
     def run(self) -> int:
         if uv_bin(self.environ) is None:
             raise _self_missing(f"uv が無い。入れ方: {UV_URL}")
-        if places.overlaps_state(self.place, identity.old_state_locations(identity.load())):
+        if not self.place.devbase and places.overlaps_state(self.place, identity.old_state_locations(self.ident or identity.load())):
             raise _self_stop("precondition", OVERLAPS_STATE)
         if self.args.dry_run:
             return self.body()
@@ -499,7 +501,9 @@ class _Work:
                 ]
         # uv の撤去が失敗して導入が残ったら、それが使う ndf.sh・rc の 1 行を外さない（撤去を確かめてから外す）
         remained = any(item.action == "kept" and item.reason == UV_FAILED_LEFT for item in items)
-        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl)
+        # 表示で除くと示した起動ファイルだけを変える（表示の後に同期された記録で、変える対象を増やさない）
+        shown = frozenset(item.path for item in rc if item.action == "removed")
+        rc = [_keep_shell(item) for item in rc] if remained else places.remove_rc(self.place, True, self.acl, shown)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)
         # uv の撤去を妨げたパスを片付けの後に確かめ直す。片付けで消えたものは予告の kept を外し、残ったものだけを案内する

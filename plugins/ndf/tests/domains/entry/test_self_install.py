@@ -695,7 +695,19 @@ def test_first_start_after_install_retires_nothing(plain, monkeypatch, capsys):
 def test_uninstall_does_not_create_the_state_dir(plain):
     home, _ = plain
     assert cli.main(["self", "uninstall"]) == 0
-    assert not (home / ".local" / "state" / "ndf").exists()
+    # 何も入れていない環境の撤去は、編集の無い導入の記録も作らない
+    assert not (home / ".local" / "state" / "ndf").exists() and not (home / ".config" / "ndf" / "self.json").exists()
+
+
+def test_first_start_does_not_retire_a_state_dir_on_the_way_to_the_config_dir(plain, box, monkeypatch):
+    # 導入の後に NDF_STATE_HOME を変え、退避する保存先が設定のディレクトリへの道筋に重なった起動は、退避せずに止まる
+    _first_start(monkeypatch)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "shared"))
+    assert cli.main(["self", "install"]) == 0
+    config = box / "shared" / "ndf"
+    monkeypatch.setenv("NDF_STATE_HOME", str(box / "shared"))
+    assert cli.main(["first-start"]) == causes.exit_code("precondition")
+    assert (config / "ndf.sh").exists() and (config / "self.json").exists() and _retired_dirs(config) == []
 
 
 def test_first_start_after_install_still_retires_v10_state(plain, monkeypatch, capsys):
@@ -755,6 +767,27 @@ def test_install_stops_when_config_dir_overlaps_state_dir(plain, box, monkeypatc
     assert files_under(box) == before and uv.named("tool install") == []
 
 
+def test_install_stops_when_a_link_in_the_state_dir_leads_to_the_config_dir(plain, box, monkeypatch, capsys):
+    # 状態の保存先の中にあって外を指すリンクを通る設定のディレクトリも、退避でリンクが動いて届かなくなるので止まる
+    _, uv = plain
+    monkeypatch.setenv("XDG_STATE_HOME", str(box / "state"))
+    (box / "state" / "ndf").mkdir(parents=True)
+    (box / "real").mkdir()
+    (box / "state" / "ndf" / "cfg").symlink_to(box / "real")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "state" / "ndf" / "cfg"))
+    before = files_under(box)
+    assert entry_cli.main(["install"]) == causes.exit_code("precondition")
+    assert files_under(box) == before and uv.named("tool install") == []
+
+
+def test_install_goes_through_when_the_state_dir_is_inside_the_config_dir(plain, box, monkeypatch):
+    # 状態の保存先が設定のディレクトリの中にあるだけなら、退避しても ndf.sh・錠・記録は動かないので止まらない
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "config"))
+    monkeypatch.setenv("NDF_STATE_HOME", str(box / "config" / "ndf"))
+    assert entry_cli.main(["install"]) == 0
+    assert (box / "config" / "ndf" / "ndf.sh").exists()
+
+
 def test_install_with_separate_config_and_state_dirs_goes_through(plain, box, monkeypatch):
     home, _ = plain
     monkeypatch.setenv("XDG_CONFIG_HOME", str(box / "config"))
@@ -763,9 +796,10 @@ def test_install_with_separate_config_and_state_dirs_goes_through(plain, box, mo
     assert (box / "config" / "ndf" / "self.json").exists() and not (box / "state").exists()
 
 
-@pytest.mark.parametrize("synced", [False, True])
-def test_uninstall_deletes_a_created_rc_only_when_it_is_the_same_file(plain, capsys, synced):
-    # 別のマシンから同期された記録（実体の識別が違う）では、NDF が作ったと書かれた起動ファイルも消さず、1 行だけを除く
+@pytest.mark.parametrize("case", ["same", "synced", "recreated"])
+def test_uninstall_deletes_a_created_rc_only_when_it_is_the_same_file(plain, capsys, case):
+    # 別のマシンから同期された記録（実体の識別が違う）や、作り直されて inode が再利用されたファイル（更新時刻が違う）では、
+    # NDF が作ったと書かれた起動ファイルも消さず、1 行だけを除く
     home, _ = plain
     assert entry_cli.main(["install"]) == 0
     profile = home / ".bash_profile"
@@ -773,11 +807,44 @@ def test_uninstall_deletes_a_created_rc_only_when_it_is_the_same_file(plain, cap
     data = json.loads(record.read_text())
     [edit] = [e for e in data["rc_edits"] if e["path"] == str(profile)]
     st = os.lstat(profile)
-    assert edit["created"] is True and edit["file"] == [st.st_dev, st.st_ino]
-    if synced:
+    assert edit["created"] is True and edit["file"] == [st.st_dev, st.st_ino] and edit["made"] == st.st_mtime_ns
+    if case == "synced":
         edit["file"] = [st.st_dev, st.st_ino + 1]
-        record.write_text(json.dumps(data))
+    elif case == "recreated":
+        edit["made"] = st.st_mtime_ns - 1
+    record.write_text(json.dumps(data))
     assert entry_cli.main(["uninstall"]) == 0
-    assert profile.exists() is synced
-    if synced:
+    assert profile.exists() is (case != "same")
+    if case != "same":
         assert profile.read_text() == ""
+
+
+def test_reinstall_records_the_rc_it_created_again(plain):
+    # 同じパスに古い記録が残っていても、作り直した起動ファイルの識別で記録を更新し、撤去でファイルと記録が片付く
+    home, _ = plain
+    profile = home / ".bash_profile"
+    record = home / ".config" / "ndf" / "self.json"
+    assert entry_cli.main(["install"]) == 0
+    data = json.loads(record.read_text())
+    for edit in data["rc_edits"]:
+        if edit["path"] == str(profile):
+            edit.update(file=[0, 0], made=0)
+    record.write_text(json.dumps(data))
+    profile.unlink()
+    assert entry_cli.main(["install"]) == 0
+    assert entry_cli.main(["uninstall"]) == 0
+    assert not profile.exists() and not record.exists()
+
+
+def test_uninstall_skips_a_recorded_rc_of_another_machine(plain, box):
+    # 同期で届いたほかの端末の記録（実体の識別が違う）のパスは、候補の外なら撤去で変えない
+    home, _ = plain
+    other = put(box / "zdot" / ".zshrc", "")
+    assert entry_cli.main(["install"]) == 0
+    other.write_text(places.rc_line(home / ".config" / "ndf" / "ndf.sh") + "\n")
+    record = home / ".config" / "ndf" / "self.json"
+    data = json.loads(record.read_text())
+    data["rc_edits"].append({"path": str(other), "created": False, "file": [0, 0]})
+    record.write_text(json.dumps(data))
+    assert entry_cli.main(["uninstall"]) == 0
+    assert other.read_text() == places.rc_line(home / ".config" / "ndf" / "ndf.sh") + "\n"

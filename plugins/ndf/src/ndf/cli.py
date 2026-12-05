@@ -213,7 +213,7 @@ def _run(args: list[str]) -> int:
     stopped = None if args[0] in UNPREPARED else _prepare(ident)
     if stopped is not None:
         return stopped
-    return _call(args[0], module, args[1:])
+    return _call(args[0], module, args[1:], ident)
 
 
 def _wired_parts(name: str) -> dict[str, object]:
@@ -222,10 +222,14 @@ def _wired_parts(name: str) -> dict[str, object]:
     return {key: getattr(importlib.import_module(module), attr) for key, (module, _, attr) in found.items()}
 
 
-def _call(name: str, module: str, argv: list[str]) -> int:
-    """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。"""
+def _call(name: str, module: str, argv: list[str], ident: identity.PluginIdentity | None = None) -> int:
+    """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。
+
+    状態の保存先を用意しないサブコマンド（`UNPREPARED`）には、入口で読んだ `ident` を渡す（`plugin.json` を読み直させない）。
+    """
+    given = {"ident": ident} if ident is not None and name in UNPREPARED else {}
     try:
-        return importlib.import_module(module).main(argv, **_wired_parts(name))
+        return importlib.import_module(module).main(argv, **_wired_parts(name), **given)
     except SystemExit as exc:
         if exc.code != ARGPARSE_USAGE_EXIT:
             raise
