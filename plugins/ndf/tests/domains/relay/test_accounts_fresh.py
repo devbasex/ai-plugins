@@ -494,26 +494,29 @@ def test_c9_a_second_interrupt_while_saving_is_told_once(monkeypatch, capsys):
 
 
 def test_c9_an_interrupt_in_halt_or_the_notice_still_waits_for_the_save(monkeypatch):
+    """停止と知らせの中で重ねて中断されても保存を待つ。停止は毎回知らせより先に行い、知らせは 1 回だけ試す。"""
     gate = accounts.FetchGate(get_until=DEADLINE, refresh_until=DEADLINE - 3, monotonic=_Clock(START))
-    real_halt, halts, waits = gate.halt, [], []
+    real_halt, steps = gate.halt, []
 
     def halt():
-        halts.append(True)
+        steps.append("halt")
         real_halt()
-        if len(halts) == 1:
+        if steps.count("halt") == 1:
             raise KeyboardInterrupt  # 停止の中で重ねて中断
 
     def wait_started():
-        waits.append(True)
+        steps.append("wait")
 
     def say(*a, **k):
+        steps.append("say")
         raise KeyboardInterrupt  # 知らせの中でも重ねて中断
 
     monkeypatch.setattr(gate, "halt", halt)
     monkeypatch.setattr(gate, "wait_started", wait_started)
     monkeypatch.setattr("builtins.print", say)
     account_fresh._interrupted(gate)
-    assert waits == [True] and len(halts) == 2
+    # 知らせの書き込みが止まっても新しい開始は止まっているよう、停止を知らせより先に行う（停止は何度呼んでも同じ）
+    assert steps == ["halt", "halt", "say", "halt", "wait"]
 
 
 def test_c9_a_thread_start_failure_halts_and_waits_for_started_writes_then_reraises(world, monkeypatch):
