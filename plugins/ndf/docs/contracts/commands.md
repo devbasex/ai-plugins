@@ -425,7 +425,7 @@
 | `ndf relay mark` | `session_id`（string・必須・位置） |
 | `ndf relay notice` | 引数を受けない |
 | `ndf relay pending` | 引数を受けない |
-| `ndf relay restart` | `name`（string・必須・位置）<br>`--resume`（string・任意・`--fresh` と同時に渡さない）: 登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）<br>`--fresh`（boolean・任意・`--resume` と同時に渡さない）: 登録時の権限の指定のまま、空の入力欄で新しい会話を始める<br>`--redo-next`（boolean・任意・渡すときは `--resume` も必須）: --resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る<br>`--after`（integer・任意・渡すときは `--resume`・`--fresh` のどれかが必須）: 止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す |
+| `ndf relay restart` | `name`（string・必須・位置）<br>`--resume`（string・任意・`--fresh` と同時に渡さない）: 登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）<br>`--fresh`（boolean・任意・`--resume` と同時に渡さない）: 登録時の権限の指定のまま、空の入力欄で新しい会話を始める<br>`--redo-next`（boolean・任意・渡すときは `--resume`・`--after` も必須）: --resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る<br>`--after`（integer・任意・渡すときは `--resume`・`--fresh` のどれかが必須）: 止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す |
 | `ndf relay run` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--prompt`（string・任意） |
 | `ndf relay spawn` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--cwd`（string・任意）<br>`--role`（string・任意）<br>`--plan`（string・任意）<br>`--seat`（string・任意）<br>`--held`（array of string・任意）: 起動の許可が数えた、実行中の行を持つレーンの名前（ラッパーの生死を問わない。ハブも数える）<br>`--replace`（boolean・任意）: 同じ名前のラッパーを、上限を判定してから止めて置き換える<br>`--seated`（boolean・任意）: 行を始めた起動の席を使う続きの起動（本数を判定しない） |
 | `ndf relay stop` | `name`（string・`--all` とどちらか一方が必須・位置）: 止めるラッパーの名前<br>`--all`（boolean・`name` とどちらか一方が必須）: 動いている名前つきのラッパーをすべて止める |

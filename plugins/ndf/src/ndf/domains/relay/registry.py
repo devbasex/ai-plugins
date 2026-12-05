@@ -55,6 +55,11 @@ def wrapper_dir(state_dir: Path, name: str) -> Path:
     return wrappers_dir(state_dir) / name
 
 
+# 状態（`wrapper.json`）のキー: カットポイントでメジャーバージョンが違って止まった停止か。ラッパーが書き、リレーハブの
+# `restart --redo-next` は、この値が真の停止だけを ndf-next のブロックの出し直しの対象にする（r10-1）
+MAJOR_CUT = "major_cut"
+
+
 def read_state(directory: Path) -> Optional[dict[str, Any]]:
     """`wrapper.json`。無ければ None、壊れていれば `RegistryError`。"""
     path = directory / STATE_FILE

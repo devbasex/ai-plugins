@@ -774,8 +774,9 @@ def test_failed_update_line_is_not_shown_when_a_stop_signal_holds_the_next_child
 def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatch):
     monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)  # 手元の claude --version を打たない
     hands = Hands(updated=[_same()], targets=[Target("12.0.0", tmp_path / "cache" / "12.0.0")])
-    ended, spawn, _, out = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
+    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
     assert ended.cause == "precondition" and hands.order == ["update", "spawn", "confirm"] and len(spawn.calls) == 1
+    assert registry.read_state(w.dir)[registry.MAJOR_CUT] is False  # カットポイントでない停止は出し直しの対象にしない（r10-1）
     # 同じ会話を続ける起動の前に止まったので、その会話 ID を --resume へ渡す案内になる（#5214 の決定 6）
     argv = spawn.calls[0][0]
     session = argv[argv.index("--session-id") + 1]
@@ -789,8 +790,8 @@ def test_i7_another_major_at_a_cut_point_asks_for_the_block(tmp_path, monkeypatc
     up = Updated("updated", VERSION, "12.0.0", "12.0.0 へ上げた", Target("12.0.0", tmp_path / "cache" / "12.0.0"))
     hands = Hands(updated=[_same(), up])
     children = [FakeChild([b"working\r\n"], None), FakeChild([], 0)]
-    ended, spawn, _, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
-    assert ended.cause == "precondition" and len(spawn.calls) == 1
+    ended, spawn, w, out = _run_hands(tmp_path, hands, children, markers={0: "/goal 次"})
+    assert ended.cause == "precondition" and len(spawn.calls) == 1 and registry.read_state(w.dir)[registry.MAJOR_CUT] is True  # r10-1
     again = plugin_update.MAJOR_AGAIN_NEXT.format(cwd=tmp_path, kept=plugin_update.kept_args())
     assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=again) in out
 

@@ -272,13 +272,21 @@ def _hub(args: argparse.Namespace) -> int:
     warnings: list[str] = []
     # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
     if args.action == "restart" or args.action == "spawn" and not args.replace:
-        held, unknown, warnings = _lane_seats(ctx)
-        if held is not None:
-            req["held"] = held
-        if unknown:
-            # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
-            req["held_unknown"] = True
+        req.update({k: v for k, v in _seat_fields(ctx, warnings).items() if v is not None and v is not False})
+        # 終わる途中の対象への復旧を送り直すときは、待つ間に確保・解放されたレーンのスロットを読み直す（r10-5）
+        return _outcome(hub.submit(ctx, req, lambda: _seat_fields(ctx, warnings)), warnings)
     return _outcome(hub.submit(ctx, req), warnings)
+
+
+def _seat_fields(ctx: hub.Context, warnings: list[str]) -> dict[str, Any]:
+    """要求に載せる `held`・`held_unknown` を読み、`warnings` を今回の読みの警告に置き換える。
+
+    復旧の送り直しで前の値を残さないよう、読めなかった値も None・偽で返す（ハブは None を空として読む）。最初の要求は載せない。
+    `held_unknown` は、読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）。
+    """
+    held, unknown, notes = _lane_seats(ctx)
+    warnings[:] = notes
+    return {"held": held, "held_unknown": unknown}
 
 
 # `restart --after` を渡すときにどれかが要る引数（引数の解析の確かめと規約の生成が同じ値を読む。r7-7・r7-8）
@@ -289,8 +297,9 @@ def _restart_flags_error(args: argparse.Namespace) -> str:
     """`restart` の引数の組み合わせの誤り（無ければ空）。組み合わせは規約の生成が読む属性と同じ値で決める。"""
     if args.after is not None and args.resume is None and not args.fresh:
         return f"--after は {'・'.join(AFTER_NEEDS)} のどれかと一緒に渡す"
-    if args.redo_next and args.resume is None:
-        return "--redo-next は --resume と一緒に渡す"
+    # 止まった起動の pid が無いと、どの停止のブロックを出し直すかを確かめられない（r10-1）
+    if args.redo_next and (args.resume is None or args.after is None):
+        return "--redo-next は --resume と --after と一緒に渡す"
     return ""
 
 
@@ -305,8 +314,8 @@ def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     return {**req, "redo_next": True} if args.redo_next else req
 
 
-# `restart --resume` の会話 ID が満たす形（空白以外の文字を含む）。引数の確かめと規約の生成が同じ値を読む（r9-9）
-SESSION_ID_PATTERN = r"\S"
+# `restart --resume` の会話 ID が満たす形（空白以外の文字を含む）。引数の確かめ・規約の生成・リレーハブが同じ値を読む（r9-9・r10-6）
+SESSION_ID_PATTERN = hub.SESSION_ID_PATTERN
 
 
 def _session_id(value: str) -> str:
@@ -561,11 +570,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="--resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る",
     )
-    redo.ndf_requires = ("--resume",)
     after = p["restart"].add_argument(
         "--after", type=int, help="止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
     )
     after.ndf_requires_any = AFTER_NEEDS  # 規約の生成（`spec_args`）が読む
+    redo.ndf_requires = (resume.option_strings[0], after.option_strings[0])  # `_restart_flags_error` と同じ組
     stop = p["stop"].add_mutually_exclusive_group(required=True)
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")

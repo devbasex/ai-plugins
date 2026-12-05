@@ -46,8 +46,8 @@ def test_again_keeps_the_registered_permissions_and_leaves_the_registry_alone(ct
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["args"] == REGISTERED
 
 
-def _stopped(ctx, pid=42, session=None):
-    state = {"state": "stopped", "pid": pid, "reason": "メジャーバージョンが変わった", "session_id": session}
+def _stopped(ctx, pid=42, session=None, cut=False):
+    state = {"state": "stopped", "pid": pid, "reason": "メジャーバージョンが変わった", "session_id": session, registry.MAJOR_CUT: cut}
     registry.write_state(registry.wrapper_dir(ctx.state_dir, "t1"), state)
 
 
@@ -103,7 +103,7 @@ def test_a_stale_after_on_a_running_wrapper_does_not_ask_to_stop_it(ctx):
 def test_redo_next_resumes_the_conversation_with_a_fixed_instruction(ctx):
     # r8-1: カットポイントの続きは、ブロックを出した会話を続けて決まった指示を送る。ブロックの中身は引数に入らない
     _register(ctx, REGISTERED)
-    _stopped(ctx, session="s9")
+    _stopped(ctx, session="s9", cut=True)
     assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True}).ok
     assert _claude_args(ctx.tmux.commands[-1]) == [*KEPT, "--resume", "s9", "--", hub.REDO_NEXT_PROMPT]
 
@@ -111,17 +111,35 @@ def test_redo_next_resumes_the_conversation_with_a_fixed_instruction(ctx):
 def test_redo_next_refuses_a_conversation_other_than_the_stopped_one(ctx):
     # r9-3: 止まった起動の会話と違う会話 ID には、ブロックの出し直しを頼まない
     _register(ctx, REGISTERED)
-    _stopped(ctx, session="s1")
+    _stopped(ctx, session="s1", cut=True)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True})
+    assert (got.ok, got.cause, ctx.tmux.commands) == (False, "refused", [])
+    # r10-2: 断りの文とリレーハブの記録に、渡した会話 ID と止まった起動の会話 ID を写さない
+    log = (hub.hub_dir(ctx.state_dir) / hub.LOG_FILE).read_text(encoding="utf-8")
+    assert not any(v in text for v in ("s1", "s9") for text in (got.summary, log))
+
+
+def test_redo_next_refuses_a_stop_that_was_not_a_cut_point(ctx):
+    # r10-1: pid と会話が同じでも、カットポイントでメジャーバージョンが違って止まった記録の無い停止（手で終えたなど）は断る
+    _register(ctx, REGISTERED)
+    _stopped(ctx, session="s9")
     got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True})
     assert (got.ok, got.cause, ctx.tmux.commands) == (False, "refused", [])
 
 
-def test_redo_next_needs_a_conversation(ctx):
+@pytest.mark.parametrize(("resume", "after"), [(None, 42), ("s9", None)])
+def test_redo_next_needs_a_conversation_and_the_stopped_pid(ctx, resume, after):
+    # r10-1: --after が無いと、どの停止のブロックを出し直すかを確かめられないので断る
     _register(ctx, REGISTERED)
-    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "redo_next": True})
+    _stopped(ctx, session="s9", cut=True)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": resume, "after": after, "redo_next": True})
     assert (got.ok, got.cause, ctx.tmux.commands) == (False, "invalid", [])
+
+
+@pytest.mark.parametrize("argv", [["--fresh", "--redo-next"], ["--resume", "s9", "--redo-next"], ["--after", "42", "--redo-next"]])
+def test_redo_next_needs_resume_and_after_on_the_command_line(argv):
     with pytest.raises(SystemExit):
-        cli._parse(["restart", "t1", "--fresh", "--redo-next"])
+        cli._parse(["restart", "t1", *argv])
 
 
 def test_the_hub_does_not_wait_for_an_exiting_wrapper_under_its_lock(ctx, hold_lock):
@@ -133,7 +151,8 @@ def test_the_hub_does_not_wait_for_an_exiting_wrapper_under_its_lock(ctx, hold_l
         got = hub.handle(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
     finally:
         os.close(fd)
-    assert (got.ok, got.items, ctx.tmux.commands) == (False, [{"refusal": hub.EXITING, "name": "t1"}], [])
+    assert (got.ok, ctx.tmux.commands) == (False, [])
+    assert [{k: v for k, v in i.items() if k != "wait"} for i in got.items] == [{"refusal": hub.EXITING, "name": "t1"}]
 
 
 def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
@@ -158,6 +177,62 @@ def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
     assert (len(ctx.tmux.commands), killed) == (1, [])
 
 
+def _exiting(ctx, monkeypatch, on_sleep):
+    """t1 を終わる途中（錠と tmux のセッションが残る）にし、頼んだ側の眠りのたびに `on_sleep(回数, 錠の fd)` を呼ぶ。"""
+    _register(ctx, REGISTERED)
+    _stopped(ctx)
+    fd = ctx.tmux.hold(registry.wrapper_dir(ctx.state_dir, "t1") / registry.LOCK_FILE)
+    ctx.tmux.sessions["t1"] = None  # 錠は on_sleep が閉じる
+    sleep, calls = ctx.sleep, []
+
+    def hooked(seconds):
+        calls.append(seconds)
+        on_sleep(len(calls), fd)
+        sleep(seconds)
+
+    monkeypatch.setattr(ctx, "sleep", hooked)
+
+
+def test_a_stop_while_waiting_cancels_the_again(ctx, monkeypatch):
+    # r10-3: 終わるのを待つ間に同じ名前の stop が成功したら、送り直しは起動しない
+    stopped = []
+
+    def on_sleep(n, fd):
+        if n == 1:
+            os.close(fd)
+            ctx.tmux.sessions.pop("t1")
+            stopped.append(hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok)
+
+    _exiting(ctx, monkeypatch, on_sleep)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert (stopped, got.ok, got.cause, ctx.tmux.commands) == ([True], False, "refused", [])
+
+
+def test_again_waits_for_the_tmux_session_to_go_after_the_lock(ctx, monkeypatch):
+    # r10-4: 錠が空いても tmux の同じ名前のセッションが残る間は送り直さない（duplicate session で復旧を落とさない）
+    def on_sleep(n, fd):
+        if n == 1:
+            os.close(fd)
+        if n == 3:
+            ctx.tmux.sessions.pop("t1")
+
+    _exiting(ctx, monkeypatch, on_sleep)
+    start = ctx.tmux.start
+    monkeypatch.setattr(
+        ctx.tmux, "start", lambda name, *a: Done(False, f"duplicate session: {name}") if ctx.tmux.has(name) else start(name, *a)
+    )
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert got.ok, got.summary
+
+
+def test_the_resent_again_counts_the_lanes_read_again(ctx, monkeypatch):
+    # r10-5: 送り直しの上限の判定は、待つ間に読み直した実行中の行を持つレーンで数える
+    _exiting(ctx, monkeypatch, lambda n, fd: (os.close(fd), ctx.tmux.sessions.pop("t1")) if n == 1 else None)
+    req = {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42, "held": ["a", "b"]}
+    got = hub.submit(ctx, req, lambda: {"held": [], "held_unknown": False})
+    assert got.ok, got.summary
+
+
 def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_on_failure(ctx, monkeypatch):
     # r6-6: 止まった対象の復旧は tmux の有無を先に聞かず、セッションを作れなければ止まった起動の状態を残す
     _register(ctx, REGISTERED)
@@ -169,13 +244,14 @@ def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_
     assert registry.state_pid(registry.wrapper_dir(ctx.state_dir, "t1")) == 42
 
 
-def test_an_empty_session_id_is_not_taken_as_fresh(ctx):
-    # r5-8: 空の会話 ID で、対象に触れずに断る
+@pytest.mark.parametrize("blank", ["", "\x85", "\ufeff", "\x1c", " \u3000"])
+def test_an_empty_session_id_is_not_taken_as_fresh(ctx, blank):
+    # r5-8: 空の会話 ID で、対象に触れずに断る。r10-6: 空白の範囲は Python と ECMAScript の和（規約の正規表現と同じ文字の集合）
     _register(ctx, REGISTERED)
-    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": ""})
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": blank})
     assert (got.ok, got.cause, ctx.tmux.commands) == (False, "invalid", [])
     with pytest.raises(SystemExit):
-        cli._parse(["restart", "t1", "--resume", ""])
+        cli._parse(["restart", "t1", "--resume", blank])
 
 
 def test_a_plain_restart_still_sends_the_registered_first_input(ctx):

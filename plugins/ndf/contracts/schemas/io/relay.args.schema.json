@@ -664,7 +664,7 @@
         },
         "--resume": {
           "type": "string",
-          "pattern": "\\S",
+          "pattern": "[^\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
           "description": "登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
         },
         "--fresh": {
@@ -699,6 +699,11 @@
                 {
                   "required": [
                     "--resume"
+                  ]
+                },
+                {
+                  "required": [
+                    "--after"
                   ]
                 }
               ]
