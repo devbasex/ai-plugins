@@ -186,19 +186,22 @@ class Snapshot(NamedTuple):
     owners: tuple[tuple[Path, Owner], ...]
 
 
-def uv_snapshot(place: Place, receipt: Receipt) -> Snapshot:
-    owners = tuple((path, places.bin_owner(path, place.tool_dir, receipt)) for path in _uv_paths(place, receipt))
+def uv_snapshot(place: Place, receipt: Receipt, install: bool = True) -> Snapshot:
+    owners = tuple((path, places.bin_owner(path, place.tool_dir, receipt)) for path in _uv_paths(place, receipt, install))
     return Snapshot(receipt.state, receipt.paths, None if receipt.entries is None else receipt.entries.env, owners)
 
 
-def _uv_paths(place: Place, receipt: Receipt) -> list[Path]:
-    """uv が上書きか削除をしうる実行ファイルのパス（保存先の `ndf` と前の導入の記録の各パス）。"""
-    out = [place.bin_dir / EXE]
+def _uv_paths(place: Place, receipt: Receipt, install: bool) -> list[Path]:
+    """uv が上書きか削除をしうる実行ファイルのパス。
+
+    導入（`install`）は保存先の `ndf` と前の導入の記録の各パス。撤去は記録の各パスだけ（uv は記録にあるものだけを消す）。
+    """
+    out = [place.bin_dir / EXE] if install else []
     out += [path for path in receipt.paths if path not in out]
     return out
 
 
-def recheck_uv(place: Place, before: Snapshot) -> None:
+def recheck_uv(place: Place, before: Snapshot, install: bool = True) -> None:
     """uv の保存先の錠を待たずに取り、予告のときと同じかを確かめ直す。違えば `Stop`（precondition）。"""
     lock = place.tool_dir / ".lock"
     try:
@@ -211,12 +214,32 @@ def recheck_uv(place: Place, before: Snapshot) -> None:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise _self_stop("precondition", f"別の処理が uv の保存先（{place.tool_dir}）を使用中。終わってから打ち直す") from exc
-        now = uv_snapshot(place, places.receipt_of(place.tool_dir))
+        now = uv_snapshot(place, places.receipt_of(place.tool_dir), install)
         if now != before:
             changed = sorted({str(p) for p, o in set(now.owners) ^ set(before.owners)} | ({"導入記録"} if now[:3] != before[:3] else set()))
             raise _self_stop("precondition", f"変える前の表示の後に変わった: {'・'.join(changed)}。打ち直す")
     finally:
         os.close(fd)
+
+
+# uv の撤去を打たない、導入記録のパスのオーナーと理由（ほかの `ndf-cli`・`absent` だけなら uv に消させる）
+UV_KEEP = {
+    "other": "NDF が置いたものではないので uv の撤去を打たない",
+    "legacy": "前のバージョンの ndf に置き換わっているので uv の撤去を打たない（古いエントリポイントの片付けの判定に任せる）",
+}
+
+
+def _after_uv_failure(items: list[Leftover]) -> tuple[list[Leftover], list[dict[str, str]]]:
+    """uv の撤去が失敗した後に、消すと予告したもののうち残ったものを `kept` に直し、欠け（gaps）にして返す。"""
+    out, gaps = [], []
+    for item in items:
+        if item.action == "removed" and os.path.lexists(item.path):
+            reason = "uv tool uninstall が失敗して残った"
+            out.append(Leftover(item.path, "kept", reason))
+            gaps.append({"kind": "uninstall", "name": str(item.path), "reason": reason})
+        else:
+            out.append(item)
+    return out, gaps
 
 
 class _Work:
@@ -251,16 +274,20 @@ class _Work:
         return self.install() if self.args.command == "install" else self.uninstall()
 
     def resolve(self) -> None:
-        """devbase でなければ、uv にツールと実行ファイルの保存先を聞く。"""
+        """devbase でなければ、uv にツールの保存先を聞く。
+
+        実行ファイルの保存先は導入のときだけ聞く（PATH の確かめと `ndf.sh` に使う）。撤去が消す実行ファイルは導入記録で決まる。
+        """
         if self.place.tool_dir is not None:
             return
+        asks = [["tool", "dir"], *([["tool", "dir", "--bin"]] if self.args.command == "install" else [])]
         found = []
-        for args in (["tool", "dir"], ["tool", "dir", "--bin"]):
+        for args in asks:
             proc = run_uv(args, self.place, self.environ)
             if proc.returncode != 0 or not proc.stdout.strip():
                 raise _self_missing(f"uv の保存先を聞けない: {_uv_error(proc)}")
             found.append(Path(proc.stdout.strip()))
-        self.place = self.place._replace(tool_dir=found[0], bin_dir=found[1])
+        self.place = self.place._replace(tool_dir=found[0], bin_dir=found[1] if len(found) > 1 else None)
 
     def on_path(self) -> bool:
         """実行ファイルの保存先が PATH にあり、それが前の導入の `ndf.sh` の足した分でないか。"""
@@ -358,19 +385,26 @@ class _Work:
                 "relay.py を消した。同じアカウントグループの入れ直していないほかのコンテナでは端末の ndf・ndf-relay が止まるので、各コンテナで導入の 1 行を打つ"
             )
 
-    def emit(self, items: list[Leftover], summary: str, claude: bool | None = None) -> int:
-        metrics: dict[str, Any] = {"ndf_path": str(self.place.bin_dir / EXE), "dry_run": bool(self.args.dry_run)}
+    def emit(
+        self, items: list[Leftover], summary: str, claude: bool | None = None, ndf_path: Path | None = None, gaps: list | None = None
+    ) -> int:
+        """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。"""
+        ndf = ndf_path if ndf_path is not None else (self.place.bin_dir / EXE if self.place.bin_dir is not None else None)
+        metrics: dict[str, Any] = {"dry_run": bool(self.args.dry_run), **({"ndf_path": str(ndf)} if ndf is not None else {})}
         if claude is not None:
             metrics["claude_function"] = claude and any(i.path == self.place.rc_file and i.action == "placed" for i in items)
-        out = result.result(TOOL, result.OK, summary, items=[_item_row(i) for i in items], metrics=metrics, warnings=self.warnings)
-        return result.emit(out)
+        rows = [_item_row(i) for i in items]
+        if gaps:
+            return result.emit(result.stopped(TOOL, "incomplete", summary, items=rows, metrics=metrics, warnings=self.warnings, gaps=gaps))
+        return result.emit(result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=self.warnings))
 
     def uninstall(self) -> int:
         touch = not self.place.devbase or places.dir_owner(self.place) == places.OWNED
         if self.place.devbase and touch and not self.args.dry_run:
             places.record_pythons(self.place)
         receipt = places.receipt_of(self.place.tool_dir)
-        snap = uv_snapshot(self.place, receipt)
+        snap = uv_snapshot(self.place, receipt, install=False)
+        ndf_path = receipt.paths[0] if receipt.paths else None
         items, run = self.uninstall_plan(touch, receipt, snap)
         gone = run or receipt.state == "no-env"
         pythons = self.place.devbase and touch
@@ -381,9 +415,15 @@ class _Work:
             [f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in [*items, *rc, *swept, *py]] + [UNLINK_NOTE]
         )
         if self.args.dry_run:
-            return self.emit([*items, *rc, *swept, *py], "変える前の表示だけを出した（何も変えていない）")
+            return self.emit([*items, *rc, *swept, *py], "変える前の表示だけを出した（何も変えていない）", ndf_path=ndf_path)
+        gaps: list[dict[str, str]] = []
         if run:
-            gone = self.uv_uninstall(snap) or receipt.state == "no-env"
+            gone = self.uv_uninstall(snap)
+            if not gone:
+                items, gaps = _after_uv_failure(items)
+                gaps = gaps or [
+                    {"kind": "uninstall", "name": "uv tool uninstall", "reason": "失敗した（消すと予告したものは残っていない）"}
+                ]
         rc = places.remove_rc(self.place, True, self.acl)
         swept = legacy.sweep(self.environ, "apply", tool_dir=self.place.tool_dir)
         self.legacy_warning(swept)
@@ -391,7 +431,10 @@ class _Work:
         if self.place.devbase:
             self.warnings.append(SHARED)
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
-        return self.emit([*items, *rc, *swept, *py], "入れた ndf とシェルの設定を外した")
+        if gaps:
+            summary = "uv tool uninstall が失敗した（残ったものは items の kept）。原因を直してから ndf self uninstall を打ち直す"
+            return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
+        return self.emit([*items, *rc, *swept, *py], "入れた ndf とシェルの設定を外した", ndf_path=ndf_path)
 
     def uninstall_plan(self, touch: bool, receipt: Receipt, snap: Snapshot) -> tuple[list[Leftover], bool]:
         """uv の撤去を打つか。打たないときは、その理由を `kept` で返す。"""
@@ -402,18 +445,18 @@ class _Work:
             return [], False
         if receipt.state == "no-receipt":
             return [Leftover(env, "kept", "導入記録が無いので撤去しない")], False
-        foreign = [
-            Leftover(path, "kept", "NDF が置いたものではないので uv の撤去を打たない") for path, o in snap.owners if o.kind == "other"
-        ]
-        if foreign:
-            return foreign, False
+        # 記録の各パスが今回の uv の導入物（ndf-cli）か無いときだけ uv に消させる。前のバージョンのスクリプトは、依存を確かめる
+        # 古いエントリポイントの片付け（legacy.sweep）に任せ、uv には消させない
+        blocked = [Leftover(path, "kept", UV_KEEP[o.kind]) for path, o in snap.owners if o.kind in UV_KEEP]
+        if blocked:
+            return blocked, False
         return [
             Leftover(env, "removed", "uv tool uninstall で消す"),
-            *(Leftover(p, "removed", f"uv が消す（{o.kind}）") for p, o in snap.owners if o.kind != "absent"),
+            *(Leftover(p, "removed", "uv が消す（ndf-cli）") for p, o in snap.owners if o.kind == "ndf-cli"),
         ], True
 
     def uv_uninstall(self, snap: Snapshot) -> bool:
-        recheck_uv(self.place, snap)
+        recheck_uv(self.place, snap, install=False)
         proc = run_uv(["tool", "uninstall", legacy.UV_TOOL], self.place, self.environ)
         if proc.returncode != 0:
             self.warnings.append(f"uv tool uninstall が失敗した: {_uv_error(proc)}")

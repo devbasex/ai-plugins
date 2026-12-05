@@ -62,7 +62,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り）。ランチャー（cli/src/ndf_cli）は <CODEX_HOME か ~/.codex>/plugins/cache から NDF の導入を探す | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
-| `DEVBASE_SHELLRC_DIR` | user | path | — | devbase のシェルの設定のディレクトリ（devbase のイメージが /etc/environment で入れる）。ディレクトリを指せば ndf self が uv のツール・実行ファイル・Python を <dir>/.ndf の下へ、ndf.sh を <dir>/ndf.sh へ置く。古いエントリポイントの片付けは 10.x の ndf-relay.sh をここから探す。無ければ uv の既定の保存先と ~/.config/ndf/ndf.sh（片付けは ~/.shellrc.d） | 内部（予告なく変えてよい） |
+| `DEVBASE_SHELLRC_DIR` | user | path | — | devbase のシェルの設定のディレクトリ（devbase のイメージが /etc/environment で入れる）。値がディレクトリを指すとき、ndf self は uv のツール・実行ファイル・Python を <dir>/.ndf の下に置き、ndf.sh を <dir>/ndf.sh に置く。値が空か未設定か、ディレクトリを指さないときは devbase 以外として扱い、uv の既定の保存先を使い、ndf.sh を $XDG_CONFIG_HOME/ndf/ に置く。XDG_CONFIG_HOME が空か未設定なら、ndf.sh は ~/.config/ndf/ に置く。古いエントリポイントの片付けは、10.x の ndf-relay.sh をこの変数のディレクトリから探し、この変数が空か未設定なら ~/.shellrc.d から探す | 内部（予告なく変えてよい） |
 | `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
 | `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |

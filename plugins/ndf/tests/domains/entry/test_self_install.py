@@ -151,8 +151,10 @@ class FakeUv:
                 link.unlink()
             link.symlink_to(target)
         if args[:2] == ["tool", "uninstall"]:
+            for path in places.receipt_of(place.tool_dir).paths:  # uv と同じく、記録にあるものだけを消す
+                if path.is_symlink():
+                    path.unlink()
             shutil.rmtree(place.tool_dir / "ndf-cli")
-            (place.bin_dir / "ndf").unlink(missing_ok=True)
         return subprocess.CompletedProcess(args, 0, "", "")
 
     def named(self, head: str) -> list:
@@ -417,8 +419,33 @@ def test_uninstall_failure_of_uv_keeps_python(devbase, capsys):
     entry_cli.main(["install"])
     home = uv.named("tool install")[0][1]["python_home"]
     uv.fail = "tool uninstall"
-    entry_cli.main(["uninstall"])
-    assert home.exists() and any("uv tool uninstall" in w for w in last_result(capsys)["out"]["warnings"])
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) != 0
+    out = last_result(capsys)["out"]
+    assert home.exists() and any("uv tool uninstall" in w for w in out["warnings"])
+    # 予告で消すとした環境と実行ファイルは、残ったので kept に直り、欠けとして返る
+    env, link = rc / ".ndf" / "tools" / "ndf-cli", rc / ".ndf" / "bin" / "ndf"
+    rows = {(i["path"], i["action"]) for i in out["items"]}
+    assert {(str(env), "kept"), (str(link), "kept")} <= rows and not {(str(env), "removed"), (str(link), "removed")} & rows
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "incomplete"
+    assert {g["name"] for g in out["gaps"]} == {str(env), str(link)}
+
+
+def test_uninstall_leaves_legacy_script_at_install_path_to_legacy_sweep(devbase, monkeypatch, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    link = rc / ".ndf" / "bin" / "ndf"
+    link.unlink()
+    put(link, "#!/bin/sh\necho old\n", 0o755)
+    real = places.bin_owner
+    monkeypatch.setattr(
+        places, "bin_owner", lambda path, tool_dir, receipt: places.Owner("legacy", None) if path == link else real(path, tool_dir, receipt)
+    )
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) == 0
+    items = last_result(capsys)["out"]["items"]
+    assert uv.named("tool uninstall") == [] and link.exists()
+    assert {"path": str(link), "action": "kept", "reason": entry_cli.UV_KEEP["legacy"]} in items
 
 
 def test_rerun_after_interrupted_uninstall_drops_python(devbase, monkeypatch, capsys):
@@ -479,6 +506,20 @@ def test_install_outside_devbase_writes_ndf_sh_and_both_bash_files(plain, box, c
     capsys.readouterr()
     assert entry_cli.main(["uninstall"]) == 0
     assert (home / ".bashrc").read_text() == "alias ll='ls -l'\n" and not (home / ".bash_profile").exists() and not sh.exists()
+
+
+@pytest.mark.parametrize("dry", [[], ["--dry-run"]])
+def test_uninstall_outside_devbase_asks_only_tool_dir_and_follows_receipt(plain, box, capsys, dry):
+    home, uv = plain
+    entry_cli.main(["install"])
+    stray = put(box / "uvbin" / "ndf-extra", "#!/bin/sh\n", 0o755)  # 実行ファイルの保存先にあるが導入記録に無い
+    uv.calls.clear()
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall", *dry]) == 0
+    out = last_result(capsys)["out"]
+    assert [c[0] for c in uv.named("tool dir")] == [["tool", "dir"]]
+    assert str(stray) not in {i["path"] for i in out["items"]} and stray.exists()
+    assert out["metrics"]["ndf_path"] == str(box / "uvbin" / "ndf")
 
 
 def test_install_under_fish_writes_no_shell_files_and_warns(plain, monkeypatch, capsys):
