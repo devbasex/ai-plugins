@@ -450,6 +450,29 @@ def test_uninstall_leaves_legacy_script_at_install_path_to_legacy_sweep(devbase,
     # uv の環境を残したので、完了ではなく部分完了（incomplete）で返り、環境が kept に載る
     assert (str(env), "kept") in {(i["path"], i["action"]) for i in out["items"]}
     assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == [str(env)]
+    # 打ち直しは、ndf.sh を消した後の端末でも動く絶対パス（残した環境の ndf）で案内する
+    assert f"{env / 'bin' / 'ndf'} self uninstall" in out["summary"] and "動かしてから" in out["summary"]
+    rows = [i for i in out["items"] if i["path"] != str(env) and i["path"] != str(link) and i["path"] != str(rc / ".ndf-self.lock")]
+    removed = sum(1 for i in rows if i["action"] == "removed")
+    kept = sum(1 for i in rows if i["action"] == "kept")
+    assert f"{removed} 件を消し、{kept} 件を残した" in out["summary"]
+
+
+def test_uninstall_without_receipt_tells_not_to_move_env(devbase, capsys):
+    rc, uv = devbase
+    entry_cli.main(["install"])
+    env = rc / ".ndf" / "tools" / "ndf-cli"
+    (env / "uv-receipt.toml").unlink()
+    capsys.readouterr()
+    assert entry_cli.main(["uninstall"]) != 0
+    out = last_result(capsys)["out"]
+    assert uv.named("tool uninstall") == [] and env.exists()
+    assert "導入記録" in out["summary"] and "環境は動かさず" in out["summary"] and "動かしてから" not in out["summary"]
+    assert f"{env / 'bin' / 'ndf'} self uninstall" in out["summary"]
+
+
+def test_rerun_command_falls_back_to_plugin_launcher(tmp_path):
+    assert entry_cli._rerun_command(tmp_path / "ndf-cli") == str(identity.ROOT / "bin" / "ndf")
 
 
 def test_rerun_after_interrupted_uninstall_drops_python(devbase, monkeypatch, capsys):
@@ -597,9 +620,11 @@ def test_remove_rc_keeps_rc_it_cannot_replace_faithfully(plain, monkeypatch, cap
         monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
     capsys.readouterr()
     entry_cli.main(["uninstall"])
-    items = last_result(capsys)["out"]["items"]
+    out = last_result(capsys)["out"]
+    items = out["items"]
     assert (home / ".bashrc").read_text() == before
     assert {"path": str(home / ".bashrc"), "action": "kept", "reason": places.KEEP_RC} in items
+    assert " 0 件を残した" not in out["summary"]  # 残した起動ファイルを、要約で片付けたことにしない
     assert not [p for p in home.iterdir() if p.name.endswith(".tmp")]
 
 

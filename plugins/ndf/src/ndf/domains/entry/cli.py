@@ -20,6 +20,7 @@ import importlib
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -222,13 +223,29 @@ def recheck_uv(place: Place, before: Snapshot, install: bool = True) -> None:
         os.close(fd)
 
 
-# uv の撤去を見送り、ndf-cli の環境を残したときの欠けの理由（理由の詳細は items の kept）
+# uv の撤去を見送り、ndf-cli の環境を残したときの欠けの理由（理由の詳細は結果の要約と items の kept）
 KEPT_ENV = "uv の ndf-cli の環境を残した（理由は items の kept）"
 # uv の撤去を打たない、導入記録のパスのオーナーと理由（ほかの `ndf-cli`・`absent` だけなら uv に消させる）
 UV_KEEP = {
     "other": "NDF が置いたものではないので uv の撤去を打たない",
     "legacy": "前のバージョンの ndf に置き換わっているので uv の撤去を打たない（古いエントリポイントの片付けの判定に任せる）",
 }
+
+
+def _rerun_command(env: Path) -> str:
+    """撤去を打ち直すコマンドの先頭（絶対パス）。ndf.sh を消した後の新しい端末では PATH の ndf に頼れない。
+
+    残した uv の環境の `ndf` が実行できればそれを、無ければこのプラグインの `bin/ndf`（自分の根を自分で決める）を返す。
+    """
+    exe = env / "bin" / EXE
+    return shlex.quote(str(exe if os.access(exe, os.X_OK) else identity.ROOT / "bin" / EXE))
+
+
+def _cleanup_counts(cleanup: list[Leftover]) -> str:
+    """シェルの設定・古いエントリポイント・Python の片付けで、実際に消した数と残した数（一律に「片付けた」と書かない）。"""
+    removed = sum(1 for item in cleanup if item.action == "removed")
+    kept = sum(1 for item in cleanup if item.action == "kept")
+    return f"シェルの設定・古いエントリポイント・Python は {removed} 件を消し、{kept} 件を残した（items の removed・kept）"
 
 
 def _after_uv_failure(items: list[Leftover]) -> tuple[list[Leftover], list[dict[str, str]]]:
@@ -436,13 +453,31 @@ class _Work:
             self.warnings.append(SHARED)
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
         if gaps:
-            summary = (
-                f"{KEPT_ENV}。ndf.sh と rc の 1 行と古いエントリポイントは片付けた。理由のファイルを動かしてから ndf self uninstall を打ち直す"
-                if kept_env
-                else "uv tool uninstall が失敗した（残ったものは items の kept）。原因を直してから ndf self uninstall を打ち直す"
-            )
+            why = "failed" if run else receipt.state
+            summary = self.partial_summary(why, [*rc, *swept, *py])
             return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
-        return self.emit([*items, *rc, *swept, *py], "入れた ndf とシェルの設定を外した", ndf_path=ndf_path)
+        return self.emit([*items, *rc, *swept, *py], f"入れた ndf を外した。{_cleanup_counts([*rc, *swept, *py])}", ndf_path=ndf_path)
+
+    def partial_summary(self, why: str, cleanup: list[Leftover]) -> str:
+        """uv の環境を残した撤去の要約。残した理由・実際に消した数と残した数・絶対パスでの打ち直し方を組む。
+
+        `why` は `failed`（uv tool uninstall が失敗）・`no-receipt`（導入記録が読めない）・`ok`（記録の実行ファイルが撤去を妨げた）。
+        """
+        env = self.place.tool_dir / legacy.UV_TOOL
+        rerun = f"{_rerun_command(env)} self uninstall"
+        head = {
+            "failed": "uv tool uninstall が失敗し、items の kept のものが残った",
+            "no-receipt": f"導入記録（{env / 'uv-receipt.toml'}）が読めないので、uv の ndf-cli の環境（{env}）を残した",
+            "ok": f"導入記録にある実行ファイルに NDF の uv の導入物でないものがあるので、uv の ndf-cli の環境（{env}）を残した",
+        }[why]
+        middle = _cleanup_counts(cleanup)
+        tail = {
+            "failed": f"原因を直してから {rerun} を打ち直す",
+            # 記録が読めないまま環境を動かすと、uv が記録の実行ファイルを消せず、環境を指すリンクが残る
+            "no-receipt": f"環境は動かさず、導入記録を確かめて直してから {rerun} を打ち直す",
+            "ok": f"items の kept の実行ファイルを別の場所へ動かしてから {rerun} を打ち直す",
+        }[why]
+        return f"{head}。{middle}。{tail}"
 
     def uninstall_plan(self, touch: bool, receipt: Receipt, snap: Snapshot) -> tuple[list[Leftover], bool]:
         """uv の撤去を打つか。打たないときは、その理由を `kept` で返す。"""
