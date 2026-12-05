@@ -8,7 +8,8 @@
 - 用意（`prepare`）は排他の中で保留の更新の当て直し → 確かめ → symlink → `.claude.json` の同期 → 使用の届けの順に行い、
   書き戻し（`settle`）は排他の中で確かめ直してから同期し、使用の届けを消す。届けのある間、登録・削除は止まる（I10）
 
-同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files` にある（行数の上限のため分けた）。
+同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files`、使用の届けは `account_lease` にある
+（行数の上限のため分けた）。
 ここから同じ名前で引ける。
 
 10 系の `scripts/lib/claude_account_dir.py` の symlink の作りを移し、確かめと認証の上書きを足した。
@@ -20,7 +21,6 @@ import errno
 import glob
 import json
 import os
-import secrets
 import stat
 import sys
 import time
@@ -29,11 +29,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
 
-from ndf.contracts import facts, limits
+from ndf.contracts import facts
 from ndf.domains.relay import account_files, claude_args, key_helper
 from ndf.domains.relay import account_registry as reg
 
-# 同期と認証ファイルの部品を同じ名前で引けるようにする（詳細設計の関数の表は account_dir に置く）
+# 同期・認証ファイル・使用の届けの部品を同じ名前で引けるようにする（詳細設計の関数の表は account_dir に置く）
 from ndf.domains.relay.account_files import REFRESH_LOCK as REFRESH_LOCK
 from ndf.domains.relay.account_files import apply_pending as apply_pending
 from ndf.domains.relay.account_files import pin_dir as pin_dir
@@ -41,6 +41,12 @@ from ndf.domains.relay.account_files import read_auth as read_auth
 from ndf.domains.relay.account_files import refresh_lock as refresh_lock
 from ndf.domains.relay.account_files import replace_auth as replace_auth
 from ndf.domains.relay.account_files import write_pending as write_pending
+from ndf.domains.relay.account_lease import _drop_lease as _drop_lease
+from ndf.domains.relay.account_lease import _new_lease as _new_lease
+from ndf.domains.relay.account_lease import acquire as acquire
+from ndf.domains.relay.account_lease import attach as attach
+from ndf.domains.relay.account_lease import in_use as in_use
+from ndf.domains.relay.account_lease import release as release
 from ndf.domains.relay.account_sync import LOCK_STALE as LOCK_STALE
 from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
@@ -89,6 +95,7 @@ REASONS = {
     "needs_relogin": "登録し直しが要る `needs_relogin` が立っている（登録し直しの途中で止まったか、認証が取り消された）。ndf relay account add {name} で登録し直す",
     "projects_not_shared": "アカウントの projects が共有の projects でない実体。中身を共有側へ移して消す",
     "lock_timeout": "アカウントの排他を取れない（別のレーンが用意か書き戻しの途中）",
+    "refresh_busy": "トークンの更新を待つ期限までに、更新が終わらないか、アカウントの排他を取り直せない。認証ファイルを読まずに見送る",
     "io_error": "アカウントの設定ディレクトリへ書けない（symlink・共有側の作成・権限の補正）",
     "reregistered": "起動した後に登録し直された。新しい登録へは書き戻さない",
     "same_file": "共有側とアカウントの .claude.json が同じファイル。同期しない",
@@ -784,93 +791,6 @@ def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch) ->
     return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps)
 
 
-# ---------------------------------------------------------------- 使用の届け（I10）
-
-
-def _who(pid: int) -> dict[str, Any]:
-    return {"pid": pid, "start": reg.proc_start(pid)}
-
-
-def _lease_path(store: Path, name: str, lease: str) -> Path:
-    return reg.lease_dir(store, name) / f"{lease}.json"
-
-
-def _new_lease(store: Path, name: str, generation: str) -> str:
-    """`starting` の届けを書いて ID を返す。呼ぶ側が登録の排他を持つ。"""
-    lease = secrets.token_hex(8)
-    d = reg.lease_dir(store, name)
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    reg.write(d / f"{lease}.json", {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None})
-    return lease
-
-
-def _drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
-    if lease:
-        with suppress(OSError):  # noqa: NDF402 ファイル: 消せない届けはオーナーが死んだ後に残骸として消される
-            _lease_path(store, name, lease).unlink(missing_ok=True)
-
-
-def in_use(store: Path, name: str) -> bool:
-    """その名前に生きている使用の届けがあるか（残骸は消す）。呼ぶ側が登録の排他を持つ。"""
-    return bool(reg.live_leases(store, name))
-
-
-def attach(store: Path, name: str, lease: str, child_pid: int) -> Optional[str]:
-    """関所で止めた子の pid を届けに書き、`running` にする。書けなければ理由の符号（`child_unknown`・`lease_lost`・
-    `lock_timeout`・`write_failed`）。子の開始時刻を取れなければ `child_unknown`（起動の失敗として呼び手が子を止めて回収する）。"""
-    path = _lease_path(store, name, lease)
-    child = _who(child_pid)
-    if child["start"] is None:
-        return "child_unknown"
-    try:
-        with reg.locked(store, name):
-            try:
-                row = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・読めない届けは消されたものとする
-                return "lease_lost"
-            if not isinstance(row, dict):
-                return "lease_lost"
-            reg.write(path, {**row, "state": "running", "child": child})
-    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼び手が子を止めて回収する
-        return "lock_timeout"
-    except OSError:  # noqa: NDF401 ファイル: 書けない届けは呼び手が子を止めて回収する
-        return "write_failed"
-    return None
-
-
-def release(store: Path, name: str, lease: str) -> None:
-    """同期をせずに届けを消す（子の起動の失敗・`attach` の失敗・`acquire` で取った届けの子が終わった後）。
-
-    登録の排他を待ちきれなくても届けは消す（自分の届けを消すだけで、使用中を空きへ変える向きにしか動かない）。"""
-    try:
-        with reg.locked(store, name):
-            _drop_lease(store, name, lease)
-    except reg.AccountLockTimeout:  # 待ちきれなくても、子を回収した後の届けは残さない
-        _drop_lease(store, name, lease)
-
-
-def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
-    """用意をせずに届けを取る（`ndf plan` の `claude -p`）。設定ディレクトリと世代が今の登録と同じときだけ書く。
-
-    名前が無い・パスが違う（`config_mismatch`）・世代が違う（`reregistered`）・排他の待ち切れ・書けないときは `AccountError`。"""
-    try:
-        with reg.locked(store, name):
-            registered = reg.load(store, name)
-            if registered is None:
-                raise reg.NotRegistered(f"not_registered: アカウント {name} は登録されていない")
-            if os.path.realpath(config_dir) != os.path.realpath(reg.account_dir(store, name)):
-                raise reg.AccountError(f"config_mismatch: CLAUDE_CONFIG_DIR がアカウント {name} の設定ディレクトリでない")
-            if registered.generation != generation:
-                raise reg.AccountError(f"reregistered: アカウント {name} は起動した後に登録し直された")
-            if registered.needs_relogin:  # 認証ファイルを置き換えた直後に止まった登録し直しは、旧世代のままでも別アカウントの認証を持つ
-                raise reg.AccountError(f"needs_relogin: アカウント {name} は登録し直しが要る")
-            return _new_lease(store, name, generation)
-    except reg.AccountLockTimeout as exc:
-        raise reg.AccountError(f"lock_timeout: アカウント {name} の排他を取れない") from exc
-    except OSError as exc:
-        raise reg.AccountError(f"write_failed: アカウント {name} の使用の届けを書けない") from exc
-
-
 # ---------------------------------------------------------------- 起動の関所
 
 
@@ -918,15 +838,24 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
     return got
 
 
-def _prepare_once(w: _Where, launch: Launch, deadline: Optional[float]) -> Optional[Prepared]:
-    """登録の排他を取って 1 回試す。更新の排他があり待ちの上限の前なら、何も読み書きせずに None（排他を放して待つ）。"""
+def _prepare_once(w: _Where, launch: Launch, found: Optional[float]) -> Optional[Prepared]:
+    """登録の排他を取って 1 回試す。更新の途中でありうれば（`account_files.refresh_wait`）、何も読み書きせずに None（放して待つ）。
+
+    更新を待ち始めた後（`found` がある）は、登録の排他の待ちも、待つ期限（見つけてから `account_files.refresh_hold`）までの
+    残りで打ち切り、取れなければ認証ファイルを読まずに `refresh_busy` で見送る。期限の後の扱いは、排他を取り直して確かめた
+    時点の状態で決める（その時点で更新の排他が消えていれば、この候補で続ける）。NDF の更新がその時点でもまだ終わらなければ、
+    認証ファイルを読まずに `refresh_busy` で見送る。"""
+    wait = None if found is None else max(0.0, found + account_files.refresh_hold() - time.monotonic())
     try:
-        with reg.locked(w.store, w.name):
-            if os.path.lexists(w.account / REFRESH_LOCK) and (deadline is None or time.monotonic() < deadline):
+        with reg.locked(w.store, w.name, wait=wait):
+            state = account_files.refresh_wait(w.account, w.store, w.name, found)
+            if state is account_files.RefreshWait.WAIT:
                 return None
+            if state is account_files.RefreshWait.GIVE_UP:
+                return _refused(w, "refresh_busy")
             return _prepare_locked(w, launch)
     except reg.AccountLockTimeout:  # 排他を取れなければ起動を飛ばして次の候補へ
-        return _refused(w, "lock_timeout")
+        return _refused(w, "lock_timeout" if found is None else "refresh_busy")
 
 
 def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
@@ -959,16 +888,16 @@ def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
 def prepare(store: Path, name: str, environ: Mapping[str, str], launch: Launch) -> Prepared:
     """アカウントの排他の中で、保留の更新 → 確かめ → symlink → 同期 → 権限 → 使用の届け（`starting`）の順に用意する。
 
-    更新の排他（`.oauth_refresh.lock`）がある間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ちの上限は
-    `relay.oauth-refresh` と `claude-accounts.lock` の秒の和で、超えても有れば残骸として続ける。"""
+    更新の排他（`.oauth_refresh.lock`）にオーナーがありうる間は、登録の排他を放して 0.1 秒おきに初めからやり直す。待ち方と
+    上限はオーナーで分ける（`account_files.refresh_wait`）。"""
     w = _where(store, name, environ)
-    deadline: Optional[float] = None
+    found: Optional[float] = None
     while True:
-        got = _prepare_once(w, launch, deadline)
+        got = _prepare_once(w, launch, found)
         if got is not None:
             return got
-        if deadline is None:
-            deadline = time.monotonic() + limits.seconds("relay.oauth-refresh") + limits.seconds("claude-accounts.lock")
+        if found is None:
+            found = time.monotonic()
         time.sleep(0.1)
 
 

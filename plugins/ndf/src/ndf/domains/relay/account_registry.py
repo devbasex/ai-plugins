@@ -283,24 +283,42 @@ def _alive(who: Any) -> bool:
     return _seen(who) is not False
 
 
-def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
-    """生きている使用の届け（`owner` か `child` が開始時刻も同じで生きているか、確かめられない）。残骸と読めない届けは消して進む。
+def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[str, Any]]]]:
+    """使用の届けを 1 件ずつ読み、(パス, 生きていればその中身・残骸か読めなければ None) を流す。消さない。
 
-    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
+    生きているとは、`owner` か `child` が開始時刻も同じで生きているか、確かめられないこと。置き換えで書く届けが読めなければ
+    残骸とする。読み方と生きているかの判定はここだけに置き、全件を集めるか 1 件で打ち切るかは呼ぶ側が選ぶ。
+    """
     d = lease_dir(store, name)
     if not d.is_dir():
-        return []
-    out = []
+        return
     for p in sorted(d.glob("*.json")):
         try:
             row = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            row = None  # 置き換えで書く届けが読めなければ残骸として消す
-        if isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child"))):
+        except (OSError, ValueError):  # 読めない届けは残骸とする（消すかは呼ぶ側が決める）
+            row = None
+        alive = isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child")))
+        yield p, row if alive else None
+
+
+def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
+    """生きている使用の届け（`_scan_leases`）。残骸と読めない届けは消して進む。
+
+    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
+    out = []
+    for p, row in _scan_leases(store, name):
+        if row is not None:
             out.append(row)
         else:
             p.unlink(missing_ok=True)
     return out
+
+
+def any_live_lease(store: Path, name: str) -> bool:
+    """生きている使用の届けが 1 件でもあるか（`_scan_leases`）。最初の 1 件で打ち切り、残骸を消さない（消すのは `live_leases`）。
+
+    起動の前の用意が 0.1 秒おきに待つかを決めるのに使う。呼ぶ側が登録の排他を持つ。"""
+    return any(row is not None for _, row in _scan_leases(store, name))
 
 
 def refuse_in_use(store: Path, name: str) -> None:

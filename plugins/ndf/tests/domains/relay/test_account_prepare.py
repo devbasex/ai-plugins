@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from ndf.domains.relay import account_dir as ad
+from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import accounts
 from relay_children import _json
 
 ACCESS = "fake-access-value-3604-u3"
@@ -255,6 +259,81 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
             assert first and not second
         assert (w["acc"] / ad.REFRESH_LOCK).is_dir()  # 取れなかった側は消さない
     assert not (w["acc"] / ad.REFRESH_LOCK).exists()
+
+
+def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_path):
+    # オーナーのいない残骸は初回から待たない。マーカーを持つ NDF の更新はマーカーを持つ期間の最長まで待って見送る。マーカーの無い更新でありうる間
+    # （取得の排他か生きている届け）は refresh_hold まで待つ
+    w = _world(tmp_path)
+    store, name, acc = w["store"], "work1", w["acc"]
+    go, wait, give_up = account_files.RefreshWait.GO, account_files.RefreshWait.WAIT, account_files.RefreshWait.GIVE_UP
+    now = time.monotonic()
+    soon = now - 1  # 見つけてから 1 秒
+    held = now - account_files.refresh_hold() - 1  # refresh_hold を過ぎた
+    assert account_files.refresh_wait(acc, store, name, None) is go  # 更新の排他が無い
+    (acc / ad.REFRESH_LOCK).mkdir()
+    assert account_files.refresh_wait(acc, store, name, None) is go  # マーカーも取得も届けも無い残骸は、見つけた初回から待たない
+    with account_files.ndf_refreshing(store, name) as got:  # NDF の更新が送る前の準備か POST か保存の途中
+        assert got and account_files.refresh_wait(acc, store, name, None) is wait
+        assert account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is give_up  # マーカーを持つ期間を過ぎたら、読まずに見送る
+    with accounts.fetch_lock(store, name, 0) as got:  # マーカーを持たない取得（マーカーを足す前のバージョンの更新か GET だけ）
+        assert got and account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
+    with reg.locked(store, name):
+        lease = ad._new_lease(store, name, "g1")  # このプロセスがオーナーの生きている届け（claude が更新しうる）
+        assert account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
+    ad._drop_lease(store, name, lease)
+    with reg.locked(store, name):
+        assert account_files.refresh_wait(acc, store, name, soon) is go
+
+
+def test_prepare_skips_the_candidate_without_reading_auth_when_an_ndf_refresh_is_stuck(tmp_path, monkeypatch):
+    w = _world(tmp_path)
+    (w["acc"] / ad.REFRESH_LOCK).mkdir()
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: account_files.RefreshWait.GIVE_UP)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy" and _leases(w) == {}
+
+
+def test_prepare_bounds_the_registry_lock_wait_by_the_refresh_deadline(tmp_path, monkeypatch):
+    # 更新を待ち始めた後は、登録の排他の待ちを期限までの残りにし、取れなければ読まずに見送る
+    w = _world(tmp_path)
+    waits = []
+    real = reg.locked
+    states = iter([account_files.RefreshWait.WAIT])
+
+    @contextmanager
+    def locked(store, name, wait=None):
+        waits.append(wait)
+        if len(waits) > 1:
+            raise reg.AccountLockTimeout("取れない")
+        with real(store, name, wait) as x:
+            yield x
+
+    monkeypatch.setattr(reg, "locked", locked)
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: next(states))
+    monkeypatch.setattr(ad.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy"
+    assert waits[0] is None and 0 < waits[1] <= account_files.refresh_hold()
+
+
+def test_any_live_lease_stops_at_the_first_live_one_and_keeps_leftovers(tmp_path):
+    # 待つかの判定は最初の生きている届けで打ち切り、残骸を消さない（消すのは起動の前の用意の live_leases）
+    w = _world(tmp_path)
+    store, name = w["store"], "work1"
+    d = reg.lease_dir(store, name)
+    d.mkdir(parents=True, exist_ok=True)
+    _json(d / "dead.json", {"generation": "g1", "state": "running", "owner": {"pid": 1, "start": 0.0}, "child": None})
+    with reg.locked(store, name):
+        assert not reg.any_live_lease(store, name)
+        assert (d / "dead.json").exists()
+        ad._new_lease(store, name, "g1")
+        assert reg.any_live_lease(store, name)
 
 
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):
