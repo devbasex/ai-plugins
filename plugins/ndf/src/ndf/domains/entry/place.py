@@ -48,6 +48,8 @@ MAC_LS = "/bin/ls"
 PY_NAME = re.compile(r"[0-9a-f]{32}")
 KEEP_RC = "所有者か ACL を保ったまま置き換えられない。`" + RC_MARKER.removeprefix("# ").split("（")[0] + "` の 1 行を手で消す"
 KEEP_SH = "所有者か ACL を保ったまま置き換えられないので書かない"
+# 新しく置く ndf.sh が、置く先の継承の ACL を受け継ぎうるときの理由（ACL で許された人が書き換えられる）
+KEEP_NEW_SH = "置く先のディレクトリに継承の ACL があるか確かめられないので置かない。その ACL を外すか、確かめてから打ち直す"
 # 読んだ後に別のもの（エディタの保存など）に置き換わったファイルを残す理由
 CHANGED = "読んだ後に書き換わったので残す。打ち直す"
 FUNCTION_LINES = (
@@ -531,20 +533,27 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
     """`ndf.sh` を置く。既にあれば所有者が自分で ACL が無いときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。
 
     判定のときに読んだ実体を、一時のファイルへ書き終えた後、置き換える直前に確かめ直し、違えば残す。無いと判定したときは
-    既存の名前を上書きしない公開で置き、その間に現れたファイルを残す。ACL は rc と同じ `_acl_free` で確かめる（macOS は `/bin/ls`）。
+    既存の名前を上書きしない公開で置き、その間に現れたファイルを残す。今の中身が置く中身と同じなら何も書かない。
+    ACL は、置き直しでは rc と同じ `_acl_free`、新しく置くときは `_new_file_acl_free` で確かめる（macOS は `/bin/ls`）。
     """
     state, diff, got = _sh_judge(place)
     if state in ("unmarked", "edited"):
         return _sh_kept(place.rc_file, state, diff)
+    body = rc_body(place.bin_dir, claude)
+    done = Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
+    if got is not None and got.data == body.encode("utf-8"):
+        return done  # 置く中身と同じなので書き換えず、ACL も確かめない（macOS で /bin/ls を起動しない）
     if state == "ours" and (os.lstat(place.rc_file).st_uid != os.geteuid() or not _acl_free(place.rc_file, acl_seen)):
         return Leftover(place.rc_file, "kept", KEEP_SH)
+    if got is None and not _new_file_acl_free(place.rc_file, acl_seen):
+        return Leftover(place.rc_file, "kept", KEEP_NEW_SH)
     if apply:
         same = None if got is None else (lambda: _same_as_read(place.rc_file, got.ident))
         try:
             # 新しく置くときは既存の名前を上書きしない公開にし、判定の後に現れたファイルを残す
             write_keeping_owner(
                 place.rc_file,
-                rc_body(place.bin_dir, claude),
+                body,
                 before_write=_inherited_acl_guard,
                 before_replace=same,
                 exclusive=got is None,
@@ -553,7 +562,7 @@ def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclS
             return Leftover(place.rc_file, "kept", CHANGED)
         except OSError:
             return Leftover(place.rc_file, "kept", KEEP_SH)
-    return Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
+    return done
 
 
 def write_rc(place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
@@ -709,12 +718,12 @@ def _acl_free(real: Path, acl_seen: dict[Path, AclSeen]) -> bool:
     return seen.ok
 
 
-def mac_acl_free(real: Path) -> bool:
-    """macOS の `/bin/ls -lde <rc> <親>` の 1 回の出力で、rc に ACL が無く、親に `file_inherit` の項目が無いかを判定する。"""
+def _mac_ls(paths: list[Path]) -> dict[str, list[str]] | None:
+    """macOS の `/bin/ls -lde <paths>` の 1 回の出力を、見出しの行ごとの ACL の項目の行に分ける。起動できなければ None。"""
     try:
-        out = subprocess.run([MAC_LS, "-lde", str(real), str(real.parent)], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run([MAC_LS, "-lde", *map(str, paths)], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.SubprocessError):  # noqa: NDF401 外部コマンド: 確かめられなければ ACL があるものとして置き換えない
-        return False
+        return None
     blocks: dict[str, list[str]] = {}
     head = None
     for row in out.splitlines():
@@ -723,8 +732,45 @@ def mac_acl_free(real: Path) -> bool:
         else:
             head = row
             blocks[head] = []
+    return blocks
+
+
+def mac_acl_free(real: Path) -> bool:
+    """macOS の `/bin/ls -lde <rc> <親>` の 1 回の出力で、rc に ACL が無く、親に `file_inherit` の項目が無いかを判定する。"""
+    blocks = _mac_ls([real, real.parent])
+    if blocks is None:
+        return False
     files = [h for h in blocks if h.endswith(f" {real}")]
     parents = [h for h in blocks if h.endswith(f" {real.parent}")]
     if len(files) != 1 or len(parents) != 1 or len(files[0].split()[0]) < 10:
         return False
     return files[0].split()[0][10:11] != "+" and not any("file_inherit" in row for row in blocks[parents[0]])
+
+
+def mac_inherit_free(directory: Path) -> bool:
+    """macOS の `/bin/ls -lde <dir>` の 1 回の出力で、`directory` に継承の指定（`file_inherit`・`directory_inherit`）の付いた項目が無いか。
+
+    新しく置くファイルが受け継ぐ ACL を、置く前に確かめる（置く先のディレクトリがまだ無ければ、作る元になる祖先を渡す）。
+    """
+    blocks = _mac_ls([directory])
+    if blocks is None:
+        return False
+    heads = [h for h in blocks if h.endswith(f" {directory}")]
+    return len(heads) == 1 and not any("_inherit" in row for row in blocks[heads[0]])
+
+
+def _new_file_acl_free(path: Path, acl_seen: dict[Path, AclSeen]) -> bool:
+    """新しく置く `path` が ACL を受け継がないか。Linux は書く前の一時ファイルで確かめる（`_inherited_acl_guard`）ので真。
+
+    macOS は、置く先のディレクトリ（無ければ、あるところまで遡った祖先）を `mac_inherit_free` で確かめ、表示と変える時で使い回す。
+    """
+    if hasattr(os, "listxattr"):
+        return True
+    top = next(d for d in path.parents if os.path.lexists(d))
+    st = os.stat(top)
+    stamp = ((st.st_dev, st.st_ino, st.st_ctime_ns),)
+    seen = acl_seen.get(top)
+    if seen is None or seen.stamp != stamp:
+        seen = AclSeen(stamp, mac_inherit_free(top))
+        acl_seen[top] = seen
+    return seen.ok
