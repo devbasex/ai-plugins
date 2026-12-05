@@ -16,7 +16,7 @@ import pytest
 from ndf.adapters import ci
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy, merge_approval, release_approval
-from ndf.domains.release import approval_decide, land, trail
+from ndf.domains.release import approval_decide, land, land_outcome, trail
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import HEAD, OTHER, FakeHub, pull, section
@@ -333,5 +333,5 @@ def _github_error(status: int, retry_after: Optional[float] = None, types: tuple
 )
 def test_a_failed_sync_tells_a_retry_from_a_missing_permission(exc: land.GitHubError, kind: str, wait: Optional[float]) -> None:
     # 戻す PR を読めない・マージできない失敗のうち、権限の不足は打ち直しを促さず、上限は解除までの秒を運ぶ
-    got = land._sync_failure(7, exc)
+    got = land_outcome.sync_stop(7, exc)
     assert (got.merged, got.kind, got.retry_after) == (False, kind, wait)

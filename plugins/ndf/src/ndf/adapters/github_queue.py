@@ -3,6 +3,7 @@
 - `dequeue`: 外す前の照会で、マージ済み・キューに無い・項目が入れ替わったを見分け、外した結果（`github_merge.Dequeued`）を返す。
   外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
 - `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
+- `put_in_queue`・`base_guard`: キューへの追加の送信と、送る直前のマージ先の照らし合わせ（`merge_onto`）
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
 - `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
@@ -35,6 +36,9 @@ class GitHub(Protocol):
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
     def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[Any, dict[str, Any], list[Any]]: ...
+    def pull(self, number: int) -> Pull: ...
+    def sending_once(self, before_send: Callable[[], None]) -> Any: ...
+    def _leave_queue(self, node_id: Any) -> Optional[str]: ...
     def _enqueue(
         self,
         pull: Pull,
@@ -55,7 +59,7 @@ PERMISSION_TYPES = ("FORBIDDEN", "INSUFFICIENT_SCOPES")
 TRANSIENT_PHRASES = ("something went wrong while executing your query",)
 
 
-def cause_of(exc: GitHubError) -> str:
+def failure_kind(exc: GitHubError) -> str:
     """GitHub の失敗の種類（`github_merge.TRANSIENT` など）。打ち直せば通りうる失敗（上限の 403 も）を先に見分ける。"""
     if exc.recoverable:
         return github_merge.TRANSIENT
@@ -66,7 +70,7 @@ def cause_of(exc: GitHubError) -> str:
 
 
 def _failed(exc: GitHubError) -> Dequeued:
-    return Dequeued(github_merge.DEQUEUE_FAILED, cause=cause_of(exc), retry_after=exc.retry_after)
+    return Dequeued(github_merge.DEQUEUE_FAILED, cause=failure_kind(exc), retry_after=exc.retry_after)
 
 
 def _queue_node(hub: GitHub, number: int) -> Any:
@@ -119,11 +123,43 @@ def enqueue_only(
     hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
 ) -> MergeOutcome:
     """REST のマージを送らずにキューへの追加だけを送る（`GitHub._enqueue`）。マージ先にキューが無ければ `refused`。
-    `expect_base` があれば、キューの状態の問い合わせで読んだマージ先と照らしてから入れる。"""
+    `expect_base` があれば、書き込みの順番を取った後・入れる直前に PR のマージ先と照らす。"""
     queued = hub._enqueue(pull, method, jump, expect, expect_base)
     if queued is not None:
         return queued
     return MergeOutcome(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} に merge queue が無い", pull.head_sha)
+
+
+def base_guard(hub: GitHub, number: int, base: str) -> Callable[[], None]:
+    """書き込みの順番を取った後・送る直前に PR を読み直し、マージ先が `base` でなければ `github_merge.BaseMoved` を投げる
+    （`sending_once` の `before_send`。順番を待つ間にマージ先が変わった PR を、決めたマージ先の外へ入れない）。"""
+
+    def check() -> None:
+        now = hub.pull(number)
+        if now.base_ref != base:
+            detail = f"#{number} のマージ先が送る直前に {base} から {now.base_ref} へ変わった。送らずに止める"
+            raise github_merge.BaseMoved(MergeOutcome(False, "refused", detail, now.head_sha))
+
+    return check
+
+
+def put_in_queue(
+    hub: GitHub, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect], expect_base: Optional[str] = None
+) -> tuple[Optional[MergeOutcome], Optional[str]]:
+    """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
+    変わっていれば外して `github_merge.TARGET_MOVED` で断る。`expect_base`（`merge_onto`）があれば、書き込みの順番を取った後・
+    送る直前にマージ先を照らし（`base_guard`）、入れた後のマージ先は呼び手のキューの待ちが読み直して確かめる。"""
+    sender = hub.sending_once(base_guard(hub, pull.number, expect_base)) if expect_base is not None else hub
+    data = sender.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+    entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
+    if expect is None:
+        return None, entry_at
+    after = hub.pull(pull.number)
+    if after.base_ref == expect.base:
+        return None, entry_at
+    hub._leave_queue(node_id)
+    detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
+    return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
 
 
 def update_ref(hub: GitHub, branch: str, before: str, after: str) -> Optional[str]:

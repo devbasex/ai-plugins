@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.adapters import ci, github_merge, github_queue, merge_queue
+from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
@@ -50,6 +50,9 @@ from ndf.core.production_merge import PROJECT_FILE
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
 from ndf.domains.release import required_checks
 from ndf.domains.release import version_store as store_mod
+from ndf.domains.release.land_outcome import How as How
+from ndf.domains.release.land_outcome import Landed as Landed
+from ndf.domains.release.land_outcome import sync_stop
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
@@ -78,52 +81,6 @@ class Required(NamedTuple):
 
     names: list[str]
     apps: dict[str, frozenset[int]]
-
-
-class How(NamedTuple):
-    """`Lander._merge` の送り方。`bypass` は管理者の迂回、`jump` はキューの先頭、`queue_only` はキューへの追加だけ、`sync` は
-    リリース後の戻す PR（マージ先を設定した戻し先と照らし、動いたときは打ち直しの手順を返す）。"""
-
-    bypass: bool = False
-    jump: bool = False
-    queue_only: bool = False
-    sync: bool = False
-
-
-class Landed(NamedTuple):
-    """マージの結果。止まったら `kind` に停止理由の種類。"""
-
-    merged: bool
-    kind: str | None
-    detail: str
-    sync_pr: int | None = None
-    # 本番ブランチへ入ったコミット（タグと GitHub Release を作るバージョン。本番ブランチへ入れていなければ None）
-    production_sha: str | None = None
-    # 本番の PR を管理者の迂回でマージしたか・迂回の記録の URL・記録を書けなかった理由（#3506）
-    admin: bool = False
-    admin_record: str | None = None
-    record_error: str | None = None
-    # CD の判定で古いと決めた回答の担い手（`approval_decide.STALE_USER`・`STALE_MVV`）と、書いた後処理の完了の記録のコメントの ID
-    stale: str | None = None
-    done_comment: int | None = None
-    # 止まった理由が GitHub の API の上限のときの、解除までの秒（結果の `cause.retry_after` へ渡す）
-    retry_after: float | None = None
-
-
-def _sync_failure(number: int, exc: GitHubError) -> Landed:
-    """戻す PR `number` を読めない・マージできない GitHub の失敗を、停止の種類へ分ける（`github_queue.cause_of`）。
-
-    上限は解除までの秒を添えて `infra_wait`、ほかの打ち直せば通る失敗は `transient`、権限の不足（401・403・
-    `INSUFFICIENT_SCOPES`）は打ち直しを促さずに `precondition`、それ以外は `github`。"""
-    cause = github_queue.cause_of(exc)
-    if cause == github_merge.PERMISSION:
-        return Landed(
-            False, "precondition", f"#{number} を読めない・マージできない（権限が足りない。トークンの権限を直してから打ち直す）: {exc}"
-        )
-    if cause == github_merge.TRANSIENT:
-        kind = "infra_wait" if exc.retry_after is not None else "transient"
-        return Landed(False, kind, f"#{number} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
-    return Landed(False, "github", f"#{number} を読めない（GitHub の誤り）: {exc}")
 
 
 def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
@@ -781,7 +738,13 @@ class Lander:
             now = self.hub.pull(number)
             if now.merged:
                 return Landed(True, None, f"#{number} をマージキューがマージした")
-            refused = self._queued_refusal(pull, now)
+            # 入れた後にマージ先が変わった PR を、決めたマージ先の外のキューでマージさせない（読み直した PR で照らし、要求を足さない）
+            moved = (
+                None
+                if now.base_ref == pull.base_ref
+                else Landed(False, "refused", f"#{number} のマージ先がキューの待ちの間に {now.base_ref} へ変わった")
+            )
+            refused = moved if moved is not None else self._queued_refusal(pull, now)
             if refused is not None:
                 self.hub.dequeue(number)
                 return refused._replace(detail=f"{refused.detail}。マージキューから外した")
@@ -868,7 +831,7 @@ class Lander:
                 synced = self._sync_again(sent, synced, deadline, method, queued)
         except GitHubError as exc:
             # 本番へのマージの結果を残したまま、打ち直せば通る失敗と、権限を直すまで通らない失敗を分けて止める
-            synced = _sync_failure(number, exc)
+            synced = sync_stop(number, exc)
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
 

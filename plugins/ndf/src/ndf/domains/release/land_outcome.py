@@ -1,0 +1,57 @@
+"""`land`（`ndf release-steps merge`）のマージの送り方（`How`）と結果（`Landed`）、戻す PR の GitHub の失敗の分け方（`sync_stop`）。
+
+`land` が 1000 行の上限を超えないよう分けた。`land` はここの `How`・`Landed` を同じ名前で出し直す。
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+from ndf.adapters import github_merge, github_queue
+from ndf.adapters.github import GitHubError
+
+
+class How(NamedTuple):
+    """`Lander._merge` の送り方。`bypass` は管理者の迂回、`jump` はキューの先頭、`queue_only` はキューへの追加だけ、`sync` は
+    リリース後の戻す PR（マージ先を設定した戻し先と照らし、動いたときは打ち直しの手順を返す）。"""
+
+    bypass: bool = False
+    jump: bool = False
+    queue_only: bool = False
+    sync: bool = False
+
+
+class Landed(NamedTuple):
+    """マージの結果。止まったら `kind` に停止理由の種類。"""
+
+    merged: bool
+    kind: str | None
+    detail: str
+    sync_pr: int | None = None
+    # 本番ブランチへ入ったコミット（タグと GitHub Release を作るバージョン。本番ブランチへ入れていなければ None）
+    production_sha: str | None = None
+    # 本番の PR を管理者の迂回でマージしたか・迂回の記録の URL・記録を書けなかった理由（#3506）
+    admin: bool = False
+    admin_record: str | None = None
+    record_error: str | None = None
+    # CD の判定で古いと決めた回答の担い手（`approval_decide.STALE_USER`・`STALE_MVV`）と、書いた後処理の完了の記録のコメントの ID
+    stale: str | None = None
+    done_comment: int | None = None
+    # 停止理由が GitHub の API の上限のときの、解除までの秒（結果の `cause.retry_after` へ渡す）
+    retry_after: float | None = None
+
+
+def sync_stop(number: int, exc: GitHubError) -> Landed:
+    """戻す PR `number` を読めない・マージできない GitHub の失敗を、停止の種類へ分ける（`github_queue.failure_kind`）。
+
+    上限は解除までの秒を添えて `infra_wait`、ほかの打ち直せば通る失敗は `transient`、権限の不足（401・403・
+    `INSUFFICIENT_SCOPES`）は打ち直しを促さずに `precondition`、それ以外は `github`。"""
+    cause = github_queue.failure_kind(exc)
+    if cause == github_merge.PERMISSION:
+        return Landed(
+            False, "precondition", f"#{number} を読めない・マージできない（権限が足りない。トークンの権限を直してから打ち直す）: {exc}"
+        )
+    if cause == github_merge.TRANSIENT:
+        kind = "infra_wait" if exc.retry_after is not None else "transient"
+        return Landed(False, kind, f"#{number} を読めない（一時的な失敗。打ち直す）: {exc}", retry_after=exc.retry_after)
+    return Landed(False, "github", f"#{number} を読めない（GitHub の誤り）: {exc}")

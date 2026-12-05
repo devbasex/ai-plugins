@@ -602,3 +602,11 @@ def test_a_sync_pr_whose_base_moved_is_not_sent(monkeypatch) -> None:
     lander = land.Lander(hub, strategy("plugin"), 60.0)
     done = lander._merge(pull(number=9, head=H2, base="feature", ref="main"), 60.0, "merge", land.How(sync=True))
     assert not done.merged and done.kind == "refused" and hub.merged == []
+
+
+def test_a_queued_pr_whose_base_moved_while_waiting_leaves_the_queue() -> None:
+    """キューへ入れた後にマージ先が変わった PR は、キューの待ちが読み直した PR で見つけてキューから外す（要求を足さない）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0)
+    assert not done.merged and done.kind == "refused" and hub.dequeued == [9]

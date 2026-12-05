@@ -10,7 +10,7 @@ import pytest
 from githubkit.exception import GraphQLFailed
 
 from ndf import ci_queue
-from ndf.adapters import github, github_merge, http
+from ndf.adapters import github, github_merge, github_queue, http
 from ndf.adapters.github import GitHubError, MergeExpect, MergeOutcome, Pull
 
 REPO = "o/r"
@@ -212,3 +212,13 @@ def test_actions_status_reads_only_github_com(monkeypatch, base_url, answer, wan
     monkeypatch.setattr(http, "request_json", lambda method, url, headers, timeout, options=None: asked.append(url) or answer)
     assert ci_queue.actions_status(base_url) == want
     assert asked == ([ci_queue.STATUS_URL] if "api.github.com" in base_url else [])
+
+
+def test_the_base_guard_stops_a_send_to_a_moved_base() -> None:
+    """送る直前の照らし合わせ（`base_guard`）は、読み直した PR のマージ先が決めたマージ先と違えば送らずに断りを投げる。"""
+    moved = Pull(7, "open", False, HEAD, "feat/x", "develop", "", "clean", "octocat", "MEMBER")
+    hub = SimpleNamespace(pull=lambda number: moved)
+    github_queue.base_guard(hub, 7, "develop")()
+    with pytest.raises(github_merge.BaseMoved) as raised:
+        github_queue.base_guard(hub, 7, "main")()
+    assert raised.value.outcome.kind == "refused" and not raised.value.outcome.merged

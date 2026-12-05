@@ -342,6 +342,14 @@ class Failure(Protocol):
     quota: Optional[str]
 
 
+class BaseMoved(Exception):
+    """送る直前の照らし合わせ（`github_queue.base_guard`）で、PR のマージ先が決めたマージ先から変わっていた。`outcome` は送らずに返す断り。"""
+
+    def __init__(self, outcome: "MergeOutcome") -> None:
+        super().__init__(outcome.detail)
+        self.outcome = outcome
+
+
 @dataclass(frozen=True)
 class MergeRoute:
     """マージの要求の打ち方。`send` が要求を打ってマージコミット（応答に無ければ空）を返し、`refused` が真とみなした誤りは断られたとして扱う。`how` は成功の文に

@@ -250,9 +250,19 @@ def test_unchanged_rounds_are_not_read_again(repo, st, capsys, monkeypatch):
     assert len(calls) == 1
 
 
-def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT, stopped_at: float = 0.0) -> dict:
-    monkeypatch.setattr(units_wait, "wall", lambda: 0.0)
+def _mark(st, tid: str) -> None:
+    """工程がステップを始めるときの目印を書く（前の起動の ID を消す。単位を流す処理の起動 `Requests.clear` はこの後）。"""
     units_wait.mark_current(run.work_root(st.root, tid), _root(st, tid).parent)
+
+
+def _no_requests(unit_dir: Path) -> bool:
+    return not any(unit_dir.glob(f"{units_wait.RESUME_PREFIX}*.json"))
+
+
+def _resume(monkeypatch, st, tid: str, branch: str = STOPPED_UNIT, stopped_at: float = 0.0, mark: bool = True) -> dict:
+    monkeypatch.setattr(units_wait, "wall", lambda: 0.0)
+    if mark:
+        _mark(st, tid)
     argv = ["resume", tid, "--unit", branch, "--stopped-at", repr(stopped_at), "--after", "5"]
     return run.COMMANDS["resume"](run.parser().parse_args(argv), Path("."), st)
 
@@ -261,14 +271,15 @@ def test_resume_hands_a_stopped_unit_to_the_running_stage(repo, st, capsys, monk
     tid = _new(capsys)
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
     requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     requests.clear()  # 工程の単位を流す処理の起動
     with store.run_lock(st, tid):
-        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["status"] == "ok" and got["next"] == _wait_after(tid, 5)
     # リクエストは単位の保存先に置き、動いている工程の単位を流す処理が、自分の起動と今の止まりに照らして消費する
     assert requests.take(["k"]) == ["k"]
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert _no_requests(path.parent)
     result.emit(got)
 
 
@@ -277,20 +288,60 @@ def test_a_resume_written_while_the_stage_is_relaunched_is_not_accepted(repo, st
     tid = _new(capsys)
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
     earlier = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
     earlier.clear()
     real = units_wait.units_flow.write_round_record
+    later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
 
     def relaunched(round_dir, name, text):
         real(round_dir, name, text)
-        units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).clear()  # 書いた直後に次の起動が始まる
+        if name != units_wait.LAUNCH_FILE:
+            later.clear()  # 書いた直後に次の起動が始まる
 
     monkeypatch.setattr(units_wait.units_flow, "write_round_record", relaunched)
     with store.run_lock(st, tid):
-        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["cause"]["kind"] == "precondition" and got["next"] == _wait_after(tid, 5)
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert _no_requests(path.parent)
     assert earlier.take(["k"]) == []
+
+
+def test_an_old_resume_that_fails_keeps_the_request_for_the_next_launch(repo, st, capsys, monkeypatch):
+    # 打ち直し前の resume が書いた後の照らし合わせで断っても、その間に打ち直し後の resume が置いたリクエストは消さない
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).clear()
+    real = units_wait.units_flow.write_round_record
+    later = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+
+    def relaunched(round_dir, name, text):
+        real(round_dir, name, text)
+        if name != units_wait.LAUNCH_FILE:
+            monkeypatch.setattr(units_wait.units_flow, "write_round_record", real)
+            later.clear()  # 次の起動が始まり、その起動へ向けた resume が先に受理される
+            assert _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)["status"] == "ok"
+
+    monkeypatch.setattr(units_wait.units_flow, "write_round_record", relaunched)
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
+    assert got["cause"]["kind"] == "precondition"
+    assert later.take(["k"]) == ["k"]
+
+
+def test_resume_is_not_accepted_until_the_relaunched_stage_takes_requests(repo, st, capsys, monkeypatch):
+    # 打ち直した工程が目印を書き直した後、単位を流す処理が受け付けを始める前は、前の起動の ID で受けない
+    tid = _new(capsys)
+    path = _round(st, tid, STOPPED_UNIT, "k-stop")
+    _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
+    _mark(st, tid)
+    units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).clear()
+    with store.run_lock(st, tid):
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))  # 打ち直した工程が目印を書き直す
+    assert got["cause"]["kind"] == "precondition" and "まだ単位の再開を受け付けていない" in got["cause"]["detail"]
+    assert _no_requests(path.parent)
 
 
 def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, monkeypatch):
@@ -302,10 +353,12 @@ def test_an_old_resume_command_does_not_resume_a_later_stop(repo, st, capsys, mo
     _routed(path, durable.run_name("k-stop"), old + 30, "resolved", "conductor", "incomplete")
     with store.run_lock(st, tid):
         got = _resume(monkeypatch, st, tid, stopped_at=old)
-    assert got["cause"]["kind"] == "precondition" and not (path.parent / units_wait.RESUME_FILE).exists()
-    (path.parent / units_wait.RESUME_FILE).write_text(json.dumps({"at": 0, "stopped_at": old}), encoding="utf-8")
-    assert units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT}).take(["k"]) == []
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert got["cause"]["kind"] == "precondition" and _no_requests(path.parent)
+    requests = units_wait.Requests(_root(st, tid), {"k": STOPPED_UNIT})
+    request = json.dumps({"at": 0, "stopped_at": old, "launch": requests.launch})
+    (path.parent / units_wait.resume_file(requests.launch)).write_text(request, encoding="utf-8")
+    assert requests.take(["k"]) == []
+    assert _no_requests(path.parent)
 
 
 def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, capsys, monkeypatch):
@@ -318,7 +371,7 @@ def test_resume_is_refused_while_the_running_stage_takes_no_resume(repo, st, cap
         got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
     assert got["cause"]["kind"] == "precondition" and "利用上限" in got["cause"]["detail"]
     assert got["next"] == _wait_after(tid, 5)
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert _no_requests(path.parent)
 
 
 def test_a_usage_limit_stop_left_from_an_earlier_run_does_not_refuse_resume(repo, st, capsys, monkeypatch):
@@ -328,9 +381,10 @@ def test_a_usage_limit_stop_left_from_an_earlier_run_does_not_refuse_resume(repo
     path = _round(st, tid, STOPPED_UNIT, "k-stop")
     _stopped(path, "k-stop", "resolved", "incomplete", epoch)
     _stopped(_round(st, tid, RUNNING_UNIT, "k-limit"), "k-limit", "impl", "usage_limit", epoch - 120)
+    _mark(st, tid)
     units_wait.Requests(_root(st, tid), {"a": STOPPED_UNIT, "b": RUNNING_UNIT}).clear()  # 工程の起動が前の目印を消す
     with store.run_lock(st, tid):
-        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path))
+        got = _resume(monkeypatch, st, tid, stopped_at=_stopped_at(path), mark=False)
     assert got["status"] == "ok"
 
 
@@ -363,7 +417,7 @@ def test_resume_without_a_running_stage_points_to_the_stage_retry(repo, st, caps
     _stopped(path, "k-stop", "resolved", "incomplete", _after_last_event(st, tid, 60))
     got = _resume(monkeypatch, st, tid)
     assert got["cause"]["kind"] == "precondition" and got["next"] == result.command(run.TOOL, "next", tid)
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert _no_requests(path.parent)
 
 
 def test_resume_refuses_a_unit_that_is_not_stopped(repo, st, capsys, monkeypatch):
@@ -375,7 +429,7 @@ def test_resume_refuses_a_unit_that_is_not_stopped(repo, st, capsys, monkeypatch
         unknown = _resume(monkeypatch, st, tid, "design/no-such-unit")
     assert got["cause"]["kind"] == "precondition" and "running" in got["cause"]["detail"]
     assert unknown["cause"]["kind"] == "precondition"
-    assert not (path.parent / units_wait.RESUME_FILE).exists()
+    assert _no_requests(path.parent)
 
 
 def test_a_step_whose_child_on_this_host_ended_is_not_running(repo, st, capsys, monkeypatch):

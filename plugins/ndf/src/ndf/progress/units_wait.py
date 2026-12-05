@@ -11,7 +11,7 @@
 止まった回を同じ保存先で打ち直すと `run.json` のキーが変わり、前の結果は今の回のものでなくなるので、止まりとして読まない。
 単位の保存先の下の、衝突を解く手順の保存先（`<単位>/base-sync/<番号>`）は別の単位にせず、元の単位の今に含める。
 
-止まった単位の再開（`ndf progress resume`）は、単位の保存先へリクエスト（`RESUME_FILE`）を書くだけである。リクエストを受けるのは動いている
+止まった単位の再開（`ndf progress resume`）は、単位の保存先へリクエスト（`resume_file`）を書くだけである。リクエストを受けるのは動いている
 工程の単位を流す処理（`units_flow.flow`。`Requests.take` を `Ops.resumed` に渡す）で、空いた並列のスロットで、単位の起動の経路
 （`units_invoke._start_unit`。単位の範囲の指示と環境変数を組み直す）から止まったステップの続きを流す。工程の外で単位のプランを
 打たないので、単位の起動の環境が欠けず、結果は工程のマージと後の単位の起動に入る。
@@ -19,9 +19,11 @@
 再開のコマンドとリクエストは、止まりの時刻（`--stopped-at`。回の記録の更新時刻で、回か実行が変われば変わる）で 1 つの止まりに
 結び付ける。打ち直した古いコマンドは、同じ単位の後の止まりを再開しない（書く側も受ける側も、今の止まりと照らす）。
 
-リクエストは、単位を流す処理の起動ごとの ID（`LAUNCH_FILE`）でも、その起動に結び付ける。`resume` は書いた後に目印と工程の
-稼働を読み直し、書く前と違えば（間に工程が打ち直された）リクエストを消して受けない。単位を流す処理は、自分の起動の ID を持つ
-リクエストだけを受ける（前の起動の保存先へ書いたリクエストを、次の起動の単位に当てない）。
+リクエストは、単位を流す処理の起動ごとの ID（`LAUNCH_FILE`）でも、その起動に結び付け、起動ごとの名前のファイルへ書く。
+ステップを始める作業は、目印を書き直す前に前の起動の ID を消し（`mark_current`）、単位を流す処理が受け付けを始めた時点で
+自分の ID を書く（`Requests.clear`）。目印を書き直した後は、新しい作業自身が書いた ID しか読めない。`resume` は書いた後に目印と
+起動の ID を読み直し、書く前と違えば（間に工程が打ち直された）自分の起動の名前のリクエストだけを消して受けない。単位を流す処理は、
+自分の起動の名前のリクエストだけを読む（前の起動へのリクエストを、次の起動の単位に当てない）。
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import process_group
-from ndf.contracts import internal, limits, result, routing
+from ndf.contracts import internal, limits, result, routing, worker_paths
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import queue_decide
 from ndf.core.plan import records as plan_records
@@ -45,16 +47,22 @@ from ndf.core.plan import steps as plan_steps
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.progress import issue_values, plan_runs, units_flow
 
-# 単位の保存先の、止まった単位の再開のリクエスト（`ndf progress resume` が書き、動いている工程の `units_flow.flow` が消費する）
-RESUME_FILE = "resume.json"
+# 単位の保存先の、止まった単位の再開のリクエストの名前の頭（`resume_file`。`ndf progress resume` が書き、動いている工程の
+# `units_flow.flow` が消費する）
+RESUME_PREFIX = "resume-"
 # 単位の根の、工程が再開のリクエストを読まなくなった目印（利用上限か作業場所への反映の停止。工程の起動ごとに消す）
 HALT_FILE = "resume-halted"
 # 作業の保存先の、今のステップの保存先を指す目印（`mark_current`）
 CURRENT_FILE = "units-current"
-# 単位の根の、単位を流す処理の起動の ID（`Requests.clear` が起動ごとに書き直し、`resume` がリクエストに添える）
+# 単位の根の、単位を流す処理の起動の ID（`mark_current` が消し、`Requests.clear` が起動ごとに書き、`resume` がリクエストに添える）
 LAUNCH_FILE = "resume-launch"
 # `ndf progress` の名前（`run_failed.TOOL` と同じ求め方。run_failed を読むと読み込みが循環する）
 TOOL = __package__.rpartition(".")[2]
+
+
+def resume_file(launch: str) -> str:
+    """起動 `launch` への再開のリクエストのファイルの名前（起動ごとに分け、前の起動の `resume` の後始末が後の起動のリクエストを消さない）。"""
+    return f"{RESUME_PREFIX}{launch}.json"
 
 
 def wall() -> float:
@@ -249,12 +257,13 @@ def unit_rows(units: Sequence[UnitNow], machine_id: str, after: Optional[float],
 def mark_current(work_root: Path, step_dir: Path) -> None:
     """工程を流す作業がステップを始めるときに、そのステップの保存先 `step_dir` と、書いた作業（プロセスの組とホスト）を、作業の
     保存先 `work_root` の目印に書く。`wait` と `resume` は DB を読まずに、この目印から今のステップの単位の根を決める。"""
-    path = work_root / CURRENT_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # 目印を書き直す前に、そのステップの前の起動の ID を消す（新しい作業が受け付けを始めるまで、`resume` が前の起動の ID と
+    # 新しい目印を組み合わせて受けない）
+    (step_dir / issue_values.UNITS_DIR / LAUNCH_FILE).unlink(missing_ok=True)
     record = {"step": step_dir.relative_to(work_root).as_posix(), "pgid": os.getpgrp(), "host": socket.gethostname()}
-    tmp = path.with_name(f"{CURRENT_FILE}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    # 既存の名前を開いてたどらず、新しい inode を公開する（共有の保存先でも、置かれたリンクの先を書き換えない）
+    with worker_paths.open_or_create(work_root) as wd:
+        worker_paths.write_file(wd, CURRENT_FILE, json.dumps(record) + "\n", private=True)
 
 
 class Marker(NamedTuple):
@@ -369,13 +378,14 @@ class Requests:
         return self.units_root / self.branches[key]
 
     def take(self, keys: Collection[str]) -> list[str]:
-        held = [k for k in keys if (self._dir(k) / RESUME_FILE).is_file()]
+        name = resume_file(self.launch)
+        held = [k for k in keys if (self._dir(k) / name).is_file()]
         if not held:
             return []
         reader = UnitsReader(self.units_root)
         found = []
         for key in held:
-            path = self._dir(key) / RESUME_FILE
+            path = self._dir(key) / name
             asked = _requested_stop(path, self.launch)
             path.unlink(missing_ok=True)
             now = reader.unit(self._dir(key))
@@ -387,12 +397,12 @@ class Requests:
         """前の起動の後に残ったリクエストと、再開を読まなくなった目印を消し、この起動の ID を書く（工程の起動は止まった単位を
         すべて始めるので、リクエストは要らない。目印は、この起動が利用上限などで単位を始めなくなったときに書き直す）。"""
         for key in self.branches:
-            (self._dir(key) / RESUME_FILE).unlink(missing_ok=True)
+            unit_dir = self._dir(key)
+            for old in unit_dir.glob(f"{RESUME_PREFIX}*.json") if unit_dir.is_dir() else ():
+                old.unlink(missing_ok=True)
         (self.units_root / HALT_FILE).unlink(missing_ok=True)
         self.units_root.mkdir(parents=True, exist_ok=True)
-        tmp = self.units_root / f"{LAUNCH_FILE}.{os.getpid()}.tmp"
-        tmp.write_text(self.launch + "\n", encoding="utf-8")
-        os.replace(tmp, self.units_root / LAUNCH_FILE)
+        units_flow.write_round_record(self.units_root, LAUNCH_FILE, self.launch + "\n")
 
     def halt(self) -> None:
         """この起動が単位を始め直さなくなった目印を書く（`resume` が受けずに理由を返す。`units_flow.Ops.on_halt`）。"""
@@ -414,18 +424,19 @@ def _requested_stop(path: Path, launch: str) -> Optional[float]:
     return float(held) if isinstance(held, (int, float)) and not isinstance(held, bool) else None
 
 
-def launch_of(units_root: Path) -> Optional[str]:
+def published_launch(units_root: Path) -> Optional[str]:
     """単位の根 `units_root` の、単位を流す処理の起動の ID（`Requests.clear`）。まだ書かれていなければ None。"""
     try:
         got = (units_root / LAUNCH_FILE).read_text(encoding="utf-8").strip()
     except OSError:  # noqa: NDF401 ファイル: 単位を流す処理がまだ起動していない
         return None
-    return got or None
+    return got if got != "" else None
 
 
 class Target(NamedTuple):
     """再開を渡す先の工程。`root` は動いている工程のステップの単位の根（まだ無ければ None）、`live` は工程を流す作業が動いているか。
-    `same` は、`root` と `live` を読んだ時の目印と工程の稼働が今も同じかを読み直す（リクエストを書いた後に照らす）。"""
+    `same` は、`root` を読んだ時の目印（書いた作業と、その作業が動いていること）が今も同じかを読み直す（リクエストを書いた後に、
+    起動の ID と組で照らす）。"""
 
     machine_id: str
     root: Optional[Path]
@@ -461,15 +472,15 @@ def request_resume(target: Target, branch: str, stopped_at: float, after: Option
     if refused is not None:
         return result.stopped(TOOL, "precondition", refused, next=wait_command(mid, after))
     assert now is not None
-    launch = launch_of(target.root)
+    launch = published_launch(target.root)
     if launch is None:
         detail = f"動いている工程は、まだ単位の再開を受け付けていない（単位 {branch} は、工程が単位を流し始めると止まったステップから続く）"
         return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
     request = json.dumps({"at": wall(), "stopped_at": stopped_at, "launch": launch}) + "\n"
-    units_flow.write_round_record(unit_dir, RESUME_FILE, request)
-    if not target.same() or launch_of(target.root) != launch:
-        # 書く間に工程が打ち直された。前の起動の保存先へ書いたリクエストは誰も受けないので、消して受けない
-        (unit_dir / RESUME_FILE).unlink(missing_ok=True)
+    units_flow.write_round_record(unit_dir, resume_file(launch), request)
+    if not target.same() or published_launch(target.root) != launch:
+        # 書く間に工程が打ち直された。前の起動へ書いたリクエストは誰も受けないので消して受けない（後の起動の名前のリクエストは消さない）
+        (unit_dir / resume_file(launch)).unlink(missing_ok=True)
         detail = f"再開を渡す間に、ステートマシン {mid} の工程が入れ替わった。wait で今の単位の止まりを読み直す"
         return result.stopped(TOOL, "precondition", detail, next=wait_command(mid, after))
     summary = f"単位 {branch} の再開を工程へ渡した。工程は空いた並列のスロットで、止まったステップ {now.now.step} から続ける"
