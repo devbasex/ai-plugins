@@ -461,12 +461,20 @@ class _Work:
     def emit(
         self, items: list[Leftover], summary: str, claude: bool | None = None, ndf_path: Path | None = None, gaps: list | None = None
     ) -> int:
-        """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。"""
+        """結果 JSON を出す。`ndf_path` を省けば実行ファイルの保存先の `ndf`。`gaps` があれば撤去が終わらなかった（incomplete）。
+
+        導入の記録を更新できなかった項目（`places.KEEP_RECORD`）があれば、それも欠けにして incomplete で返す。
+        """
         ndf = ndf_path if ndf_path is not None else (self.place.bin_dir / EXE if self.place.bin_dir is not None else None)
         metrics: dict[str, Any] = {"dry_run": bool(self.args.dry_run), **({"ndf_path": str(ndf)} if ndf is not None else {})}
         if claude is not None:
             metrics["claude_function"] = claude and any(i.path == self.place.rc_file and i.action == "placed" for i in items)
         rows = [_item_row(i) for i in items]
+        # 導入の記録を更新できなかったら、済んだとせず欠けにする（後の撤去が起動ファイルを見つけられない）
+        gaps = [
+            *(gaps or []),
+            *({"kind": "record", "name": str(i.path), "reason": i.reason} for i in items if i.reason == places.KEEP_RECORD),
+        ]
         if gaps:
             return result.emit(result.stopped(TOOL, "incomplete", summary, items=rows, metrics=metrics, warnings=self.warnings, gaps=gaps))
         return result.emit(result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=self.warnings))

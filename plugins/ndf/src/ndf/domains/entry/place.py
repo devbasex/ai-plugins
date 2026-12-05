@@ -145,12 +145,14 @@ def startup_files(shell: str, environ: Mapping[str, str]) -> tuple[Path, ...]:
     return (home / ".bashrc", login)
 
 
-def _removal_rcs(place: Place, environ: Mapping[str, str]) -> list[Path]:
+def _removal_rcs(own: list[dict[str, Any]], environ: Mapping[str, str]) -> list[Path]:
     """撤去で 1 行を探す起動ファイル（bash と zsh の両方の候補と記録にあるもの）の実体。重なりは除く。
 
     記録のパスは、記録の `host` がこの端末を見分ける値（`_host`）と同じとき、つまりこの端末で 1 行を足したファイルのときだけ
-    加える（設定の同期で届いたほかの端末の記録から、候補の外のファイルを変える対象に加えない）。エディタの置き換えの保存で実体が
-    替わっても探せるよう、実体の識別では絞らない（ファイルごと消すときだけ `_made_id` で実体を確かめる）。
+    加える（設定の同期で届いたほかの端末の記録から、候補の外のファイルを変える対象に加えない）。`own` はこの端末の項目
+    （`_own_edits`）。エディタの置き換えの保存で実体が替わっても探せるよう、実体の識別では絞らない（ファイルごと消すとき
+    だけ `_made_id` で実体を確かめる）。記録したときは実体のパスだったので、パスのどこかがリンクに替わって解決した先が
+    変わっていれば、今の候補から届く実体のときだけ変える（共有の設定を変えない）。
     """
     home = _home_dir(environ)
     found = [home / ".bashrc", *(home / name for name in BASH_LOGIN), *_zsh_files(home, environ)]
@@ -159,10 +161,9 @@ def _removal_rcs(place: Place, environ: Mapping[str, str]) -> list[Path]:
         real = Path(os.path.realpath(path))
         if real not in out:
             out.append(real)
-    for path in sorted(_own_paths(place)):
-        # 記録だけにあるパスがほかの実体へのリンクに替わっていれば、今の候補から届く実体のときだけ変える（共有の設定を変えない）
+    for path in sorted({e["path"] for e in own}):
         real = Path(os.path.realpath(path))
-        if real not in out and not os.path.islink(path):
+        if real not in out and str(real) == os.path.abspath(path):
             out.append(real)
     return out
 
@@ -524,29 +525,49 @@ class AclSeen(NamedTuple):
     ok: bool
 
 
-def _rc_edits(place: Place) -> list[dict[str, Any]]:
+class _Record(NamedTuple):
+    """導入の記録の 1 回の読み取り。`got` は読んだ本文と実体（無ければ None）、`edits` は項目（無ければ空）。
+
+    `edits` が None なのは、リンク・読めないファイル・解釈できない形のとき（使わず、書き換えもしない）。
+    """
+
+    got: Any
+    edits: list[dict[str, Any]] | None
+
+
+def _read_record(place: Place) -> _Record:
+    """記録をリンクをたどらずに 1 回だけ読む（撤去の対象の選定も、更新の照合も同じ読み方にする）。"""
     if place.record is None:
-        return []
-    try:
-        return _parse_edits(place.record.read_bytes())
-    except OSError:  # noqa: NDF401 ファイル: 無い・読めない記録は項目が無いものとして扱う
-        return []
+        return _Record(None, [])
+    got = legacy._read_nofollow(place.record)
+    if got is None:
+        return _Record(None, None if os.path.lexists(place.record) else [])
+    return _Record(got, _parse_edits(got.data))
 
 
-def _parse_edits(raw: bytes) -> list[dict[str, Any]]:
-    """記録の本文から、パスを持つ項目を取り出す。形が違えば空。"""
+def _rc_edits(place: Place) -> list[dict[str, Any]]:
+    """使える記録の項目。リンク・読めない・解釈できない記録は使わない（空）。"""
+    return _read_record(place).edits or []
+
+
+def _parse_edits(raw: bytes) -> list[dict[str, Any]] | None:
+    """記録の本文の項目。JSON でない・形が違う・パスを持たない項目があれば None（記録が無いときと分ける）。"""
     try:
         data = json.loads(raw.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return []
+        return None
     edits = data.get("rc_edits") if isinstance(data, dict) else None
-    return [e for e in edits if isinstance(e, dict) and isinstance(e.get("path"), str)] if isinstance(edits, list) else []
+    if not isinstance(edits, list) or not all(isinstance(e, dict) and isinstance(e.get("path"), str) for e in edits):
+        return None
+    return edits
 
 
 # 記録の更新を、読んだ後に記録が書き換わったために読み直す回数の上限
 EDIT_RETRIES = 3
 # 記録を更新できなかったときに残す理由（結果の items に出し、更新できたとは返さない）
-KEEP_RECORD = "導入の記録を更新できなかった（リンク・読めない・読むたびに書き換わった）。記録を確かめてから打ち直す"
+KEEP_RECORD = "導入の記録を更新できなかった（リンク・読めない・形が違う・読むたびに書き換わった）。記録を確かめてから打ち直す"
+# 記録を先に書けなかったので、起動ファイルに 1 行を足さないとき（撤去が見つけられない追記を作らない）
+KEEP_RC_NO_RECORD = "導入の記録を書けないので足さない（撤去が見つけられなくなる）。記録を確かめて打ち直すか、次の 1 行を手で足す"
 # この端末を見分ける値の元（OS が導入の間変えない machine-id。無ければ端末の名前）
 MACHINE_ID_FILES = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
 
@@ -565,10 +586,9 @@ def _update_edits(place: Place, drop: frozenset[str] = frozenset(), put: Mapping
     """
     put = put or {}
     for _ in range(EDIT_RETRIES):
-        got = legacy._read_nofollow(place.record)
-        if got is None and os.path.lexists(place.record):
+        got, current = _read_record(place)
+        if current is None:
             return False
-        current = [] if got is None else _parse_edits(got.data)
         mine = set(drop) | set(put)
         new = [e for e in current if not any(_ours(e, path) for path in mine)] + list(put.values())
         if new == current:
@@ -801,9 +821,19 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
         return [Leftover(sh.path, "kept", why)]
-    put: dict[str, dict[str, Any]] = {}
-    recorded = _own_paths(place)
     out = list(unreadable)
+    # 足す前に、足す先と作るかを記録へ書く（書けなければ足さない。撤去が見つけられない追記や、作った事実の欠けを残さない）
+    ahead = {
+        str(real): {"path": str(real), "created": got is None, "host": _host(), "line": line} for real, got, _ in plan if real in adding
+    }
+    if apply and ahead and not _update_edits(place, put=ahead):
+        out += _record_item(place, False)
+        for real, _, aliases in [p for p in plan if p[0] in adding]:
+            out += [Leftover(name, "kept", f"{KEEP_RC_NO_RECORD}: {line}") for name in (real, *aliases)]
+        plan = [p for p in plan if p[0] not in adding]
+        ahead = {}
+    put: dict[str, dict[str, Any]] = {}
+    failed: set[str] = set()
     for real, got, aliases in plan:
         try:
             created = _append_rc_line(real, line, apply, got)
@@ -813,16 +843,15 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
             item = Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
         else:
             if created is not None:
-                # 実際に作るか足したら、この端末の同じパスの古い項目を今回の項目で置き換える
-                put[str(real)] = {"path": str(real), **created}
-            elif str(real) not in recorded:
-                # 既に 1 行があるのに記録が無い（前の記録の更新が失敗した）ときは、打ち直しで記録を補う。あれば記録を保つ
-                put[str(real)] = {"path": str(real), "created": False, "host": _host(), "file": list(got.ident[:2])}
+                # 足した後の実体の識別（作ったときは更新時刻も）で、先に書いた項目を置き換える
+                put[str(real)] = {**ahead.get(str(real), {"path": str(real)}), **created}
             item = Leftover(real, "placed", f"足す 1 行: {line}")
+        if item.action == "kept" and str(real) in ahead:
+            failed.add(str(real))
         out.append(item)
         out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
-    if apply:
-        out += _record_item(place, _update_edits(place, put=put))
+    if apply and (put or failed):
+        out += _record_item(place, _update_edits(place, drop=frozenset(failed), put=put))
     return [sh, *out]
 
 
@@ -890,17 +919,22 @@ def _drop_lines(
     place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str], shown: Mapping[Path, str] | None = None
 ) -> list[Leftover]:
     line = rc_line(place.rc_file)
+    # 記録はこの段で 1 回だけ読む（対象の選定・ファイルごと消すかの判定に同じ読み取りを使う）
+    own = _own_edits(_rc_edits(place))
     # この端末で作ったと記録し、実体の識別と更新時刻が作ったときのままのものだけを、空になったら消してよい
-    created = {e["path"]: _made_id(e) for e in _rc_edits(place) if e.get("created") is True and e.get("host") == _host()}
-    recorded = _own_paths(place)
+    created = {e["path"]: _made_id(e) for e in own if e.get("created") is True}
+    # 導入が記録した 1 行（記録の無い項目は今の 1 行）
+    recorded = {e["path"]: e["line"] if isinstance(e.get("line"), str) else line for e in own}
     out = []
-    # 1 行がもう無いこの端末の記録の項目（前の撤去の記録の更新が失敗した）も、打ち直しで外す
+    # 記録した 1 行がもう無いこの端末の項目（前の撤去の記録の更新が失敗した）も、打ち直しで外す
     gone: set[str] = set()
-    for real in _removal_rcs(place, environ):
+    for real in _removal_rcs(own, environ):
         got = legacy._read_nofollow(real)
         if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
-            if got is not None or not os.path.lexists(real):
-                gone |= {str(real)} & recorded
+            if str(real) in recorded and (
+                not os.path.lexists(real) or (got is not None and not _has_rc_line(got.data, recorded[str(real)]))
+            ):
+                gone.add(str(real))
             continue
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
         if shown is not None and real not in shown:
@@ -910,15 +944,15 @@ def _drop_lines(
             continue
         whole = same and (shown is None or shown[real] == DROP_WHOLE)
         out.append(_drop_line(real, got, line, apply, acl_seen, whole))
-    if apply:
-        dropped = frozenset(gone | {str(o.path) for o in out if o.action == "removed"})
+    dropped = frozenset(gone | {str(o.path) for o in out if o.action == "removed"})
+    if apply and dropped:
         out += _record_item(place, _update_edits(place, drop=dropped))
     return out
 
 
-def _own_paths(place: Place) -> set[str]:
-    """この端末が書いた記録の項目のパス。"""
-    return {e["path"] for e in _rc_edits(place) if e.get("host") == _host()}
+def _own_edits(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """この端末が書いた記録の項目。"""
+    return [e for e in edits if e.get("host") == _host()]
 
 
 def _file_id(value: Any) -> list[int] | None:

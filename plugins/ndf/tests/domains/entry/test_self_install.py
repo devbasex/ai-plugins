@@ -901,17 +901,16 @@ def test_cut_off_follows_a_chain_of_links(tmp_path):
 
 
 @pytest.mark.usefixtures("no_mac_ls")
-def test_reinstall_restores_a_lost_record_and_keeps_other_machines_items(plain, box, monkeypatch):
-    # 記録の更新が失敗して項目が無くても、打ち直しの導入が既にある 1 行の記録を補い、ZDOTDIR を外した撤去が見つける。
-    # 同じパスのほかの端末の項目は、この端末の導入・撤去で外さない
+def test_uninstall_keeps_another_machines_item_of_the_same_path(plain, box, monkeypatch):
+    # 同じパスのほかの端末の項目は、この端末の撤去で外さない。この端末の項目は ZDOTDIR を外した撤去でも見つかる
     zshrc = put(box / "zdot" / ".zshrc", "export A=1\n")
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.setenv("ZDOTDIR", str(zshrc.parent))
     record = plain[0] / ".config" / "ndf" / "self.json"
     assert entry_cli.main(["install"]) == 0
     other = {"path": str(zshrc), "created": False, "host": "another-machine", "file": [0, 0]}
-    record.write_text(json.dumps({"rc_edits": [other]}))
-    assert entry_cli.main(["install"]) == 0
+    data = json.loads(record.read_text())
+    record.write_text(json.dumps({"rc_edits": [*data["rc_edits"], other]}))
     monkeypatch.delenv("ZDOTDIR")
     assert entry_cli.main(["uninstall"]) == 0
     assert zshrc.read_text() == "export A=1\n"
@@ -919,17 +918,24 @@ def test_reinstall_restores_a_lost_record_and_keeps_other_machines_items(plain, 
 
 
 @pytest.mark.usefixtures("no_mac_ls")
-def test_install_reports_a_record_it_could_not_update(plain, box, capsys):
-    # 記録がリンクで更新できなければ、記録を変えず、更新できなかったことを結果の items に出す
+@pytest.mark.parametrize("record", ["link", "broken"])
+def test_install_adds_no_line_when_it_cannot_write_the_record(plain, box, capsys, record):
+    # 記録がリンクか解釈できない形なら、記録を変えず、起動ファイルにも足さず、欠け（incomplete）で返す
     home, _ = plain
-    target = put(box / "elsewhere.json", "{}")
-    (home / ".config" / "ndf").mkdir(parents=True)
-    (home / ".config" / "ndf" / "self.json").symlink_to(target)
+    path = home / ".config" / "ndf" / "self.json"
+    path.parent.mkdir(parents=True)
+    if record == "link":
+        target = put(box / "elsewhere.json", "{}")
+        path.symlink_to(target)
+    else:
+        target = put(path, '{"rc_edits": [1]}')
     capsys.readouterr()
-    assert entry_cli.main(["install"]) == 0
-    items = last_result(capsys)["out"]["items"]
-    assert {"path": str(home / ".config" / "ndf" / "self.json"), "action": "kept", "reason": places.KEEP_RECORD} in items
-    assert target.read_text() == "{}"
+    assert entry_cli.main(["install"]) == causes.exit_code("incomplete")
+    out = last_result(capsys)["out"]
+    assert {"path": str(path), "action": "kept", "reason": places.KEEP_RECORD} in out["items"]
+    assert [g["kind"] for g in out["gaps"]] == ["record"]
+    assert target.read_text() == ("{}" if record == "link" else '{"rc_edits": [1]}')
+    assert not (home / ".bashrc").exists() and not (home / ".bash_profile").exists()
 
 
 def test_cut_off_treats_a_double_slash_root_as_the_root(tmp_path):
