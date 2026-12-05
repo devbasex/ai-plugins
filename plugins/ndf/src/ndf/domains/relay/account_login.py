@@ -29,7 +29,7 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_dir, account_register, account_relogin
+from ndf.domains.relay import account_dir, account_files, account_register, account_relogin
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
@@ -140,11 +140,19 @@ def check_name(store: Path, name: str) -> None:
         raise LoginError("precondition", "macOS では登録できない（claude が資格情報を Keychain に置き、.credentials.json を書かない）")
 
 
+_NOT_LOCAL_DIR = "のディレクトリが保存先の中の実体でない（symlink など）"
+
+
 def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
-    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_block`）を確かめる。
+    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_block`）と本人を確かめられるか
+    （`_known_person`）を、同じ排他の中で 1 回読んだ登録で確かめる。
 
     使用中なら `AccountInUse`。登録済みでも、再登録が要る（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。"""
-    why = account_relogin.relogin_block(store, name, account_dir.shared_config_file(environ), now)
+    reg.refuse_in_use(store, name)
+    old = reg.load(store, name)
+    if old is None:
+        return
+    why = account_relogin.relogin_block(store, old, account_dir.shared_config_file(environ), now)
     if why == account_relogin.BUSY:
         raise LoginError("refused", f"{name} のトークンの更新の途中。何も変えていない。少し待って打ち直す")
     if why == account_relogin.LEFTOVER:
@@ -152,16 +160,21 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> No
         raise LoginError(
             "refused",
             f"{name} の更新の排他 {lock} が残っていて、オーナー（NDF か、同じ設定ディレクトリで動く Claude Code）を確かめられない。"
-            f"何も変えていない。{name} で Claude Code を動かしていなければ rmdir {lock} で消してから打ち直す",
+            f"何も変えていない。{name} を使う Claude Code と NDF（レーン・ラッパー・ndf relay account list などの使用率の取得）を"
+            f"すべて止めてから rmdir {lock} で消し、打ち直す（止める前に消すと、取り直した別の更新と重なる）",
         )
+    if why == account_relogin.NOT_LOCAL:
+        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
     if why is not None:
         raise LoginError(
             "refused",
             f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
         )
-    old = reg.load(store, name)
-    if old is not None:
-        _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
+    _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
+
+
+def _not_local_text(name: str, why: str) -> str:
+    return f"{name} のアカウント{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから打ち直す"
 
 
 def pending_dir(store: Path, name: str) -> Path:
@@ -350,14 +363,11 @@ def _known_person(store: Path, old: reg.Account, environ: Mapping[str, str]) -> 
     if isinstance(prev, reg.Identity):
         return prev
     why = {
-        account_relogin.NOT_LOCAL: "のディレクトリが保存先の中の実体でない（symlink など）",
+        account_relogin.NOT_LOCAL: _NOT_LOCAL_DIR,
         account_relogin.UNREADABLE: "の設定ファイルを読めず、本人を確かめられない",
         account_relogin.ORG_MISMATCH: "の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない",
     }[prev]
-    raise LoginError(
-        "refused",
-        f"{name} のアカウント{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから打ち直す",
-    )
+    raise LoginError("refused", _not_local_text(name, why))
 
 
 def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Mapping[str, str]) -> None:
@@ -382,10 +392,22 @@ def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Map
 def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
     """使用中の確かめから登録を終えるまで登録の排他を持ち続ける（使用の届けは同じ排他の中で書くので、その間に使用が始まらない）。
 
-    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。"""
+    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。登録し直しでは、認可コードを
+    渡す前に Claude Code と共用の更新の排他（`account_files.refresh_lock`）を取り、認証ファイルを置き換え終えるまで持つ（同じ
+    設定ディレクトリの更新と置き換えが重ならない）。取れなければ認可コードを渡さずに止める（同じコードで打ち直せる）。"""
     with reg.locked(store, name):
         _admit(store, name, environ, now)
-        return _pass_code(store, name, code, environ, now, settle)
+        account = reg.account_dir(store, name)
+        if not account.is_dir():
+            return _pass_code(store, name, code, environ, now, settle)
+        with account_files.refresh_lock(account) as got:
+            if not got:
+                raise LoginError(
+                    "refused",
+                    f"{name} のトークンの更新の途中で、認証ファイルを置き換えられない。認可コードは渡していない。"
+                    f"待機中のログインの期限までに、少し待って同じコードで打ち直す",
+                )
+            return _pass_code(store, name, code, environ, now, settle)
 
 
 def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:

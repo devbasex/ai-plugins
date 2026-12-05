@@ -315,6 +315,7 @@ def test_5238_a_refresh_lock_of_unknown_owner_is_left_and_explained(tmp_path, lo
     got = last_result(capsys.readouterr().out)
     assert got["cause"]["kind"] == "refused" and "更新の途中" not in got["cause"]["detail"]
     assert f"rmdir {d.resolve() / account_dir.REFRESH_LOCK}" in got["cause"]["detail"]
+    assert "NDF" in got["cause"]["detail"] and "すべて止めてから" in got["cause"]["detail"]
     assert (d / account_dir.REFRESH_LOCK).is_dir() and json.loads((d / account_registry.CRED_FILE).read_text()) == ENDED
     assert login.envs == []
 
@@ -335,6 +336,50 @@ def test_5238_a_live_refresh_lock_still_says_to_wait(tmp_path, login, monkeypatc
     with pytest.raises(account_login.LoginError) as got:
         account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
     assert "更新の途中" in str(got.value) and (d / account_dir.REFRESH_LOCK).is_dir()
+
+
+def test_5238_the_code_step_holds_the_shared_refresh_lock_while_replacing(tmp_path, login, monkeypatch):
+    """登録し直しの認可コードは、Claude Code と共用の更新の排他を取ってから渡し、置き換えを終えるまで持つ。"""
+    d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    real = account_login._pass_code
+    held: list = []
+
+    def recording(*args, **kwargs):
+        held.append((d / account_dir.REFRESH_LOCK).is_dir())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(account_login, "_pass_code", recording)
+    login.alive = False
+    assert not account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW).needs_code
+    assert held == [True] and not (d / account_dir.REFRESH_LOCK).exists()
+
+
+def test_5238_a_refresh_lock_taken_before_the_code_keeps_the_waiting_login(tmp_path, login, monkeypatch):
+    """共用の更新の排他を取れなければ、認可コードを渡さずに止め、待機中のログインを残す（同じコードで打ち直せる）。"""
+    _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+
+    @contextmanager
+    def taken(config_dir):
+        yield False
+
+    monkeypatch.setattr(account_login.account_files, "refresh_lock", taken)
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", "test-code", {"PATH": "/bin"}, now=NOW)
+    assert "認可コードは渡していない" in str(got.value)
+    assert account_login.pending_dir(tmp_path, "main").is_dir()
+
+
+def test_5238_a_registration_needing_relogin_whose_files_are_not_local_is_refused_before_the_browser(tmp_path, login):
+    """`needs_relogin` の登録でも、ディレクトリの実体を確かめられなければ（設定ファイルが symlink など）認可の前に止める。"""
+    d = _registered(tmp_path, "main", ENDED, needs_relogin=True)
+    (tmp_path / "elsewhere.json").write_text("{}", encoding="utf-8")
+    (d / account_registry.LEGACY_CONFIG_FILE).symlink_to(tmp_path / "elsewhere.json")
+    (d / account_dir.REFRESH_LOCK).mkdir()
+    with pytest.raises(account_login.LoginError) as got:
+        account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
+    assert "実体でない" in str(got.value) and login.envs == []
 
 
 def test_5238_an_old_registration_with_a_legacy_config_is_checked_against_it(tmp_path, login):

@@ -21,24 +21,23 @@ LIVE, BUSY, LEFTOVER = "live", "busy", "leftover"
 NOT_LOCAL, UNREADABLE, ORG_MISMATCH = account_dir.NOT_LOCAL, "unreadable", "org_mismatch"
 
 
-def relogin_block(store: Path, name: str, shared_file: Path, at: float) -> Optional[str]:
-    """`name` への登録（新規・登録し直し）を進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`・`LEFTOVER`）。
-    登録の排他の中で呼ぶ。
+def relogin_block(store: Path, old: reg.Account, shared_file: Path, at: float) -> Optional[str]:
+    """登録済みの `old` へ登録し直しを進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`・`LEFTOVER`・`NOT_LOCAL`）。
+    登録の排他の中で、使用中でないと確かめてから呼ぶ（`account_login._admit`）。
 
-    呼ぶ側は同じ名前の取得の排他を持つ（`account add` の約束。`cli_account._fetching`）。使用中なら最初に何も書かずに
-    `AccountInUse`（開始側とコード側の使用中の確かめを兼ね、排他を 1 回で済ませる）。登録が無ければ None。
+    呼ぶ側は同じ名前の取得の排他を持つ（`account add` の約束。`cli_account._fetching`）。
     登録し直しは、`needs_relogin` が立っているか、同じ世代の保留の更新を当ててもログインが切れている（回復しうる登録を置き換えない）か、
-    中身を確かめられずに残った保留（`stuck`。登録し直しで `backups/` へ移る。#5215 の決定 6）のときに進める。進める前と保留を今は
+    中身を確かめられずに残った保留（`stuck`。登録し直しで `backups/` へ移る。#5215 の決定 6）のときに進める。`needs_relogin` の
+    登録でも、ディレクトリがあって保存先の中の実体と確かめられなければ `NOT_LOCAL`（認可の前に止める）。進める前と保留を今は
     当てられない（`kept`）ときは、更新の排他（`.oauth_refresh.lock`）を見る。オーナーがいれば `BUSY`、オーナーが分からなければ
-    `LEFTOVER`（Claude Code と共用の排他なので NDF が作ったと確かめられず、消さない。残すと登録し直した後の更新も止まる）。"""
-    reg.refuse_in_use(store, name)
-    old = reg.load(store, name)
-    if old is None:
-        return None
+    `LEFTOVER`（Claude Code と共用の排他なので NDF が作ったと確かめられず、消さない。残すと登録し直した後の更新も止まる。#5243）。"""
+    name = old.name
     account = Path(os.path.abspath(reg.account_dir(store, name)))
     if old.needs_relogin:
         local = account_dir.check_local(store, account, shared_file)
-        return None if isinstance(local, str) else _lock_block(store, name, local.account)
+        if isinstance(local, str):
+            return NOT_LOCAL if os.path.lexists(account) else None  # ディレクトリの無い登録は新しく置く
+        return _lock_block(store, name, local.account)
     got = account_dir.settled_local(store, account, old.generation, shared_file)
     if got == "kept":
         return _lock_block(store, name, account) or BUSY

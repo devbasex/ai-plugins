@@ -308,6 +308,20 @@ def test_a_pending_refresh_is_kept_when_the_credentials_appear_after_the_check(t
     assert ad.apply_pending("g1", local) == "kept"
 
 
+def test_credentials_under_a_replaced_directory_are_not_judged_unreadable(tmp_path):
+    """確かめた後にアカウントのディレクトリが差し替わったら、古い記述子の下の認証ファイルで「読めない」と決めない。"""
+    w = _world(tmp_path)
+    local = _local(w)
+    d = os.open(w["acc"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert account_files._cred_in_place(d, local)
+        w["acc"].rename(tmp_path / "moved")
+        w["acc"].mkdir()
+        assert not account_files._cred_in_place(d, local)
+    finally:
+        os.close(d)
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)

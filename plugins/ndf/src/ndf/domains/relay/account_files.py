@@ -315,7 +315,15 @@ def _strict_pair(body: Any) -> Optional[str]:
 
 
 def _cred_in_place(d: int, local: Fixed) -> bool:
-    """認証ファイルが確かめた時点のままか（無かったなら今も無い、あったなら同じ実体の通常のファイル）。記述子 `d` の下で見る。"""
+    """認証ファイルが確かめた時点のままか（無かったなら今も無い、あったなら同じ実体の通常のファイル）。記述子 `d` の下で見る。
+
+    アカウントのディレクトリの実体が確かめた後に変わっていれば偽（古い記述子の下の認証ファイルで判断しない）。"""
+    try:
+        now_dir = os.lstat(local.account)
+    except OSError:  # noqa: NDF401 ファイル: 調べられないディレクトリは変わったとみなす（今は当てない）
+        return False
+    if (now_dir.st_dev, now_dir.st_ino) != local.ids.get("dir"):
+        return False
     want = local.ids.get(reg.CRED_FILE)
     try:
         st = os.stat(reg.CRED_FILE, dir_fd=d, follow_symlinks=False)
