@@ -66,9 +66,10 @@ def sync_stop(number: Optional[int], exc: GitHubError) -> Landed:
     return Landed(False, "github", f"{label} を読めない（GitHub の誤り）: {exc}")
 
 
-def queue_landed(pull: Pull, now: Pull) -> Landed:
+def queue_landed(pull: Pull, now: Pull, production: str) -> Landed:
     """キューの待ちで、マージ済みと読んだ PR `now` の結果。マージ先か HEAD が入れた PR `pull`（承認した HEAD）のものでなければ、
-    承認したマージは済んでいないので `refused` で止める（別のブランチか別の HEAD のマージを、承認したマージの完了と記録しない）。"""
+    承認したマージは済んでいないので `refused` で止める（別のブランチか別の HEAD のマージを、承認したマージの完了と記録しない）。
+    本番ブランチ `production` 宛ての PR なら、読んだマージのコミットを `production_sha` に残す（後続が PR を読み直さずに使う）。"""
     if now.base_ref != pull.base_ref:
         detail = f"#{pull.number} はマージキューの待ちの間に {pull.base_ref} でなく {now.base_ref} へマージされた。{pull.base_ref} へは入っていない"
         return Landed(False, "refused", detail)
@@ -78,7 +79,8 @@ def queue_landed(pull: Pull, now: Pull) -> Landed:
             "承認した HEAD のマージとしては記録しない"
         )
         return Landed(False, "refused", detail)
-    return Landed(True, None, f"#{pull.number} をマージキューがマージした")
+    sha = (now.merge_sha or None) if pull.base_ref == production else None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う
+    return Landed(True, None, f"#{pull.number} をマージキューがマージした", production_sha=sha)
 
 
 # キューに残っているかを利用者が確かめる手順（GitHub CLI の `gh pr view --json` はキューの状態の欄を持たない）

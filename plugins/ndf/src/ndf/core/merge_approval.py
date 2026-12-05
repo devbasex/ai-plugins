@@ -886,8 +886,10 @@ def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: i
     """追加時刻 `entry_at` の自分の項目を、根拠が `approval` と別の回答の外す側が外したか（結果が `removed` で、外れた項目の
     追加時刻が同じ）と、この項目を外しうる結果の無い意図の記録があるか（外す側の応答を待っている）。
 
-    待つ意図は、根拠が別の回答で、この項目を確かめた意図か、確かめずに外す意図のうちこの項目の結び付けより後のものに限る。
-    この項目を外した結果がすでにある（完了した操作がある）ときは待たない（応答を失った意図を、以後の離脱でいつまでも待たない）。"""
+    待つ意図は、根拠が別の回答で、この項目を外しうるものに限る。この項目を確かめた意図と、確かめずに外す意図のうちこの項目の
+    結び付けより後のものに加え、別の項目を確かめた意図のうちこの項目の前の項目の結び付けより後のものも待つ（外す側の照会と
+    外す変更の間に項目が入れ替わると、意図の項目でなくこの項目が外れる）。この項目を実際に外した結果（`removed`）がすでに
+    あるときは待たない（応答を失った意図を、以後の離脱でいつまでも待たない）。"""
     intents = {i.comment_id: i for i in records.intents}
     closed = {r.intent for r in records.results}
     removed = any(
@@ -895,12 +897,17 @@ def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: i
         and intents[r.intent].basis != approval
         for r in records.results
     )  # fmt: skip
-    settled = entry_at is not None and any(r.entry_at == entry_at and r.intent in intents for r in records.results)
+    # `entry_changed` の結果は、外さずに照会で読んだ今の項目の追加時刻を持つので、外した結果に数えない
+    settled = entry_at is not None and any(r.result == REMOVED and r.entry_at == entry_at and r.intent in intents for r in records.results)
     bound = entry_binding(records, entry_at)
     after = bound.comment_id if bound is not None else 0
+    # この項目より前の項目の、最も新しい結び付け（それより前の意図は、この項目が入る前に外す変更を送り終えている）
+    since = max((e.comment_id for e in records.entries if e.entry_at != entry_at and (bound is None or e.comment_id < after)), default=0)
 
     def targets(i: QueueIntent) -> bool:
-        return i.entry_at == entry_at if i.entry_at is not None else i.comment_id > after
+        if i.entry_at is None:
+            return i.comment_id > after
+        return i.entry_at == entry_at or i.comment_id > since
 
     pending = not settled and any(i.comment_id not in closed and i.basis != approval and targets(i) for i in records.intents)
     return removed, pending

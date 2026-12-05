@@ -311,6 +311,29 @@ def test_a_usage_limit_found_while_merging_marks_the_halt_before_the_next_merge(
     assert fake.at("merge", "A") < fake.at("halt", "") < fake.at("merge", "C")
 
 
+def test_the_refill_that_reads_a_halt_also_closes_the_resume_window():
+    # 補充の途中で別の単位が利用上限で終わっても、補充を止める判断と受け付けを止める判断が同じ止まりの判定を使う（r13-5）
+    seen: list[bool] = []
+    answers = iter([False, True])
+    noted: list[str] = []
+
+    class _Order:
+        def next(self, running, held):
+            return None
+
+    ops = units_flow.Ops(lambda u: None, lambda u, e: e, lambda got: False, resume_poll=1.0, on_halt=lambda: noted.append("halt"))
+    flow = units_flow._Flow(_Order(), ops)  # type: ignore[arg-type]
+
+    def halted() -> bool:
+        seen.append(next(answers, True))
+        return seen[-1]
+
+    flow.halted = halted  # type: ignore[method-assign]
+    flow.fill(None, 3)
+
+    assert not any(seen) or noted == ["halt"]
+
+
 def test_a_usage_limit_starts_nothing_more_but_merges_the_running_units():
     units = [_unit("A"), _unit("B"), _unit("C"), _unit("D", "B"), _unit("whole", issue=4, whole=True)]
     fake = Fake(units, ["A"], stops={"A": "usage_limit"})

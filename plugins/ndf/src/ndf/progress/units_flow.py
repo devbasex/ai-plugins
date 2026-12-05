@@ -255,10 +255,12 @@ class _Flow:
         self.broken: Optional[UnitsStopped] = None
         self.halt_noted = False
 
-    def note_halt(self) -> None:
+    def note_halt(self, halted: Optional[bool] = None) -> None:
         """単位を始め直さなくなったら、その時点で 1 回だけ `Ops.on_halt` を呼ぶ（`resume` が受けずに断る目印。停止を設定した
-        経路ごとに呼び、次に再開のリクエストを読む時点を待たない）。"""
-        if not self.halt_noted and self.ops.resume_poll is not None and self.halted():
+        経路ごとに呼び、次に再開のリクエストを読む時点を待たない）。`halted` は呼び手が補充や再開を止めると決めた `halted()` の
+        値で、渡されたらそれを使う（読み直すと、その間に終わった単位で補充の判断と受け付けの判断が食い違う）。"""
+        stop = self.halted() if halted is None else halted
+        if not self.halt_noted and self.ops.resume_poll is not None and stop:
             self.halt_noted = True
             self.ops.on_halt()
 
@@ -276,9 +278,13 @@ class _Flow:
         return self.ops.limited(future.result())
 
     def fill(self, executor: Any, limit: int) -> None:
-        """空いた本数だけ単位を始める。止まりを検知して始めないときも、その時点で再開の受け付けを止める（`note_halt`）。"""
-        self.note_halt()
-        while len(self.running) < limit and not self.halted():
+        """空いた本数だけ単位を始める。止まりを検知して始めないときも、その時点で再開の受け付けを止める（`note_halt`）。
+        補充を止める判断と受け付けを止める判断は、同じ 1 回の `halted()` の値で決める。"""
+        while True:
+            stop = self.halted()
+            self.note_halt(stop)
+            if stop or len(self.running) >= limit:
+                return
             held = bool(self.fresh or self.stuck) or self.board.waiting() or any(e.kind in WAIT_KINDS for e in self.failures.values())
             key = self.order.next([k for k, _ in self.running.values()], held)
             if key is None:
@@ -368,8 +374,9 @@ class _Flow:
     def resume(self, executor: Any, limit: int) -> bool:
         """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。始め直した単位が
         あれば真。新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
-        self.note_halt()
-        keys = self._resumable() if self.ops.resume_poll is not None and not self.halted() else []
+        stop = self.halted()
+        self.note_halt(stop)
+        keys = self._resumable() if self.ops.resume_poll is not None and not stop else []
         taken = list(self.ops.resumed(keys)) if keys else []
         for key in taken:
             del self.failures[key]

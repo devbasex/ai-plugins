@@ -480,6 +480,21 @@ def test_admin_ndf_settings_merges_the_production_pr_with_the_bypass_and_records
     assert HEAD in record and approval_decide.TRAIL_MARK not in record
 
 
+def test_a_resumed_admin_release_keeps_the_production_sha_when_the_trail_cannot_be_read() -> None:
+    """迂回の設定のマージ済みからの再開で、戻す PR の検索も利用者の証跡の読み直しも GitHub に断られても、確定した本番の
+    マージの SHA を停止の結果に残す（r13-7）。"""
+
+    class _Limited(AdminHub):
+        def comments(self, number: int) -> list[Authored]:
+            raise GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+
+    hub = _Limited(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
+    lander = _admin_lander(hub)
+    hub.responses[("GET", "/repos/o/r/pulls")] = GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+    done = lander.land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "infra_wait", "m1") and done.record_error is not None
+
+
 def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None:
     """受け入れ条件 8（条件 2〜4）: 証跡が無い・チェックが落ちた・待つ間に変更を要求されたら止まり、迂回しない。"""
     hub = AdminHub(pulls={7: pull()})
@@ -678,6 +693,25 @@ def test_merge_queue_waits_until_merged_then_syncs() -> None:
     now = [0.0]
     done = _queue_lander(hub, now, 600.0).land(7)
     assert done.merged and done.kind is None and now[0] == 2 * land.QUEUE_POLL_SECONDS
+
+
+def test_the_merge_sha_read_from_the_queue_survives_a_failed_pull_read_afterwards() -> None:
+    """キューのマージを確かめた応答のマージのコミットを結果に残し、後で PR を読み直せなくても production_sha を返す（r13-6）。"""
+
+    class _Flaky(_QueueHub):
+        landed = False
+
+        def pull(self, number: int) -> Pull:
+            if self.landed and number == 7:
+                raise GitHubError("読めない", 502)
+            got = super().pull(number)
+            self.landed = got.merged
+            return got
+
+    hub = _Flaky(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
+    done = _queue_lander(hub, [0.0], 600.0).land(7)
+    assert done.merged and done.kind is None and done.production_sha == "c" * 40
 
 
 def test_merge_queue_stops_with_rerun_hint_when_budget_runs_out() -> None:

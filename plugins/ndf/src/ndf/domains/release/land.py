@@ -700,7 +700,7 @@ class Lander:
             self._queue_seen.clear()
             now = self.hub.pull(number)
             if now.merged:
-                return queue_landed(pull, now)
+                return queue_landed(pull, now, self.production)
             # 入れた後にマージ先が変わった PR を、決めたマージ先の外のキューでマージさせない（読み直した PR で照らし、要求を足さない）
             moved = (
                 None
@@ -714,7 +714,7 @@ class Lander:
                 # 読み直しの間にキューがマージしていれば、外されたのではない
                 again = self.hub.pull(number)
                 if again.merged:
-                    return queue_landed(pull, again)
+                    return queue_landed(pull, again, self.production)
                 return Landed(
                     False,
                     "not_ci",
@@ -877,8 +877,14 @@ class Lander:
         sha = pull.merge_sha or None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う（`_sync` が読み直す）
         unrecorded = self._record_release(pull, sha)
         synced = self._sync(pull, deadline, sha)
-        if self.landing.admin and (judged := trail.user_judgment_at(self.hub, number, pull.head_sha)) is not None and judged.approved:
-            synced = self._record(pull, synced)
+        if self.landing.admin:
+            try:
+                judged = trail.user_judgment_at(self.hub, number, pull.head_sha)
+            except GitHubError as exc:
+                # 証跡を読めなくても、確定した本番のマージの SHA を持つ結果を返す（迂回の記録は打ち直しで補う）
+                return self._finish(pull, synced._replace(record_error=f"迂回の記録の前に利用者の証跡を読めない: {exc}"), unrecorded)
+            if judged is not None and judged.approved:
+                synced = self._record(pull, synced)
         return self._finish(pull, synced, unrecorded)
 
     def _record_release(self, pull: Pull, sha: Optional[str]) -> Optional[str]:
