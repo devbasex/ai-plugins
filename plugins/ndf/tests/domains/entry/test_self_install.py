@@ -408,7 +408,7 @@ def test_uninstall_keeps_everything_of_uv_when_install_path_is_users(devbase, ca
     link.unlink()
     put(link, "#!/bin/sh\necho mine\n", 0o755)
     capsys.readouterr()
-    assert entry_cli.main(["uninstall"]) == 0
+    assert entry_cli.main(["uninstall"]) != 0
     items = last_result(capsys)["out"]["items"]
     assert uv.named("tool uninstall") == [] and home.exists() and link.exists() and not (rc / "ndf.sh").exists()
     assert {"path": str(link), "action": "kept", "reason": "NDF が置いたものではないので uv の撤去を打たない"} in items
@@ -442,10 +442,14 @@ def test_uninstall_leaves_legacy_script_at_install_path_to_legacy_sweep(devbase,
         places, "bin_owner", lambda path, tool_dir, receipt: places.Owner("legacy", None) if path == link else real(path, tool_dir, receipt)
     )
     capsys.readouterr()
-    assert entry_cli.main(["uninstall"]) == 0
-    items = last_result(capsys)["out"]["items"]
-    assert uv.named("tool uninstall") == [] and link.exists()
-    assert {"path": str(link), "action": "kept", "reason": entry_cli.UV_KEEP["legacy"]} in items
+    assert entry_cli.main(["uninstall"]) != 0
+    out = last_result(capsys)["out"]
+    env = rc / ".ndf" / "tools" / "ndf-cli"
+    assert uv.named("tool uninstall") == [] and link.exists() and env.exists()
+    assert {"path": str(link), "action": "kept", "reason": entry_cli.UV_KEEP["legacy"]} in out["items"]
+    # uv の環境を残したので、完了ではなく部分完了（incomplete）で返り、環境が kept に載る
+    assert (str(env), "kept") in {(i["path"], i["action"]) for i in out["items"]}
+    assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == [str(env)]
 
 
 def test_rerun_after_interrupted_uninstall_drops_python(devbase, monkeypatch, capsys):

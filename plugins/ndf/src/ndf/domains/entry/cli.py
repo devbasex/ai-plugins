@@ -222,6 +222,8 @@ def recheck_uv(place: Place, before: Snapshot, install: bool = True) -> None:
         os.close(fd)
 
 
+# uv の撤去を見送り、ndf-cli の環境を残したときの欠けの理由（理由の詳細は items の kept）
+KEPT_ENV = "uv の ndf-cli の環境を残した（理由は items の kept）"
 # uv の撤去を打たない、導入記録のパスのオーナーと理由（ほかの `ndf-cli`・`absent` だけなら uv に消させる）
 UV_KEEP = {
     "other": "NDF が置いたものではないので uv の撤去を打たない",
@@ -416,7 +418,9 @@ class _Work:
         )
         if self.args.dry_run:
             return self.emit([*items, *rc, *swept, *py], "変える前の表示だけを出した（何も変えていない）", ndf_path=ndf_path)
-        gaps: list[dict[str, str]] = []
+        # uv の撤去を見送って環境を残したときは、ndf.sh・rc の 1 行・古いエントリポイントの片付けは続け、部分完了で返す
+        kept_env = touch and not run and receipt.state != "no-env"
+        gaps = [{"kind": "uninstall", "name": str(self.place.tool_dir / legacy.UV_TOOL), "reason": KEPT_ENV}] if kept_env else []
         if run:
             gone = self.uv_uninstall(snap)
             if not gone:
@@ -432,7 +436,11 @@ class _Work:
             self.warnings.append(SHARED)
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
         if gaps:
-            summary = "uv tool uninstall が失敗した（残ったものは items の kept）。原因を直してから ndf self uninstall を打ち直す"
+            summary = (
+                f"{KEPT_ENV}。ndf.sh と rc の 1 行と古いエントリポイントは片付けた。理由のファイルを動かしてから ndf self uninstall を打ち直す"
+                if kept_env
+                else "uv tool uninstall が失敗した（残ったものは items の kept）。原因を直してから ndf self uninstall を打ち直す"
+            )
             return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
         return self.emit([*items, *rc, *swept, *py], "入れた ndf とシェルの設定を外した", ndf_path=ndf_path)
 
@@ -449,7 +457,7 @@ class _Work:
         # 古いエントリポイントの片付け（legacy.sweep）に任せ、uv には消させない
         blocked = [Leftover(path, "kept", UV_KEEP[o.kind]) for path, o in snap.owners if o.kind in UV_KEEP]
         if blocked:
-            return blocked, False
+            return [Leftover(env, "kept", "導入記録のパスに NDF の uv の導入物でないものがあるので撤去しない"), *blocked], False
         return [
             Leftover(env, "removed", "uv tool uninstall で消す"),
             *(Leftover(p, "removed", "uv が消す（ndf-cli）") for p, o in snap.owners if o.kind == "ndf-cli"),
