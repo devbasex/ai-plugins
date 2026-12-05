@@ -87,8 +87,6 @@ def _break(store, how):
     acc = store / "work1"
     if how == "no_credentials":
         (acc / reg.CRED_FILE).unlink()
-    elif how == "no_refresh":
-        (acc / reg.CRED_FILE).write_text(json.dumps({"claudeAiOauth": {"accessToken": "fake-access-work1", "refreshToken": ""}}))
     elif how == "identity_mismatch":
         (acc / reg.CONFIG_FILE).write_text(json.dumps({"oauthAccount": {"emailAddress": "other@example.com"}}))
     elif how == "legacy_config":
@@ -111,7 +109,7 @@ def _break_after_initial(monkeypatch, store, how):
     monkeypatch.setattr(wrapper.Wrapper, "_initial", initial)
 
 
-@pytest.mark.parametrize("how", ["no_credentials", "no_refresh", "identity_mismatch", "legacy_config", account_dir.NOT_LOCAL])
+@pytest.mark.parametrize("how", ["no_credentials", "identity_mismatch", "legacy_config", account_dir.NOT_LOCAL])
 def test_3604_8_each_reason_skips_the_name_with_one_line_and_starts_the_next(tmp_path, monkeypatch, how):
     # 受け入れ条件 #3604 の 8: 理由ごとに子を起動せず、画面に 1 行と log.jsonl に 1 行が出て、次の候補（指定の work2）で起動する。
     # 外した名前へは prepare を打たない

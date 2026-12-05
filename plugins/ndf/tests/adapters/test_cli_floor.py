@@ -115,6 +115,7 @@ GUARDS = {
     "refuse_old",  # adapters/cli_floor.py: 古ければ起動の箇所の例外へ直す
     "require_claude",  # relay/account_login.py: 古い claude を LoginError("precondition") に直す
     "precheck_claude",  # adapters/claude_precheck.py: 起動の直前の確かめ（recheck の後に require_claude）
+    "_refuse_old_claude",  # relay/wrapper_launch.py: 古い claude をラッパーの停止理由（precondition）に直す（#5215）
 }
 # 表の実行ファイルを起動するが比べを持たない関数と、その理由
 EXEMPT = {
@@ -267,3 +268,20 @@ def test_issue_1959_require_waiting_for_another_threads_version_counts_as_waited
     monkeypatch.setattr(cli_floor, "_read_version", lambda *a: pytest.fail("待った後は記録を使い、--version を打たない"))
     assert cli_floor.require("claude", str(exe)) is True
     assert cli_floor.require("claude", str(exe)) is False  # 記録に当たるだけなら、キーごとの錠を取らず、待ったとしない
+
+
+def test_an_interrupted_version_read_stops_its_group_before_raising(monkeypatch):
+    """Ctrl+C などで `--version` の待ちが中断されたら、別のセッションの組を止めて回収してから伝える（#5215）。"""
+
+    class Proc:
+        stdout = None
+
+        def communicate(self, timeout):
+            raise KeyboardInterrupt
+
+    proc, stopped = Proc(), []
+    monkeypatch.setattr(cli_floor.subprocess, "Popen", lambda *a, **k: proc)
+    monkeypatch.setattr(cli_floor.process_group, "stop_group", stopped.append)
+    with pytest.raises(KeyboardInterrupt):
+        cli_floor._read_version("/fake/claude", {"version_args": ["--version"], "version_pattern": r"(\S+)"}, None, None)
+    assert stopped == [proc]
