@@ -26,6 +26,8 @@ ACCESS = "fake-access-value-3604-u3"
 REFRESH = "fake-refresh-value-3604-u3"
 NEW_ACCESS = "fake-new-access-3604-u3"
 NEW_REFRESH = "fake-new-refresh-3604-u3"
+# 保留に書く更新の応答（本番の `_refreshed_oauth` と同じく、送れるアクセストークン・リフレッシュトークン・ミリ秒の期限を持つ）
+NEW_OAUTH = {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH, "expiresAt": 4_102_444_800_000}
 SECRETS = (ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH, "shared-access-u3", "shared-refresh-u3")
 
 
@@ -216,12 +218,12 @@ def test_3604_12_prepare_and_settle_never_touch_the_shared_credentials_or_show_v
 
 def test_prepare_applies_a_pending_refresh_before_checking(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
     assert (w["acc"] / reg.PENDING_FILE).is_file()
     got = _prepare(w)
     assert got.ok
     cred = _read(w["acc"] / reg.CRED_FILE)
-    assert cred["claudeAiOauth"] == {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH} and cred["other"] == 1
+    assert cred["claudeAiOauth"] == NEW_OAUTH and cred["other"] == 1
     assert not (w["acc"] / reg.PENDING_FILE).exists()
 
 
@@ -229,15 +231,44 @@ def test_prepare_applies_a_pending_refresh_before_checking(tmp_path):
 def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, change):
     w = _world(tmp_path)
     gen, base = ("g0", (ACCESS, REFRESH)) if change == "generation" else ("g1", ("other-a", "other-r"))
-    ad.write_pending(_local(w), gen, base, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(_local(w), gen, base, NEW_OAUTH)
     before = _stamp(w["acc"] / reg.CRED_FILE)
     assert ad.apply_pending("g1", _local(w)) == "none"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and not (w["acc"] / reg.PENDING_FILE).exists()
 
 
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"generation": "../g1"},  # 登録の世代の形でない
+        {"base": "not-a-sha256"},  # 照合用の値の形でない
+        {"claudeAiOauth": {"accessToken": " ", "refreshToken": NEW_REFRESH, "expiresAt": 1}},  # 送れないアクセストークン
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}},  # 期限が無い
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "expiresAt": 1}},  # リフレッシュトークンが無い
+    ],
+)
+def test_an_unverifiable_pending_refresh_is_left_and_the_account_continues(tmp_path, broken):
+    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`unchecked` で返す（呼び手は今の認証ファイルで続ける）。"""
+    w = _world(tmp_path)
+    body = {"generation": "g1", "base": account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": NEW_OAUTH} | broken
+    _json(w["acc"] / reg.PENDING_FILE, body)
+    before = _stamp(w["acc"] / reg.CRED_FILE)
+    assert ad.apply_pending("g1", _local(w)) == "unchecked"
+    assert _stamp(w["acc"] / reg.CRED_FILE) == before and (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_path):
+    """認証ファイルにトークンのキーが無ければ照合できないので、保留を残して `kept` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
+    _json(w["acc"] / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS}, "other": 1})
+    assert ad.apply_pending("g1", _local(w)) == "kept"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
     local = _local(w)
     with ad.refresh_lock(w["acc"]) as got:
         assert got
@@ -341,8 +372,8 @@ def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):
     local = _local(w)
     body, seen = ad.read_auth(local)
     assert body["claudeAiOauth"]["accessToken"] == ACCESS
-    assert ad.replace_auth(local, seen, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, body)
-    assert _read(w["acc"] / reg.CRED_FILE) == {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, "other": 1}
+    assert ad.replace_auth(local, seen, NEW_OAUTH, body)
+    assert _read(w["acc"] / reg.CRED_FILE) == {"claudeAiOauth": NEW_OAUTH, "other": 1}
     local = _local(w)
     body, seen = ad.read_auth(local)
     with open(w["acc"] / reg.CRED_FILE, "w") as f:  # 読んだ後に利用者が書いた
@@ -360,7 +391,7 @@ def test_a_replaced_account_dir_is_not_read_or_written(tmp_path):
     other.mkdir()
     w["acc"].symlink_to(other)
     assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local) == "not_account_local"
-    ad.write_pending(local, "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(local, "g1", (ACCESS, REFRESH), NEW_OAUTH)
     assert list(other.iterdir()) == [] and not (tmp_path / "moved" / reg.PENDING_FILE).exists()
 
 

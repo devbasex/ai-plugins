@@ -673,7 +673,7 @@ def _check_credentials(local: Local) -> Optional[str]:
     except _Outside:
         return NOT_LOCAL
     oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
-    if not isinstance(oauth, dict) or not _filled(oauth.get("accessToken")):
+    if not isinstance(oauth, dict) or not account_files.filled(oauth.get("accessToken")):
         return "no_credentials"
     if no_refresh(oauth):
         return "no_refresh"
@@ -682,7 +682,7 @@ def _check_credentials(local: Local) -> Optional[str]:
 
 def no_refresh(oauth: Mapping[str, Any]) -> bool:
     """`claudeAiOauth` がリフレッシュトークンを持たない（更新できず、登録し直すほかに直らない。`RELOGIN_REASONS` の `no_refresh`）。"""
-    return not _filled(oauth.get("refreshToken"))
+    return not account_files.filled(oauth.get("refreshToken"))
 
 
 def refresh_dead(oauth: Mapping[str, Any], at: float) -> bool:
@@ -697,10 +697,6 @@ def login_ended(auth: Union[tuple[dict[str, Any], os.stat_result], str], at: flo
     トークンが空・`expiresAt` が 0・`loginEnded` が `time_limit` になる。#5215 の決定 12）。"""
     o = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
     return isinstance(o, dict) and refresh_dead(o, at)
-
-
-def _filled(v: Any) -> bool:
-    return isinstance(v, str) and v != ""
 
 
 def check_account(
