@@ -23,6 +23,8 @@ HEAD = "a" * 40
 OTHER = "b" * 40
 # 偽の壁時計の始まり（キューの追加時刻とコメントの作成時刻。`ci_queue.clock` を `MergeHub.now` に差し替えるテストが使う）
 EPOCH = datetime(2026, 11, 29, tzinfo=timezone.utc).timestamp()
+# キューにある PR の項目の追加時刻（GitHub はキューの項目に必ず返す。失効の後始末はこの時刻で項目を特定して外す）
+QUEUED_AT = "2026-12-02T00:00:00Z"
 # キューがマージしたコミットと、PR を適用する前のマージ先のコミット（既定は squash の形: 親が 1 つ）
 MERGE_SHA, BEFORE_SHA = "c" * 40, "d" * 40
 # キューの検査の定義を置く別のリポジトリ（`workflows` の規則の `repository_id`）
@@ -117,6 +119,16 @@ class MergeHub:
     commits_of: dict[str, list[dict]] = field(default_factory=dict)
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
+    # マージ先の HEAD のコミット（`FileAt.tip`）。None なら読めない（履歴を読まず、工程の外と決められない）
+    config_tip: Optional[str] = None
+    # マージ先の更新履歴（Activity API。新しい順。`branch_activity`）と、コミット → 設定の本文（`files_at`・確かめの照会に並べるバージョン）
+    activity: list[dict] = field(default_factory=list)
+    texts_at: dict[str, Optional[str]] = field(default_factory=dict)
+    # 本文を読めないコミット（`files_at` の失敗）と、履歴の読み取りを失敗させるか
+    unreadable: set[str] = field(default_factory=set)
+    activity_fails: bool = False
+    # 確かめの照会に並べたバージョンの本文を数える（確かめの照会ごとの `before_verify` の返り値）
+    verified_commits: list[tuple[str, ...]] = field(default_factory=list)
     # --- 偽のキューの先行項目（#5099）: 自分（PR 7）より前に並ぶ他の PR の（番号, HEAD）の並びと、PR ごとの変更ファイルのパス ---
     ahead: list[tuple[int, str]] = field(default_factory=list)
     changes: dict[int, list[str]] = field(default_factory=dict)
@@ -185,9 +197,21 @@ class MergeHub:
         self.calls.append("pulls_by_head")
         return {b: [p for p in self.pulls_of.values() if p.head_ref == b] for b in branches}
 
-    def open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None) -> list[Pull]:
+    def branch_activity(self, base_ref: str) -> Any:
+        """新しい順の更新（本物と同じく生成器で、失敗は読み始めて初めて起きる）。"""
+        self.calls.append("branch_activity")
+        if self.activity_fails:
+            raise GitHubError("更新履歴を読めない（偽の失敗）")
+        yield from list(self.activity)
+
+    def files_at(self, commits: Any, path: str) -> tuple[list[Optional[str]], set[str]]:
+        self.calls.append("files_at")
+        unread = {c for c in commits if c in self.unreadable}
+        return [None if c in unread else self.texts_at.get(c) for c in commits], unread
+
+    def open_pulls_of_head(self, branch: str, enough: int, base: Optional[str] = None, forks: bool = False) -> list[Pull]:
         self.calls.append("open_pulls_of_head")
-        found = [p for p in self.pulls_of.values() if p.head_ref == branch and p.state == "open" and not p.cross_repository]
+        found = [p for p in self.pulls_of.values() if p.head_ref == branch and p.state == "open" and (forks or not p.cross_repository)]
         return [p for p in found if base is None or p.base_ref == base][:enough]
 
     def pulls(self, numbers: Any) -> dict[int, Optional[Pull]]:
@@ -201,9 +225,11 @@ class MergeHub:
     def branch_file(self, base: str, path: str) -> FileAt:
         self.calls.append("branch_file")
         text, oid = self.files.get(base, (None, None))
-        return FileAt(self.file_repo or self.repo, text, oid)
+        return FileAt(self.file_repo or self.repo, text, oid, self.config_tip)
 
-    def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Any]]:
+    def branch_file_with(
+        self, base: str, path: str, selections: dict[str, str], tolerate: Any = (), every_error: bool = False
+    ) -> tuple[FileAt, dict[str, Any], list[Any]]:
         """`branch_file` と同じ値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
         HEAD の設定（`object(expression)`）だけに応じ、ほかの選択は None（読めない）にする。"""
         found = self.branch_file(base, path)
@@ -218,6 +244,9 @@ class MergeHub:
             elif expr:
                 text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
                 out[key] = {"oid": oid, "text": text} if oid is not None else None
+            elif (version := re.search(r'object\(oid: "([0-9A-Za-z]+)"', sel)) is not None:
+                text = self.texts_at.get(version.group(1))
+                out[key] = {"file": {"object": {"text": text}}} if text is not None else None
             elif "branchProtectionRule" in sel:
                 out[key] = {"branchProtectionRule": self.classic}
             else:
@@ -388,11 +417,14 @@ class MergeHub:
         if expect is not None:
             if self.before_verify is not None:
                 self.before_verify(self)
+            commits = expect.before_verify()
+            self.verified_commits.append(commits)
             if now.base_ref != expect.base or now.head_sha != expect.head:
                 return MergeOutcome(False, github_merge.TARGET_MOVED, "確かめで変わった", now.head_sha)
             text, oid = (self.files_at_merge or self.files).get(expect.base, (None, None))
             if oid != expect.config_oid or expect.always:
-                stop = expect.rejudge(text)
+                fresh = FileAt(self.file_repo or self.repo, text, oid, self.config_tip)
+                stop = expect.rejudge(fresh, tuple(self.texts_at.get(c) for c in commits))
                 if stop is not None:
                     return stop
         if expect is not None and expect.queue_only:

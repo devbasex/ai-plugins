@@ -178,7 +178,7 @@ def _merge_gate_and_merge_steps_are_fixed_in_check_and_design_merge():
     assert gate_step == _MERGE_GATE
     assert (merge["run"], merge["next"]) == (
         [
-            "ndf", "ci", "merge", "--branch", "<branch>", "--method", "<merge_method>",
+            "ndf", "ci", "merge", "--branch", "<branch>", "--method", "<merge_method>", "<merge_method_require>",
             "--production-gate", "<production_gate>", "--presented-out", "{state_dir}/presented-merge.json",
         ],
         "end",

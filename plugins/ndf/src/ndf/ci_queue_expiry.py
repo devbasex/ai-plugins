@@ -10,8 +10,8 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, Pull, Viewer
 from ndf.core import merge_approval, release_config
 
 MERGER = "ndf_ci_merge"
-# 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
-REMAKE = "資料と質問を作り直して提示し直す"
+# 提示に結び付いたマージが止まったときに添える再開の手順（共有する規則は `merge_approval` が持つ）
+REMAKE = merge_approval.REMAKE
 # 投入元を確かめられず外さなかった（`origin_unknown`）ときに添える警告と確かめ方（失効の経路と、承認を読めない待ちの期限で同じ文）
 ORIGIN_NOTE = (
     "キューの項目に NDF の結び付けの記録が無く、NDF が入れた項目か確かめられないので外していない。PR はキューに残っていて、"
@@ -19,7 +19,7 @@ ORIGIN_NOTE = (
 )
 
 
-def _valid_now(
+def valid_now(
     hub: GitHub, seen: Sequence[Authored], viewer: Viewer, pull: Pull, oid: Optional[str], entry: merge_approval.QueueEntry
 ) -> bool:
     """項目に結び付いた承認 `entry` が今の有効な承認か（今の HEAD への最新の提示への有効な最新の回答で、4 行が今と同じ）。"""
@@ -67,7 +67,7 @@ def release_hold(hub: GitHub, pull: Pull, mine: int, now: Held, why: str, seen: 
     except GitHubError:
         return github_merge.DEQUEUE_FAILED
     entry = merge_approval.entry_binding(merge_approval.queue_records_of(found, viewer.account_id), now.entry_at)
-    if entry is not None and entry.approval != mine and _valid_now(hub, found, viewer, pull, now.oid, entry):
+    if entry is not None and entry.approval != mine and valid_now(hub, found, viewer, pull, now.oid, entry):
         return github_merge.SUPERSEDED
     if entry is None and not now.unbound_ok:
         return github_merge.ORIGIN_UNKNOWN

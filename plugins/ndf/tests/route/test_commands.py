@@ -391,13 +391,14 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
             query = json.loads(request.content)["query"]
             # マージ先（develop）の設定は本番チャネル（main）でないので、承認の証跡を求めない（#4409）
             config = {"oid": "c1", "text": json.dumps({"branch_strategy": {"branches": {"base": "develop", "production": "main"}}})}
-            if "config: object" in query:
+            at_tip = {"target": {"oid": "t" * 40, "file": {"object": config}}}
+            if "pullRequest(number: $number)" in query:
                 pr = {"baseRefName": "develop", "headRefOid": head}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": config}}})
-            if "object(expression" in query:
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": at_tip}}})
+            if "config: ref" in query:
                 # `release_config.read_pair` は同じ要求のエイリアスで PR の状態も読む（#4795）
                 pulls = {a: node for a in re.findall(r"(a\d+): pullRequest\(number", query)}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "object": config, **pulls}}})
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "config": at_tip, **pulls}}})
             aliases = re.findall(r"(a\d+): pullRequests", query)
             return httpx.Response(200, json={"data": {"repository": {a: {"nodes": [node]} for a in aliases}}})
         if request.method == "PUT":
@@ -416,7 +417,10 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
 
 def _merge_step(monkeypatch, tmp_path, body: str) -> tuple[int, list[dict], str]:
     """テンプレートの merge のステップの run を、feat/x の作業場所で打つ（GitHub は `_serve_pull` が回答する）。"""
-    step = step_of(plan_of("immediate_fix", branch="feat/x", merge_method="merge", production_gate="stop"), "merge")
+    # `merge_method_require` は `ndf route` が必ず埋める差し込み。見本の文字列のままだと `ndf ci merge` が知らない引数で止まるので、
+    # 方式を補ったときと同じ空の並びを渡す（このテストが確かめるのは残リスクの行で、方式が一致するかではない）
+    plan = plan_of("immediate_fix", branch="feat/x", merge_method="merge", merge_method_require=[], production_gate="stop")
+    step = step_of(plan, "merge")
     assert list(step.run[:3]) == ["ndf", "ci", "merge"]
     repo = repo_with_base(tmp_path, {"a.py": "a = 1\n"})
     git(repo, "remote", "add", "origin", f"https://github.com/{_REPO}.git")

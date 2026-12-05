@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 from ndf import identity
-from ndf.adapters import git
+from ndf.adapters import git, transcript
 from ndf.core import places
 from ndf.domains.records import jsonl, usage_decide
 from ndf.domains.relay import context_thresholds as ct
@@ -282,7 +282,7 @@ class _Calls:
 
     def _take_compact(self, e: Mapping[str, Any]) -> None:
         """自動圧縮の時刻を記録する（行に無ければ直前の呼び出しの時刻）。"""
-        at = parse_ts(e.get("timestamp"))
+        at = parse_ts(e.get(transcript.TIMESTAMP))
         self.compacts.append(at if at is not None else (self.calls[-1]["ts"] if self.calls else None))
 
     def _take_usage(self, e: Mapping[str, Any]) -> None:
@@ -295,7 +295,7 @@ class _Calls:
         if mid in self.seen and mid not in self.here:
             return
         self.seen.add(mid)
-        self._put(mid, usage_call(usage, parse_ts(e.get("timestamp")), msg.get("model")))
+        self._put(mid, usage_call(usage, parse_ts(e.get(transcript.TIMESTAMP)), msg.get("model")))
 
     def _put(self, mid: Any, call: dict[str, Any]) -> None:
         """同じ `mid` の呼び出しがあれば最後の usage で置き換え（時刻は最初の行のものを保つ）、無ければ足す。"""

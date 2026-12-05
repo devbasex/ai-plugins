@@ -21,6 +21,7 @@ from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
 from ndf.adapters.github import Authored, text_of
+from ndf.adapters.github_pulls import CREATED_AT
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -337,9 +338,9 @@ def timeline_of(repository: object) -> Optional[Timeline]:
     items: list[tuple[str, int, str]] = []
     for n in _nodes(pull, "timelineItems", "nodes"):
         if n.get("__typename") == "BaseRefChangedEvent":
-            items.append(("base", 0, text_of(n.get("createdAt"))))
+            items.append(("base", 0, text_of(n.get(CREATED_AT))))
         elif n.get("__typename") == "IssueComment" and isinstance(n.get("databaseId"), int):
-            items.append(("comment", n["databaseId"], text_of(n.get("createdAt"))))
+            items.append(("comment", n["databaseId"], text_of(n.get(CREATED_AT))))
     history = _nodes(repository, "ref", "target", "history", "nodes")
     linked = _nodes(history[0], "associatedPullRequests", "nodes") if history else []
     pulls = tuple(LinkedPull(text_of(p.get("baseRefName")), p.get("merged") is True, text_of(p.get("mergedAt"))) for p in linked)

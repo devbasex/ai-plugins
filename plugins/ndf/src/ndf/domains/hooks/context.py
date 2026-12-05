@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 from ndf.adapters.transcript import ASSISTANT, read_tail
-from ndf.domains.hooks import reply_wait, tables
+from ndf.domains.hooks import reply_wait, strict_shell, tables
 from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
@@ -314,24 +314,10 @@ def _is_c_option(word: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and "c" in word
 
 
-# ANSI-C 引用（`$'…'`）の中のエスケープ
-_ANSI_C_ESCAPES = {
-    "\\": "\\",
-    "'": "'",
-    '"': '"',
-    "?": "?",
-    "a": "\a",
-    "b": "\b",
-    "e": "\x1b",
-    "E": "\x1b",
-    "f": "\f",
-    "n": "\n",
-    "r": "\r",
-    "t": "\t",
-    "v": "\v",
-}
-# 二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。guards も同じ集まりを使う（`context_limit`）
-DQUOTE_ESCAPABLE = frozenset('$`"\\\n')
+# ANSI-C 引用（`$'…'`）の中のエスケープ（strict の字句の読みと同じ集まり）
+_ANSI_C_ESCAPES = strict_shell.ANSI_C_ESCAPES
+# 二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。guards（`context_limit`）と strict の字句の読みも同じ集まりを使う
+DQUOTE_ESCAPABLE = strict_shell.DQUOTE_ESCAPABLE
 
 
 # ANSI-C 引用の数値のエスケープ（字・桁の上限・基数）

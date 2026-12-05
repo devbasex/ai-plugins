@@ -472,7 +472,7 @@ def test_answer_raises_when_the_copy_cannot_be_posted() -> None:
 
 # --- #4795 の Task 5: 提示に固定した値で回答を照らす ---------------------------------------------------------------
 
-from ndf import ci_cli  # noqa: E402
+from ndf.domains.release import merge_rejudge  # noqa: E402
 
 
 def _shown(presented: trail.Presented, material: str = MATERIAL) -> trail.Shown:
@@ -491,8 +491,8 @@ def _run(capsys, last_result, command: dict, by: str = "user") -> dict:
 
 
 def _ci_counts(hub: merge_hub.MergeHub, base: str = "main") -> Optional[merge_approval.MergeRow]:
-    """`ndf ci merge` が今の対象への承認と数える証跡（`ci_cli._approval`）。"""
-    return ci_cli._approval(hub, merge_approval.MergeTarget(hub.repo, 7, base, hub.pulls_of[7].head_sha))
+    """`ndf ci merge` が今の対象への承認と数える証跡（`merge_rejudge.approval`）。"""
+    return merge_rejudge.approval(hub, merge_approval.MergeTarget(hub.repo, 7, base, hub.pulls_of[7].head_sha))
 
 
 def _presentations(hub: merge_hub.MergeHub) -> list[release_approval.Presentation]:
@@ -926,7 +926,7 @@ def _bound_argv(hub: merge_hub.MergeHub, *extra: str) -> list[str]:
     return _merge_argv(*bound, *extra)
 
 
-REQUIRED_ARGS = ("--method", "squash", "--required", "pytest", "--required", "lint", "--budget", "3600")
+REQUIRED_ARGS = ("--method", "squash", "--require-method", "--required", "pytest", "--required", "lint", "--budget", "3600")
 
 
 def test_the_merge_command_carries_the_presented_values_and_the_merge_target_settings(monkeypatch, capsys, last_result, tmp_path) -> None:
@@ -941,7 +941,7 @@ def test_the_merge_command_carries_the_presented_values_and_the_merge_target_set
 def test_the_merge_command_omits_the_checks_and_the_budget_without_required_checks(monkeypatch, capsys, last_result, tmp_path) -> None:
     hub = _release_hub(monkeypatch, files=_settings("merge", ()))
     got = _presented_answer(capsys, last_result, tmp_path)
-    assert got["next"]["argv"] == _bound_argv(hub, "--method", "merge")
+    assert got["next"]["argv"] == _bound_argv(hub, "--method", "merge", "--require-method")
 
 
 def test_the_merge_command_after_a_resumed_copy_carries_the_same_values(monkeypatch, capsys, last_result, tmp_path) -> None:

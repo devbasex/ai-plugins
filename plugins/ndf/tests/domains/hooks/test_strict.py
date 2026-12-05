@@ -11,12 +11,10 @@ import pytest
 from ndf.domains.hooks import boot, strict
 
 from ._hooks import AUTO, MANUAL, bash, call_entry, deny_reason, make_repo
+from ._hooks import merge_denial_reason as _auto
+from ._hooks import merge_verdict as _check
 
 import scenes
-
-
-def _check(cwd, command):
-    return strict.check(bash(cwd, command), str(cwd))
 
 
 def test_direct_merge_in_auto_delivery_repo_is_denied(tmp_path):
@@ -31,17 +29,16 @@ def test_merge_in_manual_delivery_repo_passes(tmp_path):
 
 
 def test_old_top_level_delivery_is_not_read(tmp_path):
-    """#3672 の I4: 旧い保存先（`.ndf/project.json` の最上位の delivery）だけでは届け先を読まず、止める。"""
+    """#3672 の I4: 旧い保存先（`.ndf/project.json` の最上位の delivery）だけでは届け先を読めない（`unknown`）。#5133 の決定 5 で、読めないときは止めない。"""
     repo = make_repo(tmp_path / "r")
     (repo / ".ndf").mkdir()
     (repo / ".ndf" / "project.json").write_text(json.dumps({"version": 1, "delivery": MANUAL}), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny" and "branch_strategy.release.deliveries" in got.reason
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
-def test_ndf_settings_without_deliveries_passes_but_a_broken_one_is_denied(tmp_path):
+def test_ndf_settings_without_deliveries_passes_but_a_cd_one_is_denied(tmp_path):
     """ブランチ戦略のプリセット（`deliveries` を書かない）で作った設定は、`release.cd` が無ければ自動で本番へ届く
-    届け先が無いとして通し、`release.cd` があれば自動で本番へ届くとして止める。`deliveries` が配列でない設定は読めないとして止める。"""
+    届け先が無いとして通し、`release.cd` があれば自動で本番へ届くとして止める。`deliveries` が配列でない設定は読めない（`unknown`）ので通す。"""
     repo = make_repo(tmp_path / "r", deliveries=[])
     decl = repo / ".ndf" / "project.json"
     data = json.loads(decl.read_text(encoding="utf-8"))
@@ -55,8 +52,7 @@ def test_ndf_settings_without_deliveries_passes_but_a_broken_one_is_denied(tmp_p
     assert got is not None and got.kind == "deny" and "自動で本番へ届く" in got.reason
     data["branch_strategy"]["release"]["deliveries"] = "auto"
     decl.write_text(json.dumps(data), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny" and "branch_strategy.release.deliveries" in got.reason
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
 @pytest.mark.parametrize("flag", ["-R other/repo", "--repo other/repo", "--repo=other/repo", "-Rother/repo"])
@@ -64,7 +60,9 @@ def test_repo_flag_naming_another_repository_is_judged_by_that_repository(tmp_pa
     # 作業ディレクトリ（手動の設定）の設定で別のリポジトリのマージ先を判定しない（#2446）
     repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
     got = _check(repo, f"gh {flag} pr merge 3")
-    assert got is not None and "other/repo" in got.reason and "clone" in got.reason
+    assert (
+        got is not None and "other/repo" in got.reason and "`ndf ci merge --repo other/repo --pr 3 --require-method --method`" in got.reason
+    )
 
 
 def test_cd_into_the_target_clone_uses_its_ndf_settings(tmp_path):
@@ -82,19 +80,31 @@ def test_matching_repo_flag_reads_the_ndf_settings(tmp_path):
     assert _check(repo2, "GH_DEBUG=1 command gh -R owner/m pr merge 3") is None
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        ("decl", "gh pr merge 1"),  # 設定が無い
-        ("quote", "gh pr merge 1 --body 'x"),  # 閉じない引用
-        ("norepo", "gh pr merge 1"),  # リポジトリの外
-    ],
-)
-def test_failures_of_the_strict_guard_deny(tmp_path, case):
-    kind, command = case
-    cwd = tmp_path if kind == "norepo" else make_repo(tmp_path / "r", deliveries=None if kind == "decl" else AUTO)
-    got = _check(cwd, command)
+def test_unreadable_shell_denies(tmp_path):
+    got = _check(make_repo(tmp_path / "r", deliveries=AUTO), "gh pr merge 1 --body 'x")  # 閉じない引用
     assert got is not None and got.kind == "deny"
+
+
+@pytest.mark.parametrize("kind", ["no-settings", "outside-repo"])
+def test_target_not_named_and_settings_unreadable_passes(tmp_path, kind):
+    """#5133 の決定 5: マージ先を明示せず、worktreeの設定か作業ディレクトリのリポジトリを読めなければ通す。"""
+    if kind == "outside-repo":
+        assert _check(tmp_path, "gh pr merge 1") is None
+        return
+    repo = make_repo(tmp_path / "r", deliveries=None)
+    assert _check(repo, "gh pr merge 1") is None
+
+
+def test_target_not_named_is_judged_by_the_setting_without_reading_the_remote(tmp_path, monkeypatch):
+    """マージ先を明示しない呼び出しはリモートを読まずに設定だけで決め、`automatic` ならリモートを読めなくても止める。"""
+
+    def unread(_root):
+        raise AssertionError("リモートを読んだ")
+
+    monkeypatch.setattr(strict, "_remote_url", unread)
+    assert _check(make_repo(tmp_path / "m", deliveries=MANUAL), "gh pr merge 1 --squash") is None
+    got = _check(make_repo(tmp_path / "a", deliveries=AUTO), "gh pr merge 1 --squash")
+    assert got is not None and "ndf ci merge --repo" not in got.reason and "-R" in got.reason
 
 
 @pytest.mark.parametrize(
@@ -146,6 +156,95 @@ def test_heredoc_bodies_are_not_read_as_commands(tmp_path):
     message = "git commit -m \"$(cat <<'EOF'\nfix: `gh pr merge` を止める\ndon't\nEOF\n)\""
     assert _check(repo, message) is None
     assert _check(repo, "cat <<'EOF'\nx\nEOF\ngh pr merge 3") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<'E\"F'\nbody\nE\"F\ngh pr merge 3",
+        "cat <<-EOF\n\tbody\n\tEOF\ngh pr merge 3",
+        "cat <<EOF\nbody\nEOF \ngh pr merge 1\nEOF\ngh pr merge 3",
+    ],
+)
+def test_the_heredoc_ends_at_the_line_bash_ends_it(tmp_path, command):
+    """ヒアドキュメントの終わりの行は、Bash と同じく引用を外した終わりの語で照らす（`<<-` は先頭のタブだけを外す）。後ろの文を読み飛ばさない。"""
+    got = _check(make_repo(tmp_path / "r", deliveries=AUTO), command)
+    assert got is not None and "--pr 3" not in got.reason and "自動で本番へ届く" in got.reason
+
+
+def test_a_command_substitution_in_a_redirection_target_is_inspected(tmp_path):
+    """リダイレクトの転送先は引数ではないが、中のコマンド置換は実行されるので検査する。"""
+    repo = make_repo(tmp_path / "r", deliveries=AUTO)
+    assert _check(repo, 'echo ok >"$(gh pr merge 5085 --squash)"') is not None
+    assert _check(repo, 'cd /tmp 2>"$(gh pr merge 5085 --squash)"') is not None
+
+
+def test_a_redirection_right_after_and_and_does_not_hide_the_cd(tmp_path):
+    """`&&>` の 2 つ目の `&` を `&>` と読まず、直前の `cd` を裏で走らせる文と取り違えない。"""
+    session = make_repo(tmp_path / "session", slug="owner/session", deliveries=MANUAL)
+    target = make_repo(tmp_path / "target", slug="owner/target", deliveries=AUTO)
+    assert _check(session, f"cd {target}&&>log gh pr merge 5085 --squash") is not None
+
+
+def test_a_path_with_a_private_use_character_is_read_as_written(tmp_path):
+    """入力の文字を別の文字に置き換えずに読む（私用領域の文字を含むパスへ cd しても、そのパスを調べる）。"""
+    target = make_repo(tmp_path / "t;", deliveries=AUTO)
+    assert _check(make_repo(tmp_path / "s", deliveries=MANUAL), f"cd '{target}' && gh pr merge 5085 --squash") is not None
+
+
+def test_a_multiline_here_string_does_not_stop_the_reading(tmp_path):
+    """リダイレクトの転送先の引用が次の行へ続いても、閉じない引用と取り違えず、後ろの文を読む。"""
+    repo = make_repo(tmp_path / "r", deliveries=MANUAL)
+    assert _check(repo, "cat <<< 'a\nb'; gh pr merge 5085 --squash") is None
+
+
+@pytest.mark.parametrize("target", ["$(echo log)", "<(echo log)", ">(tee log)"])
+def test_a_substitution_in_a_redirection_target_keeps_the_options_after_it(tmp_path, target):
+    """転送先の置換の括弧を文の区切りと読まず、後ろの `--match-head-commit` を同じ呼び出しに残す。"""
+    reason = _auto(tmp_path, f"gh pr merge -R owner/repo 5085 --squash > {target} --match-head-commit abc1234")
+    assert "40 桁" in reason and "ndf ci merge --repo" not in reason
+
+
+def test_a_backquoted_substitution_in_a_redirection_target_is_inspected_as_a_whole(tmp_path):
+    """引用しない転送先のバッククォートの置換は、空白で切らずに全体を中のスクリプトとして検査する。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = _check(repo, "echo ok >`gh pr merge -R other/x 1 --squash`")
+    assert got is not None and "`ndf ci merge --repo other/x --pr 1 --require-method --method squash`" in got.reason
+
+
+@pytest.mark.parametrize("command", ["cat <<< 'echo $(gh pr merge 5)'", "echo '`gh pr merge 5`' >out", "echo \\$\\(gh pr merge 5\\) >out"])
+def test_substitutions_that_bash_does_not_run_are_not_inspected(tmp_path, command):
+    """単一引用とエスケープの中の置換は Bash が実行しないので、コマンドの例として通す。"""
+    assert _check(make_repo(tmp_path / "r", deliveries=AUTO), command) is None
+
+
+@pytest.mark.parametrize("command", ["gh pr merge -R owner/repo 5085 --squash >", "gh pr merge -R owner/repo 5085 --squash > ; echo x"])
+def test_a_redirection_without_a_target_is_a_syntax_error(tmp_path, command):
+    """転送先の語が無いリダイレクトは Bash が構文の誤りで実行しないので、コマンドを示さず書き直す箇所を伝える。"""
+    reason = _auto(tmp_path, command)
+    assert "構文の誤り" in reason and "転送先" in reason and "ndf ci merge --repo" not in reason
+
+
+def test_substitutions_in_an_unquoted_heredoc_body_are_inspected(tmp_path):
+    """終わりの語を引用しないヒアドキュメントの本文の置換は Bash が実行するので検査し、引用したときは検査しない。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=MANUAL)
+    got = _check(repo, "cat <<EOF\nx $(gh pr merge -R other/x 1 --squash)\nEOF")
+    assert got is not None and "--repo other/x --pr 1" in got.reason
+    assert _check(repo, "cat <<'EOF'\nx $(gh pr merge -R other/x 1 --squash)\nEOF") is None
+    assert _check(repo, "cat <<EOF\nx \\$(gh pr merge -R other/x 1 --squash)\nEOF") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<EOF\ngh pr merge -R owner/repo 1 --squash\nE\\\nOF\ngh pr merge -R owner/repo 3 --squash\nEOF",
+        "cat <<$'EOF'\ngh pr merge -R owner/repo 1 --squash\nEOF\ngh pr merge -R owner/repo 3 --squash\n$EOF",
+    ],
+)
+def test_the_heredoc_ends_at_the_logical_line_and_the_unquoted_delimiter(tmp_path, command):
+    """引用しない終わりの行はバックスラッシュと改行でつないで照らし、`$'EOF'` は `EOF` で閉じる。本文の PR ではなく後ろの PR で止める。"""
+    reason = _auto(tmp_path, command)
+    assert "--pr 3 " in reason and "--pr 1 " not in reason
 
 
 def test_other_tools_and_events_are_not_judged(tmp_path):
@@ -243,16 +342,19 @@ def test_cd_inside_a_subshell_applies_to_its_own_merge(tmp_path):
     session = make_repo(tmp_path / "session", slug="owner/session", deliveries=AUTO)
     manual = make_repo(tmp_path / "manual", slug="owner/manual", deliveries=MANUAL)
     assert _check(session, f"(cd {manual} && gh pr merge 1 --merge)") is None
-    got = _check(session, f"cd {manual}; ) gh pr merge 1")
-    assert got is not None and "決められない" in got.reason
+    assert _check(session, f"cd {manual}; ) gh pr merge 1") is None  # 作業ディレクトリを決められず、マージ先も明示しなければ通す
+    got = _check(session, f"cd {manual}; ) gh pr merge -R owner/session 1 --merge")
+    assert got is not None and "`ndf ci merge --repo owner/session --pr 1 --require-method --method merge`" in got.reason
 
 
 @pytest.mark.parametrize("cd", ['cd "$WT"', "cd `pwd`", "cd -", "pushd /tmp", "cd -P x"])
-def test_cd_whose_target_is_not_literal_denies_the_merge(tmp_path, cd):
-    # 移った先を字句から決められなければ、元の作業ディレクトリの設定で判定しない
+def test_cd_whose_target_is_not_literal_passes_unless_the_target_is_named(tmp_path, cd):
+    # 移った先を字句から決められなければ、元の作業ディレクトリの設定で判定しない。マージ先を明示していなければ通し、
+    # 明示していれば作業ディレクトリのリポジトリと同じだと確かめられないので止める（#5133 の決定 5）
     repo = make_repo(tmp_path / "r", deliveries=MANUAL)
-    got = _check(repo, f"{cd} && gh pr merge 1 --merge")
-    assert got is not None and "決められない" in got.reason
+    assert _check(repo, f"{cd} && gh pr merge 1 --merge") is None
+    got = _check(repo, f"{cd} && gh pr merge -R owner/repo 1 --merge")
+    assert got is not None and "`ndf ci merge --repo owner/repo --pr 1 --require-method --method merge`" in got.reason
 
 
 def test_cd_to_an_absolute_path_after_an_unknown_cd_reads_that_path(tmp_path):
@@ -293,16 +395,15 @@ def test_gh_repo_in_the_hook_environment_is_the_initial_target(tmp_path, monkeyp
     assert call_entry("claude", "PreToolUse", bash(repo, "unset GH_REPO; gh pr merge 1 --merge")) is None
 
 
-def _cd_key_missing_is_denied_like_an_unreadable_setting(tmp_path):
-    """#4409 の決定 2: `deliveries` も `cd` のキーも無い設定はスキーマに合わず、判定の部品が `unknown` を返して止める。"""
+def _cd_key_missing_is_unknown_and_passes(tmp_path):
+    """#4409 の決定 2: `deliveries` も `cd` のキーも無い設定はスキーマに合わず、判定の部品が `unknown` を返す。#5133 の決定 5 で、`unknown` は止めない。"""
     repo = make_repo(tmp_path / "r", deliveries=[])
     decl = repo / ".ndf" / "project.json"
     data = json.loads(decl.read_text(encoding="utf-8"))
     del data["branch_strategy"]["release"]["deliveries"]
     data["branch_strategy"]["release"].pop("cd", None)
     decl.write_text(json.dumps(data), encoding="utf-8")
-    got = _check(repo, "gh pr merge 12 --merge")
-    assert got is not None and got.kind == "deny"
+    assert _check(repo, "gh pr merge 12 --merge") is None
 
 
 def _hook_follows_the_shared_verdict(tmp_path, monkeypatch, value, denied):
@@ -343,14 +444,14 @@ def _ordinary_comments_pass(tmp_path, command):
 @pytest.mark.parametrize(
     scenes.ARGS,
     [
-        scenes.scene(_cd_key_missing_is_denied_like_an_unreadable_setting, id="cd_key_missing_is_denied_like_an_unreadable_setting"),
+        scenes.scene(_cd_key_missing_is_unknown_and_passes, id="cd_key_missing_is_unknown_and_passes"),
         *[
             scenes.scene(
                 _hook_follows_the_shared_verdict,
                 id=scenes.label("hook_follows_the_shared_verdict", i, v),
                 **dict(zip(("value", "denied"), v)),
             )
-            for i, v in enumerate([("automatic", True), ("unknown", True), ("manual", False), ("unset", False)])
+            for i, v in enumerate([("automatic", True), ("unknown", False), ("manual", False), ("unset", False)])
         ],
         *[
             scenes.scene(
