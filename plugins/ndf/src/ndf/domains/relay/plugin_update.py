@@ -17,7 +17,6 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
-from ndf.core import actors
 from ndf.domains.relay import signals
 from ndf.domains.relay.hub_decide import _major
 
@@ -169,97 +168,6 @@ def major_changed(own: str, target: Target) -> bool:
     if target.version is None:
         return False
     return _major(target.version) != _major(own)
-
-
-# メジャーバージョンで止まったときの続け方（#5214 の決定 6）。起動し直しは `ndf relay run` で、`claude` 関数を置いていない
-# 環境（fish・--no-claude-function）でもラッパーから続ける。
-# 1 行に埋め込む値（会話 ID・作業ディレクトリ・計画名）は、POSIX のシェルでも fish でも引用なしで 1 つの語として読まれる形
-# （`_PLAIN`）のときだけ入れ、それ以外は `<会話の ID>` などの仮の名前を出す。シェルごとに引用の規則が違い
-# （fish はシングルクォートの中でも \ が効く）、どのシェルにも安全な引用は無いので、値を引用して埋め込まない。
-# 仮の名前にした値の読み方は relay.md の「プラグインの更新とラッパーのバージョン」にある
-_PLAIN = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/@+=:,-]*")
-# 端末のラッパー: カットポイント（`ndf-next` のブロック・/ndf:restart）で新しい会話を始める前。ブロックは claude の入力欄に貼るのでシェルを通らない
-MAJOR_AGAIN_NEXT = "作業ディレクトリ {cwd} で ndf relay run を打って起動し直し、ndf-next のブロックの中身を最初の入力にする"
-# 端末のラッパー: 最初のセグメントを新しい会話で起動する前（子はまだ起動していない）。`--name` などラッパーの引数と
-# claude の引数を取り違えないよう、claude から起動したときは `--` の後ろに元の引数を置く
-MAJOR_AGAIN_FIRST = (
-    "作業ディレクトリ {cwd} で、claude で起動していたなら ndf relay run -- の後ろに元の引数を並べて、"
-    "ndf relay run で起動していたなら同じコマンドをもう一度打って起動し直す"
-)
-# 端末のラッパー: 同じ会話を続ける起動（`--resume`・アカウントの替え・起動し直し）の前
-MAJOR_AGAIN_RESUME = "作業ディレクトリ {cwd} で ndf relay run -- --resume {session} を打ち、同じ会話を続ける"
-# 計画の外の名前つきのラッパー（`ndf relay spawn`）。restart は登録したときの最初の入力を送り直すので、最初の起動の前だけに使う。
-# spawn は --cwd が無いと打った端末のディレクトリで起動するので、元の作業ディレクトリを渡す。ブロックはシェルの引数にせず、
-# 開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
-MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
-MAJOR_AGAIN_NAMED_RESUME = "tmux の外で ndf relay spawn --name {name} --cwd {cwd} -- --resume {session} を打ち、同じ会話を続ける"
-MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay spawn --name {name} --cwd {cwd} を打ち、tmux -L ndf-lanes attach -t {name} で開いた会話に"
-    " ndf-next のブロックの中身を最初の入力として貼る"
-)
-# 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
-MAJOR_AGAIN_PLAN = (
-    "利用者の環境で ndf lanes start --resume {plan} を打つ。これは計画全体の再開で、実行中のほかのレーンにも再開を指示し、"
-    "ラッパーの無いレーンは起動し直す。ほかのレーンを止めたままにしたいときは打たずにオーガナイザーへ伝える"
-)
-# 起動し直しで送るはずだった入力が届いていないときの前置き（`unsent` の種類ごと）
-MAJOR_UNSENT = {
-    # 端末・名前つきのラッパーへ `ndf relay answer` で渡した回答
-    "answer": "渡そうとした回答は会話に届いていない。{again}。続けた会話で同じ回答をもう一度入力する",
-    # 計画のレーンの回答は計画に記録してあり、計画が届け直す（手で入れ直すと二重になる）
-    "answer_plan": "渡そうとした回答は会話に届いていないが、計画に記録してあり計画が届け直すので、入力し直さない。{again}",
-    # 文脈の運用上限で頼もうとした引継ぎ（`switch_decide.HANDOVER_PROMPT`）
-    "handover": (
-        "文脈の量が運用上限を超えたので引継ぎを頼もうとしたが、その指示は会話に届いていない。{again}。"
-        "続けた会話で、引継ぎ文書を更新して確かめ、ndf-next のブロックを出して終えるよう頼む"
-    ),
-}
-
-
-def major_again(
-    environ: Mapping[str, str],
-    named: Optional[str],
-    resume: Optional[str],
-    first_section: bool,
-    cwd: str,
-    unsent: Optional[str] = None,
-) -> str:
-    """メジャーバージョンで止まったときに案内する続け方。
-
-    `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。`resume` は同じ会話を続ける起動の
-    会話 ID、`first_section` は最初のセグメントか、`cwd` はラッパーの作業ディレクトリ、`unsent` は起動し直しで送るはずだった
-    入力の種類（`answer`・`handover`。無ければ None）。計画のレーンは計画の再開、名前つきのラッパーは `ndf relay restart`
-    （最初の起動の前）か `ndf relay spawn`（会話の続き・カットポイント）、端末のラッパーは `ndf relay run` で戻す。
-    """
-    plan = actors.relay_plan(environ)
-    where = _plain_or(cwd, "<作業ディレクトリ>")
-    session = None if resume is None else _plain_or(resume, "<会話の ID>")
-    if plan:
-        again = MAJOR_AGAIN_PLAN.format(plan=_plain_or(plan, "<計画名>"))
-    elif named is not None:
-        again = _named_again(named, session, first_section, where)
-    elif session is not None:
-        again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session)
-    else:
-        again = (MAJOR_AGAIN_FIRST if first_section else MAJOR_AGAIN_NEXT).format(cwd=where)
-    if unsent is None:
-        return again
-    key = "answer_plan" if unsent == "answer" and plan else unsent
-    return MAJOR_UNSENT[key].format(again=again)
-
-
-def _plain_or(value: str, placeholder: str) -> str:
-    """どのシェルでも引用なしで 1 つの語として読まれる形なら値を、そうでなければ仮の名前を返す。"""
-    return value if _PLAIN.fullmatch(value) else placeholder
-
-
-def _named_again(name: str, session: Optional[str], first_section: bool, cwd: str) -> str:
-    # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める
-    if session is not None:
-        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, cwd=cwd, session=session)
-    if first_section:
-        return MAJOR_AGAIN_NAMED_FIRST.format(name=name)
-    return MAJOR_AGAIN_NAMED_NEXT.format(name=name, cwd=cwd)
 
 
 @dataclass
