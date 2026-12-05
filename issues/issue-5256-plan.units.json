@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "issues": [
+    5256
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "ndf self の錠と記録を ndf.sh と同じディレクトリへ移し、退避の 1 行を呼び出し元だけが書く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/entry/place.py::self_place",
+        "plugins/ndf/src/ndf/domains/entry/place.py::__doc__",
+        "plugins/ndf/src/ndf/identity.py::_log_retired",
+        "plugins/ndf/tests/domains/entry/test_self_install.py",
+        "plugins/ndf/tests/domains/entry/test_self_safety.py",
+        "plugins/ndf/tests/cli/test_cli.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5256:1",
+        "5256:2",
+        "5256:3",
+        "5256:4"
+      ],
+      "after": []
+    }
+  ],
+  "units": [
+    {
+      "name": "導入の記録の保存先",
+      "tasks": [
+        "T1"
+      ],
+      "after": [
+        {
+          "unit": "案内と検査",
+          "issue": 5214,
+          "reason": "identity.py と entry/ を両方が書き換える（旧い保存先の表の文と退避のログ、ndf self の案内と錠と記録の保存先）"
+        }
+      ]
+    }
+  ]
+}
