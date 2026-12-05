@@ -50,6 +50,7 @@ AGAIN_RUN = (
 # 大きな版上げで止まった時点（`_before_start` の `at`）: 最初の子の前・次の会話への切り替え・同じ会話の起動し直し・引継ぎを頼む手
 AT_START, AT_SWITCH, AT_SAME, AT_HANDOVER = "start", "switch", "same", "handover"
 
+
 class AgainSteps:
     """打ち直しの案内の組み立てと、大きな版上げで止まる手。設定・画面の 1 行・今のセグメントは `Wrapper` が持つ。"""
 
