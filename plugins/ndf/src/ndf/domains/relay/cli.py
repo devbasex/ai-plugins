@@ -284,6 +284,15 @@ def _hub(args: argparse.Namespace) -> int:
 AFTER_NEEDS = ("--resume", "--fresh")
 
 
+def _restart_flags_error(args: argparse.Namespace) -> str:
+    """`restart` の引数の組み合わせの誤り（無ければ空）。組み合わせは規約の生成が読む属性と同じ値で決める。"""
+    if args.after is not None and args.resume is None and not args.fresh:
+        return f"--after は {'・'.join(AFTER_NEEDS)} のどれかと一緒に渡す"
+    if args.redo_next and args.resume is None:
+        return "--redo-next は --resume と一緒に渡す"
+    return ""
+
+
 def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     """`restart` の要求。`--resume`・`--fresh` は登録時の権限の指定を保って会話だけを替える再起動（`hub.RESTART_AGAIN`。#5214 の r4-1）。
 
@@ -291,7 +300,8 @@ def restart_request(args: argparse.Namespace) -> dict[str, Any]:
     """
     if args.resume is None and not args.fresh:
         return {"kind": "restart", "name": args.name}
-    return {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume, "after": args.after}
+    req = {"kind": hub.RESTART_AGAIN, "name": args.name, "resume": args.resume, "after": args.after}
+    return {**req, "redo_next": True} if args.redo_next else req
 
 
 def _session_id(value: str) -> str:
@@ -539,7 +549,13 @@ def _parser() -> argparse.ArgumentParser:
     again.add_argument(
         "--resume", type=_session_id, help="登録時の権限の指定のまま、この会話 ID の会話を続ける（登録時の最初の入力は送らない）"
     )
-    again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、最初の入力なしで新しい会話を始める")
+    again.add_argument("--fresh", action="store_true", help="登録時の権限の指定のまま、空の入力欄で新しい会話を始める")
+    redo = p["restart"].add_argument(
+        "--redo-next",
+        action="store_true",
+        help="--resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る",
+    )
+    redo.ndf_requires = ("--resume",)
     after = p["restart"].add_argument(
         "--after", type=int, help="止まった起動のラッパーの pid（停止の 1 行が示す）。同じ停止から打ち直したら最初の結果を返す"
     )
@@ -601,8 +617,8 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         parser.error("--verdict 再起動 には --reason を、--event には --reason を付けない")
     if args.action == "spawn" and (reason := _spawn_flags_error(args)):
         parser.error(reason)
-    if args.action == "restart" and args.after is not None and args.resume is None and not args.fresh:
-        parser.error(f"--after は {'・'.join(AFTER_NEEDS)} のどれかと一緒に渡す")
+    if args.action == "restart" and (reason := _restart_flags_error(args)):
+        parser.error(reason)
     if getattr(args, "rest", None) and args.rest[0] == "--":
         args.rest = args.rest[1:]
     return args

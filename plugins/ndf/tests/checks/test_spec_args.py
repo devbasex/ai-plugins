@@ -103,8 +103,25 @@ def test_an_option_that_needs_one_of_others_is_checked_by_the_schema():
     tree = spec_args.tree_of(parser)
     schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", tree, True, False, None, "cli"))
     check = Draft202012Validator(schema).is_valid
-    assert [check(v) for v in ({"--after": 1}, {"--after": 1, "--fresh": True}, {"--after": 1, "--resume": "s"})] == [False, True, True]
+    wants = [({"--after": 1}, False), ({"--after": 1, "--fresh": True}, True), ({"--after": 1, "--resume": "s"}, True)]
+    # r8-9: 偽の旗は渡していないのと同じ（CLI では省いたのと同じなので、依存を満たさない）
+    wants += [({"--after": 1, "--fresh": False}, False)]
+    assert [check(v) for v, _ in wants] == [want for _, want in wants]
     assert "`--resume`・`--fresh` のどれかが必須" in spec_render._arg_text(tree.options[2])
+
+
+def test_a_flag_that_needs_another_only_needs_it_when_true():
+    parser = argparse.ArgumentParser(prog="x")
+    parser.add_argument("--resume")
+    redo = parser.add_argument("--redo-next", action="store_true")
+    redo.ndf_requires = ("--resume",)
+    schema = spec_render.args_schema(spec_model.CommandSpec("x", "m", spec_args.tree_of(parser), True, False, None, "cli"))
+    check = Draft202012Validator(schema).is_valid
+    assert [check(v) for v in ({"--redo-next": True}, {"--redo-next": False}, {"--redo-next": True, "--resume": "s"})] == [
+        False,
+        True,
+        True,
+    ]
 
 
 def test_remainder_positional_is_an_optional_array():

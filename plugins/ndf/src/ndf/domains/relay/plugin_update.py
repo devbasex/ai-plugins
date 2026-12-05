@@ -19,7 +19,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
 from ndf.core import actors
-from ndf.domains.relay import claude_args, registry, signals
+from ndf.domains.relay import claude_args, signals
 from ndf.domains.relay.hub_decide import _major
 
 RESULTS = ("updated", "up_to_date", "skipped", "failed")
@@ -211,16 +211,19 @@ MAJOR_AGAIN_RESUME = "作業ディレクトリ {cwd} で ndf relay run -- の後
 # 計画の外の名前つきのラッパー（`ndf relay spawn`）。どれも登録簿の作業ディレクトリと起動引数で起動し直す（r4-1）。
 # 最初の子の起動の前は restart（登録したときの最初の入力を送り直す。元から --resume で登録していても同じ。r4-6）。
 # 途中は restart の --resume・--fresh（登録時の権限の指定を保ち、最初の入力と会話の選び方だけを今回の起動で替える。登録簿は書き換えない。r4-5）。
-# ブロックはシェルの引数にせず、開いた会話の入力欄に貼る（ブロックの中の引用符でシェルの引数が切れない）
-MAJOR_AGAIN_NAMED_FIRST = "tmux の外で ndf relay restart {name} を打つ"
+# `ndf` は打った作業ディレクトリの導入を選ぶので、どれも登録したときの作業ディレクトリで打つよう示す（r8-12）
+MAJOR_AGAIN_NAMED_FIRST = "作業ディレクトリ {cwd} で tmux の外から ndf relay restart {name} を打つ"
 # `--after` は止まった起動のラッパーの pid。同じ停止からの打ち直しに最初の結果を返させる（r6-1）
 MAJOR_AGAIN_NAMED_RESUME = (
-    "tmux の外で ndf relay restart {name} --resume {session} --after {pid} を打ち、登録時の引数の権限の指定のまま同じ会話を続ける"
+    "作業ディレクトリ {cwd} で tmux の外から ndf relay restart {name} --resume {session} --after {pid} を打ち、"
+    "登録時の引数の権限の指定のまま同じ会話を続ける"
 )
-# カットポイントは、止まったラッパーが残した入力（`ndf-next` のブロック）をハブが最初の入力にする。利用者は貼らない（r7-1・r7-5）
+# カットポイントは、ブロックを出した会話を --resume で続け、ハブが送る決まった指示（`hub.REDO_NEXT_PROMPT`）でブロックを
+# もう一度出させる。新しいバージョンのラッパーがそれを通常のカットポイントとして新しい会話へ移す。ブロックの中身はファイルにも
+# コマンドの引数にも出さず、利用者も貼らない（r8-1〜r8-7）
 MAJOR_AGAIN_NAMED_NEXT = (
-    "tmux の外で ndf relay restart {name} --fresh --after {pid} を打ち、ndf-next のブロックの中身を最初の入力にした新しい会話で続ける"
-    "（ブロックはこのラッパーが残してあるので貼らない）"
+    "作業ディレクトリ {cwd} で tmux の外から ndf relay restart {name} --resume {session} --after {pid} --redo-next を打つ。"
+    "ndf-next のブロックを出した会話を続けてブロックをもう一度出させ、新しいバージョンのラッパーが新しい会話へ移す"
 )
 # 並列開発計画のレーン。端末から単独で起動するとレーンの名前・役割・計画が引き継がれないので、計画の再開で戻す
 MAJOR_AGAIN_PLAN = (
@@ -228,6 +231,8 @@ MAJOR_AGAIN_PLAN = (
     "再開した環境を見守りの設定に残す）。これは計画全体の再開で、実行中のほかのレーンにも再開を指示し、"
     "ラッパーの無いレーンは起動し直す。ほかのレーンを止めたままにしたいときは打たずにオーガナイザーへ伝える"
 )
+# カットポイントで新しい会話へ渡すはずだった ndf-next のブロック（`unsent`）。前置きを付けず、続け方が会話の選び方を決める
+UNSENT_NEXT = "cut-block"
 # 起動し直しで送るはずだった入力が届いていないときの前置き（`unsent` の種類ごと）
 MAJOR_UNSENT = {
     # 端末・名前つきのラッパーへ `ndf relay answer` で渡した回答
@@ -254,8 +259,9 @@ def major_again(
 
     `named` はリレーハブが起動した名前つきのラッパーの名前（端末のラッパーは None）。`resume` は同じ会話を続ける起動の
     会話 ID、`first_section` は最初のセグメントか、`cwd` はラッパーの作業ディレクトリ、`unsent` は起動し直しで送るはずだった
-    入力の種類（`answer`・`handover`。無ければ None）。計画のレーンは計画の再開、名前つきのラッパーは `ndf relay restart`
-    （最初の起動の前は登録時の入力のまま、会話の続き・カットポイントは `--resume`・`--fresh`）、端末のラッパーは `ndf relay run` で戻す。
+    入力の種類（`answer`・`handover`・カットポイントの `UNSENT_NEXT`。無ければ None）。計画のレーンは計画の再開、名前つきのラッパーは
+    `ndf relay restart`（最初の起動の前は登録時の入力のまま、会話の続きは `--resume`、カットポイントは `--resume` と `--redo-next`）、
+    端末のラッパーは `ndf relay run` で戻す。カットポイントの `resume` は ndf-next のブロックを出した会話の ID である。
     """
     plan = actors.relay_plan(environ)
     where = _plain_or(cwd, "<作業ディレクトリ>")
@@ -263,28 +269,22 @@ def major_again(
     if plan:
         again = MAJOR_AGAIN_PLAN.format(plan=_plain_or(plan, "<計画名>"))
     elif named is not None:
-        again = _named_again(named, session, first_section)
-    elif first_section:  # 最初の子の起動の前は、--resume で始めた起動でも最初の入力を含めて打ち直す（会話の選び方より先に見る。r5-6）
-        again = MAJOR_AGAIN_FIRST.format(cwd=where)
-    elif session is not None:
-        again = MAJOR_AGAIN_RESUME.format(cwd=where, session=session, kept=kept_args())
+        again = _named_again(named, session, first_section, where, unsent == UNSENT_NEXT)
     else:
-        again = MAJOR_AGAIN_NEXT.format(cwd=where, kept=kept_args())
-    if unsent is None:
+        again = _terminal_again(where, session, first_section, unsent == UNSENT_NEXT)
+    if unsent is None or unsent == UNSENT_NEXT:
         return again
     key = "answer_plan" if unsent == "answer" and plan else unsent
     return MAJOR_UNSENT[key].format(again=again)
 
 
-def keep_cut_input(directory: Path, named: bool, stopped: Optional[str], again: str, prompt: str) -> None:
-    """名前つきのラッパーがカットポイントで、メジャーバージョンの違いで止まったなら、次の会話へ渡すはずだった入力を残す。
-
-    `named` はリレーハブが起動した名前つきのラッパーか、`stopped` は停止理由（止まらなければ None）、`again` はそのときの続け方。理由が続け方で終わるときだけメジャーバージョンの
-    停止である。`restart --fresh --after <pid>` がこの入力を最初の入力にするので、利用者は貼らず、貼る先を確かめる必要も無い（r7-1）。
-    """
-    if stopped is None or not stopped.endswith(again) or not prompt or not named:
-        return
-    signals.replace_json(directory / registry.CUT_INPUT_FILE, {"pid": os.getpid(), "prompt": prompt})
+def _terminal_again(where: str, session: Optional[str], first_section: bool, cut: bool) -> str:
+    """端末のラッパーの続け方。カットポイントでは、利用者が画面のブロックを新しい会話の最初の入力にする。"""
+    if cut or (session is None and not first_section):
+        return MAJOR_AGAIN_NEXT.format(cwd=where, kept=kept_args())
+    if first_section:  # 最初の子の起動の前は、--resume で始めた起動でも最初の入力を含めて打ち直す（会話の選び方より先に見る。r5-6）
+        return MAJOR_AGAIN_FIRST.format(cwd=where)
+    return MAJOR_AGAIN_RESUME.format(cwd=where, session=session, kept=kept_args())
 
 
 def _plain_or(value: str, placeholder: str) -> str:
@@ -292,15 +292,14 @@ def _plain_or(value: str, placeholder: str) -> str:
     return value if _PLAIN.fullmatch(value) else placeholder
 
 
-def _named_again(name: str, session: Optional[str], first_section: bool) -> str:
+def _named_again(name: str, session: Optional[str], first_section: bool, cwd: str, cut: bool) -> str:
     pid = os.getpid()  # 止まるラッパーのプロセス（状態ファイルの pid と同じ。restart --after に入れる）
-    # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める。作業ディレクトリは登録簿が持つ。
+    # 名前は `named_cap` の形（英小文字・数字・_・-）に限られているので、そのまま埋め込める。
     # 最初の子の起動の前は、元から --resume で登録したラッパーでも登録時の入力をそのまま渡す（会話の選び方より先に見る。r4-6）
     if first_section:
-        return MAJOR_AGAIN_NAMED_FIRST.format(name=name)
-    if session is not None:
-        return MAJOR_AGAIN_NAMED_RESUME.format(name=name, session=session, pid=pid)
-    return MAJOR_AGAIN_NAMED_NEXT.format(name=name, pid=pid)
+        return MAJOR_AGAIN_NAMED_FIRST.format(cwd=cwd, name=name)
+    template = MAJOR_AGAIN_NAMED_NEXT if cut else MAJOR_AGAIN_NAMED_RESUME
+    return template.format(cwd=cwd, name=name, session=session or "<会話の ID>", pid=pid)
 
 
 @dataclass

@@ -341,129 +341,447 @@
       "not": {
         "anyOf": [
           {
-            "required": [
-              "--wait-run",
-              "--wait-listed"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-run",
-              "--wait-queue"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-run",
-              "--recheck"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-run",
-              "--redispatch"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-run",
-              "--reopen"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-run",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-run"
+                ]
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           },
           {
-            "required": [
-              "--wait-listed",
-              "--wait-queue"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-listed",
-              "--recheck"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-listed",
-              "--redispatch"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-listed",
-              "--reopen"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-listed",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-listed"
+                ],
+                "properties": {
+                  "--wait-listed": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           },
           {
-            "required": [
-              "--wait-queue",
-              "--recheck"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-queue",
-              "--redispatch"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-queue",
-              "--reopen"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--wait-queue",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--wait-queue"
+                ],
+                "properties": {
+                  "--wait-queue": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           },
           {
-            "required": [
-              "--recheck",
-              "--redispatch"
+            "allOf": [
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--recheck",
-              "--reopen"
+            "allOf": [
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--recheck",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--recheck"
+                ],
+                "properties": {
+                  "--recheck": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           },
           {
-            "required": [
-              "--redispatch",
-              "--reopen"
+            "allOf": [
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              }
             ]
           },
           {
-            "required": [
-              "--redispatch",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--redispatch"
+                ],
+                "properties": {
+                  "--redispatch": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           },
           {
-            "required": [
-              "--reopen",
-              "--after-cancel"
+            "allOf": [
+              {
+                "required": [
+                  "--reopen"
+                ],
+                "properties": {
+                  "--reopen": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "--after-cancel"
+                ]
+              }
             ]
           }
         ]

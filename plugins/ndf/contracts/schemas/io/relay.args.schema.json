@@ -399,9 +399,22 @@
         "subcommand"
       ],
       "not": {
-        "required": [
-          "--named",
-          "--clear"
+        "allOf": [
+          {
+            "required": [
+              "--named"
+            ]
+          },
+          {
+            "required": [
+              "--clear"
+            ],
+            "properties": {
+              "--clear": {
+                "const": true
+              }
+            }
+          }
         ]
       }
     },
@@ -522,7 +535,12 @@
         {
           "required": [
             "--all"
-          ]
+          ],
+          "properties": {
+            "--all": {
+              "const": true
+            }
+          }
         }
       ]
     },
@@ -650,7 +668,11 @@
         },
         "--fresh": {
           "type": "boolean",
-          "description": "登録時の権限の指定のまま、最初の入力なしで新しい会話を始める"
+          "description": "登録時の権限の指定のまま、空の入力欄で新しい会話を始める"
+        },
+        "--redo-next": {
+          "type": "boolean",
+          "description": "--resume で続けた会話に、直前に出した ndf-next のブロックをもう一度出させ、新しいバージョンのラッパーで次の会話へ移る"
         },
         "--after": {
           "type": "integer",
@@ -662,25 +684,67 @@
         "name"
       ],
       "dependentSchemas": {
-        "--after": {
+        "--redo-next": {
           "anyOf": [
             {
-              "required": [
-                "--resume"
-              ]
+              "properties": {
+                "--redo-next": {
+                  "const": false
+                }
+              }
             },
             {
-              "required": [
-                "--fresh"
+              "allOf": [
+                {
+                  "required": [
+                    "--resume"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "--after": {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "--resume"
+                  ]
+                },
+                {
+                  "required": [
+                    "--fresh"
+                  ],
+                  "properties": {
+                    "--fresh": {
+                      "const": true
+                    }
+                  }
+                }
               ]
             }
           ]
         }
       },
       "not": {
-        "required": [
-          "--resume",
-          "--fresh"
+        "allOf": [
+          {
+            "required": [
+              "--resume"
+            ]
+          },
+          {
+            "required": [
+              "--fresh"
+            ],
+            "properties": {
+              "--fresh": {
+                "const": true
+              }
+            }
+          }
         ]
       }
     },
@@ -790,7 +854,12 @@
         {
           "required": [
             "--all"
-          ]
+          ],
+          "properties": {
+            "--all": {
+              "const": true
+            }
+          }
         }
       ]
     }

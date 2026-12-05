@@ -80,7 +80,7 @@ def _watch_parser(sub: Any) -> None:
         "GraphQL では UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える。読み直す前に、"
         "待っている対象と残りの秒を標準エラーへ出す）、決まらなければ infra_wait を返す",
     )
-    # --base は --head と組でだけ受ける。引数のスキーマの dependentRequired へ写る（`checks.spec_args`）
+    # --base は --head と組でだけ受ける。引数のスキーマの dependentSchemas へ写る（`checks.spec_args`）
     base.ndf_requires = ("--head",)
     w.set_defaults(run=_watch)
 

@@ -607,9 +607,17 @@
         "--issue"
       ],
       "not": {
-        "required": [
-          "--ref",
-          "--release"
+        "allOf": [
+          {
+            "required": [
+              "--ref"
+            ]
+          },
+          {
+            "required": [
+              "--release"
+            ]
+          }
         ]
       }
     },

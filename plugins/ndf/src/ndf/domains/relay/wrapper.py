@@ -577,8 +577,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         if stopped != "stopped":
             return self._not_stopped(stopped, sec)
         signals.drop(self.dir, signals.NEXT_FILE)
-        ended = self._before_start(update=True, again=(again := self._major_again(None)))  # 次の子は更新の後に起動する（I1）
-        plugin_update.keep_cut_input(self.dir, bool(self.s.environ.get("NDF_RELAY_SPAWNED")), ended and ended.reason, again, step.prompt)
+        # 次の子は更新の後に起動する（I1）。止まれば、ブロックを出した会話（`sec.session_id`）から続ける案内にする（r8-1）
+        ended = self._before_start(update=True, again=self._major_again(sec.session_id, unsent=plugin_update.UNSENT_NEXT))
         if ended is None:
             req = Launch(sec.number + 1, str(uuid.uuid4()), choice, step.prompt, resume=False, kind=step.kind, reason="cut")
             ended = self._start(req)

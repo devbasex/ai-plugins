@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -100,24 +101,38 @@ def test_a_stale_after_on_a_running_wrapper_does_not_ask_to_stop_it(ctx):
     assert "ndf relay stop" not in got.summary and "1001" in got.summary
 
 
-def test_fresh_after_a_cut_point_starts_with_the_input_the_wrapper_kept(ctx):
-    # r7-1・r7-5: カットポイントで止まったラッパーが残した入力を最初の入力にし、使った後に消す（利用者に貼らせない）
+def test_redo_next_resumes_the_conversation_with_a_fixed_instruction(ctx):
+    # r8-1: カットポイントの続きは、ブロックを出した会話を続けて決まった指示を送る。ブロックの中身は引数に入らない
     _register(ctx, REGISTERED)
     _stopped(ctx)
-    kept = registry.wrapper_dir(ctx.state_dir, "t1") / registry.CUT_INPUT_FILE
-    kept.write_text(json.dumps({"pid": 42, "prompt": "--- ndf-next ---"}), encoding="utf-8")
-    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}).ok
-    assert _claude_args(ctx.tmux.commands[-1]) == [*KEPT, "--", "--- ndf-next ---"]
-    assert not kept.exists()
+    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True}).ok
+    assert _claude_args(ctx.tmux.commands[-1]) == [*KEPT, "--resume", "s9", "--", hub.REDO_NEXT_PROMPT]
 
 
-def test_fresh_does_not_take_an_input_kept_by_another_stop(ctx):
+def test_redo_next_needs_a_conversation(ctx):
+    _register(ctx, REGISTERED)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "redo_next": True})
+    assert (got.ok, got.cause, ctx.tmux.commands) == (False, "invalid", [])
+    with pytest.raises(SystemExit):
+        cli._parse(["restart", "t1", "--fresh", "--redo-next"])
+
+
+def test_again_waits_for_the_stopped_wrapper_to_end(ctx, monkeypatch):
+    # r8-8: --after の pid のラッパーが終わる途中なら、断らずに終わるのを待ってから起動する
     _register(ctx, REGISTERED)
     _stopped(ctx)
-    kept = registry.wrapper_dir(ctx.state_dir, "t1") / registry.CUT_INPUT_FILE
-    kept.write_text(json.dumps({"pid": 7, "prompt": "古いブロック"}), encoding="utf-8")
-    assert hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}).ok
-    assert _claude_args(ctx.tmux.commands[-1]) == KEPT
+    fd = ctx.tmux.hold(registry.wrapper_dir(ctx.state_dir, "t1") / registry.LOCK_FILE)
+    sleep = ctx.sleep
+
+    def release(seconds):
+        os.close(fd)
+        monkeypatch.setattr(ctx, "sleep", sleep)
+        sleep(seconds)
+
+    monkeypatch.setattr(ctx, "sleep", release)
+    got = hub.submit(ctx, {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42})
+    assert got.ok, got.summary
+    assert len(ctx.tmux.commands) == 1
 
 
 def test_again_on_a_stopped_wrapper_does_not_ask_tmux_first_and_keeps_the_state_on_failure(ctx, monkeypatch):
@@ -164,6 +179,10 @@ def test_an_older_hub_refusing_the_again_kind_gets_the_request_again():
         (["restart", "t1"], {"kind": "restart", "name": "t1"}),
         (["restart", "t1", "--resume", "s9"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": None}),
         (["restart", "t1", "--fresh", "--after", "42"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}),
+        (
+            ["restart", "t1", "--resume", "s9", "--after", "42", "--redo-next"],
+            {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": 42, "redo_next": True},
+        ),
     ],
 )
 def test_restart_options_choose_the_request(argv, want):

@@ -14,7 +14,7 @@ import pytest
 
 from ndf.adapters import claude
 from ndf.adapters.claude import Ran
-from ndf.domains.relay import plugin_update, registry
+from ndf.domains.relay import plugin_update
 from ndf.domains.relay.plugin_update import Origin, Target
 
 # 実測の行（Task 0 と設計の「目指す姿の根拠」）
@@ -560,10 +560,10 @@ PID = 4242
         ({}, None, "s1", False, plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1", kept=plugin_update.kept_args())),
         # 名前つきのラッパーは、最初の子の起動の前なら restart（登録したときの最初の入力を送り直す）。元から --resume で登録した
         # ラッパーでも同じ（会話 ID だけの起動にしない。r4-6）。途中なら登録時の権限の指定を保つ restart の --resume・--fresh（r4-1）
-        ({}, "t1", None, True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(name="t1")),
-        ({}, "t1", "s1", True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(name="t1")),
-        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(name="t1", session="s1", pid=PID)),
-        ({}, "t1", None, False, plugin_update.MAJOR_AGAIN_NAMED_NEXT.format(name="t1", pid=PID)),
+        ({}, "t1", None, True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(cwd=CWD, name="t1")),
+        ({}, "t1", "s1", True, plugin_update.MAJOR_AGAIN_NAMED_FIRST.format(cwd=CWD, name="t1")),
+        ({}, "t1", "s1", False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(cwd=CWD, name="t1", session="s1", pid=PID)),
+        ({}, "t1", None, False, plugin_update.MAJOR_AGAIN_NAMED_RESUME.format(cwd=CWD, name="t1", session="<会話の ID>", pid=PID)),
         ({"NDF_RELAY_PLAN": "p9"}, "t1", None, False, plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9")),
     ],
 )
@@ -582,6 +582,16 @@ def test_major_again_never_embeds_a_value_a_shell_could_read_as_syntax(value):
     assert "<会話の ID>" in plugin_update.major_again({}, None, value, False, CWD)
 
 
+def test_a_cut_point_resumes_the_conversation_that_wrote_the_block(monkeypatch):
+    # r8-1: 名前つきは、ブロックを出した会話を --resume で続けて --redo-next で出し直させる。端末は画面のブロックを入力にする
+    monkeypatch.setattr(plugin_update.os, "getpid", lambda: PID)
+    cut = plugin_update.UNSENT_NEXT
+    named = plugin_update.MAJOR_AGAIN_NAMED_NEXT.format(cwd=CWD, name="t1", session="s1", pid=PID)
+    assert plugin_update.major_again({}, "t1", "s1", False, CWD, cut) == named
+    terminal = plugin_update.MAJOR_AGAIN_NEXT.format(cwd=CWD, kept=plugin_update.kept_args())
+    assert plugin_update.major_again({}, None, "s1", False, CWD, cut) == terminal
+
+
 def test_major_again_says_which_input_was_not_delivered():
     # 回答・引継ぎの指示を送る起動し直しの前に止まったら、届いていないことと、続けた会話でどうするかを示す
     resume = plugin_update.MAJOR_AGAIN_RESUME.format(cwd=CWD, session="s1", kept=plugin_update.kept_args())
@@ -591,22 +601,3 @@ def test_major_again_says_which_input_was_not_delivered():
     # 計画のレーンの回答は計画が届け直すので、入力し直させない
     plan = plugin_update.major_again({"NDF_RELAY_PLAN": "p9"}, "t1", "s1", False, CWD, "answer")
     assert plan == plugin_update.MAJOR_UNSENT["answer_plan"].format(again=plugin_update.MAJOR_AGAIN_PLAN.format(plan="p9"))
-
-
-@pytest.mark.parametrize(
-    ("named", "stopped", "kept"),
-    [
-        (True, "ndf-relay: ... 続け方", True),
-        (False, "ndf-relay: ... 続け方", False),  # 端末のラッパーは利用者がブロックを入力するので残さない
-        (True, "停止シグナルで止まった", False),  # メジャーバージョンの停止でなければ残さない
-        (True, None, False),
-    ],
-)
-def test_a_named_wrapper_keeps_the_cut_input_only_when_a_major_stops_it(tmp_path, monkeypatch, named, stopped, kept):
-    # r7-1: restart --fresh --after <pid> が最初の入力にするため、止まった起動の pid と一緒に残す
-    monkeypatch.setattr(plugin_update.os, "getpid", lambda: PID)
-    plugin_update.keep_cut_input(tmp_path, named, stopped, "続け方", "ブロック")
-    path = tmp_path / registry.CUT_INPUT_FILE
-    assert path.exists() is kept
-    if kept:
-        assert json.loads(path.read_text(encoding="utf-8")) == {"pid": PID, "prompt": "ブロック"}

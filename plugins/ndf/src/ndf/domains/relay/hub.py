@@ -71,6 +71,9 @@ RESTART_AGAIN = "restart-again"
 # 起動したラッパーの `pid`・会話の `session_id`・結果の `summary`。同じ停止から打ち直した要求（同じ `after`）に、起動し直さずに
 # 最初の結果を返すのに使う（起動したラッパーが既に終わっていても新しい会話を作らない。#5214 の r5-2・r6-1）。ほかの再起動で外す
 AGAIN_KEY = "again"
+# `restart --resume <ID> --redo-next` が続けた会話へ送る決まった指示。会話が ndf-next のブロックをもう一度出すと、新しいバージョンの
+# ラッパーが通常のカットポイントとして新しい会話へ移す（カットポイントでメジャーバージョンの違いで止まったときの続け方。r8-1）
+REDO_NEXT_PROMPT = "NDF のバージョンが上がったため、ラッパーを起動し直した。直前の応答で出した ndf-next のブロックを、中身を変えずにもう一度出して応答を終える"
 # 旧版のハブが断ったら送り直す種別
 RESENT_KINDS = (REPLACE, HELD_SPAWN, RESTART_AGAIN)
 UNKNOWN_KIND = "知らないリクエスト"
@@ -479,7 +482,6 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         seen = _again_seen(ctx, name, entry, req, target or identity.lock_held(lock))
         if seen is not None:
             return seen
-        args = [*args, *_cut_input(ctx, name, req)]
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
     refused = _over_cap(ctx, running, name, _held(req))
@@ -496,7 +498,6 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     got = _launch(ctx, name, entry if args is None else {**entry, "args": args}, env)
     if again and got.ok:
         got = _again_record(ctx, name, entry, req, got)
-        (registry.wrapper_dir(ctx.state_dir, name) / registry.CUT_INPUT_FILE).unlink(missing_ok=True)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)
     return _with_pending(got, pending)
@@ -507,31 +508,32 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
 
     1. 要求の `after`（止まった起動のラッパーの pid。停止の 1 行が示す）が記録の `after` と同じなら、同じ停止からの打ち直しとして
        起動せずに最初の結果を返す（会話が違えば断る）
-    2. 記録に無い `after` が今の状態の pid と違えば、古い停止の案内なので、今の対象を示して断る。止めることは案内しない
+    2. `after` が今の状態の pid と違えば、古い停止の案内なので、今の対象を示して断る。止めることは案内しない
        （止めても同じ要求は通らず、動いている作業を打ち切るだけになる。r7-2）
-    3. 対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）。`after` が今の pid と同じなら、
-       止まる途中なので待って打ち直すよう示す
+    3. `after` の pid のラッパーが終わる途中なら、終わるまで待ってから進める（利用者に打ち直させない。上限は `stop` と同じ。r8-8）
+    4. `after` なしで対象が動いていれば止めずに断る（動いている会話の作業を利用者の承認なしに打ち切らない。r5-1）
+    状態ファイルの pid は `after` があるときだけ読む（r8-15）。
     """
     after = req.get("after")
     done = entry.get(AGAIN_KEY)
     if after is not None and isinstance(done, Mapping) and done.get("after") == after:
-        if done.get("resume") != req.get("resume"):
+        if any(done.get(k) != req.get(k) for k in ("resume", "redo_next")):
             return Outcome(
                 False, f"{name} は同じ停止から別の会話で起動し直してある（{done.get('summary')}）。ndf relay ls で確かめる", "refused"
             )
         item = {"name": name, "pid": done.get("pid"), "session_id": done.get("session_id")}
         return Outcome(True, f"{name} は同じ要求で既に起動し直してある。起動し直さない（最初の結果: {done.get('summary')}）", "", [item])
-    pid = registry.state_pid(registry.wrapper_dir(ctx.state_dir, name))
-    if after is not None and pid != after:
-        now = "動いている" if alive else "止まっている"
-        return Outcome(
-            False,
-            f"停止の案内の pid {after} は今の {name} の起動ではない（今の pid は {pid}、{now}）。古い案内なので打ち直さず、止めもしない。"
-            f"今の {name} の状態は ndf relay ls で確かめる",
-            "refused",
-        )
-    if alive and after is not None:
-        return Outcome(False, f"{name}（pid {after}）はまだ終わっていない。終わってから同じコマンドを打ち直す", "refused")
+    if after is not None:
+        pid = registry.state_pid(registry.wrapper_dir(ctx.state_dir, name))
+        if pid != after:
+            now = "動いている" if alive else "止まっている"
+            return Outcome(
+                False,
+                f"停止の案内の pid {after} は今の {name} の起動ではない（今の pid は {pid}、{now}）。古い案内なので打ち直さず、止めもしない。"
+                f"今の {name} の状態は ndf relay ls で確かめる",
+                "refused",
+            )
+        return _ended_or_waited(ctx, name, after) if alive else None
     if alive:
         return Outcome(
             False,
@@ -542,18 +544,13 @@ def _again_seen(ctx: Context, name: str, entry: Mapping[str, Any], req: Mapping[
     return None
 
 
-def _cut_input(ctx: Context, name: str, req: Mapping[str, Any]) -> list[str]:
-    """`--fresh --after <pid>` の最初の入力。その起動がカットポイントで残した入力（`registry.CUT_INPUT_FILE`）があれば
-    `["--", <入力>]`、無ければ空（最初の入力なしで始める）。入力は `--` の後ろに置き、オプションの値として読まれないようにする。"""
-    if req.get("resume") is not None or req.get("after") is None:
-        return []
-    path = registry.wrapper_dir(ctx.state_dir, name) / registry.CUT_INPUT_FILE
-    try:
-        kept = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # 残した入力が無い・壊れていれば、最初の入力なしで始める
-        return []
-    prompt = kept.get("prompt") if isinstance(kept, dict) and kept.get("pid") == req.get("after") else None
-    return ["--", prompt] if isinstance(prompt, str) and prompt else []
+def _ended_or_waited(ctx: Context, name: str, after: int) -> Optional[Outcome]:
+    """止まる途中のラッパー（pid `after`）の錠が空くまで待つ（`stop` と同じ上限）。空けば None、待ちきれなければ断る。"""
+    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
+    wait = _exit_wait(ctx)
+    if _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+        return None
+    return Outcome(False, f"{name}（pid {after}）が {wait.seconds:g} 秒で終わらない。終わってから同じコマンドを打ち直す", "wait_timeout")
 
 
 def _again_record(ctx: Context, name: str, entry: dict[str, Any], req: Mapping[str, Any], got: Outcome) -> Outcome:
@@ -563,7 +560,14 @@ def _again_record(ctx: Context, name: str, entry: dict[str, Any], req: Mapping[s
     pid = registry.state_pid(directory)
     # --fresh の会話 ID は、起動したラッパーが状態に書いていればその値（まだ書いていなければ None）
     session = req.get("resume") if req.get("resume") is not None else None if state is None else state.get("session_id")
-    entry[AGAIN_KEY] = {"after": req.get("after"), "resume": req.get("resume"), "pid": pid, "session_id": session, "summary": got.summary}
+    entry[AGAIN_KEY] = {
+        "after": req.get("after"),
+        "resume": req.get("resume"),
+        "redo_next": req.get("redo_next"),
+        "pid": pid,
+        "session_id": session,
+        "summary": got.summary,
+    }
     return got._replace(items=[{"name": name, "pid": pid, "session_id": session}])
 
 
@@ -583,7 +587,11 @@ def _again_args(entry: Mapping[str, Any], req: Mapping[str, Any]) -> "list[str] 
     if resume is not None and (not isinstance(resume, str) or not resume.strip()):
         # 空の会話 ID を `--fresh` と同じに扱わない（再開のつもりの要求で新しい会話に置き換えない。r5-8）
         return Outcome(False, "会話 ID が空。続ける会話の ID を渡す。新しい会話を始めるなら --fresh を付ける", "invalid")
-    return [*parsed.carried, *(["--resume", resume] if resume is not None else [])]
+    if req.get("redo_next") and resume is None:
+        return Outcome(False, "--redo-next は --resume と一緒に渡す（ndf-next のブロックを出した会話を続ける）", "invalid")
+    # --redo-next は、続けた会話に決まった指示でブロックをもう一度出させる。ブロックの中身は引数に入れない（r8-1）
+    redo = ["--", REDO_NEXT_PROMPT] if req.get("redo_next") else []
+    return [*parsed.carried, *(["--resume", resume] if resume is not None else []), *redo]
 
 
 def _checked_env(ctx: Context, name: str, entry: Mapping[str, Any]) -> "dict[str, str] | Outcome":
@@ -628,13 +636,18 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
     return Outcome(got.ok, summary, got.cause, [*got.items, {"pending": pending.get("runs")}])
 
 
+def _exit_wait(ctx: Context) -> Wait:
+    """ラッパーが終わるのを待つ上限（`stop_wait` と認証の保存の最長 `save_wait` の和）。"""
+    return Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
+
+
 def stop(ctx: Context, name: str) -> Outcome:
     """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
     if not identity.lock_held(lock) and not ctx.tmux.has(name):
         return Outcome(True, f"{name} は動いていない")
     killed = ctx.tmux.kill(name)
-    wait = Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
+    wait = _exit_wait(ctx)
     if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
         return Outcome(False, f"{name} が {wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")

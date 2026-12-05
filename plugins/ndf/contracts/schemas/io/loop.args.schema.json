@@ -60,9 +60,22 @@
         "--run"
       ],
       "not": {
-        "required": [
-          "--criteria",
-          "--no-criteria"
+        "allOf": [
+          {
+            "required": [
+              "--criteria"
+            ]
+          },
+          {
+            "required": [
+              "--no-criteria"
+            ],
+            "properties": {
+              "--no-criteria": {
+                "const": true
+              }
+            }
+          }
         ]
       }
     },
@@ -132,7 +145,12 @@
         {
           "required": [
             "--no-release"
-          ]
+          ],
+          "properties": {
+            "--no-release": {
+              "const": true
+            }
+          }
         }
       ]
     },

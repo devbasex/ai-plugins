@@ -815,10 +815,16 @@
       "required": [
         "subcommand"
       ],
-      "dependentRequired": {
-        "sprint_plan_files": [
-          "plan_file"
-        ]
+      "dependentSchemas": {
+        "sprint_plan_files": {
+          "allOf": [
+            {
+              "required": [
+                "plan_file"
+              ]
+            }
+          ]
+        }
       },
       "oneOf": [
         {

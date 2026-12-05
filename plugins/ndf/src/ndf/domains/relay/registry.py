@@ -32,9 +32,6 @@ LOCK_FILE = "relay.lock"
 STATE_FILE = "wrapper.json"
 # ハブが起動の前に前の起動の `wrapper.json` を移す先（#4575 の決定 7。読み手は持たない）
 PREV_STATE_FILE = "wrapper.prev.json"
-# 名前つきのラッパーがカットポイントでメジャーバージョンの違いで止まったときに残す、次の会話へ渡すはずだった入力と止まった起動の pid。
-# `restart --fresh --after <pid>` がこれを最初の入力にし、起動に使った後に消す（利用者に貼らせない。#5214 の r7-1）
-CUT_INPUT_FILE = "cut-input.json"
 LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
