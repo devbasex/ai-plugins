@@ -40,15 +40,12 @@ HOLDING = {
     "with-item": ([_r("deferred", defer="needs_user", item="Value 1")], False),
     "fixed-last": ([_r("deferred"), _r("fixed", 2)], False),
     "unresolved-last": ([_r("deferred"), _r("unresolved", 2)], False),
-    "redline-last": ([_r("redline")], False),
     "withheld-fixed-skipped": ([_r("deferred"), _r("fixed", 2, withheld=True)], True),
     "withheld-deferred-not-skipped": ([_r("deferred", withheld=True)], True),
     "only-withheld-fixed": ([_r("fixed", 1, withheld=True)], False),
     "empty": ([], False),
     # 伏せた直しの手前の非伏せの直しは外さない
     "fixed-then-withheld-fixed": ([_r("deferred"), _r("fixed", 2), _r("fixed", 3, withheld=True)], False),
-    # 前のレッドラインは候補の判定に効かない（解けるかは plain_fix_clears が決める）
-    "redline-then-deferred": ([_r("redline"), _r("deferred", 2)], True),
 }
 
 
@@ -77,8 +74,6 @@ CLEARS = {
     "empty": ([], 2, False),
     "only-withheld-fixed": ([_r("fixed", 1, withheld=True)], 2, False),
     "withheld-fixed-skipped": ([_r("deferred", 1), _r("fixed", 2, withheld=True)], 3, True),
-    "open-redline-before": ([_r("redline", 1), _r("deferred", 2)], 3, False),
-    "redline-fixed-before": ([_r("redline", 1), _r("fixed", 2), _r("deferred", 3)], 4, True),
     "withheld-deferred": ([_r("deferred", 1, withheld=True)], 2, True),
 }
 

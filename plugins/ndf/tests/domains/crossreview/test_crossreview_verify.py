@@ -40,10 +40,10 @@ def _verdict(holds=False, tracks=(), unknown=False) -> verify_decide.Verdict:
 
 
 @pytest.mark.parametrize("use_tracks", [False, True])
-def test_issue_4363_select_passes_ordinary_findings_and_never_redline_or_ndf(use_tracks: bool) -> None:
-    rows = [_row("a"), _row("b", redline=True, mvv="P1"), _row("c", by=NDF_BY), _row("d", mvv="Value 5"), _row("e", protect=["secret"])]
+def test_issue_4363_select_passes_ordinary_findings_and_never_ndf(use_tracks: bool) -> None:
+    rows = [_row("a"), _row("c", by=NDF_BY), _row("d", mvv="Value 5"), _row("e", protect=["secret"])]
     assert [r["id"] for r in verify_decide.select(rows, use_tracks)] == ["a", "d", "e"]
-    assert verify_decide.select(rows[1:3], use_tracks) == []
+    assert verify_decide.select(rows[1:2], use_tracks) == []
 
 
 @pytest.mark.parametrize("marks", [{"mvv": "Value 5"}, {"protect": ["secret"]}])
@@ -155,7 +155,6 @@ def test_issue_4363_lowers_an_ordinary_finding_that_does_not_hold(tracks: tuple)
     [
         (_row(), _verdict(holds=True)),
         (_row(), _verdict(holds=None)),
-        (_row(redline=True), _verdict()),
         (_row(mvv="Value 5"), _verdict()),
         (_row(protect=["safety"]), _verdict()),
         (_row(by=NDF_BY), _verdict()),

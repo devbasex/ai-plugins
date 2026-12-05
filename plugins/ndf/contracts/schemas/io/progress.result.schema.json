@@ -326,7 +326,7 @@
               "string",
               "null"
             ],
-            "description": "行の状態（new・show）"
+            "description": "行の状態（new・show）か、単位の今の状態（wait。stopped は conductor へ戻した、running はステップが動いている、idle はどちらでもない）"
           },
           "label": {
             "type": "string",
@@ -362,7 +362,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "進捗記録の種類（resync）か、欠けた文脈のキーの行の missing（check）"
+            "description": "進捗記録の種類（resync）か、欠けた文脈のキーの行の missing（check）か、工程「実装」の単位の unit（wait）"
           },
           "number": {
             "type": "integer",
@@ -414,6 +414,47 @@
               "null"
             ],
             "description": "足りない値の出所（同上）か、欠けたキーの値の取り場所（check。文脈のスキーマの x-source で、無ければ null）"
+          },
+          "branch": {
+            "type": "string",
+            "description": "単位のブランチ（wait）"
+          },
+          "round": {
+            "type": "integer",
+            "description": "単位の最新の回の番号（wait。最初の回より先に衝突を解く手順だけが走った単位は 0）"
+          },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "単位の PR の番号（wait。まだ無ければ null）"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "単位の動いている・止まったステップ（wait。どちらでもなければ null）"
+          },
+          "elapsed": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "単位がそのステップを始めてから（止まってから）の秒（wait。分からなければ null）。衝突を解く手順が動いている・止まった単位は、その手順のステップと秒"
+          },
+          "cause": {
+            "$ref": "../../schemas/result.schema.json#/$defs/cause",
+            "description": "単位のプランの停止理由（wait。conductor へ戻した単位だけ）"
+          },
+          "new_stop": {
+            "type": "boolean",
+            "description": "この wait が新たに見つけた止まりか（wait。conductor へ戻した単位だけ。前の wait が返した止まりは false）"
+          },
+          "next": {
+            "$ref": "../../schemas/result.schema.json#/$defs/command",
+            "description": "止まった単位の再開を動いている工程へ渡すコマンド（ndf progress resume。wait。conductor へ戻した単位だけ）。工程は空いた並列のスロットで、単位の起動の経路から止まったステップの続きを流す"
           }
         }
       }

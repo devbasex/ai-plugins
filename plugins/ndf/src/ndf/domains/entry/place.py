@@ -17,7 +17,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Callable, Mapping, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts, worker_paths
@@ -548,16 +548,7 @@ def _file_acl_free(real: Path, acl_seen: dict[Any, AclSeen]) -> bool:
     macOS の判定は、変える前の表示と変える時で使い回す（ファイルの (dev, ino, ctime) が同じなら `ls` を起動し直さない）。
     `_acl_free`（親も見る判定）と同じ表に、別のキー（パスと "file" の組）で入れる。
     """
-    if hasattr(os, "listxattr"):
-        return ACL_XATTR not in os.listxattr(real)
-    st = os.stat(real)
-    stamp = ((st.st_dev, st.st_ino, st.st_ctime_ns),)
-    key = (real, "file")
-    seen = acl_seen.get(key)
-    if seen is None or seen.stamp != stamp:
-        seen = AclSeen(stamp, mac_file_acl_free(str(real)) is True)
-        acl_seen[key] = seen
-    return seen.ok
+    return _acl_seen_free(real, acl_seen, (real, "file"), _file_acl_stamp, lambda: mac_file_acl_free(str(real)) is True)
 
 
 def _sh_usable(
@@ -776,7 +767,7 @@ def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], enviro
     out = []
     for real in _removal_rcs(place, environ):
         got = legacy._read_nofollow(real)
-        if got is None or not any(_is_line(row, line) for row in got.data.splitlines(keepends=True)):
+        if got is None or not _has_rc_line(got.data, line):
             continue
         out.append(_drop_line(real, got, line, apply, acl_seen, str(real) in created))
     if apply:
@@ -856,16 +847,32 @@ def _acl_stamp(real: Path) -> tuple[tuple[int, int, int], ...]:
     return tuple((st.st_dev, st.st_ino, st.st_ctime_ns) for st in (os.stat(real), os.stat(real.parent)))
 
 
-def _acl_free(real: Path, acl_seen: dict[Path, AclSeen]) -> bool:
-    """元のファイルにアクセス ACL が無いか（macOS は親ディレクトリに継承の指定（file_inherit）の ACL も無いか）。"""
+def _file_acl_stamp(real: Path) -> tuple[tuple[int, int, int], ...]:
+    st = os.stat(real)
+    return ((st.st_dev, st.st_ino, st.st_ctime_ns),)
+
+
+def _acl_seen_free(
+    real: Path,
+    acl_seen: dict[Any, AclSeen],
+    key: Any,
+    stamp_of: Callable[[Path], tuple[tuple[int, int, int], ...]],
+    mac_judge: Callable[[], bool],
+) -> bool:
+    """ACL の判定の共通部。Linux は拡張属性を見る。macOS は `key` の表の値を、`stamp_of` の値が同じ間は使い回し、違えば `mac_judge` で判定し直す。"""
     if hasattr(os, "listxattr"):
         return ACL_XATTR not in os.listxattr(real)
-    stamp = _acl_stamp(real)
-    seen = acl_seen.get(real)
+    stamp = stamp_of(real)
+    seen = acl_seen.get(key)
     if seen is None or seen.stamp != stamp:
-        seen = AclSeen(stamp, mac_acl_free(real))
-        acl_seen[real] = seen
+        seen = AclSeen(stamp, mac_judge())
+        acl_seen[key] = seen
     return seen.ok
+
+
+def _acl_free(real: Path, acl_seen: dict[Path, AclSeen]) -> bool:
+    """元のファイルにアクセス ACL が無いか（macOS は親ディレクトリに継承の指定（file_inherit）の ACL も無いか）。"""
+    return _acl_seen_free(real, acl_seen, real, _acl_stamp, lambda: mac_acl_free(real))
 
 
 def _mac_ls(paths: list[Path]) -> dict[str, list[str]] | None:
@@ -885,6 +892,14 @@ def _mac_ls(paths: list[Path]) -> dict[str, list[str]] | None:
     return blocks
 
 
+def _mac_head_acl_free(head: str) -> bool | None:
+    """`ls -lde` の見出しの行で、権限の欄の 11 文字目が `+` でない（ACL が無い）か。欄が 10 文字より短ければ None。"""
+    perms = head.split()[0]
+    if len(perms) < 10:
+        return None
+    return perms[10:11] != "+"
+
+
 def mac_acl_free(real: Path) -> bool:
     """macOS の `/bin/ls -lde <rc> <親>` の 1 回の出力で、rc に ACL が無く、親に `file_inherit` の項目が無いかを判定する。"""
     blocks = _mac_ls([real, real.parent])
@@ -892,9 +907,10 @@ def mac_acl_free(real: Path) -> bool:
         return False
     files = [h for h in blocks if h.endswith(f" {real}")]
     parents = [h for h in blocks if h.endswith(f" {real.parent}")]
-    if len(files) != 1 or len(parents) != 1 or len(files[0].split()[0]) < 10:
+    if len(files) != 1 or len(parents) != 1:
         return False
-    return files[0].split()[0][10:11] != "+" and not any("file_inherit" in row for row in blocks[parents[0]])
+    free = _mac_head_acl_free(files[0])
+    return free is True and not any("file_inherit" in row for row in blocks[parents[0]])
 
 
 def mac_file_acl_free(tmp: str) -> bool | None:
@@ -905,9 +921,7 @@ def mac_file_acl_free(tmp: str) -> bool | None:
     """
     blocks = _mac_ls([Path(tmp)])
     heads = [] if blocks is None else [h for h in blocks if h.endswith(f" {tmp}")]
-    if len(heads) != 1 or len(heads[0].split()[0]) < 10:
-        return None
-    return heads[0].split()[0][10:11] != "+"
+    return _mac_head_acl_free(heads[0]) if len(heads) == 1 else None
 
 
 def _new_sh_guard(fd: int, tmp: str) -> None:

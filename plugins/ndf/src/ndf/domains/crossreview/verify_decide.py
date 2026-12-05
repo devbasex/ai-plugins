@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.domains.crossreview import criteria_decide
-from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv_decide
 
 # ラウンドの記録で、そのラウンドが判定役の起動を試み、出力を保存できたときの名前（ファイル名の拡張子より前）を持つキー。回答の有無は表さない
@@ -47,8 +46,8 @@ class Answers(NamedTuple):
 
 
 def _never_asked(row: Mapping[str, Any]) -> bool:
-    """判定役へ渡さない指摘（必ず人の承認が要る操作の指摘と、NDF が機械で作った指摘）か。"""
-    return bool(row.get(fin.REDLINE)) or row.get("by") == mvv_decide.BY_NDF
+    """判定役へ渡さない指摘（NDF が機械で作った指摘）か。"""
+    return row.get("by") == mvv_decide.BY_NDF
 
 
 def _never_lowered(row: Mapping[str, Any]) -> bool:

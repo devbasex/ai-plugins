@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -33,11 +32,8 @@ def version_key(text: str) -> tuple[int, ...] | None:
 
 
 def _plugin_version(root: Path) -> tuple[int, ...] | None:
-    try:
-        data = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    version = data.get("version") if isinstance(data, dict) else None
+    data = sources.json_dict(root / ".claude-plugin" / "plugin.json")
+    version = data.get("version") if data is not None else None
     return version_key(version) if isinstance(version, str) else None
 
 

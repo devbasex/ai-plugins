@@ -475,11 +475,10 @@ class _Work:
         rc = places.remove_rc(self.place, False, self.acl)
         swept = legacy.sweep(self.environ, "plan", tool_dir=self.place.tool_dir)
         py = places.drop_pythons(self.place, False, gone) if pythons else []
-        self.show(
-            [f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in [*items, *rc, *swept, *py]] + [UNLINK_NOTE]
-        )
+        planned = [*items, *rc, *swept, *py]
+        self.show([f"ndf self uninstall: {item.action}: {item.path}（{item.reason}）" for item in planned] + [UNLINK_NOTE])
         if self.args.dry_run:
-            return self.emit([*items, *rc, *swept, *py], "変える前の表示だけを出した（何も変えていない）", ndf_path=ndf_path)
+            return self.emit(planned, "変える前の表示だけを出した（何も変えていない）", ndf_path=ndf_path)
         # uv の撤去を見送って環境を残したときは、ndf.sh・rc の 1 行・古いエントリポイントの片付けは続け、部分完了で返す
         kept_env = touch and not run and receipt.state != "no-env"
         gaps = [{"kind": "uninstall", "name": str(self.place.tool_dir / legacy.UV_TOOL), "reason": KEPT_ENV}] if kept_env else []
@@ -504,11 +503,13 @@ class _Work:
         if self.place.devbase:
             self.warnings.append(SHARED)
             items.append(Leftover(self.place.lock, "kept", "ほかのコンテナとの排他に使うので残す"))
+        cleanup = [*rc, *swept, *py]
+        done = [*items, *cleanup]
         if gaps:
             why = "failed" if run else receipt.state
-            summary = self.partial_summary(why, [*rc, *swept, *py], left, remained)
-            return self.emit([*items, *rc, *swept, *py], summary, ndf_path=ndf_path, gaps=gaps)
-        return self.emit([*items, *rc, *swept, *py], f"入れた ndf を外した。{_cleanup_counts([*rc, *swept, *py])}", ndf_path=ndf_path)
+            summary = self.partial_summary(why, cleanup, left, remained)
+            return self.emit(done, summary, ndf_path=ndf_path, gaps=gaps)
+        return self.emit(done, f"入れた ndf を外した。{_cleanup_counts(cleanup)}", ndf_path=ndf_path)
 
     def partial_summary(self, why: str, cleanup: list[Leftover], left: list[tuple[Path, str]], remained: bool) -> str:
         """uv の環境を残した撤去の要約。残した理由・実際に消した数と残した数・絶対パスでの打ち直し方を組む。

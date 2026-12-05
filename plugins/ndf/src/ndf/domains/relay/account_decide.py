@@ -115,11 +115,12 @@ class Pool(NamedTuple):
 
 def _unknown_order(pool: Pool) -> list[str]:
     """取れなかった候補の並び（明示 → 名前の順）。候補のすべてが取れなければ、明示の名前のうち候補にあるものだけ（#5215 の決定 4）。"""
-    names = [n for n in dict.fromkeys(pool.candidates) if n in pool.unknown]
+    candidates = set(pool.candidates)
+    names = candidates.intersection(pool.unknown)
     first = [n for n in dict.fromkeys(pool.explicit) if n in names]
-    if names and len(names) == len(dict.fromkeys(pool.candidates)):
+    if names == candidates:
         return first
-    return first + sorted(n for n in names if n not in first)
+    return first + sorted(names.difference(first))
 
 
 def _start(rows: Sequence[Usage], pool: Pool, g: Guards) -> Pick:
