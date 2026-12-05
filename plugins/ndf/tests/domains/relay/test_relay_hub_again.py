@@ -135,11 +135,16 @@ def test_an_older_hub_refusing_the_again_kind_gets_the_request_again():
         (["restart", "t1"], {"kind": "restart", "name": "t1"}),
         (["restart", "t1", "--resume", "s9"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": "s9", "after": None}),
         (["restart", "t1", "--fresh", "--after", "42"], {"kind": hub.RESTART_AGAIN, "name": "t1", "resume": None, "after": 42}),
-        (["restart", "t1", "--after", "42"], "--after は --resume か --fresh と一緒に渡す"),
     ],
 )
 def test_restart_options_choose_the_request(argv, want):
     assert cli.restart_request(cli._parse(argv)) == want
+
+
+def test_restart_takes_after_only_with_resume_or_fresh():
+    # --after は止まった起動からの復旧（--resume・--fresh）だけに付く。通常の restart に付ければ引数の誤りにする
+    with pytest.raises(SystemExit):
+        cli._parse(["restart", "t1", "--after", "42"])
 
 
 def test_restart_takes_either_resume_or_fresh():
