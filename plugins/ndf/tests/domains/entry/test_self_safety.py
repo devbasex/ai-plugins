@@ -15,7 +15,7 @@ from ndf.domains.entry import cli as entry_cli, place as places
 
 
 # 差し替える前の本物（出力の読み取りだけを確かめる）
-REAL_TMP_ACL = places.mac_tmp_acl_free
+REAL_FILE_ACL = places.mac_file_acl_free
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +23,7 @@ def no_mac_ls(monkeypatch):
     """macOS の ACL の判定（実物の /bin/ls）を既定で差し替え、呼ばれたパスを記録する。確かめたいテストは上書きする。"""
     calls = {"acl": [], "tmp": []}
     monkeypatch.setattr(places, "mac_acl_free", lambda real: calls["acl"].append(real) or True)
-    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: calls["tmp"].append(tmp) or True)
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: calls["tmp"].append(tmp) or True)
     return calls
 
 
@@ -187,7 +187,7 @@ def test_same_ndf_sh_is_left_as_is_without_acl_check(devbase, monkeypatch, capsy
     sh = rc / "ndf.sh"
     ident = os.stat(sh).st_ino
     monkeypatch.setattr(places, "mac_acl_free", lambda real: pytest.fail("同じ中身の ndf.sh で既存の ACL を確かめた"))
-    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: pytest.fail("同じ中身の ndf.sh で一時ファイルを作った"))
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: pytest.fail("同じ中身の ndf.sh で一時ファイルを作った"))
     capsys.readouterr()
     assert entry_cli.main(["install", "--dry-run"]) == 0 and entry_cli.main(["install"]) == 0
     assert os.stat(sh).st_ino == ident
@@ -212,19 +212,19 @@ def test_new_ndf_sh_that_inherits_an_acl_on_macos_is_not_published(devbase, monk
     # r7-2・r8-2〜r8-4: macOS では実際に作った一時ファイルが ACL を受け継いでいれば、新しい ndf.sh を公開しない
     rc, _ = devbase
     monkeypatch.delattr(os, "listxattr", raising=False)
-    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: False)
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: False)
     entry_cli.main(["install"])
     assert not (rc / "ndf.sh").exists() and not [p for p in rc.iterdir() if p.name.endswith(".tmp")]
     assert {"path": str(rc / "ndf.sh"), "action": "kept", "reason": places.KEEP_NEW_SH} in last_result(capsys)["out"]["items"]
 
 
-def test_mac_tmp_acl_free_reads_the_plus_of_the_temporary_file(tmp_path, monkeypatch):
+def test_mac_file_acl_free_reads_the_plus_of_the_temporary_file(tmp_path, monkeypatch):
     # r8-2: 一時ファイルそのものの `ls -lde` の権限の欄で、受け継いだ ACL（`+`）を見る（子のプロセスは起動しない）
     tmp = str(tmp_path / ".ndf.sh.x.tmp")
     for mode, want in (("-rw-------", True), ("-rw-------+", False), ("odd", None)):
         body = f"{mode} 1 u  staff  10 Dec  1 10:00 {tmp}\n"
         monkeypatch.setattr(places.subprocess, "run", lambda argv, b=body, **k: subprocess.CompletedProcess(argv, 0, b, ""))
-        assert REAL_TMP_ACL(tmp) is want, mode
+        assert REAL_FILE_ACL(tmp) is want, mode
 
 
 def test_ndf_sh_with_an_acl_on_macos_is_kept(devbase, monkeypatch, capsys):
@@ -409,14 +409,15 @@ def test_same_ndf_sh_on_macos_checks_acl_only_when_a_line_is_added(plain, monkey
     bashrc = home / ".bashrc"
     if not line_left:
         bashrc.write_text("export A=1\n")
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: no_mac_ls["acl"].append(real) or False)
+    checked = []
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda path: checked.append(path) or False)
     capsys.readouterr()
     entry_cli.main(["install"])
     items = last_result(capsys)["out"]["items"]
     if line_left:
-        assert no_mac_ls["acl"] == [] and any(i["path"] == str(sh) and i["action"] == "placed" for i in items)
+        assert checked == [] and any(i["path"] == str(sh) and i["action"] == "placed" for i in items)
     else:
-        assert no_mac_ls["acl"] == [sh] and places.rc_line(sh) not in bashrc.read_text()
+        assert checked == [str(sh)] and places.rc_line(sh) not in bashrc.read_text()
         assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in items
 
 
@@ -439,7 +440,7 @@ def test_new_ndf_sh_whose_acl_cannot_be_checked_does_not_suggest_removing_acls(d
     # r9-6: 確かめられなかったときは、ACL を外す案内でなく、確かめられなかったことを出す
     rc, _ = devbase
     monkeypatch.delattr(os, "listxattr", raising=False)
-    monkeypatch.setattr(places, "mac_tmp_acl_free", lambda tmp: None)
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda tmp: None)
     entry_cli.main(["install"])
     item = {"path": str(rc / "ndf.sh"), "action": "kept", "reason": places.KEEP_NEW_SH_UNKNOWN}
     assert not (rc / "ndf.sh").exists() and item in last_result(capsys)["out"]["items"]
@@ -498,12 +499,12 @@ def test_same_ndf_sh_replaced_during_the_deferred_check_is_not_registered(plain,
     bashrc.write_text("export A=1\n")
     body = sh.read_text()
 
-    def swapped(real):
+    def swapped(path):
         put(sh.with_name("swap.tmp"), body, 0o600)
         os.replace(sh.with_name("swap.tmp"), sh)
         return True
 
-    monkeypatch.setattr(places, "mac_acl_free", swapped)
+    monkeypatch.setattr(places, "mac_file_acl_free", swapped)
     capsys.readouterr()
     entry_cli.main(["install"])
     assert places.rc_line(sh) not in bashrc.read_text()
@@ -519,9 +520,34 @@ def test_unreadable_rc_guidance_also_needs_the_acl_check(plain, monkeypatch, cap
     bashrc.unlink()
     bashrc.mkdir()  # 通常のファイルでないので読めない
     monkeypatch.delattr(os, "listxattr", raising=False)
-    monkeypatch.setattr(places, "mac_acl_free", lambda real: False)
+    monkeypatch.setattr(places, "mac_file_acl_free", lambda path: False)
     capsys.readouterr()
     entry_cli.main(["install"])
     items = last_result(capsys)["out"]["items"]
     assert {"path": str(sh), "action": "kept", "reason": places.KEEP_SH} in items
     assert not any("手で足す" in i["reason"] for i in items)
+
+
+def test_reused_ndf_sh_on_macos_checks_only_its_own_acl(plain, monkeypatch, capsys):
+    # r11-1: そのまま読ませる ndf.sh は、ファイル自体の ACL だけを見る（親の file_inherit は置き換えないので関係しない）
+    home, _ = plain
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    entry_cli.main(["install"])
+    sh = home / ".config" / "ndf" / "ndf.sh"
+    bashrc = home / ".bashrc"
+    bashrc.write_text("export A=1\n")
+    monkeypatch.setattr(places, "mac_acl_free", lambda real: pytest.fail("親の継承の指定まで見た"))
+    capsys.readouterr()
+    entry_cli.main(["install"])
+    assert places.rc_line(sh) in bashrc.read_text().splitlines()
+
+
+def test_login_file_hardlinked_to_bashrc_gets_one_line_without_kept(plain, capsys):
+    # r11-2: ハードリンクで同じ実体を指す起動ファイルは 1 つにまとめ、1 行だけ足して、手で足す案内を出さない
+    home, _ = plain
+    bashrc = put(home / ".bashrc", "export A=1\n")
+    os.link(bashrc, home / ".bash_profile")
+    entry_cli.main(["install"])
+    line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
+    assert bashrc.read_text().splitlines().count(line) == 1
+    assert not any(i["action"] == "kept" for i in last_result(capsys)["out"]["items"] if i["path"].endswith((".bashrc", ".bash_profile")))
