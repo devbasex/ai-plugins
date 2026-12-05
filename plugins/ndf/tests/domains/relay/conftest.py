@@ -5,10 +5,10 @@ from __future__ import annotations
 import fcntl
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Optional
 
 import pytest
-from ndf.domains.relay import account_dir, wrapper
+from ndf.domains.relay import account_dir, accounts, wrapper
 from relay_children import Patrol
 
 
@@ -24,6 +24,58 @@ def _hold_lock(path: Path) -> int:
 def hold_lock() -> Callable[[Path], int]:
     """錠を持つ関数（ラッパーやリレーハブの代わりに錠を持つ）。"""
     return _hold_lock
+
+
+class HeldWrites:
+    """取得が通した認証の書き込みを溜めておき、一覧が保存待ち（`FetchGate.wait_started`）に入ったときに進める差し替え。
+
+    本物では、取得は別のスレッドで書き込みを続け、一覧は保存待ちの間にその終わりを待つ。テストは本物のスレッドと時間を使わずに
+    1 本の流れで進めるので、`hold` で差し替えた書き込みと、書き込みの終わり（`end_write`）を溜め、保存待ちに入った時点で順に走らせる。
+    保存待ちを飛ばす実装では、書き込みが行われずに残る。溜めた処理を進めた後も待ちの条件（通した書き込みがすべて終わった）が
+    成り立たなければ、本物の条件変数で止まらずに、その場でテストを失敗させる（同じ 1 本の流れには書き込みの数を減らすスレッドが無い）。
+    `waits` は保存待ちに入った回数、`on_wait` は保存待ちに入った直後（溜めた書き込みを進める前）に呼ぶ関数である。
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._monkeypatch = monkeypatch
+        self.held: list[Callable[[], Any]] = []
+        self.waits = 0
+        self.on_wait: Optional[Callable[[], None]] = None
+        real_end, real_wait = accounts.FetchGate.end_write, accounts.FetchGate.wait_started
+
+        def wait_started(gate: accounts.FetchGate) -> None:
+            self.waits += 1
+            if self.on_wait is not None:
+                self.on_wait()
+            while self.held:
+                self.held.pop(0)()
+
+            def wait_for(predicate: Callable[[], bool], timeout: Optional[float] = None) -> bool:
+                if not predicate():
+                    pytest.fail("保存待ちの条件が成り立たない（通した書き込みの end_write が呼ばれていない）")
+                return True
+
+            gate._cv.wait_for = wait_for  # type: ignore[method-assign]
+            real_wait(gate)
+
+        monkeypatch.setattr(accounts.FetchGate, "end_write", lambda gate: self.held.append(lambda: real_end(gate)))
+        monkeypatch.setattr(accounts.FetchGate, "wait_started", wait_started)
+
+    def hold(self, owner: object, name: str, result: Any) -> None:
+        """`owner` の関数 `name` の呼び出しを溜め、すぐに `result` を返す（書き込みは保存待ちに入ってから行う）。"""
+        real = getattr(owner, name)
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            self.held.append(lambda: real(*args, **kwargs))
+            return result
+
+        self._monkeypatch.setattr(owner, name, held)
+
+
+@pytest.fixture
+def held_writes(monkeypatch) -> HeldWrites:
+    """認証の書き込みを、一覧が保存待ちに入るまで溜めておく差し替え（`HeldWrites`）。"""
+    return HeldWrites(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

@@ -547,25 +547,6 @@ def _fetched(store, name: str, generation: str, percent: float, resets: float, n
     accounts.write_fetch(accounts.fetch_path(store, name, generation), claude_usage.Usage(fetched_at=now, five_hour=(percent, resets)), now)
 
 
-def test_account_list_reads_the_fetch_record_of_the_current_generation(tmp_path, monkeypatch, capsys, last_result):
-    import time
-
-    store = tmp_path / "store"
-    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
-    _registered(store, "work1", "g1")
-    _registered(store, "work2", "g2")
-    (store / "work3").mkdir()
-    (store / "work3" / "account.json").write_text("{", encoding="utf-8")  # 壊れた登録は一覧の警告に回り、止めない
-    later = time.time() + 3600
-    _fetched(store, "work1", "g1", 42.0, later, time.time())
-    _fetched(store, "work2", "old", 99.0, later, time.time())
-    assert cli.main(["account", "list"]) == 0
-    by = {r["name"]: r for r in last_result(capsys.readouterr().out)["items"]}
-    assert by["work1"]["percent"] == 42.0 and by["work1"]["state"] == "使える"
-    assert by["work2"]["percent"] is None and by["work2"]["state"] == "残量不明"
-    assert by["work3"]["state"] == "broken"
-
-
 def test_i8_account_use_releases_the_held_account(capsys):
     state = identity.load().state_dir
     accounts.hold(state, "work1", "", 4_000_000_000.0, 1.0)

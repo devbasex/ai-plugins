@@ -10,7 +10,9 @@ import getpass
 import json
 import os
 import shutil
+import signal
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,7 +20,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_login, account_metered, account_registry, accounts, key_helper
+from ndf.domains.relay import account_fresh, account_login, account_metered, account_registry, accounts, key_helper, launch_target
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -255,12 +257,73 @@ def _acc_use(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"API キーの使い方: {row['use']}（閾値 {row['weekly_at']:g}%）", items=[row]))
 
 
+class _Terminated(KeyboardInterrupt):
+    """一覧の取得の間に受けた `SIGTERM`。中断（`KeyboardInterrupt`）と同じ後始末（新しい開始を止め、始めた認証の書き込みの保存を待つ）を通す。"""
+
+
+class _StopRequests:
+    """一覧の取得の間に受けた中断（`SIGINT`）と終了の要求（`SIGTERM`）。
+
+    最初の 1 つだけを例外にして後始末へ移らせ、後から届いたものは覚えるだけにする。後から届いた分まで例外にすると、
+    後始末へ移る途中や保存を待つ間に抜けてしまい、新しいトークンを保存できない。
+
+    ハンドラーは標準エラーへ書かない。読み手が止まって満杯になったパイプへの書き込みはブロックする。そうなると、
+    後始末（新しい取得の停止）へ移れず、保存が済んでも終われない。
+    """
+
+    def __init__(self) -> None:
+        self.stopping = False  # 後始末へ移った（後から届いたものは例外にしない）
+        self.terminate = False  # `SIGTERM` を受けた（保存を待った後に送り直す）
+
+    def on_signal(self, signum: int, frame: Any) -> None:
+        if signum == signal.SIGTERM:
+            self.terminate = True
+        if not self.stopping:
+            self.stopping = True
+            raise _Terminated() if signum == signal.SIGTERM else KeyboardInterrupt()
+
+
+# 囲んだ間だけハンドラーを替えるシグナルと、替えてよい元のハンドラー（既定の扱いのときだけ替え、無視やほかのハンドラーを上書きしない）
+_STOP_SIGNALS = ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))
+
+
+@contextmanager
+def _stop_after_saving() -> Iterator[None]:
+    """囲んだ間だけ、中断と終了の要求を `_StopRequests` で受ける。抜けるときにハンドラーを戻し、`SIGTERM` を受けていれば送り直す。
+
+    既定の扱いのままだと、`SIGTERM` は、認可サーバーが旧トークンを無効にしてから新しいトークンを保存するまでの間でも
+    すぐに終わり、新しいトークンを失う（再ログインが要る）。送り直しは、`fetch_fresh_all` が始めた書き込みの保存を待って
+    抜けた後に行う。主スレッドでなければハンドラーを替えられないので、何もしない。
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    stop = _StopRequests()
+    replaced = {s: default for s, default in _STOP_SIGNALS if signal.getsignal(s) is default}
+    for s in replaced:
+        signal.signal(s, stop.on_signal)
+    try:
+        yield
+    finally:
+        stop.stopping = True  # 抜ける間に届いたものは覚えるだけにする
+        for s, previous in replaced.items():
+            signal.signal(s, previous)
+        if stop.terminate:
+            signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
+
+
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
-    now = time.time()
-    rows, warnings = account_registry.list_rows(
-        store, os.environ, accounts.pinned(state_dir), lambda generations: accounts.usages(store, now, generations)
-    )
+    since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
+
+    def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
+        with _stop_after_saving():
+            got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
+        return account_fresh.fresh_rows(got)[0], got
+
+    rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
+    # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
+    warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     return result.emit(
