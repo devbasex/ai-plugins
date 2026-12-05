@@ -11,7 +11,7 @@ import io
 from pathlib import Path
 
 import pytest
-from ndf.domains.relay import accounts, again, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import accounts, again, registry, signals, switch_decide, wrapper, wrapper_again
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import LIMIT_LINE, VERSION, FakeChild, Spawner, clock_ticks, log_rows, make_settings, put_usages, register
@@ -80,14 +80,14 @@ def _stop(tmp_path, hands, children, markers=None, prepare=None, prompt="最初�
 
 
 def _line(again_: str) -> str:
-    return wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=again_)
+    return wrapper_again.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=again_)
 
 
 def _run_text(value: str) -> str:
-    return wrapper.MAJOR_AGAIN_RUN.format(again=value)
+    return wrapper_again.MAJOR_AGAIN_RUN.format(again=value)
 
 
-NEW_TEXT = _run_text(again.format("new")) + wrapper.MAJOR_AGAIN_PASTE
+NEW_TEXT = _run_text(again.format("new")) + wrapper_again.MAJOR_AGAIN_PASTE
 
 
 def _sid(spawn, index: int) -> str:
@@ -100,7 +100,7 @@ def test_a_named_wrapper_names_the_plan_resume_and_no_command_at_any_point(tmp_p
     hands, children, markers = _scene(tmp_path, at)
     environ = {**make_settings(tmp_path).environ, "NDF_RELAY_SPAWNED": "1"}
     ended, spawn, w, out = _stop(tmp_path, hands, children, markers, name="lane-a", environ=environ)
-    line = _line(wrapper.MAJOR_AGAIN_NAMED.format(name="lane-a"))
+    line = _line(wrapper_again.MAJOR_AGAIN_NAMED.format(name="lane-a"))
     assert (ended.cause, ended.reason) == ("precondition", line) and out.count(line) == 1 and "lane-a" in line
     for word in ("ndf relay restart", "ndf relay spawn", "ndf relay run", again.NAME):
         assert word not in line
@@ -119,7 +119,7 @@ def test_a_terminal_wrapper_names_the_again_value_for_the_point(tmp_path, at):
         "relaunch2": lambda: _run_text(again.format("resume", _sid(spawn, 1))),
     }[at]()
     assert (ended.cause, ended.reason) == ("precondition", _line(expected)) and out.count(_line(expected)) == 1
-    assert "ndf relay run" not in ended.reason and "ndf-next" not in ended.reason.replace(wrapper.MAJOR_AGAIN_PASTE, "")
+    assert "ndf relay run" not in ended.reason and "ndf-next" not in ended.reason.replace(wrapper_again.MAJOR_AGAIN_PASTE, "")
     assert registry.read_state(w.dir)["reason"] == ended.reason and log_rows(w)[-1]["reason"] == ended.reason
 
 
@@ -227,8 +227,8 @@ def test_a_switch_held_then_exited_names_only_the_new_conversation(tmp_path):
     ended, spawn, w, shown = _spin_run(tmp_path, children, markers={0: "/goal 2", 1: "/goal 3", 2: "/goal 4"})
     resume = _run_text(again.format("resume", _sid(spawn, 2)))
     _assert_spin_reason(ended, 0, NEW_TEXT, resume)
-    spin_line = wrapper.SPIN_LINE.format(
-        seconds=120.0, count=3, again=wrapper.AGAIN_RUN.format(again=again.format("resume", _sid(spawn, 2)))
+    spin_line = wrapper_again.SPIN_LINE.format(
+        seconds=120.0, count=3, again=wrapper_again.AGAIN_RUN.format(again=again.format("resume", _sid(spawn, 2)))
     )
     assert shown.count(spin_line) == 1 and NEW_TEXT not in spin_line and resume not in spin_line
 

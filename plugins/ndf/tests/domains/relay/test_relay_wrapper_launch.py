@@ -26,6 +26,7 @@ from ndf.domains.relay import (
     launch_target,
     session_env,
     wrapper,
+    wrapper_again,
 )
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import Usage
@@ -278,13 +279,17 @@ def test_the_spin_line_names_a_command_that_exists(tmp_path, spawned):
     finally:
         child.close()
     value = again.format("resume", sid)
-    for text in (wrapper.MAJOR_AGAIN_RUN.format(again=value), wrapper.MAJOR_AGAIN_RUN.format(again=again.format("new")), "ndf relay run"):
+    for text in (
+        wrapper_again.MAJOR_AGAIN_RUN.format(again=value),
+        wrapper_again.MAJOR_AGAIN_RUN.format(again=again.format("new")),
+        "ndf relay run",
+    ):
         assert text not in line
     assert "ndf relay restart" not in line and "claude --resume" not in line
     if spawned:
-        assert (wrapper.AGAIN_SPIN_NAMED + wrapper.MAJOR_AGAIN_NAMED).format(name="t1") in line and again.NAME not in line
+        assert (wrapper_again.AGAIN_SPIN_NAMED + wrapper_again.MAJOR_AGAIN_NAMED).format(name="t1") in line and again.NAME not in line
     else:
-        assert wrapper.AGAIN_RUN.format(again=value) in line
+        assert wrapper_again.AGAIN_RUN.format(again=value) in line
 
 
 def test_launch_inputs_do_not_probe_again_until_a_source_changes(tmp_path, monkeypatch):

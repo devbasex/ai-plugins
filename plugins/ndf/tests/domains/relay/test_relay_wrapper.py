@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
-from ndf.domains.relay import accounts, again, markers, registry, signals, stop_signal, switch_decide, wrapper
+from ndf.domains.relay import accounts, again, markers, registry, signals, stop_signal, switch_decide, wrapper, wrapper_again
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import (
@@ -210,8 +210,8 @@ def _spin_run(tmp_path, children, clock, markers=None, prepare=None):
 
 def _spin_shown(spawn) -> str:
     """3 つ目のセグメント（2 つ目からの会話）で子が動いている間の 1 行（#5250。今の会話を開く値を AGAIN_RUN に入れる）。"""
-    return wrapper.SPIN_LINE.format(
-        seconds=120.0, count=3, again=wrapper.AGAIN_RUN.format(again=again.format("resume", spawn.calls[2][0][2]))
+    return wrapper_again.SPIN_LINE.format(
+        seconds=120.0, count=3, again=wrapper_again.AGAIN_RUN.format(again=again.format("resume", spawn.calls[2][0][2]))
     )
 
 
@@ -604,7 +604,10 @@ def test_i7_another_major_stops_before_the_next_child_even_when_the_update_faile
     hands = Hands(updated=[Updated("failed", None, None, "NDF を更新できない: 終了コード 0・JSON の行が無い", target)])
     ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)
     assert ended.cause == "precondition" and spawn.calls == []
-    assert wrapper.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=wrapper.MAJOR_AGAIN_RUN.format(again="start")) in out
+    assert (
+        wrapper_again.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=wrapper_again.MAJOR_AGAIN_RUN.format(again="start"))
+        in out
+    )
     assert {f: f.read_bytes() for f in sorted((config / "ndf").iterdir())} == before
     assert sorted(config.iterdir()) == [config / "ndf"] and not (tmp_path / "home").exists()
     assert registry.read_state(w.dir)["state"] == "stopped"
