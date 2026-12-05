@@ -997,3 +997,11 @@ def test_no_claude_function_on_path_updates_even_with_an_unusable_record(plain, 
     monkeypatch.setenv("PATH", f"{box / 'uvbin'}:/usr/bin")
     assert entry_cli.main(["install", "--no-claude-function"]) == causes.exit_code("incomplete")
     assert uv.named("tool install") != []
+
+
+def test_shown_lines_match_the_preview_reason_exactly():
+    # 表示の理由に行の並びが完全に一致するときだけ、その行を表示した扱いにする（ほかの行を含む文字列で拾わない）
+    a, b = "x . /a/ndf.sh", "x . /b/ndf.sh"
+    assert places._shown_lines(f"除く 1 行: {a}・{b}", (a, b)) == (a, b)
+    assert places._shown_lines(f"{places.DROP_WHOLE}: {b}", (a, b)) == (b,)
+    assert places._shown_lines(f"除く 1 行: {a}・{b}", ("x", a)) == ()

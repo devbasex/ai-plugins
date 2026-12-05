@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -592,14 +593,17 @@ KEEP_LINE_UNVERIFIED = (
 )
 # 前の導入の追記が途中で止まり、起動ファイルの末尾に 1 行の一部が残っているとき（足さず・書き直さず、記録も残す）
 KEEP_RC_FRAGMENT = (
-    "前の導入の追記が途中で止まり、末尾に 1 行の一部が残っているので、足さず書き直さず記録も残す。末尾の断片を手で消してから打ち直す。1 行"
+    "前の導入の追記が途中で止まったかもしれず、末尾が次の 1 行の途中までと同じ形なので、足さず書き直さず記録も残す。"
+    "末尾が前の導入の書きかけか、元からあった行かを確かめ、書きかけのときだけ直してから打ち直す（元からあった行は消さない）。1 行"
 )
 # この端末を見分ける値の元（OS が導入の間変えない machine-id。無ければ端末の名前）
 MACHINE_ID_FILES = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
 
 
 # 結果を欠け（incomplete）にする理由（確かめられなかった・記録を更新できなかった）
-GAP_REASONS = (KEEP_RECORD, KEEP_RECORD_MOVED, KEEP_RC_PARTIAL, KEEP_LINE_UNVERIFIED, KEEP_RC_FRAGMENT)
+GAP_REASONS = (KEEP_RECORD, KEEP_RECORD_MOVED, KEEP_RC_PARTIAL, KEEP_LINE_UNVERIFIED, KEEP_RC_FRAGMENT, KEEP_UNSHOWN_DROP)
+# 確定するときに引き継がない、前の版が書いた項目のキー（起動ファイルの長さとハッシュを同期される記録に残さない）
+DROPPED_KEYS = frozenset({"before", "digest"})
 
 
 def is_gap(item: Leftover) -> bool:
@@ -899,7 +903,8 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
             elif apply and str(real) in own and _file_id(own[str(real)].get("file")) is None:
                 # 前の導入が足した後、確定の前に止まった項目を、今の実体で確定する。作った時の実体は確かめられないので made は
                 # 書かず、撤去は 1 行だけを除く（中断の後に利用者が作り直したファイルを消さない）
-                put[str(real)] = {**own[str(real)], "host": _host(), "file": list(got.ident[:2])}
+                kept_keys = {k: v for k, v in own[str(real)].items() if k not in DROPPED_KEYS}
+                put[str(real)] = {**kept_keys, "host": _host(), "file": list(got.ident[:2])}
             item = Leftover(real, "placed", f"足す 1 行: {line}")
         if item.action == "kept" and str(real) in ahead:
             failed.add(str(real))
@@ -1030,8 +1035,11 @@ def _drop_lines(
         same = created.get(str(real)) == (got.ident[0], got.ident[1], got.ident[3])
         present = tuple(one for one in lines if _has_rc_line(got.data, one))
         if shown is not None and real in shown:
-            # 適用は、表示で除くと示し、今も行の全体が同じでそこにある行だけを除く（表示の後に同期された記録で、除く行を増やさない）
-            lines = tuple(one for one in present if one in shown[real])
+            # 適用は、表示で除くと示した行（表示の理由と行の並びが完全に一致するもの）のうち、今もそこにある行だけを除く
+            # （表示の後に同期された記録で、除く行を増やさない）
+            lines = tuple(one for one in _shown_lines(shown[real], lines) if one in present)
+            # 表示の後に見つかった行は除かず、残したことを欠けで出す
+            out += [Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {one}") for one in present if one not in lines and lines]
         if any(one not in lines for one in present):
             # 除かずに残る NDF の行がある間は、記録を外さない（打ち直しの撤去が見つけられる）
             keep.add(str(real))
@@ -1049,6 +1057,20 @@ def _drop_lines(
     if apply and dropped:
         out += _record_item(place, _update_edits(place, drop=dropped))
     return out
+
+
+def _shown_lines(reason: str, lines: tuple[str, ...]) -> tuple[str, ...]:
+    """変える前の表示の理由に、除くと示した行の並びが完全に一致する `lines` の部分列。無ければ空。
+
+    表示の理由は「除く 1 行: <行>・<行>」か「<DROP_WHOLE>: <行>・<行>」。部分文字列では探さない（パスに行と同じ文字列を
+    含む表示の行で、別の行まで表示した扱いにしない）。
+    """
+    for size in range(len(lines), 0, -1):
+        for subset in itertools.combinations(lines, size):
+            joined = "・".join(subset)
+            if reason in (f"除く 1 行: {joined}", f"{DROP_WHOLE}: {joined}"):
+                return subset
+    return ()
 
 
 def _ndf_line(text: Any, rc_file: Path) -> str | None:
