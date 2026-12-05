@@ -688,3 +688,42 @@ def test_records_without_a_relay_say_to_check_other_containers(home, env):
     version = put(home / ".claude" / "ndf" / "relay.version", "11.2.2\n")
     items = by_path(legacy.sweep(env, "apply"))
     assert "ほかのコンテナ" in items[version].reason and "relay.py の本文" not in items[version].reason
+
+
+def test_script_pointing_through_dot_dot_is_kept(home, env):
+    relay = entries(home)
+    (home / "alias").mkdir()
+    spelled = f"{home}/alias/../.claude/ndf/relay.py"
+    script = put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=spelled), 0o755)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert script.exists() and items[script].action == "kept"
+    assert relay.exists()
+
+
+def test_script_written_with_the_real_path_of_a_linked_claude_dir_is_removed(home, env):
+    real = home / "real-claude"
+    relay = put(real / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    (home / ".claude").symlink_to(real)
+    script = put(home / ".local" / "bin" / "ndf-relay", shipped_text("bin-ndf-relay", copy=str(relay)), 0o755)
+    items = by_path(legacy.sweep(env, "apply"))
+    assert items[script].action == "removed" and not script.exists()
+    assert not relay.exists()
+
+
+def test_launcher_saved_again_before_the_relay_is_judged_keeps_the_relay(home, env, monkeypatch):
+    relay = entries(home)
+    script = home / ".local" / "bin" / "ndf-relay"
+    later = home / ".local" / "bin" / "ndf"
+    saved = f'#!/bin/sh\nexec python3 {relay} "$@"\n'
+    real = Path.unlink
+
+    def save_while_removing_the_next(self, *a, **k):
+        got = real(self, *a, **k)
+        if self == later:
+            script.write_text(saved, encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(Path, "unlink", save_while_removing_the_next)
+    items = legacy.sweep(env, "apply")
+    assert script.read_text() == saved and relay.exists()
+    assert ("kept", script) in {(i.action, i.path) for i in items}

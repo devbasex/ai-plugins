@@ -100,19 +100,35 @@ Known = Callable[[str, str], bool]
 
 def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
     """旧版が書けた呼び先かの判定。旧版は設定ディレクトリ（`CLAUDE_CONFIG_DIR` の値をそのまま、無ければ `~/.claude`）に
-    `ndf/<名前>` を付けた文字列を書いたので、引用を解いたパスが、設定ディレクトリの書き方（環境の値のままと実体のパス）に
-    `ndf/<名前>` を付けたものと、文字列として（`normpath` で同じ形にして）同じときだけ認める。リンクを解いた先が同じだけの
-    パス（利用者が別名のリンクへ向け直したもの）は認めない。相対パスの `CLAUDE_CONFIG_DIR` で書いたものも同じ規則で認める。"""
+    `ndf/<名前>` を付けた文字列を書いた（10.x は `os.path.join`、11.x は `pathlib` で組んだ）。引用を解いたパスが、既知の設定
+    ディレクトリの綴り（環境の値のまま・登録簿の書き方のまま・それぞれを解決した実体のパス）から同じ 2 つの組み方で作った
+    文字列のどれかと、そのまま同じときだけ認める。`..` を畳んだり、呼び先のリンクを解いたりして比べないので、利用者が別名の
+    リンクや `alias/../` の形へ向け直したものは認めない。相対パスの `CLAUDE_CONFIG_DIR` で書いたものも、その綴りのまま認める。"""
     rows = {r["id"]: r for r in facts.rows(TABLE)}
-    written = [Path.home() / ".claude", identity.claude_config_root(environ), account_registry.shared_config_dir(environ)]
-    bases = {str(d) for d in [*written, *dirs]}
+    raw = environ.get("CLAUDE_CONFIG_DIR")
+    bases = {
+        os.path.join(os.path.expanduser("~"), ".claude"),
+        str(Path.home() / ".claude"),
+        str(identity.claude_config_root(environ)),
+        str(account_registry.shared_config_dir(environ)),
+        *([raw] if raw else []),
+        *(str(d) for d in dirs),
+    }
+    bases |= {os.path.realpath(base) for base in bases}
     paths = {
-        key: {os.path.normpath(os.path.join(base, identity.FINAL_NAME, rows[rid]["name"])) for base in bases}
+        key: {
+            spelled
+            for base in bases
+            for spelled in (
+                os.path.join(base, identity.FINAL_NAME, rows[rid]["name"]),
+                str(Path(base) / identity.FINAL_NAME / rows[rid]["name"]),
+            )
+        }
         for key, rid in PATH_SLOTS.items()
     }
 
     def known(key: str, path: str) -> bool:
-        return os.path.normpath(path) in paths[key]
+        return path in paths[key]
 
     return known
 
@@ -420,6 +436,8 @@ class _Sweep:
         self.held: dict[tuple[Path | None, str], str] = {}
         # 消した（`plan` では消すと決めた）パス
         self.removed: set[Path] = set()
+        # `apply` で消した上流の (行, 設定ディレクトリ, パス)。下流を判定する前に置き直されていないかを見る
+        self.gone: list[tuple[dict[str, Any], Path | None, Path]] = []
         self._running: bool | None = None
 
     def running(self) -> bool:
@@ -514,6 +532,8 @@ class _Sweep:
                 self.held.setdefault(hit, f"{link} のリンクが指すので残す")
 
     def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
+        # 下流を判定する前に、消した上流が同じパスへ置き直されていないかを確かめ直す
+        self.recheck_gone()
         if self.not_legacy(row, path):
             return
         held = self.held.get((directory, row["id"]))
@@ -522,13 +542,22 @@ class _Sweep:
         else:
             ok, reason, ident = self.judge(path, row)
             if ok and self.remove(path, reason, ident):
-                if self.mode == "plan" or not _exists(path):
-                    return
-                # 消した直後に同じパスへ保存し直されたファイルは、利用者のものとして、それが読む・呼ぶ先を残す
-                self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
+                if self.mode == "apply" and _reads(row):
+                    self.gone.append((row, directory, path))
+                return
             if not ok:
                 self.add(path, "kept", reason)
         self.keep_downstream(row, directory, path)
+
+    def recheck_gone(self) -> None:
+        """消した上流（読む・呼ぶ先を持つ行）のパスに新しいファイルが置かれていたら、利用者のものとして `kept` を出し、それが
+        読む・呼ぶ先を残す。下流の判定ごとに確かめ直すので、上流を消してから下流を消すまでの間に置き直されたものも拾う。"""
+        for entry in list(self.gone):
+            row, directory, path = entry
+            if _exists(path):
+                self.gone.remove(entry)
+                self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
+                self.keep_downstream(row, directory, path)
 
     def not_legacy(self, row: dict[str, Any], path: Path) -> bool:
         """判定の要らない位置（無い・uv が置き換える・uv のリンク）なら、要る行だけを出して真。"""
