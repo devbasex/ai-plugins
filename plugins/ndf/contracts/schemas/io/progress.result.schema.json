@@ -442,7 +442,7 @@
               "number",
               "null"
             ],
-            "description": "単位がそのステップを始めてから（止まってから）の秒（wait。分からなければ null）"
+            "description": "単位がそのステップを始めてから（止まってから）の秒（wait。分からなければ null）。衝突を解く手順が動いている・止まった単位は、その手順のステップと秒"
           },
           "cause": {
             "$ref": "../../schemas/result.schema.json#/$defs/cause",
@@ -450,7 +450,7 @@
           },
           "next": {
             "$ref": "../../schemas/result.schema.json#/$defs/command",
-            "description": "単位のプランを止まったステップから続けるコマンド（wait。conductor へ戻した単位だけ）"
+            "description": "止まった単位の再開を動いている工程へ渡すコマンド（ndf progress resume。wait。conductor へ戻した単位だけ）。工程は空いた並列のスロットで、単位の起動の経路から止まったステップの続きを流す"
           }
         }
       }

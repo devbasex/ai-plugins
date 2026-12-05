@@ -16,35 +16,32 @@
   残りうる停止がある間は始めない（その PR が後からマージされると競合しうる）
 - 実装計画の表から読んだ並び（依存を持たない）は、並びの順に 1 つずつ流す
 
+- 止まった単位は、再開のリクエスト（`ndf progress resume`。`Ops.resumed`）を受けたら、実行中の単位があり新しい単位を始めている間は、
+  空いた本数の中で始め直す（#5230。リクエストの保存先は `units_wait`）
+
 打ち直しで単位の回をどう続けるかの判定（`round_state`・`resume_of`）と、回の記録の読み書きもここが持つ。
-`ndf progress wait` が読む単位の今（`units_now`。#5230）も、同じ回の記録から読む（新しい記録は書かない）。
 """
 
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent import futures
-from datetime import datetime
 from graphlib import TopologicalSorter
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github, github_merge, github_pulls
-from ndf.contracts import internal, result, routing, worker_paths
+from ndf.contracts import result, worker_paths
 from ndf.core import route
 from ndf.core.route import launch_scripts
 from ndf.core.route import lint as route_lint
-from ndf.core.plan import records as plan_records
 from ndf.core.plan import runner as plan_runner
-from ndf.core.plan import steps as plan_steps
 from ndf.core.plan import units_files
 from ndf.core.plan.review_units_decide import Unit, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.progress import plan_runs, units_queue
-from ndf.progress.issue_values import UNITS_DIR
 from ndf.progress.plan_runs import StageResult, UnitsStopped
 
 # PR がキューに残りうる停止理由（待てば進むので、ほかの理由の失敗があればそちらを結果の種類にする。前ほど優先する）
@@ -216,12 +213,16 @@ class Order:
 
 class Ops(NamedTuple):
     """単位 1 つの操作。`start` は単位を始め、`failed` は単位の例外を停止にする（分けられない例外は上げ直す）。`limited` は
-    `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。"""
+    `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。
+    `resumed` は渡した止まった単位のキーのうち再開を頼まれたものを返し（リクエストは消える）、`resume_poll` はそのリクエストを読む間隔の秒
+    （None なら読まない）。"""
 
     start: Callable[[Unit], Started]
     failed: Callable[[Unit, Exception], UnitsStopped]
     limited: Callable[[Any], bool]
     watching: units_queue.Watching = units_queue.Watching()
+    resumed: Callable[[Collection[str]], Collection[str]] = lambda keys: ()
+    resume_poll: Optional[float] = None
 
 
 class Workers(NamedTuple):
@@ -321,6 +322,8 @@ class _Flow:
         waiting = self.broken is None and self.board.waiting()
         if self.running:
             timeout = self.board.until() if waiting else None
+            if self.ops.resume_poll is not None and self._resumable():
+                timeout = self.ops.resume_poll if timeout is None else min(timeout, self.ops.resume_poll)
             done, _ = workers.wait(list(self.running), timeout=timeout, return_when=futures.FIRST_COMPLETED)
             for future in sorted(done, key=lambda f: self.order.position[self.running[f][0]]):
                 self.land(*self.running.pop(future), future)
@@ -329,9 +332,27 @@ class _Flow:
             self.ops.watching.sleep(self.board.until())
         else:
             return False
+        self.resume(executor, limit)
         self.take_in()
         self.poll()
         return True
+
+    def _resumable(self) -> list[str]:
+        """始め直せる止まった単位。PR がキューに残りうる単位と、反映の待ちを超えた単位は除く（始め直すとマージが重なる）。"""
+        return [
+            k
+            for k, e in self.failures.items()
+            if e.kind != USAGE_LIMIT and e.kind not in WAIT_KINDS and k not in self.stuck and k not in self.overdue
+        ]
+
+    def resume(self, executor: Any, limit: int) -> None:
+        """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。
+        新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
+        keys = self._resumable() if self.ops.resume_poll is not None and not self.halted() else []
+        for key in self.ops.resumed(keys) if keys else ():
+            del self.failures[key]
+            self.order.again(key)
+        self.fill(executor, limit)
 
     def take_in(self, retry: bool = False) -> bool:
         """分かったマージ（`retry` なら反映待ちも）を 1 回でまとめて作業場所へ反映する。反映を試したら真。
@@ -670,117 +691,3 @@ def resume_of(state: RoundState, head: str, lint_passed: Callable[[], bool] = _n
     if step is not None and route.stopped_after_test(step) and moved:
         return Resume("run", True, retest)
     return Resume("run", False, None)
-
-
-# --- 単位の今（`ndf progress wait` が読む。#5230） -----------------------------------------------------------
-#
-# | 状態 | 読む記録 |
-# | --- | --- |
-# | `stopped`（conductor へ戻した） | 今の `run.json` の回の結果のバックアップが `stopped` で、その回の最後の選択の記録（`route_chosen`）が conductor へ向く |
-# | `running` | 子のプロセスの記録（`steps/<ステップ>.pid.json`）が残るステップがある |
-# | `idle` | どちらでもない（ステップの間か、回が終わった） |
-#
-# 止まった回を同じ保存先で打ち直すと `run.json` のキーが変わり、前の結果は今の回のものでなくなるので、止まりとして読まない。
-
-
-def wall() -> float:
-    """経過の秒を測る時刻（epoch 秒。テストが差し替える）。"""
-    return time.time()
-
-
-class UnitNow(NamedTuple):
-    """単位 1 つの今。`since` は今のステップを始めた（止まった）時刻の epoch 秒で、分からなければ None。
-    `cause`・`next`・`gaps` は conductor へ戻した単位の、プランの結果の停止理由・続けるコマンド・欠け。"""
-
-    branch: str
-    round: int
-    pr: Optional[int]
-    state: str
-    step: Optional[str]
-    since: Optional[float]
-    cause: Optional[dict[str, Any]] = None
-    next: Optional[dict[str, Any]] = None
-    gaps: Optional[list[Any]] = None
-
-    def item(self, now: float) -> dict[str, Any]:
-        """結果 JSON の項目（`elapsed` は `now` までの秒）。止まった単位だけ `cause` と `next` を持つ。"""
-        row: dict[str, Any] = {"kind": "unit", "branch": self.branch, "round": self.round, "pr": self.pr, "state": self.state}
-        row["step"] = self.step
-        row["elapsed"] = round(now - self.since, 1) if self.since is not None else None
-        row.update({k: v for k, v in (("cause", self.cause), ("next", self.next)) if v is not None})
-        return row
-
-
-def _route_seconds(at: Any) -> Optional[float]:
-    """選択の記録の時刻（`2026-12-04T22:38:59Z`）の epoch 秒。読めなければ None。"""
-    try:
-        return datetime.fromisoformat(str(at)).timestamp()
-    except ValueError:  # noqa: NDF401 ファイル: 時刻の形が違う記録は時刻を持たないとみなす
-        return None
-
-
-def _conductor_stop(round_dir: Path, done: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """今の回が conductor へ戻して止まったなら、その回の最後の選択の記録。"""
-    if done is None or stopped_step(done) is None:
-        return None
-    routes = plan_records.recorded_choices(round_dir)
-    last = routes[-1] if routes else {}
-    return last if last.get("to") == routing.CONDUCTOR and last.get("run_id") == done.get("run_id") else None
-
-
-def unit_now(units_root: Path, unit_dir: Path) -> Optional[UnitNow]:
-    """単位の保存先 `unit_dir` の最新の回の今。回が無いか、結果を読めなければ None。"""
-    round_dir = latest_round(unit_dir)
-    if round_dir is None:
-        return None
-    try:
-        _, done = plan_runs.previous(round_dir)
-    except internal.InternalError:  # noqa: NDF401 ファイル: 新しいバージョンの結果は読まず、待ちの判断に使わない
-        return None
-    base = (unit_dir.relative_to(units_root).as_posix(), int(round_dir.name), round_pr(round_dir))
-    route_row = _conductor_stop(round_dir, done)
-    if done is not None and route_row is not None:
-        held = {k: done[k] for k in ("cause", "next") if isinstance(done.get(k), dict)}
-        gaps = done["gaps"] if isinstance(done.get("gaps"), list) else None
-        at = _route_seconds(route_row.get("at"))
-        return UnitNow(*base, "stopped", stopped_step(done), at, held.get("cause"), held.get("next"), gaps)
-    running = plan_steps.running_steps(round_dir)
-    if running:
-        step = max(running, key=lambda k: running[k])
-        return UnitNow(*base, "running", step, running[step])
-    return UnitNow(*base, "idle", None, None)
-
-
-def units_now(work_root: Path) -> list[UnitNow]:
-    """ステートマシンの作業の保存先 `work_root` の下の、工程の単位の今（ブランチの順）。"""
-    found = []
-    for units_root in sorted(work_root.glob(f"*/*/{UNITS_DIR}")):
-        dirs = {p.parent.parent for p in units_root.rglob(plan_runner.RUN_FILE) if p.parent.name.isdigit()}
-        found += [u for u in (unit_now(units_root, d) for d in sorted(dirs)) if u is not None]
-    return found
-
-
-def back_to_conductor(units: Sequence[UnitNow], since: float) -> list[UnitNow]:
-    """時刻 `since`（epoch 秒）より後に conductor へ戻した単位（戻した順）。それより前の止まりは前の作業のものとして数えない。"""
-    hits = [(u.since, u) for u in units if u.state == "stopped" and u.since is not None and u.since >= since]
-    return [u for _, u in sorted(hits, key=lambda h: h[0])]
-
-
-def returned_report(tool: str, machine_id: str, units: Sequence[UnitNow], back: Sequence[UnitNow], wait: dict[str, Any]) -> dict[str, Any]:
-    """単位が conductor へ戻した `wait` の結果。種類は最初に戻した単位の停止理由、`next` はその単位のプランの続き（無ければ `wait`）。"""
-    first = back[0]
-    cause = first.cause if first.cause is not None else {}
-    kind = str(cause["kind"]) if "kind" in cause else "unknown"
-    why = f"（{cause['detail']}）" if "detail" in cause else ""
-    pr = f"、PR #{first.pr}" if first.pr is not None else ""
-    detail = f"単位 {first.branch}（回 {first.round}{pr}）がステップ {first.step} で conductor へ戻した{why}"
-    others = [u.branch for u in units if u.state == "running"]
-    if others:
-        detail += f"。ほかの単位はまだ動いている: {'、'.join(others)}"
-    extra: dict[str, Any] = {}
-    if kind == "incomplete":
-        # 欠けの停止は欠けを持つ（結果のコントラクト）。単位の結果の欠けを運び、無ければ止まったステップを欠けにする
-        extra["gaps"] = first.gaps if first.gaps else [{"kind": "step", "name": first.step, "reason": detail}]
-    items = [u.item(wall()) for u in units]
-    nxt = first.next if first.next is not None else wait
-    return result.stopped(tool, kind, detail, items=items, metrics={"machine_id": machine_id}, next=nxt, **extra)

@@ -151,7 +151,7 @@ class Fake(FakePool):
 
         return units_flow.Started(None if unit.name in self.merge_only else call, land)
 
-    def flow(self, *, limit: int = 6, merged=(), chained: bool = False) -> units_flow.Flowed:
+    def flow(self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None) -> units_flow.Flowed:
         def failed(unit, exc):
             self.log.append(("fail", unit.name))
             if isinstance(exc, UnitsStopped):
@@ -160,6 +160,8 @@ class Fake(FakePool):
 
         order = units_flow.Order(self.units, frozenset(unit_key(3, m) for m in merged), chained=chained)
         ops = units_flow.Ops(self.start, failed, lambda got: got == "usage_limit")
+        if resumed is not None:
+            ops = ops._replace(resumed=resumed, resume_poll=1.0)
         return units_flow.flow(order, ops, limit, self.workers())
 
     def at(self, kind: str, name: str) -> int:
@@ -226,6 +228,36 @@ def test_a_failed_unit_holds_back_only_the_units_that_need_it():
     assert fake.names("start") == ["A", "B", "E"] and fake.names("merge") == ["B", "E"]
     assert [(u.name, e.kind) for u, e in got.failures] == [("A", "test_failed")]
     assert [(u.name, why) for u, why in got.waiting] == [("C", "先に要る単位 A が止まった"), ("D", "先に要る単位 C が始まらない")]
+
+
+def test_a_resumed_unit_starts_again_in_a_free_slot_while_others_run():
+    # 止まった単位の再開のリクエスト（`ndf progress resume`）を、動いている工程が次の読み取りで受け、空いたスロットで始め直す（#5230）
+    fake = Fake([_unit("A"), _unit("B"), _unit("C", "A")], ["A"], [], stops={"A": "test_failed"})
+    asked: list[list[str]] = []
+
+    def resumed(keys):
+        asked.append(list(keys))
+        if len(asked) < 2:
+            return []  # 止まった直後はまだリクエストが無い
+        fake.stops.pop("A")
+        return [unit_key(3, "A")]
+
+    got = fake.flow(resumed=resumed)
+
+    assert asked == [[unit_key(3, "A")], [unit_key(3, "A")]]
+    assert fake.now == 1.0  # リクエストを読む間隔だけ待った
+    assert fake.names("start") == ["A", "B", "A", "C"] and fake.names("merge") == ["B", "A", "C"]
+    assert not got.failures and not got.waiting
+
+
+def test_a_resume_is_not_taken_after_a_usage_limit():
+    fake = Fake([_unit("A"), _unit("B"), _unit("C")], ["A"], stops={"A": "usage_limit"})
+    asked: list[list[str]] = []
+
+    got = fake.flow(limit=2, resumed=lambda keys: asked.append(list(keys)) or list(keys))
+
+    assert asked == [] and fake.names("start") == ["A", "B"]
+    assert [(u.name, e.kind) for u, e in got.failures] == [("A", "usage_limit")]
 
 
 def test_a_usage_limit_starts_nothing_more_but_merges_the_running_units():

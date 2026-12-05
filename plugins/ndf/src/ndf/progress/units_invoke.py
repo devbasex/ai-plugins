@@ -44,7 +44,7 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read
+from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read, units_wait
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -414,9 +414,7 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     watching = _watching(ctx, ports, hub)
     landing = _to_take_in(ctx, done, watching)
     order = units_flow.Order(found.units, frozenset(done) - landing.keys(), chained=not found.source)
-    ops = units_flow.Ops(
-        lambda u: _start_unit(ctx, u, branches[units_flow.key_of(u)], ports, watching.read), failed, _usage_limited, watching
-    )
+    ops = _unit_ops(ctx, branches, ports, watching, failed)
     flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
     items = dict(flowed.items)
     for unit in found.units:
@@ -435,6 +433,24 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     landed = [(branches[k], pull) for k, pull in done.items()]
     landed += [(branches[k], pull) for k, pull in zip(flowed.items, flowed.pulls)]
     return _after_units(ctx, ordered, ports, lambda tip: units_flow.merged_pulls_of(hub, ctx.branch, landed, tip))
+
+
+def _unit_ops(
+    ctx: Context,
+    branches: Mapping[str, str],
+    ports: Ports,
+    watching: units_queue.Watching,
+    failed: Callable[[Unit, Exception], UnitsStopped],
+) -> units_flow.Ops:
+    """単位の操作。止まった単位の再開のリクエスト（`ndf progress resume`）は、この起動が受けて既存の並列のスロットで始め直す
+    （#5230）。前の起動の後に残ったリクエストは、この起動が止まった単位をすべて始めるので消す。"""
+    requests = units_wait.Requests({k: ctx.work_dir / UNITS_DIR / b for k, b in branches.items()})
+    requests.clear()
+
+    def start(unit: Unit) -> units_flow.Started:
+        return _start_unit(ctx, unit, branches[units_flow.key_of(unit)], ports, watching.read)
+
+    return units_flow.Ops(start, failed, _usage_limited, watching, requests.take, units_wait.poll_seconds())
 
 
 def _to_take_in(
