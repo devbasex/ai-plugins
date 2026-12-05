@@ -973,18 +973,20 @@ def test_cut_off_treats_a_double_slash_root_as_the_root(tmp_path):
 
 
 @pytest.mark.usefixtures("no_mac_ls")
-def test_reinstall_repairs_an_append_that_stopped_midway(plain):
-    # 追記が引用符の途中で止まっていても、先に書いた記録の追記の前の中身と照らし、断片を 1 行に書き直す（断片に重ねない）
+def test_reinstall_stops_at_an_append_that_stopped_midway(plain, capsys):
+    # 前の導入の追記が引用符の途中で止まり末尾に断片が見えれば、足さず書き直さず、記録も残して欠けで返す（断片に重ねない）
     home, _ = plain
-    bashrc = put(home / ".bashrc", "export A=1\n")
     line = places.rc_line(home / ".config" / "ndf" / "ndf.sh")
-    item = places._ahead_item(bashrc, legacy._read_nofollow(bashrc), line)
-    put(home / ".config" / "ndf" / "self.json", json.dumps({"rc_edits": [item]}))
-    bashrc.write_text("export A=1\n" + line[: len(line) // 2])
-    assert entry_cli.main(["install"]) == 0
-    assert bashrc.read_text() == f"export A=1\n{line}\n"
-    [edit] = [e for e in json.loads((home / ".config" / "ndf" / "self.json").read_text())["rc_edits"] if e["path"] == str(bashrc)]
-    assert edit["file"] == [os.lstat(bashrc).st_dev, os.lstat(bashrc).st_ino]
+    text = "export A=1\n" + line[: len(line) // 2]
+    bashrc = put(home / ".bashrc", text)
+    item = {"path": str(bashrc), "created": False, "host": places._host(), "line": line}
+    record = put(home / ".config" / "ndf" / "self.json", json.dumps({"rc_edits": [item]}))
+    capsys.readouterr()
+    assert entry_cli.main(["install"]) == causes.exit_code("incomplete")
+    assert bashrc.read_text() == text and item in json.loads(record.read_text())["rc_edits"]
+    reasons = [i["reason"] for i in last_result(capsys)["out"]["items"] if i["path"] == str(bashrc)]
+    assert reasons == [f"{places.KEEP_RC_FRAGMENT}: {line}"]
+    assert "digest" not in record.read_text()
 
 
 @pytest.mark.usefixtures("no_mac_ls")
