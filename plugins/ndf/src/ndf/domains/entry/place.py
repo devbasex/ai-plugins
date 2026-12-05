@@ -1097,10 +1097,10 @@ def _drop_lines(
             out += [Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {one}") for one in present if one not in seen]
             dropping = next((i for i in planned if i.action == "removed"), None)
             if dropping is None:
-                if planned:
-                    # 表示で残すと示した起動ファイルは変えない。表示どおり残す理由があればそれを、無ければ変わったことを出す
-                    shown_lines = tuple(one for one in present if one in seen)
-                    item = _drop_line(real, got, shown_lines or present, False, acl_seen, same, note)
+                shown_lines = tuple(one for one in present if one in seen)
+                if shown_lines:
+                    # 表示で残すと示した行は変えない。表示どおり残す理由があればそれを、無ければ変わったことを出す
+                    item = _drop_line(real, got, shown_lines, False, acl_seen, same, note)
                     out.append(item if item.action == "kept" else Leftover(real, "kept", f"{KEEP_UNSHOWN_DROP}: {'・'.join(shown_lines)}"))
                 keep.add(str(real))
                 continue
