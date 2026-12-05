@@ -94,14 +94,14 @@ def config_dirs(environ: Mapping[str, str]) -> list[Path]:
     return _dirs(environ, _registry(environ)[1])
 
 
-# (変数, 引用を解いたパス) が旧版の書けた呼び先かを返す関数
-Known = Callable[[str, str], bool]
+# (変数, 引用を解いたパス, 版の系) が、その版の生成処理が書けた呼び先かを返す関数
+Known = Callable[[str, str, int], bool]
 
 
 def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
     """旧版が書けた呼び先かの判定。旧版は設定ディレクトリ（`CLAUDE_CONFIG_DIR` の値をそのまま、無ければ `~/.claude`）に
     `ndf/<名前>` を付けた文字列を書いた（10.x は `os.path.join`、11.x は `pathlib` で組んだ）。引用を解いたパスが、既知の設定
-    ディレクトリの綴り（環境の値のまま・登録簿の書き方のまま・それぞれを解決した実体のパス）から同じ 2 つの組み方で作った
+    ディレクトリの綴り（環境の値のまま・登録簿の書き方のまま・それぞれを解決した実体のパス）から、照合する型の版の組み方で作った
     文字列のどれかと、そのまま同じときだけ認める。`..` を畳んだり、呼び先のリンクを解いたりして比べないので、利用者が別名の
     リンクや `alias/../` の形へ向け直したものは認めない。相対パスの `CLAUDE_CONFIG_DIR` で書いたものも、その綴りのまま認める。"""
     rows = {r["id"]: r for r in facts.rows(TABLE)}
@@ -115,20 +115,17 @@ def known_paths(environ: Mapping[str, str], dirs: list[Path]) -> Known:
         *(str(d) for d in dirs),
     }
     bases |= {os.path.realpath(base) for base in bases}
+    # 10.x は `os.path.join`、11.x は `pathlib` で組んだので、版ごとに綴りを分ける（`./cfg` と `cfg` のような違いを混ぜない）
+    spell = {
+        10: lambda base, name: os.path.join(base, identity.FINAL_NAME, name),
+        11: lambda base, name: str(Path(base) / identity.FINAL_NAME / name),
+    }
     paths = {
-        key: {
-            spelled
-            for base in bases
-            for spelled in (
-                os.path.join(base, identity.FINAL_NAME, rows[rid]["name"]),
-                str(Path(base) / identity.FINAL_NAME / rows[rid]["name"]),
-            )
-        }
-        for key, rid in PATH_SLOTS.items()
+        (key, era): {make(base, rows[rid]["name"]) for base in bases} for key, rid in PATH_SLOTS.items() for era, make in spell.items()
     }
 
-    def known(key: str, path: str) -> bool:
-        return path in paths[key]
+    def known(key: str, path: str, era: int) -> bool:
+        return path in paths.get((key, era), set())
 
     return known
 
@@ -162,7 +159,7 @@ def _differs(template: str, era: int, lines: list[str], known: Known) -> int:
         same = True
         for key, value in zip(want[1], found.groups()):
             same = seen.setdefault(key, value) == value and same
-            same = same and (key not in PATH_SLOTS or known(key, _unquote(value, era)))
+            same = same and (key not in PATH_SLOTS or known(key, _unquote(value, era), era))
         count += 0 if same else 1
     return count
 
@@ -261,7 +258,7 @@ def _read_regular(path: Path | str, dir_fd: int | None = None) -> _Read | None:
         os.close(fd)
 
 
-def _is_uv_link(path: Path, tool_dir: Path | None) -> bool:
+def is_uv_link(path: Path, tool_dir: Path | None) -> bool:
     """uv が置いた `ndf-cli` のツールの実行ファイルへのリンクか。古いエントリポイントではない。
 
     リンク先が、呼び出し元が確かめた uv のツールの置き場 `tool_dir` の `ndf-cli/bin/<名前>` で、その環境の導入記録（リンクでない
@@ -489,7 +486,7 @@ class _Sweep:
     def status(self) -> list[Leftover]:
         for row in self.rows.values():
             for _, path in self.places(row):
-                if _exists(path) and not _is_uv_link(path, self.tool_dir):
+                if _exists(path) and not is_uv_link(path, self.tool_dir):
                     self.add(path, "leftover", f"古いエントリポイント（{row['name']}）が残っている")
         return self.out
 
@@ -532,29 +529,33 @@ class _Sweep:
                 self.held.setdefault(hit, f"{link} のリンクが指すので残す")
 
     def step(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
-        # 下流を判定する前に、消した上流が同じパスへ置き直されていないかを確かめ直す
-        self.recheck_gone()
         if self.not_legacy(row, path):
             return
-        held = self.held.get((directory, row["id"]))
-        if held is not None:
-            self.add(path, "kept", held)
-        else:
+        key = (directory, row["id"])
+        held = self.held.get(key)
+        if held is None:
             ok, reason, ident = self.judge(path, row)
-            if ok and self.remove(path, reason, ident):
-                if self.mode == "apply" and _reads(row):
-                    self.gone.append((row, directory, path))
-                return
             if not ok:
                 self.add(path, "kept", reason)
+            else:
+                # 中身の判定を終えた後、消す直前に、この行を読む・呼ぶ上流が置き直されていないかを確かめ直す
+                self.recheck_gone(row["id"])
+                held = self.held.get(key)
+                if held is None:
+                    if self.remove(path, reason, ident):
+                        if self.mode == "apply" and _reads(row):
+                            self.gone.append((row, directory, path))
+                        return
+        if held is not None:
+            self.add(path, "kept", held)
         self.keep_downstream(row, directory, path)
 
-    def recheck_gone(self) -> None:
-        """消した上流（読む・呼ぶ先を持つ行）のパスに新しいファイルが置かれていたら、利用者のものとして `kept` を出し、それが
-        読む・呼ぶ先を残す。下流の判定ごとに確かめ直すので、上流を消してから下流を消すまでの間に置き直されたものも拾う。"""
+    def recheck_gone(self, rid: str) -> None:
+        """消した上流のうち、表の `with` をたどると `rid` に届くものだけについて、同じパスに新しいファイルが置かれていたら、
+        利用者のものとして `kept` を出し、それが読む・呼ぶ先を残す。届かない上流（ほかの行だけを読むもの）は確かめない。"""
         for entry in list(self.gone):
             row, directory, path = entry
-            if _exists(path):
+            if rid in _downstream(self.rows, row["id"]) and _exists(path):
                 self.gone.remove(entry)
                 self.add(path, "kept", "消した後に同じパスへ新しいファイルが置かれたので、それが読む・呼ぶ先も残す")
                 self.keep_downstream(row, directory, path)
@@ -567,20 +568,19 @@ class _Sweep:
             return True
         if not _exists(path):
             return True
-        return row["where"] == "bin" and _is_uv_link(path, self.tool_dir)
+        return row["where"] == "bin" and is_uv_link(path, self.tool_dir)
 
     def keep_downstream(self, row: dict[str, Any], directory: Path | None, path: Path) -> None:
-        """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行は同じ所、`bin` の行は本文が指す所、
-        ほか（`rc`）はすべての設定ディレクトリ。"""
+        """残した `row` が読む・呼ぶ先（表の `with` をたどった行）を残す。設定ディレクトリの行（`shellrc`）は同じ所と本文が指す所、
+        `bin` の行は本文が指す所、ほか（`rc`）はすべての設定ディレクトリ。本文が指す所を決められなければ、すべての設定ディレクトリ。
+        `shellrc` も本文を見るのは、利用者がほかのアカウントの `relay.py` を呼ぶように書き換えた（置き直した）ものがあるため。"""
         down = _downstream(self.rows, row["id"])
-        if directory is not None:
-            dirs: set[Path] = {directory}
-        elif row["where"] == "bin":
-            dirs = set()
+        if row["where"] == "rc":
+            dirs: set[Path] = set(self.dirs)
+        else:
+            dirs = set() if directory is None else {directory}
             for rid in _reads(row):
                 dirs |= _called_dirs(path, {d: _in_config(self.rows[rid], d) for d in self.dirs})
-        else:
-            dirs = set(self.dirs)
         why = f"{path.name} を残すので、それが読む・呼ぶ先も残す"
         for d in dirs:
             for rid in down:

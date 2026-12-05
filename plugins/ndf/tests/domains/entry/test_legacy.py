@@ -69,7 +69,7 @@ def entries(home: Path):
     return relay
 
 
-def any_path(key: str, path: str) -> bool:
+def any_path(key: str, path: str, era: int) -> bool:
     """呼び先を問わず、引用の形だけを比べるときの判定。"""
     return True
 
@@ -727,3 +727,46 @@ def test_launcher_saved_again_before_the_relay_is_judged_keeps_the_relay(home, e
     items = legacy.sweep(env, "apply")
     assert script.read_text() == saved and relay.exists()
     assert ("kept", script) in {(i.action, i.path) for i in items}
+
+
+def test_11x_script_respelled_like_10x_is_kept(home, env, monkeypatch):
+    monkeypatch.chdir(home)
+    put(home / "cfg" / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    text = shipped_text("bin-ndf-relay", copy="./cfg/ndf/relay.py")
+    known = legacy.known_paths({**env, "CLAUDE_CONFIG_DIR": "./cfg"}, legacy.config_dirs({**env, "CLAUDE_CONFIG_DIR": "./cfg"}))
+    assert legacy.shipped_lines(text, "bin-ndf-relay", known)[0] is False
+    assert legacy.shipped_lines(shipped_text("bin-ndf-relay", copy="cfg/ndf/relay.py"), "bin-ndf-relay", known) == (True, 0)
+
+
+def test_launcher_saved_again_while_the_relay_is_read_keeps_the_relay(home, env, monkeypatch):
+    relay = entries(home)
+    script = home / ".local" / "bin" / "ndf-relay"
+    saved = f'#!/bin/sh\nexec python3 {relay} "$@"\n'
+    real = legacy.shipped_lines
+
+    def save_while_reading_the_relay(text, row_id, known):
+        if row_id == "relay-py":
+            script.write_text(saved, encoding="utf-8")
+        return real(text, row_id, known)
+
+    monkeypatch.setattr(legacy, "shipped_lines", save_while_reading_the_relay)
+    legacy.sweep(env, "apply")
+    assert script.read_text() == saved and relay.exists()
+
+
+def test_shellrc_saved_again_for_another_account_keeps_that_relay(home, env, monkeypatch):
+    other = home / "other"
+    other_relay = put(other / "ndf" / "relay.py", shipped_text("relay-py", code="2"), 0o755)
+    shellrc = put(home / ".claude" / "ndf" / "shellrc", SHELLRC_BODY)
+    saved = f'function claude {{ python3 {other_relay} run "$@"; }}\n'
+    real = Path.unlink
+
+    def save_right_after(self, *a, **k):
+        got = real(self, *a, **k)
+        if self == shellrc:
+            shellrc.write_text(saved, encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(Path, "unlink", save_right_after)
+    legacy.sweep({**env, "NDF_SHARED_CONFIG_DIR": str(home / ".claude"), "CLAUDE_CONFIG_DIR": str(other)}, "apply")
+    assert shellrc.read_text() == saved and other_relay.exists()
