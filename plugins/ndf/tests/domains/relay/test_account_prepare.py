@@ -241,7 +241,7 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
     "broken",
     [
         {"generation": "../g1"},  # 登録の世代の形でない
-        {"base": "not-a-sha256"},  # 照合用の値の形でない
+        {"base": "not-a-sha256"},  # 検証用の値の形でない
         {"claudeAiOauth": {"accessToken": " ", "refreshToken": NEW_REFRESH, "expiresAt": 1}},  # 送れないアクセストークン
         {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}},  # 期限が無い
         {"claudeAiOauth": {"accessToken": NEW_ACCESS, "expiresAt": 1}},  # リフレッシュトークンが無い
@@ -259,7 +259,7 @@ def test_an_unverifiable_pending_refresh_is_left_and_the_credentials_are_not_use
 
 
 def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_path):
-    """認証ファイルにトークンのキーが無ければ照合できないので、保留を残して `kept` で返す。"""
+    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `kept` で返す。"""
     w = _world(tmp_path)
     ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), NEW_OAUTH)
     _json(w["acc"] / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS}, "other": 1})

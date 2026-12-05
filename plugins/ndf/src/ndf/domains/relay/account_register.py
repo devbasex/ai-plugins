@@ -41,16 +41,35 @@ def _replace_on_relogin(staging: Path, final: Path, now: float) -> None:
     置き換えの前に今の登録へ `needs_relogin` を立てる（読めなければ `account.json` を消す）。途中で止まって新しい認証と
     旧い本人・世代が混ざっても、起動と使用率の取得はその登録を飛ばす。`needs_relogin` は最後に置く新しい `account.json` で外れる。
     旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `legacy_config` で止まる）。
-    前の登録の保留の更新（`.ndf-oauth-pending.json`）も消さずに `backups/` へ移す（残すと新しい登録の取得が照合できない保留で止まる）。
+    前の登録の保留の更新（`.ndf-oauth-pending.json`）も消さずに `backups/` へ移す（残すと新しい登録の取得が検証できない保留で止まる）。
     """
+    _mark_old_relogin(final)
+    _move_leftovers(final, now)
+    _clear_sync(final)
+    for f in reg.REPLACED_ON_RELOGIN:
+        if (staging / f).exists():
+            os.replace(staging / f, final / f)
+        elif f == reg.CONFIG_FILE:  # 前の oauthAccount を残さない
+            (final / f).unlink(missing_ok=True)
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+def _mark_old_relogin(final: Path) -> None:
+    """今の登録へ `needs_relogin` を立てる。壊れた登録は書けないので `account.json` を消す。"""
     try:
         reg.mark_relogin(final.parent, final.name)
     except reg.NotRegistered:  # noqa: S110 ファイル: 登録の無い保存先は `needs_relogin` を立てる先が無い（新しい account.json を最後に置く）
         pass
     except reg.AccountError:  # 壊れた登録は `needs_relogin` を書けない。消して登録の無い状態にする（新しい account.json を最後に置く）
         (final / reg.ACCOUNT_FILE).unlink(missing_ok=True)
-    # 旧形式の設定と、前の登録の保留の更新を `backups/` へ移す。保留は消さない（照合できずに残した新しいトークンの唯一の保存先
-    # でありうる。#5215 の C4）。移せば、新しい登録の使用率の取得は前の保留に止められない
+
+
+def _move_leftovers(final: Path, now: float) -> None:
+    """旧形式の設定と、前の登録の保留の更新を `backups/` へ移す。
+
+    保留は消さない（検証できずに残した新しいトークンの唯一の保存先でありうる。#5215 の C4）。移せば、新しい登録の使用率の
+    取得は前の保留に止められない。
+    """
     for left in (reg.LEGACY_CONFIG_FILE, reg.PENDING_FILE):
         src = final / left
         if not (src.exists() or src.is_symlink()):
@@ -60,17 +79,14 @@ def _replace_on_relogin(staging: Path, final: Path, now: float) -> None:
             raise reg.AccountError(f"{backups} が symlink なので {left} を退避できない")
         backups.mkdir(mode=0o700, exist_ok=True)
         _move_aside(src, backups, f"{left}.{int(now)}")
-    # 同期のバックアップ・途中の記録・アカウント側の一時ファイルも消し、次の同期を最初の同期にする
+
+
+def _clear_sync(final: Path) -> None:
+    """同期のバックアップ・途中の記録・アカウント側の一時ファイルを消し、次の同期を最初の同期にする。"""
     for f in (reg.USAGE_FILE, reg.BASE_FILE, reg.BASE_NEXT_FILE):
         (final / f).unlink(missing_ok=True)
     for tmp in final.glob(reg.SYNC_TMP_FORMAT.format(path=reg.CONFIG_FILE, round="*")):
         tmp.unlink(missing_ok=True)
-    for f in reg.REPLACED_ON_RELOGIN:
-        if (staging / f).exists():
-            os.replace(staging / f, final / f)
-        elif f == reg.CONFIG_FILE:  # 前の oauthAccount を残さない
-            (final / f).unlink(missing_ok=True)
-    shutil.rmtree(staging, ignore_errors=True)
 
 
 def register(

@@ -98,7 +98,7 @@ class _Outbox:
         while True:
             try:
                 left.append(self.queue.get_nowait())
-            except queue.Empty:  # noqa: NDF401 ネットワーク: 閉じる前に公開された結果を読み切った
+            except queue.Empty:  # 閉じる前に公開された結果を読み切った
                 return left
 
 
@@ -190,21 +190,9 @@ def fetch_fresh_all(
     )
     try:
         outbox = _Outbox()
-        results = outbox.queue
         for name in sorted(generations):
             runner.start(_job(outbox, accounts.FetchTarget(store, name, generations[name]), since, deadline, gate, options))
-        got: dict[str, Fresh] = {}
-        while len(got) < len(generations):
-            one = runner.take(results, deadline - runner.monotonic())
-            if one is None:
-                break
-            name, fresh, done = one
-            if done < deadline:  # 締切と同時かその後に終わったものは採らない（GET の開始の判定と同じ境界）
-                got[name] = fresh
-        if len(got) < len(generations):
-            for name, fresh, done in outbox.close():  # 時刻を確定してから公開するまでの間に締切を迎えた結果も採る
-                if done < deadline:
-                    got[name] = fresh
+        got = _collect(outbox, runner, deadline, len(generations))
         if len(got) < len(generations):
             gate.wait_started()
         timeout = Fresh(None, FRESH_TIMEOUT)
@@ -212,6 +200,30 @@ def fetch_fresh_all(
     except BaseException:  # 中断も、スレッドの起動の失敗（`RuntimeError`）なども、始めた書き込みの保存を待ってから投げ直す
         _interrupted(gate)
         raise
+
+
+def _collect(outbox: _Outbox, runner: FreshRunner, deadline: float, count: int) -> dict[str, Fresh]:
+    """締切までに公開された結果を `count` 件まで受け、足りなければ受け付けを閉じて閉じる前に公開された分も読み切る。
+
+    閉じた後の読み切りは、時刻を確定してから公開するまでの間に締切を迎えた結果も採るためである。
+    """
+    got: dict[str, Fresh] = {}
+    while len(got) < count:
+        one = runner.take(outbox.queue, deadline - runner.monotonic())
+        if one is None:
+            break
+        _keep(got, one, deadline)
+    if len(got) < count:
+        for one in outbox.close():
+            _keep(got, one, deadline)
+    return got
+
+
+def _keep(got: dict[str, Fresh], one: Done, deadline: float) -> None:
+    """締切より前に公開した結果だけを採る（締切と同時かその後は採らない。GET の開始の判定と同じ境界）。"""
+    name, fresh, done = one
+    if done < deadline:
+        got[name] = fresh
 
 
 def _relogin(store: Path, name: str, generation: str, got: Fresh) -> Fresh:

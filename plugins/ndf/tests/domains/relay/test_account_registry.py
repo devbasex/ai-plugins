@@ -431,7 +431,7 @@ def test_r1_8_relogin_moves_a_legacy_config_to_backups(tmp_path):
 
 
 def test_relogin_moves_a_left_pending_refresh_to_backups(tmp_path):
-    """照合できずに残った保留の更新は、登録し直しで消さずに backups/ へ移る（新しい登録の確かめを止めない）。"""
+    """検証できずに残った保留の更新は、登録し直しで消さずに backups/ へ移る（新しい登録の確かめを止めない）。"""
     store, again = _registered_then_staged(tmp_path)
     final = store / "work1"
     (final / reg.PENDING_FILE).write_text('{"generation": "broken"}')

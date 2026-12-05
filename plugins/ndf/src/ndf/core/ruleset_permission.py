@@ -29,6 +29,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.core.canonical_digest import canonical_json, sha256_of
+from ndf.values import SHA256_HEX
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 PRESENTATION_MARK = f"<!-- {_NS}:ruleset-presentation -->"
@@ -463,16 +464,13 @@ def _unedited(c: CommentEdit) -> bool:
     return c.last_edited_at is None and not c.includes_created_edit
 
 
-_SHA256 = re.compile(r"[0-9a-f]{64}")
-
-
 def _chat_answer(record: Record, shown_hash: str, change: str, scope: Scope) -> bool:
     """会話（`chat`）の経路の許可の形か。承認者本人が提示のハッシュ・識別子・対象を挙げた承認の文と日時の 2 行だけの抜粋と、
     回答の全文のハッシュを持つもの。経路が `chat` でない記録（設計承認ゲート・リリース承認ゲートの経路など）は数えない。
     空白だけの回答・承認の文でない回答・別の提示や対象への許可は、抜粋が承認の文と一致しないので数えない。
     2 行目は `render_permission` が書く形式（秒までの時差付き ISO 8601）の日時でなければ数えない。"""
     excerpt = record.data(QUOTE)
-    if record.raw(ROUTE) != CHAT or not isinstance(excerpt, str) or not _SHA256.fullmatch(record.raw(QUOTE_SHA)):
+    if record.raw(ROUTE) != CHAT or not isinstance(excerpt, str) or not SHA256_HEX.fullmatch(record.raw(QUOTE_SHA)):
         return False
     lines = excerpt.split("\n")
     return (

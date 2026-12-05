@@ -12,11 +12,10 @@ from __future__ import annotations
 import enum
 import hashlib
 import json
-import math
 import os
-import re
 import secrets
 import stat
+import sys
 import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -26,6 +25,7 @@ from ndf.adapters import claude_usage
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import signals
+from ndf.values import SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
@@ -260,7 +260,7 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 def apply_pending(generation: str, local: Fixed) -> str:
     """保留の更新を当てる。呼ぶ側が登録の排他を持つ。結果は次のどれか。
 
-    `written`（書いた）・`none`（無い・照合して不一致と確かめたので捨てた）・`kept`（今は当てられずに残した。呼び手は今の認証
+    `written`（書いた）・`none`（無い・検証して不一致と確かめたので捨てた）・`kept`（今は当てられずに残した。呼び手は今の認証
     ファイルを使わない）。中身を確かめられない保留も `kept` にする。消すと新しいトークンを失いうる（C4）。今の認証ファイルで
     続けると古いリフレッシュトークンで更新して拒否され、ログインの切れを誤って記録しうる・次の更新の保留で上書きしうるからである。
     残った保留は登録し直しで `backups/` へ移る（`account_register`）ので、登録し直せば取得は止まらない。
@@ -279,45 +279,29 @@ def apply_pending(generation: str, local: Fixed) -> str:
             os.close(d)
 
 
-_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-
-
-def filled(v: Any) -> bool:
-    """空でない文字列か（資格情報の空値の判定の 1 か所。`account_dir` の起動の前の確かめも使う）。"""
-    return isinstance(v, str) and v != ""
-
-
 def _checkable(pending: Any) -> bool:
-    """保留の中身で照合と書き戻しができるか。次のすべてを満たすときだけ真。
+    """保留の中身で検証と書き戻しができるか。次のすべてを満たすときだけ真。
 
     世代が登録と同じ形（`GEN_RE`）、`base` が SHA-256 の 16 進 64 文字、新しいアクセストークンが更新の応答を受け取るときと同じ
     形（`claude_usage.sendable_token`）、リフレッシュトークンが空でない文字列、`expiresAt` が正の整数のミリ秒で、浮動小数へ
-    直しても有限（期限の比べで溢れない）。
+    直しても有限（浮動小数の最大値以下。期限の比べで溢れない）。
     """
     if not isinstance(pending, dict):
         return False
     gen, base, oauth = pending.get("generation"), pending.get("base"), pending.get("claudeAiOauth")
-    if not (isinstance(gen, str) and reg.GEN_RE.fullmatch(gen) and isinstance(base, str) and _SHA256_HEX.fullmatch(base)):
+    if not (isinstance(gen, str) and reg.GEN_RE.fullmatch(gen) and isinstance(base, str) and SHA256_HEX.fullmatch(base)):
         return False
     if not isinstance(oauth, dict):
         return False
-    expires = oauth.get("expiresAt")
-    expires_ok = isinstance(expires, int) and not isinstance(expires, bool) and expires > 0 and _finite(expires)
+    expires = oauth.get(claude_usage.EXPIRES_AT)
+    expires_ok = isinstance(expires, int) and not isinstance(expires, bool) and 0 < expires <= sys.float_info.max
     return claude_usage.sendable_token(oauth.get("accessToken")) and filled(oauth.get("refreshToken")) and expires_ok
 
 
-def _finite(n: int) -> bool:
-    """整数を浮動小数へ直して有限か（大きすぎる整数は `OverflowError` になる）。"""
-    try:
-        return math.isfinite(float(n))
-    except OverflowError:
-        return False
-
-
 def _strict_pair(body: Any) -> Optional[str]:
-    """認証ファイルのトークンの組の照合用の値。`claudeAiOauth` が無い・トークンのキーが無い・文字列でなければ None（照合できない）。
+    """認証ファイルのトークンの組の検証用の値。`claudeAiOauth` が無い・トークンのキーが無い・文字列でなければ None（検証できない）。
 
-    明示の空文字は、キーがある値として照合に使う（ログインを終えた認証ファイルはトークンを空文字で持つ）。"""
+    明示の空文字は、キーがある値として検証に使う（ログインを終えた認証ファイルはトークンを空文字で持つ）。"""
     oauth = body.get("claudeAiOauth") if isinstance(body, dict) else None
     if not isinstance(oauth, dict):
         return None
@@ -340,7 +324,7 @@ def _apply(d: int, generation: str, local: Fixed) -> str:
     body, st = auth
     pair = _strict_pair(body)
     if pair is None:
-        return "kept"  # 認証ファイルのトークンの組を読めなければ照合できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
+        return "kept"  # 認証ファイルのトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の認証ファイルも使わない
     if pending["generation"] == generation and pending["base"] == pair:
         if not replace_auth(local, st, pending["claudeAiOauth"], body):
             return "kept"

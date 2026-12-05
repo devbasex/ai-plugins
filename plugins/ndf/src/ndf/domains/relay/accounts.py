@@ -611,7 +611,7 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[
     return dict(o)
 
 
-def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
+def _expires(o: Mapping[str, Any], key: str = claude_usage.EXPIRES_AT) -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
 

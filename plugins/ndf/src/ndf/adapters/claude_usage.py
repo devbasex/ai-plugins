@@ -27,6 +27,7 @@ TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 REFRESH_REJECTED = frozenset({400, 401, 403})  # リフレッシュトークンが取り消されたと読む状態
 USAGE_SCOPE = "user:profile"  # 使用率の API が要るスコープ
+EXPIRES_AT = "expiresAt"  # claudeAiOauth のアクセストークンの期限（ミリ秒）の項目
 _USAGE_BETA = "oauth-2025-04-20"
 _BEARER = re.compile(r"[\x21-\x7e]+")  # Bearer の見出しで送れるトークン（空白と制御文字の無い ASCII）
 
@@ -261,7 +262,7 @@ def _refreshed_oauth(o: Mapping[str, Any], d: Mapping[str, Any], now: float) -> 
     if refresh is not None and not (isinstance(refresh, str) and refresh):
         return None
     new = dict(o, accessToken=access, refreshToken=refresh if refresh is not None else o.get("refreshToken"))
-    new["expiresAt"] = expires_at
+    new[EXPIRES_AT] = expires_at
     refresh_at = _expiry_ms(now, d.get("refresh_token_expires_in"))
     if refresh_at is not None:
         new["refreshTokenExpiresAt"] = refresh_at
