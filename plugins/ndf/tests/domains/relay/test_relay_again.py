@@ -24,6 +24,14 @@ CARRIED = ["--settings", SETTINGS_PATH, "--disallowedTools", "Bash(rm:*)"]
 SECRET_PROMPT = "SECRET-PROMPT-fake-token-123"
 NAME = again.NAME
 
+
+def _stable_id(value):
+    """テストの ID から U1 を外す。U1 は収集のたびに変わり、並列実行の各ワーカーで集めたテストが食い違うため。"""
+    if isinstance(value, str):
+        return value.replace(U1.upper(), "U1-upper").replace(U1, "U1")
+    return None
+
+
 # 起動したときのコマンド（`ndf relay run` の後の引数）。権限の設定・claude の会話の表示名・最初の入力を持つ
 RUN_WITH_PROMPT = ["run", "--name", "relay-a", "--prompt", SECRET_PROMPT, "--", *CARRIED, "--name", "display-a"]
 RUN_WITHOUT_DASHES = ["run", "--name", "relay-a", SECRET_PROMPT, "--name", "display-a", *CARRIED]
@@ -42,7 +50,7 @@ FORMS = [
 ]
 
 
-@pytest.mark.parametrize(("kind", "session", "handover"), FORMS)
+@pytest.mark.parametrize(("kind", "session", "handover"), FORMS, ids=_stable_id)
 def test_every_form_reads_back_what_format_wrote(kind, session, handover):
     value = again.format(kind, session, handover)
     assert again.parse(value) == again.Again(kind, session, handover)
@@ -67,6 +75,7 @@ def test_every_form_reads_back_what_format_wrote(kind, session, handover):
         f"resume:{U1}+handover:work-a\n",
         f"resume:{U1}\n",
     ],
+    ids=_stable_id,
 )
 def test_values_outside_the_forms_are_refused(value):
     with pytest.raises(again.AgainError):
@@ -83,6 +92,7 @@ def test_values_outside_the_forms_are_refused(value):
         ("new", U1, "work-a"),
         ("first", None, "a b"),
     ],
+    ids=_stable_id,
 )
 def test_format_refuses_pairs_that_do_not_fit(kind, session, handover):
     with pytest.raises(again.AgainError):
