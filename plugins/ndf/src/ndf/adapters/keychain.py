@@ -54,6 +54,11 @@ class Result:
     seconds: float = 0.0
 
 
+def _without_value(got: Result, kind: Optional[str] = None) -> Result:
+    """`got` の終了コードと経過秒を引き継ぎ、値を含めない結果。`kind` を渡せばその種類にする（無ければ `got` の種類）。"""
+    return Result(got.kind if kind is None else kind, code=got.code, seconds=got.seconds)
+
+
 def service_name(config_dir: Optional[str]) -> str:
     """claude が使う項目のサービス名。設定ディレクトリがあれば、NFC 正規化した文字列の SHA-256 の先頭 8 桁を足す。"""
     if config_dir is None:
@@ -159,7 +164,7 @@ def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
         return got
     value = _password(got.value)
     if value is None:
-        return Result("failed", code=got.code, seconds=got.seconds)
+        return _without_value(got, "failed")
     return Result("ok", value=value, code=got.code, seconds=got.seconds)
 
 
@@ -173,7 +178,7 @@ def write(
     if not line_fits(config_dir, environ, payload, create, mark):
         return Result("too_long")
     got = _run(["-i"], _add_line(config_dir, environ, payload, create, mark) + "\n", seconds)
-    return Result(got.kind, code=got.code, seconds=got.seconds)
+    return _without_value(got)
 
 
 def _marked_args(config_dir: str, mark: str) -> list[str]:
@@ -198,8 +203,7 @@ def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     else:
         args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
     got = _run(args, None, seconds)
-    kind = "ok" if got.kind == "not_found" else got.kind
-    return Result(kind, code=got.code, seconds=got.seconds)
+    return _without_value(got, "ok" if got.kind == "not_found" else got.kind)
 
 
 def deleted(got: Result) -> bool:
@@ -210,7 +214,7 @@ def deleted(got: Result) -> bool:
 def present(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     """主キー（アカウント名とサービス名）の項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。"""
     got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
-    return Result(got.kind, code=got.code, seconds=got.seconds)
+    return _without_value(got)
 
 
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
@@ -219,7 +223,7 @@ def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     `mark` が無ければサービス名だけで引く。あればサービス名とその識別子で引く（`_marked_args`）。どちらも `environ` は使わない。"""
     args = ["find-generic-password", *(_marked_args(config_dir, mark) if mark is not None else ["-s", service_name(config_dir)])]
     got = _run(args, None, seconds)
-    return Result(got.kind, code=got.code, seconds=got.seconds)
+    return _without_value(got)
 
 
 def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
