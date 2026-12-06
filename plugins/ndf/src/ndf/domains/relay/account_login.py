@@ -28,12 +28,12 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_register
+from ndf.domains.relay import account_files, account_register
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
 POLL_INTERVAL = 0.1  # 締め切りまで条件を見直す間隔（秒）
-PENDING_CONFIG, PENDING_FIFO, PENDING_OUT, PENDING_FILE = "config", "code.fifo", "login.out", "pending.json"
+PENDING_FIFO, PENDING_OUT, PENDING_FILE = "code.fifo", "login.out", "pending.json"
 URL_RE = re.compile(r"https://[^\s\x07\x1b\"'<>]+")
 # CSI（色など）と OSC（端末のリンク `ESC ] 8 ;; URL BEL 表示 ESC ] 8 ;; BEL` など）を落とす。OSC を残すとリンクの URL と表示の URL が BEL でつながって 1 本に読まれる
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
@@ -138,8 +138,13 @@ def check_name(store: Path, name: str) -> None:
         raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
 
 
-def pending_dir(store: Path, name: str) -> Path:
-    return store / f".pending-{name}"
+def _pending_config(store: Path, name: str) -> Path:
+    """ログインの子へ渡す途中の設定ディレクトリ。Linux は従来どおり途中のディレクトリ（`pending_dir`）の下で、OS が辿る
+    パスを作るディレクトリと同じにする（保存先の指定に symlink の直後の `..` があっても、字面の正規化で親が分かれない）。
+    macOS は Keychain の項目の名前の元の文字列（`child_config_dir`。I17）。"""
+    if account_files.keeps_in_keychain():
+        return reg.child_config_dir(store, name, pending=True)
+    return reg.pending_dir(store, name) / "config"
 
 
 def _start_time(pid: int) -> Optional[float]:
@@ -154,7 +159,7 @@ def _start_time(pid: int) -> Optional[float]:
 
 def _read_pending(store: Path, name: str) -> Optional[dict[str, Any]]:
     try:
-        d = json.loads((pending_dir(store, name) / PENDING_FILE).read_text(encoding="utf-8"))
+        d = json.loads((reg.pending_dir(store, name) / PENDING_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない途中の状態は無いものとして作り直す
         return None
     ok = isinstance(d, dict) and isinstance(d.get("pid"), int) and isinstance(d.get("pid_start"), (int, float))
@@ -177,7 +182,7 @@ def discard_pending(store: Path, name: str) -> None:
             _wait_until(lambda: not _alive(p), limits.seconds("procs.stop-tree"))
             if not _alive(p):
                 break
-    reg.discard(pending_dir(store, name))
+    reg.discard(reg.pending_dir(store, name))
 
 
 def _expired(store: Path, name: str, now: float) -> bool:
@@ -185,7 +190,7 @@ def _expired(store: Path, name: str, now: float) -> bool:
     if p and "expires" in p:
         return now >= float(p["expires"])
     try:
-        return now - pending_dir(store, name).stat().st_mtime > PENDING_TTL
+        return now - reg.pending_dir(store, name).stat().st_mtime > PENDING_TTL
     except FileNotFoundError:  # noqa: NDF401 ファイル: 消えた途中の状態は捨てるものが無い
         return False
 
@@ -235,13 +240,13 @@ def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
 
 def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
     claude = _claude()
-    d = pending_dir(store, name)
-    env = auth_env(environ, d / PENDING_CONFIG)
+    d, config = reg.pending_dir(store, name), _pending_config(store, name)
+    env = auth_env(environ, config)
     require_claude(claude, env)  # 古ければ登録の途中の状態を作らずに止まる
     discard_pending(store, name)
     reg.make_store(store)
     d.mkdir(mode=0o700)
-    (d / PENDING_CONFIG).mkdir(mode=0o700)
+    config.mkdir(mode=0o700)
     os.mkfifo(d / PENDING_FIFO, 0o600)
     os.close(os.open(d / PENDING_OUT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     ok = False
@@ -317,7 +322,7 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
         if not code or "\n" in code:
             raise LoginError("invalid", "認可コードが空か 2 行以上")
         try:
-            fd = os.open(pending_dir(store, name) / PENDING_FIFO, os.O_WRONLY | os.O_NONBLOCK)
+            fd = os.open(reg.pending_dir(store, name) / PENDING_FIFO, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as exc:
             raise LoginError("refused", f"待機中のログインが終わっていた。ndf relay account add {name} からやり直す") from exc
         try:
@@ -326,7 +331,7 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
             os.close(fd)
         if not _wait_exit(p):
             raise LoginError("refused", "claude auth login が終わらなかった。登録しない")
-        return _register(store, name, pending_dir(store, name) / PENDING_CONFIG, environ, now, settle)
+        return _register(store, name, _pending_config(store, name), environ, now, settle)
     finally:
         discard_pending(store, name)
 

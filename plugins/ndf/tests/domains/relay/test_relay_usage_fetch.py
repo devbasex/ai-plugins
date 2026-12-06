@@ -266,6 +266,8 @@ def world(tmp_path, monkeypatch) -> dict:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(shared))
     monkeypatch.delenv("NDF_SHARED_CONFIG_DIR", raising=False)
     monkeypatch.delenv("NDF_ACCOUNTS_DIR", raising=False)
+    # 資格情報の保存先を認証ファイルに固定する（macOS で動かしても本物の Keychain へつながない）
+    monkeypatch.setattr(ad.account_files, "keeps_in_keychain", lambda: False)
     _write_json(shared / ".claude.json", {"projects": {}})
     _write_json(shared / reg.CRED_FILE, {"claudeAiOauth": _oauth(SHARED_ACCESS, "fake-shared-refresh", LATER)})
     store = shared / "ndf" / "accounts"
@@ -545,7 +547,7 @@ def test_i16_refreshed_token_goes_to_pending_when_the_registry_lock_is_busy(worl
     assert pending["generation"] == "g2" and pending["claudeAiOauth"]["accessToken"] == NEW_ACCESS
     monkeypatch.setattr(reg, "locked", real)
     local = ad.check_local(world["store"], world["acc"], world["shared"] / ".claude.json")
-    assert ad.apply_pending("g2", local) == "written"
+    assert ad.apply_pending("g2", local, _target(world)) == "written"
     assert _auth(world)["claudeAiOauth"]["accessToken"] == NEW_ACCESS
 
 
@@ -561,8 +563,34 @@ def test_i16_refreshed_token_goes_to_pending_when_writing_the_auth_file_fails(wo
     assert pending["claudeAiOauth"]["refreshToken"] == NEW_REFRESH  # 更新先が回した新しいリフレッシュトークンを捨てない
     monkeypatch.setattr(ad, "replace_auth", real)
     local = ad.check_local(world["store"], world["acc"], world["shared"] / ".claude.json")
-    assert ad.apply_pending("g2", local) == "written"
+    assert ad.apply_pending("g2", local, _target(world)) == "written"
     assert _auth(world)["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
+
+
+@pytest.mark.parametrize("when", ["first", "reread"])
+def test_5138_a_refreshed_token_goes_to_pending_when_the_keychain_cannot_be_read_after_the_post(world, monkeypatch, when):
+    """更新の API の成功の後に Keychain を一時的に読めなくても、新しい組を捨てずに保留へ書く（r1-2）。
+
+    first は応答を当てる前の最初の読み直し、reread は書き込みが偽だった後の読み直しで読めない場合。"""
+    _set_auth(world, _oauth(ACCESS, REFRESH, NOW - 10))
+
+    def locked_out() -> None:
+        if when == "reread":
+            monkeypatch.setattr(
+                ad, "replace_auth", lambda *a: (monkeypatch.setattr(ad, "read_auth", lambda *b: "keychain_unavailable"), False)[1]
+            )
+        else:
+            monkeypatch.setattr(ad, "read_auth", lambda *a: "keychain_unavailable")
+
+    clock, api = _Clock(), _Api(on_post=locked_out)
+    assert _fetch(world, api, clock).error is None
+    assert api.gets == [f"Bearer {NEW_ACCESS}"]
+    pending = json.loads((world["acc"] / reg.PENDING_FILE).read_text(encoding="utf-8"))
+    assert pending["generation"] == "g2" and pending["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
+
+
+def _target(w: dict) -> ad.account_files.Target:
+    return ad.account_files.Target(w["store"], "work2", os.environ)
 
 
 def _auth_tmps(w: dict) -> list[str]:
@@ -572,7 +600,7 @@ def _auth_tmps(w: dict) -> list[str]:
 @pytest.mark.parametrize("target", ["auth", "pending"])
 def test_i16_a_failed_replace_removes_the_temporary_copy_of_the_credentials(world, monkeypatch, target):
     local = ad.check_local(world["store"], world["acc"], world["shared"] / ".claude.json")
-    body, st = ad.read_auth(local)
+    body, st = ad.read_auth(local, _target(world))
     real = os.replace
 
     def fail(src, dst, **kw):
@@ -583,7 +611,7 @@ def test_i16_a_failed_replace_removes_the_temporary_copy_of_the_credentials(worl
     monkeypatch.setattr(os, "replace", fail)
     oauth = _oauth(NEW_ACCESS, NEW_REFRESH, LATER)
     if target == "auth":
-        assert ad.replace_auth(local, st, oauth, body) is False
+        assert ad.replace_auth(local, _target(world), st, oauth, body) is False
     else:
         assert ad.write_pending(local, "g2", (ACCESS, REFRESH), oauth) is False
     assert _auth_tmps(world) == []  # 新しいトークンを持つ一時ファイルを残さない
@@ -629,3 +657,17 @@ def test_i16_get_is_not_sent_when_the_attempt_time_cannot_be_recorded(world, mon
     monkeypatch.setattr(accounts, "_mark", fails_at_send)
     assert _fetch(world, api, clock) is None
     assert api.gets == []
+
+
+def test_5138_the_fetch_reads_the_credentials_of_its_own_account_dir(world, monkeypatch):
+    """使用率の取得は、取得するアカウントの設定ディレクトリを項目の名前の元にした対象を保存先へ渡す（#5138 の Task 7）。"""
+    seen: list = []
+    real = ad.read_auth
+
+    def spy(local, target):
+        seen.append(target)
+        return real(local, target)
+
+    monkeypatch.setattr(ad, "read_auth", spy)
+    assert _fetch(world, _Api(), _Clock()).error is None
+    assert seen and all(t.config_dir == os.path.abspath(world["acc"]) and not t.pending for t in seen)

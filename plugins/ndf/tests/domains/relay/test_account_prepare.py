@@ -81,6 +81,10 @@ def _local(w: dict) -> ad.Local:
     return got
 
 
+def _target(w: dict) -> ad.account_files.Target:
+    return ad.account_files.Target(w["store"], "work1", w["environ"])
+
+
 def _no_secret(text: str) -> None:
     for s in SECRETS:
         assert s not in text
@@ -227,7 +231,7 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
     gen, base = ("g0", (ACCESS, REFRESH)) if change == "generation" else ("g1", ("other-a", "other-r"))
     ad.write_pending(_local(w), gen, base, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
     before = _stamp(w["acc"] / reg.CRED_FILE)
-    assert ad.apply_pending("g1", _local(w)) == "none"
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "none"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and not (w["acc"] / reg.PENDING_FILE).exists()
 
 
@@ -237,15 +241,15 @@ def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     local = _local(w)
     with ad.refresh_lock(w["acc"]) as got:
         assert got
-        assert ad.apply_pending("g1", local) == "kept"
+        assert ad.apply_pending("g1", local, _target(w)) == "kept"
     assert (w["acc"] / reg.PENDING_FILE).is_file()
     assert _read(w["acc"] / reg.CRED_FILE)["claudeAiOauth"]["accessToken"] == ACCESS
-    assert ad.apply_pending("g1", local) == "written"
+    assert ad.apply_pending("g1", local, _target(w)) == "written"
 
 
 def test_apply_pending_without_a_pending_file_is_none(tmp_path):
     w = _world(tmp_path)
-    assert ad.apply_pending("g1", _local(w)) == "none"
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "none"
 
 
 def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
@@ -260,15 +264,15 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):
     w = _world(tmp_path)
     local = _local(w)
-    body, seen = ad.read_auth(local)
+    body, seen = ad.read_auth(local, _target(w))
     assert body["claudeAiOauth"]["accessToken"] == ACCESS
-    assert ad.replace_auth(local, seen, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, body)
+    assert ad.replace_auth(local, _target(w), seen, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, body)
     assert _read(w["acc"] / reg.CRED_FILE) == {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, "other": 1}
     local = _local(w)
-    body, seen = ad.read_auth(local)
+    body, seen = ad.read_auth(local, _target(w))
     with open(w["acc"] / reg.CRED_FILE, "w") as f:  # 読んだ後に利用者が書いた
         f.write(json.dumps({"claudeAiOauth": {"accessToken": "fake-user", "refreshToken": "fake-user-r"}}))
-    assert not ad.replace_auth(local, seen, {"accessToken": "x", "refreshToken": "y"}, body)
+    assert not ad.replace_auth(local, _target(w), seen, {"accessToken": "x", "refreshToken": "y"}, body)
     assert _read(w["acc"] / reg.CRED_FILE)["claudeAiOauth"]["accessToken"] == "fake-user"
     assert sorted(p.name for p in w["acc"].iterdir() if p.name.endswith(".tmp")) == []
 
@@ -280,7 +284,7 @@ def test_a_replaced_account_dir_is_not_read_or_written(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     w["acc"].symlink_to(other)
-    assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local) == "not_account_local"
+    assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local, _target(w)) == "not_account_local"
     ad.write_pending(local, "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
     assert list(other.iterdir()) == [] and not (tmp_path / "moved" / reg.PENDING_FILE).exists()
 

@@ -14,10 +14,9 @@ import pytest
 
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_registry as reg
+from relay_account_world import ACCESS, REFRESH, _world
 from relay_children import _json
 
-ACCESS = "fake-access-value-3604"
-REFRESH = "fake-refresh-value-3604"
 KEY = "fake-key-value-3604"
 HEADER = "Authorization: Bearer fake-header-value-3604"
 SECRETS = (ACCESS, REFRESH, KEY, "fake-header-value-3604")
@@ -38,26 +37,6 @@ def iso(tmp_path, monkeypatch):
 
 def _stamp(path: Path) -> tuple[int, bytes]:
     return path.stat().st_mtime_ns, path.read_bytes()
-
-
-def _world(tmp_path: Path, name: str = "work1", *, org: str = "o1") -> dict:
-    """共有の設定ディレクトリ・登録の保存先・使える登録済みアカウントを 1 つ作る。"""
-    shared = tmp_path / "shared"
-    shared.mkdir(exist_ok=True)
-    _json(shared / ".claude.json", {"projects": {}})
-    _json(shared / ".credentials.json", {"claudeAiOauth": {"accessToken": "shared-access", "refreshToken": "shared-refresh"}})
-    store = shared / "ndf" / "accounts"
-    acc = store / name
-    acc.mkdir(parents=True)
-    row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False}
-    if org:
-        row["org_id"] = org
-    _json(acc / reg.ACCOUNT_FILE, row)
-    _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": REFRESH}})
-    _json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": f"{name}@example.com", "organizationUuid": "o1"}, "userID": "u"})
-    cwd = tmp_path / "work"
-    cwd.mkdir(exist_ok=True)
-    return {"shared": shared, "store": store, "acc": acc, "cwd": cwd, "shared_file": shared / ".claude.json"}
 
 
 def _check(w: dict, name: str = "work1", env=None, argv=("claude",)):
