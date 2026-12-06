@@ -795,3 +795,21 @@ def test_5138_mac_a_login_restored_right_after_the_ended_check_is_not_replaced(m
     with pytest.raises(account_login.LoginError, match="戻ったか"):
         _mac_login(mac)
     assert mac.items[final] == restored and not reg.load(mac.store, "work1").needs_relogin
+
+
+def test_5138_mac_the_first_call_does_not_read_the_item_for_an_unverifiable_pending(mac, monkeypatch):
+    """確かめられない保留（`stuck`）で通す登録し直しの 1 回目（認可の URL を出す）は、比べる元を使わないので項目を読まない。"""
+    from ndf.domains.relay import procinfo
+
+    monkeypatch.setattr(procinfo, "owner_only", lambda fd: True)
+    d = reg.account_dir(mac.store, "work1")
+    d.mkdir(parents=True)
+    reg.write(d / reg.ACCOUNT_FILE, {"name": "work1", "email": "a@example.com", "needs_relogin": False, "generation": "a" * 32})
+    (d / "settings.json").write_text("{}")
+    pending = d / reg.PENDING_FILE
+    pending.write_text(json.dumps({"generation": "../g1"}), encoding="utf-8")
+    pending.chmod(0o600)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.items[final] = json.dumps({"claudeAiOauth": {"accessToken": "old", "refreshToken": "old", "expiresAt": 0}})
+    _mac_start(mac)
+    assert "read" not in mac.calls

@@ -349,3 +349,18 @@ def test_5138_10_an_expired_refresh_token_in_the_item_is_judged_from_the_launch_
     got = reader.read(10.0, True)
     assert got.candidates() == [] and reader.registered(10.0)["work1"].needs_relogin
     assert mac["reads"] == 1
+
+
+def test_5138_10_a_held_account_with_a_pending_file_is_not_read_until_the_hold_ends(tmp_path, mac, monkeypatch):
+    """外した間で保留のファイルがある登録は、期限も起動の先も必要が無いので項目を読まない。外した間が終われば確かめる。"""
+    w = _world(tmp_path)
+    (w["acc"] / reg.PENDING_FILE).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    held = {"work1": 10.0**18}
+    monkeypatch.setattr(reader, "_held_until", lambda generations, now: dict(held))
+    reader.registered(0.0)
+    assert reader.read(0.0, True).candidates() == [] and mac["reads"] == 0
+    held.clear()
+    reader.read(0.0, True)
+    assert mac["reads"] >= 1

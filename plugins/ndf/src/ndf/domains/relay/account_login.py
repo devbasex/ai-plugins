@@ -149,7 +149,7 @@ def check_name(store: Path, name: str) -> None:
 _NOT_LOCAL_DIR = "のディレクトリが保存先の中の実体でない（symlink など）"
 
 
-def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> Optional[str]:
+def _admit(store: Path, name: str, environ: Mapping[str, str], now: float, baseline: bool = False) -> Optional[str]:
     """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_admission`）と本人を確かめられるか
     （`_known_person`）を、同じ排他の中で 1 回読んだ登録で確かめる。
 
@@ -158,7 +158,8 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> Op
 
     返りは、macOS で `needs_relogin` の立っていない登録を通したときの本登録の項目の状態（`_Admitted.item`）。置き換えの前の
     確かめ直し（`_relogin_moot`）が比べる元である。ログインの切れで通したときは、通す判断に読んだ値をそのまま使う。
-    確かめられない保留（`stuck`）で通したときは、判断に項目を読まないので、ここで 1 回読む。ほかは None。"""
+    確かめられない保留（`stuck`）で通したときは、判断に項目を読まないので、`baseline` が真のとき（認可コードを渡す `_finish`）
+    だけここで 1 回読む。認可の URL を出す 1 回目は返りを使わないので読まない（`security` を増やさない）。ほかは None。"""
     reg.refuse_in_use(store, name)
     try:
         old = reg.load(store, name)
@@ -190,8 +191,13 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> Op
     _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
     if old.needs_relogin or not account_files.keeps_in_keychain():
         return None
-    if admission.auth is not None:
-        return _item_state(admission.auth)
+    return _item_state(admission.auth) if admission.auth is not None else _baseline_item(store, name, environ, baseline)
+
+
+def _baseline_item(store: Path, name: str, environ: Mapping[str, str], baseline: bool) -> Optional[str]:
+    """確かめられない保留で通した登録の、比べる元の項目の状態。`baseline` が偽（1 回目）なら読まずに None。"""
+    if not baseline:
+        return None
     local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, name))), account_dir.shared_config_file(environ))
     return None if isinstance(local, str) else _item_state(account_dir.read_auth(local, _target(store, name, environ)))
 
@@ -547,7 +553,7 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
 
     使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで実行し直せる）。"""
     with reg.locked(store, name):
-        item = _admit(store, name, environ, now)
+        item = _admit(store, name, environ, now, baseline=True)
         return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ, item)))
 
 

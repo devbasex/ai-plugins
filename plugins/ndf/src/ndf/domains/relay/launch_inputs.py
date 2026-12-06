@@ -102,9 +102,12 @@ def _recheck_due(old: LaunchCache) -> bool:
     return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
 
 
-def _recorded(accs: Mapping[str, reg.Account]) -> dict[str, reg.Account]:
-    """再登録の記録（`needs_relogin`）が立っていない登録。macOS では、この全員を起動の確かめに掛け、期限も同じ読み取りから得る。"""
-    return {n: a for n, a in accs.items() if not a.needs_relogin}
+def _to_probe(store: Path, accs: Mapping[str, reg.Account], held: Mapping[str, float]) -> dict[str, reg.Account]:
+    """macOS で起動の確かめに掛ける登録。再登録の記録（`needs_relogin`）が立っていない登録で、期限も同じ読み取りから得る。
+
+    外した間（`held`）の登録のうち、保留のファイルがあるものは除く。保留があれば期限は判定しない（`account_dir.refresh_until`
+    と同じ）ので、期限のために読む必要が無く、外した間は起動の先にもならないからである。外した間が終われば、次の見回りで確かめる。"""
+    return {n: a for n, a in accs.items() if not a.needs_relogin and not (n in held and os.path.lexists(store / n / reg.PENDING_FILE))}
 
 
 def _judged(accs: dict[str, reg.Account], probed: Mapping[str, LaunchCache], now: float) -> dict[str, reg.Account]:
@@ -184,7 +187,8 @@ class Reader:
         loaded = self._loaded()
         if not account_files.keeps_in_keychain():
             return self._registered(loaded, now)
-        self.inputs.launch = self._start_probes(_recorded(loaded))()
+        held = self._held_until({n: a.generation for n, a in loaded.items()}, now)
+        self.inputs.launch = self._start_probes(_to_probe(self.store, loaded, held))()
         return _judged(loaded, self.inputs.launch, now)
 
     def _registered(self, accs: dict[str, reg.Account], now: float) -> dict[str, reg.Account]:
@@ -250,7 +254,7 @@ class Reader:
         if need_candidates:
             probed: Optional[dict[str, LaunchCache]] = None
             if account_files.keeps_in_keychain():
-                launch = self._start_probes(_recorded(loaded))
+                launch = self._start_probes(_to_probe(self.store, loaded, self._held_until(generations, now)))
                 self.inputs.fallback = self._fallbacks(self.inputs.fallback)
                 probed = launch()
                 accs = _judged(loaded, probed, now)
