@@ -84,9 +84,7 @@ def _login_name() -> Optional[str]:
 
 def _kind(code: int) -> str:
     """終了コードの種類（決定 8 の表）。表に無い 0 以外は `failed`。"""
-    if code in _KINDS:
-        return _KINDS[code]
-    return "failed"
+    return _KINDS.get(code, "failed")
 
 
 def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
