@@ -225,4 +225,10 @@ def read_answer(root: Path, ident: str) -> Optional[dict[str, Any]]:
         raise ExchangeError(
             f"回答 {path.name} の version が product_version の形に合わない（1 行のリリースの識別子で回答のファイルを書き直す）: {'; '.join(errs)}"
         )
+    bundle = body.get("bundle")
+    # まとめの PR の番号は文脈の release_bundle と同じ正の整数だけを受け、リンクなどは文脈へ書く前に断る（PR 5212 の r9-7）
+    if bundle is not None and (isinstance(bundle, bool) or not isinstance(bundle, int) or bundle < 1):
+        raise ExchangeError(
+            f"回答 {path.name} の bundle {bundle!r} がまとめの PR の番号（正の整数）でない（番号で回答のファイルを書き直す）"
+        )
     return body
