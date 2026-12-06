@@ -26,7 +26,7 @@
 | --- | --- |
 | 登録・指定・一覧のコマンドの打ち方と画面の文 | [`development-workflow` の `references/relay-accounts.md`](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md) |
 | 子の環境の変数ごとの渡し方 | [`contracts/domains/env.json`](../../plugins/ndf/contracts/domains/env.json) の `child` の列（生成物は [`docs/contracts/env.md`](../../plugins/ndf/docs/contracts/env.md)） |
-| 起動の前の用意・同期・書き戻し・使用の届け・関所 | `plugins/ndf/src/ndf/domains/relay/account_dir.py`・`account_sync.py`・`account_files.py` |
+| 起動の前の用意・同期・書き戻し・使用の届け・関所 | `plugins/ndf/src/ndf/domains/relay/account_dir.py`・`account_lease.py`・`account_sync.py`・`account_files.py` |
 | 子の環境の組み立て | `plugins/ndf/src/ndf/domains/relay/session_env.py` |
 | 登録の保存先・登録の世代・再登録が要る印 | `plugins/ndf/src/ndf/domains/relay/account_registry.py`・`account_register.py` |
 | 待ちの上限 | [`contracts/limits/`](../../plugins/ndf/contracts/limits/) の `claude-accounts.lock`・`claude-account-dir.lock`・`relay.gate-exec` |
@@ -71,7 +71,7 @@
 
 | 要素 | 責務 |
 | --- | --- |
-| 起動の前の用意（`account_dir.py`） | 使えないアカウントの判定（`check_account`）、共有の項目への symlink（`link_shared`）、同期（`sync_config`）、使用の届け（`prepare`・`acquire`・`attach`・`release`・`settle`）、関所（`gated`）、認証の上書きの判定（`effective_env`・`auth_overrides`）。アカウントの排他の中で動く |
+| 起動の前の用意（`account_dir.py`） | 使えないアカウントの判定（`check_account`）、共有の項目への symlink（`link_shared`）、同期（`sync_config`）、使用の届け（`prepare`・`settle` と、`account_lease.py` の `acquire`・`attach`・`release`。`account_dir` と同じ名前で引ける）、関所（`gated`）、認証の上書きの判定（`effective_env`・`auth_overrides`）。アカウントの排他の中で動く |
 | 同期の本体（`account_sync.py`） | `.claude.json` の `projects`・`mcpServers` の 3 者の突き合わせと、途中で止まった後の復旧 |
 | 認証ファイルの読み書き（`account_files.py`） | 認証ファイルと保留の更新を、確かめた実体の記述子からだけ読み書きする（`pin_dir`・`read_auth`・`replace_auth`・`write_pending`・`apply_pending`・`refresh_lock`） |
 | 子の環境（`session_env.py`） | 子の環境の表の `account-set`・`account-drop` の行から、登録済みアカウントの子の環境を作る（`account_env`）。既定のログインの子は `child_env`（`decided=True` で起動先を確定した名前だけを渡す） |

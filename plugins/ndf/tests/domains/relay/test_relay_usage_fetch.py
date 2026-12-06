@@ -397,7 +397,7 @@ def test_i16_expired_token_is_refreshed_and_only_claude_ai_oauth_changes(world, 
 def test_i16_refresh_is_skipped_while_the_account_is_in_use(world):
     _set_auth(world, _oauth(ACCESS, REFRESH, NOW - 10))
     with reg.locked(world["store"], "work2"):
-        ad._new_lease(world["store"], "work2", "g2")  # このプロセスの届け（生きている）
+        ad.new_lease(world["store"], "work2", "g2")  # このプロセスの届け（生きている）
     before = world["auth"].read_bytes()
     clock, api = _Clock(), _Api()
     assert _fetch(world, api, clock).error == "token"  # 元のトークンは失効しているので送らない
