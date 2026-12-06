@@ -74,7 +74,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, touches
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -173,8 +173,8 @@ def policy() -> Policy:
 # --- 耐久ステップ -------------------------------------------------------------------------------
 
 
-# 耐久ステップの接続。`release_assemble` は `run` を import できないので、定義はそちらに置く
-_conn = release_assemble._plan_conn
+# 耐久ステップの接続。`release_shared` は `run` を import できないので、定義はそちらに置く
+_conn = release_shared.plan_conn
 
 
 def probes(repo: str, plan: str) -> liveness.Probes:

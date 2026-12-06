@@ -1,4 +1,4 @@
-"""まとめたリリースの組み立てと承認の後の手が外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
+"""まとめたリリースの組み立てと承認の後の手が外を呼ぶ口（`release_shared.Ports`）の本物（#4304 の決定の記録の前提 6）。
 
 - リリース記録は、自分のサブコマンド `ndf release-steps records --landed` で読む（`landed_record`）
 - GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST（スプリントの PR はまとめて照会するので GraphQL の
@@ -6,7 +6,7 @@
   打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
 - 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しのステップを
   外す）。世代ごとの保存先（計画の記録の保存先の下の `release-<世代>/`）へ書き、`ndf plan next` を切り離して打つ
-- 失敗は `release_assemble.PortError` で上げる（組み立ては何も書かずに返し、次の観測で打ち直す）
+- 失敗は `release_shared.PortError` で上げる（組み立ては何も書かずに返し、次の観測で打ち直す）
 
 `progress` は `domains` を import しないので、版上げの PR の見分けはブランチ名の書式（`release.branch`、無ければ
 `branch_strategy.RELEASE_BRANCH_DEFAULT`）で行う。
@@ -43,6 +43,7 @@ from ndf.core.plan.files import read_json
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
 
 # 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
@@ -66,7 +67,7 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(list(argv), cwd=str(cwd), capture_output=True, text=True, check=False, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ra.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
+        raise shared.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
 
 
 def _has_untracked(where: Path) -> bool:
@@ -87,7 +88,7 @@ def _github_failure(what: str) -> Iterator[None]:
     try:
         yield
     except github.GitHubError as exc:
-        raise ra.PortError(f"{what}: {exc}") from None
+        raise shared.PortError(f"{what}: {exc}") from None
 
 
 def guides_of(root: Path) -> list[str]:
@@ -98,13 +99,13 @@ def guides_of(root: Path) -> list[str]:
     try:
         path = places.file_path("release", root)
     except places.PlaceError as exc:
-        raise ra.PortError(f"リリースの手順の設定の位置を求められない: {exc}") from None
+        raise shared.PortError(f"リリースの手順の設定の位置を求められない: {exc}") from None
     if not path.is_file():
         return []
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ra.PortError(f"リリースの手順の設定 {path} を読めない: {exc}") from None
+        raise shared.PortError(f"リリースの手順の設定 {path} を読めない: {exc}") from None
     steps = raw.get("steps") if isinstance(raw, dict) else None
     found = steps if isinstance(steps, list) else []
     return [str(s["guide"]) for s in found if isinstance(s, dict) and s.get("stage") == PRODUCTION_STAGE and s.get("guide")]
@@ -116,7 +117,7 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     手引きが無ければ、書き足しのステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
     手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。
     """
-    t = route.templates()[ra.TEMPLATE]
+    t = route.templates()[shared.TEMPLATE]
     if not guides:
         t = replace(t, plan=route.without_steps(route.expanded(t), ra.GUIDE_STEPS))
     given: dict[str, route.Value] = {"repo": str(repo), "remote": remote, "branch": str(launch["branch"]), "pr": str(launch["pr"])}
@@ -156,7 +157,7 @@ def workflow_input_names(text: str) -> frozenset[str]:
     try:
         doc = YAML(typ="safe").load(text)
     except YAMLError as exc:
-        raise ra.PortError(f"CD の workflow を YAML として読めない: {exc}") from None
+        raise shared.PortError(f"CD の workflow を YAML として読めない: {exc}") from None
     triggers = (doc["on"] if "on" in doc else doc.get(True)) if isinstance(doc, dict) else None
     dispatch = triggers.get(DISPATCH_EVENT) if isinstance(triggers, dict) else None
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
@@ -173,7 +174,7 @@ def made_of(message: str) -> Optional[dict[str, Any]]:
     try:
         got = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise ra.PortError(f"CD の実行の注記 {ASSEMBLED_NOTICE} の値が JSON でない: {exc}") from None
+        raise shared.PortError(f"CD の実行の注記 {ASSEMBLED_NOTICE} の値が JSON でない: {exc}") from None
     fields = (got.get("pr"), got.get("branch"), got.get("head")) if isinstance(got, dict) else ()
     if len(fields) != 3 or not isinstance(fields[0], int) or not all(isinstance(f, str) for f in fields[1:]):
         return None
@@ -206,7 +207,7 @@ def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, An
         return None
     if out is None or out.get("status") != result.OK:
         why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
-        raise ra.PortError(f"#{number} のリリース記録を読めない: {why}")
+        raise shared.PortError(f"#{number} のリリース記録を読めない: {why}")
     return dict(out["outputs"])
 
 
@@ -237,7 +238,7 @@ def landed_bundle(
     if got is None:
         return None
     if not got.get("bundle"):
-        raise ra.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
+        raise shared.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
     delivery = got.get(worker_kinds.DELIVERY)
     return {"version": str(got["version"]), worker_kinds.DELIVERY: dict(delivery) if isinstance(delivery, Mapping) else None}
 
@@ -283,7 +284,7 @@ class _Real:
             self.remote = repo_git.remote()
             self.hub = github.GitHub(repo_git.remote_repo(self.remote), github.client())
         except (command.FactUnknown, git.GitError, github.GitHubError) as exc:
-            raise ra.PortError(f"組み立ての口を用意できない: {exc}") from None
+            raise shared.PortError(f"組み立ての口を用意できない: {exc}") from None
         self.release = self.strategy.section["release"]
         # REST の workflow の識別子はファイル名（設定がパスならファイル名へ戻す）
         self.workflow = quote(workflow_path(str(self.release["cd"]["workflow"])).rpartition("/")[2], safe="")
@@ -327,7 +328,7 @@ class _Real:
             got += [{k: r.get(k) for k in kept} for r in rows if int(r["id"]) > after]
             if len(rows) < LIST_LIMIT or any(int(r["id"]) <= after for r in rows):
                 return got
-        raise ra.PortError(
+        raise shared.PortError(
             f"CD の workflow の実行が、起動の後だけで一覧の上限（github.list-pages）のページを超える（起動の前の実行 {after}）"
         )
 
@@ -362,8 +363,8 @@ class _Real:
         state = outputs.get("state") if isinstance(outputs, dict) else None
         if not isinstance(state, str):
             why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
-            raise ra.PortError(f"#{number} の承認の判定を読めない: {why}")
-        if state == ra.APPROVED:
+            raise shared.PortError(f"#{number} の承認の判定を読めない: {why}")
+        if state == shared.APPROVED:
             return None
         kind = outputs.get("stale")
         return str(out["summary"]) if kind is None else f"{out['summary']}（失効の種類: {kind}）"
@@ -375,7 +376,7 @@ class _Real:
         items = got.get("timelineItems") if isinstance(got, dict) else None
         nodes = items.get("nodes") if isinstance(items, dict) else None
         if not isinstance(nodes, list):
-            raise ra.PortError(f"PR #{number} のマージキューからの除外を読めない（応答に事象の並びが無い）")
+            raise shared.PortError(f"PR #{number} のマージキューからの除外を読めない（応答に事象の並びが無い）")
         return dequeued_since([n for n in nodes if isinstance(n, dict)], at)
 
     def made_by(self, run: int) -> list[dict[str, Any]]:
@@ -383,7 +384,7 @@ class _Real:
 
         ジョブの id はそのジョブのチェックの実行の id で、注記はその実行の結果として GitHub が持つ。"""
         with _github_failure(f"CD の実行 {run} の結果を読めない"):
-            notes = ci.job_notes(self.hub, run, ra.RUN_SUCCESS)
+            notes = ci.job_notes(self.hub, run, shared.RUN_SUCCESS)
         return [m for m in (made_of(n) for n in notes) if m is not None]
 
     def overdue(self, at: str) -> bool:
@@ -418,7 +419,7 @@ class _Real:
         with _github_failure("CD の workflow を読めない"):
             text = github_queue.contents_text(self.hub, self.hub.repo, path, self.strategy.production)
         if text is None:
-            raise ra.PortError(f"本番ブランチ {self.strategy.production} に CD の workflow {path} が無い")
+            raise shared.PortError(f"本番ブランチ {self.strategy.production} に CD の workflow {path} が無い")
         return workflow_input_names(text)
 
     def start_plan(self, launch: Mapping[str, Any]) -> None:
@@ -433,7 +434,7 @@ class _Real:
             except OSError as left:
                 # 消せなくても起動できない失敗として知らせ、残った起動の値も理由に添える
                 detail = f"{detail}（起動の値を消せない: {left}）"
-            raise ra.PortError(f"組み立てのプランを起動できない: {detail}") from None
+            raise shared.PortError(f"組み立てのプランを起動できない: {detail}") from None
 
     def _launch_plan(self, where: Path, launch: Mapping[str, Any]) -> None:
         where.mkdir(parents=True, exist_ok=True)
@@ -465,7 +466,7 @@ class _Real:
         try:
             self._spawn(where, values, attempt + 1)
         except OSError as exc:
-            raise ra.PortError(f"組み立てのプランを打ち直せない: {exc}") from None
+            raise shared.PortError(f"組み立てのプランを打ち直せない: {exc}") from None
         return True
 
     def plan_result(self, generation: int) -> Optional[dict[str, Any]]:
@@ -547,7 +548,7 @@ class _Real:
     def _head_state(p: Pull) -> dict[str, Any]:
         if not p.merged:
             return {"state": p.state, "head": p.head_sha}
-        return {"state": ra.PR_MERGED, "head": p.head_sha, "merge_commit": p.merge_sha}
+        return {"state": shared.PR_MERGED, "head": p.head_sha, "merge_commit": p.merge_sha}
 
     def _pull_state(self, p: Pull) -> dict[str, Any]:
         state = self._head_state(p)
@@ -566,7 +567,7 @@ class _Real:
         except github.GitHubError as exc:
             if exc.status == HTTPStatus.NOT_FOUND:
                 return None
-            raise ra.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
+            raise shared.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
         return str(body["object"]["sha"])
 
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
@@ -589,7 +590,7 @@ class _Real:
         try:
             held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
-            raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
+            raise shared.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
         # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない
         if held is not None and not (
             self._published(self.root, held, published)
@@ -612,7 +613,7 @@ class _Real:
         try:
             head = git.Git(where).commit_or_none("HEAD")
         except git.GitError as exc:
-            raise ra.PortError(f"作業場所 {where} の HEAD を読めない: {exc}") from None
+            raise shared.PortError(f"作業場所 {where} の HEAD を読めない: {exc}") from None
         # ブランチを取得できなければ push 済みと確かめられないので、記録の HEAD を進めない
         if head is None or _run(["git", "fetch", "--", self.remote, f"refs/heads/{branch}"], where).returncode != 0:
             return None
@@ -630,7 +631,7 @@ class _Real:
         except github.GitHubError as exc:
             if exc.status == HTTPStatus.NOT_FOUND:
                 return False
-            raise ra.PortError(f"コミット {commit} が {of} を含むかを比べられない: {exc}") from None
+            raise shared.PortError(f"コミット {commit} が {of} を含むかを比べられない: {exc}") from None
 
     def bundle_landed(self, number: int) -> Optional[dict[str, Any]]:
         """まとめの PR `number` が本番へ入ったコミットのバージョンと届け先（`landed_bundle`）。入っていなければ None。
@@ -641,7 +642,7 @@ class _Real:
         try:
             return command.strategy(self.root)
         except (command.FactUnknown, git.GitError) as exc:
-            raise ra.PortError(f"記録の時点の設定を読めない: {exc}") from None
+            raise shared.PortError(f"記録の時点の設定を読めない: {exc}") from None
 
     def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
         return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
@@ -664,10 +665,10 @@ class _Real:
         return "" if done.returncode == 0 else f"記録した HEAD {commit} の後に push されたか、リモートが断った"
 
 
-def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
+def real_ports(spec: Mapping[str, Any], base: Path) -> shared.Ports:
     """計画 `spec`（耐久ワークフローの起動の値）の組み立ての口。`base` は世代の保存先を置くディレクトリ。"""
     real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base)
-    return ra.Ports(
+    return shared.Ports(
         dispatch=real.dispatch,
         latest_run=real.latest_run,
         cd_runs=real.cd_runs,

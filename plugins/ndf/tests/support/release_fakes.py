@@ -1,4 +1,4 @@
-"""まとめたリリースのテストが共有する、差し替えた外への呼び出し（`ra.Ports`）と、計画を組み立てて進める手順。"""
+"""まとめたリリースのテストが共有する、差し替えた外への呼び出し（`shared.Ports`）と、計画を組み立てて進める手順。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from plan_decls import decl as _decl
 from ndf.progress import lane, plan, store
 from ndf.progress.plan import RELEASE_KIND
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan import run_decide
 
 POLICY = run_decide.Policy(poll=30.0, attempts=2)
@@ -35,7 +36,7 @@ def read_plan(st, pid):
 
 
 class FakeReleasePorts:
-    """差し替えた外への呼び出し（`ra.Ports`）。PR の状態・ブランチの先頭・開いた版上げの PR・CD の実行・プランの結果を持ち、
+    """差し替えた外への呼び出し（`shared.Ports`）。PR の状態・ブランチの先頭・開いた版上げの PR・CD の実行・プランの結果を持ち、
     呼ばれた順を `calls` に残す。"""
 
     def __init__(
@@ -91,7 +92,7 @@ class FakeReleasePorts:
         self.lapse_calls = []
 
     def ports(self):
-        return ra.Ports(
+        return shared.Ports(
             dispatch=self._dispatch,
             # 版上げの PR があり、実行を指定していなければ、その PR を作った実行を返す
             latest_run=self._latest,

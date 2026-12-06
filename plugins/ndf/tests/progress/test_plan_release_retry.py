@@ -12,6 +12,7 @@ from release_fakes import settle_hub as _settle_hub
 from ndf.progress import model, store
 from ndf.progress import plan as table
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan import release_settle as rs
 
 
@@ -316,7 +317,7 @@ def test_5119_a_merge_whose_dispatch_was_refused_is_recorded_and_dispatched_agai
     _first, ready, _sid = _answered(opened, where, hub)
 
     def down(inputs):
-        raise ra.PortError("workflow を起動できない")
+        raise shared.PortError("workflow を起動できない")
 
     got = rs.advance_settle(where, ready, hub.ports()._replace(dispatch=down))
     assert (got["ok"], got["step"]) == (True, "merge") and "workflow を起動できない" in got["detail"]
@@ -329,7 +330,7 @@ def test_5119_a_merge_whose_dispatch_was_refused_is_recorded_and_dispatched_agai
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     view = read_plan(opened, pid)
     assert view.requests[ready].dispatched["attempt"] == 2
-    assert not any(r.body.get("kind") in (ra.RELEASE_STUCK, ra.RELEASE_WAITING) for r in view.requests.values())
+    assert not any(r.body.get("kind") in (ra.RELEASE_STUCK, shared.RELEASE_WAITING) for r in view.requests.values())
 
 
 def test_5119_the_merge_dispatch_is_recorded_before_it_is_sent(opened, where):
@@ -374,7 +375,7 @@ def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_res
     hub = _settle_hub()
     first, ready, _sid = _answered(opened, where, hub)
     with store.transaction(opened) as conn:
-        draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
+        draft = model.EventDraft("release_dispatched", shared.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
         table._append(conn, pid, [draft])
     hub.runs = [
         {**OWN_RUN, "id": 30},
@@ -417,7 +418,7 @@ def test_5119_a_dispatch_without_an_identifier_whose_pull_missed_production_is_n
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)
     with store.transaction(opened) as conn:
-        draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
+        draft = model.EventDraft("release_dispatched", shared.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
         table._append(conn, pid, [draft])
     hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m9"}
     hub.off_production = {"m9"}

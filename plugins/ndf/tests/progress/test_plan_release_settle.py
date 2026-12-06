@@ -37,6 +37,7 @@ from ndf.progress import lane, plan, store
 from ndf.progress.gate import release as release_gate
 from ndf.progress.plan import RELEASE_KIND
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan import release_settle as rs
 from ndf.progress.plan import release_ports, run, run_assemble, run_decide
 from ndf.progress.plan.run_decide import Done, Observe
@@ -205,7 +206,7 @@ def test_4304_a_branch_left_after_the_rejection_opens_release_leftover(opened, w
     got = rs.advance_settle(where, ready, hub.ports())
     view = read_plan(opened, pid)
     left = view.requests[got["request"]]
-    assert left.body["kind"] == ra.RELEASE_LEFTOVER
+    assert left.body["kind"] == shared.RELEASE_LEFTOVER
     shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
     assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c9"]
     assert view.requests[ready].closed is not None and ra.phase(view)["phase"] == "leftover"
@@ -221,14 +222,14 @@ def test_4304_unreadable_records_write_nothing_and_are_told_after_giving_up(open
     hub.pulls[900] = {"state": "merged", "head": "c1"}
 
     def down(number):
-        raise ra.PortError("リリース記録を読めない")
+        raise shared.PortError("リリース記録を読めない")
 
     got = rs.advance_settle(where, ready, hub.ports()._replace(release_record=down))
     assert got == {"ok": False, "step": "settle", "detail": "リリース記録を読めない"}
     assert read_plan(opened, pid).requests[first].release is None
     told = rs.give_up_settle(where, ready, got)["request"]
     assert rs.give_up_settle(where, ready, got)["request"] == told
-    assert read_plan(opened, pid).requests[told].body["kind"] == ra.RELEASE_WAITING
+    assert read_plan(opened, pid).requests[told].body["kind"] == shared.RELEASE_WAITING
     # 読めて進んだら、知らせを閉じる
     _land(hub)
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
@@ -281,7 +282,7 @@ def test_4304_the_release_record_is_read_only_when_every_included_pull_has_it(mo
 def test_4304_an_unreadable_release_record_is_a_port_failure(monkeypatch, tmp_path):
     out = json.dumps({"status": "stopped", "summary": "GitHub を読めない"}) + "\n"
     monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: subprocess.CompletedProcess(argv, 3, out, ""))
-    with pytest.raises(ra.PortError, match="GitHub を読めない"):
+    with pytest.raises(shared.PortError, match="GitHub を読めない"):
         release_ports.landed_record(tmp_path, "o/r", 900)
 
 
@@ -315,7 +316,7 @@ def test_4304_a_settled_release_waiting_for_delivery_is_not_assembled_again(open
 
 
 def _down(*_args):
-    raise ra.PortError("呼び出せない")
+    raise shared.PortError("呼び出せない")
 
 
 def _after(call, interrupt):
@@ -330,14 +331,16 @@ def _after(call, interrupt):
 
 def _interrupt_after_read(monkeypatch, interrupt):
     """計画を読んだ直後（書く前）に `interrupt` を挟む。"""
-    read = ra._plan_view
+    read = shared.plan_view
 
     def wrapped(spec):
         view = read(spec)
         interrupt()
         return view
 
+    # 組み立ては `release_assemble` の名前で、承認の後は `release_shared` の名前で読む
     monkeypatch.setattr(ra, "_plan_view", wrapped)
+    monkeypatch.setattr(shared, "plan_view", wrapped)
 
 
 def _tell_cleanup(st, where, monkeypatch, interrupt):
@@ -509,7 +512,7 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")] and hub.branches == {}
     assert _row_a(opened, pid).answered_seq > 0
     # 片付いたので知らせは開かず、出し直したリクエストで次の組み立てへ進める
-    assert all(r.body.get("kind") != ra.RELEASE_LEFTOVER for r in view.requests.values())
+    assert all(r.body.get("kind") != shared.RELEASE_LEFTOVER for r in view.requests.values())
     second = release_request(opened, pid)
     hub.calls.clear()
     assert ra.advance_assembly(where, ra.phase(read_plan(opened, pid))["batch"], hub.ports())["step"] == "start"
@@ -528,7 +531,7 @@ def test_5119_a_withdrawal_whose_branch_cannot_be_deleted_opens_release_leftover
     view = read_plan(opened, pid)
     left = view.requests[got["request"]]
     shown = ("kind", "batch", "ready", "pr", "branch", "recorded_head", "current_head")
-    assert [left.body[k] for k in shown] == [ra.RELEASE_LEFTOVER, [first], ready, 900, "release/v1.0.1", "c1", "c9"]
+    assert [left.body[k] for k in shown] == [shared.RELEASE_LEFTOVER, [first], ready, 900, "release/v1.0.1", "c1", "c9"]
     assert view.requests[first].release["result"] == "returned" and view.requests[ready].closed is not None
     assert hub.calls == [("close", 900)] and hub.branches == {"release/v1.0.1": "c9"}
 

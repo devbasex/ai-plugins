@@ -193,7 +193,7 @@ def test_5119_workflow_inputs_are_read_even_when_on_is_read_as_a_boolean(key):
 
 def test_5119_a_workflow_without_inputs_has_none_and_a_broken_one_fails():
     assert release_ports.workflow_input_names("on:\n  push: {}\n") == frozenset()
-    with pytest.raises(release_ports.ra.PortError):
+    with pytest.raises(release_ports.shared.PortError):
         release_ports.workflow_input_names("on: [")
 
 
@@ -268,7 +268,7 @@ def test_5119_reaches_is_false_for_a_commit_github_does_not_have_and_fails_on_ot
     real.hub = _Hub(404)
     assert real.reaches("merge-commit", "lost-head") is False
     real.hub = _Hub(401)
-    with pytest.raises(release_ports.ra.PortError):
+    with pytest.raises(release_ports.shared.PortError):
         real.reaches("merge-commit", "saved-head")
 
 
@@ -316,7 +316,7 @@ def test_5119_the_version_and_delivery_of_a_landed_bundle_pr_are_read_from_the_l
     assert bundle({**landed, "delivery": row}) == {"version": "1.2.3", "delivery": row}
     assert bundle(landed) == {"version": "1.2.3", "delivery": None}
     # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
-    with pytest.raises(release_ports.ra.PortError):
+    with pytest.raises(release_ports.shared.PortError):
         bundle({"version": "1.2.3", "included": [5], "holders": [5]})
     # 本番へ入っていない（人が閉じた PR など）なら None
     assert bundle(None) is None
@@ -398,7 +398,7 @@ def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():
     # 成功したジョブの注記だけを読み、頭と項目の形が合うものだけを作った PR にする
     assert real.made_by(5) == [made]
     assert real.hub.asked == [("jobs", 5), ("notes", 1)]
-    with pytest.raises(release_ports.ra.PortError):
+    with pytest.raises(release_ports.shared.PortError):
         release_ports.made_of(f"{ASSEMBLED_NOTICE} {{broken")
 
 
@@ -525,7 +525,7 @@ def test_5119_dequeued_after_fails_when_github_cannot_be_read():
 
     real = object.__new__(release_ports._Real)
     real.hub = _Down()
-    with pytest.raises(release_ports.ra.PortError, match="除外を読めない"):
+    with pytest.raises(release_ports.shared.PortError, match="除外を読めない"):
         real.dequeued_after(900, "2026-12-05T06:39:13Z")
 
 
@@ -602,7 +602,7 @@ def test_pull_fails_as_a_port_error_when_github_cannot_be_read():
 
     real = object.__new__(release_ports._Real)
     real.hub = _Hub()
-    with pytest.raises(release_ports.ra.PortError, match="PR #7 を読めない"):
+    with pytest.raises(release_ports.shared.PortError, match="PR #7 を読めない"):
         real.pull(7)
 
 

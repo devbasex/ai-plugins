@@ -11,7 +11,7 @@ from typing import Any
 
 from ndf.adapters.git import GitError
 from ndf.core import durable
-from ndf.progress.plan import release_assemble, release_ports, release_settle
+from ndf.progress.plan import release_assemble, release_ports, release_settle, release_shared
 from ndf.progress.plan.run_decide import Assemble, Settle
 
 
@@ -23,8 +23,8 @@ def assemble_release(spec: dict[str, Any], batch: list[str], base: str) -> dict[
     打ち直す）。世代ごとの組み立てのプランは、計画の記録の保存先 `base`（`run.record_dir`）の下に置く。"""
     try:
         found = release_ports.real_ports(spec, Path(base))
-    except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": release_assemble.ASSEMBLE, "detail": str(exc)}
+    except (release_shared.PortError, GitError) as exc:
+        return {"ok": False, "step": release_shared.ASSEMBLE, "detail": str(exc)}
     return release_assemble.advance_assembly(spec, batch, found)
 
 
@@ -40,8 +40,8 @@ def settle_release(spec: dict[str, Any], ready: str, base: str) -> dict[str, Any
     `assemble_release` と同じである。"""
     try:
         found = release_ports.real_ports(spec, Path(base))
-    except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": release_assemble.SETTLE, "detail": str(exc)}
+    except (release_shared.PortError, GitError) as exc:
+        return {"ok": False, "step": release_shared.SETTLE, "detail": str(exc)}
     return release_settle.advance_settle(spec, ready, found)
 
 

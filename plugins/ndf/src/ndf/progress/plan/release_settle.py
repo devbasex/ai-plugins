@@ -1,7 +1,8 @@
 """まとめたリリースの承認の後（#4304 の詳細設計の「まとめたリリースの組み立て」）。
 
-承認の後の手（マージの起動・結果の記録・却下の後の片付け）を、外への呼び出しを `release_assemble.Ports` から受けて 1 周に 1 つ進める
-（`advance_settle`）。進みの語・判断の関数・計画を読み書きする部品は `release_assemble` が持つ。
+承認の後の手（マージの起動・結果の記録・却下の後の片付け）を、外への呼び出しを `release_shared.Ports` から受けて 1 周に 1 つ進める
+（`advance_settle`）。進みの語と判断の関数は `release_assemble`、組み立てと共有する部品（外を呼ぶ口・定数・計画の接続・出し直しの記録・
+片付け）は `release_shared` が持つ。
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from ndf.progress.lane.types import RELEASE_STUCK, RESUMED, RESUMED_RUN
 from ndf.progress.plan import RELEASED
 from ndf.progress.plan import keep_decide
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan.run_acts import SETTLE_PHASES
 from ndf.progress.plan.run_decide import WATCHED_STATES
 
@@ -49,24 +51,24 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     if not seen["open"]:
         return "done"
     answer, landed = seen["answer"], seen["landed"]
-    if seen.get("moved") and answer in (None, ra.APPROVED) and landed != LANDED and (not seen[ra.DISPATCHED] or retryable(seen)):
+    if seen.get("moved") and answer in (None, shared.APPROVED) and landed != LANDED and (not seen[shared.DISPATCHED] or retryable(seen)):
         return "withdraw"
-    if answer not in (ra.APPROVED, ra.REJECTED):
+    if answer not in (shared.APPROVED, shared.REJECTED):
         return "wait"
-    complete = landed == LANDED and seen["recordable"] and (seen["post_done"] or not seen[ra.DISPATCHED])
+    complete = landed == LANDED and seen["recordable"] and (seen["post_done"] or not seen[shared.DISPATCHED])
     if seen["to_record"]:
-        if answer == ra.REJECTED or complete:
+        if answer == shared.REJECTED or complete:
             return "record"
     else:
-        return "close" if answer == ra.APPROVED else "cleanup"
+        return "close" if answer == shared.APPROVED else "cleanup"
     return _after_dispatch(seen)
 
 
 def _after_dispatch(seen: Mapping[str, Any]) -> str:
     """承認され、結果の記録へ進めないときの次の 1 つ（起動・待ち・止まり・打ち直し）。"""
     landed = seen["landed"]
-    if not seen[ra.DISPATCHED]:
-        return "wait" if seen["entered"] else ra.MERGE
+    if not seen[shared.DISPATCHED]:
+        return "wait" if seen["entered"] else shared.MERGE
     if seen.get("unreachable"):
         # 前のバージョンの起動で PR が本番へ入らずに開いていない。再開の前でも後でも、待たずに理由を知らせる（r10-1）
         return "stuck"
@@ -81,7 +83,7 @@ def _after_dispatch(seen: Mapping[str, Any]) -> str:
         return "wait"
     if _returns_to_person(seen) or seen["attempts"] >= seen["limit"]:
         return "stuck"
-    return ra.MERGE if seen["run_state"] in (DONE, UNSENT) else "wait"
+    return shared.MERGE if seen["run_state"] in (DONE, UNSENT) else "wait"
 
 
 def _returns_to_person(seen: Mapping[str, Any]) -> bool:
@@ -143,21 +145,21 @@ def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, An
     断定せず、一覧への反映の上限（`overdue`）を過ぎ、その起動であり得る本番ブランチの実行がすべて終わるまでは待つ（`running`）。そろえば
     起動未成立（`unsent`）として識別子を付けて起動し直す（r9-1）。表示名から別の PR か識別子のある起動のマージと分かる実行は待たない（r10-2）。
     """
-    ident = ra.dispatch_id(dispatched)
+    ident = shared.dispatch_id(dispatched)
     if ident is None:
         if dispatched.get(RESUMED_RUN) != UNKNOWN_RUN:
             return Linked(UNLINKED, None, False, UNKNOWN_RUN)
-        pending = [r for r in runs if r["status"] != ra.RUN_COMPLETED and _maybe_legacy(r.get("display_title"), pr)]
+        pending = [r for r in runs if r["status"] != shared.RUN_COMPLETED and _maybe_legacy(r.get("display_title"), pr)]
         return Linked(UNSENT if overdue and not pending else RUNNING, None, False)
     linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
     url = str(linked[-1]["html_url"]) if linked and linked[-1].get("html_url") else None
     if not linked:
         return Linked(UNSENT if overdue else RUNNING, None, False)
-    if any(r["status"] != ra.RUN_COMPLETED for r in linked):
+    if any(r["status"] != shared.RUN_COMPLETED for r in linked):
         return Linked(RUNNING, url, False)
     last = max(linked, key=lambda r: int(r["id"]))
-    cancelled = int(last["id"]) if last["conclusion"] == ra.RUN_CANCELLED else None
-    return Linked(DONE, url, all(r["conclusion"] == ra.RUN_SUCCESS for r in linked), cancelled)
+    cancelled = int(last["id"]) if last["conclusion"] == shared.RUN_CANCELLED else None
+    return Linked(DONE, url, all(r["conclusion"] == shared.RUN_SUCCESS for r in linked), cancelled)
 
 
 def _maybe_legacy(title: Any, pr: int) -> bool:
@@ -178,9 +180,9 @@ def landing(pull: Optional[Mapping[str, Any]], state: Optional[str], queued: Opt
         return UNKNOWN
     if pull.get("landing_commit"):
         return LANDED
-    if pull["state"] == ra.PR_CLOSED:
+    if pull["state"] == shared.PR_CLOSED:
         return NOT_LANDED
-    if pull["state"] != ra.PR_OPEN or queued is None or queued or state not in (DONE, UNSENT, UNLINKED):
+    if pull["state"] != shared.PR_OPEN or queued is None or queued or state not in (DONE, UNSENT, UNLINKED):
         return UNKNOWN
     return NOT_LANDED
 
@@ -193,7 +195,7 @@ def _settling(
 
     `opened` を渡すと、開いた保存先でトランザクションだけを張る（保存先を開き直さない）。"""
     with contextlib.ExitStack() as stack:
-        conn = stack.enter_context(ra._plan_conn(spec) if opened is None else store.transaction(opened))
+        conn = stack.enter_context(shared.plan_conn(spec) if opened is None else store.transaction(opened))
         lane.lock_plan(conn, spec["plan_id"])
         view, rows = lane.read_view(conn, spec["plan_id"])
         yield (conn, view, rows) if _can_settle(view, ready) else None
@@ -211,8 +213,8 @@ def _without_result(view: lane.PlanView, batch: Sequence[str]) -> list[str]:
 
 def _close_waiting(conn: Any, plan_id: str, view: lane.PlanView) -> None:
     """承認の後の手が進んだら、開いたままの `release_waiting` を閉じる。"""
-    if (waiting := ra._open_of(view, ra.RELEASE_WAITING)) is not None:
-        table.close_request(conn, plan_id, waiting.key, "まとめたリリースが進んだ", actor=ra.ACTOR)
+    if (waiting := ra._open_of(view, shared.RELEASE_WAITING)) is not None:
+        table.close_request(conn, plan_id, waiting.key, "まとめたリリースが進んだ", actor=shared.ACTOR)
 
 
 def _open_settling(spec: Mapping[str, Any], ready: str, body: dict[str, Any], reason: str) -> Optional[str]:
@@ -223,9 +225,9 @@ def _open_settling(spec: Mapping[str, Any], ready: str, body: dict[str, Any], re
         conn, view, _rows = got
         if (told := ra._open_of(view, body["kind"])) is not None:
             return told.key
-        if body["kind"] != ra.RELEASE_WAITING:
+        if body["kind"] != shared.RELEASE_WAITING:
             _close_waiting(conn, spec["plan_id"], view)
-        return table.open_request(conn, spec["plan_id"], body, reason, ra.ACTOR)
+        return table.open_request(conn, spec["plan_id"], body, reason, shared.ACTOR)
 
 
 # 止まりの中身に載せる観測の値（決定 6 の 6）。実行のログの文・ジョブとステップの名前は載せない。`cancelled_run` は人か確かめられない
@@ -248,7 +250,7 @@ def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str, fact
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     body = {
         "kind": RELEASE_STUCK,
-        "step": ra.MERGE,
+        "step": shared.MERGE,
         "reason": reason,
         "ready": ready.key,
         "generation": ready.body.get("generation"),
@@ -256,7 +258,7 @@ def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str, fact
         **{k: facts.get(k) for k in STUCK_FACTS},
     }
     key = _open_settling(spec, ready.key, body, f"承認の後のマージが止まった: {reason}")
-    return ra._told("stuck", key, ra._SETTLE_MOVED)
+    return shared.told("stuck", key, shared.SETTLE_MOVED)
 
 
 def _stuck_reason(seen: Mapping[str, Any]) -> str:
@@ -292,7 +294,7 @@ def _stuck_reason(seen: Mapping[str, Any]) -> str:
 # ので起動しない（同じ PR の別の起動の成功を完了と取り違えず、成功した CD を上限まで打ち直さない。r1-5・r3-4）
 UNBOUND_WORKFLOW = (
     "本番ブランチの CD の workflow（release.cd.workflow）が入力 dispatch を持たず、起動した実行を結び付けられないので、マージを起動しない。"
-    f"{ra.DISPATCH_GUIDE}、この知らせを閉じる"
+    f"{shared.DISPATCH_GUIDE}、この知らせを閉じる"
 )
 
 # 識別子の無い、前の NDF のバージョンの起動の記録で止めるときの理由。閉じると、識別子を付けてマージを起動し直す
@@ -327,13 +329,13 @@ def same_dispatch(now: Optional[Mapping[str, Any]], seen: Optional[Mapping[str, 
     """起動の記録 `now` が、観測のときの記録 `seen` と同じ起動か（どちらも無いか、識別子が同じ。識別子の無い記録は起動の時刻が同じ）。"""
     if now is None or seen is None:
         return now is None and seen is None
-    if ra.dispatch_id(now) is not None or ra.dispatch_id(seen) is not None:
-        return ra.dispatch_id(now) == ra.dispatch_id(seen)
+    if shared.dispatch_id(now) is not None or shared.dispatch_id(seen) is not None:
+        return shared.dispatch_id(now) == shared.dispatch_id(seen)
     return now.get("at") == seen.get("at")
 
 
 def _dispatch_merge(
-    spec: Mapping[str, Any], ready: lane.Request, seen_dispatched: Optional[Mapping[str, Any]], ports: ra.Ports
+    spec: Mapping[str, Any], ready: lane.Request, seen_dispatched: Optional[Mapping[str, Any]], ports: shared.Ports
 ) -> dict[str, Any]:
     """CD の workflow を `step=merge` で起動する。起動の要求を送る前に、起動の記録（`release_dispatched`）を書く。
 
@@ -358,19 +360,19 @@ def _dispatch_merge(
             }
         with _settling(spec, ready.key, st) as got:
             if got is None:
-                return ra._moved_on(SETTLE_MOVED)
+                return shared.moved_on(SETTLE_MOVED)
             conn, view, _rows = got
             if not same_dispatch(view.requests[ready.key].dispatched, seen_dispatched):
-                return ra._moved_on("観測の後にマージの起動の記録が変わった（別の観測が先に起動した）")
-            body = ra.with_dispatch({"step": ra.MERGE, "after": after, "at": ports.now(), "attempt": attempt}, ident)
-            table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", ra.ACTOR, ready.key, payload=body)])
+                return shared.moved_on("観測の後にマージの起動の記録が変わった（別の観測が先に起動した）")
+            body = shared.with_dispatch({"step": shared.MERGE, "after": after, "at": ports.now(), "attempt": attempt}, ident)
+            table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", shared.ACTOR, ready.key, payload=body)])
             _close_waiting(conn, spec["plan_id"], view)
         try:
-            ports.dispatch(ra.with_dispatch({"step": ra.MERGE, "pr": ready.body["pr"]}, ident))
-        except ra.PortError as exc:
+            ports.dispatch(shared.with_dispatch({"step": shared.MERGE, "pr": ready.body["pr"]}, ident))
+        except shared.PortError as exc:
             ra.log.warning("承認の後のマージの起動を断られた。起動未成立として打ち直す", extra={"ready": ready.key, "attempt": attempt})
-            return {"ok": True, "step": ra.MERGE, "attempt": attempt, "detail": f"起動の要求を断られた: {exc}"}
-    return {"ok": True, "step": ra.MERGE, "attempt": attempt}
+            return {"ok": True, "step": shared.MERGE, "attempt": attempt, "detail": f"起動の要求を断られた: {exc}"}
+    return {"ok": True, "step": shared.MERGE, "attempt": attempt}
 
 
 def _request_lock(spec: Mapping[str, Any], ready: lane.Request) -> str:
@@ -378,7 +380,7 @@ def _request_lock(spec: Mapping[str, Any], ready: lane.Request) -> str:
     return f"{spec['plan_id']}/request/{ready.key}"
 
 
-def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.Ports) -> dict[str, Any]:
+def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: shared.Ports) -> dict[str, Any]:
     """`released` の結果に載せる値。まとめの PR にはリリース記録の PR（`release`）が無いので載せず、代わりにまとめの PR の番号
     （`bundle`。レーンの文脈の `release_bundle`）を載せる。後の工程はこれでリリース記録を探さずに進む（#5119 の決定 5）。
 
@@ -387,7 +389,7 @@ def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.P
     batch = list(ready.body["batch"])
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
-        raise ra.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
+        raise shared.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
     store_kind, delivery = table.released_where(ports.strategy())
     if released.get("bundle") is not None:
         delivery = released.get(DELIVERY)
@@ -415,17 +417,17 @@ def moved_heads(
         request = requests.get(key)
         if request is None:
             continue
-        heads = ra.valued(request.body, "heads", {})
-        for number in ra.numbers_of(request):
+        heads = shared.valued(request.body, "heads", {})
+        for number in shared.numbers_of(request):
             saved = heads.get(str(number))
             if number not in pinned or saved is None:
                 continue
             got = pulls.get(number)
             now = None if got is None else got["head"]
-            if got is not None and got["state"] == ra.PR_CLOSED:
+            if got is not None and got["state"] == shared.PR_CLOSED:
                 moved[key] = f"#{number} が閉じられた"
             elif now != saved:
-                moved[key] = ra.head_moved_reason(number, saved, now)
+                moved[key] = shared.head_moved_reason(number, saved, now)
             if key in moved:
                 break
     return moved
@@ -469,7 +471,7 @@ def _pinned_numbers(started: Optional[Mapping[str, Any]]) -> set[int]:
     """開始の記録の `prs`（`<番号>@<SHA>`）が載せた PR の番号。記録が無いか `prs` のキーが無い世代（この時点より前に書かれた世代）は空。"""
     if started is None or "prs" not in started:
         return set()
-    return {ra.pinned_number(pin) for pin in started["prs"]}
+    return {shared.pinned_number(pin) for pin in started["prs"]}
 
 
 def _landing_of(got: Optional[Mapping[str, Any]]) -> Optional[str]:
@@ -481,7 +483,7 @@ def _landing_of(got: Optional[Mapping[str, Any]]) -> Optional[str]:
         return None
     if got.get("merge_commit"):
         return str(got["merge_commit"])
-    return str(got["head"]) if got["state"] == ra.PR_CLOSED and got.get("head") else None
+    return str(got["head"]) if got["state"] == shared.PR_CLOSED and got.get("head") else None
 
 
 class _Judged(NamedTuple):
@@ -494,22 +496,22 @@ class _Judged(NamedTuple):
 
 
 def _pull_verdict(
-    number: int, saved: Optional[str], got: Optional[Mapping[str, Any]], j: _Judged, ports: ra.Ports
+    number: int, saved: Optional[str], got: Optional[Mapping[str, Any]], j: _Judged, ports: shared.Ports
 ) -> tuple[str, Optional[str]]:
     """スプリントの PR 1 本の結果と理由（`verdict_of` の経路を決めて呼ぶ）。"""
     current = None if got is None else got["head"]
     if number in j.pinned:
         if j.landing is None:
-            raise ra.PortError("承認の対象の PR が入ったコミットを読めない")
+            raise shared.PortError("承認の対象の PR が入ったコミットを読めない")
         saved_in = saved is not None and ports.reaches(j.landing, saved)
         current_in = saved_in and (current == saved or (current is not None and ports.reaches(j.landing, current)))
         return verdict_of(BUNDLED, {"saved": saved_in, "current": current_in}, version=j.version, saved=saved, current=current)
-    merge = got["merge_commit"] if got is not None and got["state"] == ra.PR_MERGED and got.get("merge_commit") else None
+    merge = got["merge_commit"] if got is not None and got["state"] == shared.PR_MERGED and got.get("merge_commit") else None
     before = merge is not None and j.approved is not None and ports.reaches(j.approved, merge)
     return verdict_of(MERGED_BEFORE if before else NEITHER, {})
 
 
-def _verdicts(view: lane.PlanView, keys: Sequence[str], j: _Judged, ports: ra.Ports) -> dict[str, tuple[str, Optional[str]]]:
+def _verdicts(view: lane.PlanView, keys: Sequence[str], j: _Judged, ports: shared.Ports) -> dict[str, tuple[str, Optional[str]]]:
     """結果の無いリクエストごとの結果（`released`・`returned`）と理由（I7）。
 
     スプリントの PR を持たないリクエスト（前のバージョンが書いたもの）は `released` のままにする。PR ごとの経路は、開始の記録の `prs` に
@@ -517,19 +519,19 @@ def _verdicts(view: lane.PlanView, keys: Sequence[str], j: _Judged, ports: ra.Po
     承認した HEAD（`recorded_head`）から辿れれば組み立ての前に入っていた `merged_before`、辿れなければ `neither`。基準は組み立ての時点で、
     承認待ちの間に別途マージされた PR を、承認したリリースの結果にしない。`j` は観測で読んだ材料（承認の対象の PR を読み直さない）。
     """
-    numbers = ra._numbers_of_all(view.requests, keys)
+    numbers = shared.numbers_of_all(view.requests, keys)
     if not numbers:
         return {key: (RELEASED, None) for key in keys}
     pulls = ports.pull_heads(numbers)
     out: dict[str, tuple[str, Optional[str]]] = {}
     for key in keys:
-        heads = ra.valued(view.requests[key].body, "heads", {})
-        verdicts = (_pull_verdict(n, heads.get(str(n)), pulls.get(n), j, ports) for n in ra.numbers_of(view.requests[key]))
+        heads = shared.valued(view.requests[key].body, "heads", {})
+        verdicts = (_pull_verdict(n, heads.get(str(n)), pulls.get(n), j, ports) for n in shared.numbers_of(view.requests[key]))
         out[key] = next((v for v in verdicts if v[0] != RELEASED), (RELEASED, None))
     return out
 
 
-def _recorded_results(ready: lane.Request, view: lane.PlanView, seen: Mapping[str, Any], ports: ra.Ports) -> dict[str, dict[str, Any]]:
+def _recorded_results(ready: lane.Request, view: lane.PlanView, seen: Mapping[str, Any], ports: shared.Ports) -> dict[str, dict[str, Any]]:
     """結果の無いリクエストごとに、`release_recorded` に載せる値。リクエストごとに結果が違いうる（`returned` は次の世代へ回す）。
 
     却下なら全リクエストを `rejected` にする（`verdict_of` は呼ばない）。`seen["released"]` はそろった記録の材料（却下なら None）、
@@ -555,25 +557,25 @@ def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Map
     リクエストごとに違う中身を書く（`done` はリクエストのキー → 中身）。"""
     with _settling(spec, ready.key) as got:
         if got is None:
-            return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
+            return shared.moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
         reason = ready.answer["reason"] if ready.answer is not None else None
         for key in _without_result(view, list(ready.body["batch"])):
             if key not in done:
                 continue
             body = dict(done[key])
-            table._append(conn, spec["plan_id"], [model.EventDraft("release_recorded", ra.ACTOR, key, payload=body)])
+            table._append(conn, spec["plan_id"], [model.EventDraft("release_recorded", shared.ACTOR, key, payload=body)])
             request = view.requests[key]
             found = table.answered_row(conn, spec["plan_id"], rows, request) if request.closed is None else None
             if found is not None:
                 said = body.get("reason") or reason
-                lane.record_answer(conn, found[1], {"answer": body["result"], "request": key, "reason": said}, ra.ACTOR)
+                lane.record_answer(conn, found[1], {"answer": body["result"], "request": key, "reason": said}, shared.ACTOR)
         _close_waiting(conn, spec["plan_id"], view)
     results = {body["result"] for body in done.values()}
     return {"ok": True, "step": "record", "result": results.pop() if len(results) == 1 else "mixed"}
 
 
-def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: ra.Ports) -> dict[str, Any]:
+def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: shared.Ports) -> dict[str, Any]:
     """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じてブランチを消し（承認されなかったときと同じ
     片付け `cleanup_bump`。消せなければ `release_leftover`）、動いた PR のリクエストへ `returned` を書き、`release_ready` を閉じる。
     動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
@@ -589,8 +591,8 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
         except model.Refused:
             return {"ok": True, "step": "wait", "detail": "まとめたリリースの質問へ回答を書いているので、取り下げを次の観測まで待つ"}
         if not _unchanged(spec, ready, st):
-            return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
-        done, reason = ra.cleanup_bump(ready.body, ports)
+            return shared.moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
+        done, reason = shared.cleanup_bump(ready.body, ports)
         return _write_withdrawal(spec, ready, moved, reason, None if done else _leftover_of(ready, reason, ports), st)
 
 
@@ -617,18 +619,18 @@ def _write_withdrawal(
     `_settling` が排他の中で `ready` が開いていることを確かめた後なので、計画を読み直さずにクローズの事象を書く。"""
     with _settling(spec, ready.key, opened) as got:
         if got is None:
-            return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
+            return shared.moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
-        ra._return_requests(conn, spec["plan_id"], view, rows, moved)
+        shared.return_requests(conn, spec["plan_id"], view, rows, moved)
         _close_waiting(conn, spec["plan_id"], view)
         out: dict[str, Any] = {"ok": True, "step": "withdraw"}
         if leftover is not None:
             reason = f"取り下げたリリースのブランチを削除できない: {leftover['reason']}"
-            out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
+            out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, shared.ACTOR)
         body = ready.body
         target = f"版上げの PR #{body.get('pr')}・ブランチ {body.get('branch')}（記録の HEAD {body.get('recorded_head')}）"
         closed = f"スプリントの PR の HEAD が動いたので質問を取り下げた。片付けの対象: {target}。結果: {cleaned}"
-        table._append(conn, spec["plan_id"], table._close_request(ready.key, closed, ra.ACTOR))
+        table._append(conn, spec["plan_id"], table._close_request(ready.key, closed, shared.ACTOR))
     return out
 
 
@@ -641,22 +643,22 @@ def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, lef
     """`release_ready` を閉じる。`leftover`（削除できないブランチ）があれば、同じトランザクションで `release_leftover` を開く。"""
     with _settling(spec, ready.key) as got:
         if got is None:
-            return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
+            return shared.moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, _rows = got
         _close_waiting(conn, spec["plan_id"], view)
         out: dict[str, Any] = {"ok": True, "step": step}
         if leftover is not None:
             reason = f"承認されなかったリリースのブランチを削除できない: {leftover['reason']}"
-            out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        table.close_request(conn, spec["plan_id"], ready.key, "まとめたリリースの結果を記録した", actor=ra.ACTOR)
+            out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, shared.ACTOR)
+        table.close_request(conn, spec["plan_id"], ready.key, "まとめたリリースの結果を記録した", actor=shared.ACTOR)
     return out
 
 
-def _leftover_of(ready: lane.Request, reason: str, ports: ra.Ports) -> dict[str, Any]:
+def _leftover_of(ready: lane.Request, reason: str, ports: shared.Ports) -> dict[str, Any]:
     """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付けと、質問の取り下げが共有する）。"""
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     return {
-        "kind": ra.RELEASE_LEFTOVER,
+        "kind": shared.RELEASE_LEFTOVER,
         "ready": ready.key,
         "current_head": ports.branch_head(str(ready.body.get("branch"))),
         "reason": reason,
@@ -664,22 +666,22 @@ def _leftover_of(ready: lane.Request, reason: str, ports: ra.Ports) -> dict[str,
     }
 
 
-def _cleanup_rejected(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Ports) -> dict[str, Any]:
-    done, reason = ra.cleanup_bump(ready.body, ports)
+def _cleanup_rejected(spec: Mapping[str, Any], ready: lane.Request, ports: shared.Ports) -> dict[str, Any]:
+    done, reason = shared.cleanup_bump(ready.body, ports)
     if done:
-        return _finish_release(spec, ready, ra.CLEANUP)
-    return _finish_release(spec, ready, ra.CLEANUP, _leftover_of(ready, reason, ports))
+        return _finish_release(spec, ready, shared.CLEANUP)
+    return _finish_release(spec, ready, shared.CLEANUP, _leftover_of(ready, reason, ports))
 
 
-def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Ports) -> dict[str, Any]:
+def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: shared.Ports) -> dict[str, Any]:
     """出し終えた版上げを片付けて `release_ready` を閉じる。
 
     `strict` の squash で閉じた PR のブランチは GitHub が消さないので、ここで消す。条件に当たらず残る場合も止めない。
     開いたままの PR は閉じない。
     """
     got = ports.pull(int(ready.body["pr"]))
-    if got is not None and got["state"] != ra.PR_OPEN:
-        done, reason = ra.cleanup_bump(ready.body, ports)
+    if got is not None and got["state"] != shared.PR_OPEN:
+        done, reason = shared.cleanup_bump(ready.body, ports)
         if not done:
             ra.log.warning("出し終えた版上げのブランチを残す", extra={"ready": ready.key, "reason": reason})
     return _finish_release(spec, ready, "close")
@@ -690,7 +692,7 @@ def _is_bundle(ready: lane.Request) -> bool:
     return branch_strategy.is_bundle_branch(str(ready.body.get("branch")))
 
 
-def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, ports: ra.Ports) -> dict[str, Any]:
+def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, ports: shared.Ports) -> dict[str, Any]:
     """承認の質問の間と承認の後の観測（`next_settle` の `seen`）と、そろった結果の記録の材料 `released`・読んだ承認の対象の PR `pull`
     （記録の判定が読み直さずに使う）・止まりの中身（`prs`・`run_url`）。外を読むのは要る分だけで、承認で結果の記録が残る間だけ読む。
 
@@ -708,17 +710,17 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     """
     answer = _recorded_answer(ready)
     dispatched = ready.dispatched
-    obs = _observe_merge(ready, ports) if answer == ra.APPROVED and to_record else _UNOBSERVED
+    obs = _observe_merge(ready, ports) if answer == shared.APPROVED and to_record else _UNOBSERVED
     linked, got, landed = obs.linked, obs.pull, obs.landed
     released = _released_of(ready, ports) if landed == LANDED else None
     moved: dict[str, str] = {}
     pinned = _pinned_numbers(_started_of(view, ready))
     # 前のバージョンの起動が再開を待つ間は、HEAD を比べた結果を使わない（止まりを選ぶ）ので読まない（r9-5）
     checkable = landed != LANDED and (dispatched is None or landed == NOT_LANDED) and linked.state != UNLINKED
-    if pinned and to_record and checkable and answer in (None, ra.APPROVED):
+    if pinned and to_record and checkable and answer in (None, shared.APPROVED):
         moved = moved_heads(view.requests, list(ready.body["batch"]), pinned, ports.pull_heads(sorted(pinned)))
     batch = [k for k in ready.body["batch"] if k in view.requests]
-    opened = got is not None and got["state"] == ra.PR_OPEN
+    opened = got is not None and got["state"] == shared.PR_OPEN
     stale = opened and got["head"] != ready.body.get("recorded_head")
     candidate = opened and landed == NOT_LANDED and linked.state in (DONE, UNSENT) and not obs.dequeued and obs.cancelled is None
     lapse = None
@@ -727,7 +729,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     return {
         "open": True,
         "answer": answer,
-        ra.DISPATCHED: dispatched is not None,
+        shared.DISPATCHED: dispatched is not None,
         "landed": landed,
         "recordable": released is not None,
         "run_state": linked.state,
@@ -739,13 +741,13 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
         "stale": stale or lapse is not None,
         "lapse": lapse,
         "dequeued": obs.dequeued,
-        "closed": got is not None and got["state"] == ra.PR_CLOSED and landed != LANDED,
-        "entered": got is not None and got["state"] != ra.PR_OPEN,
+        "closed": got is not None and got["state"] == shared.PR_CLOSED and landed != LANDED,
+        "entered": got is not None and got["state"] != shared.PR_OPEN,
         "attempts": attempts_of(dispatched),
         "limit": attempt_limit(),
         "released": released,
         "pull": got,
-        "prs": ra._numbers_of_all(view.requests, batch),
+        "prs": shared.numbers_of_all(view.requests, batch),
         "run_url": linked.run_url,
     }
 
@@ -768,7 +770,7 @@ class _Observed(NamedTuple):
 _UNOBSERVED = _Observed(Linked(None, None, False), None, False, None, UNKNOWN)
 
 
-def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
+def _observe_merge(ready: lane.Request, ports: shared.Ports) -> _Observed:
     """承認され結果の記録が残る間の、マージの起動・実行・PR・キューの観測（`_settle_seen` の説明の順で読む）。"""
     dispatched = ready.dispatched
     number = int(ready.body["pr"])
@@ -780,7 +782,7 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
         # 識別子の無い記録は、明示の再開の後だけ実行の一覧を読む（実行を結び付けず、終わっていない実行が残るかだけを見る）。
         # 再開の後も、一覧への反映の上限を過ぎるまでは一覧の中身によらず待つので読まない（r10-3）
         late = ports.overdue(str(dispatched["at"]))
-        reads = ra.dispatch_id(dispatched) is not None or (dispatched.get(RESUMED_RUN) == UNKNOWN_RUN and late)
+        reads = shared.dispatch_id(dispatched) is not None or (dispatched.get(RESUMED_RUN) == UNKNOWN_RUN and late)
         runs = ports.cd_runs(int(dispatched["after"])) if reads else []
         linked = dispatch_state(dispatched, runs, number, late)
         # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
@@ -792,32 +794,32 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
             cancelled = run
     raw = ports.queued_pull(number)
     got = _with_landing(raw, number, ports)
-    if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state != RUNNING:
+    if got is not None and got["state"] == shared.PR_OPEN and dispatched is not None and linked.state != RUNNING:
         queued = bool(got["queued"])
         if not queued and not resumed and linked.state != UNLINKED:
             dequeued = ports.dequeued_after(number, str(dispatched["at"]))
     landed = landing(got, linked.state, queued, dequeued)
-    legacy = dispatched is not None and ra.dispatch_id(dispatched) is None
-    if legacy and got is not None and got["state"] != ra.PR_OPEN and landed != LANDED:
+    legacy = dispatched is not None and shared.dispatch_id(dispatched) is None
+    if legacy and got is not None and got["state"] != shared.PR_OPEN and landed != LANDED:
         return _Observed(linked, got, bool(dequeued), None, landed, unreachable=True)
     return _Observed(linked, got, bool(dequeued), cancelled, landed)
 
 
-def _with_landing(got: Optional[Mapping[str, Any]], number: int, ports: ra.Ports) -> Optional[Mapping[str, Any]]:
+def _with_landing(got: Optional[Mapping[str, Any]], number: int, ports: shared.Ports) -> Optional[Mapping[str, Any]]:
     """承認の対象の PR に、反映のコミット（`landing_commit`）を足す。マージ済みなら本番ブランチから辿れるマージのコミット、閉じた PR は
     `strict` の squash で本番へ入れたと確かめたときだけ HEAD（squash のコミットの木は PR の HEAD の木と同じ）。人が閉じた PR・開いた PR・
     本番ブランチから辿れないマージは None（本番ブランチの外へのマージは `unknown` として待つ）。"""
     if got is None:
         return None
-    if got["state"] == ra.PR_MERGED:
+    if got["state"] == shared.PR_MERGED:
         # マージのコミット（返さない応答では、その祖先の HEAD）が本番ブランチから辿れるときだけ本番へ入った（別のブランチへのマージを除く）
         commit = got.get("merge_commit") or got["head"]
         return {**got, "landing_commit": commit if ports.on_production(str(commit)) else None}
-    squashed = got["state"] == ra.PR_CLOSED and ports.squash_landed(number)
+    squashed = got["state"] == shared.PR_CLOSED and ports.squash_landed(number)
     return {**got, "landing_commit": got["head"] if squashed else None}
 
 
-def _released_of(ready: lane.Request, ports: ra.Ports) -> Optional[Mapping[str, Any]]:
+def _released_of(ready: lane.Request, ports: shared.Ports) -> Optional[Mapping[str, Any]]:
     """開いていない承認の対象の PR の、結果の記録の材料。本番へ入っていないか、記録がそろっていなければ None。
 
     `strict` の squash で本番へ入れた PR は、マージ済みにならず閉じる。本番へ入ったかは、どちらの PR も `records --landed` の読みが確かめる。"""
@@ -829,50 +831,50 @@ def _released_of(ready: lane.Request, ports: ra.Ports) -> Optional[Mapping[str, 
 
 
 def _waiting_body(ready: lane.Request, step: str, detail: str) -> dict[str, Any]:
-    return {"kind": ra.RELEASE_WAITING, "batch": list(ready.body["batch"]), "step": step, "reason": detail, "ready": ready.key}
+    return {"kind": shared.RELEASE_WAITING, "batch": list(ready.body["batch"]), "step": step, "reason": detail, "ready": ready.key}
 
 
 def give_up_settle(spec: Mapping[str, Any], ready: str, failure: Mapping[str, Any]) -> dict[str, Any]:
     """失敗が続いた承認の後の手を `release_waiting` で知らせる。進みは変えず、打ち直しは続ける（マージと記録は打ち直せる）。"""
-    request = ra._plan_view(spec).requests.get(ready)
+    request = shared.plan_view(spec).requests.get(ready)
     if request is None:
-        return ra._moved_on("まとめたリリースの承認の質問が無い")
+        return shared.moved_on("まとめたリリースの承認の質問が無い")
     step, detail = failure.get("step"), failure.get("detail")
     reason = f"承認の後のまとめたリリースが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
     key = _open_settling(spec, ready, _waiting_body(request, str(step), str(detail)), reason)
-    return ra._told("waiting", key, ra._SETTLE_MOVED)
+    return shared.told("waiting", key, shared.SETTLE_MOVED)
 
 
-def advance_settle(spec: Mapping[str, Any], ready: str, ports: ra.Ports) -> dict[str, Any]:
+def advance_settle(spec: Mapping[str, Any], ready: str, ports: shared.Ports) -> dict[str, Any]:
     """回答を記録したまとめたリリース（`release_ready` のキー `ready`）を、`next_settle` の 1 つだけ進める（質問の取り下げ・マージの
     起動と打ち直し・待ち・止まり・結果の記録・クローズ・却下の後の片付け）。
 
     計画が動いていない・進みが回答の後でない・`ready` が違うときは何もせずに `stale` を返す。外への呼び出しの失敗
-    （`ra.PortError`）は、何も書かずに `{"ok": False, "step": …, "detail": …}` を返す（次の観測で打ち直す）。
+    （`shared.PortError`）は、何も書かずに `{"ok": False, "step": …, "detail": …}` を返す（次の観測で打ち直す）。
     """
-    view = ra._plan_view(spec)
+    view = shared.plan_view(spec)
     if not _can_settle(view, ready):
-        return ra._moved_on("承認の後の手を進める進みでない")
+        return shared.moved_on("承認の後の手を進める進みでない")
     request = view.requests[ready]
     unrecorded = _without_result(view, request.body["batch"])
-    step = ra.SETTLE
+    step = shared.SETTLE
     try:
         seen = _settle_seen(request, view, bool(unrecorded), ports)
         step = next_settle(seen)
         if step == "withdraw":
             return _withdraw_question(spec, request, seen["moved"], ports)
-        if step == ra.MERGE:
-            if not ra.takes_dispatch(ports.workflow_inputs()):
+        if step == shared.MERGE:
+            if not shared.takes_dispatch(ports.workflow_inputs()):
                 return _merge_stuck(spec, request, UNBOUND_WORKFLOW, seen)
             return _dispatch_merge(spec, request, request.dispatched, ports)
         if step == "record":
             return _record(spec, request, _recorded_results(request, view, seen, ports))
         if step == "close":
             return _close_released(spec, request, ports)
-        if step == ra.CLEANUP:
+        if step == shared.CLEANUP:
             return _cleanup_rejected(spec, request, ports)
         if step == "stuck":
             return _merge_stuck(spec, request, _stuck_reason(seen), seen)
         return {"ok": True, "step": step}
-    except ra.PortError as exc:
+    except shared.PortError as exc:
         return {"ok": False, "step": step, "detail": str(exc)}
