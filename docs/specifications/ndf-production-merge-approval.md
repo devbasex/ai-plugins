@@ -109,7 +109,7 @@ graph TD
 | --- | --- | --- |
 | hook | 作業ツリーの設定の判定の値が `unknown`。設定の履歴は読まない | 止めずに通す |
 | hook | マージ先を明示せず、cd の先を決められない・作業ディレクトリがリポジトリでない | 止めずに通す |
-| hook（例外） | マージ先（PR の URL・`-R`・`--repo`・`GH_REPO`）を明示し、作業中のリポジトリと同じだと確かめられない（ホストを決められない場合を含む） | 止める。ホストごとの打ち直しの案内は、手順書の [「hook に止められたときの打ち直し」](../../plugins/ndf/skills/development-workflow/references/production-merge.md#hook-に止められたときの打ち直し) にだけ書く |
+| hook（例外） | マージ先（PR の URL・`-R`・`--repo`・`GH_REPO`）を明示し、作業中のリポジトリと同じだと確かめられない（ホストを決められない場合を含む） | 止める。ホストごとの打ち直しの案内は、手順書の [「hook に止められたときの実行し直し」](../../plugins/ndf/skills/development-workflow/references/production-merge.md#hook-に止められたときの実行し直し) にだけ書く |
 | `ndf ci merge` の初めの判定 | 今の設定が `unknown`。今の設定で head が合わず、履歴を読めない | 承認を求めない |
 | `ndf ci merge` の送信の直前の判定し直し | 設定か履歴を読めない | 読めるときと同じ順で判定し直す。送るか止まるかは、下の「[直前の照合](#直前の照合)」の判定し直しの表だけで決める |
 
