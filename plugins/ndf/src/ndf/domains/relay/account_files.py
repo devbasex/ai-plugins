@@ -214,11 +214,6 @@ def fits(target: Target, body: dict[str, Any]) -> bool:
     return keychain.line_fits(target.config_dir, target.environ, _dumps(body), create=True, mark="0" * MARK_HEX)
 
 
-def text_digest(text: str) -> str:
-    """項目から読んだ値そのものの SHA-256（登録し直しで消す前の項目を、打ち直しで見分ける）。"""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def body_digest(body: dict[str, Any]) -> str:
     """項目の中身の SHA-256（値は持たない）。claude が作る途中の項目は識別子を付けられないので、確定が読んだ項目かを中身で見分ける。"""
     return hashlib.sha256(_dumps(body).encode("utf-8")).hexdigest()

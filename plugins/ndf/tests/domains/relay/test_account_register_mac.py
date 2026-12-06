@@ -246,8 +246,9 @@ def _registered_for_relogin(mac, name="work1"):
     d.mkdir(parents=True)
     reg.write(d / reg.ACCOUNT_FILE, {"name": name, "email": "a@example.com", "needs_relogin": True, "generation": "a" * 32})
     (d / "settings.json").write_text("{}")
-    final = str(reg.child_config_dir(mac.store, name))
-    mac.items[mac._key(final, mac.env)] = json.dumps({"claudeAiOauth": {"accessToken": "old", "refreshToken": "old"}})
+    final = mac._key(str(reg.child_config_dir(mac.store, name)), mac.env)
+    mac.items[final] = json.dumps({"claudeAiOauth": {"accessToken": "old", "refreshToken": "old"}})
+    mac.marks[final] = "a" * 32  # 前の登録の確定が、その世代を識別子として付けた
     return d
 
 
@@ -528,7 +529,8 @@ def test_5138_mac_a_stop_after_the_pending_item_was_deleted_does_not_touch_a_lat
 
 
 def test_5138_mac_dropping_a_commit_deletes_only_the_item_with_its_mark(mac, monkeypatch):
-    """確定を捨てるとき、本登録の項目は中身が同じでも、この確定の識別子が無ければ消さない。"""
+    """確定を捨てるとき、本登録の項目は中身が同じでも、この確定の識別子が無ければ消さない。識別子の付いた項目が無いと
+    確かめた後なので、削除も打たない。"""
     _mac_start(mac)
     real = _crash_before(monkeypatch, "item_written")
     with pytest.raises(_Crash):
@@ -539,11 +541,7 @@ def test_5138_mac_dropping_a_commit_deletes_only_the_item_with_its_mark(mac, mon
     mac.items.pop(mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env))
     with pytest.raises(account_login.LoginError, match="1 回目からやり直す"):
         account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
-    assert json.loads(mac.items[final]) == BODY and mac.calls[-3:] == [
-        "read",
-        "exists",
-        "delete",
-    ]  # 無かった途中の項目・識別子の確かめ・識別子で絞った削除
+    assert json.loads(mac.items[final]) == BODY and mac.calls[-2:] == ["read", "exists"]  # 無かった途中の項目・識別子の確かめ
 
 
 def test_5138_mac_a_rerun_under_another_user_keeps_the_commit(mac, monkeypatch):
@@ -583,13 +581,32 @@ def test_5138_mac_a_broken_registration_resumes_only_when_the_commit_removed_it(
 
 
 def test_5138_mac_relogin_replaces_the_item_and_marks_it_with_the_new_generation(mac):
-    """登録し直しは前の項目を主キーで消してから、新しい世代の識別子を付けて作る（-U は識別子の違う項目を更新できない）。"""
+    """登録し直しは前の世代の識別子が付いた項目だけを消してから、新しい世代の識別子を付けて作る（-U は識別子の違う項目を
+    更新できない）。前の項目の値は読まず、security の起動は 4 回（途中の項目を読む・前の項目を消す・作る・途中の項目を消す）。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
+    mac.calls.clear()
     assert _mac_login(mac).email == "a@example.com"
+    assert mac.calls == ["read", "delete", "write", "delete"]
     final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
     assert json.loads(mac.items[final]) == BODY and mac.marks[final] == reg.generation(mac.store, "work1")
     assert not reg.load(mac.store, "work1").needs_relogin
+
+
+@pytest.mark.parametrize("mark", [None, "b" * 32], ids=["unmarked", "other"])
+def test_5138_mac_relogin_keeps_an_item_without_the_old_generation_mark(mac, mark):
+    """Value 6: 本登録の項目に前の世代の識別子が付いていなければ、前の登録が作ったと確かめられないので、消さずに止まる。"""
+    _registered_for_relogin(mac)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.items[final] = "someone-elses"
+    mac.marks.pop(final)
+    if mark is not None:
+        mac.marks[final] = mark
+    _mac_start(mac)
+    with pytest.raises(account_login.LoginError, match="別の名前"):
+        _mac_login(mac)
+    assert mac.items[final] == "someone-elses" and mac.marks.get(final) == mark
+    assert mac.calls.count("read") == 1  # 読むのは途中の項目だけ
 
 
 def test_5138_mac_register_measures_the_line_with_the_mark(mac):
@@ -714,13 +731,13 @@ def test_5138_mac_a_stop_before_the_pending_delete_still_deletes_it_on_rerun(mac
 
 
 def _crash_on_final_delete(monkeypatch):
-    """本登録の項目を消す直前に止まる（記録は書いた後）。戻す関数を返す。"""
+    """前の世代の識別子が付いた本登録の項目を消す直前に止まる。戻す関数を返す。"""
     from ndf.domains.relay import account_files
 
     real = account_files.item_delete
 
     def crash(target, mark=None):
-        if not target.pending and mark is None:
+        if not target.pending and mark == "a" * 32:
             raise _Crash("before deleting the old item")
         return real(target, mark=mark)
 
@@ -729,7 +746,7 @@ def _crash_on_final_delete(monkeypatch):
 
 
 def test_5138_mac_a_relogin_rerun_before_the_old_item_was_deleted_continues(mac, monkeypatch):
-    """Value 3: 前の項目を消す記録を書いて、消す前に止まった登録し直しは、同じ前の項目と確かめて消し、確定を続ける。"""
+    """Value 3: 前の項目を消す前に止まった登録し直しは、打ち直しで前の世代の識別子が付いた項目を消し、確定を続ける。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     restore = _crash_on_final_delete(monkeypatch)
@@ -743,7 +760,7 @@ def test_5138_mac_a_relogin_rerun_before_the_old_item_was_deleted_continues(mac,
 
 
 def test_5138_mac_a_relogin_delete_that_timed_out_after_deleting_does_not_delete_a_later_item(mac):
-    """削除の結果が打ち切りで分からなくても、打ち直しは前の項目と確かめられない項目を消さずに止まる。"""
+    """削除の結果が打ち切りで分からなくても、打ち直しは前の世代の識別子が付いていない項目を消さずに止まる。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     mac.after["delete"] = "timeout"  # 前の項目は消えたが、結果は打ち切りで返る
@@ -766,8 +783,10 @@ def test_5138_mac_a_rerun_without_the_pending_item_keeps_the_final_item_already_
         _mac_login(mac)
     monkeypatch.setattr(account_register, "_write_commit", real)
     mac.items.pop(mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env))
+    mac.calls.clear()
     assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
     assert json.loads(_mac_item(mac)) == BODY and reg.load(mac.store, "work1").email == "a@example.com"
+    assert mac.calls == ["read", "exists"]  # 無いと分かった途中の項目を、確定の中で読み直さない
 
 
 def test_5138_mac_a_rerun_before_writing_does_not_look_up_the_mark_first(mac):

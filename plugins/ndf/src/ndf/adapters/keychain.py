@@ -96,11 +96,16 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     return Result("ok", value=done.stdout, code=0, seconds=elapsed)
 
 
+def valid_mark(mark: str) -> bool:
+    """項目の識別子に使える値か（16 進の小文字。`security -i` の 1 行へ引用せずに置ける）。"""
+    return _MARK_OK.fullmatch(mark) is not None
+
+
 def _mark_args(mark: Optional[str]) -> list[str]:
     """項目の識別子（generic attribute。`-G`）の引数。識別子は 16 進の小文字だけを受ける（`security -i` の 1 行へ引用せずに置ける）。"""
     if mark is None:
         return []
-    if not _MARK_OK.fullmatch(mark):
+    if not valid_mark(mark):
         raise ValueError("項目の識別子は 16 進の小文字")
     return ["-G", mark]
 

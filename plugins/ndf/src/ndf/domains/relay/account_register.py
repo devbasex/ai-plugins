@@ -294,8 +294,9 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     項目を消すのは、この確定の項目と確かめられたときだけである。本登録の項目は、新しい世代を識別子（`security` の
     generic attribute）として付けて書き、識別子で確かめる。途中の項目は claude が作るので識別子を付けられず、確定を始めたときに
     読んだ中身の SHA-256（`pending_digest`）と突き合わせる。この処理の中で読んで突き合わせた途中の項目は、残っている間はほかの登録が
-    同じ名前の項目を作れない（I19）ので、読み直さずに消す。打ち直しでは、止まっている間に置き換わったかもしれないので
-    読み直して突き合わせる。突き合わせられない項目には触れない。"""
+    同じ名前の項目を作れない（I19）ので、読み直さずに消す。item_written・placing からの打ち直しでは、止まっている間に置き換わった
+    かもしれないので読み直して突き合わせる。突き合わせられない項目には触れない（started からの打ち直しで、途中の項目が無いか
+    突き合わせられなかったと呼び手が確かめた場合は `body` が None で、読み直さない）。"""
     environ, body, settle, rec = mac.environ, mac.body, mac.settle, mac.rec
     reg.refuse_in_use(store, name)
     final, path = reg.account_dir(store, name), commit_path(store, name)
@@ -332,10 +333,11 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
         rec = _advance_to(path, {**rec, "config_staged": (staging / reg.CONFIG_FILE).exists()}, "placing")
     # 途中の config が残るうちに途中の項目を消す（I1 の確かめが config を見る）。placing で止まった打ち直しも、消す前に止まった
     # かもしれないので突き合わせて消す（この確定の項目を残したまま成功を返さない）
-    if entered == "started" and body is not None:
-        _require_ok(account_files.item_delete(ptarget), name)  # この処理の中で読んで突き合わせた項目
-    else:
+    if entered != "started":
         delete_own_pending(store, name, environ, rec)
+    elif body is not None:
+        _require_ok(account_files.item_delete(ptarget), name)  # この処理の中で読んで突き合わせた項目
+    # started で body が無いのは、打ち直しが途中の項目を読んで、無いか突き合わせられないと確かめた場合（読み直さず触れない）
     ident = commit_identity(rec)
     reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
     _place(store, name, staging, final, now, config_moved=bool(rec.get("config_staged")))
@@ -344,47 +346,37 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
 
 
 def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[str, Any], rec: dict[str, Any]) -> dict[str, Any]:
-    """本登録の項目へ `body` を、この確定の識別子を付けて「無いときだけ作る」で書き、記録（書き直したもの）を返す。
+    """本登録の項目へ `body` を、この確定の識別子を付けて「無いときだけ作る」で書き、記録を返す。
 
-    登録し直しは今の登録へ needs_relogin を立て、その登録が作った前の項目を消してから作る（`security` の `-U` は `-G` の値も
-    更新先を探す条件にするので、識別子の違う前の項目を更新できない）。消す前に前の項目の中身の SHA-256（`old_item_digest`。
-    無ければ None）を記録へ書く。今の登録が壊れていれば、needs_relogin を書けないので `account.json` を途中のディレクトリへ
-    移す（移した先のファイルが、確定自身が取り除いた証拠になる）。
-    作ろうとした項目が既にあれば `_take_over` で誰の項目かを確かめ、この確定のものなら続け、前の項目のままなら消して作り直し、
-    確かめられなければ触れずに確定を捨てて止まる（I19）。"""
+    登録し直しは今の登録へ needs_relogin を立て、前の登録が作った項目（前の世代を識別子に持つ項目）だけを消してから作る
+    （`security` の `-U` は `-G` の値も更新先を探す条件にするので、識別子の違う前の項目を更新できない）。識別子で絞って消すので
+    値は読まない。消し終えたら記録へ `old_item_deleted` を書き、打ち直しは同じ削除を打たない（書く前に止まっても、消し直しは
+    見つからずに何もしない）。今の登録が壊れていれば、needs_relogin を書けないので
+    `account.json` を途中のディレクトリへ移す（移した先のファイルが、確定自身が取り除いた証拠になる）。壊れた登録は世代が
+    分からないので、前の項目を消さない。
+    作ろうとした項目が既にあれば、この確定の識別子が付いていれば書き込み済みとして続ける。付いていなければ誰の項目か
+    確かめられないので、触れずに確定を捨てて止まる（I19）。"""
     ftarget, mark = account_files.Target(store, name, environ), rec["generation"]
-    if rec["old_generation"] is not None:
-        if rec["old_generation"] == "":
+    old = rec["old_generation"]
+    if old is not None:
+        if old == "":
             _set_aside_broken(store, name)
         _mark_current_relogin(store, name, reg.account_dir(store, name))
-        if "old_item_digest" not in rec:
-            rec = {**rec, "old_item_digest": _item_digest(ftarget, name)}
-            _write_commit(commit_path(store, name), rec)  # 消す前に書く（消した後に止まっても、打ち直しが前の項目を見分ける）
-            _require_ok(account_files.item_delete(ftarget), name)
+        if keychain.valid_mark(old) and not rec.get("old_item_deleted"):
+            _require_ok(account_files.item_delete(ftarget, mark=old), name)
+            rec = {**rec, "old_item_deleted": True}  # 打ち直しが同じ削除を打たない（書く前に止まっても、消し直しは何もしない）
+            _write_commit(commit_path(store, name), rec)
     got = account_files.item_write(ftarget, body, create=True, mark=mark)
     if _create_collided(got):
         if _has_own_mark(ftarget, rec):
             return rec  # この確定が書いた後に止まった打ち直し
-        if _take_over(ftarget, rec):
-            got = account_files.item_write(ftarget, body, create=True, mark=mark)
-        if _create_collided(got):
-            abandon(ftarget, rec, item_exists_failure(name), final=False, pending=True)
+        abandon(ftarget, rec, item_exists_failure(name), final=False, pending=True)
     _require_ok(got, name)
     return rec
 
 
 def _create_collided(got: Union[keychain.Result, str]) -> bool:
     return not isinstance(got, str) and got.kind == "duplicate"
-
-
-def _item_digest(target: account_files.Target, name: str) -> Optional[str]:
-    """項目の値の SHA-256。項目が無ければ None、読めなければ決定 8 の文で `LoginError`。"""
-    got = account_files.item_read(target)
-    if account_files.item_missing(got):
-        return None
-    if isinstance(got, str) or got.kind != "ok":
-        raise keychain_failure(got, name)
-    return account_files.text_digest(got.value)
 
 
 def _has_own_mark(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
@@ -399,17 +391,6 @@ def _has_own_mark(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
 def final_written(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
     """打ち直しで、この確定の書いた本登録の項目が既にあるか（書き込みは済んでいる）。"""
     return _has_own_mark(target, rec)
-
-
-def _take_over(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
-    """作ろうとした本登録の項目が既にあり、この確定の項目でないとき、登録し直しの前の項目のまま（消す前か、消せたか
-    分からないまま止まった）なら消して真（作り直す）。誰の項目か確かめられなければ偽で、触れない。"""
-    if rec.get("old_item_digest") is None:
-        return False
-    if _item_digest(target, target.name) != rec["old_item_digest"]:
-        return False
-    _require_ok(account_files.item_delete(target), target.name)
-    return True
 
 
 def _set_aside_broken(store: Path, name: str) -> None:

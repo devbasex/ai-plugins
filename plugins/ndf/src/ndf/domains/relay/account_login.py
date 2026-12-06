@@ -481,12 +481,13 @@ def _resume_started(store: Path, name: str, environ: Mapping[str, str], rec: dic
     """`stage=started` の打ち直しの続け方。(本登録の項目へ書く中身, 書き込みが済んでいるか)。
 
     途中の項目が無いか突き合わせられなくても、本登録の項目にこの確定の識別子が付いていれば書き終えているので続ける
-    （書き終えた資格情報を捨てない）。付いていなければ続けられないので、途中の項目に触れずに確定を捨てる。"""
+    （書き終えた資格情報を捨てない）。付いていなければ書き込みは済んでいないので、途中の項目にも本登録の項目にも触れずに
+    確定を捨てる（識別子の付いた項目が無いと確かめた後なので、識別子で絞った削除も打たない）。"""
     body, why = _resume_body(store, name, environ, rec)
     if why is None:
         return body, False
     if not account_register.final_written(_target(store, name, environ), rec):
-        account_register.abandon(_target(store, name, environ), rec, why, pending=False)
+        account_register.abandon(_target(store, name, environ), rec, why, final=False, pending=False)
     return None, True
 
 
