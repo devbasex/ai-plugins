@@ -7,6 +7,8 @@
 **要求の整理から設計・実装・レビュー・リリース・振り返りまで、開発の工程を AI エージェントが進める
 Claude Code / Codex 向けプラグイン。**
 
+Vibe coding ではなく、プロの開発チームのための AI 開発ワークフロー。
+
 [![Release](https://img.shields.io/github/v/release/devbasex/ai-plugins?filter=ndf--v*&label=ndf)](https://github.com/devbasex/ai-plugins/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-d97757)](#claude-code)
@@ -30,7 +32,8 @@ Claude Code / Codex 向けプラグイン。**
 ## なぜ NDF か
 
 AI のコーディング支援は実装には強い一方で、「何を作るか」「どこまで確かめたか」「いつ出してよいか」は人が見張り続けることになりがちです。
-NDF は、その見張りを工程と仕組みに置き換えます。
+雰囲気で書かせて動いたら終わり（Vibe coding）では、試作は作れても、レビューと保守に耐えるコードは残りません。
+NDF は、要求・設計・テスト・レビュー・リリースという開発のプロが踏む工程を AI に踏ませ、人の見張りを工程と仕組みに置き換えます。
 
 - **承認は 2 回だけ。** 設計 PR のマージと、本番へ届く操作です。それ以外の取り消せる操作は止めずに進め、何をしたかを報告します
 - **変更の内容によって、通す工程が決まる。** 文言の直しに設計とレビューを課すことはしません。`development-workflow` が変更を 5 つのモードに振り分け、必要な工程だけを起動します
