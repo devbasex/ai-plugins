@@ -171,11 +171,16 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
         ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [], False, ("running", None, False, None)),
         (
             {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
-            [_run(run_id=32, status="in_progress", conclusion=None)],
+            [_run(run_id=32, dispatch="", status="in_progress", conclusion=None)],
             True,
             ("running", None, False, None),
         ),
-        ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [_run(run_id=32, conclusion="cancelled")], True, ("unsent", None, False, None)),
+        (
+            {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
+            [_run(run_id=32, dispatch="", conclusion="cancelled")],
+            True,
+            ("unsent", None, False, None),
+        ),
         # 表示名から別の PR か識別子のある起動のマージと分かる実行は待たない。名前から外せない実行は待つ（r10-2）
         (
             {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
