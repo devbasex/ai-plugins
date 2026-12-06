@@ -539,11 +539,13 @@ stateDiagram-v2
 | 決定 10 | 中止した計画の実行中の行に `row cancel`・`row reattach` を打つと、行は閉じるか付け直され、計画へは事象を書かない | 計画が終わっていても通知を書く |
 | 10 | `ndf check` の生成物の検査が通る（`commands.md` と引数のスキーマが `row reattach` と `--by` を載せる） | 生成物を作り直さない |
 
+ファイルと関数の粒度の設計は、詳細設計書（[issue-4685-design-detail.md](./issue-4685-design-detail.md)）にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4685 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py` |
+| #4685 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py` |
 
 ## 未確認のまま残ること
 
