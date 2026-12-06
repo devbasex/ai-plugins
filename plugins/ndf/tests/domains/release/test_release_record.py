@@ -746,7 +746,7 @@ def test_records_cli_reads_the_release_and_stops_on_an_unknown_writer(
 
 def test_records_cli_pr_body_only_refuses_a_selection(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     hub = _records_hub()
-    hub.bodies_of = {11: Authored("octocat", "OWNER", "Closes #9")}
+    hub.pulls[11] = pull(11, body="Closes #9")
     code, out = _records_cli(monkeypatch, capsys, hub, "--pr-body-only")
     assert code == 0 and out["outputs"]["bodies"][0]["number"] == 11
     code, out = _records_cli(monkeypatch, capsys, hub, "--pr-body-only", "--version", "main abc1234")
