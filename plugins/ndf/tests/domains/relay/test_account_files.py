@@ -218,7 +218,7 @@ def test_5138_read_and_replace_auth_on_macos_refuse_a_pending_target_without_run
 
 def test_5138_apply_pending_on_macos_discards_a_stale_pending_without_reading_the_item(tmp_path, mac):
     w = _world(tmp_path)
-    ad.write_pending(_local_of(w), "g0", ("k-a", "k-r"), {"accessToken": "n-a", "refreshToken": "n-r"})
+    ad.write_pending(_local_of(w), "g0", {"accessToken": "k-a", "refreshToken": "k-r"}, {"accessToken": "n-a", "refreshToken": "n-r"})
     mac.fail = "locked"
     assert af.apply_pending("g1", _local_of(w), _target(w)) == "none"
     assert mac.calls == [] and not (w["acc"] / reg.PENDING_FILE).exists()
@@ -227,7 +227,7 @@ def test_5138_apply_pending_on_macos_discards_a_stale_pending_without_reading_th
 def test_5138_apply_pending_keeps_a_pending_that_cannot_be_read_for_now(tmp_path, mac, monkeypatch):
     """保留を一時的に読めないときは、壊れた保留と分けて残す（まだ当てていない新しいトークンを消さない。r2-2）。"""
     w = _world(tmp_path)
-    ad.write_pending(_local_of(w), "g1", ("k-a", "k-r"), {"accessToken": "n-a", "refreshToken": "n-r"})
+    ad.write_pending(_local_of(w), "g1", {"accessToken": "k-a", "refreshToken": "k-r"}, {"accessToken": "n-a", "refreshToken": "n-r"})
     monkeypatch.setattr(af, "_read_fd", lambda fd: (os.close(fd), None)[1])
     assert af.apply_pending("g1", _local_of(w), _target(w)) == "kept"
     assert (w["acc"] / reg.PENDING_FILE).exists() and mac.calls == []
@@ -277,7 +277,7 @@ def test_5138_read_auth_on_macos_reads_only_the_item_and_sees_the_pair(tmp_path,
     assert af.item_write(t, {"claudeAiOauth": {"accessToken": "k-a", "refreshToken": "k-r"}, "x": 1}).kind == "ok"
     body, seen = af.read_auth(_local_of(w), t)
     assert body["claudeAiOauth"]["accessToken"] == "k-a"  # 設定ディレクトリの認証ファイル（ACCESS）は読まない
-    assert seen == af.pair_hash("k-a", "k-r")
+    assert seen == af.oauth_hash({"accessToken": "k-a", "refreshToken": "k-r"})
 
 
 @pytest.mark.parametrize("payload", [None, "{broken", "[1]"])
@@ -332,7 +332,7 @@ def test_5138_apply_pending_on_macos_writes_the_pending_refresh_to_the_item(tmp_
     w = _world(tmp_path)
     t = _target(w)
     af.item_write(t, {"claudeAiOauth": {"accessToken": "k-a", "refreshToken": "k-r"}})
-    ad.write_pending(_local_of(w), "g1", ("k-a", "k-r"), {"accessToken": "n-a", "refreshToken": "n-r"})
+    ad.write_pending(_local_of(w), "g1", {"accessToken": "k-a", "refreshToken": "k-r"}, {"accessToken": "n-a", "refreshToken": "n-r"})
     assert af.apply_pending("g1", _local_of(w), t) == "written"
     assert af.read_auth(_local_of(w), t)[0]["claudeAiOauth"]["accessToken"] == "n-a"
     assert not (w["acc"] / reg.PENDING_FILE).exists()

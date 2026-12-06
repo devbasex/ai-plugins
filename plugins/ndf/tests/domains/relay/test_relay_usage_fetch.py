@@ -613,7 +613,7 @@ def test_i16_a_failed_replace_removes_the_temporary_copy_of_the_credentials(worl
     if target == "auth":
         assert ad.replace_auth(local, _target(world), st, oauth, body) is False
     else:
-        assert ad.write_pending(local, "g2", (ACCESS, REFRESH), oauth) is False
+        assert ad.write_pending(local, "g2", {"accessToken": ACCESS, "refreshToken": REFRESH}, oauth) is False
     assert _auth_tmps(world) == []  # 新しいトークンを持つ一時ファイルを残さない
 
 
@@ -789,18 +789,32 @@ def test_5138_macos_refresh_is_skipped_when_a_longer_response_would_not_fit(mac_
     assert api.posts == [] and item.writes == []
 
 
-def test_5138_macos_pending_that_does_not_fit_marks_relogin_and_is_not_retried(mac_world):
+def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(mac_world):
     item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)  # 項目の資格情報は有効なまま
     long = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]}
-    pending = {"generation": "g2", "base": ad.account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": long}
+    pending = {"generation": "g2", "base": ad.account_files.oauth_hash(item.body["claudeAiOauth"]), "claudeAiOauth": long}
     _write_json(_pending(mac_world), pending)
     api = _Api()
-    assert _fetch(mac_world, api, _Clock()).error == "token"
-    assert item.writes == [] and _pending(mac_world).exists()  # 保留は残す
-    assert reg.load(mac_world["store"], "work2").needs_relogin
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {ACCESS}"]  # 今の有効な資格情報で取得を続ける
+    assert item.writes == [] and not reg.load(mac_world["store"], "work2").needs_relogin
+    assert json.loads(_pending(mac_world).read_text(encoding="utf-8"))["claudeAiOauth"] == long  # 保留は残す
     reads = item.reads
-    _fetch(mac_world, api, _Clock(), force=True)
-    assert item.reads == reads and api.gets == [] and api.posts == []  # 登録し直すまで項目を読まない
+    assert _fetch(mac_world, api, _Clock(), force=True).error is None
+    assert item.reads == reads + 1  # 保留を当て直さず、取得の読み 1 回だけ
+
+
+def test_5138_macos_pending_of_the_same_pair_does_not_overwrite_a_later_expiry(mac_world):
+    item = mac_world["item"]
+    later = _oauth(ACCESS, REFRESH, LATER)
+    item.body["claudeAiOauth"] = later  # 保留を書いた後に、同じ組のまま期限が更新された
+    before = _oauth(ACCESS, REFRESH, NOW - 10)
+    pending = {"generation": "g2", "base": ad.account_files.oauth_hash(before), "claudeAiOauth": _oauth(ACCESS, REFRESH, NOW + 200)}
+    _write_json(_pending(mac_world), pending)
+    _fetch(mac_world, _Api(), _Clock())
+    assert item.writes == [] and item.body["claudeAiOauth"] == later
+    assert not _pending(mac_world).exists()
 
 
 def test_5138_macos_refresh_with_the_same_pair_keeps_pending_when_the_write_failed(mac_world):

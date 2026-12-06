@@ -31,11 +31,12 @@ NOT_LOCAL = "not_account_local"
 KEYCHAIN_UNAVAILABLE = "keychain_unavailable"
 QUIET_LIMIT = "relay.keychain"  # 利用者の操作なしに打つ経路（起動の前の確かめ・使用率の取得）の待ちの上限
 PROMPT_LIMIT = "relay.keychain-prompt"  # 利用者がその場で操作する経路（登録・削除）の待ちの上限
-# `read_auth` の返りの 2 つ目。Linux は読んだ認証ファイルの fstat、macOS は組の `pair_hash`。呼び手は中身を見ない
+# `read_auth` の返りの 2 つ目。Linux は読んだ認証ファイルの fstat、macOS は `claudeAiOauth` の `oauth_hash`。呼び手は中身を見ない
 Seen = Union[os.stat_result, str]
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
+_UNWRITABLE = "unwritable"  # 書き込みの 1 行に収まらないと分かった保留に足す項目の名前（`apply_pending` の返りにも使う）
 
 
 class Fixed(Protocol):
@@ -177,7 +178,7 @@ def _dumps(body: dict[str, Any]) -> str:
 
 
 def _read_item(target: Target) -> Union[tuple[dict[str, Any], str], str]:
-    """macOS の `read_auth`。本登録の項目だけを読み、(中身, 組の `pair_hash`) か理由の符号を返す。
+    """macOS の `read_auth`。本登録の項目だけを読み、(中身, `claudeAiOauth` の `oauth_hash`) か理由の符号を返す。
 
     登録の途中の対象は、項目に触れずに `not_account_local`（途中の項目を扱うのは登録用の `item_*` だけ）。"""
     if target.pending:
@@ -194,11 +195,11 @@ def _read_item(target: Target) -> Union[tuple[dict[str, Any], str], str]:
         body = json.loads(got.value)
     except ValueError:  # noqa: NDF401 ファイル: 壊れた項目は資格情報が無いとして呼び手が理由にする
         return "no_credentials"
-    return (body, _pair_of(body)) if isinstance(body, dict) else "no_credentials"
+    return (body, _oauth_hash_of(body)) if isinstance(body, dict) else "no_credentials"
 
 
 def _replace_item(target: Target, seen: Seen, oauth: dict[str, Any]) -> bool:
-    """macOS の `replace_auth`。書く直前に読み直し、組が `seen` のままのときだけ `claudeAiOauth` を替えて書く。"""
+    """macOS の `replace_auth`。書く直前に読み直し、`claudeAiOauth` の全体が `seen` のままのときだけ替えて書く。"""
     now = _read_item(target)
     if isinstance(now, str) or now[1] != seen:
         return False
@@ -218,7 +219,7 @@ def refresh_fits(target: Target, body: dict[str, Any]) -> bool:
 
     応答の長さは更新するまで分からない。更新した後で書けないと、更新先が旧いリフレッシュトークンを無効にしていれば
     新しい組を項目へ当てられないので、トークン・スコープが伸びる分として今の `claudeAiOauth` と同じ長さを見込む。
-    見込みを超えて伸びた応答は、保留から当てるとき（`apply_pending` の `too_long`）に登録し直しへ回す。"""
+    見込みを超えて伸び、書き込みの 1 行が上限を超えた応答は保留に残る（`apply_pending` の `unwritable`）。"""
     oauth = body.get("claudeAiOauth")
     return write_fits(target, body, _dumps(oauth) if isinstance(oauth, dict) else "")
 
@@ -348,28 +349,33 @@ def replace_auth(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any]
         os.close(d)
 
 
-def pair_hash(access: str, refresh: str) -> str:
-    """アクセストークンとリフレッシュトークンの組の SHA-256（保留の更新の `base`。値を残さない）。"""
-    return hashlib.sha256(f"{access}\0{refresh}".encode()).hexdigest()
+def oauth_hash(oauth: Any) -> str:
+    """`claudeAiOauth` の全体（トークン・期限・スコープなど）の SHA-256。保留の更新の `base` と macOS の `Seen`。値を残さない。
 
-
-def _pair_of(body: Any) -> str:
-    oauth = body.get("claudeAiOauth") if isinstance(body, dict) else None
+    組だけでなく全体で比べるのは、組が同じまま期限などだけが後から更新されたときに、古い期限で上書きしないためである。"""
     if not isinstance(oauth, dict):
         return ""
-    return pair_hash(str(oauth.get("accessToken") or ""), str(oauth.get("refreshToken") or ""))  # noqa: NDF501 ファイル: 欠けたトークンは空の組として比べる
+    return hashlib.sha256(json.dumps(oauth, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def write_pending(local: Fixed, generation: str, base: tuple[str, str], oauth: dict[str, Any]) -> bool:
+def _oauth_hash_of(body: Any) -> str:
+    return oauth_hash(body.get("claudeAiOauth") if isinstance(body, dict) else None)
+
+
+def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: dict[str, Any]) -> bool:
     """認証ファイルへ当てられなかった更新の成功の応答を `.ndf-oauth-pending.json` に書いて同期し、書けたら真。
 
+    `before` は更新に使った元の `claudeAiOauth`（`base` にそのハッシュを書く）。
     固定に外れた（設定ディレクトリが `local` の実体でない）・書けない（容量・I/O）ときは偽。"""
+    return _write_pending(local, {"generation": generation, "base": oauth_hash(before), "claudeAiOauth": oauth})
+
+
+def _write_pending(local: Fixed, pending: dict[str, Any]) -> bool:
     d = pin_dir(local)
     if isinstance(d, str):
         return False
     try:
-        tmp = _put(d, "pending", {"generation": generation, "base": pair_hash(*base), "claudeAiOauth": oauth})
-        return _commit(d, tmp, reg.PENDING_FILE)
+        return _commit(d, _put(d, "pending", pending), reg.PENDING_FILE)
     except OSError:  # noqa: NDF401 ファイル: 書けなかった保留は呼び手が `unsaved` として知らせる
         return False
     finally:
@@ -393,10 +399,11 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 
 
 def apply_pending(generation: str, local: Fixed, target: Target) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`too_long`（残した）のどれか。
+    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`unwritable`（残した）のどれか。
 
-    呼ぶ側が登録の排他を持つ。`too_long` は、当てた中身が書き込みの 1 行に収まらず、待っても当てられない保留である。
-    保留は残したまま `needs_relogin` を立てるので、登録し直すまで起動も使用率の取得も項目を読まず、同じ適用を繰り返さない。"""
+    呼ぶ側が登録の排他を持つ。`unwritable` は、当てる中身が書き込みの 1 行に収まらず、待っても当てられない保留である。
+    保留に `unwritable: true` を足して残し、次からは項目を読まずに `unwritable` を返す（同じ適用を繰り返さない）。呼び手は `none` と同じく
+    今の資格情報で続け、claude 自身の更新も止めない。この保留は、登録し直す（世代が変わる）か次の保留で置き換わる。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
     with refresh_lock(local.account) as got:
@@ -424,13 +431,16 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
     out = "none"  # 再登録・利用者のログイン・claude の更新が後なので捨てる
     # 世代の違う・壊れた保留は資格情報を読まずに捨てる（macOS で読めないまま残すと、取得のたびに `security` を打ち直す）
     if pending.get("generation") == generation and isinstance(oauth, dict):
+        if pending.get(_UNWRITABLE):
+            return _UNWRITABLE  # 書けないと分かった保留は項目を読まない
         auth = read_auth(local, target)
         if isinstance(auth, str):
             return "kept"
         body, st = auth
-        if pending.get("base") == _pair_of(body):
+        if pending.get("base") == _oauth_hash_of(body):
             if not write_fits(target, {**body, "claudeAiOauth": oauth}):
-                return _unwritable(target)
+                _write_pending(local, {**pending, _UNWRITABLE: True})
+                return _UNWRITABLE
             if not replace_auth(local, target, st, oauth, body):
                 return "kept"
             out = "written"
@@ -439,10 +449,3 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
         if (now.st_dev, now.st_ino) == (pst.st_dev, pst.st_ino):
             os.unlink(reg.PENDING_FILE, dir_fd=d)
     return out
-
-
-def _unwritable(target: Target) -> str:
-    """1 行に収まらない保留を残して `needs_relogin` を立て、`too_long`。登録し直すと世代が変わり、保留は読まずに捨てる。"""
-    with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: 書けなければ次の確かめで同じ判定をやり直す
-        reg.mark_relogin(target.store, target.name)
-    return "too_long"

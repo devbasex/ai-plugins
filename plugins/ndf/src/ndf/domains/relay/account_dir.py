@@ -909,8 +909,8 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
     保留のファイルがあるときだけ、当てる前に実体を確かめる。当てた後の実体は `check_account` が確かめる。"""
     if os.path.lexists(w.account / reg.PENDING_FILE):
         local = check_local(w.store, w.account, w.shared_file)
-        if not isinstance(local, str) and apply_pending(registered.generation, local, w.target) == "too_long":
-            return "needs_relogin"  # 1 行に収まらない保留は当てられない（`needs_relogin` は `apply_pending` が立てた）
+        if not isinstance(local, str):
+            apply_pending(registered.generation, local, w.target)
     got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch)
     if isinstance(got, str) and got in RELOGIN_REASONS:
         with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: `needs_relogin` を書けなくても起動は同じ理由で飛ばす（次の起動で試す）
