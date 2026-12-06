@@ -80,13 +80,16 @@ class GuardSteps:
         if line and not sec.limit_refuted and sec.limit_asked is None and sec.limit_at is None:
             sec.limit_asked = now  # 画面の行は取り直しを急がせるだけ。判断は取り直した API の結果で行う
             self.fetcher.put(accounts.FetchTarget(self.store, t.account, t.generation), now, force=True)
+        # 取り直しが済んだかは、上限かを読む前に確かめる。後に読むと、取得のスレッドが 2 回の読みの間に上限の記録を書いたとき、
+        # 古い記録で「上限でない」と読んだまま新しい記録で「取り直した」と読み、上限を誤って打ち消す
+        refetched = sec.limit_asked is not None and self._fetched_since(sec, sec.limit_asked)
         if self._spent(sec, now):
             if not (quiet or line):
                 return None
             sec.limit_asked = None
             sec.limit_at = sec.limit_at or now
             return False
-        if sec.limit_asked is not None and self._fetched_since(sec, sec.limit_asked):
+        if refetched:
             sec.limit_asked, sec.limit_refuted = None, True
             self._log({"kind": "limit_refuted", "account": t.account, "reason": "画面に上限の行があるが、API の結果で上限でない"})
         if not quiet:

@@ -74,7 +74,7 @@
 - **対象ファイル:**
   - `src/ndf/domains/relay/account_choice.py`
   - `tests/domains/relay/test_relay_key_recovery.py`
-- **変更内容:** `_sweep`・`_cmdlines` が `procinfo.sweep_cmdlines` を使う。macOS では、設計書の「macOS の掃除の候補ごとの判定」で候補ごとに判定する（`_blocked` を新設、`_cmdline` を削除）。Linux は今と同じく、読めないプロセスがあれば何も消さない
+- **変更内容:** `_sweep`・`_cmdlines` が `procinfo.sweep_cmdlines` を使う。macOS では、設計書の「macOS の掃除の候補ごとの判定」で候補ごとに判定する（`_blocked` を新設、`_cmdline` を削除）。`procinfo.shuts_out_others` を新設し、macOS では、掃除が別の UID のプロセスを外す前と、`key_target` が一時ファイルを書く前に、`settings` を別の UID が辿れないことを確かめる（設計書の決定 3）。確かめられなければ、掃除は何も消さず、起動は `key_record` で止める。Linux は今と同じく、読めないプロセスがあれば何も消さず、起動の前にも確かめない
 - **満たす受け入れ条件:** 14、16
 - **進め方:** 失敗するテスト（候補 A だけが残り B が消える場合を含む）→ 通す最小実装 → 整理
 
