@@ -269,5 +269,10 @@ def _issues_of(hub: GitHub, views: Sequence[Mapping[str, Any]]) -> list[int]:
 
 
 def pr_body_only(hub: GitHub, number: int) -> dict[str, Any]:
-    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。"""
-    return _records_outputs(Selection(None, None, None), bodies=[_body_view(hub, number)])
+    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。
+
+    本文は PR として 1 回の照会で読み、同じ照会で得たマージのコミット（`merged_commit`。マージされていなければ None）も返す。
+    まとめの PR より先に本番へ入ったスプリントの PR の要求仕様書を探すリリース後テストが、PR を照会し直さずに使う（#5119）。"""
+    got = hub.pull(number)
+    view = {"number": number, "author": got.author, "trusted": hub.trusts_strict(got.authored), "body": got.body}
+    return _records_outputs(Selection(None, None, None), bodies=[{**view, "merged_commit": got.merge_sha if got.merged else None}])

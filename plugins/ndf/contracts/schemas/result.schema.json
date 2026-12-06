@@ -214,10 +214,11 @@
               "number": {"type": "integer", "minimum": 1},
               "author": {"type": "string"},
               "trusted": {"type": "boolean"},
-              "body": {"type": "string"}
+              "body": {"type": "string"},
+              "merged_commit": {"type": ["string", "null"]}
             }
           },
-          "description": "release-steps records: --bodies・--pr-body-only で読んだ PR の本文と、書き手が write 以上の権限を持つか（trusted。#4580）"
+          "description": "release-steps records: --bodies・--pr-body-only で読んだ PR の本文と、書き手が write 以上の権限を持つか（trusted。#4580）。--pr-body-only は同じ照会で読んだマージのコミット（merged_commit。マージされていなければ null）も持つ（#5119）"
         },
         "to_test": {
           "type": ["array", "null"],

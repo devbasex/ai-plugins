@@ -584,7 +584,10 @@ def test_records_outputs_match_the_one_definition_the_reader_checks() -> None:
     from ndf import contracts
 
     hub = _records_hub(_rec("octocat", _unversioned()))
-    hub.bodies_of = {n: Authored("octocat", "OWNER", "Closes #3") for n in (11, 12)}
+    hub.bodies_of, hub.pulls[11] = (
+        {n: Authored("octocat", "OWNER", "Closes #3") for n in (11, 12)},
+        pull(11, merged=True)._replace(merge_sha="m" * 40),
+    )
     for got in (_read(hub, bodies=True), _read(hub, version="main def5678"), record_read.pr_body_only(hub, 11)):
         assert contracts.schema_errors(got, RECORDS_OUTPUTS) == []
     assert contracts.schema_errors({**_read(hub), "command": "read"}, RECORDS_OUTPUTS) != []
@@ -714,14 +717,6 @@ def test_read_release_of_versioned_records_is_not_narrowed_by_targets() -> None:
     assert got["release"] == new.as_json() and got["targets"] is None and got["verifications"] == [check]
     assert got["to_test"] == [{"environment": None, "issue": 8}]
     assert _read(hub, version="1.2.3")["verifications"] == []
-
-
-def test_pr_body_only_returns_that_pull_body_alone() -> None:
-    hub = _records_hub(_rec("octocat", _unversioned()))
-    hub.bodies_of = {7: Authored("octocat", "OWNER", "Closes #9")}
-    got = record_read.pr_body_only(hub, 7)
-    assert got["bodies"] == [{"number": 7, "author": "octocat", "trusted": True, "body": "Closes #9"}]
-    assert got["release"] is None and got["releases"] == [] and hub.asked == ["octocat"]
 
 
 def _records_cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hub: FakeHub, *extra: str) -> tuple[int, dict]:

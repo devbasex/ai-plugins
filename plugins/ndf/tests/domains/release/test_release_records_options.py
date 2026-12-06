@@ -9,6 +9,8 @@ import pytest
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import record, record_read
 
+from ._fakes import FakeHub, pull
+
 PR = 42
 
 
@@ -89,3 +91,14 @@ def test_pr_body_only_with_any_read_option_is_refused(tmp_path: Path, calls: lis
     with pytest.raises(record.RecordError, match="--pr-body-only"):
         _run(tmp_path, "--pr-body-only", *extra)
     assert calls == []
+
+
+def test_pr_body_only_returns_that_pull_body_alone() -> None:
+    hub = FakeHub(trusted={"octocat"})
+    hub.pulls[7] = pull(7, body="Closes #9")
+    got = record_read.pr_body_only(hub, 7)
+    assert got["bodies"] == [{"number": 7, "author": "octocat", "trusted": True, "body": "Closes #9", "merged_commit": None}]
+    assert got["release"] is None and got["releases"] == [] and hub.asked == ["octocat"]
+    # PR として 1 回読み、マージ済みなら同じ照会のマージのコミットも返す（先に本番へ入ったスプリント。PR 5212 の r7-12）
+    hub.pulls[7] = pull(7, merged=True)._replace(merge_sha="m" * 40)
+    assert record_read.pr_body_only(hub, 7)["bodies"][0]["merged_commit"] == "m" * 40
