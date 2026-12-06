@@ -106,7 +106,9 @@ def _proc_pids() -> list[int]:
 
 def _proc_parents() -> Iterator[tuple[int, Optional[int]]]:
     """Linux の pid（小さい順）と親の pid（`/proc/<pid>/stat` を 1 回だけ読む）。`stat` を読めないプロセスの親は None。"""
-    for pid in sorted(_proc_pids()):  # 子の一覧の小さい順は契約なので、ここでだけ並べる
+    pids = _proc_pids()
+    pids.sort()  # 子の一覧の小さい順は契約なので、ここでだけ並べる。受け取ったリストをその場で並べ、コピーを作らない
+    for pid in pids:
         try:
             stat = (PROC / str(pid) / "stat").read_bytes()
         except OSError:  # noqa: NDF401 ファイル: 終わった・他のユーザーのプロセス（hidepid）は数えない
