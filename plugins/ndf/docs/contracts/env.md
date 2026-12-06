@@ -59,6 +59,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLAUDE_CODE_USE_VERTEX` | user | flag | — | Google Vertex AIを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CONFIG_DIR` | user | path | — | Claude Code の設定の保存先。中継の複製（ndf/relay.py）をこの下へ置く。無ければ ~/.claude。登録済みアカウントの子にはアカウントの設定ディレクトリの絶対パスを入れ、従量の接続と API キーの子には共有の設定ディレクトリを入れ直す | 内部（予告なく変えてよい） |
 | `CLAUDE_PLUGIN_ROOT` | runtime | path | — | プラグインの根。無ければ読み手の位置から求める。ホストの推定では Claude Code のマーカー。bin/ndf が自分の根を入れるため、中継が起動するセッションへ渡さない（セッションの hook には Claude Code が入れる） | 内部（予告なく変えてよい） |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | user | path | — | claude が資格情報の保存先（macOS の Keychain の項目の名前と予備のファイルの場所）を決める設定ディレクトリの上書き。登録とログアウトの環境では外し、アカウントの設定ディレクトリ（CLAUDE_CONFIG_DIR）だけから決めさせる（外さないと登録が共有の資格情報を上書きする。#5138 の決定 7）。従量の接続と API キーの子へはそのまま渡す | 内部（予告なく変えてよい） |
 | `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |

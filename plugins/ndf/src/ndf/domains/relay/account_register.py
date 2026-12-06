@@ -12,13 +12,13 @@ import secrets
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Union
+from typing import Any, Callable, Mapping, NoReturn, Optional, Union
 
 from ndf.adapters import keychain
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_registry as reg
 
-COMMIT_FILE = "commit.json"  # macOS の確定の記録（途中のディレクトリに置く。トークンの値を持たない）
+COMMIT_FILE = "commit.json"  # macOS の確定の記録（途中のディレクトリに置く。トークンの値は持たず、書く中身の SHA-256 だけを持つ）
 STAGES = ("started", "item_written", "placing")
 
 
@@ -101,13 +101,15 @@ def _move_aside(src: Path, backups: Path, stem: str) -> Path:
     raise reg.AccountError(f"{backups} に {stem} の空いた退避先が無い")
 
 
-def _replace_on_relogin(staging: Path, final: Path, now: float, resumed: bool = False) -> None:
+def _replace_on_relogin(staging: Path, final: Path, now: float, config_moved: bool = False) -> None:
     """登録し直しで、保存先 `final` の認証のファイルだけを `staging` のものへ置き換える。ほかの項目には触れない。
 
     置き換えの前に今の登録へ `needs_relogin` を立てる（読めなければ `account.json` を消す）。途中で止まって新しい認証と
     旧い本人・世代が混ざっても、起動と使用率の取得はその登録を飛ばす。`needs_relogin` は最後に置く新しい `account.json` で外れる。
     旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `legacy_config` で止まる）。
-    `resumed` は macOS の確定の再開（`stage=placing`）。`staging` に無いファイルは既に移ったものとして、`final` の側を消さない。
+    `config_moved` は macOS の確定で、置く手順に入る前の `staging` に `.claude.json` があったこと（確定の記録の `config_staged`）。
+    真なら `staging` に無い `.claude.json` は既に移ったものとして `final` の側を消さない。偽なら新しいログインが作らなかったので、
+    再開でも前の `oauthAccount` を消す。
     """
     try:
         reg.mark_relogin(final.parent, final.name)
@@ -130,7 +132,7 @@ def _replace_on_relogin(staging: Path, final: Path, now: float, resumed: bool = 
     for f in reg.REPLACED_ON_RELOGIN:
         if (staging / f).exists():
             os.replace(staging / f, final / f)
-        elif f == reg.CONFIG_FILE and not resumed:  # 前の oauthAccount を残さない（再開では移し済みのファイルを消さない）
+        elif f == reg.CONFIG_FILE and not config_moved:  # 前の oauthAccount を残さない（移し済みのファイルは消さない）
             (final / f).unlink(missing_ok=True)
     shutil.rmtree(staging, ignore_errors=True)
 
@@ -160,7 +162,7 @@ def register_held(
     macOS は資格情報を Keychain の項目に置くので `register_mac` で確定する。"""
     reg.refuse_in_use(store, name)
     final = reg.account_dir(store, name)
-    old = _old_generation(store, name, final)
+    old = current_generation(store, name)
     new = secrets.token_hex(16)
     reg.write(staging / reg.ACCOUNT_FILE, _row(name, who, now, new))
     _place(store, name, staging, final, now)
@@ -169,10 +171,10 @@ def register_held(
     return new
 
 
-def _old_generation(store: Path, name: str, final: Path) -> Optional[str]:
+def current_generation(store: Path, name: str) -> Optional[str]:
     """今の登録の世代。登録が無ければ None、壊れていれば空文字（後始末を空文字の世代で打つ）。"""
     try:
-        return reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
+        return reg.generation(store, name) if (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file() else None
     except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた前の登録は世代が分からない
         return ""
 
@@ -191,10 +193,10 @@ def _row(name: str, who: reg.Identity, now: float, generation: str) -> dict[str,
     return row
 
 
-def _place(store: Path, name: str, staging: Path, final: Path, now: float, resumed: bool = False) -> None:
+def _place(store: Path, name: str, staging: Path, final: Path, now: float, config_moved: bool = False) -> None:
     """`staging` を本登録の場所へ置く（`account.json` は最後）。"""
     if final.is_dir() and not final.is_symlink():
-        _replace_on_relogin(staging, final, now, resumed)
+        _replace_on_relogin(staging, final, now, config_moved)
     else:
         if final.is_symlink() or final.exists():
             final.unlink()
@@ -220,6 +222,9 @@ def read_commit(store: Path, name: str) -> Optional[dict[str, Any]]:
         and rec.get("stage") in STAGES
         and isinstance(rec.get("generation"), str)
         and isinstance(rec.get("email"), str)
+        and isinstance(rec.get("item_digest"), str)
+        and "old_generation" in rec
+        and (rec["old_generation"] is None or isinstance(rec["old_generation"], str))
     )
     return rec if ok else None
 
@@ -271,16 +276,22 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     """macOS の確定。呼ぶ側が登録の排他を持つ。
 
     手順: 今の登録が無ければ本登録の項目の不在を確かめる → 記録を書く（started）→ needs_relogin を立てる → 本登録の項目へ書く
-    （item_written）→ 途中の項目を消す（placing）→ 設定ディレクトリを置く → 途中のディレクトリを消す。
-    どの手順も、もう一度行っても結果が変わらない。"""
+    （item_written）→ 途中の項目を消す（placing）→ 設定ディレクトリを置く → 前の世代を片付けて途中のディレクトリを消す。
+    どの手順も、もう一度行っても結果が変わらない。
+
+    記録は確定を始めたときの前の世代（`old_generation`。登録が無ければ None）と、本登録の項目へ書く中身の SHA-256
+    （`item_digest`）を持つ。今の登録が無い名前では本登録の項目を「無いときだけ作る」で書き、既にあれば、この確定が書いた
+    項目（要約値が同じ）のときだけ続ける（I19。確かめから作成までの間に、名前の衝突した別の登録が作った項目を上書きしない）。"""
     environ, body, settle, rec = mac.environ, mac.body, mac.settle, mac.rec
     reg.refuse_in_use(store, name)
     final, path = reg.account_dir(store, name), commit_path(store, name)
-    ptarget, ftarget = account_files.Target(store, name, environ, pending=True), account_files.Target(store, name, environ)
-    registered = (final / reg.ACCOUNT_FILE).is_file()
+    ptarget = account_files.Target(store, name, environ, pending=True)
     if rec is None:
-        if not registered:
-            require_absent(ftarget, name)  # 利用者や別のアカウントの項目へ書かない（I19）
+        if body is None:
+            raise LoginError("precondition", "確定に使う資格情報が無い")
+        old = current_generation(store, name)
+        if old is None:
+            require_absent(account_files.Target(store, name, environ), name)  # 利用者や別のアカウントの項目へ書かない（I19）
         rec = {
             "version": 1,
             "name": name,
@@ -288,28 +299,77 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
             "org_id": who.org_id,
             "org_name": who.org_name,
             "generation": secrets.token_hex(16),
+            "old_generation": old,
+            "item_digest": account_files.body_digest(body),
             "started_at": reg.iso_utc(now),
             "stage": "started",
         }
         _write_commit(path, rec)
-    entered, old = rec["stage"], _old_generation(store, name, final)
-    if entered == "started":
-        if registered:
-            _mark_current_relogin(store, name, final)
+    if rec["stage"] == "started":
         if body is None:
             raise LoginError("precondition", "確定に使う資格情報が無い")
-        _require_ok(account_files.item_write(ftarget, body), name)
+        _write_final(store, name, environ, body, rec)
         rec = _advance_to(path, rec, "item_written")
     if rec["stage"] == "item_written":
         _require_ok(account_files.item_delete(ptarget), name)  # 途中の config が残るうちに消す（I1 の確かめが config を見る）
-        rec = _advance_to(path, rec, "placing")
+        # 置く前の途中の config に .claude.json があったかを残す（再開で、移し済みと新しいログインが作らなかったを分ける）
+        rec = _advance_to(path, {**rec, "config_staged": (staging / reg.CONFIG_FILE).exists()}, "placing")
     ident = commit_identity(rec)
     reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
-    _place(store, name, staging, final, now, resumed=entered == "placing")
+    _place(store, name, staging, final, now, config_moved=bool(rec.get("config_staged")))
+    finish_commit(store, name, rec, settle)
+    return rec["generation"]
+
+
+def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[str, Any], rec: Mapping[str, Any]) -> None:
+    """本登録の項目へ `body` を書く。登録し直しは今の登録へ needs_relogin を立ててから、その登録が作った項目を書き換える。
+
+    今の登録が無い名前は「無いときだけ作る」で書く。既にあれば、この確定が書いた後に止まった打ち直しのときだけ続け、
+    ほかの項目なら触れずに確定を捨てて止まる（I19）。"""
+    ftarget = account_files.Target(store, name, environ)
+    if rec["old_generation"] is not None:
+        _mark_current_relogin(store, name, reg.account_dir(store, name))
+        _require_ok(account_files.item_write(ftarget, body), name)
+        return
+    got = account_files.item_write(ftarget, body, create=True)
+    if not isinstance(got, str) and got.kind == "duplicate":
+        if owns_final(store, name, environ, rec):
+            return
+        abandon(store, name, environ, rec, item_exists_failure(name))
+    _require_ok(got, name)
+
+
+def owns_final(store: Path, name: str, environ: Mapping[str, str], rec: Mapping[str, Any]) -> bool:
+    """本登録の項目がこの確定の書いた中身（記録の `item_digest`）か。項目が無ければ偽、読めなければ決定 8 の文で `LoginError`。"""
+    got = account_files.item_read(account_files.Target(store, name, environ))
+    if account_files.item_missing(got):
+        return False
+    if isinstance(got, str) or got.kind != "ok":
+        raise keychain_failure(got, name)
+    return account_files.text_digest(got.value) == rec["item_digest"]
+
+
+def abandon(store: Path, name: str, environ: Mapping[str, str], rec: Mapping[str, Any], error: LoginError) -> NoReturn:
+    """続けられない確定を捨てて `error` を投げる。
+
+    途中の項目を消し、今の登録が無ければ、この確定が書いた本登録の項目（要約値が同じもの）も消してから、途中のディレクトリ
+    （確定の記録を含む）を消す。ほかの登録の項目と今の登録の needs_relogin には触れない。項目を消せなければ、記録を残して
+    決定 8 の文で止まる（打ち直しが捨て直す）。"""
+    if reg.child_config_dir(store, name, pending=True).is_dir():
+        _require_ok(account_files.item_delete(account_files.Target(store, name, environ, pending=True)), name)
+    if not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file() and owns_final(store, name, environ, rec):
+        _require_ok(account_files.item_delete(account_files.Target(store, name, environ)), name)
+    reg.discard(reg.pending_dir(store, name))
+    raise error
+
+
+def finish_commit(store: Path, name: str, rec: Mapping[str, Any], settle: Optional[Callable[[Optional[str], str], None]]) -> None:
+    """確定の後始末。前の世代の記録を片付けて（`settle`）から、途中のディレクトリ（確定の記録を含む）を消す。
+
+    記録を消すのは最後なので、間で止まっても打ち直しが記録から後始末を続ける。どちらも打ち直しても結果が変わらない。"""
+    if settle is not None:
+        settle(rec["old_generation"], rec["generation"])
     try:
         reg.discard(reg.pending_dir(store, name))
     except OSError:  # noqa: S110 ファイル: 登録は済んだ。残った途中のディレクトリは打ち直しか掃除が消す
         pass
-    if settle is not None:
-        settle(old, rec["generation"])
-    return rec["generation"]

@@ -159,9 +159,24 @@ def item_read(target: Target) -> Union[keychain.Result, str]:
     return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
 
 
-def item_write(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]:
-    """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。"""
-    return check_target(target) or keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT))
+def item_write(target: Target, body: dict[str, Any], create: bool = False) -> Union[keychain.Result, str]:
+    """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。
+
+    `create` なら項目が無いときだけ作り、既にあれば書かずに `duplicate`（I19。確かめから作成までの間に作られた項目を上書きしない）。"""
+    refused = check_target(target)
+    if refused:
+        return refused
+    return keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT), create=create)
+
+
+def body_digest(body: dict[str, Any]) -> str:
+    """`item_write` が書く中身の SHA-256（確定の記録に置き、本登録の項目がこの登録の書いたものかを見分ける。値は入れない）。"""
+    return text_digest(_dumps(body))
+
+
+def text_digest(text: str) -> str:
+    """項目から読んだ値の SHA-256（`body_digest` と比べる）。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def item_delete(target: Target) -> Union[keychain.Result, str]:

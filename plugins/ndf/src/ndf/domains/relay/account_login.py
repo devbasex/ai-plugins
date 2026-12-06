@@ -71,8 +71,14 @@ def require_claude(claude: str, env: Mapping[str, str]) -> None:
 def auth_env(environ: Mapping[str, str], config_dir: Path) -> dict[str, str]:
     """専用の設定ディレクトリで claude を打つ環境（親の認証の変数を外し、`CLAUDE_CONFIG_DIR` を置く）。"""
     # 親の認証を子のログインへ持ち込まない。認証の値・提供元の選択・認証のプロファイルは、登録済みアカウントの子と同じく
-    # 子の環境の表の account-drop の行から引く
-    drop = (*facts.ids("env", child="account-drop"), "NDF_CLAUDE_ACCOUNT", identity.env_name("relay-dir"))
+    # 子の環境の表の account-drop の行から引く。資格情報の保存先を上書きする変数（account-only-drop）も外し、claude が
+    # `CLAUDE_CONFIG_DIR` だけから項目の名前を決めるようにする（共有の資格情報へ書かせない。#5138 の決定 7）
+    drop = (
+        *facts.ids("env", child="account-drop"),
+        *facts.ids("env", child="account-only-drop"),
+        "NDF_CLAUDE_ACCOUNT",
+        identity.env_name("relay-dir"),
+    )
     env = {k: v for k, v in environ.items() if k not in drop}
     env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     return env
@@ -203,31 +209,38 @@ def _expired(store: Path, name: str, now: float) -> bool:
         return False
 
 
-def sweep_pending(store: Path, now: float) -> set[str]:
+def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> set[str]:
     """期限を過ぎた登録の途中の状態を捨て、捨てた名前を返す。
 
     捨てるのはその名前の登録の排他の中で期限を確かめ直してから。排他を持つ処理（認可コードを渡してログインの終わりを
-    待っている `_finish` など）があれば待たずに見送る（ログインを止めず、登録の途中の資格情報を消さない）。"""
+    待っている `_finish` など）があれば待たずに見送る（ログインを止めず、登録の途中の資格情報を消さない）。
+    `raise_for` の名前は、途中の項目を消せない失敗（`LoginError`）を呼び手へ投げる（その名前の登録が同じ削除を打ち直さない）。"""
     gone: set[str] = set()
     if not store.is_dir():
         return gone
     for e in store.iterdir():
         name = e.name.removeprefix(".pending-")
-        if name != e.name and _expired(store, name, now) and _discard_expired(store, name, now):
+        if name != e.name and _expired(store, name, now) and _discard_expired(store, name, now, strict=name == raise_for):
             gone.add(name)
     return gone
 
 
-def _discard_expired(store: Path, name: str, now: float) -> bool:
-    """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。"""
+def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -> bool:
+    """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。
+
+    項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。"""
     try:
         with reg.locked(store, name, wait=0):
             if not _expired(store, name, now) or _commit_path(store, name).exists():
                 return False  # 確定の途中（commit.json がある）は捨てない。打ち直しが続ける
             discard_pending(store, name)
             return True
-    except (reg.AccountLockTimeout, LoginError):  # noqa: NDF401 ファイル: 処理中の登録と、項目を消せない途中の状態は見送る（次の登録が始めに打つ掃除で捨てる）
+    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る
         return False
+    except LoginError:
+        if strict:
+            raise  # 登録する名前の途中の状態。消せない理由を登録の失敗として返す
+        return False  # 項目を消せない別の名前の途中の状態は見送る（その名前の登録が始めに打つ掃除で捨てる）
 
 
 def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
@@ -275,7 +288,7 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
         rfd = os.open(d / PENDING_FIFO, os.O_RDWR)  # 読み手を先に持つ（2 回目の書き込みを待たせない）
         ofd = os.open(d / PENDING_OUT, os.O_WRONLY | os.O_APPEND)
         try:
-            proc = subprocess.Popen([claude, "auth", "login"], env=env, stdin=rfd, stdout=ofd, stderr=ofd, start_new_session=True)
+            proc = _spawn_login(claude, env, rfd, ofd)
         except OSError as exc:
             raise LoginError("precondition", f"claude auth login を起動できない（{exc}）") from exc
         finally:
@@ -293,6 +306,11 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
         if not ok:
             discard_pending(store, name, environ)
     return Added(name, needs_code=True, url=url, expires_at=reg.iso_utc(expires))
+
+
+def _spawn_login(claude: str, env: Mapping[str, str], stdin: int, out: int) -> subprocess.Popen:
+    """`claude auth login` を新しいセッションで起動する（標準入力は認可コードの FIFO、出力は `login.out`）。"""
+    return subprocess.Popen([claude, "auth", "login"], env=env, stdin=stdin, stdout=out, stderr=out, start_new_session=True)
 
 
 def _wait_until(done: Callable[[], bool], seconds: float) -> bool:
@@ -399,7 +417,11 @@ def _discard_after(store: Path, name: str, environ: Mapping[str, str]) -> None:
 
 
 def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
-    """macOS: 確定の記録（`commit.json`）の続きから確定を続ける。新しいログインは始めない（I20）。"""
+    """macOS: 確定の記録（`commit.json`）の続きから確定を続ける。新しいログインは始めない（I20）。
+
+    `account.json` まで置いた後なら後始末（前の世代の片付けと途中のディレクトリの削除）だけを続ける。それより前なら、
+    確定を始めたときの登録が残っていること（世代が同じ）と、名前と本人がほかの登録と重ならないことを確かめ直してから続ける。
+    外れれば確定を捨てて止まる（削除された登録を復活させない・重なる登録を確定しない）。"""
     with reg.locked(store, name):
         rec = account_register.read_commit(store, name)
         if rec is None:  # 読めない記録は続きが分からない。途中の状態を捨てて 1 回目からやり直す
@@ -409,17 +431,12 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
             )
         who = account_register.commit_identity(rec)
         added = Added(name, needs_code=False, email=who.email, org_name=who.org_name or None)  # noqa: NDF501 ファイル: 組織名の無い本人は null
-        try:
-            done = reg.generation(store, name) == rec["generation"]
-        except reg.AccountError:  # 壊れた登録は世代が違うものとして確定を続ける
-            done = False
-        if done:  # account.json まで置いた後。途中のディレクトリだけが残っている
-            try:
-                reg.discard(reg.pending_dir(store, name))
-            except OSError:  # noqa: S110 ファイル: 登録は済んだ。残った途中のディレクトリは次の掃除が消す
-                pass
+        current = account_register.current_generation(store, name)
+        if current == rec["generation"]:  # account.json まで置いた後。後始末だけが残っている
+            account_register.finish_commit(store, name, rec, settle)
             return added
         reg.refuse_in_use(store, name)
+        _recheck_commit(store, name, environ, rec, current)
         body = None
         if rec["stage"] == "started":
             body = _resume_body(store, name, environ, rec)
@@ -429,31 +446,46 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
         return added
 
 
+def _start_over(name: str, why: str) -> LoginError:
+    return LoginError("refused", f"{why}ので、途中の登録を捨てた。ndf relay account add {name} の 1 回目からやり直す")
+
+
+def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any], current: Optional[str]) -> None:
+    """打ち直しの前に、1 回目の登録と同じ確かめをし直す。外れれば確定を捨てて `LoginError`。
+
+    確定を始めたときの登録の世代が今も同じか（壊れていた登録は、確定が `account.json` を消した後の無い状態も同じとみなす）、
+    名前が API キーと重ならないか、同じメールアドレスと組織の別の登録が無いかを見る。"""
+    old = rec["old_generation"]
+    if current != old and not (old == "" and current is None):
+        account_register.abandon(
+            store, name, environ, rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった")
+        )
+    if name in reg.key_names(store):
+        account_register.abandon(
+            store, name, environ, rec, LoginError("invalid", f"名前が登録済み API キーと重なる: {name}。途中の登録を捨てた")
+        )
+    who = account_register.commit_identity(rec)
+    owner = owner_of(store, who.email, who.org_id, other_than=name)
+    if owner:
+        account_register.abandon(
+            store, name, environ, rec, LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}。途中の登録を捨てた")
+        )
+
+
 def _resume_body(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> dict[str, Any]:
     """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。
 
-    項目が無ければ続けられないので、この登録のために書いた本登録の項目を消して途中の状態を捨て、1 回目からのやり直しを案内する。"""
+    項目が無いか中身を読み解けなければ続けられないので、確定を捨てて（途中の項目と、この確定が書いた本登録の項目を消してから
+    途中のディレクトリを消す。`account_register.abandon`）1 回目からのやり直しを案内する。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
-        _discard_unfinished(store, name, environ)
+        account_register.abandon(store, name, environ, rec, _start_over(name, "途中の資格情報が無くなっていた"))
     if isinstance(got, str) or got.kind != "ok":
         raise keychain_failure(got, name)  # 途中の項目も記録も消さない（ロックを解除して打ち直す）
     body = _parse_body(got.value)
     if body is None:
-        _discard_unfinished(store, name, environ)
+        account_register.abandon(store, name, environ, rec, _start_over(name, "途中の資格情報を読み解けなかった"))
     return body
-
-
-def _discard_unfinished(store: Path, name: str, environ: Mapping[str, str]) -> None:
-    """続けられない確定を捨てる。今の登録が無ければ本登録の項目を消す（今の登録があれば項目にも needs_relogin にも触れない）。必ず `LoginError`。"""
-    if not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file():
-        got = account_files.item_delete(_target(store, name, environ))
-        if isinstance(got, str) or got.kind != "ok":
-            raise keychain_failure(got, name)  # 記録を残す
-    reg.discard(reg.pending_dir(store, name))
-    raise LoginError(
-        "refused", f"途中の資格情報が無くなっていたので、途中の登録を捨てた。ndf relay account add {name} の 1 回目からやり直す"
-    )
 
 
 def add(
@@ -465,7 +497,7 @@ def add(
     macOS で確定の記録（`commit.json`）が残っていれば、`code` によらず記録の続きから確定を続ける。
     """
     now = time.time() if now is None else now
-    sweep_pending(store, now)
+    sweep_pending(store, now, raise_for=name)
     reg.check_name(name)
     if _commit_path(store, name).is_file():
         return _continue_commit(store, name, environ, now, settle)

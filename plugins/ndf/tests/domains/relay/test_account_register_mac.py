@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,26 +14,25 @@ from ndf.domains.relay import account_login
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
 
-MAC_CLAUDE = """#!/bin/sh
-# macOS の claude auth の代わり。login は URL を出して認可コードを待ち、ログインした目じるしのファイルを設定ディレクトリへ置く（資格情報は Keychain 側）
-if [ "$2" = "login" ]; then
-  echo "Open https://claude.ai/oauth/authorize?x=1"
-  read code
-  [ "$code" = "good" ] || exit 1
-  : > "$CLAUDE_CONFIG_DIR/.mac-login"
-  exit 0
-fi
-if [ "$2" = "status" ]; then
-  if [ -f "$CLAUDE_CONFIG_DIR/.mac-login" ]; then
-    echo '{"loggedIn": true, "email": "a@example.com", "orgId": "o1", "orgName": "Org"}'
-  else
-    echo '{"loggedIn": false}'
-  fi
-  exit 0
-fi
-exit 0
-"""
 BODY = {"claudeAiOauth": {"accessToken": "tok-a", "refreshToken": "ref-a"}}
+
+
+class _Login:
+    """ログインの子（`claude auth login`）の代わり。起動しない。認可の URL を出力へ書き、認可コードを受ける FIFO の読み手を持つ。"""
+
+    def __init__(self) -> None:
+        self.fds: list[int] = []
+        self.envs: list[dict] = []
+
+    def __call__(self, claude, env, stdin, out):
+        self.envs.append(dict(env))
+        self.fds.append(os.dup(stdin))  # 2 回目の書き込みが読み手の無い FIFO で失敗しないよう、子の代わりに持つ
+        os.write(out, b"Open https://claude.ai/oauth/authorize?x=1\n")
+        return SimpleNamespace(pid=999_999_999, poll=lambda: None)  # 実在しない pid（誤ってシグナルを送っても届かない）
+
+    def close(self) -> None:
+        for fd in self.fds:
+            os.close(fd)
 
 
 class _Crash(Exception):
@@ -64,10 +65,11 @@ class _Mac:
         ok = keychain.Result("ok", value=got) if got is not None else keychain.Result("not_found", code=44)
         return self._res("read", ok)
 
-    def write(self, config_dir, environ, payload, seconds):
+    def write(self, config_dir, environ, payload, seconds, create=False):
         from ndf.adapters import keychain
 
-        res = self._res("write", keychain.Result("ok"))
+        dup = create and self._key(config_dir, environ) in self.items
+        res = self._res("write", keychain.Result("duplicate", code=45) if dup else keychain.Result("ok"))
         if res.kind == "ok":
             self.items[self._key(config_dir, environ)] = payload
         return res
@@ -93,23 +95,24 @@ class _Mac:
 
 @pytest.fixture
 def mac(tmp_path, monkeypatch):
-    """macOS の登録の環境: 偽の Keychain・偽の claude・保存先を返す。"""
+    """macOS の登録の環境: 偽の Keychain・ログインの子と本人確認の差し替え・保存先を返す（claude も security も起動しない）。"""
     from ndf.domains.relay import account_files
 
     fake = _Mac()
     monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: True)
     for fn in ("read", "write", "delete", "exists"):
         monkeypatch.setattr(account_files.keychain, fn, getattr(fake, fn))
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    exe = bin_dir / "claude"
-    exe.write_text(MAC_CLAUDE)
-    exe.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    login = _Login()
+    monkeypatch.setattr(account_login, "_claude", lambda: "claude")
+    monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)
+    monkeypatch.setattr(account_login, "_spawn_login", login)
+    monkeypatch.setattr(account_login, "_start_time", lambda pid: None)  # 子は生きていない（止めるシグナルを送らない）
+    monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: reg.Identity("a@example.com", "o1", "Org"))
     store = tmp_path / "store"
-    env = {"PATH": os.environ["PATH"], "USER": "alice", "HOME": str(tmp_path / "home"), "CLAUDE_CONFIG_DIR": str(tmp_path / "shared")}
-    fake.store, fake.env = store, env
-    return fake
+    env = {"PATH": "/usr/bin:/bin", "USER": "alice", "HOME": str(tmp_path / "home"), "CLAUDE_CONFIG_DIR": str(tmp_path / "shared")}
+    fake.store, fake.env, fake.login = store, env, login
+    yield fake
+    login.close()
 
 
 def _mac_start(mac, name="work1"):
@@ -378,3 +381,116 @@ def test_5138_mac_a_commit_with_an_unreadable_pending_item_keeps_everything(mac,
     with pytest.raises(account_login.LoginError, match="ロックを解除"):
         account_login.add(mac.store, "work1", None, mac.env, now=2000.0)
     assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file() and _mac_item(mac, pending=True) is not None
+
+
+def test_5138_mac_login_child_does_not_get_the_secure_storage_override(mac):
+    """決定 7: 資格情報の保存先を上書きする変数をログインの子へ渡さない（共有の資格情報へ書かせない）。"""
+    mac.env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = str(mac.store.parent / "shared")
+    _mac_start(mac)
+    env = mac.login.envs[-1]
+    assert "CLAUDE_SECURESTORAGE_CONFIG_DIR" not in env
+    assert env["CLAUDE_CONFIG_DIR"] == str(reg.child_config_dir(mac.store, "work1", pending=True))
+
+
+def _stop_at_started(mac):
+    """記録を stage=started まで書き、本登録の項目へ書く手前で止める（書き込みの失敗。記録は残る）。"""
+    _mac_start(mac)
+    mac.fail["write"] = "locked"
+    with pytest.raises(account_login.LoginError):
+        _mac_login(mac)
+    del mac.fail["write"]
+    assert json.loads((reg.pending_dir(mac.store, "work1") / "commit.json").read_text())["stage"] == "started"
+
+
+def test_5138_mac_a_rerun_does_not_overwrite_an_item_created_by_another_registration(mac):
+    """I19: 止まっている間に名前の衝突した別の登録が本登録の項目を作ったら、打ち直しはそれを上書きも削除もしない。"""
+    _stop_at_started(mac)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.items[final] = "someone-elses"
+    with pytest.raises(account_login.LoginError) as exc:
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert exc.value.kind == "refused" and "別の名前" in str(exc.value)
+    assert mac.items[final] == "someone-elses" and _mac_item(mac, pending=True) is None
+    assert not reg.pending_dir(mac.store, "work1").exists() and reg.names(mac.store) == []
+
+
+def test_5138_mac_a_rerun_refuses_an_owner_registered_meanwhile(mac):
+    """止まっている間に同じ本人が別の名前で登録されたら、打ち直しは確定せずに途中の状態を捨てる。"""
+    _stop_at_started(mac)
+    other = reg.account_dir(mac.store, "work2")
+    other.mkdir()
+    reg.write(other / reg.ACCOUNT_FILE, {"name": "work2", "email": "a@example.com", "org_id": "o1", "generation": "b" * 32})
+    with pytest.raises(account_login.LoginError, match="同じメールアドレスと組織で登録済み: work2"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert reg.names(mac.store) == ["work2"] and _mac_item(mac) is None and _mac_item(mac, pending=True) is None
+    assert not reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_5138_mac_a_rerun_does_not_revive_a_removed_registration(mac, monkeypatch):
+    """登録し直しを止めている間に登録が外されたら、打ち直しは登録を戻さず、この確定が書いた項目を消す。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+    real = _crash_before(monkeypatch, "placing")
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    shutil.rmtree(reg.account_dir(mac.store, "work1"))  # account remove の代わり
+    with pytest.raises(account_login.LoginError, match="登録が外されたか置き換わった"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert reg.load(mac.store, "work1") is None and _mac_item(mac) is None and _mac_item(mac, pending=True) is None
+    assert not reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_5138_mac_an_unparsable_pending_item_is_deleted_with_the_commit(mac):
+    """読み解けない途中の項目は、途中のディレクトリと一緒に消す（残すと同じ名前の登録が毎回拒まれる）。"""
+    _stop_at_started(mac)
+    mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = "not json"
+    with pytest.raises(account_login.LoginError, match="1 回目からやり直す"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert _mac_item(mac, pending=True) is None and not reg.pending_dir(mac.store, "work1").exists()
+    assert _mac_start(mac).needs_code
+
+
+def test_5138_mac_a_rerun_removes_the_old_config_the_new_login_did_not_create(mac, monkeypatch):
+    """Value 3: 新しいログインが .claude.json を作らなかった登録し直しは、置く直前で止まって打ち直しても前の oauthAccount を残さない。"""
+    d = _registered_for_relogin(mac)
+    (d / reg.CONFIG_FILE).write_text('{"oauthAccount": {"emailAddress": "old"}}')
+    _mac_start(mac)
+    real = account_register._replace_on_relogin
+
+    def crash(*a, **k):
+        raise _Crash("before placing")
+
+    monkeypatch.setattr(account_register, "_replace_on_relogin", crash)
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_replace_on_relogin", real)
+    assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
+    assert not (d / reg.CONFIG_FILE).exists() and not reg.load(mac.store, "work1").needs_relogin
+
+
+def test_5138_mac_a_rerun_after_placement_still_settles_the_old_generation(mac):
+    """Value 3: 置いた直後に止まっても、打ち直しが前の世代の後始末を続ける。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+
+    def stop(old, new):
+        raise _Crash("after placement")
+
+    mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = json.dumps(BODY)
+    with pytest.raises(_Crash):
+        account_login.add(mac.store, "work1", "good", mac.env, now=1001.0, settle=stop)
+    settled = []
+    account_login.add(mac.store, "work1", None, mac.env, now=1002.0, settle=lambda old, new: settled.append((old, new)))
+    assert settled == [("a" * 32, reg.generation(mac.store, "work1"))]
+    assert not reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_5138_mac_an_expired_pending_item_that_cannot_be_deleted_is_tried_once(mac):
+    """期限切れの途中の項目を消せなければ、同じ名前の登録はその失敗で止まり、同じ削除を打ち直さない。"""
+    _mac_start(mac)
+    mac.fail["delete"] = "locked"
+    mac.calls.clear()
+    with pytest.raises(account_login.LoginError, match="ロックを解除"):
+        account_login.add(mac.store, "work1", None, mac.env, now=5000.0)
+    assert mac.calls.count("delete") == 1

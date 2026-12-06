@@ -41,7 +41,7 @@ class _FakeKeychain:
         got = self.items.get(self._key(config_dir, environ))
         return keychain.Result("ok", value=got) if got is not None else keychain.Result("not_found", code=44)
 
-    def write(self, config_dir, environ, payload, seconds):
+    def write(self, config_dir, environ, payload, seconds, create=False):
         self.calls.append("write")
         if self.fail:
             return keychain.Result(self.fail)

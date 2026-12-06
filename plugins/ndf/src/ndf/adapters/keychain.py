@@ -29,7 +29,7 @@ FALLBACK_ACCOUNT = "claude-code-user"
 # 対話モードの 1 行を読む領域は 4096 バイトで、改行と終端の文字を除いた大きさ（決定 4）
 LINE_LIMIT = 4094
 _ACCOUNT_OK = re.compile(r"[A-Za-z0-9._-]+")
-_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found"}
+_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found", 45: "duplicate"}
 _HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
 
 # 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
@@ -39,7 +39,7 @@ _default_failed_at: Optional[float] = None
 
 @dataclass(frozen=True)
 class Result:
-    """`security` の結果。`kind` は ok・locked・denied・not_found・unavailable・timeout・failed・too_long。"""
+    """`security` の結果。`kind` は ok・locked・denied・not_found・duplicate・unavailable・timeout・failed・too_long。"""
 
     kind: str
     value: str = field(default="", repr=False)
@@ -95,10 +95,11 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     return Result("ok", value=done.stdout, code=0, seconds=elapsed)
 
 
-def _add_line(config_dir: str, environ: Mapping[str, str], payload: str) -> str:
-    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。"""
+def _add_line(config_dir: str, environ: Mapping[str, str], payload: str, create: bool = False) -> str:
+    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。`create` なら `-U` を付けない（既にあれば失敗する）。"""
     hexed = payload.encode("utf-8").hex()
-    return f'add-generic-password -U -a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
+    update = "" if create else "-U "
+    return f'add-generic-password {update}-a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
 
 
 def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool:
@@ -138,11 +139,13 @@ def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     return Result("ok", value=value, code=got.code, seconds=got.seconds)
 
 
-def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float) -> Result:
-    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
+def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float, create: bool = False) -> Result:
+    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。
+
+    `create` なら、項目が無いときだけ作る。既にあれば書かずに `duplicate`（確かめと作成の間に別の登録が作った項目を上書きしない）。"""
     if not line_fits(config_dir, environ, payload):
         return Result("too_long")
-    got = _run(["-i"], _add_line(config_dir, environ, payload) + "\n", seconds)
+    got = _run(["-i"], _add_line(config_dir, environ, payload, create) + "\n", seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
