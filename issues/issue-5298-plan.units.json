@@ -20,10 +20,18 @@
         "plugins/ndf/src/ndf/progress/lane/rules.py::touches_wait",
         "plugins/ndf/src/ndf/progress/lane/rules.py::phase_wait",
         "plugins/ndf/src/ndf/progress/lane/rules.py::held_waits",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::PhaseWait",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::EXCLUSION_WAITS",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::next_row",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::_after_depth",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::_source_pending",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::wakeable_lanes",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::observation_urgent",
         "plugins/ndf/src/ndf/progress/lane/waits.py",
-        "plugins/ndf/src/ndf/progress/lane/__init__.py"
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/tests/progress/test_run_hold.py"
       ],
-      "lines": 270,
+      "lines": 420,
       "criteria": [],
       "after": []
     },
@@ -144,7 +152,9 @@
         "plugins/ndf/src/ndf/progress/plan/run_order.py::write_order",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::close_request",
         "plugins/ndf/tests/progress/test_lane_order.py",
-        "plugins/ndf/tests/progress/test_plan_run_order.py"
+        "plugins/ndf/tests/progress/test_plan_run_order.py",
+        "plugins/ndf/src/ndf/progress/plan/touches.py::_one_round",
+        "plugins/ndf/src/ndf/progress/plan/touches.py::Cycle"
       ],
       "lines": 420,
       "criteria": [
@@ -165,7 +175,6 @@
         "plugins/ndf/src/ndf/progress/lane/types.py::LaneSpec",
         "plugins/ndf/src/ndf/progress/lane/types.py::DefaultAfter",
         "plugins/ndf/src/ndf/progress/lane/fold.py::_changed_spec",
-        "plugins/ndf/src/ndf/progress/lane/fold.py::_fold_order_record",
         "plugins/ndf/src/ndf/progress/plan/run_order.py::write_order",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::change_lanes",
         "plugins/ndf/tests/progress/test_plan_run_order.py",
@@ -200,7 +209,9 @@
         "plugins/ndf/src/ndf/progress/plan/run_snapshot.py::Snapshot",
         "plugins/ndf/src/ndf/progress/plan/status_view.py::_lane_items",
         "plugins/ndf/contracts/workflow/progress.json",
-        "plugins/ndf/tests/progress/test_plan_run_order.py"
+        "plugins/ndf/tests/progress/test_plan_run_order.py",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_fold_order_record",
+        "plugins/ndf/src/ndf/progress/plan/run.py::snapshot_of"
       ],
       "lines": 500,
       "criteria": [
