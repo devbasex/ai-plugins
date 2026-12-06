@@ -5,6 +5,11 @@
       "max": 640,
       "measured": "2026-12-05",
       "commit": "ab13452eda57701d103880b7fed8fe60456e178b"
+    },
+    "banned-word-migrating": {
+      "max": 7078,
+      "measured": "2026-12-06",
+      "commit": "b60abfc5ea312f26a4d8fa282271ac79e8f50f4c"
     }
   }
 }

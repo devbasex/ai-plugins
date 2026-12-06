@@ -43,9 +43,10 @@ def test_the_count_must_equal_a_limit_that_never_rises(count, current, base, wor
     assert all(word in why["copy-dup"] for word in words)
 
 
-def test_a_rule_without_a_limit_stops():
+def test_a_rule_without_a_limit_stops_only_when_it_has_findings():
     with pytest.raises(CheckError, match="fresh"):
-        ratchet.verdicts({"fresh": 0}, limits(5), {})
+        ratchet.verdicts({"fresh": 1}, limits(5), {})
+    assert ratchet.verdicts({"fresh": 0, "copy-dup": 5}, limits(5), {}) == {}
 
 
 @pytest.mark.parametrize(
@@ -106,10 +107,13 @@ def _refused(*_args, **_kwargs):
     raise PermissionError("denied")
 
 
-def _answer(monkeypatch, plugin, objects: bytes = b"") -> list[str]:
-    """git の応答を渡した値にする（`objects` は `cat-file --batch` の出力）。渡した標準入力を返す並びへ足す。"""
+def _answer(monkeypatch, plugin, objects: bytes = b"", changed: bytes = b"") -> list[str]:
+    """git の応答を渡した値にする（`objects` は `cat-file --batch` の出力、`changed` は変えたファイルの NUL 区切りの一覧）。
+
+    渡した標準入力を返す並びへ足す。Git に追加していないファイルは無い。
+    """
     asked = []
-    answers = {"--show-toplevel": f"{plugin.repo}\n".encode(), "HEAD": b"c1\n", "--batch": objects}
+    answers = {"--show-toplevel": f"{plugin.repo}\n".encode(), "HEAD": b"c1\n", "--batch": objects, "--": changed, "-z": b""}
 
     def git(_root, *args, stdin=""):
         asked.append(stdin)
@@ -188,6 +192,15 @@ def test_one_more_finding_shows_the_count_and_lists_the_places_only_when_asked(p
     assert [i["path"].rsplit("/", 1)[-1] for i in report["items"]] == ["a.py", "ratchet.json"]
 
 
+def test_one_more_finding_lists_the_places_in_changed_files(plugin, checked, monkeypatch):
+    plugin.write(ratchet.RATCHET_REL, body(0))
+    rel = (plugin.root / "src/ndf/a.py").relative_to(plugin.repo).as_posix()
+    _answer(monkeypatch, plugin, changed=f"{rel}\0".encode())
+    code, report = checked()
+    assert code == exit_codes.code_of("failed")
+    assert [i["path"].rsplit("/", 1)[-1] for i in report["items"]] == ["a.py", "ratchet.json"]
+
+
 def test_a_check_that_does_not_select_the_rule_does_not_read_the_limit(plugin, checked):
     (plugin.root / ratchet.RATCHET_REL).unlink()
     assert checked("--only", "I3")[0] == 0
@@ -250,5 +263,6 @@ def test_an_unknown_base_stops(plugin, checked, monkeypatch):
     assert code == exit_codes.unreadable_code() and "nope" in report["summary"]
 
 
-def test_the_plugin_limit_file_has_a_row_for_every_ratcheted_rule():
-    assert set(ratchet.baseline(Path(ratchet.__file__).with_name("ratchet.json"))) == set(run.RATCHETED)
+def test_the_plugin_limit_file_has_rows_only_for_ratcheted_rules():
+    # 件数が 0 の規則は行を省ける（移行中の語をすべて外した後など）。行の無い規則が 1 件以上なら ndf check が止まる
+    assert set(ratchet.baseline(Path(ratchet.__file__).with_name("ratchet.json"))) <= set(run.RATCHETED)
