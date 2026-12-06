@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 
+import httpx
 import pytest
 
 from ndf.contracts import worker_kinds
@@ -479,33 +480,49 @@ def test_5119_cd_runs_read_the_next_page_until_they_reach_the_dispatch():
     assert asked == [1, 2] and len(got) == release_ports.LIST_LIMIT + 1 and got[-1]["status"] == "in_progress"
 
 
+def _refuse(status):
+    return lambda request: httpx.Response(status, json={"message": "x"})
+
+
+def _throw(kind):
+    def handler(request):
+        raise kind("切れた", request=request)
+
+    return handler
+
+
 @pytest.mark.parametrize(
-    ("failure", "unsure"),
+    ("handler", "unsure"),
     [
-        (dict(status=422), False),
-        (dict(status=0, unreached=True), False),
-        (dict(status=502), True),
-        (dict(status=0), True),
+        (_refuse(422), False),
+        (_throw(httpx.ConnectError), False),
+        (_throw(httpx.ConnectTimeout), False),
+        (_refuse(502), True),
+        (_throw(httpx.ReadTimeout), True),
+        (_throw(httpx.RemoteProtocolError), True),
     ],
 )
-def test_pr_5319_a_dispatch_that_github_may_have_taken_is_told_apart_from_a_refused_one(failure, unsure):
-    """r2-3: 4xx と届かなかった要求は断られた起動、5xx と応答の無い要求は受けたか分からない起動として上げる。"""
+def test_pr_5319_a_dispatch_that_github_may_have_taken_is_told_apart_from_a_refused_one(handler, unsure):
+    """r2-3・r3-1・r3-2: 4xx と送り出す前の失敗は断られた起動、5xx と送った後に応答が切れた要求は受けたか分からない起動として上げる。
+    githubkit の例外の写し（`github_limits.failure_of`）を通し、起動の要求は共通の再試行で送り直さない（1 回だけ）。"""
     from types import SimpleNamespace
 
-    from ndf.adapters.github import GitHubError
+    from ndf.adapters import github
     from ndf.progress.plan import release_shared as shared
 
-    class _Down:
-        repo = "o/r"
+    sent = []
 
-        def rest(self, method, path, payload=None, params=None):
-            raise GitHubError("起動できない", **failure)
+    def record(request):
+        sent.append((request.method, request.url.path))
+        return handler(request)
 
     real = object.__new__(release_ports._Real)
-    real.hub, real.workflow, real.strategy = _Down(), "release-cd.yml", SimpleNamespace(production="prod")
+    real.hub = github.GitHub("o/r", github.client(auth="t", transport=httpx.MockTransport(record)))
+    real.workflow, real.strategy = "release-cd.yml", SimpleNamespace(production="prod")
     with pytest.raises(shared.PortError) as raised:
         real.dispatch({"step": "assemble"})
     assert isinstance(raised.value, shared.DispatchUnsure) is unsure
+    assert sent == [("POST", "/repos/o/r/actions/workflows/release-cd.yml/dispatches")]
 
 
 def test_5119_a_new_dispatch_id_is_made_each_time():

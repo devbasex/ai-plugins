@@ -289,14 +289,15 @@ class _Real:
         at = _now()
         given = {k: str(v) for k, v in inputs.items() if v is not None}
         try:
-            self.hub.rest(
+            # 共通の再試行（5xx の送り直し）を使わない。受けたか分からない起動は、呼び手が実行の一覧で確かめる（PR 5319 の r3-2）
+            self.hub.sending_once(lambda: None).rest(
                 "POST",
                 f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/dispatches",
                 {"ref": self.strategy.production, "inputs": given},
             )
         except github.GitHubError as exc:
-            # 届かなかった要求と 4xx は GitHub が受けていない。応答が無い・5xx は受けたか分からない（PR 5319 の r2-3）
-            refused = exc.unreached or HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
+            # 送り出す前の失敗と 4xx は GitHub が受けていない。送った後に応答が切れた・5xx は受けたか分からない（PR 5319 の r2-3・r3-1）
+            refused = exc.unsent or HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
             raise (shared.PortError if refused else shared.DispatchUnsure)(f"CD の workflow を起動できない: {exc}") from None
         return at
 
