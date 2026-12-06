@@ -69,6 +69,18 @@ def test_4304_reading_and_present_take_the_material_the_gate_wrote(tmp_path):
     assert given("reading", "--material") == given("present", "--material") == final
 
 
+def test_5119_a_generation_launched_before_the_worktree_was_kept_reads_it_from_the_saved_plan(monkeypatch, tmp_path):
+    # 起動の値に作業場所を持たない、更新の前に起動した世代も、組んだプランの作業場所から push 済みの HEAD を読む（PR 5212 の r6-3）
+    monkeypatch.setattr(release_ports, "_alive", lambda pid: True)
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = tmp_path, tmp_path
+    where = real.generation_dir(1)
+    where.mkdir()
+    (where / release_ports.LAUNCH_FILE).write_text(json.dumps({**VALUES, "attempt": 1, "pid": 1}), encoding="utf-8")
+    (where / release_ports.PLAN_FILE).write_text(json.dumps({"worktree": "/w/.worktrees/release/v1.0.1", "steps": []}), encoding="utf-8")
+    assert real.plan_result(1) == {"status": None, "values": {**VALUES, "worktree": "/w/.worktrees/release/v1.0.1"}}
+
+
 def test_4304_a_dead_assembly_plan_is_launched_again_up_to_the_limit_then_fails(monkeypatch, tmp_path):
     spawned = []
 
@@ -152,7 +164,11 @@ def test_5119_each_generation_checks_out_and_cleans_its_own_worktree_and_local_b
     # 引数は remote・版上げのブランチ・作業場所・組み立ての時点の HEAD・この世代のローカルのブランチ
     assert first[1] == second[1] == "release/v1.0.1" and first[3] == second[3] == "c0"
     assert first[2] != second[2] and first[4] != second[4]
-    assert all(a["guide-clean"][1] == a["guide-worktree"][2] and a["guide-clean"][3] == a["guide-worktree"][4] for a in args)
+    # 片付けは何も消さず、残したこの世代の作業場所とブランチを知らせるだけ（PR 5212 の r6-1）
+    assert all(a["guide-clean"] == [a["guide-worktree"][2], a["guide-worktree"][4]] for a in args)
+    assert not any(w in plans[0]["steps"][3]["run"][2] for w in ("worktree remove", "update-ref", "branch -D"))
+    # 既存の作業場所は切り替えず、ブランチと HEAD が組み立ての時点と同じときだけ使う（r6-2）
+    assert "checkout -B" not in plans[0]["steps"][0]["run"][2]
     # この世代のローカルのブランチは、版上げのブランチの書式にも合わず、別の計画とも重ならない
     assert not release_ports.is_bump_branch({}, first[4])
     other = release_ports.assembly_plan({"generation": 1, "batch": ["r"], "level": None, **VALUES}, ["docs/g.md"], repo, "origin", "p10")

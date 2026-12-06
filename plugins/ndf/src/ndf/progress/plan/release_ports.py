@@ -99,8 +99,9 @@ def guide_place(repo: Path, branch: str, plan: str, generation: int) -> tuple[Pa
     """計画 `plan` の世代 `generation` の書き足しの作業場所と、そのローカルのブランチの名前（`<branch>@<計画>-g<世代>`）。
 
     世代ごとに別にする。取り下げで残した前の世代の作業場所とブランチを、後の世代のチェックアウト（`checkout -B` は同じパスの
-    無視対象のファイルを上書きする）と片付け（`git worktree remove` は無視対象のファイルを消す）の対象にせず、公開済みの前の
-    ブランチが新しい HEAD の祖先でないことで組み立てを止めないためである。`@` を挟むので、版上げのブランチの書式にも合わない。"""
+    無視対象のファイルを上書きする）の対象にせず、公開済みの前のブランチが新しい HEAD の祖先でないことで組み立てを止めない
+    ためである。どの世代の作業場所とブランチも、プランは消さずに残す（利用者のファイルや reflog にだけ残るコミットを承認なしに
+    失わない）。`@` を挟むので、版上げのブランチの書式にも合わない。"""
     tag = re.sub(r"[^0-9A-Za-z._-]", "-", f"{plan}-g{generation}" if plan else f"g{generation}")
     local = f"{branch}@{tag}"
     return places.resolve("worktrees", repo) / local, local
@@ -382,6 +383,12 @@ class _Real:
             return None
         values = json.loads(launched.read_text(encoding="utf-8"))
         pid, attempt = values.pop("pid", None), values.pop("attempt", 1)
+        if "worktree" not in values:
+            # 作業場所を起動の値に残す前のバージョンで起動した世代は、組んだプランの作業場所から補う（更新をまたいで再開しても push 済みの
+            # 書き足しの HEAD を読む）
+            saved = read_json(where / PLAN_FILE)
+            if isinstance(saved, dict) and isinstance(saved.get("worktree"), str):
+                values["worktree"] = saved["worktree"]
         state_dir = Path(assemble_decide.state_dir_for(str(where / PLAN_FILE), None, str(self.root)))
         record = read_json(state_dir / runner.RUN_FILE)
         done = runner.stored_result(state_dir, durable.run_name(record["key"])) if record is not None else None
@@ -533,7 +540,7 @@ class _Real:
 
 def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
     """計画 `spec`（耐久ワークフローの起動の値）の組み立ての口。`base` は世代の保存先を置くディレクトリ。"""
-    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base, str(spec.get("plan_id") or ""))
+    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base, str(spec["plan_id"]))
     return ra.Ports(
         dispatch=real.dispatch,
         latest_run=real.latest_run,
