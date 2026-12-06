@@ -285,6 +285,11 @@ def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], po
     return {n: got.get(n) for n in numbers}
 
 
+def _bundle(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> Bundle:
+    """まとめたリクエストの PR を一括照会し（`_sprint_pulls`）、その結果で分ける（`bundle_of`）。"""
+    return bundle_of(requests, batch, _sprint_pulls(requests, batch, ports))
+
+
 def _previous(view: lane.PlanView) -> Optional[dict[str, Any]]:
     """片付ける版上げの記録: 閉じた `release_ready`・`release_stuck` のうち、PR かブランチを持つ最後のもの。無ければ None。"""
     held = [r.body for r in view.requests.values() if r.closed is not None and r.body.get("kind") in (RELEASE_READY, RELEASE_STUCK)]
@@ -541,7 +546,7 @@ def _start(spec: Mapping[str, Any], batch: list[str], requests: Mapping[str, lan
     workflow）ときは、`returned` を書いたうえで残りの `release_stuck` を開く。開いている PR はこの計画が作ったものではないので、
     採りも片付けもしない（中身に PR とブランチを持たせない）。残りが無ければ、`returned` だけを書き、外を読まない。
     """
-    bundle = bundle_of(requests, batch, _sprint_pulls(requests, batch, ports))
+    bundle = _bundle(requests, batch, ports)
     why = _blocker(bundle, ports, before_start=True)
     if why is not None:
         return _stuck_returning(spec, bundle, None, NONE, why)
