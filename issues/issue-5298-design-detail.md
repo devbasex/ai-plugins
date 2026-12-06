@@ -43,12 +43,12 @@ progress/
 | `plugins/ndf/src/ndf/progress/lane/merge_files.py` | 新設 | 重なってもマージで解くファイルの一覧を持ち、パスが当たるかを答える | `pathspec` | `MergeFiles` | `build_merge_files`、`MergeFiles.matches` |
 | `plugins/ndf/src/ndf/progress/lane/lift.py` | 新設 | 既定の順序で足した待ちのうち、外せるものを決める | `lane/rules`、`lane/types` | `lift` | `lift_candidates`、`lift_decide` |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 一覧・足した待ちの記録・判定の入力の印・閉じた結果の語の欄を足す | `lane/merge_files` | `PlanView`・`LaneSpec`・`Request`・`ScopeChange`・`DefaultAfter`・`Checked` | 欄の追加と、定数 `PLAN_INPUT_KINDS`・`LANE_INPUT_KINDS`・`MERGE_FILES_SET`（関数は無い） |
-| `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい種類の事象と、足した待ちの記録を畳み込む | `lane/types`、`lane/merge_files` | `fold` | `_changed_spec`、`_fold_closed`、`_scope_change`、`_fold_merge_files`、`_fold_order_record`、`_note_input`、`input_seq` |
+| `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい種類の事象と、足した待ちの記録を畳み込む | `lane/types`、`lane/merge_files` | `fold` | `_changed_spec`、`_fold_closed`、`_fold_merge_files`、`_fold_order_record`、`_note_input`、`input_seq` |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | マージで解ける重なりを判定し、I13・知らせの材料・既定の順序に使う | `lane/types`、`lane/merge_files` | `rules` | `overlap_path`、`merge_solvable`、`pair_solvable`、`design_listed`、`_touch_pairs`、`_touch_hits`、`_id_pair_errors`、`_hits`、`overlap_pairs`、`default_order` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画の読み込みで判定の入力の印を作る | `lane/fold` | `lane` | `read_view`（中身だけ。名前の再公開を足す） |
 | `plugins/ndf/src/ndf/progress/plan/merge_sync.py` | 新設 | 設定ファイルの一覧を読み、計画の記録の最後の値と違えば追記する | `adapters/git`、`contracts`、`lane` | `merge_sync` | `read_merge_files`、`sync_merge_files` |
-| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`、`close_request`（名前だけ: `_add_lane`・`_init`・`start_from`・`resume_plan`） |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 設定ファイルを前処理で読み、診断を結果の `warnings` へ載せる | `plan/merge_sync` | `cli` | `_read_merge_files`、`_warn_merge_files`（名前だけ: `_cmd_set`・`_cmd_lane_add`・`_cmd_create`） |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`、`close_request`。ほかに、引数 `merge` を受け渡すために引数と呼び出しだけを変える関数: `_add_lane`・`_init`・`start_from`・`resume_plan` |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 設定ファイルを前処理で読み、診断を結果の `warnings` へ載せる | `plan/merge_sync` | `cli` | `_read_merge_files`、`_warn_merge_files`。ほかに、引数 `merge` を受け渡すために呼び出しだけを変える関数: `_cmd_set`・`_cmd_lane_add`・`_cmd_create` |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes set` の `--touches` の説明に、一覧のファイルの重なりを数えないことを足す | なし | `cli_parser` | `parser`（`help=` だけ） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 観測で一覧を同期し、一覧が変わったら全行を比べ直す | `plan/merge_sync` | `touches` | `_one_round`、`_compare_body`、`compare_overlaps`、`_compared_pairs`、`Cycle.merge_source`（欄） |
 | `plugins/ndf/src/ndf/progress/plan/touches_decide.py` | 変更 | 重なりの知らせに判定の材料を載せ、一覧が変わったとき作り直す | `lane/rules` | `touches_decide` | `_overlap_notice`、`overlap_notices`、`_kept_pairs` |
@@ -81,9 +81,9 @@ progress/
 | `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None, merge=None) -> None` | 引数 `merge` を `change_lanes` へ渡す。返り値と断り方は変えない |
 | `create_plan` | `plan/__init__.py` | 変更 | `(conn, repo, doc, start, sprint_plans=None, source=None, merge=None) -> str` | 変える前は、レーンを書いた後に作成の検査を 1 回かけた。変えた後は、検査の前に `merge` を同期する |
 | `start_plan` | `plan/__init__.py` | 変更 | `(conn, pid, merge=None) -> str` | 変える前は、計画の状態を始めるだけだった。変えた後は、計画の状態を始めるのに加えて、`merge` があれば一覧を同期する。計画の検査はかけず、断らない |
-| `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | ロックの直後に同期し、変更前の検査を同期した後の一覧で取る |
+| `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | 変える前から、ロックを取った後に変更前の検査を取っている。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `_one_round` | `plan/touches.py` | 変更 | `(ctx: Cycle) -> None`（同じ） | 変える前は、設計の記録・比べ直し・差分の記録を順に行った。変えた後は、最初の比べ直しの前に `read_merge_files(Path(ctx.spec["cwd"]))` を 1 回だけ呼び、結果を入れた `MergeSource` を `ctx.merge_source` に置く（ロックの外でファイルを読む） |
-| `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 設定ファイルを読まない。1 周に 2 回呼ばれても、同じ `ctx.merge_source` を `_compare_body` が使う |
+| `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 変えた後も、この関数は設定ファイルを読まない（読むのは `_one_round`）。1 周に 2 回呼ばれても、`_compare_body` は同じ `ctx.merge_source` を使う |
 | `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, ctx.merge_source, "workflow")` を呼ぶ。読み直したときは `sync_merge_files` が `ctx.merge_source.read` を置き換える |
 | `_lane_items` | `plan/status_view.py` | 変更 | シグネチャは同じ | 変える前は行ごとの状態だけを出した。変えた後は、レーンの `default_after` に最後の理由があれば、組ごとに「外さなかった理由」として出す |
 | `_plan_metrics` | `plan/status_view.py` | 変更 | シグネチャは同じ | 計画の出力に、一覧の診断（`merge_files_invalid`）があれば載せる |
@@ -97,7 +97,7 @@ progress/
   - 事前条件: `lane.lock_plan` を取った後で、同じトランザクションの中で呼ぶ（読み直しと追記の間に、ほかの書き込みを入れないため）
   - 手順: ロックの下で `source.read.path` の今の印（`stat`）を取り、`source.read.stamp` と違えば、ロックの下でそのファイルを読み直して `source.read` を置き換える。その後で記録の最後の値と比べる
   - 事後条件: 計画の最後の `merge_files_set` が、ロックを取った時点の設定ファイルの内容と等しい。等しければ何も書かない
-  - 印を見る理由: 読み込みをロックの外に置くと、観測が古い一覧を読み、その後に設定を更新した利用者の `set` が新しい一覧を先に同期し、観測がロックを取った後に古い一覧を追記して巻き戻せる。ロックの下で印を見れば、後からロックを取った側は必ずその時点のファイルを書くので、同期の結果はロックを取った順だけで決まる。ロックの下で毎回ファイルを読み直さないのは、変わっていない通常の場合に、JSON の解析とパターンの検証を `stat` 1 回で済ませるためである。主の作業ディレクトリを求める `git` は、`path` を使い回してロックの下では呼ばない
+  - 印を見る理由: 読み込みをロックの外に置くと、観測が古い一覧を読み、その後に設定を更新した利用者の `set` が新しい一覧を先に同期し、観測がロックを取った後に古い一覧を追記して、記録を古い一覧へ巻き戻してしまう。ロックの下で印を見れば、後からロックを取った側は必ずその時点のファイルを書くので、同期の結果はロックを取った順だけで決まる。ロックの下で毎回ファイルを読み直さないのは、変わっていない通常の場合に、JSON の解析とパターンの検証を `stat` 1 回で済ませるためである。主の作業ディレクトリを求める `git` は、`path` を使い回してロックの下では呼ばない
   - 副作用: 計画のステートマシンへ `merge_files_set` を 1 件追記する。書き込み元 `actor` は、オーガナイザーのコマンドなら `organizer`、観測なら `workflow`
 - `read_merge_files`
   - 副作用: ファイルの読み込みと、`git` で主の作業ディレクトリを求める処理（`main_worktree_of`）
@@ -136,7 +136,7 @@ progress/
 | オーガナイザーのコマンドの同期と、観測の同期 | 計画の `merge_files_set` | 計画のロック（`lane.lock_plan`）の下で、最後の値を読み直してから追記する | 同じ値なら書かない。2 つが同じ一覧を同時に書こうとしても、後の方が最後の値と等しいので書かない |
 | 設定ファイルの読み込み（ロックの外）と、別の処理の同期 | `.ndf/project.json` と計画の `merge_files_set` | ロックの下で設定ファイルの印（`stat`）を `MergeFilesRead.stamp` と比べ、違えば読み直してから比べる | 読んだ順とロックを取った順が逆になっても、後からロックを取った側がその時点の内容を書くので、古い一覧で巻き戻さない |
 | 観測の 1 周の中の 2 回の比べ直し | `Cycle.merge_source` | 1 周で 1 回だけ読み、2 回目は同じ結果を使う。ロックの下の印の比較は 2 回とも行う | 周の途中で設定が変わったときだけ、2 回目の同期で読み直す |
-| 同期と、#5299 の `change_lanes` | `change_lanes` の中のロックの直後 | 同じトランザクション。断られると同期の追記も戻る | 次の観測かコマンドで同期し直す |
+| 同期と、#5299 が作る `change_lanes`（複数のレーンの変更を 1 回で記録する関数） | `change_lanes` の中のロックの直後 | 同じトランザクション。断られると同期の追記も戻る | 次の観測かコマンドで同期し直す |
 
 ### 既存の部品の再利用
 
@@ -299,7 +299,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `_fold_order_record` | `lane/fold.py` | 新設 | `(view: PlanView, d: model.EventDraft, seq: int) -> PlanView` | `default_order_kept` で組の最後の理由を更新し、`default_order_checked` で `view.checked` を置き換える |
 | `_fold_merge_files` | `lane/fold.py` | 新設 | `(view: PlanView, d: model.EventDraft, seq: int) -> PlanView` | `merge_files_set` から `merge_files`・`merge_files_invalid`・`merge_files_seq` を作る |
 | `_fold_closed` | `lane/fold.py` | 変更 | `(view, d) -> PlanView`（同じ） | 変える前は閉じた中身のうち `release` と `level` だけを写した。変えた後は `rule` も `Request.closed_rule` へ写す |
-| `_scope_change` | `lane/fold.py` | 変更 | `(view, seq, lane, body) -> PlanView`（同じ） | #5299 の `batch` を `ScopeChange` へ写す（#5299 が足す） |
+| `_scope_change` | `lane/fold.py` | この課題では変えない | `(view, seq, lane, body) -> PlanView`（同じ） | 先に入る #5299（複数のレーンの変更を 1 回で記録する課題）が、一括の変更の識別子 `batch` を `ScopeChange` へ写すよう変える。この課題は、#5299 が変えた後の関数をそのまま使う |
 | `_note_input` | `lane/fold.py` | 新設 | `(view: PlanView, ev: model.Event) -> PlanView` | 判定の入力を変える種類の事象なら、`input_seqs` のこの計画の番号を進める |
 | `input_seq` | `lane/fold.py` | 新設 | `(events: Iterable[model.Event]) -> int` | レーンのステートマシンの事象のうち、判定の入力を変える種類の最後の番号（無ければ 0） |
 | `read_view` | `lane/__init__.py` | 変更 | `(conn, plan_id) -> tuple[PlanView, dict[str, list[LaneRow]]]`（同じ） | 変える前は計画とレーンを畳み込んだ。変えた後は、レーンの `input_seq` も `input_seqs` へ足す |
@@ -340,9 +340,9 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 
 ## 外す手 `Lift`
 
-満たす決定: 決定 4・決定 5、受け入れ条件 6・7、設計書の E6
+満たす決定: 決定 4・決定 5、受け入れ条件 6・7、設計書のドメインイベント E6（元の重なりが無くなった待ちを外す。外すと検査に新しく当たるときは外さずに理由を記録する）
 
-分け方の理由: 外す判断（候補を集める・検査して決める）は純粋な関数（`lift.py`）にし、書き込み（ロック・読み直し・追記）は `run_order.py` に置く。純粋な部分だけを単体で縛れるようにするためである。耐久ステップ・手・判断・写しは、既存の手 `Order` と同じ 4 つの部品（`run_acts`・`run_decide`・`run`・`run_snapshot`）に足す。手を出す条件は写しの `lifts`（写しを作った時点で外す候補があるか）だけで見る。外すものを決める計算は、書き込みの側（ロックの下）でやり直す。写しの候補を手に渡して外すものに使うと、観測した後に `set` が書かれたとき古い値で外してしまうためである（設計書の「外す手 `Lift` の手順」）。
+分け方の理由: 外す判断（候補を集める・検査して決める）は純粋な関数（`lift.py`）にし、書き込み（ロック・読み直し・追記）は `run_order.py` に置く。純粋な部分だけを単体で縛れるようにするためである。耐久ステップ・手・判断・写しは、既存の手 `Order` と同じ 4 つの部品（`run_acts`・`run_decide`・`run`・`run_snapshot`）に足す。手 `Lift` を出すかどうかは、写しの `lifts`（写しを作った時点で外す候補があるか）だけで決める。外すものを決める計算は、書き込みの側（ロックの下）でやり直す。写しの候補を手に渡して外すものに使うと、観測した後に `set` が書かれたとき古い値で外してしまうためである（設計書の「外す手 `Lift` の手順」）。
 
 ### 関数の仕様
 
@@ -360,7 +360,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 - `lift_candidates`: 副作用は無い。計画全体の検査を呼ばない（設計書の手順 2 の注意）
 - `lift_decide`
   - 事前条件: `view`・`lanes` は同じロックの下で読んだ値
-  - 事後条件: 候補が無ければ `plan_errors` を呼ばない。あれば `plan_errors` を、変更前の 1 回と候補ごとの 1 回、合わせて最大 N + 1 回だけ呼ぶ。候補を並べた順に検査する。各候補の検査には、それまでに外すと決めた待ちすべてと、その候補の `ref` を `after` から除いた `PlanView` を使う
+  - 事後条件: 候補が無ければ `plan_errors` を呼ばない。あれば `plan_errors` を、変更前の 1 回と候補ごとの 1 回、合わせて最大 N + 1 回（N は候補の数）だけ呼ぶ。候補を並べた順に検査する。各候補の検査には、それまでに外すと決めた待ちすべてと、その候補の `ref` を `after` から除いた `PlanView` を使う
 - `write_lift`
   - 事前条件: なし（ロックの取得は関数の中）
   - 事後条件: `view.state` が動いている状態でなければ、何も書かずに `None`。外したものごとに `lane_changed`（`rule: default_order_lifted`・`after`・`ref`）を順に追記する。外さなかった組が 1 件以上あれば、`default_order_kept`（理由が組の最後の理由と違うものだけ）と `default_order_checked` を追記する。`default_order_checked` の `basis` は、外した `lane_changed` を書いた後に計画を読み直して取る。外した事象で印が進んだ後の値にして、同じ組を次の観測で無駄に判定し直さないためである
