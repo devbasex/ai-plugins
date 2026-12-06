@@ -6,8 +6,10 @@
 
 - 作業場所は、NDF が作った目印（テンプレートの差し込み `worktree_mark` のファイル）がブランチ名と一致し、先頭がリモートにあった
   コミットに含まれ、未コミットの変更も追跡していないファイル（無視対象を含む）も無いものだけを消す
-- ブランチは、シンボリック参照でなく、先頭がリモートにあったコミットに含まれ、どの作業場所もチェックアウトしていないものだけを、
-  確かめた先頭を条件に参照先を辿らずに消す（`update-ref --no-deref -d`）
+- ブランチは、`guide-worktree` が作ったと目印に記録されたもの（作業場所と一緒に作り、それまで手元に無かったブランチ）で、
+  シンボリック参照でなく、先頭がリモートにあったコミットに含まれ、どの作業場所もチェックアウトしていないものだけを、確かめた先頭を
+  条件に参照先を辿らずに消す（`update-ref --no-deref -d`）。作業場所が無い・目印が合わない・既にあったブランチを使い直したときは、
+  利用者のブランチかもしれず、reflog だけに残る未公開のコミットを失いうるので残す（C4。PR 5319 の r3-4）
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ def run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 # 書き足しの作業場所を NDF が作った目印のファイル名を持つ、テンプレートの差し込みの名前（値は `params.json` の既定だけが持つ）
 WORKTREE_MARK = "worktree_mark"
+# 目印の 2 行目。`guide-worktree` が作業場所と一緒にブランチを作った（それまで手元に無かった）ことを示す
+BRANCH_CREATED = "created"
 
 
 def _symbolic(ref: str, root: Path) -> bool:
@@ -49,17 +53,18 @@ def _symbolic(ref: str, root: Path) -> bool:
     return git.Git(root).attempt("symbolic-ref", "-q", "--", ref).returncode != 1
 
 
-def _worktree_marked(where: Path, branch: str) -> bool:
-    """作業場所 `where` の git ディレクトリに、NDF が `branch` のために作った目印（テンプレート `lanes-release` の手順 `guide-worktree` が
-    書く、差し込み `worktree_mark` の既定の名前のファイル）があるか。読めなければ偽。
+def _mark(where: Path) -> list[str]:
+    """作業場所 `where` の git ディレクトリにある、NDF の目印（テンプレート `lanes-release` の手順 `guide-worktree` が書く、差し込み
+    `worktree_mark` の既定の名前のファイル）の行。1 行目はブランチ名、2 行目は作業場所と一緒にブランチを作ったときだけ `BRANCH_CREATED`。
+    作業場所が無い・読めなければ空。
 
     覚えた git ディレクトリを使わずに求め直す。利用者が作り直した作業場所は、別の git ディレクトリを持ちうるためである。"""
     git.forget_roots()
     try:
         mark = places.git_dir(where) / str(route.params()[WORKTREE_MARK].default)
-        return mark.read_text(encoding="utf-8").strip() == branch
+        return [line.strip() for line in mark.read_text(encoding="utf-8").splitlines()]
     except (places.PlaceError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 目印を読めない作業場所は NDF が作ったと確かめられないので残す
-        return False
+        return []
 
 
 def _has_untracked(where: Path) -> bool:
@@ -83,29 +88,35 @@ def discard_lossless(root: Path, where: Path, branch: str, commits: Sequence[str
     """リポジトリ `root` の書き足しの作業場所 `where` とローカルのブランチ `branch` のうち、失うものの無いものを消す。残した理由を返す
     （すべて消したか、もともと無ければ空）。`commits` はリモートにあったコミットで、空なら何も消さない。"""
     left = []
+    # 目印は作業場所の git ディレクトリにあり、作業場所と一緒に消えるので先に読む
+    mark = _mark(where) if (where / ".git").exists() else []
+    marked = mark[:1] == [branch]
     # 作業場所を先に消す。作業場所がチェックアウトしている間はブランチを消さないため
-    if not _discard_worktree(root, where, branch, commits):
+    if not _discard_worktree(root, where, marked, commits):
         left.append(f"作業場所 {where}")
-    if not _discard_branch(root, branch, commits):
+    if not _discard_branch(root, branch, commits, marked and mark[1:2] == [BRANCH_CREATED]):
         left.append(f"ローカルのブランチ {branch}")
     return f"{KEPT}{'・'.join(left)}" if left else ""
 
 
-def _discard_worktree(root: Path, where: Path, branch: str, commits: Sequence[str]) -> bool:
-    """作業場所 `where` を、NDF が `branch` のために作ったもので、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
+def _discard_worktree(root: Path, where: Path, marked: bool, commits: Sequence[str]) -> bool:
+    """作業場所 `where` を、NDF が作ったもの（`marked`。目印がブランチ名と一致した）で、失うものが無ければ消す。消せたか、もともと
+    無ければ真。残したら偽。"""
     if not (where / ".git").exists():
         return True
     # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
     return (
-        _worktree_marked(where, branch)
+        marked
         and published(where, "HEAD", commits)
         and not _has_untracked(where)
         and run(["git", "worktree", "remove", "--", str(where)], root).returncode == 0
     )
 
 
-def _discard_branch(root: Path, branch: str, commits: Sequence[str]) -> bool:
-    """ローカルのブランチ `branch` を、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
+def _discard_branch(root: Path, branch: str, commits: Sequence[str], created: bool) -> bool:
+    """ローカルのブランチ `branch` を、NDF が作ったもの（`created`。目印に記録された）で、失うものが無ければ消す。消せたか、もともと
+    無ければ真。残したら偽。先端が公開済みでも、NDF が作ったと確かめられないブランチは、reflog だけに残る未公開のコミットへの
+    復旧の手段を失わせうるので残す（C4。PR 5319 の r3-4）。"""
     ref = f"refs/heads/{branch}"
     try:
         held = git.Git(root).commit_or_none(ref)
@@ -113,6 +124,8 @@ def _discard_branch(root: Path, branch: str, commits: Sequence[str]) -> bool:
         raise LocalError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
     if held is None:
         return True
+    if not created:
+        return False
     # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない。
     # シンボリック参照は、比較が参照先の値で通り、チェックアウトの確かめが参照元の名前で通るので消さない。削除も参照先を辿らない（r1-7）
     return (
@@ -133,15 +146,20 @@ def clean_after_guide(root: Path, remote: str, branch: str, where: Path) -> str:
     """書き足しの後（組み立てのプランの手順 `guide-clean`）の片付け。リモート `remote` の `branch` を取得し、その先頭をリモートにあった
     コミットとして `discard_lossless` で消す。残した理由を返す（すべて消したか、もともと無ければ空）。
 
+    取得した先頭は `fetch --porcelain` の出力から読む（`FETCH_HEAD` のファイルを読まない）。取得の後に同じリポジトリでほかの取得が
+    `FETCH_HEAD` を書き換えると、別の取得先のコミットを版上げのブランチの先頭と取り違えて消しうるためである（PR 5319 の r3-5）。
+    `--porcelain` を知らない Git（2.41 未満）では何も消さずに理由を返す。
+
     取得できない・git を打てなければ何も消さずに理由を返す。片付けは組み立ての成否に関わらないので、残しても止めない
     （残したものは、次の組み立ての前の片付け `release_ports._Real.discard_local` が同じ確かめで消す）。"""
     kept = f"作業場所 {where} とローカルのブランチ {branch} を残した"
     try:
-        if run(["git", "fetch", "--quiet", "--", remote, f"refs/heads/{branch}"], root).returncode != 0:
+        done = git.Git(root, deadline=time.monotonic() + limits.seconds(GIT_LIMITS)).fetch_reported(remote, f"refs/heads/{branch}")
+        if done.returncode != 0:
             return f"{kept}: {remote} から版上げのブランチを取得できない"
-        fetched = run(["git", "rev-parse", "FETCH_HEAD^{commit}"], root)
-        if fetched.returncode != 0:
+        fetched = git.fetched_shas(done.stdout)
+        if len(fetched) != 1:
             return f"{kept}: 取得した版上げのブランチの先頭を読めない"
-        return discard_lossless(root, where, branch, [fetched.stdout.strip()])
-    except LocalError as exc:
+        return discard_lossless(root, where, branch, fetched)
+    except (LocalError, git.GitError) as exc:
         return f"{kept}: {exc}"

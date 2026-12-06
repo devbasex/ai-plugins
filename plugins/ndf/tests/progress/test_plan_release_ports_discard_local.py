@@ -48,13 +48,16 @@ def repo(tmp_path):
     return root
 
 
-def _add_worktree(root, marked=True):
-    """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく git ディレクトリへ目印を書く。"""
+def _add_worktree(root, marked=True, created=True):
+    """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく git ディレクトリへ目印を書く。
+    `created` なら、目印の 2 行目にブランチを作業場所と一緒に作ったこと（`BRANCH_CREATED`）を書く。"""
     where = root / ".worktrees" / "release" / "v1.0.1"
     _git(root, "worktree", "add", "-q", str(where), BRANCH)
     if marked:
         mark = route.params()[release_local.WORKTREE_MARK].default
-        Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(f"{BRANCH}\n", encoding="utf-8")
+        Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(
+            f"{BRANCH}\n{release_local.BRANCH_CREATED if created else ''}\n", encoding="utf-8"
+        )
     where.joinpath("bump.txt").write_text("x\n", encoding="utf-8")
     _git(where, "add", "bump.txt")
     _git(where, "commit", "-q", "-m", "bump")
@@ -110,10 +113,20 @@ def test_a_worktree_with_an_uncommitted_change_is_kept(repo):
     assert where.joinpath("bump.txt").read_text(encoding="utf-8") == "changed\n"
 
 
-def test_without_a_worktree_a_published_branch_is_removed(repo):
+def test_pr_5319_without_a_worktree_a_published_branch_is_kept(repo):
+    """r3-4: 作業場所の目印が無いと NDF が作ったブランチと確かめられない。先端が公開済みでも、利用者が同じ名前で作ったブランチの
+    reflog だけに残る未公開のコミットを失わないよう残す。"""
     head = _git(repo, "rev-parse", BRANCH)
-    assert _real(repo).discard_local(BRANCH, [head]) == ""
-    assert not _has_branch(repo)
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _has_branch(repo)
+
+
+def test_pr_5319_a_branch_that_existed_before_the_worktree_is_kept(repo):
+    """r3-4: 目印が作業場所を NDF が作ったと示しても、ブランチが前からあった（2 行目が無い）なら、作業場所だけを消してブランチは残す。"""
+    where = _add_worktree(repo, created=False)
+    head = _git(where, "rev-parse", "HEAD")
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert not where.exists() and _has_branch(repo)
 
 
 def test_without_a_worktree_an_unpublished_branch_is_kept(repo):
@@ -127,15 +140,9 @@ def test_without_a_worktree_an_unpublished_branch_is_kept(repo):
     assert _has_branch(repo)
 
 
-def test_a_branch_checked_out_in_the_main_directory_is_kept(repo):
-    _git(repo, "checkout", "-q", BRANCH)
-    head = _git(repo, "rev-parse", "HEAD")
-    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
-    assert _has_branch(repo)
-
-
 def test_an_unreadable_worktree_list_keeps_the_branch(monkeypatch, repo):
-    head = _git(repo, "rev-parse", BRANCH)
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
     real_run = release_local.run
 
     def run(argv, cwd):
@@ -160,6 +167,8 @@ def test_an_empty_published_list_keeps_everything(repo):
 
 
 def test_an_unreadable_branch_fails_as_a_port_error(monkeypatch, repo):
+    _add_worktree(repo)
+
     def broken(self, ref):
         raise release_ports.git.GitError("壊れた参照")
 
@@ -224,6 +233,25 @@ def test_pr_5319_the_cleanup_after_the_guide_keeps_a_symbolic_branch_and_its_tar
     where = repo / ".worktrees" / "release" / "v1.0.1"
     assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == f"{KEPT}ローカルのブランチ {BRANCH}"
     assert _git(repo, "rev-parse", "--verify", "-q", "refs/heads/user-work") == head
+
+
+def test_pr_5319_the_cleanup_after_the_guide_reads_the_fetched_tip_from_its_own_fetch(monkeypatch, tmp_path, repo):
+    """r3-5: 取得した先頭は取得の出力から読む。取得の直後にほかの取得が `FETCH_HEAD` を書き換えても、それを公開済みの先頭と取り違えない。"""
+    where = _add_worktree(repo)
+    _origin(tmp_path, repo)
+    _git(where, "commit", "-q", "--allow-empty", "-m", "not pushed")
+    other = _git(where, "rev-parse", "HEAD")
+    fetch = release_local.git.Git.fetch_reported
+
+    def raced(self, remote, *refspecs):
+        done = fetch(self, remote, *refspecs)
+        repo.joinpath(".git", "FETCH_HEAD").write_text(f"{other}\t\tbranch 'x' of elsewhere\n", encoding="utf-8")
+        return done
+
+    monkeypatch.setattr(release_local.git.Git, "fetch_reported", raced)
+    got = release_local.clean_after_guide(repo, "origin", BRANCH, where)
+    assert got == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.exists() and _has_branch(repo)
 
 
 def test_pr_5319_the_cleanup_after_the_guide_keeps_everything_when_the_branch_cannot_be_fetched(repo):

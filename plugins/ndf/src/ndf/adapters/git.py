@@ -511,6 +511,11 @@ def main_worktree_of(cwd: Path) -> Path:
 
 
 @dataclass(frozen=True)
+def fetched_shas(porcelain: str) -> list[str]:
+    """`git fetch --porcelain` の出力から、`FETCH_HEAD` の行の SHA を refspec の順に返す（`Git.fetch_reported` の出力）。"""
+    return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
+
+
 class Git:
     """1 つの作業場所での git の操作。"""
 

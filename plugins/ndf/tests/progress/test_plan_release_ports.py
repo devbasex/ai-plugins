@@ -156,12 +156,12 @@ def test_5119_a_bump_worktree_with_ignored_files_or_an_unreadable_listing_is_not
     where = real.root.joinpath(".worktrees", "release", "v1.0.1")
     where.mkdir(parents=True)
     where.joinpath(".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
-    real._published = lambda cwd, ref, published: True
-    monkeypatch.setattr(release_ports, "_worktree_marked", lambda where, branch: True)
+    monkeypatch.setattr(release_local, "published", lambda cwd, ref, commits: True)
+    monkeypatch.setattr(release_local, "_mark", lambda where: ["release/v1.0.1", release_local.BRANCH_CREATED])
     fake, seen = _untracked_answer(answer)
-    monkeypatch.setattr(release_ports.git_untracked, "untracked_paths", fake)
+    monkeypatch.setattr(release_local.git_untracked, "untracked_paths", fake)
     ran = []
-    monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: ran.append(list(argv)))
+    monkeypatch.setattr(release_local, "run", lambda argv, cwd: ran.append(list(argv)))
     assert "作業場所" in real.discard_local("release/v1.0.1", ["c1"])
     assert not any(argv[:3] == ["git", "worktree", "remove"] for argv in ran)
     # 一覧の照会は締め切りを付けて打ち、返らなくても取り下げの続きへ進む

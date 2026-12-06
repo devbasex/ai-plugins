@@ -81,15 +81,10 @@ def fetch_pull(repo_git: git_mod.Git, remote: str, number: int) -> str:
         return _fetch_pull_by_sha(repo_git, remote, number)
     if done.returncode != 0:
         raise git_mod.GitError(f"{remote} の #{number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
-    fetched = fetched_shas(done.stdout)
+    fetched = git_mod.fetched_shas(done.stdout)
     if not fetched:
         raise git_mod.GitError(f"{remote} の #{number} の先頭を取得したが、取得した SHA を読めない")
     return fetched[0]
-
-
-def fetched_shas(porcelain: str) -> list[str]:
-    """`git fetch --porcelain` の出力から、`FETCH_HEAD` の行の SHA を refspec の順に返す（`Git.fetch_reported` の出力）。"""
-    return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
 
 
 def _pull_head_ref(number: int) -> str:
