@@ -48,9 +48,9 @@ codex plugin add ndf@ai-plugins
 
 更新の方法と Slack 通知の設定は [plugins/ndf/README.md](./plugins/ndf/README.md) にあります。
 
-### ラッパー（中継）
+### Agent Wrapper（エージェントラッパー: 中継）
 
-ラッパー（中継）は、claude を外から起動し直す小さなプログラムです。Claude Code だけで使い、Codex では要りません。
+Agent Wrapper（エージェントラッパー: 中継）は、claude を外から起動し直す小さなプログラムです。Claude Code だけで使い、Codex では要りません。
 
 - **要る場面:** 会話の文脈が長くなったときに新しい会話へ切り替える（下の「最後まで任せる」）、並行開発で作業ごとに tmux の中で claude を起動する（下の「並行開発」）。どちらも使わなければ Install しなくてかまいません
 - **前提:** uv と tmux が要ります
@@ -66,9 +66,9 @@ codex plugin add ndf@ai-plugins
 
 PATH が通っていなければ、Install の結果に出た `ndf` の絶対パスを使います。
 
-**Version Up のとき（11.2 以前にラッパーを Install していた場合）**
+**Version Up のとき（11.2 以前に Agent Wrapper を Install していた場合）**
 
-11.3.0 から、ラッパーのコマンドは `ndf` 1 つになりました。11.2 以前に Install した `ndf`・`ndf-relay` は、ndf を更新しただけでは置き換わりません。下の手順 2 で スラッシュコマンド `/ndf:install-wrapper` を実行します。11.2 以前にラッパーを Install していなかった場合は、上の「初回の Install」の手順を使います。
+11.3.0 から、Agent Wrapper のコマンドは `ndf` 1 つになりました。11.2 以前に Install した `ndf`・`ndf-relay` は、ndf を更新しただけでは置き換わりません。下の手順 2 でスラッシュコマンド `/ndf:install-wrapper` を実行します。11.2 以前にラッパーを Install していなかった場合は、上の「初回の Install」の手順を使います。
 
 1. ndf を更新する（方法は [plugins/ndf/README.md](./plugins/ndf/README.md) ）
 2. claude の中でスラッシュコマンド `/ndf:install-wrapper` を実行する。11.2 以前の `ndf` と `ndf-relay` が、11.3.0 の `ndf` 1 つに置き換わる。`ndf-relay` は無くなるので、これまで `ndf-relay` で起動していた場合は `ndf relay run` を使う
@@ -111,7 +111,7 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 
 `p1` は、下の手順 2 で作る計画の名前です。2 か所とも自分の計画の名前に置き換えます。`--` から後ろは `/goal` の終わりの条件で、計画がすべて終わると `[ndf-parallel] finished <計画の名前>` の行が出て止まります。
 
-1. **ラッパーを Install しておく。** 手順は上の「[ラッパー（中継）](#ラッパー中継)」にあります
+1. **Agent Wrapper を Install しておく。** 手順は上の「[Agent Wrapper](#agent-wrapperエージェントラッパー-中継)」にあります
 2. **並列開発計画を作る。** 「課題 120 と 130 を並列で進める計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
 3. **上の 1 行で起動する。** このセッションが**オーガナイザー**になり、レーンごとに tmux の中で claude を起動して見回ります。レーンが出した質問と承認はオーガナイザーに集まるので、人はこの 1 つの画面で答えます。リリースはレーンどうしでぶつからないよう 1 本にまとめます
 
