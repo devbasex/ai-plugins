@@ -1,10 +1,12 @@
 """検査 1 本のエントリポイント（サブコマンド `check`）。見るファイルを集め、構文木を 1 回ずつ作り、すべての規則を当てる。
 
-    ndf check [--only <規則>]... [--write-spec] [--ratchet-base <ref>]
+    ndf check [--only <規則>]... [--write-spec] [--ratchet-base <ref>] [--diff-base <ref>]
 
 `--only` があれば、その規則の指摘だけを違反にする。`--write-spec` があれば、規約の
 生成物（コントラクトのページと引数のスキーマ。`spec_docs`）を書き、減った件数へラチェットの基準を下げてから検査する。
-`--ratchet-base` があれば、ラチェットの基準が、その commit の基準より上がっていないかも見る（CI はマージ先の先頭を渡す）。件数が
+`--ratchet-base` があれば、ラチェットの基準が、その commit の基準より上がっていないかも見る（CI はマージ先の先頭を渡す）。
+`--diff-base` があれば、用語集の設定の `check.banned.skip_deprecated` の語（移行中の廃止した語）を、その commit から追加・変更した
+行で照らす（CI はマージ先の先頭を渡す）。件数が
 基準を超えた規則は件数だけを出す（指摘の全件は `--only` に規則を渡したときに出す）。
 結果 JSON（結果のコントラクト `ndf.contracts.result`）を標準出力の最後の 1 行に出す。違反は停止理由 check_failed、構文の誤りは\ninvalid、読めない（規則のデータ・git）は config_broken（止まる前の指摘は items に残す）で、終了コードは種類の終了コード（1・2・2）である。
 """
@@ -363,6 +365,7 @@ def main(argv: list[str]) -> int:
         help="規約の生成物（コントラクトのページと引数のスキーマ）を書き、減った件数へラチェットの基準を下げてから検査する",
     )
     parser.add_argument("--ratchet-base", metavar="REF", help="ラチェットの基準が、この commit の基準より上がっていないかも見る")
+    parser.add_argument("--diff-base", metavar="REF", help="移行中の廃止した語を、この commit から追加・変更した行で照らす")
     args = parser.parse_args(argv)
     written: list[str] | None = [] if args.write_spec else None
     measured: dict[str, Any] = {}
@@ -370,7 +373,7 @@ def main(argv: list[str]) -> int:
         ident = identity.load()
         rules = load_rules()
         repo_root = _repo_root(ident.root)
-        scope = Scope(repo_root, ident.root.resolve(), ident.name)
+        scope = Scope(repo_root, ident.root.resolve(), ident.name, diff_base=args.diff_base)
         found = select(scope, rules, args.only, written, measured, args.ratchet_base)
     except Halted as exc:
         _print_findings(exc.found)

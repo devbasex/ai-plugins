@@ -129,12 +129,38 @@ def test_an_occurrence_is_exempted_only_inside_a_phrase():
     assert not words._exempted(line, 0, 4, ["スプリント実行計画"])
 
 
-def test_skipped_deprecated_words_are_not_hits_but_words_containing_them_are(plugin, rules):
+def migrating_glossary(plugin) -> None:
     (plugin.repo / ".ndf").mkdir()
-    config = {"source": "g.json", "check": {"banned": {"words": [], "skip_deprecated": ["旧い語", "要る"]}}}
+    config = {"source": "g.json", "check": {"banned": {"words": [], "skip_deprecated": ["旧い語", "旧る"]}}}
     (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps(config, ensure_ascii=False))
-    terms = [{"term": "新しい語", "deprecated": ["旧い語", "旧い語の表"]}, {"term": "必要", "deprecated_standalone": ["要る"]}]
+    terms = [{"term": "新しい語", "deprecated": ["旧い語", "旧い語の表"]}, {"term": "新る", "deprecated_standalone": ["旧る"]}]
     (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
-    plugin.write("skills/a/SKILL.md", "旧い語を書く\n確認が要る\n旧い語の表を見る\n")
+    plugin.write("skills/a/SKILL.md", "旧い語を書く\nここで旧る\n旧い語の表を見る\n")
+
+
+def test_migrating_words_are_skipped_without_a_diff_base_but_words_containing_them_are_not(plugin, rules):
+    migrating_glossary(plugin)
     found = words.check(plugin.scope(), rules)
     assert [(f.line, f.detail) for f in found] == [(3, "「旧い語の表」: 廃止した語。「新しい語」と書く")]
+
+
+def test_migrating_words_hit_only_on_lines_added_since_the_diff_base(plugin, rules, monkeypatch):
+    migrating_glossary(plugin)
+    scope = plugin.scope()
+    scope.diff_base = "base"
+    rel = scope.rel(plugin.root / "skills/a/SKILL.md")
+    monkeypatch.setattr(words, "_added_lines", lambda s, base: {rel: frozenset({2})})
+    found = words.check(scope, rules)
+    assert [(f.line, f.detail) for f in found] == [
+        (2, "「旧る」: 廃止した語（単独の出現）。「新る」と書く（移行中の語。変更で追加した行だけを照らす）"),
+        (3, "「旧い語の表」: 廃止した語。「新しい語」と書く"),
+    ]
+
+
+def test_added_lines_are_read_from_the_new_side_of_each_hunk():
+    diff = (
+        "diff --git a/p/a.md b/p/a.md\n--- a/p/a.md\n+++ b/p/a.md\n@@ -3 +3,2 @@\n-x\n+y\n+z\n@@ -9,2 +10,0 @@\n-q\n-r\n"
+        "diff --git a/p/b.md b/p/b.md\n--- a/p/b.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-w\n"
+        "diff --git a/p/c.md b/p/c.md\n--- /dev/null\n+++ b/p/c.md\n@@ -0,0 +1 @@\n+v\n"
+    )
+    assert words.parse_added(diff) == {"p/a.md": frozenset({3, 4}), "p/c.md": frozenset({1})}

@@ -299,7 +299,13 @@ stateDiagram-v2
 | `check.paths` | 文字列の配列 | 許す | 追加した行を見る文書の glob。空は「どの文書も語を見ない」（用語集の形と文書の一致は見る） |
 | `check.term_sections` | 文字列の配列 | 許す | 未登録の語とみなす表を持つ節の見出し。無いときは `["用語"]` |
 | `check.source_paths` | 文字列の配列 | 許す | 語の正本（`terms[].source`）に認めるパスの glob。確定した文書（確定仕様・リリースした手順）だけを書く。空か無いときは正本の置き場を見ない |
-| `check.banned` | オブジェクト | 許す | 禁止語の宣言。`words`（禁止語の配列）・`paths`（検査する範囲の glob）・`exclude`（外す範囲の glob。無くてよい）・`skip_deprecated`（プラグインのファイル全体を照らす `ndf check` の `banned-word` で照らさない廃止した語。書いた語と同じ語だけを外す。既存の用例を移し終えるまで、追加した行の規則 `deprecated` だけで照らす語に使う。無くてよい）。無ければ規則 `banned` を走らせない |
+| `check.banned` | オブジェクト | 許す | 禁止語の宣言。`words`（禁止語の配列）・`paths`（検査する範囲の glob）・`exclude`（外す範囲の glob。無くてよい）・`skip_deprecated`（移行中の廃止した語。無くてよい。下の補足）。無ければ規則 `banned` を走らせない |
+
+`check.banned.skip_deprecated` には、既存の用例が多くてすぐには書き換えられない廃止した語（移行中の語）を書く。
+`ndf check` の規則 `banned-word` は、移行中の語をプラグインのファイル全体では照らさず、変更で追加・変更した行だけで照らす。
+CI（`script-structure-check`）は `ndf check --diff-base HEAD^1` を渡すので、プラグインの下に新しく書いた行に移行中の語があると落ちる。
+外すのは書いた語と同じ語だけで、その語を含む別の廃止した語はファイル全体で照らし続ける。移行を終える手順（定めた値が残るファイルを
+`words.examples` で外してから `skip_deprecated` から語を外す）は `plugins/ndf/src/ndf/checks/README.md` の `banned-word` の説明にある。
 
 `init` が書く用語集の設定は、`check.paths` に `issues/*-requirements.md`・`issues/*-design.md`・
 `issues/*-design-decisions.md`・`issues/*-design-detail.md`、`check.term_sections` に `["用語"]` を持ち、

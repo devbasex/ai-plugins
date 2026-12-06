@@ -176,8 +176,9 @@ jobs:
         run: python3 scripts/check-plugin-refs.py check --tree current
       - name: Check the NDF plugin
         if: steps.scope.outputs.ndf == 'true'
-        # ラチェットの基準（plugins/ndf/src/ndf/checks/ratchet.json）を、変更の前（HEAD^1）の基準より上げていないかも見る
-        run: plugins/ndf/bin/ndf check --ratchet-base HEAD^1
+        # ラチェットの基準（plugins/ndf/src/ndf/checks/ratchet.json）を、変更の前（HEAD^1）の基準より上げていないかも見る。
+        # 用語集の設定の skip_deprecated の語（移行中の廃止した語）は、変更の前（HEAD^1）から追加・変更した行だけを照らす
+        run: plugins/ndf/bin/ndf check --ratchet-base HEAD^1 --diff-base HEAD^1
       # NDF の入力が変わらない PR は、当たった入力を読む規則だけを 1 回の起動で打つ（全体の検査は同じ規則を含む）。
       # 設計レビューの項目の表: 行き先と生成済みの review_items の照合。ワークフロー: 規則 toolchain と CI のジョブの数の上限。
       # README.md・.claude/skills: 規則 legacy-entry

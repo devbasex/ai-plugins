@@ -130,6 +130,8 @@ class Scope:
     walked: list[Path] = field(default_factory=list)
     # 範囲の中の本文だけを読む規則（`run.RAW_RULES`）が本文を読んだファイル。その規則だけを選んだ検査が結果のファイルの件数に使う
     scanned: list[Path] = field(default_factory=list)
+    # 変更の前の commit（`ndf check --diff-base`）。あれば、移行中の廃止した語をその commit から追加・変更した行で照らす
+    diff_base: Optional[str] = None
 
     @cached_property
     def settings(self) -> dict[str, Any]:

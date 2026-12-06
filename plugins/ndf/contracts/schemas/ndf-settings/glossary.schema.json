@@ -97,7 +97,7 @@
             },
             "skip_deprecated": {
               "type": "array",
-              "description": "プラグインのファイル全体を照らす禁止語の検査（ndf check の banned-word）で照らさない廃止した語。書いた語と同じ廃止した語だけを外す（含む語は外さない）。既存の用例を移し終えるまでの間、追加した行の用語チェック（規則 deprecated）だけで照らす語に使う",
+              "description": "移行中の廃止した語。ndf check の banned-word は、この語をファイル全体では照らさず、--diff-base の commit から追加・変更した行だけで照らす（CI は HEAD^1 を渡す）。書いた語と同じ語だけを外し、含む語は外さない。移行を終える手順は plugins/ndf/src/ndf/checks/README.md にある",
               "items": {
                 "type": "string"
               }

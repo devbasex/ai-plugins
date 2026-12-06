@@ -20,7 +20,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf check` | `--only`（array of string・任意）: この規則の指摘だけを違反にする（繰り返せる）<br>`--write-spec`（boolean・任意）: 規約の生成物（コントラクトのページと引数のスキーマ）を書き、減った件数へラチェットの基準を下げてから検査する<br>`--ratchet-base`（string・任意）: ラチェットの基準が、この commit の基準より上がっていないかも見る |
+| `ndf check` | `--only`（array of string・任意）: この規則の指摘だけを違反にする（繰り返せる）<br>`--write-spec`（boolean・任意）: 規約の生成物（コントラクトのページと引数のスキーマ）を書き、減った件数へラチェットの基準を下げてから検査する<br>`--ratchet-base`（string・任意）: ラチェットの基準が、この commit の基準より上がっていないかも見る<br>`--diff-base`（string・任意）: 移行中の廃止した語を、この commit から追加・変更した行で照らす |
 
 結果の `metrics`: `budget`（object）・`files`（integer）・`findings`（object）・`written`（integer）。`items` の要素: `detail`（string）・`line`（integer）・`path`（string）・`rule`（string）
 
