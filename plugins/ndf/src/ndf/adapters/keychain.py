@@ -16,6 +16,7 @@ import os
 import pwd
 import re
 import subprocess
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -35,6 +36,11 @@ _HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
 # 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
 _default_path: Optional[Path] = None
 _default_failed_at: Optional[float] = None
+# 起動の前の確かめは候補ごとにスレッドで並ぶので、初回の引きで `security` を重ねて打たないよう 1 本ずつにする
+_default_lock = threading.Lock()
+# 裏で引いている途中か（`claim_default_lookup` が記録し、`default_keychain_path` の終わりに消す）。途中の間は引き直しを投入しない
+_lookup_pending = False
+_pending_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -163,21 +169,54 @@ def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Resul
 def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
     """既定の Keychain のファイルのパス。引けた値はプロセスの間持つ。引けなければ None を返し、失敗から
     `retry_after` 秒を過ぎるまでは `security` を打たずに None を返す。"""
+    try:
+        return _look_up_default(seconds, retry_after)
+    finally:
+        _end_lookup()
+
+
+def _look_up_default(seconds: float, retry_after: float) -> Optional[Path]:
     global _default_path, _default_failed_at
-    if _default_path is not None:
+    with _default_lock:
+        if _default_path is not None:
+            return _default_path
+        if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
+            return None
+        got = _run(["default-keychain", "-d", "user"], None, seconds)
+        text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
+        if not text:
+            _default_failed_at = time.monotonic()
+            return None
+        _default_path, _default_failed_at = Path(text), None
         return _default_path
-    if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
-        return None
-    got = _run(["default-keychain", "-d", "user"], None, seconds)
-    text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
-    if not text:
-        _default_failed_at = time.monotonic()
-        return None
-    _default_path, _default_failed_at = Path(text), None
+
+
+def known_default_keychain_path() -> Optional[Path]:
+    """引けている既定の Keychain のファイルのパス（`security` を打たない）。まだ引けていなければ None。"""
     return _default_path
+
+
+def claim_default_lookup(retry_after: float) -> bool:
+    """既定の Keychain のパスを引く時期なら、引いている途中として記録して真を返す。
+
+    引く時期は、まだ引けておらず、前の失敗から `retry_after` 秒を過ぎていて、ほかに引いている途中でないとき。
+    真を受けた呼び手は `default_keychain_path` を必ず 1 回打つ（その終わりで記録を消す）。"""
+    global _lookup_pending
+    with _pending_lock:
+        failed = _default_failed_at
+        if _lookup_pending or _default_path is not None or (failed is not None and time.monotonic() - failed < retry_after):
+            return False
+        _lookup_pending = True
+        return True
+
+
+def _end_lookup() -> None:
+    global _lookup_pending
+    with _pending_lock:
+        _lookup_pending = False
 
 
 def reset_default_keychain_path() -> None:
     """持った既定の Keychain のパスと失敗の時刻を消す（テストが状態を戻すため）。"""
-    global _default_path, _default_failed_at
-    _default_path, _default_failed_at = None, None
+    global _default_path, _default_failed_at, _lookup_pending
+    _default_path, _default_failed_at, _lookup_pending = None, None, False

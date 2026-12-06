@@ -42,7 +42,8 @@ def _stamp(path: Path) -> tuple[int, bytes]:
 def _check(w: dict, name: str = "work1", env=None, argv=("claude",)):
     registered = reg.load(w["store"], name)
     launch = ad.Launch(env or {}, w["cwd"], list(argv))
-    return ad.check_account(w["store"], w["store"] / name, registered, w["shared"], w["shared_file"], launch)
+    target = ad.account_files.Target(w["store"], name, {"CLAUDE_CONFIG_DIR": str(w["shared"])})
+    return ad.check_account(w["store"], registered, w["shared"], w["shared_file"], launch, target)
 
 
 def _overrides(w: dict, env=None, argv=("claude",), cwd=None):
@@ -579,7 +580,7 @@ def test_r1_11_a_refusal_carries_the_items_and_stamps(tmp_path, iso):
     assert got.items == ["apiKeyHelper（利用者の設定）"] and str(w["shared"] / "settings.json") in got.stamps
     _no_cred(w["acc"])
     early = _check(w)
-    assert early == "no_credentials" and str(w["acc"] / reg.CRED_FILE) in early.stamps
+    assert early == "no_credentials" and str(ad.config_file(w["acc"], True)) in early.stamps
 
 
 def test_r1_12_a_lost_creation_race_reuses_the_shared_items(tmp_path, monkeypatch):

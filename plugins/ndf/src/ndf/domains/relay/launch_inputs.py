@@ -9,16 +9,21 @@ from __future__ import annotations
 
 import math
 import os
+import time
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import account_choice, account_decide, account_dir, accounts, session_env
+from ndf.contracts import limits
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_files, accounts, session_env
 from ndf.domains.relay import account_registry as reg
 
 LSTAT = " (lstat)"  # `account_dir.ready` のスタンプのキーの末尾（その名前は lstat で比べる）
+# macOS で候補の判定を並べるスレッドの上限。既定の Keychain のパスの取得は、この上限とは別に 1 本を使う
+PROBE_WORKERS = 8
 
 
 class UsageCache(NamedTuple):
@@ -39,6 +44,7 @@ class LaunchCache(NamedTuple):
 
     stamps: dict[str, Optional[tuple]]
     result: Optional[str]
+    at: float = 0.0  # 判定のために読み始めた時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
 
 
 @dataclass
@@ -83,6 +89,20 @@ def _stat(key: str) -> Optional[tuple]:
     return account_dir.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
 
 
+def _recheck_due(old: LaunchCache) -> bool:
+    """macOS で、判定を作ってから `relay.keychain-recheck` を過ぎたか（成功も `keychain_unavailable` も同じ。Linux は常に偽）。"""
+    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
+
+
+def _still_valid(old: Optional[LaunchCache]) -> bool:
+    """前の判定を読み直さずに使えるか（スタンプが同じで、macOS の読み直しの時期でない）。
+
+    既定の Keychain のパスが引ける前に作った判定は、パスが引けた後も `relay.keychain-recheck` を過ぎるまで使う。
+    パスのスタンプは次の判定から入る（設計書の「macOS の起動の前の確かめのスタンプ」）。すぐ読み直すと、変わっていない候補ごとに
+    `security` を 1 回余分に起動する。"""
+    return old is not None and unchanged(old.stamps) and not _recheck_due(old)
+
+
 def stamp(path: Path) -> Optional[tuple]:
     """1 つのファイルのスタンプ（無ければ None）。"""
     return _stat(str(path))
@@ -107,6 +127,9 @@ def _usage(state_dir: Path, store: Path, now: float, generations: Mapping[str, s
 
 class Reader:
     """1 本のラッパーの判断の入力のキャッシュ。`environ` は親の環境、`cwd`・`argv` は子の作業ディレクトリと起動引数。"""
+
+    # 候補の判定を並べる executor を作る関数（テストが待たない偽物へ差し替える）
+    executor: Callable[..., Executor] = ThreadPoolExecutor
 
     def __init__(self, store: Path, state_dir: Path, environ: Mapping[str, str], cwd: Path, argv: Sequence[str]):
         self.store, self.state_dir, self.environ, self.cwd, self.argv = store, state_dir, environ, cwd, list(argv)
@@ -185,8 +208,9 @@ class Reader:
             held = self._held_until(generations, now)
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
             self.inputs.names = tuple(usable)
-            self.inputs.launch = {n: self._probe(a, self.inputs.launch.get(n)) for n, a in usable.items()}
+            launch = self._start_probes(usable)
             self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+            self.inputs.launch = launch()
             self.inputs.tried = frozenset(self.tried)
         return self.inputs
 
@@ -241,10 +265,41 @@ class Reader:
         same = all(cli_floor.resolve(CLAUDE, {} if p is None else {"PATH": p}, self.cwd) == e for p, e in exes.items())
         return same and environ_of().get("PATH") == base
 
-    def _probe(self, acc: reg.Account, old: Optional[LaunchCache]) -> LaunchCache:
-        if old is not None and unchanged(old.stamps):
+    def _start_probes(self, usable: Mapping[str, reg.Account]) -> Callable[[], dict[str, LaunchCache]]:
+        """候補の判定を始め、結果を受け取る関数を返す。前の判定を使える候補は打たない。
+
+        macOS は Keychain の項目の読み取りが 1 件で最大 `relay.keychain` 秒止まりうるので、読み直す候補をスレッドで並べる
+        （上限 `PROBE_WORKERS`）。上限以下の候補なら、判定がそろうまでの待ちは 1 回分で済む。上限を超える候補は上限ごとに待ちが増える。
+        既定の Keychain のパスを引く時期なら、上限とは別の 1 本を足してその取得を先に投入し、結果は待たない。判定はパスを待たず、引けるまでは
+        スタンプが空で、`relay.keychain-recheck` の時刻だけで読み直す。パスは候補のスタンプにだけ使うので、候補が無ければ引かない。
+        引いている途中は投入し直さない。パスの取得が無く読み直す候補が 1 つ以下ならスレッドを作らない。Linux はファイルを読むだけなので順に打つ。
+
+        スタンプに使うパスは、取得を投入する前に 1 回だけ読み、全候補へ同じ値を渡す。取得が候補の判定より先に終わっても、
+        この見回りの判定はそのパスを使わない（どの候補がパスのスタンプを持つかが、スレッドの実行順で変わらない）。"""
+        old = self.inputs.launch
+        known = account_dir.known_keychain_file()
+        kept = {n: c for n in usable if _still_valid(c := old.get(n))}
+        due = {n: a for n, a in usable.items() if n not in kept}
+        look_up = bool(usable) and account_dir.claim_keychain_lookup()
+        if not look_up and (len(due) < 2 or not account_files.keeps_in_keychain()):
+            got = {**kept, **{n: self._probe(a, None, known) for n, a in due.items()}}
+            return lambda: {n: got[n] for n in usable}
+        pool = self.executor(max_workers=min(len(due), PROBE_WORKERS) + look_up, thread_name_prefix="ndf-relay-probe")
+        if look_up:
+            pool.submit(account_dir.look_up_keychain_path)  # 結果は次の判定のスタンプで使う。ここでは待たない
+        jobs: dict[str, Future] = {n: pool.submit(self._probe, a, None, known) for n, a in due.items()}
+        pool.shutdown(wait=False)  # 打った判定は最後まで走らせ、受け取りは呼び手が `result` で待つ
+        return lambda: {n: kept[n] if n in kept else jobs[n].result() for n in usable}
+
+    def _probe(
+        self, acc: reg.Account, old: Optional[LaunchCache], keychain_file: account_dir.KeychainFile = account_dir.NOW_KNOWN
+    ) -> LaunchCache:
+        if old is not None and _still_valid(old):
             return old
+        # 読み直しの期限は読み始めから数える。打ち切りを待つ間にロックが解除されても、復帰の遅れを
+        # `relay.keychain-recheck` に収める（読み終わりから数えると、待った分だけ延びる）
+        started = time.monotonic()
         child = session_env.child_env(self.environ, self.state_dir, None, decided=True)
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
-        got = account_dir.ready(self.store, acc.name, self.environ, launch)
-        return LaunchCache(got.stamps, got.reason)
+        got = account_dir.ready(self.store, acc.name, self.environ, launch, keychain_file)
+        return LaunchCache(got.stamps, got.reason, started)
