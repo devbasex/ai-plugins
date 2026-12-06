@@ -288,7 +288,7 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
         if got is None:
             return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
-        if _answer_word(view.requests[ready.key]) != _answer_word(ready) or view.requests[ready.key].dispatched is not None:
+        if _recorded_answer(view.requests[ready.key]) != _recorded_answer(ready) or view.requests[ready.key].dispatched is not None:
             return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
         done, reason = ra.cleanup_bump(ready.body, ports)
         ra._return_requests(conn, spec["plan_id"], view, rows, moved)
@@ -302,7 +302,7 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
     return out
 
 
-def _answer_word(request: lane.Request) -> Optional[str]:
+def _recorded_answer(request: lane.Request) -> Optional[str]:
     """リクエストに記録した回答の語。記録が無ければ None。"""
     return request.answer["result"] if request.answer is not None else None
 
@@ -368,7 +368,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     `moved` は、結果の記録が残り、本番へ入っておらず、マージを起動していない間だけ、組み立てに載せたスプリントの PR だけを 1 回の
     一括照会で読んで照らす（I6。世代の開始の記録が `prs` を持たなければ何も読まない）。
     """
-    answer = _answer_word(ready)
+    answer = _recorded_answer(ready)
     dispatched = ready.dispatched
     runs: Sequence[Mapping[str, Any]] = []
     released: Optional[Mapping[str, Any]] = None
