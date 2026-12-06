@@ -786,17 +786,18 @@ def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_pa
     account_choice.drop_made(got.owned)  # 何度呼んでもよい
 
 
-def test_5138_write_new_removes_what_it_made_when_closing_fails(tmp_path, monkeypatch):
-    """r3-5: 作った後にクローズで失敗しても、作ったファイル（元の --settings の秘密を写したもの）を残さない。"""
-    dfd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
-    real = os.close
+def test_5138_write_new_removes_what_it_made_when_writing_fails(tmp_path, monkeypatch):
+    """r3-5: 作った後に書けなければ、作ったファイル（元の --settings の秘密を写しうるもの）を残さない。
 
-    def failing(fd):
-        real(fd)
-        raise OSError(errno.EIO, "クローズの失敗")
+    作ったファイルの記述子は閉じずに `Owned` へ渡すので、`_write_new` の中でクローズが失敗する経路は無い（閉じるのは `drop_made`）。
+    """
+    dfd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+
+    def failing(fd, data):
+        raise OSError(errno.ENOSPC, "書き込みの失敗")
 
     try:
-        monkeypatch.setattr(os, "close", failing)
+        monkeypatch.setattr(os, "write", failing)
         with pytest.raises(OSError):
             account_choice._write_new(dfd, "made.json", "{}")
         monkeypatch.undo()
