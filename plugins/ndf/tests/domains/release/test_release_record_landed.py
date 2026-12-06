@@ -6,12 +6,15 @@ import contextlib
 import json
 from pathlib import Path
 
+import git_sandbox
 import pytest
 
+from ndf.adapters import git as git_mod
+from ndf.domains.release import bundle_landed, names_decide, record, record_decide
 from ndf.domains.release import cli as release_cli
-from ndf.domains.release import record, record_decide
+from ndf.domains.release import version_store as store_mod
 
-from ._fakes import strategy
+from ._fakes import clone, commit_files, init_repo, strategy
 from .test_release_record import COMMITS, MERGE, RELEASE, VERSION, _closed_by_squash, _commit, _hub, _included_hub
 
 
@@ -187,3 +190,18 @@ def test_5119_records_landed_reads_a_bundle_pr_closed_by_a_strict_squash_at_the_
     monkeypatch.setattr(release_cli.bundle_landed.record, "closed_squash", lambda hub, production, got: None)
     (code, out), fetched = _bundle_cli(tmp_path, monkeypatch, capsys, pull)
     assert code != 0 and out["cause"]["kind"] == "not_applicable" and fetched == []
+
+
+def test_pr_5319_a_tag_store_reads_the_version_from_the_tags_published_on_the_remote(tmp_path: Path) -> None:
+    """r1-6: タグで版を持つ設定では、反映のコミットから辿れる、設定のリモートで公開済みのタグだけから版数を読む。手元に無い公開済みの
+    タグは取得し、手元だけにある未公開のタグ（v1.3.0）はデプロイ済みとして読まない。"""
+    seed = init_repo(tmp_path / "seed")
+    sha = commit_files(seed, {"a.txt": "a\n"}, "init")
+    origin = tmp_path / "origin.git"
+    git_sandbox.sh(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
+    work = clone(tmp_path, origin, "work")
+    git_sandbox.sh(origin, "tag", "v1.2.0", sha)
+    git_sandbox.sh(work, "tag", "v1.3.0", sha)
+    repo_git = git_mod.Git(work)
+    store = bundle_landed._published_only(repo_git, store_mod.TagStore("app", names_decide.NameFormats("v{version}")))
+    assert store.read(repo_git, sha, store.units()[0]) == "1.2.0"

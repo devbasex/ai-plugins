@@ -18,7 +18,7 @@ from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY
 from ndf.core import branch_strategy, production_delivery
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, record
+from ndf.domains.release import assemble, gather, record
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
 
@@ -67,7 +67,7 @@ def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple
             got = [_text(g) for g in read(*paths, f"{sha}:{plugins_mod.MARKETPLACE.as_posix()}")]
             landed = _landed_strategy(got[: len(paths)], sha, repo_git)
             declared = landed if landed is not None else strategy
-            store = store_mod.load(root, declared, repo)
+            store = _published_only(repo_git, store_mod.load(root, declared, repo))
             registry = got[-1]
             text = registry.decode("utf-8") if registry is not None else None
             units = store.units_of(sha, text) if isinstance(store, store_mod.PluginStore) else store.units_at(repo_git, sha)
@@ -85,6 +85,18 @@ def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple
         raise BundleVersionError(f"#{pull.number} が入ったコミットに {name} のバージョンが無い")
     delivery = production_delivery.automatic_delivery(landed.section, pull.base_ref) if landed is not None else None
     return name, version, delivery
+
+
+def _published_only(repo_git: git_mod.Git, store: store_mod.VersionStore) -> store_mod.VersionStore:
+    """タグだけの保存先なら、設定のリモートの公開済みのタグを手元へ取得し、そのタグだけから版数を読む保存先（組み立てと同じ読み方）。
+
+    反映のコミットは `--no-tags` で取得するので、手元のタグだけで読むと、公開済みのタグが手元に無ければ版数を読めず、手元だけにある
+    未公開のタグがあればその版数をデプロイ済みとして記録する（PR 5319 の r1-6）。ほかの種類はファイルから読むので、リモートを読まない。"""
+    if not isinstance(store, store_mod.TagStore):
+        return store
+    remote = repo_git.remote()
+    gather.fetch_tags(repo_git, remote)
+    return store_mod.only_published(store, gather.RemoteTags(repo_git, remote).names)
 
 
 def _landed_strategy(blobs: list[Optional[bytes]], commit: str, repo_git: git_mod.Git) -> Optional[Strategy]:
