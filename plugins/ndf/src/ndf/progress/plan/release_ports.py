@@ -65,13 +65,13 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise ra.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
 
 
-@contextlib.contextmanager
 def _untracked(where: Path) -> bool:
     """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。"""
     done = _run(["git", "ls-files", "--others", "--directory", "-z"], where)
     return done.returncode != 0 or bool(done.stdout.strip("\0"))
 
 
+@contextlib.contextmanager
 def _github_failure(what: str) -> Iterator[None]:
     """GitHub の失敗（`GitHubError`）を `PortError` にする。"""
     try:
