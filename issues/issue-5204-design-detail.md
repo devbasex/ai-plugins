@@ -781,7 +781,14 @@ plugins/ndf/
 
 今のコードでは、`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこでこの詳細設計では、有効な項目を工程の側で数えて入力に載せる。
 
-1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable`・`settled`（判断の残らないまま `review_settled` で終えた欠けで、`resolved` が偽のもの。後の起動で欠けが解けて閉じた記録は承認資料と履歴に残すが数えない）のものの種類の並びである。種類 `redline` は、番号の付いた指摘（承認対象の PR と、取り込まれた単位の PR の両方。設計承認の後の実装で単位の PR に足された認証・認可の変更（共通原則の C2）などを含む）である。本文と理由は並びに入れない。`mvv_gate` は省かない理由 `why` をそのまま PR のコメントに載せるが、PR のコメントは承認資料と違って閲覧範囲を限れない（`private` の判定を通らない）ためである。本文と理由は、閲覧範囲で載せ方を変える承認資料の欄だけで読める。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。`gate_findings` は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の種類を並べたもので、次の 5 種類を入れる。
+   - `redline`: 番号の付いた指摘。終わり方によらず入れる。承認対象の PR の指摘も、取り込まれた単位の PR の指摘も入れる。設計承認の後の実装で単位の PR に足された認証・認可の変更（共通原則の C2）を、リリース承認ゲートで必ず人に見せるためである（決定 10）
+   - `tests`: 見送ったテストの失敗
+   - `harm`: `resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない
+   - `unreadable`: 単位の記録を読めなかったもの
+   - `settled`: 判断の残らないまま `review_settled` で終えた欠けで、`resolved` が偽のもの。後の起動で欠けが解けて閉じた記録は承認資料と履歴に残すが数えない
+
+   本文と理由は並びに入れない。`mvv_gate` は省かない理由 `why` をそのまま PR のコメントに載せるが、PR のコメントは承認資料と違って閲覧範囲を限れない（`private` の判定を通らない）ためである。本文と理由は、閲覧範囲で載せ方を変える承認資料の欄だけで読める。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
 
 今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。そのときも、有効な `redline` の項目が 1 件でもあれば `may_skip` が偽になるので、番号の付いた指摘のある変更は人のリリース承認を経ずに配布されない。
@@ -790,6 +797,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
+| `stage_inputs` から `may_skip` まで | 取り込まれた単位の PR の結果に、C2 の番号の付いた指摘（`kind: redline`）だけがある。工程の入力の `gate_findings` に `redline` が入り、`mvv_gate` が組んだ `MvvFacts` で、`release` を省ける設定（`MVV_SKIP_GATES` に `release` を足した状態）でも `may_skip` が偽になる | 同じ `redline` の項目の `head` が今の head と違う（今の head では確かめていない）場合も、入力に入り、`may_skip` が偽になる | 取り込まれずに止まった単位の PR の `redline` だけなら入力に入らない |
 | `check_gate_findings` | 直った実害の記録（`resolved` が真）と閉じた行 `settled`（`resolved` が真）だけなら None。前の工程の結果に `resolved` が偽の `settled` があっても、後の工程の結果に同じ PR・id の `resolved` が真の項目があれば None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由に種類別の件数が載る。取り込まれた単位の PR の有効な `redline`（C2 など）が 1 件あれば、`release` を省ける設定（`MVV_SKIP_GATES` に `release` を足した状態）でも `may_skip` が偽になる | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | 返す文に、テストの名前・見送りの理由・読めなかった理由の文字列が入らない（項目の本文に秘密に見える値を入れても、理由の文に出ない） |
 
 ## 実害が残るときの承認の断り（`progress/gate/answering.py`）
