@@ -49,7 +49,9 @@
         "plugins/ndf/tests/core/test_requirements_docs.py",
         "plugins/ndf/tests/core/test_requirements_history.py",
         "plugins/ndf/tests/core/test_design_results.py",
-        "plugins/ndf/tests/progress/test_requirements_stage.py"
+        "plugins/ndf/tests/progress/test_requirements_stage.py",
+        "plugins/ndf/src/ndf/progress/units_sync.py",
+        "plugins/ndf/tests/progress/test_units_sync.py"
       ],
       "lines": 750,
       "criteria": [],
@@ -123,7 +125,6 @@
         "plugins/ndf/tests/progress/test_units_invoke.py",
         "plugins/ndf/tests/progress/test_units_parallel.py",
         "plugins/ndf/tests/progress/test_units_run.py",
-        "plugins/ndf/tests/progress/test_units_sync.py",
         "plugins/ndf/tests/progress/test_units_unit_file.py",
         "plugins/ndf/tests/support/sprint_fixture.py",
         "scripts/tests/test_ci_heavy_skip.py"
@@ -182,7 +183,7 @@
     },
     {
       "id": "T7",
-      "title": "移行と片付けへの人の回答を記録する answer",
+      "title": "人に聞く一覧を保存する propose と、回答を記録する answer",
       "files": [
         "plugins/ndf/src/ndf/domains/records/issues_decide.py",
         "plugins/ndf/src/ndf/domains/records/issues_cmd.py",

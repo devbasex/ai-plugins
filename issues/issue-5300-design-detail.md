@@ -9,7 +9,7 @@
 ```text
 plugins/ndf/
 ├── contracts/
-│   ├── schemas/io/records.args.schema.json      # issues の 4 つのコマンドの引数
+│   ├── schemas/io/records.args.schema.json      # issues の 5 つのコマンドの引数
 │   ├── schemas/io/records.result.schema.json    # items の category・numbers・entries・reason・root
 │   └── workflow/progress.json                   # 事象 issues_answered・階層 repo・事象 issues_refused
 └── src/ndf/
@@ -22,7 +22,7 @@ plugins/ndf/
     │   └── plan/units_files.py      # Tree.listing が Issue のディレクトリを下りる
     ├── domains/records/
     │   ├── issues_decide.py *       # 純粋な判定（開閉・移行の計画・再開・片付け）
-    │   ├── issues_cmd.py *          # check・migrate・cleanup・answer
+    │   ├── issues_cmd.py *          # check・propose・answer・migrate・cleanup
     │   ├── cli.py                   # issues の登録
     │   └── spec.py                  # 空になった Issue のディレクトリを消す
     └── progress/
@@ -37,9 +37,9 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 変更 | 文書のパスを組み立て、パスから番号と種類を読み、旧い形を新しい形へ対応付ける | `core.plan.inputs_decide` | モジュール | 新設: `dir_name`・`doc_path`・`issue_dir_numbers`・`dir_numbers`・`legacy_parts`・`migrated_path`・`current_path`・`chosen_path`。変更: `design_issues`・`plan_issues`・`requirements_issue`・`requirements_path`・定数 `DESIGN_FILE`・`PLAN_FILE`・`PLAN_PATH`・`REQUIREMENTS_FILE`・`REQUIREMENTS_PATH` |
-| `plugins/ndf/src/ndf/domains/records/issues_decide.py` | 新設 | 閉じた Issue の文書・移行の計画・移行と片付けの再開の段階を決める | `core.issue_docs` | モジュール | `issue_dirs`・`stale_items`・`verdict`・`migration_plan`・`ref_rewrites`・`migrate_resume`・`cleanup_resume`・`purge_rows`・`refused` |
-| `plugins/ndf/src/ndf/domains/records/issues_cmd.py` | 新設 | 作業場所と GitHub を読み、判定を呼び、ファイルを移す・退避する | `issues_decide`・`core.issue_docs`・`adapters.git`・`adapters.github`・`contracts.worker_paths`・`progress.store`・`domains.records.glossary` | モジュール | `scan`・`issue_states`・`check`・`migrate`・`commit_moves`・`apply_moves`・`cleanup`・`answer`・`rename_noreplace`・`add_parsers` |
-| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `ndf records issues` の 4 つのコマンドを登録する | `issues_cmd` | モジュール | `_parser`（`issues_cmd.add_parsers(sub)` を足すだけ） |
+| `plugins/ndf/src/ndf/domains/records/issues_decide.py` | 新設 | 閉じた Issue の文書・移行の計画・移行と片付けの再開の段階を決める | `core.issue_docs` | モジュール | `issue_dirs`・`stale_items`・`verdict`・`migration_plan`・`ref_rewrites`・`migrate_resume`・`cleanup_resume`・`purge_rows`・`refused`・`approval` |
+| `plugins/ndf/src/ndf/domains/records/issues_cmd.py` | 新設 | 作業場所と GitHub を読み、判定を呼び、ファイルを移す・退避する | `issues_decide`・`core.issue_docs`・`adapters.git`・`adapters.github`・`contracts.worker_paths`・`progress.store`・`domains.records.glossary` | モジュール | `needs_scan`・`scan`・`issue_states`・`check`・`propose`・`answer`・`migrate`・`commit_moves`・`apply_moves`・`cleanup`・`rename_noreplace`・`add_parsers` |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `ndf records issues` の 5 つのコマンドを登録する | `issues_cmd` | モジュール | `_parser`（`issues_cmd.add_parsers(sub)` を足すだけ） |
 | `plugins/ndf/src/ndf/domains/records/spec.py` | 変更 | 文書を消した後、空になった Issue のディレクトリを消す | `contracts.worker_paths` | モジュール | 変更: `finalize`。新設: `_remove_empty_dirs` |
 | `plugins/ndf/src/ndf/core/requirements_docs.py` | 変更 | 作業場所では Issue のディレクトリを下りて読み、コミットでは新旧の候補から選ぶ | `core.issue_docs` | モジュール | 変更: `worktree_candidates`・`tree_candidates`・`_listed`・`lookup` |
 | `plugins/ndf/src/ndf/core/requirements_decide.py` | 変更 | `parse_doc` が新旧どちらのパスも受ける。`Lookup` が警告を持つ | `core.issue_docs` | モジュール | 変更: `parse_doc`・`Lookup` |
@@ -61,7 +61,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/loop/design_tests.py` | 変更 | HEAD の設計書を Issue のディレクトリを含めて読む | `core.issue_docs` | モジュール | 変更: `_designs` |
 | `plugins/ndf/src/ndf/domains/materials/collect.py` | 変更 | 設計書を Issue のディレクトリを下りて読む | `core.issue_docs`・`contracts.worker_paths` | モジュール | 変更: `design_files` |
 | `plugins/ndf/src/ndf/domains/records/requirements_cmd.py` | 変更 | 実装計画のパスの確かめを新しい形にする | `core.issue_docs` | モジュール | 変更: `_FOLDER` の求め方と、実装計画のパスを確かめる箇所（今の 228・257 行目） |
-| `plugins/ndf/contracts/schemas/io/records.args.schema.json` | 変更 | `issues check`・`migrate`・`cleanup`・`answer` の引数 | — | — | — |
+| `plugins/ndf/contracts/schemas/io/records.args.schema.json` | 変更 | `issues check`・`propose`・`answer`・`migrate`・`cleanup` の引数（各コマンドの登録から生成する） | — | — | — |
 | `plugins/ndf/contracts/schemas/io/records.result.schema.json` | 変更 | `items` の要素に `category`・`numbers`・`entries`・`reason`・`root` | — | — | — |
 | `plugins/ndf/contracts/workflow/progress.json` | 変更 | 事象 `issues_answered`・階層 `repo`・事象 `issues_refused` | — | — | — |
 | `plugins/ndf/src/ndf/progress/model.py` | 変更 | 階層 `repo` のステートマシンを扱う | — | モジュール | テストで決める |
@@ -155,9 +155,9 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Tree.listing` | `core/plan/units_files.py` | 変更 | `(self) -> dict[str, Optional[tuple[str, str, str]]]`（変えない） | これまで `issues/` の直下の項目を返していた。この変更で、直下の項目に加えて、Issue のディレクトリの中の項目を `issues/<dir>/<名前>` で返す。コミットでは 1 回の `ls-tree -r` で読む |
-| `design_paths` | `core/plan/units_files.py` | 変更 | `(names: Sequence[str], issues: Sequence[int]) -> list[str]`（変えない） | `issue_docs.design_issues` を使い、名前が `design.md` のものだけを返す（分けた設計書と詳細設計書を含めない。今の `_DESIGN_PATH` と同じ範囲） |
+| `design_paths` | `core/plan/units_files.py` | 変更 | `(names: Sequence[str], issues: Sequence[int]) -> list[str]`（変えない） | 作業場所の列挙に使う。`issue_docs.design_issues` を使い、名前が `design.md` のものを対象にする（分けた設計書と詳細設計書を含めない。今の `_DESIGN_PATH` と同じ範囲） |
 | `paths_naming` | `core/plan/units_files.py` | 変更 | 変えない | 単位のファイルの形を `issue_docs.UNITS_PATH` で読む |
-| `_results_documents`・`_detail_files` | `core/design_results.py` | 変更 | 変えない | 詳細設計書のパスを、`path.removesuffix(DESIGN_SUFFIX)` でなく `issue_docs.doc_path(numbers, "design-detail.md")` で作る。旧い形の設計書が選ばれたコミットでは、旧い形の詳細設計書を `chosen_path` で選ぶ |
+| `_results_documents`・`_detail_files` | `core/design_results.py` | 変更 | 変えない | 過去のコミットから設計の対象範囲を求める。`design_paths` は新しい形しか返さないので、ここでは使わない。設計本文と詳細設計のそれぞれで、番号ごとに新しい形（`issue_docs.doc_path(numbers, "design.md")`・`doc_path(numbers, "design-detail.md")`）と旧い形の候補を列挙し、`chosen_path` で選ぶ。詳細設計書のパスを `path.removesuffix(DESIGN_SUFFIX)` で作る処理はやめる |
 | `worktree_candidates` | `core/requirements_docs.py` | 変更 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]`（変えない） | `issues/` を開いた後、番号ごとに `<番号>/` をリンクをたどらずに開き、`requirements.md` を読む。ディレクトリが無い番号は飛ばす |
 | `tree_candidates` | `core/requirements_docs.py` | 変更 | `(git: Git, commit: str, numbers: frozenset[int]) -> tuple[dict[str, bytes], list[str]]` | 番号ごとに新旧の 2 つのパスを `ls-tree` 1 回で調べ、`chosen_path` で選んだ本文と警告を返す |
 | `_listed` | `core/requirements_docs.py` | 変更 | 変えない | 渡すパスを、番号ごとの新旧の 2 つにする |
@@ -173,7 +173,7 @@ plugins/ndf/
 | `design_files` | `domains/materials/collect.py` | 変更 | 変えない | `issues/` を開いた後、名前の番号に当たる Issue のディレクトリを `open_existing_subdir` で開き、`check_unshared` を確かめてから読む |
 | `requirements_of` | `domains/docrebuild/drive.py` | 変更 | 変えない | 設計書の番号ごとの `requirements_path(n)` を読む。番号の並びのディレクトリと `issues/` のどちらかがリンクなら組にしない |
 | `gate_doc` | `domains/docrebuild/gate.py` | 変更 | 変えない | `requirements_issue(path)` か、`dir_numbers(path)` があって basename が `design.md`・`design-detail.md` のパスを関門の対象にする |
-| `_documents` | `progress/units_sync.py` | 変更 | 変えない | `dir_numbers(path)` に記録の Issue が含まれ、basename が `KINDS` の名前のものを選ぶ |
+| `_documents` | `progress/units_sync.py` | 変更 | 変えない | 承認した HEAD の文書の選択と、今の作業場所への反映を分ける。選択: 承認した HEAD のツリーから、新しい形（`dir_numbers(path)` に記録の Issue が含まれ、basename が `KINDS` の名前）と旧い形（`legacy_parts(path)` の番号に記録の Issue が含まれ、`migrated_path` が決まる）の両方を拾い、番号と種類ごとに `chosen_path` で 1 つ選ぶ。反映: 選んだパスを `current_path` で今の作業場所のパスへ対応付け、`_differing` もその対応付けたパスどうしで中身を比べる。更新前に承認した旧い形の文書も、移行の後の新しい形の作業場所へ同期できる |
 | `_render` | `core/plan/cli.py` | 変更 | 変えない | 実装計画を Issue のディレクトリごとに `open_resolved` で開いて書き換える。全部の準備が済むまでどれも置き換えない今の約束は、ディレクトリをまたいで保つ |
 | `_last_step` | `progress/requirements_stage.py` | 変更 | 変えない | 記録のパスと問い合わせのパスを、どちらも `current_path` で対応付けてから比べる |
 | `move_one` | `progress/requirements_stage.py` | 変更 | 変えない | 読み元と書き先に `current_path(entry["path"])` を使い、本文を記録の SHA-256 で確かめる。事象には記録のパスをそのまま書く。worktree の Issue のディレクトリが無ければ作る |
@@ -209,7 +209,8 @@ plugins/ndf/
 | `worktree_candidates`・`design_files`・`_render` | `EntryUnsafe` | Issue のディレクトリがリンク、ほかの利用者が書き込める | `open_existing_subdir`・`check_unshared` | 止める | 今と同じ `precondition` | 読むだけ・書く前に止まるので後始末は無い。直して打ち直せる |
 | `tree_candidates` | 両方の形がある | 移行で衝突して旧い形を残したコミット | `chosen_path` | 既定値で続ける（新しい形を採る） | 結果の `warnings` に旧い形のパス | 無し |
 | `move_one` | 対応付けたパスに本文が無い | メインディレクトリで移行の前後が食い違う | 本文の読み出し | 止める | 今の `MoveStopped`（`precondition`） | 移送の段階の記録は今と同じなので、打ち直せる |
-| `_History` | Issue のディレクトリのツリーを読めない | 部分クローンで欠けた・浅い履歴 | `cat-file` の結果 | 止める | 今と同じ `RequirementsError("precondition")` | 取得の後で打ち直せる |
+| `_History` | `<commit>:issues/<番号>` が `missing` を返し、同じバッチで読んだ `<commit>:issues` のツリーに `<番号>` のエントリが無い | 旧い形のコミットや、その Issue のディレクトリがまだ無いコミット（正常） | 同じ `cat-file --batch` のセッションで読んだ `<commit>:issues` のエントリ | 既定値で続ける（そのコミットの新しい形の候補は無いとして、旧い形の候補だけで選ぶ） | 無し | 無し |
+| `_History` | `<commit>:issues` のツリーに `<番号>` のエントリがあるのに、そのオブジェクトが `missing` を返す | 部分クローンで欠けた・浅い履歴 | 同上 | 止める | 今と同じ `RequirementsError("precondition")` | 取得の後で打ち直せる |
 | `Tree.listing` | Issue のディレクトリが通常のディレクトリでない（リンク・サブモジュール） | 手で置いた | モードの確かめ | 呼び出し元へ返す | 今の `UnitsFileError`（`invalid`） | 無し |
 
 ### 単体テストの観点
@@ -219,7 +220,9 @@ plugins/ndf/
 | `Tree.listing` | 新しい形のコミットと作業場所の両方で `issues/5300/plan.md` が並ぶ | 番号を持たない直下の文書も並ぶ | Issue のディレクトリがリンクで `UnitsFileError` |
 | `tree_candidates`・`lookup` | 旧い形だけのコミットを `--ref` で読む | 両方の形で新しい形と警告 | ツリーを読めない |
 | `_History`・`_choose` | 旧い形で書き、`migrate` で移し、新しい形で本文を直し、確定仕様化で消した履歴から、消す直前の本文を返す | 前のコミットから新しい形があり、後で旧い形だけを消した履歴を削除に数えない。`requirements.md` を 2 つの番号が持つコミットで取り違えない | Git の子プロセスの数が、候補のコミットの数によらず今の上限に収まる |
-| `release_docs`・`_results_documents` | 旧い形のコミットの SHA から当時の文書を読む | 両方の形のコミットで、`--ref`・ブランチの起点・リリースの記録が同じ本文 | — |
+| `release_docs`・`_results_documents` | 旧い形のコミットの SHA から当時の文書を読む。旧い形の設計本文と詳細設計書だけを持つ設計 PR のマージコミットから、設計の対象範囲を求められる | 両方の形のコミットで、`--ref`・ブランチの起点・リリースの記録が同じ本文 | — |
+| `_History`（サブツリーの欠け） | 旧い形の要求仕様書しか無い履歴を読める（`<commit>:issues/<番号>` が無いのは正常） | — | `<commit>:issues` にエントリがあるのにオブジェクトが欠けた部分クローンで止まる |
+| `_documents` | 更新の前に旧い形で承認した実装計画と設計を、移行の後の作業場所へ同期できる | 承認した HEAD に新旧の両方があれば新しい形を選ぶ | — |
 | `_last_step`・`move_one` | 旧い形で記録した後に `migrate` を打ち、`move-requirements` の打ち直しが移送済みで終わる | 移送の前にメインディレクトリを移しても初回の移送が通る | 対応付けたパスに本文が無くて止まる |
 | `_design_numbers`・`_designs`・`gate_doc`・`_documents`・`requirements_of`・`design_files` | 新しい形から拾う | まとめた設計のどの番号でも拾う。`design-detail.md` を設計書に数えない（`design_paths`） | 旧い名前の `-design.md` を切り落として詳細設計のパスを作ると落ちる |
 
@@ -233,26 +236,30 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_migration_move` | `progress/run.py` | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]` | 次の操作（`Move`）が工程の開始であるときに、調べる作業場所の移行の計画を作り、`migrate` のコマンド・人への質問・止まりのどれかを結果として返す。返す物が無ければ警告を足して None を返す |
+| `_migration_move` | `progress/run.py` | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]` | 次の操作（`Move`）が工程を動かす操作（開始と `Action.RESUME`）であるときに、調べる作業場所の移行の計画を作り、`migrate` のコマンド・人への質問・止まりのどれかを結果として返す。返す物が無ければ警告を足して None を返す |
 | `_drive` | `progress/run.py` | 変更 | 変えない | `_compared_move` の後、`play_move` の前に `_migration_move` を呼び、結果があればそれを返す |
 
 - `_migration_move`
   - 事前条件: `v` は `_compared_move` が照らした後の記録
-  - 事後条件: 返す結果は次の表のどれか。「移せない」だけで None を返すときは、`d.warnings` にその理由が入っている
-  - 副作用: 作業場所の `issues/` と `git ls-files` を読む。GitHub を読まない。ファイルを書かない
+  - 事後条件: 返す結果は次の表のどれか。None を返すときに「承認待ち」か「移せない」があれば、`d.warnings` に質問か理由が入っている
+  - 副作用: まず `issues_cmd.needs_scan` で、作業場所の移行の記録・`issues/` の直下の名前・用語集の参照だけを読む。必要なときだけ `issues_cmd.scan`（`git ls-files` と旧い形のファイルの SHA-256）を読む。GitHub を読まない。ファイルを書かない
 
 ### 分岐の条件と結果
 
+表は上から見て、最初に当たった行で決める。
+
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `_migration_move` | 次の操作が工程の開始でない | None（調べない） |
-| `_migration_move` | 計画に「すぐ移せる」がある | `ok` の結果で、`next` に `ndf records issues migrate --root <作業場所> --with-settings`（worktree のとき）を入れる |
-| `_migration_move` | 「すぐ移せる」が無く、「承認待ち」がある | `stopped`（`needs_human`）。`items` に移す一覧、`next` に `ndf records issues answer --operation migrate ...` |
-| `_migration_move` | 「承認待ち」か「移せない」に、スプリントの Issue の番号を名前に持つファイルがある | `stopped`（`needs_human`）。ファイルと理由 |
+| `_migration_move` | 次の操作が工程を動かす操作（開始・`Action.RESUME`）でない | None（調べない） |
+| `_migration_move` | `needs_scan` が「何も無い」を返す | None（`scan` を呼ばない） |
+| `_migration_move` | 作業場所に段階が `done` でない移行の記録がある | `ok` の結果で、`next` に続きの `migrate`（記録に `with_settings` があればそれも）を入れる。新しい候補は調べない |
+| `_migration_move` | 「承認待ち」か「移せない」に、スプリントの Issue の番号を名前に持つファイルがある | `stopped`（`needs_human`）。承認待ちなら `items` に一覧と `next` に `propose` と `answer` のコマンド。移せないならファイルと理由 |
+| `_migration_move` | 計画に「すぐ移せる」がある | `ok` の結果で、`next` に `ndf records issues migrate --root <作業場所>` を入れる。計画の設定の行が「すぐ移せる」ときだけ `--with-settings` を付ける。ほかの Issue の承認待ちは `d.warnings` に質問として足す |
+| `_migration_move` | 「承認待ち」がある（ほかの Issue のファイル・設定・書き先だけ） | None。人への質問と `propose` のコマンドを `d.warnings` へ足し、次の工程へ進む |
 | `_migration_move` | 「移せない」だけ | None。理由を `d.warnings` へ |
 | `_migration_move` | 何も無い | None |
 
-調べる作業場所は、スプリントの文脈に worktree のパスがあればその worktree、無ければ `d.cwd` のメインディレクトリである（決定 3）。次の操作が工程の開始であるときだけ調べる。1 回の `_drive` では次の操作を決める処理が最大で工程の数の 3 倍ほど繰り返されるので、そのたびに作業場所を走査しないためである。
+調べる作業場所は、スプリントの文脈に worktree のパスがあればその worktree、無ければ `d.cwd` のメインディレクトリである（決定 3）。工程を動かす操作のときだけ調べる。1 回の `_drive` では次の操作を決める処理が最大で工程の数の 3 倍ほど繰り返されるので、`needs_scan` と `scan` の結果は `Drive` に作業場所ごとに持ち、同じ `_drive` の中では作業場所を読み直さない。`migrate` を返した後は `_drive` を抜けるので、移行の後の作業場所は次の起動で読み直す。
 
 ### 異常系の処理
 
@@ -267,13 +274,13 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_migration_move` | `Drive.warn`・`result.stopped`・`_cmd` | `run.py` を読んだ | 使う。警告と結果の組み立ては今の関数で行い、計画は `issues_decide.migration_plan`、走査は `issues_cmd.scan` を使う |
+| `_migration_move` | `Drive.warn`・`result.stopped`・`_cmd` | `run.py` を読んだ | 使う。警告と結果の組み立ては今の関数で行い、計画は `issues_decide.migration_plan`、走査は `issues_cmd.needs_scan` と `scan` を使う |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_migration_move` | すぐ移せるものがあると `migrate` を返す。`next` と `work` の両方で通る | 移せないものだけなら警告を付けて次の工程。`migrate` を返し続けない | スプリントの Issue のファイルが承認待ちで止まる。作業場所を読めなくても工程は止まらない |
+| `_migration_move` | すぐ移せるものがあると `migrate` を返す。`next` と `work` の両方で通る。設計や実装の工程が動作中・失敗の状態で旧い形へ戻した作業場所から、`next` と `work` が続きの前に `migrate` を返す | 移せないものだけなら警告を付けて次の工程。ほかの Issue の承認待ちだけなら質問を警告に足して次の工程。`migrate` を返し続けない。段階が `built` の移行の記録があれば続きの `migrate` を先に返す。追跡していない設定が承認待ちなら `--with-settings` を付けない。旧い形の名前が無い作業場所では `git ls-files` を起動せず本文を読まない | スプリントの Issue のファイルが承認待ちで止まる。作業場所を読めなくても工程は止まらない |
 
 ## issues_decide
 
@@ -289,12 +296,13 @@ plugins/ndf/
 | `stale_items` | `domains/records/issues_decide.py` | 新設 | `(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: frozenset[int], root: Optional[str]) -> list[dict[str, Any]]` | 名前のすべての番号が閉じたディレクトリを `stale_docs`、読めなかった番号を持つディレクトリを `unreadable` の行にする |
 | `legacy_items` | `domains/records/issues_decide.py` | 新設 | `(files: Sequence[FileSeen], refs: Sequence[GlossaryRef], root: Optional[str]) -> list[dict[str, Any]]` | 旧い形のファイルを `legacy_layout`、用語集の旧い形の参照を `legacy_reference` の行にする |
 | `verdict` | `domains/records/issues_decide.py` | 新設 | `(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple[str, Optional[str]]` | 設計書の「`status` と `cause.kind`」の表を上から見て（状態, 停止理由）を返す |
-| `migration_plan` | `domains/records/issues_decide.py` | 新設 | `(seen: Scan, approved: Mapping[str, str], records: Sequence[MoveRecord], where: str) -> MigrationPlan` | 旧い形のファイルと参照を「すぐ移せる」「承認待ち」「移せない」に分ける |
-| `ref_rewrites` | `domains/records/issues_decide.py` | 新設 | `(refs: Sequence[GlossaryRef], records: Sequence[MoveRecord], digests: Mapping[str, str]) -> dict[str, str]` | 移行の記録に組があり、移し先の SHA-256 が記録と同じ参照だけを、語 → 新しいパスで返す |
-| `migrate_resume` | `domains/records/issues_decide.py` | 新設 | `(stage: Optional[str]) -> tuple[str, ...]` | 移行の記録の段階から、行う手順（`build`・`branch`・`index`・`worktree`）を返す |
-| `cleanup_resume` | `domains/records/issues_decide.py` | 新設 | `(origin: bool, quarantine: bool) -> str` | 「退避前」の行の続け方（`move`・`verify`・`verify_keep_origin`・`missing`）を返す |
-| `purge_rows` | `domains/records/issues_decide.py` | 新設 | `(rows: Sequence[QuarantineRow], approval: Approval) -> list[QuarantineRow]` | 「照合済み」で、承認の一覧の識別子と SHA-256 の組に合う行だけを返す |
+| `migration_plan` | `domains/records/issues_decide.py` | 新設 | `(seen: Scan, approved: Mapping[str, str], records: Sequence[MoveRecord], where: str) -> MigrationPlan` | 旧い形のファイル・参照・設定と、参照の書き先を「すぐ移せる」「承認待ち」「移せない」に分ける |
+| `ref_rewrites` | `domains/records/issues_decide.py` | 新設 | `(refs: Sequence[GlossaryRef], pairs: Sequence[MoveRecord], present: Mapping[str, str]) -> dict[str, str]` | 移し元と移し先の組があり、判定する時点の移し先の SHA-256（`present`）が組の SHA-256 と同じ参照だけを、語 → 新しいパスで返す。`present` を作る段階は呼び出し側が決める（下の表） |
+| `migrate_resume` | `domains/records/issues_decide.py` | 新設 | `(stage: Optional[str], branch: str, record: Optional[MigrateRecord]) -> tuple[str, ...]` | 記録の段階と、実際のブランチの指すコミット（記録の元の `HEAD`・作ったコミット・どちらでもない）から、行う手順（`build`・`branch`・`index`・`worktree`）か止まり（`moved_branch`）を返す |
+| `cleanup_resume` | `domains/records/issues_decide.py` | 新設 | `(origin: Optional[FileId], quarantine: Optional[FileId]) -> str` | 「退避前」の行の続け方（`move`・`finish_link`・`verify`・`verify_keep_origin`・`missing`）を返す。`FileId` はデバイス・i ノードの番号・リンクの数 |
+| `purge_rows` | `domains/records/issues_decide.py` | 新設 | `(rows: Sequence[QuarantineRow], approval: Approval, sprint_closed: bool) -> list[QuarantineRow]` | 契機に達していれば、「照合済み」で、承認の一覧の識別子と SHA-256 の組に合い、承認の後に拒否されていない行だけを返す。達していなければ空 |
 | `refused` | `domains/records/issues_decide.py` | 新設 | `(refusals: Sequence[Refusal], key: RefusalKey) -> bool` | リポジトリ・作業場所・操作・パス・SHA-256 の組が、前回の拒否と同じかを返す |
+| `approval` | `domains/records/issues_decide.py` | 新設 | `(answers: Sequence[Answer], listed: ListRecord) -> Optional[Approval]` | 一覧の識別子への回答のうち、経路（`via` が `chat`・`lane`、`lane` なら `answer_id` あり）を持ち、一覧の中身の SHA-256 が記録と同じものの最新を返す。最新が拒否なら None |
 
 ### 分岐の条件と結果
 
@@ -306,20 +314,35 @@ plugins/ndf/
 | `verdict` | `unread` が空でない | （`stopped`, `github`） |
 | `verdict` | `items` が 1 行以上 | （`stopped`, `check_failed`） |
 | `verdict` | それ以外 | （`ok`, None） |
-| `migration_plan` | 追跡しているファイルで、`where` が worktree で、移し先が空 | すぐ移せる |
-| `migration_plan` | 追跡しているファイルで、`where` がメインディレクトリ | 行にしない（決定 3 の表の 3 行目。動かさない） |
-| `migration_plan` | 追跡していないファイルで、承認済みの一覧にあり SHA-256 が同じ | すぐ移せる |
-| `migration_plan` | 追跡していないファイルで、承認済みの一覧に無いか SHA-256 が違う | 承認待ち |
+| `migration_plan` | `HEAD` にあるファイルで、`where` が worktree で、移し先が空 | すぐ移せる（インデックスに無ければ、ステージした削除として残す） |
+| `migration_plan` | `HEAD` にあるファイルで、`where` がメインディレクトリ | 行にしない（決定 3 の表の 3 行目。動かさない） |
+| `migration_plan` | `HEAD` に無く、インデックスにある（ステージした追加）か、どこにも追跡されていないファイルで、承認済みの一覧にあり SHA-256 が同じ | すぐ移せる |
+| `migration_plan` | 同上で、承認済みの一覧に無いか SHA-256 が違う | 承認待ち |
 | `migration_plan` | `migrated_path` が None、または移し先にファイルがある | 移せない（理由は `undetermined` か `conflict`） |
-| `migration_plan` | 用語集の参照で、`ref_rewrites` が新しいパスを返す | すぐ移せる。返さなければ移せない（理由は `unrecorded`） |
-| `migrate_resume` | 記録が無い・ブランチ済みでない | `build`・`branch`・`index`・`worktree` |
-| `migrate_resume` | ブランチ済み | `index`・`worktree` |
-| `migrate_resume` | インデックス済み | `worktree` |
+| `migration_plan` | 用語集の参照で、`ref_rewrites` が新しいパスを返し、書き先が追跡されている | すぐ移せる。返さなければ移せない（理由は `unrecorded`） |
+| `migration_plan` | 用語集の参照で、`ref_rewrites` が新しいパスを返し、書き先（正本・生成先）が追跡されていない | 承認済みの一覧にあり書き先の SHA-256 が同じならすぐ移せる。無ければ承認待ち |
+| `migration_plan` | 設定 `.ndf/glossary.json` の対象パスが旧い形の glob と一致し、設定が追跡されている | 設定の行をすぐ移せる |
+| `migration_plan` | 同上で、設定が追跡されていない | 承認済みの一覧（操作 `settings`）にあり、設定の SHA-256 が一覧の「書き換える前」と同じならすぐ移せる。無ければ承認待ち |
+| `migrate_resume` | 記録が無い | `build`・`branch`・`index`・`worktree` |
+| `migrate_resume` | ブランチが記録の元の `HEAD` を指し、段階が `branched` より前 | `build`・`branch`・`index`・`worktree`（作り直す） |
+| `migrate_resume` | ブランチが記録の作ったコミットを指し、段階が `branched` より前 | `index`・`worktree`（ブランチを進めた後、記録を書く前に止まった） |
+| `migrate_resume` | ブランチが作ったコミットを指し、ブランチ済み | `index`・`worktree` |
+| `migrate_resume` | ブランチが作ったコミットを指し、インデックス済み | `worktree` |
 | `migrate_resume` | 完了 | 空 |
+| `migrate_resume` | ブランチがどちらも指さない | `moved_branch`（止まる） |
 | `cleanup_resume` | 元あり・退避先なし | `move`（実行の条件を確かめ直してから） |
 | `cleanup_resume` | 元なし・退避先あり | `verify` |
-| `cleanup_resume` | 元あり・退避先あり | `verify_keep_origin`（元のファイルは移さない） |
+| `cleanup_resume` | 元あり・退避先あり・デバイスと i ノードの番号が同じ | `finish_link`（`link` の後に止まった。元の名前を消してから照合する） |
+| `cleanup_resume` | 元あり・退避先あり・別のファイル | `verify_keep_origin`（元のファイルは移さない） |
 | `cleanup_resume` | 元なし・退避先なし | `missing` |
+
+`ref_rewrites` に渡す `present` は、判定する段階で次のように作る。
+
+| 場面 | `present` の作り方 |
+| --- | --- |
+| 初回の、`HEAD` にあるファイル（`commit_moves` の中） | `R100` を確かめた 1 つ目のコミットのツリーから、移し先の blob を読んで求めた SHA-256。ファイルはまだ動いていない |
+| 追跡していないファイルとステージした追加 | `apply_moves` で作業ツリーへ移した後の、移し先のファイルの SHA-256 |
+| 打ち直し | 移行の記録の組と、作業ツリーの移し先のファイルの今の SHA-256 |
 
 - 計算量の注意: どの関数も、渡した行の数に比例する。GitHub とファイルを読まない
 
@@ -327,13 +350,15 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `FileSeen` | 型（`path`・`tracked`・`sha256`・`glossary_terms`） | `issues_decide.py` | — |
+| `FileSeen` | 型（`path`・`in_head`・`in_index`・`in_worktree`・`sha256`・`glossary_terms`。`tracked` は `in_index` から求める。`sha256` は旧い形のファイルだけ読み、ほかは None） | `issues_decide.py` | — |
+| `ListRecord` | 型（`list_id`・`content_sha256`・`operation`・`root`・`machine_id`・`purge_trigger`・`rows`。行は `{path, target, sha256, condition, before, after}`） | `issues_decide.py` | — |
+| `Answer` | 型（`list_id`・`content_sha256`・`value`・`by`・`via`・`answer_id`・`seq`） | `issues_decide.py` | — |
 | `IssueDir` | 型（`path`・`numbers`・`entries`） | `issues_decide.py` | — |
 | `GlossaryRef` | 型（`term`・`path`。用語集の `pending_source`） | `issues_decide.py` | — |
 | `MoveRecord` | 型（`source`・`target`・`sha256`） | `issues_decide.py` | — |
 | `Scan` | 型（`files`・`refs`・`existing`。1 つの作業場所の走査の結果） | `issues_decide.py` | — |
 | `MigrationPlan` | 型（`ready`・`awaiting`・`blocked`。行は `{path, target, tracked, sha256, reason}`） | `issues_decide.py` | — |
-| `QuarantineRow` | 型（`list_id`・`path`・`sha256`・`quarantine`・`state`） | `issues_decide.py` | — |
+| `QuarantineRow` | 型（`list_id`・`path`・`sha256`・`quarantine`・`state`・`file_id`。`file_id` は照合したときのデバイスと i ノードの番号） | `issues_decide.py` | — |
 | `CATEGORIES` | 定数 | `issues_decide.py` | `legacy_layout`・`legacy_reference`・`stale_docs`・`unreadable`・`moved`・`left`・`quarantined`・`restored`・`preserved`・`missing`・`skipped`・`purged` |
 | `MIGRATE_STAGES` | 定数 | `issues_decide.py` | `built`・`branched`・`indexed`・`done` |
 | `QUARANTINE_STATES` | 定数 | `issues_decide.py` | `pending`（退避前）・`verified`（照合済み）・`restored`（復元済み）・`preserved`（衝突で保全）・`missing`（見つからない）・`purged` |
@@ -357,10 +382,11 @@ plugins/ndf/
 | `legacy_items` | 旧い形のファイルと参照の行 | 番号を持たない直下の文書を行にしない | — |
 | `stale_items` | 全部閉じたディレクトリを返す。追跡の有無が混ざったディレクトリで `entries` がファイルごとの `tracked` を返す | 1 つでも開いていれば返さない（受け入れ条件 13） | 一部の番号を読めないとき、読めた分の `stale_docs` と読めなかった分の `unreadable` を一緒に返す |
 | `verdict` | `ok` | 旧い形だけで `check_failed` | 読めない番号で `github`。`ok` を返さない |
-| `migration_plan` | 3 つの分類 | メインディレクトリの追跡しているファイルを動かさない | 行き先が決まらない要求仕様書は移せない |
-| `ref_rewrites` | 記録と SHA-256 が同じ参照だけ | 旧いパスが無く新しいパスがあるだけでは書き換えない | 記録と中身が違う |
-| `migrate_resume`・`cleanup_resume` | 表の各行 | 完了で空 | — |
-| `purge_rows` | 照合済みで承認に合う行 | 同じパスに同じ中身を作り直しても古い承認を使わない | 退避前・衝突で保全・復元済みの行を返さない |
+| `migration_plan` | 3 つの分類 | メインディレクトリの追跡しているファイルを動かさない。ステージした追加は承認待ち、ステージした削除はすぐ移せる。追跡していない設定と書き先は承認待ち | 行き先が決まらない要求仕様書は移せない |
+| `ref_rewrites` | 1 つ目のコミットのツリーの blob から作った `present` で、初回の参照を書き換える | 旧いパスが無く新しいパスがあるだけでは書き換えない | 記録と中身が違う |
+| `migrate_resume`・`cleanup_resume` | 表の各行 | 完了で空。ブランチが作ったコミットを指し記録が `built` のとき `index` から | ブランチが記録のどちらも指さないと止まる |
+| `purge_rows` | 照合済みで承認に合う行 | 同じパスに同じ中身を作り直しても、別の依頼の識別子の承認を使わない。承認の後の拒否がある行を返さない | 契機の前は空。退避前・衝突で保全・復元済みの行を返さない |
+| `approval` | 経路を持つ最新の承認 | 承認の後の拒否で None | `--by human` でも経路が無ければ None。一覧の中身の SHA-256 が違えば None |
 | `refused` | 同じ組で真 | 別の作業場所の同じファイルで偽 | 中身が変われば偽 |
 
 ## issues_cmd
@@ -373,33 +399,44 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `scan` | `domains/records/issues_cmd.py` | 新設 | `(root: Path) -> issues_decide.Scan` | 作業場所の `issues/` の直下と Issue のディレクトリのファイル、`git ls-files -- issues` の追跡の有無、用語集の `pending_source` を読む |
+| `needs_scan` | `domains/records/issues_cmd.py` | 新設 | `(root: Path) -> NeedsScan` | 作業場所の終わっていない移行の記録、`issues/` の直下の名前（旧い形に当たるか）、用語集の旧い形の参照だけを読み、`scan` が必要か、続きの `migrate` が必要かを返す。Git を起動せず、文書の本文を読まない |
+| `scan` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, *, digests: bool) -> issues_decide.Scan` | 作業場所の `issues/` の直下と Issue のディレクトリのファイル、`git ls-files -s -z -- issues`（インデックス）と `git ls-tree -r -z HEAD -- issues`（`HEAD`）の追跡の有無、用語集の `pending_source` を読む。`digests` のとき、旧い形のファイルだけの SHA-256 を読む |
 | `issue_states` | `domains/records/issues_cmd.py` | 新設 | `(hub: GitHub, numbers: Iterable[int]) -> tuple[dict[int, bool], frozenset[int]]` | 番号ごとの閉じているかを `aliased_partial` 1 回で読み、読めなかった番号を返す |
-| `check` | `domains/records/issues_cmd.py` | 新設 | `(roots: Sequence[Path], hub: Callable[[Path], GitHub]) -> dict[str, Any]` | 作業場所ごとに `scan` し、番号を重複なく集めて `issue_states` を 1 回呼び、行と `verdict` から結果 JSON を作る |
-| `migrate` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, *, dry_run: bool, with_settings: bool, st: Optional[store.Store]) -> dict[str, Any]` | 移行の計画を作り、追跡しているファイルをコミットで、承認済みの追跡していないファイルを名前の変更で移し、参照を書き換える |
-| `commit_moves` | `domains/records/issues_cmd.py` | 新設 | `(git: Git, pairs: Sequence[tuple[str, str]], rewrites: Mapping[str, bytes]) -> tuple[str, Optional[str]]` | 一時のインデックスで、名前の変更だけのコミットと参照の書き換えだけのコミットのオブジェクトを作り、差分を確かめて SHA を返す。ブランチは進めない |
-| `apply_moves` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, record: MigrateRecord, steps: Sequence[str]) -> list[dict[str, Any]]` | 記録の段階から、ブランチを進める・利用者のインデックスのパスを付け替える・作業ツリーのファイルを移すを順に行い、段階ごとに記録を書く |
-| `cleanup` | `domains/records/issues_cmd.py` | 新設 | `(list_id: str, *, purge: bool, st: store.Store, main_dir: Path) -> dict[str, Any]` | 承認と実行の条件を確かめ、退避・照合・復元か、`--purge` の完全な削除を行う |
-| `answer` | `domains/records/issues_cmd.py` | 新設 | `(st: store.Store, machine_id: str, op: str, root: Path, list_id: str, value: str, by: str) -> dict[str, Any]` | 回答を事象 `issues_answered` でスプリントへ追記し、拒否なら行ごとに `issues_refused` をリポジトリ単位で追記する |
-| `rename_noreplace` | `domains/records/issues_cmd.py` | 新設 | `(src: WorkDir, name: str, dst: WorkDir, new: str) -> None` | 宛先にファイルがあれば失敗する名前の変更。`renameat2(RENAME_NOREPLACE)` が使えなければ `link` してから `unlink` する |
-| `add_parsers` | `domains/records/issues_cmd.py` | 新設 | `(sub: argparse._SubParsersAction) -> None` | `issues check`・`migrate`・`cleanup`・`answer` を登録する |
+| `check` | `domains/records/issues_cmd.py` | 新設 | `(roots: Sequence[Path], hub: Callable[[Path], GitHub]) -> dict[str, Any]` | 作業場所ごとに `scan` し、作業場所ごとの GitHub のリポジトリ（`hub(root)` の owner と名前）でまとめる。リポジトリごとに番号を重複なく集めて `issue_states` を 1 回ずつ呼び、結果をそのリポジトリの作業場所の行にだけ当てる。行と `verdict` から結果 JSON を作る |
+| `propose` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, op: str, paths: Sequence[str], candidates: Mapping[str, str], *, machine_id: str, main_dir: Path) -> dict[str, Any]` | 移行の計画か最新の `check` の結果から、承認が必要な行の一覧（`ListRecord`）を作り、識別子を新しく発行して、メインディレクトリの追跡しない `.ndf/var/issues-lists/<一覧の識別子>.json` に保存する。中身の SHA-256 を一覧に持たせる。片付けの一覧には、完全に削除する契機（対象のスプリントの工程の記録の識別子と、契機の種類）を入れる |
+| `answer` | `domains/records/issues_cmd.py` | 新設 | `(st: store.Store, machine_id: str, list_id: str, value: str, by: str, via: str, answer_id: Optional[str], *, main_dir: Path) -> dict[str, Any]` | 保存した一覧を読み、中身の SHA-256 を確かめてから、回答を事象 `issues_answered` でスプリントへ追記する。拒否なら行ごとに `issues_refused` をリポジトリ単位で追記する。経路の確かめは `recover` と同じ（`via` が `lane` なら `answer_id` が必要） |
+| `migrate` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, *, dry_run: bool, with_settings: bool, st: Optional[store.Store]) -> dict[str, Any]` | 移行の計画を作り、`HEAD` にあるファイルをコミットで、承認済みの追跡していないファイルとステージした追加を名前の変更で移し、参照を書き換える。書き換える前に、`glossary.layout`・`glossary.render` の書き先をすべて列挙して境界を確かめる |
+| `commit_moves` | `domains/records/issues_cmd.py` | 新設 | `(git: Git, pairs: Sequence[tuple[str, str]], refs: Sequence[GlossaryRef], render: Callable[[Mapping[str, bytes]], Mapping[str, bytes]]) -> tuple[str, Optional[str], dict[str, tuple[bytes, bytes]]]` | 一時のインデックスで、名前の変更だけのコミットを作り、`R100` を確かめる。そのツリーの blob で `ref_rewrites` を呼び、参照・設定・`glossary.render` の生成先の書き換えだけのコミットのオブジェクトを作り、差分を確かめる。2 つのコミットの SHA と、書き換えたファイルごとの（前の中身, 後の中身）を返す。ブランチは進めない |
+| `apply_moves` | `domains/records/issues_cmd.py` | 新設 | `(root: Path, record: MigrateRecord, steps: Sequence[str]) -> list[dict[str, Any]]` | 記録の段階から、ブランチを進める・利用者のインデックスのパスの付け替えと参照のファイルの反映・作業ツリーのファイルの移動と参照のファイルの反映を順に行い、段階ごとに記録を書く |
+| `cleanup` | `domains/records/issues_cmd.py` | 新設 | `(list_id: str, *, purge: bool, st: store.Store, main_dir: Path) -> dict[str, Any]` | 保存した一覧を読み、承認と実行の条件を確かめ、退避・照合・復元か、`--purge` の完全な削除を行う |
+| `rename_noreplace` | `domains/records/issues_cmd.py` | 新設 | `(src: WorkDir, name: str, dst: WorkDir, new: str) -> None` | 宛先にファイルがあれば失敗する名前の変更。`renameat2(RENAME_NOREPLACE)` が使えなければ `link` してから `unlink` する。別のファイルシステム（`EXDEV`）ではコピーに切り替えず、元を動かさずに呼び出し元へ返す |
+| `add_parsers` | `domains/records/issues_cmd.py` | 新設 | `(sub: argparse._SubParsersAction) -> None` | `issues check`・`propose`・`answer`・`migrate`・`cleanup` を登録する |
 
+- `needs_scan`
+  - 副作用: `issues/` の一覧を 1 回、用語集のファイルを 1 回、移行の記録を 1 回読む。Git の子プロセスを起動しない
 - `scan`
-  - 副作用: `git ls-files -z -- issues` を 1 回起動する。ファイルの SHA-256 を読む
+  - 副作用: `git ls-files -s -z -- issues` と `git ls-tree -r -z HEAD -- issues` を 1 回ずつ起動する。`digests` のときだけ、旧い形のファイルの本文を読んで SHA-256 を求める（`check` は求めない）
 - `issue_states`
   - 副作用: GitHub の GraphQL を `github.graphql-batch` 件ごとに呼ぶ（`aliased_partial`）
-- `migrate`
-  - 事前条件: 追跡しているファイルを移すのは worktree だけ（決定 3）。メインディレクトリでは追跡していないファイルだけを扱う
-  - 事後条件: 作業場所の `issues/` の直下に、`left` で返したもの以外の旧い形のファイルが無い。移行の記録の段階が `done`
-  - 副作用: 作業場所の追跡しない `.ndf/tmp/issues-migrate/`（保存先の表の `ndf-tmp`）に移行の記録を書く。ブランチを進める。利用者のインデックスを書き換える。ファイルを移す。`with_settings` のとき `.ndf/glossary.json` を書き換える
-- `commit_moves`
-  - 事後条件: 1 つ目のコミットと親の差分が `R100` だけで、2 つ目のコミットの差分が用語集の `pending_source` と `.ndf/glossary.json` の対象パスの値だけである。そうでなければ何も残さずに止まる
-  - 副作用: `GIT_INDEX_FILE` を一時のファイルに向けた `read-tree`・`update-index --index-info`・`write-tree`・`commit-tree`。一時のファイルは抜けるときに消す
-- `cleanup`
-  - 事前条件: 回答が人（`by` が `human`）で、操作が `cleanup`、作業場所と一覧の識別子が同じ承認の事象がある
-  - 副作用: メインディレクトリの追跡しない `.ndf/var/issues-cleanup/<一覧の識別子>/`（保存先の表の `ndf-var`）に、退避先と退避の記録を作る。ファイルを移す・戻す・消す
+- `propose`
+  - 事後条件: 識別子は依頼ごとに新しく、前の一覧と同じ中身でも同じにならない。一覧のファイルは書いた後に変えない
+  - 副作用: 一覧のファイルを `0600` で書く
 - `answer`
+  - 事前条件: `list_id` の一覧があり、その中身の SHA-256 が一覧に記録した値と同じ。`via` が `chat` か `lane` で、`lane` なら `answer_id` がある
   - 副作用: 進捗の保存先へ事象を追記する。拒否の記録のステートマシン（階層 `repo`、名前 `issues`）が無ければ作る
+- `migrate`
+  - 事前条件: `HEAD` にあるファイルを移すのは worktree だけ（決定 3）。メインディレクトリでは追跡していないファイルだけを扱う
+  - 事後条件: worktree では、作業場所の `issues/` の直下に、`left` で返したもの以外の旧い形のファイルが無い。メインディレクトリでは、追跡していない旧い形のファイルのうち `left` で返したもの以外が無い。メインディレクトリの追跡しているファイルは動かさず、結果にも載せない（決定 3 の表の 3 行目）。移行の記録の段階が `done`
+  - 副作用: 作業場所の追跡しない `.ndf/tmp/issues-migrate/`（保存先の表の `ndf-tmp`）に移行の記録を書く。ブランチを進める。利用者のインデックスを書き換える。ファイルを移す。参照のファイル（用語集の正本・生成先）を書き換える。`with_settings` のとき `.ndf/glossary.json` を書き換える
+- `commit_moves`
+  - 事後条件: 1 つ目のコミットと親の差分が `R100` だけで、2 つ目のコミットの差分が用語集の `pending_source` の値、`.ndf/glossary.json` の対象パスの値、`glossary.render` の生成先の文書だけである。そうでなければ何も残さずに止まる
+  - 副作用: `GIT_INDEX_FILE` を一時のファイルに向けた `read-tree`・`update-index --index-info`・`write-tree`・`commit-tree`。一時のファイルは抜けるときに消す
+- `apply_moves`
+  - 参照のファイルの反映: `commit_moves` が返した（前の中身, 後の中身）を使う。インデックスのエントリと作業ツリーのファイルが前の中身と同じなら後の中身にする。違えば（利用者の変更がある）、利用者の中身に旧い値が同じキーで残っているときだけ、その値を新しい値へ置き換える。残っていなければ触らずに `left`（理由は `user_changed`）で返す
+- `cleanup`
+  - 事前条件: `issues_decide.approval` が、保存した一覧に対する承認を返す（経路を持つ回答で、一覧の操作が `cleanup`、作業場所と一覧の識別子と中身の SHA-256 が同じ）。`--purge` のときは、一覧の契機の対象のスプリントで、クリーンアップの工程が完了しているか、スプリントが中止されている
+  - 副作用: メインディレクトリの追跡しない `.ndf/var/issues-cleanup/<一覧の識別子>/`（保存先の表の `ndf-var`）に、`0700` の退避先と退避の記録を作る。ファイルを移す・戻す・消す
+  - 完全な削除の手順: 消す行ごとに、退避先のファイルを同じディレクトリの中の削除用の名前へ `rename_noreplace` で移し、`O_NOFOLLOW` で開く。`fstat` のデバイスと i ノードの番号が行の `file_id` と同じで、開いたファイルから読んだ SHA-256 が一覧と同じときだけ、削除用の名前を `unlink` する。合わなければ元の名前へ戻し、行を `preserved` にする
 
 ### 異常系の処理
 
@@ -412,14 +449,22 @@ plugins/ndf/
 | `check` | `--root` がリポジトリでない・`issues/` がリンク | 指定の誤り | `scan` | 止める | `stopped`（`invalid` か `precondition`） | 同上 |
 | `migrate` | 移し元・移し先・`issues/`・Issue のディレクトリがリンクか、リポジトリの外を指す。所有者が違う | 手で置いた・別の利用者 | `scan` と移す直前（`open_resolved`・`check_owned`） | 止める | `stopped`（`precondition`）。何も書かない | 打ち直せる |
 | `migrate` | 移し先にファイルがある | 衝突 | `migration_plan` と `rename_noreplace` | 既定値で続ける | 行を `left`（`reason` が `conflict`）。ほかは移す | 次の `check` が `legacy_layout` で知らせる |
+| `migrate` | 参照の書き先（用語集の正本・生成先・設定）がリポジトリの外かリンク、所有者が違う | 設定で外を指した・手で置いた | 書き換える前の書き先の列挙（`glossary.layout`・`glossary.render`）と `open_resolved`・`check_owned` | 止める | `stopped`（`precondition`）。何も書かない | 打ち直せる |
+| `migrate` | ブランチが記録の元の `HEAD` と作ったコミットのどちらも指さない | 利用者がブランチを動かした | `migrate_resume` | 止める | `stopped`（`precondition`）。記録とブランチの状態 | 人が戻すか記録を消してから打ち直す |
 | `commit_moves` | 差分が `R100` だけでない、参照の差分が対象の値以外を変える | 想定外の内容 | `git diff --name-status -M100%` と値の比べ | 止める | `stopped`（`precondition`）。ブランチもインデックスも変えない | 記録は `built` まで書かないので、打ち直すと最初から作る |
-| `apply_moves` | ブランチを進めた後に止まる | 割り込み・ディスク | 段階ごとの記録 | 止める | `stopped`（`interrupted`） | 打ち直すと `migrate_resume` の段階から続ける |
-| `cleanup` | 承認が無い・拒否・別の一覧の回答だけ | 回答の前に打った | 事象の読み出し | 止める | `stopped`（`precondition`）。何も移さない | 回答の後に打ち直す |
+| `apply_moves` | ブランチを進めた後に止まる | 割り込み・ディスク | 段階ごとの記録と実際のブランチ | 止める | `stopped`（`interrupted`） | 打ち直すと `migrate_resume` が実際のブランチと記録から段階を決めて続ける |
+| `apply_moves` | インデックスを読んだ後、書く前にインデックスが変わった | 利用者が同時にステージした | `index.lock` を取った後の、読んだときのインデックスのチェックサムとの比べ | 止める | `stopped`（`store_in_use`）。インデックスを書かない | ロックを外し、打ち直すと読み直して続ける |
+| `cleanup` | 承認が無い・拒否・別の一覧の回答だけ・経路の無い回答だけ・一覧の中身が記録の SHA-256 と違う | 回答の前に打った・一覧を書き換えた | `issues_decide.approval` | 止める | `stopped`（`precondition`）。何も移さない | 回答の後に打ち直す |
+| `cleanup --purge` | 契機に達していない | 対象のスプリントのクリーンアップの前に打った | 一覧の契機と工程の記録 | 止める | `stopped`（`precondition`）。何も消さない | 契機の後に打ち直す |
+| `cleanup --purge` | 消す直前の確かめが合わない | 照合の後に退避先を編集した・差し替えた | 削除用の名前へ移した後の `fstat` と SHA-256 | 既定値で続ける | 行を `preserved`。ほかの行は続ける | その行は消さずに残す |
+| `cleanup` | 元と退避先が別のファイルシステム | 作業場所とメインディレクトリが別のディスク | `rename_noreplace` の `EXDEV` | 既定値で続ける | 行を `skipped`（`reason` が `cross_device`）。元のファイルは動かない | 次の `check` でもう一度提案する |
 | `cleanup` | 退避の直前の確かめが合わない | 追跡された・Issue が開いた・参照が増えた・中身が違う | 行ごとの確かめ | 既定値で続ける | 行を `skipped`。ほかの行は続ける | その行は次の `check` でもう一度提案する |
 | `cleanup` | 照合が合わない | 退避の後に差し替わった | 退避先の SHA-256 | 既定値で続ける | 行を `restored`。戻せなければ `preserved` | `restored` の行は片付け済みとして扱わない |
 | `cleanup` | 途中で止まる | 割り込み | 退避の記録 | 止める | `stopped`（`interrupted`） | 打ち直すと `cleanup_resume` で続ける |
 | `answer` | 回答を書けるスプリントが無い | `--machine` も `NDF_STAGE_INPUT` も無い、完了か中止 | 記録の読み出し | 止める | `stopped`（`precondition`） | 打ち直せる |
+| `answer` | 一覧が無い・一覧の中身が記録の SHA-256 と違う・`--via lane` で `--answer-id` が無い | 識別子の誤り・一覧の書き換え・経路の書き忘れ | 一覧の読み出しと引数 | 止める | `stopped`（`precondition`）。何も書かない | 直して打ち直せる |
 | `rename_noreplace` | 宛先がある | 衝突 | `EEXIST` | 呼び出し元へ返す | 呼び出し元が `left` か `preserved` にする | 元のファイルは動かない |
+| `rename_noreplace` | 別のファイルシステム | `renameat2` も `link` も `EXDEV` | `EXDEV` | 呼び出し元へ返す | 呼び出し元が `left` か `skipped` にする | 元のファイルは動かない |
 
 `apply_moves` の止まりを `interrupted` にするのは、ブランチ済みの後は打ち直しで続けられることを、利用者と次の工程に伝えるためである。`commit_moves` の止まりは何も残さないので、打ち直しで最初から作る `precondition` にする。
 
@@ -428,7 +473,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じ作業場所への 2 つの `migrate` | ブランチ・インデックス・移行の記録 | 作業場所ごとのファイルのロック（`.ndf/tmp/issues-migrate/lock`。`filelock` で `timeout=0`） | 取れなければ `store_in_use` で止まる。記録の段階から続けるので 2 回打っても結果は同じ |
-| `migrate` と利用者の `git` の操作 | インデックス | 利用者のインデックスは手順 6 で付け替えるだけにし、`git` の `index.lock` を取る（`update-index` が取る） | 付け替えの前に止まっても、記録が `branched` なので 6 から続く |
+| `migrate` と利用者の `git` の操作 | インデックス | 手順 6 で、インデックスを読む前にそのチェックサム（ファイルの末尾の SHA）を覚え、付け替えたインデックスを一時のファイル（`GIT_INDEX_FILE`）で作る。書き込むときに `index.lock` を `O_CREAT\|O_EXCL` で取り、今のインデックスのチェックサムが覚えた値と同じときだけ、作ったインデックスを `index.lock` に書いて `index` へ名前を変える。違えば書かずにロックを外して止まる。`git` の側はロックがある間は書けない | 付け替えの前に止まっても、実際のインデックスと記録から 6 を続ける。止まったときは利用者のステージがそのまま残る |
 | 同じ一覧への 2 つの `cleanup` | 退避の記録・退避先 | 一覧ごとのファイルのロック（`.ndf/var/issues-cleanup/<一覧の識別子>/lock`） | 取れなければ `store_in_use`。退避の記録から続ける |
 | `check` と `migrate`・`cleanup` | 作業場所のファイル | 取らない | `check` は読むだけなので、途中の状態を見ても次の `check` で正しい結果になる |
 
@@ -439,10 +484,11 @@ plugins/ndf/
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
 | `check`・`migrate`・`cleanup` | 行（`category`・`path`・`numbers`・`reason`・`root`） | 結果 JSON | ファイルの本文 |
-| `answer` | 回答者・経路・操作・作業場所・一覧の識別子・回答 | 進捗記録（事象 `issues_answered`） | 一覧の行の本文 |
+| `answer` | 回答者の名前・経路（`via`・`answer_id`）・操作・作業場所・一覧の識別子と中身の SHA-256・回答 | 進捗記録（事象 `issues_answered`） | 一覧の行の本文 |
+| `propose` | 一覧の識別子・中身の SHA-256・操作・作業場所・行・契機 | 一覧のファイル（`.ndf/var/issues-lists/`） | — |
 | `answer`（拒否） | リポジトリ・作業場所のパス・操作・パス・SHA-256 | 進捗記録（事象 `issues_refused`） | 同上 |
-| `migrate` | 作ったコミット・元の `HEAD`・付け替えるパスの組・段階 | 移行の記録（`.ndf/tmp/issues-migrate/`） | — |
-| `cleanup` | 一覧の識別子・パス・SHA-256・退避先・状態 | 退避の記録（`.ndf/var/issues-cleanup/<一覧の識別子>/`） | — |
+| `migrate` | 作ったコミット・元の `HEAD`・付け替えるパスの組・参照のファイルの前後の中身・段階 | 移行の記録（`.ndf/tmp/issues-migrate/`） | — |
+| `cleanup` | 一覧の識別子・パス・SHA-256・退避先・状態・照合したときのデバイスと i ノードの番号 | 退避の記録（`.ndf/var/issues-cleanup/<一覧の識別子>/`） | — |
 
 追跡していないファイルの名前は、結果 JSON と手元の記録にだけ出し、PR の本文には出さない（決定 5）。
 
@@ -454,7 +500,8 @@ plugins/ndf/
 | `scan` | `requirements_docs.worktree_candidates` の開き方・`worker_paths.open_resolved`・`open_existing_subdir`・`check_unshared` | `requirements_docs.py` を読んだ | 開き方の関数を使う。番号を決めずにディレクトリを列挙するので、`worktree_candidates` そのものは使えない |
 | `commit_moves` | `adapters/git_isolated.isolated_env`（`GIT_INDEX_FILE` を持つ環境） | `grep -rn GIT_INDEX_FILE plugins/ndf/src` | 使わない。利用者の設定を読まない別の Git ディレクトリを作る関数で、作業場所のオブジェクトへコミットを書く移行には合わない。`Git` に環境変数を渡して一時のインデックスだけを差し替える |
 | `rename_noreplace` | 無し | `grep -rn "RENAME_NOREPLACE\|renameat2" plugins/ndf/src` | 新設する |
-| `answer` | `run.answer`・`recover` の `--by` | `run.py`・`recover.py` を読んだ | `run.answer` は工程が回答を待っているときしか書けないので使わない。事象の追記は `store.append_events` を使う |
+| `answer` | `run.answer`・`recover` の `--by`・`--via`・`--answer-id`（`run_failed.VIAS`） | `run.py`・`recover.py`・`run_failed.py` を読んだ | `run.answer` は工程が回答を待っているときしか書けないので使わない。経路の選択肢は `run_failed.VIAS` を使い、`recover` と同じ引数にする。事象の追記は `store.append_events` を使う |
+| `propose` | `requirements_stage._stash_dir`・`jsonfile` の書き込み | `requirements_stage.py`・`records/jsonfile.py` を読んだ | 追跡しない `.ndf/var/` の開き方と JSON の書き込みを使う。一覧の識別子は `uuid.uuid4().hex` で作る |
 | `check` | `result.result`・`result.stopped` | `contracts/result.py` を読んだ | 使う。結果 JSON の組み立ては今の関数で行う |
 | `apply_moves` | `Git.run`（`update-ref`・`update-index`） | `adapters/git.py` を読んだ | 使う。ブランチは `update-ref <ref> <新> <元>` で元の値を確かめて進める |
 | `add_parsers` | `requirements_cmd.add_parsers` | `records/cli.py` を読んだ | 同じ形にする（`cli._parser` から呼ぶ） |
@@ -465,13 +512,15 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 旧い形と閉じた Issue の文書の両方の行。結果がスキーマの検証を通る | `--root` を 2 つ渡して照会は 1 回。ファイルを持たない Issue のディレクトリを数えない | 開閉を読めないとき `github` で止まり `ok` を返さない |
-| `migrate` | 移した後、直下に `issue-` で始まるファイルが無い。用語集の参照が書き換わる | 2 回打っても同じ。`--dry-run` は何も書かない | 移し先の衝突で `left`。リンクの境界で `precondition` |
-| `commit_moves` | 1 つ目は `R100` だけ、2 つ目は対象の値だけ | 利用者のインデックスに無関係なステージや対象のステージがあっても載らない | 確かめる前にブランチを進めない |
-| `apply_moves` | ステージした中身が新しいパスに残る | ブランチ済み・インデックス済みで止めた後の打ち直しで、残りだけを行う | 二重に付け替えない |
-| `cleanup` | 承認の後に退避して照合する | 4 つの状態から打ち直して続く。`--purge` は照合済みで承認に合う行だけを消す | AI の回答・拒否・別の一覧では何も移さない。宛先を上書きしない |
-| `answer` | 承認と拒否が回答者・経路・一覧の識別子とともに残る | 拒否を次のスプリントでも読める | スプリントが無いと止まる |
-| `rename_noreplace` | 移る | `renameat2` が無い環境で `link`・`unlink` | 宛先があると元が動かない |
+| `check` | 旧い形と閉じた Issue の文書の両方の行。結果がスキーマの検証を通る | 同じリポジトリの `--root` を 2 つ渡して照会は 1 回。別のリポジトリの作業場所で同じ番号の開閉が違っても、それぞれのリポジトリの開閉で決まる。ファイルを持たない Issue のディレクトリを数えない | 開閉を読めないとき `github` で止まり `ok` を返さない |
+| `needs_scan`・`scan` | 旧い形の名前があるときだけ `scan` が必要になる | 移行済みの作業場所で Git を起動せず本文を読まない。`check` は SHA-256 を読まない | — |
+| `propose` | 一覧を保存し識別子を返す | 同じ中身で 2 回打つと別の識別子 | 承認が必要な行が無ければ空の一覧を作らない |
+| `migrate` | worktree で移した後、直下に `issue-` で始まるファイルが無い。用語集の参照が初回の同じ実行で書き換わり、手元の用語集と設定にも反映される | 2 回打っても同じ。`--dry-run` は何も書かない。メインディレクトリでは追跡しているファイルを動かさず結果にも載せない。ステージした追加と削除を保つ | 移し先の衝突で `left`。リンクの境界で `precondition`。書き先がリポジトリの外で `precondition` |
+| `commit_moves` | 1 つ目は `R100` だけ、2 つ目は対象の値と生成先だけ | 利用者のインデックスに無関係なステージや対象のステージがあっても載らない。`HEAD` に無いステージした追加は載らない | 確かめる前にブランチを進めない |
+| `apply_moves` | ステージした中身が新しいパスに残る。参照のファイルの手元の中身が新しい参照になる | ブランチ済み・インデックス済みで止めた後の打ち直しで、残りだけを行う。`update-ref` の直後で記録が `built` のまま止めた後の打ち直しで、インデックスと作業ツリーを新しい配置にする。利用者が参照のファイルを変えていても、旧い値が残る箇所だけを直し、残らなければ `left` | 二重に付け替えない。読んだ後にインデックスが変わると書かずに止まり、利用者のステージが残る |
+| `cleanup` | 承認の後に退避して照合する | 5 つの状態から打ち直して続く。`link` の後で止めた行は移動を終える。`--purge` は契機の後に、照合済みで承認に合う行だけを消す。中断した `--purge` の打ち直しで残りを消す | `--by human` でも経路の無い回答・拒否・別の一覧・承認の後の拒否では何も移さない。契機の前の `--purge` は何も消さない。照合の後に編集した退避先を消さない。宛先を上書きしない。別のファイルシステムでは元を残す |
+| `answer` | 承認と拒否が回答者の名前・経路・一覧の識別子とともに残る | 拒否を次のスプリントでも読める | スプリントが無い、一覧が無い、一覧の中身が違う、`--via lane` で `--answer-id` が無いと止まる |
+| `rename_noreplace` | 移る | `renameat2` が無い環境で `link`・`unlink` | 宛先があると元が動かない。`EXDEV` で元が動かない |
 
 ## spec.finalize
 
@@ -520,6 +569,7 @@ plugins/ndf/
 | 起動 | `schedule`（週 1 回。曜日と時刻はこのリポジトリだけの事情として設計書の表に書く）と `workflow_dispatch` |
 | 権限 | `contents: read`・`issues: read` |
 | 手順 | チェックアウト → NDF を `uv` で入れる → `ndf records issues check` |
+| 認証 | `check` の手順の環境に、読み取り権限のジョブのトークンを `GH_TOKEN: ${{ github.token }}` で渡す。既存の `ndf-release-queue-check.yml` と同じ渡し方で、NDF の GitHub の読み出しはこの変数で認証する |
 | 失敗の扱い | 結果の `status` が `ok` でなければ失敗にする（`stopped` の `github` も失敗にする。受け入れ条件 12） |
 
 必須のチェックの照合（`required-checks-check`）に当たるかは、設計書の「未確認のまま残ること」のとおり実装で確かめる。
@@ -533,8 +583,8 @@ plugins/ndf/
 | 変えること | 手順書 |
 | --- | --- |
 | 文書のパスの例を新しい形で書く（`issues/<番号>/requirements.md` など） | 「設計の結果」に載る `plugins/ndf/skills/` の下の手順書のすべてと `plugins/ndf/contracts/worker/document-rebuild.md` |
-| `check` と結果ごとの扱い（決定 4 の表）を足す。片付けの手順（決定 5）と、追跡していないファイルを退避する前の人への質問の文を足す | `plugins/ndf/skills/worktree/SKILL.md` |
-| 旧い形のファイルを見つけたら `migrate` を打つことと、`answer` で回答を記録することを足す | `plugins/ndf/skills/restart/SKILL.md`・`plugins/ndf/skills/development-workflow/SKILL.md` |
+| `check` と結果ごとの扱い（決定 4 の表）を足す。片付けの手順（決定 5）と、追跡していないファイルを退避する前の `propose` と人への質問の文を足す。マージの後のクリーンアップ（スプリントを閉じる手順）に、そのスプリントを契機にした一覧ごとの `cleanup --list <識別子> --purge` を足し、途中で止まったら同じコマンドを打ち直すことを書く | `plugins/ndf/skills/worktree/SKILL.md` |
+| 旧い形のファイルを見つけたら `migrate` を打つことと、`propose` で一覧を保存して聞き、利用者の回答を受けてから `answer --via` で記録することを足す。利用者の回答が無いまま `answer` を打たないことを書く | `plugins/ndf/skills/restart/SKILL.md`・`plugins/ndf/skills/development-workflow/SKILL.md` |
 
 パスの例は `issue_docs` の関数が返す形と同じにする。手順書のパスの形は検査しない（`.md` の文言を照らすテストは書かない）。
 
