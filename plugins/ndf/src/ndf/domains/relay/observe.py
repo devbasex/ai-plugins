@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 from ndf import identity
 from ndf.adapters import agents, claude
 from ndf.adapters.transcript import TIMESTAMP
-from ndf.domains.relay import signals
+from ndf.domains.relay import procinfo, signals
 
 # 認証の失敗の引き金（Claude Code 2.1.330 の端末の実測。#3864 の判断 13）。これだけでは替えず、会話の記録で確かめる。
 # API キーの打ち直しの間の `401 invalid x-api-key · retrying …` は当てず、打ち直しが尽きた後の `Invalid API key` を待つ
@@ -77,63 +77,33 @@ def subagent_transcript_path(transcript: Path, agent_id: str) -> Optional[Path]:
     return transcript.with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
 
 
-def process_children(proc: Path = Path("/proc")) -> Optional[dict[int, list[int]]]:
-    """`/proc` の親 PID ごとの子の PID（小さい順。`/proc/<pid>/stat`）。`/proc` を読めなければ None。
+def live_shells(wrapper_pid: int, children: Optional[Mapping[int, list[int]]]) -> Optional[int]:
+    """ラッパーの子の conductor（`_is_conductor`）の子のうち、Bash の Tool のシェルの数。
 
-    レーンの判定の読み直しごとに 1 度だけ組み、各レーンの `live_shells` で共有する（レーンごとに全体を読み直さず、
-    全 PID を走査もせずに、要る子だけを引く）。
-    走査の間に終わったプロセスと、`stat` を読めないプロセス（`hidepid=1` の他のユーザーのもの。proc(5)）は載せない。
-    """
-    try:
-        entries = list(proc.iterdir())
-    except OSError:  # noqa: NDF401 ファイル: /proc を読めなければシェルの生死を確かめられない（呼び手が一覧のシェルを数える）
-        return None
-    children: dict[int, list[int]] = {}
-    for entry in sorted((e for e in entries if e.name.isdigit()), key=lambda e: int(e.name)):
-        ppid = _parent_of(entry)
-        if ppid is not None:
-            children.setdefault(ppid, []).append(int(entry.name))
-    return children
-
-
-def _parent_of(entry: Path) -> Optional[int]:
-    """`/proc/<pid>/stat` の親 PID。終わった・他のユーザーのプロセス（読めない `stat`）は None。"""
-    try:
-        stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-    except (FileNotFoundError, ProcessLookupError, PermissionError):  # noqa: NDF401 ファイル: 終わった・他のユーザーのプロセスは数えない
-        return None
-    fields = stat.rpartition(")")[2].split()  # `pid (comm) state ppid …`。comm は括弧や空白を含み得る
-    return int(fields[1]) if len(fields) >= 2 and fields[1].isdigit() else None
-
-
-def live_shells(wrapper_pid: int, children: Optional[Mapping[int, list[int]]], proc: Path = Path("/proc")) -> Optional[int]:
-    """ラッパーの子の `claude` の子のうち、Bash の Tool のシェルの数。
-
-    `children` は `process_children` の返り（None なら None）。ラッパーか `claude` が見つからない・`cmdline` を読めなければ None。
-    子は親 PID で絞る（`task/<tid>/children` は読む間に子が終わると、生きている別の子も欠け得る。proc_tid_children(5)）。
+    `children` は `procinfo.children_map` の返り（None なら None）。conductor が見つからない・conductor の子の起動引数を 1 つでも
+    読めなければ None（読む間に終わった子は空の起動引数で、シェルとして数えない）。ラッパーの子の起動引数を読めないことだけでは None にしない。
     """
     if children is None:
         return None
-    try:
-        conductor = next((c for c in _children_of(children, wrapper_pid) if _name(_args(proc, c)) == "claude"), None)
-        if conductor is None:
-            return None
-        return sum(1 for c in _children_of(children, conductor) if _is_shell(_args(proc, c)))
-    except OSError:  # noqa: NDF401 ファイル: cmdline を読めなければシェルの生死を確かめられない（呼び手が一覧のシェルを数える）
+    conductor = next((c for c in _children_of(children, wrapper_pid) if _is_conductor(c)), None)
+    if conductor is None:
         return None
+    count = 0
+    for c in _children_of(children, conductor):
+        args = procinfo.args(c)
+        if args is None:
+            return None
+        count += _is_shell(args)
+    return count
+
+
+def _is_conductor(pid: int) -> bool:
+    """名前か実行ファイルで claude か（`procinfo.is_claude`）、起動引数の先頭の basename が `claude` なら真（#5138 の決定 1 の OR）。"""
+    return procinfo.is_claude(pid) or _name(procinfo.args(pid) or []) == "claude"
 
 
 def _children_of(children: Mapping[int, list[int]], pid: int) -> list[int]:
     return children[pid] if pid in children else []
-
-
-def _args(proc: Path, pid: int) -> list[str]:
-    """`cmdline` の引数。読む前か読む間にプロセスが終わっていれば空（後者は `ESRCH`）。"""
-    try:
-        raw = (proc / str(pid) / "cmdline").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):  # 子を数える間に終わったプロセスは数えない
-        return []
-    return raw.decode("utf-8", errors="replace").split("\0")[:-1]
 
 
 def _name(args: list[str]) -> str:
@@ -334,13 +304,12 @@ SHELLS_ENDED_FILE = "shells-ended.json"
 @dataclass(frozen=True)
 class Look:
     """1 回の `ndf relay ls --activity` で全行が共有する活動の材料。`now` は読む時刻、`size` は会話の記録の末尾を読む大きさ、
-    `children` は `process_children` の返り値を返す関数（シェルの生死を確かめる行まで進んだときだけ呼ぶ。呼ぶ側が 1 回の一覧で
+    `children` は `procinfo.children_map` の返り値を返す関数（シェルの生死を確かめる行まで進んだときだけ呼ぶ。呼ぶ側が 1 回の一覧で
     1 度だけ組むように包む）。"""
 
     now: float
     size: int
     children: Callable[[], Optional[Mapping[int, list[int]]]]
-    proc: Path = Path("/proc")
 
 
 class _Turn(NamedTuple):
@@ -413,11 +382,11 @@ def _ended_subagent(transcript: Path, agent_id: str, size: int) -> Optional[floa
 def _shells(turn: _Turn, directory: Path, pid: Any, listed: list[dict[str, str]], look: Look) -> Optional[tuple[int, list[float]]]:
     """生きているバックグラウンドのシェルの数と、一覧のシェルが終わった時刻。生死を確かめられなければ None。
 
-    `/proc` はここまで進んだ行で初めて読む（`look.children`）。一覧より生きているシェルが少なければ、終わりを最初に確かめた
+    プロセスの一覧はここまで進んだ行で初めて読む（`look.children`）。一覧より生きているシェルが少なければ、終わりを最初に確かめた
     時刻を終わった時刻とする（`_first_seen`）。出力のファイルの更新時刻は使わない。最後に出力した時刻であって、出力の後に
     黙って動く作業では終わった時刻より古く、終わった直後のレーンを止まりと読むためである。
     """
-    live = live_shells(pid, look.children(), look.proc) if isinstance(pid, int) and not isinstance(pid, bool) else None
+    live = live_shells(pid, look.children()) if isinstance(pid, int) and not isinstance(pid, bool) else None
     if live is None:
         return None
     if live >= len(listed):
