@@ -4,10 +4,6 @@
 
 新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、詳細設計を別ファイルにした。
 
-## 設計書に足すもの
-
-`contracts/workflow/progress.json`・`progress/model.py`・`ndf records issues answer` の 3 つは、設計書の「設計の結果」「入出力のコントラクト」と決定 5 へ反映した。
-
 ## モジュールマップ
 
 ```text
@@ -72,9 +68,9 @@ plugins/ndf/
 | `.github/workflows/issues-stale.yml` | 新設 | 週 1 回と手動で `check` を打つ | — | — | — |
 | `.ndf/glossary.json` | 変更 | 用語集の検査の対象パス | — | — | — |
 
-上の表に無い「設計の結果」のファイル（手順書・テスト・`scripts/`・`docs/glossary/glossary.json`・`issues/README.md`・ほかのコントラクト）は、パスの例と説明の文を新しい形にするだけで、関数を持たない。手順書は「手順書 28 本」の小見出しにある。
+上の表に無い「設計の結果」のファイルは、パスの例と説明の文を新しい形にするだけで、関数を持たない。手順書・テスト・`scripts/`・`docs/glossary/glossary.json`・`issues/README.md`・ほかのコントラクトがこれに当たる。手順書は「手順書 28 本」の小見出しにある。
 
-`issue_docs` の定数を参照するだけで「設計の結果」に無いファイル（`domains/records/mvv_gate.py`・`domains/records/design_check.py`・`domains/crossreview/drive.py`・`domains/docrebuild/select_decide.py`）は、定数と関数の名前を保つので変えない。`select_decide.ISSUES_DIR`（`"issues/"`）は前方一致に使っているだけで、新しい形のパスにも当たる。
+`issue_docs` の定数を参照するだけのファイルは、「設計の結果」に無い。定数と関数の名前を保つので変えない。`domains/records/mvv_gate.py`・`domains/records/design_check.py`・`domains/crossreview/drive.py`・`domains/docrebuild/select_decide.py` がこれに当たる。`select_decide.ISSUES_DIR`（`"issues/"`）は前方一致に使っているだけで、新しい形のパスにも当たる。
 
 ## issue_docs
 
@@ -152,7 +148,7 @@ plugins/ndf/
 
 満たす決定: 決定 3（「履歴を読む経路」）、受け入れ条件 2・3・5・15
 
-分け方の理由: 作業場所を読む関数は新しい形だけを読み、Git の履歴とツリーを読む 4 つの処理と記録を照らす処理だけが `issue_docs.chosen_path`・`current_path` を使う（決定 3）。各モジュールが自分で持っていた正規表現と定数（`units_files._UNITS_PATH`・`_DESIGN_PATH`、`gate.GATE_DESIGNS`、`units_sync._DOCUMENT`）は消し、`issue_docs` の関数を呼ぶ。
+分け方の理由: 作業場所を読む関数は新しい形だけを読む。`issue_docs.chosen_path`・`current_path` を使うのは、Git の履歴とツリーを読む 4 つの処理と、記録を照らす処理だけである（決定 3）。各モジュールが自分で持っていた正規表現と定数は消し、`issue_docs` の関数を呼ぶ。消すのは `units_files._UNITS_PATH`・`_DESIGN_PATH`、`gate.GATE_DESIGNS`、`units_sync._DOCUMENT` である。
 
 ### 関数の仕様
 
@@ -371,7 +367,7 @@ plugins/ndf/
 
 満たす決定: 決定 3・4・5・7、受け入れ条件 1・10・11・12
 
-分け方の理由: ファイル・Git・GitHub・進捗の保存先を読み書きする処理をここに集め、判定は `issues_decide` に渡す。`migrate` のコミットを作る関数（`commit_moves`）と、利用者のインデックスと作業ツリーを動かす関数（`apply_moves`）を分けるのは、決定 3 の手順 1〜3 と 5〜7 の間に記録を書いて再開の境にするためである。上書きしない移動（`rename_noreplace`）は `migrate` と `cleanup` の両方で使うので 1 つにする。
+分け方の理由: ファイル・Git・GitHub・進捗の保存先を読み書きする処理をここに集め、判定は `issues_decide` に渡す。`migrate` のコミットを作る関数（`commit_moves`）と、利用者のインデックスと作業ツリーを動かす関数（`apply_moves`）を分ける。決定 3 の手順 1〜3 と 5〜7 の間に記録を書いて、再開の境にするためである。上書きしない移動（`rename_noreplace`）は `migrate` と `cleanup` の両方で使うので 1 つにする。
 
 ### 関数の仕様
 
@@ -546,10 +542,23 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 5
 
-分け方の理由: 用語集の検査の対象パスを、旧い形の glob（今の `issues/*-requirements.md`・`issues/*-design.md`・`issues/*-design-decisions.md`・`issues/*-design-detail.md` の 4 つ）から、新しい形（`issues/*/requirements.md`・`issues/*/design.md`・`issues/*/design-decisions.md`・`issues/*/design-detail.md`）へ変える。このリポジトリの設定は、この変更の実装の中で `migrate --with-settings` が書き換える（決定 3）。利用先のリポジトリの設定は、利用先で `migrate --with-settings` を打ったときに書き換わる。
+分け方の理由: 用語集の検査の対象パスを、旧い形の glob から新しい形へ変える。
+
+| 旧い形（今） | 新しい形 |
+| --- | --- |
+| `issues/*-requirements.md` | `issues/*/requirements.md` |
+| `issues/*-design.md` | `issues/*/design.md` |
+| `issues/*-design-decisions.md` | `issues/*/design-decisions.md` |
+| `issues/*-design-detail.md` | `issues/*/design-detail.md` |
+
+このリポジトリの設定は、この変更の実装の中で `migrate --with-settings` が書き換える（決定 3）。利用先のリポジトリの設定は、利用先で `migrate --with-settings` を打ったときに書き換わる。
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | 対象パスの glob（`check.paths`） | 設定値 | `.ndf/glossary.json` | `issues/*/requirements.md`・`issues/*/design.md`・`issues/*/design-decisions.md`・`issues/*/design-detail.md` |
 
 `migrate` は、対象パスの値が旧い形の glob と一致するときだけ新しい形に置き換える。利用者が独自に書いた glob は書き換えず、`legacy_reference` の行に残す。利用者の設定を推測で書き換えないためである（C7）。
+
+## 設計書へ反映したもの
+
+`contracts/workflow/progress.json`・`progress/model.py`・`ndf records issues answer` の 3 つは、設計書の「設計の結果」「入出力のコントラクト」と決定 5 へ反映した。
