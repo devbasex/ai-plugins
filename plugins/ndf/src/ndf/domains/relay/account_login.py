@@ -836,7 +836,7 @@ def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged
     spent = 0.0
     if mark is not None:
         got = account_files.item_delete(target, mark=mark)
-        if isinstance(got, str) or got.kind != "ok":
+        if account_register.keychain_failed(got):
             return reg.Purged(blocked=_removal_failure(got, name))
         if account_files.item_deleted(got):
             return reg.Purged()  # 主キーの項目は識別子の付いたこの項目だった（主キーは一意）
@@ -844,7 +844,7 @@ def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged
     left = account_files.item_present(target, spent)
     if account_files.item_missing(left):
         return reg.Purged()
-    if isinstance(left, str) or left.kind != "ok":
+    if account_register.keychain_failed(left):
         return reg.Purged(blocked=_removal_failure(left, name))
     key = account_files.item_key(target)
     return reg.Purged(
