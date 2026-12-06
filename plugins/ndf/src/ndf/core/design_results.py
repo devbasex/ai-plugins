@@ -15,7 +15,8 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.core.plan import inputs_decide, queue_decide, units_files
 
-MAP_HEADING = "## 地図"
+# 先頭が新しい見出し。後ろは見出しを変える前（11.x の途中まで）の設計 PR にある旧い見出しで、進行中のスプリントの設計も読めるように残す
+MAP_HEADINGS = ("## モジュールマップ", "## 地図")
 PATH_COLUMN = "パス"
 DETAIL_SUFFIX = "-design-detail.md"
 DESIGN_SUFFIX = "-design.md"
@@ -117,8 +118,9 @@ def _issue_files(text: str, issue: int) -> list[str]:
 
 
 def map_paths(text: str) -> Optional[list[str]]:
-    """詳細設計の地図の表の「パス」の列の値。表か列が無いか、値の無い行があれば None。"""
-    table = next((t for t in inputs_decide.section_tables(text, MAP_HEADING) if PATH_COLUMN in t[0]), None)
+    """詳細設計のモジュールマップ（旧い見出しは「地図」）の表の「パス」の列の値。表か列が無いか、値の無い行があれば None。"""
+    tables = (t for heading in MAP_HEADINGS for t in inputs_decide.section_tables(text, heading))
+    table = next((t for t in tables if PATH_COLUMN in t[0]), None)
     if table is None:
         return None
     at = table[0].index(PATH_COLUMN)
@@ -147,7 +149,7 @@ def _results_documents(tree: units_files.Tree, issues: Sequence[int], names: Seq
 def _detail_files(
     tree: units_files.Tree, documents: Mapping[str, tuple[str, list[int]]], names: Sequence[str]
 ) -> tuple[list[str], list[tuple[str, list[int]]]]:
-    """詳細設計の地図のパスのうち、どの「設計の結果」の記載にも無いものと、読んだ詳細設計（手順 4・5）。"""
+    """詳細設計のモジュールマップのパスのうち、どの「設計の結果」の記載にも無いものと、読んだ詳細設計（手順 4・5）。"""
     listed = {
         _compared_path(v)
         for text, _ in documents.values()
@@ -161,7 +163,7 @@ def _detail_files(
     for path, text in tree.read_all(list(found)).items():
         paths = None if text is None else map_paths(text)
         if paths is None:
-            raise _Missing(f"{path} の地図の表か「{PATH_COLUMN}」の列を読めない")
+            raise _Missing(f"{path} のモジュールマップの表か「{PATH_COLUMN}」の列を読めない")
         extra += [p for p in paths if _compared_path(p) not in listed]
     return extra, list(found.items())
 

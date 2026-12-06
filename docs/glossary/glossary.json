@@ -7200,7 +7200,7 @@
     {
       "term": "判定データ",
       "context": "ndf-code-structure",
-      "meaning": "分岐の多い判定を置き換える「キー → 値か判定の関数」のデータと、それを引く 1 つの関数。要求（#1142 の本文）の「判定表（データ）」はこれを指す。用語集の「判定表」（モードを判定する順の表）と、詳細設計のテンプレートの「処理の手順」に書く判定表（条件の組み合わせと結果の表）とは別",
+      "meaning": "分岐の多い判定を置き換える「キー → 値か判定の関数」のデータと、それを引く 1 つの関数。要求（#1142 の本文）の「判定表（データ）」はこれを指す。用語集の「判定表」（モードを判定する順の表）と、詳細設計のテンプレートの「分岐の条件と結果」に書く判定表（条件の組み合わせと結果の表）とは別",
       "source": "docs/specifications/ndf-rebuild-data-and-smells.md"
     },
     {
@@ -8000,25 +8000,25 @@
       "term": "NDF だけで照らす経路",
       "context": "ndf-release",
       "meaning": "`ndf ci merge` が merge queue の検査（必須のチェック `ndf-release-config`）を使えない構成のリポジトリで、PR を merge queue へ入れるときの進め方。NDF 自身が承認と設定のバージョンを、キューへ入れる前・入れた後・待つ間に照らし、前に並ぶ項目が設定を変えうるときは入れずに待つ",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "ルールセット変更の許可",
       "context": "ndf-release",
       "meaning": "ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "固定先",
       "context": "ndf-release",
       "meaning": "組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "自己外し",
       "context": "ndf-release",
       "meaning": "NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある",
-      "pending_source": "issues/issue-5099-design.md"
+      "source": "docs/specifications/ndf-ci-merge-queue-self-check.md"
     },
     {
       "term": "バージョンの保存先",
@@ -8935,6 +8935,30 @@
       "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
       "code": "release_ready",
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
+    },
+    {
+      "term": "未公開環境",
+      "context": "ndf-loop",
+      "meaning": "一般公開していなくて検証データだけを持ち、プロジェクトが `.ndf/environments.json` に定めた環境。開発環境と、公開前の本番環境が当たる。検証環境（マージの前に変更を試す場所）とは別の語",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "一般公開",
+      "context": "ndf-loop",
+      "meaning": "環境を、招待や所属に限らない利用者が使える状態にすること。一般公開した環境は未公開環境でない",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "当たる範囲",
+      "context": "ndf-loop",
+      "meaning": "共通原則の C1〜C4 が人の承認を求める操作の範囲。操作が影響を残す先で決める",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
+    },
+    {
+      "term": "当たらない判定",
+      "context": "ndf-loop",
+      "meaning": "操作や差分が C1〜C4 の当たる範囲の外だと AI が決めること。根拠にした未公開環境と理由を記録する",
+      "source": "plugins/ndf/contracts/data/ndf-common-principles.md"
     },
     {
       "term": "ベースブランチの遅れの知らせ",
