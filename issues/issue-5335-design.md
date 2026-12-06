@@ -6,6 +6,12 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5335-requirements.md](./issue-5335-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
+この文書で使う 3 つの語は次のとおりである。
+
+- 決定の根拠に挙げる「Value <番号>」は、このリポジトリの判断基準を定めた文書（プロジェクト MVV、[.ndf/mvv.md](../.ndf/mvv.md) のバージョン 11）の Value の番号である
+- モードは、変更の目的物で決まる工程の並びである。`standard` は本番の振る舞いを変える通常の変更、`legacy-refactor` はテストの少ない既存コードの構造の変更である（[workflow-modes.md](../plugins/ndf/skills/development-workflow/references/workflow-modes.md)）
+- conductor は、スプリントを受け持ち、工程を順に流す AI である（[用語集](../docs/glossary/ndf-workflow.md)）
+
 最終ゲートの記録は、書く側（停止の例外 `GateStopped`）と読む側（最終ゲートの関数 `_final`）の間で、形の決まりが食い違っていた。
 
 ```mermaid
@@ -31,7 +37,7 @@ graph LR
 | --- | --- |
 | 停止の例外（[final_gate.py の `GateStopped`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)） | 記録を渡されなければ `{}` を持っていた |
 | CI の経路の停止 | `base_conflict`（2 か所）と `push_rejected` は記録を渡さず、`refused`・`work_stopped` と CI の失敗（`ci_failed` など）は `status` に停止理由を入れた記録を渡していた |
-| 手元のテストの経路の停止（[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py)） | `base_conflict`・多くの `precondition`・テストの累計の上限は記録を渡さず、`test_failed`・`refused` などは `status` に停止理由を入れた記録を渡していた |
+| 手元のテストの経路の停止（[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py)） | 次の停止は記録を渡していなかった。`base_conflict`、すべての `precondition`（設定を読めない・テストの suite を起動できない・テストが追跡ファイルを書き換えた・検証用の作業場所を作れない・`--pushed-out` に書けない など）、テストの累計の上限（停止理由 `fix_limit`）である。`test_failed`・`refused`・`push_rejected` などは `status` に停止理由を入れた記録を渡していた |
 | 記録の保存（[drive.py の `_record_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | 例外が持つ記録をそのまま `final` に保存していた |
 | 実行し直したとき（[drive.py の `_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | `final` があれば `run.state["final"]["status"]` を読み、`passed` なら最終ゲートを飛ばしていた |
 
@@ -48,7 +54,14 @@ graph LR
 grep -rn '\["final"\]\|get("final"\|"final" in' plugins/ndf/src/ndf
 ```
 
-結果は、この 3 か所と `_final`、状態を表示する [cli.py](../plugins/ndf/src/ndf/domains/crossrefactor/cli.py) だけだった。
+結果は、この 3 か所と `_final`、状態を表示する [cli.py](../plugins/ndf/src/ndf/domains/crossrefactor/cli.py) だけだった。cli.py も、記録を中身を見ずにそのまま表示の `final` に載せるだけで、`status` を読まないので落ちなかった。
+
+停止の例外を受ける箇所は、記録を保存する `drive._record_final` のほかに 4 か所あった。どれも停止理由と説明だけを使い、記録を読んでいなかった。
+
+- [cli.py](../plugins/ndf/src/ndf/domains/crossrefactor/cli.py) の入口: 結果 JSON の停止に変える
+- drive.py の `_protection`: 実行の停止（`DriveStopped`）に変える
+- drive.py の `_with_pushed`: 実行の結果（`Finish`）に変える
+- local_gate.py の修正担当の後始末: 途中の印を外してから投げ直す
 
 ## 文脈と制約
 
@@ -93,7 +106,7 @@ graph LR
 - 選んだ案: 停止の例外 `GateStopped` が記録を作るときに、渡された記録の有無にかかわらず `status` に停止理由（`kind`）を入れる。記録を渡された停止は、渡されたキーを残したまま `status` を停止理由にそろえる
 - 理由: 停止の呼び出しは CI の経路と手元のテストの経路に合わせて 20 か所あまりあり、記録を渡さない呼び出しは今後も足されうる。例外の 1 か所で入れれば、呼び出しが増えても受け入れ条件 4 が崩れない。記録を渡す呼び出しは、今も `status` に停止理由と同じ値を入れている（今の姿の表）ので、そろえても値は変わらない
 - 採らなかった案: 記録を渡さない呼び出しのそれぞれに記録を渡す（直す箇所が多く、次に足した呼び出しが渡し忘れると同じ不具合が戻る）
-- 採らなかった案: 保存する側（`drive._record_final`）で `status` を補う（停止の例外を受けるのは保存する側だけではなく、記録の形の決まりが例外の外へ散る）
+- 採らなかった案: 保存する側（`drive._record_final`）で `status` を補う（停止の例外を受ける箇所はほかに 4 か所あり（今の姿）、今は記録を読まないが、後で読むようになると `status` の無い記録に再び当たる。記録の形の決まりが例外の外へ散る）
 - 代償: 記録を渡す呼び出しが `status` に停止理由と違う値を入れても、停止理由で上書きされる。今その形の呼び出しは無い
 - 根拠: Value 7「不具合が根本原因から直される」・Value 8「正しいデータ構造で作られる」・Value 11「重複と冗長が無い」（MVV バージョン 11）
 
@@ -115,7 +128,7 @@ graph LR
 - **壊れうる箇所**: 完了報告（`report.md`）の「最終ゲート」の行は、これまで `{}` のときに「未実施」と出ていた。この設計の後は、止まった実行で停止理由の記録が出る。読み手は conductor と利用者で、停止理由が読めるようになる向きの変化である
 - **同じファイルを触る別の変更**: 同じスプリントのほかの 2 つの設計との重なりは次のとおりである
   - #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）: `final_gate.py` の `run_gate` に CI を待つ前の出力を足す。この設計が変えるのは `GateStopped` だけで、関数が重ならない
-  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `drive.py` を変えない
+  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `drive.py` の再開の判定（`_resume_mismatch`・`_reused`・`_reverify`）を変える。この設計が変えるのは同じファイルの `_final` で、関数は重ならない。テストの `test_drive.py` は両方の設計が足すので重なる
 
 ### 代表のリポジトリでの振る舞い
 
@@ -133,11 +146,11 @@ graph LR
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | CI の経路で、項目を採った後に最終ゲートが `base_conflict` で止まり、同じ設定で実行し直すと、提案と実装の担当を起動せずに最終ゲートを回し直す | 停止の例外が `status` を入れないように戻すか、`_final` の先頭を `status` を必ず読む形に戻すと、`KeyError` で落ちる |
+| 1 | CI の経路で、項目を採った後に最終ゲートが `base_conflict` で止まり、同じ設定で実行し直すと、提案と実装の担当を起動せずに最終ゲートを回し直す | 再開で最終ゲートの記録を捨てて提案からやり直すように壊すと、提案の担当が起動して落ちる。書き手（停止の例外）と読み手（`_final` の先頭）の両方を戻すと `KeyError` で落ちる。片方だけを戻しても、もう片方の直しで再開できるので、この条件では落ちない。書き手を戻す確かめは条件 4、読み手を戻す確かめは条件 5 が受け持つ |
 | 2 | CI の経路の `push_rejected` で止まった後も、1 と同じく最終ゲートだけを回し直す | 1 と同じ |
 | 3 | 手元のテストの経路の `base_conflict` で止まった後も、1 と同じく最終ゲートだけを回し直す | 1 と同じ |
-| 4 | 停止理由ごとに、状態ファイルの最終ゲートの記録の `status` が結果 JSON の `cause.kind` と同じ値になる。記録を渡さない停止と渡す停止の両方で確かめる | 停止の例外が渡された記録をそのまま使うように戻すと、記録を渡さない停止で `status` が欠けて落ちる |
-| 5 | 状態ファイルに `"final": {}` を置いた未完了の実行を実行し直すと、例外で落ちずに最終ゲートを回し直す | `_final` の先頭を `status` を必ず読む形に戻すと落ちる |
+| 4 | 停止理由ごとに、状態ファイルの最終ゲートの記録の `status` が結果 JSON の `cause.kind` と同じ値になる。記録を渡さない停止と渡す停止の両方で確かめる | 停止の例外が渡された記録をそのまま使うように戻すと、記録を渡さない停止で `status` が欠けて落ちる（書き手の直しを縛る条件） |
+| 5 | 状態ファイルに `"final": {}`（この変更の前のバージョンが残した記録）を置いた未完了の実行を実行し直すと、例外で落ちずに最終ゲートを回し直す | `_final` の先頭を `status` を必ず読む形に戻すと `KeyError` で落ちる（読み手の直しを縛る条件。入力が古い記録なので、書き手の直しでは救えない） |
 | 6 | `status: passed` の記録を持つ実行を実行し直すと、最終ゲートを回し直さない | `_final` の先頭が `passed` でも回し直すように壊すと落ちる |
 | 7 | `ci_failed` で止まった後に実行し直すと、最終ゲートを回し直す | `_final` の先頭が停止理由の記録を済んだとみなすように壊すと落ちる |
 
