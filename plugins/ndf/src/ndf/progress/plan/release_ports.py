@@ -383,8 +383,7 @@ class _Real:
 
         ジョブの id はそのジョブのチェックの実行の id で、注記はその実行の結果として GitHub が持つ。"""
         with _github_failure(f"CD の実行 {run} の結果を読めない"):
-            jobs = [int(j["id"]) for j in self.hub.run_jobs(run) if j.get("conclusion") == ra.RUN_SUCCESS]
-            notes = [n for job in jobs for n in self.hub.check_annotations(job)]
+            notes = ci.job_notes(self.hub, run, ra.RUN_SUCCESS)
         return [m for m in (made_of(n) for n in notes) if m is not None]
 
     def overdue(self, at: str) -> bool:

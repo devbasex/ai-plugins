@@ -689,13 +689,21 @@ def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) 
     return lambda: read(github.check_runs(sha), required, tests)
 
 
+def job_notes(hub: GitHub, run_id: int, conclusion: str) -> list[str]:
+    """実行 `run_id` のジョブのうち、結論が `conclusion` のジョブの注記をジョブの順に並べる。
+
+    ジョブを結論で絞ってから id を整数にし、その後で注記を読む（絞った外のジョブの id の形は問わない）。
+    読めなければ `GitHubError`、ジョブの id の形が違えば `KeyError`・`TypeError`・`ValueError` をそのまま上げる。"""
+    ids = [int(j["id"]) for j in hub.run_jobs(run_id) if j.get("conclusion") == conclusion]
+    return [n for job in ids for n in hub.check_annotations(job)]
+
+
 def cancelled_notes(hub: GitHub, run_id: int) -> Optional[list[str]]:
     """取り消された実行 `run_id` のジョブのうち、結論が取り消し（`CANCELLED`）のジョブの注記。読めなければ None。
 
     取り消した主体の判定（`release_approval.cancel_cause_of`）は呼び手が行う。`release-steps dispatch-merge` と、耐久ワークフローの
     承認の後のマージ（#5119）が同じ集め方を使う。"""
     try:
-        jobs = hub.run_jobs(run_id)
-        return [n for j in jobs if j.get("conclusion") == CANCELLED for n in hub.check_annotations(int(j["id"]))]
+        return job_notes(hub, run_id, CANCELLED)
     except (GitHubError, KeyError, TypeError, ValueError):  # noqa: NDF401 ネットワーク: 読めない注記は主体の決まらない取り消しにする
         return None
