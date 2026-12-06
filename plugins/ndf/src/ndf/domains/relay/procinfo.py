@@ -100,13 +100,13 @@ def children_map() -> Optional[dict[int, list[int]]]:
 
 
 def _proc_pids() -> list[int]:
-    """`/proc` の pid（小さい順）。"""
-    return sorted(int(name) for name in os.listdir(PROC) if name.isdigit())
+    """`/proc` の pid（`/proc` の列挙の順。並べない）。"""
+    return [int(name) for name in os.listdir(PROC) if name.isdigit()]
 
 
 def _proc_parents() -> Iterator[tuple[int, Optional[int]]]:
-    """Linux の pid と親の pid（`/proc/<pid>/stat` を 1 回だけ読む）。`stat` を読めないプロセスの親は None。"""
-    for pid in _proc_pids():
+    """Linux の pid（小さい順）と親の pid（`/proc/<pid>/stat` を 1 回だけ読む）。`stat` を読めないプロセスの親は None。"""
+    for pid in sorted(_proc_pids()):  # 子の一覧の小さい順は契約なので、ここでだけ並べる
         try:
             stat = (PROC / str(pid) / "stat").read_bytes()
         except OSError:  # noqa: NDF401 ファイル: 終わった・他のユーザーのプロセス（hidepid）は数えない
@@ -242,7 +242,7 @@ def _psutil_sweep() -> Sweep:
 
 
 def sweep_cmdlines() -> Optional[Sweep]:
-    """全プロセスの起動引数。読めないプロセスの扱いは上の表のとおり。一覧の全体を作れなければ None（掃除は何も消さない）。"""
+    """全プロセスの起動引数（順は決めない）。読めないプロセスの扱いは上の表のとおり。一覧の全体を作れなければ None（掃除は何も消さない）。"""
     try:
         if _reads_proc():
             return Sweep([_proc_cmdline(pid) for pid in _proc_pids()], None)

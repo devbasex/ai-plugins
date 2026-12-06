@@ -258,7 +258,9 @@ def test_5138_sweep_collects_every_command_line_on_linux(proc):
     proc(10, cmdline=b"a\0b\0")
     proc(11, cmdline=b"c\0")
     proc(12, cmdline=None)  # 読む間に終わった
-    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["a", "b"], ["c"], []], None)
+    got = procinfo.sweep_cmdlines()
+    assert got is not None and got.blind_since is None
+    assert sorted(got.cmdlines) == [[], ["a", "b"], ["c"]]  # 掃除は参照の有無だけを見るので、順を決めない
 
 
 def test_5138_sweep_is_none_for_an_unreadable_process_on_linux(proc):
