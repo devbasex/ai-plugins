@@ -211,6 +211,11 @@ def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, An
     return dict(out["outputs"])
 
 
+def _read_landed(root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]]) -> Optional[dict[str, Any]]:
+    """`records --landed` の結果（`read` があればそれで読み、無ければ `_landed_outputs` を打つ）。"""
+    return read(number) if read is not None else _landed_outputs(root, repo, number)
+
+
 def landed_record(
     root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]] = None
 ) -> Optional[dict[str, Any]]:
@@ -219,7 +224,7 @@ def landed_record(
     含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。`read` は `records --landed` を読む関数（観測の中で読んだ
     結果を使い回す。無ければ打つ）。
     """
-    got = read(number) if read is not None else _landed_outputs(root, repo, number)
+    got = _read_landed(root, repo, number, read)
     if got is None:
         return None
     included = got["included"]
@@ -234,7 +239,7 @@ def landed_bundle(
     """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version` と本番の自動の届け先 `delivery`（1 つに
     決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。
     `read` は `landed_record` と同じ。"""
-    got = read(number) if read is not None else _landed_outputs(root, repo, number)
+    got = _read_landed(root, repo, number, read)
     if got is None:
         return None
     if not got.get("bundle"):
