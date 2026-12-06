@@ -144,6 +144,16 @@ def check_target(target: Target) -> Optional[str]:
     return None
 
 
+def item_missing(got: Union[keychain.Result, str]) -> bool:
+    """`security` の結果が「項目が無い」か。"""
+    return not isinstance(got, str) and got.kind == "not_found"
+
+
+def prompt_seconds() -> float:
+    """利用者がその場で操作する経路の待ちの秒数（失敗の文へ出す）。"""
+    return limits.seconds(PROMPT_LIMIT)
+
+
 def item_read(target: Target) -> Union[keychain.Result, str]:
     """登録用。対象の項目を読む。拒めば `security` を打たずに `not_account_local`。"""
     return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))

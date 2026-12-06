@@ -10,11 +10,11 @@ import json
 import os
 import secrets
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Union
 
 from ndf.adapters import keychain
-from ndf.contracts import limits
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_registry as reg
 
@@ -45,7 +45,7 @@ def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool
         return LoginError("precondition", f"Keychain がロックされている。ロックを解除してから {retry}")
     if kind == "denied":
         return LoginError("refused", f"Keychain の利用を許可されなかった。許可してから {retry}")
-    if kind == "not_found":
+    if account_files.item_missing(got):
         extra = "（claude が Keychain に書けなかった）" if fallback else ""
         return LoginError(
             "refused", f"claude がこの設定ディレクトリの資格情報を Keychain に置かなかった{extra}。claude を更新してから {retry}"
@@ -53,7 +53,7 @@ def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool
     if kind == "unavailable":
         return LoginError("precondition", f"security コマンドを起動できない（{keychain.SECURITY}）。macOS の環境を直してから {retry}")
     if kind == "timeout":
-        seconds = limits.seconds(account_files.PROMPT_LIMIT)
+        seconds = account_files.prompt_seconds()
         return LoginError("precondition", f"Keychain の応答が {seconds:g} 秒の間に返らなかった。許可の画面が出ていれば応答してから {retry}")
     if kind == "too_long":
         return LoginError(
@@ -154,14 +154,10 @@ def register_held(
     who: reg.Identity,
     now: float,
     settle: Optional[Callable[[Optional[str], str], None]] = None,
-    environ: Optional[Mapping[str, str]] = None,
-    body: Optional[dict[str, Any]] = None,
 ) -> str:
     """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。
 
-    macOS（`environ`・`body` は途中の項目の中身。資格情報を Keychain の項目に置く）は `register_mac` の順で確定する。"""
-    if account_files.keeps_in_keychain():
-        return register_mac(store, name, staging, who, now, settle, os.environ if environ is None else environ, body)
+    macOS は資格情報を Keychain の項目に置くので `register_mac` で確定する。"""
     reg.refuse_in_use(store, name)
     final = reg.account_dir(store, name)
     old = _old_generation(store, name, final)
@@ -177,7 +173,7 @@ def _old_generation(store: Path, name: str, final: Path) -> Optional[str]:
     """今の登録の世代。登録が無ければ None、壊れていれば空文字（後始末を空文字の世代で打つ）。"""
     try:
         return reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
-    except reg.AccountError:  # 壊れた前の登録は世代が分からない
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた前の登録は世代が分からない
         return ""
 
 
@@ -228,12 +224,17 @@ def read_commit(store: Path, name: str) -> Optional[dict[str, Any]]:
     return rec if ok else None
 
 
+def commit_identity(rec: Mapping[str, Any]) -> reg.Identity:
+    """確定の記録の本人。組織の無い本人は空文字。"""
+    return reg.Identity(rec["email"], str(rec.get("org_id") or ""), str(rec.get("org_name") or ""))  # noqa: NDF501 ファイル: 組織の無い本人は空
+
+
 def _write_commit(path: Path, rec: Mapping[str, Any]) -> None:
     """確定の記録を一時ファイルへ書いてから置き換える（0600）。"""
     reg.write(path, rec)
 
 
-def _stage(path: Path, rec: dict[str, Any], stage: str) -> dict[str, Any]:
+def _advance_to(path: Path, rec: dict[str, Any], stage: str) -> dict[str, Any]:
     rec = {**rec, "stage": stage}
     _write_commit(path, rec)
     return rec
@@ -248,28 +249,31 @@ def _mark_current_relogin(store: Path, name: str, final: Path) -> None:
     """登録し直しなら、今の登録へ `needs_relogin` を立てる（立っていれば同じ値の上書き）。本登録の項目を書き換える前に打つ。"""
     try:
         reg.mark_relogin(store, name)
-    except reg.NotRegistered:  # noqa: S110 ファイル: 登録の無い名前は印を立てる先が無い
+    except reg.NotRegistered:  # noqa: S110 ファイル: 登録の無い名前は needs_relogin を立てる先が無い
         pass
-    except reg.AccountError:  # 壊れた登録は印を書けない。消して登録の無い状態にする
+    except reg.AccountError:  # 壊れた登録は needs_relogin を書けない。消して登録の無い状態にする
         (final / reg.ACCOUNT_FILE).unlink(missing_ok=True)
 
 
-def register_mac(
-    store: Path,
-    name: str,
-    staging: Path,
-    who: reg.Identity,
-    now: float,
-    settle: Optional[Callable[[Optional[str], str], None]],
-    environ: Mapping[str, str],
-    body: Optional[dict[str, Any]],
-    rec: Optional[dict[str, Any]] = None,
-) -> str:
-    """macOS の確定。呼ぶ側が登録の排他を持つ。`rec` を渡すと、その記録の `stage` の続きから確定を続ける（打ち直し。I20）。
+@dataclass(frozen=True)
+class MacCommit:
+    """macOS の確定へ渡す値。`body` は stage=started で本登録の項目へ書く中身（途中の項目から読んだもの）。
 
-    手順: 今の登録が無ければ本登録の項目の不在を確かめる → 記録を書く（started）→ 印を立てる → 本登録の項目へ書く
+    `rec` を渡すと、その記録の `stage` の続きから確定を続ける（打ち直し。I20）。"""
+
+    environ: Mapping[str, str]
+    body: Optional[dict[str, Any]]
+    settle: Optional[Callable[[Optional[str], str], None]] = None
+    rec: Optional[dict[str, Any]] = None
+
+
+def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: float, mac: MacCommit) -> str:
+    """macOS の確定。呼ぶ側が登録の排他を持つ。
+
+    手順: 今の登録が無ければ本登録の項目の不在を確かめる → 記録を書く（started）→ needs_relogin を立てる → 本登録の項目へ書く
     （item_written）→ 途中の項目を消す（placing）→ 設定ディレクトリを置く → 途中のディレクトリを消す。
-    どの手順も、もう一度行っても結果が変わらない。`body` は stage=started で本登録の項目へ書く中身（途中の項目から読んだもの）。"""
+    どの手順も、もう一度行っても結果が変わらない。"""
+    environ, body, settle, rec = mac.environ, mac.body, mac.settle, mac.rec
     reg.refuse_in_use(store, name)
     final, path = reg.account_dir(store, name), commit_path(store, name)
     ptarget, ftarget = account_files.Target(store, name, environ, pending=True), account_files.Target(store, name, environ)
@@ -295,11 +299,11 @@ def register_mac(
         if body is None:
             raise LoginError("precondition", "確定に使う資格情報が無い")
         _require_ok(account_files.item_write(ftarget, body), name)
-        rec = _stage(path, rec, "item_written")
+        rec = _advance_to(path, rec, "item_written")
     if rec["stage"] == "item_written":
         _require_ok(account_files.item_delete(ptarget), name)  # 途中の config が残るうちに消す（I1 の確かめが config を見る）
-        rec = _stage(path, rec, "placing")
-    ident = reg.Identity(rec["email"], str(rec.get("org_id") or ""), str(rec.get("org_name") or ""))  # noqa: NDF501 ファイル: 組織の無い本人は空
+        rec = _advance_to(path, rec, "placing")
+    ident = commit_identity(rec)
     reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
     _place(store, name, staging, final, now, resumed=entered == "placing")
     try:
