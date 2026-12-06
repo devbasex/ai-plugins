@@ -32,7 +32,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | 擬似端末の子を強制終了し、待つ間マスター側を読み捨てて終わりを確かめる | `os`・`select`・`errno` | モジュール | `reap`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | ラッパーの子を止める手順 | `child_reap` | `StopSteps` | `_stop_child`（変更）、`_terminate_by`（削除） |
-| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の関所の子の後始末 | `child_reap` | モジュール | `_reaped`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の関所（登録したアカウントの子が claude になれたかを確かめる手順）の子の後始末 | `child_reap` | モジュール | `_reaped`（変更） |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | 変更 | `security` の呼び出し | `subprocess` | モジュール | `keychain_info`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 変更 | 登録用の Keychain の読み書き | `adapters/keychain` | モジュール | `keychain_locked`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | ログインした資格情報の読み取り | `account_files`・`account_register` | モジュール | `_read_pending_item`（変更） |
@@ -45,6 +45,10 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・7、受け入れ条件 1・2・4
 
+直す理由: macOS では、終わりかけの子が端末を閉じるとき、端末に残った出力がマスター側で読まれるのを待つ。誰もマスター側を読まないと、SIGKILL の後も子は終了の途中のまま残り、`isalive()` が真のままになる（設計書の決定 1）。そのため、この設計では、終わりを待つ間マスター側を読み捨てる。
+
+起動の関所は、登録したアカウントで子を起動するとき、子が claude になれたかを確かめる手順（`launch_target.py`）である。子が claude になれなければ、`_reaped` で子を止める。
+
 分け方の理由: 決定 2。止める期限の時計（`clock`）と待ちの単位（`tick`）を引数で受け、ラッパー（`self.clock`・`self.s.tick`）と起動の関所（`time.monotonic`・`0.05`）の両方が同じ関数を呼べるようにする。
 
 ### 関数の仕様
@@ -53,11 +57,11 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `reap` | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | `reap(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool` | 子を `terminate(force=True)` で止め、`deadline` までに終わりを確かめたら真。待つ間はマスター側を読み捨てる |
 | `StopSteps._stop_child` | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | 変えない（`(self, sec, deadline=None) -> bool`） | 期限を決めて `reap(sec.child, deadline, self.clock, self.s.tick)` を返す |
-| `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap(child, time.monotonic() + relay.child-exit, time.monotonic, 0.05)` を返す |
+| `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)` を返す（`relay.child-exit` は子の終わりを待つ秒の設定で、5 秒。今の `_reaped` と同じ読み方） |
 
 - `reap`
   - 事前条件: `child` は `isalive()`・`terminate(force)` を持つ。`fd` の属性が無い子（テストの子）では、fd を読まずに `tick` の秒ずつ眠って `isalive()` を見る。`delayafterterminate` の属性が無い子では、待ちを縮めずに `terminate(force=True)` をそのまま打つ（今の `_terminate_by` と同じ）。2 つの属性の有無は別々に扱う
-  - 事後条件: 真なら `child.isalive()` が偽。偽なら期限を過ぎ、最後の確かめの 2 回とも真だった。返るのは遅くとも `deadline + 2 × tick` の頃である。`child.fd` は開いたまま（閉じない。決定 1）
+  - 事後条件: 真なら `child.isalive()` が偽。偽なら、期限を過ぎ、最後の確かめの 2 回とも `isalive()` が真だった。返るのは遅くとも `deadline + 2 × tick` の頃である。`child.fd` は開いたまま（閉じない。決定 1）
   - 副作用: シグナルを送る。マスター側の fd を読む（読んだ分は捨て、端末へも画面の記録へも渡さない。決定 2）。`delayafterterminate` は呼ぶ間だけ `min(元の値, 残り / 4)` に縮め、終われば戻す（今の `_terminate_by` と同じ）
 
 ### 異常系の処理
@@ -71,7 +75,9 @@ plugins/ndf/
 
 `select` の待ちは `max(0, min(tick, 残り))` 秒とする。残りが負のまま `select.select` に渡すと `ValueError` になり、上の表で「fd が閉じている」と扱われて読み捨てが抜けるためである。
 
-期限を過ぎたら、偽を返す前に最後の確かめを最大 2 回行う（決定 1）。1 回は「`select` を最大 `tick` 秒待ち、読めた分を捨て、`isalive()` を見る」である。EOF・`EIO` の後は、`select` の代わりに `tick` 秒眠る。どちらかの回で `isalive()` が偽なら真を返し、2 回とも真なら偽を返す。`stop_by` が既に過ぎた見回り（`_stop_revoked`）で呼ばれても、macOS で読めば終わる子を偽にしないためである。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、2 回目までに最大 `tick` 秒の待ちを挟む。そのため `reap` は期限を最大 `2 × tick` 秒超えて返りうる。
+期限を過ぎたら、偽を返す前に最後の確かめを最大 2 回行う（決定 1）。1 回の確かめは「`select` を最大 `tick` 秒待ち、読めた分を捨て、`isalive()` を見る」である。EOF・`EIO` の後は、`select` の代わりに `tick` 秒眠る。どちらかの回で `isalive()` が偽なら真を返し、2 回とも真なら偽を返す。
+
+最後の確かめを置くのは、期限を既に過ぎてから `reap` が呼ばれる経路があるためである。ラッパーは定期の見回りの中の `_stop_revoked` で古い子を止め、そのときの期限は、子を止めると決めた時刻に `relay.child-exit` の秒を足した `stop_by` である。見回りが遅れて `stop_by` を過ぎてから呼ぶと、待ちの間が 0 秒になる。最後の確かめが無ければ、macOS でマスター側を読めば終わる子を、一度も読まずに「終わらなかった」と判定してしまう。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、2 回目までに最大 `tick` 秒の待ちを挟む。そのため `reap` は期限を最大 `2 × tick` 秒超えて返りうる。
 
 ### 分岐の条件と結果
 
@@ -109,7 +115,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `keychain_locked` | 既定の Keychain のパスを引けない | `security default-keychain` の失敗 | `keychain.default_keychain_path` が None | 偽 | 今の「claude が Keychain に書けなかった」の文（条件 7） | 無し |
+| `keychain_locked` | 既定の Keychain のパスを引けない | `security default-keychain` の失敗 | `keychain.default_keychain_path` が None | 偽 | 今の「claude が Keychain に書けなかった」の文（受け入れ条件 7） | 無し |
 | `keychain_locked` | `security` を起動できない・時間切れ・36 でも 0 でもない | 環境・応答なし | `keychain_info` の `kind` | 偽 | 同上 | 無し |
 | `_read_pending_item` | ロック | login.keychain がロックされている | `keychain_locked` が真 | `LoginError("precondition", <決定 4 の文>)` で止める | 決定 4 の文。終了コードは今の `precondition`（3） | 利用者が解除してから打ち直す |
 

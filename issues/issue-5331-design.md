@@ -81,9 +81,9 @@ flowchart TD
 
 - 質問: 終わりかけの子が擬似端末の出力の排出を待って残る macOS で、どうやって `relay.child-exit` の秒のうちに終わりを確かめるか
 - 選んだ案: `terminate(force=True)` の後、`isalive()` が偽になるまでの待ちを `time.sleep` から「マスター側の fd を `select` で `max(0, min(tick, 残り))` 秒待ち、読めた分を読み捨てる」に替える。`max(0, …)` で、期限を過ぎて残りが負になっても `select` に負の秒を渡さない（負の秒では `select.select` が `ValueError` を投げる）。EOF か `EIO`（子の側が閉じた）を受けたら、以後は fd を `select` に渡さず、`tick` の秒ずつ眠って `isalive()` を見る（EOF の後の fd は `select` がすぐ返すため）。`terminate` の中のシグナルの間の待ち（`delayafterterminate`）は、今の `_terminate_by` と同じく残りの秒の 4 等分以下に縮める（今と変えない）
-- 期限を過ぎた後の最後の確かめ: 偽を返す前に、「`select` を最大 `tick` 秒待って読めた分を捨て、`isalive()` を見る」を最大 2 回行う。どちらかで偽なら真を返し、2 回とも真なら偽を返す。期限を過ぎてから呼ばれた場合（`stop_by` を過ぎた見回り）も同じ手順を通るので、子を一度も読まずに偽を返すことは無い。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、1 回ではなく 2 回にし、2 回目の前に最大 `tick` 秒の待ちを入れる。EOF・`EIO` の後なら、`select` の代わりに `tick` 秒眠る
-- 理由: #5329 の再現で、止めた後にマスター側を読むと 0.00 秒で子が終わった。fd を閉じない（`Section.child.fd` を後の `_pump` や `exit_code` がそのまま使える）。読み捨てる fd は今も `_pump` が読んでいる同じ fd で、Linux では読むものが無ければ `select` が待つだけなので、止めた結果は今と変わらない
-- 採らなかった案: SIGKILL の後にマスター側の fd を閉じる（#5329 の再現では 0.21 秒で終わった。ただ、閉じた後も `Section.child.fd` は閉じた fd を指したまま残る。止めた後に同じ子を読む経路（`_halt_broken` の `_pump`・`exit_code`）があれば、`select` に閉じた fd を渡して `ValueError` になりうる。全経路を確かめ直す費用が、読み捨てより大きい）
+- 期限を過ぎた後の最後の確かめ: 偽を返す前に、「`select` を最大 `tick` 秒待って読めた分を捨て、`isalive()` を見る」を最大 2 回行う。どちらかで偽なら真を返し、2 回とも真なら偽を返す。期限を過ぎてから呼ばれた場合も同じ手順を通るので、子を一度も読まずに偽を返すことは無い。期限を過ぎてから呼ばれる場合とは、ラッパーが定期の見回り（`_stop_revoked`）で古い子を止めるとき、止めると決めた時刻に `relay.child-exit` の秒を足した期限（`stop_by`）を既に過ぎている場合である。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、1 回ではなく 2 回にし、2 回目の前に最大 `tick` 秒の待ちを入れる。EOF・`EIO` の後なら、`select` の代わりに `tick` 秒眠る
+- 理由: #5329 の再現で、止めた後にマスター側を読むと 0.00 秒で子が終わった。fd は閉じないので、`Section.child.fd` が閉じた fd を指したまま残る状態を作らない。読み捨てる fd は今も `_pump` が読んでいる同じ fd で、Linux では読むものが無ければ `select` が待つだけなので、止めた結果は今と変わらない
+- 採らなかった案: SIGKILL の後にマスター側の fd を閉じる（#5329 の再現では 0.21 秒で終わった。ただ、閉じた後も `Section.child.fd` は閉じた fd を指したまま残る。止めた後に同じ fd を `select` に渡す経路が 1 つでもあれば `ValueError` になりうるので、`Section.child.fd` を使う全経路を確かめ直す必要がある。その費用が、読み捨てより大きい）
 - 採らなかった案: `PtyProcess.close(force=True)` を使う（fd を先に閉じてからシグナルを送る ptyprocess の手順で、終わらなければ `PtyProcessError` を投げ、`delayafterclose` の秒を眠る。止める期限を `terminate` の待ちと同じ形で縮められず、例外の経路も足す）
 - 採らなかった案: `ptyprocess` を替える・改造する（擬似端末の子を動かす他の候補 LIB2 も同じ `ptyprocess` の上にあり、止め方は LIB1 と同じである。ライブラリを替えても直らない）
 - 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない。最後の確かめのため、`reap` は期限を最大 `2 × tick` 秒（起動の関所では 0.1 秒）超えて返りうる
@@ -104,7 +104,7 @@ flowchart TD
 ### 決定 3: ロックを原因どおりに案内するため、項目が無く予備のファイルがあるときだけ既定の Keychain のロックを確かめる
 
 - 質問: claude が Keychain に書けなかった原因がロックかどうかを、ndf はいつ・何で確かめるか
-- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path(prompt_seconds(), limits.seconds("relay.keychain-recheck"))` で既定の Keychain のパスを引き（引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書く）、`security show-keychain-info <パス>` を `prompt_seconds()` の期限で打つ。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` を渡す。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
+- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path(prompt_seconds(), limits.seconds("relay.keychain-recheck"))` で既定の Keychain のパスを引き（引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書く）、`security show-keychain-info <パス>` を `prompt_seconds()` の期限で打つ。`show-keychain-info` を打つ関数 `keychain_info` は、`security` を呼ぶほかの関数と同じ `adapters/keychain.py` に足す。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` を渡す。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
 - 理由: claude が Keychain に書けずに予備のファイルへ逃がすのは、ロックが代表の原因である（#5326。解除の後は 5 件とも 1 回で登録できた）。確かめを失敗の経路だけに置けば、成功の経路に `security` の起動を足さない。終了コード 36 を `locked` と読む表は `adapters/keychain.py` の `_KINDS` に既にあり、新しい読み方を足さない
 - 採らなかった案: ログインの前に毎回ロックを確かめて止める（成功する登録にも `security` の起動が 1 回増える。GUI のセッションでは、ロックされていても claude が解除の画面を出して書ける場合がある）
 - 採らなかった案: SSH のセッションか（`SSH_CONNECTION` など）で推す（SSH でも解除済みなら書けるし、GUI でもロックされうる。原因はセッションの種類でなくロックである）
@@ -116,10 +116,10 @@ flowchart TD
 ### 決定 4: 案内を 1 つにするため、ロックの文を `security unlock-keychain` を名指す 1 つの文に直す
 
 - 質問: ロックと分かったとき、今の `locked` の分岐の文（「Keychain がロックされている。ロックを解除してから…」）を使うか、予備のファイルの経路のために別の文を足すか
-- 選んだ案: `locked` の分岐の文を 1 つのまま、「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account add <名前> をやり直す」に直す（削除の失敗では、今の組み立てのまま `add` が `remove` になる）。`security` がロックを返したどの経路も同じ文を出す
+- 選んだ案: `locked` の分岐の文を 1 つのまま、「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account add <名前> をやり直す」に直す（削除の失敗では、今の組み立てのまま `add` が `remove` になる）。`security` がロックを返したどの経路も同じ文を出す。relay の参照（`references/relay.md`）の子の止め方の行とロックの案内の記述も、決定 1 とこの文に合わせて直す
 - 理由: 「解除してから」だけでは、SSH で入った利用者が解除の手段を知らない。手段を名指す文を 1 つにすれば、読み取りが直接ロックを返す経路と、予備のファイルの経路で案内が分かれない。`security unlock-keychain` は引数を省くと既定の Keychain を解除するので、パスを文に入れずに済む（STD1）
 - 採らなかった案: 予備のファイルの経路だけに別の文を足す（ロックという同じ原因に 2 つの文ができ、片方を直すともう片方が古くなる）
-- 代償: `locked` の分岐の文が変わり、「ロックを解除」を含まなくなる。この文字列を照らしている今のテストは新しい文で落ちるので、照らす文字列を `security unlock-keychain` に直す。該当するのは `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）である。`test_account_register_require_ok.py` は「Keychain がロックされている」を照らすので新しい文でも通るが、ロックの確かめ（決定 3）のテストを足すので触る
+- 代償: `locked` の分岐の文が変わり、「ロックを解除」を含まなくなる。この文字列を含むかを確かめている今のテストは新しい文で落ちるので、確かめる文字列を `security unlock-keychain` に直す。該当するのは `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）である。`test_account_register_require_ok.py` は「Keychain がロックされている」を確かめるので新しい文でも通るが、ロックの確かめ（決定 3）のテストを足すので触る
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」（MVV バージョン 11）
 
 ### 決定 5: 作業ディレクトリの欠けをネットワークの問題と取り違えないため、`bin/ndf` が依存の用意の前に作業ディレクトリを確かめて止まる
