@@ -123,6 +123,7 @@ def test_pr_5197_bundle_pull_is_not_queued_unless_the_queue_requires_every_entry
         raise _PastTheGroupingCheck
 
     monkeypatch.setattr(land.Lander, "_production_facts", past)
+    monkeypatch.setattr(land.queue_guard, "bundle_check_problem", lambda hub, rules: None)
     lander = land.Lander(hub, _strategy(), 60.0)
     if not refused:
         with pytest.raises(_PastTheGroupingCheck):
@@ -130,6 +131,17 @@ def test_pr_5197_bundle_pull_is_not_queued_unless_the_queue_requires_every_entry
         return
     gate = lander._gate(hub.pull(7))
     assert gate.stop is not None and gate.stop.kind == "refused" and "ALLGREEN" in gate.stop.detail
+
+
+def test_pr_5319_bundle_pull_is_not_queued_when_the_queue_check_does_not_check_bundles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5319 の r1-1: グループの方式が `ALLGREEN` でも、キューの検査がまとめの PR の版数を確かめない構成なら、まとめの PR を入れない。"""
+    hub = _Hub(pulls={7: pull(ref=BUNDLE)})
+    hub.responses[("GET", "/repos/o/r/rules/branches/main")] = [
+        {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": "ALLGREEN"}}
+    ]
+    monkeypatch.setattr(land.queue_guard, "bundle_check_problem", lambda hub, rules: "検査が必須でない")
+    gate = land.Lander(hub, _strategy(), 60.0)._gate(hub.pull(7))
+    assert gate.stop is not None and gate.stop.kind == "refused" and "検査が必須でない" in gate.stop.detail
 
 
 def test_issue_5119_bundle_pull_writes_no_release_record_but_a_regular_pull_does() -> None:

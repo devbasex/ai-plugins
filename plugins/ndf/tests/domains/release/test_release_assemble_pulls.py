@@ -13,7 +13,7 @@ import pytest
 from ndf.adapters import git as git_mod
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, tagging
+from ndf.domains.release import assemble, assembled_pulls, cli_args, materials_decide, names_decide, pull_pins, queue_guard, tagging
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release import workspace as workspace_mod
 from ndf.domains.release import cli as release_cli
@@ -22,6 +22,12 @@ from ._fakes import FakeHub, clone, commit_files, init_repo, section
 from ._fakes import pull as fake_pull
 
 TRUNK_PLUGIN = section("plugin")
+
+
+@pytest.fixture(autouse=True)
+def _queue_checks_bundles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """キューの検査がまとめの PR を確かめる構成とする（確かめそのものは `test_release_queue_guard` が見る）。"""
+    monkeypatch.setattr(queue_guard, "bundle_check_problem", lambda hub, rules: None)
 
 
 def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:

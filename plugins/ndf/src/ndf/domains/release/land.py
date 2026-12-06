@@ -46,7 +46,7 @@ from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, record, route_decide, trail
-from ndf.domains.release import required_checks
+from ndf.domains.release import queue_guard, required_checks
 from ndf.domains.release.land_judge import Gauged as Gauged
 from ndf.domains.release.land_judge import admin_bypasses, approval_state, config_of, gauge
 from ndf.domains.release.land_judge import read_release_settings as read_release_settings
@@ -498,6 +498,15 @@ class Lander:
             # HEADGREEN は末尾の項目のチェックだけでグループを入れ、版数の確かめに落ちたまとめの PR も後ろの項目と一緒に入る（PR 5197 の r3-3）
             why = f"本番ブランチの merge queue のグループの方式が {merge_method.ALLGREEN} でない（{rules.queue_grouping}）"
             return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、{why}。{merge_method.ALLGREEN} にしてから入れる"))
+        if landing.method == merge_method.QUEUE and self._is_bundle(pull):
+            # 先に並ぶ PR と合わせて版数が変わるかは、キューの検査だけが確かめる。検査が必須でない・まとめの PR を確かめない版に
+            # 固定されていれば入れない（PR 5319 の r1-1）
+            try:
+                unchecked = queue_guard.bundle_check_problem(self.hub, self.hub.branch_rules(self.production))
+            except GitHubError as exc:
+                unchecked = f"規則を読めない（{exc}）"
+            if unchecked is not None:
+                return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、本番ブランチの{unchecked}"))
         pr: Optional[dict] = None
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
