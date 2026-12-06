@@ -104,7 +104,7 @@ class Target:
     owned: Optional[account_choice.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイル（後始末まで開いたまま）
 
     def drop_files(self) -> None:
-        """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
+        """`--settings` の合成の一時ファイルと固定のファイルを、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
         account_choice.drop_made(self.owned)
 
 

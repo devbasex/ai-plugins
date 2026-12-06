@@ -32,7 +32,7 @@ from ndf.domains.relay import (
     session_env,
     wrapper,
 )
-from ndf.domains.relay import cli_account, wrapper_guard, wrapper_stop
+from ndf.domains.relay import wrapper_guard, wrapper_stop
 from ndf.domains.relay import account_registry as reg
 from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, register
 
@@ -709,20 +709,25 @@ def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tm
     d.unlink()
     d.symlink_to(other, target_is_directory=True)
     (other / got.pin_file.name).write_text("利用者のファイル", encoding="utf-8")
-    (target / got.pin_file.name.replace(".json", ".ok")).write_text(_mark_of(got), encoding="utf-8")
     assert account_choice.in_place(got.settings_file, got.pin_file, got.owned)
     account_choice.drop_made(got.owned)
     assert list(target.iterdir()) == [] and (other / got.pin_file.name).exists()
 
 
-def _mark_of(got):
-    """helper が作る払い出しのマークの本文（固定用ファイルの識別子）。"""
-    st = os.stat(got.pin_file, follow_symlinks=False)
-    return key_helper.mark_text((st.st_dev, st.st_ino))
+def test_5138_in_place_rejects_a_hard_link_in_another_directory(tmp_path):
+    """r6-4: 作ったファイルへのハードリンクを別のディレクトリに置いて、そちらのパスを子へ渡しても、起動の直前の照合を通さない。"""
+    got, _, _ = _linked_key(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
+    linked = [other / got.settings_file.name, other / got.pin_file.name]
+    for src, dst in zip((got.settings_file, got.pin_file), linked):
+        os.link(src, dst)
+    assert account_choice.in_place(got.settings_file, got.pin_file, got.owned)
+    assert not account_choice.in_place(*linked, got.owned)
 
 
-def test_5138_cleanup_keeps_a_mark_the_helper_did_not_make(tmp_path):
-    """r4-3: 本文が自分の固定用ファイルの識別子でない .pin.ok（利用者が置いた同名のファイル）は後始末で消さない。"""
+def test_5138_cleanup_does_not_touch_a_mark(tmp_path):
+    """r4-3・r6-7: 後始末は払い出しのマーク（.pin.ok）に触れない（別のプロセスが作り、作ったものと確かめられない。利用者が置いた同名のファイルも消さない）。"""
     got, _, target = _linked_key(tmp_path)
     mark = target / got.pin_file.name.replace(".json", ".ok")
     mark.write_text("利用者のファイル", encoding="utf-8")
@@ -749,18 +754,6 @@ def test_5138_cleanup_does_not_move_what_it_has_not_confirmed(tmp_path):
     got.pin_file.mkdir()
     account_choice.drop_made(got.owned)
     assert got.pin_file.is_dir() and [p.name for p in target.iterdir()] == [got.pin_file.name]
-
-
-def test_5138_the_helper_does_not_overwrite_a_mark_it_did_not_make(tmp_path):
-    """r5-1: 払い出しのマークは排他的に作り、本文が同じ固定用ファイルの識別子でない既存のファイルは書き換えずにキーを出さない。"""
-    got, _, target = _linked_key(tmp_path)
-    mark = target / got.pin_file.name.replace(".json", ".ok")
-    mark.write_text("利用者のファイル", encoding="utf-8")
-    assert not cli_account._mark_payout(got.pin_file)
-    assert mark.read_text(encoding="utf-8") == "利用者のファイル"
-    mark.unlink()
-    assert cli_account._mark_payout(got.pin_file) and cli_account._mark_payout(got.pin_file)  # 同じ起動の再払い出しは使い回す
-    assert mark.read_text(encoding="utf-8") == _mark_of(got)
 
 
 def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):

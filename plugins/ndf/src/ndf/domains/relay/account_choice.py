@@ -801,9 +801,11 @@ def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Opt
     paths = [p for p in (settings_file, pin_file) if p is not None]
     if not paths:
         return True
-    if owned is None:
+    if owned is None or owned.dir_fd is None:
         return False
-    return all(p.name in owned.files and _same_path(p, owned.files[p.name]) for p in paths)
+    dir_fd = owned.dir_fd
+    # ファイルだけでなく親も照らす（作ったファイルへのハードリンクを別のディレクトリに置いた差し替えを通さない）
+    return all(p.name in owned.files and _same_dir(p.parent, dir_fd) and _same_path(p, owned.files[p.name]) for p in paths)
 
 
 def _same_path(path: Path, fd: int) -> bool:
@@ -814,36 +816,20 @@ def _same_path(path: Path, fd: int) -> bool:
 
 
 def drop_made(owned: Optional[Owned]) -> None:
-    """`key_target` が作った一時ファイルと固定のファイル（とその払い出しのマーク）を消し、持っていた記述子を閉じる（子の終わり・起動の失敗）。
+    """`key_target` が作った一時ファイルと固定のファイルを消し、持っていた記述子を閉じる（子の終わり・起動の失敗）。
 
     作ったときに開いたディレクトリの記述子で、作ったときに開いたファイルと同じファイルだけを消す（`_drop_open`）。保存先のパスを開き直さない
-    ので、保存先を移しても作ったファイルを回収し、移した後に同じパスへ置かれた同名のファイルには触れない。払い出しのマークは、本文が
-    自分の固定のファイルの識別子（`key_helper.mark_text`）のもの、つまり helper が作ったものだけを消す。何度呼んでもよい。
+    ので、保存先を移しても作ったファイルを回収し、移した後に同じパスへ置かれた同名のファイルには触れない。払い出しのマーク（`.pin.ok`）は
+    別のプロセス（入れ子の `ndf plan` の helper）が作り、作ったものと確かめられないので触れない（作り手の終わった後の掃除が消す）。
+    何度呼んでもよい。
     """
     if owned is None or owned.dir_fd is None:
         return
     try:
         for name, fd in owned.files.items():
             _drop_open(owned.dir_fd, name, fd)
-            if name.endswith(PIN_SUFFIX):
-                _drop_mark(owned.dir_fd, name.removesuffix(PIN_SUFFIX) + PIN_OK_SUFFIX, fd)
     finally:
         owned.close()
-
-
-def _drop_mark(dir_fd: int, name: str, pin_fd: int) -> None:
-    """`dir_fd` の払い出しのマーク `name` を、本文が開いている固定のファイル `pin_fd` の識別子のときだけ消す。"""
-    try:
-        mark = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・開けないマークは消さない
-        return
-    try:
-        if os.read(mark, 128).decode(errors="replace") == key_helper.mark_text(_dev_ino(os.fstat(pin_fd))):
-            _drop_open(dir_fd, name, mark)
-    except OSError:  # noqa: NDF401 ファイル: 読めないマークは helper が作ったと確かめられないので消さない
-        return
-    finally:
-        os.close(mark)
 
 
 def _launch_made(env: Mapping[str, str], store: Path, args: LaunchArgs, tail: list[str]) -> Union[Made, str]:

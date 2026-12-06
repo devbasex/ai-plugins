@@ -396,12 +396,6 @@ def pin_text(files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[lis
     return json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)})
 
 
-def mark_text(pin: tuple[int, int]) -> str:
-    """払い出しのマーク（`.pin.ok`）の本文。固定のファイルの識別子（`st_dev`・`st_ino`）を書き、後始末が helper の作ったマークだけを
-    消せるようにする。固定のファイルは作った側が後始末まで開いたまま持つので、その間は同じ inode が別のファイルに使い回されない。"""
-    return f"{pin[0]}:{pin[1]}"
-
-
 def read_pin(path: Path) -> Optional[dict[str, Any]]:
     """固定のファイルを `O_NOFOLLOW` で開き、通常のファイル・所有が自分・0600 を確かめて読む。外れれば None。"""
     try:
