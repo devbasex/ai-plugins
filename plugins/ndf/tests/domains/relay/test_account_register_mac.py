@@ -813,3 +813,32 @@ def test_5138_mac_register_accepts_a_body_that_fits_the_create_line(mac):
     body = {"claudeAiOauth": {"accessToken": "x" * n}}
     assert account_files.fits(target, body)
     assert not keychain.line_fits(target.config_dir, mac.env, account_files._dumps(body), mark="0" * 32)  # 更新の 1 行では収まらない
+
+
+def test_5138_mac_a_broken_registration_keeps_its_account_file_when_the_commit_is_dropped(mac, monkeypatch):
+    """利用者のデータ: 壊れた登録を同じ名前で登録し直して作成が重なり確定を捨てるとき、退避した account.json を元へ戻す。"""
+    d = _registered_for_relogin(mac)
+    _mac_start(mac)
+    (d / reg.ACCOUNT_FILE).write_text("{broken")  # 名前の確かめの後に壊れた場合の代わり
+    monkeypatch.setattr(account_login, "check_name", lambda store, name: None)
+    monkeypatch.setattr(account_login, "owner_of", lambda *a, **k: None)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.marks.pop(final)  # 世代が分からないので前の項目は消さず、作成が重なる
+    with pytest.raises(account_login.LoginError, match="security delete-generic-password"):
+        _mac_login(mac)
+    assert (d / reg.ACCOUNT_FILE).read_text() == "{broken" and not reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_5138_mac_relogin_with_an_unmarked_item_shows_how_to_delete_it(mac):
+    """登録し直しで識別子の外れた項目に重なれば、利用者が確かめて消す手順（アカウント名とサービス名）を案内する。"""
+    from ndf.adapters import keychain
+
+    _registered_for_relogin(mac)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.marks.pop(final)
+    _mac_start(mac)
+    with pytest.raises(account_login.LoginError) as exc:
+        _mac_login(mac)
+    service = keychain.service_name(str(reg.child_config_dir(mac.store, "work1")))
+    assert exc.value.kind == "refused" and service in str(exc.value) and "ndf relay account add work1" in str(exc.value)
+    assert final in mac.items  # 項目には触れない

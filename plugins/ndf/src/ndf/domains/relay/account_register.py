@@ -76,6 +76,20 @@ def item_exists_failure(name: str) -> LoginError:
     )
 
 
+def unmarked_failure(target: account_files.Target) -> LoginError:
+    """登録し直しで、本登録の項目に前の登録の識別子が付いていない（claude が作り直したなど）。項目には触れない。
+
+    前の登録の項目かを NDF は確かめられないので、利用者が確かめて消す手順を案内する（Value 6。消すのは利用者）。"""
+    key = account_files.item_key(target)
+    return LoginError(
+        "refused",
+        f"この名前の Keychain の項目（アカウント名 {key['account']}、サービス名 {key['service']}）に前の登録の識別子が付いておらず、"
+        "前の登録の項目かを確かめられない。項目には触れていない。この名前のアカウントの項目で間違いなければ、"
+        f"security delete-generic-password -a '{key['account']}' -s '{key['service']}' で消してから "
+        f"ndf relay account add {target.name} をやり直す。違えば別の名前で ndf relay account add をやり直す",
+    )
+
+
 def require_absent(target: account_files.Target, name: str) -> None:
     """`target` の項目が無いことを確かめる。あれば `refused`、見られなければ決定 8 の文で `LoginError`。"""
     got = account_files.item_absent(target)
@@ -370,7 +384,9 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
     if _create_collided(got):
         if _has_own_mark(ftarget, rec):
             return rec  # この確定が書いた後に止まった打ち直し
-        abandon(ftarget, rec, item_exists_failure(name), final=False, pending=True)
+        # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、利用者が確かめて消す手順を出す
+        error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
+        abandon(ftarget, rec, error, final=False, pending=True)
     _require_ok(got, name)
     return rec
 
@@ -398,6 +414,25 @@ def _set_aside_broken(store: Path, name: str) -> None:
     src = reg.account_dir(store, name) / reg.ACCOUNT_FILE
     if src.is_file():
         os.replace(src, reg.pending_dir(store, name) / BROKEN_ACCOUNT_FILE)
+
+
+def _restore_broken(store: Path, name: str) -> None:
+    """確定を捨てるとき、確定が途中のディレクトリへ移した壊れた `account.json` を元の場所へ戻す（修復や調査に使う元の記録を残す）。
+
+    元の場所に別の `account.json` が置かれていれば、そのアカウントの `backups/` へ移す。アカウントのディレクトリが外されて
+    いれば（登録が外された）戻さない。"""
+    src = reg.pending_dir(store, name) / BROKEN_ACCOUNT_FILE
+    final = reg.account_dir(store, name)
+    if not src.is_file() or not final.is_dir() or final.is_symlink():
+        return
+    if not (final / reg.ACCOUNT_FILE).exists():
+        os.replace(src, final / reg.ACCOUNT_FILE)
+        return
+    backups = final / reg.BACKUPS_DIR
+    if backups.is_symlink():
+        raise reg.AccountError(f"{backups} が symlink なので壊れた登録の記録を退避できない")
+    backups.mkdir(mode=0o700, exist_ok=True)
+    _move_aside(src, backups, f"{reg.ACCOUNT_FILE}.broken")
 
 
 def set_aside_by_commit(store: Path, name: str) -> bool:
@@ -433,7 +468,8 @@ def abandon(
 
     途中の項目は `pending` で決める。真なら呼び手がこの処理の中で読んで突き合わせたので消し、偽なら無いか突き合わせられないと分かって
     いるので触れず、None なら中身がこの確定の読んだものと同じときだけ消す（`delete_own_pending`）。`final` で今の登録が無ければ、
-    この確定の識別子が付いた本登録の項目だけを消す（値は読まない）。最後に途中のディレクトリ（確定の記録を含む）を消す。
+    この確定の識別子が付いた本登録の項目だけを消す（値は読まない）。確定が途中のディレクトリへ移した壊れた `account.json` は
+    元へ戻す（置き換えが確定しなかったので）。最後に途中のディレクトリ（確定の記録を含む）を消す。
     ほかの登録の項目と今の登録の needs_relogin には触れない。項目を消せなければ、記録を残して決定 8 の文で止まる。"""
     store, name, environ = target.store, target.name, target.environ
     if pending is not False and reg.child_config_dir(store, name, pending=True).is_dir():
@@ -443,6 +479,7 @@ def abandon(
             delete_own_pending(store, name, environ, rec)
     if final and not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file():
         _require_ok(account_files.item_delete(account_files.Target(store, name, environ), mark=rec["generation"]), name)
+    _restore_broken(store, name)
     reg.discard(reg.pending_dir(store, name))
     raise error
 
