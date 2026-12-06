@@ -2,7 +2,7 @@
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker></defs>
 <rect x="1" y="1" width="1468" height="498" rx="16" fill="#f8fafc" stroke="#e2e8f0"/>
 <text x="36" y="56" font-size="34" font-weight="800" fill="#1e293b">NDF</text>
-<text x="120" y="56" font-size="20" font-weight="500" fill="#475569">Point at an issue. Approve twice. Ship.</text>
+<text x="120" y="56" font-size="20" font-weight="500" fill="#475569">Issue in. Release out. You approve twice.</text>
 <text x="1434" y="54" text-anchor="end" font-size="13" fill="#64748b"><tspan fill="#b45309" font-weight="700">◆</tspan> human approval</text>
 
 <g transform="translate(-138,0)">
