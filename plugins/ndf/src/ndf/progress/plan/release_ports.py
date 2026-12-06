@@ -22,7 +22,6 @@ import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from glob import escape as glob_escape
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
@@ -95,32 +94,17 @@ def guides_of(root: Path) -> list[str]:
     return [str(s["guide"]) for s in found if isinstance(s, dict) and s.get("stage") == PRODUCTION_STAGE and s.get("guide")]
 
 
-def guide_place(repo: Path, branch: str, plan: str, generation: int) -> tuple[Path, str]:
-    """計画 `plan` の世代 `generation` の書き足しの作業場所と、そのローカルのブランチの名前（`<branch>@<計画>-g<世代>`）。
-
-    世代ごとに別にする。取り下げで残した前の世代の作業場所とブランチを、後の世代のチェックアウト（`checkout -B` は同じパスの
-    無視対象のファイルを上書きする）の対象にせず、公開済みの前のブランチが新しい HEAD の祖先でないことで組み立てを止めない
-    ためである。どの世代の作業場所とブランチも、プランは消さずに残す（利用者のファイルや reflog にだけ残るコミットを承認なしに
-    失わない）。`@` を挟むので、版上げのブランチの書式にも合わない。"""
-    tag = re.sub(r"[^0-9A-Za-z._-]", "-", f"{plan}-g{generation}" if plan else f"g{generation}")
-    local = f"{branch}@{tag}"
-    return places.resolve("worktrees", repo) / local, local
-
-
-def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str, plan: str = "") -> dict[str, Any]:
+def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str) -> dict[str, Any]:
     """世代の組み立てのプラン（テンプレート `lanes-release` を `launch` の版上げの PR の番号とブランチで埋めたもの）。
 
     手引きが無ければ、書き足しのステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
-    手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。書き足しの作業場所とローカルのブランチは、計画 `plan` と
-    世代ごとに別にする（`guide_place`）。
+    手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。
     """
     t = route.templates()[ra.TEMPLATE]
     if not guides:
         t = replace(t, plan=route.without_steps(route.expanded(t), ra.GUIDE_STEPS))
     given: dict[str, route.Value] = {"repo": str(repo), "remote": remote, "branch": str(launch["branch"]), "pr": str(launch["pr"])}
     given["assembled_head"] = str(launch["assembled_head"])
-    where, local = guide_place(repo, str(launch["branch"]), plan, int(launch["generation"]))
-    given["worktree"], given["guide_branch"] = str(where), local
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
@@ -243,8 +227,8 @@ def _now() -> str:
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
-    def __init__(self, root: Path, base: Path, plan: str = "") -> None:
-        self.root, self.base, self.plan = root, base, plan
+    def __init__(self, root: Path, base: Path) -> None:
+        self.root, self.base = root, base
         try:
             self.strategy = command.strategy(root)
             repo_git = git.Git(root)
@@ -343,11 +327,9 @@ class _Real:
 
     def _launch_plan(self, where: Path, launch: Mapping[str, Any]) -> None:
         where.mkdir(parents=True, exist_ok=True)
-        plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote, self.plan)
+        plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote)
         (where / PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        # 書き足しの作業場所（`Ports.pushed_head` が読む）も起動の値に残す
-        place, _ = guide_place(self.root, str(launch["branch"]), self.plan, int(launch["generation"]))
-        values = {**{k: launch[k] for k in ("pr", "branch", "assembled_head")}, "worktree": str(place)}
+        values = {k: launch[k] for k in ("pr", "branch", "assembled_head")}
         self._spawn(where, values, 1)
 
     def _spawn(self, where: Path, values: Mapping[str, Any], attempt: int) -> None:
@@ -383,12 +365,6 @@ class _Real:
             return None
         values = json.loads(launched.read_text(encoding="utf-8"))
         pid, attempt = values.pop("pid", None), values.pop("attempt", 1)
-        if "worktree" not in values:
-            # 作業場所を起動の値に残す前のバージョンで起動した世代は、組んだプランの作業場所から補う（更新をまたいで再開しても push 済みの
-            # 書き足しの HEAD を読む）
-            saved = read_json(where / PLAN_FILE)
-            if isinstance(saved, dict) and isinstance(saved.get("worktree"), str):
-                values["worktree"] = saved["worktree"]
         state_dir = Path(assemble_decide.state_dir_for(str(where / PLAN_FILE), None, str(self.root)))
         record = read_json(state_dir / runner.RUN_FILE)
         done = runner.stored_result(state_dir, durable.run_name(record["key"])) if record is not None else None
@@ -464,34 +440,34 @@ class _Real:
             raise ra.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
         return str(body["object"]["sha"])
 
-    def local_left(self, branch: str) -> str:
-        """書き足しの作業場所（`.worktrees/<branch>@<世代>`。`guide_place`）とローカルのブランチのうち、どの世代のものでも手元に
-        残っているものを伝える文。何も消さない。
+    def discard_local(self, branch: str, published: Sequence[str]) -> str:
+        """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
 
-        `git worktree remove` は `--force` が無くても無視対象のファイルを消し、確かめた後の変更（`assume-unchanged` の編集を含む）も
-        検知しきれない。ブランチの削除は、確かめた先頭とチェックアウトの状態を削除の時点で同時に保証できず、reflog も消える。
-        承認を経ない片付けで利用者のファイルや未公開のコミットを戻せずに失わないよう、手元は利用者に任せる。後の世代は別の場所と
-        ブランチを使うので、残しても組み直しは止まらない。
+        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
         """
         where = places.resolve("worktrees", self.root) / branch
-        found = sorted(p for p in where.parent.glob(f"{glob_escape(where.name)}@*") if (p / ".git").exists())
-        left = [f"作業場所 {p}" for p in found]
+        left = []
+        if (where / ".git").exists():
+            # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
+            if not (
+                self._published(where, "HEAD", published)
+                and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
+            ):
+                left.append(f"作業場所 {where}")
+        ref = f"refs/heads/{branch}"
         try:
-            rows = git.Git(self.root).ref_rows("%(refname:strip=2)", f"refs/heads/{branch}@*")
+            held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if rows.returncode != 0:
-            raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {rows.stderr.strip()}")
-        left.extend(f"ローカルのブランチ {name}" for name in rows.stdout.split())
-        if not left:
-            return ""
-        return f"手元の {'・'.join(left)} は、利用者のファイルや未公開のコミットを承認なしに消さないよう、消さずに残した"
+        if held is not None:
+            # `branch -D` は、どこかの作業場所がチェックアウトしているブランチを断る
+            if not (self._published(self.root, ref, published) and _run(["git", "branch", "-D", "--", branch], self.root).returncode == 0):
+                left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
 
-    def pushed_head(self, values: Mapping[str, Any]) -> Optional[str]:
-        """起動の値 `values` の書き足しの作業場所（`worktree`）の HEAD のうち、リモートのブランチ（`branch`）に含まれるもの。無ければ None。"""
-        if not values.get("worktree"):
-            return None
-        where, branch = Path(str(values["worktree"])), str(values["branch"])
+    def pushed_head(self, branch: str) -> Optional[str]:
+        """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
+        where = places.resolve("worktrees", self.root) / branch
         if not (where / ".git").exists():
             return None
         try:
@@ -540,7 +516,7 @@ class _Real:
 
 def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
     """計画 `spec`（耐久ワークフローの起動の値）の組み立ての口。`base` は世代の保存先を置くディレクトリ。"""
-    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base, str(spec["plan_id"]))
+    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base)
     return ra.Ports(
         dispatch=real.dispatch,
         latest_run=real.latest_run,
@@ -557,7 +533,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
-        local_left=real.local_left,
+        discard_local=real.discard_local,
         pushed_head=real.pushed_head,
         release_record=real.release_record,
         strategy=real.current_strategy,

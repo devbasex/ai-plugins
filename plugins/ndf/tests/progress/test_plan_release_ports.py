@@ -45,8 +45,7 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
     assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
     # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
-    # 引数の最後はこの世代のローカルのブランチなので、組み立ての時点の HEAD はその 1 つ前（PR 5212 の r5-1）
-    assert plan["steps"][0]["run"][-2] == "c0"
+    assert plan["steps"][0]["run"][-1] == "c0"
     assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
 
 
@@ -67,18 +66,6 @@ def test_4304_reading_and_present_take_the_material_the_gate_wrote(tmp_path):
     final = given("gate", "--state-dir") + "/material.md"
     assert final == "{state_dir}/gate/material.md"
     assert given("reading", "--material") == given("present", "--material") == final
-
-
-def test_5119_a_generation_launched_before_the_worktree_was_kept_reads_it_from_the_saved_plan(monkeypatch, tmp_path):
-    # 起動の値に作業場所を持たない、更新の前に起動した世代も、組んだプランの作業場所から push 済みの HEAD を読む（PR 5212 の r6-3）
-    monkeypatch.setattr(release_ports, "_alive", lambda pid: True)
-    real = object.__new__(release_ports._Real)
-    real.root, real.base = tmp_path, tmp_path
-    where = real.generation_dir(1)
-    where.mkdir()
-    (where / release_ports.LAUNCH_FILE).write_text(json.dumps({**VALUES, "attempt": 1, "pid": 1}), encoding="utf-8")
-    (where / release_ports.PLAN_FILE).write_text(json.dumps({"worktree": "/w/.worktrees/release/v1.0.1", "steps": []}), encoding="utf-8")
-    assert real.plan_result(1) == {"status": None, "values": {**VALUES, "worktree": "/w/.worktrees/release/v1.0.1"}}
 
 
 def test_4304_a_dead_assembly_plan_is_launched_again_up_to_the_limit_then_fails(monkeypatch, tmp_path):
@@ -139,41 +126,9 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     # 作業場所の親は保存先の表の行 `worktrees` から求める（定数 `route.WORKTREES` は #4244 で消えた）
     real = object.__new__(release_ports._Real)
     real.root, real.base = _repo(tmp_path), tmp_path
-    place, _ = release_ports.guide_place(real.root, "release/v1.0.1", "p9", 1)
-    assert place.parent == real.root / ".worktrees" / "release"
-    assert real.pushed_head(VALUES) is None and real.pushed_head({**VALUES, "worktree": str(place)}) is None
-    place.mkdir(parents=True)
-    assert real.local_left("release/v1.0.1") == ""
-    (place / ".git").write_text("gitdir: x\n", encoding="utf-8")
-    assert str(place) in real.local_left("release/v1.0.1")
-
-
-def _guide_args(plan):
-    return {s["id"]: s["run"][3:] for s in plan["steps"] if s["id"] in ("guide-worktree", "guide-clean")}
-
-
-def test_5119_each_generation_checks_out_and_cleans_its_own_worktree_and_local_branch(tmp_path):
-    # 取り下げで残した前の世代の作業場所とブランチを、後の世代のチェックアウトと片付けの対象にしない（PR 5212 の r5-1〜r5-3）
-    repo = _repo(tmp_path)
-    plans = [
-        release_ports.assembly_plan({"generation": g, "batch": ["request-1"], "level": None, **VALUES}, ["docs/g.md"], repo, "origin", "p9")
-        for g in (1, 2)
-    ]
-    args = [_guide_args(p) for p in plans]
-    first, second = (a["guide-worktree"] for a in args)
-    # 引数は remote・版上げのブランチ・作業場所・組み立ての時点の HEAD・この世代のローカルのブランチ
-    assert first[1] == second[1] == "release/v1.0.1" and first[3] == second[3] == "c0"
-    assert first[2] != second[2] and first[4] != second[4]
-    # 片付けは何も消さず、残したこの世代の作業場所とブランチを知らせるだけ（PR 5212 の r6-1）
-    assert all(a["guide-clean"] == [a["guide-worktree"][2], a["guide-worktree"][4]] for a in args)
-    assert not any(w in plans[0]["steps"][3]["run"][2] for w in ("worktree remove", "update-ref", "branch -D"))
-    # 既存の作業場所は切り替えず、ブランチと HEAD が組み立ての時点と同じときだけ使う（r6-2）
-    assert "checkout -B" not in plans[0]["steps"][0]["run"][2]
-    # この世代のローカルのブランチは、版上げのブランチの書式にも合わず、別の計画とも重ならない
-    assert not release_ports.is_bump_branch({}, first[4])
-    other = release_ports.assembly_plan({"generation": 1, "batch": ["r"], "level": None, **VALUES}, ["docs/g.md"], repo, "origin", "p10")
-    assert _guide_args(other)["guide-worktree"][4] != first[4]
-    assert plans[0][worker_kinds.PLAN_KEY]["values"]["worktree"] == first[2]
+    assert real.pushed_head("release/v1.0.1") is None
+    real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
+    assert real.discard_local("release/v1.0.1", []) == ""
 
 
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():

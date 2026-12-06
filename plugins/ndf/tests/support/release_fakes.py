@@ -94,8 +94,8 @@ class FakeReleasePorts:
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
-            local_left=self._discard,
-            pushed_head=lambda values: self.pushed,
+            discard_local=self._discard,
+            pushed_head=lambda branch: self.pushed,
             release_record=lambda number: self.records.get(number),
             reaches=self._reaches,
             bundle_landed=lambda number: self.bundles.get(number),
@@ -129,9 +129,8 @@ class FakeReleasePorts:
         self.listed_after.append(after)
         return self.runs if self.runs or self.bump is None else [OWN_RUN]
 
-    def _discard(self, branch):
-        """手元に残ったものを尋ねた枝を `discarded` に残す（本物は何も消さない）。"""
-        self.discarded.append(branch)
+    def _discard(self, branch, published):
+        self.discarded.append((branch, tuple(published)))
         return self.left
 
     def _dispatch(self, inputs):

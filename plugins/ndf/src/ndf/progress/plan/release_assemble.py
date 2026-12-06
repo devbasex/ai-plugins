@@ -275,13 +275,12 @@ class Ports(NamedTuple):
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
-    - `local_left(branch)`: 書き足しの作業場所とローカルのブランチ（どの世代のものでも）のうち、手元に残っているもの（何も消さない）。残っていればそれを
-      伝える文、無ければ空の文字列
+    - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
+      変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
     - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
-    - `pushed_head(values)`: 起動の値（`plan_result` の `values`）の書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートの
-      ブランチに含まれなければ None
+    - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
@@ -305,8 +304,8 @@ class Ports(NamedTuple):
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
-    local_left: Callable[[str], str]
-    pushed_head: Callable[[Mapping[str, Any]], Optional[str]]
+    discard_local: Callable[[str, Sequence[str]], str]
+    pushed_head: Callable[[str], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
@@ -389,35 +388,32 @@ def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], po
     return {n: got.get(n) for n in numbers}
 
 
-def _local_left(record: Mapping[str, Any], ports: Ports) -> str:
-    """書き足しの作業場所とローカルのブランチのうち、手元に残っているものを伝える文（無ければ空）。
-
-    自動の片付けは手元を消さない。`git worktree remove` は無視対象のファイルを消し、ブランチの削除は reflog を消すので、承認を経ずに
-    行うと利用者のファイルや未公開のコミットを戻せずに失う。次の組み立ては世代ごとに新しい作業場所とローカルのブランチを使い
-    （`release_ports.guide_place`）、残したものをチェックアウトにも片付けにも使わないので、残しても組み直しは止まらない。"""
+def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
+    """書き足しの作業場所とローカルのブランチを、記録の HEAD かリモートの先頭 `remote_heads` に含まれる分だけ消す。残した理由を返す。"""
     branch = record.get("branch")
-    return ports.local_left(str(branch)) if branch else ""
+    published = [str(c) for c in (record.get("recorded_head"), *remote_heads) if c]
+    return ports.discard_local(str(branch), published) if branch and published else ""
 
 
 def cleanup_bump(record: Mapping[str, Any], ports: Ports) -> tuple[bool, str]:
-    """前の版上げの PR を閉じ、計画が作ったリモートのリリースブランチを削除する。（片付いたか, 理由）。
+    """前の版上げの PR を閉じ、計画が作ったリリースブランチと、書き足しの作業場所・ローカルのブランチを削除する。（片付いたか, 理由）。
 
     `record` は直前の `release_ready`・`release_stuck` の中身（`pr`・`branch`・`recorded_head`）。PR がマージ済みならリモートの
     ブランチは消さない。リモートのブランチは先頭が記録の HEAD のときだけ、期待するコミットを条件にして削除する。先頭が違えば削除せずに
-    偽を返す。手元の作業場所とローカルのブランチは消さず、残っていれば理由に添える（片付いたかは変えない）。
+    偽を返す。手元は失うものの無いものだけを消し、残しても片付いたかは変えない（理由に添える）。
     """
     number, branch, recorded = record.get("pr"), record.get("branch"), record.get("recorded_head")
     if number is not None:
         got = ports.pull(int(number))
         if got is not None and got["state"] == PR_MERGED:
-            left = _local_left(record, ports)
+            left = _discard_local(record, ports, got["head"])
             return True, " ".join(filter(None, [f"版上げの PR #{number} はマージ済みで、ブランチを削除しない", left]))
         if got is not None and got["state"] == PR_OPEN:
             ports.close_pull(int(number))
     if not branch:
         return True, "削除するブランチの記録が無い"
     now = ports.branch_head(str(branch))
-    left = _local_left(record, ports)
+    left = _discard_local(record, ports, now)
     done, reason = _delete_remote(str(branch), now, recorded, ports)
     return done, " ".join(filter(None, [reason, left]))
 
@@ -495,7 +491,7 @@ def _head_of(got: Mapping[str, Any], ports: Ports) -> Optional[str]:
         return None
     pushed = _step_output(steps, GUIDE_HEAD, "head")
     if pushed is None and got.get("step") in GUIDE_PUSHING:
-        pushed = ports.pushed_head(values)
+        pushed = ports.pushed_head(str(values["branch"]))
     parent = ports.parent(str(pushed)) if pushed else None
     pushes = [(str(pushed), parent)] if pushed and parent is not None else []
     return recorded_head(str(base), pushes)
@@ -938,6 +934,9 @@ def _begin(spec: Mapping[str, Any], view: lane.PlanView, wanted: list[str], port
         step = next_assembly({"unsettled": unsettled, "started": False})
         if step == CLEANUP and record is not None:
             return _cleanup_step(spec, record, wanted, ports)
+        if record is not None:
+            # リモートが片付いた後に残った手元（片付けのステップの失敗・人がブランチを消した場合）を消す
+            _discard_local(record, ports)
         return _start(spec, wanted, view.requests, ports)
     except PortError as exc:
         return {"ok": False, "step": step, "detail": str(exc)}
