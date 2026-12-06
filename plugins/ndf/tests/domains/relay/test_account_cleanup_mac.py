@@ -130,6 +130,23 @@ def test_5138_remove_purge_item_deletes_only_the_final_item_and_treats_absent_as
     assert mac.calls == ["delete", "present"]
 
 
+def test_5138_remove_purge_item_shares_one_wait_limit_between_the_delete_and_the_lookup(mac, monkeypatch):
+    from ndf.adapters import keychain
+
+    _registered_for_relogin(mac)
+    waits = []
+    monkeypatch.setattr(
+        account_login.account_files.keychain, "delete", lambda c, e, seconds, mark=None: keychain.Result("ok", code=44, seconds=30.0)
+    )
+    monkeypatch.setattr(
+        account_login.account_files.keychain,
+        "present",
+        lambda c, e, seconds: waits.append(seconds) or keychain.Result("not_found", code=44),
+    )
+    assert account_login.purge_item(mac.store, "work1", mac.env) == reg.Purged()
+    assert waits == [account_login.account_files.prompt_seconds() - 30.0]  # 削除が使った秒数を引いた残りだけ待つ
+
+
 def test_5138_remove_purge_item_leaves_items_of_another_generation_or_account_and_reports_them(mac):
     _registered_for_relogin(mac)
     service = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)[1]

@@ -634,16 +634,22 @@ def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged
     （自動で消すのは NDF が作ったものだけ。Value 6）。登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは削除を打たない。
     識別子の項目を消せなかった（見つからない・旧い登録）ときだけ、主キーの項目が残るかをもう 1 回引く。残っていれば消さずに
     `Purged.left`（利用者への知らせ）を返し、呼び手は登録を外して知らせる（利用者に打ち直しを求めない。Value 1）。
-    `security` が失敗すれば `Purged.blocked`（原因の種類, 文）で、呼び手は登録を外さずに止まる。"""
+    `security` が失敗すれば `Purged.blocked`（原因の種類, 文）で、呼び手は登録を外さずに止まる。
+
+    2 回目の起動は、識別子の項目が見つからないときだけ増える。待つ上限は削除と合わせて 1 回分（`relay.keychain-prompt`）を
+    共有する。採らなかった案: 引かずに「残っているかもしれない」と毎回知らせる（起動は増えないが、項目が無い普通の打ち直しでも
+    確かめられない警告を出し、claude の更新で識別子が外れた資格情報が残っても、残ったかどうかを利用者が自分で調べることになる）。"""
     target = _target(store, name, environ)
     mark = _own_mark(store, name)
+    spent = 0.0
     if mark is not None:
         got = account_files.item_delete(target, mark=mark)
         if isinstance(got, str) or got.kind != "ok":
             return reg.Purged(blocked=_removal_failure(got, name))
         if account_files.item_deleted(got):
             return reg.Purged()  # 主キーの項目は識別子の付いたこの項目だった（主キーは一意）
-    left = account_files.item_present(target)
+        spent = got.seconds
+    left = account_files.item_present(target, spent)
     if account_files.item_missing(left):
         return reg.Purged()
     if isinstance(left, str) or left.kind != "ok":

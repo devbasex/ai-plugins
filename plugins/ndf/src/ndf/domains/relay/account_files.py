@@ -182,9 +182,12 @@ def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
     return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
-def item_present(target: Target) -> Union[keychain.Result, str]:
-    """登録用。対象の主キーの項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。拒めば `not_account_local`。"""
-    return check_target(target) or keychain.present(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+def item_present(target: Target, spent: float = 0.0) -> Union[keychain.Result, str]:
+    """登録用。対象の主キーの項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。拒めば `not_account_local`。
+
+    `spent` は同じ操作の中で前の `security` の起動が使った秒数で、待つ上限（`PROMPT_LIMIT`）から引く（操作全体で 1 回分の上限を
+    共有する）。残りが無ければ起動せずに `timeout`。"""
+    return check_target(target) or keychain.present(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT) - spent)
 
 
 def item_deleted(got: Union[keychain.Result, str]) -> bool:
