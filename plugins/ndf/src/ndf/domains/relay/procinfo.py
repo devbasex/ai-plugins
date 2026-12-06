@@ -198,15 +198,16 @@ def _blind_start(p: psutil.Process) -> Optional[float]:
     """読めなかった起動引数を持つプロセスの扱い。外すなら開始時刻、終わっていれば None、外せなければ `_Unreadable`。
 
     外せるのは macOS の別の UID のプロセスだけ（自分の UID・UID 不明・Linux の別の UID は一覧の全体を諦める）。外してよい条件と根拠は
-    設計書の決定 3 にある。UID と開始時刻を読んだ後に pid が別のプロセスへ移っていれば、両方が同じプロセスのものと確かめられないので外さない。
+    設計書の決定 3 にある。ファイルの権限は実効 UID で決まり、保存 UID へは戻れるので、実 UID・実効 UID・保存 UID のどれかが自分なら外さない。
+    UID と開始時刻を読んだ後に pid が別のプロセスへ移っていれば、両方が同じプロセスのものと確かめられないので外さない。
     """
     try:
-        uid = p.uids().real
+        uids = p.uids()
     except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: オーナーを引く間に終わったプロセスは何も参照しえない
         return None
     except (psutil.Error, OSError) as e:
         raise _Unreadable from e
-    if uid == os.getuid() or sys.platform != "darwin":
+    if os.getuid() in (uids.real, uids.effective, uids.saved) or sys.platform != "darwin":
         raise _Unreadable
     started = _started(p)
     if started is None:

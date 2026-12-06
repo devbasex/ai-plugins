@@ -54,7 +54,8 @@ class FakeProc:
         return self._get("create_time", 100.0)
 
     def uids(self):
-        return SimpleNamespace(real=self._get("uid", MY_UID))
+        uid = self._get("uid", MY_UID)
+        return SimpleNamespace(real=uid, effective=self.fields.get("euid", uid), saved=self.fields.get("suid", uid))
 
 
 @pytest.fixture
@@ -370,6 +371,13 @@ def test_5138_sweep_drops_an_unreadable_process_of_another_uid_on_macos(mac):
     mac(10, cmdline=["a"])
     mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.004)
     assert procinfo.sweep_cmdlines() == procinfo.Sweep([["a"]], 100.0)
+
+
+@pytest.mark.parametrize("ids", [{"euid": MY_UID}, {"suid": MY_UID}])
+def test_5138_sweep_is_none_when_another_real_uid_can_act_as_me_on_macos(mac, ids):
+    """r7-6: ファイルの権限は実効 UID で決まり、保存 UID へは戻れる。どちらかが自分なら外さない。"""
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, **ids)
+    assert procinfo.sweep_cmdlines() is None
 
 
 def test_5138_sweep_blind_since_is_the_latest_start_time_rounded_like_proc_start(mac):

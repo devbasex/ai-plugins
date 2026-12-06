@@ -630,12 +630,23 @@ def _sweep(d: Path) -> None:
     """合成の一時ファイルと固定のファイルの残骸を消す（詳細設計書の「残骸」と別冊の「固定のファイルの残骸」）。一時ファイルが先。
 
     先にディレクトリの中でオーナーの終わった名前だけを絞り、消す候補があるときだけ `/proc` の起動引数で生きている子からの参照を確かめる。
-    `d` がシンボリックリンクなら何も消さない（設計書 #5138 の決定 3）。
+    `d` は書き込みと同じくリンクをたどって 1 回だけ開き、列挙・有無の確認・削除はすべてその記述子で行う。途中で `d` が別のディレクトリへ
+    差し替わっても、列挙したディレクトリの外のファイルは消さない（設計書 #5138 の決定 3）。
     """
-    if d.is_symlink():
+    try:
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:  # noqa: NDF401 ファイル: 開けない保存先の残骸は次の起動で消す
         return
     try:
-        names = os.listdir(d)
+        _sweep_in(d, fd)
+    finally:
+        os.close(fd)
+
+
+def _sweep_in(d: Path, fd: int) -> None:
+    """`fd` で開いた `d` の中の残骸を消す。参照の突き合わせには、子へ渡したのと同じ `d` の下のパスの文字列を使う。"""
+    try:
+        names = os.listdir(fd)
     except OSError:  # noqa: NDF401 ファイル: 列挙できない保存先の残骸は次の起動で消す
         return
     temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
@@ -652,16 +663,34 @@ def _sweep(d: Path) -> None:
     if cmdlines is None:
         return
     for n in temps:
-        path = d / n
-        if not any(str(path) in words for words in cmdlines):
-            path.unlink(missing_ok=True)
+        if not any(str(d / n) in words for words in cmdlines):
+            _unlink_at(fd, n)
     for stem in sorted(stems):
-        pin = d / f"{stem}{PIN_SUFFIX}"
-        if (d / f"{stem}.json").exists():
+        pin = f"{stem}{PIN_SUFFIX}"
+        if _exists_at(fd, f"{stem}.json"):
             continue
-        if not any(str(pin) in word for words in cmdlines for word in words):
-            pin.unlink(missing_ok=True)
-            (d / f"{stem}{PIN_OK_SUFFIX}").unlink(missing_ok=True)
+        if not any(str(d / pin) in word for words in cmdlines for word in words):
+            _unlink_at(fd, pin)
+            _unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
+
+
+def _exists_at(fd: int, name: str) -> bool:
+    """`fd` のディレクトリに `name` があるか（リンクをたどらない。読めなければ在るとして消さない側へ倒す）。"""
+    try:
+        os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except OSError:  # noqa: NDF401 ファイル: 有無を確かめられなければ固定のファイルを消さない
+        return True
+    return True
+
+
+def _unlink_at(fd: int, name: str) -> None:
+    """`fd` のディレクトリの `name` を消す。無ければ何もしない。"""
+    try:
+        os.unlink(name, dir_fd=fd)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 先に消えた残骸は消し終わったものとして扱う
+        return
 
 
 def settings_path(state_dir: Path) -> Path:

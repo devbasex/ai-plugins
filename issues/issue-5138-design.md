@@ -137,7 +137,7 @@ graph TD
 
 ### 読めないプロセスの扱い
 
-この設計では、`procinfo.py` が、読めなかったプロセスを次の 4 つに分ける。持ち主の UID は psutil の `uids()` で引き、引けなければ「UID 不明」とする。
+この設計では、`procinfo.py` が、読めなかったプロセスを次の 4 つに分ける。持ち主の UID は psutil の `uids()` で引き、引けなければ「UID 不明」とする。実 UID・実効 UID・保存 UID のどれかが自分の UID なら「持ち主が自分の UID」に入れ、3 つとも別なら「持ち主が別の UID」に入れる（理由は決定 3）。
 
 | 読めなかったプロセス | シェルの数（`children`・`args`） | 掃除（`sweep_cmdlines`） |
 | --- | --- | --- |
@@ -153,8 +153,8 @@ graph TD
 この設計では、macOS の `sweep_cmdlines` は次の 2 つを返す。読めた起動引数の一覧と、外した別の UID のプロセスのうち最も遅い開始時刻（`blind_since`。外したものが無ければ無し）である。`account_choice._sweep` は、消す候補を 1 つずつ次のように判定する。
 
 - 比べる時刻は、候補のファイルの名前にある作り手のプロセスの開始時刻である。合成の一時ファイル（`<pid>-<開始時刻>-<乱数>.json`）も固定用のファイル（`<同じ形>.pin.json`）も、名前がこの形をしている（`_STEM_RE`）。ファイルの作成時刻や更新時刻は使わない。更新時刻は作成の後に変わりうるからである
-- `settings` がシンボリックリンクなら、何も消さない（OS によらない）
-- `blind_since` があり、`settings` を別の UID が辿れないと確かめられなければ、何も消さない。確かめる項目は決定 3 にある
+- `settings` は、リンクをたどって 1 回だけ開く。列挙・有無の確認・削除は、開いたファイル記述子で行う（OS によらない）
+- `blind_since` があり、開いた `settings` を別の UID が辿れないと確かめられなければ、何も消さない。確かめる項目は決定 3 にある
 - `blind_since` が候補の作り手の開始時刻より前なら、読めた起動引数だけで判定して消してよい。消してよい根拠は決定 3 にある
 - `blind_since` が作り手の開始時刻以後なら、その候補だけを残し、ほかの候補の判定は続ける
 - 名前がこの形でない候補は、今と同じく消す候補にしない（`_owner_ended`）
@@ -320,30 +320,44 @@ sequenceDiagram
 ### 決定 3: macOS で掃除が働くよう、他の利用者のプロセスで起動引数を読めないものは掃除の判定から外す
 
 - **質問**: macOS では root などのプロセスの起動引数を読めない。「1 つでも読めなければ消さない」規則をそのまま使うか
-- **選んだ案**: macOS でだけ、読めないプロセスのうち持ち主が別の UID のものを、候補ごとに判定から外す。外すのは、一時ファイルを置くディレクトリ（`<状態の保存先>/settings`。以下 `settings`）を別の UID が辿れないと確かめられ、かつ、そのプロセスが候補の作り手のプロセスより前に始まっているときだけである（構成要素の「macOS の掃除の候補ごとの判定」）
+- **選んだ案**: macOS でだけ、読めないプロセスのうち、実 UID・実効 UID・保存 UID のどれも自分の UID でないものを、候補ごとに判定から外す。外すのは、一時ファイルを置くディレクトリ（`<状態の保存先>/settings`。以下 `settings`）を別の UID が辿れないと確かめられ、かつ、そのプロセスが候補の作り手のプロセスより前に始まっているときだけである（構成要素の「macOS の掃除の候補ごとの判定」）
   - 起動引数を読めなくても外してよい根拠: 消す候補は、ラッパーが自分の UID で作る `settings` の中の一時ファイルで、ラッパーはそのパスを自分と同じ UID の子へだけ渡す。`settings` を別の UID が辿れなければ、別の UID のプロセスは起動引数にパスを持っていても一時ファイルを読めず、消しても振る舞いが変わらない。root のプロセスへパスを渡す経路は NDF に無く、root が利用者のファイルを使う操作は脅威の範囲の外である
-  - 別の UID が辿れないことは、ラッパーが付けるモード（`settings` の `0700`、一時ファイルの `0600`）だけでは言えない。macOS では、`NDF_STATE_HOME` の親に継承できる ACL があると、作成時に `settings` と中のファイルへ引き継がれ、モードを変えても残る。ACL は通常の権限より先に評価されるので、別の利用者に通過と読み取りを許しうる（[Apple の ACL の評価と継承](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemDetails/FileSystemDetails.html)）。また、「このボリューム上の所有権を無視」が有効なボリュームでは、所有者の区別が働かない（[Apple のボリューム所有権の説明](https://support.apple.com/en-ie/guide/mac-help/mchlp1204/27/mac/27)）。そこで掃除のたびに、`settings` について次の 4 つをすべて確かめる。1 つでも確かめられなければ（読み取りの失敗を含む）、別の UID のプロセスを外さず、外すはずのプロセスがあれば今と同じく何も消さない
-    - シンボリックリンクでない（`lstat` で見る）
-    - 持ち主が自分の UID で、グループと他人の権限ビットが無い
-    - 拡張 ACL を持たない（libc の `acl_get_link_np` に `ACL_TYPE_EXTENDED` を渡し、ACL が無いと返る）
-    - 置かれたボリュームが所有権を無視しない（libc の `statfs` が返す `f_flags` に `MNT_IGNORE_OWNERSHIP` が無い）
+  - UID は 3 つとも比べる。ファイルの権限は実効 UID で判定され（[Apple のファイルアクセス権の説明](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemDetails/FileSystemDetails.html)）、保存 UID を持つプロセスは実効 UID をその値へ戻せる。実 UID だけが別でも、実効 UID か保存 UID が自分なら、`settings` の持ち主としてファイルを読めるからである
+  - 別の UID が辿れないことは、ラッパーが付けるモード（`settings` の `0700`、一時ファイルの `0600`）だけでは言えない。macOS では、`NDF_STATE_HOME` の親に継承できる ACL があると、作成時に `settings` と中のファイルへ引き継がれ、モードを変えても残る。ACL は通常の権限より先に評価されるので、別の利用者に通過と読み取りを許しうる（[Apple の ACL の評価と継承](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemDetails/FileSystemDetails.html)）。また、「このボリューム上の所有権を無視」が有効なボリュームでは、所有者の区別が働かない（[Apple のボリューム所有権の説明](https://support.apple.com/en-ie/guide/mac-help/mchlp1204/27/mac/27)）。そこで macOS では、`settings` をリンクをたどって開き、そのファイル記述子について次の 3 つをすべて確かめる（`procinfo.shuts_out_others`。macOS でなければ確かめずに真を返す）。確かめる時点は次の 2 つである
+    - API キーの子を起動するとき: `key_target` が、一時ファイルと固定用のファイルを書く前に、自分で開いた記述子で確かめる。1 つでも確かめられなければ（読み取りの失敗を含む）、ファイルを書かずに起動を止め、今の保存先を作れないときと同じ `key_record` を返す。一時ファイルには元の `--settings` の秘密が写るので、別の利用者が読みうる保存先へは書かない
+    - 掃除のとき: `_sweep` が、列挙と削除に使う記述子で確かめる。1 つでも確かめられなければ、別の UID のプロセスを外さず、外すはずのプロセスがあれば今と同じく何も消さない
+  - 確かめる 3 つの項目:
+    - 持ち主が自分の UID で、グループと他人の権限ビットが無い（`fstat`）
+    - 拡張 ACL を持たない。属性の取得と ACL の有無は、別々に確かめる。まず `filesec_init` で作った `filesec_t` を渡して `fstatx_np` を呼び、0 が返ること（属性を読めたこと）を確かめる。次に `filesec_get_property` に `FILESEC_ACL` を渡し、-1 が返って `errno` が `ENOENT` のときだけ、ACL が無いとみなす。0 が返ったとき（項目が 0 件の ACL も含めて、ACL が有る）とほかの `errno` のときは、確かめられないとする。`acl_get_link_np`・`acl_get_fd_np` は使わない。ACL が無いときも、属性の読み取りに失敗したときも、`NULL` と `ENOENT` を返しうるからである（[Apple の ACL 取得実装](https://github.com/apple-oss-distributions/Libc/blob/main/posix1e/acl_file.c#L86-L115)・[Apple の属性取得実装](https://github.com/apple-oss-distributions/Libc/blob/main/gen/filesec.c#L141-L145)）
+    - 置かれたボリュームが所有権を無視しない（`fstatfs` が返す `f_flags` に `MNT_IGNORE_OWNERSHIP`（`0x00200000`）が無い）
+  - ctypes で libc を呼ぶときは、呼ぶシンボルと読む構造体を組で決める。C のヘッダーはシンボルを `$INODE64` の付いた名前へ切り替えるが、ctypes にはこの切り替えが働かない。Intel 版では、切り替える前のシンボルと後のシンボルで `struct statfs` の形が違い、`f_flags` の位置もずれる（[Apple の構造体と関数宣言](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/mount.h#L104-L158)・[Apple のシンボル切り替え](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/cdefs.h#L833-L879)）。組は次の表のとおりとする
+
+    | `platform.machine()` | `fstatfs` のシンボル | `fstatx_np` のシンボル | 読む構造体 |
+    | --- | --- | --- | --- |
+    | `arm64` | `fstatfs` | `fstatx_np` | `mount.h` の 64 ビット inode 版の `struct statfs`（`__DARWIN_STRUCT_STATFS64`。`f_flags` は先頭から 64 バイト目の `uint32_t`） |
+    | `x86_64` | `fstatfs$INODE64` | `fstatx_np$INODE64` | 同上 |
+
+    この 2 つ以外のアーキテクチャのときと、シンボルを引けないときは、確かめられないとする。`fstatx_np` の `struct stat` は読まないので、64 ビット inode 版より大きいバッファを渡す
   - 確かめるのは `settings` だけで、中のファイルとその親は見ない。別の UID は `settings` を通らなければ中のファイルへ届かないからである
-  - `settings` 自体がシンボリックリンクなら、OS によらず掃除をしない。`_settings_dir` はリンクでも受け入れるが、リンク先はラッパーが作ったディレクトリとは限らない。そこに利用者が一時ファイルと同じ形の名前で置いたファイルを、NDF が自分で作ったものとして消さないためである（Value 6）
+  - `settings` 自体がシンボリックリンクなら、リンク先のディレクトリを開いて確かめ、書き込みも掃除もそこで行う（OS によらない）。一時ファイルはリンク先に作られるので、掃除も同じ場所で行わないと残り続ける（Value 6）。これまでの Linux の振る舞いと同じである。掃除は、開いたファイル記述子で列挙・有無の確認・削除を行う。途中で `settings` が別のディレクトリへ差し替わっても、確かめたディレクトリの外のファイルは消さない
   - 開始時刻での除外は、上の根拠に足す保守的な絞り込みであって、根拠ではない。macOS では `exec` で起動引数が変わっても PID と開始時刻を引き継ぐ（[XNU の開始時刻の引き継ぎ](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c#L1058-L1066)）ので、開始時刻だけでは参照を否定できない。PR #5216 のレビュー（r2-1）で根拠を置き直した
   - 作り手の後に始まった別の UID のプロセスがあれば、その候補だけを残す
   - 開始時刻を読めないプロセスがあれば、今と同じく何も消さない。自分の UID のもの・UID 不明のもの（読む間の権限の変化など）があっても、今と同じく何も消さない
   - 読む間に終わったプロセスは今と同じく空として扱う
   - 判定は `procinfo.py` の `sweep_cmdlines` が持ち、OS の見分けもそこで行う（構成要素の「読めないプロセスの扱い」）
-- Linux では今の規則のまま、別の UID のものでも読めなければ何も消さない。Linux で他の利用者の起動引数が読めないのは `hidepid` などの設定のときだけで、要求仕様の受け入れ条件 16 が Linux の振る舞いを変えないことを求めるためである
+- Linux では今の規則のまま、別の UID のものでも読めなければ何も消さない。起動の前の 3 つの確かめもしない。Linux で他の利用者の起動引数が読めないのは `hidepid` などの設定のときだけで、要求仕様の受け入れ条件 16 が Linux の振る舞いを変えないことを求めるためである
 - 採らなかった案: 今の規則のまま（macOS では他の利用者のプロセスが常にあるため、掃除が一度も働かない。受け入れ条件 14 を満たさない）
 - 採らなかった案: 読めないプロセスをすべて外す（自分のプロセスが一時ファイルを参照しているかを確かめないまま消すことがある）
 - 採らなかった案: Linux にも同じ除外を当てる（Linux の利用者が、これまで削除を見送っていた条件で一時ファイルを消すようになる）
 - 採らなかった案: 一時ファイルが 0600 であることを根拠に、別の UID のプロセスをすべて外す（root は 0600 のファイルも開ける。UID を変える前に起動引数へパスを受け取ったプロセスも外れてしまう）
 - 採らなかった案: ラッパーが付けた `0700` と `0600` だけを根拠にする（継承した ACL と、所有権を無視するボリュームでは、別の利用者が辿れて読める）
+- 採らなかった案: `settings` がシンボリックリンクなら掃除しない（一時ファイルを作る場所と掃除する場所がずれ、リンクを使う利用者の一時ファイルが起動のたびに残り続ける）
+- 採らなかった案: 確かめられない保存先のときは、別の安全な保存先へ書く（保存先が 2 つになり、掃除と案内も 2 か所に要る）
+- 採らなかった案: 実 UID だけを比べる（実効 UID か保存 UID が自分のプロセスは、`settings` の中のファイルを読める）
 - 採らなかった案: `ls -le` などを打って ACL を読む（掃除のたびに外部コマンドの起動が 1 回増える。libc の関数なら起動は必要ない）
 - 採らなかった案: 候補のうち最も古いものを基準に、全部を消すか全部を残すかを決める（古い候補が 1 つあると、後から役目を終えた候補まで残り続ける）
 - 採らなかった案: ファイルの更新時刻と比べる（更新時刻は作成の後に変わり、作成の後に始まって参照しているプロセスまで外しうる）
-- **代償**: macOS で、作り手の後に始まった別の UID のプロセス（root で動くシステムのプロセスなど）が動いている間は、その作り手の候補が残る。そのプロセスが終わった後の掃除で消える。`settings` が ACL を持つか、所有権を無視するボリュームにある macOS では、別の UID のプロセスが常にあるため掃除が働かず、一時ファイルが残り続ける。ACL を外すか保存先を移せば働く。ACL と `statfs` の読み方は、macOS の実機で確かめていない。別の UID のプロセスの開始時刻を psutil で読めることは、macOS の実機で確かめていない。読めなければ今と同じく何も消さない。OS を見る（`sys.platform` を読む）箇所が、資格情報の保存先（決定 5 の `account_files.keeps_in_keychain`）とこの関数と、`procinfo.py` の中で `/proc` を直に読むかの見分け（決定 2）の 3 か所になる。ほかの macOS だけの扱い（起動の前の確かめのスタンプ・`keychain_unavailable`）は、`keeps_in_keychain` の返りで切り替え、OS を直に見ない
+- **代償**: macOS で、作り手の後に始まった別の UID のプロセス（root で動くシステムのプロセスなど）が動いている間は、その作り手の候補が残る。そのプロセスが終わった後の掃除で消える。`settings` が ACL を持つか、所有権を無視するボリュームにある macOS では、API キーで子を起動できない（`key_record`）。ACL を外すか保存先を移せば起動できる。ACL と `fstatfs` の読み方は、macOS の実機で確かめていない。読み方を誤って確かめに失敗すると、macOS では API キーの起動がすべて止まる。別の UID のプロセスの開始時刻を psutil で読めることは、macOS の実機で確かめていない。読めなければ今と同じく何も消さない。OS を見る（`sys.platform` を読む）箇所が、資格情報の保存先（決定 5 の `account_files.keeps_in_keychain`）と、`procinfo.py` の `sweep_cmdlines`・`shuts_out_others` と、`procinfo.py` の中で `/proc` を直に読むかの見分け（決定 2）の 3 か所になる。ほかの macOS だけの扱い（起動の前の確かめのスタンプ・`keychain_unavailable`）は、`keeps_in_keychain` の返りで切り替え、OS を直に見ない
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」（MVV バージョン 11）
 
 ### 決定 4: claude と同じ資格情報を使うため、macOS では claude 自身の Keychain の項目を `security` コマンドで読み書きする
